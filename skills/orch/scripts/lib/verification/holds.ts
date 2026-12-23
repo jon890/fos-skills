@@ -7,12 +7,10 @@
 //   없거나 깨졌으면 빈 기록이다. 다시 걸지 않을 뿐이고, 막는 일은 검증 기록(lib/verification/store.ts)과 로컬 워크트리의 상태(lib/pr/local-work.ts)로 한다.
 //   여러 큐 프로세스가 쓸 수 있어 잠금 안에서 다시 읽고 바꾼다. 머지되면 그 칸을 지운다.
 
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { withOwnerLock } from "../owner-lock.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { jsonOf, saveText } from "../fs.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 
 export type VerificationHoldEntry = { head: string; at: string; reason: string }
 export type VerificationHolds = Record<string, VerificationHoldEntry>
@@ -20,17 +18,12 @@ export type VerificationHolds = Record<string, VerificationHoldEntry>
 // 큐만 기록을 읽지 못하는 동안 틱마다 큐를 띄우지 않게 하는 간격이다
 export const RETRY_AFTER_MS = 10 * 60 * 1000
 
-export function verificationHoldsFile(repo: string): string {
-  return join(pathOf("state", repo), "verification-holds.json")
+export function verificationHoldsFile(repo: string): StateFile {
+  return stateFile(repo, "verification-holds.json")
 }
 
 export function readVerificationHolds(repo: string): VerificationHolds {
-  let raw: unknown
-  try {
-    raw = JSON.parse(readFileSync(verificationHoldsFile(repo), "utf8"))
-  } catch {
-    return {}
-  }
+  const raw = jsonOf(verificationHoldsFile(repo))
   if (!isObject(raw)) return {}
   const found: VerificationHolds = {}
   for (const [pr, entry] of Object.entries(raw)) {
@@ -43,11 +36,10 @@ export function readVerificationHolds(repo: string): VerificationHolds {
 
 function change(repo: string, edit: (holds: VerificationHolds) => void): void {
   const file = verificationHoldsFile(repo)
-  makeParent(file, repo)
-  withOwnerLock(`${file}.lock`, () => {
+  withOwnerLock(file.beside(".lock"), () => {
     const holds = readVerificationHolds(repo)
     edit(holds)
-    writeFileAtomic(file, `${JSON.stringify(holds)}\n`)
+    saveText(file, `${JSON.stringify(holds)}\n`)
   })
 }
 

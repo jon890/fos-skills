@@ -1,6 +1,6 @@
 // 파일 경로 판정의 한 벌이다. 실경로, 파일 여부, 하위 경로 판정을 orch 모듈이 같은 규칙으로 쓰게 한다.
 
-import { chmodSync, lstatSync, realpathSync, renameSync, statSync } from "node:fs"
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 
@@ -53,13 +53,68 @@ export function atomicWrite(target: string, text: string, rename: typeof renameS
 export type StateFile = {
   read<T>(work: (path: string) => T): T
   write<T>(work: (path: string) => T): T
+  // 이름 뒤에 suffix 를 붙인 옆 파일(`.lock`)의 손잡이
+  beside(suffix: string): StateFile
   // 사람에게 보일 지금 경로. 읽지 못하면 이름만 낸다
   toString(): string
 }
 
 // 경로가 바뀌지 않는 파일(머신 폴더의 잠금, 사용자가 옵션으로 준 파일)의 손잡이
 export function plainFile(path: string): StateFile {
-  return { read: (work) => work(path), write: (work) => work(path), toString: () => path }
+  return { read: (work) => work(path), write: (work) => work(path), beside: (suffix) => plainFile(path + suffix), toString: () => path }
+}
+
+// 파일의 내용. 없거나 읽지 못하면 null 이다. 상태를 옮기는 중이라 구간을 열지 못한 오류는 그대로 올라간다
+export function textOf(file: StateFile): string | null {
+  return file.read((path) => {
+    try {
+      return readFileSync(path, "utf8")
+    } catch {
+      return null
+    }
+  })
+}
+
+// 파일의 내용. 없으면 null 이고 다른 까닭으로 읽지 못하면 던진다
+export function savedText(file: StateFile): string | null {
+  return file.read((path) => {
+    try {
+      return readFileSync(path, "utf8")
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+      throw error
+    }
+  })
+}
+
+// JSON 파일의 값. 없거나 깨졌으면 null 이다
+export function jsonOf(file: StateFile): unknown {
+  const text = textOf(file)
+  if (text === null) return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
+// 폴더를 만들고 옆 파일에 쓴 뒤 이름을 바꾼다. 쓰는 도중에 끊겨도 앞 내용이 남는다
+export function saveText(file: StateFile, text: string): void {
+  file.write((path) => {
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileAtomic(path, text)
+  })
+}
+
+// 폴더 안의 이름. 없거나 읽지 못하면 빈 목록이다
+export function namesIn(dir: StateFile): string[] {
+  return dir.read((path) => {
+    try {
+      return readdirSync(path)
+    } catch {
+      return []
+    }
+  })
 }
 
 export function asStateFile(file: string | StateFile): StateFile {

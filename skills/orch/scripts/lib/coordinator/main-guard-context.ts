@@ -3,9 +3,8 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash, randomBytes } from "node:crypto"
 import { readFileSync } from "node:fs"
-import { dirname, join } from "node:path"
-import { realPath } from "../fs.ts"
-import { pathOf } from "../paths.ts"
+import { basename } from "node:path"
+import { handOverStatePath, stateFile, StateUnavailable, type StateFile } from "../state-layout.ts"
 import { mainCheckout } from "../git.ts"
 import { readLoop, registeredRuns } from "./loop.ts"
 import { run as execute } from "../proc.ts"
@@ -86,11 +85,13 @@ export const withInProcessChild = <T>(action: () => T): T => inProcess.run(true,
 export const newOverrideToken = (): string => randomBytes(32).toString("hex")
 export const overrideHash = (token: string): string => createHash("sha256").update(token).digest("hex")
 
+const RECEIPT_DIR = ["launched-workers", "not-main"] as const
+export const receiptFile = (repo: string, name: string): StateFile => stateFile(repo, ...RECEIPT_DIR, name)
+
 export function inheritOverride(repo: string, command: string, reason: unknown): { main: string; reason: string } | null {
   try {
     const marker = JSON.parse(process.env[RECEIPT_ENV] ?? "")
     if (
-      typeof marker.file !== "string" ||
       typeof marker.pid !== "number" ||
       (marker.pid === process.pid && !inProcess.getStore()) ||
       typeof marker.token !== "string" ||
@@ -98,19 +99,23 @@ export function inheritOverride(repo: string, command: string, reason: unknown):
       !TRANSITIONS[marker.command]?.includes(command)
     )
       return null
-    if (dirname(realPath(marker.file)) !== realPath(join(pathOf("state", repo), "launched-workers", "not-main"))) return null
-    const row = JSON.parse(readFileSync(marker.file, "utf8"))
+    // 부모가 적은 뒤 상태가 옮겨졌을 수 있어 경로 대신 이름으로 찾는다. 이름을 넘기지 않던 버전의 부모면 절대경로의 마지막 이름이다
+    const name = typeof marker.name === "string" ? marker.name : typeof marker.file === "string" ? basename(marker.file) : ""
+    if (!/^\w[\w.-]*\.json$/.test(name)) return null
+    const row = JSON.parse(receiptFile(repo, name).read((file) => readFileSync(file, "utf8")))
     if (row.repo !== mainCheckout(repo) || row.notified !== true || typeof row.main_run !== "string" || typeof row.caller_run !== "string" || typeof row.reason !== "string" || !row.reason.trim())
       return null
     if (overrideHash(marker.token) !== row.receipt_hash) return null
     if (reason !== undefined && reason !== row.reason) return null
-    shareOverride(marker.file, marker.token, command)
+    shareOverride(repo, name, marker.token, command)
     return { main: row.main_run, reason: row.reason }
-  } catch {
+  } catch (error) {
+    if (error instanceof StateUnavailable) throw error
     return null
   }
 }
 
-export function shareOverride(file: string, token: string, command: string): void {
-  process.env[RECEIPT_ENV] = JSON.stringify({ file, token, command, pid: process.pid })
+// file 은 이름을 모르는 옛 버전의 자식이 읽는다
+export function shareOverride(repo: string, name: string, token: string, command: string): void {
+  process.env[RECEIPT_ENV] = JSON.stringify({ file: handOverStatePath(repo, ...RECEIPT_DIR, name), name, token, command, pid: process.pid })
 }

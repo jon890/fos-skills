@@ -68,7 +68,7 @@ import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
 import { relinkBoard } from "../lib/board/board-relink.ts"
 import { orca, orcaJson } from "../lib/orca.ts"
 import { emit, oneLine } from "../lib/output.ts"
-import { ensure } from "../lib/paths.ts"
+import { handOverStatePath, writeState } from "../lib/state-layout.ts"
 import { run } from "../lib/proc.ts"
 import { checkLaunchSettings } from "../lib/accounts/model-check.ts"
 import { shQuote } from "../lib/py.ts"
@@ -342,8 +342,9 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     for (const warning of checked.warnings) emit(`RESUME-WARN ${warning}`)
     if (checked.reject) throw new Fail("target", checked.reject, "orch routing models --limits 의 같은 등급 대응으로 orch worker relaunch 를 부른다", 4)
   }
-  const dir = join(ensure("state", repo), "resume", dispatchId)
-  lock(dir)
+  writeState(repo, (state) => lock(state.at("resume", dispatchId)))
+  // 새 터미널의 실행기와 셸이 함께 쓰는 폴더라 경로를 그대로 둔다. 위 잠금의 pid 가 살아 있는 동안에는 상태를 옮기지 않는다
+  const dir = handOverStatePath(repo, "resume", dispatchId)
   const capacity = await admitLaunch(repo, {
     command: "resume",
     resumeDispatch: dispatchId,

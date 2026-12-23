@@ -5,13 +5,11 @@
 // 요청 뒤에도 봇이 실행에 실패했는지 다시 확인하되, 이미 요청한 HEAD 는 간격을 늘려 읽는다(nextRecheck).
 // 지금 HEAD 의 봇 영수증을 본 뒤로는 같은 HEAD 동안 다시 읽지 않는다.
 // HEAD 가 바뀌면 처음부터 기다린다. 그 HEAD 를 처음 본 틱에 필수 CI 가 이미 끝났으면 기다리지 않고 바로 요청한다. 필수 CI 를 읽지 못하면 기다린다.
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_REQUEST_AFTER_SEC } from "../../core/auto-merge.ts"
 import { reviewCapLine } from "../../lib/review/review-bot.ts"
 import { withOwnerLock } from "../../lib/owner-lock.ts"
-import { makeParent, pathOf } from "../../lib/paths.ts"
+import { savedText, saveText } from "../../lib/fs.ts"
+import { stateFile, type StateFile } from "../../lib/state-layout.ts"
 import { requestBotReview, quotaPaused, quotaResetKnown, QUOTA_DEFAULT_PAUSE_MS } from "../../lib/review/review-request.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
@@ -63,13 +61,8 @@ export function nextRecheck(record: Observation, kind: "receipt" | "requested" |
   return { head: record.head, since: now, next: now + Math.max(delay, Math.min(gap * 2, RECHECK_MAX_MS)), last: "requested", ...keepNotified(record) }
 }
 
-function readObservations(file: string): Record<string, Observation> {
-  try {
-    return JSON.parse(readFileSync(file, "utf8"))
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return {}
-    throw e
-  }
+function readObservations(file: StateFile): Record<string, Observation> {
+  return JSON.parse(savedText(file) ?? "{}")
 }
 
 // 이번 틱의 CI 감시가 그 HEAD 의 필수 체크를 읽었으면 true(끝남)나 false(아직)다. 읽지 못하면 null 이라 지금처럼 기다린다.
@@ -90,11 +83,10 @@ export function requestMissingBotReviews(ctx: StepContext, state: StepState, now
   if (!prs.ok || !bots || !command) return {}
   const delay = (review.requestAfterSec ?? DEFAULT_REVIEW_REQUEST_AFTER_SEC) * 1000
   const { report, errors } = reporter(ctx)
-  const file = join(pathOf("state", ctx.repo), "review-requests.json")
+  const file = stateFile(ctx.repo, "review-requests.json")
   const failures: string[] = []
   try {
-    makeParent(file, ctx.repo)
-    withOwnerLock(`${file}.lock`, () => {
+    withOwnerLock(file.beside(".lock"), () => {
       const records = readObservations(file)
       const open = new Set(prs.mine.map((pr) => String(pr.number)))
       for (const number of Object.keys(records)) if (!open.has(number)) delete records[number]
@@ -138,7 +130,7 @@ export function requestMissingBotReviews(ctx: StepContext, state: StepState, now
         if (result.kind === "posted") log(`BOT-REVIEW-REQUEST #${pr.number} ${pr.head.slice(0, 8)}`)
         if (result.kind === "capped") log(reviewCapLine(pr.number, result.rounds, result.limit))
       }
-      writeFileAtomic(file, `${JSON.stringify(records, null, 2)}\n`)
+      saveText(file, `${JSON.stringify(records, null, 2)}\n`)
     })
   } catch (e) {
     failures.push(oneLine(e))

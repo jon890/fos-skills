@@ -15,8 +15,6 @@
 //     어느 것도 없으면 Run 이 null 인 줄이다. 현재 설정의 finish.run 으로 짐작하지 않는다(설계 DECISION2).
 //     마무리는 명령줄 --repo 의 주 checkout 이 이 저장소일 때만 센다. 배포 뒤 할 일 기록만 있고 프로세스가 없으면 세지 않는다.
 
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
 import { isObject, objectOr } from "../core/json.ts"
 import { lostWorkers } from "../core/lost-workers.ts"
 import { isQuestionCandidate } from "../core/questions.ts"
@@ -25,7 +23,8 @@ import { LIVE_DISPATCH } from "../core/workers.ts"
 import { worktreeOf } from "../core/movement.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
 import { orcaJson } from "../lib/orca.ts"
-import { pathOf } from "../lib/paths.ts"
+import { jsonOf } from "../lib/fs.ts"
+import { stateFile } from "../lib/state-layout.ts"
 import { isTestCommand, repoArgOf, repoQueues, type Proc } from "../lib/queue/queue-process.ts"
 import { readTurns } from "../lib/queue/queue-turn.ts"
 import { workerRows } from "../lib/worker/workers.ts"
@@ -154,12 +153,7 @@ type AutoMergeOwners = Map<number, string>
 // 자동 머지 기록의 큐와 넘김 pid 의 Run. 파일이 없거나 깨졌으면 빈 값이다(루프의 readAutoMerge 와 같은 읽기)
 function autoMergeOwners(repo: string): AutoMergeOwners {
   const owners: AutoMergeOwners = new Map()
-  let raw: unknown = null
-  try {
-    raw = JSON.parse(readFileSync(join(pathOf("state", repo), "auto-merge.json"), "utf8"))
-  } catch {
-    return owners
-  }
+  const raw = jsonOf(stateFile(repo, "auto-merge.json"))
   const take = (value: unknown) => {
     if (isObject(value) && Number.isInteger(value.pid) && typeof value.run === "string" && value.run) owners.set(value.pid as number, value.run)
   }

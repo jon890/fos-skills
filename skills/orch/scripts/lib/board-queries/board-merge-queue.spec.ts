@@ -101,7 +101,7 @@ test("살아 있는 차례 기록이 루프의 큐 기록보다 앞서고, 큐 �
   writeFileSync(join(state, "queue-turn", "98.json"), JSON.stringify({ pid: 98, prs: [11], pr: 11, phase: "머지", since: "S" }))
   writeFileSync(join(state, "auto-merge.json"), JSON.stringify({ queue: { pid: 97, log: join(state, "none.log"), prs: [12], at: "A" } }))
   const alive = new Set([99, 97])
-  const view = readView(state, (pid) => alive.has(pid), true)
+  const view = readView({ root: tmp }, (pid) => alive.has(pid), true)
   assert.equal(view.running, true)
   assert.equal(view.error, null)
   assert.deepEqual(view.activePrs, [10])
@@ -115,7 +115,7 @@ test("차례 기록이 없으면 루프가 건 큐를 쓰고, 그 큐의 명령�
   writeFileSync(join(state, "auto-merge.json"), JSON.stringify({ queue: { pid: 97, log: join(state, "none.log"), prs: [12, 13], at: "A" } }))
   const markers: string[] = []
   const view = readView(
-    state,
+    { root: tmp },
     (_pid, marker) => {
       markers.push(marker)
       return marker === "merge-with-finish."
@@ -130,7 +130,7 @@ test("차례 기록이 없으면 루프가 건 큐를 쓰고, 그 큐의 명령�
   assert.equal(view.activePrs, undefined)
   // 큐 프로세스가 끝났으면 도는 큐가 없다
   assert.deepEqual(
-    readView(state, () => false, true),
+    readView({ root: tmp }, () => false, true),
     { enabled: true, running: false, prs: {}, error: null },
   )
 })
@@ -139,7 +139,7 @@ test("자동 머지가 꺼지고 차례 기록도 없으면 큐를 쓰지 않는
   writeFileSync(join(state, "loop.log"), LOOP_LOG)
   writeFileSync(join(state, "auto-merge.json"), JSON.stringify({ queue: { pid: 97, log: join(state, "none.log"), prs: [12], at: "A" } }))
   assert.deepEqual(
-    readView(state, () => true, false),
+    readView({ root: tmp }, () => true, false),
     { enabled: false, running: false, prs: {}, error: null },
   )
 })
@@ -148,7 +148,7 @@ test("자동 머지가 꺼져도 코디네이터가 건 큐의 차례 기록이 
   writeFileSync(join(state, "loop.log"), LOOP_LOG)
   mkdirSync(join(state, "queue-turn"))
   writeFileSync(join(state, "queue-turn", "99.json"), JSON.stringify({ pid: 99, prs: [20, 21], pr: 20, phase: "머지", since: "S" }))
-  const view = readView(state, (pid, marker) => pid === 99 && marker === "merge_queue.", false)
+  const view = readView({ root: tmp }, (pid, marker) => pid === 99 && marker === "merge_queue.", false)
   assert.equal(view.enabled, true)
   assert.deepEqual(Object.keys(view.prs).sort(), ["20", "21"])
   assert.deepEqual(view.activePrs, [20])
@@ -162,7 +162,7 @@ test("차례 시작 전과 끝 단계에는 살아 있는 큐라도 작업 중�
     [20, "끝"],
   ]) {
     writeFileSync(file, JSON.stringify({ pid: 99, prs: [20, 21], pr, phase, since: "S" }))
-    const view = readView(state, () => true, false)
+    const view = readView({ root: tmp }, () => true, false)
     assert.equal(view.running, true)
     assert.equal(view.activePrs, undefined)
   }
@@ -172,10 +172,10 @@ test("큐 프로세스가 종료되거나 차례 파일을 읽을 수 없으면 
   mkdirSync(join(state, "queue-turn"))
   const file = join(state, "queue-turn", "99.json")
   writeFileSync(file, JSON.stringify({ pid: 99, prs: [20, 21], pr: 20, phase: "체크 대기", since: "S" }))
-  assert.deepEqual(readView(state, () => true, false).activePrs, [20])
-  assert.equal(readView(state, () => false, false).activePrs, undefined)
+  assert.deepEqual(readView({ root: tmp }, () => true, false).activePrs, [20])
+  assert.equal(readView({ root: tmp }, () => false, false).activePrs, undefined)
   writeFileSync(file, "{")
-  assert.equal(readView(state, () => true, false).activePrs, undefined)
+  assert.equal(readView({ root: tmp }, () => true, false).activePrs, undefined)
 })
 
 test("설정의 queue.auto_merge 가 true 일 때만 켜진 것으로 보고, 설정이 없거나 깨졌으면 꺼진 것으로 본다", () => {

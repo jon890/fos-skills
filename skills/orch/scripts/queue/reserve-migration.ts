@@ -143,7 +143,6 @@ import { failureText, github } from "../lib/github/port.ts"
 import { callerGitSshEnv, defaultBase, git, mainCheckout, repoArgProblem } from "../lib/git.ts"
 import type { RunOptions } from "../lib/proc.ts"
 import { rateLimitedAt, rateLimitedLine } from "../lib/github/gh-rate-limit.ts"
-import { makeParent } from "../lib/paths.ts"
 import { completePullFiles } from "../lib/pr/pr-files.ts"
 import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, readReservations, ReserveRejected, writeReservations } from "../lib/pr/reservations.ts"
 import type { Reservation, ReservationStore, ReserveKind } from "../lib/pr/reservations.ts"
@@ -625,7 +624,6 @@ async function lookup(argv: string[]): Promise<number> {
 
   // 2. 잠금
   const lock = lockFile(repo)
-  makeParent(lock, repo)
   if (!(await acquireLock(lock, Date.now() + lockWaitMs()))) {
     say(`LOCK-TIMEOUT ${lock}`)
     return 4

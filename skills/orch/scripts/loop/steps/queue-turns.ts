@@ -10,10 +10,11 @@
 //     보내지 못하면 기억하지 않아 다음 틱이 다시 보낸다. 도는 큐가 아닌 pid 의 열쇠는 지운다. 머지 큐는 멈추지 않고 알리기만 한다.
 //     오류는 errors 의 queue-stuck 에 둔다
 
-import { readFileSync, rmSync, writeFileSync } from "node:fs"
-import { basename, join } from "node:path"
+import { rmSync } from "node:fs"
+import { basename } from "node:path"
 import { isObject } from "../../core/json.ts"
-import { makeParent, pathOf } from "../../lib/paths.ts"
+import { jsonOf, saveText } from "../../lib/fs.ts"
+import { stateFile, type StateFile } from "../../lib/state-layout.ts"
 import { processes } from "../../lib/queue/queue-process.ts"
 import type { Proc } from "../../lib/queue/queue-process.ts"
 import { finishedTurns, queueTree, readTurns, stuckKey, stuckLine, stuckText, stuckTurn } from "../../lib/queue/queue-turn.ts"
@@ -33,20 +34,20 @@ export function queueTurns(repo: string, list: Proc[]): ReturnType<typeof readTu
   return readTurns(repo, (pid) => list.some((p) => p.pid === pid && p.command.includes("merge_queue.")))
 }
 
+// 이미 알린 키와 시각. 없거나 깨졌으면 빈 기록이다. 같은 줄이나 알림이 한 번 더 갈 뿐이다
+function readSeen(file: StateFile): Record<string, string> {
+  const raw = jsonOf(file)
+  return isObject(raw) ? (Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === "string")) as Record<string, string>) : {}
+}
+
 // 머리 주석의 「큐 기록」. 차례 기록의 held 가운데 아직 옮기지 않은 것을 QUEUE-DROPPED 줄로 로그에 쓰고, 끝난 큐의 기록을 지운다.
 // 옮긴 것은 state/queue-dropped.json 의 `<pid>:<PR>` 키로 기억한다. 기록을 지운 pid 의 키는 함께 지운다
 function watchQueueTurns(repo: string, run: string | null): string | null {
   const list = processes()
   if (!list) return "프로세스 목록을 읽지 못했다"
   const isQueue = (pid: number) => list.some((p) => p.pid === pid && p.command.includes("merge_queue."))
-  const file = join(pathOf("state", repo), "queue-dropped.json")
-  let seen: Record<string, string> = {}
-  try {
-    const raw = JSON.parse(readFileSync(file, "utf8")) as unknown
-    if (isObject(raw)) seen = Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === "string")) as Record<string, string>
-  } catch {
-    // 없거나 깨졌으면 빈 기록이다. 다시 옮겨도 로그 줄이 겹칠 뿐이다
-  }
+  const file = stateFile(repo, "queue-dropped.json")
+  const seen = readSeen(file)
   const before = JSON.stringify(seen)
   // 모두 옮겼으면 true. 보내지 못한 항목이 있으면 false 라 호출한 쪽이 차례 기록을 지우지 않고 다음 틱이 다시 보낸다
   const copy = (turn: ReturnType<typeof readTurns>[number]): boolean => {
@@ -74,13 +75,12 @@ function watchQueueTurns(repo: string, run: string | null): string | null {
   for (const turn of readTurns(repo, isQueue)) copy(turn)
   for (const { file: turnFile, turn } of finishedTurns(repo, isQueue)) {
     if (turn && !copy(turn)) continue
-    rmSync(turnFile, { force: true })
-    const pid = basename(turnFile).replace(/\.json$/, "")
+    turnFile.read((path) => rmSync(path, { force: true }))
+    const pid = basename(String(turnFile)).replace(/\.json$/, "")
     for (const key of Object.keys(seen)) if (key.startsWith(`${pid}:`)) delete seen[key]
   }
   if (JSON.stringify(seen) !== before) {
-    makeParent(file, repo)
-    writeFileSync(file, `${JSON.stringify(seen, null, 2)}\n`, "utf8")
+    saveText(file, `${JSON.stringify(seen, null, 2)}\n`)
   }
   return null
 }
@@ -95,14 +95,8 @@ function prMerged(repo: string, pr: number): boolean {
 export function watchQueueStuck(repo: string, run: string | null, nowMs = Date.now(), isMerged = (pr: number) => prMerged(repo, pr)): string | null {
   const list = processes()
   if (!list) return "프로세스 목록을 읽지 못했다"
-  const file = join(pathOf("state", repo), "queue-stuck.json")
-  let seen: Record<string, string> = {}
-  try {
-    const raw = JSON.parse(readFileSync(file, "utf8")) as unknown
-    if (isObject(raw)) seen = Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === "string")) as Record<string, string>
-  } catch {
-    // 없거나 깨졌으면 빈 기록이다. 다시 알려도 같은 알림이 한 번 더 갈 뿐이다
-  }
+  const file = stateFile(repo, "queue-stuck.json")
+  const seen = readSeen(file)
   const before = JSON.stringify(seen)
   const turns = queueTurns(repo, list)
   const live = new Set(turns.map((turn) => `${turn.pid}:`))
@@ -122,8 +116,7 @@ export function watchQueueStuck(repo: string, run: string | null, nowMs = Date.n
     seen[stuckKey(stuck)] = iso()
   }
   if (JSON.stringify(seen) !== before) {
-    makeParent(file, repo)
-    writeFileSync(file, `${JSON.stringify(seen, null, 2)}\n`, "utf8")
+    saveText(file, `${JSON.stringify(seen, null, 2)}\n`)
   }
   return problems.length > 0 ? problems.join("; ") : null
 }

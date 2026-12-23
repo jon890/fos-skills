@@ -48,14 +48,12 @@
 //                  날짜 꼴이면 위 날짜 규칙을 따르고 nextVersion 으로 내려가지 않는다. 같은 날의 같은 설명이면 ReserveRejected 다.
 //   - prune        gone 이 true 인 항목만 지운다. null(판정 못 함)과 false 는 남긴다. 지우면 그 번호가 다시 나가기 때문이다
 
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
-import { readFileSync } from "node:fs"
-import { dirname, join } from "node:path"
 import { compareVersion } from "./auto-merge.ts"
 import type { Migration } from "./auto-merge.ts"
 import { adrDateName, adrDirs, adrFileNumber } from "../../core/reservations.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { savedText, saveText } from "../fs.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 
 export type Reservation = { module: string; version: number[]; label: string; branch: string; name: string; path: string; at: string }
 
@@ -65,14 +63,14 @@ const ADDED_CHANGES: ReadonlySet<string> = new Set(["ADDED", "RENAMED", "COPIED"
 // 예약 파일의 종류. 마이그레이션 예약은 자동 머지가 읽고, ADR 예약은 reserve-migration.ts 만 읽는다
 export type ReservationStore = "migration" | "adr"
 
-const STORE_FILES: Record<ReservationStore, string> = { migration: "migration-reservations.json", adr: "adr-reservations.json" }
+const STORE_FILES = { migration: "migration-reservations.json", adr: "adr-reservations.json" } as const satisfies Record<ReservationStore, string>
 
-export function reservationsFile(repo: string, store: ReservationStore = "migration"): string {
-  return join(pathOf("state", repo), STORE_FILES[store])
+export function reservationsFile(repo: string, store: ReservationStore = "migration"): StateFile {
+  return stateFile(repo, STORE_FILES[store])
 }
 
-export function lockFile(repo: string): string {
-  return join(dirname(reservationsFile(repo)), "migration-reservations.lock")
+export function lockFile(repo: string): StateFile {
+  return stateFile(repo, "migration-reservations.lock")
 }
 
 function isReservation(value: unknown): value is Reservation {
@@ -84,13 +82,8 @@ function isReservation(value: unknown): value is Reservation {
 
 export function readReservations(repo: string, store: ReservationStore = "migration"): { list: Reservation[]; skipped: number } {
   const file = reservationsFile(repo, store)
-  let text: string
-  try {
-    text = readFileSync(file, "utf8")
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { list: [], skipped: 0 }
-    throw e
-  }
+  const text = savedText(file)
+  if (text === null) return { list: [], skipped: 0 }
   let parsed: unknown
   try {
     parsed = JSON.parse(text)
@@ -103,9 +96,7 @@ export function readReservations(repo: string, store: ReservationStore = "migrat
 }
 
 export function writeReservations(repo: string, list: Reservation[], store: ReservationStore = "migration"): void {
-  const file = reservationsFile(repo, store)
-  makeParent(file, repo)
-  writeFileAtomic(file, `${JSON.stringify({ reservations: list }, null, 2)}\n`)
+  saveText(reservationsFile(repo, store), `${JSON.stringify({ reservations: list }, null, 2)}\n`)
 }
 
 export function addedPaths(files: unknown): string[] {

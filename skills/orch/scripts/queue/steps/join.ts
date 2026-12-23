@@ -15,6 +15,7 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { handOverStatePath } from "../../lib/state-layout.ts"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { alive } from "../../lib/process.ts"
@@ -38,8 +39,9 @@ export const JOIN_DIR_ENV = "ORCH_QUEUE_JOIN_DIR"
 
 const STATUSES: readonly JoinStatus[] = ["pending", "merged", "declined", "held"]
 
-export function joinDir(stateDir: string, wrapperPid: number): string {
-  return join(stateDir, "queue-join", String(wrapperPid))
+// 자식 큐에 환경 변수로 넘기는 폴더라 경로를 그대로 쓴다. 넘기는 쪽이 PR 실행권을 쥔 동안에는 상태를 옮기지 않는다
+export function joinDir(repo: string, wrapperPid: number): string {
+  return handOverStatePath(repo, "queue-join", String(wrapperPid))
 }
 
 export function joinFile(dir: string, pr: number | string): string {

@@ -1,8 +1,5 @@
 // 루프와 머지 전 검사가 같은 HEAD 를 동시에 보더라도 댓글 확인과 등록을 한 번씩 한다.
 import { createHash } from "node:crypto"
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { DEFAULT_REVIEW_MAX_ROUNDS, type TrustedReviewBot } from "../../core/auto-merge.ts"
 import { botQuotaLogins, reviewQuotaReset } from "../../core/merge-readiness.ts"
 import { quotaStillActive } from "../pr/merge-readiness.ts"
@@ -10,7 +7,8 @@ import { GhRateLimit, ghRateLimitOnly } from "../github/gh-call.ts"
 import { github } from "../github/port.ts"
 import { oneLine } from "../output.ts"
 import { withOwnerLock } from "../owner-lock.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { savedText, saveText } from "../fs.ts"
+import { stateFile } from "../state-layout.ts"
 import { shQuote } from "../py.ts"
 import { RunDeadline } from "../proc.ts"
 import {
@@ -72,16 +70,10 @@ export function requestBotReview(
   const bot = bots.find((candidate) => candidate.requestComment)
   if (!bot) return { kind: "skip", reason: "요청 댓글(request_comment)을 설정한 믿는 봇이 없다" }
   const key = createHash("sha256").update(`${target.host}/${target.slug}/${target.number}`).digest("hex")
-  const file = join(pathOf("state", repo), "bot-review-requests", key)
+  const file = stateFile(repo, "bot-review-requests", key)
   try {
-    makeParent(file, repo)
-    return withOwnerLock(`${file}.lock`, () => {
-      let local: string[] = []
-      try {
-        local = readFileSync(file, "utf8").split("\n")
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-      }
+    return withOwnerLock(file.beside(".lock"), () => {
+      const local = savedText(file)?.split("\n") ?? []
       const snapshot = loadBotReviewSnapshot(repo, target, head)
       if (!snapshot.ok) return { kind: "failed", reason: snapshot.wait }
       if (!snapshot.open) return { kind: "skip", reason: "PR 이 열려 있지 않다" }
@@ -125,7 +117,7 @@ export function requestBotReview(
         const body = [bot.requestComment, "", marker, resumeLine].join("\n")
         const done = github().pulls.comment(target, target.number, body, { cwd: repo })
         if (!done.ok) return { kind: "failed", reason: `리뷰 요청 댓글 등록 실패: ${oneLine(done.failure.stderr || done.failure.stdout)}` }
-        writeFileAtomic(file, `${head}\n${resumeLine}`)
+        saveText(file, `${head}\n${resumeLine}`)
         return { kind: "posted" }
       }
       const started = (candidate: TrustedReviewBot) => (source === "gate" && !requested ? botReviewStarted(head, data, candidate, maxRounds) : botReviewRunning(head, data, candidate))
@@ -150,7 +142,7 @@ export function requestBotReview(
       const body = [bot.requestComment, "", marker, ...(detail ? [detail] : [])].join("\n")
       const done = github().pulls.comment(target, target.number, body, { cwd: repo })
       if (!done.ok) return { kind: "failed", reason: `리뷰 요청 댓글 등록 실패: ${oneLine(done.failure.stderr || done.failure.stdout)}` }
-      writeFileAtomic(file, detail ? `${head}\n${detail}` : head)
+      saveText(file, detail ? `${head}\n${detail}` : head)
       return { kind: "posted" }
     })
   } catch (error) {

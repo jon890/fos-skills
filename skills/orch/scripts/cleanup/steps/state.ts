@@ -110,7 +110,7 @@ function finishCandidates(repo: string, base: string, state: StepState, dir: str
     if (!pr || !closedPr(pr.state)) return []
     // 워크트리가 남아 있으면 정리가 다음에도 이 표시를 보고 마무리 누락을 판정한다.
     if (branches.size && (!pr.head || branches.has(pr.head))) return []
-    if (pidFileAlive(join(pathOf("queue", repo), `finish-${name}.pid`)) || existsSync(claimFile(repo, "finish", name))) return []
+    if (pidFileAlive(join(pathOf("queue", repo), `finish-${name}.pid`)) || claimFile(repo, "finish", name).read(existsSync)) return []
     return [file]
   })
 }
@@ -301,12 +301,12 @@ const VERIFICATION_DAYS = 30
 function sweepVerifications(ctx: StepContext, { now, cutoff }: { now: number; cutoff: number }, trash: (file: string, subdir: string) => void): void {
   const { repo, args, log } = ctx
   const verificationCutoff = now - VERIFICATION_DAYS * RETENTION_DAY_MS
-  const records = oldFiles(verificationDir(repo), /^[0-9a-f]{32}\.json$/, Math.max(cutoff, verificationCutoff)).flatMap(({ file, mtime }) => {
+  const records = oldFiles(String(verificationDir(repo)), /^[0-9a-f]{32}\.json$/, Math.max(cutoff, verificationCutoff)).flatMap(({ file, mtime }) => {
     try {
       const data: unknown = JSON.parse(readFileSync(file, "utf8"))
       const branch = isObject(data) && typeof data.branch === "string" ? data.branch : ""
       const read = readVerification(repo, branch)
-      if (verificationFile(repo, branch) !== file || !read.ok || !read.events?.length || hasUnlinked(read.events)) return []
+      if (String(verificationFile(repo, branch)) !== file || !read.ok || !read.events?.length || hasUnlinked(read.events)) return []
       if (mtime >= (read.events.every((event) => event.type === "merge") ? cutoff : verificationCutoff)) return []
       return [{ file, branch, events: read.events, prs: [...new Set(read.events.flatMap((event) => event.pr ?? []))] }]
     } catch {

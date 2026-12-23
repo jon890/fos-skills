@@ -304,6 +304,8 @@ function enter(root: string, place: StatePlace, write: boolean, waitMs: number):
     try {
       mark = createMark(gate)
     } catch (error) {
+      // orch 루트 자리가 폴더가 아니면 읽을 상태가 없다
+      if (!write && codeOf(error) === "ENOTDIR") return null
       if (codeOf(error) === "ENOENT") {
         if (!write && !STATE_ROOT_NAMES.some((name) => existsSync(join(root, name)))) return null
         // 저장소가 사라졌으면 그 안의 상태 폴더로 저장소를 다시 만들지 않는다
@@ -345,6 +347,7 @@ const openSections = new Map<string, Layout>()
 function section<T>(place: StatePlace, write: boolean, work: (state: StateSection) => T, options: SectionOptions, root = rootOf(place)): T {
   const outer = openSections.get(root)
   const mark = outer ? null : enter(root, place, write, options.waitMs ?? defaultWaitMs)
+  const given: string[] = []
   try {
     const layout = outer ?? layoutAt(root)
     if (mark !== null) openSections.set(root, layout)
@@ -353,7 +356,9 @@ function section<T>(place: StatePlace, write: boolean, work: (state: StateSectio
         if (folderOf(name) === null) throw new Error(`상태 표에 없는 이름: ${name}. lib/state-layout.ts 의 STATE_FOLDERS 에 더한다`)
         const base = baseOf(root, layout, name)
         if (write && mkdirSync(base, { recursive: true }) !== undefined) ignoreRoot(place)
-        return join(base, name, ...rest)
+        const path = join(base, name, ...rest)
+        given.push(path)
+        return path
       },
       get exists() {
         return kindOf(join(root, layout === "old" ? OLD_DIR : NEW_DIR)) === "dir"
@@ -361,7 +366,7 @@ function section<T>(place: StatePlace, write: boolean, work: (state: StateSectio
       layout,
     })
     if (result instanceof Promise) throw new Error("상태 구간의 콜백은 동기여야 한다")
-    if (typeof result === "string" && (result.startsWith(join(root, OLD_DIR) + sep) || result.startsWith(join(root, NEW_DIR) + sep))) {
+    if (typeof result === "string" && given.some((path) => result === path || result.startsWith(path + sep))) {
       throw new Error("상태 경로를 구간 밖으로 내보냈다. 다른 프로세스에 넘길 때만 handOverStatePath 를 쓴다")
     }
     return result
@@ -381,6 +386,11 @@ export function writeState<T>(place: StatePlace, work: (state: StateSection) => 
   return section(place, true, work, options)
 }
 
+function withSuffix(name: StateName, rest: string[], suffix: string): [StateName, ...string[]] {
+  if (rest.length === 0) return [`${name}${suffix}` as StateName]
+  return [name, ...rest.slice(0, -1), `${rest.at(-1)}${suffix}`]
+}
+
 // 상태 파일의 손잡이(lib/fs.ts 의 StateFile). 쓸 때마다 구간을 새로 열어 지금 경로를 받는다.
 // orch 루트는 만들 때 한 번만 구한다. 프로세스가 끝날 때 잠금을 놓는 코드는 git 을 부를 수 없다
 export function stateFile(place: StatePlace, name: StateName, ...rest: string[]): StateFile {
@@ -388,6 +398,7 @@ export function stateFile(place: StatePlace, name: StateName, ...rest: string[])
   return {
     read: (work) => section(place, false, (state) => work(state.at(name, ...rest)), {}, root),
     write: (work) => section(place, true, (state) => work(state.at(name, ...rest)), {}, root),
+    beside: (suffix) => stateFile(place, ...withSuffix(name, rest, suffix)),
     toString() {
       try {
         return handOverStatePath({ root }, name, ...rest)

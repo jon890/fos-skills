@@ -10,13 +10,12 @@
 
 import { createHash, randomUUID } from "node:crypto"
 import { readdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { hasUnlinked, hasVerification, lastMerge, linkEvents, parseVerification, receiveEvents, renderVerification, sameEvents } from "../../core/verification.ts"
 import type { BranchPull, BranchRecord, VerificationEvent } from "../../core/verification.ts"
 import { handedOver } from "../distribution/handoff-records.ts"
 import { withOwnerLock } from "../owner-lock.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { jsonOf, saveText } from "../fs.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import { branchPulls } from "./pulls.ts"
 
 const LOCK_WAIT_MS = 30_000
@@ -24,12 +23,12 @@ const LOCK_WAIT_MS = 30_000
 const MERGE_CHECKS = 3
 const MERGE_CHECK_MS = 5_000
 
-export function verificationDir(repo: string): string {
-  return join(pathOf("state", repo), "verifications")
+export function verificationDir(repo: string): StateFile {
+  return stateFile(repo, "verifications")
 }
 
-export function verificationFile(repo: string, branch: string): string {
-  return join(verificationDir(repo), `${createHash("sha256").update(branch).digest("hex").slice(0, 32)}.json`)
+export function verificationFile(repo: string, branch: string): StateFile {
+  return stateFile(repo, "verifications", `${createHash("sha256").update(branch).digest("hex").slice(0, 32)}.json`)
 }
 
 // events 가 null 이면 기록이 없다
@@ -37,13 +36,15 @@ export type VerificationRead = { ok: true; events: VerificationEvent[] | null } 
 
 export function readVerification(repo: string, branch: string): VerificationRead {
   const file = verificationFile(repo, branch)
-  let raw: string
-  try {
-    raw = readFileSync(file, "utf8")
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code
-    return code === "ENOENT" ? { ok: true, events: null } : { ok: false, error: `독립 검증 기록을 읽지 못했다(${code ?? "알 수 없음"}): ${file}` }
-  }
+  const raw = file.read((path): string | VerificationRead => {
+    try {
+      return readFileSync(path, "utf8")
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      return code === "ENOENT" ? { ok: true, events: null } : { ok: false, error: `독립 검증 기록을 읽지 못했다(${code ?? "알 수 없음"}): ${path}` }
+    }
+  })
+  if (typeof raw !== "string") return raw
   const parsed = parseVerification(raw, branch)
   return parsed.ok ? parsed : { ok: false, error: `독립 검증 기록이 깨졌다(${parsed.error}): ${file}` }
 }
@@ -60,16 +61,15 @@ type OpenRecord = LockedRecord & { save: (next: readonly VerificationEvent[]) =>
 
 function withRecord<T>(repo: string, branch: string, work: (record: OpenRecord) => T, waitMs = LOCK_WAIT_MS): T {
   const file = verificationFile(repo, branch)
-  makeParent(file, repo)
   return withOwnerLock(
-    `${file}.lock`,
+    file.beside(".lock"),
     () => {
       const read = readVerification(repo, branch)
       if (!read.ok) throw new Error(read.error)
       const record: OpenRecord = {
         events: read.events,
         save(next) {
-          writeFileAtomic(file, renderVerification(branch, next))
+          saveText(file, renderVerification(branch, next))
           record.events = [...next]
         },
         append(...added) {
@@ -126,25 +126,27 @@ const records = (repo: string): BranchRecord[] => verificationRecords(repo).reco
 
 // 저장된 기록 전부. errors 는 읽지 못한 파일마다 한 줄이다
 export function verificationRecords(repo: string): { records: BranchRecord[]; errors: string[] } {
-  let names: string[]
-  try {
-    names = readdirSync(verificationDir(repo))
-  } catch (error) {
-    const { code } = error as NodeJS.ErrnoException
-    return { records: [], errors: code === "ENOENT" ? [] : [`독립 검증 기록 폴더를 읽지 못했다(${code ?? "알 수 없음"}): ${verificationDir(repo)}`] }
-  }
+  const names = verificationDir(repo).read((dir): string[] | { error: string | null } => {
+    try {
+      return readdirSync(dir)
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException
+      return { error: code === "ENOENT" ? null : `독립 검증 기록 폴더를 읽지 못했다(${code ?? "알 수 없음"}): ${dir}` }
+    }
+  })
+  if (!Array.isArray(names)) return { records: [], errors: names.error === null ? [] : [names.error] }
   const found: BranchRecord[] = []
   const errors: string[] = []
   for (const name of names.filter((entry) => entry.endsWith(".json"))) {
-    try {
-      const { branch } = JSON.parse(readFileSync(join(verificationDir(repo), name), "utf8")) as { branch?: unknown }
-      if (typeof branch !== "string") throw new Error("branch 가 없다")
-      const read = readVerification(repo, branch)
-      if (!read.ok) errors.push(read.error)
-      else if (read.events) found.push({ branch, events: read.events })
-    } catch {
-      errors.push(`독립 검증 기록이 깨졌다: ${join(verificationDir(repo), name)}`)
+    const file = stateFile(repo, "verifications", name)
+    const branch = (jsonOf(file) as { branch?: unknown } | null)?.branch
+    if (typeof branch !== "string") {
+      errors.push(`독립 검증 기록이 깨졌다: ${file}`)
+      continue
     }
+    const read = readVerification(repo, branch)
+    if (!read.ok) errors.push(read.error)
+    else if (read.events) found.push({ branch, events: read.events })
   }
   return { records: found, errors }
 }

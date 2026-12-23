@@ -107,10 +107,9 @@
 //     오류 이유는 `; ` 로 이어 errors 의 auto-merge 에 둔다(errors.ts 머리 주석의 「오류 줄 억제」). 바꿀 수 있는 명령은 orch-loop.ts 머리 주석의 「환경 변수」 의
 //     MERGE_WITH_FINISH, THREADS_CMD, PS 다.
 
-import { closeSync, existsSync, openSync, readFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { closeSync, openSync, readFileSync } from "node:fs"
+import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { currentChecks } from "../../core/checks.ts"
 import { isObject } from "../../core/json.ts"
 import type { Fact, Facts } from "../../core/merge-readiness.ts"
@@ -128,7 +127,9 @@ import { git } from "../../lib/git.ts"
 import { checkReadiness, defaultThreadsCmd, readReadinessBoard } from "../../lib/pr/merge-readiness.ts"
 import type { PrTarget } from "../../lib/pr/merge-readiness.ts"
 import { specTargets } from "../../lib/pr/spec-targets.ts"
-import { makeParent, pathOf } from "../../lib/paths.ts"
+import { makeParent } from "../../lib/paths.ts"
+import { jsonOf, saveText } from "../../lib/fs.ts"
+import { stateFile, type StateFile } from "../../lib/state-layout.ts"
 import { launchDetached, run as runSync, scriptCommand } from "../../lib/proc.ts"
 import { endedInLimitWait } from "../../lib/queue/limit-wait.ts"
 import { turnLine } from "../../lib/queue/queue-turn.ts"
@@ -179,8 +180,18 @@ type AutoMergeState = {
 // basis 는 리뷰 판정의 통과 근거다. 큐를 걸 때 AUTO-MERGE-BASIS 줄로 로그에 남긴다
 type Candidate = { pr: OwnPr; run: string; migrations: Migration[]; basis: string }
 
-function autoMergeFile(repo: string): string {
-  return join(pathOf("state", repo), "auto-merge.json")
+function autoMergeFile(repo: string): StateFile {
+  return stateFile(repo, "auto-merge.json")
+}
+
+// 띄울 큐의 표준 출력을 쓸 로그. 큐가 이어 쓰는 동안에는 상태를 옮기지 않는다
+function openQueueLog(repo: string, suffix = ""): { log: string; fd: number } {
+  const file = stateFile(repo, "auto-merge", `${iso().replace(/[-:]/g, "").replace(/\.\d+/, "")}${suffix}.log`)
+  const fd = file.write((path) => {
+    makeParent(path, repo)
+    return openSync(path, "a")
+  })
+  return { log: String(file), fd }
 }
 
 // 형식이 맞는 항목만 남긴다
@@ -197,13 +208,8 @@ function queueRecord(value: unknown): QueueRecord | null {
 }
 
 // 파일이 없거나 깨졌으면 빈 기록이다
-function readAutoMerge(file: string): AutoMergeState {
-  let parsed: unknown = null
-  try {
-    parsed = JSON.parse(readFileSync(file, "utf8"))
-  } catch {
-    // 없거나 깨졌다
-  }
+function readAutoMerge(file: StateFile): AutoMergeState {
+  const parsed = jsonOf(file)
   const raw = isObject(parsed) ? parsed : {}
   const text = (entry: unknown) => typeof entry === "string"
   return {
@@ -228,12 +234,6 @@ function isJoinRecord(value: unknown): value is JoinRecord {
     typeof value.head === "string" &&
     typeof value.at === "string"
   )
-}
-
-// lib/coordinator/loop.ts 의 replace 와 같다. 옆 파일에 쓰고 rename 한다
-function writeAutoMerge(file: string, repo: string, state: AutoMergeState): void {
-  if (!existsSync(file)) makeParent(file, repo)
-  writeFileAtomic(file, `${JSON.stringify(state, null, 1)}\n`)
 }
 
 // 이번 틱의 내 열린 PR 이 아닌 PR 의 항목을 지운다(머리 주석의 「자동 머지」 1)
@@ -521,7 +521,7 @@ async function autoMerge(ctx: StepContext, mine: OwnPr[], names: Map<number, str
     failed = false
   } finally {
     try {
-      writeAutoMerge(file, ctx.repo, state)
+      saveText(file, `${JSON.stringify(state, null, 1)}\n`)
     } catch (e) {
       log(`orch-loop: state/auto-merge.json 을 쓰지 못했다: ${oneLine(e)}`)
       if (!failed) errors.add(`state/auto-merge.json 을 쓰지 못했다: ${oneLine(e)}`)
@@ -543,7 +543,7 @@ function notifyAutoMerge(ctx: Context, kind: string, pr: number | null, text: st
 }
 
 // 준비된 PR 을 도는 큐에 넘긴다(머리 주석의 「넘김」)
-async function joinRunning(ctx: Context, state: AutoMergeState, queue: QueueRecord, ready: Candidate[], logs: string, errors: Set<string>): Promise<void> {
+async function joinRunning(ctx: Context, state: AutoMergeState, queue: QueueRecord, ready: Candidate[], errors: Set<string>): Promise<void> {
   for (const c of ready) if (c.migrations.length > 0) log(`AUTO-MERGE-WAIT #${c.pr.number} 마이그레이션을 더해 도는 큐에 넘기지 않는다`)
   const plain = ready
     .filter((c) => c.migrations.length === 0)
@@ -559,9 +559,7 @@ async function joinRunning(ctx: Context, state: AutoMergeState, queue: QueueReco
   for (const c of plain) {
     const n = c.pr.number
     const args = ["--repo", ctx.repo, "--run", queue.run, "--join", String(queue.pid), "--join-head", c.pr.head, String(n)]
-    const joinLog = join(logs, `${iso().replace(/[-:]/g, "").replace(/\.\d+/, "")}-join-${n}.log`)
-    makeParent(joinLog, ctx.repo)
-    const fd = openSync(joinLog, "a")
+    const { log: joinLog, fd } = openQueueLog(ctx.repo, `-join-${n}`)
     let launched: Awaited<ReturnType<typeof launchDetached>>
     try {
       launched = await launchDetached(scriptCommand(process.env.MERGE_WITH_FINISH || scriptPath("merge-with-finish"), args), ctx.repo, fd)
@@ -592,7 +590,6 @@ async function autoMergeStep(
 ): Promise<void> {
   // 1. 지난 항목
   pruneAutoMerge(state, new Set(mine.map((pr) => String(pr.number))))
-  const logs = join(pathOf("state", ctx.repo), "auto-merge")
 
   // 2. 앞선 큐와 도는 큐
   const listed = processes()
@@ -671,7 +668,7 @@ async function autoMergeStep(
   }
 
   if (joining) {
-    await joinRunning(ctx, state, joining, ready, logs, errors)
+    await joinRunning(ctx, state, joining, ready, errors)
     return
   }
 
@@ -787,9 +784,7 @@ async function autoMergeStep(
     const command = commands.get(n)
     args.push(command ? `${n}:${command}` : String(n))
   }
-  const queueLog = join(logs, `${iso().replace(/[-:]/g, "").replace(/\.\d+/, "")}.log`)
-  makeParent(queueLog, ctx.repo)
-  const fd = openSync(queueLog, "a")
+  const { log: queueLog, fd } = openQueueLog(ctx.repo)
   let launched: Awaited<ReturnType<typeof launchDetached>>
   try {
     launched = await launchDetached(scriptCommand(process.env.MERGE_WITH_FINISH || scriptPath("merge-with-finish"), args), ctx.repo, fd)

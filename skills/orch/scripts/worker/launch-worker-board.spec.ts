@@ -249,9 +249,10 @@ describe("before-launch 와 worker-launched", () => {
   })
 
   test("worker-launched 를 내다 예외가 나도 LAUNCHED 뒤라 0 이고 이유를 stderr 에 남긴다", async () => {
-    // state 자리에 파일이 있어 이벤트 실행기가 기록과 잠금을 쓰지 못한다. 설정 오류가 아닌 예외다
+    // 이벤트 잠금 폴더 자리에 파일이 있어 이벤트 실행기가 잠금을 쓰지 못한다. 설정 오류가 아닌 예외다
     handler("worker-launched", () => ({ code: 0 }))
-    writeFileSync(join(proj, ".orch/state"), "")
+    mkdirSync(join(proj, ".orch/state"), { recursive: true })
+    writeFileSync(join(proj, ".orch/state/hooks"), "")
     state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
     const r = await launchNew()
     assert.equal(r.code, 0, both(r))

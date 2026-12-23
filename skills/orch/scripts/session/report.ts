@@ -47,6 +47,7 @@ import { boardApprovalReader } from "../lib/board-queries/board-approval-view.ts
 import { readRequestReport, requestsDir, type RequestRecord } from "../lib/coordinator/requests.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
 import { pathOf } from "../lib/paths.ts"
+import { stateFile } from "../lib/state-layout.ts"
 import { feedbackRepos, pendingFeedback, type FeedbackRepo } from "../lib/records/feedback-loop.ts"
 import { nightDate } from "../lib/records/night-log.ts"
 import { KNOWLEDGE_CRITERIA, SOURCE_EXAMPLE, UNMOVED_PREFIX } from "../core/knowledge-harvest.ts"
@@ -214,33 +215,34 @@ function mergedLines(items: DoneItem[], stamps: MergedStamp[], finishNumbers: Se
 
 // 머지 확인 시각. 폴더가 없으면 빈 목록이고, 폴더가 아니거나 시각을 읽지 못하면 error 다
 function readMerged(repo: string): { stamps: MergedStamp[]; error: string | null } {
-  const dir = join(pathOf("state", repo), "merged-at")
-  let names: string[]
-  try {
-    if (!existsSync(dir)) return { stamps: [], error: null }
-    if (!lstatSync(dir).isDirectory()) return { stamps: [], error: "머지 시각 폴더가 폴더가 아니다" }
-    names = readdirSync(dir)
-  } catch (error) {
-    return { stamps: [], error: message(error) }
-  }
-  const stamps: MergedStamp[] = []
-  const problems: string[] = []
-  for (const name of names) {
-    if (!MERGED_NAME.test(name)) continue
+  return stateFile(repo, "merged-at").read((dir) => {
+    let names: string[]
     try {
-      const file = join(dir, name)
-      if (!lstatSync(file).isFile()) continue
-      const text = readFileSync(file, "utf8").trim()
-      if (Number.isNaN(new Date(text).getTime())) {
-        problems.push(`${name}: 시각이 아니다`)
-        continue
-      }
-      stamps.push({ number: Number(name), at: text })
+      if (!existsSync(dir)) return { stamps: [], error: null }
+      if (!lstatSync(dir).isDirectory()) return { stamps: [], error: "머지 시각 폴더가 폴더가 아니다" }
+      names = readdirSync(dir)
     } catch (error) {
-      problems.push(`${name}: ${message(error)}`)
+      return { stamps: [], error: message(error) }
     }
-  }
-  return { stamps, error: problems.length > 0 ? problems.join(", ") : null }
+    const stamps: MergedStamp[] = []
+    const problems: string[] = []
+    for (const name of names) {
+      if (!MERGED_NAME.test(name)) continue
+      try {
+        const file = join(dir, name)
+        if (!lstatSync(file).isFile()) continue
+        const text = readFileSync(file, "utf8").trim()
+        if (Number.isNaN(new Date(text).getTime())) {
+          problems.push(`${name}: 시각이 아니다`)
+          continue
+        }
+        stamps.push({ number: Number(name), at: text })
+      } catch (error) {
+        problems.push(`${name}: ${message(error)}`)
+      }
+    }
+    return { stamps, error: problems.length > 0 ? problems.join(", ") : null }
+  })
 }
 
 // 확인 전이나 다시 쓴 마무리 로그가 있는 번호. 시각은 보지 않는다. 폴더가 없으면 빈 집합이고, 읽지 못하면 error 다

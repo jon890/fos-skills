@@ -3,8 +3,8 @@ import { readFileSync, statSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path"
 import { acquireLock, releaseLock } from "../coordinator/events.ts"
-import { atomicWrite, realPath } from "../fs.ts"
-import { ensure, pathOf } from "../paths.ts"
+import { atomicWrite, realPath, savedText } from "../fs.ts"
+import { stateFile } from "../state-layout.ts"
 import { outsideFences } from "../spec/common-rules.ts"
 import { changeFiles, ownedPaths, planDirectory, planReferences } from "../spec/dispatch-plan.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
@@ -160,30 +160,27 @@ export type WorkAssignment = {
 }
 
 export function workAssignments(repo: string): WorkAssignment[] {
-  try {
-    const rows: unknown = JSON.parse(readFileSync(join(pathOf("state", repo), "work-assignments.json"), "utf8"))
-    if (!Array.isArray(rows) || rows.some((row) => !row || typeof row.work_id !== "string" || !Array.isArray(row.tasks) || !Array.isArray(row.dispatches))) throw new Error("최초 배정 기록 형식 오류")
-    return rows
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
-    throw error
-  }
+  const text = savedText(stateFile(repo, "work-assignments.json"))
+  if (text === null) return []
+  const rows: unknown = JSON.parse(text)
+  if (!Array.isArray(rows) || rows.some((row) => !row || typeof row.work_id !== "string" || !Array.isArray(row.tasks) || !Array.isArray(row.dispatches))) throw new Error("최초 배정 기록 형식 오류")
+  return rows
 }
 
 async function update<T>(repo: string, change: (rows: WorkAssignment[]) => T): Promise<T> {
-  const dir = ensure("state", repo)
-  const lock = join(dir, "work-assignments.lock")
+  const lock = stateFile(repo, "work-assignments.lock")
   if (!(await acquireLock(lock, Date.now() + 5000))) throw new Error("최초 배정 기록 잠금 시간 초과")
   try {
     const rows = workAssignments(repo)
     const result = change(rows)
-    const file = join(dir, "work-assignments.json")
-    try {
-      writeFileSync(file, "[]\n", { flag: "wx" })
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-    }
-    atomicWrite(file, JSON.stringify(rows, null, 2) + "\n")
+    stateFile(repo, "work-assignments.json").write((file) => {
+      try {
+        writeFileSync(file, "[]\n", { flag: "wx" })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+      }
+      atomicWrite(file, JSON.stringify(rows, null, 2) + "\n")
+    })
     return result
   } finally {
     releaseLock(lock)

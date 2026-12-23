@@ -14,14 +14,12 @@
 //
 // 조회 결과의 PR 은 `gh pr list --json` 과 같은 꼴(author 는 { login })이다. 판정은 부르는 쪽이 한다.
 
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { isObject } from "../../core/json.ts"
-import { existsSync, mkdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
 import { apiTarget } from "../github/gh.ts"
 import { parseNumbers, PR_STATES, validPrs } from "../github/pr-queries.ts"
-import { ensure, pathOf } from "../paths.ts"
+import { jsonOf, saveText } from "../fs.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 
 export type Pr = Record<string, unknown> & { number: number; state: string }
 export type Listed = { ok: boolean; prs: Pr[] }
@@ -161,27 +159,18 @@ export class PrLookup {
 
 type MergedEntry = { tip: string; pr: Pr }
 
-function mergedFile(repo: string): string {
-  return join(pathOf("state", repo), MERGED_FILE)
+function mergedFile(repo: string): StateFile {
+  return stateFile(repo, MERGED_FILE)
 }
 
 function readMerged(repo: string): Record<string, MergedEntry> {
-  try {
-    const file = mergedFile(repo)
-    if (!existsSync(file)) return {}
-    const data: unknown = JSON.parse(readFileSync(file, "utf8"))
-    return isObject(data) ? (data as Record<string, MergedEntry>) : {}
-  } catch {
-    return {}
-  }
+  const data = jsonOf(mergedFile(repo))
+  return isObject(data) ? (data as Record<string, MergedEntry>) : {}
 }
 
 function writeMerged(repo: string, entries: Record<string, MergedEntry>): void {
   try {
-    const dir = ensure("state", repo)
-    mkdirSync(dir, { recursive: true })
-    const file = join(dir, MERGED_FILE)
-    writeFileAtomic(file, `${JSON.stringify(entries)}\n`)
+    saveText(mergedFile(repo), `${JSON.stringify(entries)}\n`)
   } catch {
     // 캐시를 남기지 못하면 다음 실행이 gh 로 다시 읽을 뿐이다
   }

@@ -19,12 +19,13 @@ import { mkdirSync, readdirSync, rmdirSync, rmSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { LEFTOVER, LEFTOVER_MS, peek, reclaimDead, tryTake } from "../owner-lock.ts"
 import type { Seen } from "../owner-lock.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { asStateFile, type StateFile } from "../fs.ts"
+import { stateFile } from "../state-layout.ts"
 import { alive, identity } from "../process.ts"
 
 export type ClaimKind = "queue" | "finish"
 export type Holder = { pid: number; at: string; note: string }
-export type Claim = { file: string; owner: string; token: string }
+export type Claim = { file: StateFile; owner: string; token: string }
 export type Take =
   | { kind: "taken"; claim: Claim }
   // 내 token 이나 물려받은 token 의 실행권이 이미 있다. 놓는 것은 처음 잡은 쪽이다
@@ -46,8 +47,8 @@ export function prNumber(pr: string | number): string {
   return Number.isSafeInteger(n) && n >= 0 ? String(n) : String(pr)
 }
 
-export function claimFile(repo: string, kind: ClaimKind, pr: string | number): string {
-  return join(pathOf("state", repo), "pr-claims", `${kind}-${prNumber(pr)}`)
+export function claimFile(repo: string, kind: ClaimKind, pr: string | number): StateFile {
+  return stateFile(repo, "pr-claims", `${kind}-${prNumber(pr)}`)
 }
 
 type Owner = { pid: number; identity: string; token: string; at: string; note: string }
@@ -90,7 +91,7 @@ export function holderLiveness(ownerText: string, probe: HolderProbe = REAL_PROB
 }
 
 // 기다리지 않고 한 번 잡는다. token 은 이 프로세스가 잡는 실행권에 함께 쓸 값, inherit 는 부모가 넘긴 token 이다
-export function takeClaim(file: string, opts: { note?: string; token?: string; inherit?: string } = {}): Take {
+export function takeClaim(at: string | StateFile, opts: { note?: string; token?: string; inherit?: string } = {}): Take {
   let own: string | null
   try {
     own = identity(process.pid)
@@ -100,21 +101,24 @@ export function takeClaim(file: string, opts: { note?: string; token?: string; i
   if (!own) return { kind: "unknown", reason: "이 프로세스의 시작 시각과 명령줄을 읽지 못했다" }
   const token = opts.token ?? newToken()
   const owner = JSON.stringify({ pid: process.pid, identity: own, token, at: new Date().toISOString(), note: opts.note ?? "" })
-  mkdirSync(dirname(file), { recursive: true })
+  const file = asStateFile(at)
+  const attempt = (path: string): Seen | "retry" | null => {
+    mkdirSync(dirname(path), { recursive: true })
+    if (!tryTake(path, owner, newToken())) return peek(path) ?? "retry"
+    sweepClaims(dirname(path))
+    return null
+  }
   for (let i = 0; i < TAKE_TRIES; i++) {
-    if (tryTake(file, owner, newToken())) {
-      sweepClaims(dirname(file))
-      return { kind: "taken", claim: { file, owner, token } }
-    }
-    const seen = peek(file)
-    if (seen === null) continue
+    const seen = file.write(attempt)
+    if (seen === null) return { kind: "taken", claim: { file, owner, token } }
+    if (seen === "retry") continue
     const holder = parseOwner(seen.owner)
     if (holder && (holder.token === token || holder.token === opts.inherit)) return { kind: "mine" }
     const state = liveness(holder)
     if (state === "live") return { kind: "held", holder: { pid: holder!.pid, at: holder!.at, note: holder!.note } }
     if (state !== "dead") return { kind: "unknown", reason: state.unknown }
     // 내가 옮기지 못했으면 다른 쪽이 먼저 회수했다. 다시 보면 새 주인이 보인다
-    reclaimDead(file, seen)
+    file.write((path) => reclaimDead(path, seen))
   }
   return { kind: "unknown", reason: `실행권을 잡지도 쥔 쪽을 확인하지도 못했다: ${file}` }
 }
@@ -122,26 +126,31 @@ export function takeClaim(file: string, opts: { note?: string; token?: string; i
 // 놓을 때는 다른 쪽이 죽은 실행권을 회수할 때 쓸 묘비 이름과 같은 이름으로 옮기고 바로 지우지 않는다.
 // 바로 지우면 앞 주인의 묘비가 없어, 놓기 전에 이 실행권을 읽은 쪽이 새 주인의 실행권을 옮긴다(PR 568 리뷰).
 // 묘비가 있으면 그쪽의 rename 이 실패한다. 남은 묘비는 한 시간 뒤 sweepClaims 가 지운다
-function releaseOwned(file: string, owner: string): void {
-  const seen = peek(file)
-  if (seen && seen.owner === owner) reclaimDead(file, seen)
+function releaseOwned(file: StateFile, owner: string): void {
+  file.read((path) => {
+    const seen = peek(path)
+    if (seen && seen.owner === owner) reclaimDead(path, seen)
+  })
 }
 
 export function releaseClaim(claim: Claim): void {
   releaseOwned(claim.file, claim.owner)
   // 비었으면 폴더도 지운다. 잡는 쪽의 임시 디렉터리가 이 폴더 안에 있어, 잡는 중에는 비지 않는다
-  try {
-    rmdirSync(dirname(claim.file))
-  } catch {
-    /* 다른 실행권이 있다 */
-  }
+  claim.file.read((path) => {
+    try {
+      rmdirSync(dirname(path))
+    } catch {
+      /* 다른 실행권이 있다 */
+    }
+  })
 }
 
 // token 으로 쥔 실행권을 놓는다. 머지 큐가 보류로 뺀 PR 을 큐가 끝나기 전에 다시 걸 수 있게 하는 데 쓴다.
 // 부모(merge-with-finish.ts)가 잡은 실행권도 token 을 물려받은 자식 큐가 놓을 수 있다. 그 뒤 다른 쪽이 잡은 실행권은 owner 가 달라
 // 부모가 끝날 때의 releaseClaim 이 건드리지 않는다
-export function releaseByToken(file: string, tokens: string[]): void {
-  const seen = peek(file)
+export function releaseByToken(at: string | StateFile, tokens: string[]): void {
+  const file = asStateFile(at)
+  const seen = file.read((path) => peek(path))
   const holder = seen ? parseOwner(seen.owner) : null
   if (seen && holder && tokens.includes(holder.token)) releaseOwned(file, seen.owner)
 }
@@ -183,8 +192,6 @@ export function claimPrs(repo: string, kind: ClaimKind, prs: string[], opts: { n
   const token = opts.token ?? newToken()
   const claims: Claim[] = []
   const ordered = [...new Set(prs.map(prNumber))].sort((a, b) => Number(a) - Number(b))
-  // 폴더를 만들고 git 이 orch 루트를 무시하게 한다
-  makeParent(claimFile(repo, kind, ordered[0] ?? "0"), repo)
   for (const pr of ordered) {
     const taken = takeClaim(claimFile(repo, kind, pr), { ...opts, token })
     if (taken.kind === "taken") claims.push(taken.claim)

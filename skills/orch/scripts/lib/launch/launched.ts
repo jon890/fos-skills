@@ -27,12 +27,12 @@
 // 동점 키가 없으면 디렉터리 읽기 순서가 순서를 정해 실행마다 최신이 달라진다.
 
 import type { Generation } from "../accounts/model-generation.ts"
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { realPath } from "../fs.ts"
+import { namesIn, realPath, textOf } from "../fs.ts"
 import { git } from "../git.ts"
-import { ensure, pathOf } from "../paths.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 
 export type CandidateOverride = {
   row: string | null
@@ -99,27 +99,31 @@ function newerFirst(a: { at: number; name: string }, b: { at: number; name: stri
   return b.at - a.at || (a.name < b.name ? 1 : a.name > b.name ? -1 : 0)
 }
 
-// 읽기와 지우기는 폴더를 만들지 않는다. create 일 때만 state 폴더를 만들고 git 이 무시하게 한다
-function fileOf(repo: string, dispatch: string, create = false): string | null {
+const dirOf = (repo: string): StateFile => stateFile(repo, DIR)
+
+function fileOf(repo: string, dispatch: string): StateFile | null {
   // dispatch id 가 경로 조각이 되므로 한 단계 이름일 때만 쓴다
   if (!/^[\w.-]+$/.test(dispatch) || dispatch.startsWith(".")) return null
-  return join(create ? ensure("state", repo) : pathOf("state", repo), DIR, `${dispatch}.json`)
+  return stateFile(repo, DIR, `${dispatch}.json`)
 }
 
 export function recordLaunch(repo: string, launch: Launch): void {
-  const file = fileOf(repo, launch.dispatch, true)
+  const file = fileOf(repo, launch.dispatch)
   if (!file) throw new Error(`dispatch id 를 파일 이름으로 쓸 수 없다: ${launch.dispatch}`)
-  mkdirSync(join(file, ".."), { recursive: true })
   const forked = launch.base && !launch.base_commit && existsSync(join(launch.worktree, ".git")) ? git(launch.worktree, ["merge-base", `origin/${launch.base}`, "HEAD"]) : null
   if (forked?.code === 0 && forked.stdout.trim()) launch = { ...launch, base_commit: forked.stdout.trim() }
-  writeFileAtomic(file, `${JSON.stringify({ ...launch, worktree: realPath(launch.worktree) })}\n`)
+  file.write((path) => {
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileAtomic(path, `${JSON.stringify({ ...launch, worktree: realPath(launch.worktree) })}\n`)
+  })
 }
 
 export function readLaunch(repo: string, dispatch: string): Launch | null {
   const file = fileOf(repo, dispatch)
-  if (!file) return null
+  const saved = file && textOf(file)
+  if (saved === null) return null
   try {
-    const data: unknown = JSON.parse(readFileSync(file, "utf8"))
+    const data: unknown = JSON.parse(saved)
     if (typeof data !== "object" || data === null) return null
     const v = data as Record<string, unknown>
     if (v.dispatch !== dispatch || typeof v.worktree !== "string") return null
@@ -212,61 +216,46 @@ export function readLaunch(repo: string, dispatch: string): Launch | null {
 // 기록 파일은 있는데 읽지 못하거나 형식이 다른가. 기록이 없는 worker 와 구분한다
 export function launchUnreadable(repo: string, dispatch: string): boolean {
   const file = fileOf(repo, dispatch)
-  return file !== null && existsSync(file) && readLaunch(repo, dispatch) === null
+  return file !== null && file.read(existsSync) && readLaunch(repo, dispatch) === null
 }
 
 export function forgetLaunch(repo: string, dispatch: string): void {
   const file = fileOf(repo, dispatch)
-  if (file) rmSync(file, { force: true })
+  file?.read((path) => rmSync(path, { force: true }))
 }
 
 export function launchesAt(repo: string, worktree: string): Launch[] {
   const target = realPath(worktree)
-  let names: string[]
-  try {
-    names = readdirSync(join(pathOf("state", repo), DIR))
-  } catch {
-    return []
-  }
-  const found: Launch[] = []
-  for (const name of names) {
-    if (!name.endsWith(".json")) continue
-    const launch = readLaunch(repo, name.slice(0, -".json".length))
-    if (launch && (launch.worktree === target || launch.worktree === worktree)) found.push(launch)
-  }
-  return found
+  return dirOf(repo).read(() => {
+    const found: Launch[] = []
+    for (const name of namesIn(dirOf(repo))) {
+      if (!name.endsWith(".json")) continue
+      const launch = readLaunch(repo, name.slice(0, -".json".length))
+      if (launch && (launch.worktree === target || launch.worktree === worktree)) found.push(launch)
+    }
+    return found
+  })
 }
 
 // 이력 도입 전 ready Task 도 이어 띄울 수 있게 정리용 기록에서 가장 최근 dispatch 를 찾는다.
 export function latestTaskLaunch(repo: string, task: string): Launch | null {
-  const dir = join(pathOf("state", repo), DIR)
-  try {
-    return (
-      readdirSync(dir)
-        .filter((name) => name.endsWith(".json"))
-        .map((name) => ({ name, launch: readLaunch(repo, name.slice(0, -5)), at: statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
-        .filter((row) => row.launch?.task === task)
-        .sort(newerFirst)[0]?.launch ?? null
-    )
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null
-    throw e
-  }
+  return allLaunches(repo).find((launch) => launch.task === task) ?? null
 }
 
 // 저장소의 띄우기 기록만 최신순으로 읽는다. 우회 전용 하위 폴더는 worker 가 아니다.
 export function allLaunches(repo: string): Launch[] {
-  const dir = join(pathOf("state", repo), DIR)
-  let names: string[]
-  try {
-    names = readdirSync(dir)
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return []
-    throw e
-  }
-  return names
-    .filter((name) => name.endsWith(".json"))
-    .map((name) => ({ name, launch: readLaunch(repo, name.slice(0, -5)), at: statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
-    .sort(newerFirst)
-    .flatMap((row) => (row.launch ? [row.launch] : []))
+  return dirOf(repo).read((dir) => {
+    let names: string[]
+    try {
+      names = readdirSync(dir)
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return []
+      throw e
+    }
+    return names
+      .filter((name) => name.endsWith(".json"))
+      .map((name) => ({ name, launch: readLaunch(repo, name.slice(0, -5)), at: statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
+      .sort(newerFirst)
+      .flatMap((row) => (row.launch ? [row.launch] : []))
+  })
 }

@@ -13,13 +13,11 @@
 //     알리지 못하면 그 항목을 기록에 반영하지 않아 다음 틱이 다시 알린다. 답글을 읽지 못하면 updatedAt 을 그대로 두어 다음 틱이 다시 읽는다.
 //     오류 이유는 `; ` 로 이어 errors 의 external-prs 에 둔다.
 
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { apiTarget, isBotLogin } from "../../lib/github/gh.ts"
 import { github } from "../../lib/github/port.ts"
-import { makeParent, pathOf } from "../../lib/paths.ts"
+import { asStateFile, jsonOf, saveText } from "../../lib/fs.ts"
+import { stateFile, type StateFile } from "../../lib/state-layout.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
@@ -110,36 +108,22 @@ export function authorReplies(repo: string, pr: OtherPr): Reply[] | string {
   return found
 }
 
-function stateFile(repo: string): string {
-  return join(pathOf("state", repo), "external-prs.json")
-}
-
 function isEntry(value: unknown): value is WatchEntry {
   return isObject(value) && typeof value.head === "string" && typeof value.updated_at === "string" && (value.reply_at === null || typeof value.reply_at === "string")
 }
 
-export function readWatchState(file: string): WatchState {
-  let parsed: unknown = null
-  try {
-    parsed = JSON.parse(readFileSync(file, "utf8"))
-  } catch {
-    // 없거나 깨졌다
-  }
+export function readWatchState(file: string | StateFile): WatchState {
+  const parsed = jsonOf(asStateFile(file))
   const prs: Record<string, WatchEntry> = {}
   if (isObject(parsed) && isObject(parsed.prs)) for (const [key, entry] of Object.entries(parsed.prs)) if (isEntry(entry)) prs[key] = entry
   return { prs }
-}
-
-function writeWatchState(file: string, repo: string, state: WatchState): void {
-  if (!existsSync(file)) makeParent(file, repo)
-  writeFileAtomic(file, `${JSON.stringify(state, null, 1)}\n`)
 }
 
 export async function watchExternalPrs(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { report, errors } = reporter(ctx)
   const { prs } = state
   if (!prs.ok || ctx.watchAuthors.length === 0) return { errors }
-  const file = stateFile(ctx.repo)
+  const file = stateFile(ctx.repo, "external-prs.json")
   const record = readWatchState(file)
   const found: string[] = []
   try {
@@ -163,7 +147,7 @@ export async function watchExternalPrs(ctx: StepContext, state: StepState): Prom
     found.push(oneLine(e))
   } finally {
     try {
-      writeWatchState(file, ctx.repo, record)
+      saveText(file, `${JSON.stringify(record, null, 1)}\n`)
     } catch (e) {
       found.push(`state/external-prs.json 을 쓰지 못했다: ${oneLine(e)}`)
     }
