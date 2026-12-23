@@ -1,4 +1,0 @@
-- orch 의 `spec --help` 가 지시서를 쓰는 순서를 알려 주고, 동작마다 `--help` 가 용도, 옵션, 종료 코드를 한 화면으로 보여 줘요.
-- `orch spec lint` 의 발견과 `orch spec review <PR>`, `migrate`, `common-check` 의 출력 끝에 `다음:` 으로 할 일이 붙어요.
-- 작업 지시서 틀의 안내 주석이 칸마다 고르는 기준을 알려 줘요. 주석을 지우지 않으면 `orch spec lint` 가 경고해요.
-- 호환성: `references/spec-writing.md` 를 없앴어요. 이 문서를 링크한 저장소 문서는 orch 의 `spec --help` 안내로 바꿔 주세요.
