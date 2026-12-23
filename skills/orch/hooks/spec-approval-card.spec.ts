@@ -165,6 +165,9 @@ describe("메인 세션이 쓴 스펙", () => {
     assert.deepEqual(f.cards(), [])
     await before("이대로 확정할까요?")
     assert.equal(f.cards().length, 1)
+    const other = reviewed()
+    await other.stop({}, { hook_event_name: "PreToolUse", tool_name: "AskUserQuestion", tool_input: { questions: [{ question: "이 스펙을 확인해 주시겠어요?" }] } })
+    assert.equal(other.cards().length, 1, "스펙이라는 말로 확인을 묻는 질문")
   })
 
   test("결정의 답이 비어 있는 쓰는 중인 스펙은 올리지 않는다", async () => {
