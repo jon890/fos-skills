@@ -9,7 +9,7 @@
 // add 는 .orch/previews 밖의 미리보기를 본문과 함께 복사해 복사본을 기록하고 stderr 에 알린다(lib/board/approvals.ts 의 keepPreview).
 // 카드는 finish.board 가 가리키는 루트(<루트>/.orch/board.json 꼴)의 state/approvals.json 에 저장한다. 보드창이 그 파일을 읽는다(lib/board/board-file.ts 의 approvalRoot).
 // 종료 코드: 0 반영·통과, 1 거절·조회/저장 실패, 2 사용법 오류. 승인·고쳐 달라를 쓰는 명령은 없다.
-import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { guardWrite, MAIN_GUARD_OPTIONS, runRecoveryHint } from "../lib/coordinator/main-guard.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { callCapturedAsync } from "../lib/coordinator/captured-call.ts"
@@ -78,17 +78,19 @@ const reject = (id: string, reason: CheckReason) => {
 }
 const kindRefusal = (openKind: string, next: string) => `열린 ${openKind} 대기가 있다. 다른 종류(${next})로 바꾸려면 --replace-kind 를 준다`
 // worker 판정이 Orca 조회 시간 초과로 끝나면 한 번 다시 묻는다(lib/board/approvals.ts 의 checkSelfWorkerRetrying)
-async function coordinatorAllowed(): Promise<boolean> {
+async function coordinatorAllowed(repo: string): Promise<boolean> {
   const check = await checkSelfWorkerRetrying(err)
   if (check.worker === false) return true
-  err(
-    check.worker === true
-      ? "worker 터미널에서는 승인 대기를 올리거나 거두지 않는다"
-      : check.timeout
-        ? "worker 판정이 다시 물어도 Orca 응답 지연으로 시간을 넘겼다. 잠시 뒤 다시 부른다"
-        : "worker 터미널인지 판정하지 못했다. 잠시 뒤 다시 부른다",
-  )
+  if (check.worker === true) err("worker 터미널에서는 승인 대기를 올리거나 거두지 않는다")
+  else if (check.timeout) err("worker 판정이 다시 물어도 Orca 응답 지연으로 시간을 넘겼다. 잠시 뒤 다시 부른다")
+  else err(`worker 터미널인지 판정하지 못했다. ${hintRecovery(repo) ? "위 안내대로 고친 뒤" : "잠시 뒤"} 다시 부른다`)
   return false
+}
+// 복구 안내를 오류보다 먼저 낸다. 마지막 줄을 실패 이유로 적는 호출자(knowledge-public-review.ts)가 있다
+function hintRecovery(repo: string): boolean {
+  const hint = runRecoveryHint(repo)
+  if (hint) err(hint)
+  return hint !== null
 }
 async function run(argv: string[]): Promise<number> {
   let parsed: ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>
@@ -195,6 +197,7 @@ async function run(argv: string[]): Promise<number> {
       return 2
     }
     if (!input.run.trim()) {
+      hintRecovery(repo)
       err("지금 Run 을 찾지 못했다")
       return 1
     }
@@ -215,7 +218,7 @@ async function run(argv: string[]): Promise<number> {
       err(postPreviewHint())
       return 1
     }
-    if (!(await coordinatorAllowed())) return 1
+    if (!(await coordinatorAllowed(repo))) return 1
     const add = (key: string | null) =>
       updateApprovals(
         repo,
@@ -285,7 +288,7 @@ async function run(argv: string[]): Promise<number> {
     return 0
   }
   if (action === "cancel") {
-    if (!(await coordinatorAllowed())) return 1
+    if (!(await coordinatorAllowed(repo))) return 1
     const result = updateApprovals(repo, (file, now) => {
       const next = applyCancel(file, id, v.reason ?? null, now)
       return { file: "file" in next ? next.file : file, result: next }

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { vacantCoordinator, type TerminalFact } from "../scripts/core/main-coordinator.ts"
-import { mainDoctorLines } from "../scripts/lib/coordinator/main-guard.ts"
+import { mainDoctorLines, runRecoveryHint } from "../scripts/lib/coordinator/main-guard.ts"
 import { registerRun } from "../scripts/lib/coordinator/loop.ts"
 import { pathOf } from "../scripts/lib/paths.ts"
 import type { RunOptions, RunResult, Runner } from "../scripts/lib/proc.ts"
@@ -127,6 +127,56 @@ function arm(
     useError ? { args: ["run-use"], stdout: failure("consumer_fenced"), code: 1 } : { args: ["run-use"], stdout: envelope({ run: { id: "run_a" } }) },
   ])
 }
+
+test("명령 오류의 복구 안내는 맡은 터미널이 없거나 죽었을 때만 다시 묶는 명령을 낸다", async (t) => {
+  const env = scene(t)
+  const { repo } = env
+  arm(env)
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "등록된 Run 이 없다")
+  await within(() => registerRun(repo, "run_a", null, false, null))
+  const hint = (await within(() => runRecoveryHint(repo))) ?? ""
+  assert.ok(hint.includes(rebound("run_a")), hint)
+  arm(env, { coordinator: "term_dead" })
+  assert.ok((await within(() => runRecoveryHint(repo)))?.includes(rebound("run_a")), "맡은 터미널이 죽었다")
+  arm(env, { coordinator: "term_live", terminals: [liveTerminal("term_now"), liveTerminal("term_live")] })
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "다른 살아 있는 터미널이 맡고 있다")
+  arm(env, { coordinator: "term_now", current: "run_a" })
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "이 터미널이 이미 맡고 있다")
+  arm(env, { lookupError: "runtime_unavailable" })
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "Run 을 조회하지 못했다")
+  arm(env, { coordinator: "term_dead", terminalError: true })
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "터미널 목록을 조회하지 못했다")
+  arm(env, { coordinator: "term_booting", terminals: [liveTerminal("term_now"), { handle: "term_booting", connected: true }] })
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "막 시작해 에이전트를 모르는 터미널이 맡고 있다")
+  arm(env, { dispatch: "ctx_a" })
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "Orca 가 worker 라고 답한다")
+  arm(env)
+  process.env.ORCA_TERMINAL_HANDLE = "term_gone"
+  const stale = (await within(() => runRecoveryHint(repo))) ?? ""
+  assert.match(stale, /term_gone.* 연결된 터미널이 아니다/, "이 창의 핸들이 낡았다")
+  assert.doesNotMatch(stale, /run-use/)
+  process.env.ORCA_TERMINAL_HANDLE = "term_now"
+  // 먼저 등록된 Run 이 죽었어도 다른 등록 Run 의 메인이 살아 있으면 그 메인을 밀어내지 않는다
+  await within(() => registerRun(repo, "run_b", null, false, "term_live"))
+  arm(env, { coordinator: "term_dead", terminals: [liveTerminal("term_now"), liveTerminal("term_live")] })
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "다른 Run 의 메인이 살아 있다")
+  arm(env, { coordinator: "term_dead" })
+  assert.ok(await within(() => runRecoveryHint(repo)), "두 Run 의 터미널이 모두 죽었다")
+  // 등록 기록에는 이 터미널이 남았지만 Orca 는 죽은 터미널을 가리킨다. 연결이 끊긴 메인 자신이다
+  await within(() => registerRun(repo, "run_a", null, false, "term_now"))
+  assert.ok(await within(() => runRecoveryHint(repo)), "이 터미널이 등록 기록에만 남았다")
+  assert.equal(await within(() => runRecoveryHint(repo, 0)), null, "조회 한도를 넘겼다")
+  const records = join(pathOf("state", repo), "launched-workers")
+  mkdirSync(records, { recursive: true })
+  const recordWorker = (terminal: string, worktree: string) => writeFileSync(join(records, "ctx_w.json"), JSON.stringify({ dispatch: "ctx_w", terminal, worktree, run: "run_a" }))
+  recordWorker("term_worker", process.cwd())
+  assert.ok(await within(() => runRecoveryHint(repo)), "메인이 worker 의 워크트리에 들어가 있다")
+  delete process.env.ORCA_TERMINAL_HANDLE
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "터미널을 모르고 worker 의 워크트리에 있다")
+  process.env.ORCA_TERMINAL_HANDLE = "term_now"
+  recordWorker("term_now", join(repo, "wt"))
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "띄우기 기록에 있는 worker 터미널이다")
+})
 
 test("doctor 는 풀린 등록 Run 을 알리고, 이 터미널이 코디네이터면 알리지 않는다", async (t) => {
   const env = scene(t)

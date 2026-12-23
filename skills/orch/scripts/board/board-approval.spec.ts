@@ -36,7 +36,7 @@ const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
 const workers = (handles: string[] = []) => envelope({ workers: handles.map((agentTerminalHandle) => ({ agentTerminalHandle, dispatchId: "d" })), scope: { source: "all" }, page: {} })
 // 가짜 Orca 의 실행 파일 이름. ORCA 환경 변수로 주면 lib/orca.ts 가 이 이름으로 부르고, 실행기가 받아 규칙 표로 답한다
 const ORCA = "fake-orca"
-const answer = (rule: FakeRule | undefined): RunResult => ({ code: rule?.code ?? 0, stdout: rule?.stdout ?? "", stderr: rule?.stderr ?? "", timedOut: false })
+const answer = (rule: FakeRule | undefined): RunResult => ({ code: rule?.code ?? 0, stdout: rule?.stdout ?? "", stderr: rule?.stderr ?? "", timedOut: rule?.code === 124 })
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "approval-")))
   mkdirSync(join(root, ".git"))
@@ -91,7 +91,20 @@ function fixture() {
     fake.setRules([{ args: ["inbox"], stdout: envelope({ messages: [{ from_handle: "term_sender", payload }] }) }, { stdout: workers() }])
     return payload
   }
-  return { root, preview, env, file, fake, read, write, run, orch, add, approve, clean: () => rmSync(root, { recursive: true, force: true }) }
+  // 이 저장소 루프에 등록된 Run
+  function register(id: string, terminal: string) {
+    mkdirSync(join(root, ".orch/state/loop-runs"), { recursive: true })
+    writeFileSync(join(root, `.orch/state/loop-runs/${id}.json`), JSON.stringify({ run: id, coordinator_terminal: terminal, registered_at: new Date().toISOString() }))
+  }
+  // run_a 를 term_old 가 맡고, terminals 만 연결돼 있고, 나머지 조회는 실패하는 Orca
+  const unbound = (terminals: string[]): FakeRule[] => [
+    { args: ["run-current"], stdout: envelope({ run: null }) },
+    { args: ["run-list"], stdout: envelope({ runs: [{ id: "run_a", coordinator_handle: "term_old" }] }) },
+    { args: ["run-show"], stdout: envelope({ run: { id: "run_a", coordinator_handle: "term_old" } }) },
+    { args: ["terminal", "list"], stdout: envelope({ terminals: terminals.map((handle) => ({ handle, agentIdentity: "claude", connected: true })) }) },
+    { code: 1, stdout: JSON.stringify({ ok: false, error: { code: "consumer_fenced" } }) },
+  ]
+  return { root, preview, env, file, fake, read, write, run, orch, add, approve, register, unbound, clean: () => rmSync(root, { recursive: true, force: true }) }
 }
 test("finish.board 가 다른 루트의 보드를 가리키면 승인 카드를 그 루트의 승인 파일에 올리고 거두고 조회한다", async () => {
   const f = fixture()
@@ -573,6 +586,51 @@ test("잘못된 인자는 Orca 없이 거절하고 worker 조회 실패는 구�
       assert.equal(result.err, "worker 터미널인지 판정하지 못했다. 잠시 뒤 다시 부른다")
     }
     assert.equal(existsSync(f.file), false)
+  } finally {
+    f.clean()
+  }
+})
+test("Run 연결이 끊겨 실패하면 다시 묶는 명령을 함께 내고, 마지막 줄에는 실패 이유를 둔다", async () => {
+  const f = fixture()
+  try {
+    f.register("run_a", "term_old")
+    const noRun = ["add", "a", "--title", "제목", "--kind", "post", "--preview", f.preview]
+    f.fake.setRules(f.unbound(["term_c"]))
+    for (const [result, reason] of [
+      [await f.run(noRun), "지금 Run 을 찾지 못했다"],
+      [await f.add(), "worker 터미널인지 판정하지 못했다. 위 안내대로 고친 뒤 다시 부른다"],
+    ] as const) {
+      assert.equal(result.code, 1)
+      assert.match(result.err, /RUN-UNBOUND run_a 다시 묶기: orca orchestration run-use --id run_a/)
+      assert.equal(result.err.split("\n").at(-1), reason)
+    }
+    f.fake.setRules(f.unbound(["term_c", "term_old"]))
+    for (const result of [await f.run(noRun), await f.add()]) {
+      assert.equal(result.code, 1)
+      assert.doesNotMatch(result.err, /run-use/, "다른 터미널이 맡고 있다")
+    }
+    assert.equal(existsSync(f.file), false)
+  } finally {
+    f.clean()
+  }
+})
+test("worker 터미널이거나 worker 판정이 시간을 넘기면 다시 묶는 명령을 내지 않는다", async () => {
+  const f = fixture()
+  try {
+    f.register("run_a", "term_old")
+    const noRun = ["add", "a", "--title", "제목", "--kind", "post", "--preview", f.preview]
+    const dispatched = { args: ["check", "--peek"], stdout: envelope({ dispatchId: "d", runId: "run_a" }) }
+    f.fake.setRules([dispatched, { args: ["worker-list"], stdout: workers(["term_c"]) }, ...f.unbound(["term_c"])])
+    const asWorker = await f.add()
+    assert.equal(asWorker.err, "worker 터미널에서는 승인 대기를 올리거나 거두지 않는다")
+    assert.equal((await f.run(noRun)).err, "지금 Run 을 찾지 못했다")
+    // worker 인지 묻는 조회가 연결 끊김이 아닌 이유로 실패하면 worker 일 수 있다
+    f.fake.setRules([{ args: ["check", "--peek"], code: 1 }, ...f.unbound(["term_c"])])
+    assert.doesNotMatch((await f.run(noRun)).err, /run-use/)
+    f.fake.setRules([{ args: ["worker-list"], code: 124 }, ...f.unbound(["term_c"])])
+    const late = await f.add()
+    assert.match(late.err, /시간을 넘겼다\. 잠시 뒤 다시 부른다$/)
+    assert.doesNotMatch(late.err, /run-use/)
   } finally {
     f.clean()
   }
