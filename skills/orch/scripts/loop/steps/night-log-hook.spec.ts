@@ -79,7 +79,7 @@ describe("아침 안내 훅", () => {
   test("주 checkout 의 세션 시작에 처리할 기록이 있으면 orch night morning 안내를 넣고, 이어 연 같은 세션에도 다시 넣는다", async () => {
     writeRecord(yesterday())
     const start = await hook({ hook_event_name: "SessionStart", source: "startup", cwd: repo, session_id: "s1" })
-    assert.match(start, /orch night morning 을 먼저 돌리고 skills\/orch\/references\/night-log\.md 대로 보고한다/)
+    assert.match(start, /orch night morning 을 먼저 돌리고 출력 줄의 `다음:` 대로 보고한다/)
     assert.match(start, new RegExp(yesterday()))
     assert.match(await hook({ hook_event_name: "SessionStart", source: "resume", cwd: repo, session_id: "s1" }), /orch night morning/)
   })

@@ -18,7 +18,7 @@ export const BOARD_GUIDE = `누가 고치나(board.json 은 직접 고치지 않
   코디네이터: decide 와 wait 상태, 사건이 없는 단계, [auto] [ask] [wait] 표시, PR 줄의 문구, 끊긴 worker 줄, 루프가 못 붙인 사건(BOARD-LINK-HOLD, BOARD-UNMATCHED, BOARD-SYNC-SKIP).
   저장소의 릴리스 절차: release. worker 는 보드를 고치지 않는다.
 새 일
-  바로 맡기면 띄우기가 지시서의 board 칸대로 항목을 만들거나 붙인다. 나중에 할 일만 set --title 로 만들고 add-step 으로 단계를 적는다.
+  바로 맡기면 띄우기가 지시서의 board 칸대로 항목을 만들거나 붙인다. 나중에 할 일만 set --title 로 만들고 add-step 으로 단계를 적어 wait 로 둔다. worker 를 띄우면 doing 이 된다.
 단계에 적는 것
   사용자가 볼 마일스톤만 적는다. 구현 세부, PR 과 CI 상태, 확인 기록은 적지 않는다. 표시를 고르는 법은 step --help.
 기능 루프 항목
@@ -30,7 +30,7 @@ export const BOARD_GUIDE = `누가 고치나(board.json 은 직접 고치지 않
 export const SET: HelpDoc = {
   command: "orch board set",
   purpose:
-    "항목의 상태, 제목, 칸을 고친다. 새 항목은 --title 을 주어 wait 로 만들고 add-step 뒤 doing 으로 바꾼다(doing 은 단계가 있어야 한다). 열린 [wait] 단계가 있으면 done 은 --reason 이 필요하다.",
+    "항목의 상태, 제목, 칸을 고친다. 새 항목은 --title 을 주어 wait 로 만들고, add-step 으로 단계를 적은 뒤 일을 시작할 때 doing 으로 바꾼다(doing 은 단계가 있어야 한다). 열린 [wait] 단계가 있으면 done 은 --reason 이 필요하다.",
   args: "<항목> [decide|doing|wait|done] [--title 제목] [--reason 이유] [--priority N|none] [--feature 폴더] [--task 주소] [--task-ref 번호] [옵션]",
   options: [
     ["--title", "제목. 없는 항목은 만든다"],
@@ -58,7 +58,7 @@ export const STEP: HelpDoc = {
 export const ADD_STEP: HelpDoc = {
   command: "orch board add-step",
   purpose:
-    "단계를 더한다. 사용자 마일스톤만 80자 안으로 적는다. 앞에 [auto], [ask], [wait: 누구/무엇] 표시를 붙일 수 있다(고르는 법은 step --help). 표시 없는 줄은 코디네이터가 끝낸다. --on 을 붙인 줄은 그 사건이 끝낸다. 하나라도 붙이면 나머지 줄과 항목 상태는 코디네이터가 고치므로, PR 이 끝낼 줄마다 붙인다. 띄우기가 단계를 만든 항목(stages 칸이 있다)에는 붙이지 않는다. 둘 다 없는 항목은 글에 적은 #N PR 이 머지되면 끝나므로, 머지 뒤에 할 일이면 `(앞 사건: #N merge)` 로 적는다.",
+    "단계를 더한다. 사용자 마일스톤만 80자 안으로 적는다. 앞에 [auto], [ask], [wait: 누구/무엇] 표시를 붙일 수 있다(고르는 법은 step --help). 표시 없는 줄은 코디네이터가 끝낸다. --on 을 붙인 줄은 그 사건이 끝낸다. 하나라도 붙이면 나머지 줄과 항목 상태는 코디네이터가 고치므로, PR 이 끝낼 줄마다 붙인다. 띄우기가 단계를 만든 항목(stages 칸이 있다)에는 붙이지 않는다. stages 칸도 --on 줄도 없는 항목은 글에 적은 #N PR 이 머지되면 끝나므로, 머지 뒤에 할 일이면 `(앞 사건: #N merge)` 로 적는다.",
   args: '<항목> "<글>" [--on "<PR> <사건>"]',
   options: [["--on", "줄 끝에 (#PR 사건)을 단다. 사건은 pr, merge, deploy, release"], ...COMMON],
   exit: EXIT,
