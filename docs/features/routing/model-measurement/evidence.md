@@ -195,7 +195,7 @@
 | Claude Fable 5.2 | `claude-fable-5-2` | 가장 어려운 기술 과제 | `high`(Anthropic 권장 기본값) | 8 / 40 | Fable 5.1 보다 최대 30% 빠름 |
 
 - 보안 리뷰 행의 근거: 2026-10-20 인프라 저장소의 PR 리뷰를 Codex worker 에 맡겼더니 symlink 덮어쓰기, 토큰 유출 경로, 컨테이너 권한 같은 공격 경로를 재현하는 내용에서 OpenAI 의 보안 요청 제한(「This content can't be shown」)에 걸려 리뷰가 끝나지 않았다. Claude Sonnet 하위 에이전트로 옮기자 끝났다. 구현한 쪽이 Claude 라서 다른 제공자 리뷰어가 필요하면, 공격 재현이 필요 없는 범위만 Codex 에 맡기고 나머지는 구현에 관여하지 않은 Claude 에이전트가 본다
-- worker 가 시작 직후 출력 없이 실패하면 [`launch.md`](../../../../skills/orch/references/launch.md) 의 「시작 직후 실패」 대로 다른 모델로 다시 띄운다
+- worker 가 시작 직후 출력 없이 실패하면 `START-FAIL` 줄 끝의 `다음:` 대로 다른 모델로 다시 띄운다
 - 확인하지 못한 effort 별 코딩 점수는 선택 근거에서 뺐다. 제공자 사이의 점수도 직접 비교하지 않는다
 - effort 별 지연과 비용 배수는 양쪽 공식 문서에 수치가 없다(2026-10-12 확인). 정성 설명만 있으므로 같은 Task 결과로 판단한다. Haiku 는 effort 를 지정하지 않고 공식 기본값 `medium` 을 쓴다
 - astra 행은 비교를 위해 두었다. 후보에서 뺀 이유는 [기본 후보에서 뺀 모델](../../../../skills/orch/references/agent-selection.md#기본-후보에서-뺀-모델) 이 갖는다

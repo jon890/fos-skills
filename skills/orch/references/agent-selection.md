@@ -64,7 +64,7 @@ effort 를 적은 모델은 그 effort 이상일 때 그 등급이다. 같은 �
 실행 중인 worker 가 한도에 걸리면(`WORKER-LIMITED`) 아래 차례로 넘긴다.
 
 1. 남은 커밋과 변경을 보고 지시서에 재개 절을 쓴다.
-2. `orch worker relaunch --dispatch <id>` 를 부른다. 방금 걸린 제공자와 이 Run 에서 앞서 걸린 제공자를 건너뛰고 아래 표의 다음 제공자로 같은 워크트리에서 띄운다([`launch.md`](launch.md) 「다른 모델로 다시 띄우기」).
+2. `orch worker relaunch --dispatch <id>` 를 부른다. 방금 걸린 제공자와 이 Run 에서 앞서 걸린 제공자를 건너뛰고 아래 표의 다음 제공자로 같은 워크트리에서 띄운다(`orch worker relaunch --help`).
 3. 무엇으로 바꿔 띄웠는지 사용자에게 한 줄로 알린다.
 4. `USAGE-LIMIT` 과 함께 거부되면 쓸 제공자가 없는 것이다. 이때만 제공자마다 풀리는 시각을 사용자에게 알린다.
 
@@ -125,4 +125,4 @@ codex debug models | node -e "const d=JSON.parse(require('fs').readFileSync(0,'u
 ```
 
 기본 service tier 가 `priority`(Fast)면 사용량이 늘어난다. 실제 적용 값은 `worker-start` 응답의 `launch.effective` 로 확인한다.
-시작 직후 출력 없이 실패하면 [`launch.md`](launch.md) 의 "시작 직후 실패" 를 따른다.
+시작 직후 출력 없이 실패하면 `START-FAIL` 줄 끝의 `다음:` 을 따른다.

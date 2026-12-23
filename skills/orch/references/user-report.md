@@ -42,7 +42,7 @@ HTML 을 만들지 못하면, `NIGHT-REPORT` 줄이 가리키는 마크다운에
 HTML 로 만들지 않는다.
 
 - 다음에 할 일이 없는 확인 한 줄. 예: `알림 하나 처리, 할 일 없음`.
-- 루프 없이 띄웠다는 이유 한 줄. 예문은 `launch.md` 의 「띄운 직후 확인」.
+- 루프 없이 띄웠다는 이유 한 줄. 예: `orch-log-typo 를 루프 없이 띄웠다. 이유: 로그 오타만 고치는 버그 수정이다.`
 - 지식 묶음을 채팅에 개수만 알리는 한 줄. 미리보기는 `knowledge-candidates.md` 가 정하고, 외부 게시 글은 content-preview 가 맡는다.
 - `NIGHT-REPORTED`, `NIGHT-DONE`, `NIGHT-NONE`, `KNOWLEDGE-BUNDLED` 처럼 다시 보고하지 않거나 할 일이 없다는 줄.
 

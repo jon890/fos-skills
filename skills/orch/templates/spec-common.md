@@ -262,7 +262,8 @@
 - 하위 에이전트는 서로 독립된 여러 작업을 동시에 돌릴 때와, plan 의 critic 이나 준비됨 전의 독립 리뷰처럼 스킬이 다른 에이전트의 검토를 정한 때만 쓴다. <!-- orch-rule: subagent-parallel-only -->
   - 이때는 이 규칙이 dispatch 머리말의 하위 에이전트 금지보다 앞선다.
   - 하위 에이전트에게는 쓰기 범위를 나눠 주거나 읽기 전용으로 두고, orca 호출을 금지한다.
-  - Claude worker 는 하위 에이전트가 실행 중이면 턴을 끝내고, Codex worker 는 결과를 받은 뒤 턴을 끝낸다(`skills/orch/references/launch.md`).
+  - Claude worker 는 하위 에이전트가 실행 중이면 턴을 끝내고, Codex worker 는 결과를 받은 뒤 턴을 끝낸다.
+  - Claude worker 는 완료 알림으로 깬 뒤 남은 하위 에이전트가 있으면 다시 턴을 끝낸다. 기다리려고 status, ask, sleep 을 쓰지 않는다. 실행 중인 하위 에이전트가 없는데 턴을 끝내면 코디네이터가 깨므로 먼저 확인한다.
 - 하위 에이전트는 `name` 없이 띄운다. <!-- orch-rule: subagent-unnamed -->
   - 이름을 주면 팀원으로 등록되고 tmux pane 이 없는 worker 터미널에서 실패한다.
 
