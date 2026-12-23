@@ -1,5 +1,6 @@
 import { prNumbers, type BoardItem, type BoardStep } from "./board-details.ts"
 import { boardWorkerRows } from "./board-workers.ts"
+import { parseEvidence } from "./evidence.ts"
 
 export const ORDER = ["spec", "technical-design", "plan", "implementation", "verify", "docs-consolidate"] as const
 type StageName = (typeof ORDER)[number]
@@ -78,12 +79,25 @@ export function featureStageLineHead(text: string): string {
   return (prefix + text.slice(prefix.length).split(STAGE_TAIL, 1)[0]).trimEnd()
 }
 
-// 보드 단계 줄(`3. [ask] 기능 implementation 1/2`)의 기능 단계. 기능 단계 줄이 아니면 undefined 다
+// 보드 단계 줄(`3. [auto] 기능 implementation 1/2 (앞 사건: #5 merge)`)의 기능 단계. 기능 단계 줄이 아니면 undefined 다
 export function featureStageOfLine(text: string): FeatureStage | undefined {
   const prefix = STEP_PREFIX.exec(text)?.[0]
   const match = prefix && /^기능 (.+)$/.exec(text.slice(prefix.length).split(STAGE_TAIL, 1)[0].trimEnd())
   const parsed = match ? parseFeatureStages(match[1]) : null
   return parsed?.length === 1 ? parsed[0] : undefined
+}
+
+// 앞 사건(PR 머지, 완료 보고)만 근거로 둔 `[auto] 기능 <단계>` 줄인가. 앞 사건이 끝나면 묻지도 auto-check 하지도 않고 띄운다.
+// 스펙이나 계획 경로를 근거로 적은 줄은 아니다. 그 줄은 auto-check 가 확인 줄과 파일을 본다
+export function followStageLine(text: string): boolean {
+  if (!STEP_PREFIX.exec(text)?.[0].includes("[auto]") || !featureStageOfLine(text)) return false
+  const evidence = parseEvidence(text)
+  return evidence.length > 0 && evidence.every((one) => one.kind === "report" || (one.kind === "event" && one.event === "merge"))
+}
+
+// worker 가 이어받으면 표시를 떼는 다음 단계 줄인가. 머지 반영이 더한 줄(followStageLine)과 `[ask]` 줄(옛 줄, 자동 진행을 끈 저장소)이다
+export function nextStageLine(text: string): boolean {
+  return /^\s*\d+[.)]?\s+\[ask\]\s/.test(text) || followStageLine(text)
 }
 
 // 기능 단계를 적으려 한 것 같은데 featureStageOfLine 이 읽지 못하는 줄인가. `기능` 이나 한글 단계 이름으로 시작하거나 영문 단계 이름이 든 줄이다.
@@ -164,13 +178,18 @@ export function featurePlanProblem(item: BoardItem, steps: BoardStep[], source: 
   return null
 }
 
-// 기능 단계 줄(covered, 그 단계 stages)을 끝낼 때의 계획. 끝낼 줄 번호, 더할 `[ask] 기능 <다음 단계>` 줄, 상태다.
+// 다음 단계 줄을 더하는 조건. pr 은 앞 사건이 된 PR 번호이고 PR 없는 완료 보고면 null 이다. auto 는 설정 board.auto_advance 다
+export type FollowFrom = { pr: string | null; auto: boolean }
+
+// 기능 단계 줄(covered, 그 단계 stages)을 끝낼 때의 계획. 끝낼 줄 번호, 더할 다음 단계 줄, 상태다.
+// 다음 단계는 다시 묻지 않고 띄우므로 `[auto] 기능 <다음 단계> (앞 사건: #N merge)` 로 더한다. 자동 진행을 끈 저장소만 `[ask]` 로 더한다
 // 같은 줄이 이미 있거나 다음 단계를 맡은 열린 줄(openFeatureStageLine)이 있으면 더할 줄은 null 이고 그 줄이 다음 단계다.
 // worker PR 머지 반영(featureMergePlan)과 다른 세션 PR 연결(core/feature-link.ts)이 함께 쓴다
-export function advanceLines(steps: BoardStep[], covered: BoardStep[], stages: FeatureStage[]) {
+export function advanceLines(steps: BoardStep[], covered: BoardStep[], stages: FeatureStage[], from: FollowFrom) {
   const owned = new Set(covered.map((step) => step.number))
   const next = nextFeatureStage(stages)
-  const add = next ? `[ask] 기능 ${featureStageText(next)}` : null
+  const line = next ? `기능 ${featureStageText(next)}` : null
+  const add = line && (from.auto ? `[auto] ${line} (앞 사건: ${from.pr ? `#${from.pr} merge` : "보고"})` : `[ask] ${line}`)
   const status: "doing" | "done" = next || steps.some((step) => !step.done && !owned.has(step.number)) ? "doing" : "done"
   return {
     done: covered.filter((step) => !step.done).map((step) => step.number),
@@ -222,14 +241,14 @@ export function implementationHold(
   return laterPr() ? { steps: held.map((step) => step.number), reason: "later-pr" } : null
 }
 
-export function featureMergePlan(item: BoardItem, steps: BoardStep[], source: string | { report: string }, files: string[]) {
+export function featureMergePlan(item: BoardItem, steps: BoardStep[], source: string | { report: string }, files: string[], auto = true) {
   const owner = featureOwner(item, steps, source)
   if (!owner || owner.stages.length !== owner.owned.size) return null
   const { covered, stages } = owner
   const discover = typeof source === "string" && !item.feature && stages.some((stage) => stage.name === "spec")
   const specs = [...new Set(files.filter((file) => /^docs\/features\/.+\/spec\.md$/.test(file)))]
   return {
-    ...advanceLines(steps, covered, stages),
+    ...advanceLines(steps, covered, stages, { pr: typeof source === "string" ? source : null, auto }),
     // 설계 단계를 끝내는 머지인가. PR 나눔 표를 읽을지 정한다(lib/board/feature-advance.ts)
     design: stages.some((stage) => stage.name === "technical-design"),
     feature: discover && specs.length === 1 ? specs[0].slice(0, -"/spec.md".length) : null,

@@ -6,7 +6,8 @@ import { hideEventTag, parseEventTag, stageTag } from "../../../../../extensions
 import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
 import { ADVANCE_REASONS as R, autoAdvanceOf, eventDone, itemBusy, judgeAdvance } from "../../core/auto-advance.ts"
 import type { AdvanceInput, AdvanceVerdict, BoardView } from "../../core/auto-advance.ts"
-import { parseEvidence } from "../../core/evidence.ts"
+import { parseEvidence, type Evidence } from "../../core/evidence.ts"
+import { boardWorkerRows } from "../../core/board-workers.ts"
 import { boardSteps, prNumbers, readBoard } from "../board/board.ts"
 import { boardPath } from "../board/board-file.ts"
 import { loadConfig } from "../config.ts"
@@ -59,6 +60,16 @@ function boardViews(file: string, items: Record<string, unknown>[], pr: string):
   }))
 }
 
+// 앞 사건 근거(PR 사건, 완료 보고)가 끝났는지 답하는 함수. auto-check 와 다음 단계 알림이 같은 판정을 쓴다
+export function pastEvidence(file: string, items: Record<string, unknown>[], item: Record<string, unknown>) {
+  const views = new Map<string, BoardView[]>()
+  return (evidence: Extract<Evidence, { kind: "event" | "report" }>): boolean => {
+    if (evidence.kind === "report") return boardWorkerRows(item).some((row) => row["feature-report"] === "done")
+    if (!views.has(evidence.pr)) views.set(evidence.pr, boardViews(file, items, evidence.pr))
+    return eventDone(views.get(evidence.pr)!, evidence.pr, evidence.event)
+  }
+}
+
 function busyOf(repo: string, item: Record<string, unknown>, launches: ReturnType<typeof stepLaunches>, run?: string): boolean | null {
   const runs = new Set([...registeredRuns(repo).map((row) => row.run), ...(run ? [run] : [])])
   if (!runs.size) return null
@@ -106,12 +117,11 @@ export function checkAdvance(
     const launches = stepLaunches(repo, id, step.key)
     input.launched = launches.length > 0
     input.busy = busyOf(repo, item, launches, opts.run)
-    const views = new Map<string, BoardView[]>()
+    const done = pastEvidence(file, items, item)
     input.evidence = parseEvidence(step.body).map((evidence) => {
       let problem: string | null = null
-      if (evidence.kind === "event") {
-        if (!views.has(evidence.pr)) views.set(evidence.pr, boardViews(file, items, evidence.pr))
-        if (!eventDone(views.get(evidence.pr)!, evidence.pr, evidence.event)) problem = R.eventPending
+      if (evidence.kind === "event" || evidence.kind === "report") {
+        if (!done(evidence)) problem = R.eventPending
       } else {
         const expanded = evidence.path.startsWith("~/") ? join(homedir(), evidence.path.slice(2)) : evidence.path
         const target = isAbsolute(expanded) ? expanded : join(mainCheckout(repo), expanded)

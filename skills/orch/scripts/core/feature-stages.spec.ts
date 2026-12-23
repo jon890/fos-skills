@@ -11,6 +11,8 @@ import {
   nextFeatureStage,
   parseFeatureStages,
   unreadFeatureStageLine,
+  followStageLine,
+  nextStageLine,
 } from "./feature-stages.ts"
 import { featureFolderOf, featureStageLine } from "../lib/spec/spec.ts"
 
@@ -81,7 +83,7 @@ test("스펙 PR 에서 기능 폴더 하나를 찾고 다른 단계는 그대로
     done: [1],
     status: "doing",
     lastStage: false,
-    add: "[ask] 기능 technical-design",
+    add: "[auto] 기능 technical-design (앞 사건: #77 merge)",
     feature: "docs/features/a",
     featureUnknown: false,
     design: false,
@@ -113,7 +115,7 @@ test("머지 뒤 후속 단계는 보드 번호가 아닌 worker가 맡은 순�
   ]
   const plan = featureMergePlan(item, steps, "77", [])
   assert.deepEqual(plan?.done, [2, 1])
-  assert.equal(plan?.add, "[ask] 기능 docs-consolidate")
+  assert.equal(plan?.add, "[auto] 기능 docs-consolidate (앞 사건: #77 merge)")
 })
 
 test("다음 단계를 맡은 열린 줄이 미리 있으면 단계 줄을 더하지 않는다", () => {
@@ -129,9 +131,36 @@ test("다음 단계를 맡은 열린 줄이 미리 있으면 단계 줄을 더�
   assert.equal(plan(["1. 기능 implementation 2/3", "2. [auto] 기능 implementation 3/3"], "1")?.add, null)
   assert.equal(plan(["1. 기능 implementation 3/3", "2. [wait: 사용자] 기능 verify"], "1")?.add, null)
   // 미리 적은 줄이 없거나 차수가 앞이거나 이미 끝났으면 지금처럼 더한다
-  assert.equal(plan(["1. 기능 technical-design", "2. 수동 확인"], "1")?.add, "[ask] 기능 implementation 1/1")
-  assert.equal(plan(["1. 기능 implementation 2/4", "2. 기능 implementation 1/4"], "1")?.add, "[ask] 기능 implementation 3/4")
+  assert.equal(plan(["1. 기능 technical-design", "2. 수동 확인"], "1")?.add, "[auto] 기능 implementation 1/1 (앞 사건: #77 merge)")
+  assert.equal(plan(["1. 기능 implementation 2/4", "2. 기능 implementation 1/4"], "1")?.add, "[auto] 기능 implementation 3/4 (앞 사건: #77 merge)")
   const finished = plan(["1. 기능 implementation 1/4", "2. 기능 verify"], "1")
-  assert.equal(finished?.add, "[ask] 기능 implementation 2/4")
+  assert.equal(finished?.add, "[auto] 기능 implementation 2/4 (앞 사건: #77 merge)")
   assert.equal(openFeatureStageLine([{ text: "2. 기능 implementation 2/4", done: true }], { name: "implementation", part: 2, total: 4 }), undefined)
+})
+
+test("다음 단계 줄은 앞 PR 이나 보고를 근거로 [auto] 로 더하고, 자동 진행을 끈 저장소만 [ask] 로 더한다", () => {
+  const item = { id: "a", feature: "docs/features/a", workers: [{ worktree: "wt", pr: 77, "feature-steps": "1" }] }
+  const steps = [{ number: 1, done: false, text: "1. 기능 technical-design" }]
+  assert.equal(featureMergePlan(item, steps, "77", [])?.add, "[auto] 기능 implementation 1/1 (앞 사건: #77 merge)")
+  assert.equal(featureMergePlan(item, steps, "77", [], false)?.add, "[ask] 기능 implementation 1/1")
+  const reported = { id: "a", feature: "docs/features/a", workers: [{ worktree: "wt", dispatch: "d1", "feature-steps": "1", "feature-report": "pending" }] }
+  assert.equal(featureMergePlan(reported, [{ number: 1, done: false, text: "1. 기능 plan" }], { report: "d1" }, [])?.add, "[auto] 기능 implementation 1/1 (앞 사건: 보고)")
+})
+
+test("앞 사건만 근거인 [auto] 기능 단계 줄과 [ask] 줄만 worker 가 표시를 떼고 이어받는 다음 단계 줄이다", () => {
+  for (const line of ["2. [auto] 기능 verify (앞 사건: #5 merge)", "2. [auto] 기능 implementation 1/2: 남은 화면 (앞 사건: 보고)"]) {
+    assert.equal(followStageLine(line), true, line)
+    assert.equal(nextStageLine(line), true, line)
+    assert.ok(featureStageOfLine(line), line)
+  }
+  for (const line of [
+    "2. [auto] 기능 verify",
+    "2. [auto] 기능 verify (계획: docs/a)",
+    "2. [auto] 기능 verify (스펙: docs/a/spec.md) (앞 사건: #5 merge)",
+    "2. [auto] 기능 verify (앞 사건: #5 deploy)",
+    "2. [auto] 배포 (앞 사건: #5 merge)",
+    "2. 기능 verify (앞 사건: #5 merge)",
+  ])
+    assert.equal(followStageLine(line), false, line)
+  assert.equal(nextStageLine("2. [ask] 기능 verify"), true)
 })

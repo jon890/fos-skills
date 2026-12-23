@@ -155,7 +155,7 @@ test("plan worker 는 [ask] 구현 줄 옆에 plan 줄을 더하고, 완료 보�
   assert.equal(row["feature-report"], "pending")
   // 보고를 받으면 plan 줄만 끝내고 구현 줄은 더하지 않는다(이미 [ask] 줄이 있다)
   const lines = (b.item().details as { text: string; done: boolean }[]).map((line, i) => ({ ...line, number: i + 1 }))
-  const plan = advanceLines(lines, [lines[2]], [{ name: "plan" }])
+  const plan = advanceLines(lines, [lines[2]], [{ name: "plan" }], { pr: null, auto: true })
   assert.deepEqual({ done: plan.done, add: plan.add, status: plan.status }, { done: [3], add: null, status: "doing" })
   b.apply({ kind: "worker-end", id: "f", result: "done", dispatch: "d-plan" }, { kind: "feature-advance", id: "f", status: plan.status, done: plan.done.join(","), report: "d-plan", guard: {} })
   assert.deepEqual(b.texts(), ["✓ 1. 기능 technical-design", "  2. [ask] 기능 implementation 1/1", "✓ 3. 기능 plan"])

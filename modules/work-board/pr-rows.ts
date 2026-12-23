@@ -301,8 +301,8 @@ export function rowsProgress(item: Item): [number, number] {
   return [rows.filter(rowMerged).length, rows.length]
 }
 
-const HIDDEN_STAGE = /^\s*\d+[.)]?\s+(?:\[ask\]\s+)?기능 (?:implementation|verify|docs-consolidate)(?:\s|$)/
-const FINAL_STAGE = /^\s*\d+[.)]?\s+(?:\[ask\]\s+)?기능 (?:verify|docs-consolidate)(?:\s|$)/
+const HIDDEN_STAGE = /^\s*\d+[.)]?\s+(?:\[(?:auto|ask)\]\s+)?기능 (?:implementation|verify|docs-consolidate)(?:\s|$)/
+const FINAL_STAGE = /^\s*\d+[.)]?\s+(?:\[(?:auto|ask)\]\s+)?기능 (?:verify|docs-consolidate)(?:\s|$)/
 
 // PR 줄이 생긴 항목에서 화면과 진행률에서 빼는 구현 이후 자동 단계 줄인가. text 는 앞 표시(✓ 등)를 뗀 줄 글이다.
 // PR 줄이 모두 머지된 뒤의 기능 전체 verify, docs-consolidate 는 끝나지 않았으면(done 이 false) 숨기지 않는다.
@@ -328,7 +328,7 @@ export function branchRowNumber(branch: string | null | undefined): number | und
 // 기능 단계 글(`기능 implementation 2/4`)의 설계 PR 나눔 번호. 구현 단계가 아니면 undefined
 export function stagePart(stages: readonly string[] | undefined): number | undefined {
   for (const stage of stages ?? []) {
-    const found = /^기능 implementation ([1-9]\d*)\/\d+(?:\s|$)/.exec(stage.replace(/^\[ask\] /, ""))
+    const found = /^기능 implementation ([1-9]\d*)\/\d+(?:\s|$)/.exec(stage.replace(/^\[(?:auto|ask)\] /, ""))
     if (found) return Number(found[1])
   }
   return undefined
