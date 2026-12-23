@@ -237,7 +237,7 @@
 //     DISTRIBUTE-CONFIG <이유>                   분배를 켠 저장소인데 분배 설정이나 경계 설정이 틀려 넘기지 못한다. 종료 코드에는 영향이 없다
 //     NIGHT-LOG <날짜,...> [지식묶음]           처리하지 않은 밤사이 기록이나 아침 지식 묶음 할 일(lib/records/knowledge-due.ts)이 있다. 다음 줄에 orch night morning 이 온다. 사람 없는 원격 인스턴스는 내지 않는다. 종료 코드에는 영향이 없다
 //     NIGHT-BROKEN <경로> <이유>                 꼴이 깨졌거나 읽지 못한 처리할 밤사이 기록. 고친 뒤 orch night morning 을 돌린다. 종료 코드에는 영향이 없다
-//     UNATTENDED                                 머신 설정 machine.unattended 가 참이다. 이 세션의 코디네이터는 references/unattended.md 를 따른다. 종료 코드에는 영향이 없다
+//     UNATTENDED                                 머신 설정 machine.unattended 가 참이다. 이 세션의 코디네이터는 `orch relay --help` 의 안내를 따른다. 종료 코드에는 영향이 없다
 //     UNATTENDED-NO-WORDS <경로>                 사람 없는 인스턴스인데 비공개 낱말 목록이 없다. 되돌림(--return)의 push 와 인계 요약, 이슈 만들기를 하지 않는다. 종료 코드에는 영향이 없다
 //     PEER-DEVICE-UNKNOWN <장치 이름>            이 저장소에 환경으로 알아보는 상대(머신 정책 match: "environment")가 있는데, --run 의 받은편지함에 머신 정책의 어느 상대
 //                                               devices 에도 없는 장치가 보낸 orch 메시지가 있다. 터미널 주소로 대조하는 상대가 그 주소에서 보낸 메시지는 세지 않는다. 상대의 장치 이름이면 머신 정책의 그 상대 devices 에 적는다. 종료 코드에는 영향이 없다
@@ -874,7 +874,7 @@ export function distributeLines(repo: string): string[] {
 // 머리 주석의 UNATTENDED, UNATTENDED-NO-WORDS
 export function unattendedLines(): string[] {
   if (!unattended()) return []
-  const lines = ["UNATTENDED 이 머신은 사람이 없는 인스턴스다. 사용자 결정 질문은 skills/orch/references/unattended.md 에 따라 orch relay ask 로 기능을 넘긴 인스턴스에 전한다"]
+  const lines = ["UNATTENDED 이 머신은 사람이 없는 인스턴스다. 사용자 결정 질문은 orch relay ask 로 기능을 넘긴 인스턴스에 전한다"]
   if (readListedWords().length === 0)
     lines.push(`UNATTENDED-NO-WORDS ${privateWordsPath()}`, "  비공개 낱말 목록이 없어 되돌림의 push 와 인계 요약, 이슈 만들기를 하지 않는다. 넘긴 맥의 목록과 같은 내용으로 둔다")
   return lines

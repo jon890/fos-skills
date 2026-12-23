@@ -78,7 +78,7 @@ flowchart TD
 
 ### 기능 단계
 
-순서는 [feature-loop](../../../../skills/orch/references/feature-loop.md) 와 같다. `spec` → `technical-design` → `implementation` → `verify` → `docs-consolidate`. 스펙의 「plan·implementation」 은 한 PR 이라 단계 이름은 `implementation` 하나로 둔다.
+순서는 `orch spec --help` 의 기능 루프와 같다. `spec` → `technical-design` → `implementation` → `verify` → `docs-consolidate`. 스펙의 「plan·implementation」 은 한 PR 이라 단계 이름은 `implementation` 하나로 둔다.
 
 지시서 머리(첫 `## ` 앞) 줄:
 
@@ -92,7 +92,7 @@ flowchart TD
 - `spec-lint` 의 발견 `단계`: `## 할 일` 첫 줄이 `루프를 쓴다(...)` 인데 `기능 단계:` 줄이 없거나, 모르는 단계 이름, 거꾸로 된 순서, `k > n`, `k < n` 인데 `docs-consolidate` 를 맡으면 막는다. `루프 없이:`, `리뷰 PR:`, `중간 과정:` 지시서는 보지 않는다. 보드와 대조하는 시작 단계 규칙은 「띄울 때 항목 찾기」 에 있다.
 - 단계 줄: 띄우기가 맡은 단계마다 `N. 기능 <단계>` 줄을 쓴다(`implementation` 은 `기능 implementation 2/3`). 시작 단계와 같은 `[ask] 기능 <단계>` 줄이 이미 있으면 새로 더하지 않고 그 줄의 `[ask]` 를 지운다. 기능 항목에는 기본 마일스톤(`[pr] PR`, `[merge] 머지`)과 항목 `stages` 칸을 만들지 않는다.
 - PR 이 맡은 줄 기록: `worker-add --feature-steps 3,4` 로 그 worker 줄에 단계 줄 번호를 남긴다. 같은 워크트리를 다시 띄우면(재시도, `--resume-remote`) 기존 값을 그대로 둔다. 머지 반영은 PR 번호로 worker 줄(`pr`)을 찾아 이 번호들만 끝낸다. 번호 범위가 아니라 목록이라, 앞에 남은 다른 대기 줄이나 수동 줄을 끝내지 않는다. `clear-done` 은 `stages` 처럼 이 번호도 새 번호로 바꾼다.
-- 다음 단계 계산(`nextFeatureStage(covered)`): 남은 구현 차수가 먼저다. 맡은 단계에 `implementation k/n` 이 있고 `k < n` 이면, 뒤에 `verify` 를 함께 맡았어도 다음은 `implementation k+1/n` 이다. 구현 PR 마다 그 PR 의 검증을 함께 하기 때문이다([feature-loop](../../../../skills/orch/references/feature-loop.md) 「worker 와 PR」). 그 밖에는 맡은 단계 가운데 마지막의 순서상 다음 단계다. `docs-consolidate` 를 맡았으면 다음이 없고 기능의 마지막 단계다.
+- 다음 단계 계산(`nextFeatureStage(covered)`): 남은 구현 차수가 먼저다. 맡은 단계에 `implementation k/n` 이 있고 `k < n` 이면, 뒤에 `verify` 를 함께 맡았어도 다음은 `implementation k+1/n` 이다. 구현 PR 마다 그 PR 의 검증을 함께 하기 때문이다([작업 틀](../../../../skills/orch/templates/spec-work.md)의 `loop` 칸 안내). 그 밖에는 맡은 단계 가운데 마지막의 순서상 다음 단계다. `docs-consolidate` 를 맡았으면 다음이 없고 기능의 마지막 단계다.
   - 예: `implementation 1/2 verify` 머지 뒤 다음은 `implementation 2/2` 다. `implementation 2/2 verify` 머지 뒤 다음은 `docs-consolidate` 다.
 
 ### 단계 PR 머지 뒤
@@ -256,13 +256,13 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[ask] 기능 implement
 | 보드 항목은 기능 하나의 진행이다. 기능이 아닌 일은 지금 뜻 그대로다 | `core/feature-stages.ts`, `lib/board.ts`, `board/board-sync.ts`, `queue/finish-pr.ts` | [ADR-039](../../../adr/039-board-item-per-feature.md), `orch board --help` 의 "기능 루프 항목" |
 | 지시서 머리 줄 `기능 단계:`, `보드 항목 없음:` | `lib/spec.ts`, `spec-lint.ts` | [작업 틀](../../../../skills/orch/templates/spec-work.md), `spec-lint.ts` 머리 주석 |
 | 사건 대기와 확인 명령 | `lib/wait-events.ts`, 설정 검사 | `orch board step --help`, `orch config --help` |
-| 단계 머지 뒤 다음 단계 알림 | `[ask]` 줄과 `STEP-READY` | [feature-loop.md](../../../../skills/orch/references/feature-loop.md) 「전이」 |
+| 단계 머지 뒤 다음 단계 알림 | `[ask]` 줄과 `STEP-READY` | `orch spec --help` 의 기능 루프, `STEP-READY` 알림의 `다음:` |
 
 ## PR 분해
 
 | 순서 | PR | 요구사항 | 고치는 곳 | 의존 |
 | --- | --- | --- | --- | --- |
-| 1 | 항목 단위와 다음 단계 줄 | REQ1, REQ2, REQ5 | work-board 칸과 `feature-advance`, `lib/spec.ts` 의 `기능 단계:`, `core/feature-stages.ts`, `registerBoard` 의 단계 줄, `board-sync` 와 `finish-pr` 의 기능 분기, `spec-lint` 의 `단계`, 보드 안내 「기능 항목」 절, 지시서 쓰기 안내, feature-loop.md, [ADR-039](../../../adr/039-board-item-per-feature.md) | `fix/board-r39-bugs` 머지 뒤 |
+| 1 | 항목 단위와 다음 단계 줄 | REQ1, REQ2, REQ5 | work-board 칸과 `feature-advance`, `lib/spec.ts` 의 `기능 단계:`, `core/feature-stages.ts`, `registerBoard` 의 단계 줄, `board-sync` 와 `finish-pr` 의 기능 분기, `spec-lint` 의 `단계`, 보드 안내 「기능 항목」 절, 지시서 쓰기 안내, 기능 루프 안내, [ADR-039](../../../adr/039-board-item-per-feature.md) | `fix/board-r39-bugs` 머지 뒤 |
 | 2 | 띄울 때 항목 찾기 | REQ3, REQ5 | `core/board-find.ts`, `spec-lint` 의 `보드`(시작 단계 대조 포함), `registerBoard` 의 찾기, `보드 항목 없음:`, 띄우기 안내, 지시서 쓰기 안내 | PR 1(`feature` 칸, 단계 줄) |
 | 3 | 사건 대기 | REQ4, REQ5 | `waitEventOf`, `lib/proc.ts` 의 `runGroup`, `lib/wait-events.ts`, `loop/steps/wait-events.ts`, `loop/orch-loop.ts` 의 느린 틱 목록, 설정 검사, overlay.md, data-schema.md, 보드 안내 「자동 진행 표시」 절 | 없음. PR 1, 2 와 병행할 수 있다 |
 
@@ -272,7 +272,7 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[ask] 기능 implement
 
 | 결정 | 종류 | ADR 또는 필요 없음의 이유 | 현재 규칙의 원본 |
 | --- | --- | --- | --- |
-| 보드 항목을 기능 하나의 진행으로 본다 | domain-policy | [ADR-039](../../../adr/039-board-item-per-feature.md). 여러 스킬(orch, work-board, feature-loop)이 따르고 [ADR-018](../../../adr/018-board-milestone-steps.md) 의 done 지점과 맞물린다 | 보드 안내 「기능 항목」 |
+| 보드 항목을 기능 하나의 진행으로 본다 | domain-policy | [ADR-039](../../../adr/039-board-item-per-feature.md). 여러 스킬(orch, work-board, 기능 루프의 단계 스킬)이 따르고 [ADR-018](../../../adr/018-board-milestone-steps.md) 의 done 지점과 맞물린다 | 보드 안내 「기능 항목」 |
 
 | ID | 결정 | 답 | 누가 | 근거 |
 | --- | --- | --- | --- | --- |

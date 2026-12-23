@@ -7,16 +7,17 @@ import type { NextRule } from "./next.ts"
 const REPO: [string, string] = ["--repo", "대상 저장소(기본 작업 폴더의 저장소)"]
 
 // `orch spec --help` 의 동작 목록 뒤에 붙는 글. 어느 동작 하나의 것이 아닌 작성법이다
-export const SPEC_GUIDE = `지시서 쓰기
-  새 일은 templates/spec-work.md 를 복사해 채운다. 칸마다 고르는 기준은 틀의 안내 주석에 있고, 다 쓰면 주석을 지운다.
-  남의 PR 리뷰는 orch spec review <PR>, 인수 검증은 templates/spec-verify.md 로 쓴다.
-  이름과 자리는 \`orch paths --ensure specs\` 가 낸 폴더의 spec-<워크트리 이름>.md 다. 임시 폴더에 두면 worker 가 읽는 중에 사라진다.
-  worker 에게 줄 자료는 같은 폴더의 <지시서 이름>/ 에 두고(파일 이름에서 spec- 와 .md 를 뺀 이름) 절대경로로 적는다.
-  공통 규칙과 저장소 고유 규칙은 띄울 때 합쳐 넘기므로 다시 적지 않는다. 고유 규칙을 적는 법은 orch spec common-check --help 에 있다.
-  PR 본문과 계획, 임시 파일을 둘 자리는 시작 메시지가 알리므로 적지 않는다. 명령은 \`orch …\` 로 적고 설치본이나 체크아웃 경로를 박지 않는다.
-  같은 파일이나 화면, 문서를 고치는 일은 앞 PR 이 머지된 뒤에 맡긴다. lint 는 paths 에 적은 파일의 겹침만 찾는다.
-  다 쓰면 대상 저장소에서 git fetch origin 을 한 뒤, 이번에 띄울 지시서를 모두 orch spec lint 에 함께 넘긴다.
-  긴 지시를 글로 보내면 잘려 도착한다. 후속 지시도 짧게 보내거나 새 파일로 준다.
+export const SPEC_GUIDE = `기능 루프(새 사용자 동작, 도메인 판단의 의미, API 나 저장 구조를 바꾸거나 PR 여럿으로 나뉘는 일)
+  버그 수정, 정리와 삭제, 허용 범위의 설정 값, 측정, 오타는 루프 없이 맡긴다.
+  차례는 spec, technical-design, implementation 이고 단계마다 새 worker 가 PR 하나를 맡는다. 확인받은 스펙이나 설계가 있으면 그다음 단계부터 맡긴다. 구현 계획만 따로 받으려면 구현 앞에 templates/spec-plan.md 로 맡긴다.
+  앞 단계가 머지됐거나 사용자가 그 단계의 결정에 답하면, 다시 묻지 않고 다음 지시서를 써서 바로 띄운다. 새 사용자 결정이나 허락 밖의 real 쓰기와 배포만 묻는다.
+  사용자가 결정에 모두 답하고 스펙을 확인했으면 spec 과 설계 PR 은 승인을 더 기다리거나 Draft 로 두지 않고 머지한다. 열린 결정이 있으면 먼저 묻는다.
+  verify 가 미완료면 그 보고가 적은 단계로 돌려보내고, 고친 뒤 다시 검증한다. 스펙을 코드에 맞추지 않는다.
+  관련 기능이 끝나 공통화 후보가 모였거나 사용자가 정리를 요청하면 docs-consolidate 의 공통화를 따로 맡긴다.
+지시서 쓰기
+  templates/spec-work.md 를 \`orch paths --ensure specs\` 폴더의 spec-<워크트리 이름>.md 로 복사해 틀의 안내대로 채운다. 남의 PR 리뷰는 orch spec review <PR>, 인수 검증은 templates/spec-verify.md 를 쓴다.
+  같은 파일이나 화면, 문서를 고치는 일은 앞 PR 이 머지된 뒤에 맡긴다. lint 는 paths 의 겹침만 찾는다.
+  git fetch origin 뒤 이번에 띄울 지시서를 모두 orch spec lint 에 함께 넘긴다.
 `
 
 const LINT: HelpDoc = {

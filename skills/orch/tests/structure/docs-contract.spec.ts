@@ -20,17 +20,16 @@ const read = (...parts: string[]) => readFileSync(join(ORCH, ...parts), "utf8")
 test("자동 진행 표시는 단계 명령의 도움말에, 다음 단계에 할 일은 STEP-READY 알림에 있다", () => {
   const step = renderHelp(HELP["board step"])
   for (const word of ["[auto]", "[ask]", "[wait]", "(스펙:", "(계획:", "(앞 사건:", "real", "기능 루프의 다음 단계"]) assert.ok(step.includes(word), word)
-  const featureLoop = section(read("references", "feature-loop.md"), "## 전이").join("\n")
+  const loop = GROUP_GUIDE.spec
   for (const word of [
-    "spec → technical-design → plan → implementation",
-    "PR 이 머지됐거나",
-    "결정(스펙 확인 등)에 답한 직후",
-    "다음 지시서를 써서 바로 띄운다",
-    "다음 worker 를 띄울지 다시 묻지 않는다",
-    "새로 정해야 할 사용자 결정",
-    "허락 범위 밖",
+    "차례는 spec, technical-design, implementation",
+    "앞 단계가 머지됐거나",
+    "결정에 답하면",
+    "다시 묻지 않고 다음 지시서를 써서 바로 띄운다",
+    "새 사용자 결정이나 허락 밖의 real 쓰기와 배포만 묻는다",
+    "승인을 더 기다리거나 Draft 로 두지 않고 머지한다",
   ])
-    assert.ok(featureLoop.includes(word), word)
+    assert.ok(loop.includes(word), word)
   const auto = noticeNext("STEP-READY", "item auto 2. [auto] 구현") ?? ""
   for (const word of ["orch board auto-check item", "AUTO-REJECT", "다음 단계 자동 진행", "board.id", "board.step"]) assert.ok(auto.includes(word), word)
   const ask = noticeNext("STEP-READY", "item ask 2. [ask] 배포") ?? ""
@@ -159,7 +158,7 @@ test("공통 지시서는 worker 가 이유 없이 기준 브랜치를 합치지
 test("공통 지시서의 스킬 문서 경로에 설치본을 찾을 스킬 이름이 있다", () => {
   const common = read("templates", "spec-common.md")
   assert.doesNotMatch(common, /`(?:\.\.\/)?references\/|\]\(\.\.\/references\//)
-  for (const name of ["references/feature-loop", "templates/independent-review"]) {
+  for (const name of ["templates/independent-review"]) {
     assert.ok(common.includes(`\`skills/orch/${name}.md\``), name)
   }
   const paths = common.matchAll(/`(skills\/[\w-]+\/(?:references|templates)\/[\w-]+\.md)`/g)

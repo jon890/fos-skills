@@ -263,7 +263,7 @@ finish-pr 이 루프 밖에서 쓴 반영도 다음 틱에 같은 알림을 받�
 | `skills/orch/hooks/compact-board-context.ts` 머리 주석 | 압축 훅의 두 자식과 시간 예산. `hooks.md` 는 orch 이벤트 핸들러 문서라 두지 않는다 | 1 |
 | `extensions/work-board/references/behavior.md` | `--auto`, `undo`, `step-check`, 새 칸 | 2, 3 |
 | `skills/implementation/references/step-finish.md` | 계획을 지우는 구현 PR 은 본문에 `기능: docs/features/<기능>/` 한 줄을 둔다. 커밋을 합쳐 머지하는 저장소에서는 이 줄이 다른 세션 PR 연결의 유일한 근거다 | 2 |
-| `skills/orch/references/feature-loop.md` | 위 줄의 규칙을 링크만 한다 | 2 |
+| 기능 루프 안내 | 위 줄의 규칙을 링크만 한다 | 2 |
 | gh 호출 예산 안내 | 새 자동 조회 둘(연결의 `gh pr list`, 확인 명령) | 2, 3 |
 | `docs/data-schema.md` | 보드 칸 `createdAt`, `auto-undo`, `auto-undone`, `checks` 와 상태 파일 `state/board-follow.json`, `state/board-checks.json`, 머신 파일 `board-auto-notified.json` | 2, 3 |
 | `docs/flow.md` | 운영 공백 표에 다른 세션이 머지한 기능 PR 이 보드 단계에 안 붙는 공백. 이벤트 표는 그대로 둔다 | 2 |
@@ -286,7 +286,7 @@ finish-pr 이 루프 밖에서 쓴 반영도 다음 틱에 같은 알림을 받�
 | DECISION33 | 셸 없이 실행 | 낱말로 나눈 인자 목록으로 실행한다. 사건 대기의 `sh -c` 와 다르다 | 작성자 | 셸 연결을 거절해도 셸로 돌리면 해석 차이가 남는다. 셸 없이 돌리면 거절 규칙이 실행과 일치한다 |
 | DECISION34 | 확인 정의의 자리 | 보드 항목의 `checks` 칸. 실행 상태는 상태 파일 | 작성자 | 단계 줄은 80자 규칙이 있어 명령과 기대 출력이 들어가지 않는다. 실행 상태는 틱마다 바뀌어 보드의 단계 시각을 흔들면 안 된다 |
 | DECISION35 | 확인 재시도 간격 | 정의마다 60초에 한 번 | 작성자 | 공유 캐시의 표시 조회 TTL 과 같다. 30분 동안 최대 30번이다 |
-| DECISION36 | `기능:` 줄 규칙의 원본 | `skills/implementation/references/step-finish.md`. `feature-loop.md` 는 링크만 한다 | 작성자 | 계획을 지우는 일과 그 PR 본문을 implementation 이 맡는다. 다른 세션도 이 스킬로 구현 PR 을 만들어, orch 문서에 두면 그 세션이 읽지 않는다 |
+| DECISION36 | `기능:` 줄 규칙의 원본 | `skills/implementation/references/step-finish.md`. 기능 루프 안내는 링크만 한다 | 작성자 | 계획을 지우는 일과 그 PR 본문을 implementation 이 맡는다. 다른 세션도 이 스킬로 구현 PR 을 만들어, orch 문서에 두면 그 세션이 읽지 않는다 |
 | DECISION37 | 사건 절의 시간 예산 | 훅 6초 가운데 4초, 따로 띄운 자식 | 작성자 | 한 자식으로 묶으면 사건 조회가 늦을 때 기존 절까지 사라진다(REQ4) |
 | DECISION38 | 되돌린 PR 의 재반영 막기 | 반영하는 모든 경로가 `auto-undone` 을 `merged-pr` 와 같이 "이미 반영한 PR" 로 보고, board.ts 가 마지막으로 거절한다 | 작성자 | 되돌리기는 `merged-pr` 를 반영 전으로 돌리므로, board-sync 와 finish-pr 이 그 칸만 보면 다음 틱에 다시 반영한다(독립 검토 차단 발견) |
 | DECISION39 | 기록하지 않는 루프 쓰기 | PR 없는 worker 보고 반영, 마일스톤 배포 반영, 시각과 사건 대기 끝내기, 끊김 줄 고치기는 되돌리기 기록을 남기지 않는다. 사건 꼬리표의 머지 반영은 머지 반영으로 기록한다 | 작성자 | 스펙 DECISION21 의 대상이 머지 반영, 다른 세션 PR 연결, 확인 통과 셋이다. 나머지를 기록하면 "마지막 반영" 이 사람이 되돌리려던 머지 반영을 덮는다 |
