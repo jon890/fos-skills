@@ -39,18 +39,44 @@ const PAGE_RULES = String.raw`<script>
       var bare = url.replace(/[\u0000-\u0020]/g, "")
       return /^(https?|mailto):/i.test(bare) || !/:|&[a-z][a-z0-9]*;/i.test(bare.split(/[\/?#]/)[0])
     }
+    var asWritten = function (raw) {
+      return '<pre style="white-space:pre-wrap;overflow-wrap:anywhere">' + shown(raw) + "</pre>"
+    }
+    // marked 는 머리글보다 많은 칸을 버린다(인라인 코드 안의 | 도 칸을 나눈다). 칸은 marked 처럼 이스케이프하지 않은 | 로 센다
+    var cellCount = function (line) {
+      var cells = line.trim().replace(/\\[\s\S]/g, "x").split("|")
+      if (!cells[0].trim()) cells.shift()
+      if (cells.length && !cells[cells.length - 1].trim()) cells.pop()
+      return cells.length
+    }
     var titled = function (token) {
       return token.title ? ' title="' + shown(decoded(token.title)) + '"' : ""
     }
     marked.use({
-      tokenizer: { def: function () {} },
+      tokenizer: {
+        def: function () {},
+        // ~~ 만 취소선으로 읽는다. 하나짜리는 REQ1~REQ4 같은 범위다. false 는 marked 의 원래 읽기를 쓴다
+        del: function (src) {
+          return /^~~(?!~)/.test(src) ? false : undefined
+        },
+      },
       renderer: {
         html: function (token) {
-          return token.block ? '<pre style="white-space:pre-wrap;overflow-wrap:anywhere">' + shown(token.text) + "</pre>" : shown(token.text)
+          return token.block ? asWritten(token.text) : shown(token.text)
+        },
+        // false 는 marked 의 원래 모양으로 그린다
+        table: function (token) {
+          var over = token.raw.split("\n").some(function (line) {
+            return cellCount(line) > token.header.length
+          })
+          return over ? asWritten(token.raw) : false
+        },
+        code: function (token) {
+          return /\S\s+\S/.test(token.lang || "") ? asWritten(token.raw) : false
         },
         link: function (token) {
           var url = decoded(token.href)
-          if (!allowed(url)) return shown(token.raw)
+          if (!allowed(url) || !token.text.trim()) return shown(token.raw)
           return '<a href="' + shown(url) + '"' + titled(token) + ">" + this.parser.parseInline(token.tokens) + "</a>"
         },
         image: function (token) {

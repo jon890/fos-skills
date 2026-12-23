@@ -106,6 +106,39 @@ function assertScriptsAllowed(page: string) {
   for (const code of scripts) assert.ok(sources.includes(`'sha256-${createHash("sha256").update(code).digest("base64")}'`), code.slice(0, 80))
 }
 
+test("물결표 하나로 쓴 범위는 취소선이 되지 않고, 둘로 감싼 글만 취소선이 된다", () => {
+  const range = drawn("REQ1~REQ4, REQ5~REQ7 과 ~하나~").html
+  assert.equal(range, "<p>REQ1~REQ4, REQ5~REQ7 과 ~하나~</p>\n")
+  assert.equal(drawn("~~뺀 항목~~").html, "<p><del>뺀 항목</del></p>\n")
+})
+
+test("머리글보다 칸이 많은 표는 넘친 칸을 버리지 않고 원문 글자로 보인다", () => {
+  for (const input of ["| ID | 결정 |\n| --- | --- |\n| D1 | `a|b` 를 쓴다 |", "| a |\n| --- |\n| b | 넘친 칸 |", "a | b\n--- | ---\n1 | 2 | 넘친 칸"]) {
+    const { html } = drawn(input)
+    assert.ok(!html.includes("<table>"), `${input}: ${html}`)
+    assert.ok(html.includes(input), `${input}: ${html}`)
+  }
+})
+
+test("칸 수가 맞거나 모자란 표와 이스케이프한 | 가 든 표는 표로 그린다", () => {
+  for (const input of ["| a | b |\n| --- | --- |\n| x \\| y | z |\n| 하나 |", "a | b\n--- | ---\n1 | 2\n\n뒤 문단 | 와 | 막대"]) {
+    assert.ok(drawn(input).html.includes("<table>"), input)
+  }
+})
+
+test("코드 블록 언어 이름 뒤에 글이 있으면 그 줄까지 원문으로 보인다", () => {
+  assert.ok(drawn("```ts 승인 전에 지울 것\nconst a = 1\n```").html.includes("```ts 승인 전에 지울 것\nconst a = 1"))
+  assert.ok(drawn("```ts\nconst a = 1\n```").html.startsWith('<pre><code class="language-ts">'))
+})
+
+test("글이 빈 링크는 보이지 않는 링크를 만들지 않고 원문을 보인다", () => {
+  for (const input of ["[](https://example.com/a)", "[ ](../design.md)"]) {
+    const { html } = drawn(input)
+    assert.ok(!html.includes("<a "), html)
+    assert.ok(html.includes(input), html)
+  }
+})
+
 test("CSP 가 만든 HTML 의 모든 인라인 스크립트를 해시로 허용한다", () => {
   assertScriptsAllowed(renderApprovalPreview("# 제목", "제목", "/abs/spec.md", TEMPLATE))
 })
