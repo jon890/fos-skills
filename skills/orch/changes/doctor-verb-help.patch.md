@@ -1,1 +1,0 @@
-- 문서에 `orch spec review --help` 처럼 값이 꼭 필요한 동작의 도움말을 적어도 `orch doctor` 가 없는 명령으로 알리지 않아요.
