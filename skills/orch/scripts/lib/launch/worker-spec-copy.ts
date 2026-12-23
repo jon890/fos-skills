@@ -172,8 +172,6 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string, com
   // 공통 지시서의 자리. 아직 없는 저장소 파일을 가리켜도 합친 문서로 본다
   const places = [commonRefOf(spec, repo), commonFile(repo), join(sourceDir, COMMON_FILE), join(orchDir(root), "specs", COMMON_FILE), join(root, ".orch", "specs", COMMON_FILE)]
   const commons = new Set(places.flatMap((file) => (fileAt(file) ? [file, realpathSync(file)] : [file])))
-  // 워크트리에 없어 worker 가 상대 경로로 열지 못하는 파일. git 이 무시하는 orch 폴더나 지시서 폴더의 것이다
-  const unreadable = (file: string) => !(inside(file, root) && fileAt(join(worktree, relative(root, file)))) && [orchDir(root), join(root, ".orch"), sourceDir].some((dir) => inside(file, dir))
   const canCopy = copyable(root, sourceDir)
   const copy = (file: string): string => {
     const real = realpathSync(file)
@@ -209,14 +207,17 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string, com
             : copy(resolved)
       return replacement + token.slice(candidate.length)
     })
-    // 공통 지시서를 상대 경로(`.orch/specs/spec-common.md`)로 가리키면 워크트리에는 git 이 무시한 .orch/ 가 없어
-    // worker 가 열지 못한다. 저장소 루트, 지시서 폴더 순으로 푼다. 다른 파일은 워크트리에 없을 때만 복사하고, 나머지는 적은 그대로 둔다
+    // `spec-common.md` 를 상대 경로로 적은 자리. 저장소 루트, 지시서 폴더 순으로 푼다. worker 는 워크트리 루트에서 열므로 차례로 본다.
+    // 1. 공통 지시서의 자리면 합친 문서  2. 적은 그대로 워크트리에서 열리면 그대로
+    // 3. 워크트리의 다른 자리에 있으면 그 절대 경로  4. 워크트리에 없으면 복사본. 복사할 수 없거나 원본도 없으면 그대로
     contents = contents.replace(COMMON_RELATIVE, (token: string, lead: string, rel: string) => {
       const candidates = [join(root, rel), join(sourceDir, rel)]
       const target = candidates.find(fileAt)
-      if (!target) return candidates.some((file) => commons.has(file)) ? lead + common : token
-      if (commons.has(realpathSync(target))) return lead + common
-      return unreadable(target) ? lead + copy(target) : token
+      if (target ? commons.has(realpathSync(target)) : candidates.some((file) => commons.has(file))) return lead + common
+      if (!target || fileAt(join(worktree, rel))) return token
+      const inWorktree = inside(target, root) ? join(worktree, relative(root, target)) : ""
+      if (inWorktree && fileAt(inWorktree)) return lead + inWorktree
+      return canCopy(realpathSync(target)) ? lead + copy(target) : token
     })
     if (document?.format === "frontmatter") contents = updateSpecFrontmatter(contents, ["common"], common)
     writeFileSync(destination, contents)

@@ -306,3 +306,36 @@ test("지시서에 적은 저장소 추적 파일 templates/spec-common.md 는 �
     w.done()
   }
 })
+
+test("주 checkout 에만 있는 상대 경로의 spec-common.md 는 복사본을 가리켜 worker 가 연다", () => {
+  const w = place()
+  try {
+    mkdirSync(join(w.root, "docs", "templates"), { recursive: true })
+    writeFileSync(join(w.root, "docs", "templates", "spec-common.md"), "주 checkout 의 틀\n")
+    writeFileSync(w.spec, "틀: `docs/templates/spec-common.md`\n")
+    const body = readFileSync(copyWorkerSpec(w.spec, w.root, w.worktree, commonAt(w.worktree)), "utf8")
+    const copied = /틀: `(\S+)`/.exec(body)?.[1]
+    assert.ok(copied?.startsWith(join(w.worktree, ".orch", "worker-specs")), body)
+    assert.equal(readFileSync(copied!, "utf8"), "주 checkout 의 틀\n")
+  } finally {
+    w.done()
+  }
+})
+
+test("지시서 폴더 기준으로 적은 추적 파일은 워크트리의 절대 경로로 바꾸고, 워크트리 루트에서 열리는 경로는 그대로 둔다", () => {
+  // `../templates/...` 를 그대로 두면 워크트리 루트에서 일하는 worker 가 열지 못한다
+  const w = place()
+  try {
+    for (const top of [w.root, w.worktree]) {
+      mkdirSync(join(top, "docs", "templates"), { recursive: true })
+      writeFileSync(join(top, "docs", "templates", "spec-common.md"), "틀\n")
+    }
+    const spec = join(w.root, "docs", "specs", "s.md")
+    mkdirSync(dirname(spec), { recursive: true })
+    writeFileSync(spec, "상대: `../templates/spec-common.md`\n루트: `docs/templates/spec-common.md`\n")
+    const body = readFileSync(copyWorkerSpec(spec, w.root, w.worktree, commonAt(w.worktree)), "utf8")
+    assert.equal(body, `상대: \`${join(w.worktree, "docs", "templates", "spec-common.md")}\`\n루트: \`docs/templates/spec-common.md\`\n`)
+  } finally {
+    w.done()
+  }
+})
