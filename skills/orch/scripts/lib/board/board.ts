@@ -565,7 +565,7 @@ export function goalSentence(text: string): string | null {
   return line.match(/^.+?[.!?](?=\s|$)/)?.[0] ?? line
 }
 
-// 새 보드 항목의 제목. 아래 순서로 처음 있는 것이다. spec-lint 의 제목 경고와 references/spec-writing.md 의 지시서 첫 줄이 이 순서를 가리킨다
+// 새 보드 항목의 제목. 아래 순서로 처음 있는 것이다. spec-lint 의 제목 경고와 templates/spec-work.md 의 제목 줄이 이 순서를 가리킨다
 //   1. 지시서의 `# ` 제목 줄
 //   2. `보드 항목 id:` 가 가리키는 기존 항목의 제목. 사용자가 정한 제목이라 업무 번호를 붙이지 않는다
 //   3. 업무 연결 줄의 제목

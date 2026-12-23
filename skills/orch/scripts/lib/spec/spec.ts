@@ -213,14 +213,14 @@ export function boardIdOf(text: string): { id: string; note: string } | null {
 }
 
 // 자동 단계를 맡는 실행만 명시한다. 본문에 든 예시는 실행 의도로 읽지 않는다.
-// 머리의 새 항목 요청. 본문 예시는 읽지 않는다(references/spec-writing.md).
+// 머리의 새 항목 요청. 본문 예시는 읽지 않는다.
 export function boardNewOf(text: string): boolean {
   const spec = readSpecFrontmatter(text)
   if (spec.format !== "legacy") return spec.format === "frontmatter" && spec.meta.board.new === true
   return /^\s*(?:[-*]\s*)?보드 항목\s*:\s*새로\s*$/m.test(text.split(/^##\s/m)[0])
 }
 
-// 머리의 `보드 항목 없음: <이유>`. 보드 항목 없이 띄운다는 뜻이다(references/spec-writing.md). 줄이 없으면 null, 이유가 비면 reason 이 빈 글이다
+// 머리의 `보드 항목 없음: <이유>`. 보드 항목 없이 띄운다는 뜻이다. 줄이 없으면 null, 이유가 비면 reason 이 빈 글이다
 export function boardNoneOf(text: string): { reason: string; line: number } | null {
   const spec = readSpecFrontmatter(text)
   if (spec.format === "frontmatter") return spec.meta.board.none ? { reason: spec.meta.board.none, line: spec.line(["board", "none"]) } : null
@@ -233,7 +233,7 @@ export function boardNoneOf(text: string): { reason: string; line: number } | nu
   return null
 }
 
-// 머리의 검증 worker 역할. 나머지 역할은 띄우기가 정한다(references/spec-writing.md).
+// 머리의 검증 worker 역할. 나머지 역할은 띄우기가 정한다.
 export function workerRoleOf(text: string): "verify" | null {
   const spec = readSpecFrontmatter(text)
   if (spec.format !== "legacy") return spec.format === "frontmatter" && spec.meta.kind === "verify" ? "verify" : null

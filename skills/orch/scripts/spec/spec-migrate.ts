@@ -53,8 +53,11 @@ import {
 } from "../lib/spec/spec.ts"
 import { BLOCK_END, BLOCK_START, reserveRequestsOf, type Reserved } from "../lib/spec/spec-reserve.ts"
 import { legacyLines, legacyMergeHoldLines, PERMISSIONS, readSpecFrontmatter, writeSpecFrontmatter, type Permission, type SpecFrontmatter } from "../lib/spec/spec-frontmatter.ts"
+import { renderHelp, usageLine } from "../lib/help/format.ts"
+import { SPEC_HELP, specNext } from "../lib/help/spec.ts"
 
-const USAGE = "사용법: spec-migrate.ts SPEC_FILE [--permissions CSV] [--common PATH] [--write]"
+const HELP = SPEC_HELP["spec migrate"]
+const USAGE = usageLine(HELP)
 
 // name 은 지시서 파일 이름이다. 옛 판독기는 `spec-review-pr-<N>.md` 이름으로도 리뷰 PR 을 찾는다
 export type MigrateOptions = { permissions?: Permission[]; common?: string; name?: string }
@@ -300,7 +303,7 @@ export function main(argv: string[]): number {
     return 2
   }
   if (parsed.values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(HELP)}\n`)
     return 0
   }
   if (parsed.positionals.length !== 1) {
@@ -322,21 +325,23 @@ export function main(argv: string[]): number {
   const migration = migrateSpec(raw, { permissions, common: parsed.values.common, name: basename(file) })
   const notes = migration.notes.map((note) => `  ${note}\n`).join("")
   if (!migration.text) {
-    process.stdout.write(`MIGRATE-FAIL ${file}\n${migration.problems.map((problem) => `  ${problem}\n`).join("")}${notes}`)
+    process.stdout.write(`${specNext(`MIGRATE-FAIL ${file}`)}\n${migration.problems.map((problem) => `  ${problem}\n`).join("")}${notes}`)
     return 1
   }
   if (parsed.values.write) {
     if (permissions === undefined && permissionsOf(raw).length) {
-      process.stdout.write(`MIGRATE-FAIL ${file}\n  허락 줄이 있는 지시서는 --permissions 로 동작을 명시한다(예: --permissions ${(migration.meta.permissions ?? []).join(",") || "''"})\n${notes}`)
+      process.stdout.write(
+        `${specNext(`MIGRATE-FAIL ${file}`)}\n  허락 줄이 있는 지시서는 --permissions 로 동작을 명시한다(예: --permissions ${(migration.meta.permissions ?? []).join(",") || "''"})\n${notes}`,
+      )
       return 1
     }
     atomicWrite(file, migration.text)
-    process.stdout.write(`MIGRATE-WRITTEN ${file}\n${notes}`)
+    process.stdout.write(`${specNext(`MIGRATE-WRITTEN ${file}`)}\n${notes}`)
     return 0
   }
   const header = migration.text.split(/\r?\n/)
   const close = header.findIndex((line, index) => index > 0 && line === "---")
-  process.stdout.write(`MIGRATE-PREVIEW ${file}\n${notes}  지울 줄: ${migration.removed.join(", ") || "없음"}\n${header.slice(0, close + 1).join("\n")}\n`)
+  process.stdout.write(`${specNext(`MIGRATE-PREVIEW ${file}`)}\n${notes}  지울 줄: ${migration.removed.join(", ") || "없음"}\n${header.slice(0, close + 1).join("\n")}\n`)
   return 0
 }
 

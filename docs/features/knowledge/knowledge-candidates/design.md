@@ -275,7 +275,7 @@ REQ12 는 PR 1 에서 `add` 와 설정 없음 판정을 맡고, PR 2 가 묶음 
 
 - `scripts/lib/paths.ts`(`knowledge`), 새 `scripts/core/topic.ts` 와 `scripts/lib/study.ts` 의 다시 내보내기, 새 `scripts/core/knowledge.ts`, 새 `scripts/core/knowledge-secrets.ts`, 새 `scripts/lib/knowledge.ts`, 새 `scripts/knowledge/knowledge.ts`(`add`, `list`, `set`), `scripts/lib/commands.ts`.
 - `scripts/core/config.ts` 의 `SECTIONS`, `scripts/core/config-schema.ts`(`knowledge.repo`, `knowledge.layers`), 생성되는 설정 참조.
-- `templates/spec-common.md` 의 "지식 후보 보고" 절, 새 `references/knowledge-candidates.md`(적는 기준, 세 후보 경계, 상태), `references/study-candidates.md` 한 줄, `references/spec-writing.md` 의 공통 절 목록, `references/overlay.md` 표, `SKILL.md` 의 원칙 한 줄.
+- `templates/spec-common.md` 의 "지식 후보 보고" 절, 새 `references/knowledge-candidates.md`(적는 기준, 세 후보 경계, 상태), `references/study-candidates.md` 한 줄, 지시서 쓰기 안내의 공통 절 목록, `references/overlay.md` 표, `SKILL.md` 의 원칙 한 줄.
 - `docs/data-schema.md` 의 orch 폴더 표(`knowledge/`)와 "config.json 에 더하는 절".
 - 테스트: `core/topic`, `core/knowledge`, `core/knowledge-secrets`, 명령. 변경 조각.
 

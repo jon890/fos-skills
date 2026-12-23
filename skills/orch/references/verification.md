@@ -8,7 +8,7 @@
 
 번호 예약과 머지 전 검사가 주 checkout에서 Git 원격 조회를 하더라도, 같은 저장소의 호출 워크트리에 설정된 `core.sshCommand`를 쓴다. 셸에서 `GIT_SSH_COMMAND`를 줬으면 그 값이 우선한다.
 
-- **diff 검증은 `준비됨 #PR, head SHA` 보고를 받은 때 한다.** PR 을 여는 일에서 `worker_done` 은 머지 뒤에 오므로 그때는 머지 결과를 대조한다. PR 을 열지 않는 예외는 [`spec-writing.md`](spec-writing.md) 의 「넣을 것」 이 정한다.
+- **diff 검증은 `준비됨 #PR, head SHA` 보고를 받은 때 한다.** PR 을 여는 일에서 `worker_done` 은 머지 뒤에 오므로 그때는 머지 결과를 대조한다. PR 을 열지 않는 예외는 [`SKILL.md`](../SKILL.md) 의 3단계에 있다.
 - `worker_done` 을 확인 처리하기 전에 지시서의 완료 기준을 git 으로 대조한다. 커밋 목록, 미커밋 변경, 원격 브랜치 HEAD 다.
   어긋나면 그 보고는 완료가 아니다. 해제하지 않고 아래 「완료 전에 온 worker_done」 을 따른다
 - push 한 원격 브랜치가 지시서의 `branch` 값과 같은지 아래 명령으로 본다(`MATCH`/`MISMATCH` 판정은 `make-worktree.ts` 머리 주석이 소유한다).

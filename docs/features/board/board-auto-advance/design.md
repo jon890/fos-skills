@@ -327,7 +327,7 @@ PR #<N> 이 MERGED 됐다(머지 커밋 <SHA>). gh pr view 로 확인한다. 지
 ```
 
 - 남은 일이 있는지는 그 worker 의 지시서만 안다. 보드의 남은 단계가 그 worker 의 일인지 다음 worker 의 일인지 스크립트는 가릴 수 없다. 그래서 스크립트가 판단하지 않고 지시서의 완료 기준을 따르게 한다.
-- 글에 「다음 PR」 을 넣지 않는다. orch 의 원칙은 지시서 하나가 PR 하나를 맡고 다음 PR 은 코디네이터가 새 worker 로 띄우는 것이다(`SKILL.md`, `references/spec-writing.md` 의 「완료 기준은 PR 하나의 MERGED 다」, `references/cleanup.md`). 지시서의 참고 절에 적힌 뒤 PR 목록을 worker 가 남은 일로 읽으면 다음 `[auto]` 단계와 겹친다.
+- 글에 「다음 PR」 을 넣지 않는다. orch 의 원칙은 지시서 하나가 PR 하나를 맡고 다음 PR 은 코디네이터가 새 worker 로 띄우는 것이다(`SKILL.md`, `templates/spec-work.md` 의 완료 기준 안내, `references/cleanup.md`). 지시서의 참고 절에 적힌 뒤 PR 목록을 worker 가 남은 일로 읽으면 다음 `[auto]` 단계와 겹친다.
 - 자동 진행과 부딪치지 않는다. worker 가 머지 뒤 확인을 하는 동안에는 그 항목에 살아 있는 worker 가 있어 루프는 `STEP-READY auto` 를 보내지 않고 `auto-check` 는 4번에서 거절한다. worker 가 끝나면 다음 틱에 알림이 간다.
 - 마무리(`finish-pr`)는 알린 뒤 지금처럼 10분까지만 기다리고 정리로 넘어간다. 살아 있는 worker 의 워크트리는 정리가 건너뛴다.
 - 이 변경은 표시와 무관하게 혼자 설 수 있어 따로 작은 PR 로 낸다(아래 「PR 나누기와 순서」 의 PR M). 글을 단언하는 테스트 둘(`finish-pr.spec.ts`, `orch-loop-ci.spec.ts`)을 함께 고친다.

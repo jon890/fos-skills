@@ -158,6 +158,7 @@
 //                 코디네이터가 앞 PR 이 머지된 뒤 새 지시서로 띄운다(SKILL.md 원칙). 뒤 PR 목록은 완료 기준이 아닌 참고 절에 둔다.
 //                 경고이고 종료 코드에 넣지 않는다
 //     채움        `{{채울 것: …}}` 자리표시가 남았다. `orch spec review <PR>` 이 만든 리뷰 지시서에서 코디네이터가 채울 「배경」 과 「특히 볼 것」 이다.
+//                 작업 틀(templates/spec-work.md)의 안내 주석도 같은 표시로 시작해, 주석을 지우지 않으면 나온다.
 //                 채우지 않고 띄우면 worker 가 자리표시를 지시로 읽는다. 코드 블록 안은 보지 않는다. 경고이고 종료 코드에 넣지 않는다
 //     허락        프론트매터 work 지시서인데, 완료 기준(코드 블록 밖)이 PR 을 연다고 적거나 loop.stages 에 implementation 이 있는데
 //                 permissions 에 push, pr-create, review-comment 가운데 빠진 것이 있다. 빠진 값과 permissions 줄을 함께 낸다.
@@ -188,7 +189,7 @@
 //                 오버레이에서 `예외:` 로 시작하는 줄은 건너뛴다.
 //                 로컬에만 있는 스크립트를 오버레이가 부르면 다른 워크트리와 worker 에서 그 단계가 「파일 없음」 으로 멈춘다
 //
-// 짧은 출력(진입점의 orch spec lint, lib/output.ts): 막을 발견은 `SPEC-ERROR <줄>`, 경고는 `SPEC-WARN <줄>` 이다. stderr 의 요약은 그대로다.
+// 짧은 출력(진입점의 orch spec lint, lib/output.ts): 막을 발견은 `SPEC-ERROR <줄>`, 경고는 `SPEC-WARN <줄>` 이고 줄 끝에 할 일(lib/help/spec.ts 의 lintLine)이 붙는다. stderr 의 요약은 그대로다.
 // 종료 코드:
 //     0  막을 발견이 없다(경로, 공통, 임시, 제목, 보드, 완료, 완료 시점, 완료 보고, PR 여부, 머지 보류, Grok 경고는 있을 수 있다)
 //     1  겹침, 코디네이터, 소유, 없음, 금지, 선택, 루프, 단계, 원격, 허락, 인계(공통 지시서 사본 포함), 첨부, 자료, 보드(id 설명 경고 제외), 전환(설정을 켠 저장소의 새 지시서), 오버레이 중 하나 이상
@@ -257,12 +258,11 @@ import type { Worker } from "../core/routing-candidates.ts"
 import { short } from "../lib/output.ts"
 import { TEMP_PATH } from "../lib/spec/temp-path.ts"
 import { COMMANDS, GROUPS } from "../lib/commands.ts"
+import { renderHelp, usageLine } from "../lib/help/format.ts"
+import { SPEC_HELP, lintLine } from "../lib/help/spec.ts"
 
-const USAGE = [
-  "사용법: spec-lint.ts --repo DIR [--overlay FILE] [--base BRANCH] [--spec-ref REF | --spec-root DIR] [--worktree DIR] [--active FILE ...] [--recommended JSON|none] [--json] SPEC [SPEC ...]",
-  "        spec-lint.ts --repo DIR [--overlay FILE] --check-overlay [--base main] [SPEC ...]",
-  "        spec-lint.ts --repo DIR --plan <계획 폴더> SPEC",
-].join("\n")
+const HELP = SPEC_HELP["spec lint"]
+const USAGE = usageLine(HELP)
 
 const DEFAULT_FORBIDDEN = ["--no-verify", "push --force", "push -f ", "reset --hard", "pkill", "killall"]
 const NEGATION = ["않", "말고", "대신", "금지", "없이"]
@@ -1660,7 +1660,7 @@ export function main(argv: string[], recommend?: Recommend): number {
   }
   const { values, positionals: specs } = parsed
   if (values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(HELP)}\n`)
     return 0
   }
   if (!values.repo) {
@@ -1703,7 +1703,7 @@ export function main(argv: string[], recommend?: Recommend): number {
     // 짧은 출력(진입점의 orch spec lint)은 발견마다 판정 낱말을 붙인다
     const brief = short()
     if (values.json) process.stdout.write(`${JSON.stringify({ findings })}\n`)
-    else for (const finding of findings) process.stdout.write(`${brief ? (finding.blocking ? "SPEC-ERROR " : "SPEC-WARN ") : ""}${renderFinding(finding)}\n`)
+    else for (const finding of findings) process.stdout.write(`${brief ? lintLine(finding, renderFinding(finding)) : renderFinding(finding)}\n`)
     process.stderr.write(`${lintSummary(findings)}\n`)
     return findings.some((f) => f.blocking) ? 1 : 0
   } catch (e) {

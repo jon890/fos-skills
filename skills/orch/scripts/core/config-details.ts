@@ -120,7 +120,8 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
 
   "plugin.auto_update": `${BOOL}. false 여도 다른 저장소의 루프에는 영향이 없다. 갱신에 성공하면 쓰지 않는 옛 버전 폴더를 지운다`,
 
-  "review.prepare": "리뷰 worker 를 PR head 에 둔 워크트리에서 돈다. 실패해도 worker 는 뜬다",
+  "review.prepare":
+    "리뷰 worker 를 PR head 에 둔 워크트리에서 돈다. 실패해도 worker 는 뜬다. 생성물이 있어야 테스트가 도는 저장소에 둔다(예: npm ci --ignore-scripts). 무거우면 명령 안에서 orch slot heavy 로 감싼다",
   "review.independent": `${BOOL}. 머지 조건은 바뀌지 않는다. ${NEW_BUNDLE}`,
   "feedback.reviewer": "타입: 영문이나 숫자로 시작하고 영문, 숫자, _, ., :, - 만 쓰는 문자열",
 
@@ -134,7 +135,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "worker.common": '값 이름은 하위 키와 같다. false 는 "해당 없음" 이라 `orch config set ... --json` 으로 준다. 저장소 경로와 기준 브랜치는 orch 가 읽는다',
   "worker.commit_check": `${BOOL}. 이 절을 모르는 옛 번들은 설정 오류로 멈춘다`,
   "worker.readonly_tools": "첫 글자가 영문, 숫자, _ 인 도구 이름(그 뒤 . - 가능). ssh, 셸, 파일 전송 도구처럼 쓰기도 되는 범용 도구는 등록하지 않는다",
-  "worker.require_frontmatter": `${BOOL}. 켜는 절차는 skills/orch/references/spec-writing.md`,
+  "worker.require_frontmatter": `${BOOL}. 켜면 처음 띄우는 줄 형식 지시서를 막고, 이미 띄운 일의 후속은 경고만 한다. orch spec common-check --repo <저장소> 가 COMMON-OK 이고 새 틀로 쓴 지시서가 orch spec lint 를 통과한 뒤 켠다`,
 
   "issues.enabled": `${BOOL}. 켤 때 이미 있는 기능 항목은 기존 항목으로 남아 이슈를 자동으로 만들지 않는다`,
   "issues.scope": "타입: feature 나 all",

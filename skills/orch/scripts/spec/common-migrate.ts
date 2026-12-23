@@ -42,9 +42,12 @@ import {
   type MissingValue,
 } from "../lib/spec/common-document.ts"
 import { CONDITIONAL_RULES, nameIssues, outsideFences, RULE_NAMES, ruleMarks, splitRuleLines, topItems, type TopItem } from "../lib/spec/common-rules.ts"
+import { renderHelp, usageLine } from "../lib/help/format.ts"
+import { SPEC_HELP } from "../lib/help/spec.ts"
 import { withFileLock } from "../../../../modules/file-lock.ts"
 
-const USAGE = "사용법: orch spec common-migrate [--repo DIR] [--file FILE] [--apply --confirm <지문>]"
+const HELP = SPEC_HELP["spec common-migrate"]
+const USAGE = usageLine(HELP)
 
 // ---- 문장 비교 --------------------------------------------------------------------------------------------------
 
@@ -358,7 +361,7 @@ export function main(argv: string[]): number {
     return 2
   }
   if (values.help) {
-    console.log(USAGE)
+    console.log(renderHelp(HELP))
     return 0
   }
   const repo = mainCheckout(resolve(values.repo ?? process.cwd()))

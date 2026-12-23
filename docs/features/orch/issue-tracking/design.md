@@ -230,7 +230,7 @@
 | [보드 참조](../../../../skills/orch/references/board.md) "이슈와 맡은 쪽" | 이슈를 만드는 때, 붙이기, 닫기 |
 | [인스턴스 분배](../../../../skills/orch/references/instance-distribution.md) "맡음과 인계" | 업무 참조 연결의 출처가 받는 쪽 기록에도 남는 규칙 |
 | [요청 응답](../../../data-schema.md#요청-응답) | 요청 조회와 답의 이슈 줄 |
-| [지시서 쓰기](../../../../skills/orch/references/spec-writing.md) "넣을 것" | 머리의 `이슈:` 줄 |
+| [작업 틀](../../../../skills/orch/templates/spec-work.md) | 머리의 `이슈:` 줄 |
 | [implementation 마감](../../../../skills/implementation/references/step-finish.md) | PR 본문의 `이슈:` 줄과 닫는 낱말 금지 |
 | [머지 조건 결정](../../../adr/037-orch-merge-readiness.md) | 고치지 않는다. 조건 표에 한 줄을 더하는 일은 그 결정이 정한 방식 그대로다 |
 

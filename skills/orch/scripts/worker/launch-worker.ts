@@ -239,6 +239,7 @@ import { checkLaunchSettings } from "../lib/accounts/model-check.ts"
 import { claudeGeneration, codexGeneration, parseModel, pinnedCheck, readCodexModels, sameFamily, type Generation, type WorkerHome } from "../lib/accounts/model-generation.ts"
 import { claudeModelOf } from "../lib/usage/tokens-claude.ts"
 import { defaultBase, git, mainCheckout } from "../lib/git.ts"
+import { lintLine } from "../lib/help/spec.ts"
 import { launchesAt, latestTaskLaunch, readLaunch, recordLaunch, type CandidateOverride, type Effective } from "../lib/launch/launched.ts"
 import { closeTerminal, orca, orcaBin, repoRegistered, repoVisibility, repoVisibilityActions, withFull } from "../lib/orca.ts"
 import { idleShellVerdict, orcaTerminals, type Holder, type ShellTerminal } from "../lib/cleanup/idle-shells.ts"
@@ -699,7 +700,7 @@ export function lintLaunchLines(findings: Finding[], specPath: string): string {
   const kept: string[] = []
   let rest = 0
   for (const finding of findings) {
-    const line = `${brief ? (finding.blocking ? "SPEC-ERROR " : "SPEC-WARN ") : ""}${renderFinding(finding)}`
+    const line = brief ? lintLine(finding, renderFinding(finding)) : renderFinding(finding)
     if (seen.has(line)) continue
     seen.add(line)
     if (finding.blocking || own(finding)) kept.push(line)
@@ -1366,7 +1367,7 @@ async function prepareReview(worktree: string, repo: string, pr: number, execute
   const sha = fetched.code === 0 ? git(repo, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).stdout.trim() : ""
   git(repo, ["update-ref", "-d", ref])
   if (!sha) {
-    err(`리뷰 PR head 를 받지 못했다(#${pr}): ${fetched.stderr.trim()}`)
+    err(`리뷰 PR head 를 받지 못했다(#${pr}): ${fetched.stderr.trim()}. 다음: 원인을 고친 뒤 같은 지시서로 --worktree 를 주어 다시 띄운다`)
     return 1
   }
   return placeAt(worktree, repo, sha, { tag: `REVIEW-CHECKOUT #${pr}`, noun: `리뷰 PR head`, place: "리뷰 워크트리", target: "PR head", who: `#${pr}`, env: { ORCH_REVIEW_PR: String(pr) } }, execute)
@@ -1434,7 +1435,9 @@ async function placeAt(
   if (done.code !== 0) {
     const tail = (done.stdout + done.stderr).trimEnd().split("\n").slice(-PREPARE_TAIL).join("\n")
     if (tail) err(tail)
-    err(`경고: 리뷰 생성물 준비가 ${done.timedOut ? "시간 제한을 넘겨" : `종료 코드 ${done.code} 로`} 끝났다. worker 는 생성물 없이 리뷰한다`)
+    err(
+      `경고: 리뷰 생성물 준비가 ${done.timedOut ? "시간 제한을 넘겨" : `종료 코드 ${done.code} 로`} 끝났다. worker 는 생성물 없이 리뷰한다. 다음: 생성물이 없어 돌지 않는 테스트가 있다고 후속 지시로 알린다`,
+    )
   }
   return null
 }

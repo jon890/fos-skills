@@ -30,8 +30,11 @@ import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { real } from "../lib/fs.ts"
 import { specInstruction } from "../lib/spec/spec.ts"
+import { renderHelp, usageLine } from "../lib/help/format.ts"
+import { SPEC_HELP } from "../lib/help/spec.ts"
 
-const USAGE = "사용법: spec-line.ts SPEC_FILE [--require-permission]"
+const HELP = SPEC_HELP["spec line"]
+const USAGE = usageLine(HELP)
 
 export function main(argv: string[]): number {
   let parsed
@@ -43,7 +46,7 @@ export function main(argv: string[]): number {
     return 2
   }
   if (parsed.values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(HELP)}\n`)
     return 0
   }
   if (parsed.positionals.length !== 1) {

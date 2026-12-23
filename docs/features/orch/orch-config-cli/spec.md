@@ -24,7 +24,7 @@
 | 옛 설정 칸 | `queue.before`, `queue.verify_merged`, `queue.after_merged`, `finish.complete_cmd` 는 5.2.0 에서 지웠고, 남아 있으면 읽기가 실패한다. `orch doctor migrate-hooks --apply` 가 핸들러로 옮긴다 | `core/config.ts` 의 `REMOVED_CONFIG_KEYS`, `docs/data-schema.md` 119~124행 |
 | `-` 로 시작하는 인자 | 진입점은 명령 표의 위치 인자 설정이 있으면 `-` 로 시작하는 낱말을 위치 인자로 받지 않는다 | `lib/commands.ts` 294행 |
 | 파일을 직접 고치라는 안내 | 여러 참조 문서가 `.orch/config.json` 의 값을 직접 두라고 안내한다 | `skills/orch/references/replying.md` 199행, `heavy-checks.md` 11행, `board.md` 4행, `overlay.md`, `hooks.md` |
-| 추적 여부 | 이 저장소는 `config.json` 을 git 이 무시한다. 다른 저장소는 커밋해 둘 수 있다 | `.gitignore` 5행, `skills/orch/references/spec-writing.md` 119행 |
+| 추적 여부 | 이 저장소는 `config.json` 을 git 이 무시한다. 다른 저장소는 커밋해 둘 수 있다 | `.gitignore` 5행, 당시의 지시서 쓰기 문서 |
 
 ## 범위
 

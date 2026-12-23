@@ -39,15 +39,15 @@ Orca 의 `--worktree new-top-level` 은 브랜치 이름을 `<git 사용자>/<�
 `launch-worker` 는 `make-worktree` 로 지시서의 `branch`(기존 줄 형식은 `브랜치:`)를 읽어 `origin/$BASE` 위에 그 이름으로 만들고,
 아래 「띄운 직후 확인」 의 exclude 와 로컬 설정 복사도 같이 한다.
 
-**`--spec` 의 첫 지시 줄은 `spec-line` 이 지시서의 경로와 [허락 범위](spec-writing.md)(`permissions`, 기존 줄 형식은 `허락:`)로 만든다.**
+**`--spec` 의 첫 지시 줄은 `spec-line` 이 지시서의 경로와 허락 범위(`permissions`, 기존 줄 형식은 `허락:`)로 만든다.**
 지시서 파일이 없으면 `launch-worker` 가 허락을 읽기 전에 `지시서 파일이 없다` 로 거부하고, 정리가 옮긴 휴지통(`~/.Trash/orch-cleanup-<날짜>/`)에 같은 이름이 있으면 그 경로를 알린다. 그 파일을 원래 자리로 되돌려 다시 띄운다.
 PR 이 머지되지 않았는데 가장 최근 dispatch 가 성공으로 끝나지 않은(띄우기 실패, `worker-stop` 으로 멈춤, 실패 보고, 버림) 워크트리는 정리가 치우지만 지시서는 남긴다. 같은 지시서로 다시 띄운다.
 
 **worker 는 `launch-worker` 로 띄운다.** 첫 지시 줄 만들기(`spec-line --require-permission`), 워크트리 만들기, `worker-start`, 띄운 직후 단계 확인을 한 명령으로 돈다.
 `worker-start` 를 직접 부르면 그 가운데 하나가 빠진다. 기존 Task 도 `launch-worker --spec <지시서> --repo <저장소> --task <Task>` 로 다시 띄운다. failed·blocked Task 는 `--retry-of <dispatch>` 를 함께 주고 ready Task 는 생략한다.
 옵션과 종료 코드는 스크립트 머리 주석이 소유한다.
-**`launch-worker` 는 워크트리를 만들기 전에 `spec-lint` 로 그 지시서와 `worker` 칸(옛 지시서는 `worker 선택:` 줄, 형식은 [`spec-writing.md`](spec-writing.md)), codex 의 `--model`, `--effort` 를 검사하고, 어긋나면 종료 코드 1, 4, 5 로 멈춘다.** 거부 조건과 종료 코드는 `launch-worker.ts` 머리 주석이 소유한다. 지시서를 고치는 것이 기본이다. 루프 선택을 검사하는 `루프` 발견([`feature-loop.md`](feature-loop.md) 의 「루프를 쓸지 정한다」)도 같은 5 로 멈춘다. 붙일 보드 항목을 찾지 못한 `보드` 발견([`spec-writing.md`](spec-writing.md) 의 「붙일 보드 항목」)도 같다.
-**`보드` 발견은 `--lint-ack` 으로 넘기지 못한다.** 넘기면 워크트리 이름으로 따로 항목이 생긴다. 프론트매터의 `board` 에 `id`, `new: true`, `none: <이유>` 가운데 하나를 적고 다시 띄운다. 기존 줄 형식은 [붙일 보드 항목](spec-writing.md#붙일-보드-항목)의 옛 줄을 쓴다. 거부 메시지에 비슷한 열린 항목이 나오면 그 id 를 먼저 본다.
+**`launch-worker` 는 워크트리를 만들기 전에 `spec-lint` 로 그 지시서와 `worker` 칸(옛 지시서는 `worker 선택:` 줄), codex 의 `--model`, `--effort` 를 검사하고, 어긋나면 종료 코드 1, 4, 5 로 멈춘다.** 거부 조건과 종료 코드는 `launch-worker.ts` 머리 주석이 소유한다. 지시서를 고치는 것이 기본이다. 루프 선택을 검사하는 `루프` 발견([`feature-loop.md`](feature-loop.md) 의 「루프를 쓸지 정한다」)도 같은 5 로 멈춘다. 붙일 보드 항목을 찾지 못한 `보드` 발견도 같다.
+**`보드` 발견은 `--lint-ack` 으로 넘기지 못한다.** 넘기면 워크트리 이름으로 따로 항목이 생긴다. 프론트매터의 `board` 에 `id`, `new: true`, `none: <이유>` 가운데 하나를 적고 다시 띄운다. 기존 줄 형식은 거부 메시지가 보여 주는 옛 줄을 쓴다. 거부 메시지에 비슷한 열린 항목이 나오면 그 id 를 먼저 본다.
 단계가 맞지 않는 보드 발견만 있고 그 항목의 정리(finish)가 돌고 있으면 종료 코드 5 로 막지 않고 아래 띄우기 대기 목록에 넣는다. `--preflight` 와 원격 띄우기는 그대로 종료 코드 5 다. 정리가 돌지 않으면 발견 줄에 정리가 끝났는지 확인하라고 안내한다.
 담당 경로 겹침은 두 지시서가 같은 파일을 구체 경로로 적었거나 먼저 띄운 worker 가 실제로 고친 파일이 새 담당 경로에 들 때 막고, 폴더나 glob 만 겹치면 경고하고 띄운다. 고친 파일은 worker 마다 자기 기준 브랜치로 세고 리뷰와 검증 worker 는 세지 않는다(판정은 `spec-lint.ts` 머리 주석).
 의도한 겹침처럼 막을 발견을 알고 넘길 때만 `--lint-ack "<이유>"` 를 쓴다. 이유 없이 끄는 옵션은 없다. effort 가 `기본` 이면 `--effort` 를 주지 않는다.

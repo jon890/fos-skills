@@ -2,7 +2,7 @@
 
 <!-- 공통 규칙의 원본이다. 저장소에 복사하지 않는다. 띄울 때 저장소 값(worker.common 설정)과 저장소 파일의 고유 규칙을 합쳐 worker 워크트리에 쓴다. -->
 <!-- 명령 인자와 오류 뒤 할 일은 각 명령의 --help 에서 확인한다. -->
-<!-- 새 지시서는 YAML 프론트매터와 `## 할 일` 절을 쓴다. 양식과 기존 줄 형식의 호환 기준은 skills/orch/references/spec-writing.md 를 따른다. -->
+<!-- 새 지시서는 YAML 프론트매터와 `## 할 일` 절을 쓴다. 양식은 templates/spec-work.md, 기존 줄 형식을 옮기는 법은 orch spec migrate --help 에 있다. -->
 <!-- 최상위 항목마다 `orch-rule:` 이름을 붙이고, 이름은 scripts/lib/spec/common-rules.ts 의 이름 표와 맞춘다. 규칙을 없애면 이름을 그 표의 없앤 이름으로 옮긴다. -->
 <!-- 값 칸은 하위 줄이 없는 줄에만 둔다. 값이 없으면 그 줄만 빠진다. -->
 
@@ -225,7 +225,7 @@
   - 두 스킬은 사용자와 대화하는 세션을 전제로 하지만 worker 는 사용자에게 묻지 못한다.
   - 기술 판단은 권장안으로 진행하고, ask 대상만 `worker-ask` 로 묻는다.
   - `AskUserQuestion` 은 쓰지 않는다.
-- 루프를 쓰는 지시서는 `loop.stages` 에서 맡은 단계를 확인한다(기존 줄 형식은 `기능 단계:`). 지시서 형식은 `skills/orch/references/spec-writing.md` 를 따른다. <!-- orch-rule: feature-stage-section -->
+- 루프를 쓰는 지시서는 `loop.stages` 에서 맡은 단계를 확인한다(기존 줄 형식은 `기능 단계:`). <!-- orch-rule: feature-stage-section -->
 - 맡은 보드 항목은 지시서의 `board.id` 에서 확인한다(기존 줄 형식은 `보드 항목 id:`). <!-- orch-rule: board-item -->
 - 프론트매터에 `loop.spec` 이 있으면 확인된 스펙으로 보고 technical-design 을 거쳐 plan 으로 간다. <!-- orch-rule: loop-with-spec -->
   - 기존 줄 형식 지시서의 루프 선택은 `## 할 일` 아래 첫 줄에서 확인한다.

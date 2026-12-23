@@ -79,13 +79,18 @@ test("저장소마다 정리함, 정리 안 함, 빠진 값, 읽지 못한 이�
   const done = await w.run()
   assert.equal(done.code, 1, done.err)
   const missing = "format_command, verify_command"
-  const sorted = (line: string, repo: string) =>
-    line.slice(0, line.indexOf(repo) + repo.length + 1) +
-    line
-      .slice(line.indexOf(repo) + repo.length + 1)
-      .split(", ")
-      .sort()
-      .join(", ")
+  const sorted = (row: string, repo: string) => {
+    const [line, next] = row.split(" 다음: ")
+    assert.ok(next?.includes(`--repo ${repo}`), `고칠 명령이 그 저장소를 가리킨다: ${row}`)
+    return (
+      line.slice(0, line.indexOf(repo) + repo.length + 1) +
+      line
+        .slice(line.indexOf(repo) + repo.length + 1)
+        .split(", ")
+        .sort()
+        .join(", ")
+    )
+  }
   assert.equal(done.rows[0], `COMMON-OK ${own}`)
   assert.equal(sorted(done.rows[1], copy), `COMMON-COPY ${copy} ${missing}`)
   assert.equal(sorted(done.rows[2], values), `COMMON-VALUES ${values} ${missing}`)
@@ -95,6 +100,16 @@ test("저장소마다 정리함, 정리 안 함, 빠진 값, 읽지 못한 이�
   assert.equal(done.rows[6], `COMMON-OK ${only}`, "공통 지시서가 없는 저장소는 값만 본다")
   assert.equal(done.rows.length, 7, "orch 를 쓰지 않는 저장소는 보지 않는다")
   assert.deepEqual(w.files(), before, "파일을 바꾸지 않는다")
+})
+
+test("저장소 경로에 공백이 있어도 고칠 명령이 그 저장소 전체 경로를 가리킨다", async () => {
+  const w = world()
+  const copy = w.add("a copy", NO_VALUES, "## 공통 규칙 (모든 worker)\n")
+  const values = w.add("b values", NO_VALUES, `${ownMark()}\n`)
+  const { rows } = await w.run()
+  assert.ok(rows[0].endsWith(` 다음: orch spec common-migrate --repo '${copy}' 로 미리보기를 본다`), rows[0])
+  assert.match(rows[1], / 다음: orch config set worker\.common\.\w+ /)
+  assert.ok(rows[1].includes(`--repo '${values}'`), rows[1])
 })
 
 test("모두 정리했으면 0 이고 --repo 는 그 저장소만 본다", async () => {
