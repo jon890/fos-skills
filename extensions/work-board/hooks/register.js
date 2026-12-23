@@ -5,7 +5,7 @@ import { autoAlertKind, isQuestionCandidate, STOP_NOTES, stopReason as stopReaso
 import { BOARD_FILE, LEGACY_BOARD_FILES } from "../../../modules/work-board/locations.ts"
 import { isBoardPriority } from "../../../modules/work-board/priority.ts"
 import { answeringDispatches, boardActivity } from "../../../modules/work-board/activity.ts"
-import { hasPrRows, prRowsOf, rowMerged, rowViews, rowsProgress } from "../../../modules/work-board/pr-rows.ts"
+import { hasPrRows, prRowsOf, rowMerged, rowPaneText, rowViews, rowsProgress } from "../../../modules/work-board/pr-rows.ts"
 import { compareFosPluginVersions } from "../../../modules/kit/fos-plugin-version.ts"
 import { boardFormatProblem } from "../../../modules/work-board/format.ts"
 import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from "./wait-reasons.js"
@@ -37,7 +37,7 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //      details 에 단계 줄이 있으면 그것을, 없으면 next 의 줄을 센다. 참고 줄은 세지 않는다.
 //      progress(「끝낸 단계/전체 단계」, 예: 7/10)가 있으면 그 값을 우선한다.
 //      창 맨 위에 진행 중(doing) 항목들의 끝낸 단계 합 / 전체 단계 합을 전체 진행률로 그린다.
-//      항목은 접혀 「표시 제목 막대」 와 「▶ 지금 단계」, worker 줄만 보인다. 요약 줄(「✓ n개」, 「남은 단계 n개」, 「✓ 끝난 worker N」)을 누르면 그 항목의 그 목록만 펼친다.
+//      항목은 접혀 「표시 제목 막대」 와 「▶ 지금 단계」, worker 줄만 보인다. 요약 줄(「끝낸 단계 n개」, 「남은 단계 n개」, 「✓ 끝난 worker N」)을 누르면 그 항목의 그 목록만 펼친다.
 //      완료 칸은 기본으로 접혀 있고 눌러서 펼치고 접는다. 펼친 줄의 끝낸 줄은 취소선으로 보인다.
 //   2. 실제 상태: orca orchestration(이 세션이 묶인 run 의 worker 와 답을 기다리는 질문)과 gh(열린 PR, CI).
 //      결정 필요 상자에는 worker 의 question 과 worker 가 직접 보낸 escalation 만 넣는다. Orca 자동 알림(autoAlertKind)은 빼고,
@@ -639,13 +639,13 @@ export function itemProgress(item) {
 
 // ---- PR 줄 ----
 
-// 화면에 그릴 PR 줄. 머지된 줄이 둘 이상이면 한 줄로 묶여 맨 앞에 오고, 나머지는 표 순서다(modules/work-board/pr-rows.ts 의 rowViews)
+// 화면에 그릴 PR 줄. 머지된 줄이 둘 이상이면 한 줄로 묶여 맨 앞에 오고, 나머지는 표 순서다(modules/work-board/pr-rows.ts 의 rowViews). 줄의 글은 rowPaneText 가 낸다
 // state 는 단계 줄과 같은 낱말이다: done(머지됨), todo(차례 전), now(그 밖의 미머지 줄)
 export function prRowLines(item) {
   return rowViews(item).map((view) =>
     view.kind === "merged-group"
       ? { key: "merged", id: null, text: view.text, state: "done" }
-      : { key: view.row.id, id: view.row.id, text: view.text, state: rowMerged(view.row) ? "done" : view.row.status === "차례 전" ? "todo" : "now" },
+      : { key: view.row.id, id: view.row.id, text: rowPaneText(view.row), state: rowMerged(view.row) ? "done" : view.row.status === "차례 전" ? "todo" : "now" },
   )
 }
 
@@ -2088,9 +2088,11 @@ export function register(on) {
 
     // 단계 한 줄: 표시 칸(끝냄 ✓, 지금 ▶, 남음과 참고 줄은 빈칸)과 본문. 모든 줄의 번호와 본문이 같은 열에서 시작하고,
     // 본문이 줄바꿈되면 뒷줄도 본문 열에서 시작한다. 끝낸 줄은 취소선과 흐림, 지금 단계는 굵게, 참고 줄은 흐리게 그린다
+    // 활동 표시(작업 중, 답 기다림, 터미널 이동)는 본문과 한 칸씩 띄운다. extra 는 제 간격을 글에 담고 있어 그 한 칸을 더하지 않는다
     // extra 는 본문 뒤에 붙일 것이다. 글이면 흐리게 붙이고, 노드 배열이면(접힌 보기의 요약 단추) 본문과 가로로 늘어놓는다
     const stepLine = (key, row, extra, activity, activityKey = key) => {
       const look = row.state === "done" ? { dimColor: true, strikethrough: true } : row.state === "now" ? { bold: true } : row.state === "note" ? { dimColor: true } : {}
+      const parts = activityParts(activityKey, activity)
       // 배포 뒤 확인이 붙은 단계는 본문 뒤에 흐린 「확인 대기」 를 붙인다
       const body = Text({ ...look, children: [stepBody(row.text), ...(row.check ? [Text({ dimColor: true, children: ["  확인 대기"] })] : [])] })
       return Box({
@@ -2103,8 +2105,12 @@ export function register(on) {
             ? Box({
                 flexDirection: "row",
                 flexWrap: "wrap",
-                columnGap: activity ? 1 : 0,
-                children: [Text({ wrap: "wrap", children: [body] }), ...activityParts(activityKey, activity), ...(extra || [])],
+                children: [
+                  parts.length
+                    ? Box({ flexDirection: "row", flexWrap: "wrap", columnGap: 1, children: [Text({ wrap: "wrap", children: [body] }), ...parts] })
+                    : Text({ wrap: "wrap", children: [body] }),
+                  ...(extra || []),
+                ],
               })
             : Text({ wrap: "wrap", children: [body, ...(extra ? [Text({ dimColor: true, children: ["  " + extra] })] : [])] }),
         ],
@@ -2112,7 +2118,7 @@ export function register(on) {
     }
 
     // 요약 줄을 누르는 단추. 접힌 글은 요약 글 그대로고 펼친 글은 뒤에 「 접기」 를 붙인다
-    // 수 하나(「✓ 2개」)가 두 줄로 갈리지 않도록 그 안의 띄어쓰기는 줄바꿈하지 않는 공백(U+00A0)으로 쓴다
+    // 수 하나(「끝낸 단계 2개」)가 두 줄로 갈리지 않도록 그 안의 띄어쓰기는 줄바꿈하지 않는 공백(U+00A0)으로 쓴다
     // 넘기기(x) 모드에서는 누르지 않은 것과 같다
     const shownFolds = new Set() // 이번 그림에서 단추로 그린 「<항목 id>:<종류>」
     const nbsp = (text) => text.replace(/ /g, "\u00a0")
@@ -2135,6 +2141,7 @@ export function register(on) {
     // 수는 줄이 있으면 단추다. 누르면 그 줄들을 적힌 순서대로 지금 단계 줄 위아래에 끼운다
     // 지금 단계 줄보다 앞에 적힌 줄은 위, 뒤에 적힌 줄은 아래다. 단계를 순서와 다르게 끝내도 적힌 순서를 지킨다
     // 줄이 없으면(수가 progress 값에서 났다) 지금처럼 글만 그린다. 진행 중과 대기 항목만 단추를 그린다
+    // 지금 단계가 없으면 수가 줄 맨 앞에 온다. 그때는 끝낸 단계 앞에 ✓ 를 붙여 표시 칸에서 시작하고, 끝낸 단계가 없으면 본문 열에서 시작한다
     // prLines 는 PR 줄이다. 접힌 보기에서도 모두 그리고, 순서가 prAfter 인 단계 줄(설계 단계) 바로 뒤에 끼운다
     const foldedSteps = (item, rows, activity, prLines = [], prAfter = -1) => {
       const summary = stepSummary(rows, item.progress)
@@ -2145,7 +2152,10 @@ export function register(on) {
       const summarySide = summary.now ? summary.now.counted : true
       const todo = Math.max(0, summary.todo - visibleTodo.filter((row) => row.counted === summarySide).length)
       const pressable = checkable(item)
-      const parts = [...(summary.done ? [{ kind: "done", text: "✓ " + summary.done + "개" }] : []), ...(todo ? [{ kind: "todo", text: "남은 단계 " + todo + "개" }] : [])].map((part) => {
+      const parts = [
+        ...(summary.done ? [{ kind: "done", text: (summary.now ? "" : "✓ ") + "끝낸 단계 " + summary.done + "개" }] : []),
+        ...(todo ? [{ kind: "todo", text: "남은 단계 " + todo + "개" }] : []),
+      ].map((part) => {
         if (!pressable || lists[part.kind].length === 0) return Text({ dimColor: true, children: [nbsp(part.text)] })
         shownFolds.add(item.id + ":" + part.kind)
         return foldButton(item, part.kind, nbsp(part.text), "\u00a0")
@@ -2167,7 +2177,7 @@ export function register(on) {
         ...(summary.now
           ? [{ at: nowAt, line: stepLine("steps", summary.now, extra, activity.get(nowAt), item.id + "-steps") }]
           : nodes.length
-            ? [{ at: -1, line: indent("steps", 2 + STEP_MARK_WIDTH, Box({ key: "counts", flexDirection: "row", flexWrap: "wrap", children: nodes })) }]
+            ? [{ at: -1, line: indent("steps", summary.done ? 2 : 2 + STEP_MARK_WIDTH, Box({ key: "counts", flexDirection: "row", flexWrap: "wrap", children: nodes })) }]
             : []),
         ...opened.filter(({ at }) => nowAt >= 0 && at > nowAt),
       ]

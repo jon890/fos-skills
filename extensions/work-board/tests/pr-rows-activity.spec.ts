@@ -102,6 +102,7 @@ test("PR 줄이 있는 항목은 구현 이후 자동 단계 줄을 숨기고, �
       row("r2", 2, "화면", { status: "머지됨", prs: [{ repo: "", number: 1100, merged: true }] }),
       row("r3", 3, "알림", { status: "리뷰 대기", prs: [{ repo: "", number: 1109 }], progress: { text: "리뷰 지적 반영함", status: "리뷰 대기" }, "wait-note": "main 충돌 해결" }),
       row("r4", 4, "검색", { status: "차례 전", wait: "PR3 머지", after: ["r3"] }),
+      row("r5", 5, "문구", { status: "사용자 결정 대기", wait: "사용자 결정", decision: true }),
     ],
   }
   const steps = stepRows(item)
@@ -116,10 +117,11 @@ test("PR 줄이 있는 항목은 구현 이후 자동 단계 줄을 숨기고, �
       ["done", "머지됨: PR1 #1060, PR2 #1100"],
       ["now", "PR3 알림 #1109 · 리뷰 지적 반영함 · 기다림: main 충돌 해결"],
       ["todo", "PR4 검색 · 차례 전 · 기다림: PR3 머지"],
+      ["now", "PR5 문구 · 사용자 결정 대기"],
     ],
   )
-  // 단계 셋 가운데 둘, PR 넷 가운데 둘
-  assert.equal(itemProgress(item), "4/7")
+  // 단계 셋 가운데 둘, PR 다섯 가운데 둘
+  assert.equal(itemProgress(item), "4/8")
 })
 
 test("미머지 PR 줄은 끝나지 않은 일로 세어 상태 확인 요청문과 대기 사유, 멈춤 경과에 함께 나온다", () => {

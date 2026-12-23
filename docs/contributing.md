@@ -199,6 +199,7 @@ orch 스킬이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여�
 | `scripts/release/skill_changes.ts` | 변경 이력 조각의 이름과 내용 규칙, 조각으로 스킬 버전과 CHANGELOG 를 올리는 코드예요. 검사기와 `bump-plugin-version.ts` 가 같이 써요 |
 | `scripts/release/bump-skill-minor.ts` | 호환성 변경으로 스킬의 minor 를 직접 올려요. 기본은 미리보기이며 `--apply` 로 써요 |
 | `scripts/docs/render-development-loop.ts` | 루트 README 의 Mermaid 원본으로 손그림 SVG 를 다시 그려요 |
+| `scripts/docs/render-board-shots.ts` | 예시 데이터로 `/board` 를 띄워 문서의 보드 사진을 다시 찍어요. 사용법은 아래 "보드 사진 다시 찍기" 에 있어요 |
 | `scripts/release/bump-plugin-version.ts` | main 에 들어온 변경 이력 조각과 변경으로 스킬 버전, 플러그인 version, `.claude-plugin/CHANGELOG.md` 를 올려요. `plugin-version.yml` workflow 가 불러요 |
 
 ## 공용 스킬 내보내기
@@ -241,6 +242,19 @@ node scripts/docs/render-development-loop.ts --mmdc /path/to/mmdc
 
 Mermaid CLI 12.2.0 을 준비한 뒤 위 명령으로 `docs/images/development-loop.svg` 를 갱신해요.
 SVG 를 함께 저장해 GitHub 에서도 같은 손그림 모양으로 볼 수 있어요.
+
+## 보드 사진 다시 찍기
+
+`/board` 화면을 바꾸는 PR 에서는 아래 명령으로 `docs/images/board.png` 와 `extensions/work-board/working-indicator.png` 를 다시 찍어요.
+
+```bash
+node scripts/docs/render-board-shots.ts
+```
+
+- 지금 작업 트리의 보드를 실제 Claude Code 에 띄워 찍어요. 예시 저장소와 가짜 `gh`, `orca` 를 임시 폴더에 만들어 쓰고, 실제 홈 폴더, API 키, Orca 는 쓰지 않아요.
+- `claude`, `python3`, `npm`, Chrome, D2Coding 글꼴이 필요해요. CI 에서는 돌리지 않아요.
+- 문서의 사진을 바꾸지 않고 보기만 하려면 `--out <폴더>` 를 줘요. `--cols <칸>` 을 함께 주면 좁은 창도 볼 수 있어요.
+- 찍은 뒤 사진을 열어 확인하고, 두 README 의 대체 글과 찍은 날을 맞춰요.
 
 ## 스킬을 더할 때
 

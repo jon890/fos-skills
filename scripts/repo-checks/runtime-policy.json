@@ -1,5 +1,11 @@
 {
-  "pending": [],
+  "pending": [
+    {
+      "area": "board-shot",
+      "prefix": "scripts/docs/board-shot/pty_bridge.py",
+      "reason": "Node 에 가상 터미널(pty)을 여는 내장 모듈이 없다. TypeScript 로 옮기려면 네이티브 의존성(node-pty)을 새로 넣어야 해서, 입출력을 연결하는 부분만 Python 으로 둔다"
+    }
+  ],
   "legacy": [],
   "entry_js": [
     "bin/orch",

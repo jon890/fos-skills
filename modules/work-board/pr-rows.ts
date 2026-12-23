@@ -41,6 +41,8 @@ export const ROW_STATUS = {
   decision: "사용자 결정 대기",
   merged: "머지됨",
 } as const
+// 사용자 결정 대기 줄의 기본 기다림
+const DECISION_WAIT = "사용자 결정"
 // 열린 PR 이 여럿일 때 가장 앞선 병목을 고르는 순서
 export const OPEN_ORDER: readonly string[] = [ROW_STATUS.ci, ROW_STATUS.review, ROW_STATUS.merge]
 
@@ -76,6 +78,13 @@ export function rowText(row: PrRow): string {
   const progress = row.progress ? row.progress.text + (row.progress.status !== row.status ? ` (${row.status})` : "") : row.status
   const wait = row["wait-note"] ?? row.wait
   return [head, progress, ...(wait ? [`기다림: ${wait}`] : [])].join(" · ")
+}
+
+// 보드 창에 그릴 글. 상태로 「사용자 결정 대기」 가 보이는데 기다림도 「사용자 결정」 이면 기다림을 뺀다. 저장한 값과 rowText(보드 명령, 상태 확인 요청문)는 그대로다
+export function rowPaneText(row: PrRow): string {
+  const statusShown = !row.progress || row.progress.status !== row.status
+  const repeated = statusShown && row.status === ROW_STATUS.decision && (row["wait-note"] ?? row.wait) === DECISION_WAIT
+  return rowText(repeated ? { ...row, wait: undefined, "wait-note": undefined } : row)
 }
 
 // REQ7 의 묶은 줄. `머지됨: PR1 #1060, PR2 #1100`
@@ -132,7 +141,7 @@ export function settleRows(item: Item): void {
       row.wait = `${blockers.map((one) => rowLabel(one) || one.name).join(", ")} 머지`
     } else if (row.decision) {
       row.status = ROW_STATUS.decision
-      row.wait = "사용자 결정"
+      row.wait = DECISION_WAIT
     } else if (row.open) {
       // 상태가 빈 글이면 열린 PR 은 없고 해결할 이유만 있다(머지 없이 닫힌 PR). 상태는 워커 유무로 정한다
       row.status = row.open.status || (working ? ROW_STATUS.working : ROW_STATUS.plan)
