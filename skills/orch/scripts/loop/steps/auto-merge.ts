@@ -36,6 +36,8 @@
 //        머지 큐가 before-merge 의 base 합치기 요청 한도로 보류한 PR(state/hook-update-limit.json, lib/queue/hook-update-limit.ts)은 기록의 HEAD 가
 //        이번 틱의 HEAD 와 같으면 걸지 않고 `AUTO-MERGE-WAIT #<PR> base 합치기 요청 한도로 보류한 HEAD` 를 쓴다(조건 표의 attempted).
 //        큐가 합칠 때마다 HEAD 가 바뀌어 tried 만으로는 막지 못한다. 그 브랜치에 새 커밋이 push 되어 HEAD 가 다르면 다시 판정한다.
+//        머지 큐가 독립 검증 때문에 뺀 PR(state/verification-holds.json, lib/verification/holds.ts)은 같은 HEAD 라도 검증이 풀리면 다시 건다.
+//        큐가 뺀 시각이 tried 보다 뒤이고 tried 에서 10분이 지났을 때만이다. 다른 이유로만 멈춘 HEAD 는 이 기록이 없어 다시 걸지 않는다.
 //        이 단계가 넘기는 값(known)은 아래다. 그 밖의 값(봇 영수증)은 checkReadiness 가 읽는다.
 //        - 체크: 이번 틱의 롤업(OwnPr.rollup)을 CI 감시가 읽은 필수 체크 이름(ciNames)으로 판단한다(core/checks.ts 의 currentChecks).
 //          CI 감시의 기록(ci)은 보지 않는다. 그 PR 의 base 규칙을 읽지 못했으면 `CI 규칙을 읽지 못했다`, 이번 틱에 이름이 없으면 `CI 없음` 이다.
@@ -115,6 +117,8 @@ import { orchWord, scriptPath } from "../../lib/commands.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
 import { ghTickOffline, recordGhNetworkResult } from "../../lib/github/gh-tick.ts"
 import { readHookUpdateLimits, updateLimited } from "../../lib/queue/hook-update-limit.ts"
+import { readVerificationHolds, releasedForRetry } from "../../lib/verification/holds.ts"
+import type { VerificationHolds } from "../../lib/verification/holds.ts"
 import type { HookUpdateLimits } from "../../lib/queue/hook-update-limit.ts"
 import { git } from "../../lib/git.ts"
 import { checkReadiness, defaultThreadsCmd, readReadinessBoard } from "../../lib/pr/merge-readiness.ts"
@@ -341,6 +345,7 @@ async function judgeTarget(
   state: AutoMergeState,
   items: BoardItem[],
   limits: HookUpdateLimits,
+  holds: VerificationHolds,
 ): Promise<{ wait: string; missing?: boolean } | { error: string } | { migrations: Migration[]; basis: string }> {
   // 루프의 읽기 함수가 만든 실패 문구. checkReadiness 는 이유 문구를 비공개 낱말로 가리므로 오류 줄에는 이 원문을 쓴다
   let failure: string | null = null
@@ -379,11 +384,14 @@ async function judgeTarget(
     return got.ok ? { ok: true, value: got.data.statusCheckRollup, head: viewedHead(got.data) } : failed(got.error)
   }
   const target: PrTarget = { repo: ctx.repo, number: pr.number, head: pr.head, base: pr.base, branch: pr.branch, host: pr.host, slug: pr.slug, draft: pr.draft }
+  // 머지 큐가 독립 검증 때문에 뺀 HEAD 는 다시 건다. 검증이 아직 막으면 verification 조건이 attempted 보다 먼저 걸린다
+  const tried = state.tried[`${pr.number}@${pr.head}`]
+  const attempted = tried !== undefined && !releasedForRetry(holds, pr.number, pr.head, Date.parse(tried), Date.now())
   const readiness = await checkReadiness(
     target,
     {
       scope: "light",
-      auto: { attempted: Object.hasOwn(state.tried, `${pr.number}@${pr.head}`), updateLimited: updateLimited(limits, pr.number, pr.head) },
+      auto: { attempted, updateLimited: updateLimited(limits, pr.number, pr.head) },
       stopAtFirst: true,
       skip: ["migration"],
     },
@@ -611,13 +619,14 @@ async function autoMergeStep(
   const ready: Candidate[] = []
   // 머지 큐가 base 합치기 요청 한도로 보류한 HEAD(lib/queue/hook-update-limit.ts). 루프는 읽기만 한다
   const limits = readHookUpdateLimits(ctx.repo)
+  const holds = readVerificationHolds(ctx.repo)
   for (const pr of mine) {
     const target = targets.get(pr.branch)
     if (!target) continue
     if (ctx.skipPeerPr(pr.number, pr.branch)) continue
     // 넘길 수 있는 PR 만 판정한다. 큐의 Run 이 아니거나 큐에 들었거나 이미 넘긴 PR 은 큐가 끝난 뒤에 본다
     if (joining && (target.run !== joining.run || joining.prs.includes(pr.number) || state.joins.some((j) => j.pr === pr.number))) continue
-    const judged = await judgeTarget(ctx, pr, names?.get(pr.number), stale, state, board.value, limits)
+    const judged = await judgeTarget(ctx, pr, names?.get(pr.number), stale, state, board.value, limits, holds)
     if ("error" in judged) {
       errors.add(judged.error)
       if (ghTickOffline()) return
