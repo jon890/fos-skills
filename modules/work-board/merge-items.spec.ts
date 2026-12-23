@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { mergeSamePr, mergeSameRequest } from "./merge-items.ts"
-import type { Item } from "./ops.ts"
+import { stepsOf, type Item } from "./ops.ts"
 import { readBoard, transact } from "./store.ts"
 
 let dir: string
@@ -118,4 +118,14 @@ test("같은 요청을 기다리는 항목을 합치면 요청 항목이 남고 
   assert.deepEqual(merged.workers, other.workers)
   assert.deepEqual(merged.details, [line("받는 곳: /other"), line("합친 항목: work 제목"), ...(other.details as unknown[])])
   assert.equal(mergeSameRequest(request, item("plain", { details: [line("1. [wait: req-other-3]")] }), ["1. PR 머지"]).stages, undefined)
+})
+
+test("흡수하는 항목의 next 줄에 번호가 붙었으면 번호를 떼고 옮겨 단계 번호와 겹치지 않는다", () => {
+  const end = { pr: "5", merge: 1 }
+  const merged = mergeSamePr(item("a"), item("b", { next: [line("1. 다음 할 일"), line("2. 끝난 일", true)] }), { keep: end, drop: end })
+  assert.deepEqual(
+    stepsOf(merged).steps.map((step) => step.number),
+    [1],
+  )
+  assert.deepEqual((merged.details as { text: string; done: boolean }[]).slice(-2), [line("다음 할 일"), line("끝난 일", true)])
 })

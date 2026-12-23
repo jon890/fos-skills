@@ -104,7 +104,10 @@ export function mergeSamePr(keep: Item, drop: Item, end: { keep: PrEnd; drop: Pr
     added.push({ text: withTitle(titleOf(drop), (title) => `${next}. ${title}: ${linked}`) ?? `${next}. ${linked}`, done: false })
     numbers.set(number, next++)
   }
-  const notes = ["details", "next"].flatMap((key) => linesOf(drop, key).filter((line) => key !== dropKey || numberOf(line) === undefined))
+  // 단계로 세지 않던 번호 붙은 줄은 번호를 뗀다. 그대로 옮기면 남긴 항목의 단계 번호와 겹친다
+  const notes = ["details", "next"].flatMap((key) =>
+    linesOf(drop, key).flatMap((line) => (numberOf(line) === undefined ? [line] : key === dropKey ? [] : [{ ...line, text: line.text.replace(NUMBER, "") }])),
+  )
   const key = keepKey ?? "details"
   merged[key] = [...linesOf(keep, key), ...absorbedLine(drop), ...notes, ...added]
   merged.stages = [...(end.keep.prStep === undefined ? [] : [`pr=${end.keep.prStep}`]), `merge=${end.keep.merge}`].join(",")
