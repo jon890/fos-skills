@@ -1,0 +1,359 @@
+// 대기열에서 클라우드 세션을 시작하고 중단에서 복구하는 동작을 한 프로세스에서 본다. 세션 시작은 가짜 함수로 답한다.
+// 「끊김」 은 그 지점의 쓰기나 호출이 예외로 끝나게 만들어 흉내 낸다. 뒤의 코드가 돌지 않아 프로세스가 죽은 것과 같은 상태가 남는다.
+import assert from "node:assert/strict"
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { afterEach, beforeEach } from "node:test"
+import { cloudRow, cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { accountList } from "../../../tests/fixtures/cloud-accounts.ts"
+import { test } from "../../../tests/helpers/lock-test.ts"
+import { boardPath } from "../../lib/board/board-file.ts"
+import { readBoard } from "../../lib/board/board.ts"
+import { issuesFile, writeIssues, type IssueRecord } from "../../lib/board/issues.ts"
+import { cloudRecords, editCloudRecords, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
+import { cloudClone, type CloudStart, type StartInput } from "../../lib/cloud/start.ts"
+import { writeRecord } from "../../lib/distribution/handoff-records.ts"
+import { ensure, pathOf } from "../../lib/paths.ts"
+import { saveText } from "../../lib/fs.ts"
+import { admitLaunch, deferLaunch, editLaunchWaits, launchWaits, REPLAY_ID, type LaunchRequest, type LaunchWait } from "../../lib/launch/launch-queue.ts"
+import { ownMark } from "../../lib/spec/common-document.ts"
+import type { RunResult } from "../../lib/proc.ts"
+import { retryLaunchWaits } from "./launch-queue.ts"
+
+const answer = (stdout = "", code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
+const URL = "https://claude.ai/code/session_fake01"
+const STARTED: CloudStart = { kind: "started", url: URL }
+const saved = { key: null, issue: null }
+
+let world: CloudWorld
+let started: StartInput[]
+let replayed: string[]
+let notices: string[]
+let result: (input: StartInput) => CloudStart
+let short: "memory" | "workers" | null
+let replay: (row: LaunchWait) => Promise<RunResult>
+
+function prepare(repo: string): void {
+  writeFileSync(join(repo, "spec-common.md"), `${ownMark()}\n\n# 공통\n\n- 작업 규칙을 지킨다.\n`)
+}
+
+beforeEach(() => {
+  world = cloudWorld()
+  process.env.ORCH_CAPACITY_FORCE = "memory"
+  started = []
+  replayed = []
+  notices = []
+  result = () => STARTED
+  short = "memory"
+  replay = async (row) => answer(`LAUNCH-QUEUED ${row.id} 메모리`)
+  prepare(world.repo)
+  const clone = cloudClone("octo/app")
+  mkdirSync(join(clone, ".git"), { recursive: true })
+  world.extra = (argv, opts) => {
+    if (argv.includes("ls-files")) return answer("src/a/x.ts\0src/b/y.ts\0")
+    if (argv[0] === "git" && (argv.includes(clone) || opts.cwd === clone)) return answer()
+    return null
+  }
+})
+afterEach(() => {
+  chmodSync(ensure("queue", world.repo), 0o700)
+  world.close()
+})
+
+const queue = (repo: string, ...rows: LaunchWait[]) => editLaunchWaits(repo, (all) => void all.push(...rows))
+const wait = (name: string, extra: Partial<LaunchWait> = {}, repo = world.repo) =>
+  waitRow(name, repo, { spec: extra.spec ?? cloudSpec(repo, name), args: ["--spec", `${name}.md`, "--name", name], cloud: saved, ...extra })
+const tick = (repo = world.repo, cloud: false | object = {}) =>
+  world.run(() =>
+    retryLaunchWaits(repo, "run_a", {
+      now: () => world.now,
+      sleep: async () => {},
+      coordinator: () => "term",
+      notify: (_run, kind, text) => {
+        notices.push(`${kind} ${text}`)
+        return { ok: true, id: "sent" }
+      },
+      replay: async (row) => {
+        replayed.push(row.id)
+        return replay(row)
+      },
+      cloud: cloud === false ? false : { short: async () => short, start: async (input: StartInput) => (started.push(input), result(input)), ...cloud },
+    }),
+  )
+const states = (repo = world.repo) => cloudRecords(repo).map((row) => `${row.id} ${row.state}`)
+const waiting = (repo = world.repo) => launchWaits(repo).map((row) => row.id)
+
+test("메모리가 모자라면 표시한 항목을 등록 순서대로 시작하고, 맨 앞의 표시 없는 항목은 그대로 둔다", async () => {
+  await queue(world.repo, waitRow("plain", world.repo), wait("b", { registeredAt: 3 }), wait("a", { registeredAt: 2 }))
+  await tick()
+  assert.deepEqual(
+    started.map((input) => [input.id, input.model, input.effort, input.repo]),
+    [
+      ["a", "claude-opus-5-6", "medium", world.repo],
+      ["b", "claude-opus-5-6", "medium", world.repo],
+    ],
+  )
+  assert.deepEqual(waiting(), ["plain"])
+  const [record] = cloudRecords(world.repo)
+  assert.deepEqual([record.state, record.url, record.launchedAt, record.branch, record.title], ["running", URL, world.now, "feat/a", "a 작업"])
+  assert.match(started[0].prompt, /<!-- orch-cloud a -->/)
+})
+
+test("worker 상한에 찼을 때도 시작하고, 띄우기 간격이나 Orca 조회 실패로 기다릴 때는 시작하지 않는다", async () => {
+  await queue(world.repo, wait("a"))
+  short = null
+  await tick()
+  assert.deepEqual([started.length, waiting()], [0, ["a"]])
+  short = "workers"
+  await tick()
+  assert.deepEqual([started.length, waiting()], [1, []])
+})
+
+test("동시 수에 찼으면 항목과 이유를 남기고, 자리가 나면 다음 틱에 시작한다", async () => {
+  world.machine({ cloud: { account: "cloud-account", max: 1 } })
+  await queue(world.repo, wait("a"), wait("b", { registeredAt: 1_799_999_000_001 }))
+  await tick()
+  assert.deepEqual([states(), waiting()], [["a running"], ["b"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /1\/1/)
+  updateCloudRecord(world.repo, "a", (row) => void (row.state = "pr-open"))
+  await tick()
+  assert.deepEqual(states(), ["a pr-open", "b running"])
+})
+
+test("주간 사용량이 기준을 넘으면 시작하지 않고 이유를 남긴다", async () => {
+  world.accounts = accountList(join(world.root, "account"), { now: world.now, weekly: 95 })
+  await queue(world.repo, wait("a"))
+  await tick()
+  assert.deepEqual([started.length, waiting()], [0, ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /95%/)
+})
+
+for (const [name, change, reason] of [
+  ["지시서가 넘길 수 없는 내용으로 바뀜", () => void cloudSpec(world.repo, "a", { lines: ["cloud: true", "permissions: [ push ]"] }), /pr-create/],
+  ["지시서의 표시를 지움", () => void cloudSpec(world.repo, "a", { lines: [] }), /표시가 없/],
+  [
+    "before-launch 핸들러가 있음",
+    () => {
+      mkdirSync(pathOf("hooks", world.repo), { recursive: true })
+      writeFileSync(join(pathOf("hooks", world.repo), "before-launch.ts"), "")
+    },
+    /before-launch/,
+  ],
+  ["공개 저장소인지 확인하지 못함", () => void (world.facts = null), /쓸 수 없다/],
+] as const) {
+  test(`기다리는 동안 ${name}: 시작하지 않고 이유를 남긴다`, async () => {
+    await queue(world.repo, wait("a"))
+    change()
+    await tick()
+    assert.deepEqual([started.length, waiting(), cloudRecords(world.repo)], [0, ["a"], []])
+    assert.match(launchWaits(world.repo)[0].cloudBlocked!, reason)
+  })
+}
+
+test("기다리는 동안 다른 맥에 넘기기로 한 기능은 시작하지 않는다", async () => {
+  board({ id: "feat-a", title: "a", status: "doing" })
+  writeRecord(world.repo, { id: "ho-20261207000000-abcd", item: "feat-a", state: "preparing" } as Parameters<typeof writeRecord>[1])
+  await queue(world.repo, wait("a", { item: "feat-a" }))
+  await tick()
+  assert.deepEqual([started.length, waiting()], [0, ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /인계/)
+})
+
+test("꺼 둔 저장소와 자기 메인이 없는 담당 저장소의 항목은 시작하지 않는다", async () => {
+  await queue(world.repo, wait("a"))
+  await tick(world.repo, false)
+  assert.equal(started.length, 0)
+  world.config({})
+  await tick()
+  assert.deepEqual([started.length, waiting(), world.github.calls.length], [0, ["a"], 0])
+})
+
+test("두 저장소가 함께 시작해도 맥 전체 동시 수를 넘지 않는다", async () => {
+  const other = world.addRepo("other")
+  world.config({ cloud: { enabled: true } }, other)
+  prepare(other)
+  world.machine({ cloud: { account: "cloud-account", max: 1 } })
+  await queue(world.repo, wait("a"))
+  await queue(other, wait("b", {}, other))
+  await Promise.all([tick(world.repo), tick(other)])
+  assert.equal(started.length, 1)
+  assert.deepEqual([...states(world.repo), ...states(other)].length, 1)
+  assert.deepEqual([...waiting(world.repo), ...waiting(other)].length, 1)
+})
+
+// ---- 중단된 지점마다 ----
+
+const lockQueue = () => chmodSync(pathOf("queue", world.repo), 0o500)
+// 죽은 프로세스의 재시도 잠금은 다음 틱이 거둔다. 여기서는 같은 프로세스가 살아 있어 손으로 치운다
+const unlockQueue = () => {
+  chmodSync(pathOf("queue", world.repo), 0o700)
+  rmSync(join(pathOf("queue", world.repo), "launch-wait-replay.lock"), { recursive: true, force: true })
+}
+
+test("기록을 쓰고 대기 항목을 빼기 전에 끊기면, 세션이 없으므로 항목 하나만 맥의 대기 목록에 남는다", async () => {
+  await queue(world.repo, wait("a"))
+  await assert.rejects(tick(world.repo, { short: async () => (lockQueue(), "memory") }), /EACCES/)
+  unlockQueue()
+  assert.deepEqual([states(), waiting()], [["a starting"], ["a"]])
+  await tick()
+  assert.deepEqual([states(), waiting(), started.length], [["a ended"], ["a"], 0])
+  const [row] = launchWaits(world.repo)
+  assert.deepEqual([row.cloud, row.registeredAt], [undefined, 1_799_999_000_000])
+  assert.match(row.cloudReturned!, /멈췄다/)
+})
+
+test("도는 작업의 대기 항목이 남아 있으면 그 항목만 뺀다", async () => {
+  await queue(world.repo, wait("a"), waitRow("b", world.repo))
+  editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("a", world.repo, { state: "running", launchedAt: 1 })))
+  await tick()
+  assert.deepEqual([states(), waiting(), started.length], [["a running"], ["b"], 0])
+})
+
+test("터미널을 열기 전에 끊기면 항목을 원래 등록 시각의 자리로 되돌린다", async () => {
+  await queue(world.repo, waitRow("first", world.repo, { registeredAt: 1 }), wait("a", { registeredAt: 2 }), waitRow("last", world.repo, { registeredAt: 3 }))
+  saveText(issuesFile(world.repo), "깨진 글")
+  await assert.rejects(tick())
+  assert.deepEqual([states(), waiting()], [["a starting"], ["first", "last"]])
+  await tick()
+  assert.deepEqual([states(), waiting(), started.length], [["a ended"], ["first", "a", "last"], 0])
+})
+
+test("되돌리려고 기록을 끝낸 뒤 항목을 넣기 전에 끊기면, 다음 틱이 한 번만 넣는다", async () => {
+  await queue(world.repo, wait("a"))
+  result = () => (lockQueue(), { kind: "none", reason: "Orca 가 터미널을 열지 못했다" })
+  await assert.rejects(tick(), /EACCES/)
+  unlockQueue()
+  assert.deepEqual([states(), waiting(), cloudRecords(world.repo)[0].returning], [["a ended"], [], true])
+  await assert.rejects(
+    world.run(() => admitLaunch(world.repo, request("a"))),
+    /돌아가는 중/,
+    "되돌리는 사이에 같은 지시서를 띄우지 못한다",
+  )
+  await tick()
+  await tick()
+  assert.deepEqual([waiting(), started.length, cloudRecords(world.repo)[0].returning], [["a"], 1, false])
+})
+
+test("항목을 넣고 되돌림 표시를 지우기 전에 끊겼으면 표시만 지운다", async () => {
+  await queue(world.repo, waitRow("a", world.repo, { cloudReturned: "앞 이유" }))
+  editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("a", world.repo, { state: "ended", returning: true, failure: "앞 이유" })))
+  await tick()
+  assert.deepEqual([waiting(), cloudRecords(world.repo)[0].returning], [["a"], false])
+})
+
+for (const [name, open] of [
+  ["실행 시각을 적은 뒤 터미널을 열기 전", false],
+  ["터미널을 연 직후", true],
+] as const) {
+  test(`${name}에 루프만 죽으면 세션이 생겼을 수 있어 도는 것으로 보고 다시 시작하지 않는다`, async () => {
+    await queue(world.repo, wait("a"))
+    result = (input) => {
+      if (open) input.onTerminal("term-9")
+      throw new Error("죽음")
+    }
+    await assert.rejects(tick(), /죽음/)
+    assert.deepEqual(states(), ["a starting"])
+    await tick()
+    assert.deepEqual([states(), waiting(), started.length], [["a running"], [], 1])
+    assert.equal(cloudRecords(world.repo)[0].terminal, open ? "term-9" : null)
+  })
+}
+
+test("터미널 생성이 거절되면 항목이 이유와 함께 돌아가고 자리가 풀리며, 다음 틱에도 이유가 남고 다시 보내지 않는다", async () => {
+  await queue(world.repo, wait("a"))
+  result = () => ({ kind: "none", reason: "Orca 가 터미널을 열지 못했다" })
+  await tick()
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  await tick()
+  await tick()
+  const [row] = launchWaits(world.repo)
+  assert.deepEqual([started.length, replayed, row.cloud, row.cloudReturned], [1, ["a", "a"], undefined, "Orca 가 터미널을 열지 못했다"])
+  assert.deepEqual(states(), ["a ended"])
+  const again = await world.run(() => admitLaunch(world.repo, { ...request("a"), cloud: saved }))
+  assert.ok("id" in again)
+  assert.equal(launchWaits(world.repo)[0].cloud, undefined, "같은 지시서를 다시 요청해도 클라우드 표시를 되살리지 않는다")
+})
+
+test("터미널이 열렸는지 모르면 도는 것으로 남기고 대기 목록에 되돌리지 않는다", async () => {
+  await queue(world.repo, wait("a"))
+  result = () => ({ kind: "unknown", reason: "시간 초과" })
+  await tick()
+  await tick()
+  const [record] = cloudRecords(world.repo)
+  assert.deepEqual([record.state, record.note, waiting(), started.length], ["running", "시간 초과", [], 1])
+})
+
+// ---- 같은 지시서의 중복 시작 ----
+
+const request = (name: string): LaunchRequest => ({ command: "launch", spec: join(world.repo, `${name}.md`), args: ["--spec", `${name}.md`, "--name", name], cwd: world.repo })
+
+test("루프가 시작하는 사이에 같은 지시서를 띄우면 대기 목록이 비어 있어도 거절한다", async () => {
+  await queue(world.repo, wait("a"))
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  let refused: unknown
+  await tick(world.repo, {
+    start: async (input: StartInput) => {
+      started.push(input)
+      refused = await admitLaunch(world.repo, request("a"), async () => ({ lease: null }) as never).catch((error: Error) => error.message)
+      return STARTED
+    },
+  })
+  assert.match(String(refused), /같은 지시서가 클라우드에서 도는 중/)
+  assert.equal(started.length, 1)
+})
+
+test("정리를 기다려 미룬 항목은 보내지 않고, 정리가 끝나면 메모리가 모자란 채여도 시작한다", async () => {
+  cloudSpec(world.repo, "a")
+  const deferred = await world.run(() => deferLaunch(world.repo, { ...request("a"), cloudPending: true }))
+  await queue(world.repo, waitRow("head", world.repo, { registeredAt: 1 }))
+  const { id } = deferred
+  await tick()
+  assert.deepEqual([replayed, started.length], [[id], 0])
+  // 정리가 끝난 뒤의 띄우기는 이슈 준비와 맡음 확인을 거쳐 표시를 얻는다. 맥은 여전히 메모리가 모자라다
+  replay = async (row) => {
+    process.env[REPLAY_ID] = row.id
+    const queued = await admitLaunch(world.repo, { ...request("a"), cloud: saved })
+    assert.ok("id" in queued)
+    return answer(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
+  }
+  await tick()
+  assert.deepEqual(
+    started.map((input) => input.id),
+    [id],
+  )
+})
+
+// ---- 보드와 이슈 ----
+
+const ISSUE = "https://github.com/octo/app/issues/7"
+const board = (...items: Record<string, unknown>[]) =>
+  writeFileSync(
+    world.run(() => boardPath(world.repo)),
+    JSON.stringify({ items }),
+  )
+const boardRow = () => world.run(() => readBoard(boardPath(world.repo)))[0] as Record<string, unknown>
+const recordOf = (): CloudRecord => cloudRecords(world.repo)[0]
+const withBoard = (line: string) => cloudSpec(world.repo, "a", { lines: ["cloud: true", `board: { ${line} }`] })
+
+test("새 항목을 적은 지시서는 --name 으로 보드 항목을 만들고 브랜치를 적으며 worker 줄은 만들지 않는다", async () => {
+  board()
+  await queue(world.repo, wait("a", { spec: withBoard("new: true") }))
+  await tick()
+  const row = boardRow()
+  assert.deepEqual([row.id, row.status, row.branch, row.workers, row.worktree], ["a", "doing", "feat/a", undefined, undefined])
+  assert.equal(recordOf().item, "a")
+})
+
+test("보드에 두지 않는 작업은 띄울 때 저장한 이슈 주소를 본문에 넣는다", async () => {
+  await queue(world.repo, wait("a", { cloud: { key: "issue:repo#7", issue: ISSUE } }))
+  await tick()
+  assert.match(started[0].prompt, new RegExp(ISSUE))
+  assert.equal(recordOf().item, null)
+})
+
+test("띄울 때 만들지 못한 이슈를 기다리는 동안 루프가 만들었으면 그 주소를 본문에 넣는다", async () => {
+  await queue(world.repo, wait("a", { cloud: { key: "spec-a", issue: null } }))
+  writeIssues(world.repo, { baseline: {}, closures: {}, items: { "spec-a": { state: "prepared", issue: ISSUE } as IssueRecord } })
+  await tick()
+  assert.match(started[0].prompt, new RegExp(ISSUE))
+})

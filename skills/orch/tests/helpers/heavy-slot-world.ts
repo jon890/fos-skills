@@ -54,7 +54,7 @@ export function memoryLock() {
       if (wake && stop) stop.remove(wake)
     }
     try {
-      return fn()
+      return await fn()
     } finally {
       release()
     }

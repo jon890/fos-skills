@@ -85,9 +85,9 @@ const cloudDir = () => join(machineDir(), "cloud")
 const activeDir = () => join(cloudDir(), "active")
 const lineOf = (root: string) => join(activeDir(), `${createHash("sha1").update(root).digest("hex").slice(0, 16)}.json`)
 
-export function withCloudLock<T>(work: () => T): Promise<T> {
+export function withCloudLock<T>(work: () => T): Promise<Awaited<T>> {
   mkdirSync(activeDir(), { recursive: true })
-  return locked(join(cloudDir(), "launch.lock"), work)
+  return locked(join(cloudDir(), "launch.lock"), work) as Promise<Awaited<T>>
 }
 
 // 아래 둘은 withCloudLock 안에서 부른다
@@ -151,13 +151,14 @@ export function cloudVerdict(repo: string, model: string, now = Date.now()): Ver
     return { ok: false, reason: error.message }
   }
   if (!settings.account) return { ok: false, reason: "머신 설정 cloud.account 가 없다" }
-  const allowed = cloudRepo(repo)
-  if (!allowed.ok) return allowed
   const limits = cloudLimits(settings, model, now)
   if (!limits.ok) return limits
   if (existsSync(activeDir())) {
     const room = roomLeft(settings)
     if (!room.ok) return room
   }
+  // GitHub 를 부르는 확인은 마지막에 둔다. 자리나 한도가 없는 동안 틱마다 부르지 않게 하려는 것이다
+  const allowed = cloudRepo(repo)
+  if (!allowed.ok) return allowed
   return { ok: true, slug: allowed.slug, base: allowed.base, account: limits.account, settings }
 }

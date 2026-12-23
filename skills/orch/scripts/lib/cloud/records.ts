@@ -137,7 +137,8 @@ export function updateCloudRecord(repo: string, id: string, edit: (row: CloudRec
 }
 
 export const counted = (row: CloudRecord): boolean => COUNTED.has(row.state)
-export const unfinished = (row: CloudRecord): boolean => row.state !== "ended"
+// 세션이 없어 끝낸 작업도 대기 목록에 되돌리기 전까지는 끝나지 않았다. 그 사이에 다시 띄우면 되돌린 항목과 겹친다
+export const unfinished = (row: CloudRecord): boolean => row.state !== "ended" || row.returning
 export const unfinishedClouds = (place: StatePlace): CloudRecord[] => cloudRecords(place).filter(unfinished)
 
 // ---- 상태 전이 ----
@@ -199,6 +200,8 @@ export function cloudRefusal(repo: string, spec: string | null): string | null {
   if (spec === null) return null
   const rows = unfinishedClouds(repo)
   if (rows.length === 0) return null
+  const back = rows.find((row) => row.returning && real(row.spec) === real(spec))
+  if (back) return `같은 지시서가 클라우드에서 시작하지 못해 대기 목록으로 돌아가는 중이다(${back.id}). 상주 루프의 다음 틱 뒤에 다시 띄운다`
   const done = (id: string) => `PR 이나 세션을 확인하고, 끝난 작업이면 \`orch worker cloud-done --id ${id}\` 로 끝낸 뒤 다시 띄운다`
   const same = rows.find((row) => real(row.spec) === real(spec))
   if (same) return `같은 지시서가 클라우드에서 도는 중이다(${same.id}, ${same.state}). ${done(same.id)}`

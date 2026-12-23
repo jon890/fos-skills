@@ -223,14 +223,11 @@ import { specLine } from "../spec/spec-line.ts"
 import { fixedRecommend, lintSpecs, renderFinding, UsageError as LintUsageError, type Finding, type LintOptions } from "../spec/spec-lint.ts"
 import { prNumbers } from "../core/board-pr-stages.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
-import { boardPath, staleBoardSetting } from "../lib/board/board-file.ts"
+import { boardPath } from "../lib/board/board-file.ts"
 import { launchBoardNotice } from "../lib/board/board-window.ts"
-import { startCheck, syncClaim } from "../lib/distribution/claims.ts"
 import { featureStageText } from "../core/feature-stages.ts"
 import { issueLine } from "../core/issue-text.ts"
 import { issuesConfig, launchIssueInput, linkPreparedIssue, prepareIssue, type Prepared } from "../lib/board/issues.ts"
-import { locked } from "../lib/flock.ts"
-import { activeHandoff, lockFile } from "../lib/distribution/handoff-records.ts"
 import { expandArgs } from "../lib/args.ts"
 import { readKeys } from "../core/config-zone.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
@@ -283,7 +280,10 @@ import { canonicalEffort, sameCandidate as samePolicyCandidate, sameWorker } fro
 import type { Worker } from "../core/routing-candidates.ts"
 import { recordLimitCycles } from "../lib/usage/limit-cycles.ts"
 import { allocateRouting, type RoutingAllocation } from "../lib/usage/routing-allocation.ts"
-import { admitLaunch, deferLaunch, REPLAY_FROM, REPLAY_ID, REPLAY_RUN, START_CALL, START_FENCED, verificationNumber, type LaunchRequest } from "../lib/launch/launch-queue.ts"
+import { claimStartRefusal } from "../lib/launch/claim-start.ts"
+import { cloudEnabled, cloudVerdict } from "../lib/cloud/gate.ts"
+import { cloudRefusal } from "../lib/cloud/records.ts"
+import { admitLaunch, CloudRefused, deferLaunch, REPLAY_FROM, REPLAY_ID, REPLAY_RUN, START_CALL, START_FENCED, verificationNumber, type LaunchRequest } from "../lib/launch/launch-queue.ts"
 import { resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
 import { releaseRelaunchesAt } from "../lib/launch/relaunch-hold.ts"
@@ -651,50 +651,6 @@ function loopSource(a: Args, specPath: string): Pick<LintOptions, "specRoot" | "
     branch = undefined
   }
   return branch ? { specRef: `origin/${branch}` } : {}
-}
-
-// 지시서의 보드 항목이 이슈를 연결했으면 맡음을 판정하고 보드의 맡은 쪽 표시를 이슈에 맞춘다. 시작을 막을 이유가 있으면 그 글, 없으면 null.
-// 인계 송신과 같은 잠금(lib/distribution/handoff-records.ts 의 lockFile) 안에서 판정한다. 보드를 읽지 못하면 이슈를 알 수 없어 경고하고 지금처럼 시작한다
-export async function claimStartRefusal(repo: string, id: string | undefined): Promise<string | null> {
-  if (!id) return null
-  const board = boardPath(repo)
-  const stale = staleBoardSetting(repo)
-  if (stale) err(`경고: ${repo} 의 설정 finish.board(${stale[0]})에 파일이 없어 ${stale[1]} 를 읽는다. 코디네이터가 그 저장소의 finish.board 를 고치거나 지운다(orch doctor 의 MISSING-BOARD)`)
-  const read = () => readBoard(board).find((row) => row.id === id) as Record<string, unknown> | undefined
-  let item: Record<string, unknown> | undefined
-  try {
-    item = read()
-  } catch (e) {
-    err(`경고: 보드를 읽지 못해 맡음 확인 없이 시작한다: ${(e as Error).message}`)
-    return null
-  }
-  if (!item?.issue) {
-    // 이슈가 없는 항목도 인계 준비 표시(preparing)는 있을 수 있다. 표시가 있는 동안 새 작업을 시작하지 않는다
-    try {
-      const active = activeHandoff(repo, id)
-      return active ? `${id} 는 맥 사이 인계(${active})를 준비하는 중이라 새 작업을 보류한다. 거두려면 orch board handoff ${id} --prepare --cancel` : null
-    } catch (e) {
-      return `${id} 의 인계 기록을 읽지 못해 시작하지 않는다: ${(e as Error).message}`
-    }
-  }
-  return locked(lockFile(repo), () => {
-    const now = read() ?? item!
-    let active: string | null
-    try {
-      active = activeHandoff(repo, id, now.issue)
-    } catch (e) {
-      return `${id} 의 인계 기록을 읽지 못해 시작하지 않는다: ${(e as Error).message}`
-    }
-    const verdict = startCheck(repo, now, active)
-    if (verdict.state) {
-      try {
-        for (const line of syncClaim(board, id, now, verdict.state)) out(line)
-      } catch (e) {
-        err(`경고: ${(e as Error).message}`)
-      }
-    }
-    return verdict.ok ? null : verdict.reason
-  })
 }
 
 // launch 가 stderr 에 보이는 spec-lint 줄. 막을 발견과 띄우는 지시서 자신의 발견은 줄마다 남긴다.
@@ -1591,6 +1547,28 @@ function registerLaunch(a: Args, repo: string, terminal: string | null): Registe
   }
 }
 
+// `cloud: true` 를 적은 지시서를 클라우드 세션에서 시작할 수 있는지. 표시가 없거나 저장소가 끄고 있으면 null 이라 지금처럼 맥에만 띄운다.
+// 맥의 워크트리나 다른 시작 브랜치가 있어야 하는 인자가 있으면 그 이유를 돌려준다
+function cloudWish(a: Args, repo: string, remote: boolean): { ok: true; model: string } | { ok: false; reason: string } | null {
+  const spec = readSpecFrontmatter(readFileSync(a.spec, "utf8"))
+  if (spec.format !== "frontmatter" || !spec.meta.cloud || !cloudEnabled(repo)) return null
+  const given = [
+    [a.resumeRemote, "--resume-remote"],
+    [a.base, "--base"],
+    [a.worktree && !a.task, "--worktree"],
+    [a.task, "--task"],
+    [a.noPr, "--no-pr"],
+    [remote, "원격 선택"],
+  ].filter(([on]) => on)
+  return given.length ? { ok: false, reason: `${given.map(([, name]) => name).join(", ")} 이(가) 있어 맥에서만 띄운다` } : { ok: true, model: spec.meta.worker.model }
+}
+
+// 대기 줄에 덧붙이는 클라우드 판단. 실제 시작은 상주 루프만 한다
+function cloudNote(repo: string, model: string): string {
+  const verdict = cloudVerdict(repo, model)
+  return verdict.ok ? ". 클라우드: 맥의 메모리나 worker 자리가 모자라면 상주 루프가 다음 틱에 시작한다" : `. 클라우드에서도 시작하지 않는다: ${verdict.reason}`
+}
+
 function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: string | null, run: string | null, registered: Registered, item?: string | null): LaunchRequest {
   const fields = waitFields(repo, a.spec, a.worktree)
   const picked = item || fields.item
@@ -1705,6 +1683,11 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   retryRepo = a.repo || mainCheckout(a.worktree.replace(/^path:/, "") || process.cwd())
   const mainGuard = guardWrite(retryRepo, "worker launch", a.notMain, a.worktree ? { worktree: a.worktree.replace(/^path:/, "") } : {})
   if (mainGuard.code !== 0) return mainGuard.code
+  const clouded = cloudRefusal(retryRepo, realPath(a.spec))
+  if (clouded) {
+    err(`거부: ${clouded}`)
+    return 1
+  }
   const caller = !a.run && a.notMain !== undefined ? callerRun() : null
   const queueRun = a.run || mainGuard.ownerRun || (caller?.kind === "caller" && caller.run) || mainGuard.stamp.main
   if (!a.worktree) {
@@ -1928,7 +1911,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   if (gate.deferFinish) {
     const registered = registerLaunch(a, retryRepo, reusedTerminal)
     if (!registered) return 1
-    const queued = await deferLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered))
+    const wish = cloudWish(a, retryRepo, remoteSelector !== null)
+    const queued = await deferLaunch(retryRepo, { ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered), ...(wish?.ok ? { cloudPending: true as const } : {}) })
     out(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
     return 0
   }
@@ -2010,7 +1994,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
 
   // 이슈를 연결한 항목은 이 맥이 맡았을 때만 시작한다(lib/distribution/claims.ts, docs/features/orch/multi-mac/design.md). 실행 자리와 번호 예약 전에 본다
   // 지시서에 id 가 없어도 이슈 준비가 같은 기능 폴더로 찾은 항목이면 그 항목으로 본다
-  const claimRefusal = await claimStartRefusal(issueRepo, preparedIssue.item ?? boardIdOf(readFileSync(a.spec, "utf8"))?.id)
+  const claimRefusal = await claimStartRefusal(issueRepo, preparedIssue.item ?? boardIdOf(readFileSync(a.spec, "utf8"))?.id, { out, err })
   if (claimRefusal) {
     out(`CLAIM-REFUSED ${claimRefusal}`)
     return 1
@@ -2037,10 +2021,24 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const registered = registerLaunch(a, retryRepo, reusedTerminal)
   if (!registered) return 1
   let replayed = false
+  const wish = cloudWish(a, retryRepo, remoteSelector !== null)
+  if (wish && !wish.ok) err(`경고: 지시서에 cloud 표시가 있지만 클라우드에서 시작하지 않는다. ${wish.reason}`)
   if (local) {
-    const capacity = await admitLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered, preparedIssue.item))
+    const replaying = Boolean(process.env[REPLAY_ID])
+    const request = {
+      ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered, preparedIssue.item),
+      ...(wish?.ok ? { cloud: { key: preparedIssue.key, issue: preparedIssue.issue } } : {}),
+    }
+    let capacity: Awaited<ReturnType<typeof admitLaunch>>
+    try {
+      capacity = await admitLaunch(retryRepo, request)
+    } catch (e) {
+      if (!(e instanceof CloudRefused)) throw e
+      err(`거부: ${e.message}`)
+      return 1
+    }
     if ("id" in capacity) {
-      out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`)
+      out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}${wish?.ok && !replaying ? cloudNote(retryRepo, wish.model) : ""}`)
       return 0
     }
     admission.lease = capacity.lease ?? undefined

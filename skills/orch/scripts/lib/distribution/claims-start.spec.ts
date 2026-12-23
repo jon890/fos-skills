@@ -6,8 +6,10 @@ import { join } from "node:path"
 import { after, describe, test } from "node:test"
 import { claimBody } from "./claims.ts"
 import { writeRecord } from "./handoff-records.ts"
-import { claimStartRefusal } from "../../worker/launch-worker.ts"
+import { claimStartRefusal as refusal } from "../launch/claim-start.ts"
 import { claimFixture, claimMarker, inClaim, ISSUE, ME, PEER } from "../../../tests/helpers/claims-fixture.ts"
+
+const claimStartRefusal = (repo: string, id: string) => refusal(repo, id, { out: (line) => void process.stdout.write(`${line}\n`), err: (line) => void process.stderr.write(`${line}\n`) })
 
 const roots: string[] = []
 after(() => {
