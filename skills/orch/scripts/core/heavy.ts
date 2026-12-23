@@ -1,6 +1,6 @@
 // heavy 절(config.json)을 읽는다. slot/heavy-slot.ts 와 slot/remote-run.ts 가 쓴다. 값의 꼴은 키 정의 표(config-keys.ts 의 HEAVY)가 소유하고 검사표도 그 표를 쓴다.
 // local_only 는 원격 실행 대상이어도 맥에서만 돌릴 명령(macOS 전용 검사)의 정규식 목록이다(spec.md REQ12).
-// require_slot 은 대기열로 감싸야 하는 명령의 정규식 목록이다. 대기열은 꼴만 확인하고, 막는 일은 Bash 훅(hooks/block-unqueued-heavy.ts)이 한다.
+// require_slot 은 대기열로 감싸야 하는 명령의 정규식 목록이다. 막는 일은 Bash 훅(hooks/block-unqueued-heavy.ts)이 한다. 값이 있으면 대기열은 명령을 더 잘게 나눠 분류한다(slot/heavy-slot.ts 의 parts).
 // long 은 맥 공용 대기열의 오래 걸리는 줄에 세울 명령의 정규식 목록이다(docs/features/orch/machine-load/spec.md REQ19).
 // weights 는 { 정규식: 양의 정수 } 객체다. 맥 공용 대기열에서 그 명령이 쓰는 자리 수다(docs/features/orch/machine-load/spec.md REQ15).
 
