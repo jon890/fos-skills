@@ -264,7 +264,7 @@ function checkValues(verb: Verb, values: Values): void {
   if (empty.length > 0) throw new Usage(`빠진 답: ${empty.join(", ")}`)
   const choices: Record<string, string[]> =
     verb === "result" ? { verdict: ["pass", "fail"], required: ["all", "missing"], blocking: ["none", "found"] } : verb === "cancel" ? { cause: ["wrong", "unneeded"] } : {}
-  for (const [name, allowed] of Object.entries(choices)) if (!allowed.includes(text(values, name))) throw new Usage(`--${name} 는 ${allowed.join(" 이나 ")} 다: ${text(values, name)}`)
+  for (const [name, allowed] of Object.entries(choices)) if (!allowed.includes(text(values, name))) throw new Usage(`--${name} 는 ${allowed.join(", ")} 가운데 하나다: ${text(values, name)}`)
   if (verb === "result" && !isCommit(text(values, "commit"))) throw new Usage(`--commit 은 소문자 40자리 SHA 다: ${text(values, "commit")}`)
   if (verb === "result" && text(values, "verdict") === "pass" && (text(values, "required") !== "all" || text(values, "blocking") !== "none")) {
     throw new Usage("--verdict pass 는 --required all 과 --blocking none 이 함께 있어야 한다. 아니면 --verdict fail 로 적는다")

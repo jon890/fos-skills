@@ -147,7 +147,7 @@ const SHARED: Record<string, Record<string, string[]>> = {
     "loop status": ["repo"],
     "loop run": ["once", "run", "repo", "specs-dir"],
   },
-  "verification/verification.ts": {
+  "verification/orch-verification.ts": {
     "verification request": ["branch", "reason", "assign", "assign-self", "repo"],
     "verification status": ["branch", "json", "repo"],
     "verification result": ["branch", "commit", "verdict", "required", "blocking", "evidence", "repo"],

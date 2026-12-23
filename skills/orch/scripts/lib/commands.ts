@@ -656,16 +656,16 @@ const ROWS: Row[] = [
   {
     group: "verification",
     verb: "request",
-    script: "verification/verification.ts",
+    script: "verification/orch-verification.ts",
     prepend: ["request"],
     context: ["repo"],
     usage: "orch verification request (<PR> | --branch <브랜치>) --reason <이유> [--assign <dispatch> | --assign-self]",
   },
-  { group: "verification", verb: "status", script: "verification/verification.ts", prepend: ["status"], context: ["repo"], usage: "orch verification status [<PR> | --branch <브랜치>] [--json]" },
+  { group: "verification", verb: "status", script: "verification/orch-verification.ts", prepend: ["status"], context: ["repo"], usage: "orch verification status [<PR> | --branch <브랜치>] [--json]" },
   {
     group: "verification",
     verb: "result",
-    script: "verification/verification.ts",
+    script: "verification/orch-verification.ts",
     prepend: ["result"],
     context: ["repo"],
     usage: "orch verification result (<PR> | --branch <브랜치>) --commit <SHA> --verdict pass|fail --required all|missing --blocking none|found --evidence <근거>",
@@ -673,7 +673,7 @@ const ROWS: Row[] = [
   {
     group: "verification",
     verb: "cancel",
-    script: "verification/verification.ts",
+    script: "verification/orch-verification.ts",
     prepend: ["cancel"],
     context: ["repo"],
     usage: "orch verification cancel (<PR> | --branch <브랜치>) --cause wrong|unneeded --reason <이유>",

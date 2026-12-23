@@ -76,6 +76,14 @@ describe("queue 출력의 다음 할 일", () => {
     assert.deepEqual(gateNext(["GATE-OK 7"]), ["GATE-OK 7"])
   })
 
+  test("독립 검증 하나로 멈춘 STOP 은 검증 명령을, 다른 이유와 함께 멈추면 그 이유의 안내를 낸다", () => {
+    const action = (line: string) => splitNext(addNext(line, MERGE_NEXT)).action ?? ""
+    assert.match(action("STOP 7 독립 검증을 기다린다. 맡은 담당자가 아직 없다"), /^`orch verification status 7`.*`orch queue merge 7`/)
+    assert.match(action("STOP 7 미해결 리뷰 스레드 1 개; 독립 검증이 진행 중이다"), /스레드를 해결한/)
+    assert.match(action("STOP 7 독립 검증이 진행 중이다; 실패한 체크 1 개"), /orch ci log 7/)
+    assert.match(splitNext(addNext("STOP 7 독립 검증이 진행 중이다", mergeNext(true))).action ?? "", /orch queue merge 7 <남은 PR>.*뒤 PR/)
+  })
+
   test("PR 셋 묶음의 SKIP 은 가운데 PR 을 빼는 명령을 만들지 않는다", () => {
     const action = splitNext(addNext("SKIP 103 묶음의 앞 PR 101 가 머지되지 않았다", MERGE_NEXT)).action ?? ""
     assert.match(action, /모두 같은 순서로/)
