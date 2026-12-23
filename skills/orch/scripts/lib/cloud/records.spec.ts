@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
@@ -19,6 +20,12 @@ test("기록이 없으면 빈 목록이고, 읽기만 해서는 파일을 만들
   assert.deepEqual(cloudRecords(world.repo), [])
   editCloudRecords(world.repo, () => {})
   assert.equal(savedText(cloudFile(world.repo)), null)
+})
+
+test("orch 폴더 자리에 파일이 있으면 기록이 없는 것으로 본다", () => {
+  const root = join(world.root, "file-root")
+  writeFileSync(root, "")
+  assert.deepEqual(cloudRecords({ root }), [])
 })
 
 test("쓴 기록을 그대로 다시 읽고, 끝난 기록도 지우지 않는다", () => {

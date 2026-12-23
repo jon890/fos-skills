@@ -112,6 +112,8 @@ export function cloudRecords(place: StatePlace): CloudRecord[] {
   try {
     raw = savedText(file)
   } catch (error) {
+    // 대기 목록처럼 orch 루트가 폴더가 아니면 기록이 있을 수 없다
+    if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return []
     throw new CloudRecordsError(`클라우드 작업 기록을 읽지 못했다(${file}): ${(error as Error).message}`)
   }
   return parse(raw, String(file))
