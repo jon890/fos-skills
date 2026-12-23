@@ -182,6 +182,7 @@ board.ts 의 쓰기에 `--auto <종류>:<PR>`(종류는 `merge`, `link`, `check`
 
 `orch board undo <항목>` 의 출력은 `BOARD-UNDO <id> <종류> PR #<N>` 이나 `BOARD-UNDO-REFUSED <id>: <이유>` 이고 종료 코드는 0 과 1 이다.
 `orch board ignore <항목> <PR>` 은 연결 기록을 `ignored` 로 바꾼다. 그 PR 이 이미 항목의 `merged-pr` 칸에 있으면 그 칸에서도 뺀다. 단계 표시는 바꾸지 않는다.
+이어서 그 항목과 PR 의 못 맞춘 머지 기록(`state/board-unmatched.json`)을 지운다. `ignored` 인 PR 은 `recordUnmatched` 가 다시 기록하지 않고, 이미 남아 있던 기록은 다음 보드 동기화의 `pruneUnmatched` 가 지운다. 연결 기록을 읽지 못하면 못 맞춘 머지 기록은 그대로 둔다.
 되돌리기는 항목이 보드에 있는 동안만 된다. 끝난 항목을 지우는 일은 사람의 `del`, `clear-done` 뿐이라 루프가 기록을 지우지 않는다.
 
 **반영 알림.** 루프 보드 단계는 board-sync 와 board-follow 가 끝난 뒤 보드를 읽어, 맡는 저장소(사건 대기와 같은 규칙)인 항목 가운데 `auto-undo.at` 이 머신 폴더 `board-auto-notified.json` 의 `<보드 실경로>#<항목>` 시각보다 새로운 항목마다 `BOARD-AUTO` 한 번을 주 Run 에 보낸다. 보낸 뒤에 시각을 적는다.

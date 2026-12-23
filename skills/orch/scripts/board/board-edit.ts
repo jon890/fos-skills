@@ -27,7 +27,7 @@
 import { realpathSync, statSync } from "node:fs"
 import { isAbsolute, relative, resolve, sep } from "node:path"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
-import { unmatchedRecords, unmatchedLine, unmatchedResolved } from "../lib/board/board-unmatched.ts"
+import { clearUnmatched, unmatchedRecords, unmatchedLine, unmatchedResolved } from "../lib/board/board-unmatched.ts"
 import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
 import { parseArgs } from "node:util"
 import { taskAdapter } from "../lib/board/task-adapters.ts"
@@ -141,7 +141,8 @@ function noteOtherBoard(repo: string, file: string, explicit: string | undefined
 }
 
 // 연결 기록(lib/board/board-follow-state.ts)의 그 PR 을 ignored 로 둔다. 아직 본 적 없는 PR 이면 미리 적어 나중에도 붙이지 않는다.
-// 이미 merged-pr 칸에 붙었으면 그 칸에서도 뺀다. 남겨 두면 그 PR 의 배포와 머지 사건이 계속 그 항목의 것으로 판정된다
+// 이미 merged-pr 칸에 붙었으면 그 칸에서도 뺀다. 남겨 두면 그 PR 의 배포와 머지 사건이 계속 그 항목의 것으로 판정된다.
+// 모두 되면 그 PR 의 못 맞춘 머지 기록도 지운다. 이 기록을 고치지 못하면 stderr 에 알리고, 다음 보드 동기화의 정리가 지운다
 function ignoreLink(repo: string, file: string, id: string, pr: string): number {
   try {
     updateFollowState(repo, (state) => {
@@ -175,6 +176,7 @@ function ignoreLink(repo: string, file: string, id: string, pr: string): number 
       return written.code
     }
   }
+  clearUnmatched(repo, id, pr)
   console.log(`BOARD-IGNORE ${id} PR #${pr}${linked ? " merged-pr 에서 뺐다. 단계 표시는 그대로다" : ""}`)
   return 0
 }
