@@ -314,6 +314,16 @@ describe("없는 기능 폴더", () => {
     assert.deepEqual(featureLines(brief.stdout), featureLines(got.stdout))
   })
 
+  test("PATH 에 orch 실행기가 없어도 기능 후보를 고치는 명령은 진입점 경로를 안내한다", async () => {
+    git("init", "-q", tmp)
+    write(join(tmp, "docs/features/moved/.keep"), "")
+    write(join(tmp, ".orch/board.json"), JSON.stringify({ items: [{ id: "x", status: "doing", feature: "docs/features/gone/moved" }] }))
+    rmSync(join(tmp, "home", ".local", "bin", "orch"))
+    const got = await doctorRaw(args())
+    assert.equal(got.code, 0, got.stdout + got.stderr)
+    assert.match(featureLines(got.stdout).join("\n"), /다음: .+\/skills\/orch\/bin\/orch\.ts'? board set x --repo .+ --feature docs\/features\/moved/)
+  })
+
   test("feature-repo checkout 이 없으면 후보가 없고 있으면 그 checkout 만 본다", async () => {
     git("init", "-q", tmp)
     const other = join(tmp, "other")

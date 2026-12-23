@@ -638,7 +638,7 @@ function missingFeatureLines(repo: string, config: Config): string[] {
     const line = `BOARD-FEATURE-MISSING ${id} ${feature}`
     const name = featureId(feature)
     const candidates = checkout && name && name !== "." && name !== ".." ? featureCandidates(checkout, name, feature) : []
-    const command = `orch board set ${shQuote(id)} --repo ${shQuote(repo)} --feature`
+    const command = `${orchWord()} board set ${shQuote(id)} --repo ${shQuote(repo)} --feature`
     if (candidates.length === 1) {
       lines.push(withNext(line, `${command} ${shQuote(candidates[0])}`))
     } else if (candidates.length > 1) {
