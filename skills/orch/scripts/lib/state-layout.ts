@@ -23,6 +23,7 @@
 //   옮기는 프로세스는 store-gate/mover.lock(lib/owner-lock.ts)을 쥔다. 진행 기록이 있는데 쥔 쪽이 죽었으면 기다리지 않고 끝낸다.
 //   잠금은 StateFile 의 release 로 놓는다. 놓을 때 구간을 열지 못하면 기억해 두고, 이 프로세스가 그 루트의 다음 구간을 열 때 먼저 놓는다.
 //     그대로 두면 살아 있는 자기 pid 가 잠금에 남아 아무도 회수하지 못하고, 끝난 일의 결과 대신 놓기 오류가 나간다.
+//     한 번 한도까지 기다린 루트에서는 뒤의 놓기가 다시 기다리지 않는다. 오래 자는 명령은 releaseLeftLocks 로 자는 동안에도 놓는다.
 //   폴더에 쓸 권한이 없는 읽기(읽기 전용 샌드박스)는 표시 없이 진행 기록만 보고 읽는다.
 //
 // 오류(StateUnavailable): 기다리는 한도(명령 30초, 훅 2초. limitStateWait)를 넘으면 STATE-MOVING, 배치를 알 수 없으면 STATE-LAYOUT 으로
@@ -349,6 +350,8 @@ const openSections = new Map<string, Layout>()
 
 // 놓지 못한 잠금. 루트마다 다음 구간이 놓는다
 const unreleased = new Map<string, Array<(state: StateSection) => void>>()
+// 놓으려다 한도까지 기다린 루트. 구간이 한 번 열리면 지운다
+const waitedOut = new Set<string>()
 
 function releaseLeft(root: string, state: StateSection): void {
   const left = unreleased.get(root)
@@ -384,7 +387,10 @@ function section<T>(place: StatePlace, write: boolean, work: (state: StateSectio
       },
       layout,
     }
-    if (mark !== null) releaseLeft(root, state)
+    if (mark !== null) {
+      waitedOut.delete(root)
+      releaseLeft(root, state)
+    }
     const result = work(state)
     if (result instanceof Promise) throw new Error("상태 구간의 콜백은 동기여야 한다")
     if (typeof result === "string" && given.some((path) => result === path || result.startsWith(path + sep))) {
@@ -407,6 +413,30 @@ export function writeState<T>(place: StatePlace, work: (state: StateSection) => 
   return section(place, true, work, options)
 }
 
+// 놓지 못한 잠금이 있으면 기다리지 않고 한 번 놓아 본다. 아직 남았으면 true 다
+export function releaseLeftLocks(): boolean {
+  for (const root of unreleased.keys()) {
+    try {
+      section({ root }, false, () => {}, { waitMs: 0 }, root)
+    } catch {
+      /* 아직 옮기는 중이다. 다음에 다시 본다 */
+    }
+  }
+  return unreleased.size > 0
+}
+
+const RELEASE_EVERY_MS = 30_000
+
+// 오래 자는 명령의 대기. 놓지 못한 잠금이 있으면 자기 전과 30초마다 놓아 본다. 그대로 자면 다른 명령이 그 잠금을 끝까지 기다린다
+export async function restReleasing(ms: number, sleep: (ms: number) => Promise<unknown>): Promise<void> {
+  let left = ms
+  while (releaseLeftLocks() && left > RELEASE_EVERY_MS) {
+    await sleep(RELEASE_EVERY_MS)
+    left -= RELEASE_EVERY_MS
+  }
+  await sleep(left)
+}
+
 function withSuffix(name: StateName, rest: string[], suffix: string): [StateName, ...string[]] {
   if (rest.length === 0) return [`${name}${suffix}` as StateName]
   return [name, ...rest.slice(0, -1), `${rest.at(-1)}${suffix}`]
@@ -421,9 +451,10 @@ export function stateFile(place: StatePlace, name: StateName, ...rest: string[])
     write: (work) => section(place, true, (state) => work(state.at(name, ...rest)), {}, root),
     release(work, options = {}) {
       try {
-        section(place, false, (state) => work(state.at(name, ...rest)), options, root)
+        section(place, false, (state) => work(state.at(name, ...rest)), waitedOut.has(root) ? { waitMs: 0 } : options, root)
       } catch (error) {
         if (!(error instanceof StateUnavailable)) throw error
+        waitedOut.add(root)
         unreleased.set(root, [...(unreleased.get(root) ?? []), (state) => work(state.at(name, ...rest))])
       }
     },

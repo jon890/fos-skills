@@ -9,6 +9,7 @@ import type { RunResult } from "../../lib/proc.ts"
 import { NO_LIMIT_MS, run, stopping } from "../../lib/proc.ts"
 import { ghBudgetSlowdown } from "../../lib/github/gh.ts"
 import { slowdownLine } from "../../lib/github/gh-rate-limit.ts"
+import { restReleasing } from "../../lib/state-layout.ts"
 import type { StepContext } from "./model.ts"
 import { Stop } from "./model.ts"
 
@@ -57,7 +58,7 @@ export async function nap(stepContext: StepContext, seconds: number): Promise<vo
   stepContext.slept?.(sleep)
   const clear = sleep > 0 && stepContext.sleepScale > 0 ? stepContext.recordWait?.() : undefined
   try {
-    await new Promise((resolve) => setTimeout(resolve, sleep * stepContext.sleepScale * 1000))
+    await restReleasing(sleep * stepContext.sleepScale * 1000, (ms) => new Promise((resolve) => setTimeout(resolve, ms)))
   } finally {
     clear?.()
   }

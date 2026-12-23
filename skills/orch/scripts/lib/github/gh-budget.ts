@@ -241,6 +241,12 @@ function tryLock(root: string): boolean {
   return true
 }
 
+// 자기 잠금만 놓는다. 놓지 못한 채 늦게 부르면 그사이 다른 프로세스가 회수하고 새로 잡았을 수 있다
+function unlock(root: string): void {
+  const lock = join(root, "lock")
+  if (Number(readFileSync(join(lock, "pid"), "utf8")) === process.pid) rmSync(lock, { recursive: true, force: true })
+}
+
 // 캐시 파일 한 개를 응답으로 쓸 수 있는가. 세대와 범위 표시(scopes)가 같고 만료 전이며, freshSince 를 주면 그 시각 뒤에 실행을 시작한 응답이어야 한다.
 // fetched 가 없는 옛 파일은 freshSince 를 채우지 못한다
 export function entryUsable(entry: Partial<Entry>, epoch: string, now: number, freshSince?: number, scopes: Scopes = {}): boolean {
@@ -365,7 +371,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
         if (touched) invalidateScopes(root, touched)
         else invalidate(root)
       }, undefined)
-    if (locked) state.release((root) => rmSync(join(root, "lock"), { recursive: true, force: true }))
+    if (locked) state.release(unlock)
     try {
       const now = new Date()
       const command = args[0] === "api" ? (args.includes("graphql") ? "api graphql" : "api") : args.slice(0, 2).join(" ")
