@@ -4,10 +4,13 @@ import { github, jsonResult } from "../github/port.ts"
 export const FOLLOW_UP_MS = 14 * 86_400_000
 const PAGE_SIZE = 100
 const MAX_PAGES = 10
-const MAX_DETAILS = 100
+// 한 번에 PR 하나씩 따로 읽는 수. 남은 것은 다음 훑기가 이어 읽는다
+const MAX_DETAILS = 50
 const RECHECK_MS = 60 * 60_000
 export type FollowUp = { state: "observing" | "unavailable" | "complete"; checked_at: string | null; prs: number[] }
 export type OriginalMerge = { repo: string; pr: number; merged_at: string | null; merge_sha?: string; follow_up?: FollowUp }
+// 머지된 PR 번호마다 수정이나 되돌림을 말한 커밋 글. 머지 뒤에는 바뀌지 않아 한 번만 읽는다
+export type Corrections = Map<number, string[]>
 export type FollowUpUpdate = { original: OriginalMerge; merge_sha?: string; follow_up: FollowUp }
 type Target = { host: string; slug: string }
 type Candidate = { pr: number; merged: number; title: string; body: string }
@@ -45,8 +48,9 @@ function rest<T>(repo: string, target: Target, query: string, paginated: boolean
   return result.data
 }
 
-function listCandidates(repo: string, target: Target, oldest: number, latest: number): { candidates: Candidate[]; coveredAfter: number } {
+function listCandidates(repo: string, target: Target, oldest: number, latest: number): { candidates: Candidate[]; merges: Map<number, { at: number; oid: string }>; coveredAfter: number } {
   const candidates: Candidate[] = []
+  const merges = new Map<number, { at: number; oid: string }>()
   const seen = new Set<number>()
   let updated = Infinity
   for (let page = 1; page <= MAX_PAGES; page++) {
@@ -59,14 +63,15 @@ function listCandidates(repo: string, target: Target, oldest: number, latest: nu
         throw new Error("후속 PR 목록 범위 오류")
       seen.add(Number(row.number))
       updated = at
+      if (Number.isFinite(merged) && sha(row.merge_commit_sha)) merges.set(Number(row.number), { at: merged, oid: row.merge_commit_sha })
       if (merged > oldest && merged <= latest) {
         if (typeof row.title !== "string" || (row.body !== null && typeof row.body !== "string")) throw new Error("후속 PR 연결 정보 누락")
         candidates.push({ pr: Number(row.number), merged, title: row.title, body: row.body ?? "" })
       }
     }
-    if (rows.length < PAGE_SIZE || updated <= oldest) return { candidates, coveredAfter: -Infinity }
+    if (rows.length < PAGE_SIZE || updated <= oldest) return { candidates, merges, coveredAfter: -Infinity }
   }
-  return { candidates, coveredAfter: updated }
+  return { candidates, merges, coveredAfter: updated }
 }
 
 function commitMessages(repo: string, target: Target, pr: number): string[] {
@@ -74,7 +79,8 @@ function commitMessages(repo: string, target: Target, pr: number): string[] {
   if (!Array.isArray(pages) || !pages.length || !pages.every(Array.isArray)) throw new Error("후속 PR 커밋 목록 형식 오류")
   const commits = pages.flat()
   if (!commits.length || commits.length >= 250 || commits.some((row) => typeof row?.commit?.message !== "string")) throw new Error("후속 PR 커밋 조회 범위 오류")
-  return commits.map((row) => row.commit!.message as string)
+  // 다른 글은 followsUp 의 결과를 바꾸지 않는다
+  return commits.map((row) => row.commit!.message as string).filter((message) => correction.test(message.toLowerCase()))
 }
 
 function readMergeSha(repo: string, target: Target, original: OriginalMerge): string {
@@ -96,7 +102,7 @@ function readMergeSha(repo: string, target: Target, original: OriginalMerge): st
   return mergeCommit.oid
 }
 
-export function observeFollowUps(repo: string, records: OriginalMerge[], now: number): FollowUpUpdate[] {
+export function observeFollowUps(repo: string, records: OriginalMerge[], now: number, corrections: Corrections = new Map()): FollowUpUpdate[] {
   const pending = records
     .filter((row) => {
       const merged = timestamp(row.merged_at)
@@ -104,7 +110,7 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
         Number.isFinite(merged) &&
         merged <= now &&
         row.follow_up?.state !== "complete" &&
-        (row.follow_up?.state !== "observing" || !row.follow_up.checked_at || now >= merged + FOLLOW_UP_MS || now >= timestamp(row.follow_up.checked_at) + RECHECK_MS)
+        (!row.follow_up?.checked_at || (row.follow_up.state === "observing" && now >= merged + FOLLOW_UP_MS) || now >= timestamp(row.follow_up.checked_at) + RECHECK_MS)
       )
     })
     .sort((a, b) => timestamp(b.merged_at) - timestamp(a.merged_at))
@@ -132,7 +138,6 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
     return local.map((row) => unavailable(row))
   }
   let details = 0
-  const messages = new Map<number, string[]>()
   const updates: FollowUpUpdate[] = []
   for (const original of local) {
     const merged = timestamp(original.merged_at)
@@ -140,10 +145,11 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
       updates.push(unavailable(original))
       continue
     }
-    let oid = original.merge_sha
+    const listed = batch.merges.get(original.pr)
+    let oid = original.merge_sha ?? (listed?.at === merged ? listed.oid : undefined)
     try {
       if (!sha(oid)) {
-        if (++details > MAX_DETAILS) break
+        if (++details > MAX_DETAILS) return updates
         oid = readMergeSha(repo, target, original)
       }
       const withSha = { ...original, merge_sha: oid }
@@ -154,11 +160,11 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
           prs.add(candidate.pr)
           continue
         }
-        if (!messages.has(candidate.pr)) {
-          if (++details > MAX_DETAILS) throw new Error("후속 PR 상세 조회 한도 도달")
-          messages.set(candidate.pr, commitMessages(repo, target, candidate.pr))
+        if (!corrections.has(candidate.pr)) {
+          if (++details > MAX_DETAILS) return updates
+          corrections.set(candidate.pr, commitMessages(repo, target, candidate.pr))
         }
-        if (followsUp(withSha, target, candidate, messages.get(candidate.pr))) prs.add(candidate.pr)
+        if (followsUp(withSha, target, candidate, corrections.get(candidate.pr))) prs.add(candidate.pr)
       }
       updates.push({
         original,
