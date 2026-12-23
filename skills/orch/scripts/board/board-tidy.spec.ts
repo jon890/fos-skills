@@ -303,6 +303,15 @@ test("판정한 뒤 보드에 쓰기 전에 생긴 승인 카드, 인계, 배포
   }
 })
 
+test("앞 정리가 끊겨 남긴 잠금은 그 프로세스가 끝났으면 바로 넘겨받는다", async () => {
+  save(onPr("a"))
+  const lock = `${stateFile()}.lock`
+  mkdirSync(lock, { recursive: true })
+  writeFileSync(join(lock, "owner"), "99999999 token")
+  await tidy()
+  assert.equal(existsSync(lock), false)
+})
+
 test("승인 카드 기록을 읽지 못하면 아무것도 합치거나 닫지 않고, 열린 카드가 가리키는 항목은 합치지 않는다", async () => {
   states["5"] = "OPEN"
   save(onPr("a"), onPr("b"), { id: "z", title: "끝난 일", status: "wait", details: [step("1. 확인", true)] })

@@ -2,7 +2,8 @@
 // 자리는 보드 파일이 있는 저장소(boardRepo)다. 칸의 뜻은 docs/data-schema.md 가 설명한다.
 import type { Item } from "../../../../../modules/work-board/ops.ts"
 import { isObject } from "../../core/json.ts"
-import { saveText, savedText, withLongStateLock } from "../fs.ts"
+import { saveText, savedText } from "../fs.ts"
+import { withOwnerLock } from "../owner-lock.ts"
 import { nightDate } from "../records/night-log.ts"
 import { stateFile } from "../state-layout.ts"
 
@@ -34,8 +35,6 @@ export type TidyState = {
 }
 
 const tidyFile = (repo: string) => stateFile(repo, "board-tidy.json")
-// 동기화와 GitHub 조회가 잠금 안에서 돈다. 이보다 오래 걸린 잠금은 끊긴 실행이 남긴 것으로 보고 넘겨받는다
-const STALE_MS = 15 * 60_000
 
 export function emptyTidy(): TidyState {
   return { date: "", finished: false, before: 0, after: 0, synced: [], notices: [], groups: [], declined: [], reopened: {} }
@@ -62,8 +61,9 @@ export function writeTidy(repo: string, state: TidyState): void {
   saveText(tidyFile(repo), JSON.stringify(state, null, 1))
 }
 
+// 동기화와 GitHub 조회가 잠금 안에서 돈다. 끊긴 정리의 잠금은 쥔 프로세스가 끝났으면 바로 넘겨받는다
 export function withTidyLock<T>(repo: string, work: () => T): T {
-  return withLongStateLock(tidyFile(repo), work, { staleMs: STALE_MS })
+  return withOwnerLock(tidyFile(repo).beside(".lock"), work)
 }
 
 export function tidiedToday(repo: string, now: Date): boolean {
