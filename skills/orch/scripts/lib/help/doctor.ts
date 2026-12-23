@@ -107,6 +107,7 @@ export const DOCTOR_NEXT: NextRule[] = [
   [/^HOOK-(?:KEPT|TRUST-FAIL) /, '사용자에게 전해 `CODEX_HOME="<그 홈>" codex` 를 열어 hook 을 검토하게 한다. 대신 신뢰하지 않는다'],
   [/^FEEDBACK-OPEN-DELEGATED /, "담당이 판정한다. orch request 로 들어온 반영 요청만 PR 로 처리하고 알린다"],
   [/^FEEDBACK-OPEN /, "오늘 안에 `orch feedback --help` 의 순서로 판정한다"],
+  [/^FEEDBACK-HELD /, "보류는 없앤 상태다. `orch feedback add --help` 의 기준을 모두 채우면 후보, 아니면 기각(이유) 으로 `orch feedback set` 한다"],
   [/^FEEDBACK-TRASH-FAIL /, "그 후보 파일을 직접 옮긴다"],
   [/^NIGHT-LOG /, "다른 일보다 먼저 아래 명령을 부르고, 그 출력의 `다음:` 대로 보고하고 묻는다"],
   [/^NIGHT-BROKEN /, "경로와 이유를 사용자에게 알린다"],

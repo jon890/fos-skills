@@ -181,7 +181,7 @@ const STUDY: Record<string, string[]> = {
 }
 const FEEDBACK: Record<string, string[]> = {
   list: ["open", "repo"],
-  add: ["slug", "title", "target", "skill", "file", "situation", "problem", "want", "evidence", "significance", "nontrivial", "structural", "repo"],
+  add: ["slug", "title", "target", "skill", "file", "situation", "problem", "want", "evidence", "cause", "times", "lost", "unguarded", "repo"],
   set: ["slug", "status", "target", "repo"],
   migrate: ["apply", "trash", "repo"],
   collect: ["trash"],

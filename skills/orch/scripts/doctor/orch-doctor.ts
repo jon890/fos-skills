@@ -99,10 +99,11 @@
 //     ps 를 읽지 못하면 판정하지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //
 // 개선 후보 판정(늘 본다):
-//     --repo 의 <orch 루트>/feedback/(lib/paths.ts 의 feedback) 바로 아래 저장소 몫 후보·보류를 센다.
-//     fos-skills 에서는 Orca 등록 저장소의 core 몫 후보·보류와 옛 메모도 센다.
+//     --repo 의 <orch 루트>/feedback/(lib/paths.ts 의 feedback) 바로 아래 저장소 몫 후보를 센다.
+//     fos-skills 에서는 Orca 등록 저장소의 core 몫 후보와 옛 메모도 센다.
 //     반영됨·기각 알림과 머지된 저장소 몫 채택은 출력한 뒤 휴지통으로 옮긴다.
-//     하나 이상이면 FEEDBACK-OPEN 줄을 낸다. feedback.reviewer 가 있으면 FEEDBACK-OPEN-DELEGATED 로 알린다.
+//     하나 이상이면 FEEDBACK-OPEN 줄을 낸다. feedback.reviewer 가 있으면 옛 보류까지 세어 FEEDBACK-OPEN-DELEGATED 로 알린다.
+//     feedback.reviewer 가 없으면 이 폴더에 남은 옛 보류를 대상과 상관없이 세어 FEEDBACK-HELD 줄을 낸다. 파일은 바꾸지 않는다.
 //     다시 보는 때와 판정은 `orch feedback --help` 가 소유한다.
 //     폴더가 없거나 읽지 못하면 내지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //
@@ -244,6 +245,7 @@
 //     DISTRIBUTE-INSTANCE-SKIPPED <id> <이유>    분배 후보에서 뺀 인스턴스. 머신 설정에 없거나, 머신 정책이 이 저장소에 허용하지 않았거나, 저장소 경계 설정에 등록하지 않았다. 종료 코드에는 영향이 없다
 //     PRIVATE-WORDS-MISSING <목록 경로>           공개 저장소인데 비공개 낱말 목록이 없거나 비었다. 다음 줄에 목록 형식이 온다
 //     FEEDBACK-OPEN <개수> <폴더>                 이 저장소 몫 또는 fos-skills 의 core 몫 개선 후보가 있다
+//     FEEDBACK-HELD <개수> <폴더>                 이 저장소에 옛 보류가 남았다. 후보나 기각으로 정한다
 //     FEEDBACK-OPEN-DELEGATED <개수> reviewer=<담당>  위임된 스킬 개선 후보가 있다
 //     FEEDBACK-NOTICE <제목>: <결과>             받은 반영·기각 결과. 출력 뒤 휴지통으로 옮긴다
 //     QUEUE-STUCK pid <pid> #<PR> <단계> <분>분째 그대로다  머지 큐가 멈춘 것 같다(위 「멈춘 큐 판정」). 다음 줄에 멈추는 명령이 온다
@@ -264,7 +266,7 @@
 // 짧은 출력(진입점의 orch doctor, lib/output.ts): 판정 줄과 그 뒤 들여 쓴 고칠 줄(고칠 명령, 새 꼴, 명령)만 낸다. `  안내:` 줄은 --full 이다.
 //
 // 종료 코드:
-//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, LEGACY-REVIEW-KEY, REVIEW-CI-UNSET, DRAFT-CI-RETIRED, RETIRED-TEXT, HANDOFF-RETIRED, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, NIGHT-LOG, NIGHT-BROKEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
+//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, LEGACY-REVIEW-KEY, REVIEW-CI-UNSET, DRAFT-CI-RETIRED, RETIRED-TEXT, HANDOFF-RETIRED, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, FEEDBACK-HELD, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, NIGHT-LOG, NIGHT-BROKEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
 //     1  STALE, MISSING, UNANSWERED 나 INVALID-CONFIG 가 있다
 //     2  사용법 오류
 //
@@ -305,7 +307,7 @@ import { orchContext } from "../lib/bundle.ts"
 import { fragmentDoctorLines } from "../lib/setup/shared-fragments.ts"
 import { isRegistered, loopStatus, readLoop, recheckMs, registeredRuns } from "../lib/coordinator/loop.ts"
 import { orchDir, pathOf } from "../lib/paths.ts"
-import { acceptedPr, isCore, isOpen as feedbackOpen, scan as scanFeedback } from "../lib/records/feedback.ts"
+import { acceptedPr, isCore, isHeld, isOpen as feedbackOpen, scan as scanFeedback, type Candidate as FeedbackCandidate } from "../lib/records/feedback.ts"
 import { feedbackRepos, prResult, sentMarker } from "../lib/records/feedback-loop.ts"
 import { moveToTrash } from "../lib/spec/spec.ts"
 import { isOpen, scan as scanStudy } from "../lib/records/study.ts"
@@ -1067,23 +1069,26 @@ function checkFeedback(repo: string, config: unknown): string[] {
   const found = scanFeedback(dir)
   if (found.legacy.length) process.stderr.write(`orch-doctor: 옛 개선 후보 메모 ${found.legacy.length}개는 feedback migrate 로 미리 본다: ${dir}\n`)
   const coreRepo = basename(repo) === "fos-skills"
-  let count = found.candidates.filter((candidate) => feedbackOpen(candidate) && (coreRepo || !isCore(candidate))).length + (coreRepo ? found.legacy.length : 0)
+  const reviewer = isObject(config) && isObject(config.feedback) ? config.feedback.reviewer : undefined
+  const delegated = isFeedbackReviewer(reviewer)
+  // 담당을 둔 저장소는 옛 보류까지 담당에게 맡긴다. 아니면 보류는 파일이 있는 저장소의 FEEDBACK-HELD 로만 알린다
+  const counted = (candidate: FeedbackCandidate) => feedbackOpen(candidate) && (delegated || !isHeld(candidate))
+  let count = found.candidates.filter((candidate) => counted(candidate) && (coreRepo || !isCore(candidate))).length + (coreRepo ? found.legacy.length : 0)
   if (coreRepo) {
     try {
       for (const other of feedbackRepos()) {
         if (mainCheckout(other.path) === repo) continue
         const remote = scanFeedback(pathOf("feedback", other.path))
-        count += remote.candidates.filter((candidate) => feedbackOpen(candidate) && isCore(candidate)).length + remote.legacy.length
+        count += remote.candidates.filter((candidate) => counted(candidate) && isCore(candidate)).length + remote.legacy.length
       }
     } catch (error) {
       process.stderr.write(`orch-doctor: 전체 저장소의 개선 후보를 세지 못했다: ${(error as Error).message}\n`)
     }
   }
-  const reviewer = isObject(config) && isObject(config.feedback) ? config.feedback.reviewer : undefined
   const lines: string[] = []
-  if (count > 0) {
-    lines.push(isFeedbackReviewer(reviewer) ? `FEEDBACK-OPEN-DELEGATED ${count} reviewer=${reviewer}` : `FEEDBACK-OPEN ${count} ${dir}`)
-  }
+  if (count > 0) lines.push(delegated ? `FEEDBACK-OPEN-DELEGATED ${count} reviewer=${reviewer}` : `FEEDBACK-OPEN ${count} ${dir}`)
+  const held = delegated ? 0 : found.candidates.filter(isHeld).length
+  if (held > 0) lines.push(`FEEDBACK-HELD ${held} ${dir}`)
   const trash = process.env.ORCH_FEEDBACK_TRASH || join(homedir(), ".Trash", "orch-feedback")
   for (const candidate of found.candidates) {
     const status = candidate.values.상태

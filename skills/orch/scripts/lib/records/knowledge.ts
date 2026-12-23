@@ -62,7 +62,7 @@ import { loadConfig } from "../config.ts"
 import { real } from "../fs.ts"
 import { git, mainCheckout } from "../git.ts"
 import { localDate, oneLine } from "./study.ts"
-import { render as renderFeedback } from "./feedback.ts"
+import { judgment, render as renderFeedback } from "./feedback.ts"
 import { pathOf } from "../paths.ts"
 import { findSecret } from "../../core/knowledge-secrets.ts"
 import { knowledgeDeliveryId } from "../../core/knowledge-harvest.ts"
@@ -205,11 +205,8 @@ function recordRepeatedDrop(repo: string, dir: string, note: string): string | u
   const folder = pathOf("feedback", repo)
   const file = join(folder, `${slug}.md`)
   if (existsSync(file)) return undefined
-  const listed = dropped
-    .filter((candidate) => sameDropReason(dropReasonOf(candidate.values["상태"] ?? ""), note))
-    .map((candidate) => candidate.id)
-    .sort()
-    .join(", ")
+  const same = dropped.filter((candidate) => sameDropReason(dropReasonOf(candidate.values["상태"] ?? ""), note)).map((candidate) => candidate.id)
+  const listed = same.sort().join(", ")
   const shown = oneLine(note)
   mkdirSync(folder, { recursive: true })
   try {
@@ -222,7 +219,11 @@ function recordRepeatedDrop(repo: string, dir: string, note: string): string | u
         문제: `뺀 이유가 후보 ${listed} 에서 반복된다. 적는 기준이 그 경우를 지식 후보로 남겨 다음에도 같은 후보가 생긴다. 이유: ${shown}`,
         "바라는 기능": "그 이유를 지식 후보 경계에서 빼고, 읽어야 하는 쪽이 스킬이나 도구 하나면 그 문서 고침으로 보낸다",
         근거: `orch knowledge set --status 뺌 의 메모가 같은 후보 ${listed}`,
-        판단: "유의미한가: 같은 오분류가 다음 지식 후보로 다시 쌓인다 / 단순 함정이 아닌가: 상태 메모가 같은 후보가 둘 이상이다 / 구조로 막을 수 있는가: 지식 후보 경계에 그 이유를 적는다",
+        판단: judgment({
+          cause: "적는 기준이 그 이유를 지식 후보에서 빼지 않는다",
+          times: same.length,
+          unguarded: "orch knowledge add 는 앞서 뺀 이유와 비교하지 않는다",
+        }),
         상태: "후보",
       }),
       { flag: "wx" },
