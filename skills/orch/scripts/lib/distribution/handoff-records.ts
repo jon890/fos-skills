@@ -14,8 +14,13 @@
 //   pull* 칸은 가져오기(board handoff --pull, docs/features/orch/instance-distribution/design.md 의 "가져오기")의 시각과 실패 이유다. 아래 HandoffRecord 주석을 본다.
 //   pr_rows 는 보내는 쪽 PR 줄의 번호, PR 번호, 머지 여부다. 메시지 헤더 pr_rows 칸에 base64url(JSON)로 넣고, 저장소 경로는 넣지 않는다.
 //   칸이 없는 옛 메시지는 그대로 읽는다. 칸이 있는데 형식이 아니면 메시지를 버린다. 빈 배열은 칸을 생략한다.
+//   verificationTargets 는 보내는 기록에만 있다. 독립 검증 기록을 함께 넘기는 브랜치와 그 PR 번호다. 메시지를 만들기 전에 저장하고, 저장한 뒤로 이 맥은 그 브랜치의 검증을 새로 적지 않는다
+//   (lib/verification/store.ts). 기능이 되돌아와 이 맥이 다시 맡으면 지운다.
+//   verifiedBranches 는 보내는 기록과 받은 기록에 있다. 검증 기록이 실제로 메시지에 든 브랜치이고, 자동 머지의 담당 판정(loop/pr-ownership.ts)이 대표 브랜치와 함께 읽는다.
+//   messageVersion 이 2 면 검증 기록을 넣어 보낸 인계다. sentAt 은 그 메시지를 마지막으로 보낸 시각이고 회신 없음 알림(noReplyDue)이 읽는다.
 // 잠금: 같은 폴더의 .lock 하나를 보내기와 --sync 가 함께 잡는다(lib/flock.ts). 보드 쓰기는 이 잠금 안에서 board.ts 를 부른다.
 // 메시지: 제목 `[orch 인계] <번호>` 나 `[orch 인계 회신] <번호>`, 본문 첫 줄 `orch-handoff v1`, `키: 값` 줄, `---` 뒤 요약.
+//   독립 검증 기록이 있으면 verifications 칸에 base64url(JSON)로 넣고 첫 줄을 `orch-handoff v2` 로 쓴다. 옛 버전은 모르는 칸을 조용히 무시하지만 첫 줄이 다르면 메시지를 버리므로, 기록 없이 기능을 맡지 않는다.
 //   다른 맥 회신에는 원래 메시지를 가리키는 칸이 없어 인계 번호를 제목과 본문에 함께 넣는다.
 // 보낸 쪽: Orca 는 다른 맥에서 온 메시지의 from_handle 을 `<터미널 handle> on <보낸 맥 장치 이름>` 으로 적는다(2026-12-07 실측).
 //   원격 여부나 환경 id 를 따로 적는 칸은 없다. remoteSender 가 이 꼴을 나누고, 접미어가 없는 값은 로컬 메시지로 본다.
@@ -29,6 +34,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { isObject } from "../../core/json.ts"
+import { parseVerification, VERIFICATION_VERSION } from "../../core/verification.ts"
+import type { BranchRecord } from "../../core/verification.ts"
 import { pathOf } from "../paths.ts"
 import { matchedEntry, readPrivateWords } from "../private-words.ts"
 
@@ -64,8 +72,14 @@ export type HandoffRecord = {
   pullFailedReason?: ReturnReason
   // 자동 인계가 함께 보낸 지시서 본문. 다시 보낼 때 메시지 헤더에 넣는다. 없으면 칸을 생략한다
   specs?: string[]
+  verificationTargets?: VerificationTarget[]
+  verifiedBranches?: string[]
+  messageVersion?: 2
+  sentAt?: string
   updatedAt: string
 }
+// 독립 검증 기록을 함께 넘기는 브랜치. prs 는 보드의 PR 줄에서 온 번호다
+export type VerificationTarget = { branch: string; prs: number[] }
 
 export const NO_BRANCH = "-"
 
@@ -97,6 +111,8 @@ export type HandoffMessage = {
   summary: string
   specs?: string[]
   rows?: HandoffPrLink[]
+  // 브랜치마다의 독립 검증 기록. 있으면 v2 메시지다
+  verifications?: BranchRecord[]
 }
 
 function encodeField(value: unknown): string {
@@ -129,6 +145,24 @@ function decodeRows(encoded: string): HandoffPrLink[] | null {
       rows.push({ number: row.number as number, pr: row.pr as number, merged: row.merged })
     }
     return rows
+  } catch {
+    return null
+  }
+}
+
+// 기록 파일과 같은 규칙으로 읽는다. 하나라도 모르는 버전이나 사건이면 null 이고 메시지를 버린다
+function decodeVerifications(encoded: string): BranchRecord[] | null {
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as unknown
+    if (!Array.isArray(parsed) || parsed.length === 0) return null
+    const records: BranchRecord[] = []
+    for (const item of parsed) {
+      if (!isObject(item) || typeof item.branch !== "string" || !item.branch) return null
+      const read = parseVerification(JSON.stringify(item), item.branch)
+      if (!read.ok) return null
+      records.push({ branch: item.branch, events: read.events })
+    }
+    return records
   } catch {
     return null
   }
@@ -202,9 +236,33 @@ export function activeHandoff(repo: string, item: string, issue?: unknown): stri
   return found?.id ?? null
 }
 
+// 이 브랜치의 독립 검증 기록을 다른 맥에 넘긴 인계. 되돌아온 기능은 verificationTargets 를 지워 여기 걸리지 않는다
+export function handedOver(repo: string, branch: string): HandoffRecord | null {
+  return readRecords(repo).find((r) => r.role === "send" && r.verificationTargets?.some((target) => target.branch === branch)) ?? null
+}
+
+// 넘겼던 기능을 이 맥이 다시 맡았다. 그 뒤의 검증은 이 맥이 적는다. 바꾼 것이 있으면 true 다
+export function reclaimVerification(record: HandoffRecord): boolean {
+  if (!record.verificationTargets && !record.verifiedBranches) return false
+  delete record.verificationTargets
+  delete record.verifiedBranches
+  return true
+}
+
 // 같은 이슈로 보내는 중인 인계. 재시도는 이 기록의 번호와 본문을 그대로 쓴다. 준비 표시(preparing)는 이슈가 아직 없을 수 있어 항목으로도 찾는다
 export function activeSend(repo: string, issue: string, item?: string): HandoffRecord | null {
   return readRecords(repo).find((r) => r.role === "send" && r.state !== "done" && ((issue !== "" && r.issue === issue) || (r.state === "preparing" && item !== undefined && r.item === item))) ?? null
+}
+
+// 검증 기록을 넣어 보낸 인계에 회신이 없어 알릴 때인가. 옛 버전의 상대는 v2 메시지를 버리므로 직접 넘긴 인계도 알린다.
+// 루프가 넘긴 인계는 waitMs 뒤 자동으로 한 번 다시 보내므로 그 뒤 waitMs 를 더 기다린다. 분배를 꺼 다시 보내지 않으면 처음 보낸 때부터 두 배를 기다린다
+export function noReplyDue(record: HandoffRecord, now: number, waitMs: number): boolean {
+  // verificationTargets 가 없으면 이 맥이 다시 맡은 기능이다
+  if (record.role !== "send" || record.messageVersion !== 2 || !record.verificationTargets || record.state === "done" || record.noticedAt) return false
+  // 전송에 실패한 직접 인계는 보낸 사람이 명령의 출력으로 이미 안다
+  if (!record.auto && record.state !== "sent") return false
+  const last = Math.max(recordedAtOf(record), ...[record.sentAt, record.retriedAt].flatMap((at) => (at ? [Date.parse(at)] : [])))
+  return now - last >= (record.auto && !record.retriedAt ? 2 * waitMs : waitMs)
 }
 
 export function removeRecord(repo: string, id: string): void {
@@ -225,10 +283,21 @@ export function summaryProblem(summary: string, words = readPrivateWords()): str
 }
 
 export function formatMessage(m: HandoffMessage): { subject: string; body: string } {
-  const head = ["orch-handoff v1", `kind: ${m.kind}`, `id: ${m.id}`, `issue: ${m.issue}`, `branch: ${m.branch || NO_BRANCH}`, `commit: ${m.commit || NO_BRANCH}`, `from: ${m.from}`, `to: ${m.to}`]
+  const verified = m.verifications !== undefined && m.verifications.length > 0
+  const head = [
+    `orch-handoff ${verified ? "v2" : "v1"}`,
+    `kind: ${m.kind}`,
+    `id: ${m.id}`,
+    `issue: ${m.issue}`,
+    `branch: ${m.branch || NO_BRANCH}`,
+    `commit: ${m.commit || NO_BRANCH}`,
+    `from: ${m.from}`,
+    `to: ${m.to}`,
+  ]
   if (m.issueSource === "task") head.push("issue_source: task")
   if (m.specs && m.specs.length > 0) head.push(`specs: ${encodeField(m.specs)}`)
   if (m.rows && m.rows.length > 0) head.push(`pr_rows: ${encodeField(m.rows)}`)
+  if (verified) head.push(`verifications: ${encodeField(m.verifications!.map((record) => ({ version: VERIFICATION_VERSION, ...record })))}`)
   return { subject: `${SUBJECT[m.kind]} ${m.id}`, body: [...head, "---", m.summary].join("\n") }
 }
 
@@ -237,7 +306,7 @@ export function parseMessage(subject: string, body: string): HandoffMessage | nu
   if (!m) return null
   const [head, ...rest] = body.split("\n---\n")
   const lines = head.split("\n")
-  if (lines[0] !== "orch-handoff v1") return null
+  if (lines[0] !== "orch-handoff v1" && lines[0] !== "orch-handoff v2") return null
   const fields: Record<string, string> = {}
   for (const line of lines.slice(1)) {
     const kv = /^(\w+): (.*)$/.exec(line)
@@ -255,6 +324,10 @@ export function parseMessage(subject: string, body: string): HandoffMessage | nu
     if (!decoded) return null
     if (decoded.length > 0) specs = decoded
   }
+  // v2 인데 기록이 없거나 v1 인데 기록이 있으면 기록이 빠진 채 기능을 맡을 수 있어 버린다
+  if ((lines[0] === "orch-handoff v2") !== (fields.verifications !== undefined)) return null
+  const verifications = fields.verifications === undefined ? undefined : decodeVerifications(fields.verifications)
+  if (verifications === null) return null
   let rows: HandoffPrLink[] | undefined
   if (fields.pr_rows !== undefined) {
     const decoded = decodeRows(fields.pr_rows)
@@ -273,6 +346,7 @@ export function parseMessage(subject: string, body: string): HandoffMessage | nu
     ...(fields.issue_source === "task" ? { issueSource: "task" as const } : {}),
     ...(specs ? { specs } : {}),
     ...(rows ? { rows } : {}),
+    ...(verifications ? { verifications } : {}),
   }
 }
 
@@ -311,6 +385,7 @@ export const RETURN_REASONS = {
   "private-words": "진행 중 변경이 비공개 낱말 검사에 걸려 push 하지 않았다",
   commit: "진행 중 커밋을 만들지 못했다",
   push: "진행 중 커밋을 push 하지 못했다",
+  verification: "독립 검증 기록을 함께 보낼 수 없다",
 } as const
 // 인계와 질문 전달 명령이 다루는 저장소 문맥. peer 는 지금 다루는 상대이고, devices 는 환경과 장치로 알아보는 상대(머신 정책 match: "environment")의 id 와 장치 이름이다
 export type Env = { repo: string; board: string; peers: Peer[]; peer: Peer; selfId: string; devices: Map<string, string[]> }

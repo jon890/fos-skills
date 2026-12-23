@@ -16,9 +16,9 @@ function localBranches(repo: string): (branch: string) => boolean {
   const launches = new Set([...allLaunches(repo), ...launchHistory(repo)].map((launch) => launch.branch))
   const handoffs = new Map(
     readRecords(repo)
-      .filter((record) => record.branch)
       .sort((a, b) => recordedAtOf(a) - recordedAtOf(b))
-      .map((record) => [record.branch, record]),
+      // 독립 검증 기록을 함께 넘긴 브랜치도 받은 맥이 맡는다. 보낸 맥에는 옛 검증 결과만 남아 그 결과로 머지할 수 있다
+      .flatMap((record) => [...new Set([record.branch, ...(record.verifiedBranches ?? [])])].filter(Boolean).map((branch) => [branch, record] as const)),
   )
   const policy = loadMachinePolicy()
   const self = policy.ok ? policy.value.self : undefined
