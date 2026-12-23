@@ -17,14 +17,16 @@ import { orcaJson } from "../lib/orca.ts"
 import { pathOf } from "../lib/paths.ts"
 import { COMMON_FILE, readCommonDocument } from "../lib/spec/common-document.ts"
 import { renderHelp, usageLine } from "../lib/help/format.ts"
-import { SPEC_HELP, specNext } from "../lib/help/spec.ts"
+import { SPEC_HELP } from "../lib/help/spec.ts"
+import { shQuote } from "../lib/py.ts"
 import { planMigration } from "./common-migrate.ts"
 
 const HELP = SPEC_HELP["spec common-check"]
 const USAGE = usageLine(HELP)
 
+// 할 일은 저장소 경로를 아는 여기서 만든다. 출력 줄에서 경로를 다시 읽으면 공백에서 잘린다
 export function checkRepo(repo: string): { ok: boolean; line: string } {
-  const bad = (kind: string, rest: string) => ({ ok: false, line: `COMMON-${kind} ${repo}${rest ? ` ${rest}` : ""}` })
+  const bad = (kind: string, rest: string, next?: string) => ({ ok: false, line: `COMMON-${kind} ${repo}${rest ? ` ${rest}` : ""}${next ? ` 다음: ${next}` : ""}` })
   try {
     const done = readCommonDocument(repo)
     if (done.state === "copy")
@@ -33,8 +35,9 @@ export function checkRepo(repo: string): { ok: boolean; line: string } {
         planMigration(repo)
           .missing.map((row) => row.name)
           .join(", "),
+        `orch spec common-migrate --repo ${shQuote(repo)} 로 미리보기를 본다`,
       )
-    if (done.missing.length) return bad("VALUES", done.missing.map((row) => row.name).join(", "))
+    if (done.missing.length) return bad("VALUES", done.missing.map((row) => row.name).join(", "), done.missing.map((row) => row.fix).join(" / "))
     if (done.errors.length) return bad("FAIL", done.errors.join("; "))
     return { ok: true, line: `COMMON-OK ${repo}` }
   } catch (e) {
@@ -73,7 +76,7 @@ export function main(argv: string[]): number {
     return 2
   }
   const rows = repos.map(checkRepo)
-  for (const { line } of rows) console.log(specNext(line))
+  for (const { line } of rows) console.log(line)
   return rows.every((row) => row.ok) ? 0 : 1
 }
 

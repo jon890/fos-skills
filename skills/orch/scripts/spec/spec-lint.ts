@@ -158,6 +158,7 @@
 //                 코디네이터가 앞 PR 이 머지된 뒤 새 지시서로 띄운다(SKILL.md 원칙). 뒤 PR 목록은 완료 기준이 아닌 참고 절에 둔다.
 //                 경고이고 종료 코드에 넣지 않는다
 //     채움        `{{채울 것: …}}` 자리표시가 남았다. `orch spec review <PR>` 이 만든 리뷰 지시서에서 코디네이터가 채울 「배경」 과 「특히 볼 것」 이다.
+//                 작업 틀(templates/spec-work.md)의 안내 주석도 같은 표시로 시작해, 주석을 지우지 않으면 나온다.
 //                 채우지 않고 띄우면 worker 가 자리표시를 지시로 읽는다. 코드 블록 안은 보지 않는다. 경고이고 종료 코드에 넣지 않는다
 //     허락        프론트매터 work 지시서인데, 완료 기준(코드 블록 밖)이 PR 을 연다고 적거나 loop.stages 에 implementation 이 있는데
 //                 permissions 에 push, pr-create, review-comment 가운데 빠진 것이 있다. 빠진 값과 permissions 줄을 함께 낸다.

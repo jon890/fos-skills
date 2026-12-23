@@ -131,11 +131,6 @@ const RULES: NextRule[] = [
   [/^REVIEW-SPEC-FILL /, "그 자리를 채우고 `orch spec lint <지시서>` 뒤에 띄운다"],
   [/^REVIEW-SPEC-EXISTS /, "같은 PR 을 다시 리뷰하면 --out 에 `-<꼬리>` 를 붙인 이름을 준다. 덮으려면 --force(채운 배경이 사라진다)"],
   [/^REVIEW-SPEC-(?:BOT|CI)-WAIT /, "그 리뷰를 기다린다. 따로 리뷰 worker 를 맡기려면 --review-worker 를 붙인다"],
-  [/^COMMON-COPY (\S+)/, (m) => `\`orch spec common-migrate --repo ${m[1]}\` 로 미리보기를 본다`],
-  [
-    /^COMMON-VALUES (\S+)/,
-    (m) => `이름마다 \`orch config set worker.common.<이름> "<값>" --repo ${m[1]}\`. 해당 없으면 값을 false 로 하고 --json 을 붙인다. finish.base_branch 는 그 이름 그대로 정한다`,
-  ],
   [/^MIGRATE-PREVIEW /, "허락 원문과 추정한 허락을 대조하고 `--write --permissions <허락한 동작>` 으로 바꾼다"],
   [/^MIGRATE-WRITTEN /, "`orch spec lint` 로 검사한다"],
   [/^MIGRATE-FAIL /, "아래 이유를 고치고 다시 돌린다"],

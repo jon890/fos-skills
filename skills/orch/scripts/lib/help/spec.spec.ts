@@ -21,7 +21,6 @@ describe("지시서 명령 출력의 할 일", () => {
 
   test("파일로 끝나는 줄에는 마침표를 붙이지 않아 경로가 달라지지 않는다", () => {
     assert.match(specNext("REVIEW-SPEC-EXISTS /s/spec-review-pr-1.md"), /^REVIEW-SPEC-EXISTS \/s\/spec-review-pr-1\.md 다음: /)
-    assert.match(specNext("COMMON-COPY /repo a, b"), /common-migrate --repo \/repo`/)
-    assert.equal(specNext("COMMON-OK /repo"), "COMMON-OK /repo")
+    assert.equal(specNext("REVIEW-SPEC /s/spec-review-pr-1.md"), "REVIEW-SPEC /s/spec-review-pr-1.md")
   })
 })
