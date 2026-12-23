@@ -113,6 +113,7 @@
 //     6-2b. PR 줄의 자동 상태. steps/pr-rows.ts. 보드 PR 줄에 걸린 열린 PR 의 CI, 리뷰 판정과 결정 대기를 줄에 적는다. 차례 알림이 그 결과를 보게 바로 앞에 둔다
 //     6-2. 다음 단계 알림. steps/step-ready.ts
 //     7. tick 이벤트. steps/tick-event.ts
+//     7-1. 독립 검증. steps/verification.ts. 빠진 등록과 중단된 담당자를 적고 막힌 PR 을 알린다. 등록하지 못한 PR 을 자동 머지가 걸지 않게 바로 앞에 둔다
 //     8. 자동 머지. steps/auto-merge.ts
 //     8-0. 봇 PR. steps/bot-prs.ts. queue.bot_prs 에 맞는 오래 열린 봇 PR 을 머지 큐에 넣는다. 자동 머지가 먼저 큐를 걸게 그 뒤에 둔다
 //     8-0a. 외부 PR 감시. steps/external-prs.ts. pipeline.watch_authors 에 맞는 외부 PR 의 새 커밋과 작성자 답글을 알린다
@@ -214,6 +215,7 @@ import { runStepChecks } from "./steps/step-checks.ts"
 import { checkStalls } from "./steps/stalls.ts"
 import { checkLaunchQueue } from "./steps/launch-queue.ts"
 import { fireTick } from "./steps/tick-event.ts"
+import { syncVerifications } from "./steps/verification.ts"
 import { checkUnanswered } from "./steps/unanswered.ts"
 import { notifyUnacked } from "./steps/requests.ts"
 import { notifyOldWorkers } from "./takeover.ts"
@@ -311,6 +313,7 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
         if (!ghTickOffline()) collect(state, await step("syncPrRows", () => syncPrRows(ctx, state)))
         collect(state, await step("notifyStepReady", () => notifyStepReady(ctx, state)))
         collect(state, await step("fireTick", () => fireTick(ctx, state)))
+        if (!ghTickOffline()) collect(state, await step("syncVerifications", () => syncVerifications(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("runAutoMerge", () => runAutoMerge(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("runBotPrs", () => runBotPrs(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("watchExternalPrs", () => watchExternalPrs(ctx, state)))

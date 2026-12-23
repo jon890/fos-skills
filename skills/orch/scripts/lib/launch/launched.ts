@@ -17,6 +17,7 @@
 // 내보내는 것:
 //     recordLaunch   기록을 쓴다. 실패하면 던진다
 //     readLaunch     기록을 읽는다. 없거나 형식이 다르면 null
+//     launchUnreadable  기록 파일은 있는데 읽지 못하면 true
 //     forgetLaunch   기록을 지운다. 없어도 통과한다
 //     launchesAt     그 워크트리를 가리키는 기록 전부. 폴더가 없으면 빈 목록
 //     latestTaskLaunch  같은 Task 의 가장 최근 기록. 영구 이력 도입 전 ready Task 의 호환에 쓴다
@@ -206,6 +207,12 @@ export function readLaunch(repo: string, dispatch: string): Launch | null {
   } catch {
     return null
   }
+}
+
+// 기록 파일은 있는데 읽지 못하거나 형식이 다른가. 기록이 없는 worker 와 구분한다
+export function launchUnreadable(repo: string, dispatch: string): boolean {
+  const file = fileOf(repo, dispatch)
+  return file !== null && existsSync(file) && readLaunch(repo, dispatch) === null
 }
 
 export function forgetLaunch(repo: string, dispatch: string): void {

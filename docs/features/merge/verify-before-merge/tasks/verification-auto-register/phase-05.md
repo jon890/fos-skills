@@ -88,3 +88,7 @@ node scripts/run-tests.ts --changed
 | `docs/data-schema.md` | 수정 |
 | `docs/features/merge/verify-before-merge/design.md` | 수정 |
 | `skills/orch/changes/verification-auto-register.minor.md` | 신규 |
+| `skills/orch/scripts/lib/pr/last-pr.ts` | 수정 |
+| `skills/orch/scripts/lib/pr/last-pr.spec.ts` | 수정 |
+| `skills/orch/scripts/lib/launch/launched.ts` | 수정 |
+| `skills/orch/tests/helpers/verification-world.ts` | 수정 |
