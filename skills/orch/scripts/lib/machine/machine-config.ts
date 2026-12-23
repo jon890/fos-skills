@@ -105,6 +105,12 @@ export function growIntervalSec(): number {
   return capacity("grow_interval_sec", DEFAULT_GROW_INTERVAL_SEC)
 }
 
+// worker 띄우기가 기다리는 최소 CPU 여유(%). 없으면 undefined 이고 띄우기는 CPU 를 보지 않는다
+export function launchCpu(): number | undefined {
+  const value = capacity("launch_cpu", Number.NaN)
+  return Number.isNaN(value) ? undefined : value
+}
+
 // 머신 설정의 CPU 여유 기준. 없으면 undefined 다. 파일이 틀렸거나 닫힘이 열림 이상이면 ConfigError 를 던진다
 export function cpuLimits(): { open: number | undefined; close: number | undefined } {
   const open = capacity("open_cpu", Number.NaN)

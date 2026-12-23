@@ -176,7 +176,7 @@ test("두 저장소가 기다리면 먼저 등록한 저장소의 요청이 먼�
   mkdirSync(repoA)
   mkdirSync(repoB)
   const request = (repo: string, name: string): LaunchRequest => ({ command: "launch", spec: join(repo, `${name}.md`), args: ["--spec", `${name}.md`], cwd: repo })
-  process.env.ORCH_CAPACITY_FORCE = "cpu"
+  process.env.ORCH_CAPACITY_FORCE = "memory"
   const a = await admitLaunch(repoA, request(repoA, "a1"))
   await new Promise((resolve) => setTimeout(resolve, 5))
   const b = await admitLaunch(repoB, request(repoB, "b1"))

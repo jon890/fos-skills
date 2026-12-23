@@ -32,7 +32,7 @@ PR2 는 [이슈 추적](../issue-tracking/design.md)의 `lib/issues.ts`(이슈 �
 | REQ23 | PR4. 원격 인스턴스 세션에서 사용자가 직접 답하면 원격 코디네이터가 worker 에게 전하기 전에 `orch relay close <번호>` 로 기록을 닫고 `[orch 질문 닫힘]` 을 보낸다. 질문 기록은 잠금 안에서 `open` 에서 한 번만 바뀌고, 바꾼 쪽만 worker 에게 답을 전한다. 닫힌 뒤 온 다른 답은 적용하지 않고 받음 회신에 `already-closed` 를 담아 보낸 쪽이 사용자에게 알린다 |
 | REQ24 | PR4. 맥 코디네이터가 `orch board handoff --pull <인계 번호>` 로 `[orch 가져오기]` 를 보낸다. 넘김 장부의 그 줄이 끝나지 않았을 때만 보낸다. 원격 쪽 `--sync` 가 열린 질문을 닫은 뒤 PR3 의 되돌림 순서(worker 멈춤, 진행 중 커밋, 비공개 낱말 검사, push, 원래 맥으로 인계)를 돌린다. 되돌아온 기능은 받은 기록이 있으므로 분배 판단이 `received` 로 다시 넘기지 않는다 |
 | REQ14 | PR3. orch 코드 변경 없음. 계정, 자원 상한, 접근 차단, 주소 제한은 준비 목록으로 인스턴스를 맡은 저장소의 메인 세션에 요청한다 |
-| REQ15 | PR3. 머신 설정 `machine.unattended` 가 참이면 `capacity.worker_max` 기본값을 3 으로 둔다. `lib/memory.ts` 가 Linux 의 `/proc/meminfo` 와 계정 cgroup 의 메모리 상한을 읽어 같은 열림과 닫힘 판단을 쓴다 |
+| REQ15 | PR3. 머신 설정 `machine.unattended` 가 참이면 `capacity.worker_max` 기본값을 3 으로 둔다. `lib/memory.ts` 가 Linux 의 `/proc/meminfo` 와 계정 cgroup 의 메모리 상한을 읽어 worker 띄우기와 검사 대기열이 맥과 같은 메모리 기준을 쓴다. 띄우기는 `capacity.launch_cpu` 를 적었을 때만 CPU 여유도 본다 |
 | REQ16 | PR3. 원격 인스턴스 Orca 의 자동 시작(준비 목록)이 코디네이터 세션을 다시 띄운다. 새 세션의 루프가 시작하거나 주 Run 의 코디네이터 터미널이 바뀌면, 끝나지 않은 받은 인계의 원래 맥에 새 주소를 적은 다시 떴다는 메시지를 보낸다. 맥은 그 상대를 환경으로 알아보고 주소를 스스로 바꾼다(DECISION16) |
 | REQ17 | PR3. orch 코드 변경 없음. 계정 로그인은 준비 목록에 적고, worker 띄우기는 지금처럼 Orca 계정 관리가 고른 계정을 쓴다 |
 

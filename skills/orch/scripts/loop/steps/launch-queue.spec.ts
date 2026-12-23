@@ -38,7 +38,7 @@ beforeEach(() => {
   mkdirSync(other)
   process.env.ORCH_MACHINE_DIR = join(root, "machine")
   process.env.ORCH_MACHINE_CONFIG = join(root, "machine.json")
-  process.env.ORCH_CAPACITY_FORCE = "cpu"
+  process.env.ORCH_CAPACITY_FORCE = "memory"
   process.env.GIT_CEILING_DIRECTORIES = root
   delete process.env.ORCH_DIR
 })
@@ -351,7 +351,7 @@ async function checkQueuedLaunch(loopOwnsRepo: boolean, customRoot?: "absolute" 
   }
 }
 
-test("맥 상태가 열리면 루프가 자기 저장소의 띄우기 대기를 다시 시도한다", () => checkQueuedLaunch(true))
+test("메모리 여유가 생기면 루프가 자기 저장소의 띄우기 대기를 다시 시도한다", () => checkQueuedLaunch(true))
 test("메인 루프가 절대경로 작업 폴더를 써도 담당 저장소의 대기를 재시도하고 알림을 받는다", () => checkQueuedLaunch(false, "absolute"))
 test("메인 루프가 상대경로 작업 폴더를 써도 담당 저장소의 대기를 재시도하고 알림을 받는다", () => checkQueuedLaunch(false, "relative"))
 test("조회 뒤 시작이 거절되면 다시 묶는 명령과 루프 시작을 알리고 증원 간격을 새로 걸지 않는다", () => checkQueuedLaunch(true, undefined, true))
@@ -657,7 +657,7 @@ test("띄운 기록은 있지만 영구 이력이 빠진 dispatch 를 찾으면 
 test("worker-start 중 끊긴 실행의 워크트리에 살아 있는 dispatch 가 없거나 목록을 못 읽으면 결과 모름으로 알린다", async () => {
   const worktree = join(root, "wt-gone")
   for (const workers of [() => ({ ok: true as const, rows: [liveRow(worktree, "failed")] }), () => ({ ok: false as const, error: "Orca 응답 없음" })]) {
-    process.env.ORCH_CAPACITY_FORCE = "cpu"
+    process.env.ORCH_CAPACITY_FORCE = "memory"
     await admitLaunch(repo, request("gone"))
     process.env.ORCH_CAPACITY_FORCE = "open"
     const notices: string[] = []
@@ -684,7 +684,7 @@ test("worker-start 를 부르기 전에 멈췄거나, 거부 줄이나 worker-st
     { ...interrupted(worktree), stdout: "REFUSED 계정 한도가 찼다" },
     { ...interrupted(worktree), code: 1, stdout: "START-FAIL worker-start 오류: fixture_stop" },
   ]) {
-    process.env.ORCH_CAPACITY_FORCE = "cpu"
+    process.env.ORCH_CAPACITY_FORCE = "memory"
     await admitLaunch(repo, request("refused"))
     process.env.ORCH_CAPACITY_FORCE = "open"
     const notices: string[] = []
