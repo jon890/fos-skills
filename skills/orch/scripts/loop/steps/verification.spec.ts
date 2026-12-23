@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
-import { assign, merge, pass, putRecord, recordEvents, request, stopped } from "../../../tests/fixtures/verification-events.ts"
+import { assign, choice, merge, pass, putRecord, recordEvents, request, stopped } from "../../../tests/fixtures/verification-events.ts"
 import { verifySpec, workSpec } from "../../../tests/fixtures/verification-specs.ts"
 import { BRANCH, COMMIT, verificationWorld } from "../../../tests/helpers/verification-world.ts"
 import { verificationState } from "../../core/verification.ts"
@@ -48,6 +48,8 @@ function loop(t: TestContext, { open = [own(1)], prs = { "1": {} } }: { open?: O
   const world = {
     ...w,
     open,
+    // 저장소가 자동 머지를 켰는지
+    auto: false,
     write,
     stalls: {} as Record<string, Stall>,
     limited: new Set<string>(),
@@ -62,7 +64,15 @@ function loop(t: TestContext, { open = [own(1)], prs = { "1": {} } }: { open?: O
     },
     async tick(previous: Record<string, unknown> = {}) {
       const runs = [{ run: "run_main", specsDir: "specs" }]
-      const ctx = { repo: w.repo, runs, primary: "run_main", previous, lookup: { runs, rows: new Map() }, skipPeerPr: () => false } as unknown as StepContext
+      const ctx = {
+        repo: w.repo,
+        runs,
+        primary: "run_main",
+        previous,
+        lookup: { runs, rows: new Map() },
+        autoMerge: { enabled: world.auto, review: { checks: ["review"] } },
+        skipPeerPr: () => false,
+      } as unknown as StepContext
       const state: StepState = { ...initialState(), prs: { ok: true, mine: world.open }, stalls: world.stalls, limited: world.limited }
       w.orca.calls.length = 0
       w.gitCalls.length = 0
@@ -454,5 +464,130 @@ describe("보류 알림", () => {
       w.gitCalls.filter((line) => / fetch /.test(line)),
       [],
     )
+  })
+})
+
+describe("선택 알림", () => {
+  // 지시서로 띄운 구현 worker 의 PR 이고, 자동 머지를 켠 저장소다
+  function chosen(t: TestContext, open = [own(1)]) {
+    const w = loop(t, { open })
+    w.auto = true
+    w.write("specs/spec-a.md", workSpec(BRANCH, null))
+    const tree = w.worktree("impl", BRANCH)
+    w.launch({ dispatch: "ctx_impl", terminal: "term_impl", worktree: tree, branch: BRANCH })
+    const at = { resource: { worktreeId: `id::${tree}`, ownershipState: "agent_owned" } }
+    return Object.assign(w, { tree, at, notices: () => w.orca.sent.filter((body) => body.includes("고르지 않았다")) })
+  }
+  const ready = (dispatch: string, pr = 1): Row => ({
+    id: "msg_1",
+    type: "merge_ready",
+    body: `준비됨 #${pr}, head ${COMMIT}`,
+    payload: JSON.stringify({ taskId: `task_${dispatch}`, dispatchId: dispatch }),
+  })
+  const stall: Stall = { run: "run_main", terminal: "term_ctx_impl", state: "error", hash: "", errors: 1, since: "2026-12-01T00:00:00Z", ticks: 1, fired: true }
+
+  for (const [name, set] of [
+    ["worker 가 끝났으면", (w) => (w.orca.workers = [completed("ctx_impl", w.at)])],
+    ["worker 가 목록에 없으면", () => {}],
+    [
+      "worker 가 멈춰 자동으로 다시 진행시키지 못했으면",
+      (w) => {
+        w.orca.workers = [live("ctx_impl", w.at)]
+        w.stalls = { ctx_impl: stall }
+      },
+    ],
+  ] as [string, (w: ReturnType<typeof chosen>) => void][]) {
+    test(`${name} 한 번 알리고 바로 머지할 명령과 검증을 등록할 명령을 준다. 루프를 다시 시작하거나 커밋이 붙어도 또 알리지 않는다`, async (t) => {
+      const w = chosen(t)
+      set(w)
+      const { gaps, error } = await w.tick()
+      assert.deepEqual([gaps?.size, error], [0, null])
+      w.open = [own(1, { head: HEAD_B })]
+      await w.tick()
+      assert.equal(w.notices().length, 1, JSON.stringify(w.orca.sent))
+      assert.match(w.notices()[0], /^#1 독립 검증이 필요한지 아직 고르지 않았다.*다음: .*`orch queue merge 1`.*`orch verification request 1 /s)
+    })
+  }
+
+  test("worker 가 선택 없이 준비됨을 보냈으면 그 worker 에게 다시 보고하라고 보낼 명령을 준다", async (t) => {
+    const w = chosen(t)
+    w.orca.workers = [live("ctx_impl", w.at)]
+    w.orca.messages = [ready("ctx_impl")]
+    await w.tick()
+    await w.tick()
+    assert.equal(w.notices().length, 1)
+    assert.match(w.notices()[0], /선택 없이 준비됨을 보냈다.*`orch worker send --dispatch ctx_impl --no-reply --body ".*orch worker report --ready 1 --verification <needed 또는 not-needed>"`/s)
+  })
+
+  test("아직 일하는 worker, 다른 PR 이나 다른 worker 의 준비됨, 처음 멈춘 틱은 알리지 않는다", async (t) => {
+    const w = chosen(t)
+    w.orca.workers = [live("ctx_impl", w.at)]
+    for (const messages of [[], [ready("ctx_impl", 9)], [ready("ctx_other")]]) {
+      w.orca.messages = messages
+      await w.tick()
+    }
+    w.stalls = { ctx_impl: { ...stall, fired: false } }
+    await w.tick()
+    assert.deepEqual(w.notices(), [])
+  })
+
+  test("선택이 있는 PR 은 자동 머지를 끈 저장소와 같은 호출만 한다", async (t) => {
+    const w = chosen(t)
+    w.orca.workers = [completed("ctx_impl", w.at)]
+    w.put(choice(1))
+    const measure = async (auto: boolean) => {
+      w.auto = auto
+      await w.tick()
+      return [[...w.orca.calls], [...w.gitCalls], w.github.calls.length]
+    }
+    await w.tick()
+    assert.deepEqual(await measure(true), await measure(false))
+    assert.deepEqual(w.notices(), [])
+  })
+
+  test("고르지 않은 PR 이 여럿이어도 준비됨 보고는 Run 마다 틱에 한 번만 읽는다", async (t) => {
+    const w = chosen(t, [own(1), own(2, { branch: "feat/y" })])
+    w.write("specs/spec-b.md", workSpec("feat/y", null))
+    const other = w.worktree("other", "feat/y")
+    w.orca.workers = [live("ctx_impl", w.at), live("ctx_y", { resource: { worktreeId: `id::${other}`, ownershipState: "agent_owned" } })]
+    await w.tick()
+    assert.equal(w.orca.calls.filter((name) => name === "check").length, 1)
+    assert.deepEqual(w.github.calls, [])
+  })
+
+  test("보내지 못한 알림은 다음 틱에 다시 보낸다", async (t) => {
+    const w = chosen(t)
+    w.orca.fail = ["send"]
+    await w.tick()
+    assert.equal(w.notices().length, 0)
+    w.orca.fail = []
+    await w.tick()
+    assert.equal(w.notices().length, 1)
+  })
+
+  test("worker 목록이나 준비됨 보고를 읽지 못한 틱에는 알리지 않고, 읽히면 알린다", async (t) => {
+    const w = chosen(t)
+    w.orca.fail = ["worker-list"]
+    await w.tick()
+    w.orca.fail = ["check"]
+    w.orca.workers = [live("ctx_impl", w.at)]
+    w.orca.messages = [ready("ctx_impl")]
+    await w.tick()
+    assert.equal(w.notices().length, 0)
+    w.orca.fail = []
+    await w.tick()
+    assert.equal(w.notices().length, 1)
+  })
+
+  test("Draft, 지시서 없이 사람이 연 PR, 자동 머지를 끈 저장소의 PR 은 알리지 않는다", async (t) => {
+    const w = chosen(t, [own(1, { draft: true }), own(2, { branch: "feat/human" })])
+    await w.tick()
+    w.open = [own(1)]
+    w.auto = false
+    await w.tick()
+    assert.deepEqual(w.notices(), [])
+    w.auto = true
+    await w.tick()
+    assert.equal(w.notices().length, 1, "Draft 를 풀면 알린다")
   })
 })

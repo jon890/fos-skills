@@ -20,7 +20,7 @@ import type { DetachedLauncher, RunResult, Runner } from "../lib/proc.ts"
 import { parseArgs } from "../queue/steps/options.ts"
 import { memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts"
 import { BOT, BOT_SETTING, receipt } from "../../tests/fixtures/codex-review.ts"
-import { cancel, putRecord, request } from "../../tests/fixtures/verification-events.ts"
+import { choice, chooseOnce, cancel, putRecord, request } from "../../tests/fixtures/verification-events.ts"
 import { workSpec } from "../../tests/fixtures/verification-specs.ts"
 import type { VerificationEvent } from "../core/verification.ts"
 import { noticeHead } from "../../tests/helpers/notice-head.ts"
@@ -148,6 +148,8 @@ type GithubOpts = {
   rules?: string[] | MemoryFailure
   botReview?: Json
   failView?: number
+  // 독립 검증을 고르지 않은 채 둘 PR 번호
+  unchosen?: number[]
   state?: Partial<MemoryState>
 }
 let githubRows: Json[] = []
@@ -175,6 +177,8 @@ function writeGithub(): void {
       return [n, existsSync(file) ? readFileSync(file, "utf8").trim() : "0"]
     }),
   )
+  // 준비됨을 보고한 worker 의 PR 처럼 독립 검증을 골라 둔다. unchosen 의 PR 만 고르지 않은 채 둔다
+  for (const row of rows) if (!opts.unchosen?.includes(Number(row.number))) chooseOnce(orchFile(), String(row.headRefName), Number(row.number))
   const review = opts.botReview
   const connection = (name: string) => (review?.[name] as { nodes?: Json[] } | undefined)?.nodes ?? []
   const failed = opts.rules !== undefined && !Array.isArray(opts.rules)
@@ -1333,6 +1337,21 @@ describe("독립 검증", () => {
       ["orchestration run-current", "orchestration worker-list", ...Array(3).fill("orchestration check"), "orchestration send"],
     )
     assert.equal(threadCalls.length, 1)
+  })
+
+  test("독립 검증을 고르지 않은 worker 의 PR 은 다른 조건이 모두 맞아도 걸지 않고, 고르면 그 뒤에 커밋이 붙어도 건다", async () => {
+    spec("specs", "spec-a.md", ["feat-1", "feat-2"])
+    github([pr(1), pr(2)], { unchosen: [1] })
+    assert.match(await once(), /AUTO-MERGE-WAIT #1 독립 검증이 필요한지 아직 고르지 않았다/)
+    assert.deepEqual(queued(), queueArgs("2"))
+    assert.deepEqual(
+      events("VERIFICATION-CHOICE-MISSING").map((row) => row.pr),
+      [1],
+    )
+    putRecord(orchFile(), "feat-1", [choice(1)])
+    github([pr(1, { headRefOid: "c".repeat(40) })], { unchosen: [1] })
+    await once()
+    assert.deepEqual(queued(2), queueArgs("1"))
   })
 
   test("큐가 검증 때문에 뺀 HEAD 는 검증이 풀리면 한 번 다시 건다", async () => {

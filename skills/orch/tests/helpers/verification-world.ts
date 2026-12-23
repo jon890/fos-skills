@@ -29,7 +29,9 @@ export type OrcaFacts = {
   runs: Row[]
   terminals: Row[]
   workers: Row[]
-  // 실패로 답할 명령(`run-current`, `run-list`, `worker-list`, `terminal list`, `send`)
+  // Run 이 받은 메시지(check --all)
+  messages: Row[]
+  // 실패로 답할 명령(`run-current`, `run-list`, `worker-list`, `check`, `terminal list`, `send`)
   fail: string[]
   // 부른 명령의 이름과, 보낸 알림의 본문
   calls: string[]
@@ -59,6 +61,7 @@ export function verificationWorld(t: TestContext, prs: Record<string, PrFacts> =
     runs: [{ id: "run_main", coordinator_handle: "term_main" }],
     terminals: [{ handle: "term_main", agentIdentity: "claude", connected: true }],
     workers: [],
+    messages: [],
     fail: [],
     calls: [],
     sent: [],
@@ -81,6 +84,7 @@ export function verificationWorld(t: TestContext, prs: Record<string, PrFacts> =
       "run-show": () => ({ run: orca.runs.find((run) => run.id === args[args.indexOf("--id") + 1]) }),
       "terminal list": () => ({ terminals: orca.terminals }),
       send: () => ({ message: { id: `msg_${orca.sent.push(args[args.indexOf("--body") + 1])}` } }),
+      check: () => ({ messages: orca.messages }),
       "worker-list": () => ({ workers: orca.workers, scope: { source: "all" }, page: {} }),
     }
     return answers[name] ? ok(JSON.stringify({ ok: true, result: answers[name]() })) : failed(`가짜 orca 가 모르는 명령: ${args.join(" ")}`)
