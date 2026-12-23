@@ -178,12 +178,12 @@ test("다른 세션의 설계 PR 과 계획을 지운 구현 PR 이 다음 틱�
     false,
     "머지 커밋은 커밋 제목을 따로 읽지 않는다",
   )
-  assert.deepEqual(s.steps("feat"), ["✓ 1. 기능 spec", "✓ 2. [ask] 기능 technical-design", "· 3. [ask] 기능 implementation 1/1"])
+  assert.deepEqual(s.steps("feat"), ["✓ 1. 기능 spec", "✓ 2. [ask] 기능 technical-design", "· 3. [auto] 기능 implementation 1/1 (앞 사건: #11 merge)"])
   assert.equal(String(s.item("feat")["merged-pr"]), "11")
   assert.deepEqual([(s.item("feat")["auto-undo"] as { kind: string }).kind, (s.item("feat")["auto-undo"] as { pr: string }).pr], ["link", "11"])
   s.merge(12, implOps)
   assert.deepEqual(s.tick(), ["BOARD-FOLLOW feat PR #12 link implementation -> verify", "BOARD-FOLLOW-DONE 1"])
-  assert.equal(s.steps("feat").at(-1), "· 4. [ask] 기능 verify")
+  assert.equal(s.steps("feat").at(-1), "· 4. [auto] 기능 verify (앞 사건: #12 merge)")
   const calls = s.calls().length
   assert.deepEqual(s.tick(), ["BOARD-FOLLOW-DONE 0"])
   assert.equal(s.calls().length, calls, "새 머지 커밋이 없으면 GitHub 를 부르지 않는다")

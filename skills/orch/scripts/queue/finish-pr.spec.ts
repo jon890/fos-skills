@@ -2380,7 +2380,7 @@ test("설계 PR 의 마무리는 업무를 닫지 않고 다음 단계를 한 �
   assert.equal(row.pr, undefined)
   assert.deepEqual(row.details, [
     { text: "1. 기능 technical-design", done: true },
-    { text: "2. [ask] 기능 implementation 1/1", done: false },
+    { text: "2. [auto] 기능 implementation 1/1 (앞 사건: #77 merge)", done: false },
   ])
   const synced = await c.syncBoard(file)
   assert.equal(synced.code, 0, both(synced))

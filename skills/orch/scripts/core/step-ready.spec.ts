@@ -35,6 +35,17 @@ test("조회 실패는 auto 기록을 그대로 두고 ask 는 worker·PR 에 �
     assert.equal(readyNotices({}, [row], now, null).fire.length, 0)
 })
 
+test("바로 띄울 줄(once)은 worker·PR 상태와 상관없이 글마다 한 번만 알리고 한도 뒤에도 다시 알리지 않는다", () => {
+  for (const busy of [true, null, false]) {
+    const got = readyNotices({}, [{ ...step, busy, once: true }], now, null)
+    assert.deepEqual(
+      got.fire.map((one) => one.notice.mark),
+      ["auto"],
+    )
+    assert.deepEqual(readyNotices({ a: got.fire[0].notice }, [{ ...step, busy, once: true }], now + PAUSE, now).fire, [])
+  }
+})
+
 test("한도 30분 경계에서 기존 미실행 auto 만 한 번 더 알린다", () => {
   const previous = { a: notice }
   assert.deepEqual(readyNotices(previous, [step], now + PAUSE - 1, now).fire, [])

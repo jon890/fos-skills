@@ -138,22 +138,24 @@ test("본문 줄은 파일 근거가 없을 때만 보고 끝 슬래시를 맞�
   assert.deepEqual(linkStages(squashed, F, featureFolders(squashed, [F]).source!), ["implementation"])
 })
 
+const from = { pr: "77", auto: true }
+
 test("첫 미완료 기능 단계와 같을 때만 연결 계획을 낸다", () => {
   const td = steps(["기능 spec", true], ["[ask] 기능 technical-design", false], ["수동 확인", false])
-  assert.deepEqual(linkVerdict(["technical-design"], td), {
+  assert.deepEqual(linkVerdict(["technical-design"], td, false, from), {
     kind: "link",
     stage: "technical-design",
-    plan: { done: [2], add: "[ask] 기능 implementation 1/1", status: "doing", lastStage: false },
+    plan: { done: [2], add: "[auto] 기능 implementation 1/1 (앞 사건: #77 merge)", status: "doing", lastStage: false },
   })
-  assert.deepEqual(linkVerdict(["implementation"], td), { kind: "hold", reason: "stage-mismatch", stages: ["implementation"], current: "technical-design" })
-  assert.deepEqual(linkVerdict(["spec", "technical-design"], td), { kind: "hold", reason: "ambiguous", stages: ["spec", "technical-design"], current: "technical-design" })
-  assert.deepEqual(linkVerdict([], td), { kind: "skip" })
+  assert.deepEqual(linkVerdict(["implementation"], td, false, from), { kind: "hold", reason: "stage-mismatch", stages: ["implementation"], current: "technical-design" })
+  assert.deepEqual(linkVerdict(["spec", "technical-design"], td, false, from), { kind: "hold", reason: "ambiguous", stages: ["spec", "technical-design"], current: "technical-design" })
+  assert.deepEqual(linkVerdict([], td, false, from), { kind: "skip" })
   const impl = steps(["기능 technical-design", true], ["[ask] 기능 implementation 1/2", false])
-  assert.equal((linkVerdict(["implementation"], impl) as { plan: { add: string } }).plan.add, "[ask] 기능 implementation 2/2")
+  assert.equal((linkVerdict(["implementation"], impl, false, from) as { plan: { add: string } }).plan.add, "[auto] 기능 implementation 2/2 (앞 사건: #77 merge)")
   const last = steps(["[ask] 기능 implementation 2/2", false])
-  assert.equal((linkVerdict(["implementation"], last) as { plan: { add: string } }).plan.add, "[ask] 기능 verify")
+  assert.equal((linkVerdict(["implementation"], last, false, from) as { plan: { add: string } }).plan.add, "[auto] 기능 verify (앞 사건: #77 merge)")
   const done = steps(["기능 spec", true])
-  assert.equal(linkVerdict(["spec"], done).kind, "hold")
+  assert.equal(linkVerdict(["spec"], done, false, from).kind, "hold")
 })
 
 test("연결 쓰기는 feature-advance 한 번에 되돌리기 표시를 붙인다", () => {
@@ -176,12 +178,12 @@ test("연결 쓰기는 feature-advance 한 번에 되돌리기 표시를 붙인�
 
 test("PR 줄이 있는 항목은 설계 단계가 끝난 뒤의 설계 머지를 재설계로 판정하고, 구현 머지는 배정 없이 붙이지 않는다", () => {
   const done = steps(["기능 spec", true], ["기능 technical-design", true])
-  assert.deepEqual(linkVerdict(["technical-design"], done, true), { kind: "redesign" })
+  assert.deepEqual(linkVerdict(["technical-design"], done, true, from), { kind: "redesign" })
   // PR 줄이 없는 항목은 예전처럼 보류다
-  assert.deepEqual(linkVerdict(["technical-design"], done), { kind: "hold", reason: "stage-mismatch", stages: ["technical-design"], current: null })
+  assert.deepEqual(linkVerdict(["technical-design"], done, false, from), { kind: "hold", reason: "stage-mismatch", stages: ["technical-design"], current: null })
   // 열린 설계 단계가 있으면 그 단계를 끝내는 연결이다
-  assert.equal(linkVerdict(["technical-design"], steps(["기능 technical-design", false]), true).kind, "link")
-  assert.deepEqual(linkVerdict(["implementation"], done, true), { kind: "hold", reason: "stage-mismatch", stages: ["implementation"], current: null })
+  assert.equal(linkVerdict(["technical-design"], steps(["기능 technical-design", false]), true, from).kind, "link")
+  assert.deepEqual(linkVerdict(["implementation"], done, true, from), { kind: "hold", reason: "stage-mismatch", stages: ["implementation"], current: null })
 })
 
 test("설계 머지에 PR 나눔 표가 있으면 다음 단계 줄 대신 표를 같은 명령에 넣고, 재설계는 표만 다시 맞춘다", () => {

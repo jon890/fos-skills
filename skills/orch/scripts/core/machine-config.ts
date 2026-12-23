@@ -5,6 +5,7 @@
 //   capacity.worker_max  맥 전체 worker 안전 상한(양의 안전한 정수, 기본 DEFAULT_WORKER_MAX)
 //   capacity.open_cpu    닫힌 맥이 열리는 CPU 여유 비율(0~100 의 수, 기본 DEFAULT_OPEN_CPU)
 //   capacity.close_cpu   열린 맥이 닫히는 CPU 여유 비율(0~100 의 수, 기본 DEFAULT_CLOSE_CPU). 열림 기준보다 작아야 한다
+//   capacity.launch_cpu  worker 띄우기가 기다리는 최소 CPU 여유 비율(0~100 의 수, 기본 없음). 없으면 띄우기는 CPU 를 보지 않는다. 검사 대기열은 이 값을 읽지 않는다
 //   capacity.grow_interval_sec  맥 전체 worker 수를 늘린 뒤 다음 증원까지 기다리는 초(양의 안전한 정수, 기본 DEFAULT_GROW_INTERVAL_SEC)
 //   distribute.instances, distribute.wait_min  기다리는 기능을 넘길 인스턴스와 대기 시간. 검사와 기본값은 core/distribute.ts 가 소유한다
 //   machine.unattended   사람 없는 원격 인스턴스인지(참, 거짓, 기본 거짓). 참이면 capacity.worker_max 의 기본값이 DEFAULT_UNATTENDED_WORKER_MAX 이고,
@@ -19,7 +20,7 @@ import { DISTRIBUTE_MACHINE_KEYS, machineDistributeProblems } from "./distribute
 import { isObject } from "./json.ts"
 
 export const MACHINE_SECTIONS: readonly string[] = ["capacity", "distribute", "machine"]
-export const CAPACITY_KEYS: readonly string[] = ["slot_max", "worker_max", "open_cpu", "close_cpu", "grow_interval_sec"]
+export const CAPACITY_KEYS: readonly string[] = ["slot_max", "worker_max", "open_cpu", "close_cpu", "launch_cpu", "grow_interval_sec"]
 export const DEFAULT_SLOT_MAX = 4
 export const DEFAULT_WORKER_MAX = 10
 // 사람이 없는 인스턴스의 worker 안전 상한 기본값(스펙 instance-distribution DECISION19)
@@ -31,7 +32,7 @@ export const DEFAULT_OPEN_CPU = 30
 export const DEFAULT_CLOSE_CPU = 15
 export const DEFAULT_GROW_INTERVAL_SEC = 120
 // 0~100 의 수를 받는 키. 나머지는 양의 안전한 정수다
-const PERCENT_KEYS: readonly string[] = ["open_cpu", "close_cpu"]
+const PERCENT_KEYS: readonly string[] = ["open_cpu", "close_cpu", "launch_cpu"]
 
 const KEYS: Record<string, readonly string[]> = { capacity: CAPACITY_KEYS, distribute: DISTRIBUTE_MACHINE_KEYS, machine: MACHINE_KEYS }
 

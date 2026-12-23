@@ -231,3 +231,19 @@ test("PR 줄이 모두 머지된 항목도 끝나지 않은 기능 verify, docs-
   // 숨긴 줄을 넘기지 않으면 예전처럼 막는다
   assert.match(startStageProblem(done, { name: "docs-consolidate" }, { ...opts, rows: { open: 0 } })!, /PR 줄이 모두 머지됐다/)
 })
+
+test("머지 반영이 더한 [auto] 다음 단계 줄과 옛 [ask] 줄은 그 단계만 받고, 1/1 자리 줄은 1/n 도 받는다", () => {
+  const check = (lines: string[], name: "implementation" | "verify", part?: number, total?: number) =>
+    startStageProblem(
+      lines.map((text) => ({ text, done: false })),
+      name === "implementation" ? { name, part, total } : { name },
+      { id: "a", newSpec: false, hasDesign: true, adopts: (stage, line) => adopts(stage, featureStageLineHead(line)) },
+    )
+  for (const line of ["2. [auto] 기능 implementation 1/1 (앞 사건: #77 merge)", "2. [auto] 기능 implementation 1/1 (앞 사건: 보고)", "2. [ask] 기능 implementation 1/1"]) {
+    assert.equal(check([line], "implementation", 1, 3), null, line)
+    assert.equal(check([line, "3. 기능 verify"], "implementation", 1, 1), null, line)
+    assert.match(check([line, "3. 기능 verify"], "verify")!, /다음 단계는 implementation 1\/1/, line)
+  }
+  // 코디네이터가 뒤 단계에 미리 적은 (앞 사건) 줄은 앞 단계의 재실행을 막지 않는다
+  assert.equal(check(["1. 기능 implementation 1/2", "2. [auto] 기능 implementation 2/2 (앞 사건: #99 merge)"], "implementation", 1, 2), null)
+})

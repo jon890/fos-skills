@@ -368,6 +368,24 @@ test("기능 폴더를 저장하고 다음 단계 줄을 재사용한다", () =>
   ])
 })
 
+test("머지 반영이 더한 [auto] 다음 단계 줄은 worker 가 표시를 떼고 이어받아 같은 단계 줄이 둘이 되지 않는다", () => {
+  for (const line of ["2. [auto] 기능 implementation 1/1 (앞 사건: #7 merge)", "2. [auto] 기능 implementation 1/1 (앞 사건: 보고)"]) {
+    board(base({ details: ["✓ 1. 기능 technical-design", line] }))
+    launch("보드 항목 id: a\n기능 단계: implementation 1/3 verify\n## 할 일\n루프를 쓴다(스펙: docs/features/a/spec.md)")
+    const [item] = items()
+    assert.equal(item.workers[1]["feature-steps"], "2,3", line)
+    assert.deepEqual(
+      item.details,
+      [
+        { text: "1. 기능 technical-design", done: true },
+        { text: line.replace("[auto] ", "").replace("1/1", "1/3"), done: false },
+        { text: "3. 기능 verify", done: false },
+      ],
+      line,
+    )
+  }
+})
+
 test("후속 worker 는 같은 이름의 미완료 기능 단계를 맡고 완료 단계는 새로 연다", () => {
   const details = [
     { text: "10. 기능 verify", done: true },

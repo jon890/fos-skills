@@ -53,7 +53,7 @@ import { featureLinkOp, redesignOp } from "../lib/board/board-ops.ts"
 import { find, undonePrs } from "../../../../modules/work-board/ops.ts"
 import { transact, type BoardOp, type PurePlan, type TxResult } from "../../../../modules/work-board/store.ts"
 import { peekFollowState, setRecord, updateFollowState, type FollowState, type LinkRecord } from "../lib/board/board-follow-state.ts"
-import { hasFeaturePr, rowChangeLines } from "../lib/board/feature-advance.ts"
+import { followAuto, hasFeaturePr, rowChangeLines } from "../lib/board/feature-advance.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
 import { defaultBase, git, mainCheckout } from "../lib/git.ts"
 import { pathOf } from "../lib/paths.ts"
@@ -412,6 +412,7 @@ export function followTick(options: FollowOptions): number {
 
   // 5. 연결과 알림. 기록은 잠금 안에서 다시 읽은 것에 합친다
   let linked = 0
+  const auto = followAuto(root)
   const notices: { id: string; pr: string; text: string; ids?: string[] }[] = []
   const work = (current: FollowState) => {
     if (!dryRun) {
@@ -456,7 +457,8 @@ export function followTick(options: FollowOptions): number {
           out(`BOARD-FOLLOW ${item.id} PR #${pr} wait handed-off`)
           break
         }
-        const verdict = owners > 1 ? { kind: "hold" as const, reason: "many-items" as HoldReason, current: currentStage } : linkVerdict(record.stages as StageName[], steps, hasPrRows(item))
+        const verdict =
+          owners > 1 ? { kind: "hold" as const, reason: "many-items" as HoldReason, current: currentStage } : linkVerdict(record.stages as StageName[], steps, hasPrRows(item), { pr, auto })
         if (verdict.kind === "skip") {
           record.state = "skipped"
           continue
@@ -510,7 +512,9 @@ export function followTick(options: FollowOptions): number {
           out(`BOARD-FOLLOW ${item.id} PR #${pr} held refused ${record.stages.join("+") || "-"}/${currentStage ?? "-"}`)
           break
         }
-        out(`BOARD-FOLLOW ${item.id} PR #${pr} link ${verdict.stage}${table ? " -> pr-rows" : verdict.plan.add ? ` -> ${verdict.plan.add.replace(/^\[ask\] 기능 /, "")}` : ""}`)
+        out(
+          `BOARD-FOLLOW ${item.id} PR #${pr} link ${verdict.stage}${table ? " -> pr-rows" : verdict.plan.add ? ` -> ${verdict.plan.add.replace(/^\[(?:auto|ask)\] 기능 | \(앞 사건[^)]*\)$/g, "")}` : ""}`,
+        )
         if (dryRun) {
           // 판정을 이어서 보이려고 반영한 셈 친다
           linked++

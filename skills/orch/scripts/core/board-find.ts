@@ -13,7 +13,7 @@
 
 import type { BoardItem } from "./board-details.ts"
 import { boardWorkerRows } from "./board-workers.ts"
-import { FEATURE_STAGE_FORM, featureStageOfLine, featureStageText, unreadFeatureStageLine, type FeatureStage } from "./feature-stages.ts"
+import { FEATURE_STAGE_FORM, ORDER, featureStageOfLine, featureStageText, followStageLine, unreadFeatureStageLine, type FeatureStage } from "./feature-stages.ts"
 
 export type FeatureRef = { path: string; repo: string }
 export type BoardQuery = { worktree: string; branch: string; ref: string | null; taskNumber: string | null; feature: FeatureRef | null; explicit?: string }
@@ -99,30 +99,31 @@ export function similarItems(items: BoardItem[], from: { title?: string | null; 
     .map((row) => row.item)
 }
 
-type StageLine = { stage: FeatureStage; text: string; ask: boolean; done: boolean }
+type StageLine = { stage: FeatureStage; text: string; ask: boolean; follow: boolean; done: boolean }
 
 function stageLines(steps: { text: string; done: boolean }[]): StageLine[] {
   const found: StageLine[] = []
   for (const { text, done } of steps) {
     const stage = featureStageOfLine(text)
-    if (stage) found.push({ stage, text, ask: /^\s*\d+[.)]?\s+\[ask\]\s/.test(text), done })
+    if (stage) found.push({ stage, text, ask: /^\s*\d+[.)]?\s+\[ask\]\s/.test(text), follow: followStageLine(text), done })
   }
   return found
 }
 
 // 지시서의 첫 기능 단계가 보드 항목과 맞는지. 맞으면 null, 아니면 spec-lint 의 `보드` 발견 문구(지시서 이름과 줄 번호 뒤)다.
 // steps 는 보드 명령이 단계로 읽는 칸의 줄이다(modules/work-board/item.ts 의 stepSource). 항목이 아직 없으면 빈 목록을 준다.
-//   - 끝나지 않은 `[ask] 기능 <X>` 줄이 있으면 X 하나만 받는다. implementation 은 차수까지 같아야 한다.
-//     단 `[ask] 기능 implementation 1/1` 은 구현 PR 수를 모를 때의 자리 줄이라 implementation 1/n 을 받는다
-//   - `[ask]` 없이 끝나지 않은 기능 단계 줄이 있으면 그 단계를 다시 띄우는 것으로 보고 그 단계만 받는다
+//   - 끝나지 않은 다음 단계 줄 `기능 <X>` 가 있으면 X 하나만 받는다. implementation 은 차수까지 같아야 한다.
+//     다음 단계 줄은 `[ask]` 줄과, 열린 기능 단계 가운데 가장 앞 단계인 followStageLine(`[auto] … (앞 사건: #N merge)`) 줄이다.
+//     단 `기능 implementation 1/1` 줄은 구현 PR 수를 모를 때의 자리 줄이라 implementation 1/n 을 받는다
+//   - 다음 단계 줄 없이 끝나지 않은 기능 단계 줄이 있으면 그 단계를 다시 띄우는 것으로 보고 그 단계만 받는다
 //   - 기능 단계 줄이 모두 끝났으면 막는다
 //   - PR 줄이 있는 항목(opts.rows)은 구현 이후 단계를 단계 줄이 아니라 PR 줄로 진행한다. 미머지 줄이 있으면 구현 이후 단계를 받고,
 //     단계 줄이 모두 끝났어도 PR 나눔을 고치는 재설계(technical-design)를 받는다. steps 에는 숨긴 구현 이후 단계 줄을 뺀 줄을 준다
 //   - PR 줄이 모두 머지됐어도 숨긴 줄(opts.rows.later) 가운데 끝나지 않은 기능 verify, docs-consolidate 줄이 있으면 그 단계를 받는다.
 //     마지막 PR 머지 뒤 기능 전체 검증과 문서 정리를 따로 띄우는 경우다(docs/features/board/board-feature-pr-rows/spec.md DECISION10)
-//   - plan 은 고를 수 있는 단계라 끝나지 않은 `[ask] 기능 implementation 1/n` 줄이 있으면 plan 도 받는다
+//   - plan 은 고를 수 있는 단계라 끝나지 않은 다음 단계 줄 `기능 implementation 1/n` 이 있으면 plan 도 받는다
 //   - 기능 단계 줄이 없으면 새 스펙(`스펙: 새로 쓴다`)은 spec, 확인된 스펙은 technical-design, 설계가 있으면 plan 과 implementation 1/n 도 받는다
-// adopts 는 보드 명령의 worker-add 가 [ask] 줄을 이어받는 판정이다(modules/work-board/item.ts 의 adoptsAskStage). core 는 core 밖을 읽지 않아 부르는 쪽이 넘긴다
+// adopts 는 보드 명령의 worker-add 가 다음 단계 줄을 이어받는 판정이다(modules/work-board/item.ts 의 adoptsAskStage). core 는 core 밖을 읽지 않아 부르는 쪽이 넘긴다
 export type AdoptsAskStage = (stage: string, lineText: string) => boolean
 
 // 단계가 맞지 않을 때 붙이는 안내. 정리가 도는 중인지와 무관하게 문구에만 둔다.
@@ -173,13 +174,15 @@ function stageProblem(
   }
   const lines = stageLines(steps)
   const open = lines.filter((line) => !line.done)
-  const asked = open.filter((line) => line.ask)
+  // 코디네이터가 뒤 단계에 미리 적은 (앞 사건) 줄이 앞 단계의 재실행을 막지 않게 가장 앞 단계일 때만 좁힌다
+  const before = (a: FeatureStage, b: FeatureStage) => ORDER.indexOf(a.name) < ORDER.indexOf(b.name) || (a.name === b.name && (a.part ?? 0) < (b.part ?? 0))
+  const asked = open.filter((line) => line.ask || (line.follow && !open.some((other) => before(other.stage, line.stage))))
   const allowed = asked.length > 0 ? asked : open
   if (allowed.length > 0) {
     const texts = [...new Set(allowed.map((line) => featureStageText(line.stage)))]
-    // [ask] 줄은 보드 명령의 worker-add 가 이어받는 규칙(adoptsAskStage)과 같게 본다
+    // 다음 단계 줄은 보드 명령의 worker-add 가 이어받는 규칙(adoptsAskStage)과 같게 본다
     const ok = asked.length > 0 ? asked.some((line) => opts.adopts(`기능 ${want}`, line.text)) : texts.includes(want)
-    // plan 은 고를 수 있는 단계라 설계 머지 뒤의 `[ask] 기능 implementation 1/n` 앞에 끼워 띄울 수 있다. 그 [ask] 줄은 plan 이 끝난 뒤 구현이 이어받는다
+    // plan 은 고를 수 있는 단계라 설계 머지 뒤의 `기능 implementation 1/n` 다음 단계 줄 앞에 끼워 띄울 수 있다. 그 줄은 plan 이 끝난 뒤 구현이 이어받는다
     const planFirst = first.name === "plan" && asked.some((line) => line.stage.name === "implementation" && line.stage.part === 1)
     return ok || planFirst ? null : stageMismatch(opts.id, texts.join(", "), want)
   }

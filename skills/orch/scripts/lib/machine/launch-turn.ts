@@ -24,7 +24,8 @@ export const TURN_STALE_MS = 10 * 60_000
 export const TURN_IDLE_MS = 10 * 60_000
 export const TURN_BUSY_MS = 2 * 60_000
 
-// 맥 닫힘, 맥 전체 상한, 증원 간격, 맥 잠금 경쟁, 다른 저장소의 차례는 맥 상태 이유다. other 는 그 밖(Orca 목록 조회 실패 등)이다
+// closed 는 메모리 부족이나 머신 설정 capacity.launch_cpu 의 CPU 여유 부족이다(lib/machine/machine-capacity.ts 의 launchBlock).
+// closed, 맥 전체 상한, 증원 간격, 맥 잠금 경쟁, 다른 저장소의 차례는 맥 상태 이유다. other 는 그 밖(Orca 목록 조회 실패 등)이다
 export type WaitCause = "closed" | "max" | "cooling" | "busy" | "turn" | "other"
 export type LastTry = { at: number; reason: string; cause: WaitCause; retryAt?: number; busySince?: number }
 export type Waiting = { repo: string; registeredAt: number; seenAt: number; id?: string; triedAt?: number; reason?: string; cause?: WaitCause; busySince?: number }

@@ -65,12 +65,12 @@ test("맥 상태 때문에 기다리는 앞 요청은 다른 저장소가 계속
 test("루프가 살아 있어도 앞 요청을 10분 넘게 시도하지 않으면 차례를 막지 않는다", () => {
   publishWaiting("/repo/a", { id: "a1", registeredAt: now - TURN_IDLE_MS - 1 }, now)
   assert.equal(earlierWaiter({ repo: "/repo/b", registeredAt: now }, now), null, "등록 뒤 한 번도 시도하지 않았다")
-  publishWaiting("/repo/a", { id: "a1", registeredAt: now - 3 * TURN_IDLE_MS, lastTry: { at: now - TURN_IDLE_MS - 1, reason: "CPU 여유 5%", cause: "closed" } }, now)
+  publishWaiting("/repo/a", { id: "a1", registeredAt: now - 3 * TURN_IDLE_MS, lastTry: { at: now - TURN_IDLE_MS - 1, reason: "메모리 여유를 기다린다(free 10%, 기준 35%)", cause: "closed" } }, now)
   assert.equal(earlierWaiter({ repo: "/repo/b", registeredAt: now }, now), null, "마지막 시도가 오래됐다")
 })
 
 test("오래 전에 등록했어도 최근에 시도한 앞 요청은 차례를 지킨다", () => {
-  publishWaiting("/repo/a", { id: "a1", registeredAt: now - 3 * TURN_IDLE_MS, lastTry: { at: now - 1000, reason: "CPU 여유 5%", cause: "closed" } }, now)
+  publishWaiting("/repo/a", { id: "a1", registeredAt: now - 3 * TURN_IDLE_MS, lastTry: { at: now - 1000, reason: "메모리 여유를 기다린다(free 10%, 기준 35%)", cause: "closed" } }, now)
   assert.equal(earlierWaiter({ repo: "/repo/b", registeredAt: now }, now)?.id, "a1")
 })
 
@@ -86,7 +86,7 @@ test("양보 이유에 막는 요청의 저장소, id, 마지막 이유를 적�
 
 test("다른 실행이 맥 잠금을 쥐었어도 뒤 요청은 먼저 양보하고 앞 요청은 같은 틱에 다시 시도한다", async (t) => {
   t.mock.method(Date, "now", () => now)
-  process.env.ORCH_CAPACITY_FORCE = "cpu"
+  process.env.ORCH_CAPACITY_FORCE = "memory"
   const first = request("first")
   const queued = await admitLaunch(repo, first)
   assert.ok("id" in queued)
@@ -151,7 +151,7 @@ test("Orca 목록을 읽는 사이 앞 요청이 등록부에 보이면 자리�
 
 test("같은 앞 요청이 맥 잠금을 계속 못 얻으면 다른 저장소가 시도하고, 맥이 닫히면 앞 차례를 지킨다", async (t) => {
   t.mock.method(Date, "now", () => now)
-  process.env.ORCH_CAPACITY_FORCE = "cpu"
+  process.env.ORCH_CAPACITY_FORCE = "memory"
   const first = request("first")
   const queued = await admitLaunch(repo, first)
   assert.ok("id" in queued)
@@ -181,10 +181,10 @@ test("같은 앞 요청이 맥 잠금을 계속 못 얻으면 다른 저장소�
   assert.ok("lease" in allowed && allowed.lease)
   allowed.lease.finish()
 
-  process.env.ORCH_CAPACITY_FORCE = "cpu"
+  process.env.ORCH_CAPACITY_FORCE = "memory"
   await retryLaunchWaits(repo, "run_a", {
-    replay: async () => assert.fail("맥이 닫혔으면 띄우기를 시도하지 않는다"),
-    sleep: async () => assert.fail("맥이 닫혔으면 같은 틱에 다시 시도하지 않는다"),
+    replay: async () => assert.fail("메모리가 모자라면 띄우기를 시도하지 않는다"),
+    sleep: async () => assert.fail("메모리가 모자라면 같은 틱에 다시 시도하지 않는다"),
   })
   assert.equal(launchWaits(repo)[0].lastTry?.busySince, undefined)
   assert.equal(earlierWaiter(later, now)?.cause, "closed")
@@ -245,7 +245,7 @@ test("준비 중인 증원은 증원 간격 동안만 다음 증원을 막는다
 })
 
 test("앞 항목이 살아 있는 실행에 선점됐으면 다음 항목을 다시 시도할 수 있고, 선점되지 않았으면 다시 대기한다", async () => {
-  process.env.ORCH_CAPACITY_FORCE = "cpu"
+  process.env.ORCH_CAPACITY_FORCE = "memory"
   const a = await admitLaunch(repo, request("a"))
   const b = await admitLaunch(repo, request("b"))
   assert.ok("id" in a && "id" in b)
@@ -268,7 +268,7 @@ test("앞 항목이 살아 있는 실행에 선점됐으면 다음 항목을 다
 })
 
 test("다시 대기로 끝난 시도는 이유와 종류를 남기고 등록부에 알린다", async () => {
-  process.env.ORCH_CAPACITY_FORCE = "cpu"
+  process.env.ORCH_CAPACITY_FORCE = "memory"
   const a = await admitLaunch(repo, request("a"))
   assert.ok("id" in a)
   assert.equal(launchWaits(repo)[0].lastTry?.cause, "closed")
@@ -283,7 +283,7 @@ test("다시 대기로 끝난 시도는 이유와 종류를 남기고 등록부�
 
 test("맥이 열려 있으면 한 틱에 여러 건을 등록 순서대로 증원 간격을 두고 띄운다", async () => {
   writeFileSync(process.env.ORCH_MACHINE_CONFIG!, JSON.stringify({ capacity: { grow_interval_sec: 10 } }))
-  process.env.ORCH_CAPACITY_FORCE = "cpu"
+  process.env.ORCH_CAPACITY_FORCE = "memory"
   const ids = []
   for (const name of ["a", "b", "c"]) {
     const queued = await admitLaunch(repo, request(name))
@@ -309,7 +309,7 @@ test("맥이 열려 있으면 한 틱에 여러 건을 등록 순서대로 증�
 })
 
 test("띄우는 도중 다시 대기로 끝나거나 맥이 닫히면 거기서 멈춘다", async () => {
-  process.env.ORCH_CAPACITY_FORCE = "cpu"
+  process.env.ORCH_CAPACITY_FORCE = "memory"
   const ids = []
   for (const name of ["a", "b", "c"]) {
     const queued = await admitLaunch(repo, request(name))
@@ -346,17 +346,17 @@ test("띄우는 도중 다시 대기로 끝나거나 맥이 닫히면 거기서 
       opened++
       return opened === 1
         ? { open: true, reason: null, cpuIdlePct: 50, memFreePct: 50, load1: 0, windowSec: 60 }
-        : { open: false, reason: "cpu" as const, cpuIdlePct: 5, memFreePct: 50, load1: 0, windowSec: 60 }
+        : { open: false, reason: "memory" as const, cpuIdlePct: 50, memFreePct: 10, load1: 0, windowSec: 60 }
     },
   })
-  assert.deepEqual(calls.slice(2), [ids[1]], "맥이 닫히면 다음 건을 띄우지 않는다")
+  assert.deepEqual(calls.slice(2), [ids[1]], "메모리가 모자라면 다음 건을 띄우지 않는다")
   const [left] = launchWaits(repo)
   assert.equal(left.id, ids[2])
-  assert.deepEqual([left.lastTry?.cause, left.lastTry?.reason], ["closed", "CPU 여유 5%, 메모리 free 50%"])
+  assert.deepEqual([left.lastTry?.cause, left.lastTry?.reason], ["closed", "메모리 여유를 기다린다(free 10%, 기준 35%)"])
 })
 
 test("30분 대기 알림은 막는 것을 적는다", async () => {
-  process.env.ORCH_CAPACITY_FORCE = "cpu"
+  process.env.ORCH_CAPACITY_FORCE = "memory"
   const a = await admitLaunch(repo, request("a"))
   const b = await admitLaunch(repo, request("b"))
   assert.ok("id" in a && "id" in b)
@@ -372,12 +372,12 @@ test("30분 대기 알림은 막는 것을 적는다", async () => {
     },
   })
   assert.equal(notices.length, 2)
-  assert.match(notices[0], new RegExp(`^LAUNCH-WAIT-LONG worker 띄우기 대기 30분 ${a.id} .*\\n막는 것: CPU 여유`))
-  assert.match(notices[1], new RegExp(`\\n막는 것: 이 저장소에 먼저 등록한 요청 ${a.id}\\(마지막 이유: CPU 여유`))
+  assert.match(notices[0], new RegExp(`^LAUNCH-WAIT-LONG worker 띄우기 대기 30분 ${a.id} .*\\n막는 것: 메모리 여유`))
+  assert.match(notices[1], new RegExp(`\\n막는 것: 이 저장소에 먼저 등록한 요청 ${a.id}\\(마지막 이유: 메모리 여유`))
 })
 
 test("이번 틱에 띄운 실행은 프로세스가 끝나고 결과 처리가 남았어도 유실로 보지 않고 결과를 알린다", async () => {
-  process.env.ORCH_CAPACITY_FORCE = "cpu"
+  process.env.ORCH_CAPACITY_FORCE = "memory"
   const a = await admitLaunch(repo, request("a"))
   const b = await admitLaunch(repo, request("b"))
   assert.ok("id" in a && "id" in b)
@@ -409,7 +409,7 @@ test("이번 틱에 띄운 실행은 프로세스가 끝나고 결과 처리가 
 })
 
 test("다음 항목을 띄우는 사이 앞 실행이 끝나 선점만 남으면 다음 항목은 실패하지 않고 다시 대기한다", async () => {
-  process.env.ORCH_CAPACITY_FORCE = "cpu"
+  process.env.ORCH_CAPACITY_FORCE = "memory"
   const a = await admitLaunch(repo, request("a"))
   const b = await admitLaunch(repo, request("b"))
   assert.ok("id" in a && "id" in b)

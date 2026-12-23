@@ -523,7 +523,7 @@ test("PR 줄이 있는 항목은 틱이 열린 PR 의 상태를 줄에 적고, �
     subjects()
       .filter((subject) => /PR|옛 줄/.test(subject))
       .map((subject) => subject.replace(/: .*/, "")),
-    ["STEP-READY feat ask PR1 저장", "STEP-READY feat ask PR3 알림", "BOARD-PR-ROW-KEPT feat 옛 줄 #102"],
+    ["STEP-READY feat auto PR1 저장", "STEP-READY feat auto PR3 알림", "BOARD-PR-ROW-KEPT feat 옛 줄 #102"],
   )
   const rows = () => (JSON.parse(readFileSync(join(c.repo, ".orch/board.json"), "utf8")).items[0]["pr-rows"] as Json[]).map((one) => [one.id, one.status, one.wait ?? null])
   assert.deepEqual(

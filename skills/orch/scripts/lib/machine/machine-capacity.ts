@@ -1,4 +1,5 @@
-// 맥이 새 일을 받을 수 있는지(열림, 닫힘)를 판단한다. 맥 공용 검사 대기열(slot/heavy-slot.ts)과 worker 띄우기(lib/launch/launch-queue.ts)가 함께 쓴다.
+// 맥의 CPU 여유와 메모리를 재고, 새 검사를 받을 수 있는지(열림, 닫힘)를 판단한다. 맥 공용 검사 대기열(slot/heavy-slot.ts)이 열림과 닫힘을 쓴다.
+// worker 띄우기(lib/launch/launch-queue.ts, loop/steps/launch-queue.ts)는 같은 측정값을 쓰되 열림과 닫힘 대신 launchBlock 으로 판단한다.
 // 스펙: docs/features/orch/machine-load/spec.md 「맥 상태 판단」. 설계: docs/features/orch/machine-load/design.md 「맥 상태」.
 //
 // 지표
@@ -31,6 +32,9 @@
 //     상주 루프처럼 몇 분 간격으로만 불러도 열릴 수 있게 하려는 것이다. 이때 log.jsonl 줄에 shortCheck: true 가 붙는다.
 //     남은 표본이 있으면 짧은 측정 없이 60초 창을 기다린다. 대기열 잠금(queue.lock) 안에서 부르지 않는다.
 //     메모리를 읽지 못하면 메모리 free 를 0 으로 보아 닫힌다.
+// launchBlock(observed)
+//     worker 를 띄우지 못하는 이유 한 줄. 띄울 수 있으면 null 이다. 메모리 free 가 MEM(35) 미만이면 기다린다.
+//     CPU 여유는 머신 설정 capacity.launch_cpu 가 있을 때만 보고, 그 값 미만이면 기다린다(스펙 DECISION39).
 // reserveWorker(deps)
 //     맥 전체 worker 상한과 증원 간격(머신 설정 capacity.grow_interval_sec, 기본 120초)을 확인하고 Orca 목록에 반영되기 전까지 한 자리를 예약한다.
 //     증원 간격은 증원 예약을 잡은 시각(시작했으면 시작 시각)부터 센다. 준비가 길어도 간격이 지나면 다음 증원을 받는다(받은 요청 99).
@@ -48,7 +52,7 @@ import { machineDir } from "./machine.ts"
 import { ConfigError } from "../../core/config.ts"
 import { DEFAULT_CLOSE_CPU, DEFAULT_OPEN_CPU } from "../../core/machine-config.ts"
 import { describeWaiter, earlierWaiter, type WaitCause } from "./launch-turn.ts"
-import { cpuLimits, growIntervalSec, workerMax } from "./machine-config.ts"
+import { cpuLimits, growIntervalSec, launchCpu, workerMax } from "./machine-config.ts"
 import { readMemory } from "./memory.ts"
 import { allWorkers, LookupError, rowHandles, type WorkerRow } from "../cleanup/ownership.ts"
 import { identity } from "../process.ts"
@@ -94,12 +98,17 @@ function configCpu(): { open: number | undefined; close: number | undefined } {
   }
 }
 
+// 메모리 free 기준(%). 검사 대기열과 worker 띄우기가 같은 값을 쓴다
+function memLimit(): number {
+  return threshold("ORCH_CAPACITY_MEM", 35)
+}
+
 export function thresholds() {
   const config = configCpu()
   return {
     openCpu: threshold("ORCH_CAPACITY_OPEN_CPU", config.open ?? DEFAULT_OPEN_CPU),
     closeCpu: threshold("ORCH_CAPACITY_CLOSE_CPU", config.close ?? DEFAULT_CLOSE_CPU),
-    mem: threshold("ORCH_CAPACITY_MEM", 35),
+    mem: memLimit(),
   }
 }
 
@@ -282,6 +291,15 @@ export function describe(o: Observed): string {
   return `CPU 여유 ${o.cpuIdlePct}%, 메모리 free ${o.memFreePct}%`
 }
 
+// worker 띄우기를 막는 이유. 열림과 닫힘을 보지 않아 CPU 로 닫힌 맥에서도 메모리가 넉넉하면 null 이다
+export function launchBlock(o: Observed): string | null {
+  const mem = memLimit()
+  if (o.memFreePct < mem) return `메모리 여유를 기다린다(free ${o.memFreePct}%, 기준 ${mem}%)`
+  const cpu = launchCpu()
+  if (cpu !== undefined && o.cpuIdlePct < cpu) return `머신 설정 capacity.launch_cpu 의 CPU 여유를 기다린다(여유 ${o.cpuIdlePct}%, 기준 ${cpu}%)`
+  return null
+}
+
 // worker 는 검사와 다른 잠금과 시각을 쓴다. 시작 명령을 기다리는 동안에는 잠금 대신 예약 파일이 한 자리를 잡는다.
 // WORKER_START_MS 는 시작 예약이 Orca 목록에 보이기를 기다리는 시간이다. 증원 간격(머신 설정 capacity.grow_interval_sec, 기본 120초)과 따로 둔다.
 const WORKER_START_MS = 120_000
@@ -341,8 +359,8 @@ export async function reserveWorker(
     }
   }
   const max = workerMax()
-  const observed = await (deps.observe ?? observe)()
-  if (!observed.open) return { reason: describe(observed), cause: "closed" }
+  const blocked = launchBlock(await (deps.observe ?? observe)())
+  if (blocked) return { reason: blocked, cause: "closed" }
   // 일반 요청은 양보 여부를 먼저 확인해 다른 저장소의 잠금 경쟁을 줄인다.
   // 교체는 실제로 이어 쓸 자리가 있는지 Orca 목록을 확인한 뒤 차례를 정한다.
   const ahead = !deps.replaceTerminal && !deps.reuseTerminal && deps.turn ? earlierWaiter(deps.turn, clock()) : null
