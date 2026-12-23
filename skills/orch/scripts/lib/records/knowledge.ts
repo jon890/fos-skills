@@ -185,8 +185,8 @@ export function setStatus(repo: string, id: string, next: "뺌" | "넘김", note
     if (c.status === null) return { ok: false, reason: `${id} 의 상태를 모른다: ${c.values["상태"] ?? ""}` }
     const count = c.status === "후보" && kindOf(c) !== "저장소 문서" ? selfFactCount(repo, c) : null
     if (count === null && !canSet(c, next)) return { ok: false, reason: `${id} 는 ${c.values["상태"]} 에서 ${next} 로 바꿀 수 없다` }
-    // 뺌 은 지금 카드에 보인 사실까지 모두 빼겠다는 결정이라 승인받거나 처리한 수로 나누지 않는다. 묶은 뒤에 더해진 사실만 나눈다
-    const dropped = next === "뺌" && count !== null ? Math.max(count, bundledCount(repo, c.id)) : count
+    // 뺌 은 지금 카드에 보인 사실까지 모두 빼겠다는 결정이라 승인받거나 처리한 수로 나누지 않는다. 직접 처리할 본문이 있으면 카드에 보이지 않은 사실만 새 후보로 남긴다
+    const dropped = next === "뺌" && count !== null ? Math.max(count, carriedCount(repo, c.id)) : count
     const shown = dropped ?? (next === "넘김" && c.status === "후보" && kindOf(c) === "저장소 문서" ? approvedDocCount(repo, c.id) : null)
     if (shown !== null) c = splitExtra(dir, c, shown)
     const value = `${next}: ${note}`
@@ -952,9 +952,10 @@ function approvedDocCount(repo: string, id: string): number | null {
   }
 }
 
-// 묶음 카드에 보인 그 후보의 사실 수 가운데 가장 많은 것
-function bundledCount(repo: string, id: string): number {
-  return Math.max(0, ...Object.values(readKnowledgeState(repo).days).map((day) => day.candidates[id] ?? 0))
+// 보드에 올린 카드에 보인 그 후보의 사실 수 가운데 가장 많은 것. 다시 묶기만 하고 올리지 않은 카드의 사실은 사용자가 보지 못했으므로 세지 않는다
+function carriedCount(repo: string, id: string): number {
+  const shown = Object.values(readKnowledgeState(repo).days).flatMap((day) => [day.legacy?.candidates, ...Object.values(day.bindings ?? {}).map((binding) => binding.snapshot.candidates)])
+  return Math.max(0, ...shown.map((candidates) => candidates?.[id] ?? 0))
 }
 
 // 직접 처리 결과를 적을 때 본문에 포함됐던 사실만 닫을 수 있게 한다.

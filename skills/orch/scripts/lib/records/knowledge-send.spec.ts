@@ -791,6 +791,35 @@ describe("다시 묶은 날의 승인 범위", () => {
     )
   })
 
+  test("다시 묶기만 하고 카드를 올리지 않은 사실은 뺄 때 함께 닫지 않는다", async () => {
+    const id = add("배포 절차")
+    rebundle()
+    await chat(card(DAY, "첫 카드", "open"))
+    add("배포 절차", { fact: "둘째 사실" })
+    rebundle()
+    assert.equal(setStatus(repo, id, "뺌", "중복").ok, true)
+    assert.doesNotMatch(text(id), /둘째 사실/)
+    rebundle()
+    const [left] = Object.keys(readKnowledgeState(repo).days[`${DAY}-2`].candidates)
+    assert.match(text(left), /둘째 사실/)
+  })
+
+  test("확인본 기록이 없는 옛 카드로 승인받아 직접 처리한 결과도 적는다", async () => {
+    const id = add("배포 절차")
+    rebundle()
+    const version = card(DAY, "옛 카드", "open")
+    const state = readKnowledgeState(repo)
+    delete state.days[DAY].bindings
+    delete state.days[DAY].snapshot
+    writeState(repo, state)
+    add("배포 절차", { fact: "둘째 사실" })
+    bundleStep(repo, { now: NOW, rebuild: true, out: () => {}, warn: () => {} })
+    updateApprovals(repo, (file) => ({ file: { ...file, entries: file.entries.map((entry) => ({ ...entry, state: "approved" as const })) }, result: null }))
+    assert.match((await send(self(), { version })).lines[0], /^KNOWLEDGE-SELF /)
+    assert.equal(setStatus(repo, id, "넘김", "PR").ok, true)
+    assert.doesNotMatch(text(id), /둘째 사실/)
+  })
+
   test("채팅으로 승인한 뒤 새 카드도 승인받았으면 새 카드에 보인 사실까지 승인된 것으로 본다", async () => {
     add("배포 절차")
     const doc = docFact("첫 사실")
