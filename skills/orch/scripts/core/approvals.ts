@@ -4,6 +4,9 @@ import { isObject } from "./json.ts"
 export type ApprovalKind = "post" | "spec" | "step" | "real" | "command"
 export type ApprovalState = "open" | "approved" | "used" | "revise" | "declined" | "cancelled" | "replaced"
 export type Press = { action: "approve" | "revise" | "decline"; terminal: string | null; origin: string; at: string; nonce: string }
+// Markdown 원문을 HTML 로 바꿔 보이는 카드는 path, sha256 이 HTML 이고 source 가 원문이다. 같은 내용인지는 원문으로 가른다
+export type Preview = { path: string; sha256: string; source?: { path: string; sha256: string } }
+export const contentSha = (preview: Preview | null | undefined) => preview?.source?.sha256 ?? preview?.sha256
 export type Approval = {
   id: string
   version: number
@@ -12,7 +15,7 @@ export type Approval = {
   state: ApprovalState
   run: string
   terminal: string | null
-  preview: { path: string; sha256: string } | null
+  preview: Preview | null
   item: string | null
   step: number | null
   then: string | null
@@ -103,7 +106,11 @@ function isApproval(v: unknown): v is Approval {
     (v.closedAt === null || date(v.closedAt)) &&
     (v.declineHandledAt == null || date(v.declineHandledAt)) &&
     (v.state !== "declined" || (v.kind === "post" && date(v.closedAt) && isObject(v.press) && v.press.action === "decline")) &&
-    (v.preview === null || (isObject(v.preview) && text(v.preview.path) && text(v.preview.sha256))) &&
+    (v.preview === null ||
+      (isObject(v.preview) &&
+        text(v.preview.path) &&
+        text(v.preview.sha256) &&
+        (v.preview.source === undefined || (isObject(v.preview.source) && text(v.preview.source.path) && text(v.preview.source.sha256))))) &&
     (v.real === null || (isObject(v.real) && ["target", "change", "rollback"].every((k) => text((v.real as Record<string, unknown>)[k])))) &&
     (v.press === null ||
       (isObject(v.press) && ["approve", "revise", "decline"].includes(String(v.press.action)) && nullableText(v.press.terminal) && text(v.press.origin) && date(v.press.at) && text(v.press.nonce))) &&
@@ -162,7 +169,7 @@ export function applyAdd(file: ApprovalFile, input: AddInput, now: Date): AddRes
   if (open) {
     if (open.kind !== input.kind) {
       if (!input.replaceKind) return { file, error: "kind", openKind: open.kind }
-    } else if (!input.replace && (open.title !== input.title || open.preview?.sha256 !== input.preview?.sha256)) {
+    } else if (!input.replace && (open.title !== input.title || contentSha(open.preview) !== contentSha(input.preview))) {
       return { file, error: "content", openKind: open.kind }
     }
   }

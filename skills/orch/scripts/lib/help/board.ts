@@ -171,7 +171,7 @@ export const APPROVAL_GUIDE = `승인받고 실행하기
 
 const APPROVAL_ADD_OPTIONS: [string, string][] = [
   ["--title, --kind", "필수"],
-  ["--preview", "command 외 필수. post 는 content-preview 가 만든 HTML"],
+  ["--preview", "command 외 필수. post 는 content-preview 가 만든 HTML. .md 는 HTML 로 만들어 연결한다"],
   ["--item, --step", "step 종류 필수"],
   ["--target, --change, --rollback", "real 종류 필수"],
   ["--command", "command 종류 필수"],

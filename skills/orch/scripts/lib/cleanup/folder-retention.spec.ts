@@ -114,6 +114,13 @@ test("누른 지 3일이 지난 승인됨과 고쳐 달라 카드는 닫힌 카�
   )
 })
 
+test("HTML 로 만든 열린 카드는 previews 바로 아래의 원문도 오래됐다고 옮기지 않는다", () => {
+  const source = file("plan.md", 100)
+  const html = file("approval-0123456789ab.html", 100)
+  const entry = { ...card("plan", "open", html), preview: { path: html, sha256: "x", source: { path: source, sha256: "y" } } }
+  assert.deepEqual(rels(previewCandidates(dir, [entry], new Map(), new Set(), host)), [])
+})
+
 test("승인 파일을 다른 저장소와 함께 쓰면 이 저장소 previews 밖의 미리보기를 가진 카드는 이 저장소의 보존 기간으로 닫지 않는다", () => {
   const mine = file("item-mine/body.md", 0)
   const otherRoot = mkdtempSync(join(tmpdir(), "folder-retention-other-"))

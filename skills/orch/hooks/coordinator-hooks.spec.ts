@@ -1015,7 +1015,7 @@ describe("require-spec-line", () => {
 })
 
 describe("hooks.json", () => {
-  test("워크트리 만들기는 60초, Bash 진입점은 15초, 나머지 hook 은 10초이고 Bash 규칙은 따로 등록하지 않는다", async () => {
+  test("워크트리 만들기는 60초, Bash 진입점은 15초, 스펙 승인 카드는 90초, 나머지 hook 은 10초이고 Bash 규칙은 따로 등록하지 않는다", async () => {
     const config = JSON.parse(readFileSync(join(HOOKS, "hooks.json"), "utf8"))
     // 이벤트 종류와 관계없이 등록된 command 훅을 함께 본다
     const hooks: { command: string; timeout: number }[] = Object.values(config.hooks as Record<string, { hooks: unknown[] }[]>)
@@ -1032,8 +1032,9 @@ describe("hooks.json", () => {
         continue
       }
       assert.ok(entry, `${script} 를 부르는 명령이 없다: ${hooks.map((h) => h.command).join("\n")}`)
+      // 스펙 승인 카드는 worker 판정 조회가 10초를 넘긴 적이 있어(lib/board/approvals.ts 의 WORKER_LOOKUP_MS) 90초다
       // orca worktree create 의 45초가 지난 뒤 git 폴백이 끝나게 WorktreeCreate 만 60초다
-      const timeouts: Record<string, number> = { "worktree-create.ts": 60, "bash-gate.ts": 15 }
+      const timeouts: Record<string, number> = { "worktree-create.ts": 60, "bash-gate.ts": 15, "spec-approval-card.ts": 90 }
       assert.equal(entry.timeout, timeouts[script] ?? 10, script)
     }
     for (const h of hooks) {

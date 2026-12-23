@@ -89,6 +89,12 @@ export function previewSha(file: string): string | null {
 // 함께 복사할 본문 파일의 한도. content-preview 의 본문(body.md)은 몇 KB 라, 넘는 파일은 본문이 아니라고 보고 남긴다
 export const BODY_COPY_MAX_BYTES = 1024 * 1024
 export const BODY_COPY_MAX_FILES = 20
+// 카드가 지금도 누른 것과 같은지 재는 해시. 원문을 함께 둔 카드는 원문이 바뀌어도 바뀐 것으로 본다
+export function intactSha(preview: { path: string; source?: { path: string; sha256: string } }): string | null {
+  if (preview.source && previewSha(preview.source.path) !== preview.source.sha256) return null
+  return previewSha(preview.path)
+}
+
 export type KeptPreview = { path: string; sha256: string; copied: string[]; skipped: string[] }
 // 승인 대기가 며칠 열려 있어도 미리보기가 남게 한다. 세션 임시 폴더는 재부팅에 비워진다(2026-12-03).
 // previews 폴더 밖의 미리보기는 <previews>/<id>/<내용 해시 앞 12자리>/ 에 복사하고, 같은 폴더의 *.md 본문도 함께 복사한다.

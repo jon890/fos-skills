@@ -106,6 +106,20 @@ function fixture() {
   ]
   return { root, preview, env, file, fake, read, write, run, orch, add, approve, register, unbound, clean: () => rmSync(root, { recursive: true, force: true }) }
 }
+test("spec.md 를 --then 없이 spec 카드로 올리면 승인 뒤 할 일을 채우고, 준 값과 다른 미리보기는 그대로 둔다", async () => {
+  const f = fixture()
+  const spec = join(f.root, "docs/features/demo/spec.md")
+  mkdirSync(join(f.root, "docs/features/demo"), { recursive: true })
+  writeFileSync(spec, "# 데모\n")
+  const add = (id: string, preview: string, extra: string[] = []) => f.run(["add", id, "--title", "제목", "--kind", "spec", "--preview", preview, "--run", "R", ...extra])
+  assert.equal((await add("filled", spec)).code, 0)
+  assert.equal((await add("given", spec, ["--then", "직접 적은 일"])).code, 0)
+  assert.equal((await add("html", f.preview)).code, 0)
+  const then = Object.fromEntries(f.read().entries.map((entry) => [entry.id, entry.then]))
+  assert.ok(then.filled?.startsWith(`${spec} 제목 아래에 \`확인: YYYY-MM-DD\``), then.filled ?? "")
+  assert.equal(then.given, "직접 적은 일")
+  assert.equal(then.html, null)
+})
 test("finish.board 가 다른 루트의 보드를 가리키면 승인 카드를 그 루트의 승인 파일에 올리고 거두고 조회한다", async () => {
   const f = fixture()
   const board = realpathSync(mkdtempSync(join(tmpdir(), "approval-board-")))
@@ -548,6 +562,72 @@ test("post 가 아닌 종류는 표지 없는 미리보기도 그대로 받는�
       assert.equal(result.code, 0, result.err)
       assert.match(result.out, new RegExp(`^APPROVAL-ADD ${kind} ${kind} \\d+$`))
     }
+  } finally {
+    f.clean()
+  }
+})
+test("직접 올린 .md 카드는 종류와 상관없이 HTML 을 연결하고, check 는 HTML 과 원문이 모두 그대로일 때만 통과한다", async () => {
+  const f = fixture()
+  try {
+    const plan = join(f.root, ".orch/previews/demo/plan.md")
+    writeFileSync(plan, "# 직접 쓴 계획\n\n본문 {{TITLE}} 그대로\n")
+    for (const [id, kind, extra] of [
+      ["a", "spec", []],
+      ["b", "step", ["--item", "item", "--step", "2"]],
+    ] as const) {
+      const result = await f.run(["add", id, "--title", "제목 <1>", "--kind", kind, "--preview", plan, "--run", "R", ...extra])
+      assert.equal(result.code, 0, result.err)
+    }
+    for (const entry of f.read().entries) {
+      const html = readFileSync(entry.preview!.path, "utf8")
+      assert.ok(entry.preview!.path.endsWith(".html"), entry.preview!.path)
+      assert.equal(entry.preview!.source!.path, plan)
+      assert.ok(html.includes("본문 {{TITLE}} 그대로"))
+      assert.ok(html.includes("제목 &lt;1&gt;"))
+      assert.ok(!html.includes("GitHub 미리보기"))
+    }
+    // 같은 원문을 다시 올리면 내용이 다르다고 거절하지 않는다
+    assert.equal((await f.run(["add", "a", "--title", "제목 <1>", "--kind", "spec", "--preview", plan, "--run", "R"])).code, 0)
+    f.approve()
+    const approved = f.read().entries.at(-1)!
+    assert.equal((await f.run(["check", "a", "--peek"])).out, "APPROVAL-OK a")
+    writeFileSync(plan, "# 고친 계획\n")
+    const changed = await f.run(["check", "a", "--peek"])
+    assert.equal(changed.code, 1)
+    assert.match(changed.err + changed.out, /미리보기가 바뀜/)
+    writeFileSync(plan, "# 직접 쓴 계획\n\n본문 {{TITLE}} 그대로\n")
+    writeFileSync(approved.preview!.path, "<html></html>")
+    const shell = await f.run(["check", "a", "--peek"])
+    assert.match(shell.err + shell.out, /미리보기가 바뀜/)
+  } finally {
+    f.clean()
+  }
+})
+test("스크립트, 주석, raw HTML 이 든 .md 는 본문이 잘리거나 사라지지 않게 글자로 담는다", async () => {
+  const f = fixture()
+  try {
+    const plan = join(f.root, ".orch/previews/demo/plan.md")
+    writeFileSync(plan, "# 계획\n\n`<!--` 와 `<script>` 를 설명한다. </script> add <id> <!-- 메모 -->\n")
+    const result = await f.run(["add", "a", "--title", "제목", "--kind", "spec", "--preview", plan, "--run", "R"])
+    assert.equal(result.err, "")
+    const html = readFileSync(f.read().entries[0].preview!.path, "utf8")
+    assert.ok(html.includes("add &lt;id&gt; &lt;!-- 메모 --&gt;"))
+    assert.ok(!html.includes("<!-- 메모"))
+    assert.match(html, /<textarea id="src" hidden>\n# 계획/)
+    assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/)
+  } finally {
+    f.clean()
+  }
+})
+test("HTML 로 만들지 못하는 .md 는 원문을 연결해 카드를 올리고 이유를 stderr 에 낸다", async () => {
+  const f = fixture()
+  try {
+    const plan = join(f.root, ".orch/previews/demo/plan.md")
+    writeFileSync(plan, `# 계획\n\n${"가".repeat(400_000)}\n`)
+    const result = await f.run(["add", "a", "--title", "제목", "--kind", "spec", "--preview", plan, "--run", "R"])
+    assert.equal(result.code, 0, result.err)
+    assert.equal(result.err, "미리보기를 HTML 로 만들지 못해 원문을 연결했다: 본문이 1MB 를 넘는다")
+    assert.deepEqual(f.read().entries[0].preview, { path: plan, sha256: previewSha(plan) })
   } finally {
     f.clean()
   }
