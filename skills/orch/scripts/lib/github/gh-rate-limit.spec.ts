@@ -100,6 +100,8 @@ test("인증 주체 식별자는 토큰이 다르면 다르고 토큰 원문을 
   assert.notEqual(one, accountKey({ GH_TOKEN: "secret-two" }))
   assert.notEqual(one, accountKey({ GH_CONFIG_DIR: "/other" }))
   assert.equal(one, accountKey({ GH_TOKEN: "secret-one", PATH: "/bin" }))
+  assert.notEqual(accountKey({}), accountKey({ XDG_CONFIG_HOME: "/other" }), "로그인 정보를 다른 곳에서 읽으면 다른 주체다")
+  assert.equal(accountKey({ GH_CONFIG_DIR: "/a" }), accountKey({ GH_CONFIG_DIR: "/a", XDG_CONFIG_HOME: "/other" }))
   assert.doesNotMatch(one, /secret/)
 })
 

@@ -1,6 +1,6 @@
 // 남은 GitHub 한도로 자동 대기를 늦추는 배수(gh.ts 의 ghBudgetSlowdown)를 메모리 모델로 본다. 실제 GitHub 는 부르지 않는다
 import assert from "node:assert/strict"
-import { mkdirSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { TestContext } from "node:test"
@@ -15,18 +15,20 @@ const NOW = Date.now()
 const RESET = Math.floor(NOW / 1000) + 1800
 
 // 한도 표시와 같이 ORCH_GH_CACHE=0 이면 읽지 않으므로, 이 테스트 동안만 켜고 공유 파일은 임시 orch 폴더에 둔다
-function setup(t: TestContext, cache = "1"): string {
+function setup(t: TestContext, cache = "1", machine?: string): string {
   const root = tempDir("gh-slowdown-", t)
   const repo = join(root, "repo")
   mkdirSync(repo)
-  const saved = { cache: process.env.ORCH_GH_CACHE, dir: process.env.ORCH_DIR, host: process.env.GH_HOST }
+  const saved = { cache: process.env.ORCH_GH_CACHE, dir: process.env.ORCH_DIR, machine: process.env.ORCH_MACHINE_DIR, host: process.env.GH_HOST }
   process.env.ORCH_GH_CACHE = cache
   process.env.ORCH_DIR = join(root, "orch")
+  process.env.ORCH_MACHINE_DIR = machine ?? join(root, "machine")
   process.env.GH_HOST = "github.com"
   t.after(() => {
     for (const [name, value] of [
       ["ORCH_GH_CACHE", saved.cache],
       ["ORCH_DIR", saved.dir],
+      ["ORCH_MACHINE_DIR", saved.machine],
       ["GH_HOST", saved.host],
     ] as const) {
       if (value === undefined) delete process.env[name]
@@ -59,6 +61,32 @@ test("남은 GraphQL 한도가 20% 미만이면 4배를 돌려주고, 1분 안�
     ghBudgetSlowdown(repo, NOW + 61_000)
     assert.equal(reads(memory), 2, "1분이 지났는데 한도를 다시 읽지 않았다")
   })
+})
+
+test("다른 저장소가 1분 안에 읽은 남은 한도를 나눠 쓰고, 다른 계정과 다른 호스트는 따로 읽는다", (t) => {
+  const machine = tempDir("gh-slowdown-machine-", t)
+  const token = process.env.GH_TOKEN
+  t.after(() => {
+    if (token === undefined) delete process.env.GH_TOKEN
+    else process.env.GH_TOKEN = token
+  })
+  const low = { rateLimits: { graphql: { remaining: 600, limit: 5000, reset: RESET } }, rateLimitHeaders: { core: { remaining: 4000, limit: 5000, reset: RESET } } }
+  const first = new MemoryGitHub(low)
+  const one = setup(t, "1", machine)
+  inMemory(first, () => assert.equal(ghBudgetSlowdown(one, NOW).factor, 4))
+
+  const two = setup(t, "1", machine)
+  const second = new MemoryGitHub(low)
+  inMemory(second, () => assert.equal(ghBudgetSlowdown(two, NOW + 1000).factor, 4))
+  assert.equal(second.calls.length, 0, "같은 계정의 남은 한도를 다시 읽었다")
+
+  process.env.GH_TOKEN = "another-account"
+  inMemory(second, () => ghBudgetSlowdown(two, NOW + 1000))
+  assert.equal(reads(second), 1, "다른 계정이 앞 계정의 값을 썼다")
+  process.env.GH_HOST = "ghe.example.com"
+  inMemory(second, () => ghBudgetSlowdown(two, NOW + 1000))
+  assert.equal(reads(second), 2, "다른 호스트가 앞 호스트의 값을 썼다")
+  assert.doesNotMatch(readFileSync(join(machine, "github", "budget.json"), "utf8"), /another-account/)
 })
 
 test("한도가 넉넉하면 지금 간격(배수 1)이다", (t) => {

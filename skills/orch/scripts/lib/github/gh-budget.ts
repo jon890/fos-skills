@@ -10,7 +10,7 @@ import type { RunResult } from "../proc.ts"
 import { runDeadlineLeft } from "../proc.ts"
 import { isObject } from "../../core/json.ts"
 import { ghCaller } from "./gh-caller.ts"
-import { activeMark, exemptFromMark, headerResetAt, headerResource, markUntil, rateLimitedLine, rateLimitedResult, rateLimitOutput, readMarks, recordMark } from "./gh-rate-limit.ts"
+import { activeMark, exemptFromMark, headerResetAt, headerResource, machineGhDir, markUntil, rateLimitedLine, rateLimitedResult, rateLimitOutput, readMarks, recordMark } from "./gh-rate-limit.ts"
 import type { RateLimitedResult } from "./gh-rate-limit.ts"
 
 function digest(value: unknown): string {
@@ -104,11 +104,7 @@ export function queuePollSeconds(attempt: number, min = 60, max = 300, expectedL
 type Entry = { expires: number; fetched?: number; generation: string; result: RunResult }
 const roots = new Map<string, string>()
 
-// 저장소의 gh 상태 폴더(orch 작업 폴더의 state/gh). 캐시, 기록, 한도 표시가 함께 쓴다
-export function ghStateRoot(repo: string): string {
-  return cacheRoot(repo)
-}
-
+// 저장소의 gh 상태 폴더(orch 작업 폴더의 state/gh). 캐시와 기록을 둔다
 function cacheRoot(repo: string): string {
   const key = JSON.stringify([repo, process.env.ORCH_DIR])
   let root = roots.get(key)
@@ -237,7 +233,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       }
     }
     // 실행하지 않을 쓰기는 캐시를 비우지 않는다. 비우면 표시가 풀릴 때까지 캐시로 답하던 조회까지 실패한다
-    const mark = limit ? activeMark(readMarks(root), limit.account, limit.host, limit.resource, Date.now()) : null
+    const mark = limit ? activeMark([...readMarks(machineGhDir()), ...readMarks(root)], limit.account, limit.host, limit.resource, Date.now()) : null
     if (mark) {
       limited = true
       return (result = rateLimitedResult(mark))
@@ -308,6 +304,9 @@ function markRateLimit(root: string, limit: NonNullable<BudgetOptions["limit"]>,
   const now = Date.now()
   const resource = headerResource(text) ?? limit.resource
   const until = markUntil(headerResetAt(text, now) ?? limit.resetLookup?.(resource), now)
-  recordMark(root, { account: limit.account, host: limit.host, resource, until, at: now }, now)
+  const mark = { account: limit.account, host: limit.host, resource, until, at: now }
+  recordMark(machineGhDir(), mark, now)
+  // 저장소 파일만 읽는 옛 버전의 프로세스도 같은 시각까지 쉬게 한다
+  recordMark(root, mark, now)
   return { ...result, stderr: `${rateLimitedLine(until)}\n${result.stderr}`, rateLimitedUntil: until }
 }

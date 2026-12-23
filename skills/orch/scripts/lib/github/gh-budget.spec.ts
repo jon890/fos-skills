@@ -450,6 +450,7 @@ test("한도 초과를 받으면 초기화 시각까지 같은 자원 호출을 
   const repo = mkdtempSync(join(tmpdir(), "gh-rate-limit-budget-"))
   const saved = {
     ORCH_DIR: process.env.ORCH_DIR,
+    ORCH_MACHINE_DIR: process.env.ORCH_MACHINE_DIR,
     ORCH_GH_CACHE: process.env.ORCH_GH_CACHE,
     ORCH_GH_CACHE_TTL_SECONDS: process.env.ORCH_GH_CACHE_TTL_SECONDS,
     ORCH_GH_CALLER: process.env.ORCH_GH_CALLER,
@@ -463,6 +464,7 @@ test("한도 초과를 받으면 초기화 시각까지 같은 자원 호출을 
   })
   process.env.ORCH_DIR = join(repo, ".orch")
   process.env.ORCH_GH_CACHE = "1"
+  process.env.ORCH_MACHINE_DIR = join(repo, "machine")
   process.env.ORCH_GH_CALLER = "queue reserve"
   delete process.env.ORCH_GH_CACHE_TTL_SECONDS
   const reset = Date.now() + 20 * 60_000
@@ -568,6 +570,44 @@ test("한도 초과를 받으면 초기화 시각까지 같은 자원 호출을 
   calls = 0
   view("GraphQL: API rate limit already exceeded\n")
   assert.equal(calls, 1, "캐시를 끄면 한도 표시도 쓰지 않는다")
+})
+
+test("한 저장소가 받은 한도 초과 표시를 같은 계정의 다른 저장소가 나눠 쓰고 다른 계정과 다른 호스트에는 번지지 않는다", (t) => {
+  const top = mkdtempSync(join(tmpdir(), "gh-rate-limit-shared-"))
+  const keys = ["ORCH_DIR", "ORCH_MACHINE_DIR", "ORCH_GH_CACHE"]
+  const saved = keys.map((key) => [key, process.env[key]] as const)
+  t.after(() => {
+    rmSync(top, { recursive: true, force: true })
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  process.env.ORCH_GH_CACHE = "1"
+  process.env.ORCH_MACHINE_DIR = join(top, "machine")
+  const reset = Date.now() + 20 * 60_000
+  const call = (name: string, who: { account?: string; host?: string }, stderr = "") => {
+    process.env.ORCH_DIR = join(top, name, ".orch")
+    let ran = false
+    const limit = { account: "me", host: "github.com", resource: "graphql", resetLookup: () => reset, ...who }
+    const execute = () => {
+      ran = true
+      return { code: stderr ? 1 : 0, stdout: "", stderr, timedOut: false }
+    }
+    const result = budgetGh(["pr", "view", "7", "--json", "state"], join(top, name), [name, who], execute, { limit, passthrough: true })
+    return { ran, until: result.rateLimitedUntil }
+  }
+  assert.equal(call("one", {}, "GraphQL: API rate limit already exceeded\n").until, reset)
+  assert.deepEqual(call("two", {}), { ran: false, until: reset }, "같은 계정인데 다른 저장소가 다시 불렀다")
+  assert.equal(call("two", { account: "other" }).ran, true, "다른 계정까지 막았다")
+  assert.equal(call("two", { host: "ghe.example.com" }).ran, true, "다른 호스트까지 막았다")
+
+  // 옛 버전은 저장소 파일만 읽고 쓴다. 새 버전은 그 파일에도 적고, 거기에만 있는 표시도 지킨다
+  const local = join(top, "one", ".orch/state/gh/rate-limit.json")
+  assert.equal(JSON.parse(readFileSync(local, "utf8"))[0].until, reset)
+  rmSync(join(top, "machine"), { recursive: true })
+  assert.equal(call("one", {}).ran, false, "옛 버전이 적은 저장소 표시를 무시했다")
+  assert.equal(call("two", {}).ran, true)
 })
 
 test("호출 기록의 REST 종류에는 저장소 이름, 번호, 질의 값, 브랜치 이름이 남지 않는다", () => {
