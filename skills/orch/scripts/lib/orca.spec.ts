@@ -78,10 +78,12 @@ describe("orca", () => {
 })
 
 describe("orcaJson 의 실패 이유", () => {
-  test("Orca 의 오류 코드와 이유를 앞에 두고 보낸 글은 싣지 않는다", () => {
-    const got = orcaJson(["refused", "--subject", "제목 글", "--body", "첫 줄\n둘째 줄", "--to", "run:r"])
+  test("Orca 의 오류 코드와 이유를 맨 앞에 두어 여러 줄 본문 뒤에서 잘리지 않고, 보낸 글도 그대로 남는다", () => {
+    const got = orcaJson(["refused", "--body", "첫 줄\n둘째 줄"])
     assert.equal(got.ok, false)
-    assert.equal(got.ok ? "" : got.error, "orca refused --subject <글> --body <글> --to run:r 가 종료 코드 1 로 끝났다: invalid_argument: Unknown flag --long")
+    const error = got.ok ? "" : got.error
+    assert.equal(error.split("\n")[0], "invalid_argument: Unknown flag --long. orca refused --body 첫 줄")
+    assert.match(error, /둘째 줄 가 종료 코드 1 로 끝났다: /)
   })
 })
 
