@@ -4,6 +4,7 @@
 // StatusContext 는 이름이 context, 결과가 state 에 있다.
 //
 // 통과(reviewCheckPassed): 마지막 실행이 success 로 끝났다. 자동 머지와 gate 의 리뷰 판정(core/auto-merge.ts 의 judgeReview)이 쓴다.
+// 건너뜀(reviewCheckSkipped): 마지막 실행이 skipped 로 끝났다. 정한 봇의 PR(queue.auto_review.skip_authors)에서만 통과로 인정한다(core/merge-readiness.ts 의 review 조건).
 // 도는 중(reviewRunning): 마지막 실행이 아직 끝나지 않았다(CheckRun 의 conclusion 이 비었고 status 가 COMPLETED 가 아니거나 StatusContext 의 state 가
 //     PENDING, EXPECTED). 체크가 없으면 도는 중이 아니다. 최신화가 이 동안 HEAD 를 옮기지 않게 한다(loop/steps/refresh.ts 머리 주석의 「최신화」).
 //     리뷰 체크는 Ready 때나 push 때 돌아, 끝나기 전에 HEAD 가 바뀌면 그 결과를 버리게 된다.
@@ -34,6 +35,12 @@ export function reviewCheckPassed(rollup: unknown, check: string): boolean {
   const latest = latestRun(rollup, check)
   if (!latest) return false
   return (field(latest, "conclusion") ?? field(latest, "state")) === "SUCCESS"
+}
+
+// 머리 주석의 「건너뜀」
+export function reviewCheckSkipped(rollup: unknown, check: string): boolean {
+  const latest = latestRun(rollup, check)
+  return latest !== null && field(latest, "conclusion") === "SKIPPED"
 }
 
 // 머리 주석의 「도는 중」

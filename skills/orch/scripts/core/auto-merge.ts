@@ -23,6 +23,8 @@
 //                                    코디네이터 확인 댓글로 넘긴다(lib/review/review-bot.ts 의 coordinatorCapState)
 //                        리뷰 체크   queue.auto_review.review_checks 의 CI 체크가 지금 HEAD 에서 success 다(core/review-checks.ts).
 //                                    롤업이 지금 HEAD 의 체크만 담고 등급을 알 수 없어 앞 커밋의 결과는 인정하지 않는다. push 마다 CI 로 다시 돈다
+//                        건너뜀      queue.auto_review.skip_authors 의 봇이 연 PR 이고 리뷰 체크가 모두 지금 HEAD 에서 skipped 다.
+//                                    리뷰 workflow 가 봇 PR 을 일부러 건너뛰는 저장소용이다. 작성자는 이 경우에만 읽는다
 //                      리뷰 체크를 먼저 보고, success 면 봇 영수증을 조회하지 않는다(봇 조회 실패로 막지 않는다. core/merge-readiness.ts 의 review 조건).
 //                      둘 다 없으면 `리뷰 대기` 이고 missing 이다. 통과하면 근거를 `봇 영수증 <봇>(커밋 <앞 8자리>, <시각>)` 이나
 //                      `리뷰 체크 <이름> success` 로 낸다
@@ -43,6 +45,7 @@
 
 import { isObject } from "./json.ts"
 import {
+  botLogin,
   DEFAULT_AUTO_MERGE,
   DEFAULT_BLOCKED_AFTER_SEC,
   DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC,
@@ -61,12 +64,16 @@ export type TrustedReviewBot = { login: string; receiptMarker: string; reviewedC
 export type ReviewConfig = {
   checks: string[]
   workflows?: Record<string, string>
+  // 리뷰 체크가 건너뛰어졌어도 통과시킬 봇. botLogin 으로 다듬은 소문자 이름이다
+  skipAuthors?: string[]
   trustedBots?: TrustedReviewBot[]
   requestAfterSec?: number
   gateRequestAfterSec?: number
   maxRounds?: number
   onCap?: ReviewCapHandling
 }
+// PR 을 연 계정. bot 은 GitHub 이 알려 준 계정 종류다(gh 의 author.is_bot)
+export type PrAuthor = { login: string; bot: boolean }
 export type AutoMergeConfig = {
   enabled: boolean
   review: ReviewConfig | null
@@ -84,7 +91,7 @@ export type AutoMergeConfig = {
 // 키 정의 표(config-keys.ts 의 MIGRATIONS, QUEUE)의 기본값을 다시 내보낸다
 export { DEFAULT_BLOCKED_AFTER_SEC, DEFAULT_AUTO_MERGE, DEFAULT_GATE_REVIEW_REQUEST_AFTER_SEC, DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_ON_CAP, DEFAULT_REVIEW_REQUEST_AFTER_SEC }
 export type { ReviewCapHandling }
-export const REVIEW_CONFIG_KEYS: readonly string[] = ["trusted_bots", "request_after_sec", "gate_request_after_sec", "review_checks", "review_workflows", "max_rounds", "on_cap"]
+export const REVIEW_CONFIG_KEYS: readonly string[] = ["trusted_bots", "request_after_sec", "gate_request_after_sec", "review_checks", "review_workflows", "skip_authors", "max_rounds", "on_cap"]
 export const REVIEW_CAP_HANDLINGS: readonly ReviewCapHandling[] = ["human", "coordinator"]
 // 리뷰 댓글 문구로 판정하던 옛 키. 있어도 읽지 않고 orch-doctor 가 알린다(머리 주석의 「judgeReview」)
 export const LEGACY_REVIEW_KEYS: readonly string[] = ["pass", "block", "require", "feature_head", "fixed_after_block", "fallback"]
@@ -172,6 +179,25 @@ function reviewWorkflows(value: unknown, checks: readonly string[]): Record<stri
   return workflows
 }
 
+// 리뷰 체크가 건너뛰어졌어도 통과시킬 봇 이름. `app/이름`, `이름[bot]`, `이름` 은 모두 같은 봇이다
+function reviewSkipAuthors(value: unknown, checks: readonly string[]): string[] | undefined {
+  const key = "queue.auto_review.skip_authors"
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.length === 0) throw configError(key, "봇 계정 이름의 비지 않은 목록이어야 한다", value)
+  const logins = value.map((entry: unknown, i: number) => {
+    const login = typeof entry === "string" ? botLogin(entry).toLowerCase() : ""
+    if (!/^[a-z0-9-]+$/.test(login)) throw configError(`${key}[${i}]`, "GitHub 봇 계정 이름이어야 한다", entry)
+    return login
+  })
+  if (checks.length === 0) throw configError(key, "review_checks 와 함께 두어야 한다", value)
+  return [...new Set(logins)]
+}
+
+// PR 작성자가 skip_authors 의 봇인가. 설정이 봇 이름만 적어도 되므로 같은 이름의 사람 계정은 계정 종류로 뺀다
+export function skipsReview(author: PrAuthor, config: ReviewConfig): boolean {
+  return author.bot && (config.skipAuthors ?? []).includes(botLogin(author.login).toLowerCase())
+}
+
 function reviewRule(value: unknown): { review: ReviewConfig | null; ignored: string[] } {
   const name = "queue.auto_review"
   if (!isObject(value)) throw configError(name, '{"trusted_bots": [...]} 나 {"review_checks": [...]} 객체여야 한다', value)
@@ -198,6 +224,7 @@ function reviewRule(value: unknown): { review: ReviewConfig | null; ignored: str
   const trustedBots = value.trusted_bots === undefined ? undefined : trustedReviewBots(value.trusted_bots)
   const checks = reviewChecks(value.review_checks)
   const workflows = reviewWorkflows(value.review_workflows, checks)
+  const skipAuthors = reviewSkipAuthors(value.skip_authors, checks)
   if (!trustedBots && checks.length === 0) return { review: null, ignored }
   return {
     review: {
@@ -205,6 +232,7 @@ function reviewRule(value: unknown): { review: ReviewConfig | null; ignored: str
       maxRounds,
       ...(onCap === DEFAULT_REVIEW_ON_CAP ? {} : { onCap }),
       ...(workflows ? { workflows } : {}),
+      ...(skipAuthors ? { skipAuthors } : {}),
       ...(trustedBots ? { trustedBots, requestAfterSec, gateRequestAfterSec } : {}),
     },
     ignored,
@@ -231,13 +259,19 @@ export function autoMergeConfig(config: Config): AutoMergeConfig {
 // capConfirmed 는 capAck 의 근거가 사람의 이유가 아니라 지금 HEAD 를 가리키는 코디네이터 확인 댓글이라는 뜻이다(on_cap: coordinator)
 export type ReviewNote = { body: string; at: string; commit?: string | null; id?: string; receiptBot?: string; earlier?: boolean; capAck?: boolean; capConfirmed?: boolean }
 
+// 건너뛴 리뷰 체크를 인정한 근거. 자동 머지의 근거 줄과 머지 전 검사, 머지 큐의 알림 줄이 같은 글을 쓴다
+export function reviewSkipText(skipped: { author: string; checks: string[] }): string {
+  return `리뷰 체크 ${skipped.checks.join(", ")} 건너뜀 인정(작성자 ${skipped.author}, queue.auto_review.skip_authors)`
+}
+
 // missing 은 영수증도 리뷰 체크 성공도 없어 멈췄다는 뜻이다. 루프가 AUTO-MERGE-NO-REVIEW 로 알린다
 export type ReviewJudgement = { ok: true; basis: string[] } | { ok: false; wait: string; missing: boolean }
 
 export const REVIEW_WAIT = "리뷰 대기"
 
-// 머리 주석의 「judgeReview」. passedChecks 는 지금 HEAD 에서 success 인 review_checks 의 이름이다
-export function judgeReview(input: { receipts: ReviewNote[]; passedChecks: string[] }, config: ReviewConfig): ReviewJudgement {
+// 머리 주석의 「judgeReview」. passedChecks 는 지금 HEAD 에서 success 인 review_checks 의 이름이고,
+// skipped 는 skip_authors 의 봇이 연 PR 이라 건너뛴 것을 인정한 체크다
+export function judgeReview(input: { receipts: ReviewNote[]; passedChecks: string[]; skipped?: { author: string; checks: string[] } | null }, config: ReviewConfig): ReviewJudgement {
   const basis = [
     ...input.receipts.map((note) =>
       note.capAck
@@ -245,6 +279,7 @@ export function judgeReview(input: { receipts: ReviewNote[]; passedChecks: strin
         : `봇 영수증 ${note.receiptBot ?? "?"}(커밋 ${(note.commit ?? "").slice(0, 8)}, ${note.at || "시각 없음"}${note.earlier ? ", 앞 리뷰 인정(재리뷰할 지적 없음)" : ""})`,
     ),
     ...config.checks.filter((name) => input.passedChecks.includes(name)).map((name) => `리뷰 체크 ${name} success`),
+    ...(input.skipped ? [reviewSkipText(input.skipped)] : []),
   ]
   return basis.length > 0 ? { ok: true, basis } : { ok: false, wait: REVIEW_WAIT, missing: true }
 }

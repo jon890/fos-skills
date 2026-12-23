@@ -9,8 +9,8 @@
 // 조회 실패(ok: false)는 그 값을 쓰는 조건 가운데 출력 순서가 가장 앞인 조건 자리에 lookup 이유 하나로 낸다.
 
 import { underPublic } from "./knowledge-public.ts"
-import { judgeMigrations, judgeReview, maxByModule, migrationOf } from "./auto-merge.ts"
-import type { Migration, ReviewConfig, ReviewNote } from "./auto-merge.ts"
+import { judgeMigrations, judgeReview, maxByModule, migrationOf, reviewSkipText, skipsReview } from "./auto-merge.ts"
+import type { Migration, PrAuthor, ReviewConfig, ReviewNote } from "./auto-merge.ts"
 import type { BoardItem } from "./board-details.ts"
 import { prNumbers } from "./board-details.ts"
 import { boardWorkerRows } from "./board-workers.ts"
@@ -18,7 +18,7 @@ import { allowedFailures, checkName, currentChecks, failedChecksText, judgeCheck
 import type { RequiredRule } from "./config-keys.ts"
 import { integrationCandidates, integrationNeeds, integrationProblems } from "./integration-evidence.ts"
 import type { IntegrationRule } from "./integration-evidence.ts"
-import { reviewCheckPassed } from "./review-checks.ts"
+import { reviewCheckPassed, reviewCheckSkipped } from "./review-checks.ts"
 import { CHOICE_MISSING, hasChoice, VERIFICATION_COMMANDS, verificationHold, verifiedCommit } from "./verification.ts"
 import type { VerificationEvent } from "./verification.ts"
 import { prIssueProblems } from "./issue-text.ts"
@@ -63,6 +63,8 @@ export type Facts = {
   mergeable: string
   // 리뷰 체크를 볼 statusCheckRollup
   reviewRollup: unknown
+  // PR 을 연 계정. 리뷰 체크가 모두 건너뛰어졌고 queue.auto_review.skip_authors 가 있을 때만 읽는다
+  author: PrAuthor
   // 실패한 리뷰 체크(queue.auto_review.review_checks) 가운데 그 실행의 요약이나 로그에 한도 문구(REVIEW_QUOTA_PHRASES)가 있는 체크 이름.
   // 로그를 읽지 못한 체크는 넣지 않는다(실패 그대로다)
   reviewQuota: string[]
@@ -347,6 +349,20 @@ function reviewPassed(ctx: Ctx): string[] {
   return review.checks.filter((name) => reviewCheckPassed(value(ctx, "reviewRollup"), name))
 }
 
+// 작성자에 따라 통과가 정해지는가. skip_authors 가 있고 리뷰 체크가 모두 건너뛰어졌을 때다. 실패, 취소, 도는 중, 없는 체크가 하나라도 있으면 아니다
+function skipDependsOnAuthor(ctx: Ctx): boolean {
+  const review = ctx.policy.review
+  if (!review?.skipAuthors?.length || review.checks.length === 0) return false
+  return review.checks.every((name) => reviewCheckSkipped(value(ctx, "reviewRollup"), name))
+}
+
+// 정한 봇의 PR 이라 건너뛴 것을 인정하는 리뷰 체크. 아니면 null 이다
+function reviewSkipped(ctx: Ctx): { author: string; checks: string[] } | null {
+  const author = value(ctx, "author")
+  const review = ctx.policy.review
+  return review && author && skipDependsOnAuthor(ctx) && skipsReview(author, review) ? { author: author.login, checks: review.checks } : null
+}
+
 export function localAckLine(pr: string | number, allowed: LocalAllowance): string {
   return `LOCAL-WORK-ACK #${pr} ${allowed.state} ${allowed.reason}`
 }
@@ -525,9 +541,10 @@ export const CONDITIONS: readonly Condition[] = [
     // 리뷰 체크가 실패했으면 한도인지도 본다(ci 조건과 같은 값이다)
     needs: (ctx) =>
       ctx.ask.declinedBot?.length
-        ? ["reviewRollup", "receipts"]
+        ? chain(ctx, ["reviewRollup", "receipts"], () => (skipDependsOnAuthor(ctx) ? ["author"] : []))
         : chain(ctx, ["reviewRollup"], () => {
             if (reviewPassed(ctx).length > 0) return []
+            if (skipDependsOnAuthor(ctx) && (!ctx.facts.author?.ok || reviewSkipped(ctx))) return ["author"]
             const names: FactName[] = ctx.policy.review?.trustedBots ? ["receipts"] : []
             if (reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0) names.push("reviewQuota")
             if (names.some((name) => ctx.facts[name] === undefined)) return names
@@ -547,8 +564,10 @@ export const CONDITIONS: readonly Condition[] = [
       const botQuota = (got?.quota ?? []).map((login) => `봇 ${login}`)
       if (got && "rejected" in got && botQuota.length === 0) return { reasons: [reason(this, "review-wait", got.rejected, "review", got.rejected)], notes }
       const passedChecks = reviewPassed(ctx)
-      const judged = judgeReview({ receipts: got && "receipts" in got ? got.receipts : [], passedChecks }, review)
-      if (judged.ok) return { basis: judged.basis.join("; "), notes }
+      const skipped = reviewSkipped(ctx)
+      const judged = judgeReview({ receipts: got && "receipts" in got ? got.receipts : [], passedChecks, skipped }, review)
+      // 근거(basis)는 상주 루프만 로그에 남긴다. 머지 전 검사와 머지 큐에도 보이게 알림 줄로도 낸다
+      if (judged.ok) return { basis: judged.basis.join("; "), notes: skipped ? [...(notes ?? []), reviewSkipText(skipped)] : notes }
       // 리뷰 체크가 리뷰 계정의 사용 한도로 실패했으면 코디네이터가 diff 를 읽는 것으로 대신한다.
       // 사람 지시 없이 머지를 거는 루프(ask.auto)는 리뷰 없이 머지하지 않도록 막는다
       const quota = [...quotaReviewChecks(ctx), ...botQuota]

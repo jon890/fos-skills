@@ -1,7 +1,7 @@
 // core/review-checks.ts 의 리뷰 체크 판정을 본다.
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { reviewCheckPassed, reviewRunning } from "./review-checks.ts"
+import { reviewCheckPassed, reviewCheckSkipped, reviewRunning } from "./review-checks.ts"
 
 const run = (over: Record<string, unknown>) => ({ __typename: "CheckRun", name: "claude-review", ...over })
 
@@ -25,4 +25,13 @@ test("StatusContext 는 context 와 state 로 읽고, 체크가 없으면 통과
   assert.equal(reviewRunning([{ context: "claude-review", state: "PENDING" }], "claude-review"), true)
   assert.equal(reviewCheckPassed([], "claude-review"), false)
   assert.equal(reviewRunning(null, "claude-review"), false)
+})
+
+test("건너뜀은 가장 늦게 시작한 실행이 SKIPPED 일 때만이고, 대기 중인 재실행이나 없는 체크는 아니다", () => {
+  const skipped = run({ status: "COMPLETED", conclusion: "SKIPPED", startedAt: "2026-12-23T01:00:00Z" })
+  const failed = run({ status: "COMPLETED", conclusion: "FAILURE", startedAt: "2026-12-23T00:00:00Z" })
+  assert.equal(reviewCheckSkipped([failed, skipped], "claude-review"), true)
+  assert.equal(reviewCheckSkipped([skipped, { ...failed, startedAt: "2026-12-23T02:00:00Z" }], "claude-review"), false)
+  assert.equal(reviewCheckSkipped([skipped, run({ status: "QUEUED", conclusion: null })], "claude-review"), false)
+  assert.equal(reviewCheckSkipped([], "claude-review"), false)
 })
