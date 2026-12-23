@@ -1,3 +1,0 @@
-- orch 의 `worker --help` 가 끊긴 worker 를 다시 띄우는 순서를 알려 줘요. 옵션과 기본값은 동작마다 `--help` 에 있어요.
-- `orch worker launch` 가 대기, 멈춤, 실패로 끝나면 그 줄 끝에 `다음:` 으로 할 일이 붙어요. 판정 낱말과 종료 코드는 그대로예요.
-- 호환성: `references/launch.md` 를 없앴어요. 이 문서를 링크한 저장소 문서는 orch 의 `worker --help` 안내로 바꿔 주세요.
