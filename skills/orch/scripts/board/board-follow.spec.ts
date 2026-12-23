@@ -217,7 +217,7 @@ test("스펙과 설계를 함께 바꾼 PR 은 고치지 않고 한 번 알리�
   assert.deepEqual(s.tick(), ["BOARD-FOLLOW feat PR #31 held ambiguous spec+technical-design/spec", "BOARD-FOLLOW-DONE 0"])
   assert.equal(readFileSync(s.board, "utf8"), before)
   assert.equal(s.sent.length, 1)
-  const ignored = await s.edit(["ignore", "feat", "31", "--repo", s.repo, "--not-main", "테스트"])
+  const ignored = await s.edit(["ignore", "feat", "31", "--repo", s.repo, "--board", s.board, "--not-main", "테스트"])
   assert.equal(ignored.status, 0, ignored.stderr)
   assert.equal(ignored.stdout.trim(), "BOARD-IGNORE feat PR #31")
   assert.equal(peekFollowState(s.repo).prs.feat["31"].state, "ignored")
@@ -682,4 +682,41 @@ test("보드 잠금을 기다리다 시간이 지나면 연결을 보류로 두�
   assert.equal(record.state, "held")
   assert.match(String(record.detail), /^보드 잠금을/)
   assert.deepEqual(s.steps("feat"), ["✓ 1. 기능 spec", "· 2. [ask] 기능 technical-design"])
+})
+
+test("설계 문서를 다른 폴더로 옮기며 링크만 고친 PR 은 연결하지 않고, 옮기며 내용도 바꾼 PR 은 연결한다", (t) => {
+  const s = setup(t, (repo) => [
+    featureItem(repo, "feat", [
+      ["기능 spec", true],
+      ["[ask] 기능 technical-design", false],
+    ]),
+  ])
+  const old = "docs/features/old/demo"
+  const doc = "# 설계\n\n[스펙](../../x/spec.md)\n"
+  s.direct("옛 설계", [[`${old}/design.md`, doc]])
+  s.tick()
+  // 폴더를 옮기며 상대 링크만 고친 PR(#1424 와 같은 꼴)
+  s.merge(41, [
+    [
+      [`${old}/design.md`, null],
+      [`${FEATURE}/design.md`, doc.replace("../../x", "../x")],
+    ],
+  ])
+  assert.deepEqual(s.tick(), ["BOARD-FOLLOW feat PR #41 skip", "BOARD-FOLLOW-DONE 0"])
+  assert.equal(s.item("feat")["merged-pr"], undefined)
+  s.merge(42, [[[`${FEATURE}/design.md`, "# 설계\n\n[스펙](../x/spec.md)\n\n모듈을 나눈다\n"]]])
+  s.tick()
+  assert.equal(String(s.item("feat")["merged-pr"]), "42")
+})
+
+test("ignore 는 이미 merged-pr 칸에 붙은 PR 을 그 칸에서 빼고 다른 PR 과 단계 표시는 남긴다", async (t) => {
+  const s = setup(t, (repo) => [featureItem(repo, "feat", [["기능 spec", true]], { "merged-pr": "1401, 1424" }), featureItem(repo, "only", [["기능 spec", true]], { "merged-pr": "1424" })])
+  const steps = s.steps("feat")
+  const ignored = await s.edit(["ignore", "feat", "#1424", "--repo", s.repo, "--board", s.board, "--not-main", "테스트"])
+  assert.equal(ignored.status, 0, ignored.stderr)
+  assert.match(ignored.stdout, /^BOARD-IGNORE feat PR #1424 merged-pr 에서 뺐다/)
+  assert.deepEqual([String(s.item("feat")["merged-pr"]), s.steps("feat"), s.item("only")["merged-pr"]], ["1401", steps, "1424"])
+  await s.edit(["ignore", "only", "1424", "--repo", s.repo, "--board", s.board, "--not-main", "테스트"])
+  assert.ok(!s.item("only")["merged-pr"])
+  assert.equal(peekFollowState(s.repo).prs.feat["1424"].state, "ignored")
 })
