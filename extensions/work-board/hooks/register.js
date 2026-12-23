@@ -45,6 +45,7 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //   3. 두레이 업무 알림은 읽지 않는다. 팀 비서가 맡는다(docs/features/board/layer-split/design.md 의 REQ1).
 //   3-1. 머지 줄: 같은 플러그인의 bin/merge-queue.ts 출력. orch 설정, 상태 파일과 루프 로그에서 PR 마다 머지 가능 여부와 대기 이유를 읽고
 //        gh 는 부르지 않는다. 열린 PR 상자의 PR 아래 한 줄로 붙인다. 큐를 쓰지 않는 저장소에서는 붙이지 않는다.
+//   3-1-1. 클라우드 작업: 같은 플러그인의 bin/cloud-sessions.ts 출력. orch 의 기록 파일만 읽는다. 도는 작업이 없으면 상자도 없다.
 //   3-2. 승인 대기: 훅의 파일 API 로 읽고 orch 가 해석한 열린 대기. 「승인 대기」 상자와 상태 줄의 「승인 n」 을 그리고,
 //        사람이 「승인」, 「고쳐 달라」 를 누르면 bin/approvals.ts press 를 불러 orch 에 기록과 신호를 맡긴다.
 //   4. 플러그인 버전: 이 mod 가 실린 설치본($.plugin.root)과 원격 main 의 커밋, plugin.json version 을 비교한다.
@@ -213,7 +214,8 @@ let authorFilter = "" // a: 열린 PR 을 이 작성자의 것만 보인다. 빈
 // 실제 상태. 읽지 못한 원천은 error 에 이유를 남기고 나머지는 그린다.
 // marks 는 bin/worker-marks.ts 의 판정(dispatch 에서 WorkerMark 로), movement 는 그 settings, alertNotes 는 worker 마다의 최근 자동 알림 글이다
 // queue 는 bin/merge-queue.ts 의 출력(parseQueueView)이다. 읽지 못했으면 null 이고 이유는 errors.queue 다
-let live = { at: 0, runId: "", workers: null, questions: null, prs: null, marks: null, movement: null, queue: null, alertNotes: [], errors: {} }
+// clouds 는 bin/cloud-sessions.ts 의 출력(parseCloudView)이다. 읽지 못했으면 null 이다
+let live = { at: 0, runId: "", workers: null, questions: null, prs: null, marks: null, movement: null, queue: null, clouds: null, alertNotes: [], errors: {} }
 let liveBusy = false
 let motionEnabled = false
 let motionTimer
@@ -757,6 +759,23 @@ export function parseQueueView(stdout) {
   }
   const activePrs = value.running && Array.isArray(value.activePrs) ? value.activePrs.filter((n) => Number.isSafeInteger(n) && n > 0) : []
   return { enabled: value.enabled, running: value.running, prs: value.prs, error: value.error || null, activePrs }
+}
+
+// ---- 클라우드 작업 ----
+
+const CLOUD_STATES = { starting: "시작하는 중", running: "작업 중", overdue: "기한 지남", "pr-open": "PR 열림" }
+
+// bin/cloud-sessions.ts 의 출력. 형식이 다르면 던진다
+export function parseCloudView(stdout) {
+  const value = JSON.parse(stdout)
+  if (!value || typeof value !== "object" || !Array.isArray(value.sessions)) throw new Error("클라우드 작업 출력 형식이 달라요")
+  return { sessions: value.sessions.filter((row) => row && typeof row.id === "string"), error: value.error || null }
+}
+
+// 클라우드 작업 한 줄. 세션 주소는 링크로 따로 붙인다
+export function cloudText(row) {
+  const at = clockOf(row.startedAt)
+  return [row.title || row.id, CLOUD_STATES[row.state] || "시작하지 못해 되돌리는 중", ...(at ? [at + " 시작"] : []), ...(row.pr ? ["PR #" + row.pr] : [])].join("  ·  ")
 }
 
 // 루프의 AUTO-MERGE-WAIT 이유(skills/orch/scripts/loop/orch-loop.ts 의 judgeTarget, lib/pr/auto-merge.ts 의 judgeReview)를 사람이 읽는 말로.
@@ -1328,6 +1347,7 @@ async function loadLive($) {
     marks: null,
     movement: null,
     queue: null,
+    clouds: null,
     alertNotes: [],
     errors: {},
     terminals: [],
@@ -1413,6 +1433,16 @@ async function loadLive($) {
       }
     } catch (failure) {
       next.errors.queue = String(failure.message || failure)
+    }
+    // 클라우드에서 도는 작업. orch 의 기록 파일만 읽는다
+    try {
+      const root = await boardRoot($)
+      if (root) {
+        next.clouds = parseCloudView(await run($, ["node", "--disable-warning=ExperimentalWarning", $.plugin.root + "/extensions/work-board/bin/cloud-sessions.ts", "--repo", root]))
+        if (next.clouds.error) next.errors.clouds = next.clouds.error
+      }
+    } catch (failure) {
+      next.errors.clouds = String(failure.message || failure)
     }
     try {
       next.at = await $.clock.now()
@@ -2560,6 +2590,33 @@ export function register(on) {
             ),
           ]
 
+    // 클라우드에서 도는 작업. 없으면 상자를 그리지 않는다. 기록이 깨졌으면 도는 작업을 놓치지 않게 이유를 보인다
+    const clouds = live.clouds
+    const cloudView =
+      !clouds || (clouds.sessions.length === 0 && !clouds.error)
+        ? []
+        : [
+            box(
+              "live-clouds",
+              "magenta",
+              "클라우드 작업  " + (clouds.error ? "-" : clouds.sessions.length),
+              clouds.error
+                ? [dim("ce", "읽지 못했어요: " + clouds.error)]
+                : clouds.sessions.map((row) =>
+                    Box({
+                      key: "cloud-" + row.id,
+                      flexDirection: "column",
+                      children: [
+                        Text({ key: "line", color: row.state === "overdue" ? "yellow" : undefined, wrap: "wrap", children: ["☁ " + cloudText(row)] }),
+                        row.url
+                          ? indent("url", 2, Link({ key: "link", href: row.url, children: [Text({ color: "cyan", underline: true, wrap: "wrap", children: ["↗ " + row.url] })] }))
+                          : dim("url", "  세션 주소를 읽지 못했어요. 웹 목록에서 orch-" + row.id + " 를 찾아요"),
+                      ],
+                    }),
+                  ),
+            ),
+          ]
+
     // 열린 PR: Draft/Ready, CI 요약, 머지 상태
     // 작성자 거르기: 지금 열린 PR 에 없는 작성자로 걸러 있으면 전체로 본다
     if (authorFilter && !prAuthors(live.prs).includes(authorFilter)) authorFilter = ""
@@ -2826,6 +2883,7 @@ export function register(on) {
         ...approvalView,
         ...decideView,
         ...workerView,
+        ...cloudView,
         ...prView,
         ...scheduleView,
         ...sectionViews,

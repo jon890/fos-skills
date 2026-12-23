@@ -1,0 +1,126 @@
+// 클라우드 작업의 목록, 끝내기, 준비 명령을 가짜 환경에서 본다. claude 와 실제 git, orca 를 부르지 않는다.
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { basename, join } from "node:path"
+import { afterEach, beforeEach, test } from "node:test"
+import { main as orch } from "../../bin/orch.ts"
+import { cloudRow, cloudWorld, type CloudWorld } from "../../tests/helpers/cloud-world.ts"
+import { freshReference, throughEntry } from "../../tests/helpers/entry-start.ts"
+import { inProcess } from "../../tests/helpers/in-process.ts"
+import { cloudRefusal, cloudRecords, editCloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
+import { cloudClone } from "../lib/cloud/start.ts"
+import { main } from "./cloud.ts"
+
+const URL = "https://claude.ai/code/session_TEST"
+let world: CloudWorld
+beforeEach(() => {
+  world = cloudWorld()
+})
+afterEach(() => world.close())
+
+const edit = (change: (rows: CloudRecord[]) => void) => world.run(() => editCloudRecords(world.repo, change))
+const put = (...rows: CloudRecord[]) => edit((all) => void all.push(...rows))
+const records = () => world.run(() => cloudRecords(world.repo))
+const refusal = (spec: string) => world.run(() => cloudRefusal(world.repo, spec))
+const call = async (...args: string[]) => {
+  const write = args[0] === "list" ? [] : ["--not-main", "테스트"]
+  // inProcess 는 자식 실행을 거절하므로 가짜 환경의 실행기를 그 안에서 다시 건다
+  return inProcess(async () => world.run(() => main([...args, "--repo", world.repo, ...write])), { cwd: world.repo })
+}
+
+test("세 명령이 진입점에서 이 스크립트로 풀리고 저장소를 채운다", async () => {
+  freshReference(join(world.repo, ".orch"))
+  for (const [verb, first] of [
+    ["cloud-list", "list"],
+    ["cloud-done", "done"],
+    ["cloud-setup", "setup"],
+  ]) {
+    const done = await throughEntry((start) => orch(["worker", verb, "--repo", world.repo], start), world.repo)
+    assert.equal(done.started[0]?.script, "worker/cloud.ts", done.stderr)
+    assert.equal(done.started[0].args[0], first)
+  }
+})
+
+test("목록은 시작 시각, 세션 주소, PR, 실제 모델을 보이고 모르는 값은 모름으로 쓴다", async () => {
+  put(cloudRow("a", world.repo, { state: "pr-open", url: URL, pr: 7, actual: { model: "claude-opus-5-6", effort: null } }), cloudRow("b", world.repo, { state: "running" }))
+  const done = await call("list")
+  assert.equal(done.code, 0, done.stderr)
+  assert.deepEqual(done.stdout.trim().split("\n"), [
+    `CLOUD a pr-open 시작 2027-01-15T08:00:00.000Z 주소 ${URL} PR #7 실제 모델 claude-opus-5-6/모름 a 작업`,
+    "CLOUD b running 시작 2027-01-15T08:00:00.000Z 주소 모름 PR - 실제 모델 모름 b 작업",
+  ])
+  const json = JSON.parse((await call("list", "--json")).stdout)
+  assert.deepEqual(
+    json.map((row: { id: string }) => row.id),
+    ["a", "b"],
+  )
+})
+
+test("메인이 끝낸 작업의 지시서는 다시 띄울 수 있고, 두 번 끝내거나 없는 작업을 끝내면 거절한다", async () => {
+  const row = cloudRow("a", world.repo, { state: "overdue" })
+  writeFileSync(row.spec, "# 작업\n")
+  put(row)
+  assert.match(refusal(row.spec) ?? "", /cloud-done --id a/)
+  const done = await call("done", "--id", "a")
+  assert.equal(done.code, 0, done.stderr)
+  assert.match(done.stdout, /^CLOUD-DONE a /)
+  assert.equal(records()[0].state, "ended")
+  assert.equal(refusal(row.spec), null)
+  assert.match((await call("done", "--id", "a")).stderr, /이미 끝난 작업/)
+  assert.match((await call("done", "--id", "x")).stderr, /찾지 못했다: x/)
+})
+
+test("시작하는 중이거나 대기 목록으로 되돌리는 중인 작업은 끝내지 않는다", async () => {
+  put(cloudRow("a", world.repo), cloudRow("b", world.repo, { state: "ended", returning: true }))
+  for (const id of ["a", "b"]) {
+    const done = await call("done", "--id", id)
+    assert.equal(done.code, 1)
+    assert.match(done.stderr, /다음 틱 뒤에 다시/)
+  }
+  assert.deepEqual(
+    records().map((row) => row.state),
+    ["starting", "ended"],
+  )
+})
+
+test("준비 명령은 복사본을 만들고 정해 둔 계정으로 여는 명령만 내며 claude 를 부르지 않는다", async () => {
+  const ran: string[][] = []
+  world.extra = (argv) => {
+    if (basename(argv[0]) !== "git" || !argv.includes("clone")) return null
+    ran.push(argv)
+    mkdirSync(join(argv.at(-1)!, ".git"), { recursive: true })
+    return { code: 0, stdout: "", stderr: "", timedOut: false }
+  }
+  const done = await call("setup")
+  assert.equal(done.code, 0, done.stderr)
+  const dir = cloudClone("octo/app")
+  assert.ok(existsSync(join(dir, ".git")))
+  assert.match(done.stdout, /^CLOUD-SETUP octo\/app /m)
+  assert.ok(done.stdout.includes(`cd ${dir} && CLAUDE_CONFIG_DIR=`), done.stdout)
+  assert.match(done.stdout, / claude$/m)
+  assert.doesNotMatch(done.stdout, /--cloud/)
+  assert.equal(world.refused.filter((argv) => basename(argv[0]) === "claude").length, 0)
+  // 두 번째는 있는 복사본을 그대로 쓴다
+  assert.equal((await call("setup")).code, 0)
+  assert.equal(ran.length, 1)
+})
+
+for (const [name, change, reason] of [
+  ["계정을 정하지 않았으면", () => world.machine({}), /cloud\.account 가 없다/],
+  ["회사 저장소면", () => void (world.facts = { visibility: "private", private: true, owner: { login: "corp", type: "Organization" }, default_branch: "main" }), /클라우드 세션을 쓸 수 없다/],
+  ["GitHub 가 답하지 않으면", () => void (world.facts = null), /준비하지 못했다/],
+] as const) {
+  test(`${name} 준비 명령은 복사본을 만들지 않고 이유를 알린다`, async () => {
+    change()
+    const done = await call("setup")
+    assert.equal(done.code, 1)
+    assert.match(done.stderr, reason)
+    assert.equal(existsSync(cloudClone("octo/app")), false)
+  })
+}
+
+test("기록이 깨졌으면 목록은 빈 목록 대신 오류를 낸다", () => {
+  put(cloudRow("a", world.repo))
+  edit((rows) => void ((rows[0] as { state: string }).state = "이상한 값"))
+  assert.throws(() => world.run(() => main(["list", "--repo", world.repo])), /형식이 틀렸다/)
+})

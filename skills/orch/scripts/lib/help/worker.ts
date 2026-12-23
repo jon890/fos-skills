@@ -178,6 +178,30 @@ export const WAIT_LIST: HelpDoc = {
   exit: "0 성공, 1 읽기 실패. 출력에 나온 파일을 다른 이름으로 옮기고, 그 안에서 아직 필요한 요청만 다시 띄운다",
 }
 
+export const CLOUD_LIST: HelpDoc = {
+  command: "orch worker cloud-list",
+  purpose: "클라우드 세션에서 도는 작업과 끝난 작업의 시작 시각, 세션 주소, PR 을 낸다. 세션 주소는 커밋과 PR 에 적지 않는다.",
+  args: "[--json] [--repo DIR]",
+  options: [["--json", "JSON 으로 낸다"], REPO],
+  exit: "0 성공, 1 기록 읽기 실패",
+}
+
+export const CLOUD_DONE: HelpDoc = {
+  command: "orch worker cloud-done",
+  purpose: "PR 없이 멈춘 클라우드 작업을 끝난 것으로 적는다. 웹에서 세션이 멈춘 것을 확인한 뒤 부른다. 그래야 같은 지시서를 다시 띄울 수 있다. 세션은 끄지 않는다.",
+  args: "--id <id> [옵션]",
+  options: [["--id", "cloud-list 가 낸 작업 id"], REPO, NOT_MAIN],
+  exit: "0 끝냈다, 1 그 작업이 없거나 이미 끝났거나 시작을 처리하는 중이다",
+}
+
+export const CLOUD_SETUP: HelpDoc = {
+  command: "orch worker cloud-setup",
+  purpose: "클라우드 세션을 시작할 때 쓸 저장소 복사본을 만들고, 폴더 신뢰를 한 번 확인할 명령을 낸다. 세션은 시작하지 않는다. 머신 설정 cloud.account 를 먼저 정한다.",
+  args: "[옵션]",
+  options: [REPO, NOT_MAIN],
+  exit: "0 준비했다, 1 계정이나 저장소를 쓸 수 없거나 복사본을 만들지 못했다",
+}
+
 export const WAIT_DROP: HelpDoc = {
   command: "orch worker wait-drop",
   purpose: "띄우기 대기 목록에서 항목을 뺀다.",
@@ -271,6 +295,9 @@ export const WORKER_HELP: Record<string, HelpDoc> = {
   "worker resume": RESUME,
   "worker wait-list": WAIT_LIST,
   "worker wait-drop": WAIT_DROP,
+  "worker cloud-list": CLOUD_LIST,
+  "worker cloud-done": CLOUD_DONE,
+  "worker cloud-setup": CLOUD_SETUP,
   "worker relaunch": RELAUNCH,
   "worker continue": CONTINUE,
   "worker worktree": MAKE_WORKTREE,

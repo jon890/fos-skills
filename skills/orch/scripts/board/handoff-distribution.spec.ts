@@ -4,9 +4,11 @@ import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
+import { cloudRow } from "../../tests/helpers/cloud-world.ts"
+import { editCloudRecords, endCloud } from "../lib/cloud/records.ts"
 import { readRecords } from "../lib/distribution/handoff-records.ts"
 import { ISSUE } from "../../tests/helpers/claims-data.ts"
-import { A, B, SUMMARY, type World, world, handoff, send, syncB, syncA, items, issue, box, ok } from "../../tests/helpers/handoff-world.ts"
+import { asMac, A, B, SUMMARY, type World, world, handoff, send, syncB, syncA, items, issue, box, ok } from "../../tests/helpers/handoff-world.ts"
 
 describe("분배에 쓰는 인계 확장", () => {
   const ledger = (w: World, mac: "mac-a" | "mac-b" = "mac-a") => {
@@ -41,6 +43,19 @@ describe("분배에 쓰는 인계 확장", () => {
     writeFileSync(w.a.board, JSON.stringify({ items: [{ id: "feat-a", title: "두 맥 인계", status: "wait", issue: ISSUE }] }))
     ok(await send(w))
     assert.match(box(w)[0].body, /^branch: -$/m)
+  })
+
+  test("클라우드에서 끝나지 않은 작업이 있는 항목은 보내기와 준비 표시를 모두 거절하고, 끝나면 보낸다", async () => {
+    const w = world()
+    await asMac(w, w.a, () => editCloudRecords(w.a.repo, (rows) => void rows.push(cloudRow("c", w.a.repo, { state: "running", item: "feat-a" }))))
+    for (const done of [await send(w), await handoff(w.a, "feat-a", "--on", B.environment, "--prepare")]) {
+      assert.equal(done.status, 1)
+      assert.match(String(done.stdout), /클라우드에서 끝나지 않은 작업\(c, running\).*cloud-done --id c/)
+    }
+    assert.equal(box(w).length, 0)
+    assert.deepEqual(readRecords(w.a.repo), [])
+    await asMac(w, w.a, () => editCloudRecords(w.a.repo, (rows) => endCloud(rows[0], "메인이 끝냈다", 1)))
+    ok(await send(w))
   })
 
   test("인계 준비 표시는 댓글과 메시지 없이 기록만 남기고, 요약을 붙인 같은 명령이 같은 번호로 이어 보낸다", async () => {

@@ -64,12 +64,29 @@ export function cloudSpecProblems(meta: SpecFrontmatter, defaultBranch: string):
 
 export type CloudAccount = ClaudeAccount & { configDir: string }
 
+function accountIn(settings: CloudSettings, list: unknown): Verdict<{ account: CloudAccount }> {
+  if (!settings.account) return { ok: false, reason: "머신 설정 cloud.account 가 없다" }
+  const account = managedClaudeAccount(settings.account, list)
+  return account ? { ok: true, account } : { ok: false, reason: "머신 설정 cloud.account 의 Claude 계정을 Orca 에서 찾지 못했다" }
+}
+
+// 정해 둔 계정만 찾는다. 한도는 보지 않는다
+export function cloudAccount(): Verdict<{ account: CloudAccount }> {
+  try {
+    const settings = cloudSettings()
+    return accountIn(settings, settings.account ? readAccountList() : null)
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error
+    return { ok: false, reason: error.message }
+  }
+}
+
 // 정해 둔 계정의 한도. 5시간 한도와 그 모델의 주간 한도를 다 썼거나, 전체 주간 사용량이 기준을 넘었거나, 읽지 못하면 거절한다
 export function cloudLimits(settings: CloudSettings, model: string, now: number, data: unknown = undefined): Verdict<{ account: CloudAccount }> {
-  if (!settings.account) return { ok: false, reason: "머신 설정 cloud.account 가 없다" }
   const list = data === undefined ? readAccountList() : data
-  const account = managedClaudeAccount(settings.account, list)
-  if (!account) return { ok: false, reason: "머신 설정 cloud.account 의 Claude 계정을 Orca 에서 찾지 못했다" }
+  const found = accountIn(settings, list)
+  if (!found.ok) return found
+  const account = found.account
   const evidence = readClaudeLimits(account, isObject(list) ? list.rateLimits : null, now)(model)
   const used = exhaustedWindows(evidence.windows, now)[0]
   if (used) return { ok: false, reason: `클라우드용 계정의 ${used.label} 한도를 다 썼다` }

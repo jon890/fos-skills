@@ -43,6 +43,7 @@ import { orchWord } from "../lib/commands.ts"
 import { shQuote } from "../lib/py.ts"
 import { followupLine, openFollowups } from "../core/followups.ts"
 import { loadFollowups } from "../lib/advance/followups.ts"
+import { cloudLine, unfinishedClouds } from "../lib/cloud/records.ts"
 import { readBoard } from "../lib/board/board.ts"
 import { distributeSummary } from "../lib/distribution/distribute.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
@@ -151,6 +152,12 @@ export function main(argv: string[]): number {
   } catch (e) {
     failed = true
     out(`SKIP-FOLLOWUPS ${(e as Error).message.replace(/\s+/g, " ")}`)
+  }
+  try {
+    for (const row of unfinishedClouds(repo)) out(cloudLine(row))
+  } catch (e) {
+    failed = true
+    out(`SKIP-CLOUD ${(e as Error).message.replace(/\s+/g, " ")}`)
   }
   // 이 저장소의 워크트리에 있는 worker 만 센다(ownWorktree)
   const rowsOf = (run: string) => {

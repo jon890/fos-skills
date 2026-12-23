@@ -7,8 +7,12 @@ import { fileURLToPath } from "node:url"
 import { chmodSync, existsSync, mkdirSync, rmSync, utimesSync, readFileSync, writeFileSync, symlinkSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
+import { cloudRow } from "../../tests/helpers/cloud-world.ts"
+import { editCloudRecords, endCloud } from "../lib/cloud/records.ts"
+import { realPath } from "../lib/fs.ts"
+import { queuedSpecPaths } from "./steps/specs.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
-import { type Fixture, type Row, branches, callIn, calls, exists, fx, git, gone, has, lacks, runSweep, runSweepFull, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { type Fixture, type Row, branches, callIn, calls, exists, fx, git, gone, has, inWorld, lacks, runSweep, runSweepFull, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 
 type Own = { record?: boolean | Row; status?: string; state?: string; otherTerminal?: boolean; detail?: string }
 
@@ -331,6 +335,17 @@ describe("PR 없이 끝난 워크트리", () => {
     has(pending, "worker 띄우기 대기 중 (resume-wait)")
     writeFileSync(file, JSON.stringify([{ ...row, outcome: { kind: "LAUNCH-WAIT-FAILED", text: "시작 실패" } }]))
     gone(path, await runSweep(["--run", "run_x", "--apply"]))
+  })
+
+  test("클라우드에서 끝나지 않은 작업의 지시서는 정리가 지킬 목록에 넣고, 끝나면 뺀다", () => {
+    const row = cloudRow("cloudy", fx.repo, { state: "overdue" })
+    writeFileSync(row.spec, "# 작업\n")
+    inWorld(() => {
+      editCloudRecords(fx.repo, (rows) => void rows.push(row))
+      assert.deepEqual(queuedSpecPaths(fx.repo), [realPath(row.spec)])
+      editCloudRecords(fx.repo, (rows) => endCloud(rows[0], "메인이 끝냈다", 1))
+      assert.deepEqual(queuedSpecPaths(fx.repo), [])
+    })
   })
 
   // 성공으로 끝나지 않은 dispatch(띄우기 실패, worker-stop 으로 멈춤, 실패 보고, 버림)는 같은 지시서로 다시 띄운다.

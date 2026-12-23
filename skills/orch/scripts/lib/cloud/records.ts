@@ -141,6 +141,13 @@ export const counted = (row: CloudRecord): boolean => COUNTED.has(row.state)
 export const unfinished = (row: CloudRecord): boolean => row.state !== "ended" || row.returning
 export const unfinishedClouds = (place: StatePlace): CloudRecord[] => cloudRecords(place).filter(unfinished)
 
+// 상태 명령과 목록 명령이 함께 쓰는 한 줄. 읽는 쪽이 칸을 나눌 수 있게 빈 칸은 `-` 로 둔다
+export function cloudLine(row: CloudRecord): string {
+  const actual = row.actual ? `${row.actual.model}/${row.actual.effort ?? "모름"}` : "모름"
+  const cells = [`시작 ${new Date(row.startedAt).toISOString()}`, `주소 ${row.url ?? "모름"}`, `PR ${row.pr === null ? "-" : `#${row.pr}`}`, `실제 모델 ${actual}`]
+  return `CLOUD ${row.id} ${row.state} ${cells.join(" ")} ${row.title}${row.note ? ` (${row.note})` : ""}`
+}
+
 // ---- 상태 전이 ----
 
 export function newCloudRecord(row: LaunchWait, spec: { path: string; title: string; branch: string; model: string; effort: string | null }, now: number): CloudRecord {
