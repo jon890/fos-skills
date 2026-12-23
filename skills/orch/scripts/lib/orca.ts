@@ -1,4 +1,5 @@
 // Orca CLI 호출의 한 벌이다. 실행 파일은 ORCA 환경 변수, 없으면 orca 다. ORCA_CLI_COMMAND 는 읽지 않는다.
+// PATH 의 orca 가 두 맥 경계의 래퍼면 래퍼 프로세스 없이 이 프로세스에서 판정한다. 불러오면 등록되는 multi-mac/orca-direct.ts 가 맡는다.
 //
 // `orca orchestration worker-list` 를 부르는 쪽이 알아야 할 동작(worker-list --help 와 실제 Orca 에서 확인했다):
 //   - --run 없이 부르면 부른 터미널에 묶인 Run 의 worker 만 온다. 응답의 scope.source 는 bound 다.
@@ -20,6 +21,7 @@
 // `-` 하나로 시작하는 다음 인자도 값으로 읽지 않는다. 그래서 값이 `-` 로 시작하면 `--이름=값` 한 인자로 합치고,
 // 그 밖의 값은 두 인자 그대로 둔다. 부르는 쪽은 늘 두 인자로 적고 withFull 이나 orca() 를 거친다.
 
+import "./multi-mac/orca-direct.ts"
 import { resolve, sep } from "node:path"
 import { shQuote } from "./py.ts"
 import { isObject, objectOr } from "../core/json.ts"
