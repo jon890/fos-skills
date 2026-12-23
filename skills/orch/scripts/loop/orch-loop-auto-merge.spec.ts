@@ -14,8 +14,10 @@ import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { POLICY, REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { withLocker } from "../lib/flock.ts"
+import { noticeNext } from "../lib/help/notices.ts"
 import { withDetached } from "../lib/proc.ts"
 import type { DetachedLauncher, RunResult, Runner } from "../lib/proc.ts"
+import { parseArgs } from "../queue/steps/options.ts"
 import { memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts"
 import { BOT, BOT_SETTING, receipt } from "../../tests/fixtures/codex-review.ts"
 import { cancel, putRecord, request } from "../../tests/fixtures/verification-events.ts"
@@ -1324,6 +1326,17 @@ describe("로컬에서 고치는 중인 PR", () => {
     await once()
     assert.deepEqual(queued(), queueArgs("1"))
     assert.deepEqual(autoMergeState().localWork, {})
+  })
+
+  test("알림이 안내한 명령은 PR 번호와 상태 값이 채워져 있어 이유만 바꾸면 된다", async () => {
+    const head = worktree()
+    github([pr(1, { headRefOid: head })])
+    edit("select 2;\n")
+    const state = /\(상태 ([0-9a-f]{12}),/.exec(await once())?.[1]
+    const [notice] = events("AUTO-MERGE-LOCAL-WORK")
+    const command = /`orch queue merge (\d+) --allow-local '([^']+)'`/.exec(noticeNext("AUTO-MERGE-LOCAL-WORK", String(notice.text)) ?? "")
+    assert.ok(command, String(notice.text))
+    assert.deepEqual(parseArgs([command[1], "--allow-local", command[2].replace("<이유>", "메모만 고쳤다")]).allowLocal, [{ pr: "1", state, reason: "메모만 고쳤다" }])
   })
 
   test("push 하지 않은 커밋이 있으면 걸지 않는다", async () => {

@@ -161,6 +161,16 @@ describe("--allow-local", () => {
     assert.match(readFileSync(join(c.tmp, ".orch", "queue", "merge-1.log"), "utf8"), new RegExp(`${HEAD} LOCAL-WORK-ACK #1 ${state} 메모만 고쳤다`))
   })
 
+  test("큐가 멈추며 안내한 명령에 이유만 채워 다시 부르면 머지한다", async (t) => {
+    const c = setup(t)
+    const stopped = await c.run({ _status: DIRTY })
+    const command = /`orch queue merge (\d+) --allow-local '([^']+)'`/.exec(stopped.stdout)
+    assert.ok(command, both(stopped))
+    const r = await c.run({ _status: DIRTY }, ["--allow-local", command[2].replace("<이유>", "메모만 고쳤다"), command[1]])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(c.merged(), true)
+  })
+
   test("넘긴 뒤 로컬에 새 커밋이 생기거나 파일을 더 고치면 다시 막는다", async (t) => {
     const c = setup(t)
     const allow = ["--allow-local", `1:${stateOf(await c.gate({ _status: DIRTY }))}:메모만 고쳤다`]
