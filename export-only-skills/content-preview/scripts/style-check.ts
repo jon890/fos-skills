@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // 본문 파일을 korean-check 의 검사기로 검사한다.
 //
-// 판정 기준과 검사기는 korean-check 스킬이 소유한다. 여기서는 그것을 찾아 부른다.
+// 판정 기준과 검사기는 korean-check 폴더가 갖는다. 여기서는 그것을 찾아 부른다.
 // 절대경로를 박지 않는 이유는 저장소마다 스킬 배치가 달라서다.
-// korean-check 를 함께 받으면 어느 배치에서도 이 스킬과 같은 상위 폴더에 놓이므로 형제 디렉터리에서 찾는다.
+// korean-check 폴더를 함께 받으면 어느 배치에서도 이 스킬과 같은 상위 폴더에 놓이므로 형제 디렉터리에서 찾는다.
 //
 // 사용법:
 //   node style-check.ts <파일.md> [<파일.md>...]
@@ -16,7 +16,6 @@
 //   2  검사기를 찾지 못했거나 돌지 못함
 //
 // --where 를 그대로 넘기면 찾은 korean-check 의 경로를 낸다.
-// 검토 단계가 그 스킬의 references/ 를 열어야 하므로, 경로를 여기서 받아 간다.
 //
 // 찾는 순서는 KOREAN_CHECK 환경 변수, 이 스킬의 형제 디렉터리, 개인 스킬 디렉터리(~/.claude/skills/korean-check)다.
 // korean-check 의 check.ts 를 node 로 부른다. 실행 권한은 필요 없다.
@@ -62,7 +61,7 @@ export type PreviewStyleGate = { code: number; warnings: string[] }
 // 미리보기 생성기가 HTML 을 만들기 전에 이 명령과 같은 검사를 본문에 돌린다.
 // task 와 comment 는 업무 링크 검사도 한다. messenger 와 github 는 본문 표기만 본다.
 // 우회 옵션은 없다. 통과 안내는 내지 않는다. 생성기가 내는 성공 출력과 섞이지 않게 한다.
-// 종료 코드 0 은 통과, 1 은 위반이고 걸린 줄은 stderr, 2 는 검사기가 돌지 못함이다.
+// 통과해도 경고 줄은 stderr 에 낸다. 종료 코드 0 은 통과, 1 은 위반이고 걸린 줄은 stderr, 2 는 검사기가 돌지 못함이다.
 export function gatePreviewBody(body: string, mode: PreviewStyleMode): PreviewStyleGate {
   const dir = mkdtempSync(join(tmpdir(), "content-preview-style-"))
   const file = join(dir, "body.md")
@@ -98,7 +97,10 @@ export function gatePreviewBody(body: string, mode: PreviewStyleMode): PreviewSt
       return { code: 2, warnings }
     }
     const code = done.status ?? 2
-    if (code === 0) return { code: 0, warnings }
+    if (code === 0) {
+      emit((done.stdout ?? "").replace(/^표기 검사 통과:.*\n?/m, ""))
+      return { code: 0, warnings }
+    }
     emit(done.stdout ?? "")
     write(2, code === 1 ? PREVIEW_REJECTED : PREVIEW_BLOCKED)
     return { code: code === 1 ? 1 : 2, warnings }

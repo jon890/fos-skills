@@ -134,7 +134,6 @@ push, 배포, 원격 호스트 접속이 있어야 끝나는 검증은 계획 �
 - 스키마, 테이블, 설정의 개수를 상수로 단언하는 기존 테스트가 이 변경으로 깨지면 변경 파일 표와 작업 항목에 넣는다.
 - 시그니처를 바꾸면 하위 클래스와 호출부를 변경 파일에 넣는다. 작업 항목에 `save()` 처럼 호출 형태로 적으면 검사기가 빠진 호출 파일을 경고한다.
 - 새로 만드는 설정 키와 멱등 키가 기존 값과 겹치지 않는지 `git grep` 으로 본다. 같으면 서로 덮어쓴다.
-- 한국어 문서를 고치면 `node "$KOREAN_CHECK_DIR/scripts/check.ts" --diff "$BASE" -- FILE`, 새로 만들면 `check.ts FILE` 을 검증에 넣는다. `$KOREAN_CHECK_DIR` 은 korean-check 스킬 경로다.
 - 검사기가 모르는 대기열 도구로 명령을 감쌌으면(`<도구> slot heavy|mem`, `heavy-slot`, `mem-gate` 는 안다) 환경 변수 `PLAN_COMMAND_WRAPPERS="queue run,throttle"` 처럼 접두를 알려 준다.
 
 ## task 를 만든 직후 검사한다

@@ -2,7 +2,7 @@
 // scripts/repo-checks/test-plugin-install.ts 가 설치 전에 이 파일 하나를 node --test 로 돌린다.
 
 import assert from "node:assert/strict"
-import { accessSync, constants, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join, relative } from "node:path"
 import { describe, test } from "node:test"
 import { tempDir } from "../../modules/testkit/temp.ts"
@@ -42,13 +42,17 @@ describe("플러그인 매니페스트", () => {
     assert.deepEqual([...skills].sort(), skills)
   })
 
-  // content-preview 와 korean-check 는 export-only-skills/ 아래 원본이지만 플러그인 스킬로도 등록한다
-  test("내보내기 원본 폴더의 스킬도 등록돼 있다", () => {
-    const skills: string[] = load(PLUGIN).skills
-    for (const skill of ["./export-only-skills/content-preview", "./export-only-skills/korean-check"]) {
-      accessSync(join(ROOT, skill, "SKILL.md"))
-      assert.ok(skills.includes(skill), skill)
-    }
+  // content-preview 는 export-only-skills/ 아래 원본이지만 플러그인 스킬로도 등록한다
+  test("내보내기 원본 폴더의 content-preview 도 스킬로 등록돼 있다", () => {
+    accessSync(join(ROOT, "export-only-skills/content-preview/SKILL.md"))
+    assert.ok((load(PLUGIN).skills as string[]).includes("./export-only-skills/content-preview"))
+  })
+
+  test("korean-check 는 스킬로 등록하지 않고 편집 훅만 등록한다", () => {
+    const manifest = load(PLUGIN)
+    assert.ok(!(manifest.skills as string[]).some((skill) => skill.endsWith("/korean-check")), "korean-check 가 스킬 목록에 있다")
+    assert.ok((manifest.hooks as string[]).includes("./export-only-skills/korean-check/hooks/hooks.json"), "편집 훅 등록이 없다")
+    assert.ok(!existsSync(join(ROOT, "export-only-skills/korean-check/SKILL.md")), "korean-check 에 SKILL.md 가 있다")
   })
 
   test("빠진 스킬과 없는 항목을 낸다", (t) => {

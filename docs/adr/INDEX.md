@@ -34,7 +34,6 @@
 | [ADR-031](031-board-task-adapter.md) | board | 업무 도구 어댑터는 보드가 아니라 orch 가 갖는다 | accepted | - |
 | [ADR-032](032-loop-bundle-handover.md) | orch | 옛 번들의 상주 루프는 끝나기 전에 잠금을 새 번들의 루프에 넘긴다 | accepted | - |
 | [ADR-033](033-board-item-worker-rows.md) | board | 보드 항목 하나가 여러 worker 와 PR 을 worker 줄 목록으로 담는다 | accepted | - |
-| [ADR-034](034-export-only-skills-registered.md) | repo | 내보내기 원본 폴더의 두 스킬도 플러그인 스킬 목록에 등록한다 | accepted | - |
 | [ADR-035](035-orch-main-coordinator.md) | orch | 저장소의 루프는 메인 코디네이터 Run 하나만 맡는다 | accepted | - |
 | [ADR-036](036-worker-commit-korean-check.md) | orch | worker 의 한국어 표기 검사는 워크트리에 건 git 커밋 훅으로 한다 | accepted | - |
 | [ADR-037](037-orch-merge-readiness.md) | merge | 머지 전 조건은 조건 표 하나가 소유하고 호출부는 범위만 고른다 | accepted | - |
@@ -52,6 +51,7 @@
 | [ADR-049](049-knowledge-bundle-identity.md) | knowledge | 지식 전송 상태를 묶음별로 저장한다 | accepted | - |
 | [ADR-050](050-adaptive-routing-snapshot.md) | routing | 배정 결과는 머신 스냅샷에 둔다 | accepted | - |
 | [ADR-051](051-verification-record-source.md) | merge | 독립 검증 기록의 원본은 orch 상태 파일의 사건 목록이다 | accepted | - |
+| [ADR-052](052-korean-check-folder-without-skill.md) | repo | korean-check 는 스킬로 등록하지 않고 검사기 폴더로 둔다 | accepted | - |
 
 ## 대체됨
 
@@ -59,6 +59,7 @@
 | --- | --- | --- | --- | --- |
 | [ADR-001](superseded/001-plugin-from-repo-root.md) | repo | 저장소 루트를 플러그인으로 삼고 스킬 디렉터리는 옮기지 않는다 | superseded | [ADR-021](021-skill-directory-layout.md) |
 | [ADR-002](superseded/002-plugin-version-is-commit-sha.md) | repo | 플러그인 버전을 쓰지 않고 커밋 SHA 를 버전으로 삼는다 | superseded | [ADR-019](019-plugin-version-auto-bump.md) |
-| [ADR-003](superseded/003-export-only-skills.md) | repo | 내보내기 전용 원본을 플러그인 스킬 목록에서 제외한다 | superseded | [ADR-034](034-export-only-skills-registered.md) |
+| [ADR-003](superseded/003-export-only-skills.md) | repo | 내보내기 전용 원본을 플러그인 스킬 목록에서 제외한다 | superseded | [ADR-034](superseded/034-export-only-skills-registered.md) |
 | [ADR-010](superseded/010-orch-typescript.md) | orch | orch 와 work-board 의 Python 스크립트를 빌드 없는 TypeScript 로 한 번에 옮긴다 | superseded | [ADR-040](040-orch-typescript-runtime.md), [ADR-011](011-node-24-minimum.md), [ADR-030](030-plugin-npm-dependencies.md) |
 | [ADR-012](superseded/012-orch-loop-multi-run.md) | orch | 상주 루프는 저장소마다 하나로 두고 여러 Run 을 맡는다 | superseded | [ADR-035](035-orch-main-coordinator.md), [ADR-027](027-orca-message-wake.md) |
+| [ADR-034](superseded/034-export-only-skills-registered.md) | repo | 내보내기 원본 폴더의 두 스킬도 플러그인 스킬 목록에 등록한다 | superseded | [ADR-052](052-korean-check-folder-without-skill.md) |

@@ -1,7 +1,7 @@
 // report 의 check-report 명령 경계 테스트. HTML 파일을 임시 폴더에 쓰고 stdout 줄, stderr, 종료 코드를 본다.
 // 옛 Python html.parser 와 같은 태그 짝, 줄 번호, 문자 참조 처리를 사례로 고정한다.
 // 프로세스를 띄우지 않는다. main 을 직접 부르고 io.ts 의 useIo 로 출력과 자식 실행을 바꿔 끼운다.
-// --korean 이 부르는 korean-check 의 check.ts 는 그 스킬의 inproc 실행기로 같은 프로세스에서 부른다.
+// --korean 이 부르는 korean-check 의 check.ts 는 그 폴더의 inproc 실행기로 같은 프로세스에서 부른다.
 
 import assert from "node:assert/strict"
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -430,7 +430,7 @@ describe("--text", () => {
 
 describe("--korean", () => {
   for (const status of [0, 1, 2]) {
-    test(`표기 검사 종료 코드 ${status}와 경고를 유지하고 성공한 경우에만 의미 점검을 안내한다`, (t) => {
+    test(`표기 검사 종료 코드 ${status}와 검사기 출력을 덧붙이는 말 없이 그대로 낸다`, (t) => {
       const s = setup(t)
       const koreanCheck = join(s.dir, "korean-check")
       mkdirSync(join(koreanCheck, "scripts"), { recursive: true })
@@ -451,9 +451,8 @@ describe("--korean", () => {
       )
       const done = runReport(["--korean", s.write(OK_BODY)], { HOME: process.env.HOME, KOREAN_CHECK: koreanCheck })
       assert.equal(done.code, status)
-      assert.ok(done.stdout.startsWith("경고: 문맥을 확인한다\n"))
+      assert.equal(done.stdout, "경고: 문맥을 확인한다\n")
       assert.equal(done.stderr, "검사기 진단\n")
-      assert.equal(done.stdout.includes("references/review-axes.md"), status === 0)
     })
   }
 
@@ -486,6 +485,6 @@ describe("--korean", () => {
     const copy = { ...(await import(pathToFileURL(join(scripts, SCRIPT_NAME)).href)), ...(await import(pathToFileURL(join(root, "modules", "kit", "io.ts")).href)) } as Command
     const done = runReport(["--korean", s.write(OK_BODY)], { HOME: join(s.dir, "home") }, copy)
     assert.equal(done.code, 2, done.stdout + done.stderr)
-    assert.equal(done.stderr, "check-report: korean-check 를 찾지 못했다. KOREAN_CHECK 로 그 스킬 경로를 준다\n")
+    assert.equal(done.stderr, "check-report: korean-check 를 찾지 못했다. KOREAN_CHECK 로 그 폴더 경로를 준다\n")
   })
 })

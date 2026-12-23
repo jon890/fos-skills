@@ -9,7 +9,7 @@
 | 구분 | 대상 |
 | --- | --- |
 | 플러그인에 담는다 | `.claude-plugin/plugin.json` 의 `skills` 배열에 등록한 스킬 |
-| 팀에도 내보내는 원본을 스킬로 등록한다 | `export-only-skills/` 의 `content-preview` 와 `korean-check` ([ADR-034](adr/034-export-only-skills-registered.md)) |
+| 팀에도 내보내는 원본 | `export-only-skills/` 의 `content-preview` 는 스킬로 등록한다. `korean-check` 는 검사기 폴더이며 스킬로 등록하지 않는다([ADR-052](adr/052-korean-check-folder-without-skill.md)) |
 | 플러그인과 함께 복사되지만 스킬이 아니다 | `modules/`, `types/`, `scripts/`, `githooks/`, `docs/` |
 | 플러그인이 싣는 훅 | `skills/orch/hooks/hooks.json` 의 orch 훅과 `export-only-skills/korean-check/hooks/hooks.json` 의 PostToolUse 편집 훅(`korean-style-check.ts --hook`). `plugin.json` 의 `hooks` 배열이 가리킨다([ADR-005](adr/005-plugin-hooks-under-skill.md)) |
 | 플러그인에 등록하는 검토 에이전트 | 플러그인 루트 `agents/` 의 Markdown. `.claude-plugin/plugin.json` 의 `agents` 배열이 가리킨다. Codex 매니페스트에는 두지 않는다 |
@@ -64,7 +64,7 @@
 이 문서에 배열 사본을 두지 않는다. 두 매니페스트의 일치는 `scripts/repo-checks/plugin-manifest.spec.ts` 가 확인한다.
 
 `skills` 배열과 `agents` 배열은 이름순으로 둔다. 스킬이나 에이전트를 더하거나 이름을 바꾸면 해당 배열을 함께 고친다.
-`export-only-skills/` 아래 스킬도 배열에 등록한다([ADR-034](adr/034-export-only-skills-registered.md)).
+`export-only-skills/content-preview` 도 배열에 등록한다. `export-only-skills/korean-check` 는 `SKILL.md` 가 없어 등록하지 않는다([ADR-052](adr/052-korean-check-folder-without-skill.md)).
 `version` 은 main 머지마다 workflow 가 올린다. 버전 등급의 근거는 [ADR-038](adr/038-pre-release-versions.md) 에 있다.
 
 ## 모듈 책임
@@ -120,7 +120,7 @@
 | --- | --- | --- |
 | `~/.claude/scripts/korean-style-check.py`, `check-readability.py` 링크 | korean-check 3.0.0 에서 옛 이름 진입을 지웠다. 루트 `package.json` 의 `"type": "module"` 아래에서 확장자 `.py` 는 실행되지 않는다. 새 링크는 `.ts` 이름이다(`export-only-skills/korean-check/scripts/*.ts`) | 링크와 훅 설정을 `.ts` 이름으로 바꾼다 |
 | `~/.claude/scripts/browser-driver` 링크 | 새로 거는 링크는 체크아웃의 `skills/browser/browser-driver/browser_driver.ts` 이다. 옛 `tools/browser-driver/browser_driver.py` 진입은 browser 3.0.0 에서 지웠다 | 옛 링크는 `install` 로 다시 건다 |
-| `~/.claude/rules/korean-core.md` 링크 | 체크아웃의 `export-only-skills/korean-check/references/korean-core.md` | 그대로 둔다. 모든 세션이 읽으므로 핵심만 두고, 전체 정책은 글을 쓸 때 스킬에서 읽는다 |
+| `~/.claude/rules/korean-core.md` 링크 | 체크아웃의 `export-only-skills/korean-check/references/korean-core.md` | 그대로 둔다. 모든 세션이 읽으므로 핵심만 둔다. 금지어 표는 검사기가 읽는다 |
 | `~/.claude/settings.json` 의 `PostToolUse` 훅 | `~/.claude/scripts/` 의 링크 | 플러그인이 같은 편집 훅을 걸므로 지운다. 두면 같은 알림이 두 번 온다 |
 
 링크가 체크아웃을 가리키므로 훅과 규칙은 체크아웃의 현재 내용을 읽는다.
@@ -131,7 +131,7 @@
 플러그인 스킬은 `fos-skills:plan` 처럼 불린다.
 `~/.claude/skills/plan` 같은 같은 이름의 링크와 함께 두면 둘 다 목록에 뜨고 어느 쪽도 다른 쪽을 가리지 않는다.
 
-이 플러그인은 `content-preview` 와 `korean-check` 의 원본을 `skills` 배열에 등록한다([ADR-034](adr/034-export-only-skills-registered.md)). 팀 플러그인도 설치하면 두 스킬과 `browser` 가 접두사만 다르게 두 번 보인다.
+이 플러그인은 `content-preview` 의 원본을 `skills` 배열에 등록한다([ADR-052](adr/052-korean-check-folder-without-skill.md)). 팀 플러그인도 설치하면 이 스킬과 `browser` 가 접두사만 다르게 두 번 보인다.
 
 - 사본은 `scripts/team-export/export-to-team.ts` 가 원본과 같은 내용으로 유지한다.
 - 팀 양식 스킬은 자기 플러그인 안의 사본을 상대 경로로 읽는다. 이 플러그인의 유무와 무관하다.
@@ -161,7 +161,7 @@
 ## 한국어 편집 훅
 
 플러그인은 `export-only-skills/korean-check/hooks/hooks.json` 으로 `korean-style-check.ts --hook` 을 `PostToolUse` 에 건다. 설치만으로 `.md` 편집 직후 한국어 검사가 켜진다.
-배치는 [ADR-005](adr/005-plugin-hooks-under-skill.md) 를 따른다. 훅은 편집을 막지 않고 바꾼 줄의 발견만 알린다. 알리는 범위는 korean-check 의 `references/markdown-readability.md` 가 소유한다.
+배치는 [ADR-005](adr/005-plugin-hooks-under-skill.md) 를 따른다. 훅은 편집을 막지 않고 바꾼 줄의 발견만 알린다. 알리는 범위는 `korean-style-check.ts` 의 머리 주석이 갖는다.
 
 ## 저장소 실행 규칙
 

@@ -216,10 +216,10 @@ function check(T: string): number {
     else fail(`스킬 파일: SKILL.md 가 없는 스킬:${noSkillMd.map((n) => ` ${n}`).join("")}`)
 
     // 형제 참조
-    if (existsSync(join(cache, "export-only-skills/content-preview/../korean-check/references/review-axes.md"))) {
-      ok("형제 참조: content-preview 에서 export-only-skills/korean-check/references/review-axes.md 로 닿는다")
+    if (existsSync(join(cache, "export-only-skills/content-preview/../korean-check/references/korean-core.md"))) {
+      ok("형제 참조: content-preview 에서 export-only-skills/korean-check/references/korean-core.md 를 읽을 수 있다")
     } else {
-      fail("형제 참조: content-preview/../korean-check/references/review-axes.md 가 없다")
+      fail("형제 참조: content-preview/../korean-check/references/korean-core.md 가 없다")
     }
 
     // 검사기 탐색

@@ -19,12 +19,12 @@ import { isMain } from "./kit/is-main.ts"
 // 발표 고유 금지어. 전역 매핑 표에 없고 덱에서만 문제가 되는 것만 둔다.
 export const DECK_BANNED = ["굳혔다", "굳혀", "띄울 곳", "확인할 방법이 없", "당연히 된다", "정직하게", "솔직히 말하면"] as const
 
-// 전역 금지어의 단일 소스는 korean-check 스킬의 「어색한 말 매핑 표」 다.
-// 표를 읽는 규칙과 매칭 규칙(한글 조사, 영문 단어 경계, 낱말 시작 예외)도 그 스킬 검사기가 소유한다.
+// 전역 금지어의 단일 소스는 korean-check 의 「어색한 말 매핑 표」 다.
+// 표를 읽는 규칙과 매칭 규칙(한글 조사, 영문 단어 경계, 낱말 시작 예외)도 그 검사기가 소유한다.
 // 사본을 두지 않는다. 사본은 원본과 갈라지고, 실제로 갈라졌다.
 // 그 검사기를 자식 프로세스로 부른다(스킬은 다른 스킬 폴더를 import 하지 않는다).
 // 팀 배치의 형제 korean-check 또는 이 저장소의 내보내기 전용 원본을 쓴다.
-// 다른 위치에 있으면 KOREAN_CHECK_DIR 로 그 스킬 디렉터리를 준다.
+// 다른 위치에 있으면 KOREAN_CHECK_DIR 로 그 폴더를 준다.
 // 홈은 env 의 HOME 을 먼저 본다(os.homedir 와 같다). 테스트가 env 로 임시 홈을 준다
 const expandUser = (path: string, env: NodeJS.ProcessEnv) => (path === "~" || path.startsWith("~/") ? (env.HOME || homedir()) + path.slice(1) : path)
 
@@ -88,8 +88,10 @@ function globalBanned(prose: string, p: Paths): string[] | null {
     if (done.status !== 0 && done.status !== 1) throw new Error(`매핑 표에서 금지어를 추출하지 못했다: ${p.rules}`)
     const terms: string[] = []
     for (const line of splitLines(done.stdout ?? "")) {
-      const m = /금지어 "(.*)" \(열 \d+/.exec(line)
-      if (m && !terms.includes(m[1])) terms.push(m[1])
+      const m = /금지어 "(.*)" \(열 \d+.*? — (.*)$/.exec(line)
+      // 덱은 편집 훅이 보지 않으므로 고칠 말을 여기서 함께 알린다
+      const found = m && `${m[1]} (${m[2]})`
+      if (found && !terms.includes(found)) terms.push(found)
     }
     return terms
   } finally {
