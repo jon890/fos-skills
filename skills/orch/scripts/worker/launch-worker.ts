@@ -106,6 +106,7 @@
 //        worker-start 전에 실패하고, 다시 부르면 남은 경로 때문에 make-worktree 가 거부했다(2026-11-20 OCR.Metering).
 //        읽지 못하면 경고만 내고 진행한다. 원격 환경 옵션이 있으면 이 머신의 Orca 를 보지 않으므로 건너뛴다
 //     1-1-2. 독립 검증 등록(lib/verification/register.ts). 검증 지시서와 `merge.verification` 칸이 있는 지시서만 한다. 대기열에 넣기 전에 등록해 기다리는 동안에도 머지를 막는다.
+//            PR 전 검증의 대상 브랜치나 커밋이 원격에 없거나 원격을 읽지 못하면 등록하지 않고 띄우지 않는다.
 //        등록하지 못하면 띄우지 않고 1 로 끝난다. 검증 worker 가 뜨면 담당자로 적는다. --preflight 는 등록하지 않는다.
 //     1-2. 지시서에 `번호 예약:` 줄(lib/spec/spec-reserve.ts)이 있으면 줄마다 reserve-migration(`orch queue reserve`)을
 //        --branch <지시서의 첫 브랜치 줄> --kind --module --name 으로 부르고(--base 는 넘긴다), 받은 번호를 지시서의 예약 블록에 적는다.
@@ -1336,7 +1337,7 @@ async function prepareReview(worktree: string, repo: string, pr: number, execute
 // 차례 2-2(머리 주석). PR 전 검증 지시서의 검증 대상 커밋을 받아 워크트리를 그 커밋에 둔다. 멈춰야 하면 종료 코드, 아니면 null 이다
 async function prepareVerify(worktree: string, repo: string, target: { branch: string; head: string | null }, execute: typeof runAsync): Promise<number | null> {
   const ref = `refs/orch/verify/${createHash("sha256").update(target.branch).digest("hex").slice(0, 16)}`
-  const fetched = git(repo, ["fetch", "-q", "origin", `+refs/heads/${target.branch}:${ref}`], { timeoutMs: LONG_MS })
+  const fetched = git(repo, ["-c", "fetch.recurseSubmodules=false", "fetch", "-q", "origin", `+refs/heads/${target.branch}:${ref}`], { timeoutMs: LONG_MS })
   const tip = fetched.code === 0 ? git(repo, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).stdout.trim() : ""
   const sha = tip && target.head ? git(repo, ["rev-parse", "--verify", "-q", `${target.head}^{commit}`]).stdout.trim() : tip
   const onBranch = Boolean(sha) && (sha === tip || git(repo, ["merge-base", "--is-ancestor", sha, tip]).code === 0)
