@@ -1,5 +1,5 @@
 // 두 맥 협업의 경계를 정하는 공용 판정이다. Claude 의 PreToolUse 훅(hooks/block-cross-mac.ts)과
-// PATH 앞의 orca 래퍼(scripts/lib/multi-mac/orca-wrapper.ts)가 같은 판정을 쓴다. 설계: docs/features/multi-mac/design.md 「훅과 설정」.
+// PATH 앞의 orca 래퍼(scripts/lib/multi-mac/orca-wrapper.ts)가 같은 판정을 쓴다. 설계: docs/features/orch/multi-mac/design.md 「훅과 설정」.
 //
 // 설정 두 개:
 //   머신 정책   ~/.config/orch/peer-boundary.json. 사용자가 관리한다. 홈은 os.userInfo() 로 정해 HOME 이나 작업 디렉터리로 바꾸지 못한다.
@@ -21,7 +21,7 @@
 //   5. 세션 작업 디렉터리의 origin 이 머신 정책의 허용 저장소이고, 소유자가 정책의 owner 이거나 공개 저장소다
 //   6. --on 이 가리키는 저장소 설정의 상대가 머신 정책의 그 저장소 항목과 맞고, --on 이 그 상대의 이름 가운데 하나나 id, --to 가 그 상대의 등록 코디네이터다
 //      저장소 규칙이 `match: "environment"` 면 코디네이터를 머신 정책의 주소 목록과 대조하지 않는다. --to 가 저장소 설정에 지금 적힌 주소인지만 본다.
-//      상대 코디네이터 세션이 다시 떠 터미널이 바뀌어도 사람이 정책을 고치지 않게 하려는 것이다(docs/features/instance-distribution/design.md DECISION16).
+//      상대 코디네이터 세션이 다시 떠 터미널이 바뀌어도 사람이 정책을 고치지 않게 하려는 것이다(docs/features/orch/instance-distribution/design.md DECISION16).
 //      그 규칙의 상대는 받은 메시지를 Orca 가 적는 보낸 쪽 장치 이름(peers[].devices)으로 알아본다. 주소는 `[orch 주소 변경]` 메시지로 저장소 설정만 바뀐다
 //   7. 제목과 본문에 비공개 낱말(lib/private-words.ts)이 없다
 //

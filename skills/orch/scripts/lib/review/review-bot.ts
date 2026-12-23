@@ -572,7 +572,7 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
   return flagged.some((one) => !hasCurrentBotReceipt(head, data, one.bot))
 }
 
-// 봇마다 영수증(리뷰한 커밋)을 하나 골라 인정할지 본다(스펙 docs/features/merge-readiness/spec.md 의 DECISION15, PR 651 리뷰).
+// 봇마다 영수증(리뷰한 커밋)을 하나 골라 인정할지 본다(스펙 docs/features/merge/merge-readiness/spec.md 의 DECISION15, PR 651 리뷰).
 // 시각은 판단에 쓰지 않는다. 막는 지적은 모두 그 지적이 본 커밋에 묶어 커밋 순서로만 본다.
 //
 // | 막는 지적이 오는 곳 | 막는 조건 | 묶는 커밋 |

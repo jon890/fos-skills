@@ -1,4 +1,4 @@
-// 공개 저장소에 비공개 낱말(사용자가 목록에 적은 운영 정보)이 들어가지 않게 찾는다. 스펙은 docs/features/private-leak-guard/spec.md 다.
+// 공개 저장소에 비공개 낱말(사용자가 목록에 적은 운영 정보)이 들어가지 않게 찾는다. 스펙은 docs/features/merge/private-leak-guard/spec.md 다.
 // worker 훅(githooks/dispatch.mjs), 머지 전 검사(queue/steps/private-words.ts), doctor 가 이 파일 하나를 함께 쓴다.
 // lib/launch/commit-check.ts 가 이 파일을 worker 워크트리의 훅 폴더에 복사해 그대로 실행하므로 Node 내장 모듈만 import 한다.
 //

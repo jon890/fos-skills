@@ -1,5 +1,5 @@
 // 이벤트 이름의 원본(lib/coordinator/events.ts 의 EVENTS)이 이름을 적은 세 곳과 같은지 본다.
-// 세 곳은 docs/features/orch-events/flow.md 「이벤트 목록」 표의 첫 열, lib/coordinator/events.ts 머리 주석 「이벤트별 필드」 블록, skills/orch/references/hooks.md 「이벤트 고르기」 표의 둘째 열이다.
+// 세 곳은 docs/features/orch/orch-events/flow.md 「이벤트 목록」 표의 첫 열, lib/coordinator/events.ts 머리 주석 「이벤트별 필드」 블록, skills/orch/references/hooks.md 「이벤트 고르기」 표의 둘째 열이다.
 
 import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url"
 import { EVENTS } from "../../scripts/lib/coordinator/events.ts"
 
 const ORCH = fileURLToPath(new URL("../..", import.meta.url))
-const FLOW = join(ORCH, "..", "..", "docs", "features", "orch-events", "flow.md")
+const FLOW = join(ORCH, "..", "..", "docs", "features", "orch", "orch-events", "flow.md")
 const EVENTS_TS = join(ORCH, "scripts", "lib", "coordinator", "events.ts")
 const HOOKS = join(ORCH, "references", "hooks.md")
 
@@ -85,7 +85,7 @@ function copyWith(file: string, edit: (text: string) => string): string {
 }
 
 describe("이벤트 이름 대조", () => {
-  test("docs/features/orch-events/flow.md 「이벤트 목록」 표가 EVENTS 와 같다", () => {
+  test("docs/features/orch/orch-events/flow.md 「이벤트 목록」 표가 EVENTS 와 같다", () => {
     assert.deepEqual(compare(Object.keys(EVENTS), flowNames(FLOW)), { missing: [], extra: [] })
   })
 

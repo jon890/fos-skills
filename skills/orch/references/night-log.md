@@ -1,7 +1,7 @@
 # 밤사이 기록
 
 사용자가 자리에 없을 때 대신 정한 일과 미룬 질문을 남기고, 다음 날 아침 보고와 질문으로 바꾸는 절차다.
-설계는 [`docs/features/orch-folder-roles/design.md`](../../../docs/features/orch-folder-roles/design.md) 의 "밤사이 기록 꼴" 과 "아침 처리와 진행 표시" 절이다.
+설계는 [`docs/features/orch/orch-folder-roles/design.md`](../../../docs/features/orch/orch-folder-roles/design.md) 의 "밤사이 기록 꼴" 과 "아침 처리와 진행 표시" 절이다.
 명령의 사용법은 동작마다의 `--help`(`orch night add --help`), 할 일은 출력 줄의 `다음:` 이 알린다. 사람 없는 원격 인스턴스는 쓰지 않는다([`unattended.md`](unattended.md)).
 
 ## 기록하는 때

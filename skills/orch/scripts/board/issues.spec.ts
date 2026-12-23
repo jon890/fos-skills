@@ -1,4 +1,4 @@
-// orch board issue 의 진입점으로 기능 이슈 만들기와 붙이기를 확인한다. 스펙: docs/features/issue-tracking/spec.md
+// orch board issue 의 진입점으로 기능 이슈 만들기와 붙이기를 확인한다. 스펙: docs/features/orch/issue-tracking/spec.md
 import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"

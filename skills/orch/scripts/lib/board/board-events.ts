@@ -1,5 +1,5 @@
 // 보드에 반영 안 된 사건(머지, worker 보고, 배포)을 모은다. 압축 훅(hooks/compact-board-context.ts)과 `orch board events` 가 함께 쓴다.
-// 읽기만 한다. 보드, 배포 뒤 할 일 목록, Orca 메일을 쓰지 않는다. 판정 기준은 docs/features/board-follow/design.md 의 「압축 뒤 미반영 사건」 이다.
+// 읽기만 한다. 보드, 배포 뒤 할 일 목록, Orca 메일을 쓰지 않는다. 판정 기준은 docs/features/board/board-follow/design.md 의 「압축 뒤 미반영 사건」 이다.
 //
 // 대상 항목: doing, wait 항목. board-sync 와 같이 `feature-repo` 가 이 저장소가 아닌 항목, 다른 저장소 worker 줄(boardOwnership),
 //   보드를 다른 저장소와 나눠 쓸 때 이 저장소가 띄우지 않은 항목은 그 저장소가 맡아 뺀다.

@@ -77,7 +77,7 @@
 //        해시는 에이전트와 관계없이 이 컴퓨터의 파일과 비교한다. 다르거나 확인하지 못하면(터미널을 못 열었거나 LAUNCH_PROBE_WAIT 초=20 안에 못 읽음) `orch board handoff` 를 안내하며 1 로 멈춘다.
 //        명령 가운데 없는 것이 있으면 원격에서 install-cli 를 하라고 안내하며 1 로 멈춘다. 워크트리는 남는다
 //     1. spec-line 의 specLine(--require-permission 과 같다)으로 첫 지시 줄을 만든다
-//     1-0. 공통 지시서를 정한다(docs/features/common-rules-from-skill/design.md 의 「띄우기」). 새 worker 면 저장소 상태를 보고 공통 규칙, 저장소 값,
+//     1-0. 공통 지시서를 정한다(docs/features/orch/common-rules-from-skill/design.md 의 「띄우기」). 새 worker 면 저장소 상태를 보고 공통 규칙, 저장소 값,
 //        고유 규칙을 메모리에서 합친다. 정리하지 않은 사본, 처음 쓰는 저장소의 빠진 값, 틀린 규칙 이름, 없는 common 경로면 아무것도 바꾸지 않고 1 이다.
 //        워크트리가 정해지면 모든 에이전트에 <워크트리>/.orch/worker-specs/spec-common.md 로 쓰고 지시서가 그 파일을 가리키게 한다. 쓰지 못하면 1 이다.
 //        --terminal 로 이어 쓰면 처음 받은 문서를 계속 쓴다
@@ -142,7 +142,7 @@
 //        꺼내기와 준비 명령은 2-1 과 같고 출력은 `VERIFY-CHECKOUT <브랜치> <SHA>` 다. 준비 명령 환경에는 ORCH_REVIEW_PR 대신 ORCH_VERIFY_BRANCH 를 둔다.
 //        검증 worker 가 직접 detached 로 옮기지 않게 하려는 것이다. 정리는 cleanup/steps/worktrees.ts 머리 주석의 「검증 워크트리」 가 맡는다
 //     3. before-launch 이벤트를 낸다. 결과가 pass 나 none 이 아니면(거부, 실패, 시간 초과, 잠금 실패) 띄우지 않고 1 이다.
-//        거부만 보고 실패를 지나치면 죽은 핸들러가 막으려던 띄우기를 하게 된다(docs/features/orch-events/flow.md 「핸들러 결과에 따른 동작」 의 「거부처럼 멈춘다」)
+//        거부만 보고 실패를 지나치면 죽은 핸들러가 막으려던 띄우기를 하게 된다(docs/features/orch/orch-events/flow.md 「핸들러 결과에 따른 동작」 의 「거부처럼 멈춘다」)
 //     4. `orca worktree list` 에 그 경로가 보일 때까지 기다린다
 //     5. worker-start 로 띄우고 --watch 초 동안 단계를 본다
 //        실패하면 출력의 error 를 `worker-start 오류: <code>: <message>` 한 줄로 낸다
@@ -1876,7 +1876,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     return 0
   }
 
-  // 보드 항목의 이슈를 worker 시작 전에 만들거나 지시서의 이슈 줄로 붙이고 맡는다(lib/board/issues.ts, docs/features/issue-tracking/design.md 의 "띄우기의 순서").
+  // 보드 항목의 이슈를 worker 시작 전에 만들거나 지시서의 이슈 줄로 붙이고 맡는다(lib/board/issues.ts, docs/features/orch/issue-tracking/design.md 의 "띄우기의 순서").
   // 자동 만들기의 실패와 건너뜀은 알리고 지금처럼 띄운다. 맡음 거절과 지시서가 고른 이슈의 붙이기 실패만 멈춘다
   const issueRepo = a.repo || mainCheckout(realPath(a.worktree.replace(/^path:/, "")))
   let preparedIssue: Prepared = { ok: true, lines: [], issue: null, key: null }
@@ -1904,7 +1904,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     return 1
   }
 
-  // 이슈를 연결한 항목은 이 맥이 맡았을 때만 시작한다(lib/distribution/claims.ts, docs/features/multi-mac/design.md). 실행 자리와 번호 예약 전에 본다
+  // 이슈를 연결한 항목은 이 맥이 맡았을 때만 시작한다(lib/distribution/claims.ts, docs/features/orch/multi-mac/design.md). 실행 자리와 번호 예약 전에 본다
   // 지시서에 id 가 없어도 이슈 준비가 같은 기능 폴더로 찾은 항목이면 그 항목으로 본다
   const claimRefusal = await claimStartRefusal(issueRepo, preparedIssue.item ?? boardIdOf(readFileSync(a.spec, "utf8"))?.id)
   if (claimRefusal) {

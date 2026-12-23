@@ -9,3 +9,5 @@ plan 과 문서 검사(spec, technical-design, review-fix, docs-audit)가 읽는
 | ADR 색인 생성 | 한다 |
 
 「ADR 폴더」(`docs/adr`)와 「ADR 대체 배치」(`superseded/` 폴더)는 기본값을 쓴다.
+
+기능 폴더는 `docs/features/<영역>/<기능>/` 이다. 영역은 [기능 문서의 영역](../docs/code-architecture.md#기능-문서의-영역)에서 고른다.

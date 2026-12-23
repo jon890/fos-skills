@@ -1,4 +1,4 @@
-// heavy-slot 의 원격 실행(slot/remote-run.ts)을 본다. 스펙 docs/features/machine-load/spec.md REQ11~REQ13, REQ16~REQ18. 프로세스를 띄우지 않는다.
+// heavy-slot 의 원격 실행(slot/remote-run.ts)을 본다. 스펙 docs/features/orch/machine-load/spec.md REQ11~REQ13, REQ16~REQ18. 프로세스를 띄우지 않는다.
 //
 // 원격으로 보낼지, 결과를 어떻게 받는지, 안 되면 맥으로 어떻게 돌아오는지는 heavy-slot.ts 의 main 을 함수로 불러 본다(in-process.ts 의 inProcess).
 //   원격 실행(runRemote)과 `ssh -G`(sshHostname)는 SlotDeps 로 바꿔 넣은 가짜다. 받은 명령줄, 하위 폴더, 지킴이를 남기고 테스트가 정한 결과를 낸다.
@@ -550,7 +550,7 @@ describe("원격 셸과 결과 해석", () => {
   })
 })
 
-// docs/features/instance-distribution/spec.md REQ9, 설계 design.md "무거운 검사 원격 실행 넓히기(PR1)" 와 DECISION1~3
+// docs/features/orch/instance-distribution/spec.md REQ9, 설계 design.md "무거운 검사 원격 실행 넓히기(PR1)" 와 DECISION1~3
 describe("Gradle 과 브라우저 검사의 원격 준비", () => {
   test("gradleHash 는 gradlew 가 없으면 null 이고, 빌드 설정이 바뀔 때만 바뀐다", () => {
     const files = ["gradlew", "build.gradle", "app/build.gradle.kts", "gradle.properties", "gradle/libs.versions.toml", "gradle/wrapper/gradle-wrapper.properties", "src/Main.java"]

@@ -215,7 +215,7 @@ export function baseMergesOnly(repo: string, head: string, verified: string, bas
 
 // 머지 전 검사는 PR ref 를 먼저 받는다. 다른 경로는 필요할 때 여기서 받는다.
 // rules 는 통합 테스트 규칙(queue.integration_tests)이다. 비지 않았으면 그 paths 밖만 바꾼 커밋과 base merge 가 섞여도 받는다
-// (사용자 결정 2026-12-01, docs/features/gate-integration-evidence/spec.md DECISION2)
+// (사용자 결정 2026-12-01, docs/features/merge/gate-integration-evidence/spec.md DECISION2)
 export function acceptsVerifiedCommit(repo: string, head: string, verified: string, base: string, options: { fetch?: boolean; mergedAt?: string; rules?: readonly IntegrationRule[] } = {}): boolean {
   if (!base) return false
   if (options.fetch) {

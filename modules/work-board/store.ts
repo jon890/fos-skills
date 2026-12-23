@@ -1,6 +1,6 @@
 // 보드 저장소. 보드 파일(board.json)을 읽고, 잠금 안에서 동작 목록을 한 번에 적용하고, 저장한다.
 // 보드 파일을 쓰는 코드는 이 파일 하나다. 동작 적용 규칙은 ops.ts, 잠금 규약(5초 대기, 30초 넘은 잠금 넘겨받기)은
-// modules/file-lock.ts 와 docs/adr/029-board-write-lock.md 가 소유한다. 설계: docs/features/board-store/design.md, ADR-044.
+// modules/file-lock.ts 와 docs/adr/029-board-write-lock.md 가 소유한다. 설계: docs/features/board/board-store/design.md, ADR-044.
 //
 // transact 의 차례(설계 「잠금 안의 차례」):
 //   1. 잠금을 잡는다. waitMs(기본 5초) 안에 못 잡으면 busy 로 거절한다.

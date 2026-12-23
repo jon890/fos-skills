@@ -5,8 +5,8 @@
   "deferred": [],
   "status": "pending",
   "created_at": "2026-11-26",
-  "spec": "docs/features/board-orch-dir/spec.md",
-  "design": "docs/features/board-orch-dir/technical-design.md",
+  "spec": "docs/features/board/board-orch-dir/spec.md",
+  "design": "docs/features/board/board-orch-dir/technical-design.md",
   "verification_plan": "phase-01.md",
   "requirements": [
     "REQ1",

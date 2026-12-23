@@ -1,5 +1,5 @@
 // Linux 의 메모리 여유 읽기(lib/machine/memory.ts 의 linuxFreePct)를 /proc 과 cgroup 파일 고정본으로 본다.
-// 설계: docs/features/instance-distribution/design.md DECISION14. 장비 비율과 cgroup 상한의 여유 가운데 가장 작은 값을 쓴다.
+// 설계: docs/features/orch/instance-distribution/design.md DECISION14. 장비 비율과 cgroup 상한의 여유 가운데 가장 작은 값을 쓴다.
 
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"

@@ -1,4 +1,4 @@
-// 줄 형식 지시서를 같은 실행 값의 YAML 프론트매터 지시서로 바꾼다(docs/features/spec-frontmatter/spec.md 의 REQ5).
+// 줄 형식 지시서를 같은 실행 값의 YAML 프론트매터 지시서로 바꾼다(docs/features/orch/spec-frontmatter/spec.md 의 REQ5).
 //
 // 옛 판독기(lib/spec/spec.ts, lib/review/review.ts, lib/spec/spec-reserve.ts, lib/pr/last-pr.ts)가 읽는 값을 그대로 프론트매터에 옮기고,
 // 옛 실행 줄(lib/spec/spec-frontmatter.ts 의 legacyLines), 공통 지시서 줄, 번호 예약 결과 블록을 본문에서 지운다.

@@ -1,5 +1,5 @@
 // bin/worker-marks.ts 가 orch 상주 루프와 같은 판정(lib/advance/movement.ts 의 judgeWorker)과 같은 기다림 입력으로 멈춤을 내는지 본다.
-// 스펙: docs/features/board-decision-box/spec.md 의 R4, R5. 워크트리는 임시 폴더다.
+// 스펙: docs/features/board/board-decision-box/spec.md 의 R4, R5. 워크트리는 임시 폴더다.
 // 프로세스를 띄우지 않는다. orca 와 git 은 proc.ts 의 withRun 으로 넣은 가짜가 답하고, 명령은 bin/worker-marks.ts 의 main 을 부른다.
 //
 // 실행: node --test extensions/work-board/tests/worker-marks.spec.ts

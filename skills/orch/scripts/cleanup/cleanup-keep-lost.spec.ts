@@ -1,4 +1,4 @@
-// 재부팅으로 끊긴 worker 의 워크트리를 정리 도구가 남기는지 본다(docs/features/cleanup-keep-lost/spec.md).
+// 재부팅으로 끊긴 worker 의 워크트리를 정리 도구가 남기는지 본다(docs/features/orch/cleanup-keep-lost/spec.md).
 // PR 본문의 기능 완료 근거 블록으로는 남기지 않는다(사용자 결정 2026-11-24).
 // 실제 Orca 와 워크트리는 건드리지 않는다. 가짜 orca·gh 와 임시 저장소는 fixtures/cleanup-sweep.ts 가 소유한다.
 

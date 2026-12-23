@@ -1,5 +1,5 @@
 // 상주 루프의 분배 테스트가 두 인스턴스의 GitHub 상태, 메모리 git, 가짜 Orca 우편함을 공유하며 틱을 직접 부른다.
-// 스펙: docs/features/instance-distribution/spec.md 의 REQ1~REQ8, REQ18. 다른 맥에 실제로 접속하지 않는다. 시각은 틱마다 넣는다.
+// 스펙: docs/features/orch/instance-distribution/spec.md 의 REQ1~REQ8, REQ18. 다른 맥에 실제로 접속하지 않는다. 시각은 틱마다 넣는다.
 // 테스트가 늘어 한 파일이 1분을 넘자, 실행기가 묶음을 동시에 돌리도록 파일을 나누며 이 파일로 뺐다.
 
 import assert from "node:assert/strict"

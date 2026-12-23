@@ -1,5 +1,5 @@
 // 지시서에 `보드 항목 id:` 가 없을 때 붙일 보드 항목을 고른다. 띄우기 전 검사(spec-lint 의 `보드`)와 띄우기(lib/board/board.ts 의 registerBoard)가 같이 쓴다.
-// 규칙의 원본은 docs/features/board-feature-items/design.md 「띄울 때 항목 찾기」 다. 파일과 프로세스를 읽지 않는다.
+// 규칙의 원본은 docs/features/board/board-feature-items/design.md 「띄울 때 항목 찾기」 다. 파일과 프로세스를 읽지 않는다.
 // 단계가 맞지 않는 문구 끝에는 정리가 끝났는지 확인하라는 안내를 붙인다. 정리가 도는지는 보지 않는다(launch-worker.ts 의 itemFinishRunning).
 //
 // decide, done 항목은 보지 않는다. 지시서가 기능 폴더를 가리키면 다른 기능 폴더가 적힌 항목은 어느 단계에서도 후보가 아니다.
@@ -119,7 +119,7 @@ function stageLines(steps: { text: string; done: boolean }[]): StageLine[] {
 //   - PR 줄이 있는 항목(opts.rows)은 구현 이후 단계를 단계 줄이 아니라 PR 줄로 진행한다. 미머지 줄이 있으면 구현 이후 단계를 받고,
 //     단계 줄이 모두 끝났어도 PR 나눔을 고치는 재설계(technical-design)를 받는다. steps 에는 숨긴 구현 이후 단계 줄을 뺀 줄을 준다
 //   - PR 줄이 모두 머지됐어도 숨긴 줄(opts.rows.later) 가운데 끝나지 않은 기능 verify, docs-consolidate 줄이 있으면 그 단계를 받는다.
-//     마지막 PR 머지 뒤 기능 전체 검증과 문서 정리를 따로 띄우는 경우다(docs/features/board-feature-pr-rows/spec.md DECISION10)
+//     마지막 PR 머지 뒤 기능 전체 검증과 문서 정리를 따로 띄우는 경우다(docs/features/board/board-feature-pr-rows/spec.md DECISION10)
 //   - plan 은 고를 수 있는 단계라 끝나지 않은 `[ask] 기능 implementation 1/n` 줄이 있으면 plan 도 받는다
 //   - 기능 단계 줄이 없으면 새 스펙(`스펙: 새로 쓴다`)은 spec, 확인된 스펙은 technical-design, 설계가 있으면 plan 과 implementation 1/n 도 받는다
 // adopts 는 보드 명령의 worker-add 가 [ask] 줄을 이어받는 판정이다(modules/work-board/item.ts 의 adoptsAskStage). core 는 core 밖을 읽지 않아 부르는 쪽이 넘긴다

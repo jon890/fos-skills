@@ -3,7 +3,7 @@
 - **status**: `accepted`
 - **결정**: `queue.auto_merge` 가 true 인 저장소에서 상주 루프가 틱마다 머지할 수 있는 PR 을 골라 `merge-with-finish.ts` 를 건다.
   대상은 루프에 등록된 Run 의 지시서(`브랜치:` 줄)로 만든 내 열린 PR 이다. draft 가 아니고, 이번 틱의 CI 판정이 같은 HEAD 에서 passed 이고,
-  미해결 리뷰 스레드가 없고, 자동 리뷰의 마지막 판정이 통과인 PR 만 건다. 머지 보류는 [Draft 상태로 판단한다](../features/merge-hold-draft/spec.md).
+  미해결 리뷰 스레드가 없고, 자동 리뷰의 마지막 판정이 통과인 PR 만 건다. 머지 보류는 [Draft 상태로 판단한다](../features/merge/merge-hold-draft/spec.md).
   머지 큐 프로세스가 하나라도 돌면 그 틱에는 걸지 않는다. 같은 (PR, HEAD) 는 한 번만 건다. 마무리가 살아 있는지는 보지 않는다. `merge-with-finish.ts` 가 도는 마무리를 그대로 쓰기 때문이다.
   마이그레이션은 새 설정 절 `migrations` 의 모듈별 폴더에서 Flyway 파일 이름(`V<버전>__`)으로 읽는다.
   PR 이 더한 버전이 base 의 최고 버전 이하거나 다른 열린 PR 이 더한 번호와 같으면 걸지 않고 `MIGRATION-CLASH` 로 알린다.

@@ -1,4 +1,4 @@
-// 로컬 대시보드(orch dashboard)의 탭마다 JSON 을 만든다(smart-routing 스펙 REQ8~REQ15, REQ21). 계약은 docs/features/smart-routing/design.md 의 「화면 API」 다.
+// 로컬 대시보드(orch dashboard)의 탭마다 JSON 을 만든다(smart-routing 스펙 REQ8~REQ15, REQ21). 계약은 docs/features/routing/smart-routing/design.md 의 「화면 API」 다.
 // 로컬 기록을 읽기만 한다. 화면 서버가 스냅샷과 옛 PR 제목 조회를 맡는다.
 //
 // 저장소: ORCH_DASHBOARD_REPOS(줄로 나눈 경로)가 있으면 그것, 없으면 `orca repo list` 의 경로(DECISION2). 경로가 없으면 그 저장소는 "기록 없음" 이다.

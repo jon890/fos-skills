@@ -5,7 +5,7 @@
 //
 // 설정: 검사표(config-schema)의 문제로 새 문제를 거절한다. 기존 문제가 있으면 그 경로를 고치거나 지우는 변경만 받는다.
 //   지운 키(REMOVED_CONFIG_KEYS)를 건드리는 변경은 핸들러 이행이 필요해 거절한다.
-// 저장소 파일(docs/features/common-rules-from-skill/design.md 의 「처음 설정하는 저장소」): 없고 값이 모두 있으면 정리 표시만 든 파일을 만든다.
+// 저장소 파일(docs/features/orch/common-rules-from-skill/design.md 의 「처음 설정하는 저장소」): 없고 값이 모두 있으면 정리 표시만 든 파일을 만든다.
 //   값이 빠졌으면 만들지 않고 이름을 알린다. 이미 있는 파일은 바꾸지 않는다. 옛 사본이면 정리 명령을 안내한다.
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
 import { dirname } from "node:path"

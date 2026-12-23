@@ -70,7 +70,7 @@ test("시작과 결정 요청문은 질문 스레드 답장을 안내하고 별�
   )
 })
 
-test("정할 것 묻기 요청문은 직접 올린 막힘과 Orca 자동 알림을 다루는 방법을 담는다 (docs/features/board-decision-box R7)", () => {
+test("정할 것 묻기 요청문은 직접 올린 막힘과 Orca 자동 알림을 다루는 방법을 담는다 (docs/features/board/board-decision-box R7)", () => {
   for (const text of ["직접 올린 막힘", "사람이 정할 것만", "자동 알림", "한 줄로", "계정 한도", "터미널이 종료", "같은 워크트리", "깨워", "해제로 닫아"]) {
     assert.ok(DECIDE_PROMPT.includes(text), text)
   }

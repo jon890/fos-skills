@@ -11,8 +11,8 @@
   ],
   "status": "in_progress",
   "created_at": "2026-11-26",
-  "spec": "docs/features/study-panel/spec.md",
-  "design": "docs/features/study-panel/technical-design.md",
+  "spec": "docs/features/board/study-panel/spec.md",
+  "design": "docs/features/board/study-panel/technical-design.md",
   "verification_plan": "phase-01.md",
   "requirements": [
     "REQ1",

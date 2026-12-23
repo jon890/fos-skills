@@ -1,5 +1,5 @@
 // 이 저장소의 코디네이터 터미널이 바뀌었다는 것을 진행 중인 기능이 걸린 상대 인스턴스에게 알린다.
-// 설계: docs/features/instance-distribution/design.md 의 "원격 인스턴스 코디네이터(PR3)" 의 주소 변경. 사람 없는 인스턴스에서는 이것이 「다시 떴다」 는 알림이다(스펙 REQ16).
+// 설계: docs/features/orch/instance-distribution/design.md 의 "원격 인스턴스 코디네이터(PR3)" 의 주소 변경. 사람 없는 인스턴스에서는 이것이 「다시 떴다」 는 알림이다(스펙 REQ16).
 //
 // 부르는 곳: 루프를 띄운 `orch loop start`(loop/lifecycle.ts 의 launch. 터미널이 바뀌어 다시 띄운 것도 여기를 지난다)와
 //   상주 루프의 분배 단계(lib/distribution/distribute.ts 의 relaySyncTick, GitHub 에 닿는 틱만). 틱은 앞에서 보내지 못한 상대에게만 다시 보낸다.

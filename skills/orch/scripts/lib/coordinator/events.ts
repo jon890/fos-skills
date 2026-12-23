@@ -1,6 +1,6 @@
 // 이벤트 실행기다. 명령은 `await fire('before-merge', input, ctx)` 한 줄로 저장소의 핸들러를 부른다.
 // 핸들러 찾기, 잠금, 시간 제한, 실행 기록, 종료 코드 해석, 가드 환경을 이 모듈 한 곳이 소유한다.
-// 이벤트 이름과 시점은 docs/features/orch-events/flow.md 의 「이벤트 목록」, 이벤트별 입력 필드는 아래 「공통 필드」 와 「이벤트별 필드」 가 정한다.
+// 이벤트 이름과 시점은 docs/features/orch/orch-events/flow.md 의 「이벤트 목록」, 이벤트별 입력 필드는 아래 「공통 필드」 와 「이벤트별 필드」 가 정한다.
 //
 // 핸들러: <orch 루트>/hooks/<이벤트>.ts 하나. `node --disable-warning=ExperimentalWarning <파일>` 로 띄운다.
 //   작업 디렉터리는 ctx.cwd, 없으면 주 checkout 이다. stdin 에 JSON 객체 하나를 쓴다.
@@ -75,7 +75,7 @@
 //   시간 초과                       timeout, code null. `HOOK-FAIL <이벤트> timeout`
 //   잠금을 얻지 못함               fail, code null. `HOOK-FAIL <이벤트> lock`
 //   거부를 1 이 아니라 10 으로 둔 것은 node 가 잡지 않은 예외에 1 을 내기 때문이다. 1 을 거부로 읽으면 죽은 핸들러가 의도한 거부가 된다.
-//   거부할 수 있는 이벤트에서 fail 과 timeout 을 거부처럼 멈출지는 부르는 명령이 정한다(docs/features/orch-events/flow.md 의 「핸들러 결과에 따른 동작」).
+//   거부할 수 있는 이벤트에서 fail 과 timeout 을 거부처럼 멈출지는 부르는 명령이 정한다(docs/features/orch/orch-events/flow.md 의 「핸들러 결과에 따른 동작」).
 //
 // 시간 제한: EVENTS 의 기본값을 config.json 의 hooks.timeouts.<이벤트>(초, 양수)가 덮는다. 값이 틀리면 ConfigError 다.
 //   eventTimeoutSec 가 fire 와 같은 값과 검사를 낸다. 머지 뒤에 나는 이벤트의 설정 오류를 시작하기 전에 알리려는 명령이 부른다.

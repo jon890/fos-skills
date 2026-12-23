@@ -3,10 +3,10 @@
 - **status**: `accepted`
 - **decision-type**: `architecture`
 - **areas**: `data`
-- **현재 규칙의 원본**: [보드 저장소 기술 설계](../features/board-store/design.md#인터페이스와-데이터), 구현 뒤에는 `modules/work-board/store.ts` 의 파일 맨 위 설명.
+- **현재 규칙의 원본**: [보드 저장소 기술 설계](../features/board/board-store/design.md#인터페이스와-데이터), 구현 뒤에는 `modules/work-board/store.ts` 의 파일 맨 위 설명.
 - **대체**: [ADR-029](029-board-write-lock.md) 의 대안 기각 가운데 "통째 저장을 없애고 줄 단위 동작으로만 고친다" 항목. 잠금 규약과 보드 파일을 쓰는 코드가 한 곳이라는 [ADR-029](029-board-write-lock.md) 의 결정은 유지하고, 그 한 곳을 `board.ts` 에서 보드 저장소 모듈로 옮긴다.
 - **결정**: 보드 파일은 `modules/work-board/` 의 보드 저장소 하나가 쓴다. 쓰려는 쪽은 "보드를 받아 보드 동작 목록을 돌려주는 동기 함수" 를 넘기고, 저장소가 잠금 안에서 읽은 보드로 그 함수를 부른 뒤 동작을 메모리에 차례로 적용해 한 번에 저장한다. 동작 하나라도 거절되면 파일을 쓰지 않는다. 저장 직전에 파일이 읽은 뒤 바뀌었으면 처음부터 다시 계산한다. 결과와 거절은 종류가 있는 값으로 돌려주고 출력 글은 CLI adapter 가 만든다. 줄 지문으로 낡은 목록을 거절하는 방식은 사람이 치는 CLI 에만 남긴다. CLI 는 출력과 종료 코드를 지키기 위해 다시 계산을 끄고 지금처럼 거절한다.
-  사용자 결정 2026-12-13([스펙](../features/board-store/spec.md) DECISION3 ~ DECISION6, DECISION10).
+  사용자 결정 2026-12-13([스펙](../features/board/board-store/spec.md) DECISION3 ~ DECISION6, DECISION10).
 - **맥락**: [ADR-029](029-board-write-lock.md) 는 orch 의 호출자들이 board.ts 를 명령마다 프로세스로 띄우는 구조를 두고, 낡은 목록을 지문 옵션 하나로 막았다. 그 구조에서는 한 항목의 명령 여럿이 따로 반영돼 중간 실패가 부분 반영을 남기고, 호출자가 거절을 stderr 의 한국어 문구로 알아본다. 테스트도 board.ts 를 수백 번 띄워 느려졌다(스펙 "조사한 사실"). [ADR-029](029-board-write-lock.md) 가 기각 이유로 든 "호출자 여러 곳의 명령 조립을 다시 써야 한다" 는 비용을 이번에는 감당하기로 했다.
 - **대안 기각**:
   - 지문을 유지하고 결과만 타입으로 바꾼다: 거절되면 호출자가 다시 읽고 다시 판정하는 길이 그대로 남는다. 부분 반영도 남는다.

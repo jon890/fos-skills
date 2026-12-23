@@ -34,7 +34,7 @@
 //
 // 로컬 기록:
 //   인자 없는 전체 실행(--shard, --changed, 파일 인자 없음)을 저장소 루트에서 돌면, 시작할 때 `orch test-times record --probe` 로 맥 상태를 재 두고
-//   끝 줄을 쓴 뒤 `orch test-times record --source local --summary <요약> --machine <JSON>` 으로 기록에 더한다(docs/features/test-speed/design.md 「기록 줄」).
+//   끝 줄을 쓴 뒤 `orch test-times record --source local --summary <요약> --machine <JSON>` 으로 기록에 더한다(docs/features/repo/test-speed/design.md 「기록 줄」).
 //   끝난 뒤에 재면 방금 끝난 테스트 부하가 섞여 시작할 때 잰다. 이 실행기는 orch 를 import 하지 않는다.
 //   RUN_TESTS_NO_RECORD=1 이면 기록하지 않는다. orch 가 없거나 실패해도 테스트 결과와 종료 코드는 그대로다
 //

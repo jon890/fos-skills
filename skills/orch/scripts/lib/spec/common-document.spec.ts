@@ -1,5 +1,5 @@
 // 공통 규칙, 저장소 값, 저장소 파일을 합치는 규칙을 본다. 저장소는 git 메모리 가짜이고 프로세스를 띄우지 않는다.
-// 스펙: docs/features/common-rules-from-skill/spec.md 의 REQ1, REQ3, REQ8, REQ9.
+// 스펙: docs/features/orch/common-rules-from-skill/spec.md 의 REQ1, REQ3, REQ8, REQ9.
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"

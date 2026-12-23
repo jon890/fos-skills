@@ -1,5 +1,5 @@
 // 질문 전달의 메시지 꼴, 받은 메시지 판정, 다시 보내기 시각, 보내기 전 검사(core/relay.ts)를 값만으로 본다.
-// 스펙: docs/features/instance-distribution/spec.md 의 REQ19(메시지 꼴), REQ20(중복과 다시 보내기), REQ12(질문 검사).
+// 스펙: docs/features/orch/instance-distribution/spec.md 의 REQ19(메시지 꼴), REQ20(중복과 다시 보내기), REQ12(질문 검사).
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { answerVerdict, askProblems, bodyHash, formatRelay, isRelaySubject, nextSeq, parseRelay, questionVerdict, relayId, resendAction, RETRY_MS, splitRelayId, type RelayMessage } from "./relay.ts"

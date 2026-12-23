@@ -1,7 +1,7 @@
 // 짧은 출력(진입점의 orch cleanup sweep, 머지 큐가 이어 준 신호, lib/output.ts):
 //     지운 것은 REMOVED <대상>, dry-run 의 지울 것은 WOULD-REMOVE <대상>, 남긴 것은 KEPT <대상> <이유>, 실패는 FAILED <대상> [<이유>] 이다.
 //     대상은 워크트리 경로, branch:<브랜치>, remote:<브랜치>, terminal:<터미널>, dispatch:<id>, verify-record:<검증 워크트리 기록 이름>, 지시서 경로 같은 것이다.
-//     기록 없는 옛 검증 워크트리는 KEPT <경로> 옛 검증 워크트리: <이유> 로 알린다(docs/features/verify-worktree/spec.md 의 DECISION5).
+//     기록 없는 옛 검증 워크트리는 KEPT <경로> 옛 검증 워크트리: <이유> 로 알린다(docs/features/repo/verify-worktree/spec.md 의 DECISION5).
 //     워크트리 자리에 남은 폴더(cleanup/steps/worktrees.ts)는 휴지통으로 옮기면 REMOVED <경로>, 남기면 KEPT <경로> 워크트리 자리에 남은 폴더다. <이유> 다.
 //     옛 handoff/ 를 새 자리로 옮긴 파일은 MOVED <옛 경로> <새 경로>(dry-run 은 WOULD-MOVE), 다시 생긴 옛 폴더 경고는 LEGACY-HANDOFF-REAPPEARED 다.
 //     기준 브랜치 fast-forward 는 UPDATED base:<브랜치>(dry-run 은 WOULD-UPDATE) 다. FINISH-MISSING 같은 판정 줄은 그대로다.

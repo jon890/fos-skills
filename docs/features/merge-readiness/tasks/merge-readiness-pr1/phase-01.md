@@ -12,7 +12,7 @@
 
 **요구사항** REQ1
 
-**근거 문서**: `docs/features/merge-readiness/spec.md`, `docs/features/merge-readiness/technical-design.md`
+**근거 문서**: `docs/features/merge/merge-readiness/spec.md`, `docs/features/merge/merge-readiness/technical-design.md`
 
 ## 의도 메모
 

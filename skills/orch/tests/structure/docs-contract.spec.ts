@@ -150,7 +150,7 @@ test("모델 비교 기록 틀은 그대로 복사해도 한국어 검사에 실
 
 test("모델 비교 절차, 두 틀, evidence 비교 절은 서로 가리키고 결정값을 담는다", () => {
   const procedure = read("references", "model-compare.md")
-  for (const link of ["../templates/spec-compare-review.md", "../templates/model-compare-record.md", "docs/features/model-auto-routing/spec.md"]) {
+  for (const link of ["../templates/spec-compare-review.md", "../templates/model-compare-record.md", "docs/features/routing/model-auto-routing/spec.md"]) {
     assert.ok(procedure.includes(link), `model-compare.md 가 ${link} 를 가리키지 않는다`)
   }
   // 사용자 결정값(스펙 DECISION4~8, 17)이 절차에서 빠지면 비교가 다른 기준으로 돈다
@@ -160,8 +160,8 @@ test("모델 비교 절차, 두 틀, evidence 비교 절은 서로 가리키고 
   for (const name of ["spec-compare-review.md", "model-compare-record.md"]) {
     assert.ok(read("templates", name).includes("skills/orch/references/model-compare.md"), `${name} 가 절차 문서를 가리키지 않는다`)
   }
-  assert.ok(read("templates", "model-compare-record.md").includes("docs/features/orch-routing/evidence.md"))
-  const evidence = section(readFileSync(join(ORCH, "..", "..", "docs", "features", "orch-routing", "evidence.md"), "utf8"), "## 같은 일 두 모델 비교").join("\n")
+  assert.ok(read("templates", "model-compare-record.md").includes("docs/features/routing/orch-routing/evidence.md"))
+  const evidence = section(readFileSync(join(ORCH, "..", "..", "docs", "features", "routing", "orch-routing", "evidence.md"), "utf8"), "## 같은 일 두 모델 비교").join("\n")
   for (const link of ["skills/orch/references/model-compare.md", "skills/orch/templates/model-compare-record.md"]) assert.ok(evidence.includes(link), link)
   assert.ok(read("references", "agent-selection.md").includes("(model-compare.md)"), "agent-selection.md 가 model-compare.md 를 가리키지 않는다")
 })

@@ -1,5 +1,5 @@
 // 루프 부모가 하루 한 번 설치된 Codex CLI 의 모델 목록을 읽어 새 모델과 같은 계열의 새 세대를 알아챈다(스펙 REQ1, REQ3).
-// 계약은 docs/features/model-auto-routing/spec.md 와 design.md 다. 이름 꼴과 세대 비교는 lib/accounts/model-generation.ts 가 소유한다.
+// 계약은 docs/features/routing/model-auto-routing/spec.md 와 design.md 다. 이름 꼴과 세대 비교는 lib/accounts/model-generation.ts 가 소유한다.
 //
 // 기록: <머신 폴더>/model-watch.json(lib/machine/machine.ts). Codex CLI 와 계정이 머신에 하나라 목록 읽기는 머신에 한 번이다.
 //     { checked_at, baseline, models, found, decided: { <모델>: { at, via } }, repos: { <저장소>: { checked_at, announced, tables: { "<키>": { at } } } } }
@@ -22,7 +22,7 @@
 //     현재 세대(isCurrent)끼리 비교한다. 높은 세대가 Previous generation 으로만 남은 목록도 낮아진 목록이다.
 //     models 를 덮지 않고 저장된 목록을 둔다. checked_at 은 쓰고 `MODEL-LIST-OLDER <이유>` 를 한 번 알린다. 다음 날 다시 읽는다.
 //     Codex CLI 는 서버 목록을 받지 못하면 실행 파일에 든 기본 목록을 낸다. 2026-11-22 이 머신의 감지 기록이 codex-cli 0.166.0 의
-//     기본 목록(gpt-6.1-sol 이 「Latest」, gpt-6.2-* 없음)으로 덮였다(docs/features/model-auto-routing/verification.md 「관찰 1」).
+//     기본 목록(gpt-6.1-sol 이 「Latest」, gpt-6.2-* 없음)으로 덮였다(docs/features/routing/model-auto-routing/verification.md 「관찰 1」).
 //     목록에서 사라진 계열은 보지 않는다. 계열이 없어진 것과 낡은 목록은 구분하지 못하고, 없어진 계열로는 띄우지 않는다.
 // 낡은 표 행: 저장된 목록으로 모델 표의 행마다 launch 와 같은 기준(staleRows, lib/accounts/model-generation.ts)으로 새 세대를 본다.
 //     표 문서는 이 저장소에 있으면(fos-skills) origin 기본 브랜치를 받아 그 것을, 없으면 번들의 것을 읽는다.

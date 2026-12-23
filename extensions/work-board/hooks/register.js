@@ -41,8 +41,8 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //      완료 칸은 기본으로 접혀 있고 눌러서 펼치고 접는다. 펼친 줄의 끝낸 줄은 취소선으로 보인다.
 //   2. 실제 상태: orca orchestration(이 세션이 묶인 run 의 worker 와 답을 기다리는 질문)과 gh(열린 PR, CI).
 //      결정 필요 상자에는 worker 의 question 과 worker 가 직접 보낸 escalation 만 넣는다. Orca 자동 알림(autoAlertKind)은 빼고,
-//      그 worker 의 줄에 상태로 붙인다(docs/features/board-decision-box/spec.md).
-//   3. 두레이 업무 알림은 읽지 않는다. 팀 비서가 맡는다(docs/features/layer-split/design.md 의 REQ1).
+//      그 worker 의 줄에 상태로 붙인다(docs/features/board/board-decision-box/spec.md).
+//   3. 두레이 업무 알림은 읽지 않는다. 팀 비서가 맡는다(docs/features/board/layer-split/design.md 의 REQ1).
 //   3-1. 머지 줄: 같은 플러그인의 bin/merge-queue.ts 출력. orch 설정, 상태 파일과 루프 로그에서 PR 마다 머지 가능 여부와 대기 이유를 읽고
 //        gh 는 부르지 않는다. 열린 PR 상자의 PR 아래 한 줄로 붙인다. 큐를 쓰지 않는 저장소에서는 붙이지 않는다.
 //   3-2. 승인 대기: 훅의 파일 API 로 읽고 orch 가 해석한 열린 대기. 「승인 대기」 상자와 상태 줄의 「승인 n」 을 그리고,
@@ -1001,7 +1001,7 @@ export function rawManifestUrl(repository, commit) {
 }
 
 // 최신 여부. 둘 다 version 이 있으면 version 으로, 아니면 커밋으로 비교한다.
-// version 을 올리지 않은 커밋은 update 가 받지 않으므로 커밋만 다를 때 뒤처졌다고 하지 않는다(docs/features/board-plugin-version/spec.md)
+// version 을 올리지 않은 커밋은 update 가 받지 않으므로 커밋만 다를 때 뒤처졌다고 하지 않는다(docs/features/board/board-plugin-version/spec.md)
 export function versionState(install, latest) {
   if (!install) return "unknown"
   if (!latest || latest.error || !latest.commit) return "unknown"
@@ -1191,7 +1191,7 @@ function refreshStatus($) {
   $.ui.invalidate("ui.render")
 }
 
-// 창이 읽는 기준 폴더(시작 폴더). Claude 를 띄운 폴더로 한 번 정해 세션 상태에 둔다(docs/features/board-session-root/spec.md).
+// 창이 읽는 기준 폴더(시작 폴더). Claude 를 띄운 폴더로 한 번 정해 세션 상태에 둔다(docs/features/board/board-session-root/spec.md).
 // $.session.root() 는 띄운 폴더이고 명령의 cd 로는 옮겨 가지 않는다. 이 기능이 든 버전으로 세션 도중 처음 로드돼도 띄운 폴더를 준다.
 // 정한 값을 세션 상태에 두어, 창 코드를 다시 로드해도 /cd 나 워크트리 이동을 따라가지 않는다. root() 가 없는 host 는 작업 폴더를 쓴다.
 const START_REF = { plugin: "fos-skills", key: "board-start" }

@@ -1,6 +1,6 @@
 // orch 명령 표. `orch <묶음> <동작> [인자]` 새 꼴과 옛 이름(`bin/orch.ts <스크립트 이름>`)을 스크립트와 인자로 푸는 유일한 원본이다.
 // 진입점(bin/orch.ts), 문맥 채우기(lib/coordinator/context.ts), doctor 의 문서 판정, 훅의 대기 판정이 이 표를 읽는다.
-// 계약은 docs/features/orch-cli/spec.md 의 「명령 표」 와 design.md 의 「명령 표 항목」 이다. 판정 규칙은 스크립트가 소유하고 이 표는 이름과 인자만 바꾼다.
+// 계약은 docs/features/orch/orch-cli/spec.md 의 「명령 표」 와 design.md 의 「명령 표 항목」 이다. 판정 규칙은 스크립트가 소유하고 이 표는 이름과 인자만 바꾼다.
 //
 // 새 꼴을 푸는 차례(resolveNew):
 //     1. 첫 낱말이 묶음, 다음 낱말(두 낱말 동작은 둘)이 그 묶음의 동작이면 그 행이다. 동작이 아니면 동작 없는 행(verb null)이다
@@ -394,7 +394,7 @@ const ROWS: Row[] = [
     context: ["repo"],
     usage: `orch config ${verb} ${args}`,
   })),
-  // init. 저장소를 읽어 설정을 제안하고 확인 파일로 적용한다(docs/features/orch-onboarding)
+  // init. 저장소를 읽어 설정을 제안하고 확인 파일로 적용한다(docs/features/orch/orch-onboarding)
   { group: "init", verb: null, script: "init/orch-init.ts", context: ["repo"], legacy: null, usage: "orch init [--json] [--out <확인 파일>] | orch init --apply <확인 파일>" },
   // routing
   {
@@ -407,7 +407,7 @@ const ROWS: Row[] = [
   { group: "dashboard", verb: null, script: "dashboard/orch-dashboard.ts", context: [], legacy: null, usage: "orch dashboard [--port N]" },
   { group: "routing", verb: "tasks", script: "routing/routing-tasks.ts", context: ["repo"], usage: "orch routing tasks [--repo DIR]... [--since YYYY-MM-DD] [--json]" },
   { group: "routing", verb: "recommend", script: "routing/routing-recommend.ts", context: [], usage: "orch routing recommend --row <행> [--json]" },
-  // relay. 사람 없는 원격 인스턴스와 맥 사이의 질문 전달(docs/features/instance-distribution/design.md 「질문 전달(PR4)」)
+  // relay. 사람 없는 원격 인스턴스와 맥 사이의 질문 전달(docs/features/orch/instance-distribution/design.md 「질문 전달(PR4)」)
   {
     group: "relay",
     verb: "ask",
@@ -641,7 +641,7 @@ const ROWS: Row[] = [
   { group: "status", verb: null, script: "status/orch-status.ts", context: ["repo"], legacy: null, usage: "orch status [--run <Run>]" },
   // 세션 마무리. Run 은 문맥에서 채우지 않는다. 부른 세션의 Run 만 끈다(session/session-wrapup.ts 머리 주석)
   { group: "session", verb: "wrapup", script: "session/session-wrapup.ts", context: ["repo"], legacy: null, usage: "orch session wrapup [--force]" },
-  // ci. 저장소 문맥을 쓰지 않는다. 워크트리에서도 주 checkout 을 채워 지금 브랜치의 PR 과 worker 판별이 틀어진다(docs/features/orch-ci-log/design.md)
+  // ci. 저장소 문맥을 쓰지 않는다. 워크트리에서도 주 checkout 을 채워 지금 브랜치의 PR 과 worker 판별이 틀어진다(docs/features/merge/orch-ci-log/design.md)
   { group: "ci", verb: "log", script: "ci/ci-log.ts", usage: "orch ci log [<PR> | <job 주소>] [--job <job 번호>] [--rerun [--max-wait <초>]]" },
   // pr. worker 가 자기 PR 의 리뷰 스레드에 회신하고 해결한다. --repo 는 <owner>/<repo> 라 저장소 폴더 문맥을 채우지 않는다
   { group: "pr", verb: "reply", script: "pr/pr-reply.ts", usage: "orch pr reply --pr <N> <회신 map> [--resolve (--fix-commit <SHA> | --no-fix)] [--dry-run]" },

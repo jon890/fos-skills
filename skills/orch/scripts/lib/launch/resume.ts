@@ -1,7 +1,7 @@
 // `orch worker resume` 의 세션 찾기, 실행 줄 만들기, 요청 폴더 형식을 한 벌로 둔다.
 // 코디네이터 쪽 명령(worker/resume-worker.ts)과 새 터미널에서 도는 실행기(worker/resume-exec.ts)가 함께 쓴다.
 // 실행기가 새 터미널에서 가볍게 뜨도록 다른 orch lib 를 import 하지 않고 바깥 명령(orca, git, gh)을 부르지 않는다.
-// 계약은 docs/features/limit-resume/design.md 의 「책임과 경계」, 「요청 폴더」 다.
+// 계약은 docs/features/routing/limit-resume/design.md 의 「책임과 경계」, 「요청 폴더」 다.
 //
 // 요청 폴더 <orch 루트>/state/resume/<옛 dispatch>/:
 //     lock         코디네이터가 O_EXCL 로 만든다. { pid, startedAt, terminal }. terminal 은 새 터미널을 연 뒤 채운다

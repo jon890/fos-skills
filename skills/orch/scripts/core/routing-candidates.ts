@@ -1,4 +1,4 @@
-// 입력 크기별 후보 실측. 계약은 docs/features/fair-model-compare/design.md 의 「공통 실측과 순위 결과」다.
+// 입력 크기별 후보 실측. 계약은 docs/features/routing/fair-model-compare/design.md 의 「공통 실측과 순위 결과」다.
 import { canonicalEffort, canonicalModel, mixedModels, sameCandidate, usedModel } from "./model-names.ts"
 import { dispatchCost, NO_TOKENS, recordCost, type ModelTokens, type Prices, type Tokens } from "./task-cost.ts"
 

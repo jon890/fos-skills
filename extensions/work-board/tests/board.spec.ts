@@ -1,7 +1,7 @@
 // 단계 줄 처리와 set 규칙, 기본 보드 위치를 확인한다.
 // 보드 상태가 바뀌는 규칙은 저장소 interface(tx), 출력 글의 꼴은 board.ts 의 main(runIn) 으로 본다.
 // 프로세스를 띄우지 않는다. 함께 쓰는 경쟁은 잠금을 기다리는 함수를 주입해 한 프로세스 안에서 순서를 만들고,
-// 기본 보드 위치는 git 작업 트리 최상위를 withGitTop 으로 정해 넣는다(docs/features/board-store/design.md 「테스트 옮기기」).
+// 기본 보드 위치는 git 작업 트리 최상위를 withGitTop 으로 정해 넣는다(docs/features/board/board-store/design.md 「테스트 옮기기」).
 //
 // 실행: node --test extensions/work-board/tests/board.spec.ts
 
@@ -528,7 +528,7 @@ describe("stepAt", () => {
   const OLD = "2000-01-01T00:00:00+09:00"
   const board_ = () => JSON.parse(readFileSync(file, "utf8")) as { updatedAt: string; items: Json[] }
 
-  test("새 항목은 stepAt 을 updatedAt 과 같은 시각으로 남긴다 (docs/features/board-decision-box R6)", () => {
+  test("새 항목은 stepAt 을 updatedAt 과 같은 시각으로 남긴다 (docs/features/board/board-decision-box R6)", () => {
     writeFileSync(file, JSON.stringify({ items: [] }), "utf8")
     ok({ kind: "set", id: "n", status: "doing", next: ["1. a"] })
     const saved = board_()

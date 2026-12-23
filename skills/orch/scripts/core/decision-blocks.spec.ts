@@ -1,5 +1,5 @@
 // 결정 블록 나누기, 형식 검사, 답 줄 대조(core/decision-blocks.ts)를 값만으로 본다. worker ask 의 --decision 과 orch relay 가 함께 쓴다.
-// 설계: docs/features/instance-distribution/design.md 의 "책임과 경계" 에서 core/decision-blocks.ts 행.
+// 설계: docs/features/orch/instance-distribution/design.md 의 "책임과 경계" 에서 core/decision-blocks.ts 행.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { decisionBlocks, decisionLines, decisionProblems, hasPreviewLine, MAX_DECISION_BLOCKS, missingAnswers } from "./decision-blocks.ts"

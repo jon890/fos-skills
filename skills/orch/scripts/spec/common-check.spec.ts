@@ -1,5 +1,5 @@
 // 정리하지 않았거나 값이 빠진 저장소를 한 번에 찾는지 본다. Orca 와 git 은 가짜이고 프로세스를 띄우지 않는다.
-// 스펙: docs/features/common-rules-from-skill/spec.md 의 REQ6.
+// 스펙: docs/features/orch/common-rules-from-skill/spec.md 의 REQ6.
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"

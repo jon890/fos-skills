@@ -1,4 +1,4 @@
-// 제목 줄을 눌러 채우는 상태 확인·재개 요청문을 본다 (docs/features/board-item-check). 단축키(c 다음 번호)는 없앴다.
+// 제목 줄을 눌러 채우는 상태 확인·재개 요청문을 본다 (docs/features/board/board-item-check). 단축키(c 다음 번호)는 없앴다.
 //
 // 실행: node --test extensions/work-board/tests/check.spec.ts
 

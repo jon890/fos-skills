@@ -2,7 +2,7 @@
 // 창은 이 명령을 $.process.run 으로 부른다. 승인 기록과 Orca 신호는 명령 쪽에서 처리한다.
 //
 // 에이전트의 Bash 도구로 부르지 않는다. 승인 기록은 사람이 보드 창에서 누른 버튼만 쓴다.
-// `press` 호출은 skills/orch/hooks/block-approval-press.ts 가 거부한다(막지 못하는 범위는 docs/features/board-approval/design.md 「막는 것과 막지 못하는 것」).
+// `press` 호출은 skills/orch/hooks/block-approval-press.ts 가 거부한다(막지 못하는 범위는 docs/features/board/board-approval/design.md 「막는 것과 막지 못하는 것」).
 //
 // 사용법:
 //     approvals.ts where --repo DIR

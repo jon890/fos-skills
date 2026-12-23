@@ -1,5 +1,5 @@
 // 머지 전 검사(queue/gate.ts)의 고정 입력 사례. 같은 프로세스 갈래(golden-inproc.ts)로 돌아 gh() 호출 차례를 함께 남긴다.
-// 사례마다 이 PR 이 포트로 옮기는 gh 호출 경로를 하나 이상 지난다(docs/features/github-port/design.md 의 "PR1").
+// 사례마다 이 PR 이 포트로 옮기는 gh 호출 경로를 하나 이상 지난다(docs/features/orch/github-port/design.md 의 "PR1").
 import type { Input } from './golden-run.ts'
 import type { GoldenRule } from './golden-inproc.ts'
 

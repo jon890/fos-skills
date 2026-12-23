@@ -1,5 +1,5 @@
 // 분배 판단(core/distribute.ts)을 표로 본다. 파일과 네트워크 없이 값만 넣는다.
-// 스펙: docs/features/instance-distribution/spec.md 의 REQ1(대기 시간), REQ2(순서와 상한), REQ3(설정), REQ4(넘길 수 없는 기능), REQ7(다시 보내기), REQ18(사람 없는 인스턴스).
+// 스펙: docs/features/orch/instance-distribution/spec.md 의 REQ1(대기 시간), REQ2(순서와 상한), REQ3(설정), REQ4(넘길 수 없는 기능), REQ7(다시 보내기), REQ18(사람 없는 인스턴스).
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import {

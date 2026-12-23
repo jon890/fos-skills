@@ -1,5 +1,5 @@
 // 기능 항목의 PR 줄(`pr-rows`) 규칙. 보드 명령(board.ts), 보드 창(register.js), orch 가 같은 함수를 쓴다.
-// 계약은 docs/features/board-feature-pr-rows/spec.md 와 design.md 가 소유한다. 창도 읽으므로 node 모듈을 import 하지 않는다.
+// 계약은 docs/features/board/board-feature-pr-rows/spec.md 와 design.md 가 소유한다. 창도 읽으므로 node 모듈을 import 하지 않는다.
 //
 // 줄 하나: { id, number, was?, name, requirements, after, status, wait?, progress?, wait-note?, open?, decision?, prs }
 //   id        항목 안에서 바뀌지 않는 식별자(r1, r2). 표의 순번이 바뀌어도 그대로다

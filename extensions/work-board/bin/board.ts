@@ -86,7 +86,7 @@
 //   되돌리면 줄과 칸을 before 로 돌리고, merge 와 link 는 PR 을 auto-undone 에 더하고 pr 칸에서 뺀 뒤 기록을 지운다. 진행률 없는 doing 거절은 적용하지 않는다.
 //   결과 JSON: {"undone": {"id", "kind", "pr"}}. 항목을 만드는 set 과 worker-add 는 createdAt 에 만든 시각을 남긴다.
 //
-// 배포 뒤 확인: step-check 는 항목의 checks 칸(목록)에 { step, run, expect, pr, attachedAt } 하나를 단계마다 둔다(docs/features/board-follow/design.md 「배포 뒤 확인」).
+// 배포 뒤 확인: step-check 는 항목의 checks 칸(목록)에 { step, run, expect, pr, attachedAt } 하나를 단계마다 둔다(docs/features/board/board-follow/design.md 「배포 뒤 확인」).
 //   사건 단계(줄 끝 꼬리표, [merge] 같은 앞 표시, stages 칸이 가리키는 줄)에는 붙이지 않는다. 보드 맞추기가 사건으로 먼저 끝내기 때문이다.
 //   같은 단계의 앞 정의를 바꾸고 attachedAt 을 지금 시각(밀리초 ISO)으로, body 를 그 단계 글에서 번호를 뺀 것으로 쓴다. 끝난 단계와 없는 단계에는 붙이지 않는다. --clear 는 그 단계의 정의를 뗀다.
 //   명령이 루프가 돌릴 수 있는 것인지는 여기서 보지 않는다. 실행 제한은 루프(skills/orch/scripts/core/step-check.ts)가 가진다.
@@ -95,7 +95,7 @@
 //   결과 JSON: {"check": {"id", "step", "run", "expect", "pr", "attachedAt", "body"}} 이나 {"check": {"id", "step", "cleared": true}}.
 //
 // PR 줄: 설계의 「PR 나눔」 표가 머지된 기능 항목은 pr-rows 칸에 PR 마다 줄 하나를 둔다. 규칙은 modules/work-board/pr-rows.ts 와
-//   docs/features/board-feature-pr-rows/design.md 가 소유한다. 줄이 생긴 항목은 구현 이후 자동 단계 줄(기능 implementation, verify, docs-consolidate)을
+//   docs/features/board/board-feature-pr-rows/design.md 가 소유한다. 줄이 생긴 항목은 구현 이후 자동 단계 줄(기능 implementation, verify, docs-consolidate)을
 //   steps 와 진행률에서 빼고 PR 줄을 진행률에 더한다(머지된 줄 수/전체 줄 수). clear-done 은 이런 항목을 건너뛴다.
 //   단 PR 줄이 모두 머지된 뒤 끝나지 않은 기능 verify, docs-consolidate 줄은 다시 세어, 마지막 PR 머지가 항목을 done 으로 만들지 않는다.
 //   feature-advance --pr-rows <JSON> --design <커밋> 은 설계 단계 완료와 표의 PR 줄 생성을 한 번에 저장한다(--add 와 함께 쓰지 않는다).
@@ -124,7 +124,7 @@
 //   지문(--if-pr-rev)은 줄의 고정 값, 적용한 설계 커밋, 워커 배정을 본다(modules/work-board/item.ts 의 prRowsRev). view 와 item 의 pr-rev 다.
 //
 // 이 파일은 CLI adapter 다. 인자 해석, 동작 하나로 옮기기, 결과를 글로 바꾸기, 종료 코드만 맡는다.
-// 동작 적용은 modules/work-board/ops.ts, 잠금과 저장과 파일 꼴은 modules/work-board/store.ts 가 맡는다(docs/features/board-store/design.md).
+// 동작 적용은 modules/work-board/ops.ts, 잠금과 저장과 파일 꼴은 modules/work-board/store.ts 가 맡는다(docs/features/board/board-store/design.md).
 // CLI 는 저장 직전 다시 계산을 끄고 부른다. 잠금을 넘겨받혀 저장하지 못하면 지금처럼 거절한다.
 // list, steps, view, get, item, items 는 잠그지 않는다. BOARD_LOCK_WAIT_MS 는 테스트용 기다리는 한도다.
 // 테스트는 main(argv, io) 를 프로세스 안에서 부른다. orch 는 이 파일을 import 하지 않는다.

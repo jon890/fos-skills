@@ -1,5 +1,5 @@
 // 메인 코디네이터와 요청의 판정 한 벌이다. 값만 받아 결과를 낸다. 조회는 lib/coordinator/main-coordinator.ts 와 lib/coordinator/requests.ts 가 한다.
-// 계약은 docs/features/orch-main-coordinator/design.md 의 「메인 판정」, 「요청 기록」 이다(ADR-035).
+// 계약은 docs/features/orch/orch-main-coordinator/design.md 의 「메인 판정」, 「요청 기록」 이다(ADR-035).
 //
 // 메인(judgeMain): 루프 등록(등록 이른 순) 가운데 그 Run 의 터미널(run-list 의 coordinator_handle 과 등록 파일의 coordinator_terminal)
 //     하나라도 터미널 목록에 있고, agentIdentity 가 있고, connected 가 false 가 아니면 살아 있는 Run 이다. 첫 살아 있는 Run 이 메인이다.

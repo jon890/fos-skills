@@ -1,6 +1,6 @@
 // board.ts CLI adapter 의 출력 꼴과 종료 코드를 프로세스 안 main 으로 본다.
 // 프로세스 경계(import.meta.main 블록이 main 의 반환값을 process.exitCode 로 두는 것)는 그렇게 동작한다고 보고 소스의 꼴만 본다.
-// 보드 상태 규칙은 board-store.spec.ts 와 board-ops.spec.ts 가 본다(docs/features/board-store/design.md 「테스트 옮기기」)
+// 보드 상태 규칙은 board-store.spec.ts 와 board-ops.spec.ts 가 본다(docs/features/board/board-store/design.md 「테스트 옮기기」)
 import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { test } from "node:test"

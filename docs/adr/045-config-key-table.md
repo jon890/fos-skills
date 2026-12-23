@@ -3,9 +3,9 @@
 - **status**: `accepted`
 - **decision-type**: `architecture`
 - **areas**: `operations, quality`
-- **현재 규칙의 원본**: [설정 타입 구역 기술 설계](../features/config-zone/design.md#인터페이스와-데이터), 구현 뒤에는 `skills/orch/scripts/core/config-keys.ts` 와 `core/config-zone.ts` 의 파일 맨 위 설명.
+- **현재 규칙의 원본**: [설정 타입 구역 기술 설계](../features/orch/config-zone/design.md#인터페이스와-데이터), 구현 뒤에는 `skills/orch/scripts/core/config-keys.ts` 와 `core/config-zone.ts` 의 파일 맨 위 설명.
 - **결정**: orch 설정 파일의 절과 키는 `core/config-keys.ts` 의 키 정의 표 하나가 이름, 값 꼴, 기본값, 설명을 갖는다. 이 표는 zod, 검사표, `config.ts` 를 불러오지 않는다. 명령은 `core/config-zone.ts` 의 `readKeys` 로 자기가 읽는 키만 받고, 그 키의 값만 표의 값 꼴로 판정한다. zod 검사표는 표를 불러와 같은 값 꼴을 먼저 돌린 뒤 값 범위 같은 엄격한 검사만 더한다. 표와 검사표의 키 집합은 타입 검사와 테스트로 맞춘다.
-  사용자 결정 2026-12-13([스펙](../features/config-zone/spec.md) DECISION2, DECISION3, DECISION5, DECISION11).
+  사용자 결정 2026-12-13([스펙](../features/orch/config-zone/spec.md) DECISION2, DECISION3, DECISION5, DECISION11).
 - **맥락**: 설정 키 하나가 절마다의 아는 키 목록, zod 검사표, 읽는 명령마다의 기본값과 형식 검사로 세 번 적혔다. 셋이 어긋나지 않게 검사표가 받는 표본을 읽는 쪽도 받는지 보는 테스트를 따로 두었고, 2026-11-13 부터 30일 동안 이 셋이 86번 바뀌었다(스펙 배경). 기본값은 core 밖(lib, loop)에 있는 것이 많아 검사표가 불러오지 못하고 값을 다시 적었다. [ADR-030](030-plugin-npm-dependencies.md) 대로 zod 는 검사표 한 곳만 불러오므로, 의존 설치가 실패한 머신의 루프와 worker 명령은 검사표를 쓸 수 없다.
 - **대안 기각**:
   - 명령도 zod 검사표로 읽는다: 의존 설치가 실패하면 설정과 무관한 명령까지 멈춘다. 검사표는 엄격해서 지금 명령이 받던 값(상한을 넘는 시간)을 거절해 동작이 바뀐다.

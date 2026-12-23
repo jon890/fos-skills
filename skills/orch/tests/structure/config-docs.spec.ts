@@ -44,7 +44,7 @@ test("마무리와 정리의 키는 코드의 설명이 모두 있고 타입이�
 
 test("개발 의존 설치와 core 의 zod 예외를 안내한다", () => {
   assert.match(read("../../../../README.md"), /npm ci --ignore-scripts/)
-  assert.match(read("../../../../docs/features/orch-lib-layers/design.md"), /core\/config-schema.ts.*zod/)
+  assert.match(read("../../../../docs/features/orch/orch-lib-layers/design.md"), /core\/config-schema.ts.*zod/)
 })
 
 test("검사표의 모든 설정 키는 설명을 갖고 긴 설명은 있는 키에만 붙는다", () => {

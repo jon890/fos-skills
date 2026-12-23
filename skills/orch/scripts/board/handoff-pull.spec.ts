@@ -1,6 +1,6 @@
 // 맥이 원격 인스턴스에 넘긴 기능을 가져오는 흐름(board handoff --pull)을 본다. 원격의 --sync 가 요청을 받아 열린 질문을 닫고 되돌리며,
 // 맥은 되돌아온 기능을 받고 질문 카드를 닫는다. 메시지는 가짜 orca 우편함으로만 오간다.
-// 스펙: docs/features/instance-distribution/spec.md 의 REQ13(가져오기).
+// 스펙: docs/features/orch/instance-distribution/spec.md 의 REQ13(가져오기).
 import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"

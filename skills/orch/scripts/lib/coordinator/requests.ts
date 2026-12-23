@@ -1,5 +1,5 @@
 // 메인 사이 요청의 기록, 번호, 보드 항목, 메시지 한 벌이다. 판정은 core/main-coordinator.ts 가, 계약은
-// docs/features/orch-main-coordinator/design.md 의 「요청 기록」, 「보드 항목」, 「메시지」 가 소유한다(ADR-035).
+// docs/features/orch/orch-main-coordinator/design.md 의 「요청 기록」, 「보드 항목」, 「메시지」 가 소유한다(ADR-035).
 //
 // 위치: 받는 저장소의 <orch 루트>/state/requests/. seq.json.lock 안에서 전송 식별자를 찾고 번호를 잡아 원본을 만든다.
 //     R<n>.json 이 요청 하나다. 옆 파일에 쓰고 rename 한다. 요청 기록은 받는 저장소에만 있고 보낸 저장소는 보드 항목만 갖는다.
@@ -41,7 +41,7 @@ export type RequestResult = { merged_prs: string[]; deployment: Deployment; summ
 export type PrEvidence = { url: string; merge_commit: string; deployment: Deployment; deploy_commit: string | null; deploy_verdict?: "failure" | "timeout" }
 type ScopeProposal = { proposal_id: string; scope_version: number; body: string; decision: "pending" | "accepted" | "rejected"; reason: string | null }
 type ScopeNotice = "to" | "from"
-// 닫을 때의 지식 점검(docs/features/knowledge-harvest/design.md 의 「요청 닫기」). 사람이 닫으면 person, 머지 뒤 마무리와 루프는 auto 다
+// 닫을 때의 지식 점검(docs/features/knowledge/knowledge-harvest/design.md 의 「요청 닫기」). 사람이 닫으면 person, 머지 뒤 마무리와 루프는 auto 다
 export type KnowledgeInput = { mode: "person"; ids: string[]; none: string | null } | { mode: "auto" }
 // knowledge 는 모든 동작에서 필수 칸이다. 받음, 보류, 거절은 읽지 않지만 부르는 쪽이 닫기에서 빠뜨리지 않게 기본값을 두지 않는다
 // direct 는 PR 마무리(finish-pr)를 거치지 않은 PR 의 머지 근거다. 완료할 때만 기록하고, 거절되면 남기지 않는다

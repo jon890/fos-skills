@@ -367,7 +367,7 @@ test("git diff --name-status 는 이름 변경과 복사만 옛 경로를 남기
   assert.deepEqual(diffNameStatusArgs("main", HEAD), ["-c", "core.quotepath=off", "diff", "--name-status", "-M", DIFF_ARG])
 })
 
-// 기능 이슈 참조의 값 읽기(docs/features/issue-tracking/design.md 의 "PR 본문의 이슈 참조")
+// 기능 이슈 참조의 값 읽기(docs/features/orch/issue-tracking/design.md 의 "PR 본문의 이슈 참조")
 function issueRepo(t: Parameters<typeof tempDir>[1], linkedAt: string | null): string {
   const repo = setup(t)
   // 앞 테스트가 남긴 ORCH_DIR 이 있으면 이 임시 저장소의 설정과 이슈 기록을 읽지 않는다

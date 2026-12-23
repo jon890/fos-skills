@@ -1,5 +1,5 @@
 // orch ci log 의 순수 함수와 진입점. 진입점은 가짜 gh 와 git 메모리 가짜의 임시 저장소로, 테스트 프로세스 안에서 main 을 부른다(tests/helpers/queue-world.ts).
-// 계약은 docs/features/orch-ci-log/spec.md 와 design.md 다.
+// 계약은 docs/features/merge/orch-ci-log/spec.md 와 design.md 다.
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"

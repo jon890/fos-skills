@@ -1,4 +1,4 @@
-// 제공자별 토큰 판독기(lib/usage/session-tokens.ts 의 READERS). 계약은 docs/features/smart-routing/design.md 의 「토큰 판독기」 다.
+// 제공자별 토큰 판독기(lib/usage/session-tokens.ts 의 READERS). 계약은 docs/features/routing/smart-routing/design.md 의 「토큰 판독기」 다.
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"

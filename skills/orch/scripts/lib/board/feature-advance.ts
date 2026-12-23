@@ -6,7 +6,7 @@
 //   - PR 나눔 표보다 먼저 띄운 구현 worker 의 PR(계획 단계 worker 안에서 연 첫 PR)은 그 단계의 PR 나눔 번호 줄에 걸고 머지로 반영한다(stageRowMerge)
 //   - PR 줄이 없는 항목의 마지막 구현 단계는 같은 단계의 다른 worker 줄이 머지 전이거나 뒤 PR 이 남았으면(laterPr) 닫지 않고 머지만 적는다
 //     (core/feature-stages.ts 의 implementationHold). 구현 PR 이 여럿인 기능에서 첫 PR 머지가 verify 로 넘기지 않게 한다
-// 계약은 docs/features/board-feature-pr-rows/design.md 의 「머지 반영」 이 소유한다
+// 계약은 docs/features/board/board-feature-pr-rows/design.md 의 「머지 반영」 이 소유한다
 
 import type { BoardOp } from "../../../../../modules/work-board/ops.ts"
 import { addRowPr, applyTable, branchRowNumber, hasPrRows, hiddenStageLine, mergeRowPr, prRowsOf, rowsItemDone, rowsOfPr } from "../../../../../modules/work-board/pr-rows.ts"

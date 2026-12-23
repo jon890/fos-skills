@@ -1,7 +1,7 @@
 // 이 저장소 밖에 따로 놓이는 폴더가 그 폴더 밖을 상대 경로로 import 하지 못하게 막는다.
 // 팀 저장소에서는 폴더 배치가 달라(korean-check, content-preview 는 심볼릭 링크) 밖을 가리키는 상대 경로가 다른 곳을 가리킨다.
 // machine-cleanup 은 홈서버로 자기 폴더의 스크립트만 보낸다.
-// 그 밖의 플러그인 스킬은 modules/ 를 바로 import 하므로 kit 복사본을 두지 않는다(docs/features/node-runtime/design.md DECISION14).
+// 그 밖의 플러그인 스킬은 modules/ 를 바로 import 하므로 kit 복사본을 두지 않는다(docs/features/repo/node-runtime/design.md DECISION14).
 
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"

@@ -2,7 +2,7 @@
 // `orch test-times`(orch-test-times.ts)의 record, top, check 는 main 을 함수로 부른다. 프로세스를 띄우지 않는다.
 //   저장소는 `.git` 폴더 하나이고, 위치를 묻는 git 은 tests/helpers/repo-git.ts 의 가짜가 답한다. 그 밖의 git(rev-parse HEAD)은 거절되어 sha 가 비어 남는다.
 //   진입점(bin/orch.ts)이 `orch test-times <동작>` 을 test-times/orch-test-times.ts 로 푸는지 함수로 본다.
-// 스펙: docs/features/test-speed/spec.md 의 REQ1, REQ10.
+// 스펙: docs/features/repo/test-speed/spec.md 의 REQ1, REQ10.
 
 import assert from "node:assert/strict"
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"

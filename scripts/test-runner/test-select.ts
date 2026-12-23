@@ -2,7 +2,7 @@
 //
 // 왜 필요한가:
 //   worker 가 고칠 때마다 전체 테스트(400개 넘는 파일)를 돌면 맥 하나에서 30분을 넘기도 한다. 바뀐 파일을 직접이나 간접으로 쓰는
-//   테스트만 돌고 전체는 CI 와 머지 전 검사에 맡긴다. 근거는 docs/features/test-speed/spec.md 의 REQ7 과 design.md 「골라 돌리기」 다.
+//   테스트만 돌고 전체는 CI 와 머지 전 검사에 맡긴다. 근거는 docs/features/repo/test-speed/spec.md 의 REQ7 과 design.md 「골라 돌리기」 다.
 //
 // 바뀐 파일:
 //   `git merge-base HEAD <기준>` 부터 작업 트리까지의 변경(커밋한 것, 안 한 것 모두)과 추적하지 않는 새 파일이다. 이름 바꾸기는 지우기와 더하기로 센다.

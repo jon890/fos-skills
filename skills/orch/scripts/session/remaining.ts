@@ -1,5 +1,5 @@
 // 세션 마무리(session-wrapup.ts)가 루프를 끌지 정하는 남은 일 판정. 원본을 읽기만 하고 아무것도 쓰지 않는다.
-// 계약은 docs/features/coordinator-session-wrapup/design.md 의 「종료 판단에 쓰는 자료」 다.
+// 계약은 docs/features/orch/coordinator-session-wrapup/design.md 의 「종료 판단에 쓰는 자료」 다.
 //
 // worker(runWork): 그 Run 의 worker-list 행 가운데 이 저장소 워크트리의 것(lib/worker/worktree-scope.ts)만 본다.
 //     Task 마다 가장 새 dispatch 하나만 본다(worker-list 는 새 dispatch 를 먼저 낸다). 이어 띄운 dispatch 가 앞 기록보다 우선이다.

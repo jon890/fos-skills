@@ -1,5 +1,5 @@
 // modules/kit 이 원본으로 삼은 orch 의 lib/args.ts, lib/py.ts 와 같은 입력에 같은 글자를 내는지 본다.
-// orch 는 이번에 kit 을 쓰지 않는다(docs/features/node-runtime/design.md DECISION9). 두 벌이 갈라지면 여기서 걸린다.
+// orch 는 이번에 kit 을 쓰지 않는다(docs/features/repo/node-runtime/design.md DECISION9). 두 벌이 갈라지면 여기서 걸린다.
 // 스킬·도구의 kit 복사본은 scripts/repo-checks/sync-kit.ts 가 원본과 맞추고, 아래 마지막 묶음이 바이트까지 같은지 본다.
 
 import assert from "node:assert/strict"

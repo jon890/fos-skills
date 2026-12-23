@@ -1,6 +1,6 @@
 // 같은 PC 의 무거운 검사를 FIFO 대기열에서 실행한다.
 //
-// 방식(스펙 docs/features/machine-load/spec.md, 설계 design.md "검사 대기열(PR1)"):
+// 방식(스펙 docs/features/orch/machine-load/spec.md, 설계 design.md "검사 대기열(PR1)"):
 //     맥 상태 방식    기본 폴더(lib/machine/machine.ts 의 machineSlotDir, 머신 폴더의 heavy-slot/)를 쓰는 호출. 모든 저장소가 함께 쓴다.
 //                    자리 수는 맥 상태(lib/machine/machine-capacity.ts 의 열림, 닫힘)와 안전 상한(lib/machine/machine-config.ts 의 slotMax, 기본 4)이 정한다.
 //                    --slots, HEAVY_SLOTS, heavy.slots 는 경고하고 쓰지 않는다

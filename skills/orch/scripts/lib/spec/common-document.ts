@@ -1,6 +1,6 @@
 // worker 가 읽는 공통 지시서를 만든다. 틀(templates/spec-common.md), 저장소 값(worker.common 설정), 저장소 파일(specs/spec-common.md)을 합친다.
 // 파일을 쓰지 않는다. 띄우기, 정리(common-migrate), 검사(common-check), lint 가 같은 함수를 부른다.
-// 설계: docs/features/common-rules-from-skill/design.md 의 「저장소 값」, 「저장소 파일」, 「합치기」.
+// 설계: docs/features/orch/common-rules-from-skill/design.md 의 「저장소 값」, 「저장소 파일」, 「합치기」.
 import { existsSync, readFileSync } from "node:fs"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { COMMON_VALUES } from "../../core/config-keys.ts"

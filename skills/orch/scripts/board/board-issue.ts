@@ -1,5 +1,5 @@
 // 보드의 기능 항목에 GitHub 이슈를 만들거나 이미 있는 이슈를 붙인다. 동작과 출력 줄은 lib/board/issues.ts 머리 주석과
-// docs/features/issue-tracking/design.md 의 "명령과 출력" 이 소유한다.
+// docs/features/orch/issue-tracking/design.md 의 "명령과 출력" 이 소유한다.
 //
 // 사용법:
 //     board-issue.ts <항목> [--attach <번호 또는 주소>] [--repo DIR]

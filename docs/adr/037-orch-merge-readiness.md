@@ -3,7 +3,7 @@
 - **status**: `accepted`
 - **decision-type**: `architecture`
 - **areas**: `orch`
-- **현재 규칙의 원본**: `skills/orch/scripts/core/merge-readiness.ts` 의 조건 표(`CONDITIONS`)와 머리 주석. 요구사항은 [머지 판단 스펙](../features/merge-readiness/spec.md)의 REQ1, REQ2 이고 구조는 [기술 설계](../features/merge-readiness/technical-design.md)가 소유한다.
+- **현재 규칙의 원본**: `skills/orch/scripts/core/merge-readiness.ts` 의 조건 표(`CONDITIONS`)와 머리 주석. 요구사항은 [머지 판단 스펙](../features/merge/merge-readiness/spec.md)의 REQ1, REQ2 이고 구조는 [기술 설계](../features/merge/merge-readiness/technical-design.md)가 소유한다.
 - **결정**: "머지해도 되나" 의 조건(체크, 미해결 스레드, 충돌, 리뷰, 통합 테스트 기록, 마이그레이션 번호, 비공개 낱말, draft, 보류)은 `core/merge-readiness.ts` 의 조건 표 하나에 둔다. 조건마다 종류, 단계(`ready`, `merge`), 범위(`light`, `full`), 평가 순서와 출력 순서, 필요한 값, 문구를 둔다.
   머지 전 검사, 머지 큐, 루프 자동 머지는 `lib/merge-readiness.ts` 의 `checkReadiness` 를 부르고 범위와 `only`, `skip` 만 고른다. 값 읽기는 lib, 판단과 조건 순회는 core 가 맡는다([ADR-028](028-orch-core-layer.md)).
   보류는 `merge` 단계 조건이라 "준비됨을 알려도 되나" 에는 걸리지 않고 "지금 머지해도 되나" 에서만 막는다. 이행 중에 호출부마다 남겼던 동작 차이(`compat` 값)는 구현 PR 일곱 개가 모두 지워 지금 코드에는 없다.

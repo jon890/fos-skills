@@ -3,7 +3,7 @@
 - **status**: `accepted`
 - **decision-type**: `architecture`
 - **areas**: `data`
-- **현재 규칙의 원본**: [보드 항목 하위 worker 기술 설계의 「인터페이스와 데이터」](../features/board-item-workers/design.md#인터페이스와-데이터), [스펙 DECISION2·DECISION8·DECISION22](../features/board-item-workers/spec.md#결정), `extensions/work-board/bin/board.ts` 머리 주석, `skills/orch/scripts/core/milestones.ts` 머리 주석.
+- **현재 규칙의 원본**: [보드 항목 하위 worker 기술 설계의 「인터페이스와 데이터」](../features/board/board-item-workers/design.md#인터페이스와-데이터), [스펙 DECISION2·DECISION8·DECISION22](../features/board/board-item-workers/spec.md#결정), `extensions/work-board/bin/board.ts` 머리 주석, `skills/orch/scripts/core/milestones.ts` 머리 주석.
 - **결정**: 보드 항목에 `workers` 필드(worker 줄 목록)를 둔다. 줄은 역할, dispatch, 워크트리, 브랜치, PR, 상태를 갖는다. 줄 목록과 대표 칸(`worktree`·`branch`)은 work-board 의 보드 명령(`worker-add`, `worker-end`)이 한 잠금 안에서 함께 고친다. 대표 칸은 가장 최근의 작업 중 구현·후속 줄 값이고, 구현 항목에 붙은 리뷰·검증 줄은 대표가 되지 않는다. 줄의 열쇠는 워크트리다. 앞 PR 이 열린 채 새 브랜치로 붙은 후속 줄은 자기 PR·머지 단계 번호(`stages`)를 갖고, 배포·릴리스 단계는 항목 `stages` 에 하나씩 둔다. [ADR-018](018-board-milestone-steps.md) 의 사건 규칙은 PR 마다 그 PR 의 묶음에 적용한다.
 - **맥락**: 같은 일의 리뷰, 재리뷰, 검증, 후속 PR worker 를 띄우면 지시서 제목으로 새 항목이 생겨 보드가 흩어졌다(스펙 「배경」). 항목은 worker 를 대표 칸 하나로만 가리켜, 붙이면 앞 worker 가 보드에서 사라진다. 대표 칸은 옛 번들의 창, 다른 저장소의 루프, 보드 맞추기의 닫기 판정이 읽는다. 항목 `stages` 는 사건마다 번호 하나라 PR 둘이 함께 열린 항목의 단계를 나타내지 못한다.
 - **대안 기각**:

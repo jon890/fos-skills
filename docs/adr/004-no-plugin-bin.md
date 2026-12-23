@@ -3,7 +3,7 @@
 - **status**: `accepted`
 - **결정**: 저장소 루트의 `bin/` 에는 orch 실행기 `orch` 하나만 둔다.
   브라우저 드라이버의 원본(`skills/browser/browser-driver`, 팀 사본은 `plugins/nhn-dev/skills/browser/browser-driver`)은 여기 두고, PATH 에서 부르는 `browser-driver` 명령은 팀 저장소의 플러그인 `nhn-dev` 가 소유한다.
-- **변경(2026-11-04, 사용자 결정)**: 처음 결정은 「루트에 `bin/` 을 두지 않는다」 였다. orch 스크립트를 번들 경로 없이 `orch <묶음> <동작>` 으로 부르려고 `bin/orch` 하나를 허용했다. 근거는 [orch-cli 스펙](../features/orch-cli/spec.md) 의 DECISION4 다.
+- **변경(2026-11-04, 사용자 결정)**: 처음 결정은 「루트에 `bin/` 을 두지 않는다」 였다. orch 스크립트를 번들 경로 없이 `orch <묶음> <동작>` 으로 부르려고 `bin/orch` 하나를 허용했다. 근거는 [orch-cli 스펙](../features/orch/orch-cli/spec.md) 의 DECISION4 다.
 - **맥락**: Claude Code 는 활성화된 플러그인마다 루트의 `bin/` 을 PATH 에 넣는다.
   2026-10-06 에 확인한 결과, 팀 저장소의 `plugins/nhn-dev/bin/browser-driver` 가 이미 PATH 에 올라와 있었다.
   당시 그 파일은 같은 플러그인의 `tools/browser-driver/browser_driver.py` 사본을 실행했다.

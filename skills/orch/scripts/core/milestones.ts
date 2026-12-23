@@ -21,7 +21,7 @@
 //     그 뒤 번호의 사건 단계는 그대로 둔다. 그 뒤에 끝나지 않은 수동 단계가 있으면 done 으로 바꾸지 않고 사건 단계만 끝낸다.
 //     여러 PR 로 나눈 항목의 다음 PR 단계를 남긴 채 done 이 된 일이 있었다(2026-11-02 gersang-lab b87-asset-object-storage)
 //
-// PR 묶음(docs/features/board-item-workers/design.md 「PR 여럿이 열린 항목」): 앞 PR 이 열린 항목에 새 브랜치 후속 worker 를 붙이면
+// PR 묶음(docs/features/board/board-item-workers/design.md 「PR 여럿이 열린 항목」): 앞 PR 이 열린 항목에 새 브랜치 후속 worker 를 붙이면
 //     그 worker 줄(workers)이 자기 PR·머지 단계 번호(stages: `pr=3,merge=4`)를 갖는다. 항목 stages 와 줄 stages 를 모두 사건 단계라 부른다(eventKinds).
 //     - 묶음 고르기(prStages): PR 이 그 줄의 pr 이고 줄에 stages 가 있으면 줄의 pr·merge 와 항목 stages 의 deploy·release 다. 아니면 항목 stages 다.
 //       배포와 릴리스 단계는 항목에 하나씩이라 모든 묶음이 함께 쓴다

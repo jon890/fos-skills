@@ -8,7 +8,7 @@
 // 그 저장소에서는 이 메인이 받은 요청만 돈다. 받은 메인이 끝난 요청은 저장소 자신에서 찾은 첫 메인이 이어 맡는다.
 // 자동 완료 다시 보내기: finish-pr 이 보내지 못해 pending_done 을 남긴 요청은 같은 단계가 lib/coordinator/requests.ts 의 answerRequest 로 done 을 다시 보낸다.
 // 공개 지식 요청(전송 식별자 knowledge-public-*)은 일반 알림, 보드, 자동 완료로 보내지 않는다. 이 저장소 요청을 다 돈 뒤
-// lib/records/knowledge-public-review.ts 의 publicTick 이 수신 검증, 원고와 카드, 게시, 후보별 회신을 맡는다(docs/features/knowledge-public-repo/design.md).
+// lib/records/knowledge-public-review.ts 의 publicTick 이 수신 검증, 원고와 카드, 게시, 후보별 회신을 맡는다(docs/features/knowledge/knowledge-public-repo/design.md).
 
 import { ackOverdue, isClosed } from "../../core/main-coordinator.ts"
 import {

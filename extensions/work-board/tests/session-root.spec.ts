@@ -1,4 +1,4 @@
-// 시작 폴더(startFolder)가 창 코드를 다시 읽고 /clear, 압축을 거쳐도 그대로인지 본다(docs/features/board-session-root/spec.md).
+// 시작 폴더(startFolder)가 창 코드를 다시 읽고 /clear, 압축을 거쳐도 그대로인지 본다(docs/features/board/board-session-root/spec.md).
 // 다시 로드는 register.js 를 새로 import 해 모듈 변수가 비는 것으로 흉내 낸다. 세션 상태는 그 사이에 남는다.
 import { test } from "node:test"
 import assert from "node:assert/strict"

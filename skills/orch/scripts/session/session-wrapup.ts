@@ -1,5 +1,5 @@
 // 코디네이터 세션 마무리 `orch session wrapup`. 남은 일 조회, 정리, 남은 일 재확인, 부른 세션 Run 의 상주 루프 종료를 이 순서로 하고 결과를 묶음으로 낸다.
-// 스펙은 docs/features/coordinator-session-wrapup/spec.md, 설계는 같은 폴더의 design.md 다. 출력 형식은 docs/data-schema.md 의 「세션 마무리 출력」 이 소유한다.
+// 스펙은 docs/features/orch/coordinator-session-wrapup/spec.md, 설계는 같은 폴더의 design.md 다. 출력 형식은 docs/data-schema.md 의 「세션 마무리 출력」 이 소유한다.
 //
 // 사용법:
 //     session-wrapup.ts --repo DIR [--force]

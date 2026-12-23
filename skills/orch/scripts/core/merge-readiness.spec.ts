@@ -345,7 +345,7 @@ test("조건 표의 대기 문구는 고정 목록과 같고 work-board 의 WAIT
   for (const wait of shown) assert.equal(waitText(wait), wait)
 })
 
-// 기능 이슈 참조(docs/features/issue-tracking/design.md 의 "PR 본문의 이슈 참조")
+// 기능 이슈 참조(docs/features/orch/issue-tracking/design.md 의 "PR 본문의 이슈 참조")
 const ISSUE_URL = "https://github.com/jon890/fos-skills/issues/7"
 const issueBoard = { ok: true as const, value: [{ id: "feat-a", status: "doing", pr: "7", issue: ISSUE_URL }] }
 const link = (extra: Partial<{ linkedAt: string | null; prCreatedAt: string }> = {}) => ({

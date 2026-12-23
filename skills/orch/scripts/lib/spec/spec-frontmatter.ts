@@ -1,6 +1,6 @@
 // 지시서 머리의 YAML 프론트매터 판독기. 지시서 한 파일을 기존 형식, 검증한 새 형식, 오류가 있는 새 형식 가운데 하나로 돌려준다.
 //
-// 스펙과 설계: docs/features/spec-frontmatter/spec.md, design.md.
+// 스펙과 설계: docs/features/orch/spec-frontmatter/spec.md, design.md.
 //
 // 형식 구분
 //   legacy       BOM 을 뗀 첫 줄이 `---` 가 아니다. 원문(text)을 그대로 돌려주고 기존 줄 판독(lib/spec/spec.ts)이 읽는다

@@ -21,4 +21,4 @@
     가드는 실수를 막는 장치이고 보안 경계가 아니다. 진짜 실행 파일의 경로가 핸들러 환경에 보이므로 핸들러가 일부러 그 경로를 부르면 가드를 거치지 않는다.
   - 감당할 것: 이벤트 이름과 입력 JSON 이 저장소와의 계약이 된다. 필드를 빼거나 뜻을 바꾸면 major 로 올린다. 더하는 것은 minor 다.
   - 감당할 것: 쓰던 저장소는 셸 명령 칸을 핸들러로 옮겨야 한다. 옮기는 명령과 경고 기간을 둔다.
-- **적용 범위**: 이벤트 목록과 시점은 [`orch-events/flow.md`](../features/orch-events/flow.md), 핸들러 입력과 설정 키는 [`../data-schema.md`](../data-schema.md), 코어와 핸들러의 책임 경계는 [`../code-architecture.md`](../code-architecture.md) 의 「orch 코어와 핸들러」 가 소유한다.
+- **적용 범위**: 이벤트 목록과 시점은 [`orch-events/flow.md`](../features/orch/orch-events/flow.md), 핸들러 입력과 설정 키는 [`../data-schema.md`](../data-schema.md), 코어와 핸들러의 책임 경계는 [`../code-architecture.md`](../code-architecture.md) 의 「orch 코어와 핸들러」 가 소유한다.

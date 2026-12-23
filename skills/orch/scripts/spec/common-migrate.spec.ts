@@ -1,5 +1,5 @@
 // 옛 공통 지시서를 정리하는 명령이 저장소 내용을 잃지 않는지 임시 저장소로 본다. git 은 메모리 가짜이고 프로세스를 띄우지 않는다.
-// 스펙: docs/features/common-rules-from-skill/spec.md 의 REQ5, REQ7. 분류는 design.md 의 「정리 명령」 표다.
+// 스펙: docs/features/orch/common-rules-from-skill/spec.md 의 REQ5, REQ7. 분류는 design.md 의 「정리 명령」 표다.
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"

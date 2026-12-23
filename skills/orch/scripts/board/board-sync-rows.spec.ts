@@ -1,4 +1,4 @@
-// 보드 맞추기의 사람 차례만 남은 항목과 PR 줄(docs/features/board-feature-pr-rows 의 REQ2, REQ6)을 본다. 준비 도구는 board-sync-world.ts 에 있다.
+// 보드 맞추기의 사람 차례만 남은 항목과 PR 줄(docs/features/board/board-feature-pr-rows 의 REQ2, REQ6)을 본다. 준비 도구는 board-sync-world.ts 에 있다.
 
 import assert from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
@@ -261,7 +261,7 @@ describe("사람 차례만 남은 항목", () => {
   })
 })
 
-// 여기부터 PR 줄(docs/features/board-feature-pr-rows 의 REQ2, REQ6). 설계 머지의 PR 나눔 표로 줄을 만들고 줄의 PR 머지를 반영한다
+// 여기부터 PR 줄(docs/features/board/board-feature-pr-rows 의 REQ2, REQ6). 설계 머지의 PR 나눔 표로 줄을 만들고 줄의 PR 머지를 반영한다
 const ROW_SPEC = ["# 기능", "", "## 요구사항과 인수 조건", "", "| ID | 요구사항 | 인수 조건 |", "| --- | --- | --- |", "| REQ1 | 저장 | 저장된다 |", "| REQ2 | 화면 | 보인다 |", ""].join("\n")
 const rowDesign = (...rows: string[]) => ["# 설계", "", "## PR 나눔", "", "| 번호 | 이름 | 맡는 요구사항 | 앞 PR |", "| --- | --- | --- | --- |", ...rows, ""].join("\n")
 const designWorkerItem = () => ({

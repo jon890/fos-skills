@@ -1,5 +1,5 @@
 // 밤사이 기록의 날짜 경계, 파일 꼴, 진행 표시. 쓰기는 orch night add, 아침 처리는 orch night morning(night/night-log.ts)이 한다.
-// 설계: docs/features/orch-folder-roles/design.md 「밤사이 기록 꼴」, 「아침 처리와 진행 표시」. 절차: references/night-log.md.
+// 설계: docs/features/orch/orch-folder-roles/design.md 「밤사이 기록 꼴」, 「아침 처리와 진행 표시」. 절차: references/night-log.md.
 //
 // 자리: <orch>/night-log/<YYYY-MM-DD>.md 하나가 그날 기록이다. 진행 표시는 <orch>/state/night-log.json 이다.
 // 날짜(nightDate): 한국 시간(Asia/Seoul) 06시 전이면 전날이다. 머신 시간대와 상관없다(설계 DECISION10).

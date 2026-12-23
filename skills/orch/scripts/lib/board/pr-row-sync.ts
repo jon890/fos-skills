@@ -1,4 +1,4 @@
-// 보드 PR 줄의 자동 상태를 틱마다 맞춘다(docs/features/board-feature-pr-rows 의 REQ4). 루프의 PR 줄 단계(loop/steps/pr-rows.ts)가 부른다.
+// 보드 PR 줄의 자동 상태를 틱마다 맞춘다(docs/features/board/board-feature-pr-rows 의 REQ4). 루프의 PR 줄 단계(loop/steps/pr-rows.ts)가 부른다.
 //   - 줄에 걸린 미머지 PR 가운데 이 저장소의 것만 본다. 열린 PR 은 머지 전 검사의 판정(open), 열린 목록에 없는 PR 은 닫혔는지(closed)를 받는다
 //   - 조회에 실패한 PR 이 있는 줄은 open 을 보내지 않는다. 보드에 마지막으로 성공한 조회 값이 남는다
 //   - 결정 대기는 그 줄에 배정된 작업 중 worker 의 dispatch 에 답하지 않은 결정 질문이 있을 때다. 질문을 읽지 못한 틱(decisions 가 null)에는 보내지 않는다

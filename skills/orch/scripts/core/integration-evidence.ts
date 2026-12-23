@@ -1,5 +1,5 @@
 // 모듈 코드를 바꾼 PR 의 통합 테스트 기록 판정. 머지 전 검사(queue/steps/gate.ts)와 설정 검사표(config-schema.ts)가 쓴다.
-// 꼴과 근거는 docs/features/gate-integration-evidence/design.md 가 소유한다.
+// 꼴과 근거는 docs/features/merge/gate-integration-evidence/design.md 가 소유한다.
 //
 // 설정: config.json 의 queue.integration_tests. 규칙 하나는 { paths, command, modules? } 다.
 //   paths   바뀐 파일 경로 glob(문자열이나 목록). `<모듈>` 이 꼭 하나 있어야 하고 경로 조각 하나에 맞는다.

@@ -1,5 +1,5 @@
 // 사람 없는 원격 인스턴스의 사용자 결정 질문과 확인 요청을 그 기능을 넘긴 맥으로 보내고 답을 돌려받는다.
-// 설계: docs/features/instance-distribution/design.md 의 "질문 전달(PR4)". 꼴과 판정은 core/relay.ts, 기록은 lib/distribution/relay-records.ts 가 소유한다.
+// 설계: docs/features/orch/instance-distribution/design.md 의 "질문 전달(PR4)". 꼴과 판정은 core/relay.ts, 기록은 lib/distribution/relay-records.ts 가 소유한다.
 //
 // 양쪽이 같은 코드를 쓰고, 역할은 기록의 role 이 정한다. 원격 쪽은 ask, 맥 쪽은 relay 다.
 // 메시지는 인계와 같은 `orchestration send --on`(경계 래퍼를 지난다)로만 보낸다. 주소는 늘 그때의 저장소 경계 설정에서 상대 id 로 읽는다.

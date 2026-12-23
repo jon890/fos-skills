@@ -1,5 +1,5 @@
 // 보드 저장소(modules/work-board/store.ts)의 트랜잭션을 임시 보드 파일로 본다. 프로세스를 띄우지 않는다.
-// REQ1(전부 또는 전무)과 REQ2(읽은 뒤 바뀐 보드로 다시 계산)는 docs/features/board-store/spec.md 의 요구사항이다
+// REQ1(전부 또는 전무)과 REQ2(읽은 뒤 바뀐 보드로 다시 계산)는 docs/features/board/board-store/spec.md 의 요구사항이다
 import assert from "node:assert/strict"
 import { existsSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"

@@ -1,4 +1,4 @@
-// PR 줄의 자동 상태에 넘길 사실을 만든다(docs/features/board-feature-pr-rows 의 REQ4). 입출력은 부르는 쪽(loop/steps/pr-rows.ts)이 맡는다.
+// PR 줄의 자동 상태에 넘길 사실을 만든다(docs/features/board/board-feature-pr-rows 의 REQ4). 입출력은 부르는 쪽(loop/steps/pr-rows.ts)이 맡는다.
 //   - 열린 PR 하나의 상태는 머지 전 검사(core/merge-readiness.ts)의 이유로 정한다. CI 를 기다리거나 실패하면 CI 대기,
 //     CI 는 통과했고 리뷰나 미해결 스레드가 남으면 리뷰 대기, 둘 다 통과하면 머지 대기다
 //   - 조회에 실패했거나 검사 중 HEAD 가 바뀌었으면 null 이다. 부르는 쪽은 그 줄의 사실을 보내지 않아 마지막 상태가 남는다

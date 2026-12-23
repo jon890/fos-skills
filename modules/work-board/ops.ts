@@ -1,6 +1,6 @@
 // 보드 동작의 타입과 적용. 메모리의 보드에 동작 하나를 적용하고 결과 값, 경고 값, 거절 값을 돌려준다.
 // 파일, 잠금, 출력을 모른다. 파일을 읽고 잠금 안에서 저장하는 일은 store.ts 가, 글과 종료 코드는 extensions/work-board/bin/board.ts 가 맡는다.
-// 설계: docs/features/board-store/design.md 「인터페이스와 데이터」, ADR-044.
+// 설계: docs/features/board/board-store/design.md 「인터페이스와 데이터」, ADR-044.
 //
 // 계약:
 //   applyOp 는 거절해도 받은 메모리 보드를 되돌리지 않는다. 거절된 보드는 부른 쪽(저장소)이 버린다.

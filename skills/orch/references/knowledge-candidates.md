@@ -3,7 +3,7 @@
 작업 세션에서만 알 수 있었던 오래가는 절차와 사실을 출처와 함께 쌓아 맥락 문서 저장소로 넘기는 절차다.
 맥락 문서 저장소의 쓰는 규칙, 층 판단, 쪽 초안과 PR 은 그 저장소의 스킬이 맡는다.
 명령의 사용법은 동작마다의 `--help`(`orch knowledge add --help`), 할 일은 출력 줄의 `다음:` 이 알린다.
-설계는 [기능 스펙](../../../docs/features/knowledge-candidates/spec.md)과 [기술 설계](../../../docs/features/knowledge-candidates/design.md)다.
+설계는 [기능 스펙](../../../docs/features/knowledge/knowledge-candidates/spec.md)과 [기술 설계](../../../docs/features/knowledge/knowledge-candidates/design.md)다.
 
 ## 적는 기준
 
@@ -45,7 +45,7 @@
 
 ## 공개 층
 
-`knowledge.repo` 를 fos-skills 로 두고 층을 `공개` 로 적은 후보는 공개 지식 문서(`docs/knowledge/public/`)가 된다. 흐름의 원본은 [공개 지식 저장소 설계](../../../docs/features/knowledge-public-repo/design.md)다.
+`knowledge.repo` 를 fos-skills 로 두고 층을 `공개` 로 적은 후보는 공개 지식 문서(`docs/knowledge/public/`)가 된다. 흐름의 원본은 [공개 지식 저장소 설계](../../../docs/features/knowledge/knowledge-public-repo/design.md)다.
 
 - **적는 것**: 공개 도구의 설정 화면 위치와 그 작업에 필요한 맥락. 출처는 공식 공개 링크나 `공개 화면 <날짜>: <다시 해 보는 방법>` 이다.
 - **적지 않는 것**: 구체적인 설정 값, 계정 이름과 내부 화면, 사내 주소, 작업 대상 저장소 문서가 원본인 사실(`--repo-doc` 으로 적는다).

@@ -1,5 +1,5 @@
 // 받는 fos-skills 의 공개 지식 처리 기록(<orch 루트>/data/knowledge-public-repo/store.json)을 잠금 안에서 읽고 쓴다.
-// 근거는 docs/features/knowledge-public-repo/design.md 의 「저장하는 데이터」 와 「실패와 일관성」 이다.
+// 근거는 docs/features/knowledge/knowledge-public-repo/design.md 의 「저장하는 데이터」 와 「실패와 일관성」 이다.
 //
 // 열쇠:
 //   후보    <출처 저장소>\0<후보 id>      같은 출처의 같은 후보는 앞 처리를 이어 쓴다(스펙 DECISION15). 내용이 다르면 충돌이다

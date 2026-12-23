@@ -567,7 +567,7 @@ async function candidates(args: Args, repo: string, orch: string, previews: stri
 
   // from-workers 의 끝난 산출물. 판정은 lib/cleanup/folder-retention.ts 가 소유한다. 정기 정리(steps/state.ts)처럼 그 PR 의 worker 가 살아 있으면 남긴다.
   // 워크트리 목록을 읽지 못하면 pending 은 남긴다
-  // 옮기지 않은 지식 파일이 있으면 from-workers/knowledge 를 남긴다(docs/features/knowledge-harvest/design.md 「지식 파일 거두기」)
+  // 옮기지 않은 지식 파일이 있으면 from-workers/knowledge 를 남긴다(docs/features/knowledge/knowledge-harvest/design.md 「지식 파일 거두기」)
   if (args.run === null) {
     const { keep, warning } = harvestKeep(orch)
     if (warning) err(warning)

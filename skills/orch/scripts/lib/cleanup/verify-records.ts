@@ -1,4 +1,4 @@
-// 검증 하위 에이전트가 `orch worktree verify-add` 로 만든 워크트리의 기록. 스펙: docs/features/verify-worktree/spec.md.
+// 검증 하위 에이전트가 `orch worktree verify-add` 로 만든 워크트리의 기록. 스펙: docs/features/repo/verify-worktree/spec.md.
 //
 // 하위 에이전트가 중간에 끊기면 지우는 단계가 돌지 않아 워크트리가 남는다. 정리 도구(cleanup/steps/worktrees.ts)가
 // 이 기록으로 누가 언제 만든 검증 워크트리인지 알아보고 VERIFY_TTL_MS 가 지난 것을 지운다.

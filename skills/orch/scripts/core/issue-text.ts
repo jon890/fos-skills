@@ -1,4 +1,4 @@
-// 기능 이슈의 글과 판단. 파일과 네트워크를 쓰지 않는다(ADR-028). 설계: docs/features/issue-tracking/design.md.
+// 기능 이슈의 글과 판단. 파일과 네트워크를 쓰지 않는다(ADR-028). 설계: docs/features/orch/issue-tracking/design.md.
 // GitHub 호출, 이슈 기록, 비공개 낱말 찾기는 lib/board/issues.ts 가 하고 이 파일의 판단을 부른다.
 //
 // 이슈 글: 제목은 기능 스펙 제목(frontmatter 의 title, 없으면 첫 `# ` 줄), 본문은 `## 목표` 절 첫 문단의 앞 두 문장, 빈 줄,

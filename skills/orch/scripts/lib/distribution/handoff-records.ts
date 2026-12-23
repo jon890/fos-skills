@@ -1,4 +1,4 @@
-// 맥 사이 인계의 로컬 기록과 메시지 꼴. 설계: docs/features/multi-mac/design.md 「인터페이스와 데이터」, 「실패와 일관성」.
+// 맥 사이 인계의 로컬 기록과 메시지 꼴. 설계: docs/features/orch/multi-mac/design.md 「인터페이스와 데이터」, 「실패와 일관성」.
 // 흐름은 board/board-handoff.ts 가 맡고, 이 파일은 기록의 읽기와 쓰기, 메시지 본문, 요약 검사를 갖는다.
 //
 // 기록: <orch 루트>/state/handoffs/<인계 번호>.json. 한 맥에서 보낸 인계와 받은 인계를 role 로 나눈다.
@@ -9,9 +9,9 @@
 //   recordedAt 은 기록을 처음 만든 시각이다(없는 옛 기록은 updatedAt 으로 읽는다). 준비 표시에서 이어 간 기록은 송신을 시작한 시각이다.
 //   auto 는 상주 루프가 넘긴 인계다. 루프는 auto 인 기록만 다시 보내고(retriedAt), 그래도 회신이 없으면 한 번 알린다(noticedAt).
 //   branch 와 commit 이 빈 문자열이면 브랜치 없는 인계다. 메시지에는 `-` 로 적는다.
-//   returned 는 받은 기록에만 있다. 이 맥이 넘겼던 이슈가 되돌아왔다는 뜻이다(docs/features/instance-distribution/design.md).
+//   returned 는 받은 기록에만 있다. 이 맥이 넘겼던 이슈가 되돌아왔다는 뜻이다(docs/features/orch/instance-distribution/design.md).
 //   specs 는 자동 인계가 보내는 지시서 본문이다. 메시지 헤더 specs 칸에 base64url(JSON 문자열 배열)로 넣고, 요약의 --- 뒤에는 넣지 않는다.
-//   pull* 칸은 가져오기(board handoff --pull, docs/features/instance-distribution/design.md 의 "가져오기")의 시각과 실패 이유다. 아래 HandoffRecord 주석을 본다.
+//   pull* 칸은 가져오기(board handoff --pull, docs/features/orch/instance-distribution/design.md 의 "가져오기")의 시각과 실패 이유다. 아래 HandoffRecord 주석을 본다.
 //   pr_rows 는 보내는 쪽 PR 줄의 번호, PR 번호, 머지 여부다. 메시지 헤더 pr_rows 칸에 base64url(JSON)로 넣고, 저장소 경로는 넣지 않는다.
 //   칸이 없는 옛 메시지는 그대로 읽는다. 칸이 있는데 형식이 아니면 메시지를 버린다. 빈 배열은 칸을 생략한다.
 // 잠금: 같은 폴더의 .lock 하나를 보내기와 --sync 가 함께 잡는다(lib/flock.ts). 보드 쓰기는 이 잠금 안에서 board.ts 를 부른다.

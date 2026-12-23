@@ -1,5 +1,5 @@
 // 테스트 시간 기록을 더하고 본다. 기록 파일과 판단 규칙은 lib/records/test-times.ts, core/test-times.ts 머리 주석이 소유한다.
-// 스펙: docs/features/test-speed/spec.md 의 REQ1 부터 REQ4. 설계: docs/features/test-speed/design.md 「책임과 경계」.
+// 스펙: docs/features/repo/test-speed/spec.md 의 REQ1 부터 REQ4. 설계: docs/features/repo/test-speed/design.md 「책임과 경계」.
 //
 // 사용법:
 //     orch test-times record --probe [--repo DIR]

@@ -1,4 +1,4 @@
-// 사건 대기(docs/features/board-feature-items/design.md 「사건 대기」). 루프의 느린 틱이 부른다(loop/steps/wait-events.ts).
+// 사건 대기(docs/features/board/board-feature-items/design.md 「사건 대기」). 루프의 느린 틱이 부른다(loop/steps/wait-events.ts).
 //
 // 줄: 끝나지 않은 항목의 끝나지 않은 단계 가운데 `N. [wait: 사건 <이름>] …` 줄이다. 이름은 core/step-ready.ts 의 waitEventOf 가 읽는다.
 // 맡는 저장소: 줄마다 한 루프만 명령을 돌린다.

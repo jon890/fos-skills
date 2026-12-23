@@ -12,7 +12,7 @@
 
 **요구사항**: REQ1, REQ2, REQ3, REQ4, REQ5, REQ6
 
-**근거 문서**: `docs/features/board-orch-dir/spec.md`, `docs/features/board-orch-dir/technical-design.md`
+**근거 문서**: `docs/features/board/board-orch-dir/spec.md`, `docs/features/board/board-orch-dir/technical-design.md`
 
 ## 의도 메모
 

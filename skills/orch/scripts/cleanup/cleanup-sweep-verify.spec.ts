@@ -1,5 +1,5 @@
 // cleanup-sweep.ts 테스트 가운데 검증 하위 에이전트가 `orch worktree verify-add` 로 만든 워크트리의 정리를 본다.
-// 스펙: docs/features/verify-worktree/spec.md 의 REQ3, REQ4. 가짜 실행 파일과 공통 도우미는 fixtures/cleanup-sweep.ts 가 소유한다.
+// 스펙: docs/features/repo/verify-worktree/spec.md 의 REQ3, REQ4. 가짜 실행 파일과 공통 도우미는 fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"

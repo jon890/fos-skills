@@ -12,7 +12,7 @@
 
 **요구사항** REQ1
 
-**근거 문서**: `docs/features/merge-readiness/technical-design.md` 의 "호출부가 바뀌는 모양", "snapshot" 의 루프 줄, "루프의 대기 문구", "커밋과 PR 순서" 의 PR3 행과 "임시로 남기는 것"
+**근거 문서**: `docs/features/merge/merge-readiness/technical-design.md` 의 "호출부가 바뀌는 모양", "snapshot" 의 루프 줄, "루프의 대기 문구", "커밋과 PR 순서" 의 PR3 행과 "임시로 남기는 것"
 
 ## 의도 메모
 

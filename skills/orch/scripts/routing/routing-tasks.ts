@@ -1,5 +1,5 @@
 // 읽기 전용 작업별 비용 보기(smart-routing 스펙 REQ5). PR 마다 토큰과 API 환산 비용을 한 줄씩 낸다.
-// 계약은 docs/features/smart-routing/design.md 의 「단가표」 다.
+// 계약은 docs/features/routing/smart-routing/design.md 의 「단가표」 다.
 // 사용법: orch routing tasks [--repo DIR]... [--since YYYY-MM-DD] [--json]
 //     --repo 를 여럿 주면 그 저장소들의 실측 기록을 합친다. 없으면 지금 저장소 하나다.
 //     --since 는 PR 종료일(UTC)부터 포함한다.

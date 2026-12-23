@@ -12,7 +12,7 @@ draft 로 CI 를 미루던 저장소 옵션을 제거한다. 옛 설정 파일�
 
 **요구사항** REQ3의 선행 작업(스펙 DECISION12)
 
-**근거 문서**: `docs/features/merge-readiness/spec.md`, `docs/features/merge-readiness/technical-design.md`의 "draft 로 CI 를 미루는 옵션 제거", "검증 전략", "커밋과 PR 순서"
+**근거 문서**: `docs/features/merge/merge-readiness/spec.md`, `docs/features/merge/merge-readiness/technical-design.md`의 "draft 로 CI 를 미루는 옵션 제거", "검증 전략", "커밋과 PR 순서"
 
 ## 작업 항목
 
@@ -46,7 +46,7 @@ git diff --check
 | `docs/code-architecture.md` | 수정 |
 | `docs/data-schema.md` | 수정 |
 | `docs/flow.md` | 수정 |
-| `docs/features/merge-readiness/technical-design.md` | 수정 |
+| `docs/features/merge/merge-readiness/technical-design.md` | 수정 |
 | `skills/orch/references/cleanup.md` | 수정 |
 | `skills/orch/references/hooks.md` | 수정 |
 | `skills/orch/references/overlay.md` | 수정 |

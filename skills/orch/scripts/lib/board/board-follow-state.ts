@@ -1,4 +1,4 @@
-// 다른 세션 PR 연결 기록 `<orch 루트>/state/board-follow.json`(docs/features/board-follow/design.md 「연결 기록」).
+// 다른 세션 PR 연결 기록 `<orch 루트>/state/board-follow.json`(docs/features/board/board-follow/design.md 「연결 기록」).
 //   cursor  기준 브랜치에서 마지막으로 본 first-parent 커밋
 //   since   생성 시각(createdAt)과 worker 줄이 없는 항목을 루프가 처음 본 시각
 //   prs     항목마다 PR 별 기록. state 는 pending(다음 틱에 반영), held(알리고 붙이지 않음), skipped(판정할 파일 없음),

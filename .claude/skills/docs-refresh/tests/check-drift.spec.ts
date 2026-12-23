@@ -170,11 +170,11 @@ describe("경로", () => {
 
   test("기능 폴더의 flow.md 는 대조 대상이고 스펙과 설계는 아니다", (t) => {
     const root = tempDir("docs-refresh-", t)
-    for (const d of ["README.md", "docs/features/a/flow.md", "docs/features/b/spec.md", "docs/features/b/design.md", "skills/a/README.md"]) {
+    for (const d of ["README.md", "docs/features/board/a/flow.md", "docs/features/orch/b/spec.md", "docs/features/orch/b/design.md", "skills/a/README.md"]) {
       mkdirSync(join(root, d, ".."), { recursive: true })
       writeFileSync(join(root, d), "# x\n")
     }
-    assert.deepEqual(targetDocs(root), ["README.md", "docs/features/a/flow.md", "skills/a/README.md"])
+    assert.deepEqual(targetDocs(root), ["README.md", "docs/features/board/a/flow.md", "skills/a/README.md"])
   })
 })
 

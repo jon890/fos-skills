@@ -480,7 +480,7 @@ test("요청 항목에는 첫 작업 지시서에 맞는 단계만 추가하고 
   assert.equal(report.workers[0]["todo-steps"], "1=1")
 })
 
-// PR 줄이 있는 기능 항목에 구현 worker 를 띄우면 단계 줄이 아니라 PR 줄에 붙는다(docs/features/board-feature-pr-rows 의 REQ6)
+// PR 줄이 있는 기능 항목에 구현 worker 를 띄우면 단계 줄이 아니라 PR 줄에 붙는다(docs/features/board/board-feature-pr-rows 의 REQ6)
 const prRow = (id: string, number: number, name: string, after: string[] = []) => ({ id, number, name, requirements: [], after, status: after.length ? "차례 전" : "계획 전", prs: [] })
 const rowsBoard = () =>
   board(

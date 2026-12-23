@@ -1,4 +1,4 @@
-// 질문 전달 기록의 읽기와 쓰기. 설계: docs/features/instance-distribution/design.md 의 "질문 기록".
+// 질문 전달 기록의 읽기와 쓰기. 설계: docs/features/orch/instance-distribution/design.md 의 "질문 기록".
 // 흐름은 lib/distribution/relay.ts, 메시지 꼴과 판정은 core/relay.ts 가 소유한다.
 //
 // 기록: <orch 루트>/state/relay/<질문 번호>.json. 원격 인스턴스(role ask)와 맥(role relay)이 같은 꼴을 쓴다.

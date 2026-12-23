@@ -1,5 +1,5 @@
 // 진입점으로 부른 스크립트의 짧은 출력. 진입점(bin/orch.ts)이 새 꼴과 옛 꼴 모두에 ORCH_OUTPUT=short 를 넘기고, `--full` 이면 넘기지 않는다.
-// 신호를 읽고 지우는 일은 lib/bundle.ts 가 한다. 계약은 docs/features/orch-cli/design.md 의 「짧은 출력 (PR2)」 이다.
+// 신호를 읽고 지우는 일은 lib/bundle.ts 가 한다. 계약은 docs/features/orch/orch-cli/design.md 의 「짧은 출력 (PR2)」 이다.
 //
 // 짧은 출력의 줄(emit):
 //     1. 스크립트가 넘긴 규칙표에서 처음 맞는 규칙의 결과를 낸다. 결과가 null 이면 버린다

@@ -1,5 +1,5 @@
 // 보드 상태 규칙을 저장소 interface(transact)로 보는 테스트의 도우미. 프로세스를 띄우지 않는다.
-// 출력 글의 꼴과 종료 코드는 board-main-run.ts 의 runIn 으로 본다(docs/features/board-store/design.md 「테스트 옮기기」)
+// 출력 글의 꼴과 종료 코드는 board-main-run.ts 의 runIn 으로 본다(docs/features/board/board-store/design.md 「테스트 옮기기」)
 import { writeFileSync } from "node:fs"
 import { readBoard, transact, type BoardOp, type Item, type TxOptions, type TxResult } from "../../../modules/work-board/store.ts"
 

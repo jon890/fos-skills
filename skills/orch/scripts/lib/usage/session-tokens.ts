@@ -1,5 +1,5 @@
 // worker 세션 기록에서 dispatch 의 토큰을 센다. 제공자마다 판독기(TokenReader) 하나를 READERS 등록표에 둔다.
-// 계약은 docs/features/smart-routing/design.md 의 「토큰 판독기」 다.
+// 계약은 docs/features/routing/smart-routing/design.md 의 「토큰 판독기」 다.
 //     claude  lib/usage/tokens-claude.ts  세션 본문과 하위 에이전트 파일
 //     codex   lib/usage/tokens-codex.ts   rollout 을 실제 경로로 한 번만 센다
 //     grok    lib/usage/tokens-grok.ts    usage.json 의 턴

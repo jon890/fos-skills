@@ -32,7 +32,7 @@ worker 선택: \`claude\` \`claude-opus-5-5\` effort \`medium\`. 행: impl-explo
 
 ## 할 일
 
-루프를 쓴다(스펙: docs/features/spec-frontmatter/spec.md)
+루프를 쓴다(스펙: docs/features/orch/spec-frontmatter/spec.md)
 
 1. 도구를 만든다.
 
@@ -98,7 +98,7 @@ describe("migrateSpec", () => {
     assert.equal(read.meta.common, "/specs/spec-common.md")
     assert.deepEqual(read.meta.paths, ["skills/orch/scripts/spec/**", "docs/x.md"])
     assert.deepEqual(read.meta.worker, { agent: "claude", model: "claude-opus-5-5", effort: "medium", row: "impl-explore", reason: "전환 도구를 만든다" })
-    assert.deepEqual(read.meta.loop, { spec: "docs/features/spec-frontmatter/spec.md", stages: "implementation 2/3" })
+    assert.deepEqual(read.meta.loop, { spec: "docs/features/orch/spec-frontmatter/spec.md", stages: "implementation 2/3" })
     assert.equal(read.meta.pr_base, "main")
     assert.equal(read.title, "지시서 전환")
   })
@@ -204,7 +204,7 @@ describe("migrateSpec", () => {
   })
 
   test("루프 선택이나 보드 줄이 없으면 무엇을 적을지 알려 주고 바꾸지 않는다", () => {
-    const text = WORK.replace("보드 항목 id: spec-frontmatter\n", "").replace("루프를 쓴다(스펙: docs/features/spec-frontmatter/spec.md)\n", "")
+    const text = WORK.replace("보드 항목 id: spec-frontmatter\n", "").replace("루프를 쓴다(스펙: docs/features/orch/spec-frontmatter/spec.md)\n", "")
     const migrated = migrateSpec(text)
     assert.equal(migrated.text, null)
     assert.ok(migrated.problems.some((problem) => problem.includes("보드 항목 줄이 없다")))

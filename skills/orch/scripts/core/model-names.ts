@@ -1,5 +1,5 @@
 // 모델 이름 맞추기와 계열, 세대 비교. 띄우기, 집계, 비용 계산이 같은 규칙을 쓴다.
-// 계약은 docs/features/model-auto-routing/spec.md(REQ1~REQ5)와 docs/features/smart-routing/design.md 의 「책임과 경계」 다.
+// 계약은 docs/features/routing/model-auto-routing/spec.md(REQ1~REQ5)와 docs/features/routing/smart-routing/design.md 의 「책임과 경계」 다.
 //
 // 이름 꼴:
 //     codex   `gpt-<세대>-<계열>`. 세대는 점으로 나눈 숫자다(`gpt-6.2-sol` 은 계열 sol, 세대 6.2). 꼴이 다르면(`codex-auto-review`) 계열이 없다

@@ -1,4 +1,4 @@
-// 보드 항목의 GitHub 이슈를 만들고, 붙이고, 닫는다. 설계: docs/features/issue-tracking/design.md. 판단은 core/issue-text.ts 가 한다.
+// 보드 항목의 GitHub 이슈를 만들고, 붙이고, 닫는다. 설계: docs/features/orch/issue-tracking/design.md. 판단은 core/issue-text.ts 가 한다.
 // 맡음은 lib/distribution/claims.ts, 보드 쓰기는 work-board 의 board.ts set --issue, 요청 기록은 lib/coordinator/requests.ts 를 부른다.
 //
 // 기록: <orch 루트>/state/issues.json 의 baseline 은 저장소별 기존 항목 목록, items 는 항목별 연결과 상태다.
@@ -657,7 +657,7 @@ function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label
   return finish(ctx, rec, m, cfg, force)
 }
 
-// 분배용 진입점(docs/features/instance-distribution/design.md 「이슈 자동 만들기」). 상주 루프가 기능을 다른 인스턴스로 넘기기 전에 부른다.
+// 분배용 진입점(docs/features/orch/instance-distribution/design.md 「이슈 자동 만들기」). 상주 루프가 기능을 다른 인스턴스로 넘기기 전에 부른다.
 // ensureIssue 와 다른 점: issues.enabled 와 켜기 전 항목(baseline)을 보지 않고, 제목은 보드 항목 제목이며, 스펙이나 목표 절이 없으면 제목만으로 만든다.
 // 공개 저장소이거나 소유자 저장소인지, 비공개 낱말 검사, 맡음 댓글, 보드 issue 칸, 이슈 기록은 같다. 이미 이슈가 있는 항목은 맡음과 연결만 맞춘다.
 // 건너뜀 이유는 기록에 남기지 않는다. 같은 이유를 다시 알리지 않는 일은 부르는 쪽(lib/distribution/distribute.ts)이 대기 항목의 distributeNote 로 한다

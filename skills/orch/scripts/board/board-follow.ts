@@ -1,4 +1,4 @@
-// 다른 세션, 이 Run 밖, 사람이 머지한 PR 을 기능 폴더로 찾아 보드 기능 항목에 연결한다(docs/features/board-follow/design.md 「다른 세션 PR 연결」).
+// 다른 세션, 이 Run 밖, 사람이 머지한 PR 을 기능 폴더로 찾아 보드 기능 항목에 연결한다(docs/features/board/board-follow/design.md 「다른 세션 PR 연결」).
 // 사용법: board-follow.ts [--repo DIR] [--board FILE] [--run RUN] [--dry-run] [--since <커밋>]
 // 루프 보드 단계(loop/steps/board.ts)가 board-sync 다음에 부르고, 진입점은 `orch board follow` 다.
 //

@@ -1,4 +1,4 @@
-// 다른 세션, 이 Run 밖, 사람이 머지한 PR 의 기능 폴더와 끝낸 기능 단계 판정(docs/features/board-follow/design.md 「다른 세션 PR 연결」).
+// 다른 세션, 이 Run 밖, 사람이 머지한 PR 의 기능 폴더와 끝낸 기능 단계 판정(docs/features/board/board-follow/design.md 「다른 세션 PR 연결」).
 // 순수 함수다. git 과 gh 를 부르지 않고 부르는 쪽(board/board-follow.ts)이 읽어 준 파일 목록과 본문만 본다.
 //
 // 폴더: 최종 변경 파일이 기능 폴더 아래에 있거나, 커밋 가운데 하나가 그 기능의 계획 폴더(`<폴더>/tasks/<계획>/`)를 바꿨으면 그 폴더다.

@@ -1,5 +1,5 @@
 // 사람 없는 원격 인스턴스와 그 기능을 넘긴 맥 사이의 질문 전달 판단이다. 파일과 네트워크를 쓰지 않는다.
-// 설계: docs/features/instance-distribution/design.md 의 "질문 전달(PR4)". 기록 읽기와 쓰기는 lib/distribution/relay-records.ts, 흐름은 lib/distribution/relay.ts 가 맡는다.
+// 설계: docs/features/orch/instance-distribution/design.md 의 "질문 전달(PR4)". 기록 읽기와 쓰기는 lib/distribution/relay-records.ts, 흐름은 lib/distribution/relay.ts 가 맡는다.
 //
 // 메시지: 제목 뒤에 질문 번호(가져오기는 인계 번호)가 온다. 본문 첫 줄 `orch-relay v1`, 이어서 `키: 값` 줄, 본문이 있으면 `---` 뒤에 둔다.
 //   [orch 질문] <번호>       원격에서 맥   id, rev, handoff, issue, from, to, kind(decision|confirm|notice), hash        --- 질문 본문

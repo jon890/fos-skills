@@ -14,7 +14,7 @@ Orca worker-panel 템플릿을 사용한다. AI 비서 패널의 JSON 파일명�
 
 **요구사항**: REQ1, REQ2, REQ3, REQ4, REQ5, REQ6, REQ7
 
-**근거 문서**: `docs/features/study-panel/spec.md`, `docs/features/study-panel/technical-design.md`
+**근거 문서**: `docs/features/board/study-panel/spec.md`, `docs/features/board/study-panel/technical-design.md`
 
 ## 의도 메모
 
@@ -83,5 +83,5 @@ node scripts/run-tests.ts scripts/tests/runtime-policy.spec.ts
 | `scripts/runtime-policy.json` | 수정 |
 | `scripts/runtime-policy.ts` | 수정 |
 | `scripts/tests/runtime-policy.spec.ts` | 수정 |
-| `docs/features/study-panel/technical-design.md` | 수정 |
+| `docs/features/board/study-panel/technical-design.md` | 수정 |
 | `extensions/study-feedback-panel/images/sample-panel.png` | 신규 |

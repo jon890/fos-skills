@@ -1,5 +1,5 @@
 // 한도 판독 값을 초기화 주기마다 최댓값으로 쌓는다(smart-routing 스펙 REQ10).
-// 계약은 docs/features/smart-routing/design.md 의 「새 상태 파일」 이다.
+// 계약은 docs/features/routing/smart-routing/design.md 의 「새 상태 파일」 이다.
 //
 // 파일 <orch 루트>/state/limit-cycles.json: 열쇠 `<제공자>\t<계정 id>\t<한도 id>\t<초기화 시각을 시 단위로 반올림한 ISO>` 에서
 //     { provider, account, limit, label, max_used, first_at, last_at, resets_at } 로. 지우지 않는다(DECISION18).

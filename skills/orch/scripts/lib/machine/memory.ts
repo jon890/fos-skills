@@ -1,7 +1,7 @@
 // 메모리 여유를 읽는다. 메모리 대기(slot/mem-gate.ts)와 맥 상태(lib/machine/machine-capacity.ts)가 같은 값을 쓴다.
 //
 // macOS: free 는 `memory_pressure` 의 free percentage, swap 은 `sysctl -n vm.swapusage` 의 used(MB, 소수점 아래 버림)다.
-// Linux: free 는 아래 비율 가운데 가장 작은 값의 백분율(내림), swap 은 0 이다(설계 docs/features/instance-distribution/design.md DECISION14).
+// Linux: free 는 아래 비율 가운데 가장 작은 값의 백분율(내림), swap 은 0 이다(설계 docs/features/orch/instance-distribution/design.md DECISION14).
 //   장비     /proc/meminfo 의 MemAvailable / MemTotal. 운영 서비스를 포함한 장비 전체다
 //   cgroup   자기 cgroup(v2, /proc/self/cgroup 의 `0::<경로>`)부터 루트까지 올라가며 memory.max 가 숫자인 그룹마다 (max - current) / max.
 //            부모 그룹을 다른 프로세스와 함께 쓰면 자기 그룹보다 부모의 여유가 작을 수 있어 모두 본다. `max`(상한 없음)인 그룹은 건너뛴다

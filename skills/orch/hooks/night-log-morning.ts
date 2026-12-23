@@ -1,5 +1,5 @@
 // SessionStart(startup, resume)와 UserPromptSubmit: 처리하지 않은 밤사이 기록이 있으면 orch night morning 을 먼저 돌리라는 한 줄을 세션 문맥에 넣는다.
-// 설계: docs/features/orch-folder-roles/design.md 「훅」. 카드를 올리거나 파일을 옮기지 않고 Orca 를 부르지 않는다. 파일만 읽는다(lib/records/night-log.ts).
+// 설계: docs/features/orch/orch-folder-roles/design.md 「훅」. 카드를 올리거나 파일을 옮기지 않고 Orca 를 부르지 않는다. 파일만 읽는다(lib/records/night-log.ts).
 //
 // 알리는 단위(설계 DECISION9):
 //   SessionStart        처리할 기록이 있으면 늘 알린다. claude --resume 은 세션 id 를 그대로 쓰므로 이어 연 세션도 여기서 다시 안내받는다

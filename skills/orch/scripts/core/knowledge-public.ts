@@ -1,5 +1,5 @@
 // 공개 지식 문서(docs/knowledge/public/<주제 키>.md)의 꼴과 공개 가능 판정. 파일과 Git 을 열지 않는 순수 함수다.
-// 근거는 docs/features/knowledge-public-repo/design.md 의 「저장하는 데이터」 와 「첫 공개와 머지 검사」 다.
+// 근거는 docs/features/knowledge/knowledge-public-repo/design.md 의 「저장하는 데이터」 와 「첫 공개와 머지 검사」 다.
 // 문서 읽기는 lib/records/knowledge-public-read.ts, 받는 쪽 처리는 lib/records/knowledge-public-review.ts 가 맡는다.
 //
 // 문서 꼴:

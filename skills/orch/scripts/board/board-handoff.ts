@@ -1,5 +1,5 @@
 // 보드 항목의 기능을 등록한 상대 맥으로 넘기고(송신), 받은편지함의 인계 요청과 회신을 처리한다(--sync).
-// 설계: docs/features/multi-mac/design.md 「인터페이스와 데이터」, 「실패와 일관성」. 안내: references/instance-distribution.md 「맡음과 인계」.
+// 설계: docs/features/orch/multi-mac/design.md 「인터페이스와 데이터」, 「실패와 일관성」. 안내: references/instance-distribution.md 「맡음과 인계」.
 // 기록과 메시지 꼴은 lib/distribution/handoff-records.ts, 맡음 판정은 lib/distribution/claims.ts 가 소유한다.
 //
 // 사용법:
@@ -19,7 +19,7 @@
 // --prepare: 인계 준비 표시다. 인계 기록을 preparing 상태로 만들고 보드 handoff 칸에 번호를 적는다. 이슈 댓글과 메시지는 보내지 않는다.
 //   상주 루프의 되돌리기와 다시 띄우기가 이 표시를 보고 멈춘다(lib/distribution/handoff-records.ts 의 activeHandoff). 표시를 단 뒤 worker 를 끝내고
 //   같은 명령에 --summary 를 붙이면 그 기록의 번호로 송신을 이어 간다. --prepare --cancel 은 preparing 기록만 지운다.
-// --pull: 맥이 원격 인스턴스에 넘긴 기능을 가져오라고 요청한다(docs/features/instance-distribution/design.md 「가져오기」).
+// --pull: 맥이 원격 인스턴스에 넘긴 기능을 가져오라고 요청한다(docs/features/orch/instance-distribution/design.md 「가져오기」).
 //   이 맥이 보낸 인계 기록이 있고, 넘김 장부의 그 줄이 끝나지 않았고, 상대가 환경으로 알아보는 상대일 때만 `[orch 가져오기]` 를 보낸다.
 //   보낸 기록에 pullRequestedAt 을 적는다. 되돌아온 인계나 되돌림 실패를 받으면 pullSettledAt 을 적고, 그 전에는 상주 루프가 30분 뒤 한 번 다시 보내고 그 뒤 한 번 알린다.
 // --return: 넘겨받은 기능을 넘긴 맥으로 되돌린다(design.md 「가져오기」). 받은 인계 기록과 그 기록의 가져오기 요청(pullRequestedAt)이 없으면 거절한다.

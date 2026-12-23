@@ -1,4 +1,4 @@
-// 상주 루프의 이슈 단계(lib/board/issues.ts 의 syncIssues)가 만들고, 연결하고, 닫는 일을 대역 gh 로 본다. 스펙: docs/features/issue-tracking/spec.md REQ1, REQ5, REQ10
+// 상주 루프의 이슈 단계(lib/board/issues.ts 의 syncIssues)가 만들고, 연결하고, 닫는 일을 대역 gh 로 본다. 스펙: docs/features/orch/issue-tracking/spec.md REQ1, REQ5, REQ10
 import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"

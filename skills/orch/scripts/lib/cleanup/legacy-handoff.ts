@@ -1,4 +1,4 @@
-// 옛 <orch>/handoff/ 를 새 자리로 옮기고, 옛 경로를 받은 명령에 새 경로를 알린다(docs/features/orch-folder-roles/spec.md 의 REQ5).
+// 옛 <orch>/handoff/ 를 새 자리로 옮기고, 옛 경로를 받은 명령에 새 경로를 알린다(docs/features/orch/orch-folder-roles/spec.md 의 REQ5).
 // worker 가 돌려주는 파일은 이제 <orch>/from-workers/ 에 있고 어떤 명령도 옛 폴더를 읽지 않는다.
 //
 // 옮기기(migrateLegacyHandoff): 정기 정리(cleanup/steps/state.ts)와 orch cleanup handoff 가 Run 과 상관없이 먼저 부른다.

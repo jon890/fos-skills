@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url"
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "../../scripts")
 
-// 포트 밖에서 gh 를 직접 부르도록 남긴 파일과 까닭. 설계 docs/features/github-port/design.md 의 "범위 밖으로 남는 직접 호출" 표가 원본이다.
+// 포트 밖에서 gh 를 직접 부르도록 남긴 파일과 까닭. 설계 docs/features/orch/github-port/design.md 의 "범위 밖으로 남는 직접 호출" 표가 원본이다.
 // 경로는 scripts 기준이고 훅은 ../hooks/ 로 적는다. 나머지 scripts 와 hooks 의 운영 파일은 모두 포트(github(), outside())로만 GitHub 를 부른다
 const ALLOWED: Record<string, string> = {
   "lib/github/outside.ts": "포트 밖 직접 호출(배포 실행 목록, base workflow 실패 조회, Project 넣기)을 모은 곳",

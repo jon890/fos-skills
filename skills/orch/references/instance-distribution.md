@@ -2,8 +2,8 @@
 
 여러 인스턴스의 코디네이터가 같은 저장소에서 일할 때, 인스턴스 사이로 나가는 orca 호출과 작업 넘김을 안내한다.
 인스턴스에는 사용자가 쓰는 맥과 사람 없는 원격 인스턴스가 들고, 수를 둘로 고정하지 않는다.
-경계의 제품 결정은 [스펙](../../../docs/features/multi-mac/spec.md), 구조는 [설계](../../../docs/features/multi-mac/design.md)가 소유한다.
-인계와 분배의 제품 결정은 [스펙](../../../docs/features/instance-distribution/spec.md), 구조는 [설계](../../../docs/features/instance-distribution/design.md)가 소유한다.
+경계의 제품 결정은 [스펙](../../../docs/features/orch/multi-mac/spec.md), 구조는 [설계](../../../docs/features/orch/multi-mac/design.md)가 소유한다.
+인계와 분배의 제품 결정은 [스펙](../../../docs/features/orch/instance-distribution/spec.md), 구조는 [설계](../../../docs/features/orch/instance-distribution/design.md)가 소유한다.
 판정 규칙의 원본은 `scripts/lib/distribution/multi-mac-policy.ts` 머리 주석이다.
 
 ## 막는 것과 여는 것
@@ -52,7 +52,7 @@ node "$(dirname "$(command -v orca)")/multi-mac-check.ts"
 
 ## 맡음과 인계
 
-GitHub 이슈를 연결한 보드 항목(`issue` 칸)만 대상이다. 규칙의 원본은 [이슈 추적의 맡음 규칙](../../../docs/features/issue-tracking/spec.md#맡음-규칙), 판정은 `scripts/lib/distribution/claims.ts` 머리 주석이다.
+GitHub 이슈를 연결한 보드 항목(`issue` 칸)만 대상이다. 규칙의 원본은 [이슈 추적의 맡음 규칙](../../../docs/features/orch/issue-tracking/spec.md#맡음-규칙), 판정은 `scripts/lib/distribution/claims.ts` 머리 주석이다.
 
 명령은 `orch board claim`, `unclaim`, `handoff` 이고 쓰임은 각 `--help` 가 보여 준다. 받은 요청과 회신은 `orch board handoff --sync` 로 처리하고, 분배를 켠 저장소의 상주 루프는 스스로 처리한다. 자동으로 넘긴 곳은 `orch distribute status` 로 본다.
 

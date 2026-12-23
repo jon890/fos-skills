@@ -1,4 +1,4 @@
-// 실제 보드 렌더러로 PR 줄과 줄마다의 활동을 본다(docs/features/board-feature-pr-rows 의 REQ3, REQ7 과 작업 중 표시의 PR 줄 인수 조건)
+// 실제 보드 렌더러로 PR 줄과 줄마다의 활동을 본다(docs/features/board/board-feature-pr-rows 의 REQ3, REQ7 과 작업 중 표시의 PR 줄 인수 조건)
 import { expect, test } from "claude-code/testing"
 
 const NOW = Date.parse("2026-12-08T11:00:00Z")

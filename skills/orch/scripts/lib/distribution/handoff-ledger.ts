@@ -1,4 +1,4 @@
-// 이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능의 장부다. 설계: docs/features/instance-distribution/design.md 「넘김 장부」.
+// 이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능의 장부다. 설계: docs/features/orch/instance-distribution/design.md 「넘김 장부」.
 // 저장소 여럿이 같은 상대를 고르므로 인스턴스별 상한은 저장소의 인계 기록이 아니라 이 장부로 맥 전체에서 센다.
 //
 // 파일: <머신 폴더>/distribute/ledger.json = { id: <장부를 새로 만들 때 정하는 값>, rows: LedgerRow[], checkedAt?: <끝내기 조회를 마지막으로 한 시각> }

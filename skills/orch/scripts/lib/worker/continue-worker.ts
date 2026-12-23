@@ -2,7 +2,7 @@
 // 상주 루프(loop/completion-watch.ts)와 `orch worker continue`(worker/continue-worker.ts)가 같은 판정과 전송을 쓴다.
 //
 // 왜 새 명령(relaunch)이 아니라 send-to-worker 의 후속 지시인가: 끝난 dispatch 에 Orca send 를 보내면 같은 워크트리에 새 터미널과
-// 새 Task·dispatch 가 열린다(delivery: reopened 또는 follow_up. docs/features/orch-lib-layers/design.md 「설계 단계 실측」 2번).
+// 새 Task·dispatch 가 열린다(delivery: reopened 또는 follow_up. docs/features/orch/orch-lib-layers/design.md 「설계 단계 실측」 2번).
 // 그래서 completed dispatch 도 이어 맡길 수 있다. 막힌 것은 본문만 보내는 길이 닫힌 터미널을 ENDED 로 돌려보내는 것이었다.
 // 지시서를 함께 주면(--spec) 후속 Task 가 되고, 띄우기 기록·보드·이벤트도 send-to-worker 가 남긴다. 여기서는 그 길에 이유(--note)를 붙인다.
 //

@@ -1,5 +1,5 @@
 // 모델 이름의 계열과 세대를 읽고, 설치된 Codex CLI 의 모델 목록에서 같은 계열의 새 세대를 찾는다.
-// 계약은 docs/features/model-auto-routing/spec.md(REQ1~REQ5)와 design.md 다.
+// 계약은 docs/features/routing/model-auto-routing/spec.md(REQ1~REQ5)와 design.md 다.
 //
 // 이름 꼴:
 //     codex   `gpt-<세대>-<계열>`. 세대는 점으로 나눈 숫자다(`gpt-6.2-sol` 은 계열 sol, 세대 6.2). 꼴이 다르면(`codex-auto-review`) 계열이 없다

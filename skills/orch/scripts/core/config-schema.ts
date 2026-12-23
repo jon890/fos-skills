@@ -1,7 +1,7 @@
 // 설정 파일(<orch 루트>/config.json)의 키 검사표. 아는 키마다 값 검사를 두고, 파일 전체의 문제를 모은다.
 //
 // 부르는 곳은 orch doctor 의 설정 검사(doctor/orch-doctor.ts), `orch config`(config/orch-config.ts), 설정 초기화(core/init.ts, lib/setup/init-apply.ts)와 참고 파일(lib/setup/config-reference.ts)이다.
-// zod 는 이 파일만 import 한다(docs/features/orch-config-cli/design.md 「zod 와 의존 설치」). 그래서 의존 설치가 실패한 머신에서도
+// zod 는 이 파일만 import 한다(docs/features/orch/orch-config-cli/design.md 「zod 와 의존 설치」). 그래서 의존 설치가 실패한 머신에서도
 // 다른 명령은 돈다. 이 파일은 파일을 읽지 않고 오류를 던지지 않는다. 틀린 곳은 모두 Problem 으로 돌려준다.
 //
 // 기준: 「그 키를 읽는 모든 곳이 오류 없이 뜻대로 쓰는 값」. 키별 기준과 근거는 design.md 「키별 검사 기준」 이 소유한다.
@@ -9,7 +9,7 @@
 //   모든 절(core/config-keys.ts 의 CONFIG_KEYS)은 fromKeys 로 키 정의 표의 값 꼴을 먼저 돌리고 엄격한 검사만 더한다.
 //   읽는 쪽도 같은 꼴(core/config-zone.ts 의 readKeys)로 읽으므로 받는 값이 어긋나지 않는다.
 //   표 밖에서 따로 거절하는 읽는 쪽(머지 큐 옵션 판정)만 skills/orch/scripts/lib/config-schema-readers.spec.ts 가 표본으로 본다.
-//   그 절의 키, 설명, 기본값은 표가 갖는다(docs/features/config-zone/design.md 「검사표와의 관계」).
+//   그 절의 키, 설명, 기본값은 표가 갖는다(docs/features/orch/config-zone/design.md 「검사표와의 관계」).
 //
 // 내보내는 것
 //   Problem          { path, reason, kind }. kind 는 structure(최상위·절의 꼴), unknown(모르는 절·키·이름), removed(옛 설정 칸),
@@ -185,7 +185,7 @@ function formProblems(forms: TableForms, value: unknown): Problem[] {
   return [...found.values()]
 }
 
-// 옮긴 절의 항목을 키 정의 표에서 만든다(docs/features/config-zone/design.md 「검사표와의 관계」).
+// 옮긴 절의 항목을 키 정의 표에서 만든다(docs/features/orch/config-zone/design.md 「검사표와의 관계」).
 // strict 는 표의 꼴을 통과한 값에만 더 거는 zod 검사이고, 없으면 null 이다. 표와 strict 의 키 집합이 다르면 타입 검사가 실패한다.
 // null 은 nullIsAbsent 이면서 nullNote 가 있는 키만 통과시킨다. 그래야 지금 검사표가 null 을 받던 키만 받는다
 // FREE 는 엄격한 검사 없이 하위 경로를 모두 아는 이름으로 보는 키다(이름에서 값으로 가는 객체). orch config set 이 하위 경로를 고칠 수 있다
@@ -367,7 +367,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     commit_check: bool,
     readonly_tools: z.array(z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)),
     prefer_provider: null,
-    // 켜면 띄운 기록이 없는 줄 형식 지시서의 시작을 막는다(docs/features/spec-frontmatter/spec.md 의 REQ5)
+    // 켜면 띄운 기록이 없는 줄 형식 지시서의 시작을 막는다(docs/features/orch/spec-frontmatter/spec.md 의 REQ5)
     require_frontmatter: bool,
   }),
   // samples 와 min_samples 의 크기 비교는 짝 규칙이 본다

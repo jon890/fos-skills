@@ -10,7 +10,7 @@
 //       그 밖에는 days 일 넘게 바뀌지 않았으면 `nonconforming`. 옛 정리가 `pr-<번호>` 만 봐서 `pr-565-review-…`,
 //       `plan-…-preview.html` 같은 이름이 쌓였다(2026-11-24)
 //     - host.keep 의 이름은 어떤 이유로도 옮기지 않는다. 부르는 쪽이 옮기지 않은 지식 파일이 있으면 `knowledge` 를 넘긴다
-//       (lib/records/knowledge-harvest.ts 의 harvestKeep). 이 파일은 지식 모듈을 import 하지 않는다(docs/features/knowledge-harvest/design.md 결정 DECISION10)
+//       (lib/records/knowledge-harvest.ts 의 harvestKeep). 이 파일은 지식 모듈을 import 하지 않는다(docs/features/knowledge/knowledge-harvest/design.md 결정 DECISION10)
 //     - liveSpecHold 가 이유를 내면 부르는 쪽이 남긴다. worker 지시서의 다른 첨부는 worker 폴더로 복사하지만 from-workers 의 파일은
 //       worker 가 고쳐 돌려줄 수 있어 원본을 가리킨 채 둔다(lib/launch/worker-spec-copy.ts). 그래서 읽는 중인 원본을 옮기지 않는다
 // data/ 의 이름 꼴은 `data/<보드 항목 id>/` 다.

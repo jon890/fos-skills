@@ -1,4 +1,4 @@
-// lib/private-words.ts 의 목록 읽기, 위치 찾기, 값 가리기, 공개 여부 기억을 본다. 스펙은 docs/features/private-leak-guard/spec.md 다.
+// lib/private-words.ts 의 목록 읽기, 위치 찾기, 값 가리기, 공개 여부 기억을 본다. 스펙은 docs/features/merge/private-leak-guard/spec.md 다.
 // 가상 낱말과 가짜 장치 이름만 쓴다. 실제 목록(~/.config/orch/private-words.txt)과 실제 머신 정책은 읽지 않는다. 목록 경로, 머신 정책, 머신 폴더는 임시 폴더로 바꾼다.
 
 import assert from "node:assert/strict"

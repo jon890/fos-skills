@@ -1,4 +1,4 @@
-// 끊긴 worker 의 워크트리에 남은 부모 없는 프로세스 찾기(lib/cleanup/orphans.ts)를 본다. docs/features/machine-load/spec.md REQ9.
+// 끊긴 worker 의 워크트리에 남은 부모 없는 프로세스 찾기(lib/cleanup/orphans.ts)를 본다. docs/features/orch/machine-load/spec.md REQ9.
 // ps, lsof 출력을 주입한다. 기본 대역은 run 가짜로 어떤 명령을 부르는지만 본다. 부모를 잃은 프로세스가 launchd 로 가는 것은 운영체제의 동작이다.
 
 import assert from "node:assert/strict"

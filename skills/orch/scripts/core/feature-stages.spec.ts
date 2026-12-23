@@ -87,6 +87,8 @@ test("스펙 PR 에서 기능 폴더 하나를 찾고 다른 단계는 그대로
     design: false,
   })
   assert.equal(featureMergePlan(item, steps, "77", ["docs/features/a/spec.md", "docs/features/b/spec.md"])?.featureUnknown, true)
+  // 기능 폴더를 영역으로 묶은 저장소(`docs/features/<영역>/<기능>/`)
+  assert.equal(featureMergePlan(item, steps, "77", ["docs/features/board/a/spec.md"])?.feature, "docs/features/board/a")
 })
 
 test("기능 단계를 확인하지 못한 이유를 꼬리표로 구분한다", () => {

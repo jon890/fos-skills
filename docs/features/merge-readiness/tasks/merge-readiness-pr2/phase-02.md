@@ -12,7 +12,7 @@
 
 **요구사항** REQ1
 
-**근거 문서**: `docs/features/merge-readiness/technical-design.md` 의 "호출부가 바뀌는 모양", "snapshot", "실패와 일관성", "커밋과 PR 순서", "장기 결정"
+**근거 문서**: `docs/features/merge/merge-readiness/technical-design.md` 의 "호출부가 바뀌는 모양", "snapshot", "실패와 일관성", "커밋과 PR 순서", "장기 결정"
 
 ## 의도 메모
 
@@ -66,7 +66,7 @@ git diff --check
 | `skills/orch/tests/lib-private-words.spec.ts` | 수정(import 경로) |
 | `skills/orch/tests/lib-merge-readiness.spec.ts` | 신규 |
 | `docs/adr/037-orch-merge-readiness.md` | 신규 |
-| `docs/features/merge-readiness/technical-design.md` | 수정(임시로 남기는 것 한 줄) |
+| `docs/features/merge/merge-readiness/technical-design.md` | 수정(임시로 남기는 것 한 줄) |
 | `docs/adr/INDEX.md` | 수정 |
 | `skills/orch/changes/merge-readiness-pr2.patch.md` | 신규 |
 

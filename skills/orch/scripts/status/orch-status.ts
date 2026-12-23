@@ -1,5 +1,5 @@
 // 사람용 요약 `orch status`. 저장소의 상주 루프, Run 마다의 worker, 보드를 한 번에 판정 줄로 낸다. 읽기만 하고 아무것도 쓰지 않는다.
-// 계약은 docs/features/orch-cli/design.md 의 「`orch status` (PR2)」 다. 판정은 각 lib 가 소유한다(루프 lib/coordinator/loop.ts, 움직임 lib/advance/movement.ts, 보드 lib/board/board.ts).
+// 계약은 docs/features/orch/orch-cli/design.md 의 「`orch status` (PR2)」 다. 판정은 각 lib 가 소유한다(루프 lib/coordinator/loop.ts, 움직임 lib/advance/movement.ts, 보드 lib/board/board.ts).
 //
 // 사용법:
 //     orch-status.ts --repo DIR [--run ID]...

@@ -1152,7 +1152,7 @@ describe("grokRules", () => {
   })
 })
 
-describe("기능 이슈(docs/features/issue-tracking)", () => {
+describe("기능 이슈(docs/features/orch/issue-tracking)", () => {
   let f: IssueFixture
   let wt: string
 

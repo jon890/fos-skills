@@ -1,7 +1,7 @@
 // 지식 후보(<orch 루트>/knowledge/<id>.md)를 적고, 고르고, 상태를 바꾼다.
 //
 // 파일 꼴과 판정은 core/knowledge.ts, 폴더와 잠금은 lib/records/knowledge.ts, 적는 기준은 references/knowledge-candidates.md 가 소유한다.
-// 근거는 docs/features/knowledge-candidates/design.md 의 「명령」 이다. 묶음과 보내기, 회신 읽기도 lib/records/knowledge.ts 가 한다.
+// 근거는 docs/features/knowledge/knowledge-candidates/design.md 의 「명령」 이다. 묶음과 보내기, 회신 읽기도 lib/records/knowledge.ts 가 한다.
 //
 // 사용법:
 //     knowledge-candidates.ts add --criteria-checked --layer 층 --topic 주제 --fact 사실 [--source 출처] [--repo-doc 경로 | --fix 쪽 경로] [--repo DIR]
@@ -32,7 +32,7 @@
 //            --chat 은 채팅 승인이라 카드를 닫고 보낸다. --direct 는 받는 메인 없이 보낼 본문만 만든다. 메인 코디네이터만 부른다
 //     moved  <orch 루트>/from-workers/knowledge/ 의 지식 파일 하나를 후보로 옮겼다고(--id) 또는 옮길 것이 없다고(--none) 적는다.
 //            파일은 고치지 않고, 지금 내용의 지문을 state/knowledge-harvest.json 에 적는다. 내용이 바뀌면 다시 옮기지 않은 파일이 된다.
-//            --file 은 작업 디렉터리 기준이다. 근거는 docs/features/knowledge-harvest/design.md 의 「지식 파일 거두기」 다
+//            --file 은 작업 디렉터리 기준이다. 근거는 docs/features/knowledge/knowledge-harvest/design.md 의 「지식 파일 거두기」 다
 //     search 관련 작업을 시작할 때 knowledge.public_remote 의 기본 브랜치에 머지된 공개 지식 문서를 주제로 찾는다.
 //            출력과 무결과, 조회 실패의 구분은 lib/records/knowledge-public-search.ts 가 소유한다
 //     public 받는 fos-skills 메인이 공개 원고를 확인한다. --confirm 은 공식 링크나 공개 화면을 열어 값이 없음을 확인한 근거다.

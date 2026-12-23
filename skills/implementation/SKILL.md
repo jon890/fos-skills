@@ -66,7 +66,7 @@ node "$PLAN_SKILL_DIR/scripts/verify_task.ts" --staged "$PHASE_FILE"
 - 이 검사는 앞 커밋을 합쳐 보지 않는다. 계획 메타데이터만 고친 커밋이 통과한 것은 phase 구현 완료가 아니다.
 - 도메인 규칙이 바뀌면 코드, 프롬프트, 설정, 평가 사례와 같은 PR 에서 도메인 문서와 출력 계약을 고친다([문서 소유권의 「단계별 책임」](../spec/references/document-ownership.md#단계별-책임)).
 - ADR 이 필요한 변경은 합의한 기록과 현재 원본을 함께 반영한다([결정 기록의 단계별 책임](../spec/references/document-ownership.md#결정-기록의-단계별-책임)).
-- `docs/features/*/{spec,design}.md` 를 고쳤으면 커밋 전에 `node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC" --design "$DESIGN" --base "$BASE"` 를 통과시킨다. `$BASE` 는 PR 의 기준 브랜치(보통 `origin/main`)다.
+- `docs/features/**/{spec,design}.md` 를 고쳤으면 커밋 전에 `node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC" --design "$DESIGN" --base "$BASE"` 를 통과시킨다. `$BASE` 는 PR 의 기준 브랜치(보통 `origin/main`)다.
   설계가 없으면 `--design` 을 빼고, 설계가 스펙 안에 있으면 두 인자에 같은 경로를 준다.
 
 ## 4. 누적 개발 검증

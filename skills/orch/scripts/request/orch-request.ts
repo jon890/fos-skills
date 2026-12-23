@@ -1,4 +1,4 @@
-// 메인 코디네이터 사이 요청 명령 `orch request …` 이다(ADR-035). 계약은 docs/features/orch-main-coordinator/design.md 의
+// 메인 코디네이터 사이 요청 명령 `orch request …` 이다(ADR-035). 계약은 docs/features/orch/orch-main-coordinator/design.md 의
 // 「요청 기록」, 「보드 항목」, 「메시지」, 「명령 표」 이고 기록과 보드는 lib/coordinator/requests.ts, 판정은 core/main-coordinator.ts 가 소유한다.
 //
 // 사용법:
@@ -41,7 +41,7 @@
 //             보내기가 실패하면 기록과 보드를 바꾸지 않고 REQUEST-SEND-FAIL 과 1.
 //             보낸 Run 이 끝났고 보낸 저장소에 메인도 없으면 보내지 않고 기록과 보드를 바꾼 뒤 REQUEST-NOTIFY-SKIP <번호> <이유> 경고를
 //             먼저 내고 REQUEST-<상태> 줄과 0. Orca 조회가 실패해 살아 있는지 모르면 이 예외를 쓰지 않는다.
-//     done, fail 의 지식 점검(docs/features/knowledge-harvest/design.md 의 「요청 닫기」)
+//     done, fail 의 지식 점검(docs/features/knowledge/knowledge-harvest/design.md 의 「요청 닫기」)
 //             --knowledge 는 쉼표로 나눈 후보 id, --no-knowledge 는 후보가 없는 이유다. 둘을 함께 주거나 값이 비면 2.
 //             보드 항목의 worker 가 일한 기간에 적은 후보가 있으면 옵션 없이도 닫힌다. 셋 다 없으면 기록과 보드를 바꾸지 않고
 //             REQUEST-KNOWLEDGE-REQUIRED <번호> 와 고치는 방법 줄, 4. 없는 후보나 뺀 후보 id 는 REQUEST-KNOWLEDGE-UNKNOWN <번호> <id> 와 2.

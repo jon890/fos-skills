@@ -1,5 +1,5 @@
 // remote 절(config.json)을 읽는다. heavy-slot.ts 와 orch doctor 가 쓴다. 값의 꼴은 키 정의 표(config-keys.ts 의 REMOTE)가 소유하고 검사표도 그 표를 쓴다.
-// 스펙 docs/features/machine-load/spec.md REQ11, REQ12, REQ14, REQ16, REQ18. 설계 design.md "원격 실행(PR4)".
+// 스펙 docs/features/orch/machine-load/spec.md REQ11, REQ12, REQ14, REQ16, REQ18. 설계 design.md "원격 실행(PR4)".
 //
 // 키:
 //   host      ssh 별칭 하나. 이 별칭이 곧 허용 목록이다. 영문이나 숫자로 시작하고 영문, 숫자, 밑줄, 점, 하이픈만 쓴다.
@@ -12,7 +12,7 @@
 //   jdk       원격에 필요한 JDK 주 버전(`21` 처럼 숫자 하나). 원격 `java -version` 의 주 버전과 같아야 한다. 없으면 보지 않는다
 //   browsers  원격에 필요한 Playwright 브라우저 이름 목록(`["chromium"]`). 영문 소문자로 시작하고 영문 소문자, 숫자, 하이픈만 쓴다.
 //             의존성 캐시의 playwright-core 가 정한 리비전 폴더가 원격 브라우저 캐시에 있어야 한다. 없으면 보지 않는다
-//   jdk, browsers 는 docs/features/instance-distribution/spec.md REQ9, REQ10 이 더했다.
+//   jdk, browsers 는 docs/features/orch/instance-distribution/spec.md REQ9, REQ10 이 더했다.
 //
 // 절이 없거나 빈 객체면 null(원격 실행 꺼짐)이다. 키가 하나라도 있으면 host 와 commands 가 있어야 한다.
 // core 경계: core 안의 상대 모듈만 import 한다.

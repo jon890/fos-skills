@@ -2,7 +2,7 @@
 
 **같은 계열의 새 세대가 아닌 새 모델은 같은 지시서를 지금 모델과 함께 맡겨 비교하고, 사용자가 승인한 뒤에만 모델 표를 바꾼다.**
 자동 시작이나 두 worker 를 묶어 관리하는 코드는 없다. 코디네이터가 지금의 `orch worker launch` 로 이 절차를 따른다(사용자 결정 2026-11-23).
-결정값의 원본은 스펙 [model-auto-routing](../../../docs/features/model-auto-routing/spec.md) 의 「결정」 표다. 이 문서는 그 값을 쓰는 순서만 갖는다.
+결정값의 원본은 스펙 [model-auto-routing](../../../docs/features/routing/model-auto-routing/spec.md) 의 「결정」 표다. 이 문서는 그 값을 쓰는 순서만 갖는다.
 같은 계열의 새 세대는 비교하지 않는다. `launch-worker` 가 바로 새 세대로 띄운다([`agent-selection.md`](agent-selection.md) 「새 모델과 새 세대」).
 
 ## 비교 시작
