@@ -1,8 +1,8 @@
 // 정리가 지우는 launched-workers 와 별개로, 선택 근거와 실험 배정에 쓰는 영구 이력이다.
-import { appendFileSync, closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs"
-import { join } from "node:path"
+import { appendFileSync, closeSync, fstatSync, openSync, readSync } from "node:fs"
 import { latestTaskLaunch, readLaunch, type Launch } from "./launched.ts"
-import { ensure, pathOf } from "../paths.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
+import { savedText } from "../fs.ts"
 
 // origin 은 이어 맡기기(lib/worker/continue-worker.ts)로 생긴 후속 dispatch 의 까닭이다. returned 는 머지 전 완료 보고를 되돌린 것, stopped 는 멈춘 worker 이어 보내기다.
 // spec_todos, spec_files 는 띄울 때 지시서의 할 일 수와 가리키는 파일 수다(specCounts). 머지 뒤 지시서가 지워져 나중에 셀 수 없다. 옛 이력에는 없다
@@ -39,14 +39,11 @@ export function specCounts(text: string): { spec_todos: number | null; spec_file
   return { spec_todos: todo === undefined ? null : todo.split("\n").filter((line) => /^\d+\.\s/.test(line)).length, spec_files: files.size }
 }
 
+const historyFile = (repo: string): StateFile => stateFile(repo, "launch-history.jsonl")
+
 export function launchHistory(repo: string): LaunchHistory[] {
-  let text: string
-  try {
-    text = readFileSync(join(pathOf("state", repo), "launch-history.jsonl"), "utf8")
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return []
-    throw e
-  }
+  const file = historyFile(repo)
+  const text = savedText(file) ?? ""
   return text.split("\n").flatMap((line, index) => {
     if (!line.trim()) return []
     try {
@@ -55,30 +52,31 @@ export function launchHistory(repo: string): LaunchHistory[] {
         throw new Error("필수 필드 형식 오류")
       return [row as LaunchHistory]
     } catch {
-      process.stderr.write(`LAUNCH-HISTORY-SKIP ${join(pathOf("state", repo), "launch-history.jsonl")}:${index + 1} 손상된 줄을 건너뛴다\n`)
+      process.stderr.write(`LAUNCH-HISTORY-SKIP ${file}:${index + 1} 손상된 줄을 건너뛴다\n`)
       return []
     }
   })
 }
 
 export function recordHistory(repo: string, launch: LaunchHistory): void {
-  const file = join(ensure("state", repo), "launch-history.jsonl")
-  let separator = ""
-  let fd: number | undefined
-  try {
-    fd = openSync(file, "r")
-    const size = fstatSync(fd).size
-    if (size) {
-      const last = Buffer.alloc(1)
-      readSync(fd, last, 0, 1, size - 1)
-      if (last[0] !== 10) separator = "\n"
+  historyFile(repo).write((file) => {
+    let separator = ""
+    let fd: number | undefined
+    try {
+      fd = openSync(file, "r")
+      const size = fstatSync(fd).size
+      if (size) {
+        const last = Buffer.alloc(1)
+        readSync(fd, last, 0, 1, size - 1)
+        if (last[0] !== 10) separator = "\n"
+      }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
+    } finally {
+      if (fd !== undefined) closeSync(fd)
     }
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
-  } finally {
-    if (fd !== undefined) closeSync(fd)
-  }
-  appendFileSync(file, `${separator}${JSON.stringify(launch)}\n`, "utf8")
+    appendFileSync(file, `${separator}${JSON.stringify(launch)}\n`, "utf8")
+  })
 }
 
 export function latestTerminal(repo: string, terminal: string): LaunchHistory | null {

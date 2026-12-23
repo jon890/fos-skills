@@ -7,7 +7,6 @@
 // 구현에 쓰였는가(implementer): 그 터미널이나 워크트리의 띄우기 기록 가운데 하나가 대상 브랜치이거나, 그 워크트리나 작업 폴더가 지금 그 브랜치를 열고 있다.
 
 import { readdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
 import type { Assignee, VerificationCaller } from "../../core/verification.ts"
 import { registeredRuns } from "../coordinator/loop.ts"
 import { findMain } from "../coordinator/main-coordinator.ts"
@@ -17,7 +16,7 @@ import { git, mainCheckout } from "../git.ts"
 import { launchHistory } from "../launch/launch-history.ts"
 import { allLaunches } from "../launch/launched.ts"
 import type { Launch } from "../launch/launched.ts"
-import { pathOf } from "../paths.ts"
+import { readState } from "../state-layout.ts"
 import { branchesOf } from "../spec/spec.ts"
 import { APPROVAL_STATES, lookupWorkerTerminals } from "../worker/worker-terminal.ts"
 import { branchWorktree } from "../worker/workers.ts"
@@ -66,15 +65,17 @@ function implemented(repo: string, branch: string, rows: Launch[], own: Launch[]
 
 // 등록 파일 수와 읽은 Run 수가 다르면 메인을 모르는 것이다. registeredRuns 는 읽지 못한 폴더와 깨진 파일을 등록이 없는 것으로 본다
 function unreadRegistration(repo: string): string | null {
-  const folder = join(pathOf("state", repo), "loop-runs")
-  let files: number
-  try {
-    files = readdirSync(folder).filter((name) => name.endsWith(".json")).length
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
-    return `등록된 Run 을 읽지 못했다: ${folder}`
-  }
-  return files === registeredRuns(repo).length ? null : `등록된 Run 가운데 읽지 못한 것이 있다: ${folder}`
+  return readState(repo, (state) => {
+    const folder = state.at("loop-runs")
+    let files: number
+    try {
+      files = readdirSync(folder).filter((name) => name.endsWith(".json")).length
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+      return `등록된 Run 을 읽지 못했다: ${folder}`
+    }
+    return files === registeredRuns(repo).length ? null : `등록된 Run 가운데 읽지 못한 것이 있다: ${folder}`
+  })
 }
 
 function readCoordinator(repo: string): CallerRead {

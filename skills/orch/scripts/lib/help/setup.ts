@@ -34,7 +34,7 @@ export const PATHS_GUIDE = `폴더마다 담는 것과 지우는 때(기한은 �
   previews: 사용자가 볼 미리보기. 승인 카드는 <보드 항목 id>/. 카드가 닫히고 30분 뒤나 folder_days 뒤. 끝나지 않은 보드 항목의 것은 남긴다
   data: 여러 날 쓰는 자료. <보드 항목 id>/. 마지막으로 바뀌고 handoff_days 뒤. 끝나지 않은(doing, wait, decide) 항목의 것은 남긴다
   specs: 지시서와 그 자료(<지시서 이름>/). 워크트리를 정리할 때나 specs_days 뒤. spec-common.md 는 남긴다
-  queue, state: 명령의 로그와 기록. queue_days, state_days 뒤
+  queue: 큐와 마무리의 로그. queue_days 뒤. 명령이 기억하는 상태 파일은 state_days 뒤. 상태 파일의 자리는 orch paths state/<이름> 으로 본다
   night-log: 아침 처리 뒤. knowledge, study: 기한으로 지우지 않는다
   feedback: 저장소 몫은 기각하거나 채택한 PR 이 머지되면 cleanup sweep 이나 doctor 가 옮긴다. core 몫은 feedback notify 나 doctor 가 결과를 알린 뒤 옮긴다. 기한으로 지우지 않는다
   나머지는 \`orch cleanup sweep\` 이 휴지통으로 옮긴다. 열린 PR 과 살아 있는 worker 의 것은 남긴다.

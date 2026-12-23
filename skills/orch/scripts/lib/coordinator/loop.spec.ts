@@ -85,7 +85,7 @@ function ago(seconds: number): string {
 }
 
 function writeState(fields: Record<string, unknown>): void {
-  const file = loopFile(repo)
+  const file = String(loopFile(repo))
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, JSON.stringify({ pid: process.pid, run: "r", repo, tick_sec: 300, started_at: ago(7200), alive_at: ago(10), last_tick: ago(60), ticks: 1, errors: {}, ...fields }))
 }
@@ -159,7 +159,7 @@ describe("loopStatus", () => {
     faked(() => {
       assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: "없음" })
       writeState({})
-      writeFileSync(loopFile(repo), "{깨짐")
+      writeFileSync(String(loopFile(repo)), "{깨짐")
       assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: "없음" })
     }))
 })

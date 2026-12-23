@@ -17,9 +17,7 @@
 // 검증 기록도 표시도 없는 저장소에서는 파일만 읽는다. GitHub 호출과 자식 프로세스가 늘지 않는다. worker 목록은 멈춤 확인이 읽은 것을 함께 쓴다.
 
 import { randomUUID } from "node:crypto"
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { readFileSync } from "node:fs"
 import { isObject, objectOr } from "../../core/json.ts"
 import { dispatchReleased } from "../../core/lost-workers.ts"
 import {
@@ -43,7 +41,8 @@ import { withNext } from "../../lib/help/next.ts"
 import { allLaunches, launchUnreadable, readLaunch } from "../../lib/launch/launched.ts"
 import { launchWaits } from "../../lib/launch/launch-queue.ts"
 import { orcaJson } from "../../lib/orca.ts"
-import { makeParent, pathOf } from "../../lib/paths.ts"
+import { jsonOf, saveText } from "../../lib/fs.ts"
+import { stateFile, type StateFile } from "../../lib/state-layout.ts"
 import { checkReadiness } from "../../lib/pr/merge-readiness.ts"
 import { specTargets, verificationSpecs } from "../../lib/pr/spec-targets.ts"
 import { isQueueCommand, processes } from "../../lib/queue/queue-process.ts"
@@ -74,17 +73,11 @@ const STOP_WAIT_MS = 2_000
 // merged 는 머지된 것을 GitHub 에서 확인한 앞 PR 이다. 머지 큐를 거치지 않고 머지한 PR 을 틱마다 다시 조회하지 않으려는 것이다
 type Notices = { sent: Record<string, string>; merged: number[] }
 
-const noticeFile = (repo: string): string => join(pathOf("state", repo), "verification-notices.json")
+const noticeFile = (repo: string): StateFile => stateFile(repo, "verification-notices.json")
 
 // 없거나 깨졌으면 빈 기록이다. 같은 알림이 한 번 더 갈 뿐이다
 function readNotices(repo: string): Notices {
-  let raw: unknown = null
-  try {
-    raw = JSON.parse(readFileSync(noticeFile(repo), "utf8"))
-  } catch {
-    // 빈 기록
-  }
-  const { sent, merged } = objectOr(raw)
+  const { sent, merged } = objectOr(jsonOf(noticeFile(repo)))
   return {
     sent: isObject(sent) ? Object.fromEntries(Object.entries(sent).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {},
     merged: Array.isArray(merged) ? merged.filter((pr) => Number.isInteger(pr)) : [],
@@ -95,9 +88,7 @@ function readNotices(repo: string): Notices {
 function writeNotices(repo: string, before: string, notices: Notices): string {
   const next = JSON.stringify(notices)
   if (next === before) return before
-  const file = noticeFile(repo)
-  if (!existsSync(file)) makeParent(file, repo)
-  writeFileAtomic(file, `${next}\n`)
+  saveText(noticeFile(repo), `${next}\n`)
   return next
 }
 

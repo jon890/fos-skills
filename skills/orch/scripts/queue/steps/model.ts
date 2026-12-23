@@ -1,5 +1,6 @@
 // 큐 실행 상태와 제어 오류. 단계 사이에서 같은 정의를 쓴다.
 
+import type { StateFile } from "../../lib/fs.ts"
 import type { RequiredRule } from "../../core/config-keys.ts"
 import type { DeclinedBotDecision, LocalAllowance, Reason } from "../../core/merge-readiness.ts"
 import type { ConfigError } from "../../lib/config.ts"
@@ -171,7 +172,7 @@ export class StepState {
   notifyFailed = false
   // 주 checkout 이 아니라 --repo 로 옮겨 간 작업 디렉터리다. 이벤트의 repo 와 핸들러 위치는 fire 가 이것으로 정한다
   repoDir = ""
-  queueLock = ""
+  queueLock: StateFile | null = null
   queueLockToken = ""
   // 이 큐가 쥔 PR 실행권의 token(부모가 넘긴 것과 스스로 잡은 것). 보류로 뺀 PR 의 실행권을 놓는 데 쓴다(lib/queue/pr-claim.ts)
   claimTokens: string[] = []
@@ -199,8 +200,8 @@ export class StepState {
   // 차례 기록(lib/queue/queue-turn.ts)의 prs. 차례 PR 부터 큐 끝까지다
   remaining: number[] = []
   turnWarned = false
-  // 처음 쓴 차례 기록의 경로. 다음부터는 폴더와 git 무시 확인 없이 바로 쓴다
-  turnPath = ""
+  // 처음 쓴 차례 기록. 다음부터는 저장소를 다시 찾지 않고 바로 쓴다
+  turnPath: StateFile | null = null
   // 차례 기록의 held. 뺀 PR 과 이유다
   heldReasons: { pr: number; reason: string }[] = []
   // 차례 기록의 waiting. GitHub API 한도를 기다리는 동안만 채운다(steps/limit.ts)

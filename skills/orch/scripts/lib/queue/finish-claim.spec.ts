@@ -59,7 +59,7 @@ finishTest("시작하면 pid 를 쓰고 앞선 다시 돌기 표시를 지운다
   assert.equal(readFileSync(c.pidFile, "utf8"), String(process.pid))
   if (begun.kind === "run") assert.equal(rerunOrRelease(c.repo, 7, c.pidFile, begun.claim), false)
   assert.equal(existsSync(c.pidFile), false)
-  assert.equal(existsSync(claimFile(c.repo, "finish", 7)), false)
+  assert.equal(existsSync(String(claimFile(c.repo, "finish", 7))), false)
 })
 
 finishTest("시작할 때 있던 표시는 지금 실행이 대신하므로 지우고, 도는 중에 들어온 표시는 끝날 때 가져가 한 번 더 돈다", (t) => {
@@ -71,7 +71,7 @@ finishTest("시작할 때 있던 표시는 지금 실행이 대신하므로 지�
   assert.equal(rerunOrRelease(c.repo, 7, c.pidFile, begun.claim), true)
   assert.equal(existsSync(c.marker), false)
   assert.equal(readFileSync(c.pidFile, "utf8"), String(process.pid))
-  assert.equal(existsSync(claimFile(c.repo, "finish", 7)), true)
+  assert.equal(existsSync(String(claimFile(c.repo, "finish", 7))), true)
   assert.equal(rerunOrRelease(c.repo, 7, c.pidFile, begun.claim), false)
   // 표시를 둔 채 새로 시작하면 그 표시를 지운다
   askRerun(c.repo, 7)
@@ -110,7 +110,7 @@ finishTest("끝나는 마무리가 놓은 뒤 새 마무리가 시작하면, 끝
   askRerun(c.repo, 7)
   assert.equal(retakeForRerun(c.repo, 7, c.pidFile).kind, "done")
   assert.equal(readFileSync(c.pidFile, "utf8"), String(process.pid))
-  assert.equal(existsSync(claimFile(c.repo, "finish", 7)), true)
+  assert.equal(existsSync(String(claimFile(c.repo, "finish", 7))), true)
   assert.equal(existsSync(c.marker), true)
 })
 
@@ -135,7 +135,7 @@ finishTest("다시 돌기 표시는 pid 파일의 폴더와 상관없이 저장�
   const begun = beginFinish(c.repo, "07", elsewhere)
   if (begun.kind !== "run") return assert.fail(begun.kind)
   askRerun(c.repo, 7)
-  assert.equal(rerunFile(c.repo, "007"), c.marker)
+  assert.equal(String(rerunFile(c.repo, "007")), c.marker)
   assert.equal(existsSync(c.marker), true)
   assert.equal(rerunOrRelease(c.repo, 7, elsewhere, begun.claim), true)
   assert.equal(takeRerun(c.repo, 7), false)

@@ -15,6 +15,7 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { isMain } from "../../../modules/kit/is-main.ts"
+import { markClaudeSession } from "../scripts/lib/machine/session-version.ts"
 import { BASH_RULES, matchingRules, type BashRule } from "./lib/bash-rules.ts"
 
 // 규칙 하나의 제한 시간. 훅을 따로 등록했을 때의 timeout 과 같다
@@ -93,6 +94,7 @@ if (isMain(import.meta.url, import.meta.main)) {
     // 읽지 못한 입력도 규칙에 넘겨 규칙마다 정한 대로 끝낸다
   }
   const { code, stdout, stderr } = await gate(input)
+  await markClaudeSession()
   if (stderr) await new Promise<void>((resolve) => process.stderr.write(stderr, () => resolve()))
   if (stdout) await new Promise<void>((resolve) => process.stdout.write(stdout, () => resolve()))
   // 끈 자식이 남긴 파이프가 이벤트 루프를 붙잡지 않게 바로 끝낸다

@@ -35,12 +35,12 @@
 //     같은 브랜치의 PR 없는 단계는 한 번만 되돌린다. 루프가 되돌린 브랜치를 excludeBranches 로 넘기고, 두 번째는 수동 명령을 이유에 적어 건너뛴다.
 //     continue-stops.json 의 횟수는 세지 않는다. 그 기록은 멈춘 worker 이어 보내기의 몫이다.
 
-import { existsSync, mkdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { readFileSync } from "node:fs"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { textOf } from "../fs.ts"
 import { isObject } from "../../core/json.ts"
 import { readyCommand } from "../../core/verification.ts"
-import { NAMES, orchDir } from "../paths.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import { failureText, github } from "../github/port.ts"
 import { launchHistory } from "../launch/launch-history.ts"
 import { readLaunch } from "../launch/launched.ts"
@@ -198,14 +198,14 @@ function dispatchStatus(dispatch: string): { ok: true; status: string; turnEnded
 }
 
 type Stops = Record<string, number>
-const stopsFile = (repo: string): string => join(orchDir(repo), NAMES.state, "continue-stops.json")
+const stopsFile = (repo: string): StateFile => stateFile(repo, "continue-stops.json")
 const stopKey = (target: Target): string => `${target.branch}#${target.pr ? `pr${target.pr.number}` : "nopr"}`
 
 function readStops(repo: string): Stops {
-  const file = stopsFile(repo)
-  if (!existsSync(file)) return {}
+  const raw = textOf(stopsFile(repo))
+  if (raw === null) return {}
   try {
-    const data: unknown = JSON.parse(readFileSync(file, "utf8"))
+    const data: unknown = JSON.parse(raw)
     return isObject(data) ? (data as Stops) : {}
   } catch {
     // 깨진 기록은 처음부터 센다
@@ -215,13 +215,13 @@ function readStops(repo: string): Stops {
 
 // 멈춘 worker 에게 보낸 횟수를 하나 올린다. 쓰는 도중에 끝나도 앞 내용이 남게 임시 파일에 쓰고 이름을 바꾼다
 function countStop(repo: string, key: string): number {
-  const file = stopsFile(repo)
-  const all = readStops(repo)
-  const tries = (Number.isInteger(all[key]) ? all[key] : 0) + 1
-  all[key] = tries
-  mkdirSync(join(orchDir(repo), NAMES.state), { recursive: true })
-  writeFileAtomic(file, `${JSON.stringify(all, null, 2)}\n`)
-  return tries
+  return stopsFile(repo).write((file) => {
+    const all = readStops(repo)
+    const tries = (Number.isInteger(all[key]) ? all[key] : 0) + 1
+    all[key] = tries
+    writeFileAtomic(file, `${JSON.stringify(all, null, 2)}\n`)
+    return tries
+  })
 }
 
 // 대상이면 send-to-worker 로 후속 지시를 보낸다. run 은 지정이 우선이고 없으면 띄우기 기록의 Run 이다

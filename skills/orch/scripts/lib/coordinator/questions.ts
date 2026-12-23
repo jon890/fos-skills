@@ -67,7 +67,7 @@ import { orcaJson } from "../orca.ts"
 import { readLaunch } from "../launch/launched.ts"
 import type { Launch } from "../launch/launched.ts"
 import { machineDir } from "../machine/machine.ts"
-import { makeParent } from "../paths.ts"
+import { jsonOf, saveText, savedText, type StateFile } from "../fs.ts"
 import { pyJson, pyStr as text } from "../py.ts"
 import { workerRows, worktreePaths } from "../worker/workers.ts"
 import { recipientOf, senderOf, threadOf } from "../../core/message-fields.ts"
@@ -263,15 +263,6 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
 
 type Seen = Record<string, Record<string, number>>
 
-function exists(file: string): boolean {
-  try {
-    statSync(file)
-    return true
-  } catch {
-    return false
-  }
-}
-
 // 살아 있는(끝나지 않은) Orca 터미널 핸들. 목록을 읽지 못하거나 잘렸으면 null 이다
 export function liveTerminalHandles(): Set<string> | null {
   const got = orcaJson<{ terminals?: Record<string, unknown>[]; truncated?: boolean }>(["terminal", "list", "--limit", "10000"])
@@ -288,9 +279,9 @@ export function liveSendersFor(messages: Message[]): Set<string> | null {
 // 처음 보는 미답변 질문은 QUESTION, 알린 뒤 remindAfter 초가 지나도 답이 없는 질문은 REMINDER 줄이다.
 // 본문의 `만료:` 줄(worker-ask --expires-at) 시각이 지난 질문은 줄의 질문 앞에 「[만료됨]」 을 붙인다. 답해도 그 값은 쓸 수 없다.
 // pending 은 알릴지와 무관한 미답변 질문 전부다. 상주 루프가 질문을 기다리는 worker 를 멈춘 것으로 보지 않는 데 쓴다.
-export function poll(run: string | null, state: string, now: number, remindAfter: number, repo: string, lookup: QuestionLookup = {}): ReturnType<typeof snapshot> & { notices: Notice[] } {
+export function poll(run: string | null, state: StateFile, now: number, remindAfter: number, lookup: QuestionLookup = {}): ReturnType<typeof snapshot> & { notices: Notice[] } {
   const found = snapshot(run, { now: now * 1000, ...lookup })
-  const seen = (exists(state) ? JSON.parse(readFileSync(state, "utf8")) : {}) as Seen
+  const seen = JSON.parse(savedText(state) ?? "{}") as Seen
   const isMap = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value)
   const malformed = () => new Error(`알림 기록 형식이 잘못됐다: ${state}`)
   if (!isMap(seen) || (Object.hasOwn(seen, found.run) && !isMap(seen[found.run]))) throw malformed()
@@ -317,9 +308,7 @@ export function poll(run: string | null, state: string, now: number, remindAfter
     })
     notified[id] = now
   }
-  makeParent(state, repo)
-  // 쓰는 도중에 끊겨도 앞 기록이 깨지지 않게 옆 파일에 쓰고 바꾼다
-  writeFileAtomic(state, `${pyJson(seen)}\n`)
+  saveText(state, `${pyJson(seen)}\n`)
   return { ...found, notices }
 }
 
@@ -492,24 +481,19 @@ export function shareClosedQuestion(run: string, id: string, reason: string): vo
 type Closed = Record<string, Record<string, string>>
 
 // 닫힌 기록을 읽는다. 없거나 형식이 다르면 빈 기록이다. 잘못 지워져도 다시 판정할 뿐이다
-export function readClosed(file: string): Closed {
-  try {
-    const data: unknown = JSON.parse(readFileSync(file, "utf8"))
-    if (typeof data !== "object" || data === null || Array.isArray(data)) return {}
-    const closed: Closed = {}
-    for (const [run, entries] of Object.entries(data)) {
-      if (typeof entries !== "object" || entries === null || Array.isArray(entries)) continue
-      closed[run] = Object.fromEntries(Object.entries(entries).filter(([, reason]) => typeof reason === "string")) as Record<string, string>
-    }
-    return closed
-  } catch {
-    return {}
+export function readClosed(file: StateFile): Closed {
+  const data = jsonOf(file)
+  if (typeof data !== "object" || data === null || Array.isArray(data)) return {}
+  const closed: Closed = {}
+  for (const [run, entries] of Object.entries(data)) {
+    if (typeof entries !== "object" || entries === null || Array.isArray(entries)) continue
+    closed[run] = Object.fromEntries(Object.entries(entries).filter(([, reason]) => typeof reason === "string")) as Record<string, string>
   }
+  return closed
 }
 
-export function writeClosed(file: string, closed: Closed, repo: string): void {
-  makeParent(file, repo)
-  writeFileAtomic(file, `${JSON.stringify(closed)}\n`)
+export function writeClosed(file: StateFile, closed: Closed): void {
+  saveText(file, `${JSON.stringify(closed)}\n`)
 }
 
 // 닫은 질문 ------------------------------------------------------------------

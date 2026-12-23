@@ -28,9 +28,9 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isRecord } from "../../core/refresh.ts"
 import type { ForkFiles, RefreshRecord } from "../../core/refresh.ts"
 import { readFileSync } from "node:fs"
-import { join } from "node:path"
 import { git } from "../git.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { makeParent } from "../paths.ts"
+import { asStateFile, stateFile, type StateFile } from "../state-layout.ts"
 
 export function forkFiles(repo: string, base: string, head: string): { ok: true; files: ForkFiles } | { ok: false; error: string } {
   const lines = (args: string[]): string[] | null => {
@@ -47,29 +47,32 @@ export function forkFiles(repo: string, base: string, head: string): { ok: true;
   return { ok: true, files: { behind: ancestor.code === 1, pr, base: theirs } }
 }
 
-export function refreshFile(repo: string, override?: string): string {
-  return join(pathOf("state", repo, override), "refresh.json")
+export function refreshFile(repo: string, override?: string): StateFile {
+  return stateFile({ repo, dir: override }, "refresh.json")
 }
 
-export function readRefresh(file: string): Record<string, RefreshRecord> {
-  let raw: unknown
-  try {
-    raw = JSON.parse(readFileSync(file, "utf8"))
-  } catch {
-    return {}
-  }
+export function readRefresh(file: string | StateFile): Record<string, RefreshRecord> {
+  const raw: unknown = asStateFile(file).read((path) => {
+    try {
+      return JSON.parse(readFileSync(path, "utf8"))
+    } catch {
+      return null
+    }
+  })
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {}
   return Object.fromEntries(Object.entries(raw).filter(([key, value]) => /^\d+$/.test(key) && isRecord(value))) as Record<string, RefreshRecord>
 }
 
-export function writeRefresh(file: string, repo: string, records: Record<string, RefreshRecord>): void {
-  makeParent(file, repo)
+export function writeRefresh(file: string | StateFile, repo: string, records: Record<string, RefreshRecord>): void {
   const sorted = Object.fromEntries(
     Object.keys(records)
       .sort((a, b) => Number(a) - Number(b))
       .map((key) => [key, records[key]]),
   )
-  writeFileAtomic(file, `${JSON.stringify(sorted, null, 2)}\n`)
+  asStateFile(file).write((path) => {
+    makeParent(path, repo)
+    writeFileAtomic(path, `${JSON.stringify(sorted, null, 2)}\n`)
+  })
 }
 
 export { refreshSettings, verdict, aheadInQueue, isRecord, LANDING_MS, IN_FLIGHT_MS, inFlight } from "../../core/refresh.ts"

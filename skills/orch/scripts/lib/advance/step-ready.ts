@@ -16,7 +16,8 @@ import { prNumbers, readBoard } from "../board/board.ts"
 import type { BoardItem } from "../../core/board.ts"
 import { boardPath } from "../board/board-file.ts"
 import { openRows, worktreeOf } from "../../core/movement.ts"
-import { pathOf } from "../paths.ts"
+import { savedText } from "../fs.ts"
+import { stateFile } from "../state-layout.ts"
 import { stepLaunches } from "./step-launches.ts"
 import { prRowsOf, rowMerged, rowReady } from "../../../../../modules/work-board/pr-rows.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
@@ -96,7 +97,7 @@ function rowNotices(item: BoardItem): ReadyStep[] {
   ]
 }
 
-const legacyFile = (repo: string) => join(pathOf("state", repo), "step-ready.json")
+const legacyFile = (repo: string) => stateFile(repo, "step-ready.json")
 export const readyFile = (): string => join(machineDir(), "step-ready.json")
 export function boardKey(board: string): string {
   try {
@@ -108,13 +109,9 @@ export function boardKey(board: string): string {
 
 // 저장소의 옛 기록. 보드 기록이 없을 때 한 번 이어받는다
 export function readLegacyNotices(repo: string): Record<string, ReadyNotice> {
-  let body: unknown
-  try {
-    body = JSON.parse(readFileSync(legacyFile(repo), "utf8"))
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}
-    throw error
-  }
+  const text = savedText(legacyFile(repo))
+  if (text === null) return {}
+  const body: unknown = JSON.parse(text)
   if (!isObject(body) || !isObject(body.notices)) throw new Error("다음 단계 알림 기록이 객체가 아니다")
   return parseNotices(body.notices)
 }

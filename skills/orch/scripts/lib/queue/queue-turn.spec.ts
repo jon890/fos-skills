@@ -42,23 +42,23 @@ describe("기록", () => {
   turnTest("pid 마다 파일 하나를 .orch/state/queue-turn 에 쓰고, 다시 쓰면 바꾸고, 지우면 없앤다", () => {
     writeTurn(repo, turn())
     writeTurn(repo, turn({ phase: "머지" }))
-    assert.equal(turnFile(repo, 4242), join(repo, ".orch", "state", "queue-turn", "4242.json"))
-    assert.deepEqual(readdirSync(turnDir(repo)), ["4242.json"])
+    assert.equal(String(turnFile(repo, 4242)), join(repo, ".orch", "state", "queue-turn", "4242.json"))
+    assert.deepEqual(readdirSync(String(turnDir(repo))), ["4242.json"])
     assert.deepEqual(
       readTurns(repo, () => true),
       [turn({ phase: "머지" })],
     )
     clearTurn(repo, 4242)
-    assert.equal(existsSync(turnFile(repo, 4242)), false)
+    assert.equal(existsSync(String(turnFile(repo, 4242))), false)
     clearTurn(repo, 4242)
   })
 
   turnTest("머지 큐가 아닌 pid, 형식이 틀린 파일, 이름과 pid 가 다른 파일은 읽지 않는다", () => {
     writeTurn(repo, turn())
     writeTurn(repo, turn({ pid: 7 }))
-    writeFileSync(join(turnDir(repo), "8.json"), "{")
-    writeFileSync(join(turnDir(repo), "5.json"), JSON.stringify(turn({ pid: 6 })))
-    writeFileSync(join(turnDir(repo), "11.json"), JSON.stringify({ ...turn({ pid: 11 }), prs: ["9"] }))
+    writeFileSync(join(String(turnDir(repo)), "8.json"), "{")
+    writeFileSync(join(String(turnDir(repo)), "5.json"), JSON.stringify(turn({ pid: 6 })))
+    writeFileSync(join(String(turnDir(repo)), "11.json"), JSON.stringify({ ...turn({ pid: 11 }), prs: ["9"] }))
     assert.deepEqual(
       readTurns(repo, (pid) => pid !== 7).map((t) => t.pid),
       [4242],
@@ -78,13 +78,13 @@ describe("기록", () => {
 
   turnTest("held 는 형식이 맞는 항목만 읽고 없으면 빈 목록이다. 끝난 큐의 기록은 finishedTurns 가 낸다", () => {
     writeTurn(repo, turn({ held: [{ pr: 9, reason: "9 실패한 체크 1 개" }] }))
-    writeFileSync(join(turnDir(repo), "7.json"), JSON.stringify({ ...turn({ pid: 7 }), held: [{ pr: "x" }, { pr: 8, reason: "r" }] }))
-    writeFileSync(join(turnDir(repo), "6.json"), JSON.stringify({ pid: 6, prs: [], pr: null, phase: "끝", since: "x" }))
-    writeFileSync(join(turnDir(repo), "5.json"), "{")
+    writeFileSync(join(String(turnDir(repo)), "7.json"), JSON.stringify({ ...turn({ pid: 7 }), held: [{ pr: "x" }, { pr: 8, reason: "r" }] }))
+    writeFileSync(join(String(turnDir(repo)), "6.json"), JSON.stringify({ pid: 6, prs: [], pr: null, phase: "끝", since: "x" }))
+    writeFileSync(join(String(turnDir(repo)), "5.json"), "{")
     assert.deepEqual(readTurns(repo, (pid) => pid === 4242)[0].held, [{ pr: 9, reason: "9 실패한 체크 1 개" }])
     const done = finishedTurns(repo, (pid) => pid === 4242)
     assert.deepEqual(
-      done.map((d) => [d.file.split("/").at(-1), d.turn?.held ?? null]),
+      done.map((d) => [String(d.file).split("/").at(-1), d.turn?.held ?? null]),
       [
         ["5.json", null],
         ["6.json", []],
@@ -95,9 +95,9 @@ describe("기록", () => {
 
   turnTest("run 이 있는 기록은 그대로 읽고, run 이 없거나 빈 문자열이거나 숫자인 옛 기록은 필드 없이 읽는다", () => {
     writeTurn(repo, turn({ run: "run_x" }))
-    writeFileSync(join(turnDir(repo), "7.json"), JSON.stringify(turn({ pid: 7 })))
-    writeFileSync(join(turnDir(repo), "8.json"), JSON.stringify({ ...turn({ pid: 8 }), run: "" }))
-    writeFileSync(join(turnDir(repo), "9.json"), JSON.stringify({ ...turn({ pid: 9 }), run: 3 }))
+    writeFileSync(join(String(turnDir(repo)), "7.json"), JSON.stringify(turn({ pid: 7 })))
+    writeFileSync(join(String(turnDir(repo)), "8.json"), JSON.stringify({ ...turn({ pid: 8 }), run: "" }))
+    writeFileSync(join(String(turnDir(repo)), "9.json"), JSON.stringify({ ...turn({ pid: 9 }), run: 3 }))
     const turns = readTurns(repo, () => true)
     assert.deepEqual(
       turns.map((t) => [t.pid, "run" in t ? t.run : "없음"]),

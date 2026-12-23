@@ -4,7 +4,7 @@
 import { realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { runGolden, type Input } from './golden-run.ts'
+import { runGolden, type GoldenOptions, type Input } from './golden-run.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const envelope = (result: unknown) => JSON.stringify({ ok: true, result }) + '\n'
@@ -63,7 +63,7 @@ function cases(): Record<string, Input> {
   return found
 }
 
-export function runLoopOrder(record = false): Promise<void> {
-  return runGolden(record, undefined, { dir: join(here, '..', 'loop-order'), cases, calls: ['orca', 'gh'] })
+export function runLoopOrder(record = false, options: GoldenOptions = {}): Promise<void> {
+  return runGolden(record, undefined, { dir: join(here, '..', 'loop-order'), cases, calls: ['orca', 'gh'] }, options)
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) await runLoopOrder(process.argv.includes('--record'))

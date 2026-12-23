@@ -1,12 +1,18 @@
 // 없어진 대기 상태를 휴지통으로 옮긴다. 읽지 않은 루프 알림은 성공적으로 전송한 뒤에만 옮긴다.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs"
 import { basename, join } from "node:path"
-import { pathOf } from "../lib/paths.ts"
+import { readState, writeState, type StateSection } from "../lib/state-layout.ts"
 import { readLoop, registeredRuns } from "../lib/coordinator/loop.ts"
 import { queueDigest } from "../lib/coordinator/notice-digest.ts"
 
 export function migrateLegacyNotices(repo: string, trash: string, apply: boolean, log: (line: string) => void): void {
-  const state = pathOf("state", repo)
+  if (!readState(repo, (state) => state.exists)) return
+  // 알림 옮기기까지 모두 로컬 파일 작업이라 한 구간에서 한다
+  if (apply) writeState(repo, (state) => migrate(state, repo, trash, true, log))
+  else readState(repo, (state) => migrate(state, repo, trash, false, log))
+}
+
+function migrate(state: StateSection, repo: string, trash: string, apply: boolean, log: (line: string) => void): void {
   const move = (file: string) => {
     if (!existsSync(file)) return
     log(`LEGACY-STATE ${file}`)
@@ -14,13 +20,14 @@ export function migrateLegacyNotices(repo: string, trash: string, apply: boolean
     mkdirSync(trash, { recursive: true })
     renameSync(file, join(trash, `${basename(file)}.${Date.now()}.${process.pid}`))
   }
-  const dir = join(state, "loop-events")
+  const dir = state.at("loop-events")
   const files = existsSync(dir)
     ? readdirSync(dir)
         .filter((n) => n.endsWith(".jsonl"))
         .map((n) => join(dir, n))
     : []
-  if (existsSync(join(state, "loop-events.jsonl"))) files.push(join(state, "loop-events.jsonl"))
+  const single = state.at("loop-events.jsonl")
+  if (existsSync(single)) files.push(single)
   for (const file of files) {
     const cursor = file.replace(/\.jsonl$/, ".cursor")
     let at = 0
@@ -70,5 +77,5 @@ export function migrateLegacyNotices(repo: string, trash: string, apply: boolean
     for (const name of readdirSync(dir).filter((n) => n.endsWith(".cursor"))) {
       if (!existsSync(join(dir, name.replace(/\.cursor$/, ".jsonl")))) move(join(dir, name))
     }
-  for (const name of ["wait", "no-wait"]) move(join(state, name))
+  for (const name of ["wait", "no-wait"] as const) move(state.at(name))
 }

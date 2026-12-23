@@ -18,16 +18,14 @@
 //   닫힌 PR 의 항목은 남는다. 한도 보류는 드물고 항목이 작아 정리 규칙을 두지 않는다.
 // 코디네이터가 직접 건 큐는 이 기록을 읽지 않는다. 사람이 다시 거는 길을 막지 않는다.
 
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { jsonOf, saveText } from "../fs.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 
 export type HookUpdateLimit = { head: string; at: string; reason: string }
 export type HookUpdateLimits = Record<string, HookUpdateLimit>
 
-export function hookUpdateLimitFile(repo: string): string {
-  return join(pathOf("state", repo), "hook-update-limit.json")
+export function hookUpdateLimitFile(repo: string): StateFile {
+  return stateFile(repo, "hook-update-limit.json")
 }
 
 function isEntry(value: unknown): value is HookUpdateLimit {
@@ -37,12 +35,7 @@ function isEntry(value: unknown): value is HookUpdateLimit {
 }
 
 export function readHookUpdateLimits(repo: string): HookUpdateLimits {
-  let raw: unknown
-  try {
-    raw = JSON.parse(readFileSync(hookUpdateLimitFile(repo), "utf8"))
-  } catch {
-    return {}
-  }
+  const raw = jsonOf(hookUpdateLimitFile(repo))
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {}
   const found: HookUpdateLimits = {}
   for (const [key, value] of Object.entries(raw)) if (/^\d+$/.test(key) && isEntry(value)) found[key] = value
@@ -55,9 +48,7 @@ export function updateLimited(limits: HookUpdateLimits, pr: number, head: string
 }
 
 function write(repo: string, limits: HookUpdateLimits): void {
-  const file = hookUpdateLimitFile(repo)
-  makeParent(file, repo)
-  writeFileAtomic(file, `${JSON.stringify(limits)}\n`)
+  saveText(hookUpdateLimitFile(repo), `${JSON.stringify(limits)}\n`)
 }
 
 // 쓰지 못하면 예외를 던진다. 부르는 쪽(머지 큐)이 경고 한 줄을 내고 보류는 그대로 한다

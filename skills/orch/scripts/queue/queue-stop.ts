@@ -31,11 +31,10 @@
 import { existsSync, realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
-import { join } from "node:path"
 import { expandArgs } from "../lib/args.ts"
 import { mainCheckout, repoArgProblem } from "../lib/git.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
-import { pathOf } from "../lib/paths.ts"
+import { stateFile } from "../lib/state-layout.ts"
 import { alive, identity } from "../lib/process.ts"
 import { queueLockOwner } from "../lib/queue/queue-lock.ts"
 import { isQueueCommand, processes, repoQueues } from "../lib/queue/queue-process.ts"
@@ -115,7 +114,7 @@ export async function main(argv: string[]): Promise<number> {
   // 머리 주석의 「쓰기 경계」
   const guard = guardWrite(repo, "queue stop", values["not-main"])
   if (guard.code !== 0) return guard.code
-  const lock = join(pathOf("state", repo), "merge-queue.lock")
+  const lock = stateFile(repo, "merge-queue.lock")
 
   // 1~7. 머리 주석의 「끄기 전 확인」
   const owner = queueLockOwner(lock)

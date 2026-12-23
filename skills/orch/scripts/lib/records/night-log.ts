@@ -16,12 +16,12 @@
 //   같은 이름 옆 .lock(withFileLock)을 잡고 임시 파일을 쓴 뒤 이름을 바꾼다. 훅과 루프 단계는 알린 날짜 칸만 바꾼다.
 //   진행 표시는 사람 없는 원격 인스턴스에서는 쓰지 않는다(instance-distribution 설계 DECISION29).
 import { createHash } from "node:crypto"
-import { mkdirSync, readdirSync, readFileSync } from "node:fs"
-import { dirname, join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { withFileLock } from "../../../../../modules/file-lock.ts"
+import { readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
 import { isObject } from "../../core/json.ts"
+import { saveText, savedText, withLongStateLock } from "../fs.ts"
 import { pathOf } from "../paths.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 
 export const NIGHT_TIME_ZONE = "Asia/Seoul"
 export const NIGHT_BOUNDARY_HOUR = 6
@@ -200,9 +200,7 @@ export function emptyProgress(): Progress {
   return { notifiedOn: null, loopNotifiedOn: null, pendingSummary: null, records: {} }
 }
 
-export function progressFile(repo: string): string {
-  return join(pathOf("state", repo), "night-log.json")
-}
+export const progressFile = (repo: string): StateFile => stateFile(repo, "night-log.json")
 
 function text(value: unknown): string | null {
   return typeof value === "string" && value ? value : null
@@ -211,13 +209,8 @@ function text(value: unknown): string | null {
 // 진행 표시를 읽는다. 파일이 없으면 빈 표시다. JSON 이 깨졌으면 예외를 던진다(같은 질문을 두 번 올리지 않으려고 추측하지 않는다)
 export function readProgress(repo: string): Progress {
   const file = progressFile(repo)
-  let source: string
-  try {
-    source = readFileSync(file, "utf8")
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return emptyProgress()
-    throw e
-  }
+  const source = savedText(file)
+  if (source === null) return emptyProgress()
   let body: unknown
   try {
     body = JSON.parse(source)
@@ -246,16 +239,12 @@ export function readProgress(repo: string): Progress {
 }
 
 function writeProgressFile(repo: string, progress: Progress): void {
-  const file = progressFile(repo)
-  mkdirSync(dirname(file), { recursive: true })
-  writeFileAtomic(file, JSON.stringify(progress, null, 2) + "\n")
+  saveText(progressFile(repo), JSON.stringify(progress, null, 2) + "\n")
 }
 
 export type ProgressIo = { read(): Progress; write(progress: Progress): void }
 
-// 진행 표시 잠금 안에서 일한다. 두 세션이 함께 morning 을 부르면 하나가 기다리고, night add 도 같은 잠금 안에서 읽고 검사하고 덧붙인다
+// 진행 표시 잠금 안에서 일한다. work 가 알림을 보내므로 잠금은 구간 밖에서 쥔다. 두 세션이 함께 morning 을 부르면 하나가 기다리고, night add 도 같은 잠금 안에서 읽고 검사하고 덧붙인다
 export function withProgress<T>(repo: string, work: (io: ProgressIo) => T, waitMs = 30_000): T {
-  const file = progressFile(repo)
-  mkdirSync(dirname(file), { recursive: true })
-  return withFileLock(file, () => work({ read: () => readProgress(repo), write: (p) => writeProgressFile(repo, p) }), { waitMs })
+  return withLongStateLock(progressFile(repo), () => work({ read: () => readProgress(repo), write: (p) => writeProgressFile(repo, p) }), { waitMs })
 }

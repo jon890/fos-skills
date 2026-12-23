@@ -17,30 +17,31 @@
 //   그래서 끝나는 마무리와 새 요청이 어떤 순서로 겹쳐도 요청 뒤에 시작한 실행이 하나는 있다(PR 558 리뷰의 겹침).
 
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs"
-import { dirname, join, resolve } from "node:path"
-import { makeParent, pathOf } from "../paths.ts"
+import { dirname, resolve } from "node:path"
+import { saveText } from "../fs.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import { claimFile, prNumber, releaseClaim, takeClaim } from "./pr-claim.ts"
 import type { Claim, Holder } from "./pr-claim.ts"
 
-export function rerunFile(repo: string, pr: string | number): string {
-  return join(pathOf("state", repo), "finish-rerun", prNumber(pr))
+export function rerunFile(repo: string, pr: string | number): StateFile {
+  return stateFile(repo, "finish-rerun", prNumber(pr))
 }
 
 // 머리 주석의 「쓰는 쪽」 이 표시를 남긴다
 export function askRerun(repo: string, pr: string | number): void {
-  const file = rerunFile(repo, pr)
-  makeParent(file, repo)
-  writeFileSync(file, "")
+  saveText(rerunFile(repo, pr), "")
 }
 
 // 표시가 있으면 지우고 true. 지우기 하나라 둘이 겹쳐도 한쪽만 가져간다
 export function takeRerun(repo: string, pr: string | number): boolean {
-  try {
-    unlinkSync(rerunFile(repo, pr))
-    return true
-  } catch {
-    return false
-  }
+  return rerunFile(repo, pr).read((file) => {
+    try {
+      unlinkSync(file)
+      return true
+    } catch {
+      return false
+    }
+  })
 }
 
 export type Begin = { kind: "run"; claim: Claim } | { kind: "running"; holder: Holder } | { kind: "unknown"; reason: string }
@@ -96,7 +97,7 @@ export function rerunOrRelease(repo: string, pr: string | number, pidFile: strin
 export function retakeForRerun(repo: string, pr: string | number, pidFile: string): { kind: "rerun"; claim: Claim } | { kind: "done" } | { kind: "lost"; reason: string } {
   // 다시 잡았는데 표시가 없으면(다른 마무리가 그 사이 가져갔다) 놓고 처음부터 다시 본다. 다시 쥔 동안 들어온 표시를 놓치지 않는다
   for (;;) {
-    if (!existsSync(rerunFile(repo, pr))) return { kind: "done" }
+    if (!rerunFile(repo, pr).read(existsSync)) return { kind: "done" }
     const again = claimFinish(repo, pr, pidFile)
     if (again.kind === "running") return { kind: "done" }
     if (again.kind === "unknown") return { kind: "lost", reason: again.reason }

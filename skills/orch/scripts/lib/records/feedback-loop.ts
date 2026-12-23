@@ -6,7 +6,9 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { acceptedPr, duplicateOf, isCore, parse, scan, type Candidate } from "./feedback.ts"
 import { remoteHost } from "../github/gh.ts"
 import { github, jsonResult } from "../github/port.ts"
-import { ensure, pathOf } from "../paths.ts"
+import { jsonOf, saveText } from "../fs.ts"
+import { pathOf } from "../paths.ts"
+import { stateFile } from "../state-layout.ts"
 import { orcaJson } from "../orca.ts"
 import { findMain } from "../coordinator/main-coordinator.ts"
 import { notifyRun } from "../coordinator/run-notice.ts"
@@ -16,11 +18,8 @@ import { run } from "../proc.ts"
 export type FeedbackRepo = { name: string; path: string }
 export type FeedbackRow = { repo: FeedbackRepo; candidate: Candidate; group: string; detail?: string; pr?: number; version?: string; resultStatus?: string }
 export type FeedbackCollected = { rows: FeedbackRow[]; errors: string[]; core: FeedbackRepo }
-const BOARD_CACHE = "feedback-board-cache.json"
 const BOARD_CACHE_MS = 30 * 60 * 1000
-function cacheFile(core: FeedbackRepo): string {
-  return join(pathOf("state", core.path), BOARD_CACHE)
-}
+const cacheFile = (core: FeedbackRepo) => stateFile(core.path, "feedback-board-cache.json")
 function canonical(path: string): string {
   try {
     return realpathSync(path)
@@ -31,11 +30,9 @@ function canonical(path: string): string {
 
 // collect/notify의 마지막 분류만 기록한다. 후보 파일과 메시지는 건드리지 않는다.
 function saveBoardCache(collected: FeedbackCollected): void {
-  const file = cacheFile(collected.core)
   const entries = collected.rows.filter((row) => row.group === "보낼 알림").map((row) => ({ repo: canonical(row.repo.path), slug: row.candidate.slug, status: row.candidate.values.상태 }))
   try {
-    ensure("state", collected.core.path)
-    writeFileAtomic(file, JSON.stringify({ at: Date.now(), entries }))
+    saveText(cacheFile(collected.core), JSON.stringify({ at: Date.now(), entries }))
   } catch {
     /* 캐시 오류는 collect의 후보 조회를 막지 않는다 */
   }
@@ -48,12 +45,9 @@ export function localFeedbackCount(repoPath: string, repos: FeedbackRepo[] = fee
   const current = canonical(repoPath)
   const coreBoard = current === canonical(core.path)
   let entries: Array<{ repo: string; slug: string; status: string }> = []
-  try {
-    const cache = JSON.parse(readFileSync(cacheFile(core), "utf8"))
-    if (typeof cache.at === "number" && time - cache.at >= 0 && time - cache.at <= BOARD_CACHE_MS && Array.isArray(cache.entries)) entries = cache.entries
-  } catch {
-    /* 저장본이 없으면 PR 판정이 필요한 알림을 세지 않는다 */
-  }
+  // 저장본이 없으면 PR 판정이 필요한 알림을 세지 않는다
+  const cache = jsonOf(cacheFile(core)) as { at?: unknown; entries?: unknown } | null
+  if (typeof cache?.at === "number" && time - cache.at >= 0 && time - cache.at <= BOARD_CACHE_MS && Array.isArray(cache.entries)) entries = cache.entries
   const sendable = new Set(entries.map((row) => `${row.repo}\t${row.slug}\t${row.status}`))
   let count = 0
   for (const repo of coreBoard ? repos : repos.filter((row) => canonical(row.path) === current)) {

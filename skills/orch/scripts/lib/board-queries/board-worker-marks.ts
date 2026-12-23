@@ -1,12 +1,10 @@
 // 보드에서 쓰는 멈춤 설정과 worker 별 표시. 상태 파일과 Orca 응답은 orch 안에서 읽는다.
 
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync } from "node:fs"
 import { ConfigError } from "../config.ts"
 import { real } from "../fs.ts"
-import { judgeWorker, lastCommitMs, latestMtime, movementSettings, openRows, readRecords, worktreeOf } from "../advance/movement.ts"
+import { judgeWorker, lastCommitMs, latestMtime, movementSettings, openRows, screenMarks, worktreeOf } from "../advance/movement.ts"
 import type { MovementSettings, ScreenMark } from "../advance/movement.ts"
-import { pathOf } from "../paths.ts"
 import { workerRows } from "../worker/workers.ts"
 
 type Json = Record<string, unknown>
@@ -69,15 +67,6 @@ function markWorkers(input: {
   })
 }
 
-// 루프가 적은 화면 기록. 없거나 깨졌으면 빈 기록이다
-function screens(repo: string): Record<string, ScreenMark> {
-  try {
-    return readRecords(JSON.parse(readFileSync(join(pathOf("state", repo), "movement.json"), "utf8"))).screens
-  } catch {
-    return {}
-  }
-}
-
 export function readBoardWorkerMarks(input: {
   repo: string
   run?: string
@@ -104,7 +93,7 @@ export function readBoardWorkerMarks(input: {
     rows: rows.rows,
     settings,
     now: Date.now(),
-    screens: screens(repo),
+    screens: screenMarks(repo),
     asking: new Set(input.asking),
     merging: new Set(input.merging),
     questionsUnknown: input.questionsUnknown ?? false,

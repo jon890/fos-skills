@@ -8,13 +8,12 @@
 //
 // 아무것도 하지 않는 경우: 보드가 없는 저장소, 사람 없는 원격 인스턴스, Run 에 묶이지 않은 터미널, worker 터미널, 메인이 아닌 Run.
 // 훅의 제한 시간 안에 끝나도록 START_LIMIT_MS 가 지나면 새 카드 명령을 시작하지 않고 다음 턴에 맡긴다.
-// 올린 기록: <orch 작업 폴더>/state/spec-cards.json 의 {<카드 id>: {sha, file, main}}. main 은 스펙이 속한 저장소의 main checkout 기준 절대경로다.
+// 올린 기록: 상태 파일 `spec-cards.json` 의 {<카드 id>: {sha, file, main}}. main 은 스펙이 속한 저장소의 main checkout 기준 절대경로다.
 //   같은 내용을 다시 올리지 않는 데와, 워크트리가 지워진 뒤 main checkout 의 확인 줄을 보고 거두는 데 쓴다.
 // 돌려주는 값: 사용자에게 보일 줄. `SPEC-CARD ...` 는 올렸거나 거둔 카드, `SPEC-CARD-FAIL ...` 은 실패다.
 
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { emptyFile, latest } from "../../core/approvals.ts"
 import type { ApprovalFile } from "../../core/approvals.ts"
 import { isUserDecision } from "../../core/decisions.ts"
@@ -28,12 +27,13 @@ import { readApprovals } from "../board/approvals.ts"
 import { boardPath } from "../board/board-file.ts"
 import { findMain } from "../coordinator/main-coordinator.ts"
 import { snapshot } from "../coordinator/questions.ts"
+import { jsonOf, saveText } from "../fs.ts"
 import { git, mainCheckout } from "../git.ts"
 import { readLaunch } from "../launch/launched.ts"
 import { unattended } from "../machine/machine-config.ts"
 import { orcaJson } from "../orca.ts"
 import { withOwnerLock } from "../owner-lock.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { stateFile, StateUnavailable, type StateFile } from "../state-layout.ts"
 import { cardToRaise, isConfirmed, isSpecPath, readDraftSpec, reviewSkippable, specCardId, specThen, workerSpecThen } from "./spec-card.ts"
 import type { CardRecord, Spec } from "./spec-card.ts"
 import { specActivity, specMentions, transcriptLines } from "./spec-transcript.ts"
@@ -121,19 +121,17 @@ function placeOf(file: string): { name: string; path: string; main: string } | n
   return { name: basename(main), path, main: join(main, path) }
 }
 
-function readRecord(file: string): CardRecord {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(file, "utf8"))
-    return isObject(parsed) ? (parsed as CardRecord) : {}
-  } catch {
-    return {}
-  }
+function readRecord(file: StateFile): CardRecord {
+  const parsed = jsonOf(file)
+  return isObject(parsed) ? (parsed as CardRecord) : {}
 }
 
 function approvals(repo: string): ApprovalFile {
   try {
     return readApprovals(repo)
-  } catch {
+  } catch (error) {
+    // 상태를 옮기는 중이면 빈 승인으로 보지 않는다. 그대로 두면 열린 카드가 없다고 보고 새로 올린다
+    if (error instanceof StateUnavailable) throw error
     // 깨진 승인 파일은 add 가 옮기고 새로 만든다
     return emptyFile()
   }
@@ -148,7 +146,7 @@ export async function raiseSpecCards(input: { cwd: string; terminal: string; tra
   if (unattended() || !hasBoard(repo)) return []
   const run = currentRun(input.terminal)
   if (!run) return []
-  const recordFile = join(pathOf("state", repo), "spec-cards.json")
+  const recordFile = stateFile(repo, "spec-cards.json")
   const record = readRecord(recordFile)
   const open = approvals(repo)
   const stale = Object.entries(record).filter(([id, row]) => {
@@ -179,8 +177,7 @@ export async function raiseSpecCards(input: { cwd: string; terminal: string; tra
   const lines = failed
   // 같은 저장소의 다른 세션도 쓰는 파일이라 잠그고 다시 읽어 합친다
   const remember = (id: string, row: CardRecord[string]) => {
-    makeParent(recordFile, repo)
-    withOwnerLock(`${recordFile}.lock`, () => writeFileAtomic(recordFile, JSON.stringify({ ...readRecord(recordFile), [id]: row }, null, 2) + "\n"))
+    withOwnerLock(recordFile.beside(".lock"), () => saveText(recordFile, JSON.stringify({ ...readRecord(recordFile), [id]: row }, null, 2) + "\n"))
     record[id] = row
   }
   for (const [id] of stale) {

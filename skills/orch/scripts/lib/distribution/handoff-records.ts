@@ -33,11 +33,11 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { parseVerification, VERIFICATION_VERSION } from "../../core/verification.ts"
 import type { BranchRecord } from "../../core/verification.ts"
-import { pathOf } from "../paths.ts"
+import { saveText, savedText } from "../fs.ts"
+import { handOverStatePath, stateFile, type StateFile } from "../state-layout.ts"
 import { matchedEntry, readPrivateWords } from "../private-words.ts"
 
 export type Peer = { id: string; environment: string; coordinator: string }
@@ -168,14 +168,13 @@ function decodeVerifications(encoded: string): BranchRecord[] | null {
   }
 }
 
-export function handoffDir(repo: string): string {
-  return join(pathOf("state", repo), "handoffs")
-}
+export const handoffDir = (repo: string): StateFile => stateFile(repo, "handoffs")
+const handoffFile = (repo: string, name: string): StateFile => stateFile(repo, "handoffs", name)
 
+// lib/flock.ts 의 잠금은 다른 프로세스가 파일을 열어 쥔다. 쥔 채 상태가 옮겨져도 같은 파일을 쥐므로 풀리지 않는다
 export function lockFile(repo: string): string {
-  const dir = handoffDir(repo)
-  mkdirSync(dir, { recursive: true })
-  return join(dir, ".lock")
+  handoffDir(repo).write((dir) => void mkdirSync(dir, { recursive: true }))
+  return handOverStatePath(repo, "handoffs", ".lock")
 }
 
 export function newHandoffId(now = new Date()): string {
@@ -186,46 +185,42 @@ export function newHandoffId(now = new Date()): string {
 const ID = /^ho-\d{14}-[a-z0-9]{1,8}$/
 
 export function readRecords(repo: string): HandoffRecord[] {
-  const dir = handoffDir(repo)
-  if (!existsSync(dir)) return []
-  return readdirSync(dir)
-    .filter((name) => ID.test(name.replace(/\.json$/, "")) && name.endsWith(".json"))
-    .map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")) as HandoffRecord)
+  return handoffDir(repo).read((dir) => {
+    if (!existsSync(dir)) return []
+    return readdirSync(dir)
+      .filter((name) => ID.test(name.replace(/\.json$/, "")) && name.endsWith(".json"))
+      .map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")) as HandoffRecord)
+  })
 }
 
 export function readRecord(repo: string, id: string): HandoffRecord | null {
   if (!ID.test(id)) return null
-  const file = join(handoffDir(repo), `${id}.json`)
-  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as HandoffRecord) : null
+  const text = savedText(handoffFile(repo, `${id}.json`))
+  return text === null ? null : (JSON.parse(text) as HandoffRecord)
 }
 
 export function writeRecord(repo: string, record: HandoffRecord): void {
-  mkdirSync(handoffDir(repo), { recursive: true })
   record.updatedAt = new Date().toISOString()
   record.recordedAt ??= record.updatedAt
-  writeFileAtomic(join(handoffDir(repo), `${record.id}.json`), JSON.stringify(record, null, 1) + "\n")
+  saveText(handoffFile(repo, `${record.id}.json`), JSON.stringify(record, null, 1) + "\n")
 }
 
 // 이 메시지 id 들을 이미 처리했다(인계와 맞지 않아 건너뛴 메시지도 다시 알리지 않으려고 둔다)
 export function readSeen(repo: string): Set<string> {
-  const file = join(handoffDir(repo), "seen.json")
-  return new Set(existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as string[]) : [])
+  return new Set(JSON.parse(savedText(handoffFile(repo, "seen.json")) ?? "[]") as string[])
 }
 
 export function writeSeen(repo: string, seen: Set<string>): void {
-  mkdirSync(handoffDir(repo), { recursive: true })
-  writeFileAtomic(join(handoffDir(repo), "seen.json"), JSON.stringify([...seen].slice(-1000)) + "\n")
+  saveText(handoffFile(repo, "seen.json"), JSON.stringify([...seen].slice(-1000)) + "\n")
 }
 
 // 거절했지만 읽은 것으로 적지 않은 메시지 가운데 이미 알린 것. seen.json 과 나눠 두어 옛 seen.json 을 그대로 읽는다
 export function readNoticed(repo: string): Set<string> {
-  const file = join(handoffDir(repo), "noticed.json")
-  return new Set(existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as string[]) : [])
+  return new Set(JSON.parse(savedText(handoffFile(repo, "noticed.json")) ?? "[]") as string[])
 }
 
 export function writeNoticed(repo: string, noticed: Set<string>): void {
-  mkdirSync(handoffDir(repo), { recursive: true })
-  writeFileAtomic(join(handoffDir(repo), "noticed.json"), JSON.stringify([...noticed].slice(-1000)) + "\n")
+  saveText(handoffFile(repo, "noticed.json"), JSON.stringify([...noticed].slice(-1000)) + "\n")
 }
 
 export const finished = (record: HandoffRecord): boolean => (record.role === "send" ? record.state === "done" : record.state === "replied")
@@ -266,7 +261,7 @@ export function noReplyDue(record: HandoffRecord, now: number, waitMs: number): 
 }
 
 export function removeRecord(repo: string, id: string): void {
-  if (ID.test(id)) rmSync(join(handoffDir(repo), `${id}.json`), { force: true })
+  if (ID.test(id)) handoffFile(repo, `${id}.json`).write((path) => rmSync(path, { force: true }))
 }
 
 // 요약 검사. 한 문단 최대 500자, 코드와 파일 경로와 비공개 낱말이 없어야 한다. 문제가 없으면 null

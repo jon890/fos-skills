@@ -128,6 +128,7 @@ import { mainCheckout } from "../git.ts"
 import { ghBin } from "../github/gh.ts"
 import { orcaBin } from "../orca.ts"
 import { ensureIgnored, NAMES, orchDir, pathOf } from "../paths.ts"
+import { asStateFile, stateFile, type StateFile } from "../state-layout.ts"
 import { killGraceMs } from "../env.ts"
 import { groupAlive, killGroup, signalCode, stoppedReason, stopping, trackChild } from "../proc.ts"
 import { alive } from "../process.ts"
@@ -343,24 +344,33 @@ export function reclaim(lock: string, seen: string): "retry" | "wait" {
 
 // deadline(epoch ms)까지 잠금을 얻으려 한다. 다시 읽기에서 잠금을 잃어 다시 부를 때도 처음 정한 기한을 쓴다.
 // 잠금 폴더는 만들지 않는다. 부르는 쪽이 먼저 만든다(createLock 의 wx 는 폴더가 없으면 ENOENT 로 던진다).
-export async function acquireLock(lock: string, deadline: number): Promise<boolean> {
+// 상태 폴더의 잠금(StateFile)은 시도할 때마다 경로를 다시 구한다. 쥔 사이 배치가 바뀌어도 ownsLock 과 releaseLock 이 지금 자리를 본다.
+export async function acquireLock(lock: string | StateFile, deadline: number): Promise<boolean> {
+  const file = asStateFile(lock)
+  const attempt = (path: string): boolean | null => {
+    if (createLock(path)) return true
+    const seen = readLock(path)
+    if (seen === null) return null
+    return !held(path, seen) && reclaim(path, seen) === "retry" ? null : false
+  }
   for (;;) {
-    if (createLock(lock)) return true
-    const seen = readLock(lock)
-    if (seen === null) continue
-    if (!held(lock, seen) && reclaim(lock, seen) === "retry") continue
+    const got = file.write(attempt)
+    if (got) return true
+    if (got === null) continue
     if (Date.now() >= deadline) return false
     await sleep(LOCK_POLL_MS)
   }
 }
 
-export function ownsLock(lock: string): boolean {
-  return (readLock(lock) ?? "").trim() === String(process.pid)
+export function ownsLock(lock: string | StateFile): boolean {
+  return asStateFile(lock).read((path) => (readLock(path) ?? "").trim() === String(process.pid))
 }
 
-export function releaseLock(lock: string): void {
+export function releaseLock(lock: string | StateFile): void {
   try {
-    if (ownsLock(lock)) unlinkSync(lock)
+    asStateFile(lock).release((path) => {
+      if (ownsLock(path)) unlinkSync(path)
+    })
   } catch {
     // 이미 없거나 다른 실행이 쥐었다. 남의 잠금은 지우지 않는다.
   }
@@ -369,7 +379,6 @@ export function releaseLock(lock: string): void {
 // 기록 ------------------------------------------------------------------
 
 function record(root: string, entry: { event: string; handler: string; exit: number | null; result: FireResult["result"]; durationMs: number; reason: string }): void {
-  const file = join(root, NAMES.state, "hooks.jsonl")
   const line = {
     time: new Date().toISOString(),
     event: entry.event,
@@ -379,14 +388,16 @@ function record(root: string, entry: { event: string; handler: string; exit: num
     duration_ms: entry.durationMs,
     reason: entry.reason,
   }
+  const file = stateFile({ root }, "hooks.jsonl")
   try {
-    mkdirSync(dirname(file), { recursive: true })
-    try {
-      if (statSync(file).size > LOG_LIMIT) renameSync(file, `${file}.1`)
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
-    }
-    appendFileSync(file, `${JSON.stringify(line)}\n`, "utf8")
+    file.write((path) => {
+      try {
+        if (statSync(path).size > LOG_LIMIT) renameSync(path, `${path}.1`)
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
+      }
+      appendFileSync(path, `${JSON.stringify(line)}\n`, "utf8")
+    })
   } catch (e) {
     process.stderr.write(`orch 이벤트 기록을 쓰지 못했다(${entry.event} ${entry.result}): ${file}: ${(e as Error).message}\n`)
   }
@@ -586,10 +597,9 @@ export async function fire(event: string, input: Record<string, unknown>, ctx: F
   }
 
   const checkout = real(ctx.repo)
-  const lockDir = join(root, NAMES["hooks-state"])
-  mkdirSync(lockDir, { recursive: true })
+  stateFile(repo, "hooks").write((dir) => void mkdirSync(dir, { recursive: true }))
   ensureIgnored(repo)
-  const lock = join(lockDir, `${event}.lock`)
+  const lock = stateFile(repo, "hooks", `${event}.lock`)
   // 쥔 쪽은 시간 제한과 KILL 유예 안에 끝나므로, 유예의 1.5배(기본 15초)를 더 기다린다
   const lockExtraMs = killGraceMs() * 1.5
   const deadline = Date.now() + seconds * 1000 + lockExtraMs

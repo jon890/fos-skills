@@ -4,13 +4,15 @@
 // 실패하면 새 루프를 끝내고 잠금을 되찾는다. 환경 값과 진입점 경로, pid 한 줄 잠금은 번들 사이 계약이다.
 // 새 루프의 stderr 는 state/handover.err 로 받는다. 실패하면 마지막 줄을 LOOP-UPDATE-FAIL 알림과 loop.log 에 붙인다.
 // 성공한 새 루프는 loop.json 을 쓴 뒤 releaseHandoverStderr 로 stderr 를 /dev/null 에 붙여, 캡처 파일에 계속 쓰지 않는다.
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { spawn } from "node:child_process"
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, unlinkSync } from "node:fs"
 import { basename, join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { bundleVersion } from "../lib/bundle.ts"
 import { pathOf } from "../lib/paths.ts"
+import { stateFile, type StateFile } from "../lib/state-layout.ts"
 import { signalCode, stopping } from "../lib/proc.ts"
 import { processes, repoQueues } from "../lib/queue/queue-process.ts"
 import { alive, pidFileAlive } from "../lib/process.ts"
@@ -103,13 +105,14 @@ export function pendingHeir(): number | null {
 const STDERR_NOISE = /^(?:STALE-BUNDLE |Node\.js v|\(node:\d+\) (?:\[[^\]]+\] )?\w*Warning:|\(Use .*--trace-(?:warnings|deprecation|uncaught)\b)/
 const STDERR_LIMIT = 200
 
-function handoverStderr(repo: string): string {
-  return join(pathOf("state", repo), "handover.err")
+function handoverStderr(repo: string): StateFile {
+  return stateFile(repo, "handover.err")
 }
 
-function lastStderrLine(file: string): string | null {
+function lastStderrLine(file: StateFile): string | null {
   try {
-    const line = readFileSync(file, "utf8")
+    const line = file
+      .read((path) => readFileSync(path, "utf8"))
       .split(/\r?\n/)
       .map((item) => item.trim())
       .filter((item) => item && !/^at\s/.test(item) && !STDERR_NOISE.test(item))
@@ -120,10 +123,10 @@ function lastStderrLine(file: string): string | null {
   }
 }
 
-function dropStderr(file: string | null): void {
+function dropStderr(file: StateFile | null): void {
   if (!file) return
   try {
-    unlinkSync(file)
+    file.read((path) => unlinkSync(path))
   } catch {
     /* 없거나 자식이 아직 연 파일이다. 디렉터리 항목만 지운다 */
   }
@@ -149,7 +152,7 @@ export function releaseHandoverStderr(): void {
   }
 }
 
-function withStderr(reason: string, file: string | null): string {
+function withStderr(reason: string, file: StateFile | null): string {
   if (!file) return reason
   const line = lastStderrLine(file)
   dropStderr(file)
@@ -159,7 +162,7 @@ function withStderr(reason: string, file: string | null): string {
 type HandoverOptions = {
   ctx: Context
   state: LoopState
-  lock: string
+  lock: StateFile
   entry: string
   hadRuns: boolean
   stopTimer: () => void
@@ -169,17 +172,15 @@ type HandoverOptions = {
   oldBundle: string
   newBundle: string
   // 잠금 읽기·만들기와 인자·대기 한도는 lifecycle 의 기존 규칙을 그대로 쓴다.
-  lockPid: (lock: string) => number
+  lockPid: (lock: StateFile) => number
   createLock: (lock: string) => boolean
   args: string[]
   waitMs: number
   noticeSuffix?: string
 }
 
-function replaceLock(lock: string, pid: number): void {
-  const temporary = `${lock}.${process.pid}.tmp`
-  writeFileSync(temporary, String(pid))
-  renameSync(temporary, lock)
+function replaceLock(lock: StateFile, pid: number): void {
+  lock.write((path) => writeFileAtomic(path, String(pid)))
 }
 
 function notices(opts: HandoverOptions, kind: string, text: string): void {
@@ -219,7 +220,7 @@ export async function handOver(opts: HandoverOptions): Promise<"handed" | "faile
   let exited: number | null = null
   let failed: string | null = null
   let pid: number | undefined
-  let stderrFile: string | null = null
+  let stderrFile: StateFile | null = null
   const lose = (): "lost" => {
     dropStderr(stderrFile)
     stderrFile = null
@@ -231,7 +232,7 @@ export async function handOver(opts: HandoverOptions): Promise<"handed" | "faile
       const file = handoverStderr(ctx.repo)
       let stderrFd: number | null = null
       try {
-        stderrFd = openSync(file, "w")
+        stderrFd = file.write((path) => openSync(path, "w"))
         stderrFile = file
       } catch {
         stderrFd = null
@@ -294,8 +295,8 @@ export async function handOver(opts: HandoverOptions): Promise<"handed" | "faile
     log(`LOOP-HANDOVER-LOST ${holder}`)
     return lose()
   }
-  if (existsSync(lock)) replaceLock(lock, process.pid)
-  else if (!opts.createLock(lock)) {
+  if (lock.read(existsSync)) replaceLock(lock, process.pid)
+  else if (!lock.write(opts.createLock)) {
     log(`LOOP-HANDOVER-LOST ${opts.lockPid(lock)}`)
     return lose()
   }

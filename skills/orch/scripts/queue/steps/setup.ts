@@ -8,7 +8,7 @@ import { readKeys } from "../../core/config-zone.ts"
 import { eventTimeoutSec, handlerFile } from "../../lib/coordinator/events.ts"
 import { alive } from "../../lib/process.ts"
 import { defaultThreadsCmd, threadsScript } from "../../lib/pr/merge-readiness.ts"
-import { makeParent, pathOf } from "../../lib/paths.ts"
+import { stateFile } from "../../lib/state-layout.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
 import { isQueueCommand, processes } from "../../lib/queue/queue-process.ts"
 import { stopping } from "../../lib/proc.ts"
@@ -174,8 +174,7 @@ export function dropCopy(stepContext: StepContext, state: StepState): void {
 
 // 주 checkout 의 state 경로는 워크트리끼리 공유한다. wx 잠금이 동시에 시작한 큐도 한 실행만 통과시킨다.
 export async function lockQueue(state: StepState): Promise<void> {
-  const lock = join(pathOf("state", state.repoDir), "merge-queue.lock")
-  makeParent(lock, state.repoDir)
+  const lock = stateFile(state.repoDir, "merge-queue.lock")
   let announced = false
   for (;;) {
     const signal = stopping()
@@ -195,7 +194,7 @@ export async function lockQueue(state: StepState): Promise<void> {
       const running = readTurns(state.repoDir, (pid) => pid !== process.pid && list.some((p) => p.pid === pid && isQueueCommand(p.command)))
       if (running.length === 0) return
       releaseQueueLock(lock, token)
-      state.queueLock = ""
+      state.queueLock = null
       state.queueLockToken = ""
     }
     if (!announced) {
@@ -208,6 +207,6 @@ export async function lockQueue(state: StepState): Promise<void> {
 
 export function unlockQueue(state: StepState): void {
   if (state.queueLock) releaseQueueLock(state.queueLock, state.queueLockToken)
-  state.queueLock = ""
+  state.queueLock = null
   state.queueLockToken = ""
 }

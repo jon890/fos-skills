@@ -1,7 +1,6 @@
 // 로컬 호출 기록만 읽는다. GitHub 에는 접속하지 않는다.
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
-import { orchDir } from "../lib/paths.ts"
+import { textOf } from "../lib/fs.ts"
+import { ghLogFile } from "../lib/github/gh-budget.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { GH_USAGE } from "../lib/help/doctor.ts"
 
@@ -20,12 +19,8 @@ if (process.argv.includes("--help") || process.argv.includes("-h")) {
   const daily = { calls: 0, hits: 0 }
   const prList = { calls: 0, hits: 0 }
   for (const date of new Set([now, now - day].map((time) => new Date(time).toISOString().slice(0, 10)))) {
-    let lines: string[] = []
-    try {
-      lines = readFileSync(join(orchDir(repo), "state/gh/logs", `${date}.jsonl`), "utf8").split("\n")
-    } catch {
-      /* 첫 호출 전 */
-    }
+    // 첫 호출 전이면 파일이 없다
+    const lines = (textOf(ghLogFile(repo, date)) ?? "").split("\n")
     for (const line of lines) {
       try {
         const row = JSON.parse(line)

@@ -63,7 +63,7 @@ function setup(t: TestContext) {
   })
   const put = (...items: Json[]) => writeFileSync(board, JSON.stringify({ items }))
   const row = () => JSON.parse(readFileSync(board, "utf8")).items[0]
-  const state = () => JSON.parse(readFileSync(stepChecksFile(repo), "utf8")).checks
+  const state = () => JSON.parse(readFileSync(String(stepChecksFile(repo)), "utf8")).checks
   let now = T0
   let merge: MergeInfo | null = { state: "MERGED", mergedAt: new Date(T0 - 5 * MIN).toISOString(), mergeCommit: "a".repeat(40) }
   let deployedNow = true
@@ -297,7 +297,7 @@ test("마지막 단계의 통과로 끝난 decide 항목도 할 일 끝내기를
 test("다른 저장소가 띄운 항목은 건너뛰고, 그 저장소가 남긴 실행 기록은 지우지 않는다", async (t) => {
   const c = setup(t)
   const key = `${realpathSync(c.board)}#a#${new Date(T0).toISOString()}`
-  writeFileSync(stepChecksFile(c.repo), JSON.stringify({ checks: { [key]: { stopped: true, notified: "x" } } }))
+  writeFileSync(String(stepChecksFile(c.repo)), JSON.stringify({ checks: { [key]: { stopped: true, notified: "x" } } }))
   c.put(c.item({ workers: [{ worktree: "w", role: "impl", dispatch: "ctx_other", status: "done" }] }))
   await c.tick()
   assert.equal(c.runs.length, 0)

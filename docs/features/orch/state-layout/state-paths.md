@@ -1,7 +1,7 @@
 # orch 상태 파일의 새 위치와 경로 사용처
 
 [기술 설계](design.md)의 근거다. 2026-12-23 커밋 `402a1f6ba` 의 코드에서 찾았다.
-PR 1 이 머지되면 파일 위치의 원본은 `skills/orch/scripts/lib/state-layout.ts` 의 표이고, 이 문서는 설계 때의 기록으로 남는다.
+파일 위치의 원본은 `skills/orch/scripts/lib/state-layout.ts` 의 표다. 이 문서는 설계 때의 기록이고, PR 1 을 구현하면서 그 뒤에 생긴 파일과 달라진 처리를 고쳤다.
 
 ## 파일별 새 위치
 
@@ -10,8 +10,8 @@ PR 1 이 머지되면 파일 위치의 원본은 `skills/orch/scripts/lib/state-
 | `loop/` | `loop.json`, `loop.lock`, `loop-runs/`, `loop-runs.lock`, `loop.log`, `handover.err`, `takeover.json`, `takeover.lock`, `main-open.json`, `main-open.lock`, `run-rebind.lock`, `movement.json`, `hooks/`, `hooks.jsonl`, `config-reference.json` |
 | `workers/` | `launched-workers/`, `resume/`, `relaunch-hold/`, `relaunch-lock/`, `work-assignments.json`, `work-assignments.lock`, `continue-stops.json`, `stall-retries.json`, `verify-worktrees/`, `dispatch-links.jsonl` |
 | `merge/` | `merge-queue.lock`, `queue-turn/`, `queue-join/`, `auto-merge.json`, `auto-merge/`, `bot-prs.json`, `bot-prs/`, `external-prs.json`, `pr-claims/`, `finish-started/`, `finish-rerun/`, `merged-at/`, `merged-prs.json`, `gate-waits/`, `gate-activity/`, `bot-review-requests/`, `review-requests.json`, `review-outage.json`, `refresh.json`, `hook-update-limit.json`, `verifications/`, `verification-holds.json`, `migration-reservations.json`, `migration-reservations.lock`, `adr-reservations.json` |
-| `notices/` | `merged-notified.json`, `notify-conflicts.json`, `queue-dropped.json`, `queue-stuck.json`, `board-stale-notified.json`, `test-times-notified.json`, `approval-expired.json`, `finish-missing.json`, `questions-seen.json`, `questions-closed.json`, `notice-digest/`, `done-seen/`, `unanswered/`, `decision-pending/`, `address-notice.json`, `takeover-notice.json`, `wait-important-lost.json` |
-| `board/` | `approvals.json`, `board-follow.json`, `board-unmatched.json`, `board-checks.json`, `issues.json`, `task-links.json`, `fix-drafts.json`, `followups.json`, `requests/`, `handoffs/`, `relay/`, `distribute.json` |
+| `notices/` | `merged-notified.json`, `notify-conflicts.json`, `queue-dropped.json`, `queue-stuck.json`, `board-stale-notified.json`, `test-times-notified.json`, `approval-expired.json`, `finish-missing.json`, `questions-seen.json`, `questions-closed.json`, `notice-digest/`, `done-seen/`, `unanswered/`, `decision-pending/`, `address-notice.json`, `takeover-notice.json`, `verification-notices.json`, `wait-important-lost.json` |
+| `board/` | `approvals.json`, `board-follow.json`, `board-unmatched.json`, `board-checks.json`, `issues.json`, `task-links.json`, `fix-drafts.json`, `spec-cards.json`, `followups.json`, `requests/`, `handoffs/`, `relay/`, `distribute.json` |
 | `notes/` | `night-log.json`, `night-log-hook/`, `knowledge.json`, `knowledge-harvest.json`, `compact/`, `feedback-board-cache.json`, `from-workers-moves.json`, `from-workers-moved` |
 | `records/` | `launch-history.jsonl`, `routing-log.jsonl`, `routing-log.lock`, `routing-corrections.json`, `routing-closed.json`, `test-times.jsonl`, `test-times-skipped.json`, `remote-runs.jsonl`, `local-checks.jsonl`, `limit-cycles.json`, `limit-stops.jsonl`, `account-switches.jsonl`, `step-launches.jsonl`, `codex-token-factor.json`, `common-rules/` |
 | `gh/` | 안의 배치를 그대로 옮긴다 |
@@ -26,11 +26,11 @@ PR 1 이 머지되면 파일 위치의 원본은 `skills/orch/scripts/lib/state-
 | 쓰는 코드가 없어 휴지통으로 옮긴다 | `review-fallback/`, `review-fallback.json`, `board-decisions.json`, `wait/`, `no-wait/`, 저장소의 `heavy-slot/` |
 | 내용을 넘겨받은 뒤 휴지통으로 옮긴다 | `loop-events/`, `loop-events.jsonl`, `step-ready.json` |
 
-이 맥의 저장소들에는 사용자가 상태 폴더에 둔 설정 사본도 있다. `config-before-claude-review.json` 같은 이름이고 `unknown/` 으로 간다.
+이 맥의 저장소들에는 사용자가 상태 폴더에 둔 설정과 지침의 사본도 있다. `config-before-claude-review.json`, `overlay-before-codex-optional.md` 같은 이름이고 `unknown/` 으로 간다. 2026-12-24 에 다시 대조했을 때 표에 없는 이름은 이런 사본뿐이었다.
 
 ## 경로를 만드는 곳
 
-아래 명령으로 찾았다. 결과는 100개 파일의 151줄이다.
+아래 명령으로 찾았다. 결과는 100개 파일의 151줄이다. PR 1 뒤에는 `lib/state-layout.spec.ts` 의 검사가 새 사용처를 막는다.
 
 ```bash
 git grep -nE '(pathOf|ensure)\("(state|heavy-slot|hooks-state)"|NAMES\.state|NAMES\["hooks-state"\]|orchDir\(repo\), "state|"state", "(gh|loop-runs)"' \
@@ -101,6 +101,7 @@ git grep -nE '(pathOf|ensure)\("(state|heavy-slot|hooks-state)"|NAMES\.state|NAM
 | `scripts/lib/records/test-times.ts` | 3 | `test-times-notified.json`, `test-times.jsonl`, `test-times-skipped.json` | `notices/`, `records/` |
 | `scripts/lib/review/review-outage.ts` | 1 | `review-outage.json` | `merge/` |
 | `scripts/lib/review/review-request.ts` | 1 | `bot-review-requests` | `merge/` |
+| `scripts/lib/spec/spec-card-raise.ts` | 1 | `spec-cards.json` | `board/` |
 | `scripts/lib/terminal-rebind.ts` | 1 | `loop-runs` | `loop/` |
 | `scripts/lib/usage/account-switches.ts` | 2 | `account-switches.jsonl` | `records/` |
 | `scripts/lib/usage/closed-prs.ts` | 2 | `routing-closed.json` | `records/` |
@@ -159,7 +160,7 @@ git grep -nE '(pathOf|ensure)\("(state|heavy-slot|hooks-state)"|NAMES\.state|NAM
 | --- | --- | --- |
 | `scripts/loop/lifecycle.ts` | 시작할 때 정한 `loop.log` 와 `loop.lock` 의 경로 | 쓸 때마다 다시 구한다 |
 | `scripts/lib/github/gh-budget.ts` | `gh/` 의 경로 | 기억을 없앤다 |
-| `extensions/work-board/hooks/register.js` | 승인 파일의 경로 | 파일이 없으면 다시 묻는다 |
+| `scripts/lib/board-queries/board-approval-view.ts`(보드 창이 부른다) | 승인 파일의 경로 | 있던 파일이 없어지면 바로 다시 묻는다. 처음부터 없으면 열두 번 읽을 때 한 번 묻는다 |
 
 ### 구간보다 오래 쥐는 잠금
 
@@ -169,8 +170,11 @@ git grep -nE '(pathOf|ensure)\("(state|heavy-slot|hooks-state)"|NAMES\.state|NAM
 | `pr-claims/` 의 큐와 마무리 실행권, `hooks/<이벤트>.lock`, `resume/<dispatch>/lock` | 진행 기록을 만든 뒤 다시 보고, 살아 있으면 물러난다 |
 | `relaunch-lock/`, `main-open.lock`, `run-rebind.lock`, `requests/closing/`, `board-unmatched.json.notify.lock` | 위와 같다 |
 | `gh/lock` | 물러나지 않는다. 쥔 채 옮겨지고, 쥔 쪽이 풀 때 경로를 다시 구한다 |
+| `requests/seq.json.lock`, `requests/R<번호>.json.lock`, `night-log.json.lock`, `fix-drafts.json.lock`, `followups.json.lock` | 위와 같다. 쥔 동안 Orca 나 GitHub 를 부른다 |
+| `handoffs/.lock` | 물러나지 않는다. `flock` 으로 쥐어 파일을 옮겨도 풀리지 않는다 |
 
 구현하면서 구간 안에 네트워크 호출이 남는 잠금을 찾으면 이 표에 더한다.
+놓을 때 구간을 열지 못한 잠금은 프로세스가 기억했다가 다음 구간을 열 때 먼저 놓는다(`StateFile` 의 `release`). 그대로 두면 살아 있는 pid 가 잠금에 남아 아무도 회수하지 못한다. 구간 안에서 Orca 를 부르는 예외는 하나다. 이어 띄우기(`worker/resume-worker.ts`)가 앞 실행이 남긴 낡은 잠금을 회수할 때 터미널 목록을 읽는다. 그 조회가 5초를 넘으면 옮기는 쪽이 물러난다. 쥔 채 옮겨지는 잠금은 `lib/fs.ts` 의 `withLongStateLock` 이나 `lib/owner-lock.ts` 로 쥔다.
 
 ### 문자열로 직접 만드는 곳
 
@@ -189,10 +193,10 @@ git grep -nE '(pathOf|ensure)\("(state|heavy-slot|hooks-state)"|NAMES\.state|NAM
 
 | 자리 | 쓰는 방법 | 바꾸는 방법 |
 | --- | --- | --- |
-| `extensions/work-board/bin/approvals.ts` | 승인 파일의 경로를 한 줄로 낸다. 보드 창(`extensions/work-board/hooks/register.js`)이 그 경로를 받아 세션 동안 기억한다 | 기억한 경로에 파일이 없으면 창이 경로를 다시 묻는다. 그대로 두면 옮긴 뒤 승인 대기가 없는 것처럼 보인다 |
+| `scripts/lib/board-queries/board-approvals.ts` | 승인 파일의 경로를 한 줄로 낸다. 보드 창(`extensions/work-board/hooks/register.js`)이 그 경로를 받아 세션 동안 기억한다 | 기억한 경로에 파일이 없으면 창이 경로를 다시 묻는다. 그대로 두면 옮긴 뒤 승인 대기가 없는 것처럼 보인다 |
 | `extensions/work-board/bin/worker-marks.ts`, `extensions/work-board/bin/github.ts` | orch 의 조회 함수를 import 한다 | 함수 안에서 바뀌므로 그대로 둔다 |
-| `templates/model-compare-record.md` | 셸에서 `$(orch paths root)/state/<파일>` 을 읽는다 | `$(orch paths state/<파일>)` 로 바꾼다 |
-| `scripts/lib/help/loop.ts`, `scripts/lib/help/queue.ts`, `templates/hook.ts` | 도움말과 주석에 `.orch/state/` 를 적는다 | 위 명령으로 바꿔 적는다 |
+| `templates/model-compare-record.md` | 셸에서 `$(orch paths root)/state/<파일>` 을 읽는다 | PR 2 가 `$(orch paths state/<파일>)` 로 바꾼다. 옮기기 전까지는 지금 꼴도 맞다 |
+| `scripts/lib/help/loop.ts`, `scripts/lib/help/queue.ts`, `templates/hook.ts` | 도움말과 주석에 `.orch/state/` 를 적는다 | 위 명령으로 바꿔 적는다. `templates/hook.ts` 는 PR 2 가 고친다 |
 | `docs/data-schema.md`, `extensions/work-board/references/behavior.md` | `state/<파일>` 로 적는다 | PR 1 이 이름과 폴더의 표를 가리키는 줄을 더하고, PR 2 가 위치를 고친다 |
 | 저장소의 `.orch/hooks/` 핸들러 | 이 맥의 저장소에는 상태 파일을 직접 읽는 핸들러가 없다 | 필요하면 `orch paths state/<파일>` 을 쓴다 |
 
@@ -207,6 +211,7 @@ git grep -nE '(pathOf|ensure)\("(state|heavy-slot|hooks-state)"|NAMES\.state|NAM
 | `ORCH_MAIN_GUARD_RECEIPT` 의 `launched-workers/not-main/` 파일 | 우회를 물려받는 자식 명령 | PR 1 이 절대경로 옆에 파일 이름을 더해 넘긴다. 새 버전은 이름으로 구간에서 찾고, 이름 칸이 없으면 절대경로의 마지막 이름을 쓴다. 옛 버전은 절대경로를 그대로 쓴다 |
 | 이벤트 핸들러의 `hooks/<이벤트>.lock` | 핸들러를 부른 명령 자신 | 잠금을 쥔 pid 가 살아 있으면 미룬다 |
 | `handover.err` | 넘겨받는 새 루프의 표준 오류 | 옮기기는 넘겨주기가 없을 때만 한다 |
+| 공통 지시서의 정리 표시에 적은 `common-rules/` 원본의 경로 | 그 지시서를 읽는 사람과 다음 정리 | 옮긴 뒤 그 경로는 열리지 않는다. `orch paths state/common-rules` 로 찾는다 |
 | Orca 메시지의 `log=<경로>` | 코디네이터 | 앞 메시지의 경로는 옮긴 뒤 열리지 않는다. `orch paths state/<옛 이름>` 으로 찾는다 |
 
 ## 다른 작업과 겹칠 파일

@@ -12,6 +12,7 @@ import { integrationNeeds } from "../../core/integration-evidence.ts"
 import type { IntegrationRule } from "../../core/integration-evidence.ts"
 import { git } from "../git.ts"
 import { pathOf } from "../paths.ts"
+import { readState } from "../state-layout.ts"
 import { branchesOf, specsOnBranch, featureSpecOf, featureStagesOf } from "../spec/spec.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { readLaunch } from "../launch/launched.ts"
@@ -37,16 +38,17 @@ export function featureBranch(repo: string, branch: string, explicit?: string): 
   const config = loadConfig(repo)
   const configured = config.finish?.specs_dir
   if (configured !== undefined && typeof configured !== "string") throw new Error("finish.specs_dir 는 경로 문자열이어야 한다")
-  const records = join(pathOf("state", repo), "launched-workers")
-  if (existsSync(records)) {
+  if (readState(repo, (state) => existsSync(state.at("launched-workers")))) {
     const worktree = worktreePaths(repo).get(branch)
-    const launches = readdirSync(records)
-      .filter((name) => name.endsWith(".json"))
-      .flatMap((name) => {
-        const launch = readLaunch(repo, name.slice(0, -5))
-        if (!launch || !(launch.branch === branch || (!launch.branch && launch.worktree === worktree))) return []
-        return [launch]
-      })
+    const launches = readState(repo, (state) =>
+      readdirSync(state.at("launched-workers"))
+        .filter((name) => name.endsWith(".json"))
+        .flatMap((name) => {
+          const launch = readLaunch(repo, name.slice(0, -5))
+          if (!launch || !(launch.branch === branch || (!launch.branch && launch.worktree === worktree))) return []
+          return [launch]
+        }),
+    )
     const texts = launches.flatMap(({ spec }) => {
       if (!spec || !existsSync(spec)) return []
       const text = readFileSync(spec, "utf8")

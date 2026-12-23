@@ -21,14 +21,14 @@
 //        알리지 못하면 announced 를 false 로 두고 다음 틱이 다시 알린다.
 //     오류 이유는 `; ` 로 이어 errors 의 bot-prs 에 둔다. 바꿀 수 있는 명령은 orch-loop.ts 머리 주석의 「환경 변수」 의 MERGE_WITH_FINISH, PS 다.
 
-import { closeSync, existsSync, openSync, readFileSync } from "node:fs"
-import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { closeSync, openSync, readFileSync } from "node:fs"
 import { dueBotPrs, heldReason, matchesRule } from "../../core/bot-prs.ts"
 import { isObject } from "../../core/json.ts"
 import { sweepArgs } from "../../lib/pr/auto-merge.ts"
 import { scriptPath } from "../../lib/commands.ts"
-import { makeParent, pathOf } from "../../lib/paths.ts"
+import { makeParent } from "../../lib/paths.ts"
+import { jsonOf, saveText } from "../../lib/fs.ts"
+import { stateFile, type StateFile } from "../../lib/state-layout.ts"
 import { launchDetached, scriptCommand } from "../../lib/proc.ts"
 import { repoQueues } from "../../lib/queue/queue-process.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
@@ -46,10 +46,6 @@ type BotPrState = { entries: Record<string, Entry> }
 // 큐가 실행권을 잡지 못해 아무것도 걸지 않고 끝났을 때 로그에 남는 줄(lib/queue/pr-claim.ts 의 refusal)
 const NOT_ADMITTED = /^(QUEUE-DUP|QUEUE-CLAIM-FAIL)\b/m
 
-function stateFile(repo: string): string {
-  return join(pathOf("state", repo), "bot-prs.json")
-}
-
 function isEntry(value: unknown): value is Entry {
   return (
     isObject(value) &&
@@ -61,21 +57,11 @@ function isEntry(value: unknown): value is Entry {
   )
 }
 
-function readState(file: string): BotPrState {
-  let parsed: unknown = null
-  try {
-    parsed = JSON.parse(readFileSync(file, "utf8"))
-  } catch {
-    // 없거나 깨졌다
-  }
+function readRecord(file: StateFile): BotPrState {
+  const parsed = jsonOf(file)
   const entries: Record<string, Entry> = {}
   if (isObject(parsed) && isObject(parsed.entries)) for (const [key, entry] of Object.entries(parsed.entries)) if (isEntry(entry)) entries[key] = entry
   return { entries }
-}
-
-function writeState(file: string, repo: string, state: BotPrState): void {
-  if (!existsSync(file)) makeParent(file, repo)
-  writeFileAtomic(file, `${JSON.stringify(state, null, 1)}\n`)
 }
 
 // 주 Run 에 쓰고 같은 줄을 로그에 쓴다. 쓰지 못하면 false 다
@@ -171,9 +157,11 @@ async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState,
   const args = ["--repo", ctx.repo, ...(ctx.primary ? ["--run", ctx.primary] : []), "--continue-on-hold"]
   if (ctx.primary) for (const arg of sweepArgs(ctx.sweepArgs, ctx.primary) ?? []) args.push("--sweep-arg", arg)
   for (const d of fresh) args.push(`${d.row.number}~`)
-  const queueLog = join(pathOf("state", ctx.repo), "bot-prs", `${iso().replace(/[-:]/g, "").replace(/\.\d+/, "")}.log`)
-  makeParent(queueLog, ctx.repo)
-  const fd = openSync(queueLog, "a")
+  const logFile = stateFile(ctx.repo, "bot-prs", `${iso().replace(/[-:]/g, "").replace(/\.\d+/, "")}.log`)
+  const fd = logFile.write((path) => {
+    makeParent(path, ctx.repo)
+    return openSync(path, "a")
+  })
   let launched: Awaited<ReturnType<typeof launchDetached>>
   try {
     launched = await launchDetached(scriptCommand(process.env.MERGE_WITH_FINISH || scriptPath("merge-with-finish"), args), ctx.repo, fd)
@@ -185,7 +173,7 @@ async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState,
     return
   }
   const at = iso()
-  for (const d of fresh) state.entries[`${d.row.number}@${d.row.head}`] = { pid: launched.pid, log: queueLog, at, end: null, announced: false }
+  for (const d of fresh) state.entries[`${d.row.number}@${d.row.head}`] = { pid: launched.pid, log: String(logFile), at, end: null, announced: false }
   announce(ctx, state, rows)
 }
 
@@ -193,8 +181,8 @@ export async function runBotPrs(ctx: StepContext, state: StepState): Promise<Ste
   const { report, errors } = reporter(ctx)
   const { prs } = state
   if (!prs.ok || ctx.botPrs.length === 0) return { errors }
-  const file = stateFile(ctx.repo)
-  const record = readState(file)
+  const file = stateFile(ctx.repo, "bot-prs.json")
+  const record = readRecord(file)
   const found = new Set<string>()
   try {
     await botPrStep(ctx, prs.others ?? [], record, found)
@@ -202,9 +190,9 @@ export async function runBotPrs(ctx: StepContext, state: StepState): Promise<Ste
     found.add(oneLine(e))
   } finally {
     try {
-      writeState(file, ctx.repo, record)
+      saveText(file, `${JSON.stringify(record, null, 1)}\n`)
     } catch (e) {
-      found.add(`state/bot-prs.json 을 쓰지 못했다: ${oneLine(e)}`)
+      found.add(`bot-prs.json 을 쓰지 못했다: ${oneLine(e)}`)
     }
   }
   report("bot-prs", found.size > 0 ? [...found].join("; ") : null)

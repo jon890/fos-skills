@@ -12,14 +12,12 @@
 //              ORCH_GH_CACHE=0 이면 쓰지 않고, ORCH_GH_CACHE_TTL_SECONDS 가 있으면 그 값이다(lib/github/gh-budget.ts 의 readTtl 과 같다)
 //   한도       GitHub API 한도 오류가 나면 그 자리에서 조회를 멈추고 limited 를 참으로 낸다. 부르는 쪽이 한 줄만 알린다
 
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { apiTarget, GhRateLimit } from "../github/gh.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { CLOSED_FIELDS, CLOSED_PAGE, closedQuery } from "../github/pr-queries.ts"
-import { ensure, pathOf } from "../paths.ts"
+import { jsonOf, saveText } from "../fs.ts"
+import { stateFile } from "../state-layout.ts"
 
 type Json = Record<string, any>
 export type Launch = { dispatch: string; at: string }
@@ -62,20 +60,15 @@ type Entry = { expires: number; prs: Json[] }
 const keyOf = (branch: string, launch: Launch) => `${launch.dispatch}\n${branch}`
 
 function readCache(repo: string): Record<string, Entry> {
-  try {
-    const data: unknown = JSON.parse(readFileSync(join(pathOf("state", repo), CACHE_FILE), "utf8"))
-    return isObject(data) ? (data as Record<string, Entry>) : {}
-  } catch {
-    return {}
-  }
+  const data = jsonOf(stateFile(repo, CACHE_FILE))
+  return isObject(data) ? (data as Record<string, Entry>) : {}
 }
 
 // 만료된 항목을 지우고 새 결과를 더한다. 동시에 쓴 결과가 사라지면 다음 훑기가 다시 읽을 뿐이다
 function writeCache(repo: string, fresh: Record<string, Entry>, now: number): void {
   try {
-    const dir = ensure("state", repo)
     const kept = Object.fromEntries(Object.entries({ ...readCache(repo), ...fresh }).filter(([, entry]) => isObject(entry) && entry.expires > now))
-    writeFileAtomic(join(dir, CACHE_FILE), JSON.stringify(kept))
+    saveText(stateFile(repo, CACHE_FILE), JSON.stringify(kept))
   } catch {
     // 캐시를 남기지 못하면 다음 훑기가 다시 읽을 뿐이다
   }

@@ -16,11 +16,11 @@
 //                      잡으면 null, 다른 실행이 살아 있으면 그 pid 다. pid 가 죽은 잠금은 지우고 한 번 다시 잡는다
 //     unlockRelaunch   잠금을 지운다. 내 pid 의 잠금일 때만 지운다
 
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { dirname } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { realPath } from "../fs.ts"
-import { ensure, pathOf } from "../paths.ts"
+import { namesIn, realPath, textOf } from "../fs.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import { alive } from "../process.ts"
 
 export type RelaunchHold = { dispatch: string; worktree: string; spec: string | null; at: string }
@@ -28,45 +28,43 @@ export type RelaunchHold = { dispatch: string; worktree: string; spec: string | 
 const DIR = "relaunch-hold"
 export const HOLD_MS = 24 * 60 * 60 * 1000
 
-function fileOf(repo: string, dispatch: string, create = false): string | null {
+function fileOf(repo: string, dispatch: string): StateFile | null {
   // dispatch id 가 경로 조각이 되므로 한 단계 이름일 때만 쓴다(lib/launch/launched.ts 와 같은 규칙)
   if (!/^[\w.-]+$/.test(dispatch) || dispatch.startsWith(".")) return null
-  return join(create ? ensure("state", repo) : pathOf("state", repo), DIR, `${dispatch}.json`)
+  return stateFile(repo, DIR, `${dispatch}.json`)
 }
 
 export function holdRelaunch(repo: string, hold: Omit<RelaunchHold, "at">, now = new Date()): void {
-  const file = fileOf(repo, hold.dispatch, true)
+  const file = fileOf(repo, hold.dispatch)
   if (!file) throw new Error(`dispatch id 를 파일 이름으로 쓸 수 없다: ${hold.dispatch}`)
-  mkdirSync(join(file, ".."), { recursive: true })
-  writeFileAtomic(file, `${JSON.stringify({ ...hold, worktree: realPath(hold.worktree), at: now.toISOString() })}\n`)
+  file.write((path) => {
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileAtomic(path, `${JSON.stringify({ ...hold, worktree: realPath(hold.worktree), at: now.toISOString() })}\n`)
+  })
 }
 
 export function releaseRelaunch(repo: string, dispatch: string): void {
   const file = fileOf(repo, dispatch)
-  if (file) rmSync(file, { force: true })
+  file?.read((path) => rmSync(path, { force: true }))
 }
 
 export function releaseRelaunchesAt(repo: string, worktree: string): void {
   for (let hold = relaunchHoldAt(repo, worktree); hold; hold = relaunchHoldAt(repo, worktree)) {
     const file = fileOf(repo, hold.dispatch)
-    if (!file || !existsSync(file)) return
-    rmSync(file)
+    if (!file || !file.read(existsSync)) return
+    file.read((path) => rmSync(path))
   }
 }
 
 export function relaunchHoldAt(repo: string, worktree: string, now = Date.now()): RelaunchHold | null {
   const target = realPath(worktree)
-  let names: string[]
-  try {
-    names = readdirSync(join(pathOf("state", repo), DIR))
-  } catch {
-    return null
-  }
-  for (const name of names.sort()) {
+  for (const name of namesIn(stateFile(repo, DIR)).sort()) {
     if (!name.endsWith(".json")) continue
+    const text = textOf(stateFile(repo, DIR, name))
+    if (text === null) continue
     let data: unknown
     try {
-      data = JSON.parse(readFileSync(join(pathOf("state", repo), DIR, name), "utf8"))
+      data = JSON.parse(text)
     } catch {
       continue
     }
@@ -83,11 +81,9 @@ export function relaunchHoldAt(repo: string, worktree: string, now = Date.now())
 
 const LOCK_DIR = "relaunch-lock"
 
-function lockFile(repo: string, dispatch: string): string {
+function lockFile(repo: string, dispatch: string): StateFile {
   if (!/^[\w.-]+$/.test(dispatch) || dispatch.startsWith(".")) throw new Error(`dispatch id 를 파일 이름으로 쓸 수 없다: ${dispatch}`)
-  const dir = join(ensure("state", repo), LOCK_DIR)
-  mkdirSync(dir, { recursive: true })
-  return join(dir, `${dispatch}.lock`)
+  return stateFile(repo, LOCK_DIR, `${dispatch}.lock`)
 }
 
 function holder(file: string): number | null {
@@ -100,24 +96,27 @@ function holder(file: string): number | null {
 }
 
 export function lockRelaunch(repo: string, dispatch: string): number | null {
-  const file = lockFile(repo, dispatch)
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const fd = openSync(file, "wx")
-      writeFileSync(fd, `${process.pid}\n`)
-      closeSync(fd)
-      return null
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e
+  return lockFile(repo, dispatch).write((file) => {
+    mkdirSync(dirname(file), { recursive: true })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const fd = openSync(file, "wx")
+        writeFileSync(fd, `${process.pid}\n`)
+        closeSync(fd)
+        return null
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e
+      }
+      const pid = holder(file)
+      if (pid !== null && alive(pid)) return pid
+      rmSync(file, { force: true })
     }
-    const pid = holder(file)
-    if (pid !== null && alive(pid)) return pid
-    rmSync(file, { force: true })
-  }
-  return holder(file) ?? -1
+    return holder(file) ?? -1
+  })
 }
 
 export function unlockRelaunch(repo: string, dispatch: string): void {
-  const file = lockFile(repo, dispatch)
-  if (holder(file) === process.pid) rmSync(file, { force: true })
+  lockFile(repo, dispatch).release((file) => {
+    if (holder(file) === process.pid) rmSync(file, { force: true })
+  })
 }

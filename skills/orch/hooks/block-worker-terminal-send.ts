@@ -49,6 +49,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { activeWorkers, remainingWorkers, LIVE_STATES, type LookupStats } from "../scripts/lib/worker/worker-terminal.ts"
+import { limitStateWait } from "../scripts/lib/state-layout.ts"
 import { machineDir } from "../scripts/lib/machine/machine.ts"
 import { orcaBin, withFull } from "../scripts/lib/orca.ts"
 import { runAsync } from "../scripts/lib/proc.ts"
@@ -316,4 +317,7 @@ export async function main(readInput?: () => string): Promise<number> {
 }
 
 // 아직 도는 조회(마감 시각에 끊고 기다리지 않은 자식)가 이벤트 루프를 붙잡지 않게 출력을 비운 뒤 바로 끝낸다
-if (directRun(import.meta)) await main().then(() => process.exit(0))
+if (directRun(import.meta)) {
+  limitStateWait()
+  await main().then(() => process.exit(0))
+}

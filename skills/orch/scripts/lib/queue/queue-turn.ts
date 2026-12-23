@@ -30,10 +30,9 @@
 // 쓰기 실패는 큐를 멈추지 않는다. 기록은 루프의 로그와 최신화 판정을 돕는 것이라, 쓰지 못해도 머지 결과는 같다.
 // 부르는 쪽(merge_queue.ts)이 첫 실패만 stderr 에 한 줄 남긴다.
 
-import { readdirSync, readFileSync, rmSync } from "node:fs"
-import { join } from "node:path"
-import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { makeParent, pathOf } from "../paths.ts"
+import { rmSync } from "node:fs"
+import { namesIn, saveText, textOf } from "../fs.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import { run } from "../proc.ts"
 
 // 단계 이름. 루프 로그의 AUTO-MERGE-HELD 줄에 그대로 나온다
@@ -53,28 +52,27 @@ export const TURN_PHASES = {
 export type Held = { pr: number; reason: string }
 export type QueueTurn = { pid: number; prs: number[]; pr: number | null; phase: string; since: string; held: Held[]; waiting?: Held[]; run?: string; verification?: 1 }
 
-export function turnDir(repo: string): string {
-  return join(pathOf("state", repo), "queue-turn")
+export function turnDir(repo: string): StateFile {
+  return stateFile(repo, "queue-turn")
 }
 
-export function turnFile(repo: string, pid: number): string {
-  return join(turnDir(repo), `${pid}.json`)
+export function turnFile(repo: string, pid: number): StateFile {
+  return stateFile(repo, "queue-turn", `${pid}.json`)
 }
 
-// 폴더를 만들고 git 이 무시하게 한 뒤 쓴다. 쓴 파일 경로를 낸다. 같은 큐가 다시 쓸 때는 writeTurnAt 으로 git 호출 없이 쓴다
-export function writeTurn(repo: string, turn: QueueTurn): string {
+// 쓴 파일의 손잡이를 낸다. 같은 큐가 다시 쓸 때는 writeTurnAt 으로 저장소를 다시 찾지 않고 쓴다
+export function writeTurn(repo: string, turn: QueueTurn): StateFile {
   const file = turnFile(repo, turn.pid)
-  makeParent(file, repo)
   writeTurnAt(file, turn)
   return file
 }
 
-export function writeTurnAt(file: string, turn: QueueTurn): void {
-  writeFileAtomic(file, `${JSON.stringify(turn)}\n`)
+export function writeTurnAt(file: StateFile, turn: QueueTurn): void {
+  saveText(file, `${JSON.stringify(turn)}\n`)
 }
 
 export function clearTurn(repo: string, pid: number): void {
-  rmSync(turnFile(repo, pid), { force: true })
+  turnFile(repo, pid).read((file) => rmSync(file, { force: true }))
 }
 
 const heldRows = (raw: unknown): Held[] =>
@@ -112,23 +110,15 @@ function withWaiting(turn: QueueTurn): QueueTurn {
 }
 
 // 끝난 머지 큐의 차례 기록(pid 가 머지 큐가 아니다). 형식이 틀린 파일은 file 만 있고 turn 이 null 이다. 지우는 것은 부르는 쪽이다
-export function finishedTurns(repo: string, isQueue: (pid: number) => boolean): { file: string; turn: QueueTurn | null }[] {
-  let names: string[]
-  try {
-    names = readdirSync(turnDir(repo))
-  } catch {
-    return []
-  }
-  const found: { file: string; turn: QueueTurn | null }[] = []
-  for (const name of names.filter((n) => /^\d+\.json$/.test(n)).sort()) {
+export function finishedTurns(repo: string, isQueue: (pid: number) => boolean): { file: StateFile; turn: QueueTurn | null }[] {
+  const found: { file: StateFile; turn: QueueTurn | null }[] = []
+  for (const name of namesIn(turnDir(repo))
+    .filter((n) => /^\d+\.json$/.test(n))
+    .sort()) {
     if (isQueue(Number(name.slice(0, -".json".length)))) continue
-    const file = join(turnDir(repo), name)
-    let text = ""
-    try {
-      text = readFileSync(file, "utf8")
-    } catch {
-      continue
-    }
+    const file = stateFile(repo, "queue-turn", name)
+    const text = textOf(file)
+    if (text === null) continue
     const turn = parseTurn(text)
     found.push({ file, turn: turn && `${turn.pid}.json` === name ? withWaiting(turn) : null })
   }
@@ -136,20 +126,12 @@ export function finishedTurns(repo: string, isQueue: (pid: number) => boolean): 
 }
 
 function allTurns(repo: string): QueueTurn[] {
-  let names: string[]
-  try {
-    names = readdirSync(turnDir(repo))
-  } catch {
-    return []
-  }
   const turns: QueueTurn[] = []
-  for (const name of names.filter((n) => /^\d+\.json$/.test(n)).sort()) {
-    let text: string
-    try {
-      text = readFileSync(join(turnDir(repo), name), "utf8")
-    } catch {
-      continue
-    }
+  for (const name of namesIn(turnDir(repo))
+    .filter((n) => /^\d+\.json$/.test(n))
+    .sort()) {
+    const text = textOf(stateFile(repo, "queue-turn", name))
+    if (text === null) continue
     const turn = parseTurn(text)
     if (turn && `${turn.pid}.json` === name) turns.push(turn)
   }

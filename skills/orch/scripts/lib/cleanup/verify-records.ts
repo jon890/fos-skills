@@ -19,12 +19,12 @@
 //     verifyRecords      모든 기록. 읽지 못한 파일은 건너뛴다
 //     verifyRecordAt     그 경로(실경로로 비교)의 기록. 없으면 null
 
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
-import { basename, join } from "node:path"
+import { mkdirSync, rmSync } from "node:fs"
+import { basename, dirname, join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { realPath } from "../fs.ts"
+import { namesIn, realPath, textOf } from "../fs.ts"
 import { mainCheckout } from "../git.ts"
-import { ensure, pathOf } from "../paths.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 
 export type VerifyRecord = { name: string; path: string; sha: string; at: string; session: string | null }
 
@@ -42,8 +42,8 @@ export function verifyPath(repo: string, name: string): string {
   return join(main, "worktrees", basename(main), name.startsWith("verify-") ? name : `verify-${name}`)
 }
 
-function fileOf(repo: string, name: string, create = false): string {
-  return join(create ? ensure("state", repo) : pathOf("state", repo), DIR, `${name}.json`)
+function fileOf(repo: string, name: string): StateFile {
+  return stateFile(repo, DIR, `${name}.json`)
 }
 
 export function sessionId(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -51,9 +51,10 @@ export function sessionId(env: NodeJS.ProcessEnv = process.env): string | null {
 }
 
 export function writeVerifyRecord(repo: string, record: VerifyRecord): void {
-  const file = fileOf(repo, record.name, true)
-  mkdirSync(join(file, ".."), { recursive: true })
-  writeFileAtomic(file, `${JSON.stringify({ ...record, path: realPath(record.path) })}\n`)
+  fileOf(repo, record.name).write((file) => {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileAtomic(file, `${JSON.stringify({ ...record, path: realPath(record.path) })}\n`)
+  })
 }
 
 function parse(text: string): VerifyRecord | null {
@@ -71,8 +72,10 @@ function parse(text: string): VerifyRecord | null {
 
 export function readVerifyRecord(repo: string, name: string): VerifyRecord | null {
   if (verifyName(name)) return null
+  const raw = textOf(fileOf(repo, name))
+  if (raw === null) return null
   try {
-    return parse(readFileSync(fileOf(repo, name), "utf8"))
+    return parse(raw)
   } catch {
     return null
   }
@@ -80,18 +83,12 @@ export function readVerifyRecord(repo: string, name: string): VerifyRecord | nul
 
 export function dropVerifyRecord(repo: string, name: string): void {
   if (verifyName(name)) return
-  rmSync(fileOf(repo, name), { force: true })
+  fileOf(repo, name).read((file) => rmSync(file, { force: true }))
 }
 
 export function verifyRecords(repo: string): VerifyRecord[] {
-  let names: string[]
-  try {
-    names = readdirSync(join(pathOf("state", repo), DIR))
-  } catch {
-    return []
-  }
   const out: VerifyRecord[] = []
-  for (const file of names.sort()) {
+  for (const file of namesIn(stateFile(repo, DIR)).sort()) {
     if (!file.endsWith(".json")) continue
     const record = readVerifyRecord(repo, file.slice(0, -".json".length))
     if (record) out.push(record)

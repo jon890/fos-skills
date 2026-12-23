@@ -79,6 +79,7 @@ import type { OpenPr, WorkerFound } from "../lib/pr/conflicts.ts"
 import type { FireContext } from "../lib/coordinator/events.ts"
 import { apiTarget, isOwnPr, ownAuthors } from "../lib/github/gh.ts"
 import { defaultBase } from "../lib/git.ts"
+import { plainFile } from "../lib/fs.ts"
 import { warnLegacy } from "../lib/paths.ts"
 import { workerFor, workerRows, worktreePaths } from "../lib/worker/workers.ts"
 import { short } from "../lib/output.ts"
@@ -145,7 +146,7 @@ async function executeMain(argv: string[]): Promise<number> {
   // 작성자 목록을 읽기 전에 설정 파일의 오류를 먼저 사용법 오류로 알린다
   readKeys(loadConfig(repo), "pipeline", [])
   const base = (a.base || defaultBase(repo) || "main").replace(/^origin\//, "")
-  const statePath = a.state ? resolve(a.state) : notifiedFile(repo)
+  const notified = a.state ? plainFile(resolve(a.state)) : notifiedFile(repo)
 
   const found = findConflicts(repo, base)
   if (!found.ok) {
@@ -179,7 +180,7 @@ async function executeMain(argv: string[]): Promise<number> {
   // resolveConflict 가 내는 들여 쓴 줄로 결과를 정하고, CONFLICT-ORPHAN 은 그 줄 하나만 낸다(머리 주석의 「짧은 출력」)
   const brief = short()
 
-  const state = loadNotified(statePath)
+  const state = loadNotified(notified)
   const paths = worktreePaths(repo)
   const ctx: FireContext = { repo, base, run: a.run || null }
   let workers: ReturnType<typeof workerRows> | null = null
@@ -230,7 +231,7 @@ async function executeMain(argv: string[]): Promise<number> {
     if (outcome.kind === "record" && outcome.action !== "orphan") result = outcome.action
     report()
     if (outcome.kind === "usage") return 2
-    if (outcome.kind === "record") await concludeConflict(statePath, repo, ctx, pr, files, baseSha, outcome)
+    if (outcome.kind === "record") await concludeConflict(notified, ctx, pr, files, baseSha, outcome)
   }
   return 1
 }

@@ -13,7 +13,7 @@ import { callerRun, guardWrite, mainDoctorLines } from "./main-guard.ts"
 import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from "../launch/launched.ts"
 import { recordHistory } from "../launch/launch-history.ts"
 import { registerRun, writeLoop } from "./loop.ts"
-import { pathOf } from "../paths.ts"
+import { orchDir } from "../paths.ts"
 import { withRun, withRunAsync } from "../proc.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
 import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
@@ -308,7 +308,7 @@ it("공백 이유와 다음 옵션을 이유로 준 우회는 거절한다", () 
 it("우회는 가짜 dispatch 없이 이유를 저장하고 메인 Run 에 알린다", () => {
   const gate = guardWrite(repo, "board set", "긴급 복구")
   assert.equal(gate.code, 0)
-  const dir = join(pathOf("state", repo), "launched-workers", "not-main")
+  const dir = join(join(orchDir(repo), "state"), "launched-workers", "not-main")
   const files = readdirSync(dir)
   assert.equal(files.length, 1)
   const saved = JSON.parse(readFileSync(join(dir, files[0]), "utf8"))
@@ -325,7 +325,7 @@ it("우회는 가짜 dispatch 없이 이유를 저장하고 메인 Run 에 알�
 it("메인에게 알림을 보내지 못하면 기록을 남기고 쓰기는 거절한다", () => {
   settings({ fail: "send" })
   assert.equal(guardWrite(repo, "queue merge", "복구").code, 1)
-  const dir = join(pathOf("state", repo), "launched-workers", "not-main")
+  const dir = join(join(orchDir(repo), "state"), "launched-workers", "not-main")
   assert.equal(JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]), "utf8")).notified, false)
 })
 
@@ -501,7 +501,7 @@ it("worker-show 의 첫 조회가 실패하면 repo 로 대신하지 않고 재�
 
 it("깨진 최신 main_guard 표지가 같은 워크트리의 옛 소유 예외를 되살리지 않는다", () => {
   launch("old")
-  const file = join(pathOf("state", repo), "launched-workers", "newer.json")
+  const file = join(join(orchDir(repo), "state"), "launched-workers", "newer.json")
   writeFileSync(file, JSON.stringify({ dispatch: "newer", worktree: repo, run: "other", main_guard: { version: 1 } }))
   // 같은 초에 쓰면 수정 시각이 같아 dispatch id 순이 되므로, newer 가 더 최신임을 시각으로 못 박는다
   const later = new Date(Date.now() + 3_600_000)
@@ -541,14 +541,14 @@ it("머지 명령의 자식 체인은 바깥 우회 기록과 알림을 한 번�
     if (result.code === 0 && n + 1 < commands.length) withInProcessChild(() => step(n + 1))
   }
   step(0)
-  const dir = join(pathOf("state", repo), "launched-workers", "not-main")
+  const dir = join(join(orchDir(repo), "state"), "launched-workers", "not-main")
   assert.equal(readdirSync(dir).length, 1)
   assert.equal(calls().filter((args) => args[1] === "send").length, 1)
   assert.deepEqual(codes, [0, 0, 0, 0])
 })
 
 it("자식 우회는 비밀값과 같은 저장소·이유·명령 체인이 맞아야 한다", () => {
-  const dir = join(pathOf("state", repo), "launched-workers", "not-main")
+  const dir = join(join(orchDir(repo), "state"), "launched-workers", "not-main")
   mkdirSync(dir, { recursive: true })
   const file = join(dir, "receipt.json")
   const token = "a".repeat(64)
@@ -580,7 +580,7 @@ it("자식 우회는 비밀값과 같은 저장소·이유·명령 체인이 맞
 })
 
 it("자식 프로세스 대신 함수로 부르는 경계 안에서는 같은 프로세스가 남긴 영수증도 승계한다", () => {
-  const dir = join(pathOf("state", repo), "launched-workers", "not-main")
+  const dir = join(join(orchDir(repo), "state"), "launched-workers", "not-main")
   mkdirSync(dir, { recursive: true })
   const file = join(dir, "receipt-inproc.json")
   const token = "c".repeat(64)
@@ -618,8 +618,8 @@ it("이미 허용된 호출의 이유는 우회 기록과 알림을 만들지 �
   const empty = join(root, "allowed-empty")
   mkdirSync(empty, { recursive: true })
   assert.equal(guardWrite(empty, "board set", "복구").code, 0)
-  assert.equal(existsSync(join(pathOf("state", repo), "launched-workers", "not-main")), false)
-  assert.equal(existsSync(join(pathOf("state", empty), "launched-workers", "not-main")), false)
+  assert.equal(existsSync(join(join(orchDir(repo), "state"), "launched-workers", "not-main")), false)
+  assert.equal(existsSync(join(join(orchDir(empty), "state"), "launched-workers", "not-main")), false)
   assert.equal(
     calls().some((args) => args[1] === "send"),
     false,

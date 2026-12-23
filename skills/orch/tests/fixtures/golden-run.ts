@@ -10,6 +10,7 @@ import { goldenMain, goldenRunner } from './golden-inproc.ts'
 import type { GoldenRule } from './golden-inproc.ts'
 import { withFixedClock } from './fixed-clock.ts'
 import { inProcess } from '../helpers/in-process.ts'
+import { asOldNames, toNewLayout } from '../helpers/state-layouts.ts'
 import { withGitExec } from '../../../../modules/kit/git-exec.ts'
 import { gateCases } from './golden-gate-cases.ts'
 import { queueCases } from './golden-queue-cases.ts'
@@ -103,8 +104,12 @@ function filesAt(root: string): Record<string, string> {
   return found
 }
 
+// newLayout 이면 입력의 상태 파일을 새 배치로 바꿔 돌리고, 결과의 경로를 옛 이름으로 되돌려 같은 기록과 비교한다.
+export type GoldenOptions = { newLayout?: boolean }
+
 // selected 는 사례 이름이나 기록 폴더 경로(그 아래 사례만 돈다)다
-export async function runGolden(record = false, selected?: string, set: GoldenSet = { dir: golden, cases }): Promise<void> {
+export async function runGolden(record = false, selected?: string, set: GoldenSet = { dir: golden, cases }, { newLayout = false }: GoldenOptions = {}): Promise<void> {
+  assert.ok(!(record && newLayout), '기록은 옛 배치로만 만든다')
   const inputs = record ? set.cases() : Object.fromEntries(Object.keys(set.cases()).map((name) => [name, JSON.parse(readFileSync(join(set.dir, name, 'input.json'), 'utf8')) as Input]))
   const prefix = selected && existsSync(selected) ? `${relative(set.dir, realpathSync(selected))}/` : null
   if (selected && !prefix) assert.ok(Object.hasOwn(inputs, selected), `알 수 없는 고정 입력: ${selected}`)
@@ -113,7 +118,8 @@ export async function runGolden(record = false, selected?: string, set: GoldenSe
     const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'orch-golden-')))
     const expand = (text: string) => text.replaceAll('<TMP>', tmp)
     // 안내문에 든 이 체크아웃의 orch 경로도 바꾼다. 기록이 체크아웃 위치에 묶이지 않게 한다
-    const normalize = (text: string) => text.replaceAll(tmp, '<TMP>').replaceAll(ORCH_DIR, '<ORCH>/')
+    const plain = (text: string) => text.replaceAll(tmp, '<TMP>').replaceAll(ORCH_DIR, '<ORCH>/')
+    const normalize = (text: string) => newLayout ? asOldNames(plain(text)) : plain(text)
     try {
       const bin = join(tmp, 'bin')
       mkdirSync(bin)
@@ -123,6 +129,8 @@ export async function runGolden(record = false, selected?: string, set: GoldenSe
         mkdirSync(dirname(join(tmp, file)), { recursive: true })
         writeFileSync(join(tmp, file), expand(text))
       }
+      const orch = join(tmp, 'repo', '.orch')
+      if (newLayout) toNewLayout(orch)
       const noop = join(tmp, 'noop.ts')
       writeFileSync(noop, '')
       // 머신 정책은 HOME 이 아니라 OS 사용자 홈에서 읽는다. 경로를 임시 홈으로 고정하지 않으면 정책 파일이 있는 맥에서만 gh 호출이 늘어난다
@@ -139,7 +147,11 @@ export async function runGolden(record = false, selected?: string, set: GoldenSe
         runner: (argv, opts) => runner(argv, opts),
       })
       assert.deepEqual(trace.refused, [], `${name}: 고정 입력 실행이 모르는 명령을 불렀다`)
-      const states = filesAt(join(tmp, 'repo', '.orch'))
+      const states = filesAt(orch)
+      if (newLayout) {
+        assert.ok(states.state, `${name}: 표지 파일이 없어졌거나 옛 자리에 상태를 만들었다`)
+        delete states.state
+      }
       // 머신 폴더의 넘김 장부(분배 사례). 있을 때만 남긴다
       const ledger = join(tmp, 'machine', 'distribute', 'ledger.json')
       if (existsSync(ledger)) states['machine/distribute/ledger.json'] = readFileSync(ledger, 'utf8')

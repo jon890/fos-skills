@@ -6,6 +6,8 @@ import { readyCommand } from "../scripts/core/verification.ts"
 import { launchSkipsPr } from "../scripts/lib/spec/completion.ts"
 import { github } from "../scripts/lib/github/port.ts"
 import { readLaunch } from "../scripts/lib/launch/launched.ts"
+import { markCodexSession } from "../scripts/lib/machine/session-version.ts"
+import { limitStateWait } from "../scripts/lib/state-layout.ts"
 import { assignsMergeToHuman, branchesOf } from "../scripts/lib/spec/spec.ts"
 import { activeWorkers } from "../scripts/lib/worker/worker-terminal.ts"
 import { directRun, hookInvocation, mask, pieces, stripHeredocs } from "./shell-text.ts"
@@ -68,6 +70,8 @@ export async function main(readInput?: () => string): Promise<number> {
 }
 
 if (directRun(import.meta)) {
+  await markCodexSession()
+  limitStateWait()
   await main()
   process.exit(0)
 }

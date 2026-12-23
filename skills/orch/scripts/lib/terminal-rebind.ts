@@ -15,6 +15,7 @@ import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { isObject, objectOr } from "../core/json.ts"
 import { run, type RunOptions } from "./proc.ts"
 import { shQuote } from "./py.ts"
+import { readState } from "./state-layout.ts"
 
 const REJECTED = new Set(["no_active_sender_terminal", "consumer_fenced"])
 
@@ -148,27 +149,29 @@ function checkoutOf(start: string): string {
   }
 }
 
-// loop-runs 자리. ORCH_DIR 이 있으면 paths.ts 의 orchDir 과 같이 그 폴더를 쓰고, 없으면 <주 checkout>/.orch 다.
-function loopRunsDir(cwd: string): string {
+// orch 루트. ORCH_DIR 이 있으면 paths.ts 의 orchDir 과 같이 그 폴더를 쓰고, 없으면 <주 checkout>/.orch 다. 배치 판단은 상태 구간이 한다.
+function orchRoot(cwd: string): string {
   const env = process.env.ORCH_DIR
   const root = env ? expandOrch(env) : join(checkoutOf(cwd), ".orch")
-  return join(isAbsolute(root) ? root : join(checkoutOf(cwd), root), "state", "loop-runs")
+  return isAbsolute(root) ? root : join(checkoutOf(cwd), root)
 }
 
 // 이 저장소 루프에 등록된 Run. 폴더가 없거나 읽지 못하면 등록이 없다고 본다. 깨진 파일은 그 Run 만 빠진다.
 function registeredHere(cwd: string): ReadonlySet<string> {
   const ids = new Set<string>()
   try {
-    const folder = loopRunsDir(cwd)
-    for (const name of readdirSync(folder)) {
-      if (!name.endsWith(".json")) continue
-      try {
-        const parsed = JSON.parse(readFileSync(join(folder, name), "utf8")) as { run?: unknown }
-        if (typeof parsed?.run === "string" && parsed.run) ids.add(parsed.run)
-      } catch {
-        // 깨진 등록은 이 저장소 Run 으로 세지 않는다
+    readState({ root: orchRoot(cwd) }, (state) => {
+      const folder = state.at("loop-runs")
+      for (const name of readdirSync(folder)) {
+        if (!name.endsWith(".json")) continue
+        try {
+          const parsed = JSON.parse(readFileSync(join(folder, name), "utf8")) as { run?: unknown }
+          if (typeof parsed?.run === "string" && parsed.run) ids.add(parsed.run)
+        } catch {
+          // 깨진 등록은 이 저장소 Run 으로 세지 않는다
+        }
       }
-    }
+    })
   } catch {
     // 등록을 모르면 Run 을 지정하지 않은 호출은 옛 핸들이 맡던 Run 만 묶는다
   }

@@ -18,6 +18,7 @@
 
 import { appendFileSync, renameSync, statSync } from "node:fs"
 import { isObject } from "../../core/json.ts"
+import { asStateFile, type StateFile } from "../../lib/fs.ts"
 import { emit } from "../../lib/output.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { LIVE_DISPATCH, workerFor, workerRows } from "../../lib/worker/workers.ts"
@@ -37,17 +38,19 @@ export type StallState = "error" | "idle"
 export type Stall = { run: string; terminal: string; state: StallState | "limited"; hash: string; errors: number; since: string; ticks: number; fired: boolean; limitedNotified?: boolean }
 
 // 틱 자식은 stdout 에만 쓴다(머리 주석의 「로그」)
-let logFile: string | null = null
+let logFile: StateFile | null = null
 
 export function log(line: string): void {
   if (logFile) {
     try {
-      try {
-        if (statSync(logFile).size > LOG_LIMIT) renameSync(logFile, `${logFile}.1`)
-      } catch {
-        // 아직 없다
-      }
-      appendFileSync(logFile, `${line}\n`)
+      logFile.write((path) => {
+        try {
+          if (statSync(path).size > LOG_LIMIT) renameSync(path, `${path}.1`)
+        } catch {
+          // 아직 없다
+        }
+        appendFileSync(path, `${line}\n`)
+      })
     } catch (e) {
       process.stderr.write(`orch-loop: ${logFile} 에 쓰지 못했다: ${(e as Error).message}\n`)
     }
@@ -186,8 +189,8 @@ export function relay(done: RunResult): void {
 
 // --foreground 의 부모만 로그 파일을 정한다(lifecycle.ts 의 foreground)
 // 앞 값을 돌려준다. 같은 프로세스에서 틱을 돌리는 테스트 진입점이 잠시 비웠다가 되돌린다
-export function setLogFile(file: string | null): string | null {
+export function setLogFile(file: string | StateFile | null): StateFile | null {
   const previous = logFile
-  logFile = file
+  logFile = file === null ? null : asStateFile(file)
   return previous
 }

@@ -746,7 +746,7 @@ test("ignore 가 연결 기록을 읽지 못해 실패하면 못 맞춘 머지 �
   const s = setup(t, (repo) => [featureItem(repo, "feat", [["수동 확인", false]])])
   assert.ok(withRun(runner, () => recordUnmatched(s.repo, { id: "feat" }, [{ number: 1, done: false, text: "1. 수동 확인" }], "70")))
   writeFileSync(
-    withRun(runner, () => followStateFile(s.repo)),
+    withRun(runner, () => String(followStateFile(s.repo))),
     "{깨진 글",
   )
   const ignored = await s.edit(["ignore", "feat", "70", "--repo", s.repo, "--board", s.board, "--not-main", "테스트"])

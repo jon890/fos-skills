@@ -64,7 +64,8 @@ import { relinkBoard } from "../lib/board/board-relink.ts"
 import { terminalFacts } from "../lib/coordinator/main-coordinator.ts"
 import { orca, orcaJson } from "../lib/orca.ts"
 import { rowHandles } from "../lib/cleanup/ownership.ts"
-import { makeParent, pathOf } from "../lib/paths.ts"
+import { makeParent } from "../lib/paths.ts"
+import { stateFile, type StateFile } from "../lib/state-layout.ts"
 import { openRequests } from "../lib/coordinator/requests.ts"
 import { notifyRun } from "../lib/coordinator/run-notice.ts"
 import { handover } from "../lib/worker/sessions.ts"
@@ -77,13 +78,23 @@ type Json = Record<string, unknown>
 type PendingWorker = { dispatch: string; worktree: string }
 type Pending = { from: string[]; workers?: Record<string, PendingWorker[]> }
 
-function pendingFile(repo: string): string {
-  return join(pathOf("state", repo), "takeover.json")
+const pendingFile = (repo: string): StateFile => stateFile(repo, "takeover.json")
+
+// 없거나 깨졌으면 null 이다
+function readRecord(file: StateFile): unknown {
+  return file.read((path) => {
+    try {
+      return JSON.parse(readFileSync(path, "utf8"))
+    } catch {
+      return null
+    }
+  })
 }
 
 function readPending(repo: string): Pending {
+  const record = readRecord(pendingFile(repo))
   try {
-    const parsed = objectOr(JSON.parse(readFileSync(pendingFile(repo), "utf8")))
+    const parsed = objectOr(record)
     const from = Array.isArray(parsed.from) ? parsed.from.filter((r): r is string => typeof r === "string" && r !== "") : []
     const workers = Object.fromEntries(
       from.map((run) => {
@@ -101,14 +112,16 @@ export function pendingRuns(repo: string): string[] {
   return readPending(repo).from
 }
 
-function writeState(file: string, repo: string, data: unknown): void {
-  makeParent(file, repo)
-  writeFileAtomic(file, `${JSON.stringify(data)}\n`)
+function writeRecord(file: StateFile, repo: string, data: unknown): void {
+  file.write((path) => {
+    makeParent(path, repo)
+    writeFileAtomic(path, `${JSON.stringify(data)}\n`)
+  })
 }
 
 export function writePending(repo: string, runs: string[], workers = readPending(repo).workers ?? {}): void {
   const from = [...new Set(runs)]
-  writeState(pendingFile(repo), repo, { from, workers: Object.fromEntries(from.filter((run) => workers[run]?.length).map((run) => [run, workers[run]])) })
+  writeRecord(pendingFile(repo), repo, { from, workers: Object.fromEntries(from.filter((run) => workers[run]?.length).map((run) => [run, workers[run]])) })
 }
 
 function rowWorktree(row: Json): string {
@@ -340,22 +353,16 @@ export function oldWorkerReports(repo: string): { lines: string[]; errors: strin
 // 메인 Run 이 바뀌거나 목록·마지막 보고가 바뀌면 다시 알린다. 전송 성공 뒤에만 기록한다.
 export function notifyOldWorkers(repo: string, run: string): string[] {
   const { lines, errors } = oldWorkerReports(repo)
-  const file = join(pathOf("state", repo), "takeover-notice.json")
+  const file = stateFile(repo, "takeover-notice.json")
   const text = lines.length ? [...lines, ...errors].join("\n") : ""
   const current = { run, hash: text ? createHash("sha256").update(text).digest("hex") : null }
-  let previous: unknown
-  try {
-    previous = JSON.parse(readFileSync(file, "utf8"))
-  } catch {
-    /* 처음 확인한다 */
-  }
-  const before = objectOr(previous)
+  const before = objectOr(readRecord(file))
   if (current.run === before.run && current.hash === before.hash) return errors
   if (text) {
     const sent = notifyRun(run, "OLD-RUN-WORKER", `옛 Run 에 남은 worker\n${text}`, null, { repo, subject: "OLD-RUN-WORKER 옛 Run 에 남은 worker" })
     if (!sent.ok) return [...errors, `NOTICE-FAIL OLD-RUN-WORKER ${oneLine(sent.error).slice(0, 160)}`]
   } else if (errors.length || !before.hash) return errors
-  writeState(file, repo, current)
+  writeRecord(file, repo, current)
   return errors
 }
 

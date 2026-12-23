@@ -144,7 +144,7 @@ export const CONFLICTS: HelpDoc = {
     REPO,
     ["--base", "기준 브랜치(기본 origin/HEAD, main)"],
     ["--run", "worker 를 찾을 Run(기본 코디네이터 Run)"],
-    ["--state", "알린 기록 파일(기본 <orch>/state/notify-conflicts.json)"],
+    ["--state", "알린 기록 파일(기본 notify-conflicts.json 상태 파일)"],
     ["--dry-run", "알리지 않고 할 일만 낸다"],
     NOT_MAIN,
   ],

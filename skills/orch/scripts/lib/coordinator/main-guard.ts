@@ -14,7 +14,7 @@
 //   doctor 의 기존 종료 코드는 바꾸지 않는다. 정확한 기록 필드는 lib/launch/launched.ts 와 docs/data-schema.md 가 소유한다.
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
-import { basename, dirname, isAbsolute, join, sep } from "node:path"
+import { basename, dirname, isAbsolute, sep } from "node:path"
 import { envMs } from "../env.ts"
 import { mainCheckout } from "../git.ts"
 import { github, jsonResult } from "../github/port.ts"
@@ -26,13 +26,12 @@ import { readLoop, registeredRuns } from "./loop.ts"
 import { agentPaneTerminal, orca, orcaJson } from "../orca.ts"
 import { orchWord } from "../commands.ts"
 import { withNext } from "../help/next.ts"
-import { ensure } from "../paths.ts"
 import { realPath } from "../fs.ts"
 import { runDeadlineLeft, withRunDeadline } from "../proc.ts"
 import { shQuote } from "../py.ts"
 import { senderRejectedText } from "../terminal-rebind.ts"
 import { notifyRun } from "./run-notice.ts"
-import { inheritOverride, loopCaller, newOverrideToken, overrideHash, shareOverride } from "./main-guard-context.ts"
+import { inheritOverride, loopCaller, newOverrideToken, overrideHash, receiptFile, shareOverride } from "./main-guard-context.ts"
 
 export const MAIN_GUARD_OPTIONS = { "not-main": { type: "string" } } as const
 export type Caller = { kind: "caller"; run: string | null } | { kind: "unknown"; error: string }
@@ -178,12 +177,13 @@ export function guardWrite(repoArg: string, command: string, reason: unknown, ta
   const text = String(reason).trim()
   const token = newOverrideToken()
   const record = { receipt_hash: overrideHash(token), repo, caller_run: caller.run, main_run: stamp.main, command, reason: text, at: new Date().toISOString(), notified: false }
-  let file: string
+  const name = `${randomUUID()}.json`
+  const file = receiptFile(repo, name)
   try {
-    const dir = join(ensure("state", repo), "launched-workers", "not-main")
-    mkdirSync(dir, { recursive: true })
-    file = join(dir, `${randomUUID()}.json`)
-    writeFileSync(file, JSON.stringify(record) + "\n", { flag: "wx" })
+    file.write((path) => {
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, JSON.stringify(record) + "\n", { flag: "wx" })
+    })
   } catch (e) {
     return reject(1, `NOT-MAIN-RECORD-FAIL ${(e as Error).message}`)
   }
@@ -191,12 +191,12 @@ export function guardWrite(repoArg: string, command: string, reason: unknown, ta
     const sent = notifyRun(stamp.main, "NOT-MAIN", `repo=${repo}\ncaller=${caller.run ?? "-"}\ncommand=${command}\nreason=${text}`, null, { repo, source: "orch-main-guard" })
     if (!sent.ok) return reject(1, `NOT-MAIN-NOTICE-FAIL ${sent.error} record=${file}`)
     try {
-      writeFileSync(file, JSON.stringify({ ...record, notified: true }) + "\n")
+      file.write((path) => writeFileSync(path, JSON.stringify({ ...record, notified: true }) + "\n"))
     } catch (e) {
       return reject(1, `NOT-MAIN-RECORD-FAIL ${(e as Error).message}`)
     }
   }
-  if (stamp.main) shareOverride(file, token, command)
+  if (stamp.main) shareOverride(repo, name, token, command)
   return { code: 0, stamp, reason: text }
 }
 
