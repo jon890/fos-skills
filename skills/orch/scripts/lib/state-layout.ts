@@ -120,6 +120,7 @@ export const STATE_FOLDERS = {
   board: [
     "approvals.json",
     "board-follow.json",
+    "board-tidy.json",
     "board-unmatched.json",
     "board-checks.json",
     "issues.json",
@@ -132,7 +133,7 @@ export const STATE_FOLDERS = {
     "relay",
     "distribute.json",
   ],
-  notes: ["night-log.json", "night-log-hook", "knowledge.json", "knowledge-harvest.json", "compact", "feedback-board-cache.json", "from-workers-moves.json", "from-workers-moved"],
+  notes: ["night-log.json", "night-log-hook", "board-tidy-hook", "knowledge.json", "knowledge-harvest.json", "compact", "feedback-board-cache.json", "from-workers-moves.json", "from-workers-moved"],
   records: [
     "launch-history.jsonl",
     "routing-log.jsonl",

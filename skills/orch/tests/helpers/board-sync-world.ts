@@ -30,9 +30,9 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
-export async function run(args: string[], opts: { env?: Record<string, string> } = {}): Promise<Result> {
+export async function run(args: string[], opts: { env?: Record<string, string>; command?: (argv: string[]) => number } = {}): Promise<Result> {
   const orca = join(tmp, "orca")
-  const result = await inProcess(() => withBoardGitHub(tmp, () => main(args)), {
+  const result = await inProcess(() => withBoardGitHub(tmp, () => (opts.command ?? main)(args)), {
     cwd: tmp,
     env: { ORCA: orca, ...opts.env },
     runner: ([command, ...argv], call, refuse) => {

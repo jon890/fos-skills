@@ -139,6 +139,7 @@ orch board add-step order-api "배포" --on "877 deploy"
 orch board list                         # 모든 항목과 진행률을 봐요
 orch board get order-api branch         # 값 하나를 꺼내요
 orch board del --done                   # 끝난 항목을 비워요
+orch board tidy                         # 하루에 한 번 끝난 항목을 닫고 중복을 합쳐요. tidy undo 로 되돌려요
 orch board clear-done --all             # 항목 안의 끝난 단계를 지우고 남은 단계를 1번부터 다시 매겨요
 ```
 

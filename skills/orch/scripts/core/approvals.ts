@@ -162,6 +162,10 @@ export function latest(file: ApprovalFile, id: string): Approval | null {
 export function isDeclined(entry: Approval | null): entry is DeclinedApproval {
   return entry?.state === "declined" && entry.kind === "post" && entry.press?.action === "decline" && entry.closedAt !== null
 }
+// 아직 할 일이 남은 카드인가. 승인했지만 쓰지 않은 카드와 고치기로 한 카드도 항목을 다시 찾는다
+export function isPending(entry: Approval): boolean {
+  return entry.state === "open" || entry.state === "approved" || entry.state === "revise"
+}
 // keepOpen 은 열린 대기를 유지한다. 나머지는 종류를 바꿀 때 replaceKind, 같은 종류의 제목이나 미리보기 내용이 달라질 때 replace 가 필요하다.
 export function applyAdd(file: ApprovalFile, input: AddInput, now: Date): AddResult {
   const open = file.entries.find((e) => e.id === input.id && e.state === "open")

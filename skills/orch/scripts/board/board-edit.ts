@@ -24,7 +24,7 @@
 //   --drop 은 표에서 빠진 줄을 치우고 BOARD-PR-ROW <항목> dropped <줄 글> 을 낸다. 머지된 PR 이 걸린 줄과 표에 있는 줄은 거절한다
 // ignore 는 다른 세션 PR 연결 기록(lib/board/board-follow-state.ts)에서 그 PR 을 ignored 로 두고 BOARD-IGNORE <항목> PR #<N> 을 낸다. 이미 항목의 merged-pr 칸에 든 PR 이면 그 칸에서 빼고 줄 끝에 알린다. 단계 표시는 바꾸지 않는다.
 // 진입점의 --full 은 모든 줄도 낸다. 종료 코드: 0 성공, 1 거절, 2 사용법·설정 오류.
-import { realpathSync, statSync } from "node:fs"
+import { existsSync, realpathSync, statSync } from "node:fs"
 import { isAbsolute, relative, resolve, sep } from "node:path"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { clearUnmatched, unmatchedRecords, unmatchedLine, unmatchedResolved } from "../lib/board/board-unmatched.ts"
@@ -41,6 +41,7 @@ import { sortBoardItems } from "../../../../modules/work-board/priority.ts"
 import { fieldOf, itemObject, itemView, readBoardOrEmpty, type Item } from "../../../../modules/work-board/store.ts"
 import { createBoardIssue, featureRepoOf, noteBeforeBoardCreate, noteDeleting } from "../lib/board/issues.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
+import { closedToday } from "../lib/board/tidy-state.ts"
 import { otherBoardNotice } from "../lib/board/board-window.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { fullAsked } from "../lib/output.ts"
@@ -442,12 +443,29 @@ export async function main(argv: string[]): Promise<number> {
     }
     if (values.all && held.size && "op" in call && call.op.kind === "clear-done") call.op.except = [...held]
   }
+  // 오늘 아침 정리가 닫은 항목은 되돌릴 수 있게 다음 날까지 남긴다(orch board tidy undo)
+  let kept: string[] = []
+  if (verb === "del" && values.done && "op" in call && call.op.kind === "del-done") {
+    try {
+      const closed = new Set(closedToday(boardRepo(repo, file), new Date()))
+      kept = existsSync(file)
+        ? readBoard(file)
+            .filter((row) => row.status === "done" && closed.has(String(row.id)))
+            .map((row) => String(row.id))
+        : []
+    } catch (e) {
+      process.stderr.write(`오늘 정리가 닫은 항목을 확인하지 못해 지우지 않았다: ${(e as Error).message}\n`)
+      return 1
+    }
+    call.op.except = kept
+  }
   // 이슈를 연결한 항목은 지우기 전에 상태와 머지된 PR 을 이슈 기록에 남긴다. 틱 사이에 done 이 되고 바로 지운 항목도 루프가 완료로 닫는다(lib/board/issues.ts)
   if (verb === "del") {
     try {
       const repo = values.repo ?? process.cwd()
       const items = readBoard(boardPath(repo, values.board)) as Record<string, unknown>[]
-      for (const item of items.filter((row) => (values.done ? row.status === "done" : row.id === id) && typeof row.issue === "string" && row.issue)) await noteDeleting(repo, item)
+      for (const item of items.filter((row) => (values.done ? row.status === "done" && !kept.includes(String(row.id)) : row.id === id) && typeof row.issue === "string" && row.issue))
+        await noteDeleting(repo, item)
     } catch (e) {
       process.stderr.write(`경고: 이슈 기록에 지우는 항목의 상태를 남기지 못했다: ${(e as Error).message}\n`)
     }
@@ -508,6 +526,7 @@ export async function main(argv: string[]): Promise<number> {
     return 0
   }
   process.stderr.write(verb === "set" ? dropFlagAdvice(result.stderr) : result.stderr)
+  if (kept.length && result.code === 0) process.stderr.write(`오늘 아침 정리가 닫은 항목은 되돌릴 수 있게 내일까지 남긴다: ${kept.join(", ")}\n`)
   if (result.code === 0 && (verb === "add-step" || (verb === "step" && action === "text"))) noteAutoEnd(file, id, (JSON.parse(result.stdout) as View).number!)
   if (result.code !== 0) {
     const hint = createHint(verb, id, values.title, result.stderr)
