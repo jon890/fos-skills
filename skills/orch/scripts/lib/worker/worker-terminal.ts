@@ -14,6 +14,8 @@ export type LookupOptions = { states: readonly string[]; deadline?: number; cach
 type WorkerPage = { workers: Record<string, unknown>[]; scope: unknown; next: string | null }
 const PAGE_LIMIT = "100"
 const RUN_CONCURRENCY = 16
+// 어느 터미널과도 같지 않은 값. 찾는 대상 없이 끝까지 읽을 때 넣는다
+const NO_HANDLE = "\0"
 const TIMEOUT = Symbol("timeout")
 class QueryError extends Error {
   readonly timeout: boolean
@@ -132,18 +134,44 @@ class Scanner {
   }
 
   // 저장한 목록의 최근 dispatch 와 행 수가 그대로면 그 Run 은 다시 읽지 않는다.
-  // 확인에 실패하거나 빠진 행이 있을 수 있으면 false 라 호출자가 전체를 읽는다.
-  async cacheFresh(run: RunInfo, wanted: ReadonlySet<unknown>): Promise<boolean> {
+  // 확인에 실패하거나 빠진 행이 있을 수 있으면 null 이라 호출자가 전체를 읽는다.
+  async cachedRows(run: RunInfo, wanted: ReadonlySet<unknown>): Promise<Record<string, unknown>[] | null> {
     const rows = this.cache.read(run, wanted)
-    if (!rows) return false
+    if (!rows) return null
     try {
       const result = await this.orcaResult(["orchestration", "worker-list", "--run", run.id, "--limit", "1"])
       const probe = probeFromList(result, 1)
-      return probe !== null && decideProbe(rows, probe).use === "cache"
+      return probe !== null && decideProbe(rows, probe).use === "cache" ? rows : null
     } catch (error) {
       if (error instanceof QueryError && error.timeout) throw error
-      return false
+      return null
     }
+  }
+
+  // 모든 Run 의 worker 행에 있는 터미널 handle. 해제된 행도 넣어 전체 조회(APPROVAL_STATES)와 같은 답을 낸다.
+  async allHandles(): Promise<Set<string>> {
+    const ids = await this.runIds()
+    const handles = new Set<string>()
+    let next = 0
+    const work = async () => {
+      while (next < ids.length) {
+        const run = ids[next++]
+        let rows = await this.cachedRows(run, new Set())
+        if (!rows) {
+          rows = []
+          await this.scanWorkers(["--run", run.id], new Set([NO_HANDLE]), new Map(), undefined, rows)
+          this.cache.remember(run, rows)
+        }
+        this.runsRead++
+        for (const w of rows) {
+          for (const handle of [w.agentTerminalHandle, (w.resource as { terminalHandle?: unknown } | undefined)?.terminalHandle]) {
+            if (typeof handle === "string" && handle !== "") handles.add(handle)
+          }
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: RUN_CONCURRENCY }, work))
+    return handles
   }
 
   // Run 마다 worker-list --run 을 동시 RUN_CONCURRENCY 개까지 부른다. 대상을 모두 찾거나 하나라도 실패하면 바로 돌아온다.
@@ -167,7 +195,7 @@ class Scanner {
         while (running < RUN_CONCURRENCY && next < ids.length && !allFound()) {
           const run = ids[next++]
           running++
-          void this.cacheFresh(run, wanted).then(
+          void this.cachedRows(run, wanted).then(
             (fresh) => {
               if (settled) return
               if (fresh) {
@@ -241,4 +269,15 @@ export async function lookupWorkerTerminals(handles: string[], options: LookupOp
   )
   if (!rest.ok) return rest
   return { ok: true as const, found: new Map([...active.found, ...rest.found]) }
+}
+
+export async function allWorkerHandles(options: { deadline?: number } = {}) {
+  const scan = new Scanner(options)
+  try {
+    return { ok: true as const, handles: await scan.allHandles() }
+  } catch (error) {
+    // 하나가 실패하면 남은 조회를 새로 띄우지 않는다
+    scan.deadline = 0
+    return scan.failure(error)
+  }
 }

@@ -124,22 +124,18 @@ test("self: 터미널 변수가 없으면 worker 가 아니고, worker 목록에
   }
 })
 
-test("self --live 는 released 터미널을 읽지 않는다", async () => {
-  const f = fixture([{ stdout: workers() }])
+test("self 는 released 터미널까지 전체를 조회하고, self --live 는 만들어 둔 목록이 있으면 orca 를 부르지 않는다", async () => {
+  const old = process.env.ORCH_MACHINE_DIR
+  const f = fixture([{ args: ["run-list"], stdout: JSON.stringify({ ok: true, result: { runs: [{ id: "a" }] } }) }, { stdout: workers() }])
+  process.env.ORCH_MACHINE_DIR = join(f.root, "machine")
   try {
-    assert.equal((await f.run(["self", "--live"])).code, 0)
-    const states = f.fake.calls().flatMap((c) => c.argv.flatMap((a, i) => (a === "--terminal-state" ? [c.argv[i + 1]] : [])))
-    assert.ok(states.includes("active"))
-    assert.ok(!states.includes("released"))
-    const full = fixture([{ stdout: workers() }])
-    try {
-      await full.run(["self"])
-      const all = full.fake.calls().flatMap((c) => c.argv.flatMap((a, i) => (a === "--terminal-state" ? [c.argv[i + 1]] : [])))
-      assert.ok(all.includes("released"))
-    } finally {
-      full.clean()
-    }
+    for (let i = 0; i < 2; i++) assert.deepEqual(JSON.parse((await f.run(["self", "--live"])).out), { terminal: "term_c", worker: false, timeout: false })
+    assert.equal(f.fake.calls().filter((c) => c.argv.includes("run-list")).length, 1)
+    await f.run(["self"])
+    assert.ok(f.fake.calls().some((c) => c.argv.includes("released")))
   } finally {
+    if (old === undefined) delete process.env.ORCH_MACHINE_DIR
+    else process.env.ORCH_MACHINE_DIR = old
     f.clean()
   }
 })
