@@ -8,7 +8,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, realpat
 import { dirname, join } from "node:path"
 import { beforeEach, describe, test } from "node:test"
 import { recordHistory as recordHistoryImpl } from "../lib/launch/launch-history.ts"
-import { codexUsage, CREATOR } from "../../tests/fixtures/usage-limits.ts"
+import { claudeProfile, codexUsage, CREATOR } from "../../tests/fixtures/usage-limits.ts"
 import {
   CLAUDE,
   CODEX,
@@ -132,6 +132,54 @@ describe("리뷰 worker 준비", () => {
     const [work] = JSON.parse(readFileSync(join(proj, ".orch/state/work-assignments.json"), "utf8"))
     assert.equal(work.allocation.reason, "filtered")
     assert.deepEqual(work.allocation.shares, [{ ...codex, ratio: 1 }])
+  })
+
+  test("리뷰할 수 있는 제공자가 소진되면 구현 제공자의 한도가 남았어도 워크트리를 만들기 전에 멈춘다", async () => {
+    const gh = new MemoryGitHub()
+    gh.state.prs[5] = { headRefName: "feat/impl", url: "https://github.com/o/r/pull/5" }
+    const astra = { agent: "codex", model: "gpt-6.3-astra", effort: "medium" }
+    const opus = { agent: "claude", model: "claude-opus-5-6", effort: "high" }
+    recordHistory(proj, {
+      dispatch: "ctx_impl",
+      task: "task_impl",
+      run: null,
+      terminal: null,
+      at: "2026-11-20T00:00:00.000Z",
+      branch: "feat/impl",
+      worktree,
+      spec,
+      title: "구현",
+      ...astra,
+      row: "impl-explore",
+      retry_of: null,
+    })
+    reviewSpec(5)
+    appendFileSync(spec, "worker 선택: `claude` `claude-opus-5-6` effort `high`. 행: review. 이유: 다른 제공자.\n담당: `src/a.ts`\n## 할 일\n1. 검토한다\n")
+    env.GITHUB_MEMORY = join(tmp, "memory.json")
+    writeFileSync(env.GITHUB_MEMORY, JSON.stringify({ state: { prs: gh.state.prs } }))
+    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+    const row = {
+      id: "review",
+      default_candidate: opus,
+      distribution: "ready",
+      policy_version: "review",
+      candidates: [
+        { ...opus, rank: 1, ratio: 0.95 },
+        { ...astra, rank: null, ratio: 0.05 },
+      ],
+    }
+    writeFileSync(join(env.ORCH_MACHINE_DIR!, "routing-policy.json"), JSON.stringify({ recalculated_at: 1, catalog: [opus, astra], rows: [row] }))
+    env.ORCH_SYSTEM_CODEX_HOME = join(tmp, "codex-home")
+    codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 0)
+    state({
+      accounts: { codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } }, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) },
+      next_ids: ["ctx_1"],
+      dispatches: { ctx_1: shown("input_accepted") },
+    })
+    const r = await launch(["--repo", proj, "--name", "review-pr-5"], false)
+    assert.equal(r.code, 1, both(r))
+    assert.equal(existsSync(reviewWt), false, both(r))
+    assert.deepEqual(lines("orca orchestration worker-start"), [])
   })
 
   test("리뷰 PR 줄이 있으면 워크트리를 PR head 에 detached 로 두고 공유 저장소에 pr-N 브랜치를 만들지 않는다", async () => {

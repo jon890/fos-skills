@@ -1790,6 +1790,32 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   } catch {
     // 실행할 때 최초 배정 기록의 오류를 알리고 기본 선택을 쓴다.
   }
+  // 추첨에서 고를 수 있는 후보. 워크트리를 만들기 전의 한도 확인과 실제 추첨이 같은 계산을 쓴다
+  const unlaunchable: Candidate[] = []
+  const reviewRow = guardedPr !== null || rowId === "review" || rowId === "security-review"
+  const implementer = mayDraw && reviewRow ? (review?.agent ?? null) : null
+  const security = rowId === "security-review"
+  const risky = riskyWord(requestText)
+  const eligible = (worker: PolicyCandidate) =>
+    !unlaunchable.some((blocked) => sameCandidate(blocked, worker)) &&
+    !(risky && worker.agent === "grok") &&
+    (!reviewRow || (implementer !== null && (security ? worker.agent === "claude" : worker.agent !== implementer) && !belowFloor?.(worker)))
+  const tableFallback = (): PolicyCandidate | null => {
+    const worker =
+      reviewRow && implementer ? reviewerFor(implementer, table, belowFloor ? review!.floor : null, security ? rowId : "review") : tableCandidates.find((candidate) => candidate.agent !== "grok")
+    if (!worker) return null
+    if (worker.agent === "codex") {
+      // 카탈로그는 같은 계열과 effort에서 실행 가능한 최신 Codex 조합을 하나만 담는다.
+      return routingSnapshot?.catalog.find((candidate) => sameWorker({ ...worker, effort: canonicalEffort(worker.effort) }, candidate)) ?? null
+    }
+    return normalizePolicyCandidate(worker, [])
+  }
+  const fallback = (): PolicyCandidate | null => {
+    const worker = tableFallback()
+    return worker && unlaunchable.some((blocked) => sameCandidate(blocked, worker)) ? (policyRow?.candidates?.find(eligible) ?? null) : worker
+  }
+  const allocate = (skip: Parameters<typeof allocateRouting>[0]["skip"], draw: () => number) =>
+    allocateRouting({ requested, snapshot: routingSnapshot, row: policyRow, skip: baselineReason ?? skip, eligible, fallback, random: draw })
   const savedSelection = selectedFor(saved)
   const deferDecision = !a.preflight && (mayDraw || (!!savedSelection && !sameCandidate(savedSelection, requested)))
   const decide = (selected?: Candidate) => {
@@ -1798,9 +1824,19 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   const firstDecision = deferDecision ? null : decide(a.preflight ? selectedFor(saved) : undefined)
   let decided = firstDecision
+  // 신뢰를 기록한 hook 은 다음 판정에 나오지 않고, 기록하지 못한 hook 은 판정마다 나온다. 판정할 때마다 부르고 같은 줄은 한 번만 낸다
+  const reportedHooks = new Set<string>()
+  function reportHooks(decided: Decided) {
+    for (const notice of decided.notices) {
+      if (!notice.startsWith("HOOK-") || reportedHooks.has(notice)) continue
+      reportedHooks.add(notice)
+      out(notice)
+    }
+  }
   function reportDecision(decided: Decided): number | null {
     for (const warning of decided.warnings) err(`경고: ${warning}`)
-    for (const notice of decided.notices) out(notice)
+    reportHooks(decided)
+    for (const notice of decided.notices) if (!notice.startsWith("HOOK-")) out(notice)
     if (!decided.reject) return null
     const message = `거부: ${decided.reject.text}`
     if (short() && decided.notices.some((line) => line.startsWith("USAGE-LIMIT "))) out(message)
@@ -1874,23 +1910,31 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     if (decisionStop !== null) return decisionStop
     if (decided !== firstDecision && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) return 1
   } else if (deferDecision && !reusedTerminal) {
-    // 추첨은 워크트리를 만든 뒤에 한다. 어느 후보로도 띄울 수 없으면 번호와 워크트리를 남기지 않고 여기서 멈춘다(usage-limit 스펙 REQ3).
-    // 하나라도 띄울 수 있으면 이 결과는 버리고, 추첨으로 고른 조합의 한도를 뒤에서 다시 본다
+    // 추첨은 워크트리를 만든 뒤에 한다. 띄울 수 없는 후보를 뽑으면 번호와 워크트리만 남으므로 추첨에서 미리 빼고,
+    // 남는 후보가 없으면 여기서 멈춘다(usage-limit 스펙 REQ3). 뽑은 조합의 한도는 추첨 뒤에 다시 본다
     const before = [...passthru]
-    const candidates = [savedSelection ?? requested, ...(mayDraw ? (policyRow?.candidates ?? []) : [])]
-    let blocked: Decided | null = null
-    for (const candidate of candidates) {
-      const probe = decide(candidate)
-      // 신뢰를 기록한 hook 은 다음 판정에 다시 나오지 않으므로 여기서 알린다
-      for (const notice of probe.notices) if (notice.startsWith("HOOK-")) out(notice)
-      if (!probe.reject || probe.accountsChanged()) {
-        blocked = null
-        break
+    const isBlocked = (candidate: Candidate) => unlaunchable.some((one) => sameCandidate(one, candidate))
+    const checked: Candidate[] = []
+    let firstBlocked: Decided | null = null
+    let outcomes: Candidate[]
+    let added: boolean
+    do {
+      const allocation = allocate(undefined, () => 0)
+      outcomes = savedSelection ? [savedSelection] : allocation.kind === "weighted" ? allocation.shares : [allocation.selected]
+      added = false
+      for (const candidate of outcomes) {
+        if (checked.some((seen) => sameCandidate(seen, candidate))) continue
+        checked.push(candidate)
+        const probe = decide(candidate)
+        reportHooks(probe)
+        if (!probe.reject || probe.accountsChanged()) continue
+        firstBlocked ??= probe
+        unlaunchable.push(candidate)
+        added = true
       }
-      blocked ??= { ...probe, notices: probe.notices.filter((notice) => !notice.startsWith("HOOK-")) }
-    }
+    } while (added && !savedSelection)
+    if (firstBlocked && outcomes.every(isBlocked)) return reportDecision(firstBlocked)!
     passthru.splice(0, passthru.length, ...before)
-    if (blocked) return reportDecision(blocked)!
   }
   // --preflight 는 0~1-1 의 거부만 보고 끝낸다. 지시서, 워크트리, Orca 를 바꾸지 않는다(relaunch-worker 가 옛 worker 를 abandon 하기 전에 부른다)
   if (a.preflight) {
@@ -2038,22 +2082,6 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   try {
     if (branch && (!reusedTerminal || previous)) {
-      const reviewRow = reviewPr !== null || rowId === "review" || rowId === "security-review"
-      const implementer = mayDraw && reviewRow ? (review?.agent ?? null) : null
-      const security = rowId === "security-review"
-      const risky = riskyWord(specText)
-      const eligible = (worker: PolicyCandidate) =>
-        !(risky && worker.agent === "grok") && (!reviewRow || (implementer !== null && (security ? worker.agent === "claude" : worker.agent !== implementer) && !belowFloor?.(worker)))
-      const fallback = (): PolicyCandidate | null => {
-        const worker =
-          reviewRow && implementer ? reviewerFor(implementer, table, belowFloor ? review!.floor : null, security ? rowId : "review") : tableCandidates.find((candidate) => candidate.agent !== "grok")
-        if (!worker) return null
-        if (worker.agent === "codex") {
-          // 카탈로그는 같은 계열과 effort에서 실행 가능한 최신 Codex 조합을 하나만 담는다.
-          return routingSnapshot?.catalog.find((candidate) => sameWorker({ ...worker, effort: canonicalEffort(worker.effort) }, candidate)) ?? null
-        }
-        return normalizePolicyCandidate(worker, [])
-      }
       try {
         const claimed = await claimAssignment(
           repo,
@@ -2069,15 +2097,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
           },
           (input) => ({
             requested,
-            ...allocateRouting({
-              requested,
-              snapshot: routingSnapshot,
-              row: policyRow,
-              skip: baselineReason ?? (!input.bucket ? "input_unverified" : undefined),
-              eligible,
-              fallback,
-              random,
-            }),
+            ...allocate(!input.bucket ? "input_unverified" : undefined, random),
           }),
         )
         if (claimed === "pending") {
