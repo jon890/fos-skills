@@ -82,6 +82,7 @@ export const DOCTOR_NEXT: NextRule[] = [
   [/^STALE /, "아래 갱신 명령을 사용자에게 보인다"],
   [/^MISSING /, "플러그인을 갱신한다. 갱신 뒤에도 없으면 사용자에게 알린다. 그 단계는 건너뛰지 않는다"],
   [/^PLUGIN-PATH-MISSING /, "아래 줄을 사용자에게 보인다. 그 플러그인의 스킬과 명령이 빠져 있다"],
+  [/^CODEX-OUTDATED /, "아래 갱신 명령을 사용자에게 보인다. 갱신은 사용자가 한다"],
   [/^UNKNOWN-HOOK /, "파일 이름이 이벤트 이름인지 보고 고치거나 지운다. 진행은 막지 않는다"],
   [/^UNATTENDED /, "`orch relay --help` 를 먼저 읽고 시작한다"],
   [/^CLI-NOT-ON-PATH /, "아래 셸 설정을 사용자에게 알린다"],
