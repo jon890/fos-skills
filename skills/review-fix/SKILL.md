@@ -5,7 +5,7 @@ description: |
   "/review-fix", "리뷰 반영", "PR 리뷰 수정", "리뷰 댓글 처리", "봇 코멘트 반영" 같은 요청에 쓴다.
   남의 PR 에 리뷰를 새로 쓰고 등록하는 일은 이 스킬의 범위가 아니다. 방향이 반대다.
 metadata:
-  version: "0.11.0"
+  version: "0.11.1"
 ---
 
 # review-fix
