@@ -67,3 +67,42 @@ test("페이지 한도에서 원 PR의 관찰 기간까지 닿지 못하면 재�
     assert.equal(observeFollowUps("/tmp", [original], cutoff)[0]?.follow_up.state, "unavailable")
   })
 })
+
+test("조회에 실패한 기록은 한 시간이 지나야 다시 조회한다", () => {
+  const gh = new MemoryGitHub()
+  gh.state.repo.url = "https://github.com/o/r"
+  gh.state.rest[list] = []
+  const failed = (minutes: number) => ({ ...original, follow_up: { state: "unavailable" as const, checked_at: new Date(cutoff - minutes * 60_000).toISOString(), prs: [] } })
+  withGitHub(gh, () => {
+    assert.deepEqual(observeFollowUps("/tmp", [failed(59)], cutoff), [])
+    assert.equal(observeFollowUps("/tmp", [failed(60)], cutoff)[0]?.follow_up.state, "complete")
+  })
+})
+
+test("원 PR의 머지 커밋은 목록 응답에서 읽어 PR을 따로 조회하지 않는다", () => {
+  const gh = new MemoryGitHub()
+  gh.state.repo.url = "https://github.com/o/r"
+  gh.state.rest[list] = [{ number: 7, merged_at: original.merged_at, updated_at: original.merged_at, merge_commit_sha: oid, title: "기능", body: null }]
+  withGitHub(gh, () => {
+    const [update] = observeFollowUps("/tmp", [{ ...original, merge_sha: undefined }], cutoff)
+    assert.equal(update?.merge_sha, oid)
+    assert.equal(update?.follow_up.state, "complete")
+  })
+})
+
+test("상세 조회 한도에 걸려도 읽은 커밋을 남겨 다음 훑기가 이어서 끝내고, 읽은 PR은 다시 조회하지 않는다", () => {
+  const gh = new MemoryGitHub()
+  gh.state.repo.url = "https://github.com/o/r"
+  const at = new Date(cutoff).toISOString()
+  const numbers = Array.from({ length: 60 }, (_, i) => 100 + i)
+  gh.state.rest[list] = numbers.map((number) => ({ number, merged_at: at, updated_at: at, title: "기능", body: null }))
+  const commits = (number: number) => `repos/o/r/pulls/${number}/commits?per_page=100`
+  for (const number of numbers) gh.state.rest[commits(number)] = [[{ commit: { message: number === 100 ? `This reverts commit ${oid}.` : "기능을 더한다" } }]]
+  const corrections = new Map<number, string[]>()
+  withGitHub(gh, () => {
+    assert.deepEqual(observeFollowUps("/tmp", [original], cutoff, corrections), [])
+    assert.equal(corrections.size, 50)
+    for (const number of corrections.keys()) delete gh.state.rest[commits(number)]
+    assert.deepEqual(observeFollowUps("/tmp", [original], cutoff, corrections)[0]?.follow_up, { state: "complete", checked_at: at, prs: [100] })
+  })
+})

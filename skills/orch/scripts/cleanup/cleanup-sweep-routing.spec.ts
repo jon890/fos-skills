@@ -222,3 +222,20 @@ test("새 브랜치 없이 관찰을 보강하고 늦게 끝난 예전 조회는
   assert.equal(after[0].follow_up?.state, "complete")
   assert.deepEqual(after[0].dispatches, before.dispatches)
 })
+
+test("저장한 커밋 파일이 없어도 훑기가 파일을 만들고, 한 시간 뒤 훑기는 같은 후속 PR의 커밋을 다시 읽지 않는다", async () => {
+  f.history(launch())
+  await recordRouting(f.dir, 7, "merged")
+  const merged = Date.parse(f.rows()[0].merged_at!)
+  const at = new Date(merged + 3600_000).toISOString()
+  f.state.followUps = [{ number: 9, merged_at: at, updated_at: at, title: "기능", body: null }]
+  f.state.commits = [{ sha: "c", commit: { message: "Revert #7", committer: { date: at } } }]
+  f.save()
+  const commitReads = () => f.calls().filter((args) => args.some((arg) => arg.includes("/pulls/9/commits"))).length
+  await sweepRouting(f.dir, merged + 2 * 3600_000)
+  assert.deepEqual(f.rows()[0].follow_up?.prs, [9])
+  assert.equal(commitReads(), 1)
+  await sweepRouting(f.dir, merged + 4 * 3600_000)
+  assert.equal(f.rows()[0].follow_up?.checked_at, new Date(merged + 4 * 3600_000).toISOString())
+  assert.equal(commitReads(), 1)
+})

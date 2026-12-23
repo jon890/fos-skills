@@ -35,7 +35,7 @@ import { acquireLock, releaseLock } from "../coordinator/events.ts"
 import { apiTarget } from "../github/gh.ts"
 import { github, jsonResult } from "../github/port.ts"
 import type { Got } from "../github/types.ts"
-import { observeFollowUps, type FollowUp, type FollowUpUpdate } from "./routing-follow-up.ts"
+import { observeFollowUps, type Corrections, type FollowUp, type FollowUpUpdate } from "./routing-follow-up.ts"
 import { closedPrs, FIELDS, rateLimited } from "./closed-prs.ts"
 import { restoreFirstInput, unmeasured, workAssignments, workLineage, type InputSize } from "../launch/work-assignment.ts"
 import type { RoutingAllocation } from "./routing-allocation.ts"
@@ -242,6 +242,31 @@ export async function writeRoutingRecord(repo: string, record: RoutingRecord): P
     else rows[index] = record
     return true
   })
+}
+
+const CORRECTIONS_FILE = "routing-corrections.json"
+
+// 없거나 읽지 못하면 비어 있는 것으로 보고 다시 읽는다
+function readCorrections(repo: string): Corrections {
+  try {
+    const rows: unknown = JSON.parse(readFileSync(join(pathOf("state", repo), CORRECTIONS_FILE), "utf8"))
+    if (!object(rows)) return new Map()
+    return new Map(Object.entries(rows).flatMap(([pr, texts]) => (Array.isArray(texts) && texts.every((text) => typeof text === "string") ? [[Number(pr), texts] as const] : [])))
+  } catch {
+    return new Map()
+  }
+}
+
+// 처음 만들 때도 쓴다. 못 쓰면 다음 훑기가 다시 읽을 뿐이라 부르는 쪽은 실패를 넘긴다
+function writeCorrections(repo: string, corrections: Corrections): void {
+  const file = join(ensure("state", repo), CORRECTIONS_FILE)
+  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(temp, JSON.stringify(Object.fromEntries(corrections)) + "\n")
+    renameSync(temp, file)
+  } finally {
+    attempt(() => unlinkSync(temp))
+  }
 }
 
 export async function storeFollowUps(repo: string, updates: FollowUpUpdate[]): Promise<void> {
@@ -838,11 +863,15 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
   }
   try {
     const records = routingRecords(repo)
+    const corrections = readCorrections(repo)
+    const known = corrections.size
     const followUps = observeFollowUps(
       repo,
       records.filter((row) => row.outcome === "merged"),
       now,
+      corrections,
     )
+    if (corrections.size > known) attempt(() => writeCorrections(repo, corrections))
     await storeFollowUps(repo, followUps)
     const allHistory = launchHistory(repo)
     const history = allHistory.filter((row) => row.branch && ms(row.at) >= now - 30 * 86400_000)
