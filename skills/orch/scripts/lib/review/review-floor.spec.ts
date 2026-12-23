@@ -1,10 +1,9 @@
 // 4등급 구현의 리뷰에 Opus 5.6 high 를 받는 예외(이슈 #1372)
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { readSelectionTable } from "../accounts/limit-table.ts"
+import { MODEL_TABLE as table } from "../../core/model-table.ts"
 import { belowReviewFloor, reviewerFor, reviewFloorOf } from "./review-spec.ts"
 
-const table = readSelectionTable()
 const floorOf = (agent: string, model: string, effort: string) => reviewFloorOf([{ agent, model, effort, dispatch: "d" }], table)!
 
 test("Astra 가 만든 PR 은 Claude Opus 5.6 high 로 리뷰하고 띄우기의 등급 검사에서 거절되지 않는다", () => {

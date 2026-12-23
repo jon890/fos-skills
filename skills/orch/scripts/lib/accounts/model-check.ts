@@ -12,24 +12,19 @@
 // 검사하지 않는 경우: --agent 가 없으면 어느 쪽 모델인지 알 수 없다. --model 이 없으면 effort 가 어느 모델에 속하는지 몰라 effort 도 보지 않는다.
 
 import { readCodexModels, codexBin, type CodexModel, type WorkerHome } from "./model-generation.ts"
-import { limitRowOf, readSelectionTable } from "./limit-table.ts"
+import { MODEL_TABLE } from "../../core/model-table.ts"
+import { entryText, limitRowOf } from "./limit-table.ts"
 
 export type LaunchSettings = { agent: string | null; model: string | null; effort: string | null }
 export type ModelCheck = { reject: string | null; warnings: string[] }
 
-// 대체 후보는 agent-selection.md 「사용 한도에 걸렸을 때」 표의 「같은 등급 대응」 칸이다. 같은 계열이면 세대가 달라도 그 줄을 쓴다.
-// 표를 읽지 못하거나 줄이 없으면 안내 줄을 붙이지 않는다
-function suggestion(settings: LaunchSettings, table: string | null): string {
-  let cell: string | null = null
-  try {
-    cell = limitRowOf(table ?? readSelectionTable(), settings)?.cell ?? null
-  } catch {
-    /* 표를 읽지 못하면 안내를 빼고 거절 사유만 낸다 */
-  }
-  return cell ? `\n같은 등급 대체 모델: ${cell} — agent-selection.md 의 한도 표를 확인한다` : ""
+// 대체 후보는 한도 대체 표의 같은 등급 대응이다. 같은 계열이면 세대가 달라도 그 줄을 쓴다. 줄이 없으면 안내 줄을 붙이지 않는다
+function suggestion(settings: LaunchSettings): string {
+  const row = limitRowOf(MODEL_TABLE, settings)
+  return row ? `\n같은 등급 대체 모델: ${row.same.map(entryText).join(", ")}. 전체 표는 orch routing models --limits` : ""
 }
 
-function checkCodex(settings: LaunchSettings, table: string | null, worker?: WorkerHome): ModelCheck {
+function checkCodex(settings: LaunchSettings, worker?: WorkerHome): ModelCheck {
   const bin = codexBin()
   const list = readCodexModels(bin, worker)
   if (list.failure !== null) return { reject: null, warnings: [`${bin} debug models ${list.failure}라 --model, --effort 를 검사하지 못했다`] }
@@ -41,20 +36,20 @@ function checkCodex(settings: LaunchSettings, table: string | null, worker?: Wor
     .join("\n")
   const model = models.find((m) => m.slug === settings.model)
   if (!model) {
-    return { reject: `MODEL-UNAVAILABLE ${settings.model} ${settings.effort || "기본"}${suggestion(settings, table)}\n쓸 수 있는 모델과 effort:\n${available}`, warnings: [] }
+    return { reject: `MODEL-UNAVAILABLE ${settings.model} ${settings.effort || "기본"}${suggestion(settings)}\n쓸 수 있는 모델과 effort:\n${available}`, warnings: [] }
   }
   if (settings.effort && !model.efforts.includes(settings.effort)) {
     return {
-      reject: `EFFORT-UNAVAILABLE ${settings.model} ${settings.effort}${suggestion(settings, table)}\n${settings.model} 의 effort: ${model.efforts.join(", ")}\n쓸 수 있는 모델과 effort:\n${available}`,
+      reject: `EFFORT-UNAVAILABLE ${settings.model} ${settings.effort}${suggestion(settings)}\n${settings.model} 의 effort: ${model.efforts.join(", ")}\n쓸 수 있는 모델과 effort:\n${available}`,
       warnings: [],
     }
   }
   return { reject: null, warnings: [] }
 }
 
-export function checkLaunchSettings(settings: LaunchSettings, table: string | null = null, worker?: WorkerHome): ModelCheck {
+export function checkLaunchSettings(settings: LaunchSettings, worker?: WorkerHome): ModelCheck {
   if (!settings.agent || !settings.model) return { reject: null, warnings: [] }
-  if (settings.agent === "codex") return checkCodex(settings, table, worker)
+  if (settings.agent === "codex") return checkCodex(settings, worker)
   if (settings.agent === "claude") {
     return { reject: null, warnings: ["claude 는 모델 목록을 조회하는 명령이 없어 --model, --effort 를 검사하지 않는다"] }
   }

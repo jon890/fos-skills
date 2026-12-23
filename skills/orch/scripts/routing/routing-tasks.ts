@@ -15,7 +15,7 @@ import { join } from "node:path"
 import { expandArgs } from "../lib/args.ts"
 import { routingRecords, type RoutingRecord } from "../lib/usage/routing-log.ts"
 import { reportable } from "../lib/usage/routing-report.ts"
-import { readModelPrices } from "../lib/usage/model-prices.ts"
+import { modelPrices } from "../lib/usage/model-prices.ts"
 import { codexTokenFactor } from "../lib/usage/codex-token-factor.ts"
 import { pathOf } from "../lib/paths.ts"
 import { mainCheckout } from "../lib/git.ts"
@@ -23,7 +23,7 @@ import { real } from "../lib/fs.ts"
 import { canonicalModel } from "../core/model-names.ts"
 import { NO_TOKENS, recordCost, recordTokens } from "../core/task-cost.ts"
 import { renderHelp } from "../lib/help/format.ts"
-import { ROUTING_TASKS } from "../lib/help/tools.ts"
+import { ROUTING_TASKS } from "../lib/help/routing.ts"
 
 const USAGE = "orch routing tasks [--repo DIR]... [--since YYYY-MM-DD] [--json]"
 const options = { repo: { type: "string", multiple: true }, since: { type: "string" }, json: { type: "boolean" }, help: { type: "boolean", short: "h" } } as const
@@ -55,7 +55,7 @@ export function main(argv: string[]): number {
       const previous = records.get(key)
       if (!previous || (previous.outcome !== "merged" && record.outcome === "merged")) records.set(key, record)
     }
-  const prices = readModelPrices()
+  const prices = modelPrices()
   const factor = codexTokenFactor(repos[0])
   const all = [...records.values()]
   const ended = (r: RoutingRecord) => r.merged_at ?? r.closed_at!

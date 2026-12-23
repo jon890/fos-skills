@@ -183,7 +183,7 @@
 
 이 절은 orch 개편 뒤의 구조다([ADR-009](adr/009-orch-event-handlers.md), [ADR-040](adr/040-orch-typescript-runtime.md)).
 머지 순서 파일(`state/order.json`), 뒤처진 draft 의 base 합치기(`pipeline.update_behind_drafts`), 문서 PR 바로 머지, 배포 묶기, `ci-missing` 은 아직 구현하지 않았다. 뒤처진 PR 의 base 합치기는 `pipeline.refresh_slots`([ADR-020](adr/020-orch-loop-refresh.md)), 머지할 수 있는 PR 을 머지 큐에 거는 자동 머지는 `queue.auto_merge`([ADR-016](adr/016-orch-auto-merge.md))로 켠다.
-이 문서의 그 부분은 설계이고, 지금 동작은 `skills/orch/SKILL.md` 와 `skills/orch/references/` 가 소유한다.
+이 문서의 그 부분은 설계이고, 지금 동작은 `skills/orch/SKILL.md` 와 `orch` 의 도움말이 소유한다.
 이벤트의 시점은 [orch 이벤트 흐름](features/orch/orch-events/flow.md), 핸들러 입력은 [data-schema.md](data-schema.md) 가, 설정 키는 `skills/orch/scripts/core/config-keys.ts` 와 `config-details.ts` 가 소유한다.
 
 ### 사용자 결정 (2026-10-24)
@@ -306,10 +306,10 @@ orch 명령은 보드 편집 명령을 띄우지 않고 `store.ts` 의 함수를
 | 문서 | 소유하는 것 | 두지 않는 것 |
 | --- | --- | --- |
 | `skills/orch/SKILL.md` | 단계, 끝나는 조건, 사용자에게 물을 것, 하지 않을 것 | 옵션 설명, 스크립트 동작 |
-| `skills/orch/references/<단계>.md` | CLI 를 실행해도 알 수 없는 것. 명령 전에 모르면 잘못 행동하는 규칙, 사용자에게 알릴 것, 스크립트가 다루지 않는 수동 경로 | 머리 주석의 반복, 모델 행동 관측을 이유로 단 문장 |
 | `skills/orch/templates/hook.ts`, `overlay.md`, `repo-script.md` | 저장소가 복사해 채우는 양식과 안내 주석. 이벤트를 고르는 법과 핸들러 예시, 오버레이에 적을 것 | 입력 필드 표. `lib/coordinator/events.ts` 머리 주석이 소유한다 |
 | `--help`(원본 `scripts/lib/help/`) | 용도 한 줄, 사용법, 옵션의 뜻과 기본값, 종료 코드, 묶음마다의 안내(승인 순서, Run 고르기, 저장소 설정), 용어 | 내부 동작 |
 | 명령 출력 | 판정 줄과, 이어서 할 일이 있으면 `다음: <할 일>`(`scripts/lib/help/next.ts`) | 사용법 전체 |
+| `skills/orch/scripts/core/model-table.ts` | 모델의 행과 후보, 등급, 한도 대체, 단가의 값과 근거, 고치는 법. `orch routing models` 가 보여 준다 | 모델을 고르는 규칙. `orch routing models --help` 가 소유한다 |
 | 스크립트 머리 주석 | 판정과 내부 동작. 도움말을 옮기지 않은 묶음은 사용법, 옵션, 종료 코드도 | 다른 스크립트의 동작, 도움말의 사본 |
 | `skills/orch/templates/independent-review.md` | worker 가 준비됨 전에 독립 리뷰를 돌리는 순서, 리뷰어에게 줄 글, PR 본문의 절 | 돌릴지와 재리뷰 기준. `spec-common.md` 가 소유한다 |
 | `skills/orch/templates/spec-common.md` | 모든 worker 에게 같은 규칙의 유일한 원본. 저장소에 복사하지 않고 띄울 때 `lib/spec/common-document.ts` 가 합친다. `{{...}}` 는 `worker.common` 설정으로 채우는 값만 | Run 마다 바뀌는 값, 허락. 허락은 지시서 머리의 `permissions` 가 소유한다(옛 줄 형식은 `허락:` 줄) |

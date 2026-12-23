@@ -25,6 +25,7 @@ import { createCoordinatorReader } from "./coordinator-tokens.ts"
 import { claudeProjectName } from "./tokens-claude.ts"
 import { createSessionFileReader } from "./session-files.ts"
 import type { RoutingRecord } from "./routing-log.ts"
+import { claude, codex, type ModelTable } from "../../core/model-table.ts"
 import type { Prices } from "../../core/task-cost.ts"
 import { fixtureReason, writeTaskCardFixtures } from "../../../tests/helpers/dashboard-task-card-fixture.ts"
 
@@ -32,7 +33,11 @@ const KEYS = ["HOME", "ORCH_DIR", "ORCH_DASHBOARD_REPOS", "CLAUDE_CONFIG_DIR", "
 let dir: string, a: string, b: string, empty: string, saved: Record<string, string | undefined>
 const NOW = Date.parse("2026-12-12T03:00:00Z")
 const prices: Prices = new Map([["claude-opus-5-5", { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 }]])
-const TABLE = "## 모델\n\n| id | 성격 | 후보 | 기준 |\n| --- | --- | --- | --- |\n| `impl-planned` | 구현 | `claude` `claude-opus-5-5` `medium` / `codex` `gpt-6.2-sol` `기본` | 아무거나 |\n"
+const TABLE: ModelTable = {
+  rows: [{ id: "impl-planned", work: "구현", candidates: [claude("claude-opus-5-5", "medium"), codex("gpt-6.2-sol", "기본")], basis: "아무거나" }],
+  grades: [],
+  limits: [],
+}
 const opus = { agent: "claude", model: "claude-opus-5-5", effort: "medium" }
 const M = (input: number, cache_read = 0) => ({ input, output: 0, cache_read, cache_write: 0 })
 

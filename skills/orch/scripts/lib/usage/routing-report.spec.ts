@@ -8,7 +8,7 @@ import { throughEntry } from "../../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { main as routingReport } from "../../routing/routing-report.ts"
 import { canonicalModel, reportRows, UNKNOWN_SOURCE } from "./routing-report.ts"
-import { readModelPrices } from "./model-prices.ts"
+import { modelPrices } from "./model-prices.ts"
 import type { RoutingRecord } from "./routing-log.ts"
 
 let dir: string
@@ -108,7 +108,7 @@ test("품질은 PR을 연 모델에, 재시도 비율만 시각상 첫 모델에
   const r = record(1)
   const first = { ...r.dispatches[0], effective: opus, row: "hard-design", opened_pr: false }
   r.dispatches = [{ ...r.dispatches[0], at: "2026-11-06T01:00:00Z", dispatch: "retry", retry_of: "d1" }, first]
-  const rows = reportRows([r, record(2)], readModelPrices())
+  const rows = reportRows([r, record(2)], modelPrices())
   const a = rows.find((row) => row.model === sol.model)!
   const b = rows.find((row) => row.model === opus.model)!
   assert.equal(a.samples, 2)
@@ -122,12 +122,12 @@ test("품질은 PR을 연 모델에, 재시도 비율만 시각상 첫 모델에
 })
 
 test("단가표의 모델 id를 읽고 표에 없는 모델과 단가표 부재는 비용을 비운다", async () => {
-  const prices = readModelPrices()
+  const prices = modelPrices()
   assert.deepEqual(prices.get("gpt-6.1-sol"), { input: 2, output: 10, cache_read: 0.1, cache_write: null })
   const r = record(1)
   r.dispatches[0].effective = { ...sol, model: "unknown" }
   assert.equal(reportRows([r], prices)[0].estimated_cost_usd_median, null)
-  assert.equal(reportRows([record(1)], readModelPrices(join(dir, "missing")))[0].estimated_cost_usd_median, null)
+  assert.equal(reportRows([record(1)], modelPrices([]))[0].estimated_cost_usd_median, null)
   const unknownRepo = repo("unknown", [r])
   const full = await cli(["--repo", unknownRepo, "--full"])
   assert.equal(full.status, 0, full.stderr)
@@ -137,17 +137,14 @@ test("단가표의 모델 id를 읽고 표에 없는 모델과 단가표 부재�
     .split("|")
     .map((cell) => cell.trim())
   assert.equal(full.stdout.trim().split("\n")[2].split("|")[head.indexOf("비용 추정 중앙($)")].trim(), "")
-  const table = join(dir, "prices.md")
-  writeFileSync(table, "## 단가\n| 모델 id | 입력 | 출력 | 캐시 읽기 | 캐시 쓰기 |\n| --- | --- | --- | --- | --- |\n| `gpt-6.1-sol` | 3 | 15 | 0.15 | - |\n")
-  assert.equal(reportRows([record(1)], readModelPrices(table))[0].estimated_cost_usd_median, 4.575)
-  writeFileSync(table, "깨진 표")
-  assert.equal(readModelPrices(table).size, 0)
+  const other = modelPrices([{ model: "gpt-6.1-sol", input: 3, output: 15, cache_read: 0.15, cache_write: null, checked: "2026-12-23", source: "테스트" }])
+  assert.equal(reportRows([record(1)], other)[0].estimated_cost_usd_median, 4.575)
 })
 
 test("Claude 캐시 읽기와 5분 쓰기 배수를 쓴다", () => {
   const r = record(1, { tokens: { input: 1_000_000, output: 100_000, cache_read: 1_000_000, cache_write: 1_000_000 } })
   r.dispatches[0].effective = opus
-  assert.equal(reportRows([r], readModelPrices())[0].estimated_cost_usd_median, 11.2)
+  assert.equal(reportRows([r], modelPrices())[0].estimated_cost_usd_median, 11.2)
 })
 
 test("깨진 줄과 잘못된 집계 필드를 경고하고 뒤의 정상 줄을 읽으며 원본은 바꾸지 않는다", async () => {
@@ -177,10 +174,10 @@ test("종료일 필터는 UTC 경계를 포함하고 중복 저장소·PR을 중
 
 test("10건부터 표본 적음 표시를 없애며 누락 effective는 요청 모델로 대체하지 않는다", () => {
   const rows = Array.from({ length: 10 }, (_, n) => record(n))
-  assert.equal(reportRows(rows, readModelPrices())[0].small_sample, false)
+  assert.equal(reportRows(rows, modelPrices())[0].small_sample, false)
   const r = record(1)
   r.dispatches[0].effective = null
-  const row = reportRows([r], readModelPrices())[0]
+  const row = reportRows([r], modelPrices())[0]
   assert.equal(row.model, null)
   assert.equal(row.estimated_cost_usd_median, null)
 })
@@ -200,7 +197,7 @@ test("없는 폴더와 기록 파일마다 경고하며 빈 JSON을 내고 읽�
 
 test("Codex 캐시 쓰기는 단가가 - 라 더하지 않고 캐시 읽기 단가가 빈 모델의 비용은 비운다", () => {
   const r = record(1, { tokens: { input: 0, output: 0, cache_read: 0, cache_write: 1_000_000 } })
-  assert.equal(reportRows([r], readModelPrices())[0].estimated_cost_usd_median, 0)
+  assert.equal(reportRows([r], modelPrices())[0].estimated_cost_usd_median, 0)
   r.dispatches[0].effective = { ...sol, model: "future" }
   r.tokens!.cache_read = 1
   assert.equal(reportRows([r], new Map([["future", { input: 1, output: 5, cache_read: undefined, cache_write: null }]]))[0].estimated_cost_usd_median, null)
@@ -211,7 +208,7 @@ test("PR을 연 뒤 붙은 후속 dispatch는 다시 띄운 PR로 세지 않는�
     const r = record(1)
     const opener = r.dispatches[0]
     r.dispatches = [{ ...opener, dispatch: "follow-up", at: "2026-11-06T01:00:00Z", opened_pr: false, retry_of }, opener]
-    const row = reportRows([r], readModelPrices())[0]
+    const row = reportRows([r], modelPrices())[0]
     assert.equal(row.samples, 1)
     assert.equal(row.first_dispatch_samples, 1)
     assert.equal(row.retried_pr_ratio, 0)
@@ -232,7 +229,7 @@ test("JSON과 전체 표 출력을 함께 고르면 진입점에서 사용법 �
 })
 
 test("계열 이름 기록은 정식 id 로 합치고 단가표에 없는 옛 세대는 같은 계열 단가로 추정하지 않는다", () => {
-  const prices = readModelPrices()
+  const prices = modelPrices()
   assert.equal(canonicalModel("opus"), "claude-opus-5-5")
   assert.equal(canonicalModel("fable"), "claude-fable-5-2")
   const short = record(1)
@@ -261,7 +258,7 @@ test("첫 리뷰는 출처마다 따로 세고 되돌림·멈춤 평균을 낸�
     ],
   })
   const b = record(2, { first_review: { P1: 1, P2: 1 }, returned: 0, stopped: 0 })
-  const row = reportRows([a, b], readModelPrices())[0]
+  const row = reportRows([a, b], modelPrices())[0]
   assert.deepEqual(Object.keys(row.first_review).sort(), ["codex[bot]", "reviewer", UNKNOWN_SOURCE].sort())
   assert.equal(row.first_review["codex[bot]"].means.P1, 1)
   assert.equal(row.first_review.reviewer.means.P2, 3)

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync } from "node:fs"
+import { mkdirSync } from "node:fs"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { join } from "node:path"
 import { describe } from "node:test"
@@ -19,9 +19,9 @@ import {
   workerCodexHome,
   type CodexModel,
 } from "./model-generation.ts"
-import { limitRowOf } from "./limit-table.ts"
+import { MODEL_ROWS, MODEL_TABLE } from "../../core/model-table.ts"
+import { entryText, limitRowOf } from "./limit-table.ts"
 
-const TABLE = readFileSync(join(import.meta.dirname, "..", "..", "..", "references", "agent-selection.md"), "utf8")
 const model = (slug: string, description = "Current model.", efforts = ["low", "medium", "high"], visibility = "list"): CodexModel => ({ slug, visibility, description, efforts })
 
 // 2026-11-20 이 머신의 `codex debug models`(Codex CLI 0.166.0) 가운데 표에 닿는 것
@@ -105,12 +105,12 @@ describe("띄울 세대", () => {
 
 describe("낡은 표 행", () => {
   test("지금 표는 오늘 목록의 최신 세대라 낡은 행이 없다", () => {
-    assert.deepEqual(staleRows(TABLE, TODAY), [])
+    assert.deepEqual(staleRows(MODEL_ROWS, TODAY), [])
   })
 
   test("표의 모델보다 높은 같은 계열의 현재 세대가 나오면 그 행을 낸다. 한도 표와 산문은 보지 않는다", () => {
     const next = [...TODAY, model("gpt-6.3-sol", "Fast, go-to model."), model("gpt-6.3-astra", "Most capable.")]
-    const rows = staleRows(TABLE, next)
+    const rows = staleRows(MODEL_ROWS, next)
     assert.ok(rows.some((r) => r.row === "impl-explore" && r.from === "gpt-6.2-sol" && r.to === "gpt-6.3-sol"))
     assert.ok(rows.every((r) => /^[a-z-]+$/.test(r.row)))
     // 한 행에 같은 바꿈은 한 번이다(review 행은 Codex 칸 하나)
@@ -120,27 +120,16 @@ describe("낡은 표 행", () => {
   test("현재 세대가 그 effort 를 지원하지 않으면 그 행은 내지 않는다. 띄울 때의 판정과 같다", () => {
     // 6.3 은 medium 만, 6.2 는 low 와 medium 을 지원한다
     const list = [model("gpt-6.3-sol", "New.", ["medium"]), model("gpt-6.2-sol", "Current.", ["low", "medium"])]
-    const rows = staleRows(TABLE, list)
+    const rows = staleRows(MODEL_ROWS, list)
     assert.ok(rows.some((r) => r.row === "impl-explore"))
     assert.ok(!rows.some((r) => r.row === "small-fix"))
     assert.equal(codexGeneration("gpt-6.2-sol", "low", list)?.to, "gpt-6.2-sol")
     assert.equal(codexGeneration("gpt-6.2-sol", "medium", list)?.to, "gpt-6.3-sol")
   })
 
-  test("기본 브랜치에 남은 옛 등급 표(5칸)도 새 후보 표와 같은 행을 낸다", () => {
-    const old = [
-      "## 모델",
-      "| id | 성격 | 등급 | 행의 effort | 등급의 두 모델과 effort |",
-      "| --- | --- | --- | --- | --- |",
-      "| `impl-explore` | 탐색 | `opus` | `medium` | `gpt-6.2-sol` `medium` / `claude-opus-5-5` `medium` |",
-    ].join("\n")
-    const next = [...TODAY, model("gpt-6.3-sol", "Fast, go-to model.")]
-    assert.deepEqual(staleRows(old, next), [{ row: "impl-explore", from: "gpt-6.2-sol", to: "gpt-6.3-sol" }])
-  })
-
   test("Previous generation 으로 표시된 더 높은 세대로는 올리지 않는다", () => {
     const list = [model("gpt-6.4-sol", "Current.", ["medium"]), model("gpt-6.3-sol", "Previous generation model.", ["low"]), model("gpt-6.2-sol", "Previous generation model.", ["low", "medium"])]
-    const rows = staleRows(TABLE, list)
+    const rows = staleRows(MODEL_ROWS, list)
     assert.ok(!rows.some((r) => r.row === "small-fix"))
     assert.ok(rows.some((r) => r.row === "impl-explore" && r.to === "gpt-6.4-sol"))
   })
@@ -240,12 +229,13 @@ describe("직접 고른 옛 세대", () => {
 })
 
 describe("한도 표의 대체 후보", () => {
-  test("지금 표의 sol 은 medium·high 가 Opus, low 가 Sonnet 을 Grok 보다 먼저 보고 옛 sol 은 같은 계열 줄로 찾는다", () => {
-    assert.equal(limitRowOf(TABLE, { model: "gpt-6.2-sol", effort: "high" })?.cell, "Claude Opus 5.6, `grok` `grok-4.7` `high`")
-    assert.equal(limitRowOf(TABLE, { model: "gpt-6.2-sol", effort: "medium" })?.cell, "Claude Sonnet 5.6 `high`, `grok` `grok-4.7` `high`")
-    assert.equal(limitRowOf(TABLE, { model: "gpt-6.2-sol", effort: "low" })?.cell, "Claude Sonnet 5.6, `grok` `grok-4.7` `high`")
-    assert.equal(limitRowOf(TABLE, { model: "gpt-6.1-sol", effort: "low" })?.cell, "Claude Sonnet 5.6, `grok` `grok-4.7` `high`")
-    assert.doesNotMatch(TABLE.split("### 사용 한도에 걸렸을 때")[1].split("###")[0], /gpt-6\.1-sol|`gpt-6-sol`/)
-    assert.match(limitRowOf(TABLE, { model: "claude-fable-5-2", effort: null })?.cell ?? "", /`gpt-6\.3-astra`/)
+  test("지금 표의 sol 은 medium 과 low 가 Sonnet, high 가 Opus 를 Grok 보다 먼저 보고 옛 sol 은 같은 계열 줄로 찾는다", () => {
+    const same = (model: string, effort: string | null) => limitRowOf(MODEL_TABLE, { model, effort })?.same.map(entryText)
+    assert.deepEqual(same("gpt-6.2-sol", "high"), ["claude claude-opus-5-6", "grok grok-4.7 high"])
+    assert.deepEqual(same("gpt-6.2-sol", "medium"), ["claude claude-sonnet-5-6 high", "grok grok-4.7 high"])
+    assert.deepEqual(same("gpt-6.2-sol", "low"), ["claude claude-sonnet-5-6", "grok grok-4.7 high"])
+    assert.deepEqual(same("gpt-6.1-sol", "low"), ["claude claude-sonnet-5-6", "grok grok-4.7 high"])
+    assert.ok(!MODEL_TABLE.limits.some((row) => ["gpt-6.1-sol", "gpt-6-sol"].includes(row.from.model)))
+    assert.equal(same("claude-fable-5-2", null)?.[0], "codex gpt-6.3-astra medium")
   })
 })

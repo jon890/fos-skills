@@ -1,6 +1,6 @@
 # worker 모델 선택 기술 설계
 
-[기능 스펙](spec.md)의 설계다. 후보와 등급은 코드가 [agent-selection.md](../../../../skills/orch/references/agent-selection.md)의 표를 직접 읽는다.
+[기능 스펙](spec.md)의 설계다. 후보와 등급의 값은 코드의 [model-table.ts](../../../../skills/orch/scripts/core/model-table.ts)에 있다.
 
 ## 요구사항 연결
 
@@ -28,7 +28,7 @@
 | [model-watch.ts](../../../../skills/orch/scripts/loop/model-watch.ts) | 하루 한 번 감지하고 알린다. 표를 고치지 않는다 |
 | [commit-check.ts](../../../../skills/orch/scripts/lib/launch/commit-check.ts), [dispatch.mjs](../../../../skills/orch/githooks/dispatch.mjs) | 훅을 걸고, 검사기와 저장소의 원래 훅을 차례로 부른다 |
 
-- 선택 검사는 `--lint-ack` 으로 넘기지 못한다. 표를 읽지 못하면 새 실행을 막는다.
+- 선택 검사는 `--lint-ack` 으로 넘기지 못한다.
 - 같은 Task 를 다시 띄울 때도 `launch-worker` 를 쓴다. `worker-start --task` 를 직접 부르면 선택 검사와 이력을 거치지 않는다.
 - 떠 있는 worker 의 이어하기는 옛 지시서 형식을 받는다. 조합이 바뀐 재시도는 새 규칙을 따른다.
 

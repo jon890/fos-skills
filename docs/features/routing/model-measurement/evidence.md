@@ -51,7 +51,7 @@
 ## 지시서의 선택
 
 같은 기간 지시서 가운데 `worker 선택:` 줄이 있는 77건에서 Opus high 가 64건(83%)이다. 다음은 Sonnet medium 8건, Opus medium 3건이다.
-지침([agent-selection.md](../../../../skills/orch/references/agent-selection.md) 「모델」 표)은 Opus 를 `medium` 에서 시작하라고 적고 있다.
+지침(모델 표)은 Opus 를 `medium` 에서 시작하라고 적고 있다.
 
 ## 읽은 것
 
@@ -124,7 +124,7 @@
 - 우리 실측: Opus high 는 크기 C 에서 준비 1.6시간, 비용 $31.8 이었고 medium 은 0.7시간, $13.9 였다(표 3). 준비와 비용이 두 배 남짓인데 품질 개선 신호가 없었다.
 - 우리 실측 Sonnet medium: fos-skills 저장소의 2026-11-05 이후 Sonnet medium `impl-explore` 13건은 첫 리뷰 P2 평균 1.15 다. 같은 기간 sol medium 14건은 0.42 다(코디네이터 정리). 이 수치는 Sonnet 구현을 `high` 로 올리는 근거 가운데 하나다. 표본이 작아 방향만 본다.
 - 한계: 같은 계획을 medium 과 high 로 구현해 비교한 직접 측정은 찾지 못했다. effort 이름은 제공자와 세대마다 뜻이 달라 Opus medium 과 sol medium 은 같은 양이 아니다(OpenAI 모델 안내 https://learn.chatgpt.com/docs/models). 저장소 하나, 표본이 작다.
-- 결정: 계획을 마친 구현(`impl-planned`, `impl-explore`)에서 Opus 5.5 와 sol 은 `medium` 을 넘기지 않는다. Sonnet 5.5 는 `high` 가 기본이다. 실패하면 sol 과 Opus 는 effort 를 올리지 않고 모델을 바꾼다. Sonnet 의 medium 과 high 는 실측 기록(`routing-log.jsonl`)이 쌓이면 다시 본다. 집계 방법은 [실측 기록](../../../../skills/orch/references/agent-selection.md#실측-기록) 절이다.
+- 결정: 계획을 마친 구현(`impl-planned`, `impl-explore`)에서 Opus 5.5 와 sol 은 `medium` 을 넘기지 않는다. Sonnet 5.5 는 `high` 가 기본이다. 실패하면 sol 과 Opus 는 effort 를 올리지 않고 모델을 바꾼다. Sonnet 의 medium 과 high 는 실측 기록(`routing-log.jsonl`)이 쌓이면 다시 본다. 집계는 `orch routing report` 로 한다.
 
 ## 2026-11-10 Claude Fable 5.2 (실험 전 수치)
 
@@ -141,7 +141,7 @@
 
 ## 2026-11-12 Fable 5.2 실험 결과
 
-2026-11-12 에는 Fable 5.2 를 큰 구조 정리에만 후보로 두고 설계는 Opus·sol 에 맡기기로 했다. 현재 선택 규칙은 [모델 표](../../../../skills/orch/references/agent-selection.md#모델) 가 소유한다.
+2026-11-12 에는 Fable 5.2 를 큰 구조 정리에만 후보로 두고 설계는 Opus·sol 에 맡기기로 했다. 현재 선택 규칙은 [모델 표](../../../../skills/orch/scripts/core/model-table.ts)와 `orch routing models --help` 가 소유한다.
 
 다섯 건을 코디네이터가 보드와 PR 에서 모았다. 모두 `high` 다. 표본이 작아 방향만 본다.
 
@@ -163,9 +163,9 @@
 
 ## 지침에서 옮긴 모델 조사와 제외 근거
 
-기존 모델 선택 지침에 있던 조사 기록을 보존한다. 현재 선택 규칙은 [agent-selection.md](../../../../skills/orch/references/agent-selection.md) 가 소유한다.
+기존 모델 선택 지침에 있던 조사 기록을 보존한다. 현재 선택 규칙은 [모델 표](../../../../skills/orch/scripts/core/model-table.ts)와 `orch routing models --help` 가 소유한다.
 
-`gpt-6-astra` 는 worker 와 하위 에이전트의 기본 후보에 넣지 않는다. 가격 대비 효과가 낮아서다(사용자 결정 2026-10-30). Claude Fable 5.2 는 2026-11-10 에 기본 후보에서 뺐다가 실험 뒤 큰 구조 정리에만 후보로 올렸다(사용자 결정 2026-11-12, [현재 Fable 선택](../../../../skills/orch/references/agent-selection.md#모델)). 가장 어려운 작업도 Claude Opus 5.5 나 `gpt-6.1-sol` `high` 까지 쓴다.
+`gpt-6-astra` 는 worker 와 하위 에이전트의 기본 후보에 넣지 않는다. 가격 대비 효과가 낮아서다(사용자 결정 2026-10-30). Claude Fable 5.2 는 2026-11-10 에 기본 후보에서 뺐다가 실험 뒤 큰 구조 정리에만 후보로 올렸다(사용자 결정 2026-11-12, [현재 모델 표](../../../../skills/orch/scripts/core/model-table.ts)). 가장 어려운 작업도 Claude Opus 5.5 나 `gpt-6.1-sol` `high` 까지 쓴다.
 
 | 모델 | 입력 / 출력 ($/1M 토큰) | 비고 |
 | --- | --- | --- |
@@ -177,7 +177,7 @@
 
 ### 비교 근거
 
-지금 쓰는 단가는 [`model-prices.md`](../../../../skills/orch/references/model-prices.md) 의 단가표가 소유한다. 아래 값은 당시 조사 값으로 남긴다.
+지금 쓰는 단가는 [`model-table.ts`](../../../../skills/orch/scripts/core/model-table.ts) 의 단가표(`orch routing models --prices`)가 소유한다. 아래 값은 당시 조사 값으로 남긴다.
 
 비교 근거다(2026-10-01 공식 자료 조사, Claude 행은 2026-10-30 claude-api 스킬로 재확인, `gpt-6.1-sol` 과 `gpt-6-astra` 행은 2026-10-30 공식 문서와 `codex debug models`(codex-cli 0.166.0)로 확인, `gpt-6.1-terra` 행은 2026-10-28 확인. 값이 바뀌면 아래 출처에서 다시 확인한다).
 
@@ -198,7 +198,7 @@
 - worker 가 시작 직후 출력 없이 실패하면 `START-FAIL` 줄 끝의 `다음:` 대로 다른 모델로 다시 띄운다
 - 확인하지 못한 effort 별 코딩 점수는 선택 근거에서 뺐다. 제공자 사이의 점수도 직접 비교하지 않는다
 - effort 별 지연과 비용 배수는 양쪽 공식 문서에 수치가 없다(2026-10-12 확인). 정성 설명만 있으므로 같은 Task 결과로 판단한다. Haiku 는 effort 를 지정하지 않고 공식 기본값 `medium` 을 쓴다
-- astra 행은 비교를 위해 두었다. 후보에서 뺀 이유는 [기본 후보에서 뺀 모델](../../../../skills/orch/references/agent-selection.md#기본-후보에서-뺀-모델) 이 갖는다
+- astra 행은 비교를 위해 두었다. 2026-12-16 부터는 `hard-design` 과 `impl-hard` 의 후보다(사용자 결정)
 - Fable 5.2 행은 2026-11-10 공개 자료다. 공식 권장 용도와 상대 속도는 Anthropic 발표, 가격과 비용 배수는 Artificial Analysis 와 Fortune 보도다. 수치 출처와 독립 측정은 [evidence](evidence.md) 의 2026-11-10 Fable 5.2 절이다.
 - terra 는 중간급 코딩 모델이다. 코딩 지수는 sol 보다 낮다([evidence](evidence.md) 의 2026-11-10 절). OpenAI 는 가장 복잡한 코딩에 sol·astra 를 권한다. 범위가 분명한 실행 하위 일에 쓴 사례가 있다([사례](https://github.com/makeitworkcloud/charts/pull/132)). 한국어 품질의 근거는 없으니 한국어 문서에는 넣지 않는다. Sonnet 이 맡던 구현을 terra 로 옮길지는 experiment 다섯 번을 본 뒤 정한다
 - 출처: [astra](https://developers.openai.com/api/docs/models/gpt-6-astra), [sol](https://developers.openai.com/api/docs/models/gpt-6.1-sol), [terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra), [luna](https://developers.openai.com/api/docs/models/gpt-6-luna), [Codex 모델](https://learn.chatgpt.com/docs/models)
@@ -417,10 +417,10 @@ effort 는 따로 적지 않으면 모델마다 보고된 가장 높은 값이�
 ## 같은 일 두 모델 비교
 
 같은 계열의 새 세대가 아닌 새 모델을 같은 지시서로 지금 모델과 함께 맡긴 기록을 여기 쌓는다.
-절차와 판단 규칙은 [model-compare.md](../../../../skills/orch/references/model-compare.md) 가, 비교마다 복사할 표는 [기록 틀](../../../../skills/orch/templates/model-compare-record.md) 이 갖는다.
+절차와 판단 규칙, 비교마다 복사할 표는 [기록 틀](../../../../skills/orch/templates/model-compare-record.md) 이 갖는다.
 비교를 시작하면 이 절 아래에 `###` 절을 하나 더한다. 같은 모델과 행의 판단이 이미 있으면 다시 비교하지 않는다.
 
-고른 행은 astra 를 쓰는 「가장 어려운 설계와 구현」(agent-selection.md 「기본 후보에서 뺀 모델」)에 맞춘 hard-design 과 impl-hard 다. 2026-11-23 비교를 시작할 때 두 행은 Fable 이 맡았다.
+고른 행은 astra 를 쓰는 가장 어려운 설계와 구현에 맞춘 hard-design 과 impl-hard 다. 2026-11-23 비교를 시작할 때 두 행은 Fable 이 맡았다.
 
 ### 2026-11-23 gpt-6.2-astra 대 claude-fable-5-2, 행 hard-design
 
