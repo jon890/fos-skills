@@ -38,13 +38,14 @@ export type RequestHistory = { at: string; state: RequestState; reason: string |
 const DEPLOYMENTS = ["success", "not_required", "unknown"] as const
 type Deployment = (typeof DEPLOYMENTS)[number]
 export type RequestResult = { merged_prs: string[]; deployment: Deployment; summary: string | null }
-type PrEvidence = { url: string; merge_commit: string; deployment: Deployment; deploy_commit: string | null; deploy_verdict?: "failure" | "timeout" }
+export type PrEvidence = { url: string; merge_commit: string; deployment: Deployment; deploy_commit: string | null; deploy_verdict?: "failure" | "timeout" }
 type ScopeProposal = { proposal_id: string; scope_version: number; body: string; decision: "pending" | "accepted" | "rejected"; reason: string | null }
 type ScopeNotice = "to" | "from"
 // 닫을 때의 지식 점검(docs/features/knowledge-harvest/design.md 의 「요청 닫기」). 사람이 닫으면 person, 머지 뒤 마무리와 루프는 auto 다
 export type KnowledgeInput = { mode: "person"; ids: string[]; none: string | null } | { mode: "auto" }
 // knowledge 는 모든 동작에서 필수 칸이다. 받음, 보류, 거절은 읽지 않지만 부르는 쪽이 닫기에서 빠뜨리지 않게 기본값을 두지 않는다
-type Completion = { scopeVersion?: number; result?: RequestResult; deploymentRequired?: boolean; knowledge: KnowledgeInput }
+// direct 는 PR 마무리(finish-pr)를 거치지 않은 PR 의 머지 근거다. 완료할 때만 기록하고, 거절되면 남기지 않는다
+type Completion = { scopeVersion?: number; result?: RequestResult; deploymentRequired?: boolean; direct?: PrEvidence[]; knowledge: KnowledgeInput }
 
 export type RequestRecord = {
   id: string
@@ -707,8 +708,12 @@ function answerDelivery(record: RequestRecord, next: RequestState, reason: strin
 
 function answerLocked(repo: string, number: number, action: RequestAction, reason: string | null, by: string | null, now: string, completion: Completion): AnswerResult {
   const loose = readRequest(repo, number)
-  const record = loose?.delivery_id !== undefined ? readRequestStrict(repo, number) : loose
-  if (!record) return { ok: false, code: 3, line: `REQUEST-UNKNOWN ${requestId(number)} ${repo}` }
+  const stored = loose?.delivery_id !== undefined ? readRequestStrict(repo, number) : loose
+  if (!stored) return { ok: false, code: 3, line: `REQUEST-UNKNOWN ${requestId(number)} ${repo}` }
+  // 조회하는 사이 마무리가 기록한 근거가 있으면 그것을 쓴다
+  const known = stored.pr_evidence ?? []
+  const direct = (completion.direct ?? []).filter((pr) => !known.some((row) => row.url === pr.url))
+  const record = direct.length ? { ...stored, pr_evidence: [...known, ...direct] } : stored
   const next = nextRequestState(record.state, action)
   if (next === null) return { ok: false, code: 3, line: isClosed(record.state) ? `REQUEST-CLOSED ${record.id} ${record.state}` : `REQUEST-REFUSED ${record.id} ${record.state} ${action}` }
   if (record.delivery_id !== undefined || completion.result !== undefined || completion.scopeVersion !== undefined) {

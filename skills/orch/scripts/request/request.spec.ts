@@ -30,6 +30,8 @@ import { context, initialState, stepContext } from "../loop/steps/context.ts"
 import { notifyUnacked } from "../loop/steps/requests.ts"
 import { run } from "../lib/proc.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
+import { withGitHub } from "../lib/github/port.ts"
+import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import type { OpenMainClock } from "../lib/coordinator/open-main.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { main as requestMain } from "./orch-request.ts"
@@ -152,6 +154,8 @@ function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
       writeFileSync(join(tmp, "notice-lock"), String(existsSync(join(state.reject_on_request, ".orch/state/requests/R1.json.lock"))))
     return done
   }
+  if (argv[0] === "ssh" && argv[1] === "-G") return { code: 0, stdout: "hostname github.com\n", stderr: "", timedOut: false }
+  if (argv[0] === "git" && argv.includes("get-url")) return { code: 0, stdout: "git@github-alias:Example/repo.git\n", stderr: "", timedOut: false }
   if (argv[0] === "git" && argv.includes("ls-files")) return { code: 1, stdout: "", stderr: "", timedOut: false }
   return repoGit(refuse)(argv, opts)
 }
@@ -1901,6 +1905,64 @@ test("연동 요청을 지식 점검 없이 닫으면 종료 코드 4 이고 요
   const text = await request(["fail", "--id", "R1", "--reason", "못 했다", "--repo", receiver])
   assert.equal(text.code, 4, text.lines.join("\n") + text.stderr)
   assert.equal(text.lines[0], "REQUEST-KNOWLEDGE-REQUIRED R1")
+  assert.equal(file(receiver, "R1"), before)
+})
+
+// 마무리를 거치지 않은 PR 을 적은 완료. GitHub 는 메모리 모델이 답하고, facts 가 없으면 조회가 실패한다
+async function doneWithDirectPr(facts: Json | null, result: Json, url = DIRECT_PR) {
+  assert.equal((await machine(sendArgs())).code, 0)
+  writeFileSync(join(receiver, ".orch/board.json"), '{"items":[]}')
+  const path = join(tmp, "result.json")
+  writeFileSync(path, JSON.stringify({ merged_prs: [url], ...result }))
+  const github = new MemoryGitHub({ prs: facts ? { [url]: facts } : {} })
+  const args = ["done", "--id", "R1", "--repo", receiver, "--scope-version", "1", "--result-file", path, "--no-knowledge", "점검했다"]
+  const before = file(receiver, "R1")
+  return { done: await withGitHub(github, () => request(args)), before, calls: github.calls }
+}
+const DIRECT_PR = "https://github.com/example/repo/pull/8"
+const MERGED = { state: "MERGED", mergeCommit: { oid: "b".repeat(40) } }
+
+test("PR 마무리를 거치지 않고 머지한 PR 은 GitHub 에서 머지를 확인해 근거로 남기고 닫는다", async () => {
+  const { done, calls } = await doneWithDirectPr(MERGED, { deployment: "not_required", summary: null })
+  assert.equal(done.code, 0, done.lines.join("\n") + done.stderr)
+  assert.equal(record(receiver, "R1").state, "done")
+  assert.equal((calls[0].args[2] as Json).cache, false, "방금 머지한 PR 을 저장된 조회 결과로 거절하지 않는다")
+  assert.deepEqual(record(receiver, "R1").pr_evidence, [{ url: DIRECT_PR, merge_commit: "b".repeat(40), deployment: "not_required", deploy_commit: null }])
+})
+
+test("직접 머지한 PR 의 배포 성공은 요약에 근거가 있어야 닫힌다", async () => {
+  const refused = await doneWithDirectPr(MERGED, { deployment: "success", summary: null })
+  assert.equal(refused.done.code, 2)
+  assert.match(refused.done.stderr, /summary/)
+  assert.equal(file(receiver, "R1"), refused.before)
+  const { done } = await doneWithDirectPr(MERGED, { deployment: "success", summary: "배포 실행 123 성공" })
+  assert.equal(done.code, 0, done.lines.join("\n") + done.stderr)
+  assert.equal(record(receiver, "R1").pr_evidence[0].deploy_commit, "b".repeat(40))
+})
+
+test("머지되지 않은 PR 을 적은 완료는 거절하고 근거를 남기지 않는다", async () => {
+  const { done, before } = await doneWithDirectPr({ state: "OPEN", mergeCommit: null }, { deployment: "not_required", summary: "고쳤다" })
+  assert.equal(done.code, 3)
+  assert.match(done.lines[0], /^REQUEST-RESULT-UNCONFIRMED R1/)
+  assert.match(done.stderr, /REQUEST-PR-NOT-MERGED R1 .*\/pull\/8 OPEN/)
+  assert.equal(file(receiver, "R1"), before)
+})
+
+test("다른 저장소의 머지된 PR 로는 닫지 않는다", async () => {
+  // 이름이 같아도 호스트가 다르면 다른 저장소다
+  for (const url of ["https://github.com/unrelated/project/pull/8", "https://ghe.example.com/example/repo/pull/8"]) {
+    const { done, before, calls } = await doneWithDirectPr(MERGED, { deployment: "not_required", summary: "고쳤다" }, url)
+    assert.equal(done.code, 3)
+    assert.ok(done.stderr.includes(`REQUEST-PR-OTHER-REPO R1 ${url}`), done.stderr)
+    assert.equal(calls.length, 0)
+    assert.equal(file(receiver, "R1"), before)
+  }
+})
+
+test("PR 의 머지 여부를 조회하지 못하면 종료 코드 1 이고 요청은 그대로다", async () => {
+  const { done, before } = await doneWithDirectPr(null, { deployment: "not_required", summary: "고쳤다" })
+  assert.equal(done.code, 1)
+  assert.match(done.lines[0], /^REQUEST-PR-LOOKUP-FAIL /)
   assert.equal(file(receiver, "R1"), before)
 })
 
