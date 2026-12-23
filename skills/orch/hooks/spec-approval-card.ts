@@ -7,7 +7,7 @@ import { APPROVAL_CMD_SUFFIX } from "./approval-env.ts"
 import { directRun } from "./shell-text.ts"
 
 // 검토 뒤 더 묻는 인터뷰 질문 앞에서는 스펙이 아직 바뀌므로, 스펙 확인을 묻는 질문 앞에서만 올린다
-const CONFIRM_QUESTION = /(?:스펙|spec\.md)[\s\S]{0,40}?(?:확인|확정|승인)/
+const CONFIRM_QUESTION = /(?:스펙|spec\.md)[\s\S]{0,40}?(?:확인|확정|승인)|이대로\s*(?:확정|진행)/
 
 function applies(input: Record<string, unknown>): boolean {
   if (input.hook_event_name === "Stop") return true

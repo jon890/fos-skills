@@ -163,7 +163,7 @@ describe("메인 세션이 쓴 스펙", () => {
     const before = (question: string) => f.stop({}, { hook_event_name: "PreToolUse", tool_name: "AskUserQuestion", tool_input: { questions: [{ question }] } })
     await before("취소 권한을 관리자에게도 줄까요?")
     assert.deepEqual(f.cards(), [])
-    await before("이 스펙을 확인해 주시겠어요?")
+    await before("이대로 확정할까요?")
     assert.equal(f.cards().length, 1)
   })
 
