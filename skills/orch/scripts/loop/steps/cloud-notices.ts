@@ -77,7 +77,10 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
 
   let all: AnyPr[] | null | undefined
   const overdue = (row: CloudRecord): void => {
-    all ??= allOwnPrs(repo)
+    if (all === undefined) {
+      all = allOwnPrs(repo)
+      if (all === null) failures.push("닫힌 PR 까지 든 목록을 읽지 못해 기한 지난 작업을 알리지 못했다")
+    }
     if (all === null) return
     const pr = cloudPrOf(row, all)
     if (pr) {

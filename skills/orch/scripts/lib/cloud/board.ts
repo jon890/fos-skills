@@ -1,12 +1,15 @@
 // 클라우드 작업의 보드 항목과 이슈를 연결한다. 맥의 worker 와 달리 worker 줄은 만들지 않고 항목의 브랜치만 적는다.
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「보낼 본문」, 「PR 찾기와 알림」.
 // 보드와 이슈를 고치지 못해도 시작을 막지 않는다. 남은 이슈 key 는 루프가 다음 틱에 다시 연결한다.
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { boardPath } from "../board/board-file.ts"
-import { defaultMilestones, readBoard, specTitle, taskRefOf } from "../board/board.ts"
+import { defaultMilestones, defaultSteps, needsReopen, readBoard, reopened, specTitle, taskRefOf } from "../board/board.ts"
 import { writeBoard } from "../board/board-file.ts"
 import { linkPreparedIssue, readIssues } from "../board/issues.ts"
-import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
+import { specSteps } from "../../core/milestones.ts"
+import { optionValue } from "../args.ts"
+import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
+import { updateCloudRecord, type CloudRecord } from "./records.ts"
 
 function write(repo: string, op: Parameters<typeof writeBoard>[1]): void {
   const done = writeBoard(boardPath(repo), op)
@@ -26,6 +29,11 @@ export function cloudBoardItem(repo: string, input: { meta: SpecFrontmatter; tex
   const items = readBoard(boardPath(repo))
   const id = meta.board.id ?? known ?? name
   const item = items.find((row) => row.id === id)
+  if (item && needsReopen(item, meta.board.id !== undefined, branch)) {
+    const { fields, detail } = reopened(item, specSteps(text) ?? defaultSteps(repo))
+    write(repo, [{ kind: "set", id, status: "doing", fields: { ...fields, branch }, detail }])
+    return id
+  }
   if (item) {
     // 여러 PR 을 묶은 항목일 수 있어 이미 적힌 브랜치는 바꾸지 않는다
     if (item.branch || item.status === "done") return id
@@ -73,4 +81,23 @@ export function linkCloudPr(repo: string, item: string | null, pr: { number: num
   if (!row || row.status === "done" || row.pr) return true
   write(repo, [{ kind: "set", id: String(row.id), fields: { pr: String(pr.number), ...(!row.branch || row.branch === pr.before ? { branch: pr.branch } : {}) } }])
   return true
+}
+
+// 시작할 때 끝내지 못한 보드 일을 이어서 한다. 항목 만들기, 이슈 연결, PR 번호 적기 차례다. 끝난 것만 기록에 적고, 못 한 것은 다음 틱에 다시 한다
+export async function settleCloudBoard(repo: string, row: CloudRecord, log: (line: string) => void): Promise<void> {
+  let { item } = row
+  if (row.itemPending) {
+    const text = readFileSync(row.spec, "utf8")
+    const spec = readSpecFrontmatter(text)
+    if (spec.format !== "frontmatter") throw new Error(`지시서를 읽지 못해 보드 항목을 만들지 못했다: ${row.spec}`)
+    item = cloudBoardItem(repo, { meta: spec.meta, text, branch: row.specBranch, known: row.row.item ?? null, name: optionValue(row.row.args, "--name") ?? row.id }, log)
+    updateCloudRecord(repo, row.id, (entry) => {
+      entry.item = item
+      entry.itemPending = false
+    })
+  }
+  if (row.issueKey !== null && (await linkCloudIssue(repo, item, row.issueKey, log))) updateCloudRecord(repo, row.id, (entry) => void (entry.issueKey = null))
+  if (row.pr !== null && !row.prOnBoard && linkCloudPr(repo, item, { number: row.pr, branch: row.branch, before: row.specBranch })) {
+    updateCloudRecord(repo, row.id, (entry) => void (entry.prOnBoard = true))
+  }
 }

@@ -46,6 +46,10 @@ export type CloudRecord = {
   // 보드 항목과, 아직 보드에 연결하지 못한 이슈 기록의 이름(lib/board/issues.ts 의 key)
   item: string | null
   issueKey: string | null
+  // 보드 항목을 만들지 못했다. 다음 틱에 다시 만든다. 보드에 두지 않는 작업이면 false 다
+  itemPending: boolean
+  // 지시서에 적힌 브랜치. branch 를 PR 의 실제 이름으로 고친 뒤에도 보드의 옛 이름을 알아본다
+  specBranch: string
   // PR 번호를 보드에 적었는지
   prOnBoard: boolean
   run: string | null
@@ -84,7 +88,9 @@ function valid(row: unknown): row is CloudRecord {
     isObject(row.row) &&
     row.row.id === row.id &&
     typeof row.returning === "boolean" &&
-    typeof row.prOnBoard === "boolean"
+    typeof row.prOnBoard === "boolean" &&
+    typeof row.itemPending === "boolean" &&
+    text(row.specBranch)
   )
 }
 
@@ -169,6 +175,8 @@ export function newCloudRecord(row: LaunchWait, spec: { path: string; title: str
     pr: null,
     item: row.item ?? null,
     issueKey: row.cloud?.key ?? null,
+    itemPending: false,
+    specBranch: spec.branch,
     prOnBoard: false,
     run: row.run ?? null,
     ci: null,

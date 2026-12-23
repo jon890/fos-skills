@@ -70,3 +70,17 @@ test("연결할 이슈나 항목이 없으면 할 일이 없다고 본다", asyn
   assert.equal(await world.run(() => linkCloudIssue(world.repo, null, "key-a", () => {})), true)
   assert.equal(await world.run(() => linkCloudIssue(world.repo, "feat-a", null, () => {})), true)
 })
+
+test("끝난 항목을 id 로 고른 지시서는 맥의 띄우기처럼 항목을 다시 열고 다음 PR 의 단계를 잇는다", () => {
+  board({ id: "feat-a", title: "끝난 기능", status: "done", branch: "feat/old", pr: "3", details: [{ text: "1. PR", done: true }] })
+  assert.equal(item("id: feat-a"), "feat-a")
+  const [row] = rows()
+  assert.deepEqual([row.status, row.title, row.branch, row["merged-pr"], row.pr], ["doing", "끝난 기능", "feat/a", 3, undefined])
+  const details = row.details as { text: string; done: boolean }[]
+  assert.deepEqual([details[0].text, details[0].done], ["1. PR", true])
+  assert.match(details[1].text, /^2\. /)
+  assert.equal(details[1].done, false)
+  // 다시 부르면 단계를 또 더하지 않는다
+  item("id: feat-a")
+  assert.equal((rows()[0].details as unknown[]).length, details.length)
+})

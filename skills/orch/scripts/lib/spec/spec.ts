@@ -500,6 +500,13 @@ function liveOf(workers: Record<string, unknown>[], tasks: Record<string, unknow
   return paths
 }
 
+// 함께 검사할 다른 활성 지시서. Task 글에는 지워진 파일이나 다른 저장소의 지시서도 있어, 같은 지시서 폴더에 실제로 있는 것만 고른다
+export function siblingSpecs(spec: string, live: Iterable<string>): string[] {
+  const own = realPath(spec)
+  const folder = realPath(dirname(resolve(spec)))
+  return [...live].filter((file) => file !== own && dirname(file) === folder && basename(file) !== "spec-common.md" && isFile(file))
+}
+
 // 모든 Run 의 살아 있는 dispatch 가 쓰는 지시서의 실경로 집합. 판정할 수 없으면 null 이다.
 // 먼저 liveSpecPaths(null) 을 부른다. 부른 터미널이 한 Run 에 묶여 범위가 all 이 아니면(코디네이터 터미널이 늘 그렇다)
 // `run-list` 를 nextCursor 가 없을 때까지 따라 Run 마다 worker-list --run 과 task-list --run 을 읽어 합친다.

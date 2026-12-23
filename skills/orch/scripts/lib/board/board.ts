@@ -241,9 +241,6 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   }
   const taskFill = Object.keys(taskFields).length > 0 ? true : undefined
   const heading = document.format === "frontmatter" ? document.title : text.match(/^#\s+(.+)$/m)?.[1].trim()
-  const lines = (value: unknown): BoardDetail[] => (Array.isArray(value) ? value : value ? String(value).split("\n") : [])
-  // 옛 문자열 줄은 앞에 완료 표시(✓)가 붙어 있어 떼고 본다
-  const plain = (d: BoardDetail) => detailText(d).replace(LEAD_MARK, "")
   // 중간 과정과 다시 열기는 기존 항목을 고쳐, 브랜치를 읽지 못했으면 항목의 branch 칸을 지우지 않게 넘기지 않는다
   const branchFields: Fields = branch ? { branch } : {}
   const freshOnly = boardNewOf(text)
@@ -405,8 +402,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   }
   // 앞 PR 이 머지돼 단계가 모두 끝난 채 doing 으로 남은 항목에 새 브랜치의 worker 를 띄우면 그 PR 의 단계를 잇는다.
   // 같은 브랜치를 다시 띄우면(--resume-remote, 재시도) 더하지 않는다
-  const nextPr = !!item && item.status !== "done" && !!branch && item.branch !== branch && prNumbers(item["merged-pr"]).size > 0 && allStagesDone(item)
-  const reopen = !!item && ((explicit && item.status === "done") || nextPr)
+  const reopen = !!item && needsReopen(item, explicit !== undefined, branch)
   const requestStart =
     Boolean(seeded) ||
     (item &&
@@ -419,24 +415,15 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
       !item.feature &&
       ![...lines(item.details), ...lines(item.next)].some((line) => /^\d+[.)]?\s/.test(plain(line))))
   // 다시 열면 새 단계는 지난 단계 번호 다음부터다. next 에만 단계가 있던 항목도 그 번호 다음부터 잇는다
-  const reopenStart = item && reopen ? Math.max(0, ...[...lines(item.details), ...lines(item.next)].map(plain).map((text) => Number(/^(\d+)[.)]?\s/.exec(text)?.[1] ?? 0))) + 1 : 1
+  const reopenStart = item && reopen ? nextStepNumber(item) : 1
   // PR 없는 일의 「할 일」 번호 → 보드 단계 번호(worker 줄의 todo-steps). worker_done 의 steps= 를 이 짝으로 옮긴다.
   // 새 단계를 만들지 않는 기존 항목에 붙으면 짝이 없다(빈 문자열)
   const todoMap = (start: number): string => (reportOnly ? [...todoNumbered(text).keys()].map((n, i) => `${n}=${start + i}`).join(",") : "")
   const added = item && !reviewRole ? add(item, id, r.role, !reopen && r.role === "follow" ? followStages(item) : "", reopen || requestStart ? todoMap(reopenStart) : "") : false
   const representative: Fields = added ? {} : { worktree: wt, ...branchFields }
   if (item && reopen) {
-    const old = lines(item.details)
-      .map(plain)
-      .filter((text) => !text.startsWith(NOTE) && !text.startsWith(INTERIM))
-      .map((text) => ({ text, done: true }))
-    const added = milestoneLines(milestones(), reopenStart)
-    // progress 칸에 옛 값(3/3)이 남아 있으면 단계 수보다 앞서 진행률이 100% 로 남아 지운다.
-    // 제목은 사용자가 정한 마일스톤이라 이어 띄운 지시서의 머리줄로 바꾸지 않는다
-    const fields: Fields = { ...representative, progress: "auto", stages: stagesText(added.stages) }
-    const merged = [...prNumbers(item.pr)]
-    if (merged.length) Object.assign(fields, { pr: "", "merged-pr": [...new Set([...merged, ...prNumbers(item["merged-pr"])])].join(", ") })
-    write([{ kind: "set", id, status: "doing", fields: { ...fields, ...taskFields }, detail: detailLines([...old, ...added.details]), fill: taskFill }], item)
+    const { fields, detail } = reopened(item, milestones())
+    write([{ kind: "set", id, status: "doing", fields: { ...representative, ...fields, ...taskFields }, detail, fill: taskFill }], item)
     return r
   }
   if (item && requestStart) {
@@ -669,6 +656,37 @@ export function boardItemObject(file: string, id: string): Record<string, unknow
 }
 
 // 지시서에 `## 보드 단계` 가 없을 때의 단계. 띄우기, 인계, 요청이 같은 값을 쓴다
+const lines = (value: unknown): BoardDetail[] => (Array.isArray(value) ? value : value ? String(value).split("\n") : [])
+// 옛 문자열 줄은 앞에 완료 표시(✓)가 붙어 있어 떼고 본다
+const plain = (d: BoardDetail) => detailText(d).replace(LEAD_MARK, "")
+
+// ---- 끝난 항목 다시 열기. 맥의 띄우기와 클라우드 시작(lib/cloud/board.ts)이 함께 쓴다 ----
+
+// 지시서가 id 로 고른 끝난 항목이거나, 앞 PR 이 머지돼 단계가 모두 끝난 채 남은 항목에 새 브랜치로 이어 붙일 때 다시 연다
+export function needsReopen(item: BoardItem, explicit: boolean, branch: string): boolean {
+  const nextPr = item.status !== "done" && !!branch && item.branch !== branch && prNumbers(item["merged-pr"]).size > 0 && allStagesDone(item)
+  return (explicit && item.status === "done") || nextPr
+}
+
+function nextStepNumber(item: BoardItem): number {
+  return Math.max(0, ...[...lines(item.details), ...lines(item.next)].map(plain).map((text) => Number(/^(\d+)[.)]?\s/.exec(text)?.[1] ?? 0))) + 1
+}
+
+// 지난 단계를 끝난 줄로 남기고 새 단계를 그 번호 다음부터 붙인다.
+// progress 칸에 옛 값(3/3)이 남아 있으면 단계 수보다 앞서 진행률이 100% 로 남아 지운다.
+// 제목은 사용자가 정한 마일스톤이라 이어 띄운 지시서의 머리줄로 바꾸지 않는다
+export function reopened(item: BoardItem, steps: MilestoneStep[]): { fields: Fields; detail: string[] } {
+  const old = lines(item.details)
+    .map(plain)
+    .filter((text) => !text.startsWith(NOTE) && !text.startsWith(INTERIM))
+    .map((text) => ({ text, done: true }))
+  const added = milestoneLines(steps, nextStepNumber(item))
+  const fields: Fields = { progress: "auto", stages: stagesText(added.stages) }
+  const merged = [...prNumbers(item.pr)]
+  if (merged.length) Object.assign(fields, { pr: "", "merged-pr": [...new Set([...merged, ...prNumbers(item["merged-pr"])])].join(", ") })
+  return { fields, detail: detailLines([...old, ...added.details]) }
+}
+
 export function defaultSteps(repo: string): MilestoneStep[] {
   return boardSettings(repo).steps ?? [...DEFAULT_STEPS]
 }

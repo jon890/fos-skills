@@ -284,8 +284,20 @@ import { allocateRouting, type RoutingAllocation } from "../lib/usage/routing-al
 import { claimStartRefusal } from "../lib/launch/claim-start.ts"
 import { cloudEnabled, cloudVerdict } from "../lib/cloud/gate.ts"
 import { cloudRefusal } from "../lib/cloud/records.ts"
-import { admitLaunch, CloudRefused, deferLaunch, REPLAY_FROM, REPLAY_ID, REPLAY_RUN, START_CALL, START_FENCED, verificationNumber, type LaunchRequest } from "../lib/launch/launch-queue.ts"
-import { resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
+import {
+  admitLaunch,
+  CloudRefused,
+  deferLaunch,
+  launchWaits,
+  REPLAY_FROM,
+  REPLAY_ID,
+  REPLAY_RUN,
+  START_CALL,
+  START_FENCED,
+  verificationNumber,
+  type LaunchRequest,
+} from "../lib/launch/launch-queue.ts"
+import { findMain, resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
 import { releaseRelaunchesAt } from "../lib/launch/relaunch-hold.ts"
 import { chooseWithinLimits, exhaustedWindows, refusalLines } from "../core/model-limits.ts"
@@ -307,6 +319,7 @@ import {
   liveSpecPaths,
   SELECTION_FORMAT,
   selectionsOf,
+  siblingSpecs,
 } from "../lib/spec/spec.ts"
 import { recordStepLaunch } from "../lib/advance/auto-advance.ts"
 import { receivedCommon, workerSpecLine as copiedWorkerSpecLine, writeOwnFile, writeWorkerCommon } from "../lib/launch/worker-spec-copy.ts"
@@ -763,8 +776,7 @@ function lintGate(
   const repo = a.repo || mainCheckout(realPath(a.worktree.replace(/^path:/, "")))
   const live = liveSpecPaths(a.run || null)
   if (live === null) err("경고: 활성 지시서를 읽지 못해 이 지시서 하나만 검사한다(다른 지시서와의 겹침은 보지 못한다)")
-  const specsDir = realPath(dirname(specPath))
-  const others = [...(live ?? [])].filter((file) => file !== realPath(specPath) && dirname(file) === specsDir && basename(file) !== "spec-common.md" && isFile(file))
+  const others = siblingSpecs(specPath, live ?? [])
   // 루프 검사가 상대경로 스펙을 worker 가 시작할 곳에서 읽게 한다. 머리 주석의 「1-1」
   const base = (a.base || defaultBase(repo) || "").replace(/^origin\//, "")
   const source = loopSource(a, specPath)
@@ -1565,8 +1577,12 @@ function cloudWish(a: Args, repo: string, remote: boolean): { ok: true; model: s
 }
 
 // 대기 줄에 덧붙이는 클라우드 판단. 실제 시작은 상주 루프만 한다
-function cloudNote(repo: string, model: string): string {
+function cloudNote(repo: string, id: string, model: string): string {
+  const row = launchWaits(repo).find((entry) => entry.id === id)
+  if (!row?.cloud) return row?.cloudReturned ? `. 클라우드에서 되돌아온 요청이라 맥에서만 띄운다: ${row.cloudReturned}` : ""
   const verdict = cloudVerdict(repo, model)
+  // 담당 저장소의 대기 목록은 다른 메인의 루프가 다시 띄운다. 그 루프는 클라우드에서 시작하지 않는다
+  if (verdict.ok && findMain(repo).kind === "none") return ". 이 저장소를 맡은 메인이 없어 클라우드에서는 시작하지 않는다"
   return verdict.ok ? ". 클라우드: 맥의 메모리나 worker 자리가 모자라면 상주 루프가 다음 틱에 시작한다" : `. 클라우드에서도 시작하지 않는다: ${verdict.reason}`
 }
 
@@ -2039,7 +2055,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       return 1
     }
     if ("id" in capacity) {
-      out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}${wish?.ok && !replaying ? cloudNote(retryRepo, wish.model) : ""}`)
+      out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}${wish?.ok && !replaying ? cloudNote(retryRepo, capacity.id, wish.model) : ""}`)
       return 0
     }
     admission.lease = capacity.lease ?? undefined

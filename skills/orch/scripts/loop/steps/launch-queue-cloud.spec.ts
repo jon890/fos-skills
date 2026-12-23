@@ -16,6 +16,7 @@ import { writeRecord } from "../../lib/distribution/handoff-records.ts"
 import { ensure, pathOf } from "../../lib/paths.ts"
 import { saveText } from "../../lib/fs.ts"
 import { admitLaunch, deferLaunch, editLaunchWaits, launchWaits, REPLAY_ID, type LaunchRequest, type LaunchWait } from "../../lib/launch/launch-queue.ts"
+import { liveSpecPaths } from "../../lib/spec/spec.ts"
 import { ownMark } from "../../lib/spec/common-document.ts"
 import type { RunResult } from "../../lib/proc.ts"
 import { retryLaunchWaits } from "./launch-queue.ts"
@@ -118,6 +119,38 @@ test("동시 수에 찼으면 항목과 이유를 남기고, 자리가 나면 �
   updateCloudRecord(world.repo, "a", (row) => void (row.state = "pr-open"))
   await tick()
   assert.deepEqual(states(), ["a pr-open", "b running"])
+})
+
+test("살아 있는 작업의 지시서가 지워졌거나 다른 저장소에 있으면 겹침 검사에서 빼고 시작한다", async () => {
+  const other = world.addRepo("other")
+  const live = [join(world.repo, "gone.md"), cloudSpec(other, "a")]
+  const extra = world.extra!
+  world.extra = (argv, opts) => {
+    const reply = (result: unknown) => answer(JSON.stringify({ ok: true, result }))
+    if (argv.includes("worker-list")) return reply({ workers: [{ dispatchId: "d1", taskId: "t1", dispatchStatus: "running" }], scope: { source: "flag" }, page: {} })
+    if (argv.includes("task-list")) return reply({ tasks: [{ id: "t1", spec: live.join("\n") }], scope: { source: "flag" }, page: {} })
+    return extra(argv, opts)
+  }
+  await queue(world.repo, wait("a", { run: "run_a" }))
+  assert.deepEqual([...(world.run(() => liveSpecPaths("run_a")) ?? [])].sort(), [...live].sort(), "두 경로 모두 활성 목록에 있다")
+  await tick()
+  assert.deepEqual([states(), waiting()], [["a running"], []])
+})
+
+test("한 항목의 확인이 예외로 끝나면 그 항목에 이유를 남기고 다음 항목을 시작한다", async () => {
+  const extra = world.extra!
+  let broken = true
+  world.extra = (argv, opts) => {
+    if (argv.includes("ls-files") && broken) {
+      broken = false
+      throw new Error("읽다가 끊겼다")
+    }
+    return extra(argv, opts)
+  }
+  await queue(world.repo, wait("a"), wait("b", { registeredAt: 1_799_999_000_001 }))
+  await tick()
+  assert.deepEqual([states(), waiting()], [["b running"], ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /오류가 났다: 읽다가 끊겼다/)
 })
 
 test("주간 사용량이 기준을 넘으면 시작하지 않고 이유를 남긴다", async () => {

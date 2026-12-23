@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { writeFileSync } from "node:fs"
 import { afterEach, beforeEach } from "node:test"
-import { cloudRow, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { boardPath } from "../../lib/board/board-file.ts"
@@ -198,6 +198,38 @@ test("틱 사이에 열리고 머지된 PR 은 기한 알림 대신 결과를 �
   await run()
   assert.deepEqual([kinds(), record().state, record().pr], [["CLOUD-PR-CI"], "ended", 3])
   assert.match(sent[0].body, /CI 통과\. PR 은 이미 닫혔거나 머지됐다/)
+})
+
+test("틱 사이에 열리고 머지된 PR 의 번호와 실제 브랜치도 다음 틱에 보드에 적는다", async () => {
+  world.run(() => writeFileSync(boardPath(world.repo), JSON.stringify({ items: [{ id: "one", title: "a", status: "doing", progress: "0/1", branch: "feat/a" }] })))
+  seed({ item: "one", launchedAt: Date.now() - 61 * MINUTE })
+  prs = [pr(3, { state: "MERGED", headRefName: "claude/a", statusCheckRollup: [check("SUCCESS")] })]
+  await run()
+  await run()
+  const [row] = world.run(() => readBoard(boardPath(world.repo)))
+  assert.deepEqual([row.pr, row.branch, record().state, record().prOnBoard], [3, "claude/a", "ended", true])
+})
+
+test("닫힌 PR 까지 든 목록을 읽지 못하면 오류로 알리고, 기한 지난 작업이 여럿이어도 한 번만 조회한다", async () => {
+  seed({ launchedAt: Date.now() - 61 * MINUTE })
+  editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("b", world.repo, { state: "running", launchedAt: Date.now() - 61 * MINUTE, notified: { start: true } })))
+  prs = [pr(3, { state: "MERGED", url: "깨진 주소" })]
+  const state = await run()
+  assert.match(String(state.errors["cloud-notices@run_a"]), /닫힌 PR 까지 든 목록을 읽지 못해/)
+  assert.deepEqual([kinds().filter((kind) => kind.startsWith("CLOUD")), lists()], [[], 2])
+})
+
+test("시작할 때 보드 항목을 만들지 못했으면 다음 틱에 만들고 PR 번호까지 적는다", async () => {
+  world.run(() => writeFileSync(boardPath(world.repo), JSON.stringify({ items: [] })))
+  const spec = cloudSpec(world.repo, "a", { lines: ["cloud: true", "board: { new: true }"] })
+  seed({ spec, itemPending: true })
+  prs = [pr(3)]
+  await run()
+  const [row] = world.run(() => readBoard(boardPath(world.repo)))
+  assert.deepEqual([row.id, row.branch, row.status], [record().item, "feat/a", "doing"])
+  assert.equal(record().itemPending, false)
+  await run()
+  assert.equal(world.run(() => readBoard(boardPath(world.repo)))[0].pr, 3)
 })
 
 test("시작과 시작 실패는 바로 보내지 않고 묶음 알림에 한 번 넣는다", async () => {

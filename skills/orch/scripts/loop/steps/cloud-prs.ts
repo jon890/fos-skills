@@ -2,9 +2,9 @@
 //     이번 틱의 내 열린 PR 목록에서 작업의 PR 을 찾아(lib/cloud/track.ts) 기록을 pr-open 으로 바꾸고, PR 본문에 적힌 실제 모델과 effort 를 옮긴다.
 //     보드 항목에는 PR 번호와 실제 브랜치를 적고, 시작할 때 연결하지 못한 이슈를 다시 연결한다. GitHub 를 더 부르지 않는다.
 //     첫 CI 결과를 아직 알리지 않은 PR 번호를 cloudFirst 로 넘긴다. CI 감시가 같은 실패를 따로 알리지 않게 하려는 것이다.
-import { linkCloudIssue, linkCloudPr } from "../../lib/cloud/board.ts"
+import { settleCloudBoard } from "../../lib/cloud/board.ts"
 import { actualOf } from "../../lib/cloud/prompt.ts"
-import { cloudRecords, foundPr, unfinishedClouds, updateCloudRecord } from "../../lib/cloud/records.ts"
+import { cloudRecords, foundPr, unfinished, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
 import { cloudPrOf } from "../../lib/cloud/track.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
@@ -15,7 +15,9 @@ export async function findCloudPrs(ctx: StepContext, state: StepState): Promise<
   const { repo } = ctx
   const failed: string[] = []
   try {
-    const rows = unfinishedClouds(repo).filter((row) => row.launchedAt !== null)
+    // 틱 사이에 열리고 닫힌 PR 은 찾자마자 끝난다. 보드에 적지 못한 채 끝난 기록도 마저 적는다
+    const owed = (row: CloudRecord) => row.pr !== null && (row.itemPending || row.issueKey !== null || !row.prOnBoard)
+    const rows = cloudRecords(repo).filter((row) => row.launchedAt !== null && (unfinished(row) || owed(row)))
     if (rows.length === 0 && !ctx.previous[`cloud@${ctx.primary}`]) return {}
     const mine = state.prs.ok ? state.prs.mine : []
     for (const row of rows) {
@@ -34,15 +36,8 @@ export async function findCloudPrs(ctx: StepContext, state: StepState): Promise<
         }
       }
       try {
-        const linked = row.issueKey === null || (await linkCloudIssue(repo, row.item, row.issueKey, log))
-        const number = pr?.number ?? row.pr
-        const onBoard = row.prOnBoard || (number !== null && linkCloudPr(repo, row.item, { number, branch: pr?.branch ?? row.branch, before: row.branch }))
-        if ((linked && row.issueKey !== null) || onBoard !== row.prOnBoard) {
-          updateCloudRecord(repo, row.id, (entry) => {
-            if (linked) entry.issueKey = null
-            entry.prOnBoard = onBoard
-          })
-        }
+        const now = cloudRecords(repo).find((entry) => entry.id === row.id)
+        if (now) await settleCloudBoard(repo, now, log)
       } catch (error) {
         failed.push(`${row.id}: ${oneLine(error)}`)
       }

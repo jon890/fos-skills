@@ -7,7 +7,7 @@ import { cloudRow, cloudSpec } from "../../tests/helpers/cloud-world.ts"
 import { test } from "../../tests/helpers/lock-test.ts"
 import { both, env, launch, lines, spec, state, tmp, useLaunchWorld, withWorldGit } from "../../tests/helpers/launch-worker-world.ts"
 import { editCloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
-import { launchWaits, type LaunchWait } from "../lib/launch/launch-queue.ts"
+import { editLaunchWaits, launchWaits, type LaunchWait } from "../lib/launch/launch-queue.ts"
 
 useLaunchWorld()
 
@@ -32,6 +32,20 @@ test("켠 저장소는 표시한 요청에 클라우드 칸을 적고, 지금 �
   assert.equal(done.code, 0, both(done))
   assert.match(done.stdout, /^LAUNCH-QUEUED \S+ .*메모리.*클라우드에서도 시작하지 않는다: 머신 설정 cloud\.account 가 없다\./m)
   assert.deepEqual(waits()[0].cloud, { key: null, issue: null })
+})
+
+test("클라우드에서 되돌아온 요청을 다시 띄우면 클라우드에서 시작한다고 안내하지 않는다", async () => {
+  enable()
+  await start()
+  await withWorldGit(() =>
+    editLaunchWaits(tmp, (rows) => {
+      delete rows[0].cloud
+      rows[0].cloudReturned = "폴더 신뢰를 확인하지 않았다"
+    }),
+  )
+  const again = await start()
+  assert.match(again.stdout, /되돌아온 요청이라 맥에서만 띄운다: 폴더 신뢰를 확인하지 않았다/)
+  assert.doesNotMatch(again.stdout, /다음 틱에 시작한다/)
 })
 
 test("끈 저장소는 표시를 무시해 출력과 대기 항목이 표시 없는 지시서와 같다", async () => {

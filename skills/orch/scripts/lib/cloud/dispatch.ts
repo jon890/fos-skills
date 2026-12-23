@@ -7,13 +7,14 @@
 // 세션이 없는 것을 확인한 실패는 항목을 되돌리고 이유를 cloudReturned 에 적는다. 그 항목은 맥에서만 기다린다.
 import { readFileSync } from "node:fs"
 import { lintSpecs, renderFinding, fixedRecommend } from "../../spec/spec-lint.ts"
+import { optionValue } from "../args.ts"
 import { handlerFile } from "../coordinator/events.ts"
 import { handoffHold } from "../distribution/handoff-hold.ts"
 import { claimStartRefusal } from "../launch/claim-start.ts"
 import { editLaunchWaits, launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
 import { shortResource } from "../machine/machine-capacity.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
-import { liveSpecPaths } from "../spec/spec.ts"
+import { liveSpecPaths, siblingSpecs } from "../spec/spec.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { cloudBoardItem, cloudIssue, linkCloudIssue } from "./board.ts"
 import { cloudEnabled, cloudSpecProblems, cloudVerdict, noteActive, roomLeft, withCloudLock, type CloudAccount, type Verdict } from "./gate.ts"
@@ -72,13 +73,6 @@ export async function recoverClouds(repo: string, now: number): Promise<void> {
 
 type Ready = { meta: SpecFrontmatter; title: string; body: string; text: string; common: string; dir: string; base: string; account: CloudAccount; settings: Parameters<typeof roomLeft>[0] }
 
-function optionValue(args: string[], name: string): string | null {
-  const end = args.includes("--") ? args.indexOf("--") : args.length
-  const at = args.slice(0, end).findLastIndex((word) => word === name || word.startsWith(`${name}=`))
-  if (at < 0) return null
-  return args[at] === name ? (args[at + 1] ?? null) : args[at].slice(name.length + 1)
-}
-
 // 시작 직전의 확인. 기다리는 동안 지시서, 맡음, 인계, 한도가 바뀔 수 있어 모두 다시 본다. 네트워크를 쓰는 확인은 뒤에 둔다
 async function ready(repo: string, row: LaunchWait, now: number, log: Say): Promise<Verdict<Ready>> {
   const no = (reason: string) => ({ ok: false as const, reason })
@@ -98,7 +92,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say): Prom
   if (!verdict.ok) return verdict
   const [problem] = cloudSpecProblems(meta, verdict.base)
   if (problem) return no(problem.text)
-  const active = [...(liveSpecPaths(row.run ?? null) ?? [])].filter((file) => file !== row.spec)
+  const active = siblingSpecs(row.spec!, liveSpecPaths(row.run ?? null) ?? [])
   const acked = optionValue(row.args, "--lint-ack") !== null
   const found = lintSpecs({ repo, specs: [row.spec!], active, base: verdict.base, recommend: fixedRecommend(null) }).find((one) => one.blocking && (!acked || one.kind === "클라우드"))
   if (found) return no(`지시서 검사가 막았다: ${renderFinding(found)}`)
@@ -135,8 +129,10 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
   const name = optionValue(row.args, "--name") ?? row.id
   let item = row.item ?? null
   let linked = false
+  let itemPending = true
   try {
     item = cloudBoardItem(repo, { meta: input.meta, text: input.text, branch: input.meta.branch!, known: item, name }, log)
+    itemPending = false
     linked = await linkCloudIssue(repo, item, row.cloud!.key, log)
   } catch (error) {
     log(`CLOUD-BOARD-FAIL ${row.id} ${(error as Error).message}`)
@@ -145,6 +141,7 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
   const prompt = cloudPrompt({ id: row.id, meta: input.meta, title: input.title, body: input.body, common: input.common, base: input.base, issue })
   updateCloudRecord(repo, row.id, (record) => {
     record.item = item
+    record.itemPending = itemPending
     if (linked) record.issueKey = null
     record.launchedAt = now()
   })
@@ -183,7 +180,8 @@ export async function startCloudWaits(repo: string, given: CloudDeps = {}): Prom
   const rows = launchWaits(repo).filter(marked)
   if (rows.length === 0 || !cloudEnabled(repo) || (await deps.short()) === null) return
   for (const row of rows.sort((a, b) => a.registeredAt - b.registeredAt)) {
-    const input = await ready(repo, row, deps.now(), deps.log)
+    // 한 항목의 확인이 예외로 끝나도 뒤의 항목은 본다. 이유는 그 항목에 남긴다
+    const input = await ready(repo, row, deps.now(), deps.log).catch((error: Error): Verdict<Ready> => ({ ok: false, reason: `확인하다 오류가 났다: ${error.message.split("\n")[0]}` }))
     const taken = input.ok ? await reserve(repo, row, input, deps.now()) : input
     if (input.ok && taken.ok) {
       await startOne(repo, row, input, deps)
