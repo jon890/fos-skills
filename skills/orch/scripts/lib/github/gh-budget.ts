@@ -169,11 +169,14 @@ const ENDPOINT_WORDS = new Set(
 export function apiEndpoint(args: string[]): string | null {
   const path = args.slice(1).find((arg) => arg === "user" || arg === "rate_limit" || /^\/?(repos|search)\//.test(arg))
   if (!path) return null
-  return path
-    .split("?")[0]
-    .split("/")
-    .filter(Boolean)
-    .map((part) => (ENDPOINT_WORDS.has(part) ? part : "*"))
+  const parts = path.split("?")[0].split("/").filter(Boolean)
+  // 이름이 오는 자리는 허용 낱말과 같아도 가린다. 저장소 주인과 이름, 로그인 이름 한 조각, 브랜치와 파일 경로의 나머지 전부다
+  const rest = parts.findIndex((part) => ["branches", "contents", "compare", "ref", "refs"].includes(part))
+  return parts
+    .map((part, i) => {
+      const named = (parts[0] === "repos" && (i === 1 || i === 2)) || parts[i - 1] === "collaborators" || (rest >= 0 && i > rest)
+      return !named && ENDPOINT_WORDS.has(part) ? part : "*"
+    })
     .join("/")
 }
 

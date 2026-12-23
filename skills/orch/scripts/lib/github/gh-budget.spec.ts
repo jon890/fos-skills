@@ -574,4 +574,7 @@ test("호출 기록의 REST 종류에는 저장소 이름, 번호, 질의 값, �
   assert.equal(apiEndpoint(["api", "--hostname", "github.com", "repos/o/secret/pulls/7/commits?per_page=100"]), "repos/*/*/pulls/*/commits")
   assert.equal(apiEndpoint(["api", "repos/o/r/rules/branches/feat/customer-name"]), "repos/*/*/rules/branches/*/*")
   assert.equal(apiEndpoint(["api", "-i", "user"]), "user")
+  // 이름이 허용 낱말과 같아도 남기지 않는다
+  assert.equal(apiEndpoint(["api", "repos/search/releases/contents/rules"]), "repos/*/*/contents/*")
+  assert.equal(apiEndpoint(["api", "repos/o/r/collaborators/user/permission"]), "repos/*/*/collaborators/*/permission")
 })
