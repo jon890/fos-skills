@@ -648,10 +648,13 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     const sending = (key: string, day: KnowledgeDay) => started(day) || usedBundleBinding(day, latest(approvals, bundleCardId(repo, key))) !== null
     // 보내지 못한 채 승인만 쓰인 카드는 다시 승인받을 수 없다. 그 후보는 다음 순번의 새 카드에 담는다.
     // 승인됐어도 보낼 후보가 남지 않은 카드(직접 처리했거나 모두 뺐다)는 끝난 묶음이다. 보내라고 안내하면 보낼 후보가 없어 실패한다
-    const spent = (key: string, day: KnowledgeDay) => {
+    const finished = (key: string, day: KnowledgeDay): string[] | null => {
       const card = latest(approvals, bundleCardId(repo, key))
-      return card?.state === "used" || (card?.state === "approved" && !sendCandidates(dir, { ...day, candidates: day.bindings?.[card.version]?.snapshot.candidates ?? day.candidates }).length)
+      if (!card || stateReason(card) !== null) return null
+      const candidates = day.bindings?.[card.version]?.snapshot.candidates ?? day.candidates
+      return sendCandidates(dir, { ...day, candidates }).length ? null : Object.keys(candidates)
     }
+    const spent = (key: string, day: KnowledgeDay) => latest(approvals, bundleCardId(repo, key))?.state === "used" || finished(key, day) !== null
     const pending = explicit
       ? days.find(([key, day]) => !sending(key, day) && !spent(key, day))
       : state.days[date] && !sending(date, state.days[date])
@@ -666,6 +669,8 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     if (stateReason(card) === null || card?.state === "used") return explicit && card ? { approved: card } : "bundled"
     if (!explicit && !opts.rebuild && card) return "bundled"
     const blocked = reservedCandidates(repo, state, date, new Map(all.map((c) => [c.id, c.status ?? ""])), approvals)
+    // 끝난 묶음에 남은 저장소 문서 후보는 이미 승인받았고 이 저장소가 고치는 중이다. 같은 날 다시 승인을 묻지 않는다
+    if (explicit) for (const [key, day] of days) for (const id of finished(key, day) ?? []) blocked.add(id)
     const still = all.filter((c) => c.status === "후보" && kindOf(c) !== null && !blocked.has(c.id))
     // 오래된 공개 문서의 다시 확인 고침. 다른 층 후보와 한 묶음이 되면 보낼 수 없으므로(MIXED_LAYERS) 그런 날은 만들지 않는다
     const mixed = still.some((c) => (c.values["층"] ?? "").trim() !== PUBLIC_LAYER)

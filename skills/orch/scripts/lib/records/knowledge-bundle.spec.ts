@@ -362,6 +362,23 @@ describe("하루 한 번", () => {
       assert.deepEqual(Object.keys(readKnowledgeState(repo).days["2026-12-12-2"].candidates), [second])
     })
 
+  test("승인한 카드에 저장소 문서 후보만 남았으면 그 후보를 다시 묶지 않고, 새 후보만 새 카드에 담는다", () => {
+    add("team", "문서 규칙", "실측", { repoDoc: "docs/x.md" })
+    bundle()
+    addCard("knowledge-2026-12-12")
+    updateApprovals(repo, (file) => ({ file: { ...file, entries: file.entries.map((entry) => ({ ...entry, state: "approved" as const })) }, result: null }))
+    const explicit = () => {
+      const lines: string[] = []
+      assert.equal(bundleStep(repo, { now: NOW, mode: "explicit", out: (line) => lines.push(line), warn: () => {} }), 0)
+      return lines
+    }
+    assert.deepEqual(explicit(), [])
+    assert.deepEqual(Object.keys(readKnowledgeState(repo).days), ["2026-12-12"])
+    const second = add("team", "나중 후보")
+    assert.match(explicit()[0], /^KNOWLEDGE-BUNDLE 2026-12-12-2 /)
+    assert.deepEqual(Object.keys(readKnowledgeState(repo).days["2026-12-12-2"].candidates), [second])
+  })
+
   test("--rebuild 는 카드가 있어도 지금 후보로 다시 만들지만 승인을 받은 뒤에는 거절하고 전송 기록을 그대로 둔다", () => {
     add("team", "배포 절차")
     bundle()

@@ -1,6 +1,7 @@
 // 기록 묶음의 `다음:` 이 판정 부분을 바꾸지 않는지, 줄을 읽는 코드가 전과 같이 읽는지 본다.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
+import { APPROVAL_REJECT_NEXT } from "./board.ts"
 import { documentMatchNext, knowledgeNext } from "./knowledge.ts"
 import { splitNext } from "./next.ts"
 import { feedbackNext, followupNext, nightNext, studyNext } from "./records.ts"
@@ -53,6 +54,8 @@ describe("기록 묶음의 다음 할 일", () => {
   test("승인이 이미 쓰인 카드는 새 카드를 만들어 다시 승인받으라고 알린다", () => {
     assert.match(knowledgeNext("APPROVAL-REJECT 이미 사용한 승인이다"), /orch knowledge bundle/)
     assert.doesNotMatch(knowledgeNext("APPROVAL-REJECT 버전이 다름"), /orch knowledge bundle/)
+    assert.match(APPROVAL_REJECT_NEXT["이미 사용함"]("knowledge-2026-12-23"), /orch knowledge bundle/)
+    assert.doesNotMatch(APPROVAL_REJECT_NEXT["이미 사용함"]("knowledge-public-ab12cd34"), /orch knowledge bundle/)
   })
 
   test("넘길 곳 설정이 없는 묶음 줄은 카드를 올리라고 하지 않는다", () => {
