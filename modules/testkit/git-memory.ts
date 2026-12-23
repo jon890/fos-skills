@@ -1701,28 +1701,43 @@ export class MemoryGit {
       return ok(`${[sha, ...this.commit(sha).parents].join(" ")}\n`)
     }
     const count = args.includes("--count")
+    const noMerges = args.includes("--no-merges")
     const { include, exclude } = this.revRange(
       repo,
       tree,
-      args.filter((a) => a !== "--count"),
+      args.filter((a) => a !== "--count" && a !== "--no-merges"),
       all,
     )
     if (include.length === 0) return unsupported(all)
     const hidden = this.reachable(repo, exclude)
-    const shas = this.newestFirst([...this.reachable(repo, include)].filter((sha) => !hidden.has(sha)))
+    const shas = this.newestFirst([...this.reachable(repo, include)].filter((sha) => !hidden.has(sha) && !(noMerges && this.commit(sha).parents.length > 1)))
     return ok(count ? `${shas.length}\n` : shas.map((sha) => `${sha}\n`).join(""))
   }
 
   cmdMergeBase(args: string[], cwd: string, all: string[]): GitResult {
     const { repo, tree } = this.locate(cwd)
     const ancestor = args[0] === "--is-ancestor"
-    const revs = ancestor ? args.slice(1) : args
+    // --all 은 공통 조상 가운데 다른 공통 조상의 조상이 아닌 것을 모두 낸다. 서로 합친 두 브랜치는 여럿이다
+    const every = args[0] === "--all"
+    const revs = ancestor || every ? args.slice(1) : args
     if (revs.length !== 2 || revs.some((a) => a.startsWith("-"))) return unsupported(all)
     const shas = revs.map((rev) => this.resolveRev(repo, tree, rev))
     const missing = revs.find((_, i) => !shas[i] || !repo.objects.has(shas[i]!))
     if (missing !== undefined) return fail(128, `fatal: Not a valid object name ${missing}\n`)
     const [a, b] = shas as string[]
     if (ancestor) return this.reachable(repo, [b]).has(a) ? ok() : fail(1, "")
+    if (every) {
+      const fromB = this.reachable(repo, [b])
+      const common = [...this.reachable(repo, [a])].filter((sha) => fromB.has(sha))
+      const best = common.filter((sha) => !common.some((other) => other !== sha && this.reachable(repo, [other]).has(sha)))
+      return best.length > 0
+        ? ok(
+            this.newestFirst(best)
+              .map((sha) => `${sha}\n`)
+              .join(""),
+          )
+        : fail(1, "")
+    }
     const base = this.mergeBase(repo, a, b)
     return base ? ok(`${base}\n`) : fail(1, "")
   }

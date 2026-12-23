@@ -166,6 +166,7 @@ export const STEPS: Step[] = [
   g("c", "cherry", "cherry", "origin/main", "feat"),
   g("c", "base 에 없는 커밋 수", "rev-list", "--count", "origin/main..feat"),
   g("c", "원격에 없는 커밋", "rev-list", "feat", "--not", "--remotes"),
+  g("c", "base 에 없는 병합 아닌 커밋", "rev-list", "--no-merges", "feat", "--not", "origin/main"),
   g("c", "조상이다", "merge-base", "--is-ancestor", "origin/main", "main"),
   g("c", "조상이 아니다", "merge-base", "--is-ancestor", "feat", "origin/main"),
   gErr("c", "모르는 커밋의 조상 판정", "merge-base", "--is-ancestor", "nope", "main"),
@@ -533,6 +534,22 @@ export const STEPS: Step[] = [
   g("p", "FETCH_HEAD 를 담은 원격 추적 브랜치", "branch", "--remotes", "--contains", "FETCH_HEAD"),
   gAt("p", "시각을 정한 커밋", "2026-01-02T12:00:00Z", "commit", "-q", "--allow-empty", "-m", "dated"),
   g("p", "커밋 날짜", "log", "-1", "--format=%cs"),
+  // 독립 검증의 커밋 판정이 부르는 꼴. 두 브랜치가 서로를 합치면 공통 조상이 둘이다
+  g(".", "서로 합친 이력을 볼 저장소", "init", "-q", "-b", "main", "x"),
+  gAt("x", "공통 시작", "2026-01-02T00:00:00Z", "commit", "-q", "--allow-empty", "-m", "base"),
+  g("x", "한쪽 브랜치", "checkout", "-q", "-b", "p", "main"),
+  gAt("x", "한쪽 커밋", "2026-01-02T00:01:00Z", "commit", "-q", "--allow-empty", "-m", "p1"),
+  g("x", "다른 쪽 브랜치", "checkout", "-q", "-b", "q", "main"),
+  gAt("x", "다른 쪽 커밋", "2026-01-02T00:02:00Z", "commit", "-q", "--allow-empty", "-m", "q1"),
+  g("x", "갈라진 두 브랜치의 공통 조상 모두", "merge-base", "--all", "p", "q"),
+  gAt("x", "한쪽을 합친다", "2026-01-02T00:03:00Z", "merge", "-q", "--no-ff", "-m", "q 에 p 를 합친다", "p"),
+  g("x", "한쪽 브랜치로", "checkout", "-q", "p"),
+  gAt("x", "합치기 전의 다른 쪽을 합친다", "2026-01-02T00:04:00Z", "merge", "-q", "--no-ff", "-m", "p 에 q 를 합친다", "q~1"),
+  g("x", "서로 합친 두 브랜치의 공통 조상 모두", "merge-base", "--all", "p", "q"),
+  g("x", "조상과의 공통 조상 모두", "merge-base", "--all", "main", "p"),
+  gErr("x", "모르는 커밋의 공통 조상 모두", "merge-base", "--all", "nope", "p"),
+  g("x", "병합 커밋을 뺀 목록", "rev-list", "--no-merges", "p", "--not", "main"),
+  g("x", "병합 커밋을 뺀 개수", "rev-list", "--no-merges", "--count", "main..p"),
 ]
 
 // 기록과 대조가 함께 쓰는 정규화. 테스트도 이 함수를 쓴다
