@@ -35,6 +35,7 @@ import { isObject } from "../../core/json.ts"
 import { realPath, inside } from "../fs.ts"
 import { orcaBin, withFull } from "../orca.ts"
 import { runAsync } from "../proc.ts"
+import { NewestDispatches, UNBOUND } from "../worker/newest-dispatches.ts"
 import { WorkerRunCache, decideProbe, probeFromList, type RunInfo } from "../worker/worker-run-cache.ts"
 import { readFileSync } from "node:fs"
 
@@ -67,8 +68,8 @@ function given(value: unknown): boolean {
   return value !== undefined && value !== null && value !== "" && value !== 0 && value !== false
 }
 
-async function query(args: string[]): Promise<Record<string, unknown>> {
-  const done = await runAsync([orcaBin(), ...withFull(args), "--json"], { timeoutMs: QUERY_TIMEOUT_MS })
+async function query(args: string[], env?: Record<string, undefined>): Promise<Record<string, unknown>> {
+  const done = await runAsync([orcaBin(), ...withFull(args), "--json"], { timeoutMs: QUERY_TIMEOUT_MS, env })
   let data: unknown
   try {
     data = JSON.parse(done.stdout)
@@ -160,19 +161,22 @@ export async function allWorkers(onRuns?: (runs: RunInfo[]) => void, known: Read
   if (!Array.isArray(terminals)) throw new LookupError("터미널 목록 형식 오류")
   const live = new Set(terminals.map((t) => (isObject(t) ? t.handle : undefined)))
   const cache = new WorkerRunCache()
+  const newest = new NewestDispatches((args) => query(args, UNBOUND))
+  const mark = await newest.mark()
   return readRuns(ids, async (run) => {
     const seeded = known.get(run.id)
     if (seeded) return seeded
     const cached = cache.read(run, live)
     if (cached) {
+      if (await newest.unchanged(run.id, cached, cache.markOf(run), () => cache.remember(run, cached, mark))) return cached
       const reused = await reuseCached(run, cached)
       if (reused) {
-        if (reused !== cached) cache.remember(run, reused)
+        cache.remember(run, reused, mark)
         return reused
       }
     }
     const workers = await runWorkers(run.id)
-    cache.remember(run, workers)
+    cache.remember(run, workers, mark)
     return workers
   })
 }
