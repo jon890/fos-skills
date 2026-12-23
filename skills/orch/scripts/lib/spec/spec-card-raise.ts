@@ -3,11 +3,12 @@
 // 올리는 스펙은 둘이다. 완성의 조건과 카드 규칙은 lib/spec/spec-card.ts 가 갖는다.
 //   이 세션이 다룬 스펙(lib/spec/spec-transcript.ts): 독립 검토를 마쳤거나, 검토를 생략하는 작은 스펙이다. 검토가 도는 중이면 올리지 않는다
 //   답하지 않은 worker 의 스펙 확인 요청: 결정 질문이 아니고 spec.md 경로와 「스펙 확인」 문구나 스펙 본문이 든 질문이다. worker 가 요청을 보낸 것이 검토를 마쳤다는 신호다
-// 그 밖에, 여기서 올린 카드가 열려 있는데 스펙에 확인 줄이 생겼으면(채팅으로 승인) 카드를 거둔다. 스펙 파일은 고치지 않고 승인도 대신하지 않는다.
+// 그 밖에, 같은 스펙의 열린 카드가 둘 이상이면 새 판 하나만 남긴다.
+// 여기서 올린 카드가 열려 있는데 스펙에 확인 줄이 생겼으면(채팅으로 승인) 카드를 거둔다. 스펙 파일은 고치지 않고 승인도 대신하지 않는다.
 //
 // 아무것도 하지 않는 경우: 보드가 없는 저장소, 사람 없는 원격 인스턴스, Run 에 묶이지 않은 터미널, worker 터미널, 메인이 아닌 Run.
 // 훅의 제한 시간 안에 끝나도록 START_LIMIT_MS 가 지나면 새 카드 명령을 시작하지 않고 다음 턴에 맡긴다.
-// 올린 기록: <orch 작업 폴더>/state/spec-cards.json 의 {<카드 id>: {sha, file, path}}. path 는 저장소 기준 경로다.
+// 올린 기록: <orch 작업 폴더>/state/spec-cards.json 의 {<카드 id>: {sha, file, main}}. main 은 스펙이 속한 저장소의 main checkout 기준 절대경로다.
 //   같은 내용을 다시 올리지 않는 데와, 워크트리가 지워진 뒤 main checkout 의 확인 줄을 보고 거두는 데 쓴다.
 // 돌려주는 값: 사용자에게 보일 줄. `SPEC-CARD ...` 는 올렸거나 거둔 카드, `SPEC-CARD-FAIL ...` 은 실패다.
 
@@ -109,12 +110,14 @@ function workerRequests(repo: string, run: string): Item[] {
   return items
 }
 
-// 스펙이 든 저장소 이름과 저장소 기준 경로. git 저장소 밖의 파일은 null 이다
-function placeOf(file: string): { name: string; path: string } | null {
+// 스펙이 든 저장소 이름, 저장소 기준 경로, main checkout 의 같은 파일. git 저장소 밖의 파일은 null 이다
+function placeOf(file: string): { name: string; path: string; main: string } | null {
   const top = git(dirname(file), ["rev-parse", "--show-toplevel"])
   if (top.code !== 0 || !top.stdout.trim()) return null
   const root = realpathSync(top.stdout.trim())
-  return { name: basename(mainCheckout(root)), path: relative(root, realpathSync(file)) }
+  const main = mainCheckout(root)
+  const path = relative(root, realpathSync(file))
+  return { name: basename(main), path, main: join(main, path) }
 }
 
 function readRecord(file: string): CardRecord {
@@ -150,14 +153,14 @@ export async function raiseSpecCards(input: { cwd: string; terminal: string; tra
   const stale = Object.entries(record).filter(([id, row]) => {
     if (latest(open, id)?.state !== "open") return false
     // 워크트리가 지워졌으면 main checkout 의 같은 경로를 본다
-    const text = readText(row.file) ?? readText(join(repo, row.path))
+    const text = readText(row.file) ?? readText(row.main)
     return text !== null && isConfirmed(text)
   })
   // 같은 스펙은 워크트리가 달라도 하나다. 두 길로 잡히면 뒤의 worker 요청이 이긴다
-  const items = new Map<string, Item & { path: string }>()
+  const items = new Map<string, Item & { path: string; main: string }>()
   const put = (item: Item) => {
     const place = placeOf(item.spec.file)
-    if (place) items.set(specCardId(place.name, place.path), { ...item, path: place.path })
+    if (place) items.set(specCardId(place.name, place.path), { ...item, path: place.path, main: place.main })
   }
   const failed: string[] = []
   ownSpecs(input.transcript, input.cwd).forEach(put)
@@ -184,10 +187,15 @@ export async function raiseSpecCards(input: { cwd: string; terminal: string; tra
     const done = await boardApproval(["cancel", id, "--reason", "chat", "--repo", repo], { timeoutMs: ADD_TIMEOUT_MS })
     lines.push(done.code === 0 ? `SPEC-CARD ${id} 확인 줄이 생겨 승인 카드를 거뒀다` : `SPEC-CARD-FAIL ${id} 승인 카드를 거두지 못했다: ${firstLine(done.stderr)}`)
   }
-  for (const [canonical, { spec, then, path }] of items) {
-    const plan = cardToRaise(approvals(repo).entries, record, { id: canonical, path, run, spec }, readText)
+  for (const [canonical, { spec, then, path, main: mainFile }] of items) {
+    const plan = cardToRaise(approvals(repo).entries, record, { id: canonical, main: mainFile, run, spec }, readText)
     if (!plan) continue
-    const row = { sha: spec.sha, file: spec.file, path }
+    for (const extra of plan.drop) {
+      if (late()) break
+      const done = await boardApproval(["cancel", extra, "--reason", "duplicate", "--repo", repo], { timeoutMs: ADD_TIMEOUT_MS })
+      lines.push(done.code === 0 ? `SPEC-CARD ${extra} 같은 스펙의 카드가 있어 거뒀다` : `SPEC-CARD-FAIL ${extra} 승인 카드를 거두지 못했다: ${firstLine(done.stderr)}`)
+    }
+    const row = { sha: spec.sha, file: spec.file, main: mainFile }
     if (!plan.raise) {
       // 카드를 올리고 기록하기 전에 훅이 끊겼으면 여기서 채운다. 기록이 있어야 확인 줄이 생길 때 거둔다
       if (record[plan.id]?.sha !== spec.sha) remember(plan.id, row)

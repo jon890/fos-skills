@@ -12,7 +12,7 @@ import { matchRule } from "../../../modules/testkit/fake-bin.ts"
 import type { FakeRule } from "../../../modules/testkit/fake-bin.ts"
 import { inProcess } from "../tests/helpers/in-process.ts"
 import { freshReference } from "../tests/helpers/entry-start.ts"
-import { repoGit } from "../tests/helpers/repo-git.ts"
+import { linkedWorktree, repoGit } from "../tests/helpers/repo-git.ts"
 import { applyPress } from "../scripts/core/approvals.ts"
 import type { Approval, ApprovalFile } from "../scripts/core/approvals.ts"
 import type { RunOptions, RunResult, Runner } from "../scripts/lib/proc.ts"
@@ -331,6 +331,25 @@ describe("메인 세션이 쓴 스펙", () => {
     assert.match(await f.stop(), /확인 줄이 생겨 승인 카드를 거뒀다/)
   })
 
+  test("에이전트가 다른 id 로 카드를 더 올리면 새 카드만 남기고, 확인 줄이 생기면 그 카드도 거둔다", async () => {
+    const f = reviewed()
+    await f.stop()
+    const file = join(f.root, ".orch/state/approvals.json")
+    const current = JSON.parse(readFileSync(file, "utf8")) as ApprovalFile
+    const extra = { ...current.entries[0], id: "manual", version: current.seq + 1 }
+    writeFileSync(file, JSON.stringify({ seq: extra.version, entries: [...current.entries, extra] }))
+    assert.match(await f.stop(), /^SPEC-CARD spec-cancel-[0-9a-f]{8} 같은 스펙의 카드가 있어 거뒀다$/)
+    assert.deepEqual(
+      f.cards().map((card) => [card.id === "manual", card.state]),
+      [
+        [false, "cancelled"],
+        [true, "open"],
+      ],
+    )
+    f.write(f.spec, specText({ confirmed: true }))
+    assert.match(await f.stop(), /^SPEC-CARD manual 확인 줄이 생겨 승인 카드를 거뒀다$/)
+  })
+
   test("채팅으로 확인받아 확인 줄이 생기면 훅이 올린 열린 카드를 거둔다", async () => {
     const f = reviewed()
     await f.stop()
@@ -364,10 +383,12 @@ describe("worker 의 스펙 확인 요청", () => {
   })
 
   // worker 워크트리에 스펙이 있고 코디네이터 저장소에 그 실행 기록이 있다. 코디네이터 대화 기록에는 스펙이 없다
-  function asked(body: string) {
+  function asked(body: string, repo?: string) {
     const f = fixture()
+    const main = repo ? join(f.root, repo) : f.root
+    mkdirSync(join(main, ".git"), { recursive: true })
     const worktree = join(f.root, "worktrees/w1")
-    mkdirSync(join(worktree, ".git"), { recursive: true })
+    linkedWorktree(main, worktree)
     const spec = join(worktree, "docs/features/cancel/spec.md")
     f.write(spec, specText({ second: true }))
     f.write(join(f.root, ".orch/state/launched-workers/ctx_1.json"), JSON.stringify({ dispatch: "ctx_1", worktree }))
@@ -402,6 +423,17 @@ describe("worker 의 스펙 확인 요청", () => {
     rmSync(join(f.root, "worktrees/w1"), { recursive: true })
     f.ask()
     f.write(join(f.root, "docs/features/cancel/spec.md"), specText({ second: true, confirmed: true }))
+    assert.match(await f.stop(), /확인 줄이 생겨 승인 카드를 거뒀다/)
+  })
+
+  test("다른 저장소의 스펙 카드는 워크트리가 지워지면 그 저장소의 확인 줄로만 거둔다", async () => {
+    const f = asked("스펙 확인 요청: docs/features/cancel/spec.md", "other")
+    await f.stop()
+    rmSync(join(f.root, "worktrees/w1"), { recursive: true })
+    f.ask()
+    f.write(join(f.root, "docs/features/cancel/spec.md"), specText({ second: true, confirmed: true }))
+    assert.equal(await f.stop(), "")
+    f.write(join(f.root, "other/docs/features/cancel/spec.md"), specText({ second: true, confirmed: true }))
     assert.match(await f.stop(), /확인 줄이 생겨 승인 카드를 거뒀다/)
   })
 
