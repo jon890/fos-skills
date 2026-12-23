@@ -2,7 +2,7 @@
 // push 하지 않은 커밋을 등록하면 대기열에서 차례가 온 뒤에야 뜨지 못한 것을 안다.
 // 원격에 없는 것과 원격을 읽지 못한 것은 다음에 할 일이 달라 문구를 나눈다. 둘 다 던진다.
 
-import { createHash } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import { git } from "../git.ts"
 import { oneLine } from "../output.ts"
 import type { RunResult } from "../proc.ts"
@@ -11,10 +11,16 @@ import type { RunResult } from "../proc.ts"
 const REMOTE_MS = 20_000
 const FETCH_MS = 600_000
 
+// 저장소나 호출 환경이 정한 ssh 가 없을 때만 묻지 않는 ssh 를 넣는다. GIT_SSH_COMMAND 는 core.sshCommand 와 GIT_SSH 보다 앞서, 늘 넣으면 전용 키를 쓰는 저장소를 읽지 못한다
+function sshEnv(repo: string): Record<string, string> {
+  const chosen = process.env.GIT_SSH_COMMAND || process.env.GIT_SSH || git(repo, ["config", "--get", "core.sshCommand"]).code === 0
+  return chosen ? {} : { GIT_SSH_COMMAND: "ssh -o BatchMode=yes" }
+}
+
 export function requirePushed(repo: string, { branch, head }: { branch: string; head: string | null }): void {
   const remote = (args: string[], timeoutMs: number) =>
     git(repo, args, {
-      env: { GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || "ssh -o BatchMode=yes" },
+      env: { GIT_TERMINAL_PROMPT: "0", ...sshEnv(repo) },
       input: "",
       timeoutMs,
     })
@@ -30,14 +36,18 @@ export function requirePushed(repo: string, { branch, head }: { branch: string; 
   if (listed.code !== 0) throw unread(listed)
   if (!head || listed.stdout.startsWith(head)) return
 
-  // 브랜치 끝이 아닌 커밋은 원격 브랜치를 받아 그 이력에 있는지 본다. prepareVerify 의 임시 ref 와 겹치지 않는 이름을 쓴다
-  const ref = `refs/orch/verify-register/${createHash("sha256").update(branch).digest("hex").slice(0, 16)}`
+  // 브랜치 끝이 아닌 커밋은 원격 브랜치를 받아 그 이력에 있는지 본다. 동시에 확인하는 등록이 서로의 임시 ref 를 지우지 않게 이름을 매번 새로 짓는다
+  const ref = `refs/orch/verify-register/${randomUUID()}`
   const fetched = remote(["fetch", "-q", "origin", `+refs/heads/${branch}:${ref}`], FETCH_MS)
   if (fetched.code !== 0) throw unread(fetched)
   const found = git(repo, ["rev-parse", "--verify", "-q", `${head}^{commit}`])
   const ancestor = found.code === 0 ? git(repo, ["merge-base", "--is-ancestor", found.stdout.trim(), ref]) : null
   git(repo, ["update-ref", "-d", ref])
   if (ancestor?.code === 0) return
-  if (ancestor && ancestor.code !== 1) throw unread(ancestor)
+  // 얕은 clone 은 이력이 잘려 있어 이미 push 한 커밋도 없어 보인다
+  if (git(repo, ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true") {
+    throw new Error(`얕은 clone 이라 검증 대상 커밋 ${head} 이 origin/${branch} 에 있는지 확인하지 못했다. \`git fetch --unshallow\` 로 이력을 받은 뒤 다시 한다`)
+  }
+  if (ancestor && ancestor.code !== 1) throw new Error(`로컬 git 으로 검증 대상 커밋을 확인하지 못했다(merge-base): ${oneLine(ancestor.stderr) || `종료 코드 ${ancestor.code}`}`)
   throw pushFirst(`검증 대상 커밋 ${head} 이 ${branch} 에 없다(원격 origin/${branch})`)
 }

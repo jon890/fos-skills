@@ -180,11 +180,16 @@ describe("PR 을 열기 전 검증의 대상 커밋", () => {
     const pushed = git("rev-parse", "HEAD")
     git("commit", "-q", "--allow-empty", "-m", "로컬 커밋")
     const local = git("rev-parse", "HEAD")
-    const register = (line: string) =>
+    // override 는 git 한 번의 답을 바꾸고, calls 는 부른 인자와 환경 변수를 남긴다
+    const calls: { args: string[]; env: Record<string, string | undefined> }[] = []
+    const register = (line: string, override: (args: string[]) => { code: number; stdout?: string; stderr?: string } | null = () => null) =>
       withGitHub(w.github, () =>
         withRun(
           (argv, opts) => {
             const args = argv.slice(1).filter((arg) => arg !== "--exit-code")
+            calls.push({ args, env: opts.env ?? {} })
+            const forced = override(args)
+            if (forced) return { stdout: "", stderr: "", timedOut: false, ...forced }
             const done = memory.run(args, opts)
             // 메모리 git 의 ls-remote 는 --exit-code 를 모른다
             return argv.includes("--exit-code") && done.code === 0 && !done.stdout ? { ...done, code: 2 } : done
@@ -193,7 +198,7 @@ describe("PR 을 열기 전 검증의 대상 커밋", () => {
         ),
       )
     const written = () => readdirSync(w.orch, { recursive: true }).filter((name) => String(name).includes("verifications"))
-    return { ...w, git, pushed, local, register, written }
+    return { ...w, git, pushed, local, register, written, calls }
   }
 
   test("원격 브랜치에 올린 커밋이나 브랜치 끝을 대상으로 하면 등록한다", (t) => {
@@ -202,6 +207,13 @@ describe("PR 을 열기 전 검증의 대상 커밋", () => {
       w.register(`target: ${pick(w.pushed)}`)
       assert.equal(w.state(null).status, "waiting")
     }
+  })
+
+  test("브랜치 끝보다 앞서 올린 커밋도 등록한다", (t) => {
+    const w = remoteWorld(t)
+    w.git("push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`)
+    w.register(`target: ${BRANCH} ${w.pushed}`)
+    assert.equal(w.state(null).status, "waiting")
   })
 
   test("push 하지 않은 커밋이면 등록하지 않고 먼저 push 하라고 알린다", (t) => {
@@ -222,6 +234,78 @@ describe("PR 을 열기 전 검증의 대상 커밋", () => {
     assert.throws(
       () => w.register(`target: ${BRANCH} ${w.pushed}`),
       (error: Error) => /원격을 읽지 못해 검증 대상 커밋을 확인하지 못했다/.test(error.message) && !/push/.test(error.message),
+    )
+    assert.deepEqual(w.written(), [])
+  })
+
+  // 원격을 읽는 git 호출에 넣은 GIT_SSH_COMMAND. 호출 환경의 GIT_SSH 값은 테스트가 정한다
+  function sshOfRemoteCalls(t: TestContext, setup: (w: ReturnType<typeof remoteWorld>) => void, gitSsh?: string) {
+    const saved = { GIT_SSH: process.env.GIT_SSH, GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND }
+    delete process.env.GIT_SSH_COMMAND
+    delete process.env.GIT_SSH
+    if (gitSsh) process.env.GIT_SSH = gitSsh
+    t.after(() => {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    })
+    const w = remoteWorld(t)
+    setup(w)
+    // 브랜치 끝이 아닌 커밋이라야 fetch 까지 간다
+    w.git("push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`)
+    w.register(`target: ${BRANCH} ${w.pushed}`)
+    const remote = w.calls.filter(({ args }) => args.includes("ls-remote") || args.includes("fetch"))
+    assert.equal(remote.length, 2, JSON.stringify(w.calls))
+    return remote.map(({ env }) => env.GIT_SSH_COMMAND)
+  }
+
+  test("저장소의 core.sshCommand 가 있으면 GIT_SSH_COMMAND 로 덮지 않는다", (t) => {
+    // 덮으면 전용 키를 쓰는 저장소는 원격을 읽지 못해 검증을 등록하지 못한다
+    assert.deepEqual(
+      sshOfRemoteCalls(t, (w) => w.git("config", "core.sshCommand", "ssh -i key")),
+      [undefined, undefined],
+    )
+  })
+
+  test("GIT_SSH 가 있으면 GIT_SSH_COMMAND 를 넣지 않는다", (t) => {
+    assert.deepEqual(
+      sshOfRemoteCalls(t, () => {}, "/usr/local/bin/my-ssh"),
+      [undefined, undefined],
+    )
+  })
+
+  test("SSH 설정이 없으면 비밀번호를 묻지 않는 ssh 를 넣는다", (t) => {
+    assert.deepEqual(
+      sshOfRemoteCalls(t, () => {}),
+      ["ssh -o BatchMode=yes", "ssh -o BatchMode=yes"],
+    )
+  })
+
+  test("같은 브랜치를 두 번 확인해도 임시 ref 이름이 달라 서로 지우지 않는다", (t) => {
+    const w = remoteWorld(t)
+    assert.throws(() => w.register(`target: ${BRANCH} ${w.local}`))
+    assert.throws(() => w.register(`target: ${BRANCH} ${w.local}`))
+    const refs = w.calls.filter(({ args }) => args.includes("update-ref")).map(({ args }) => args.at(-1))
+    assert.equal(new Set(refs).size, 2, JSON.stringify(refs))
+  })
+
+  test("로컬 merge-base 가 실패하면 원격을 읽지 못했다고 하지 않고 로컬 확인 실패로 알린다", (t) => {
+    const w = remoteWorld(t)
+    assert.throws(
+      () => w.register(`target: ${BRANCH} ${w.local}`, (args) => (args.includes("merge-base") ? { code: 128, stderr: "fatal: bad object" } : null)),
+      (error: Error) => /로컬 git 으로 검증 대상 커밋을 확인하지 못했다.*bad object/.test(error.message) && !/원격을 읽지 못해/.test(error.message),
+    )
+    assert.deepEqual(w.written(), [])
+  })
+
+  test("얕은 clone 에서 이력에 없어 보이면 push 하라고 하지 않고 --unshallow 를 안내한다", (t) => {
+    // 얕은 clone 은 이력이 잘려 있어 이미 push 한 커밋도 브랜치 이력에 없어 보인다
+    const w = remoteWorld(t)
+    const shallow = (args: string[]) => (args.includes("--is-shallow-repository") ? { code: 0, stdout: "true\n" } : args.includes("merge-base") ? { code: 1 } : null)
+    assert.throws(
+      () => w.register(`target: ${BRANCH} ${w.local}`, shallow),
+      (error: Error) => /얕은 clone.*확인하지 못했다.*git fetch --unshallow/.test(error.message) && !/push/.test(error.message),
     )
     assert.deepEqual(w.written(), [])
   })
