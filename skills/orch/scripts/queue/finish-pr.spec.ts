@@ -10,6 +10,8 @@ import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import { main as orch } from "../../bin/orch.ts"
 import { main, reportError } from "./finish-pr.ts"
+import { writeBoard } from "../lib/board/board-file.ts"
+import { closeAnswered } from "../lib/coordinator/requests.ts"
 import { beginFinish } from "../lib/queue/finish-claim.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { run as editBoard } from "../../../../extensions/work-board/tests/board-run.ts"
@@ -109,6 +111,8 @@ type Ctx = {
   later: string
   init: string
   hooks: Record<string, HookFake>
+  git: (...args: string[]) => string
+  tidyBoard: (file: string) => Promise<Done>
   syncBoard: (file: string) => Promise<Done>
   state: { pr: Json; runs: Json[]; orca?: Json; open?: Json[]; merged?: string[]; listFails?: boolean }
   env: NodeJS.ProcessEnv
@@ -177,6 +181,8 @@ function setup(t: TestContext): Ctx {
     later,
     init,
     hooks,
+    git,
+    tidyBoard: (file) => world.tidyBoard(["--board", file, "--repo", repo], env),
     syncBoard: (file) => world.syncBoard(["--board", file, "--repo", repo], env),
     state: {
       pr: { state: "MERGED", merge, branch, title: "[PROJ-123] 로그인 고침", head: "f".repeat(40) },
@@ -1726,8 +1732,8 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
   test("마일스톤 항목은 판정하지 못한 PR 이면 열린 PR, 다른 작업 중 worker, 남은 일 줄이 있을 때 done 으로 바꾸지 않는다", async (t) => {
     const cases: [string, Json][] = [
       ["열린 PR", unjudged({ pr: "77, 78" })],
-      ["작업 중 worker", unjudged({ workers: [workerRow("review")] })],
-      ["남은 일 줄", unjudged({ details: [{ text: "1. PR", done: false }, { text: "2. 머지", done: false }, "남은 일: PR #78"] })],
+      ["작업 중 worker 가", unjudged({ workers: [workerRow("review")] })],
+      ["남은 일 줄이", unjudged({ details: [{ text: "1. PR", done: false }, { text: "2. 머지", done: false }, "남은 일: PR #78"] })],
     ]
     for (const [name, item] of cases) {
       const c = setup(t)
@@ -2683,4 +2689,79 @@ test("정리가 실제로 만든 합친 항목도 마무리와 보드 맞추기�
   const [after] = JSON.parse(readFileSync(file, "utf8")).items
   assert.equal(after.status, "done", both(synced))
   assert.ok(after.details.filter((line: Json) => /^\d/.test(String(line.text))).every((line: Json) => line.done))
+})
+
+// 닫지 않는 조건 × 닫힐 수 있는 경로. 모든 칸에서 항목이 남고 남은 일이 그대로인지 본다
+type Path = "보드 맞추기, stages 있음" | "보드 맞추기, stages 없음" | "마무리, stages 있음" | "마무리, stages 없음" | "요청의 답" | "아침 정리"
+const PATHS: Path[] = ["보드 맞추기, stages 있음", "보드 맞추기, stages 없음", "마무리, stages 있음", "마무리, stages 없음", "요청의 답", "아침 정리"]
+const line = (text: string, done = false): Json => ({ text, done })
+const LEFT: [string, (item: Json) => Json][] = [
+  ["정할 것(decide)이", () => ({ status: "decide", progress: "A안과 B안" })],
+  ["열린 번호 단계가", (item) => ({ details: [...(item.details as Json[]), line("9. 사람이 확인")] })],
+  ["번호 없는 next 줄이", () => ({ next: [line("비용 확인")] })],
+  ["남은 일 줄", (item) => ({ details: [...(item.details as Json[]), line("남은 일: PR #9")] })],
+  ["반영하지 않은 다른 PR 이", (item) => ({ pr: item.pr ? "77, 78" : 78 })],
+  ["작업 중 worker", () => ({ workers: [{ role: "follow", worktree: "live", branch: "live", dispatch: "d_live", pr: null, status: "working", at: "2026-12-24" }] })],
+]
+function closingItem(path: Path): Json {
+  const item = { id: "a", title: "합친 항목", status: "doing" }
+  if (path === "요청의 답") return { ...item, "request-to": "other", details: [line("1. [wait: a 완료] 답 확인")] }
+  if (path === "아침 정리") return { ...item, status: "wait", stages: "merge=1", details: [line("1. PR 머지", true)] }
+  return { ...item, pr: 77, ...(path.endsWith("있음") ? { stages: "merge=1" } : {}), details: [line("1. PR #77 머지")] }
+}
+async function closeBy(t: TestContext, path: Path, item: Json): Promise<Json> {
+  const c = setup(t)
+  c.git("worktree", "add", "-q", "-b", "live", join(c.tmp, "live"))
+  const file = join(c.repo, ".orch", "board.json")
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, JSON.stringify({ items: [item] }))
+  writeFileSync(join(c.tmp, "state.json"), JSON.stringify(Object.assign(c.state, { prs: { 78: { state: "OPEN" } } })))
+  const ok = (r: Done) => assert.equal(r.code, 0, both(r))
+  if (path.startsWith("마무리")) ok(await c.finish(["--complete", "--board", file]))
+  if (path === "요청의 답") assert.equal(writeBoard(file, closeAnswered(c.repo, "a")).code, 0)
+  if (path === "아침 정리") ok(await c.tidyBoard(file))
+  // 반영한 다음 동기화가 닫는지까지 본다
+  else for (let i = 0; i < 2; i++) ok(await c.syncBoard(file))
+  return JSON.parse(readFileSync(file, "utf8")).items[0]
+}
+
+for (const path of PATHS) {
+  for (const [name, left] of LEFT) {
+    test(`합친 항목은 ${name} 남았으면 닫히지 않고 남은 일이 그대로다: ${path}`, async (t) => {
+      const base = { ...closingItem(path), absorbed: ["b"] }
+      const change = left(base)
+      const after = await closeBy(t, path, { ...base, ...change })
+      assert.notEqual(after.status, "done")
+      if (change.status) assert.deepEqual([after.status, after.progress], ["decide", "A안과 B안"])
+      assert.deepEqual(after.next, change.next)
+      const [first, ...rest] = after.details as Json[]
+      assert.equal(first.done, true, "그 PR 이나 답이 끝낸 단계")
+      assert.deepEqual(rest, ((change.details as Json[] | undefined) ?? []).slice(1))
+      if (change.pr) assert.equal(after.pr, 78)
+      if (change.workers) assert.equal((after.workers as Json[])[0].status, "working")
+    })
+  }
+  test(`합친 항목에 남은 일이 없으면 닫힌다: ${path}`, async (t) => {
+    assert.equal((await closeBy(t, path, { ...closingItem(path), absorbed: ["b"] })).status, "done")
+  })
+}
+
+test("absorbed 가 없는 항목의 결과는 합친 항목의 규칙과 상관없이 지금 그대로다", async (t) => {
+  const table: Record<string, string[]> = {}
+  for (const path of PATHS) {
+    table[path] = []
+    for (const [, left] of LEFT) {
+      const base = closingItem(path)
+      table[path].push(String((await closeBy(t, path, { ...base, ...left(base) })).status))
+    }
+  }
+  // 칸의 차례는 LEFT 와 같다
+  assert.deepEqual(table, {
+    "보드 맞추기, stages 있음": ["done", "doing", "done", "doing", "doing", "doing"],
+    "보드 맞추기, stages 없음": ["done", "doing", "done", "done", "done", "done"],
+    "마무리, stages 있음": ["done", "doing", "done", "done", "doing", "done"],
+    "마무리, stages 없음": ["done", "doing", "done", "done", "done", "done"],
+    "요청의 답": ["done", "done", "done", "done", "done", "doing"],
+    "아침 정리": ["decide", "doing", "wait", "wait", "doing", "doing"],
+  })
 })

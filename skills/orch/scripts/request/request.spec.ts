@@ -35,6 +35,7 @@ import { withGitHub } from "../lib/github/port.ts"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import type { OpenMainClock } from "../lib/coordinator/open-main.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
+import { boardWriteSeam } from "../lib/board/board-file.ts"
 import { main as tidyMain } from "../board/board-tidy.ts"
 import { main as requestMain } from "./orch-request.ts"
 import { render as renderKnowledge } from "../core/knowledge.ts"
@@ -2256,6 +2257,25 @@ test("PR 이 있고 배포나 릴리스 단계가 열려 있으면 같은 요청
   }
 })
 
+test("답을 쓰는 사이 아침 정리가 요청 항목에 다른 항목을 합쳐도 옮겨 온 단계를 덮거나 닫지 않는다", async () => {
+  assert.equal((await send()).code, 0)
+  const file = join(sender, ".orch/board.json")
+  // 답은 이력 줄을 더한 뒤 닫는다. 닫는 쓰기 직전에 합쳐진 상황을 만든다
+  let writes = 0
+  boardWriteSeam.before = (path) => {
+    if (realpathSync(path) !== realpathSync(file) || ++writes !== 2) return
+    const [item] = board(sender)
+    writeFileSync(file, JSON.stringify({ items: [{ ...item, stages: undefined, absorbed: ["work"], details: [waiting, { text: "2. 문서 정리", done: false }] }] }))
+  }
+  try {
+    assert.equal((await request(["done", "--id", "R1", "--repo", receiver, "--no-knowledge", "점검했다"])).code, 0)
+  } finally {
+    delete boardWriteSeam.before
+  }
+  assert.equal(writes, 2)
+  assert.deepEqual([board(sender)[0].status, stepsLeft(board(sender)[0])], ["doing", [true, false]])
+})
+
 // 보낸 저장소의 보드를 실제 정리 명령으로 정리한다. 열린 PR 은 없다
 async function tidySender(gh = new MemoryGitHub()): Promise<string> {
   const done = await call(() => withGitHub(gh, () => tidyMain(["--repo", sender, "--run", "rA"])), sender)
@@ -2287,6 +2307,6 @@ test("답이 끝난 요청 항목이 worker 줄 때문에 남아 있으면 아�
   assert.deepEqual([board(sender)[0].status, stepsLeft(board(sender)[0])], ["done", [true]])
   rmSync(join(sender, ".orch/state/board-tidy.json"))
   put([waiting, { text: "2. 문서 정리", done: false }])
-  assert.match(await tidySender(), /확인: req-receiver-1: 보낸 요청은 끝났지만 남은 단계가 있어/)
+  assert.match(await tidySender(), /확인: req-receiver-1: 보낸 요청은 끝났지만 닫지 않았다. 끝나지 않은 단계가 있다/)
   assert.notEqual(board(sender)[0].status, "done")
 })

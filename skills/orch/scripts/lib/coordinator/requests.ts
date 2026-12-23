@@ -16,15 +16,15 @@ import type { LockOptions } from "../../../../../modules/file-lock.ts"
 import { lineBody, lineProblem, MAX_BODY } from "../../../../../extensions/work-board/hooks/line-rules.js"
 import { requestDisplayName } from "../../../../../extensions/work-board/hooks/request-tag.js"
 import { itemObject, readBoard, stepsOf, type PurePlan } from "../../../../../modules/work-board/store.ts"
-import { absorbedIds, detailLines, detailText, NOTE, prNumbers, reflectedPrs, type BoardDetail } from "../../core/board.ts"
+import { absorbedIds, detailLines, detailText, prNumbers, type BoardDetail } from "../../core/board.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { boardIds, canFinishScope, isClosed, nextRequestState, replyKind, replyTarget, REQUEST_STATES } from "../../core/main-coordinator.ts"
 import type { RequestAction, RequestState } from "../../core/main-coordinator.ts"
 import { orchWord } from "../commands.ts"
 import { boardItemObject, defaultMilestones, untouchedDefaultSteps } from "../board/board.ts"
 import { boardPath, writeBoard } from "../board/board-file.ts"
-import { waitsForItem } from "../board/board-ops.ts"
-import { hasOpenNext, type BoardOp, type Fields } from "../../../../../modules/work-board/ops.ts"
+import { leftWork, waitsForItem } from "../board/board-ops.ts"
+import type { BoardOp, Fields } from "../../../../../modules/work-board/ops.ts"
 import { realPath } from "../fs.ts"
 import { loadFollowups } from "../advance/followups.ts"
 import { findReachableMain, runReachable } from "./main-coordinator.ts"
@@ -440,23 +440,22 @@ export function unstartedSeed(repo: string, item: ReturnType<typeof readBoard>["
   return { rest: (Array.isArray(raw.details) ? (raw.details as BoardDetail[]) : []).filter((line) => !seed.details.includes(detailText(line))) }
 }
 
-// 답이 끝난 합친 요청 항목(absorbed 칸)의 쓰기. 이 요청을 기다리던 [wait] 단계만 끝낸다.
-// 정할 것이 남은 항목(decide)의 상태는 두고, 다른 할 일이나 반영하지 않은 PR, 작업 중인 worker 가 남았으면 doing, 아무것도 없으면 done 이다
-function answeredPlan(id: string): PurePlan {
+// 답이 끝난 요청 항목의 쓰기. 잠금 안에서 읽은 항목으로 정해, 그 사이 아침 정리가 합친 항목을 덮지 않는다.
+// 합친 항목(absorbed 칸)은 이 요청을 기다리던 [wait] 단계만 끝내고, 남은 일이 있으면 doing 으로 둔다. 정할 것이 남은 항목(decide)의 상태는 두고 닫지 않는다
+export function closeAnswered(repo: string, id: string, recover = false): PurePlan {
   return (board) => {
     const item = board.items.find((row) => row.id === id)
-    if (!item || item.status === "done") return []
-    const open = stepsOf(item).steps.filter((step) => !step.done)
-    const waits = open.filter((step) => waitsForItem(step.text, id))
-    const reflected = reflectedPrs(item)
-    const left =
-      open.length > waits.length ||
-      hasOpenNext(item) ||
-      stepsOf(item).outside.some(({ line }) => line.text.startsWith(NOTE)) ||
-      [...prNumbers(item.pr)].some((pr) => !reflected.has(pr)) ||
-      boardWorkerRows(item).some((row) => row.status === "working")
-    const ops = waits.map((step): BoardOp => ({ kind: "step", id, number: step.number, exact: true }))
-    return item.status === "decide" ? ops : [...ops, { kind: "set", id, status: left ? "doing" : "done" }]
+    if (item && absorbedIds(item).length > 0) {
+      if (item.status === "done") return []
+      const waits = stepsOf(item).steps.filter((step) => !step.done && waitsForItem(step.text, id))
+      const ops = waits.map((step): BoardOp => ({ kind: "step", id, number: step.number, exact: true }))
+      const left = leftWork(item, { closing: waits.map((step) => step.number) })
+      return item.status === "decide" ? ops : [...ops, { kind: "set", id, status: left ? "doing" : "done" }]
+    }
+    if (item && (recover ? item.status === "done" : Array.isArray(item.workers) && item.workers.length > 0)) return []
+    // 시작하지 않은 기본 단계는 빼고 닫는다. 남기면 끝난 항목이 0/1 로 보인다
+    const unstarted = item ? unstartedSeed(repo, item) : null
+    return [{ kind: "set", id, status: "done", exact: true, ...(unstarted ? { fields: { stages: "" }, detail: detailLines(unstarted.rest) } : {}) }]
   }
 }
 
@@ -464,7 +463,7 @@ function answeredPlan(id: string): PurePlan {
 // 새 항목은 마일스톤 단계(lib/board/milestones.ts)를 갖고 wait 로 만든다. 받은 메인이 `보드 항목 id: <id>` 로 worker 를 붙이면
 // lib/board/board.ts 의 기존 항목 분기가 doing 으로 바꾸고, finish-pr 이 마일스톤 항목으로 머지와 배포를 반영한다.
 // 있는 항목은 이력 한 줄만 detail-add 로 더한다. 단계 줄을 지우지 않으려는 것이다. 끝 상태면 done 으로 바꾸되
-// worker 가 붙은 받는 쪽 항목(workers 칸이 있다)은 상태를 마무리(finish-pr)에 맡긴다. 다른 항목을 흡수한 항목은 answeredPlan 이 쓴다
+// worker 가 붙은 받는 쪽 항목(workers 칸이 있다)은 상태를 마무리(finish-pr)에 맡긴다. 끝 상태의 쓰기는 closeAnswered 가 정한다
 function writeItem(repo: string, file: string, item: string, title: string, tag: Fields, head: string, line: string, closed: boolean, created: boolean, recover = false): BoardOutcome {
   if (!existsSync(file)) return { repo, item, result: "skipped" }
   let shownItem: RequestBoardItem = {}
@@ -500,18 +499,9 @@ function writeItem(repo: string, file: string, item: string, title: string, tag:
     const added = writeBoard(file, [{ kind: "detail-add", id: item, text: line }])
     if (added.code !== 0) return failure(repo, item, added)
   }
-  if (closed && absorbedIds(readBoard(file).items.find((row) => row.id === item)).length > 0) {
-    const done = writeBoard(file, answeredPlan(item))
+  if (closed) {
+    const done = writeBoard(file, closeAnswered(repo, item, recover))
     if (done.code !== 0) return failure(repo, item, done)
-  } else if (closed) {
-    const attached = Array.isArray(shownItem.workers) && shownItem.workers.length > 0
-    if ((!attached || recover) && (!recover || shownItem.status !== "done")) {
-      // 시작하지 않은 기본 단계는 빼고 닫는다. 남기면 끝난 항목이 0/1 로 보인다
-      const stored = readBoard(file).items.find((row) => row.id === item)
-      const unstarted = stored ? unstartedSeed(repo, stored) : null
-      const done = writeBoard(file, [{ kind: "set", id: item, status: "done", exact: true, ...(unstarted ? { fields: { stages: "" }, detail: detailLines(unstarted.rest) } : {}) }])
-      if (done.code !== 0) return failure(repo, item, done)
-    }
   }
   return { repo, item, result: "written" }
 }

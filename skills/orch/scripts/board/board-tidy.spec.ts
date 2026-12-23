@@ -258,6 +258,7 @@ for (const [name, rows, prepare, reason] of [
   ["배포 뒤 할 일이 가리키는", () => [onPr("a"), onPr("b")], () => followup("b"), /합치지 않았다: 배포 뒤 할 일이 있다/],
   ["리뷰", () => onRequest({ id: "review-pr-9" }), () => {}, /합치지 않았다: 리뷰 항목이다/],
   ["다른 저장소에서 받은 요청", () => onRequest({ "request-from": "/other" }), () => {}, /합치지 않았다: 다른 저장소에서 받은 요청이다/],
+  ["남은 일 줄이 있는", () => [onPr("a", { details: [step("1. PR #5 머지", false), { text: "남은 일: PR #9", done: false }] }), onPr("b")], () => {}, /합치지 않았다: 남은 일 줄이 있다/],
   // 다른 저장소의 작업은 처음부터 보지 않아 알림도 없다
   ["다른 저장소의 worker 줄이 있는", () => [onPr("a"), onPr("b", { workers: [worker("impl", "away", "theirs", { status: "done" })] })], () => history("mine", "own", "/none.md"), null],
 ] as [string, () => Json[], () => void, RegExp | null][]) {

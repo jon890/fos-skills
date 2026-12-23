@@ -899,15 +899,15 @@ function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict
       // 단계가 없는 항목은 끝났다는 근거가 없다. board-sync 의 미판정 경로처럼 단계가 하나 이상일 때만 닫는다
       const remaining = managed || unjudged || absorbed ? otherPrs(repo, row, args.pr) : []
       const closing = unjudged && steps.length > 0 && closeUnjudgedItem(args, verdict, row, own, remaining, true, stepsDone)
-      // 합친 항목은 마지막 PR 인지 보지 않는다. 단계가 모두 끝났을 때만 닫는다
-      const last = mode.allowClose && (absorbed || verdict.last || closing) && ((!managed && !absorbed) || remaining.length === 0)
+      // 합친 항목은 마지막 PR 인지 보지 않고 이 PR 의 단계만 끝낸다. 남은 일이 없으면 board-sync 가 닫는다
+      const last = !absorbed && mode.allowClose && (verdict.last || closing) && (!managed || remaining.length === 0)
       const done = last && stepsDone
       const cmds = intermediateOps(
         item,
         (Array.isArray(row.details) ? row.details : []) as BoardDetail[],
         steps,
         args.pr,
-        last || absorbed ? null : noteLine(verdict.prs, verdict.specs),
+        absorbed ? undefined : last ? null : noteLine(verdict.prs, verdict.specs),
         row["merged-pr"],
       )
       // 번호 없는 단계는 항목을 닫을 때만 끝낸다. 닫지 않으면 지금처럼 둔다
@@ -916,7 +916,7 @@ function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict
       const keep = cmds.at(-1)!
       if ((managed || absorbed) && remaining.length > 0 && keep.kind === "set") cmds[cmds.length - 1] = { ...keep, fields: { ...keep.fields, pr: remaining.join(", ") } }
       if (done) cmds.push({ kind: "set", id: item, status: "done", fields: { worktree: "" } })
-      else cmds.push({ kind: "set", id: item, status: "doing" })
+      else if (!absorbed || row.status !== "decide") cmds.push({ kind: "set", id: item, status: "doing" })
       return { cmds, value: done ? ("done" as const) : ("doing" as const) }
     },
     mode.preview,
@@ -942,7 +942,7 @@ function setBoardMilestone(args: Args, repo: string, item: string, stages: Stage
     item,
     (row, steps) => {
       const remaining = otherPrs(repo, row, args.pr)
-      // 합친 항목은 마지막 PR 인지 보지 않고 이 PR 의 단계만 끝낸다. 단계가 모두 끝나면 board-sync 가 닫는다
+      // 합친 항목은 마지막 PR 인지 보지 않고 이 PR 의 단계만 끝낸다. 남은 일이 없으면 board-sync 가 닫는다
       if (absorbedIds(row).length > 0)
         return { cmds: absorbedMergeOps({ ...row, id: item }, steps, prStages(row, args.pr) ?? stages, args.pr, { doneAfter, remaining, kinds: eventKinds(row) }), value: "doing" as const }
       const final = mode.allowClose && last && remaining.length === 0
@@ -1175,7 +1175,7 @@ async function finish(args: Args, repo: string): Promise<number> {
     } else if (item && tagged) {
       const got = boardRow(args, repo, item.id)
       if (got) {
-        const ready = managed && mode.allowClose && verdict.last && got.steps.every((step) => step.done) && otherPrs(repo, got.row, args.pr).length === 0
+        const ready = managed && absorbedIds(got.row).length === 0 && mode.allowClose && verdict.last && got.steps.every((step) => step.done) && otherPrs(repo, got.row, args.pr).length === 0
         if (mode.preview) return ready
         const line = recordUnmatched(repo, got.row, got.steps, args.pr)
         if (line) log(line)

@@ -16,11 +16,11 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { mergeSamePr, mergeSameRequest } from "../../../../modules/work-board/merge-items.ts"
-import { hasOpenNext, sameItem, stepsOf, type Item } from "../../../../modules/work-board/ops.ts"
+import { sameItem, stepsOf, type Item } from "../../../../modules/work-board/ops.ts"
 import { readBoard } from "../../../../modules/work-board/store.ts"
 import { isPending } from "../core/approvals.ts"
 import { autoAdvanceOf } from "../core/auto-advance.ts"
-import { absorbedIds, detailText, NOTE, prNumbers, reflectedPrs, type BoardDetail } from "../core/board.ts"
+import { absorbedIds, detailText, prNumbers, reflectedPrs, type BoardDetail } from "../core/board.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
 import { declinedMerge, joinedStatus, keptDeclined, nextTidy, type PrState, type TidyFacts, type TidyPlan } from "../core/board-tidy.ts"
 import { isFeatureItem } from "../core/feature-stages.ts"
@@ -30,7 +30,7 @@ import { expandArgs } from "../lib/args.ts"
 import { loadFollowups } from "../lib/advance/followups.ts"
 import { readApprovals } from "../lib/board/approvals.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
-import { mergePrSteps, waitsForItem } from "../lib/board/board-ops.ts"
+import { leftWork, mergePrSteps, waitsForItem } from "../lib/board/board-ops.ts"
 import { boardOwnership, hasEventTags, itemsOfRepo } from "../lib/board/board.ts"
 import { unmatchedRecords } from "../lib/board/board-unmatched.ts"
 import { eventNumbers, prStages } from "../lib/board/milestones.ts"
@@ -187,6 +187,7 @@ function lookAt(repo: string, file: string, snapshots: Map<string, ReturnType<ty
   const held = heldReasons(repo, items)
   const facts = targets.map((item): TidyFacts => {
     const { steps } = stepsOf(item)
+    const request = requestOf(repo, item)
     const prs = linked(item).map((pr) => ({ pr, state: snapshot(pr).state as PrState }))
     const rows = boardWorkerRows(item)
     return {
@@ -197,10 +198,10 @@ function lookAt(repo: string, file: string, snapshots: Map<string, ReturnType<ty
       firstWait: firstWaitWords(steps),
       working: rows.some((row) => row.status === "working") || (rows.length === 0 && typeof item.worktree === "string" && item.worktree !== "" && !gone(item.worktree)),
       alive: aliveOf(item) || (typeof item.worktree === "string" && item.worktree !== "" && !gone(item.worktree)),
-      note: linesOf(item).some((line) => detailText(line).startsWith(NOTE)),
-      todo: hasOpenNext(item),
+      left: leftWork(item, { closing: request?.closed ? request.own : [] }),
+      loose: leftWork(item, { closing: steps.map((step) => step.number), prs: [] }),
       held: held(item),
-      request: requestOf(repo, item),
+      request,
     }
   })
   // 동기화가 곧바로 상태를 바꾸면 되돌릴 수 없으므로 같은 판정(humanStatus)으로 상태를 정한다
