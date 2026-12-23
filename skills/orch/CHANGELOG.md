@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.183.1 (2026-12-23)
+
+- 문서에 `orch spec review --help` 처럼 값이 꼭 필요한 동작의 도움말을 적어도 `orch doctor` 가 없는 명령으로 알리지 않아요.
+
 ## 0.183.0 (2026-12-23)
 
 - `orch queue --help` 가 준비됨을 받은 뒤 검증하고 머지하고 마무리하는 순서를, `orch cleanup --help` 가 워크트리와 터미널을 정리하는 법을 알려 줘요.

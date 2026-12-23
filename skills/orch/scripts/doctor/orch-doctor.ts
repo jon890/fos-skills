@@ -293,7 +293,7 @@ import { autoMergeConfig, LEGACY_REVIEW_KEYS } from "../core/auto-merge.ts"
 import { remoteSettings } from "../core/remote.ts"
 import { sshHostname } from "../slot/remote-run.ts"
 import { integrationNeeds, integrationRules } from "../core/integration-evidence.ts"
-import { COMMANDS, groupHelp, isGroup, LAUNCHER_MARK, legacyNames, orchWord, resolveLegacy, resolveNew, scriptIn, SCRIPTS_DIR } from "../lib/commands.ts"
+import { COMMANDS, groupHelp, helpRequest, isGroup, LAUNCHER_MARK, legacyNames, orchWord, resolveLegacy, resolveNew, scriptIn, SCRIPTS_DIR } from "../lib/commands.ts"
 import { readConfigFile } from "../lib/config.ts"
 import { distributePlan } from "../lib/distribution/distribute.ts"
 import type { Config } from "../lib/config.ts"
@@ -1453,7 +1453,8 @@ function newFormMissing(doc: string, rows: string[], skillDir: string, seen: Set
         continue
       }
       if (groupHelp(tokens)) continue
-      const resolved = resolveNew(tokens)
+      // 진입점처럼 동작 바로 뒤의 --help 는 필수 위치 인자가 없어도 있는 명령이다
+      const resolved = helpRequest(tokens) ?? resolveNew(tokens)
       if ("error" in resolved) {
         lines.push(`MISSING ${relative(skillDir, doc)}:${index + 1} ${shown}`)
         continue

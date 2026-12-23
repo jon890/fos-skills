@@ -40,7 +40,7 @@
 **리뷰 모델은 구현 모델과 같은 등급 이상이다(사용자 결정 2026-12-18).** 등급은 [모델 등급](#모델-등급) 표가 정하고, 다른 제공자를 먼저 고르는 규칙은 그 안에서 지킨다.
 예외로 4등급 구현의 리뷰는 3등급인 Claude Opus 5.6 `high` 도 받는다(사용자 결정 2026-12-22).
 `orch spec review <PR>` 가 구현 이력을 보고 제공자와 모델을 채운다. `orch worker launch` 는 구현 모델보다 낮은 리뷰 모델을 거절한다. 일부러 낮출 때만 `--grade-ack "<이유>"` 를 준다. 구현 이력이 없다는 경고가 나오면 코디네이터가 직접 확인한다.
-plan 의 critic, [독립 리뷰](../templates/independent-review.md) 하위 에이전트, worker 의 verify 검토는 worker 와 같은 제공자로 돈다. 다른 제공자의 리뷰는 지시서에 적은 PR 과, 독립 리뷰가 없어 `orch spec review <PR> --help` 의 기준으로 리뷰 worker 를 정한 PR 에만 띄운다.
+plan 의 critic, [독립 리뷰](../templates/independent-review.md) 하위 에이전트, worker 의 verify 검토는 worker 와 같은 제공자로 돈다. 다른 제공자의 리뷰는 지시서에 적은 PR 과, 독립 리뷰가 없어 `orch spec review --help` 의 기준으로 리뷰 worker 를 정한 PR 에만 띄운다.
 
 ### 모델 등급
 
