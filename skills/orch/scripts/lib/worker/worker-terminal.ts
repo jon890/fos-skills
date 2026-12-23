@@ -14,8 +14,6 @@ export type LookupOptions = { states: readonly string[]; deadline?: number; cach
 type WorkerPage = { workers: Record<string, unknown>[]; scope: unknown; next: string | null }
 const PAGE_LIMIT = "100"
 const RUN_CONCURRENCY = 16
-// 급하지 않은 전체 목록(allWorkerHandles)은 동시에 적게 띄운다
-const LIST_CONCURRENCY = 8
 // 어느 터미널과도 같지 않은 값. 찾는 대상 없이 끝까지 읽을 때 넣는다
 const NO_HANDLE = "\0"
 const TIMEOUT = Symbol("timeout")
@@ -172,7 +170,7 @@ class Scanner {
         }
       }
     }
-    await Promise.all(Array.from({ length: LIST_CONCURRENCY }, work))
+    await Promise.all(Array.from({ length: RUN_CONCURRENCY }, work))
     return handles
   }
 
@@ -272,6 +270,7 @@ export async function lookupWorkerTerminals(handles: string[], options: LookupOp
   if (!rest.ok) return rest
   return { ok: true as const, found: new Map([...active.found, ...rest.found]) }
 }
+
 export async function allWorkerHandles(options: { deadline?: number } = {}) {
   const scan = new Scanner(options)
   try {
