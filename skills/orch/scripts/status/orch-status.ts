@@ -23,7 +23,7 @@
 //     SKIP-FOLLOWUPS <이유>                           배포 뒤 할 일 목록을 읽지 못했다
 //     RUN <id> workers=<이 저장소 워크트리의 열린 dispatch 수> stalled=<멈춘 수>   같은 Run 의 다른 저장소 worker 는 세지 않는다
 //     SKIP-WORKERS <Run> <이유>                       그 Run 의 worker 목록을 읽지 못했다
-//     LOOP-UPDATED-HELD <Run> <묶은 줄>               LOOP-UPDATED 만 쌓여 DIGEST 로 보내지 않고 들고 있는 알림(lib/coordinator/notice-digest.ts). 세션 시작 때 /reload-plugins 를 칠지 본다
+//     LOOP-UPDATED-HELD <Run> <묶은 줄>               LOOP-UPDATED 만 쌓여 DIGEST 로 보내지 않고 들고 있는 알림(lib/coordinator/notice-digest.ts). 세션은 유휴 시간에 알아서 업데이트된다
 //     BOARD doing=<수> decide=<수>                    보드 파일이 없으면 둘 다 0 이다
 //     SKIP-BOARD <이유>                               보드를 읽지 못했다
 //     DISTRIBUTE <넘김 인스턴스 id 수/상한, …>         이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능이 있을 때만 낸다. 기능 목록은 orch distribute status
