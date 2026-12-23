@@ -54,6 +54,11 @@ const onPr = (id: string, rest: Json = {}): Json => ({
   ...rest,
 })
 
+function addCard(item: string): void {
+  const card = { id: `step-${item}-1`, kind: "step", title: "확인", run: "R", terminal: null, preview: null, item, step: 1, then: null, real: null, command: null, links: [] }
+  updateApprovals(tmp, (current, now) => ({ file: applyAdd(current, card as unknown as AddInput, now).file, result: null }))
+}
+
 test("같은 PR 의 머지만 남은 두 항목을 하나로 합치고, 전후 항목 수와 바꾼 항목을 낸다", async () => {
   states["5"] = "OPEN"
   save(onPr("late", { createdAt: "2026-12-21T09:00:00+09:00", priority: 1, details: [step("1. 정리 PR #5 머지", false)] }), onPr("early", { priority: 3 }))
@@ -163,6 +168,30 @@ test("단계를 모두 끝냈는데 남아 있던 항목을 닫고, 되돌린 �
   assert.equal(byId("z")!.status, "done")
 })
 
+for (const [name, change, reason] of [
+  ["정할 것이 남은(decide)", { status: "decide", progress: "A안과 B안 가운데 고르기" }, /확인: z: 단계를 모두 끝냈지만 닫지 않았다. 정할 것이 남았다/],
+  ["번호 없는 다음 할 일이 끝나지 않은", { next: [step("사용자가 비용을 확인한다", false)] }, /확인: z: 단계를 모두 끝냈지만 닫지 않았다. 번호 단계 밖의 다음 할 일이 있다/],
+] as [string, Json, RegExp][]) {
+  test(`${name} 항목은 단계를 모두 끝냈어도 닫지 않고 알리며, 같은 PR 이어도 합치지 않는다`, async () => {
+    states["5"] = "OPEN"
+    save({ id: "z", title: "일", status: "wait", details: [step("1. 조사", true)], ...change }, onPr("a"), onPr("b", change))
+    const before = items().map((item) => [item.id, item.status])
+    const text = await tidy()
+    assert.deepEqual(
+      items().map((item) => [item.id, item.status]),
+      before,
+    )
+    assert.match(text, reason)
+    assert.match(text, /확인: a, b: .*합치지 않았다: (정할 것이 남았다|번호 단계 밖의 다음 할 일이 있다)/)
+  })
+}
+
+test("이미 끝낸 다음 할 일 줄은 닫기를 막지 않는다", async () => {
+  save({ id: "z", title: "일", status: "wait", details: [step("1. 조사", true)], next: [step("비용 확인", true)] })
+  await tidy()
+  assert.equal(byId("z")!.status, "done")
+})
+
 for (const [name, change] of [
   ["끝나지 않은 [wait] 줄", { details: [step("1. 확인", true), step("2. [wait: 사용자] 답", false)] }],
   ["작업 중인 worker 줄", { workers: [worker("impl", "wt", "d1")], worktree: "wt" }],
@@ -206,6 +235,74 @@ for (const [name, change, reason] of [
   })
 }
 
+// 항목 밖의 기록이 이유인 것. 두 항목 가운데 b 를 가리킨다
+const put = (name: string, text: string) => {
+  mkdirSync(join(tmp, ".orch", name, ".."), { recursive: true })
+  writeFileSync(join(tmp, ".orch", name), text)
+}
+const history = (dispatch: string, worktree: string, spec: string) =>
+  put("state/launch-history.jsonl", `${JSON.stringify({ at: "2026-12-20T09:00:00+09:00", dispatch, spec, worktree: join(tmp, worktree), branch: "f" })}\n`)
+const followup = (item: string) =>
+  put("state/followups.json", JSON.stringify({ items: [{ pr: 3, title: "t", text: "배포 확인", merge_commit: "c", deploy: "success", added_at: "2026-12-20", board_item: item }] }))
+const handoff = (item: string) =>
+  put(
+    "state/handoffs/ho-20261224000000-a1.json",
+    JSON.stringify({ version: 1, id: "ho-20261224000000-a1", role: "send", state: "sent", issue: "", item, peer: {}, branch: "f", commit: "c", summary: "", messages: [] }),
+  )
+const onRequest = (rest: Json = {}): Json[] => [
+  { id: "req-x-1", title: "요청", status: "wait", "request-to": "/x", details: [step("1. PR 머지", false)] },
+  { id: "b", title: "기다리는 일", status: "wait", details: [step("1. [wait: req-x-1 완료] 답 확인", false)], ...rest },
+]
+for (const [name, rows, prepare, reason] of [
+  ["진행 중인 인계 기록이 가리키는", () => [onPr("a"), onPr("b")], () => handoff("b"), /합치지 않았다: 인계 중이다/],
+  ["배포 뒤 할 일이 가리키는", () => [onPr("a"), onPr("b")], () => followup("b"), /합치지 않았다: 배포 뒤 할 일이 있다/],
+  ["리뷰", () => onRequest({ id: "review-pr-9" }), () => {}, /합치지 않았다: 리뷰 항목이다/],
+  ["다른 저장소에서 받은 요청", () => onRequest({ "request-from": "/other" }), () => {}, /합치지 않았다: 다른 저장소에서 받은 요청이다/],
+  // 다른 저장소의 작업은 처음부터 보지 않아 알림도 없다
+  ["다른 저장소의 worker 줄이 있는", () => [onPr("a"), onPr("b", { workers: [worker("impl", "away", "theirs", { status: "done" })] })], () => history("mine", "own", "/none.md"), null],
+] as [string, () => Json[], () => void, RegExp | null][]) {
+  test(`${name} 항목은 중복이어도 합치지 않는다`, async () => {
+    states["5"] = "OPEN"
+    save(...rows())
+    prepare()
+    const text = await tidy()
+    assert.equal(items().length, 2)
+    if (reason) assert.match(text, reason)
+    else assert.doesNotMatch(text, /합침|합치지 않았다/)
+  })
+}
+
+test("판정한 뒤 보드에 쓰기 전에 생긴 승인 카드, 인계, 배포 뒤 할 일이 있으면 합치지도 닫지도 않는다", async () => {
+  for (const [name, happen] of [
+    ["카드", () => addCard("b")],
+    ["인계", () => handoff("b")],
+    ["할 일", () => followup("b")],
+  ] as [string, () => void][]) {
+    for (const rows of [[onPr("a"), onPr("b")], [{ id: "b", title: "끝난 일", status: "wait", details: [step("1. 확인", true)] }]]) {
+      states["5"] = "OPEN"
+      rmSync(join(tmp, ".orch/state"), { recursive: true, force: true })
+      save(...rows)
+      await syncOnce()
+      const before = items().map((item) => [item.id, item.status])
+      boardWriteSeam.before = () => {
+        delete boardWriteSeam.before
+        happen()
+      }
+      try {
+        await tidy()
+      } finally {
+        delete boardWriteSeam.before
+      }
+      assert.deepEqual(
+        items().map((item) => [item.id, item.status]),
+        before,
+        name,
+      )
+      assert.equal(readState().groups.length, 0, name)
+    }
+  }
+})
+
 test("승인 카드 기록을 읽지 못하면 아무것도 합치거나 닫지 않고, 열린 카드가 가리키는 항목은 합치지 않는다", async () => {
   states["5"] = "OPEN"
   save(onPr("a"), onPr("b"), { id: "z", title: "끝난 일", status: "wait", details: [step("1. 확인", true)] })
@@ -218,11 +315,7 @@ test("승인 카드 기록을 읽지 못하면 아무것도 합치거나 닫지 
     ["doing", "doing", "wait"],
   )
   rmSync(cards)
-  const card = { id: "step-b-1", kind: "step", title: "확인", run: "R", terminal: null, preview: null, item: "b", step: 1, then: null, real: null, command: null, links: [] }
-  updateApprovals(tmp, (current, now) => {
-    const added = applyAdd(current, card as unknown as AddInput, now)
-    return { file: added.file, result: null }
-  })
+  addCard("b")
   nextDay()
   assert.match(await tidy(), /a, b: .*끝나지 않은 승인 카드/)
   assert.deepEqual(

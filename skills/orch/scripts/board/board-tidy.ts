@@ -6,7 +6,7 @@
 //   1. 오늘(한국 시간 06시부터) 이미 끝냈으면 저장한 결과를 다시 낸다. 앞 실행이 끊겼으면 보드를 보고 마저 적고 이어서 한다
 //   2. 정리 전 항목 수를 적고 board-sync 와 board-follow 를 돌린다. 동기화가 실패하면 정리하지 않고 끝내, 다음에 다시 하게 한다
 //   3. 보드를 읽고 PR, 요청, 승인 카드 상태를 모아 할 일 하나를 고른다. 전후 사본을 "쓰는 중" 으로 적고,
-//      보드 잠금 안에서 항목이 사본과 같을 때만 바꾼 뒤 "끝남" 으로 적는다. 할 일이 없을 때까지 되풀이한다
+//      보드 잠금 안에서 승인 카드 같은 로컬 기록을 다시 보고, 항목이 사본과 같을 때만 바꾼 뒤 "끝남" 으로 적는다. 할 일이 없을 때까지 되풀이한다
 //   외부 조회는 보드 잠금 밖에서 한다. 상태 파일 잠금은 처음부터 끝까지 쥔다.
 // 출력: `BOARD-TIDY <전> -> <후>`(끝나지 않은 항목 수), 바꾼 항목과 알리기만 할 것이 한 줄씩. 되돌리기는 `BOARD-TIDY-UNDO <되돌린 수>` 다.
 import { createHash } from "node:crypto"
@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { mergeSamePr, mergeSameRequest } from "../../../../modules/work-board/merge-items.ts"
-import { sameItem, stepsOf, type Item } from "../../../../modules/work-board/ops.ts"
+import { hasOpenNext, sameItem, stepsOf, type Item } from "../../../../modules/work-board/ops.ts"
 import { readBoard } from "../../../../modules/work-board/store.ts"
 import { isPending } from "../core/approvals.ts"
 import { autoAdvanceOf } from "../core/auto-advance.ts"
@@ -160,7 +160,6 @@ type World = { items: Item[]; facts: TidyFacts[]; status: (item: Item) => Item }
 // 보드를 한 번 읽고 판정에 쓸 사실을 모은다. 외부 조회는 PR 상태뿐이고 같은 실행에서 한 번만 한다
 function lookAt(repo: string, file: string, snapshots: Map<string, ReturnType<typeof prSnapshot>>): World {
   const { items } = readBoard(file)
-  const held = heldReasons(repo, items)
   const names = worktreeNames(repo)
   const branches = new Set(worktreePaths(repo).keys())
   const { foreignWorktrees } = boardOwnership(repo, items)
@@ -182,25 +181,28 @@ function lookAt(repo: string, file: string, snapshots: Map<string, ReturnType<ty
   }
   // 다른 저장소의 작업은 PR 번호가 같아도 이 저장소의 것이 아니라서 보지 않는다
   const foreign = (item: Item): boolean => boardWorkerRows(item).some((row) => foreignWorktrees.has(row.worktree))
-  const facts = itemsOfRepo(repo, file, items)
-    .filter((item) => item.status !== "done" && !foreign(item))
-    .map((item): TidyFacts => {
-      const { steps } = stepsOf(item)
-      const prs = linked(item).map((pr) => ({ pr, state: snapshot(pr).state as PrState }))
-      const rows = boardWorkerRows(item)
-      return {
-        item,
-        steps,
-        prs,
-        end: prEnd(item, steps, prs),
-        firstWait: firstWaitWords(steps),
-        working: rows.some((row) => row.status === "working") || (rows.length === 0 && typeof item.worktree === "string" && item.worktree !== "" && !gone(item.worktree)),
-        alive: aliveOf(item) || (typeof item.worktree === "string" && item.worktree !== "" && !gone(item.worktree)),
-        note: linesOf(item).some((line) => detailText(line).startsWith(NOTE)),
-        held: held(item),
-        request: requestOf(repo, item),
-      }
-    })
+  const targets = itemsOfRepo(repo, file, items).filter((item) => item.status !== "done" && !foreign(item))
+  // 오래 걸리는 PR 조회를 먼저 끝내고 로컬 기록을 읽는다. 그 뒤에 생긴 기록은 쓰기 직전에 다시 본다
+  for (const item of targets) linked(item).forEach(snapshot)
+  const held = heldReasons(repo, items)
+  const facts = targets.map((item): TidyFacts => {
+    const { steps } = stepsOf(item)
+    const prs = linked(item).map((pr) => ({ pr, state: snapshot(pr).state as PrState }))
+    const rows = boardWorkerRows(item)
+    return {
+      item,
+      steps,
+      prs,
+      end: prEnd(item, steps, prs),
+      firstWait: firstWaitWords(steps),
+      working: rows.some((row) => row.status === "working") || (rows.length === 0 && typeof item.worktree === "string" && item.worktree !== "" && !gone(item.worktree)),
+      alive: aliveOf(item) || (typeof item.worktree === "string" && item.worktree !== "" && !gone(item.worktree)),
+      note: linesOf(item).some((line) => detailText(line).startsWith(NOTE)),
+      todo: hasOpenNext(item),
+      held: held(item),
+      request: requestOf(repo, item),
+    }
+  })
   // 동기화가 곧바로 상태를 바꾸면 되돌릴 수 없으므로 같은 판정(humanStatus)으로 상태를 정한다
   const status = (item: Item): Item => {
     if (item.status === "decide" || autoAdvance === null) return item
@@ -327,7 +329,12 @@ function tidy(repo: string, file: string, run: string | undefined, notMain: stri
     const group = groupOf(plan, world)
     state.groups.push(group)
     writeTidy(repo, state)
-    const wrote = writeBoard(file, [{ kind: "swap", from: group.before.map(({ item }) => item), to: [{ item: group.after }] }])
+    const wrote = writeBoard(file, (board) => {
+      const held = heldReasons(repo, board.items)
+      const changed = board.items.find((item) => group.before.some((one) => one.item.id === item.id) && held(item) !== null)
+      if (changed) return { refuse: { kind: "stale", message: `${changed.id}: ${held(changed)}` } }
+      return [{ kind: "swap", from: group.before.map(({ item }) => item), to: [{ item: group.after }] }]
+    })
     if (wrote.result.ok) group.state = "done"
     else state.groups.pop()
     writeTidy(repo, state)

@@ -2214,9 +2214,51 @@ for (const [name, rest, status] of [
   })
 }
 
+test("답이 끝난 요청 항목에 정할 것이나 다음 할 일이 남았으면 아침 정리가 닫지 않고 알린다", async () => {
+  assert.equal((await send()).code, 0)
+  const [item] = board(sender)
+  const row = { role: "impl", worktree: "wt", branch: "b", dispatch: "d", pr: null, status: "done", at: "2026-01-01", endedAt: "2026-01-02" }
+  const put = (rest: Json) => writeFileSync(join(sender, ".orch/board.json"), JSON.stringify({ items: [{ ...item, stages: undefined, workers: [row], details: [item.details[0], waiting], ...rest }] }))
+  put({})
+  assert.equal((await request(["done", "--id", "R1", "--repo", receiver, "--no-knowledge", "점검했다"])).code, 0)
+  for (const [rest, reason] of [
+    [{ status: "decide" }, /보낸 요청은 끝났지만 닫지 않았다. 정할 것이 남았다/],
+    [{ next: [{ text: "사용자가 확인한다", done: false }] }, /보낸 요청은 끝났지만 닫지 않았다. 번호 단계 밖의 다음 할 일이 있다/],
+  ] as [Json, RegExp][]) {
+    put(rest)
+    rmSync(join(sender, ".orch/state/board-tidy.json"), { force: true })
+    assert.match(await tidySender(), reason)
+    assert.notEqual(board(sender)[0].status, "done")
+  }
+})
+
+test("PR 이 있고 배포나 릴리스 단계가 열려 있으면 같은 요청을 기다려도 합치지 않는다", async () => {
+  assert.equal((await send()).code, 0)
+  const [request1] = board(sender)
+  for (const kind of ["deploy", "release"]) {
+    for (const pr of [{ pr: 12 }, { "merged-pr": 12 }]) {
+      writeFileSync(join(sender, ".orch/board.json"), JSON.stringify({ items: [request1] }))
+      rmSync(join(sender, ".orch/state/board-tidy.json"), { force: true })
+      addToSender({
+        id: "work",
+        title: "로그인",
+        status: "wait",
+        ...pr,
+        stages: `merge=2,${kind}=3`,
+        details: [waiting, { text: "2. PR 머지", done: "merged-pr" in pr }, { text: "3. 배포", done: false }],
+      })
+      assert.match(
+        await tidySender(new MemoryGitHub({ prs: { "12": { state: "OPEN", isDraft: false, headRefName: "f", title: "x" } } } as never)),
+        /합치지 않았다: PR 이 있고 배포나 릴리스 단계가 열려 있다/,
+      )
+      assert.equal(board(sender).length, 2)
+    }
+  }
+})
+
 // 보낸 저장소의 보드를 실제 정리 명령으로 정리한다. 열린 PR 은 없다
-async function tidySender(): Promise<string> {
-  const done = await call(() => withGitHub(new MemoryGitHub(), () => tidyMain(["--repo", sender, "--run", "rA"])), sender)
+async function tidySender(gh = new MemoryGitHub()): Promise<string> {
+  const done = await call(() => withGitHub(gh, () => tidyMain(["--repo", sender, "--run", "rA"])), sender)
   assert.equal(done.code, 0, done.stdout + done.stderr)
   return done.stdout
 }

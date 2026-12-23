@@ -1,6 +1,7 @@
 // 아침 보드 정리(board/board-tidy.ts)의 판정. 파일과 GitHub 를 읽지 않고, 부르는 쪽이 모은 사실(TidyFacts)만 본다.
 // 설계: docs/features/board/board-morning-tidy/design.md. 확인하지 못한 값이 있으면 바꾸지 않고 알린다.
 import { absorbedIds } from "./board-details.ts"
+import { prNumbers, stagesOf } from "./board-pr-stages.ts"
 
 type Item = Record<string, unknown> & { id: string }
 export type PrState = "OPEN" | "MERGED" | "CLOSED" | null
@@ -20,6 +21,8 @@ export type TidyFacts = {
   alive: boolean
   // 남은 일 줄이 있다
   note: boolean
+  // 번호 단계로 세지 않는 next 줄에 끝나지 않은 것이 있다
+  todo: boolean
   // 이 항목을 통째로 바꾸면 안 되는 이유. 부르는 쪽만 아는 것이다(다른 저장소, 리뷰, 인계, 승인 카드, 배포 뒤 할 일 …)
   held: string | null
   // 요청 항목이면 상태. from 은 우리가 보낸 요청이다. closed 가 null 이면 기록을 읽지 못한 것이다
@@ -40,6 +43,24 @@ const KNOWN = new Set(
 const filled = (value: unknown): boolean => value !== undefined && value !== null && value !== "" && !(Array.isArray(value) && value.length === 0)
 const openSteps = (facts: TidyFacts) => facts.steps.filter((step) => !step.done)
 
+// 단계만 보아서는 끝났는지 알 수 없는 할 일. 있으면 닫지도 합치지도 않는다
+function leftover({ item, todo }: TidyFacts): string | null {
+  if (item.status === "decide") return "정할 것이 남았다"
+  return todo ? "번호 단계 밖의 다음 할 일이 있다" : null
+}
+
+// PR 이 있고 항목이나 worker 줄의 배포, 릴리스 단계가 열려 있는가. 단계를 옮기면 그 PR 과의 연결을 확인할 수 없다
+function deployOpen(facts: TidyFacts): boolean {
+  const { item } = facts
+  if (prNumbers(item.pr).size + prNumbers(item["merged-pr"]).size === 0) return false
+  const rows = Array.isArray(item.workers) ? (item.workers as Record<string, unknown>[]) : []
+  const open = new Set(openSteps(facts).map((step) => step.number))
+  return [item, ...rows].some((one) => {
+    const stages = stagesOf(one)
+    return [stages?.deploy, stages?.release].some((number) => number !== undefined && open.has(number))
+  })
+}
+
 // 중복이어도 합치지 않는 이유. 합쳐도 되면 null 이다
 export function mergeBlock(facts: TidyFacts): string | null {
   if (facts.working) return "worker 가 작업 중이다"
@@ -47,6 +68,9 @@ export function mergeBlock(facts: TidyFacts): string | null {
   if (facts.request?.side === "to") return "다른 저장소에서 받은 요청이다"
   if (facts.prs.some(({ state }) => state === null)) return "연결된 PR 의 상태를 조회하지 못했다"
   if (facts.prs.some(({ state }) => state !== "OPEN")) return "반영하지 않은 머지되거나 닫힌 PR 이 있다"
+  if (deployOpen(facts)) return "PR 이 있고 배포나 릴리스 단계가 열려 있다"
+  const left = leftover(facts)
+  if (left) return left
   const unknown = Object.keys(facts.item).filter((key) => !KNOWN.has(key) && filled(facts.item[key]))
   return unknown.length ? `합칠 때 옮기지 못하는 칸이 있다(${unknown.join(", ")})` : null
 }
@@ -75,12 +99,14 @@ function closeReason(facts: TidyFacts): { close: string } | { notice: string } |
     const left = open.filter((step) => !request.own.includes(step.number))
     if (facts.working || facts.prs.length > 0) return null
     if (left.length > 0) return { notice: `${item.id}: 보낸 요청은 끝났지만 남은 단계가 있어 닫지 않았다` }
-    if (facts.note || facts.held) return { notice: `${item.id}: 보낸 요청은 끝났지만 닫지 않았다. ${facts.held ?? "남은 일 줄이 있다"}` }
+    const why = facts.held ?? (facts.note ? "남은 일 줄이 있다" : leftover(facts))
+    if (why) return { notice: `${item.id}: 보낸 요청은 끝났지만 닫지 않았다. ${why}` }
     return { close: "보낸 요청의 답이 끝났다" }
   }
   if (facts.steps.length === 0 || open.length > 0) return null
   if (facts.alive || facts.note || facts.held || facts.prs.length > 0 || (request && !request.closed)) return null
-  return { close: "단계를 모두 끝냈다" }
+  const left = leftover(facts)
+  return left ? { notice: `${item.id}: 단계를 모두 끝냈지만 닫지 않았다. ${left}` } : { close: "단계를 모두 끝냈다" }
 }
 
 // 다음에 할 정리 하나와, 고치지 않고 알리기만 할 것. 하나를 쓰고 나면 부르는 쪽이 보드를 다시 읽어 다시 부른다.
