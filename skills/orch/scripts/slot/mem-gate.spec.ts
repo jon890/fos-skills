@@ -17,7 +17,7 @@ import { execCommand } from "../lib/proc.ts"
 import type { RunResult } from "../lib/proc.ts"
 import { main as memGate } from "./mem-gate.ts"
 
-const KEYS = ["EASY_FREE_PCT", "MIN_FREE_PCT", "MAX_SWAP_MB", "MAX_WAIT", "POLL", "ORCH_MEMORY_PLATFORM", "ORCH_MEMORY_ROOT"]
+const KEYS = ["EASY_FREE_PCT", "MIN_FREE_PCT", "MAX_SWAP_MB", "MAX_WAIT", "POLL", "ORCH_MEMORY_PLATFORM", "ORCH_MEMORY_ROOT", "ORCH_CAPACITY_MEM"]
 
 let tmp: string
 
@@ -49,7 +49,7 @@ async function gate({ frees = [50], swapMb = 0, args = [], env = {}, exec, broke
         say: (line) => lines.push(line),
       }),
     {
-      env: { ...clear, ORCH_MEMORY_PLATFORM: "darwin", POLL: "1", ...env },
+      env: { ...clear, ORCH_MACHINE_CONFIG: join(tmp, "machine.json"), ORCH_MEMORY_PLATFORM: "darwin", POLL: "1", ...env },
       runner: (argv, _opts, refuse) => {
         if (argv[0] === "memory_pressure") return broken ? failed : ok(`System-wide memory free percentage: ${queue.length > 1 ? queue.shift() : queue[0]}%\n`)
         if (argv[0] === "sysctl") return broken ? ok("invalid\n") : ok(`total = 20480.00M  used = ${swapMb}.25M  free = 100.00M  (encrypted)\n`)

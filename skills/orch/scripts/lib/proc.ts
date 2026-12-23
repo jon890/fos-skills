@@ -19,6 +19,10 @@
 //
 // scriptCommand 는 명령끼리 부를 때 확장자로 인터프리터를 고른다. 규칙은 그 함수 위 주석이 소유한다.
 //
+// routeLaunches 로 등록한 함수는 run 과 runAsync 가 실제 자식을 띄우기 직전에 실행 파일을 바꾸거나, 띄우지 않고 결과를 낸다.
+// lib/multi-mac/orca-direct.ts 가 orca 래퍼의 판정을 이 프로세스에서 하려고 쓴다. 주입한 실행 함수(withRun)에는 원래 인자가 그대로 간다.
+// 그 함수가 쓴 시간도 자식의 시간 제한에 넣는다. 동기 함수라 runAsync 에서도 판정하는 동안은 이벤트 루프가 멈춘다.
+//
 // 테스트는 withRun(run 용)과 withRunAsync(runAsync 용)로 실행 함수를 바꿔 넣는다. 가짜 orca 같은 동기 가짜를 같은 프로세스에서
 // 평가해 node 를 새로 띄우지 않게 하려는 것이다. lib 이 runAsync 를 직접 불러도(ownership.ts 의 Orca 조회) 주입을 거친다.
 //
@@ -264,19 +268,47 @@ export function run(argv: string[], given: RunOptions = {}): RunResult {
   return result
 }
 
+// 실제로 띄우기 직전의 판정이다. bin 은 argv[0] 대신 띄울 파일이고 failure 는 그 파일을 띄우지 못했을 때의 결과, done 은 띄우지 않고 낼 결과다.
+// null 이면 원래 인자로 띄운다
+export type Routed = { bin: string; failure: (err: Error) => RunResult } | { done: RunResult }
+export type LaunchRouter = (argv: string[], opts: RunOptions) => Routed | null
+let launchRouter: LaunchRouter | null = null
+
+export function routeLaunches(router: LaunchRouter): void {
+  launchRouter = router
+}
+
+type LaunchFailure = (err: NodeJS.ErrnoException, stdout: string, stderr: string) => RunResult
+export type Launch = { done: RunResult } | { argv: string[]; timeoutMs: number; failure: LaunchFailure }
+
+// 띄울 인자와 남은 시간. 프로세스를 띄우지 않으므로 테스트는 이 함수로 무엇을 띄울지 본다
+export function planLaunch(argv: string[], opts: RunOptions = {}): Launch {
+  const limit = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const started = performance.now()
+  // 판정 안의 명령은 이 흐름의 한도와 작업 폴더를 물려받지 않는다. 래퍼 프로세스 안에서 돌던 것과 같다
+  const routed = launchRouter && deadlines.exit(() => cwds.exit(() => launchRouter?.(argv, opts)))
+  if (!routed) return { argv, timeoutMs: limit, failure: (err, stdout, stderr) => spawnFailure(argv, err, stdout, stderr) }
+  if ("done" in routed) return routed
+  const timeoutMs = Math.ceil(limit - (performance.now() - started))
+  if (timeoutMs <= 0) return { done: { code: 124, stdout: "", stderr: "", timedOut: true } }
+  return { argv: [routed.bin, ...argv.slice(1)], timeoutMs, failure: routed.failure }
+}
+
 // 주입한 함수가 실제 명령으로 넘길 때 다시 자기 자신을 부르지 않는 실행 경계다.
 export function runProcess(argv: string[], opts: RunOptions = {}): RunResult {
   const maxBuffer = opts.maxBuffer ?? DEFAULT_MAX_BUFFER
-  const done = spawnSync(argv[0], argv.slice(1), {
+  const launch = planLaunch(argv, opts)
+  if ("done" in launch) return launch.done
+  const done = spawnSync(launch.argv[0], launch.argv.slice(1), {
     cwd: opts.cwd,
     env: childEnv(opts.env),
     input: opts.input,
-    timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    timeout: launch.timeoutMs,
     killSignal: opts.killSignal ?? "SIGTERM",
     maxBuffer,
     encoding: "utf8",
   })
-  return syncResult(argv, done, maxBuffer)
+  return syncResult(argv, done, maxBuffer, launch.failure)
 }
 
 export type SyncDone = { status: number | null; signal: NodeJS.Signals | null; error?: Error; stdout?: string | null; stderr?: string | null }
@@ -285,14 +317,14 @@ export type SyncDone = { status: number | null; signal: NodeJS.Signals | null; e
 // 판정 순서: error.code 를 signal 보다 먼저 본다. spawnSync 는 ETIMEDOUT 과 ENOBUFS 에서도 signal: SIGTERM 을 함께 내므로
 // signal 을 먼저 보면 124 와 1 이 143 으로 바뀐다(Node 22.18 실측).
 // 자식이 stdin 을 읽기 전에 끝나면 EPIPE 가 붙지만 status 는 채워진다. 결과는 종료 코드로 판정하므로 무시한다(runAsync 와 같다).
-export function syncResult(argv: string[], done: SyncDone, maxBuffer: number): RunResult {
+export function syncResult(argv: string[], done: SyncDone, maxBuffer: number, failure: LaunchFailure = (err, stdout, stderr) => spawnFailure(argv, err, stdout, stderr)): RunResult {
   const stdout = done.stdout ?? ""
   const stderr = done.stderr ?? ""
   const err = done.error as NodeJS.ErrnoException | undefined
   if (err && err.code !== "EPIPE") {
     if (err.code === "ETIMEDOUT") return { code: 124, stdout, stderr, timedOut: true }
     if (err.code === "ENOBUFS") return overflow(stdout, stderr, maxBuffer)
-    return spawnFailure(argv, err, stdout, stderr)
+    return failure(err, stdout, stderr)
   }
   if (done.signal) return { code: signalCode(done.signal), stdout, stderr, timedOut: false }
   return { code: done.status ?? 1, stdout, stderr, timedOut: false }
@@ -324,6 +356,8 @@ export async function runAsync(argv: string[], given: RunOptions = {}): Promise<
 function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boolean): Promise<RunResult> {
   const maxBuffer = opts.maxBuffer ?? DEFAULT_MAX_BUFFER
   if (stopSignal) return Promise.resolve({ code: signalCode(stopSignal), stdout: "", stderr: stoppedReason(argv, stopSignal), timedOut: false })
+  const launch = planLaunch(argv, opts)
+  if ("done" in launch) return Promise.resolve(launch.done)
   return new Promise((resolve) => {
     const out: Buffer[] = []
     const err: Buffer[] = []
@@ -348,7 +382,7 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
     }
 
     const group = opts.group ?? false
-    const child = spawn(argv[0], argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: ["pipe", "pipe", "pipe"], detached: group })
+    const child = spawn(launch.argv[0], launch.argv.slice(1), { cwd: opts.cwd, env: childEnv(opts.env), stdio: ["pipe", "pipe", "pipe"], detached: group })
     trackChild(child, group)
 
     // TERM 을 보내고 KILL 유예 뒤에도 끝나지 않았으면 KILL 을 보낸다. 그룹으로 띄웠으면 그룹 전체에 보낸다
@@ -382,7 +416,7 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
       // 띄우지 못한 경우만 여기서 끝낸다. 띄운 뒤의 오류(kill 실패 등)는 close 에서 판정한다.
       if (child.pid === undefined) {
         const { stdout, stderr } = text()
-        finish(spawnFailure(argv, e, stdout, stderr))
+        finish(launch.failure(e, stdout, stderr))
       }
     })
     // 자식이 끝났는데 손자가 출력 파이프를 쥐고 있으면 close 가 오지 않는다. 시간 초과나 한도 초과로 끝낸 경우에는 바로,
@@ -405,7 +439,7 @@ function runAsyncProcess(argv: string[], opts: RunOptions, stopAtDeadline: boole
       timedOut = true
       if (stopAtDeadline) signalTracked(entry, "SIGKILL")
       else terminate()
-    }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+    }, launch.timeoutMs)
     if (opts.signal?.aborted) terminate()
     else opts.signal?.addEventListener("abort", terminate, { once: true })
   })

@@ -108,7 +108,7 @@ test("Gradle 검사는 빌드 설정 해시별 캐시를 쓰고 사용 표시를
 
 test("연결이 끊기거나 종료 신호가 오면 원격 셸이 검사 그룹에 신호를 보내도록 구성한다", () => {
   const script = remoteScript(["./check.sh"], "nonce", { lockHash: null })
-  assert.match(script, /pp=\$PPID[\s\S]+set -m\n'\.\/check.sh' <\/dev\/null &\np=\$!\nset \+m/)
+  assert.match(script, /pp=\$PPID[\s\S]+set -m 2>\/dev\/null\n[^\n]+\n\$s '\.\/check.sh' <\/dev\/null &\np=\$!\nset \+m/)
   for (const [signal, code] of [
     ["HUP", 129],
     ["INT", 130],
@@ -118,6 +118,26 @@ test("연결이 끊기거나 종료 신호가 오면 원격 셸이 검사 그룹
   }
   assert.ok(script.includes('while kill -0 "$pp" 2>/dev/null && kill -0 "$p" 2>/dev/null; do sleep 2; done; kill -TERM -"$p"'))
   assert.match(script, /wait "\$p"\ncode=\$\?\nkill "\$w"/)
+})
+
+test("검사가 끝나면 남은 검사 그룹을 끄고, 셸이 작업 제어를 켜지 못하면 setsid 로 그룹을 나눈다", () => {
+  const script = remoteScript(["./check.sh"], "nonce", { lockHash: null })
+  assert.match(script, /code=\$\?\nkill "\$w" 2>\/dev\/null\nkill -TERM -"\$p" 2>\/dev\/null\nprintf/)
+  assert.ok(script.includes("case $- in *m*) s=;; *) s=$(command -v setsid);; esac"))
+})
+
+test("하위 폴더에만 gradlew 가 있어도 원격 셸이 데몬을 끄고 전용 캐시를 쓴다", (t) => {
+  const repo = tempDir("remote-gradle-sub-", t)
+  const files = ["package.json", "backend/gradlew", "backend/settings.gradle.kts"]
+  mkdirSync(join(repo, "backend"))
+  for (const name of files) writeFileSync(join(repo, name), `${name}\n`)
+  const hash = gradleHash(repo, files)
+  assert.ok(hash)
+  const script = remoteScript(["./gradlew", "test"], "nonce", { gradleHash: hash, lockHash: null, dir: "backend" })
+  assert.ok(script.includes(`g="$gu/${hash}"`))
+  assert.ok(script.includes("GRADLE_USER_HOME=$g"))
+  assert.ok(script.includes("-Dorg.gradle.daemon=false"))
+  assert.ok(script.includes("-Djava.io.tmpdir=$rt"))
 })
 
 test("변경 검사에서 고른 테스트와 타입 검사를 원격 명령에 유지하고 로컬 경로는 뺀다", (t) => {
@@ -159,12 +179,12 @@ function webRepo(t: Parameters<typeof tempDir>[1], files: Record<string, string>
 
 const planOf = (repo: string, dirs = ["web"]) => depsPlan(repo, dirs, (path) => existsSync(join(repo, path)))
 
-test("remote.deps 가 없으면 원격 셸 본문은 이 설정이 생기기 전과 한 글자도 다르지 않다", () => {
-  // remote.deps 를 더하기 직전 커밋(402a1f6ba)의 본문으로 만든 해시다. 본문을 일부러 바꿨을 때만 새로 만든다
+test("remote.deps 가 없거나 비었으면 원격 셸 본문은 기록한 본문과 한 글자도 다르지 않다", () => {
+  // 본문을 일부러 바꿨을 때만 새로 만든다. 지금 값은 끝난 검사의 그룹을 끄고 dash 에서 setsid 를 쓰게 바꾼 본문이다
   const before = [
-    [{ lockHash: null }, "7dd21669407c3150a1988bc680f928087f957c00f40f03bf9cb6aacc1edc90df"],
-    [{ lockHash: "f00", node: "22" }, "9423063b6c69fd64349a2d9b97b992a2e9476cd2770980294cfa9304fe4d531c"],
-    [{ lockHash: "f00", node: "22", jdk: "21", browsers: ["chromium"], gradleHash: "h1", dir: "sub" }, "a09ac422375495cb6dba6c1ade19617919e7daba77011090fa3b655d0213449c"],
+    [{ lockHash: null }, "0a41b46462df0b9d2ddb34b17c6b153e9c6bd0730d93fa387cc21ca923348af4"],
+    [{ lockHash: "f00", node: "22" }, "47af5072f492895881e7ad71089d6e1e98490992263197d712c83373c37d783e"],
+    [{ lockHash: "f00", node: "22", jdk: "21", browsers: ["chromium"], gradleHash: "h1", dir: "sub" }, "d724774e4d6884e01810dc2bc5a66af5d548b25894ab4732edfde7f152035f10"],
   ] as const
   for (const [opts, sha] of before) {
     for (const deps of [undefined, []]) {

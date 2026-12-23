@@ -88,6 +88,7 @@ export const READ_ORDER: readonly FactName[] = [
   "threads",
   "mergeable",
   "reviewRollup",
+  "author",
   "reviewQuota",
   "inheritedReviewQuota",
   "reviewQuotaConfirmed",
@@ -517,6 +518,13 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const got = github().pulls.view(c.target.number, "statusCheckRollup,headRefOid", { cwd: c.read.ghRepo ?? c.target.repo })
     if (!got.ok || !got.value) return fail("리뷰 판정 조회 실패")
     return { ok: true, value: got.value.statusCheckRollup, head: typeof got.value.headRefOid === "string" ? got.value.headRefOid : "" }
+  },
+  // gh 는 GitHub App 작성자를 login `app/<이름>`, is_bot true 로 준다. 계정 종류가 없으면 사람으로 본다
+  author(c) {
+    const got = github().pulls.view(c.target.number, "author", { cwd: c.read.ghRepo ?? c.target.repo })
+    const author = got.ok ? (got.value as { author?: unknown } | null)?.author : null
+    if (!isObject(author) || typeof author.login !== "string" || !author.login) return fail(`#${c.target.number} 의 작성자 조회 실패`)
+    return { ok: true, value: { login: author.login, bot: author.is_bot === true } }
   },
   // 실패한 리뷰 체크 가운데 한도로 실패한 것. 읽지 못한 체크는 한도로 보지 않으므로 이 값은 실패하지 않는다
   reviewQuota(c) {

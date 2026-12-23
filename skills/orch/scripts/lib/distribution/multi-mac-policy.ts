@@ -330,9 +330,10 @@ function quickVisibility(cwd: string): Visibility {
 // 받은편지함은 최신 메일부터 돌려준다. 이보다 오래된 메일은 찾지 못한 것으로 보고 막는다
 export const INBOX_LOOKUP_LIMIT = 2000
 
-// orca 를 PATH 로 부른다. 래퍼가 앞에 있어도 inbox 는 교차 맥 호출이 아니라 그대로 진짜 orca 로 넘어간다
-export function inboxSender(id: string): string | null {
-  const done = probe(process.env.ORCA || "orca", ["orchestration", "inbox", "--json", "--limit", String(INBOX_LOOKUP_LIMIT)], { timeout: 5_000, maxBuffer: 64 * 1024 * 1024 })
+// 훅은 orca 를 PATH 로 부른다. 래퍼가 앞에 있어도 inbox 는 교차 맥 호출이 아니라 그대로 진짜 orca 로 넘어간다.
+// 래퍼의 판정(multi-mac/orca-wrapper.ts 의 route)은 진짜 orca 와 자식의 작업 폴더를 준다
+export function inboxSender(id: string, orca = process.env.ORCA || "orca", cwd?: string): string | null {
+  const done = probe(orca, ["orchestration", "inbox", "--json", "--limit", String(INBOX_LOOKUP_LIMIT)], { cwd, timeout: 5_000, maxBuffer: 64 * 1024 * 1024 })
   if (done.status !== 0) return null
   try {
     const messages = (JSON.parse(done.stdout) as { result?: { messages?: unknown } }).result?.messages

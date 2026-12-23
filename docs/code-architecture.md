@@ -249,6 +249,7 @@ skills/orch/tests/                구조 검사, 진입점 테스트, 도우미�
 
 - `lib/commands.ts`, `lib/install-record.ts`, `lib/config-reference-stamp.ts` 는 다른 버전의 실행기와 진입점이 이 경로로 찾으므로 맨 위에서 옮기지 않는다.
 - `approval-cmd/`, `guard/`, `multi-mac/` 는 훅과 `runtime-policy.json` 이, `board-queries/` 는 work-board 확장이 폴더 경로로 쓰므로 자리를 바꾸지 않는다.
+- 맨 위의 `orca.ts` 는 예외로 `multi-mac/orca-direct.ts` 를 import 한다. orch 코드가 부르는 `orca` 를 두 맥 경계의 래퍼 프로세스 없이 같은 규칙으로 판정하고 진짜 `orca` 를 바로 띄우게 등록하는 자리다.
 - 맨 위에 둘 파일 목록과 두 import 규칙은 [경계 검사](../skills/orch/tests/structure/core-boundary.spec.ts)가 막는다. 나머지 하위 폴더끼리는 서로 import 해도 되고, 파일 단위 순환만 같은 검사가 막는다.
 - 이름이 명령 묶음 폴더와 같은 파일(`lib/board/board-events.ts`)은 문서에서 `lib/` 를 붙여 가리킨다.
 

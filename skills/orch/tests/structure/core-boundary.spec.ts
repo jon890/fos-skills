@@ -145,8 +145,13 @@ test("lib 맨 위에는 정한 파일만 있다", () => {
   assert.deepEqual(libTopFiles(join(scripts, "lib")), [...LIB_TOP].sort())
 })
 
-test("lib 맨 위와 github 는 다른 lib 하위 폴더를 import 하지 않는다", () => {
-  assert.deepEqual(libLayerIssues(join(scripts, "lib")), [])
+// 예외 하나. orca 를 부르는 명령은 lib/orca.ts 를 불러오므로 두 맥 경계 판정(multi-mac/orca-direct.ts)을 거기서 등록한다.
+// lib/orca.ts 를 불러오지 않는 hooks/worktree-create.ts 는 등록되지 않아, PATH 에 래퍼가 있으면 래퍼를 거친다.
+// 명령마다 등록하면 빠뜨린 명령이 조용히 래퍼 프로세스를 다시 띄운다
+const LAYER_EXCEPTIONS = ["orca.ts: ./multi-mac/orca-direct.ts"]
+
+test("lib 맨 위와 github 는 정한 예외 말고 다른 lib 하위 폴더를 import 하지 않는다", () => {
+  assert.deepEqual(libLayerIssues(join(scripts, "lib")), LAYER_EXCEPTIONS)
 })
 
 test("폴더 규칙 검사는 맨 위의 새 파일과 하위 폴더를 가리키는 import 를 잡는다", () => {
