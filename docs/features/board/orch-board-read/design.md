@@ -203,11 +203,11 @@ orch board del --done
 
 | 자리 | 바꿀 내용 |
 | --- | --- |
-| `skills/orch/references/board.md` 「상태와 단계 고치기」 | 명령 목록에 `get`, `list`, `del`, `--json` 을 더하고 출력과 종료 코드(4 포함)를 적는다. 「항목을 지울 때는 `board.ts del`」 을 `orch board del` 로 바꾼다. 맨 위의 `board.ts` 직접 호출 안내를 칸 고치기(`set`)와 `mark` 로 좁힌다. `.bak` 가 한 세대이고 통째 저장과 함께 쓴다는 점, `set -e` 셸에서 종료 코드 4 를 받는 법을 적는다 |
+| 보드 안내 「상태와 단계 고치기」 | 명령 목록에 `get`, `list`, `del`, `--json` 을 더하고 출력과 종료 코드(4 포함)를 적는다. 「항목을 지울 때는 `board.ts del`」 을 `orch board del` 로 바꾼다. 맨 위의 `board.ts` 직접 호출 안내를 칸 고치기(`set`)와 `mark` 로 좁힌다. `.bak` 가 한 세대이고 통째 저장과 함께 쓴다는 점, `set -e` 셸에서 종료 코드 4 를 받는 법을 적는다 |
 | `extensions/work-board/README.md` 「보드에 항목 적기」 | `board.ts list` 예시를 `orch board list` 로 바꾸고 `board.ts` 예시는 칸 고치기만 남긴다 |
 | `extensions/work-board/references/behavior.md` | 잠그지 않는 읽기 목록에 새 동작을 더하고, 항목 객체와 엄격한 지우기, `.bak` 를 남기는 호출을 적는다 |
 | `extensions/work-board/hooks/register.js` 의 `START_PROMPT` | 「done 항목은 board.ts del 로 비워 줘」 를 `orch board del --done` 으로 바꾼다. `tests/prompts.spec.ts` 의 고정 글도 함께 바꾼다 |
-| `skills/orch/tests/docs-contract.spec.ts` | `board.md` 가 `board.ts del` 을 담는지 보던 검사를 새 명령(`orch board get`, `list`, `del`) 쪽으로 옮긴다 |
+| `skills/orch/tests/docs-contract.spec.ts` | 보드 안내가 `board.ts del` 을 담는지 보던 검사를 새 명령(`orch board get`, `list`, `del`) 쪽으로 옮긴다 |
 | 변경 조각 | `skills/orch/changes/`, `extensions/work-board/changes/` 에 minor 조각을 하나씩 둔다 |
 
 - 저장소 문서 밖에서 `board.ts list`, `board.ts del` 을 외워 부르던 코디네이터에게는 구현 PR 의 머지 알림에 새 명령을 적는다(스펙 표의 마지막 행).
@@ -217,12 +217,12 @@ orch board del --done
 - 읽기와 쓰기의 겹침: 읽기는 잠그지 않는다. 쓰기가 임시 파일을 보드 파일 이름으로 바꿔 끝나므로 읽는 쪽은 바꾸기 전이나 뒤의 온전한 파일을 본다. `get` 으로 읽은 값이 곧 낡을 수 있는 것은 받아들인다. 그 값으로 보드를 고치는 호출은 고치기 명령이 잠금 안에서 다시 검사한다.
 - 상태 확인과 지우기: `del-done` 은 잠금을 얻은 뒤에 보드를 읽는다. 기다리는 동안 다른 프로세스가 그 항목을 `doing` 으로 되돌렸으면 새 상태를 보고 거절한다(스펙 REQ10). 감싸기가 먼저 읽어 상태를 보지 않는 까닭이다.
 - 잠금 실패: 지우기가 5초 안에 잠금을 못 잡으면 지금 쓰기처럼 종료 코드 1 이고 보드는 그대로다. 낡은 잠금 넘겨받기와 「쓰기 직전 표지 확인」 도 그대로 쓴다([ADR-029](../../../adr/029-board-write-lock.md)).
-- `.bak` 는 한 세대이고 `set --detail`, `set --next` 가 쓰는 파일과 같다. 지운 뒤 루프의 통째 저장이나 다음 지우기가 오면 덮인다. 되살리려면 지운 직후에 꺼내야 한다. 스펙 DECISION8 이 한 세대로 정했고 `board.md` 에 적는다.
+- `.bak` 는 한 세대이고 `set --detail`, `set --next` 가 쓰는 파일과 같다. 지운 뒤 루프의 통째 저장이나 다음 지우기가 오면 덮인다. 되살리려면 지운 직후에 꺼내야 한다. 스펙 DECISION8 이 한 세대로 정했고 보드 안내에 적는다.
 - 저장하지 않은 호출과 `.bak`: 사본은 저장이 확정된 뒤에만 바뀐다(위 「`board.ts` 의 공유 코드에서 바뀌는 자리」 의 저장 순서). 잠금을 쥔 채 30초 넘게 멈췄다 깨어나 잠금을 넘겨받힌 지우기는 표지 확인에서 멈추므로 종료 코드 1 이고 보드와 기존 `.bak` 가 그대로다. 보드의 이름 바꾸기가 실패한 호출도 `.bak` 를 바꾸지 않는다. 스펙 REQ8 의 「거절한 호출은 `.bak` 를 바꾸지 않는다」 를 잠금을 잃은 호출까지 지킨다. 남는 틈은 보드를 바꾼 뒤 사본의 이름을 바꾸기 전에 프로세스가 죽는 경우 하나다. 이때는 지우기가 반영됐고 `.bak` 는 한 세대 앞의 것이다.
-- 지운 항목이 다시 생기는 틈: 루프의 동기화가 보드를 읽은 뒤 그 항목이 지워지고, 그다음 동기화가 `set <id> done` 처럼 상태가 든 옛 꼴 `set` 을 부르면 `board.ts` 가 그 id 로 새 항목을 만든다. 지금의 `board.ts del` 에도 있는 틈이다. 동기화는 `done` 항목의 상태를 다시 쓰지 않으므로(`board-sync.ts` 의 `SKIP_STATUS`) 기본 지우기에서는 생기기 어렵고, `--force` 로 진행 중 항목을 지울 때 남는다. 이 기능에서 고치지 않는다(동기화의 호출 꼴을 바꾸는 일이라 범위 밖이다). `board.md` 의 `--force` 설명에 적는다.
+- 지운 항목이 다시 생기는 틈: 루프의 동기화가 보드를 읽은 뒤 그 항목이 지워지고, 그다음 동기화가 `set <id> done` 처럼 상태가 든 옛 꼴 `set` 을 부르면 `board.ts` 가 그 id 로 새 항목을 만든다. 지금의 `board.ts del` 에도 있는 틈이다. 동기화는 `done` 항목의 상태를 다시 쓰지 않으므로(`board-sync.ts` 의 `SKIP_STATUS`) 기본 지우기에서는 생기기 어렵고, `--force` 로 진행 중 항목을 지울 때 남는다. 이 기능에서 고치지 않는다(동기화의 호출 꼴을 바꾸는 일이라 범위 밖이다). 보드 안내의 `--force` 설명에 적는다.
 - 빈 id: `orch board del "$id"` 에서 변수가 비면 `board.ts del-done ''` 가 된다. 「모두 지우기」 로 읽지 않고 거절한다(위 「`board.ts` 에 더하는 것」). 계획 검토에서 나온 위험이다.
 - `del --done` 의 부분 반영은 없다. 지우기와 저장이 한 번의 잠금, 한 번의 이름 바꾸기다.
-- 종료 코드 4 와 `set -e`: `b=$(orch board get x branch)` 는 값이 없으면 4 로 끝나 `set -e` 셸을 멈춘다. 값 없음을 흐름으로 받으려면 `if b=$(…); then` 이나 `|| true` 로 쓴다. `board.md` 에 적는다.
+- 종료 코드 4 와 `set -e`: `b=$(orch board get x branch)` 는 값이 없으면 4 로 끝나 `set -e` 셸을 멈춘다. 값 없음을 흐름으로 받으려면 `if b=$(…); then` 이나 `|| true` 로 쓴다. 보드 안내에 적는다.
 - 깨진 보드 파일: 읽기도 지금 쓰기처럼 `board.ts: <이유>` 와 종료 코드 1 이다. stdout 은 빈다.
 - 옛 번들과 섞일 때: 감싸기와 `board.ts` 는 한 번들에 함께 들어 있다. `BOARD_BIN` 으로 옛 `board.ts` 를 가리킬 때만 새 동작이 사용법 오류(종료 코드 2)가 된다. 떠 있는 루프는 새 동작을 부르지 않아 다시 띄울 필요가 없다.
 - 호환: `board.ts` 의 지금 호출, `orch board show` 의 JSON 없는 출력, 다른 `orch board` 동작은 바뀌지 않는다. 바뀌는 것은 `show --json` 이 사용법 오류에서 JSON 출력이 되는 것 하나다.
@@ -249,7 +249,7 @@ orch board del --done
 구현 PR 하나로 끝낸다. 나누지 않는다.
 
 - `board.ts` 와 감싸기가 한 번들로 함께 배포돼 받는 쪽을 먼저 내보낼 까닭이 없다. 보드 고치기 설계의 PR1 은 잠금만으로 값이 있었지만, 이번 `board.ts` 의 새 동작은 감싸기 없이는 쓰는 곳이 없다.
-- 읽기와 지우기를 따로 내면 `board.md`, 명령 표, 변경 조각을 두 번 고친다. 지우기는 `board.ts` 의 분기 둘과 감싸기의 분기 하나라 따로 검토받을 만큼 크지 않다.
+- 읽기와 지우기를 따로 내면 보드 안내, 명령 표, 변경 조각을 두 번 고친다. 지우기는 `board.ts` 의 분기 둘과 감싸기의 분기 하나라 따로 검토받을 만큼 크지 않다.
 - 계획의 phase 는 `board.ts` 읽기, `board.ts` 지우기, 감싸기 읽기, 감싸기 지우기, 문서와 요청문 순서다. plan 의 크기 기준(phase 6개 이하) 안이다.
 
 ## 결정

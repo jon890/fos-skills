@@ -22,20 +22,13 @@ const TOTAL: Slack = { allow: { chars: 2000, long: 5 }, shrink: { chars: 5000, l
 const BASE: Record<string, [number, number]> = {
   "SKILL.md": [3000, 0],
   "references/agent-selection.md": [8621, 1],
-  "references/board.md": [8322, 14],
-  "references/doctor.md": [907, 0],
   "references/feature-loop.md": [7861, 6],
-  "references/feedback-review.md": [1310, 0],
   "references/instance-distribution.md": [4291, 0],
-  "references/knowledge-candidates.md": [2353, 0],
   "references/model-compare.md": [5295, 2],
   "references/model-prices.md": [2371, 0],
-  "references/night-log.md": [936, 0],
-  "references/study-candidates.md": [1203, 0],
   "references/unattended.md": [4367, 1],
-  "references/user-report.md": [2318, 0],
 }
-const BASE_TOTAL: [number, number] = [54208, 25]
+const BASE_TOTAL: [number, number] = [36063, 11]
 const RAISED: Record<string, { chars: number; long: number; reason: string }> = {}
 
 export function measure(text: string): Size {

@@ -1,4 +1,4 @@
-// 공부 후보 파일(<orch 루트>/study/<slug>.md)을 읽고 쓴다. 절차와 상태의 뜻은 references/study-candidates.md 가 소유한다.
+// 공부 후보 파일(<orch 루트>/study/<slug>.md)을 읽고 쓴다. 순서와 상태의 뜻은 lib/help/records.ts 의 도움말이 소유한다.
 //
 // 파일 형식:
 //     후보 하나가 파일 하나다. 파일 이름은 `<slug>.md` 이고 slug 는 영문 소문자, 숫자, 하이픈(SLUG)이다.

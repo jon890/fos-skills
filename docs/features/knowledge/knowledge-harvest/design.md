@@ -163,7 +163,7 @@ orch request fail <n> --reason <이유> [기존 옵션] [--knowledge ... | --no-
 | 세션 마무리 출력의 새 묶음 | [데이터 형식](../../../data-schema.md)의 "세션 마무리 출력" 표 |
 | orch 루트의 새 파일 `state/knowledge-harvest.json`, `state/compact/<세션>.json` | [데이터 형식](../../../data-schema.md)의 "orch 루트에 더하는 파일" 표 |
 | `from-workers/knowledge/` 의 보존 | `orch paths --help` 의 `from-workers` 줄과 `folder-retention.ts` 머리 주석 |
-| 지식 후보를 적는 때에 요청 닫기, 세션 마무리, 압축 직후를 더함 | [지식 후보 모으기](../../../../skills/orch/references/knowledge-candidates.md) |
+| 지식 후보를 적는 때에 요청 닫기, 세션 마무리, 압축 직후를 더함 | `orch knowledge --help` |
 
 ## 결정
 

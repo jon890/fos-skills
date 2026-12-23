@@ -151,9 +151,9 @@ describe("경로", () => {
     const components = ["skills/orch", "skills/spec"]
     const bases = pathBases("skills/spec/README.md", components)
     assert.deepEqual(bases, ["", "skills/spec"])
-    const only = (p: string) => p === "skills/orch/references/board.md"
+    const only = (p: string) => p === "skills/orch/references/example.md"
     assert.deepEqual(
-      checkPaths("`references/board.md`\n", bases, only).map((d) => d.line),
+      checkPaths("`references/example.md`\n", bases, only).map((d) => d.line),
       [1],
     )
     assert.deepEqual(pathBases("docs/flow.md", components), ["", "skills/orch", "skills/spec"])

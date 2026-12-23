@@ -8,6 +8,22 @@ import type { NextRule } from "./next.ts"
 const REPO: [string, string] = ["--repo", "대상 저장소(기본 작업 폴더). 후보는 주 checkout 의 orch 루트에 쌓인다"]
 const NOT_MAIN: [string, string] = ["--not-main", "이유. 메인이 아닌 Run 에서 우회해 바꾼다"]
 
+// `orch knowledge --help` 의 동작 목록 뒤에 붙는 글. 어느 후보로 적을지와 넘기는 순서다. 적는 기준은 knowledge add 에 있다
+export const KNOWLEDGE_GUIDE = `어디에 적나(알게 된 바로 그때 적는다. 둘에 걸리면 맞는 부분을 따로 적는다)
+  업무를 하려면 알아야 하는 오래가는 사실: orch knowledge add. 예: 배포 서버의 DNS 설정은 운영 담당에게 요청해야 바뀐다
+  저장소 밖에서도 통하는 일반 기술 개념: orch study add
+  스킬과 도구의 사용법, 제약, 오류. 외부 시스템의 동작이라도 그 스킬만 읽으면 되는 사실: orch feedback add
+  코드와 설정으로 알 수 있는 사실: 그 코드와 설정 문서
+  오류 확인 절차, 장애 대응 기록, 응급 조치: 그 업무 글
+넘기기
+  orch night morning 이 묶음을 만들고, 같은 날 더 모은 후보는 bundle 로 묶는다. 사용자가 카드를 승인한 뒤에만 보낸다.
+  --repo-doc 후보는 넘기지 않는다. 사용자가 고르면 이 저장소의 문서 PR 로 고치고 넘김으로 닫는다.
+공개 층(knowledge.repo 가 fos-skills)
+  --layer 공개 에는 공개 도구의 설정 화면 위치와 필요한 맥락만 적는다. 출처는 공식 링크나 \`공개 화면 <날짜>: <다시 해 보는 방법>\`. 설정 값, 계정 이름, 내부 화면, 사내 주소는 적지 않는다.
+  관련 작업 전에 search 로 읽는다. 오래된 문서를 다시 확인했으면 같은 주제로 --fix 에 사실과 근거를 적는다.
+  뺀 주제도 다시 적으면 새 후보다. 다시 보낼지는 사용자가 정한다.
+`
+
 export const ADD: HelpDoc = {
   command: "orch knowledge add",
   purpose: [

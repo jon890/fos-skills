@@ -227,7 +227,7 @@
 | 문서 | 고칠 것 |
 | --- | --- |
 | [설정 스키마](../../../data-schema.md) | `issues` 절, `state/issues.json`, 요청 기록의 `issue` 칸 |
-| [보드 참조](../../../../skills/orch/references/board.md) "이슈와 맡은 쪽" | 이슈를 만드는 때, 붙이기, 닫기 |
+| `orch board issue --help`, `orch config show --all issues` | 이슈를 만드는 때, 붙이기, 닫기 |
 | [인스턴스 분배](../../../../skills/orch/references/instance-distribution.md) "맡음과 인계" | 업무 참조 연결의 출처가 받는 쪽 기록에도 남는 규칙 |
 | [요청 응답](../../../data-schema.md#요청-응답) | 요청 조회와 답의 이슈 줄 |
 | [작업 틀](../../../../skills/orch/templates/spec-work.md) | 머리의 `이슈:` 줄 |

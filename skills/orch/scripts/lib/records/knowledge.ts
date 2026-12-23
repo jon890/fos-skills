@@ -1,5 +1,5 @@
 // 지식 후보 폴더(<orch 루트>/knowledge/)를 읽고, 잠금 안에서 후보를 적고 상태를 바꾼다.
-// 파일 꼴과 판정은 core/knowledge.ts, 명령 인자와 출력 줄은 knowledge/knowledge-candidates.ts, 적는 기준은 references/knowledge-candidates.md 가 소유한다.
+// 파일 꼴과 판정은 core/knowledge.ts, 명령 인자와 출력 줄은 knowledge/knowledge-candidates.ts, 적는 기준은 lib/help/knowledge.ts 의 도움말이 소유한다.
 //
 // 자리: pathOf('knowledge') 다. 워크트리에서 불러도 주 checkout 의 orch 폴더라, worker 와 코디네이터가 적은 후보가 같은 자리에 같은 꼴로 남는다(스펙 REQ3).
 // 잠금: 후보 파일을 고치는 모든 길은 <orch 루트>/knowledge/.lock 하나(modules/file-lock.ts) 안에서 읽고 판정하고 쓴다.
@@ -177,7 +177,7 @@ function readdirSafe(dir: string): string[] {
 export type SetResult = { ok: true; id: string; value: string; criteria?: string } | { ok: false; reason: string }
 
 // 코디네이터가 사용자 결정이나 문서 PR 뒤에 상태를 바꾼다. 바꿀 수 있는 전이는 core/knowledge.ts 의 canSet 이다.
-// 뺌의 이유가 이미 뺀 다른 후보와 같으면 스킬 개선 후보를 하나 만든다. 비교와 파일 이름은 core/knowledge.ts, 적는 기준은 references/knowledge-candidates.md 가 소유한다.
+// 뺌의 이유가 이미 뺀 다른 후보와 같으면 스킬 개선 후보를 하나 만든다. 비교와 파일 이름은 core/knowledge.ts, 적는 기준은 lib/help/knowledge.ts 의 도움말이 소유한다.
 export function setStatus(repo: string, id: string, next: "뺌" | "넘김", note: string): SetResult {
   return underLock(repo, (dir) => {
     let c = scan(dir).candidates.find((x) => x.id === id)
@@ -216,7 +216,7 @@ function recordRepeatedDrop(repo: string, dir: string, note: string): string | u
     writeFileSync(
       file,
       renderFeedback("지식 후보를 같은 이유로 다시 뺐다", {
-        스킬: "orch (skills/orch/references/knowledge-candidates.md)",
+        스킬: "orch (skills/orch/scripts/lib/help/knowledge.ts)",
         대상: "core 스킬",
         상황: "지식 후보를 뺌으로 바꾸면서 같은 이유를 다시 적었다",
         문제: `뺀 이유가 후보 ${listed} 에서 반복된다. 적는 기준이 그 경우를 지식 후보로 남겨 다음에도 같은 후보가 생긴다. 이유: ${shown}`,

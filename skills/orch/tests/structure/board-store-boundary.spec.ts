@@ -26,6 +26,9 @@ function code(path: string): string {
     .join("\n")
 }
 
+// 보드 도움말이 코디네이터에게 보이는 명령 예시. 자리 표시가 든 글이라 실행할 수 없어 경로 검사에서 뺀다
+const HELP_EXAMPLE = "node <플러그인 폴더>/extensions/work-board/bin/board.ts"
+
 const FORBIDDEN: [string, RegExp][] = [
   ["board.ts CLI 경로나 import", /bin\/board\.ts/],
   ["BOARD_BIN 덮어쓰기", /\bBOARD_BIN\b/],
@@ -38,7 +41,7 @@ const FORBIDDEN: [string, RegExp][] = [
 test("orch 스크립트는 board.ts 를 띄우거나 import 하지 않고, 지문 옵션과 BOARD_BIN 과 비지 않은 지문을 쓰지 않는다", () => {
   const found: string[] = []
   for (const path of sources(SCRIPTS)) {
-    const text = code(path)
+    const text = code(path).replace(HELP_EXAMPLE, "")
     for (const [name, pattern] of FORBIDDEN) if (pattern.test(text)) found.push(`${relative(ORCH, path)}: ${name}`)
   }
   assert.deepEqual(found, [])

@@ -41,8 +41,9 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
     "타입: [{paths, command, modules?}]. paths 는 <모듈> 하나가 든 glob 이나 그 목록, modules 를 생략하면 경로에 맞는 모든 모듈이다. PR 본문의 통과 기록 형식은 scripts/core/integration-evidence.ts 머리 주석. modules 는 플러그인을 갱신한 뒤에 더한다",
 
   "board.task": `dooray 는 web_url(http, https)과 project 가 필수다. url-template 은 {number} 가 든 url 이 필수이고 name 은 생략하면 "업무" 다. 짝 키는 한 호출에 함께 주고 어댑터를 바꿀 때는 객체 전체를 set --json 으로 바꾼다. ${NEW_BUNDLE}`,
-  "board.steps": "타입: 비지 않은 문자열 목록. 줄 앞 꼬리표 [pr], [merge], [deploy], [release] 가 단계를 끝낼 사건이고 한 번씩만 쓴다",
-  "board.done_after": "항목에 그 단계가 없으면 가장 늦은 사건 단계에서 done 이 된다",
+  "board.steps":
+    '타입: 비지 않은 문자열 목록. 한 줄이 단계 하나다. 줄 앞 꼬리표 [pr](PR 열림), [merge](머지), [deploy](finish.deploy_workflow 의 배포 성공), [release](orch board release)가 단계를 끝낼 사건이고 한 번씩만 쓴다. 꼬리표 없는 줄은 코디네이터가 끝낸다. 항목을 새로 만들거나 done 항목을 다시 열 때만 읽는다. 배포와 릴리스 단계는 그 흐름이 있는 저장소만 둔다. 예: ["[pr] PR", "[merge] 머지", "[deploy] 검증 환경 배포", "[release] 운영 반영"] 과 board.done_after "release"',
+  "board.done_after": "항목에 그 단계가 없으면 가장 늦은 사건 단계에서 done 이 된다. 그 지점 뒤에 수동 단계나 열린 [wait] 가 남았으면 done 으로 바꾸지 않는다",
   "board.task_line": "타입: 이름 붙은 묶음 number 가 꼭 있고 title 은 선택인 JS 정규식(m, u 플래그)",
   "board.auto_advance": `${BOOL}. false 면 [wait] 는 깨우지 않고 시각 wait 는 그대로 끝낸다`,
   "board.wait_events": `타입: 이름(영문 소문자나 숫자로 시작, 소문자 숫자 - 32자 이하)에서 {command, timeout_sec(1~600)}. 명령은 주 checkout 에서 sh -c 로 돌고 0 은 끝남, 1 은 아직, 그 밖은 실패다. 출력은 1MB 이하. ${NEW_BUNDLE}`,
@@ -128,7 +129,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "review.prepare":
     "리뷰 worker 를 PR head 에 둔 워크트리에서 돈다. 실패해도 worker 는 뜬다. 생성물이 있어야 테스트가 도는 저장소에 둔다(예: npm ci --ignore-scripts). 무거우면 명령 안에서 orch slot heavy 로 감싼다",
   "review.independent": `${BOOL}. 기능 루프 PR 에도 같다. 절차는 templates/independent-review.md. 머지 조건은 바뀌지 않는다. ${NEW_BUNDLE}`,
-  "feedback.reviewer": "타입: 영문이나 숫자로 시작하고 영문, 숫자, _, ., :, - 만 쓰는 문자열",
+  "feedback.reviewer": "타입: 영문이나 숫자로 시작하고 영문, 숫자, _, ., :, - 만 쓰는 문자열. 예: bot:<이름>. 두면 코디네이터는 판정하지 않고 orch request 로 들어온 반영 요청만 처리한다",
 
   "routing.review_author": "GitHub 로그인. 이 절을 모르는 옛 번들은 설정 오류로 멈춘다",
   "routing.review_pattern": "JS 정규식(m). P1~P5 수를 순서대로 캡처한다",

@@ -1,5 +1,5 @@
 // 지식 후보 파일(<orch 루트>/knowledge/<id>.md)의 꼴과 규칙. 파일을 열지 않는 순수 함수다.
-// 자리와 명령은 lib/records/knowledge.ts 와 knowledge/knowledge-candidates.ts, 상태의 뜻은 knowledge/knowledge-candidates.ts, 적는 기준은 references/knowledge-candidates.md 가 소유한다.
+// 자리와 명령은 lib/records/knowledge.ts 와 knowledge/knowledge-candidates.ts, 상태의 뜻은 knowledge/knowledge-candidates.ts, 적는 기준은 lib/help/knowledge.ts 의 도움말이 소유한다.
 // 근거는 docs/features/knowledge/knowledge-candidates/design.md 의 「후보 파일」 이다.
 //
 // 파일 꼴:

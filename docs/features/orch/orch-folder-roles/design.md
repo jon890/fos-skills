@@ -141,7 +141,7 @@
 3. 물을 것은 질문 한 줄을 단계로 둔 결정 필요 항목 `night-decide-<날짜>-<항목 해시>`로 보드에 올린다. 보드 저장 잠금 아래 같은 질문이 있는지 확인해 기존 항목을 재사용한다. 진행 표시나 승인 파일에 남은 옛 `night-ask-<날짜>-<항목 해시>` 카드도 재사용한다. 새로 만든 항목은 `NIGHT-ASK <보드 항목 id> <글>`, 기존 항목이나 옛 카드는 `NIGHT-ASKED <id>`로 알린다.
 4. 보고와 질문 처리가 끝난 기록을 휴지통(`<휴지통>/night-log/`)으로 옮기고, 진행 표시에서 그 날짜를 지운 뒤 `NIGHT-DONE <날짜> <옮긴 경로>`를 낸다.
 
-코디네이터는 보고서를 열고 채팅에 경로와 요약을 알린다. 질문은 오늘 시작의 결정 목록에서 함께 묻는다. 절차는 [밤사이 기록](../../../../skills/orch/references/night-log.md)이 소유한다.
+코디네이터는 보고서를 열고 채팅에 경로와 요약을 알린다. 질문은 오늘 시작의 결정 목록에서 함께 묻는다. 할 일은 `orch night morning` 의 출력 줄이 알린다.
 
 ## 실패와 일관성
 
@@ -240,9 +240,9 @@
 
 - `scripts/lib/paths.ts`(`night-log`), 새 `scripts/lib/night-log.ts`, 새 `scripts/night/night-log.ts`, `scripts/lib/commands.ts`(새 `night` 묶음).
 - 새 `hooks/night-log-morning.ts`, `hooks/hooks.json`(SessionStart 항목과 새 UserPromptSubmit), `hooks.json` 의 `description`.
-- `scripts/doctor/orch-doctor.ts` 에 `NIGHT-LOG` 줄, `references/doctor.md`.
+- `scripts/doctor/orch-doctor.ts` 에 `NIGHT-LOG` 줄, 시작 점검 안내.
 - 새 `scripts/loop/steps/night-log.ts` 와 루프 단계 등록, `scripts/lib/notice-digest.ts` 와 `references/waiting.md` 의 `NIGHT-LOG` 알림.
 - `docs/data-schema.md` 의 state 표(`night-log.json`, `night-log-hook/`).
 - `scripts/cleanup/steps/state.ts`: `state/night-log-hook/` 을 상태 파일 기한 목록에 더한다.
-- 문서: 새 `references/night-log.md`(기록하는 때와 아침 보고 절차), `SKILL.md` 의 0단계와 "사용자에게 묻는 것", `references/replying.md` 의 사용자 결정 절, 오버레이 안내 표.
+- 문서: 새 밤사이 기록 안내(기록하는 때와 아침 보고 절차), `SKILL.md` 의 0단계와 "사용자에게 묻는 것", `references/replying.md` 의 사용자 결정 절, 오버레이 안내 표.
 - 테스트: `night-log` 라이브러리, 명령, 훅. 변경 조각.

@@ -86,12 +86,12 @@
 
 | 자리 | 지금 | 바꿀 내용 |
 | --- | --- | --- |
-| `skills/orch/references/board.md` 38행 | 「항목을 지울 때는 `board.ts del` 을 쓴다」 | `orch board del`(done 만, `--force`, `--done`)로 바꾸고, 「상태와 단계 고치기」 명령 목록에 `get`, `list`, `del` 과 `--json` 을 더한다 |
-| `skills/orch/references/board.md` 8행 | `board.ts` 직접 호출은 orch 설정을 읽지 않으니 `--file` 을 주라는 안내 | 읽기·지우기는 `orch board` 가 맡으므로 직접 호출 안내를 칸 고치기(`board.ts set`)와 `mark` 로 좁힌다 |
+| 보드 안내 38행 | 「항목을 지울 때는 `board.ts del` 을 쓴다」 | `orch board del`(done 만, `--force`, `--done`)로 바꾸고, 「상태와 단계 고치기」 명령 목록에 `get`, `list`, `del` 과 `--json` 을 더한다 |
+| 보드 안내 8행 | `board.ts` 직접 호출은 orch 설정을 읽지 않으니 `--file` 을 주라는 안내 | 읽기·지우기는 `orch board` 가 맡으므로 직접 호출 안내를 칸 고치기(`board.ts set`)와 `mark` 로 좁힌다 |
 | `extensions/work-board/README.md` 114~129행 | `BOARD_BIN` 으로 `board.ts list` 를 부르는 예시 | 보드 보기는 `orch board list` 로, `board.ts` 예시는 칸 고치기만 남긴다 |
 | `skills/orch/scripts/lib/commands.ts` board 묶음 | `set`, `step`, `add-step`, `show` | `get`, `list`, `del` 줄을 더한다 |
 | 코디네이터 아침 정리 | `board.ts list`, `board.ts del <id>` 직접 호출 | 저장소 문서(`skills/orch/`, `.orch/overlay.md`, `~/.claude/references/`)에서는 이 절차를 찾지 못했다. 코디네이터가 기억하는 습관이면 `orch board list`, `orch board del --done` 으로 바꾸라고 머지 알림에 적는다 |
 
 ## 도메인 규칙 변경
 
-도메인 규칙 변경 없음: 보드 형식은 `docs/data-schema.md` 와 `skills/orch/references/board.md` 가 정한 그대로 두고, 읽기와 지우기 입구만 더한다.
+도메인 규칙 변경 없음: 보드 형식은 `docs/data-schema.md` 와 보드 안내가 정한 그대로 두고, 읽기와 지우기 입구만 더한다.

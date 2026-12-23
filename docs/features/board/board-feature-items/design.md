@@ -253,26 +253,26 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[ask] 기능 implement
 
 | 바뀐 규칙 | 적용 자리 | 값의 원본 |
 | --- | --- | --- |
-| 보드 항목은 기능 하나의 진행이다. 기능이 아닌 일은 지금 뜻 그대로다 | `core/feature-stages.ts`, `lib/board.ts`, `board/board-sync.ts`, `queue/finish-pr.ts` | [ADR-039](../../../adr/039-board-item-per-feature.md), [board.md](../../../../skills/orch/references/board.md) 의 새 「기능 항목」 절 |
+| 보드 항목은 기능 하나의 진행이다. 기능이 아닌 일은 지금 뜻 그대로다 | `core/feature-stages.ts`, `lib/board.ts`, `board/board-sync.ts`, `queue/finish-pr.ts` | [ADR-039](../../../adr/039-board-item-per-feature.md), `orch board --help` 의 "기능 루프 항목" |
 | 지시서 머리 줄 `기능 단계:`, `보드 항목 없음:` | `lib/spec.ts`, `spec-lint.ts` | [작업 틀](../../../../skills/orch/templates/spec-work.md), `spec-lint.ts` 머리 주석 |
-| 사건 대기와 확인 명령 | `lib/wait-events.ts`, 설정 검사 | [board.md](../../../../skills/orch/references/board.md) 「자동 진행 표시」, `orch config --help` |
+| 사건 대기와 확인 명령 | `lib/wait-events.ts`, 설정 검사 | `orch board step --help`, `orch config --help` |
 | 단계 머지 뒤 다음 단계 알림 | `[ask]` 줄과 `STEP-READY` | [feature-loop.md](../../../../skills/orch/references/feature-loop.md) 「전이」 |
 
 ## PR 분해
 
 | 순서 | PR | 요구사항 | 고치는 곳 | 의존 |
 | --- | --- | --- | --- | --- |
-| 1 | 항목 단위와 다음 단계 줄 | REQ1, REQ2, REQ5 | work-board 칸과 `feature-advance`, `lib/spec.ts` 의 `기능 단계:`, `core/feature-stages.ts`, `registerBoard` 의 단계 줄, `board-sync` 와 `finish-pr` 의 기능 분기, `spec-lint` 의 `단계`, board.md 「기능 항목」 절, 지시서 쓰기 안내, feature-loop.md, [ADR-039](../../../adr/039-board-item-per-feature.md) | `fix/board-r39-bugs` 머지 뒤 |
+| 1 | 항목 단위와 다음 단계 줄 | REQ1, REQ2, REQ5 | work-board 칸과 `feature-advance`, `lib/spec.ts` 의 `기능 단계:`, `core/feature-stages.ts`, `registerBoard` 의 단계 줄, `board-sync` 와 `finish-pr` 의 기능 분기, `spec-lint` 의 `단계`, 보드 안내 「기능 항목」 절, 지시서 쓰기 안내, feature-loop.md, [ADR-039](../../../adr/039-board-item-per-feature.md) | `fix/board-r39-bugs` 머지 뒤 |
 | 2 | 띄울 때 항목 찾기 | REQ3, REQ5 | `core/board-find.ts`, `spec-lint` 의 `보드`(시작 단계 대조 포함), `registerBoard` 의 찾기, `보드 항목 없음:`, 띄우기 안내, 지시서 쓰기 안내 | PR 1(`feature` 칸, 단계 줄) |
-| 3 | 사건 대기 | REQ4, REQ5 | `waitEventOf`, `lib/proc.ts` 의 `runGroup`, `lib/wait-events.ts`, `loop/steps/wait-events.ts`, `loop/orch-loop.ts` 의 느린 틱 목록, 설정 검사, overlay.md, data-schema.md, board.md 「자동 진행 표시」 절 | 없음. PR 1, 2 와 병행할 수 있다 |
+| 3 | 사건 대기 | REQ4, REQ5 | `waitEventOf`, `lib/proc.ts` 의 `runGroup`, `lib/wait-events.ts`, `loop/steps/wait-events.ts`, `loop/orch-loop.ts` 의 느린 틱 목록, 설정 검사, overlay.md, data-schema.md, 보드 안내 「자동 진행 표시」 절 | 없음. PR 1, 2 와 병행할 수 있다 |
 
-공유 문서 `board.md` 는 PR 1 이 「기능 항목」 절을, PR 3 이 「자동 진행 표시」 절의 사건 대기 부분을 맡는다. 지시서 쓰기 안내는 PR 1 이 `기능 단계:` 를, PR 2 가 `보드 항목 없음:` 을 쓴다. 먼저 머지된 쪽 위에서 뒤 PR 이 main 을 합친다.
+공유 문서 보드 안내는 PR 1 이 「기능 항목」 절을, PR 3 이 「자동 진행 표시」 절의 사건 대기 부분을 맡는다. 지시서 쓰기 안내는 PR 1 이 `기능 단계:` 를, PR 2 가 `보드 항목 없음:` 을 쓴다. 먼저 머지된 쪽 위에서 뒤 PR 이 main 을 합친다.
 
 ## 결정
 
 | 결정 | 종류 | ADR 또는 필요 없음의 이유 | 현재 규칙의 원본 |
 | --- | --- | --- | --- |
-| 보드 항목을 기능 하나의 진행으로 본다 | domain-policy | [ADR-039](../../../adr/039-board-item-per-feature.md). 여러 스킬(orch, work-board, feature-loop)이 따르고 [ADR-018](../../../adr/018-board-milestone-steps.md) 의 done 지점과 맞물린다 | board.md 「기능 항목」 |
+| 보드 항목을 기능 하나의 진행으로 본다 | domain-policy | [ADR-039](../../../adr/039-board-item-per-feature.md). 여러 스킬(orch, work-board, feature-loop)이 따르고 [ADR-018](../../../adr/018-board-milestone-steps.md) 의 done 지점과 맞물린다 | 보드 안내 「기능 항목」 |
 
 | ID | 결정 | 답 | 누가 | 근거 |
 | --- | --- | --- | --- | --- |

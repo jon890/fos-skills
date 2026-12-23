@@ -519,7 +519,7 @@ const ROWS: Row[] = [
     legacy: { name: "study-candidates", flags: [verb] },
     usage: `orch study ${verb}`,
   })),
-  // night. 밤사이 기록(lib/records/night-log.ts, references/night-log.md). 옛 이름이 없는 새 명령이다
+  // night. 밤사이 기록(lib/records/night-log.ts). 옛 이름이 없는 새 명령이다
   { group: "night", verb: "add", script: "night/night-log.ts", prepend: ["add"], context: ["repo"], legacy: null, usage: "orch night add --section decided|handled|ask --text <한 줄>" },
   { group: "night", verb: "check", script: "night/night-log.ts", prepend: ["check"], context: ["repo"], legacy: null, usage: "orch night check" },
   { group: "night", verb: "morning", script: "night/night-log.ts", prepend: ["morning"], context: ["repo", "run"], runFrom: "run-current", legacy: null, usage: "orch night morning" },

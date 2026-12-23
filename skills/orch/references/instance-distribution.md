@@ -56,7 +56,7 @@ GitHub 이슈를 연결한 보드 항목(`issue` 칸)만 대상이다. 규칙의
 
 명령은 `orch board claim`, `unclaim`, `handoff` 이고 쓰임은 각 `--help` 가 보여 준다. 받은 요청과 회신은 `orch board handoff --sync` 로 처리하고, 분배를 켠 저장소의 상주 루프는 스스로 처리한다. 자동으로 넘긴 곳은 `orch distribute status` 로 본다.
 
-- 이슈를 만들거나 붙인 코디네이터가 바로 맡는다([보드의 기능 이슈](board.md#이슈와-맡은-쪽)). 이슈 기능은 머신 정책의 `owner` 와 `self` 가 필요하다.
+- 이슈를 만들거나 붙인 코디네이터가 바로 맡는다(`orch board issue --help`). 이슈 기능은 머신 정책의 `owner` 와 `self` 가 필요하다.
 - 넘기는 요약에 코드, 파일 경로, 비공개 낱말을 넣지 않는다.
 - 인계 중에는 양쪽이 새 작업을 보류한다. 자동 해제와 취소 명령이 없으므로, 상대가 답하지 않으면 같은 인계를 다시 보내고 급하면 사용자가 양쪽 보드와 이슈를 보고 정리한다.
 - 일하는 worker 가 있는 항목은 `--prepare`, worker 닫기와 push, `--summary` 순서로 넘긴다. 넘기지 않기로 했으면 `--prepare --cancel` 로 푼다.

@@ -274,7 +274,7 @@
 
 ## 스킬 개선 후보 보고
 
-<!-- 후보를 다시 보는 주기와 판정은 skills/orch/references/feedback-review.md 가 소유한다. -->
+<!-- 후보를 다시 보는 때와 판정은 orch feedback --help 가 소유한다. -->
 - 다음 작업에도 도움이 될 스킬 개선 후보는 `orch feedback add` 로 기록한다. <!-- orch-rule: feedback-add -->
 - `worker_done` 에 「스킬 개선 후보 N건: <이름 목록>」 또는 「스킬 개선 후보 없음」을 적는다. <!-- orch-rule: skill-feedback -->
 - 스킬 파일은 직접 고치지 않는다. <!-- orch-rule: no-skill-edit -->
@@ -282,14 +282,14 @@
 
 ## 공부 후보 보고
 
-<!-- 기준과 글 쓰기로 넘기는 법은 skills/orch/references/study-candidates.md 가 소유한다. -->
+<!-- 기준은 orch study add --help, 글 쓰기로 넘기는 순서는 orch study --help 가 소유한다. -->
 - 판단을 바꾼 일반 기술 개념은 `orch study add` 로 기록하고, `worker_done` 에 후보 수와 slug 또는 「공부 후보 없음」을 적는다. <!-- orch-rule: study-candidates -->
 
 ## 지식 후보 보고
 
-<!-- 적는 기준과 세 후보의 경계는 skills/orch/references/knowledge-candidates.md 가 소유한다. -->
+<!-- 적는 기준은 orch knowledge add --help, 세 후보의 경계는 orch knowledge --help 가 소유한다. -->
 - 특정 조직, 팀, 환경에서만 맞는 절차와 사실을 알게 되면 `orch knowledge add --criteria-checked` 로 적고, `worker_done` 에 "지식 후보 N건" 또는 "지식 후보 없음"을 적는다. <!-- orch-rule: knowledge-candidates -->
-  - `--criteria-checked` 는 적는 기준 두 조건을 확인했다는 표시다. 기준은 `skills/orch/references/knowledge-candidates.md` 가 소유한다.
+  - `--criteria-checked` 는 적는 기준 두 조건을 확인했다는 표시다. 기준은 `orch knowledge add --help` 에 있다.
   - 일반 기술 개념은 공부 후보, 스킬과 orch 의 동작 문제는 스킬 개선 후보로 적는다. 한 발견이 둘에 걸리면 각 기준에 맞는 부분을 따로 적는다.
   - 출처(링크, 메일 제목, 날짜가 적힌 담당자 확인)를 `--source` 로 함께 적는다. 출처가 없으면 보류로 남고 넘기지 않는다.
   - 비밀값과 이메일 주소는 적지 않고, 사람 이름 대신 역할을 쓴다.

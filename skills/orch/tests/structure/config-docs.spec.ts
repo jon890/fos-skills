@@ -17,7 +17,6 @@ import { ruleBodies } from "../../scripts/lib/spec/common-rules.ts"
 const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8")
 
 test("설정을 바꾸라는 안내는 config 명령으로 이어진다", () => {
-  assert.match(read("../../references/board.md"), /orch config set/)
   assert.match(SLOT_GUIDE, /orch config show --all heavy/)
   assert.match(CONFIG_GUIDE, /orch config show --all/)
   assert.match(read("../../templates/overlay.md"), /orch config set/)

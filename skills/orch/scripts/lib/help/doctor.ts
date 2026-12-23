@@ -23,6 +23,16 @@ export const DOCTOR: HelpDoc = {
   exit: "0 통과(경고 줄은 있을 수 있다), 1 STALE, MISSING, UNANSWERED, INVALID-CONFIG, 2 사용법 오류",
 }
 
+// `orch doctor --help` 뒤에 붙는 글. 세션을 열 때의 순서다
+export const DOCTOR_GUIDE = `세션을 열 때의 순서
+  1. 압축 뒤면 훅이 넣은 목록부터 본다. 항목마다 지금 상태를 확인해 이어 가거나 사용자에게 묻는다.
+  2. orch doctor 의 줄마다 할 일을 한다. NIGHT-LOG 가 있으면 다른 일보다 먼저 한다. 할 일이 없는 줄은 넘긴다.
+  3. orch status 에서 꺼진 상주 루프만 orch loop start 로 다시 시작한다.
+  4. orch worker adopt 의 목록을 검토하고 이어받을 것에만 --apply 를 준다.
+  5. worker 를 띄우기 전에 저장소의 .orch/overlay.md 를 읽는다. 스킬의 규칙과 다르면 오버레이를 따른다.
+  저장소에서 처음 쓰거나 설정을 다시 볼 때는 orch init 부터 한다.
+`
+
 export const MIGRATE_HOOKS: HelpDoc = {
   command: "orch doctor migrate-hooks",
   purpose:
@@ -68,10 +78,15 @@ export const TRUST_HOOKS: HelpDoc = {
 
 // doctor 판정 줄의 할 일. 줄이나 다음 들여 쓴 줄이 이미 할 일을 말하는 것은 넣지 않는다
 export const DOCTOR_NEXT: NextRule[] = [
+  [/^SKIP-VERSION /, "할 일이 없다. 그대로 진행한다"],
   [/^STALE /, "아래 갱신 명령을 사용자에게 보인다"],
   [/^MISSING /, "플러그인을 갱신한다. 갱신 뒤에도 없으면 사용자에게 알린다. 그 단계는 건너뛰지 않는다"],
   [/^PLUGIN-PATH-MISSING /, "아래 줄을 사용자에게 보인다. 그 플러그인의 스킬과 명령이 빠져 있다"],
   [/^UNKNOWN-HOOK /, "파일 이름이 이벤트 이름인지 보고 고치거나 지운다. 진행은 막지 않는다"],
+  [/^UNATTENDED /, "그 문서를 먼저 읽고 시작한다"],
+  [/^CLI-NOT-ON-PATH /, "아래 셸 설정을 사용자에게 알린다"],
+  [/^CLI-DEPS-MISSING /, "설정 검사만 건너뛰었다. `claude plugin update fos-skills@fos-skills` 나 플러그인 폴더의 `npm ci --ignore-scripts` 로 고친다"],
+  [/^OLD-BOARD /, "finish.board 가 다른 저장소나 홈의 보드를 가리키면 옮기지 않고 `orch config unset finish.board` 로 지운다. 이 저장소의 보드를 읽게 된다"],
   // 이유가 이미 할 일을 말하면 붙이지 않는다
   [/^INVALID-CONFIG (?!.*(?:지운다|옮긴다|고친다|바꾼다|적는다|준다))/, "그 파일의 해당 경로를 고친다(저장소 설정은 `orch config set` 이나 `orch config unset`)"],
   [/^INTEGRATION-MODULE-NOT-FOUND /, "queue.integration_tests 의 modules 나 paths 를 고친다"],
@@ -89,12 +104,12 @@ export const DOCTOR_NEXT: NextRule[] = [
   [/^FOREIGN-WORKER (\S+) run=(\S+)/, (m) => `다른 Run 이나 저장소에서 띄운 worker 다. worktree 와 spec 을 확인하고, 지시와 머지, 정리는 원래 Run ${m[2]} 에 맡긴다`],
   [/^SKIP-(?:WORKERS|QUESTIONS|MAIN|MAIN-WORKERS) /, "Orca 가 켜져 있는지 확인하고 다시 부른다"],
   [/^HOOK-(?:KEPT|TRUST-FAIL) /, '사용자에게 전해 `CODEX_HOME="<그 홈>" codex` 를 열어 hook 을 검토하게 한다. 대신 신뢰하지 않는다'],
-  [/^FEEDBACK-OPEN-DELEGATED /, "담당이 판정한다. 들어온 반영 요청만 PR 로 처리한다(references/feedback-review.md)"],
-  [/^FEEDBACK-OPEN /, "그날 안에 references/feedback-review.md 대로 판정한다"],
+  [/^FEEDBACK-OPEN-DELEGATED /, "담당이 판정한다. orch request 로 들어온 반영 요청만 PR 로 처리하고 알린다"],
+  [/^FEEDBACK-OPEN /, "오늘 안에 `orch feedback --help` 의 순서로 판정한다"],
   [/^FEEDBACK-TRASH-FAIL /, "그 후보 파일을 직접 옮긴다"],
-  [/^NIGHT-LOG /, "다른 일보다 먼저 아래 명령을 부르고 references/night-log.md 대로 보고한다"],
+  [/^NIGHT-LOG /, "다른 일보다 먼저 아래 명령을 부르고, 그 출력의 `다음:` 대로 보고하고 묻는다"],
   [/^NIGHT-BROKEN /, "경로와 이유를 사용자에게 알린다"],
-  [/^STUDY-OPEN /, "후보가 있다고 알리기만 한다. 고르라고 재촉하지 않는다"],
+  [/^STUDY-OPEN /, "개수와 폴더를 사용자에게 한 줄로 알린다. 고르라고 재촉하거나 남길지 묻지 않는다. 사용자가 고르면 `orch study --help`"],
 ]
 
 // 판정 줄에 `다음:` 을 붙인다. 바로 아래 줄이 `고칠` 안내면 그대로 둔다

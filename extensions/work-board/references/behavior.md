@@ -77,7 +77,7 @@
 - 진행률 표시: 창 맨 위에 진행 중 항목들의 끝낸 단계 합 / 전체 단계 합을 전체 막대로 그린다. 완료가 아닌 항목마다 제목 바로 아래 줄에 막대를 그리고(제목 길이와 상관없이 같은 자리), 진행률이 없는 옛 항목은 「진행률 없음」 으로 보인다. `board.ts list` 도 항목마다 「n/m (p%)」 를 붙인다
 - `board.ts set --create-only` 는 보드 잠금 안에서 같은 id 가 있는지 보고, 이미 있으면 쓰지 않고 실패한다. 요청 항목을 만들 때 쓴다.
 - 진행률 필수: `board.ts set` 은 doing 항목에 단계 줄이나 `--progress N/M` 이 없으면 거절하고 보드를 고치지 않는다. `--next` 를 여러 번 주면 줄로 이어 단계 줄을 적을 수 있다
-- 마일스톤 단계: orch 가 띄울 때 만드는 항목은 지시서의 할 일이 아니라 사용자 마일스톤 단계(기본 「PR」, 「머지」)를 갖는다. `stages` 필드(「pr=1,merge=2」)가 어느 단계를 어느 사건이 끝내는지 기억하고, `board.ts set --stages` 로 쓴다. 사건은 `pr`, `merge`, `deploy`, `release` 다. 단계를 끝내는 시점은 [갱신 담당 표](../../../skills/orch/references/board.md#갱신-담당)가 소유한다
+- 마일스톤 단계: orch 가 띄울 때 만드는 항목은 지시서의 할 일이 아니라 사용자 마일스톤 단계(기본 「PR」, 「머지」)를 갖는다. `stages` 필드(「pr=1,merge=2」)가 어느 단계를 어느 사건이 끝내는지 기억하고, `board.ts set --stages` 로 쓴다. 사건은 `pr`, `merge`, `deploy`, `release` 다. 단계를 끝내는 시점은 `orch board --help` 가 소유한다
 - 직접 작성한 사건 단계: `3. develop 머지 (#665 merge)`, `4. dev 배포 (#665 deploy)`, `5. real 반영 (#665 release)` 처럼 줄 끝에 `(#PR번호 사건)` 을 붙인다. 사건은 `pr`, `merge`, `deploy`, `release` 다. 꼬리표가 있는 항목은 사건별 단계만 끝내며, 꼬리표 없는 줄과 항목 상태는 자동으로 바꾸지 않는다. 진행률을 세는 쪽의 단계가 대상이다. 창에서는 꼬리표를 숨기고 파일과 `board.ts steps` 출력에는 보존한다
 - 단계 끝내기: `board.ts step <id> <n>` 이 진행률을 세는 줄에서 n 번 단계를 끝낸다. `done` 값만 `true` 로 바꾼다(`--undo` 는 `false`). `set --progress auto` 는 `progress` 값을 지워 단계 수로 세게 한다. `board.ts steps <id>` 는 진행률을 세는 단계 줄을 JSON 으로 낸다. orch 의 `board-sync.ts` 가 이것으로 단계를 판정한다. 단계 밖의 줄(참고 줄, 세지 않는 쪽의 줄)은 JSON 에 넣지 않고 stderr 에 「단계 밖의 줄(mark 번호):」 머리와 함께 낸다
 - 보드 쓰기 잠금: 모든 쓰기는 읽기 전부터 저장까지 `<보드 파일>.lock` 을 잡는다. 5초 안에 못 잡으면 종료 코드 1 이고, 30초 넘은 잠금은 권리 파일을 얻은 하나만 넘겨받는다. `list`, `steps`, `view`, `get`, `item`, `items` 는 잠그지 않는다. 갱신 전에 띄운 루프는 옛 `board.ts` 로 잠금 없이 쓰므로 doctor 의 `LOOP-STALE` 안내대로 다시 띄운다. 잠금 규약과 한계는 [ADR-029](../../../docs/adr/029-board-write-lock.md) 를 따른다.
@@ -95,7 +95,7 @@
 - 엄격한 삭제: `del <id> --exact` 는 있는 항목을, `del-done <id>` 는 끝난 항목을 지운다. `del-done --all` 만 끝난 항목을 모두 지운다. 인자가 없으면 사용법 오류다. 빈 문자열 id 는 거절한다. 지울 것이 없으면 보드와 `.bak` 를 건드리지 않는다. 결과는 지운 id 의 JSON 이고 성공한 삭제는 이전 파일을 `.bak` 에 남긴다. 보드를 저장한 뒤 사본을 옮기지 못하면 경고하고 삭제는 성공으로 알린다. 옵션 없는 `del <id>` 는 상태를 보지 않으며 없는 id 도 성공하고 사본을 남기지 않는다.
 - 끝난 단계 지우기: `clear-done <id>` 와 `clear-done --all [--except ID,ID]` 는 단계를 세는 쪽의 끝난 단계 줄을 지우고 남은 단계를 1번부터 다시 매긴다. 번호 뒤 꼴(`.`, `)`)과 나머지 글은 그대로다. `stages` 칸과 worker 줄의 `stages` 도 새 번호로 바꾸고 지운 단계의 짝은 뺀다. 명시 진행률 N/M 은 `0/(M-N)` 이 된다. done 항목, 끝난 단계가 없는 항목, 모든 단계가 끝난 항목, 같은 번호 단계가 둘 이상인 항목은 건너뛴다. 결과는 고친 항목과 옛·새 번호, 건너뛴 이유의 JSON 이고 고쳤으면 이전 파일을 `.bak` 에 남긴다. 열린 단계 승인을 확인하고 띄운 기록을 연결하는 일은 `orch board clear-done` 이 맡는다.
 - 줄 끝내기: `board.ts mark <id> <n>` 은 번호 없는 줄도 끝낸다. n 은 details 다음 next 순서로 1부터 센 줄 번호이고, 빈 줄(공백뿐 포함)은 건너뛴다. `done` 값만 바꾼다(`--undo` 는 되돌린다). `board.ts list` 는 항목 줄 아래에 모든 줄을 `    <n> ✓ <text>`(끝냄)나 `    <n>   <text>`(안 끝냄)로 보이고, n 은 `mark` 의 번호와 같다. `step` 의 단계 번호와 `mark` 의 줄 번호는 다르다
-- 갱신: orch 의 띄우기와 루프가 자동 반영한다. 시점과 담당은 [갱신 담당 표](../../../skills/orch/references/board.md#갱신-담당)를 따른다. 수동 보정은 `node --disable-warning=ExperimentalWarning "$BOARD_BIN" set <id> doing --title "..." --next "..."`. `$BOARD_BIN` 은 `extensions/work-board/bin/board.ts` 다
+- 갱신: orch 의 띄우기와 루프가 자동 반영한다. 시점과 담당은 `orch board --help` 를 따른다. 수동 보정은 `node --disable-warning=ExperimentalWarning "$BOARD_BIN" set <id> doing --title "..." --next "..."`. `$BOARD_BIN` 은 `extensions/work-board/bin/board.ts` 다
 
 ## 네트워크 조회
 

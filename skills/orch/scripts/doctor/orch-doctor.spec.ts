@@ -263,6 +263,9 @@ test("doctor 는 설정이 가리키는 보드 파일이 없으면 알린다", a
   assert.doesNotMatch(missing.stdout, /MISSING-BOARD finish\.board/)
 })
 
+// 후보를 찾지 못한 기능 폴더 줄에 붙는 할 일
+const featureNext = (id: string) => `. 다음: 폴더를 옮겼으면 orch board set ${id} --repo ${tmp} --feature <새 폴더>, 없앴으면 orch board set ${id} --repo ${tmp} --feature '' 를 부른다`
+
 describe("없는 기능 폴더", () => {
   const args = () => ["--skip-version", "--skip-questions", "--repo", tmp]
   const featureLines = (stdout: string) => stdout.split("\n").filter((line) => line.startsWith("BOARD-FEATURE-MISSING") || line.startsWith("  후보:"))
@@ -301,13 +304,13 @@ describe("없는 기능 폴더", () => {
     assert.equal(got.code, 0, got.stdout + got.stderr)
     assert.deepEqual(featureLines(got.stdout), [
       `BOARD-FEATURE-MISSING moved docs/features/agent/shared-trajectory. 다음: orch board set moved --repo ${tmp} --feature docs/features/area/shared-trajectory`,
-      "BOARD-FEATURE-MISSING none docs/features/missing-feature",
+      "BOARD-FEATURE-MISSING none docs/features/missing-feature" + featureNext("none"),
       `BOARD-FEATURE-MISSING many docs/features/missing/dup. 다음: 후보 가운데 하나를 골라 orch board set many --repo ${tmp} --feature <폴더> 를 부른다`,
       "  후보: docs/features/more/dup",
       "  후보: docs/features/old/dup",
       "  후보: docs/features/other/dup",
-      "BOARD-FEATURE-MISSING waiting docs/features/gone",
-      "BOARD-FEATURE-MISSING fileitem docs/features/not-dir",
+      "BOARD-FEATURE-MISSING waiting docs/features/gone" + featureNext("waiting"),
+      "BOARD-FEATURE-MISSING fileitem docs/features/not-dir" + featureNext("fileitem"),
     ])
     const brief = await doctorRaw(args(), { env: { ORCH_OUTPUT: "short" } })
     assert.equal(brief.code, 0, brief.stdout + brief.stderr)
@@ -333,7 +336,9 @@ describe("없는 기능 폴더", () => {
     board([{ id: "gone", status: "doing", feature: "docs/features/missing/shared-trajectory", "feature-repo": join(tmp, "missing-checkout") }])
     const missing = await doctorRaw(args())
     assert.equal(missing.code, 0, missing.stdout + missing.stderr)
-    assert.deepEqual(featureLines(missing.stdout), ["BOARD-FEATURE-MISSING gone docs/features/missing/shared-trajectory"])
+    assert.deepEqual(featureLines(missing.stdout), [
+      "BOARD-FEATURE-MISSING gone docs/features/missing/shared-trajectory" + ". 다음: feature-repo 의 체크아웃이 이 컴퓨터에 없다. 그 경로를 확인하고 연결은 지우지 않는다",
+    ])
     board([{ id: "other", status: "doing", feature: "docs/features/missing/shared-trajectory", "feature-repo": other }])
     const found = await doctorRaw(args())
     assert.equal(found.code, 0, found.stdout + found.stderr)
@@ -1076,7 +1081,7 @@ describe("저장소 판정", () => {
     const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.deepEqual(reviewCiLines(r.stdout), [
-      `REVIEW-CI-UNSET .github/workflows/claude-review.yml 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있다. 고칠 명령: ${WORD} init 또는 ${WORD} config set queue.auto_review --json '{"review_checks":["claude-review"]}'`,
+      `REVIEW-CI-UNSET .github/workflows/claude-review.yml 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있어 리뷰 봇이 없는 저장소로 본다. 먼저 채운다. 고칠 명령: ${WORD} init 또는 ${WORD} config set queue.auto_review --json '{"review_checks":["claude-review"]}'`,
     ])
   })
 
@@ -1107,7 +1112,9 @@ describe("저장소 판정", () => {
     trackWorkflow("pr-review.yml", "name: ci\non: push\n")
     const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
     assert.equal(r.code, 0, r.stdout + r.stderr)
-    assert.deepEqual(reviewCiLines(r.stdout), [`REVIEW-CI-UNSET .github/workflows/pr-review.yml 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있다. 고칠 명령: ${WORD} init`])
+    assert.deepEqual(reviewCiLines(r.stdout), [
+      `REVIEW-CI-UNSET .github/workflows/pr-review.yml 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있어 리뷰 봇이 없는 저장소로 본다. 먼저 채운다. 고칠 명령: ${WORD} init`,
+    ])
   })
 
   function noCiLines(stdout: string): string[] {

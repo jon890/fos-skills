@@ -13,8 +13,8 @@ import { existsSync } from "node:fs"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { log, oneLine } from "./shared.ts"
 
-export const NIGHT_LOG_TEXT = "처리하지 않은 밤사이 기록이 있다. orch night morning 을 돌리고 skills/orch/references/night-log.md 대로 보고한다"
-export const KNOWLEDGE_TEXT = "아침 지식 묶음 할 일이 있다. orch night morning 을 돌리고 skills/orch/references/knowledge-candidates.md 대로 보고한다"
+export const NIGHT_LOG_TEXT = "처리하지 않은 밤사이 기록이 있다. orch night morning 을 돌리고 출력 줄의 `다음:` 대로 보고한다"
+export const KNOWLEDGE_TEXT = "아침 지식 묶음 할 일이 있다. orch night morning 을 돌리고 출력 줄의 `다음:` 대로 보고한다"
 
 type Send = (run: string, text: string) => { ok: true } | { ok: false; error: string }
 

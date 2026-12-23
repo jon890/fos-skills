@@ -251,7 +251,7 @@ finish-pr 이 루프 밖에서 쓴 반영도 다음 틱에 같은 알림을 받�
 
 | PR | 바꾸는 자리 | 겹치는 자리 |
 | --- | --- | --- |
-| 1. 압축 뒤 미반영 사건 목록 | `lib/board-events.ts`, 훅, `orch board events`, `references/board.md` 의 해당 절 | 훅이 쓰는 `boardWorkerRows` 는 #793 이 고쳤다. 그 뒤 동작을 그대로 쓴다 |
+| 1. 압축 뒤 미반영 사건 목록 | `lib/board-events.ts`, 훅, `orch board events`, 보드 안내의 해당 절 | 훅이 쓰는 `boardWorkerRows` 는 #793 이 고쳤다. 그 뒤 동작을 그대로 쓴다 |
 | 2. 다른 세션 PR 연결과 되돌리기 | board.ts 의 `--auto`, `undo`, 새 칸. `core/feature-link.ts`, `board/board-follow.ts`, 연결 기록, 루프 보드 단계, board-sync 와 finish-pr 의 표시와 `auto-undone` 판단, 반영 알림, `orch board undo`, `ignore`, `follow`, 사건 함수의 연결 기록 읽기, `step-finish.md` 의 `기능:` 줄 | board-sync 의 머지 반영 구간은 #791(사람 차례 상태), #793(끊김 줄)이 오늘 고쳤다. 판정은 건드리지 않고 표시만 붙인다. `step text` 가 자동 진행 표시를 지우면 거절하는 #786 의 규칙은 되돌리기에 적용하지 않는다. 되돌리기는 반영 전 글로 돌리는 것이기 때문이다 |
 | 3. 배포 뒤 확인 명령 | board.ts 의 `checks` 칸과 `step-check`, 보드 창 표시, `core/step-check.ts`, `lib/step-checks.ts`, 루프 단계, 배포 뒤 할 일의 제외와 `orch followup done` 공용 함수, `orch board check`, 사건 함수가 확인 붙은 단계를 배포 사건에서 빼기 | 사건 대기(`lib/wait-events.ts`)의 맡는 저장소 함수를 공용으로 뺀다 |
 
@@ -259,7 +259,7 @@ finish-pr 이 루프 밖에서 쓴 반영도 다음 틱에 같은 알림을 받�
 
 | 문서 | 바뀌는 점 | PR |
 | --- | --- | --- |
-| `skills/orch/references/board.md` | "압축 뒤 복원" 에 사건 절, "기능 항목" 에 다른 세션 PR 연결과 되돌리기, "단계 표시" 에 배포 뒤 확인 | 1, 2, 3 |
+| 보드 안내 | "압축 뒤 복원" 에 사건 절, "기능 항목" 에 다른 세션 PR 연결과 되돌리기, "단계 표시" 에 배포 뒤 확인 | 1, 2, 3 |
 | `skills/orch/hooks/compact-board-context.ts` 머리 주석 | 압축 훅의 두 자식과 시간 예산. `hooks.md` 는 orch 이벤트 핸들러 문서라 두지 않는다 | 1 |
 | `extensions/work-board/references/behavior.md` | `--auto`, `undo`, `step-check`, 새 칸 | 2, 3 |
 | `skills/implementation/references/step-finish.md` | 계획을 지우는 구현 PR 은 본문에 `기능: docs/features/<기능>/` 한 줄을 둔다. 커밋을 합쳐 머지하는 저장소에서는 이 줄이 다른 세션 PR 연결의 유일한 근거다 | 2 |
@@ -291,4 +291,4 @@ finish-pr 이 루프 밖에서 쓴 반영도 다음 틱에 같은 알림을 받�
 | DECISION38 | 되돌린 PR 의 재반영 막기 | 반영하는 모든 경로가 `auto-undone` 을 `merged-pr` 와 같이 "이미 반영한 PR" 로 보고, board.ts 가 마지막으로 거절한다 | 작성자 | 되돌리기는 `merged-pr` 를 반영 전으로 돌리므로, board-sync 와 finish-pr 이 그 칸만 보면 다음 틱에 다시 반영한다(독립 검토 차단 발견) |
 | DECISION39 | 기록하지 않는 루프 쓰기 | PR 없는 worker 보고 반영, 마일스톤 배포 반영, 시각과 사건 대기 끝내기, 끊김 줄 고치기는 되돌리기 기록을 남기지 않는다. 사건 꼬리표의 머지 반영은 머지 반영으로 기록한다 | 작성자 | 스펙 DECISION21 의 대상이 머지 반영, 다른 세션 PR 연결, 확인 통과 셋이다. 나머지를 기록하면 "마지막 반영" 이 사람이 되돌리려던 머지 반영을 덮는다 |
 | DECISION40 | 반영 알림을 만드는 곳 | 루프 보드 단계가 보드의 되돌리기 기록에서 만든다 | 작성자 | 반영하는 쪽이 넷이고 finish-pr 은 루프 밖에서 돈다. 기록에서 만들면 알림 형식이 하나이고, 쓴 뒤 죽어도 다음 틱에 알림이 나간다 |
-| DECISION41 | 등록 도구의 인자와 gh 이름 | 첫 낱말의 이름이 `gh` 가 아니고 `worker.readonly_tools` 에 정확히 있으면 인자를 보지 않는다. 이름이 `gh` 이면 등록 여부와 관계없이 조회 하위 명령만 허용한다. 경로로 적은 실행 파일은 그 경로가 등록 목록에 있을 때만 받는다 | 작성자 | 스펙 DECISION5 의 범위다. 등록 기준(`orch config show worker.readonly_tools`)이 쓰기가 가능한 범용 도구를 등록하지 않게 한다. 등록한 `gh` 경로가 `gh api` 를 통과하지 않게 이름 판정을 등록 허용보다 먼저 한다(PR #804). 쓰기 하위 명령이 있는 도구를 등록하면 막지 못한다는 점은 `board.md` 에 적는다 |
+| DECISION41 | 등록 도구의 인자와 gh 이름 | 첫 낱말의 이름이 `gh` 가 아니고 `worker.readonly_tools` 에 정확히 있으면 인자를 보지 않는다. 이름이 `gh` 이면 등록 여부와 관계없이 조회 하위 명령만 허용한다. 경로로 적은 실행 파일은 그 경로가 등록 목록에 있을 때만 받는다 | 작성자 | 스펙 DECISION5 의 범위다. 등록 기준(`orch config show worker.readonly_tools`)이 쓰기가 가능한 범용 도구를 등록하지 않게 한다. 등록한 `gh` 경로가 `gh api` 를 통과하지 않게 이름 판정을 등록 허용보다 먼저 한다(PR #804). 쓰기 하위 명령이 있는 도구를 등록하면 막지 못한다는 점은 보드 안내에 적는다 |

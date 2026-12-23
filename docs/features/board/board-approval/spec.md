@@ -96,4 +96,4 @@ PR 순서: 첫 PR 은 명령(`add`, `list`, `cancel`, `check`), 저장, 코디�
 
 ## 도메인 규칙 변경
 
-도메인 규칙 변경 없음: 이 저장소에 `docs/domain/` 규칙이 없고, 보드 형식의 원본은 `docs/data-schema.md` 와 `skills/orch/references/board.md` 다.
+도메인 규칙 변경 없음: 이 저장소에 `docs/domain/` 규칙이 없고, 보드 형식의 원본은 `docs/data-schema.md` 와 보드 안내다.
