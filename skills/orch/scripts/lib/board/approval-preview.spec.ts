@@ -1,0 +1,89 @@
+// lib/board/approval-preview.ts 가 만든 HTML 을 marked 를 거친 결과로 본다. 화면과 같은 marked 파일(devDependencies)을 써서 네트워크를 쓰지 않는다
+import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
+import { createRequire } from "node:module"
+import { join } from "node:path"
+import { test } from "node:test"
+import vm from "node:vm"
+import { renderApprovalPreview } from "./approval-preview.ts"
+
+const ROOT = join(import.meta.dirname, "../../../../..")
+const TEMPLATE = join(ROOT, "export-only-skills/content-preview/scripts/github-preview/template.html")
+const MARKED = readFileSync(createRequire(import.meta.url).resolve("marked/marked.min.js"), "utf8")
+
+// 만든 HTML 의 인라인 스크립트를 marked 와 함께 돌려 화면에 그려질 내용을 얻는다
+function drawn(markdown: string, withMarked = true): { html: string; text: string; whiteSpace: string } {
+  const page = renderApprovalPreview(markdown, "제목", "/abs/spec.md", TEMPLATE)
+  const source = /<textarea id="src" hidden>\n([\s\S]*?)<\/textarea>/.exec(page)![1]
+  const decoded = source
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&")
+  const content = { innerHTML: "", textContent: "", style: { whiteSpace: "" } }
+  const context: Record<string, unknown> = { document: { getElementById: (id: string) => (id === "src" ? { textContent: decoded } : content) } }
+  context.window = context
+  context.self = context
+  vm.createContext(context)
+  if (withMarked) vm.runInContext(MARKED, context)
+  for (const [, code] of page.matchAll(/<script>([\s\S]*?)<\/script>/g)) vm.runInContext(code, context)
+  return { html: content.innerHTML, text: content.textContent, whiteSpace: content.style.whiteSpace }
+}
+
+test("미리보기 틀이 받는 marked 와 테스트가 쓰는 marked 는 같은 버전의 같은 파일이다", () => {
+  const template = readFileSync(TEMPLATE, "utf8")
+  const tag = /<script src="[^"]*\/marked@([^/"]+)\/marked\.min\.js"\s+integrity="(sha384-[^"]+)"/.exec(template)
+  assert.ok(tag, "틀에서 marked 를 받는 script 태그를 찾지 못했다")
+  const pinned = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).devDependencies.marked
+  assert.equal(pinned, tag[1], "틀의 marked 버전을 바꿨으면 package.json 의 devDependencies 도 같은 버전으로 바꾼다")
+  assert.equal(`sha384-${createHash("sha384").update(MARKED).digest("base64")}`, tag[2])
+})
+
+test("닫지 않은 태그 글자 뒤의 <이름> 도 화면에 남는다", () => {
+  for (const tag of ["<script>", "<code>", "<kbd>", "<pre>"]) {
+    const { html } = drawn(`본문 ${tag} 태그와 <run.id> 값`)
+    assert.ok(html.includes("&lt;run.id&gt;"), `${tag}: ${html}`)
+    assert.ok(!html.includes("<run.id>"), html)
+  }
+})
+
+test("이미지 대체 글로는 속성을 만들 수 없다", () => {
+  assert.equal(drawn('![a" onerror="alert(1)](x)').html, '<p><img src="x" alt="a&quot; onerror=&quot;alert(1)"></p>\n')
+})
+
+test("허용하지 않는 주소의 링크와 이미지는 태그를 만들지 않고 원문을 보인다", () => {
+  const inputs = ["[y](javascript&#58;alert(1))", "[y](javascript:alert(1))", "[y](JAVA&Tab;SCRIPT:alert(1))", "<javascript:alert(1)>", "[y](data:text/html,x)", "![y](vbscript:x)"]
+  for (const input of inputs) {
+    const { html } = drawn(input)
+    assert.ok(!/<(a|img)\b/.test(html), `${input}: ${html}`)
+    assert.ok(html.includes("alert(1)") || html.includes("data:text/html") || html.includes("vbscript:x"), `${input}: ${html}`)
+  }
+})
+
+test("허용한 주소의 링크와 이미지는 그대로 연다", () => {
+  const { html } = drawn('[a](https://example.com/?a=1&b=2) [b](../design.md) [c](#목표) <mailto:a@example.com> ![d](img.png "설명")')
+  for (const tag of [
+    '<a href="https://example.com/?a=1&amp;b=2">a</a>',
+    '<a href="../design.md">b</a>',
+    '<a href="#목표">c</a>',
+    '<a href="mailto:a@example.com">',
+    '<img src="img.png" alt="d" title="설명">',
+  ])
+    assert.ok(html.includes(tag), `${tag}: ${html}`)
+})
+
+test("참조 정의 줄은 사라지지 않고 원문 글자로 남는다", () => {
+  const { html } = drawn("[REQ1]: 완료\n\n[//]: # (메모)\n\n[REQ1] 을 본다")
+  for (const text of ["[REQ1]: 완료", "[//]: # (메모)", "[REQ1] 을 본다"]) assert.ok(html.includes(text), `${text}: ${html}`)
+})
+
+test("블록 raw HTML 은 해석하지 않고 줄바꿈을 지킨 글자로 보인다", () => {
+  assert.equal(drawn("<div>\n첫 줄\n둘째 줄\n</div>").html, "<pre>&lt;div&gt;\n첫 줄\n둘째 줄\n&lt;/div&gt;</pre>")
+})
+
+test("marked 를 내려받지 못하면 원문을 줄바꿈 그대로 보인다", () => {
+  const got = drawn("# 제목\n\n둘째 줄", false)
+  assert.equal(got.text, "# 제목\n\n둘째 줄")
+  assert.equal(got.whiteSpace, "pre-wrap")
+})
