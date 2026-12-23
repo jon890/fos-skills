@@ -162,9 +162,19 @@ test("명령 오류의 복구 안내는 맡은 터미널이 없거나 죽었을 
   assert.equal(await within(() => runRecoveryHint(repo)), null, "다른 Run 의 메인이 살아 있다")
   arm(env, { coordinator: "term_dead" })
   assert.ok(await within(() => runRecoveryHint(repo)), "두 Run 의 터미널이 모두 죽었다")
+  // 등록 기록에는 이 터미널이 남았지만 Orca 는 죽은 터미널을 가리킨다. 연결이 끊긴 메인 자신이다
+  await within(() => registerRun(repo, "run_a", null, false, "term_now"))
+  assert.ok(await within(() => runRecoveryHint(repo)), "이 터미널이 등록 기록에만 남았다")
+  assert.equal(await within(() => runRecoveryHint(repo, 0)), null, "조회 한도를 넘겼다")
   const records = join(pathOf("state", repo), "launched-workers")
   mkdirSync(records, { recursive: true })
-  writeFileSync(join(records, "ctx_w.json"), JSON.stringify({ dispatch: "ctx_w", terminal: "term_now", worktree: join(repo, "wt"), run: "run_a" }))
+  const recordWorker = (terminal: string, worktree: string) => writeFileSync(join(records, "ctx_w.json"), JSON.stringify({ dispatch: "ctx_w", terminal, worktree, run: "run_a" }))
+  recordWorker("term_worker", process.cwd())
+  assert.ok(await within(() => runRecoveryHint(repo)), "메인이 worker 의 워크트리에 들어가 있다")
+  delete process.env.ORCA_TERMINAL_HANDLE
+  assert.equal(await within(() => runRecoveryHint(repo)), null, "터미널을 모르고 worker 의 워크트리에 있다")
+  process.env.ORCA_TERMINAL_HANDLE = "term_now"
+  recordWorker("term_now", join(repo, "wt"))
   assert.equal(await within(() => runRecoveryHint(repo)), null, "띄우기 기록에 있는 worker 터미널이다")
 })
 

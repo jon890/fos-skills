@@ -20,7 +20,7 @@ import { mainCheckout } from "../git.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { allLaunches, readLaunch } from "../launch/launched.ts"
 import type { Launch, MainGuardStamp } from "../launch/launched.ts"
-import { runTerminals, vacantCoordinator } from "../../core/main-coordinator.ts"
+import { vacantCoordinator } from "../../core/main-coordinator.ts"
 import { findMain, runCoordinators, terminalFacts } from "./main-coordinator.ts"
 import { readLoop, registeredRuns } from "./loop.ts"
 import { agentPaneTerminal, orca, orcaJson } from "../orca.ts"
@@ -28,6 +28,7 @@ import { orchWord } from "../commands.ts"
 import { withNext } from "../help/next.ts"
 import { ensure } from "../paths.ts"
 import { realPath } from "../fs.ts"
+import { runDeadlineLeft, withRunDeadline } from "../proc.ts"
 import { shQuote } from "../py.ts"
 import { senderRejectedText } from "../terminal-rebind.ts"
 import { notifyRun } from "./run-notice.ts"
@@ -273,45 +274,48 @@ export function runUnboundNotice(repo: string): string | null {
   return shown.kind === "unknown" ? `${line}\n${RUN_LOOKUP_NOTICE}` : line
 }
 
-// orch 가 띄운 worker 의 터미널이나 워크트리에서 부르는지 이 저장소의 띄우기 기록으로 본다
+// orch 가 띄운 worker 인지 이 저장소의 띄우기 기록으로 본다. 메인도 worker 의 워크트리에 들어가므로 작업 폴더는 터미널을 모를 때만 본다
 function inLaunchedWorker(repo: string, terminal: string | null): boolean {
+  if (terminal) return allLaunches(repo).some((launch) => launch.terminal === terminal)
   const here = realPath(process.cwd())
   const main = mainCheckout(repo)
   return allLaunches(repo).some((launch) => {
-    if (terminal && launch.terminal === terminal) return true
     const worktree = realPath(launch.worktree)
     return worktree !== main && (here === worktree || here.startsWith(worktree + sep))
   })
 }
 
+function recoveryHint(repo: string): string | null {
+  const terminal = process.env.ORCA_TERMINAL_HANDLE || null
+  const target = runRebindTarget(repo, null)
+  if (!target || inLaunchedWorker(repo, terminal)) return null
+  const terminals = terminalFacts()
+  if (typeof terminals === "string") return null
+  const coordinators = runCoordinators()
+  if (typeof coordinators === "string") return null
+  // 등록 기록에만 남은 이 터미널은 연결이 끊긴 메인 자신이다. Orca 가 맡았다고 답한 터미널만 맡은 것으로 본다
+  const handles = registeredRuns(repo).flatMap((entry) => [coordinators.get(entry.run), entry.coordinator_terminal === terminal ? null : entry.coordinator_terminal])
+  if (handles.some((handle) => handle && terminals.get(handle)?.connected)) return null
+  if (terminal && !terminals.get(terminal)?.connected) {
+    return `ORCA_TERMINAL_HANDLE 의 ${shQuote(terminal)} 이 연결된 터미널이 아니다. \`orca terminal list\` 에서 이 창의 핸들을 찾아 고친다`
+  }
+  const shown = readRebindRun(target.run)
+  if (shown.kind === "unknown") return null
+  if (terminal) {
+    // orch 를 거치지 않고 띄운 worker 는 기록이 없어 Orca 가 아는 dispatch 로 본다. 연결이 끊겨 거절된 것이 아닌 실패는 worker 인지 모르는 것이다
+    const context = orcaJson<{ dispatchId?: unknown }>(["orchestration", "check", "--terminal", terminal, "--peek", "--types", "question"])
+    if (context.ok ? context.data?.dispatchId : !senderRejectedText(context.error)) return null
+  }
+  return `이 세션이 이 저장소의 메인일 때만 다시 묶는다\nRUN-UNBOUND ${target.run} 다시 묶기: ${runRebindCommand(repo, target.run, shown)}`
+}
+
 // Run 연결이 없어 실패한 명령이 오류와 함께 내는 복구 안내다. 아래 가운데 하나면 null 이다. Run 을 잘못 옮기면 그 Run 의 코디네이터가 끊긴다.
 //   등록된 Run 이 없다. 등록된 Run 하나라도 연결된 터미널이 맡고 있다(막 시작해 agentIdentity 가 아직 없는 터미널도 같다).
-//   worker 에서 불렀다. Run, 터미널, 코디네이터 가운데 하나라도 limitMs 안에 조회하지 못했다.
+//   worker 에서 불렀다. Run, 터미널, 코디네이터 가운데 하나라도 조회하지 못했다. 조회를 모두 합쳐 limitMs 를 넘겼다.
 export function runRecoveryHint(repo: string, limitMs = 5_000): string | null {
-  const deadline = Date.now() + limitMs
-  const left = () => Math.max(1, deadline - Date.now())
-  const terminal = process.env.ORCA_TERMINAL_HANDLE || null
+  const limit = Math.min(limitMs, runDeadlineLeft() ?? limitMs)
   try {
-    const target = runRebindTarget(repo, null)
-    if (!target || inLaunchedWorker(repo, terminal)) return null
-    const terminals = terminalFacts(left())
-    if (typeof terminals === "string") return null
-    const coordinators = runCoordinators(left())
-    if (typeof coordinators === "string") return null
-    const handles = registeredRuns(repo).flatMap((entry) => runTerminals(entry, coordinators))
-    if (handles.some((handle) => terminals.get(handle)?.connected)) return null
-    if (terminal && !terminals.get(terminal)?.connected) {
-      return `ORCA_TERMINAL_HANDLE 의 ${shQuote(terminal)} 이 연결된 터미널이 아니다. \`orca terminal list\` 에서 이 창의 핸들을 찾아 고친다`
-    }
-    const shown = readRebindRun(target.run, left())
-    if (shown.kind === "unknown") return null
-    if (terminal) {
-      // orch 를 거치지 않고 띄운 worker 는 기록이 없어 Orca 가 아는 dispatch 로 본다. 연결이 끊겨 거절된 것이 아닌 실패는 worker 인지 모르는 것이다
-      const context = orcaJson<{ dispatchId?: unknown }>(["orchestration", "check", "--terminal", terminal, "--peek", "--types", "question"], { timeoutMs: left() })
-      if (context.ok ? context.data?.dispatchId : !senderRejectedText(context.error)) return null
-    }
-    if (Date.now() >= deadline) return null
-    return `이 세션이 이 저장소의 메인일 때만 다시 묶는다\nRUN-UNBOUND ${target.run} 다시 묶기: ${runRebindCommand(repo, target.run, shown)}`
+    return withRunDeadline(performance.now() + limit, () => recoveryHint(repo))
   } catch {
     // 안내를 만들지 못해도 원래 오류와 종료 코드는 그대로 둔다
     return null
