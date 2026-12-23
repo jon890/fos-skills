@@ -13,7 +13,7 @@
 import { writeBoard } from "../board/board-file.ts"
 import { github } from "../github/port.ts"
 import type { GhFailure, Got } from "../github/port.ts"
-import { readRecords, reclaimVerification, writeRecord } from "./handoff-records.ts"
+import { readRecords, reclaimVerification, writeRecord, type HandoffRecord } from "./handoff-records.ts"
 import { loadMachinePolicy, type SelfMac } from "./multi-mac-policy.ts"
 
 export type ClaimKind = "claim" | "release" | "handoff"
@@ -187,12 +187,24 @@ const me = (ctx: ClaimContext): Side => ({ login: ctx.login, mac: ctx.self.id, n
 
 export type ClaimResult = { ok: true; state: ClaimState; posted: boolean; note?: string } | { ok: false; state: ClaimState; reason: string }
 
+// 상대가 놓은 기능을 되돌림 메시지 없이 다시 맡았을 수 있다. 앞 인계가 막던 독립 검증 기록을 이 맥이 다시 적게 한다
+function reclaimSends(ctx: ClaimContext, which: (record: HandoffRecord) => boolean): void {
+  for (const record of readRecords(ctx.cwd)) {
+    const issue = record.role === "send" && which(record) ? parseIssueUrl(record.issue) : null
+    if (issue && issue.repo === ctx.issue.repo && issue.number === ctx.issue.number && reclaimVerification(record)) writeRecord(ctx.cwd, record)
+  }
+}
+
 // 맡음. handoff 는 넘김을 받을 때의 인계 번호다. 이미 맡았으면 댓글 없이 성공한다.
 // 단 뒤 다시 읽어 이기지 못했으면 자기 댓글에 양보를 적고 실패한다
 export function claimIssue(ctx: ClaimContext, handoff?: string): ClaimResult {
   const self = me(ctx)
   const before = readClaims(ctx).state
-  if (sameSide(before.holder, self) && !before.pending) return { ok: true, state: before, posted: false, note: "이미 맡았다" }
+  if (sameSide(before.holder, self) && !before.pending) {
+    // 앞 호출이 맡음 댓글을 단 뒤 실패했을 수 있다. 회신까지 끝난 인계만 푼다. 그 전의 인계는 넘김 댓글을 달기 전일 수 있다
+    reclaimSends(ctx, (record) => record.state === "done")
+    return { ok: true, state: before, posted: false, note: "이미 맡았다" }
+  }
   if (before.pending) {
     if (before.pending.to !== ctx.self.id) return { ok: false, state: before, reason: `${claimText(before)}. 받는 쪽만 맡을 수 있다` }
     if (handoff && before.pending.handoff !== handoff) return { ok: false, state: before, reason: `넘기는 중인 인계 번호가 ${before.pending.handoff} 라 ${handoff} 로 맡지 않는다` }
@@ -202,11 +214,7 @@ export function claimIssue(ctx: ClaimContext, handoff?: string): ClaimResult {
   const after = readClaims(ctx).state
   if (sameSide(after.holder, self) && !after.pending) {
     assignee(ctx, true)
-    // 상대가 놓은 기능을 되돌림 메시지 없이 다시 맡았을 수 있다. 앞 인계가 막던 독립 검증 기록을 이 맥이 다시 적게 한다
-    for (const record of readRecords(ctx.cwd)) {
-      const issue = record.role === "send" ? parseIssueUrl(record.issue) : null
-      if (issue && issue.repo === ctx.issue.repo && issue.number === ctx.issue.number && reclaimVerification(record)) writeRecord(ctx.cwd, record)
-    }
+    reclaimSends(ctx, () => true)
     return { ok: true, state: after, posted: true }
   }
   need(github().issues.editComment(ctx.issue.repo, comment, claimBody({ ...marker, yield: true }, ctx.login), read(ctx.cwd), true))
