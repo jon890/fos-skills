@@ -9,6 +9,7 @@ import type { Section } from "../core/config.ts"
 import { distinctPaths, getAt, parsePath, rejectedProblems, setAt, touched, unsetAt, within } from "../core/config-edit.ts"
 import { isObject, jsonEqual } from "../core/json.ts"
 import { readConfigFile, updateConfig } from "../lib/config.ts"
+import { cloudRepo } from "../lib/cloud/gate.ts"
 import { loadMachineConfig, machineConfigPath } from "../lib/machine/machine-config.ts"
 import { MACHINE_SECTIONS, machineKnown, machineProblems } from "../core/machine-config.ts"
 import { orchContext } from "../lib/bundle.ts"
@@ -204,6 +205,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
             }
           })
         : []
+    // 켤 수 없는 저장소의 클라우드 시작은 설정에서부터 거절한다. 확인하지 못해도 거절한다
+    if (paths.some((names, i) => names.join(".") === "cloud.enabled" && String(inputs[i]) === "true")) {
+      const allowed = cloudRepo(repo)
+      if (!allowed.ok) throw new ConfigError(`cloud.enabled 를 켜지 않았다. ${allowed.reason}`)
+    }
     const changes: { names: string[]; old: unknown; value: unknown; changed: boolean }[] = []
     let created = false
     let existing: ReturnType<typeof schema.problems> = []

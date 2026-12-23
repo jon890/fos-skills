@@ -1,0 +1,148 @@
+// 클라우드 세션에서 시작해도 되는지 판단한다. 켜짐, 저장소 허용, 계정 한도, 맥 전체 동시 수를 본다.
+// 설계: docs/features/orch/cloud-session-launch/design.md 의 「설정」, 「기록과 상태」.
+//
+// 맥 전체 수  머신 폴더 cloud/active/ 에 클라우드 작업이 있는 orch 루트를 한 파일씩 적고, 그 루트의 기록을 읽어 센다.
+//             저장소 경로로 다시 구하면 ORCH_DIR 이 자기 기록을 가리켜 다른 저장소의 작업을 놓친다.
+//             적고 지우는 일은 cloud/launch.lock 안에서만 한다. 머신 폴더를 지우면 루프가 다시 적을 때까지 그 저장소를 세지 못한다.
+import { createHash } from "node:crypto"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { readKeys } from "../../core/config-zone.ts"
+import { repoAllowed } from "../../core/issue-text.ts"
+import { isObject } from "../../core/json.ts"
+import { exhaustedWindows } from "../../core/model-limits.ts"
+import { readClaudeLimits } from "../accounts/claude-limits.ts"
+import { managedClaudeAccount, readAccountList, type ClaudeAccount } from "../accounts/worker-account.ts"
+import { ConfigError, loadConfig } from "../config.ts"
+import { loadMachinePolicy, repoIdentity } from "../distribution/multi-mac-policy.ts"
+import { locked } from "../flock.ts"
+import { ghRepoFacts } from "../github/gh.ts"
+import { machineDir } from "../machine/machine.ts"
+import { cloudSettings, type CloudSettings } from "../machine/machine-config.ts"
+import { orchDir } from "../paths.ts"
+import { cloudRecords, counted } from "./records.ts"
+
+export type Verdict<T = unknown> = ({ ok: true } & T) | { ok: false; reason: string }
+
+// 저장소가 클라우드 시작을 켰는지. 설정이 틀렸으면 꺼진 것으로 본다
+export function cloudEnabled(repo: string): boolean {
+  try {
+    return readKeys(loadConfig(repo), "cloud", ["enabled"]).enabled === true
+  } catch (error) {
+    if (error instanceof ConfigError) return false
+    throw error
+  }
+}
+
+// 회사 저장소를 보내지 않으려고 github.com 의 공개 저장소이거나 머신 정책의 owner 가 가진 저장소만 받는다. 확인하지 못하면 거절한다
+export function cloudRepo(repo: string): Verdict<{ slug: string; base: string }> {
+  const slug = repoIdentity(repo)
+  if (!slug) return { ok: false, reason: "origin 이 github.com 저장소인지 확인하지 못했다" }
+  const facts = ghRepoFacts(repo, slug)
+  const policy = loadMachinePolicy()
+  const allowed = repoAllowed(facts, policy.ok ? policy.value.owner : "")
+  if (!allowed.ok) return { ok: false, reason: `이 저장소에서는 클라우드 세션을 쓸 수 없다: ${allowed.reason}` }
+  if (!facts.defaultBranch) return { ok: false, reason: "저장소의 기본 브랜치를 읽지 못했다" }
+  return { ok: true, slug, base: facts.defaultBranch }
+}
+
+export type CloudAccount = ClaudeAccount & { configDir: string }
+
+// 정해 둔 계정의 한도. 5시간 한도와 그 모델의 주간 한도를 다 썼거나, 전체 주간 사용량이 기준을 넘었거나, 읽지 못하면 거절한다
+export function cloudLimits(settings: CloudSettings, model: string, now: number, data: unknown = undefined): Verdict<{ account: CloudAccount }> {
+  if (!settings.account) return { ok: false, reason: "머신 설정 cloud.account 가 없다" }
+  const list = data === undefined ? readAccountList() : data
+  const account = managedClaudeAccount(settings.account, list)
+  if (!account) return { ok: false, reason: "머신 설정 cloud.account 의 Claude 계정을 Orca 에서 찾지 못했다" }
+  const evidence = readClaudeLimits(account, isObject(list) ? list.rateLimits : null, now)(model)
+  const used = exhaustedWindows(evidence.windows, now)[0]
+  if (used) return { ok: false, reason: `클라우드용 계정의 ${used.label} 한도를 다 썼다` }
+  if (evidence.unknown) return { ok: false, reason: `클라우드용 계정의 사용량을 읽지 못했다(${evidence.unknown})` }
+  const over = evidence.windows.find((window) => window.label !== "5시간" && window.used !== null && window.used > settings.weeklyLimit)
+  if (over) return { ok: false, reason: `클라우드용 계정의 ${over.label} 사용량 ${over.used}% 가 기준 ${settings.weeklyLimit}% 를 넘었다` }
+  return { ok: true, account }
+}
+
+// ---- 맥 전체 동시 수 ----
+
+const cloudDir = () => join(machineDir(), "cloud")
+const activeDir = () => join(cloudDir(), "active")
+const lineOf = (root: string) => join(activeDir(), `${createHash("sha1").update(root).digest("hex").slice(0, 16)}.json`)
+
+export function withCloudLock<T>(work: () => T): Promise<T> {
+  mkdirSync(activeDir(), { recursive: true })
+  return locked(join(cloudDir(), "launch.lock"), work)
+}
+
+// 아래 둘은 withCloudLock 안에서 부른다
+export function noteActive(repo: string): void {
+  const root = orchDir(repo)
+  writeFileAtomic(lineOf(root), JSON.stringify({ root }), { mode: 0o600 })
+}
+
+export function countActive(): Verdict<{ count: number }> {
+  let count = 0
+  for (const name of readdirSync(activeDir()).filter((entry) => entry.endsWith(".json"))) {
+    const file = join(activeDir(), name)
+    let root: unknown
+    try {
+      root = (JSON.parse(readFileSync(file, "utf8")) as { root?: unknown }).root
+    } catch {
+      root = undefined
+    }
+    if (typeof root !== "string") return { ok: false, reason: `다른 저장소의 클라우드 작업 자리를 읽지 못했다: ${file}` }
+    if (!existsSync(root)) {
+      rmSync(file, { force: true })
+      continue
+    }
+    try {
+      count += cloudRecords({ root }).filter(counted).length
+    } catch (error) {
+      return { ok: false, reason: `다른 저장소의 클라우드 작업을 셀 수 없다(${root}): ${(error as Error).message}` }
+    }
+  }
+  return { ok: true, count }
+}
+
+export function roomLeft(settings: CloudSettings): Verdict {
+  const active = countActive()
+  if (!active.ok) return active
+  return active.count >= settings.max ? { ok: false, reason: `클라우드 동시 수 ${active.count}/${settings.max}` } : { ok: true }
+}
+
+// 이 저장소의 줄을 기록에 맞춘다. 맞으면 잠그지 않는다
+export async function syncActive(repo: string): Promise<void> {
+  const root = orchDir(repo)
+  const wrong = () => cloudRecords(repo).some(counted) !== existsSync(lineOf(root))
+  if (!wrong()) return
+  await withCloudLock(() => {
+    if (!wrong()) return
+    if (existsSync(lineOf(root))) rmSync(lineOf(root), { force: true })
+    else noteActive(repo)
+  })
+}
+
+// ---- 전체 판단 ----
+
+// 지금 시작할 수 있는지. 띄우기 출력과 시작 직전 확인이 함께 쓴다. 동시 수는 시작할 때 잠금 안에서 다시 센다
+export function cloudVerdict(repo: string, model: string, now = Date.now()): Verdict<{ slug: string; base: string; account: CloudAccount; settings: CloudSettings }> {
+  if (!cloudEnabled(repo)) return { ok: false, reason: "이 저장소의 cloud.enabled 가 꺼져 있다" }
+  let settings: CloudSettings
+  try {
+    settings = cloudSettings()
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error
+    return { ok: false, reason: error.message }
+  }
+  if (!settings.account) return { ok: false, reason: "머신 설정 cloud.account 가 없다" }
+  const allowed = cloudRepo(repo)
+  if (!allowed.ok) return allowed
+  const limits = cloudLimits(settings, model, now)
+  if (!limits.ok) return limits
+  if (existsSync(activeDir())) {
+    const room = roomLeft(settings)
+    if (!room.ok) return room
+  }
+  return { ok: true, slug: allowed.slug, base: allowed.base, account: limits.account, settings }
+}

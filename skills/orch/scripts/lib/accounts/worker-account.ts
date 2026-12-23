@@ -63,6 +63,15 @@ export function selectedCodexAccount(data: unknown = readAccountList("codex")): 
   return { home, id, creatorId: duplicate ? null : creator, failure: null }
 }
 
+// 선택 여부와 관계없이 id 로 고른 관리 계정. 없거나 구독 로그인이 아니면 null 이다
+export function managedClaudeAccount(id: string, data: unknown): (ClaudeAccount & { configDir: string }) | null {
+  const matches = parseAccountList(data, "claude")?.accounts.filter((account) => account.id === id) ?? []
+  const [account] = matches
+  if (matches.length !== 1 || account.authMethod !== "subscription-oauth" || typeof account.home !== "string") return null
+  const home = absoluteHome(account.home)
+  return home ? { id, home, configDir: home } : null
+}
+
 export function selectedClaudeAccount(root = profilesRoot(), data: unknown = readAccountList("claude")): ClaudeAccount | null {
   const selected = parseAccountList(data, "claude")
   if (!selected) return null

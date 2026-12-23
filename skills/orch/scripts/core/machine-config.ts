@@ -20,13 +20,17 @@
 import { DISTRIBUTE_MACHINE_KEYS, machineDistributeProblems } from "./distribute.ts"
 import { isObject } from "./json.ts"
 
-export const MACHINE_SECTIONS: readonly string[] = ["capacity", "distribute", "machine"]
+export const MACHINE_SECTIONS: readonly string[] = ["capacity", "distribute", "machine", "cloud"]
 export const CAPACITY_KEYS: readonly string[] = ["slot_max", "worker_max", "open_cpu", "close_cpu", "min_mem", "launch_cpu", "grow_interval_sec"]
 export const DEFAULT_SLOT_MAX = 4
 export const DEFAULT_WORKER_MAX = 10
 // 사람이 없는 인스턴스의 worker 안전 상한 기본값(스펙 instance-distribution DECISION19)
 export const DEFAULT_UNATTENDED_WORKER_MAX = 3
 export const MACHINE_KEYS: readonly string[] = ["unattended", "session_keep_days", "disk_free_gb"]
+export const CLOUD_KEYS: readonly string[] = ["account", "max", "weekly_limit", "deadline_min"]
+export const DEFAULT_CLOUD_MAX = 2
+export const DEFAULT_CLOUD_WEEKLY_LIMIT = 80
+export const DEFAULT_CLOUD_DEADLINE_MIN = 60
 export const DEFAULT_SESSION_KEEP_DAYS = 14
 export const DEFAULT_DISK_FREE_GB = 50
 export const DEFAULT_OPEN_CPU = 30
@@ -38,7 +42,7 @@ export const DEFAULT_GROW_INTERVAL_SEC = 120
 // 0~100 의 수를 받는 키. 나머지는 양의 안전한 정수다
 const PERCENT_KEYS: readonly string[] = ["open_cpu", "close_cpu", "launch_cpu"]
 
-const KEYS: Record<string, readonly string[]> = { capacity: CAPACITY_KEYS, distribute: DISTRIBUTE_MACHINE_KEYS, machine: MACHINE_KEYS }
+const KEYS: Record<string, readonly string[]> = { capacity: CAPACITY_KEYS, distribute: DISTRIBUTE_MACHINE_KEYS, machine: MACHINE_KEYS, cloud: CLOUD_KEYS }
 
 export function machineKnown(names: string[]): boolean {
   const [section, key] = names
@@ -83,6 +87,10 @@ export function machineSectionProblems(raw: unknown, section: string): string[] 
       else if (section === "machine") {
         const problem = machineKeyProblem(key, value)
         if (problem) found.push(problem)
+      } else if (section === "cloud" && key === "account") {
+        if (typeof value !== "string" || !/^[\w-]+$/.test(value)) found.push("cloud.account: Orca 의 Claude 계정 id 여야 한다")
+      } else if (section === "cloud" && key === "weekly_limit") {
+        if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) found.push("cloud.weekly_limit: 0 이상 100 이하의 수여야 한다")
       } else if (section === "capacity" && PERCENT_KEYS.includes(key)) {
         if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) found.push(`${section}.${key}: 0 이상 100 이하의 수여야 한다`)
       } else if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) found.push(`${section}.${key}: 양의 정수여야 한다`)

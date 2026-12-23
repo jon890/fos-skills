@@ -1,0 +1,209 @@
+// 클라우드 세션에서 도는 작업의 기록. 형식과 상태 전이를 이 파일이 소유하고, 다른 모듈은 cloud-sessions.json 을 직접 쓰지 않는다.
+// 설계: docs/features/orch/cloud-session-launch/design.md 의 「기록과 상태」.
+//
+// 상태  starting  자리를 잡고 시작하는 중
+//       running   세션이 돌거나, 생겼는지 알 수 없다
+//       overdue   기한이 지났는데 PR 이 없다
+//       pr-open   PR 을 찾았다
+//       ended     PR 이 닫혔거나 머지됐거나, 세션이 없었거나, 메인이 끝냈다
+// starting, running, overdue 만 동시 수에 센다. 끝난 기록은 지우지 않는다. 시작, PR 열림, 끝난 시각을 맥 작업과 비교하려는 것이다.
+// 읽지 못한 기록은 빈 목록으로 보지 않고 CloudRecordsError 를 던진다. 빈 목록으로 보면 도는 작업을 다시 시작한다.
+import { existsSync, readFileSync } from "node:fs"
+import { isObject } from "../../core/json.ts"
+import { savedText, saveText, real } from "../fs.ts"
+import type { LaunchWait } from "../launch/launch-queue.ts"
+import { withOwnerLock } from "../owner-lock.ts"
+import { launchBranch } from "../spec/spec.ts"
+import { stateFile, type StatePlace } from "../state-layout.ts"
+
+export type CloudState = "starting" | "running" | "overdue" | "pr-open" | "ended"
+const STATES: readonly string[] = ["starting", "running", "overdue", "pr-open", "ended"] satisfies CloudState[]
+const COUNTED: ReadonlySet<CloudState> = new Set(["starting", "running", "overdue"])
+
+// 첫 CI 결과. checks 는 실패한 체크의 이름이다
+export type CloudCi = { state: "passed" | "failed" | "pending"; checks: string[] }
+
+export type CloudRecord = {
+  // 대기 항목의 id. 세션 이름(orch-<id>)과 PR 본문의 표시에 쓴다
+  id: string
+  state: CloudState
+  spec: string
+  title: string
+  // 지시서의 브랜치. PR 을 찾으면 그 PR 의 실제 브랜치로 고친다
+  branch: string
+  model: string
+  effort: string | null
+  // 세션이 PR 본문에 적은 실제 모델과 effort. null 은 모름이다
+  actual: { model: string; effort: string | null } | null
+  startedAt: number
+  // 터미널을 열기 직전의 시각. null 이면 세션이 없다
+  launchedAt: number | null
+  prAt: number | null
+  endedAt: number | null
+  terminal: string | null
+  url: string | null
+  pr: number | null
+  // 보드 항목과, 아직 보드에 연결하지 못한 이슈 기록의 이름(lib/board/issues.ts 의 key)
+  item: string | null
+  issueKey: string | null
+  // PR 번호를 보드에 적었는지
+  prOnBoard: boolean
+  run: string | null
+  ci: CloudCi | null
+  // 보낸 알림. 보내지 못하면 적지 않는다
+  notified: { start?: true; ci?: true; overdue?: true; failed?: true }
+  // 세션이 없어 항목을 되돌린 이유
+  failure: string | null
+  // 끝난 이유
+  note: string | null
+  // 되돌릴 대기 항목의 사본. returning 이면 아직 대기 목록에 넣지 않았다
+  row: LaunchWait
+  returning: boolean
+}
+
+export class CloudRecordsError extends Error {}
+
+const FILE = "cloud-sessions.json"
+export const cloudFile = (place: StatePlace) => stateFile(place, FILE)
+
+const text = (value: unknown): value is string => typeof value === "string"
+const maybe = (check: (value: unknown) => boolean) => (value: unknown) => value === null || check(value)
+const time = (value: unknown) => typeof value === "number" && Number.isFinite(value)
+
+function valid(row: unknown): row is CloudRecord {
+  return (
+    isObject(row) &&
+    [row.id, row.spec, row.title, row.branch, row.model].every(text) &&
+    STATES.includes(row.state as string) &&
+    time(row.startedAt) &&
+    [row.launchedAt, row.prAt, row.endedAt, row.pr].every(maybe(time)) &&
+    [row.effort, row.terminal, row.url, row.item, row.issueKey, row.run, row.failure, row.note].every(maybe(text)) &&
+    maybe(isObject)(row.actual) &&
+    maybe(isObject)(row.ci) &&
+    isObject(row.notified) &&
+    isObject(row.row) &&
+    row.row.id === row.id &&
+    typeof row.returning === "boolean" &&
+    typeof row.prOnBoard === "boolean"
+  )
+}
+
+function parse(raw: string | null, where: string): CloudRecord[] {
+  if (raw === null) return []
+  let rows: unknown
+  try {
+    rows = JSON.parse(raw)
+  } catch (error) {
+    throw new CloudRecordsError(`클라우드 작업 기록을 읽지 못했다(${where}): ${(error as Error).message}`)
+  }
+  if (!Array.isArray(rows) || !rows.every(valid)) throw new CloudRecordsError(`클라우드 작업 기록의 형식이 틀렸다(${where})`)
+  return rows
+}
+
+export function cloudRecords(place: StatePlace): CloudRecord[] {
+  const file = cloudFile(place)
+  let raw: string | null
+  try {
+    raw = savedText(file)
+  } catch (error) {
+    throw new CloudRecordsError(`클라우드 작업 기록을 읽지 못했다(${file}): ${(error as Error).message}`)
+  }
+  return parse(raw, String(file))
+}
+
+// 기록을 읽고 고쳐 쓴다. 대기 목록 잠금의 콜백 안에서도 부르므로 동기다
+export function editCloudRecords<T>(repo: string, edit: (rows: CloudRecord[]) => T, waitMs?: number): T {
+  const file = cloudFile(repo)
+  return withOwnerLock(
+    file.beside(".lock"),
+    () => {
+      const rows = cloudRecords(repo)
+      const before = JSON.stringify(rows)
+      const result = edit(rows)
+      const after = JSON.stringify(rows)
+      if (after !== before) saveText(file, `${after}\n`)
+      return result
+    },
+    waitMs === undefined ? {} : { waitMs },
+  )
+}
+
+export function updateCloudRecord(repo: string, id: string, edit: (row: CloudRecord) => void): CloudRecord | null {
+  return editCloudRecords(repo, (rows) => {
+    const row = rows.find((entry) => entry.id === id)
+    if (row) edit(row)
+    return row ?? null
+  })
+}
+
+export const counted = (row: CloudRecord): boolean => COUNTED.has(row.state)
+export const unfinished = (row: CloudRecord): boolean => row.state !== "ended"
+export const unfinishedClouds = (place: StatePlace): CloudRecord[] => cloudRecords(place).filter(unfinished)
+
+// ---- 상태 전이 ----
+
+export function newCloudRecord(row: LaunchWait, spec: { path: string; title: string; branch: string; model: string; effort: string | null }, now: number): CloudRecord {
+  return {
+    id: row.id,
+    state: "starting",
+    spec: spec.path,
+    title: spec.title,
+    branch: spec.branch,
+    model: spec.model,
+    effort: spec.effort,
+    actual: null,
+    startedAt: now,
+    launchedAt: null,
+    prAt: null,
+    endedAt: null,
+    terminal: null,
+    url: null,
+    pr: null,
+    item: row.item ?? null,
+    issueKey: row.cloud?.key ?? null,
+    prOnBoard: false,
+    run: row.run ?? null,
+    ci: null,
+    notified: {},
+    failure: null,
+    note: null,
+    row: structuredClone(row),
+    returning: false,
+  }
+}
+
+export function foundPr(row: CloudRecord, pr: { number: number; branch: string }, now: number): void {
+  row.state = "pr-open"
+  row.pr = pr.number
+  row.branch = pr.branch
+  row.prAt = now
+}
+
+export function endCloud(row: CloudRecord, note: string, now: number): void {
+  row.state = "ended"
+  row.endedAt = now
+  row.note = note
+}
+
+// 세션이 없는 것을 확인한 작업을 끝내고 대기 목록에 되돌릴 표시를 남긴다
+export function failCloud(row: CloudRecord, reason: string, now: number): void {
+  endCloud(row, "세션을 만들지 못했다", now)
+  row.failure = reason
+  row.returning = true
+}
+
+// ---- 다시 띄우기 거부 ----
+
+// 클라우드에서 도는 작업과 같은 지시서이거나, 그 작업이 PR 을 열기 전의 같은 브랜치면 거부하는 이유. 없으면 null 이다
+export function cloudRefusal(repo: string, spec: string | null): string | null {
+  if (spec === null) return null
+  const rows = unfinishedClouds(repo)
+  if (rows.length === 0) return null
+  const done = (id: string) => `PR 이나 세션을 확인하고, 끝난 작업이면 \`orch worker cloud-done --id ${id}\` 로 끝낸 뒤 다시 띄운다`
+  const same = rows.find((row) => real(row.spec) === real(spec))
+  if (same) return `같은 지시서가 클라우드에서 도는 중이다(${same.id}, ${same.state}). ${done(same.id)}`
+  if (!existsSync(spec)) return null
+  const branch = launchBranch(readFileSync(spec, "utf8"))
+  const taken = "branch" in branch ? rows.find((row) => counted(row) && row.branch === branch.branch) : undefined
+  return taken ? `같은 브랜치 ${taken.branch} 의 작업이 클라우드에서 도는 중이다(${taken.id}). ${done(taken.id)}` : null
+}

@@ -8,9 +8,10 @@ import { afterEach, beforeEach } from "node:test"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { machineProblems } from "../../core/machine-config.ts"
 import { retryLaunchWaits } from "../../loop/steps/launch-queue.ts"
+import { LookupError } from "../cleanup/ownership.ts"
 import { admitLaunch, launchWaits, type LaunchRequest, type LaunchWait } from "../launch/launch-queue.ts"
 import { publishWaiting } from "./launch-turn.ts"
-import { launchBlock, observe, reserveWorker, thresholds, type Observed } from "./machine-capacity.ts"
+import { launchBlock, observe, reserveWorker, shortResource, thresholds, type Observed } from "./machine-capacity.ts"
 
 let root: string
 let repo: string
@@ -174,4 +175,19 @@ test("capacity.launch_cpu 는 0 이상 100 이하의 수만 받고 검사 대기
   for (const value of [0, 12.5, 100]) assert.deepEqual(machineProblems({ capacity: { launch_cpu: value } }), [])
   write({ launch_cpu: 5 })
   assert.deepEqual(thresholds(), { openCpu: 30, closeCpu: 15, mem: 35 })
+})
+
+test("모자란 자원은 메모리와 worker 상한만 내고, CPU 와 띄우기 간격과 조회 실패는 내지 않는다", async () => {
+  write({ worker_max: 1, slot_max: 1 })
+  const short = (observed: Observed, workers: NonNullable<Parameters<typeof shortResource>[0]>["workers"]) => shortResource({ now: () => now, observe: async () => observed, workers })
+  const full = async () => [row("one")]
+  assert.equal(await short(measured(50, 10), async () => []), "memory")
+  assert.equal(await short(measured(50, 50), full), "workers")
+  assert.equal(await short(measured(50, 50), async () => []), null)
+  assert.equal(
+    await short(measured(50, 50), async () => {
+      throw new LookupError("Orca 목록을 읽지 못했다")
+    }),
+    null,
+  )
 })

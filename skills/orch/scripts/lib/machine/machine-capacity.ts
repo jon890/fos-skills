@@ -299,6 +299,15 @@ function growWait(sec: number): string {
   return sec % 60 === 0 ? `${sec / 60}분을` : `${sec}초를`
 }
 
+// 지금 띄우지 못하게 하는 모자란 자원. 메모리와 맥 전체 worker 상한만 낸다. CPU, 띄우기 간격, 잠금, 목록 조회 실패는 null 이다.
+// 차례를 넘기지 않아 다른 저장소의 차례에 가려진 상한도 보인다. 대기 항목의 lastTry 에 저장되는 reserveWorker 의 결과에는 넣지 않는다
+export async function shortResource(deps: Pick<NonNullable<Parameters<typeof reserveWorker>[0]>, "observe" | "workers" | "terminals" | "now"> = {}): Promise<"memory" | "workers" | null> {
+  const observed = await (deps.observe ?? observe)()
+  if (observed.memFreePct < memLimit()) return "memory"
+  const got = await reserveWorker({ ...deps, observe: async () => observed, probe: true })
+  return "reason" in got && got.cause === "max" ? "workers" : null
+}
+
 export async function reserveWorker(
   deps: {
     observe?: typeof observe

@@ -1,0 +1,103 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { afterEach, beforeEach } from "node:test"
+import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { test } from "../../../tests/helpers/lock-test.ts"
+import { savedText, saveText } from "../fs.ts"
+import { cloudFile, cloudRecords, CloudRecordsError, cloudRefusal, counted, editCloudRecords, endCloud, failCloud, foundPr, unfinishedClouds, updateCloudRecord } from "./records.ts"
+
+let world: CloudWorld
+beforeEach(() => {
+  world = cloudWorld()
+})
+afterEach(() => world.close())
+
+const spec = (name: string, branch: string) => cloudSpec(world.repo, name, { lines: [`branch: ${branch}`] })
+const add = (...rows: ReturnType<typeof cloudRow>[]) => editCloudRecords(world.repo, (all) => void all.push(...rows))
+
+test("기록이 없으면 빈 목록이고, 읽기만 해서는 파일을 만들지 않는다", () => {
+  assert.deepEqual(cloudRecords(world.repo), [])
+  editCloudRecords(world.repo, () => {})
+  assert.equal(savedText(cloudFile(world.repo)), null)
+})
+
+test("쓴 기록을 그대로 다시 읽고, 끝난 기록도 지우지 않는다", () => {
+  add(cloudRow("a", world.repo), cloudRow("b", world.repo, { state: "ended", endedAt: 2 }))
+  assert.deepEqual(
+    cloudRecords(world.repo).map((row) => [row.id, row.state]),
+    [
+      ["a", "starting"],
+      ["b", "ended"],
+    ],
+  )
+  assert.deepEqual(
+    unfinishedClouds(world.repo).map((row) => row.id),
+    ["a"],
+  )
+})
+
+test("깨진 기록은 빈 목록으로 보지 않고 오류를 내며 덮어쓰지 않는다", () => {
+  add(cloudRow("a", world.repo))
+  for (const broken of ["{", "{}", '[{"id":"a"}]', JSON.stringify([{ ...cloudRow("a", world.repo), state: "unknown" }])]) {
+    saveText(cloudFile(world.repo), broken)
+    assert.throws(() => cloudRecords(world.repo), CloudRecordsError)
+    assert.throws(() => editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("b", world.repo))), CloudRecordsError)
+    assert.equal(savedText(cloudFile(world.repo)), broken)
+  }
+})
+
+test("시작, 실행, 기한 지남만 동시 수에 센다", () => {
+  const states = ["starting", "running", "overdue", "pr-open", "ended"] as const
+  assert.deepEqual(
+    states.filter((state) => counted(cloudRow("a", world.repo, { state }))),
+    ["starting", "running", "overdue"],
+  )
+})
+
+test("PR 을 찾으면 번호, 실제 브랜치, 시각을 적고 끝나면 이유와 시각을 적는다", () => {
+  add(cloudRow("a", world.repo, { state: "overdue" }))
+  updateCloudRecord(world.repo, "a", (row) => foundPr(row, { number: 7, branch: "claude/other" }, 10))
+  assert.deepEqual(
+    cloudRecords(world.repo).map((row) => [row.state, row.pr, row.branch, row.prAt]),
+    [["pr-open", 7, "claude/other", 10]],
+  )
+  updateCloudRecord(world.repo, "a", (row) => endCloud(row, "PR 이 머지됐다", 20))
+  assert.deepEqual(
+    cloudRecords(world.repo).map((row) => [row.state, row.endedAt, row.note, row.returning]),
+    [["ended", 20, "PR 이 머지됐다", false]],
+  )
+  assert.equal(
+    updateCloudRecord(world.repo, "none", () => assert.fail("없는 기록은 고치지 않는다")),
+    null,
+  )
+})
+
+test("세션이 없는 작업은 이유와 되돌림 표시를 남기고 끝낸다", () => {
+  const row = cloudRow("a", world.repo)
+  failCloud(row, "Orca 가 꺼져 있다", 5)
+  assert.deepEqual([row.state, row.failure, row.returning, row.endedAt], ["ended", "Orca 가 꺼져 있다", true, 5])
+})
+
+test("도는 작업의 지시서는 기록이 끝날 때까지 다시 띄우지 못한다", () => {
+  const file = spec("a", "feat/a")
+  for (const state of ["starting", "running", "overdue", "pr-open"] as const) {
+    editCloudRecords(world.repo, (rows) => void rows.splice(0, rows.length, cloudRow("a", world.repo, { state })))
+    assert.match(cloudRefusal(world.repo, file) ?? "", /같은 지시서.*cloud-done --id a/)
+  }
+  updateCloudRecord(world.repo, "a", (row) => endCloud(row, "끝", 1))
+  assert.equal(cloudRefusal(world.repo, file), null)
+})
+
+test("같은 브랜치의 다른 지시서는 PR 이 열릴 때까지만 막는다", () => {
+  const other = spec("other", "feat/a")
+  add(cloudRow("a", world.repo, { state: "running" }))
+  assert.match(cloudRefusal(world.repo, other) ?? "", /같은 브랜치 feat\/a/)
+  assert.equal(cloudRefusal(world.repo, spec("free", "feat/free")), null)
+  updateCloudRecord(world.repo, "a", (row) => foundPr(row, { number: 1, branch: "feat/a" }, 1))
+  assert.equal(cloudRefusal(world.repo, other), null)
+})
+
+test("기록 파일은 상태 창구가 정한 자리에 쓴다", () => {
+  add(cloudRow("a", world.repo))
+  assert.equal(JSON.parse(readFileSync(String(cloudFile(world.repo)), "utf8"))[0].id, "a")
+})
