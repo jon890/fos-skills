@@ -114,11 +114,11 @@ export const ghLogFile = (repo: string, date: string): StateFile => stateFile(re
 
 // 저장소의 gh 상태 폴더. 캐시와 기록을 둔다. 배치가 바뀔 수 있어 구간마다 지금 경로를 받는다. gh 는 구간 밖에서 실행한다.
 // 폴더를 쓸 수 없거나 상태를 옮기는 중이라 구간을 열지 못하면 캐시와 표시 없이 gh 를 부른다. 캐시가 없다고 GitHub 조회를 실패로 만들지 않는다
-type GhState = <T>(work: (root: string) => T, otherwise: T) => T
+type GhState = { <T>(work: (root: string) => T, otherwise: T): T; release(work: (root: string) => void): void }
 function ghState(repo: string): GhState {
   const dir = stateFile(repo, "gh")
   let open = true
-  return (work, otherwise) => {
+  const state: GhState = (work, otherwise) => {
     if (!open) return otherwise
     try {
       return dir.write(work)
@@ -128,6 +128,14 @@ function ghState(repo: string): GhState {
       return otherwise
     }
   }
+  state.release = (work) => {
+    try {
+      dir.release(work, open ? {} : { waitMs: 0 })
+    } catch {
+      /* 호출 결과를 유지한다. */
+    }
+  }
+  return state
 }
 
 function generation(root: string): string {
@@ -352,18 +360,12 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   } finally {
     // 쓰기가 끝나기 전에 시작한 읽기도 다음 호출에서 다시 조회하게 한다.
     // 잠금은 놓을 때의 자리에서 푼다. gh 가 도는 사이 상태가 옮겨졌으면 잠금도 함께 옮겨졌다
-    state((root) => {
-      if (!hit && !limited && writable) {
+    if (!hit && !limited && writable)
+      state((root) => {
         if (touched) invalidateScopes(root, touched)
         else invalidate(root)
-      }
-      if (!locked) return
-      try {
-        rmSync(join(root, "lock"), { recursive: true, force: true })
-      } catch {
-        /* 호출 결과를 유지한다. */
-      }
-    }, undefined)
+      }, undefined)
+    if (locked) state.release((root) => rmSync(join(root, "lock"), { recursive: true, force: true }))
     try {
       const now = new Date()
       const command = args[0] === "api" ? (args.includes("graphql") ? "api graphql" : "api") : args.slice(0, 2).join(" ")

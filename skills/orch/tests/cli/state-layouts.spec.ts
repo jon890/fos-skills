@@ -11,16 +11,23 @@ import { main as orch } from "../../bin/orch.ts"
 import { boardApprovalPath } from "../../scripts/lib/board-queries/board-approvals.ts"
 import { readApprovals } from "../../scripts/lib/board/approvals.ts"
 import { inheritOverride, overrideHash, RECEIPT_ENV, shareOverride } from "../../scripts/lib/coordinator/main-guard-context.ts"
+import { acquireLock, releaseLock } from "../../scripts/lib/coordinator/events.ts"
 import { withLongStateLock } from "../../scripts/lib/fs.ts"
+import { lockRelaunch, unlockRelaunch } from "../../scripts/lib/launch/relaunch-hold.ts"
+import { withOwnerLock } from "../../scripts/lib/owner-lock.ts"
+import { claimFile, releaseByToken, releaseClaim, takeClaim } from "../../scripts/lib/queue/pr-claim.ts"
+import { acquireQueueLock, releaseQueueLock } from "../../scripts/lib/queue/queue-lock.ts"
 import { budgetGh } from "../../scripts/lib/github/gh-budget.ts"
 import { withRun } from "../../scripts/lib/proc.ts"
 import { stateFile, type StateName } from "../../scripts/lib/state-layout.ts"
+import { releaseLock as releaseLoopLock } from "../../scripts/loop/lifecycle.ts"
 import { log, setLogFile } from "../../scripts/loop/steps/shared.ts"
 import { record } from "../../scripts/slot/remote-run.ts"
 import { nightNotice } from "../../hooks/night-log-morning.ts"
 import { runGolden } from "../fixtures/golden-run.ts"
 import { runLoopOrder } from "../fixtures/loop-order-run.ts"
 import { SCRIPTS, startScript } from "../helpers/entry-start.ts"
+import { fakePs } from "../helpers/fake-ps.ts"
 import { inProcess } from "../helpers/in-process.ts"
 import { repoRunner } from "../helpers/repo-git.ts"
 import { toNewLayout } from "../helpers/state-layouts.ts"
@@ -189,6 +196,127 @@ test("오래 쥐는 잠금은 일이 실패해도 풀리고, 쥔 채 죽은 쪽�
     filesOf(join(root, "state")).filter((name) => name.endsWith(".lock")),
     [],
   )
+})
+
+// 잠금을 쥔 동안 다른 프로세스가 상태를 옮기다 죽으면 구간을 열지 못해 잠금을 놓지 못한다.
+// 이 프로세스는 살아 있으므로 다른 쪽이 그 잠금을 회수하지 못한다. 진행 기록이 정리된 뒤 이 프로세스가 스스로 풀어야 한다
+const crashMove = () => put(join(root, "store-gate/move.json"), "{}")
+const endMove = () => rmSync(join(root, "store-gate/move.json"))
+const lockRunner: Parameters<typeof withRun>[0] = (argv, opts) =>
+  repoRunner(
+    argv,
+    opts ?? {},
+    fakePs(() => ({ code: 1, stdout: "", stderr: "", timedOut: false })),
+  )
+type Held = { release: () => void }
+const LOCKS: [string, () => Held | null | Promise<Held | null>][] = [
+  [
+    "요청과 이벤트 핸들러의 pid 잠금(acquireLock)",
+    async () => {
+      const lock = stateFile(repo, "hooks", "merged.lock")
+      lock.write((path) => mkdirSync(dirname(path), { recursive: true }))
+      return (await acquireLock(lock, 0)) ? { release: () => releaseLock(lock) } : null
+    },
+  ],
+  [
+    "머지 큐 잠금(acquireQueueLock)",
+    () => {
+      const lock = stateFile(repo, "merge-queue.lock")
+      const token = acquireQueueLock(lock)
+      return token ? { release: () => releaseQueueLock(lock, token) } : null
+    },
+  ],
+  [
+    "PR 실행권(takeClaim)",
+    () => {
+      const taken = takeClaim(claimFile(repo, "queue", "7"))
+      return taken.kind === "taken" ? { release: () => releaseClaim(taken.claim) } : null
+    },
+  ],
+  [
+    "token 으로 놓는 PR 실행권(releaseByToken)",
+    () => {
+      const file = claimFile(repo, "queue", "8")
+      const taken = takeClaim(file)
+      return taken.kind === "taken" ? { release: () => releaseByToken(file, [taken.claim.token]) } : null
+    },
+  ],
+  ["다시 띄우기 잠금(lockRelaunch)", () => (lockRelaunch(repo, "ctx_1") === null ? { release: () => unlockRelaunch(repo, "ctx_1") } : null)],
+]
+
+for (const [name, take] of LOCKS) {
+  test(`${name}: 쥔 동안 상태를 옮기던 프로세스가 죽어도 놓을 때 오류가 없고, 정리된 뒤 바로 다시 잡는다`, async () => {
+    const done = await inProcess(
+      async () => {
+        const held = await take()
+        assert.ok(held, "처음에 잡지 못했다")
+        crashMove()
+        held.release()
+        endMove()
+        const again = await take()
+        assert.ok(again, "놓지 못한 자기 잠금에 막혔다")
+        again.release()
+        return 0
+      },
+      { cwd: repo, runner: lockRunner },
+    )
+    assert.equal(done.code, 0, done.stderr)
+  })
+}
+
+for (const [name, hold] of [
+  ["withOwnerLock", <T>(work: () => T) => withOwnerLock(stateFile(repo, "followups.json").beside(".lock"), work, { waitMs: 0 })],
+  ["withLongStateLock", <T>(work: () => T) => withLongStateLock(stateFile(repo, "night-log.json"), work, { waitMs: 0 })],
+] as const) {
+  test(`${name}: 쥔 동안 상태를 옮기던 프로세스가 죽어도 일의 결과를 돌려주고, 정리된 뒤 바로 다시 잡는다`, () => {
+    local(() => {
+      const result = hold(() => {
+        crashMove()
+        return "결과"
+      })
+      assert.equal(result, "결과")
+      endMove()
+      assert.equal(
+        hold(() => "다시 잡음"),
+        "다시 잡음",
+      )
+    })
+  })
+}
+
+test("상주 루프가 놓지 못한 잠금은 정리된 뒤 이 프로세스가 상태를 처음 읽을 때 풀린다", () => {
+  const lock = local(() => stateFile(repo, "loop-runs.lock"))
+  put(join(root, "state/loop-runs.lock"), String(process.pid))
+  crashMove()
+  releaseLoopLock(lock)
+  endMove()
+  assert.equal(
+    local(() => stateFile(repo, "loop.json").read(() => existsSync(join(root, "state/loop-runs.lock")))),
+    false,
+  )
+})
+
+test("GitHub 조회 중 상태를 옮기던 프로세스가 죽어도 정리된 뒤의 조회는 자기 잠금을 기다리지 않는다", () => {
+  process.env.ORCH_GH_CACHE = "1"
+  const query = (field: string, during = () => {}) =>
+    budgetGh(
+      ["pr", "list", "--json", field],
+      repo,
+      "same",
+      () => {
+        during()
+        return { code: 0, stdout: field, stderr: "", timedOut: false }
+      },
+      { lockWaitMs: 1_000 },
+    ).stdout
+  local(() => {
+    assert.equal(query("number", crashMove), "number")
+    endMove()
+    const started = Date.now()
+    assert.equal(query("title"), "title")
+    assert.ok(Date.now() - started < 900, `${Date.now() - started}ms 를 기다렸다`)
+  })
+  assert.equal(existsSync(join(root, "state/gh/lock")), false)
 })
 
 // 메인 우회 영수증. 부모가 남긴 표시를 자식이 받는 것처럼 pid 를 바꾼다

@@ -154,7 +154,10 @@ export function withOwnerLock<T>(lock: string | StateFile, work: () => T, opts: 
   // 잡았으면 null, 다시 해 볼 만하면 "retry", 다른 쪽이 쥐었으면 그 잠금이다
   const attempt = (path: string): Seen | "retry" | null => {
     mkdirSync(dirname(path), { recursive: true })
-    if (tryTake(path, token)) return null
+    if (tryTake(path, token)) {
+      sweepLeftovers(path)
+      return null
+    }
     const seen = peek(path)
     return seen === null || (!held(seen) && reclaimDead(path, seen)) ? "retry" : seen
   }
@@ -167,10 +170,9 @@ export function withOwnerLock<T>(lock: string | StateFile, work: () => T, opts: 
     }
     Atomics.wait(pause, 0, 0, pollMs)
   }
-  file.read(sweepLeftovers)
   try {
     return work()
   } finally {
-    file.read((path) => release(path, token, token.split(" ")[1]))
+    file.release((path) => release(path, token, token.split(" ")[1]))
   }
 }

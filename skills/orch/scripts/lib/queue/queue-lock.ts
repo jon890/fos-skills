@@ -85,7 +85,7 @@ export function ownsQueueLock(lock: string | StateFile, token: string): boolean 
 
 export function releaseQueueLock(lock: string | StateFile, token: string): void {
   try {
-    asStateFile(lock).read((file) => {
+    asStateFile(lock).release((file) => {
       if (ownsQueueLock(file, token)) unlinkSync(file)
     })
   } catch (error) {

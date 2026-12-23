@@ -276,7 +276,7 @@ async function takeLock(lock: StateFile, repo: string, from: number | null = nul
 
 export function releaseLock(lock: StateFile, self = process.pid): void {
   try {
-    lock.read((path) => {
+    lock.release((path) => {
       if ((readText(path) ?? "").trim() === String(self)) unlinkSync(path)
     })
   } catch {

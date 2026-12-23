@@ -55,6 +55,8 @@ export function atomicWrite(target: string, text: string, rename: typeof renameS
 export type StateFile = {
   read<T>(work: (path: string) => T): T
   write<T>(work: (path: string) => T): T
+  // 쥔 잠금을 놓는다. 상태 구간을 열지 못하면 오류를 내지 않고, 이 프로세스가 다음 구간을 열 때 work 를 부른다(lib/state-layout.ts)
+  release(work: (path: string) => void, options?: { waitMs?: number }): void
   // 이름 뒤에 suffix 를 붙인 옆 파일(`.lock`)의 손잡이
   beside(suffix: string): StateFile
   // 사람에게 보일 지금 경로. 읽지 못하면 이름만 낸다
@@ -63,7 +65,7 @@ export type StateFile = {
 
 // 경로가 바뀌지 않는 파일(머신 폴더의 잠금, 사용자가 옵션으로 준 파일)의 손잡이
 export function plainFile(path: string): StateFile {
-  return { read: (work) => work(path), write: (work) => work(path), beside: (suffix) => plainFile(path + suffix), toString: () => path }
+  return { read: (work) => work(path), write: (work) => work(path), release: (work) => work(path), beside: (suffix) => plainFile(path + suffix), toString: () => path }
 }
 
 // 파일의 내용. 없거나 읽지 못하면 null 이다. 상태를 옮기는 중이라 구간을 열지 못한 오류는 그대로 올라간다
@@ -152,7 +154,7 @@ export function withLongStateLock<T>(file: StateFile, work: () => T, options: Lo
   try {
     return work()
   } finally {
-    lock.write((path) => {
+    lock.release((path) => {
       if (textOf(plainFile(path)) !== token) return
       if (claim) rmSync(claimFile(path, claim), { force: true })
       rmSync(path)

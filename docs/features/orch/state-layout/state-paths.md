@@ -172,7 +172,8 @@ git grep -nE '(pathOf|ensure)\("(state|heavy-slot|hooks-state)"|NAMES\.state|NAM
 | `requests/seq.json.lock`, `requests/R<번호>.json.lock`, `night-log.json.lock`, `fix-drafts.json.lock`, `followups.json.lock` | 위와 같다. 쥔 동안 Orca 나 GitHub 를 부른다 |
 | `handoffs/.lock` | 물러나지 않는다. `flock` 으로 쥐어 파일을 옮겨도 풀리지 않는다 |
 
-구현하면서 구간 안에 네트워크 호출이 남는 잠금을 찾으면 이 표에 더한다. 구간 안에서 Orca 를 부르는 예외는 하나다. 이어 띄우기(`worker/resume-worker.ts`)가 앞 실행이 남긴 낡은 잠금을 회수할 때 터미널 목록을 읽는다. 그 조회가 5초를 넘으면 옮기는 쪽이 물러난다. 쥔 채 옮겨지는 잠금은 `lib/fs.ts` 의 `withLongStateLock` 이나 `lib/owner-lock.ts` 로 쥔다.
+구현하면서 구간 안에 네트워크 호출이 남는 잠금을 찾으면 이 표에 더한다.
+놓을 때 구간을 열지 못한 잠금은 프로세스가 기억했다가 다음 구간을 열 때 먼저 놓는다(`StateFile` 의 `release`). 그대로 두면 살아 있는 pid 가 잠금에 남아 아무도 회수하지 못한다. 구간 안에서 Orca 를 부르는 예외는 하나다. 이어 띄우기(`worker/resume-worker.ts`)가 앞 실행이 남긴 낡은 잠금을 회수할 때 터미널 목록을 읽는다. 그 조회가 5초를 넘으면 옮기는 쪽이 물러난다. 쥔 채 옮겨지는 잠금은 `lib/fs.ts` 의 `withLongStateLock` 이나 `lib/owner-lock.ts` 로 쥔다.
 
 ### 문자열로 직접 만드는 곳
 

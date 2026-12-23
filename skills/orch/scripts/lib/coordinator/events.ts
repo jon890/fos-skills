@@ -368,7 +368,7 @@ export function ownsLock(lock: string | StateFile): boolean {
 
 export function releaseLock(lock: string | StateFile): void {
   try {
-    asStateFile(lock).read((path) => {
+    asStateFile(lock).release((path) => {
       if (ownsLock(path)) unlinkSync(path)
     })
   } catch {

@@ -21,6 +21,8 @@
 //   표시 이름은 `<pid>-<프로세스 시작 epoch ms>-<무작위>` 다. 죽은 프로세스가 남긴 표시는 pid 와 시작 시각으로 구분한다.
 //   한 프로세스에서 겹친 구간은 바깥 구간의 표시와 배치를 함께 쓴다.
 //   옮기는 프로세스는 store-gate/mover.lock(lib/owner-lock.ts)을 쥔다. 진행 기록이 있는데 쥔 쪽이 죽었으면 기다리지 않고 끝낸다.
+//   잠금은 StateFile 의 release 로 놓는다. 놓을 때 구간을 열지 못하면 기억해 두고, 이 프로세스가 그 루트의 다음 구간을 열 때 먼저 놓는다.
+//     그대로 두면 살아 있는 자기 pid 가 잠금에 남아 아무도 회수하지 못하고, 끝난 일의 결과 대신 놓기 오류가 나간다.
 //   폴더에 쓸 권한이 없는 읽기(읽기 전용 샌드박스)는 표시 없이 진행 기록만 보고 읽는다.
 //
 // 오류(StateUnavailable): 기다리는 한도(명령 30초, 훅 2초. limitStateWait)를 넘으면 STATE-MOVING, 배치를 알 수 없으면 STATE-LAYOUT 으로
@@ -344,6 +346,22 @@ function baseOf(root: string, layout: Layout, name: string): string {
 // 이 프로세스에서 열린 구간의 배치. 표시를 만든 구간만 든다
 const openSections = new Map<string, Layout>()
 
+// 놓지 못한 잠금. 루트마다 다음 구간이 놓는다
+const unreleased = new Map<string, Array<(state: StateSection) => void>>()
+
+function releaseLeft(root: string, state: StateSection): void {
+  const left = unreleased.get(root)
+  if (!left) return
+  unreleased.delete(root)
+  for (const release of left) {
+    try {
+      release(state)
+    } catch {
+      /* 이미 없거나 다른 쪽이 회수했다 */
+    }
+  }
+}
+
 function section<T>(place: StatePlace, write: boolean, work: (state: StateSection) => T, options: SectionOptions, root = rootOf(place)): T {
   const outer = openSections.get(root)
   const mark = outer ? null : enter(root, place, write, options.waitMs ?? defaultWaitMs)
@@ -351,7 +369,7 @@ function section<T>(place: StatePlace, write: boolean, work: (state: StateSectio
   try {
     const layout = outer ?? layoutAt(root)
     if (mark !== null) openSections.set(root, layout)
-    const result = work({
+    const state: StateSection = {
       at(name, ...rest) {
         if (folderOf(name) === null) throw new Error(`상태 표에 없는 이름: ${name}. lib/state-layout.ts 의 STATE_FOLDERS 에 더한다`)
         const base = baseOf(root, layout, name)
@@ -364,7 +382,9 @@ function section<T>(place: StatePlace, write: boolean, work: (state: StateSectio
         return kindOf(join(root, layout === "old" ? OLD_DIR : NEW_DIR)) === "dir"
       },
       layout,
-    })
+    }
+    if (mark !== null) releaseLeft(root, state)
+    const result = work(state)
     if (result instanceof Promise) throw new Error("상태 구간의 콜백은 동기여야 한다")
     if (typeof result === "string" && given.some((path) => result === path || result.startsWith(path + sep))) {
       throw new Error("상태 경로를 구간 밖으로 내보냈다. 다른 프로세스에 넘길 때만 handOverStatePath 를 쓴다")
@@ -398,6 +418,14 @@ export function stateFile(place: StatePlace, name: StateName, ...rest: string[])
   return {
     read: (work) => section(place, false, (state) => work(state.at(name, ...rest)), {}, root),
     write: (work) => section(place, true, (state) => work(state.at(name, ...rest)), {}, root),
+    release(work, options = {}) {
+      try {
+        section(place, false, (state) => work(state.at(name, ...rest)), options, root)
+      } catch (error) {
+        if (!(error instanceof StateUnavailable)) throw error
+        unreleased.set(root, [...(unreleased.get(root) ?? []), (state) => work(state.at(name, ...rest))])
+      }
+    },
     beside: (suffix) => stateFile(place, ...withSuffix(name, rest, suffix)),
     // 로그와 오류 글에 보이는 용도다. 구간을 열지 못하면 이름만 내므로 파일 작업에 쓰지 않는다. 그때는 handOverStatePath 를 쓴다
     toString() {

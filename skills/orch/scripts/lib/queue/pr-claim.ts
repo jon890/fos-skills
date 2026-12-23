@@ -126,17 +126,15 @@ export function takeClaim(at: string | StateFile, opts: { note?: string; token?:
 // 놓을 때는 다른 쪽이 죽은 실행권을 회수할 때 쓸 묘비 이름과 같은 이름으로 옮기고 바로 지우지 않는다.
 // 바로 지우면 앞 주인의 묘비가 없어, 놓기 전에 이 실행권을 읽은 쪽이 새 주인의 실행권을 옮긴다(PR 568 리뷰).
 // 묘비가 있으면 그쪽의 rename 이 실패한다. 남은 묘비는 한 시간 뒤 sweepClaims 가 지운다
-function releaseOwned(file: StateFile, owner: string): void {
-  file.read((path) => {
-    const seen = peek(path)
-    if (seen && seen.owner === owner) reclaimDead(path, seen)
-  })
+function releaseOwned(path: string, mine: (owner: string) => boolean): void {
+  const seen = peek(path)
+  if (seen && mine(seen.owner)) reclaimDead(path, seen)
 }
 
 export function releaseClaim(claim: Claim): void {
-  releaseOwned(claim.file, claim.owner)
-  // 비었으면 폴더도 지운다. 잡는 쪽의 임시 디렉터리가 이 폴더 안에 있어, 잡는 중에는 비지 않는다
-  claim.file.read((path) => {
+  claim.file.release((path) => {
+    releaseOwned(path, (owner) => owner === claim.owner)
+    // 비었으면 폴더도 지운다. 잡는 쪽의 임시 디렉터리가 이 폴더 안에 있어, 잡는 중에는 비지 않는다
     try {
       rmdirSync(dirname(path))
     } catch {
@@ -149,10 +147,7 @@ export function releaseClaim(claim: Claim): void {
 // 부모(merge-with-finish.ts)가 잡은 실행권도 token 을 물려받은 자식 큐가 놓을 수 있다. 그 뒤 다른 쪽이 잡은 실행권은 owner 가 달라
 // 부모가 끝날 때의 releaseClaim 이 건드리지 않는다
 export function releaseByToken(at: string | StateFile, tokens: string[]): void {
-  const file = asStateFile(at)
-  const seen = file.read((path) => peek(path))
-  const holder = seen ? parseOwner(seen.owner) : null
-  if (seen && holder && tokens.includes(holder.token)) releaseOwned(file, seen.owner)
+  asStateFile(at).release((path) => releaseOwned(path, (owner) => tokens.includes(parseOwner(owner)?.token ?? "")))
 }
 
 // 한 시간 넘게 남은 묘비·임시 디렉터리를 지우고, 한 시간 넘은 죽은 실행권을 묘비로 옮긴다. 묘비는 다음 정리가 지운다.

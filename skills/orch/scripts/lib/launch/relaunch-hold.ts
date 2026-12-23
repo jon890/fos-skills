@@ -116,7 +116,7 @@ export function lockRelaunch(repo: string, dispatch: string): number | null {
 }
 
 export function unlockRelaunch(repo: string, dispatch: string): void {
-  lockFile(repo, dispatch).read((file) => {
+  lockFile(repo, dispatch).release((file) => {
     if (holder(file) === process.pid) rmSync(file, { force: true })
   })
 }
