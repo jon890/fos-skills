@@ -79,7 +79,7 @@ version: 1
 kind: work
 branch: "plan/run-cancel-pr1"
 common: "/abs/.orch/specs/spec-common.md"
-worker: { agent: "claude", model: "<모델>", effort: "high", row: "plan", reason: "<이유>" }
+worker: { agent: "claude", model: "<모델>", effort: "medium", row: "design", reason: "<이유>" }
 board:
   id: "run-cancel"
 loop:

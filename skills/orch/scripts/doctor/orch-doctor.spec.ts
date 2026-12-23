@@ -627,6 +627,16 @@ describe("설치본 판정", () => {
 })
 
 describe("스크립트 판정", () => {
+  test("문서에 적은 묶음 도움말은 있는 명령이고, 없는 묶음과 동작의 도움말은 MISSING 이다", async () => {
+    const skill = join(tmp, "help-refs", "orch")
+    write(join(skill, "SKILL.md"), `\`${WORD} spec --help\` \`${WORD} board approval --help\`\n\`${WORD} nope --help\`\n\`${WORD} spec nope --help\`\n`)
+    const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
+    assert.deepEqual(
+      r.stdout.split("\n").filter((line) => line.startsWith("MISSING ")),
+      [`MISSING SKILL.md:2 ${WORD} nope --help`, `MISSING SKILL.md:3 ${WORD} spec nope`],
+    )
+  })
+
   test(".ts 참조도 파일이 없으면 MISSING 이고, 만들면 OK-SCRIPTS 다", async () => {
     const skill = join(tmp, "skill")
     write(join(skill, "SKILL.md"), '```bash\nnode --disable-warning=ExperimentalWarning "$SKILL_DIR/scripts/b.ts" --run "$RUN_ID"\n```\n')

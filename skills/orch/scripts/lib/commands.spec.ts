@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { basename, delimiter, dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { COMMANDS, GROUPS, form, hasRequestJsonArgs, helpText, isGroup, orchWord, resolveLegacy, resolveNew, scriptIn, scriptPath, SCRIPTS_DIR, type Command } from "./commands.ts"
+import { COMMANDS, GROUPS, form, groupHelp, hasRequestJsonArgs, helpText, isGroup, orchWord, resolveLegacy, resolveNew, scriptIn, scriptPath, SCRIPTS_DIR, type Command } from "./commands.ts"
 
 const SCRIPTS = fileURLToPath(new URL("..", import.meta.url))
 
@@ -334,4 +334,13 @@ describe("요청 연동 호출 판정", () => {
     assert.equal(hasRequestJsonArgs(["done", "R1", "--no-knowledge", "--json 출력만 바꿨다"]), false)
     assert.equal(hasRequestJsonArgs(["done", "R1", "--no-knowledge", "이유", "--json"]), true)
   })
+})
+
+test("묶음과 두 낱말 동작의 앞 낱말 뒤 --help 만 묶음 도움말로 본다", () => {
+  assert.deepEqual(groupHelp(["spec", "--help"]), { prefix: null })
+  assert.deepEqual(groupHelp(["spec", "-h"]), { prefix: null })
+  assert.deepEqual(groupHelp(["board", "approval", "--help"]), { prefix: "approval" })
+  assert.equal(groupHelp(["spec", "lint", "--help"]), null)
+  assert.equal(groupHelp(["spec", "nope", "--help"]), null)
+  assert.equal(groupHelp(["nope", "--help"]), null)
 })
