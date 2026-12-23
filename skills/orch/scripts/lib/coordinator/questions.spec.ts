@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, mock } from "node:test"
+import { SESSION_ENV } from "../../../../../scripts/run-tests.ts"
 import { fakeCommand, test } from "../../../tests/helpers/command-test.ts"
 import { ageSeconds, dismissQuestion, poll, readDismissed, REPLY_LIMIT, snapshot, unanswered } from "./questions.ts"
 import { clearLimitCheck, recordWorkerLimited } from "../worker/worker-limited.ts"
@@ -64,9 +65,10 @@ beforeEach(() => {
   allCount = 0
   requests = []
   saved = { ...process.env }
+  // `node --test` 로 바로 돌리면 실행한 세션의 ORCA, ORCH 변수가 남아 호출 순서가 달라진다. run-tests.ts 와 같은 변수를 뺀 뒤 가짜를 넣는다
+  for (const key of Object.keys(process.env)) if (SESSION_ENV.test(key)) delete process.env[key]
   process.env.ORCA = fakeCommand(join(tmp, "orca"), fakeOrca)
   process.env.ORCH_MACHINE_DIR = join(tmp, "machine")
-  delete process.env.ORCA_PANE_KEY
 })
 afterEach(() => {
   for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
