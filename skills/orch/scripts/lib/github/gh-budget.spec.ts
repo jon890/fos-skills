@@ -8,7 +8,7 @@ import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { throughEntry } from "../../../tests/helpers/entry-start.ts"
 import { main as orch } from "../../../bin/orch.ts"
-import { budgetGh, pollSeconds, queuePollSeconds, readTtl } from "./gh-budget.ts"
+import { apiEndpoint, budgetGh, pollSeconds, queuePollSeconds, readTtl } from "./gh-budget.ts"
 import { gh } from "./gh.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
 
@@ -568,4 +568,13 @@ test("한도 초과를 받으면 초기화 시각까지 같은 자원 호출을 
   calls = 0
   view("GraphQL: API rate limit already exceeded\n")
   assert.equal(calls, 1, "캐시를 끄면 한도 표시도 쓰지 않는다")
+})
+
+test("호출 기록의 REST 종류에는 저장소 이름, 번호, 질의 값, 브랜치 이름이 남지 않는다", () => {
+  assert.equal(apiEndpoint(["api", "--hostname", "github.com", "repos/o/secret/pulls/7/commits?per_page=100"]), "repos/*/*/pulls/*/commits")
+  assert.equal(apiEndpoint(["api", "repos/o/r/rules/branches/feat/customer-name"]), "repos/*/*/rules/branches/*/*")
+  assert.equal(apiEndpoint(["api", "-i", "user"]), "user")
+  // 이름이 허용 낱말과 같아도 남기지 않는다
+  assert.equal(apiEndpoint(["api", "repos/search/releases/contents/rules"]), "repos/*/*/contents/*")
+  assert.equal(apiEndpoint(["api", "repos/o/r/collaborators/user/permission"]), "repos/*/*/collaborators/*/permission")
 })

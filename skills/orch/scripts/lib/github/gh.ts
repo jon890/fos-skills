@@ -16,8 +16,8 @@ import type { RunResult } from "../proc.ts"
 import { run } from "../proc.ts"
 import { apiHostname, GhRateLimit, remoteHost } from "./gh-call.ts"
 import { ghStateRoot } from "./gh-budget.ts"
-import type { Slowdown } from "./gh-rate-limit.ts"
-import { accountKey, readBudget, recordBudget, resourcesSlowdown } from "./gh-rate-limit.ts"
+import type { BudgetResources, Slowdown } from "./gh-rate-limit.ts"
+import { accountKey, BUDGET_RESOURCES, HEADER_SHARE, leastRemaining, readBudget, recordBudget, resourcesSlowdown } from "./gh-rate-limit.ts"
 import { failureText, github } from "./port.ts"
 import type { HeadRun } from "../../core/checks.ts"
 import { parseHeadRuns } from "../../core/checks.ts"
@@ -57,7 +57,8 @@ export function rateLimitReset(limit: GhRateLimit, cwd: string, now = Date.now()
 
 // 남은 GitHub 한도로 정한 자동 대기 간격 배수(lib/github/gh-rate-limit.ts 의 「남은 한도로 늦추기」).
 // 같은 인증 주체와 호스트가 1분 안에 읽은 값이 있으면 그것을 쓰고, 없으면 한도를 쓰지 않는 `gh api rate_limit` 로 읽어 공유한다.
-// ORCH_GH_CACHE=0 이면 한도 초과 표시처럼 읽지 않고, 읽지 못하면 지금 간격(배수 1)이다
+// 실제 조회의 응답 헤더도 함께 읽어 적은 쪽을 쓴다(lib/github/gh-rate-limit.ts).
+// ORCH_GH_CACHE=0 이면 한도 초과 표시처럼 읽지 않고, 둘 다 읽지 못하면 지금 간격(배수 1)이다
 export function ghBudgetSlowdown(cwd: string, now = Date.now()): Slowdown {
   if (process.env.ORCH_GH_CACHE === "0") return { factor: 1 }
   try {
@@ -67,12 +68,32 @@ export function ghBudgetSlowdown(cwd: string, now = Date.now()): Slowdown {
     const account = accountKey(process.env)
     let resources = readBudget(root, account, host, now)
     if (!resources) {
-      const got = github().checks.rateLimitReset(host, { cwd })
-      if (!got.ok || !got.value) return { factor: 1 }
-      resources = got.value
-      recordBudget(root, account, host, resources, now)
+      try {
+        const got = github().checks.rateLimitReset(host, { cwd })
+        if (got.ok && got.value) {
+          resources = got.value
+          recordBudget(root, account, host, resources, now)
+        }
+      } catch {
+        /* 아래의 헤더 값으로 판단한다 */
+      }
     }
-    return resourcesSlowdown(resources, now)
+    let headers = readBudget(root, account, host, now, HEADER_SHARE)
+    if (!headers) {
+      const probed: BudgetResources = {}
+      for (const name of BUDGET_RESOURCES) {
+        // 머지 전 검사 안의 gh() 는 한도와 연결 실패를 던진다. 조회 하나의 실패로 이미 읽은 값을 버리지 않는다
+        try {
+          const got = github().checks.rateLimitHeaders(host, name, { cwd })
+          if (got.ok && got.value) probed[name] = got.value
+        } catch (e) {
+          if (e instanceof GhRateLimit && e.resetAt) probed[name] = { remaining: 0, limit: 5000, reset: e.resetAt / 1000 }
+        }
+      }
+      headers = probed
+      recordBudget(root, account, host, headers, now, HEADER_SHARE)
+    }
+    return resourcesSlowdown(leastRemaining(resources, headers, now), now)
   } catch {
     return { factor: 1 }
   }

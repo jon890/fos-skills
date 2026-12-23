@@ -106,3 +106,131 @@ test("상세 조회 한도에 걸려도 읽은 커밋을 남겨 다음 훑기가
     assert.deepEqual(observeFollowUps("/tmp", [original], cutoff, corrections)[0]?.follow_up, { state: "complete", checked_at: at, prs: [100] })
   })
 })
+
+// 닫힌 PR 목록의 페이지 한도까지 모두 at 에 갱신된 PR 로 채운다. 그보다 앞에 머지된 PR 에는 닿지 않는다
+function fillPages(gh: MemoryGitHub, at: string): void {
+  for (let page = 1; page <= 10; page++) {
+    gh.state.rest[list.replace(/page=1$/, `page=${page}`)] = Array.from({ length: 100 }, (_, i) => ({ number: page * 100 + i, merged_at: null, updated_at: at }))
+  }
+}
+
+const listReads = (gh: MemoryGitHub) => gh.calls.filter((call) => call.method === "repos.rest" && JSON.stringify(call.args).includes("state=closed")).length
+
+function repoMemory(): MemoryGitHub {
+  const gh = new MemoryGitHub()
+  gh.state.repo.url = "https://github.com/o/r"
+  return gh
+}
+
+test("관찰 기간이 끝났는데 목록이 닿지 않는 기록은 이유를 남기고 다시 조회하지 않는다", () => {
+  const gh = repoMemory()
+  const now = cutoff + 1
+  fillPages(gh, new Date(now).toISOString())
+  withGitHub(gh, () => {
+    const [update] = observeFollowUps("/tmp", [original], now)
+    assert.deepEqual(update?.follow_up, { state: "unavailable", checked_at: new Date(now).toISOString(), prs: [], final_reason: "listing_range" })
+    const before = gh.calls.length
+    assert.deepEqual(observeFollowUps("/tmp", [{ ...original, follow_up: update!.follow_up }], now + 2 * 3_600_000), [])
+    assert.equal(gh.calls.length, before, "끝낸 기록을 다시 조회했다")
+  })
+})
+
+test("목록이 닿지 않아도 관찰 기간 안이면 끝내지 않는다", () => {
+  const gh = repoMemory()
+  fillPages(gh, new Date(cutoff - 1000).toISOString())
+  withGitHub(gh, () => {
+    const [update] = observeFollowUps("/tmp", [original], cutoff - 1000)
+    assert.equal(update?.follow_up.state, "unavailable")
+    assert.equal(update?.follow_up.final_reason, undefined)
+  })
+})
+
+const failures = [
+  ["API 한도", { kind: "rateLimit" }],
+  ["네트워크 끊김", { kind: "offline" }],
+  ["권한 거부", { kind: "exit", code: 1, stderr: "HTTP 403: Resource not accessible" }],
+] as const
+
+for (const [name, failure] of failures) {
+  test(`목록 조회가 실패하면(${name}) 확인 불가로 끝내지 않고 다음에 다시 확인한다`, () => {
+    const gh = repoMemory()
+    gh.state.rest[list] = []
+    gh.failNext("repos.rest", failure)
+    withGitHub(gh, () => {
+      const [failed] = observeFollowUps("/tmp", [original], cutoff + 1)
+      assert.equal(failed?.follow_up.state, "unavailable")
+      assert.equal(failed?.follow_up.final_reason, undefined)
+      const [again] = observeFollowUps("/tmp", [{ ...original, follow_up: failed!.follow_up }], cutoff + 1 + 3_600_000)
+      assert.equal(again?.follow_up.state, "complete")
+    })
+  })
+}
+
+test("앞 확인이 성공한 기록은 그 뒤에 바뀐 PR 까지만 읽고 앞서 찾은 PR 을 남긴다", () => {
+  const gh = repoMemory()
+  const now = merged + 3 * 86_400_000
+  const checked_at = new Date(now - 3_600_000).toISOString()
+  // 첫 쪽 끝이 확인 시각보다 오래됐으므로 둘째 쪽은 읽지 않는다
+  gh.state.rest[list] = [
+    { number: 9, merged_at: new Date(now).toISOString(), updated_at: new Date(now).toISOString(), title: "Revert #7", body: null },
+    ...Array.from({ length: 99 }, (_, i) => ({ number: 100 + i, merged_at: null, updated_at: new Date(merged).toISOString() })),
+  ]
+  withGitHub(gh, () => {
+    const [update] = observeFollowUps("/tmp", [{ ...original, follow_up: { state: "observing", checked_at, prs: [8] } }], now)
+    assert.deepEqual(update?.follow_up.prs, [8, 9])
+    assert.equal(listReads(gh), 1)
+  })
+})
+
+test("앞 확인이 실패한 기록은 머지 시각부터 다시 읽어 그 사이의 PR 을 빠뜨리지 않는다", () => {
+  const gh = repoMemory()
+  const now = merged + 3 * 86_400_000
+  const old = new Date(merged + 3_600_000).toISOString()
+  gh.state.rest[list] = [{ number: 8, merged_at: old, updated_at: old, title: "Fix regression from #7", body: null }]
+  withGitHub(gh, () => {
+    const [update] = observeFollowUps("/tmp", [{ ...original, follow_up: { state: "unavailable", checked_at: new Date(now - 3_600_000).toISOString(), prs: [] } }], now)
+    assert.deepEqual(update?.follow_up.prs, [8])
+  })
+})
+
+for (const [name, failure] of failures) {
+  test(`앞 확인이 성공한 기록은 목록 조회가 실패해도(${name}) 확인 시각과 찾은 PR 을 지우지 않는다`, () => {
+    const gh = repoMemory()
+    const now = merged + 3 * 86_400_000
+    gh.failNext("repos.rest", failure)
+    const follow_up = { state: "observing" as const, checked_at: new Date(now - 3_600_000).toISOString(), prs: [8] }
+    withGitHub(gh, () => assert.deepEqual(observeFollowUps("/tmp", [{ ...original, follow_up }], now), []))
+  })
+}
+
+test("앞 확인이 성공한 기록은 커밋 조회가 한도에 걸리면 그대로 두고, 다른 실패면 조회 불가로 적는다", () => {
+  const now = merged + 3 * 86_400_000
+  const at = new Date(now).toISOString()
+  const follow_up = { state: "observing" as const, checked_at: new Date(now - 3_600_000).toISOString(), prs: [8] }
+  const run = (stderr: string) => {
+    const gh = repoMemory()
+    gh.state.rest[list] = [{ number: 9, merged_at: at, updated_at: at, title: "기능", body: null }]
+    gh.onCall("repos.rest", 2, () => gh.failNext("repos.rest", { kind: "exit", code: 1, stderr }))
+    return withGitHub(gh, () => observeFollowUps("/tmp", [{ ...original, follow_up }], now))
+  }
+  assert.deepEqual(run("GraphQL: API rate limit already exceeded"), [])
+  assert.equal(run("HTTP 404: Not Found")[0]?.follow_up.state, "unavailable")
+})
+
+test("앞 확인이 성공한 기록은 저장소 주소 조회가 실패해도 지우지 않는다", () => {
+  const gh = repoMemory()
+  const now = merged + 3 * 86_400_000
+  gh.failNext("repos.info", { kind: "rateLimit" })
+  const follow_up = { state: "observing" as const, checked_at: new Date(now - 3_600_000).toISOString(), prs: [8] }
+  withGitHub(gh, () => assert.deepEqual(observeFollowUps("/tmp", [{ ...original, follow_up }], now), []))
+})
+
+test("앞 확인이 성공한 기록은 커밋 조회가 시간 초과돼도 지우지 않는다", () => {
+  const gh = repoMemory()
+  const now = merged + 3 * 86_400_000
+  const at = new Date(now).toISOString()
+  gh.state.rest[list] = [{ number: 9, merged_at: at, updated_at: at, title: "기능", body: null }]
+  gh.onCall("repos.rest", 2, () => gh.failNext("repos.rest", { kind: "timeout" }))
+  const follow_up = { state: "observing" as const, checked_at: new Date(now - 3_600_000).toISOString(), prs: [8] }
+  withGitHub(gh, () => assert.deepEqual(observeFollowUps("/tmp", [{ ...original, follow_up }], now), []))
+})

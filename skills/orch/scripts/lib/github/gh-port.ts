@@ -7,6 +7,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { execFile } from "node:child_process"
 import { currentChecks, judgeChecks } from "../../core/checks.ts"
 import { gh, ghBin, parseNames, RULES_JQ, rulesPlanLimited, throwOnGhRateLimit } from "./gh-call.ts"
+import { headerBudget } from "./gh-rate-limit.ts"
 import type { GhOptions, GhResult } from "./gh-call.ts"
 import { commentRows } from "../private-words.ts"
 import { NO_LIMIT_MS, runAsync } from "../proc.ts"
@@ -345,6 +346,10 @@ export const ghArgv = {
     opts: { cwd: read.cwd, cache: false },
   }),
   rateLimit: (host: string, read: { cwd: string }): Invocation => ({ args: ["api", "--hostname", host, "rate_limit"], opts: { cwd: read.cwd, cache: false } }),
+  rateLimitHeaders: (host: string, resource: "core" | "graphql", read: { cwd: string }): Invocation => ({
+    args: ["api", "--hostname", host, "-i", ...(resource === "core" ? ["user"] : ["graphql", "-f", "query=query{viewer{login}}"])],
+    opts: { cwd: read.cwd, cache: false },
+  }),
 }
 
 // 체크 스냅샷을 얼마나 공유할지. HEAD 가 바뀌었거나 읽지 못하면 0, 끝나지 않은 체크가 있으면 60초, 다 끝났으면 300초다
@@ -637,6 +642,13 @@ export const ghPort: GitHub = {
           return data?.resources ?? null
         }),
       )
+    },
+    rateLimitHeaders(host, resource, readOpt) {
+      const { args, opts } = ghArgv.rateLimitHeaders(host, resource, readOpt)
+      const result = ghCall(args, opts)
+      // 한도 초과 표시로 실행하지 않았으면 남은 것이 없다. 실행했으면 403 같은 실패 응답에도 헤더가 있다
+      if (result.rateLimitedUntil !== undefined && !result.stdout) return got({ ok: true, value: { remaining: 0, limit: 5000, reset: result.rateLimitedUntil / 1000 }, result })
+      return got({ ok: true, value: headerBudget(result.stdout), result })
     },
   },
 }

@@ -855,6 +855,13 @@ export async function recordRouting(repo: string, pr: number, outcome: Outcome):
   if (error) process.stderr.write(`ROUTING-LOG-FAIL ${pr} ${oneLine(error)}\n`)
 }
 
+// collect 의 「이미 적은 PR」 조건을 목록의 PR 만으로 본다
+function recorded(records: RoutingRecord[], pr: Json): boolean {
+  const slug = apiTarget(String(pr.url ?? ""))?.slug.toLowerCase()
+  const outcome = pr.state === "MERGED" ? "merged" : "closed"
+  return records.some((row) => row.pr === pr.number && row.repo.toLowerCase() === slug && (row.outcome === outcome || row.outcome === "merged"))
+}
+
 // run 지정과 무관하다. 기록 뒤의 새 이력이 있으면 재사용한 브랜치도 다시 조회한다.
 // 닫힌 PR 은 lib/usage/closed-prs.ts 가 묶어 읽고 캐시한다. GitHub API 한도에 걸리면 남은 브랜치를 두고 한 줄만 알린다
 export async function sweepRouting(repo: string, now = Date.now()): Promise<void> {
@@ -899,6 +906,8 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
           if (pr.state !== "CLOSED" && pr.state !== "MERGED") continue
           if (pr.state === "MERGED" && finishStarted(repo, pr.number)) continue
           if (!dispatchesFor(pr, prs, allHistory).length) continue
+          // 이미 이 결과로 적은 PR 은 collect 가 PR 을 조회한 뒤에야 빠진다. 같은 브랜치의 새 실행 이력이 남아 있으면 훑기마다 되풀이된다
+          if (recorded(records, pr)) continue
           const error = await tryRecord(repo, pr.number, pr.state === "MERGED" ? "merged" : "closed")
           if (error && rateLimited(error)) return stop(left + 1)
           if (error) process.stderr.write(`ROUTING-LOG-FAIL ${pr.number} ${oneLine(error)}\n`)

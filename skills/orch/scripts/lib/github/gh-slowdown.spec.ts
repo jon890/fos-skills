@@ -6,7 +6,7 @@ import { test } from "node:test"
 import type { TestContext } from "node:test"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
-import { ghBudgetSlowdown } from "./gh.ts"
+import { ghBudgetSlowdown, withGhRetryableErrors } from "./gh.ts"
 import { withGitHub } from "./port.ts"
 import { withRun } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
@@ -79,4 +79,56 @@ test("ORCH_GH_CACHE=0 이면 한도를 읽지 않고 지금 간격을 쓴다", (
   const memory = new MemoryGitHub({ rateLimits: { graphql: { remaining: 10, limit: 5000, reset: RESET } } })
   inMemory(memory, () => assert.deepEqual(ghBudgetSlowdown(repo, NOW), { factor: 1 }))
   assert.equal(reads(memory), 0)
+})
+
+test("실제 응답 헤더의 남음이 0 이면 rate_limit 이 4000 남았다고 해도 늦추고, 헤더 조회는 5분 동안 나눠 쓴다", (t) => {
+  const repo = setup(t)
+  const plenty = { remaining: 4000, limit: 5000, reset: RESET }
+  const memory = new MemoryGitHub({ rateLimits: { graphql: plenty, core: plenty }, rateLimitHeaders: { core: { remaining: 0, limit: 5000, reset: RESET } } })
+  const probes = () => memory.calls.filter((call) => call.method === "checks.rateLimitHeaders").length
+  inMemory(memory, () => {
+    assert.deepEqual(ghBudgetSlowdown(repo, NOW), { factor: 4, resource: "core", percent: 0 })
+    assert.equal(ghBudgetSlowdown(repo, NOW + 61_000).factor, 4)
+    assert.equal(probes(), 2, "5분 안에 헤더 조회를 다시 했다")
+    ghBudgetSlowdown(repo, NOW + 301_000)
+    assert.equal(probes(), 4, "5분이 지났는데 헤더를 다시 읽지 않았다")
+  })
+})
+
+test("rate_limit 이 헤더보다 적게 남았다고 하면 rate_limit 값을 쓴다", (t) => {
+  const repo = setup(t)
+  const memory = new MemoryGitHub({
+    rateLimits: { graphql: { remaining: 600, limit: 5000, reset: RESET } },
+    rateLimitHeaders: { graphql: { remaining: 4000, limit: 5000, reset: RESET } },
+  })
+  inMemory(memory, () => assert.equal(ghBudgetSlowdown(repo, NOW).factor, 4))
+})
+
+test("머지 전 검사 안에서 헤더 조회가 한도나 연결 실패로 끝나도 rate_limit 값으로 늦춘다", (t) => {
+  for (const failure of [{ kind: "rateLimit" }, { kind: "offline" }] as const) {
+    const repo = setup(t)
+    const memory = new MemoryGitHub({ rateLimits: { graphql: { remaining: 600, limit: 5000, reset: RESET } } })
+    memory.failNext("checks.rateLimitHeaders", failure)
+    inMemory(memory, () => withGhRetryableErrors(() => assert.equal(ghBudgetSlowdown(repo, NOW).factor, 4, failure.kind)))
+  }
+})
+
+test("머지 전 검사 안에서 헤더 조회가 한도 초과로 끝나면 남음 0 으로 보고 늦춘다", (t) => {
+  const repo = setup(t)
+  const plenty = { remaining: 4000, limit: 5000, reset: RESET }
+  const memory = new MemoryGitHub({ rateLimits: { graphql: plenty, core: plenty } })
+  memory.failNext("checks.rateLimitHeaders", { kind: "rateLimit", resetAt: RESET * 1000 })
+  inMemory(memory, () => withGhRetryableErrors(() => assert.equal(ghBudgetSlowdown(repo, NOW).factor, 4)))
+})
+
+test("머지 전 검사 안에서 rate_limit 조회가 연결 실패로 끝나도 공유해 둔 헤더 값으로 늦춘다", (t) => {
+  const repo = setup(t)
+  const memory = new MemoryGitHub({ rateLimitHeaders: { core: { remaining: 0, limit: 5000, reset: RESET } } })
+  inMemory(memory, () =>
+    withGhRetryableErrors(() => {
+      assert.equal(ghBudgetSlowdown(repo, NOW).factor, 4)
+      memory.failNext("checks.rateLimitReset", { kind: "offline" })
+      assert.equal(ghBudgetSlowdown(repo, NOW + 61_000).factor, 4)
+    }),
+  )
 })

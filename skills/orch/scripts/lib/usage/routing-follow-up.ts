@@ -1,5 +1,8 @@
 import { apiTarget } from "../github/gh.ts"
-import { github, jsonResult } from "../github/port.ts"
+import { failureText, github, jsonResult } from "../github/port.ts"
+import type { GhFailure } from "../github/types.ts"
+import { ghTransportError } from "../github/gh-tick.ts"
+import { rateLimited } from "./closed-prs.ts"
 
 export const FOLLOW_UP_MS = 14 * 86_400_000
 const PAGE_SIZE = 100
@@ -7,7 +10,11 @@ const MAX_PAGES = 10
 // 한 번에 PR 하나씩 따로 읽는 수. 남은 것은 다음 훑기가 이어 읽는다
 const MAX_DETAILS = 50
 const RECHECK_MS = 60 * 60_000
-export type FollowUp = { state: "observing" | "unavailable" | "complete"; checked_at: string | null; prs: number[] }
+// 마지막 확인 시각(이 컴퓨터 시계)과 GitHub 의 updated_at 이 어긋나도 PR 이 빠지지 않게 겹쳐 읽는 구간
+const CLOCK_MARGIN_MS = 10 * 60_000
+// final_reason 이 있으면 다시 조회해도 알 수 없는 기록이다. state 는 unavailable 그대로라 실적 집계에서 성공이나 실패로 세지 않는다.
+// listing_range: 관찰 기간이 끝났고 닫힌 PR 목록의 페이지 한도가 그 PR 의 머지 시각까지 이르지 못한다. 시간이 지날수록 더 멀어진다
+export type FollowUp = { state: "observing" | "unavailable" | "complete"; checked_at: string | null; prs: number[]; final_reason?: "listing_range" }
 export type OriginalMerge = { repo: string; pr: number; merged_at: string | null; merge_sha?: string; follow_up?: FollowUp }
 // 머지된 PR 번호마다 수정이나 되돌림을 말한 커밋 글. 머지 뒤에는 바뀌지 않아 한 번만 읽는다
 export type Corrections = Map<number, string[]>
@@ -42,14 +49,32 @@ export function followsUp(original: OriginalMerge, target: Target, candidate: Ca
   )
 }
 
-const options = (repo: string) => ({ cwd: repo, timeoutMs: 10_000, cache: false as const })
-function rest<T>(repo: string, target: Target, query: string, paginated: boolean): T {
-  const result = jsonResult<T>(github().repos.rest(target.host, `repos/${target.slug}/${query}`, options(repo), paginated))
-  if (!result.ok) throw new Error(result.error)
-  return result.data
+// 다음에 그대로 다시 물으면 되는 실패(시간 초과, 연결, 한도)인지 함께 던진다
+class LookupFailure extends Error {
+  readonly transient: boolean
+
+  constructor(failure: GhFailure) {
+    const text = failureText(failure)
+    super(text)
+    this.transient = failure.kind === "timeout" || failure.kind === "skipped" || rateLimited(text) || ghTransportError(failure.stderr || failure.stdout)
+  }
 }
 
-function listCandidates(repo: string, target: Target, oldest: number, latest: number): { candidates: Candidate[]; merges: Map<number, { at: number; oid: string }>; coveredAfter: number } {
+const options = (repo: string) => ({ cwd: repo, timeoutMs: 10_000, cache: false as const })
+function rest<T>(repo: string, target: Target, query: string, paginated: boolean): T {
+  const got = github().repos.rest(target.host, `repos/${target.slug}/${query}`, options(repo), paginated)
+  if (!got.ok) throw new LookupFailure(got.failure)
+  return got.value as T
+}
+
+// 갱신 시각이 need 에 이를 때까지 읽는다. 후보는 earliest 뒤 latest 까지 머지된 PR 이다
+function listCandidates(
+  repo: string,
+  target: Target,
+  need: number,
+  earliest: number,
+  latest: number,
+): { candidates: Candidate[]; merges: Map<number, { at: number; oid: string }>; coveredAfter: number } {
   const candidates: Candidate[] = []
   const merges = new Map<number, { at: number; oid: string }>()
   const seen = new Set<number>()
@@ -65,12 +90,12 @@ function listCandidates(repo: string, target: Target, oldest: number, latest: nu
       seen.add(Number(row.number))
       updated = at
       if (Number.isFinite(merged) && sha(row.merge_commit_sha)) merges.set(Number(row.number), { at: merged, oid: row.merge_commit_sha })
-      if (merged > oldest && merged <= latest) {
+      if (merged > earliest && merged <= latest) {
         if (typeof row.title !== "string" || (row.body !== null && typeof row.body !== "string")) throw new Error("후속 PR 연결 정보 누락")
         candidates.push({ pr: Number(row.number), merged, title: row.title, body: row.body ?? "" })
       }
     }
-    if (rows.length < PAGE_SIZE || updated <= oldest) return { candidates, merges, coveredAfter: -Infinity }
+    if (rows.length < PAGE_SIZE || updated <= need) return { candidates, merges, coveredAfter: -Infinity }
   }
   return { candidates, merges, coveredAfter: updated }
 }
@@ -85,11 +110,9 @@ function commitMessages(repo: string, target: Target, pr: number): string[] {
 }
 
 function readMergeSha(repo: string, target: Target, original: OriginalMerge): string {
-  const result = jsonResult<{ mergeCommit?: { oid?: unknown }; state?: string; mergedAt?: string; url?: string }>(
-    github().pulls.viewJson(String(original.pr), "mergeCommit,state,mergedAt,url", options(repo)),
-  )
-  if (!result.ok) throw new Error(result.error)
-  const { mergeCommit, state, mergedAt, url } = result.data
+  const got = github().pulls.viewJson(String(original.pr), "mergeCommit,state,mergedAt,url", options(repo))
+  if (!got.ok) throw new LookupFailure(got.failure)
+  const { mergeCommit, state, mergedAt, url } = got.value as { mergeCommit?: { oid?: unknown }; state?: string; mergedAt?: string; url?: string }
   const found = url && apiTarget(url)
   if (
     state !== "MERGED" ||
@@ -103,6 +126,14 @@ function readMergeSha(repo: string, target: Target, original: OriginalMerge): st
   return mergeCommit.oid
 }
 
+// 앞 확인이 끝까지 읽은 기록(observing)은 그 뒤에 바뀐 PR 만 다시 보면 된다. 이런 기록은 목록 조회나 한도, 연결 실패에는
+// 고쳐 쓰지 않는다. 확인 시각과 찾은 PR 이 남아 다음 훑기가 이어 읽고, 페이지 한도 때문에 잃지 않는다
+function readFrom(row: OriginalMerge): number {
+  const merged = timestamp(row.merged_at)
+  const checked = timestamp(row.follow_up?.checked_at)
+  return row.follow_up?.state === "observing" && Number.isFinite(checked) ? Math.max(merged, checked - CLOCK_MARGIN_MS) : merged
+}
+
 export function observeFollowUps(repo: string, records: OriginalMerge[], now: number, corrections: Corrections = new Map()): FollowUpUpdate[] {
   const pending = records
     .filter((row) => {
@@ -111,6 +142,7 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
         Number.isFinite(merged) &&
         merged <= now &&
         row.follow_up?.state !== "complete" &&
+        !row.follow_up?.final_reason &&
         (!row.follow_up?.checked_at || (row.follow_up.state === "observing" && now >= merged + FOLLOW_UP_MS) || now >= timestamp(row.follow_up.checked_at) + RECHECK_MS)
       )
     })
@@ -122,6 +154,8 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
     ...(merge_sha ? { merge_sha } : {}),
     follow_up: { state: "unavailable", checked_at, prs: [] },
   })
+  // 저장소나 목록을 읽지 못하면 앞 확인이 성공한 기록은 그대로 둔다
+  const allUnavailable = (rows: OriginalMerge[]) => rows.filter((row) => readFrom(row) === timestamp(row.merged_at)).map((row) => unavailable(row))
   let target: Target | null
   try {
     const result = jsonResult<{ url?: string }>(github().repos.info(null, "url", options(repo)))
@@ -129,21 +163,26 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
   } catch {
     target = null
   }
-  if (!target) return pending.map((row) => unavailable(row))
+  if (!target) return allUnavailable(pending)
   const local = pending.filter((row) => row.repo.toLowerCase() === target.slug.toLowerCase())
   if (!local.length) return []
   let batch: ReturnType<typeof listCandidates>
   try {
-    batch = listCandidates(repo, target, Math.min(...local.map((row) => timestamp(row.merged_at))), Math.min(now, Math.max(...local.map((row) => timestamp(row.merged_at))) + FOLLOW_UP_MS))
+    const merges = local.map((row) => timestamp(row.merged_at))
+    batch = listCandidates(repo, target, Math.min(...local.map(readFrom)), Math.min(...merges), Math.min(now, Math.max(...merges) + FOLLOW_UP_MS))
   } catch {
-    return local.map((row) => unavailable(row))
+    return allUnavailable(local)
   }
   let details = 0
   const updates: FollowUpUpdate[] = []
   for (const original of local) {
     const merged = timestamp(original.merged_at)
-    if (merged < batch.coveredAfter) {
-      updates.push(unavailable(original))
+    const from = readFrom(original)
+    if (from < batch.coveredAfter) {
+      const update = unavailable(original)
+      // 머지 시각부터 읽어야 하는데 이르지 못하고 관찰 기간도 끝났을 때만 끝낸다. 조회 실패는 여기 오지 않는다
+      if (from === merged && now > merged + FOLLOW_UP_MS) update.follow_up.final_reason = "listing_range"
+      updates.push(update)
       continue
     }
     const listed = batch.merges.get(original.pr)
@@ -154,7 +193,8 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
         oid = readMergeSha(repo, target, original)
       }
       const withSha = { ...original, merge_sha: oid }
-      const prs = new Set<number>()
+      // 머지 시각 뒤부터 읽지 않았으면 앞 확인에서 찾은 PR 을 이어 받는다
+      const prs = new Set<number>(from > merged ? original.follow_up?.prs : [])
       for (const candidate of batch.candidates) {
         if (candidate.pr === original.pr || candidate.merged <= merged || candidate.merged > merged + FOLLOW_UP_MS) continue
         if (followsUp(withSha, target, candidate)) {
@@ -172,8 +212,9 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
         merge_sha: oid,
         follow_up: { state: now < merged + FOLLOW_UP_MS ? "observing" : "complete", checked_at, prs: [...prs].sort((a, b) => a - b) },
       })
-    } catch {
-      updates.push(unavailable(original, oid))
+    } catch (e) {
+      // 그 밖의 실패는 unavailable 로 적어 한 시간 뒤에 다시 읽는다. 남겨 두면 같은 기록이 매번 뒤의 기록을 막는다
+      if (from === merged || !(e instanceof LookupFailure && e.transient)) updates.push(unavailable(original, oid))
       // 실패한 조회는 다음 훑기에서 다시 한다. 같은 배치에서 오류나 한도를 반복 호출하지 않는다.
       break
     }

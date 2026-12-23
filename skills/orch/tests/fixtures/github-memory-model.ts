@@ -24,7 +24,7 @@ export type MemoryMethod =
   | 'pulls.view' | 'pulls.files' | 'pulls.texts' | 'pulls.reviews' | 'pulls.unresolvedThreads' | 'pulls.updateBranch'
   | 'pulls.viewJson' | 'pulls.list' | 'pulls.merge' | 'pulls.editBase' | 'pulls.setDraft' | 'pulls.comment' | 'pulls.create' | 'pulls.edit'
   | 'checks.rollup' | 'checks.headRuns' | 'checks.run' | 'checks.job' | 'checks.runJobs' | 'checks.commitStatuses'
-  | 'checks.checkRun' | 'checks.jobLog' | 'checks.reviewRuns' | 'checks.rerunFailed' | 'checks.rateLimitReset'
+  | 'checks.checkRun' | 'checks.jobLog' | 'checks.reviewRuns' | 'checks.rerunFailed' | 'checks.rateLimitReset' | 'checks.rateLimitHeaders'
   | 'repos.permissionText'
   | 'issues.view' | 'issues.byCreator' | 'issues.create' | 'issues.editBody' | 'issues.comments' | 'issues.comment'
   | 'issues.editComment' | 'issues.assign' | 'issues.close' | 'issues.file'
@@ -78,6 +78,8 @@ export type MemoryState = {
   jobLogs: Record<string, string>
   reviewRuns: Record<string, unknown>
   rateLimits: RateLimits | null
+  // 실제 조회 응답 헤더의 남은 한도. 없으면 헤더를 얻지 못한 것이다
+  rateLimitHeaders: Record<string, { remaining: number; limit: number; reset: number }>
   updated: { n: number; expectedHead?: string }[]
   reruns: string[]
   // 번호 없는 pr view 가 고를 PR(gh 가 지금 브랜치에서 고르는 PR)
@@ -108,7 +110,7 @@ export function emptyMemoryState(): MemoryState {
   return {
     requiredChecks: {}, user: null, permissions: {}, repo: {}, prs: {}, threads: {}, files: {}, texts: {}, reviews: {},
     headRuns: {}, runs: {}, jobs: {}, runJobs: {}, commitStatuses: {}, checkRuns: {}, jobLogs: {}, reviewRuns: {},
-    rateLimits: null, updated: [], reruns: [], behind: {}, mergeStdout: '', merges: [], edits: [], comments: [], replies: {}, rest: {},
+    rateLimits: null, rateLimitHeaders: {}, updated: [], reruns: [], behind: {}, mergeStdout: '', merges: [], edits: [], comments: [], replies: {}, rest: {},
     issues: {}, nextId: 100, repoFacts: {}, contents: {}, heads: {},
   }
 }
@@ -494,6 +496,8 @@ export class MemoryGitHub implements GitHub {
       return ''
     }),
     rateLimitReset: (host, read) => this.answer('checks.rateLimitReset', [host, read], ghArgv.rateLimit(host, read), host, () => this.state.rateLimits),
+    rateLimitHeaders: (host, resource, read) =>
+      this.answer('checks.rateLimitHeaders', [host, resource, read], ghArgv.rateLimitHeaders(host, resource, read), host, () => this.state.rateLimitHeaders[resource] ?? null),
   }
 }
 
