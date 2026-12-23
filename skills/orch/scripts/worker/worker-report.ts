@@ -47,7 +47,7 @@ import { orchWord } from "../lib/commands.ts"
 import { realPath } from "../lib/fs.ts"
 import { github } from "../lib/github/port.ts"
 import { allLaunches, readLaunch, type Launch } from "../lib/launch/launched.ts"
-import { orcaBin, orcaJson, withFull } from "../lib/orca.ts"
+import { failureDetail, orcaBin, orcaJson, withFull } from "../lib/orca.ts"
 import { run } from "../lib/proc.ts"
 import { short } from "../lib/output.ts"
 import { shQuote } from "../lib/py.ts"
@@ -431,7 +431,7 @@ export function main(argv: string[]): number {
   const output = `${sent.stdout}${sent.stderr}`
   if (sent.code !== 0) {
     err(output.trim())
-    err("worker-report: send 가 실패했다")
+    err(`worker-report: send 가 실패했다: ${failureDetail(sent.stdout, sent.stderr)}`)
     return 2
   }
   if (isPassive(sent.stdout, output)) {

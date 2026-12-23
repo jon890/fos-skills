@@ -170,7 +170,7 @@
 | 항목 | 규칙 |
 | --- | --- |
 | Node 버전 | 24 이상. 고른 이유는 [ADR-011](adr/011-node-24-minimum.md) 이 소유한다. 값의 원본은 `scripts/repo-checks/runtime-policy.json` 의 `min_node` 이고, 진입이 줄 머리에 적은 `const MIN_NODE = [a, b]` 를 저장소 검사가 그 값과 대조한다 |
-| 언어 | TypeScript. Python, 셸 파일을 두지 않는다. JS 는 `scripts/repo-checks/runtime-policy.json` 의 `entry_js` 와 `legacy` 에 적은 진입만 둔다. 같은 파일의 `pending` 은 옮기지 못한 파일을 허용하던 목록이고 지금은 비어 있다 |
+| 언어 | TypeScript. Python, 셸 파일을 두지 않는다. JS 는 `scripts/repo-checks/runtime-policy.json` 의 `entry_js` 와 `legacy` 에 적은 진입만 둔다. TypeScript 로 옮기지 못한 파일과 그 이유는 같은 파일의 `pending` 이 갖는다 |
 | 문법 | 타입 제거가 지우는 문법만 쓴다. `enum`, `namespace`, 생성자 매개변수 속성을 쓰지 않는다. 상대 import 에 `.ts` 를 적고, 타입만 가져오면 `import type` 이다 |
 | 의존 | 의존은 루트 `package.json` 에 정확한 버전으로 두고 `package-lock.json` 을 커밋한다. `node_modules` 는 커밋하지 않는다. 사용자 머신은 Claude Code 가 설치하고 체크아웃, 워크트리, CI 는 `npm ci` 로 설치한다. bare import 는 `scripts/repo-checks/runtime-policy.json` 의 `bare_imports` 짝에서만 쓴다([ADR-030](adr/030-plugin-npm-dependencies.md)) |
 | import 범위 | 팀 저장소로 내보내는 스킬(`export-to-team.ts` 의 `SHARED_SKILLS`)과 홈서버로 보내는 `machine-cleanup` 은 자기 폴더, Node 내장 모듈, `bare_imports` 에 적은 의존만 import 한다. 받는 쪽에 폴더 밖의 파일이 없다. 공통 코드는 `scripts/kit/` 복사본을 쓴다. 그 밖의 플러그인 스킬은 `modules/` 도 바로 import 하고 복사본을 두지 않는다. `scripts/team-export/exported-imports.spec.ts` 가 막는다 |

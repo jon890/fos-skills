@@ -9,6 +9,8 @@
 //     phase  차례 PR 의 단계 이름(TURN_PHASES)
 //     since  그 단계를 시작한 시각(ISO 8601 UTC)
 //     held   이번 실행에서 큐에서 뺀 PR 과 이유([{pr, reason}]). 이유는 STOP, CONFLICT, SKIP 줄의 본문이다. 옛 기록에 없으면 빈 목록이다
+//     waiting  GitHub API 한도가 풀리기를 기다리는 동안에만 있다. 이대로 큐가 끝나면 조용히 빠지는 PR 과 이유([{pr, reason}])다.
+//              끝난 큐의 기록을 읽을 때 held 에 합친다(finishedTurns). 도는 큐는 다시 판정하므로 held 로 알리지 않는다
 //     run    실행 당시 정리 인자(--sweep-arg --run)의 Run. 옛 기록과 Run 없이 띄운 큐에는 필드가 없다.
 //            읽는 쪽은 필드가 없으면 그 큐가 어느 Run 의 것인지 확인하지 못한 것으로 본다. 빈 문자열이나 설정 값으로 채우지 않는다
 //     verification  이 큐가 독립 검증 보류를 지키면 1 이다. 이 칸이 없는 옛 큐는 검증 기록을 보지 않고 머지한다
@@ -44,11 +46,12 @@ export const TURN_PHASES = {
   merge: "머지",
   after: "머지 뒤 정리",
   overtake: "앞지르기 확인",
+  limit: "GitHub 한도 대기",
   end: "끝",
 } as const
 
 export type Held = { pr: number; reason: string }
-export type QueueTurn = { pid: number; prs: number[]; pr: number | null; phase: string; since: string; held: Held[]; run?: string; verification?: 1 }
+export type QueueTurn = { pid: number; prs: number[]; pr: number | null; phase: string; since: string; held: Held[]; waiting?: Held[]; run?: string; verification?: 1 }
 
 export function turnDir(repo: string): string {
   return join(pathOf("state", repo), "queue-turn")
@@ -74,6 +77,9 @@ export function clearTurn(repo: string, pid: number): void {
   rmSync(turnFile(repo, pid), { force: true })
 }
 
+const heldRows = (raw: unknown): Held[] =>
+  Array.isArray(raw) ? raw.filter((h): h is Held => typeof h === "object" && h !== null && Number.isInteger((h as Held).pr) && typeof (h as Held).reason === "string") : []
+
 export function parseTurn(text: string): QueueTurn | null {
   let raw: unknown
   try {
@@ -85,8 +91,9 @@ export function parseTurn(text: string): QueueTurn | null {
   const row = raw as Record<string, unknown>
   if (!Number.isInteger(row.pid) || !Array.isArray(row.prs) || !row.prs.every((n) => Number.isInteger(n))) return null
   if (!(row.pr === null || Number.isInteger(row.pr)) || typeof row.phase !== "string" || typeof row.since !== "string") return null
-  const held = Array.isArray(row.held) ? row.held.filter((h): h is Held => typeof h === "object" && h !== null && Number.isInteger((h as Held).pr) && typeof (h as Held).reason === "string") : []
-  const turn: QueueTurn = { pid: row.pid as number, prs: row.prs as number[], pr: row.pr as number | null, phase: row.phase, since: row.since, held }
+  const turn: QueueTurn = { pid: row.pid as number, prs: row.prs as number[], pr: row.pr as number | null, phase: row.phase, since: row.since, held: heldRows(row.held) }
+  const waiting = heldRows(row.waiting)
+  if (waiting.length > 0) turn.waiting = waiting
   if (typeof row.run === "string" && row.run) turn.run = row.run
   if (row.verification === 1) turn.verification = 1
   return turn
@@ -96,6 +103,12 @@ export function parseTurn(text: string): QueueTurn | null {
 // 폴더가 없거나 읽지 못하는 파일, 형식이 틀린 파일, 머지 큐가 아닌 pid 의 파일은 넘어간다. 지우지 않는다
 export function readTurns(repo: string, isQueue: (pid: number) => boolean): QueueTurn[] {
   return allTurns(repo).filter((turn) => isQueue(turn.pid))
+}
+
+// 한도를 기다리다 끝난 큐가 판정하지 못한 PR 도 뺀 PR 로 읽는다. 이미 이유가 있는 PR 은 그 이유를 둔다
+function withWaiting(turn: QueueTurn): QueueTurn {
+  const cut = (turn.waiting ?? []).filter(({ pr }) => !turn.held.some((held) => held.pr === pr))
+  return { ...turn, held: [...turn.held, ...cut] }
 }
 
 // 끝난 머지 큐의 차례 기록(pid 가 머지 큐가 아니다). 형식이 틀린 파일은 file 만 있고 turn 이 null 이다. 지우는 것은 부르는 쪽이다
@@ -117,7 +130,7 @@ export function finishedTurns(repo: string, isQueue: (pid: number) => boolean): 
       continue
     }
     const turn = parseTurn(text)
-    found.push({ file, turn: turn && `${turn.pid}.json` === name ? turn : null })
+    found.push({ file, turn: turn && `${turn.pid}.json` === name ? withWaiting(turn) : null })
   }
   return found
 }

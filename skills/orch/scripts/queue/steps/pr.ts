@@ -114,6 +114,7 @@ export function turn(stepContext: StepContext, state: StepState, phase: string, 
     const turn: QueueTurn = { pid: process.pid, prs: state.remaining, pr, phase, since: new Date().toISOString(), held: state.heldReasons, verification: 1 }
     const run = sweepRun(state.o.sweepArgs)
     if (run) turn.run = run
+    if (state.waiting.length > 0) turn.waiting = state.waiting
     if (state.turnPath) writeTurnAt(state.turnPath, turn)
     else state.turnPath = writeTurn(state.repoDir, turn)
   } catch (e) {

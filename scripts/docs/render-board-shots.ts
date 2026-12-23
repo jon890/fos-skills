@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+// 문서의 /board 사진 두 장을 이 작업 트리의 보드로 다시 찍는다. docs/images/board.png 와 extensions/work-board/working-indicator.png 다.
+// 임시 폴더의 예시 저장소에서 실제 Claude Code 를 띄운다. 실제 홈 폴더, API 키, Orca, GitHub 는 쓰지 않는다. 두 장면을 동시에 띄운다.
+//
+// 필요한 것: claude, python3(가상 터미널), npm(xterm.js 를 임시 폴더에 받는다), Chrome, D2Coding 글꼴. CI 에서는 돌리지 않는다.
+// 사용: node scripts/docs/render-board-shots.ts [--out 폴더] [--cols 칸] [--claude 경로] [--chrome 경로]
+//   --out     사진을 문서 자리 대신 이 폴더에 board.png, working-indicator.png 로 쓰고 화면 글자를 같은 이름의 .txt 로 남긴다
+//   --cols    터미널 칸 수(기본 174). 좁은 창을 볼 때 줄인다. 문서 사진이 바뀌지 않게 --out 과 함께만 받는다
+//   --claude  claude 실행 파일(기본은 PATH 의 claude)
+//   --chrome  Chrome 실행 파일(기본은 macOS 의 Google Chrome)
+// 출력: 쓴 사진의 경로를 한 줄에 하나씩.
+// 종료 코드: 0 찍었다, 1 찍지 못했다(이유는 stderr. 이미 있던 사진은 그 장면을 다 그린 뒤에만 바뀐다), 2 사용법 오류
+
+import { accessSync, constants, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, delimiter, join, relative, resolve } from "node:path"
+import { parseArgs } from "node:util"
+import { isMain } from "../../modules/kit/is-main.ts"
+import { capture } from "./board-shot/capture.ts"
+import type { Scene } from "./board-shot/demo.ts"
+import { draw, fetchXterm } from "./board-shot/draw.ts"
+
+const ROOT = join(import.meta.dirname, "..", "..")
+const USAGE = "usage: render-board-shots.ts [-h] [--out DIR] [--cols N] [--claude CLAUDE] [--chrome CHROME]"
+const COLS = 174
+const ROWS = 90
+const SHOTS: { scene: Scene; path: string }[] = [
+  { scene: "overview", path: "docs/images/board.png" },
+  { scene: "progress", path: "extensions/work-board/working-indicator.png" },
+]
+
+function executable(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function main(argv: string[]): Promise<number> {
+  const usageError = (message: string) => {
+    process.stderr.write(`${USAGE}\nrender-board-shots.ts: error: ${message}\n`)
+    return 2
+  }
+  let values
+  try {
+    ;({ values } = parseArgs({
+      args: argv,
+      options: {
+        help: { type: "boolean", short: "h" },
+        out: { type: "string" },
+        cols: { type: "string" },
+        claude: { type: "string" },
+        chrome: { type: "string", default: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" },
+      },
+      allowPositionals: false,
+    }))
+  } catch (error) {
+    return usageError((error as Error).message)
+  }
+  if (values.help) {
+    process.stdout.write(`${USAGE}\n\n문서의 /board 사진을 다시 찍는다. 자세한 것은 이 파일의 머리 주석에 있다.\n`)
+    return 0
+  }
+  const cols = Number(values.cols ?? COLS)
+  if (!Number.isInteger(cols) || cols < 100) return usageError("--cols 는 100 이상의 정수다. 더 좁으면 창이 대화 옆에 붙지 않는다")
+  if (values.cols !== undefined && !values.out) return usageError("--cols 는 --out 과 함께 준다")
+  const claude =
+    values.claude ??
+    (process.env.PATH ?? "")
+      .split(delimiter)
+      .map((dir) => join(dir, "claude"))
+      .find(executable)
+  if (!claude || !executable(claude)) return usageError("claude 실행 파일을 찾지 못했다. --claude 로 준다")
+  if (!executable(values.chrome)) return usageError("Chrome 을 찾지 못했다. --chrome 으로 준다")
+
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "board-shots-")))
+  try {
+    fetchXterm(join(base, "vendor"))
+    if (values.out) mkdirSync(values.out, { recursive: true })
+    const size = { cols, rows: ROWS }
+    // 한쪽이 실패해도 다른 쪽이 끝나기를 기다린다. 먼저 나가면 쓰는 중인 임시 폴더를 지우게 된다
+    const results = await Promise.allSettled(
+      SHOTS.map(async ({ scene, path }) => {
+        const ansi = await capture(base, scene, ROOT, realpathSync(claude), size)
+        const output = values.out ? resolve(values.out, basename(path)) : join(ROOT, path)
+        const text = await draw(base, scene, ansi, size, values.chrome, output)
+        if (values.out) writeFileSync(output.replace(/\.png$/, ".txt"), `${text}\n`)
+        process.stdout.write(`${values.out ? output : relative(ROOT, output)}\n`)
+      }),
+    )
+    const failed = results.find((result) => result.status === "rejected")
+    if (failed) throw failed.reason
+    return 0
+  } catch (error) {
+    process.stderr.write(`render-board-shots: ${(error as Error).message}\n`)
+    return 1
+  } finally {
+    rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+  }
+}
+
+if (isMain(import.meta.url, import.meta.main)) process.exitCode = await main(process.argv.slice(2))

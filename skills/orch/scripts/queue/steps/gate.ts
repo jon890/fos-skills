@@ -35,6 +35,7 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
     judgedBase: null,
     hookMergedHead: null,
     followedHead: null,
+    pushedHead: null,
     followed: 0,
     ov: [],
     title: null,
@@ -155,8 +156,10 @@ export function gateConflict(state: StepState): GateReason {
 export async function baseChanged(stepContext: StepContext, state: StepState): Promise<boolean> {
   const { n } = state.p
   let fresh: { isDraft?: unknown; baseRefName?: unknown } | null = null
+  // 조회는 try 밖에 둔다. 한도 예외를 조회 실패로 바꾸면 기다리지 않고 PR 을 뺀다
+  const raw = await field(stepContext, state, n, "isDraft,baseRefName", ".")
   try {
-    fresh = JSON.parse(await field(stepContext, state, n, "isDraft,baseRefName", "."))
+    fresh = JSON.parse(raw)
   } catch {
     /* 조회 실패는 아래에서 처리한다 */
   }

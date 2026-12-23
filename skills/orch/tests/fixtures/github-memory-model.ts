@@ -2,11 +2,11 @@
 // 실패는 failNext 로 꾸민다. 꾸민 실패의 뒤처리는 gh() 의 ghDirect 와 같다.
 //   - 틱에 연결 실패가 표시돼 있으면 실행 없이 건너뛴다(skipped).
 //   - 결과를 틱에 알린다(recordGhNetworkResult). 연결 실패면 다음 호출부터 건너뛴다.
-//   - 머지 전 검사(withGhRetryableErrors) 안이면 연결 실패는 GhOffline, 한도는 GhRateLimit 으로 던진다.
+//   - 머지 전 검사(withGhRetryableErrors) 안이면 연결 실패는 GhOffline, 한도는 GhRateLimit 으로 던진다. 머지 큐(withGhRateLimitErrors) 안이면 한도만 던진다.
 // 응답 캐시는 흉내 내지 않는다. 실패 값의 command 는 gh 구현이 부를 명령줄(ghArgv)이다.
 // 테스트만 이 파일을 import 한다(tests/structure/github-port-static.spec.ts 가 본다).
 
-import { GH_TICK_SKIPPED, ghResource, ghRetryable, GhOffline, throwOnGhRateLimit } from '../../scripts/lib/github/gh-call.ts'
+import { GH_TICK_SKIPPED, ghRateLimitOnly, ghResource, ghRetryable, GhOffline, throwOnGhRateLimit } from '../../scripts/lib/github/gh-call.ts'
 import { ghTickOffline, ghTransportFailed, recordGhNetworkResult } from '../../scripts/lib/github/gh-tick.ts'
 import type { RunResult } from '../../scripts/lib/proc.ts'
 import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
@@ -179,8 +179,8 @@ export class MemoryGitHub implements GitHub {
     const result = failure ? failedResult(failure) : { code: 0, stdout: '', stderr: '', timedOut: false }
     recordGhNetworkResult(result, host)
     if (!failure) return null
-    if (ghRetryable()) {
-      if (ghTransportFailed(result)) throw new GhOffline()
+    if (ghRetryable() || ghRateLimitOnly()) {
+      if (ghRetryable() && ghTransportFailed(result)) throw new GhOffline()
       throwOnGhRateLimit(result, host, failure.kind === 'rateLimit' && failure.resource ? failure.resource : ghResource(call.args))
     }
     return { kind: result.timedOut ? 'timeout' : 'exit', code: result.code, stdout: result.stdout, stderr: result.stderr, command }

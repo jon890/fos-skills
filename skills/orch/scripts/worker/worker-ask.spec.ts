@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, test } from "node:test"
 import { main } from "./worker-ask.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
+import { readOrcaArgs } from "../../tests/fixtures/orca-args.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
@@ -25,6 +26,9 @@ const ORCA = "orca-fake"
 function orcaFake(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
   if (argv[0] !== ORCA) return repoGit(refuse)(argv, opts)
   const args = argv.slice(1)
+  received.push(args)
+  const { refusal } = readOrcaArgs(args)
+  if ((args[1] === "ask" || args[1] === "send") && refusal) return done(1, `${refusal}\n`)
   log.push(
     ...args
       .map((a) => `[${a}]`)
@@ -53,12 +57,15 @@ const DECISION = "결정: 저장 형식을 바꿀까요\n배경: 마이그레이
 
 let tmp: string
 let log: string[]
+// 가짜 orca 가 받은 인자 배열. 여러 줄 질문을 원문 그대로 비교한다
+let received: string[][]
 let counts: { ask: number; check: number }
 let env: Record<string, string | undefined>
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "worker-ask-")))
   log = []
+  received = []
   counts = { ask: 0, check: 0 }
 })
 afterEach(() => rmSync(tmp, { recursive: true, force: true }))
@@ -116,6 +123,43 @@ function firstLine(text: string): string {
   return text.split("\n")[0]
 }
 
+describe("`-` 로 시작하는 질문", () => {
+  const sentBy = (action: string) => readOrcaArgs(received.find((args) => args[1] === action)!).flags
+
+  for (const question of ["--long 을 기본으로 할까\n둘째 줄", "-x 를 켤까"]) {
+    test(`질문이 ${JSON.stringify(question.split(" ")[0])} 로 시작해도 ask 에 질문과 선택지가 원문 그대로 간다`, async () => {
+      fake('{"result":{"messageId":"m1"}}', 0)
+      const r = await ask("--from", "term_w", "--question", question, "--options", "--on,--off")
+      assert.equal(r.code, 0, r.stderr)
+      assert.equal(sentBy("ask").get("question"), question)
+      assert.equal(sentBy("ask").get("options"), "--on,--off")
+    })
+
+    test(`${JSON.stringify(question.split(" ")[0])} 로 시작하는 질문을 Run 메일함으로 대신 보내도 본문이 원문 그대로 간다`, async () => {
+      fake('{"ok":false,"error":{"code":"dispatch_inactive","message":"ended"}}', 1)
+      const r = await ask("--from", "term_w", "--question", question)
+      assert.equal(r.code, 3, r.stderr)
+      assert.equal(sentBy("send").get("body"), question)
+    })
+  }
+
+  test("대신 보내기까지 실패하면 Orca 가 낸 오류 코드를 마지막 줄에 보인다(짧은 출력 포함)", async () => {
+    fake('{"ok":false,"error":{"code":"dispatch_inactive","message":"ended"}}', 1, { sendRc: 1 })
+    env.FAKE_SEND_OUT = '{"ok":false,"error":{"code":"run_not_found","message":"Run run_x was not found."}}'
+    env.ORCH_OUTPUT = "short"
+    const r = await ask("--from", "term_w", "--question", "이대로 갈까")
+    assert.equal(r.code, 2, r.stderr)
+    assert.equal(r.stderr.trim().split("\n").at(-1), "worker-ask: 대신 보내기도 실패했다: run_not_found: Run run_x was not found.")
+  })
+
+  test("ask 가 거절되면 Orca 가 낸 이유를 함께 보인다", async () => {
+    fake('{"ok":false,"error":{"code":"invalid_argument","message":"Question is too long."}}', 1)
+    const r = await ask("--from", "term_w", "--question", "이대로 갈까")
+    assert.equal(r.code, 2, r.stderr)
+    assert.match(r.stderr, /ask 가 invalid_argument 로 실패했다.*Question is too long\./)
+  })
+})
+
 describe("묻고 답 받기", () => {
   test("답이 첫 줄 answer: 이고 그 뒤에 ask 출력이 온다", async () => {
     fake('{"result":{"answer":"그렇게 한다","messageId":"m1"}}', 0)
@@ -142,7 +186,7 @@ describe("묻고 답 받기", () => {
     fake('{"result":{"answer":"x"}}', 0)
     const r = await ask("--from", "term_w", "--question", "-x 를 켤까")
     assert.equal(r.code, 0, r.stderr)
-    assert.ok(r.calls[1].includes("[--question][-x 를 켤까]"), r.calls[1])
+    assert.ok(r.calls[1].includes("[--question=-x 를 켤까]"), r.calls[1])
   })
 
   test("--decision 이 없는 짧은 질문은 형식 없이 묻는다", async () => {

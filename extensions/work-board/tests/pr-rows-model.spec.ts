@@ -12,6 +12,7 @@ import {
   pickRow,
   stagePart,
   reconcileRows,
+  rowPaneText,
   rowText,
   rowViews,
   rowsItemDone,
@@ -51,6 +52,20 @@ test("PR 줄 글은 PR 번호, 이름, 실제 PR, 상태 순이고 기다림이 
   )
   // 표에서 빠진 줄은 머리 없이 옛 이름으로 보인다
   assert.equal(rowText(row({ number: null, was: 2, prs: [{ repo: "", number: 102 }], status: "리뷰 대기" })), "저장 #102 · 리뷰 대기")
+})
+
+test("보드 창의 줄은 사용자 결정 대기 상태를 보일 때 같은 뜻의 기다림을 빼고, 저장한 값과 보드 명령의 글은 그대로 둔다", () => {
+  const waiting = row({ status: "사용자 결정 대기", wait: "사용자 결정", decision: true })
+  assert.equal(rowPaneText(waiting), "PR1 저장 · 사용자 결정 대기")
+  assert.equal(rowText(waiting), "PR1 저장 · 사용자 결정 대기 · 기다림: 사용자 결정")
+  assert.equal(waiting.wait, "사용자 결정")
+  // 다른 것을 기다린다고 적었으면 남긴다
+  assert.equal(rowPaneText({ ...waiting, "wait-note": "기획 답" }), "PR1 저장 · 사용자 결정 대기 · 기다림: 기획 답")
+  // 진행 문구가 상태를 대신하면 기다림이 유일한 안내라 남기고, 상태가 괄호로 붙으면 뺀다
+  assert.equal(rowPaneText({ ...waiting, progress: { text: "문구 작성 중", status: "사용자 결정 대기" } }), "PR1 저장 · 문구 작성 중 · 기다림: 사용자 결정")
+  assert.equal(rowPaneText({ ...waiting, progress: { text: "문구 작성 중", status: "작업 중" } }), "PR1 저장 · 문구 작성 중 (사용자 결정 대기)")
+  // 다른 상태의 기다림은 그대로다
+  assert.equal(rowPaneText(row({ status: "차례 전", wait: "PR1 머지", number: 2 })), "PR2 저장 · 차례 전 · 기다림: PR1 머지")
 })
 
 test("진행 문구가 있으면 자동 상태 대신 보이고, 적은 뒤 상태가 바뀌면 지금 상태가 괄호로 붙으며, 적은 기다림이 기본 기다림을 덮는다", () => {

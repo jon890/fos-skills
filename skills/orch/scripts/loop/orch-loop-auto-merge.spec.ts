@@ -675,6 +675,28 @@ describe("걸지 못하고 끝난 큐", () => {
   })
 })
 
+// 큐는 GitHub API 한도에 걸리면 풀릴 때까지 기다린다. 그 사이 큐가 끝나면 판정하지 못한 PR 이 `이미 건 HEAD` 로 남는다
+describe("한도를 기다리다 끝난 큐", () => {
+  const wait = "09:00 API-WAIT 2 GitHub API 한도(graphql)로 머지 조건을 조회하지 못했다. 12-23 09:20 까지 기다린다(1/3)"
+
+  test("기다리다 끝난 큐가 판정하지 못한 PR 은 같은 HEAD 로 다시 걸고, 그 전에 이유를 내고 뺀 PR 은 다시 걸지 않는다", async () => {
+    spec("specs", "spec-a.md", ["feat-1", "feat-2", "feat-3"])
+    github([pr(1), pr(2), pr(3)])
+    await once({ queueOutput: `STOP 1 미해결 리뷰 스레드 1개\n${wait}` })
+    assert.deepEqual(queued(), queueArgs("1", "2", "3"))
+    await once()
+    assert.deepEqual(queued(2), queueArgs("2", "3"))
+  })
+
+  test("다 기다려 다시 판정한 뒤 뺀 PR 은 다시 걸지 않는다", async () => {
+    github([pr(1)])
+    await once({ queueOutput: `${wait.replace("WAIT 2", "WAIT 1")}\n09:20 API-RESUME 1 처음부터 다시 판정한다\nSTOP 1 실패한 체크\nQUEUE-HELD 1` })
+    queued()
+    await once()
+    assert.equal(queues.length, 1)
+  })
+})
+
 describe("큐가 도는 동안", () => {
   test("루프가 건 큐가 아직 돌면 HEAD 가 바뀌어도 걸지 않고 AUTO-MERGE-END 도 없다", async () => {
     // 두 번째 틱까지 큐가 실행 중인 프로세스 목록을 돌려준다

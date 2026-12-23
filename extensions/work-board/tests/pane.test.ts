@@ -210,7 +210,7 @@ test("접힌 보기는 제목 줄, 담당·PR 줄, 지금 단계 줄, worker 줄
   expect(await lines(ui, "a")).toBe(5)
   const now = stepParts(await ui.find({ type: "Box", key: "steps" }))
   expect(now.markText).toBe("▶")
-  expect(now.bodyText).toBe("2. 리뷰  ✓\u00a01개  ·  남은\u00a0단계\u00a01개")
+  expect(now.bodyText).toBe("2. 리뷰  끝낸\u00a0단계\u00a01개  ·  남은\u00a0단계\u00a01개")
   expect((now.body.children as Drawn[])[0].props.bold).toBe(true)
   expect(await ui.find({ type: "Text", text: /구현/ })).toBeUndefined()
   expect(await ui.find({ type: "Text", text: /참고: 머지 뒤 갱신/ })).toBeUndefined()
@@ -1040,7 +1040,7 @@ test("workers 칸이 없는 옛 항목은 지금 그림과 같고 worker 가 없
   await ui.unmount()
 })
 
-// 접힌 보기의 요약 줄(「✓ n개」, 「남은 단계 n개」, 「✓ 끝난 worker N」)은 항목별로 펼치고 접는 단추다 (board-summary-toggle)
+// 접힌 보기의 요약 줄(「끝낸 단계 n개」, 「남은 단계 n개」, 「✓ 끝난 worker N」)은 항목별로 펼치고 접는 단추다 (board-summary-toggle)
 const FOLD_ROWS = [
   row(),
   row({ role: "follow", worktree: "wf", dispatch: "d3", status: "done", at: "2026-11-13T03:00:00Z", endedAt: "2026-11-13T03:30:00Z" }),
@@ -1068,17 +1068,17 @@ test("요약 줄은 단추이고 누른 항목의 그 목록만 펼쳐진다 (RE
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   expect((await folds(ui)).sort()).toEqual(["fold-a-done", "fold-a-todo", "fold-a-workers", "fold-b-done", "fold-b-todo", "fold-b-workers", "fold-w-done", "fold-w-todo"])
   const closed = await foldTexts(ui, "a")
-  expect(closed).toEqual(["steps:▶3. 리뷰  ✓\u00a02개  ·  남은\u00a0단계\u00a02개", "wd:✓ 끝난 worker 2"])
+  expect(closed).toEqual(["steps:▶3. 리뷰  끝낸\u00a0단계\u00a02개  ·  남은\u00a0단계\u00a02개", "wd:✓ 끝난 worker 2"])
 
   // 남은 단계: 지금 단계 줄 아래에 번호 있는 줄만 적힌 순서대로 끼운다. 참고 줄은 없다. 끝낸 단계는 접힌 채다
   await ui.press({ key: "fold-a-todo" })
-  expect(await foldTexts(ui, "a")).toEqual(["steps:▶3. 리뷰  ✓\u00a02개  ·  남은\u00a0단계\u00a02개\u00a0접기", "ft-0: 4. 머지", "ft-1: 5. 배포", "wd:✓ 끝난 worker 2"])
+  expect(await foldTexts(ui, "a")).toEqual(["steps:▶3. 리뷰  끝낸\u00a0단계\u00a02개  ·  남은\u00a0단계\u00a02개\u00a0접기", "ft-0: 4. 머지", "ft-1: 5. 배포", "wd:✓ 끝난 worker 2"])
   // 참고 줄은 목록을 펼친 항목에서만 보인다
   expect(await ui.find({ type: "Text", text: /참고: 메모/ })).toBeTruthy()
   expect((await foldTexts(ui, "b")).some((line) => /참고/.test(line))).toBe(false)
   // 다른 항목과 같은 항목의 다른 목록은 그대로다
   expect(await foldTexts(ui, "b")).toEqual(closed)
-  expect(await foldTexts(ui, "w")).toEqual(["steps:▶3. 리뷰  ✓\u00a02개  ·  남은\u00a0단계\u00a02개"])
+  expect(await foldTexts(ui, "w")).toEqual(["steps:▶3. 리뷰  끝낸\u00a0단계\u00a02개  ·  남은\u00a0단계\u00a02개"])
 
   // 끝낸 단계: 지금 단계 줄 위에 끼우고 취소선과 흐림을 쓴다
   await ui.press({ key: "fold-a-done" })
@@ -1094,11 +1094,11 @@ test("펼친 단추를 다시 누르면 접히고, 펼친 글에 「접기」 �
   await start($, on, liveWorkers, FOLD_BOARD())
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   const label = async (key) => textOf((await ui.find({ type: "Button", key })) as Drawn)
-  expect(await label("fold-a-done")).toBe("✓\u00a02개")
+  expect(await label("fold-a-done")).toBe("끝낸\u00a0단계\u00a02개")
   await ui.press({ key: "fold-a-done" })
-  expect(await label("fold-a-done")).toBe("✓\u00a02개\u00a0접기")
+  expect(await label("fold-a-done")).toBe("끝낸\u00a0단계\u00a02개\u00a0접기")
   await ui.press({ key: "fold-a-done" })
-  expect(await label("fold-a-done")).toBe("✓\u00a02개")
+  expect(await label("fold-a-done")).toBe("끝낸\u00a0단계\u00a02개")
   expect((await foldTexts(ui, "a")).map((line) => line.split(":")[0])).toEqual(["steps", "wd"])
   await ui.unmount()
 })
@@ -1129,7 +1129,35 @@ test("줄이 없는 요약은 단추가 아니고, 단계가 없는 항목에는
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   expect(await folds(ui)).toEqual([])
   // 요약 수는 progress 값에서 나므로 글은 그대로 보인다
-  expect(await ui.find({ type: "Text", text: /✓.7개/ })).toBeTruthy()
+  expect(await ui.find({ type: "Text", text: /끝낸.단계.7개/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test("지금 단계가 없으면 끝낸 단계 수가 ✓ 를 붙이고 다른 줄의 표시와 같은 열에서 시작하며, 눌러 펼칠 수 있다", async ($, on) => {
+  await start(
+    $,
+    on,
+    liveWorkers,
+    WORKER_BOARD([
+      {
+        id: "a",
+        title: "끝난 단계만",
+        status: "doing",
+        details: [
+          { text: "1. 구현", done: true },
+          { text: "2. 설계", done: true },
+        ],
+      },
+    ]),
+  )
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  const steps = await ui.find({ type: "Box", key: "steps" })
+  expect(steps.props.paddingLeft).toBe(2)
+  expect(textOf(steps as Drawn)).toBe("✓\u00a0끝낸\u00a0단계\u00a02개")
+  await ui.press({ key: "fold-a-done" })
+  expect((await foldTexts(ui, "a")).map((line) => line.split(":")[0])).toEqual(["fd-0", "fd-1", "steps"])
+  // 펼친 줄의 ✓ 도 같은 여백에서 시작한다
+  expect((await ui.find({ type: "Box", key: "fd-0" })).props.paddingLeft).toBe(2)
   await ui.unmount()
 })
 
@@ -1145,7 +1173,7 @@ test("완료 항목과 결정 항목에는 요약 단추가 없고, 완료 칸�
   )
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   expect(await folds(ui)).toEqual([])
-  expect(await foldTexts(ui, "q")).toEqual(["steps:▶3. 리뷰  ✓\u00a02개  ·  남은\u00a0단계\u00a02개", "wd:✓ 끝난 worker 2"])
+  expect(await foldTexts(ui, "q")).toEqual(["steps:▶3. 리뷰  끝낸\u00a0단계\u00a02개  ·  남은\u00a0단계\u00a02개", "wd:✓ 끝난 worker 2"])
   await pressDrawn(ui, "done-open")
   expect(await folds(ui)).toEqual([])
   await ui.unmount()

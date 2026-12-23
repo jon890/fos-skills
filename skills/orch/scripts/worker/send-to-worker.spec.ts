@@ -32,6 +32,7 @@ import { verificationState } from "../core/verification.ts"
 import type { VerificationEvent } from "../core/verification.ts"
 import { cliMain, sendToWorker, withInherit } from "./send-to-worker.ts"
 import { splitNext } from "../lib/help/next.ts"
+import { readOrcaArgs } from "../../tests/fixtures/orca-args.ts"
 // 다시 띄우라는 안내 줄이 가리키는 명령. 실행 규칙의 꼴이다
 const LAUNCH_HINT = `node --disable-warning=ExperimentalWarning ${fileURLToPath(new URL("./launch-worker.ts", import.meta.url))}`
 
@@ -126,6 +127,8 @@ let tmp: string
 let stateFile: string
 let log: string
 let launch: string
+// 가짜 orca 가 받은 인자 배열. 보낸 본문을 원문 그대로 비교한다
+let received: string[][]
 // 호출 동안 지금 환경 위에 덮는 값. 값이 undefined 인 키는 지운다
 let env: Record<string, string | undefined>
 
@@ -146,6 +149,7 @@ beforeEach(() => {
   launchFake = LAUNCH_RECORDER
   hookFake = null
   direct = []
+  received = []
   env = {
     HOME: tmp,
     ORCA: join(binDir, "orca"),
@@ -225,7 +229,13 @@ type Result = { code: number; stdout: string; stderr: string }
 // 가짜 orca 는 이 프로세스에서 평가하고, launch-worker 는 launchFake 가 받는다.
 // git 은 저장소 위치만 답한다(tests/helpers/repo-git.ts). 작업 폴더와 dispatch 의 워크트리(/w/feat)는 저장소 밖이다. 그 밖의 명령은 거절로 남긴다
 function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
-  if (argv[0] === env.ORCA) return evalNodeBin(argv, { cwd: opts.cwd, env: opts.env })
+  if (argv[0] === env.ORCA) {
+    received.push(argv.slice(1))
+    const args = argv.slice(1)
+    const { refusal } = readOrcaArgs(args)
+    if ((args[1] === "send" || args[1] === "reply") && refusal) return { code: 1, stdout: `${refusal}\n`, stderr: "", timedOut: false }
+    return evalNodeBin(argv, { cwd: opts.cwd, env: opts.env })
+  }
   if (argv[1] === launch) {
     const done = launchFake(argv.slice(2), { ...process.env, ...opts.env })
     return { ...done, stderr: "", timedOut: false }
@@ -292,6 +302,29 @@ async function sendCalledIn(cwd: string | undefined, short: boolean, ...args: st
   assert.equal(result!.timedOut, false)
   return { code: result!.code, stdout: result!.stdout, stderr: result!.stderr }
 }
+
+describe("`-` 로 시작하는 본문", () => {
+  const sentBy = (action: string) => readOrcaArgs(received.find((args) => args[0] === "orchestration" && args[1] === action)!).flags
+
+  for (const body of ["--long 은 긴 출력이다\n둘째 줄", "-x 를 켠다"]) {
+    const head = JSON.stringify(body.split(" ")[0])
+
+    test(`${head} 로 시작하는 새 지시가 원문 그대로 간다`, async () => {
+      state({ dispatches: worker("running"), terminals: [] })
+      const r = await send(`--body=${body}`, "--no-reply")
+      assert.equal(r.code, 0, both(r))
+      assert.ok(sentBy("send").get("body")!.startsWith(`${body}\n\n${TURN}`), sentBy("send").get("body"))
+      assert.equal(sentBy("send").get("subject"), body.split("\n")[0])
+    })
+
+    test(`${head} 로 시작하는 질문의 답이 원문 그대로 간다`, async () => {
+      state({ dispatches: worker("running"), terminals: [] })
+      const r = await send("--body", body, "--reply-to", "m_q")
+      assert.equal(r.code, 0, both(r))
+      assert.ok(sentBy("reply").get("body")!.startsWith(`${body}\n\n${TURN}`), sentBy("reply").get("body"))
+    })
+  }
+})
 
 // 예전에는 다른 스크립트가 send-to-worker 를 자식 프로세스로 띄웠다. 지금은 함수로 부른다. 같은 상태에서 두 길의 종료 코드와 출력이 같아야 한다
 describe("함수로 부르기", () => {
@@ -735,7 +768,7 @@ describe("살아 있는 dispatch", () => {
     state({ dispatches: worker("dispatched") })
     const r = await send("--body", "- 첫 항목", "--reply-to", "m_given")
     assert.equal(r.code, 0, both(r))
-    assert.deepEqual(lines("orca orchestration reply"), ["orca orchestration reply --id m_given --body - 첫 항목 --run run_x --from run:run_x"])
+    assert.deepEqual(lines("orca orchestration reply"), ["orca orchestration reply --id m_given --body=- 첫 항목 --run run_x --from run:run_x"])
   })
 
   test("worker 가 보낸 메시지가 없으면 reply 없이 새 메시지로 보내고 깨운다", async () => {
