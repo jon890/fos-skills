@@ -49,30 +49,3 @@
 ## 도메인 규칙 변경
 
 도메인 규칙 변경 없음: 상태 파일의 자리는 orch 의 데이터 문서가 원본이다.
-
-## 설계로 넘길 것
-
-파일별 새 위치다. 잠금 파일(`<파일>.lock`)과 `.1` 로 돌린 로그는 원래 파일을 따라간다.
-
-- `loop/`: `loop.json`, `loop.lock`, `loop-runs/`, `loop-runs.lock`, `loop.log`, `handover.err`, `takeover.json`, `takeover.lock`, `main-open.json`, `main-open.lock`, `run-rebind.lock`, `movement.json`, `hooks/`, `hooks.jsonl`, `config-reference.json`
-- `workers/`: `launched-workers/`, `resume/`, `relaunch-hold/`, `relaunch-lock/`, `work-assignments.json`, `work-assignments.lock`, `continue-stops.json`, `stall-retries.json`, `verify-worktrees/`
-- `merge/`: `merge-queue.lock`, `queue-turn/`, `queue-join/`, `auto-merge.json`, `auto-merge/`, `bot-prs.json`, `bot-prs/`, `external-prs.json`, `pr-claims/`, `finish-started/`, `finish-rerun/`, `merged-at/`, `merged-prs.json`, `gate-waits/`, `gate-activity/`, `bot-review-requests/`, `review-requests.json`, `review-outage.json`, `refresh.json`, `hook-update-limit.json`, `verifications/`, `verification-holds.json`, `migration-reservations.json`, `migration-reservations.lock`, `adr-reservations.json`
-- `notices/`: `merged-notified.json`, `notify-conflicts.json`, `queue-dropped.json`, `queue-stuck.json`, `board-stale-notified.json`, `test-times-notified.json`, `approval-expired.json`, `finish-missing.json`, `questions-seen.json`, `questions-closed.json`, `notice-digest/`, `done-seen/`, `unanswered/`, `decision-pending/`, `address-notice.json`, `takeover-notice.json`, `wait-important-lost.json`
-- `board/`: `approvals.json`, `board-follow.json`, `board-unmatched.json`, `board-checks.json`, `issues.json`, `task-links.json`, `fix-drafts.json`, `followups.json`, `requests/`, `handoffs/`, `relay/`, `distribute.json`
-- `notes/`: `night-log.json`, `night-log-hook/`, `knowledge.json`, `knowledge-harvest.json`, `compact/`, `feedback-board-cache.json`, `from-workers-moves.json`, `from-workers-moved`
-- `records/`: `launch-history.jsonl`, `routing-log.jsonl`, `routing-log.lock`, `routing-corrections.json`, `routing-closed.json`, `test-times.jsonl`, `test-times-skipped.json`, `remote-runs.jsonl`, `local-checks.jsonl`, `limit-cycles.json`, `limit-stops.jsonl`, `account-switches.jsonl`, `step-launches.jsonl`, `codex-token-factor.json`, `common-rules/`
-- `gh/`: 안의 배치를 그대로 옮긴다
-- 없앰(휴지통): 쓰는 코드가 없는 `review-fallback/`, `review-fallback.json`, `board-decisions.json`, `wait/`, `no-wait/`, 저장소의 `heavy-slot/`. `heavy-slot/` 은 루프가 아직 읽으므로 읽는 코드도 함께 지운다.
-- 없앰(내용을 넘겨받은 뒤 휴지통): `loop-events/`, `loop-events.jsonl`, `step-ready.json`. 어느 Run 의 것인지 몰라 넘겨받지 못한 알림이 남으면 옮기기를 미루지 않고 `unknown/` 으로 보내고 알린다.
-- 없앤 파일은 앞뒤 수 비교에서 빼고 목록을 결과에 따로 보인다. 되돌리는 명령은 휴지통의 파일을 되살리지 않는다.
-- 옛 버전 세션은 그 맥의 모든 저장소에서 찾는다. 다른 저장소의 세션도 요청과 승인을 이 저장소에 쓸 수 있어서다. 버전을 알 수 없는 세션은 옛 버전으로 본다. 그래서 옛 세션 하나가 그 맥의 옮기기를 모두 미룰 수 있다.
-- 세션이 아니라 머지 큐나 실패 때문에 24시간을 넘겨도 이유를 하루 한 번 알린다.
-- 상주 루프가 없는 저장소는 옛 배치로 계속 돌고, 루프를 켜면 옮긴다. 새 저장소도 옛 배치로 시작해 같은 조건에서 옮긴다.
-- 되돌리는 명령은 머지 큐, 마무리, 상주 루프가 돌고 있으면 거절하고 멈출 것을 알린다.
-- `remote-runs.jsonl` 은 `ORCH_DIR` 을 쓰는 저장소에서도 기본 `.orch` 에 쌓인다. 그 폴더도 같은 규칙으로 옮긴다.
-- 아직 옮기지 않은 저장소도 있으므로, 새 버전은 저장소마다 지금 배치를 확인하고 한 곳만 쓴다. 두 위치를 함께 읽어 합치지 않는다.
-- 상주 루프, 머지 큐, 마무리의 잠금은 옮기는 프로세스가 옛 위치에서 먼저 잡은 뒤 폴더째 옮긴다. 잡지 못하면 다음에 다시 시도한다.
-- 명령이 옛 배치를 확인한 직후 옮기기가 시작되면 옛 위치에 쓰지 못한다. 그 명령은 배치를 다시 확인해 새 위치에 쓴다.
-- 자동 머지와 봇 PR 기록에 적힌 로그의 절대경로는 옮길 때 새 경로로, 되돌릴 때 옛 경로로 바꾼다.
-- 새 버전의 명령도 상태 파일의 절대경로를 다른 프로세스에 넘긴 채 돌 수 있다. worker 를 이어 띄우는 중이면 옮기기와 되돌리기를 미룬다. 설계에서 경로를 넘기는 곳을 모두 찾아 같은 규칙을 적용하거나 새 위치에서 찾게 한다.
-- 다른 저장소의 보드를 함께 쓰는 저장소는 보드가 있는 저장소의 배치를 따라 승인 파일을 찾는다.
