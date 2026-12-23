@@ -105,7 +105,7 @@ export const NOTICE_NEXT: NextRule[] = [
   ],
   // 기능 단계와 PR 줄은 앞 단계가 머지돼 이미 허락된 다음 일이다. PR 줄(lib/advance/step-ready.ts 의 rowNotices)은 단계가 아니라 step 승인 카드도 만들 수 없다
   [
-    /^STEP-READY (\S+) ask \d+[.)]?\s+(?:\[ask\]\s*)?기능 (?:spec|technical-design|plan|implementation|verify|docs-consolidate)(?![\w-])/,
+    /^STEP-READY (\S+) ask \d+[.)]?\s+(?:\[ask\]\s*)?기능 (?:spec|technical-design|plan|implementation(?:\s+\d+\/\d+)?|verify|docs-consolidate)\s*(?:[:(（]|$)/,
     (m) => `기능 루프의 다음 단계다. 다시 묻지 않고 지시서의 board.id 에 ${m[1]}, loop.stages 에 이 단계(구현이면 뒤에 verify, 마지막 구현이면 docs-consolidate 까지)를 적어 바로 띄운다. ${ASK_ONLY}`,
   ],
   [
@@ -187,7 +187,11 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^HANDOFF-PULL-UNANSWERED /, ""],
   [/^RELAY-ANSWER \S+ \S+ worker 에게 전하지 못했다/, ""],
   [/^RELAY-ANSWER (\S+)/, (m) => `\`orch relay show ${m[1]}\` 의 답으로 이어 간다. worker 의 질문이면 다시 띄운 worker 에게 답을 보내고 \`orch relay show ${m[1]} --delivered\``],
-  [/^HANDOFF-RECEIVED \S+ (\S+)/, (m) => `\`orch paths specs\` 폴더의 spec-handoff-${m[1]} 지시서로 worker 를 띄운다. 없으면 이슈와 기준 브랜치의 스펙, 설계를 읽고 지시서를 써서 띄운다`],
+  [
+    /^HANDOFF-RECEIVED \S+ (\S+)/,
+    (m) =>
+      `\`orch paths specs\` 폴더의 spec-handoff-${m[1]}.md 로 worker 를 띄운다. 지시서가 여럿이면 spec-handoff-${m[1]}-1.md 부터다. 없으면 이슈와 기준 브랜치의 스펙, 설계를 읽고 지시서를 써서 띄운다`,
+  ],
   // 넘긴 쪽이 받는 줄은 본문이 할 일을 말한다
   [/^HANDOFF-RETURN-FAILED [\s\S]*가 되돌리지 못했다/, ""],
   [/^HANDOFF-RETURN-FAILED [\s\S]*비공개 낱말 목록이 없어/, "기다린다. 목록은 사람이 둔다"],

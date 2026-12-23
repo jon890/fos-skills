@@ -82,11 +82,11 @@ test("기능 루프의 다음 단계는 승인 카드를 올리지 않고 바로
     assert.doesNotMatch(next, /approval add/, step)
   }
   // 기능 단계 이름이 아닌 줄은 지금처럼 승인을 받는다
-  assert.match(noticeNext("STEP-READY", "item-a ask 5. [ask] 기능 공개") ?? "", /approval add/)
+  for (const step of ["기능 공개", "기능 verify 뒤 real 배포", "기능 spec 공개 승인"]) assert.match(noticeNext("STEP-READY", `item-a ask 5. [ask] ${step}`) ?? "", /approval add/, step)
 })
 
 test("넘겨받은 기능, 원격에서 온 답, 되돌림 실패는 이유마다 할 일을 준다", () => {
-  assert.match(noticeNext("HANDOFF-RECEIVED", "item-a h1") ?? "", /spec-handoff-h1 지시서로 worker 를 띄운다/)
+  assert.match(noticeNext("HANDOFF-RECEIVED", "item-a h1") ?? "", /spec-handoff-h1\.md 로 worker 를 띄운다.*spec-handoff-h1-1\.md 부터/)
   assert.match(noticeNext("RELAY-ANSWER", "h1-q1 item-a") ?? "", /orch relay show h1-q1 --delivered/)
   assert.equal(noticeNext("RELAY-ANSWER", "h1-q1 item-a worker 에게 전하지 못했다(종료 3). 코디네이터가 전한다") ?? "", "")
   const failed = (text: string) => noticeNext("HANDOFF-RETURN-FAILED", text) ?? ""

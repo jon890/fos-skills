@@ -19,7 +19,7 @@ import { startStageProblem } from "../../core/board-find.ts"
 import type { BoardItem } from "../../core/board-details.ts"
 import { prDecisionOf } from "./completion.ts"
 import { featureStagesOf } from "./spec.ts"
-import { readSpecFrontmatter } from "./spec-frontmatter.ts"
+import { readSpecFrontmatter, specOutputPaths } from "./spec-frontmatter.ts"
 import { advanceLines, featureStageOfLine, featureStageText, nextFeatureStage, parseFeatureStages, prlessStages, sameFeatureStage, unreadFeatureStageLine } from "../../core/feature-stages.ts"
 
 test("plan 은 설계와 구현 사이의 고를 수 있는 단계로 읽고, 설계 다음 차례는 여전히 구현이다", () => {
@@ -166,7 +166,8 @@ test("plan 지시서 틀은 칸을 채우면 형식 검사를 통과하고 PR �
   const values: Record<string, string> = { SPECS_DIR: "/abs/.orch/specs", 에이전트: "claude", effort: "medium" }
   const text = template.replace(/\{\{([^}]+)\}\}/g, (_, name: string) => values[name] ?? "run-cancel")
   const read = readSpecFrontmatter(text)
-  assert.equal(read.format, "frontmatter", JSON.stringify(read))
+  assert.ok(read.format === "frontmatter", JSON.stringify(read))
+  assert.deepEqual(specOutputPaths(read), [], "출력 위치를 적으면 orch spec lint 와 띄우기가 막는다")
   assert.equal(prDecisionOf(text).decision, "no-pr")
   assert.deepEqual(featureStagesOf(text), [{ name: "plan" }])
 })
