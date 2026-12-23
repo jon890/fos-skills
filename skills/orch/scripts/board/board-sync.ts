@@ -160,7 +160,7 @@ import { isObject } from "../core/json.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { transact } from "../../../../modules/work-board/store.ts"
 import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
-import { find, normalizeItem, type BoardOp, type Fields, type Item } from "../../../../modules/work-board/ops.ts"
+import { find, hasOpenNext, normalizeItem, type BoardOp, type Fields, type Item } from "../../../../modules/work-board/ops.ts"
 import { createHash } from "node:crypto"
 import { pathOf } from "../lib/paths.ts"
 import { pyStr } from "../lib/py.ts"
@@ -963,7 +963,7 @@ export function main(argv: string[]): number {
       if (stages && !feature) after.push(...prMergeOps(item, ownPrs()).filter((op) => lineProblem(op.text) === null))
       // 마일스톤 항목은 pr 칸의 PR 을 번호 순으로 모두 본다. 하나라도 상태를 읽지 못하면 이 항목은 이번 틱에 고치지 않는다
       const ownNumbers = ownPrs()
-      const numbers = stages || feature ? [...ownNumbers].sort((a, b) => Number(a) - Number(b)) : []
+      const numbers = stages || feature || absorbed ? [...ownNumbers].sort((a, b) => Number(a) - Number(b)) : []
       const states = new Map(numbers.map((one) => [one, stateFor(one)] as const))
       const reflectedNow = reflectedPrs(item)
       const pending = numbers.filter((one) => !reflectedNow.has(one) && states.get(one) === "MERGED")
@@ -976,6 +976,8 @@ export function main(argv: string[]): number {
       const unreadable = numbers.some((one) => states.get(one) === null)
       const openNumbers = numbers.filter((one) => states.get(one) === "OPEN")
       const merged = state === "MERGED"
+      // num 밖에 남은 PR. 열려 있거나 머지됐지만 아직 반영하지 않았다
+      const otherPrs = () => [...numbers.filter((one) => one !== num && !reflectedNow.has(one) && ["OPEN", "MERGED"].includes(states.get(one) ?? "")), ...foreignPending]
       details = old.filter((d) => !textOf(d).startsWith(LEGACY_AUTO))
       if (unreadable && numbers.length > 1) hold = true
       const unlinkedNotice = (one: string): void =>
@@ -1062,7 +1064,7 @@ export function main(argv: string[]): number {
         } else if (settings !== null) {
           // 같은 칸에 다른 열린(또는 머지됐지만 아직 반영하지 않은) PR 이 남았으면 마지막 PR 이 아니다. 판정 함수와 배포를 보지 않고 자기 묶음만 끝낸다.
           // 한 틱에 머지 하나만 반영한다. 반영 명령이 이 틱의 줄 지문을 쓰므로 둘을 한 번에 쓰면 뒤 명령이 거절된다
-          const remaining = [...numbers.filter((one) => one !== num && !reflectedNow.has(one) && ["OPEN", "MERGED"].includes(states.get(one) ?? "")), ...foreignPending]
+          const remaining = otherPrs()
           if (absorbed) {
             after.push(...absorbedMergeOps({ ...item, details }, steps, own, num, { doneAfter, remaining, kinds }))
             reflected = { pr: num, steps }
@@ -1121,18 +1123,27 @@ export function main(argv: string[]): number {
         if (!verdict?.retry) {
           const last = verdict?.last !== false
           const matched = mergePrSteps(steps, num)
-          finish = last && foreignPending.length === 0 && steps.every((step) => step.done || matched.includes(step.number))
+          // 합친 항목은 finish-pr 처럼 다른 PR 이 남았으면 닫지 않고 pr 칸에 둔다
+          const remaining = absorbed ? otherPrs() : []
+          finish = last && foreignPending.length === 0 && remaining.length === 0 && steps.every((step) => step.done || matched.includes(step.number))
           const note = verdict?.last === false ? noteLine(verdict.prs, verdict.specs) : null
           details = withNote(details, note)
           after.push(...matched.map((n) => stepOp(id, n)))
           if (finish) after.push(closeOp(id))
           else {
             const mergedPrs = [...new Set([...prNumbers(item["merged-pr"]), num])].join(", ")
-            after.push({ kind: "set", id, status: "doing", fields: { pr: "", "merged-pr": mergedPrs } })
+            after.push({ kind: "set", id, status: "doing", fields: { pr: remaining.join(", "), "merged-pr": mergedPrs } })
           }
           reflected = { pr: num, steps }
         }
-      } else if (item.status === "doing" && (!stages || absorbed) && state !== "OPEN" && (!num || state === "CLOSED") && foreignPending.length === 0) {
+      } else if (
+        item.status === "doing" &&
+        (!stages || absorbed) &&
+        state !== "OPEN" &&
+        (!num || state === "CLOSED") &&
+        foreignPending.length === 0 &&
+        !(absorbed && (hasOpenNext(item) || unreadable || otherPrs().length > 0))
+      ) {
         // 머리 주석의 「단계를 모두 끝낸 doing 항목」
         const worktree = typeof item.worktree === "string" ? item.worktree : ""
         const working = (worktree !== "" && !gone(worktree)) || (branch !== "" && liveBranches.has(branch)) || (feature && rows.some((row) => row.status === "working" && !gone(row.worktree)))

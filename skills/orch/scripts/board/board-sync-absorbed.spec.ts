@@ -87,3 +87,38 @@ test("stages 가 없는 합친 항목도 마지막 PR 판정 없이 그 PR 을 �
   assert.deepEqual(done(after.a), [false, true, true])
   assert.doesNotMatch(result.stdout, /마지막 PR 판정/)
 })
+
+test("stages 가 없는 합친 항목은 어느 PR 이 먼저 머지돼도 다른 PR 을 pr 칸에 남기고, 둘 다 끝나야 닫힌다", async () => {
+  const two = (): Json => ({
+    id: "a",
+    title: "합친 항목",
+    status: "doing",
+    absorbed: ["b"],
+    pr: "5, 7",
+    details: [step("1. PR #5 머지", false)],
+    workers: [5, 7].map((pr) => ({ worktree: `w${pr}`, branch: `f${pr}`, role: pr === 5 ? "impl" : "follow", status: "done", pr, at: "2026-12-24" })),
+  })
+  for (const [first, second] of [
+    ["5", "7"],
+    ["7", "5"],
+  ]) {
+    for (const key of Object.keys(states)) delete states[key]
+    states[first] = "MERGED"
+    states[second] = "OPEN"
+    const { board: after } = await sync([two()])
+    assert.equal(after.a.status, "doing", `${first} 먼저`)
+    assert.equal(String(after.a.pr), second)
+    assert.equal(String(after.a["merged-pr"]), first)
+    const still = await again()
+    assert.deepEqual([still.status, String(still.pr)], ["doing", second])
+    states[second] = "MERGED"
+    await again()
+    assert.equal((await again()).status, "done")
+  }
+})
+
+test("합친 항목은 단계를 모두 끝냈어도 번호 없는 다음 할 일이 남았으면 닫지 않는다", async () => {
+  const { stages: _stages, pr: _pr, ...plain } = merged({ details: [step("1. 문서", true)], next: [step("비용 확인", false)] })
+  const { board: after } = await sync([plain])
+  assert.equal(after.a.status, "doing")
+})
