@@ -300,9 +300,9 @@ const LAUNCH_RULES: NextRule[] = [
   ],
   [
     /^START-FAIL [\s\S]*agent_readiness/,
-    '새 Task 로 띄우지 않는다. codex 면 `~/Library/Application Support/orca/codex-accounts/*/home/config.toml` 맨 위의 `check_for_update_on_startup = false` 와 [tui] 절의 `terminal_title = ["app-name", "run-state", "project-name"]` 을 본다. 빠졌으면 더하고, 있는데도 실패하면 지시서 worker 칸을 다른 모델로 고친다. 그 뒤 같은 Task 를 --task 와 --retry-of 로 다시 띄운다',
+    '새 Task 로 띄우지 않는다. codex 면 `~/Library/Application Support/orca/codex-accounts/*/home/config.toml` 맨 위의 `check_for_update_on_startup = false` 와 [tui] 절의 `terminal_title = ["app-name", "run-state", "project-name"]` 을 본다. 빠졌으면 더하고, 있는데도 실패하면 지시서 worker 칸을 다른 모델로 고친다. 그 뒤 사용자에게 묻지 않고 같은 Task 를 --task 로 다시 띄운다(Task 가 failed, blocked 면 --retry-of 도 준다)',
   ],
-  [/^START-FAIL /, "새 Task 로 띄우지 않는다. 실패 단계와 남은 자원을 보고 원인을 고친 뒤, dispatch 가 있으면 같은 Task 를 --task 와 --retry-of 로 다시 띄운다"],
+  [/^START-FAIL /, "새 Task 로 띄우지 않는다. 실패 단계와 남은 자원을 보고 원인을 고친 뒤, dispatch 가 있으면 같은 Task 를 --task 로 다시 띄운다(Task 가 failed, blocked 면 --retry-of 도 준다)"],
   [/^COMMIT-CHECK-SKIP (?:주 checkout|원격 환경)/, ""],
   [/^COMMIT-CHECK-FAIL 앞서 건 훅/, "그 워크트리에서 `git config --worktree --unset core.hooksPath` 로 푼다"],
   [/^COMMIT-CHECK-(?:SKIP|FAIL) /, "worker 는 그대로 뜨지만 그 커밋은 한국어와 비공개 낱말 검사를 받지 않는다. 이유를 고치면 그 워크트리에 다음에 띄울 때 걸린다"],

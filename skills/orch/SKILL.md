@@ -128,7 +128,7 @@ PR 을 열지 않는 일은 `permissions` 에서 `pr-create` 를 빼고, 완료 
 **`run-use` 는 다른 Run 의 메일을 끊으므로 사용자에게 먼저 묻는다.** `consumer_fenced` 로 거절되면 명령에 `--run <Run>` 을 붙여 본다.
 그래도 거절되면 `orca orchestration run-list` 로 살아 있는 다른 Run 을 보고, 메일이 끊긴다고 알린 뒤 사용자가 고르면 `run-use --id <Run>` 을 부른다.
 Orca 의 `worker-start` 로 직접 띄우지 않는다. 지시서 검사와 워크트리 준비가 빠진다.
-시작을 확인하지 못한 worker 를 다시 띄울지, 첫 화면의 신뢰 확인 창에서 무엇을 고를지는 사용자가 정한다.
+`STALLED-START` 로 끝난 worker 를 다시 띄울지, 첫 화면의 신뢰 확인 창에서 무엇을 고를지는 사용자가 정한다.
 한도로 멈춘 worker 는 묻지 않고 `orch worker relaunch` 로 넘긴다. 끊긴 worker 를 다시 띄우는 순서는 orch 의 `worker --help` 에 있다.
 `loop.none` 으로 띄웠으면 사용자에게 알릴 때 그 이유를 한 줄로 적는다.
 
