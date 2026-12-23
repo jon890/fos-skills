@@ -1,5 +1,13 @@
 # CHANGELOG: orch
 
+## 0.184.0 (2026-12-23)
+
+- `orch board --help` 가 보드를 누가 고치고 무엇을 적는지를, `orch board step --help` 가 `[auto]`, `[ask]`, `[wait]` 표시를 고르는 법을 알려 줘요.
+- `orch question --help` 가 사용자에게 결정을 묻는 법을, `orch session --help` 가 결과와 상태를 보고하는 법을 알려 줘요.
+- `orch doctor --help` 가 세션을 열 때의 순서를 알려 주고, 점검 줄 끝의 `다음:` 이 할 일을 알려 줘요.
+- `orch feedback --help`, `orch study --help`, `orch knowledge --help` 가 후보를 어디에 적고 어떻게 다시 보는지를 알려 줘요.
+- 호환성: `references/` 에서 보드, 보고, 점검, 밤사이 기록, 후보 문서 일곱 개를 없앴어요. 링크를 위 도움말로 바꿔 주세요.
+
 ## 0.183.2 (2026-12-23)
 
 - 사용자 결정을 기다리는 보드 항목의 자료 폴더(`data/<항목 id>/`)를 정기 정리가 남겨요. 답이 늦어져도 결정에 필요한 자료를 바로 볼 수 있어요.
