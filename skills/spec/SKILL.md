@@ -63,19 +63,15 @@ PRD 가 필요하고 저장소에 양식이 없을 때만 [제품 요구사항 �
 ```bash
 # cwd: 대상 저장소 루트. $SPEC 은 루트 기준 상대경로다
 PLAN_SKILL_DIR="$SKILL_DIR/../plan"
-KOREAN_CHECK="${KOREAN_CHECK:-$SKILL_DIR/../korean-check}"   # 형제 폴더에 없으면 플러그인 배치를 본다
-[ -d "$KOREAN_CHECK" ] || KOREAN_CHECK="$SKILL_DIR/../../export-only-skills/korean-check"
 node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC" --draft
 node "$PLAN_SKILL_DIR/scripts/run_doc_checks.ts" --skill spec "$SPEC"
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE"
-node "$KOREAN_CHECK/scripts/check.ts" --diff "$BASE"
 ```
 
 - `$BASE` 는 [ADR 문서 검사](../plan/references/monorepo.md#adr-문서-검사)가 정한다.
 - `--draft` 는 확인 줄을 요구하지 않는다. `check_feature.ts` 는 형식만 본다. 의미 검토와 사용자 합의는 따로 필요하다.
 - `run_doc_checks.ts` 는 레포 설정의 "문서 검사 명령" 을 돌린다. 값이 없으면 0 으로 끝난다.
 - `adr-docs.ts` 가 링크 없는 ADR 번호를 내면 후보 경로를 보고 링크를 건다. `PR 밖 위반:` 아래 줄은 고치지 않는다. spec 은 ADR 을 쓰지 않으므로 색인은 만들지 않는다.
-- `check.ts --diff` 는 커밋 훅과 같은 규칙이다. 사용자에게 보이기 전에 고쳐야 확인받은 문서와 커밋한 문서가 같다. `Cannot find module` 이 나오면 `KOREAN_CHECK` 에 그 스킬 폴더를 주고 다시 돈다.
 
 ## 5. 사용자 확인
 
@@ -91,12 +87,9 @@ node "$KOREAN_CHECK/scripts/check.ts" --diff "$BASE"
 
 ```bash
 PLAN_SKILL_DIR="$SKILL_DIR/../plan"
-KOREAN_CHECK="${KOREAN_CHECK:-$SKILL_DIR/../korean-check}"
-[ -d "$KOREAN_CHECK" ] || KOREAN_CHECK="$SKILL_DIR/../../export-only-skills/korean-check"
 node "$PLAN_SKILL_DIR/scripts/check_feature.ts" "$SPEC"
 node "$PLAN_SKILL_DIR/scripts/run_doc_checks.ts" --skill spec "$SPEC"
 node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE"
-node "$KOREAN_CHECK/scripts/check.ts" --diff "$BASE"
 ```
 
 스펙 경로와 결정 요약, "설계로 넘길 것", 닫지 못한 결정과 그 이유를 technical-design 이나 이 스킬을 부른 쪽에 넘긴다. 구현은 시작하지 않는다.
