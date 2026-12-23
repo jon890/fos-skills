@@ -1,5 +1,5 @@
 // gh 실행 결과만 캐시한다. 인자와 응답은 호출 기록에 남기지 않는다.
-// 호출 기록 한 줄은 {time, command, durationMs, cacheHit, caller, rateLimited?} 다. caller 는 lib/github/gh-caller.ts, 한도 초과 공유 표시는 lib/github/gh-rate-limit.ts 가 정한다.
+// 호출 기록 한 줄은 {time, command, endpoint?, durationMs, cacheHit, caller, rateLimited?} 다. endpoint 는 REST 호출의 종류다(apiEndpoint). caller 는 lib/github/gh-caller.ts, 한도 초과 공유 표시는 lib/github/gh-rate-limit.ts 가 정한다.
 
 import { alive } from "../process.ts"
 import { createHash, randomUUID } from "node:crypto"
@@ -160,6 +160,23 @@ export function entryUsable(entry: Partial<Entry>, epoch: string, now: number, f
   return freshSince === undefined || (typeof entry.fetched === "number" && entry.fetched >= freshSince)
 }
 
+// REST 호출의 종류. 저장소 이름, 번호, SHA, 질의 값은 남기지 않는다. 목록에 없는 낱말은 모두 `*` 다(브랜치 이름, 로그인 이름이 섞이지 않게)
+const ENDPOINT_WORDS = new Set(
+  "repos pulls commits issues comments reviews files merge actions runs jobs attempts logs rules branches check-runs check-suites statuses status collaborators permission contents git ref refs compare user rate_limit search releases tags labels assignees update-branch rerun-failed-jobs".split(
+    " ",
+  ),
+)
+export function apiEndpoint(args: string[]): string | null {
+  const path = args.slice(1).find((arg) => arg === "user" || arg === "rate_limit" || /^\/?(repos|search)\//.test(arg))
+  if (!path) return null
+  return path
+    .split("?")[0]
+    .split("/")
+    .filter(Boolean)
+    .map((part) => (ENDPOINT_WORDS.has(part) ? part : "*"))
+    .join("/")
+}
+
 export function budgetGh(args: string[], repo: string, identity: unknown, execute: () => RunResult, options: BudgetOptions = {}): RateLimitedResult {
   const start = Date.now()
   const root = cacheRoot(repo)
@@ -261,9 +278,18 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       const now = new Date()
       mkdirSync(join(root, "logs"), { recursive: true, mode: 0o700 })
       const command = args[0] === "api" ? (args.includes("graphql") ? "api graphql" : "api") : args.slice(0, 2).join(" ")
+      const endpoint = command === "api" ? apiEndpoint(args) : null
       appendFileSync(
         join(root, "logs", `${now.toISOString().slice(0, 10)}.jsonl`),
-        JSON.stringify({ time: now.toISOString(), command, durationMs: Date.now() - start, cacheHit: hit, caller: ghCaller(), ...(limited ? { rateLimited: true } : {}) }) + "\n",
+        JSON.stringify({
+          time: now.toISOString(),
+          command,
+          ...(endpoint ? { endpoint } : {}),
+          durationMs: Date.now() - start,
+          cacheHit: hit,
+          caller: ghCaller(),
+          ...(limited ? { rateLimited: true } : {}),
+        }) + "\n",
         { mode: 0o600 },
       )
     } catch {
