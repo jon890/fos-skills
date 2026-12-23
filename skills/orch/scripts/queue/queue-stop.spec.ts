@@ -186,7 +186,7 @@ describe("orch queue stop", () => {
 
 describe("상주 루프의 QUEUE-STUCK 알림", () => {
   test("멈춘 큐를 기록 하나마다 한 번만 알리고, 끝난 큐의 기억은 지운다", (t) => {
-    let listing = "999944242 1 21:00:00 node /x/merge_queue.ts --repo /x\n4300 999944242 20:00:00 git fetch origin\n"
+    let listing = "999944242 1 21:00:00 node /x/merge_queue.ts --repo /x\n999944300 999944242 20:00:00 git fetch origin\n"
     const ps: Runner = (argv) =>
       argv[0] === "ps" ? { code: 0, stdout: listing, stderr: "", timedOut: false } : { code: 127, stdout: "", stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}\n`, timedOut: false }
     const before = process.env.PS
