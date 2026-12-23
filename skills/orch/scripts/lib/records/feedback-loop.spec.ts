@@ -16,7 +16,7 @@ import { main as feedbackCandidates } from "../../feedback/feedback-candidates.t
 import type { GhCall } from "../github/gh-port.ts"
 import { withGhCall } from "../github/gh-port.ts"
 import type { RunResult } from "../proc.ts"
-import { collectFeedback, feedbackRepos, localFeedbackCount, notifyFeedback, prResult, releasedVersion, versionResult } from "./feedback-loop.ts"
+import { collectFeedback, feedbackRepos, finishedLocal, localFeedbackCount, notifyFeedback, prResult, releasedVersion, sentMarker, trashFinished, versionResult } from "./feedback-loop.ts"
 import { duplicateOf, parse, render } from "./feedback.ts"
 
 let root: string, core: string, local: string, merged: string
@@ -456,6 +456,27 @@ test("휴지통에 옮긴 기각 대표도 나중에 생긴 중복 후보의 결
   })
   candidate(local, "duplicate", "기각(중복: rejected)", "core 스킬")
   assert.equal(collectFeedback(repos, trash).rows[0].resultStatus, "기각(대표 rejected: 기각(효과 없음))")
+})
+
+test("고른 뒤에 상태가 바뀌거나 사라진 후보는 옮기지 않고, 옮긴 후보의 남은 전송 표시는 지운다", () => {
+  const changed = candidate(local, "changed", "기각(효과 없음)", "이 저장소")
+  const removed = candidate(local, "removed", "기각(효과 없음)", "이 저장소")
+  const marked = candidate(local, "marked", "기각(효과 없음)", "이 저장소")
+  writeFileSync(sentMarker(marked), "전송 표시\n")
+  const { finished } = finishedLocal(local, () => new Map())
+  candidate(local, "changed", "후보", "이 저장소")
+  rmSync(removed)
+  const trash = join(root, "trash")
+  assert.deepEqual(
+    finished.map((row) => [row.candidate.slug, trashFinished(row.candidate, trash)]),
+    [
+      ["changed", null],
+      ["marked", join(trash, "marked.md")],
+      ["removed", null],
+    ],
+  )
+  assert.equal(existsSync(changed), true)
+  assert.equal(existsSync(sentMarker(marked)), false)
 })
 
 test("메시지 뒤 휴지통 이동이 실패해도 같은 알림을 다시 보내지 않는다", () => {

@@ -212,6 +212,8 @@ beforeEach(() => {
     ORCH_GH_CACHE: '0', // 가짜 상태를 매 검사마다 바꾸므로 이전 응답을 재사용하지 않는다.
     ORCH_KILL: join(fx.bin, 'kill'),
     DOCKER: join(fx.bin, 'docker'),
+    // 끝난 개선 후보를 실제 ~/.Trash 로 옮기지 않게 한다
+    ORCH_FEEDBACK_TRASH: join(fx.tmp, 'feedback-trash'),
   }
   // Orca 터미널에서 돌려도 가짜 orca 가 bound 범위로 답하지 않게 한다. bound 는 테스트가 직접 켠다.
   // orch 루트와 hook 대기 시간도 테스트가 정한다

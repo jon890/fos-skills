@@ -40,6 +40,7 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^기준 브랜치를 맞추지 않는다: (.*)/, (m) => `KEPT base ${m[1]}`],
   [/^(?:보존 기한이 지난 파일을|머지 큐 로그를) 남긴다 (.*): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^(?:from-workers 산출물을|data 자료를|미리보기를) 남긴다 (.*?): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  [/^개선 후보를 남긴다 (.*?\.md): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   // 옛 handoff 옮기기(lib/cleanup/legacy-handoff.ts 머리 주석의 줄)
   [/^경고: 옛 handoff\/ 가 다시 생겼다/, () => "LEGACY-HANDOFF-REAPPEARED"],
   [/^옛 handoff 를 남긴다 (.*?): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
@@ -53,6 +54,7 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   // 지운 것
   [/^(?:보존 기한이 지난 파일|머지 큐 로그) 옮김 (.*) -> /, (m) => `REMOVED ${m[1]}`],
   [/^(?:from-workers 산출물|data 자료|미리보기) 옮김 (.*?) -> /, (m) => `REMOVED ${m[1]}`],
+  [/^개선 후보 옮김 (.*?\.md) -> /, (m) => `REMOVED ${m[1]}`],
   [/^빈 폴더 삭제 (.*)/, (m) => `REMOVED ${m[1]}`],
   [/^남은 폴더 옮김 (\S+) -> /, (m) => `REMOVED ${m[1]}`],
   [/^(?:removed|리뷰 워크트리 삭제|검증 워크트리 삭제|detached 워크트리 삭제) (\S+)/, (m) => `REMOVED ${m[1]}`],
@@ -69,6 +71,7 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^(?:보존 기한이 지난 파일을|머지 큐 로그를) 휴지통으로 옮길 것 (.*)/, (m) => `WOULD-REMOVE ${m[1]}`],
   // from-workers·data·미리보기 줄 끝에는 `: <이유>` 가 붙는다. 이유에는 `:` 가 없다(lib/cleanup/folder-retention.ts 의 reasonText)
   [/^(?:from-workers 산출물을|data 자료를|미리보기를) 휴지통으로 옮길 것 (.*): [^:]*$/, (m) => `WOULD-REMOVE ${m[1]}`],
+  [/^개선 후보를 휴지통으로 옮길 것 (.*?\.md): /, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^빈 폴더를 지울 것 (.*)/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^남은 폴더를 휴지통으로 옮길 것 (\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^worktree 와 로컬 브랜치를 지울 것 (\S+)/, (m, ctx) => `WOULD-REMOVE ${ctx.path ?? `branch:${m[1]}`}`],

@@ -35,7 +35,8 @@ export const PATHS_GUIDE = `폴더마다 담는 것과 지우는 때(기한은 �
   data: 여러 날 쓰는 자료. <보드 항목 id>/. 마지막으로 바뀌고 handoff_days 뒤. 끝나지 않은(doing, wait, decide) 항목의 것은 남긴다
   specs: 지시서와 그 자료(<지시서 이름>/). 워크트리를 정리할 때나 specs_days 뒤. spec-common.md 는 남긴다
   queue, state: 명령의 로그와 기록. queue_days, state_days 뒤
-  night-log: 아침 처리 뒤. knowledge, study, feedback: 기한으로 지우지 않는다
+  night-log: 아침 처리 뒤. knowledge, study: 기한으로 지우지 않는다
+  feedback: 기한으로 지우지 않는다. 저장소 몫은 기각하거나 채택한 PR 이 머지되면, core 몫은 feedback notify 가 결과를 알린 뒤
   \`orch cleanup sweep\` 이 휴지통으로 옮긴다. 열린 PR 과 살아 있는 worker 의 것은 남긴다.
 저장소에 커밋하기
   이 폴더는 git 이 무시한다. 함께 쓸 파일만 git add -f 로 추적한다. 공개 저장소면 서버 이름, 접속 경로, 프로젝트 코드가 든 파일은 추적하지 않는다.
