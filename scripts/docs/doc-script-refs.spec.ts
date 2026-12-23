@@ -43,8 +43,9 @@ describe("문서가 부르는 스크립트", () => {
   })
 
   test("문서는 orch 를 새 꼴로 부른다", () => {
-    const oldCalls = oldCallFinder(ROOT)
-    const joined = entryNames(ROOT)
+    const scripts = globSync("skills/orch/scripts/**/*", { cwd: ROOT })
+    const oldCalls = oldCallFinder(scripts)
+    const joined = entryNames(scripts)
     assert.ok(joined.split("|").includes("merge_queue"))
     // 요청문은 Markdown 이 아니라 경로 꼴이 다르다(코디네이터에게 보내는 글)
     const prompt = new RegExp(`skills/orch/scripts/(?:[a-z]+/)?(?:${joined})\\.ts|(?<![\\p{L}\\p{N}_])(?:${joined})\\.ts 답장`, "u")

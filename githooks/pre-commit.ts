@@ -26,6 +26,8 @@ const OXLINT_CONFIG = fileURLToPath(new URL("../.oxlintrc.json", import.meta.url
 const OXFMT_VERSION = "0.82.0"
 const OXFMT_CONFIG = ".oxfmtrc.json"
 const REF_CHECKER = "scripts/docs/command-refs.ts"
+// scripts/docs/command-refs.ts 의 VIOLATION 과 같은 값이다
+const REF_VIOLATION = 3
 
 function checkFragments(fragments: string[], run: typeof spawnSync): number {
   const problems: string[] = []
@@ -44,20 +46,23 @@ function checkFragments(fragments: string[], run: typeof spawnSync): number {
   return 1
 }
 
-// 검사기는 orch 의 명령 표까지 불러와 느리므로 조각이 있는 커밋에서만 띄운다. 커밋하는 저장소의 인덱스에 검사기가 없으면 보지 않는다
+// 검사기는 orch 의 명령 표까지 불러와 느리므로 조각이 있는 커밋에서만 띄운다. 커밋하는 저장소의 인덱스에 검사기가 없으면 보지 않는다.
+// 위반(REF_VIOLATION)일 때만 막는다. 검사기를 실행하지 못한 것(작성 중인 문법 오류 등)은 알리고 넘어간다. CI 가 다시 본다
 function checkFragmentRefs(fragments: string[], run: typeof spawnSync): number {
   if (fragments.length === 0) return 0
   const tracked = run("git", ["ls-files", "-z", "--", REF_CHECKER], { encoding: "utf8" })
-  if (tracked.error || tracked.status !== 0) {
-    process.stderr.write(`pre-commit: 명령 참조 검사기를 확인하지 못했다. ${tracked.error?.message ?? tracked.stderr.trim()}\n`)
+  if (!tracked.error && tracked.status === 0 && !tracked.stdout) return 0
+  const result = run(process.execPath, [REF_CHECKER, ...fragments], { encoding: "utf8" })
+  if (result.status === 0) return 0
+  if (result.status === REF_VIOLATION) {
+    process.stderr.write(result.stderr)
+    process.stderr.write("변경 조각의 명령 참조 검사에 걸려 커밋하지 않았다. 조각을 고쳐 스테이징한 뒤 다시 커밋한다.\n")
     return 1
   }
-  if (!tracked.stdout) return 0
-  const result = run(process.execPath, [REF_CHECKER, ...fragments], { stdio: "inherit" })
-  if (result.status === 0) return 0
-  if (result.error) process.stderr.write(`pre-commit: 명령 참조 검사를 띄우지 못했다. ${result.error.message}\n`)
-  process.stderr.write("변경 조각의 명령 참조 검사에 걸려 커밋하지 않았다. 조각을 고쳐 스테이징한 뒤 다시 커밋한다.\n")
-  return 1
+  const lines = (result.stderr ?? "").split("\n")
+  const reason = result.error?.message ?? lines.find((line) => /^\w*Error\b/.test(line)) ?? `종료 코드 ${result.status}`
+  process.stderr.write(`pre-commit: 변경 조각의 명령 참조를 검사하지 못했다. ${reason}\n`)
+  return 0
 }
 
 type Probe = { error?: Error; status: number | null; stdout: string; stderr: string }

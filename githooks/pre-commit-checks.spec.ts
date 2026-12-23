@@ -3,11 +3,11 @@
 
 import assert from "node:assert/strict"
 import type { spawnSync } from "node:child_process"
-import { mkdirSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { globSync, mkdirSync, writeFileSync } from "node:fs"
+import { dirname, join, relative } from "node:path"
 import { describe, test } from "node:test"
 import { tempDir } from "../modules/testkit/temp.ts"
-import { fragmentRefProblems } from "../scripts/docs/command-refs.ts"
+import { fragmentRefProblems, VIOLATION } from "../scripts/docs/command-refs.ts"
 import { captureOutput } from "../modules/testkit/capture.ts"
 import { main, neutralFindings, oxfmtRunner, oxlintRunner } from "./pre-commit.ts"
 
@@ -107,7 +107,11 @@ describe("pre-commit 의 내보내는 스킬 파일 개인 도구 이름 검사"
 describe("pre-commit 의 변경 조각 명령 참조 검사", () => {
   const ROOT = join(import.meta.dirname, "..")
   const FRAGMENT = "skills/orch/changes/refs-test.patch.md"
-  const problems = (text: string, path = FRAGMENT) => fragmentRefProblems(ROOT, [path], () => text)
+  // 인덱스의 파일 목록을 흉내 낸다. 작업 트리의 파일 목록이다
+  const TRACKED = globSync(["skills/**/*", "export-only-skills/**/*"], { cwd: ROOT, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(ROOT, join(entry.parentPath, entry.name)))
+  const problems = (text: string, tracked = TRACKED, path = FRAGMENT) => fragmentRefProblems(tracked, [path], () => text)
 
   test("조각이 동작 없는 orch 명령을 적으면 CI 와 같은 MISSING 줄을 낸다", () => {
     assert.deepEqual(problems("- `orch relay` 로 알려요.\n"), [`MISSING ${FRAGMENT}:1 orch relay`])
@@ -122,34 +126,64 @@ describe("pre-commit 의 변경 조각 명령 참조 검사", () => {
     assert.deepEqual(problems("- `orch relay --help` 와 `$SKILL_DIR/scripts/doctor` 를 안내해요.\n"), [])
   })
 
+  test("스크립트가 있는지는 작업 트리가 아니라 인덱스 목록으로 본다", () => {
+    // 작업 트리에 없어도 인덱스에 있으면 통과하고, 작업 트리에 있어도 인덱스에 없으면 걸린다
+    assert.deepEqual(problems("- `$SKILL_DIR/scripts/extra.ts` 를 써요.\n", [...TRACKED, "skills/orch/scripts/extra.ts"]), [])
+    const without = TRACKED.filter((path) => path !== "skills/test-speed/scripts/bench.ts")
+    const fragment = "skills/test-speed/changes/a.patch.md"
+    assert.deepEqual(problems("- `$SKILL_DIR/scripts/bench.ts` 를 써요.\n", without, fragment), [`MISSING ${fragment}:1 scripts/bench.ts`])
+  })
+
+  test("작업 트리에서만 지운 명령 스크립트는 인덱스에 있으면 통과한다", () => {
+    const deleted = () => false
+    assert.deepEqual(
+      fragmentRefProblems(TRACKED, [FRAGMENT], () => "- `orch board show x` 를 써요.\n", deleted),
+      [],
+    )
+  })
+
   test("스테이징된 내용을 읽지 못한 조각은 따로 알린다", () => {
     assert.deepEqual(
-      fragmentRefProblems(ROOT, [FRAGMENT], () => null),
+      fragmentRefProblems(TRACKED, [FRAGMENT], () => null),
       [`${FRAGMENT}: 스테이징된 내용을 읽지 못했다`],
     )
   })
 
-  function commit(staged: string, status: number, checker = "scripts/docs/command-refs.ts") {
+  function commit(staged: string, result: { status: number | null; stderr?: string; error?: Error }, checker = "scripts/docs/command-refs.ts") {
     const spawned: string[][] = []
     const run = ((command: string, args: string[]) => {
       if (command !== "git") {
         spawned.push([command, ...args])
-        return { status }
+        return { stderr: "", ...result }
       }
       if (args[0] === "diff") return { status: 0, stdout: `:000000 100644 0000000 1234567 A\0${staged}\0` }
       if (args[0] === "ls-files") return { status: 0, stdout: args.includes("scripts/docs/command-refs.ts") ? checker : "" }
       return { status: 0, stdout: "- 고쳐요.\n" }
     }) as unknown as typeof spawnSync
     const done = captureOutput(() => main([], run))
-    return { code: done.result, spawned }
+    return { code: done.result, stderr: done.stderr, spawned }
   }
 
-  test("조각을 커밋하면 검사기를 조각 경로와 함께 띄우고 걸리면 커밋을 막는다", () => {
-    assert.deepEqual(commit(FRAGMENT, 1), { code: 1, spawned: [[process.execPath, "scripts/docs/command-refs.ts", FRAGMENT]] })
+  test("검사기가 위반을 알리면 그 줄을 내고 커밋을 막는다", () => {
+    const done = commit(FRAGMENT, { status: VIOLATION, stderr: "MISSING a:1 orch relay\n" })
+    assert.equal(done.code, 1)
+    assert.match(done.stderr, /^MISSING a:1 orch relay\n.*커밋하지 않았다/)
+    assert.deepEqual(done.spawned, [[process.execPath, "scripts/docs/command-refs.ts", FRAGMENT]])
+  })
+
+  test("검사기가 실행되지 못하면 커밋을 막지 않고 검사하지 못했다고 한 줄로 알린다", () => {
+    for (const result of [
+      { status: 1, stderr: "file:///x.ts:3\n  const =\n\nSyntaxError: Unexpected token\n    at y\n" },
+      { status: null, error: new Error("spawn 실패") },
+    ]) {
+      const done = commit(FRAGMENT, result)
+      assert.equal(done.code, 0, done.stderr)
+      assert.match(done.stderr, /^pre-commit: 변경 조각의 명령 참조를 검사하지 못했다\. (SyntaxError: Unexpected token|spawn 실패)\n/)
+    }
   })
 
   test("조각이 없는 커밋과 검사기가 없는 저장소에서는 검사기를 띄우지 않는다", () => {
-    assert.deepEqual(commit("docs/a.md", 1).spawned, [])
-    assert.deepEqual(commit(FRAGMENT, 1, "").spawned, [])
+    assert.deepEqual(commit("docs/a.md", { status: VIOLATION }).spawned, [])
+    assert.deepEqual(commit(FRAGMENT, { status: VIOLATION }, "").spawned, [])
   })
 })
