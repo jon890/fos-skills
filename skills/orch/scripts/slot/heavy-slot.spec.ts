@@ -15,9 +15,25 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
-import { classify, compileHeavy, findWatched, laneOf, launchArgv, main as heavySlot, overrideNow, progressMinute, Queue, QOS_ARGS, waitProgressLine, weightOf } from "./heavy-slot.ts"
+import {
+  classify,
+  compileHeavy,
+  docsOnly,
+  findWatched,
+  laneOf,
+  launchArgv,
+  main as heavySlot,
+  mayGoAhead,
+  overrideNow,
+  progressMinute,
+  Queue,
+  QOS_ARGS,
+  waitProgressLine,
+  weightOf,
+} from "./heavy-slot.ts"
 import type { Heavy, SlotDeps } from "./heavy-slot.ts"
 import { DEFAULT_HOLD_MAX_SEC, holdMaxSec, overHeld } from "../lib/machine/heavy-hold.ts"
+import { withRun } from "../lib/proc.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
@@ -86,6 +102,21 @@ function slotEnv(extra: Record<string, string> = {}): Record<string, string | un
   return baseEnv({ HEAVY_SLOT_DIR: slots, MEM_GATE: gate, ...extra })
 }
 
+// 바뀐 파일을 묻는 git 의 답. files 는 기준과 갈라진 뒤 바뀐 파일, untracked 는 추적하지 않는 파일이다. fail 에 든 git 명령은 실패한다. 다른 명령이면 null 이다
+function changedGit(files: string[], untracked: string[] = [], fail = ""): (argv: string[]) => RunResult | null {
+  const answers: Record<string, string> = {
+    "symbolic-ref": "origin/main\n",
+    "merge-base": "abc123\n",
+    diff: files.map((file) => `${file}\0`).join(""),
+    "ls-files": untracked.map((file) => `${file}\0`).join(""),
+  }
+  return (argv) => {
+    const name = argv.find((word) => word in answers)
+    if (name === undefined) return null
+    return name === fail ? { ...ok(), code: 128 } : ok(answers[name])
+  }
+}
+
 type World = {
   // ps -axo pid=,ppid=,command= 의 답. 함수면 부를 때마다 묻는다. 기본은 이 프로세스 한 줄이다
   ps?: () => RunResult
@@ -93,6 +124,8 @@ type World = {
   java?: (argv: string[], opts: RunOptions) => number
   // git symbolic-ref --short -q HEAD 의 답
   branch?: string
+  // 기준 브랜치와 갈라진 곳부터 바뀐 파일과 추적하지 않는 파일. 없으면 바뀐 파일을 묻는 git 이 실패한다
+  changed?: string[]
   // 메모리 대기와 명령을 어떻게 끝낼지. 기본은 메모리 대기 0, 명령 0 이다
   decide?: Decide
   // 프로세스 교체(exec)가 바꾸지 못하고 돌려줄 종료 코드. 기본은 0 이다
@@ -128,6 +161,8 @@ function launch(args: string[], opts: { env: Record<string, string | undefined>;
     if (argv[0] === "ps") return opts.ps ? opts.ps() : ok(`${process.pid} 1 node heavy-slot.ts\n`)
     if (basename(argv[0]) === "java") return { code: opts.java ? opts.java(argv, runOpts) : 0, stdout: "", stderr: "", timedOut: false }
     if (argv[0] === "git" && argv.includes("symbolic-ref") && opts.branch) return ok(`${opts.branch}\n`)
+    const answer = opts.changed && argv[0] === "git" ? changedGit(opts.changed)(argv) : null
+    if (answer) return answer
     if (argv[0] === "git") return git(argv, runOpts)
     return refuse(argv)
   }
@@ -1148,6 +1183,76 @@ describe("맥 상태 방식의 자리 잡기", () => {
     assert.match(capped.warning ?? "", /무게 3 가 안전 상한 2 보다 커서 2 로 센다/)
     assert.throws(() => compileHeavy({ weights: ["gradlew"] }), /heavy\.weights 는 정규식에서 양의 정수로 가는 객체/)
     assert.throws(() => compileHeavy({ weights: { gradlew: 0 } }), /양의 안전한 정수/)
+  })
+})
+
+describe("문서만 바꾼 검사", () => {
+  const docs = (files: string[], untracked: string[] = [], fail = "") =>
+    withRun(
+      (argv) => changedGit(files, untracked, fail)(argv) ?? { ...ok(), code: 1 },
+      () => docsOnly("/r"),
+    )
+
+  test("바뀐 파일이 모두 Markdown 일 때만 문서만 바꾼 것이다", () => {
+    assert.equal(docs(["docs/a.md", "README.md"]), true)
+    assert.equal(docs([], ["docs/new.md"]), true, "새로 만든 문서만 있어도 문서만 바꾼 것이다")
+    assert.equal(docs(["docs/a.md", "src/a.ts"]), false, "코드가 섞였다")
+    assert.equal(docs(["docs/a.md"], ["src/new.ts"]), false, "추적하지 않는 코드가 섞였다")
+    assert.equal(docs(["docs/a.mdx"]), false, "mdx 는 코드가 든다")
+    assert.equal(docs([]), false, "바뀐 파일이 없다")
+  })
+
+  for (const fail of ["symbolic-ref", "merge-base", "diff", "ls-files"])
+    test(`git ${fail} 이 실패해 바뀐 파일을 읽지 못하면 문서만 바꾼 것으로 보지 않는다`, () => {
+      assert.equal(docs(["docs/a.md"], [], fail), false)
+    })
+
+  test("exclusive, 무겁다고 적은 명령, 오래 걸리는 줄, 무게가 큰 명령은 앞당기지 않는다", () => {
+    const heavy = compileHeavy({ exclusive: ["browser"], normal: ["scenario"], light: ["^lint"], require_slot: ["^gradlew"], long: ["stack"], weights: { big: 3 } })
+    assert.equal(mayGoAhead(["node", "check.ts", "--fast"], heavy), true)
+    for (const command of ["browser", "scenario", "lint", "gradlew test", "stack up", "big test"]) assert.equal(mayGoAhead(command.split(" "), heavy), false, command)
+  })
+
+  for (const [name, changed, first] of [
+    ["문서만 바꿨으면 먼저 기다리던 exclusive 보다 앞에", ["docs/a.md"], true],
+    ["문서와 코드를 함께 바꿨으면 먼저 기다리던 exclusive 뒤에", ["docs/a.md", "src/a.ts"], false],
+    ["바뀐 파일을 읽지 못했으면 먼저 기다리던 exclusive 뒤에", undefined, false],
+  ] as Array<[string, string[] | undefined, boolean]>)
+    test(`${name} 서고, 도는 exclusive 가 끝나기 전에는 어느 쪽도 시작하지 않는다`, async () => {
+      const other = (pid: number) => new Queue(machineSlots(), 0, { pid, alive: () => true, mode: "machine", worktree: join(tmp, `other-${pid}`), slotMax: 4, raiseMs: 0, lock: mem.lock })
+      const [holder, waiter] = [other(999_021), other(999_022)]
+      await holder.register(true)
+      assert.equal((await holder.claimMachine(true)).ok, true)
+      await waiter.register(true)
+      const repo = join(tmp, "docs-repo")
+      mkdirSync(join(repo, ".git"), { recursive: true })
+      const run = launch(["--", "node", "check.ts", "--fast"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "open", HEAVY_POLL: "0.01", HEAVY_RAISE_SEC: "0" }), cwd: repo, changed })
+      await until(() => run.stderr().includes("heavy-slot: waiting"), "차례 기다리기")
+      assert.deepEqual(run.spawned, [], "도는 exclusive 와 겹쳐 돌지 않는다")
+      assert.equal(run.stderr().includes("바뀐 파일이 모두 Markdown 이라"), first)
+      const ticket = (pid: number): number => JSON.parse(readFileSync(join(machineSlots(), `${pid}.json`), "utf8")).ticket
+      assert.equal(ticket(process.pid) < ticket(999_022), first)
+      await holder.cleanup()
+      if (first) assert.equal((await run.done).code, 0, "먼저 온 exclusive 가 아직 기다려도 돈다")
+      else {
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        assert.deepEqual(run.spawned, [])
+        await waiter.cleanup()
+        assert.equal((await run.done).code, 0)
+      }
+      await waiter.cleanup()
+    })
+
+  test("30분 넘게 기다린 검사는 앞지르지 않는다", async () => {
+    const waiter = new Queue(machineSlots(), 0, { pid: 999_023, alive: () => true, mode: "machine", worktree: join(tmp, "old"), slotMax: 4, raiseMs: 0, lock: mem.lock })
+    await waiter.register(true, (Date.now() - 31 * 60_000) * 1e6)
+    const repo = join(tmp, "docs-repo")
+    mkdirSync(join(repo, ".git"), { recursive: true })
+    const run = launch(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "open", HEAVY_POLL: "0.01", HEAVY_RAISE_SEC: "0" }), cwd: repo, changed: ["docs/a.md"] })
+    await until(() => run.stderr().includes("heavy-slot: waiting"), "차례 기다리기")
+    assert.deepEqual(run.spawned, [])
+    await waiter.cleanup()
+    assert.equal((await run.done).code, 0)
   })
 })
 
