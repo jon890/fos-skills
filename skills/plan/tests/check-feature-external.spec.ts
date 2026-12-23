@@ -48,6 +48,18 @@ test("다른 저장소의 스펙을 고정 커밋에서 읽어 스펙과 계획�
   assert.equal(check(home, short, "--plan", "index.json").code, 0)
 })
 
+test("고정한 다른 저장소의 스펙에 넘길 예외가 남아 있으면 막지 않고 경고한다", () => {
+  const { home, other } = pair()
+  const text = git(other, "show", `HEAD:${SPEC_PATH}`)
+  write(join(other, SPEC_PATH), `${text}\n## 설계로 넘길 것\n- 동시에 취소하면 먼저 저장된 쪽을 따른다.\n`)
+  git(other, "commit", "--quiet", "-am", "handoff")
+  const ref = `assistant:${SPEC_PATH}@${git(other, "rev-parse", "HEAD").trim()}`
+  write(join(home, "index.json"), plan(ref))
+  const result = check(home, ref, "--plan", "index.json")
+  assert.equal(result.code, 0, result.stdout + result.stderr)
+  assert.match(result.stderr, /경고: 스펙에 「설계로 넘길 것」 이 남아 있다/)
+})
+
 test("계획 저장소가 링크된 워크트리여도 주 checkout 옆의 저장소를 찾는다", () => {
   const { home, ref } = pair()
   const worktree = join(tempDir("plan-external-wt-"), "feature")
