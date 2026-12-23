@@ -12,7 +12,7 @@ import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { ConfigError, HOOK_EVENT_NAMES } from "../config.ts"
-import { withRun, type RunResult } from "../proc.ts"
+import { planLaunch, withRun, type RunResult } from "../proc.ts"
 import { closedOutcome, EVENTS, fire as fireReal, handlerFile, reclaim, spawnFailed, unknownHandlers, withHookExec } from "./events.ts"
 import type { FireContext, HookExec } from "./events.ts"
 
@@ -352,6 +352,28 @@ describe("핸들러 환경", () => {
     assert.equal(env.ORCH_BIN, fileURLToPath(new URL("../../../bin/orch.ts", import.meta.url)))
     assert.ok(existsSync(String(env.ORCH_BIN)))
     assert.equal(env.ORCH_SCRIPTS, fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, ""))
+  })
+
+  test("핸들러 안에서 부른 orch 의 orca 호출은 ORCA 로도 이름으로도 가드 shim 을 거친다", async () => {
+    const repo = makeRepo()
+    const wrapper = fileURLToPath(new URL("../multi-mac", import.meta.url))
+    const path = process.env.PATH
+    // 코디네이터 세션처럼 두 맥 경계의 래퍼가 PATH 맨 앞에 있을 때 fire 한다
+    process.env.PATH = `${wrapper}${delimiter}${binDir}`
+    try {
+      const env = await envOf(repo)
+      const args = ["terminal", "send", "--terminal", "t", "--text", "x"]
+      for (const name of [String(env.ORCA), "orca"]) {
+        const plan = planLaunch([name, ...args], { env })
+        assert.deepEqual("argv" in plan && plan.argv, [name, ...args])
+      }
+      const first = String(env.PATH)
+        .split(delimiter)
+        .find((dir) => existsSync(join(dir, "orca")))
+      assert.equal(first, GUARD)
+    } finally {
+      process.env.PATH = path
+    }
   })
 
   test("ORCA 가 이름이면 PATH 에서 가드 폴더를 건너뛰고 찾으며, 찾지 못하면 ORCH_REAL_* 를 넘기지 않는다", async () => {
