@@ -1,5 +1,5 @@
 // orch doctor 의 「Codex 기본 인자 판정」. Orca 가 Codex 를 띄울 때 붙이는 기본 인자에 hook 신뢰 건너뛰기가 없으면 알린다.
-// 이 인자가 없으면 플러그인을 갱신해 hook 명령이 바뀔 때마다 Codex worker 가 「Hooks need review」 화면에서 멈춘다(references/launch.md 「첫 화면에서 멈춤」).
+// 이 인자가 없으면 플러그인을 갱신해 hook 명령이 바뀔 때마다 Codex worker 가 「Hooks need review」 화면에서 멈춘다.
 // Codex 의 설정 키 bypass_hook_trust 는 듣지 않고, 같은 기능은 CLI 플래그 --dangerously-bypass-hook-trust 로만 있다.
 //
 // 대상: `codex` 명령이 있는 머신만이다(codex-version.ts 의 findCodex). 없으면 아무 줄도 내지 않는다.

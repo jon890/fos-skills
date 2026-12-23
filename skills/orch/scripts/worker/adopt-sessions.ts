@@ -95,7 +95,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     const file = join(mkdtempSync(join(tmpdir(), "orch-adopt-")), "handover.md")
     writeFileSync(file, handover(selected, spec))
     if (!help.stdout.includes("--terminal") || !help.stdout.includes("--worktree")) {
-      emit(`ADOPT-MANUAL ${file}\n현재 CLI 는 재연결을 지원하지 않는다. 사용자 확인 뒤 이 터미널을 정리하고 같은 워크트리에 이 지시서를 읽는 새 worker 를 띄운다.`)
+      emit(
+        `ADOPT-MANUAL ${file} 다음: 이 이어받기 지시서를 검토하고, 사용자가 교체를 고른 뒤 같은 워크트리에 새 worker 를 띄운다\n현재 CLI 는 재연결을 지원하지 않는다. 사용자 확인 뒤 이 터미널을 정리하고 같은 워크트리에 이 지시서를 읽는 새 worker 를 띄운다.`,
+      )
       return 3
     }
     // 실패 receipt 의 잔여 자원과 request id 를 자르지 않는다. 연결이 이미 일어났을 수도 있어 자동 재시도하지 않는다.

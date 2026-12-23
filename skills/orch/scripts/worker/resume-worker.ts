@@ -35,7 +35,7 @@
 //
 // 단계별 실패(단계: 종료 코드 / 옛 dispatch / 새 터미널 / NEXT):
 //     target       3, 조회 실패는 1 / 그대로 / 없음 / 대상이 아닌 이유에 맞는 명령(orch worker adopt, 열린 터미널 확인)
-//     find         3 / 그대로 / 닫는다 / 계정을 옛 worker 의 계정으로 되돌린 뒤 같은 명령, 안 되면 launch.md 「끊긴 worker 다시 띄우기」.
+//     find         3 / 그대로 / 닫는다 / 계정을 옛 worker 의 계정으로 되돌린 뒤 같은 명령, 안 되면 orch worker --help 의 「끊긴 worker 다시 띄우기」.
 //                  새 터미널을 열지 못한 것도 이 단계다(NEXT 는 같은 명령)
 //     cleanup      3 / abandon 이 실패했으면 그대로 / 닫는다 / 같은 명령(옛 터미널 닫기가 실패했으면 그것부터)
 //     start-agent  3 / 정리됨 / 닫는다 / 같은 명령(정리된 dispatch 를 settled 로 받는다)
@@ -78,7 +78,7 @@ import { checkWorkerOrch, installedLauncherDir } from "../lib/launch/worker-path
 import { isStructured, limitedScreen, terminalRows } from "../lib/worker/sessions.ts"
 import { LIVE_DISPATCH, worktreePaths } from "../lib/worker/workers.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
-import { RESUME } from "../lib/help/worker.ts"
+import { launchNext, RESUME } from "../lib/help/worker.ts"
 
 type Json = Record<string, unknown>
 type Kind = "limited" | "restart" | "settled"
@@ -88,6 +88,7 @@ const DEFAULT_TIMEOUT_MS = 100_000
 // 실행기는 코디네이터의 시한보다 이만큼 더 go 를 기다린다. 코디네이터가 시한 끝에 go 를 써도 실행기가 먼저 포기하지 않게 한다
 const GO_GRACE_MS = 30_000
 const SCREEN_TAIL = 20
+const RESTART_GUIDE = `${orchWord()} worker --help 의 「끊긴 worker 다시 띄우기」 대로 재개 절을 쓰고 새 worker 를 띄운다`
 const READY_STATES = new Set(["idle", "error", "interrupted"])
 const POLL_MS = 250
 const AGENT_POLL_MS = 1_000
@@ -184,7 +185,7 @@ function judge(dispatchId: string, runFlag: string | undefined, repo: string): T
   if (!runId || !task) throw targetFail(`dispatch ${dispatchId} 의 Run 이나 Task 를 읽지 못했다`, adopt)
   if (runFlag && runFlag !== runId) throw targetFail(`--run ${runFlag} 이 dispatch 의 Run ${runId} 과 다르다`, `${orchWord()} worker resume --dispatch ${shQuote(dispatchId)}`)
   const handle = text(worker.agentTerminalHandle) || text(dispatch.assigneeHandle) || text(objectOr(shown.terminal).handle) || null
-  if (isStructured(handle ?? "", options)) throw targetFail("구조화 worker 는 터미널이 없어 resume 대상이 아니다", "references/launch.md 「끊긴 worker 다시 띄우기」")
+  if (isStructured(handle ?? "", options)) throw targetFail("구조화 worker 는 터미널이 없어 resume 대상이 아니다", RESTART_GUIDE)
   const launch = objectOr(options.launch)
   const effective = objectOr(launch.effective)
   const requested = objectOr(launch.requested)
@@ -193,8 +194,8 @@ function judge(dispatchId: string, runFlag: string | undefined, repo: string): T
   const agent = recorded?.agent || text(effective.agent) || text(requested.agent) || text(options.agent)
   const model = recorded?.model || text(effective.model) || text(requested.model)
   const effort = (recorded?.agent ? recorded.effort : null) || text(effective.effort) || text(requested.effort) || null
-  if (agent !== "claude" && agent !== "codex") throw targetFail(`에이전트 ${agent || "-"} 는 resume 대상이 아니다(claude, codex 만)`, "references/launch.md 「끊긴 worker 다시 띄우기」")
-  if (!model) throw targetFail("dispatch 의 launch 기록에 모델이 없다", "references/launch.md 「끊긴 worker 다시 띄우기」")
+  if (agent !== "claude" && agent !== "codex") throw targetFail(`에이전트 ${agent || "-"} 는 resume 대상이 아니다(claude, codex 만)`, RESTART_GUIDE)
+  if (!model) throw targetFail("dispatch 의 launch 기록에 모델이 없다", RESTART_GUIDE)
   const worktreeId = text(worker.worktreeId) || text(options.resolvedWorktreeId)
   const raw = worktreeId.includes("::") ? worktreeId.slice(worktreeId.indexOf("::") + 2) : text(options.worktree).replace(/^path:/, "")
   if (!raw || !existsSync(raw)) throw targetFail(`dispatch 의 워크트리 ${raw || "-"} 가 없다`, adopt)
@@ -357,7 +358,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   })
   if ("id" in capacity) {
     rmSync(join(dir, LOCK), { force: true })
-    emit(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`)
+    emit(launchNext(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`))
     return 0
   }
   admission.lease = capacity.lease ?? undefined
@@ -392,11 +393,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     // 3. 새 터미널의 실행기가 찾은 세션
     const found = await waitFound(dir, started + Math.floor(timeoutMs * 0.3))
     if (!found || !found.ok) {
-      throw new Fail(
-        "find",
-        found ? found.reason : "새 터미널의 실행기가 시한 안에 결과를 쓰지 않았다",
-        `계정을 옛 worker 의 계정으로 되돌린 뒤 ${again}. 안 되면 references/launch.md 「끊긴 worker 다시 띄우기」 로 새 worker 와 재개 절`,
-      )
+      throw new Fail("find", found ? found.reason : "새 터미널의 실행기가 시한 안에 결과를 쓰지 않았다", `계정을 옛 worker 의 계정으로 되돌린 뒤 ${again}. 안 되면 ${RESTART_GUIDE}`)
     }
     session = found.session
     emit(`RESUME-SESSION ${session} home=${found.home} terminal=${fresh}`)

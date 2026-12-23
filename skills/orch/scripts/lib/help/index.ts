@@ -12,7 +12,7 @@ import { FEEDBACK_HELP, FOLLOWUP_HELP, NIGHT_HELP, STUDY_HELP } from "./records.
 import { REQUEST_HELP } from "./request.ts"
 import { SPEC_GUIDE, SPEC_HELP } from "./spec.ts"
 import * as tools from "./tools.ts"
-import { WORKER_HELP } from "./worker.ts"
+import { WORKER_GUIDE, WORKER_HELP } from "./worker.ts"
 
 export { renderHelp } from "./format.ts"
 
@@ -81,7 +81,7 @@ export const HELP: Record<string, HelpDoc> = {
 export const UNMIGRATED_GROUPS: string[] = []
 
 // `orch <묶음> --help` 의 동작 목록 뒤에 붙는 글. 동작 하나에 넣을 수 없는 안내가 있는 묶음만 둔다
-export const GROUP_GUIDE: Record<string, string> = { spec: SPEC_GUIDE }
+export const GROUP_GUIDE: Record<string, string> = { spec: SPEC_GUIDE, worker: WORKER_GUIDE }
 
 export function helpDoc(group: string, verb: string | null): HelpDoc | undefined {
   return HELP[verb === null ? group : `${group} ${verb}`]

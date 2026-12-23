@@ -70,7 +70,7 @@ import { readSpecFrontmatter, specDiagnostics } from "../lib/spec/spec-frontmatt
 import { fillSelectionDefaults, leftTerminals, selectionReject, uncommitted } from "./launch-worker.ts"
 import { limitedDispatches, limitedProviders, recordWorkerLimited } from "../lib/worker/worker-limited.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
-import { RELAUNCH } from "../lib/help/worker.ts"
+import { launchNext, RELAUNCH } from "../lib/help/worker.ts"
 
 type Json = Record<string, unknown>
 
@@ -92,7 +92,7 @@ class Refused extends Error {
 }
 
 function out(line: string): void {
-  process.stdout.write(`${line}\n`)
+  process.stdout.write(`${launchNext(line)}\n`)
 }
 
 function text(value: unknown): string {

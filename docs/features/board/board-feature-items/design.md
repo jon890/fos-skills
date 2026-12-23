@@ -263,7 +263,7 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[ask] 기능 implement
 | 순서 | PR | 요구사항 | 고치는 곳 | 의존 |
 | --- | --- | --- | --- | --- |
 | 1 | 항목 단위와 다음 단계 줄 | REQ1, REQ2, REQ5 | work-board 칸과 `feature-advance`, `lib/spec.ts` 의 `기능 단계:`, `core/feature-stages.ts`, `registerBoard` 의 단계 줄, `board-sync` 와 `finish-pr` 의 기능 분기, `spec-lint` 의 `단계`, board.md 「기능 항목」 절, 지시서 쓰기 안내, feature-loop.md, [ADR-039](../../../adr/039-board-item-per-feature.md) | `fix/board-r39-bugs` 머지 뒤 |
-| 2 | 띄울 때 항목 찾기 | REQ3, REQ5 | `core/board-find.ts`, `spec-lint` 의 `보드`(시작 단계 대조 포함), `registerBoard` 의 찾기, `보드 항목 없음:`, launch.md, 지시서 쓰기 안내 | PR 1(`feature` 칸, 단계 줄) |
+| 2 | 띄울 때 항목 찾기 | REQ3, REQ5 | `core/board-find.ts`, `spec-lint` 의 `보드`(시작 단계 대조 포함), `registerBoard` 의 찾기, `보드 항목 없음:`, 띄우기 안내, 지시서 쓰기 안내 | PR 1(`feature` 칸, 단계 줄) |
 | 3 | 사건 대기 | REQ4, REQ5 | `waitEventOf`, `lib/proc.ts` 의 `runGroup`, `lib/wait-events.ts`, `loop/steps/wait-events.ts`, `loop/orch-loop.ts` 의 느린 틱 목록, 설정 검사, overlay.md, data-schema.md, board.md 「자동 진행 표시」 절 | 없음. PR 1, 2 와 병행할 수 있다 |
 
 공유 문서 `board.md` 는 PR 1 이 「기능 항목」 절을, PR 3 이 「자동 진행 표시」 절의 사건 대기 부분을 맡는다. 지시서 쓰기 안내는 PR 1 이 `기능 단계:` 를, PR 2 가 `보드 항목 없음:` 을 쓴다. 먼저 머지된 쪽 위에서 뒤 PR 이 main 을 합친다.

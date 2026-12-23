@@ -207,7 +207,7 @@ test("공통 지시서는 worker 가 이유 없이 기준 브랜치를 합치지
 test("공통 지시서의 스킬 문서 경로에 설치본을 찾을 스킬 이름이 있다", () => {
   const common = read("templates", "spec-common.md")
   assert.doesNotMatch(common, /`(?:\.\.\/)?references\/|\]\(\.\.\/references\//)
-  for (const name of ["feature-loop", "launch", "verification"]) {
+  for (const name of ["feature-loop", "verification"]) {
     assert.ok(common.includes(`\`skills/orch/references/${name}.md\``), name)
   }
   const paths = common.matchAll(/`(skills\/[\w-]+\/references\/[\w-]+\.md)`/g)

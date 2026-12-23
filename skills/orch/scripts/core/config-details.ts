@@ -133,8 +133,9 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "routing.pins": "타입: 작업 종류(행 id)에서 {agent, model, effort}. 사용 한도에 걸리면 한도 표를 따라 바꿔 띄운다. 모르는 행 id 와 빈 값은 거절한다",
 
   "worker.common": '값 이름은 하위 키와 같다. false 는 "해당 없음" 이라 `orch config set ... --json` 으로 준다. 저장소 경로와 기준 브랜치는 orch 가 읽는다',
-  "worker.commit_check": `${BOOL}. 이 절을 모르는 옛 번들은 설정 오류로 멈춘다`,
-  "worker.readonly_tools": "첫 글자가 영문, 숫자, _ 인 도구 이름(그 뒤 . - 가능). ssh, 셸, 파일 전송 도구처럼 쓰기도 되는 범용 도구는 등록하지 않는다",
+  "worker.commit_check": `${BOOL}. 끄면 다시 띄운 워크트리부터 풀린다. 고유명사가 금지어에 걸리면 끄지 않고 저장소의 .claude/korean-check-allow.txt 에 적는다. 한 워크트리만 풀려면 그 안에서 git config --worktree --unset core.hooksPath. 이 절을 모르는 옛 번들은 설정 오류로 멈춘다`,
+  "worker.readonly_tools":
+    "첫 글자가 영문, 숫자, _ 인 도구 이름(그 뒤 . - 가능). ssh, 셸, 파일 전송 도구처럼 쓰기도 되는 범용 도구는 등록하지 않는다. worker 는 이름이 정확히 같은 도구의 읽기 호출만 직접 하고, 그 밖의 서버 명령은 코디네이터에게 묻는다. 실행 권한을 주는 설정은 아니다",
   "worker.require_frontmatter": `${BOOL}. 켜면 처음 띄우는 줄 형식 지시서를 막고, 이미 띄운 일의 후속은 경고만 한다. orch spec common-check --repo <저장소> 가 COMMON-OK 이고 새 틀로 쓴 지시서가 orch spec lint 를 통과한 뒤 켠다`,
 
   "issues.enabled": `${BOOL}. 켤 때 이미 있는 기능 항목은 기존 항목으로 남아 이슈를 자동으로 만들지 않는다`,

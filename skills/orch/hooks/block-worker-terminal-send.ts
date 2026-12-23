@@ -37,7 +37,7 @@
 //     - `--terminal` 은 `orca terminal send` 와 같은 명령 조각에 있는 것만 본다(`terminal read --terminal` 은 아니다)
 //     - 첫 화면 승인은 통과한다. 본문 없이 `--enter` 만 보내는 명령이고, 그 worker 의 `worker-show --dispatch` 가
 //       `agent-trust-workspace` 같은 첫 화면 대기(`observation.agentWait`, `projection.stage.detail`)를 보이면 거부하지 않는다.
-//       `launch.md` 「첫 화면에서 멈춤」 이 사용자 승인 뒤 이 명령으로 첫 선택지를 고르라고 한다.
+//       띄우기 출력의 `다음:`(scripts/lib/help/worker.ts 의 TRUST) 이 사용자 승인 뒤 이 명령으로 첫 선택지를 고르라고 한다.
 //       단계를 읽지 못하면 거부한다
 //     - `send-to-worker`, `nudge-worker` 는 스크립트 안에서 orca 를 부르므로 이 hook 을 거치지 않는다
 //

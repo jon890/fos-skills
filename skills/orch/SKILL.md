@@ -53,7 +53,7 @@ metadata:
 | 1 | 사실 확인과 결정 | 요청의 전제를 코드와 운영 상태로 확인했고, 사용자 결정에 답을 받았고, 기능 루프를 쓸지 정했다 | [`references/feature-loop.md`](references/feature-loop.md) |
 | 2 | 에이전트 고르기 | 지시서의 `worker` 칸에 에이전트, 모델, effort, 행 id, 고른 이유가 있다 | [`references/agent-selection.md`](references/agent-selection.md) |
 | 3 | 지시서 쓰기 | 이번에 띄울 지시서를 넘긴 `spec-lint` 가 0 으로 끝났다 | orch 의 `spec --help` |
-| 4 | 띄우기 | `orch worker launch` 가 종료 코드 0 과 `LAUNCHED` 줄로 끝났다 | [`references/launch.md`](references/launch.md) |
+| 4 | 띄우기 | `orch worker launch` 가 종료 코드 0 과 `LAUNCHED` 줄로 끝났다 | orch 의 `worker --help` |
 | 5 | 기다리며 답하기 | worker 가 `준비됨 #<PR>, head <SHA>` 를 보냈다 | `orch loop start --help`, `orch worker send --help` |
 | 6 | 완료 검증 | diff 를 읽었고, 같은 head SHA 의 CI 결과와 다시 돌린 CI 밖 검사가 통과했다 | [`references/verification.md`](references/verification.md) |
 | 7 | 머지와 정리 | 머지 큐가 `QUEUE-DONE`, PR 마다 마무리가 `FINISH-DONE` 으로 끝났다 | [`references/cleanup.md`](references/cleanup.md) |
@@ -82,7 +82,7 @@ orch doctor
 - 저장소 오버레이 `<repo-root>/.orch/overlay.md` 가 있으면 그 저장소의 worker 를 띄우기 전에 **먼저 읽고** 코어보다 우선한다. 적을 것과 옛 위치에서 옮기는 법은 [`references/overlay.md`](references/overlay.md) 가 소유한다.
 - 압축 뒤에는 훅이 넣은 목록부터 보고, 항목마다 현재 상태를 확인해 다음 단계를 진행하거나 사용자가 정할 것을 묻는다.
 - 새 세션, 압축, 계정 전환 뒤에는 `orch status` 로 상주 루프가 살아 있는지 보고 꺼진 것만 다시 시작한다.
-- 같은 때 `orch worker adopt` 로 이전 세션에서 떨어진 터미널을 확인하고, 목록을 검토한 뒤 이어받을 때만 `--apply` 를 쓴다([`references/launch.md`](references/launch.md) 의 「이전 세션 이어받기」).
+- 같은 때 `orch worker adopt` 로 이전 세션에서 떨어진 터미널을 확인하고, 목록을 검토한 뒤 이어받을 때만 `--apply` 를 쓴다.
 - 세션 시작이나 06시 뒤 첫 입력에 처리하지 않은 밤사이 기록 안내가 오거나 doctor 가 `NIGHT-LOG` 줄을 내면, 다른 일보다 먼저 `orch night morning` 을 돌리고 [`references/night-log.md`](references/night-log.md) 대로 보고하고 묻는다.
 - doctor 가 `UNATTENDED` 줄을 내면 [사람 없는 인스턴스의 코디네이터](references/unattended.md)를 먼저 읽는다. 사용자 결정 질문은 `orch relay ask` 로 기능을 넘긴 인스턴스에 전한다. 기능과 worker 는 현재 인스턴스에서 이어 간다.
 
@@ -120,12 +120,17 @@ PR 을 열지 않는 일은 `permissions` 에서 `pr-create` 를 빼고, 완료 
 ## 4. 띄우기
 
 - 언제 들어오나: 지시서가 `spec-lint` 를 통과한 뒤.
-- 무엇을 하나: 원격을 갱신한 뒤 `orch worker launch` 로 띄우고, reference 의 「띄운 직후 확인」 을 본다.
+- 무엇을 하나: 대상 저장소에서 `git fetch origin` 을 한 뒤 `orch worker launch` 로 띄우고, 출력 줄 끝의 `다음:` 을 따른다.
 - 무엇이 되면 끝나나: 종료 코드 0 과 `LAUNCHED` 줄이 나왔고, `LAUNCH-EFFECTIVE` 에서 실제 모델과 고른 이유를 확인했고, 대상 저장소 `git status` 에 `worktrees/` 가 없다.
 
-새로 띄우기는 `launch-worker`, 후속 지시는 `send-to-worker` 로 한다. 같은 Task 를 다시 띄울 때도 `launch-worker` 를 쓰고, 실패한 Task 는 `--retry-of <dispatch>` 를 함께 준다.
-거부 조건과 워크트리 만들기는 `launch-worker.ts` 머리 주석이 소유한다.
-`STALLED-START` 와 종료 코드 1 이면 자동 abandon 이나 재시도 없이 코디네이터가 화면을 확인하고 다시 띄울지 사용자에게 묻는다. 첫 화면에서 멈추거나 시작 직후 실패하면 reference 의 해당 절을 따른다.
+**worker 는 지금 묶인 Run 하나에 띄운다.** `orca orchestration run-current` 가 비었을 때만 `orca orchestration run-create --objective "<목표 한 문장>"` 으로 만들고 `orch loop start --run <Run>` 을 부른다.
+만든 Run 에는 바로 묶이므로 `run-use` 를 부르지 않는다.
+**`run-use` 는 다른 Run 의 메일을 끊으므로 사용자에게 먼저 묻는다.** `consumer_fenced` 로 거절되면 명령에 `--run <Run>` 을 붙여 본다.
+그래도 거절되면 `orca orchestration run-list` 로 살아 있는 다른 Run 을 보고, 메일이 끊긴다고 알린 뒤 사용자가 고르면 `run-use --id <Run>` 을 부른다.
+Orca 의 `worker-start` 로 직접 띄우지 않는다. 지시서 검사와 워크트리 준비가 빠진다.
+`STALLED-START` 로 끝난 worker 를 다시 띄울지, 첫 화면의 신뢰 확인 창에서 무엇을 고를지는 사용자가 정한다.
+한도로 멈춘 worker 는 묻지 않고 `orch worker relaunch` 로 넘긴다. 끊긴 worker 를 다시 띄우는 순서는 orch 의 `worker --help` 에 있다.
+`loop.none` 으로 띄웠으면 사용자에게 알릴 때 그 이유를 한 줄로 적는다.
 
 ## 5. 기다리며 답하기
 
