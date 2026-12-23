@@ -13,7 +13,7 @@ type Done = { status: number | null; stdout?: string; stderr?: string; error?: {
 type Call = { command: string; args: string[]; opts: { env?: Record<string, string | undefined>; stdio?: string; cwd?: string } }
 type Answer = (call: Call) => Done | undefined
 
-const BANNED_OUT = 'doc.md:1: 금지어 "스윕"\n  권장 표현: "스윕" → 전수 검사\n'
+const BANNED_OUT = 'doc.md:1: 금지어 "스윕" (열 1, 걸린 글자 "스윕") — 권장: 전수 검사\n'
 const DOT_OUT = "docs/a.md:1  실패 [DOT] 가운뎃점\n"
 const OFF = /orch config set worker\.commit_check false/
 
@@ -121,7 +121,7 @@ describe("한국어 검사", () => {
     const done = hook("pre-commit", { env: { ORCH_PRIVATE_WORDS: join(tmp, "words.txt") }, answers: [answerChecker({ status: 1, stdout: BANNED_OUT, stderr: "" })] })
     assert.equal(done.code, 1)
     assert.match(done.stderr, /doc\.md:1: 금지어 "스윕"/)
-    assert.match(done.stderr, /권장 표현: "스윕" → \S/)
+    assert.match(done.stderr, /— 권장: \S/)
     assert.match(done.stderr, /금지어가 있어 커밋하지 않았다/)
     assert.equal(done.ran(privateChecker()).length, 0)
     assert.equal(

@@ -11,7 +11,7 @@ const GITHUB = join("scripts", "github-preview", "generate.ts")
 const DOORAY = join("scripts", "dooray-preview", "generate.ts")
 
 export const POST_PREVIEW_FALLBACK =
-  "post 미리보기는 content-preview 생성기가 만든 HTML 만 받는다. content-preview 스킬 5단계의 scripts/github-preview/generate.ts 나 scripts/dooray-preview/generate.ts 로 --out 에 만든 파일을 --preview 로 준다"
+  "post 미리보기는 content-preview 생성기가 만든 HTML 만 받는다. content-preview 스킬의 scripts/github-preview/generate.ts 나 scripts/dooray-preview/generate.ts 로 --out 에 만든 파일을 --preview 로 준다"
 
 export interface PreviewGenerators {
   github: string
