@@ -55,7 +55,7 @@
 | `orch request answer-scope <번호> --repo <대상> --proposal-id <ID> --decision <accept 또는 reject> --reason <이유> [--run <대상 Run>] --json` | 현재 메인이 제안에 답한다. 동일한 답의 재시도는 기존 결과로 끝난다. 이미 결정된 제안에 다른 답은 거절한다 |
 | `orch request mark-scope-applied <번호> --repo <대상> --scope-version <버전>` | 현재 메인이 계획과 남은 단계에 반영한 범위를 기록하고 전체 JSON 응답을 받는다 |
 
-기계용 응답은 stdout에 JSON 객체 하나를 쓰고 경고와 진단은 stderr에 쓴다. 성공은 0, 조회나 전송 오류는 1, 잘못된 인자는 2, 없는 요청이나 상태 충돌은 3이다. 완료 거절 코드는 `REQUEST-SCOPE-VERSION-MISMATCH`(확인한 범위 버전이 현재와 다름), `REQUEST-SCOPE-NOT-APPLIED`(현재 범위 반영 표시 전), `REQUEST-RESULT-REQUIRED`(결과 또는 PR과 요약이 없음), `REQUEST-RESULT-UNCONFIRMED`(결과가 기록한 머지나 배포 근거와 다름)다. `done`에서 범위 버전이 빠지면 잘못된 인자(2)다. 오류 객체에는 `code`, `reason`을 담고 기록이 이미 있으면 `id`도 담는다. 식별자 없이 호출하는 기존 전송과 기존 응답 명령은 현재 텍스트 출력과 종료 코드를 이어 쓴다. 새 옵션이 기존 축약 인자의 해석을 바꾸지 않는지 함께 검사한다.
+기계용 응답은 stdout에 JSON 객체 하나를 쓰고 경고와 진단은 stderr에 쓴다. 성공은 0, 조회나 전송 오류는 1, 잘못된 인자는 2, 없는 요청이나 상태 충돌은 3이다. 완료 거절 코드는 `REQUEST-SCOPE-VERSION-MISMATCH`(확인한 범위 버전이 현재와 다름), `REQUEST-SCOPE-NOT-APPLIED`(현재 범위 반영 표시 전), `REQUEST-RESULT-REQUIRED`(결과 또는 PR과 요약이 없음), `REQUEST-RESULT-UNCONFIRMED`(결과가 기록한 머지나 배포 근거와 다름)다. PR 마무리가 기록하지 않은 PR은 완료 명령이 GitHub에서 머지 여부를 조회하고, 조회하지 못하면 `REQUEST-PR-LOOKUP-FAIL`(1)이다. `done`에서 범위 버전이 빠지면 잘못된 인자(2)다. 오류 객체에는 `code`, `reason`을 담고 기록이 이미 있으면 `id`도 담는다. 식별자 없이 호출하는 기존 전송과 기존 응답 명령은 현재 텍스트 출력과 종료 코드를 이어 쓴다. 새 옵션이 기존 축약 인자의 해석을 바꾸지 않는지 함께 검사한다.
 
 ### 조회 결과
 

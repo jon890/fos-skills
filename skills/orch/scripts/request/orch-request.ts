@@ -47,6 +47,10 @@
 //             REQUEST-KNOWLEDGE-REQUIRED <번호> 와 고치는 방법 줄, 4. 없는 후보나 뺀 후보 id 는 REQUEST-KNOWLEDGE-UNKNOWN <번호> <id> 와 2.
 //             후보 줄이 있는데 --no-knowledge 도 주면 이유는 쓰지 않고 REQUEST-KNOWLEDGE-WARN <번호> <내용> 을 낸다(--json 이면 stderr).
 //             닫으면 결과 요약 끝에 `지식 후보:` 절을 고정한다. 지식 묶음 요청(전송 ID knowledge-<날짜>-<버전>)은 점검하지 않는다.
+//     done, fail 의 PR 근거
+//             --result-file 의 merged_prs 가운데 PR 마무리가 기록하지 않은 PR 은 GitHub 에서 머지 여부를 조회해, 닫을 때 근거로 함께 남긴다.
+//             머지되지 않았으면 stderr 에 REQUEST-PR-NOT-MERGED 를 내고 REQUEST-RESULT-UNCONFIRMED 와 3. 조회하지 못하면 REQUEST-PR-LOOKUP-FAIL 과 1.
+//             그 PR 의 deployment 가 success 인데 summary 가 비면 2.
 //     list    REQUEST <번호> <상태> from=<보낸 저장소 이름> <요청 이름> 줄을 번호 순으로 낸다. --open 은 끝나지 않은 것만이다. 0.
 //     보드를 쓰지 못하면 BOARD-SKIP <저장소> <항목>(보드 파일 없음)이나 BOARD-FAIL <저장소> <항목> <이유> 를 더 낸다. 종료 코드는 바꾸지 않는다.
 //
@@ -68,6 +72,7 @@ import { expandArgs } from "../lib/args.ts"
 import { hasRequestJsonArgs, orchWord } from "../lib/commands.ts"
 import { loadConfig } from "../lib/config.ts"
 import { rawSection } from "../core/config-zone.ts"
+import { github, jsonResult } from "../lib/github/port.ts"
 import { mainCheckout, repoArgProblem } from "../lib/git.ts"
 import { findReceivingMain, resolveReceiver, runAlive } from "../lib/coordinator/main-coordinator.ts"
 import { clearOpenedMain, ensureMain, OPEN_MAIN_OPTIONS, openMainUsage, type FoundMain, type OpenMainClock } from "../lib/coordinator/open-main.ts"
@@ -85,6 +90,7 @@ import {
   readRequestStrict,
   changeRequestScope,
   type KnowledgeInput,
+  type PrEvidence,
   type RequestResult,
   registerDelivery,
   repoName,
@@ -499,11 +505,13 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
     resultFile = parsed as RequestResult
   }
   const knowledge = knowledgeInput(values)
+  const direct = resultFile && (action === "done" || action === "fail") ? directEvidence(repo, number, resultFile) : []
   const config = action === "done" && resultFile ? rawSection(loadConfig(repo), "finish") : {}
   const result = answerRequest(repo, number, action, reason, values.run ?? null, new Date().toISOString(), {
     scopeVersion: version,
     result: resultFile,
     deploymentRequired: Boolean(config.deploy_workflow || config.deploy_branch),
+    direct,
     knowledge,
   })
   if (!result.ok) {
@@ -540,6 +548,32 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
   out(`REQUEST-${result.record.state.toUpperCase()} ${result.record.id} to=${result.target ?? "-"} ${requestName(result.record)}`)
   for (const line of boardLines(result.boards)) out(line)
   return 0
+}
+
+// 결과에 적은 PR 가운데 PR 마무리가 기록하지 않은 것을 GitHub 에서 조회해 머지 근거를 만든다. worker 없이 직접 머지한 PR 은 마무리를 거치지 않는다.
+// 배포 결과는 부른 쪽이 확인한 값이라 성공이면 요약에 근거를 요구한다. 머지되지 않은 PR 은 근거를 만들지 않아 완료가 거절된다
+function directEvidence(repo: string, number: number, result: RequestResult): PrEvidence[] {
+  const record = readRequestStrict(repo, number)
+  if (!record || isClosed(record.state)) return []
+  const known = new Set((record.pr_evidence ?? []).map((pr) => pr.url))
+  const missing = result.merged_prs.filter((url) => !known.has(url))
+  if (missing.length && result.deployment === "success" && !result.summary) {
+    throw new Usage("마무리를 거치지 않은 PR 의 배포 성공은 --result-file 의 summary 에 확인한 근거(배포 실행 주소나 확인한 내용)를 적는다")
+  }
+  const found: PrEvidence[] = []
+  for (const url of missing) {
+    const got = jsonResult<{ state?: unknown; mergeCommit?: { oid?: unknown } | null }>(github().pulls.viewJson(url, "state,mergeCommit", { cwd: repo }))
+    const merge = got.ok ? got.data.mergeCommit?.oid : null
+    if (!got.ok || (got.data.state === "MERGED" && (typeof merge !== "string" || !merge))) {
+      throw new RequestFailure(1, "REQUEST-PR-LOOKUP-FAIL", `PR 의 머지 여부를 읽지 못했다: ${url}. 잠시 뒤 같은 명령을 다시 부른다`, requestId(number))
+    }
+    if (got.data.state !== "MERGED") {
+      process.stderr.write(`REQUEST-PR-NOT-MERGED ${requestId(number)} ${url} ${String(got.data.state)}\n`)
+      continue
+    }
+    found.push({ url, merge_commit: merge as string, deployment: result.deployment, deploy_commit: result.deployment === "success" ? (merge as string) : null })
+  }
+  return found
 }
 
 // done, fail 의 지식 점검 옵션. 받음, 보류, 거절은 이 값을 읽지 않는다(lib/coordinator/requests.ts 의 closingKnowledge)

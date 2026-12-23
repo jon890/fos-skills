@@ -149,7 +149,7 @@ orch request fail <n> --reason "<이유>" (--knowledge <후보 id>[,<후보 id>]
 머지 뒤 마무리와 루프의 자동 완료는 막지 않고, 고를 후보가 없으면 `지식 후보 기록 없음` 을 적는다.
 `accept`, `hold`, `reject` 와 지식 묶음 요청(전송 ID `knowledge-<묶음 키>-<버전 또는 chat>`)은 점검하지 않는다.
 
-전송 ID가 있는 요청의 직접 완료는 `done <번호> --scope-version <버전> --result-file <JSON>`을 쓴다. 위 표의 결과 객체를 파일에 담고 PR이 없으면 요약을 쓴다. PR이 있으면 마무리가 기록한 머지와 배포 결과를 사용한다. `fail <번호> --reason <이유>`에는 확인한 범위 버전과 결과 파일을 각각 붙일 수 있다. 배포 성공을 확인할 수 없으면 `unknown`을 쓴다. 결과 칸이 틀리면 사용 오류(`REQUEST-USAGE`)에 틀린 칸 이름과 허용 값을 적는다. `deployment` 는 `success`, `not_required`, `unknown` 이고 `merged_prs` 는 PR URL 이다. 두 명령에서 `--json`을 주면 전체 JSON 응답을 받는다.
+전송 ID가 있는 요청의 직접 완료는 `done <번호> --scope-version <버전> --result-file <JSON>`을 쓴다. 위 표의 결과 객체를 파일에 담고 PR이 없으면 요약을 쓴다. PR이 있으면 마무리가 기록한 머지와 배포 결과를 사용한다. 마무리를 거치지 않은 PR(worker 없이 직접 머지한 PR)은 명령이 GitHub에서 머지 여부를 조회해 근거로 남긴다. 그 PR의 배포 결과는 직접 확인해 `deployment`에 적고, `success`면 `summary`에 확인한 근거를 적는다. `fail <번호> --reason <이유>`에는 확인한 범위 버전과 결과 파일을 각각 붙일 수 있다. 배포 성공을 확인할 수 없으면 `unknown`을 쓴다. 결과 칸이 틀리면 사용 오류(`REQUEST-USAGE`)에 틀린 칸 이름과 허용 값을 적는다. `deployment` 는 `success`, `not_required`, `unknown` 이고 `merged_prs` 는 PR URL 이다. 두 명령에서 `--json`을 주면 전체 JSON 응답을 받는다.
 
 전송 ID가 있는 요청의 `done`에서 `--scope-version`을 빼면 사용 오류(`REQUEST-USAGE`, 종료 코드 2)다. 완료 조건을 충족하지 못하면 종료 코드 3과 아래 코드를 받는다.
 
@@ -159,7 +159,9 @@ orch request fail <n> --reason "<이유>" (--knowledge <후보 id>[,<후보 id>]
 | `REQUEST-SCOPE-NOT-APPLIED` | 현재 범위를 계획에 반영했다고 아직 표시하지 않았다. 반영한 뒤 `mark-scope-applied`를 부르고 다시 끝낸다 |
 | `REQUEST-WORK-REMAINING` | 보드를 읽지 못했거나 연결된 PR, 작업자, 단계, 후속 작업을 확인한 뒤에도 완료를 확정할 수 없다. 요청 번호 뒤에 이유가 나온다 |
 | `REQUEST-RESULT-REQUIRED` | `done`에 결과가 없거나, 결과에 머지된 PR도 요약도 없다 |
-| `REQUEST-RESULT-UNCONFIRMED` | 결과의 PR 목록이나 배포 상태가 마무리가 기록한 근거와 다르다. `done`에서는 배포가 `unknown`이거나, 배포가 필요한 저장소에서 PR이 있는데 배포가 `success`가 아니어도 이 코드다. 확인하지 못했으면 `fail`로 결과와 이유를 남긴다 |
+| `REQUEST-RESULT-UNCONFIRMED` | 결과의 PR 목록이나 배포 상태가 기록한 근거와 다르다. 머지되지 않은 PR을 적었으면 stderr에 `REQUEST-PR-NOT-MERGED`가 함께 나온다. `done`에서는 배포가 `unknown`이거나, 배포가 필요한 저장소에서 PR이 있는데 배포가 `success`가 아니어도 이 코드다. 확인하지 못했으면 `fail`로 결과와 이유를 남긴다 |
+
+PR의 머지 여부를 조회하지 못하면 `REQUEST-PR-LOOKUP-FAIL`과 종료 코드 1을 받고 요청은 그대로다. 같은 명령을 다시 부른다.
 
 `finish-pr`은 중간 PR부터 머지 근거를 기록한다. 마지막 PR을 마무리할 때 남은 단계와 배포, 범위 적용을 함께 확인한다. 필요한 배포가 미확인이거나 최신 범위의 적용이 남았으면 이를 확인한 뒤 마무리를 다시 실행한다. 최종 완료를 처리하는 중에 범위를 수락하거나 별도로 끝내려 하면 `REQUEST-FINISHING`을 받는다. 마무리가 끝난 뒤 요청 상태를 다시 조회한다.
 
