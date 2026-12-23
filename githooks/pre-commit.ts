@@ -1,5 +1,7 @@
 // 인덱스에서 변경 조각, 내보내는 스킬 파일, 코드 파일을 읽어 커밋될 내용을 검사한다.
 //   - 변경 조각은 scripts/release/skill_changes.ts 의 형식(항목 수, 항목 길이)을 본다.
+//   - 변경 조각이 부르는 명령과 스크립트는 scripts/docs/command-refs.ts 로 본다. 규칙은 그 파일이 소유한다.
+//     조각이 있을 때만 따로 띄우고, 커밋하는 저장소의 인덱스에 그 파일이 없으면 보지 않는다.
 //   - 팀 저장소로 내보내는 스킬의 파일은 개인 도구 이름이 없는지 본다. 규칙은 scripts/team-export/neutral-wording.ts 가 소유하고
 //     전체 테스트(exported-neutral-wording.spec.ts)와 같다. 목록은 인덱스에서 읽고, 인덱스에 목록 파일이 없는 저장소에서는 보지 않는다.
 //   - TypeScript 는 Oxlint 로, 코드 파일의 형식은 Oxfmt 로 본다. 전역 도구가 지정 버전이 아니거나 없으면 CI 와 같은 `npx -y <도구>@<버전>` 으로 돌린다.
@@ -23,6 +25,9 @@ const OXLINT_VERSION = "1.97.0"
 const OXLINT_CONFIG = fileURLToPath(new URL("../.oxlintrc.json", import.meta.url))
 const OXFMT_VERSION = "0.82.0"
 const OXFMT_CONFIG = ".oxfmtrc.json"
+const REF_CHECKER = "scripts/docs/command-refs.ts"
+// scripts/docs/command-refs.ts 의 VIOLATION 과 같은 값이다
+const REF_VIOLATION = 3
 
 function checkFragments(fragments: string[], run: typeof spawnSync): number {
   const problems: string[] = []
@@ -39,6 +44,26 @@ function checkFragments(fragments: string[], run: typeof spawnSync): number {
   process.stderr.write(`${problems.join("\n")}\n`)
   process.stderr.write("변경 조각 형식이 맞지 않아 커밋하지 않았다. 조각을 고쳐 스테이징한 뒤 다시 커밋한다.\n")
   return 1
+}
+
+// 검사기는 orch 의 명령 표까지 불러와 느리므로 조각이 있는 커밋에서만 띄운다. 커밋하는 저장소의 인덱스에 검사기가 없으면 보지 않는다.
+// 위반(REF_VIOLATION)일 때만 막는다. 검사기를 실행하지 못한 것(작성 중인 문법 오류 등)은 알리고 넘어간다. CI 가 다시 본다
+function checkFragmentRefs(fragments: string[], run: typeof spawnSync): number {
+  if (fragments.length === 0) return 0
+  const tracked = run("git", ["ls-files", "-z", "--", REF_CHECKER], { encoding: "utf8" })
+  if (!tracked.error && tracked.status === 0 && !tracked.stdout) return 0
+  const result = run(process.execPath, [REF_CHECKER, ...fragments], { encoding: "utf8" })
+  if (result.status === 0) return 0
+  if (result.status === REF_VIOLATION) {
+    process.stderr.write(result.stderr)
+    process.stderr.write("변경 조각의 명령 참조 검사에 걸려 커밋하지 않았다. 조각을 고쳐 스테이징한 뒤 다시 커밋한다.\n")
+    return 1
+  }
+  // 오류로 죽었으면 오류 줄을, 검사기가 스스로 건너뛰었으면 그 한 줄을 이유로 쓴다
+  const lines = (result.stderr ?? "").split("\n").filter(Boolean)
+  const reason = result.error?.message ?? lines.find((line) => /^\w*Error\b/.test(line)) ?? (lines.length === 1 ? lines[0] : `종료 코드 ${result.status}`)
+  process.stderr.write(`pre-commit: 변경 조각의 명령 참조를 검사하지 못했다. ${reason}\n`)
+  return 0
 }
 
 type Probe = { error?: Error; status: number | null; stdout: string; stderr: string }
@@ -179,5 +204,5 @@ export function main(_argv: string[] = [], run: typeof spawnSync = spawnSync): n
     files.push(file)
     if (FORMAT_SOURCE.test(file)) sources.push(file)
   }
-  return checkFragments(fragments, run) || checkNeutral(files, run) || checkSources(sources, run)
+  return checkFragments(fragments, run) || checkFragmentRefs(fragments, run) || checkNeutral(files, run) || checkSources(sources, run)
 }
