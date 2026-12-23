@@ -19,6 +19,8 @@ const SHORT_RULES: Rule[] = [
   // 체크와 봇 리뷰를 기다리는 동안의 진행 줄(steps/checks.ts 의 WAIT_NOTE_SEC). 출력 없이 오래 멈춘 것처럼 보이지 않게 남긴다
   [/^\d\d:\d\d ((?:CHECK|REVIEW)-WAIT .*)/, (m) => m[1]],
   [/^\d\d:\d\d (BOT-REVIEW-REQUEST .*)/, (m) => m[1]],
+  // GitHub API 한도가 풀리기를 기다리고 다시 판정하는 줄(steps/limit.ts)
+  [/^\d\d:\d\d (API-(?:WAIT|RESUME) .*)/, (m) => m[1]],
   // 남은 GitHub 한도가 낮아 대기 간격을 늘린 까닭(slowedPoll). 사람이 왜 느린지 알게 한다
   [/^\d\d:\d\d (GH-SLOWDOWN .*)/, (m) => m[1]],
   // 봇 리뷰 요청을 건너뛴 까닭(steps/review.ts). worker 가 재리뷰를 기다릴지 정하는 데 쓴다

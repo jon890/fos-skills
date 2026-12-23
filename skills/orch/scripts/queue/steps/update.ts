@@ -61,6 +61,7 @@ export async function contractMerged(stepContext: StepContext, state: StepState)
   const target = { number: Number(p.n), branch: p.branch, head: p.ph, base: p.base, baseSha }
   const merged = await mergeContracts(state.repoDir, target, settings, () => refuseLocalWork(stepContext, state))
   if (merged.kind === "pushed") {
+    p.pushedHead = merged.head
     log(`${p.n} CONTRACT-MERGED ${merged.head.slice(0, 8)} 계약 머리만 충돌해 로컬에서 합쳐 push 했다: ${judged.files.join(", ")}`)
     if (merged.output) log(merged.output)
     return true
@@ -157,6 +158,8 @@ export async function mergeBaseOnce(stepContext: StepContext, state: StepState):
   }
   if (!next || next === p.ph) stop(`${n} update-branch 뒤 HEAD 가 바뀌지 않았다`)
   p.ph = next
+  // 한도를 기다린 뒤 처음부터 다시 판정해도 이 HEAD 의 CI 가 붙기를 기다린다
+  p.followedHead = next
 }
 
 // before-merge 핸들러의 base 합치기 요청(종료 코드 11)을 따른다. reason 은 핸들러의 이유다.

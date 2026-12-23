@@ -25,7 +25,7 @@ export const QUEUE_GUIDE = `준비됨을 받은 뒤 머지 전 확인
 export const MERGE: HelpDoc = {
   command: "orch queue merge",
   purpose:
-    "PR 을 순서대로 머지하고 PR 마다 머지 뒤 마무리(queue finish)를 함께 건다. 오래 걸리니 Bash 의 run_in_background 로 건다(& 와 nohup 은 쓰지 않는다). 머지할 순서대로 주고, 앞 PR 에 기대는 PR 은 --chain 으로 묶는다. 작은 PR 도 gh pr merge 대신 이것으로 머지한다. 명령줄에 없는 큐 옵션은 설정 queue 절에서 채운다. 빠진 PR 만 다시 걸어도 마무리는 겹쳐 돌지 않는다.",
+    "PR 을 순서대로 머지하고 PR 마다 머지 뒤 마무리(queue finish)를 함께 건다. 오래 걸리니 Bash 의 run_in_background 로 건다(& 와 nohup 은 쓰지 않는다). 머지할 순서대로 주고, 앞 PR 에 기대는 PR 은 --chain 으로 묶는다. 작은 PR 도 gh pr merge 대신 이것으로 머지한다. 명령줄에 없는 큐 옵션은 설정 queue 절에서 채운다. 빠진 PR 만 다시 걸어도 마무리는 겹쳐 돌지 않는다. API-WAIT 줄이 나오면 GitHub API 한도를 기다리는 중이니 끄거나 다시 걸지 않는다.",
   args: "[옵션] PR[!|~][:머지 전 명령]...",
   options: [
     ["PR! PR~", "남은 일이 없다고 알 때만 !(마지막 PR), 뒤 작업이 남았으면 ~(중간 PR). 없으면 마무리가 판정한다"],
@@ -45,7 +45,8 @@ export const MERGE: HelpDoc = {
 
 export const RUN: HelpDoc = {
   command: "orch queue run",
-  purpose: "PR 을 순서대로 머지한다. 마무리는 걸지 않는다(보통은 `orch queue merge`). 조건에 못 미친 PR 은 빼고 다음으로 간다.",
+  purpose:
+    "PR 을 순서대로 머지한다. 마무리는 걸지 않는다(보통은 `orch queue merge`). 조건에 못 미친 PR 은 빼고 다음으로 간다. GitHub API 한도에 걸리면 빼지 않고 API-WAIT 줄의 시각까지 기다린 뒤 그 PR 을 처음부터 다시 판정한다(before-merge 와 머지 전 명령도 다시 돈다). 3번 기다려도 거절되면 뺀다.",
   args: "[옵션] PR[:머지 전 명령]...",
   options: [
     ["--repo", "저장소 경로(기본 .)"],
@@ -209,6 +210,8 @@ export const MERGE_NEXT: NextRule[] = [
   [/^QUEUE-DUP /, "다시 걸지 않는다. 진행 중인 큐가 끝까지 맡는다. 다른 PR 은 이 PR 을 빼고 다시 건다"],
   [/^QUEUE-CLAIM-FAIL/, "아무것도 걸지 않았다. 같은 명령을 다시 건다"],
   [/^QUEUE-CHECK-FAILED/, "`ps` 가 되는지 확인하고 같은 명령을 다시 건다"],
+  [/^시작 준비 GitHub API 한도/, "아무것도 머지하지 않았다. 한도가 풀린 뒤 같은 명령을 다시 건다"],
+  [/^STOP (\d+) GitHub API 한도로 /, (m) => `한도가 풀린 뒤 PR 상태를 \`gh pr view ${m[1]}\` 로 확인하고, 열려 있으면 그 PR 만 다시 건다`],
   [/^CONFLICT (\d+) /, (m) => `worker 가 base 를 합치게 하고(\`orch queue conflicts\`) 푼 뒤 \`orch queue merge ${m[1]}\``],
   [/^SKIP (\d+) 묶음의 앞 PR (\d+) /, (m) => `#${m[2]} 를 고친 뒤 원래 묶음에서 머지되지 않은 PR 을 모두 같은 순서로 주고 \`--chain\` 도 그 PR 들로 다시 주어 \`orch queue merge\` 를 건다`],
   [/^STOP (\d+) .*?실패한 체크/, (m) => `\`orch ci log ${m[1]}\` 로 원인을 보고 고쳐 push 한 뒤 \`orch queue merge ${m[1]}\``],

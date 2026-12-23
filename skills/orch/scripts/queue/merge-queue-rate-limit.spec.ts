@@ -1,0 +1,296 @@
+// 머지 큐가 GitHub API 한도로 조회하지 못한 PR 을 빼지 않고, 풀린 뒤 처음부터 다시 판정하는지 본다.
+// GitHub 는 메모리 모델, git 은 가짜가 답하고 대기는 MERGE_QUEUE_SLEEP_SCALE=0 이라 실제로 자지 않는다.
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { describe, test } from "node:test"
+import type { TestContext } from "node:test"
+import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
+import { FAKE_GIT } from "../../tests/fixtures/queue-fake-git.ts"
+import { testReport } from "../../tests/helpers/in-process.ts"
+import { queueIn, shell } from "../../tests/helpers/queue-world.ts"
+import type { HookFake } from "../../tests/helpers/queue-world.ts"
+import { GhRateLimit } from "../lib/github/gh.ts"
+import { withGitHub } from "../lib/github/port.ts"
+import { withRun } from "../lib/proc.ts"
+import { repoGit } from "../../tests/helpers/repo-git.ts"
+import { finishedTurns, parseTurn, readTurns } from "../lib/queue/queue-turn.ts"
+import { LIMIT_WAITS, LimitStop, LimitWaits } from "./steps/limit.ts"
+import { StepState } from "./steps/model.ts"
+import type { StepContext } from "./steps/model.ts"
+import { parseArgs } from "./steps/options.ts"
+import { endTurn } from "./steps/pr.ts"
+
+type Json = Record<string, unknown>
+const HEAD = "a".repeat(40)
+const OTHER = "b".repeat(40)
+const passed = [{ name: "CI", status: "COMPLETED", conclusion: "SUCCESS" }]
+const failed = [{ name: "CI", status: "COMPLETED", conclusion: "FAILURE" }]
+const soon = () => Math.floor(Date.now() / 1000) * 1000 + 20 * 60_000
+
+function setup(t: TestContext, config: Json = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "queue-rate-limit-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, ".orch", "hooks"), { recursive: true })
+  writeFileSync(join(dir, ".orch", "config.json"), JSON.stringify(config))
+  const stateFile = join(dir, "state.json")
+  const logFile = join(dir, "calls.txt")
+  const env: NodeJS.ProcessEnv = { ...process.env, FAKE_STATE: stateFile, FAKE_LOG: logFile, FAKE_REMOTE_HEAD: HEAD, MERGE_QUEUE_FAKE_GIT: "1", MERGE_QUEUE_SLEEP_SCALE: "0", ORCH_GH_CACHE: "0" }
+  delete env.ORCH_DIR
+  delete env.GH
+  const hooks: Record<string, HookFake> = {}
+  const pr = (over: Json = {}): Json => ({
+    state: "OPEN",
+    headRefOid: HEAD,
+    headRefName: "feat",
+    baseRefName: "main",
+    url: "https://git.example.com/owner/repo/pull/1",
+    isCrossRepository: false,
+    mergeable: "MERGEABLE",
+    statusCheckRollup: passed,
+    ...over,
+  })
+  return {
+    dir,
+    pr,
+    hook: (event: string, fake: HookFake) => {
+      writeFileSync(join(dir, ".orch", "hooks", `${event}.ts`), "")
+      hooks[`${event}.ts`] = fake
+    },
+    write: (state: Json) => writeFileSync(stateFile, JSON.stringify(state)),
+    merges: () => (existsSync(logFile) ? (readFileSync(logFile, "utf8").match(/^pulls\.merge \d+/gm) ?? []) : []),
+    run: (...args: string[]) => queueIn(["--repo", dir, "--threads-cmd", "echo 0", "--no-sweep", "--keep-branch", ...args], env, { git: FAKE_GIT, bash: shell() }, { hooks }),
+  }
+}
+
+describe("한도로 조회하지 못한 PR", () => {
+  for (const [what, at, args] of [
+    ["PR 상태 조회", "pulls.view state", []],
+    ["체크 조회", "checks.rollup", []],
+    ["기준 브랜치와의 비교 조회", "repos.behindBy", ["--require-up-to-date", "--required", "CI"]],
+  ] as const) {
+    test(`${what}가 한도로 거절되면 빼지 않고 풀린 뒤 처음부터 다시 판정해 머지한다`, async (t) => {
+      const c = setup(t)
+      c.write({ 1: c.pr(), limits: [{ at, reset_at: soon() }] })
+      const r = await c.run(...args, "1")
+      assert.equal(r.code, 0, r.stdout + r.stderr)
+      assert.match(r.stdout, /API-WAIT 1 GitHub API 한도\(graphql\)로 .* \d\d-\d\d \d\d:\d\d 까지 기다린다\(1\/3\)\n.*API-RESUME 1 처음부터 다시 판정한다/)
+      assert.doesNotMatch(r.stdout, /^STOP /m)
+      assert.match(r.stdout, /^QUEUE-DONE$/m)
+      assert.deepEqual(c.merges(), ["pulls.merge 1"])
+    })
+  }
+
+  test("큐를 시작할 때 마이그레이션 파일 조회가 한도로 거절되면 큐를 끝내지 않고 기다린 뒤 다시 읽어 번호 순서대로 머지한다", async (t) => {
+    const c = setup(t, { migrations: { dirs: { app: "app" } } })
+    const files = (version: number) => ({ files: [{ path: `app/V${version}__x.sql`, changeType: "ADDED" }] })
+    c.write({ 1: c.pr(files(8)), 2: c.pr(files(7)), limits: [{ at: "pulls.view files,state", reset_at: soon() }] })
+    const r = await c.run("1", "2")
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /API-WAIT 시작 준비 .*마이그레이션 파일을 조회하지 못했다/)
+    assert.deepEqual(c.merges(), ["pulls.merge 2", "pulls.merge 1"])
+  })
+
+  test("before-merge 를 낸 뒤 한도에 걸리면 앞 판정을 이어 쓰지 않고 before-merge 부터 다시 낸다", async (t) => {
+    const c = setup(t)
+    let fired = 0
+    c.hook("before-merge", () => {
+      fired += 1
+      return { code: 0 }
+    })
+    c.write({ 1: c.pr(), limits: [{ at: "pulls.view isDraft,baseRefName", reset_at: soon() }] })
+    const r = await c.run("1")
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.equal(fired, 2)
+  })
+
+  test("한도와 상관없는 비교 조회 실패는 기다리지 않고 지금처럼 이유를 알리고 뺀다", async (t) => {
+    const c = setup(t)
+    c.write({ 1: c.pr(), _api_fails: true })
+    const r = await c.run("--require-up-to-date", "--required", "CI", "1")
+    assert.equal(r.code, 1, r.stdout + r.stderr)
+    assert.match(r.stdout, /^STOP 1 /m)
+    assert.doesNotMatch(r.stdout, /API-WAIT/)
+    assert.deepEqual(c.merges(), [])
+  })
+
+  test("연결 실패는 한도 대기로 가지 않고 지금의 재시도를 타서 머지한다", async (t) => {
+    const c = setup(t)
+    c.write({ 1: c.pr(), error: { at: "state", stderr: "error connecting to api.github.com", once: true } })
+    const r = await c.run("1")
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.doesNotMatch(r.stdout, /API-WAIT/)
+    assert.deepEqual(c.merges(), ["pulls.merge 1"])
+  })
+})
+
+describe("기다리는 동안 바뀐 PR", () => {
+  test("새 커밋이 push 되면 머지하지 않고 빼며, 정리 전 재판정에도 넣지 않는다", async (t) => {
+    const c = setup(t)
+    c.write({ 1: c.pr(), limits: [{ at: "checks.rollup", reset_at: soon(), pr: { headRefOid: OTHER } }] })
+    const r = await c.run("1")
+    assert.equal(r.code, 1, r.stdout + r.stderr)
+    assert.match(r.stdout, /^STOP 1 GitHub API 한도가 풀리기를 기다리는 동안 HEAD 가 바뀌었다 checked=aaaaaaaa now=bbbbbbbb/m)
+    assert.doesNotMatch(r.stdout, /보류 사유를 다시 판정한다/)
+    assert.deepEqual(c.merges(), [])
+  })
+
+  test("CI 가 실패로 바뀌면 앞에서 통과로 본 결과를 쓰지 않고 머지하지 않는다", async (t) => {
+    const c = setup(t)
+    // 체크를 통과로 판정한 뒤, 머지 직전의 조회가 거절된다
+    c.write({ 1: c.pr(), limits: [{ at: "pulls.view isDraft,baseRefName", reset_at: soon(), pr: { statusCheckRollup: failed } }] })
+    const r = await c.run("1")
+    assert.equal(r.code, 1, r.stdout + r.stderr)
+    assert.match(r.stdout, /API-RESUME 1/)
+    assert.match(r.stdout, /^STOP 1 .*실패한 체크/m)
+    assert.deepEqual(c.merges(), [])
+  })
+
+  test("PR 이 닫히면 머지하지 않고 상태를 이유로 뺀다", async (t) => {
+    const c = setup(t)
+    c.write({ 1: c.pr(), limits: [{ at: "checks.rollup", reset_at: soon(), pr: { state: "CLOSED" } }] })
+    const r = await c.run("1")
+    assert.match(r.stdout, /^STOP 1 state=CLOSED/m)
+    assert.deepEqual(c.merges(), [])
+  })
+})
+
+describe("머지 요청과 한도", () => {
+  test("이미 머지된 것을 한도로 알 수 없으면 기다린 뒤 확인하고, 머지된 PR 에 다시 요청하지 않는다", async (t) => {
+    const c = setup(t)
+    // 메모리 모델은 머지 요청을 거절해도 PR 을 MERGED 로 둔다. 거절된 요청이 실제로는 머지된 경우다
+    c.write({
+      1: c.pr(),
+      limits: [
+        { at: "pulls.merge", reset_at: soon() },
+        { at: "pulls.view state", reset_at: soon() },
+      ],
+    })
+    const r = await c.run("1")
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /머지 결과를 확인하지 못했다.*\(2\/3\)/)
+    assert.deepEqual(c.merges(), ["pulls.merge 1"])
+  })
+
+  test("머지 요청 직후의 상태 조회가 한도로 거절되면 기다린 뒤 상태를 확인하고 머지 뒤 처리를 한 번 한다", async (t) => {
+    const c = setup(t)
+    let after = 0
+    c.hook("after-merge", () => {
+      after += 1
+      return { code: 0 }
+    })
+    // 첫 state 조회는 차례를 시작할 때의 것이다
+    c.write({ 1: c.pr(), limits: [{ at: "pulls.view state", skip: 1, reset_at: soon() }] })
+    const r = await c.run("1")
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /API-WAIT 1 .*머지 결과를 확인하지 못했다.*\(1\/3\)/)
+    assert.match(r.stdout, /API-RESUME 1 머지됐는지 확인한다/)
+    assert.deepEqual(c.merges(), ["pulls.merge 1"], "이미 머지된 PR 에 다시 요청하지 않는다")
+    assert.equal(after, 1)
+  })
+
+  test("머지 요청이 한도로 거절되고 PR 이 아직 열려 있으면 상태를 확인하고 처음부터 다시 판정한 뒤 다시 요청한다", async (t) => {
+    const c = setup(t)
+    c.write({ 1: c.pr(), limits: [{ at: "pulls.merge", reset_at: soon(), pr: { state: "OPEN" } }] })
+    const r = await c.run("1")
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.deepEqual(c.merges(), ["pulls.merge 1", "pulls.merge 1"])
+  })
+
+  test("머지 요청이 거절된 뒤 CI 가 실패로 바뀌면 다시 요청하지 않는다", async (t) => {
+    const c = setup(t)
+    c.write({ 1: c.pr(), limits: [{ at: "pulls.merge", reset_at: soon(), pr: { state: "OPEN", statusCheckRollup: failed } }] })
+    const r = await c.run("1")
+    assert.equal(r.code, 1, r.stdout + r.stderr)
+    assert.deepEqual(c.merges(), ["pulls.merge 1"])
+  })
+})
+
+describe("풀리지 않는 한도", () => {
+  test("풀리는 시각을 모르고 계속 거절되면 정한 횟수만 기다린 뒤 이유를 알리고 빼며, 다음 PR 은 다시 기다리지 않는다", async (t) => {
+    const c = setup(t)
+    const limits = Array.from({ length: LIMIT_WAITS + 2 }, () => ({ at: "pulls.view state", secondary: true }))
+    c.write({ 1: c.pr(), 2: c.pr(), limits })
+    const r = await c.run("1", "2")
+    assert.equal(r.code, 1, r.stdout + r.stderr)
+    assert.equal(r.stdout.match(/API-WAIT /g)?.length, LIMIT_WAITS)
+    assert.match(r.stdout, /초기화 시각을 몰라/)
+    assert.match(r.stdout, /^STOP 1 GitHub API 한도로 .* 3번 기다렸지만 계속 거절됐다/m)
+    assert.match(r.stdout, /^STOP 2 GitHub API 한도로 .* 앞 PR 에서 기다렸지만 계속 거절됐다/m)
+    assert.match(r.stdout, /^QUEUE-HELD 1 2/m)
+    assert.deepEqual(c.merges(), [])
+  })
+
+  test("마이그레이션 파일을 끝내 읽지 못하면 지금처럼 머지를 시작하지 않고 끝낸다", async (t) => {
+    const c = setup(t, { migrations: { dirs: { app: "app" } } })
+    c.write({ 1: c.pr(), limits: Array.from({ length: LIMIT_WAITS + 1 }, () => ({ at: "pulls.view files,state", secondary: true })) })
+    const r = await c.run("1")
+    assert.equal(r.code, 2, r.stdout + r.stderr)
+    assert.match(r.stderr, /마이그레이션 파일을 조회하지 못했다/)
+    assert.equal(existsSync(join(c.dir, ".orch", "state", "merge-queue.lock")), false)
+    assert.deepEqual(c.merges(), [])
+  })
+})
+
+describe("대기 하나", () => {
+  function world(t: TestContext) {
+    const c = setup(t)
+    mkdirSync(join(c.dir, ".git"))
+    const state = new StepState(parseArgs(["1", "2"]))
+    state.repoDir = c.dir
+    state.remaining = [1, 2]
+    const slept: number[] = []
+    const stepContext: StepContext = { script: "", here: "", sleepScale: 0, slept: (seconds) => void slept.push(seconds) }
+    const total = () => slept.reduce((a, b) => a + b, 0)
+    return { c, state, stepContext, total }
+  }
+  const quiet = async (t: TestContext, action: () => Promise<void>) => {
+    // 테스트 결과 보고도 stdout 으로 나가므로 그대로 흘려보낸다
+    const write = process.stdout.write
+    t.mock.method(process.stdout, "write", (data: string | Uint8Array) => (testReport(data) ? write.call(process.stdout, data) : true))
+    const git = repoGit((argv) => assert.fail(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`))
+    await withRun(git, () => withGitHub(new MemoryGitHub(), action))
+  }
+
+  test("알려 준 초기화 시각까지 자고, 모르면 60초부터 늘려 가며 잔다", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-23T00:00:00Z") })
+    const known = world(t)
+    await quiet(t, () => new LimitWaits(known.stepContext, known.state, "1").wait(new GhRateLimit("github.com", "graphql", Date.now() + 1200_000, false), "조회"))
+    assert.equal(known.total(), 1201)
+    const unknown = world(t)
+    const waits = new LimitWaits(unknown.stepContext, unknown.state, "1")
+    const refused = new GhRateLimit("github.com", "graphql", undefined, true)
+    await quiet(t, async () => {
+      for (const seconds of [60, 180, 420]) {
+        await waits.wait(refused, "조회")
+        assert.equal(unknown.total(), seconds)
+      }
+      await assert.rejects(waits.wait(refused, "조회"), LimitStop)
+    })
+  })
+
+  test("기다리다 끝난 큐는 남은 PR 을 뺀 PR 로 알리고, 도는 큐는 알리지 않으며, 다 기다리면 기록을 지운다", async (t) => {
+    const w = world(t)
+    w.state.heldReasons = [{ pr: 2, reason: "앞에서 뺐다" }]
+    const turnFiles = join(w.c.dir, ".orch", "state", "queue-turn")
+    const waiting = w.stepContext
+    waiting.slept = () => {
+      const running = readTurns(w.c.dir, () => true)[0]
+      assert.equal(running.phase, "GitHub 한도 대기")
+      assert.deepEqual(running.held, [{ pr: 2, reason: "앞에서 뺐다" }])
+      // 신호로 끝나는 큐가 남기는 마지막 기록이다
+      endTurn(waiting, w.state)
+      const ended = finishedTurns(w.c.dir, () => false)[0].turn
+      assert.equal(ended?.phase, "끝")
+      assert.deepEqual(
+        ended?.held.map(({ pr }) => pr),
+        [2, 1],
+      )
+      assert.match(ended?.held[1].reason ?? "", /기다리다 머지 큐가 끝났다.*다시 건다/)
+    }
+    await quiet(t, () => new LimitWaits(waiting, w.state, "1").wait(new GhRateLimit("github.com", "core", Date.now() + 5_000, false), "조회"))
+    const [file] = readdirSync(turnFiles)
+    assert.equal(parseTurn(readFileSync(join(turnFiles, file), "utf8"))?.waiting, undefined)
+  })
+})
