@@ -652,6 +652,32 @@ const ROWS: Row[] = [
   { group: "slot", verb: "heavy", script: "slot/heavy-slot.ts", passthrough: true, legacy: { name: "heavy-slot", flags: [] }, usage: "orch slot heavy -- <명령>" },
   { group: "slot", verb: "mem", script: "slot/mem-gate.ts", passthrough: true, legacy: { name: "mem-gate", flags: [] }, usage: "orch slot mem -- <명령>" },
   { group: "slot", verb: "docker", script: "slot/docker-slot.ts", passthrough: true, usage: "orch slot docker [--min-disk <GB>] [--min-mem <GB>] [--wait <초>] -- <이미지 빌드 명령>" },
+  // verification
+  {
+    group: "verification",
+    verb: "request",
+    script: "verification/verification.ts",
+    prepend: ["request"],
+    context: ["repo"],
+    usage: "orch verification request (<PR> | --branch <브랜치>) --reason <이유> [--assign <dispatch> | --assign-self]",
+  },
+  { group: "verification", verb: "status", script: "verification/verification.ts", prepend: ["status"], context: ["repo"], usage: "orch verification status [<PR> | --branch <브랜치>] [--json]" },
+  {
+    group: "verification",
+    verb: "result",
+    script: "verification/verification.ts",
+    prepend: ["result"],
+    context: ["repo"],
+    usage: "orch verification result (<PR> | --branch <브랜치>) --commit <SHA> --verdict pass|fail --required all|missing --blocking none|found --evidence <근거>",
+  },
+  {
+    group: "verification",
+    verb: "cancel",
+    script: "verification/verification.ts",
+    prepend: ["cancel"],
+    context: ["repo"],
+    usage: "orch verification cancel (<PR> | --branch <브랜치>) --cause wrong|unneeded --reason <이유>",
+  },
 ]
 
 export const COMMANDS: Command[] = ROWS.map((r) => ({

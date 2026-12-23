@@ -217,6 +217,8 @@ export const MERGE_NEXT: NextRule[] = [
   [/^STOP (\d+) state=/, "PR 상태를 `gh pr view` 로 확인한다. 닫혔으면 큐에서 뺀다"],
   [/^STOP .*HOOK-(?:REJECT|FAIL)/, "큐 로그의 before-merge 출력을 보고 고친 뒤 그 PR 만 다시 건다"],
   [/^STOP .*(?:머지 전 명령 실패|머지 실패|update-branch 실패|예상 못 한 오류)/, "큐 로그의 앞 줄에서 원인을 고친 뒤 그 PR 만 다시 건다"],
+  // 이유가 독립 검증 하나일 때만 맞춘다. 다른 이유가 함께 걸리면(`; `) 그 안내가 남고, 검증의 명령은 GATE-HOLD 줄에 있다
+  [/^STOP (\d+) (?!.*; ).*독립 검증/, (m) => `\`orch verification status ${m[1]}\` 로 할 일을 본다. 통과하면 상주 루프가 다시 건다. 루프가 없으면 \`orch queue merge ${m[1]}\``],
   [/^STOP \d+ (.*)$/, (m) => (SAID.test(m[1]) ? "" : "이유를 고친 뒤 그 PR 만 다시 건다")],
   [/^HOOK-FAIL after-queue base-stale/, "주 checkout 의 기준 브랜치를 origin 에 맞춘 뒤 hooks/after-queue.ts 의 일(배포 등)을 직접 돌린다"],
   [/^(?:HOOK-FAIL after-|AFTER-MERGED-FAILED)/, "머지는 됐다. 큐 로그의 핸들러 출력을 보고 실패한 일만 직접 다시 한다"],

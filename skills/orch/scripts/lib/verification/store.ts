@@ -122,26 +122,31 @@ export function receiveVerification(repo: string, branch: string, incoming: read
   })
 }
 
-// 저장된 기록 전부. 읽지 못한 파일은 건너뛴다
-function records(repo: string): BranchRecord[] {
+const records = (repo: string): BranchRecord[] => verificationRecords(repo).records
+
+// 저장된 기록 전부. errors 는 읽지 못한 파일마다 한 줄이다
+export function verificationRecords(repo: string): { records: BranchRecord[]; errors: string[] } {
   let names: string[]
   try {
     names = readdirSync(verificationDir(repo))
-  } catch {
-    return []
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException
+    return { records: [], errors: code === "ENOENT" ? [] : [`독립 검증 기록 폴더를 읽지 못했다(${code ?? "알 수 없음"}): ${verificationDir(repo)}`] }
   }
   const found: BranchRecord[] = []
+  const errors: string[] = []
   for (const name of names.filter((entry) => entry.endsWith(".json"))) {
     try {
       const { branch } = JSON.parse(readFileSync(join(verificationDir(repo), name), "utf8")) as { branch?: unknown }
-      if (typeof branch !== "string") continue
+      if (typeof branch !== "string") throw new Error("branch 가 없다")
       const read = readVerification(repo, branch)
-      if (read.ok && read.events) found.push({ branch, events: read.events })
+      if (!read.ok) errors.push(read.error)
+      else if (read.events) found.push({ branch, events: read.events })
     } catch {
-      /* 깨진 파일이다 */
+      errors.push(`독립 검증 기록이 깨졌다: ${join(verificationDir(repo), name)}`)
     }
   }
-  return found
+  return { records: found, errors }
 }
 
 // PR 번호가 든 기록의 브랜치. 없으면 null 이고 부르는 쪽이 PR 을 조회한다

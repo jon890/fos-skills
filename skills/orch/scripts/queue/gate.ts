@@ -105,6 +105,7 @@ import { queuePollSeconds } from "../lib/github/gh-budget.ts"
 import { queueDefaults } from "../lib/queue/queue-defaults.ts"
 import { QUEUE_VALUE_OPTIONS } from "../core/queue-options.ts"
 import { renderHelp } from "../lib/help/format.ts"
+import { withNext } from "../lib/help/next.ts"
 import { GATE, gateNext } from "../lib/help/queue.ts"
 import { autoReviewHint } from "../lib/review/review-request.ts"
 import { activeReviewRuns } from "../lib/review/review-runs.ts"
@@ -150,7 +151,7 @@ export function gateLines(n: string, reasons: GateReason[], notes: string[] = []
   const ready = reasons.filter((r) => r.stage === "ready")
   const holds = reasons.filter((r) => r.stage === "merge")
   const result = pending ? [`GATE-PENDING ${n}`, `  ${pending}`, ...ready.map((r) => `  ${r.text}`)] : ready.length === 0 ? [`GATE-OK ${n}`] : [`GATE-FAIL ${n}`, ...ready.map((r) => `  ${r.text}`)]
-  return [...result, ...notes, ...holds.map((r) => `HOLD ${r.text}`)]
+  return [...result, ...notes, ...holds.map((r) => withNext(`HOLD ${r.text}`, r.next ?? null))]
 }
 
 type GateResult = ReviewWaitResult & { merged?: string }

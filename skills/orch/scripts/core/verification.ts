@@ -11,7 +11,10 @@ export const VERIFICATION_VERSION = 1
 // 검증을 맡은 쪽. worker 면 dispatch 와 터미널, 하위 에이전트면 맡긴 코디네이터의 Run 이다
 export type Assignee = { kind: "worker"; dispatch: string; terminal: string | null } | { kind: "agent"; run: string }
 
-type Common = { id: string; at: string; pr: number | null }
+// 사건을 적은 쪽. 이 칸이 없는 사건도 읽는다
+export type VerificationActor = { kind: "coordinator"; run: string } | { kind: "worker"; dispatch: string }
+
+type Common = { id: string; at: string; pr: number | null; by?: VerificationActor }
 type Round = Common & { round: string }
 export type VerificationEvent =
   | (Round & { type: "request"; source: string; key: string; reason: string })
@@ -36,6 +39,11 @@ function isAssignee(value: unknown): value is Assignee {
   return value.kind === "worker" && text(value.dispatch) && (value.terminal === null || text(value.terminal))
 }
 
+function isActor(value: unknown): value is VerificationActor {
+  if (!isObject(value)) return false
+  return value.kind === "coordinator" ? text(value.run) : value.kind === "worker" && text(value.dispatch)
+}
+
 // 사건 종류마다 꼭 있어야 하는 칸. 공통 칸(id, at, pr)과 round 는 eventProblem 이 본다
 const FIELDS: Record<VerificationEvent["type"], (event: Record<string, unknown>) => boolean> = {
   request: (e) => text(e.source) && text(e.key) && text(e.reason),
@@ -55,6 +63,7 @@ function eventProblem(event: unknown): string | null {
   if (typeof type !== "string" || !Object.hasOwn(FIELDS, type)) return `모르는 종류다(${String(type)})`
   if (!text(event.id) || !text(event.at) || !Number.isFinite(Date.parse(event.at))) return "id 나 at 이 틀렸다"
   if (event.pr !== null && !(Number.isInteger(event.pr) && (event.pr as number) > 0)) return "pr 이 번호나 null 이 아니다"
+  if (event.by !== undefined && !isActor(event.by)) return "by 가 틀렸다"
   if (!WITHOUT_ROUND.includes(type) && !text(event.round)) return "round 가 없다"
   return FIELDS[type as VerificationEvent["type"]](event) ? null : `${type} 의 칸이 틀렸다`
 }
@@ -90,7 +99,12 @@ export const isPass = (event: { verdict: string; required: string; blocking: str
 
 // PR 하나의 검증 상태(pr 이 null 이면 아직 연결하지 않은 사건의 상태). 그 PR 번호가 든 사건만 순서대로 읽고, 마지막에 시작한 round 의 상태를 낸다.
 // 막는 지적은 round 를 넘어 남는다. 마지막 통과 뒤에 막는 지적이 있으면 새 round 의 취소도 받지 않는다
-export function verificationState(events: readonly VerificationEvent[], pr: number | null): VerificationState {
+export const verificationState = (events: readonly VerificationEvent[], pr: number | null): VerificationState => replay(events, pr).state
+
+// 마지막 통과 뒤에 막는 지적이 남아 있는가
+export const hasOpenBlocking = (events: readonly VerificationEvent[], pr: number | null): boolean => replay(events, pr).blocked
+
+function replay(events: readonly VerificationEvent[], pr: number | null): { state: VerificationState; blocked: boolean } {
   const rounds = new Map<string, VerificationState>()
   let blocked = false
   for (const event of events) {
@@ -122,7 +136,7 @@ export function verificationState(events: readonly VerificationEvent[], pr: numb
       state.status = "cancelled"
     }
   }
-  return [...rounds.values()].at(-1) ?? { status: "none", round: null, assignee: null, commit: null }
+  return { state: [...rounds.values()].at(-1) ?? { status: "none", round: null, assignee: null, commit: null }, blocked }
 }
 
 // PR 번호에 아직 연결하지 않은 사건이 있는가. 어느 PR 의 검증인지 몰라 그 브랜치의 PR 을 막는다
@@ -185,7 +199,101 @@ export function verifiedCommit(events: readonly VerificationEvent[] | null, pr: 
   return state.status === "passed" ? state.commit : null
 }
 
-export type VerificationHold = { code: string; text: string }
+// ---- 명령 ----
+
+// 명령의 대상 인자. 글은 `7` 이나 `--branch feat/x` 다. 셸 인용은 부르는 쪽이 한다
+const RESULT_FORM = "--commit <40자리 SHA> --verdict pass|fail --required all|missing --blocking none|found --evidence <근거>"
+export const VERIFICATION_COMMANDS = {
+  request: (target: string) => `orch verification request ${target} --reason <이유>`,
+  assign: (target: string) => `orch verification request ${target} --reason <이유> --assign <검증 dispatch>`,
+  assignSelf: (target: string) => `orch verification request ${target} --reason <이유> --assign-self`,
+  status: (target: string) => `orch verification status ${target}`,
+  result: (target: string) => `orch verification result ${target} ${RESULT_FORM}`,
+  cancel: (target: string) => `orch verification cancel ${target} --cause wrong|unneeded --reason <이유>`,
+}
+const code = (command: string): string => `\`${command}\``
+
+// 상태마다 이어서 할 일. 막지 않는 상태(none, cancelled)와 통과는 null 이다
+export function verificationNext(state: VerificationState, target: string): string | null {
+  const c = VERIFICATION_COMMANDS
+  if (state.status === "waiting") return `검증 worker 를 띄웠으면 ${code(c.assign(target))}, 하위 에이전트로 검증하면 ${code(c.assignSelf(target))}`
+  if (state.status === "running") return state.assignee?.kind === "agent" ? `${code(c.status(target))} 로 보고, 검증이 끝나면 ${code(c.result(target))}` : code(c.status(target))
+  if (state.status === "failed") return `지적을 고친 뒤 ${code(c.request(target))}`
+  if (state.status === "stopped") return code(c.request(target))
+  return null
+}
+
+// 명령을 부른 쪽. worker 면 그 터미널이 맡은 dispatch 전부와, 대상 브랜치의 구현에 쓰였는지다. 확인하지 못한 호출자는 여기 오기 전에 거절한다(lib/verification/caller.ts)
+export type VerificationCaller = { kind: "coordinator"; run: string } | { kind: "worker"; dispatches: readonly string[]; implementer: boolean }
+export type VerificationRole = "coordinator" | "implementer" | "assignee" | "replaced" | "other"
+export type Refusal = { text: string; next: string }
+
+// 구현에 쓰인 세션은 담당자로 적혀 있어도 구현 worker 다. replaced 는 마지막 검증의 담당자였다가 바뀐 worker 다
+export function callerRole(events: readonly VerificationEvent[], pr: number | null, caller: VerificationCaller): VerificationRole {
+  if (caller.kind === "coordinator") return "coordinator"
+  if (caller.implementer) return "implementer"
+  const mine = (assignee: Assignee | null): boolean => assignee?.kind === "worker" && caller.dispatches.includes(assignee.dispatch)
+  const { round, assignee } = verificationState(events, pr)
+  if (mine(assignee)) return "assignee"
+  return events.some((event) => event.type === "assign" && event.pr === pr && event.round === round && mine(event.assignee)) ? "replaced" : "other"
+}
+
+const byCoordinator = (command: string): string => `메인 코디네이터에게 맡긴다. 코디네이터 터미널에서 ${code(command)}`
+
+export function refuseRequest(role: VerificationRole, assigns: boolean, target: string): Refusal | null {
+  if (role === "replaced" || role === "other") return { text: "이 PR 의 구현이나 지금 검증을 맡은 worker 가 아니라 검증을 요청하지 못한다", next: byCoordinator(VERIFICATION_COMMANDS.request(target)) }
+  if (role === "implementer" && assigns) return { text: "구현 worker 는 자기 PR 의 검증 담당자를 정하지 못한다", next: `담당자 없이 ${code(VERIFICATION_COMMANDS.request(target))}` }
+  return null
+}
+
+export type ResultAnswers = { verdict: "pass" | "fail"; required: "all" | "missing"; blocking: "none" | "found" }
+
+export function refuseResult(events: readonly VerificationEvent[], pr: number | null, caller: VerificationCaller, answers: ResultAnswers, target: string): Refusal | null {
+  const c = VERIFICATION_COMMANDS
+  const role = callerRole(events, pr, caller)
+  if (role === "implementer") return { text: "구현 worker 는 자기 PR 의 검증 결과를 기록하지 못한다", next: byCoordinator(c.request(target)) }
+  if (role === "other") return { text: "이 PR 의 검증을 맡은 worker 가 아니다", next: byCoordinator(c.assign(target)) }
+  const state = verificationState(events, pr)
+  if (state.status === "none") return { text: "등록한 검증이 없다", next: code(c.request(target)) }
+  if (answers.verdict === "fail") {
+    if (state.status === "cancelled" && answers.blocking === "none") return { text: "취소한 검증에는 막는 지적만 기록한다", next: `다시 검증하려면 ${code(c.request(target))}` }
+    return null
+  }
+  if (!isPass(answers))
+    return { text: "통과는 필수 조건을 모두 확인했고 막는 지적이 없을 때만 기록한다", next: `조건이 빠졌거나 막는 지적이 있으면 --verdict fail 로 적는다. ${code(c.result(target))}` }
+  if (role === "replaced") return { text: "담당자가 바뀌어 이 worker 의 통과는 받지 않는다", next: byCoordinator(c.status(target)) }
+  if (state.status !== "running") {
+    const next = verificationNext(state, target) ?? `다시 검증하려면 ${code(c.request(target))}`
+    return { text: "진행 중인 검증에만 통과를 기록한다", next: role === "coordinator" ? next : `메인 코디네이터에게 알린다. ${next}` }
+  }
+  if (caller.kind === "coordinator" && !(state.assignee?.kind === "agent" && state.assignee.run === caller.run)) {
+    return { text: "이 코디네이터가 담당자가 아니라 통과를 기록하지 못한다", next: `담당 worker 가 기록한다. 하위 에이전트로 직접 검증했으면 ${code(c.assignSelf(target))} 뒤에 기록한다` }
+  }
+  return null
+}
+
+export function refuseCancel(events: readonly VerificationEvent[], pr: number | null, caller: VerificationCaller, target: string): Refusal | null {
+  if (caller.kind !== "coordinator") return { text: "검증 취소는 메인 코디네이터만 한다", next: byCoordinator(VERIFICATION_COMMANDS.cancel(target)) }
+  const { status } = verificationState(events, pr)
+  if (status === "none" || status === "cancelled") return { text: status === "none" ? "취소할 검증이 없다" : "이미 취소한 검증이다", next: code(VERIFICATION_COMMANDS.status(target)) }
+  if (hasOpenBlocking(events, pr)) return { text: "막는 지적이 나온 뒤 통과한 적이 없어 취소하지 못한다", next: `지적을 고치고 다시 검증해 통과시킨다. ${code(VERIFICATION_COMMANDS.request(target))}` }
+  return null
+}
+
+export type RequestInput = { source: string; key: string; reason: string; by: VerificationActor; assignee: Assignee | null; at: string; newId: () => string }
+
+// 요청 명령이 붙일 사건. 대기나 진행 중이면 그 검증에 묶고, 결과가 나왔거나 중단, 취소됐으면 새 검증을 연다
+export function requestEvents(events: readonly VerificationEvent[], pr: number | null, input: RequestInput): VerificationEvent[] {
+  const { source, key, reason, by, assignee, at, newId } = input
+  const state = verificationState(events, pr)
+  const open = state.status === "waiting" || state.status === "running"
+  const round = open && state.round !== null ? state.round : newId()
+  const added: VerificationEvent[] = [{ id: newId(), at, type: "request", pr, round, source, key, reason, by }]
+  if (assignee && !(open && sameAssignee(assignee, state.assignee))) added.push({ id: newId(), at, type: "assign", pr, round, assignee, by })
+  return added
+}
+
+export type VerificationHold = { code: string; text: string; next: string }
 
 const HOLD_TEXTS: Partial<Record<VerificationStatus, string>> = {
   waiting: "독립 검증을 기다린다. 맡은 담당자가 아직 없다",
@@ -197,10 +305,10 @@ const HOLD_TEXTS: Partial<Record<VerificationStatus, string>> = {
 // 사건만으로 정해지는 보류 이유. 통과면 null 이고, 그 커밋이 지금도 유효한지는 커밋 판정이 정한다
 export function verificationHold(events: readonly VerificationEvent[] | null, pr: number): VerificationHold | null {
   if (events === null) return null
-  if (hasUnlinked(events)) return { code: "verification-unlinked", text: "독립 검증 기록이 아직 PR 에 연결되지 않았다" }
-  const { status } = verificationState(events, pr)
-  const found = HOLD_TEXTS[status]
-  return found ? { code: `verification-${status}`, text: found } : null
+  if (hasUnlinked(events)) return { code: "verification-unlinked", text: "독립 검증 기록이 아직 PR 에 연결되지 않았다", next: code(VERIFICATION_COMMANDS.status(String(pr))) }
+  const state = verificationState(events, pr)
+  const found = HOLD_TEXTS[state.status]
+  return found ? { code: `verification-${state.status}`, text: found, next: verificationNext(state, String(pr)) ?? code(VERIFICATION_COMMANDS.status(String(pr))) } : null
 }
 
 // 머지 직전에 다시 읽은 기록이 판정에 쓴 것과 같은가. 사건은 끝에만 붙고 번호를 채우는 것만 예외라 id 와 pr 을 본다

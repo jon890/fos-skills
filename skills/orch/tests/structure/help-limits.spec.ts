@@ -147,6 +147,12 @@ const SHARED: Record<string, Record<string, string[]>> = {
     "loop status": ["repo"],
     "loop run": ["once", "run", "repo", "specs-dir"],
   },
+  "verification/verification.ts": {
+    "verification request": ["branch", "reason", "assign", "assign-self", "repo"],
+    "verification status": ["branch", "json", "repo"],
+    "verification result": ["branch", "commit", "verdict", "required", "blocking", "evidence", "repo"],
+    "verification cancel": ["branch", "cause", "reason", "repo"],
+  },
   "worker/launch-wait.ts": { "worker wait-list": ["json", "repo"], "worker wait-drop": ["repo", "not-main"] },
   "worker/pause-worker.ts": { "worker pause": ["dispatch", "reason", "not-main"], "worker unpause": ["dispatch", "not-main"] },
   "worker/make-worktree.ts": { "worker worktree": ["spec", "name", "base", "resume-remote", "repo", "not-main"], "worker check": ["spec"] },
