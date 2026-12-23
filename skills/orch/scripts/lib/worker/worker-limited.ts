@@ -7,11 +7,14 @@ import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { machineDir } from "../machine/machine.ts"
 
 const fileOf = () => join(machineDir(), "worker-limited.json")
-// dispatches 는 그 제공자로 한도에 걸린 것을 orch 가 본 dispatch 다. 이 기록이 있는 동안 그 dispatch 의 Orca 멈춤 경보는 질문이 아니다(lib/coordinator/questions.ts)
-type Check = { run: string; provider: string; at: number; checkedAt?: number; claim?: { id: string; at: number }; dispatches?: string[] }
+// dispatches 는 그 제공자로 한도에 걸린 것을 orch 가 본 dispatch 다. 한도를 본 때(at)부터 24시간 동안 그 dispatch 의 Orca 멈춤 경보는 질문이 아니다(lib/coordinator/questions.ts)
+// until 은 그 dispatch 의 Orca 경보가 알린 초기화 시각이다. 그때까지 확인 알림을 미룬다. 저절로 풀지는 않는다
+type Check = { run: string; provider: string; at: number; until?: number; checkedAt?: number; claim?: { id: string; at: number }; dispatches?: string[] }
 type Limited = { at: number; checks?: Record<string, Check> }
 export const LIMIT_CHECK_MS = 60 * 60_000
 export const LIMIT_CHECK_TTL_MS = 24 * LIMIT_CHECK_MS
+// 한도 창은 길어야 일주일이다. 이보다 먼 시각은 잘못 읽은 것으로 보고 적지 않는다
+const UNTIL_MAX_MS = 8 * LIMIT_CHECK_TTL_MS
 function readLimited(): Limited | null {
   try {
     const value = JSON.parse(readFileSync(fileOf(), "utf8"))
@@ -37,7 +40,9 @@ export function recordWorkerLimited(at: number, event?: { run: string; provider:
       const before = checks[key]
       // 같은 제공자에 다른 dispatch 가 걸려도 앞서 걸린 dispatch 를 잃지 않는다
       const dispatches = [...new Set([...(before?.dispatches ?? []), ...(event.dispatch ? [event.dispatch] : [])])]
-      if (!before || before.at < at) checks[key] = { run: event.run, provider: event.provider, at }
+      // 같은 dispatch 를 다시 기록할 때는 아직 오지 않은 초기화 시각을 남긴다. 다른 dispatch 의 새 한도는 창이 다를 수 있어 남기지 않는다
+      const until = before?.until !== undefined && before.until > at && event.dispatch && before.dispatches?.includes(event.dispatch) ? { until: before.until } : {}
+      if (!before || before.at < at) checks[key] = { run: event.run, provider: event.provider, at, ...until }
       if (dispatches.length) checks[key] = { ...checks[key], dispatches }
     }
     if (!event && (previous?.at ?? -Infinity) >= at) return
@@ -59,11 +64,13 @@ export function notifyLimitChecks(runs: string[], now: number, notify: (check: C
         const value = readLimited()
         const check = value?.checks?.[key]
         if (!value || !check) return null
-        if (now - check.at >= LIMIT_CHECK_TTL_MS) {
+        // 초기화 시각을 알면 그 시각부터 24시간 동안 확인을 요청한다
+        if (now - Math.max(check.at, check.until ?? 0) >= LIMIT_CHECK_TTL_MS) {
           delete value.checks![key]
           saveLimited(value, lock)
           return null
         }
+        if (check.until && now < check.until) return null
         if (!runs.includes(check.run) || now - (check.checkedAt ?? check.at) < LIMIT_CHECK_MS) return null
         // 잠금 안에서는 전송 예약만 한다. 프로세스가 사라져도 기한 뒤 다시 시도한다.
         if (check.claim && now - check.claim.at < 180_000) return null
@@ -116,7 +123,28 @@ export function addLimitedDispatch(run: string, provider: string, dispatch: stri
   })
 }
 
+// Orca 경보가 알린 초기화 시각을 그 dispatch 의 한도 기록에 적는다. 기록이 없으면(limit-clear 나 만료) 새로 만들지 않는다
+export function recordLimitReset(run: string, dispatch: string, until: number, now: number): void {
+  if (until <= now || until > now + UNTIL_MAX_MS) return
+  const stale = (check: Check) => check.run === run && check.dispatches?.includes(dispatch) && (check.until ?? 0) < until
+  if (!Object.values(readLimited()?.checks ?? {}).some(stale)) return
+  withFileLock(fileOf(), (lock) => {
+    const value = readLimited()
+    const checks = Object.values(value?.checks ?? {}).filter(stale)
+    if (!value || !checks.length) return
+    for (const check of checks) check.until = until
+    saveLimited(value, lock)
+  })
+}
+
+// 그 제공자의 한도 기록 가운데 Orca 경보가 알린 가장 늦은 초기화 시각. 지났거나 모르면 null 이다
+export function limitResetAt(provider: string, now: number): number | null {
+  const times = Object.values(readLimited()?.checks ?? {}).flatMap((check) => (check.provider === provider && check.until && check.until > now ? [check.until] : []))
+  return times.length ? Math.max(...times) : null
+}
+
 // 이 Run 에서 한도 기록이 살아 있는 dispatch. limit-clear 로 지웠거나 24시간이 지난 기록은 뺀다.
+// 초기화 시각은 이 기간을 늘리지 않는다. 한 기록에 dispatch 가 여럿이라, 늘리면 시각을 모르는 worker 의 멈춤까지 며칠 숨긴다
 export function limitedDispatches(run: string, now: number): Set<string> {
   const found = new Set<string>()
   for (const check of Object.values(readLimited()?.checks ?? {})) {

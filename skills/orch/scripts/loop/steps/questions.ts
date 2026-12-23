@@ -5,10 +5,11 @@
 //     틱의 worker 목록과 완료 보고를 먼저 읽는다. 끝난 dispatch 의 질문은 답변 메일함 조회와 재알림에서 뺀다.
 //     닫힌 질문(lib/coordinator/questions.ts 의 「닫힌 질문」)의 REMINDER 는 내지 않고, 처음 닫힌 것으로 판정한 틱에 `REMINDER-SKIP <id>: <근거>` 를 로그에 한 번 쓴다
 //     한도 기록이 살아 있는 dispatch 의 Orca 멈춤 경보(lib/coordinator/questions.ts 의 「한도에 걸린 dispatch」)는 질문에서 빠지고,
-//     루프 프로세스마다 경보 하나에 `LIMIT-SKIP <id> dispatch=<id> until=<시각 또는 limit-clear>` 를 로그에 한 번 쓴다
+//     루프 프로세스마다 경보 하나에 `LIMIT-SKIP <id> dispatch=<id> until=<시각 또는 limit-clear>` 를 로그에 한 번 쓰고, 시각을 알면 머신 한도 기록에 적어 그때까지 LIMIT-CHECK 를 미룬다
 //     질문 조회가 consumer_fenced 로 거절되면 처음 실패한 틱에 LOOP-QUESTION-FENCED 를 보내고, 조회가 성공할 때까지 같은 알림을 되풀이하지 않는다.
 //     미답변 질문을 보낸 worker(waiting)와 닫히지 않은 미답변 질문(pending)을 뒤 단계에 넘긴다. 질문을 읽지 못한 Run 은 waiting 이 null 이고 pending 이 없다.
 
+import { recordLimitReset } from "../../lib/worker/worker-limited.ts"
 import { join } from "node:path"
 import { senderOf } from "../../core/message-fields.ts"
 import { orchWord } from "../../lib/commands.ts"
@@ -91,6 +92,13 @@ export async function checkQuestions(ctx: StepContext, _state: StepState): Promi
       const polled = poll(run, join(pathOf("state", ctx.repo), "questions-seen.json"), Date.now() / 1000, REMIND_AFTER_SEC, ctx.repo, { rows, done, tasks })
       notices = polled.notices
       for (const skipped of polled.limited) {
+        if (skipped.until !== null) {
+          try {
+            recordLimitReset(run, skipped.dispatch, skipped.until, Date.now())
+          } catch (e) {
+            log(`orch-loop: 한도 초기화 시각을 적지 못했다: ${oneLine(e)}`)
+          }
+        }
         if (limitSkipLogged.has(skipped.id)) continue
         limitSkipLogged.add(skipped.id)
         log(`LIMIT-SKIP ${skipped.id} dispatch=${skipped.dispatch} until=${skipped.until === null ? "limit-clear" : new Date(skipped.until).toISOString()}`)

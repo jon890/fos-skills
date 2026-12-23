@@ -221,7 +221,8 @@ export const LINK_PROFILE: HelpDoc = {
 
 export const LIMIT_CLEAR: HelpDoc = {
   command: "orch worker limit-clear",
-  purpose: "제공자의 사용 한도가 풀린 것을 확인했을 때 확인 알림을 끝내고 새 띄우기의 후보로 되돌린다. 초기화 시각이 있는 한도는 그 시각까지 그대로다. 24시간이 지나면 저절로 정리된다.",
+  purpose:
+    "제공자의 사용 한도가 풀린 것을 확인했을 때 확인 알림을 끝내고 새 띄우기의 후보로 되돌린다. 초기화 시각이 있는 한도는 그 시각까지 그대로다. 확인 알림은 한도 발생(Orca 경보가 초기화 시각을 알렸으면 그 시각) 뒤 24시간이 지나면 저절로 끝난다.",
   args: "<claude|codex|grok> [--run ID]",
   options: [RUN],
   exit: "0 LIMIT-CLEARED, 1 저장 오류, 2 사용법 오류",

@@ -12,7 +12,19 @@ import { main as orch } from "../../../bin/orch.ts"
 import { throughEntry } from "../../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { main as limitClear } from "../../worker/limit-clear.ts"
-import { LIMIT_CHECK_MS, LIMIT_CHECK_TTL_MS, addLimitedDispatch, clearLimitCheck, limitedDispatches, notifyLimitChecks, recordWorkerLimited, workerLimitedAt } from "./worker-limited.ts"
+import {
+  LIMIT_CHECK_MS,
+  LIMIT_CHECK_TTL_MS,
+  addLimitedDispatch,
+  clearLimitCheck,
+  limitResetAt,
+  limitedDispatches,
+  limitedProviders,
+  notifyLimitChecks,
+  recordLimitReset,
+  recordWorkerLimited,
+  workerLimitedAt,
+} from "./worker-limited.ts"
 
 // 진입점 확인은 파일 앞쪽에 둔다(check-subcommand-tests.ts 가 테스트 파일의 호출을 센다)
 test("orch worker limit-clear 는 limit-clear.ts 에 같은 인자로 넘긴다", async (t) => {
@@ -247,4 +259,38 @@ test("옛 기록에 dispatch 를 보충하되 지운 항목은 다시 만들지 
   const sent: string[] = []
   notifyLimitChecks(["A"], 100 + LIMIT_CHECK_MS, (check) => sent.push(check.provider))
   assert.deepEqual(sent, [])
+})
+
+test("Orca 경보의 초기화 시각을 알면 그때까지 한도 확인을 보내지 않고, 지난 뒤 24시간 동안 확인한다", (t) => {
+  const saved = process.env.ORCH_MACHINE_DIR
+  process.env.ORCH_MACHINE_DIR = join(tempDir("limit-reset-", t), "machine")
+  t.after(() => {
+    if (saved === undefined) delete process.env.ORCH_MACHINE_DIR
+    else process.env.ORCH_MACHINE_DIR = saved
+  })
+  const until = 100 + 4 * LIMIT_CHECK_TTL_MS
+  recordWorkerLimited(100, { run: "A", provider: "codex", dispatch: "d" })
+  recordLimitReset("A", "other", until, 100)
+  recordLimitReset("A", "d", 100 + 30 * LIMIT_CHECK_TTL_MS, 100)
+  assert.equal(limitResetAt("codex", 100), null, "다른 dispatch 와 너무 먼 시각은 적지 않는다")
+  recordLimitReset("A", "d", until, 100)
+  assert.equal(limitResetAt("codex", 100), until)
+  assert.equal(limitResetAt("claude", 100), null)
+  const sent: number[] = []
+  const tick = (now: number) => notifyLimitChecks(["A"], now, () => sent.push(now))
+  for (const now of [100 + LIMIT_CHECK_MS, 100 + LIMIT_CHECK_TTL_MS, until - 1]) tick(now)
+  assert.deepEqual(sent, [])
+  assert.deepEqual([...limitedDispatches("A", 100 + LIMIT_CHECK_TTL_MS)], [], "worker 의 멈춤을 숨기는 기간은 늘리지 않는다")
+  assert.deepEqual(limitedProviders("A", 100 + LIMIT_CHECK_TTL_MS), [], "제공자를 피하는 기간은 늘리지 않는다")
+  recordWorkerLimited(101 + LIMIT_CHECK_TTL_MS, { run: "A", provider: "codex", dispatch: "d" })
+  assert.equal(limitResetAt("codex", 101 + LIMIT_CHECK_TTL_MS), until, "같은 worker 를 다시 기록해도 초기화 시각을 잃지 않는다")
+  tick(until)
+  assert.deepEqual(sent, [until])
+  assert.equal(limitResetAt("codex", until), null)
+  tick(until + LIMIT_CHECK_TTL_MS)
+  assert.deepEqual(sent, [until], "초기화 뒤 24시간이 지나면 끝낸다")
+  recordWorkerLimited(100, { run: "A", provider: "codex", dispatch: "d" })
+  recordLimitReset("A", "d", until, 100)
+  recordWorkerLimited(200, { run: "A", provider: "codex", dispatch: "e" })
+  assert.equal(limitResetAt("codex", 200), null, "다른 worker 의 새 한도에는 앞 초기화 시각을 쓰지 않는다")
 })
