@@ -128,8 +128,8 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
 }
 
 // 차례가 온 이 PR 에 base 를 한 번 합치고 새 HEAD 를 p.ph 에 둔다. 검사한 HEAD 를 넘겨, 그 뒤에 push 된 커밋이 있으면 GitHub 가 거부하게 한다.
-// 계약 머리 자동 합치기를 먼저 보고, 아니면 update-branch 를 부른다. 충돌은 Conflict 다. merge-turn 은 draft 여부를 보지 않는다
-export async function mergeBaseOnce(stepContext: StepContext, state: StepState): Promise<void> {
+// 계약 머리 자동 합치기를 먼저 보고, 아니면 update-branch 를 부른다. accepted 는 합치기가 받아들여진 바로 뒤에 부른다. 충돌은 Conflict 다. merge-turn 은 draft 여부를 보지 않는다
+export async function mergeBaseOnce(stepContext: StepContext, state: StepState, accepted?: () => void): Promise<void> {
   const p = state.p
   const n = p.n
   refuseWhenStopping(n)
@@ -149,6 +149,7 @@ export async function mergeBaseOnce(stepContext: StepContext, state: StepState):
       stop(`${n} update-branch 실패`)
     }
   }
+  accepted?.()
   // update-branch 는 비동기라 PR HEAD 가 바뀔 때까지 기다린다. 계약 합치기의 push 도 GitHub 에 보이기까지 같은 방법으로 기다린다
   let next = ""
   for (let i = 0; i < 12; i++) {
@@ -187,8 +188,8 @@ export async function mergeForHook(stepContext: StepContext, state: StepState, r
   const behind = behindBy(state)
   if (!isDigits(behind)) stop(`${n} base 와 비교 실패`)
   if (behind === "0") stop(`${n} 합치기 요청을 받았지만 base(${p.base}) 보다 뒤처지지 않았다: ${reason}`)
-  state.hookUpdates.set(n, count + 1)
   log(`${n} before-merge 가 base 합치기를 요청했다(${count + 1}/${HOOK_UPDATE_LIMIT}). base(${p.base}) 보다 ${behind} 커밋 뒤처졌다. update-branch 후 체크를 다시 기다린다`)
-  await mergeBaseOnce(stepContext, state)
+  // GitHub API 한도로 거절된 합치기는 세지 않는다. 기다린 뒤 다시 판정하면 핸들러가 또 요청한다
+  await mergeBaseOnce(stepContext, state, () => state.hookUpdates.set(n, count + 1))
   p.hookMergedHead = p.ph
 }

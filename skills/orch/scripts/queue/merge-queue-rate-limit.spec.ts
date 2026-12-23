@@ -64,6 +64,9 @@ function setup(t: TestContext, config: Json = {}) {
   }
 }
 
+const git = repoGit((argv) => assert.fail(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`))
+const inRepo = <T>(action: () => T): T => withRun(git, action)
+
 describe("한도로 조회하지 못한 PR", () => {
   for (const [what, at, args] of [
     ["PR 상태 조회", "pulls.view state", []],
@@ -207,6 +210,24 @@ describe("머지 요청과 한도", () => {
   })
 })
 
+describe("before-merge 의 합치기 요청과 한도", () => {
+  test("한도로 거절된 합치기는 요청 횟수로 세지 않아, 풀린 뒤 합쳐서 머지한다", async (t) => {
+    const c = setup(t)
+    let merged = false
+    c.hook("before-merge", (input) => {
+      merged = (JSON.parse(input) as { pr: { head: string } }).pr.head !== HEAD
+      return { code: merged ? 0 : 11, stderr: "base 를 합친다" }
+    })
+    const pr = c.pr({ after_update_heads: [OTHER], after_update: passed })
+    c.write({ 1: pr, _behind: 1, limits: Array.from({ length: LIMIT_WAITS }, () => ({ at: "pulls.updateBranch", reset_at: soon() })) })
+    const r = await c.run("1")
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.equal(r.stdout.match(/합치기를 요청했다\(1\/3\)/g)?.length, LIMIT_WAITS + 1)
+    assert.ok(merged)
+    assert.deepEqual(c.merges(), ["pulls.merge 1"])
+  })
+})
+
 describe("풀리지 않는 한도", () => {
   test("풀리는 시각을 모르고 계속 거절되면 정한 횟수만 기다린 뒤 이유를 알리고 빼며, 다음 PR 은 다시 기다리지 않는다", async (t) => {
     const c = setup(t)
@@ -228,6 +249,12 @@ describe("풀리지 않는 한도", () => {
     const r = await c.run("1")
     assert.equal(r.code, 2, r.stdout + r.stderr)
     assert.match(r.stderr, /마이그레이션 파일을 조회하지 못했다/)
+    const ended = await inRepo(() => finishedTurns(c.dir, () => false)[0].turn)
+    assert.deepEqual(
+      ended?.held.map(({ pr }) => pr),
+      [1],
+    )
+    assert.match(ended?.held[0].reason ?? "", /GitHub API 한도로 마이그레이션 파일을 조회하지 못했다/)
     assert.equal(existsSync(join(c.dir, ".orch", "state", "merge-queue.lock")), false)
     assert.deepEqual(c.merges(), [])
   })
@@ -249,8 +276,7 @@ describe("대기 하나", () => {
     // 테스트 결과 보고도 stdout 으로 나가므로 그대로 흘려보낸다
     const write = process.stdout.write
     t.mock.method(process.stdout, "write", (data: string | Uint8Array) => (testReport(data) ? write.call(process.stdout, data) : true))
-    const git = repoGit((argv) => assert.fail(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`))
-    await withRun(git, () => withGitHub(new MemoryGitHub(), action))
+    await inRepo(() => withGitHub(new MemoryGitHub(), action))
   }
 
   test("알려 준 초기화 시각까지 자고, 모르면 60초부터 늘려 가며 잔다", async (t) => {
@@ -268,6 +294,18 @@ describe("대기 하나", () => {
       }
       await assert.rejects(waits.wait(refused, "조회"), LimitStop)
     })
+  })
+
+  test("머지를 요청한 뒤 기다리다 끝나면 그 PR 만 상태를 먼저 확인하라고 알리고, 뒤 PR 은 다시 걸라고 알린다", async (t) => {
+    const w = world(t)
+    let reasons: string[] = []
+    w.stepContext.slept = () => {
+      reasons = w.state.waiting.map(({ reason }) => reason)
+    }
+    await quiet(t, () => new LimitWaits(w.stepContext, w.state, "1", true).wait(new GhRateLimit("github.com", "core", Date.now() + 5_000, false), "확인"))
+    assert.match(reasons[0], /머지 요청은 이미 보냈다/)
+    assert.doesNotMatch(reasons[1], /이미 보냈다/)
+    assert.match(reasons[1], /다시 건다/)
   })
 
   test("기다리다 끝난 큐는 남은 PR 을 뺀 PR 로 알리고, 도는 큐는 알리지 않으며, 다 기다리면 기록을 지운다", async (t) => {

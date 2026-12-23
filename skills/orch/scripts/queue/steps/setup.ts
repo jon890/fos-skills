@@ -13,6 +13,7 @@ import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.t
 import { isQueueCommand, processes } from "../../lib/queue/queue-process.ts"
 import { stopping } from "../../lib/proc.ts"
 import { readTurns } from "../../lib/queue/queue-turn.ts"
+import { endTurn } from "./pr.ts"
 import { GhRateLimit, withGhRateLimitErrors } from "../../lib/github/gh.ts"
 import { LimitWaits } from "./limit.ts"
 import { orderQueueMigrations } from "./migrations.ts"
@@ -51,7 +52,11 @@ async function orderMigrations(stepContext: StepContext, state: StepState): Prom
       try {
         await limits.wait(error, "마이그레이션 파일을 조회")
       } catch (stopped) {
-        throw stopped instanceof Stop ? new Usage(stopped.message) : stopped
+        if (!(stopped instanceof Stop)) throw stopped
+        // 차례를 시작하지 못해 STOP 줄이 없다. 차례 기록에 남겨 상주 루프가 PR 마다 이유를 알리게 한다
+        state.heldReasons = state.remaining.map((pr) => ({ pr, reason: stopped.message }))
+        endTurn(stepContext, state)
+        throw new Usage(stopped.message)
       }
     }
   }

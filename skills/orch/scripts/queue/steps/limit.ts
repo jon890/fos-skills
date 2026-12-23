@@ -73,8 +73,9 @@ export class LimitWaits {
     const until = Math.min(Math.max(least, (reset ?? 0) + 1000), now + MAX_WAIT_MS)
     const at = clock(until)
     log(`${API_WAIT} ${n} GitHub API 한도(${error.resource})로 ${what}하지 못했다. ${reset === undefined ? "초기화 시각을 몰라 " : ""}${at} 까지 기다린다(${step + 1}/${LIMIT_WAITS})`)
-    const next = this.asked ? "머지 요청은 이미 보냈다. PR 상태를 먼저 확인한다" : "자동 머지를 켰으면 상주 루프가 다시 걸고, 아니면 이 PR 을 직접 다시 건다"
-    state.waiting = state.remaining.map((pr) => ({ pr, reason: `GitHub API 한도가 ${at} 에 풀리기를 기다리다 머지 큐가 끝났다. ${next}` }))
+    // 머지를 요청한 것은 차례 PR 하나다. 뒤 PR 은 아직 판정하지 않았다
+    const next = (pr: number) => (this.asked && pr === Number(n) ? "머지 요청은 이미 보냈다. PR 상태를 먼저 확인한다" : "자동 머지를 켰으면 상주 루프가 다시 걸고, 아니면 이 PR 을 직접 다시 건다")
+    state.waiting = state.remaining.map((pr) => ({ pr, reason: `GitHub API 한도가 ${at} 에 풀리기를 기다리다 머지 큐가 끝났다. ${next(pr)}` }))
     turn(stepContext, state, TURN_PHASES.limit)
     for (let left = Math.ceil((until - now) / 1000); left > 0 && Date.now() < until; left -= NAP_SEC) {
       await nap(stepContext, Math.min(left, NAP_SEC, Math.max(0, until - Date.now()) / 1000))
