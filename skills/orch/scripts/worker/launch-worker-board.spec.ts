@@ -313,7 +313,7 @@ test("LAUNCHED 뒤 지시서의 id, 제목과 마일스톤 단계로 항목을 �
   assert.equal(item.details[0].done, true)
 })
 
-for (const mode of ["auto", "ask", "none", "no-id", "no-board", "board-fails", "record-fails", "stalled", "unrelated", "other-step"]) {
+for (const mode of ["auto", "absorbed-id", "ask", "none", "no-id", "no-board", "board-fails", "record-fails", "stalled", "unrelated", "other-step"]) {
   test(`단계 띄운 기록은 보드 갱신과 별개로 남긴다: ${mode}`, async () => {
     const init = gitCommand(["init", "-b", "feat/next", worktree])
     assert.equal(init.code, 0, init.stderr)
@@ -328,6 +328,7 @@ for (const mode of ["auto", "ask", "none", "no-id", "no-board", "board-fails", "
           items: [
             {
               id: "board-id",
+              absorbed: ["old-id"],
               status: "doing",
               details: [
                 { text: "1. PR1", done: true },
@@ -340,7 +341,7 @@ for (const mode of ["auto", "ask", "none", "no-id", "no-board", "board-fails", "
     }
     writeFileSync(
       spec,
-      `# 다음 일\n허락: push\n브랜치: feat/next\n${mode === "no-id" ? "" : "보드 항목 id: board-id\n"}${mode === "unrelated" ? "" : `자동 진행 단계: ${mode === "other-step" ? 3 : 2}\n`}\n## 할 일\n1. 구현\n`,
+      `# 다음 일\n허락: push\n브랜치: feat/next\n${mode === "no-id" ? "" : `보드 항목 id: ${mode === "absorbed-id" ? "old-id" : "board-id"}\n`}${mode === "unrelated" ? "" : `자동 진행 단계: ${mode === "other-step" ? 3 : 2}\n`}\n## 할 일\n1. 구현\n`,
     )
     const record = join(worktree, ".orch/state/step-launches.jsonl")
     if (mode === "record-fails") mkdirSync(record, { recursive: true })
@@ -356,7 +357,7 @@ for (const mode of ["auto", "ask", "none", "no-id", "no-board", "board-fails", "
       assert.match(r.stderr, /보드 항목 id/)
       assert.deepEqual(lines("orca orchestration worker-start"), [])
     }
-    if (["auto", "board-fails", "stalled"].includes(mode)) {
+    if (["auto", "absorbed-id", "board-fails", "stalled"].includes(mode)) {
       const rows = readFileSync(record, "utf8")
         .trim()
         .split("\n")

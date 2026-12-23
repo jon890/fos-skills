@@ -33,7 +33,7 @@ import { parseArgs } from "node:util"
 import { boardHelp } from "../lib/help/board.ts"
 import { expandArgs } from "../lib/args.ts"
 import { boardOwnership, foreignPrs, itemsOfRepo, taggedBoardSteps, boardSteps, prNumbers, linesRev } from "../lib/board/board.ts"
-import { mergedOps, opArgs, rewriteFirst, sameLinesPlan } from "../lib/board/board-ops.ts"
+import { absorbedMergeOps, mergedOps, opArgs, rewriteFirst, sameLinesPlan } from "../lib/board/board-ops.ts"
 import type { BoardOp } from "../../../../modules/work-board/ops.ts"
 import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
 import { ConfigError } from "../lib/config.ts"
@@ -42,6 +42,7 @@ import { github, jsonResult } from "../lib/github/port.ts"
 import { boardSettings, eventKinds, stagesOf } from "../lib/board/milestones.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
 import { parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
+import { absorbedIds } from "../core/board.ts"
 import { emit, short } from "../lib/output.ts"
 import { withNext } from "../lib/help/next.ts"
 
@@ -266,7 +267,12 @@ export function main(argv: string[]): number {
     }
     if (steps.some((step) => step.number === stages.release && step.done)) continue
     // 릴리스 단계는 항목에 하나라 묶음은 항목 stages 그대로다. kinds 로 후속 묶음의 사건 단계를 수동 단계로 세지 않는다
-    const made = mergedOps(item, steps, stages, pr, "release", { last: true, doneAfter, note: null, kinds: eventKinds(item) })
+    // 합친 항목은 릴리스 단계만 끝내고 앞의 수동 단계를 남긴다. 남은 일이 없으면 board-sync 가 닫는다
+    const kinds = eventKinds(item)
+    const made =
+      absorbedIds(item).length > 0
+        ? { ops: [{ kind: "step", id, number: String(stages.release) } as const, ...absorbedMergeOps(item, steps, stages, pr, { doneAfter, remaining: [], kinds })], done: false }
+        : mergedOps(item, steps, stages, pr, "release", { last: true, doneAfter, note: null, kinds })
     const ops = rewriteFirst(made.ops)
     if (dryRun) {
       changed.push(id)

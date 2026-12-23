@@ -1,4 +1,4 @@
-// review-fix 의 check_reply_body 명령 경계 테스트. 본문 파일을 쓰고 main 을 불러 stdout 바이트와 종료 코드를 본다.
+// pr-review 의 check_reply_body 명령 경계 테스트. 본문 파일을 쓰고 main 을 불러 stdout 바이트와 종료 코드를 본다.
 // Python 의 \b, \w, \d 는 유니코드 뜻이라 한글이 붙은 경계 사례를 따로 둔다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 

@@ -44,7 +44,7 @@ export type Session = { pid: number; command: string; why: string }
 // 상태 파일이 쓰는 확장자. 잠금과 표시도 옮겨지면 안 된다
 const STATE_EXTENSIONS = new Set(["json", "jsonl", "log", "lock", "err", "md", "sh", "txt", "pid", "1"])
 // 진행 기록을 만든 뒤 다시 보는 잠금. 폴더면 안의 이름마다 본다(state-paths.md 「구간보다 오래 쥐는 잠금」)
-const LOCK_FILES: [StateName, ...string[]][] = [["main-open.lock"], ["run-rebind.lock"], ["board-unmatched.json.notify.lock" as "board-unmatched.json"]]
+const LOCK_FILES: [StateName, ...string[]][] = [["main-open.lock"], ["run-rebind.lock"], ["board-unmatched.json.notify.lock" as "board-unmatched.json"], ["board-tidy.json.lock" as "board-tidy.json"]]
 const LOCK_DIRS: { dir: [StateName, ...string[]]; lock: (name: string) => string[] }[] = [
   { dir: ["pr-claims"], lock: (name) => [name] },
   { dir: ["requests", "closing"], lock: (name) => [name] },

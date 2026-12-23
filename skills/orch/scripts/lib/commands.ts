@@ -377,6 +377,7 @@ const ROWS: Row[] = [
       "orch board handoff <항목> --on <환경> (--summary <글> | --prepare [--cancel]) | orch board handoff <항목> --return | orch board handoff --pull <인계 번호> | orch board handoff --sync [--relay-only]",
   },
   { group: "board", verb: "sync", script: "board/board-sync.ts", context: ["repo"], legacy: { name: "board-sync", flags: [] }, usage: "orch board sync" },
+  { group: "board", verb: "tidy", script: "board/board-tidy.ts", context: ["repo", "run"], usage: "orch board tidy [undo]" },
   { group: "board", verb: "release", script: "board/board-release.ts", context: ["repo"], legacy: { name: "board-release", flags: [] }, usage: "orch board release --pr <N>" },
   { group: "board", verb: "follow", script: "board/board-follow.ts", context: ["repo", "run"], usage: "orch board follow [--dry-run] [--since <커밋>]" },
   { group: "board", verb: "events", script: "board/board-events.ts", context: ["repo", "run"], usage: "orch board events [--json]" },

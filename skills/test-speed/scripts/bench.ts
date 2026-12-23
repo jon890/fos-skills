@@ -23,6 +23,7 @@
 // 실행: 명령은 셸 없이 띄우고, 저장소 시간 기록에 섞이지 않게 RUN_TESTS_NO_RECORD=1 을 준다.
 //   부하는 실행 직전의 1분 평균 부하(os.loadavg)다. 통과 칸은 테스트 수다. run-tests.ts 의 끝 줄은 파일 수라서
 //   `결과 폴더:` 줄이 가리키는 node.log 의 `ℹ pass` 줄을 읽고, 없으면 출력의 마지막 요약 줄에서 읽고, 못 읽으면 `-` 다.
+//   Python unittest 는 통과 수를 내지 않아 통과 칸에 `Ran N tests` 와 `skipped=S` 를 읽은 그대로 `실행 N (건너뜀 S)` 로 적는다. 통과 수가 아니다.
 // CPU 시간: 명령과 그 자손이 쓴 user 와 sys 의 합이다. 다른 일로 바쁜 맥에서는 걸린 시간이 흔들리므로 CPU 시간으로 비교한다.
 //   Node 는 끝난 자식의 CPU 시간을 알려 주지 않아 perl 로 명령을 감싸 띄우고, perl 의 times 가 낸 값을 fd 3 으로 따로 받는다.
 //   명령의 출력과 섞이지 않고, 종료 코드도 감싸지 않은 실행과 같다(명령을 띄우지 못하면 127, 시그널로 끝나면 128).
@@ -45,7 +46,7 @@ import { fileURLToPath } from "node:url"
 import { isMain } from "../../../modules/kit/is-main.ts"
 
 export type Side = "before" | "after"
-export type RunResult = { index: number; side: Side; seconds: number; cpu: number | null; load: number; passed: number | null; code: number }
+export type RunResult = { index: number; side: Side; seconds: number; cpu: number | null; load: number; passed: number | null; code: number; ran?: number; skipped?: number }
 export type Measured = Pick<RunResult, "seconds" | "cpu" | "code"> & { output: string }
 export type Options = { base: string; runs: number; repo: string | null; keep: boolean; slot: boolean; command: string[] }
 
@@ -82,17 +83,34 @@ export function order(runs: number): Side[] {
   return Array.from({ length: runs * 2 }, (_, i) => (i % 2 === 0 ? "before" : "after"))
 }
 
-// 출력에서 마지막 요약 줄의 통과 수를 읽는다.
-// scripts/run-tests.ts(`결과: 통과 P,`), node --test(`ℹ pass P`, TAP `# pass P`), Playwright(`P passed`)
-export function passCount(text: string): number | null {
+// Python unittest 요약(`Ran N tests in ...`, 빈 줄, `OK` 나 `FAILED (...)`).
+// 통과 수는 계산하지 않는다. setUpClass 의 SkipTest 와 subTest 의 건너뜀, 실패는 `Ran N` 과 세는 단위가 달라 빼면 틀린다
+const UNITTEST = /^Ran (\d+) tests? in [\d.]+s\s+(?:OK|FAILED|NO TESTS RAN)(?: \(([^)\n]*)\))?\r?$/gm
+
+// 통과 수를 알 수 있는 요약은 passed, unittest 는 실행 수(ran)와 건너뜀 수(skipped)다
+export type Counts = { passed: number } | { ran: number; skipped: number }
+
+// 출력에서 마지막 요약 줄의 수를 읽는다.
+// scripts/run-tests.ts(`결과: 통과 P,`), node --test(`ℹ pass P`, TAP `# pass P`), Playwright(`P passed`), unittest
+export function testCounts(text: string): Counts | null {
   const patterns = [/결과: 통과 (\d+),/g, /^(?:ℹ|#) pass (\d+)$/gm, /^\s*(\d+) passed\b/gm]
-  let found: { at: number; value: number } | null = null
+  let found: { at: number; counts: Counts } | null = null
   for (const pattern of patterns) {
     for (const match of text.matchAll(pattern)) {
-      if (!found || match.index >= found.at) found = { at: match.index, value: Number(match[1]) }
+      if (!found || match.index >= found.at) found = { at: match.index, counts: { passed: Number(match[1]) } }
     }
   }
-  return found ? found.value : null
+  for (const match of text.matchAll(UNITTEST)) {
+    if (found && match.index < found.at) continue
+    const skipped = Number(/(?:^|, )skipped=(\d+)/.exec(match[2] ?? "")?.[1] ?? 0)
+    found = { at: match.index, counts: { ran: Number(match[1]), skipped } }
+  }
+  return found?.counts ?? null
+}
+
+export function passCount(text: string): number | null {
+  const counts = testCounts(text)
+  return counts && "passed" in counts ? counts.passed : null
 }
 
 // run-tests.ts 가 낸 `결과 폴더: <폴더> (` 줄의 node.log 에서 테스트 수(`ℹ pass N`)를 읽는다. 못 읽으면 null
@@ -109,9 +127,13 @@ export function nodeLogPassCount(text: string): number | null {
   return counts.length > 0 ? Number(counts[counts.length - 1][1]) : null
 }
 
-// 통과 칸의 값: 테스트 수를 우선하고, 없으면 요약 줄의 수
-export function testPassCount(text: string): number | null {
-  return nodeLogPassCount(text) ?? passCount(text)
+// 통과 칸의 값: run-tests 의 node.log 테스트 수를 우선하고, 없으면 요약 줄의 수
+export function resultCounts(text: string): Pick<RunResult, "passed" | "ran" | "skipped"> {
+  const node = nodeLogPassCount(text)
+  if (node !== null) return { passed: node }
+  const counts = testCounts(text)
+  if (!counts) return { passed: null }
+  return "passed" in counts ? counts : { passed: null, ...counts }
 }
 
 function stats(values: number[]): { min: number; median: number } {
@@ -124,7 +146,8 @@ function stats(values: number[]): { min: number; median: number } {
 export function render(results: RunResult[]): string[] {
   const lines = ["| 순서 | 쪽 | 시간(초) | CPU(초) | 부하(1분) | 통과 | 종료 코드 |", "| --- | --- | --- | --- | --- | --- | --- |"]
   for (const r of results) {
-    lines.push(`| ${r.index} | ${r.side} | ${r.seconds.toFixed(1)} | ${r.cpu?.toFixed(2) ?? "-"} | ${r.load.toFixed(1)} | ${r.passed ?? "-"} | ${r.code} |`)
+    const passed = r.ran === undefined ? (r.passed ?? "-") : `실행 ${r.ran}${r.skipped ? ` (건너뜀 ${r.skipped})` : ""}`
+    lines.push(`| ${r.index} | ${r.side} | ${r.seconds.toFixed(1)} | ${r.cpu?.toFixed(2) ?? "-"} | ${r.load.toFixed(1)} | ${passed} | ${r.code} |`)
   }
   for (const side of ["before", "after"] as const) {
     const times = results.filter((r) => r.side === side).map((r) => r.seconds)
@@ -251,7 +274,7 @@ export async function bench(opts: Options, log: (line: string) => void, runGit =
     for (const [i, side] of sides.entries()) {
       const load = loadavg()[0]
       const measured = await run(opts.command, side === "before" ? before : repo)
-      const result = { index: i + 1, side, seconds: measured.seconds, cpu: measured.cpu, load, passed: testPassCount(measured.output), code: measured.code }
+      const result = { index: i + 1, side, seconds: measured.seconds, cpu: measured.cpu, load, ...resultCounts(measured.output), code: measured.code }
       results.push(result)
       writeFileSync(join(logs, `${result.index}-${side}.log`), measured.output)
       log(`${result.index}/${sides.length} ${side} ${result.seconds.toFixed(1)}s CPU ${result.cpu === null ? "-" : `${result.cpu.toFixed(2)}s`} 부하 ${load.toFixed(1)} 종료 코드 ${measured.code}`)

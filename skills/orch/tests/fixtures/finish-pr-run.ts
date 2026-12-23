@@ -4,6 +4,7 @@ import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { readBoardOrEmpty } from '../../../../modules/work-board/store.ts'
 import type { MemoryGit } from '../../../../modules/testkit/git-memory.ts'
 import { main as syncBoard } from '../../scripts/board/board-sync.ts'
+import { main as tidyBoard } from '../../scripts/board/board-tidy.ts'
 import { boardWriteSeam } from '../../scripts/lib/board/board-file.ts'
 import { opArgs } from '../../scripts/lib/board/board-ops.ts'
 import type { RunResult } from '../../scripts/lib/proc.ts'
@@ -64,5 +65,6 @@ export function finishWorld(git: MemoryGit, orca: string, task: string, hooks: R
         }
       }, env, bins, { hooks }),
     syncBoard: (argv: string[], env: NodeJS.ProcessEnv) => callIn(() => withFinishGitHub(() => syncBoard(argv)), env, bins),
+    tidyBoard: (argv: string[], env: NodeJS.ProcessEnv) => callIn(() => withFinishGitHub(() => tidyBoard(argv)), env, bins),
   }
 }

@@ -58,6 +58,9 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //       그 항목만 저장하지 않고 다음 틱에 다시 읽는다. 알림과 기록 같은 부수 효과는 저장 결과를 본 뒤에 한다
 //     - 예전 버전이 남긴 「자동: 」 줄은 지운다
 //
+//     - 합친 항목(absorbed 칸이 있는 항목, orch board tidy): 마지막 PR 인지 판정하지 않고 그 PR 의 단계만 끝낸다(lib/board/board-ops.ts 의
+//       absorbedMergeOps). 단계를 모두 끝낸 doing 항목이면 stages 칸이 있어도 위 규칙으로 닫는다. 남은 일(leftWork)이 있으면 어느 경로로도 닫지 않는다
+//
 // 마일스톤 항목(stages 칸이 있는 항목, lib/board/milestones.ts, ADR-018)은 위 규칙 대신 사건으로 단계를 끝낸다:
 //     - pr 칸의 PR 이 열려 있으면 [pr] 단계를 끝낸다. [pr] 단계가 없는 묶음(기본 「PR 머지」 한 줄)은 그 줄에 PR 번호를 적고 머지 때 끝낸다
 //     - 머지됐으면 위와 같이 마지막 PR 인지 판정하고 lib/board/board-ops.ts 의 mergedOps 로 [pr], [merge] 단계를 끝낸다.
@@ -127,7 +130,7 @@ import { prTaskRef } from "../lib/board/board.ts"
 import { eventReferences, recordUnmatched, unmatchedRecords, pruneUnmatched } from "../lib/board/board-unmatched.ts"
 import { boardOwnership, itemsOfRepo, readBoard } from "../lib/board/board.ts"
 import type { BoardItem, BoardStep } from "../core/board.ts"
-import { detailLines, isWorkerReportStep, mergeTagsComplete, reflectedPrs } from "../core/board.ts"
+import { absorbedIds, detailLines, isWorkerReportStep, mergeTagsComplete, reflectedPrs } from "../core/board.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -143,7 +146,21 @@ import { git, mainCheckout } from "../lib/git.ts"
 import { deliveryRequestItems } from "../lib/coordinator/requests.ts"
 import { closeUnjudged, hasActiveWorker, judgeLastPr, rulesFrom } from "../lib/pr/last-pr.ts"
 import { boardSettings, eventKinds, eventNumbers, hasPrGroup, prStages, stagesOf } from "../lib/board/milestones.ts"
-import { advanceOps, autoExtendable, autoFlag, foldLostOps, mergePrSteps, mergeWaitStep, mergedOps, opArgs, prMergeOps, rewriteFirst, withAutoOps } from "../lib/board/board-ops.ts"
+import {
+  absorbedMergeOps,
+  advanceOps,
+  autoExtendable,
+  autoFlag,
+  foldLostOps,
+  leftWork,
+  mergePrSteps,
+  mergeWaitStep,
+  mergedOps,
+  opArgs,
+  prMergeOps,
+  rewriteFirst,
+  withAutoOps,
+} from "../lib/board/board-ops.ts"
 import type { BoardSettings } from "../lib/board/milestones.ts"
 import { pidFileAlive } from "../lib/process.ts"
 import type { LastPrRules, LastPrVerdict } from "../lib/pr/last-pr.ts"
@@ -306,7 +323,7 @@ function parsePrSnapshot(stdout: string): PrSnapshot {
   return { state: text, draft: false }
 }
 
-function prSnapshot(pr: unknown, repo: string, cache = true): PrSnapshot {
+export function prSnapshot(pr: unknown, repo: string, cache = true): PrSnapshot {
   const num = prNumber(pr)
   if (!num) return { state: null, draft: false }
   const done = github().pulls.viewJson(num, "state,isDraft", { cwd: repo, killSignal: "SIGKILL", cache })
@@ -316,7 +333,7 @@ function prSnapshot(pr: unknown, repo: string, cache = true): PrSnapshot {
 }
 
 // git 워크트리 폴더 이름들. 목록을 읽지 못하면 null 이다
-function worktreeNames(repo: string): Set<string> | null {
+export function worktreeNames(repo: string): Set<string> | null {
   const done = git(repo, ["worktree", "list", "--porcelain"])
   if (done.code !== 0) return null
   return new Set(done.stdout.split("\n").flatMap((line) => (line.startsWith("worktree ") ? [basename(line.slice("worktree ".length))] : [])))
@@ -324,7 +341,14 @@ function worktreeNames(repo: string): Set<string> | null {
 
 // 작업 중 줄, 줄이 없는 옛 항목의 worktree, 브랜치 워크트리 가운데 하나라도 남아 있으면 살아 있는 worker 다.
 // 이번 틱에 끝나는 dispatch 와 없어진 워크트리는 뺀다. 워크트리 목록을 읽지 못하면 남아 있는 것으로 본다.
-function workerAlive(item: Record<string, unknown>, rows: WorkerRow[], ends: Record<string, "done" | "lost">, gone: (worktree: string) => boolean, liveBranches: Set<string>, branch: string): boolean {
+export function workerAlive(
+  item: Record<string, unknown>,
+  rows: WorkerRow[],
+  ends: Record<string, "done" | "lost">,
+  gone: (worktree: string) => boolean,
+  liveBranches: Set<string>,
+  branch: string,
+): boolean {
   if (rows.some((row) => row.status === "working" && !(row.dispatch && Object.hasOwn(ends, row.dispatch)) && !gone(row.worktree))) return true
   if (rows.length === 0 && typeof item.worktree === "string" && item.worktree !== "" && !gone(item.worktree)) return true
   return branch !== "" && liveBranches.has(branch)
@@ -347,7 +371,7 @@ function stepKind(step: BoardStep, events: Set<number>, autoAdvance: boolean): "
 // wait 이고 worker, 열린 PR, 다시 열린 일이 있으면 doing. 그 밖은 null.
 // openDraft 는 센 열린 PR 이 있고 모두 draft 일 때만 참이다. draft 를 읽지 못하면 거짓이다.
 // 첫 열린 단계가 사람 차례이고 worker 가 없으면, draft 뿐인 열린 PR 과 뒤 작업 단계로는 doing 으로 올리지 않는다.
-function humanStatus(
+export function humanStatus(
   status: string,
   steps: BoardStep[],
   closing: Set<number>,
@@ -725,6 +749,19 @@ export function main(argv: string[]): number {
         .flatMap((row) => [...prNumbers(row.pr)])
         .filter((one) => !localPrs.has(one)),
     )
+    const absorbed = absorbedIds(item).length > 0
+    // 합친 항목을 이번 틱에 닫지 못하게 하는 남은 일. 이번에 끝내는 단계와 반영하는 PR, 머지되지 않고 닫힌 PR 은 뺀다
+    const mergedLeft = (): string | null => {
+      const known = new Set([...reflectedPrs(item), reflected?.pr, autoPr])
+      return leftWork(
+        { ...item, id },
+        {
+          closing: stepNumbers([...cmds, ...after], id),
+          prs: [...prNumbers(item.pr)].filter((one) => !known.has(one) && (foreignPrs.has(one) || stateFor(one) !== "CLOSED")),
+          working: workerRows.some((row) => row.status === "working" && !(row.dispatch && Object.hasOwn(workerEnds, row.dispatch)) && !gone(row.worktree)),
+        },
+      )
+    }
     const repBranch = branches.get(String(item.worktree)) || String(item.branch || "")
     const work = (row: WorkerRow): boolean => row.role === "follow" || row.role === "impl"
     const baseRow = localRows
@@ -951,7 +988,7 @@ export function main(argv: string[]): number {
       if (stages && !feature) after.push(...prMergeOps(item, ownPrs()).filter((op) => lineProblem(op.text) === null))
       // 마일스톤 항목은 pr 칸의 PR 을 번호 순으로 모두 본다. 하나라도 상태를 읽지 못하면 이 항목은 이번 틱에 고치지 않는다
       const ownNumbers = ownPrs()
-      const numbers = stages || feature ? [...ownNumbers].sort((a, b) => Number(a) - Number(b)) : []
+      const numbers = stages || feature || absorbed ? [...ownNumbers].sort((a, b) => Number(a) - Number(b)) : []
       const states = new Map(numbers.map((one) => [one, stateFor(one)] as const))
       const reflectedNow = reflectedPrs(item)
       const pending = numbers.filter((one) => !reflectedNow.has(one) && states.get(one) === "MERGED")
@@ -964,6 +1001,8 @@ export function main(argv: string[]): number {
       const unreadable = numbers.some((one) => states.get(one) === null)
       const openNumbers = numbers.filter((one) => states.get(one) === "OPEN")
       const merged = state === "MERGED"
+      // num 밖에 남은 PR. 열려 있거나, 머지됐지만 아직 반영하지 않았거나, 상태를 읽지 못했다
+      const otherPrs = () => [...numbers.filter((one) => one !== num && !reflectedNow.has(one) && states.get(one) !== "CLOSED"), ...foreignPending]
       details = old.filter((d) => !textOf(d).startsWith(LEGACY_AUTO))
       if (unreadable && numbers.length > 1) hold = true
       const unlinkedNotice = (one: string): void =>
@@ -1050,8 +1089,11 @@ export function main(argv: string[]): number {
         } else if (settings !== null) {
           // 같은 칸에 다른 열린(또는 머지됐지만 아직 반영하지 않은) PR 이 남았으면 마지막 PR 이 아니다. 판정 함수와 배포를 보지 않고 자기 묶음만 끝낸다.
           // 한 틱에 머지 하나만 반영한다. 반영 명령이 이 틱의 줄 지문을 쓰므로 둘을 한 번에 쓰면 뒤 명령이 거절된다
-          const remaining = [...numbers.filter((one) => one !== num && !reflectedNow.has(one) && ["OPEN", "MERGED"].includes(states.get(one) ?? "")), ...foreignPending]
-          if (remaining.length > 0) {
+          const remaining = otherPrs()
+          if (absorbed) {
+            after.push(...absorbedMergeOps({ ...item, details }, steps, own, num, { doneAfter, remaining, kinds }))
+            reflected = { pr: num, steps }
+          } else if (remaining.length > 0) {
             const got = mergedOps({ ...item, details }, steps, own, num, "merge", { last: false, doneAfter, note: null, remaining, kinds })
             after.push(...got.ops)
             finish = got.done
@@ -1099,25 +1141,27 @@ export function main(argv: string[]): number {
         }
       } else if (merged && !hold && !stages && tagged.length === 0) {
         const steps = itemSteps(item)
-        const verdict = q.judge(num, item["task-ref"])
+        const verdict = absorbed ? null : q.judge(num, item["task-ref"])
         const label = verdict === null || verdict.last === null ? (verdict?.retry ? "다음 틱에 다시 판정" : "PR 번호의 단계만 끝냄") : verdict.last ? "마지막" : "중간"
         if (verdict) out(`board-sync: ${id} 마지막 PR 판정: ${label}(${verdict.reason})`)
         if (verdict?.retry) hold = true
         if (!verdict?.retry) {
           const last = verdict?.last !== false
           const matched = mergePrSteps(steps, num)
-          finish = last && foreignPending.length === 0 && steps.every((step) => step.done || matched.includes(step.number))
+          // 합친 항목은 finish-pr 처럼 이 PR 의 단계만 끝내고 다른 PR 은 pr 칸에 둔다. 남은 일이 없으면 다음 틱이 닫는다
+          const remaining = absorbed ? otherPrs() : []
+          finish = !absorbed && last && foreignPending.length === 0 && steps.every((step) => step.done || matched.includes(step.number))
           const note = verdict?.last === false ? noteLine(verdict.prs, verdict.specs) : null
-          details = withNote(details, note)
+          if (!absorbed) details = withNote(details, note)
           after.push(...matched.map((n) => stepOp(id, n)))
           if (finish) after.push(closeOp(id))
           else {
             const mergedPrs = [...new Set([...prNumbers(item["merged-pr"]), num])].join(", ")
-            after.push({ kind: "set", id, status: "doing", fields: { pr: "", "merged-pr": mergedPrs } })
+            after.push({ kind: "set", id, ...(absorbed && item.status === "decide" ? {} : { status: "doing" }), fields: { pr: remaining.join(", "), "merged-pr": mergedPrs } })
           }
           reflected = { pr: num, steps }
         }
-      } else if (item.status === "doing" && !stages && state !== "OPEN" && (!num || state === "CLOSED") && foreignPending.length === 0) {
+      } else if (item.status === "doing" && (!stages || absorbed) && state !== "OPEN" && (!num || state === "CLOSED") && foreignPending.length === 0 && (!absorbed || mergedLeft() === null)) {
         // 머리 주석의 「단계를 모두 끝낸 doing 항목」
         const worktree = typeof item.worktree === "string" ? item.worktree : ""
         const working = (worktree !== "" && !gone(worktree)) || (branch !== "" && liveBranches.has(branch)) || (feature && rows.some((row) => row.status === "working" && !gone(row.worktree)))
@@ -1174,7 +1218,8 @@ export function main(argv: string[]): number {
       }
       if (JSON.stringify(seen) !== JSON.stringify(next)) staleNotice = next
     }
-    if (finish && requestItems.has(id)) {
+    // 합친 항목은 어느 경로로 왔든 남은 일이 있으면 닫지 않는다
+    if (finish && (requestItems.has(id) || (absorbed && mergedLeft() !== null))) {
       // 보고·시각 단계는 마칠 수 있다. 요청을 닫는 명령만 빼고, 기능 보고의 단계는 doing 으로 반영한다.
       for (const list of [cmds, after]) {
         for (let i = list.length - 1; i >= 0; i--) {

@@ -3,6 +3,10 @@
 work-board 는 스킬이 아닌 mod 이므로 이 파일에서 변경 이력을 시작한다.
 버전 등급과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 「버전과 변경 이력」 을 따른다.
 
+## 0.24.0 (2026-12-24)
+
+- "오늘 시작" 이 끝난 항목을 비운 다음 `orch board tidy` 로 보드를 정리하고 바뀐 항목을 알려 줘요
+
 ## 0.23.6 (2026-12-24)
 
 - 보드의 `f` 요청문이 후보를 보류로 두지 않고 정하게 해요. 도구의 결함은 묻지 않고 고친 뒤 결과를 알리고, 일하는 방식, 비용, 보이는 절차가 달라지는 것만 물어요.
@@ -393,7 +397,7 @@ work-board 는 스킬이 아닌 mod 이므로 이 파일에서 변경 이력을 
 ## 1.17.0 (2026-11-04)
 
 - 열린 PR 상자 아래에 「머지 큐」 상자를 더한다. 열린 PR 마다 큐 안의 순서(지금 차례, n 번째, 큐 밖), 대기 이유, 그 상태로 바뀐 시각을 한 줄로 보인다
-- 대기 이유는 orch 상주 루프의 `AUTO-MERGE-WAIT` 이유를 그대로 쓴다. 큐 순서는 머지 큐의 차례 기록(`state/queue-turn/<pid>.json`)을, 없으면 루프가 건 큐의 기록과 큐 로그를 읽는다. 새 `bin/merge-queue.ts` 가 읽고 gh 는 부르지 않는다
+- 대기 이유는 orch 상주 루프의 `AUTO-MERGE-WAIT` 이유를 그대로 쓴다. 큐 순서는 `state/queue-turn/<pid>.json`, 없으면 루프의 큐 기록과 로그에서 읽는다. 새 `bin/merge-queue.ts` 는 gh 를 부르지 않는다
 - 보드 항목에 열린 PR 이 연결돼 있으면 제목 줄 옆에 「#877 큐 2 번째」 처럼 큐 순서를 흐리게 붙인다. 큐 상태를 읽지 못한 PR 은 「큐 상태 모름」 이다
 
 ## 1.16.0 (2026-11-04)
@@ -411,7 +415,7 @@ work-board 는 스킬이 아닌 mod 이므로 이 파일에서 변경 이력을 
 
 ## 1.13.0 (2026-11-03)
 
-- directory 소스 마켓플레이스의 폴더에서 읽은 플러그인도 `p` 한 번으로 갱신한다. 그 폴더가 main 이고 추적 파일 변경이 없고 fast-forward 할 수 있으면 `git pull --ff-only origin main` 을 돌리고 입력란에 `/reload-plugins` 를 채운다
+- directory 소스 마켓플레이스의 플러그인도 `p` 로 갱신한다. 폴더가 main 이고 추적 파일 변경 없이 fast-forward 할 수 있으면 `git pull --ff-only origin main` 뒤 `/reload-plugins` 를 채운다
 - 등록된 폴더는 `--plugin-dir` 로 읽었어도 같은 설치본으로 보고, 아래 세 보호가 작업 중인 변경을 지킨다
 - main 이 아니거나, 고치는 중인 파일이 있거나, fast-forward 할 수 없으면 받지 않고 toast 에 이유를 보인다. 받은 뒤에는 머리 줄이 새 version 을 보인다
 
@@ -442,7 +446,7 @@ work-board 는 스킬이 아닌 mod 이므로 이 파일에서 변경 이력을 
 
 ## 1.7.1 (2026-11-02)
 
-- structured 모드 worker 가 일하는데도 「worker 없음」 으로 보이던 문제를 고친다. `worker-list` 항목의 `outcome`, `state`, `terminal`, `workspace` 도 읽는다. 끝난 것(`succeeded`, `failed`, `abandoned`)은 뺀다
+- structured 모드 worker 가 일하는데도 「worker 없음」 으로 보이던 문제를 고친다. `worker-list` 의 `outcome`, `state`, `terminal`, `workspace` 도 읽고 끝난 것은 뺀다
 
 ## 1.7.0 (2026-11-02)
 

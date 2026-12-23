@@ -98,6 +98,7 @@ describe("check-skill-docs 명령", () => {
 
   test("스킬 폴더 밖 단위(extensions)의 조각도 인자 없이 본다", (t) => {
     const root = fixture(t)
+    write(root, "extensions/board/README.md", README("board"))
     write(root, "extensions/board/CHANGELOG.md", "# CHANGELOG: board\n\n## 1.0.0 (2026-11-01)\n\n- 처음\n")
     write(root, "extensions/board/changes/x.patch.md", "- 호환성: 지웠다\n")
     const done = check(root)
@@ -122,6 +123,29 @@ describe("check-skill-docs 명령", () => {
     const done = check(root)
     assert.equal(done.code, 1, done.stderr)
     assert.match(done.stdout, /^demo\/driver\/README\.md: 3행 \[DOT\] /)
+  })
+
+  test("SKILL.md 가 없어도 CHANGELOG.md 가 있는 구성 요소는 README 절과 CHANGELOG 형식을 검사하고 버전 대조는 하지 않는다", (t) => {
+    const root = fixture(t)
+    write(root, "extensions/board/README.md", README("board"))
+    write(root, "extensions/board/CHANGELOG.md", CHANGELOG("board"))
+    write(root, "export-only-skills/checker/README.md", README("checker"))
+    write(root, "export-only-skills/checker/CHANGELOG.md", CHANGELOG("checker"))
+    assert.equal(check(root).stdout, "")
+    write(root, "extensions/board/README.md", README("board").replace("## 사용 예시", "## 예시"))
+    write(root, "export-only-skills/checker/CHANGELOG.md", CHANGELOG("checker").replace("## 2.0.0 (2026-10-20)", "## 2.0.0"))
+    const done = check(root)
+    assert.equal(done.code, 1, done.stderr)
+    assert.equal(done.stdout, ["board/README.md: 빠진 절: `## 사용 예시`", "checker/CHANGELOG.md: `## 2.0.0`: `X.Y.Z (YYYY-MM-DD)` 나 `N.x` 꼴이 아니다", ""].join("\n"))
+    assert.equal(check(root, ["board"]).stdout, "board/README.md: 빠진 절: `## 사용 예시`\n")
+  })
+
+  test("SKILL.md 가 없는 구성 요소에 README 가 없으면 1 이다", (t) => {
+    const root = fixture(t)
+    write(root, "extensions/board/CHANGELOG.md", CHANGELOG("board"))
+    const done = check(root)
+    assert.equal(done.code, 1)
+    assert.match(done.stderr, /README\.md/)
   })
 
   test("README 가 없거나 없는 스킬 이름이면 1 이다", (t) => {

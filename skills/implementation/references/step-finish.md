@@ -104,7 +104,7 @@ gh pr edit "$NEXT_PR" --base "$BASE_BRANCH"
 첫 줄은 PR 번호와 리뷰 반영 명령이다. 후속이 필요한 특이사항은 이슈 등록을 제안한다.
 
 ```text
-PR #<번호> 생성 완료: 리뷰 반영은 `review-fix` 스킬로 <번호>
+PR #<번호> 생성 완료: 리뷰 반영은 `pr-review` 스킬로 <번호>
 
 특이사항:
 - pre-existing: <phase 마다 적어 둔 것을 모은다> | 없음

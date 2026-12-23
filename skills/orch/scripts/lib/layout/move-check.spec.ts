@@ -157,6 +157,7 @@ const LOCKS: [string, string, (pid: number) => string][] = [
   ["이어 띄우기의 회수", "resume/ctx_1/reclaim", (pid) => JSON.stringify({ pid, startedAt: 1 })],
   ["메인 열기", "main-open.lock/owner", (pid) => `${pid} abc`],
   ["Run 다시 묶기", "run-rebind.lock/owner", (pid) => `${pid} abc`],
+  ["아침 보드 정리", "board-tidy.json.lock/owner", (pid) => `${pid} abc`],
   ["보드 미연결 알림", "board-unmatched.json.notify.lock", (pid) => `${pid}-abc`],
 ]
 for (const [name, file, text] of LOCKS) {

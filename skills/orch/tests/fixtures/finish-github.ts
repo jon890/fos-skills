@@ -1,5 +1,6 @@
 // 머지 뒤 마무리 테스트(scripts/queue/finish-pr.spec.ts)의 GitHub 메모리 모델. FAKE_STATE 파일을 호출마다 읽고 옛 가짜 gh 와 같은 뜻으로 답한다.
 //   pr        { state, merge(머지 커밋), branch, title, body, head } 가 PR 사실이다. 번호는 물은 번호 그대로다
+//   prs       번호마다 pr 과 다른 값. { 78: { state: 'OPEN' } }
 //   routing   있으면 createdAt 을 묻는 PR 조회와 목록 조회가 이 행을 답한다(경로 기록)
 //   open      열린 PR 목록. merged 는 --head 로 물은 브랜치 가운데 머지된 PR 이 있는 이름이다. listFails 면 목록 조회가 실패한다
 //   runs      배포 workflow 의 실행 목록(포트 밖 호출이라 withFinishGitHub 가 withOutside 로 준다)
@@ -47,7 +48,8 @@ export class FinishGitHub extends MemoryGitHub {
   }
 
   protected override pr(n: number | string): PrFacts | undefined {
-    return this.routed ?? prFacts(n, state().pr as Json)
+    const st = state()
+    return this.routed ?? prFacts(n, { ...st.pr, ...st.prs?.[n] })
   }
 
   protected override listRows(query: PrListQuery): PrFacts[] | number | undefined {

@@ -1,6 +1,6 @@
 // init, dashboard, relay, test-times, distribute, fragments, paths, status, session, ci, pr, worktree, slot, question 묶음의
 // 도움말과 `다음:` 규칙. 동작과 판정은 각 스크립트의 머리 주석이 설명한다.
-import { REPLY_MAP_FORMAT, replyMapExamples } from "../../../../review-fix/scripts/review-map-help.ts"
+import { REPLY_MAP_FORMAT, replyMapExamples } from "../../../../pr-review/scripts/review-map-help.ts"
 import type { HelpDoc } from "./format.ts"
 import { nextAction, withNext } from "./next.ts"
 import { NAMES } from "../paths.ts"

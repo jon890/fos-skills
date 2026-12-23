@@ -2,11 +2,11 @@
 // 작업 대상 하위 프로젝트를 정하고 레포 설정을 읽을 순서를 낸다.
 //
 // 판정 규칙은 references/monorepo.md 가 소유한다. 이 스크립트는 그 규칙을 그대로 실행한다.
-// plan, implementation, docs-audit, review-fix 가 함께 쓴다.
+// plan, implementation, docs-audit, pr-review 가 함께 쓴다.
 //
 // 사용법:
-//     node overlay_paths.ts --skill review-fix [--sub DIR] [--plan NAME] [PATH ...]
-//     gh pr diff 12 --name-only | node overlay_paths.ts --skill review-fix -
+//     node overlay_paths.ts --skill pr-review [--sub DIR] [--plan NAME] [PATH ...]
+//     gh pr diff 12 --name-only | node overlay_paths.ts --skill pr-review -
 //
 // PATH 는 변경 파일 경로다. 저장소 루트 기준이고, `-` 를 주면 표준 입력에서 한 줄에 하나씩 읽는다.
 // cwd 는 대상 저장소 안이어야 한다. cwd 가 하위 프로젝트 안이면 그것도 판정 근거로 쓴다.
@@ -111,10 +111,12 @@ function owner(path: string, subs: string[]): string | null {
 // 값 하나마다 이 순서로 찾는다. 앞의 파일에 있으면 그것을 쓴다
 export function searchOrder(root: string, skill: string, sub: string | null): string[] {
   // docs-consolidate 는 같은 위치에 자기 오버레이가 없을 때만 docs-audit 오버레이를 읽는다
+  // pr-review 는 옛 스킬 review-fix 를 합쳤다. 저장소에 남은 옛 설정도 읽도록 폴더마다 옛 이름을 먼저 낸다
+  const names = skill === "pr-review" ? ["review-fix", skill] : [skill]
   const directories = sub ? [`${sub}/.claude`, ".claude"] : [".claude"]
   const order: string[] = []
   for (const directory of directories) {
-    order.push(`${directory}/${skill}-overlay.md`)
+    order.push(...names.map((name) => `${directory}/${name}-overlay.md`))
     if (skill === "docs-consolidate" && !isFile(`${root}/${directory}/${skill}-overlay.md`)) order.push(`${directory}/docs-audit-overlay.md`)
   }
   if (sub) order.push(...HARNESS.map((name) => `${sub}/${name}`))

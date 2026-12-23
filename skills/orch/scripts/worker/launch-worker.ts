@@ -106,6 +106,7 @@
 //        worker-start 전에 실패하고, 다시 부르면 남은 경로 때문에 make-worktree 가 거부했다(2026-11-20 OCR.Metering).
 //        읽지 못하면 경고만 내고 진행한다. 원격 환경 옵션이 있으면 이 머신의 Orca 를 보지 않으므로 건너뛴다
 //     1-1-2. 독립 검증 등록(lib/verification/register.ts). 검증 지시서와 `merge.verification` 칸이 있는 지시서만 한다. 대기열에 넣기 전에 등록해 기다리는 동안에도 머지를 막는다.
+//            PR 전 검증의 대상 브랜치나 커밋이 원격에 없거나 원격을 읽지 못하면 등록하지 않고 띄우지 않는다.
 //        등록하지 못하면 띄우지 않고 1 로 끝난다. 검증 worker 가 뜨면 담당자로 적는다. --preflight 는 등록하지 않는다.
 //     1-2. 지시서에 `번호 예약:` 줄(lib/spec/spec-reserve.ts)이 있으면 줄마다 reserve-migration(`orch queue reserve`)을
 //        --branch <지시서의 첫 브랜치 줄> --kind --module --name 으로 부르고(--base 는 넘긴다), 받은 번호를 지시서의 예약 블록에 적는다.
@@ -217,10 +218,11 @@ import { basename, dirname, join, resolve } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
-import { artifactBoardId, boardQuery, newBoardItemId, readBoard, registerBoard } from "../lib/board/board.ts"
+import { artifactBoardId, boardQuery, newBoardItemId, readBoard, registerBoard, specItemId } from "../lib/board/board.ts"
 import { findBoardItem, isNextStageMismatch } from "../core/board-find.ts"
 import { specLine } from "../spec/spec-line.ts"
 import { fixedRecommend, lintSpecs, renderFinding, UsageError as LintUsageError, type Finding, type LintOptions } from "../spec/spec-lint.ts"
+import { itemById } from "../core/board-details.ts"
 import { prNumbers } from "../core/board-pr-stages.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
 import { boardPath, staleBoardSetting } from "../lib/board/board-file.ts"
@@ -660,7 +662,7 @@ export async function claimStartRefusal(repo: string, id: string | undefined): P
   const board = boardPath(repo)
   const stale = staleBoardSetting(repo)
   if (stale) err(`경고: ${repo} 의 설정 finish.board(${stale[0]})에 파일이 없어 ${stale[1]} 를 읽는다. 코디네이터가 그 저장소의 finish.board 를 고치거나 지운다(orch doctor 의 MISSING-BOARD)`)
-  const read = () => readBoard(board).find((row) => row.id === id) as Record<string, unknown> | undefined
+  const read = () => itemById(readBoard(board), id) as Record<string, unknown> | undefined
   let item: Record<string, unknown> | undefined
   try {
     item = read()
@@ -668,6 +670,8 @@ export async function claimStartRefusal(repo: string, id: string | undefined): P
     err(`경고: 보드를 읽지 못해 맡음 확인 없이 시작한다: ${(e as Error).message}`)
     return null
   }
+  // 합치기 전의 id 로 물었으면 흡수한 항목의 맡음과 인계를 본다
+  if (item) id = String(item.id)
   if (!item?.issue) {
     // 이슈가 없는 항목도 인계 준비 표시(preparing)는 있을 수 있다. 표시가 있는 동안 새 작업을 시작하지 않는다
     try {
@@ -1380,7 +1384,7 @@ async function prepareReview(worktree: string, repo: string, pr: number, execute
 // 차례 2-2(머리 주석). PR 전 검증 지시서의 검증 대상 커밋을 받아 워크트리를 그 커밋에 둔다. 멈춰야 하면 종료 코드, 아니면 null 이다
 async function prepareVerify(worktree: string, repo: string, target: { branch: string; head: string | null }, execute: typeof runAsync): Promise<number | null> {
   const ref = `refs/orch/verify/${createHash("sha256").update(target.branch).digest("hex").slice(0, 16)}`
-  const fetched = git(repo, ["fetch", "-q", "origin", `+refs/heads/${target.branch}:${ref}`], { timeoutMs: LONG_MS })
+  const fetched = git(repo, ["-c", "fetch.recurseSubmodules=false", "fetch", "-q", "origin", `+refs/heads/${target.branch}:${ref}`], { timeoutMs: LONG_MS })
   const tip = fetched.code === 0 ? git(repo, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).stdout.trim() : ""
   const sha = tip && target.head ? git(repo, ["rev-parse", "--verify", "-q", `${target.head}^{commit}`]).stdout.trim() : tip
   const onBranch = Boolean(sha) && (sha === tip || git(repo, ["merge-base", "--is-ancestor", sha, tip]).code === 0)
@@ -1551,7 +1555,7 @@ function waitFields(repo: string, specPath: string, worktree: string): { item?: 
     text = ""
   }
   const item =
-    boardIdOf(text)?.id ??
+    specItemId(repo, text) ??
     (() => {
       try {
         const board = boardPath(repo)
@@ -2578,7 +2582,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     }
 
     try {
-      const id = boardIdOf(text)?.id
+      const id = specItemId(repo, text)
       if (id) recordStepLaunch(repo, id, dispatch, launchFields.branch || null, autoStep)
     } catch (e) {
       err(`launch-worker: 띄운 단계 기록을 남기지 못했다: ${(e as Error).message}`)

@@ -19,7 +19,7 @@ git diff --name-only origin/main...HEAD | node "$PLAN_SKILL_DIR/scripts/overlay_
 
 **값 하나마다 `search` 순서로 찾고 앞의 것을 쓴다.** 하위 프로젝트 오버레이에 검증 명령만 있고 브랜치 규칙이 없으면, 브랜치 규칙은 루트 오버레이나 하네스 지침에서 읽는다.
 순서는 하위 프로젝트의 `.claude/<skill>-overlay.md`, 루트의 `.claude/<skill>-overlay.md`, 하네스 지침(`AGENTS.md`, `CLAUDE.md`)이다. 어디에도 없으면 사용자에게 확인한다.
-`docs-consolidate` 는 자기 오버레이가 없으면 같은 위치의 `docs-audit-overlay.md` 를 읽는다.
+`docs-consolidate` 는 자기 오버레이가 없으면 같은 위치의 `docs-audit-overlay.md` 를 읽는다. `pr-review` 는 폴더마다 옛 이름 `review-fix-overlay.md` 를 `pr-review-overlay.md` 앞에 낸다. 둘 다 있으면 모두 읽는다.
 
 ## 작업 대상 하위 프로젝트를 정한다
 
@@ -62,7 +62,7 @@ phase 파일의 경로는 하위 프로젝트 안의 파일도 `frontend/src/app
 
 - 검사기가 ADR 세 값을 **루트** `.claude/plan-overlay.md` 에서 직접 읽는다. 부르는 쪽은 인자를 만들지 않고, 하위 프로젝트 오버레이에 나눠 적지 않는다.
 - 인자(`--adr-dir`, `--archive-dir-name`, `--flat`, `--index`)는 오버레이 없이 한 번 다른 폴더를 볼 때만 쓴다.
-- `$BASE` 는 작업 지시서의 base 브랜치(`origin/<base>`)다. review-fix 는 그 PR 의 base 브랜치다. 둘 다 없으면 `git symbolic-ref --short refs/remotes/origin/HEAD` 다.
+- `$BASE` 는 작업 지시서의 base 브랜치(`origin/<base>`)다. pr-review 는 그 PR 의 base 브랜치다. 둘 다 없으면 `git symbolic-ref --short refs/remotes/origin/HEAD` 다.
 
 ```bash
 # cwd: 대상 저장소 루트
