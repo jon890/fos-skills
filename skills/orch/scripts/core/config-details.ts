@@ -74,6 +74,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "heavy.wait_idle": `${REGEXP_LIST}. 이미지 빌드처럼 대기열 밖의 무거운 프로세스가 대상이다`,
   "heavy.weights": "명령 조각에 맞는 값 가운데 가장 큰 값을 쓰고 안전 상한을 넘으면 상한으로 줄인다",
   "heavy.local_only": REGEXP_LIST,
+  "heavy.long": `${REGEXP_LIST}. 한 번만 이 줄에 세우려면 orch slot heavy --long 을 쓴다`,
 
   "remote.host": "이 별칭이 허용 목록이고 호출 옵션이나 환경 변수로 바꾸지 못한다. remote 절을 두면 host 와 commands 가 함께 있어야 한다",
   "remote.commands": "타입: 비지 않은 JS 정규식의 비지 않은 목록. 명령 조각 하나라도 맞으면 대상이다",

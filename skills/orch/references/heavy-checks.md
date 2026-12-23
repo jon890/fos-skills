@@ -1,9 +1,10 @@
 # 무거운 검사 대기열
 
 **빌드, 전체 검사, 브라우저 검사처럼 CPU 와 메모리를 크게 쓰는 명령은 `orch slot heavy -- <명령>` 으로 감싼다.**
-대기열은 맥 하나에 하나라 모든 저장소와 워크트리의 검사가 같은 줄에 선다. 옵션과 종료 코드는 `orch slot heavy --help` 가 보여 준다.
+대기열은 맥 하나에 하나이고 모든 저장소가 함께 쓴다. 줄은 모듈 검사(기본)와 오래 걸리는 일 둘이며, 맥이 바빠도 안전 상한 안에서 줄마다 하나는 돈다. 옵션과 종료 코드는 `orch slot heavy --help` 가 보여 준다.
 
 - 다른 검사와 겹치면 안 되는 전체 CI 는 `--exclusive` 를 주거나 저장소 설정에서 `exclusive` 로 분류한다.
+- 로컬 스택 기동처럼 오래 걸리는 일은 `--long` 을 주거나 저장소 설정의 `heavy.long` 에 적는다. 적지 않으면 모듈 검사 줄에 서서 짧은 검사를 막는다.
 - 대기가 도구의 시간 제한을 넘을 수 있으니 백그라운드로 띄운다. worker 는 결과를 받기 전에 턴을 끝내지 않는다.
 - 이 저장소의 `node scripts/run-tests.ts --changed` 는 필요할 때 스스로 대기열을 거치므로 감싸지 않는다([기여 안내](../../../docs/contributing.md#테스트)).
 
@@ -14,9 +15,10 @@
 ```bash
 orch config set heavy.exclusive '["local-ci", "playwright", "browser"]' heavy.light '["^(git|ls|cat|true|test)(\\s|$)"]' --json
 orch config set heavy.weights '{"gradlew": 2}' --json
+orch config set heavy.long '["local-stack\\.ts .*up"]' --json
 ```
 
-이 맥의 자리 상한(`capacity.slot_max`, 기본 4)과 CPU 여유 기준(`capacity.open_cpu`, `capacity.close_cpu`)은 `--machine` 설정이다. CPU 를 늘 점유하는 프로세스가 있는 맥은 기본 기준에 걸려 검사가 한 번에 하나씩만 돈다.
+이 맥의 자리 상한(`capacity.slot_max`, 기본 4)과 CPU 여유 기준(`capacity.open_cpu`, `capacity.close_cpu`)은 `--machine` 설정이다. CPU 를 늘 점유하는 프로세스가 있는 맥은 기본 기준에 걸려 검사가 줄마다 하나씩만 돈다.
 
 ## 원격 실행
 

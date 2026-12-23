@@ -505,6 +505,7 @@ export const HEAVY = {
     "정규식에서 그 명령이 쓰는 자리 수로 가는 객체. 맞지 않는 명령은 1 이다",
   ),
   local_only: valued(jsRegExpList(HEAVY_LIST, false), [] as RegExp[], "macOS 전용 검사 명령의 JS 정규식 목록. 맞으면 remote.commands 에 맞아도 원격으로 보내지 않는다"),
+  long: valued(jsRegExpList(HEAVY_LIST, false), [] as RegExp[], "로컬 스택 기동처럼 오래 걸리는 명령의 JS 정규식 목록. 맥 공용 대기열에서 모듈 검사와 다른 줄에 선다"),
 } as const satisfies SectionKeys
 
 // 읽는 곳: core/remote.ts 의 remoteSettings(slot/remote-run.ts, doctor/orch-doctor.ts). 키 설명은 core/remote.ts 머리 주석이 소유한다

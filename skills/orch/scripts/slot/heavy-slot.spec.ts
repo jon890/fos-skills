@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
-import { classify, compileHeavy, findWatched, launchArgv, main as heavySlot, overrideNow, progressMinute, Queue, QOS_ARGS, waitProgressLine, weightOf } from "./heavy-slot.ts"
+import { classify, compileHeavy, findWatched, laneOf, launchArgv, main as heavySlot, overrideNow, progressMinute, Queue, QOS_ARGS, waitProgressLine, weightOf } from "./heavy-slot.ts"
 import type { Heavy, SlotDeps } from "./heavy-slot.ts"
 import { DEFAULT_HOLD_MAX_SEC, holdMaxSec, overHeld } from "../lib/machine/heavy-hold.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
@@ -633,6 +633,23 @@ describe("wait_idle", () => {
     assert.deepEqual(entries(), [])
   })
 
+  test("맥 공용 대기열에서는 기다리는 동안 등록에 idle 을 남기고, 자리를 잡으려 할 때 지운다", async () => {
+    config(tmp, { wait_idle: [MARK] })
+    let busy = true
+    const run = launch(["--long", "--", "true"], {
+      env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "memory", HEAVY_POLL: "0.02" }),
+      ps: () => (busy ? table([process.pid, 1, "node heavy-slot.ts"], [4242, 1, `docker build ${MARK}`]) : table([process.pid, 1, "node heavy-slot.ts"])),
+    })
+    const row = () => JSON.parse(readFileSync(join(machineSlots(), `${process.pid}.json`), "utf8")) as { idle?: boolean; lane: string }
+    await until(() => run.stderr().includes("waiting for idle"), "wait_idle 대기")
+    await until(() => row().idle === true, "idle 표시")
+    busy = false
+    await until(() => run.stderr().includes("맥이 바쁘다"), "맥 상태 대기")
+    assert.deepEqual([row().idle, row().lane], [undefined, "long"])
+    run.signal("SIGTERM")
+    assert.equal((await run.done).code, 143)
+  })
+
   test("자기 명령줄이 wait_idle 에 맞아도 기다리지 않는다", async () => {
     config(tmp, { wait_idle: [MARK] })
     const r = await slot(["--", NODE, "-e", "", MARK], {
@@ -773,8 +790,8 @@ describe("맥 상태 방식의 자리 잡기", () => {
   let now = T
   const clock = () => now
   // 살아 있는 pid 하나를 쓰고 alive 를 주입해 가짜 pid 들이 살아 있게 한다
-  function queue(pid: number, weight = 1, opts: { worktree?: string; slotMax?: number } = {}): Queue {
-    return new Queue(slots, 0, { pid, alive: () => true, now: clock, mode: "machine", weight, slotMax: opts.slotMax ?? 4, raiseMs: 120_000, worktree: opts.worktree, lock: mem.lock })
+  function queue(pid: number, weight = 1, opts: { worktree?: string; slotMax?: number; lane?: "short" | "long" } = {}): Queue {
+    return new Queue(slots, 0, { pid, alive: () => true, now: clock, mode: "machine", weight, slotMax: opts.slotMax ?? 4, raiseMs: 120_000, worktree: opts.worktree, lane: opts.lane, lock: mem.lock })
   }
   function allowance(): { capacity: number; raisedAt: number } {
     const file = join(slots, "allowance.state")
@@ -807,7 +824,7 @@ describe("맥 상태 방식의 자리 잡기", () => {
     await a.register(false)
     await b.register(false)
     assert.deepEqual(await a.claimMachine(true), { ok: true, head: true })
-    assert.deepEqual(allowance(), { capacity: 1, raisedAt: T })
+    assert.deepEqual(allowance(), { capacity: 1, raisedAt: T, last: "short" })
     now = T + 60_000
     assert.deepEqual(await b.claimMachine(true), { ok: false, why: "queue", head: true })
     now = T + 120_000
@@ -831,7 +848,7 @@ describe("맥 상태 방식의 자리 잡기", () => {
     await a.register(false)
     assert.equal((await a.claimMachine(true)).ok, true)
     await a.cleanup()
-    assert.deepEqual(allowance(), { capacity: 1, raisedAt: T, warmUntil: T + 120_000 })
+    assert.deepEqual(allowance(), { capacity: 1, raisedAt: T, warmUntil: T + 120_000, last: "short" })
     now = T + 30_000
     const b = queue(102)
     await b.register(false)
@@ -980,6 +997,142 @@ describe("맥 상태 방식의 자리 잡기", () => {
     assert.equal((await next.claimMachine(true)).ok, true)
   })
 
+  test("오래 걸리는 일이 도는 동안에도 모듈 검사 줄의 맨 앞 하나는 CPU 가 바빠도 시작하고, 둘째는 기다린다", async () => {
+    const [stack, a, b] = [queue(101, 1, { lane: "long" }), queue(102), queue(103)]
+    for (const each of [stack, a, b]) await each.register(false)
+    assert.equal((await stack.claimMachine(false, false, true)).ok, true)
+    assert.equal((await b.claimMachine(false, false, true)).ok, false, "줄 안에서는 온 순서를 지킨다")
+    assert.deepEqual(await a.claimMachine(false, false, false), { ok: false, why: "busy", head: true, stateOnly: false }, "메모리가 모자라면 기다린다")
+    assert.deepEqual(await a.claimMachine(false, false, true), { ok: true, head: true, first: true })
+    assert.equal((await b.claimMachine(false, false, true)).ok, false, "바쁠 때는 줄마다 하나다")
+    assert.equal(b.waitAhead, 0, "앞 개수는 자기 줄만 센다")
+  })
+
+  test("자리가 하나뿐이면 두 줄이 번갈아 잡는다", async () => {
+    const one = { slotMax: 1 }
+    const [a, b, c] = [queue(101, 1, one), queue(102, 1, one), queue(103, 1, one)]
+    const [x, y] = [queue(201, 1, { ...one, lane: "long" }), queue(202, 1, { ...one, lane: "long" })]
+    const all = [a, b, c, x, y]
+    for (const each of all) await each.register(false)
+    const order: number[] = []
+    for (let left = [...all]; left.length > 0;) {
+      let took: Queue | undefined
+      for (const each of left) if (!took && (await each.claimMachine(false, false, true)).ok) took = each
+      assert.ok(took, `아무도 잡지 못했다: ${left.map((q) => q.pid)}`)
+      order.push(took.pid)
+      await took.cleanup()
+      left = left.filter((q) => q !== took)
+    }
+    assert.deepEqual(order, [101, 201, 102, 202, 103])
+  })
+
+  test("무거운 일이 기다리면 다른 줄이 자리를 계속 이어받지 않고 비켜 준다", async () => {
+    const holder = queue(101)
+    const stack = queue(201, 4, { lane: "long" })
+    const next = queue(102)
+    await holder.register(false)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    await stack.register(false)
+    await next.register(false)
+    now = T + 200_000
+    assert.equal((await stack.claimMachine(true)).ok, false, "안전 상한을 넘어 아직 못 들어간다")
+    assert.equal((await next.claimMachine(true)).ok, false)
+    assert.equal(next.waitReason, "다른 줄의 차례")
+    await holder.cleanup()
+    assert.equal((await next.claimMachine(true)).ok, false, "마지막에 잡은 줄이라 양보한다")
+    assert.equal((await stack.claimMachine(true)).ok, true)
+  })
+
+  test("먼저 온 exclusive 는 두 줄 모두의 뒤 검사를 막고, 두 줄이 비면 혼자 돈다", async () => {
+    const [stack, alone, a, late] = [queue(101, 1, { lane: "long" }), queue(102), queue(103), queue(104, 1, { lane: "long" })]
+    await stack.register(false)
+    await alone.register(true)
+    await a.register(false)
+    await late.register(false)
+    assert.equal((await stack.claimMachine(false, false, true)).ok, true)
+    for (const each of [alone, a, late]) assert.equal((await each.claimMachine(false, false, true)).ok, false)
+    await stack.cleanup()
+    assert.equal((await a.claimMachine(false, false, true)).ok, false)
+    assert.equal((await alone.claimMachine(false, false, true)).ok, true)
+  })
+
+  test("다른 줄에서 먼저 기다리는 같은 워크트리의 검사에 막힌 검사는 자기 줄의 뒤를 막지 않는다", async () => {
+    const [holder, first, same, other] = [queue(101, 1, { lane: "long" }), queue(102, 1, { lane: "long", worktree: "/w/a" }), queue(103, 1, { worktree: "/w/a" }), queue(104, 1, { worktree: "/w/b" })]
+    for (const each of [holder, first, same, other]) await each.register(false)
+    assert.equal((await holder.claimMachine(false, false, true)).ok, true)
+    assert.equal((await same.claimMachine(false, false, true)).ok, false)
+    assert.equal((await other.claimMachine(false, false, true)).ok, true)
+  })
+
+  test("다른 줄의 맨 앞이 wait_idle 로 기다리는 동안에는 양보하지 않고, 그 기다림이 끝나면 양보한다", async () => {
+    const [done, a] = [queue(101), queue(102)]
+    const stack = queue(201, 1, { lane: "long" })
+    await done.register(false)
+    assert.equal((await done.claimMachine(false, false, true)).ok, true)
+    await a.register(false)
+    await stack.register(false)
+    await done.cleanup()
+    await stack.markIdle(true)
+    await stack.markIdle(false)
+    assert.equal((await a.claimMachine(false, false, true)).ok, false, "차례를 기다리는 다른 줄에는 양보한다")
+    await stack.markIdle(true)
+    assert.equal((await a.claimMachine(false, false, true)).ok, true)
+  })
+
+  test("뒤에 온 exclusive 나 앞의 exclusive 에 막힌 검사에는 양보하지 않아 서로 기다리며 멈추지 않는다", async () => {
+    const last = (lane: string) => writeFileSync(join(slots, "allowance.state"), JSON.stringify({ capacity: 0, raisedAt: 0, last: lane }))
+    const [stack, alone] = [queue(201, 1, { lane: "long" }), queue(101)]
+    last("long")
+    await stack.register(false)
+    await alone.register(true)
+    assert.equal((await stack.claimMachine(false, false, true)).ok, true, "exclusive 는 앞의 stack 을 기다린다")
+    await stack.cleanup()
+    await alone.cleanup()
+    const [a, only, late] = [queue(102), queue(103), queue(202, 1, { lane: "long" })]
+    last("short")
+    await a.register(false)
+    await only.register(true)
+    await late.register(false)
+    assert.equal((await a.claimMachine(false, false, true)).ok, true, "late 는 exclusive 를, exclusive 는 a 를 기다린다")
+  })
+
+  test("다른 줄만 돌고 있으면 마지막에 잡은 줄이어도 바로 시작하고, 닫힘으로 거절되거나 이어받아도 마지막 줄 기록이 남는다", async () => {
+    const [x, y] = [queue(201, 1, { lane: "long" }), queue(202, 1, { lane: "long" })]
+    const [a, b, c] = [queue(101), queue(102), queue(103)]
+    await x.register(false)
+    assert.equal((await x.claimMachine(false, false, true)).ok, true)
+    await a.register(false)
+    assert.equal((await a.claimMachine(false, false, true)).ok, true)
+    await y.register(false)
+    await b.register(false)
+    await a.cleanup()
+    assert.equal((await y.claimMachine(false, false, true)).ok, false)
+    assert.equal((await b.claimMachine(false, false, true)).ok, true, "모듈 검사 줄이 비었으니 마지막에 잡았어도 시작한다")
+    await c.register(false)
+    assert.equal((await y.claimMachine(false, false, true)).why, "busy")
+    writeFileSync(join(slots, "allowance.state"), JSON.stringify({ capacity: 4, raisedAt: 0, last: "short" }))
+    assert.equal((await y.claimMachine(false, false, true)).why, "busy")
+    assert.equal(allowance().capacity, 2, "허용량을 잡힌 무게로 낮춰 쓴다")
+    assert.equal(JSON.parse(readFileSync(join(slots, "allowance.state"), "utf8")).last, "short", "닫힘으로 거절돼도 남는다")
+    await x.cleanup()
+    assert.equal((await y.claimMachine(true)).ok, true, "반납한 자리를 이어받는다")
+    assert.equal(JSON.parse(readFileSync(join(slots, "allowance.state"), "utf8")).last, "long")
+  })
+
+  test("줄을 모르는 옛 버전의 등록에는 양보하지 않아 서로 기다리며 멈추지 않는다", async () => {
+    const stack = queue(201, 1, { lane: "long", slotMax: 1 })
+    await stack.register(false)
+    writeFileSync(join(slots, "102.json"), JSON.stringify({ pid: 102, ticket: Number.MAX_SAFE_INTEGER, exclusive: false, held: false, slots: 0, weight: 1 }))
+    writeFileSync(join(slots, "allowance.state"), JSON.stringify({ capacity: 0, raisedAt: 0, last: "long" }))
+    assert.equal((await stack.claimMachine(false, false, true)).ok, true)
+  })
+
+  test("heavy.long 에 맞는 조각이 있으면 오래 걸리는 줄이고 나머지는 짧은 줄이다", () => {
+    const heavy = compileHeavy({ long: ["local-stack\\.ts .*up"] })
+    assert.equal(laneOf(["sh", "-c", "true && node local-stack.ts app up"], heavy), "long")
+    assert.equal(laneOf(["node", "local-stack.ts", "app", "down"], heavy), "short")
+  })
+
   test("override 면 닫힘이어도 잡는다", async () => {
     const a = queue(101)
     await a.register(false)
@@ -1023,9 +1176,17 @@ describe("맥 상태 방식의 실행", () => {
     assert.equal(rows[0].branch, "main")
     assert.equal(rows[0].worktree, realpathSync(repo))
     assert.ok(rows[0].ran_sec >= 0 && rows[0].waited_sec >= 0)
+    assert.equal(rows[0].lane, "short")
+    const long = await slot(["--long", "--", "true"], { env, cwd: repo, branch: "main" })
+    assert.equal(long.code, 0, long.stderr)
+    assert.equal(JSON.parse(readFileSync(file, "utf8").trim().split("\n")[1]).lane, "long")
+    writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ heavy: { long: ["local-stack"] } }))
+    const byConfig = await slot(["--", "sh", "-c", "local-stack up"], { env, cwd: repo, branch: "main" })
+    assert.equal(byConfig.code, 0, byConfig.stderr)
+    assert.equal(JSON.parse(readFileSync(file, "utf8").trim().split("\n")[2]).lane, "long", "heavy.long 설정만으로 오래 걸리는 줄에 선다")
     const nested = await slot(["--", "sh", "-c", "exit 0"], { env: baseEnv({ MEM_GATE: gate, HEAVY_SLOT_HELD: "parent" }), cwd: repo, branch: "main" })
     assert.equal(nested.code, 0, nested.stderr)
-    assert.equal(readFileSync(file, "utf8").trim().split("\n").length, 1)
+    assert.equal(readFileSync(file, "utf8").trim().split("\n").length, 3)
   })
 
   test("CPU 로 닫혀 차례를 기다리는 동안 간격마다 앞 개수와 이유를 다시 알린다", async () => {

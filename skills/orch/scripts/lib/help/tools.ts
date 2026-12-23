@@ -250,10 +250,12 @@ export const VERIFY_REMOVE: HelpDoc = {
 
 export const SLOT_HEAVY: HelpDoc = {
   command: "orch slot heavy",
-  purpose: "빌드, 전체 테스트, 브라우저 검사 같은 무거운 명령을 맥 공용 FIFO 대기열에서 돈다. 스스로 대기열을 거치는 명령은 다시 감싸지 않는다. `--` 뒤의 옵션은 감싼 명령의 것이다.",
-  args: "[--exclusive] [--slot-dir DIR] [--slots N] -- <명령>",
+  purpose:
+    "빌드, 전체 테스트, 브라우저 검사 같은 무거운 명령을 맥 공용 대기열에서 돈다. 짧은 검사와 오래 걸리는 일은 다른 줄에 서고, 줄 안에서는 온 순서를 지킨다. 스스로 대기열을 거치는 명령은 다시 감싸지 않는다. `--` 뒤의 옵션은 감싼 명령의 것이다.",
+  args: "[--exclusive] [--long] [--slot-dir DIR] [--slots N] -- <명령>",
   options: [
     ["--exclusive", "혼자 돈다"],
+    ["--long", "로컬 스택 기동처럼 오래 걸리는 일의 줄에 선다. 늘 그런 명령은 heavy.long 설정에 둔다"],
     ["--slot-dir", "맥 공용이 아닌 대기열(테스트와 진단)"],
     ["--slots", "--slot-dir 대기열의 자리 수"],
   ],
