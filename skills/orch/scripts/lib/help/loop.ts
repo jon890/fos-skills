@@ -1,6 +1,7 @@
 // loop 묶음의 도움말. 사용법과 옵션, 종료 코드만 담고 판정과 출력 줄의 설명은 loop/orch-loop.ts 와 loop/stalled-workers.ts 머리 주석에 둔다.
 import type { HelpDoc } from "./format.ts"
 import type { NextRule } from "./next.ts"
+import { shQuote } from "../py.ts"
 
 const REPO: [string, string] = ["--repo", "대상 저장소(기본 주 checkout)"]
 const RUN: [string, string] = ["--run", "Run(기본 이 터미널의 Run, 없으면 finish.run)"]
@@ -68,8 +69,16 @@ export const LOOP_NEXT: NextRule[] = [
   [/^LOOP-REPLACE-HELD /, "이 세션은 코디네이터를 맡지 않는다. LOOP-REBIND 줄로 Run 을 앞 터미널에 되돌린다. 사용자가 넘겨받기를 확인했을 때만 TAKEOVER-WITH 줄을 쓴다"],
   [/^LOOP-LEGACY /, "이 루프는 Run 하나만 맡는 옛 버전이다. 띄운 세션에서 `orch loop stop` 뒤 `orch loop start`"],
   [/^MAIN-EXISTS /, TAKEOVER],
-  [/^TAKEOVER-CONFIRM /, "메인이 살아 있다. 사용자에게 묻고, 확인한 답을 TAKEOVER-WITH 줄에 넣는다"],
+  [/^TAKEOVER-CONFIRM /, "메인이 살아 있다. 넘겨받으면 그 Run 이 이 저장소 루프에서 빠진다고 사용자에게 알리고 묻는다. 대신 답하지 않는다. 받은 답을 TAKEOVER-WITH 줄에 넣는다"],
   [/^MAIN-UNKNOWN /, "루프를 넘겨받지 않았다. Orca 가 응답하면 다시 부른다"],
+  [/^LOOP-START-UNBOUND /, "이 터미널이 Run 에 묶이지 않았다. 이 세션이 메인을 맡을 때만 LOOP-REBIND 줄의 명령을 부르고, 그 명령에 `loop start` 가 없으면 이어서 `orch loop start` 를 부른다"],
+  [/^RUN-LOOKUP-UNKNOWN /, "Orca 가 응답하는지 확인한 뒤 위 명령을 부른다"],
+  [/^TAKEOVER-FAIL stop$/, "등록은 그대로다. 위 줄의 pid 를 확인한 뒤 다시 부른다"],
+  [/^TAKEOVER-FAIL start$/, "이 Run 이 이미 메인이다. 같은 명령을 다시 부른다"],
+  [/^WORKER-NOT-MOVED /, "이 worker 는 앞 Run 에 남았다. `orch status` 의 OLD-RUN-WORKER 줄에서 마지막 보고를 보고, 작업이 끝나 쉬면 `orch loop start --take-over` 로 옮긴다"],
+  [/^WORKER-MOVE-FAIL (\S+) (.+)$/, (m) => `\`orch worker adopt --apply ${m[1]} --spec ${shQuote(m[2])}\``],
+  [/^REQUEST-OPEN R(\d+) sent /, (m) => `앞 메인이 답하지 않은 요청이다. \`orch request get --repo <이 저장소> --id ${m[1]} --json\` 으로 읽고 \`orch request accept --help\` 대로 답한다`],
+  [/^REQUEST-OPEN R(\d+) /, (m) => `앞 메인이 끝내지 않은 요청이다. \`orch request get --repo <이 저장소> --id ${m[1]} --json\` 으로 읽고 이어 맡는다`],
   [/^TAKEOVER-BUSY /, "다른 세션이 넘겨받는 중이다. 끝난 뒤 다시 부른다"],
   [/^LOOP-STOP-SHARED /, "자기 Run 만 빼려면 `orch loop stop --run <Run>`"],
   [/^LOOP-STOP-FOREIGN /, "LOOP-STOP-NOTIFY 줄로 그 Run 의 코디네이터에게 알린다. `--force` 는 사용자가 직접 멈추라고 했을 때만 쓴다"],

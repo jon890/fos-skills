@@ -102,7 +102,8 @@ export const SEARCH: HelpDoc = {
 
 export const PUBLIC: HelpDoc = {
   command: "orch knowledge public",
-  purpose: "받는 fos-skills 메인이 공개 원고를 확인한다. 확인해야 승인 카드가 생긴다. 구체적인 설정 값, 계정 이름, 내부 화면, 사내 주소가 없음을 직접 보고 남긴다.",
+  purpose:
+    "받는 fos-skills 메인이 공개 원고를 확인한다. 확인해야 승인 카드가 생기고, 승인하면 루프가 PR 하나로 올린다. 공개 지식 요청(전송 ID knowledge-public-)은 루프가 받고 닫으니 accept, done 을 부르지 않는다. 진행은 state/loop.log 의 KNOWLEDGE-PUBLIC 줄에 남는다. 구체적인 설정 값, 계정 이름, 내부 화면, 사내 주소가 없음을 직접 보고 남긴다.",
   args: "--bundle 묶음 (--version V --confirm 근거 [--by 역할] | --exclude ID --reason 이유 | --edit 경로 --file 본문) [--repo DIR]",
   options: [
     ["--bundle", "KNOWLEDGE-PUBLIC-REVIEW 줄의 묶음"],
@@ -166,6 +167,11 @@ const RULES: NextRule[] = [
   [/^APPROVAL-REJECT 이미 사용한 승인이다/, "이미 보냈는지 orch knowledge list 로 확인한다. 보내지 못했으면 orch knowledge bundle 로 새 카드를 만들어 다시 승인받는다"],
   [/^APPROVAL-REJECT /, "보내지 않는다. 이 이유를 사용자에게 알려 묻는다"],
   [/^KNOWLEDGE-PUBLIC-REFUSED /, RETRY],
+  [/^KNOWLEDGE-PUBLIC-HOLD \S+ 공개 검사:/, "그 후보를 orch knowledge public 의 --exclude 로 빼거나 --edit 로 고친다"],
+  [/^KNOWLEDGE-PUBLIC-HOLD /, "이유를 해결한다. 설정 knowledge.public_sources 는 사용자에게 확인받은 뒤 둔다"],
+  [/^KNOWLEDGE-PUBLIC-REVIEW /, "원고를 읽고 공식 링크나 공개 화면을 열어 구체적인 값이 없는지 확인한 뒤에만 남긴다. 뺄 후보와 고칠 본문은 orch knowledge public --help"],
+  [/^KNOWLEDGE-PUBLIC-REVISE /, "메모대로 orch knowledge public 의 --edit 로 고치고, 새 버전을 다시 --confirm 한다"],
+  [/^KNOWLEDGE-PUBLIC-(?:WAIT|REJECT-FAIL|REPLY-FAIL) /, "루프가 다음 회차에 다시 한다. 이어서 나오면 이유를 확인한다"],
   [/^KNOWLEDGE-PUBLIC-FAIL /, "문서가 없다는 뜻이 아니다. 설정 knowledge.public_remote 와 네트워크를 확인해 다시 찾는다"],
 ]
 

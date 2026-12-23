@@ -27,6 +27,7 @@ import {
 import { publicTick } from "../../lib/records/knowledge-public-review.ts"
 import { localDate } from "../../lib/records/study.ts"
 import { coveredRepos, findMain, findReceivingMain, runAlive } from "../../lib/coordinator/main-coordinator.ts"
+import { knowledgeNext } from "../../lib/help/knowledge.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { log, oneLine } from "./shared.ts"
 
@@ -91,7 +92,7 @@ export async function notifyUnacked(ctx: StepContext, _state: StepState): Promis
   if (ctx.primary !== null)
     try {
       const done = await publicTick({ repo: ctx.repo, main: ctx.primary, today: localDate(new Date(now)), now: new Date(now).toISOString() })
-      for (const line of done.lines) log(line)
+      for (const line of done.lines) log(knowledgeNext(line))
     } catch (e) {
       log(`KNOWLEDGE-PUBLIC-FAIL ${oneLine(e)}`)
     }

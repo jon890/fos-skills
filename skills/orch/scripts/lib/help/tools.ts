@@ -195,7 +195,7 @@ export const STATUS: HelpDoc = {
 export const SESSION_WRAPUP: HelpDoc = {
   command: "orch session wrapup",
   purpose:
-    "세션 마무리. 끝난 워크트리와 브랜치를 정리하고, 부른 Run 에 남은 일이 없으면 상주 루프를 끄고, 보고 묶음을 낸다. 처음에는 --force 없이 부른다. " +
+    "세션 마무리. 메인 세션의 탭을 닫기 전에 부른다. 탭만 닫으면 루프가 남아 요청이 그 Run 으로 계속 간다. 끝난 워크트리와 브랜치를 정리하고, 부른 Run 에 남은 일이 없으면 상주 루프를 끄고, 보고 묶음을 낸다. 처음에는 --force 없이 부른다. " +
     "이어서 대화에서 적지 않은 지식을 orch knowledge add --criteria-checked 로 적고 orch knowledge bundle 을 부른다. KNOWLEDGE-BUNDLE 줄이 있을 때만 미리보기와 승인 카드를 만들고, 사용자가 승인한 뒤에만 보낸다. " +
     "묶을 후보가 없거나 보류만 있으면 카드 안내 없이 넘어간다. 준비나 등록이 실패하면 이유를 따로 보고하고, 이 명령의 루프 상태와 종료 코드는 그대로 쓴다. 출력의 묶음은 나온 차례대로 한 번 보고한다.",
   args: "[--repo DIR] [--force]",
@@ -310,6 +310,10 @@ export const STATUS_NEXT: NextRule[] = [
   [/^LOOP-DEAD /, "메인 터미널에서 `orch loop start` 를 부른다"],
   [/^LOOP-STALE /, "`orch doctor` 가 낸 명령을 따른다"],
   [/^MAIN-UNKNOWN /, "Orca 가 켜져 있는지 확인하고 다시 부른다"],
+  [/^MAIN-NONE stale=-$/, "이 세션이 메인을 맡을 것이면 `orch loop start` 를 부른다"],
+  [/^MAIN-NONE /, "이 세션이 메인을 맡을 것이면 MAIN-REBIND 줄의 명령을 부른다"],
+  [/^OLD-RUN-WORKER run=(\S+) /, (m) => `보고 전문은 \`orca orchestration inbox --terminal run:${m[1]} --full\`. worker 가 쉬면 \`orch loop start --take-over\` 로 옮긴다`],
+  [/^REQUESTS open=[1-9]/, "`orch request list --open` 으로 본다"],
   [/^SKIP-(?:WORKERS|STAGES) /, "Orca 가 켜져 있는지 확인하고 다시 부른다"],
   [/^SKIP-(?:BOARD|FOLLOWUPS) /, "이유가 가리키는 파일을 고친다"],
   [/^FOLLOWUPS open=/, "아래 항목을 처리하고 `orch followup done <PR>` 로 닫는다"],

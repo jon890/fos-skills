@@ -81,6 +81,8 @@ export const DOCTOR_NEXT: NextRule[] = [
   [/^WAIT-STALE (\d+)/, (m) => `그 대기의 코디네이터 세션에서 \`kill ${m[1]}\` 로 끝낸다`],
   [/^ORCA-SHAPE /, "orch 를 갱신한다. 최신에도 나오면 사용자에게 알린다"],
   [/^UNANSWERED (\S+)/, (m) => `\`orch worker send --dispatch <dispatch> --reply-to ${m[1]} --body <답>\` 로 답한다. 답할 곳이 없으면 \`orch question close ${m[1]} --reason <이유>\` 로 닫는다`],
+  [/^NON-MAIN-RUN (\S+)/, (m) => `메인이 아닌데 등록된 Run 이다. Run ${m[1]} 이 띄워 남은 worker 가 있는지 본다`],
+  [/^FOREIGN-WORKER (\S+) run=(\S+)/, (m) => `다른 Run 이나 저장소에서 띄운 worker 다. worktree 와 spec 을 확인하고, 지시와 머지, 정리는 원래 Run ${m[2]} 에 맡긴다`],
   [/^SKIP-(?:WORKERS|QUESTIONS|MAIN|MAIN-WORKERS) /, "Orca 가 켜져 있는지 확인하고 다시 부른다"],
   [/^HOOK-(?:KEPT|TRUST-FAIL) /, "Codex 를 열어 그 hook 을 직접 확인한다"],
   [/^FEEDBACK-OPEN-DELEGATED /, "담당이 판정한다. 들어온 반영 요청만 PR 로 처리한다(references/feedback-review.md)"],

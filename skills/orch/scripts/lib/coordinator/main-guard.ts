@@ -25,6 +25,7 @@ import { findMain, runCoordinators, terminalFacts } from "./main-coordinator.ts"
 import { readLoop, registeredRuns } from "./loop.ts"
 import { agentPaneTerminal, orca, orcaJson } from "../orca.ts"
 import { orchWord } from "../commands.ts"
+import { withNext } from "../help/next.ts"
 import { ensure } from "../paths.ts"
 import { realPath } from "../fs.ts"
 import { shQuote } from "../py.ts"
@@ -34,6 +35,8 @@ import { inheritOverride, loopCaller, newOverrideToken, overrideHash, shareOverr
 export const MAIN_GUARD_OPTIONS = { "not-main": { type: "string" } } as const
 export type Caller = { kind: "caller"; run: string | null } | { kind: "unknown"; error: string }
 
+// --run 은 대상 Run 이라 메인 Run 을 적어도 막힌다
+const BLOCKED_NEXT = '아래 명령으로 그 저장소의 메인에게 맡긴다. --run 을 바꿔도 풀리지 않는다. 직접 해야 할 이유가 있을 때만 `--not-main "<이유>"` 를 붙인다. 이유는 메인에게 알려진다'
 const HANDLE_MISMATCH = "TERMINAL-HANDLE-MISMATCH"
 const ASK_BEFORE_REBIND = "다른 터미널로 run-use 하지 말고 사람에게 확인한다."
 
@@ -166,7 +169,7 @@ export function guardWrite(repoArg: string, command: string, reason: unknown, ta
     if (worktrees) return { code: 0, stamp, worktrees, ownerRun: caller.run }
     return reject(
       1,
-      `NOT-MAIN main=${main.kind === "main" ? main.run : "-"} caller=${caller.run} repo=${repo} command=${command}\n  orch request send --to ${shQuote(repo)} --title "<할 일>" --body "<요청 내용>"`,
+      `${withNext(`NOT-MAIN main=${main.kind === "main" ? main.run : "-"} caller=${caller.run} repo=${repo} command=${command}`, BLOCKED_NEXT)}\n  orch request send --to ${shQuote(repo)} --title "<할 일>" --body "<요청 내용>"`,
     )
   }
   if (reason === undefined) return { code: 0, stamp }

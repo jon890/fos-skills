@@ -9,6 +9,7 @@ import { KNOWLEDGE_HELP } from "./knowledge.ts"
 import { LOOP_HELP } from "./loop.ts"
 import * as queue from "./queue.ts"
 import { FEEDBACK_HELP, FOLLOWUP_HELP, NIGHT_HELP, STUDY_HELP } from "./records.ts"
+import { REQUEST_HELP } from "./request.ts"
 import * as tools from "./tools.ts"
 import { WORKER_HELP } from "./worker.ts"
 
@@ -21,6 +22,7 @@ export const HELP: Record<string, HelpDoc> = {
   ...KNOWLEDGE_HELP,
   ...LOOP_HELP,
   ...NIGHT_HELP,
+  ...REQUEST_HELP,
   ...STUDY_HELP,
   ...WORKER_HELP,
   "cleanup sweep": SWEEP,
@@ -74,7 +76,7 @@ export const HELP: Record<string, HelpDoc> = {
 }
 
 // 아직 옮기지 않은 묶음. 줄이기만 한다. 새 묶음은 처음부터 HELP 에 글을 둔다
-export const UNMIGRATED_GROUPS = ["request", "spec"]
+export const UNMIGRATED_GROUPS = ["spec"]
 
 export function helpDoc(group: string, verb: string | null): HelpDoc | undefined {
   return HELP[verb === null ? group : `${group} ${verb}`]
