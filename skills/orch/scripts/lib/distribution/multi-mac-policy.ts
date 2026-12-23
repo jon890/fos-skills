@@ -406,6 +406,7 @@ export function judgeOrca(call: OrcaCall, ctx: Context): Verdict {
     if (values[0].dynamic) return deny(`\`${name}\` 값에 변수나 명령 치환이 있어 보낼 내용을 확인할 수 없다. 값을 글자 그대로 적는다`)
   }
   const repo = ctx.repo === undefined ? repoIdentity(ctx.cwd) : ctx.repo
+  if (!repo && !existsSync(ctx.cwd)) return deny(`세션 작업 디렉터리(${ctx.cwd})가 없다. 어느 저장소의 세션인지 확인할 수 없으니 허용 저장소의 폴더에서 세션을 재개한다`)
   if (!repo) return deny("세션 작업 디렉터리의 origin 이 GitHub 저장소가 아니거나 읽지 못했다")
   const rules = policy.value.repos.filter((r) => r.repo.toLowerCase() === repo)
   if (rules.length === 0) return deny(`이 세션의 저장소(${repo})는 머신 정책의 허용 저장소가 아니다`)
@@ -451,7 +452,16 @@ const PREFIXES: ReadonlySet<string> = new Set(["if", "then", "else", "elif", "do
 // 뒤의 낱말을 명령으로 실행하는 실행기. 옵션과 값을 건너뛴 뒤의 낱말이 실제 실행 파일이다
 const RUNNERS: ReadonlySet<string> = new Set(["env", "timeout", "gtimeout", "nice", "nohup", "caffeinate", "xargs", "stdbuf", "command", "exec", "sudo", "time"])
 // 명령 안에서 바꾸면 두 맥 경계가 읽는 대상이나 파일이 바뀌는 변수
-const GUARDED_VARS: ReadonlySet<string> = new Set(["ORCA_ENVIRONMENT", "ORCH_MULTI_MAC_POLICY", "ORCH_PRIVATE_WORDS", "ORCH_SESSION_CWD"])
+const GUARDED_VARS: ReadonlySet<string> = new Set([
+  "ORCA_ENVIRONMENT",
+  "ORCH_MULTI_MAC_POLICY",
+  "ORCH_PRIVATE_WORDS",
+  "ORCH_SESSION_CWD",
+  "ORCH_SESSION_CWD_REPO",
+  "ORCH_SESSION_ROOT",
+  "ORCH_SESSION_ROOT_ID",
+  "CLAUDE_CODE_SESSION_ID",
+])
 const REMOTE_MARK = /--(?:on|environment|host|pairing-code)\b|ORCA_ENVIRONMENT/
 const ASSIGN = /^([A-Za-z_]\w*)=(.*)$/s
 // NAME=값 의 이름과 = 가 따옴표 밖에 있으면 대입이다. 값의 따옴표(NAME="값")는 상관없고, 'NAME=값' 은 글자 인자다

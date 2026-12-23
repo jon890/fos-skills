@@ -52,7 +52,9 @@
 //     HEAVY_POLL        자리와 wait_idle 을 다시 보는 간격(초). 기본 5
 //     HEAVY_PROGRESS_SEC  맥 공용 대기열에서 차례를 기다리는 동안 진행 줄을 다시 내는 간격(초). 기본 60.
 //                       줄은 "heavy-slot: <n>분째 차례를 기다린다(앞 <m>개, <이유>)" 다.
-//                       n 은 이 간격이 지난 횟수이고, 기본이 60초라 기다린 분이다. 0분은 내지 않는다
+//                       n 은 이 간격이 지난 횟수이고, 기본이 60초라 기다린 분이다. 0분은 내지 않는다.
+//                       HEAVY_HOLD_MAX(기본 1800초)보다 오래 자리를 쥔 검사가 있으면 바로 아래에
+//                       "heavy-slot: 오래 쥔 검사: pid <pid>, <분>분째, 작업 공간 <경로>" 를 낸다. 끊을지는 사람이 정한다
 //     HEAVY_IDLE_WAIT   wait_idle 로 기다리는 최대 시간(초). 기본 1800
 //     MEM_GATE          자리를 잡은 뒤 부르는 메모리 대기. 기본은 같은 폴더의 mem-gate.ts. 메모리를 기다리는 동안도 자리를 쓴다
 //     HEAVY_SLOT_HELD   자리를 쥔 heavy-slot 이 명령에 물려준다. 있으면 대기열을 건너뛰고 바로 명령을 실행한다(중첩 호출).
@@ -84,7 +86,8 @@
 // 대기열: slot 폴더의 <pid>.json 이 등록 하나다. 등록과 자리 잡기, 반납은 queue.lock 의 flock 아래에서 한다.
 // 같은 git 워크트리에서는 한 번에 검사 하나만 자리를 잡는다. 저장소 밖에서는 워크트리 제한을 적용하지 않는다.
 // 자리를 잡으면 등록에 held_at(잡은 시각, epoch ms)과 command(명령줄을 공백으로 이은 것)를 더한다. 상주 루프가 이것으로
-// 자리를 오래 쥔 검사를 알린다(lib/machine/heavy-hold.ts, 상한은 HEAVY_HOLD_MAX). 이 명령은 그 값을 판정에 쓰지 않는다.
+// 자리를 오래 쥔 검사를 알린다(lib/machine/heavy-hold.ts, 상한은 HEAVY_HOLD_MAX). 이 명령은 그 값을 진행 줄에만 쓰고
+// 순서와 자리 판정에는 쓰지 않는다.
 // 등록이나 자리 잡기에서 잠금을 기다리는 중에 INT, TERM, HUP 을 받으면 기다림을 멈추고 128+신호 번호로 끝난다.
 // 등록 전이면 지울 등록이 없고, 등록 뒤면 반납할 때 잠금을 다시 기다려 등록을 지운다.
 // 끝난 pid 의 등록은 다음 검사에서 회수하고, 정상 종료와 INT, TERM, HUP 때는 명령이 끝난 뒤 자리를 반납한다.
@@ -116,6 +119,7 @@ import { scriptPath } from "../lib/commands.ts"
 import { locked as lockedFile } from "../lib/flock.ts"
 import type { LockStop } from "../lib/flock.ts"
 import { describe, observe } from "../lib/machine/machine-capacity.ts"
+import { holdMaxSec, overHeld } from "../lib/machine/heavy-hold.ts"
 import { slotMax } from "../lib/machine/machine-config.ts"
 import { machineDir, machineSlotDir } from "../lib/machine/machine.ts"
 import { remoteTarget } from "../core/remote.ts"
@@ -737,6 +741,13 @@ export function waitProgressLine(minutes: number, ahead: number, reason: string)
   return `heavy-slot: ${minutes}분째 차례를 기다린다(앞 ${ahead}개, ${reason})`
 }
 
+// 상한을 넘겨 자리를 쥔 검사를 알리는 줄. 여럿이면 오래 쥔 차례로 한 줄에 적는다. 없으면 빈 문자열이다
+function overHeldLine(dir: string, now: number): string {
+  const held = overHeld(dir, holdMaxSec(), now, deps.alive)
+  if (!held.length) return ""
+  return `heavy-slot: 오래 쥔 검사: ${held.map((h) => `pid ${h.pid}, ${Math.floor((now - h.heldAt) / 60_000)}분째, 작업 공간 ${h.worktree ?? "모름"}`).join("; ")}\n`
+}
+
 // 이미 알린 횟수보다 큰 횟수가 지났으면 그 횟수. 0 은 알리지 않고, 간격이 0 이하면 내지 않는다
 export function progressMinute(elapsedMs: number, told: number, intervalMs: number): number | null {
   if (!(intervalMs > 0)) return null
@@ -908,7 +919,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     const minute = progressMinute(now - waitStarted, toldMinute, progressMs)
     if (minute === null) return
     toldMinute = minute
-    process.stderr.write(`${waitProgressLine(minute, ahead, reason)}\n`)
+    process.stderr.write(`${waitProgressLine(minute, ahead, reason)}\n${overHeldLine(queue.root, now)}`)
   }
   // 원격이 안 돼 돌아오면 이 순서로 맥 대기열에 선다(스펙 REQ13)
   const ticket = newTicket()

@@ -66,7 +66,10 @@
 //     경로        본문(코드 블록 밖) 백틱 안의 경로가 없다. 확장자가 있는 상대 경로는 저장소에서 본다. 파일 이름만 적었으면 어느 폴더에든 있으면 된다.
 //                 절대경로와 홈 경로(`~/…`)는 아래 공통 지시서 몫과 같은 낱말 규칙으로 디스크에서 본다. worker 반환 자리(from-workers/, handoff/)는 「인계」 몫이라 뺀다.
 //                 `/` 로 끝나는 상대 폴더는 첫 마디가 저장소 최상위 항목일 때만 저장소에서 본다(`feature/` 같은 접두와 `.orch/` 같은 로컬 폴더 제외).
+//                 `.orch/data/`, `.orch/specs/` 의 폴더는 코디네이터가 주는 자료라 첫 마디와 상관없이 본다.
 //                 같은 줄에 「새로 만든다」(새로 만들, 새로 생성)가 있으면 보지 않는다.
+//                 지시서와 함께 복사할 자료가 상대 경로로 적은 옆 파일과 폴더가 worker 쪽에 없으면 자료마다 한 줄을 낸다
+//                 (lib/launch/worker-spec-copy.ts 의 besideWarnings). 글에 나온 이름이 우연히 옆에 있을 수 있어 막지 않는다.
 //                 지시서가 저장소와 이력 어디에도 없는 측정 도구 폴더를 재사용하라고 적어 worker 가 찾다가 새로 만들었다(후보 spec-path-exists-lint).
 //                 새로 만들 파일일 수 있어 경고이고 종료 코드에 넣지 않는다.
 //                 담당 경로(`담당:` 줄, 프론트매터 `paths`)는 glob 을 저장소 파일 목록으로 풀어 맞는 파일이 없으면 같은 경고를 낸다.
@@ -216,6 +219,7 @@ import { isFile, realPath } from "../lib/fs.ts"
 import { readKeys } from "../core/config-zone.ts"
 import { loadConfig } from "../lib/config.ts"
 import { allLaunches } from "../lib/launch/launched.ts"
+import { besideWarnings } from "../lib/launch/worker-spec-copy.ts"
 import { launchedChanges } from "../lib/launch/worker-changes.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
 import { defaultBase, git } from "../lib/git.ts"
@@ -270,6 +274,8 @@ const CALL = new RegExp(`^(?:[A-Za-z_][${W}]*\\.)*([A-Za-z_][${W}]*)\\(\\)$`, "u
 const PATHLIKE = new RegExp(`^(?:[${W}.\\-]+/)*[${W}\\-]+(?:\\.[${W}\\-]+)*\\.[A-Za-z]{1,5}$`, "u")
 // `/` 로 끝나는 상대 폴더 경로. 첫 마디가 저장소 최상위 항목일 때만 본다(`feature/` 같은 접두와 `.orch/` 같은 로컬 폴더를 빼려는 것이다)
 const FOLDER_LIKE = new RegExp(`^(?:[${W}.\\-]+/)+$`, "u")
+// 코디네이터가 worker 에게 주는 자료 폴더. git 이 추적하지 않아도 디스크에 있어야 한다
+const INPUT_FOLDER = /^(?:\.\/)?\.orch\/(?:data|specs)\//
 // 같은 줄에 이 말이 있으면 새로 만들 경로라 「경로」 경고를 내지 않는다
 const NEW_PATH_MARK = /새로\s*(?:만들|만든|만드|생성)/
 
@@ -969,7 +975,7 @@ function bodyPathWarnings(repo: Repo, line: string): string[] {
       if (!/[*<{]/.test(tok) && !repo.exists(tok)) found.push(`\`${tok}\` 가 저장소에 없다(새 파일이면 무시)`)
       continue
     }
-    if (FOLDER_LIKE.test(tok) && repo.topLevel(tok.slice(0, tok.indexOf("/"))) && !repo.exists(tok)) {
+    if (FOLDER_LIKE.test(tok) && (INPUT_FOLDER.test(tok) || repo.topLevel(tok.slice(0, tok.indexOf("/")))) && !repo.exists(tok)) {
       found.push(`폴더 \`${tok}\` 가 저장소에 없다(새로 만들 폴더면 같은 줄에 새로 만든다고 적는다)`)
       continue
     }
@@ -978,6 +984,13 @@ function bodyPathWarnings(repo: Repo, line: string): string[] {
     for (const word of missingDiskWords(tok)) found.push(`\`${word}\` 가 디스크에 없다(새로 만들 경로면 같은 줄에 새로 만든다고 적는다)`)
   }
   return found
+}
+
+// 머리 주석의 「경로」 가운데 함께 복사할 자료 몫. 새 워크트리에는 저장소가 추적하는 파일만 있다
+function besidePaths(spec: Spec, repo: Repo): Draft[] {
+  const tracked = new Set(repo.files)
+  const inWorktree = (rel: string) => tracked.has(rel) || repo.files.some((file) => file.startsWith(`${rel.replace(/\/+$/, "")}/`))
+  return besideWarnings(spec.path, repo.root, inWorktree).map(({ line, text }) => draft(spec.name, line, "경로", text))
 }
 
 export type Recommend = (repo: string, row: string) => Worker[]
@@ -1395,7 +1408,7 @@ function lint(
     }
     if (!launched.has(spec.path))
       errors.push(...selectionErrors(spec, repo.root), ...loopErrors(spec, repo.root, source), ...featureStageErrors(spec), ...boardErrors(spec, repo.root, source, worktree))
-    if (targets.has(spec.path) && !launched.has(spec.path)) warnings.push(...commonRefWarnings(spec), ...recommendWarnings(spec, repo.root, recommend))
+    if (targets.has(spec.path) && !launched.has(spec.path)) warnings.push(...commonRefWarnings(spec), ...recommendWarnings(spec, repo.root, recommend), ...besidePaths(spec, repo))
     const remote = targets.has(spec.path) ? remoteWithCodex(text) : null
     if (remote) errors.push(draft(spec.name, remote.no, "원격", `허락 줄의 \`${remote.phrase}\` 와 codex 선택이 함께 있다. ${REMOTE_HINT}`))
     const risky = targets.has(spec.path) ? riskyGrokChoice(text) : null

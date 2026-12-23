@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -116,6 +116,20 @@ test("다른 폴더로 옮긴 뒤 압축해도 띄운 폴더는 그대로이고 
   writeEnvFile(started("compact", fx.outside), file, fx.repo)
   assert.deepEqual(rootAfter(file), { root: fx.repo, id: "s1" })
   assert.ok(readFileSync(file, "utf8").endsWith(`export ORCH_SESSION_CWD='${fx.outside}'\n`))
+})
+
+test("세션 작업 디렉터리의 저장소를 적고, 워크트리면 본 체크아웃과 같은 값, 저장소 밖이면 빈 값이다", (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "session-repo-")))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const [main, tree, plain] = ["main", "tree", "plain"].map((name) => join(root, name))
+  mkdirSync(join(main, ".git/worktrees/tree"), { recursive: true })
+  mkdirSync(join(main, "src"))
+  for (const dir of [tree, plain]) mkdirSync(dir)
+  writeFileSync(join(tree, ".git"), `gitdir: ${join(main, ".git/worktrees/tree")}\n`)
+  const repo = (cwd: string) => /^export ORCH_SESSION_CWD_REPO='([^']*)'$/m.exec(envLines(cwd))?.[1]
+  assert.equal(repo(join(main, "src")), join(main, ".git"))
+  assert.equal(repo(tree), join(main, ".git"))
+  assert.equal(repo(plain), "")
 })
 
 test("세션을 재개하면 재개하며 띄운 폴더를 적는다", (t) => {

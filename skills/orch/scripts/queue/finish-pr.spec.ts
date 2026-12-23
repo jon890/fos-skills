@@ -261,6 +261,21 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.equal(existsSync(trash), true)
   })
 
+  test("다른 worker 가 지금 읽는 from-workers 검토 파일은 머지 뒤에도 남기고 마무리는 끝낸다", async (t) => {
+    const c = setup(t)
+    const review = join(c.repo, ".orch", "from-workers", "pr-77", "review.md")
+    mkdirSync(dirname(review), { recursive: true })
+    writeFileSync(review, "검토")
+    const spec = join(c.tmp, "spec-follow.md")
+    writeFileSync(spec, "검토: `.orch/from-workers/pr-77/review.md`\n")
+    c.state.orca = { tasks: [{ id: "task_f", status: "dispatched", spec: `지시서 ${spec} 를 끝까지 읽는다` }] }
+    const r = await c.finish([], { HOME: c.tmp })
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, /PR 77 from-workers 산출물 유지: 진행 중인 지시서 spec-follow\.md/)
+    assert.match(r.stdout, /FINISH-DONE/)
+    assert.equal(existsSync(review), true)
+  })
+
   test("머지되지 않은 PR의 from-workers 폴더는 남긴다", async (t) => {
     const c = setup(t)
     c.state.pr.state = "CLOSED"
@@ -352,6 +367,40 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.equal(r.code, 1, both(r))
     has(r.stdout, "from-workers 산출물 정리를 기다린다")
     assert.equal(existsSync(join(handoff, "body.md")), true)
+  })
+
+  test("이 세션의 기준 폴더라 남긴 워크트리는 정리를 되풀이하지 않고, from-workers 가 있어도 마무리를 끝낸다", async (t) => {
+    for (const say of ["남김 <WT>: 이 세션의 기준 폴더라 지우지 않는다", "KEPT <WT> 이 세션의 기준 폴더라 지우지 않는다"]) {
+      const c = setup(t)
+      c.state.orca = { workers: [{ dispatchId: "ctx_w", dispatchStatus: "completed", resource: { worktreeId: `repo::${c.wt}` } }] }
+      const handoff = join(c.repo, ".orch", "from-workers", "pr-77")
+      mkdirSync(handoff, { recursive: true })
+      writeFileSync(join(handoff, "body.md"), "본문")
+      const r = await c.finish(["--run", "run_1", ...DEPLOY], { FAKE_SWEEP_REMOVES: "0", FAKE_SWEEP_SAY: say })
+      assert.equal(r.code, 0, both(r))
+      assert.equal(lastLine(r), "FINISH-DONE", both(r))
+      has(r.stdout, "정리 남음")
+      has(r.stdout, "이 세션이 다른 폴더로 옮기면")
+      assert.equal(starting(c.calls(), "sweep").length, 1)
+      assert.equal(existsSync(c.wt), true)
+      assert.equal(existsSync(handoff), false)
+    }
+  })
+
+  test("기준 폴더로 남긴 워크트리의 worker 가 살아 있거나 끝났는지 모르면 from-workers 를 남긴 채 마무리를 끝낸다", async (t) => {
+    for (const workers of [[{ dispatchId: "ctx_w", dispatchStatus: "running" }], []]) {
+      const c = setup(t)
+      c.state.orca = { workers: workers.map((row) => ({ ...row, resource: { worktreeId: `repo::${c.wt}` } })) }
+      const handoff = join(c.repo, ".orch", "from-workers", "pr-77")
+      mkdirSync(handoff, { recursive: true })
+      writeFileSync(join(handoff, "ask-body.md"), "본문")
+      const env = { FAKE_SWEEP_REMOVES: "0", FAKE_SWEEP_SAY: "남김 <WT>: 이 세션의 기준 폴더라 지우지 않는다" }
+      const r = await c.finish(["--run", "run_1", "--worker-done-timeout", "0.001", ...DEPLOY], env)
+      assert.equal(r.code, 0, both(r))
+      assert.equal(lastLine(r), "FINISH-DONE", both(r))
+      has(r.stdout, "from-workers 산출물 유지: worker 가 끝난 것을 확인하지 못했다")
+      assert.equal(existsSync(join(handoff, "ask-body.md")), true)
+    }
   })
 
   test("worker 를 정리하고 배포를 기다리고 업무를 완료 처리하고 보드를 바꾼다", async (t) => {

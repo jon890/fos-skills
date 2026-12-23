@@ -38,7 +38,7 @@ import { orcaJson, orcaJsonOrThrow, closeTerminal } from "../lib/orca.ts"
 import { objectOr } from "../core/json.ts"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { real } from "../lib/fs.ts"
 import { parseArgs } from "node:util"
@@ -68,7 +68,7 @@ import { defaultBase, mainCheckout } from "../lib/git.ts"
 import { recipientOf, senderOf, threadOf } from "../core/message-fields.ts"
 import { withFollowUpTurn } from "../core/follow-up-turn.ts"
 import { DECISION_ACK, DECISION_HOLD, hash, isDecisionAck } from "../core/decisions.ts"
-import { receivedCommon, workerSpecLine as copiedWorkerSpecLine, writeWorkerCommon } from "../lib/launch/worker-spec-copy.ts"
+import { besideWarnings, receivedCommon, workerSpecLine as copiedWorkerSpecLine, writeWorkerCommon } from "../lib/launch/worker-spec-copy.ts"
 import { commonRefOf, readCommonDocument } from "../lib/spec/common-document.ts"
 import { holdForFix } from "../lib/board/fix-hold.ts"
 import { recordWorkerHold } from "../lib/advance/movement.ts"
@@ -764,6 +764,8 @@ async function send(argv: string[]): Promise<number> {
             if (done.errors.length) throw new Error(`공통 지시서: ${done.errors.join("; ")}`)
             common = writeWorkerCommon(described.worktree, done.text)
           }
+          const worktree = described.worktree
+          for (const { line, text } of besideWarnings(a.spec, repo, (rel) => existsSync(join(worktree, rel)))) err(`경고: ${basename(a.spec)}:${line}: ${text}`)
           spec.line = copiedWorkerSpecLine(spec.line, a.spec, repo, described.worktree, common).line
         } catch (e) {
           err(`send-to-worker: 후속 지시서를 준비하지 못해 보내지 않았다: ${(e as Error).message}`)

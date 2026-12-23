@@ -260,6 +260,9 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       ["orca orchestration send --on peer-mac --environment peer-mac --to term_peer --body b", /--on/],
       ["ORCH_MULTI_MAC_POLICY=/tmp/p.json orca orchestration send --on peer-mac --to term_peer --body b", /ORCH_MULTI_MAC_POLICY/],
       ["ORCH_PRIVATE_WORDS=/dev/null orca orchestration send --on peer-mac --to term_peer --body b", /ORCH_PRIVATE_WORDS/],
+      ["ORCH_SESSION_ROOT=/tmp orca orchestration send --on peer-mac --to term_peer --body b", /ORCH_SESSION_ROOT/],
+      ["ORCH_SESSION_ROOT_ID=s1 orca orchestration send --on peer-mac --to term_peer --body b", /ORCH_SESSION_ROOT_ID/],
+      ["CLAUDE_CODE_SESSION_ID=s0 orca orchestration send --on peer-mac --to term_peer --body b", /CLAUDE_CODE_SESSION_ID/],
     ]
     for (const [command, why] of cases) {
       const verdict = shell(command)
@@ -272,7 +275,8 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     const send = "orca orchestration send --on peer-mac --to term_peer --body b"
     const cases: Array<[Partial<Context>, RegExp]> = [
       [{ repo: "acme-corp/internal" }, /허용 저장소가 아니다/],
-      [{ repo: null }, /GitHub 저장소가 아니거나/],
+      [{ repo: null, cwd: import.meta.dirname }, /GitHub 저장소가 아니거나/],
+      [{ repo: null }, /세션 작업 디렉터리\(\/nowhere\)가 없다/],
       [{ agent: null }, /판별 못 함/],
       [{ agent: "codex" }, /codex/],
       [{ policy: { ok: false, missing: true, error: "머신 정책(/x)이 없다" } }, /모두 닫힌다/],

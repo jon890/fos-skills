@@ -13,6 +13,7 @@ import {
   handoffCandidates,
   heldDataFolderNames,
   keepNames,
+  liveSpecHold,
   moveRetained,
   PREVIEW_GRACE_MS,
   previewCandidates,
@@ -28,6 +29,7 @@ import { migrateLegacyHandoff, pruneMoves } from "../../lib/cleanup/legacy-hando
 import { readRecords } from "../../lib/distribution/handoff-records.ts"
 import { relayCleanupCandidates } from "../../lib/distribution/relay-records.ts"
 import { LookupError } from "../../lib/cleanup/ownership.ts"
+import { allLiveSpecPaths } from "../../lib/spec/spec.ts"
 import { orchDir, pathOf } from "../../lib/paths.ts"
 import { harvestKeep } from "../../lib/records/knowledge-harvest.ts"
 import { claimFile } from "../../lib/queue/pr-claim.ts"
@@ -164,8 +166,8 @@ function sweepLegacyHandoff(ctx: StepContext, state: StepState, now: number, han
 }
 
 // from-workers 의 끝난 산출물(references/overlay.md 「orch 작업 폴더」). 판정은 lib/cleanup/folder-retention.ts 가 소유한다
-function sweepHandoff(ctx: StepContext, state: StepState, now: number, handoffDays: number): void {
-  const { repo, log } = ctx
+async function sweepHandoff(ctx: StepContext, state: StepState, now: number, handoffDays: number): Promise<void> {
+  const { repo, args, log } = ctx
   const dir = pathOf("from-workers", repo)
   // from-workers 가 없으면 GitHub 를 부르지 않는다
   if (!directory(dir)) return
@@ -176,7 +178,13 @@ function sweepHandoff(ctx: StepContext, state: StepState, now: number, handoffDa
   if (warning) log(warning)
   try {
     const candidates = handoffCandidates(dir, { now, days: handoffDays, worktrees, prStates: (numbers) => lookup.states(numbers), keep })
-    trashRetained(ctx, candidates, "from-workers 산출물", "from-workers 산출물을", "from-workers", handoffDays)
+    const live = candidates.length ? await (args.allLiveSpecs ?? allLiveSpecPaths)() : null
+    const free = candidates.filter((candidate) => {
+      const why = liveSpecHold(candidate, live)
+      if (why) log(`from-workers 산출물을 남긴다 ${candidate.path}: ${why}`)
+      return !why
+    })
+    trashRetained(ctx, free, "from-workers 산출물", "from-workers 산출물을", "from-workers", handoffDays)
   } catch (e) {
     if (!(e instanceof LookupError)) throw e
     log(`from-workers 산출물은 남긴다: ${e.message}`)
@@ -291,7 +299,7 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   for (const file of queueLogCandidates({ dir: pathOf("queue", repo), host, days: queueDays })) trash(file, "queue")
   const handoffDays = readKeys(config, "cleanup", ["handoff_days"]).handoff_days
   sweepLegacyHandoff(ctx, state, now, handoffDays)
-  sweepHandoff(ctx, state, now, handoffDays)
+  await sweepHandoff(ctx, state, now, handoffDays)
   if (args.apply) pruneMoves(repo)
   sweepData(ctx, now, handoffDays, config)
   sweepPreviews(ctx, now, readKeys(config, "cleanup", ["folder_days"]).folder_days)

@@ -34,6 +34,16 @@ export function queuedSpecPaths(repo: string): string[] {
   return launchWaits(repo).flatMap((row) => (row.spec && !row.outcome ? [realPath(resolve(row.cwd, row.spec))] : []))
 }
 
+// 진행 중이거나 띄우기를 기다리는 모든 Run 의 지시서. 하나라도 읽지 못하면 null 이다
+export function liveOrQueuedSpecs(repo: string): Set<string> | null {
+  try {
+    const live = allLiveSpecPaths()
+    return live === null ? null : new Set([...live, ...queuedSpecPaths(repo)])
+  } catch {
+    return null
+  }
+}
+
 // 워크트리가 사라진 뒤에도 dispatch 와 띄우기 기록으로 다시 쓸 지시서를 찾는다.
 export async function unsuccessfulSpecPaths(repo: string, specsDir: string, run: string | null): Promise<Set<string>> {
   const rows = run === null ? await allWorkers() : await runWorkers(run)
