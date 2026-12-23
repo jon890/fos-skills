@@ -5,6 +5,7 @@
 //     PR 상태는 묶음으로만 묻고, 채택한 후보가 없으면 묻지 않는다. 읽지 못한 PR 의 후보는 남기고 다음 정리가 다시 묻는다.
 //     휴지통은 --trash 가 아니라 notify 와 같은 폴더다. collect 가 거기서 중복 후보의 대표를 찾는다.
 import { basename, join } from "node:path"
+import { mainCheckout } from "../../lib/git.ts"
 import { feedbackTrash, finishedLocal, trashFinished } from "../../lib/records/feedback-loop.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { lookupOf } from "./prs.ts"
@@ -12,6 +13,8 @@ import { lookupOf } from "./prs.ts"
 export async function cleanupFeedback(ctx: StepContext, _state: StepState): Promise<StepResult> {
   const { repo, args, log } = ctx
   const { finished, unknown } = finishedLocal(repo, (numbers) => lookupOf(repo).batchStates(numbers))
+  // 워크트리 경로로 불러도 collect 가 찾는 주 checkout 의 이름을 쓴다
+  const trashDir = join(feedbackTrash(), basename(mainCheckout(repo)))
   for (const { candidate, pr } of unknown) log(`개선 후보를 남긴다 ${candidate.file}: PR #${pr} 조회 실패`)
   for (const { candidate, why } of finished) {
     if (!args.apply) {
@@ -19,7 +22,7 @@ export async function cleanupFeedback(ctx: StepContext, _state: StepState): Prom
       continue
     }
     try {
-      const dest = trashFinished(candidate, join(feedbackTrash(), basename(repo)))
+      const dest = trashFinished(candidate, trashDir)
       if (dest) log(`개선 후보 옮김 ${candidate.file} -> ${dest}: ${why}`)
     } catch (e) {
       log(`개선 후보를 남긴다 ${candidate.file}: ${(e as Error).message}`)

@@ -195,7 +195,7 @@ export function releasedVersion(repo: string, mergeSha: string): string | null {
   return versionResult(repo, mergeSha).version ?? null
 }
 
-export function collectFeedback(repos = feedbackRepos(), trash = join(homedir(), ".Trash", "orch-feedback")): FeedbackCollected {
+export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()): FeedbackCollected {
   const core = repos.find((row) => row.name === "fos-skills")
   if (!core) throw new Error("Orca 저장소 목록에 fos-skills가 없다")
   const rows: FeedbackRow[] = [],

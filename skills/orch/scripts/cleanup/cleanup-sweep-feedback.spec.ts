@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { describe, test } from "node:test"
-import { exists, fx, gone, has, lacks, runSweep, sweepCalls } from "../../tests/fixtures/cleanup-sweep.ts"
+import { exists, fx, gone, has, lacks, runSweep, sweepCalls, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { render } from "../lib/records/feedback.ts"
 import { sweepLine } from "./steps/output.ts"
 
@@ -83,6 +83,13 @@ describe("끝난 저장소 몫 개선 후보", () => {
     const out = await runSweep(["--apply"])
     for (const file of files) gone(file, out)
     assert.equal(sweepCalls("pulls.byNumbers").length, 2)
+  })
+
+  test("워크트리 경로로 정리해도 주 checkout 이름의 휴지통 폴더로 옮긴다", async () => {
+    const file = candidate("rejected", "기각(효과 없음)")
+    const out = await runSweep(["--apply"], { repos: [worktree("linked")] })
+    gone(file, out)
+    exists(trashed("rejected.md"), out)
   })
 
   test("채택한 후보가 없으면 PR 을 조회하지 않는다", async () => {
