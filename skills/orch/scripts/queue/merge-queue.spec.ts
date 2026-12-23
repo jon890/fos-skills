@@ -56,6 +56,7 @@ function setup(t: TestContext): Ctx {
     FAKE_GH_CALLS: ghCalls,
     FAKE_REMOTE_HEAD: "abc",
     TMPDIR: tmp,
+    ORCH_MACHINE_DIR: join(tmp, "machine"),
     MERGE_QUEUE_FAKE_GIT: "1",
     MERGE_QUEUE_SLEEP_SCALE: "0",
     CLEANUP_SWEEP: sweep,
