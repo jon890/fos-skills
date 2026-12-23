@@ -219,6 +219,28 @@ test("닫힌 PR 까지 든 목록을 읽지 못하면 오류로 알리고, 기�
   assert.deepEqual([kinds().filter((kind) => kind.startsWith("CLOUD")), lists()], [[], 2])
 })
 
+test("보드 동기화가 이미 머지로 반영한 PR 은 PR 칸에 다시 적지 않는다", async () => {
+  world.run(() => writeFileSync(boardPath(world.repo), JSON.stringify({ items: [{ id: "one", title: "a", status: "doing", progress: "0/1", branch: "feat/a", "merged-pr": "3" }] })))
+  seed({ item: "one", state: "ended", pr: 3, endedAt: Date.now(), notified: { start: true, ci: true } })
+  await run()
+  assert.equal(world.run(() => readBoard(boardPath(world.repo)))[0].pr, undefined)
+  assert.equal(record().prOnBoard, true)
+})
+
+test("끝난 작업의 보드 일을 마칠 수 없으면 한 번 알리고 그만두며, 지시서가 있으면 한 시간까지 다시 해 본다", async () => {
+  world.run(() => writeFileSync(boardPath(world.repo), "깨진 글"))
+  const ended = { state: "ended", pr: 3, itemPending: true, notified: { start: true, ci: true } } as const
+  seed({ ...ended, spec: cloudSpec(world.repo, "a", { lines: ["cloud: true", "board: { new: true }"] }), endedAt: Date.now() })
+  await run()
+  assert.equal(record().itemPending, true, "아직 다시 해 본다")
+  updateCloudRecord(world.repo, "a", (row) => void (row.endedAt = Date.now() - 61 * MINUTE))
+  assert.match(String((await run()).errors["cloud@run_a"]), /그만둔다/)
+  assert.equal(record().itemPending, false)
+  updateCloudRecord(world.repo, "a", (row) => Object.assign(row, { itemPending: true, spec: `${row.spec}.gone`, endedAt: Date.now() }))
+  assert.match(String((await run()).errors["cloud@run_a"]), /그만둔다/)
+  assert.equal(record().itemPending, false)
+})
+
 test("시작할 때 보드 항목을 만들지 못했으면 다음 틱에 만들고 PR 번호까지 적는다", async () => {
   world.run(() => writeFileSync(boardPath(world.repo), JSON.stringify({ items: [] })))
   const spec = cloudSpec(world.repo, "a", { lines: ["cloud: true", "board: { new: true }"] })

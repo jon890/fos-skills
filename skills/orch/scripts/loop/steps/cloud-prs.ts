@@ -2,6 +2,7 @@
 //     이번 틱의 내 열린 PR 목록에서 작업의 PR 을 찾아(lib/cloud/track.ts) 기록을 pr-open 으로 바꾸고, PR 본문에 적힌 실제 모델과 effort 를 옮긴다.
 //     보드 항목에는 PR 번호와 실제 브랜치를 적고, 시작할 때 연결하지 못한 이슈를 다시 연결한다. GitHub 를 더 부르지 않는다.
 //     첫 CI 결과를 아직 알리지 않은 PR 번호를 cloudFirst 로 넘긴다. CI 감시가 같은 실패를 따로 알리지 않게 하려는 것이다.
+import { existsSync } from "node:fs"
 import { settleCloudBoard } from "../../lib/cloud/board.ts"
 import { actualOf } from "../../lib/cloud/prompt.ts"
 import { cloudRecords, foundPr, unfinished, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
@@ -9,6 +10,9 @@ import { cloudPrOf } from "../../lib/cloud/track.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { log, oneLine } from "./shared.ts"
+
+// 끝난 기록의 보드 일을 다시 해 보는 시간
+const SETTLE_MS = 60 * 60_000
 
 export async function findCloudPrs(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { report, errors } = reporter(ctx)
@@ -41,6 +45,12 @@ export async function findCloudPrs(ctx: StepContext, state: StepState): Promise<
       } catch (error) {
         failed.push(`${row.id}: ${oneLine(error)}`)
       }
+      // 끝난 기록은 `cloud-done` 으로 멈출 수 없어 여기서 그친다. 지시서가 없으면 항목을 만들 수 없으므로 바로 그친다
+      const left = cloudRecords(repo).find((entry) => entry.id === row.id)
+      if (!left || unfinished(left) || !owed(left)) continue
+      if (Date.now() - (left.endedAt ?? 0) < SETTLE_MS && !(left.itemPending && !existsSync(left.spec))) continue
+      failed.push(`${row.id}: 끝난 작업의 보드 항목, 이슈, PR 연결을 마치지 못해 그만둔다. PR #${left.pr} 을 보드에 직접 적는다`)
+      updateCloudRecord(repo, row.id, (entry) => Object.assign(entry, { itemPending: false, issueKey: null, prOnBoard: true }))
     }
     report("cloud", failed.length ? `보드에 연결하지 못했다: ${failed.join("; ")}` : null)
     return { errors, cloudFirst: new Set(cloudRecords(repo).flatMap((row) => (row.state === "pr-open" && row.pr !== null && !row.notified.ci ? [row.pr] : []))) }

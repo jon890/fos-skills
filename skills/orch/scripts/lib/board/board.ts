@@ -655,7 +655,6 @@ export function boardItemObject(file: string, id: string): Record<string, unknow
   }
 }
 
-// 지시서에 `## 보드 단계` 가 없을 때의 단계. 띄우기, 인계, 요청이 같은 값을 쓴다
 const lines = (value: unknown): BoardDetail[] => (Array.isArray(value) ? value : value ? String(value).split("\n") : [])
 // 옛 문자열 줄은 앞에 완료 표시(✓)가 붙어 있어 떼고 본다
 const plain = (d: BoardDetail) => detailText(d).replace(LEAD_MARK, "")
@@ -687,6 +686,7 @@ export function reopened(item: BoardItem, steps: MilestoneStep[]): { fields: Fie
   return { fields, detail: detailLines([...old, ...added.details]) }
 }
 
+// 지시서에 `## 보드 단계` 가 없을 때의 단계. 띄우기, 인계, 요청이 같은 값을 쓴다
 export function defaultSteps(repo: string): MilestoneStep[] {
   return boardSettings(repo).steps ?? [...DEFAULT_STEPS]
 }
