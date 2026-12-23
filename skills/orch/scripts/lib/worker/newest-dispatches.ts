@@ -8,7 +8,7 @@
 // (2026-12-23 실측: 변수만 지우면 터미널이 열린 checkout 에서는 bound 로 온다). 응답의 scope.source 가 all 이 아니거나, 읽지 못하거나,
 // 정한 쪽 수 안에 표식이 없으면 false 다. 부르는 쪽은 예전처럼 그 Run 을 직접 확인한다.
 // 다른 컴퓨터로 보낸 dispatch 는 순서와 상관없이 첫 쪽의 PAGE 개 뒤에 붙는다. 새 dispatch 를 찾을 때는 이 행도 보고, 표식은 순서대로 온 앞 PAGE 개에서만 찾는다.
-// 이 행도 PAGE 개까지만 오므로, 그만큼 붙었으면 빠진 행이 있을 수 있어 맞다고 하지 않는다.
+// 이 행(server 칸이 있다)도 PAGE 개까지만 오므로, 그만큼 붙었으면 빠진 행이 있을 수 있어 맞다고 하지 않는다.
 import { isObject } from "../../core/json.ts"
 
 export const UNBOUND = {
@@ -45,7 +45,7 @@ export class NewestDispatches {
     const known = new Set(rows.map((row) => row.dispatchId))
     for (let at = 0; at < this.limit; at++) {
       const page = await this.page(at)
-      if (!page || page.rows.length >= PAGE * 2) return false
+      if (!page || page.rows.filter((row) => row.server !== undefined).length >= PAGE) return false
       if (page.rows.some((row) => text(row.runId) === null || text(row.dispatchId) === null || (row.runId === run && !known.has(row.dispatchId)))) return false
       if (page.rows.slice(0, PAGE).some((row) => row.dispatchId === mark)) {
         if (at > 0) moved()

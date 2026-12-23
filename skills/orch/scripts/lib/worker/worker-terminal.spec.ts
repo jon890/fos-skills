@@ -107,8 +107,8 @@ test("저장한 뒤 그 Run 에 생긴 worker 의 터미널은 저장분으로 �
 
 test("Run 을 읽는 사이에 생긴 worker 는 저장분에 없어도 다음 확인이 찾는다", () =>
   withCache(async (fake, rules) => {
-    // 저장분이 맞지 않게 만들어 그 Run 을 다시 읽게 한다. 행을 읽을 때까지는 새 작업이 없다
-    new WorkerRunCache().remember({ id: "run_a", updated_at: old }, [])
+    // 저장분이 없어 그 Run 을 처음 읽는다. 행을 읽을 때까지는 새 작업이 없다
+    rmSync(join(String(process.env.ORCH_MACHINE_DIR), "worker-runs"), { recursive: true })
     const quiet = rules({ all: [newestRow, done("old")], run: [done("old")] })
     fake.setRules(quiet)
     // 그 뒤로 다른 Run 의 작업이 한 쪽을 채워, 최신 목록의 첫 쪽만으로는 새 작업이 보이지 않는다
@@ -144,11 +144,27 @@ test("최신 목록을 받지 못하면 그 Run 에 직접 묻고, 저장해 둔
 test("최신 목록 조회만 멈추면 기한 안에 그 Run 에 직접 물어 답한다", () =>
   withCache(async (fake, rules) => {
     const listed = rules({ all: [], run: [done("old")] })
-    process.env.ORCA = fakeCommand(fake.path, (args) => {
-      if (args.includes("worker-list") && !args.includes("--run") && !args.includes("--terminal-state")) return { code: 124, timedOut: true }
+    const waits: number[] = []
+    process.env.ORCA = fakeCommand(fake.path, (args, opts) => {
+      if (args.includes("worker-list") && !args.includes("--run") && !args.includes("--terminal-state")) {
+        waits.push(opts?.timeoutMs ?? 0)
+        return { code: 124, timedOut: true }
+      }
       const match = listed.find((rule) => rule.args.every((arg) => args.includes(arg)))
       return { stdout: match?.stdout ?? "" }
     })
-    const result = await lookup("term_none")
+    const result = await lookupWorkerTerminals(["term_none"], { states: LIVE_STATES, deadline: Date.now() + 10_000 })
     assert.ok(result.ok, "시간 초과로 끝나지 않는다")
+    assert.equal(waits.length, 1)
+    assert.ok(waits[0] > 0 && waits[0] <= 5_000, "남은 기한의 절반까지만 기다린다")
+  }))
+
+test("표식이 첫 쪽에 없으면 다음 쪽을 읽지 않고 그 Run 에 직접 묻는다", () =>
+  withCache(async (fake, rules) => {
+    const listed = rules({ all: [], run: [done("old")] })
+    listed[3] = { args: ["worker-list"], stdout: envelope({ workers: [done("other", "run_other")], scope: { source: "all" }, page: { nextCursor: "next" } }) }
+    fake.setRules(listed)
+    assert.ok((await lookup("term_none")).ok)
+    assert.equal(fake.calls().filter((c) => c.argv.includes("--cursor")).length, 0)
+    assert.equal(fake.calls().filter((c) => c.argv.includes("--run")).length, 1)
   }))

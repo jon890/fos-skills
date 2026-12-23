@@ -65,7 +65,7 @@ beforeEach(() => {
   wt = join(tmp, "wt")
   // Orca 터미널 안에서 돌려도 이 변수가 가짜 orca 로 새지 않게 한다
   delete process.env.ORCA_TERMINAL_HANDLE
-  orca = fakeCommandRules(tmp, "orca", [])
+  orca = fakeCommandRules(tmp, "orca", [], { recordEnv: ["ORCA_TERMINAL_HANDLE"] })
   process.env.ORCA = orca.path
   process.env.ORCH_MACHINE_DIR = join(tmp, "machine")
 })
@@ -357,6 +357,8 @@ describe("실행 단위 스냅샷과 끝난 Run 캐시", () => {
     const first = calls("--run").length
     assert.deepEqual(await allWorkers(), [done("run_a"), done("run_b")])
     assert.equal(calls("--run").length, first, "끝난 Run 을 다시 묻지 않는다")
+    const newest = calls("worker-list").filter((call) => !call.argv.includes("--run"))
+    assert.ok(newest.length > 0 && newest.every((call) => call.cwd === "/" && call.env.ORCA_TERMINAL_HANDLE === null), "묶인 Run 을 찾지 못하게 부른다")
     orca.setRules(rules([live, done("run_a")]))
     assert.deepEqual(await allWorkers(), [live, done("run_a"), done("run_b")])
     const later = calls("--run").slice(first)

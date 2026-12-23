@@ -28,8 +28,8 @@ class QueryError extends Error {
 class Scanner {
   deadline: number
   cache: WorkerRunCache
-  // 이 조회가 멈춰도 Run 별 확인을 할 시간이 남게 첫 쪽만, 남은 기한의 1/4 까지만 기다린다
-  newest = new NewestDispatches((args) => this.orcaResult(args, UNBOUND, 0.25), 1)
+  // 이 조회가 멈춰도 Run 별 확인을 할 시간이 남게 첫 쪽만, 남은 기한의 절반까지만 기다린다. 바쁜 맥에서도 호출 하나는 1초 안팎이다(2026-12-23 실측)
+  newest = new NewestDispatches((args) => this.orcaResult(args, UNBOUND, 0.5), 1)
   queries = 0
   completed = 0
   lastQuery = "-"

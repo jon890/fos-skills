@@ -47,7 +47,7 @@ describe("최신 dispatch 목록으로 저장분 확인", () => {
   })
 
   test("원격 dispatch 가 한 쪽만큼 붙으면 빠진 것이 있을 수 있어 맞다고 하지 않는다", async () => {
-    const { newest } = pages([[row("mark"), ...fill("a", PAGE - 1), ...fill("remote")]])
+    const { newest } = pages([[row("mark"), ...fill("remote").map((each) => ({ ...each, server: "다른 컴퓨터" }))]])
     assert.equal(await newest.unchanged("run_a", [], "mark", never), false)
   })
 
