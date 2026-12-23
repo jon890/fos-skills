@@ -8,7 +8,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, describe, test } from "node:test"
-import { cpuCommand, cpuRunner, heavyCommand, main, makeBaseCopy, bench, order, parseArgs, parseCpu, nodeLogPassCount, passCount, render, type RunResult } from "../scripts/bench.ts"
+import { cpuCommand, cpuRunner, heavyCommand, main, makeBaseCopy, bench, order, parseArgs, parseCpu, nodeLogPassCount, passCount, render, testCounts, type RunResult } from "../scripts/bench.ts"
 
 const roots: string[] = []
 after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })))
@@ -65,6 +65,33 @@ describe("순서와 표", () => {
     assert.equal(passCount("  9 passed (3.2s)\n"), 9)
     assert.equal(passCount("결과: 통과 1, 실패 0\n결과: 통과 3, 실패 0\n"), 3)
     assert.equal(passCount("nothing here"), null)
+  })
+
+  test("Python unittest 요약은 Ran 수에서 건너뜀과 실패, 오류를 뺀 수를 통과로 읽고 건너뜀을 따로 센다", () => {
+    const ran = (n: number, tail: string) => `..s\n----------------------------------------------------------------------\nRan ${n} tests in 0.003s\n\n${tail}\n`
+    assert.deepEqual(testCounts(ran(5, "OK")), { passed: 5, skipped: 0 })
+    assert.deepEqual(testCounts(ran(5, "OK (skipped=2)")), { passed: 3, skipped: 2 })
+    assert.deepEqual(testCounts(ran(10, "FAILED (failures=2, errors=1, skipped=3)")), { passed: 4, skipped: 3 })
+    assert.deepEqual(testCounts(ran(6, "OK (skipped=1, expected failures=2)")), { passed: 5, skipped: 1 })
+    assert.deepEqual(testCounts(ran(4, "FAILED (unexpected successes=1)")), { passed: 3, skipped: 0 })
+    assert.deepEqual(testCounts("Ran 1 test in 0.000s\n\nOK\n"), { passed: 1, skipped: 0 })
+    // subTest 실패는 테스트 수보다 많을 수 있어 0 밑으로 내리지 않는다
+    assert.deepEqual(testCounts(ran(1, "FAILED (failures=3)")), { passed: 0, skipped: 0 })
+    assert.equal(passCount(ran(5, "OK (skipped=2)")), 3)
+    assert.equal(testCounts("Ran 5 tests in 0.003s\n"), null)
+  })
+
+  test("Python 실행의 통과 칸에는 건너뛴 수를 함께 적는다", async () => {
+    const { root, base, runGit } = repo()
+    const output = "Ran 5 tests in 0.003s\n\nOK (skipped=2)\n"
+    const done = await bench(
+      { base, runs: 1, repo: root, keep: false, slot: false, command: ["python3"] },
+      () => {},
+      runGit,
+      async () => ({ seconds: 1, cpu: null, code: 0, output }),
+    )
+    rmSync(done.lines.at(-1)!.replace("로그: ", ""), { recursive: true, force: true })
+    assert.match(done.lines[2], /\| 3 \(건너뜀 2\) \| 0 \|$/)
   })
 
   test("run-tests 처럼 끝 줄이 파일 수여도 결과 폴더 node.log 의 테스트 수를 통과 칸으로 읽는다", () => {
