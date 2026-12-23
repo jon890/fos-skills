@@ -84,6 +84,33 @@ describe("withFull", () => {
     assert.deepEqual(withFull([]), [])
   })
 
+  test("`-` 로 시작하는 제목, 본문, 질문, 선택지는 `--이름=값` 한 인자로 합친다", () => {
+    assert.deepEqual(withFull(["orchestration", "send", "--subject", "--long 은", "--body", "- 첫 항목", "--to", "run:r"]), [
+      "orchestration",
+      "send",
+      "--subject=--long 은",
+      "--body=- 첫 항목",
+      "--to",
+      "run:r",
+      "--full",
+    ])
+    assert.deepEqual(withFull(["orchestration", "ask", "--question", "-x 를 켤까", "--options", "--on,--off", "--full"]), [
+      "orchestration",
+      "ask",
+      "--question=-x 를 켤까",
+      "--options=--on,--off",
+      "--full",
+    ])
+  })
+
+  test("본문이 `--full` 이어도 본문으로 남고 --full 옵션을 따로 붙인다", () => {
+    assert.deepEqual(withFull(["orchestration", "reply", "--id", "m", "--body", "--full"]), ["orchestration", "reply", "--id", "m", "--body=--full", "--full"])
+  })
+
+  test("`-` 로 시작하지 않는 글은 두 인자 그대로 둔다", () => {
+    assert.deepEqual(withFull(["orchestration", "send", "--body", "본문 --long", "--full"]), ["orchestration", "send", "--body", "본문 --long", "--full"])
+  })
+
   test("orca 도 orchestration 명령에 --full 을 붙인다", () => {
     const before = fake.calls().length
     orca(["orchestration", "run-current"])

@@ -1,0 +1,1 @@
+- `orch worker report`, `worker ask`, `worker send`, `orch relay` 에서 `--` 나 `-` 로 시작하는 글을 보낼 수 있다. Orca 가 본문을 옵션으로 읽어 전송이 실패하거나 원격 인스턴스 경계 판정이 막던 것을 고쳤다.

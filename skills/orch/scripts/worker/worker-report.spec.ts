@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, test } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { portCallLine } from "../../tests/fixtures/github-memory.ts"
+import { readOrcaArgs } from "../../tests/fixtures/orca-args.ts"
 import { memoryOf } from "../../tests/fixtures/github-spec.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
@@ -34,6 +35,8 @@ let tmp: string
 let git: MemoryGit
 // 가짜 orca 가 받은 인자 줄. send 는 인자를 한 줄로 기록한다(여러 줄 인자는 줄이 나뉜다)
 let orcaLog: string[]
+// 가짜 orca 가 받은 인자 배열. 여러 줄 본문을 원문 그대로 비교한다
+let orcaArgv: string[][]
 // plan_folders.ts 를 부른 인자(--base, --repo)
 let planCalls: string[][]
 let planAnswers: Map<string, RunResult>
@@ -41,6 +44,7 @@ beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "worker-report-")))
   git = new MemoryGit()
   orcaLog = []
+  orcaArgv = []
   planCalls = []
   planAnswers = new Map()
 })
@@ -49,6 +53,7 @@ afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 function runner(out: string, rc: number, sendStderr: string) {
   return (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
     if (argv[0] === ORCA) {
+      orcaArgv.push(argv.slice(1))
       orcaLog.push(
         ...argv
           .slice(1)
@@ -56,6 +61,8 @@ function runner(out: string, rc: number, sendStderr: string) {
           .join("")
           .split("\n"),
       )
+      const { refusal } = readOrcaArgs(argv.slice(1))
+      if (refusal) return { code: 1, stdout: `${refusal}\n`, stderr: "", timedOut: false }
       return { code: rc, stdout: `${out}\n`, stderr: `${sendStderr}\n`, timedOut: false }
     }
     if (argv[0] === "git") return git.run(argv.slice(1), { cwd: opts.cwd })
@@ -142,6 +149,17 @@ function planRepo(keep: boolean): { dir: string; sha: string } {
 }
 
 describe("worker-report", () => {
+  for (const body of ["--long 은 긴 출력을 낸다\n둘째 줄", "-x 를 켜면 된다", "--full"]) {
+    test(`본문이 ${JSON.stringify(body.split(" ")[0])} 로 시작해도 Orca 에 제목과 본문이 원문 그대로 간다`, async () => {
+      const r = await report([`--body=${body}`])
+      assert.equal(r.status, 0, r.stderr)
+      const { flags, refusal } = readOrcaArgs(orcaArgv.at(-1)!)
+      assert.equal(refusal, null)
+      assert.equal(flags.get("body"), body)
+      assert.equal(flags.get("subject"), body.split("\n")[0])
+    })
+  }
+
   test("본문 파일이나 본문 안의 경로가 옛 handoff/ 면 보내지 않고 옮긴 곳 안내와 함께 2 로 끝난다", async () => {
     const old = join(tmp, "handoff", "pr-12", "body.md")
     mkdirSync(join(tmp, "handoff", "pr-12"), { recursive: true })
