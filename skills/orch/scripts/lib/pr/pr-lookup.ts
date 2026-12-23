@@ -14,9 +14,10 @@
 //
 // 조회 결과의 PR 은 `gh pr list --json` 과 같은 꼴(author 는 { login })이다. 판정은 부르는 쪽이 한다.
 
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { isObject } from "../../core/json.ts"
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { apiTarget } from "../github/gh.ts"
 import { PR_STATES, validPrs } from "../github/pr-queries.ts"
@@ -158,9 +159,7 @@ function writeMerged(repo: string, entries: Record<string, MergedEntry>): void {
     const dir = ensure("state", repo)
     mkdirSync(dir, { recursive: true })
     const file = join(dir, MERGED_FILE)
-    const temporary = `${file}.${process.pid}.tmp`
-    writeFileSync(temporary, `${JSON.stringify(entries)}\n`)
-    renameSync(temporary, file)
+    writeFileAtomic(file, `${JSON.stringify(entries)}\n`)
   } catch {
     // 캐시를 남기지 못하면 다음 실행이 gh 로 다시 읽을 뿐이다
   }

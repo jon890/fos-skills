@@ -34,11 +34,12 @@
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { expandArgs } from "../lib/args.ts"
 import { usageError } from "../lib/help/format.ts"
 import { recordHelp, STUDY_HELP, studyNext } from "../lib/help/records.ts"
@@ -105,12 +106,6 @@ function usageProblem(verb: string | undefined, problem: string): string {
   return usageError(doc, `study-candidates: ${problem}`)
 }
 
-function save(file: string, text: string): void {
-  const tmp = `${file}.tmp-${process.pid}`
-  writeFileSync(tmp, text)
-  renameSync(tmp, file)
-}
-
 function need(value: string | undefined, name: string): string {
   if (value === undefined || value.trim() === "") throw new Usage(`--${name} 를 준다`)
   return value
@@ -161,7 +156,7 @@ function add(dir: string, repo: string, values: Values): void {
   if (found) throw new Refused(`같은 후보가 이미 있다(${found.values["상태"] ?? "상태 모름"}): ${found.file}`)
   if (existsSync(file)) throw new Refused(`파일이 이미 있다: ${file}`)
   ensure("study", repo)
-  save(file, render(fields, values.memo ?? ""))
+  writeFileAtomic(file, render(fields, values.memo ?? ""))
   process.stdout.write(`ADDED ${slug} ${file}\n`)
 }
 
@@ -178,7 +173,7 @@ function set(dir: string, values: Values): void {
     throw new Refused(`${slug} 는 ${c.status} 에서 ${status} 로 바꿀 수 없다. 바꿀 수 있는 상태: ${allowed}`)
   }
   const value = `${status}: ${note}`
-  save(c.file, withField(c, "상태", value))
+  writeFileAtomic(c.file, withField(c, "상태", value))
   process.stdout.write(`SET ${slug} ${value}\n`)
 }
 
@@ -231,7 +226,7 @@ function migrate(dir: string, values: Values): void {
     })
   }
   if (problems.length > 0) throw new Refused(`옮기지 않았다.\n${problems.join("\n")}`)
-  for (const p of planned) save(p.file, p.text)
+  for (const p of planned) writeFileAtomic(p.file, p.text)
   process.stdout.write(`MIGRATED ${planned.length} ${dir}\n`)
   const trash = values.trash ?? join(homedir(), ".Trash", `orch-study-${localDate()}`)
   mkdirSync(trash, { recursive: true })

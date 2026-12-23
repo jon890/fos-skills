@@ -12,8 +12,9 @@
 //   적은 값과 다르면 새 반영이다. at 은 초 단위라 같은 초에 다른 PR 의 반영이 와도 종류와 PR 로 가린다. 보낸 뒤에 적어, 잃는 것보다 한 번 더 받는 쪽을 택한다. 보드에 없는 항목의 값은 쓸 때 지운다.
 // 전송 실패는 sendNotice 가 NOTICE-FAIL 로 남기고, 그 항목만 적지 않아 다음 틱에 다시 보낸다.
 
-import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync, mkdirSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync, mkdirSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { isObject } from "../../core/json.ts"
@@ -117,9 +118,7 @@ export function notifyAuto(repo: string, board: string, run: string | null, send
         changed = true
       }
       if (changed) {
-        const tmp = `${file}.${process.pid}.tmp`
-        writeFileSync(tmp, JSON.stringify(notified))
-        renameSync(tmp, file)
+        writeFileAtomic(file, JSON.stringify(notified))
       }
     },
     { waitMs: 0, staleMs: 180_000 },

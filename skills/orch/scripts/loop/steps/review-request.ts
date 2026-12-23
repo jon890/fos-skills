@@ -5,8 +5,9 @@
 // 요청 뒤에도 봇이 실행에 실패했는지 다시 확인하되, 이미 요청한 HEAD 는 간격을 늘려 읽는다(nextRecheck).
 // 지금 HEAD 의 봇 영수증을 본 뒤로는 같은 HEAD 동안 다시 읽지 않는다.
 // HEAD 가 바뀌면 처음부터 기다린다. 그 HEAD 를 처음 본 틱에 필수 CI 가 이미 끝났으면 기다리지 않고 바로 요청한다. 필수 CI 를 읽지 못하면 기다린다.
-import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { DEFAULT_REVIEW_MAX_ROUNDS, DEFAULT_REVIEW_REQUEST_AFTER_SEC } from "../../core/auto-merge.ts"
 import { reviewCapLine } from "../../lib/review/review-bot.ts"
 import { withOwnerLock } from "../../lib/owner-lock.ts"
@@ -137,8 +138,7 @@ export function requestMissingBotReviews(ctx: StepContext, state: StepState, now
         if (result.kind === "posted") log(`BOT-REVIEW-REQUEST #${pr.number} ${pr.head.slice(0, 8)}`)
         if (result.kind === "capped") log(reviewCapLine(pr.number, result.rounds, result.limit))
       }
-      writeFileSync(`${file}.tmp`, `${JSON.stringify(records, null, 2)}\n`)
-      renameSync(`${file}.tmp`, file)
+      writeFileAtomic(file, `${JSON.stringify(records, null, 2)}\n`)
     })
   } catch (e) {
     failures.push(oneLine(e))

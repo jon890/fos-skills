@@ -18,8 +18,9 @@
 //     addToIndex      자원을 더한다. 파일이 없으면 만든다. 이미 있는 인덱스의 데몬이 다르면 던진다
 //     updateIndex     잠금 안에서 인덱스를 고친다. 고친 결과가 null 이면 파일을 지운다
 
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { isObject } from "../../core/json.ts"
 import { machineConfigPath } from "../machine/machine-config.ts"
@@ -89,13 +90,7 @@ export function allIndexes(): DockerIndex[] {
 
 function write(file: string, index: DockerIndex): void {
   mkdirSync(dirname(file), { recursive: true })
-  const tmp = join(dirname(file), `.${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`)
-  try {
-    writeFileSync(tmp, `${JSON.stringify(index)}\n`, "utf8")
-    renameSync(tmp, file)
-  } finally {
-    rmSync(tmp, { force: true })
-  }
+  writeFileAtomic(file, `${JSON.stringify(index)}\n`)
 }
 
 // 잠금 안에서 지금 인덱스(없으면 null)를 읽어 change 에 넘긴다. change 가 null 을 돌려주면 파일을 지운다

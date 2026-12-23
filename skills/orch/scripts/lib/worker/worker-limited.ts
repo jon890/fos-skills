@@ -1,8 +1,9 @@
 // 사용 한도 알림 시각은 머신 전체가 공유한다. 별도 파일 잠금 안에서 최신 시각만 남긴다.
 import { randomUUID } from "node:crypto"
 import type { Lock } from "../../../../../modules/file-lock.ts"
-import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { machineDir } from "../machine/machine.ts"
 
@@ -46,10 +47,7 @@ export function recordWorkerLimited(at: number, event?: { run: string; provider:
       if (dispatches.length) checks[key] = { ...checks[key], dispatches }
     }
     if (!event && (previous?.at ?? -Infinity) >= at) return
-    const tmp = `${file}.${process.pid}.tmp`
-    writeFileSync(tmp, JSON.stringify({ at: Math.max(previous?.at ?? -Infinity, at), ...(Object.keys(checks).length ? { checks } : {}) }) + "\n")
-    if (!lock.held()) throw new Error(`한도 알림 파일 잠금을 잃었다: ${file}`)
-    renameSync(tmp, file)
+    writeFileAtomic(file, JSON.stringify({ at: Math.max(previous?.at ?? -Infinity, at), ...(Object.keys(checks).length ? { checks } : {}) }) + "\n", { beforeRename: () => assertHeld(lock, file) })
   })
 }
 
@@ -102,12 +100,13 @@ export function notifyLimitChecks(runs: string[], now: number, notify: (check: C
   return failures
 }
 
+function assertHeld(lock: Lock, file: string): void {
+  if (!lock.held()) throw new Error(`한도 알림 파일 잠금을 잃었다: ${file}`)
+}
+
 function saveLimited(value: Limited, lock: Lock): void {
   const file = fileOf()
-  const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, JSON.stringify(value) + "\n")
-  if (!lock.held()) throw new Error(`한도 알림 파일 잠금을 잃었다: ${file}`)
-  renameSync(tmp, file)
+  writeFileAtomic(file, JSON.stringify(value) + "\n", { beforeRename: () => assertHeld(lock, file) })
 }
 
 // 이미 한도를 알린 dispatch 를 기존 Run·제공자 항목에 보충한다. 항목이 없으면(limit-clear 나 만료) 새로 만들지 않는다.
@@ -169,9 +168,6 @@ export function clearLimitCheck(run: string, provider: string): void {
     const key = JSON.stringify([run, provider])
     if (!value?.checks?.[key]) return
     delete value.checks[key]
-    const tmp = `${file}.${process.pid}.tmp`
-    writeFileSync(tmp, JSON.stringify(value) + "\n")
-    if (!lock.held()) throw new Error(`한도 알림 파일 잠금을 잃었다: ${file}`)
-    renameSync(tmp, file)
+    writeFileAtomic(file, JSON.stringify(value) + "\n", { beforeRename: () => assertHeld(lock, file) })
   })
 }

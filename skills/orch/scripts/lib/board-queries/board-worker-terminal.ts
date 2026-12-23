@@ -15,8 +15,9 @@
 //     머신 폴더에 쓰지 못하면 이 터미널만 직접 조회한다
 // 목록이 낡아 worker 가 된 것을 늦게 알아도, 버튼을 누르면 전체 조회가 막는다.
 import { createHash, randomUUID } from "node:crypto"
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { objectOr } from "../../core/json.ts"
 import { machineDir } from "../machine/machine.ts"
 import { orcaBin } from "../orca.ts"
@@ -46,12 +47,10 @@ function readSnapshot(file: string): Snapshot | null {
 
 // 저장하지 못해도 얻은 답은 쓴다. 다음 세션이 다시 만들 뿐이다
 function save(file: string, snapshot: Snapshot): void {
-  const temp = `${file}.${process.pid}.tmp`
   try {
-    writeFileSync(temp, JSON.stringify(snapshot), { mode: 0o600 })
-    renameSync(temp, file)
+    writeFileAtomic(file, JSON.stringify(snapshot), { mode: 0o600 })
   } catch {
-    rmSync(temp, { force: true })
+    // 위 주석대로 넘긴다
   }
 }
 

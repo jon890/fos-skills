@@ -46,9 +46,10 @@
 //     목록이나 (출력이 오래 멈춘 터미널의) 화면을 읽지 못하면 unknown 이고 부르는 쪽은 옮기지 않는다.
 
 import { createHash } from "node:crypto"
-import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { isObject, objectOr } from "../core/json.ts"
 import { LIVE_DISPATCH } from "../core/workers.ts"
 import { classify, screenLines, screenTail } from "../core/screen.ts"
@@ -101,9 +102,7 @@ export function pendingRuns(repo: string): string[] {
 
 function writeState(file: string, repo: string, data: unknown): void {
   makeParent(file, repo)
-  const temporary = `${file}.${process.pid}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(data)}\n`)
-  renameSync(temporary, file)
+  writeFileAtomic(file, `${JSON.stringify(data)}\n`)
 }
 
 export function writePending(repo: string, runs: string[], workers = readPending(repo).workers ?? {}): void {

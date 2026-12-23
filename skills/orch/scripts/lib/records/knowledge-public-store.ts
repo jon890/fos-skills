@@ -8,8 +8,9 @@
 // 종결한 후보와 결과는 아침 묶음 정리와 상관없이 지우지 않는다. 다른 날 같은 후보가 다시 와도 그 결과로 답한다.
 // 쓰기는 같은 폴더의 store.json.lock 잠금 안에서 임시 파일 뒤 rename 이다. 원격 호출은 잠금 밖에서 하고 결과를 쓸 때 rev 를 다시 대조한다.
 
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { isObject } from "../../core/json.ts"
 import { candidateHash, type CandidateResult, type Payload, type PayloadCandidate, type ReviewNote } from "../../core/knowledge-public.ts"
@@ -95,13 +96,7 @@ export function readStore(repo: string): PublicStore {
 function writeStore(repo: string, store: PublicStore): void {
   const file = storeFile(repo)
   mkdirSync(resolve(file, ".."), { recursive: true })
-  const tmp = `${file}.tmp-${process.pid}`
-  try {
-    writeFileSync(tmp, `${JSON.stringify(store, null, 2)}\n`)
-    renameSync(tmp, file)
-  } finally {
-    rmSync(tmp, { force: true })
-  }
+  writeFileAtomic(file, `${JSON.stringify(store, null, 2)}\n`)
 }
 
 // 잠금 안에서 읽고 고친다. work 가 돌려준 값을 낸다. 기록이 바뀌었을 때만 쓴다

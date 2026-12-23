@@ -20,9 +20,9 @@
 //   deliveredAt        원격 쪽에서 답을 worker 에게 전한 시각. noticedRun 은 전하지 않은 답이나 열린 질문을 마지막으로 알린 주 Run 이다
 //   blocked            맥 쪽 답이 비공개 낱말 검사에 걸린 횟수. 두 번째부터 원격 세션에서 답하라고 안내한다
 
-import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isRelayId, type AnswerType, type ClosedBy, type RelayKind } from "../../core/relay.ts"
 import { pathOf } from "../paths.ts"
 
@@ -102,13 +102,7 @@ export function writeRelay(repo: string, record: RelayRecord): void {
   mkdirSync(dir, { recursive: true })
   record.updatedAt = new Date().toISOString()
   const target = join(dir, `${record.id}.json`)
-  const temporary = `${target}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(temporary, JSON.stringify(record, null, 1) + "\n", { flag: "wx" })
-    renameSync(temporary, target)
-  } finally {
-    rmSync(temporary, { force: true })
-  }
+  writeFileAtomic(target, JSON.stringify(record, null, 1) + "\n")
 }
 
 // 루프가 마지막으로 열린 질문을 알린 주 Run. 주 Run 이 바뀌면 카드의 run 을 옮기고 다시 알린다

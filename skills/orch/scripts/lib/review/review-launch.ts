@@ -1,5 +1,5 @@
-import { renameSync, rmSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { apiTarget } from "../github/gh.ts"
 import { github } from "../github/port.ts"
 import { git } from "../git.ts"
@@ -22,11 +22,5 @@ export function writeReviewLaunch(worktree: string, repo: string, pr: number, re
     const { found } = implementerOf(launchHistory(repo), prInfo.data.headRefName)
     sameProviderDueToLimit = found?.agent === replacementAgent
   }
-  const temp = `${file}.${process.pid}.tmp`
-  try {
-    writeFileSync(temp, JSON.stringify({ repo: slug, pr, sameProviderDueToLimit }) + "\n")
-    renameSync(temp, file)
-  } finally {
-    rmSync(temp, { force: true })
-  }
+  writeFileAtomic(file, JSON.stringify({ repo: slug, pr, sameProviderDueToLimit }) + "\n")
 }

@@ -15,10 +15,11 @@
 //     갱신 직전 설치 기록이 가리키던 폴더는 넘겨서 옛 시각을 버린다. 빠졌다가 다시 설치된 버전도 이번 갱신으로 빠진 것으로 다시 센다.
 //     결과는 report.prune 에 남겨 updateSummary 가 갱신 결과 줄 옆에 한 줄로 보인다. 판정이나 삭제가 실패해도 results 는 바꾸지 않는다.
 import { randomUUID } from "node:crypto"
-import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs"
+import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, statSync, unlinkSync, writeSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { compareFosPluginVersions as comparePluginVersion } from "../../../../modules/kit/fos-plugin-version.ts"
 import { reclaim } from "../lib/coordinator/events.ts"
 import { alive } from "../lib/process.ts"
@@ -156,9 +157,7 @@ export function readUpdateReport(dir: string): UpdateReport | null {
 }
 
 function saveReport(dir: string, report: UpdateReport): void {
-  const temporary = stateFile(dir) + "." + process.pid + ".tmp"
-  writeFileSync(temporary, JSON.stringify(report) + "\n")
-  renameSync(temporary, stateFile(dir))
+  writeFileAtomic(stateFile(dir), JSON.stringify(report) + "\n")
 }
 
 // pid 재사용을 구분하기 위해 ps 의 시작 시각과 명령줄을 함께 저장한다.

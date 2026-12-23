@@ -26,8 +26,9 @@
 // 단가 파일을 읽지 못하면 이전 스냅샷을 유지한다. 파일은 읽었는데 단가 절이 없으면 빈 단가로 계산한다.
 // 시작 이력은 추천 스냅샷과 같이 저장소마다 ORCH_DIR 을 가른다. 홈이 아닌 저장소는 그 값을 지운 뒤 읽는다.
 import { createHash } from "node:crypto"
-import { mkdirSync, renameSync, writeFileSync } from "node:fs"
+import { mkdirSync } from "node:fs"
 import { dirname } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { collectRoutingCohorts, type CohortCandidate, type RoutingCohorts, type Worker } from "../../core/routing-candidates.ts"
 import { canonicalEffort, canonicalModel, compareGeneration, CURRENT_FAMILY_IDS, outOfCandidates, parseModel, sameCandidate } from "../../core/model-names.ts"
@@ -202,9 +203,7 @@ export function routingRecommendation(snapshot: Snapshot | null, row: string | n
 
 function writeSnapshot(file: string, snapshot: Snapshot): void {
   mkdirSync(dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, `${JSON.stringify(snapshot, null, 2)}\n`)
-  renameSync(tmp, file)
+  writeFileAtomic(file, `${JSON.stringify(snapshot, null, 2)}\n`)
 }
 
 function policyVersion(id: string, calculatedAt: number, candidates: StoredCandidate[], current: PolicyCandidate | null): string {

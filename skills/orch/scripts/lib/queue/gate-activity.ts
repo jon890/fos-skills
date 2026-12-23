@@ -1,6 +1,7 @@
-import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { readdirSync, readFileSync, rmSync } from "node:fs"
 import { createHash } from "node:crypto"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { makeParent, pathOf } from "../paths.ts"
 import { identity } from "../process.ts"
 
@@ -24,8 +25,7 @@ export function recordGateWait(repo: string, pr: string, terminal: string): (() 
     file = join(activityDir(repo), `${process.pid}.json`)
     makeParent(file, repo)
     const record: GateActivity = { pid: process.pid, identity: fingerprint(current), terminal, pr }
-    writeFileSync(`${file}.tmp`, JSON.stringify(record))
-    renameSync(`${file}.tmp`, file)
+    writeFileAtomic(file, JSON.stringify(record))
   } catch {
     return
   }

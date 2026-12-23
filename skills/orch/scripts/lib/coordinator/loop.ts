@@ -33,9 +33,10 @@
 //   ps 가 실패한 사이 pid 가 죽었으면 false 다.
 //
 
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { runKey } from "../../core/loop.ts"
 import type { LoopState, LoopStatus, RunEntry } from "../../core/loop.ts"
-import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
 import { makeParent, pathOf } from "../paths.ts"
 import { envMs } from "../env.ts"
@@ -137,9 +138,7 @@ function readText(file: string): string | null {
 // 폴더 만들기와 git 무시(makeParent)는 파일이 처음 생길 때만 한다. 생존 타이머가 쓸 때마다 git 을 부르지 않게 한다
 function replace(file: string, content: string, repo: string): void {
   if (!existsSync(file)) makeParent(file, repo)
-  const temporary = `${file}.${process.pid}.tmp`
-  writeFileSync(temporary, content)
-  renameSync(temporary, file)
+  writeFileAtomic(file, content)
 }
 
 export function readLoop(repo: string, rootOverride?: string): LoopState | null {

@@ -1,8 +1,9 @@
 // 「갱신 필요」 알림을 이미 낸 단계의 기록. 같은 항목·단계·PR·글이면 동기화마다 같은 줄을 다시 내지 않는다.
 // 기록은 orch 루트의 state/board-stale-notified.json 에 둔다. 읽거나 쓰지 못해도 동기화는 계속하고 그때는 알림이 반복될 수 있다.
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { createHash } from "node:crypto"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { makeParent, pathOf } from "../paths.ts"
 
@@ -30,9 +31,7 @@ export function saveNotified(repo: string, data: Notified): void {
     const file = fileOf(repo)
     makeParent(file, repo)
     withFileLock(file, () => {
-      const tmp = `${file}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify(data))
-      renameSync(tmp, file)
+      writeFileAtomic(file, JSON.stringify(data))
     })
   } catch (e) {
     console.error(`board-stale: 기록을 쓰지 못했다: ${(e as Error).message.replace(/\s+/g, " ")}`)

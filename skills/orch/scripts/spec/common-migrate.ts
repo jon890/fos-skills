@@ -12,10 +12,11 @@
 //   중간에 끝나면 정리 표시가 없어 계속 정리 안 함이고, 다시 부르면 남은 일을 한다.
 // 종료 코드: 0 적용할 수 있는 미리보기, 적용함, 바꿀 것 없음. 1 막는 이유가 있거나 지문이 맞지 않는다. 2 인자나 파일 오류.
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { COMMON_VALUES, type CommonValueName, type CommonValues } from "../core/config-keys.ts"
 import { readKeys } from "../core/config-zone.ts"
 import { isObject } from "../core/json.ts"
@@ -302,13 +303,7 @@ function writeConfig(file: string, values: CommonValues): void {
   const common = isObject(worker.common) ? worker.common : {}
   const text = `${JSON.stringify({ ...config, worker: { ...worker, common: { ...common, ...values } } }, null, 2)}\n`
   if (before !== null) return atomicWrite(realpathSync(file), text)
-  const temp = `${file}.${process.pid}.tmp`
-  try {
-    writeFileSync(temp, text, { flag: "wx" })
-    renameSync(temp, file)
-  } finally {
-    rmSync(temp, { force: true })
-  }
+  writeFileAtomic(file, text)
 }
 
 export type Writes = { config: typeof writeConfig; file: typeof atomicWrite }

@@ -1,7 +1,8 @@
 // 받는 메인이 없을 때 요청과 지식 묶음이 함께 쓰는 열기 절차다.
 // code 1 은 조회·열기·대기 실패, 2 는 에이전트 누락이다. code 가 없으면 호출자의 메인 없음 코드를 쓴다.
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { orchWord } from "../commands.ts"
 import { allLaunches } from "../launch/launched.ts"
 import { agentPaneTerminal, orcaJson, repoRegistered } from "../orca.ts"
@@ -105,13 +106,7 @@ function readRecord(file: string): OpenRecord | null {
 class BadRecord extends Error {}
 
 function writeRecord(file: string, record: OpenRecord): void {
-  const tmp = `${file}.${process.pid}.tmp`
-  try {
-    writeFileSync(tmp, JSON.stringify(record) + "\n")
-    renameSync(tmp, file)
-  } finally {
-    rmSync(tmp, { force: true })
-  }
+  writeFileAtomic(file, JSON.stringify(record) + "\n")
 }
 
 // 기록된 터미널만 정리한다. 시작한 루프나 이미 찾은 메인의 성공에는 정리 오류를 전파하지 않는다.

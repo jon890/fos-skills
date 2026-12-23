@@ -22,6 +22,7 @@
 
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import type { RetentionCandidate } from "./folder-retention.ts"
 import { NAMES, orchDir, pathOf } from "../paths.ts"
@@ -80,9 +81,7 @@ function writeMoves(repo: string, data: Moves): void {
     rmSync(file, { force: true })
     return
   }
-  const temporary = `${file}.${process.pid}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(data, null, 2)}\n`)
-  renameSync(temporary, file)
+  writeFileAtomic(file, `${JSON.stringify(data, null, 2)}\n`)
 }
 
 function withMoves<T>(repo: string, work: () => T): T {

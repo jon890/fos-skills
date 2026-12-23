@@ -38,9 +38,10 @@
 //     띄우지 못하면 { reason, cause } 를 낸다. 잠금 경쟁이나 증원 간격이면 다시 시도할 시각도 낸다.
 
 import { randomUUID } from "node:crypto"
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { cpus, loadavg, uptime } from "node:os"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { objectOr } from "../../core/json.ts"
 import { locked } from "../flock.ts"
 import { machineDir } from "./machine.ts"
@@ -298,13 +299,7 @@ export type WorkerLease = {
 }
 
 function writeWorkerState(file: string, value: WorkerAllowance | WorkerStart): void {
-  const temp = `${file}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(temp, JSON.stringify(value), { flag: "wx", mode: 0o600 })
-    renameSync(temp, file)
-  } finally {
-    rmSync(temp, { force: true })
-  }
+  writeFileAtomic(file, JSON.stringify(value), { mode: 0o600 })
 }
 
 function activeLocalWorkers(rows: WorkerRow[]): WorkerRow[] {

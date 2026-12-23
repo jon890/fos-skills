@@ -37,8 +37,9 @@
 //     값은 고치지 않는다. tables 에 `claude-checked`(마지막으로 본 시각), `stale:claude:<새>`, `board:<새>` 를 둔다.
 //     알림의 행 이름은 원격을 받지 않고 로컬의 표에서 읽는다. Codex 목록 읽기와 서로 실패에 영향받지 않는다.
 // 테스트는 상태 파일, 시각, 명령 실행기, 알림을 주입한다. 실제 codex 와 gh 를 부르지 않는다.
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { CURRENT_FAMILY_IDS, modelItemId } from "../core/model-names.ts"
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { withFileLock } from "../../../../modules/file-lock.ts"
 import { defaultBase } from "../lib/git.ts"
@@ -124,9 +125,7 @@ export function readWatch(file: string): WatchState {
 
 function writeWatch(file: string, state: WatchState): void {
   mkdirSync(dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`)
-  renameSync(tmp, file)
+  writeFileAtomic(file, `${JSON.stringify(state, null, 2)}\n`)
 }
 
 // 기준점과 기준점 뒤에 나타난 현재 세대 모델(found). 상태를 바꾼 사본이다

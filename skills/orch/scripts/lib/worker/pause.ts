@@ -14,9 +14,10 @@
 //   - 다른 저장소의 루프는 같은 Run 을 봐도 지우지 않는다. 먼저 지우면 repo 의 루프가 일찍 온 완료 보고를 worker 에게 되돌려 멈춘 일이 다시 움직인다.
 //   - 끝난 것을 처음 본 틱은 ended 만 적고 다음 틱에 지운다. 완료 보고를 worker 목록보다 먼저 읽어, 그 사이에 끝난 dispatch 의 보고는 다음 틱이 처리한다.
 
-import { createHash, randomUUID } from "node:crypto"
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { objectOr } from "../../core/json.ts"
 import { openRows } from "../../core/movement.ts"
 import type { Json } from "../../core/movement.ts"
@@ -53,13 +54,7 @@ export function pauseReason(dispatch: string): string | null {
 export function writePause(pause: Pause): void {
   const file = pauseFile(pause.dispatch)
   mkdirSync(pauseDir(), { recursive: true })
-  const temporary = `${file}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(temporary, `${JSON.stringify(pause)}\n`, { mode: 0o600 })
-    renameSync(temporary, file)
-  } finally {
-    rmSync(temporary, { force: true })
-  }
+  writeFileAtomic(file, `${JSON.stringify(pause)}\n`, { mode: 0o600 })
 }
 
 export function clearPause(dispatch: string): void {

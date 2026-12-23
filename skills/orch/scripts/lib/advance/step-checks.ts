@@ -19,8 +19,9 @@
 //   열쇠에 단계 번호를 넣지 않는다. clear-done 이 번호를 다시 매겨도 멈춘 확인이 다시 돌지 않게 하려는 것이다. 붙인 시각은 정의마다 다르다.
 //   다시 붙이면 attachedAt 이 바뀌어 새 기록이 되고 처음부터 센다. 보드에 없는 정의의 기록은 쓸 때 지운다.
 //   파일 옆 잠금 안에서 읽고 고쳐 rename 한다. 읽지 못하면 그 틱은 돌리지 않는다. 알림은 보낸 뒤에 기록한다(잃는 것보다 한 번 더 받는 쪽).
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { checkCommand, checkDefProblem, checkPassed, checkWindow, stepBody, stepChecksOf, STEP_CHECK_TIMEOUT_MS } from "../../core/step-check.ts"
 import type { StepCheckDef } from "../../core/step-check.ts"
@@ -328,9 +329,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
       }
       // 바뀐 것이 없으면 쓰지 않는다
       if (JSON.stringify(next) === JSON.stringify(current) && existsSync(file)) return
-      const tmp = `${file}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify({ checks: next }) + "\n")
-      renameSync(tmp, file)
+      writeFileAtomic(file, JSON.stringify({ checks: next }) + "\n")
     },
     { waitMs: 15_000, staleMs: 10 * 60_000 },
   )

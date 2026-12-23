@@ -18,8 +18,9 @@
 //   보드 파일이 없어진 기록은 쓸 때 지운다.
 // 끝내기 직전에 줄마다 그 항목의 단계를 다시 읽어 번호와 글이 같고 끝나지 않았을 때만 끝낸다. 앞 줄의 처리 중에 바뀐 줄을 옛 결과로 끝내지 않는다.
 // 줄을 끝낸 뒤 WAIT-EVENT 전송이 실패하면 다시 보내지 않고 failed 로 돌려준다. 단계가 오류 줄(wait-events@<주 Run>)에 남긴다.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
 import { stageTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
@@ -209,9 +210,7 @@ export async function checkWaitEvents(repo: string, opts: WaitEventsOptions): Pr
       }
       const kept = Object.fromEntries(Object.entries(boards).filter(([one]) => one !== key && existsSync(one)))
       const next = Object.keys(records).length ? { ...kept, [key]: records } : kept
-      const tmp = `${file}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify({ boards: next }) + "\n")
-      renameSync(tmp, file)
+      writeFileAtomic(file, JSON.stringify({ boards: next }) + "\n")
     },
     { waitMs: 15_000, staleMs: 10 * 60_000 },
   )

@@ -32,10 +32,10 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { spawnSync } from "node:child_process"
-import { randomUUID } from "node:crypto"
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { userInfo } from "node:os"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { mask as maskText, pieces, stripHeredocs } from "../../../hooks/shell-text.ts"
 import { orchDir } from "../paths.ts"
 import { matchedEntry, parseVisibility, readPrivateWords, repoVisibility, type Visibility } from "../private-words.ts"
@@ -198,13 +198,7 @@ export function setRepoCoordinator(cwd: string, peerId: string, coordinator: str
   const peer = config.value.peers.find((p) => p.id === peerId)
   if (!peer || peer.coordinator === coordinator) return false
   peer.coordinator = coordinator
-  const temporary = `${file}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(temporary, JSON.stringify({ version: 1, peers: config.value.peers }, null, 2) + "\n", { flag: "wx" })
-    renameSync(temporary, file)
-  } finally {
-    rmSync(temporary, { force: true })
-  }
+  writeFileAtomic(file, JSON.stringify({ version: 1, peers: config.value.peers }, null, 2) + "\n")
   return true
 }
 
