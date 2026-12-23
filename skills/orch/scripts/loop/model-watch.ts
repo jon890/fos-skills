@@ -35,7 +35,7 @@
 //     model 칸은 읽지 못했을 때 표의 ID 가 남아 근거로 쓰지 않는다. 비교 후보 계열만 보고 끝의 날짜는 세대로 읽지 않는다(newerClaude).
 //     저장소마다 하루 한 번 본다. 새 모델마다 `MODEL-TABLE-STALE <옛> → <새> (바꿀 곳: …)` 를 한 번 알리고, Codex 표 행과 같은 보드 항목 `model-table-<새>` 를 더한다.
 //     값은 고치지 않는다. tables 에 `claude-checked`(마지막으로 본 시각), `stale:claude:<새>`, `board:<새>` 를 둔다.
-//     Codex 목록 읽기와 서로 실패에 영향받지 않는다.
+//     알림의 행 이름은 원격을 받지 않고 로컬의 표에서 읽는다. Codex 목록 읽기와 서로 실패에 영향받지 않는다.
 // 테스트는 상태 파일, 시각, 명령 실행기, 알림을 주입한다. 실제 codex 와 gh 를 부르지 않는다.
 import { CURRENT_FAMILY_IDS, modelItemId } from "../core/model-names.ts"
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
@@ -200,11 +200,12 @@ export function boardDecisions(repo: string): ReturnType<Decisions> {
 
 // 표 문서. 이 저장소에 있으면 origin 기본 브랜치를 받아 그 것, 없으면 번들의 것이다.
 // 받지 않으면 다른 체크아웃이 기본 브랜치에 올린 옛 세대 행을 놓친다. 받지 못하면 마지막으로 받은 것을 읽는다
-function tableOf(repo: string, exec: Exec): { text: string } | null {
+// fetch 가 false 면 원격에 접속하지 않고 마지막으로 받은 origin 기본 브랜치의 표를 읽는다(Claude 감지, 스펙 REQ24)
+function tableOf(repo: string, exec: Exec, fetch = true): { text: string } | null {
   if (existsSync(join(repo, TABLE_PATH))) {
     const base = defaultBase(repo) ?? "main"
     // refspec 를 적어야 작업 브랜치만 받은(--single-branch) 체크아웃에도 origin/<기본 브랜치> 가 생긴다
-    exec(["git", "-C", repo, "fetch", "-q", "origin", `+refs/heads/${base}:refs/remotes/origin/${base}`], { timeoutMs: 60_000 })
+    if (fetch) exec(["git", "-C", repo, "fetch", "-q", "origin", `+refs/heads/${base}:refs/remotes/origin/${base}`], { timeoutMs: 60_000 })
     const shown = exec(["git", "-C", repo, "show", `origin/${base}:${TABLE_PATH}`], { timeoutMs: 30_000 })
     return { text: shown.code === 0 ? shown.stdout : readFileSync(join(repo, TABLE_PATH), "utf8") }
   }
@@ -227,7 +228,7 @@ function watchClaude(repo: string, file: string, now: number, exec: Exec, board:
   const used = [...allLaunches(repo), ...launchHistory(repo)].flatMap((launch) => launch.effective?.modelId ?? [])
   const notices: Notice[] = []
   const found = newerClaude(used, opts.currentClaude ?? CURRENT_FAMILY_IDS)
-  const table = found.some(({ to }) => !mine.tables[`stale:claude:${to}`]) ? tableOf(repo, exec) : null
+  const table = found.some(({ to }) => !mine.tables[`stale:claude:${to}`]) ? tableOf(repo, exec, false) : null
   for (const { from, to } of found) {
     if (!mine.tables[`stale:claude:${to}`]) {
       mine.tables[`stale:claude:${to}`] = { at: now }

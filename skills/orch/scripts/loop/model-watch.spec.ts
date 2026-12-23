@@ -467,6 +467,11 @@ describe("Claude 새 세대", () => {
       },
     ])
     assert.deepEqual(written, ["model-table-claude-sonnet-5-6 모델 표를 claude-sonnet-5-6 로 바꿀 때"])
+    // Claude 감지는 원격에 접속하지 않는다
+    assert.deepEqual(
+      calls.filter((argv) => argv.includes("fetch")),
+      [],
+    )
     assert.deepEqual(claudeWatch(repo, DAY, written), [])
     assert.equal(written.length, 1)
   })
