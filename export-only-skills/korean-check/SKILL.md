@@ -27,12 +27,12 @@ description: |
 
 ## 2. 검사기를 돌린다
 
-`$SKILL_DIR` 은 이 `SKILL.md` 가 있는 폴더의 절대 경로다.
+`$SKILL_DIR` 은 이 `SKILL.md` 가 있는 폴더의 절대 경로다. `$BASE` 는 PR 의 기준 브랜치(`origin/main` 등)이고, 생략하면 커밋하지 않은 변경만 본다.
 
 ```bash
 node "$SKILL_DIR/scripts/check.ts" "$FILE"              # .md 파일
 node "$SKILL_DIR/scripts/check.ts" --text "$TITLE"      # 제목, 커밋 메시지
-node "$SKILL_DIR/scripts/check.ts" --diff origin/main   # 검사할 저장소 안에서. 이번에 더한 줄만 판정
+node "$SKILL_DIR/scripts/check.ts" --diff "$BASE"        # 검사할 저장소 안에서. 이번에 더한 줄만 판정
 ```
 
 - 종료 코드 1 은 고칠 것이 있다는 뜻이고, 2 는 검사기가 돌지 못했다는 뜻이다. 경고 줄은 문맥을 보고 정하며, 맞는 표현이면 그대로 둔다.
