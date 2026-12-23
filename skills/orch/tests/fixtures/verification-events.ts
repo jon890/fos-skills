@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { renderVerification } from "../../scripts/core/verification.ts"
+import { hasChoice, renderVerification } from "../../scripts/core/verification.ts"
 import type { VerificationEvent } from "../../scripts/core/verification.ts"
 
 let sequence = 0
@@ -33,6 +33,7 @@ export const fail = (pr: number | null, commit: string, round = "r1", blocking: 
 })
 export const stopped = (pr: number | null, round = "r1", dispatch = "ctx_a"): VerificationEvent => ({ ...common(pr), type: "stopped", round, assignee: worker(dispatch), reason: "결과 없이 끝났다" })
 export const cancel = (pr: number | null, round = "r1"): VerificationEvent => ({ ...common(pr), type: "cancel", round, cause: "unneeded", reason: "필요 없다", run: "run_x" })
+export const choice = (pr: number, value: "needed" | "not-needed" = "not-needed"): VerificationEvent => ({ ...common(pr), type: "choice", choice: value, dispatch: "ctx_impl" })
 export const merge = (pr: number | null, step: "attempt" | "done" | "failed", head = "abc"): VerificationEvent => ({ ...common(pr), type: "merge", head, step })
 
 // 저장소 폴더의 기록 파일. 큐와 루프를 띄우기 전에 기록을 두거나 끝난 뒤 읽을 때 쓴다. 파일 이름 규칙은 lib/verification/store.ts 가 갖는다
@@ -49,6 +50,17 @@ export function putRecord(orchRoot: string, branch: string, events: readonly Ver
 
 export function addToRecord(orchRoot: string, branch: string, ...events: VerificationEvent[]): void {
   putRecord(orchRoot, branch, [...recordEvents(orchRoot, branch), ...events])
+}
+
+// 자동 머지의 다른 조건을 보는 테스트가 쓴다. 준비됨을 보고한 worker 의 PR 처럼 선택을 남긴다. 테스트가 깨뜨려 둔 기록은 그대로 둔다
+export function chooseOnce(orchRoot: string, branch: string, pr: number): void {
+  let events: VerificationEvent[]
+  try {
+    events = recordEvents(orchRoot, branch)
+  } catch {
+    return
+  }
+  if (!hasChoice(events, pr)) putRecord(orchRoot, branch, [...events, choice(pr)])
 }
 
 export function recordEvents(orchRoot: string, branch: string): VerificationEvent[] {

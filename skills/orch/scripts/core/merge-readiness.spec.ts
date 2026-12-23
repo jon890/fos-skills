@@ -2,8 +2,9 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { blocksMerge, blocksReady, botQuotaLogins, CONDITIONS, judgeReadiness, matchBoardItems, reviewQuotaHit, reviewQuotaReset } from "./merge-readiness.ts"
 import { waitText } from "../../../../extensions/work-board/hooks/register.js"
-import { assign, cancel, fail, pass as verified, request, stopped } from "../../tests/fixtures/verification-events.ts"
+import { assign, cancel, choice, fail, pass as verified, request, stopped } from "../../tests/fixtures/verification-events.ts"
 import type { FactValues, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from "./merge-readiness.ts"
+import type { VerificationEvent } from "./verification.ts"
 
 const HEAD = "a".repeat(40)
 const OTHER = "b".repeat(40)
@@ -26,7 +27,7 @@ const clean: FactValues = {
   body: { ok: true, value: "", head: HEAD },
 
   boardItems: { ok: true, value: [] },
-  verification: { ok: true, value: null },
+  verification: { ok: true, value: [choice(7)] },
   localWork: { ok: true, value: null },
 }
 const full: ReadinessAsk = { scope: "full" }
@@ -276,7 +277,7 @@ test("리뷰 설정 없음은 리뷰 설정이 있으면 걸리지 않고, 없�
   // 설정 DECISION11: 값을 읽기 전에 걸려 스레드와 PR 조회를 달라고 하지 않는다
   const bare: ReadinessSnapshot = {
     pr: snap().pr,
-    facts: { checks: snap().facts.checks, boardItems: { ok: true, value: [] }, verification: { ok: true, value: null }, localWork: { ok: true, value: null } },
+    facts: { checks: snap().facts.checks, boardItems: { ok: true, value: [] }, verification: clean.verification, localWork: { ok: true, value: null } },
   }
   const judged = judgeReadiness(bare, loopPolicy, loop)
   assert.deepEqual([judged.reasons[0]?.code, judged.need], ["review-config", []])
@@ -309,6 +310,7 @@ test("stopAtFirst 로 물으면 첫 이유가 루프의 지금 판단 순서를 
   const ok = { checks: clean.checks }
   assert.equal(firstWait(snap({ ...all.facts, ...ok }), { ...loop, auto: { attempted: true } }), "이미 건 HEAD")
   const cleared = { ...all.facts, ...ok }
+  assert.equal(firstWait(snap({ ...cleared, verification: { ok: true, value: null } }), { ...loop, auto: { attempted: true } }), "독립 검증이 필요한지 아직 고르지 않았다")
   assert.equal(firstWait(snap(cleared)), "자동 머지는 queue.auto_review 의 trusted_bots 나 review_checks 가 필요하다")
   const reviewed = { ...loopPolicy, review: { trustedBots: null, checks: ["Review"] } as unknown as ReadinessPolicy["review"] }
   assert.equal(firstWait(snap(cleared), loop, reviewed), "미해결 스레드 3")
@@ -346,8 +348,8 @@ test("조건 표의 대기 문구는 고정 목록과 같고 work-board 의 WAIT
   // 체크 조회 실패의 wait 는 루프가 값에 붙여 넘긴다(설계 「조건 표」)
   for (const wait of ["CI 없음", "CI 규칙을 읽지 못했다"]) assert.notEqual(waitText(wait), wait)
   // 정규식이 없어 창에 그대로 보이는 문구
-  const shown = waits([[snap({ threads: { ok: true, value: "0", head: OTHER } })]])
-  assert.deepEqual(shown, ["HEAD 가 바뀌었다"])
+  const shown = waits([[snap({ threads: { ok: true, value: "0", head: OTHER } })], [snap({ verification: { ok: true, value: null } })]])
+  assert.deepEqual(shown, ["HEAD 가 바뀌었다", "독립 검증이 필요한지 아직 고르지 않았다"])
   for (const wait of shown) assert.equal(waitText(wait), wait)
 })
 
@@ -670,6 +672,26 @@ test("이미 건 HEAD 라도 검증 이유를 먼저 낸다", () => {
 // 이 PC 의 워크트리에서 고치는 중인 PR
 const WORK = { path: "/tmp/wt", state: "abcdef012345", ahead: 1, files: 2 }
 const working = (over: Partial<typeof WORK> = {}) => snap({ localWork: { ok: true, value: { ...WORK, ...over } } })
+
+test("독립 검증을 고르지 않은 PR 은 루프의 자동 머지만 막고, 직접 건 큐와 준비됨은 막지 않는다", () => {
+  const auto: ReadinessAsk = { scope: "light", only: ["verification-choice"], auto: { attempted: false } }
+  const judge = (events: VerificationEvent[] | null, ask: ReadinessAsk, head = HEAD) =>
+    judgeReadiness(snap({ verification: { ok: true, value: events }, checks: { ok: true, value: [pass], head }, body: { ok: true, value: "", head } }, { head }), policy, ask).reasons
+  const [missing] = judge(null, auto)
+  assert.deepEqual([missing.kind, missing.stage, missing.text], ["verification-choice", "merge", "독립 검증이 필요한지 아직 고르지 않았다"])
+  assert.deepEqual(judge(null, full), [])
+  assert.equal(judge([choice(8)], auto).length, 1, "같은 브랜치의 앞 PR 에서 고른 것은 세지 않는다")
+  for (const value of ["needed", "not-needed"] as const) assert.deepEqual(judge([choice(7, value)], auto), [])
+  assert.deepEqual(judge([choice(7)], auto, OTHER), [], "고른 뒤 커밋이 붙어도 다시 기다리지 않는다")
+})
+
+test("기록을 읽지 못하면 고르지 않았다고 하지 않고 검증 이유 하나로 막는다", () => {
+  const { reasons } = judgeReadiness(snap({ verification: { ok: false, error: "기록이 깨졌다" } }), policy, { scope: "light", auto: { attempted: false } })
+  assert.deepEqual(
+    reasons.map((one) => one.kind).filter((kind) => kind.startsWith("verification") || kind === "lookup"),
+    ["verification"],
+  )
+})
 
 test("로컬 워크트리에 PR 에 없는 변경이 있으면 머지 전 검사와 루프가 같은 이유로 막는다", () => {
   const text = "PR #7 의 로컬 워크트리에 PR 에 없는 커밋 1개, 커밋하지 않은 파일 2개가 있다(상태 abcdef012345, /tmp/wt)"

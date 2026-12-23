@@ -13,6 +13,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { delimiter, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { readyCommand } from "../core/verification.ts"
 import { shQuote } from "./py.ts"
 
 export type ContextName = "repo" | "run" | "specs-dir" | "loop-repo"
@@ -199,7 +200,7 @@ const ROWS: Row[] = [
     verb: "report",
     script: "worker/worker-report.ts",
     legacy: null,
-    usage: "orch worker report --from <터미널> --task-id <Task> --dispatch-id <Dispatch> (--ready <PR> | --body <본문> | --body-file <파일>)",
+    usage: `${readyCommand("<PR>")} | orch worker report (--body <본문> | --body-file <파일>)`,
   },
   {
     group: "worker",

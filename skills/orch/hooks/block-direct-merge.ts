@@ -23,6 +23,7 @@
 //
 // 입력은 stdin 의 hook JSON 이다. 거부할 때만 deny 결정을 stdout 으로 낸다. 읽지 못한 입력은 통과시킨다.
 
+import { readyCommand } from "../scripts/core/verification.ts"
 import { git } from "../scripts/lib/git.ts"
 import { createRoot, repoUsesOrch, resolvePath } from "./lib/worktree-path.ts"
 import { commandCall, directRun, hookInvocation, mask, pieces, stripHeredocs, stripRedirects } from "./shell-text.ts"
@@ -36,7 +37,7 @@ const NOT_MERGING = new Set(["--help", "-h", "--disable-auto"])
 const REASON =
   "orch: 이 저장소의 PR 은 `gh pr merge` 로 직접 머지하지 않는다. CI 와 리뷰 검사, 머지 뒤 마무리를 건너뛴다. " +
   "코디네이터는 `orch queue merge <PR 번호>` 를 Bash 도구의 run_in_background 로 건다. 다른 폴더의 저장소면 `--repo <경로>` 를 붙인다. CI 는 머지 큐가 기다린다. " +
-  "worker 는 머지하지 않고 `orch worker report --ready <PR 번호>` 로 알린다. " +
+  `worker 는 머지하지 않고 \`${readyCommand()}\` 로 알린다. ` +
   "`.orch` 가 없는 다른 저장소의 PR 이면 변수 없이 `cd <경로> && gh pr merge ...` 나 `--repo <owner/repo>` 로 적는다. " +
   "머지 큐가 머지하지 않으면 그 이유를 풀고, 그래도 직접 머지해야 하면 사용자에게 맡긴다."
 

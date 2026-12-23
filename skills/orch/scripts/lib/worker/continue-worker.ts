@@ -39,6 +39,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
+import { readyCommand } from "../../core/verification.ts"
 import { NAMES, orchDir } from "../paths.ts"
 import { failureText, github } from "../github/port.ts"
 import { launchHistory } from "../launch/launch-history.ts"
@@ -113,7 +114,7 @@ export function openPrOf(repo: string, branch: string): { ok: true; pr: OpenPr |
 export function continueNote(pr: number): string {
   return (
     `PR #${pr} 이 아직 열려 있다. 앞서 보낸 worker_done 은 취소한다. 머지될 때까지 이 worker 가 맡는다. ` +
-    `CI 실패, 충돌, 리뷰 스레드를 직접 처리한다. 고쳐 push 한 뒤 머지 전 검사가 통과하면 orch worker report --ready ${pr} 로 알린다. ` +
+    `CI 실패, 충돌, 리뷰 스레드를 직접 처리한다. 고쳐 push 한 뒤 머지 전 검사가 통과하면 ${readyCommand(pr)} 로 알린다. ` +
     "PR 이 MERGED 인 것을 확인한 뒤에만 worker_done 을 다시 보낸다."
   )
 }

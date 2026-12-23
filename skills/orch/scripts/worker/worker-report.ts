@@ -1,6 +1,6 @@
 // worker 가 코디네이터의 행동이 필요한 보고(준비됨, 검증 요청)를 메일로 보낸다. 답을 기다리지 않는다.
 //
-// 사용: worker-report.ts [--from HANDLE] [--task-id ID] [--dispatch-id ID] (--ready PR [--head SHA] [--verification needed|not-needed] [--body TEXT] | --body TEXT | --body-file FILE)
+// 사용: worker-report.ts [--from HANDLE] [--task-id ID] [--dispatch-id ID] (--ready PR --verification needed|not-needed [--head SHA] [--body TEXT] | --body TEXT | --body-file FILE)
 //                       [--subject TEXT]
 // 빠진 터미널과 dispatch 값은 스스로 채운다(fillIds). 준 값은 그대로 쓴다.
 //   --from        없으면 ORCA_TERMINAL_HANDLE 이다.
@@ -18,16 +18,17 @@
 //   지금 폴더 HEAD 와 같으면 그 SHA 다. 다르면 `git worktree list` 에서 headRefName 을 체크아웃한 워크트리의 HEAD 와 비교해 같으면 그 SHA 다.
 //   그래도 다르거나 그런 워크트리가 없으면 보내지 않고 2 로 끝난다. push 하지 않았거나 PR 이 앞서 있다는 뜻이다.
 //   비교한 SHA 들과 `--head <PR head>` 로 직접 넘기는 길을 함께 알린다.
-//   gh 조회가 실패하면 로컬 HEAD 를 쓰고 stderr 에 경고 한 줄을 낸다. --body 를 함께 주면 둘째 줄부터 붙인다(HOLD 이유 같은 덧붙임).
+//   PR 을 조회하지 못하면 선택을 저장할 브랜치를 몰라 보내지 않고 1 로 끝난다. 조회했는데 head 만 알 수 없으면 로컬 HEAD 를 쓰고 stderr 에 경고 한 줄을 낸다. --body 를 함께 주면 둘째 줄부터 붙인다(HOLD 이유 같은 덧붙임).
 //   보내기 전에 PR 의 기준 브랜치(baseRefName)로 plan 스킬의 plan_folders.ts 를 돌린다. 머지 전 검사와 같은 함수(planFolderCandidates)로
 //   기준 브랜치에 없는 계획 폴더를 찾으면 보내지 않고 2 로 끝나며 지울 경로를 한 줄씩 알린다.
 //   계획 폴더를 git exclude 로 숨기지 않는 까닭: 계획 폴더를 건드린 커밋이 PR 을 기능에 잇고(core/feature-link.ts), verify 가 브랜치에서 계획을 읽는다.
 //   검사는 보고할 head 를 체크아웃한 워크트리(지금 폴더 먼저)에서 돌린다. --head 로 준 SHA 를 HEAD 로 둔 워크트리가 없으면 검사하지 않는다.
 //   기준 브랜치를 읽지 못했거나, 그런 워크트리가 없거나, 검사가 돌지 못하면(종료 코드 2) 경고 한 줄을 내고 보낸다. 머지 전 검사가 다시 본다.
-// --verification: 이 PR 에 독립 검증이 필요한지의 선택(설계 docs/features/merge/verify-before-merge/design.md 의 "준비됨 보고"). --ready 와 함께만 받는다.
+// --verification: 이 PR 에 독립 검증이 필요한지의 선택(설계 docs/features/merge/verify-before-merge/design.md 의 "준비됨 보고"). --ready 에 꼭 준다.
+//   없으면 아무것도 읽거나 보내지 않고 2 이며, 받은 인자에 선택만 붙인 두 명령을 낸다.
 //   HEAD 와 계획 폴더를 확인한 뒤, 메시지를 보내기 전에 선택을 저장한다. needed 면 검증도 등록해 통과할 때까지 머지를 막는다.
 //   저장하지 못하면 보내지 않고 1 이다. 저장한 뒤 전송이 실패하면 기록은 남고, 같은 명령을 다시 실행해도 검증이 늘지 않는다.
-//   막힌 검증이 있으면 `VERIFICATION-HOLD` 한 줄로 그 사실과 할 일을 낸다. 옵션이 없으면 검증 기록을 읽지도 쓰지도 않는다.
+//   막힌 검증이 있으면 `VERIFICATION-HOLD` 한 줄로 그 사실과 할 일을 낸다.
 // --subject: 없으면 본문 첫 줄이다.
 // Orca 응답이 진행 메모(passive)면 보내지 못한 것으로 보고 4 로 끝난다. 메일로 갔다는 근거는 응답의 메시지 ID 다.
 // 확인된 메일 뒤 수정 요청의 Draft 를 해제한다. 새 커밋과 같은 요청의 기록이 있어야 해제한다.
@@ -42,16 +43,18 @@ import { join } from "node:path"
 import { legacyHandoffRefusal, legacyHandoffRefusals } from "../lib/cleanup/legacy-handoff.ts"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
+import { orchWord } from "../lib/commands.ts"
 import { realPath } from "../lib/fs.ts"
 import { github } from "../lib/github/port.ts"
 import { allLaunches, readLaunch, type Launch } from "../lib/launch/launched.ts"
 import { failureDetail, orcaBin, orcaJson, withFull } from "../lib/orca.ts"
 import { run } from "../lib/proc.ts"
 import { short } from "../lib/output.ts"
+import { shQuote } from "../lib/py.ts"
 import { prepareFixDraftRelease } from "../lib/board/fix-hold.ts"
 import { workerRows, worktreePaths } from "../lib/worker/workers.ts"
 import { renderHelp } from "../lib/help/format.ts"
-import { REPORT } from "../lib/help/worker.ts"
+import { NEEDED_WHEN, REPORT } from "../lib/help/worker.ts"
 import { withNext } from "../lib/help/next.ts"
 import { oldQueueWarnings } from "../lib/verification/old-queue.ts"
 import { registerChoice } from "../lib/verification/register.ts"
@@ -111,7 +114,8 @@ function resolveReadyHead(pr: string): ReadyHead | { error: string } {
   const base = got.ok ? baseOf(got.data) : null
   const branch = got.ok ? branchOf(got.data) : ""
   if (!got.ok || !SHA.test(remote)) {
-    err("worker-report: PR head 를 읽지 못해 로컬 HEAD 를 쓴다")
+    // 브랜치도 모르면 부르는 쪽이 보내지 않고 거절한다
+    if (branch) err("worker-report: PR head 를 읽지 못해 로컬 HEAD 를 쓴다")
     return { head: local, base, branch }
   }
   if (remote === local) return { head: remote, base, branch }
@@ -128,23 +132,34 @@ function resolveReadyHead(pr: string): ReadyHead | { error: string } {
   return { error: `worker-report: PR #${pr} 의 head ${remote} 와 ${branch} 워크트리(${tree})의 ${seen} 가 다르다. push 하지 않았거나 PR 이 앞서 있다. 그 SHA 가 보고할 커밋이면 ${direct}` }
 }
 
-// --head 를 직접 줬을 때 계획 폴더 검사에 쓸 PR 의 기준 브랜치. 못 읽으면 null 이다. 검증 선택을 저장할 때는 head 브랜치도 함께 읽는다
-function readyRefs(pr: string, withBranch: boolean): { base: string | null; branch: string } {
-  const got = github().pulls.viewJson(pr, withBranch ? "baseRefName,headRefName" : "baseRefName", { cache: false })
+// --head 를 직접 줬을 때 계획 폴더 검사에 쓸 PR 의 기준 브랜치와 검증 선택을 저장할 head 브랜치. 못 읽으면 null 과 빈 글이다
+function readyRefs(pr: string): { base: string | null; branch: string } {
+  const got = github().pulls.viewJson(pr, "baseRefName,headRefName", { cache: false })
   return got.ok ? { base: baseOf(got.value as PrRefs), branch: branchOf(got.value as PrRefs) } : { base: null, branch: "" }
 }
 
 const CHOICES = ["needed", "not-needed"] as const
 type Choice = (typeof CHOICES)[number]
 
+// 선택 없는 준비됨의 거절. 받은 인자를 그대로 옮긴 두 명령을 내어 하나를 골라 바로 실행하게 한다
+function choiceMissing(pr: string, argv: string[]): string {
+  const command = (choice: Choice): string => `\`${[orchWord(), "worker", "report", ...argv.map(shQuote), "--verification", choice].join(" ")}\``
+  return withNext(
+    `worker-report: PR #${pr} 에 독립 검증이 필요한지 고르지 않아 준비됨을 보내지 않았다. ${NEEDED_WHEN}`,
+    `둘 가운데 하나를 실행한다.\n  필요하다: ${command("needed")}\n  필요 없다: ${command("not-needed")}`,
+  )
+}
+
+const notSaved = (why: string): string =>
+  withNext(`worker-report: 독립 검증 선택을 저장하지 못해 준비됨을 보내지 않았다: ${why}`, "원인을 확인하고 같은 명령을 다시 실행한다. 풀리지 않으면 orch worker ask 로 알린다")
+
 // 선택을 저장하고, 막힌 검증이 있으면 알린다. 저장하지 못하면 이유를 내고 false 다
 function saveChoice(pr: number, branch: string, choice: Choice, dispatch: string): boolean {
   try {
-    if (!branch) throw new Error(`PR ${pr} 의 브랜치를 읽지 못했다`)
     const hold = verificationHold(registerChoice(process.cwd(), { branch, pr }, choice, dispatch), pr)
     if (hold) process.stdout.write(`${withNext(`VERIFICATION-HOLD #${pr} ${hold.text}. 통과할 때까지 머지되지 않는다`, `메인 코디네이터가 이어서 한다. ${hold.next}`)}\n`)
   } catch (e) {
-    err(withNext(`worker-report: 독립 검증 선택을 저장하지 못해 준비됨을 보내지 않았다: ${(e as Error).message}`, "원인을 확인하고 같은 명령을 다시 실행한다. 풀리지 않으면 orch worker ask 로 알린다"))
+    err(notSaved((e as Error).message))
     return false
   }
   try {
@@ -328,6 +343,14 @@ export function main(argv: string[]): number {
     err(`${USAGE}\nworker-report: ${choice ? "--verification 은 --ready 와 함께 준다" : `--verification 은 ${CHOICES.join(" 이나 ")} 다: ${values.verification}`}`)
     return 2
   }
+  if (values.ready !== undefined && !/^[1-9][0-9]*$/.test(values.ready)) {
+    err(`worker-report: --ready 는 PR 번호다: ${values.ready}`)
+    return 2
+  }
+  if (values.ready !== undefined && !choice) {
+    err(choiceMissing(values.ready, argv))
+    return 2
+  }
   const resolved = fillIds({ from: values.from, task: values["task-id"], dispatch: values["dispatch-id"] })
   if ("error" in resolved) {
     err(`${USAGE}\n${resolved.error.join("\n")}`)
@@ -363,10 +386,6 @@ export function main(argv: string[]): number {
   }
   let releaseDraft: (() => string | undefined) | undefined
   if (values.ready !== undefined) {
-    if (!/^[1-9][0-9]*$/.test(values.ready)) {
-      err(`worker-report: --ready 는 PR 번호다: ${values.ready}`)
-      return 2
-    }
     let head = values.head
     let base: string | null = null
     let branch = ""
@@ -378,11 +397,15 @@ export function main(argv: string[]): number {
       }
       ;({ head, base, branch } = resolved)
     } else if (SHA.test(head)) {
-      ;({ base, branch } = readyRefs(values.ready, choice !== undefined))
+      ;({ base, branch } = readyRefs(values.ready))
     }
     if (!SHA.test(head)) {
       err(`worker-report: head 는 40자리 SHA 다: ${head}`)
       return 2
+    }
+    if (!branch) {
+      err(notSaved(`PR ${values.ready} 의 브랜치를 읽지 못했다`))
+      return 1
     }
     const readyHead = head.toLowerCase()
     const refusal = planRefusal(values.ready, base, readyHead)
@@ -396,7 +419,7 @@ export function main(argv: string[]): number {
       err(`worker-report: 수정 요청 Draft 를 확인하지 못했다: ${(e as Error).message}`)
       return 1
     }
-    if (choice && !saveChoice(Number(values.ready), branch, choice, ids.dispatch)) return 1
+    if (!saveChoice(Number(values.ready), branch, choice as Choice, ids.dispatch)) return 1
     body = [`준비됨 #${values.ready}, head ${readyHead}`, body].filter(Boolean).join("\n")
   } else if (values.head !== undefined) {
     err(`${USAGE}\nworker-report: --head 는 --ready 와 함께 준다`)

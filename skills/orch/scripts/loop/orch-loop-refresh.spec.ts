@@ -442,7 +442,7 @@ describe("worker 판단", () => {
     assert.deepEqual([calls[0].to, calls[0].run], ["dispatch:d1", "r"])
     assert.equal(
       calls[0].body,
-      `PR #7 이 base main(${base.slice(0, 8)}) 에 뒤처졌다. 양쪽이 바꾼 worker 판단 파일: contracts/version.txt. origin/main 를 합쳐 검증하고 한 번 push 한다. 머지 전 검사가 통과하면 orch worker report --ready 7 로 알린다.`,
+      `PR #7 이 base main(${base.slice(0, 8)}) 에 뒤처졌다. 양쪽이 바꾼 worker 판단 파일: contracts/version.txt. origin/main 를 합쳐 검증하고 한 번 push 한다. 머지 전 검사가 통과하면 orch worker report --ready 7 --verification <needed 또는 not-needed> 로 알린다.`,
     )
     assert.match(output, /^REFRESH-WORKER #7 d1 에 합치기를 보냈다: /m)
     assert.match(output, /^REFRESH-ORPHAN #8 워크트리 없음: 양쪽이 바꾼 worker 판단 파일: contracts\/version\.txt$/m)

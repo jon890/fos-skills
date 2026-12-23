@@ -37,6 +37,7 @@
 //     오류 이유는 `; ` 로 이어 errors 의 refresh 에 둔다(errors.ts 머리 주석의 「오류 줄 억제」)
 
 import { isPublicBranch } from "../../core/knowledge-public.ts"
+import { readyCommand } from "../../core/verification.ts"
 import { requestBaseMerge } from "../../lib/records/knowledge-public-store.ts"
 import { SEND_MS } from "../../lib/pr/conflicts.ts"
 import type { Found } from "../../lib/pr/conflicts.ts"
@@ -205,7 +206,7 @@ async function tellRefresh(ctx: Context, pr: OwnPr, base: string, baseSha: strin
   const dispatch = String(row.dispatchId)
   const body =
     `PR #${pr.number} 이 base ${base}(${baseSha.slice(0, 8)}) 에 뒤처졌다. ${reason}. ` +
-    `origin/${base} 를 합쳐 검증하고 한 번 push 한다. 머지 전 검사가 통과하면 orch worker report --ready ${pr.number} 로 알린다.`
+    `origin/${base} 를 합쳐 검증하고 한 번 push 한다. 머지 전 검사가 통과하면 ${readyCommand(pr.number)} 로 알린다.`
   const args = ["--dispatch", dispatch, "--body", body, "--no-reply"]
   if (owner.found?.run) args.push("--run", owner.found.run)
   const sent = await sendToWorker(args, { cwd: ctx.repo, timeoutMs: SEND_MS })

@@ -1,6 +1,6 @@
 // 「머지해도 되나」 의 조건 표와 판단(설계 docs/features/merge/merge-readiness/technical-design.md, ADR-037).
 // 머지 전 검사(orch queue gate), 머지 큐, 루프 자동 머지는 lib/pr/merge-readiness.ts 의 checkReadiness 로 이 판단을 부르고 범위(light, full)만 고른다.
-// 루프만 보는 조건(이미 건 HEAD, 리뷰 설정 없음)은 ask.auto 가 있을 때만 켜진다.
+// 루프만 보는 조건(독립 검증 선택, 이미 건 HEAD, 리뷰 설정 없음)은 ask.auto 가 있을 때만 켜진다.
 // 조건을 더하거나 빼거나 순서를 바꾸는 일은 아래 CONDITIONS 표에서만 한다. 값은 읽지 않는다(ADR-028). 값을 읽는 일은 lib 가 한다.
 //
 // 판단은 snapshot(PR 하나에 대해 읽은 값의 묶음)을 받아 이유 목록을 낸다. 판단에 필요한 값이 snapshot 에 없으면 그 이름을 need 로 돌려주고,
@@ -19,14 +19,29 @@ import type { RequiredRule } from "./config-keys.ts"
 import { integrationCandidates, integrationNeeds, integrationProblems } from "./integration-evidence.ts"
 import type { IntegrationRule } from "./integration-evidence.ts"
 import { reviewCheckPassed } from "./review-checks.ts"
-import { VERIFICATION_COMMANDS, verificationHold, verifiedCommit } from "./verification.ts"
+import { CHOICE_MISSING, hasChoice, VERIFICATION_COMMANDS, verificationHold, verifiedCommit } from "./verification.ts"
 import type { VerificationEvent } from "./verification.ts"
 import { prIssueProblems } from "./issue-text.ts"
 import { botReviewAssigned, timelineCommit } from "./review-timeline.ts"
 import type { TimelineItem } from "./review-timeline.ts"
 
 // 조건의 종류. 호출부는 이 값으로 only, skip 을 고르고 머지 큐는 이유의 종류로 보류 방식을 고른다
-export type ConditionKind = "draft" | "ci" | "attempted" | "threads" | "conflict" | "review" | "evidence" | "migration" | "private" | "plan" | "issue" | "public" | "verification" | "local"
+export type ConditionKind =
+  | "draft"
+  | "ci"
+  | "attempted"
+  | "threads"
+  | "conflict"
+  | "review"
+  | "evidence"
+  | "migration"
+  | "private"
+  | "plan"
+  | "issue"
+  | "public"
+  | "verification"
+  | "verification-choice"
+  | "local"
 // 이유의 종류. 조건의 종류에 mergeable(충돌 판정 불가), lookup(조회 실패), head(판단 중 HEAD 변경)를 더한다
 export type ReasonKind = ConditionKind | "mergeable" | "lookup" | "head"
 // ready 는 「준비됨을 알려도 되나」, merge 는 「지금 머지해도 되나」 단계다. merge 단계에서 막는 조건은 ready 단계 조건을 모두 포함한다
@@ -336,7 +351,7 @@ export function localAckLine(pr: string | number, allowed: LocalAllowance): stri
   return `LOCAL-WORK-ACK #${pr} ${allowed.state} ${allowed.reason}`
 }
 
-// 조건 표. 순서와 문구는 설계의 「조건 표」 와 같다. 루프만 보는 두 조건은 머지 전 검사와 머지 큐가 쓰지 않아 출력 순서를 끝에 둔다
+// 조건 표. 순서와 문구는 설계의 「조건 표」 와 같다. 루프만 보는 조건은 머지 전 검사와 머지 큐가 쓰지 않아 출력 순서를 끝에 둔다
 export const CONDITIONS: readonly Condition[] = [
   {
     id: "draft",
@@ -414,13 +429,32 @@ export const CONDITIONS: readonly Condition[] = [
     },
   },
   {
+    // 자동 머지는 worker 가 독립 검증이 필요한지 고른 뒤에만 건다. 준비됨 보고 전에 다른 조건이 먼저 맞아 머지되는 일을 막는다.
+    // 자동 머지 대상은 지시서의 브랜치와 같은 PR 뿐이라 worker 의 PR 인지 따로 보지 않는다. 직접 건 큐와 봇 PR 의 큐는 이 조건을 묻지 않는다.
+    // 기록을 읽지 못한 이유는 앞의 verification 조건이 낸다
+    id: "verification-choice",
+    kind: "verification-choice",
+    stage: "merge",
+    scope: "light",
+    evaluate: 4,
+    output: 19,
+    active: (ctx) => ctx.ask.auto !== undefined,
+    needs: () => ["verification"],
+    tolerates: ["verification"],
+    judge(ctx) {
+      const record = ctx.facts.verification as Fact<Facts["verification"]>
+      if (!record.ok || hasChoice(record.value, ctx.pr.number)) return {}
+      return { reasons: [reason(this, "verification-choice", CHOICE_MISSING, "verification-choice", CHOICE_MISSING)] }
+    },
+  },
+  {
     // 이 PC 의 워크트리에서 아직 고치는 중인 PR 은 머지하지 않는다. 준비됨을 알린 뒤에 다시 고치기 시작한 변경이 빠진 채 머지되는 일을 막는다.
     // 이미 건 HEAD(attempted)보다 먼저 본다. 그 이유에 가려지면 루프가 로컬 변경이 남았는지 알 수 없다
     id: "local-work",
     kind: "local",
     stage: "ready",
     scope: "light",
-    evaluate: 4,
+    evaluate: 5,
     output: 18,
     needs: () => ["localWork"],
     judge(ctx) {
@@ -437,7 +471,7 @@ export const CONDITIONS: readonly Condition[] = [
     kind: "attempted",
     stage: "merge",
     scope: "light",
-    evaluate: 5,
+    evaluate: 6,
     output: 12,
     active: (ctx) => ctx.ask.auto !== undefined,
     needs: () => [],
@@ -456,7 +490,7 @@ export const CONDITIONS: readonly Condition[] = [
     kind: "review",
     stage: "merge",
     scope: "light",
-    evaluate: 6,
+    evaluate: 7,
     output: 13,
     active: (ctx) => ctx.ask.auto !== undefined && ctx.policy.review === null,
     needs: () => [],
@@ -470,7 +504,7 @@ export const CONDITIONS: readonly Condition[] = [
     kind: "threads",
     stage: "ready",
     scope: "light",
-    evaluate: 7,
+    evaluate: 8,
     output: 3,
     needs: () => ["threads"],
     judge(ctx) {

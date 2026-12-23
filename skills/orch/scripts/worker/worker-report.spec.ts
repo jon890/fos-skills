@@ -19,6 +19,7 @@ import { verificationState } from "../core/verification.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { withGitHub } from "../lib/github/port.ts"
+import { shSplit } from "../lib/py.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { main } from "./worker-report.ts"
 
@@ -106,8 +107,14 @@ async function invoke(args: string[], out = SENT, rc = 0, cwd?: string, given: N
   return { status: done.code, stdout: done.stdout, stderr: done.stderr, log, ghLog }
 }
 
+const IDS = ["--from", "term_w", "--task-id", "task_1", "--dispatch-id", "ctx_1"]
+
+// 준비됨에는 독립 검증 선택이 꼭 있어야 한다. 선택을 보지 않는 테스트는 not-needed 와 열린 feat/x PR 로 채운다
 async function report(args: string[], out = SENT, rc = 0, cwd?: string, extra: NodeJS.ProcessEnv = {}) {
-  return await invoke(["--from", "term_w", "--task-id", "task_1", "--dispatch-id", "ctx_1", ...args], out, rc, cwd, extra)
+  const ready = args.includes("--ready")
+  const chosen = ready && !args.includes("--verification") ? [...args, "--verification", "not-needed"] : args
+  const facts = JSON.stringify({ headRefName: "feat/x", state: "OPEN", ...JSON.parse(extra.PR_FACTS ?? "{}") })
+  return await invoke([...IDS, ...chosen], out, rc, cwd, ready ? { ...extra, PR_FACTS: facts } : extra)
 }
 
 function gitIn(dir: string, gitArgs: string[]): string {
@@ -198,8 +205,9 @@ describe("worker-report", () => {
     assert.match(r.log, /\[--type\]\[merge_ready\]/)
     assert.match(r.log, new RegExp(`\\[--body\\]\\[준비됨 #42, head ${SHA}\\]`))
     assert.match(r.log, /\[--task-id\]\[task_1\]\[--dispatch-id\]\[ctx_1\]/)
-    // --head 를 주면 head 는 묻지 않고 계획 폴더 검사에 쓸 기준 브랜치만 읽는다
-    assert.equal(r.ghLog, 'pulls.viewJson 42 baseRefName {"cache":false}\n')
+    // --head 를 주면 head 는 묻지 않고 계획 폴더 검사에 쓸 기준 브랜치와 선택을 적을 브랜치만 읽는다
+    assert.match(r.ghLog, /^pulls\.viewJson 42 baseRefName,headRefName /)
+    assert.doesNotMatch(r.ghLog, /headRefOid/)
   })
 
   test("--head 가 없으면 PR head 가 로컬 HEAD 와 같을 때 그 SHA 로 보낸다", async () => {
@@ -213,7 +221,7 @@ describe("worker-report", () => {
   test("PR head 와 로컬 HEAD 가 다르고 PR 브랜치 이름도 없으면 보내지 않고 두 SHA 와 --head 안내와 함께 2 다", async () => {
     const repo = commitRepo()
     const remote = "a".repeat(40)
-    const r = await report(["--ready", "42"], SENT, 0, repo.dir, { PR_FACTS: JSON.stringify({ headRefOid: remote }) })
+    const r = await report(["--ready", "42"], SENT, 0, repo.dir, { PR_FACTS: JSON.stringify({ headRefOid: remote, headRefName: "" }) })
     assert.equal(r.status, 2, r.stderr)
     assert.equal(r.log, "")
     assert.match(r.stderr, new RegExp(`PR #42 의 head ${remote} 와 로컬 HEAD ${repo.sha} 가 다르고 PR 의 브랜치 이름을 읽지 못했다`))
@@ -253,14 +261,13 @@ describe("worker-report", () => {
     assert.match(r.stderr, new RegExp(`--head ${remote} 로 직접 넘길 수 있다`))
   })
 
-  test("PR head 조회가 실패하면 로컬 HEAD 로 보내고 경고 한 줄을 낸다", async () => {
+  test("PR 조회가 실패하면 선택을 적을 브랜치를 몰라 보내지 않고, head 만 읽지 못하면 경고하고 로컬 HEAD 로 보낸다", async () => {
     const repo = commitRepo()
     const failed = await report(["--ready", "42"], SENT, 0, repo.dir, { VIEW_FAILS: "1" })
-    assert.equal(failed.status, 0, failed.stderr)
-    assert.match(failed.stderr, /worker-report: PR head 를 읽지 못해 로컬 HEAD 를 쓴다/)
-    assert.match(failed.stderr, /기준 브랜치를 읽지 못해 계획 폴더를 확인하지 않고 보낸다/)
-    assert.equal(failed.stderr.trim().split("\n").length, 2)
-    assert.match(failed.log, new RegExp(`\\[--body\\]\\[준비됨 #42, head ${repo.sha}\\]`))
+    assert.equal(failed.status, 1, failed.stderr)
+    assert.match(failed.stderr, /PR 42 의 브랜치를 읽지 못했다/)
+    assert.doesNotMatch(failed.stderr, /로컬 HEAD 를 쓴다|확인하지 않고 보낸다/)
+    assert.equal(failed.log, "")
 
     const bad = await report(["--ready", "7"], SENT, 0, repo.dir, { PR_FACTS: '{"headRefOid":"abc"}' })
     assert.equal(bad.status, 0, bad.stderr)
@@ -391,10 +398,25 @@ describe("worker-report", () => {
       assert.equal(broken.log + unread.log, "")
     })
 
-    test("옵션이 없으면 기록을 만들지 않고 전처럼 보낸다", async () => {
-      const r = await report(["--ready", "42", "--head", SHA], SENT, 0, undefined, FACTS)
-      assert.equal(r.status, 0, r.stderr)
-      assert.deepEqual(events(), [])
+    test("고르지 않으면 아무것도 읽거나 보내지 않고 2 로 거절하며, 출력의 두 명령은 그대로 실행하면 보고된다", async () => {
+      const body = "HOLD: 리뷰 '대기' $HOME | 확인"
+      const refused = await invoke([...IDS, "--ready", "42", "--head", SHA, "--body", body], SENT, 0, undefined, FACTS)
+      assert.deepEqual([refused.status, refused.log, refused.ghLog, events()], [2, "", "", []])
+      const commands = [...refused.stderr.matchAll(/^ {2}필요.*?: `(.*)`$/gm)].map((found) => shSplit(found[1]))
+      assert.deepEqual(
+        commands.map((command) => command.at(-1)),
+        ["needed", "not-needed"],
+      )
+      for (const [command, expected] of [
+        [commands[1], ["choice"]],
+        [commands[0], ["choice", "choice", "request"]],
+      ] as const) {
+        const args = command.slice(command.indexOf("report") + 1)
+        const sent = await invoke(args, SENT, 0, undefined, FACTS)
+        assert.equal(sent.status, 0, sent.stderr)
+        assert.ok(sent.log.includes(`[준비됨 #42, head ${SHA}\n${body}]`), sent.log)
+        assert.deepEqual(kinds(), expected)
+      }
     })
 
     test("모르는 값이거나 --ready 가 없으면 보내지 않고 2 다", async () => {
