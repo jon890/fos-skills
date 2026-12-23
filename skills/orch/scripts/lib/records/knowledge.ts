@@ -651,11 +651,11 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     // 보내지 못한 채 승인만 쓰인 카드는 다시 승인받을 수 없다. 그 후보는 다음 순번의 새 카드에 담는다.
     // 승인됐어도 보낼 후보가 남지 않은 카드(직접 처리했거나 모두 뺐다)는 끝난 묶음이다. 보내라고 안내하면 보낼 후보가 없어 실패한다
     const finished = (key: string, day: KnowledgeDay): Record<string, number> | null => {
-      const card = latest(approvals, bundleCardId(repo, key))
-      // 저장소 문서 후보뿐인 카드는 승인 확인이 승인을 쓴다(board/board-approval.ts)
-      if (!card || (card.state !== "used" && stateReason(card) !== null)) return null
-      const candidates = day.bindings?.[card.version]?.snapshot.candidates ?? day.candidates
-      return sendCandidates(dir, { ...day, candidates }).length ? null : candidates
+      const candidates = approvedCounts(repo, approvals, key, day)
+      if (candidates === null || sendCandidates(dir, { candidates }).length) return null
+      // 채팅으로 승인한 뒤 다시 묶은 카드에 승인받지 않은 것이 있으면 그 카드로 마저 승인받는다
+      const chatOnly = day.approved === null && cardCounts(repo, approvals, key, day) === null
+      return chatOnly && Object.entries(day.candidates).some(([id, count]) => count > (candidates[id] ?? 0)) ? null : candidates
     }
     const spent = (key: string, day: KnowledgeDay) => latest(approvals, bundleCardId(repo, key))?.state === "used" || finished(key, day) !== null
     const pending = explicit
@@ -679,7 +679,8 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
         for (const [id, count] of Object.entries(finished(key, day) ?? {})) {
           blocked.add(id)
           const c = byId.get(id)
-          if (c?.status === "후보") byId.set(id, splitExtra(dir, c, count))
+          // 같은 후보를 뒤 묶음에서 사실을 더해 다시 승인받았으면 많은 쪽을 쓴다
+          if (c?.status === "후보") byId.set(id, splitExtra(dir, c, approvedDocCount(repo, id) ?? count))
         }
       }
       for (const c of scan(dir).candidates) {
@@ -917,18 +918,32 @@ function selfBodyFile(repo: string, date: string): string {
   return join(previewDir(repo, date), "self.md")
 }
 
+// 카드로 승인받은 후보마다 사실 수. 저장소 문서 후보뿐인 카드는 승인 확인이 승인을 쓰므로(board/board-approval.ts) 쓴 카드도 센다
+function cardCounts(repo: string, approvals: ReturnType<typeof readApprovals>, key: string, day: KnowledgeDay): Record<string, number> | null {
+  const card = latest(approvals, bundleCardId(repo, key))
+  if (!card || (card.state !== "used" && stateReason(card) !== null)) return null
+  return day.bindings?.[card.version]?.snapshot.candidates ?? day.candidates
+}
+
+function mostCounts(a: Record<string, number>, b: Record<string, number>): Record<string, number> {
+  const merged = { ...a }
+  for (const [id, count] of Object.entries(b)) merged[id] = Math.max(merged[id] ?? 0, count)
+  return merged
+}
+
+// 이 묶음에서 승인받은 후보마다 사실 수. 채팅으로 승인하고 직접 처리한 뒤 새 카드를 승인받았으면 둘을 합친다. 승인이 없으면 null 이다
+function approvedCounts(repo: string, approvals: ReturnType<typeof readApprovals>, key: string, day: KnowledgeDay): Record<string, number> | null {
+  if (day.approved !== null) return day.candidates
+  const card = cardCounts(repo, approvals, key, day)
+  return day.selfApproved && card ? mostCounts(day.selfApproved, card) : (day.selfApproved ?? card)
+}
+
 // 승인받은 카드에 보였던 저장소 문서 후보의 사실 수. 그 뒤 더해진 사실까지 함께 닫지 않게 한다. 승인받은 카드가 없거나 기록을 읽지 못하면 null 이다.
 // 보낸 묶음은 채팅 승인으로 카드가 cancelled 가 됐거나 승인 기록이 정리됐어도 day.approved 로 안다. 저장소 문서 후보만 든 카드는 보낸 기록이 없어 승인 기록이 정리되면 모른다
 function approvedDocCount(repo: string, id: string): number | null {
   try {
     const approvals = readApprovals(repo)
-    const counts = Object.entries(readKnowledgeState(repo).days).flatMap(([key, day]) => {
-      if (day.approved !== null) return day.candidates[id] ?? []
-      if (day.selfApproved) return day.selfApproved[id] ?? []
-      const card = latest(approvals, bundleCardId(repo, key))
-      if (!card || (card.state !== "used" && stateReason(card) !== null)) return []
-      return (day.bindings?.[card.version]?.snapshot.candidates ?? day.candidates)[id] ?? []
-    })
+    const counts = Object.entries(readKnowledgeState(repo).days).flatMap(([key, day]) => approvedCounts(repo, approvals, key, day)?.[id] ?? [])
     return counts.length ? Math.max(...counts) : null
   } catch {
     return null
@@ -981,7 +996,8 @@ function payloadCandidate(c: Candidate): PayloadCandidate {
   return { id: c.id, layer: (c.values["층"] ?? "").trim(), topic: c.values["주제"] ?? "", kind: c.values["종류"] ?? "", fix: kindOf(c) === "기존 쪽 고침" ? (c.values["고칠 쪽"] ?? "") : "", facts }
 }
 
-function prepareSelfBody(repo: string, date: string, chat: boolean, out: (line: string) => void): number {
+// approved 는 승인 범위(approvalScope)의 후보다. 묶음을 다시 만들었어도 승인받은 카드에 보인 것만 처리하게 한다
+function prepareSelfBody(repo: string, date: string, chat: boolean, approved: Record<string, number> | null, out: (line: string) => void): number {
   return underLock(repo, (dir) => {
     const state = readKnowledgeState(repo)
     const day = state.days[date]
@@ -989,8 +1005,9 @@ function prepareSelfBody(repo: string, date: string, chat: boolean, out: (line: 
       out(`KNOWLEDGE-ALREADY-SENT R${day.delivery.number}`)
       return 0
     }
-    const list = day ? sendCandidates(dir, day) : []
-    if (!list.length) {
+    const candidates = approved ?? day?.candidates ?? {}
+    const list = sendCandidates(dir, { candidates })
+    if (!day || !list.length) {
       out(NO_SEND_CANDIDATES)
       return 1
     }
@@ -1005,7 +1022,7 @@ function prepareSelfBody(repo: string, date: string, chat: boolean, out: (line: 
       ),
     )
     if (chat) {
-      day.selfApproved = day.candidates
+      day.selfApproved = mostCounts(day.selfApproved ?? {}, candidates)
       writeState(repo, state)
     }
     out(`KNOWLEDGE-SELF ${file}`)
@@ -1170,7 +1187,10 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
       main = received.main
     }
     if (main.terminal !== "loop") clearOpenedMain(dir, main.terminal, warn, true)
-    if (mode !== "public" && (main.run === opts.run || main.run === before.run)) return prepareSelfBody(repo, key, opts.chat === true, out)
+    if (mode !== "public" && (main.run === opts.run || main.run === before.run)) {
+      if (opts.chat && typeof scope === "string") return reject(scope)
+      return prepareSelfBody(repo, key, opts.chat === true, scope && typeof scope !== "string" ? scope.candidates : null, out)
+    }
   }
   if (!before.approved && !opts.chat && opts.version === undefined) {
     warn("--version 이나 --chat 을 준다")
