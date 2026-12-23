@@ -185,7 +185,8 @@ export function setStatus(repo: string, id: string, next: "뺌" | "넘김", note
     if (c.status === null) return { ok: false, reason: `${id} 의 상태를 모른다: ${c.values["상태"] ?? ""}` }
     const count = c.status === "후보" && kindOf(c) !== "저장소 문서" ? selfFactCount(repo, c) : null
     if (count === null && !canSet(c, next)) return { ok: false, reason: `${id} 는 ${c.values["상태"]} 에서 ${next} 로 바꿀 수 없다` }
-    if (count !== null) c = splitExtra(dir, c, count)
+    const shown = count ?? (c.status === "후보" && kindOf(c) === "저장소 문서" ? approvedDocCount(repo, c.id) : null)
+    if (shown !== null) c = splitExtra(dir, c, shown)
     const value = `${next}: ${note}`
     save(join(dir, `${c.id}.md`), `${withField(c.lines, c, "상태", value).join("\n")}`)
     const criteria = next === "뺌" ? recordRepeatedDrop(repo, dir, note) : undefined
@@ -648,11 +649,11 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     const sending = (key: string, day: KnowledgeDay) => started(day) || usedBundleBinding(day, latest(approvals, bundleCardId(repo, key))) !== null
     // 보내지 못한 채 승인만 쓰인 카드는 다시 승인받을 수 없다. 그 후보는 다음 순번의 새 카드에 담는다.
     // 승인됐어도 보낼 후보가 남지 않은 카드(직접 처리했거나 모두 뺐다)는 끝난 묶음이다. 보내라고 안내하면 보낼 후보가 없어 실패한다
-    const finished = (key: string, day: KnowledgeDay): string[] | null => {
+    const finished = (key: string, day: KnowledgeDay): Record<string, number> | null => {
       const card = latest(approvals, bundleCardId(repo, key))
       if (!card || stateReason(card) !== null) return null
       const candidates = day.bindings?.[card.version]?.snapshot.candidates ?? day.candidates
-      return sendCandidates(dir, { ...day, candidates }).length ? null : Object.keys(candidates)
+      return sendCandidates(dir, { ...day, candidates }).length ? null : candidates
     }
     const spent = (key: string, day: KnowledgeDay) => latest(approvals, bundleCardId(repo, key))?.state === "used" || finished(key, day) !== null
     const pending = explicit
@@ -669,8 +670,22 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
     if (stateReason(card) === null || card?.state === "used") return explicit && card ? { approved: card } : "bundled"
     if (!explicit && !opts.rebuild && card) return "bundled"
     const blocked = reservedCandidates(repo, state, date, new Map(all.map((c) => [c.id, c.status ?? ""])), approvals)
-    // 끝난 묶음에 남은 저장소 문서 후보는 이미 승인받았고 이 저장소가 고치는 중이다. 같은 날 다시 승인을 묻지 않는다
-    if (explicit) for (const [key, day] of days) for (const id of finished(key, day) ?? []) blocked.add(id)
+    // 끝난 묶음에 남은 저장소 문서 후보는 이미 승인받았고 이 저장소가 고치는 중이다. 같은 날 다시 승인을 묻지 않는다.
+    // 묶은 뒤 더해진 사실은 승인받지 않았으므로 새 후보로 떼어 다음 순번에 묶는다
+    if (explicit) {
+      for (const [key, day] of days) {
+        for (const [id, count] of Object.entries(finished(key, day) ?? {})) {
+          blocked.add(id)
+          const c = byId.get(id)
+          if (c?.status === "후보") byId.set(id, splitExtra(dir, c, count))
+        }
+      }
+      for (const c of scan(dir).candidates) {
+        if (byId.has(c.id)) continue
+        all.push(c)
+        byId.set(c.id, c)
+      }
+    }
     const still = all.filter((c) => c.status === "후보" && kindOf(c) !== null && !blocked.has(c.id))
     // 오래된 공개 문서의 다시 확인 고침. 다른 층 후보와 한 묶음이 되면 보낼 수 없으므로(MIXED_LAYERS) 그런 날은 만들지 않는다
     const mixed = still.some((c) => (c.values["층"] ?? "").trim() !== PUBLIC_LAYER)
@@ -909,6 +924,21 @@ function sendCandidates(dir: string, day: KnowledgeDay): Array<{ candidate: Cand
 
 function selfBodyFile(repo: string, date: string): string {
   return join(previewDir(repo, date), "self.md")
+}
+
+// 승인받은 카드에 보였던 저장소 문서 후보의 사실 수. 그 뒤 더해진 사실까지 함께 닫지 않게 한다. 승인받은 카드가 없거나 기록을 읽지 못하면 null 이다
+function approvedDocCount(repo: string, id: string): number | null {
+  try {
+    const approvals = readApprovals(repo)
+    const counts = Object.entries(readKnowledgeState(repo).days).flatMap(([key, day]) => {
+      const card = latest(approvals, bundleCardId(repo, key))
+      if (!card || (card.state !== "used" && stateReason(card) !== null)) return []
+      return (day.bindings?.[card.version]?.snapshot.candidates ?? day.candidates)[id] ?? []
+    })
+    return counts.length ? Math.max(...counts) : null
+  } catch {
+    return null
+  }
 }
 
 // 직접 처리 결과를 적을 때 본문에 포함됐던 사실만 닫을 수 있게 한다.
