@@ -7,7 +7,7 @@ import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { machineDir } from "../machine/machine.ts"
 
 const fileOf = () => join(machineDir(), "worker-limited.json")
-// dispatches 는 그 제공자로 한도에 걸린 것을 orch 가 본 dispatch 다. 이 기록이 있는 동안 그 dispatch 의 Orca 멈춤 경보는 질문이 아니다(lib/coordinator/questions.ts)
+// dispatches 는 그 제공자로 한도에 걸린 것을 orch 가 본 dispatch 다. 한도를 본 때(at)부터 24시간 동안 그 dispatch 의 Orca 멈춤 경보는 질문이 아니다(lib/coordinator/questions.ts)
 // until 은 그 dispatch 의 Orca 경보가 알린 초기화 시각이다. 그때까지 확인 알림을 미룬다. 저절로 풀지는 않는다
 type Check = { run: string; provider: string; at: number; until?: number; checkedAt?: number; claim?: { id: string; at: number }; dispatches?: string[] }
 type Limited = { at: number; checks?: Record<string, Check> }
@@ -40,7 +40,9 @@ export function recordWorkerLimited(at: number, event?: { run: string; provider:
       const before = checks[key]
       // 같은 제공자에 다른 dispatch 가 걸려도 앞서 걸린 dispatch 를 잃지 않는다
       const dispatches = [...new Set([...(before?.dispatches ?? []), ...(event.dispatch ? [event.dispatch] : [])])]
-      if (!before || before.at < at) checks[key] = { run: event.run, provider: event.provider, at }
+      // 같은 dispatch 를 다시 기록할 때는 아직 오지 않은 초기화 시각을 남긴다. 다른 dispatch 의 새 한도는 창이 다를 수 있어 남기지 않는다
+      const until = before?.until !== undefined && before.until > at && event.dispatch && before.dispatches?.includes(event.dispatch) ? { until: before.until } : {}
+      if (!before || before.at < at) checks[key] = { run: event.run, provider: event.provider, at, ...until }
       if (dispatches.length) checks[key] = { ...checks[key], dispatches }
     }
     if (!event && (previous?.at ?? -Infinity) >= at) return
