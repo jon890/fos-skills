@@ -15,9 +15,14 @@
 //     4. 넘치면 맨 앞만, raisedAt 에서 HEAVY_RAISE_SEC(기본 120초)가 지났고 잡힌 무게에 내 무게를 더해 안전 상한 이하일 때 capacity 를 올려 잡는다
 //     5. exclusive 는 잡힌 것이 없고 앞에 기다림이 없을 때만, 무게를 안전 상한으로 세어 3 이나 4 를 따른다
 //     6. 맨 앞에서 맥 상태(까닭 cpu)로만 HEAVY_STATE_WAIT(기본 1800초)를 기다렸으면 2 를 건너뛴다. 까닭이 memory 면 계속 기다린다
-//        잡힌 것이 하나도 없으면 까닭이 cpu 일 때 맨 앞은 2 와 4 의 간격을 기다리지 않고 바로 잡고, capacity 를 그 무게로 다시 쓴다. "heavy-slot: 도는 검사가 없어 CPU 가 바빠도 시작한다"
+//        잡힌 것이 하나도 없으면 까닭이 cpu 일 때 맨 앞은 2 와 4 의 간격을 기다리지 않고 바로 잡고, capacity 를 그 무게로 다시 쓴다. "heavy-slot: 이 줄에 도는 검사가 없어 CPU 가 바빠도 시작한다"
 //     7. 반납할 때 기다리는 등록이 없으면 capacity 를 남은 잡힌 무게와 방금 반납한 무게의 합으로 낮추고 그 자리를 HEAVY_RAISE_SEC 동안 남긴다.
 //        그 안에 온 검사는 이어받기라 기다리지 않고, 기한이 지나면 잡힌 무게 합으로 낮춘다. 같은 워크트리 규칙으로만 막힌 앞 검사는 맨 앞과 앞 무게에서 뺀다
+// 두 줄(스펙 REQ19, DECISION37, 맥 상태 방식만): 등록의 lane 이 short(기본, 모듈 검사) 나 long(`--long` 이나 heavy.long, 오래 걸리는 일)이다.
+//     "맨 앞", "앞 무게" 와 6 의 "잡힌 것이 하나도 없으면" 은 자기 줄에서 센다. 그래서 다른 줄이 도는 동안에도 줄마다 하나는 돈다. 한도와 안전 상한은 두 줄이 함께 쓴다
+//     exclusive 와 같은 워크트리 규칙은 두 줄을 합친 등록 순서로 본다. 먼저 온 exclusive 가 기다리면 두 줄 모두 그 뒤의 검사가 기다린다
+//     양보: 다른 줄의 맨 앞이 기다리면, 그 줄에 도는 것이 없고 내 줄에는 있을 때와, 두 줄의 형편이 같고 마지막에 잡은 줄(allowance.state 의 last)이 내 줄일 때 잡지 않는다
+//     lane 이 없는 등록은 두 줄을 모르는 옛 버전이다. short 로 세되 양보하지 않는다. 옛 버전은 앞의 등록을 모두 기다려 서로 멈출 수 있다
 // 무게: heavy.weights({ 정규식: 양의 정수 })에 맞는 조각의 가장 큰 값, 없으면 1. 안전 상한을 넘으면 줄이고 경고한다
 //
 // 실행: 명령을 띄우기 전에 PATH 에서 풀어 없으면 127, 실행할 수 없으면 126 을 직접 낸다. macOS 면 `taskpolicy -c utility`(QOS_ARGS), Linux 면 `nice -n 10`(NICE_ARGS)으로 감싼다.
@@ -39,7 +44,7 @@
 //     원격으로 보내는 명령줄은 remote-run.ts 의 remoteArgv 가 바꾼다(맥 node 경로는 `node`, 워크트리 안 절대경로는 상대 경로).
 //     바꿀 수 없으면(워크트리 밖 절대경로) 이유를 내고 원격으로 보내지 않는다
 //
-// 사용: heavy-slot.ts [--exclusive] [--slot-dir DIR] [--slots N] -- 명령...
+// 사용: heavy-slot.ts [--exclusive] [--long] [--slot-dir DIR] [--slots N] -- 명령...
 //     옵션은 고유 접두로 줄여 쓸 수 있다. 첫 `--` 나 옵션이 아닌 첫 인자부터가 명령이다
 //
 // 환경 변수:
@@ -98,7 +103,7 @@
 // 종료: 명령의 종료 코드, 2 인자·설정 오류, 1 대기열·메모리 검사 실패, 124 wait_idle 대기 초과, 128+신호 번호,
 //       127 명령이 없다, 126 명령을 실행할 수 없다, 129 HUP 이나 부른 쪽이 사라짐. 대기열을 건너뛰는 명령이 실행 파일 형식이 아니면 1 이다(lib/proc.ts 의 execCommand)
 //
-// 테스트가 Queue, classify, compileHeavy, weightOf, launchArgv, findWatched, waitProgressLine, progressMinute 를 import 한다.
+// 테스트가 Queue, classify, compileHeavy, weightOf, laneOf, launchArgv, findWatched, waitProgressLine, progressMinute 를 import 한다.
 // 테스트는 main 을 함수로 부르고, 운영체제가 맡는 것(잠금, 띄우기, 그룹 신호, 프로세스 교체, 신호 받기, 원격 실행)을 SlotDeps 로 바꿔 넣는다.
 // 명령으로 실행했을 때만 main 을 스스로 부른다.
 
@@ -129,19 +134,21 @@ import { loadRemote, record, recordBase, remoteArgv, runRemote, sshHostname } fr
 import { renderHelp } from "../lib/help/format.ts"
 import { next, SLOT_HEAVY, SLOT_NEXT } from "../lib/help/tools.ts"
 
-const USAGE = "사용법: heavy-slot.ts [--exclusive] [--slot-dir DIR] [--slots N] -- 명령..."
-const OPTION_NAMES = ["exclusive", "slot-dir", "slots", "help"]
+const USAGE = "사용법: heavy-slot.ts [--exclusive] [--long] [--slot-dir DIR] [--slots N] -- 명령..."
+const OPTION_NAMES = ["exclusive", "long", "slot-dir", "slots", "help"]
 const IDLE_WAIT_SEC = "1800"
 const POLL_SEC = "5"
 
 export type Kind = "exclusive" | "normal" | "light"
-type Row = { pid: number; ticket: number; exclusive: boolean; held: boolean; slots: number; weight?: number; worktree?: string; held_at?: number; command?: string }
+type Row = { pid: number; ticket: number; exclusive: boolean; held: boolean; slots: number; weight?: number; worktree?: string; lane?: Lane; held_at?: number; command?: string }
+export type Lane = "short" | "long"
 export type Mode = "machine" | "fixed" | "remote"
 // 맥 상태 방식의 자리 잡기 결과. why 는 잡지 못한 까닭(queue 앞선 대기나 규칙, busy 맥 상태가 닫힘), head 는 내가 맨 앞인지
 // stateOnly 는 why 가 busy 일 때, 맥 상태만 아니면 지금 들어갈 수 있었는지다. 30분 넘기기는 이 시간만 센다(스펙 DECISION31)
 export type ClaimResult = { ok: boolean; why?: "queue" | "busy"; head: boolean; stateOnly?: boolean; first?: true }
 // warmUntil: 기다림 없이 반납한 자리를 이 시각까지 남겨 둔다. 한 worker 가 검사를 차례로 돌릴 때 2분씩 기다리지 않게 한다(규칙 7)
-type Allowance = { capacity: number; raisedAt: number; warmUntil?: number }
+// last: 마지막에 자리를 잡은 줄. 두 줄이 번갈아 잡게 한다
+type Allowance = { capacity: number; raisedAt: number; warmUntil?: number; last?: Lane }
 const RAISE_SEC = "120"
 const STATE_WAIT_SEC = "1800"
 
@@ -200,6 +207,11 @@ export function classify(argv: string[], heavy: Heavy): Kind {
   return light ? "light" : "normal"
 }
 
+// 맥 공용 대기열에서 이 명령이 설 줄. 조각 하나라도 heavy.long 에 맞으면 long 이다
+export function laneOf(argv: string[], heavy: Heavy): Lane {
+  return parts(argv).some((piece) => heavy.long.some((pattern) => pattern.test(piece))) ? "long" : "short"
+}
+
 // 파일 잠금 아래에서 동기 함수를 부른다. 기본은 lib/flock.ts 의 locked 다
 export type Lock = <T>(lockFile: string, fn: () => T, stop?: LockStop) => Promise<T>
 
@@ -212,6 +224,8 @@ function locked<T>(lockFile: string, fn: () => T, lock: Lock = deps.lock): Promi
     error: () => new Stopped("queue.lock 을 기다리는 중에 멈췄다"),
   })
 }
+
+const laneOfRow = (row: Row): Lane => row.lane ?? "short"
 
 // 하나의 파일 잠금 아래 등록과 선점을 처리해 pid 기록이 중간에 드러나지 않는다.
 export class Queue {
@@ -228,6 +242,7 @@ export class Queue {
   private readonly worktree?: string
   readonly mode: Mode
   readonly weight: number
+  readonly lane: Lane
   readonly slotMax: number
   private readonly raiseMs: number
   private readonly lockWith?: Lock
@@ -243,6 +258,7 @@ export class Queue {
       worktree?: string
       mode?: Mode
       weight?: number
+      lane?: Lane
       slotMax?: number
       raiseMs?: number
       lock?: Lock
@@ -258,6 +274,7 @@ export class Queue {
     this.worktree = opts.worktree
     this.mode = opts.mode ?? "fixed"
     this.weight = opts.weight ?? 1
+    this.lane = opts.lane ?? "short"
     this.slotMax = opts.slotMax ?? slots
     this.raiseMs = opts.raiseMs ?? 120_000
     this.lockWith = opts.lock
@@ -308,7 +325,10 @@ export class Queue {
     return this.lock(() => {
       if (this.mode === "fixed" && this.rows().some((row) => row.slots !== this.slots)) throw new Error("active queue uses a different HEAVY_SLOTS value")
       const row: Row = { pid: this.pid, ticket, exclusive, held: false, slots: this.mode === "machine" ? 0 : this.slots, worktree: this.worktree }
-      if (this.mode === "machine") row.weight = this.weight
+      if (this.mode === "machine") {
+        row.weight = this.weight
+        row.lane = this.lane
+      }
       this.written = true
       writeFileSync(this.entry, JSON.stringify(row))
     })
@@ -354,7 +374,12 @@ export class Queue {
     try {
       const raw = JSON.parse(readFileSync(this.allowanceFile(), "utf8")) as Partial<Allowance>
       if (typeof raw.capacity === "number" && typeof raw.raisedAt === "number") {
-        return { capacity: raw.capacity, raisedAt: raw.raisedAt, ...(typeof raw.warmUntil === "number" ? { warmUntil: raw.warmUntil } : {}) }
+        return {
+          capacity: raw.capacity,
+          raisedAt: raw.raisedAt,
+          ...(typeof raw.warmUntil === "number" ? { warmUntil: raw.warmUntil } : {}),
+          ...(raw.last === "short" || raw.last === "long" ? { last: raw.last } : {}),
+        }
       }
     } catch {
       // 없거나 깨졌다
@@ -391,11 +416,17 @@ export class Queue {
       const index = waiting.indexOf(own)
       if (index < 0) throw new Error(`queue entry already holds a slot: ${this.entry}`)
       const ahead = waiting.slice(0, index)
-      // 같은 워크트리 규칙으로만 막힌 앞 검사는 "맨 앞" 과 앞 무게에서 뺀다. 그 검사가 뒤의 다른 저장소 검사의 늘리기를 막지 않게 한다
-      const aheadActive = ahead.filter((row) => !(row.worktree && held.some((h) => h.worktree === row.worktree)))
+      const laneAhead = ahead.filter((row) => laneOfRow(row) === this.lane)
+      // 같은 워크트리 규칙으로만 막힌 검사는 "맨 앞" 과 앞 무게에서 뺀다. 그 검사가 뒤의 다른 저장소 검사의 늘리기를 막지 않게 한다.
+      // 다른 줄에서 먼저 기다리는 같은 워크트리의 검사에 막힌 것도 뺀다. 빼지 않으면 그 검사가 다른 줄의 차례까지 자기 줄을 막는다
+      const active = waiting.filter(
+        (row, at) => !(row.worktree && (held.some((h) => h.worktree === row.worktree) || waiting.slice(0, at).some((w) => laneOfRow(w) !== laneOfRow(row) && w.worktree === row.worktree))),
+      )
+      const aheadActive = active.filter((row) => laneAhead.includes(row))
       const head = aheadActive.length === 0
+      const heldInLane = held.some((row) => laneOfRow(row) === this.lane)
       const blocked = (reason: string): ClaimResult => {
-        this.waitAhead = ahead.length
+        this.waitAhead = laneAhead.length
         this.waitReason = reason
         return { ok: false, why: "queue", head }
       }
@@ -404,36 +435,42 @@ export class Queue {
       if (!own.exclusive && ahead.some((row) => row.exclusive)) return blocked("앞에 exclusive 검사가 있다")
       if (own.exclusive && (held.length > 0 || ahead.length > 0)) return blocked("exclusive 는 혼자 실행한다")
       let allowance = this.readAllowance()
+      // 다른 줄의 맨 앞에 양보한다. exclusive 는 앞의 검사를 모두 기다리고 lane 없는 옛 등록도 그러하므로 양보하면 서로 멈춘다
+      const rival = active.find((row) => laneOfRow(row) !== this.lane)
+      if (rival && rival.lane !== undefined && !rival.exclusive && !waiting.slice(0, waiting.indexOf(rival)).some((row) => row.exclusive)) {
+        const rivalHeld = held.some((row) => laneOfRow(row) !== this.lane)
+        if (heldInLane === rivalHeld ? allowance.last === this.lane : heldInLane) return blocked("다른 줄의 차례")
+      }
       const heldWeight = held.reduce((sum, row) => sum + this.weightOf(row), 0)
-      // 도는 검사가 없으면 맥을 바쁘게 하는 것은 대기열 밖의 일이다. 기다려도 풀리지 않으므로 하나는 바로 돌린다(스펙 DECISION20)
-      const first = !open && cpuBusy && head && held.length === 0
+      // 줄마다 하나는 CPU 가 바빠도 돌린다. 오래 걸리는 일이나 대기열 밖의 일이 끝나기를 짧은 검사가 기다리지 않게 한다(스펙 DECISION20, DECISION37)
+      const first = !open && cpuBusy && head && !heldInLane
       if (!open && !override && !first) {
         // 맥 상태만 아니면 들어갈 수 있었는지. 안전 상한이나 늘리기 간격에도 막혔으면 넘기기 시간에 넣지 않는다
         const mineIfOpen = this.weightOf(own)
         const aheadIfOpen = aheadActive.reduce((sum, row) => sum + this.weightOf(row), 0)
         const stateOnly =
           heldWeight + aheadIfOpen + mineIfOpen <= Math.min(allowance.capacity, this.slotMax) || (head && this.now() - allowance.raisedAt >= this.raiseMs && heldWeight + mineIfOpen <= this.slotMax)
-        if (allowance.capacity !== heldWeight || allowance.warmUntil !== undefined) this.writeAllowance({ capacity: heldWeight, raisedAt: allowance.raisedAt })
-        this.waitAhead = ahead.length
+        if (allowance.capacity !== heldWeight || allowance.warmUntil !== undefined) this.writeAllowance({ capacity: heldWeight, raisedAt: allowance.raisedAt, last: allowance.last })
+        this.waitAhead = laneAhead.length
         this.waitReason = "맥이 바쁘다"
         return { ok: false, why: "busy", head, stateOnly }
       }
       // 남겨 둔 자리의 기한이 지났으면 잡힌 무게 합으로 낮춘다
       if (allowance.warmUntil !== undefined && this.now() >= allowance.warmUntil) {
-        allowance = { capacity: Math.min(allowance.capacity, heldWeight), raisedAt: allowance.raisedAt }
+        allowance = { capacity: Math.min(allowance.capacity, heldWeight), raisedAt: allowance.raisedAt, last: allowance.last }
         this.writeAllowance(allowance)
       }
       const mine = this.weightOf(own)
       const aheadWeight = aheadActive.reduce((sum, row) => sum + this.weightOf(row), 0)
       const limit = Math.min(allowance.capacity, this.slotMax)
       let ready = !first && heldWeight + aheadWeight + mine <= limit
-      if (ready && allowance.warmUntil !== undefined) this.writeAllowance({ capacity: allowance.capacity, raisedAt: allowance.raisedAt })
+      if (ready) this.writeAllowance({ capacity: allowance.capacity, raisedAt: allowance.raisedAt, last: this.lane })
       // first 는 남은 허용량이 커도 자기 무게로 다시 쓴다. 그대로 두면 맥이 열릴 때 뒤의 검사가 간격 없이 한꺼번에 들어온다
       if (!ready && head && (first || this.now() - allowance.raisedAt >= this.raiseMs) && heldWeight + mine <= this.slotMax) {
-        this.writeAllowance({ capacity: heldWeight + mine, raisedAt: this.now() })
+        this.writeAllowance({ capacity: heldWeight + mine, raisedAt: this.now(), last: this.lane })
         ready = true
       }
-      if (!ready) return blocked(ahead.length > 0 ? "앞선 검사" : "자리 한도")
+      if (!ready) return blocked(laneAhead.length > 0 ? "앞선 검사" : "자리 한도")
       this.waitAhead = 0
       this.waitReason = ""
       own.held = true
@@ -459,7 +496,7 @@ export class Queue {
         if (rows.some((row) => !row.held)) return
         const heldWeight = rows.reduce((sum, row) => sum + this.weightOf(row), 0)
         const allowance = this.readAllowance()
-        this.writeAllowance({ capacity: Math.min(allowance.capacity, heldWeight + mine), raisedAt: allowance.raisedAt, warmUntil: this.now() + this.raiseMs })
+        this.writeAllowance({ capacity: Math.min(allowance.capacity, heldWeight + mine), raisedAt: allowance.raisedAt, warmUntil: this.now() + this.raiseMs, last: allowance.last })
       })
     } catch {
       rmSync(this.entry, { force: true })
@@ -509,10 +546,11 @@ function seconds(name: string, fallback: string): number {
   return value
 }
 
-type Parsed = { exclusive: boolean; slotDir?: string; slots?: number; slotSource: string; command: string[] }
+type Parsed = { exclusive: boolean; long: boolean; slotDir?: string; slots?: number; slotSource: string; command: string[] }
 
 function parse(argv: string[]): Parsed | "help" {
   let exclusive = false
+  let long = false
   let slotDir = process.env.HEAVY_SLOT_DIR || undefined
   let slotsText = process.env.HEAVY_SLOTS
   let slotSource = "HEAVY_SLOTS"
@@ -533,9 +571,10 @@ function parse(argv: string[]): Parsed | "help" {
     if (matches.length === 0) throw new Usage(`모르는 옵션: ${token}`)
     const name = matches[0]
     if (name === "help") return "help"
-    if (name === "exclusive") {
-      if (eq >= 0) throw new Usage("--exclusive 는 값을 받지 않는다")
-      exclusive = true
+    if (name === "exclusive" || name === "long") {
+      if (eq >= 0) throw new Usage(`--${name} 는 값을 받지 않는다`)
+      if (name === "long") long = true
+      else exclusive = true
       continue
     }
     let value: string
@@ -552,7 +591,7 @@ function parse(argv: string[]): Parsed | "help" {
   const slots = slotsText === undefined ? undefined : Number(slotsText)
   const command = argv.slice(i)
   if (command.length === 0 || (slots !== undefined && (!Number.isSafeInteger(slots) || slots < 1))) throw new Usage("a command and positive slot count are required")
-  return { exclusive, slotDir, slots, slotSource, command }
+  return { exclusive, long, slotDir, slots, slotSource, command }
 }
 
 // 바꿔 넣는 자리 -------------------------------------------------------------
@@ -1007,7 +1046,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     }
     const got = await queue.claimMachine(observed.open, overrideNow(override, observed.reason), observed.reason === "cpu")
     if (got.ok) {
-      if (got.first) say(`heavy-slot: 도는 검사가 없어 CPU 가 바빠도 시작한다(${describe(observed)})`)
+      if (got.first) say(`heavy-slot: 이 줄에 도는 검사가 없어 CPU 가 바빠도 시작한다(${describe(observed)})`)
       break
     }
     if (stopSignal) return stopCode()
@@ -1033,7 +1072,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   const ranAt = Date.now()
   const code = await runChild(command, localEnv, true)
   if (stopSignal) return stopCode()
-  recordLocalCheck(process.cwd(), queuedAt, ranAt, Date.now(), code)
+  recordLocalCheck(process.cwd(), queuedAt, ranAt, Date.now(), code, queue.mode === "machine" ? queue.lane : undefined)
   return code
 }
 
@@ -1041,7 +1080,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
 // 토큰 절약 진단의 「로컬 테스트 30분」 이 읽는다. 원격 실행과 HEAVY_SLOT_HELD 중첩 실행은 남기지 않아 두 번 세지 않는다.
 // orch state 폴더가 없는 저장소(orch 를 쓰지 않는 저장소)에는 남기지 않는다.
 // 쓰기 실패는 LOCAL-CHECKS-FAIL 한 줄만 남기고 종료 코드를 바꾸지 않는다
-export function recordLocalCheck(cwd: string, queuedAt: number, ranAt: number, endedAt: number, code: number): void {
+export function recordLocalCheck(cwd: string, queuedAt: number, ranAt: number, endedAt: number, code: number, lane?: Lane): void {
   try {
     const top = git(cwd, ["rev-parse", "--show-toplevel"])
     const branch = git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"])
@@ -1054,6 +1093,7 @@ export function recordLocalCheck(cwd: string, queuedAt: number, ranAt: number, e
       ran_sec: Math.round((endedAt - ranAt) / 1000),
       waited_sec: Math.round((ranAt - queuedAt) / 1000),
       code,
+      ...(lane ? { lane } : {}),
     }
     // orch 를 쓰지 않는 저장소에는 폴더를 만들지 않는다. state 폴더가 이미 있을 때만 남긴다
     const state = pathOf("state", worktree)
@@ -1149,6 +1189,7 @@ export async function main(argv: string[], given: Partial<SlotDeps> = {}): Promi
     worktree,
     mode,
     weight,
+    lane: args.long ? "long" : laneOf(args.command, heavy),
     slotMax: slotMaxValue,
     raiseMs: seconds("HEAVY_RAISE_SEC", RAISE_SEC) * 1000,
     alive: deps.alive,
