@@ -299,11 +299,26 @@ test("최근 사용 한도 알림이 있어도 근거를 갖춘 자동 단계는
   assert.equal((await c.run()).first, "AUTO-REJECT a 2 계획 파일이 없다")
 })
 
-test("(앞 사건: 보고) 근거는 항목의 worker 가 완료 보고를 남겼을 때만 통과한다", async (t) => {
+test("(앞 사건: 보고) 근거는 바로 앞 단계를 맡은 worker 가 완료 보고를 남겼을 때만 통과한다", async (t) => {
   const c = setup(t)
   const line = "2. [auto] 기능 implementation 1/1 (앞 사건: 보고)"
-  c.put([c.item(line, { workers: [{ worktree: "w", role: "impl", "feature-report": "done" }] })])
+  const put = (before: string, report: string, steps = "1", done = true) =>
+    c.put([
+      c.item(line, {
+        details: [
+          { text: before, done },
+          { text: line, done: false },
+        ],
+        workers: [{ worktree: "w", role: "impl", "feature-steps": steps, "feature-report": report }],
+      }),
+    ])
+  put("1. 기능 plan", "done")
   assert.equal((await c.run()).first, "AUTO-OK a 2 앞 사건: 보고")
-  c.put([c.item(line, { workers: [{ worktree: "w", role: "impl", "feature-report": "pending" }] })])
+  put("1. 기능 plan", "pending")
+  assert.equal((await c.run()).first, "AUTO-REJECT a 2 앞 사건이 끝나지 않았다")
+  // 더 앞 단계의 보고나 앞 단계를 맡지 않은 worker 의 보고는 근거가 아니다
+  put("1. 기능 spec", "done")
+  assert.equal((await c.run()).first, "AUTO-REJECT a 2 앞 사건이 끝나지 않았다")
+  put("1. 기능 plan", "done", "3")
   assert.equal((await c.run()).first, "AUTO-REJECT a 2 앞 사건이 끝나지 않았다")
 })

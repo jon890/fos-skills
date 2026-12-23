@@ -44,7 +44,7 @@ export function boardReadySteps(repo: string, live: LiveSteps | null, branches: 
       // 앞 사건이 끝난 기능 단계 줄은 worker·PR 과 상관없이 한 번 알린다. 아직이면 끝난 뒤에 알린다
       const once = step?.mark === "auto" && followStageLine(step.text)
       const done = once ? pastEvidence(file, items, item) : null
-      const early = done !== null && !parseEvidence(step!.body).every((evidence) => (evidence.kind === "event" || evidence.kind === "report") && done(evidence))
+      const early = done !== null && !parseEvidence(step!.body).every((evidence) => (evidence.kind === "event" || evidence.kind === "report") && done(evidence, step!.text))
       const launches = step?.mark === "auto" && !once ? stepLaunches(repo, item.id, step.key) : []
       const text = (key: string) => (typeof item[key] === "string" ? (item[key] as string).trim() || null : null)
       const busy = !once && live && prs ? itemBusy({ worktree: text("worktree"), branch: text("branch"), pr: [...prNumbers(item.pr)] }, launches, live, branches, prs) : null
