@@ -15,6 +15,8 @@ export type TidyFacts = {
   end: { pr: string; merge: number; prStep?: number } | null
   // 끝나지 않은 PR 이 하나일 때 그 PR 과 열린 머지 단계. 머지 단계가 없으면 merge 가 비고, 하나로 정하지 못하면 "unclear" 다
   link: { pr: string; merge?: number; prStep?: number } | "unclear" | null
+  // link 의 단계 말고도 그 PR 의 머지로 끝나는 열린 단계의 글. 합친 항목의 머지는 번호가 적힌 단계를 모두 끝낸다
+  shared: string | null
   // 열린 [wait] 단계와 그 조건에 적힌 낱말. first 는 첫 열린 단계인지다
   waits: { first: boolean; words: string[] }[]
   // 작업 중인 worker 줄이 있다(줄이 없는 옛 항목은 워크트리가 남아 있다)
@@ -74,10 +76,24 @@ export function mergeBlock(facts: TidyFacts, picked = false): string | null {
   return unknown.length ? `합칠 때 옮기지 못하는 칸이 있다(${unknown.join(", ")})` : null
 }
 
+const UNCLEAR = "PR 의 머지로 끝낼 단계를 하나로 정하지 못한다"
+
 // 둘 다 값이 있고 다르면 하나를 잃는다
 function conflict(keep: Item, drop: Item, keys: string[]): string | null {
   const key = keys.find((name) => filled(keep[name]) && filled(drop[name]) && keep[name] !== drop[name])
   return key ? `두 항목의 ${key} 값이 다르다` : null
+}
+
+// 번호 없이 주소만 있는 업무는 다른 항목의 업무와 같은 주소일 때만 합친다. 섞으면 번호와 주소가 다른 업무를 가리키거나 한쪽을 잃는다
+function unclearTask(items: Item[]): string | null {
+  const tasks = items.filter((item) => filled(item.task) || filled(item["task-ref"]))
+  return tasks.some((item) => !filled(item["task-ref"]) && tasks.some((other) => other.task !== item.task)) ? "업무 주소가 같은지 알 수 없다" : null
+}
+
+// 요청 항목에 합칠 때, PR 의 머지가 다른 할 일까지 끝내는가
+function sharedMerge({ link, shared }: TidyFacts): string | null {
+  if (link === "unclear") return UNCLEAR
+  return link && shared ? `PR #${link.pr} 머지로 함께 끝나는 단계가 있다: ${shared}` : null
 }
 
 function samePr(a: TidyFacts, b: TidyFacts): boolean {
@@ -124,7 +140,11 @@ export function nextTidy(all: TidyFacts[], skip: (plan: TidyPlan) => boolean): {
       if (!samePr(a, b)) continue
       const [keep, drop] = keepFirst(a, b)
       const block =
-        mergeBlock(keep) ?? mergeBlock(drop) ?? conflict(keep.item, drop.item, ["issue", "task-ref", "task", "owner"]) ?? (filled(drop.item.checks) ? "없어질 항목에 배포 뒤 확인이 있다" : null)
+        mergeBlock(keep) ??
+        mergeBlock(drop) ??
+        conflict(keep.item, drop.item, ["issue", "task-ref", "task", "owner"]) ??
+        unclearTask([keep.item, drop.item]) ??
+        (filled(drop.item.checks) ? "없어질 항목에 배포 뒤 확인이 있다" : null)
       add("same-pr", keep, drop, `PR #${a.end!.pr} 의 머지만 남았다`, block)
     }
   }
@@ -139,7 +159,9 @@ export function nextTidy(all: TidyFacts[], skip: (plan: TidyPlan) => boolean): {
         (request.request!.seed === null ? "요청 항목에 기본 단계 말고 다른 진행이 있다" : null) ??
         // 이슈 기록은 항목 id 로 찾아, 이슈가 연결된 항목의 id 를 없애면 끝난 일로 보일 수 있다
         (filled(other.item.issue) ? "기다리는 항목에 이슈가 연결됐다" : null) ??
-        conflict(request.item, other.item, ["task-ref", "task", "owner"])
+        conflict(request.item, other.item, ["task-ref", "task", "owner"]) ??
+        unclearTask([request.item, other.item]) ??
+        sharedMerge(other)
       add("same-request", request, other, `${request.item.id} 의 답을 기다린다`, block)
     }
   }
@@ -154,7 +176,7 @@ function pickBlock(facts: TidyFacts): string | null {
   const block = mergeBlock(facts, true)
   if (block) return block
   if (facts.prs.length > 1) return "끝나지 않은 PR 이 둘 이상이다"
-  return facts.link === "unclear" ? "PR 의 머지로 끝낼 단계를 하나로 정하지 못한다" : null
+  return facts.link === "unclear" ? UNCLEAR : null
 }
 
 // 요청의 답을 기다리는 단계가 있는가. id 를 그대로 적었거나, 조건에 저장소 이름과 요청 번호를 함께 적은 것이다
@@ -171,9 +193,8 @@ export function planBundle(all: TidyFacts[], name: (item: Item) => string): Bund
   }
   const differ = (key: string) => new Set(all.map(({ item }) => item[key]).filter(filled)).size > 1
   if (differ("owner")) return { problem: "담당자가 서로 다르다" }
-  // 번호가 있으면 단계 줄에 남기지만, 주소만 있으면 옮길 자리가 없다. 다른 항목의 업무와 같은 주소일 때만 묶는다
-  const tasks = all.map(({ item }) => item).filter((item) => filled(item.task) || filled(item["task-ref"]))
-  if (tasks.some((item) => !filled(item["task-ref"]) && tasks.some((other) => other.task !== item.task))) return { problem: "업무 주소가 같은지 알 수 없다" }
+  const task = unclearTask(all.map(({ item }) => item))
+  if (task) return { problem: task }
   const requests = all.filter((facts) => facts.request)
   if (requests.length) {
     const [request] = requests
