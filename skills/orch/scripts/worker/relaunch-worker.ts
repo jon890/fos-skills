@@ -61,7 +61,7 @@ import { closeTerminal, orcaJson } from "../lib/orca.ts"
 import { shortEnv } from "../lib/output.ts"
 import { runAsync, scriptCommand } from "../lib/proc.ts"
 import { shQuote } from "../lib/py.ts"
-import { holdRelaunch, lockRelaunch, releaseRelaunch, unlockRelaunch } from "../lib/launch/relaunch-hold.ts"
+import { holdRelaunch, lockRelaunch, releaseRelaunch, releaseRelaunchesAt, unlockRelaunch } from "../lib/launch/relaunch-hold.ts"
 import { terminalRows } from "../lib/worker/sessions.ts"
 import { limitedScreen, structuredScreen, isStructured } from "../lib/worker/sessions.ts"
 import { screenLines } from "../core/screen.ts"
@@ -150,7 +150,8 @@ function target(dispatch: string, run: string, repoArg: string | null): Target {
   const worktree = real(resolve(raw))
   const repo = repoArg ? mainCheckout(repoArg) : mainCheckout(worktree)
   // task 는 위에서 Orca 가 이 dispatch 의 것으로 답한 값이다
-  const recorded = readLaunch(repo, dispatch) ?? launchForRetry(repo, dispatch, task, () => true)
+  let borrowed = false
+  const recorded = readLaunch(repo, dispatch) ?? launchForRetry(repo, dispatch, task, () => (borrowed = true))
   if (!recorded) throw new Refused(`이 저장소(${repo})에 dispatch ${dispatch} 의 띄우기 기록이 없다. 이 Run 이 띄운 worker 인지 확인할 수 없다`)
   if (real(recorded.worktree) !== worktree) throw new Refused(`띄우기 기록의 워크트리 ${recorded.worktree} 가 Orca 의 워크트리 ${worktree} 와 다르다`)
   if (recorded.run && recorded.run !== run) throw new Refused(`띄우기 기록의 Run ${recorded.run} 이 이 Run(${run})과 다르다`)
@@ -178,7 +179,8 @@ function target(dispatch: string, run: string, repoArg: string | null): Target {
     spec,
     shown,
     previous: { agent: requested.agent ?? null, model: requested.model ?? null, effort: requested.effort ?? null, spec: recorded.spec ?? null },
-    provider: recorded.effective?.agent ?? recorded.agent ?? null,
+    // 앞 기록을 이어받았으면 그 제공자는 앞 worker 의 것이라 Orca 가 답한 실행 설정만 믿는다
+    provider: borrowed ? text(objectOr(objectOr(options.launch).effective).agent) || null : (recorded.effective?.agent ?? recorded.agent ?? null),
   }
 }
 
@@ -534,7 +536,7 @@ async function relaunch(given: Args, t: Target, execute: typeof runAsync): Promi
   if (launched.code === 0 && /^LAUNCH-QUEUED \S+/m.test(launched.stdout)) return 0
   const started = /^(?:LAUNCHED|STALLED-START|LAUNCH-WAITING-PERSON) (\S+)/m.exec(launched.stdout)
   if (started) {
-    releaseRelaunch(t.repo, t.dispatch)
+    releaseRelaunchesAt(t.repo, t.worktree)
     if (launched.code === 0) out(`RELAUNCHED ${t.dispatch} ${started[1]}`)
     return launched.code
   }

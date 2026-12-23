@@ -10,12 +10,13 @@
 // 내보내는 것:
 //     holdRelaunch     표시를 쓴다. 실패하면 던진다
 //     releaseRelaunch  표시를 지운다. 없어도 통과한다
+//     releaseRelaunchesAt  그 워크트리를 지키는 표시를 모두 지운다. 새 worker 가 떴을 때 쓴다. 실패한 다시 띄우기를 새 dispatch 로 이어 띄우면 옛 dispatch 의 표시도 남아 있다
 //     relaunchHoldAt   그 워크트리를 지키는 아직 유효한 표시. 없으면 null
 //     lockRelaunch     dispatch 하나에 relaunch 실행 하나만 돌게 하는 잠금(<orch 루트>/state/relaunch-lock/<dispatch>.lock, 내용은 pid).
 //                      잡으면 null, 다른 실행이 살아 있으면 그 pid 다. pid 가 죽은 잠금은 지우고 한 번 다시 잡는다
 //     unlockRelaunch   잠금을 지운다. 내 pid 의 잠금일 때만 지운다
 
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { realPath } from "../fs.ts"
@@ -43,6 +44,14 @@ export function holdRelaunch(repo: string, hold: Omit<RelaunchHold, "at">, now =
 export function releaseRelaunch(repo: string, dispatch: string): void {
   const file = fileOf(repo, dispatch)
   if (file) rmSync(file, { force: true })
+}
+
+export function releaseRelaunchesAt(repo: string, worktree: string): void {
+  for (let hold = relaunchHoldAt(repo, worktree); hold; hold = relaunchHoldAt(repo, worktree)) {
+    const file = fileOf(repo, hold.dispatch)
+    if (!file || !existsSync(file)) return
+    rmSync(file)
+  }
 }
 
 export function relaunchHoldAt(repo: string, worktree: string, now = Date.now()): RelaunchHold | null {

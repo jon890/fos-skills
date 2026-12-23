@@ -282,7 +282,7 @@ import { allocateRouting, type RoutingAllocation } from "../lib/usage/routing-al
 import { admitLaunch, deferLaunch, REPLAY_FROM, REPLAY_ID, REPLAY_RUN, START_CALL, START_FENCED, type LaunchRequest } from "../lib/launch/launch-queue.ts"
 import { resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
-import { releaseRelaunch } from "../lib/launch/relaunch-hold.ts"
+import { releaseRelaunchesAt } from "../lib/launch/relaunch-hold.ts"
 import { chooseWithinLimits, exhaustedWindows, refusalLines } from "../core/model-limits.ts"
 import { keepHookTrust, pendingSummary, type HookTrust } from "../lib/accounts/codex-hook-trust.ts"
 import type { Candidate } from "../lib/spec/spec.ts"
@@ -2387,7 +2387,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     const waiting = failed?.dispatch && failed.blockedReason && PERSON_WAITS.has(failed.blockedReason) ? failed.blockedReason : null
     if (replayed && retryDispatch && startedDispatch && (result.code === 0 || waiting)) {
       try {
-        releaseRelaunch(repo, retryDispatch)
+        releaseRelaunchesAt(repo, worktree)
       } catch (e) {
         err(`launch-worker: 다시 띄우기의 보존 표시를 지우지 못했다: ${(e as Error).message}`)
       }
