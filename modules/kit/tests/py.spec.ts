@@ -72,6 +72,6 @@ describe("parsePyFloat", () => {
     ]
     for (const [text, value] of ok) assert.equal(parsePyFloat(text), value, text)
     assert.ok(Number.isNaN(parsePyFloat("NaN")))
-    for (const bad of ["", "1__0", "_1", "1_", "0x10", "1e", "--5", "infinit", "1.2.3", " ", ".", "e1"]) assert.throws(() => parsePyFloat(bad), undefined, bad)
+    for (const bad of ["", "1__0", "_1", "1_", "0x10", "1e", "--5", "infinit", "1.2.3", " ", ".", "e1"]) assert.throws(() => parsePyFloat(bad), Error, bad)
   })
 })
