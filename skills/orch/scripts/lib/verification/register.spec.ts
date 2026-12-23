@@ -4,6 +4,7 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
+import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { emptyMemoryState, MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
 import { assign, merge, pass, putRecord, recordEvents, recordFile, request, stopped } from "../../../tests/fixtures/verification-events.ts"
@@ -13,7 +14,7 @@ import type { VerificationEvent } from "../../core/verification.ts"
 import type { PrFacts } from "../github/port.ts"
 import { withGitHub } from "../github/port.ts"
 import { withRun } from "../proc.ts"
-import { assignRegistered, moveAssignee, registerFrom, verifyTarget } from "./register.ts"
+import { assignRegistered, moveAssignee, registerFrom, registerSpec, verifyTarget } from "./register.ts"
 
 const BRANCH = "feat/x"
 const B = { dispatch: "ctx_b", terminal: "term_b" }
@@ -157,5 +158,79 @@ describe("담당자", () => {
     assert.throws(() => w.run(() => moveAssignee(w.repo, "ctx_a", B)), /깨졌다/)
     const { assignee } = w.state(1)
     assert.equal(assignee?.kind === "worker" && assignee.dispatch, "ctx_b")
+  })
+})
+
+describe("PR 을 열기 전 검증의 대상 커밋", () => {
+  // 원격 feat/x 에 올린 커밋(pushed)과 로컬에만 있는 커밋(local)을 가진 저장소
+  function remoteWorld(t: TestContext) {
+    const w = world(t)
+    const memory = new MemoryGit()
+    const origin = join(tempDir("verification-origin-", t), "origin.git")
+    const git = (...args: string[]): string => {
+      const done = memory.run(args, { cwd: w.repo })
+      assert.equal(done.code, 0, `${args.join(" ")}: ${done.stderr}`)
+      return done.stdout.trim()
+    }
+    git("init", "-q", "-b", "main", w.repo)
+    git("init", "-q", "--bare", "-b", "main", origin)
+    git("remote", "add", "origin", origin)
+    git("commit", "-q", "--allow-empty", "-m", "올린 커밋")
+    git("push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`)
+    const pushed = git("rev-parse", "HEAD")
+    git("commit", "-q", "--allow-empty", "-m", "로컬 커밋")
+    const local = git("rev-parse", "HEAD")
+    const register = (line: string) =>
+      withGitHub(w.github, () =>
+        withRun(
+          (argv, opts) => {
+            const args = argv.slice(1).filter((arg) => arg !== "--exit-code")
+            const done = memory.run(args, opts)
+            // 메모리 git 의 ls-remote 는 --exit-code 를 모른다
+            return argv.includes("--exit-code") && done.code === 0 && !done.stdout ? { ...done, code: 2 } : done
+          },
+          () => registerSpec(w.repo, "spec-verify.md", verifySpec(line), "K"),
+        ),
+      )
+    const written = () => readdirSync(w.orch, { recursive: true }).filter((name) => String(name).includes("verifications"))
+    return { ...w, git, pushed, local, register, written }
+  }
+
+  test("원격 브랜치에 올린 커밋이나 브랜치 끝을 대상으로 하면 등록한다", (t) => {
+    for (const pick of [(sha: string) => `${BRANCH} ${sha}`, (sha: string) => `${BRANCH} ${sha.slice(0, 10)}`, () => BRANCH]) {
+      const w = remoteWorld(t)
+      w.register(`target: ${pick(w.pushed)}`)
+      assert.equal(w.state(null).status, "waiting")
+    }
+  })
+
+  test("push 하지 않은 커밋이면 등록하지 않고 먼저 push 하라고 알린다", (t) => {
+    const w = remoteWorld(t)
+    assert.throws(() => w.register(`target: ${BRANCH} ${w.local}`), new RegExp(`검증 대상 커밋 ${w.local} 이 ${BRANCH} 에 없다.*먼저 push`))
+    assert.deepEqual(w.written(), [])
+  })
+
+  test("원격에 없는 브랜치면 등록하지 않고 먼저 push 하라고 알린다", (t) => {
+    const w = remoteWorld(t)
+    assert.throws(() => w.register("target: feat/none"), /원격에 검증 대상 브랜치가 없다\(origin\/feat\/none\).*먼저 push/)
+    assert.deepEqual(w.written(), [])
+  })
+
+  test("원격을 읽지 못하면 커밋이 없다는 말 대신 확인하지 못했다고 알리고 등록하지 않는다", (t) => {
+    const w = remoteWorld(t)
+    w.git("remote", "set-url", "origin", join(w.repo, "gone.git"))
+    assert.throws(
+      () => w.register(`target: ${BRANCH} ${w.pushed}`),
+      (error: Error) => /원격을 읽지 못해 검증 대상 커밋을 확인하지 못했다/.test(error.message) && !/push/.test(error.message),
+    )
+    assert.deepEqual(w.written(), [])
+  })
+})
+
+describe("원격이 없는 저장소의 검증 대상", () => {
+  test("origin 이 없으면 push 할 곳이 없어 원격 확인 없이 등록한다", (t) => {
+    const w = world(t)
+    w.run(() => registerSpec(w.repo, "spec-verify.md", verifySpec(`target: ${BRANCH}`), "K"))
+    assert.equal(w.state(null).status, "waiting")
   })
 })

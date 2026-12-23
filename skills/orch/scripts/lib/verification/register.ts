@@ -13,6 +13,7 @@ import type { Launch } from "../launch/launched.ts"
 import { reviewPrOfSpec, verifyTargetOfSpec } from "../review/review.ts"
 import { verificationNeedOf, workerRoleOf } from "../spec/spec.ts"
 import { usedForImplementation } from "./caller.ts"
+import { requirePushed } from "./remote-target.ts"
 import { AlreadyMerged, readVerification, registerVerification, verificationRecords, withVerificationLock } from "./store.ts"
 
 export type WorkerRef = { dispatch: string; terminal: string | null }
@@ -99,7 +100,8 @@ export type SpecRegistration = {
 }
 
 // 지시서 하나를 등록한다. 검증 지시서면 대상 PR 이나 브랜치에 등록 번호(key)로, merge.verification 칸이 있으면 그 브랜치에 지시서 경로로 적는다.
-// 둘 다 아니면 null 이고 아무것도 읽지 않는다. 막을 머지가 없는 검증 지시서도 null 이다. place 는 검증 worker 를 띄울 자리다. 구현에 쓰인 자리면 던진다
+// 둘 다 아니면 null 이고 아무것도 읽지 않는다. 막을 머지가 없는 검증 지시서도 null 이다. place 는 검증 worker 를 띄울 자리다. 구현에 쓰인 자리면 던진다.
+// PR 전 검증의 대상 브랜치나 커밋이 원격에 없으면 적지 않고 던진다
 export function registerSpec(repo: string, spec: string, text: string, key: string, place?: { terminal: string | null; worktree: string }): SpecRegistration | null {
   if (workerRoleOf(text) !== "verify") {
     const need = verificationNeedOf(text)
@@ -110,6 +112,9 @@ export function registerSpec(repo: string, spec: string, text: string, key: stri
   // 이미 등록한 번호면 GitHub 를 부르지 않는다. 대기열에서 기다리는 동안 PR 이 닫혔거나 GitHub 가 잠시 끊겨도 띄운다
   const known = verificationRecords(repo).records.find(({ events }) => verifySpecRegistered(events, key, key))
   if (known) return { branch: known.branch, pr: lastPull(known.events), verify: true }
+  // PR 을 열기 전 검증은 대상이 원격에 있어야 worker 가 뜬다. PR 검증은 PR head 를 받으므로 보지 않는다
+  const local = verifyTargetOfSpec(text)
+  if (local) requirePushed(repo, local)
   const target = verifyTarget(repo, text)
   if (!target) return null
   if (place && usedForImplementation(repo, target.branch, place)) throw new Error(`이 터미널이나 워크트리는 ${target.branch} 의 구현에 쓰여 검증을 맡기지 못한다. 새 워크트리에 띄운다`)

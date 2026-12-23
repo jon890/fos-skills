@@ -106,6 +106,7 @@
 //        worker-start 전에 실패하고, 다시 부르면 남은 경로 때문에 make-worktree 가 거부했다(2026-11-20 OCR.Metering).
 //        읽지 못하면 경고만 내고 진행한다. 원격 환경 옵션이 있으면 이 머신의 Orca 를 보지 않으므로 건너뛴다
 //     1-1-2. 독립 검증 등록(lib/verification/register.ts). 검증 지시서와 `merge.verification` 칸이 있는 지시서만 한다. 대기열에 넣기 전에 등록해 기다리는 동안에도 머지를 막는다.
+//            PR 전 검증의 대상 브랜치나 커밋이 원격에 없거나 원격을 읽지 못하면 등록하지 않고 띄우지 않는다.
 //        등록하지 못하면 띄우지 않고 1 로 끝난다. 검증 worker 가 뜨면 담당자로 적는다. --preflight 는 등록하지 않는다.
 //     1-2. 지시서에 `번호 예약:` 줄(lib/spec/spec-reserve.ts)이 있으면 줄마다 reserve-migration(`orch queue reserve`)을
 //        --branch <지시서의 첫 브랜치 줄> --kind --module --name 으로 부르고(--base 는 넘긴다), 받은 번호를 지시서의 예약 블록에 적는다.
