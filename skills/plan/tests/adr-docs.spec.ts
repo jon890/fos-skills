@@ -15,12 +15,14 @@ test("영역을 적은 ADR 이 하나라도 있으면 색인에 영역 열이 �
   const root = repo({
     "docs/adr/001-a.md": "# ADR-001: 가\n\n- **status**: `accepted`\n- **영역**: `board`\n",
     "docs/adr/002-b.md": "# ADR-002: 나\n\n- **status**: `accepted`\n",
+    "docs/adr/003-c.md": "# ADR-003: 다\n\n- **status**: `accepted`\n- **영역**: `board`, `merge`\n",
   })
   assert.equal(run(root, "write-index").code, 0)
   const index = readFileSync(join(root, "docs/adr/INDEX.md"), "utf8")
   assert.match(index, /\| 번호 \| 영역 \| 결정 \| 상태 \| 대체 관계 \|\n\| --- \| --- \| --- \| --- \| --- \|/)
   assert.match(index, /\| \[ADR-001\]\(001-a\.md\) \| board \| 가 \| accepted \| - \|/)
   assert.match(index, /\| \[ADR-002\]\(002-b\.md\) \| - \| 나 \| accepted \| - \|/)
+  assert.match(index, /\| \[ADR-003\]\(003-c\.md\) \| board, merge \| 다 \| accepted \| - \|/)
 })
 
 test("glob 의 별표는 폴더 이름 한 조각을 맞추고 마침표는 글자 그대로다", () => {

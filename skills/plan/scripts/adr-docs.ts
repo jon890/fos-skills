@@ -629,7 +629,7 @@ function read(repo: Repo, path: string) {
 
 const STATUS = /^- \*\*status\*\*:\s*`([^`]+)`/
 const REPLACED_PART = /^- \*\*대체된 부분\*\*:/
-const AREA = /^- \*\*영역\*\*:\s*`?([^`\s]+)`?\s*$/
+const AREA = /^- \*\*영역\*\*:\s*(\S.*?)\s*$/
 const DECISION_TYPE = /^- \*\*decision-type\*\*:\s*`?([\w-]+)`?/
 
 export type AdrMeta = {
@@ -670,7 +670,7 @@ function metaOf(repo: Repo, adr: AdrFile, byPath: Map<string, AdrFile>): AdrMeta
         statusLine = i + 1
       }
     }
-    area ??= AREA.exec(line)?.[1] ?? null
+    area ??= AREA.exec(line)?.[1].replaceAll("`", "") ?? null
     if (decisionType === null) {
       const d = DECISION_TYPE.exec(line)
       if (d) {

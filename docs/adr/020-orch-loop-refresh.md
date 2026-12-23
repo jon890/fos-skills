@@ -1,7 +1,7 @@
 # ADR-020: 상주 루프가 뒤처진 PR 의 최신화를 머지 차례 전에 PR 마다 미리 건다
 
 - **status**: `accepted`
-- **영역**: `orch`
+- **영역**: `merge`
 - **결정**: `pipeline.refresh_slots` 가 1 이상인 저장소에서 상주 루프가 틱마다 base 에 뒤처진 내 PR 을 찾아, 머지 큐가 차례에 할 `update-branch` 를 미리 PR 마다 따로 건다.
   판정은 머지 큐와 같은 `queue` 키(`require_up_to_date`, `up_to_date_when`, `shared_paths`, `unit_groups`, `docs_glob`)로 한다. 머지 큐가 바로 머지할 PR 은 건드리지 않는다.
   대상은 draft 가 아니고, 지금 HEAD 의 CI 가 passed 이고, base 와 충돌하지 않는 PR 이다. 같은 (PR, base SHA) 에는 한 번만 건다.

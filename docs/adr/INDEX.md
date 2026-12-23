@@ -20,7 +20,7 @@
 | [ADR-017](017-orch-migration-reserve.md) | merge | 마이그레이션 번호는 worker 가 만들기 전에 잠금을 걸고 예약한다 | accepted | - |
 | [ADR-018](018-board-milestone-steps.md) | board | 보드 단계는 끝낼 사건을 꼬리표로 단 사용자 마일스톤이다 | accepted | - |
 | [ADR-019](019-plugin-version-auto-bump.md) | repo | 플러그인 version 을 두고 main 에 머지될 때마다 GitHub Actions 가 올린다 | accepted | [ADR-038](038-pre-release-versions.md) |
-| [ADR-020](020-orch-loop-refresh.md) | orch | 상주 루프가 뒤처진 PR 의 최신화를 머지 차례 전에 PR 마다 미리 건다 | accepted | - |
+| [ADR-020](020-orch-loop-refresh.md) | merge | 상주 루프가 뒤처진 PR 의 최신화를 머지 차례 전에 PR 마다 미리 건다 | accepted | - |
 | [ADR-021](021-skill-directory-layout.md) | repo | 스킬 원본과 저장소 관리 영역을 나눈다 | accepted | - |
 | [ADR-022](022-extension-directory-layout.md) | repo | 보드를 확장 기능 디렉터리에 둔다 | accepted | - |
 | [ADR-023](023-version-at-merge.md) | repo | 스킬 버전과 CHANGELOG 절은 PR 이 아니라 머지 때 정한다 | accepted | [ADR-038](038-pre-release-versions.md) |
