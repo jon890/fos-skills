@@ -1,6 +1,6 @@
 # Draft PR로 머지 보류
 
-확인: 2026-12-16
+확인: 2026-12-23
 
 ## 목표
 
@@ -26,7 +26,7 @@ PR 본문, 작업 지시서, 보드 항목에 쓰던 머지 보류 줄을 Draft�
 
 | ID | 결정 | 답 | 누가 | 근거 |
 | --- | --- | --- | --- | --- |
-| DECISION1 | 머지 보류 수단 | PR 본문, 작업 지시서, 보드의 머지 보류 줄을 없애고 GitHub의 Draft 상태로 통일한다 | 사용자 2026-12-16 | 2026-12-16 조사에서 실제 사용은 fos-assistant의 PR 본문에만 있었다 |
+| DECISION1 | 머지 보류 수단 | PR 본문, 작업 지시서, 보드의 머지 보류 줄을 없애고, 사람이 거는 보류는 GitHub의 Draft 상태로 통일한다. 독립 인수 검증이 필요한 PR은 [검증 보류](../verify-before-merge/spec.md)가 Draft와 별개로 막는다 | 사용자 2026-12-23 | 2026-12-16 조사에서 실제 사용은 fos-assistant의 PR 본문에만 있었다. 2026-12-16에는 보류 수단을 Draft 하나로 정했다. Draft로는 검증한 커밋과 결과를 알 수 없어 검증 보류를 추가했다 |
 | DECISION2 | 기존 PR 전환 | fos-assistant에 대상과 새 흐름을 알리고, 계속 보류할 PR의 Draft 전환을 확인한 뒤 본문 보류를 읽지 않는 버전을 적용한다 | 사용자 2026-12-16 | 옛 줄에만 기대는 Ready PR이 먼저 머지 후보가 되는 일을 막는다 |
 | DECISION3 | Ready 전환 권한 | 지시서가 권한과 조건을 명시한 worker 또는 코디네이터가 보류를 풀 근거를 확인하고 전환한다 | 사용자 2026-12-16 | 독립 검증이나 사용자 확인이 조건이면 그 결과를 받아야 한다 |
 | DECISION4 | Draft에서 Codex 리뷰 | 루프가 Draft에서도 요청하고, 완료되지 않으면 Ready 뒤 기존 절차로 받는다 | 사용자 2026-12-16 | 공개 Draft PR에서 [리뷰 요청](https://github.com/LeoBorcherding/llama.cpp/pull/34#issuecomment-7743669173) 뒤 Ready 전환 없이 [Codex 리뷰](https://github.com/LeoBorcherding/llama.cpp/pull/34#pullrequestreview-6356612055)가 달렸다. 두 대상 저장소에서 Draft 요청이 완료된 기록은 확인되지 않았다 |
