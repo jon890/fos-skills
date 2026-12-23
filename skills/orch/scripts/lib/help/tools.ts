@@ -100,9 +100,25 @@ export const DASHBOARD: HelpDoc = {
   exit: "0 Ctrl+C 로 끔, 1 포트 사용 중이나 시작 실패, 2 사용법 오류",
 }
 
+// `orch relay --help` 뒤에 붙는 글. 사람 없는 원격 인스턴스의 코디네이터가 시작할 때 읽는다(orch doctor 의 UNATTENDED 줄이 가리킨다)
+export const RELAY_GUIDE = `사람 없는 원격 인스턴스의 코디네이터
+  받는 일: 다른 인스턴스가 넘긴 기능만 한다. 단계는 가리지 않고, 사용자 결정이 남은 기능도 받는다. 띄우기와 머지는 다른 인스턴스와 같다.
+  사용자에게 물을 것이 생기면 기능과 worker 는 그대로 두고 질문만 바로 relay ask 로 넘긴 인스턴스에 보낸다.
+    worker 의 결정 질문과 스펙 확인 요청, 스펙에 없는 동작, 범위 변경, 삭제처럼 되돌리기 어려운 일, 사람 판단이 필요해 보류된 머지
+  기술 판단(파일 위치, 함수 구성, 테스트 방식)은 묻지 않고 정한다.
+  사용자가 이 세션에 직접 답하면 worker 에게 전하기 전에 relay close 부터 부른다.
+  기능은 사용자가 가져갈 때만 루프가 되돌린다. 스스로 되돌리지 않는다.
+  세션이 다시 뜨면 orch loop start 를 부른다. 끊긴 worker 는 orch worker --help 의 순서로 띄운다.
+하지 않는 것
+  AskUserQuestion 같은 로컬 질문 창. 볼 사람이 없어 세션이 멈춘다.
+  다른 인스턴스의 터미널, 화면, 파일 읽기. 받은 기능을 또 넘기기(머신 설정에 distribute.instances 를 두지 않는다).
+  계정 고르기와 로그인, 밤사이 기록(orch night).
+`
+
 export const RELAY_ASK: HelpDoc = {
   command: "orch relay ask",
-  purpose: "원격 인스턴스의 사용자 질문을 그 기능을 넘긴 맥으로 보낸다. 원격 인스턴스에서 부른다. 언제 쓰는지는 references/unattended.md 에 있다.",
+  purpose:
+    "원격 인스턴스의 사용자 질문을 그 기능을 넘긴 인스턴스로 보낸다. 원격 인스턴스에서 부른다. 본문은 orch worker ask --help 의 결정 블록 4개까지다. confirm 은 작업 브랜치에 push 한 문서의 GitHub 주소와 목표, 범위 밖, 요구사항, 결정의 요약을 쓴다. 시안과 이 컴퓨터의 파일도 push 하고 GitHub 주소로 적는다. worker 의 질문이면 --dispatch 와 --message 를 준다. RELAY-SENT 면 답을 기다린다. 답은 루프가 worker 에게 전한다.",
   args: "<항목> [--kind decision|confirm] (--question 글 | --question-file 파일) [--dispatch d --message id] | <항목> --fallback | --revise <번호> (--question 글 | --question-file 파일)",
   options: [
     ["--kind", "decision(기본) 또는 confirm"],
@@ -182,6 +198,17 @@ export const TEST_TIMES_CHECK: HelpDoc = {
   options: [REPO],
   exit: "0 성공, 2 사용법이나 설정 오류",
 }
+
+// `orch distribute --help` 뒤에 붙는 글. 넘기는 명령은 board 묶음에 있어 길을 알리고, 상대를 등록하는 순서를 적는다
+export const DISTRIBUTE_GUIDE = `다른 인스턴스에 기능 넘기기
+  distribute.enabled 를 켠 저장소는 띄우기 대기에 오래 남은 기능을 루프가 넘긴다. 직접 넘기는 순서는 orch board handoff --help 에 있다.
+  넘긴 기능의 질문은 RELAY-QUESTION 알림으로 온다. 기능을 되가져오려면 orch board handoff --pull <인계 번호>.
+  오가는 것은 orch 의 메시지뿐이다. 다른 인스턴스의 터미널, 화면, 파일을 읽거나 ssh 로 접속하지 않는다. 막는 훅과 래퍼는 사용자 셸과 다른 에이전트를 보지 못하므로 그때도 지킨다.
+상대 등록(칸은 플러그인 폴더의 docs/data-schema.md)
+  1. 사용자가 양쪽의 ~/.config/orch/peer-boundary.json 에 owner, self, 상대(peers), 허용 저장소(repos)를 적는다. 사람 없는 인스턴스는 repos 에 match: "environment", peers 에 devices 를 둔다. 다시 페어링하면 이름과 id 를 고친다.
+  2. 코디네이터가 $(orch paths root)/peer-boundary.json 의 peers 에 상대를 적는다. coordinator 는 run: 이 아니라 term_ 주소다.
+  3. 새 세션에서 \`node "$(dirname "$(command -v orca)")/multi-mac-check.ts"\` 가 모두 OK 일 때까지 고친다. 양쪽에서 한 뒤 테스트 메시지를 보내 본다.
+`
 
 export const DISTRIBUTE_STATUS: HelpDoc = {
   command: "orch distribute status",
@@ -343,6 +370,8 @@ export const INIT_NEXT: NextRule[] = [
 
 export const RELAY_NEXT: NextRule[] = [
   [/^RELAY-REFUSED /, "이유를 해결한다. 기록은 `orch relay status` 로 본다"],
+  [/^RELAY-SAME /, "같은 질문이 이미 열려 있어 답을 받을 worker 만 바꿨다. 답을 기다린다"],
+  [/^RELAY-CLOSED-HERE /, "받은 답을 worker 에게 전하고 이어 간다"],
   [/^MISSING /, "빠진 결정의 답을 모두 적어 다시 보낸다"],
 ]
 

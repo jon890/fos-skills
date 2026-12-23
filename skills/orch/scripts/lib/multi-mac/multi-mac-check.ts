@@ -5,7 +5,11 @@
 //
 // 줄마다 `OK <항목>: ...` 또는 `FAIL <항목>: ...` 를 낸다. FAIL 이 하나라도 있으면 종료 코드 1, 모두 OK 면 0 이다.
 // 실제 orca 를 원격으로 부르지 않는다. 허용과 차단은 같은 판정 함수에 합성 호출을 넣어 확인한다.
-// 실제 인스턴스 사이의 허용과 차단은 이 점검이 OK 인 뒤 코디네이터가 skills/orch/references/instance-distribution.md 「양쪽 인스턴스 확인」 대로 한다.
+// 실제 인스턴스 사이의 허용과 차단은 이 점검이 양쪽 인스턴스에서 OK 인 뒤 코디네이터가 인스턴스마다 아래로 확인한다. 정식 훅으로 바꾸는 중이면 확인을 마친 뒤 임시 훅을 지운다.
+//   1. 등록한 상대 코디네이터로 테스트 메시지를 send 하면 통과한다. 허용 목록 밖 저장소에서 보내면 거부한다
+//   2. `orca terminal list --environment <상대>` 를 훅이 거부한다
+//   3. 훅이 보지 못하는 하위 프로세스의 호출을 래퍼가 막는다. 아래가 126 이다
+//      node -e "process.exit(require('child_process').spawnSync('orca',['terminal','list','--on','<상대>'],{stdio:'inherit'}).status)"; echo $?
 
 import { readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"

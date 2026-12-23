@@ -1,6 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { modelItemId } from "../../core/model-names.ts"
+import { RETURN_REASONS } from "../distribution/handoff-records.ts"
 import { LOOP_NEXT } from "./loop.ts"
 import { nextAction, splitNext } from "./next.ts"
 import { hasNotice, noticeBody, noticeNext } from "./notices.ts"
@@ -74,9 +75,31 @@ test("자동 진행 단계는 확인 명령을, 물어볼 단계는 승인 카�
   assert.match(noticeNext("STEP-READY", "item-a ask 3. [ask] 배포") ?? "", /orch board approval add step-item-a-3 .*--step 3/)
 })
 
-test("차례가 된 PR 줄은 단계 번호가 없어 승인 카드 대신 채팅으로 묻고 PR 줄 번호로 띄우게 한다", () => {
+test("기능 루프의 다음 단계는 승인 카드를 올리지 않고 바로 띄우게 한다", () => {
+  for (const step of ["2. [ask] 기능 implementation 1/1", "3. 기능 technical-design: 설명", "4. [ask] 기능 verify(설명)"]) {
+    const next = noticeNext("STEP-READY", `item-a ask ${step}`) ?? ""
+    assert.match(next, /다시 묻지 않고 지시서의 board\.id 에 item-a.*바로 띄운다/, step)
+    assert.doesNotMatch(next, /approval add/, step)
+  }
+  // 기능 단계 이름이 아닌 줄은 지금처럼 승인을 받는다
+  assert.match(noticeNext("STEP-READY", "item-a ask 5. [ask] 기능 공개") ?? "", /approval add/)
+})
+
+test("넘겨받은 기능, 원격에서 온 답, 되돌림 실패는 이유마다 할 일을 준다", () => {
+  assert.match(noticeNext("HANDOFF-RECEIVED", "item-a h1") ?? "", /spec-handoff-h1 지시서로 worker 를 띄운다/)
+  assert.match(noticeNext("RELAY-ANSWER", "h1-q1 item-a") ?? "", /orch relay show h1-q1 --delivered/)
+  assert.equal(noticeNext("RELAY-ANSWER", "h1-q1 item-a worker 에게 전하지 못했다(종료 3). 코디네이터가 전한다") ?? "", "")
+  const failed = (text: string) => noticeNext("HANDOFF-RETURN-FAILED", text) ?? ""
+  assert.match(failed(`item-a h1 ${RETURN_REASONS["no-word-list"]}`), /사람이 둔다/)
+  assert.match(failed(`item-a h1 ${RETURN_REASONS["private-words"]}: a.md`), /orch board handoff item-a --return/)
+  assert.match(failed(`item-a h1 ${RETURN_REASONS.push}`), /루프가 다음 틱에 이어 간다/)
+  assert.equal(failed(`item-a h1 peer 가 되돌리지 못했다: ${RETURN_REASONS.push}. 그 인스턴스의 코디네이터 세션에서 확인한다`), "")
+  assert.match(noticeNext("DISTRIBUTE-NO-REPLY", "item-a h1 peer 가 다시 보낸 인계에도 회신하지 않았다") ?? "", /orch board handoff item-a --on peer/)
+})
+
+test("차례가 된 PR 줄은 승인 카드 없이 PR 줄 번호로 바로 띄우게 한다", () => {
   const next = noticeNext("STEP-READY", "item-a ask PR2 화면") ?? ""
-  assert.match(next, /사용자에게 묻는다/)
+  assert.match(next, /다시 묻지 않고/)
   assert.match(next, /board\.pr_row 에 2/)
   assert.doesNotMatch(next, /--kind step|orch board step|<번호>/)
 })

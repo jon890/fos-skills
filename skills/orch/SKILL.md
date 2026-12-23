@@ -24,7 +24,7 @@ metadata:
 | 단계 | 할 일 | 끝나는 조건 | 안내 |
 | --- | --- | --- | --- |
 | 0 점검 | `orch doctor`, `orch status`, `orch worker adopt` 를 부르고 `.orch/overlay.md` 를 읽는다 | 줄마다 할 일을 마쳤다 | `orch doctor --help` |
-| 1 결정 | 요청의 전제를 코드와 운영 상태로 확인하고 기능 루프를 쓸지 정한다 | 사용자 결정에 답을 받았다 | [feature-loop](references/feature-loop.md) |
+| 1 결정 | 요청의 전제를 코드와 운영 상태로 확인하고 기능 루프를 쓸지 정한다 | 사용자 결정에 답을 받았다 | `orch spec --help` 의 기능 루프 |
 | 2 모델 | 일의 내용으로 모델을 고른다 | 지시서의 `worker` 칸이 찼다 | [agent-selection](references/agent-selection.md) |
 | 3 지시서 | 작업 틀을 채운다 | `orch spec lint` 가 0 이다 | `orch spec --help` |
 | 4 띄우기 | 묶인 Run 을 확인하고 `orch worker launch` | `LAUNCHED` 가 나왔다 | `orch loop --help` 의 Run 고르기, `orch worker --help` |

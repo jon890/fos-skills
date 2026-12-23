@@ -161,11 +161,10 @@ test("plan worker 는 [ask] 구현 줄 옆에 plan 줄을 더하고, 완료 보�
   assert.deepEqual(b.texts(), ["✓ 1. 기능 technical-design", "  2. [ask] 기능 implementation 1/1", "✓ 3. 기능 plan"])
 })
 
-test("feature-loop.md 의 plan 지시서 프론트매터 예시는 형식 검사를 통과하고 PR 없는 plan 단계로 읽힌다", () => {
-  const doc = readFileSync(fileURLToPath(new URL("../../../references/feature-loop.md", import.meta.url)), "utf8")
-  const yaml = /```yaml\n(---\n[\s\S]*?\n---)\n```/.exec(doc)?.[1]
-  assert.ok(yaml, "feature-loop.md 에 plan 지시서 예시가 없다")
-  const text = `${yaml}\n# 계획\n\n## 할 일\n\n- 계획을 만든다\n`
+test("plan 지시서 틀은 칸을 채우면 형식 검사를 통과하고 PR 없는 plan 단계로 읽힌다", () => {
+  const template = readFileSync(fileURLToPath(new URL("../../../templates/spec-plan.md", import.meta.url)), "utf8")
+  const values: Record<string, string> = { SPECS_DIR: "/abs/.orch/specs", 에이전트: "claude", effort: "medium" }
+  const text = template.replace(/\{\{([^}]+)\}\}/g, (_, name: string) => values[name] ?? "run-cancel")
   const read = readSpecFrontmatter(text)
   assert.equal(read.format, "frontmatter", JSON.stringify(read))
   assert.equal(prDecisionOf(text).decision, "no-pr")

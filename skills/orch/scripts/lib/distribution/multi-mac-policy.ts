@@ -311,8 +311,7 @@ export type Context = {
 
 export type Verdict = { allow: true } | { allow: false; reason: string }
 
-const GUIDE =
-  "두 맥 사이에는 등록한 상대 코디네이터에게 `orca orchestration send --on <상대 환경> --to <코디네이터>` 만 보낸다. 설정과 점검은 skills/orch/references/instance-distribution.md 를 따른다"
+const GUIDE = "두 맥 사이에는 등록한 상대 코디네이터에게 `orca orchestration send --on <상대 환경> --to <코디네이터>` 만 보낸다. 설정과 점검은 orch distribute --help 를 따른다"
 const deny = (why: string): Verdict => ({ allow: false, reason: `orch 두 맥 경계: ${why}. ${GUIDE}` })
 
 function single(call: OrcaCall, name: string): Word | null {
@@ -364,7 +363,7 @@ function replyGuide(why: string, ctx: Context, policy: MachinePolicy, device: st
   const send = `orca orchestration send --on ${target.environment} --to ${target.coordinator} --subject "<제목>" --body "<reply 로 보내려던 본문>"`
   return {
     allow: false,
-    reason: `orch 두 맥 경계: ${why}. 다른 맥 메일에는 reply 대신 같은 내용을 send 로 보낸다: ${send}. 질문에 답했으면 orch question close <질문 id> --reason <이유> 로 닫는다. 설정과 점검은 skills/orch/references/instance-distribution.md 를 따른다`,
+    reason: `orch 두 맥 경계: ${why}. 다른 맥 메일에는 reply 대신 같은 내용을 send 로 보낸다: ${send}. 질문에 답했으면 orch question close <질문 id> --reason <이유> 로 닫는다. 설정과 점검은 orch distribute --help 를 따른다`,
   }
 }
 

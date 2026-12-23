@@ -263,16 +263,16 @@ export const ISSUE: HelpDoc = {
 export const HANDOFF: HelpDoc = {
   command: "orch board handoff",
   purpose:
-    "이 맥이 맡은 기능을 등록한 상대 인스턴스로 넘기거나 인계를 처리한다. 넘기려면 이슈를 맡았고 worker 가 없고 워크트리가 깨끗하며 브랜치를 push 해야 한다. 흔한 순서는 --on, 받은 요청은 --sync 다.",
+    "맡은 기능을 등록한 상대 인스턴스로 넘기거나 인계를 처리한다. 이슈가 없으면 orch board issue 로 만들어 맡는다. worker 가 없으면 바로 --on 과 --summary, 있으면 --prepare, worker 닫기와 push, --summary 순서다. 워크트리는 깨끗해야 한다. 인계가 끝날 때까지 양쪽 다 새 작업을 하지 않는다. 회신이 없으면 같은 명령으로 다시 보낸다. 자동으로 풀리지 않으니 급하면 사용자가 양쪽 보드와 이슈를 보고 정리한다. 상대 등록은 orch distribute --help.",
   args: "<항목> --on 환경 --summary 글 | <항목> --on 환경 --prepare | <항목> --prepare --cancel | --sync [--relay-only] --run Run | <항목> --return [--run Run] | --pull 번호 [옵션]",
   options: [
     ["--on", "넘길 상대 환경"],
-    ["--summary", "받는 쪽에 전할 본문"],
-    ["--sync", "Run 받은편지함의 인계 요청, 회신, 질문 전달을 처리한다"],
+    ["--summary", "전할 본문. 코드, 파일 경로, 비공개 낱말을 넣지 않는다"],
+    ["--sync", "받은 인계, 회신, 질문을 처리한다. 분배를 켜면 루프가 부른다. HANDOFF-SKIP 은 상대 등록을 고친 뒤 다시"],
     ["--relay-only", "--sync 와만. 질문 전달만(GitHub 접속 없음)"],
     ["--prepare", "넘기기 전 준비 표시. 루프가 되살리지 않는다. 뒤에 --summary 로 이어 보낸다"],
     ["--cancel", "준비 표시를 지운다"],
-    ["--return", "받은 기능을 wip 커밋과 push 로 원래 맥에 되돌린다"],
+    ["--return", "상대가 --pull 로 요청한 기능의 되돌림이 실패했을 때 이어 간다"],
     ["--pull", "원격에 넘긴 기능을 가져오라고 요청한다(인계 번호)"],
     ["--run", "코디네이터 Run"],
     ["--repo", "대상 저장소"],

@@ -11,6 +11,7 @@ const FOLLOW_UP = '그 PR 의 worker 에게 고칠 일을 보낸다. 살아 있�
 const LOST =
   "워크트리에서 git status 와 git log 로 남은 커밋과 변경을 확인한다(변경은 버리지 않는다). 본문에 PID 가 있으면 그 PID 만 끈다. 그 뒤 `orch worker resume --dispatch <id>`, 이어지지 않으면 지시서에 이어서 할 일을 적고 `orch worker launch` 로 다시 띄운다"
 const STALLED_ITEM = '`orch board show <항목>` 과 `orch worker wait-list` 로 확인하고, worker 차례면 띄운다. 기다릴 일이면 `orch board step <항목> <번호> wait "<조건>"`, 사용자 몫이면 ask 로 바꾼다'
+const ASK_ONLY = "새 사용자 결정이나 허락 밖의 real 쓰기와 배포가 있을 때만 먼저 묻는다"
 const REMOTE_SESSION = "사용자가 원격 인스턴스 세션을 열어 확인하게 한다"
 
 // 붙일 글이 없는 알림. 읽고 넘어가거나 본문의 명령을 따른다
@@ -102,10 +103,14 @@ export const NOTICE_NEXT: NextRule[] = [
     (m) =>
       `\`orch board auto-check ${m[1]}\` 이 AUTO-OK 면 사용자에게 다시 묻지 않고 띄운다. 지시서의 board.id 와 board.step 에 항목과 단계 번호를 적고, 답에 "다음 단계 자동 진행" 한 줄을 쓴다. AUTO-REJECT 면 띄우지 않고 이유를 확인한다. 근거가 없거나 이미 띄운 단계는 \`orch board step\` 으로 ask 로 바꿔 사용자에게 묻는다`,
   ],
-  // PR 줄(lib/advance/step-ready.ts 의 rowNotices)은 단계가 아니라 step 승인 카드를 만들 수 없다
+  // 기능 단계와 PR 줄은 앞 단계가 머지돼 이미 허락된 다음 일이다. PR 줄(lib/advance/step-ready.ts 의 rowNotices)은 단계가 아니라 step 승인 카드도 만들 수 없다
+  [
+    /^STEP-READY (\S+) ask \d+[.)]?\s+(?:\[ask\]\s*)?기능 (?:spec|technical-design|plan|implementation|verify|docs-consolidate)(?![\w-])/,
+    (m) => `기능 루프의 다음 단계다. 다시 묻지 않고 지시서의 board.id 에 ${m[1]}, loop.stages 에 이 단계를 적어 바로 띄운다. ${ASK_ONLY}`,
+  ],
   [
     /^STEP-READY (\S+) ask PR(\d+) /,
-    (m) => `앞 PR 이 머지돼 이 PR 의 차례다. 시작할지 채팅으로 사용자에게 묻는다. 승인받으면 지시서의 board.id 에 ${m[1]}, board.pr_row 에 ${m[2]} 를 적고 \`orch worker launch\` 로 띄운다`,
+    (m) => `앞 PR 이 머지돼 이 PR 의 차례다. 다시 묻지 않고 지시서의 board.id 에 ${m[1]}, board.pr_row 에 ${m[2]} 를 적어 \`orch worker launch\` 로 띄운다. ${ASK_ONLY}`,
   ],
   [
     /^STEP-READY (\S+) ask (?:(\d+)[.)])?/,
@@ -162,7 +167,14 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^ISSUE-SKIP /, "이유를 고친 뒤 `orch board issue <항목>` 으로 다시 한다"],
   [/^ISSUE-/, ""],
   [/^CLAIM-REFUSED /, "누가 맡았는지 확인하고, 그쪽이 놓을 때까지 손대지 않는다"],
-  [/^DISTRIBUTE-(?:HELD|CONFIG|NO-REPLY) /, "이유를 references/instance-distribution.md 에서 찾아 고친다"],
+  [/^DISTRIBUTE-HELD \S+ local-file /, ""],
+  [/^DISTRIBUTE-HELD /, "넘기지 않고 이 인스턴스의 띄우기 대기에 남았다. 넘겨야 하면 이유를 없앤다. 루프가 다음 틱에 다시 본다"],
+  [/^DISTRIBUTE-CONFIG /, "본문의 설정을 고친다. 상대를 등록하는 법은 `orch distribute --help`"],
+  [
+    /^DISTRIBUTE-NO-REPLY (?:(\S+) \S+ (\S+))?/,
+    (m) =>
+      `상대 등록을 확인하고 \`orch board handoff ${m[1] ?? "<항목>"} --on ${m[2] ?? "<상대>"}\` 로 같은 인계를 다시 보낸다. 급하면 사용자가 양쪽 보드와 이슈를 보고 정리하게 한다. 그동안 이 기능을 여기서 띄우지 않는다`,
+  ],
   [
     /^RELAY-QUESTION (\S+)/,
     (m) =>
@@ -173,7 +185,14 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^RELAY-UNACKED /, REMOTE_SESSION],
   [/^RELAY-FOLLOWUP (\S+)/, (m) => `되물음의 답을 넣어 \`orch relay ask --revise ${m[1]} --question-file <파일>\``],
   [/^HANDOFF-PULL-UNANSWERED /, ""],
-  [/^HANDOFF-RETURN-FAILED /, "이유를 해결한다. 절차는 references/instance-distribution.md 의 「맡음과 인계」"],
+  [/^RELAY-ANSWER \S+ \S+ worker 에게 전하지 못했다/, ""],
+  [/^RELAY-ANSWER (\S+)/, (m) => `\`orch relay show ${m[1]}\` 의 답으로 이어 간다. worker 의 질문이면 다시 띄운 worker 에게 답을 보내고 \`orch relay show ${m[1]} --delivered\``],
+  [/^HANDOFF-RECEIVED \S+ (\S+)/, (m) => `\`orch paths specs\` 폴더의 spec-handoff-${m[1]} 지시서로 worker 를 띄운다. 없으면 이슈와 기준 브랜치의 스펙, 설계를 읽고 지시서를 써서 띄운다`],
+  // 넘긴 쪽이 받는 줄은 본문이 할 일을 말한다
+  [/^HANDOFF-RETURN-FAILED [\s\S]*가 되돌리지 못했다/, ""],
+  [/^HANDOFF-RETURN-FAILED [\s\S]*비공개 낱말 목록이 없어/, "기다린다. 목록은 사람이 둔다"],
+  [/^HANDOFF-RETURN-FAILED (\S+)[\s\S]*비공개 낱말 검사에 걸려/, (m) => `워크트리에서 걸린 자리의 글을 풀어 쓰고 \`orch board handoff ${m[1]} --return\`. 고칠 수 없으면 기다린다`],
+  [/^HANDOFF-RETURN-FAILED /, "루프가 다음 틱에 이어 간다. 같은 이유로 계속 실패하면 그 이유를 고친다"],
   [/^(?:RELAY|HANDOFF)-/, ""],
   [new RegExp(`^(?:${NOTHING.join("|")})(?: |$)`), ""],
 ]

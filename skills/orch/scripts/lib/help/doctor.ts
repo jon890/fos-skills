@@ -83,7 +83,7 @@ export const DOCTOR_NEXT: NextRule[] = [
   [/^MISSING /, "플러그인을 갱신한다. 갱신 뒤에도 없으면 사용자에게 알린다. 그 단계는 건너뛰지 않는다"],
   [/^PLUGIN-PATH-MISSING /, "아래 줄을 사용자에게 보인다. 그 플러그인의 스킬과 명령이 빠져 있다"],
   [/^UNKNOWN-HOOK /, "파일 이름이 이벤트 이름인지 보고 고치거나 지운다. 진행은 막지 않는다"],
-  [/^UNATTENDED /, "그 문서를 먼저 읽고 시작한다"],
+  [/^UNATTENDED /, "`orch relay --help` 를 먼저 읽고 시작한다"],
   [/^CLI-NOT-ON-PATH /, "아래 셸 설정을 사용자에게 알린다"],
   [/^CLI-DEPS-MISSING /, "설정 검사만 건너뛰었다. `claude plugin update fos-skills@fos-skills` 나 플러그인 폴더의 `npm ci --ignore-scripts` 로 고친다"],
   [/^OLD-BOARD /, "finish.board 가 다른 저장소나 홈의 보드를 가리키면 옮기지 않고 `orch config unset finish.board` 로 지운다. 이 저장소의 보드를 읽게 된다"],

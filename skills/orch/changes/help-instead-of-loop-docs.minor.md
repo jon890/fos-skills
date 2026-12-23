@@ -1,0 +1,5 @@
+- `orch spec --help` 가 기능 루프를 쓸지 정하는 기준과 단계를 이어 가는 순서를 알려 줘요. 계획만 맡길 때 복사하는 `templates/spec-plan.md` 가 생겼어요.
+- 기능 루프의 다음 단계와 차례가 된 PR 줄의 `STEP-READY` 알림이 다시 묻지 말고 바로 띄우라고 알려 줘요. 전에는 승인 카드나 채팅으로 물으라고 했어요.
+- `orch relay --help` 가 사람 없는 원격 인스턴스의 규칙을, `orch board handoff --help` 가 기능을 넘기는 순서를, `orch distribute --help` 가 상대를 등록하는 순서를 알려 줘요.
+- 기능을 넘겨받았거나 원격의 답을 받았을 때 알림 끝의 `다음:` 이 할 일을 알려 줘요.
+- 호환성: `references/` 의 `feature-loop.md`, `unattended.md`, `instance-distribution.md` 가 없어졌어요. 링크를 위 도움말로 바꿔 주세요.

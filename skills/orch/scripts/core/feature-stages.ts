@@ -6,7 +6,7 @@ type StageName = (typeof ORDER)[number]
 export type FeatureStage = { name: StageName; part?: number; total?: number }
 
 // plan 은 고를 수 있는 단계다. 설계 다음에 plan 을 거치지 않고 implementation 으로 가도 된다.
-// 계획만 만드는 plan 단계는 머지할 변경이 없어 PR 없이 끝난다(references/feature-loop.md 「worker 와 PR」).
+// 계획만 만드는 plan 단계는 머지할 변경이 없어 PR 없이 끝난다(templates/spec-plan.md).
 // 지시서 검사(spec-lint 의 「단계」), 보드의 시작 단계 대조(core/board-find.ts), 띄우기의 보드 줄(worker-add)이 이 판정을 같이 쓴다
 export const PRLESS_STAGES: ReadonlySet<StageName> = new Set(["plan"])
 

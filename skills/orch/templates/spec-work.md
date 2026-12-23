@@ -26,7 +26,12 @@ permissions: ["push", "pr-create", "review-comment"]
 - paths: 동작과 함께 바뀔 문서와 테스트도 적는다. 빠지면 worker 가 범위를 다시 묻는다.
 - worker: 행과 후보는 agent-selection.md 에서 고른다. 후보 밖이면 outside: <이유> 를 더한다. 사용 한도는 이유가 아니다. 띄우기가 바꾼다. 기본 effort 는 "기본" 으로 쓴다.
 - board: 이어지는 일은 id, 새 일은 {new: true}, 한 번 하고 끝나는 조사는 {none: <이유>}. 한 기능의 PR 여럿을 동시에 구현하면 id 옆에 pr_row: <설계의 PR 나눔 번호> 를 지시서마다 쓴다. 자동 진행 단계를 맡기면 step: <단계 번호> 를 쓴다.
-- loop: 사용자가 확인한 스펙이 있으면 spec 과 이 PR 이 맡은 stages(설계 PR 은 technical-design, 구현 PR 은 implementation 2/3 verify 처럼 몇 번째 구현인지와 검증). 스펙부터 쓰면 {new: true, stages: spec}. 버그 수정, 정리, 설정 값 조정은 {none: <이유>}. 계획만 맡기는 예는 feature-loop.md 에 있다.
+- loop: 기능 루프를 쓸지는 orch spec --help 의 기준으로 정한다.
+  - 스펙부터 쓴다: {new: true, stages: spec}
+  - 확인받은 스펙이 있다: spec 과 이 PR 이 맡은 stages. 설계는 technical-design, 구현은 몇 번째 PR 인지와 검증을 함께 적는다. PR 이 셋이면 implementation 1/3 verify, 마지막은 implementation 3/3 verify docs-consolidate 다. 마지막 PR 은 스펙 전체의 요구사항과 통합 동작을 확인한다고 할 일에 적는다.
+  - spec 의 상대경로는 worker 가 시작할 브랜치(새 워크트리는 origin 의 기준 브랜치)에 커밋된 파일만 된다. 커밋하지 않은 스펙은 절대경로로 적는다.
+  - 루프를 쓰지 않는다: {none: <이유>}. 사용자에게 띄웠다고 알릴 때 이 이유를 한 줄로 적는다.
+  - 계획만 맡기면 templates/spec-plan.md 를 쓴다.
 - permissions: 사용자가 허락한 것만 쓴다. push, pr-create(연 PR 의 본문 수정 포함), review-comment, pr-comment, ci-rerun(실패한 CI 다시 돌리기), pr-ready. PR 을 여는 일은 앞의 셋이 모두 필요하다.
 - PR 없이 보고만 받는 일: permissions 는 [], paths 는 지우고, 완료 기준의 MERGED 줄 대신 worker_done 첫 줄을 `완료:` 로 쓴다고 적는다. 띄울 때 --no-pr 를 준다.
 필요할 때만 더하는 칸
@@ -35,6 +40,8 @@ permissions: ["push", "pr-create", "review-comment"]
 - reserve: {requests: [{kind: sql, module: <모듈>, name: <영문 이름>}]} 는 마이그레이션(sql, java)과 번호 붙은 ADR(adr)의 번호를 띄울 때 잡는다. Flyway out-of-order 는 켜지 않는다.
 - 있는 GitHub 이슈를 붙이려면 제목 아래에 이슈: <번호나 주소> 줄을 쓴다.
 본문
+- 공통 규칙과 저장소 고유 규칙은 띄울 때 합쳐 넘기므로 다시 적지 않는다(고유 규칙을 적는 법은 orch spec common-check --help). PR 본문과 계획, 임시 파일을 둘 자리도 시작 메시지가 알리므로 적지 않는다. 명령은 orch … 로 적고 설치본이나 체크아웃 경로를 박지 않는다.
+- worker 에게 줄 자료는 같은 폴더의 <지시서 이름>/ 에 두고(파일 이름에서 spec- 와 .md 를 뺀 이름) 절대경로로 적는다. 임시 폴더에 두면 worker 가 읽는 중에 사라진다. 긴 지시를 메시지로 보내면 잘리므로 후속 지시도 짧게 보내거나 새 파일로 준다.
 - 배경: 기대하는 이득, 앞 PR 의 결과, 정하지 못한 것, 이미 있는 계획의 경로를 적는다.
 - 할 일: 적지 않은 일은 빠진 채 완료로 온다. 승인을 받고 고칠 일이면 발견 목록을 먼저 내고 멈추라고 적는다.
 - 완료 기준: PR 하나의 MERGED 까지 적는다. 이어질 PR 의 목록은 완료 기준 밖의 참고 절에 적는다.

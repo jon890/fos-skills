@@ -220,7 +220,7 @@
 
 ### 기능 루프와 검증
 
-- 새 기능은 `skills/orch/references/feature-loop.md` 의 순서대로 진행한다. <!-- orch-rule: feature-loop -->
+- 기능 루프의 일은 지시서의 `loop.stages` 가 정한 단계를 단계 이름과 같은 스킬(`spec`, `technical-design`, `plan`, `implementation`, `verify`, `docs-consolidate`)로 진행한다. <!-- orch-rule: feature-loop -->
   - 확인한 스펙이나 계획이 있으면 해당 단계부터 시작한다.
 - spec 인터뷰의 결정은 `orch worker ask --decision` 으로 묻고, 스펙을 일반 ask 로 확인받은 뒤 plan 과 구현을 시작한다. <!-- orch-rule: spec-interview -->
 - `implementation` 는 PR 을 열지 않는다. <!-- orch-rule: implementation-no-pr -->
