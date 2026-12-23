@@ -40,7 +40,7 @@
         "--limit",
         "1000",
         "--json",
-        "baseRefName,headRefName"
+        "baseRefName,headRefName,headRefOid"
       ],
       "opts": {
         "cwd": "<TMP>/repo",
