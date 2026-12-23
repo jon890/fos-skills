@@ -11,6 +11,7 @@ import { withGitHub } from "../github/port.ts"
 import { emptyMemoryState, MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
 import type { PrFacts } from "../github/port.ts"
 import { withRun } from "../proc.ts"
+import { assign, pass, putRecord, recordFile, request } from "../../../tests/fixtures/verification-events.ts"
 import { diffNameStatusArgs, GITHUB_PR_FILES_MAX, parseDiffNameStatus } from "./pr-files.ts"
 
 const HEAD = "a".repeat(40)
@@ -410,4 +411,40 @@ test("이슈 기록이 없으면 연결 시각이 없어 링크가 빠진 본문
   const got = await readiness(github({ createdAt: "2026-12-06T00:00:00Z", body: "본문" }), gitOnly(), () => checkReadiness(target(repo), { scope: "light", only: ["issue"] }))
   assert.equal(got.reasons.length, 1)
   assert.match(got.reasons[0].text, /이슈 링크가 없다/)
+})
+
+// 독립 검증 기록 읽기. 커밋 판정의 규칙은 lib/verification/commit.spec.ts 가 본다
+const verificationOf = (repo: string, memory: MemoryGitHub, git: ReturnType<typeof fakeRun>) => readiness(memory, git, () => checkReadiness(target(repo), { scope: "full", only: ["verification"] }))
+const judging = (git: ReturnType<typeof fakeRun>) =>
+  git
+    .calls()
+    .map(({ argv }) => argv.join(" "))
+    .filter((line) => /fetch|merge-base|rev-list|diff/.test(line))
+
+test("독립 검증 기록이 없는 PR 은 GitHub 도, 커밋을 판정하는 git 도 부르지 않고 막지 않는다", async (t) => {
+  const repo = setup(t)
+  const [memory, git] = [github(), gitOnly()]
+  const got = await verificationOf(repo, memory, git)
+  assert.deepEqual([got.reasons, portCalls(memory), judging(git)], [[], [], []])
+  assert.deepEqual(got.snapshot.facts, { verification: { ok: true, value: null } })
+})
+
+test("통과한 PR 은 base 와 HEAD 를 받아 로컬 git 으로만 판정하고 GitHub 를 부르지 않는다", async (t) => {
+  const repo = setup(t)
+  putRecord(join(repo, ".orch"), "feat/x", [request(7), assign(7), pass(7, HEAD)])
+  const memory = github()
+  const git = gitOnly([{ args: ["--git-common-dir"], code: 1 }, { args: ["--all"], stdout: "base\n" }, { code: 0 }])
+  const got = await verificationOf(repo, memory, git)
+  assert.deepEqual([got.reasons, portCalls(memory)], [[], []])
+  assert.ok(judging(git).some((line) => line.includes("fetch")))
+})
+
+test("통과한 PR 의 base 를 받지 못하거나 기록이 깨졌으면 머지를 막는다", async (t) => {
+  const repo = setup(t)
+  putRecord(join(repo, ".orch"), "feat/x", [request(7), assign(7), pass(7, HEAD)])
+  const failed = await verificationOf(repo, github(), gitOnly())
+  assert.match(failed.reasons[0].text, /base 나 HEAD 를 받지 못했다/)
+  writeFileSync(recordFile(join(repo, ".orch"), "feat/x"), "{")
+  const broken = await verificationOf(repo, github(), gitOnly())
+  assert.deepEqual([broken.reasons[0].kind, broken.reasons[0].stage], ["verification", "merge"])
 })

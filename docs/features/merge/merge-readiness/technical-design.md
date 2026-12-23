@@ -60,11 +60,11 @@ seam 은 snapshot 값이다. 값을 만드는 쪽이 실제로 둘이라 가상�
 | 호출부 | 지금 | 바뀐 뒤 |
 | --- | --- | --- |
 | `orch queue gate` | `loadPr` → (`--wait` 면 `waitChecks`) → `gateReasons` → `mergeHold` 로 `HOLD` 한 줄 | `loadPr` → (`--wait` 면 `waitChecks`) → `checkReadiness(full)`. `ready` 단계 이유가 있으면 `GATE-FAIL`, `merge` 단계 이유는 `HOLD` 줄 |
-| 머지 큐 차례 시작 | `refuseSpecHold` | `checkReadiness(full, only: draft)`. base 최신화와 체크 대기 전에 빨리 멈춘다 |
+| 머지 큐 차례 시작 | `refuseSpecHold` | `checkReadiness(full, only: draft·verification)`. base 최신화와 체크 대기 전에 빨리 멈춘다 |
 | 머지 큐 체크 대기 실패 뒤 | `gateReasons('none')` | `checkReadiness(full, skip: ci)`. 체크 이유는 대기가 낸 것을 쓴다 |
 | 머지 큐 머지 전 | `gateReasons('failed')` → `holdWith` | `checkReadiness(full)` → `holdWith` |
-| 머지 큐 머지 직전(base 재판정 루프 안) | HEAD 다시 읽기, 체크를 캐시 없이 다시 읽기, `migrationReasons` | `checkReadiness(full, only: ci·migration, fresh)`. 캐시 없이 읽은 체크 값에 HEAD 가 붙어 있어 HEAD 변경도 이 호출에서 함께 걸린다. 원격 브랜치 HEAD 대조는 머지 큐에 남는다 |
-| 머지 큐 `gh pr merge` 바로 앞 | 중단 확인, 큐 잠금 확인, `refuseSpecHold` | 같은 자리에서 `checkReadiness(full, only: draft)`. Draft 확인이 마지막 확인이다 |
+| 머지 큐 머지 직전(base 재판정 루프 안) | HEAD 다시 읽기, 체크를 캐시 없이 다시 읽기, `migrationReasons` | `checkReadiness(full, only: ci·migration·verification, fresh)`. 캐시 없이 읽은 체크 값에 HEAD 가 붙어 있어 HEAD 변경도 이 호출에서 함께 걸린다. 원격 브랜치 HEAD 대조는 머지 큐에 남는다 |
+| 머지 큐 `gh pr merge` 바로 앞 | 중단 확인, 큐 잠금 확인, `refuseSpecHold` | 같은 자리에서 Draft 여부와 기준 브랜치를 함께 다시 읽고 `checkReadiness(full, only: draft·verification)`. 그 뒤 검증 기록의 잠금 안에서 기록이 판정할 때와 같은지 대조하고 머지한다([독립 검증 설계](../verify-before-merge/design.md#머지-경로와-판정-자리)) |
 | 루프 자동 머지 | `judgeTarget` 이 차례로 보고 첫 이유에서 멈춤 | `checkReadiness(light, auto, stopAtFirst, skip: migration)`. 틱이 읽은 값과 루프의 읽기 함수는 `known` 으로 넘긴다 |
 | `finish-pr.ts` | 머지 전 조건을 보지 않는다 | 바뀌지 않는다(DECISION8) |
 | 루프 CI 감시(`loop/steps/ci.ts`) | `ciState` | 같은 함수 이름으로 `judgeChecks` 를 쓴다. PR6 전까지 출력과 이벤트는 그대로다 |
@@ -134,6 +134,8 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | `labels` | PR 의 라벨 이름 | gh PR 조회(`labels,headRefOid`), 캐시 없음. `queue.required_rules` 에 `when.label` 이 있을 때만 읽는다 | light |
 | `boardItems` | 보드 항목 목록 | 보드 파일을 한 번 읽는다. 파일이 없으면 빈 목록이다. 이 PR 의 이슈 연결을 찾는 데 쓴다 | light |
 | `threads` | 미해결 리뷰 스레드 수 | 스레드 명령 | light |
+| `verification` | HEAD 브랜치의 독립 검증 사건. 기록이 없으면 null | `lib/verification/store.ts` 가 읽는 상태 파일 | light |
+| `verificationCommit` | 통과한 검증이 지금 HEAD 와 기준 브랜치에서도 유효한지. 아니면 다시 검증해야 하는 이유 | git fetch 와 로컬 git(`lib/verification/commit.ts`). 통과한 검증이 없으면 읽지 않는다 | light |
 | `reviewRollup` | 리뷰 체크를 볼 롤업 | gh PR 조회(`statusCheckRollup,headRefOid`), 캐시 없음. 리뷰 설정이 없으면 읽지 않는다 | light |
 | `reviewQuota` | 실패한 리뷰 체크 가운데 리뷰 계정의 사용 한도로 실패한 체크 이름 | 실패한 리뷰 체크의 체크 실행 요약(REST `check-runs/<id>`), 없으면 job 로그(REST `actions/jobs/<id>/logs`). 문구는 core 의 `REVIEW_QUOTA_PHRASES` 다. 실패한 리뷰 체크가 없으면 읽지 않고, 읽지 못한 체크는 한도로 보지 않는다 | light |
 | `receipts` | 믿는 봇의 영수증 목록이나 봇이 거절한 이유 | `lib/review-bot.ts`. 리뷰 체크가 이미 성공했고 명시한 미반영 지적이 없으면 조회를 생략한다 | light |
@@ -166,7 +168,8 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | 2 | 2 | `ci-failed` | ci | ready | light | `실패한 체크 <n> 개` | `CI failed` |
 | 2 | 2 | `ci-pending` | ci | ready | light | `체크가 아직 끝나지 않았다(진행 중 <n>, 나타나지 않은 필수 체크 <이름>)` | `CI pending` |
 | 2 | 2 | `ci-none` | ci | ready | light | `PR 에 CI 체크가 하나도 없다` | `CI pending` |
-| 3 | 없음 | `attempted` | attempted | merge | light, auto 만 | 없음 | `이미 건 HEAD` |
+| 3 | 17 | `verification-unlinked`, `verification-waiting`, `verification-running`, `verification-failed`, `verification-stopped`, `verification-stale`, `verification-lookup` | verification | merge | light | 검증 상태마다 정한 문구(`core/verification.ts`)나 다시 검증해야 하는 이유. 조회 실패도 이 종류로 낸다 | 같다 |
+| 5 | 없음 | `attempted` | attempted | merge | light, auto 만 | 없음 | `이미 건 HEAD` |
 | 6 | 없음 | `review-config` | review | merge | light, auto 만 | 없음 | `자동 머지는 queue.auto_review 의 trusted_bots 나 review_checks 가 필요하다` |
 | 7 | 3 | `threads` | threads | ready | light | `미해결 리뷰 스레드 <n> 개` | `미해결 스레드 <n>` |
 | 9 | 5 | `review-missing`, `review-wait` | review | ready (Draft 는 merge) | light | `HEAD <앞 8자리> 에 <없는 것>이 없다` 나 봇이 거절한 이유 | 같다 |
@@ -227,6 +230,7 @@ work-board 의 `ciPassed` 는 이번에 바꾸지 않는다(스펙 DECISION9).
 | `ready` 단계 이유 | `GATE-FAIL <PR>` 과 이유 줄. 지금과 같다 | `holdWith` 가 종류로 나눈다. `conflict` 는 충돌 처리, `threads`, `evidence`, `migration`, `private` 는 worker 알림, 나머지는 일반 보류다 |
 | Draft | `HOLD <이유>` 한 줄. 준비 조건이 통과하면 종료 코드 0 | `GATE-HOLD <이유>` 와 `STOP <PR> <이유>` |
 | Draft (`draft`, merge 단계) | `HOLD <text>` | `GATE-HOLD <text>` 와 `STOP <PR> <text>` |
+| 독립 검증 (`verification`, merge 단계) | `HOLD <text>` | `GATE-HOLD <text>` 와 `STOP <PR> <text>`. worker 에게 알리지 않고, 다시 걸 수 있게 `state/verification-holds.json` 에 적는다 |
 
 
 ### 설정

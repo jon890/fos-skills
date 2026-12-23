@@ -18,6 +18,7 @@ import { withDetached } from "../lib/proc.ts"
 import type { DetachedLauncher, RunResult, Runner } from "../lib/proc.ts"
 import { memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts"
 import { BOT, BOT_SETTING, receipt } from "../../tests/fixtures/codex-review.ts"
+import { cancel, putRecord, request } from "../../tests/fixtures/verification-events.ts"
 import { noticeHead } from "../../tests/helpers/notice-head.ts"
 
 const RUN = "run_t"
@@ -1258,5 +1259,45 @@ describe("before-merge 합치기 요청 한도", () => {
     github([pr(1, { headRefOid: HEAD_B })])
     await once()
     assert.deepEqual(queued(), queueArgs("1"))
+  })
+})
+
+describe("독립 검증", () => {
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+  // 20분 전에 건 HEAD 다. 큐가 검증 때문에 뺐으면 뺀 시각도 적는다
+  function triedBefore(heldAt?: string): void {
+    write(orchFile("state", "auto-merge.json"), JSON.stringify({ ready: { "1": { head: HEAD_A, at: minutesAgo(30) } }, tried: { [`1@${HEAD_A}`]: minutesAgo(20) } }))
+    if (heldAt) write(orchFile("state", "verification-holds.json"), JSON.stringify({ "1": { head: HEAD_A, at: heldAt, reason: "독립 검증을 기다린다" } }))
+  }
+
+  test("검증을 기다리는 PR 은 큐를 띄우지 않고, 이미 건 HEAD 라도 검증 이유를 보인다", async () => {
+    spec("specs", "spec-a.md", ["feat-1"])
+    putRecord(orchFile(), "feat-1", [request(1)])
+    github([pr(1)])
+    assert.match(await once(), /AUTO-MERGE-WAIT #1 독립 검증을 기다린다/)
+    triedBefore(minutesAgo(19))
+    assert.match(await once(), /AUTO-MERGE-WAIT #1 독립 검증을 기다린다/)
+    assert.deepEqual(queues, [])
+  })
+
+  test("큐가 검증 때문에 뺀 HEAD 는 검증이 풀리면 한 번 다시 건다", async () => {
+    spec("specs", "spec-a.md", ["feat-1"])
+    putRecord(orchFile(), "feat-1", [request(1), cancel(1)])
+    triedBefore(minutesAgo(19))
+    github([pr(1)])
+    await once()
+    assert.deepEqual(queued(), queueArgs("1"))
+    const tried = (autoMergeState().tried as Record<string, string>)[`1@${HEAD_A}`]
+    assert.ok(Date.parse(tried) > Date.now() - 10 * 60_000, "다시 건 시각으로 바꿔 같은 기록으로 또 걸지 않는다")
+  })
+
+  test("검증 때문에 뺀 기록이 없거나 다시 걸기 전의 기록이면 이미 건 HEAD 를 걸지 않는다", async () => {
+    spec("specs", "spec-a.md", ["feat-1"])
+    github([pr(1)])
+    triedBefore()
+    assert.match(await once(), /AUTO-MERGE-WAIT #1 이미 건 HEAD/)
+    triedBefore(minutesAgo(25))
+    assert.match(await once(), /AUTO-MERGE-WAIT #1 이미 건 HEAD/)
+    assert.deepEqual(queues, [])
   })
 })

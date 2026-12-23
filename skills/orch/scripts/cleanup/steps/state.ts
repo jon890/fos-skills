@@ -36,6 +36,8 @@ import { claimFile } from "../../lib/queue/pr-claim.ts"
 import { pruneMerged } from "../../lib/pr/pr-lookup.ts"
 import { pidFileAlive } from "../../lib/process.ts"
 import { closedPr, RETENTION_DAY_MS, lsofOpenedBy, oldFiles, queueLogCandidates, trashRetainedFile } from "../../lib/queue/queue-logs.ts"
+import { hasUnlinked, sameEvents } from "../../core/verification.ts"
+import { readVerification, verificationDir, verificationFile, withVerificationLock } from "../../lib/verification/store.ts"
 import { isFinished } from "../../lib/worker/worker-state.ts"
 import { migrateLegacyNotices } from "../legacy-notices.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
@@ -289,6 +291,47 @@ function relayCandidates(repo: string, cutoff: number): string[] {
   }
 }
 
+// 검증 사건이 있는 독립 검증 기록을 남기는 일수. 상태 파일의 기본 기한(state_days)보다 길게 두어 머지한 뒤에도 근거를 찾을 수 있게 한다
+const VERIFICATION_DAYS = 30
+
+// 독립 검증 기록(lib/verification/store.ts). 파일에 든 PR 이 모두 MERGED 로 확인되고 기한이 지난 것만 옮긴다.
+// 머지 큐는 검증을 맡기지 않은 PR 에도 merge 사건을 적는다. merge 사건만 있는 기록은 cutoff(state_days)를, 검증 사건이 하나라도 있으면 VERIFICATION_DAYS 를 따른다.
+// 머지 없이 닫은 PR 은 다시 열 수 있고, PR 에 연결하지 못한 사건은 다음 PR 의 검증이라 남긴다. 읽지 못한 기록과 조회하지 못한 PR 도 남긴다.
+// PR 상태는 묶음으로만 묻는다. 묶음이 실패하면 남기고 다음 정리가 다시 묻는다
+function sweepVerifications(ctx: StepContext, { now, cutoff }: { now: number; cutoff: number }, trash: (file: string, subdir: string) => void): void {
+  const { repo, args, log } = ctx
+  const verificationCutoff = now - VERIFICATION_DAYS * RETENTION_DAY_MS
+  const records = oldFiles(verificationDir(repo), /^[0-9a-f]{32}\.json$/, Math.max(cutoff, verificationCutoff)).flatMap(({ file, mtime }) => {
+    try {
+      const data: unknown = JSON.parse(readFileSync(file, "utf8"))
+      const branch = isObject(data) && typeof data.branch === "string" ? data.branch : ""
+      const read = readVerification(repo, branch)
+      if (verificationFile(repo, branch) !== file || !read.ok || !read.events?.length || hasUnlinked(read.events)) return []
+      if (mtime >= (read.events.every((event) => event.type === "merge") ? cutoff : verificationCutoff)) return []
+      return [{ file, branch, events: read.events, prs: [...new Set(read.events.flatMap((event) => event.pr ?? []))] }]
+    } catch {
+      return []
+    }
+  })
+  if (records.length === 0) return
+  const states = lookupOf(repo).batchStates(records.flatMap(({ prs }) => prs))
+  for (const { file, branch, events, prs } of records) {
+    if (!prs.every((pr) => states.get(pr) === "MERGED")) continue
+    if (!args.apply) {
+      trash(file, "state/verifications")
+      continue
+    }
+    try {
+      // 고른 뒤 옮기기 전에 붙은 등록을 함께 옮기지 않게 잠금 안에서 다시 대조한다
+      withVerificationLock(repo, branch, (record) => {
+        if (sameEvents(record.events, events)) trash(file, "state/verifications")
+      })
+    } catch (e) {
+      log(`독립 검증 기록을 남긴다 ${file}: ${(e as Error).message}`)
+    }
+  }
+}
+
 async function sweepRetention(ctx: StepContext, state: StepState): Promise<void> {
   const { repo, args, log } = ctx
   // 일수의 값 꼴(0 이상)과 기본값은 키 정의 표(core/config-keys.ts 의 CLEANUP)가 정한다. 지금처럼 쓰기 직전에 키마다 읽어,
@@ -324,6 +367,7 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   for (const { file } of oldFiles(join(stateDir, "night-log-hook"), /^[A-Za-z0-9._-]+$/, cutoff)) trash(file, "state/night-log-hook")
   // 머지 확인 시각(lib/queue/finish-marks.ts 의 markMergedAt). 세션 마무리는 오늘 파일만 본다. state_days 가 지난 것만 옮긴다
   for (const { file } of oldFiles(join(stateDir, "merged-at"), /^[1-9]\d*$/, cutoff)) trash(file, "state/merged-at")
+  sweepVerifications(ctx, { now, cutoff }, trash)
   const { statuses } = boardStatuses(repo)
   await sweepFinishedState(ctx, stateDir, { now, cutoff, itemDone: statuses && ((item) => !statuses.has(item) || statuses.get(item) === "done") })
   const ghDir = join(stateDir, "gh")

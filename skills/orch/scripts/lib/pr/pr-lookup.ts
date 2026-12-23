@@ -20,7 +20,7 @@ import { isObject } from "../../core/json.ts"
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { apiTarget } from "../github/gh.ts"
-import { PR_STATES, validPrs } from "../github/pr-queries.ts"
+import { parseNumbers, PR_STATES, validPrs } from "../github/pr-queries.ts"
 import { ensure, pathOf } from "../paths.ts"
 
 export type Pr = Record<string, unknown> & { number: number; state: string }
@@ -29,6 +29,16 @@ export type Listed = { ok: boolean; prs: Pr[] }
 export const BATCH = 40
 export const OPEN_LIMIT = 1000
 const MERGED_FILE = "merged-prs.json"
+
+// 없는 PR 번호가 하나 섞이면 gh 는 나머지 PR 의 상태를 출력하고도 실패로 끝난다. 그 출력에서 읽은 PR 만 살린다.
+// 버리면 그 번호가 든 묶음은 다음 실행에서도 통째로 실패한다
+function partialNumbers(stdout: string, numbers: readonly number[]): ReturnType<typeof parseNumbers> {
+  try {
+    return parseNumbers(JSON.parse(stdout), numbers)
+  } catch {
+    return new Map()
+  }
+}
 
 export class PrLookup {
   private readonly heads = new Map<string, Listed>()
@@ -93,7 +103,13 @@ export class PrLookup {
     return new Map([...this.details(numbers)].map(([number, detail]) => [number, detail.state]))
   }
 
-  details(numbers: readonly number[], includeHead = false): Map<number, { state: string; head: string | null }> {
+  // states 와 같지만 묶음 조회만 한다. 읽지 못한 번호를 하나씩 다시 묻지 않아 호출이 BATCH 개마다 한 번으로 정해진다.
+  // 번호가 많고 다음 실행이 다시 물어도 되는 정리가 쓴다
+  batchStates(numbers: readonly number[]): Map<number, string> {
+    return new Map([...this.details(numbers, false, false)].map(([number, detail]) => [number, detail.state]))
+  }
+
+  details(numbers: readonly number[], includeHead = false, oneByOne = true): Map<number, { state: string; head: string | null }> {
     const found = new Map<number, { state: string; head: string | null }>()
     const save = (n: number, node: unknown) => {
       if (isObject(node) && PR_STATES.has(node.state as string)) {
@@ -105,9 +121,9 @@ export class PrLookup {
     for (let at = 0; target && at < todo.length; at += BATCH) {
       const chunk = todo.slice(at, at + BATCH)
       const done = github().pulls.byNumbers({ host: target.host, slug: `${target.owner}/${target.name}` }, chunk, includeHead, { cwd: this.repo })
-      if (done.ok) for (const [n, node] of done.value) save(n, node)
+      for (const [n, node] of done.ok ? done.value : partialNumbers(done.failure.stdout, chunk)) save(n, node)
     }
-    for (const n of todo) {
+    for (const n of oneByOne ? todo : []) {
       if (found.has(n)) continue
       const done = jsonResult<{ state?: unknown }>(github().pulls.viewJson(String(n), includeHead ? "state,headRefName" : "state", { cwd: this.repo, refresh: true }))
       if (done.ok) save(n, done.data)

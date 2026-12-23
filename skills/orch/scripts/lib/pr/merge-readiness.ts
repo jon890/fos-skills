@@ -19,6 +19,7 @@ import { isUserDecision } from "../../core/decisions.ts"
 import { withoutFollowUpTurn } from "../../core/follow-up-turn.ts"
 import { integrationRules } from "../../core/integration-evidence.ts"
 import { isObject } from "../../core/json.ts"
+import { verifiedCommit } from "../../core/verification.ts"
 import { blockSkippedRequiredOf, requiredRulesOf } from "../../core/queue-settings.ts"
 import { acceptedCandidates, botQuotaLogins, judgeReadiness, missingReviewChecks, prIssueOf, reviewQuotaCandidates, reviewQuotaHit, reviewQuotaReset } from "../../core/merge-readiness.ts"
 import type { DeclinedBotDecision, Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from "../../core/merge-readiness.ts"
@@ -42,6 +43,8 @@ import type { RunResult } from "../proc.ts"
 import { completePullFiles, GITHUB_PR_FILES_MAX, readDiffNameStatus } from "./pr-files.ts"
 import { addedPaths, pullRequestFiles } from "./reservations.ts"
 import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot, repoWriter, reviewCapAckLine, reviewCapConfirmMarker, reviewCapExceededLine, reviewRounds } from "../review/review-bot.ts"
+import { judgeVerifiedCommit } from "../verification/commit.ts"
+import { readVerification } from "../verification/store.ts"
 import { APPROVAL_STATES, lookupWorkerTerminals } from "../worker/worker-terminal.ts"
 
 export type { ConditionKind, Reason, ReasonKind, ReadinessAsk, ReadinessSnapshot } from "../../core/merge-readiness.ts"
@@ -98,6 +101,8 @@ export const READ_ORDER: readonly FactName[] = [
   "privateWords",
   "boardItems",
   "issueLink",
+  "verification",
+  "verificationCommit",
 ]
 
 type PrFile = { filename: string; previous_filename: string | null; status: string | null }
@@ -713,6 +718,20 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const created = got.ok ? renderShape(".createdAt", got.value).trim() : ""
     if (!got.ok || !Number.isFinite(Date.parse(created))) return fail("PR 을 만든 시각을 읽지 못했다")
     return { ok: true, value: { issue, linkedAt, prCreatedAt: created } }
+  },
+  // 기록이 없는 PR 은 파일이 없다는 것만 확인한다
+  verification(c) {
+    const read = readVerification(c.target.repo, c.target.branch)
+    return read.ok ? { ok: true, value: read.events } : fail(read.error)
+  },
+  verificationCommit(c) {
+    const record = c.snapshot.facts.verification
+    const verified = record?.ok ? verifiedCommit(record.value, c.target.number) : null
+    if (verified === null) return fail("통과한 독립 검증이 없는데 커밋 판정을 물었다")
+    const problem = fetchPrRefs(c)
+    if (problem) return fail(`독립 검증 확인에 필요한 base 나 HEAD 를 받지 못했다: ${problem}`)
+    const { repo, head, base } = c.target
+    return judgeVerifiedCommit({ repo, head, base, verified }, (sha) => void git(c, "fetch", "-q", "origin", sha))
   },
 }
 

@@ -1362,6 +1362,21 @@
   {
    "cwd": "c",
    "git": [
+    "rev-list",
+    "--no-merges",
+    "feat",
+    "--not",
+    "origin/main"
+   ],
+   "note": "base 에 없는 병합 아닌 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": "<c9>\n<c8>\n<c7>\n"
+   }
+  },
+  {
+   "cwd": "c",
+   "git": [
     "merge-base",
     "--is-ancestor",
     "origin/main",
@@ -5850,6 +5865,243 @@
    "expect": {
     "code": 0,
     "stdout": "2026-01-02\n"
+   }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "x"
+   ],
+   "note": "서로 합친 이력을 볼 저장소",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "x",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "base"
+   ],
+   "note": "공통 시작",
+   "env": {
+    "GIT_COMMITTER_DATE": "2026-01-02T00:00:00Z"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "x",
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "p",
+    "main"
+   ],
+   "note": "한쪽 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "x",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "p1"
+   ],
+   "note": "한쪽 커밋",
+   "env": {
+    "GIT_COMMITTER_DATE": "2026-01-02T00:01:00Z"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "x",
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "q",
+    "main"
+   ],
+   "note": "다른 쪽 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "x",
+   "git": [
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "q1"
+   ],
+   "note": "다른 쪽 커밋",
+   "env": {
+    "GIT_COMMITTER_DATE": "2026-01-02T00:02:00Z"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "x",
+   "git": [
+    "merge-base",
+    "--all",
+    "p",
+    "q"
+   ],
+   "note": "갈라진 두 브랜치의 공통 조상 모두",
+   "expect": {
+    "code": 0,
+    "stdout": "<c34>\n"
+   }
+  },
+  {
+   "cwd": "x",
+   "git": [
+    "merge",
+    "-q",
+    "--no-ff",
+    "-m",
+    "q 에 p 를 합친다",
+    "p"
+   ],
+   "note": "한쪽을 합친다",
+   "env": {
+    "GIT_COMMITTER_DATE": "2026-01-02T00:03:00Z"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "x",
+   "git": [
+    "checkout",
+    "-q",
+    "p"
+   ],
+   "note": "한쪽 브랜치로",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "x",
+   "git": [
+    "merge",
+    "-q",
+    "--no-ff",
+    "-m",
+    "p 에 q 를 합친다",
+    "q~1"
+   ],
+   "note": "합치기 전의 다른 쪽을 합친다",
+   "env": {
+    "GIT_COMMITTER_DATE": "2026-01-02T00:04:00Z"
+   },
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "x",
+   "git": [
+    "merge-base",
+    "--all",
+    "p",
+    "q"
+   ],
+   "note": "서로 합친 두 브랜치의 공통 조상 모두",
+   "expect": {
+    "code": 0,
+    "stdout": "<c35>\n<c36>\n"
+   }
+  },
+  {
+   "cwd": "x",
+   "git": [
+    "merge-base",
+    "--all",
+    "main",
+    "p"
+   ],
+   "note": "조상과의 공통 조상 모두",
+   "expect": {
+    "code": 0,
+    "stdout": "<c34>\n"
+   }
+  },
+  {
+   "cwd": "x",
+   "git": [
+    "merge-base",
+    "--all",
+    "nope",
+    "p"
+   ],
+   "note": "모르는 커밋의 공통 조상 모두",
+   "stderr": true,
+   "expect": {
+    "code": 128,
+    "stdout": "",
+    "stderr": "fatal: Not a valid object name nope\n"
+   }
+  },
+  {
+   "cwd": "x",
+   "git": [
+    "rev-list",
+    "--no-merges",
+    "p",
+    "--not",
+    "main"
+   ],
+   "note": "병합 커밋을 뺀 목록",
+   "expect": {
+    "code": 0,
+    "stdout": "<c35>\n<c36>\n"
+   }
+  },
+  {
+   "cwd": "x",
+   "git": [
+    "rev-list",
+    "--no-merges",
+    "--count",
+    "main..p"
+   ],
+   "note": "병합 커밋을 뺀 개수",
+   "expect": {
+    "code": 0,
+    "stdout": "2\n"
    }
   }
  ]

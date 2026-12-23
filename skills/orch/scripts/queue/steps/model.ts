@@ -199,6 +199,8 @@ export class StepState {
   heldReasons: { pr: number; reason: string }[] = []
   // processPr 의 방식. defer 는 update-branch 뒤 대기를 미루고, quick 은 기다리지 않고 바로 머지할 수 있을 때만 머지한다
   mode: Mode = "normal"
+  // 독립 검증 때문에 뺀 PR 번호. 이 PR 뒤에서 건너뛴 묶음의 PR 도 보류 기록에 적는다(steps/select.ts)
+  verificationHeld = new Set<string>()
   // 앞지르기 중이면 미룬 차례 PR 이 바꾼 파일. quick 의 PR 이 이것과 겹치면 앞지르지 않는다
   against: { n: string; files: string[] } | null = null
   // 마지막 재판정에서만 CI 대기를 최대 5분으로 줄인다. 보통 차례의 대기 설정은 그대로다.

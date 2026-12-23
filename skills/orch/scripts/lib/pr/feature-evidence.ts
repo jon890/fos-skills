@@ -89,6 +89,24 @@ export function featureBranch(repo: string, branch: string, explicit?: string): 
 // 이 경우 머지 조건은 지금 HEAD 의 CI 통과로 대신한다. 머지 큐와 자동 머지는 지금 HEAD 의 필수 체크 통과를 따로 본다.
 export const BASE_MERGE_LIMIT = 50
 
+// commit 에 있는 file 이 계획 폴더의 index.json 이면 그 폴더, 아니면 null 이다. name 이 폴더 이름과 같고 phase 마다 파일이 있어야 계획이다
+export function planIndexFolder(repo: string, commit: string, file: string): string | null {
+  const dir = file.slice(0, -"/index.json".length)
+  const shown = git(repo, ["show", `${commit}:${file}`])
+  if (shown.code !== 0) return null
+  try {
+    const data = JSON.parse(shown.stdout) as { name?: unknown; phases?: unknown }
+    const plan =
+      data.name === dir.slice(dir.lastIndexOf("/") + 1) &&
+      Array.isArray(data.phases) &&
+      data.phases.length > 0 &&
+      data.phases.every((phase) => phase && typeof phase === "object" && typeof (phase as { file?: unknown }).file === "string")
+    return plan ? dir : null
+  } catch {
+    return null
+  }
+}
+
 // 검증 뒤 이 PR 계획 폴더만 삭제한 커밋을 받아들인다. 각 커밋은 삭제만 해야 하고,
 // 검증 시점 index.json 이 가리키는 tracked 파일 전체가 같은 폴더에서 제거되어야 한다.
 export function planDeletionOnly(repo: string, head: string, verified: string, base: string, mergedAt?: string): boolean {
@@ -112,24 +130,9 @@ export function planDeletionOnly(repo: string, head: string, verified: string, b
     .split("\n")
     .filter((row) => row.startsWith("A\t") && row.endsWith("/index.json"))
     .map((row) => row.slice(2))
-  const plans = indexes.filter((file) => {
-    const dir = file.slice(0, -"/index.json".length)
-    const raw = line(["show", `${verified}:${file}`])
-    if (!raw) return false
-    try {
-      const data = JSON.parse(raw) as { name?: unknown; phases?: unknown }
-      return (
-        data.name === dir.slice(dir.lastIndexOf("/") + 1) &&
-        Array.isArray(data.phases) &&
-        data.phases.length > 0 &&
-        data.phases.every((phase) => phase && typeof phase === "object" && typeof (phase as { file?: unknown }).file === "string")
-      )
-    } catch {
-      return false
-    }
-  })
+  const plans = indexes.flatMap((file) => planIndexFolder(repo, verified, file) ?? [])
   if (plans.length !== 1) return false
-  const expectedFolder = plans[0].slice(0, -"/index.json".length)
+  const expectedFolder = plans[0]
   let commit = head
   const removed = new Set<string>()
   let folder = ""

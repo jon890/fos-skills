@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { blocksMerge, blocksReady, botQuotaLogins, CONDITIONS, judgeReadiness, matchBoardItems, reviewQuotaHit, reviewQuotaReset } from "./merge-readiness.ts"
 import { waitText } from "../../../../extensions/work-board/hooks/register.js"
+import { assign, cancel, fail, pass as verified, request, stopped } from "../../tests/fixtures/verification-events.ts"
 import type { FactValues, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from "./merge-readiness.ts"
 
 const HEAD = "a".repeat(40)
@@ -25,6 +26,7 @@ const clean: FactValues = {
   body: { ok: true, value: "", head: HEAD },
 
   boardItems: { ok: true, value: [] },
+  verification: { ok: true, value: null },
 }
 const full: ReadinessAsk = { scope: "full" }
 
@@ -43,7 +45,7 @@ test("모든 값이 통과면 이유가 없고 summary 는 머지 전 검사 로
 
 test("값이 없으면 범위 안의 조건이 달라는 값을 need 로 돌려준다", () => {
   const judged = judgeReadiness({ pr: snap().pr, facts: {} }, policy, full)
-  assert.deepEqual(new Set(judged.need), new Set(["checks", "boardItems", "threads", "mergeable", "body", "newPlanDirs"]))
+  assert.deepEqual(new Set(judged.need), new Set(["checks", "boardItems", "threads", "mergeable", "body", "newPlanDirs", "verification"]))
   const first = judgeReadiness({ pr: snap().pr, facts: {} }, policy, { scope: "light", stopAtFirst: true })
   assert.deepEqual(first.need, ["checks"])
 })
@@ -271,7 +273,7 @@ test("리뷰 설정 없음은 리뷰 설정이 있으면 걸리지 않고, 없�
   const rollup = [{ name: "Review", status: "COMPLETED", conclusion: "SUCCESS" }]
   assert.equal(firstWait(snap({ reviewRollup: { ok: true, value: rollup } }), loop, { ...loopPolicy, review }), null)
   // 설정 DECISION11: 값을 읽기 전에 걸려 스레드와 PR 조회를 달라고 하지 않는다
-  const bare: ReadinessSnapshot = { pr: snap().pr, facts: { checks: snap().facts.checks, boardItems: { ok: true, value: [] } } }
+  const bare: ReadinessSnapshot = { pr: snap().pr, facts: { checks: snap().facts.checks, boardItems: { ok: true, value: [] }, verification: { ok: true, value: null } } }
   const judged = judgeReadiness(bare, loopPolicy, loop)
   assert.deepEqual([judged.reasons[0]?.code, judged.need], ["review-config", []])
 })
@@ -604,4 +606,59 @@ test("초기화 시각은 한도 문구가 든 줄에서만 읽는다", () => {
   assert.equal(reviewQuotaReset("Claude AI usage limit reached | resets at 3pm (Asia/Seoul)"), "3pm (Asia/Seoul)")
   assert.equal(reviewQuotaReset("usage limit reached"), null)
   assert.equal(reviewQuotaReset("resets 6am"), null)
+})
+
+// 독립 검증(docs/features/merge/verify-before-merge/design.md 의 "머지 경로와 판정 자리"). 사건에서 상태를 계산하는 규칙은 verification.spec.ts 가 본다
+const PASSED = [request(7), assign(7), verified(7, HEAD)]
+const verificationReasons = (facts: FactValues, ask: ReadinessAsk = full) =>
+  judgeReadiness(snap(facts), policy, ask).reasons.map(({ kind, stage, code, text, wait }) => ({ kind, stage, code, text, wait }))
+
+test("통과하지 않은 검증 상태마다 준비됨은 막지 않고 머지만 막으며, 창에 보일 대기 문구를 낸다", () => {
+  const rows = [
+    [[request(7)], "verification-waiting", "독립 검증을 기다린다. 맡은 담당자가 아직 없다"],
+    [[request(7), assign(7)], "verification-running", "독립 검증이 진행 중이다"],
+    [[request(7), assign(7), fail(7, HEAD)], "verification-failed", "독립 검증을 통과하지 못했다. 고친 뒤 다시 검증해야 한다"],
+    [[request(7), assign(7), stopped(7)], "verification-stopped", "독립 검증이 결과 없이 끝났다. 다시 검증해야 한다"],
+    [[request(null)], "verification-unlinked", "독립 검증 기록이 아직 PR 에 연결되지 않았다"],
+  ] as const
+  for (const [events, code, text] of rows) {
+    const snapshot = snap({ verification: { ok: true, value: [...events] } })
+    assert.deepEqual(verificationReasons(snapshot.facts), [{ kind: "verification", stage: "merge", code, text, wait: text }])
+    const judged = judgeReadiness(snapshot, policy, full)
+    assert.deepEqual([blocksReady(judged), blocksMerge(judged)], [false, true])
+    // work-board 창에는 이 문구가 그대로 보인다
+    assert.equal(waitText(text), text)
+  }
+})
+
+test("검증을 취소했거나 다른 PR 의 검증만 있으면 막지 않고 커밋 판정도 달라고 하지 않는다", () => {
+  for (const events of [[request(7), cancel(7)], [request(3)]]) {
+    const judged = judgeReadiness(snap({ verification: { ok: true, value: events } }), policy, full)
+    assert.deepEqual([judged.reasons, judged.need], [[], []])
+  }
+})
+
+test("통과한 검증만 커밋 판정을 달라고 하고, 유효하지 않으면 다시 검증하라고 막는다", () => {
+  const passed = { verification: { ok: true as const, value: PASSED } }
+  assert.deepEqual(judgeReadiness(snap(passed), policy, full).need, ["verificationCommit"])
+  assert.deepEqual(verificationReasons({ ...passed, verificationCommit: { ok: true, value: null } }), [])
+  const [stale] = verificationReasons({ ...passed, verificationCommit: { ok: true, value: "검증한 커밋이 지금 PR 이력에 없다" } })
+  assert.deepEqual([stale.code, stale.text], ["verification-stale", "다시 독립 검증해야 한다. 검증한 커밋이 지금 PR 이력에 없다"])
+})
+
+test("기록이나 커밋을 읽지 못하면 조회 실패가 아니라 검증 이유로 막아 큐가 보류로 적게 한다", () => {
+  const broken = verificationReasons({ verification: { ok: false, error: "기록이 깨졌다" } })
+  const unknown = verificationReasons({ verification: { ok: true, value: PASSED }, verificationCommit: { ok: false, error: "git 실패" } })
+  assert.deepEqual(
+    [...broken, ...unknown].map((r) => [r.kind, r.code, r.text, r.wait]),
+    [
+      ["verification", "verification-lookup", "기록이 깨졌다", "기록이 깨졌다"],
+      ["verification", "verification-lookup", "git 실패", "git 실패"],
+    ],
+  )
+})
+
+test("이미 건 HEAD 라도 검증 이유를 먼저 낸다", () => {
+  const waiting = snap({ verification: { ok: true, value: [request(7)] } })
+  assert.equal(firstWait(waiting, { ...loop, auto: { attempted: true } }), "독립 검증을 기다린다. 맡은 담당자가 아직 없다")
 })

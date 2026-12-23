@@ -111,7 +111,7 @@ export function eventContext(stepContext: StepContext, state: StepState): FireCo
 export function turn(stepContext: StepContext, state: StepState, phase: string, pr: number | null = state.pr ? Number(state.pr.n) : null): void {
   if (!state.repoDir) return
   try {
-    const turn: QueueTurn = { pid: process.pid, prs: state.remaining, pr, phase, since: new Date().toISOString(), held: state.heldReasons }
+    const turn: QueueTurn = { pid: process.pid, prs: state.remaining, pr, phase, since: new Date().toISOString(), held: state.heldReasons, verification: 1 }
     const run = sweepRun(state.o.sweepArgs)
     if (run) turn.run = run
     if (state.turnPath) writeTurnAt(state.turnPath, turn)

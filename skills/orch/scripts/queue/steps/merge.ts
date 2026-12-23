@@ -1,5 +1,6 @@
 // 머지 전 조건 확인, 머지와 원격 브랜치 정리.
 
+import { randomUUID } from "node:crypto"
 import { appendFileSync } from "node:fs"
 import { join } from "node:path"
 import { ConfigError } from "../../lib/config.ts"
@@ -8,6 +9,10 @@ import { clearHookUpdateLimit } from "../../lib/queue/hook-update-limit.ts"
 import { apiTarget, isOwnPr, ownAuthors } from "../../lib/github/gh.ts"
 import { github } from "../../lib/github/port.ts"
 import { reviewCapAckLine } from "../../lib/review/review-bot.ts"
+import { clearVerificationHold } from "../../lib/verification/holds.ts"
+import { withVerificationLock } from "../../lib/verification/store.ts"
+import { sameEvents } from "../../core/verification.ts"
+import type { VerificationEvent } from "../../core/verification.ts"
 import type { Reason } from "../../core/merge-readiness.ts"
 import type { ConditionKind } from "../../lib/pr/merge-readiness.ts"
 import { oneLine, short } from "../../lib/output.ts"
@@ -15,8 +20,8 @@ import { makeParent, pathOf } from "../../lib/paths.ts"
 import { NO_LIMIT_MS, RunDeadline, runInherit, stopping, withRunDeadline } from "../../lib/proc.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { queueChecks, sortedCheckNames } from "./checks.ts"
-import { askReadiness, gateReasons, holdWith, loadPr, refuseMergeHold } from "./gate.ts"
-import type { GhPr, StepContext } from "./model.ts"
+import { askReadiness, baseChanged, gateReasons, holdWith, loadPr, refuseMergeHold } from "./gate.ts"
+import type { GateReason, GhPr, StepContext } from "./model.ts"
 import { CheckStop, HeadChanged, NotReady, REJUDGE_LIMIT } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
@@ -34,31 +39,41 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   // `PR:명령` 은 이벤트가 아니라 before-merge 다음에 따로 돈다.
   // 콜론 뒤가 비면 일회성 명령은 돌리지 않는다. 콜론이 없으면 null 이다
   const prCommand = colon >= 0 ? item.slice(colon + 1) : null
-  if ((await loadPr(stepContext, state, n)) === "merged") return
-  const p = state.p
-  // 넘긴 PR 은 상주 루프가 판정한 HEAD 일 때만 머지한다. 그 뒤 push 된 커밋은 판정을 거치지 않았다(steps/join.ts)
-  if (state.expectHead !== null && p.ph !== state.expectHead) {
-    throw new NotReady(`HEAD(${p.ph.slice(0, 8)}) 가 넘길 때 판정한 HEAD(${state.expectHead.slice(0, 8)}) 와 다르다`)
-  }
-  await refuseMergeHold(stepContext, state)
-
-  p.beforeHead = null
-  p.judgments = 0
+  state.verificationHeld.delete(n)
+  if ((await startPr(stepContext, state, n)) === "merged") return
   state.gateWait.review = 0
-  if (state.mode === "quick") {
-    const clash = overlapsDeferred(stepContext, state)
-    if (clash) throw new NotReady(clash)
-  }
-  const declined = await readyToMerge(stepContext, state, prCommand)
+  let declined: string[]
+  let kind: "docs" | "code"
+  let output: MergeOutput | null = null
+  // 마지막 판정과 머지 호출 사이에 기준 브랜치나 검증 기록이 바뀌면 다시 판정한다
+  for (let judged = 1; ; judged++) {
+    if (state.mode === "quick") {
+      const clash = overlapsDeferred(stepContext, state)
+      if (clash) throw new NotReady(clash)
+    }
+    declined = await readyToMerge(stepContext, state, prCommand)
 
-  // 머지 뒤에는 merge-base 가 바뀌어 문서 PR 인지 다시 판정할 수 없다. 머지 전에 정한다
-  const kind = o.docsGlob && docsOnly(stepContext, state) ? "docs" : "code"
-  refuseWhenStopping(n)
-  if (state.queueLock && !ownsQueueLock(state.queueLock, state.queueLockToken)) stop(`${n} 머지 큐 잠금을 잃었다`)
-  await refuseMergeHold(stepContext, state, { refreshDraft: true })
-  turn(stepContext, state, TURN_PHASES.merge)
-  const merge = github().pulls.merge(n, { method: o.method, matchHead: p.ph })
-  const output = merge.ok ? merge.value : merge.failure
+    // 머지 뒤에는 merge-base 가 바뀌어 문서 PR 인지 다시 판정할 수 없다. 머지 전에 정한다
+    kind = o.docsGlob && docsOnly(stepContext, state) ? "docs" : "code"
+    refuseWhenStopping(n)
+    if (state.queueLock && !ownsQueueLock(state.queueLock, state.queueLockToken)) stop(`${n} 머지 큐 잠금을 잃었다`)
+    if (await baseChanged(stepContext, state)) {
+      if (judged >= REJUDGE_LIMIT) stop(`${n} 판정하는 동안 기준 브랜치가 ${REJUDGE_LIMIT}번 바뀌었다`)
+      log(`${n} 판정한 뒤 PR 의 기준 브랜치가 바뀌었다. 처음부터 다시 판정한다`)
+      // 필수 체크와 겹침, before-merge 의 입력이 모두 기준 브랜치에 달려 있어 PR 을 다시 읽는다
+      state.ruleChecks = null
+      if ((await startPr(stepContext, state, n)) === "merged") return
+      continue
+    }
+    const events = await refuseMergeHold(stepContext, state)
+    turn(stepContext, state, TURN_PHASES.merge)
+    output = mergeLocked(state, events)
+    if (output) break
+    if (judged >= REJUDGE_LIMIT) holdWith(state, [verificationReason(`판정하는 동안 독립 검증 기록이 ${REJUDGE_LIMIT}번 바뀌었다`)])
+    // 같은 HEAD 라 before-merge 는 다시 내지 않는다
+    log(`${n} 판정한 뒤 독립 검증 기록이 바뀌었다. 다시 판정한다`)
+  }
+  const p = state.p
   // 옛 명령은 stderr 를 stdout 에 합쳐 마지막 줄만 찍었다
   const last =
     chomp(output.stdout + output.stderr)
@@ -74,7 +89,11 @@ export async function processPr(stepContext: StepContext, state: StepState, item
       break
     }
   }
-  if (!merged) stop(short() && last ? `${n} 머지 실패: ${oneLine(last)}` : `${n} 머지 실패`)
+  if (!merged) {
+    // 호출은 성공했는데 머지되지 않았다. done 으로 두면 다음 등록이 이미 머지된 PR 로 보고 거절한다
+    if (output.ok) recordMergeFailed(state)
+    stop(short() && last ? `${n} 머지 실패: ${oneLine(last)}` : `${n} 머지 실패`)
+  }
   log(`${n} MERGED`)
   state.merged.push([n, kind])
   recordDeclined(state, declined)
@@ -84,10 +103,74 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   } catch (e) {
     out(`경고: ${n} 합치기 요청 한도 기록을 지우지 못했다: ${(e as Error)?.message ?? String(e)}`)
   }
+  try {
+    clearVerificationHold(state.repoDir, Number(n))
+  } catch (e) {
+    out(`경고: ${n} 독립 검증 보류 기록을 지우지 못했다: ${(e as Error)?.message ?? String(e)}`)
+  }
   // 머지 뒤 원격 추적 브랜치를 갱신해야 remove-worktree.ts 가 워크트리 커밋을 원격에 있다고 본다
   git("fetch", "-q", "origin")
   const branch = !o.keepBranch && !p.cross ? deleteBranch(stepContext, state) : { retargeted: [], deleted: false }
   await afterMerge(stepContext, state, branch)
+}
+
+// PR 을 읽고 머지할 수 없는 PR 을 먼저 뺀다. 이미 MERGED 면 merged 다
+async function startPr(stepContext: StepContext, state: StepState, n: string): Promise<"open" | "merged"> {
+  if ((await loadPr(stepContext, state, n)) === "merged") return "merged"
+  const p = state.p
+  // 넘긴 PR 은 상주 루프가 판정한 HEAD 일 때만 머지한다. 그 뒤 push 된 커밋은 판정을 거치지 않았다(steps/join.ts)
+  if (state.expectHead !== null && p.ph !== state.expectHead) {
+    throw new NotReady(`HEAD(${p.ph.slice(0, 8)}) 가 넘길 때 판정한 HEAD(${state.expectHead.slice(0, 8)}) 와 다르다`)
+  }
+  await refuseMergeHold(stepContext, state)
+  return "open"
+}
+
+type MergeOutput = { ok: boolean; stdout: string; stderr: string }
+
+const verificationReason = (text: string): GateReason => ({ kind: "verification", stage: "merge", text })
+
+const mergeEvent = (state: StepState, step: "attempt" | "done" | "failed"): VerificationEvent => ({
+  id: randomUUID(),
+  at: new Date().toISOString(),
+  type: "merge",
+  pr: Number(state.p.n),
+  head: state.p.ph,
+  step,
+})
+
+// 검증 기록을 잠근 채 머지한다. 판정에 쓴 사건(events)이 바뀌었으면 머지하지 않고 null 이다.
+// 잠금을 기다린 등록은 여기서 적은 merge 사건을 보고 이미 머지된 PR 인지 안다(lib/verification/store.ts 의 registerVerification).
+// attempt 를 적지 못하면 머지하지 않는다. 머지를 부른 뒤의 기록 실패는 경고만 낸다. 그때 보류로 끝내면 머지된 PR 의 정리가 빠진다
+function mergeLocked(state: StepState, events: VerificationEvent[] | null): MergeOutput | null {
+  const { n, ph, branch } = state.p
+  let called = false
+  try {
+    return withVerificationLock(state.repoDir, branch, (record) => {
+      if (!sameEvents(record.events, events)) return null
+      record.append(mergeEvent(state, "attempt"))
+      called = true
+      const merge = github().pulls.merge(n, { method: state.o.method, matchHead: ph })
+      try {
+        record.append(mergeEvent(state, merge.ok ? "done" : "failed"))
+      } catch (error) {
+        out(`경고: ${n} 머지 결과를 독립 검증 기록에 적지 못했다: ${(error as Error).message}`)
+      }
+      const { stdout, stderr } = merge.ok ? merge.value : merge.failure
+      return { ok: merge.ok, stdout, stderr }
+    })
+  } catch (error) {
+    if (called) throw error
+    return holdWith(state, [verificationReason(`독립 검증 기록을 잠그거나 쓰지 못해 머지하지 않았다: ${(error as Error).message}`)])
+  }
+}
+
+function recordMergeFailed(state: StepState): void {
+  try {
+    withVerificationLock(state.repoDir, state.p.branch, (record) => record.append(mergeEvent(state, "failed")))
+  } catch (error) {
+    out(`경고: ${state.p.n} 머지 실패를 독립 검증 기록에 적지 못했다: ${(error as Error).message}`)
+  }
 }
 
 function recordDeclined(state: StepState, notes: string[]): void {
@@ -222,7 +305,7 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     // 같은 HEAD 에 재실행만 생겨도 캐시의 완료 결과로 머지하지 않는다. 머지 전 명령 뒤에 체크를 캐시 없이 다시 읽는다(fresh).
     // 읽은 체크에 HEAD 가 붙어 있어, 검사한 뒤 HEAD 가 바뀌었으면 이 물음이 HeadChanged 를 던진다
     // 공개 지식 검사는 head 가 그대로여도 base 가 움직이면 결과가 바뀐다. 머지 직전에 최신 base 로 다시 본다
-    const only: ConditionKind[] = ["ci", "migration", "plan", "review", "public"]
+    const only: ConditionKind[] = ["ci", "migration", "plan", "review", "public", "verification"]
     let latest = await askReadiness(stepContext, state, { only, fresh: true, requireQuotaConfirmation: true })
     if (latest.reasons.length > 0 && latest.reasons.every((reason) => reason.kind === "review")) {
       latest = await waitForReview(stepContext, state, () => askReadiness(stepContext, state, { fresh: true, requireQuotaConfirmation: true }))
