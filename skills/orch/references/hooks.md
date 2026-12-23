@@ -89,7 +89,7 @@ if (input.branch?.startsWith('release/')) {
 
 ## 플러그인이 등록한 훅
 
-핸들러와 별개로 플러그인이 에이전트의 셸 호출을 검사한다. 막히면 그 거절 문구를 따르고, 판정과 예외는 각 파일 머리 주석이 설명한다. Codex 에는 완료 보고 검사와 턴 종료 검사만 등록한다([ADR-007](../../../docs/adr/007-codex-manifest-without-hooks.md)).
+핸들러와 별개로 플러그인이 에이전트의 셸 호출을 검사한다. 막히면 그 거절 문구를 따르고, 판정과 예외는 각 파일 머리 주석이 설명한다. Claude 의 Bash 호출은 진입점 `hooks/bash-gate.ts` 가 걸릴 수 있는 규칙만 골라 돌린다. 규칙이 여럿 걸리면 거절 하나에 안내 글이 모두 담긴다. Codex 에는 완료 보고 검사와 턴 종료 검사만 등록한다([ADR-007](../../../docs/adr/007-codex-manifest-without-hooks.md)).
 
 - 커밋 제목 검사(`hooks/block-broken-commit-subject.ts`)
 - worker 의 완료 보고 검사와 기다리는 중 턴 종료 검사(`block-idle-stop.ts`)
