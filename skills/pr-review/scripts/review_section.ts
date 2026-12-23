@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// 내 PR 본문의 `## 독립 리뷰` 절만 읽거나 바꾼다. 본문의 다른 글은 한 글자도 바꾸지 않는다.
+// 내 PR 본문에서 표시 사이의 `## 독립 리뷰` 절만 읽거나 바꾼다. 표시 밖의 글은 한 글자도 바꾸지 않는다.
 //
 // 사용법:
 //   node review_section.ts <PR주소>            지금 절을 낸다. 없으면 아무것도 내지 않는다
-//   node review_section.ts <PR주소> <절파일>   절을 바꾼다. 없으면 끝 안내 줄 앞이나 본문 끝에 더한다
+//   node review_section.ts <PR주소> <절파일>   절을 바꾼다. 없으면 끝 안내 줄 앞이나 본문 끝에 표시와 함께 넣는다
 //
 // 종료 코드:
 //   0  성공
@@ -12,11 +12,11 @@
 //   4  다른 계정의 PR 이다(checkout_pr.ts 와 같다)
 //   5  누구의 PR 인지 확인하지 못했다
 //
-// 본문은 등록하기 바로 전에 다시 읽는다. 앞에서 읽은 본문으로 쓰면 그 사이 다른 사람이 고친 것이 사라진다.
+// Markdown 을 해석해 절의 끝을 찾지 않는다. 목록 안의 코드 블록이나 밑줄로 만든 제목을 잘못 읽으면 다른 글을 지운다.
+// 표시는 한 줄 전체가 그 글일 때만 인정한다. 시작과 끝이 하나씩 순서대로 있지 않거나,
+// 표시 없이 제목만 있으면(코드 블록 안이어도) 고치지 않고 멈춘다.
 //
-// 절은 제목부터 다음 줄의 앞까지다. 코드 블록과 여러 줄 주석 안은 보지 않는다.
-//   1, 2단계 제목(밑줄로 만든 제목 포함), 구분선, 줄 처음의 HTML 주석, 끝 안내 줄(🤖, _Generated, Co-Authored-By)
-// 절 파일에 이런 줄이 들면 다음에 바꿀 때 남으므로 거절한다.
+// 본문은 등록하기 바로 전에 다시 읽는다. 앞에서 읽은 본문으로 쓰면 그 사이 다른 사람이 고친 것이 사라진다.
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -27,13 +27,10 @@ import { parseArgs } from "./collect_review.ts"
 import { capture, isMain, write } from "./io.ts"
 import { normalizeNewlines, pyStrip } from "./kit/py.ts"
 
-const TITLE = /^ {0,3}##[ \t]+독립 리뷰[ \t]*#*[ \t]*$/
-const HEADING = /^ {0,3}#{1,2}([ \t]|$)/
-const UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/
-const RULE = /^ {0,3}([-*_])[ \t]*(\1[ \t]*){2,}$/
+const START = "<!-- independent-review:start -->"
+const END = "<!-- independent-review:end -->"
+const TITLE = /^[ \t>*+-]*##[ \t]+독립 리뷰[ \t]*#*[ \t]*$/
 const NOTICE = /^(🤖|_Generated\b|Co-Authored-By:)/i
-const COMMENT = /^ {0,3}<!--/
-const FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$/
 
 const USAGE = `사용법:
     review_section.ts <PR주소>            지금 "## 독립 리뷰" 절을 낸다
@@ -44,70 +41,56 @@ const USAGE = `사용법:
 
 class SectionError extends Error {}
 
-// text 는 줄바꿈을 뺀 줄, start 는 원문에서 줄이 시작하는 자리다. plain 은 코드 블록과 주석 밖이라는 뜻이다
-type Line = { text: string; start: number; plain: boolean }
+// text 는 줄바꿈을 뺀 줄, start 와 next 는 원문에서 이 줄과 다음 줄이 시작하는 자리다
+type Line = { text: string; start: number; next: number }
 
-function scan(body: string): Line[] {
-  const lines: Line[] = []
-  let fence = ""
-  let comment = false
-  for (const m of body.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)) {
-    if (m[0] === "") continue
-    const text = m[1]
-    lines.push({ text, start: m.index, plain: !fence && !comment })
-    if (comment) comment = !text.includes("-->")
-    else if (fence) {
-      const close = FENCE.exec(text)
-      if (close && close[1][0] === fence[0] && close[1].length >= fence.length && !close[2].trim()) fence = ""
-    } else {
-      fence = FENCE.exec(text)?.[1] ?? ""
-      const open = text.replace(/`[^`]*`/g, "").lastIndexOf("<!--")
-      if (!fence && open >= 0) comment = !text.replace(/`[^`]*`/g, "").includes("-->", open)
-    }
+const linesOf = (body: string): Line[] => [...body.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)].filter((m) => m[0]).map((m) => ({ text: m[1], start: m.index, next: m.index + m[0].length }))
+
+// 두 표시 사이의 [시작, 끝). 표시와 제목이 모두 없으면 null 이다
+function between(lines: Line[]): [start: number, end: number] | null {
+  const starts = lines.filter((line) => line.text === START)
+  const ends = lines.filter((line) => line.text === END)
+  if (starts.length === 1 && ends.length === 1 && starts[0].start < ends[0].start) return [starts[0].next, ends[0].start]
+  if (starts.length || ends.length) throw new SectionError(`본문에 ${START} 와 ${END} 가 하나씩 순서대로 있지 않다. 고치지 않았다`)
+  if (lines.some((line) => TITLE.test(line.text))) {
+    throw new SectionError(`"## 독립 리뷰" 제목은 있는데 표시가 없다. 고치지 않았다. 본문을 새로 읽어 그 절의 바로 앞줄에 ${START}, 바로 뒷줄에 ${END} 만 넣어 등록한 뒤 다시 돌린다`)
   }
-  if (fence || comment) throw new SectionError("닫히지 않은 코드 블록이나 주석이 있다")
-  return lines
+  return null
 }
 
-function endsSection(lines: Line[], at: number): boolean {
-  const { text, plain } = lines[at]
-  if (!plain) return false
-  if (HEADING.test(text) || RULE.test(text) || COMMENT.test(text) || NOTICE.test(text)) return true
-  // 목록과 표, 들여 쓴 줄 아래의 --- 는 제목이 아니다
-  return /^[^\s|>*+-]/.test(text) && at + 1 < lines.length && UNDERLINE.test(lines[at + 1].text)
+// 새 절을 넣을 자리. 본문 끝에 이어진 안내 줄과 그 앞의 구분선보다 앞이다
+function insertAt(body: string, lines: Line[]): number {
+  const blank = (at: number) => at < 0 || !lines[at].text.trim()
+  let at = body.length
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (blank(i)) continue
+    // 글 바로 아래의 --- 는 구분선이 아니라 그 글을 제목으로 만든다
+    const rule = at < body.length && lines[i].text === "---" && blank(i - 1)
+    if (!rule && !NOTICE.test(lines[i].text)) break
+    at = lines[i].start
+  }
+  return at
 }
 
-// 원문에서 절이 차지하는 [시작, 끝). 끝의 빈 줄은 절에 넣지 않는다. 절이 없으면 넣을 자리로 시작과 끝이 같다
-export function sectionRange(body: string): [start: number, end: number] {
-  const lines = scan(body)
-  const offset = (at: number) => lines[at]?.start ?? body.length
-  const titles = lines.flatMap((line, at) => (line.plain && TITLE.test(line.text) ? [at] : []))
-  if (titles.length > 1) throw new SectionError('"## 독립 리뷰" 절이 둘 이상이다')
-  if (titles.length === 1) {
-    let end = titles[0] + 1
-    while (end < lines.length && !endsSection(lines, end)) end++
-    while (!lines[end - 1].text.trim()) end--
-    return [offset(titles[0]), offset(end)]
-  }
-  // 본문 끝에 이어진 안내 줄과 그 앞의 구분선
-  let at = lines.length
-  let footer = lines.length
-  while (at > 0 && lines[at - 1].plain && (!lines[at - 1].text.trim() || NOTICE.test(lines[at - 1].text) || RULE.test(lines[at - 1].text))) {
-    at--
-    if (lines[at].text.trim()) footer = at
-  }
-  return [offset(footer), offset(footer)]
-}
-
-export function replaceSection(body: string, section: string): string {
-  const [start, end] = sectionRange(body)
+function replaceSection(body: string, section: string): string {
+  const lines = linesOf(body)
+  const range = between(lines)
   const eol = body.includes("\r\n") ? "\r\n" : "\n"
-  const text = section.replaceAll("\n", eol)
-  const before = body.slice(0, start)
-  const after = body.slice(end)
-  if (start !== end) return before + text + after
-  const gap = !before || /(\r\n|\n){2}$/.test(before) ? "" : before.endsWith("\n") ? eol : eol + eol
-  return before + gap + text + (after ? eol : "") + after
+  const at = insertAt(body, lines)
+  const [before, after] = range ? [body.slice(0, range[0]), body.slice(range[1])] : [body.slice(0, at), body.slice(at)]
+
+  let text = section
+  if (!range) {
+    const gap = !before || /(\r\n|\n){2}$/.test(before) ? "" : before.endsWith("\n") ? "\n" : "\n\n"
+    text = `${gap}${START}\n${section}${END}\n${after ? "\n" : ""}`
+  }
+  const next = before + text.replaceAll("\n", eol) + after
+
+  // 등록할 본문에서 자리를 다시 찾아, 표시 밖이 원문 그대로인지 본다
+  const found = between(linesOf(next))
+  const kept = found && next.slice(0, found[0]).startsWith(before) && next.slice(found[1]).endsWith(after)
+  if (!kept || normalizeNewlines(next.slice(...found)) !== section) throw new SectionError("절 밖의 글이 달라져 등록하지 않았다")
+  return next
 }
 
 // 절 파일을 읽어 줄바꿈을 \n 하나로 끝나게 맞춘다
@@ -118,23 +101,23 @@ function loadSection(file: string): string {
   } catch (error) {
     throw new SectionError(`절 파일을 읽지 못했다: ${(error as Error).message}`)
   }
-  const [start, end] = sectionRange(text)
-  if (start !== 0 || end !== text.length) throw new SectionError('절 파일은 "## 독립 리뷰" 로 시작하고 다른 제목, 구분선, 줄 처음의 주석, 끝 안내 줄이 없어야 한다')
+  const lines = linesOf(text).map((line) => line.text)
+  if (lines[0] !== "## 독립 리뷰" || lines.includes(START) || lines.includes(END)) throw new SectionError('절 파일은 "## 독립 리뷰" 로 시작하고 표시를 담지 않아야 한다. 표시는 이 명령이 넣는다')
   const tokens = findings(Buffer.from(text)).filter(([, kind]) => kind === "재트리거 토큰")
   if (tokens.length) throw new SectionError(`절 파일에 재트리거 토큰이 있다. 백틱으로 감싼다: ${tokens.map(([no, , token]) => `${no}번째 줄 ${token}`).join(", ")}`)
   return text
 }
 
 function edit(url: string, file: string | undefined): number {
-  const parsed = parseArgs([url])!
+  const section = file === undefined ? undefined : loadSection(file)
+  const own = ownPull(url)
+  if (typeof own === "number") return own
+  // 받은 주소가 아니라 작성자를 확인한 조회가 돌려준 주소를 쓴다. 확인한 PR 과 고치는 PR 이 늘 같다
+  const checked = own.pull.url ?? ""
+  const parsed = parseArgs([checked])
+  if (!parsed) throw new SectionError(`PR 주소를 읽지 못했다: ${checked}`)
   const at = parsed[0].indexOf("/")
   const api = ["gh", "api", "--hostname", parsed[0].slice(0, at), `repos/${parsed[0].slice(at + 1)}/${parsed[1]}/pulls/${parsed[2]}`]
-  const section = file === undefined ? undefined : loadSection(file)
-
-  if (section !== undefined) {
-    const own = ownPull(url)
-    if (typeof own === "number") return own
-  }
 
   const call = (argv: string[]): string | null => {
     const done = capture(argv)
@@ -145,7 +128,8 @@ function edit(url: string, file: string | undefined): number {
   const body = call(api)
   if (body === null) return 1
   if (section === undefined) {
-    write(1, normalizeNewlines(body.slice(...sectionRange(body))))
+    const range = between(linesOf(body))
+    if (range) write(1, normalizeNewlines(body.slice(...range)))
     return 0
   }
 
@@ -162,10 +146,10 @@ function edit(url: string, file: string | undefined): number {
   if (saved === null) return 1
   const same = (text: string) => normalizeNewlines(text).trimEnd()
   if (same(saved) !== same(next)) {
-    write(2, `등록된 본문이 보낸 것과 다르다. PR 에서 직접 확인한다: ${url}\n`)
+    write(2, `등록된 본문이 보낸 것과 다르다. PR 에서 직접 확인한다: ${checked}\n`)
     return 1
   }
-  write(1, `"## 독립 리뷰" 절만 바꿨다: ${url}\n`)
+  write(1, `"## 독립 리뷰" 절만 바꿨다: ${checked}\n`)
   return 0
 }
 

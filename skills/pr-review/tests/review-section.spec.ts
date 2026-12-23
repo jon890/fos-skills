@@ -12,60 +12,108 @@ const COMMAND = main
 // ──
 
 const URL = "https://ghe.example.com/o/r/pull/7"
+const START = "<!-- independent-review:start -->"
+const END = "<!-- independent-review:end -->"
 const OLD = "## 독립 리뷰\n\n- 리뷰한 커밋: aaa\n\n- 지적과 처리\n\n  | 등급 | 지적 | 처리 |\n  | --- | --- | --- |\n  | 🟠 P2 높음 | a.ts:1 | bbb |\n"
 const NEW = "## 독립 리뷰\n\n- 리뷰한 커밋: ccc\n- 지적: 없음\n"
+const marked = (section: string) => `${START}\n${section}${END}\n`
 const FOOTER = "🤖 Generated with [Tool](https://example.com)\n"
 
 // 본문을 가진 PR. 읽기는 지금 본문을, PATCH 는 받은 본문을 저장하고 돌려준다
-function pull(t: TestContext, body: string | null, opts: { author?: string; saved?: (body: string) => string } = {}) {
+function pull(t: TestContext, body: string | null, opts: { author?: string; url?: string; saved?: (body: string) => string } = {}) {
   const s = setup(t)
   const state = { body, patched: 0 }
-  const user = { match: [".login"], stdout: "me\n" }
-  const view = { match: ["--json"], stdout: JSON.stringify({ author: { login: opts.author ?? "me" }, url: URL }) }
-  const rules = () =>
-    s.gh.setRules([
-      view,
-      user,
-      {
-        match: ["PATCH"],
-        get stdout() {
-          const { argv } = s.gh.calls().at(-1)!
-          const sent = JSON.parse(readFileSync(argv[argv.indexOf("--input") + 1], "utf8")) as { body: string }
-          state.body = opts.saved ? opts.saved(sent.body) : sent.body
-          state.patched++
-          return JSON.stringify({ body: state.body })
-        },
+  s.gh.setRules([
+    { match: ["--json"], stdout: JSON.stringify({ author: { login: opts.author ?? "me" }, url: opts.url ?? URL }) },
+    { match: [".login"], stdout: "me\n" },
+    {
+      match: ["PATCH"],
+      get stdout() {
+        const { argv } = s.gh.calls().at(-1)!
+        const sent = JSON.parse(readFileSync(argv[argv.indexOf("--input") + 1], "utf8")) as { body: string }
+        state.body = opts.saved ? opts.saved(sent.body) : sent.body
+        state.patched++
+        return JSON.stringify({ body: state.body })
       },
-      {
-        match: ["repos/o/r/pulls/7"],
-        get stdout() {
-          return JSON.stringify({ body: state.body })
-        },
+    },
+    {
+      match: ["/pulls/"],
+      get stdout() {
+        return JSON.stringify({ body: state.body })
       },
-    ])
-  rules()
+    },
+  ])
   const put = (section = NEW) => s.exec(COMMAND, [URL, s.write("section.md", section)])
   return { s, state, put }
 }
 
-describe("review_section 이 절을 바꾼다", () => {
+describe("review_section 이 표시 사이만 바꾼다", () => {
+  // 표시 앞뒤의 글이 어떤 Markdown 이어도 그대로 남아야 한다
+  const around: [name: string, before: string, after: string][] = [
+    ["앞뒤에 다른 절이 있다", "## 작업\n\n가\n\n", "\n## 검증\n\n나\n"],
+    ["뒤에 끝 안내 줄이 있다", "가\n\n", `\n---\n\n${FOOTER}`],
+    ["앞 목록 안에 코드 블록이 있다", "- ```sh\n  # 준비\n  ```\n\n", "\n- ```sh\n  ## 실행\n  ```\n"],
+    ["뒤에 굵은 글과 밑줄로 만든 제목이 있다", "", "**검증**\n---\n\n나\n\n결과\n===\n"],
+    ["뒤에 두 줄짜리 밑줄 제목이 있다", "", "첫 줄\n둘째 줄\n---\n\n나\n"],
+    ["접는 블록 안에 있다", "<details>\n<summary>리뷰</summary>\n\n", "\n</details>\n\n나\n"],
+    ["코드 블록 안에 같은 제목이 있다", `\`\`\`markdown\n${OLD}\`\`\`\n\n`, "\n끝\n"],
+    ["뒤의 글이 줄바꿈 없이 끝난다", "", "나  "],
+  ]
+  for (const [name, before, after] of around) {
+    for (const [kind, eol] of [
+      ["LF", "\n"],
+      ["CRLF", "\r\n"],
+    ]) {
+      test(`${name} (${kind})`, (t) => {
+        const as = (text: string) => text.replaceAll("\n", eol)
+        const { state, put } = pull(t, as(before + marked(OLD) + after))
+        const done = put()
+        assert.equal(done.code, 0, done.stderr)
+        assert.equal(state.body, as(before + marked(NEW) + after))
+      })
+    }
+  }
+
+  test("줄바꿈이 섞인 본문도 표시 밖은 한 글자도 바꾸지 않는다", (t) => {
+    const { state, put } = pull(t, `가\r\n나  \n\n${marked(OLD)}\r\n## 끝\n다\r\n`)
+    assert.equal(put().code, 0)
+    assert.ok(state.body!.startsWith(`가\r\n나  \n\n${START}`))
+    assert.ok(state.body!.endsWith(`${END}\n\r\n## 끝\n다\r\n`))
+  })
+
+  test("끝 표시가 본문의 마지막이고 줄바꿈이 없어도 바꾼다", (t) => {
+    const { state, put } = pull(t, marked(OLD).trimEnd())
+    assert.equal(put().code, 0)
+    assert.equal(state.body, marked(NEW).trimEnd())
+  })
+
+  test("절을 읽은 뒤 다른 사람이 고친 다른 절을 되돌리지 않는다", (t) => {
+    const { s, state, put } = pull(t, `가\n\n${marked(OLD)}`)
+    assert.equal(s.exec(COMMAND, [URL]).stdout, OLD)
+    state.body = `고쳤다\n\n${marked(OLD)}`
+    assert.equal(put().code, 0)
+    assert.equal(state.body, `고쳤다\n\n${marked(NEW)}`)
+  })
+
+  test("작성자를 확인한 조회가 돌려준 PR 을 고친다", (t) => {
+    const { s, put } = pull(t, marked(OLD), { url: "https://ghe.example.com/new/name/pull/7" })
+    assert.equal(put().code, 0)
+    const calls = s.gh.calls().filter((c) => c.argv.some((a) => a.startsWith("repos/")))
+    assert.equal(calls.length, 2)
+    for (const { argv } of calls) assert.match(argv.join(" "), /--hostname ghe\.example\.com repos\/new\/name\/pulls\/7/)
+  })
+})
+
+describe("review_section 이 표시와 함께 새로 넣는다", () => {
   const cases: [name: string, before: string | null, after: string][] = [
-    ["가운데 있는 절만 바꾸고 앞뒤 절은 그대로 둔다", `## 작업\n\n가\n\n${OLD}\n## 검증\n\n나\n`, `## 작업\n\n가\n\n${NEW}\n## 검증\n\n나\n`],
-    ["절 뒤의 끝 안내 줄은 그대로 둔다", `## 작업\n\n${OLD}\n${FOOTER}`, `## 작업\n\n${NEW}\n${FOOTER}`],
-    ["끝 안내 앞의 구분선도 그대로 둔다", `${OLD}\n---\n\n${FOOTER}`, `${NEW}\n---\n\n${FOOTER}`],
-    ["절 뒤의 HTML 주석 블록은 그대로 둔다", `${OLD}\n<!-- 표시 -->\n검증: ddd\n<!-- /표시 -->\n`, `${NEW}\n<!-- 표시 -->\n검증: ddd\n<!-- /표시 -->\n`],
-    ["밑줄로 만든 제목부터는 다른 절이다", `${OLD}\n다음 절\n---\n\n다\n`, `${NEW}\n다음 절\n---\n\n다\n`],
-    ["절이 본문의 끝이고 줄바꿈이 없어도 바꾼다", `가\n\n${OLD.trimEnd()}`, `가\n\n${NEW}`],
-    ["절이 없으면 본문 끝에 더한다", "## 작업\n\n가\n", `## 작업\n\n가\n\n${NEW}`],
-    ["절이 없고 끝 안내 줄이 있으면 그 앞에 넣는다", `## 작업\n\n가\n\n${FOOTER}`, `## 작업\n\n가\n\n${NEW}\n${FOOTER}`],
-    ["절이 없고 끝 안내가 구분선과 여러 줄이면 모두의 앞에 넣는다", `가\n\n---\n${FOOTER}\n_Generated by Tool_\n`, `가\n\n${NEW}\n---\n${FOOTER}\n_Generated by Tool_\n`],
-    ["본문이 비었으면 절만 쓴다", null, NEW],
-    ["코드 블록 안의 같은 제목은 절이 아니다", `\`\`\`markdown\n${OLD}\`\`\`\n\n${OLD}\n## 끝\n`, `\`\`\`markdown\n${OLD}\`\`\`\n\n${NEW}\n## 끝\n`],
-    ["더 긴 울타리 안의 짧은 울타리는 코드를 닫지 않는다", `~~~~\n~~~\n${OLD}~~~~\n`, `~~~~\n~~~\n${OLD}~~~~\n\n${NEW}`],
-    ["절 안의 코드 블록에 있는 제목은 절을 끝내지 않는다", `${OLD}\n\`\`\`\n## 코드\n\`\`\`\n\n## 끝\n`, `${NEW}\n## 끝\n`],
-    ["여러 줄 주석 안의 같은 제목은 절이 아니다", `<!--\n${OLD}-->\n가\n`, `<!--\n${OLD}-->\n가\n\n${NEW}`],
-    ["절 안의 작은 제목은 절에 든다", `${OLD}\n### 확인\n\n가\n\n## 끝\n`, `${NEW}\n## 끝\n`],
-    ["이름이 더 긴 제목은 다른 절이다", "## 독립 리뷰 요청\n\n가\n", `## 독립 리뷰 요청\n\n가\n\n${NEW}`],
+    ["본문 끝에 더한다", "## 작업\n\n가\n", `## 작업\n\n가\n\n${marked(NEW)}`],
+    ["본문이 줄바꿈 없이 끝나도 빈 줄을 두고 더한다", "가", `가\n\n${marked(NEW)}`],
+    ["끝 안내 줄이 있으면 그 앞에 넣는다", `가\n\n${FOOTER}`, `가\n\n${marked(NEW)}\n${FOOTER}`],
+    ["끝 안내가 구분선과 여러 줄이면 모두의 앞에 넣는다", `가\n\n---\n${FOOTER}\n_Generated by Tool_\n`, `가\n\n${marked(NEW)}\n---\n${FOOTER}\n_Generated by Tool_\n`],
+    ["끝 안내 앞의 밑줄 제목은 나누지 않는다", `가\n---\n${FOOTER}`, `가\n---\n\n${marked(NEW)}\n${FOOTER}`],
+    ["본문이 비었으면 절만 쓴다", null, marked(NEW)],
+    ["이름이 더 긴 제목은 이 절이 아니다", "## 독립 리뷰 요청\n", `## 독립 리뷰 요청\n\n${marked(NEW)}`],
+    ["글 가운데 적힌 표시는 표시가 아니다", `\`${START}\` 를 쓴다\n`, `\`${START}\` 를 쓴다\n\n${marked(NEW)}`],
   ]
   for (const [name, before, after] of cases) {
     test(name, (t) => {
@@ -73,52 +121,23 @@ describe("review_section 이 절을 바꾼다", () => {
       const done = put()
       assert.equal(done.code, 0, done.stderr)
       assert.equal(state.body, after)
-    })
-    if (before === null) continue
-    test(`CRLF 본문: ${name}`, (t) => {
-      const crlf = (text: string) => text.replaceAll("\n", "\r\n")
-      const { state, put } = pull(t, crlf(before))
+      // 다시 써도 늘지 않는다
       assert.equal(put().code, 0)
-      assert.equal(state.body, crlf(after))
+      assert.equal(state.body, after)
     })
   }
 
-  test("줄바꿈이 섞인 본문도 절 밖은 한 글자도 바꾸지 않는다", (t) => {
-    const { state, put } = pull(t, `가\r\n나  \n\n${OLD}\r\n## 끝\n다\r\n`)
+  test("CRLF 본문에는 CRLF 로 넣는다", (t) => {
+    const { state, put } = pull(t, `가\r\n\r\n${FOOTER.replace("\n", "\r\n")}`)
     assert.equal(put().code, 0)
-    assert.ok(state.body!.startsWith("가\r\n나  \n\n## 독립 리뷰"))
-    assert.ok(state.body!.endsWith("\r\n## 끝\n다\r\n"))
-  })
-
-  test("같은 절을 다시 써도 본문이 늘지 않는다", (t) => {
-    const { state, put } = pull(t, `가\n\n${FOOTER}`)
-    put()
-    const once = state.body
-    put()
-    assert.equal(state.body, once)
-  })
-
-  test("절을 읽은 뒤 다른 사람이 고친 다른 절을 되돌리지 않는다", (t) => {
-    const { s, state, put } = pull(t, `## 작업\n\n가\n\n${OLD}`)
-    assert.equal(s.exec(COMMAND, [URL]).stdout, OLD)
-    state.body = `## 작업\n\n고쳤다\n\n${OLD}`
-    assert.equal(put().code, 0)
-    assert.equal(state.body, `## 작업\n\n고쳤다\n\n${NEW}`)
-  })
-
-  test("PR 주소의 호스트로 조회하고 등록한다", (t) => {
-    const { s, put } = pull(t, OLD)
-    put()
-    const calls = s.gh.calls().filter((c) => c.argv.some((a) => a.startsWith("repos/")))
-    assert.equal(calls.length, 2)
-    assert.ok(calls.every((c) => c.argv.join(" ").includes("--hostname ghe.example.com")))
+    assert.equal(state.body, `가\n\n${marked(NEW)}\n${FOOTER}`.replaceAll("\n", "\r\n"))
   })
 })
 
 describe("review_section 이 절을 읽는다", () => {
-  test("지금 절만 내고 등록하지 않는다. 절이 없으면 아무것도 내지 않는다", (t) => {
+  test("표시 사이의 글만 내고 등록하지 않는다. 절이 없으면 아무것도 내지 않는다", (t) => {
     for (const [body, out] of [
-      [`가\n\n${OLD}\n${FOOTER}`, OLD],
+      [`가\n\n${marked(OLD)}\n${FOOTER}`, OLD],
       ["가\n", ""],
     ]) {
       const { s, state } = pull(t, body)
@@ -137,17 +156,20 @@ describe("review_section 이 등록하지 않고 멈춘다", () => {
       assert.match(done.stderr, message)
       assert.equal(state.patched, 0)
     })
-  stops("같은 절이 둘이다", `${OLD}\n## 가\n\n${OLD}`, NEW, 2, /절이 둘 이상/)
-  stops("코드 블록이 닫히지 않았다", "```\n가\n", NEW, 2, /닫히지 않은/)
-  stops("주석이 닫히지 않았다", "<!--\n가\n", NEW, 2, /닫히지 않은/)
-  stops("절 파일이 다른 제목으로 시작한다", OLD, "## 리뷰\n\n가\n", 2, /절 파일/)
-  stops("절 파일에 다른 절이 들었다", OLD, `${NEW}\n## 검증\n`, 2, /절 파일/)
-  stops("절 파일에 구분선이 들었다", OLD, `${NEW}\n---\n`, 2, /절 파일/)
-  stops("절 파일이 봇을 다시 부르는 낱말을 담았다", OLD, `${NEW}\n@claude 확인\n`, 2, /재트리거 토큰/)
-  stops("다른 사람의 PR 이다", OLD, NEW, 4, /다른 계정/, "other")
+  stops("표시 없이 제목만 있으면 표시를 붙이는 방법을 알린다", `가\n\n${OLD}`, NEW, 2, /independent-review:start/)
+  stops("표시 없이 코드 블록 안에 제목이 있다", `\`\`\`\n${OLD}\`\`\`\n`, NEW, 2, /표시가 없다/)
+  stops("표시 없이 목록 안에 제목이 있다", "- ## 독립 리뷰\n", NEW, 2, /표시가 없다/)
+  stops("시작 표시만 있다", `${START}\n${OLD}`, NEW, 2, /하나씩/)
+  stops("끝 표시만 있다", `${OLD}${END}\n`, NEW, 2, /하나씩/)
+  stops("표시의 순서가 바뀌었다", `${END}\n${OLD}${START}\n`, NEW, 2, /하나씩/)
+  stops("표시가 두 벌이다", marked(OLD) + marked(OLD), NEW, 2, /하나씩/)
+  stops("절 파일이 다른 제목으로 시작한다", marked(OLD), "## 리뷰\n\n가\n", 2, /절 파일/)
+  stops("절 파일에 표시가 들었다", marked(OLD), `${NEW}${END}\n`, 2, /절 파일/)
+  stops("절 파일이 봇을 다시 부르는 낱말을 담았다", marked(OLD), `${NEW}\n@claude 확인\n`, 2, /재트리거 토큰/)
+  stops("다른 사람의 PR 이다", marked(OLD), NEW, 4, /다른 계정/, "other")
 
   test("본문을 읽지 못하면 1", (t) => {
-    const { s, put } = pull(t, OLD)
+    const { s, put } = pull(t, marked(OLD))
     s.gh.setRules([
       { match: ["--json"], stdout: JSON.stringify({ author: { login: "me" }, url: URL }) },
       { match: [".login"], stdout: "me\n" },
@@ -158,14 +180,14 @@ describe("review_section 이 등록하지 않고 멈춘다", () => {
   })
 
   test("등록된 본문이 보낸 것과 다르면 1 로 알린다", (t) => {
-    const { put } = pull(t, OLD, { saved: (body) => body.replace("ccc", "zzz") })
+    const { put } = pull(t, marked(OLD), { saved: (body) => body.replace("ccc", "zzz") })
     const done = put()
     assert.equal(done.code, 1)
     assert.match(done.stderr, /보낸 것과 다르다/)
   })
 
   test("GitHub 가 끝의 빈 줄만 지운 것은 다르다고 보지 않는다", (t) => {
-    const { put } = pull(t, OLD, { saved: (body) => body.trimEnd() })
+    const { put } = pull(t, marked(OLD), { saved: (body) => body.trimEnd() })
     assert.equal(put().code, 0)
   })
 
