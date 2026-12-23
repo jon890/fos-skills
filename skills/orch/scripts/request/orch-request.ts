@@ -49,7 +49,7 @@
 //             닫으면 결과 요약 끝에 `지식 후보:` 절을 고정한다. 지식 묶음 요청(전송 ID knowledge-<날짜>-<버전>)은 점검하지 않는다.
 //     done, fail 의 PR 근거
 //             --result-file 의 merged_prs 가운데 PR 마무리가 기록하지 않은 PR 은 GitHub 에서 머지 여부를 조회해, 닫을 때 근거로 함께 남긴다.
-//             머지되지 않았으면 stderr 에 REQUEST-PR-NOT-MERGED 를 내고 REQUEST-RESULT-UNCONFIRMED 와 3. 조회하지 못하면 REQUEST-PR-LOOKUP-FAIL 과 1.
+//             받는 저장소의 PR 이 아니면 stderr 에 REQUEST-PR-OTHER-REPO 를, 머지되지 않았으면 REQUEST-PR-NOT-MERGED 를 내고 REQUEST-RESULT-UNCONFIRMED 와 3. 조회하지 못하면 REQUEST-PR-LOOKUP-FAIL 과 1.
 //             그 PR 의 deployment 가 success 인데 summary 가 비면 2.
 //     list    REQUEST <번호> <상태> from=<보낸 저장소 이름> <요청 이름> 줄을 번호 순으로 낸다. --open 은 끝나지 않은 것만이다. 0.
 //     보드를 쓰지 못하면 BOARD-SKIP <저장소> <항목>(보드 파일 없음)이나 BOARD-FAIL <저장소> <항목> <이유> 를 더 낸다. 종료 코드는 바꾸지 않는다.
@@ -72,8 +72,10 @@ import { expandArgs } from "../lib/args.ts"
 import { hasRequestJsonArgs, orchWord } from "../lib/commands.ts"
 import { loadConfig } from "../lib/config.ts"
 import { rawSection } from "../core/config-zone.ts"
+import { apiTarget } from "../lib/github/gh.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
-import { mainCheckout, repoArgProblem } from "../lib/git.ts"
+import { git, mainCheckout, repoArgProblem } from "../lib/git.ts"
+import { parseRemote } from "../lib/distribution/multi-mac-policy.ts"
 import { findReceivingMain, resolveReceiver, runAlive } from "../lib/coordinator/main-coordinator.ts"
 import { clearOpenedMain, ensureMain, OPEN_MAIN_OPTIONS, openMainUsage, type FoundMain, type OpenMainClock } from "../lib/coordinator/open-main.ts"
 import { shQuote } from "../lib/py.ts"
@@ -560,9 +562,18 @@ function directEvidence(repo: string, number: number, result: RequestResult): Pr
   if (missing.length && result.deployment === "success" && !result.summary) {
     throw new Usage("마무리를 거치지 않은 PR 의 배포 성공은 --result-file 의 summary 에 확인한 근거(배포 실행 주소나 확인한 내용)를 적는다")
   }
+  if (!missing.length) return []
+  // 남은 일 검사(directWorkProblem)는 번호만 본다. 다른 저장소의 같은 번호 PR 이 이 저장소 PR 의 근거가 되지 않게 한다.
+  // origin 의 호스트는 ssh 별칭일 수 있어 owner/name 만 비교한다
+  const own = parseRemote(git(repo, ["remote", "get-url", "origin"]).stdout)?.repo
+  if (!own) throw new RequestFailure(1, "REQUEST-PR-LOOKUP-FAIL", "받는 저장소의 origin 주소를 읽지 못해 PR 이 이 저장소의 것인지 확인하지 못했다", requestId(number))
   const found: PrEvidence[] = []
   for (const url of missing) {
-    const got = jsonResult<{ state?: unknown; mergeCommit?: { oid?: unknown } | null }>(github().pulls.viewJson(url, "state,mergeCommit", { cwd: repo }))
+    if (apiTarget(url)?.slug.toLowerCase() !== own) {
+      process.stderr.write(`REQUEST-PR-OTHER-REPO ${requestId(number)} ${url} 받는 저장소(${own})의 PR 만 적는다. 다른 저장소의 PR 은 summary 에 적는다\n`)
+      continue
+    }
+    const got = jsonResult<{ state?: unknown; mergeCommit?: { oid?: unknown } | null }>(github().pulls.viewJson(url, "state,mergeCommit", { cwd: repo, cache: false }))
     const merge = got.ok ? got.data.mergeCommit?.oid : null
     if (!got.ok || (got.data.state === "MERGED" && (typeof merge !== "string" || !merge))) {
       throw new RequestFailure(1, "REQUEST-PR-LOOKUP-FAIL", `PR 의 머지 여부를 읽지 못했다: ${url}. 잠시 뒤 같은 명령을 다시 부른다`, requestId(number))

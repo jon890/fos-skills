@@ -159,7 +159,7 @@ orch request fail <n> --reason "<이유>" (--knowledge <후보 id>[,<후보 id>]
 | `REQUEST-SCOPE-NOT-APPLIED` | 현재 범위를 계획에 반영했다고 아직 표시하지 않았다. 반영한 뒤 `mark-scope-applied`를 부르고 다시 끝낸다 |
 | `REQUEST-WORK-REMAINING` | 보드를 읽지 못했거나 연결된 PR, 작업자, 단계, 후속 작업을 확인한 뒤에도 완료를 확정할 수 없다. 요청 번호 뒤에 이유가 나온다 |
 | `REQUEST-RESULT-REQUIRED` | `done`에 결과가 없거나, 결과에 머지된 PR도 요약도 없다 |
-| `REQUEST-RESULT-UNCONFIRMED` | 결과의 PR 목록이나 배포 상태가 기록한 근거와 다르다. 머지되지 않은 PR을 적었으면 stderr에 `REQUEST-PR-NOT-MERGED`가 함께 나온다. `done`에서는 배포가 `unknown`이거나, 배포가 필요한 저장소에서 PR이 있는데 배포가 `success`가 아니어도 이 코드다. 확인하지 못했으면 `fail`로 결과와 이유를 남긴다 |
+| `REQUEST-RESULT-UNCONFIRMED` | 결과의 PR 목록이나 배포 상태가 기록한 근거와 다르다. 머지되지 않은 PR을 적었으면 `REQUEST-PR-NOT-MERGED`, 다른 저장소의 PR을 적었으면 `REQUEST-PR-OTHER-REPO`가 stderr에 함께 나온다. 다른 저장소의 PR은 `summary`에 적는다. `done`에서는 배포가 `unknown`이거나, 배포가 필요한 저장소에서 PR이 있는데 배포가 `success`가 아니어도 이 코드다. 확인하지 못했으면 `fail`로 결과와 이유를 남긴다 |
 
 PR의 머지 여부를 조회하지 못하면 `REQUEST-PR-LOOKUP-FAIL`과 종료 코드 1을 받고 요청은 그대로다. 같은 명령을 다시 부른다.
 
