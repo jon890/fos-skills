@@ -22,6 +22,7 @@
 //     "맨 앞", "앞 무게" 와 6 의 "잡힌 것이 하나도 없으면" 은 자기 줄에서 센다. 그래서 다른 줄이 도는 동안에도 줄마다 하나는 돈다. 한도와 안전 상한은 두 줄이 함께 쓴다
 //     exclusive 와 같은 워크트리 규칙은 두 줄을 합친 등록 순서로 본다. 먼저 온 exclusive 가 기다리면 두 줄 모두 그 뒤의 검사가 기다린다
 //     양보: 다른 줄의 맨 앞이 기다리면, 그 줄에 도는 것이 없고 내 줄에는 있을 때와, 두 줄의 형편이 같고 마지막에 잡은 줄(allowance.state 의 last)이 내 줄일 때 잡지 않는다
+//     맨 앞이 wait_idle 로 다른 프로세스를 기다리는 동안(등록의 idle)은 자리를 잡으려 하지 않으므로 양보하지 않는다
 //     lane 이 없는 등록은 두 줄을 모르는 옛 버전이다. short 로 세되 양보하지 않는다. 옛 버전은 앞의 등록을 모두 기다려 서로 멈출 수 있다
 // 무게: heavy.weights({ 정규식: 양의 정수 })에 맞는 조각의 가장 큰 값, 없으면 1. 안전 상한을 넘으면 줄이고 경고한다
 //
@@ -140,7 +141,7 @@ const IDLE_WAIT_SEC = "1800"
 const POLL_SEC = "5"
 
 export type Kind = "exclusive" | "normal" | "light"
-type Row = { pid: number; ticket: number; exclusive: boolean; held: boolean; slots: number; weight?: number; worktree?: string; lane?: Lane; held_at?: number; command?: string }
+type Row = { pid: number; ticket: number; exclusive: boolean; held: boolean; slots: number; weight?: number; worktree?: string; lane?: Lane; idle?: true; held_at?: number; command?: string }
 export type Lane = "short" | "long"
 export type Mode = "machine" | "fixed" | "remote"
 // 맥 상태 방식의 자리 잡기 결과. why 는 잡지 못한 까닭(queue 앞선 대기나 규칙, busy 맥 상태가 닫힘), head 는 내가 맨 앞인지
@@ -330,8 +331,22 @@ export class Queue {
         row.lane = this.lane
       }
       this.written = true
+      this.idle = false
       writeFileSync(this.entry, JSON.stringify(row))
     })
+  }
+
+  // wait_idle 로 기다리기 시작하거나 끝났음을 등록에 남긴다. 다른 줄이 자리를 잡으려 하지 않는 검사에 양보하지 않게 한다
+  private idle = false
+  async markIdle(idle: boolean): Promise<void> {
+    if (this.mode !== "machine" || this.idle === idle) return
+    await this.lock(() => {
+      const row = JSON.parse(readFileSync(this.entry, "utf8")) as Row
+      if (idle) row.idle = true
+      else delete row.idle
+      writeFileSync(this.entry, JSON.stringify(row))
+    })
+    this.idle = idle
   }
 
   // 원격 대기열에서 마지막 claim 이 쓴 자리 수. 저장소마다 remote.slots 가 다르면 가장 작은 값이다(설계 DECISION12)
@@ -425,19 +440,19 @@ export class Queue {
       const aheadActive = active.filter((row) => laneAhead.includes(row))
       const head = aheadActive.length === 0
       const heldInLane = held.some((row) => laneOfRow(row) === this.lane)
-      const blocked = (reason: string): ClaimResult => {
-        this.waitAhead = laneAhead.length
+      const blocked = (reason: string, count = laneAhead.length): ClaimResult => {
+        this.waitAhead = count
         this.waitReason = reason
         return { ok: false, why: "queue", head }
       }
       if (held.some((row) => row.exclusive)) return blocked("exclusive 검사가 자리를 쥔다")
-      if (own.worktree && [...held, ...ahead].some((row) => row.worktree === own.worktree)) return blocked("같은 워크트리")
-      if (!own.exclusive && ahead.some((row) => row.exclusive)) return blocked("앞에 exclusive 검사가 있다")
-      if (own.exclusive && (held.length > 0 || ahead.length > 0)) return blocked("exclusive 는 혼자 실행한다")
+      if (own.worktree && [...held, ...ahead].some((row) => row.worktree === own.worktree)) return blocked("같은 워크트리", ahead.length)
+      if (!own.exclusive && ahead.some((row) => row.exclusive)) return blocked("앞에 exclusive 검사가 있다", ahead.length)
+      if (own.exclusive && (held.length > 0 || ahead.length > 0)) return blocked("exclusive 는 혼자 실행한다", ahead.length)
       let allowance = this.readAllowance()
       // 다른 줄의 맨 앞에 양보한다. exclusive 는 앞의 검사를 모두 기다리고 lane 없는 옛 등록도 그러하므로 양보하면 서로 멈춘다
       const rival = active.find((row) => laneOfRow(row) !== this.lane)
-      if (rival && rival.lane !== undefined && !rival.exclusive && !waiting.slice(0, waiting.indexOf(rival)).some((row) => row.exclusive)) {
+      if (rival && rival.lane !== undefined && !rival.idle && !rival.exclusive && !waiting.slice(0, waiting.indexOf(rival)).some((row) => row.exclusive)) {
         const rivalHeld = held.some((row) => laneOfRow(row) !== this.lane)
         if (heldInLane === rivalHeld ? allowance.last === this.lane : heldInLane) return blocked("다른 줄의 차례")
       }
@@ -1019,11 +1034,13 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
         return 124
       }
       process.stderr.write(`heavy-slot: waiting for idle: ${busy}\n`)
+      await queue.markIdle(true)
       const started = Date.now()
       await pause(pollMs)
       busyMs += Date.now() - started
       continue
     }
+    await queue.markIdle(false)
     if (queue.mode === "fixed") {
       if (await queue.claim()) break
       if (stopSignal) return stopCode()
