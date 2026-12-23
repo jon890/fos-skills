@@ -25,6 +25,7 @@
 // accept 는 기록 커밋 뒤의 예외(base 만 합친 merge, 계획 폴더 삭제, 규칙의 paths 밖만 바꾼 커밋.
 //   lib/pr/feature-evidence.ts 의 acceptsVerifiedCommit)를 받는다.
 
+import { withoutCode } from "../../../../modules/kit/code-fence.ts"
 import { readKeys } from "./config-zone.ts"
 import type { Config } from "./config.ts"
 import { MODULE_MARK } from "./config-keys.ts"
@@ -56,23 +57,10 @@ export function integrationNeeds(files: readonly string[], rules: readonly Integ
   return [...found.values()].sort((a, b) => (a.module === b.module ? (a.command < b.command ? -1 : 1) : a.module < b.module ? -1 : 1))
 }
 
-// 코드 블록(``` 나 ~~~)과 HTML 주석 밖의 줄. 닫는 줄은 여는 줄과 같은 글자로 그 길이 이상이고 뒤에 글이 없어야 한다(CommonMark)
+// 코드 블록과 HTML 주석 밖의 줄
 function plainLines(body: string): string[] {
-  let fence = ""
   const text = body.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\r\n]/g, ""))
-  return text.split(/\r\n|\n|\r/).filter((line) => {
-    if (fence) {
-      const close = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1]
-      if (close && close[0] === fence[0] && close.length >= fence.length) fence = ""
-      return false
-    }
-    const open = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
-    if (open) {
-      fence = open
-      return false
-    }
-    return true
-  })
+  return withoutCode(text.split(/\r\n|\n|\r/))
 }
 
 // 각 줄이 「검증」 절에 속하는지 표시한다. 같은 제목이 여럿이면 모두 인정한다

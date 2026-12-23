@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url"
 const tests = dirname(fileURLToPath(import.meta.url))
 const scripts = resolve(tests, "../../scripts")
 const core = join(scripts, "core")
+// core 가 함께 쓰는 modules 파일. 외부 상태를 읽지 않는 함수만 둔 파일이고, 이 파일도 아래에서 같은 규칙으로 검사한다(ADR-028)
+const SHARED = [resolve(tests, "../../../../modules/kit/code-fence.ts")]
 function sources(root: string): string[] {
   return readdirSync(root, { withFileTypes: true }).flatMap((entry) =>
     entry.isDirectory() ? sources(join(root, entry.name)) : entry.name.endsWith(".ts") && !entry.name.endsWith(".spec.ts") ? [join(root, entry.name)] : [],
@@ -24,11 +26,12 @@ function issues(file: string, root = core): string[] {
   const report = (at: number, reason: string) => found.push(`${file}:${source.slice(0, at).split("\n").length}: ${reason}`)
   for (const match of dependencies(source)) {
     const name = match[1]
-    const rel = relative(root, resolve(dirname(file), name))
+    const target = resolve(dirname(file), name)
+    const rel = relative(root, target)
     const local = name.startsWith(".") && rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel)
     // zod 는 설정 검사표(config-schema.ts) 하나만 쓴다(docs/adr/030-plugin-npm-dependencies.md)
     const schemaZod = name === "zod" && basename(file) === "config-schema.ts"
-    if (!local && name !== "node:path" && name !== "node:crypto" && !schemaZod) report(match.index, `금지 import: ${name}`)
+    if (!local && !SHARED.includes(target) && name !== "node:path" && name !== "node:crypto" && !schemaZod) report(match.index, `금지 import: ${name}`)
   }
   for (const rule of [/\bprocess\s*\./g, /\bDate\s*\.\s*now\s*\(/g, /\bnew\s+Date\s*\(\s*\)/g, /\brequire\s*\(/g, /\bimport\s*\(/g, /\bglobalThis\b/g]) {
     for (const match of source.matchAll(rule)) report(match.index, `외부 상태 접근: ${match[0]}`)
@@ -77,6 +80,11 @@ test("core 는 허용한 순수 의존과 입력 값만 쓴다", () => {
   assert.ok(files.length > 0)
   assert.deepEqual(
     files.flatMap((file) => issues(file)),
+    [],
+  )
+  // 범위를 파일 자신으로 좁혀, 같은 폴더의 다른 파일을 거쳐 외부 상태를 읽는 것도 막는다
+  assert.deepEqual(
+    SHARED.flatMap((file) => issues(file, file)),
     [],
   )
   const specs = readdirSync(core).filter((name) => name.endsWith(".spec.ts"))
@@ -203,6 +211,13 @@ test("금지 import 와 외부 상태 접근은 임시 파일의 줄 번호로 �
     }
     writeFileSync(file, "import type { Value } from './value.ts'\nimport { basename } from 'node:path'\nimport { createHash } from 'node:crypto'\n")
     assert.deepEqual(issues(file, dir), [])
+    // modules 는 정한 파일만 가져올 수 있고, 그 파일은 옆 파일도 가져오지 못한다
+    writeFileSync(file, `import { lineKinds } from '${relative(dir, SHARED[0])}'\n`)
+    assert.deepEqual(issues(file, dir), [])
+    writeFileSync(file, `import { write } from '${relative(dir, join(dirname(SHARED[0]), "io.ts"))}'\n`)
+    assert.match(issues(file, dir).join("\n"), /bad\.ts:1: 금지 import: .*io\.ts/)
+    writeFileSync(file, "import { write } from './io.ts'\n")
+    assert.match(issues(file, file).join("\n"), /bad\.ts:1: 금지 import: \.\/io\.ts/)
     // zod 는 config-schema.ts 만 가져올 수 있다
     writeFileSync(file, "import * as z from 'zod'\n")
     assert.match(issues(file, dir).join("\n"), /bad\.ts:1: 금지 import: zod/)
