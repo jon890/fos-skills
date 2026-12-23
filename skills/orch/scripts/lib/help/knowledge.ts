@@ -119,7 +119,7 @@ export const SEARCH: HelpDoc = {
 export const PUBLIC: HelpDoc = {
   command: "orch knowledge public",
   purpose:
-    "받는 fos-skills 메인이 공개 원고를 확인한다. 확인해야 승인 카드가 생기고, 승인하면 루프가 PR 하나로 올린다. 공개 지식 요청(전송 ID knowledge-public-)은 루프가 받고 닫으니 accept, done 을 부르지 않는다. 진행은 state/loop.log 의 KNOWLEDGE-PUBLIC 줄에 남는다. 구체적인 설정 값, 계정 이름, 내부 화면, 사내 주소가 없음을 직접 보고 남긴다.",
+    "받는 fos-skills 메인이 공개 원고를 확인한다. 확인해야 승인 카드가 생기고, 승인하면 루프가 PR 하나로 올린다. 공개 지식 요청(전송 ID knowledge-public-)은 루프가 받고 닫으니 accept, done 을 부르지 않는다. 진행은 `orch paths state/loop.log` 가 내는 파일의 KNOWLEDGE-PUBLIC 줄에 남는다. 구체적인 설정 값, 계정 이름, 내부 화면, 사내 주소가 없음을 직접 보고 남긴다.",
   args: "--bundle 묶음 (--version V --confirm 근거 [--by 역할] | --exclude ID --reason 이유 | --edit 경로 --file 본문) [--repo DIR]",
   options: [
     ["--bundle", "KNOWLEDGE-PUBLIC-REVIEW 줄의 묶음"],

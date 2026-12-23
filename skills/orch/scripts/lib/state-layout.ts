@@ -247,7 +247,7 @@ function kindOf(path: string): "dir" | "file" | null {
 
 export const MARKER_TEXT = `orch 상태 파일은 옆의 store/ 폴더로 옮겼다. 이 파일은 옛 버전이 여기에 새 기록을 만들지 못하게 막으므로 지우지 않는다.
 파일의 지금 위치: orch paths state/<옛 이름>
-되돌리는 방법: orch paths --help
+되돌리는 방법: orch paths layout revert
 `
 
 // 루트의 배치. 진행 기록은 부르는 쪽이 먼저 본다. 표지 파일이 없는 새 배치면 다시 만든다

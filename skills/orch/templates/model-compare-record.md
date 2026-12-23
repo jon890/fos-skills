@@ -31,11 +31,11 @@
 머지
 - 두 리뷰어가 같은 쪽을 골랐으면 그 PR 을 머지하고 그 쪽의 이김으로 센다.
 - 갈렸으면 무승부로 센다. 평소 리뷰의 P1, P2 수가 적은 쪽을 머지하고, 그것도 같으면 준비까지 분이 짧은 쪽을 머지한다.
-  머지 전에는 routing-log.jsonl 에 값이 없다. `"$(orch paths root)/state/launch-history.jsonl"` 에서 그 브랜치를 처음 띄운 시각(at)과 Run 메일함에서 그 worker 가 처음 `준비됨 #<PR>` 을 보낸 시각의 차를 분으로 쓴다.
+  머지 전에는 routing-log.jsonl 에 값이 없다. `"$(orch paths state/launch-history.jsonl)"` 에서 그 브랜치를 처음 띄운 시각(at)과 Run 메일함에서 그 worker 가 처음 `준비됨 #<PR>` 을 보낸 시각의 차를 분으로 쓴다.
 - 한쪽이 PR 을 준비하지 못했거나 abandon 됐으면 다른 쪽을 머지하고, 실패한 쪽의 나쁜 건으로 센다.
 - 머지하지 않은 PR 은 `gh pr close` 로 닫고 그 worker 에게 "비교에서 다른 쪽을 머지해 닫았다. worker_done 을 보내고 끝낸다" 를 보낸다. 터미널과 워크트리는 orch cleanup --help 대로 정리한다.
 
-칸의 출처: 두 PR 이 머지되거나 닫힌 뒤 `"$(orch paths root)/state/routing-log.jsonl"` 에서 PR 번호로 줄을 찾는다.
+칸의 출처: 두 PR 이 머지되거나 닫힌 뒤 `"$(orch paths state/routing-log.jsonl)"` 에서 PR 번호로 줄을 찾는다.
 - 리뷰 P1, P2: first_review 의 P1, P2
 - 첫 CI: ci_failures 가 0 이면 통과, 아니면 실패
 - 리뷰 뒤 고친 커밋: fix_commits_after_review
