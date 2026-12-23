@@ -28,7 +28,8 @@ type Input = { hook_event_name?: unknown; cwd?: unknown; session_id?: unknown; p
 
 export const MORNING_NOTICE = "처리하지 않은 밤사이 기록이 있다. orch night morning 을 먼저 돌리고 출력 줄의 `다음:` 대로 보고한다"
 export const KNOWLEDGE_NOTICE = "아침 지식 묶음 할 일이 있다. orch night morning 을 먼저 돌리고 출력 줄의 `다음:` 대로 보고한다"
-export const TIDY_NOTICE = "오늘 보드를 아직 정리하지 않았다. 이 세션이 이 저장소의 메인 코디네이터면 첫 작업 전에 orch board tidy 를 한 번 돌리고 바뀐 항목을 짧게 알린다"
+export const TIDY_NOTICE =
+  "오늘 보드를 아직 정리하지 않았다. 이 세션이 이 저장소의 메인 코디네이터면 첫 작업 전에 orch board tidy 를 한 번 돌리고 바뀐 항목을 짧게 알린다. 묶을 후보가 나오면 비슷한 작업만 propose 로 제안해 사용자에게 한 번에 묻는다"
 
 // 사람이 치지 않았는데 사용자 입력 훅으로 들어오는 글의 머리. Orca 의 알림 문구, 하위 에이전트의 완료 알림, 다른 세션과 시스템이 보낸 글이다.
 // 훅 입력에는 출처 칸이 없어 글의 머리로만 구별한다. 예약 작업은 저장한 프롬프트가 그대로 들어와 구별하지 못한다

@@ -1,6 +1,6 @@
 // PR 마무리의 판단과 보드 쓰기를 같은 프로세스에서 확인한다. GitHub, git, Orca 와 가짜 명령은 메모리에서 답한다.
 
-import { mergeSamePr } from "../../../../modules/work-board/merge-items.ts"
+import { mergeBundle, mergeSamePr } from "../../../../modules/work-board/merge-items.ts"
 import { render as renderKnowledge } from "../core/knowledge.ts"
 import assert from "node:assert/strict"
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
@@ -2690,6 +2690,47 @@ test("정리가 실제로 만든 합친 항목도 마무리와 보드 맞추기�
   assert.equal(after.status, "done", both(synced))
   assert.ok(after.details.filter((line: Json) => /^\d/.test(String(line.text))).every((line: Json) => line.done))
 })
+
+// 사용자가 고른 묶음(orch board tidy pick)이 만드는 항목. 한 항목의 PR 과 뒤에 붙은 후속 PR 이 어떤 차례, 어떤 경로로 머지돼도 자기 단계만 끝난다
+for (const via of ["마무리", "보드 맞추기"]) {
+  for (const order of [
+    ["77", "78"],
+    ["78", "77"],
+  ]) {
+    test(`고른 묶음으로 합친 항목은 PR #${order[0]} 이 먼저 머지돼도 그 단계만 끝나고 두 작업의 할 일이 남는다: ${via}`, async (t) => {
+      const c = setup(t)
+      const file = join(c.tmp, "board.json")
+      const line = (text: string): Json => ({ text, done: false })
+      const { item: merged } = mergeBundle(
+        [
+          { item: { id: "a", title: "가", status: "doing", details: [line("1. 문서")] }, link: null },
+          { item: { id: "b", title: "나", status: "doing", pr: 77, stages: "merge=1", details: [line("1. PR #77 머지"), line("2. 화면 확인")] }, link: { pr: "77", merge: 1 } },
+        ],
+        "묶음",
+        new Set(["PR 머지"]),
+      )
+      const row = { role: "follow", worktree: "w78", branch: "feat/78", dispatch: "d78", pr: 78, status: "done", at: "2026-12-24", endedAt: "2026-12-24", stages: "merge=4" }
+      writeFileSync(file, JSON.stringify({ items: [{ ...merged, pr: "77, 78", workers: [row], details: [...(merged.details as Json[]), line("4. PR #78 머지")] }] }))
+      const now = () => JSON.parse(readFileSync(file, "utf8")).items[0]
+      const left = () => now().details.flatMap((one: Json) => (/^\d/.test(String(one.text)) && !one.done ? [Number.parseInt(String(one.text))] : []))
+      const state = c.state as Json
+      const mergeNow = async (pr: string) => {
+        const other = pr === "77" ? "78" : "77"
+        state.prs = { ...(state.prs as Json), [pr]: { state: "MERGED" } }
+        if (!(other in (state.prs as Json))) (state.prs as Json)[other] = { state: "OPEN" }
+        writeFileSync(join(c.tmp, "state.json"), JSON.stringify(state))
+        const r = via === "마무리" && pr === "77" ? await c.finish(["--complete", "--board", file]) : await c.syncBoard(file)
+        assert.equal(r.code, 0, both(r))
+      }
+      await mergeNow(order[0])
+      assert.deepEqual(left(), order[0] === "77" ? [1, 3, 4] : [1, 2, 3])
+      await mergeNow(order[1])
+      await c.syncBoard(file)
+      assert.deepEqual(left(), [1, 3])
+      assert.notEqual(now().status, "done")
+    })
+  }
+}
 
 // 닫지 않는 조건 × 닫힐 수 있는 경로. 모든 칸에서 항목이 남고 남은 일이 그대로인지 본다
 type Path = "보드 맞추기, stages 있음" | "보드 맞추기, stages 없음" | "마무리, stages 있음" | "마무리, stages 없음" | "요청의 답" | "아침 정리"

@@ -8,45 +8,53 @@
 //   3. 보드를 읽고 PR, 요청, 승인 카드 상태를 모아 할 일 하나를 고른다. 전후 사본을 "쓰는 중" 으로 적고,
 //      보드 잠금 안에서 승인 카드 같은 로컬 기록을 다시 보고, 항목이 사본과 같을 때만 바꾼 뒤 "끝남" 으로 적는다. 할 일이 없을 때까지 되풀이한다
 //   외부 조회는 보드 잠금 밖에서 한다. 상태 파일 잠금은 처음부터 끝까지 쥔다.
-// 출력: `BOARD-TIDY <전> -> <후>`(끝나지 않은 항목 수), 바꾼 항목과 알리기만 할 것이 한 줄씩. 되돌리기는 `BOARD-TIDY-UNDO <되돌린 수>` 다.
+//   4. 비슷한 작업일 수 있는 후보를 낸다. 코디네이터가 묶음을 propose 로 적으면 검사해 사용자에게 보일 글을 만들고,
+//      pick 이 고른 묶음을 한 트랜잭션으로 합친다. 고르지 않은 묶음은 다시 제안하지 않는다
+// 출력: `BOARD-TIDY <전> -> <후>`(끝나지 않은 항목 수), 바꾼 항목과 알리기만 할 것이 한 줄씩. 제안은 `BOARD-TIDY-PROPOSE <수>`, 후보는 `BOARD-TIDY-CANDIDATES <수>`,
+//   합친 결과는 `BOARD-TIDY-PICK <수>`, 되돌리기는 `BOARD-TIDY-UNDO <되돌린 수>` 다.
 import { createHash } from "node:crypto"
-import { existsSync, realpathSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
+import { parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
-import { mergeSamePr, mergeSameRequest } from "../../../../modules/work-board/merge-items.ts"
+import { normalizeLine } from "../../../../modules/work-board/item.ts"
+import { mergeBundle, mergeRequestBundle, mergeSamePr, mergeSameRequest } from "../../../../modules/work-board/merge-items.ts"
 import { sameItem, stepsOf, type Item } from "../../../../modules/work-board/ops.ts"
 import { readBoard } from "../../../../modules/work-board/store.ts"
 import { isPending } from "../core/approvals.ts"
 import { autoAdvanceOf } from "../core/auto-advance.ts"
 import { absorbedIds, detailText, prNumbers, reflectedPrs, type BoardDetail } from "../core/board.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
-import { declinedMerge, joinedStatus, keptDeclined, nextTidy, type PrState, type TidyFacts, type TidyPlan } from "../core/board-tidy.ts"
+import { candidates, declinedMerge, joinedStatus, keptDeclined, nextTidy, planBundle, type PrState, type TidyFacts, type TidyPlan } from "../core/board-tidy.ts"
+import { DEFAULT_STEPS } from "../core/board-pr-stages.ts"
 import { isFeatureItem } from "../core/feature-stages.ts"
 import { boardItemId, openFollowups } from "../core/followups.ts"
+import { isObject } from "../core/json.ts"
 import { isClosed } from "../core/main-coordinator.ts"
 import { expandArgs } from "../lib/args.ts"
 import { loadFollowups } from "../lib/advance/followups.ts"
 import { readApprovals } from "../lib/board/approvals.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
 import { leftWork, mergePrSteps, waitsForItem } from "../lib/board/board-ops.ts"
-import { boardOwnership, hasEventTags, itemsOfRepo } from "../lib/board/board.ts"
+import { boardOwnership, defaultMilestones, hasEventTags, itemsOfRepo } from "../lib/board/board.ts"
 import { unmatchedRecords } from "../lib/board/board-unmatched.ts"
 import { eventNumbers, prStages } from "../lib/board/milestones.ts"
-import { readTidy, withTidyLock, writeTidy, type TidyGroup, type TidyState } from "../lib/board/tidy-state.ts"
+import { readTidy, withTidyLock, writeTidy, type TidyGroup, type TidyProposal, type TidyState } from "../lib/board/tidy-state.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { readRequestStrict, unstartedSeed } from "../lib/coordinator/requests.ts"
 import { activeHandoff } from "../lib/distribution/handoff-records.ts"
 import { boardHelp } from "../lib/help/board.ts"
+import { unattended } from "../lib/machine/machine-config.ts"
 import { nightDate } from "../lib/records/night-log.ts"
 import { isReviewItem, reviewOriginsByItem } from "../lib/review/review.ts"
 import { worktreePaths } from "../lib/worker/workers.ts"
 import { main as followMain } from "./board-follow.ts"
 import { humanStatus, main as syncMain, prSnapshot, workerAlive, worktreeNames } from "./board-sync.ts"
 
-const USAGE = "사용법: orch board tidy [undo] [--repo <폴더>] [--board <파일>] [--run <Run>] [--not-main <이유>]"
+const USAGE = "사용법: orch board tidy [propose <파일> | pick <번호,...|none> | undo] [--repo <폴더>] [--board <파일>] [--run <Run>] [--not-main <이유>]"
 const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
   repo: { type: "string" },
@@ -69,7 +77,8 @@ function fingerprint(item: Item): string {
 }
 
 // 항목을 통째로 바꾸면 안 되는 이유. 읽지 못한 기록이 있으면 그 까닭이 이유다
-function heldReasons(repo: string, items: Item[]): (item: Item) => string | null {
+// picked 는 사용자가 고른 묶음이다. 끝난 줄에만 남은 사건 꼬리표는 합칠 때 참고 글로 바꾸므로 막지 않는다
+function heldReasons(repo: string, items: Item[]): (item: Item, picked?: boolean) => string | null {
   const every: string[] = []
   const read = <T>(name: string, work: () => T, empty: T): T => {
     try {
@@ -87,7 +96,7 @@ function heldReasons(repo: string, items: Item[]): (item: Item) => string | null
   const followups = new Set(read("배포 뒤 할 일 기록", () => openFollowups(loadFollowups(repo)), []).flatMap((one) => [boardItemId(one.pr), ...(one.board_item ? [one.board_item] : [])]))
   const unmatched = read("못 맞춘 머지 기록", () => unmatchedRecords(repo), {})
   const origins = read("띄우기 기록", () => reviewOriginsByItem(repo, items), new Map())
-  return (item) => {
+  return (item, picked = false) => {
     if (every.length) return every[0]
     if (isFeatureItem(item)) return "기능 폴더가 연결됐다"
     if (isReviewItem(item, origins)) return "리뷰 항목이다"
@@ -100,7 +109,8 @@ function heldReasons(repo: string, items: Item[]): (item: Item) => string | null
     if (cards.has(item.id)) return "끝나지 않은 승인 카드가 있다"
     if (followups.has(item.id)) return "배포 뒤 할 일이 있다"
     if (Object.keys(unmatched[item.id] ?? {}).length > 0) return "맞추지 못한 머지 기록이 있다"
-    return hasEventTags(item) ? "사건 꼬리표가 있다" : null
+    const tagged = picked ? linesOf(item).some((line) => parseEventTag(detailText(line)) && !normalizeLine(line).done) : hasEventTags(item)
+    return tagged ? "사건 꼬리표가 있다" : null
   }
 }
 
@@ -149,10 +159,25 @@ function prEnd(item: Item, steps: TidyFacts["steps"], prs: TidyFacts["prs"]): Ti
   return { pr, merge, ...(prStep === undefined ? {} : { prStep }) }
 }
 
-// 첫 열린 단계가 [wait] 면 그 조건의 낱말
-function firstWaitWords(steps: TidyFacts["steps"]): string[] {
-  const mark = parseStepMark(steps.find((step) => !step.done)?.text ?? "")
-  return mark?.mark === "wait" ? (mark.condition ?? "").split(/[^\w.-]+/).filter(Boolean) : []
+// 끝나지 않은 PR 하나의 열린 머지 단계. 묶을 때 그 단계를 합친 항목의 stages 로 옮긴다
+function linkOf(item: Item, steps: TidyFacts["steps"], prs: TidyFacts["prs"]): TidyFacts["link"] {
+  if (prs.length !== 1) return null
+  const { pr } = prs[0]
+  const isOpen = (number: number | undefined): number | undefined => (steps.some((step) => step.number === number && !step.done) ? number : undefined)
+  const stages = prStages(item, pr)
+  const named = mergePrSteps(steps, pr)
+  const prStep = isOpen(stages?.pr)
+  if (!stages && named.length > 1) return "unclear"
+  const merge = stages ? isOpen(stages.merge) : named[0]
+  return { pr, ...(merge === undefined ? {} : { merge }), ...(prStep === undefined ? {} : { prStep }) }
+}
+
+function waitsOf(steps: TidyFacts["steps"]): TidyFacts["waits"] {
+  const open = steps.filter((step) => !step.done)
+  return open.flatMap((step) => {
+    const mark = parseStepMark(step.text)
+    return mark?.mark === "wait" ? [{ first: step === open[0], words: (mark.condition ?? "").split(/[^\w.-]+/).filter(Boolean) }] : []
+  })
 }
 
 type World = { items: Item[]; facts: TidyFacts[]; status: (item: Item) => Item }
@@ -195,12 +220,14 @@ function lookAt(repo: string, file: string, snapshots: Map<string, ReturnType<ty
       steps,
       prs,
       end: prEnd(item, steps, prs),
-      firstWait: firstWaitWords(steps),
+      link: linkOf(item, steps, prs),
+      waits: waitsOf(steps),
       working: rows.some((row) => row.status === "working") || (rows.length === 0 && typeof item.worktree === "string" && item.worktree !== "" && !gone(item.worktree)),
       alive: aliveOf(item) || (typeof item.worktree === "string" && item.worktree !== "" && !gone(item.worktree)),
       left: leftWork(item, { closing: request?.closed ? request.own : [] }),
       loose: leftWork(item, { closing: steps.map((step) => step.number), prs: [] }),
       held: held(item),
+      heldPicked: held(item, true),
       request,
     }
   })
@@ -260,19 +287,20 @@ function settle(state: TidyState, items: Item[]): void {
   })
 }
 
+const openSteps = (item: Item) => stepsOf(item).steps.filter((step) => !step.done)
+const joined = (group: TidyGroup): string =>
+  `${titled(group.after)} 에 ${group.before
+    .slice(1)
+    .map(({ item }) => titled(item))
+    .join(", ")} 를 합쳤다`
+
 function report(state: TidyState): void {
   out(`BOARD-TIDY ${state.before} -> ${state.after}`)
   for (const line of state.synced) out(`  동기화: ${line}`)
   for (const group of state.groups) {
     const undone = group.state === "undone" ? " (되돌렸다)" : ""
     if (group.kind === "close") out(`  닫음: ${titled(group.after)}. ${group.reason}${undone}`)
-    else
-      out(
-        `  합침: ${titled(group.after)} 에 ${group.before
-          .slice(1)
-          .map(({ item }) => titled(item))
-          .join(", ")} 를 합쳤다. ${group.reason}${undone}`,
-      )
+    else out(`  합침: ${joined(group)}. ${group.reason}${undone}`)
   }
   for (const line of state.notices) out(`  확인: ${line}`)
   if (state.groups.some((group) => group.state === "done")) out("  되돌리기: orch board tidy undo")
@@ -281,13 +309,17 @@ function report(state: TidyState): void {
 function tidy(repo: string, file: string, run: string | undefined, notMain: string | undefined): number {
   const today = nightDate(new Date())
   let state = readTidy(repo)
+  const start = readBoard(file).items
   if (state.finished && state.date === today) {
+    settle(state, start)
+    writeTidy(repo, state)
     out("오늘은 이미 정리했다. 그때 결과를 다시 낸다")
     report(state)
+    suggest(repo, state, () => lookAt(repo, file, new Map()), false)
     return 0
   }
-  const start = readBoard(file).items
-  if (state.date !== today) state = { ...state, date: today, finished: false, before: unfinished(start), after: 0, synced: [], notices: [], groups: [], declined: keptDeclined(start, state.declined) }
+  if (state.date !== today)
+    state = { ...state, date: today, finished: false, before: unfinished(start), after: 0, synced: [], notices: [], groups: [], answered: false, declined: keptDeclined(start, state.declined) }
   else settle(state, start)
   writeTidy(repo, state)
 
@@ -325,6 +357,7 @@ function tidy(repo: string, file: string, run: string | undefined, notMain: stri
       state.finished = true
       writeTidy(repo, state)
       report(state)
+      suggest(repo, state, () => world, true)
       return 0
     }
     const group = groupOf(plan, world)
@@ -344,6 +377,241 @@ function tidy(repo: string, file: string, run: string | undefined, notMain: stri
       return 1
     }
   }
+}
+
+const named = (item: Item) => `"${String(item.title ?? item.id)}"(${item.id})`
+
+// 묶음 하나를 합친 값. 보드에 쓰지 않는다. 제안을 보일 때와 고른 뒤 쓸 때 같은 함수로 만들어, 보인 결과와 쓴 결과가 갈리지 않게 한다
+function bundle(repo: string, proposal: Pick<TidyProposal, "title" | "ids">, world: World): { before: TidyGroup["before"]; after: Item } | { problem: string } {
+  const all: TidyFacts[] = []
+  for (const id of proposal.ids) {
+    const facts = world.facts.find(({ item }) => item.id === id)
+    const item = world.items.find((one) => one.id === id)
+    if (!item) return { problem: `${id}: 보드에 없다` }
+    if (item.status === "done") return { problem: `${named(item)}: 이미 끝났다` }
+    if (!facts) return { problem: `${named(item)}: 다른 저장소의 작업이다` }
+    all.push(facts)
+  }
+  const plan = planBundle(all, named)
+  if ("problem" in plan) return plan
+  const { parts } = plan
+  const link = parts.find((facts) => facts.link)?.link as Exclude<TidyFacts["link"], "unclear">
+  let merged: Item
+  // PR 의 머지로 끝나도 되는 단계. 요청 묶음은 기다리는 항목의 단계 번호를 그대로 옮긴다
+  let merges: (number | undefined)[]
+  if (plan.kind === "request") {
+    merged = mergeRequestBundle(parts[0].item, parts[1].item, parts[0].request!.seed!, proposal.title)
+    merges = [link?.merge, link?.prStep]
+  } else {
+    const made = mergeBundle(
+      parts.map(({ item, link }) => ({ item, link: link as Exclude<typeof link, "unclear"> })),
+      proposal.title,
+      stepTexts(repo),
+    )
+    merged = made.item
+    merges = made.merges
+  }
+  // 합친 항목의 PR 머지는 그 번호가 적힌 단계를 모두 끝낸다. 머지 뒤에도 할 일이면 사라지므로 합치지 않는다
+  const extra = link ? stepsOf(merged).steps.find((step) => mergePrSteps([step], link.pr).length > 0 && !merges.includes(step.number)) : undefined
+  if (extra) return { problem: `PR #${link!.pr} 머지로 함께 끝나는 단계가 있다: ${extra.text}` }
+  const at = (item: Item) => world.items.findIndex((one) => one.id === item.id)
+  return { before: parts.map(({ item }) => ({ item, at: at(item) })), after: world.status({ ...merged, status: joinedStatus(parts.map(({ item }) => item.status)) }) }
+}
+
+// 기본 사건 단계의 글(번호 없이). 설정을 읽지 못하면 코어의 기본값만 쓴다
+function stepTexts(repo: string): Set<string> {
+  const seed = defaultMilestones(repo)?.details ?? []
+  return new Set([...seed.map((text) => text.replace(/^\d+[.)]?\s+/, "")), ...DEFAULT_STEPS.map((step) => step.text), "PR", "머지"])
+}
+
+function remaining(item: Item): string {
+  const steps = openSteps(item)
+  const waits = steps.flatMap((step) => {
+    const mark = parseStepMark(step.text)
+    return mark?.mark === "wait" ? [mark.condition ?? "답"] : []
+  })
+  const prs = [...prNumbers(item.pr)].map((pr) => `#${pr}`)
+  return [
+    `남은 단계 ${steps.length}개`,
+    ...(prs.length ? [`연결된 PR ${prs.join(", ")}`] : []),
+    ...(waits.length ? [`기다리는 것 ${waits.join(" / ")}`] : []),
+    ...(item.status === "decide" ? ["정할 것이 남음"] : []),
+  ].join(", ")
+}
+
+function showProposals(rows: { proposal: TidyProposal; made: { before: TidyGroup["before"]; after: Item } }[]): void {
+  out(`BOARD-TIDY-PROPOSE ${rows.length}`)
+  for (const { proposal, made } of rows) {
+    out(`  ${proposal.number}. ${proposal.title}`)
+    out(`     합칠 항목: ${made.before.map(({ item }) => named(item)).join(", ")}`)
+    out(`     이유: ${proposal.reason}`)
+    out(`     묶으면: 항목 ${made.before.length}개가 하나로 줄고, 각 작업은 그 항목의 단계로 남는다. ${remaining(made.after)}`)
+  }
+  out("  질문: 비슷한 작업을 한 항목으로 묶을까요? 묶을 것을 모두 골라 주세요. 고르지 않은 묶음은 그대로 두고 같은 묶음으로 다시 묻지 않아요.")
+  out("  다음: 답을 받으면 orch board tidy pick <번호,...>, 하나도 고르지 않았으면 pick none 을 부른다. 답이 없으면 부르지 않는다. 다음 아침에 다시 나온다")
+}
+
+// 정리 결과 뒤에 답을 기다리는 제안이나 묶을 후보를 낸다. 사람 없는 원격 인스턴스는 물을 사람이 없어 내지 않는다.
+// 그날 첫 정리에서는 앞날에 답하지 않은 제안과 후보를 함께 내, 새로 생긴 항목도 묶을 수 있게 한다
+function suggest(repo: string, state: TidyState, look: () => World, first: boolean): void {
+  if (unattended() || (state.answered && state.proposals.length === 0)) return
+  const world = look()
+  const rows = state.proposals.flatMap((proposal) => {
+    const made = bundle(repo, proposal, world)
+    if ("problem" in made) out(`  지금은 묶지 못하는 제안: ${proposal.number}. ${proposal.title}. ${made.problem}`)
+    return "problem" in made ? [] : [{ proposal, made }]
+  })
+  if (rows.length) showProposals(rows)
+  if (state.answered || (rows.length && !first)) return
+  const { items, hints } = candidates(world.facts, (ids) => declinedMerge(world.items, ids, state.declined))
+  if (!items.length) return
+  out(`BOARD-TIDY-CANDIDATES ${items.length}`)
+  for (const { item } of items) {
+    const steps = openSteps(item).map((step) => step.text)
+    out(`  ${named(item)} ${String(item.status)}${item.pr ? ` PR ${[...prNumbers(item.pr)].map((pr) => `#${pr}`).join(", ")}` : ""}`)
+    if (steps.length) out(`     ${steps.slice(0, 3).join(" / ")}${steps.length > 3 ? ` / 외 ${steps.length - 3}개` : ""}`)
+  }
+  const find = (id: string) => items.find(({ item }) => item.id === id)!.item
+  for (const { ids, reason } of hints) out(`  같은 일일 수 있음: ${ids.map((id) => named(find(id))).join(", ")}. ${reason}`)
+  out('  다음: 비슷한 작업이 있으면 [{"title":"새 제목","items":["id","id"],"reason":"이유"}] 를 파일로 적어 orch board tidy propose <파일> 을 부른다. 없으면 넘어간다')
+  if (rows.length) out("  propose 는 위 제안을 새 목록으로 바꾼다. 앞날의 제안도 함께 물으려면 목록에 다시 적는다")
+}
+
+const PROPOSE_MAX = 4
+
+// 오늘 끝낸 정리의 상태. 정리하기 전이면 묶음을 다루지 않는다. 낡은 보드로 묻지 않으려는 것이다
+function todayState(repo: string, file: string): TidyState | null {
+  const state = readTidy(repo)
+  if (!state.finished || state.date !== nightDate(new Date())) {
+    err("board-tidy: 오늘 정리를 아직 하지 않았다. orch board tidy 를 먼저 부른다")
+    return null
+  }
+  settle(state, readBoard(file).items)
+  return state
+}
+
+function readProposals(path: string): { rows: Omit<TidyProposal, "number">[] } | { problems: string[] } {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(readFileSync(resolve(path), "utf8"))
+  } catch (e) {
+    return { problems: [`제안 파일을 읽지 못했다: ${(e as Error).message}`] }
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return { problems: ["제안 파일은 비지 않은 JSON 목록이어야 한다"] }
+  const problems: string[] = []
+  const used = new Map<string, number>()
+  const rows = parsed.map((one, index) => {
+    const row = isObject(one) ? one : {}
+    const text = (key: string) => (typeof row[key] === "string" ? row[key].trim() : "")
+    const ids = Array.isArray(row.items) ? row.items.filter((id): id is string => typeof id === "string") : []
+    const at = `${index + 1}번째 묶음`
+    if (!text("title") || !text("reason") || /[\r\n]/.test(text("title") + text("reason"))) problems.push(`${at}: title 과 reason 을 한 줄 글로 적는다`)
+    if (ids.length < 2 || ids.length !== (row.items as unknown[]).length || new Set(ids).size !== ids.length) problems.push(`${at}: items 에 서로 다른 항목 id 를 둘 이상 적는다`)
+    for (const id of new Set(ids)) {
+      if (used.has(id)) problems.push(`${at}: ${id} 가 ${used.get(id)}번째 묶음에도 있다. 한 항목은 한 묶음에만 넣는다`)
+      else used.set(id, index + 1)
+    }
+    return { title: text("title"), ids, reason: text("reason") }
+  })
+  return problems.length ? { problems } : { rows }
+}
+
+function propose(repo: string, file: string, path: string): number {
+  if (unattended()) {
+    err("board-tidy: 사람이 없는 원격 인스턴스는 묶음을 제안하지 않는다. 물을 사용자가 없다")
+    return 1
+  }
+  const state = todayState(repo, file)
+  if (!state) return 1
+  const read = readProposals(path)
+  if ("problems" in read) {
+    for (const line of read.problems) err(`board-tidy: ${line}`)
+    return 1
+  }
+  const world = lookAt(repo, file, new Map())
+  const left: string[] = []
+  const rows = read.rows.flatMap((row) => {
+    const refused = declinedMerge(world.items, row.ids, state.declined) ? "전에 고르지 않았거나 되돌린 묶음이다" : null
+    const made = refused ? { problem: refused } : bundle(repo, row, world)
+    if (!("problem" in made)) return [{ row, made }]
+    left.push(`${row.title}. ${made.problem}`)
+    return []
+  })
+  rows.sort((a, b) => b.row.ids.length - a.row.ids.length)
+  const shown = rows.slice(0, PROPOSE_MAX).map(({ row, made }, index) => ({ proposal: { number: index + 1, ...row }, made }))
+  if (shown.length) {
+    state.proposals = shown.map(({ proposal }) => proposal)
+    state.answered = false
+    writeTidy(repo, state)
+    showProposals(shown)
+  } else err("board-tidy: 제안할 수 있는 묶음이 없다. 앞서 보인 제안은 그대로 둔다")
+  for (const line of left) out(`  제안에서 뺌: ${line}`)
+  for (const { row } of rows.slice(PROPOSE_MAX)) out(`  이번에는 보이지 않음: ${row.title}. 한 번에 ${PROPOSE_MAX}개까지 묻는다. 거절한 것으로 보지 않는다`)
+  return shown.length ? 0 : 1
+}
+
+function pick(repo: string, file: string, answer: string): number {
+  const state = todayState(repo, file)
+  if (!state) return 1
+  if (state.proposals.length === 0) {
+    err("board-tidy: 답을 기다리는 제안이 없다. orch board tidy propose <파일> 로 먼저 제안한다")
+    return 1
+  }
+  const numbers = answer === "none" ? [] : answer.split(",").map((one) => Number(one.trim() || NaN))
+  const unknown = numbers.filter((number) => !state.proposals.some((proposal) => proposal.number === number))
+  if (unknown.length) {
+    err(`board-tidy: 없는 제안 번호가 있다. 지금 제안은 ${state.proposals.map((proposal) => proposal.number).join(", ")} 이다. 하나도 고르지 않았으면 none 을 준다`)
+    return 2
+  }
+  const chosen = state.proposals.filter((proposal) => numbers.includes(proposal.number))
+  const snapshots = new Map<string, ReturnType<typeof prSnapshot>>()
+  let left: string[] = []
+  let groups: TidyGroup[] = []
+  for (let retries = 3; ; retries--) {
+    const world = lookAt(repo, file, snapshots)
+    left = []
+    groups = chosen.flatMap((proposal): TidyGroup[] => {
+      const made = bundle(repo, proposal, world)
+      if (!("problem" in made)) return [{ kind: "merge", state: "writing", reason: proposal.reason, ...made }]
+      left.push(`${proposal.number}. ${proposal.title}. ${made.problem}`)
+      return []
+    })
+    if (groups.length === 0) break
+    state.groups.push(...groups)
+    writeTidy(repo, state)
+    // 고른 묶음을 한 번에 쓴다. 하나라도 거절되면 보드는 그대로다
+    const wrote = writeBoard(file, (board) => {
+      const held = heldReasons(repo, board.items)
+      const ids = new Set(groups.flatMap((group) => group.before.map(({ item }) => item.id)))
+      const changed = board.items.find((item) => ids.has(item.id) && held(item, true) !== null)
+      if (changed) return { refuse: { kind: "stale", message: `${changed.id}: ${held(changed, true)}` } }
+      return groups.map((group) => ({ kind: "swap" as const, from: group.before.map(({ item }) => item), to: [{ item: group.after }] }))
+    })
+    if (wrote.result.ok) {
+      for (const group of groups) group.state = "done"
+      break
+    }
+    state.groups.splice(-groups.length)
+    writeTidy(repo, state)
+    if (!["stale", "no-item"].includes(wrote.result.refusal.kind) || retries === 0) {
+      err(`board-tidy: 보드에 쓰지 못해 아무 묶음도 합치지 않았다. 제안은 그대로라 다시 고를 수 있다: ${wrote.stderr.trim()}`)
+      return 1
+    }
+  }
+  const { items } = readBoard(file)
+  const refused = state.proposals.filter((proposal) => !chosen.includes(proposal))
+  state.declined.push(...refused.map(({ ids }) => ids.flatMap((id) => [id, ...absorbedIds(items.find((item) => item.id === id))])))
+  state.proposals = []
+  state.answered = true
+  state.after = unfinished(items)
+  writeTidy(repo, state)
+  out(`BOARD-TIDY-PICK ${groups.length}`)
+  for (const group of groups) out(`  합침: ${group.before.map(({ item }) => named(item)).join(", ")} 를 ${named(group.after)} 하나로 합쳤다. ${remaining(group.after)}`)
+  for (const line of left) out(`  합치지 않음: ${line}. 거절한 것으로 보지 않아 다음에 다시 제안할 수 있다`)
+  for (const { title } of refused) out(`  그대로 둠: ${title}. 같은 묶음으로 다시 묻지 않는다`)
+  out(`  끝나지 않은 항목 ${state.before} -> ${state.after}`)
+  if (groups.length) out("  되돌리기: orch board tidy undo")
+  return left.length ? 1 : 0
 }
 
 function undo(repo: string, file: string): number {
@@ -396,7 +664,9 @@ export function main(argv: string[]): number {
     out(boardHelp("tidy", []))
     return 0
   }
-  if (positionals.length > 1 || (positionals.length === 1 && positionals[0] !== "undo")) {
+  const [verb, argument, ...extra] = positionals
+  const takes = verb === "propose" || verb === "pick"
+  if (extra.length || (verb !== undefined && verb !== "undo" && !takes) || takes !== (argument !== undefined)) {
     err(USAGE)
     return 2
   }
@@ -417,7 +687,11 @@ export function main(argv: string[]): number {
     return 0
   }
   try {
-    return withTidyLock(repo, () => (positionals[0] === "undo" ? undo(repo, file) : tidy(repo, file, values.run, values["not-main"])))
+    return withTidyLock(repo, () => {
+      if (verb === "undo") return undo(repo, file)
+      if (verb === "propose") return propose(repo, file, argument)
+      return verb === "pick" ? pick(repo, file, argument) : tidy(repo, file, values.run, values["not-main"])
+    })
   } catch (e) {
     err(`board-tidy: ${(e as Error).message}`)
     return 1
