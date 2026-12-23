@@ -24,10 +24,12 @@ orch 의 gh 읽기 조회는 같은 저장소의 워크트리와 프로세스가
 ## 폴링과 측정
 
 남은 한도가 낮으면 머지 전 검사, 머지 큐의 대기, 상주 루프의 느린 틱이 스스로 간격을 늘리고 `GH-SLOWDOWN` 한 줄로 알린다. 대기 시간 한도는 그대로다.
-호출 수는 `orch doctor gh-usage` 로 본다. 어느 단계가 많이 부르는지는 기록을 `caller` 로 묶어 본다.
+남은 한도는 `gh api rate_limit` 과 실제 조회의 `X-RateLimit-*` 헤더를 함께 읽어 적은 쪽을 믿는다. `rate_limit` 만으로는 바닥난 것을 놓친 적이 있다. 헤더 조회는 한도를 1 쓰므로 5분 동안 나눠 쓴다.
+
+호출 수는 `orch doctor gh-usage` 로 본다. REST 호출은 기록의 `endpoint` 에 저장소 이름, 번호, 질의 값을 뺀 종류가 남는다. 어느 단계가 많이 부르는지는 기록을 `caller` 로 묶어 본다.
 
 ```bash
-jq -r 'select(.cacheHit == false and .rateLimited != true) | "\(.caller) \(.command)"' "$(orch paths root)/state/gh/logs/$(date -u +%F).jsonl" | sort | uniq -c | sort -rn | head
+jq -r 'select(.cacheHit == false and .rateLimited != true) | "\(.caller) \(.command) \(.endpoint // "")"' "$(orch paths root)/state/gh/logs/$(date -u +%F).jsonl" | sort | uniq -c | sort -rn | head
 ```
 
 실측을 비교할 때는 같은 PR, 같은 시간, 같은 동시 프로세스 조건을 쓴다. 재현하지 못하면 테스트에서 센 호출 수임을 밝힌다.
