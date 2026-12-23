@@ -52,7 +52,7 @@ export function makeFixture(): Fixture {
   const env: NodeJS.ProcessEnv = { ...process.env, ORCH_MULTI_MAC_POLICY: policy, ORCH_PRIVATE_WORDS: words, ORCH_MACHINE_DIR: join(root, 'machine'), CLAUDE_CONFIG_DIR: join(root, 'claude-config') }
   // 테스트를 돌린 세션의 변수를 물려받지 않는다. 래퍼는 ORCH_SESSION_CWD 를 먼저 보고, CLAUDECODE 로 에이전트를 판별하며,
   // 세션 hook 은 CLAUDE_ENV_FILE 에 쓴다. 이 값이 필요한 테스트는 그 테스트 안에서 넣는다.
-  for (const key of ['ORCH_DIR', 'ORCA_ENVIRONMENT', 'ORCH_SESSION_CWD', 'ORCH_SESSION_ROOT', 'ORCH_SESSION_ROOT_ID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDECODE', 'CLAUDE_ENV_FILE', 'GIT_DIR']) delete env[key]
+  for (const key of ['ORCH_DIR', 'ORCA_ENVIRONMENT', 'ORCH_SESSION_CWD', 'ORCH_SESSION_CWD_REPO', 'ORCH_SESSION_ROOT', 'ORCH_SESSION_ROOT_ID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDECODE', 'CLAUDE_ENV_FILE', 'GIT_DIR']) delete env[key]
   return { root, repo, outside, policy, words, env, remotes, visibility: null, inbox: null }
 }
 

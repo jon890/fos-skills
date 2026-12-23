@@ -10,10 +10,12 @@
 //   값은 Claude Code 가 hook 에 주는 CLAUDE_PROJECT_DIR 이다. 다른 폴더로 cd 한 뒤의 압축, /clear, 재개에서도 띄운 폴더이고, 부모 세션이 넘긴 값은 Claude Code 가 덮는다(2026-12-20 실측).
 //   ORCH_SESSION_ROOT_ID 에 이 세션의 id 를 함께 적는다. 이 hook 이 돌지 않은 하위 세션이 부모의 값을 물려받아도 id 가 달라 쓰지 않는다(lib/board/board-window.ts).
 //   폴더나 id 를 모르면 물려받은 값을 지운다
+// ORCH_SESSION_CWD 가 속한 저장소는 ORCH_SESSION_CWD_REPO 로 함께 적는다. 폴더가 지워진 뒤에는 어느 저장소였는지 알 수 없기 때문이다. 저장소 밖이면 빈 값이다
 
 import { appendFileSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { repoIdOf } from "../scripts/lib/multi-mac/session-repo.ts"
 
 export const GUARD_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "lib", "multi-mac")
 
@@ -32,7 +34,7 @@ export function envLines(cwd: string | null, dir = GUARD_DIR, start: SessionStar
     `case "$__orch_dir" in ''|*${GUARD_SUFFIX}|*${GUARD_SUFFIX}/) ;; *) __orch_keep="\${__orch_keep:+$__orch_keep:}$__orch_dir" ;; esac; done\n` +
     `export PATH=${quote(dir)}\${__orch_keep:+:$__orch_keep}; unset __orch_rest __orch_keep __orch_dir\n`
   const root = start ? `export ORCH_SESSION_ROOT=${quote(start.root)} ORCH_SESSION_ROOT_ID=${quote(start.id)}\n` : "unset ORCH_SESSION_ROOT ORCH_SESSION_ROOT_ID\n"
-  return cwd ? `${path}${root}export ORCH_SESSION_CWD=${quote(cwd)}\n` : `${path}${root}`
+  return cwd ? `${path}${root}export ORCH_SESSION_CWD_REPO=${quote(repoIdOf(cwd) ?? "")}\nexport ORCH_SESSION_CWD=${quote(cwd)}\n` : `${path}${root}`
 }
 
 // 세션을 띄운 폴더와 그 세션의 id
