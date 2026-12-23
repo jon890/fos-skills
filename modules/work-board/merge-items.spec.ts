@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { mergeSamePr, mergeSameRequest } from "./merge-items.ts"
-import { stepsOf, type Item } from "./ops.ts"
+import { hasOpenNext, stepsOf, type Item } from "./ops.ts"
 import { readBoard, transact } from "./store.ts"
 
 let dir: string
@@ -128,4 +128,11 @@ test("흡수하는 항목의 next 줄에 번호가 붙었으면 번호를 떼고
     [1],
   )
   assert.deepEqual((merged.details as { text: string; done: boolean }[]).slice(-2), [line("다음 할 일"), line("끝난 일", true)])
+})
+
+test("단계가 next 에 있는 항목에 합치면 참고 줄은 details 에 두어, 끝나지 않은 다음 할 일로 세지 않는다", () => {
+  const end = { pr: "5", merge: 1 }
+  const merged = mergeSamePr(item("a", { details: undefined, next: [line("1. PR #5 머지")] }), item("b", { details: [line("참고"), line("1. PR #5 머지")] }), { keep: end, drop: end })
+  assert.equal(hasOpenNext(merged), false)
+  assert.ok((merged.details as { text: string }[]).some(({ text }) => text === "참고"))
 })

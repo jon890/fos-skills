@@ -109,7 +109,9 @@ export function mergeSamePr(keep: Item, drop: Item, end: { keep: PrEnd; drop: Pr
     linesOf(drop, key).flatMap((line) => (numberOf(line) === undefined ? [line] : key === dropKey ? [] : [{ ...line, text: line.text.replace(NUMBER, "") }])),
   )
   const key = keepKey ?? "details"
-  merged[key] = [...linesOf(keep, key), ...absorbedLine(drop), ...notes, ...added]
+  // 단계가 next 에 있는 항목이면 참고 줄은 details 에 둔다. next 의 번호 없는 줄은 끝나지 않은 할 일로 세어 항목이 닫히지 않는다
+  if (key === "next") merged.details = [...linesOf(keep, "details"), ...absorbedLine(drop), ...notes]
+  merged[key] = [...linesOf(keep, key), ...(key === "next" ? [] : [...absorbedLine(drop), ...notes]), ...added]
   merged.stages = [...(end.keep.prStep === undefined ? [] : [`pr=${end.keep.prStep}`]), `merge=${end.keep.merge}`].join(",")
   const rows = joinRows([...rowsOf(keep), ...rowsOf(drop).map((row) => movedTodo(row, numbers))])
   put(
