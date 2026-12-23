@@ -6,7 +6,8 @@ import { basename, join, resolve } from "node:path"
 import { isObject } from "../../core/json.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { readKeys } from "../../core/config-zone.ts"
-import { realPath } from "../../lib/fs.ts"
+import { realPath, savedText } from "../../lib/fs.ts"
+import { readState, stateFile, writeState, type StateName } from "../../lib/state-layout.ts"
 import {
   dataCandidates,
   expireApprovals,
@@ -41,20 +42,22 @@ import { readVerification, verificationDir, verificationFile, withVerificationLo
 import { isFinished } from "../../lib/worker/worker-state.ts"
 import { migrateLegacyNotices } from "../legacy-notices.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
-import { sweepFinishedState } from "./finished-state.ts"
+import { sweepFinishedState, trashFolder } from "./finished-state.ts"
 import { livePrHold, livePrs } from "./live-prs.ts"
 import { lookupOf, prCandidates } from "./prs.ts"
 import { git, lines } from "./shared.ts"
 
 // 현재 큐의 종료 알림이 아직 로그를 읽을 수 있다. 기록을 읽지 못한 경우에는 로그 폴더 전체를 남긴다.
-function activeAutoLog(stateDir: string): string | null | undefined {
+function activeAutoLog(repo: string): string | null | undefined {
   try {
-    const state: unknown = JSON.parse(readFileSync(join(stateDir, "auto-merge.json"), "utf8"))
+    const text = savedText(stateFile(repo, "auto-merge.json"))
+    if (text === null) return null
+    const state: unknown = JSON.parse(text)
     if (!isObject(state)) return undefined
     if (state.queue === null || state.queue === undefined) return null
     return isObject(state.queue) && typeof state.queue.log === "string" && state.queue.log ? resolve(state.queue.log) : undefined
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined
+  } catch {
+    return undefined
   }
 }
 
@@ -298,7 +301,7 @@ const VERIFICATION_DAYS = 30
 // 머지 큐는 검증을 맡기지 않은 PR 에도 merge 사건을 적는다. merge 사건만 있는 기록은 cutoff(state_days)를, 검증 사건이 하나라도 있으면 VERIFICATION_DAYS 를 따른다.
 // 머지 없이 닫은 PR 은 다시 열 수 있고, PR 에 연결하지 못한 사건은 다음 PR 의 검증이라 남긴다. 읽지 못한 기록과 조회하지 못한 PR 도 남긴다.
 // PR 상태는 묶음으로만 묻는다. 묶음이 실패하면 남기고 다음 정리가 다시 묻는다
-function sweepVerifications(ctx: StepContext, { now, cutoff }: { now: number; cutoff: number }, trash: (file: string, subdir: string) => void): void {
+function sweepVerifications(ctx: StepContext, { now, cutoff }: { now: number; cutoff: number }, trash: (file: string) => void): void {
   const { repo, args, log } = ctx
   const verificationCutoff = now - VERIFICATION_DAYS * RETENTION_DAY_MS
   const records = oldFiles(String(verificationDir(repo)), /^[0-9a-f]{32}\.json$/, Math.max(cutoff, verificationCutoff)).flatMap(({ file, mtime }) => {
@@ -318,13 +321,13 @@ function sweepVerifications(ctx: StepContext, { now, cutoff }: { now: number; cu
   for (const { file, branch, events, prs } of records) {
     if (!prs.every((pr) => states.get(pr) === "MERGED")) continue
     if (!args.apply) {
-      trash(file, "state/verifications")
+      trash(file)
       continue
     }
     try {
       // 고른 뒤 옮기기 전에 붙은 등록을 함께 옮기지 않게 잠금 안에서 다시 대조한다
       withVerificationLock(repo, branch, (record) => {
-        if (sameEvents(record.events, events)) trash(file, "state/verifications")
+        if (sameEvents(record.events, events)) trash(file)
       })
     } catch (e) {
       log(`독립 검증 기록을 남긴다 ${file}: ${(e as Error).message}`)
@@ -339,9 +342,11 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   const config = loadConfig(repo)
   const { queue_days: queueDays, state_days: stateDays, gh_log_days: ghDays } = readKeys(config, "cleanup", ["queue_days", "state_days", "gh_log_days"])
   const now = Date.now()
-  const stateDir = pathOf("state", repo)
   const host = { now: () => now, openedBy: lsofOpenedBy, prStates: (numbers: number[]) => lookupOf(repo).states(numbers) }
   const trash = (file: string, subdir: string) => trashRetainedFile(file, subdir, args.trash, args.apply, log)
+  // 후보 경로는 고를 때의 자리다. 그사이 상태가 옮겨졌으면 그 자리에 파일이 없어 남고, 다음 정리가 새 자리에서 다시 고른다
+  const trashState = (file: string, name: string) => writeState(repo, () => trash(file, trashFolder(name)))
+  const at = (name: StateName, ...rest: string[]) => String(stateFile(repo, name, ...rest))
 
   for (const file of queueLogCandidates({ dir: pathOf("queue", repo), host, days: queueDays })) trash(file, "queue")
   const handoffDays = readKeys(config, "cleanup", ["handoff_days"]).handoff_days
@@ -350,30 +355,29 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   if (args.apply) pruneMoves(repo)
   sweepData(ctx, now, handoffDays, config)
   sweepPreviews(ctx, now, readKeys(config, "cleanup", ["folder_days"]).folder_days)
-  if (!directory(stateDir)) return
+  if (!readState(repo, (section) => section.exists)) return
   const cutoff = now - stateDays * RETENTION_DAY_MS
-  const active = activeAutoLog(stateDir)
+  const active = activeAutoLog(repo)
   if (active !== undefined) {
-    for (const file of queueLogCandidates({ dir: join(stateDir, "auto-merge"), host, days: stateDays, kind: "auto-merge" })) {
-      if (resolve(file) !== active) trash(file, "state/auto-merge")
+    for (const file of queueLogCandidates({ dir: at("auto-merge"), host, days: stateDays, kind: "auto-merge" })) {
+      if (resolve(file) !== active) trashState(file, "auto-merge")
     }
   }
   // 봇 PR 단계(loop/steps/bot-prs.ts)의 큐 로그. 그 PR 이 열려 있으면 보류 알림이 읽을 수 있어 닫힌 PR 의 로그만 옮긴다
-  for (const file of queueLogCandidates({ dir: join(stateDir, "bot-prs"), host, days: stateDays, kind: "auto-merge" })) trash(file, "state/bot-prs")
-  for (const file of await launchCandidates(ctx, state, join(stateDir, "launched-workers"), cutoff)) trash(file, "state/launched-workers")
-  for (const file of finishCandidates(repo, args.base, state, join(stateDir, "finish-started"), cutoff)) trash(file, "state/finish-started")
-  for (const file of relayCandidates(repo, cutoff)) trash(file, "state/relay")
+  for (const file of queueLogCandidates({ dir: at("bot-prs"), host, days: stateDays, kind: "auto-merge" })) trashState(file, "bot-prs")
+  for (const file of await launchCandidates(ctx, state, at("launched-workers"), cutoff)) trashState(file, "launched-workers")
+  for (const file of finishCandidates(repo, args.base, state, at("finish-started"), cutoff)) trashState(file, "finish-started")
+  for (const file of relayCandidates(repo, cutoff)) trashState(file, "relay")
   // 아침 안내 훅이 세션마다 남긴 입력 안내 표시(hooks/night-log-morning.ts). state_days 가 지난 것만 옮긴다
-  for (const { file } of oldFiles(join(stateDir, "night-log-hook"), /^[A-Za-z0-9._-]+$/, cutoff)) trash(file, "state/night-log-hook")
+  for (const { file } of oldFiles(at("night-log-hook"), /^[A-Za-z0-9._-]+$/, cutoff)) trashState(file, "night-log-hook")
   // 머지 확인 시각(lib/queue/finish-marks.ts 의 markMergedAt). 세션 마무리는 오늘 파일만 본다. state_days 가 지난 것만 옮긴다
-  for (const { file } of oldFiles(join(stateDir, "merged-at"), /^[1-9]\d*$/, cutoff)) trash(file, "state/merged-at")
-  sweepVerifications(ctx, { now, cutoff }, trash)
+  for (const { file } of oldFiles(at("merged-at"), /^[1-9]\d*$/, cutoff)) trashState(file, "merged-at")
+  sweepVerifications(ctx, { now, cutoff }, (file) => trashState(file, "verifications"))
   const { statuses } = boardStatuses(repo)
-  await sweepFinishedState(ctx, stateDir, { now, cutoff, itemDone: statuses && ((item) => !statuses.has(item) || statuses.get(item) === "done") })
-  const ghDir = join(stateDir, "gh")
-  if (directory(ghDir)) {
-    for (const { file, name } of oldFiles(join(ghDir, "logs"), /^\d{4}-\d\d-\d\d\.jsonl$/, now - ghDays * RETENTION_DAY_MS)) {
-      if (name !== `${new Date(now).toISOString().slice(0, 10)}.jsonl`) trash(file, "state/gh/logs")
+  await sweepFinishedState(ctx, { now, cutoff, itemDone: statuses && ((item) => !statuses.has(item) || statuses.get(item) === "done") })
+  if (directory(at("gh"))) {
+    for (const { file, name } of oldFiles(at("gh", "logs"), /^\d{4}-\d\d-\d\d\.jsonl$/, now - ghDays * RETENTION_DAY_MS)) {
+      if (name !== `${new Date(now).toISOString().slice(0, 10)}.jsonl`) trashState(file, "gh/logs")
     }
   }
 }

@@ -212,9 +212,7 @@ test("표에 없는 이름, 구간 밖으로 나간 경로, 비동기 콜백은 
 
 // 아직 구간으로 바꾸지 않은 파일. 용도 폴더를 하나씩 바꾸며 줄이고, 다 바꾸면 없앤다
 const PENDING = new Set<string>([
-  "skills/orch/scripts/cleanup/legacy-notices.ts",
   "skills/orch/scripts/cleanup/steps/finished-state.ts",
-  "skills/orch/scripts/cleanup/steps/state.ts",
   "skills/orch/scripts/lib/board-queries/board-approvals.ts",
   "skills/orch/scripts/lib/distribution/handoff-records.ts",
   "skills/orch/scripts/lib/help/loop.ts",

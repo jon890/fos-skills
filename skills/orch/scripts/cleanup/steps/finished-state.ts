@@ -29,20 +29,24 @@ import { runCoordinators } from "../../lib/coordinator/main-coordinator.ts"
 import { archiveRequest, archivableRequests } from "../../lib/coordinator/requests.ts"
 import { ledgerSynced } from "../../lib/distribution/distribute.ts"
 import { openRows, readLedger } from "../../lib/distribution/handoff-ledger.ts"
-import { finished, handoffDir, readRecords } from "../../lib/distribution/handoff-records.ts"
+import { finished, readRecords } from "../../lib/distribution/handoff-records.ts"
 import { readRelays } from "../../lib/distribution/relay-records.ts"
 import { HOLD_MS } from "../../lib/launch/relaunch-hold.ts"
 import { LOCK } from "../../lib/launch/resume.ts"
 import { LEFTOVER, LEFTOVER_MS } from "../../lib/owner-lock.ts"
 import { alive } from "../../lib/process.ts"
+import { stateFile, writeState, type StateName } from "../../lib/state-layout.ts"
 import { oldFiles, RETENTION_DAY_MS } from "../../lib/queue/queue-logs.ts"
 import { isFinished } from "../../lib/worker/worker-state.ts"
 import type { StepContext } from "./context.ts"
 import { lookupOf } from "./prs.ts"
 
-const RUN_DIRS = ["notice-digest", "done-seen", "unanswered", "decision-pending"]
+const RUN_DIRS = ["notice-digest", "done-seen", "unanswered", "decision-pending"] as const
 const RUN_FILE = /^(run_[a-z0-9]+)(?:\.network)?\.json$/i
-const EMPTY_DIRS = ["relaunch-hold", "queue-turn", "queue-join", "loop-events", "hooks"]
+const EMPTY_DIRS = ["relaunch-hold", "queue-turn", "queue-join", "loop-events", "hooks"] as const
+
+// 휴지통 안의 자리. 배치가 바뀌어도 같은 이름에 모은다
+export const trashFolder = (name: string): string => join("state", name)
 
 type Workers = { dispatches: Set<string>; runs: Set<string> }
 export type FinishedFacts = {
@@ -152,7 +156,7 @@ function handoffFiles(repo: string, facts: FinishedFacts): string[] {
         // 장부를 잃었거나 다른 저장소가 새로 만들었으면 보낸 기록으로 줄을 다시 만들어야 하므로 남긴다
         return synced && !open.has(record.id) && (!record.pullRequestedAt || record.pullSettledAt !== undefined)
       })
-      .map((record) => join(String(handoffDir(repo)), `${record.id}.json`))
+      .map((record) => String(stateFile(repo, "handoffs", `${record.id}.json`)))
   } catch {
     return []
   }
@@ -160,14 +164,14 @@ function handoffFiles(repo: string, facts: FinishedFacts): string[] {
 
 type RunFile = { file: string; dir: string; run: string }
 
-function endedRuns(ctx: StepContext, stateDir: string, old: RunFile[], workers: Workers): RunFile[] {
+function endedRuns(ctx: StepContext, old: RunFile[], workers: Workers): RunFile[] {
   let registered: Set<string>
   try {
     // 읽지 못한 등록 파일의 Run 도 지키려고 파일 이름을 본다
-    registered = new Set(readdirSync(join(stateDir, "loop-runs")).map((name) => name.replace(/\.json$/, "")))
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") return []
-    registered = new Set()
+    const names = stateFile(ctx.repo, "loop-runs").read((dir) => (existsSync(dir) ? readdirSync(dir) : []))
+    registered = new Set(names.map((name) => name.replace(/\.json$/, "")))
+  } catch {
+    return []
   }
   const ended = old.filter(({ run }) => !registered.has(run) && !workers.runs.has(run))
   if (!ended.length) return []
@@ -177,30 +181,35 @@ function endedRuns(ctx: StepContext, stateDir: string, old: RunFile[], workers: 
   return ended.filter(({ run }) => !terminals.has(coordinators.get(run)))
 }
 
-function sweepEmpty(ctx: StepContext, stateDir: string, cutoff: number): void {
+function sweepEmpty(ctx: StepContext, cutoff: number): void {
   for (const name of EMPTY_DIRS) {
-    const dir = join(stateDir, name)
-    try {
-      const stat = lstatSync(dir)
-      if (!stat.isDirectory() || stat.mtimeMs >= cutoff || readdirSync(dir).length) continue
-      if (ctx.args.apply) rmdirSync(dir)
-      ctx.log(ctx.args.apply ? `빈 폴더 삭제 ${dir}` : `빈 폴더를 지울 것 ${dir}`)
-    } catch {
-      /* 없거나 그 사이 파일이 생겼다 */
-    }
+    writeState(ctx.repo, (state) => {
+      const dir = state.at(name)
+      try {
+        const stat = lstatSync(dir)
+        if (!stat.isDirectory() || stat.mtimeMs >= cutoff || readdirSync(dir).length) return
+        if (ctx.args.apply) rmdirSync(dir)
+        ctx.log(ctx.args.apply ? `빈 폴더 삭제 ${dir}` : `빈 폴더를 지울 것 ${dir}`)
+      } catch {
+        /* 없거나 그 사이 파일이 생겼다 */
+      }
+    })
   }
 }
 
-export async function sweepFinishedState(ctx: StepContext, stateDir: string, facts: FinishedFacts): Promise<void> {
+export async function sweepFinishedState(ctx: StepContext, facts: FinishedFacts): Promise<void> {
   const { repo, args, log } = ctx
   const { now, cutoff } = facts
+  const at = (name: StateName, ...rest: string[]) => String(stateFile(repo, name, ...rest))
   const move = (path: string, folder: string) => {
     if (!args.apply) {
       log(`보존 기한이 지난 파일을 휴지통으로 옮길 것 ${path}`)
       return
     }
     try {
-      log(`보존 기한이 지난 파일 옮김 ${path} -> ${moveRetained({ path, rel: basename(path), reason: "stale", pr: null }, args.trash, `state/${folder}`)}`)
+      // 고른 뒤 상태가 옮겨졌으면 이 자리에 파일이 없어 남는다. 다음 정리가 새 자리에서 다시 고른다
+      const moved = writeState(repo, () => moveRetained({ path, rel: basename(path), reason: "stale", pr: null }, args.trash, trashFolder(folder)))
+      log(`보존 기한이 지난 파일 옮김 ${path} -> ${moved}`)
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") log(`보존 기한이 지난 파일을 남긴다 ${path}: ${(e as Error).message}`)
     }
@@ -211,8 +220,8 @@ export async function sweepFinishedState(ctx: StepContext, stateDir: string, fac
 
   const open = lookupOf(repo).knownOpenOids()
   if (open) {
-    moveAll(headFiles(join(stateDir, "bot-review-requests"), /^[0-9a-f]{64}$/, cutoff, reviewHead, open), "bot-review-requests")
-    moveAll(headFiles(join(stateDir, "gate-waits"), /^[0-9a-f]{64}\.json$/, cutoff, gateHead, open), "gate-waits")
+    moveAll(headFiles(at("bot-review-requests"), /^[0-9a-f]{64}$/, cutoff, reviewHead, open), "bot-review-requests")
+    moveAll(headFiles(at("gate-waits"), /^[0-9a-f]{64}\.json$/, cutoff, gateHead, open), "gate-waits")
   }
 
   const { itemDone } = facts
@@ -231,25 +240,25 @@ export async function sweepFinishedState(ctx: StepContext, stateDir: string, fac
     }
   }
 
-  const resumes = oldDirs(join(stateDir, "resume"), /^[\w-][\w.-]*$/, cutoff)
-  const runs = RUN_DIRS.flatMap((dir) => oldFiles(join(stateDir, dir), RUN_FILE, cutoff).map(({ file, name }) => ({ file, dir, run: RUN_FILE.exec(name)![1] })))
+  const resumes = oldDirs(at("resume"), /^[\w-][\w.-]*$/, cutoff)
+  const runs = RUN_DIRS.flatMap((dir) => oldFiles(at(dir), RUN_FILE, cutoff).map(({ file, name }) => ({ file, dir, run: RUN_FILE.exec(name)![1] })))
   // 모든 Run 의 worker 는 볼 것이 있을 때만 읽는다
   const workers = resumes.length || runs.length ? await unfinished(ctx) : null
   if (workers) {
     moveAll(resumeDirs(resumes, workers, new Set(ctx.terminals.map((terminal) => terminal.handle))), "resume")
-    for (const { file, dir } of endedRuns(ctx, stateDir, runs, workers)) move(file, dir)
+    for (const { file, dir } of endedRuns(ctx, runs, workers)) move(file, dir)
   }
   moveAll(handoffFiles(repo, facts), "handoffs")
   moveAll(
-    oldFiles(join(stateDir, "compact"), /^[A-Za-z0-9_-]+\.json$/, cutoff).map(({ file }) => file),
+    oldFiles(at("compact"), /^[A-Za-z0-9_-]+\.json$/, cutoff).map(({ file }) => file),
     "compact",
   )
   const leftover = Math.min(cutoff, now - LEFTOVER_MS)
-  moveAll(oldDirs(join(stateDir, "pr-claims"), LEFTOVER, leftover), "pr-claims")
-  moveAll(oldDirs(join(stateDir, "requests", "closing"), LEFTOVER, leftover), "requests/closing")
+  moveAll(oldDirs(at("pr-claims"), LEFTOVER, leftover), "pr-claims")
+  moveAll(oldDirs(at("requests", "closing"), LEFTOVER, leftover), "requests/closing")
   moveAll(
-    oldFiles(join(stateDir, "relaunch-hold"), /^[\w-][\w.-]*\.json$/, Math.min(cutoff, now - HOLD_MS)).map(({ file }) => file),
+    oldFiles(at("relaunch-hold"), /^[\w-][\w.-]*\.json$/, Math.min(cutoff, now - HOLD_MS)).map(({ file }) => file),
     "relaunch-hold",
   )
-  sweepEmpty(ctx, stateDir, cutoff)
+  sweepEmpty(ctx, cutoff)
 }
