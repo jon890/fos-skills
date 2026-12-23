@@ -27,6 +27,8 @@
 //      `; ` 로 이어 STOP 줄 하나와 worker 에게 보내는 이유 하나에 낸다. 판정은 steps/gate.ts 의 gateReasons 이고 `orch queue gate`(gate.ts)가 같은 함수를 쓴다.
 //      --declined-bot PR번호:지적ID:RunID:질문ID 는 코디네이터가 반영하지 않기로 답한 지적 하나를 지정한다.
 //      --review-cap-ack <이유> 는 재리뷰 회차가 상한에 닿았거나 넘었을 때 상한 판정과 지금 HEAD 영수증 요구를 건너뛴다. 이유는 머지 기록에 남고 빈 이유는 사용법 오류다.
+//      --allow-local PR번호:상태값:이유 는 코디네이터가 확인한 로컬 변경 하나를 넘긴다. 로컬이 더 바뀌면 다시 막는다.
+//      이유는 머지 기록에 남는다. worker 와 상주 루프는 쓸 수 없다(lib/pr/local-work.ts).
 //      이 조건은 겹침 판정, 합친 사본 검사, before-merge 보다 먼저 본다
 //      --allow-fail 로 준 체크의 실패는 세지 않고 경고 줄만 찍는다
 //   3-1. --stop-on-overlap 이나 hooks/verify-merged.ts 가 있으면, PR 이 바꾼 파일과 PR 이 갈라진 뒤 base 에서 바뀐 파일이
@@ -261,6 +263,7 @@ import { renderHelp } from "../lib/help/format.ts"
 import { MERGE_NEXT, RUN } from "../lib/help/queue.ts"
 import { nextAction, withNext } from "../lib/help/next.ts"
 import { repoArgProblem } from "../lib/git.ts"
+import { allowLocalProblem } from "../lib/pr/local-work.ts"
 import { claimPrs, refusal, releaseClaim } from "../lib/queue/pr-claim.ts"
 import type { Claim } from "../lib/queue/pr-claim.ts"
 import { run, signalCode, stopChildren, withRun } from "../lib/proc.ts"
@@ -365,6 +368,8 @@ async function claimedMain(argv: string[]): Promise<number> {
     if (repoProblem) throw new Usage(repoProblem)
     const mainGuard = guardWrite(opts.repo, "queue run", opts.notMain, { prs: opts.items.map((item) => item.split(":")[0]) })
     if (mainGuard.code !== 0) return mainGuard.code
+    const localProblem = opts.allowLocal.length > 0 ? await allowLocalProblem(opts.repo) : null
+    if (localProblem) throw new Usage(localProblem)
     if (mainGuard.ownerRun) {
       const scoped: string[] = []
       for (let i = 0; i < opts.sweepArgs.length; i++) {

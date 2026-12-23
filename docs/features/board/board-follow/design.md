@@ -129,6 +129,7 @@ board-follow 는 틱마다 먼저 `git fetch -q origin <base>` 를 한다. 실�
 | 커밋에서 계획 폴더를 만들었다가 지웠거나, 최종 변경에 계획 파일 삭제가 있거나, 본문 `기능:` 줄이 그 폴더를 가리키면 | implementation 한 차수. 파일로도 찾았어도 같다. 설계 문서나 스펙을 함께 고쳐도 이 단계 하나다(스펙 DECISION42) |
 
 단계가 둘 이상이면 `hold: ambiguous`, 첫 미완료 기능 단계와 다르면 `hold: stage-mismatch`, 항목이 둘 이상이면 `hold: many-items`, 단계가 없으면 `skip` 이다. `many-items` 는 후보 항목마다 기록하고, 후보 가운데 하나의 첫 미완료 기능 단계가 바뀌거나 후보가 하나로 줄면 다시 판정한다. 알림은 PR 마다 한 번이다.
+폴더를 옮기거나 문서 안의 경로만 고친 문서는 단계 근거에서 뺀다. 경로를 뺀 내용이 옛 문서와 같으면 옮기기만 한 것으로 본다. 옮기면서 내용도 바꾼 문서는 근거로 센다. 문서 폴더를 정리한 PR 이 그 안의 모든 기능에 스펙이나 설계 PR 로 연결되던 문제를 막는다(사용자 2026-12-23).
 `link` 의 계획은 끝낼 기능 단계 줄 번호, 더할 `[ask] 기능 <다음 단계>` 줄, 상태다. `featureMergePlan` 과 같은 `nextFeatureStage` 와 줄 중복 확인을 쓴다. 이 계산을 `core/feature-stages.ts` 의 내부 함수로 빼서 두 계획이 함께 쓴다.
 
 **연결 기록** `<orch 루트>/state/board-follow.json`:
@@ -180,7 +181,7 @@ board.ts 의 쓰기에 `--auto <종류>:<PR>`(종류는 `merge`, `link`, `check`
 4. 종류가 `merge`, `link` 면 PR 을 `auto-undone` 에 더하고 `pr` 칸에서 뺀다. 남겨 두면 board-sync 가 그 PR 을 이미 반영한 PR 로 보고 매 틱 그 항목의 다른 맞추기를 멈추기 때문이다. 종류가 `check` 면 PR 은 더하지 않고 그 단계의 `checks` 를 지운다. 코디네이터가 다시 붙일 때까지 돌지 않는다. 확인 통과를 되돌려도 같은 PR 의 머지와 배포 사건은 그대로 판정한다. 마지막으로 기록을 지운다.
 
 `orch board undo <항목>` 의 출력은 `BOARD-UNDO <id> <종류> PR #<N>` 이나 `BOARD-UNDO-REFUSED <id>: <이유>` 이고 종료 코드는 0 과 1 이다.
-`orch board ignore <항목> <PR>` 은 연결 기록만 `ignored` 로 바꾸고 보드는 쓰지 않는다.
+`orch board ignore <항목> <PR>` 은 연결 기록을 `ignored` 로 바꾼다. 그 PR 이 이미 항목의 `merged-pr` 칸에 있으면 그 칸에서도 뺀다. 단계 표시는 바꾸지 않는다.
 되돌리기는 항목이 보드에 있는 동안만 된다. 끝난 항목을 지우는 일은 사람의 `del`, `clear-done` 뿐이라 루프가 기록을 지우지 않는다.
 
 **반영 알림.** 루프 보드 단계는 board-sync 와 board-follow 가 끝난 뒤 보드를 읽어, 맡는 저장소(사건 대기와 같은 규칙)인 항목 가운데 `auto-undo.at` 이 머신 폴더 `board-auto-notified.json` 의 `<보드 실경로>#<항목>` 시각보다 새로운 항목마다 `BOARD-AUTO` 한 번을 주 Run 에 보낸다. 보낸 뒤에 시각을 적는다.

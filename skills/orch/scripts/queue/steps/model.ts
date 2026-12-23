@@ -1,7 +1,7 @@
 // 큐 실행 상태와 제어 오류. 단계 사이에서 같은 정의를 쓴다.
 
 import type { RequiredRule } from "../../core/config-keys.ts"
-import type { DeclinedBotDecision, Reason } from "../../core/merge-readiness.ts"
+import type { DeclinedBotDecision, LocalAllowance, Reason } from "../../core/merge-readiness.ts"
 import type { ConfigError } from "../../lib/config.ts"
 
 // 첫 판정 뒤에 base 가 움직여 다시 판정하는 횟수의 상한. 넘으면 멈춘다
@@ -88,6 +88,8 @@ export type Options = {
   declinedBot: (DeclinedBotDecision & { pr: string })[]
   // 재리뷰 회차가 상한을 넘긴 차단만 건너뛴다. 앞뒤 공백은 빼고, 비면 옵션을 두지 않은 것과 같다.
   reviewCapAck?: string
+  // 코디네이터가 확인하고 넘기는 로컬 변경(--allow-local)
+  allowLocal: (LocalAllowance & { pr: string })[]
   wait?: boolean
   maxWait?: number
   notMain?: string
@@ -147,6 +149,8 @@ export type Pr = {
   title: string | null
   author: string | null
   draft: boolean
+  // --allow-local 로 넘긴 로컬 변경의 기록 줄(LOCAL-WORK-ACK). 넘긴 것이 없으면 null
+  localAck: string | null
   url: string
 }
 
@@ -199,8 +203,8 @@ export class StepState {
   heldReasons: { pr: number; reason: string }[] = []
   // processPr 의 방식. defer 는 update-branch 뒤 대기를 미루고, quick 은 기다리지 않고 바로 머지할 수 있을 때만 머지한다
   mode: Mode = "normal"
-  // 독립 검증 때문에 뺀 PR 번호. 이 PR 뒤에서 건너뛴 묶음의 PR 도 보류 기록에 적는다(steps/select.ts)
-  verificationHeld = new Set<string>()
+  // 독립 검증이나 로컬 변경 때문에 뺀 PR 번호와 그 이유 이름. 이 PR 뒤에서 건너뛴 묶음의 PR 도 보류 기록에 적는다(steps/select.ts)
+  retryHeld = new Map<string, string>()
   // 앞지르기 중이면 미룬 차례 PR 이 바꾼 파일. quick 의 PR 이 이것과 겹치면 앞지르지 않는다
   against: { n: string; files: string[] } | null = null
   // 마지막 재판정에서만 CI 대기를 최대 5분으로 줄인다. 보통 차례의 대기 설정은 그대로다.

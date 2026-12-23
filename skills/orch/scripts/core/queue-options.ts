@@ -13,6 +13,7 @@ export const QUEUE_VALUE_OPTIONS: readonly string[] = [
   "--missing-timeout",
   "--review-timeout",
   "--review-cap-ack",
+  "--allow-local",
   "--required",
   "--required-check",
   "--allow-fail",

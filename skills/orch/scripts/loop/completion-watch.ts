@@ -246,7 +246,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
       if (v) {
         pr = { number: v.number, title: v.title, branch: v.headRefName, head: v.headRefOid, author: v.author?.login ?? null, draft: v.isDraft, url: v.url }
         prState = typeof v.state === "string" ? v.state : null
-        if (existsSync(boardPath(repo)) && typeof pr.branch === "string") linkBoardPr(boardPath(repo), String(pr.number), pr.branch, prTaskRef(repo, String(pr.title ?? "")))
+        if (existsSync(boardPath(repo)) && typeof pr.branch === "string") linkBoardPr(repo, boardPath(repo), String(pr.number), pr.branch, prTaskRef(repo, String(pr.title ?? "")))
       }
       if (!seen.events.includes(id)) {
         await fire(

@@ -82,6 +82,10 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^AUTO-MERGE-END [\s\S]*(?:QUEUE-DUP|QUEUE-CLAIM-FAIL|JOIN-DECLINED|JOIN-HELD)/, "다른 큐가 맡았거나 루프가 다시 판정한다. 직접 다시 걸지 않는다. 되풀이되면 로그에서 이유를 찾는다"],
   [/^AUTO-MERGE-END /, "로그에서 이유를 찾아 해결하고 `orch queue merge <PR>` 로 다시 건다"],
   [/^AUTO-MERGE-NO-REVIEW /, "기다린다. 리뷰가 생기면 루프가 다시 한다. 계속 없으면 `orch config get queue.auto_review` 를 확인한다"],
+  [
+    /^AUTO-MERGE-LOCAL-WORK (?:#(\d+)[\s\S]*?\(상태 ([0-9a-f]{12}),)?/,
+    (m) => `worker 가 고치는 중이면 기다린다. 변경이 없어지면 루프가 다시 건다. 머지에서 빼도 되는 변경이면 확인하고 \`orch queue merge ${m[1]} --allow-local '${m[1]}:${m[2]}:<이유>'\` 로 넘긴다`,
+  ],
   [/^MIGRATION-CLASH /, "그 PR 의 worker 에게 `orch queue reserve --again` 으로 번호를 다시 받게 한다"],
   [/^REVIEW-QUOTA /, "기다린다. 풀리면 루프가 다시 요청한다. 급하면 직접 리뷰한다"],
   [/^BOT-PR-HELD /, "이유와 로그를 보고 해결한다"],

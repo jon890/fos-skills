@@ -489,7 +489,10 @@ describe("merge_queue 문서 PR 갱신", () => {
     c.git(["checkout", "-q", "feat"])
     c.git(["merge", "-q", "main"])
     c.git(["push", "-q", "origin", "feat"])
-    patchPr(c, { mergeStateStatus: clean, after_update_head: c.git(["rev-parse", "HEAD"]), statusCheckRollup: [CI], after_update: [CI] }, 1)
+    const next = c.git(["rev-parse", "HEAD"])
+    // 준비한 커밋이 로컬에만 있는 변경으로 보이지 않게 PR 브랜치에서 나온다
+    c.git(["checkout", "-q", "main"])
+    patchPr(c, { mergeStateStatus: clean, after_update_head: next, statusCheckRollup: [CI], after_update: [CI] }, 1)
   }
 
   test("겹친 문서 PR 은 CLEAN 일 때 검사한 HEAD 로 base 를 합치고 새 CI 를 기다려 머지한다", async (t) => {
@@ -574,6 +577,7 @@ describe("merge_queue 와 진짜 판정 명령", () => {
     c.git(["merge", "-q", "main"])
     c.git(["push", "-q", "origin", "feat"])
     const next = c.git(["rev-parse", "HEAD"])
+    c.git(["checkout", "-q", "main"])
     patchPr(c, { statusCheckRollup: [CI], after_update_head: next, after_update: [CI] }, 1)
     const r = await judgeQueue(c)
     assert.equal(r.code, 0, both(r))

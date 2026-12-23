@@ -13,7 +13,9 @@ process.env.ORCH_PRIVATE_WORDS ??= '/dev/null'
 // diff --name-only 는 _diff_sequence 를 차례로 내거나, 마지막 인자(<ref>@<_base_head> 를 먼저, 다음에 <ref>)로 _diff_files 에서 찾아 낸다.
 //   _diff_fails 면 그 글을 stderr 에 쓰고 1 로 끝나고, _diff_moves_base 면 base 쪽 diff 마다 _base_head 를 base1, base2 ... 로 옮긴다.
 //   merge-base <a> <b> 는 mb 를 낸다.
-// worktree list 는 state._worktrees({브랜치: 경로})를 --porcelain 꼴로 낸다. 없으면 비어 있다.
+// worktree list 는 state._worktrees({브랜치: 경로})를 --porcelain 꼴로 낸다. 없으면 비어 있다. HEAD 는 state._local_head, 없으면 그 브랜치 PR 의 HEAD 다.
+//   _worktrees_fail 이 있으면 그 글을 stderr 에 쓰고 128 로 끝난다.
+// status 는 state._status 를 그대로 내고, rev-list --count 는 state._ahead 를 낸다. 없으면 빈 상태와 0 이다.
 // 그 밖의 rev-parse 는 128 로 끝난다. 이벤트 실행기가 주 checkout 을 찾을 때 --repo 를 그대로 쓰게 하기 위해서다.
 // 확장자 없는 실행 파일은 타입 제거 대상이 아니라 타입 문법을 쓰지 않는다. 출력은 파이프가 비동기인 macOS 에서도
 // 끝나기 전에 다 나가도록 fs.writeSync 로 쓴다.
@@ -42,8 +44,23 @@ if ((args[0] === '-C' ? args[2] : args[0]) === 'log') {
 // 겹침 판정(overlap_units.ts 의 overlapVerdict)은 git -C <저장소> 로 부르므로 -C 를 건너뛰고 본다
 const gitArgs = (() => { let i = 0; while (args[i] === '-C') i += 2; return args.slice(i) })()
 if (gitArgs[0] === 'worktree' && gitArgs[1] === 'list') {
-  const { _worktrees = {} } = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
-  for (const [branch, dir] of Object.entries(_worktrees)) fs.writeSync(1, 'worktree ' + dir + '\\nbranch refs/heads/' + branch + '\\n\\n')
+  const state = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
+  if (state._worktrees_fail) {
+    fs.writeSync(2, state._worktrees_fail + '\\n')
+    process.exit(128)
+  }
+  for (const [branch, dir] of Object.entries(state._worktrees ?? {})) {
+    const head = state._local_head ?? Object.values(state).find((one) => one?.headRefName === branch)?.headRefOid ?? '0'.repeat(40)
+    fs.writeSync(1, 'worktree ' + dir + '\\nHEAD ' + head + '\\nbranch refs/heads/' + branch + '\\n\\n')
+  }
+  process.exit(0)
+}
+if (gitArgs[0] === 'status') {
+  fs.writeSync(1, JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))._status ?? '')
+  process.exit(0)
+}
+if (gitArgs[0] === 'rev-list' && gitArgs[1] === '--count') {
+  fs.writeSync(1, (JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))._ahead ?? 0) + '\\n')
   process.exit(0)
 }
 if (gitArgs[0] === 'merge-base' && gitArgs.length === 3) {

@@ -32,7 +32,7 @@ import { resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { boardHelp } from "../lib/help/board.ts"
 import { expandArgs } from "../lib/args.ts"
-import { taggedBoardSteps, boardSteps, prNumbers, linesRev } from "../lib/board/board.ts"
+import { boardOwnership, foreignPrs, itemsOfRepo, taggedBoardSteps, boardSteps, prNumbers, linesRev } from "../lib/board/board.ts"
 import { mergedOps, opArgs, rewriteFirst, sameLinesPlan } from "../lib/board/board-ops.ts"
 import type { BoardOp } from "../../../../modules/work-board/ops.ts"
 import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
@@ -144,11 +144,15 @@ export function main(argv: string[]): number {
   }
 
   let items: Record<string, unknown>[]
+  let foreignWorktrees: Set<string>
   try {
     const parsed = JSON.parse(readFileSync(board, "utf8")) as { items?: unknown }
     const problem = boardFormatProblem(parsed)
     if (problem) throw new Error(problem)
-    items = (Array.isArray(parsed.items) ? parsed.items : []).filter(isRecord)
+    // 보드를 함께 쓰는 다른 저장소의 항목은 PR 번호가 같아도 이 저장소의 릴리스가 아니다
+    const all = (Array.isArray(parsed.items) ? parsed.items : []).filter(isRecord)
+    items = itemsOfRepo(repo, board, all, { byRows: true })
+    foreignWorktrees = boardOwnership(repo, all).foreignWorktrees
   } catch (e) {
     err(`board-release: 보드를 읽지 못했다: ${board}: ${(e as Error).message}`)
     return 1
@@ -187,6 +191,8 @@ export function main(argv: string[]): number {
   for (const item of items) {
     if (item.status === "done") continue
     err(`board-release: ${item.id} 확인 중`)
+    // 한 항목을 여러 저장소가 나눠 맡으면 다른 저장소 줄의 PR 번호는 이 저장소의 PR 이 아니다
+    const theirs = foreignPrs(item, (row) => foreignWorktrees.has(row.worktree))
     const tagged = taggedBoardSteps(String(item.id), board, item)
     if (tagged === null) {
       err(`board-release: 단계 목록을 읽지 못했다: ${item.id}`)
@@ -195,7 +201,7 @@ export function main(argv: string[]): number {
     if (tagged.length > 0) {
       for (const step of tagged.filter((step) => !step.done)) {
         const tag = parseEventTag(step.text)!
-        if (tag.event !== "release") continue
+        if (tag.event !== "release" || theirs.has(tag.pr)) continue
         if (release) {
           const found = included(tag.pr)
           if (found === null) {
@@ -224,7 +230,7 @@ export function main(argv: string[]): number {
     const stages = stagesOf(item)
     if (!stages || stages.release === undefined) continue
     const id = String(item.id)
-    const own = [...prNumbers(item.pr)]
+    const own = [...prNumbers(item.pr)].filter((n) => !theirs.has(n))
     let pr: string | undefined
     if (release) {
       pr = own[0]
@@ -236,13 +242,14 @@ export function main(argv: string[]): number {
       }
       if (!found) continue
     } else {
-      pr = [...own, ...prNumbers(item["merged-pr"])].find((n) => prs.includes(n))
+      pr = [...own, ...prNumbers(item["merged-pr"])].find((n) => prs.includes(n) && !theirs.has(n))
       if (!pr) continue
     }
     // pr 칸에 아직 반영하지 않은 다른 PR(열린 후속 PR 등)이 남았으면 릴리스 대상에 든 PR 만으로 항목 전체를 끝내지 않는다.
     // 남은 PR 도 모두 이번 릴리스에 들었을 때만 끝낸다(core/milestones.ts 의 「PR 묶음」)
     const reflected = prNumbers(item["merged-pr"])
-    let waiting = false
+    // 다른 저장소의 PR 이 아직 pr 칸에 남았으면 그 저장소가 반영할 때까지 항목을 끝내지 않는다
+    let waiting = [...prNumbers(item.pr)].some((n) => theirs.has(n) && !reflected.has(n))
     for (const other of own.filter((n) => n !== pr && !reflected.has(n))) {
       const found = release ? included(other) : prs.includes(other)
       if (found === null) {

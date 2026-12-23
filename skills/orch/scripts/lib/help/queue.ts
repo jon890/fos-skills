@@ -61,6 +61,7 @@ export const RUN: HelpDoc = {
     ["--poll-min-sec, --poll-max-sec, --ci-expected-sec", "확인 간격 초. 기본 60, 300, 없음"],
     ["--review-cap-ack", "이유. 재리뷰 상한 판정을 건너뜀. 사람이 판단했을 때만"],
     ["--declined-bot", "PR:지적ID:RunID:질문ID. 반영하지 않기로 한 지적. `orch queue gate --help`"],
+    ["--allow-local", "PR:상태값:이유. 막힌 로컬 변경을 넘김. worker 는 못 씀. 보통은 그 worker 의 push 를 기다린다. 워크트리의 diff 나 worker 에게 버려도 된다고 확인했을 때만 쓴다"],
     ["--threads-cmd", "미해결 스레드 수를 내는 명령"],
     ["--last-of-task", "PR. task 의 마지막 PR"],
     ["--stop-on-overlap", "base 와 바뀐 파일이 겹치면 멈춤"],
@@ -113,6 +114,7 @@ export const GATE: HelpDoc = {
     ["--required, --required-check, --allow-fail, --allow-fail-check, --threads-cmd", "`orch queue run` 과 같음"],
     ["--declined-bot", "PR:지적ID:RunID:질문ID. RunID 는 질문이 온 Run, 질문ID 는 그 메시지 id"],
     ["--review-cap-ack", "이유. 재리뷰 상한 판정을 건너뜀. 사람이 판단했을 때만"],
+    ["--allow-local", "PR:상태값:이유. 막힌 로컬 변경을 넘김. worker 는 못 씀. `orch queue run --help`"],
   ],
   exit: "0 GATE-OK 나 이미 머지, 1 GATE-FAIL(이유를 고친 뒤 다시 검사), 2 사용법 오류, 3 GATE-PENDING(같은 명령을 다시)",
 }
@@ -196,6 +198,12 @@ export const RESERVE_PRUNE: HelpDoc = {
 // 이미 할 일을 말하는 줄은 빈 문자열에 맞춰 건너뛴다
 const SAID = /Ready 로 바꾸|다시 (?:건|돌|실행|머지|부른|검사)|--required 로 준다|판단 필요|코디네이터 확인 필요|orch [a-z]|gh pr /
 
+// core/merge-readiness.ts 의 local-work 조건이 내는 이유. PR 번호와 상태 값을 꺼낸다
+const LOCAL_WORK = /PR #(\d+) 의 로컬 워크트리에 .*?\(상태 ([0-9a-f]{12}),/
+
+const localWorkNext = (m: RegExpExecArray): string =>
+  `worker 가 커밋해 push 하거나 변경을 되돌린다. 머지에서 빼도 되는 변경이면 코디네이터가 확인하고 \`orch queue merge ${m[1]} --allow-local '${m[1]}:${m[2]}:<이유>'\` 로 넘긴다`
+
 // 머지 큐(`STOP`, `CONFLICT`, `SKIP`)와 래퍼의 출력. `QUEUE-HELD`, `QUEUE-CONFLICT`, `QUEUE-DONE` 은 읽는 코드가 줄 끝까지 맞추므로 붙이지 않는다
 export const MERGE_NEXT: NextRule[] = [
   [/^QUEUE-DUP /, "다시 걸지 않는다. 진행 중인 큐가 끝까지 맡는다. 다른 PR 은 이 PR 을 빼고 다시 건다"],
@@ -205,6 +213,7 @@ export const MERGE_NEXT: NextRule[] = [
   [/^SKIP (\d+) 묶음의 앞 PR (\d+) /, (m) => `#${m[2]} 를 고친 뒤 원래 묶음에서 머지되지 않은 PR 을 모두 같은 순서로 주고 \`--chain\` 도 그 PR 들로 다시 주어 \`orch queue merge\` 를 건다`],
   [/^STOP (\d+) .*?실패한 체크/, (m) => `\`orch ci log ${m[1]}\` 로 원인을 보고 고쳐 push 한 뒤 \`orch queue merge ${m[1]}\``],
   [/^STOP .*?미해결 리뷰 스레드/, "지적을 반영해 스레드를 해결한 뒤 그 PR 만 다시 건다"],
+  [new RegExp(`^STOP .*?${LOCAL_WORK.source}`), localWorkNext],
   [/^STOP (\d+) state=/, "PR 상태를 `gh pr view` 로 확인한다. 닫혔으면 큐에서 뺀다"],
   [/^STOP .*HOOK-(?:REJECT|FAIL)/, "큐 로그의 before-merge 출력을 보고 고친 뒤 그 PR 만 다시 건다"],
   [/^STOP .*(?:머지 전 명령 실패|머지 실패|update-branch 실패|예상 못 한 오류)/, "큐 로그의 앞 줄에서 원인을 고친 뒤 그 PR 만 다시 건다"],
@@ -231,6 +240,7 @@ export function mergeNext(stopsOnHold: boolean): NextRule[] {
 
 // gate 의 GATE-FAIL 아래 이유 줄
 const GATE_RULES: NextRule[] = [
+  [LOCAL_WORK, localWorkNext],
   [/충돌/, "기준 브랜치를 merge 해 충돌을 풀고 push 한 뒤 다시 검사한다"],
   [/미해결 리뷰 스레드/, "지적을 반영해 push 하고 스레드를 해결한 뒤 다시 검사한다"],
   [/실패한 체크/, "원인을 고쳐 push 한 뒤 다시 검사한다"],

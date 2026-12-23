@@ -284,6 +284,18 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.equal(existsSync(review), true)
   })
 
+  test("보드를 함께 쓰는 다른 저장소에 같은 번호의 옛 항목이 있으면 마무리가 그 항목을 닫지 않는다", async (t) => {
+    const c = setup(t)
+    const owner = join(c.tmp, "owner")
+    memoryLoopRepo(new MemoryGit(), owner)
+    const file = join(owner, "board.json")
+    const before = { items: [{ id: "old", title: "옛 항목", status: "doing", pr: 77, details: ["1. 머지"] }] }
+    writeFileSync(file, JSON.stringify(before))
+    const r = await c.finish(["--board", file])
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), before)
+  })
+
   test("머지되지 않은 PR의 from-workers 폴더는 남긴다", async (t) => {
     const c = setup(t)
     c.state.pr.state = "CLOSED"

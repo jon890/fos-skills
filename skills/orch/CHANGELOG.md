@@ -1,5 +1,20 @@
 # CHANGELOG: orch
 
+## 0.182.0 (2026-12-23)
+
+- worker 가 고치는 중인 PR 을 먼저 머지하지 않아요. push 하지 않은 변경이 워크트리에 남아 있으면 머지를 멈추고 이유를 알려요.
+- 남은 변경을 버려도 되면 코디네이터가 `--allow-local` 로 이유를 적고 머지할 수 있어요.
+- 기능 문서를 다른 폴더로 옮기기만 한 PR 이 그 기능의 PR 로 연결되지 않아요.
+- `orch board ignore` 가 이미 연결된 PR 도 보드 항목에서 빼요.
+- 여러 저장소가 보드를 함께 쓸 때, PR 번호가 같은 다른 저장소의 항목을 닫지 않아요.
+
+## 0.181.0 (2026-12-23)
+
+- `orch init --help` 가 처음 설정하는 순서를, `orch config --help` 가 값, 명령, 글을 나눠 두는 자리를 알려 줘요.
+- `orch paths --help` 가 폴더마다 담는 것과 지우는 때를, `orch fragments --help` 가 공용 지침 조각을 고치는 순서를 알려 줘요.
+- 복사해 채우는 양식 `templates/overlay.md`, `templates/hook.ts`, `templates/repo-script.md` 가 생겼어요.
+- 호환성: `references/` 의 `overlay.md`, `hooks.md`, `onboarding.md`, `shared-fragments.md` 가 없어졌어요. 링크한 문서는 위 도움말과 양식으로 바꿔 주세요.
+
 ## 0.180.0 (2026-12-23)
 
 - 독립 검증을 맡긴 기능을 다른 맥에 넘기면 검증 기록도 함께 넘어가요. 받은 맥은 기록을 저장한 뒤에만 기능을 맡아요.

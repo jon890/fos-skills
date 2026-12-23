@@ -18,12 +18,14 @@
 //   5. 설정에 queue.integration_tests 가 있으면 바뀐 모듈마다 통합 테스트 통과 기록이 지금 HEAD 에 있거나 생략 이유가 있다(core/integration-evidence.ts)
 //   6. 공개 저장소면 PR 본문과 댓글·리뷰에 비공개 낱말이 없다(steps/private-words.ts). 걸리면 위치만 낸다
 //   7. 기준 브랜치에 없는 계획 폴더를 추가하지 않았다
+//   8. 이 PC 에서 PR 브랜치를 연 워크트리에 PR 에 없는 커밋이나 커밋하지 않은 추적 파일이 없다(lib/pr/local-work.ts)
 // PR 본문의 기능 완료 근거 블록은 보지 않는다(사용자 결정 2026-11-24).
 // 걸린 이유는 첫 이유에서 멈추지 않고 모두 낸다. base 최신화, 겹침 판정, 합친 사본 검사, before-merge 이벤트는 머지 큐만 한다.
 //
 // 옵션은 머지 큐와 같은 이름과 뜻이다(--repo, --required, --required-check, --allow-fail, --allow-fail-check, --threads-cmd).
 // --declined-bot PR번호:지적ID:RunID:질문ID  코디네이터가 반영하지 않기로 답한 봇 지적 하나를 지정한다. 여러 번 줄 수 있다.
 // --review-cap-ack <이유>  재리뷰 회차가 상한에 닿았거나 넘었을 때 상한 판정과 지금 HEAD 영수증 요구를 건너뛴다. 봇의 미해결 스레드는 그대로 막는다. 빈 이유는 사용법 오류다.
+// --allow-local PR번호:상태값:이유  코디네이터가 확인한 로컬 변경 하나를 넘긴다. 상태값은 막은 줄에 나온다. 로컬이 더 바뀌면 다시 막는다. worker 와 상주 루프는 쓸 수 없다.
 // 명령줄에 없는 옵션은 머지 큐(merge-with-finish.ts)와 같은 길로 설정 파일의 queue 절(queue.required 등)에서 채운다. 명령줄에 준 옵션이 우선한다.
 // --wait 는 머지 큐와 같은 --check-timeout, --missing-timeout, --poll-min-sec, --poll-max-sec 를 쓴다.
 //   체크가 끝난 뒤 queue.auto_review.trusted_bots 가 있고 남은 이유가 봇 리뷰뿐이면 봇 리뷰도 기다린다(아래 「봇 리뷰 대기」).
@@ -106,6 +108,7 @@ import { renderHelp } from "../lib/help/format.ts"
 import { GATE, gateNext } from "../lib/help/queue.ts"
 import { autoReviewHint } from "../lib/review/review-request.ts"
 import { activeReviewRuns } from "../lib/review/review-runs.ts"
+import { allowLocalProblem } from "../lib/pr/local-work.ts"
 import { recordGateWait } from "../lib/queue/gate-activity.ts"
 import type { ReviewWaitResult } from "./steps/review.ts"
 import { DEFAULT_MAX_WAIT, waitReview } from "./steps/review.ts"
@@ -402,6 +405,8 @@ async function mainImpl(argv: string[]): Promise<number> {
     n = opts.items[0]
     const repoProblem = repoArgProblem(opts.repo)
     if (repoProblem) throw new Usage(repoProblem)
+    const localProblem = opts.allowLocal.length > 0 ? await allowLocalProblem(opts.repo) : null
+    if (localProblem) throw new Usage(localProblem)
     state = new StepState(opts)
     state.allowNoChecks = allowNoChecksOf(config)
     try {

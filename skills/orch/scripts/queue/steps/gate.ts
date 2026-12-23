@@ -39,6 +39,7 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
     title: null,
     author: null,
     draft: false,
+    localAck: null,
     url: "",
   })
 
@@ -116,7 +117,11 @@ export function readOptions(stepContext: StepContext, state: StepState): ReadOpt
 export async function askReadiness(stepContext: StepContext, state: StepState, ask: Omit<ReadinessAsk, "scope">) {
   const n = state.p.n
   const declinedBot = state.o.declinedBot.filter((decision) => decision.pr === n)
-  const readiness = await checkReadiness(readinessTarget(state), { scope: "full", declinedBot, reviewCapAck: state.o.reviewCapAck, ...ask }, readOptions(stepContext, state))
+  const readiness = await checkReadiness(
+    readinessTarget(state),
+    { scope: "full", declinedBot, reviewCapAck: state.o.reviewCapAck, allowLocal: state.o.allowLocal.filter((one) => one.pr === n), ...ask },
+    readOptions(stepContext, state),
+  )
   const head = readiness.reasons.find((r) => r.kind === "head")
   if (head) throw new HeadChanged(`${n} ${head.text}`)
   return readiness
@@ -159,25 +164,26 @@ export async function baseChanged(stepContext: StepContext, state: StepState): P
   return fresh.baseRefName !== state.p.base
 }
 
-// 큐 차례 시작과 실제 머지 직전에 Draft 와 독립 검증을 확인한다. 판정에 쓴 검증 사건을 돌려준다(기록이 없으면 null)
+// 큐 차례 시작과 실제 머지 직전에 Draft, 독립 검증, 로컬 워크트리의 변경을 확인한다. 판정에 쓴 검증 사건을 돌려준다(기록이 없으면 null)
 export async function refuseMergeHold(stepContext: StepContext, state: StepState): Promise<VerificationEvent[] | null> {
-  const readiness = await askReadiness(stepContext, state, { only: ["draft", "verification"] })
+  const readiness = await askReadiness(stepContext, state, { only: ["draft", "verification", "local"] })
+  state.p.localAck = readiness.notes.find((note) => note.startsWith("LOCAL-WORK-ACK ")) ?? null
   if (readiness.reasons.length > 0) holdWith(state, readiness.reasons)
   const record = readiness.snapshot.facts.verification
   return record?.ok ? record.value : null
 }
 
-// 큐가 독립 검증 때문에 뺀 PR 을 적는다. 검증이 풀린 뒤 자동 머지가 같은 HEAD 를 다시 건다. 적지 못해도 보류는 그대로 한다
-export function noteVerificationHold(state: StepState, n: string, head: string, reason: string): void {
+// 큐가 독립 검증이나 로컬 변경(why) 때문에 뺀 PR 을 적는다. 이유가 풀린 뒤 자동 머지가 같은 HEAD 를 다시 건다. 적지 못해도 보류는 그대로 한다
+export function noteRetryHold(state: StepState, n: string, head: string, why: string, reason: string): void {
   try {
     recordVerificationHold(state.repoDir, Number(n), head, reason)
   } catch (error) {
-    out(`경고: ${n} 독립 검증 보류를 기록하지 못했다. 검증이 풀리면 직접 다시 건다: ${(error as Error).message}`)
+    out(`경고: ${n} ${why} 보류를 기록하지 못했다. 보류 이유가 풀리면 직접 다시 건다: ${(error as Error).message}`)
   }
 }
 
 // 모은 이유로 그 PR 을 멈춘다. 이유가 여럿이어도 STOP 줄 하나와 worker 에게 보내는 보류 이유 하나에 모두 담는다.
-// 충돌이 있으면 큐에서 빼는 충돌 처리로, worker 가 고칠 것(스레드, 통합 테스트 기록)이 있으면 worker 에게 알리는 보류로, 그 밖에는 알리지 않는 보류로 간다.
+// 충돌이 있으면 큐에서 빼는 충돌 처리로, worker 가 고칠 것(스레드, 통합 테스트 기록, 로컬 변경)이 있으면 worker 에게 알리는 보류로, 그 밖에는 알리지 않는 보류로 간다.
 // 체크 실패는 상주 루프의 CI 감시가 worker 에게 알리므로 체크만 걸렸을 때는 알리지 않는다
 // 독립 검증은 구현 worker 가 고칠 것이 아니다. Draft 처럼 GATE-HOLD 로 내고, 다른 이유와 함께 걸려도 worker 에게 보내는 이유에는 넣지 않는다
 // 리뷰 판정 대기와 보류는 일반 보류다. 리뷰 봇 재실행과 worker 수정 중 어느 쪽이 필요한지 알 수 없어 자동 알림을 보내지 않는다
@@ -185,13 +191,15 @@ export function holdWith(state: StepState, reasons: GateReason[]): never {
   const n = state.p.n
   for (const r of reasons) if (r.kind === "draft" || r.kind === "verification") out(`GATE-HOLD ${r.text}`)
   const joined = reasons.map((r) => r.text).join("; ")
-  const verification = reasons.filter((r) => r.kind === "verification")
-  if (verification.length > 0) {
-    state.verificationHeld.add(n)
-    noteVerificationHold(state, n, state.p.ph, verification.map((r) => r.text).join("; "))
+  // HEAD 가 그대로여도 풀릴 수 있는 이유다. 검증은 통과로, 로컬 변경은 되돌리면 풀린다
+  const retried = reasons.filter((r) => r.kind === "verification" || r.kind === "local")
+  if (retried.length > 0) {
+    const why = [...new Set(retried.map((r) => (r.kind === "local" ? "로컬 변경" : "독립 검증")))].join(", ")
+    state.retryHeld.set(n, why)
+    noteRetryHold(state, n, state.p.ph, why, retried.map((r) => r.text).join("; "))
   }
   if (reasons.some((r) => r.kind === "conflict")) throw new Conflict(`${n} ${joined}`)
-  if (reasons.some((r) => r.kind === "threads" || r.kind === "evidence" || r.kind === "migration" || r.kind === "private" || r.kind === "plan")) {
+  if (reasons.some((r) => r.kind === "threads" || r.kind === "evidence" || r.kind === "migration" || r.kind === "private" || r.kind === "plan" || r.kind === "local")) {
     // 스레드는 worker 가 고치는 동안 다른 PR 을 먼저 처리하고 정리 전에 한 번 다시 본다
     throw new WorkerFix(
       `${n} ${joined}`,
