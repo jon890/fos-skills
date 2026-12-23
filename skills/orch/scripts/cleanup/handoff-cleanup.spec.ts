@@ -114,6 +114,7 @@ function fakeGit(argv: string[], extra: NodeJS.ProcessEnv): RunResult {
   // 브랜치의 PR 찾기(steps/prs.ts 의 prCandidates). upstream 이 없는 브랜치로 답한다
   if (args[0] === "config" && args[1] === "--get") return result(1)
   if (args[0] === "for-each-ref") return result(0)
+  if (args[0] === "rev-parse" && args[1] === "--verify") return result(0, "aaaaaaa\n")
   if (args[0] === "ls-remote") return result(extra.FAKE_LS_REMOTE_CODE ? Number(extra.FAKE_LS_REMOTE_CODE) : remoteBranches.has(args[4]) ? 0 : 2)
   throw new Error(`예상하지 않은 Git 호출: ${args.join(" ")}`)
 }

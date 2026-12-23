@@ -85,7 +85,7 @@ import type { ExpiredCard } from "../lib/cleanup/folder-retention.ts"
 import type { Approval } from "../core/approvals.ts"
 import { approvalsShared, readApprovals } from "../lib/board/approvals.ts"
 import { livePrHold, livePrs } from "./steps/live-prs.ts"
-import { lookupOf } from "./steps/prs.ts"
+import { lookupOf, prefetchPrs } from "./steps/prs.ts"
 import { RepoError, worktrees } from "./steps/shared.ts"
 import { liveOrQueuedSpecs, queuedSpecPaths, unsuccessfulSpecPaths } from "./steps/specs.ts"
 import { liveTerminals } from "./steps/terminals.ts"
@@ -408,7 +408,13 @@ async function ownedPrs(repo: string, ended: ReadonlySet<number>): Promise<Set<n
   }
   if (!listed.length) return new Set()
   const terminals = liveTerminals()
-  return terminals && livePrs(repo, listed, ended, workerSnapshot().forWorktree, terminals)
+  if (!terminals) return null
+  // 브랜치마다 gh 를 부르지 않게 이름을 묶어 먼저 읽는다
+  prefetchPrs(
+    repo,
+    listed.flatMap(([, branch]) => branch || []),
+  )
+  return livePrs(repo, listed, ended, workerSnapshot().forWorktree, terminals)
 }
 
 async function candidates(args: Args, repo: string, orch: string, previews: string | null, board: string, now: number): Promise<Found> {
