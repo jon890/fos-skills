@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { apiTarget } from "../github/gh.ts"
 import { failureText, github, type RepoRef } from "../github/port.ts"
@@ -43,13 +44,7 @@ function readDrafts(file: string): FixDrafts {
 }
 
 function writeDrafts(file: string, records: FixDrafts): void {
-  const temp = `${file}.tmp`
-  try {
-    writeFileSync(temp, `${JSON.stringify(records, null, 2)}\n`)
-    renameSync(temp, file)
-  } finally {
-    rmSync(temp, { force: true })
-  }
+  writeFileAtomic(file, `${JSON.stringify(records, null, 2)}\n`)
 }
 
 function openPr(repo: string, pr: string) {

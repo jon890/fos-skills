@@ -3,8 +3,9 @@
 // 여러 저장소의 루프가 finish.board 로 같은 보드를 보면 저장소마다 기록이 따로라 같은 단계 알림이 루프 수만큼 갔다(2026-11-20 OCR).
 // 잠금 안에서 읽고, 보내고, 쓴다. 그 보드의 기록이 아직 없으면 저장소의 옛 기록(state/step-ready.json)에서 이어받는다.
 // 보드 파일이 없어진 기록은 쓸 때 지운다.
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { machineDir } from "../machine/machine.ts"
 import { itemBusy } from "../../core/auto-advance.ts"
@@ -159,9 +160,7 @@ export function withBoardNotices(repo: string, board: string, work: (previous: R
           .filter(([one]) => one !== key && existsSync(one))
           .map(([one, notices]) => [one, { notices }]),
       )
-      const tmp = `${file}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify({ boards: { ...kept, [key]: { notices: records } } }) + "\n")
-      renameSync(tmp, file)
+      writeFileAtomic(file, JSON.stringify({ boards: { ...kept, [key]: { notices: records } } }) + "\n")
     },
     { waitMs: 15_000, staleMs: 10 * 60_000 },
   )

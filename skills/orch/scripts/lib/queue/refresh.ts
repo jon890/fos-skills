@@ -24,9 +24,10 @@
 //   base 는 그때의 base SHA, from 은 그때의 PR HEAD, value 는 결과(update 는 updated 나 failed, worker 는 dispatch id 나 orphan)다.
 //   같은 (PR, base SHA) 에는 다시 걸지 않는다. 파일이 없거나 깨졌으면 빈 기록이다. 쓰기는 옆 파일에 쓰고 rename 한다
 
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isRecord } from "../../core/refresh.ts"
 import type { ForkFiles, RefreshRecord } from "../../core/refresh.ts"
-import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { git } from "../git.ts"
 import { makeParent, pathOf } from "../paths.ts"
@@ -68,9 +69,7 @@ export function writeRefresh(file: string, repo: string, records: Record<string,
       .sort((a, b) => Number(a) - Number(b))
       .map((key) => [key, records[key]]),
   )
-  const temporary = `${file}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(sorted, null, 2)}\n`, "utf8")
-  renameSync(temporary, file)
+  writeFileAtomic(file, `${JSON.stringify(sorted, null, 2)}\n`)
 }
 
 export { refreshSettings, verdict, aheadInQueue, isRecord, LANDING_MS, IN_FLIGHT_MS, inFlight } from "../../core/refresh.ts"

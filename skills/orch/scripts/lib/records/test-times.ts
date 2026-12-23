@@ -25,9 +25,10 @@
 // 틱(testTimesTick): 설정에 test_times.workflow 가 없으면 아무것도 하지 않는다. 30분에 한 번만 CI 를 조회하고 판단한다.
 //   주간 알림은 마지막으로 보낸 지 7일이 지났고 CI 기록이 있으면 상위 10개와 마지막 로컬 전체 실행 한 줄을 TEST-TIMES-WEEKLY 로 보낸다
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import {
   allShards,
@@ -73,11 +74,6 @@ function readJson(file: string): Record<string, unknown> {
   }
 }
 
-function writeAtomic(file: string, text: string): void {
-  writeFileSync(`${file}.tmp`, text)
-  renameSync(`${file}.tmp`, file)
-}
-
 function parseLines(text: string): TimesRecord[] {
   return text
     .split("\n")
@@ -109,7 +105,7 @@ export function appendRecord(repo: string, record: TimesRecord, now = Date.now()
     const added = index === -1 || (refresh && Date.parse(record.at) > Date.parse(records[index].at))
     if (index === -1) records.push(record)
     else if (added) records[index] = record
-    writeAtomic(file, records.map((r) => JSON.stringify(r)).join("\n") + (records.length ? "\n" : ""))
+    writeFileAtomic(file, records.map((r) => JSON.stringify(r)).join("\n") + (records.length ? "\n" : ""))
     return added
   })
 }
@@ -137,7 +133,7 @@ function markSkipped(repo: string, run: string, entry: Skipped, now: number): vo
     const skipped = readSkipped(repo, now)
     if (Date.parse(skipped[run]?.updatedAt ?? "") > Date.parse(entry.updatedAt)) return
     skipped[run] = entry
-    writeAtomic(file, JSON.stringify(skipped))
+    writeFileAtomic(file, JSON.stringify(skipped))
   })
 }
 
@@ -150,7 +146,7 @@ export function readNotified(repo: string): Notified {
 function writeNotified(repo: string, patch: Notified): void {
   const file = notifiedFile(repo)
   makeParent(file, repo)
-  withFileLock(file, () => writeAtomic(file, JSON.stringify({ ...readNotified(repo), ...patch })))
+  withFileLock(file, () => writeFileAtomic(file, JSON.stringify({ ...readNotified(repo), ...patch })))
 }
 
 export function defaultBranch(repo: string): string {

@@ -15,8 +15,9 @@
 //                      잡으면 null, 다른 실행이 살아 있으면 그 pid 다. pid 가 죽은 잠금은 지우고 한 번 다시 잡는다
 //     unlockRelaunch   잠금을 지운다. 내 pid 의 잠금일 때만 지운다
 
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { realPath } from "../fs.ts"
 import { ensure, pathOf } from "../paths.ts"
 import { alive } from "../process.ts"
@@ -36,9 +37,7 @@ export function holdRelaunch(repo: string, hold: Omit<RelaunchHold, "at">, now =
   const file = fileOf(repo, hold.dispatch, true)
   if (!file) throw new Error(`dispatch id 를 파일 이름으로 쓸 수 없다: ${hold.dispatch}`)
   mkdirSync(join(file, ".."), { recursive: true })
-  const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, `${JSON.stringify({ ...hold, worktree: realPath(hold.worktree), at: now.toISOString() })}\n`, "utf8")
-  renameSync(tmp, file)
+  writeFileAtomic(file, `${JSON.stringify({ ...hold, worktree: realPath(hold.worktree), at: now.toISOString() })}\n`)
 }
 
 export function releaseRelaunch(repo: string, dispatch: string): void {

@@ -5,8 +5,9 @@
 //   spec 경로는 지시서의 loop none(작은 고침)과 인계 메시지에 넣을 본문을 읽는 데 쓴다. 없을 수 있다.
 //   distributeNote 는 분배 단계가 넘기지 못한 이유(core/distribute.ts 머리 주석의 낱말로 시작)를 적어, 이유가 바뀔 때만 알리는 데 쓴다.
 import { randomUUID } from "node:crypto"
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { locked } from "../flock.ts"
 import { publishWaiting, type LastTry } from "../machine/launch-turn.ts"
 import { loopStatus } from "../coordinator/loop.ts"
@@ -121,13 +122,7 @@ export async function editLaunchWaits<T>(repo: string, edit: (rows: LaunchWait[]
     const after = JSON.stringify(rows)
     publishLaunchTurn(repo, rows)
     if (before !== after) {
-      const temp = join(dir, `launch-wait-${randomUUID()}.tmp`)
-      try {
-        writeFileSync(temp, after + "\n", { flag: "wx", mode: 0o600 })
-        renameSync(temp, file)
-      } finally {
-        rmSync(temp, { force: true })
-      }
+      writeFileAtomic(file, after + "\n", { mode: 0o600 })
     }
     return result
   })

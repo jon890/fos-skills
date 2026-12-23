@@ -8,8 +8,9 @@
 //     닫힌 PR 은 다음 틱의 ci 에 없으므로, PR 이나 worker 목록을 읽지 못했거나 워크트리 목록이 비었으면(git 이 실패한 것일 수 있다) `WAITING` 으로 적어 다음 틱에 다시 보고
 //     errors 의 merged@<주 Run> 에 이유를 둔다(errors.ts 머리 주석의 「오류 줄 억제」)
 
-import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { mergeNotice } from "../../core/merge-notice.ts"
 import { SEND_MS } from "../../lib/pr/conflicts.ts"
@@ -95,8 +96,7 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
   }
   if (changed) {
     makeParent(file, ctx.repo)
-    writeFileSync(`${file}.tmp`, `${JSON.stringify(seen)}\n`)
-    renameSync(`${file}.tmp`, file)
+    writeFileAtomic(file, `${JSON.stringify(seen)}\n`)
   }
   return errors.length ? errors.join("; ") : null
 }

@@ -6,8 +6,9 @@
 //     그동안은 앞 실패와 같은 이유로 던져 루프가 같은 WATCH-ERROR 를 다시 쓰지 않는다. 묶음이 바뀌거나(새 결정, 답한 결정)
 //     코디네이터가 바뀌면 기다리지 않는다. 틱마다 다시 내던 때는 미룬 결정으로 「정할 것 묻기」 가 몇 분마다 왔다(2026-11-04).
 
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { DECISION_ACK, DECISION_HOLD, isUserDecision, decisionEntries, sameKeys } from "../../core/decisions.ts"
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { readBoard } from "../board/board.ts"
 import { fire } from "./events.ts"
@@ -62,8 +63,7 @@ export async function notifyDecisions(
   }
   const save = () => {
     makeParent(file, repo)
-    writeFileSync(`${file}.tmp`, JSON.stringify(accepted.length ? { ...seen, acknowledged: accepted } : seen))
-    renameSync(`${file}.tmp`, file)
+    writeFileAtomic(file, JSON.stringify(accepted.length ? { ...seen, acknowledged: accepted } : seen))
   }
   const ackErrors: string[] = []
   const closed = new Set<string>()

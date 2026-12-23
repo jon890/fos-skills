@@ -1,11 +1,12 @@
 // 옛 wait 의 끊김 판정을 루프에서 재사용한다. 일부러 끝낸 작업, 끝난 task, 해제된 dispatch, 작업 중인 화면은 알리지 않는다.
 // 그 Run 의 기록이 없으면 이미 끊긴 dispatch 를 기록만 하고 보내지 않는다. 같은 틱의 새 끊김은 WORKER-LOST 하나로 보낸다.
 
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { objectOr } from "../../core/json.ts"
 import { lostWorkers, retriedLost, deliberateEnd, taskClosed } from "../../core/lost-workers.ts"
 import type { Json, Lost } from "../../core/lost-workers.ts"
-import { readFileSync, writeFileSync, renameSync } from "node:fs"
-import { basename, dirname, join } from "node:path"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { orcaJson } from "../orca.ts"
 import { workerRows } from "./workers.ts"
 import { judge, readScreens, screenHandles } from "./worker-state.ts"
@@ -52,9 +53,7 @@ function saveReported(file: string, runId: string, kinds: Record<string, string>
   try {
     makeParent(file, repo)
     // 쓰는 도중에 끊겨도 앞 내용이 깨지지 않게 옆 파일에 쓰고 바꾼다
-    const tmp = join(dirname(file), `${basename(file)}.${process.pid}.tmp`)
-    writeFileSync(tmp, `${JSON.stringify(data, null, 1)}\n`)
-    renameSync(tmp, file)
+    writeFileAtomic(file, `${JSON.stringify(data, null, 1)}\n`)
     return true
   } catch (e) {
     err(`wait-important: 판정한 dispatch 를 ${file} 에 적지 못했다: ${(e as Error).message}`)

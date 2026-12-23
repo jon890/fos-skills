@@ -86,9 +86,10 @@
 // MERGE_QUEUE_GH_RETRIES, MERGE_QUEUE_GH_RETRY_SECONDS, MERGE_QUEUE_SLEEP_SCALE 는 머지 큐와 같다.
 
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { autoMergeConfig } from "../core/auto-merge.ts"
 import { allowNoChecksOf } from "../core/queue-settings.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
@@ -187,8 +188,7 @@ function saveCheckpoint(state: StepState, file: string, before: Checkpoint | nul
     // 다른 실행이 먼저 기록했으면 그 기록을 보존한다.
     if (JSON.stringify(readCheckpoint(file)) !== JSON.stringify(before)) return
     if (resume) {
-      writeFileSync(`${file}.tmp`, JSON.stringify({ head: state.p.ph, waited: state.gateWait }))
-      renameSync(`${file}.tmp`, file)
+      writeFileAtomic(file, JSON.stringify({ head: state.p.ph, waited: state.gateWait }))
     } else {
       rmSync(file, { force: true })
     }

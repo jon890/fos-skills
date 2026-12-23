@@ -6,6 +6,7 @@ import { homedir } from "node:os"
 import { basename, join, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { expandArgs } from "../lib/args.ts"
 import { usageError } from "../lib/help/format.ts"
 import { FEEDBACK_HELP, feedbackNext, recordHelp } from "../lib/help/records.ts"
@@ -130,16 +131,14 @@ export function main(argv: string[]): number {
         if (target !== undefined && !TARGETS.includes(target as (typeof TARGETS)[number])) throw new Usage('--target 은 "core 스킬" 또는 "이 저장소" 다')
         const candidate = found.candidates.find((c) => c.slug === slug)
         if (!candidate) throw new Refused(`${slug} 후보가 없다. feedback list 로 이름을 본다`)
-        const temp = `${file}.tmp-${process.pid}`
-        writeFileSync(
-          temp,
+        writeFileAtomic(
+          file,
           render(candidate.title, {
             ...candidate.values,
             ...(target === undefined ? {} : { 대상: target }),
             상태: status,
           }),
         )
-        renameSync(temp, file)
         process.stdout.write(`SET ${slug} ${status}\n`)
       }
     } else {

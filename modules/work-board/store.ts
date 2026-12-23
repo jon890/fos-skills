@@ -28,8 +28,9 @@
 // 옛 형식(items 객체, status 'goal')은 읽지 않고 format.ts 의 안내로 예외를 던진다.
 
 import { createHash } from "node:crypto"
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync } from "node:fs"
 import { dirname } from "node:path"
+import { writeFileAtomic } from "../kit/atomic-write.ts"
 import { LockTimeout, withFileLock, type Lock } from "../file-lock.ts"
 import { boardFormatProblem } from "./format.ts"
 import { applyOp, autoRefusal, backsUp, find, localIso, normalizeItem, recordAuto, snapshot, stepKey, type Board, type BoardOp, type Item, type OpValue, type Refusal, type Warning } from "./ops.ts"
@@ -158,14 +159,17 @@ function once(file: string, lock: Lock, plan: PurePlan, recompute: boolean, now:
 // 임시 파일에 쓰고 이름을 바꾼다. 쓰기 직전에 잠금의 표지를 확인한다. 표지가 없으면 쓰지 않고 false 다.
 // 사본(backup)은 이름을 바꾸기 전 파일을 <보드 파일>.bak 으로 남긴다. 사본 옮기기 실패는 저장을 막지 않고 경고로 알린다
 export function saveBoard(path: string, board: unknown, lock: { held(): boolean }, backup = false, onWarning: (warning: Warning) => void = () => {}): boolean {
-  const tmp = `${path}.${process.pid}.tmp`
   const backupTmp = `${path}.bak.${process.pid}.tmp`
   try {
-    writeFileSync(tmp, JSON.stringify(board, null, 1))
-    if (!lock.held()) return false
-    const hasBackup = backup && existsSync(path)
-    if (hasBackup) copyFileSync(path, backupTmp)
-    renameSync(tmp, path)
+    let hasBackup = false
+    const saved = writeFileAtomic(path, JSON.stringify(board, null, 1), {
+      beforeRename: () => {
+        if (!lock.held()) return false
+        hasBackup = backup && existsSync(path)
+        if (hasBackup) copyFileSync(path, backupTmp)
+      },
+    })
+    if (!saved) return false
     if (hasBackup) {
       try {
         renameSync(backupTmp, `${path}.bak`)
@@ -175,13 +179,11 @@ export function saveBoard(path: string, board: unknown, lock: { held(): boolean 
     }
     return true
   } finally {
-    for (const one of [tmp, backupTmp]) {
-      try {
-        unlinkSync(one)
-      } catch (error) {
-        // oxlint-disable-next-line eslint/no-unsafe-finally -- 임시 파일 삭제 실패는 호출자에게 알려야 한다.
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-      }
+    try {
+      unlinkSync(backupTmp)
+    } catch (error) {
+      // oxlint-disable-next-line eslint/no-unsafe-finally -- 임시 파일 삭제 실패는 호출자에게 알려야 한다.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
     }
   }
 }

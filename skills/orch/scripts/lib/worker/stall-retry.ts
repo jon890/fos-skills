@@ -4,8 +4,9 @@
 // 횟수는 <orch 루트>/state/stall-retries.json 의 { <dispatch>: { since, tries } } 에 둔다. since 가 같으면 같은 멈춤이라 이어 세고, 바뀌면 처음부터 센다.
 // 쓰는 도중에 끝나도 앞 내용이 남게 임시 파일에 쓰고 이름을 바꾼다.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { NAMES, orchDir } from "../paths.ts"
 
@@ -37,8 +38,7 @@ export function retryStalled(repo: string, stall: { dispatch: string; state: str
   if (tries >= limit) return false
   all[stall.dispatch] = { since: stall.since, tries: tries + 1 }
   mkdirSync(dir, { recursive: true })
-  writeFileSync(`${file}.tmp`, JSON.stringify(all))
-  renameSync(`${file}.tmp`, file)
+  writeFileAtomic(file, JSON.stringify(all))
   send(stall.dispatch, RETRY_BODY)
   return true
 }

@@ -24,8 +24,9 @@
 //   영구 이력에 없는 dispatch 는 띄운 기록 파일을 쓴 시각을 쓴다. worker-start 가 실패를 돌려줬지만 worker 가 뜬 띄우기는 띄운 기록만 남아
 //   머지된 PR 의 완료 보고를 DONE-SUSPECT 로 알렸다(2026-12-07 nhncloud-cli).
 //   머지 알림으로 열린 후속 Task 는 Orca 의 followUpOf 로 이전 준비 보고를 찾고, PR 의 브랜치·head·머지 커밋을 대조한다.
-import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { classify, context, isReport, noPrInstruction, payload, priorReadyOf, REPORT_TYPES } from "../lib/spec/completion.ts"
 import { senderOf } from "../core/message-fields.ts"
 import { mergeNotice } from "../core/merge-notice.ts"
@@ -145,8 +146,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
   seen.events ??= []
   const save = () => {
     makeParent(file, repo)
-    writeFileSync(`${file}.tmp`, JSON.stringify(seen))
-    renameSync(`${file}.tmp`, file)
+    writeFileAtomic(file, JSON.stringify(seen))
   }
   if (!before) {
     seen.ids = done.map((m) => String(m.id))

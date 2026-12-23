@@ -15,11 +15,12 @@
 //
 // REMOVED_CONFIG_KEYS 는 orch 5.2.0 에서 지운 키다. 실행 전에 거부하고 핸들러로 옮기는 명령을 알린다.
 
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../core/json.ts"
 import { SECTIONS } from "../core/config.ts"
 import { ConfigError, RemovedConfigError, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS } from "../core/config.ts"
 import type { Config } from "../core/config.ts"
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { orchWord } from "./commands.ts"
 import { isFile } from "./fs.ts"
@@ -82,14 +83,11 @@ export function updateConfig(repo: string, change: (value: unknown, exists: bool
       const next = change(read.exists ? read.value : {}, read.exists)
       if (next === undefined) return
       if (opts.file === undefined) ensure("config", repo)
-      const temp = `${file}.${process.pid}.tmp`
-      try {
-        writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, "utf8")
-        if (!lock.held()) throw new ConfigError(`설정 파일 잠금을 잃었다: ${file}. 다시 실행한다`)
-        renameSync(temp, file)
-      } finally {
-        rmSync(temp, { force: true })
-      }
+      writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`, {
+        beforeRename: () => {
+          if (!lock.held()) throw new ConfigError(`설정 파일 잠금을 잃었다: ${file}. 다시 실행한다`)
+        },
+      })
     },
     opts,
   )

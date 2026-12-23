@@ -48,8 +48,9 @@
 //                  날짜 꼴이면 위 날짜 규칙을 따르고 nextVersion 으로 내려가지 않는다. 같은 날의 같은 설명이면 ReserveRejected 다.
 //   - prune        gone 이 true 인 항목만 지운다. null(판정 못 함)과 false 는 남긴다. 지우면 그 번호가 다시 나가기 때문이다
 
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { compareVersion } from "./auto-merge.ts"
 import type { Migration } from "./auto-merge.ts"
@@ -104,18 +105,7 @@ export function readReservations(repo: string, store: ReservationStore = "migrat
 export function writeReservations(repo: string, list: Reservation[], store: ReservationStore = "migration"): void {
   const file = reservationsFile(repo, store)
   makeParent(file, repo)
-  const tmp = `${file}.${process.pid}.tmp`
-  try {
-    writeFileSync(tmp, `${JSON.stringify({ reservations: list }, null, 2)}\n`, "utf8")
-    renameSync(tmp, file)
-  } catch (e) {
-    try {
-      unlinkSync(tmp)
-    } catch {
-      // 옆 파일이 없거나 지우지 못했다. 원래 오류를 던지는 것이 먼저다
-    }
-    throw e
-  }
+  writeFileAtomic(file, `${JSON.stringify({ reservations: list }, null, 2)}\n`)
 }
 
 export function addedPaths(files: unknown): string[] {

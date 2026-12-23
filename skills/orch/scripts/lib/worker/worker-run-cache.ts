@@ -10,8 +10,9 @@
 // hook 은 보내려는 handle 을 살아 있는 handle 로 넘긴다. 캐시가 없거나 손상됐으면 정상 조회로 돌아간다.
 
 import { createHash } from "node:crypto"
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { machineDir } from "../machine/machine.ts"
 import { orcaBin } from "../orca.ts"
@@ -118,8 +119,7 @@ export class WorkerRunCache {
     try {
       const file = this.file(run)
       mkdirSync(join(machineDir(), "worker-runs"), { recursive: true })
-      writeFileSync(`${file}.${process.pid}.tmp`, JSON.stringify({ updated: run.updated_at, rows }))
-      renameSync(`${file}.${process.pid}.tmp`, file)
+      writeFileAtomic(file, JSON.stringify({ updated: run.updated_at, rows }))
     } catch {
       /* 캐시 쓰기 실패는 다음 조회만 늘린다 */
     }

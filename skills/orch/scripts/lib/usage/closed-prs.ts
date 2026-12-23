@@ -12,9 +12,9 @@
 //              ORCH_GH_CACHE=0 이면 쓰지 않고, ORCH_GH_CACHE_TTL_SECONDS 가 있으면 그 값이다(lib/github/gh-budget.ts 의 readTtl 과 같다)
 //   한도       GitHub API 한도 오류가 나면 그 자리에서 조회를 멈추고 limited 를 참으로 낸다. 부르는 쪽이 한 줄만 알린다
 
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { randomUUID } from "node:crypto"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { apiTarget, GhRateLimit } from "../github/gh.ts"
 import { github, jsonResult } from "../github/port.ts"
@@ -72,18 +72,12 @@ function readCache(repo: string): Record<string, Entry> {
 
 // 만료된 항목을 지우고 새 결과를 더한다. 동시에 쓴 결과가 사라지면 다음 훑기가 다시 읽을 뿐이다
 function writeCache(repo: string, fresh: Record<string, Entry>, now: number): void {
-  const temp = join(pathOf("state", repo), `${CACHE_FILE}.${process.pid}.${randomUUID()}.tmp`)
   try {
     const dir = ensure("state", repo)
     const kept = Object.fromEntries(Object.entries({ ...readCache(repo), ...fresh }).filter(([, entry]) => isObject(entry) && entry.expires > now))
-    writeFileSync(temp, JSON.stringify(kept))
-    renameSync(temp, join(dir, CACHE_FILE))
+    writeFileAtomic(join(dir, CACHE_FILE), JSON.stringify(kept))
   } catch {
-    try {
-      unlinkSync(temp)
-    } catch {
-      /* 임시 파일이 없다 */
-    }
+    // 캐시를 남기지 못하면 다음 훑기가 다시 읽을 뿐이다
   }
 }
 

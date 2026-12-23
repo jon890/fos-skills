@@ -26,8 +26,9 @@
 // 동점 키가 없으면 디렉터리 읽기 순서가 순서를 정해 실행마다 최신이 달라진다.
 
 import type { Generation } from "../accounts/model-generation.ts"
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { realPath } from "../fs.ts"
 import { git } from "../git.ts"
 import { ensure, pathOf } from "../paths.ts"
@@ -108,9 +109,7 @@ export function recordLaunch(repo: string, launch: Launch): void {
   mkdirSync(join(file, ".."), { recursive: true })
   const forked = launch.base && !launch.base_commit && existsSync(join(launch.worktree, ".git")) ? git(launch.worktree, ["merge-base", `origin/${launch.base}`, "HEAD"]) : null
   if (forked?.code === 0 && forked.stdout.trim()) launch = { ...launch, base_commit: forked.stdout.trim() }
-  const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, `${JSON.stringify({ ...launch, worktree: realPath(launch.worktree) })}\n`, "utf8")
-  renameSync(tmp, file)
+  writeFileAtomic(file, `${JSON.stringify({ ...launch, worktree: realPath(launch.worktree) })}\n`)
 }
 
 export function readLaunch(repo: string, dispatch: string): Launch | null {

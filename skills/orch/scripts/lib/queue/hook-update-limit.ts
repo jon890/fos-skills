@@ -18,8 +18,9 @@
 //   닫힌 PR 의 항목은 남는다. 한도 보류는 드물고 항목이 작아 정리 규칙을 두지 않는다.
 // 코디네이터가 직접 건 큐는 이 기록을 읽지 않는다. 사람이 다시 거는 길을 막지 않는다.
 
-import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { makeParent, pathOf } from "../paths.ts"
 
 export type HookUpdateLimit = { head: string; at: string; reason: string }
@@ -56,9 +57,7 @@ export function updateLimited(limits: HookUpdateLimits, pr: number, head: string
 function write(repo: string, limits: HookUpdateLimits): void {
   const file = hookUpdateLimitFile(repo)
   makeParent(file, repo)
-  const temporary = `${file}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(limits)}\n`, "utf8")
-  renameSync(temporary, file)
+  writeFileAtomic(file, `${JSON.stringify(limits)}\n`)
 }
 
 // 쓰지 못하면 예외를 던진다. 부르는 쪽(머지 큐)이 경고 한 줄을 내고 보류는 그대로 한다

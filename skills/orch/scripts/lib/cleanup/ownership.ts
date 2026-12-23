@@ -30,12 +30,13 @@
 //     blocker        안전하면 빈 문자열, 남길 때는 이유
 //     sessionBase    이 세션의 기준 폴더(ORCH_SESSION_CWD)가 그 워크트리이거나 그 안이면 남길 이유, 아니면 빈 문자열
 
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { realPath, inside } from "../fs.ts"
 import { orcaBin, withFull } from "../orca.ts"
 import { runAsync } from "../proc.ts"
 import { WorkerRunCache, decideProbe, probeFromList, type RunInfo } from "../worker/worker-run-cache.ts"
-import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 
 // Run 마다 읽을 때 동시에 띄우는 orca 수. Run 251개 실측: 8 이면 30초, 16 이면 18초
 
@@ -225,8 +226,7 @@ export function workerSnapshot(file?: string): {
   const known = new Map<string, WorkerRow[]>()
   const save = (value: unknown) => {
     if (!file) return
-    writeFileSync(`${file}.tmp`, JSON.stringify(value))
-    renameSync(`${file}.tmp`, file)
+    writeFileAtomic(file, JSON.stringify(value))
   }
   const all = cached(async () => {
     if (file) {

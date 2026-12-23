@@ -16,9 +16,10 @@
 //     잠자기가 아닌 시간 초과는 이유에 그때 돌던 정리 단계를 붙인다(`종료 코드 124 (시간 초과, 단계 remote-branches)`).
 //     단계는 cleanup-sweep 이 ORCH_SWEEP_CACHE 폴더의 stage 파일에 적는다(cleanup/cleanup-sweep.ts 의 markStage)
 
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { pruneFixDrafts } from "../../lib/board/fix-hold.ts"
 import { orchWord, scriptPath } from "../../lib/commands.ts"
@@ -87,8 +88,7 @@ function relayFinishMissing(repo: string, stdout: string, run: string | null): v
   if (!changed) return
   try {
     makeParent(file, repo)
-    writeFileSync(`${file}.tmp`, `${JSON.stringify(seen)}\n`)
-    renameSync(`${file}.tmp`, file)
+    writeFileAtomic(file, `${JSON.stringify(seen)}\n`)
   } catch (e) {
     log(`orch-loop: 마무리 빠짐 기록을 쓰지 못했다: ${oneLine(e)}`)
   }
@@ -127,8 +127,7 @@ export function relayApprovalExpired(repo: string, stdout: string, nowMs = Date.
   if (!changed) return
   try {
     makeParent(file, repo)
-    writeFileSync(`${file}.tmp`, `${JSON.stringify(seen)}\n`)
-    renameSync(`${file}.tmp`, file)
+    writeFileAtomic(file, `${JSON.stringify(seen)}\n`)
   } catch (e) {
     log(`orch-loop: 승인 카드 만료 기록을 쓰지 못했다: ${oneLine(e)}`)
   }

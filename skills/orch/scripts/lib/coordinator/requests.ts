@@ -10,8 +10,9 @@
 // 메시지: lib/coordinator/run-notice.ts 의 notifyRun 으로 `orca orchestration send --to run:<Run>` 을 보낸다. payload 의 source 는 orch-request 다.
 //     답의 대상은 core 의 replyTarget 이다. 보낸 Run 에 닿는지는 lib/coordinator/main-coordinator.ts 의 runReachable 로 본다. 터미널이 바뀌었어도 루프가 그 Run 으로 살아 있으면 닿는다.
 
-import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, unlinkSync } from "node:fs"
 import { basename, join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import type { LockOptions } from "../../../../../modules/file-lock.ts"
 import { lineBody, lineProblem, MAX_BODY } from "../../../../../extensions/work-board/hooks/line-rules.js"
@@ -105,9 +106,7 @@ function recordFile(repo: string, number: number): string {
 
 function write(file: string, value: unknown, repo: string): void {
   if (!existsSync(file)) makeParent(file, repo)
-  const temporary = `${file}.${process.pid}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(value, null, 1)}\n`)
-  renameSync(temporary, file)
+  writeFileAtomic(file, `${JSON.stringify(value, null, 1)}\n`)
 }
 
 // 다음 번호를 잡는다. 잠금 안에서 읽고 올린다. 번호는 다시 쓰지 않는다

@@ -20,10 +20,10 @@
 // 이어 맡기기: 머지 전 완료 보고를 되돌리거나(origin returned) 멈춘 worker 를 이어 보내(origin stopped) 생긴 dispatch 가 PR 준비를 알려도
 //     opened_pr 는 retry_of 를 거슬러 이어 맡기 전 dispatch 에 둔다. opened_pr 는 PR 의 모델과 품질을 붙일 dispatch 다.
 //     returned 는 되돌림으로 생긴 dispatch 수, stopped 는 이 PR 의 dispatch 가 보고 없이 멈춘(Orca 의 finished 멈춤 보고) 수다.
-import { readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
-import { randomUUID } from "node:crypto"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { loadConfig } from "../config.ts"
 import { readKeys } from "../../core/config-zone.ts"
 import type { ReviewProvider } from "../../core/config-keys.ts"
@@ -222,14 +222,11 @@ async function editRoutingRecords(repo: string, edit: (rows: RoutingRecord[]) =>
   const file = join(dir, "routing-log.jsonl")
   const lock = join(dir, "routing-log.lock")
   if (!(await acquireLock(lock, Date.now() + 5000))) throw new Error("기록 잠금 시간 초과")
-  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`
   try {
     const rows = routingRecords(repo)
     if (!edit(rows)) return
-    writeFileSync(temp, rows.map((row) => JSON.stringify(row)).join("\n") + "\n")
-    renameSync(temp, file)
+    writeFileAtomic(file, rows.map((row) => JSON.stringify(row)).join("\n") + "\n")
   } finally {
-    attempt(() => unlinkSync(temp))
     releaseLock(lock)
   }
 }
@@ -260,13 +257,7 @@ function readCorrections(repo: string): Corrections {
 // 처음 만들 때도 쓴다. 못 쓰면 다음 훑기가 다시 읽을 뿐이라 부르는 쪽은 실패를 넘긴다
 function writeCorrections(repo: string, corrections: Corrections): void {
   const file = join(ensure("state", repo), CORRECTIONS_FILE)
-  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(temp, JSON.stringify(Object.fromEntries(corrections)) + "\n")
-    renameSync(temp, file)
-  } finally {
-    attempt(() => unlinkSync(temp))
-  }
+  writeFileAtomic(file, JSON.stringify(Object.fromEntries(corrections)) + "\n")
 }
 
 export async function storeFollowUps(repo: string, updates: FollowUpUpdate[]): Promise<void> {

@@ -40,6 +40,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { decisionEntries, flatten } from "../core/decisions.ts"
 import { usageError } from "../lib/help/format.ts"
@@ -91,9 +92,7 @@ class Usage extends Error {}
 
 function writeAtomic(file: string, body: string): void {
   mkdirSync(dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, body)
-  renameSync(tmp, file)
+  writeFileAtomic(file, body)
 }
 
 export function addEntry(repo: string, section: Section, text: string, now = new Date()): { code: number; line: string } {
