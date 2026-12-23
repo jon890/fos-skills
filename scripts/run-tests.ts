@@ -86,6 +86,10 @@
 //   `원격 로그 <파일>:` 머리 아래 표준 출력으로 낸다. node.log 는 spec 출력의 `✖ failing tests:` 부터, 없으면 끝부분이다.
 //   로그마다 끝 REMOTE_LOG_LINES 줄까지만 낸다.
 //
+// CI 에서 돌 때(GITHUB_ACTIONS=true):
+//   실패가 있으면 끝 줄 앞에 실패한 테스트 이름과 오류를 `실패 로그 <파일>:` 머리 아래 표준 출력으로 낸다. `orch ci log` 가 이것을 읽는다.
+//   고르는 부분과 상한은 test-runner/ci-failure-log.ts 가 소유한다. 로컬 실행은 로그 경로만 낸다.
+//
 // 결과 폴더에는 단계별 로그와 summary.txt 를 쓴다. summary.txt 는 node 파일과 tsc 가 끝날 때마다
 // 한 줄씩 늘고(`통과 <이름> <초>s`, `실패 <이름> <초>s (<이유>) 로그: <로그>`), 모두 끝나면
 // `결과: 통과 P, 실패 F, 전체 T, 걸린 시간 Ss` 끝 줄을 쓴다. --shard 로 돌았으면 끝 줄 뒤에 `, shard I/N` 을 붙인다.
@@ -109,6 +113,7 @@ import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
 import { isMain } from "../modules/kit/is-main.ts"
 import { spawnSync } from "./lib/spawn.ts"
+import { ciFailureLog, logArtifact } from "./test-runner/ci-failure-log.ts"
 import { loadShardTimes, splitByTime, type Times } from "./test-runner/shard-times.ts"
 import { headline, needsHeavy, selectInRepo, TEST_FILE, type Selection } from "./test-runner/test-select.ts"
 
@@ -660,6 +665,7 @@ async function run(opts: Options, cwd: string, launch: typeof spawn, preset?: Ta
   const boardNote = homeBoardNote(homeBoard, before, boardSnapshot(homeBoard))
   if (boardNote) console.log(boardNote)
   if (process.env.HEAVY_SLOT_HELD === "remote") for (const log of failedLogs) console.log(remoteLog(log).join("\n"))
+  else if (process.env.GITHUB_ACTIONS === "true") for (const log of failedLogs) console.log(ciFailureLog(log, logArtifact(log, opts.shard)).join("\n"))
   // shard 로 돌았으면 끝 줄에 몫을 붙인다. 상주 루프가 모든 shard 의 요약을 받았는지 센다(skills/orch/scripts/lib/records/test-times.ts)
   const end = `${END_PREFIX}통과 ${passed}, 실패 ${failed}, 전체 ${passed + failed}, 걸린 시간 ${seconds(started).toFixed(1)}s${opts.shard ? `, shard ${opts.shard.index}/${opts.shard.count}` : ""}`
   appendFileSync(summary, end + "\n")

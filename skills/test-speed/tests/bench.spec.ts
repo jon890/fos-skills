@@ -205,6 +205,7 @@ describe("명령 경계", () => {
   test("대기열은 측정할 명령을 환경으로 넘기고 자리를 받은 뒤 그 명령을 측정한다", async () => {
     const argv = ["--runs", "1", "--", "node", "run-tests.ts-marker.js"]
     const done = await invoke(argv, {
+      runGit: () => ({ ok: true, out: "a".repeat(40), err: "" }),
       wrap: async (forwarded) => {
         const { args, env } = heavyCommand(forwarded)
         assert.deepEqual(args.slice(0, 3), ["slot", "heavy", "--"])
@@ -222,6 +223,47 @@ describe("명령 경계", () => {
       },
     })
     assert.equal(done.code, 0, done.stderr)
+  })
+
+  for (const [name, given, ref] of [
+    ["지정한 HEAD", ["--base", "HEAD"], "HEAD"],
+    ["기본값 origin/main", [], "origin/main"],
+  ] as const) {
+    test(`대기열에 넣은 뒤 ${name} 이 다른 커밋을 가리켜도 넣을 때의 커밋을 기준으로 비교한다`, async () => {
+      const { root, base, runGit } = repo()
+      let tip = base
+      const moving: typeof runGit = (args, cwd) => (args[2] === `${ref}^{commit}` ? { ok: true, out: tip, err: "" } : runGit(args, cwd))
+      const sides: string[] = []
+      // 측정할 명령에 든 --base 와 -- 는 건드리지 않는다
+      const command = ["node", "x.ts", "--base", "other", "--", "y"]
+      const done = await invoke(["--repo", root, ...given, "--runs", "1", "--", ...command], {
+        runGit: moving,
+        wrap: async (forwarded) => {
+          tip = "b".repeat(40)
+          const wrapped = await invoke([], {
+            env: { ...heavyCommand(forwarded).env, HEAVY_SLOT_HELD: "1" },
+            measure: (opts, log) =>
+              bench(opts, log, moving, async (got, cwd) => {
+                assert.deepEqual(got, command)
+                sides.push(readFileSync(join(cwd, "side.txt"), "utf8"))
+                return { seconds: 0.1, code: 0, output: "" }
+              }),
+          })
+          assert.match(wrapped.stderr, new RegExp(`= ${base.slice(0, 12)},`))
+          return wrapped.code
+        },
+      })
+      assert.equal(done.code, 0, done.stderr)
+      assert.deepEqual(sides, ["before", "after"])
+      assert.ok(done.stderr.includes(`비교 기준: ${ref} = ${base.slice(0, 12)}`), done.stderr)
+    })
+  }
+
+  test("기준 커밋을 찾지 못하면 대기열에 넣지 않고 이유와 함께 종료 코드 2 다", async () => {
+    const { root, runGit } = repo()
+    const done = await invoke(["--repo", root, "--base", "no-such-ref", "--", "true"], { runGit })
+    assert.equal(done.code, 2)
+    assert.match(done.stderr, /기준 커밋을 찾지 못했다: no-such-ref/)
   })
 
   test("원격에서 돌게 되면 측정하지 않고 이유와 함께 종료 코드 2 다", async () => {

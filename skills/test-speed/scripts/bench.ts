@@ -18,6 +18,7 @@
 //   모든 실행을 한 자리 안에서 돈다. 실행마다 자리를 다시 잡으면 그 사이 다른 검사가 끼어 부하가 달라진다.
 //   인자는 명령 줄 대신 환경 변수 TEST_SPEED_BENCH_ARGV 로 넘긴다. 측정할 명령(run-tests.ts 등)이 명령 줄에 보이면 heavy-slot 이
 //   remote.commands 에 맞춰 원격으로 보내는데, 원격 복사본은 커밋 이력이 없어 기준 커밋을 꺼낼 수 없다.
+//   기준은 대기열에 넣기 전에 커밋 SHA 로 바꿔 넘긴다. 기다리는 사이 커밋을 만들거나 origin/main 이 바뀌어도 처음 커밋과 비교한다.
 //   원격에서 돌게 되면(HEAVY_SLOT_HELD=remote) 측정하지 않고 2 로 끝난다.
 // 실행: 명령은 셸 없이 띄우고, 저장소 시간 기록에 섞이지 않게 RUN_TESTS_NO_RECORD=1 을 준다.
 //   부하는 실행 직전의 1분 평균 부하(os.loadavg)다. 통과 칸은 테스트 수다. run-tests.ts 의 끝 줄은 파일 수라서
@@ -132,11 +133,17 @@ function git(args: string[], cwd: string): { ok: boolean; out: string; err: stri
   return { ok: !done.error && done.status === 0, out: (done.stdout ?? "").trim(), err: (done.stderr ?? "").trim() }
 }
 
+// 기준 ref 를 커밋 SHA 로 바꾼다. 찾지 못하면 이유 문자열을 낸다
+function resolveBase(repo: string, base: string, runGit = git): { sha: string } | string {
+  const resolved = runGit(["rev-parse", "--verify", `${base}^{commit}`], repo)
+  return resolved.ok ? { sha: resolved.out } : `기준 커밋을 찾지 못했다: ${base} (${resolved.err})`
+}
+
 // 기준 커밋의 전체 복사본을 dir 에 git 저장소로 만들고 node_modules 를 링크한다. 실패하면 이유 문자열을 낸다
 export function makeBaseCopy(repo: string, base: string, dir: string, runGit = git): { sha: string; linked: string[] } | string {
-  const resolved = runGit(["rev-parse", "--verify", `${base}^{commit}`], repo)
-  if (!resolved.ok) return `기준 커밋을 찾지 못했다: ${base} (${resolved.err})`
-  const sha = resolved.out
+  const resolved = resolveBase(repo, base, runGit)
+  if (typeof resolved === "string") return resolved
+  const { sha } = resolved
   const cloned = runGit(["clone", "-q", "--shared", "--no-checkout", repo, dir], repo)
   if (!cloned.ok) return `기준 복사본을 만들지 못했다: ${cloned.err}`
   const checked = runGit(["checkout", "-q", "--detach", sha], dir)
@@ -231,10 +238,11 @@ type MainDeps = {
   stderr?: (text: string) => void
   wrap?: typeof wrapHeavy
   measure?: typeof bench
+  runGit?: typeof git
 }
 
 export async function main(given: string[], deps: MainDeps = {}): Promise<number> {
-  const { env = process.env, stdout = (text) => process.stdout.write(text), stderr = (text) => process.stderr.write(text), wrap = wrapHeavy, measure = bench } = deps
+  const { env = process.env, stdout = (text) => process.stdout.write(text), stderr = (text) => process.stderr.write(text), wrap = wrapHeavy, measure = bench, runGit = git } = deps
   const passed = env[ARGV_ENV]
   const argv = given.length === 0 && passed ? (JSON.parse(passed) as string[]) : given
   if (env.HEAVY_SLOT_HELD === "remote") {
@@ -246,7 +254,17 @@ export async function main(given: string[], deps: MainDeps = {}): Promise<number
     stderr(`${opts}\n${USAGE}\n`)
     return 2
   }
-  if (opts.slot && !env.HEAVY_SLOT_HELD) return wrap(argv)
+  if (opts.slot && !env.HEAVY_SLOT_HELD) {
+    const resolved = resolveBase(opts.repo ?? process.cwd(), opts.base, runGit)
+    if (typeof resolved === "string") {
+      stderr(`bench: ${resolved}\n`)
+      return 2
+    }
+    stderr(`bench: 비교 기준: ${opts.base} = ${resolved.sha.slice(0, 12)}\n`)
+    // 측정할 명령 앞의 `--` 자리에 넣는다. 뒤에 온 --base 가 앞의 것보다 우선한다
+    const at = argv.length - opts.command.length - 1
+    return wrap([...argv.slice(0, at), "--base", resolved.sha, ...argv.slice(at)])
+  }
   const { lines, code } = await measure(opts, (line) => stderr(`bench: ${line}\n`))
   if (lines.length > 0) stdout(`${lines.join("\n")}\n`)
   return code
