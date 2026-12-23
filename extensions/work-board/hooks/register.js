@@ -1,5 +1,5 @@
 import { boardApprovalReader } from "../../../skills/orch/scripts/lib/board-queries/board-approval-view.ts"
-import { readBoardWorkers } from "../../../skills/orch/scripts/lib/board-queries/board-worker-list.ts"
+import { readBoardWorkerList, readBoardWorkers } from "../../../skills/orch/scripts/lib/board-queries/board-worker-list.ts"
 import { readBoardTerminals } from "../../../skills/orch/scripts/lib/board-queries/board-terminal-list.ts"
 import { autoAlertKind, isQuestionCandidate, STOP_NOTES, stopReason as stopReasonOf } from "../../../skills/orch/scripts/lib/board-queries/board-question-alerts.ts"
 import { BOARD_FILE, LEGACY_BOARD_FILES } from "../../../modules/work-board/locations.ts"
@@ -174,7 +174,7 @@ const INTERACTIVE_PANE_SURFACES = ["terminal", "desktop", "vscode"]
 const COMMAND_TIMEOUT_MS = 20000
 // orch 의 저장소 잠금 대기(최대 65초) 뒤 gh 가 끝날 시간도 확보한다.
 const GITHUB_TIMEOUT_MS = 90000
-// bin/worker-marks.ts 는 worker 목록을 다시 읽고 워크트리마다 파일을 훑는다
+// bin/worker-marks.ts 는 워크트리마다 파일을 훑는다
 const MARKS_TIMEOUT_MS = 30000
 const FEEDBACK_MS = 5 * 60 * 1000
 // main 의 최신 커밋은 세션 시작, /board 열 때, 활성 상태에서 이 주기, 갱신 직후에 읽는다(D2).
@@ -719,8 +719,8 @@ export function mergingIds(workers, prs) {
     .map((worker) => worker.id)
 }
 
-// bin/worker-marks.ts 를 부르는 명령
-export function marksArgv(script, repo, runId, asking, merging, questionsUnknown) {
+// bin/worker-marks.ts 를 부르는 명령. workers 는 이번 주기에 읽은 살아 있는 행이다. 판정이 같은 목록을 다시 읽지 않는다
+export function marksArgv(script, repo, runId, asking, merging, questionsUnknown, workers = null) {
   return [
     "node",
     "--disable-warning=ExperimentalWarning",
@@ -728,6 +728,7 @@ export function marksArgv(script, repo, runId, asking, merging, questionsUnknown
     "--repo",
     repo,
     ...(runId ? ["--run", runId] : []),
+    ...(runId && workers ? ["--workers", JSON.stringify(workers)] : []),
     ...asking.flatMap((id) => ["--asking", id]),
     ...merging.flatMap((id) => ["--merging", id]),
     ...(questionsUnknown ? ["--questions-unknown"] : []),
@@ -1335,6 +1336,7 @@ async function loadLive($) {
     questionDispatches: new Map(),
   }
   let asking = []
+  let openWorkers = []
   try {
     try {
       const current = JSON.parse(await run($, ["orca", "orchestration", "run-current", "--full", "--json"]))
@@ -1345,7 +1347,9 @@ async function loadLive($) {
     }
     if (next.runId) {
       try {
-        next.workers = await queryWorkers($, next.runId)
+        const listed = await readBoardWorkerList(next.runId, (argv) => run($, argv))
+        next.workers = listed.workers
+        openWorkers = listed.open
       } catch (failure) {
         next.errors.workers = String(failure.message || failure)
       }
@@ -1390,6 +1394,7 @@ async function loadLive($) {
           asking,
           mergingIds(next.workers || [], next.prs),
           Boolean(next.errors.questions),
+          openWorkers,
         )
         const marks = parseMarks(await run($, argv, MARKS_TIMEOUT_MS))
         next.marks = marks.marks
