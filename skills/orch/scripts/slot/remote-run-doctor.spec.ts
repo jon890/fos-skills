@@ -2,7 +2,7 @@
 // 별칭 풀이(ssh -G)는 대역 함수로 바꾼다. 접속하지 않는다.
 
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
@@ -65,6 +65,17 @@ test("remote.jdk 와 remote.browsers 가 없으면 보지 않는다고 내고, g
   assert.match(text, /JDK: remote\.jdk 가 없어 JDK 버전을 보지 않는다/)
   assert.match(text, /브라우저: remote\.browsers 가 없어 브라우저를 보지 않는다/)
   assert.doesNotMatch(text, /Gradle:/)
+})
+
+test("remote.deps 를 두면 준비 목록에 폴더마다 필요한 pnpm 버전을 내고, 설치할 수 없는 폴더는 이유를 낸다", () => {
+  mkdirSync(join(repo, "web"))
+  writeFileSync(join(repo, "web", "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+  writeFileSync(join(repo, "web", "package.json"), '{"packageManager":"pnpm@12.25.1"}')
+  const config = { remote: { host: "homeserver", commands: ["test:browser"], deps: ["web", "docs"] } }
+  const text = remoteLines(repo, config, () => "192.168.0.10").join("\n")
+  assert.match(text, /\n {2}의존성\(web\): pnpm 12\.25\.1 이\(packageManager 와 같은 버전\) 원격 PATH 에 있다/)
+  assert.match(text, /\n {2}의존성\(docs\): 준비할 수 없어 맥에서 돈다\. lock 파일\(package-lock\.json 이나 pnpm-lock\.yaml\)이 없다/)
+  assert.doesNotMatch(text, /npm ci/)
 })
 
 test("저장소 루트에 gradlew 가 있으면 Gradle 캐시와 사설 저장소 자격 증명 줄을 낸다", () => {
