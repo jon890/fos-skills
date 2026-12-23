@@ -200,5 +200,6 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     secrets: { good: [[], ['GH_TOKEN', '_X1']], bad: ['GH_TOKEN', ['1A'], ['A-B'], [1], null] },
     jdk: { good: ['21', '8', '17'], bad: [21, '1.8', '21.0', 'abc', '0', '', null] },
     browsers: { good: [[], ['chromium'], ['chromium', 'firefox', 'chromium-headless-shell']], bad: ['chromium', ['Chromium'], ['chromium;rm'], [1], null] },
+    deps: { good: [[], ['web'], ['.', 'apps/web', '.config/x', '..a']], bad: ['web', ['/web'], ['web/'], ['../web'], ['a/../b'], ['a//b'], ['./web'], ['-C'], ['a b'], [''], [1], null] },
   },
 }

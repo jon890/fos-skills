@@ -283,6 +283,7 @@ export const SLOT_GUIDE = `무거운 검사
   heavy.require_slot 에 맞는 명령을 감싸지 않고 부르면 Claude 의 Bash 훅이 막는다. 적는 법과 예시는 \`orch slot heavy --help\`
 원격 실행
   설정 remote 절을 두면 맞는 명령을 다른 컴퓨터에서 돌린다. \`orch config show --all remote\`
+  package.json 이 하위 폴더에만 있으면 remote.deps 에 그 폴더를 적는다(예: "deps": ["web"]). npm 과 pnpm 을 lock 파일로 구분해 설치한다.
 큰 이미지 빌드
   여러 저장소가 Docker VM 하나를 함께 쓴다. \`orch slot docker -- <빌드 명령>\` 으로 감싼다.
 `

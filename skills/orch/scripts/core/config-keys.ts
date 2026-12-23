@@ -514,6 +514,8 @@ export const HEAVY = {
 export const REMOTE_SLOTS_DEFAULT = 2
 export const ALIAS_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/
 export type RemoteWhen = "always" | "busy"
+// 저장소 루트 기준 폴더. `.` 이거나, `.` 과 `..` 이 아니고 `-` 로 시작하지 않는 이름을 `/` 로 이은 것
+const REPO_FOLDER_RE = /^(?:\.|(?!-)(?:(?!\.{1,2}(?:\/|$))[A-Za-z0-9_@+.-]+(?:\/(?!$)|$))+)$/
 
 export const REMOTE = {
   host: optional(
@@ -539,6 +541,11 @@ export const REMOTE = {
     listMatching(/^[a-z][a-z0-9-]*$/, "chromium 같은 Playwright 브라우저 이름 문자열의 목록이어야 한다"),
     [] as string[],
     "원격에 필요한 Playwright 브라우저 이름 목록. 의존성의 playwright-core 가 정한 리비전이 원격에 없으면 맥에서 돈다",
+  ),
+  deps: valued(
+    listMatching(REPO_FOLDER_RE, "web 이나 apps/web 같은 저장소 루트 기준 폴더의 목록이어야 한다(루트는 .). 앞뒤 슬래시와 .. 은 쓰지 않는다"),
+    [] as string[],
+    "원격에서 의존성을 설치할 폴더 목록. 폴더의 lock 파일로 npm 과 pnpm 을 구분한다. 비우면 저장소 루트의 package-lock.json 만 설치한다",
   ),
 } as const satisfies SectionKeys
 

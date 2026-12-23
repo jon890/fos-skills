@@ -12,6 +12,8 @@
 //   jdk       원격에 필요한 JDK 주 버전(`21` 처럼 숫자 하나). 원격 `java -version` 의 주 버전과 같아야 한다. 없으면 보지 않는다
 //   browsers  원격에 필요한 Playwright 브라우저 이름 목록(`["chromium"]`). 영문 소문자로 시작하고 영문 소문자, 숫자, 하이픈만 쓴다.
 //             의존성 캐시의 playwright-core 가 정한 리비전 폴더가 원격 브라우저 캐시에 있어야 한다. 없으면 보지 않는다
+//   deps      원격에서 의존성을 설치할 저장소 루트 기준 폴더 목록(`["web"]`, 루트는 `.`). 비었으면 루트의 package-lock.json 만 설치한다.
+//             있으면 목록의 폴더만 설치한다. 설치 방법은 slot/remote-run.ts 머리 주석의 5 가 소유한다
 //   jdk, browsers 는 docs/features/orch/instance-distribution/spec.md REQ9, REQ10 이 더했다.
 //
 // 절이 없거나 빈 객체면 null(원격 실행 꺼짐)이다. 키가 하나라도 있으면 host 와 commands 가 있어야 한다.
@@ -25,7 +27,7 @@ import type { Config } from "./config.ts"
 
 export { ALIAS_RE, REMOTE_SLOTS_DEFAULT }
 export type { RemoteWhen }
-export type Remote = { host: string; commands: RegExp[]; when: RemoteWhen; slots: number; node?: string; secrets: string[]; jdk?: string; browsers: string[] }
+export type Remote = { host: string; commands: RegExp[]; when: RemoteWhen; slots: number; node?: string; secrets: string[]; jdk?: string; browsers: string[]; deps: string[] }
 
 // remote 절(설정 파일의 remote 값)을 판정한다. 없거나 빈 객체면 null 이고, 틀리면 ConfigError 다.
 // host 를 먼저 읽어 빠졌는지 보고 나머지를 읽는다. 지금처럼 host 의 문제를 먼저 알린다
@@ -34,7 +36,7 @@ export function remoteSettings(body: unknown): Remote | null {
   const config = { remote: body } as Config
   const { host } = readKeys(config, "remote", ["host"])
   if (host === undefined) throw configError("remote.host", "remote 절을 두면 commands 와 함께 있어야 한다", body)
-  const read = readKeys(config, "remote", ["commands", "when", "slots", "node", "secrets", "jdk", "browsers"])
+  const read = readKeys(config, "remote", ["commands", "when", "slots", "node", "secrets", "jdk", "browsers", "deps"])
   if (read.commands === undefined) throw configError("remote.commands", "remote 절을 두면 host 와 함께 있어야 한다", body)
   return {
     host,
@@ -45,6 +47,7 @@ export function remoteSettings(body: unknown): Remote | null {
     secrets: read.secrets,
     ...(read.jdk !== undefined ? { jdk: read.jdk } : {}),
     browsers: [...new Set(read.browsers)],
+    deps: [...new Set(read.deps)],
   }
 }
 

@@ -76,12 +76,13 @@ PR2 는 [이슈 추적](../issue-tracking/design.md)의 `lib/issues.ts`(이슈 �
 
 ### 무거운 검사 원격 실행 넓히기(PR1)
 
-저장소 설정 `remote` 절에 두 키를 더한다. 원본 표는 [설정 스키마](../../../data-schema.md) "config.json 에 더하는 절" 이다.
+저장소 설정 `remote` 절에 아래 키를 더한다. 원본 표는 [설정 스키마](../../../data-schema.md) "config.json 에 더하는 절" 이다.
 
 | 키 | 값 | 쓰는 곳 |
 | --- | --- | --- |
 | `remote.jdk` | `21` 같은 JDK 주 버전 문자열 | 원격 준비에서 `${JAVA_HOME:+$JAVA_HOME/bin/}java -version` 의 주 버전과 맞춰 보고, 다르거나 없으면 종료 코드 70. doctor 목록 |
 | `remote.browsers` | `["chromium"]` 같은 Playwright 브라우저 이름 목록 | 원격 준비에서 의존성 캐시의 `playwright-core/browsers.json` 이 정한 리비전 폴더(`<이름>-<리비전>`)가 브라우저 캐시에 있는지 본다. 없으면 70. doctor 목록 |
+| `remote.deps` | `["web"]` 같은 저장소 루트 기준 폴더 목록 | 원격에서 의존성을 설치할 폴더. lock 파일로 npm 과 pnpm 을 구분한다. 없으면 루트의 `package-lock.json` 만 설치한다. doctor 목록 |
 
 원격 셸 본문에 더하는 준비 단계는 아래와 같다. 기존 node 준비와 같은 자리(명령 시작 표시 앞)에 둔다.
 
@@ -90,6 +91,14 @@ PR2 는 [이슈 추적](../issue-tracking/design.md)의 `lib/issues.ts`(이슈 �
 - `GRADLE_OPTS` 에 `-Dorg.gradle.daemon=false` 를, `JAVA_TOOL_OPTIONS` 에 `-Djava.io.tmpdir=<검사 TMPDIR>` 를 넣는다. 데몬과 테스트 JVM 의 임시 파일이 원격에 남지 않게 한다. 데몬처럼 프로세스 그룹을 벗어난 것이 남는지는 PR1 의 실제 확인에서 본다.
 - 준비 단계 맨 앞에서 마지막 사용 표시 파일이 14일 지난 `gradle/<해시>` 폴더를 지운다. 해시별로 남기면 디스크가 계속 늘기 때문이다.
 - `build/` 는 보내지 않으므로 원격은 늘 처음부터 빌드한다. 실패한 테스트 보고서(`build/reports`)는 원격과 함께 지워지고 맥은 콘솔 출력만 받는다. 스펙 REQ9 가 정한 범위(출력과 종료 코드)다.
+
+`remote.deps` 의 폴더는 `node_modules` 를 캐시해 링크하지 않고, 실행마다 푼 폴더에 설치한다.
+pnpm workspace 의 `node_modules/<패키지>` 는 `../packages/<패키지>` 를 가리키는 상대 링크다. 캐시한 폴더를 링크로 걸면 캐시를 만든 다른 실행의 코드를 검사한다.
+
+- 내려받기 캐시(pnpm store, npm cache)만 `~/.cache/orch-remote/packages/<pnpm|npm>-<lock 파일 sha256>` 에 두고, Gradle 캐시와 같은 사용 표시로 14일 지난 것을 지운다. `remote.deps` 를 쓰는 검사가 돌 때만 지우므로, 그 호스트에서 이 설정을 더 쓰지 않으면 남은 폴더를 직접 지운다.
+- lock 이 같고 workspace 의 다른 파일이 달라도 설치는 그 실행의 파일로 하므로 섞이지 않는다. lock 과 맞지 않으면 설치가 실패한다.
+- 원격 pnpm 이 `packageManager` 와 다르면 70 이다. pnpm 이 맞는 버전을 스스로 내려받는 기능은 끈다.
+- `remote.browsers` 는 이 폴더들의 `playwright-core` 를 `@playwright/test` 의 링크까지 따라가 찾는다.
 
 doctor 의 `REMOTE-READY` 목록은 기존 줄(접속, node, 의존성, 비밀값, 대상 명령) 뒤에 `JDK <버전>(JAVA_HOME 이나 PATH)`, `브라우저 <이름>(Playwright 리비전과 시스템 라이브러리)`, Gradle 저장소면 `Gradle 캐시와 사설 저장소 자격 증명` 줄을 낸다. 접속하지 않고 설정만 읽는다.
 

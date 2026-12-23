@@ -1,11 +1,13 @@
 // 원격 셸의 명령 구성과 전송 목록을 함수로 확인한다. 원격 실행 결과와 로컬 전환은 remote-run-flow.spec.ts 가 확인한다.
 import assert from "node:assert/strict"
-import { unlinkSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
-import { GRADLE_STALE_DAYS, SETUP_FAILED, gradleHash, gradleSweepLine, judge, lockHash, packList, remoteArgv, remoteScript, shortCommand } from "./remote-run.ts"
+import { GRADLE_STALE_DAYS, SETUP_FAILED, depsFailure, depsPlan, gradleHash, gradleSweepLine, judge, lockHash, packList, remoteArgv, remoteScript, shortCommand } from "./remote-run.ts"
+import type { Deps } from "./remote-run.ts"
 import { exitCode, remoteLog, wrappedArgs } from "../../../../scripts/run-tests.ts"
 
 test("전송 목록은 추적 파일과 무시 대상이 아닌 새 파일을 담고 삭제된 파일을 뺀다", (t) => {
@@ -143,4 +145,142 @@ test("원격 실행 기록에는 긴 명령의 앞부분과 전체 길이만 남
   assert.equal(shortCommand(["node", "a.spec.ts"]), "node a.spec.ts")
   assert.equal(shortCommand(["x".repeat(500)]), "x".repeat(500))
   assert.equal(shortCommand(["x".repeat(20_000)]), `${"x".repeat(500)}… (전체 20000자)`)
+})
+
+// 하위 폴더의 의존성(remote.deps). 셸 본문을 실제로 돌린 확인은 PR 본문에 적고, 여기서는 판단과 본문 구성을 본다
+const WEB: Deps = { dir: "web", manager: "pnpm", hash: "abc", version: "12.25.1" }
+
+function webRepo(t: Parameters<typeof tempDir>[1], files: Record<string, string>): string {
+  const repo = tempDir("remote-web-", t)
+  mkdirSync(join(repo, "web"))
+  for (const [name, body] of Object.entries(files)) writeFileSync(join(repo, name), body)
+  return repo
+}
+
+const planOf = (repo: string, dirs = ["web"]) => depsPlan(repo, dirs, (path) => existsSync(join(repo, path)))
+
+test("remote.deps 가 없으면 원격 셸 본문은 이 설정이 생기기 전과 한 글자도 다르지 않다", () => {
+  // remote.deps 를 더하기 직전 커밋(402a1f6ba)의 본문으로 만든 해시다. 본문을 일부러 바꿨을 때만 새로 만든다
+  const before = [
+    [{ lockHash: null }, "7dd21669407c3150a1988bc680f928087f957c00f40f03bf9cb6aacc1edc90df"],
+    [{ lockHash: "f00", node: "22" }, "9423063b6c69fd64349a2d9b97b992a2e9476cd2770980294cfa9304fe4d531c"],
+    [{ lockHash: "f00", node: "22", jdk: "21", browsers: ["chromium"], gradleHash: "h1", dir: "sub" }, "a09ac422375495cb6dba6c1ade19617919e7daba77011090fa3b655d0213449c"],
+  ] as const
+  for (const [opts, sha] of before) {
+    for (const deps of [undefined, []]) {
+      const script = remoteScript(["./check.sh"], "nonce", { ...opts, browsers: [...("browsers" in opts ? opts.browsers : [])], deps })
+      assert.equal(createHash("sha256").update(script).digest("hex"), sha, JSON.stringify(opts))
+    }
+  }
+})
+
+test("remote.deps 폴더의 lock 파일로 npm 과 pnpm 을 구분하고 packageManager 의 버전을 읽는다", (t) => {
+  const repo = webRepo(t, {
+    "web/pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+    "web/package.json": '{"packageManager":"pnpm@12.25.1+sha512.abc"}',
+    "package-lock.json": "{}",
+    "package.json": "{}",
+  })
+  const [web, root] = planOf(repo, ["web", "."])
+  assert.ok("manager" in web && "manager" in root)
+  assert.deepEqual([web.dir, web.manager, web.version], ["web", "pnpm", "12.25.1"])
+  assert.deepEqual([root.dir, root.manager, root.version], [".", "npm", undefined])
+  assert.equal(root.hash, lockHash(repo))
+  writeFileSync(join(repo, "web/pnpm-lock.yaml"), "lockfileVersion: '9.0'\n# changed\n")
+  const [changed] = planOf(repo)
+  assert.ok("manager" in changed && changed.hash !== web.hash, "lock 이 바뀌면 다른 캐시를 쓴다")
+})
+
+test("lock 파일이 없거나 모르는 종류거나 둘이거나 packageManager 와 어긋나면 이유를 낸다", (t) => {
+  const cases: [Record<string, string>, RegExp][] = [
+    [{ "web/package.json": "{}" }, /lock 파일\(package-lock\.json 이나 pnpm-lock\.yaml\)이 없다/],
+    [{ "web/package.json": "{}", "web/yarn.lock": "" }, /yarn\.lock 은 지원하지 않는다/],
+    [{ "web/package.json": "{}", "web/package-lock.json": "{}", "web/pnpm-lock.yaml": "" }, /함께 있어/],
+    [{ "web/package.json": '{"packageManager":"yarn@4.0.0"}', "web/pnpm-lock.yaml": "" }, /packageManager "yarn@4\.0\.0" 가 pnpm-lock\.yaml 과 맞지 않/],
+    [{ "web/package.json": '{"devEngines":{"packageManager":{"name":"pnpm","version":"^12.0.0"}}}', "web/pnpm-lock.yaml": "" }, /정확한 버전이 아니다/],
+    [{ "web/pnpm-lock.yaml": "" }, /package\.json 이나 pnpm-lock\.yaml 을 읽지 못했다/],
+  ]
+  for (const [files, reason] of cases) {
+    const [one] = planOf(webRepo(t, files))
+    assert.ok("error" in one, JSON.stringify(files))
+    assert.match(one.error, reason)
+  }
+})
+
+test("packageManager 가 없으면 devEngines.packageManager 의 버전을 읽고, 둘 다 있으면 packageManager 를 따른다", (t) => {
+  const engine = '"devEngines":{"packageManager":{"name":"pnpm","version":"12.25.1","onFail":"download"}}'
+  for (const [body, version] of [
+    [`{${engine}}`, "12.25.1"],
+    [`{"packageManager":"pnpm@12.20.0",${engine}}`, "12.20.0"],
+  ]) {
+    const [one] = planOf(webRepo(t, { "web/pnpm-lock.yaml": "", "web/package.json": body }))
+    assert.equal("version" in one && one.version, version)
+  }
+})
+
+test("맥에서 이미 아는 설치할 수 없는 폴더는 원격으로 보내지 않고, 기록에 남을 이유에 폴더와 원인을 적는다", () => {
+  assert.equal(depsFailure([WEB]), null)
+  assert.deepEqual(depsFailure([WEB, { dir: "docs", error: "lock 파일이 없다" }]), {
+    kind: "unavailable",
+    reason: "원격 준비가 실패했다(종료 코드 70). 설정의 remote.deps 폴더 docs: lock 파일이 없다",
+  })
+})
+
+test("설치할 수 없는 폴더가 하나라도 있으면 아무것도 설치하지 않고 폴더와 이유를 내며 70 으로 끝난다", () => {
+  const script = remoteScript(["./check.sh"], "nonce", { lockHash: null, deps: [WEB, { dir: "docs", error: "lock 파일이 없다" }] })
+  assert.match(script, new RegExp(`remote\\.deps 폴더 docs: lock 파일이 없다' >&2; exit ${SETUP_FAILED}; \\}`))
+  assert.doesNotMatch(script, /pnpm install|pm install/)
+})
+
+test("pnpm 폴더는 있는지, 버전이 같은지 본 뒤 lock 별 store 로 폴더 안에 설치하고, 어느 단계가 실패해도 이유와 70 으로 끝난다", () => {
+  const script = remoteScript(["pnpm", "--dir", "web", "test"], "nonce", { lockHash: "ignored", deps: [WEB] })
+  const steps = [
+    `원격에 pnpm 이 없다(remote.deps 의 web 에 필요하다)' >&2; exit ${SETUP_FAILED}`,
+    "pv=$(cd 'web' && pm --version 2>/dev/null)",
+    '[ "$pv" = \'12.25.1\' ] || { echo "heavy-slot: 원격 pnpm $pv 가 ',
+    'touch "$pc/.orch-last-used"',
+    "(cd 'web' && pm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir \"$pc/store\" >&2)",
+    `원격 의존성 설치가 실패했다(web, pnpm)' >&2; exit ${SETUP_FAILED}`,
+    "orch-remote: %s start",
+  ]
+  const at = steps.map((step) => script.indexOf(step))
+  assert.ok(!at.includes(-1), `본문에 없는 단계: ${steps[at.indexOf(-1)]}`)
+  assert.deepEqual(
+    at,
+    [...at].sort((a, b) => a - b),
+  )
+  assert.ok(script.includes('pc="$HOME/.cache/orch-remote/packages/pnpm-abc"'))
+  // pnpm 과 corepack 이 원격에 다른 버전을 내려받지 않게 한다
+  assert.match(script, /pm\(\) \{ COREPACK_ENABLE_NETWORK=0 npm_config_manage_package_manager_versions=false pnpm_config_pm_on_fail=ignore pnpm/)
+  assert.doesNotMatch(script, /orch-remote\/deps\/|ln -s/, "remote.deps 가 있으면 node_modules 를 링크하지 않는다")
+  assert.match(script, /orch-remote\/packages" -mindepth 2 -maxdepth 2 -name \.orch-last-used -mtime \+13/)
+})
+
+test("npm 폴더도 링크 대신 폴더 안에 설치하고, packageManager 가 없으면 pnpm 버전을 비교하지 않는다", () => {
+  const script = remoteScript(["x"], "nonce", {
+    lockHash: null,
+    deps: [
+      { dir: ".", manager: "npm", hash: "n1" },
+      { dir: "web", manager: "pnpm", hash: "p1" },
+    ],
+  })
+  assert.ok(script.includes("(cd '.' && npm ci --ignore-scripts --no-audit --no-fund --prefer-offline --cache \"$pc/cache\" </dev/null >&2)"))
+  assert.ok(script.includes("packages/npm-n1") && script.includes("packages/pnpm-p1"))
+  assert.doesNotMatch(script, /\[ "\$pv" = /)
+})
+
+test("브라우저 리비전은 remote.deps 폴더의 playwright-core 에서 읽고, 실패 문구에 찾은 폴더를 적는다", () => {
+  const script = remoteScript(["x"], "nonce", { lockHash: null, browsers: ["chromium"], deps: [WEB, { dir: "e2e", manager: "npm", hash: "n" }] })
+  for (const part of [
+    "for q in 'web' 'e2e'; do",
+    '"$q/node_modules/@playwright/test/../../playwright/../playwright-core"',
+    '"$q"/node_modules/.pnpm/playwright-core@*/node_modules/playwright-core',
+    "pj=$core/browsers.json",
+    "0) pb=$core/.local-browsers;;",
+    "remote.deps 의 web, e2e 에서 찾았다",
+    "리비전은 $core 에서 읽었다",
+  ])
+    assert.ok(script.includes(part), part)
+  assert.ok(script.indexOf("pm install") < script.indexOf("cores="), "설치한 뒤에 찾는다")
+  assert.doesNotMatch(script, /pj=node_modules/)
 })

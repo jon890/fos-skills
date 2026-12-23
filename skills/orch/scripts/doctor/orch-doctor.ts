@@ -291,7 +291,7 @@ import { bundleDue } from "../lib/records/knowledge-due.ts"
 import { dueRecords, nightDir } from "../lib/records/night-log.ts"
 import { autoMergeConfig, LEGACY_REVIEW_KEYS } from "../core/auto-merge.ts"
 import { remoteSettings } from "../core/remote.ts"
-import { sshHostname } from "../slot/remote-run.ts"
+import { depsPlan, sshHostname } from "../slot/remote-run.ts"
 import { integrationNeeds, integrationRules } from "../core/integration-evidence.ts"
 import { COMMANDS, groupHelp, helpRequest, isGroup, LAUNCHER_MARK, legacyNames, orchWord, resolveLegacy, resolveNew, scriptIn, SCRIPTS_DIR } from "../lib/commands.ts"
 import { readConfigFile } from "../lib/config.ts"
@@ -600,7 +600,11 @@ export function remoteLines(repo: string, config: Config, hostnameOf: (alias: st
     `REMOTE-READY ${alias}(${hostname ?? alias}) 원격 인스턴스 준비 목록. 인스턴스를 맡은 저장소의 메인 세션에 요청한다`,
     `  접속: 이 맥에서 ssh -o BatchMode=yes ${alias} true 가 비밀번호 없이 된다. 원격에 sh, tar, mktemp, find 가 있다`,
     `  node: ${remote.node ? `${remote.node} 로 시작하는 버전이 PATH 에 있다` : "remote.node 가 없어 버전을 보지 않는다. PATH 에 node 가 있다"}`,
-    `  의존성: ${lock ? "package-lock.json 으로 원격에서 npm ci --ignore-scripts 가 된다. 캐시는 원격 ~/.cache/orch-remote/deps/ 에 남는다" : "저장소 루트에 package-lock.json 이 없어 설치하지 않는다"}`,
+    ...(remote.deps.length
+      ? remoteDepsLines(repo, remote.deps)
+      : [
+          `  의존성: ${lock ? "package-lock.json 으로 원격에서 npm ci --ignore-scripts 가 된다. 캐시는 원격 ~/.cache/orch-remote/deps/ 에 남는다" : "저장소 루트에 package-lock.json 이 없어 설치하지 않는다. 하위 폴더의 의존성은 remote.deps 에 적는다"}`,
+        ]),
     `  비밀값: ${remote.secrets.length ? `${remote.secrets.join(", ")} 가 원격 환경에 있다(값은 보내지 않는다)` : "remote.secrets 가 없어 필요 없다"}`,
     `  대상 명령: ${remote.commands.map((pattern) => pattern.source).join(", ")} (when ${remote.when}, 자리 ${remote.slots})`,
     // 아래 셋은 docs/features/orch/instance-distribution/spec.md REQ10 이 더했다
@@ -611,6 +615,15 @@ export function remoteLines(repo: string, config: Config, hostnameOf: (alias: st
     lines.push("  Gradle: 원격 ~/.cache/orch-remote/gradle/ 에 빌드 설정별 캐시가 남는다(14일 안 쓰면 지운다). 사설 저장소를 쓰면 원격 계정의 ~/.gradle/gradle.properties 에 자격 증명이 있다")
   }
   return lines
+}
+
+// 준비 목록의 의존성 줄. 설정의 remote.deps 폴더마다 하나다. 설치할 수 없는 폴더는 이유를 낸다
+function remoteDepsLines(repo: string, dirs: string[]): string[] {
+  return depsPlan(repo, dirs, (path) => existsSync(join(repo, path))).map((one) => {
+    if ("error" in one) return `  의존성(${one.dir}): 준비할 수 없어 맥에서 돈다. ${one.error}`
+    const tool = one.manager === "npm" ? "npm 이" : one.version ? `pnpm ${one.version} 이(packageManager 와 같은 버전)` : "pnpm 이"
+    return `  의존성(${one.dir}): ${tool} 원격 PATH 에 있다. 검사가 설치하지 않는다. 내려받기 캐시는 원격 ~/.cache/orch-remote/packages/ 에 남는다(14일 안 쓰면 다음 remote.deps 검사가 지운다)`
+  })
 }
 
 // 머리 주석의 MISSING-BOARD. 설정이 적은 보드 파일이 없으면 마무리와 정리가 빈 보드로 판정한다
