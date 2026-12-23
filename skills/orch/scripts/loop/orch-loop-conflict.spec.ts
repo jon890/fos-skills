@@ -22,6 +22,7 @@ import { main as notifyConflicts } from "../queue/notify-conflicts.ts"
 import type { TickRunner } from "./lifecycle.ts"
 import type { RunResult, Runner } from "../lib/proc.ts"
 import { withoutFollowUpTurn } from "../core/follow-up-turn.ts"
+import { CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
 import { noticeHead } from "../../tests/helpers/notice-head.ts"
 
 // 질문 조회와 worker-list 에 답하는 가짜 orca. orca.json 의 workers 를 내고, workers_fail 이면 worker-list 만 실패한다.
@@ -56,6 +57,7 @@ if (sub === 'worker-list' && st.workers_fail) {
   process.stderr.write('worker-list offline\\n')
   process.exit(1)
 }
+if (argv[0] === 'terminal' && sub === 'read') { reply({ terminal: { tail: (st.screen || '').split('\\n') } }); process.exit(0) }
 if (sub === 'worker-list') reply({ workers: st.workers || [], page: {} })
 else if (sub === 'check' || sub === 'inbox') reply({ messages: [] })
 else reply({})
@@ -416,6 +418,20 @@ describe("이어 쓰지 못함", () => {
       events().map((row) => [row.kind, row.pr]),
       [["CONFLICT-ORPHAN", 7]],
     )
+    assert.deepEqual(record(), { [featKey()]: "orphan" })
+  })
+
+  test("끝난 worker 의 터미널이 사용 한도 화면이면 보내지 않고 CONFLICT-ORPHAN 으로 할 일을 한 번만 알린다", async () => {
+    const path = setupConflict("completed")
+    workers([{ id: "d1", status: "completed", path }], { screen: CODEX_LIMIT_REQUEST })
+    await once()
+    await once()
+    const lines = events()
+    assert.deepEqual(
+      lines.map((row) => [row.kind, row.pr]),
+      [["CONFLICT-ORPHAN", 7]],
+    )
+    assert.match(String(lines[0].text), /사용 한도/)
     assert.deepEqual(record(), { [featKey()]: "orphan" })
   })
 

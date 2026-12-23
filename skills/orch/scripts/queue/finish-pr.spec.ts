@@ -2178,6 +2178,17 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     has(r.stdout, "notify: worker 끝남: ctx_w (completed)")
   })
 
+  test("시한 무렵에야 머지를 알렸으면 worker 가 읽을 시간을 준 뒤에 멈춘다", async (t) => {
+    const c = setup(t)
+    prompted(c, [CODEX_LIMIT_REQUEST, "› Ask Codex to do anything"])
+    Object.assign(c.state.orca as Json, { projections: { ctx_w: { stage: { activity: "done" } } } })
+    const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "0.02"], { FAKE_SEND_ENDS: "1" })
+    assert.equal(r.code, 0, both(r))
+    assert.equal(starting(c.calls(), SEND).length, 1, c.calls().join("\n"))
+    has(r.stdout, "notify: worker 끝남: ctx_w (completed)")
+    lacks(c.calls().join("\n"), "worker-stop")
+  })
+
   test("기다리는 시간이 지나도 창이 그대로면 보내지 않고 알리지 못했다고 남긴 뒤 정리를 이어 간다", async (t) => {
     const c = setup(t)
     prompted(c, [CODEX_LIMIT_REQUEST])

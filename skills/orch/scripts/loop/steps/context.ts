@@ -158,6 +158,8 @@ export type StepState = {
   stalls?: Record<string, Stall>
   // 멈춤 확인이 읽은 dispatch 마다의 화면 끝 줄. 움직임 확인이 쓴다
   tails: Map<string, string[]>
+  // 멈춤 확인이 이번 틱에 사용 한도로 본 dispatch. 화면이 없는 구조화 worker 도 든다. 움직임 확인이 쓴다
+  limited: Set<string>
   // 충돌 처리가 낸다. 최신화가 쓴다. found 가 null 이면 충돌 찾기를 하지 않았거나 실패했다
   conflictBase: string
   found: Found | null
@@ -184,6 +186,7 @@ export function initialState(): StepState {
     ciStale: new Set(),
     base: "",
     tails: new Map(),
+    limited: new Set(),
     conflictBase: "",
     found: null,
   }

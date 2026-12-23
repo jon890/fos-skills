@@ -622,7 +622,8 @@ async function tellMerged(args: Args, worktree: string, merge: string): Promise<
   // 끝까지 보내지 못한 worker 도 아래에서 한 번 더 보고, 입력을 기다리면 멈춘다. 알린 worker 가 시간 안에 끝나지 않은 때와 같다
   if (done.code === 6) log(`notify: ${dispatch} 가 한도 화면이나 선택 창에 있어 ${args.workerDoneTimeout}분 동안 머지를 알리지 못했다`)
   else log(`notify: ${dispatch} 에 PR #${args.pr} 머지를 알렸다. ${args.workerDoneTimeout}분까지 끝나기를 기다린다`)
-  const afterNotice = await waitForExit(deadline)
+  // 시한 무렵에 창이 닫혀 이제야 전달됐으면 worker 가 읽고 끝낼 시간을 준다
+  const afterNotice = await waitForExit(done.code === 6 ? deadline : Math.max(deadline, Date.now() + grace))
   if (afterNotice !== null) return exited(afterNotice)
   // 머지된 PR 의 worker 가 알림 뒤에도 worker_done 없이 입력을 기다린다. 완료 보고가 코디네이터에 닿지 않은 것이라(PR #1094) 멈춰야 정리가 워크트리를 지운다
   if (args.workerDoneTimeout > 0 && stopIdle(dispatch)) {
