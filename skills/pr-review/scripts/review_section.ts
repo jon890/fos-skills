@@ -14,7 +14,7 @@
 //
 // Markdown 을 해석해 절의 끝을 찾지 않는다. 목록 안의 코드 블록이나 밑줄로 만든 제목을 잘못 읽으면 다른 글을 지운다.
 // 표시는 한 줄 전체가 그 글일 때만 인정한다. 시작과 끝이 하나씩 순서대로 있지 않거나,
-// 표시 없이 제목만 있으면(코드 블록 안이어도) 고치지 않고 멈춘다.
+// 표시 없이 제목만 있거나(코드 블록 안이어도), 시작 표시가 코드 블록 안에 있어 보이면 고치지 않고 멈춘다.
 //
 // 본문은 등록하기 바로 전에 다시 읽는다. 앞에서 읽은 본문으로 쓰면 그 사이 다른 사람이 고친 것이 사라진다.
 
@@ -46,14 +46,41 @@ type Line = { text: string; start: number; next: number }
 
 const linesOf = (body: string): Line[] => [...body.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)].filter((m) => m[0]).map((m) => ({ text: m[1], start: m.index, next: m.index + m[0].length }))
 
+// 이 줄들이 끝난 자리가 코드 블록 안일 수 있는가. 멈출지만 정하므로, 애매하면 안이라고 본다
+function maybeInFence(lines: Line[]): boolean {
+  let open: { mark: string; column: number; nested: boolean } | null = null
+  for (const line of lines) {
+    const text = line.text.replaceAll("\t", "    ")
+    if (!open) {
+      // 목록과 인용 안에서 연 것도 센다
+      const m = /^((?: |>|[-*+] |\d+[.)] )*)(`{3,}(?=[^`]*$)|~{3,})/.exec(text)
+      if (m) open = { mark: m[2], column: m[1].length, nested: m[1].trim() !== "" || m[1].length > 3 }
+      continue
+    }
+    const close = /^([ >]*)(`{3,}|~{3,}) *$/.exec(text)
+    if (!close || close[2][0] !== open.mark[0] || close[2].length < open.mark.length || close[1].length > open.column + 3) continue
+    // 목록이나 인용이 끝난 뒤의 울타리는 닫는 줄이 아니라 새로 여는 줄이다
+    if (open.nested && close[1].length < open.column) return true
+    open = null
+  }
+  return open !== null
+}
+
 // 두 표시 사이의 [시작, 끝). 표시와 제목이 모두 없으면 null 이다
 function between(lines: Line[]): [start: number, end: number] | null {
   const starts = lines.filter((line) => line.text === START)
   const ends = lines.filter((line) => line.text === END)
-  if (starts.length === 1 && ends.length === 1 && starts[0].start < ends[0].start) return [starts[0].next, ends[0].start]
+  if (starts.length === 1 && ends.length === 1 && starts[0].start < ends[0].start) {
+    if (maybeInFence(lines.slice(0, lines.indexOf(starts[0])))) {
+      throw new SectionError("시작 표시 앞에 닫히지 않은 코드 블록이 있어 보인다. 고치지 않았다. 코드 블록을 닫거나, 예시로 적은 표시면 그 두 줄 앞에 공백을 넣은 뒤 다시 돌린다")
+    }
+    return [starts[0].next, ends[0].start]
+  }
   if (starts.length || ends.length) throw new SectionError(`본문에 ${START} 와 ${END} 가 하나씩 순서대로 있지 않다. 고치지 않았다`)
   if (lines.some((line) => TITLE.test(line.text))) {
-    throw new SectionError(`"## 독립 리뷰" 제목은 있는데 표시가 없다. 고치지 않았다. 본문을 새로 읽어 그 절의 바로 앞줄에 ${START}, 바로 뒷줄에 ${END} 만 넣어 등록한 뒤 다시 돌린다`)
+    throw new SectionError(
+      `"## 독립 리뷰" 제목은 있는데 표시가 없다. 고치지 않았다. 본문을 새로 읽어 그 절의 바로 앞줄에 ${START}, 바로 뒷줄에 ${END} 만 넣어 등록한 뒤 다시 돌린다. 예시로 적은 제목이면 코드 블록 밖 본문 끝에 빈 표시 두 줄을 넣는다`,
+    )
   }
   return null
 }
@@ -103,8 +130,12 @@ function loadSection(file: string): string {
   }
   const lines = linesOf(text).map((line) => line.text)
   if (lines[0] !== "## 독립 리뷰" || lines.includes(START) || lines.includes(END)) throw new SectionError('절 파일은 "## 독립 리뷰" 로 시작하고 표시를 담지 않아야 한다. 표시는 이 명령이 넣는다')
-  const tokens = findings(Buffer.from(text)).filter(([, kind]) => kind === "재트리거 토큰")
-  if (tokens.length) throw new SectionError(`절 파일에 재트리거 토큰이 있다. 백틱으로 감싼다: ${tokens.map(([no, , token]) => `${no}번째 줄 ${token}`).join(", ")}`)
+  const found = findings(Buffer.from(text))
+  const list = (of: string) => found.flatMap(([no, kind, token]) => (kind === of ? [`${no}번째 줄 ${token}`] : [])).join(", ")
+  const tokens = list("재트리거 토큰")
+  if (tokens) throw new SectionError(`절 파일에 재트리거 토큰이 있다. 백틱으로 감싼다: ${tokens}`)
+  const links = list("auto-link")
+  if (links) write(2, `절 파일에 GitHub 이 자동으로 링크하는 글이 있다. 의도한 참조가 아니면 백틱으로 감싸 다시 돌린다: ${links}\n`)
   return text
 }
 

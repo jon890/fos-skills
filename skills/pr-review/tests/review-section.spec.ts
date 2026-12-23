@@ -56,6 +56,7 @@ describe("review_section 이 표시 사이만 바꾼다", () => {
     ["뒤에 굵은 글과 밑줄로 만든 제목이 있다", "", "**검증**\n---\n\n나\n\n결과\n===\n"],
     ["뒤에 두 줄짜리 밑줄 제목이 있다", "", "첫 줄\n둘째 줄\n---\n\n나\n"],
     ["접는 블록 안에 있다", "<details>\n<summary>리뷰</summary>\n\n", "\n</details>\n\n나\n"],
+    ["앞의 중첩 목록과 인용 안에 닫힌 코드 블록이 있다", "- 가\n  - ```sh\n    나\n    ```\n\n> ~~~\n> 다\n> ~~~\n\n", ""],
     ["코드 블록 안에 같은 제목이 있다", `\`\`\`markdown\n${OLD}\`\`\`\n\n`, "\n끝\n"],
     ["뒤의 글이 줄바꿈 없이 끝난다", "", "나  "],
   ]
@@ -73,6 +74,22 @@ describe("review_section 이 표시 사이만 바꾼다", () => {
       })
     }
   }
+
+  test("예시로 적은 제목이 있어도 본문 끝에 빈 표시를 넣으면 그 사이에 쓴다", (t) => {
+    const example = `\`\`\`markdown\n${OLD}\`\`\`\n\n`
+    const { state, put } = pull(t, example + marked(""))
+    assert.equal(put().code, 0)
+    assert.equal(state.body, example + marked(NEW))
+  })
+
+  test("절에 자동 링크가 있으면 막지 않고 그 줄을 알린다", (t) => {
+    const { state, put } = pull(t, marked(OLD))
+    const done = put(`${NEW}- 앞 PR #12 에서 온 지적, \`#13\` 은 아니다\n`)
+    assert.equal(done.code, 0)
+    assert.equal(state.patched, 1)
+    assert.match(done.stderr, /5번째 줄 #12/)
+    assert.doesNotMatch(done.stderr, /#13/)
+  })
 
   test("줄바꿈이 섞인 본문도 표시 밖은 한 글자도 바꾸지 않는다", (t) => {
     const { state, put } = pull(t, `가\r\n나  \n\n${marked(OLD)}\r\n## 끝\n다\r\n`)
@@ -163,6 +180,18 @@ describe("review_section 이 등록하지 않고 멈춘다", () => {
   stops("끝 표시만 있다", `${OLD}${END}\n`, NEW, 2, /하나씩/)
   stops("표시의 순서가 바뀌었다", `${END}\n${OLD}${START}\n`, NEW, 2, /하나씩/)
   stops("표시가 두 벌이다", marked(OLD) + marked(OLD), NEW, 2, /하나씩/)
+  // 예시로 적은 표시를 진짜 절로 보고 바꾸면 안 된다
+  const fenced: [name: string, open: string][] = [
+    ["코드 블록", "```markdown"],
+    ["물결 코드 블록", "~~~"],
+    ["목록 안에서 연 코드 블록", "- ```sh"],
+    ["번호 목록과 인용 안에서 연 코드 블록", "> 1. ~~~"],
+    ["짧은 울타리로는 닫히지 않는 코드 블록", "````\n```"],
+    ["들여 쓴 울타리로는 닫히지 않는 코드 블록", "```\n    ```"],
+    ["목록이 끝난 뒤 새로 연 코드 블록", "- ```\n  가\n```"],
+  ]
+  for (const [name, open] of fenced) stops(`${name} 안에 표시 한 쌍이 예시로 있다`, `${open}\n${marked(OLD)}\`\`\`\n`, NEW, 2, /닫히지 않은 코드 블록/)
+  stops("예시로 적은 제목이면 빈 표시를 넣는 방법을 알린다", `\`\`\`\n${OLD}\`\`\`\n`, NEW, 2, /예시로 적은 제목이면.*빈 표시 두 줄/)
   stops("절 파일이 다른 제목으로 시작한다", marked(OLD), "## 리뷰\n\n가\n", 2, /절 파일/)
   stops("절 파일에 표시가 들었다", marked(OLD), `${NEW}${END}\n`, 2, /절 파일/)
   stops("절 파일이 봇을 다시 부르는 낱말을 담았다", marked(OLD), `${NEW}\n@claude 확인\n`, 2, /재트리거 토큰/)
