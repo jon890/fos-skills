@@ -16,7 +16,7 @@ orch config set heavy.exclusive '["local-ci", "playwright", "browser"]' heavy.li
 orch config set heavy.weights '{"gradlew": 2}' --json
 ```
 
-이 맥의 자리 상한(`capacity.slot_max`, 기본 4)과 CPU 여유 기준(`capacity.open_cpu`, `capacity.close_cpu`)은 `--machine` 설정이다. CPU 를 늘 점유하는 프로세스가 있는 맥은 기본 기준에 걸려 대기열이 오래 멈춘다.
+이 맥의 자리 상한(`capacity.slot_max`, 기본 4)과 CPU 여유 기준(`capacity.open_cpu`, `capacity.close_cpu`)은 `--machine` 설정이다. CPU 를 늘 점유하는 프로세스가 있는 맥은 기본 기준에 걸려 검사가 한 번에 하나씩만 돈다.
 
 ## 원격 실행
 
