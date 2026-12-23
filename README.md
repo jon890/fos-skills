@@ -111,11 +111,11 @@ worker 에게 나눠 맡기려면 Orca 앱과 `gh` 로그인이 필요해요. �
 
 ## 화면
 
-worker 여럿에게 일을 맡기면 `/board` 창에서 오늘 목표, 정할 것, 진행 중인 일을 한눈에 볼 수 있어요.
+worker 여럿에게 일을 맡기면 `/board` 창에서 승인할 것, 정할 것, 열린 PR, 진행 중인 일을 한눈에 볼 수 있어요.
 
-![/board 창. 전체 진행률, 단축키, 열린 PR, 진행 중인 항목이 보인다](docs/images/board.png)
+<img src="docs/images/board.png" width="602" alt="/board 창. 위에서부터 전체 진행률, 단축키, 승인을 기다리는 공지, worker 가 보낸 질문, 열린 PR 의 CI 와 머지 상태, 진행 중인 항목이 보인다">
 
-창에서 `s` 를 누르면 "오늘 시작", `q` 를 누르면 "정할 것 묻기" 요청이 입력란에 채워져요. 화면은 fos-skills 저장소에서 2026-11-20 에 찍었고, 나머지 단축키는 [`extensions/work-board/README.md`](extensions/work-board/README.md) 에 있어요.
+창에서 `s` 를 누르면 "오늘 시작", `q` 를 누르면 "정할 것 묻기" 요청이 입력란에 채워져요. 화면은 2026-12-23 에 예시 데이터로 찍었고, 나머지 단축키는 [`extensions/work-board/README.md`](extensions/work-board/README.md) 에 있어요.
 
 ## 기여
 
