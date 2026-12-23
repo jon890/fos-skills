@@ -12,7 +12,8 @@ import { test } from "../../tests/helpers/repo-path-test.ts"
 import { verificationHold } from "../core/verification.ts"
 import type { VerificationEvent } from "../core/verification.ts"
 import { claimContext, claimIssue, releaseIssue } from "../lib/distribution/claims.ts"
-import { formatMessage, parseMessage, readRecords, type HandoffMessage } from "../lib/distribution/handoff-records.ts"
+import { formatMessage, parseMessage, readRecords, writeRecord, type HandoffMessage } from "../lib/distribution/handoff-records.ts"
+import { recordLaunch } from "../lib/launch/launched.ts"
 import { registerVerification, withVerificationLock } from "../lib/verification/store.ts"
 import { ISSUE } from "../../tests/helpers/claims-data.ts"
 import { peerPrFilter } from "../loop/pr-ownership.ts"
@@ -20,6 +21,7 @@ import { peerPrFilter } from "../loop/pr-ownership.ts"
 const HEAD = "a".repeat(40)
 const orch = (mac: Mac) => join(mac.repo, ".orch")
 const types = (mac: Mac, branch = "feat/x") => recordEvents(orch(mac), branch).map((event) => event.type)
+const peers = (mac: Mac, branch: string) => asMac(worldOf(mac), mac, () => peerPrFilter(mac.repo)(1, branch))
 const firstLine = (w: World, at = 0) => box(w)[at].body.split("\n")[0]
 const sentBranches = (w: World, at = 0) => (parseMessage(box(w)[at].subject, box(w)[at].body)?.verifications ?? []).map((record) => record.branch)
 const append = (mac: Mac, branch: string, ...events: VerificationEvent[]) => asMac(worldOf(mac), mac, () => withVerificationLock(mac.repo, branch, (record) => record.append(...events)))
@@ -181,8 +183,123 @@ describe("보낸 뒤의 등록", () => {
     ok(await syncB(w))
     const [a, b] = readRecords(w.a.repo).concat(readRecords(w.b.repo))
     assert.deepEqual([a.verifiedBranches, b.verifiedBranches], [["feat/x-2"], ["feat/x-2"]], "검증이 없는 feat/x-3 은 넣지 않는다")
-    const peers = (mac: Mac) => asMac(w, mac, () => peerPrFilter(mac.repo)(1, "feat/x-2"))
-    assert.deepEqual([await peers(w.a), await peers(w.b)], [true, false])
+    assert.deepEqual([await peers(w.a, "feat/x-2"), await peers(w.b, "feat/x-2")], [true, false])
+    assert.equal(await peers(w.a, "feat/x-3"), true, "검증 없이 넘긴 브랜치도 보낸 맥이 머지하지 않는다")
+  })
+})
+
+// 검증 없이 넘긴 대표가 아닌 브랜치 feat/x-3. 보낸 맥이 띄운 worker 의 브랜치라, 넘기지 않았으면 보낸 맥의 PR 이다
+describe("검증 없이 넘긴 다른 브랜치", () => {
+  const row = (branch: string, pr: number | null = null) => ({ role: "impl", worktree: branch.replace("/", "-"), branch, pr, status: "done" })
+  async function prepared(...workers: Array<Record<string, unknown>>): Promise<World> {
+    const w = world()
+    editItem(w.a, { workers })
+    for (const mac of [w.a, w.b]) writeFileSync(join(orch(mac), "config.json"), "{}")
+    for (const branch of ["feat/x", "feat/x-3", "feat/other"])
+      await asMac(w, w.a, () => recordLaunch(w.a.repo, { dispatch: `ctx_${branch.slice(5)}`, terminal: null, worktree: w.a.repo, run: "run_a", branch }))
+    return w
+  }
+
+  test("넘기는 중이거나 넘긴 뒤에는 상대의 PR 로 보고, 같은 맥의 다른 기능은 그대로 맡는다", async () => {
+    const w = await prepared(row("feat/x-3"))
+    assert.equal(await peers(w.a, "feat/x-3"), false)
+    ok(await send(w))
+    assert.equal(await peers(w.a, "feat/x-3"), true, "회신 전")
+    ok(await syncB(w))
+    ok(await syncA(w))
+    assert.equal(readRecords(w.a.repo)[0].state, "done")
+    assert.deepEqual([await peers(w.a, "feat/x-3"), await peers(w.a, "feat/other")], [true, false])
+  })
+
+  test("기능이 되돌아오면 보낸 맥이 다시 맡는다", async () => {
+    const w = await handedOver()
+    writeFileSync(join(orch(w.a), "config.json"), "{}")
+    await asMac(w, w.a, () => {
+      recordLaunch(w.a.repo, { dispatch: "ctx_x3", terminal: null, worktree: w.a.repo, run: "run_a", branch: "feat/x-3" })
+      const [record] = readRecords(w.a.repo)
+      writeRecord(w.a.repo, {
+        ...record,
+        verificationTargets: [
+          { branch: "feat/x", prs: [] },
+          { branch: "feat/x-3", prs: [] },
+        ],
+      })
+    })
+    assert.equal(await peers(w.a, "feat/x-3"), true)
+    ok(await giveBack(w))
+    ok(await syncA(w))
+    assert.deepEqual([await peers(w.a, "feat/x-3"), await peers(w.a, "feat/x")], [false, false])
+  })
+
+  test("상대가 놓은 기능을 다시 맡거나 보내기가 거절되면 보낸 맥이 맡는다", async () => {
+    const w = await prepared(row("feat/x-3"))
+    ok(await send(w))
+    ok(await syncB(w))
+    ok(await syncA(w))
+    await asMac(w, w.b, () => releaseIssue(claimContext(w.b.repo, ISSUE)))
+    assert.equal((await asMac(w, w.a, () => claimIssue(claimContext(w.a.repo, ISSUE)))).ok, true)
+    assert.equal(await peers(w.a, "feat/x-3"), false)
+
+    const refused = await prepared(row("feat/x-3"), { ...row("feat/x-4"), status: "working" })
+    assert.equal((await send(refused)).status, 1)
+    assert.equal(await peers(refused.a, "feat/x-3"), false)
+  })
+
+  test("같은 브랜치의 기록이 여럿이면 가장 최근 것을 따른다", async () => {
+    const w = await prepared(row("feat/x-3"))
+    ok(await send(w))
+    await asMac(w, w.a, () => {
+      const [sent] = readRecords(w.a.repo)
+      const later = new Date(Date.parse(sent.recordedAt!) + 60_000).toISOString()
+      writeRecord(w.a.repo, {
+        ...sent,
+        id: "ho-20270101000000-abcd",
+        role: "receive",
+        state: "replied",
+        branch: "feat/x-3",
+        recordedAt: later,
+        verificationTargets: undefined,
+        verifiedBranches: undefined,
+      })
+    })
+    assert.equal(await peers(w.a, "feat/x-3"), false)
+  })
+
+  test("목록이 없는 옛 기록은 대표 브랜치만 상대의 것으로 본다", async () => {
+    const w = await prepared(row("feat/x-3"))
+    ok(await send(w))
+    await asMac(w, w.a, () => {
+      const [sent] = readRecords(w.a.repo)
+      writeRecord(w.a.repo, { ...sent, verificationTargets: undefined })
+    })
+    assert.deepEqual([await peers(w.a, "feat/x"), await peers(w.a, "feat/x-3")], [true, false])
+  })
+
+  test("다른 저장소의 PR 을 맡은 worker 의 브랜치는 같은 이름이 있어도 이 저장소의 PR 을 막지 않는다", async () => {
+    const w = await prepared(row("feat/x-3", 30))
+    editItem(w.a, prRow({ repo: join(w.root, "elsewhere"), number: 30 }))
+    ok(await send(w))
+    assert.equal(await peers(w.a, "feat/x-3"), false)
+  })
+
+  test("아무도 자동으로 맡지 않는 열린 PR 만 번호와 할 일을 한 줄로 알린다", async () => {
+    const pulls = {
+      "10": { headRefName: "feat/x", state: "OPEN" },
+      "12": { headRefName: "feat/x-2", state: "OPEN" },
+      "13": { headRefName: "feat/x-3", state: "OPEN" },
+      "14": { headRefName: "feat/x-4", state: "MERGED", closedAt: "2026-12-01T00:00:00Z" },
+    }
+    const w = await prepared(row("feat/x-2"), row("feat/x-3"), row("feat/x-4"))
+    putPulls(w, Object.fromEntries(Object.entries(pulls).map(([number, facts]) => [number, { closedAt: null, isCrossRepository: false, ...facts }])))
+    putRecord(orch(w.a), "feat/x-2", [request(12)])
+    const lines = String((await send(w)).stdout)
+      .split("\n")
+      .filter((line) => line.startsWith("HANDOFF-UNOWNED "))
+    assert.equal(lines.length, 1)
+    assert.match(lines[0], /^HANDOFF-UNOWNED ho-\S+ PR 13 은 .*다음: mac-b 에서 그 브랜치의 worker 를 띄우거나 `orch queue merge <PR>`/)
+    assert.doesNotMatch(lines[0], /PR 1[024]/)
+    const none = await prepared()
+    assert.doesNotMatch(String((await send(none)).stdout), /HANDOFF-UNOWNED/)
   })
 })
 

@@ -14,7 +14,7 @@
 //   pull* 칸은 가져오기(board handoff --pull, docs/features/orch/instance-distribution/design.md 의 "가져오기")의 시각과 실패 이유다. 아래 HandoffRecord 주석을 본다.
 //   pr_rows 는 보내는 쪽 PR 줄의 번호, PR 번호, 머지 여부다. 메시지 헤더 pr_rows 칸에 base64url(JSON)로 넣고, 저장소 경로는 넣지 않는다.
 //   칸이 없는 옛 메시지는 그대로 읽는다. 칸이 있는데 형식이 아니면 메시지를 버린다. 빈 배열은 칸을 생략한다.
-//   verificationTargets 는 보내는 기록에만 있다. 독립 검증 기록을 함께 넘기는 브랜치와 그 PR 번호다. 메시지를 만들기 전에 저장하고, 저장한 뒤로 이 맥은 그 브랜치의 검증을 새로 적지 않는다
+//   verificationTargets 는 보내는 기록에만 있다. 넘기는 기능에서 아는 브랜치 전부와 그 PR 번호다. 메시지를 만들기 전에 저장하고, 저장한 뒤로 이 맥은 그 브랜치의 PR 을 자동 머지하지 않고(loop/pr-ownership.ts) 검증을 새로 적지 않는다
 //   (lib/verification/store.ts). 기능이 되돌아와 이 맥이 다시 맡으면 지운다.
 //   verifiedBranches 는 보내는 기록과 받은 기록에 있다. 검증 기록이 실제로 메시지에 든 브랜치이고, 자동 머지의 담당 판정(loop/pr-ownership.ts)이 대표 브랜치와 함께 읽는다.
 //   messageVersion 이 2 면 검증 기록을 넣어 보낸 인계다. sentAt 은 그 메시지를 마지막으로 보낸 시각이고 회신 없음 알림(noReplyDue)이 읽는다.
