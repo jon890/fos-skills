@@ -157,6 +157,7 @@ const RULES: NextRule[] = [
   [/^KNOWLEDGE-REPLY-UNKNOWN /, "상태는 그대로다. 다음 아침에 다시 읽는다"],
   [/^KNOWLEDGE-REPLY /, "사용자에게 한 줄로 보고한다"],
   [/^KNOWLEDGE-REPLY-MISMATCH R(\d+)/, (m) => `orch request get ${m[1]} 의 결과를 사용자에게 보이고 후보마다 확인받아 orch knowledge set 으로 적는다`],
+  [/^KNOWLEDGE-APPROVED (\S+) (\d+)/, (m) => `승인받은 묶음을 orch knowledge send --card ${m[1]} --version ${m[2]} 로 먼저 보낸다. 그 뒤 새 후보를 다시 묶는다`],
   [/^KNOWLEDGE-REBUILD-REFUSED /, "새 후보가 있으면 --rebuild 없이 orch knowledge bundle 로 추가 묶음을 만든다"],
   [/^KNOWLEDGE-FAIL /, "이유를 고친 뒤 orch knowledge bundle 을 돌린다"],
   [/^KNOWLEDGE-SEND-FAIL (?!.*bundle --rebuild)/, `${RETRY}. 카드는 다시 누르지 않는다. 카드가 바뀌었으면 최신 미리보기로 다시 승인받는다`],

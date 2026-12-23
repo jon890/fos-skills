@@ -1,0 +1,3 @@
+- `orch board approval check` 가 지식 카드의 승인을 쓰지 않고 `orch knowledge send` 를 안내해, 확인만 하고 보내지 못하던 일을 막아요
+- 보내지 못한 채 승인이 쓰인 날에도 `orch knowledge bundle` 이 그 후보를 새 카드에 담아 다시 승인받을 수 있어요
+- 승인받고 보내지 않은 카드가 있으면 `orch knowledge bundle` 이 조용히 끝나지 않고 보낼 명령을 알려요

@@ -356,6 +356,7 @@ export const APPROVAL_REJECT_NEXT: Record<string, (id: string) => string> = {
   "미리보기가 바뀜": (id) => `미리보기를 확인하고 orch board approval add ${id} --replace 로 다시 올린다`,
   "버전이 다름": () => "신호의 버전을 확인하고 새 버전의 승인을 기다린다",
   "worker 가 보냄": () => "실행하지 않고 사용자에게 다시 확인받는다",
+  "지식 묶음은 보내기 명령이 확인함": (id) => `승인은 그대로 남아 있다. orch knowledge send --card ${id} --version <신호의 버전> 으로 보낸다`,
   "신호를 읽지 못함": () => "잠시 뒤 다시 확인한다. 계속 실패하면 실행하지 않고 사용자에게 알린다",
 }
 

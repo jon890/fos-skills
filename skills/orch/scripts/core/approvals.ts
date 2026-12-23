@@ -212,7 +212,18 @@ export type CheckFacts = {
   message: { found: false } | { found: true; sender: string }
   workers: { ok: false } | { ok: true; workerHandles: Set<string> }
 }
-export type CheckReason = "기록 없음" | "아직 누르지 않음" | "이미 사용함" | "고쳐 달라" | "보내지 않음" | "취소됨" | "미리보기가 바뀜" | "버전이 다름" | "worker 가 보냄" | "신호를 읽지 못함"
+export type CheckReason =
+  | "기록 없음"
+  | "아직 누르지 않음"
+  | "이미 사용함"
+  | "고쳐 달라"
+  | "보내지 않음"
+  | "취소됨"
+  | "미리보기가 바뀜"
+  | "버전이 다름"
+  | "worker 가 보냄"
+  | "신호를 읽지 못함"
+  | "지식 묶음은 보내기 명령이 확인함"
 export function stateReason(entry: Approval | null): CheckReason | null {
   if (!entry) return "기록 없음"
   return ({ open: "아직 누르지 않음", approved: null, used: "이미 사용함", revise: "고쳐 달라", declined: "보내지 않음", cancelled: "취소됨", replaced: "아직 누르지 않음" } as const)[entry.state]

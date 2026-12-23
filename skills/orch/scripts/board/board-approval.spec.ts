@@ -133,7 +133,7 @@ test("finish.board 가 다른 루트의 보드를 가리키면 승인 카드를 
     f.clean()
   }
 })
-test("지식 카드의 최신 확인본만 등록하고 같은 버전을 유지한다", async () => {
+test("지식 카드의 최신 확인본만 등록하고 같은 버전을 유지하며, 승인은 보내기만 쓴다", async () => {
   const f = fixture()
   try {
     const key = "2026-12-12-2"
@@ -161,6 +161,18 @@ test("지식 카드의 최신 확인본만 등록하고 같은 버전을 유지�
     assert.deepEqual(bindings[2].snapshot.candidates, { a: 2 })
     f.approve()
     assert.equal((await f.add(id, "post", ["--replace"])).code, 1)
+    // 승인을 직접 확인하면 쓰지 않고 보내기 명령을 안내한다
+    const direct = await f.run(["check", id, "--version", "2"])
+    assert.equal(direct.code, 1)
+    assert.match(direct.out, new RegExp(`^APPROVAL-REJECT ${id} 지식 묶음은 보내기 명령이 확인함\\. 다음: .*orch knowledge send --card ${id}`))
+    assert.equal(f.read().entries.at(-1)!.state, "approved")
+    assert.equal((await f.run(["check", id, "--version", "2", "--peek"])).out, `APPROVAL-OK ${id}`)
+    // 보내기는 확인본을 먼저 적고 부르므로 쓴다
+    const state = readState()
+    state.days[key].pending = { version: 2, binding: state.days[key].bindings![2] }
+    writeFileSync(file, JSON.stringify(state))
+    assert.equal((await f.run(["check", id, "--version", "2"])).out, `APPROVAL-OK ${id}`)
+    assert.equal(f.read().entries.at(-1)!.state, "used")
   } finally {
     f.clean()
   }

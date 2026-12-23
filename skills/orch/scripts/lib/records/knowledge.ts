@@ -646,14 +646,16 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
       .filter(([key]) => parseBundleKey(key)!.date === date)
       .sort(([a], [b]) => parseBundleKey(b)!.sequence - parseBundleKey(a)!.sequence)
     const sending = (key: string, day: KnowledgeDay) => started(day) || usedBundleBinding(day, latest(approvals, bundleCardId(repo, key))) !== null
-    const pending = explicit ? days.find(([key, day]) => !sending(key, day)) : state.days[date] && !sending(date, state.days[date]) ? ([date, state.days[date]] as const) : undefined
+    // 보내지 못한 채 승인만 쓰인 카드는 다시 승인받을 수 없다. 그 후보는 다음 순번의 새 카드에 담는다
+    const spent = (key: string) => latest(approvals, bundleCardId(repo, key))?.state === "used"
+    const pending = explicit ? days.find(([key, day]) => !sending(key, day) && !spent(key)) : state.days[date] && !sending(date, state.days[date]) ? ([date, state.days[date]] as const) : undefined
     if (!explicit && state.days[date] && sending(date, state.days[date])) return opts.rebuild ? "refused" : "bundled"
     if (opts.rebuild && !pending && days.length) return "refused"
     const sequence = days.length ? parseBundleKey(days[0][0])!.sequence + 1 : 1
     if (!Number.isSafeInteger(sequence)) throw new Error("묶음 순번의 한도를 넘었다")
     const key = pending?.[0] ?? (sequence === 1 ? date : `${date}-${sequence}`)
     const card = latest(approvals, bundleCardId(repo, key))
-    if (stateReason(card) === null || card?.state === "used") return explicit ? null : "bundled"
+    if (stateReason(card) === null || card?.state === "used") return explicit && card ? { approved: card } : "bundled"
     if (!explicit && !opts.rebuild && card) return "bundled"
     const blocked = reservedCandidates(repo, state, date, new Map(all.map((c) => [c.id, c.status ?? ""])), approvals)
     const still = all.filter((c) => c.status === "후보" && kindOf(c) !== null && !blocked.has(c.id))
@@ -753,6 +755,10 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
   if (result === "refused") {
     out(`KNOWLEDGE-REBUILD-REFUSED ${date}`)
     return 1
+  }
+  if (result.approved) {
+    out(`KNOWLEDGE-APPROVED ${result.approved.id} ${result.approved.version}`)
+    return 0
   }
   closePastCards(repo, date)
   // 카드 id 가 knowledge-<묶음 키> 와 다른 저장소(승인 파일이 다른 루트에 있다)는 줄 끝에 그 id 를 알린다
