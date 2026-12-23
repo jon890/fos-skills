@@ -90,5 +90,5 @@ test("작업 위치의 저장소 설정이 깨져 있어도 ORCH_DIR 을 준 명
 test("자동 리뷰 workflow 를 바꾼 경우 독립 리뷰를 요청한다", () => {
   const policy = ruleBodies(template).get("review-workflow")?.body ?? ""
   assert.match(policy, /workflow/)
-  assert.match(policy, /review-fix/)
+  assert.match(policy, /pr-review/)
 })

@@ -1,12 +1,12 @@
 // 이 폴더의 명령이 함께 쓰는 출력, 자식 프로세스 실행, 표준 입력, 진입 판정.
 // 출력은 자식 프로세스와 같은 fd 에 쓰므로 순서가 바뀌지 않게 동기로 쓴다.
-// 자식 프로세스와 표준 입력은 host 를 거친다. 테스트가 host 의 함수를 가짜로 바꿔 프로세스를 띄우지 않고 명령의 main 을 부른다.
+// 자식 프로세스와 표준 입력은 host 를 거친다. host 는 kit/io.ts 의 실행을 쓰므로 useIo 로도 바꿔 끼울 수 있다. 테스트가 host 의 함수를 가짜로 바꿔 프로세스를 띄우지 않고 명령의 main 을 부른다.
 
-import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
+import { spawnSync } from "./kit/io.ts"
 import { normalizeNewlines, pyDecode } from "./kit/py.ts"
 
-export { writeFd as write } from "./kit/io.ts"
+export { write } from "./kit/io.ts"
 export { isMain } from "./kit/is-main.ts"
 
 export type Stdio = "inherit" | "ignore" | "pipe"

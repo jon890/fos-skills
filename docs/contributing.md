@@ -268,6 +268,8 @@ node scripts/docs/render-board-shots.ts
 
 두 `skills` 배열 가운데 하나라도 빠뜨리면 `node scripts/run-tests.ts scripts/repo-checks` 가 실패해요.
 
+팀에 내보내던 스킬을 없애거나 이름을 바꾸면 옛 이름을 `RETIRED_SKILLS` 로 옮겨요. 그래야 지난 내보내기 기록을 읽고 다음 내보내기가 팀의 옛 사본을 지워요.
+
 ## 코어와 오버레이
 
 - **코어**(이 저장소): 도메인과 무관한 워크플로예요. 단계 뼈대, 핵심 원칙, 검증기가 여기 있어요.
@@ -382,3 +384,4 @@ main 에 머지될 때마다 `.github/workflows/plugin-version.yml` 이 등급�
 - `planning` 은 `plan`, `build-with-teams` 는 `implementation` 으로 바뀌었어요. 예전 명령 대신 새 이름으로 불러요.
 - 기존 계획 경로와 R1/D1 ID 는 읽기 호환으로 유지해요. 오버레이는 `.claude/plan-overlay.md`, `.claude/implementation-overlay.md` 로 이름을 바꿔요.
 - 문서 감사는 `/fos-skills:docs-audit` 로 불러요. 옛 이름 `docs-check` 의 오버레이는 읽지 않아요. 남아 있으면 `.claude/docs-audit-overlay.md` 로 이름을 바꿔요.
+- 리뷰 반영은 `/fos-skills:pr-review` 로 불러요. 옛 스킬 `review-fix` 의 `.claude/review-fix-overlay.md` 는 그대로 읽어요.
