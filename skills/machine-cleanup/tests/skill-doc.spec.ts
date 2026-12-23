@@ -1,4 +1,4 @@
-// SKILL.md 의 「개인 오버레이」 와 「머신 고르기」 절이 스펙의 절차를 갖는지 본다(스펙 REQ2, REQ3).
+// SKILL.md 의 「개인 오버레이」 와 「대상 컴퓨터」 절이 스펙의 절차를 갖는지 본다(스펙 REQ2, REQ3).
 
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
@@ -28,31 +28,30 @@ describe("REQ2 개인 오버레이", () => {
   })
 })
 
-describe("REQ3 머신 고르기", () => {
-  const body = section("머신 고르기")
+describe("REQ3 대상 컴퓨터", () => {
+  const body = section("대상 컴퓨터")
 
   test("실행 절차보다 앞에 있다", () => {
-    assert.ok(skill.indexOf("## 머신 고르기") < skill.indexOf("## 실행 절차"))
+    assert.ok(skill.indexOf("## 대상 컴퓨터") < skill.indexOf("## 실행 절차"))
   })
 
-  test("「둘 다」, 홈서버와 홈서버에만 있는 대상, 그 밖은 이 맥 순서로 고른다", () => {
-    const both = body.indexOf("「둘 다」")
-    const home = body.indexOf("홈서버를 말하거나")
-    const mac = body.indexOf("그 밖은 이 맥이다")
-    assert.ok(both >= 0 && home > both && mac > home, body)
-    for (const word of ["백업", "복구본", "journal", "snap", "apt", "Hermes"]) assert.ok(body.includes(word), word)
+  test("지정한 컴퓨터를 정리하고 지정하지 않으면 이 컴퓨터이며, 정리할 대상으로 컴퓨터를 추측하지 않는다", () => {
+    assert.ok(body.includes("**사용자가 지정한 컴퓨터를 정리한다.** 지정하지 않았으면 지금 이 컴퓨터다."))
+    assert.ok(body.includes("다른 컴퓨터를 추측하지 않는다"))
   })
 
-  test("둘이면 머신마다 승인 질문과 전후 표를 따로 둔다", () => {
-    assert.ok(body.includes("승인 질문과 정리 전후 표는 머신 이름을 붙여 머신마다 따로 둔다"))
-    assert.ok(body.includes("이 맥을 아래 1~5단계까지 끝낸 뒤 홈서버를 돈다"))
-  })
-
-  test("홈서버는 홈서버 절차로 돌고, 실패하면 홈서버는 지우지 않고 이 맥은 끝까지 정리한다", () => {
+  test("절차는 운영체제로 고르고, 맞는 절차가 없으면 조사도 삭제도 하지 않는다", () => {
     assert.ok(body.includes("`references/homeserver.md`"))
-    assert.ok(body.includes("**오버레이를 찾지 못했거나, 접속하지 못했거나, 조사가 실패하면 홈서버는 아무것도 지우지 않는다.**"))
-    assert.ok(body.includes("이 맥은 끝까지 정리하고, 보고에 「홈서버 조사하지 못함」 과 원인, 고칠 곳을 적는다"))
-    assert.ok(!body.includes("아직 지원하지 않는다"))
+    assert.match(body, /그 밖.*조사도 삭제도 하지 않고 이유를 알린다/)
+  })
+
+  test("여럿이면 컴퓨터마다 승인 질문과 전후 표를 따로 둔다", () => {
+    assert.ok(body.includes("승인 질문과 정리 전후 표는 컴퓨터 이름을 붙여 따로 둔다"))
+  })
+
+  test("조사하지 못한 컴퓨터는 지우지 않고 나머지는 끝까지 정리한다", () => {
+    assert.ok(body.includes("**오버레이를 찾지 못했거나, 접속하지 못했거나, 조사가 실패한 컴퓨터에서는 아무것도 지우지 않는다.**"))
+    assert.ok(body.includes("나머지 컴퓨터는 끝까지 정리하고"))
   })
 })
 
@@ -65,8 +64,8 @@ describe("홈서버 절차(REQ3, REQ6, REQ7, REQ12)", () => {
     for (const word of ["홈서버 정리", "백업 정리", "journal 정리", "Hermes 세션 정리"]) assert.ok(head.includes(word), word)
   })
 
-  test("승인 질문은 머신마다 따로 두고, 표에 없는 용도는 지울지와 표에 올릴지를 함께 묻는다", () => {
-    assert.ok(doc.includes("승인 질문은 맥과 따로 둔다"))
+  test("승인 질문은 컴퓨터마다 따로 두고, 표에 없는 용도는 지울지와 표에 올릴지를 함께 묻는다", () => {
+    assert.ok(doc.includes("승인 질문은 다른 컴퓨터와 따로 둔다"))
     assert.ok(doc.includes("**표에 없는 백업 용도는 용도마다 지울지와 보관 규칙 표에 올릴지를 함께 묻는다.**"))
     assert.ok(targets.includes("**표에 없는 용도는 3단계 승인에서 용도마다 두 가지를 함께 묻는다.**"))
   })
