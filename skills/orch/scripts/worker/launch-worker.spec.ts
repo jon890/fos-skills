@@ -479,7 +479,7 @@ describe("시작 전 모델 한도", () => {
     writeFileSync(spec, PLANNED)
     const r = await launch(["--worktree", worktree, "--", ...SOL], false)
     assert.equal(r.code, 0, both(r))
-    assert.match(started(), /--agent claude --model opus --effort medium/)
+    assert.match(started(), /--agent claude --model sonnet --effort high/)
     assert.match(override(r)?.reason, /^한도: gpt-6\.2-sol /)
     const next = await launch(["--repo", worktree, "--task", "task_1", "--preflight", "--", ...SOL], false)
     assert.equal(next.code, 0, both(next))
@@ -657,8 +657,8 @@ describe("시작 전 모델 한도", () => {
     writeFileSync(spec, PLANNED)
     const r = await launch(["--worktree", worktree, "--", ...SOL], false)
     assert.equal(r.code, 0, both(r))
-    assert.match(started(), /--agent claude --model opus --effort medium/)
-    assert.match(r.stderr, /^경고: Codex 계정 홈의 hook 이 신뢰를 기다려\(x@market 1개\(modified\)\) 같은 등급 claude opus 로 바꿨다\. .*CODEX_HOME=.* codex 를 한 번 열어/m)
+    assert.match(started(), /--agent claude --model sonnet --effort high/)
+    assert.match(r.stderr, /^경고: Codex 계정 홈의 hook 이 신뢰를 기다려\(x@market 1개\(modified\)\) 같은 등급 claude sonnet 로 바꿨다\. .*CODEX_HOME=.* codex 를 한 번 열어/m)
     assert.equal(override(r)?.reason, "Codex hook 신뢰 대기: x@market 1개(modified)")
     assert.equal(launchHistory(worktree)[0].effective?.candidateOverride?.reason, "Codex hook 신뢰 대기: x@market 1개(modified)")
   })
@@ -747,12 +747,12 @@ describe("시작 전 모델 한도", () => {
       if (short) env.ORCH_OUTPUT = "short"
       const r = await launch(["--worktree", worktree, "--", ...SOL], false)
       assert.equal(r.code, 0, both(r))
-      assert.match(started(), /--agent claude --model opus --effort medium/)
+      assert.match(started(), /--agent claude --model sonnet --effort high/)
       const expected = {
         row: "impl-explore",
         agent: "claude",
-        model: "opus",
-        effort: "medium",
+        model: "sonnet",
+        effort: "high",
         from: { agent: "codex", model: "gpt-6.2-sol", effort: "medium", outsideReason: "사용자 지정" },
         reason: `한도: gpt-6.2-sol 주간 100%, ${reset}`,
       }
@@ -810,7 +810,7 @@ describe("시작 전 모델 한도", () => {
     writeFileSync(spec, PLANNED)
     const r = await launch(["--worktree", worktree], false)
     assert.equal(r.code, 0, both(r))
-    assert.match(started(), /--agent claude --model opus --effort medium/)
+    assert.match(started(), /--agent claude --model sonnet --effort high/)
     assert.equal(override(r)?.reason, "한도: gpt-6.2-sol 크레딧 소진, 풀리는 시각 모름")
     assert.equal(r.stdout.match(/^USAGE-DEPLETED codex .*limit-clear codex/gm)?.length, 1)
   })
@@ -852,7 +852,7 @@ describe("시작 전 모델 한도", () => {
     const r = await launch(["--worktree", worktree], false)
     assert.equal(r.code, 0, both(r))
     assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
-    assert.match(override(r)?.reason ?? "", /^한도: gpt-6\.2-sol 크레딧 소진, 풀리는 시각 모름; 한도: opus 주간 100%, /)
+    assert.match(override(r)?.reason ?? "", /^한도: gpt-6\.2-sol 크레딧 소진, 풀리는 시각 모름; 한도: sonnet 주간 100%, /)
   })
 
   test("두 제공자가 함께 소진이면 세 번째로 간다: Grok 에서 시작하고 행 후보가 Codex 하나여도 Claude 로 띄운다", async () => {
@@ -861,7 +861,7 @@ describe("시작 전 모델 한도", () => {
     writeFileSync(spec, GROK_SMALL.replace("small-fix", "impl-planned"))
     const r = await launch(["--worktree", worktree], false)
     assert.equal(r.code, 0, both(r))
-    assert.match(started(), /--agent claude --model opus --effort medium/)
+    assert.match(started(), /--agent claude --model sonnet --effort high/)
   })
 
   for (const [claudeUsed, agent] of [
@@ -934,7 +934,7 @@ describe("시작 전 모델 한도", () => {
     state({ ...once, accounts: { codex: account } })
     const r = await launch(["--repo", worktree, "--task", "task_1", "--", ...SOL], false)
     assert.equal(r.code, 0, both(r))
-    assert.match(started(), /--task task_1 .*--agent claude --model opus --effort medium/)
+    assert.match(started(), /--task task_1 .*--agent claude --model sonnet --effort high/)
     assert.match(readLaunch(worktree, "ctx_1")?.effective?.candidateOverride?.reason ?? "", /^한도:/)
     resetLog()
     state(once)
