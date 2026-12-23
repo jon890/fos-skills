@@ -1,7 +1,7 @@
 ---
 name: docs-refresh
 description: |
-  fos-skills 저장소의 설명 문서(루트 README, docs/contributing.md, docs/flow.md, docs/code-architecture.md, docs/data-schema.md, 스킬 README, 보드 README)를
+  fos-skills 저장소의 설명 문서(루트 README, docs/contributing.md, docs/flow.md, docs/features/*/flow.md, docs/code-architecture.md, docs/data-schema.md, 스킬 README, 보드 README)를
   지금 코드와 매니페스트에 맞추고, README 에는 처음 보는 사람이 알아야 할 핵심만 남겨 문서 PR 로 올린다.
   "README 가 너무 길다", "README 읽기 어렵다" 같은 요청에도 쓴다.
   "문서 최신화", "README 맞춰 줘", "설명 문서 갱신", "docs-refresh", "DOCS-DRIFT 고쳐 줘" 같은 요청이나
