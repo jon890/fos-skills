@@ -32,7 +32,7 @@ const MERGED_FILE = "merged-prs.json"
 
 export class PrLookup {
   private readonly heads = new Map<string, Listed>()
-  private open: { baseRefName: string; headRefName?: string }[] | null | undefined
+  private open: { baseRefName: string; headRefName?: string; headRefOid?: string }[] | null | undefined
   private target: { host: string; owner: string; name: string } | null | undefined
 
   private readonly repo: string
@@ -118,7 +118,7 @@ export class PrLookup {
   // 열린 PR 의 base 와 head 를 한 번 읽는다. 읽지 못했거나 목록이 잘렸으면 null 이다
   private openPrs(refresh = false) {
     if (!refresh && this.open !== undefined) return this.open
-    const done = jsonResult<unknown>(github().pulls.list({ state: "open", limit: OPEN_LIMIT, fields: "baseRefName,headRefName" }, { cwd: this.repo, cache: false }))
+    const done = jsonResult<unknown>(github().pulls.list({ state: "open", limit: OPEN_LIMIT, fields: "baseRefName,headRefName,headRefOid" }, { cwd: this.repo, cache: false }))
     this.open = null
     if (done.ok && Array.isArray(done.data) && done.data.length < OPEN_LIMIT && done.data.every((pr) => isObject(pr) && typeof pr.baseRefName === "string")) {
       this.open = done.data
@@ -134,6 +134,12 @@ export class PrLookup {
   openHeads(): Set<string> | null {
     const prs = this.openPrs(true)
     return prs && prs.every((pr) => typeof pr.headRefName === "string") ? new Set(prs.map((pr) => pr.headRefName!)) : null
+  }
+
+  // 이 실행이 이미 읽은 열린 PR 의 HEAD 커밋. 새로 조회하지 않는다. 읽은 적이 없거나 읽지 못했으면 null 이다
+  knownOpenOids(): Set<string> | null {
+    const prs = this.open
+    return prs && prs.every((pr) => typeof pr.headRefOid === "string") ? new Set(prs.map((pr) => pr.headRefOid!)) : null
   }
 }
 

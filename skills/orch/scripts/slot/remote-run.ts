@@ -43,6 +43,7 @@
 //     끝 표시 줄은 화면에 내지 않고, 나머지 표준 오류와 표준 출력은 그대로 흘려보낸다.
 // 기록(스펙 REQ17): 시도마다 <orch 루트>/state/remote-runs.jsonl 에 한 줄을 더한다. orch 루트는 ORCH_DIR 를 보지 않는 기본 자리다.
 //     { at, repo, worktree, host(별칭), hostname(`ssh -G` 의 hostname, 접속하지 않는다), command, result, code?, reason? }
+//     command 는 앞 COMMAND_KEEP 글자만 남긴다. 테스트 파일을 줄줄이 넘기는 검사는 한 줄이 20KB 였고, 전체를 읽는 코드는 없다.
 //     result 는 passed, failed(검사 결과), unavailable(원격이 안 됨), mismatch(보내기 직전 설정이 바뀜), stopped(신호로 멈춤)다.
 //
 // 호스트는 부르는 쪽이 저장소 설정에서 읽어 넘긴 별칭 하나뿐이다. 이 파일은 옵션이나 환경 변수로 호스트를 받지 않는다(스펙 REQ16).
@@ -381,8 +382,15 @@ export function record(repo: string, row: RemoteRecord): void {
   }
 }
 
+const COMMAND_KEEP = 500
+
+export function shortCommand(argv: string[]): string {
+  const command = argv.join(" ")
+  return command.length > COMMAND_KEEP ? `${command.slice(0, COMMAND_KEEP)}… (전체 ${command.length}자)` : command
+}
+
 export function recordBase(worktree: string, host: string, hostname: string | null, argv: string[]): Omit<RemoteRecord, "result"> {
-  return { at: new Date().toISOString(), repo: mainCheckout(worktree), worktree, host, hostname: hostname ?? host, command: argv.join(" ") }
+  return { at: new Date().toISOString(), repo: mainCheckout(worktree), worktree, host, hostname: hostname ?? host, command: shortCommand(argv) }
 }
 
 // ssh 의 표준 오류를 읽어 끝 표시(머리 주석의 원격 셸 7)를 찾는다. 표시 줄은 write 로 내지 않고, 나머지 줄은 그대로 낸다.

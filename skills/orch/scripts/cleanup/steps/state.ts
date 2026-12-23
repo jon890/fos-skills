@@ -39,6 +39,7 @@ import { closedPr, RETENTION_DAY_MS, lsofOpenedBy, oldFiles, queueLogCandidates,
 import { isFinished } from "../../lib/worker/worker-state.ts"
 import { migrateLegacyNotices } from "../legacy-notices.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
+import { sweepFinishedState } from "./finished-state.ts"
 import { livePrHold, livePrs } from "./live-prs.ts"
 import { lookupOf, prCandidates } from "./prs.ts"
 import { git, lines } from "./shared.ts"
@@ -323,6 +324,8 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   for (const { file } of oldFiles(join(stateDir, "night-log-hook"), /^[A-Za-z0-9._-]+$/, cutoff)) trash(file, "state/night-log-hook")
   // 머지 확인 시각(lib/queue/finish-marks.ts 의 markMergedAt). 세션 마무리는 오늘 파일만 본다. state_days 가 지난 것만 옮긴다
   for (const { file } of oldFiles(join(stateDir, "merged-at"), /^[1-9]\d*$/, cutoff)) trash(file, "state/merged-at")
+  const { statuses } = boardStatuses(repo)
+  await sweepFinishedState(ctx, stateDir, { now, cutoff, itemDone: statuses && ((item) => !statuses.has(item) || statuses.get(item) === "done") })
   const ghDir = join(stateDir, "gh")
   if (directory(ghDir)) {
     for (const { file, name } of oldFiles(join(ghDir, "logs"), /^\d{4}-\d\d-\d\d\.jsonl$/, now - ghDays * RETENTION_DAY_MS)) {

@@ -61,7 +61,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "finish.worker_done_timeout": DAYS,
 
   "cleanup.queue_days": DAYS,
-  "cleanup.state_days": DAYS,
+  "cleanup.state_days": `${DAYS}. 기한이 지나도 일이 끝난 근거를 읽지 못한 파일은 남긴다. 집계 기록은 대상이 아니다`,
   "cleanup.gh_log_days": DAYS,
   "cleanup.handoff_days": DAYS,
   "cleanup.specs_days": DAYS,

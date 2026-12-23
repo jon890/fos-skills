@@ -3,6 +3,8 @@
 //
 // 위치: 받는 저장소의 <orch 루트>/state/requests/. seq.json.lock 안에서 전송 식별자를 찾고 번호를 잡아 원본을 만든다.
 //     R<n>.json 이 요청 하나다. 옆 파일에 쓰고 rename 한다. 요청 기록은 받는 저장소에만 있고 보낸 저장소는 보드 항목만 갖는다.
+//     정기 정리는 끝난 요청을 closed.json(번호에서 기록으로)에 남긴 뒤 R<n>.json 을 휴지통으로 옮긴다. 번호나 전송 식별자로 찾는 조회와 답은
+//     파일이 없으면 이 보관본을 읽는다. 그래서 늦은 답은 REQUEST-CLOSED 를 받고, 다시 온 전송은 새 요청이 되지 않는다. 목록(listRequests)에는 나오지 않는다.
 // 보드: 양쪽 항목 id 는 req-<받는 저장소 이름>-<n> 이다. 보드를 함께 쓰면 받는 쪽 하나만 쓴다. 옛 id 는 기록에서 읽는다.
 //     하위 줄은 기록의 이력을 한 줄씩 쓴다. 연동 요청은 보드와 알림의 남은 일을 원본에 보관해 루프가 재시도한다.
 // 메시지: lib/coordinator/run-notice.ts 의 notifyRun 으로 `orca orchestration send --to run:<Run>` 을 보낸다. payload 의 source 는 orch-request 다.
@@ -192,9 +194,36 @@ function validEvidence(value: PrEvidence): boolean {
   )
 }
 
+function archiveFile(repo: string): string {
+  return join(requestsDir(repo), "closed.json")
+}
+
+function readArchive(repo: string): Record<string, unknown> {
+  let raw: string
+  try {
+    raw = readFileSync(archiveFile(repo), "utf8")
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return {}
+    throw e
+  }
+  const parsed: unknown = JSON.parse(raw)
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`끝난 요청 보관본이 손상됐다: ${archiveFile(repo)}`)
+  return parsed as Record<string, unknown>
+}
+
+// 요청 기록이나 정리가 남긴 보관본. 둘 다 없으면 undefined 다
+function readRaw(repo: string, number: number): unknown {
+  try {
+    return JSON.parse(readFileSync(recordFile(repo, number), "utf8")) as unknown
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
+    return readArchive(repo)[requestId(number)]
+  }
+}
+
 export function readRequest(repo: string, number: number): RequestRecord | null {
   try {
-    const parsed = JSON.parse(readFileSync(recordFile(repo, number), "utf8")) as unknown
+    const parsed = readRaw(repo, number)
     return valid(parsed) ? parsed : null
   } catch {
     return null
@@ -222,15 +251,12 @@ export function readRequestReport(repo: string, number: number): { record: Reque
 }
 
 export function readRequestStrict(repo: string, number: number): RequestRecord | null {
+  const raw = readRaw(repo, number)
+  return raw === undefined ? null : checked(repo, number, raw)
+}
+
+function checked(repo: string, number: number, r: unknown): RequestRecord {
   const file = recordFile(repo, number)
-  let raw: string
-  try {
-    raw = readFileSync(file, "utf8")
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null
-    throw e
-  }
-  const r: unknown = JSON.parse(raw)
   if (
     !valid(r) ||
     r.id !== requestId(number) ||
@@ -272,13 +298,16 @@ function deliveryRecords(repo: string): RequestRecord[] {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return []
     throw e
   }
-  return names
+  const found = names
     .filter((name) => /^R\d+\.json$/.test(name))
-    .flatMap((name) => {
+    .map((name) => {
       const record = readRequestStrict(repo, Number(name.slice(1, -5)))
       if (!record) throw new Error(`요청 기록을 읽지 못했다: ${name}`)
-      return [record]
+      return record
     })
+  const live = new Set(found.map((record) => record.id))
+  const closed = Object.entries(readArchive(repo)).filter(([id]) => !live.has(id))
+  return [...found, ...closed.map(([id, record]) => checked(repo, Number(id.slice(1)), record))]
 }
 
 type DeliveryKey = { repo: string; run: string | null; id: string }
@@ -875,6 +904,54 @@ export function registerDelivery(input: DeliveryInput, mainRun: () => string, lo
 export function hasPendingDelivery(record: RequestRecord): boolean {
   if (record.delivery_id === undefined) return record.delivery_state === "pending" && record.state === "sent"
   return record.delivery_state === "pending" || !!record.board.pending?.length || !!record.pending_replies?.length || !!record.pending_scope_notices?.length
+}
+
+// 정리해도 되는 요청인가. 닫혔고, 마지막으로 바뀐 지 cutoff 가 지났고, 루프가 다시 보낼 것이 없고, 받은 보드 항목이 끝났다
+function archivable(repo: string, record: RequestRecord, cutoff: number, itemDone: (item: string) => boolean): boolean {
+  return (
+    realPath(record.repo) === realPath(repo) &&
+    isClosed(record.state) &&
+    Date.parse(record.updated_at) < cutoff &&
+    !hasPendingDelivery(record) &&
+    !record.pending_replies?.length &&
+    itemDone(record.board.to)
+  )
+}
+
+export function archivableRequests(repo: string, cutoff: number, itemDone: (item: string) => boolean): { number: number; file: string }[] {
+  let names: string[]
+  try {
+    names = readdirSync(requestsDir(repo))
+  } catch {
+    return []
+  }
+  return names
+    .filter((name) => /^R\d+\.json$/.test(name))
+    .map((name) => Number(name.slice(1, -5)))
+    .sort((a, b) => a - b)
+    .flatMap((number) => {
+      try {
+        const record = readRequestStrict(repo, number)
+        return record && archivable(repo, record, cutoff, itemDone) ? [{ number, file: recordFile(repo, number) }] : []
+      } catch {
+        // 손상된 기록은 사람이 확인하도록 남긴다
+        return []
+      }
+    })
+}
+
+// 보관본에 남긴 뒤 move 로 원본을 옮긴다. 잠금을 기다리는 사이 바뀌었으면 옮기지 않는다
+export function archiveRequest(repo: string, number: number, cutoff: number, itemDone: (item: string) => boolean, move: () => void): void {
+  withFileLock(
+    recordFile(repo, number),
+    () => {
+      const record = existsSync(recordFile(repo, number)) ? readRequestStrict(repo, number) : null
+      if (!record || !archivable(repo, record, cutoff, itemDone)) return
+      withFileLock(archiveFile(repo), () => write(archiveFile(repo), { ...readArchive(repo), [requestId(number)]: record }, repo))
+      move()
+    },
+    { staleMs: REQUEST_LOCK.staleMs },
+  )
 }
 
 type DeliveryRetry = { record: RequestRecord | null; boards: BoardOutcome[]; error?: string; unconfirmed?: true }

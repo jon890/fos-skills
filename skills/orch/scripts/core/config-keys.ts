@@ -898,7 +898,12 @@ export const CLEANUP = {
   board: computedBy(cleanupText, "Git 루트나 홈의 .orch/board.json", "보드 파일", SAME_AS_ABSENT),
   // 빈 문자열은 지금처럼 확장자 없음이다. 생략으로 보지 않는다
   data_ext: valued(cleanupText, "csv,tsv", "정리할 데이터 파일 확장자(쉼표로 잇는다)", SAME_AS_ABSENT),
-  state_days: valued(nonNegativeNumberLike, SWEEP_RETENTION_DAYS.state_days, "상태 파일의 기준 일수", SAME_AS_ABSENT),
+  state_days: valued(
+    nonNegativeNumberLike,
+    SWEEP_RETENTION_DAYS.state_days,
+    "끝난 일의 상태 파일을 남기는 일수. 띄우기 기록, 마무리 표시, 자동 머지 로그, 요청, 인계, 재개, 리뷰 요청 표시, 검사 대기, Run 별 알림 기록에 함께 적용한다",
+    SAME_AS_ABSENT,
+  ),
   gh_log_days: valued(nonNegativeNumberLike, SWEEP_RETENTION_DAYS.gh_log_days, "GitHub 조회 로그의 기준 일수", SAME_AS_ABSENT),
   handoff_days: { ...valued(nonNegativeNumberLike, SWEEP_RETENTION_DAYS.handoff_days, "handoff 파일의 기준 일수", SAME_AS_ABSENT), readers: HANDOFF_CLEANUP },
   specs_days: valued(nonNegativeNumberOf, SWEEP_RETENTION_DAYS.specs_days, "지시서의 기준 일수", SAME_AS_ABSENT),
