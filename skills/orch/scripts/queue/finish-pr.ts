@@ -81,6 +81,7 @@
 //     하위 항목에 `남은 일: PR #31, 지시서 spec-b.md` 한 줄을 두고, pr 칸을 비우고 merged-pr 에 적는다.
 //     merged-pr 에 적은 PR 은 board-sync.ts 가 다시 판정하지 않으므로 --intermediate 가 덮이지 않는다.
 //     찾은 항목이 둘 이상이면 어느 것인지 알 수 없어 건너뛴다
+//     보드 파일이 있는데 항목을 찾지 못하면 한 줄로 알린다(번호가 같은 다른 저장소의 항목이 있으면 그 id 도). 항목 없이 연 PR 도 정상이라 종료 코드는 바꾸지 않는다
 //     마일스톤 항목(stages 칸이 있다, lib/board/milestones.ts)은 위 대신 lib/board/board-ops.ts 의 mergedOps 로 [pr], [merge] 단계와 배포가 성공했으면 [deploy] 단계를 끝낸다.
 //     판정하지 못한 PR 은 중간 PR 로 본다. 마지막 PR 이 done 지점(board.done_after, 기본 merge)에 닿았고 그 뒤에 끝나지 않은 수동 단계가 없을 때만
 //     done 으로 바꾸고, 아니면 doing 으로 두고 PR 을 merged-pr 에 적는다.
@@ -169,6 +170,7 @@ import { withoutEvidence } from "../core/evidence.ts"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { boardWorkerRows } from "../core/board-workers.ts"
 import { hasPrRows } from "../../../../modules/work-board/pr-rows.ts"
+import { matchBoardItems } from "../core/merge-readiness.ts"
 import { hasEventTags, findBoardItems, itemsOfRepo, noteLine, readBoard, boardSteps } from "../lib/board/board.ts"
 import { linesRev, prRowsRev } from "../../../../modules/work-board/item.ts"
 import type { BoardOp } from "../../../../modules/work-board/ops.ts"
@@ -731,10 +733,30 @@ function taggedBoardItem(args: Args, repo: string, item: string): boolean {
   }
 }
 
-// 머리 주석의 「보드 항목」 에서 찾은 항목. 없거나 둘 이상이면 null 이고, 둘 이상이면 알린다
+// 보드가 있는데 이 저장소의 항목을 찾지 못했음을 알리는 줄. 보드 파일이 없으면 null 이다.
+// 이 저장소의 항목이 없는데 pr 칸에 이 번호가 든 항목은 모두 다른 저장소의 것이다
+// merged-pr 에 이 PR 이 든 항목이 있으면 이미 반영한 것이라 알리지 않는다
+function missingItemLine(repo: string, file: string, pr: string): string | null {
+  if (!existsSync(file)) return null
+  let same: string[]
+  try {
+    const items = readBoard(file)
+    if (itemsOfRepo(repo, file, items).some((item) => prNumbers(item["merged-pr"]).has(pr))) return null
+    same = matchBoardItems(items, pr, "", null)?.ids ?? []
+  } catch (e) {
+    return `보드를 읽지 못해 PR ${pr} 의 항목을 찾지 못했다: ${(e as Error).message}`
+  }
+  return `보드에서 이 저장소의 PR ${pr} 항목을 찾지 못했다${same.length ? `. 번호가 같은 다른 저장소의 항목은 뺐다: ${same.join(", ")}` : ""}`
+}
+
+// 머리 주석의 「보드 항목」 에서 찾은 항목. 없거나 둘 이상이면 null 이고, 어느 쪽인지 알린다
 function pickBoardItem(args: Args, repo: string, branch: string, worktree: string | null): { id: string; by: "pr" | "branch"; row?: string } | null {
   const found = findBoardItems(boardPath(repo, args.board), args.pr, branch, worktree, repo)
-  if (found === null) return null
+  if (found === null) {
+    const line = missingItemLine(repo, boardPath(repo, args.board), args.pr)
+    if (line) log(line)
+    return null
+  }
   if (found.ids.length > 1) {
     log(`보드 항목이 둘 이상이라 건너뛴다: PR ${args.pr} -> ${found.ids.join(", ")}`)
     return null

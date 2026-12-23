@@ -2,7 +2,7 @@
 // 대상이 worker 인지 확인하지 못하면 거부한다(fail-closed).
 //
 // worker 가 일하는 중에 터미널에 직접 쓰면 입력이 섞이고, dispatch 가 끝났으면 그 지시는 어느 Task 에도 묶이지 않는다.
-// `send-to-worker` 가 dispatch 상태를 보고 reply 와 `nudge-worker`, 또는 후속 지시서로 나눠 보낸다.
+// `send-to-worker` 가 dispatch 상태를 보고 reply 나 후속 지시서로 나눠 보낸다.
 //
 // 판정(`orca terminal send` 조각마다):
 //     - `--environment` 나 `--pairing-code` 가 있으면 거부한다. 원격 서버의 터미널은 이 hook 이 확인할 수 없다
@@ -39,7 +39,7 @@
 //       `agent-trust-workspace` 같은 첫 화면 대기(`observation.agentWait`, `projection.stage.detail`)를 보이면 거부하지 않는다.
 //       띄우기 출력의 `다음:`(scripts/lib/help/worker.ts 의 TRUST) 이 사용자 승인 뒤 이 명령으로 첫 선택지를 고르라고 한다.
 //       단계를 읽지 못하면 거부한다
-//     - `send-to-worker`, `nudge-worker` 는 스크립트 안에서 orca 를 부르므로 이 hook 을 거치지 않는다
+//     - `send-to-worker` 는 스크립트 안에서 orca 를 부르므로 이 hook 을 거치지 않는다
 //
 // 판정 중의 예상 밖 예외(조회 실패로 분류하지 못한 것)도 거부한다. hook 이 예외로 죽으면 Claude Code 는 막지 않고 명령을 실행한다.
 //
@@ -73,7 +73,7 @@ const REASON = {
   worker: (handle: string) =>
     `orch: worker 터미널(${handle})에 \`orca terminal send\` 로 직접 쓰지 않는다. ` +
     "작업 중이면 입력이 섞이고, 끝난 dispatch 면 지시가 어느 Task 에도 묶이지 않는다. " +
-    `${SEND_TO_WORKER} 깨우기만 하려면 \`orch worker nudge\` 를 쓴다. 끝난 dispatch 는 \`orch worker adopt\` 로 이어 붙인다.`,
+    `${SEND_TO_WORKER} 보낸 메시지마다 Orca 가 worker 를 깨우므로 따로 깨우지 않는다. 화면만 보려면 \`orch worker screen ${handle}\` 을 쓴다. 끝난 dispatch 는 \`orch worker adopt\` 로 이어 붙인다.`,
   firstScreen: (handle: string, why: string) =>
     `orch: worker 터미널(${handle})이 첫 화면 대기가 아니라 \`--enter\` 를 보내지 않는다(${why}). ` + `${SEND_TO_WORKER} 첫 화면 승인이면 handle 을 그대로 적어 다시 부른다.`,
   variable:

@@ -1,0 +1,1 @@
+- 다시 띄우기가 Orca 연결 끊김으로 실패해 새 dispatch 의 띄우기 기록이 없어도, 그 dispatch 로 같은 Task 를 이어 띄울 수 있다.

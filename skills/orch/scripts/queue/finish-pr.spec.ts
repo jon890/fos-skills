@@ -294,6 +294,51 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     const r = await c.finish(["--board", file])
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), before)
+    has(r.stdout, "보드에서 이 저장소의 PR 77 항목을 찾지 못했다. 번호가 같은 다른 저장소의 항목은 뺐다: old")
+  })
+
+  test("두 저장소의 항목이 같은 PR 번호를 가지면 머지한 저장소의 항목만 완료한다", async (t) => {
+    const c = setup(t)
+    const owner = join(c.tmp, "owner")
+    memoryLoopRepo(new MemoryGit(), owner)
+    const file = join(owner, "board.json")
+    const theirs = { id: "theirs", title: "다른 저장소 항목", status: "doing", pr: 77, "feature-repo": owner, details: ["1. PR #77"] }
+    writeFileSync(file, JSON.stringify({ items: [theirs, { id: "ours", title: "이 저장소 항목", status: "doing", pr: 77, "feature-repo": c.repo, details: ["1. PR #77"] }] }))
+    const r = await c.finish(["--board", file, "--complete"])
+    assert.equal(r.code, 0, both(r))
+    const items: Json[] = JSON.parse(readFileSync(file, "utf8")).items
+    assert.equal(items.find((item) => item.id === "ours")?.status, "done", both(r))
+    // 보드를 저장하면 단계 줄이 { text, done } 꼴이 된다
+    assert.deepEqual(
+      items.find((item) => item.id === "theirs"),
+      { ...theirs, details: [{ text: "1. PR #77", done: false }] },
+    )
+    assert.doesNotMatch(r.stdout, /항목을 찾지 못했다/)
+  })
+
+  test("중간 PR 의 마무리를 다시 돌려도 이미 반영한 항목을 찾지 못했다고 알리지 않는다", async (t) => {
+    const c = setup(t)
+    const file = join(c.tmp, "board.json")
+    writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", branch: "feat/x", "merged-pr": 77, details: ["1. PR #77", "2. PR #78"] }] }))
+    const r = await c.finish(["--board", file, "--intermediate"])
+    assert.equal(r.code, 0, both(r))
+    assert.doesNotMatch(r.stdout, /항목을 찾지 못했다/)
+  })
+
+  test("보드에 이 PR 의 항목이 없으면 한 줄로 알리고, 읽지 못하면 이유를 알리며, 보드가 없으면 알리지 않는다", async (t) => {
+    for (const [text, line] of [
+      [JSON.stringify({ items: [{ id: "other", status: "doing", pr: 78 }] }), /보드에서 이 저장소의 PR 77 항목을 찾지 못했다$/m],
+      ["{", /보드를 읽지 못해 PR 77 의 항목을 찾지 못했다: /],
+      [null, null],
+    ] as Array<[string | null, RegExp | null]>) {
+      const c = setup(t)
+      const file = join(c.tmp, "board.json")
+      if (text !== null) writeFileSync(file, text)
+      const r = await c.finish(["--board", file])
+      assert.equal(r.code, 0, both(r))
+      if (line) assert.match(r.stdout, line)
+      else assert.doesNotMatch(r.stdout, /항목을 찾지 못했다/)
+    }
   })
 
   test("머지되지 않은 PR의 from-workers 폴더는 남긴다", async (t) => {

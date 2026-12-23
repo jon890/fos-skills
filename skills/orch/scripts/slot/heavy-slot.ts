@@ -24,6 +24,10 @@
 //     양보: 다른 줄의 맨 앞이 기다리면, 그 줄에 도는 것이 없고 내 줄에는 있을 때와, 두 줄의 형편이 같고 마지막에 잡은 줄(allowance.state 의 last)이 내 줄일 때 잡지 않는다
 //     맨 앞이 wait_idle 로 다른 프로세스를 기다리는 동안(등록의 idle)은 자리를 잡으려 하지 않으므로 양보하지 않는다
 //     lane 이 없는 등록은 두 줄을 모르는 옛 버전이다. short 로 세되 양보하지 않는다. 옛 버전은 앞의 등록을 모두 기다려 서로 멈출 수 있다
+// 문서만 바꾼 검사: 바뀐 파일이 모두 Markdown 이면(docsOnly) 등록 순서를 DOCS_AHEAD_MIN(30분)만큼 앞당긴다. 그 안에 온 검사는 기다리는 exclusive 도 앞지르고,
+//     그보다 오래 기다린 검사는 앞지르지 않아 문서 검사가 이어져도 밀리기만 하지 않는다. normal 이고 짧은 줄이며 무게 1 이고 heavy.normal, heavy.require_slot 에 맞지 않는 명령만 그렇다.
+//     대기열을 건너뛰지는 않는다. 문서만 바꾼 빠른 검사도 테스트를 여러 개 동시에 1~2분 돌려(2026-12-23 fos-assistant 실측 64~105초),
+//     도는 exclusive 와 겹치면 혼자 돌아야 하는 브라우저 검사의 시간 초과를 부를 수 있다. 그래서 도는 exclusive, 같은 워크트리, 안전 상한, 맥 상태는 그대로 기다린다
 // 무게: heavy.weights({ 정규식: 양의 정수 })에 맞는 조각의 가장 큰 값, 없으면 1. 안전 상한을 넘으면 줄이고 경고한다
 //
 // 실행: 명령을 띄우기 전에 PATH 에서 풀어 없으면 127, 실행할 수 없으면 126 을 직접 낸다. macOS 면 `taskpolicy -c utility`(QOS_ARGS), Linux 면 `nice -n 10`(NICE_ARGS)으로 감싼다.
@@ -119,7 +123,7 @@ import { compileHeavy } from "../core/heavy.ts"
 import type { Heavy } from "../core/heavy.ts"
 import { killGraceMs } from "../lib/env.ts"
 import { real, realPath } from "../lib/fs.ts"
-import { git } from "../lib/git.ts"
+import { defaultBase, git } from "../lib/git.ts"
 import { pathOf } from "../lib/paths.ts"
 import { execCommand, killGroup, run, scriptCommand, signalCode } from "../lib/proc.ts"
 import { shellCall } from "../core/shell-args.ts"
@@ -141,6 +145,10 @@ const USAGE = "사용법: heavy-slot.ts [--exclusive] [--long] [--slot-dir DIR] 
 const OPTION_NAMES = ["exclusive", "long", "slot-dir", "slots", "help"]
 const IDLE_WAIT_SEC = "1800"
 const POLL_SEC = "5"
+
+// 문서만 바꾼 검사를 앞당기는 시간(머리 주석의 「문서만 바꾼 검사」). 등록 순서(ns)에서 뺀다
+const DOCS_AHEAD_MIN = 30
+const DOCS_AHEAD_NS = DOCS_AHEAD_MIN * 60 * 1e9
 
 export type Kind = "exclusive" | "normal" | "light"
 type Row = { pid: number; ticket: number; exclusive: boolean; held: boolean; slots: number; weight?: number; worktree?: string; lane?: Lane; idle?: true; held_at?: number; command?: string }
@@ -217,6 +225,28 @@ export function classify(argv: string[], heavy: Heavy): Kind {
   if (any(heavy.normal)) return "normal"
   const light = pieces.length > 0 && pieces.every((piece) => heavy.light.some((pattern) => pattern.test(piece)))
   return light ? "light" : "normal"
+}
+
+// 이 워크트리에서 바뀐 파일이 모두 Markdown 인가. origin 기본 브랜치와 갈라진 곳부터의 변경과 커밋하지 않은 변경, 추적하지 않는 새 파일을 본다.
+// 바뀐 파일이 없거나 하나라도 읽지 못하면 false 라 온 순서대로 기다린다
+export function docsOnly(worktree: string): boolean {
+  const base = defaultBase(worktree)
+  if (base === null) return false
+  const forked = git(worktree, ["merge-base", `origin/${base}`, "HEAD"])
+  if (forked.code !== 0 || !forked.stdout.trim()) return false
+  const listed = [
+    ["diff", "--name-only", "--no-renames", "-z", forked.stdout.trim()],
+    ["ls-files", "-z", "--others", "--exclude-standard"],
+  ].map((args) => git(worktree, args))
+  if (listed.some((done) => done.code !== 0)) return false
+  const files = listed.flatMap((done) => done.stdout.split("\0").filter(Boolean))
+  return files.length > 0 && files.every((file) => /\.md$/i.test(file))
+}
+
+// 문서만 바꿨을 때 앞당겨도 되는 명령인가. 저장소가 무겁다고 적은 명령은 문서만 바꿨어도 온 순서를 지킨다
+export function mayGoAhead(argv: string[], heavy: Heavy): boolean {
+  const heavyPiece = partsFor(argv, heavy).some((piece) => [...heavy.normal, ...heavy.require_slot].some((pattern) => pattern.test(piece)))
+  return classify(argv, heavy) === "normal" && !heavyPiece && laneOf(argv, heavy) === "short" && weightOf(argv, heavy, Number.MAX_SAFE_INTEGER).weight === 1
 }
 
 // 맥 공용 대기열에서 이 명령이 설 줄. 조각 하나라도 heavy.long 에 맞으면 long 이다
@@ -972,7 +1002,7 @@ function localGradleJava(command: string[], env: NodeJS.ProcessEnv): number {
   return done.code
 }
 
-async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, command: string[], plan: RemotePlan | null): Promise<number> {
+async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, command: string[], plan: RemotePlan | null, ahead: boolean): Promise<number> {
   const queuedAt = Date.now()
   const pollMs = seconds("HEAVY_POLL", POLL_SEC) * 1000
   const idleLimit = seconds("HEAVY_IDLE_WAIT", IDLE_WAIT_SEC)
@@ -991,7 +1021,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     process.stderr.write(`${waitProgressLine(minute, ahead, reason)}\n${overHeldLine(queue.root, now)}`)
   }
   // 원격이 안 돼 돌아오면 이 순서로 맥 대기열에 선다(스펙 REQ13)
-  const ticket = newTicket()
+  const ticket = newTicket() - (ahead ? DOCS_AHEAD_NS : 0)
   watchCaller(pollMs)
   // 원격을 한 번 시도해 안 됐으면 이 검사는 다시 보내지 않고 맥에서 돈다
   let remoteTried = false
@@ -1222,9 +1252,11 @@ export async function main(argv: string[], given: Partial<SlotDeps> = {}): Promi
     raiseMs: seconds("HEAVY_RAISE_SEC", RAISE_SEC) * 1000,
     alive: deps.alive,
   })
+  const ahead = !exclusive && !args.long && worktree !== undefined && mayGoAhead(args.command, heavy) && docsOnly(worktree)
+  if (ahead) process.stderr.write(`heavy-slot: 바뀐 파일이 모두 Markdown 이라 ${DOCS_AHEAD_MIN}분 안에 온 검사보다 먼저 돈다\n`)
   deps.onSignals(onSignal)
   try {
-    return await waitAndRun(queue, exclusive, heavy, args.command, plan)
+    return await waitAndRun(queue, exclusive, heavy, args.command, plan, ahead)
   } catch (e) {
     if (e instanceof Stopped) return stopCode()
     throw e

@@ -291,7 +291,7 @@ export const SLOT_GUIDE = `무거운 검사
 export const SLOT_HEAVY: HelpDoc = {
   command: "orch slot heavy",
   purpose:
-    "빌드, 전체 테스트, 브라우저 검사 같은 무거운 명령을 맥 공용 대기열에서 돈다. 짧은 검사와 오래 걸리는 일은 다른 줄에 서고, 줄 안에서는 온 순서를 지킨다. 스스로 대기열을 거치는 명령은 다시 감싸지 않는다. `--` 뒤의 옵션은 감싼 명령의 것이다.\n" +
+    "빌드, 전체 테스트, 브라우저 검사 같은 무거운 명령을 맥 공용 대기열에서 돈다. 짧은 검사와 오래 걸리는 일은 다른 줄에 서고, 줄 안에서는 온 순서를 지킨다. 바뀐 파일이 모두 Markdown 이면 저장소가 무겁다고 적지 않은 짧은 검사는 30분 안에 온 검사보다 먼저 돈다. 스스로 대기열을 거치는 명령은 다시 감싸지 않는다. `--` 뒤의 옵션은 감싼 명령의 것이다.\n" +
     "저장소 설정 heavy.require_slot 에 맞는 명령을 감싸지 않고 부르면 Claude 의 Bash 훅이 막는다. 이어 쓴 명령은 하나씩 보고, heavy.light 에 맞으면 막지 않는다. `grep` 의 인자까지 막지 않게 `^` 로 명령 맨 앞에 맞춘다. 예:\n" +
     '  "require_slot": ["^(\\\\S*/)?gradlew(\\\\s|$)", "^(bun|pnpm|npx) (run )?(playwright test|test:(browser|e2e))"]\n' +
     '  "light": ["^(\\\\S*/)?gradlew( (--version|--stop|help))+$"]',
