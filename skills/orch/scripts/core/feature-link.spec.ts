@@ -1,7 +1,7 @@
 // 다른 세션 PR 의 기능 폴더와 단계 판정(core/feature-link.ts). 파일 목록과 본문만 넣는 표 테스트다
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { bodyFolders, featureFolders, linkStages, linkVerdict, type LinkInput } from "./feature-link.ts"
+import { bodyFolders, featureFolders, linkStages, linkVerdict, markPathOnly, type FileChange, type LinkInput } from "./feature-link.ts"
 import { featureLinkOp, opArgs, redesignOp } from "../lib/board/board-ops.ts"
 
 const F = "docs/features/demo"
@@ -204,4 +204,48 @@ test("설계 머지에 PR 나눔 표가 있으면 다음 단계 줄 대신 표�
     "link:11",
   ])
   assert.deepEqual(opArgs(redesignOp("a", "13", table)), ["pr-rows-apply", "a", "--pr-rows", JSON.stringify(table.rows), "--design", "c1", "--pr", "13", "--auto", "link:13"])
+})
+
+// 옛 쪽과 새 쪽 파일 내용으로 finalFiles 를 만들어 단계를 정한다
+function movedStages(before: Record<string, string>, after: Record<string, string>, folder = F, commitFiles: FileChange[] = []) {
+  const paths = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+  const files = paths.flatMap((path): FileChange[] => {
+    if (before[path] === after[path]) return []
+    return [{ status: !(path in before) ? "A" : !(path in after) ? "D" : "M", path }]
+  })
+  const finalFiles = markPathOnly(files, [folder], (side, path) => (side === "old" ? before : after)[path])
+  const specs = Object.fromEntries(
+    finalFiles.flatMap((file) => (file.path.endsWith("/spec.md") && file.status !== "D" ? [[file.path, { added: file.status === "A", changedLines: [3, 11], text: after[file.path] }]] : [])),
+  )
+  return linkStages(input({ finalFiles, commitFiles, specs }), folder, "files")
+}
+
+test("폴더를 옮기거나 경로만 고친 문서는 기능 단계의 근거가 아니다", () => {
+  const old = "docs/features/old/demo"
+  const doc = "# 설계\n\n[스펙](../../x/spec.md)과 `docs/features/x/design.md:12`\n\n| 파일 | 설명 |\n| ------ | --- |\n| `docs/features/x/a.ts` | 읽기/쓰기 |\n"
+  const relinked = "# 설계\n\n[스펙](../../../board/x/spec.md)과 `docs/features/board/x/design.md:12`\n\n| 파일 | 설명 |\n| ------------ | --- |\n| `docs/features/board/x/a.ts` | 읽기/쓰기 |\n"
+  assert.deepEqual(movedStages({ [`${old}/design.md`]: doc }, { [`${F}/design.md`]: doc }), [], "이름만 바뀐 설계")
+  assert.deepEqual(movedStages({ [`${old}/technical-design.md`]: doc }, { [`${F}/design.md`]: relinked }), [], "옮기며 경로를 고친 설계")
+  assert.deepEqual(movedStages({ "docs/features/other-name/design.md": doc }, { [`${F}/design.md`]: relinked }), [], "폴더 이름까지 바뀐 설계")
+  assert.deepEqual(movedStages({ [`${old}/spec.md`]: SPEC_TEXT }, { [`${F}/spec.md`]: SPEC_TEXT }), [], "이름만 바뀐 스펙")
+  assert.deepEqual(movedStages({ [`${F}/design.md`]: doc }, { [`${F}/design.md`]: relinked }), [], "제자리에서 경로만 고친 설계")
+})
+
+test("옮기며 내용도 바꾼 문서와 새 문서는 지금처럼 기능 단계의 근거다", () => {
+  const old = "docs/features/old/demo"
+  const doc = "# 설계\n\n`docs/features/x/a.ts` 가 읽기/쓰기를 맡는다\n"
+  for (const changed of [`${doc}\n한 줄 더한다\n`, doc.replace("a.ts", "b.ts"), doc.replace("읽기/쓰기", "읽기/지우기")]) {
+    assert.deepEqual(movedStages({ [`${old}/design.md`]: doc }, { [`${F}/design.md`]: changed }), ["technical-design"], changed)
+    assert.deepEqual(movedStages({ [`${F}/design.md`]: doc }, { [`${F}/design.md`]: changed }), ["technical-design"], changed)
+  }
+  assert.deepEqual(movedStages({}, { [`${F}/design.md`]: doc }), ["technical-design"])
+  assert.deepEqual(movedStages({ [`${old}/spec.md`]: "# 다른 스펙\n" }, { [`${F}/spec.md`]: SPEC_TEXT }), ["spec"])
+})
+
+test("계획 폴더를 옮긴 것은 구현 근거가 아니고, 옮기지 않고 지운 것은 구현 근거다", () => {
+  const plan = (folder: string) => ({ [`${folder}/tasks/link/index.json`]: "{}\n" })
+  const next = "docs/features/board/demo"
+  assert.deepEqual(movedStages(plan(F), plan(next)), [], "옛 폴더를 가리키는 항목")
+  assert.deepEqual(movedStages(plan(F), plan(next), next, [{ status: "A", path: `${next}/tasks/link/index.json` }]), [], "새 폴더를 가리키는 항목")
+  assert.deepEqual(movedStages(plan(F), {}), ["implementation"])
 })

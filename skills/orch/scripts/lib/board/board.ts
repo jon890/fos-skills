@@ -26,15 +26,17 @@ import type { MilestoneStep } from "./milestones.ts"
 import { rawSection } from "../../core/config-zone.ts"
 import { rulesFrom } from "../pr/last-pr.ts"
 import { loadConfig } from "../config.ts"
-import { boardPath, writeBoard } from "./board-file.ts"
+import { boardOwner, boardPath, writeBoard } from "./board-file.ts"
 import { findBoardItem, hasTask, type BoardQuery } from "../../core/board-find.ts"
 import { boardIdOf, boardNewOf, boardNoneOf, branchesOf, featureFolderOf, featureSpecOf, featureStageLine, featureStagesOf, prRowOf, workerRoleOf, interimOf } from "../spec/spec.ts"
 import { readSpecFrontmatter, specDiagnostics } from "../spec/spec-frontmatter.ts"
 import { noPrInstruction } from "../spec/completion.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
-import type { WorkerRole } from "../../core/board-workers.ts"
+import type { WorkerRole, WorkerRow } from "../../core/board-workers.ts"
 import { reviewPrOfSpec, isReviewItem, reviewOriginsByItem } from "../review/review.ts"
+import { addLinkedDispatches } from "./dispatch-links.ts"
 import { launchHistory } from "../launch/launch-history.ts"
+import { allLaunches } from "../launch/launched.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { workerRows } from "../worker/workers.ts"
 import { isLive } from "../worker/worker-state.ts"
@@ -72,31 +74,33 @@ export function artifactBoardId(repo: string, text: string, worktree: string, na
   if (id) return id
   if (fresh) return newBoardItemId(repo, worktree, name)
   try {
-    const items = readBoard(boardPath(repo))
+    const file = boardPath(repo)
+    const items = readBoard(file).filter((item) => item.status !== "decide")
     if (document.meta.pr === undefined) return null
     const pr = String(document.meta.pr)
-    return (
-      latest(items.filter((item) => item.status !== "decide" && prNumbers(item.pr).has(pr)))?.id ??
-      latest(items.filter((item) => item.status !== "decide" && prNumbers(item["merged-pr"]).has(pr)))?.id ??
-      null
-    )
+    return latest(itemsWithPr(repo, file, items, pr))?.id ?? latest(itemsWithPr(repo, file, items, pr, "merged-pr"))?.id ?? null
   } catch {
     return null
   }
 }
 
-// 띄우기 이력으로 공유 보드의 항목 주인을 찾는다. 워크트리 이름이 겹치거나 이력을 읽지 못하면 끊김 판정에서 남의 워크트리라고 단정하지 않는다.
+// 띄우기 이력으로 공유 보드의 항목 주인을 찾는다. worker 를 이어 띄우거나 다른 Run 으로 옮기면 새 dispatch 는 이력에 없어 바뀐 기록(dispatch-links.ts)과 띄우기 기록(launched-workers)을 함께 본다.
+// 바뀐 기록을 남기기 전의 줄도 있으므로, 이력에 있는 워크트리 이름의 줄은 dispatch 를 몰라도 남의 것으로 단정하지 않는다. 워크트리 이름이 겹치거나 이력을 읽지 못하면 끊김 판정에서 남의 워크트리라고 단정하지 않는다.
 export function boardOwnership(repo: string, items: Record<string, unknown>[]): { ownItems: Set<string>; foreignWorktrees: Set<string> } {
   const ownItems = new Set<string>()
   const foreignWorktrees = new Set<string>()
   let dispatches: Set<string>
+  const localWorktrees = new Set<string>()
   try {
-    dispatches = new Set(launchHistory(repo).map((row) => row.dispatch))
+    const history = launchHistory(repo)
+    dispatches = new Set(history.map((row) => row.dispatch))
+    if (history.length > 0) for (const launch of allLaunches(repo)) dispatches.add(launch.dispatch)
+    addLinkedDispatches(repo, dispatches)
+    for (const row of history) localWorktrees.add(basename(row.worktree))
   } catch {
     return { ownItems, foreignWorktrees }
   }
   if (dispatches.size === 0) return { ownItems, foreignWorktrees }
-  const localWorktrees = new Set<string>()
   for (const item of items) {
     for (const row of boardWorkerRows(item)) {
       if (row.dispatch && dispatches.has(row.dispatch)) ownItems.add(String(item.id))
@@ -106,6 +110,61 @@ export function boardOwnership(repo: string, items: Record<string, unknown>[]): 
   }
   for (const worktree of localWorktrees) foreignWorktrees.delete(worktree)
   return { ownItems, foreignWorktrees }
+}
+
+// 보드를 함께 쓰는 저장소 가운데 이 저장소의 항목만 남긴다. PR 번호는 저장소마다 따로 매겨져, 번호로 항목을 찾는 곳은 먼저 이 함수로 좁힌다.
+//   feature-repo 칸이 있으면 그 저장소의 항목이다.
+//   칸이 없으면 이 저장소가 띄운 worker 줄이 있는 항목과, 보드 파일이 이 저장소에 있을 때의 모든 항목이다. 저장소를 알 수 없는 항목은 보드가 있는 저장소의 것이다.
+// 보드가 git 저장소 밖에 있으면 주인 저장소가 없어 칸이 없는 항목을 모두 남긴다.
+// byRows 는 번호만 알고 PR 의 브랜치를 모르는 호출이 쓴다. 보드가 이 저장소에 있어도 다른 저장소가 띄운 줄만 있는 항목은 뺀다
+export function itemsOfRepo<T extends Record<string, unknown>>(repo: string, file: string, items: T[], opts: { byRows?: boolean } = {}): T[] {
+  const root = mainCheckout(repo)
+  const owner = boardOwner(file)
+  const guest = owner !== null && owner !== root
+  const { ownItems, foreignWorktrees } = guest || opts.byRows ? boardOwnership(repo, items) : { ownItems: new Set<string>(), foreignWorktrees: new Set<string>() }
+  const theirs = (item: T): boolean => {
+    const rows = boardWorkerRows(item)
+    return rows.length > 0 && rows.every((row) => foreignWorktrees.has(row.worktree))
+  }
+  return items.filter((item) => (item["feature-repo"] ? item["feature-repo"] === root : guest ? ownItems.has(String(item.id)) : !theirs(item)))
+}
+
+// 다른 저장소가 띄운 줄에만 걸린 PR 번호. 이 저장소의 같은 번호 PR 이 아니다
+export function foreignPrs(item: Record<string, unknown>, foreign: (row: WorkerRow) => boolean): Set<string> {
+  const rows = boardWorkerRows(item)
+  const own = new Set(rows.filter((row) => !foreign(row)).flatMap((row) => [...prNumbers(row.pr)]))
+  return new Set(
+    rows
+      .filter(foreign)
+      .flatMap((row) => [...prNumbers(row.pr)])
+      .filter((pr) => !own.has(pr)),
+  )
+}
+
+// 그 칸에 이 저장소의 그 PR 이 든 항목
+function itemsWithPr(repo: string, file: string, items: BoardItem[], pr: string, field: "pr" | "merged-pr" = "pr"): BoardItem[] {
+  const { foreignWorktrees } = boardOwnership(repo, items)
+  return itemsOfRepo(repo, file, items, { byRows: true }).filter((item) => prNumbers(item[field]).has(pr) && !foreignPrs(item, (row) => foreignWorktrees.has(row.worktree)).has(pr))
+}
+
+// 다른 저장소가 띄운 worker 줄과 그 줄에만 걸린 PR 번호를 뺀 사본. 한 항목을 여러 저장소가 나눠 쓸 때 남의 PR 번호로 찾지 않게 한다.
+// 띄우기 이력에 없는 줄은 손으로 더한 이 저장소 줄일 수도 있다. 그래서 보드가 있는 저장소에서는 줄의 브랜치와 워크트리가 모두 이 PR 과 다를 때만 남의 줄로 본다
+function withoutForeignRows(repo: string, file: string, items: BoardItem[], branch: string, worktree: string | null): BoardItem[] {
+  const { foreignWorktrees } = boardOwnership(repo, items)
+  if (foreignWorktrees.size === 0) return items
+  const owner = boardOwner(file)
+  const strict = owner !== null && owner !== mainCheckout(repo)
+  return items.map((item) => {
+    const rows = boardWorkerRows(item)
+    const foreign = rows.filter((row) => foreignWorktrees.has(row.worktree) && (strict || (branch && row.branch && row.branch !== branch && row.worktree !== worktree)))
+    if (foreign.length === 0) return item
+    const kept = rows.filter((row) => !foreign.includes(row))
+    const theirs = foreignPrs(item, (row) => foreign.includes(row))
+    const copy: BoardItem = { ...item, workers: kept, pr: [...prNumbers(item.pr)].filter((pr) => !theirs.has(pr)).join(", ") }
+    // 대표 칸이 남의 줄이면 브랜치 이름이 같아도 이 저장소의 PR 로 찾지 않는다
+    if (foreign.some((row) => row.worktree === item.worktree)) Object.assign(copy, { worktree: "", branch: "" })
+    return copy
+  })
 }
 
 // 지시서 머리의 `중간 과정:` 줄은 lib/spec/spec.ts 의 interimOf 가 읽는다. spec-lint 도 같은 판정을 써서 그쪽에 둔다
@@ -148,7 +207,8 @@ function targetItem(
   const byBranch = (branch: string) => (branch ? latest(open.filter((item) => item.branch === branch || boardWorkerRows(item).some((row) => row.branch === branch))) : undefined)
   if (opts.reviewPr) {
     const pr = String(opts.reviewPr)
-    const linked = latest(eligible.filter((item) => prNumbers(item.pr).has(pr))) ?? latest(eligible.filter((item) => prNumbers(item["merged-pr"]).has(pr)))
+    const file = boardPath(opts.repo)
+    const linked = latest(itemsWithPr(opts.repo, file, eligible, pr)) ?? latest(itemsWithPr(opts.repo, file, eligible, pr, "merged-pr"))
     if (linked) return linked
     const head = jsonResult<{ headRefName?: string }>(github().pulls.viewJson(pr, "headRefName", { cwd: opts.repo }))
     return head.ok ? byBranch(head.data.headRefName ?? "") : undefined
@@ -252,7 +312,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   if (interim && !reviewRole) {
     // 결정 항목은 업무 항목이 아니라 중간 과정을 붙이지 않는다
     const open = items.filter((row) => !["done", "decide"].includes(String(row.status)) && typeof row.id === "string")
-    let found = interim.pr ? open.filter((row) => prNumbers(row.pr).has(interim.pr as string)) : []
+    let found = interim.pr ? itemsWithPr(repo, file, open, interim.pr) : []
     // CI 고침 worker 의 항목은 대개 pr 칸이 차 있어, pr 칸이 빈 항목만 보는 findBoardItems 를 쓰지 않는다
     if (found.length === 0) found = open.filter((row) => row.worktree === basename(worktree) || (branch && row.branch === branch))
     if (found.length !== 1) {
@@ -587,18 +647,15 @@ export type { BoardMatch } from "../../core/merge-readiness.ts"
 //   - pr 칸이 비고 branch 가 PR 브랜치이거나 worktree 가 그 워크트리 이름인 항목
 //   - worker 줄(구현·후속)의 브랜치나 워크트리가 같고 그 줄의 pr 이 빈 항목. 대표가 후속 줄로 바뀌어도 앞 줄의 PR 을 찾는다(PR 묶음, core/milestones.ts)
 // 어느 쪽도 없거나 보드를 읽지 못하면 null 이다. 둘 이상이면 ids 에 모두 담는다
-export function findBoardItems(file: string, pr: string, branch: string, worktree: string | null, repo?: string): BoardMatch | null {
+// PR 번호와 브랜치 이름은 저장소마다 겹치므로 repo(그 PR 의 저장소)의 항목과 줄만 본다(itemsOfRepo, withoutForeignRows)
+export function findBoardItems(file: string, pr: string, branch: string, worktree: string | null, repo: string): BoardMatch | null {
   let items: BoardItem[]
   try {
     items = readBoard(file)
   } catch {
     return null
   }
-  if (repo) {
-    const root = mainCheckout(repo)
-    items = items.filter((item) => !item["feature-repo"] || item["feature-repo"] === root)
-  }
-  return matchBoardItems(items, pr, branch, worktree)
+  return matchBoardItems(withoutForeignRows(repo, file, itemsOfRepo(repo, file, items), branch, worktree), pr, branch, worktree)
 }
 
 // board.ts item 과 같은 꼴(저장소의 itemObject)의 항목. 보드를 읽지 못하거나 항목이 없으면 null 이다
@@ -684,9 +741,9 @@ export function prTaskRef(repo: string, title: string): string | null {
 
 // pr 칸이 빈 항목을 브랜치로 찾아 그 PR 번호로 채운다. 채운 항목 id 를 내고, 찾지 못했거나 pr 칸에 이미 든 항목이거나
 // 둘 이상이면 null 이다. 보드 명령이 실패하면 Error 다
-// ref 를 주면 업무 번호도 빈 칸일 때만 함께 채운다.
-export function linkBoardPr(file: string, number: string, branch: string, ref?: string | null): string | null {
-  const found = findBoardItems(file, number, branch, null)
+// ref 를 주면 업무 번호도 빈 칸일 때만 함께 채운다. repo 는 그 PR 의 저장소다
+export function linkBoardPr(repo: string, file: string, number: string, branch: string, ref?: string | null): string | null {
+  const found = findBoardItems(file, number, branch, null, repo)
   if (!found || found.by !== "branch" || found.ids.length !== 1) return null
   const id = found.ids[0]
   const worktree = found.rows?.[id]

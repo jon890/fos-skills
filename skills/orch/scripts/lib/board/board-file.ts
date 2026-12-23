@@ -4,7 +4,7 @@
 // config 가 paths 를 읽으므로 설정을 읽는 경로 함수는 이 모듈에 둔다.
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
-import { isAbsolute, join, resolve, sep } from "node:path"
+import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { BOARD_FILE, LEGACY_BOARD_FILES, defaultBoardPath } from "../../../../../modules/work-board/path.ts"
 import type { BoardOp } from "../../../../../modules/work-board/ops.ts"
 import { transact, type PurePlan, type TxResult } from "../../../../../modules/work-board/store.ts"
@@ -73,6 +73,15 @@ export function approvalRoot(repo: string): string {
   } catch {
     return repo
   }
+}
+
+// 보드 파일이 있는 저장소의 주 checkout. 보드가 git 저장소 밖에 있으면 주인 저장소를 정할 수 없어 null 이다.
+export function boardOwner(file: string): string | null {
+  const absolute = resolve(file)
+  const root = absolute.endsWith(sep + BOARD_FILE) ? resolve(absolute.slice(0, -BOARD_FILE.length)) : (legacyBoardRoot(absolute) ?? dirname(absolute))
+  if (!existsSync(root)) return null
+  const main = mainCheckout(root)
+  return existsSync(join(main, ".git")) ? main : null
 }
 
 // 옛 위치의 보드 파일이 없고 같은 루트에 새 위치(BOARD_FILE) 파일이 있으면 그 경로, 아니면 null

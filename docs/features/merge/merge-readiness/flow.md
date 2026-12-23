@@ -44,6 +44,11 @@ flowchart TD
     classDef stop fill:#FDECEC,stroke:#D64545,stroke-width:1.5px,color:#4A0F0F
 ```
 
+## worker 가 로컬에서 고치는 중인 PR
+
+PR 브랜치를 연 워크트리에 PR 에 없는 커밋이나 커밋하지 않은 변경이 있으면 걸지 않고 `AUTO-MERGE-LOCAL-WORK` 를 한 번 알린다.
+변경이 push 되거나 없어지면 알림 기록을 지우고 다시 건다. 루프는 이 조건을 스스로 넘기지 않는다.
+
 ## 다른 큐가 돌고 있을 때
 
 - **루프가 건 큐가 돌고 있다.** 새 큐를 걸지 않고, 준비된 PR 을 그 큐에 넘긴다([ADR-020](../../../adr/020-orch-loop-refresh.md)).

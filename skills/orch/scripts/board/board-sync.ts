@@ -102,6 +102,7 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //
 // done 이 아닌 항목의 pr 칸이 비었으면 worktree 브랜치(없으면 저장한 branch)로 PR 을 연결한다.
 // 후속 단계가 남아 비운 머지 PR 은 merged-pr 에 기록해 다시 연결하지 않는다.
+// 보드를 함께 쓰는 다른 저장소의 항목은 PR 번호가 같아도 고치지 않는다. feature-repo 칸이 없고 이 저장소가 띄운 줄도 없으면 보드 파일이 있는 저장소의 항목으로 본다.
 // 여러 저장소가 한 항목에 worker 줄을 두면 연결 키는 (줄의 저장소, PR 번호)다. 이 저장소의 PR 은 이 저장소가 띄운 줄(lib/board/board.ts 의 boardOwnership)에만
 // 잇고, 다른 저장소의 구현·후속 줄만 있으면 대표 브랜치로도 잇지 않는다. 다른 저장소 줄의 PR 번호는 이 저장소에서 조회하지 않고, pr 칸을 다시 쓸 때 남긴다.
 // 그 PR 이 pr 칸에 남아 있는 동안(그 저장소가 머지를 반영해 merged-pr 로 옮기기 전)은 이 저장소 PR 이 머지돼도 항목을 done 으로 바꾸지 않는다.
@@ -124,7 +125,7 @@ import { withNext } from "../lib/help/next.ts"
 import { boardHelp } from "../lib/help/board.ts"
 import { prTaskRef } from "../lib/board/board.ts"
 import { eventReferences, recordUnmatched, unmatchedRecords, pruneUnmatched } from "../lib/board/board-unmatched.ts"
-import { boardOwnership, readBoard } from "../lib/board/board.ts"
+import { boardOwnership, itemsOfRepo, readBoard } from "../lib/board/board.ts"
 import type { BoardItem, BoardStep } from "../core/board.ts"
 import { detailLines, isWorkerReportStep, mergeTagsComplete, reflectedPrs } from "../core/board.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
@@ -537,6 +538,8 @@ export function main(argv: string[]): number {
   const branches = new Map([...worktreePaths(repo)].map(([branch, path]) => [basename(path), branch]))
   const names = worktreeNames(repo)
   const { ownItems, foreignWorktrees } = boardOwnership(repo, items)
+  // 다른 저장소의 항목(itemsOfRepo)은 PR 번호가 같아도 판정하지 않는다. 이 저장소의 worker 가 끝낸 항목은 띄우기 이력에 없어도 본다
+  const localItems = new Set([...itemsOfRepo(repo, board, items).map((item) => String(item.id)), ...completedItems])
   // 워크트리가 사라졌는지. 목록을 읽지 못했거나 다른 저장소의 worker 면 사라졌다고 보지 않는다
   const gone = (worktree: string): boolean => names !== null && !names.has(worktree) && !foreignWorktrees.has(worktree)
   const liveBranches = new Set(branches.values())
@@ -710,6 +713,7 @@ export function main(argv: string[]): number {
     let details = old
     const feature = isFeatureItem(item)
     if (feature && item["feature-repo"] && item["feature-repo"] !== root) return skip()
+    if (!item["feature-repo"] && !localItems.has(id)) return skip()
     const tagged = item.status === "done" ? [] : taggedItemSteps(item)
     // 여러 저장소가 항목을 나눠 쓰면 이 저장소 줄에 연결된 PR 만 판정한다. 다른 저장소의 번호는 pr 칸을 다시 써도 남긴다.
     const foreignRow = (row: WorkerRow): boolean => foreignWorktrees.has(row.worktree)

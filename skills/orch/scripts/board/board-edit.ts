@@ -22,7 +22,7 @@
 // pr-row 는 기능 항목의 PR 줄(board.ts 의 「PR 줄」) 하나의 진행 문구와 기다림을 따로 고치고 worker 줄을 그 줄에 배정한다. BOARD-PR-ROW <항목> <줄 글> 을 낸다.
 //   빈 글(--progress '')은 그 덮어쓰기를 지운다. 표에서 빠져 번호가 없는 줄은 show --json 의 줄 id 를 --row-id 로 준다. 자동 상태는 루프가 쓴다
 //   --drop 은 표에서 빠진 줄을 치우고 BOARD-PR-ROW <항목> dropped <줄 글> 을 낸다. 머지된 PR 이 걸린 줄과 표에 있는 줄은 거절한다
-// ignore 는 다른 세션 PR 연결 기록(lib/board/board-follow-state.ts)에서 그 PR 을 ignored 로 두고 BOARD-IGNORE <항목> PR #<N> 을 낸다. 보드는 쓰지 않는다.
+// ignore 는 다른 세션 PR 연결 기록(lib/board/board-follow-state.ts)에서 그 PR 을 ignored 로 두고 BOARD-IGNORE <항목> PR #<N> 을 낸다. 이미 항목의 merged-pr 칸에 든 PR 이면 그 칸에서 빼고 줄 끝에 알린다. 단계 표시는 바꾸지 않는다.
 // 진입점의 --full 은 모든 줄도 낸다. 종료 코드: 0 성공, 1 거절, 2 사용법·설정 오류.
 import { realpathSync, statSync } from "node:fs"
 import { isAbsolute, relative, resolve, sep } from "node:path"
@@ -140,8 +140,9 @@ function noteOtherBoard(repo: string, file: string, explicit: string | undefined
   if (notice) process.stderr.write(`${notice}\n`)
 }
 
-// 연결 기록(lib/board/board-follow-state.ts)의 그 PR 을 ignored 로 둔다. 아직 본 적 없는 PR 이면 미리 적어 나중에도 붙이지 않는다. 보드는 쓰지 않는다
-function ignoreLink(repo: string, id: string, pr: string): number {
+// 연결 기록(lib/board/board-follow-state.ts)의 그 PR 을 ignored 로 둔다. 아직 본 적 없는 PR 이면 미리 적어 나중에도 붙이지 않는다.
+// 이미 merged-pr 칸에 붙었으면 그 칸에서도 뺀다. 남겨 두면 그 PR 의 배포와 머지 사건이 계속 그 항목의 것으로 판정된다
+function ignoreLink(repo: string, file: string, id: string, pr: string): number {
   try {
     updateFollowState(repo, (state) => {
       const record = state.prs[id]?.[pr]
@@ -152,7 +153,29 @@ function ignoreLink(repo: string, id: string, pr: string): number {
     process.stderr.write(`연결 기록을 쓰지 못했다: ${(e as Error).message}\n`)
     return 1
   }
-  console.log(`BOARD-IGNORE ${id} PR #${pr}`)
+  const left = (item: Record<string, unknown> | undefined): string | null => {
+    const merged = prNumbers(item?.["merged-pr"])
+    return merged.delete(pr) ? [...merged].join(", ") : null
+  }
+  let linked: boolean
+  try {
+    linked = left(readBoardOrEmpty(file).items.find((item) => item.id === id)) !== null
+  } catch (e) {
+    process.stderr.write(`연결 기록은 바꿨지만 보드를 읽지 못해 merged-pr 칸을 확인하지 못했다: ${file}: ${(e as Error).message}\n`)
+    return 1
+  }
+  if (linked) {
+    // 읽은 뒤 다른 프로세스가 칸을 바꿨을 수 있어 잠금 안에서 받은 항목으로 다시 정한다
+    const written = writeBoard(file, (fresh) => {
+      const merged = left(fresh.items.find((item) => item.id === id))
+      return merged === null ? [] : [{ kind: "set", id, fields: { "merged-pr": merged } }]
+    })
+    if (written.code !== 0) {
+      process.stderr.write(`연결 기록은 바꿨지만 merged-pr 칸에서 빼지 못했다: ${written.stderr}`)
+      return written.code
+    }
+  }
+  console.log(`BOARD-IGNORE ${id} PR #${pr}${linked ? " merged-pr 에서 뺐다. 단계 표시는 그대로다" : ""}`)
   return 0
 }
 
@@ -256,9 +279,16 @@ export async function main(argv: string[]): Promise<number> {
   if (verb === "ignore") {
     if (args.length !== 3 || !/^#?\d+$/.test(third) || values.json || values.status !== undefined || values.on !== undefined) return usage()
     const repo = values.repo ?? process.cwd()
+    let file: string
+    try {
+      file = boardPath(repo, values.board)
+    } catch (e) {
+      process.stderr.write(`${(e as Error).message}\n`)
+      return 2
+    }
     const mainGuard = guardWrite(repo, "board ignore", values["not-main"])
     if (mainGuard.code !== 0) return mainGuard.code
-    return ignoreLink(repo, id, third.replace("#", ""))
+    return ignoreLink(repo, file, id, third.replace("#", ""))
   }
   if (verb === "worker-dismiss") {
     if (args.length !== 3 || !third.trim() || values.json || values.status !== undefined || values.on !== undefined) return usage()

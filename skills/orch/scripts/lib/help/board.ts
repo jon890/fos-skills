@@ -107,7 +107,7 @@ export const PR_ROW: HelpDoc = {
 
 export const IGNORE: HelpDoc = {
   command: "orch board ignore",
-  purpose: "다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않게 하고 알림과 사건 목록에서 뺀다. 보드는 쓰지 않는다.",
+  purpose: "다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않게 하고 알림과 사건 목록에서 뺀다. 이미 merged-pr 칸에 붙은 PR 이면 그 칸에서도 뺀다. 단계 표시는 그대로다.",
   args: "<항목> <PR> [옵션]",
   options: COMMON,
   exit: EXIT,

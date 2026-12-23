@@ -3,6 +3,8 @@
 // orch-doctor.ts(--run 의 worker 판정은 workerRows, Orca 형식 점검은 missingRowKeys 를 쓴다),
 // board-handoff.ts 의 --return(stopWorker 로 그 항목의 일하는 worker 를 멈춘다).
 
+import { readFileSync } from "node:fs"
+import { join, resolve } from "node:path"
 import { isObject, objectOr } from "../../core/json.ts"
 import { LIVE_DISPATCH } from "../../core/workers.ts"
 import { LIVE_WORKER } from "./worker-state.ts"
@@ -44,6 +46,45 @@ export function worktreePaths(repo: string): Map<string, string> {
     else if (line.startsWith("branch refs/heads/") && path) paths.set(line.slice("branch refs/heads/".length), path)
   }
   return paths
+}
+
+// rebase 중인 워크트리가 옮기고 있는 브랜치. 그동안 git 은 워크트리 목록에 브랜치 대신 detached 를 낸다. rebase 중이 아니면 null 이다
+function rebasingRef(path: string): string | null {
+  const read = (file: string): string | null => {
+    try {
+      return readFileSync(file, "utf8").trim()
+    } catch (error) {
+      if (["ENOENT", "ENOTDIR", "EISDIR"].includes(String((error as NodeJS.ErrnoException).code))) return null
+      throw error
+    }
+  }
+  const dotGit = join(path, ".git")
+  const linked = read(dotGit)
+  const gitDir = linked === null ? dotGit : resolve(path, linked.replace(/^gitdir: /, ""))
+  return read(join(gitDir, "rebase-merge/head-name")) ?? read(join(gitDir, "rebase-apply/head-name"))
+}
+
+// 그 브랜치를 연 워크트리와 그 HEAD. 없으면 found 가 null 이다. worktreePaths 와 달리 목록을 읽지 못한 것을 없는 것과 구분하고, 그 브랜치를 rebase 중인 워크트리도 찾는다
+export function branchWorktree(repo: string, branch: string): { ok: true; found: { path: string; head: string; rebasing: boolean } | null } | { ok: false; error: string } {
+  const done = git(repo, ["worktree", "list", "--porcelain"])
+  if (done.code !== 0) return { ok: false, error: done.stderr.trim() || `git worktree list 종료 코드 ${done.code}` }
+  for (const block of done.stdout.split("\n\n")) {
+    const rows = block.split("\n")
+    const field = (name: string) => rows.find((row) => row.startsWith(`${name} `))?.slice(name.length + 1)
+    const path = field("worktree")
+    let rebasing = false
+    if (path && rows.includes("detached")) {
+      try {
+        rebasing = rebasingRef(path) === `refs/heads/${branch}`
+      } catch (error) {
+        return { ok: false, error: `워크트리의 rebase 상태를 읽지 못했다(${path}): ${(error as Error).message}` }
+      }
+    }
+    if (!rebasing && !rows.includes(`branch refs/heads/${branch}`)) continue
+    const head = field("HEAD")
+    return path && head ? { ok: true, found: { path, head, rebasing } } : { ok: false, error: "git worktree list 의 경로나 HEAD 가 비었다" }
+  }
+  return { ok: true, found: null }
 }
 
 // strict 는 doctor 가 쓰던 계약이다. 객체가 아닌 응답은 실패하고 객체가 아닌 행은 건너뛴다.

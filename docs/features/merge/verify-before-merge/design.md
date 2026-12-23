@@ -228,6 +228,7 @@ PR 번호만 적은 `request` 와 검증 지시서의 띄우기는 브랜치 이
 
 자동 머지는 건 PR 을 `tried` 의 `<PR>@<HEAD>` 에 적고 같은 HEAD 를 다시 걸지 않는다. 이 규칙은 그대로 둔다.
 큐가 뺀 이유에 `verification` 이 들어 있으면 `state/verification-holds.json` 의 PR 번호 칸에 `{head, at, reason}` 을 적는다. Draft 같은 다른 이유가 함께 있어도 적는다. 남은 이유는 다시 걸기 전의 판정이 막는다.
+worker 가 로컬에서 고치는 중이라 뺀 PR(`local`)도 같은 칸에 적어, 변경이 없어지면 같은 규칙으로 다시 건다([머지 판단 설계](../merge-readiness/technical-design.md#조건-표)).
 앞 PR 이 검증 때문에 빠져 `SKIP` 된 묶음의 뒤 PR 에도 적는다. 적지 않으면 앞 PR 이 머지된 뒤에도 뒤 PR 은 새 커밋이 붙을 때까지 멈춘다.
 기록이나 git 을 읽지 못한 실패도 `verification` 이유로 낸다. 조건 표의 기본 처리는 조회 실패를 `lookup` 종류로 바꾸므로, 이 조건은 `tolerates` 로 실패를 직접 받아 대기 문구를 만든다.
 

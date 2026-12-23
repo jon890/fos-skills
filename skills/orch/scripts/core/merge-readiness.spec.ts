@@ -27,6 +27,7 @@ const clean: FactValues = {
 
   boardItems: { ok: true, value: [] },
   verification: { ok: true, value: null },
+  localWork: { ok: true, value: null },
 }
 const full: ReadinessAsk = { scope: "full" }
 
@@ -45,7 +46,7 @@ test("모든 값이 통과면 이유가 없고 summary 는 머지 전 검사 로
 
 test("값이 없으면 범위 안의 조건이 달라는 값을 need 로 돌려준다", () => {
   const judged = judgeReadiness({ pr: snap().pr, facts: {} }, policy, full)
-  assert.deepEqual(new Set(judged.need), new Set(["checks", "boardItems", "threads", "mergeable", "body", "newPlanDirs", "verification"]))
+  assert.deepEqual(new Set(judged.need), new Set(["checks", "boardItems", "threads", "mergeable", "body", "newPlanDirs", "verification", "localWork"]))
   const first = judgeReadiness({ pr: snap().pr, facts: {} }, policy, { scope: "light", stopAtFirst: true })
   assert.deepEqual(first.need, ["checks"])
 })
@@ -273,7 +274,10 @@ test("리뷰 설정 없음은 리뷰 설정이 있으면 걸리지 않고, 없�
   const rollup = [{ name: "Review", status: "COMPLETED", conclusion: "SUCCESS" }]
   assert.equal(firstWait(snap({ reviewRollup: { ok: true, value: rollup } }), loop, { ...loopPolicy, review }), null)
   // 설정 DECISION11: 값을 읽기 전에 걸려 스레드와 PR 조회를 달라고 하지 않는다
-  const bare: ReadinessSnapshot = { pr: snap().pr, facts: { checks: snap().facts.checks, boardItems: { ok: true, value: [] }, verification: { ok: true, value: null } } }
+  const bare: ReadinessSnapshot = {
+    pr: snap().pr,
+    facts: { checks: snap().facts.checks, boardItems: { ok: true, value: [] }, verification: { ok: true, value: null }, localWork: { ok: true, value: null } },
+  }
   const judged = judgeReadiness(bare, loopPolicy, loop)
   assert.deepEqual([judged.reasons[0]?.code, judged.need], ["review-config", []])
 })
@@ -661,4 +665,34 @@ test("기록이나 커밋을 읽지 못하면 조회 실패가 아니라 검증 
 test("이미 건 HEAD 라도 검증 이유를 먼저 낸다", () => {
   const waiting = snap({ verification: { ok: true, value: [request(7)] } })
   assert.equal(firstWait(waiting, { ...loop, auto: { attempted: true } }), "독립 검증을 기다린다. 맡은 담당자가 아직 없다")
+})
+
+// 이 PC 의 워크트리에서 고치는 중인 PR
+const WORK = { path: "/tmp/wt", state: "abcdef012345", ahead: 1, files: 2 }
+const working = (over: Partial<typeof WORK> = {}) => snap({ localWork: { ok: true, value: { ...WORK, ...over } } })
+
+test("로컬 워크트리에 PR 에 없는 변경이 있으면 머지 전 검사와 루프가 같은 이유로 막는다", () => {
+  const text = "PR #7 의 로컬 워크트리에 PR 에 없는 커밋 1개, 커밋하지 않은 파일 2개가 있다(상태 abcdef012345, /tmp/wt)"
+  const judged = judgeReadiness(working(), policy, full)
+  assert.deepEqual(judged.reasons, [{ code: "local-work", kind: "local", stage: "ready", text, wait: text }])
+  assert.equal(firstWait(working()), text)
+  assert.equal(firstWait(working(), { ...loop, auto: { attempted: true } }), text, "이미 건 HEAD 보다 먼저 보인다")
+  assert.match(texts(working({ ahead: 0 }))[0], /로컬 워크트리에 커밋하지 않은 파일 2개가 있다/)
+})
+
+test("로컬 변경을 넘기는 허용은 상태 값이 같고 이유가 있을 때만 통하고, 루프의 물음에는 통하지 않는다", () => {
+  const allow = (state: string, reason: string) => ({ allowLocal: [{ state, reason }] })
+  const passed = judgeReadiness(working(), policy, { ...full, ...allow(WORK.state, "메모만 고쳤다") })
+  assert.deepEqual([passed.reasons, passed.notes], [[], ["LOCAL-WORK-ACK #7 abcdef012345 메모만 고쳤다"]])
+  assert.equal(texts(working(), { ...full, ...allow("0".repeat(12), "메모만 고쳤다") }).length, 1)
+  assert.equal(texts(working(), { ...full, ...allow(WORK.state, " ") }).length, 1)
+  assert.match(firstWait(working(), { ...loop, ...allow(WORK.state, "메모만 고쳤다") }) ?? "", /로컬 워크트리/)
+})
+
+test("로컬 워크트리의 상태를 읽지 못하면 조회 실패로 막는다", () => {
+  const judged = judgeReadiness(snap({ localWork: { ok: false, error: "git 실패" } }), policy, full)
+  assert.deepEqual(
+    judged.reasons.map((r) => [r.kind, r.text]),
+    [["lookup", "git 실패"]],
+  )
 })

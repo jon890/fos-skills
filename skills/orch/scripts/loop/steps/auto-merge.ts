@@ -2,10 +2,10 @@
 //     이 단계는 읽기, 기록, 띄우기만 한다. 큐는 저장소에 하나만 둔다. 두 큐가 같은 base 를 움직이면 서로의 최신화 판정이 무효가 된다.
 //     큐를 건 뒤의 판정(필수 체크, 스레드, mergeable)은 머지 큐가 다시 한다. 여기 판정은 멈출 큐를 걸지 않으려는 앞 단계다.
 //     업무의 마지막 PR 표시(!, ~)는 붙이지 않는다. 마무리가 ADR-014 대로 판정한다.
-//     기록은 state/auto-merge.json 이다(ready, tried, clashes, blocked, queue. 형식은 docs/data-schema.md). 없거나 깨졌으면 빈 기록이고,
+//     기록은 state/auto-merge.json 이다(ready, tried, clashes, localWork, blocked, queue. 형식은 docs/data-schema.md). 없거나 깨졌으면 빈 기록이고,
 //     단계가 끝날 때 옆 파일에 쓰고 rename 한다. 쓰지 못하면 로그에 남기고, 단계가 예외 없이 끝났으면 오류 이유로 낸다. 큐 로그는 state/auto-merge/<YYYYMMDDTHHMMSSZ>.log 다. queue 폴더에 두면 틱의 정리(cleanup.ts)가
 //     끝난 로그를 휴지통으로 옮겨(lib/queue/queue-logs.ts) 끝 줄을 읽기 전에 사라진다.
-//     1. 기록에서 이번 틱의 내 열린 PR 이 아닌 PR 의 ready, blocked 항목과 tried, clashes 의 `<PR>@…` 키를 지운다.
+//     1. 기록에서 이번 틱의 내 열린 PR 이 아닌 PR 의 ready, blocked, localWork 항목과 tried, clashes 의 `<PR>@…` 키를 지운다.
 //        오래된 로그는 정기 정리(cleanup/steps/state.ts)에서 휴지통으로 옮긴다.
 //     2. PS -Ao pid=,command= 를 읽는다. 0 이 아니면 `프로세스 목록을 읽지 못했다` 로 단계를 끝낸다.
 //        queue 기록의 pid 줄이 없거나 그 명령줄에 `merge-with-finish.` 가 없으면 끝난 큐다. pid 를 다른 프로세스가 다시 받았을 수 있어
@@ -36,7 +36,7 @@
 //        머지 큐가 before-merge 의 base 합치기 요청 한도로 보류한 PR(state/hook-update-limit.json, lib/queue/hook-update-limit.ts)은 기록의 HEAD 가
 //        이번 틱의 HEAD 와 같으면 걸지 않고 `AUTO-MERGE-WAIT #<PR> base 합치기 요청 한도로 보류한 HEAD` 를 쓴다(조건 표의 attempted).
 //        큐가 합칠 때마다 HEAD 가 바뀌어 tried 만으로는 막지 못한다. 그 브랜치에 새 커밋이 push 되어 HEAD 가 다르면 다시 판정한다.
-//        머지 큐가 독립 검증 때문에 뺀 PR(state/verification-holds.json, lib/verification/holds.ts)은 같은 HEAD 라도 검증이 풀리면 다시 건다.
+//        머지 큐가 독립 검증이나 로컬 변경 때문에 뺀 PR(state/verification-holds.json, lib/verification/holds.ts)은 같은 HEAD 라도 그 이유가 풀리면 다시 건다.
 //        큐가 뺀 시각이 tried 보다 뒤이고 tried 에서 10분이 지났을 때만이다. 다른 이유로만 멈춘 HEAD 는 이 기록이 없어 다시 걸지 않는다.
 //        이 단계가 넘기는 값(known)은 아래다. 그 밖의 값(봇 영수증)은 checkReadiness 가 읽는다.
 //        - 체크: 이번 틱의 롤업(OwnPr.rollup)을 CI 감시가 읽은 필수 체크 이름(ciNames)으로 판단한다(core/checks.ts 의 currentChecks).
@@ -54,6 +54,8 @@
 //        영수증도 리뷰 체크 성공도 없어 멈추면(review-missing) unreviewed[<PR>@<HEAD>] 가 없을 때만 AUTO-MERGE-NO-REVIEW 를 그 PR 지시서의 Run 으로 쓰고 기록한다.
 //        text 는 `HEAD <앞 8자리> 에 <없는 것>이 없다. 봇 영수증이나 리뷰 체크가 이 HEAD 에 생기면 다음 틱이 건다` 다.
 //        리뷰가 결과 없이 실패한 PR 을 코디네이터가 알게 하려는 것이다.
+//        이 PC 의 워크트리에 PR 에 없는 변경이 있어 멈추면(local-work) localWork[<PR>] 이 없을 때만 AUTO-MERGE-LOCAL-WORK 를 그 PR 지시서의 Run 으로 쓰고 기록한다.
+//        변경이 없어진 것을 읽으면 기록을 지운다. 루프는 이 변경을 스스로 넘기지 않는다.
 //        통과하면 리뷰 판정의 근거를 둔다. 앞 커밋의 봇 리뷰를 인정했으면 근거에 그 커밋과 `앞 리뷰 인정(재리뷰할 지적 없음)` 이 붙는다.
 //        리뷰 설정이 없으면 기능 PR 인지와 관계없이 어떤 PR 도 걸지 않고 기다린다(조건 표의 review-config). 이 조건은 스레드 명령과 PR 조회 앞에서 본다
 //        스레드 명령이나 gh 조회가 실패하면(wait 가 없는 조회 실패) 그 읽기가 만든 문구를 오류 이유로 남기고 그 PR 은 넘어간다.
@@ -163,6 +165,8 @@ type AutoMergeState = {
   clashes: Record<string, string>
   // `<PR>@<HEAD>` 에서 AUTO-MERGE-NO-REVIEW 를 쓴 시각으로. 같은 HEAD 는 다시 알리지 않는다
   unreviewed: Record<string, string>
+  // PR 번호에서 AUTO-MERGE-LOCAL-WORK 를 쓴 시각으로. 로컬 변경이 없어지면 지운다. 그때까지 다시 알리지 않는다
+  localWork: Record<string, string>
   blocked: Record<string, Blocked>
   queue: QueueRecord | null
   joins: JoinRecord[]
@@ -204,6 +208,7 @@ function readAutoMerge(file: string): AutoMergeState {
     tried: pickEntries<string>(raw.tried, text),
     clashes: pickEntries<string>(raw.clashes, text),
     unreviewed: pickEntries<string>(raw.unreviewed, text),
+    localWork: pickEntries<string>(raw.localWork, text),
     blocked: pickEntries<Blocked>(raw.blocked, (e) => isObject(e) && typeof e.head === "string" && typeof e.since === "string" && typeof e.fired === "boolean"),
     queue: queueRecord(raw.queue),
     joins: Array.isArray(raw.joins) ? raw.joins.filter(isJoinRecord) : [],
@@ -230,7 +235,7 @@ function writeAutoMerge(file: string, repo: string, state: AutoMergeState): void
 
 // 이번 틱의 내 열린 PR 이 아닌 PR 의 항목을 지운다(머리 주석의 「자동 머지」 1)
 function pruneAutoMerge(state: AutoMergeState, open: Set<string>): void {
-  for (const map of [state.ready, state.blocked]) for (const key of Object.keys(map)) if (!open.has(key)) delete map[key]
+  for (const map of [state.ready, state.blocked, state.localWork]) for (const key of Object.keys(map)) if (!open.has(key)) delete map[key]
   for (const map of [state.tried, state.clashes, state.unreviewed]) {
     for (const key of Object.keys(map)) {
       const at = key.indexOf("@")
@@ -346,7 +351,7 @@ async function judgeTarget(
   items: BoardItem[],
   limits: HookUpdateLimits,
   holds: VerificationHolds,
-): Promise<{ wait: string; missing?: boolean } | { error: string } | { migrations: Migration[]; basis: string }> {
+): Promise<{ wait: string; missing?: boolean; local?: boolean } | { error: string } | { migrations: Migration[]; basis: string }> {
   // 루프의 읽기 함수가 만든 실패 문구. checkReadiness 는 이유 문구를 비공개 낱말로 가리므로 오류 줄에는 이 원문을 쓴다
   let failure: string | null = null
   const failed = (error: string): { ok: false; error: string } => {
@@ -384,7 +389,7 @@ async function judgeTarget(
     return got.ok ? { ok: true, value: got.data.statusCheckRollup, head: viewedHead(got.data) } : failed(got.error)
   }
   const target: PrTarget = { repo: ctx.repo, number: pr.number, head: pr.head, base: pr.base, branch: pr.branch, host: pr.host, slug: pr.slug, draft: pr.draft }
-  // 머지 큐가 독립 검증 때문에 뺀 HEAD 는 다시 건다. 검증이 아직 막으면 verification 조건이 attempted 보다 먼저 걸린다
+  // 머지 큐가 독립 검증이나 로컬 변경 때문에 뺀 HEAD 는 다시 건다. 아직 막으면 그 조건이 attempted 보다 먼저 걸린다
   const tried = state.tried[`${pr.number}@${pr.head}`]
   const attempted = tried !== undefined && !releasedForRetry(holds, pr.number, pr.head, Date.parse(tried), Date.now())
   const readiness = await checkReadiness(
@@ -404,9 +409,13 @@ async function judgeTarget(
   for (const note of readiness.notes) {
     if (note.startsWith("REVIEW-CAP-EXCEEDED ")) log(note)
   }
+  // 앞 조건에서 멈춰 로컬을 읽지 않은 틱은 알린 기록을 그대로 둔다
+  const local = readiness.snapshot.facts.localWork
+  if (local?.ok && local.value === null) delete state.localWork[String(pr.number)]
   const first = readiness.reasons[0]
   if (first) {
     if (first.wait === undefined) return { error: failure ?? first.text }
+    if (first.code === "local-work") return { wait: first.wait, local: true }
     return first.code === "review-missing" ? { wait: first.wait, missing: true } : { wait: first.wait }
   }
   const dirs = watchedDirs(ctx.autoMerge.dirs, ctx.autoMerge.watch)
@@ -635,6 +644,10 @@ async function autoMergeStep(
     if ("wait" in judged) {
       log(`AUTO-MERGE-WAIT #${pr.number} ${judged.wait}`)
       const key = `${pr.number}@${pr.head}`
+      if (judged.local && !Object.hasOwn(state.localWork, String(pr.number))) {
+        const text = `${judged.wait}. 변경이 없어지면 다음 틱이 다시 건다`
+        if (notifyAutoMerge(ctx, "AUTO-MERGE-LOCAL-WORK", pr.number, text, target.run)) state.localWork[String(pr.number)] = iso()
+      }
       if (judged.missing && !Object.hasOwn(state.unreviewed, key)) {
         const text = `${judged.wait}. 봇 영수증이나 리뷰 체크가 이 HEAD 에 생기면 다음 틱이 건다`
         if (notifyAutoMerge(ctx, "AUTO-MERGE-NO-REVIEW", pr.number, text, target.run)) state.unreviewed[key] = iso()

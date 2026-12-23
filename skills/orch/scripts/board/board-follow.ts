@@ -36,6 +36,7 @@ import {
   holdText,
   linkStages,
   linkVerdict,
+  markPathOnly,
   normalizeFolder,
   stageLabel,
   type FileChange,
@@ -103,7 +104,8 @@ function changedLines(diff: string): { lines: number[]; removed: number[] } {
   return { lines, removed }
 }
 
-function linkInput(root: string, pr: MergedPr): LinkInput | null {
+// folders 는 보드 기능 항목이 가리키는 폴더다. 그 아래에서 옮기거나 경로만 고친 문서를 가려낸다
+function linkInput(root: string, pr: MergedPr, folders: string[]): LinkInput | null {
   const commit = pr.commit
   const parents = git(root, ["rev-list", "--parents", "-n", "1", commit])
   if (parents.code !== 0) return null
@@ -130,7 +132,18 @@ function linkInput(root: string, pr: MergedPr): LinkInput | null {
   }
   const final = git(root, [...RAW_PATHS, "diff", "--no-renames", "--name-status", start, commit])
   if (final.code !== 0) return null
-  const finalFiles = nameStatus(final.stdout)
+  const contents = new Map<string, string>()
+  let unread = false
+  const finalFiles = markPathOnly(nameStatus(final.stdout), folders.map(normalizeFolder).filter(Boolean), (side, path) => {
+    const object = `${side === "old" ? start : commit}:${path}`
+    const known = contents.get(object)
+    if (known !== undefined) return known
+    const shown = git(root, ["show", object])
+    if (shown.code !== 0) unread = true
+    contents.set(object, shown.stdout)
+    return shown.stdout
+  })
+  if (unread) return null
   let commitFiles: FileChange[] = []
   if (ids.length > 1 || rebased) {
     const log = git(root, [...RAW_PATHS, "log", "--no-renames", "--format=", "--name-status", ids.length > 1 ? `${commit}^1..${commit}^2` : `${start}..${commit}`])
@@ -369,7 +382,7 @@ export function followTick(options: FollowOptions): number {
     }
     const folderOf = (item: BoardItem) => normalizeFolder(String(item.feature))
     for (const pr of prs) {
-      const input = linkInput(root, pr)
+      const input = linkInput(root, pr, features.map(folderOf))
       if (!input) {
         out(`BOARD-FOLLOW-SKIP PR #${pr.number} 의 바꾼 파일을 읽지 못해 커서를 옮기지 않았다`)
         moveTo = null
