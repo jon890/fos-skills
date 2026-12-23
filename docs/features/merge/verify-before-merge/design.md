@@ -25,8 +25,8 @@
 
 ## 책임과 경계
 
-조건의 뜻은 `core/merge-readiness.ts` 조건 표 하나가 갖고 호출부는 범위만 고른다는 [머지 판단 기술 설계](../merge-readiness/technical-design.md)와 [ADR-037](../../adr/037-orch-merge-readiness.md)을 그대로 따른다.
-값 판정과 외부 실행을 나누는 [ADR-028](../../adr/028-orch-core-layer.md)도 따른다.
+조건의 뜻은 `core/merge-readiness.ts` 조건 표 하나가 갖고 호출부는 범위만 고른다는 [머지 판단 기술 설계](../merge-readiness/technical-design.md)와 [ADR-037](../../../adr/037-orch-merge-readiness.md)을 그대로 따른다.
+값 판정과 외부 실행을 나누는 [ADR-028](../../../adr/028-orch-core-layer.md)도 따른다.
 
 | 모듈 | 맡는 일 |
 | --- | --- |
@@ -310,7 +310,7 @@ PR 번호만 적은 `request` 와 검증 지시서의 띄우기는 브랜치 이
 
 ## 검증 전략
 
-자동 테스트는 [기여 안내](../../contributing.md#테스트에서-프로세스를-띄우지-않기)에 따라 자식 프로세스와 실제 git 을 띄우지 않는다. 메모리 git 가짜가 `merge-base --all`, `merge-tree` 처럼 판정에 필요한 명령을 지원하지 않으면 1번 PR 에서 함께 넓힌다.
+자동 테스트는 [기여 안내](../../../contributing.md#테스트에서-프로세스를-띄우지-않기)에 따라 자식 프로세스와 실제 git 을 띄우지 않는다. 메모리 git 가짜가 `merge-base --all`, `merge-tree` 처럼 판정에 필요한 명령을 지원하지 않으면 1번 PR 에서 함께 넓힌다.
 
 | 대상 | 확인할 것 | 방법 |
 | --- | --- | --- |
@@ -334,7 +334,7 @@ PR 번호만 적은 `request` 와 검증 지시서의 띄우기는 브랜치 이
 | 결정 | 종류 | ADR 또는 필요 없음의 이유 | 현재 규칙의 원본 |
 | --- | --- | --- | --- |
 | 검증 기록의 원본을 orch 상태 파일의 사건 목록으로 둔다 | architecture | 1번 PR 에서 새 ADR 로 남긴다. 데이터 원본을 정하고 되돌리려면 기록과 인계 형식을 함께 바꿔야 한다. 이번 PR 의 변경 범위는 기능 폴더뿐이라 이유와 기각한 대안을 DECISION15 에 적는다 | 이 설계의 "검증 기록", 구현 뒤 `docs/data-schema.md` |
-| 검증 조건을 기존 조건 표에 추가한다 | architecture | 필요 없음. [ADR-037](../../adr/037-orch-merge-readiness.md)을 그대로 적용한다 | `core/merge-readiness.ts` |
+| 검증 조건을 기존 조건 표에 추가한다 | architecture | 필요 없음. [ADR-037](../../../adr/037-orch-merge-readiness.md)을 그대로 적용한다 | `core/merge-readiness.ts` |
 
 DECISION1 부터 DECISION14 는 [스펙의 결정 표](spec.md#결정)에 있다.
 
@@ -360,7 +360,7 @@ DECISION1 부터 DECISION14 는 [스펙의 결정 표](spec.md#결정)에 있다
 기록을 만드는 명령보다 판정과 인계가 먼저 배포된다. 1번과 2번 PR 만 머지된 상태에서는 기록이 없어 지금 머지와 같고, 기록이 생기는 3번부터는 모든 경로가 이미 보류를 지킨다.
 
 - 1번: `core/verification.ts`, 기록 읽기와 쓰기, 커밋 판정, 조건 표, 큐의 재판정과 잠금, 뺀 PR 의 기록과 자동 재시도, 큐 차례 기록의 표시, 정리 규칙. `docs/data-schema.md`, 머지 판단 문서와 ADR 도 함께 고친다. `null` 사건은 2번 전까지 그 브랜치의 PR 을 무조건 보류한다.
-- 2번: PR 연결, `orch-handoff v2` 의 읽기와 쓰기. [맥 사이 인계 설계](../multi-mac/design.md)의 메시지 형식도 고친다.
+- 2번: PR 연결, `orch-handoff v2` 의 읽기와 쓰기. [맥 사이 인계 설계](../../orch/multi-mac/design.md)의 메시지 형식도 고친다.
 - 3번: `orch verification` 명령과 호출자 확인. 이때는 사람이 직접 만든 요청만 있다. 담당자가 끝나도 자동으로 중단이 되지 않고 보류가 남으며, 코디네이터가 `request --assign` 으로 담당자를 바꾼다.
 - 4번: 지시서 칸, 띄우기의 등록과 담당자 기록, 담당자가 바뀌는 경로, 루프 단계. 검증 지시서 틀(`skills/orch/templates/spec-verify.md`)에 `result` 명령을 넣는다. 담당자 기록 없이 먼저 넣으면 결과가 거절된다. 준비됨의 `--verification` 을 선택 옵션으로 받고, 공통 지시서 틀(`skills/orch/templates/spec-common.md`)이 이 옵션을 쓰게 한다. 옵션이 없어도 아직 거절하지 않는다.
 - 5번: 선택 없는 보고의 거절, `verification-choice` 조건, 선택 알림을 함께 켠다. 거절과 자동 머지 조건을 나눠 켜면 고를 방법 없이 기다리거나 고르기 전에 머지되는 틈이 생긴다.
