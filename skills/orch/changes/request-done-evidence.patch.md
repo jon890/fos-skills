@@ -1,2 +1,0 @@
-- worker 없이 직접 머지한 PR 로도 `orch request done <번호>` 가 요청을 끝내요. PR 마무리가 기록하지 않은 PR 은 GitHub 에서 머지 여부를 조회해 근거로 남겨요
-- 직접 확인한 배포 성공은 `--result-file` 의 `summary` 에 근거를 적어야 해요
