@@ -1977,7 +1977,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     closeIdleShells(worktree, passValue(passthru, "--terminal") ?? "")
     const left = leftTerminals(worktree, passValue(passthru, "--terminal") ?? "")
     if (left) {
-      out(`거부: 이 워크트리에 터미널이 남아 있다. 이 세션이 띄운 끝난 worker 인지 보고 orca orchestration worker-release --dispatch <id> 로 닫은 뒤 다시 띄운다(터미널 목록은 --full)\n${left}`)
+      out(
+        `거부: 이 워크트리에 터미널이 남아 있다. 이 세션이 띄운 끝난 worker 인지 보고 orca orchestration worker-release --dispatch <id> 로 닫은 뒤 다시 띄운다(터미널 목록은 --full, dispatch 는 orca orchestration worker-list 로 찾는다. 닫히지 않으면 orch worker --help 의 5번)\n${left}`,
+      )
       return 1
     }
     // --terminal 로 이어 쓰면 남은 변경은 그 에이전트가 하던 일이라 보지 않는다

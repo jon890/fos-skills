@@ -26,7 +26,7 @@ export const WORKER_GUIDE = `띄운 결과
      ready: launch --task <Task>
      failed, blocked: launch --task <Task> --retry-of <마지막 dispatch>
      dispatched: 띄우지 않고 send. 사용자가 포기하기로 했을 때만 worker-abandon 하고, 에이전트가 멈췄고 Task 가 ready 인지 본 뒤 띄운다.
-  5. 새 worker 가 뜬 뒤 옛 dispatch 를 \`orca orchestration worker-release --dispatch <id>\` 로 닫는다.
+  5. 새 worker 가 뜬 뒤 옛 dispatch 를 \`orca orchestration worker-release --dispatch <id>\` 로 닫는다. 닫히지 않으면 references/cleanup.md 의 「worker 터미널을 닫는 기본 경로」 를 따른다.
   다시 띄우지 않으면 \`orca orchestration task-update --id <Task> --status failed --result cancelled\`.
 `
 
@@ -296,13 +296,16 @@ const LAUNCH_RULES: NextRule[] = [
   [/^START-FAIL [\s\S]*agent-hooks-review-prompt/, `사용자에게 그 Codex 홈에서 hook 을 검토하게 한다. 대신 신뢰하지 않는다. ${REJOIN}. 기다리지 않으려면 같은 등급의 claude 로 다시 띄운다`],
   [
     /^START-FAIL [\s\S]*consumer_fenced/,
-    "launch 에 `--run <Run>` 을 붙여 다시 부른다. 그래도 거절되면 다른 터미널이 그 Run 을 쥔 것이다. `orca orchestration run-list` 로 살아 있는 다른 Run 을 보고, `run-use` 가 그 Run 들의 메일을 끊는다고 알려 사용자가 고른 뒤에만 `orca orchestration run-use --id <Run>` 을 부른다",
+    "launch 에 `--run <Run>` 을 붙여 다시 부른다. `--name` 으로 띄웠으면 워크트리가 이미 있으므로 `--name`, `--base` 대신 `--worktree <만든 경로>` 를 준다. 그래도 거절되면 다른 터미널이 그 Run 을 쥔 것이다. `orca orchestration run-list` 로 살아 있는 다른 Run 을 보고, `run-use` 가 그 Run 들의 메일을 끊는다고 알려 사용자가 고른 뒤에만 `orca orchestration run-use --id <Run>` 을 부른다",
   ],
   [
     /^START-FAIL [\s\S]*agent_readiness/,
-    '새 Task 로 띄우지 않는다. codex 면 `~/Library/Application Support/orca/codex-accounts/*/home/config.toml` 맨 위의 `check_for_update_on_startup = false` 와 [tui] 절의 `terminal_title = ["app-name", "run-state", "project-name"]` 을 본다. 빠졌으면 더하고, 있는데도 실패하면 지시서 worker 칸을 다른 모델로 고친다. 그 뒤 사용자에게 묻지 않고 같은 Task 를 --task 로 다시 띄운다(Task 가 failed, blocked 면 --retry-of 도 준다)',
+    '새 Task 로 띄우지 않는다. 뒤에 RELAUNCH-FAIL 이 나오면 원인만 고치고 그 줄의 NEXT 를 따른다. codex 면 `~/Library/Application Support/orca/codex-accounts/*/home/config.toml` 맨 위의 `check_for_update_on_startup = false` 와 [tui] 절의 `terminal_title = ["app-name", "run-state", "project-name"]` 을 본다. 빠졌으면 더하고, 있는데도 실패하면 지시서 worker 칸을 다른 모델로 고친다. 그 뒤 사용자에게 묻지 않고 같은 Task 를 --task 로 다시 띄운다(Task 가 failed, blocked 면 --retry-of 도 준다)',
   ],
-  [/^START-FAIL /, "새 Task 로 띄우지 않는다. 실패 단계와 남은 자원을 보고 원인을 고친 뒤, dispatch 가 있으면 같은 Task 를 --task 로 다시 띄운다(Task 가 failed, blocked 면 --retry-of 도 준다)"],
+  [
+    /^START-FAIL /,
+    "새 Task 로 띄우지 않는다. 뒤에 RELAUNCH-FAIL 이 나오면 원인만 고치고 그 줄의 NEXT 를 따른다. 실패 단계와 남은 자원을 보고 원인을 고친 뒤, dispatch 가 있으면 같은 Task 를 --task 로 다시 띄운다(Task 가 failed, blocked 면 --retry-of 도 준다)",
+  ],
   [/^COMMIT-CHECK-SKIP (?:주 checkout|원격 환경)/, ""],
   [/^COMMIT-CHECK-FAIL 앞서 건 훅/, "그 워크트리에서 `git config --worktree --unset core.hooksPath` 로 푼다"],
   [/^COMMIT-CHECK-(?:SKIP|FAIL) /, "worker 는 그대로 뜨지만 그 커밋은 한국어와 비공개 낱말 검사를 받지 않는다. 이유를 고치면 그 워크트리에 다음에 띄울 때 걸린다"],
