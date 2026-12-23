@@ -181,6 +181,8 @@ describe("보드 정리 안내", () => {
     ["여러 건의 Orca 알림", "You have 3 orchestration messages."],
     ["하위 에이전트의 완료 알림", "<task-notification>\n<task-id>a</task-id>"],
     ["머리가 붙은 시스템 알림", "[SYSTEM NOTIFICATION - NOT USER INPUT]\n완료"],
+    ["다른 세션의 글이 든 사용자 차례", "Another Claude session sent a message:\n<agent-message>고쳐 주세요</agent-message>"],
+    ["로컬 명령의 기록", "<local-command-caveat>Caveat: 아래는 로컬 명령의 기록이다</local-command-caveat>\n<command-name>/reload-plugins</command-name>"],
     ["다른 세션이 보낸 글", '<cross-session-message from="x">안녕</cross-session-message>'],
   ]) {
     test(`${name}이 먼저 와도 안내하지 않고, 그 뒤 첫 사용자 입력에서 안내한다`, async () => {

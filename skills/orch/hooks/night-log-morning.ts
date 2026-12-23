@@ -33,7 +33,7 @@ export const TIDY_NOTICE = "오늘 보드를 아직 정리하지 않았다. 이 
 // 사람이 치지 않았는데 사용자 입력 훅으로 들어오는 글의 머리. Orca 의 알림 문구, 하위 에이전트의 완료 알림, 다른 세션과 시스템이 보낸 글이다.
 // 훅 입력에는 출처 칸이 없어 글의 머리로만 구별한다. 예약 작업은 저장한 프롬프트가 그대로 들어와 구별하지 못한다
 const AUTOMATIC =
-  /^(?:\[[^\]\n]*\]\s*)?(?:You have \d+ orchestration messages?\b|<(?:task-notification|cross-session-message|agent-message|teammate-message|system-reminder|system-note|wake|relay)\b)|^\[SYSTEM NOTIFICATION/
+  /^(?:\[[^\]\n]*\]\s*)?(?:You have \d+ orchestration messages?\b|Another Claude session sent a message:|<(?:local-command-caveat|task-notification|cross-session-message|agent-message|teammate-message|system-reminder|system-note|wake|relay)\b)|^\[SYSTEM NOTIFICATION/
 export function automaticPrompt(prompt: unknown): boolean {
   return typeof prompt === "string" && AUTOMATIC.test(prompt.trimStart())
 }
