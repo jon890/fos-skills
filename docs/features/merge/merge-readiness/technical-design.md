@@ -60,11 +60,11 @@ seam 은 snapshot 값이다. 값을 만드는 쪽이 실제로 둘이라 가상�
 | 호출부 | 지금 | 바뀐 뒤 |
 | --- | --- | --- |
 | `orch queue gate` | `loadPr` → (`--wait` 면 `waitChecks`) → `gateReasons` → `mergeHold` 로 `HOLD` 한 줄 | `loadPr` → (`--wait` 면 `waitChecks`) → `checkReadiness(full)`. `ready` 단계 이유가 있으면 `GATE-FAIL`, `merge` 단계 이유는 `HOLD` 줄 |
-| 머지 큐 차례 시작 | `refuseSpecHold` | `checkReadiness(full, only: draft·verification)`. base 최신화와 체크 대기 전에 빨리 멈춘다 |
+| 머지 큐 차례 시작 | `refuseSpecHold` | `checkReadiness(full, only: draft·verification·local)`. base 최신화와 체크 대기 전에 빨리 멈춘다 |
 | 머지 큐 체크 대기 실패 뒤 | `gateReasons('none')` | `checkReadiness(full, skip: ci)`. 체크 이유는 대기가 낸 것을 쓴다 |
 | 머지 큐 머지 전 | `gateReasons('failed')` → `holdWith` | `checkReadiness(full)` → `holdWith` |
 | 머지 큐 머지 직전(base 재판정 루프 안) | HEAD 다시 읽기, 체크를 캐시 없이 다시 읽기, `migrationReasons` | `checkReadiness(full, only: ci·migration·verification, fresh)`. 캐시 없이 읽은 체크 값에 HEAD 가 붙어 있어 HEAD 변경도 이 호출에서 함께 걸린다. 원격 브랜치 HEAD 대조는 머지 큐에 남는다 |
-| 머지 큐 `gh pr merge` 바로 앞 | 중단 확인, 큐 잠금 확인, `refuseSpecHold` | 같은 자리에서 Draft 여부와 기준 브랜치를 함께 다시 읽고 `checkReadiness(full, only: draft·verification)`. 그 뒤 검증 기록의 잠금 안에서 기록이 판정할 때와 같은지 대조하고 머지한다([독립 검증 설계](../verify-before-merge/design.md#머지-경로와-판정-자리)) |
+| 머지 큐 `gh pr merge` 바로 앞 | 중단 확인, 큐 잠금 확인, `refuseSpecHold` | 같은 자리에서 Draft 여부와 기준 브랜치를 함께 다시 읽고 `checkReadiness(full, only: draft·verification·local)`. 그 뒤 검증 기록의 잠금 안에서 기록이 판정할 때와 같은지 대조하고 머지한다([독립 검증 설계](../verify-before-merge/design.md#머지-경로와-판정-자리)) |
 | 루프 자동 머지 | `judgeTarget` 이 차례로 보고 첫 이유에서 멈춤 | `checkReadiness(light, auto, stopAtFirst, skip: migration)`. 틱이 읽은 값과 루프의 읽기 함수는 `known` 으로 넘긴다 |
 | `finish-pr.ts` | 머지 전 조건을 보지 않는다 | 바뀌지 않는다(DECISION8) |
 | 루프 CI 감시(`loop/steps/ci.ts`) | `ciState` | 같은 함수 이름으로 `judgeChecks` 를 쓴다. PR6 전까지 출력과 이벤트는 그대로다 |
@@ -136,6 +136,7 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | `threads` | 미해결 리뷰 스레드 수 | 스레드 명령 | light |
 | `verification` | HEAD 브랜치의 독립 검증 사건. 기록이 없으면 null | `lib/verification/store.ts` 가 읽는 상태 파일 | light |
 | `verificationCommit` | 통과한 검증이 지금 HEAD 와 기준 브랜치에서도 유효한지. 아니면 다시 검증해야 하는 이유 | git fetch 와 로컬 git(`lib/verification/commit.ts`). 통과한 검증이 없으면 읽지 않는다 | light |
+| `localWork` | 이 PC 에서 PR 브랜치를 연 워크트리에 있고 PR HEAD 에는 없는 커밋 수와, 추적 파일의 커밋하지 않은 변경 수. 그런 워크트리가 없거나 fork PR 이면 null | 로컬 git(`lib/pr/local-work.ts`). GitHub 는 조회하지 않는다 | light |
 | `reviewRollup` | 리뷰 체크를 볼 롤업 | gh PR 조회(`statusCheckRollup,headRefOid`), 캐시 없음. 리뷰 설정이 없으면 읽지 않는다 | light |
 | `reviewQuota` | 실패한 리뷰 체크 가운데 리뷰 계정의 사용 한도로 실패한 체크 이름 | 실패한 리뷰 체크의 체크 실행 요약(REST `check-runs/<id>`), 없으면 job 로그(REST `actions/jobs/<id>/logs`). 문구는 core 의 `REVIEW_QUOTA_PHRASES` 다. 실패한 리뷰 체크가 없으면 읽지 않고, 읽지 못한 체크는 한도로 보지 않는다 | light |
 | `receipts` | 믿는 봇의 영수증 목록이나 봇이 거절한 이유 | `lib/review-bot.ts`. 리뷰 체크가 이미 성공했고 명시한 미반영 지적이 없으면 조회를 생략한다 | light |
@@ -169,6 +170,7 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | 2 | 2 | `ci-pending` | ci | ready | light | `체크가 아직 끝나지 않았다(진행 중 <n>, 나타나지 않은 필수 체크 <이름>)` | `CI pending` |
 | 2 | 2 | `ci-none` | ci | ready | light | `PR 에 CI 체크가 하나도 없다` | `CI pending` |
 | 3 | 17 | `verification-unlinked`, `verification-waiting`, `verification-running`, `verification-failed`, `verification-stopped`, `verification-stale`, `verification-lookup` | verification | merge | light | 검증 상태마다 정한 문구(`core/verification.ts`)나 다시 검증해야 하는 이유. 조회 실패도 이 종류로 낸다 | 같다 |
+| 4 | 18 | `local-work` | local | ready | light | `PR #<n> 의 로컬 워크트리에 PR 에 없는 커밋 <n>개, 커밋하지 않은 파일 <n>개가 있다(상태 <12자리>, <경로>)`. git 을 읽지 못하면 조회 실패 | 같다 |
 | 5 | 없음 | `attempted` | attempted | merge | light, auto 만 | 없음 | `이미 건 HEAD` |
 | 6 | 없음 | `review-config` | review | merge | light, auto 만 | 없음 | `자동 머지는 queue.auto_review 의 trusted_bots 나 review_checks 가 필요하다` |
 | 7 | 3 | `threads` | threads | ready | light | `미해결 리뷰 스레드 <n> 개` | `미해결 스레드 <n>` |
@@ -182,6 +184,8 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 
 - `head` 는 표의 조건이 아니다. HEAD 가 붙은 값이 snapshot 에 들어올 때마다 core 가 먼저 보고, 다르면 조건을 더 보지 않는다. 문구는 `검사 중 HEAD 가 바뀌었다 checked=<8자리> now=<8자리>` 이고 `wait` 는 `HEAD 가 바뀌었다` 다.
 - 리뷰 설정이 없으면 9번은 보지 않는다. 8번은 그때만 걸린다.
+- `local-work` 는 워크트리 HEAD 가 PR HEAD 의 조상이거나 같고 추적 파일이 깨끗하면 걸리지 않는다. 큐가 base 를 합쳐 PR HEAD 만 앞선 경우와 추적하지 않는 파일만 있는 경우가 여기 든다. 두 HEAD 가 갈라졌으면 막는다.
+- `local-work` 를 넘기는 것은 코디네이터의 `--allow-local PR번호:상태:이유` 뿐이다. 상태 값은 워크트리 HEAD 와 변경 내용으로 만들어, 그 뒤 커밋이나 수정이 생기면 다시 막힌다. 루프의 물음(`auto`)에는 이 값을 쓰지 않고, 루프와 worker 가 주면 명령이 거절한다. 넘긴 이유는 `LOCAL-WORK-ACK` 줄로 그 PR 의 큐 로그에 남긴다.
 - `review-config` 는 스레드 조회 앞에서 리뷰 설정을 확인한다(DECISION11).
 - 체크의 조회 실패는 `wait` 를 따로 둔다. 필수 체크 규칙을 읽지 못했으면 `CI 규칙을 읽지 못했다`, 그 틱의 CI 감시가 값을 주지 않았으면 `CI 없음` 이다. 지금 문구와 같다.
 
@@ -231,6 +235,7 @@ work-board 의 `ciPassed` 는 이번에 바꾸지 않는다(스펙 DECISION9).
 | Draft | `HOLD <이유>` 한 줄. 준비 조건이 통과하면 종료 코드 0 | `GATE-HOLD <이유>` 와 `STOP <PR> <이유>` |
 | Draft (`draft`, merge 단계) | `HOLD <text>` | `GATE-HOLD <text>` 와 `STOP <PR> <text>` |
 | 독립 검증 (`verification`, merge 단계) | `HOLD <text>` | `GATE-HOLD <text>` 와 `STOP <PR> <text>`. worker 에게 알리지 않고, 다시 걸 수 있게 `state/verification-holds.json` 에 적는다 |
+| 로컬에서 고치는 중 (`local-work`, ready 단계) | `GATE-FAIL` 과 이유 줄 | `STOP <PR> <text>`. 독립 검증과 같이 `state/verification-holds.json` 에 적어, 변경이 없어지면 루프가 같은 HEAD 를 다시 건다 |
 
 
 ### 설정
@@ -349,6 +354,7 @@ PR4-PR7 은 바뀌는 동작만 기대값을 고친다. 그때 가짜 gh 테스�
 | DECISION11 | 리뷰 설정 없음 조건의 순서 | PR7 에서 보드 보류 바로 뒤, 스레드 조회 앞으로 옮긴다 | 사용자 2026-11-24 | 설정만 보는 조건이라 읽는 값이 없다. 지금 자리에 두면 리뷰 설정이 없는 저장소에서 끝내 머지되지 않을 PR 마다 틱마다 스레드 명령과 PR 조회를 부른다. 미해결 스레드가 있는 PR 의 대기 문구가 그 저장소에서만 "리뷰 설정 없음" 으로 바뀐다 |
 | DECISION12 | 평가 순서와 출력 순서 | 조건 표에 두 순서를 따로 둔다 | 작성자 | 루프의 첫 이유 순서와 머지 전 검사, 머지 큐의 이유 줄 순서가 지금 서로 다르다. 순서 하나로는 둘 가운데 하나의 출력이 바뀐다 |
 | DECISION13 | HEAD 변경의 처리 | 조건으로 모으지 않고, 걸리면 다른 이유를 버린다 | 작성자 | 지금도 HEAD 가 바뀌면 그 자리에서 멈춘다. 옛 HEAD 로 읽은 충돌이나 스레드로 worker 에게 알리면 틀린 지시가 된다 |
+| DECISION14 | 로컬 변경 조건의 단계 | `ready` 로 두어 머지 전 검사도 실패한다 | 작성자 | 스펙 DECISION16. worker 가 push 하지 않은 고침을 두고 준비됨을 보고하는 것도 막는다 |
 
 ### 장기 결정
 

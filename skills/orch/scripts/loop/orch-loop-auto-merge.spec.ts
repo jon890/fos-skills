@@ -1301,3 +1301,60 @@ describe("독립 검증", () => {
     assert.deepEqual(queues, [])
   })
 })
+
+describe("로컬에서 고치는 중인 PR", () => {
+  const tree = () => join(tmp, "wt-1")
+  // PR HEAD 와 같은 커밋에서 시작한 워크트리를 만들고 그 HEAD 를 낸다
+  function worktree(): string {
+    must(git, ["worktree", "add", "-q", "-b", "feat-1", tree(), "main"], repo)
+    return must(git, ["rev-parse", "HEAD"], tree()).trim()
+  }
+  const edit = (text: string) => writeFileSync(join(tree(), "db/api/V2__a.sql"), text)
+
+  test("커밋하지 않은 변경이 있으면 큐를 띄우지 않고 한 번만 알리며, 변경이 없어지면 건다", async () => {
+    const head = worktree()
+    github([pr(1, { headRefOid: head })])
+    edit("select 2;\n")
+    assert.match(await once(), /AUTO-MERGE-WAIT #1 PR #1 의 로컬 워크트리에 커밋하지 않은 파일 1개가 있다/)
+    edit("select 3;\n")
+    await once()
+    assert.deepEqual([queues.length, events("AUTO-MERGE-LOCAL-WORK").length], [0, 1])
+    assert.equal(events("AUTO-MERGE-LOCAL-WORK")[0].pr, 1)
+    edit("select 1;\n")
+    await once()
+    assert.deepEqual(queued(), queueArgs("1"))
+    assert.deepEqual(autoMergeState().localWork, {})
+  })
+
+  test("push 하지 않은 커밋이 있으면 걸지 않는다", async () => {
+    const head = worktree()
+    github([pr(1, { headRefOid: head })])
+    edit("select 2;\n")
+    must(git, ["add", "-A"], tree())
+    must(git, ["commit", "-q", "-m", "고침"], tree())
+    assert.match(await once(), /AUTO-MERGE-WAIT #1 .*PR 에 없는 커밋 1개/)
+    assert.deepEqual(queues, [])
+  })
+
+  test("추적하지 않는 파일만 있으면 건다", async () => {
+    const head = worktree()
+    github([pr(1, { headRefOid: head })])
+    writeFileSync(join(tree(), "memo.txt"), "메모\n")
+    await once()
+    assert.deepEqual(queued(), queueArgs("1"))
+  })
+
+  test("큐가 로컬 변경으로 뺀 HEAD 는 변경이 없어지면 다시 건다", async () => {
+    const head = worktree()
+    github([pr(1, { headRefOid: head })])
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
+    write(orchFile("state", "auto-merge.json"), JSON.stringify({ tried: { [`1@${head}`]: ago(20) } }))
+    write(orchFile("state", "verification-holds.json"), JSON.stringify({ "1": { head, at: ago(19), reason: "로컬 변경" } }))
+    edit("select 2;\n")
+    assert.match(await once(), /AUTO-MERGE-WAIT #1 .*로컬 워크트리/)
+    assert.deepEqual(queues, [])
+    edit("select 1;\n")
+    await once()
+    assert.deepEqual(queued(), queueArgs("1"))
+  })
+})

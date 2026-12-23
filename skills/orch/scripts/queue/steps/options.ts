@@ -7,6 +7,7 @@ import { Usage } from "./model.ts"
 import { isDigits, splitNames } from "./runtime.ts"
 
 export const DECLINED_BOT_OPTION = "--declined-bot"
+const ALLOW_LOCAL_VALUE = /^([1-9][0-9]*):([0-9a-f]{12}):(.*)$/s
 const DECLINED_BOT_VALUE = /^([1-9][0-9]*):([A-Za-z0-9_+=/-]+):(run_[A-Za-z0-9]+):(msg_[A-Za-z0-9]+)$/
 
 export function parseArgs(argv: string[], command: "merge" | "gate" = "merge"): Options {
@@ -20,6 +21,7 @@ export function parseArgs(argv: string[], command: "merge" | "gate" = "merge"): 
     required: [],
     allowFail: [],
     declinedBot: [],
+    allowLocal: [],
     upToDate: false,
     upToDateWhen: "always",
     sharedPaths: "",
@@ -81,6 +83,12 @@ export function parseArgs(argv: string[], command: "merge" | "gate" = "merge"): 
         if (!matched) throw new Usage(`${DECLINED_BOT_OPTION} 은 PR번호:지적ID:RunID:질문ID 형식이다`)
         const [, pr, finding, run, question] = matched
         o.declinedBot.push({ pr, finding, run, question })
+      } else if (arg === "--allow-local") {
+        const matched = ALLOW_LOCAL_VALUE.exec(value)
+        if (!matched) throw new Usage("--allow-local 은 PR번호:상태값:이유 형식이다. 상태값은 막은 줄에 나온다")
+        const reason = matched[3].replace(/\s+/g, " ").trim()
+        if (!reason) throw new Usage("--allow-local 의 이유는 비울 수 없다")
+        o.allowLocal.push({ pr: matched[1], state: matched[2], reason })
       } else if (arg === "--review-cap-ack") {
         const reason = value.trim()
         if (!reason) throw new Usage("--review-cap-ack 의 이유는 비울 수 없다")
@@ -177,6 +185,7 @@ export function validate(o: Options): Options {
     if (findings.has(key)) throw new Usage(`${DECLINED_BOT_OPTION} 에 ${key} 이 겹친다`)
     findings.add(key)
   }
+  for (const { pr } of o.allowLocal) if (!queued.includes(pr)) throw new Usage(`--allow-local 의 ${pr} 은 큐에 없는 PR 이다`)
   for (const n of o.lastOfTask) {
     if (!queued.includes(n)) throw new Usage(`--last-of-task ${n} 는 큐에 없는 PR 이다`)
   }

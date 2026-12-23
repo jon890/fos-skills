@@ -40,6 +40,7 @@ import { oneLine } from "../output.ts"
 import { findingsText, mask, readPrivateWords, repoVisibility, textFindings } from "../private-words.ts"
 import { NO_LIMIT_MS, run } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
+import { readLocalWork } from "./local-work.ts"
 import { completePullFiles, GITHUB_PR_FILES_MAX, readDiffNameStatus } from "./pr-files.ts"
 import { addedPaths, pullRequestFiles } from "./reservations.ts"
 import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot, repoWriter, reviewCapAckLine, reviewCapConfirmMarker, reviewCapExceededLine, reviewRounds } from "../review/review-bot.ts"
@@ -103,6 +104,7 @@ export const READ_ORDER: readonly FactName[] = [
   "issueLink",
   "verification",
   "verificationCommit",
+  "localWork",
 ]
 
 type PrFile = { filename: string; previous_filename: string | null; status: string | null }
@@ -732,6 +734,11 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     if (problem) return fail(`독립 검증 확인에 필요한 base 나 HEAD 를 받지 못했다: ${problem}`)
     const { repo, head, base } = c.target
     return judgeVerifiedCommit({ repo, head, base, verified }, (sha) => void git(c, "fetch", "-q", "origin", sha))
+  },
+  // 다른 저장소에서 온 PR 의 브랜치 이름은 이 저장소의 워크트리와 우연히 같을 수 있어 보지 않는다
+  localWork(c) {
+    const { repo, branch, head, cross } = c.target
+    return cross ? { ok: true, value: null } : readLocalWork(repo, branch, head, () => git(c, "fetch", "-q", "origin", head))
   },
 }
 

@@ -1,9 +1,10 @@
-// 머지 큐가 독립 검증 때문에 뺀 PR 의 기록이다. 머지 큐가 쓰고 상주 루프의 자동 머지가 읽는다(설계 docs/features/merge/verify-before-merge/design.md 의 "큐가 뺀 PR 과 자동 재시도").
-// 자동 머지는 한 번 건 HEAD 를 다시 걸지 않는다. 검증을 통과해도 HEAD 는 그대로라, 이 기록이 있어야 다시 건다.
+// 머지 큐가 독립 검증이나 로컬 변경 때문에 뺀 PR 의 기록이다. 둘 다 HEAD 가 그대로여도 풀릴 수 있는 이유다. 이름은 독립 검증만 적던 때의 것이다.
+// 머지 큐가 쓰고 상주 루프의 자동 머지가 읽는다(설계 docs/features/merge/verify-before-merge/design.md 의 "큐가 뺀 PR 과 자동 재시도").
+// 자동 머지는 한 번 건 HEAD 를 다시 걸지 않는다. 검증을 통과하거나 로컬 변경을 되돌려도 HEAD 는 그대로라, 이 기록이 있어야 다시 건다.
 //
 // 파일: <orch 루트>/state/verification-holds.json. PR 번호에서 { head, at, reason } 으로 가는 객체다.
 //   head 는 뺄 때의 PR HEAD, at 은 뺀 시각(ISO 8601), reason 은 그 이유다.
-//   없거나 깨졌으면 빈 기록이다. 다시 걸지 않을 뿐이고, 막는 일은 검증 기록(lib/verification/store.ts)이 한다.
+//   없거나 깨졌으면 빈 기록이다. 다시 걸지 않을 뿐이고, 막는 일은 검증 기록(lib/verification/store.ts)과 로컬 워크트리의 상태(lib/pr/local-work.ts)로 한다.
 //   여러 큐 프로세스가 쓸 수 있어 잠금 안에서 다시 읽고 바꾼다. 머지되면 그 칸을 지운다.
 
 import { readFileSync } from "node:fs"
@@ -64,7 +65,7 @@ export function clearVerificationHold(repo: string, pr: number): void {
   })
 }
 
-// tried(이 HEAD 를 마지막으로 건 시각, ms) 뒤에 큐가 검증 때문에 같은 HEAD 를 뺐고, 다시 걸 간격이 지났는가.
+// tried(이 HEAD 를 마지막으로 건 시각, ms) 뒤에 큐가 이 기록을 남기고 같은 HEAD 를 뺐고, 다시 걸 간격이 지났는가.
 // 다시 걸면 tried 가 새로워져 같은 기록으로 두 번 걸지 않는다
 export function releasedForRetry(holds: VerificationHolds, pr: number, head: string, tried: number, now: number): boolean {
   const entry = holds[String(pr)]

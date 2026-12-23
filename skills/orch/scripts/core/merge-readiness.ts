@@ -26,7 +26,7 @@ import { botReviewAssigned, timelineCommit } from "./review-timeline.ts"
 import type { TimelineItem } from "./review-timeline.ts"
 
 // 조건의 종류. 호출부는 이 값으로 only, skip 을 고르고 머지 큐는 이유의 종류로 보류 방식을 고른다
-export type ConditionKind = "draft" | "ci" | "attempted" | "threads" | "conflict" | "review" | "evidence" | "migration" | "private" | "plan" | "issue" | "public" | "verification"
+export type ConditionKind = "draft" | "ci" | "attempted" | "threads" | "conflict" | "review" | "evidence" | "migration" | "private" | "plan" | "issue" | "public" | "verification" | "local"
 // 이유의 종류. 조건의 종류에 mergeable(충돌 판정 불가), lookup(조회 실패), head(판단 중 HEAD 변경)를 더한다
 export type ReasonKind = ConditionKind | "mergeable" | "lookup" | "head"
 // ready 는 「준비됨을 알려도 되나」, merge 는 「지금 머지해도 되나」 단계다. merge 단계에서 막는 조건은 ready 단계 조건을 모두 포함한다
@@ -84,7 +84,12 @@ export type Facts = {
   verification: VerificationEvent[] | null
   // 통과한 검증이 지금 HEAD 와 base 에서도 유효하면 null, 아니면 다시 검증해야 하는 이유(lib/verification/commit.ts)
   verificationCommit: string | null
+  // 이 PC 에서 PR 브랜치를 연 워크트리에 PR 에 없는 변경이 있으면 그 상태, 없으면 null(lib/pr/local-work.ts)
+  localWork: LocalWork | null
 }
+// ahead 는 PR HEAD 에 없는 로컬 커밋 수, files 는 커밋하지 않은 추적 파일 수다.
+// state 는 로컬 HEAD 와 바뀐 파일의 내용으로 만든 값이다. 커밋하거나 파일을 더 고치면 달라진다
+export type LocalWork = { path: string; state: string; ahead: number; files: number }
 export type FactName = keyof Facts
 export type FactValues = { [K in FactName]?: Fact<Facts[K]> }
 export type ReadinessPr = { number: number; head: string; base: string; branch: string; draft: boolean; repository?: string }
@@ -124,7 +129,10 @@ export type ReadinessAsk = {
   declinedBot?: readonly DeclinedBotDecision[]
   // 재리뷰 회차가 상한을 넘긴 차단만 건너뛴다. 마지막 회차의 새 지적 차단은 그대로다. 공백이면 없는 것과 같다.
   reviewCapAck?: string
+  // 코디네이터가 확인하고 넘기기로 한 로컬 변경. state 가 지금 로컬 상태와 같을 때만 넘긴다. 루프의 물음(auto)에는 쓰지 않는다
+  allowLocal?: readonly LocalAllowance[]
 }
+export type LocalAllowance = { state: string; reason: string }
 
 export type Judged = { reasons: Reason[]; need: FactName[]; notes: string[]; summary: string; basis: string | null }
 
@@ -317,6 +325,10 @@ function reviewPassed(ctx: Ctx): string[] {
   return review.checks.filter((name) => reviewCheckPassed(value(ctx, "reviewRollup"), name))
 }
 
+export function localAckLine(pr: string | number, allowed: LocalAllowance): string {
+  return `LOCAL-WORK-ACK #${pr} ${allowed.state} ${allowed.reason}`
+}
+
 // 조건 표. 순서와 문구는 설계의 「조건 표」 와 같다. 루프만 보는 두 조건은 머지 전 검사와 머지 큐가 쓰지 않아 출력 순서를 끝에 둔다
 export const CONDITIONS: readonly Condition[] = [
   {
@@ -390,6 +402,26 @@ export const CONDITIONS: readonly Condition[] = [
       if (commit === undefined) return {}
       if (!commit.ok) return hold("verification-lookup", commit.error)
       return commit.value === null ? {} : hold("verification-stale", `다시 독립 검증해야 한다. ${commit.value}`)
+    },
+  },
+  {
+    // 이 PC 의 워크트리에서 아직 고치는 중인 PR 은 머지하지 않는다. 준비됨을 알린 뒤에 다시 고치기 시작한 변경이 빠진 채 머지되는 일을 막는다.
+    // 이미 건 HEAD(attempted)보다 먼저 본다. 그 이유에 가려지면 루프가 로컬 변경이 남았는지 알 수 없다
+    id: "local-work",
+    kind: "local",
+    stage: "ready",
+    scope: "light",
+    evaluate: 4,
+    output: 18,
+    needs: () => ["localWork"],
+    judge(ctx) {
+      const work = value(ctx, "localWork")
+      if (!work) return {}
+      const allowed = ctx.ask.auto === undefined ? ctx.ask.allowLocal?.find((one) => one.state === work.state && one.reason.trim() !== "") : undefined
+      if (allowed) return { notes: [localAckLine(ctx.pr.number, allowed)] }
+      const parts = [...(work.ahead > 0 ? [`PR 에 없는 커밋 ${work.ahead}개`] : []), ...(work.files > 0 ? [`커밋하지 않은 파일 ${work.files}개`] : [])]
+      const text = `PR #${ctx.pr.number} 의 로컬 워크트리에 ${parts.join(", ")}가 있다(상태 ${work.state}, ${work.path})`
+      return { reasons: [reason(this, "local-work", text, "local", text)] }
     },
   },
   {

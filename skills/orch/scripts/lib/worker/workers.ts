@@ -46,6 +46,21 @@ export function worktreePaths(repo: string): Map<string, string> {
   return paths
 }
 
+// 그 브랜치를 연 워크트리와 그 HEAD. 없으면 found 가 null 이다. worktreePaths 와 달리 목록을 읽지 못한 것을 없는 것과 구분한다
+export function branchWorktree(repo: string, branch: string): { ok: true; found: { path: string; head: string } | null } | { ok: false; error: string } {
+  const done = git(repo, ["worktree", "list", "--porcelain"])
+  if (done.code !== 0) return { ok: false, error: done.stderr.trim() || `git worktree list 종료 코드 ${done.code}` }
+  for (const block of done.stdout.split("\n\n")) {
+    const rows = block.split("\n")
+    if (!rows.includes(`branch refs/heads/${branch}`)) continue
+    const field = (name: string) => rows.find((row) => row.startsWith(`${name} `))?.slice(name.length + 1)
+    const path = field("worktree")
+    const head = field("HEAD")
+    return path && head ? { ok: true, found: { path, head } } : { ok: false, error: "git worktree list 의 경로나 HEAD 가 비었다" }
+  }
+  return { ok: true, found: null }
+}
+
 // strict 는 doctor 가 쓰던 계약이다. 객체가 아닌 응답은 실패하고 객체가 아닌 행은 건너뛴다.
 // 시간 초과로 실패한 페이지는 같은 인자로 한 번만 더 읽는다. 다른 실패는 바로 반환한다.
 // worker-list 의 행을 모든 페이지에 걸쳐 읽는다. 첫 페이지만 읽으면 다른 worker 를 놓친다(lib/orca.ts 머리 주석).

@@ -114,6 +114,7 @@ import { readKeys } from "../core/config-zone.ts"
 import { isFile, real } from "../lib/fs.ts"
 import { repoArgProblem } from "../lib/git.ts"
 import { makeParent, pathOf, requireMigrated } from "../lib/paths.ts"
+import { allowLocalProblem } from "../lib/pr/local-work.ts"
 import { claimPrs, newToken, refusal, releaseClaim } from "../lib/queue/pr-claim.ts"
 import type { Claim } from "../lib/queue/pr-claim.ts"
 import { NO_LIMIT_MS, runInherit, scriptCommand, signalCode, stopChildren } from "../lib/proc.ts"
@@ -302,6 +303,7 @@ function splitArgs(argv: string[]): { wrapper: Wrapper; queue: string[]; prs: Pr
     if (wrapper.joinHead === null) throw new Usage("--join 에는 --join-head 가 있어야 한다")
     if (wrapper.run === null) throw new Usage("--join 에는 --run 이 있어야 한다")
     if (prs.length !== 1) throw new Usage("--join 은 PR 하나만 넘긴다")
+    if (queue.includes("--allow-local")) throw new Usage("--join 에는 --allow-local 을 쓸 수 없다")
   } else if (wrapper.joinHead !== null) {
     throw new Usage("--join-head 는 --join 과 함께 쓴다")
   }
@@ -507,6 +509,12 @@ export async function main(argv: string[]): Promise<number> {
   }
   const mainGuard = guardWrite(wrapper.repo, "queue merge", wrapper.notMain, { prs: prs.map((pr) => pr.number) })
   if (mainGuard.code !== 0) return mainGuard.code
+  // 큐에서 거절되기 전에 마무리를 띄우지 않는다
+  const localProblem = queue.includes("--allow-local") ? await allowLocalProblem(wrapper.repo) : null
+  if (localProblem) {
+    process.stderr.write(`merge-with-finish: ${localProblem}\n`)
+    return 2
+  }
   if (wrapper.notMain !== undefined) {
     wrapper.finishArg.push("--not-main", wrapper.notMain)
     queue.push("--not-main", wrapper.notMain)
