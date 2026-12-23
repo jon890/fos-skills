@@ -44,6 +44,7 @@
   - `join(SCRIPTS_DIR, 'dooray-preview', 'generate.ts')` 처럼 앞 조각이 변수라 어디에도 맞지 않는 후보는 같은 패키지(`skills/<이름>/` 같은 폴더) 안에서 끝이 같은 파일로 맞춘다. 끝 맞추기와 폴더 참조는 `tests/` 아래 파일에서만 센다. 제품 모듈의 명령 표처럼 스크립트 이름을 늘어놓은 파일을 거치면 그 모듈을 import 하는 테스트가 모두 골라지기 때문이다(2026-12-06 측정: 문서 한 파일 변경에 272개).
   - 그래도 놓친 참조(폴더를 통째로 훑는 문서 테스트처럼 파일을 이름으로 가리키지 않는 경우, 변수로 다른 스킬 폴더를 가리킨 뒤 조각을 붙이는 경로)는 CI 가 받친다.
 - 고르기: 바뀐 파일에서 역방향으로 이르는 `tests/**/*.spec.ts` 를 모은다. 바뀐 파일 자체가 테스트면 넣는다. 이름 바꾸기는 지우기와 더하기로 센다. 지운 파일은 옛 경로를 참조하던 파일을 지금 트리에서 찾는다.
+- 명령 이름이나 고정 입력의 경로로 실행 중에 스크립트를 불러오는 테스트는 `test-select.ts` 의 `STRUCTURAL_CHECKS` 에 그 명령 경로를 등록한다. 부하나 후보 수 때문에 직접 관련 테스트만 실행할 때도 이 검사를 실행한다. 고정 입력과 공통 지시서의 명령 검사, 진입점을 거쳐 실제 명령을 부르는 테스트가 여기 든다.
 - 실행 설정: 바뀐 파일이 `package.json`, `package-lock.json`, `tsconfig*.json`, `scripts/run-tests.ts`, `scripts/run-tests-reporter.ts`, `scripts/test-select.ts` 가운데 하나면 전체를 돈다(스펙 DECISION4). 이 목록은 `test-select.ts` 의 `RUNTIME_FILES` 와 `tsconfig*.json` 패턴이 소유한다.
 - 플러그인 테스트: 바뀐 파일이 `.claude-plugin/` 아래이거나 `SKILL.md` 면 고른 테스트 수와 관계없이(0 개여도) `claude plugin test .` 를 같은 결과 폴더에서 한 단계로 돈다(스펙 DECISION21).
 - tsc: 바뀐 `.ts` 파일이 하나라도 있으면(지운 것 포함) 돈다. 타입 오류는 import 그래프 밖으로도 번지기 때문이다.
