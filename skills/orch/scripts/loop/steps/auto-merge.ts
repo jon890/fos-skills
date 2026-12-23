@@ -505,14 +505,14 @@ function migrationContext(
 }
 
 // 자동 머지(머리 주석의 「자동 머지」). 결과는 errors.auto-merge 에 둘 이유다. 기록은 단계가 끝나거나 예외로 끝날 때 쓴다
-async function autoMerge(ctx: StepContext, mine: OwnPr[], names: Map<number, string[]> | undefined, stale: Set<number>, runs: TickRun[]): Promise<string | null> {
+async function autoMerge(ctx: StepContext, mine: OwnPr[], names: Map<number, string[]> | undefined, stale: Set<number>, runs: TickRun[], gaps: ReadonlyMap<string, string>): Promise<string | null> {
   const file = autoMergeFile(ctx.repo)
   const state = readAutoMerge(file)
   const errors = new Set<string>()
   // 단계가 예외로 끝났으면 쓰기 실패보다 그 예외를 던진다. 예외가 없으면 쓰기 실패를 오류 이유로 낸다
   let failed = true
   try {
-    await autoMergeStep(ctx, mine, names, stale, runs, state, errors)
+    await autoMergeStep(ctx, mine, names, stale, runs, gaps, state, errors)
     failed = false
   } finally {
     try {
@@ -581,6 +581,7 @@ async function autoMergeStep(
   names: Map<number, string[]> | undefined,
   stale: Set<number>,
   runs: TickRun[],
+  gaps: ReadonlyMap<string, string>,
   state: AutoMergeState,
   errors: Set<string>,
 ): Promise<void> {
@@ -635,6 +636,11 @@ async function autoMergeStep(
     if (ctx.skipPeerPr(pr.number, pr.branch)) continue
     // 넘길 수 있는 PR 만 판정한다. 큐의 Run 이 아니거나 큐에 들었거나 이미 넘긴 PR 은 큐가 끝난 뒤에 본다
     if (joining && (target.run !== joining.run || joining.prs.includes(pr.number) || state.joins.some((j) => j.pr === pr.number))) continue
+    const gap = gaps.get(pr.branch)
+    if (gap !== undefined) {
+      log(`AUTO-MERGE-WAIT #${pr.number} ${gap}`)
+      continue
+    }
     const judged = await judgeTarget(ctx, pr, names?.get(pr.number), stale, state, board.value, limits, holds)
     if ("error" in judged) {
       errors.add(judged.error)
@@ -798,12 +804,14 @@ async function autoMergeStep(
 
 export async function runAutoMerge(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { runs } = ctx
-  const { prs, ciNames, ciStale } = state
+  const { prs, ciNames, ciStale, verificationGaps } = state
   const { report, errors } = reporter(ctx)
   // 8. 자동 머지. queue.auto_merge 가 false 거나 열린 PR 을 읽지 못한 틱은 errors.auto-merge 를 그대로 둔다
-  if (prs.ok && ctx.autoMerge.enabled) {
+  // 독립 검증 단계가 어느 PR 에 검증을 맡겼는지 확인하지 못한 틱도 같다. 이유는 그 단계가 errors.verification 으로 낸다
+  if (prs.ok && ctx.autoMerge.enabled && verificationGaps === null) log("AUTO-MERGE-WAIT 독립 검증을 맡긴 PR 을 확인하지 못해 이번 틱은 건너뛴다")
+  else if (prs.ok && ctx.autoMerge.enabled && verificationGaps) {
     try {
-      report("auto-merge", await autoMerge(ctx, prs.mine, ciNames, ciStale, runs))
+      report("auto-merge", await autoMerge(ctx, prs.mine, ciNames, ciStale, runs, verificationGaps))
     } catch (e) {
       report("auto-merge", oneLine(e))
     }

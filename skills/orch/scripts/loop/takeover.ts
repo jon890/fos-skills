@@ -59,6 +59,7 @@ import { senderOf, subjectOf } from "../core/message-fields.ts"
 import { isQuietStop } from "../core/stop-reports.ts"
 import { isFile } from "../lib/fs.ts"
 import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from "../lib/launch/launched.ts"
+import { carriedNumber, moveAssignee } from "../lib/verification/register.ts"
 import { relinkBoard } from "../lib/board/board-relink.ts"
 import { terminalFacts } from "../lib/coordinator/main-coordinator.ts"
 import { orca, orcaJson } from "../lib/orca.ts"
@@ -243,10 +244,25 @@ export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { 
         continue
       }
       try {
-        recordLaunch(repo, { ...launch, dispatch: moved, task: receiptValue(started.stdout, ["dispatch.taskId", "taskId", "task.id"]) || null, terminal: handle, worktree, run: toRun, spec, branch })
+        recordLaunch(repo, {
+          ...launch,
+          ...carriedNumber(launch),
+          dispatch: moved,
+          task: receiptValue(started.stdout, ["dispatch.taskId", "taskId", "task.id"]) || null,
+          terminal: handle,
+          worktree,
+          run: toRun,
+          spec,
+          branch,
+        })
         forgetLaunch(repo, dispatch)
       } catch (e) {
         log(`takeover: ${moved} 의 띄우기 기록을 남기지 못했다: ${oneLine(e)}`)
+      }
+      try {
+        moveAssignee(repo, dispatch, { dispatch: moved, terminal: handle })
+      } catch (e) {
+        log(`takeover: ${moved} 를 독립 검증의 담당자로 적지 못했다. 다음 틱에 다시 적는다: ${oneLine(e)}`)
       }
       const board = relinkBoard(repo, worktree, branch, dispatch, moved)
       if (board) log(`takeover: ${board}`)

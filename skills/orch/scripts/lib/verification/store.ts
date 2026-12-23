@@ -165,6 +165,13 @@ export type Registration = {
   pause?: (ms: number) => void
 }
 
+// 등록하려는 PR 이 이미 머지됐다. 막을 머지가 없으므로 자동 등록은 실패로 보지 않는다
+export class AlreadyMerged extends Error {
+  constructor(pr: number | null) {
+    super(`이미 머지됨: PR ${pr}`)
+  }
+}
+
 // 그 브랜치의 열린 PR. 여럿이면 연결 규칙처럼 번호가 가장 작은 PR 이다
 function openPull(repo: string, branch: string): number | null {
   const got = branchPulls(repo, branch)
@@ -188,11 +195,12 @@ export function registerVerification(repo: string, branch: string, registration:
     const events = record.events ?? []
     const recent = events.findLast((event) => event.type === "merge" && !known.has(event.id))
     const merge = pr !== null ? lastMerge(events, pr) : recent?.type === "merge" ? recent : null
-    if (merge?.step === "done") throw new Error(`이미 머지됨: PR ${merge.pr}`)
+    if (merge?.step === "done") throw new AlreadyMerged(merge.pr)
     for (let i = 0; merge?.pr && i < MERGE_CHECKS; i++) {
       if (i > 0) pause(MERGE_CHECK_MS)
       const state = prState(merge.pr)
-      if (state !== "OPEN") throw new Error(state === "MERGED" ? `이미 머지됨: PR ${merge.pr}` : `머지를 시도한 PR ${merge.pr} 이 열려 있는지 확인하지 못했다(${state ?? "조회 실패"})`)
+      if (state === "MERGED") throw new AlreadyMerged(merge.pr)
+      if (state !== "OPEN") throw new Error(`머지를 시도한 PR ${merge.pr} 이 열려 있는지 확인하지 못했다(${state ?? "조회 실패"})`)
     }
     const added = add(events, pr)
     if (added.length > 0) record.append(...added)

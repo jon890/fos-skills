@@ -50,6 +50,7 @@ const NOTHING = [
   "REQUEST-DONE",
   "REQUEST-NOTICE",
   "REQUEST-NO-ACK",
+  "VERIFICATION-HOLD",
 ]
 
 export const NOTICE_NEXT: NextRule[] = [

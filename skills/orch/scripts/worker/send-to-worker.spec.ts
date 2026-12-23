@@ -26,6 +26,10 @@ import type { HookExec } from "../lib/coordinator/events.ts"
 import { DECISION_ACK } from "../core/decisions.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
 import { CLAUDE_LIMIT_QUOTED, CLAUDE_RECOVERED, CODEX_APPROVAL, CODEX_LIMIT_QUOTED, CODEX_LIMIT_REQUEST, CODEX_RECOVERED } from "../../tests/fixtures/worker-screens.ts"
+import { assign, pass, putRecord, recordEvents, recordFile, request, stopped } from "../../tests/fixtures/verification-events.ts"
+import { verifySpec, workSpec } from "../../tests/fixtures/verification-specs.ts"
+import { verificationState } from "../core/verification.ts"
+import type { VerificationEvent } from "../core/verification.ts"
 import { cliMain, sendToWorker, withInherit } from "./send-to-worker.ts"
 import { splitNext } from "../lib/help/next.ts"
 // 다시 띄우라는 안내 줄이 가리키는 명령. 실행 규칙의 꼴이다
@@ -226,6 +230,10 @@ function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
     const done = launchFake(argv.slice(2), { ...process.env, ...opts.env })
     return { ...done, stderr: "", timedOut: false }
   }
+  // PR 에 연결하지 않은 검증이 있으면 그 브랜치의 PR 을 찾는다. 아직 열지 않았다
+  if (argv.slice(0, 3).join(" ") === "gh pr list") return { code: 0, stdout: "[]", stderr: "", timedOut: false }
+  // 검증 worker 를 보낼 자리가 구현에 쓰였는지 볼 때 읽는다. 브랜치를 연 다른 워크트리는 없다
+  if (argv.join(" ").endsWith("worktree list --porcelain")) return { code: 0, stdout: `worktree /w/main\nHEAD ${"a".repeat(40)}\nbranch refs/heads/main\n\n`, stderr: "", timedOut: false }
   return repoGit(refuse)(argv, opts)
 }
 
@@ -1286,6 +1294,124 @@ describe("Orca 후속 일과 기록", () => {
     assert.equal(existsSync(join(tmp, "orch/state/launched-workers/ctx_new.json")), false)
     assert.equal(existsSync(join(tmp, "orch/state/launch-history.jsonl")), false)
     assert.deepEqual(lines("launch"), [])
+  })
+
+  describe("독립 검증의 담당자", () => {
+    const BRANCH = "feat/x"
+    const COMMIT = "a".repeat(40)
+    const orch = () => join(tmp, "orch")
+    const state1 = () => verificationState(recordEvents(orch(), BRANCH), 1)
+    const holder = () => {
+      const { assignee } = state1()
+      return assignee?.kind === "worker" ? assignee.dispatch : null
+    }
+    const put = (...events: VerificationEvent[]) => putRecord(orch(), BRANCH, events)
+    const running = () => [request(1), assign(1, "r1", "ctx_1")]
+    // 앞 worker 의 띄우기 기록과 보낼 지시서
+    function verifier(text = verifySpec(`target: ${BRANCH}`)): string {
+      const spec = join(tmp, "verify.md")
+      writeFileSync(spec, text)
+      const dir = join(orch(), "state", "launched-workers")
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, "ctx_1.json"), JSON.stringify({ dispatch: "ctx_1", terminal: "term_w", worktree: "/w/feat", branch: "verify/x", run: "run_x", spec }))
+      return spec
+    }
+    const record = (dispatch: string) => JSON.parse(readFileSync(join(orch(), "state", "launched-workers", `${dispatch}.json`), "utf8"))
+
+    test("검증 지시서를 보내면 보내기 전에 등록하고 새 dispatch 를 담당자로 적는다", async () => {
+      follow()
+      const r = await send("--spec", verifier())
+      assert.equal(r.code, 0, both(r))
+      const events = recordEvents(orch(), BRANCH)
+      const got = verificationState(events, null)
+      assert.deepEqual([got.status, got.assignee?.kind === "worker" && got.assignee.dispatch], ["running", "ctx_new"])
+      assert.equal(record("ctx_new").verification, events[0].type === "request" && events[0].key)
+    })
+
+    test("브랜치를 적지 않은 검증 지시서로 보내도 기록에 브랜치가 남아 새 worker 가 구현 worker 로 거절되지 않는다", async () => {
+      follow()
+      const r = await send("--spec", verifier(verifySpec(`target: ${BRANCH}`).replace(/^branch:.*\n/m, "")))
+      assert.equal(r.code, 0, both(r))
+      assert.equal(record("ctx_new").branch, "verify/x")
+    })
+
+    test("등록하지 못하면 후속 지시를 보내지 않는다", async () => {
+      follow()
+      const spec = verifier()
+      put()
+      writeFileSync(recordFile(orch(), BRANCH), "{")
+      const r = await send("--spec", spec)
+      assert.equal(r.code, 1, both(r))
+      assert.match(r.stderr, /등록하지 못해 보내지 않았다.*깨졌다/)
+      assert.deepEqual([lines("orca orchestration send"), lines("launch")], [[], []])
+    })
+
+    test("새 dispatch 없이 전달되면 원래 dispatch 가 새 검증의 담당자가 되고 끝난 dispatch 라는 표시가 붙는다", async () => {
+      follow("delivered", { receipt: { delivery: "delivered", message: { id: "msg_live" } } })
+      const r = await send("--spec", verifier())
+      assert.equal(r.code, 0, both(r))
+      const last = recordEvents(orch(), BRANCH).at(-1)
+      assert.deepEqual(last?.type === "assign" && [last.assignee, last.ended], [{ kind: "worker", dispatch: "ctx_1", terminal: "term_w" }, true])
+    })
+
+    test("전송이 거절돼 다시 띄우러 가면 대기로 남아 다음 띄우기가 이어받는다", async () => {
+      state({ dispatches: worker("completed"), terminals: [{ handle: "term_w" }] })
+      const r = await send("--spec", verifier())
+      assert.equal(r.code, 0, both(r))
+      assert.equal(lines("launch").length, 1)
+      assert.equal(verificationState(recordEvents(orch(), BRANCH), null).status, "waiting")
+    })
+
+    test("구현 후속 지시서에 독립 검증 칸이 있으면 그 브랜치에 등록한다", async () => {
+      follow()
+      const r = await send("--spec", verifier(workSpec(BRANCH, "권한을 바꾼다")))
+      assert.equal(r.code, 0, both(r))
+      const events = recordEvents(orch(), BRANCH)
+      assert.deepEqual([verificationState(events, null).status, events[0].type === "request" && events[0].source], ["waiting", "spec"])
+      assert.equal(record("ctx_new").verification, undefined)
+    })
+
+    test("검증 지시서가 아닌 후속 지시서로 새 dispatch 가 생기면 진행 중인 검증의 담당자만 바뀐다", async () => {
+      follow()
+      verifier()
+      put(...running())
+      assert.equal((await send("--spec", join(tmp, "next.md"))).code, 0)
+      assert.deepEqual([state1().round, holder()], ["r1", "ctx_new"])
+    })
+
+    // 끝난 dispatch 의 터미널이 일하는 중일 때만 짧은 메시지가 후속 Task 로 간다
+    const working = () => follow("follow_up", { terminals: [{ handle: "term_w" }], screen: ["✻ Cooking… (12s · esc to interrupt)"] })
+
+    test("짧은 메시지로 새 dispatch 가 생기면 진행 중인 검증을 이어 맡고, 그 터미널의 기록도 남는다", async () => {
+      working()
+      verifier()
+      put(...running())
+      const r = await send("--body", "이어서 확인해 주세요")
+      assert.equal(r.code, 0, both(r))
+      assert.deepEqual([state1().round, holder()], ["r1", "ctx_new"])
+      assert.deepEqual([record("ctx_new").terminal, record("ctx_new").verification], ["term_w", "ctx_1"])
+    })
+
+    test("짧은 메시지는 끝난 검증을 바꾸지 않고 기록도 만들지 않는다", async () => {
+      for (const end of [pass(1, COMMIT), stopped(1, "r1", "ctx_1")]) {
+        working()
+        verifier()
+        put(...running(), end)
+        assert.equal((await send("--body", "고맙습니다")).code, 0)
+        assert.equal(recordEvents(orch(), BRANCH).length, 3, end.type)
+        assert.equal(existsSync(join(orch(), "state", "launched-workers", "ctx_new.json")), false)
+      }
+    })
+
+    test("중단된 검증에 검증 지시서를 보내면 새 검증이 열린다", async () => {
+      follow()
+      const spec = verifier()
+      put(request(null), assign(null, "r1", "ctx_1"), stopped(null, "r1", "ctx_1"))
+      assert.equal((await send("--spec", spec)).code, 0)
+      const got = verificationState(recordEvents(orch(), BRANCH), null)
+      assert.equal(got.status, "running")
+      assert.notEqual(got.round, "r1")
+    })
   })
 
   test("연결 오류로 전달 여부를 모르면 복구 작업을 만들지 않는다", async () => {

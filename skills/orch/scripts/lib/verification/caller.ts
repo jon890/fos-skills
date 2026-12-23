@@ -116,6 +116,11 @@ export async function readCaller(repo: string, branch: string): Promise<CallerRe
   }
 }
 
+// 이 터미널이나 워크트리가 branch 의 구현에 쓰였는가. 검증 worker 를 그 자리에 띄우기 전에 본다. 알 수 없으면 던진다
+export function usedForImplementation(repo: string, branch: string, place: { terminal: string | null; worktree: string }): boolean {
+  return implemented(repo, branch, launches(repo), [{ dispatch: "", run: null, ...place }], null)
+}
+
 // `--assign` 의 dispatch 를 담당자로 바꾼다. 띄우기 기록이 없거나 같은 브랜치의 구현에 쓰인 세션이면 error 다
 export function readAssignee(repo: string, branch: string, dispatch: string): { ok: true; assignee: Assignee } | { ok: false; error: string } {
   try {

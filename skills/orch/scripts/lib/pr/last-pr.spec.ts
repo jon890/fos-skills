@@ -107,10 +107,10 @@ test("지시서 폴더가 없거나 목록을 읽은 뒤 파일이 사라지면 
   const dir = mkdtempSync(join(tmpdir(), "last-pr-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const missing = join(dir, "missing")
-  assert.deepEqual(readSpecFiles(missing), { files: [], unreadable: [] })
+  assert.deepEqual(readSpecFiles(missing), { files: [], unreadable: [], unread: [] })
   const spec = join(dir, "spec-next.md")
   symlinkSync(missing, spec)
-  assert.deepEqual(readSpecFiles(dir), { files: [], unreadable: [] })
+  assert.deepEqual(readSpecFiles(dir), { files: [], unreadable: [], unread: [] })
 })
 
 test("YAML 지시서를 읽지 못하면 마지막 PR인지 모른다고 보고한다", (t) => {

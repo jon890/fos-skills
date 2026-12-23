@@ -115,15 +115,23 @@ function specReadFailure(path: string, error: unknown): string {
   return `${path}: ${message}`
 }
 
-export function readSpecFiles(dir: string): { files: { path: string; text: string }[]; unreadable: string[] } {
+// unread 는 unreadable 가운데 무엇이 적혔는지 모르는 것이다. 형식 오류와, 폴더가 아닌 경로(지시서가 있을 수 없다)는 넣지 않는다
+export function readSpecFiles(dir: string): { files: { path: string; text: string }[]; unreadable: string[]; unread: string[] } {
   const files: { path: string; text: string }[] = []
   const unreadable: string[] = []
+  const unread: string[] = []
+  const failed = (path: string, error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return
+    const failure = specReadFailure(path, error)
+    unreadable.push(failure)
+    if ((error as NodeJS.ErrnoException).code !== "ENOTDIR") unread.push(failure)
+  }
   let names: string[]
   try {
     names = readdirSync(dir)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") unreadable.push(specReadFailure(dir, error))
-    return { files, unreadable }
+    failed(dir, error)
+    return { files, unreadable, unread }
   }
   for (const name of names.filter((n) => n.startsWith("spec-") && n.endsWith(".md")).sort()) {
     const path = join(dir, name)
@@ -134,10 +142,10 @@ export function readSpecFiles(dir: string): { files: { path: string; text: strin
       if (spec.format === "invalid") unreadable.push(...specDiagnostics(spec, path))
       else files.push({ path, text })
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") unreadable.push(specReadFailure(path, error))
+      failed(path, error)
     }
   }
-  return { files, unreadable }
+  return { files, unreadable, unread }
 }
 
 export function specFiles(dir: string): { path: string; text: string }[] {
