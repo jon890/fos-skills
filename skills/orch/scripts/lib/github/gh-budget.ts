@@ -3,8 +3,9 @@
 
 import { alive } from "../process.ts"
 import { createHash, randomUUID } from "node:crypto"
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { orchDir } from "../paths.ts"
 import type { RunResult } from "../proc.ts"
 import { runDeadlineLeft } from "../proc.ts"
@@ -12,6 +13,7 @@ import { isObject } from "../../core/json.ts"
 import { ghCaller } from "./gh-caller.ts"
 import { activeMark, exemptFromMark, headerResetAt, headerResource, machineGhDir, markUntil, rateLimitedLine, rateLimitedResult, rateLimitOutput, readMarks, recordMark } from "./gh-rate-limit.ts"
 import type { RateLimitedResult } from "./gh-rate-limit.ts"
+import { readScopes, writeScopes } from "./gh-scope.ts"
 
 function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex")
@@ -100,8 +102,9 @@ export function queuePollSeconds(attempt: number, min = 60, max = 300, expectedL
   return Math.min(backoff, Math.max(min, expectedLeft))
 }
 
-// fetched 는 응답을 받으려고 gh 를 실행하기 시작한 시각(ms)이다
-type Entry = { expires: number; fetched?: number; generation: string; result: RunResult }
+// fetched 는 응답을 받으려고 gh 를 실행하기 시작한 시각(ms)이다. scopes 는 이 조회가 기대는 범위의 표시다(gh-scope.ts)
+type Scopes = Record<string, string>
+type Entry = { expires: number; fetched?: number; generation: string; scopes?: Scopes; result: RunResult }
 const roots = new Map<string, string>()
 
 // 저장소의 gh 상태 폴더(orch 작업 폴더의 state/gh). 캐시와 기록을 둔다
@@ -125,13 +128,58 @@ function generation(root: string): string {
 
 function invalidate(root: string): void {
   try {
-    const temporary = join(root, `generation.${randomUUID()}.tmp`)
-    writeFileSync(temporary, randomUUID(), { mode: 0o600 })
-    renameSync(temporary, join(root, "generation"))
+    writeFileAtomic(join(root, "generation"), randomUUID(), { mode: 0o600 })
   } catch {
     /* 캐시 폴더를 쓸 수 없어도 호출 결과를 유지한다. */
   }
 }
+
+const scopeFile = (root: string, name: string) => join(root, "cache", `scope-${name}`)
+
+// 범위마다 지금 표시. 좁은 쓰기가 없었으면 빈 글이다
+function scopeStamps(root: string, names: readonly string[]): Scopes {
+  return Object.fromEntries(
+    names.map((name) => {
+      try {
+        return [name, readFileSync(scopeFile(root, name), "utf8")]
+      } catch {
+        return [name, ""]
+      }
+    }),
+  )
+}
+
+// 쓰기가 바꾸는 범위의 표시를 바꾼다. 하나라도 못 바꾸면 모두 비운다
+function invalidateScopes(root: string, names: readonly string[]): void {
+  try {
+    for (const name of names) writeFileAtomic(scopeFile(root, name), randomUUID(), { mode: 0o600 })
+  } catch {
+    invalidate(root)
+  }
+  removeStaleEntries(root)
+}
+
+// 표시가 달라져 쓸 수 없게 된 캐시 파일을 지운다. 표시를 모르는 옛 버전이 읽지 않게 하려는 것이다.
+// scopes 가 없는 파일은 옛 버전이 적은 것이라 무엇의 응답인지 알 수 없어 함께 지운다
+function removeStaleEntries(root: string): void {
+  const dir = join(root, "cache")
+  try {
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith(".json")) continue
+      try {
+        const { scopes }: Partial<Entry> = JSON.parse(readFileSync(join(dir, name), "utf8"))
+        if (scopes && sameStamps(scopes, scopeStamps(root, Object.keys(scopes)))) continue
+      } catch {
+        /* 깨진 파일도 지운다. */
+      }
+      rmSync(join(dir, name), { force: true })
+    }
+  } catch {
+    /* 캐시 폴더를 읽을 수 없으면 남긴다. 이 버전은 표시로 알아본다. */
+  }
+}
+
+const sameStamps = (entry: Scopes | undefined, now: Scopes) => Object.entries(now).every(([name, stamp]) => (entry?.[name] ?? "") === stamp)
 
 export type BudgetOptions = {
   lockWaitMs?: number
@@ -148,10 +196,11 @@ export type BudgetOptions = {
   limit?: { account: string; host: string; resource: string; resetLookup?: (resource: string) => number | undefined }
 }
 
-// 캐시 파일 한 개를 응답으로 쓸 수 있는가. 세대가 같고 만료 전이며, freshSince 를 주면 그 시각 뒤에 실행을 시작한 응답이어야 한다.
+// 캐시 파일 한 개를 응답으로 쓸 수 있는가. 세대와 범위 표시(scopes)가 같고 만료 전이며, freshSince 를 주면 그 시각 뒤에 실행을 시작한 응답이어야 한다.
 // fetched 가 없는 옛 파일은 freshSince 를 채우지 못한다
-export function entryUsable(entry: Partial<Entry>, epoch: string, now: number, freshSince?: number): boolean {
+export function entryUsable(entry: Partial<Entry>, epoch: string, now: number, freshSince?: number, scopes: Scopes = {}): boolean {
   if (entry.generation !== epoch || typeof entry.expires !== "number" || entry.expires <= now) return false
+  if (!sameStamps(entry.scopes, scopes)) return false
   if (!entry.result || typeof entry.result.stdout !== "string" || typeof entry.result.code !== "number") return false
   return freshSince === undefined || (typeof entry.fetched === "number" && entry.fetched >= freshSince)
 }
@@ -182,6 +231,8 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   const limit = options.limit && process.env.ORCH_GH_CACHE !== "0" && !exemptFromMark(args) ? options.limit : undefined
   let limited = false
   const writable = !readOnly(args)
+  // 쓰기가 바꾸는 범위. null 이면 저장소 캐시를 모두 비운다
+  const touched = writable ? writeScopes(args) : null
   const configuredTtl = process.env.ORCH_GH_CACHE_TTL_SECONDS
   const disabled = options.passthrough || process.env.ORCH_GH_CACHE === "0" || (configuredTtl !== undefined && Number(configuredTtl) === 0)
   const ttl = disabled || writable ? 0 : options.cacheKey && options.ttlSeconds ? 60 : readTtl(args)
@@ -193,6 +244,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   let hit = false
   let result: RateLimitedResult
   let epoch = ""
+  let scopes: Scopes = {}
   try {
     mkdirSync(join(root, "cache"), { recursive: true, mode: 0o700 })
     const deadline = Date.now() + Math.min(options.lockWaitMs ?? 65_000, runDeadlineLeft() ?? Infinity)
@@ -221,10 +273,11 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
   }
   try {
     epoch = generation(root)
+    if (ttl > 0) scopes = scopeStamps(root, readScopes(args))
     if (locked && ttl > 0 && !options.refresh) {
       try {
         const entry: Entry = JSON.parse(readFileSync(file, "utf8"))
-        if (entryUsable(entry, epoch, Date.now(), options.freshSince)) {
+        if (entryUsable(entry, epoch, Date.now(), options.freshSince, scopes)) {
           hit = true
           return (result = entry.result)
         }
@@ -238,8 +291,9 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       limited = true
       return (result = rateLimitedResult(mark))
     }
-    // 쓰기 실패도 서버에서 반영됐을 수 있다. 저장소 전체를 비워 PR 목록과 run 조회도 무효화한다.
-    if (writable) {
+    // 쓰기 실패도 서버에서 반영됐을 수 있어 실행하기 전에 비운다. 무엇을 바꾸는지 모르면 저장소 전체를 비운다.
+    if (touched) invalidateScopes(root, touched)
+    else if (writable) {
       invalidate(root)
       try {
         rmSync(join(root, "cache"), { recursive: true, force: true })
@@ -255,9 +309,9 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       try {
         const seconds = options.ttlSeconds?.(result) ?? readTtl(args, result, options.prHistory)
         if (seconds <= 0) return result
-        const temporary = `${file}.${randomUUID()}.tmp`
-        writeFileSync(temporary, JSON.stringify({ expires: Date.now() + seconds * 1000, fetched, generation: epoch, result }), { mode: 0o600 })
-        renameSync(temporary, file)
+        // 읽는 동안 이 조회가 기대는 범위가 바뀌었으면 옛 응답일 수 있어 남기지 않는다
+        if (!sameStamps(scopes, scopeStamps(root, Object.keys(scopes)))) return result
+        writeFileAtomic(file, JSON.stringify({ expires: Date.now() + seconds * 1000, fetched, generation: epoch, scopes, result }), { mode: 0o600 })
       } catch {
         /* 캐시 저장 실패는 호출 성공을 바꾸지 않는다. */
       }
@@ -265,7 +319,10 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
     return result
   } finally {
     // 쓰기가 끝나기 전에 시작한 읽기도 다음 호출에서 다시 조회하게 한다.
-    if (!hit && !limited && writable) invalidate(root)
+    if (!hit && !limited && writable) {
+      if (touched) invalidateScopes(root, touched)
+      else invalidate(root)
+    }
     if (locked) {
       try {
         rmSync(lock, { recursive: true, force: true })
