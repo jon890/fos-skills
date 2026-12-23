@@ -1,6 +1,7 @@
 # ADR-049: 지식 전송 상태를 묶음별로 저장한다
 
 - **status**: `accepted`
+- **영역**: `knowledge`
 - **decision-type**: `architecture`
 - **areas**: `data`
 - **현재 규칙의 원본**: [같은 날의 추가 지식 묶음 설계](../features/knowledge/knowledge-bundle-twice/design.md#인터페이스와-데이터).

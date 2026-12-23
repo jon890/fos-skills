@@ -1,6 +1,7 @@
 # ADR-050: 배정 결과는 머신 스냅샷에 둔다
 
 - **status**: `accepted`
+- **영역**: `routing`
 - **decision-type**: `architecture`
 - **areas**: `data, operations`
 - **현재 규칙의 원본**: [적응 배정 기술 설계](../features/routing/adaptive-routing/design.md#하루-스냅샷), [모델 표](../../skills/orch/references/agent-selection.md), [하루 한 번 모델 감지](../../skills/orch/scripts/loop/model-watch.ts).

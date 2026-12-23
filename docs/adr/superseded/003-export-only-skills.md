@@ -1,6 +1,7 @@
 # ADR-003: 내보내기 전용 원본을 플러그인 스킬 목록에서 제외한다
 
 - **status**: `superseded`
+- **영역**: `repo`
 - **대체된 부분**: [ADR-034](../034-export-only-skills-registered.md). 두 원본을 스킬 목록에서 제외하는 결정 전체를 바꾼다.
 - **결정**: `content-preview` 와 `korean-check` 를 `.claude-plugin/plugin.json` 의 `skills` 배열에서 제외한다.
   두 디렉터리와 `scripts/export-to-team.sh` 의 내보내기 목록은 그대로 둔다.

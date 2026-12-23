@@ -1,6 +1,7 @@
 # ADR-024: 결정 기록은 종류를 나누고 현재 규칙의 원본을 연결한다
 
 - **status**: `accepted`
+- **영역**: `repo`
 - **decision-type**: `engineering-process`
 - **areas**: `documentation, quality`
 - **현재 규칙의 원본**: [ADR 작성 규칙](../../skills/technical-design/references/adr-rules.md), [문서 소유권](../../skills/spec/references/document-ownership.md#결정-기록의-단계별-책임)

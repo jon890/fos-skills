@@ -1,6 +1,7 @@
 # ADR-013: 상주 루프는 멈춘 worker 를 `worker-stalled` 이벤트로 알린다
 
 - **status**: `accepted`
+- **영역**: `orch`
 - **결정**: 상주 루프는 틱마다 등록된 Run 이 띄운 살아 있는 dispatch 의 화면을 `lib/screen.ts` 로 판정한다.
   같은 멈춤이 `pipeline.stall_ticks` 의 틱 수만큼 이어지면 그 Run 으로 `worker-stalled` 를 낸다. 기본은 `error` 2틱이고 `idle` 은 끈다.
   루프는 worker 에게 입력하지 않는다. 다시 시도시킬지와 횟수 상한은 저장소의 `.orch/hooks/worker-stalled.ts` 가 정한다([ADR-009](009-orch-event-handlers.md)).

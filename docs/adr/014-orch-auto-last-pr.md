@@ -1,6 +1,7 @@
 # ADR-014: 업무의 마지막 PR 은 마무리가 머지와 배포 뒤에 판정한다
 
 - **status**: `accepted`
+- **영역**: `merge`
 - **결정**: `merge-with-finish.ts` 의 PR 표시가 없으면 `finish-pr.ts` 가 배포를 확인한 뒤 업무의 마지막 PR 인지 판정한다.
   조건은 셋이다. PR 제목에서 `finish.task_pattern` 으로 업무 번호를 뽑았고, 같은 업무 번호의 다른 열린 PR 이 없고, `finish.specs_dir` 에 같은 업무를 가리키는 다른 지시서가 없다.
   지시서가 업무를 가리키는지는 `finish.spec_task_pattern` 을 줄마다 맞춰 본다. 이 PR 의 브랜치를 둔 지시서와 브랜치가 모두 머지된 지시서는 세지 않는다.

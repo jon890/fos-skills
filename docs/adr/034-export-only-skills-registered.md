@@ -1,6 +1,7 @@
 # ADR-034: 내보내기 원본 폴더의 두 스킬도 플러그인 스킬 목록에 등록한다
 
 - **status**: `accepted`
+- **영역**: `repo`
 - **decision-type**: `architecture`
 - **areas**: `plugin`
 - **결정**: `export-only-skills/content-preview` 와 `export-only-skills/korean-check` 를 `.claude-plugin/plugin.json` 과 `.codex-plugin/plugin.json` 의 `skills` 배열에 등록한다. 폴더는 옮기지 않는다. 제외 목록 `scripts/export-only-skills.json` 과 그 목록을 읽던 테스트 분기는 없앤다. 팀 저장소 내보내기(`scripts/export-to-team.ts`)는 이 목록을 읽지 않아 그대로 동작한다.

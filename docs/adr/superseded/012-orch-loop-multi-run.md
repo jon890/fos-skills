@@ -1,6 +1,7 @@
 # ADR-012: 상주 루프는 저장소마다 하나로 두고 여러 Run 을 맡는다
 
 - **status**: `superseded`
+- **영역**: `orch`
 - **결정**: 상주 루프(`orch-loop.ts`)는 저장소마다 하나만 돈다. 세션은 `--start --run <자기 Run>` 으로 자기 Run 을 그 루프에 등록하고 `--stop --run <자기 Run>` 으로 뺀다.
   틱은 등록된 Run 마다 질문 확인, 정리, `tick` 이벤트를 그 Run 범위로 돌린다. 열린 PR 조회, 보드 동기화, CI 감시, 충돌 처리, 원격 브랜치 정리는 저장소 공유 일이라 틱마다 한 번 돈다.
   알림 파일과 커서는 Run 마다 나뉘고, `wait-important --run <Run> --loop-repo` 는 자기 Run 의 알림에만 깨어난다.

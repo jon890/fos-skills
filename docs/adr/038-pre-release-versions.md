@@ -1,6 +1,7 @@
 # ADR-038: 외부 공개 전 플러그인과 스킬의 버전을 0.x로 관리한다
 
 - **status**: `accepted`
+- **영역**: `repo`
 - **decision-type**: `engineering-process`
 - **현재 규칙의 원본**: [버전과 변경 이력](../contributing.md#버전과-변경-이력), [설치본 갱신](../features/repo/plugin-install/flow.md#갱신)
 - **결정**: 플러그인은 `0.21.0`에서 시작한다. 스킬은 `X.Y.Z`에서 `0.(X+1).0`으로 옮기고 이전 버전 절을 보존한다. 새 기능과 호환성 변경은 minor, 나머지는 patch로 올리며 첫 `1.0.0`은 외부 공개 때 사람이 정한다. 사용자 결정 2026-11-26.

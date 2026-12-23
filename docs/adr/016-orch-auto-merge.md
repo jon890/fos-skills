@@ -1,6 +1,7 @@
 # ADR-016: 상주 루프가 머지할 수 있는 PR 을 스스로 머지 큐에 건다
 
 - **status**: `accepted`
+- **영역**: `merge`
 - **결정**: `queue.auto_merge` 가 true 인 저장소에서 상주 루프가 틱마다 머지할 수 있는 PR 을 골라 `merge-with-finish.ts` 를 건다.
   대상은 루프에 등록된 Run 의 지시서(`브랜치:` 줄)로 만든 내 열린 PR 이다. draft 가 아니고, 이번 틱의 CI 판정이 같은 HEAD 에서 passed 이고,
   미해결 리뷰 스레드가 없고, 자동 리뷰의 마지막 판정이 통과인 PR 만 건다. 머지 보류는 [Draft 상태로 판단한다](../features/merge/merge-hold-draft/spec.md).

@@ -1,6 +1,7 @@
 # ADR-027: 코디네이터 깨우기는 Orca 메시지를 쓴다
 
 - **status**: `accepted`
+- **영역**: `orch`
 - **decision-type**: `architecture`
 - **결정**: worker 질문·보고와 루프 알림은 Orca 메시지로 코디네이터를 깨운다. 자체 대기, 알림 파일, 터미널 직접 입력을 없앤다.
 - **현재 원본**: [기능 스펙](../features/orch/orch-lib-layers/spec.md), [기술 설계](../features/orch/orch-lib-layers/design.md), [orch 스킬](../../skills/orch/SKILL.md)의 5단계.

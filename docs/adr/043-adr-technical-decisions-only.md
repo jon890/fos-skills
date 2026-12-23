@@ -1,6 +1,7 @@
 # ADR-043: 새 ADR 은 기술 결정만 담는다
 
 - **status**: `accepted`
+- **영역**: `repo`
 - **decision-type**: `engineering-process`
 - **areas**: `documentation`
 - **현재 규칙의 원본**: [ADR 작성 규칙](../../skills/technical-design/references/adr-rules.md#결정-종류와-관심-영역), [문서 소유권](../../skills/spec/references/document-ownership.md#adr-과-도메인-문서)

@@ -1,6 +1,7 @@
 # ADR-030: 플러그인 루트의 package.json 으로 npm 의존을 두고 설치는 Claude Code 에 맡긴다
 
 - **status**: `accepted`
+- **영역**: `repo`
 - **decision-type**: `architecture`
 - **areas**: `operations, quality`
 - **현재 규칙의 원본**: [저장소 실행 규칙](../code-architecture.md#저장소-실행-규칙)의 「의존」 행, 루트 `package.json`, `package-lock.json`, `scripts/runtime-policy.ts`

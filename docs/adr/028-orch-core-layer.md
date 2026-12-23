@@ -1,6 +1,7 @@
 # ADR-028: 값 판정과 외부 실행을 폴더로 나눈다
 
 - **status**: `accepted`
+- **영역**: `orch`
 - **decision-type**: `architecture`
 - **현재 규칙의 원본**: [기술 설계의 두 층 경계](../features/orch/orch-lib-layers/design.md#두-층-경계pr4), [core 경계 검사](../../skills/orch/tests/core-boundary.spec.ts), [코드 배치](../code-architecture.md#배치).
 - **결정**: 입력 값으로 결과를 정하는 코드는 `skills/orch/scripts/core/` 가 소유하고, 파일·프로세스·외부 명령을 읽고 쓰는 코드는 `lib/` 와 명령 파일이 맡는다. 의존은 실행 코드에서 core 로만 향한다. 기존 lib import 경로는 재수출이나 얇은 호출 함수로 유지한다.

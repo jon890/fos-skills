@@ -1,6 +1,7 @@
 # ADR-045: 설정 키는 zod 없는 키 정의 표 하나를 원본으로 두고 명령은 타입 구역으로 읽는다
 
 - **status**: `accepted`
+- **영역**: `orch`
 - **decision-type**: `architecture`
 - **areas**: `operations, quality`
 - **현재 규칙의 원본**: [설정 타입 구역 기술 설계](../features/orch/config-zone/design.md#인터페이스와-데이터), 구현 뒤에는 `skills/orch/scripts/core/config-keys.ts` 와 `core/config-zone.ts` 의 파일 맨 위 설명.

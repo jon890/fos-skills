@@ -1,6 +1,7 @@
 # ADR-040: orch 와 work-board 의 스크립트는 빌드 없이 타입 제거로 실행하는 TypeScript 로 둔다
 
 - **status**: `accepted`
+- **영역**: `orch`
 - **decision-type**: `architecture`
 - **areas**: `operations`
 - **현재 규칙의 원본**: [저장소 실행 규칙](../code-architecture.md#저장소-실행-규칙), [`../code-architecture.md`](../code-architecture.md) 의 "orch 코어와 핸들러" 절, 루트 `package.json`

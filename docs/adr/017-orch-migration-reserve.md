@@ -1,6 +1,7 @@
 # ADR-017: 마이그레이션 번호는 worker 가 만들기 전에 잠금을 걸고 예약한다
 
 - **status**: `accepted`
+- **영역**: `merge`
 - **결정**: worker 가 Flyway 마이그레이션 파일을 만들기 전에 `orch/scripts/reserve-migration.ts` 로 다음 번호를 예약한다.
   번호는 base 의 최고 번호, 열린 PR 이 더한 번호, 남은 예약(같은 브랜치의 다른 설명 예약 포함) 번호 가운데 가장 큰 것의 첫 자리를 올린 값이다.
   첫 자리가 14자리 UTC 시각(YYYYMMDDHHMMSS)이면 1초 뒤의 시각이고, 초, 분, 시, 날, 달을 넘긴다. 그 밖에는 1 을 더한 정수다.

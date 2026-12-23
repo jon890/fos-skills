@@ -1,6 +1,7 @@
 # ADR-025: 저장소의 스크립트와 테스트를 TypeScript(Node 24) 하나로 둔다
 
 - **status**: `accepted`
+- **영역**: `repo`
 - **decision-type**: `architecture`
 - **areas**: `quality, operations`
 - **현재 규칙의 원본**: [저장소 실행 규칙](../code-architecture.md#저장소-실행-규칙), [`scripts/repo-checks/runtime-policy.json`](../../scripts/repo-checks/runtime-policy.json), 이행 순서는 [node-runtime 스펙](../features/repo/node-runtime/spec.md)

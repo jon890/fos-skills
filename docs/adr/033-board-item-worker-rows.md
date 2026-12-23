@@ -1,6 +1,7 @@
 # ADR-033: 보드 항목 하나가 여러 worker 와 PR 을 worker 줄 목록으로 담는다
 
 - **status**: `accepted`
+- **영역**: `board`
 - **decision-type**: `architecture`
 - **areas**: `data`
 - **현재 규칙의 원본**: [보드 항목 하위 worker 기술 설계의 「인터페이스와 데이터」](../features/board/board-item-workers/design.md#인터페이스와-데이터), [스펙 DECISION2·DECISION8·DECISION22](../features/board/board-item-workers/spec.md#결정), `extensions/work-board/bin/board.ts` 머리 주석, `skills/orch/scripts/core/milestones.ts` 머리 주석.

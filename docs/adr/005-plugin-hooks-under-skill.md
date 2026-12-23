@@ -1,6 +1,7 @@
 # ADR-005: 플러그인 훅 정의는 그 훅을 소유한 스킬 아래에 두고 매니페스트로 가리킨다
 
 - **status**: `accepted`
+- **영역**: `repo`
 - **결정**: 플러그인에 넣는 Claude Code 훅의 정의 파일은 그 훅이 지키는 절차를 가진 스킬 아래(`<스킬>/hooks/hooks.json`)에 둔다.
   `.claude-plugin/plugin.json` 의 `hooks` 필드가 그 파일을 가리킨다. 첫 훅은 orch 의 `check --wait` 백그라운드 실행 차단이다.
 - **맥락**: Claude Code 는 플러그인 루트의 `hooks/hooks.json` 을 기본 훅 정의로 읽는다.
