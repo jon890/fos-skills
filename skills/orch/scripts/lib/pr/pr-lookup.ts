@@ -20,7 +20,7 @@ import { isObject } from "../../core/json.ts"
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { apiTarget } from "../github/gh.ts"
-import { PR_STATES, validPrs } from "../github/pr-queries.ts"
+import { parseNumbers, PR_STATES, validPrs } from "../github/pr-queries.ts"
 import { ensure, pathOf } from "../paths.ts"
 
 export type Pr = Record<string, unknown> & { number: number; state: string }
@@ -29,6 +29,16 @@ export type Listed = { ok: boolean; prs: Pr[] }
 export const BATCH = 40
 export const OPEN_LIMIT = 1000
 const MERGED_FILE = "merged-prs.json"
+
+// 없는 PR 번호가 하나 섞이면 gh 는 나머지 PR 의 상태를 출력하고도 실패로 끝난다. 그 출력에서 읽은 PR 만 살린다.
+// 버리면 그 번호가 든 묶음은 다음 실행에서도 통째로 실패한다
+function partialNumbers(stdout: string, numbers: readonly number[]): ReturnType<typeof parseNumbers> {
+  try {
+    return parseNumbers(JSON.parse(stdout), numbers)
+  } catch {
+    return new Map()
+  }
+}
 
 export class PrLookup {
   private readonly heads = new Map<string, Listed>()
@@ -111,7 +121,7 @@ export class PrLookup {
     for (let at = 0; target && at < todo.length; at += BATCH) {
       const chunk = todo.slice(at, at + BATCH)
       const done = github().pulls.byNumbers({ host: target.host, slug: `${target.owner}/${target.name}` }, chunk, includeHead, { cwd: this.repo })
-      if (done.ok) for (const [n, node] of done.value) save(n, node)
+      for (const [n, node] of done.ok ? done.value : partialNumbers(done.failure.stdout, chunk)) save(n, node)
     }
     for (const n of oneByOne ? todo : []) {
       if (found.has(n)) continue
