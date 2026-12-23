@@ -129,6 +129,16 @@ test("닫히지 않은 코드 블록이 있으면 그 뒤의 저장소 글을 �
   }
 })
 
+test("잘못 닫은 코드 블록이 뒤 블록의 닫는 줄까지 이어져도 저장소 글을 지우지 않고 막는다", () => {
+  for (const close of ["  ``` 끝", "  ```bash"]) {
+    const mine = ["- 우리 규칙 하나", "## 우리 절", "우리 문단", "```bash", "npm run ours", "```", "끝 문단"]
+    const plan = world(["- 낡은 규칙 <!-- orch-rule: status-only -->", "  ```bash", "  npm test", close, ...mine, ""].join("\n")).plan()
+    assert.deepEqual(plan.remove, [], close)
+    for (const line of mine) assert.ok(texts(plan.keep).includes(line), line)
+    assert.match(plan.blocked.join("\n"), /^5줄: 앞 항목의 코드 블록 안에 들여쓰지 않은 줄/m)
+  }
+})
+
 const COPY = [
   "## 공통 규칙 (모든 worker)",
   "",
