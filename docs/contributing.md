@@ -65,7 +65,7 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
 - 폴더를 훑는 구조 검사도 관련 경로가 바뀌면 골라요. 새로 만든 파일과 지운 파일에도 같은 규칙을 적용해요.
   스킬의 TypeScript 스크립트, orch 코어와 루프, 스킬 Markdown 에 걸리는 검사는 `scripts/test-runner/test-select.ts` 의 `STRUCTURAL_CHECKS` 표에서 확인해요.
 - 실행 설정(`package.json`, `package-lock.json`, `tsconfig*.json`, 실행기와 고르기 모듈)을 바꿨으면 전체를 돌아요. 목록은 `scripts/test-runner/test-select.ts` 의 `RUNTIME_FILES` 가 가져요.
-- `.claude-plugin/` 아래나 `SKILL.md`, hooks 모듈(`hooks.json` 의 `modules`)이 거슬러 불러오는 파일을 바꿨으면 `claude plugin test .` 도 같은 결과 폴더에서 돌아요. hooks 모듈에서 못 읽는 `node:` 모듈을 불러오면 플러그인 테스트에서만 드러나요.
+- `.claude-plugin/` 아래나 `SKILL.md`, `*.test.ts`, hooks 모듈(`hooks.json` 의 `modules`)이 거슬러 불러오는 파일을 바꿨으면 `claude plugin test .` 도 같은 결과 폴더에서 돌아요. hooks 모듈에서 못 읽는 `node:` 모듈을 불러오면 플러그인 테스트에서만 드러나요.
 - 고른 테스트가 60개를 넘거나 1분 평균 부하가 사용 가능한 CPU 수 이상이면 대기열을 건너뛰고 직접 관련 테스트를 한 파일씩 돌리면서 타입 검사도 해요. 나머지 검사는 CI 에 맡겨요.
 - 전체를 돌거나, 플러그인 테스트를 돌거나, 실행할 파일이 20개 이상이면 스스로 `orch slot heavy` 대기열을 거쳐요. 밖에서 감싸지 않아도 돼요.
 - 플러그인 테스트가 들었거나 `--local` 을 주면 대기열이 원격 인스턴스로 보내지 않고 이 맥에서 돌아요. 원격에는 `claude` 가 없을 수 있고, 시간이나 캐시를 재는 검증은 이 맥에서 해야 하기 때문이에요.
@@ -118,6 +118,22 @@ orch 테스트는 확인하는 스크립트 바로 옆에 `<이름>.spec.ts` 로
 - 스크립트 폴더에는 운영 코드와 `*.spec.ts` 만 둬요. 도우미와 고정 입력을 두면 묶음 폴더의 `.ts` 를 세는 검사가 운영 스크립트와 구분하지 못해요. 스크립트 폴더를 훑는 코드는 `.spec.ts` 를 빼고 세요.
 - 스크립트 옆 테스트는 타입 검사에서 빠져 있어요(`tsconfig.json` 의 `exclude`).
 
+### orch 의 동작 보존 검사
+
+orch 의 구조만 고칠 때는 바꾼 함수의 테스트와 함께 아래 검사를 돌려요. 저장소 루트에서 실행해요.
+
+```bash
+node scripts/run-tests.ts skills/orch/tests/structure/core-boundary.spec.ts skills/orch/tests/structure/core-dedup.spec.ts skills/orch/scripts/core/core-values.spec.ts
+node skills/orch/tests/fixtures/golden-run.ts
+node skills/orch/tests/fixtures/loop-order-run.ts
+```
+
+- `golden-run.ts` 는 임시 폴더에서 루프 틱, 머지 큐, 정리를 돌리고 출력과 끝난 뒤 상태를 `tests/golden/` 의 기록과 비교해요.
+- `loop-order-run.ts` 는 루프 틱이 Run 마다 번갈아 도는 순서를 `tests/loop-order/` 의 기록과 비교해요.
+- `--record` 는 새 기준을 만들 때만 써요. 구조만 고치는 PR 은 기존 기록과 테스트 기대값을 그대로 둬요.
+
+### CI
+
 CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.ts --shard` 로 맡은 테스트를 돌려요. shard 는 `scripts/test-runner/shard-times.json` 의 파일별 시간으로 고르게 나눠요. 테스트를 옮겨 시간이 크게 바뀌면 `node scripts/test-runner/shard-times.ts` 로 이 파일을 다시 써요. 플러그인 테스트, 타입 검사, Oxlint와 Oxfmt 검사는 `Checks` job 이 shard 와 나란히 돌려요. `Tests` job 은 모든 shard 와 `Checks` 의 결과를 모아요.
 
 각 shard 는 파일별 시간이 든 `summary.txt` 를 `test-times-<shard>` artifact 로 14일 동안 올려요. orch 상주 루프가 설정 `test_times.workflow` 를 가진 저장소에서 이 기록을 모아 느린 테스트를 보드에 올려요. 느린 테스트를 줄이는 일은 [`test-speed`](../skills/test-speed/README.md) 가 맡아요.
@@ -142,7 +158,7 @@ ORCH_SCRIPTS_DIR="$(git rev-parse --show-toplevel)/skills/orch/scripts" orch loo
 
 ## 저장소 구조
 
-폴더마다 어떤 파일을 두는지는 [코드 구조의 「디렉터리 배치」](code-architecture.md#디렉터리-배치)에 있어요.
+폴더마다 어떤 파일을 두는지는 [코드 구조의 "디렉터리 배치"](code-architecture.md#디렉터리-배치)에 있어요.
 
 - 스킬 전용 훅과 스크립트는 그 스킬 안에 둬요. Git 훅과 Claude 실행 훅을 같은 폴더에 모으지 않아요.
 - 스킬 이름과 호출 명령은 유지돼요. 플러그인은 갱신하면 새 배치를 받아요.
@@ -214,7 +230,7 @@ node scripts/team-export/export-to-team.ts --apply
 
 ## 흐름 그림 다시 그리기
 
-루트 README 「흐름」 의 그림은 README 안의 Mermaid 원본 한곳에서 만들어요.
+루트 README "흐름" 의 그림은 README 안의 Mermaid 원본 한곳에서 만들어요.
 [렌더링 설정](diagrams/development-loop.config.json)이 손그림 스타일과 고정 seed 를 정해요.
 
 ```bash
@@ -249,9 +265,9 @@ SVG 를 함께 저장해 GitHub 에서도 같은 손그림 모양으로 볼 수 
 처음 읽는 사람이 무엇을 덜어 주는지, 어떻게 시작하는지, 어떻게 활용하는지를 README 하나로 알 수 있어야 해요.
 이 규칙은 모든 스킬과 mod(work-board 처럼 SKILL.md 가 없는 구성 요소)에 똑같이 적용해요(사용자 결정 2026-11-03).
 
-- **본문은 「~해요」 체로 써요.** 절 제목과 표, 목록 항목은 명사구로 끝내도 돼요.
+- **본문은 "~해요" 체로 써요.** 절 제목과 표, 목록 항목은 명사구로 끝내도 돼요.
 - **처음 쓰는 순서를 먼저 보여요.** 설치, 부르는 말이나 여는 명령, 첫 결과를 번호 순서로 적어요.
-- **활용법은 상황별로 보여요.** 「이럴 때 이걸 누르거나 부르면 이렇게 돼요」 처럼 실제 요청과 결과를 붙여요.
+- **활용법은 상황별로 보여요.** "이럴 때 이걸 누르거나 부르면 이렇게 돼요" 처럼 실제 요청과 결과를 붙여요.
 - **화면이 있는 기능은 스크린샷을 둬요.** 화면이 바뀌는 PR 에서 함께 새로 찍고, 찍은 날을 그림 아래에 적어요.
 - **내부 동작의 세부는 README 에 두지 않아요.** 판정 규칙, 조회 한도, 저장 형식처럼 고치는 사람이 읽을 내용은 그 스킬의 `references/` 문서로 옮기고 README 에서 링크만 걸어요.
 
@@ -261,7 +277,7 @@ SVG 를 함께 저장해 GitHub 에서도 같은 손그림 모양으로 볼 수 
 | --- | --- |
 | 첫 문단 | 이 스킬이 덜어 주는 수고. 제목 바로 밑에 절 제목 없이 둬요 |
 | `## 이럴 때 쓴다` | 쓰는 상황과 스킬을 부르는 말 |
-| `## 처음 써 보기` | 설치부터 첫 결과까지의 순서. 스킬을 부르는 말 한 줄이면 되는 스킬은 「사용 예시」 로 대신해요 |
+| `## 처음 써 보기` | 설치부터 첫 결과까지의 순서. 스킬을 부르는 말 한 줄이면 되는 스킬은 "사용 예시" 로 대신해요 |
 | `## 사용 예시` | 활용법. 상황별 요청, 스킬이 하는 일, 받는 결과를 짧게 보여요 |
 | `## 받는 것` | 끝났을 때 사용자에게 남는 것 |
 | `## 준비` | 설치, 로그인, 개인 설정이 필요할 때만 둬요 |
@@ -269,7 +285,7 @@ SVG 를 함께 저장해 GitHub 에서도 같은 손그림 모양으로 볼 수 
 
 **파일 목록(`## 구성`)은 두지 않아요.**
 실행 절차는 `SKILL.md`, 스크립트 동작은 각 파일의 docstring 과 `--help` 가 소유해요. README 에 한 벌 더 두면 한쪽만 고쳐져요.
-테스트 실행 명령은 이 문서의 「테스트」 에 둬요.
+테스트 실행 명령은 이 문서의 "테스트" 에 둬요.
 
 orch 명령의 사용법은 `skills/orch/scripts/lib/help/` 에 두고, 이어서 할 일은 출력의 `다음:` 줄이 알려요. 참조 문서에는 옮겨 적지 않아요.
 도움말은 명령마다 1,000자까지이고, `skills/orch` 의 참조 문서에도 글자 수 상한이 있어요(`skills/orch/tests/structure/` 의 `help-limits.spec.ts`, `docs-size.spec.ts`). 문서를 줄였으면 상한도 함께 내려요.
@@ -291,7 +307,7 @@ orch 명령의 사용법은 `skills/orch/scripts/lib/help/` 에 두고, 이어�
 - 조각은 `<스킬 폴더>/changes/<슬러그>.<등급>.md` 예요.
   - `skills/<이름>`, `export-only-skills/<이름>`, `extensions/<이름>` 이 스킬 폴더예요.
   - 슬러그는 영문 소문자, 숫자, 하이픈이에요. 두 PR 이 같은 파일을 더하면 충돌하므로 브랜치 이름처럼 PR 마다 겹치지 않게 지어요.
-- 등급은 파일 이름 끝의 `.patch.md` 나 `.minor.md` 둘뿐이에요. 기준은 아래 「등급 기준」 표를 따라요.
+- 등급은 파일 이름 끝의 `.patch.md` 나 `.minor.md` 둘뿐이에요. 기준은 아래 "등급 기준" 표를 따라요.
 - 내용은 CHANGELOG 항목 그대로 `- ` 줄 1~5개예요. 제목과 버전은 적지 않아요.
   - 항목은 `~해요` 체로 써요. 이미 쓴 CHANGELOG 항목은 고치지 않아요.
   - 항목 하나는 `- ` 뒤 160자까지예요. 넘으면 커밋 훅(`pre-commit`)이 커밋을 막고, `scripts/run-tests.ts` 도 테스트를 돌기 전에 1 로 끝나요.
@@ -299,7 +315,7 @@ orch 명령의 사용법은 `skills/orch/scripts/lib/help/` 에 두고, 이어�
 - main 에 머지되면 `plugin-version.yml` 이 조각마다 버전 하나를 머지 순서대로 올려요.
   - CHANGELOG 맨 위에 `## 0.Y.Z (한국 시간 날짜)` 절을 만들어요.
   - `SKILL.md` 가 있으면 `metadata.version` 도 바꾸고 조각을 지워요.
-- 한 PR 이 같은 스킬에서 버전·CHANGELOG 를 직접 올리면서 조각도 더하지 않아요. 버전이 두 번 올라요.
+- 한 PR 이 같은 스킬에서 버전과 CHANGELOG 를 직접 올리면서 조각도 더하지 않아요. 버전이 두 번 올라요.
 - 조각이 없는 변경은 스킬 버전이 그대로예요. 플러그인 version 만 patch 로 올라요.
 
 ### 호환성 변경을 기록하기
