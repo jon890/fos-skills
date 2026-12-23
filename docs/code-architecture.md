@@ -11,7 +11,7 @@
 | 플러그인에 담는다 | `.claude-plugin/plugin.json` 의 `skills` 배열에 등록한 스킬 |
 | 팀에도 내보내는 원본을 스킬로 등록한다 | `export-only-skills/` 의 `content-preview` 와 `korean-check` ([ADR-034](adr/034-export-only-skills-registered.md)) |
 | 플러그인과 함께 복사되지만 스킬이 아니다 | `modules/`, `types/`, `scripts/`, `githooks/`, `docs/` |
-| 플러그인이 싣는 훅 | `skills/orch/hooks/hooks.json` 의 PreToolUse 훅, WorktreeCreate 훅과 `export-only-skills/korean-check/hooks/hooks.json` 의 PostToolUse 편집 훅(`korean-style-check.ts --hook`). `plugin.json` 의 `hooks` 배열이 가리킨다([ADR-005](adr/005-plugin-hooks-under-skill.md)) |
+| 플러그인이 싣는 훅 | `skills/orch/hooks/hooks.json` 의 orch 훅과 `export-only-skills/korean-check/hooks/hooks.json` 의 PostToolUse 편집 훅(`korean-style-check.ts --hook`). `plugin.json` 의 `hooks` 배열이 가리킨다([ADR-005](adr/005-plugin-hooks-under-skill.md)) |
 | 플러그인에 등록하는 검토 에이전트 | 플러그인 루트 `agents/` 의 Markdown. `.claude-plugin/plugin.json` 의 `agents` 배열이 가리킨다. Codex 매니페스트에는 두지 않는다 |
 | 플러그인이 싣는 mod | `extensions/work-board/hooks/hooks.json` 의 hooks 모듈. 작업 현황 창 `/board` 를 그린다. `hooks` 배열이 가리킨다([ADR-006](adr/006-work-board-in-plugin.md)) |
 | Codex 가 싣는 것 | `.codex-plugin/plugin.json` 에 스킬과 완료 보고 검사 훅을 등록한다. mod 는 Claude Code 에서 읽는다([ADR-007](adr/007-codex-manifest-without-hooks.md)) |
@@ -75,7 +75,7 @@
 | `.claude-plugin/plugin.json` | 플러그인 이름, version, 담을 스킬과 검토 에이전트의 경로 | `claude plugin install`, 세션 시작 |
 | `scripts/release/bump-plugin-version.ts` | main 트리의 변경 이력 조각을 적용해 스킬 버전을 올리고, push 범위의 스킬 CHANGELOG 와 조각으로 플러그인 version 과 `.claude-plugin/CHANGELOG.md` 를 올린다 | `.github/workflows/plugin-version.yml` |
 | `scripts/release/skill_changes.ts` | 변경 이력 조각(`<스킬>/changes/<슬러그>.<등급>.md`)의 형식 검사, 머지 순서 정렬, 스킬 버전과 CHANGELOG 절 적용 | `scripts/release/check-skill-docs.ts`, `scripts/release/bump-plugin-version.ts` |
-| `skills/orch/hooks/` | PreToolUse 훅과 WorktreeCreate. `hooks.json` 이 `<이름>.ts` 를 PATH 의 node 로 부른다. 무엇을 거부하는지와 판정은 각 파일 머리 주석이 소유한다 | Bash 호출과 Claude 가 워크트리를 만들 때 |
+| `skills/orch/hooks/` | Claude Code 실행 훅. `hooks.json` 이 `<이름>.ts` 를 PATH 의 node 로 부르고, Codex 용 등록은 `codex-hooks.json` 이 맡는다. 무엇을 거부하는지와 판정은 각 파일 머리 주석이 소유한다 | 세션 시작, 압축 직전, 사용자 입력, Bash 호출 전, 워크트리를 만들 때 |
 | `skills/orch/githooks/dispatch.mjs` | worker 워크트리에 거는 git 훅 본체. `scripts/lib/launch/commit-check.ts` 가 워크트리의 git 관리 폴더에 복사해 건다. 동작과 종료 코드는 머리 주석이 소유한다. Claude 훅이 아니다([ADR-036](adr/036-worker-commit-korean-check.md)) | worker 워크트리의 git |
 | `<스킬>/SKILL.md` | 그 스킬의 절차. 자기 스크립트를 `$SKILL_DIR` 로 부른다 | Claude |
 | `extensions/work-board/bin/board.ts` | 보드 편집 명령. orch 명령은 이 파일을 띄우지 않고 `modules/work-board/` 의 보드 저장소 함수를 부른다 | 코디네이터, 사람 |
@@ -170,7 +170,7 @@
 | 항목 | 규칙 |
 | --- | --- |
 | Node 버전 | 24 이상. 고른 이유는 [ADR-011](adr/011-node-24-minimum.md) 이 소유한다. 값의 원본은 `scripts/repo-checks/runtime-policy.json` 의 `min_node` 이고, 진입이 줄 머리에 적은 `const MIN_NODE = [a, b]` 를 저장소 검사가 그 값과 대조한다 |
-| 언어 | TypeScript. Python, 셸 파일을 두지 않는다. JS 는 `scripts/repo-checks/runtime-policy.json` 의 `entry_js` 와 `legacy` 에 적은 진입만 둔다. 옮기는 동안 남은 파일은 같은 파일의 `pending` 이 영역별로 허용한다 |
+| 언어 | TypeScript. Python, 셸 파일을 두지 않는다. JS 는 `scripts/repo-checks/runtime-policy.json` 의 `entry_js` 와 `legacy` 에 적은 진입만 둔다. 같은 파일의 `pending` 은 옮기지 못한 파일을 허용하던 목록이고 지금은 비어 있다 |
 | 문법 | 타입 제거가 지우는 문법만 쓴다. `enum`, `namespace`, 생성자 매개변수 속성을 쓰지 않는다. 상대 import 에 `.ts` 를 적고, 타입만 가져오면 `import type` 이다 |
 | 의존 | 의존은 루트 `package.json` 에 정확한 버전으로 두고 `package-lock.json` 을 커밋한다. `node_modules` 는 커밋하지 않는다. 사용자 머신은 Claude Code 가 설치하고 체크아웃, 워크트리, CI 는 `npm ci` 로 설치한다. bare import 는 `scripts/repo-checks/runtime-policy.json` 의 `bare_imports` 짝에서만 쓴다([ADR-030](adr/030-plugin-npm-dependencies.md)) |
 | import 범위 | 팀 저장소로 내보내는 스킬(`export-to-team.ts` 의 `SHARED_SKILLS`)과 홈서버로 보내는 `machine-cleanup` 은 자기 폴더, Node 내장 모듈, `bare_imports` 에 적은 의존만 import 한다. 받는 쪽에 폴더 밖의 파일이 없다. 공통 코드는 `scripts/kit/` 복사본을 쓴다. 그 밖의 플러그인 스킬은 `modules/` 도 바로 import 하고 복사본을 두지 않는다. `scripts/team-export/exported-imports.spec.ts` 가 막는다 |
@@ -228,7 +228,7 @@ skills/orch/tests/                구조 검사, 진입점 테스트, 도우미�
 | 폴더 | 담는 것 |
 | --- | --- |
 | `lib/` 맨 위 | 모든 명령 묶음이 쓰는 실행 기반(인자, 출력, 프로세스, 파일, 경로, 설정, git 과 Orca 호출, 설치 기록, 잠금). 하위 폴더를 import 하지 않는다 |
-| `github/` | GitHub 호출 한 벌. 다른 폴더는 포트(`github()`)와 포트 밖 호출(`outside()`)로만 GitHub 를 부른다(ADR-046). 맨 위와 `github/` 밖의 하위 폴더를 import 하지 않는다 |
+| `github/` | GitHub 호출 한 벌. 다른 폴더는 포트(`github()`)와 포트 밖 호출(`outside()`)로만 GitHub 를 부른다([ADR-046](adr/046-github-port-boundary.md)). 맨 위와 `github/` 밖의 하위 폴더를 import 하지 않는다 |
 | `board/` | 보드 파일과 항목, 승인, 이슈, 업무 도구 연결 |
 | `advance/` | 보드 단계의 자동 진행(다음 단계 판정, 멈춤 찾기, 배포 뒤 확인, 사건 대기) |
 | `pr/` | PR 상태 판정(머지 준비, 충돌, 바뀐 파일, 마지막 PR, 번호 예약) |
@@ -245,18 +245,18 @@ skills/orch/tests/                구조 검사, 진입점 테스트, 도우미�
 | `records/` | 지식, 공부, 개선 후보, 밤사이 기록, 테스트 시간 기록 |
 | `cleanup/` | 정리 대상 판정 |
 | `setup/` | 초기 설정과 설정 참고 파일 |
+| `help/` | 명령의 `--help` 문구와 출력 끝 `다음:` 줄 |
 
 - `lib/commands.ts`, `lib/install-record.ts`, `lib/config-reference-stamp.ts` 는 다른 버전의 실행기와 진입점이 이 경로로 찾으므로 맨 위에서 옮기지 않는다.
 - `approval-cmd/`, `guard/`, `multi-mac/` 는 훅과 `runtime-policy.json` 이, `board-queries/` 는 work-board 확장이 폴더 경로로 쓰므로 자리를 바꾸지 않는다.
 - 맨 위에 둘 파일 목록과 두 import 규칙은 [경계 검사](../skills/orch/tests/structure/core-boundary.spec.ts)가 막는다. 나머지 하위 폴더끼리는 서로 import 해도 되고, 파일 단위 순환만 같은 검사가 막는다.
 - 이름이 명령 묶음 폴더와 같은 파일(`lib/board/board-events.ts`)은 문서에서 `lib/` 를 붙여 가리킨다.
 
-`skills/orch/scripts/` 의 명령은 외부 조회, 기록에 `lib/`, 값 판정에 `core/` 를 import 한다. core 는 실행 모듈을 import 하지 않는다. 명령끼리는 import 하지 않고 자식 프로세스로 부른다.
+`skills/orch/scripts/` 의 명령은 외부 조회, 기록에 `lib/`, 값 판정에 `core/` 를 import 한다. core 는 실행 모듈을 import 하지 않는다. 다른 명령의 기능이 필요하면 그 파일이 내보낸 함수를 import 하거나 자식 프로세스로 부른다.
 `modules/work-board/` 의 `path.ts` 와 `item.ts` 는 보드 파일의 기본 위치와 항목 형식, 줄 지문을 정의한다. orch 와 보드 편집 명령이 두 파일을 참조한다.
 `store.ts` 는 보드 파일을 읽고 잠금 안에서 동작 목록을 한 번에 저장하는 보드 저장소이고, `ops.ts` 는 메모리 보드에 동작을 적용한다. 보드 파일을 쓰는 코드는 `store.ts` 하나다. 경계는 [`features/board/board-store/design.md`](features/board/board-store/design.md) 에 있다.
 `modules/file-lock.ts` 는 대상 파일 옆의 잠금 파일을 관리한다. 보드 편집 명령과 orch 상태 파일 쓰기에서 같은 잠금 규칙을 쓴다.
-orch 는 하위 프로세스로 보드 편집 명령을 실행한다. work-board 의 조회 명령은 worker, 머지 큐, 승인 대기 등의 상태를 읽을 때 orch 모듈을 참조한다.
-옛 코드는 하이픈이 든 파일을 `importlib` 로 읽어 함수를 빌려 썼다. 그 함수는 `lib/` 로 옮긴다.
+orch 명령은 보드 편집 명령을 띄우지 않고 `store.ts` 의 함수를 부른다. work-board 의 조회 명령은 worker, 머지 큐, 승인 대기 등의 상태를 읽을 때 orch 모듈을 참조한다.
 
 ### 실행 규칙
 
@@ -265,7 +265,7 @@ orch 는 하위 프로세스로 보드 편집 명령을 실행한다. work-board
 | 항목 | 규칙 |
 | --- | --- |
 | Node 버전 판정 | 버전은 CommonJS 실행기 `bin/orch` 에서 본다. 저장소 검사가 이 값을 `scripts/repo-checks/runtime-policy.json` 의 `min_node` 와 대조한다. 낮으면 TypeScript 를 부르지 않고 `NODE-TOO-OLD` 줄을 낸다. `.ts` 안에서는 판정하지 않는다. 낮은 node 는 `.ts` 를 읽지 못해 `ERR_UNKNOWN_FILE_EXTENSION` 으로 죽어 그 판정에 이르지 못한다 |
-| 실행 | `orch <묶음> <동작>`. PATH 의 실행기 `bin/orch`(또는 `~/.local/bin/orch` 사본)가 설치 기록에서 번들을 골라 그 번들의 진입점 `skills/orch/bin/orch.ts` 에 넘기고, 진입점이 명령 표 `scripts/lib/commands.ts` 로 스크립트와 인자를 풀어 `node --disable-warning=ExperimentalWarning` 으로 실행한다. 22.x 의 타입 제거 실험 경고가 hook 출력과 명령 출력에 섞이지 않게 한다. 번들 고르기의 원본은 `scripts/lib/install-record.ts`, 넘기기와 문맥 채우기는 진입점 머리 주석이 소유한다. 스크립트끼리는 진입점을 거치지 않고 파일 경로로 직접 부른다. 진입점은 자식에게 짧은 출력 신호 `ORCH_OUTPUT=short` 를 넘기고(`--full` 이면 넘기지 않는다), 스크립트는 `scripts/lib/output.ts` 로 판정 줄만 낸다. 경로로 직접 부른 스크립트는 지금 출력 그대로다 |
+| 실행 | `orch <묶음> <동작>`. PATH 의 실행기 `bin/orch`(또는 `~/.local/bin/orch` 사본)가 설치 기록에서 번들을 골라 그 번들의 진입점 `skills/orch/bin/orch.ts` 에 넘기고, 진입점이 명령 표 `scripts/lib/commands.ts` 로 스크립트와 인자를 풀어 `node --disable-warning=ExperimentalWarning` 으로 실행한다. 타입 제거 실험 경고가 hook 출력과 명령 출력에 섞이지 않게 한다. 번들 고르기의 원본은 `scripts/lib/install-record.ts`, 넘기기와 문맥 채우기는 진입점 머리 주석이 소유한다. 스크립트끼리는 진입점을 거치지 않고 파일 경로로 직접 부른다. 진입점은 자식에게 짧은 출력 신호 `ORCH_OUTPUT=short` 를 넘기고(`--full` 이면 넘기지 않는다), 스크립트는 `scripts/lib/output.ts` 로 판정 줄만 낸다. 경로로 직접 부른 스크립트는 지금 출력 그대로다 |
 | 오류 출력 | 조회 실패처럼 코디네이터가 알아야 하는 것은 stdout 에 대문자 접두 줄(`WATCH-ERROR`, `HOOK-FAIL`)로 낸다. 하네스는 stderr 를 알림으로 보내지 않는다 |
 
 ### 코어와 저장소의 경계
@@ -311,7 +311,7 @@ orch 는 하위 프로세스로 보드 편집 명령을 실행한다. work-board
 | `--help`(원본 `scripts/lib/help/`) | 용도 한 줄, 사용법, 옵션의 뜻과 기본값, 종료 코드 | 내부 동작 |
 | 명령 출력 | 판정 줄과, 이어서 할 일이 있으면 `다음: <할 일>`(`scripts/lib/help/next.ts`) | 사용법 전체 |
 | 스크립트 머리 주석 | 판정과 내부 동작. 도움말을 옮기지 않은 묶음은 사용법, 옵션, 종료 코드도 | 다른 스크립트의 동작, 도움말의 사본 |
-| `skills/orch/templates/spec-common.md` | 모든 worker 에게 같은 규칙의 유일한 원본. 저장소에 복사하지 않고 띄울 때 `lib/spec/common-document.ts` 가 합친다. `{{...}}` 는 `worker.common` 설정으로 채우는 값만 | Run 마다 바뀌는 값, 허락. 허락은 지시서의 `허락:` 줄이 소유한다 |
+| `skills/orch/templates/spec-common.md` | 모든 worker 에게 같은 규칙의 유일한 원본. 저장소에 복사하지 않고 띄울 때 `lib/spec/common-document.ts` 가 합친다. `{{...}}` 는 `worker.common` 설정으로 채우는 값만 | Run 마다 바뀌는 값, 허락. 허락은 지시서 머리의 `permissions` 가 소유한다(옛 줄 형식은 `허락:` 줄) |
 | 저장소의 `.orch/specs/spec-common.md` | 그 저장소만의 규칙과, 이름을 적어 바꿔 쓴 공통 규칙 | 공통 규칙의 사본, 값 |
 | 저장소의 `.orch/overlay.md`, `config.json`, `hooks/` | 저장소 고유 값과 일 | 코어 규칙의 사본 |
 
