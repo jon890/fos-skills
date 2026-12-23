@@ -599,7 +599,7 @@ describe("명령", () => {
     assert.deepEqual(done.spawned, [])
   })
 
-  nodeTest("send 는 --version 과 --chat 가운데 하나만 받는다", async () => {
+  nodeTest("send 는 --version 과 --chat 이 모두 없으면 사용법 오류로 끝난다", async () => {
     const done = await command(["send", "--card", CARD, "--run", "r1", "--repo", repo])
     assert.equal(done.code, 2)
     assert.deepEqual(done.spawned, [])
@@ -774,6 +774,21 @@ describe("다시 묶은 날의 승인 범위", () => {
     rebundle()
     const [left] = Object.keys(readKnowledgeState(repo).days[`${DAY}-2`].candidates)
     assert.match(text(left), /카드에 없던 사실/)
+  })
+
+  test("직접 처리할 본문을 만든 뒤 새 카드를 보고 빼면 그 카드에 보인 사실을 다시 묶지 않는다", async () => {
+    const id = add("배포 절차")
+    rebundle()
+    await chat(card(DAY, "첫 카드", "open"))
+    add("배포 절차", { fact: "둘째 사실" })
+    rebundle()
+    card(DAY, "둘째 카드", "open")
+    assert.equal(setStatus(repo, id, "뺌", "중복").ok, true)
+    assert.match(text(id), /둘째 사실/)
+    assert.deepEqual(
+      readdirSync(join(repo, ".orch/knowledge")).filter((name) => name.endsWith(".md") && name !== "README.md"),
+      [`${id}.md`],
+    )
   })
 
   test("채팅으로 승인한 뒤 새 카드도 승인받았으면 새 카드에 보인 사실까지 승인된 것으로 본다", async () => {
