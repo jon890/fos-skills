@@ -7,6 +7,9 @@ import type { TestContext } from "node:test"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { boardReadySteps } from "./step-ready.ts"
 import { collectStages } from "./movement.ts"
+import { featureMergePlan } from "../../core/feature-stages.ts"
+import { readyNotices } from "../../core/step-ready.ts"
+import { noticeNext } from "../help/notices.ts"
 
 function setup(t: TestContext) {
   const saved = { ...process.env },
@@ -93,8 +96,8 @@ test("PR 줄이 있는 항목은 앞 PR 이 모두 머지된 미머지 줄마다
   assert.deepEqual(
     ready.map((one) => [one.id, one.key, one.kind ?? "STEP-READY", one.mark]),
     [
-      ["feat", "feat#r2", "STEP-READY", "ask"],
-      ["feat", "feat#r3", "STEP-READY", "ask"],
+      ["feat", "feat#r2", "STEP-READY", "auto"],
+      ["feat", "feat#r3", "STEP-READY", "auto"],
       ["feat", "feat#r9#kept", "BOARD-PR-ROW-KEPT", "ask"],
       ["feat", "feat@w-old#lost", "BOARD-PR-ROW-UNASSIGNED", "ask"],
     ],
@@ -105,4 +108,26 @@ test("PR 줄이 있는 항목은 앞 PR 이 모두 머지된 미머지 줄마다
   )
   assert.match(String(ready[2].step), /^옛 줄 #102: /)
   assert.match(String(ready[3].step), /^w-old: .*orch board pr-row feat <번호> --assign w-old/)
+})
+
+test("기능 단계 PR 머지 뒤 다음 단계는 앞 worker 와 열린 PR 이 남아 있어도 바로 띄우라는 알림이 한 번 간다", (t) => {
+  const c = setup(t)
+  const item = { id: "feat", feature: "docs/features/a", workers: [{ worktree: "wt", pr: 77, "feature-steps": "1" }] }
+  const add = featureMergePlan(item, [{ number: 1, done: false, text: "1. 기능 technical-design" }], "77", [])!.add!
+  c.put([{ ...item, status: "doing", worktree: "wt", pr: 90, "merged-pr": 77, details: [{ text: "1. 기능 technical-design", done: true }, `2. ${add}`] }])
+  const ready = () => boardReadySteps(c.repo, { paths: new Set(["/w/wt"]), dispatches: new Set() }, new Map(), [{ number: "90", branch: "feat/other" }])
+  const first = readyNotices({}, ready(), 1000, null)
+  assert.equal(first.fire.length, 1)
+  const notice = first.fire[0].notice
+  assert.match(noticeNext("STEP-READY", `feat ${notice.mark} ${notice.step}`)!, /다시 묻지 않고.*바로 띄운다/)
+  assert.deepEqual(readyNotices({ feat: notice }, ready(), 2000, null).fire, [])
+})
+
+test("앞 사건이 아직 끝나지 않은 [auto] 기능 단계는 알리지 않고, 끝난 뒤에 알린다", (t) => {
+  const c = setup(t)
+  const put = (extra: Record<string, unknown>) => c.put([{ id: "feat", status: "doing", details: ["1. [auto] 기능 verify (앞 사건: #99 merge)"], ...extra }])
+  put({ pr: 99 })
+  assert.equal(readyNotices({}, boardReadySteps(c.repo, c.live, new Map(), []), 1000, null).fire.length, 0)
+  put({ "merged-pr": 99 })
+  assert.equal(readyNotices({}, boardReadySteps(c.repo, c.live, new Map(), []), 2000, null).fire.length, 1)
 })

@@ -11,7 +11,7 @@ import { machineDir } from "../machine/machine.ts"
 import { itemBusy } from "../../core/auto-advance.ts"
 import { isObject } from "../../core/json.ts"
 import type { ReadyNotice, ReadyStep } from "../../core/step-ready.ts"
-import { firstPendingStep, mayHaveStepMark } from "./auto-advance.ts"
+import { firstPendingStep, mayHaveStepMark, pastEvidence } from "./auto-advance.ts"
 import { prNumbers, readBoard } from "../board/board.ts"
 import type { BoardItem } from "../../core/board.ts"
 import { boardPath } from "../board/board-file.ts"
@@ -20,6 +20,8 @@ import { pathOf } from "../paths.ts"
 import { stepLaunches } from "./step-launches.ts"
 import { prRowsOf, rowMerged, rowReady } from "../../../../../modules/work-board/pr-rows.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
+import { followStageLine } from "../../core/feature-stages.ts"
+import { parseEvidence } from "../../core/evidence.ts"
 
 export type LiveSteps = { paths: Set<string>; dispatches: Set<string> }
 export type OpenStepPrs = Array<{ number: string; branch: string }>
@@ -39,17 +41,22 @@ export function boardReadySteps(repo: string, live: LiveSteps | null, branches: 
   return [
     ...items.map((item) => {
       const step = item.status === "done" || !mayHaveStepMark(item) ? null : firstPendingStep(file, item)
-      const launches = step?.mark === "auto" ? stepLaunches(repo, item.id, step.key) : []
+      // 앞 사건이 끝난 기능 단계 줄은 worker·PR 과 상관없이 한 번 알린다. 아직이면 끝난 뒤에 알린다
+      const once = step?.mark === "auto" && followStageLine(step.text)
+      const done = once ? pastEvidence(file, items, item) : null
+      const early = done !== null && !parseEvidence(step!.body).every((evidence) => (evidence.kind === "event" || evidence.kind === "report") && done(evidence))
+      const launches = step?.mark === "auto" && !once ? stepLaunches(repo, item.id, step.key) : []
       const text = (key: string) => (typeof item[key] === "string" ? (item[key] as string).trim() || null : null)
-      const busy = live && prs ? itemBusy({ worktree: text("worktree"), branch: text("branch"), pr: [...prNumbers(item.pr)] }, launches, live, branches, prs) : null
+      const busy = !once && live && prs ? itemBusy({ worktree: text("worktree"), branch: text("branch"), pr: [...prNumbers(item.pr)] }, launches, live, branches, prs) : null
       return {
         id: item.id,
         active: ["doing", "wait"].includes(String(item.status)),
         done: item.status === "done",
-        step: step?.key ?? null,
+        step: early ? null : (step?.key ?? null),
         mark: step?.mark ?? null,
         busy,
         launched: launches.length > 0,
+        once,
       }
     }),
     ...items.flatMap(rowNotices),
@@ -57,7 +64,7 @@ export function boardReadySteps(repo: string, live: LiveSteps | null, branches: 
 }
 
 // PR 줄의 알림(docs/features/board/board-feature-pr-rows 의 REQ6, REQ8). 줄마다 기록의 열쇠가 따로라 병렬로 차례가 된 줄을 각각 알린다.
-//   - 앞 PR 이 모두 머지된 미머지 줄: 줄이 생긴 직후와 앞 줄이 머지된 뒤에 같은 판정으로 걸린다. worker 는 코디네이터가 띄운다
+//   - 앞 PR 이 모두 머지된 미머지 줄: 줄이 생긴 직후와 앞 줄이 머지된 뒤에 같은 판정으로 걸린다. 묻지 않고 띄울 일이라 auto 로 알린다. worker 는 코디네이터가 띄운다
 //   - 표에서 빠졌지만 끝나지 않은 PR 이 걸려 남긴 줄: 그 PR 을 닫을지는 사람이 정한다
 //   - 배정된 줄이 표에서 없어진 worker: 이후 PR 을 다른 줄에 추측해 붙이지 않으므로 다시 배정해야 한다
 function rowNotices(item: BoardItem): ReadyStep[] {
@@ -67,7 +74,9 @@ function rowNotices(item: BoardItem): ReadyStep[] {
   const base = { id: item.id, active, done: false, mark: "ask" as const, busy: null, launched: false }
   const prs = (numbers: { number: number }[]) => numbers.map((pr) => `#${pr.number}`).join(", ")
   return [
-    ...rows.filter((row) => row.number !== null && rowReady(rows, row)).map((row) => ({ ...base, key: `${item.id}#${row.id}`, step: `PR${row.number} ${row.name}` })),
+    ...rows
+      .filter((row) => row.number !== null && rowReady(rows, row))
+      .map((row) => ({ ...base, mark: "auto" as const, once: true, key: `${item.id}#${row.id}`, step: `PR${row.number} ${row.name}` })),
     ...rows
       .filter((row) => row.number === null && !rowMerged(row))
       .map((row) => ({

@@ -3,7 +3,19 @@ export const LIMITED_PAUSE_MS = 30 * 60_000
 export type ReadyNotice = { step: string; mark: "auto" | "ask"; at: number; again: number | null }
 // key 는 알림 기록의 열쇠다. 없으면 항목 id 다. 한 항목에서 여러 알림이 나가는 PR 줄은 `<항목>#<줄 id>` 를 쓴다.
 // kind 는 알림 종류다. 없으면 STEP-READY 다
-export type ReadyStep = { id: string; key?: string; kind?: string; active: boolean; done: boolean; step: string | null; mark: "auto" | "ask" | "wait" | null; busy: boolean | null; launched: boolean }
+// once 는 앞 사건이 끝나 바로 띄울 기능 단계 줄과 PR 줄이다. 표시는 auto 지만 worker·PR 상태를 보지 않고 글마다 한 번만 알린다
+export type ReadyStep = {
+  id: string
+  key?: string
+  kind?: string
+  active: boolean
+  done: boolean
+  step: string | null
+  mark: "auto" | "ask" | "wait" | null
+  busy: boolean | null
+  launched: boolean
+  once?: boolean
+}
 
 export function readyNotices(
   previous: Record<string, ReadyNotice>,
@@ -20,16 +32,17 @@ export function readyNotices(
     const key = row.key ?? row.id
     const before = previous[key]
     if (row.done) continue
+    const gated = row.mark === "auto" && !row.once
     // 목록을 읽지 못한 auto 는 앞 기록도 바꾸지 않는다.
-    if (row.mark === "auto" && row.busy === null) {
+    if (gated && row.busy === null) {
       if (before) records[key] = before
       continue
     }
     if (before && before.step === row.step) records[key] = before
     if (!row.active || !row.step || (row.mark !== "auto" && row.mark !== "ask")) continue
-    if (row.mark === "auto" && row.busy) continue
+    if (gated && row.busy) continue
     const same = before?.step === row.step
-    const again = same && row.mark === "auto" && !row.launched && limitedAt !== null && now - limitedAt >= LIMITED_PAUSE_MS && before.at < limitedAt + LIMITED_PAUSE_MS && before.again !== limitedAt
+    const again = same && gated && !row.launched && limitedAt !== null && now - limitedAt >= LIMITED_PAUSE_MS && before.at < limitedAt + LIMITED_PAUSE_MS && before.again !== limitedAt
     if (same && !again) continue
     fire.push({ id: row.id, key, kind: row.kind ?? "STEP-READY", notice: { step: row.step, mark: row.mark, at: now, again: again ? limitedAt : null } })
   }
