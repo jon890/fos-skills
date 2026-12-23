@@ -1,0 +1,243 @@
+// 통과한 검증이 지금 HEAD 와 기준 브랜치에서도 유효한지 본다. 이력은 git 메모리 가짜로 만들고, 가짜가 실제 git 과 같은지는 그 계약 테스트가 본다.
+import assert from "node:assert/strict"
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { describe, test } from "node:test"
+import type { TestContext } from "node:test"
+import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
+import { tempDir } from "../../../../../modules/testkit/temp.ts"
+import { withRun } from "../proc.ts"
+import type { Runner } from "../proc.ts"
+import { judgeVerifiedCommit } from "./commit.ts"
+
+const PLAN = "docs/features/x/tasks/plan-x"
+
+function world(t: TestContext) {
+  const dir = realpathSync(tempDir("verification-commit-", t))
+  const memory = new MemoryGit()
+  let clock = 1_700_000_000
+  const git = (...args: string[]): string => {
+    const done = memory.run(args, { cwd: dir, env: { GIT_COMMITTER_DATE: `${(clock += 60)} +0000` } })
+    if (done.code !== 0) throw new Error(`git ${args.join(" ")}: ${done.stderr}`)
+    return done.stdout.trim()
+  }
+  const w = {
+    dir,
+    git,
+    // 값이 null 이면 지운다
+    commit(files: Record<string, string | null>, message = "작업"): string {
+      for (const [file, text] of Object.entries(files)) {
+        if (text === null) rmSync(join(dir, file))
+        else {
+          mkdirSync(dirname(join(dir, file)), { recursive: true })
+          writeFileSync(join(dir, file), text)
+        }
+      }
+      git("add", "-A")
+      git("commit", "-q", "-m", message)
+      return git("rev-parse", "HEAD")
+    },
+    // base 브랜치에 커밋하고 원격 추적 브랜치를 옮긴 뒤 feat 로 돌아온다
+    base(files: Record<string, string | null>, branch = "main"): void {
+      git("checkout", "-q", branch)
+      w.commit(files, "기준 브랜치")
+      git("update-ref", `refs/remotes/origin/${branch}`, "HEAD")
+      git("checkout", "-q", "feat")
+    },
+    merge: (branch = "main") => git("merge", "-q", "--no-ff", "-m", `${branch} 을 합친다`, branch),
+    // 내용을 정해 main 을 합친 커밋을 만든다. 충돌을 풀거나 손댄 병합처럼, 부모는 병합과 같고 내용만 다르다
+    mergeAs(files: Record<string, string>): void {
+      const [ours, theirs] = [git("rev-parse", "feat"), git("rev-parse", "main")]
+      w.commit(files, "합친 내용")
+      git("update-ref", "refs/heads/feat", git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-p", ours, "-p", theirs, "-m", "main 을 합친다"))
+    },
+    judge(verified: string, base = "main") {
+      const fetched: string[] = []
+      const runner: Runner = (argv, opts = {}) => {
+        assert.equal(argv[0], "git", "git 밖의 명령을 부르지 않는다")
+        return memory.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
+      }
+      const got = withRun(runner, () => judgeVerifiedCommit({ repo: dir, head: git("rev-parse", "feat"), base, verified }, (sha) => fetched.push(sha)))
+      return { ...got, fetched }
+    },
+    valid(verified: string, base?: string): void {
+      const got = w.judge(verified, base)
+      assert.deepEqual([got.ok, got.ok && got.value], [true, null], JSON.stringify(got))
+    },
+    stale(verified: string, expected: RegExp, base?: string): void {
+      const got = w.judge(verified, base)
+      assert.ok(got.ok && expected.test(got.value ?? ""), JSON.stringify(got))
+    },
+  }
+  git("init", "-q", "-b", "main", dir)
+  w.commit({ "src/a.ts": "1\n2\n3\n", "src/b.ts": "b\n", "src/c.ts": "c\n", "docs/guide.md": "안내\n" }, "시작")
+  git("update-ref", "refs/remotes/origin/main", "HEAD")
+  git("checkout", "-q", "-b", "feat")
+  return w
+}
+
+const CODE = /코드나 설정이 바뀌었거나 충돌을 푼 병합/
+const LOST = /이력에 없다/
+const OVERLAP = /기준 브랜치 main 가 PR 이 고친 파일을 바꿨다/
+
+describe("검증한 뒤 붙은 커밋", () => {
+  test("커밋이 그대로면 유효하고, 코드 커밋이 붙으면 다시 검증한다", (t) => {
+    const w = world(t)
+    const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
+    w.valid(verified)
+    w.commit({ "src/b.ts": "b2\n" })
+    w.stale(verified, CODE)
+  })
+
+  test("docs 아래의 문서와 그림만 바꾼 커밋은 유효하고, docs 아래의 설정과 스크립트, 다른 폴더의 문서는 다시 검증한다", (t) => {
+    for (const [file, ok] of [
+      ["docs/guide.md", true],
+      ["docs/img/a.png", true],
+      ["docs/build.ts", false],
+      ["docs/site.json", false],
+      ["src/notes.md", false],
+    ] as const) {
+      const w = world(t)
+      const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
+      w.commit({ [file]: "바꾼 글\n" })
+      if (ok) w.valid(verified)
+      else w.stale(verified, CODE)
+    }
+  })
+
+  test("계획 폴더를 통째로 지운 커밋은 문서 커밋, 기준 브랜치 병합과 섞여도 유효하다", (t) => {
+    const w = world(t)
+    const index = JSON.stringify({ name: "plan-x", phases: [{ file: "phase-01.md" }] })
+    const verified = w.commit({ "src/a.ts": "a\n2\n3\n", [`${PLAN}/index.json`]: index, [`${PLAN}/phase-01.md`]: "1\n" })
+    w.commit({ "docs/guide.md": "고친 안내\n" })
+    w.base({ "src/c.ts": "c2\n" })
+    w.merge()
+    w.commit({ [`${PLAN}/index.json`]: null, [`${PLAN}/phase-01.md`]: null })
+    w.valid(verified)
+  })
+
+  test("계획 폴더의 일부만 지웠거나 계획이 아닌 폴더의 index.json 을 지우면 다시 검증한다", (t) => {
+    const part = world(t)
+    const index = JSON.stringify({ name: "plan-x", phases: [{ file: "phase-01.md" }] })
+    const kept = part.commit({ [`${PLAN}/index.json`]: index, [`${PLAN}/phase-01.md`]: "1\n" })
+    part.commit({ [`${PLAN}/index.json`]: null })
+    part.stale(kept, CODE)
+    const other = world(t)
+    const config = other.commit({ "src/i18n/index.json": "{}" })
+    other.commit({ "src/i18n/index.json": null })
+    other.stale(config, CODE)
+  })
+
+  test("기준 브랜치만 합친 병합은 유효하고, 충돌을 풀며 고친 병합은 다시 검증한다", (t) => {
+    const w = world(t)
+    const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
+    w.base({ "src/c.ts": "c2\n" })
+    w.merge()
+    w.valid(verified)
+
+    const touched = world(t)
+    const before = touched.commit({ "src/a.ts": "a\n2\n3\n" })
+    touched.base({ "src/c.ts": "c2\n" })
+    touched.mergeAs({ "src/c.ts": "c2\n", "src/b.ts": "병합하며 고쳤다\n" })
+    touched.stale(before, CODE)
+
+    const clash = world(t)
+    const mine = clash.commit({ "src/a.ts": "a\n2\n3\n" })
+    clash.base({ "src/a.ts": "b\n2\n3\n" })
+    clash.mergeAs({ "src/a.ts": "a와 b\n2\n3\n" })
+    clash.stale(mine, CODE)
+  })
+
+  test("rebase 나 강제 push 로 검증한 커밋이 이력에서 빠지면 다시 검증하고, 되돌려 다시 들어오면 유효하다", (t) => {
+    const w = world(t)
+    const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
+    w.git("checkout", "-q", "-b", "rewritten", "main")
+    w.git("update-ref", "refs/heads/feat", w.commit({ "src/a.ts": "a\n2\n3\n" }, "다시 쓴 커밋"))
+    w.stale(verified, LOST)
+    w.git("update-ref", "refs/heads/feat", verified)
+    w.valid(verified)
+  })
+
+  test("검증한 커밋이 로컬에 없으면 한 번 받아 보고, 그래도 없으면 다시 검증한다", (t) => {
+    const w = world(t)
+    w.commit({ "src/a.ts": "a\n2\n3\n" })
+    const missing = "f".repeat(40)
+    const got = w.judge(missing)
+    assert.ok(got.ok && LOST.test(got.value ?? ""))
+    assert.deepEqual(got.fetched, [missing])
+  })
+})
+
+describe("검증한 뒤 바뀐 기준 브랜치", () => {
+  test("겹치는 파일이 바뀌면 합쳤는지와 관계없이 다시 검증하고, 겹치지 않으면 둘 다 유효하다", (t) => {
+    for (const [file, text, together, overlaps] of [
+      ["src/a.ts", "1\n2\n바꿈\n", "a\n2\n바꿈\n", true],
+      ["src/c.ts", "c2\n", "c2\n", false],
+    ] as const) {
+      for (const merged of [false, true]) {
+        const w = world(t)
+        const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
+        w.base({ [file]: text })
+        if (merged) w.mergeAs({ [file]: together })
+        if (overlaps) w.stale(verified, OVERLAP)
+        else w.valid(verified)
+      }
+    }
+  })
+
+  test("같은 변경이 기준 브랜치에 먼저 들어와 PR diff 에서 사라져도 겹친 것으로 본다", (t) => {
+    for (const merged of [false, true]) {
+      const w = world(t)
+      const verified = w.commit({ "src/a.ts": "a\n2\n3\n", "src/b.ts": "b2\n" })
+      w.base({ "src/a.ts": "a\n2\n3\n" })
+      if (merged) w.merge()
+      w.stale(verified, OVERLAP)
+    }
+  })
+
+  test("검증한 뒤 붙은 문서 커밋의 파일도 PR 이 고친 파일로 센다", (t) => {
+    const w = world(t)
+    const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
+    w.commit({ "docs/guide.md": "고친 안내\n" })
+    w.valid(verified)
+    w.base({ "docs/guide.md": "기준 브랜치의 안내\n" })
+    w.stale(verified, OVERLAP)
+  })
+
+  test("이름을 바꾼 파일은 옛 경로와 새 경로를 모두 비교한다", (t) => {
+    const mine = world(t)
+    const renamed = mine.commit({ "src/b.ts": null, "src/new.ts": "b\n" })
+    mine.base({ "src/b.ts": "b2\n" })
+    mine.stale(renamed, OVERLAP)
+    const theirs = world(t)
+    const edited = theirs.commit({ "src/b.ts": "b2\n" })
+    theirs.base({ "src/b.ts": null, "src/new.ts": "b\n" })
+    theirs.stale(edited, OVERLAP)
+  })
+
+  test("PR 의 기준 브랜치가 바뀌면 새 기준 브랜치로 다시 비교한다", (t) => {
+    const w = world(t)
+    w.git("branch", "release")
+    const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
+    w.base({ "src/a.ts": "1\n2\nrelease\n" }, "release")
+    w.valid(verified)
+    w.stale(verified, /기준 브랜치 release 가/, "release")
+  })
+
+  test("공통 조상을 하나로 정하지 못하거나 기준 브랜치를 읽지 못하면 통과로 보지 않는다", (t) => {
+    const w = world(t)
+    const mine = w.commit({ "src/a.ts": "a\n2\n3\n" })
+    w.base({ "src/c.ts": "c2\n" })
+    const theirs = w.git("rev-parse", "main")
+    // 서로를 합쳐 공통 조상이 둘이 되게 한다
+    w.git("checkout", "-q", "main")
+    w.git("merge", "-q", "--no-ff", "-m", "feat 을 합친다", mine)
+    w.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    w.git("checkout", "-q", "feat")
+    w.git("merge", "-q", "--no-ff", "-m", "main 을 합친다", theirs)
+    const crossed = w.judge(w.git("rev-parse", "HEAD"))
+    assert.ok(!crossed.ok && /공통 조상이 2개/.test(crossed.error), JSON.stringify(crossed))
+    const unknown = w.judge(w.git("rev-parse", "HEAD"), "none")
+    assert.ok(!unknown.ok && /git merge-base 실패/.test(unknown.error), JSON.stringify(unknown))
+  })
+})
