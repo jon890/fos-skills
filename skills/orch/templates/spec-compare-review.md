@@ -15,16 +15,11 @@ permissions: []
 ---
 # 같은 일 두 결과의 숨긴 리뷰 ({{비교 id}} {{건 번호}}/5)
 
-<!-- {{채울 것: 칸을 채운 뒤 이 안내 주석을 지운다. 순서 파일 경로와 비교하는 모델이 적혀 있어 리뷰어가 읽으면 안 된다}}
-두 모델 비교의 숨긴 리뷰를 맡기는 순서다. 비교 전체의 순서와 판단은 templates/model-compare-record.md 에 있다.
-1. 섞을 순서를 정한다. `node -e "console.log(Math.random() < 0.5 ? 'base=A' : 'base=B')"` 의 결과를 `"$(orch paths root)/data/<보드 항목 id>/compare-keys/<비교 id>-<건 번호>.txt"` 에 적는다.
-   `base=A` 는 A.diff 가 지금 모델의 PR 이고 B.diff 가 후보 모델의 PR 이라는 뜻이다. `base=B` 는 그 반대다. 결과를 풀 때도 이 뜻으로 읽는다.
-2. 리뷰 폴더 `"$(orch paths root)/data/<보드 항목 id>/<비교 id>-<건 번호>/"` 에 `gh pr diff <PR>` 출력을 순서 파일대로 A.diff, B.diff 로 둔다. 커밋 메시지, PR 번호, 브랜치 이름은 모델을 드러내므로 넣지 않는다.
-   원래 지시서에서 branch 와 worker 칸을 뺀 본문을 같은 폴더의 spec.md 로 둔다. 두 칸에 모델 이름이 있다.
-3. Claude 리뷰어와 Codex 리뷰어의 지시서를 한 벌씩 써서 띄운다. 프론트매터의 branch 와 worker 만 다르다.
-   모델 이름, PR 번호, 브랜치 이름, 원래 지시서 경로, 순서 파일 경로를 적지 않는다. experiment 칸도 쓰지 않는다. 후보 모델 이름이 보인다.
-   permissions 는 비워 두고 paths 는 적지 않는다. PR 을 열거나 GitHub 에 게시하지 않고 파일을 고치지 않는다.
-4. 두 리뷰어가 같은 쪽을 고른 건만 그 쪽의 이김으로 센다. 다르면 갈림이고, 머지할 쪽은 model-compare-record.md 의 "머지" 로 정한다.
+<!-- {{채울 것: 칸을 채운 뒤 이 안내 주석을 지운다. 리뷰어가 읽을 글이 아니다}}
+두 모델 비교의 숨긴 리뷰 지시서다. 준비와 결과를 세는 법은 templates/model-compare-record.md 의 "숨긴 리뷰" 에 있다.
+- Claude 리뷰어와 Codex 리뷰어의 지시서를 한 벌씩 써서 띄운다. 프론트매터의 branch 와 worker 만 다르다.
+- 모델 이름, PR 번호, 브랜치 이름, 원래 지시서 경로, 순서 파일 경로를 적지 않는다. experiment 칸도 쓰지 않는다. 비교하는 모델 이름이 보인다.
+- permissions 는 비워 두고 paths 는 적지 않는다. PR 을 열거나 GitHub 에 게시하지 않고 파일을 고치지 않는다.
 -->
 
 ## 배경

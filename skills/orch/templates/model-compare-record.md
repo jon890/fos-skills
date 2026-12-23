@@ -20,7 +20,13 @@
 - 워크트리 이름(--name)도 `-base`, `-cand` 로 나눈다. 담당 경로가 겹치므로 두 번째 띄우기에 `--lint-ack "모델 비교: 같은 지시서를 두 모델에"` 를 준다.
 - LAUNCH-EFFECTIVE 를 본다. 한도 때문에 다른 모델로 떴으면 그 실행은 원래 모델의 표본에서 뺀다.
 
-숨긴 리뷰: 두 PR 이 모두 준비됨을 보내면 평소 리뷰와 별도로 templates/spec-compare-review.md 의 순서로 맡긴다.
+숨긴 리뷰: 두 PR 이 모두 준비됨을 보내면 평소 리뷰와 별도로 맡긴다.
+1. 섞을 순서를 정한다. `node -e "console.log(Math.random() < 0.5 ? 'base=A' : 'base=B')"` 의 결과를 `"$(orch paths root)/data/<보드 항목 id>/compare-keys/<비교 id>-<건 번호>.txt"` 에 적는다.
+   `base=A` 는 A.diff 가 지금 모델의 PR 이고 B.diff 가 후보 모델의 PR 이라는 뜻이다. `base=B` 는 그 반대다. 결과를 풀 때도 이 뜻으로 읽는다.
+2. 리뷰 폴더 `"$(orch paths root)/data/<보드 항목 id>/<비교 id>-<건 번호>/"` 에 `gh pr diff <PR>` 출력을 순서 파일대로 A.diff, B.diff 로 둔다. 커밋 메시지, PR 번호, 브랜치 이름은 모델을 드러내므로 넣지 않는다.
+   원래 지시서에서 branch 와 worker 칸을 뺀 본문을 같은 폴더의 spec.md 로 둔다. 두 칸에 모델 이름이 있다.
+3. templates/spec-compare-review.md 로 Claude 리뷰어와 Codex 리뷰어의 지시서를 하나씩 써서 띄운다. 리뷰어는 리뷰 폴더만 읽는다.
+4. 두 리뷰어가 같은 쪽을 고른 건만 그 쪽의 이김으로 센다. 다르면 갈림이다.
 
 머지
 - 두 리뷰어가 같은 쪽을 골랐으면 그 PR 을 머지하고 그 쪽의 이김으로 센다.

@@ -17,7 +17,7 @@ export const ROUTING_MODELS: HelpDoc = {
   command: "orch routing models",
   purpose: `일의 내용으로 고를 모델 표를 낸다. 행 하나를 골라 그 행의 후보를 지시서 worker 칸에 그대로 적고 reason 에 고른 이유를 쓴다.
   어려운 일(hard-design, impl-hard)인지는 직접 판단하고 어려운 까닭을 reason 에 적는다.
-  에이전트, 모델, effort 가운데 하나라도 후보와 다르면 outside 에 이유를 적는다. 사용자가 지정한 조합도 같다. 이때는 세대를 바꾸지 않고 띄운다. 저장소 설정 routing.pins 가 그 행에 고정한 조합은 이유 없이 쓴다.
+  에이전트, 모델, effort 가운데 하나라도 후보와 다르면 outside 에 이유를 적는다. 사용자가 지정한 조합도 같다. 이때는 세대를 바꾸지 않는다. Codex 의 옛 세대를 적었고 계정이 새 세대를 받으면 MODEL-OUTDATED 로 거절하므로 지시서를 새 세대로 고친다. 저장소 설정 routing.pins 가 그 행에 고정한 조합은 outside 없이 쓴다.
   모델의 기본 effort 로 띄우려면 effort 에 "기본" 이라고 적는다.
   사용 한도는 이유로 적지 않는다. 후보를 그대로 적으면 띄우기가 바꾼다.
   결제와 잠금 경로, 사용자를 인터뷰하는 spec 단계에는 Grok 을 고르지 않는다. Codex 와 Claude 가 모두 한도라 띄우기가 Grok 으로 바꾼 것은 경고와 함께 그대로 둔다.

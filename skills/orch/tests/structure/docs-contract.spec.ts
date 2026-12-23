@@ -130,11 +130,13 @@ test("모델 비교 절차는 두 worker 칸, 숨긴 리뷰, 머지, 판단 순�
   const start = part(procedure, "비교 시작")
   assert.ok(start.includes("`compare-<행>-<시작 날짜>-<번호>`") && !start.includes("compare-<모델>"), "비교 id 에 모델 이름이 들어간다")
   // 숨긴 리뷰: 순서 파일의 뜻과 모델 칸을 뺀 지시서 사본을 적고, 리뷰어가 읽는 본문에는 모델이 드러나는 말이 없다
-  const review = comment("spec-compare-review.md")
+  const review = part(procedure, "숨긴 리뷰")
   assert.ok(review.includes("`base=A` 는 A.diff 가 지금 모델의 PR"), "순서 파일의 뜻이 없다")
   assert.ok(review.includes("spec.md"), "리뷰어에게 모델 칸을 뺀 지시서 사본을 넘기지 않는다")
-  assert.ok(review.includes("{{채울 것:"), "안내 주석을 지우지 않은 지시서를 lint 가 알리지 못한다")
+  assert.ok(comment("spec-compare-review.md").includes("{{채울 것:"), "안내 주석을 지우지 않은 지시서를 lint 가 알리지 못한다")
   const template = read("templates", "spec-compare-review.md").replace(/<!--[\s\S]*?-->/g, "")
+  // 안내 주석을 지우지 않고 띄워도 리뷰어가 순서를 알 수 없게, 순서 파일은 비교 기록 틀에만 적는다
+  for (const leak of ["compare-keys", "base=A"]) assert.ok(!read("templates", "spec-compare-review.md").includes(leak), `숨긴 리뷰 틀에 "${leak}" 가 있다`)
   for (const leak of ["모델 이름", "후보 모델", "지금 모델", "원래 지시서 경로", "compare-keys"]) assert.ok(!template.includes(leak), `숨긴 리뷰 틀 본문에 "${leak}" 가 있다`)
   // 머지: 갈리면 P1, P2, 같으면 준비까지 분(스펙 DECISION24). 머지 전에는 routing-log 가 없어 띄우기 기록과 준비됨 status 에서 읽는다
   const merge = part(procedure, "머지")

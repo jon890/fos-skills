@@ -23,7 +23,6 @@
 // 쓰기는 routing-policy.json.lock 을 잡은 뒤 파일을 다시 읽고, 임시 파일에 쓴 다음 rename 한다.
 // 재계산 시각부터 24시간이 지나기 전에는 단가, Codex 목록, 시작 기록, 순위 스냅샷을 읽지 않는다.
 // 그 시각이 지나면 Codex 목록 캐시와 계정 홈 캐시를 비운 뒤 목록을 다시 읽는다.
-// 단가 파일을 읽지 못하면 이전 스냅샷을 유지한다. 파일은 읽었는데 단가 절이 없으면 빈 단가로 계산한다.
 // 시작 이력은 추천 스냅샷과 같이 저장소마다 ORCH_DIR 을 가른다. 홈이 아닌 저장소는 그 값을 지운 뒤 읽는다.
 import { createHash } from "node:crypto"
 import { mkdirSync } from "node:fs"
