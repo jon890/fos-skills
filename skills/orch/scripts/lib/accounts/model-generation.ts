@@ -19,7 +19,7 @@ import { run } from "../proc.ts"
 
 // 이름 맞추기와 계열, 세대 비교는 core/model-names.ts 가 소유한다. 이 파일은 그대로 다시 내보낸다
 export { CLAUDE_FAMILIES, compareGeneration, parseModel, sameFamily, type ModelName } from "../../core/model-names.ts"
-import { compareGeneration, parseModel } from "../../core/model-names.ts"
+import { compareGeneration, outOfCandidates, parseModel } from "../../core/model-names.ts"
 
 export type CodexModel = { slug: string; visibility: string | null; description: string; efforts: string[] }
 export type CodexList = { models: CodexModel[]; failure: null } | { models: null; failure: string }
@@ -176,6 +176,53 @@ export function staleRows(table: string, models: CodexModel[]): StaleRow[] {
     }
   }
   return found
+}
+
+// 끝에 붙은 날짜(`claude-haiku-4-5-20251001`)는 세대가 아니다. 떼지 않으면 같은 세대의 날짜 id 가 새 세대로 읽힌다
+function claudeName(id: string): { id: string; family: string; generation: number[] } | null {
+  const plain = id.replace(/-\d{8}$/, "")
+  const name = parseModel(plain)
+  return name?.provider === "claude" && name.generation ? { id: plain, family: name.family, generation: name.generation } : null
+}
+
+export type NewerClaude = { family: string; from: string; to: string }
+
+// 실제로 쓴 모델 ID 들 가운데 지금 세대(current)보다 새 세대를 계열마다 하나(가장 높은 것) 낸다.
+// 비교 후보가 아닌 계열(outOfCandidates), 지금 세대 값이 없는 계열, 꼴이 다른 ID, 같거나 낮은 세대는 내지 않는다
+export function newerClaude(used: readonly string[], current: Readonly<Record<string, string>>): NewerClaude[] {
+  const best = new Map<string, NewerClaude & { generation: number[] }>()
+  for (const raw of used) {
+    const name = claudeName(raw)
+    if (!name || outOfCandidates({ agent: "claude", model: name.id })) continue
+    const from = current[name.family]
+    const now = from ? claudeName(from) : null
+    if (!now || compareGeneration(name.generation, now.generation) <= 0) continue
+    const had = best.get(name.family)
+    if (!had || compareGeneration(name.generation, had.generation) > 0) best.set(name.family, { family: name.family, from, to: name.id, generation: name.generation })
+  }
+  return [...best.values()].map(({ family, from, to }) => ({ family, from, to }))
+}
+
+// 모델 표(「## 모델」 절)에서 그 계열의 to 보다 낮은 세대를 가리키는 행 이름. 후보 칸의 모양이 바뀌어도 읽게 백틱 안의 ID 만 본다
+export function claudeRows(table: string, to: string): string[] {
+  const target = claudeName(to)
+  if (!target) return []
+  const rows: string[] = []
+  let section = ""
+  for (const line of table.split("\n")) {
+    if (/^#{1,6} /.test(line)) {
+      section = line
+      continue
+    }
+    if (section !== "## 모델" || !line.startsWith("|")) continue
+    const row = line.split("|")[1]?.trim().replace(/^`|`$/g, "") ?? ""
+    const old = [...line.matchAll(/`(claude-[^`]+)`/g)].some(([, id]) => {
+      const name = claudeName(id)
+      return !!name && name.family === target.family && compareGeneration(name.generation, target.generation) < 0
+    })
+    if (old && !rows.includes(row)) rows.push(row)
+  }
+  return rows
 }
 
 // 머신의 모델 감지 기록(loop/model-watch.ts 의 model-watch.json)이 마지막으로 읽은 목록. 없으면 빈 목록이다

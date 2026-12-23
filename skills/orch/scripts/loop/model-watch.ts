@@ -30,19 +30,26 @@
 //     `model-table-<새>`(제목 「모델 표를 <새> 로 바꿀 때」)를 한 번 더한다. 보드에 쓰지 못하면 `MODEL-BOARD-FAIL` 이고 다음에 목록을 읽을 때 다시 한다.
 //     루프는 표를 고치지 않는다. 코디네이터가 작은 worker 로 PR 을 내 고친다(스펙 REQ3, DECISION16). 띄우기는 그동안에도 launch 가 새 세대로 바꾼다.
 //     tables 에 `stale:<행>:<옛>><새>` 와 `board:<새>` 로 알린 것을 둔다.
+// Claude 새 세대: Claude 는 모델 목록을 내는 명령이 없어 그 저장소의 띄우기 기록(lib/launch/launched.ts)만 본다. 모델을 부르거나 claude 를 실행하지 않는다.
+//     계열 이름으로 띄우면 Claude Code 가 최신으로 띄우므로, 세션 기록에서 읽은 effective.modelId 가 CURRENT_FAMILY_IDS 의 같은 계열보다 새 세대이면 감지한 것이다.
+//     model 칸은 읽지 못했을 때 표의 ID 가 남아 근거로 쓰지 않는다. 비교 후보 계열만 보고 끝의 날짜는 세대로 읽지 않는다(newerClaude).
+//     저장소마다 하루 한 번 본다. 새 모델마다 `MODEL-TABLE-STALE <옛> → <새> (바꿀 곳: …)` 를 한 번 알리고, Codex 표 행과 같은 보드 항목 `model-table-<새>` 를 더한다.
+//     값은 고치지 않는다. tables 에 `claude-checked`(마지막으로 본 시각), `stale:claude:<새>`, `board:<새>` 를 둔다.
+//     Codex 목록 읽기와 서로 실패에 영향받지 않는다.
 // 테스트는 상태 파일, 시각, 명령 실행기, 알림을 주입한다. 실제 codex 와 gh 를 부르지 않는다.
-import { modelItemId } from "../core/model-names.ts"
+import { CURRENT_FAMILY_IDS, modelItemId } from "../core/model-names.ts"
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { withFileLock } from "../../../../modules/file-lock.ts"
 import { defaultBase } from "../lib/git.ts"
 import { machineDir } from "../lib/machine/machine.ts"
-import { codexBin, compareGeneration, isCurrent, parseCodexModels, parseModel, staleRows, type CodexModel } from "../lib/accounts/model-generation.ts"
+import { codexBin, compareGeneration, isCurrent, parseCodexModels, parseModel, staleRows, claudeRows, newerClaude, type CodexModel } from "../lib/accounts/model-generation.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
 import { readBoard } from "../lib/board/board.ts"
 import { run } from "../lib/proc.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
 import { readSelectionTable } from "../lib/accounts/limit-table.ts"
+import { allLaunches } from "../lib/launch/launched.ts"
 
 export const WATCH_MS = 24 * 60 * 60 * 1000
 export const FIRST_COMPARE: readonly string[] = ["gpt-6.2-astra"]
@@ -65,7 +72,15 @@ export const BOARD_SKIPPED = Symbol("board-skipped")
 type BoardResult = string | null | typeof BOARD_SKIPPED
 // decisions 는 그 저장소 보드에서 done 인 항목 id 와 보드 경로를 낸다. 보드가 없거나 읽지 못하면 빈 목록이다
 export type Decisions = () => { ids: Set<string>; via: string }
-export type WatchOptions = { stateFile?: string; now?: number; exec?: Exec; notify: (notice: Notice) => void; board?: (id: string, title: string) => BoardResult; decisions?: Decisions }
+export type WatchOptions = {
+  stateFile?: string
+  now?: number
+  exec?: Exec
+  notify: (notice: Notice) => void
+  board?: (id: string, title: string) => BoardResult
+  decisions?: Decisions
+  currentClaude?: Readonly<Record<string, string>>
+}
 
 export function watchFile(): string {
   return join(machineDir(), "model-watch.json")
@@ -199,79 +214,118 @@ function tableOf(repo: string, exec: Exec): { text: string } | null {
   }
 }
 
+// 보드 항목 ID 와 제목. Codex 표 행과 Claude 새 세대가 같은 꼴을 쓴다
+const tableItem = (to: string) => [`model-table-${to.replace(/[^a-z0-9-]/g, "-")}`, `모델 표를 ${to} 로 바꿀 때`] as const
+
+function watchClaude(repo: string, file: string, now: number, exec: Exec, board: (id: string, title: string) => BoardResult, opts: WatchOptions): void {
+  const state = readWatch(file)
+  const mine: RepoWatch = state.repos[repo] ?? { checked_at: null, announced: [], boarded: [], tables: {} }
+  const checked = mine.tables["claude-checked"]
+  if (checked && now - checked.at < WATCH_MS) return
+  const used = allLaunches(repo).flatMap((launch) => launch.effective?.modelId ?? [])
+  const notices: Notice[] = []
+  const found = newerClaude(used, opts.currentClaude ?? CURRENT_FAMILY_IDS)
+  const table = found.some(({ to }) => !mine.tables[`stale:claude:${to}`]) ? tableOf(repo, exec) : null
+  for (const { from, to } of found) {
+    if (!mine.tables[`stale:claude:${to}`]) {
+      mine.tables[`stale:claude:${to}`] = { at: now }
+      const rows = table ? claudeRows(table.text, to).join(", ") || "옛 세대 행 없음" : "표를 읽지 못함"
+      notices.push({
+        kind: "MODEL-TABLE-STALE",
+        text: `${from} → ${to} (바꿀 곳: 지금 세대 scripts/core/model-names.ts 의 CURRENT_FAMILY_IDS, 모델 표 references/agent-selection.md 의 행 ${rows}, 단가표 references/model-prices.md)`,
+      })
+    }
+    if (mine.tables[`board:${to}`]) continue
+    const failed = board(...tableItem(to))
+    if (typeof failed === "string") notices.push({ kind: "MODEL-BOARD-FAIL", text: `${to}: ${failed}` })
+    else if (failed === null) mine.tables[`board:${to}`] = { at: now }
+  }
+  mine.tables["claude-checked"] = { at: now }
+  // 알림을 보내기 전에 기록한다. 보내다 죽어도 같은 모델을 다시 알리지 않는다
+  writeWatch(file, { ...state, repos: { ...state.repos, [repo]: mine } })
+  for (const notice of notices) opts.notify(notice)
+}
+
 export function watchModels(repo: string, opts: WatchOptions): void {
   const file = opts.stateFile ?? watchFile()
   const now = opts.now ?? Date.now()
   const exec = opts.exec ?? run
   const board = opts.board ?? boardWriter(repo)
   mkdirSync(dirname(file), { recursive: true })
+  const watchCodex = () => {
+    let state = readWatch(file)
+    if (state.checked_at === null || now - state.checked_at >= WATCH_MS) {
+      state = { ...state, checked_at: now }
+      const listed = exec([codexBin(), "debug", "models"], { timeoutMs: 30_000, maxBuffer: 64 * 1024 * 1024 })
+      const parsed = listed.code === 0 ? parseCodexModels(listed.stdout) : null
+      const older = parsed && parsed.failure === null ? olderList(state, parsed.models) : null
+      if (parsed && parsed.failure === null && older === null) state = newModels(state, parsed.models)
+      writeWatch(file, state)
+      if (older) opts.notify({ kind: "MODEL-LIST-OLDER", text: older })
+    }
+    // 결정 기록은 목록을 다시 읽지 않는 틱에도 본다. 보드 항목을 닫은 뒤 보드를 옮겨도 결정이 남는다
+    const open = state.found.filter((slug) => !state.decided[slug])
+    if (open.length > 0) {
+      const done = (opts.decisions ?? (() => boardDecisions(repo)))()
+      const decided = open.filter((slug) => done.ids.has(modelItemId(slug)))
+      if (decided.length > 0) {
+        state = { ...state, decided: { ...state.decided, ...Object.fromEntries(decided.map((slug) => [slug, { at: now, via: done.via }])) } }
+        writeWatch(file, state)
+      }
+    }
+    const mine: RepoWatch = state.repos[repo] ?? { checked_at: null, announced: [], boarded: [], tables: {} }
+    if (!state.models || (mine.checked_at !== null && state.checked_at !== null && mine.checked_at >= state.checked_at)) return
+    const models = state.models
+    const notices: Notice[] = []
+    for (const slug of state.found) {
+      // 결정한 모델은 알리지도 보드에 더하지도 않는다. 기록에는 넣어 결정 기록이 지워져도 이 저장소에 다시 알리지 않는다
+      if (state.decided[slug]) {
+        if (!mine.announced.includes(slug)) mine.announced.push(slug)
+        if (!mine.boarded.includes(slug)) mine.boarded.push(slug)
+        continue
+      }
+      if (!mine.announced.includes(slug)) {
+        mine.announced.push(slug)
+        const description = models.find((m) => m.slug === slug)?.description ?? ""
+        notices.push({ kind: "MODEL-NEW", text: `${slug} ${description}`.trim() })
+      }
+      // 보드 쓰기는 성공할 때까지 목록을 읽을 때마다 같은 항목 ID 로 다시 한다. Run 알림은 다시 보내지 않는다
+      if (mine.boarded.includes(slug)) continue
+      const failed = board(modelItemId(slug), `새 모델 ${slug}`)
+      if (typeof failed === "string") notices.push({ kind: "MODEL-BOARD-FAIL", text: `${slug}: ${failed}` })
+      else if (failed === null) mine.boarded.push(slug)
+    }
+    mine.checked_at = now
+    // 알림을 보내기 전에 기록한다. 보내다 죽어도 같은 모델을 다시 알리지 않는다
+    state = { ...state, repos: { ...state.repos, [repo]: mine } }
+    writeWatch(file, state)
+    for (const notice of notices) opts.notify(notice)
+    const table = tableOf(repo, exec)
+    if (!table) return
+    // 표는 고치지 않고 알린다. 같은 행과 같은 바꿈은 한 번만, 보드 항목은 새 세대마다 하나다
+    const later: Notice[] = []
+    for (const stale of staleRows(table.text, models)) {
+      const seen = `stale:${stale.row}:${stale.from}>${stale.to}`
+      if (!mine.tables[seen]) {
+        mine.tables[seen] = { at: now }
+        later.push({ kind: "MODEL-TABLE-STALE", text: `${stale.row} ${stale.from} → ${stale.to}` })
+      }
+      if (mine.tables[`board:${stale.to}`]) continue
+      const failed = board(...tableItem(stale.to))
+      if (typeof failed === "string") later.push({ kind: "MODEL-BOARD-FAIL", text: `${stale.to}: ${failed}` })
+      else if (failed === null) mine.tables[`board:${stale.to}`] = { at: now }
+    }
+    writeWatch(file, { ...state, repos: { ...state.repos, [repo]: mine } })
+    for (const notice of later) opts.notify(notice)
+  }
   withFileLock(
     file,
     () => {
-      let state = readWatch(file)
-      if (state.checked_at === null || now - state.checked_at >= WATCH_MS) {
-        state = { ...state, checked_at: now }
-        const listed = exec([codexBin(), "debug", "models"], { timeoutMs: 30_000, maxBuffer: 64 * 1024 * 1024 })
-        const parsed = listed.code === 0 ? parseCodexModels(listed.stdout) : null
-        const older = parsed && parsed.failure === null ? olderList(state, parsed.models) : null
-        if (parsed && parsed.failure === null && older === null) state = newModels(state, parsed.models)
-        writeWatch(file, state)
-        if (older) opts.notify({ kind: "MODEL-LIST-OLDER", text: older })
+      try {
+        watchCodex()
+      } finally {
+        watchClaude(repo, file, now, exec, board, opts)
       }
-      // 결정 기록은 목록을 다시 읽지 않는 틱에도 본다. 보드 항목을 닫은 뒤 보드를 옮겨도 결정이 남는다
-      const open = state.found.filter((slug) => !state.decided[slug])
-      if (open.length > 0) {
-        const done = (opts.decisions ?? (() => boardDecisions(repo)))()
-        const decided = open.filter((slug) => done.ids.has(modelItemId(slug)))
-        if (decided.length > 0) {
-          state = { ...state, decided: { ...state.decided, ...Object.fromEntries(decided.map((slug) => [slug, { at: now, via: done.via }])) } }
-          writeWatch(file, state)
-        }
-      }
-      const mine: RepoWatch = state.repos[repo] ?? { checked_at: null, announced: [], boarded: [], tables: {} }
-      if (!state.models || (mine.checked_at !== null && state.checked_at !== null && mine.checked_at >= state.checked_at)) return
-      const models = state.models
-      const notices: Notice[] = []
-      for (const slug of state.found) {
-        // 결정한 모델은 알리지도 보드에 더하지도 않는다. 기록에는 넣어 결정 기록이 지워져도 이 저장소에 다시 알리지 않는다
-        if (state.decided[slug]) {
-          if (!mine.announced.includes(slug)) mine.announced.push(slug)
-          if (!mine.boarded.includes(slug)) mine.boarded.push(slug)
-          continue
-        }
-        if (!mine.announced.includes(slug)) {
-          mine.announced.push(slug)
-          const description = models.find((m) => m.slug === slug)?.description ?? ""
-          notices.push({ kind: "MODEL-NEW", text: `${slug} ${description}`.trim() })
-        }
-        // 보드 쓰기는 성공할 때까지 목록을 읽을 때마다 같은 항목 ID 로 다시 한다. Run 알림은 다시 보내지 않는다
-        if (mine.boarded.includes(slug)) continue
-        const failed = board(modelItemId(slug), `새 모델 ${slug}`)
-        if (typeof failed === "string") notices.push({ kind: "MODEL-BOARD-FAIL", text: `${slug}: ${failed}` })
-        else if (failed === null) mine.boarded.push(slug)
-      }
-      mine.checked_at = now
-      // 알림을 보내기 전에 기록한다. 보내다 죽어도 같은 모델을 다시 알리지 않는다
-      state = { ...state, repos: { ...state.repos, [repo]: mine } }
-      writeWatch(file, state)
-      for (const notice of notices) opts.notify(notice)
-      const table = tableOf(repo, exec)
-      if (!table) return
-      // 표는 고치지 않고 알린다. 같은 행과 같은 바꿈은 한 번만, 보드 항목은 새 세대마다 하나다
-      const later: Notice[] = []
-      for (const stale of staleRows(table.text, models)) {
-        const seen = `stale:${stale.row}:${stale.from}>${stale.to}`
-        if (!mine.tables[seen]) {
-          mine.tables[seen] = { at: now }
-          later.push({ kind: "MODEL-TABLE-STALE", text: `${stale.row} ${stale.from} → ${stale.to}` })
-        }
-        if (mine.tables[`board:${stale.to}`]) continue
-        const failed = board(`model-table-${stale.to.replace(/[^a-z0-9-]/g, "-")}`, `모델 표를 ${stale.to} 로 바꿀 때`)
-        if (typeof failed === "string") later.push({ kind: "MODEL-BOARD-FAIL", text: `${stale.to}: ${failed}` })
-        else if (failed === null) mine.tables[`board:${stale.to}`] = { at: now }
-      }
-      writeWatch(file, { ...state, repos: { ...state.repos, [repo]: mine } })
-      for (const notice of later) opts.notify(notice)
     },
     { waitMs: 5_000, staleMs: 10 * 60_000 },
   )

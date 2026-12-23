@@ -11,6 +11,8 @@ import { withGitTop } from "../../../../modules/work-board/path.ts"
 import { repoGit, repoTop } from "../../tests/helpers/repo-git.ts"
 import { withRun } from "../lib/proc.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
+import { recordLaunch } from "../lib/launch/launched.ts"
+import { pathOf } from "../lib/paths.ts"
 import { BOARD_SKIPPED, boardDecisions, boardWriter, FIRST_COMPARE, newModels, olderList, readWatch, TABLE_PATH, WATCH_MS, watchModels, type Notice } from "./model-watch.ts"
 
 const DAY = WATCH_MS
@@ -414,5 +416,100 @@ describe("낡은 표 행", () => {
     ready = true
     assert.deepEqual(watch(repo, DAY, undefined, board), [])
     assert.deepEqual(written.sort(), ["model-new-gpt-6-2-astra", "model-table-gpt-6-3-sol"])
+  })
+})
+
+describe("Claude 새 세대", () => {
+  const CURRENT = { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5", fable: "claude-fable-5-2" }
+  const TABLE = [
+    "## 모델",
+    "| 행 | 쓰는 일 | 후보 | 근거 |",
+    "| `simple-apply` | 문서 | `claude` `claude-sonnet-5-5` `low` | 근거 |",
+    "| `ui-design` | 시안 | `claude` `claude-opus-5-5` `high` | 근거 |",
+    "| `review` | 리뷰 | `claude` `claude-sonnet-5-5` `high` / `codex` `gpt-6.2-sol` `medium` | 근거 |",
+    "",
+    "## 모델 등급",
+  ].join("\n")
+
+  function claudeRepo(name = "claude-repo"): string {
+    const repo = join(tmp, name)
+    mkdirSync(join(repo, "skills/orch/references"), { recursive: true })
+    writeFileSync(join(repo, TABLE_PATH), TABLE)
+    originTable = TABLE
+    return repo
+  }
+  let dispatched = 0
+  function launched(repo: string, modelId: string | null, model = modelId): void {
+    withRun(exec, () => recordLaunch(repo, { dispatch: `ctx_${++dispatched}`, terminal: null, worktree: repo, run: null, agent: "claude", model, effective: { agent: "claude", modelId } }))
+  }
+  function claudeWatch(repo: string, now: number, written: string[] = []): Notice[] {
+    const notices: Notice[] = []
+    const board = (id: string, title: string) => {
+      written.push(`${id} ${title}`)
+      return null
+    }
+    withRun(exec, () => watchModels(repo, { stateFile: join(tmp, "machine", "model-watch.json"), now, exec, board, currentClaude: CURRENT, notify: (n) => notices.push(n) }))
+    return notices
+  }
+
+  test("지금 세대가 5.5 이고 띄우기 기록에 5.6 이 있으면 알림과 보드 항목을 한 번만 낸다. Codex 목록을 읽지 못해도 낸다", () => {
+    const repo = claudeRepo()
+    process.env.CODEX_BIN = join(tmp, "missing-codex")
+    launched(repo, "claude-sonnet-5-6")
+    launched(repo, "claude-sonnet-5-6")
+    const written: string[] = []
+    const first = claudeWatch(repo, 0, written)
+    assert.deepEqual(first, [
+      {
+        kind: "MODEL-TABLE-STALE",
+        text: "claude-sonnet-5-5 → claude-sonnet-5-6 (바꿀 곳: 지금 세대 scripts/core/model-names.ts 의 CURRENT_FAMILY_IDS, 모델 표 references/agent-selection.md 의 행 simple-apply, review, 단가표 references/model-prices.md)",
+      },
+    ])
+    assert.deepEqual(written, ["model-table-claude-sonnet-5-6 모델 표를 claude-sonnet-5-6 로 바꿀 때"])
+    assert.deepEqual(claudeWatch(repo, DAY, written), [])
+    assert.equal(written.length, 1)
+  })
+
+  test("같은 모델은 저장소마다 한 번씩 알리고, 하루가 지나기 전에는 기록을 다시 보지 않는다", () => {
+    const repo = claudeRepo()
+    const other = claudeRepo("claude-other")
+    assert.deepEqual(claudeWatch(repo, 0), [])
+    launched(repo, "claude-opus-5-6")
+    launched(other, "claude-opus-5-6")
+    assert.deepEqual(claudeWatch(repo, DAY - 1), [])
+    assert.equal(claudeWatch(repo, DAY).length, 1)
+    assert.equal(claudeWatch(other, DAY).length, 1)
+  })
+
+  test("같거나 낮은 세대, 날짜가 붙은 같은 세대, 꼴이 다른 ID, 후보가 아닌 계열, 읽지 못한 ID 로는 알리지 않는다", () => {
+    const repo = claudeRepo()
+    for (const id of ["claude-opus-5-5", "claude-opus-5", "claude-fable-5-2-20261001", "claude-3-7-sonnet-20250219", "claude-opus-5-6[1m]", "opus", "<synthetic>", "claude-haiku-6"]) launched(repo, id)
+    // 모델 ID 를 읽지 못한 띄우기는 model 칸에 표의 ID 가 남는다. 근거로 쓰지 않는다
+    launched(repo, null, "claude-opus-9")
+    const written: string[] = []
+    assert.deepEqual(claudeWatch(repo, 0, written), [])
+    assert.deepEqual(written, [])
+  })
+
+  test("날짜가 붙은 새 세대는 날짜를 뺀 ID 로 알리고, 계열마다 가장 높은 세대 하나만 알린다", () => {
+    const repo = claudeRepo()
+    for (const id of ["claude-opus-5-6", "claude-opus-6-20270101"]) launched(repo, id)
+    const written: string[] = []
+    assert.equal(claudeWatch(repo, 0, written).length, 1)
+    assert.deepEqual(written, ["model-table-claude-opus-6 모델 표를 claude-opus-6 로 바꿀 때"])
+  })
+
+  test("띄우기 기록을 읽지 못해도 Codex 감지는 돈다", () => {
+    const repo = claudeRepo()
+    codexList(TODAY)
+    const dir = join(
+      withRun(exec, () => pathOf("state", repo)),
+      "launched-workers",
+    )
+    mkdirSync(join(dir, ".."), { recursive: true })
+    writeFileSync(dir, "폴더가 아니다")
+    const notices: Notice[] = []
+    assert.throws(() => withRun(exec, () => watchModels(repo, { stateFile: join(tmp, "machine", "model-watch.json"), now: 0, exec, board: () => null, notify: (n) => notices.push(n) })))
+    assert.ok(notices.some((n) => n.kind === "MODEL-NEW"))
   })
 })
