@@ -12,6 +12,10 @@
 // 배수를 정한다(SLOWDOWN 표, 50% 미만 2배, 20% 미만 4배). 초기화 시각이 지났거나 값을 읽지 못하면 1 이다.
 // 남은 한도는 `gh api rate_limit` 응답의 자원별 remaining, limit, reset 이고, 인증 주체와 호스트마다 BUDGET_SHARE_MS 동안
 // 같은 저장소의 orch 프로세스가 나눠 쓴다(readBudget, recordBudget). 읽는 곳은 lib/github/gh.ts 의 ghBudgetSlowdown 이다.
+//
+// `rate_limit` 은 실제 사용량보다 많이 남았다고 답할 때가 있다(2026-12-23 실측: 같은 시점에 rate_limit 4,620, `api user` 헤더 3,115.
+// 바닥난 때에는 rate_limit 4,177, 헤더 0). rate_limit 응답 자체의 헤더도 같은 값이라, 자원마다 실제 조회 한 번(`api -i`)의
+// X-RateLimit-* 헤더를 함께 읽고 남은 수가 적은 쪽을 믿는다(leastRemaining). 이 조회는 한도를 1 쓰므로 HEADER_SHARE_MS 동안 나눠 쓴다(state/gh/budget-headers.json)
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
@@ -143,11 +147,31 @@ export const SLOWDOWN: readonly { below: number; factor: number }[] = [
   { below: 0.5, factor: 2 },
 ]
 export const BUDGET_SHARE_MS = 60_000
+export const HEADER_SHARE_MS = 300_000
 // 늦추기를 판정할 자원. 자동 대기가 주로 쓰는 GraphQL 과 REST 다
 export const BUDGET_RESOURCES = ["graphql", "core"] as const
 
 export type BudgetResources = Record<string, { remaining?: number; limit?: number; reset?: number }>
 export type Slowdown = { factor: number; resource?: string; percent?: number }
+
+// `gh api -i` 출력의 X-RateLimit-* 헤더. 남은 수, 한도, 초기화 시각 가운데 하나라도 없으면 null 이다
+export function headerBudget(text: string): { remaining: number; limit: number; reset: number } | null {
+  const read = (name: string) => Number(text.match(new RegExp(`^x-ratelimit-${name}: *(\\d+)\\s*$`, "im"))?.[1] ?? NaN)
+  const entry = { remaining: read("remaining"), limit: read("limit"), reset: read("reset") }
+  return Object.values(entry).every(Number.isFinite) ? entry : null
+}
+
+// 자원마다 남은 수가 적은 쪽. 초기화 시각이 지난 값은 옛 창의 것이라 버린다
+export function leastRemaining(first: BudgetResources | null, second: BudgetResources | null, now: number): BudgetResources {
+  const merged: BudgetResources = {}
+  for (const resources of [first, second]) {
+    for (const [name, entry] of Object.entries(resources ?? {})) {
+      if (!(Number(entry?.reset) * 1000 > now)) continue
+      if (!merged[name] || Number(entry.remaining) < Number(merged[name].remaining)) merged[name] = entry
+    }
+  }
+  return merged
+}
 
 // 남은 비율로 정한 대기 간격 배수. resetAt 은 초기화 시각(ms)이다. 지났거나 값을 읽지 못하면 지금 간격(1)이다
 export function budgetSlowdown(remaining: number, limit: number, resetAt: number, now: number): number {
@@ -173,11 +197,13 @@ export function slowdownLine(slowdown: Slowdown, what: string): string {
 }
 
 type BudgetShare = { account: string; host: string; at: number; resources: BudgetResources }
-const BUDGET_FILE = "budget.json"
+type ShareKind = { file: string; ms: number }
+export const API_SHARE: ShareKind = { file: "budget.json", ms: BUDGET_SHARE_MS }
+export const HEADER_SHARE: ShareKind = { file: "budget-headers.json", ms: HEADER_SHARE_MS }
 
-function readShares(root: string): BudgetShare[] {
+function readShares(root: string, file: string): BudgetShare[] {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(join(root, BUDGET_FILE), "utf8"))
+    const parsed: unknown = JSON.parse(readFileSync(join(root, file), "utf8"))
     if (!Array.isArray(parsed)) return []
     return parsed.filter(
       (share): share is BudgetShare => isObject(share) && typeof share.account === "string" && typeof share.host === "string" && Number.isFinite(share.at) && isObject(share.resources),
@@ -187,21 +213,21 @@ function readShares(root: string): BudgetShare[] {
   }
 }
 
-// 같은 인증 주체와 호스트가 BUDGET_SHARE_MS 안에 읽은 남은 한도. 없으면 null 이다
-export function readBudget(root: string, account: string, host: string, now: number): BudgetResources | null {
+// 같은 인증 주체와 호스트가 나눠 쓰는 시간 안에 읽은 남은 한도. 없으면 null 이다
+export function readBudget(root: string, account: string, host: string, now: number, kind: ShareKind = API_SHARE): BudgetResources | null {
   const key = host.toLowerCase()
-  return readShares(root).find((share) => share.account === account && share.host === key && share.at <= now && now - share.at < BUDGET_SHARE_MS)?.resources ?? null
+  return readShares(root, kind.file).find((share) => share.account === account && share.host === key && share.at <= now && now - share.at < kind.ms)?.resources ?? null
 }
 
 // 읽은 남은 한도를 적는다. 지난 기록과 같은 인증 주체, 호스트의 옛 기록은 뺀다. 못 적어도 판정은 그대로 쓴다
-export function recordBudget(root: string, account: string, host: string, resources: BudgetResources, now: number): void {
+export function recordBudget(root: string, account: string, host: string, resources: BudgetResources, now: number, kind: ShareKind = API_SHARE): void {
   try {
     mkdirSync(root, { recursive: true, mode: 0o700 })
     const key = host.toLowerCase()
-    const shares = readShares(root).filter((share) => now - share.at < BUDGET_SHARE_MS && !(share.account === account && share.host === key))
-    const temporary = join(root, `${BUDGET_FILE}.${randomUUID()}.tmp`)
+    const shares = readShares(root, kind.file).filter((share) => now - share.at < kind.ms && !(share.account === account && share.host === key))
+    const temporary = join(root, `${kind.file}.${randomUUID()}.tmp`)
     writeFileSync(temporary, JSON.stringify([...shares, { account, host: key, at: now, resources }]) + "\n", { mode: 0o600 })
-    renameSync(temporary, join(root, BUDGET_FILE))
+    renameSync(temporary, join(root, kind.file))
   } catch {
     /* 공유 파일을 못 적으면 다음 호출이 다시 읽는다. */
   }

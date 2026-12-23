@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import {
+  headerBudget,
   accountKey,
   activeMark,
   BUDGET_SHARE_MS,
@@ -142,4 +143,10 @@ test("읽은 남은 한도는 같은 인증 주체와 호스트에만 1분 동�
   assert.equal(readBudget(root, "a", "ghe.example.com", NOW), null, "다른 호스트는 따로 읽는다")
   recordBudget(root, "b", "github.com", resources, NOW + 1)
   assert.deepEqual(readBudget(root, "a", "github.com", NOW + 1), resources, "다른 주체를 적어도 앞 기록을 지우지 않는다")
+})
+
+test("gh api -i 출력에서 남은 한도를 읽고, 헤더가 모자라면 읽지 않는다", () => {
+  const text = "HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: 1797992650\r\n\r\n{}"
+  assert.deepEqual(headerBudget(text), { remaining: 0, limit: 5000, reset: 1797992650 })
+  assert.equal(headerBudget("HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: 5000\r\n"), null)
 })

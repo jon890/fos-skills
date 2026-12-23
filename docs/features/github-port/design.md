@@ -133,6 +133,7 @@ interface Checks {             // PR 체크 사실(스펙 DECISION5)
   reviewRuns(ref: RepoRef, query: ReviewRunQuery): Got<WorkflowRun[]>
   rerunFailed(ref: RepoRef, run: number): Got<void>
   rateLimitReset(ref: RepoRef, limit: GhRateLimit): number | undefined
+  rateLimitHeaders(host: string, resource: "core" | "graphql"): Got<{ remaining: number; limit: number; reset: number } | null>   // 실제 조회 응답의 헤더
 }
 interface Issues {             // 스펙 DECISION7
   view(ref: RepoRef, n: number): Got<IssueFacts>

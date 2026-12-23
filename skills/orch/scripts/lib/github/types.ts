@@ -158,5 +158,7 @@ export interface GitHub {
     reviewRuns(ref: RepoRef, query: { workflow: string; status: string; perPage: number; page: number }, read: { cwd: string }): Got<unknown>
     rerunFailed(ref: RepoRef, run: number | string, read: { cwd: string }): Got<string>
     rateLimitReset(host: string, read: { cwd: string }): Got<RateLimits | null>
+    // 자원 하나를 실제로 조회해 응답 헤더의 남은 한도를 읽는다. 헤더가 없으면 null 이다
+    rateLimitHeaders(host: string, resource: "core" | "graphql", read: { cwd: string }): Got<{ remaining: number; limit: number; reset: number } | null>
   }
 }
