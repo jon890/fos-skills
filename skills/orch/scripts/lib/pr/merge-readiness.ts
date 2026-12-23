@@ -53,7 +53,7 @@ export { blocksMerge, blocksReady } from "../../core/merge-readiness.ts"
 
 // 스레드 수 명령의 기본값. dir 은 scripts 아래 진입 폴더(queue, loop)다. 옛 명령과 같은 글자를 내려고 정규화하지 않고 잇는다
 export function threadsScript(dir: string): string {
-  return `${dir}/../../../review-fix/scripts/review_threads.ts`
+  return `${dir}/../../../pr-review/scripts/review_threads.ts`
 }
 
 export function defaultThreadsCmd(dir: string): string {

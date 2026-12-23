@@ -1,5 +1,9 @@
 # CHANGELOG: plan
 
+## 0.27.2 (2026-12-24)
+
+- `overlay_paths.ts --skill pr-review` 가 옛 이름 `review-fix-overlay.md` 도 함께 찾아요.
+
 ## 0.27.1 (2026-12-23)
 
 - 계획의 검증 명령에 한국어 검사를 넣으라는 안내를 뺐어요. `.md` 는 Claude Code 의 편집 훅과 worker 커밋 훅이 검사해요.

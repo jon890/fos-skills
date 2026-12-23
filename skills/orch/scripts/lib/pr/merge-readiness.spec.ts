@@ -139,7 +139,7 @@ test("known 으로 준 읽기 함수는 그 값이 필요할 때 한 번만 불�
 })
 
 test("스레드 기본 명령은 진입 폴더에서 review_threads.ts 로 정규화하지 않고 잇는다(옛 명령과 같은 글자)", () => {
-  assert.equal(defaultThreadsCmd("/x/scripts/loop"), `node '/x/scripts/loop/../../../review-fix/scripts/review_threads.ts' list --count "$OWNER" "$REPO" "$PR"`)
+  assert.equal(defaultThreadsCmd("/x/scripts/loop"), `node '/x/scripts/loop/../../../pr-review/scripts/review_threads.ts' list --count "$OWNER" "$REPO" "$PR"`)
 })
 
 function migrationRepo(t: Parameters<typeof tempDir>[1]): string {

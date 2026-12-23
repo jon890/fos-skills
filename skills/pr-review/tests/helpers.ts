@@ -1,4 +1,4 @@
-// review-fix 명령 테스트의 공용 helper. 명령의 main 을 이 프로세스에서 부르고, 자식 프로세스(gh, ssh, git)는 메모리 가짜로 대신한다.
+// pr-review 명령 테스트의 공용 helper. 명령의 main 을 이 프로세스에서 부르고, 자식 프로세스(gh, ssh, git)는 메모리 가짜로 대신한다.
 // 프로세스를 띄우지 않는다(docs/contributing.md 의 "테스트에서 프로세스를 띄우지 않기"). 스크립트는 io.ts 의 host 로만 운영체제에 닿는다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다. GitHub 에는 닿지 않는다.
 
@@ -92,14 +92,53 @@ function ruled(rules: Rule[]) {
   return { setRules: (next: Rule[]) => (current = next), calls: () => [...log], answer }
 }
 
-// 이 명령들이 git 에 묻는 것만 아는 가짜 저장소. origin 이 null 이면 리모트가 없다. status 는 `git status --short` 의 줄이다
+// 이 명령들이 git 에 묻는 것만 아는 가짜 저장소. origin 이 null 이면 리모트가 없다. status 는 `git status --short` 의 줄이다.
+// 커밋은 이름과 부모로만 두고, 브랜치마다 가리킨 커밋의 기록(reflog)을 남긴다. 실제 git 과 같은 답인지는 실제 저장소로 따로 대조했다
 function fakeGit(origin: string | null) {
-  const state = { origin, branch: "main", status: [] as string[] }
+  const state = {
+    status: [] as string[],
+    // 커밋마다 부모. base 는 처음부터 있다
+    parents: { base: "" } as Record<string, string>,
+    // 브랜치마다 가리킨 커밋의 기록. 마지막이 지금이다
+    branches: { main: ["base"] } as Record<string, string[]>,
+    branch: "main",
+    // 원격마다 푸시 주소. fetchUrls 에 없으면 가져오는 주소도 같다
+    remotes: (origin === null ? {} : { origin: [origin] }) as Record<string, string[]>,
+    fetchUrls: {} as Record<string, string>,
+    config: {} as Record<string, string>,
+  }
+  const tip = (name: string) => state.branches[name].at(-1)!
+  const lineage = (commit: string): string[] => (commit ? [commit, ...lineage(state.parents[commit])] : [])
+  const resolve = (name: string) => (name === "HEAD" ? tip(state.branch) : name)
+  const yes = (value: boolean): Answer => ({ code: value ? 0 : 1 })
+  const lines = (list: string[]): Answer => ({ stdout: list.map((line) => `${line}\n`).join("") })
   const answer = (args: string[]): Answer => {
     const key = args.join(" ")
-    if (key === "remote get-url origin") return state.origin === null ? { code: 2, stderr: "error: No such remote 'origin'\n" } : { stdout: `${state.origin}\n` }
-    if (key === "status --porcelain" || key === "status --short") return { stdout: state.status.map((line) => `${line}\n`).join("") }
-    if (key === "branch --show-current") return { stdout: `${state.branch}\n` }
+    const last = args.at(-1)!
+    if (key.startsWith("remote get-url ")) {
+      const urls = state.remotes[last]
+      if (!urls) return { code: 2, stderr: `error: No such remote '${last}'\n` }
+      return lines(key.includes("--push --all") ? urls : [state.fetchUrls[last] ?? urls[0]])
+    }
+    if (key === "remote") return lines(Object.keys(state.remotes).sort())
+    if (key === "status --porcelain" || key === "status --short") return lines(state.status)
+    if (key === "branch --show-current") return lines([state.branch])
+    if (key === "rev-parse HEAD") return lines([tip(state.branch)])
+    if (key.startsWith("config --get ")) return last in state.config ? lines([state.config[last]]) : { code: 1 }
+    if (key.startsWith("show-ref --verify --quiet refs/heads/")) return yes(last.slice("refs/heads/".length) in state.branches)
+    if (key.startsWith("merge-base --is-ancestor ")) {
+      const [older, newer] = args.slice(2).map(resolve)
+      return older in state.parents && newer in state.parents ? yes(lineage(newer).includes(older)) : { code: 128, stderr: "fatal: Not a valid commit name\n" }
+    }
+    if (key.startsWith("log -g --format=%H refs/heads/")) return lines([...state.branches[args[3].slice("refs/heads/".length)]].reverse())
+    if (key.startsWith("log --oneline --first-parent ") && last.endsWith("..HEAD")) {
+      const old = lineage(last.slice(0, -"..HEAD".length))
+      return lines(lineage(resolve("HEAD")).filter((commit) => !old.includes(commit)))
+    }
+    if (key.startsWith("checkout -q ") && args[2] in state.branches) {
+      state.branch = args[2]
+      return {}
+    }
     throw new Error(`가짜 git 이 모르는 명령: git ${key}`)
   }
   return { state, answer }
@@ -110,7 +149,7 @@ const THREADS = join(import.meta.dirname, "..", "scripts", "review_threads.ts")
 // 임시 폴더(root)와 가짜 gh, ssh, git. origin 을 주면 그 주소의 리모트를 건다. null 이면 리모트가 없다.
 // exec 는 GH_HOST 를 지운 환경에서 main 을 부른다. collect_review 가 띄우는 `node review_threads.ts` 는 그 main 을 이 프로세스에서 부른다
 export function setup(t: TestContext, opts: { origin?: string | null } = {}) {
-  const root = tempDir("review-fix-", t)
+  const root = tempDir("pr-review-", t)
   const gh = ruled([])
   const ssh = ruled([{ stdout: "hostname github.com\n" }])
   const git = fakeGit(opts.origin === undefined ? "git@github.com:o/r.git" : opts.origin)

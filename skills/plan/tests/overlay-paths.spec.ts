@@ -11,20 +11,20 @@ type Output = { monorepo: boolean; subprojects: string[]; targets: string[]; rea
 
 function repo(): Repo {
   const r = new Repo("plan-overlay-", true)
-  r.file(".claude/review-fix-overlay.md", "루트")
+  r.file(".claude/verify-overlay.md", "루트")
   r.file("CLAUDE.md", "지침")
   return r
 }
 
 function monorepo(r: Repo): void {
   r.file("frontend/.claude/plan-overlay.md", LAYOUT("frontend", "fe-"))
-  r.file("frontend/.claude/review-fix-overlay.md", "프론트")
+  r.file("frontend/.claude/verify-overlay.md", "프론트")
   r.file("backend/.claude/plan-overlay.md", LAYOUT("backend", "be-"))
   r.file("backend/CLAUDE.md", "백엔드 지침")
 }
 
 function main(r: Repo, args: string[], opts: { skill?: string; cwd?: string; input?: string } = {}): { code: number | null; out: Output | null; result: Result } {
-  const result = r.run(OVERLAY, ["--skill", opts.skill ?? "review-fix", ...args], { input: opts.input ?? "" })
+  const result = r.run(OVERLAY, ["--skill", opts.skill ?? "verify", ...args], { input: opts.input ?? "" })
   return { code: result.code, out: result.stdout ? (JSON.parse(result.stdout) as Output) : null, result }
 }
 
@@ -112,11 +112,33 @@ test("docs-consolidate 는 하위 프로젝트와 루트에서 따로 자기 오
   assert.ok(existing(paths).includes(".claude/docs-audit-overlay.md"))
 })
 
+test("pr-review 는 폴더마다 옛 이름 review-fix 의 설정을 먼저 내고 둘 다 읽게 한다", () => {
+  const files = (directory: string) => [`${directory}review-fix-overlay.md`, `${directory}pr-review-overlay.md`]
+  const r = repo()
+  for (const file of files(".claude/")) r.file(file, "루트")
+  assert.deepEqual(main(r, [], { skill: "pr-review" }).out!.search["."].slice(0, 3), [...files(".claude/"), "CLAUDE.md"])
+
+  // 하위 프로젝트에 옛 설정만 있어도 그 폴더를 하위 프로젝트로 보고 읽는다
+  r.file("frontend/.claude/review-fix-overlay.md", "프론트")
+  const { code, out } = main(r, ["frontend/a.ts"], { skill: "pr-review" })
+  assert.equal(code, 0)
+  assert.deepEqual(existing(out!.search.frontend).slice(0, 3), ["frontend/.claude/review-fix-overlay.md", ...files(".claude/")])
+  r.file("frontend/.claude/pr-review-overlay.md", "프론트")
+  assert.deepEqual(existing(main(r, ["frontend/a.ts"], { skill: "pr-review" }).out!.search.frontend).slice(0, 4), [...files("frontend/.claude/"), ...files(".claude/")])
+})
+
+test("pr-review 의 설정이 없으면 두 이름을 모두 (없음) 으로 내고, 다른 스킬에는 옛 이름을 내지 않는다", () => {
+  const r = repo()
+  const missing = main(r, [], { skill: "pr-review" }).out!.search["."].filter((p) => p.endsWith("-overlay.md"))
+  assert.deepEqual(missing, ["(없음) .claude/review-fix-overlay.md", "(없음) .claude/pr-review-overlay.md"])
+  assert.ok(!main(r, []).out!.search["."].some((p) => p.includes("review-fix")))
+})
+
 test("단일 저장소는 이전 순서를 지킨다", () => {
   const { code, out } = main(repo(), ["src/app.ts"])
   assert.equal(code, 0)
   assert.equal(out!.monorepo, false)
-  assert.deepEqual(out!.search["."].slice(0, 2), [".claude/review-fix-overlay.md", "CLAUDE.md"])
+  assert.deepEqual(out!.search["."].slice(0, 2), [".claude/verify-overlay.md", "CLAUDE.md"])
 })
 
 test("경로가 한 하위 프로젝트에 있으면 그것이 대상이다", () => {
@@ -124,14 +146,14 @@ test("경로가 한 하위 프로젝트에 있으면 그것이 대상이다", ()
   monorepo(r)
   const { code, out } = main(r, ["frontend/src/app.ts", "frontend/docs/flow.md"])
   assert.deepEqual([code, out!.targets, out!.reason], [0, ["frontend"], "paths"])
-  assert.deepEqual(out!.search.frontend.slice(0, 3), ["frontend/.claude/review-fix-overlay.md", ".claude/review-fix-overlay.md", "CLAUDE.md"])
+  assert.deepEqual(out!.search.frontend.slice(0, 3), ["frontend/.claude/verify-overlay.md", ".claude/verify-overlay.md", "CLAUDE.md"])
 })
 
 test("하위 프로젝트의 지침 파일은 루트 지침보다 앞선다", () => {
   const r = repo()
   monorepo(r)
   const { out } = main(r, ["backend/src/App.java"])
-  assert.deepEqual(out!.search.backend.slice(0, 3), [".claude/review-fix-overlay.md", "backend/CLAUDE.md", "CLAUDE.md"])
+  assert.deepEqual(out!.search.backend.slice(0, 3), [".claude/verify-overlay.md", "backend/CLAUDE.md", "CLAUDE.md"])
 })
 
 test("경로가 여러 하위 프로젝트에 걸치면 둘 다 낸다", () => {
@@ -172,8 +194,8 @@ test("사용자가 고른 하위 프로젝트가 이기고 있어야 한다", ()
 test("cwd 가 하위 프로젝트 안이면 그것이 대상이다", () => {
   const r = repo()
   monorepo(r)
-  assert.equal(r.run(OVERLAY, ["--skill", "review-fix"]).code, 1, "루트에서는 정하지 못한다")
-  const done = run(OVERLAY, { cwd: join(r.root, "frontend"), args: ["--skill", "review-fix"] })
+  assert.equal(r.run(OVERLAY, ["--skill", "verify"]).code, 1, "루트에서는 정하지 못한다")
+  const done = run(OVERLAY, { cwd: join(r.root, "frontend"), args: ["--skill", "verify"] })
   const out = JSON.parse(done.stdout) as Output
   assert.deepEqual([done.code, out.targets, out.reason], [0, ["frontend"], "cwd"])
 })
@@ -188,18 +210,18 @@ test("오버레이가 없는 디렉터리는 하위 프로젝트가 아니다", 
 test("옵션: 고유 접두와 사용법 오류", () => {
   const r = repo()
   monorepo(r)
-  const picked = r.run(OVERLAY, ["--skill", "review-fix", "--su", "backend"])
+  const picked = r.run(OVERLAY, ["--skill", "verify", "--su", "backend"])
   assert.equal(picked.code, 0)
   assert.equal((JSON.parse(picked.stdout) as Output).reason, "user")
   assert.equal(r.run(OVERLAY, []).code, 2)
   assert.equal(r.run(OVERLAY, ["--skill"]).code, 2)
-  assert.equal(r.run(OVERLAY, ["--skill", "review-fix", "--nope"]).code, 2)
+  assert.equal(r.run(OVERLAY, ["--skill", "verify", "--nope"]).code, 2)
   assert.equal(r.run(OVERLAY, ["--help"]).code, 0)
 })
 
 test("git 저장소 밖에서는 실행하지 못해 2 로 끝난다", () => {
   const outside = new Repo("plan-overlay-outside-")
-  const done = outside.run(OVERLAY, ["--skill", "review-fix"])
+  const done = outside.run(OVERLAY, ["--skill", "verify"])
   assert.equal(done.code, 2)
   assert.equal(done.stdout, "")
 })

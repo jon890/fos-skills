@@ -37,11 +37,18 @@ export const SHARED_SKILLS = [
   "verify",
   "docs-consolidate",
   "docs-audit",
-  "review-fix",
+  "pr-review",
   "korean-check",
   "presentation",
   "browser",
 ]
+
+// 원본에서 없앤 스킬. 원본에서는 읽지 않고 팀 저장소와 지난 기록에서만 읽는다. 그래서 다음 내보내기가 팀의 옛 사본을 지운다.
+// 갱신 기록은 바로 앞 상태의 해시도 가지므로, 옛 사본을 지운 내보내기 뒤에 내보내기가 한 번 더 머지되면 이름을 뺀다.
+export const RETIRED_SKILLS = ["review-fix"]
+
+// 팀 저장소의 사본과 지난 기록을 읽을 때 쓰는 이름
+const TEAM_SKILLS = [...SHARED_SKILLS, ...RETIRED_SKILLS]
 
 // 검토를 맡기는 스킬과, 그 스킬이 읽는 에이전트 파일. 팀 저장소에는 플러그인 루트 agents/ 가 없어 스킬 안에 본문 사본을 넣는다.
 const REVIEW_BY_SKILL: Record<string, readonly string[]> = {
@@ -221,7 +228,7 @@ function sourceSnapshot(repo: string, sha?: string, skill?: string): Snapshot {
 
 function previewTeam(team: string): Snapshot {
   const files: Snapshot = new Map()
-  for (const name of SHARED_SKILLS) {
+  for (const name of TEAM_SKILLS) {
     let dir = join(team, "skills", name)
     const canonical = join(team, "plugins", "nhn-dev", "skills", name)
     const info = lstatSync(dir, { throwIfNoEntry: false })
@@ -249,7 +256,7 @@ function previewTeam(team: string): Snapshot {
 
 function driftLines(before: Snapshot, after: Snapshot): string[] {
   const paths = changes(before, after).sort(pyPathCompare)
-  return SHARED_SKILLS.flatMap((name) =>
+  return TEAM_SKILLS.flatMap((name) =>
     paths
       .filter((key) => key.startsWith(`${name}/`))
       .map((key) => {
@@ -376,9 +383,9 @@ export function main(argv: string[], repo = REPO_DIR, env = process.env): number
   const team = validateTeamRoot(teamDir)
   if (!cached) git(team, ["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", "origin", `+refs/heads/main:${MAIN}`])
   const teamMain = commit(team, MAIN)
-  const readTeam = teamReader(team, SHARED_SKILLS)
+  const readTeam = teamReader(team, TEAM_SKILLS)
   if (firstReviewFile) return firstReview(repo, firstReviewFile, sourceMain, team, teamMain, readTeam)
-  const point = reviewPoint(repo, sourceMain, team, teamMain, SHARED_SKILLS, readTeam)
+  const point = reviewPoint(repo, sourceMain, team, teamMain, TEAM_SKILLS, readTeam)
   if (reportTeamChanges(team, point.teamCommit, teamMain, readTeam, !cached)) return 3
   if (!apply) {
     console.log(`아직 반영하지 않은 팀 변경이 없다 (${point.teamCommit} → ${teamMain}).`)

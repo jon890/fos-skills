@@ -1,4 +1,4 @@
-// review-fix 의 fold_fixup 명령 경계 테스트. main 을 부르고 git 을 메모리 가짜로 대신해 어떤 git 명령을 어떤 순서로 부르고 무엇으로 끝나는지 본다.
+// pr-review 의 fold_fixup 명령 경계 테스트. main 을 부르고 git 을 메모리 가짜로 대신해 어떤 git 명령을 어떤 순서로 부르고 무엇으로 끝나는지 본다.
 // 접기 자체(fixup 커밋을 대상 밑으로 옮겨 합치고, 스테이징하지 않은 변경을 되살리는 것)는 git 의 rebase --autosquash --autostash 가 맡는다.
 // 그래서 그 옵션과 편집기를 막는 환경을 넘기는지만 본다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.

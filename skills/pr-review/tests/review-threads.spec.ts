@@ -1,4 +1,4 @@
-// review-fix 의 review_threads 명령 경계 테스트. main 을 부르고, 가짜 gh 가 GraphQL 인자에 맞춰 JSON 을 내고, 받은 인자와 stdout 바이트, 종료 코드를 본다.
+// pr-review 의 review_threads 명령 경계 테스트. main 을 부르고, 가짜 gh 가 GraphQL 인자에 맞춰 JSON 을 내고, 받은 인자와 stdout 바이트, 종료 코드를 본다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import assert from "node:assert/strict"
@@ -38,11 +38,41 @@ describe("list", () => {
     const s = setup(t)
     s.gh.setRules([listRule([false, true])])
     const done = rt(s, ["list", "o", "r", "1"])
-    assert.deepEqual([done.code, done.stdout], [0, '{"author":"bot","head":"x","id":"T0","line":0,"outdated":false,"path":"a.py","resolved":false}\n'])
+    assert.deepEqual([done.code, done.stdout], [0, '{"author":"bot","bot":false,"head":"x","id":"T0","line":0,"outdated":false,"path":"a.py","resolved":false}\n'])
     const [call] = s.gh.calls()
     assert.deepEqual(call.argv.slice(0, 2), ["api", "graphql"])
     assert.deepEqual([variable(call.argv, "owner"), variable(call.argv, "repo"), variable(call.argv, "num"), call.ghHost], ["o", "r", "1", "github.com"])
   })
+
+  // 댓글 작성자마다 [계정 종류, 내가 썼는지, 본문]
+  type Said = [type: string | null, mine?: boolean, body?: string]
+  const said = (rows: Said[], total = rows.length) => ({
+    totalCount: total,
+    nodes: rows.map(([type, mine = false, body = "x"]) => ({ author: type === null ? null : { login: "a", __typename: type }, viewerDidAuthor: mine, body })),
+  })
+  const DONE = "✅ **반영 완료** (커밋: abc)\n\n고쳤다"
+  const KEPT = "🙅 **반영하지 않음**\n\n근거"
+  for (const [name, comments, expected] of [
+    ["봇만 썼다", said([["Bot"], ["Bot"]]), true],
+    ["사람이 열었다", said([["User"]]), false],
+    ["봇이 연 스레드에 사람이 답했다", said([["Bot"], ["User"]]), false],
+    ["봇이 연 스레드에 내가 직접 지시했다", said([["Bot"], ["User", true, "이렇게 고쳐 줘"]]), false],
+    ["이 스킬이 내 계정으로 단 회신만 있다", said([["Bot"], ["User", true, DONE], ["Bot"], ["User", true, KEPT]]), true],
+    ["다른 사람이 회신 양식을 흉내 냈다", said([["Bot"], ["User", false, DONE]]), false],
+    ["내 회신만 있고 봇의 댓글이 없다", said([["User", true, DONE]]), false],
+    ["계정 종류를 모른다", said([["Bot"], [null]]), false],
+    ["댓글을 다 읽지 못했다", said([["Bot"]], 51), false],
+    ["댓글 수를 모른다", { nodes: said([["Bot"]]).nodes }, false],
+    ["댓글이 없다", said([]), false],
+  ] as const) {
+    test(`스레드의 bot 은 ${expected}: ${name}`, (t) => {
+      const s = setup(t)
+      s.gh.setRules([listRule([false], undefined, (node) => Object.assign(node, { comments }))])
+      assert.equal(JSON.parse(rt(s, ["list", "o", "r", "1"]).stdout).bot, expected)
+      const query = variable(s.gh.calls()[0].argv, "query")!
+      for (const field of [/__typename/, /viewerDidAuthor/, /comments\(first:50\)\{ totalCount/]) assert.match(query, field)
+    })
+  }
 
   test("list-all 은 resolve 된 것도 낸다", (t) => {
     const s = setup(t)
@@ -250,7 +280,24 @@ describe("carried", () => {
       },
     ])
     const done = rt(s, ["carried", "o", "r", "7"])
-    assert.deepEqual([done.code, done.stdout], [0, '{"author":"bot","head":"지적","id":"T1","line":3,"path":"a.py","pr":7,"reply_url":"u1","resolved":true}\n'])
+    assert.deepEqual([done.code, done.stdout], [0, '{"author":"bot","bot":false,"head":"지적","id":"T1","line":3,"path":"a.py","pr":7,"reply_url":"u1","resolved":true}\n'])
+  })
+
+  test("넘어온 스레드도 모든 댓글로 봇의 스레드인지 정한다", (t) => {
+    const s = setup(t)
+    for (const [type, expected] of [
+      ["Bot", true],
+      ["User", false],
+    ] as const) {
+      const data = JSON.parse(carriedResponse([["T1", false, ["다음 PR"]]]))
+      const { comments } = data.data.repository.pullRequest.reviewThreads.nodes[0]
+      comments.totalCount = 2
+      comments.nodes[0].author.__typename = "Bot"
+      comments.nodes[1].author.__typename = type
+      s.gh.setRules([{ match: ["graphql"], stdout: JSON.stringify(data) }])
+      assert.equal(JSON.parse(rt(s, ["carried", "o", "r", "7"]).stdout).bot, expected)
+    }
+    assert.match(variable(s.gh.calls()[0].argv, "query")!, /viewerDidAuthor/)
   })
 
   test("첫 댓글의 문구는 회신이 아니다", (t) => {
