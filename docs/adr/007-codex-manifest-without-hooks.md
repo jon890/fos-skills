@@ -8,7 +8,7 @@
   - `codex app-server` 의 `hooks/list` 는 설치 캐시의 Codex 전용 목록에서 `source: plugin` 과 `matcher: Bash` 인 훅을 반환했다. 기본 설정에서 `hooks` 는 켜져 있고 `plugin_hooks` 는 제거된 기능으로 표시됐다.
   - 로컬 모의 응답으로 `exec_command` 를 호출했다. 훅은 stdin 에서 `hook_event_name: PreToolUse`, `tool_name: Bash`, `cwd`, `tool_input.command` 를 받았다. 두 에이전트에서 같은 입력 필드와 `hookSpecificOutput.permissionDecision: deny` 응답을 쓴다.
   - 모의 Orca 와 GitHub 가 열린 PR 을 반환했을 때 설치 캐시의 훅이 명령 실행을 막았다. 신뢰 점검은 임시 홈에서 순서대로 `HOOK-WOULD-TRUST`, `HOOK-TRUSTED`, `HOOK-TRUST-OK` 를 반환했다.
-- **검사**: [매니페스트 테스트](../../scripts/tests/plugin-manifest.spec.ts)가 두 매니페스트의 스킬 목록, Codex 가 읽는 훅 목록, 루트의 기본 훅 목록이 없는지 확인한다.
+- **검사**: [매니페스트 테스트](../../scripts/repo-checks/plugin-manifest.spec.ts)가 두 매니페스트의 스킬 목록, Codex 가 읽는 훅 목록, 루트의 기본 훅 목록이 없는지 확인한다.
 
 머지 뒤 Codex 설치본을 갱신하고 계정별 홈의 훅 신뢰를 점검한다.
 
