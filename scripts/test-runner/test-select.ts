@@ -101,9 +101,9 @@ const STRUCTURAL_CHECKS = [
   { path: /^skills\/orch\/scripts\/board\/board-approval\.ts$/, tests: ["skills/orch/scripts/lib/approval-cmd/approval-cmd.spec.ts"] },
   { path: /^skills\/orch\/scripts\/config\/orch-config\.ts$/, tests: ["skills/orch/scripts/config/config-reference.spec.ts", "skills/orch/scripts/lib/machine/machine-config.spec.ts"] },
   { path: /^skills\/orch\/scripts\/worker\/launch-wait\.ts$/, tests: ["skills/orch/scripts/loop/steps/launch-queue.spec.ts"] },
-  // 모델 표와 한도 대체 표를 실행 중에 읽어 worker 를 띄우는 테스트.
+  // 모델 표와 한도 대체 표를 써서 worker 를 띄우는 테스트.
   {
-    path: /^skills\/orch\/references\/agent-selection\.md$/,
+    path: /^skills\/orch\/scripts\/core\/model-table\.ts$/,
     tests: [
       "skills/orch/scripts/worker/launch-worker.spec.ts",
       "skills/orch/scripts/worker/launch-worker-checks.spec.ts",

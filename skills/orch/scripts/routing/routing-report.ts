@@ -1,5 +1,5 @@
 // 읽기 전용 routing 집계. --since는 PR 종료일(UTC)부터 포함한다.
-// 비용은 PR 전체 토큰에 PR을 연 모델의 단가표(references/model-prices.md) 단가를 적용한 추정이다. 표에 없는 모델은 빈 값이다.
+// 비용은 PR 전체 토큰에 PR을 연 모델의 단가표(core/model-table.ts) 단가를 적용한 추정이다. 표에 없는 모델은 빈 값이다.
 // 옛 Codex 기록의 토큰은 첫 --repo 의 홈 중복 수(lib/usage/codex-token-factor.ts)로 나눠 읽는다.
 // --by-size 는 크기 구간(작음, 중간, 큼, 옛 기록은 미기록)도 묶음에 넣는다.
 // --compare 는 지침 행과 크기 구간마다 모델들을 한 줄에 나란히 둔다. 칸마다 값은 「모델」 칸의 순서대로 ` / ` 로 잇는다.
@@ -10,7 +10,7 @@ import { statSync } from "node:fs"
 import { expandArgs } from "../lib/args.ts"
 import { routingRecords, type RoutingRecord } from "../lib/usage/routing-log.ts"
 import { mixedCount, reportable, reportRows, type ReportRow } from "../lib/usage/routing-report.ts"
-import { readModelPrices } from "../lib/usage/model-prices.ts"
+import { modelPrices } from "../lib/usage/model-prices.ts"
 import { codexTokenFactor } from "../lib/usage/codex-token-factor.ts"
 import { fullAsked } from "../lib/output.ts"
 import { pathOf } from "../lib/paths.ts"
@@ -18,7 +18,7 @@ import { mainCheckout } from "../lib/git.ts"
 import { real } from "../lib/fs.ts"
 import { join } from "node:path"
 import { renderHelp } from "../lib/help/format.ts"
-import { ROUTING_REPORT } from "../lib/help/tools.ts"
+import { ROUTING_REPORT } from "../lib/help/routing.ts"
 
 const USAGE = "orch routing report [--repo DIR]... [--since YYYY-MM-DD] [--by-size | --compare] [--json | --full]"
 const options = {
@@ -124,7 +124,7 @@ function report(argv: string[]): number {
       if (!previous || (previous.outcome !== "merged" && record.outcome === "merged")) records.set(key, record)
     }
   }
-  const rows = reportRows([...records.values()], readModelPrices(), { bySize: args["by-size"] || args.compare, codexFactor: codexTokenFactor([...repos][0]) })
+  const rows = reportRows([...records.values()], modelPrices(), { bySize: args["by-size"] || args.compare, codexFactor: codexTokenFactor([...repos][0]) })
   const full = args.full || fullAsked()
   const mixed = mixedCount([...records.values()])
   // --json 은 행 배열이라 건수는 stderr 로만 낸다

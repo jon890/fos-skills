@@ -24,10 +24,10 @@ import { launchHistory, type LaunchHistory } from "../launch/launch-history.ts"
 import { allLaunches, type Launch } from "../launch/launched.ts"
 import { combineCycles, isAccountCycle, readLimitCycles, type LimitCycle } from "./limit-cycles.ts"
 import { readCodexFactor } from "./codex-token-factor.ts"
-import { readModelPrices } from "./model-prices.ts"
+import { modelPrices } from "./model-prices.ts"
 import { workAssignments, type WorkAssignment } from "../launch/work-assignment.ts"
-import { readSelectionTable } from "../accounts/limit-table.ts"
-import { modelPolicies } from "../spec/selection.ts"
+import { MODEL_TABLE, type ModelTable } from "../../core/model-table.ts"
+import { modelRowIds, rowWorkers } from "../spec/selection.ts"
 import { SLACK_MS, sessionUsage, type SessionUsage } from "./session-tokens.ts"
 import { createCoordinatorReader, type CoordinatorTurns, type Turn } from "./coordinator-tokens.ts"
 import type { SessionFileReader } from "./session-files.ts"
@@ -273,7 +273,7 @@ export type Context = {
   prices: Prices
   home: string | null
   coordinator: ReturnType<typeof createCoordinatorReader>
-  table?: string
+  table?: ModelTable
   // 주 checkout 풀이와 진행 중 작업의 파일 판독은 서버에서 스냅샷 사이에 다시 쓴다.
   memo?: Map<string, { at: number; value: unknown }>
   readSessionFile?: SessionFileReader
@@ -439,10 +439,6 @@ export function overviewJson(s: Snapshot, ctx: Context, repo: string, period: Pe
 
 type RecommendationContext = Pick<Context, "now" | "home" | "prices" | "table" | "memo"> & RepoLookup
 
-export function recommendationRows(table: string) {
-  return [...modelPolicies(table).keys()]
-}
-
 export function recommendationSnapshot(ctx: RecommendationContext) {
   const data = listRepos(ctx.home, ctx, true).map((repo) =>
     inRepo(repo, () => {
@@ -467,13 +463,13 @@ export function recommendationSnapshot(ctx: RecommendationContext) {
 }
 
 export function recommendation(s: ReturnType<typeof recommendationSnapshot>, ctx: RecommendationContext, row: string | null) {
-  const policies = modelPolicies(ctx.table ?? readSelectionTable())
-  const rows = [...policies.keys()]
-  const chosen = row === null ? (rows[0] ?? null) : policies.has(row) ? row : null
+  const table = ctx.table ?? MODEL_TABLE
+  const rows = modelRowIds(table)
+  const chosen = row === null ? (rows[0] ?? null) : rows.includes(row) ? row : null
   if (chosen === null) {
     return { rows, row: null, period: { from: ctx.now - WINDOW_MS, until: ctx.now }, size_weights: null, candidates: [], recommendations: [], top: null }
   }
-  const workers = policies.get(chosen)!.workers
+  const workers = [...rowWorkers(table, chosen)]
   const values = collectRoutingCohorts(s.records, s.assignments, workers, chosen, { now: ctx.now, prices: ctx.prices, factor: s.factor })
   const ranked = rankRoutingCohorts(values)
   return { rows, ...ranked, top: ranked.recommendations[0] ?? null }
@@ -488,12 +484,12 @@ export function candidatesJson(s: ReturnType<typeof recommendationSnapshot>, ctx
   }
 }
 
-export function topFor(home: string, row: string, opts: { budgetMs?: number; table?: string } = {}): Worker[] {
+export function topFor(home: string, row: string, opts: { budgetMs?: number; table?: ModelTable } = {}): Worker[] {
   const now = Date.now()
   try {
     const deadline = now + (opts.budgetMs ?? 5_000)
     checkReadBudget({ deadline })
-    const ctx: RecommendationContext = { now, deadline, prices: readModelPrices(), home, table: opts.table }
+    const ctx: RecommendationContext = { now, deadline, prices: modelPrices(), home, table: opts.table }
     const s = recommendationSnapshot(ctx)
     const got = recommendation(s, ctx, row)
     checkReadBudget(ctx)
@@ -655,7 +651,7 @@ export function taskCardsJson(s: Snapshot, ctx: Context, repo: string, period: P
   done.sort((a, b) => endOf(b.r) - endOf(a.r))
   const running = s.readActiveRecords(deadline).filter((a) => repos.has(a.repo))
   const rows = [...new Set([...done.map(({ r }) => r.task_row), ...running.map(({ record }) => record.task_row)].filter((id): id is string => !!id))].sort()
-  const currentModels = new Set([...modelPolicies(ctx.table ?? readSelectionTable()).values()].flatMap(({ workers }) => workers.flatMap((w) => canonicalModel(w.model) ?? [])))
+  const currentModels = new Set((ctx.table ?? MODEL_TABLE).rows.flatMap(({ candidates }) => candidates.flatMap((w) => canonicalModel(w.model) ?? [])))
   const opts = { prices: ctx.prices, factor: s.factor }
   const groups = new Map<
     string,

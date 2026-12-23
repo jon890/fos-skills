@@ -1,19 +1,25 @@
-// 단가표(references/model-prices.md) 판독과 비용 계산(core/task-cost.ts). 계약은 docs/features/routing/model-measurement/design.md 의 「단가표」 다.
+// 단가표(core/model-table.ts 의 MODEL_PRICES)와 비용 계산(core/task-cost.ts). 계약은 docs/features/routing/model-measurement/design.md 의 「단가표」 다.
 import assert from "node:assert/strict"
-import { writeFileSync } from "node:fs"
-import { join } from "node:path"
 import { test } from "node:test"
-import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { canonicalModel } from "../../core/model-names.ts"
+import { MODEL_PRICES, type PriceRow } from "../../core/model-table.ts"
 import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, tokenCost } from "../../core/task-cost.ts"
-import { loadModelPrices, parseModelPrices, readModelPrices } from "./model-prices.ts"
+import { modelPrices } from "./model-prices.ts"
 
-const TABLE =
-  "# x\n\n## 단가\n\n| 모델 id | 입력 | 출력 | 캐시 읽기 | 캐시 쓰기 | 확인한 날 | 출처 |\n| --- | --- | --- | --- | --- | --- | --- |\n" +
-  "| `claude-opus-5-5` | 4 | 20 | 0.2 | 5 | 2026-11-06 | a |\n| `gpt-6.2-sol` | 2 | 10 | 0.1 | - | 2026-11-27 | b |\n| `half` | 1 |  | 0.1 | - | 2026-12-12 | c |\n"
+const line = (model: string, input: number, output: number | null | undefined, cache_read: number, cache_write: number | null): PriceRow => ({
+  model,
+  input,
+  output,
+  cache_read,
+  cache_write,
+  checked: "2026-12-12",
+  source: "테스트",
+})
+// half 는 출력 단가를 모르는 모델이다
+const prices = modelPrices([line("claude-opus-5-5", 4, 20, 0.2, 5), line("gpt-6.2-sol", 2, 10, 0.1, null), line("half", 1, undefined, 0.1, null)])
 
 test("플러그인 단가표의 모든 줄에 네 단가가 있고 grok-4.7 은 20만 토큰 미만 구간의 입력 2, 출력 6, 캐시 읽기 0.5 다", () => {
-  const prices = readModelPrices()
+  const prices = modelPrices()
   assert.ok(prices.size >= 10)
   for (const [id, price] of prices)
     for (const key of ["input", "output", "cache_read", "cache_write"] as const) {
@@ -23,14 +29,12 @@ test("플러그인 단가표의 모든 줄에 네 단가가 있고 grok-4.7 은 
 })
 
 test("항목마다 토큰과 단가를 곱해 더하고 - 항목과 null 토큰은 더하지 않는다", () => {
-  const prices = parseModelPrices(TABLE)
   assert.deepEqual(tokenCost({ input: 1_000_000, output: 100_000, cache_read: 1_000_000, cache_write: 1_000_000 }, "opus", prices), { value: 11.2 })
   assert.deepEqual(tokenCost({ input: 1_000_000, output: 0, cache_read: 1_000_000, cache_write: 5_000_000 }, "gpt-6.2-sol", prices), { value: 2.1 })
   assert.deepEqual(tokenCost({ input: 1_000_000, output: null, cache_read: null, cache_write: null }, "claude-opus-5-5", prices), { value: 4 })
 })
 
 test("표에 없는 모델이나 토큰이 있는 항목의 단가가 비면 0 이 아니라 단가 없음이다", () => {
-  const prices = parseModelPrices(TABLE)
   assert.deepEqual(tokenCost({ input: 1, output: 1, cache_read: 0, cache_write: 0 }, "grok-4.7-build", prices), { value: null, reason: NO_PRICE })
   assert.deepEqual(tokenCost({ input: 1, output: 1, cache_read: 0, cache_write: 0 }, "half", prices), { value: null, reason: NO_PRICE })
   assert.deepEqual(tokenCost({ input: 1, output: 0, cache_read: 0, cache_write: 0 }, "half", prices), { value: 1e-6 })
@@ -38,24 +42,12 @@ test("표에 없는 모델이나 토큰이 있는 항목의 단가가 비면 0 �
   assert.deepEqual(tokenCost({ input: null, output: null, cache_read: null, cache_write: null }, "claude-opus-5-5", prices), { value: null, reason: NO_TOKENS })
 })
 
-test("단가 파일이 없으면 읽기 실패이고 같은 경로를 비용 계산이 읽으면 빈 표다", () => {
-  const missing = join(tempDir("model-prices-"), "missing.md")
-  const loaded = loadModelPrices(missing)
-  assert.equal(loaded.ok, false)
-  if (loaded.ok) return
-  assert.match(loaded.failure, /ENOENT/)
-  assert.equal(readModelPrices(missing).size, 0)
-  const empty = join(tempDir("model-prices-"), "empty.md")
-  writeFileSync(empty, "# 제목\n")
-  const parsed = loadModelPrices(empty)
-  assert.equal(parsed.ok, true)
-  if (!parsed.ok) return
-  assert.equal(parsed.prices.size, 0)
-})
-
-test("단가표 제목이나 칸이 없으면 빈 표다", () => {
-  assert.equal(parseModelPrices("| 모델 id | 입력 |\n| --- | --- |\n| `a` | 1 |\n").size, 0)
-  assert.equal(parseModelPrices("## 단가\n| 모델 id | 입력 | 출력 |\n| --- | --- | --- |\n| `a` | 1 | 2 |\n").size, 0)
+test("단가마다 확인한 날과 출처가 있고 같은 모델이 두 번 나오지 않는다", () => {
+  for (const { model, checked, source } of MODEL_PRICES) {
+    assert.match(checked, /^\d{4}-\d{2}-\d{2}$/, model)
+    assert.match(source, /^https:\/\//, model)
+  }
+  assert.equal(modelPrices().size, MODEL_PRICES.length)
 })
 
 test("Grok 세션의 모델 id 꼬리를 떼어 단가표 열쇠와 맞춘다", () => {

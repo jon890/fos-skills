@@ -8,7 +8,7 @@ import { throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { main } from "./routing-recommend.ts"
 import { refreshRoutingPolicy } from "../lib/usage/routing-policy.ts"
-import { readModelPrices } from "../lib/usage/model-prices.ts"
+import { modelPrices } from "../lib/usage/model-prices.ts"
 
 let dir: string
 beforeEach(() => {
@@ -50,7 +50,7 @@ function savePolicy(records = [1, 2, 3, 4, 5, 6].map((pr) => record(pr, sol))) {
     now: NOW,
     file: join(dir, "routing-policy.json"),
     codexList: () => ({ models: [{ slug: sol.model, visibility: "list", description: "Current.", efforts: ["medium"] }], failure: null }),
-    prices: readModelPrices,
+    prices: modelPrices,
     starts: () => [],
     accountId: () => null,
     selectedAccount: () => null,

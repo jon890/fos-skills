@@ -452,6 +452,8 @@ test("설정 worker.require_frontmatter 를 켠 저장소에서도 비교 리뷰
   write(join(repo, ".orch", "config.json"), JSON.stringify({ worker: { require_frontmatter: true } }))
   write(join(specs, "spec-common.md"), readFileSync(TEMPLATE, "utf8"))
   const filled = readFileSync(fileURLToPath(new URL("../../templates/spec-compare-review.md", import.meta.url)), "utf8")
+    // 틀이 시키는 대로 채운 뒤 안내 주석을 지운다
+    .replace(/<!--[\s\S]*?-->\n\n/, "")
     .replaceAll("{{SPECS_DIR}}", specs)
     .replaceAll("{{비교 id}}", "compare-design-20261207-1")
     .replaceAll("{{건 번호}}", "1")

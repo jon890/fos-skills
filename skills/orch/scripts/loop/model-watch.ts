@@ -25,7 +25,8 @@
 //     기본 목록(gpt-6.1-sol 이 「Latest」, gpt-6.2-* 없음)으로 덮였다(docs/features/routing/worker-model-choice/design.md 「낡은 모델 목록의 관찰」).
 //     목록에서 사라진 계열은 보지 않는다. 계열이 없어진 것과 낡은 목록은 구분하지 못하고, 없어진 계열로는 띄우지 않는다.
 // 낡은 표 행: 저장된 목록으로 모델 표의 행마다 launch 와 같은 기준(staleRows, lib/accounts/model-generation.ts)으로 새 세대를 본다.
-//     표 문서는 이 저장소에 있으면(fos-skills) origin 기본 브랜치를 받아 그 것을, 없으면 번들의 것을 읽는다.
+//     표 파일(TABLE_PATH)이 이 저장소에 있으면(fos-skills) origin 기본 브랜치를 받아 그 글에서 행을 읽고(rowsFromSource), 없으면 번들의 값을 쓴다.
+//     받은 코드를 실행하지 않는다. 글에서 행을 하나도 읽지 못하면 표를 읽지 못한 것으로 보고 행을 알리지 않는다.
 //     옛 세대를 가리키는 행마다 `MODEL-TABLE-STALE <행> <옛> → <새>` 를 한 번 보내고, 새 세대마다 보드에 decide 항목
 //     `model-table-<새>`(제목 「모델 표를 <새> 로 바꿀 때」)를 한 번 더한다. 보드에 쓰지 못하면 `MODEL-BOARD-FAIL` 이고 다음에 목록을 읽을 때 다시 한다.
 //     루프는 표를 고치지 않는다. 코디네이터가 작은 worker 로 PR 을 내 고친다(스펙 REQ7, DECISION14). 띄우기는 그동안에도 launch 가 새 세대로 바꾼다.
@@ -44,18 +45,18 @@ import { dirname, join } from "node:path"
 import { withFileLock } from "../../../../modules/file-lock.ts"
 import { defaultBase } from "../lib/git.ts"
 import { machineDir } from "../lib/machine/machine.ts"
-import { codexBin, compareGeneration, isCurrent, parseCodexModels, parseModel, staleRows, claudeRows, newerClaude, type CodexModel } from "../lib/accounts/model-generation.ts"
+import { codexBin, compareGeneration, isCurrent, parseCodexModels, parseModel, staleRows, claudeRows, newerClaude, type CodexModel, type RowCandidates } from "../lib/accounts/model-generation.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
 import { readBoard } from "../lib/board/board.ts"
 import { run } from "../lib/proc.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
-import { readSelectionTable } from "../lib/accounts/limit-table.ts"
+import { MODEL_ROWS, type Agent } from "../core/model-table.ts"
 import { allLaunches } from "../lib/launch/launched.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
 
 export const WATCH_MS = 24 * 60 * 60 * 1000
 export const FIRST_COMPARE: readonly string[] = ["gpt-6.2-astra"]
-export const TABLE_PATH = "skills/orch/references/agent-selection.md"
+export const TABLE_PATH = "skills/orch/scripts/core/model-table.ts"
 
 export type RepoWatch = { checked_at: number | null; announced: string[]; boarded: string[]; tables: Record<string, { at: number }> }
 export type WatchState = {
@@ -197,22 +198,29 @@ export function boardDecisions(repo: string): ReturnType<Decisions> {
   }
 }
 
-// 표 문서. 이 저장소에 있으면 origin 기본 브랜치를 받아 그 것, 없으면 번들의 것이다.
+// 표 파일의 글에서 MODEL_ROWS 의 행 id 와 후보를 읽는다. 이 파일의 값과 같은지는 model-watch.spec.ts 가 본다
+export function rowsFromSource(source: string): RowCandidates[] {
+  const rows = /export const MODEL_ROWS\b[^=]*= \[\n([\s\S]*?)\n\]/.exec(source)?.[1] ?? ""
+  return rows
+    .split(/(?=\bid: ")/)
+    .slice(1)
+    .map((row) => ({
+      id: /^id: "([^"]+)"/.exec(row)?.[1] ?? "",
+      candidates: [...row.matchAll(/\b(claude|codex|grok)\("([^"]+)", "([^"]+)"\)/g)].map(([, agent, model, effort]) => ({ agent: agent as Agent, model, effort })),
+    }))
+}
+
+// 모델 표의 행. 표 파일이 이 저장소에 있으면 origin 기본 브랜치를 받아 그 것, 없으면 번들의 것이다. 읽지 못하면 null 이다.
 // 받지 않으면 다른 체크아웃이 기본 브랜치에 올린 옛 세대 행을 놓친다. 받지 못하면 마지막으로 받은 것을 읽는다
 // fetch 가 false 면 원격에 접속하지 않고 마지막으로 받은 origin 기본 브랜치의 표를 읽는다(Claude 감지, 스펙 REQ7)
-function tableOf(repo: string, exec: Exec, fetch = true): { text: string } | null {
-  if (existsSync(join(repo, TABLE_PATH))) {
-    const base = defaultBase(repo) ?? "main"
-    // refspec 를 적어야 작업 브랜치만 받은(--single-branch) 체크아웃에도 origin/<기본 브랜치> 가 생긴다
-    if (fetch) exec(["git", "-C", repo, "fetch", "-q", "origin", `+refs/heads/${base}:refs/remotes/origin/${base}`], { timeoutMs: 60_000 })
-    const shown = exec(["git", "-C", repo, "show", `origin/${base}:${TABLE_PATH}`], { timeoutMs: 30_000 })
-    return { text: shown.code === 0 ? shown.stdout : readFileSync(join(repo, TABLE_PATH), "utf8") }
-  }
-  try {
-    return { text: readSelectionTable() }
-  } catch {
-    return null
-  }
+function tableOf(repo: string, exec: Exec, fetch = true): readonly RowCandidates[] | null {
+  if (!existsSync(join(repo, TABLE_PATH))) return MODEL_ROWS
+  const base = defaultBase(repo) ?? "main"
+  // refspec 를 적어야 작업 브랜치만 받은(--single-branch) 체크아웃에도 origin/<기본 브랜치> 가 생긴다
+  if (fetch) exec(["git", "-C", repo, "fetch", "-q", "origin", `+refs/heads/${base}:refs/remotes/origin/${base}`], { timeoutMs: 60_000 })
+  const shown = exec(["git", "-C", repo, "show", `origin/${base}:${TABLE_PATH}`], { timeoutMs: 30_000 })
+  const rows = rowsFromSource(shown.code === 0 ? shown.stdout : readFileSync(join(repo, TABLE_PATH), "utf8"))
+  return rows.length > 0 ? rows : null
 }
 
 // 보드 항목 ID 와 제목. Codex 표 행과 Claude 새 세대가 같은 꼴을 쓴다
@@ -231,10 +239,10 @@ function watchClaude(repo: string, file: string, now: number, exec: Exec, board:
   for (const { from, to } of found) {
     if (!mine.tables[`stale:claude:${to}`]) {
       mine.tables[`stale:claude:${to}`] = { at: now }
-      const rows = table ? claudeRows(table.text, to).join(", ") || "옛 세대 행 없음" : "표를 읽지 못함"
+      const rows = table ? claudeRows(table, to).join(", ") || "옛 세대 행 없음" : "표를 읽지 못함"
       notices.push({
         kind: "MODEL-TABLE-STALE",
-        text: `${from} → ${to} (바꿀 곳: 지금 세대 scripts/core/model-names.ts 의 CURRENT_FAMILY_IDS, 모델 표 references/agent-selection.md 의 행 ${rows}, 단가표 references/model-prices.md)`,
+        text: `${from} → ${to} (바꿀 곳: 지금 세대 scripts/core/model-names.ts 의 CURRENT_FAMILY_IDS, 모델 표 scripts/core/model-table.ts 의 행 ${rows}, 같은 파일의 등급, 한도 대체, 단가)`,
       })
     }
     if (mine.tables[`board:${to}`]) continue
@@ -306,7 +314,7 @@ export function watchModels(repo: string, opts: WatchOptions): void {
     if (!table) return
     // 표는 고치지 않고 알린다. 같은 행과 같은 바꿈은 한 번만, 보드 항목은 새 세대마다 하나다
     const later: Notice[] = []
-    for (const stale of staleRows(table.text, models)) {
+    for (const stale of staleRows(table, models)) {
       const seen = `stale:${stale.row}:${stale.from}>${stale.to}`
       if (!mine.tables[seen]) {
         mine.tables[seen] = { at: now }

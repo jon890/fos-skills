@@ -2,7 +2,7 @@
 // 사용법: relaunch-worker.ts --dispatch ID --run ID [--repo DIR] [--limited] [--dirty-ack REASON] [--working-ack REASON] [--lint-ack REASON] [--grade-ack REASON] [--watch SEC] [--not-main REASON] [-- WORKER_ARGS...]
 //         (진입점: orch worker relaunch --dispatch <id> [-- <worker 인자>])
 //
-// 한도에 걸리면 사용자에게 묻지 않고 이 명령을 먼저 쓴다(사용자 결정 2026-12-18, references/agent-selection.md 「사용 한도에 걸렸을 때」).
+// 한도에 걸리면 사용자에게 묻지 않고 이 명령을 먼저 쓴다(사용자 결정 2026-12-18).
 // 새 worker 는 앞 대화를 모르므로 지시서의 재개 절은 코디네이터가 쓴다.
 // WORKER_ARGS 에 --agent, --model, --effort 가 없으면 지시서의 조합에서 시작하고, 옛 worker 가 걸린 제공자와 이 Run 에서 앞서 걸린 제공자를 건너뛰어 다음 제공자로 띄운다
 // (launch-worker 의 --limited-provider). 앞서 걸린 제공자는 머신 한도 기록(lib/worker/worker-limited.ts)이고 limit-clear 나 24시간 만료로 풀린다. 지시서는 고치지 않는다. 조합을 직접 주면 그 조합으로 띄우고 제공자를 건너뛰지 않는다.

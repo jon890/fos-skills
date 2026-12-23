@@ -20,7 +20,7 @@ import { BOT_SETTING } from "../../tests/fixtures/codex-review.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import { recordHistory as record, type LaunchHistory } from "../lib/launch/launch-history.ts"
 import { withRun, type RunOptions, type RunResult } from "../lib/proc.ts"
-import { readSelectionTable } from "../lib/accounts/limit-table.ts"
+import { claude, codex, grok, MODEL_TABLE, type ModelTable } from "../core/model-table.ts"
 import { fillReviewSpec, implementerOf, reviewBranchFor, reviewerFor, reviewFloorOf, unfilled } from "../lib/review/review-spec.ts"
 import { reviewPrOfSpec } from "../lib/review/review.ts"
 import { branchesOf, selectionsOf } from "../lib/spec/spec.ts"
@@ -206,7 +206,8 @@ test("REQ3: Grok 이 만든 PR 은 같은 등급 이상의 Grok 이 아닌 첫 �
   assert.equal(checked.status, 0, checked.stdout + checked.stderr)
 })
 test("REQ3: 리뷰 자동 생성은 표의 후보를 쓰고 어느 제공자가 만들어도 Grok 을 고르지 않는다", async () => {
-  const table = ["## 모델", "| `review` | 리뷰 | `grok` `grok-4.7` `high` / `codex` `gpt-6.2-sol` `medium` / `claude` `claude-sonnet-5-5` `high` | 기준 |"].join("\n")
+  const candidates = [grok("grok-4.7", "high"), codex("gpt-6.2-sol", "medium"), claude("claude-sonnet-5-5", "high")]
+  const table: ModelTable = { rows: [{ id: "review", work: "리뷰", candidates, basis: "기준" }], grades: [], limits: [] }
   assert.deepEqual(reviewerFor("grok", table) && [reviewerFor("grok", table)!.agent, reviewerFor("grok", table)!.model, reviewerFor("grok", table)!.effort], ["codex", "gpt-6.2-sol", "medium"])
   assert.equal(reviewerFor("claude", table)?.agent, "codex")
   assert.deepEqual([reviewerFor("codex", table)?.agent, reviewerFor("codex", table)?.effort], ["claude", "high"])
@@ -250,9 +251,9 @@ test("구현 모델을 모르면 review 행의 후보로 만들고 등급을 확
   assert.match(r.stdout, /^REVIEW-SPEC-WARN 구현 모델의 등급을 몰라/m)
 })
 test("같은 등급 이상의 후보가 없으면 고르지 않고, 보안 리뷰는 구현 제공자와 같아도 Claude 에서 고른다", () => {
-  const table = readSelectionTable()
+  const table = MODEL_TABLE
   const floorOf = (agent: string, model: string, effort: string | null) => reviewFloorOf([{ agent, model, effort, dispatch: "d" }], table)!
-  const noAstra = table.replace(" / `codex` `gpt-6.3-astra` `medium` |", " |")
+  const noAstra: ModelTable = { ...table, grades: table.grades.map((row) => ({ ...row, reviewers: row.reviewers.filter((worker) => worker.model !== "gpt-6.3-astra") })) }
   assert.equal(reviewerFor("claude", noAstra, floorOf("claude", "claude-fable-5-2", "medium")), null)
   const security = (agent: string, model: string, effort: string | null) => reviewerFor(agent, table, floorOf(agent, model, effort), "security-review")
   assert.equal(security("claude", "claude-sonnet-5-5", "high")?.model, "claude-sonnet-5-6")

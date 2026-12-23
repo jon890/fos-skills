@@ -39,7 +39,7 @@ import { git, mainCheckout } from "../lib/git.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
 import { oneLine } from "../lib/output.ts"
 import { pathOf } from "../lib/paths.ts"
-import { readSelectionTable } from "../lib/accounts/limit-table.ts"
+import { MODEL_TABLE } from "../core/model-table.ts"
 import { fillReviewSpec, implementerOf, implementersOf, isRereviewFile, reviewBranchFor, reviewerFor, reviewFloorOf, unfilled } from "../lib/review/review-spec.ts"
 import { renderHelp, usageLine } from "../lib/help/format.ts"
 import { SPEC_HELP, specNext } from "../lib/help/spec.ts"
@@ -122,13 +122,12 @@ export function main(argv: string[]): number {
   const history = implementerOf(launches, pr.headRefName)
   const agent = values["impl-agent"] ?? history.found?.agent
   if (!agent) return fail(`구현 worker 를 이력에서 찾지 못했다(브랜치 ${pr.headRefName}). --impl-agent claude|codex|grok 로 구현한 제공자를 알려 준다`)
-  const table = readSelectionTable()
-  const floor = reviewFloorOf(implementersOf(launches, pr.headRefName), table)
-  const reviewer = reviewerFor(agent, table, floor)
+  const floor = reviewFloorOf(implementersOf(launches, pr.headRefName), MODEL_TABLE)
+  const reviewer = reviewerFor(agent, MODEL_TABLE, floor)
   if (!reviewer)
     return fail(
       floor
-        ? `구현 모델 ${floor.worker.model} 과 같은 등급 이상인 다른 제공자의 리뷰 후보가 없다. agent-selection.md 의 모델 등급 표를 확인한다`
+        ? `구현 모델 ${floor.worker.model} 과 같은 등급 이상인 다른 제공자의 리뷰 후보가 없다. orch routing models --grades 로 등급 표를 확인한다`
         : `구현 worker 의 제공자 ${agent} 는 다른 제공자를 정할 수 없다. 지시서를 직접 쓴다`,
     )
   const implementer = values["impl-agent"] && values["impl-agent"] !== history.found?.agent ? { agent: values["impl-agent"], model: null, effort: null, dispatch: "-" } : history.found!

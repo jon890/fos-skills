@@ -339,7 +339,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   if (target.agent === "codex") {
     const checked = checkLaunchSettings({ agent: target.agent, model: target.model, effort: target.effort })
     for (const warning of checked.warnings) emit(`RESUME-WARN ${warning}`)
-    if (checked.reject) throw new Fail("target", checked.reject, "references/agent-selection.md 「사용 한도에 걸렸을 때」 의 같은 등급 대응을 고른다", 4)
+    if (checked.reject) throw new Fail("target", checked.reject, "orch routing models --limits 의 같은 등급 대응으로 orch worker relaunch 를 부른다", 4)
   }
   const dir = join(ensure("state", repo), "resume", dispatchId)
   lock(dir)

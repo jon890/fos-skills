@@ -14,8 +14,8 @@
 //     머지가 밀린다(PR 다섯 개, 사흘 지연). 전체 재리뷰는 코디네이터가 지시서의 그 줄을 바꿔 고를 때만 한다.
 // 리뷰 제공자: 구현 worker 가 claude 면 codex, codex 면 claude 다. grok 이면 review 행 후보 가운데 grok 이 아닌 첫 후보다.
 //     자동 생성은 grok 을 고르지 않는다(worker-model-choice 스펙 DECISION7). 그 밖의 제공자는 고르지 않는다(--impl-agent 로 알려 준다).
-//     모델과 effort 는 agent-selection.md 의 `review` 행에서 고른 후보의 값이고, 생성기는 고른 이유를 줄에 남긴다.
-// 리뷰 등급: 리뷰 모델은 구현 모델과 같은 등급 이상이다(사용자 결정 2026-12-18). 등급은 agent-selection.md 「모델 등급」 표가 정한다.
+//     모델과 effort 는 모델 표(core/model-table.ts)의 `review` 행에서 고른 후보의 값이고, 생성기는 고른 이유를 줄에 남긴다.
+// 리뷰 등급: 리뷰 모델은 구현 모델과 같은 등급 이상이다(사용자 결정 2026-12-18). 등급은 같은 파일의 MODEL_GRADES 가 정한다.
 //     review 행의 후보가 구현보다 낮으면 그 표의 리뷰 후보 가운데 낮지 않은 첫 후보로 올린다. 같은 브랜치를 여러 모델이 만들었으면 가장 높은 등급에 맞춘다.
 //     작은 후속 수정을 낮은 모델이 맡았다고 앞 구현의 등급이 내려가지 않게 하려는 것이다.
 //     예외: 그 등급 줄의 「리뷰 후보」 에 적힌 모델은 등급이 낮아도 받는다(model-grade.ts 의 reviewsAt).
@@ -25,9 +25,8 @@ import { basename, join } from "node:path"
 import type { LaunchHistory } from "../launch/launch-history.ts"
 import { reviewPrOfBranch } from "./review.ts"
 import { reviewCandidates } from "../spec/selection.ts"
-import { readSelectionTable } from "../accounts/limit-table.ts"
 import { gradeOf, reviewsAt } from "../accounts/model-grade.ts"
-import { CURRENT_FAMILY_IDS } from "../../core/model-names.ts"
+import { MODEL_TABLE, type ModelTable } from "../../core/model-table.ts"
 import { readSpecFrontmatter, specDiagnostics } from "../spec/spec-frontmatter.ts"
 
 export type Implementer = { agent: string; model: string | null; effort: string | null; dispatch: string }
@@ -53,7 +52,7 @@ export function implementerOf(history: LaunchHistory[], branch: string): { found
 
 // 리뷰 모델이 지켜야 할 등급과 그 등급을 정한 구현 실행. 등급을 아는 구현이 없으면 null 이다
 export type ReviewFloor = { grade: number; worker: Implementer }
-export function reviewFloorOf(implementers: Implementer[], table: string): ReviewFloor | null {
+export function reviewFloorOf(implementers: Implementer[], table: ModelTable): ReviewFloor | null {
   let floor: ReviewFloor | null = null
   for (const worker of implementers) {
     const grade = gradeOf(table, worker)
@@ -66,7 +65,7 @@ type Choice = { agent: string | null; model: string | null; effort: string | nul
 const choiceText = (worker: Choice) => `${worker.agent} ${worker.model}${worker.effort ? ` effort ${worker.effort}` : ""}`
 
 // 고른 리뷰 모델이 구현 모델보다 낮으면 그 이유, 아니면 null 이다. 등급 표에 없는 모델은 같은 등급인지 알 수 없어 낮은 것으로 본다
-export function belowReviewFloor(worker: Choice, floor: ReviewFloor, table: string): string | null {
+export function belowReviewFloor(worker: Choice, floor: ReviewFloor, table: ModelTable): string | null {
   const grade = gradeOf(table, worker)
   if (grade !== null && (grade >= floor.grade || reviewsAt(table, floor.grade, worker))) return null
   const built = `구현 모델 ${choiceText(floor.worker)}(${floor.grade}등급)`
@@ -75,29 +74,16 @@ export function belowReviewFloor(worker: Choice, floor: ReviewFloor, table: stri
 
 // 구현 제공자와 다른 제공자의 리뷰 worker. 고를 수 없으면 null 이다(머리 주석의 「리뷰 제공자」).
 // floor 를 주면 그 등급보다 낮은 후보를 빼고, 남는 후보가 없으면 null 이다. 보안 리뷰 행은 구현 제공자와 관계없이 Claude 에서 고른다.
-// 모델과 effort 는 모델 표(agent-selection.md)의 review 행 후보에서 읽는다. 표가 새 세대로 바뀌면 리뷰 지시서도 따라간다. 표를 읽지 못하면 아래 기본값이다
+// 모델과 effort 는 모델 표의 review 행 후보에서 읽는다. 표가 새 세대로 바뀌면 리뷰 지시서도 따라간다
 const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", grok: "Grok" }
-const FALLBACK: Record<string, { model: string; effort: string }> = {
-  claude: { model: CURRENT_FAMILY_IDS.sonnet, effort: "high" },
-  codex: { model: "gpt-6.2-sol", effort: "medium" },
-}
-export function reviewerFor(agent: string, table: string | null = null, floor: ReviewFloor | null = null, rowId: "review" | "security-review" = "review"): Reviewer | null {
+export function reviewerFor(agent: string, table: ModelTable = MODEL_TABLE, floor: ReviewFloor | null = null, rowId: "review" | "security-review" = "review"): Reviewer | null {
   if (!Object.hasOwn(NAMES, agent)) return null
-  let workers: Choice[] = []
-  try {
-    const source = table ?? readSelectionTable()
-    workers = reviewCandidates(source, rowId).filter((worker) => !floor || !belowReviewFloor(worker, floor, source))
-  } catch {
-    /* 표를 읽지 못하면 기본값을 쓴다 */
-  }
+  const workers = reviewCandidates(table, rowId).filter((worker) => !floor || !belowReviewFloor(worker, floor, table))
   // 자동 생성은 Grok 을 고르지 않는다. Grok 이 만든 PR 은 행의 Grok 이 아닌 첫 후보다
   const opposite = agent === "claude" ? "codex" : agent === "codex" ? "claude" : null
   const row = workers.find((w) => rowId === "security-review" || (w.agent !== "grok" && w.agent !== agent && (opposite === null || w.agent === opposite)))
-  if (!row && floor) return null
-  const other = row?.agent ?? opposite ?? "claude"
-  const fallback = FALLBACK[other]
-  const model = row?.model ?? fallback.model
-  const effort = row?.effort ?? fallback.effort
+  if (!row) return null
+  const { agent: other, model, effort } = row
   const provider =
     agent === "grok" ? `구현 worker 가 Grok 이라 리뷰 후보 가운데 Grok 이 아닌 첫 후보인 ${NAMES[other]} 로 고른다` : `구현 worker 가 ${NAMES[agent]} 라 다른 제공자인 ${NAMES[other]} 로 고른다`
   const grade = floor ? `구현 모델 ${floor.worker.model} 과 같은 등급 이상인 ` : ""

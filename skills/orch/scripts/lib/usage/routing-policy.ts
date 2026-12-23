@@ -36,15 +36,15 @@ import { rankRoutingCohorts, type RankedCohort } from "../../core/routing-score.
 import type { Prices } from "../../core/task-cost.ts"
 import { chooseGeneration, forgetCodexModels, isCurrent, readCodexModels, type CodexList, type CodexModel } from "../accounts/model-generation.ts"
 import { launchLimits, SYSTEM_ACCOUNT } from "../accounts/launch-limits.ts"
-import { readSelectionTable } from "../accounts/limit-table.ts"
+import { MODEL_TABLE, type ModelTable } from "../../core/model-table.ts"
 import { selectedCodexAccount } from "../accounts/worker-account.ts"
 import { launchHistory } from "../launch/launch-history.ts"
 import { readRoutingSnapshot, routingSnapshotPath } from "./routing-snapshot.ts"
 import type { PolicyCandidate, DefaultChange, StoredCandidate, StoredRow, Snapshot } from "./routing-snapshot.ts"
 import { assignRatios, compareCandidate, type RatioRow } from "./routing-allocation.ts"
-import { modelPolicies } from "../spec/selection.ts"
+import { modelRowIds, rowWorkers } from "../spec/selection.ts"
 import { listRepos, recommendationSnapshot, withRepoEnv } from "./dashboard-data.ts"
-import { loadModelPrices } from "./model-prices.ts"
+import { modelPrices } from "./model-prices.ts"
 import { WATCH_MS } from "../../loop/model-watch.ts"
 import { log, oneLine } from "../../loop/steps/shared.ts"
 
@@ -104,11 +104,11 @@ function codexCandidates(models: CodexModel[]): PolicyCandidate[] {
   return out
 }
 
-function claudeSeed(table: string): PolicyCandidate[] {
+function claudeSeed(table: ModelTable): PolicyCandidate[] {
   const out: PolicyCandidate[] = []
-  for (const policy of modelPolicies(table).values()) {
-    for (const worker of policy.workers) {
-      if (worker.agent !== "claude" || !worker.model) continue
+  for (const { candidates } of table.rows) {
+    for (const worker of candidates) {
+      if (worker.agent !== "claude") continue
       const parsed = parseModel(worker.model)
       if (!parsed || parsed.provider !== "claude" || !CURRENT_FAMILY_IDS[parsed.family]) continue
       out.push({ agent: "claude", model: CURRENT_FAMILY_IDS[parsed.family], effort: canonicalEffort(worker.effort) })
@@ -141,7 +141,13 @@ function matchedStarts(rows: StartRow[], account: string): PolicyCandidate[] {
 
 // Codex 목록 실패만 이전 스냅샷 전체를 남긴다. 시작 기록 실패는 starts 가 null 이고 Claude 만 이전 후보를 쓴다.
 // Grok 과 뺀 모델(core/model-names.ts 의 outOfCandidates)은 dedupe 가 거른다
-export function buildCatalog(input: { table: string; codex: CodexList; starts: StartRow[] | null; previous: PolicyCandidate[]; selectedAccount: (agent: "claude") => string | null }): CatalogResult {
+export function buildCatalog(input: {
+  table: ModelTable
+  codex: CodexList
+  starts: StartRow[] | null
+  previous: PolicyCandidate[]
+  selectedAccount: (agent: "claude") => string | null
+}): CatalogResult {
   if (input.codex.failure !== null || input.codex.models === null) return { status: "keep-snapshot" }
   const previousClaude = input.previous.filter((candidate) => candidate.agent === "claude")
   let claude = previousClaude
@@ -160,36 +166,25 @@ export type RefreshInput = {
   codexList?: () => CodexList
   starts?: () => StartRow[] | null
   prices?: () => Prices
-  table?: () => string
-  snapshot?: (now: number, prices: Prices, table: string) => ReturnType<typeof recommendationSnapshot>
+  table?: () => ModelTable
+  snapshot?: (now: number, prices: Prices, table: ModelTable) => ReturnType<typeof recommendationSnapshot>
   accountId?: () => string | null
   selectedAccount?: (agent: "claude") => string | null
   rank?: (rowId: string, input: RoutingCohorts) => Ranked
   log?: (line: string) => void
   // 테스트가 목록 캐시 비우기를 센다. 없으면 forgetCodexModels 라 프로세스 캐시와 계정 홈을 비운다.
   resetCodex?: () => void
-  // 테스트가 단가 파일 경로를 정한다. prices 가 있으면 그 함수를 쓰고 이 경로는 보지 않는다.
-  priceFile?: string
-}
-
-function pricesOf(input: RefreshInput, writeLog: (line: string) => void): Prices | null {
-  if (input.prices) return input.prices()
-  const loaded = loadModelPrices(input.priceFile)
-  if (loaded.ok) return loaded.prices
-  writeLog("ROUTING-POLICY-FAIL 단가표를 읽지 못했다")
-  return null
 }
 
 // 추천 탭과 명령은 저장된 행에서 순위를 읽는다. 공란인 이전 스냅샷의 집계는 그대로 둔다.
-export function routingRecommendation(snapshot: Snapshot | null, row: string | null, table = readSelectionTable(), fallback = false) {
-  const policies = modelPolicies(table)
-  const rows = [...policies.keys()]
-  const chosen = row && policies.has(row) ? row : row && !fallback ? null : (rows[0] ?? null)
+export function routingRecommendation(snapshot: Snapshot | null, row: string | null, table = MODEL_TABLE, fallback = false) {
+  const rows = modelRowIds(table)
+  const chosen = row && rows.includes(row) ? row : row && !fallback ? null : (rows[0] ?? null)
   const stored = snapshot?.rows.find((entry) => entry?.id === chosen)
   const { id: _id, candidates: saved, ...policy } = stored ?? holdRow(chosen ?? "", undefined, null)
   const candidates = [...(saved ?? [])].sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || compareCandidate(a, b))
   const recommendations = candidates.filter(({ rank }) => rank === 1)
-  const tableDefault = chosen ? policies.get(chosen)!.workers[0] : null
+  const tableDefault = rowWorkers(table, chosen)[0]
   return {
     rows,
     row: chosen,
@@ -214,20 +209,17 @@ function policyVersion(id: string, calculatedAt: number, candidates: StoredCandi
     .digest("hex")
 }
 
-function allowedFor(rowId: string, table: string, catalog: PolicyCandidate[]): PolicyCandidate[] {
+function allowedFor(rowId: string, table: ModelTable, catalog: PolicyCandidate[]): PolicyCandidate[] {
   if (rowId !== "security-review") return catalog
-  const worker = modelPolicies(table)
-    .get(rowId)
-    ?.workers.find((item) => item.agent === "claude" && parseModel(item.model)?.family === "sonnet" && canonicalEffort(item.effort) === "high")
+  const worker = rowWorkers(table, rowId).find((item) => item.agent === "claude" && parseModel(item.model)?.family === "sonnet" && canonicalEffort(item.effort) === "high")
   if (!worker) return []
   return [{ agent: "claude", model: CURRENT_FAMILY_IDS.sonnet, effort: "high" }]
 }
 
 // 이력이 없으면 표의 첫 후보를 세대와 정식 id 로 바꾼 값이다. Codex 는 chooseGeneration 이 null 이면 표 slug 를 쓴다.
-function tableFirst(table: string, rowId: string, models: CodexModel[]): PolicyCandidate | null {
-  const worker = modelPolicies(table).get(rowId)?.workers[0]
-  if (!worker?.agent || !worker.model) return null
-  return normalizePolicyCandidate(worker, models)
+function tableFirst(table: ModelTable, rowId: string, models: CodexModel[]): PolicyCandidate | null {
+  const worker = rowWorkers(table, rowId)[0]
+  return worker ? normalizePolicyCandidate(worker, models) : null
 }
 
 export function normalizePolicyCandidate(worker: Worker, models: CodexModel[]): PolicyCandidate | null {
@@ -307,7 +299,7 @@ function holdRow(id: string, previous: StoredRow | undefined, reason: string | n
   }
 }
 
-function finishRow(id: string, now: number, allowed: PolicyCandidate[], cohorts: RoutingCohorts, ranked: Ranked, previous: StoredRow | undefined, table: string, models: CodexModel[]): StoredRow {
+function finishRow(id: string, now: number, allowed: PolicyCandidate[], cohorts: RoutingCohorts, ranked: Ranked, previous: StoredRow | undefined, table: ModelTable, models: CodexModel[]): StoredRow {
   const history = previous?.history ?? []
   // 뺀 모델이 저장돼 있으면 읽을 때 null 이 된다. 그때는 표의 첫 후보에서 다시 시작한다
   // 저장한 기본 후보가 후보군에 없으면(옛 세대 등) 같은 계열의 지금 세대, 그것도 없으면 표의 첫 후보로 옮긴다. 남기면 추첨이 멈춘다
@@ -363,7 +355,7 @@ function finishRow(id: string, now: number, allowed: PolicyCandidate[], cohorts:
 }
 
 function rowsOf(
-  table: string,
+  table: ModelTable,
   catalog: PolicyCandidate[],
   models: CodexModel[],
   snap: ReturnType<typeof recommendationSnapshot>,
@@ -373,7 +365,7 @@ function rowsOf(
   rank: (rowId: string, input: RoutingCohorts) => Ranked,
 ): StoredRow[] {
   const rows: StoredRow[] = []
-  for (const id of modelPolicies(table).keys()) {
+  for (const id of modelRowIds(table)) {
     const before = previous.find((row) => row.id === id)
     const allowed = allowedFor(id, table, catalog)
     try {
@@ -431,9 +423,8 @@ export function refreshRoutingPolicy(input: RefreshInput = {}): void {
         writeLog("ROUTING-POLICY-FAIL Codex 목록을 읽지 못했다")
         return
       }
-      const table = (input.table ?? readSelectionTable)()
-      const prices = pricesOf(input, writeLog)
-      if (!prices) return
+      const table = input.table ? input.table() : MODEL_TABLE
+      const prices = (input.prices ?? modelPrices)()
       const snap = (input.snapshot ?? ((at, price, text) => recommendationSnapshot({ now: at, prices: price, home: null, table: text })))(now, prices, table)
       const catalog = buildCatalog({
         table,

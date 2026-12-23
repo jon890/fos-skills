@@ -60,7 +60,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^WORKER-IDLE \S+ exited /, LOST],
   [/^WORKER-IDLE (\S+)/, (m) => `\`orch worker continue --dispatch ${m[1]}\``],
   [/^WORKER-STALLED (\S+)/, (m) => `\`orch worker screen <터미널>\` 로 화면을 보고 \`orch worker send --dispatch ${m[1]} --no-reply --body "<이어서 할 일>"\``],
-  [/^WORKER-LIMITED /, "Orca 가 같은 worker 에 대해 보낸 한도 경보에는 답하지 않는다. 답하면 worker 가 깨어나 다시 한도에 걸린다"],
+  [/^WORKER-LIMITED /, "순서는 `orch worker relaunch --help`. Orca 가 같은 worker 에 대해 보낸 한도 경보에는 답하지 않는다. 답하면 worker 가 깨어나 다시 한도에 걸린다"],
   [/^DONE-SUSPECT [\s\S]*(?:되돌리지 않았다|이어 맡기지 못했다)/, ""],
   [
     /^DONE-SUSPECT (\S+)/,
@@ -145,10 +145,10 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^NIGHT-LOG /, "`orch night morning`"],
   [/^TEST-TIMES-SLOW /, "보드 항목 test-speed-slow 의 다음 단계를 정한다. 기록은 `orch test-times top`"],
   [/^TEST-TIMES-WEEKLY /, "보드와 함께 사용자에게 보인다"],
-  [/^MODEL-NEW (\S+)/, (m) => `보드 항목 ${modelItemId(m[1])} 을 사용자에게 묻는다`],
+  [/^MODEL-NEW (\S+)/, (m) => `보드 항목 ${modelItemId(m[1])} 을 사용자에게 묻는다. 처음 보는 계열은 표에 바로 넣지 않고 지금 모델과 비교한 뒤 정한다(\`orch routing --help\`)`],
   [
     /^MODEL-TABLE-STALE /,
-    "작은 worker 로 알림이 가리키는 곳(Codex 는 모델 표의 행, Claude 는 바꿀 곳에 적힌 지금 세대 값, 모델 표, 단가표)을 고치는 PR 을 낸다. 모델 표는 references/agent-selection.md 에 있다",
+    "비교하지 않고 작은 worker(행 simple-apply)로 고치는 PR 을 낸다. 바꿀 곳은 scripts/core/model-table.ts 의 행, 등급, 한도 대체이고 새 세대의 단가 줄을 더한다. Claude 면 scripts/core/model-names.ts 의 CURRENT_FAMILY_IDS 도 함께 바꾼다. 그동안에도 띄우기는 새 세대로 띄운다",
   ],
   [/^MODEL-LIST-OLDER /, "설치된 Codex CLI 버전을 확인한다"],
   [/^MODEL-BOARD-FAIL /, "다음 확인 때 다시 쓴다. 되풀이되면 이유를 고친다"],

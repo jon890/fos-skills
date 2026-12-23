@@ -554,7 +554,7 @@ describe("구조화 worker", () => {
     // 구조화 worker 도 다음 제공자로 다시 띄우라고 안내한다
     assert.match(String(limited[0].text), /worker relaunch --dispatch d1/)
     assert.doesNotMatch(String(limited[0].text), /worker resume/)
-    assert.match(String(limited[0].text), /agent-selection\.md/)
+    assert.match(String(limited[0].text), /쓸 제공자가 없다고 거부할 때만 제공자마다 풀리는 시각/)
     assert.deepEqual(stalledEvents("A"), [])
     // 토큰 절약 진단의 「한도 멈춤 뒤 이어 받음」 이 읽는 기록도 알림과 같이 한 번만 남는다
     const stops = readFileSync(join(repo, ".orch", "state", "limit-stops.jsonl"), "utf8")
@@ -1250,7 +1250,7 @@ test("크레딧 소진은 멈춤 감시를 꺼도 dispatch 마다 한 번 알린
   await tick()
   const notices = runEvents("A").filter((row) => String(row.text).includes("사용 한도"))
   assert.equal(notices.length, 1)
-  assert.match(String(notices[0].text), /d1.*tA.*agent-selection.md/u)
+  assert.match(String(notices[0].text), /d1.*tA.*풀리는 시각/u)
   // 계정 전환을 묻지 않고 다음 제공자로 다시 띄우라고 안내한다
   assert.match(String(notices[0].text), /묻지 않고.*worker relaunch --dispatch d1/u)
   assert.doesNotMatch(String(notices[0].text), /계정 전환|worker resume/u)

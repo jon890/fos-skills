@@ -19,7 +19,8 @@ import { run } from "../proc.ts"
 
 // 이름 맞추기와 계열, 세대 비교는 core/model-names.ts 가 소유한다. 이 파일은 그대로 다시 내보낸다
 export { CLAUDE_FAMILIES, compareGeneration, parseModel, sameFamily, type ModelName } from "../../core/model-names.ts"
-import { compareGeneration, outOfCandidates, parseModel } from "../../core/model-names.ts"
+import { canonicalEffort, compareGeneration, outOfCandidates, parseModel } from "../../core/model-names.ts"
+import type { ModelRow } from "../../core/model-table.ts"
 
 export type CodexModel = { slug: string; visibility: string | null; description: string; efforts: string[] }
 export type CodexList = { models: CodexModel[]; failure: null } | { models: null; failure: string }
@@ -137,42 +138,20 @@ export function claudeGeneration(slug: string): Generation | null {
   return { from: slug, to: name.family, reason: "계열 이름으로 최신" }
 }
 
+// 세대를 볼 때 필요한 행의 칸. 기본 브랜치의 파일에서 읽은 행에는 이 칸만 있다
+export type RowCandidates = Pick<ModelRow, "id" | "candidates">
 export type StaleRow = { row: string; from: string; to: string }
 
-// 후보 표(4칸)는 `codex` `모델` `effort` 조합을 후보 칸에 쓴다. 기본 브랜치에 옛 등급 표(5칸)가 남아 있으면 그 꼴로 읽는다.
-function occurrences(line: string): { slug: string; effort: string | null }[] {
-  const cells = line
-    .split("|")
-    .slice(1, -1)
-    .map((cell) => cell.trim())
-  if (cells.length === 4) {
-    return [...cells[2].matchAll(/`codex` `(gpt-[^`]+)` `([^`]+)`/g)].map(([, slug, effort]) => ({ slug, effort: effort === "기본" ? null : effort }))
-  }
-  if (cells.length !== 5) return []
-  if (cells[0] === "`security-review`") return []
-  if (!cells[2].includes("`codex`")) {
-    return [...cells[4].matchAll(/`(gpt-[^`]+)`\s+`([^`]+)`/g)].map(([, slug, effort]) => ({ slug, effort: effort === "기본" ? null : effort }))
-  }
-  const efforts = [...cells[4].matchAll(/`([^`]+)`/g)].map((m) => (m[1] === "기본" ? null : m[1]))
-  return [...cells[3].matchAll(/`([^`]+)`/g)].map((m, k) => ({ slug: m[1], effort: efforts[k] ?? efforts[0] ?? null })).filter((at) => at.slug.startsWith("gpt-"))
-}
-
-// 모델 표(「## 모델」 절)에서 옛 세대를 가리키는 행(스펙 REQ7). 띄울 때와 같은 기준(chooseGeneration)이 새 세대로 올리는 자리만 낸다.
+// 모델 표의 행에서 옛 세대를 가리키는 것(스펙 REQ7). 띄울 때와 같은 기준(chooseGeneration)이 새 세대로 올리는 자리만 낸다.
 // 그 effort 를 지원하지 않는 새 세대(kept)와 목록에 없는 표의 모델(fallback)은 표를 바꿀 근거가 아니라 내지 않는다.
 // 표는 루프가 고치지 않는다. 코디네이터가 이 결과를 보고 PR 로 고친다
-export function staleRows(table: string, models: CodexModel[]): StaleRow[] {
+export function staleRows(rows: readonly RowCandidates[], models: CodexModel[]): StaleRow[] {
   const found: StaleRow[] = []
-  let section = ""
-  for (const line of table.split("\n")) {
-    if (/^#{1,6} /.test(line)) {
-      section = line
-      continue
-    }
-    if (section !== "## 모델" || !line.startsWith("|")) continue
-    const row = line.split("|")[1]?.trim().replace(/^`|`$/g, "") ?? ""
-    for (const at of occurrences(line)) {
-      const choice = chooseGeneration(at.slug, at.effort, models)
-      if (choice?.kind === "upgrade" && !found.some((f) => f.row === row && f.from === at.slug && f.to === choice.generation.to)) found.push({ row, from: at.slug, to: choice.generation.to })
+  for (const { id: row, candidates } of rows) {
+    for (const at of candidates) {
+      if (at.agent !== "codex") continue
+      const choice = chooseGeneration(at.model, canonicalEffort(at.effort), models)
+      if (choice?.kind === "upgrade" && !found.some((f) => f.row === row && f.from === at.model && f.to === choice.generation.to)) found.push({ row, from: at.model, to: choice.generation.to })
     }
   }
   return found
@@ -203,26 +182,15 @@ export function newerClaude(used: readonly string[], current: Readonly<Record<st
   return [...best.values()].map(({ family, from, to }) => ({ family, from, to }))
 }
 
-// 모델 표(「## 모델」 절)에서 그 계열의 to 보다 낮은 세대를 가리키는 행 이름. 후보 칸의 모양이 바뀌어도 읽게 백틱 안의 ID 만 본다
-export function claudeRows(table: string, to: string): string[] {
+// 모델 표에서 그 계열의 to 보다 낮은 세대를 가리키는 행 이름
+export function claudeRows(rows: readonly RowCandidates[], to: string): string[] {
   const target = claudeName(to)
   if (!target) return []
-  const rows: string[] = []
-  let section = ""
-  for (const line of table.split("\n")) {
-    if (/^#{1,6} /.test(line)) {
-      section = line
-      continue
-    }
-    if (section !== "## 모델" || !line.startsWith("|")) continue
-    const row = line.split("|")[1]?.trim().replace(/^`|`$/g, "") ?? ""
-    const old = [...line.matchAll(/`(claude-[^`]+)`/g)].some(([, id]) => {
-      const name = claudeName(id)
-      return !!name && name.family === target.family && compareGeneration(name.generation, target.generation) < 0
-    })
-    if (old && !rows.includes(row)) rows.push(row)
+  const old = (model: string) => {
+    const name = claudeName(model)
+    return !!name && name.family === target.family && compareGeneration(name.generation, target.generation) < 0
   }
-  return rows
+  return rows.filter(({ candidates }) => candidates.some(({ model }) => old(model))).map(({ id }) => id)
 }
 
 // 머신의 모델 감지 기록(loop/model-watch.ts 의 model-watch.json)이 마지막으로 읽은 목록. 없으면 빈 목록이다

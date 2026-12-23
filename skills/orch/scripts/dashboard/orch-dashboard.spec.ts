@@ -13,7 +13,7 @@ import { afterEach, beforeEach, test } from "node:test"
 import { runInNewContext } from "node:vm"
 import { main as recommend } from "../routing/routing-recommend.ts"
 import { refreshRoutingPolicy } from "../lib/usage/routing-policy.ts"
-import { readModelPrices } from "../lib/usage/model-prices.ts"
+import { modelPrices } from "../lib/usage/model-prices.ts"
 import { setTimeout as delay } from "node:timers/promises"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
@@ -511,7 +511,7 @@ test("CLI와 HTTP가 같은 공동 1위와 근거를 내고 추천 탭이 값과
     now,
     file: policyFile,
     codexList: () => ({ models: [{ slug: "gpt-6.2-sol", visibility: "list", description: "Current.", efforts: ["medium", "high", "low"] }], failure: null }),
-    prices: readModelPrices,
+    prices: modelPrices,
     starts: () => [],
     accountId: () => null,
     selectedAccount: () => null,

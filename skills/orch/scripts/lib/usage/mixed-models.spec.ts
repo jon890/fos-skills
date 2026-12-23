@@ -6,15 +6,13 @@ import { after, test } from "node:test"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { collectCandidateObservations, collectRoutingCohorts, type CandidateRecord } from "../../core/routing-candidates.ts"
 import { recordCost } from "../../core/task-cost.ts"
-import { loadModelPrices } from "./model-prices.ts"
+import { modelPrices } from "./model-prices.ts"
 import { mixedCount, reportRows } from "./routing-report.ts"
 import type { RoutingRecord } from "./routing-log.ts"
 import { claudeProjectName, claudeUsage } from "./tokens-claude.ts"
 import { codexUsage } from "./tokens-codex.ts"
 
-const loaded = loadModelPrices()
-assert.ok(loaded.ok)
-const prices = loaded.ok ? loaded.prices : new Map()
+const prices = modelPrices()
 const AT = Date.parse("2026-12-22T01:00:00Z")
 const saved = { claude: process.env.CLAUDE_CONFIG_DIR, codex: process.env.CODEX_HOME }
 after(() => {
