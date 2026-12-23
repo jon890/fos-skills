@@ -1,0 +1,251 @@
+// 독립 검증 기록이 맥 사이 인계에서 빠지지 않는지 본다(스펙 docs/features/merge/verify-before-merge/spec.md REQ13). 준비 도구는 handoff-world.ts 에 있다.
+// 회신 없음 알림은 lib/distribution/distribute-tick-no-reply.spec.ts 가 본다.
+
+import assert from "node:assert/strict"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { describe } from "node:test"
+import { parseMessageV1 } from "../../tests/fixtures/handoff-parse-v1.ts"
+import { addToRecord, assign, fail, merge, pass, putRecord, recordEvents, request } from "../../tests/fixtures/verification-events.ts"
+import { asMac, box, giveBack, handedOver, holder, items, ok, rawBox, send, syncA, syncB, world, worldOf, type Mac, type World } from "../../tests/helpers/handoff-world.ts"
+import { test } from "../../tests/helpers/repo-path-test.ts"
+import type { VerificationEvent } from "../core/verification.ts"
+import { claimContext, claimIssue, releaseIssue } from "../lib/distribution/claims.ts"
+import { formatMessage, parseMessage, readRecords, type HandoffMessage } from "../lib/distribution/handoff-records.ts"
+import { registerVerification, withVerificationLock } from "../lib/verification/store.ts"
+import { ISSUE } from "../../tests/helpers/claims-data.ts"
+import { peerPrFilter } from "../loop/pr-ownership.ts"
+
+const HEAD = "a".repeat(40)
+const orch = (mac: Mac) => join(mac.repo, ".orch")
+const types = (mac: Mac, branch = "feat/x") => recordEvents(orch(mac), branch).map((event) => event.type)
+const firstLine = (w: World, at = 0) => box(w)[at].body.split("\n")[0]
+const sentBranches = (w: World, at = 0) => (parseMessage(box(w)[at].subject, box(w)[at].body)?.verifications ?? []).map((record) => record.branch)
+const append = (mac: Mac, branch: string, ...events: VerificationEvent[]) => asMac(worldOf(mac), mac, () => withVerificationLock(mac.repo, branch, (record) => record.append(...events)))
+const editItem = (mac: Mac, over: Record<string, unknown>) => writeFileSync(mac.board, JSON.stringify({ items: items(mac).map((item) => ({ ...item, ...over })) }))
+function putPulls(w: World, pulls: Record<string, unknown>): void {
+  writeFileSync(w.gh, JSON.stringify({ ...JSON.parse(readFileSync(w.gh, "utf8")), pulls }))
+}
+const prRow = (...prs: Array<Record<string, unknown>>) => ({ "pr-rows": [{ id: "r1", number: 1, name: "앞", requirements: [], after: [], status: "작업 중", prs }] })
+
+describe("검증 기록을 넣어 보낸다", () => {
+  test("맡긴 검증이 있으면 v2 메시지에 넣고, 받는 맥은 같은 기록을 저장한 뒤 기능을 맡는다", async () => {
+    const w = world()
+    const events = [request(1), assign(1), pass(1, HEAD)]
+    putRecord(orch(w.a), "feat/x", events)
+    ok(await send(w))
+    assert.equal(firstLine(w), "orch-handoff v2")
+    ok(await syncB(w))
+    assert.deepEqual(recordEvents(orch(w.b), "feat/x"), events)
+    assert.equal(holder(w).holder?.mac, "env-b")
+    ok(await syncA(w))
+    assert.equal(readRecords(w.a.repo)[0].state, "done")
+  })
+
+  test("기록이 없거나 머지 큐가 적은 merge 사건만 있으면 지금처럼 v1 로 보낸다", async () => {
+    const none = world()
+    ok(await send(none))
+    const merged = world()
+    putRecord(orch(merged.a), "feat/x", [merge(1, "attempt"), merge(1, "failed")])
+    ok(await send(merged))
+    for (const w of [none, merged]) {
+      assert.equal(firstLine(w), "orch-handoff v1")
+      assert.doesNotMatch(box(w)[0].body, /verifications/)
+      assert.ok(parseMessageV1(box(w)[0].subject, box(w)[0].body), "옛 버전도 읽는다")
+      ok(await syncB(w))
+      assert.deepEqual(types(w.b), [])
+    }
+  })
+
+  test("항목의 브랜치 말고도 worker 줄, 머지 안 된 PR 줄, 띄우기를 기다리는 지시서의 브랜치 기록을 함께 넣는다", async () => {
+    const w = world()
+    for (const branch of ["feat/worker", "feat/pr", "feat/wait", "feat/merged", "feat/other"]) putRecord(orch(w.a), branch, [request(null)])
+    putPulls(w, { "12": { headRefName: "feat/pr" } })
+    editItem(w.a, { workers: [{ role: "impl", worktree: "wt", branch: "feat/worker", status: "done" }], ...prRow({ repo: "", number: 11, merged: true }, { repo: "", number: 12 }) })
+    const spec = join(w.root, "wait.md")
+    writeFileSync(spec, "# 일\n\n브랜치: `feat/wait`\n")
+    mkdirSync(join(orch(w.a), "queue"), { recursive: true })
+    writeFileSync(join(orch(w.a), "queue", "launch-wait.json"), JSON.stringify([{ id: "w1", command: "launch", spec, args: [], cwd: w.a.repo, item: "feat-a", registeredAt: 1, notifiedAt: null }]))
+    ok(await send(w))
+    assert.deepEqual(sentBranches(w).sort(), ["feat/pr", "feat/wait", "feat/worker"])
+  })
+})
+
+describe("빠질 수 있으면 보내지 않는다", () => {
+  const refused = async (w: World, why: RegExp) => {
+    const done = await send(w)
+    assert.equal(done.status, 1, String(done.stdout))
+    assert.match(String(done.stdout), why)
+    assert.deepEqual(box(w), [])
+    assert.deepEqual(readRecords(w.a.repo), [], "기록이 남지 않아 이 맥에서 이어서 일할 수 있다")
+  }
+
+  test("기록이 깨졌거나 PR 줄의 브랜치를 찾지 못하면 멈춘다", async () => {
+    const broken = world()
+    writeFileSync(putRecord(orch(broken.a), "feat/x", []), "{")
+    await refused(broken, /^HANDOFF-REFUSED feat\/x 의 독립 검증 기록을 읽지 못해/m)
+    const lookup = world()
+    editItem(lookup.a, prRow({ repo: "", number: 12 }))
+    await refused(lookup, /^HANDOFF-REFUSED PR 12 의 브랜치를 읽지 못했다/m)
+  })
+
+  test("검증 근거에 비공개 낱말이 있으면 멈추고 그 낱말은 출력하지 않는다", async () => {
+    const w = world()
+    putRecord(orch(w.a), "feat/x", [{ ...request(1), reason: "secretword 때문에" } as VerificationEvent])
+    await refused(w, /^HANDOFF-REFUSED feat\/x 의 독립 검증 기록에 비공개 낱말이 있어/m)
+    assert.doesNotMatch(String((await send(w)).stdout), /secretword/)
+  })
+
+  test("기다리는 지시서를 읽지 못하면, PR 이 열리기 전에 맡긴 검증이 있을 때만 멈춘다", async () => {
+    const w = world()
+    mkdirSync(join(orch(w.a), "queue"), { recursive: true })
+    writeFileSync(
+      join(orch(w.a), "queue", "launch-wait.json"),
+      JSON.stringify([{ id: "w1", command: "launch", spec: join(w.root, "none.md"), args: [], cwd: w.a.repo, item: "feat-a", registeredAt: 1, notifiedAt: null }]),
+    )
+    const file = putRecord(orch(w.a), "feat/wait", [request(null)])
+    await refused(w, /^HANDOFF-REFUSED 띄우기를 기다리는 지시서.*feat\/wait/m)
+    writeFileSync(file, readFileSync(putRecord(orch(w.a), "feat/wait", [request(3)])))
+    ok(await send(w))
+  })
+})
+
+describe("보낸 뒤의 등록", () => {
+  test("보낸 맥은 넘긴 브랜치의 새 검증을 거절하고 merge 사건은 적는다. 받은 맥은 등록한다", async () => {
+    const w = world()
+    ok(await send(w))
+    const add = (event: VerificationEvent) => ({ add: () => [event], prState: () => "OPEN" })
+    await assert.rejects(
+      asMac(w, w.a, () => registerVerification(w.a.repo, "feat/x", add(request(null)))),
+      /feat\/x 는 인계 ho-\S+ 로 mac-b 에 넘겼다/,
+    )
+    assert.deepEqual(types(w.a), [])
+    await append(w.a, "feat/x", merge(1, "attempt"))
+    assert.deepEqual(types(w.a), ["merge"])
+    ok(await syncB(w))
+    await asMac(w, w.b, () => registerVerification(w.b.repo, "feat/x", add(request(null))))
+    assert.deepEqual(types(w.b), ["request"])
+  })
+
+  test("상대가 놓은 기능을 되돌림 없이 다시 맡으면 이 맥에서 검증을 적을 수 있다", async () => {
+    const w = world()
+    putRecord(orch(w.a), "feat/x", [request(1)])
+    ok(await send(w))
+    ok(await syncB(w))
+    ok(await syncA(w))
+    await assert.rejects(append(w.a, "feat/x", assign(1)), /에 넘겼다/)
+    await asMac(w, w.b, () => releaseIssue(claimContext(w.b.repo, ISSUE)))
+    assert.equal((await asMac(w, w.a, () => claimIssue(claimContext(w.a.repo, ISSUE)))).ok, true)
+    await append(w.a, "feat/x", assign(1))
+    assert.deepEqual(types(w.a), ["request", "assign"])
+  })
+
+  test("검증 기록을 함께 넘긴 다른 브랜치의 PR 은 보낸 맥이 머지하지 않고 받은 맥이 맡는다", async () => {
+    const w = world()
+    putRecord(orch(w.a), "feat/x-2", [request(1), pass(1, HEAD)])
+    editItem(w.a, {
+      workers: [
+        { role: "impl", worktree: "wt", branch: "feat/x-2", status: "done" },
+        { role: "impl", worktree: "wt3", branch: "feat/x-3", status: "done" },
+      ],
+    })
+    for (const mac of [w.a, w.b]) writeFileSync(join(orch(mac), "config.json"), "{}")
+    ok(await send(w))
+    ok(await syncB(w))
+    const [a, b] = readRecords(w.a.repo).concat(readRecords(w.b.repo))
+    assert.deepEqual([a.verifiedBranches, b.verifiedBranches], [["feat/x-2"], ["feat/x-2"]], "검증이 없는 feat/x-3 은 넣지 않는다")
+    const peers = (mac: Mac) => asMac(w, mac, () => peerPrFilter(mac.repo)(1, "feat/x-2"))
+    assert.deepEqual([await peers(w.a), await peers(w.b)], [true, false])
+  })
+})
+
+describe("받는 맥의 저장", () => {
+  test("저장하지 못하면 맡지 않고 처음 한 번 알리며, 고친 뒤 다시 받으면 맡는다", async () => {
+    const w = world()
+    putRecord(orch(w.a), "feat/x", [request(1)])
+    ok(await send(w))
+    const file = putRecord(orch(w.b), "feat/x", [])
+    writeFileSync(file, "{")
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-VERIFICATION-WAIT ho-\S+ feat\/x 의 독립 검증 기록을 저장하지 못해 맡지 않았다/m)
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-WAIT ho-\S+ feat\/x/m)
+    assert.deepEqual([items(w.b), readRecords(w.b.repo)], [[], []])
+    assert.notEqual(holder(w).holder?.mac, "env-b")
+    putRecord(orch(w.b), "feat/x", [])
+    assert.match(String((await syncB(w)).stdout), /^HANDOFF-RECEIVED /m)
+    assert.deepEqual(types(w.b), ["request"])
+  })
+
+  test("진행 중이던 검증은 중단으로 받고, 같은 메시지를 두 번 받아도 사건이 늘거나 새 담당자가 멈추지 않는다", async () => {
+    const w = world()
+    putRecord(orch(w.a), "feat/x", [request(1), assign(1)])
+    ok(await send(w))
+    ok(await syncB(w))
+    assert.deepEqual(types(w.b), ["request", "assign", "stopped"])
+    addToRecord(orch(w.b), "feat/x", assign(1, "r1", "ctx_b"))
+    ok(await send(w))
+    assert.equal(box(w).filter((message) => message.to === "mac-b").length, 2)
+    ok(await syncB(w))
+    assert.deepEqual(types(w.b), ["request", "assign", "stopped", "assign"])
+  })
+
+  test("되돌아온 기능은 그동안 붙은 사건까지 받고, 원래 맥이 다시 검증을 적는다", async () => {
+    const w = await handedOver()
+    const passed = [request(1), assign(1), fail(1, HEAD)]
+    await append(w.b, "feat/x", ...passed)
+    ok(await giveBack(w))
+    assert.equal(box(w).at(-1)!.body.split("\n")[0], "orch-handoff v2")
+    assert.match(String((await syncA(w)).stdout), /^HANDOFF-RECEIVED /m)
+    assert.deepEqual(recordEvents(orch(w.a), "feat/x"), passed)
+    await append(w.a, "feat/x", request(1, "r2"))
+    assert.equal(types(w.a).length, 4)
+    await assert.rejects(append(w.b, "feat/x", request(1, "r3")), /에 넘겼다/)
+  })
+
+  test("되돌릴 때 기록을 보낼 수 없으면 worker 를 멈추기 전에 원래 맥에 알린다", async () => {
+    const w = await handedOver()
+    writeFileSync(putRecord(orch(w.b), "feat/x", []), "{")
+    const back = await giveBack(w)
+    assert.equal(back.status, 1)
+    assert.match(String(back.stdout), /^HANDOFF-RETURN-FAILED issue-7 ho-\S+ 독립 검증 기록을 함께 보낼 수 없다/m)
+    assert.equal(rawBox(w).closed, undefined)
+    assert.match(String((await syncA(w)).stdout), /독립 검증 기록을 함께 보낼 수 없다/)
+  })
+})
+
+describe("메시지 형식", () => {
+  const message = (over: Partial<HandoffMessage> = {}): HandoffMessage => ({
+    kind: "request",
+    id: "ho-20261201000000-abcd",
+    issue: ISSUE,
+    from: "env-a",
+    to: "env-b",
+    branch: "feat/x",
+    commit: "a".repeat(40),
+    item: "feat-a",
+    summary: "요약",
+    ...over,
+  })
+  const read = (m: { subject: string; body: string }) => parseMessage(m.subject, m.body)
+
+  test("옛 버전은 v2 를 버리고, 새 버전은 옛 버전이 보낸 v1 을 그대로 읽는다", () => {
+    const v2 = formatMessage(message({ verifications: [{ branch: "feat/x", events: [request(1)] }] }))
+    assert.equal(parseMessageV1(v2.subject, v2.body), null)
+    assert.equal(read(v2)?.verifications?.length, 1)
+    const v1 = formatMessage(message())
+    assert.deepEqual(read(v1), parseMessageV1(v1.subject, v1.body))
+  })
+
+  test("v2 인데 기록이 없거나 깨졌고, v1 인데 기록이 있으면 버린다", () => {
+    const v2 = formatMessage(message({ verifications: [{ branch: "feat/x", events: [request(1)] }] }))
+    const field = (value: unknown) => v2.body.replace(/^verifications: .*$/m, `verifications: ${Buffer.from(JSON.stringify(value)).toString("base64url")}`)
+    const bodies = [
+      v2.body.replace(/^verifications: .*\n/m, ""),
+      v2.body.replace("orch-handoff v2", "orch-handoff v1"),
+      field([]),
+      field([{ version: 2, branch: "feat/x", events: [] }]),
+      field([{ version: 1, branch: "feat/x", events: [{ type: "new" }] }]),
+      field([{ version: 1, branch: "", events: [] }]),
+    ]
+    for (const body of bodies) assert.equal(read({ subject: v2.subject, body }), null, body)
+  })
+})

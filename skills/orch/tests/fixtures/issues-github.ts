@@ -1,6 +1,7 @@
 // 이슈 추적, 맡음, 인계, 분배 테스트의 GitHub 메모리 모델. 상태 JSON 파일을 호출마다 읽고 써서 두 맥(자식 프로세스 여럿)이 같은 GitHub 를 본다.
 // 상태 파일(GITHUB_ISSUES_STATE): { login, nextId, permissions: {계정: 권한}, issues: { "o/r#1": { title, body, state, reason, author, comments, assignees, pull_request } },
 //   repos: { "o/r": { visibility, owner, ownerType, default_branch } }, files: { "o/r:<브랜치>:<경로>": 글 }, projects: [넣은 항목], calls: [] }
+//   pulls: { 번호: PR 사실 }
 //   fail: [글]           gh 인자(gh 구현이 만들 명령줄)에 그 글이 들면 그 호출은 종료 코드 1 로 실패한다
 //   inject: [{login, body}]  다음 댓글 달기 바로 앞에 끼워 넣는 댓글이다(거의 동시의 맡음)
 //   loseCreate            참이면 다음 이슈 만들기는 이슈를 만든 뒤 실패를 돌려준다(응답 놓침)
@@ -12,7 +13,7 @@ import type { Invocation } from '../../scripts/lib/github/gh-port.ts'
 import { withOutside } from '../../scripts/lib/github/outside.ts'
 import type { RunResult } from '../../scripts/lib/proc.ts'
 import { withGitHub } from '../../scripts/lib/github/port.ts'
-import type { GitHub } from '../../scripts/lib/github/types.ts'
+import type { GitHub, PrFacts } from '../../scripts/lib/github/types.ts'
 import { MemoryGitHub } from './github-memory-model.ts'
 import type { MemoryFailure, MemoryIssue, MemoryMethod } from './github-memory-model.ts'
 
@@ -24,6 +25,7 @@ export type IssuesState = {
   issues: Record<string, MemoryIssue & { created?: string }>
   repos?: Record<string, RepoFacts>
   files?: Record<string, string>
+  pulls?: Record<string, PrFacts>
   projects?: string[]
   calls?: string[]
   fail?: string[]
@@ -91,7 +93,7 @@ export class FileIssuesGitHub extends MemoryGitHub {
       [slug.toLowerCase(), { visibility: repo.visibility, owner: { login: repo.owner, type: repo.ownerType ?? 'User' }, default_branch: repo.default_branch }]))
     Object.assign(this.state, {
       user: this.who || this.raw.login, permissions: this.raw.permissions ?? {}, issues: this.raw.issues ?? {}, nextId: this.raw.nextId ?? 100,
-      repoFacts: facts, contents: this.raw.files ?? {},
+      repoFacts: facts, contents: this.raw.files ?? {}, prs: this.raw.pulls ?? {},
     })
   }
 

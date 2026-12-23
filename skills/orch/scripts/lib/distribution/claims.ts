@@ -13,6 +13,7 @@
 import { writeBoard } from "../board/board-file.ts"
 import { github } from "../github/port.ts"
 import type { GhFailure, Got } from "../github/port.ts"
+import { readRecords, reclaimVerification, writeRecord } from "./handoff-records.ts"
 import { loadMachinePolicy, type SelfMac } from "./multi-mac-policy.ts"
 
 export type ClaimKind = "claim" | "release" | "handoff"
@@ -201,6 +202,11 @@ export function claimIssue(ctx: ClaimContext, handoff?: string): ClaimResult {
   const after = readClaims(ctx).state
   if (sameSide(after.holder, self) && !after.pending) {
     assignee(ctx, true)
+    // 상대가 놓은 기능을 되돌림 메시지 없이 다시 맡았을 수 있다. 앞 인계가 막던 독립 검증 기록을 이 맥이 다시 적게 한다
+    for (const record of readRecords(ctx.cwd)) {
+      const issue = record.role === "send" ? parseIssueUrl(record.issue) : null
+      if (issue && issue.repo === ctx.issue.repo && issue.number === ctx.issue.number && reclaimVerification(record)) writeRecord(ctx.cwd, record)
+    }
     return { ok: true, state: after, posted: true }
   }
   need(github().issues.editComment(ctx.issue.repo, comment, claimBody({ ...marker, yield: true }, ctx.login), read(ctx.cwd), true))
