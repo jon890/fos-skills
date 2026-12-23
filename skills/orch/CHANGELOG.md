@@ -1,5 +1,11 @@
 # CHANGELOG: orch
 
+## 0.190.0 (2026-12-23)
+
+- 원격 검사가 하위 폴더의 의존성도 준비해요. 설정 `remote.deps` 에 `["web"]` 처럼 폴더를 적으면 lock 파일로 npm 과 pnpm 을 구분해 설치해요.
+- 원격 브라우저 확인이 `remote.deps` 폴더에서 `playwright-core` 를 찾아요. pnpm 처럼 `node_modules` 바로 아래에 없어도 찾고, 실패하면 찾은 폴더를 알려요.
+- 원격 pnpm 이 없거나 `packageManager` 와 버전이 다르면 이유를 내고 맥에서 돌아요. `orch doctor` 의 `REMOTE-READY` 목록에도 이 조건이 나와요.
+
 ## 0.189.2 (2026-12-23)
 
 - 끝난 worker 기록이 많은 Run 에서 상주 루프와 보드 창이 worker 목록을 매번 끝까지 읽지 않아요. 첫 100건과 바뀔 수 있는 옛 worker 만 다시 읽어 Orca 조회와 CPU 사용이 줄어요.
