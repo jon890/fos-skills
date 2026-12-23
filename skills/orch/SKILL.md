@@ -15,7 +15,7 @@ metadata:
 **목표: 사용자가 맡긴 일이 worker 의 PR 로 머지되고, 사용자는 자기가 정할 것에만 답하며, 머지 뒤 워크트리와 브랜치, 프로세스가 남지 않는다.**
 
 이 스킬을 읽는 세션이 코디네이터다. 이 저장소의 크고 독립적인 일은 worker 에게 맡긴다. 다른 저장소의 파일을 고칠 일은 `orch request send` 로 그 메인 세션에 맡긴다. 조회와 짧은 조사는 직접 하고, 감독 없이 통째로 넘기라는 일은 `orca-cli` 로 넘긴다.
-출력 줄 끝의 `다음:` 을 따르고, 처음 쓰는 명령은 `--help` 를 먼저 본다. 용어는 `orch --help` 에 있다.
+출력 줄 끝의 `다음:` 을 따르고, 처음 쓰는 명령은 `--help` 를 먼저 본다. 용어는 `orch --help`, 저장소 설정은 `orch init` 과 `orch config --help` 에 있다.
 
 ## 순서
 
@@ -33,7 +33,7 @@ metadata:
 | 7 머지 | `orch queue merge` 가 정리까지 한다 | `QUEUE-DONE`, PR 마다 `FINISH-DONE` | [cleanup](references/cleanup.md) |
 
 - 새 동작, 새 계약, 여러 PR 로 나뉘는 일은 기능 루프를 쓴다. 버그 수정, 정리, 설정은 바로 맡긴다.
-- worker 하나는 PR 하나를 머지될 때까지 맡는다. PR 이 여럿이면 앞 PR 이 머지된 뒤 새 worker 를 띄운다.
+- worker 하나는 PR 하나를 머지될 때까지 맡는다. PR 마다 새 worker 를 띄우고, 설계의 PR 나눔 표에 앞 PR 이 있으면 머지된 뒤 시작한다.
 - 같은 파일이나 화면을 고치는 일은 동시에 맡기지 않는다.
 
 `orch` 가 PATH 에 없으면 Bash 호출마다 이 줄을 먼저 둔다. `$SKILL_DIR` 은 이 폴더다.
