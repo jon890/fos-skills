@@ -21,6 +21,7 @@ import {
   DEFAULT_SLOT_MAX,
   DEFAULT_UNATTENDED_WORKER_MAX,
   DEFAULT_WORKER_MAX,
+  minMemProblem,
   machineSectionProblems,
   machineValueProblems,
 } from "../../core/machine-config.ts"
@@ -109,6 +110,15 @@ export function growIntervalSec(): number {
 export function launchCpu(): number | undefined {
   const value = capacity("launch_cpu", Number.NaN)
   return Number.isNaN(value) ? undefined : value
+}
+
+// 머신 설정의 메모리 free 최소 비율(%). 없으면 undefined 다. 파일이나 값이 틀렸으면 ConfigError 를 던진다
+export function minMem(): number | undefined {
+  const body = loadMachineSection("capacity")
+  const value = isObject(body) ? body.min_mem : undefined
+  const problem = minMemProblem(value)
+  if (problem) throw new ConfigError(`머신 설정 ${machineConfigPath()} 이 틀렸다: ${problem}`)
+  return value as number | undefined
 }
 
 // 머신 설정의 CPU 여유 기준. 없으면 undefined 다. 파일이 틀렸거나 닫힘이 열림 이상이면 ConfigError 를 던진다

@@ -278,7 +278,7 @@ export const SLOT_GUIDE = `무거운 검사
   대기가 도구의 시간 제한을 넘을 수 있으니 백그라운드로 띄우고, worker 는 결과를 받은 뒤 턴을 끝낸다.
   설정이 없으면 모든 명령이 자리 하나를 쓴다. 저장소마다 heavy 절에 나눠 적는다. 예시는 \`orch config show --all heavy\`
     다른 검사와 겹치면 안 되는 전체 CI: exclusive. 로컬 스택 기동처럼 오래 걸리는 일: long. 가벼운 명령: light
-  동시에 도는 수는 \`orch config show --machine capacity\` 의 slot_max 와 CPU 여유 기준이 정한다. CPU 를 늘 쓰는 프로세스가 있으면 검사가 하나씩만 도니 open_cpu, close_cpu 를 낮춘다.
+  동시에 도는 수는 \`orch config show --machine capacity\` 의 slot_max 와 CPU 여유 기준이 정한다. CPU 를 늘 쓰는 프로세스가 있으면 검사가 하나씩만 도니 open_cpu, close_cpu 를 낮춘다. 메모리가 작아 오래 기다리면 min_mem(기본 35%)을 낮춘다.
 감싸지 않은 명령 막기
   heavy.require_slot 에 맞는 명령을 감싸지 않고 부르면 Claude 의 Bash 훅이 막는다. 적는 법과 예시는 \`orch slot heavy --help\`
 원격 실행
@@ -308,7 +308,7 @@ export const SLOT_HEAVY: HelpDoc = {
 export const SLOT_MEM: HelpDoc = {
   command: "orch slot mem",
   purpose:
-    "메모리에 여유가 생길 때까지 기다린 뒤 명령을 돈다. slot heavy 가 자동으로 부르므로 따로 부를 일은 드물다. 기준 환경 변수(기본값): EASY_FREE_PCT(37), MIN_FREE_PCT(35), MAX_SWAP_MB(10240), MAX_WAIT(3600초), POLL(30초).",
+    "메모리에 여유가 생길 때까지 기다린 뒤 명령을 돈다. slot heavy 가 자동으로 부르므로 따로 부를 일은 드물다. 기준 환경 변수(기본값): MIN_FREE_PCT(머신 설정 capacity.min_mem, 35), EASY_FREE_PCT(그보다 2 높은 값), MAX_SWAP_MB(10240), MAX_WAIT(3600초), POLL(30초).",
   args: "-- <명령>",
   options: [],
   exit: "명령의 종료 코드, 1 시간 초과나 조회 실패, 126 명령 실행 불가, 127 명령 없음",

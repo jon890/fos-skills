@@ -91,6 +91,7 @@
 | `capacity.slot_max` | 양의 정수 | 4 | 맥 공용 검사 대기열의 안전 상한(PR1) |
 | `capacity.worker_max` | 양의 정수 | 10. 머신 설정 `machine.unattended` 가 참이면 3 | 맥 전체 worker 안전 상한(PR2) |
 | `capacity.open_cpu`, `capacity.close_cpu` | 0 이상 100 이하의 수 | 30, 15 | CPU 여유 열림과 닫힘 기준. 환경 변수, 이 키, 기본값 순서로 읽는다. 닫힘이 열림 이상이면 설정 오류다 |
+| `capacity.min_mem` | 5 이상 100 이하의 수 | 35 | 검사 대기열, worker 띄우기, 메모리 대기가 함께 쓰는 메모리 free 최소 비율(%). 환경 변수, 이 키, 기본값 순서로 읽는다 |
 | `capacity.launch_cpu` | 0 이상 100 이하의 수 | 없음 | worker 띄우기가 기다리는 최소 CPU 여유. 없으면 CPU 를 보지 않는다 |
 | `capacity.grow_interval_sec` | 양의 정수 | 120 | 맥 전체 worker 증원 간격(초) |
 

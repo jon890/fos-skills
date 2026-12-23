@@ -61,10 +61,12 @@ test("--machine set 과 get 은 머신 설정 파일을 쓰고 읽고, 저장소
   assert.match(unset.stdout, /CONFIG-UNSET capacity\.slot_max \(이전: 2\)/)
 })
 
-test("--machine 은 양의 정수가 아닌 값과 모르는 키를 거절하고 파일을 바꾸지 않는다", async () => {
+test("--machine 은 범위를 벗어난 값과 모르는 키를 거절하고 파일을 바꾸지 않는다", async () => {
   for (const [args, reason] of [
     [["set", "capacity.slot_max", "0", "--machine"], /양의 정수/],
     [["set", "capacity.worker_max", "many", "--machine"], /양의 정수/],
+    [["set", "capacity.min_mem", "0", "--machine"], /capacity\.min_mem: 5 이상 100 이하의 수/],
+    [["set", "capacity.min_mem", "101", "--machine"], /capacity\.min_mem: 5 이상 100 이하의 수/],
     [["set", "capacity.nope", "1", "--machine"], /모르는 키: capacity\.nope/],
     [["set", "heavy.slots", "1", "--machine"], /모르는 키: heavy\.slots/],
   ] as const) {
@@ -73,6 +75,12 @@ test("--machine 은 양의 정수가 아닌 값과 모르는 키를 거절하고
     assert.match(result.stderr, reason)
     assert.equal(existsSync(file), false)
   }
+})
+
+test("--machine set 은 범위 안의 capacity.min_mem 을 파일에 적는다", async () => {
+  const set = await run(["set", "capacity.min_mem", "20", "--machine"])
+  assert.equal(set.status, 0, set.stderr)
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { capacity: { min_mem: 20 } })
 })
 
 test("--machine 과 --repo 를 함께 주면 사용법 오류다", async () => {

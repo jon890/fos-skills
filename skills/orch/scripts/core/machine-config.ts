@@ -5,6 +5,7 @@
 //   capacity.worker_max  맥 전체 worker 안전 상한(양의 안전한 정수, 기본 DEFAULT_WORKER_MAX)
 //   capacity.open_cpu    닫힌 맥이 열리는 CPU 여유 비율(0~100 의 수, 기본 DEFAULT_OPEN_CPU)
 //   capacity.close_cpu   열린 맥이 닫히는 CPU 여유 비율(0~100 의 수, 기본 DEFAULT_CLOSE_CPU). 열림 기준보다 작아야 한다
+//   capacity.min_mem     검사 대기열, worker 띄우기, 메모리 대기가 함께 쓰는 메모리 free 최소 비율(MIN_MEM_FLOOR~100 의 수, 기본 DEFAULT_MIN_MEM)
 //   capacity.launch_cpu  worker 띄우기가 기다리는 최소 CPU 여유 비율(0~100 의 수, 기본 없음). 없으면 띄우기는 CPU 를 보지 않는다. 검사 대기열은 이 값을 읽지 않는다
 //   capacity.grow_interval_sec  맥 전체 worker 수를 늘린 뒤 다음 증원까지 기다리는 초(양의 안전한 정수, 기본 DEFAULT_GROW_INTERVAL_SEC)
 //   distribute.instances, distribute.wait_min  기다리는 기능을 넘길 인스턴스와 대기 시간. 검사와 기본값은 core/distribute.ts 가 소유한다
@@ -20,7 +21,7 @@ import { DISTRIBUTE_MACHINE_KEYS, machineDistributeProblems } from "./distribute
 import { isObject } from "./json.ts"
 
 export const MACHINE_SECTIONS: readonly string[] = ["capacity", "distribute", "machine"]
-export const CAPACITY_KEYS: readonly string[] = ["slot_max", "worker_max", "open_cpu", "close_cpu", "launch_cpu", "grow_interval_sec"]
+export const CAPACITY_KEYS: readonly string[] = ["slot_max", "worker_max", "open_cpu", "close_cpu", "min_mem", "launch_cpu", "grow_interval_sec"]
 export const DEFAULT_SLOT_MAX = 4
 export const DEFAULT_WORKER_MAX = 10
 // 사람이 없는 인스턴스의 worker 안전 상한 기본값(스펙 instance-distribution DECISION19)
@@ -30,6 +31,9 @@ export const DEFAULT_SESSION_KEEP_DAYS = 14
 export const DEFAULT_DISK_FREE_GB = 50
 export const DEFAULT_OPEN_CPU = 30
 export const DEFAULT_CLOSE_CPU = 15
+export const DEFAULT_MIN_MEM = 35
+// 0 으로 두어 메모리 보호가 꺼지는 실수를 막는 최솟값
+export const MIN_MEM_FLOOR = 5
 export const DEFAULT_GROW_INTERVAL_SEC = 120
 // 0~100 의 수를 받는 키. 나머지는 양의 안전한 정수다
 const PERCENT_KEYS: readonly string[] = ["open_cpu", "close_cpu", "launch_cpu"]
@@ -42,16 +46,16 @@ export function machineKnown(names: string[]): boolean {
   return key === undefined || KEYS[section].includes(key)
 }
 
-// 파일 전체의 문제: 값 검사와 열림, 닫힘 CPU 기준의 짝 규칙. 쓰는 쪽(`orch config set`)과 `orch doctor` 가 쓴다
+// 파일 전체의 문제: 값 검사와 열림, 닫힘 CPU 기준의 짝 규칙, 메모리 기준의 범위. 쓰는 쪽(`orch config set`)과 `orch doctor` 가 쓴다
 export function machineProblems(raw: unknown): string[] {
   const found = machineValueProblems(raw)
   const capacity = isObject(raw) && isObject(raw.capacity) ? raw.capacity : {}
   const pair = capacityPairProblem(capacity.open_cpu, capacity.close_cpu)
-  return pair ? [...found, pair] : found
+  return [...found, pair, minMemProblem(capacity.min_mem)].filter((problem) => problem !== null)
 }
 
 // 값 하나하나의 문제만 모은다. 읽는 쪽(lib/machine/machine-config.ts 의 loadMachineConfig)이 쓴다.
-// 짝 규칙은 CPU 기준을 읽는 쪽만 보고 기본값으로 돌아가게 한다. 상한 설정까지 못 읽게 만들지 않으려는 것이다
+// 짝 규칙과 min_mem 의 범위는 그 기준을 읽는 쪽만 보고 기본값으로 돌아가게 한다. 상한 설정까지 못 읽게 만들지 않으려는 것이다
 export function machineValueProblems(raw: unknown): string[] {
   if (!isObject(raw)) return ["(최상위): 객체여야 한다"]
   return Object.keys(raw).flatMap((section) => machineSectionProblems(raw, section))
@@ -75,6 +79,7 @@ export function machineSectionProblems(raw: unknown, section: string): string[] 
     }
     for (const [key, value] of Object.entries(body)) {
       if (!KEYS[section].includes(key)) found.push(`${section}.${key}: 모르는 키다. ${KEYS[section].join(", ")} 중 하나다`)
+      else if (section === "capacity" && key === "min_mem") continue
       else if (section === "machine") {
         const problem = machineKeyProblem(key, value)
         if (problem) found.push(problem)
@@ -98,6 +103,12 @@ function machineKeyProblem(key: string, value: unknown): string | null {
     return free ? null : "machine.disk_free_gb: 0 이상의 수여야 한다"
   }
   return null
+}
+
+// 메모리 기준의 범위. 없으면 문제가 아니다
+export function minMemProblem(value: unknown): string | null {
+  const valid = value === undefined || (typeof value === "number" && value >= MIN_MEM_FLOOR && value <= 100)
+  return valid ? null : `capacity.min_mem: ${MIN_MEM_FLOOR} 이상 100 이하의 수여야 한다`
 }
 
 // 열림 기준과 닫힘 기준의 짝 규칙. 한쪽만 적혀 있으면 다른 쪽은 기본값으로 비교한다.
