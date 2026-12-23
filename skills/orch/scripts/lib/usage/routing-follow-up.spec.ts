@@ -216,3 +216,21 @@ test("앞 확인이 성공한 기록은 커밋 조회가 한도에 걸리면 그
   assert.deepEqual(run("GraphQL: API rate limit already exceeded"), [])
   assert.equal(run("HTTP 404: Not Found")[0]?.follow_up.state, "unavailable")
 })
+
+test("앞 확인이 성공한 기록은 저장소 주소 조회가 실패해도 지우지 않는다", () => {
+  const gh = repoMemory()
+  const now = merged + 3 * 86_400_000
+  gh.failNext("repos.info", { kind: "rateLimit" })
+  const follow_up = { state: "observing" as const, checked_at: new Date(now - 3_600_000).toISOString(), prs: [8] }
+  withGitHub(gh, () => assert.deepEqual(observeFollowUps("/tmp", [{ ...original, follow_up }], now), []))
+})
+
+test("앞 확인이 성공한 기록은 커밋 조회가 시간 초과돼도 지우지 않는다", () => {
+  const gh = repoMemory()
+  const now = merged + 3 * 86_400_000
+  const at = new Date(now).toISOString()
+  gh.state.rest[list] = [{ number: 9, merged_at: at, updated_at: at, title: "기능", body: null }]
+  gh.onCall("repos.rest", 2, () => gh.failNext("repos.rest", { kind: "timeout" }))
+  const follow_up = { state: "observing" as const, checked_at: new Date(now - 3_600_000).toISOString(), prs: [8] }
+  withGitHub(gh, () => assert.deepEqual(observeFollowUps("/tmp", [{ ...original, follow_up }], now), []))
+})

@@ -1,5 +1,6 @@
 import { apiTarget } from "../github/gh.ts"
-import { github, jsonResult } from "../github/port.ts"
+import { failureText, github, jsonResult } from "../github/port.ts"
+import type { GhFailure } from "../github/types.ts"
 import { ghTransportError } from "../github/gh-tick.ts"
 import { rateLimited } from "./closed-prs.ts"
 
@@ -48,11 +49,22 @@ export function followsUp(original: OriginalMerge, target: Target, candidate: Ca
   )
 }
 
+// 다음에 그대로 다시 물으면 되는 실패(시간 초과, 연결, 한도)인지 함께 던진다
+class LookupFailure extends Error {
+  readonly transient: boolean
+
+  constructor(failure: GhFailure) {
+    const text = failureText(failure)
+    super(text)
+    this.transient = failure.kind === "timeout" || failure.kind === "skipped" || rateLimited(text) || ghTransportError(failure.stderr || failure.stdout)
+  }
+}
+
 const options = (repo: string) => ({ cwd: repo, timeoutMs: 10_000, cache: false as const })
 function rest<T>(repo: string, target: Target, query: string, paginated: boolean): T {
-  const result = jsonResult<T>(github().repos.rest(target.host, `repos/${target.slug}/${query}`, options(repo), paginated))
-  if (!result.ok) throw new Error(result.error)
-  return result.data
+  const got = github().repos.rest(target.host, `repos/${target.slug}/${query}`, options(repo), paginated)
+  if (!got.ok) throw new LookupFailure(got.failure)
+  return got.value as T
 }
 
 // 갱신 시각이 need 에 이를 때까지 읽는다. 후보는 earliest 뒤 latest 까지 머지된 PR 이다
@@ -98,11 +110,9 @@ function commitMessages(repo: string, target: Target, pr: number): string[] {
 }
 
 function readMergeSha(repo: string, target: Target, original: OriginalMerge): string {
-  const result = jsonResult<{ mergeCommit?: { oid?: unknown }; state?: string; mergedAt?: string; url?: string }>(
-    github().pulls.viewJson(String(original.pr), "mergeCommit,state,mergedAt,url", options(repo)),
-  )
-  if (!result.ok) throw new Error(result.error)
-  const { mergeCommit, state, mergedAt, url } = result.data
+  const got = github().pulls.viewJson(String(original.pr), "mergeCommit,state,mergedAt,url", options(repo))
+  if (!got.ok) throw new LookupFailure(got.failure)
+  const { mergeCommit, state, mergedAt, url } = got.value as { mergeCommit?: { oid?: unknown }; state?: string; mergedAt?: string; url?: string }
   const found = url && apiTarget(url)
   if (
     state !== "MERGED" ||
@@ -144,6 +154,8 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
     ...(merge_sha ? { merge_sha } : {}),
     follow_up: { state: "unavailable", checked_at, prs: [] },
   })
+  // 저장소나 목록을 읽지 못하면 앞 확인이 성공한 기록은 그대로 둔다
+  const allUnavailable = (rows: OriginalMerge[]) => rows.filter((row) => readFrom(row) === timestamp(row.merged_at)).map((row) => unavailable(row))
   let target: Target | null
   try {
     const result = jsonResult<{ url?: string }>(github().repos.info(null, "url", options(repo)))
@@ -151,7 +163,7 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
   } catch {
     target = null
   }
-  if (!target) return pending.map((row) => unavailable(row))
+  if (!target) return allUnavailable(pending)
   const local = pending.filter((row) => row.repo.toLowerCase() === target.slug.toLowerCase())
   if (!local.length) return []
   let batch: ReturnType<typeof listCandidates>
@@ -159,7 +171,7 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
     const merges = local.map((row) => timestamp(row.merged_at))
     batch = listCandidates(repo, target, Math.min(...local.map(readFrom)), Math.min(...merges), Math.min(now, Math.max(...merges) + FOLLOW_UP_MS))
   } catch {
-    return local.filter((row) => readFrom(row) === timestamp(row.merged_at)).map((row) => unavailable(row))
+    return allUnavailable(local)
   }
   let details = 0
   const updates: FollowUpUpdate[] = []
@@ -201,9 +213,8 @@ export function observeFollowUps(repo: string, records: OriginalMerge[], now: nu
         follow_up: { state: now < merged + FOLLOW_UP_MS ? "observing" : "complete", checked_at, prs: [...prs].sort((a, b) => a - b) },
       })
     } catch (e) {
-      const text = String((e as Error).message)
       // 그 밖의 실패는 unavailable 로 적어 한 시간 뒤에 다시 읽는다. 남겨 두면 같은 기록이 매번 뒤의 기록을 막는다
-      if (from === merged || !(rateLimited(e) || ghTransportError(text))) updates.push(unavailable(original, oid))
+      if (from === merged || !(e instanceof LookupFailure && e.transient)) updates.push(unavailable(original, oid))
       // 실패한 조회는 다음 훑기에서 다시 한다. 같은 배치에서 오류나 한도를 반복 호출하지 않는다.
       break
     }
