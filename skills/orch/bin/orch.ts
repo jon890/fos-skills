@@ -248,19 +248,16 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
     return 0
   }
   if (commands.isGroup(first)) {
-    if (rest[0] === "--help" || rest[0] === "-h") {
+    const group = commands.groupHelp([first, ...rest])
+    if (group?.prefix === null) {
       // 동작 없는 명령(init, status 처럼 묶음이 곧 명령)은 자기 도움말을 낸다
       const help = (await import(pathToFileURL(join(OWN_SCRIPTS, "lib", "help", "index.ts")).href)) as Help
       const doc = commands.COMMANDS.some((c) => c.group === first && c.verb === null && !c.retired) ? help.helpDoc(first, null) : undefined
       process.stdout.write(doc ? `${help.renderHelp(doc)}\n` : `${commands.helpText(first)}${help.GROUP_GUIDE[first] ? `\n${help.GROUP_GUIDE[first]}` : ""}`)
       return 0
     }
-    if (
-      (rest[1] === "--help" || rest[1] === "-h") &&
-      !commands.COMMANDS.some((c) => c.group === first && c.verb === rest[0]) &&
-      commands.COMMANDS.some((c) => c.group === first && c.verb?.startsWith(rest[0] + " "))
-    ) {
-      process.stdout.write(commands.helpText(first, rest[0]))
+    if (group) {
+      process.stdout.write(commands.helpText(first, group.prefix ?? undefined))
       return 0
     }
     const retired = commands.COMMANDS.find((c) => c.retired && c.group === first && (c.verb === null || c.verb === rest[0]))

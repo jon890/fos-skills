@@ -9,6 +9,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { readTtl } from "../../scripts/lib/github/gh-budget.ts"
+import { readSelectionTable } from "../../scripts/lib/accounts/limit-table.ts"
 import { openPrSnapshotArgs } from "../../scripts/lib/github/gh-open-prs.ts"
 import { COMMANDS } from "../../scripts/lib/commands.ts"
 import { DIGEST_KINDS } from "../../scripts/lib/coordinator/notice-digest.ts"
@@ -213,4 +214,16 @@ test("공통 지시서의 스킬 문서 경로에 설치본을 찾을 스킬 이
   for (const [, ref] of paths) {
     assert.ok(read("..", "..", ref).trim(), ref)
   }
+})
+
+test("지시서 예시가 쓰는 선택 행은 모델 표에 있는 행이다", () => {
+  const known = new Set([...readSelectionTable().matchAll(/^\| `([a-z-]+)` \|/gm)].map((m) => m[1]))
+  assert.ok(known.has("design"), "모델 표를 읽지 못했다")
+  const files = ["references", "templates"].flatMap((dir) => readdirSync(join(ORCH, dir)).map((name) => join(dir, name))).filter((name) => name.endsWith(".md"))
+  const used = files.flatMap((file) => [...read(file).matchAll(/\brow: "?([a-z][a-z-]*)/g)].map((m) => ({ file, row: m[1] })))
+  assert.ok(used.length > 0, "예시에서 행을 찾지 못했다")
+  assert.deepEqual(
+    used.filter(({ row }) => !known.has(row)),
+    [],
+  )
 })

@@ -725,6 +725,16 @@ export function helpRequest(argv: string[]): { command: Command; user: string[] 
   return found && (found.user[0] === "--help" || found.user[0] === "-h") ? found : null
 }
 
+// 묶음이나 두 낱말 동작의 앞 낱말 뒤에 도움말을 청했는가. prefix 가 null 이면 묶음 전체다. 진입점과 문서 검사(orch-doctor)가 같이 쓴다
+export function groupHelp([group, first, second]: string[]): { prefix: string | null } | null {
+  const asks = (word: string | undefined) => word === "--help" || word === "-h"
+  const rows = COMMANDS.filter((c) => c.group === group)
+  if (rows.length === 0) return null
+  if (asks(first)) return { prefix: null }
+  if (!asks(second) || rows.some((c) => c.verb === first) || !rows.some((c) => c.verb?.startsWith(`${first} `))) return null
+  return { prefix: first }
+}
+
 export function resolveNew(argv: string[]): Resolved | { error: string; usage?: string } {
   const [group, ...rest] = argv
   const rows = COMMANDS.filter((c) => c.group === group)
