@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import { captureOutput } from "../../modules/testkit/capture.ts"
 import { useSpawn } from "../lib/spawn.ts"
-import { run as runExport, SHARED_SKILLS as sharedNames } from "./export-to-team.ts"
+import { RETIRED_SKILLS as retiredNames, run as runExport, SHARED_SKILLS as sharedNames } from "./export-to-team.ts"
 import { ExportGit } from "./tests/export-git.ts"
 import { tempDir } from "../../modules/testkit/temp.ts"
 import { EXPORT_RECORD, fileContent, hashSnapshot, IMPORT_RECORD, type Snapshot } from "./team-skill-content.ts"
@@ -252,6 +252,70 @@ describe("export-to-team 원본과 어긋남", () => {
     assert.equal(read(join(target, "CHANGELOG.md")), "## 3.0.0\n")
     assert.equal(read(join(target, "changes/pending.patch.md")), "- 설명 추가\n")
     assert.equal(run(e).code, 0)
+  })
+})
+
+describe("원본에서 없앤 스킬", () => {
+  // 없앤 스킬이 원본에 있던 때의 마지막 내보내기를 만든다. 새 이름의 스킬은 아직 팀에 없다
+  function exportedBeforeRetire(e: Env): { old: string; fresh: string } {
+    const [old] = retiredNames
+    const fresh = "pr-review"
+    const teamBase = git(e.team, ["rev-parse", "HEAD"])
+    const files: Snapshot = new Map()
+    for (const name of [...sharedNames.filter((n) => n !== fresh), old]) {
+      write(join(e.team, "skills", name, "NOTE.md"), "committed\n")
+      files.set(`${name}/NOTE.md`, fileContent(`${name}/NOTE.md`, Buffer.from("committed\n"), false))
+    }
+    write(join(e.team, "skills", old, "CHANGELOG.md"), "## 1.0.0\n")
+    write(join(e.team, EXPORT_RECORD), JSON.stringify({ sourceCommit: e.sha, teamBase, beforeHash: hashSnapshot(new Map()), afterHash: hashSnapshot(files) }))
+    publishTeam(e)
+    return { old, fresh }
+  }
+
+  test("없앤 이름과 내보내는 이름은 겹치지 않고, 없앤 스킬의 폴더는 원본에 없다", () => {
+    for (const name of retiredNames) {
+      assert.ok(!sharedNames.includes(name), name)
+      for (const root of ["skills", "export-only-skills"]) assert.ok(!existsSync(join(REPO_ROOT, root, name)), name)
+    }
+  })
+
+  test("없앤 스킬이 든 지난 기록을 그대로 읽고, 다음 내보내기가 옛 사본을 지우고 새 이름의 스킬을 넣는다", (t) => {
+    const e = setup(t)
+    const { old, fresh } = exportedBeforeRetire(e)
+    const reported = run(e, "--team-changes")
+    assert.equal(reported.code, 0, reported.stdout + reported.stderr)
+
+    const drift = run(e)
+    assert.equal(drift.code, 1, drift.stderr)
+    assert.ok(drift.stdout.includes(`  남음   skills/${old}/NOTE.md\n`), drift.stdout)
+    assert.ok(drift.stdout.includes(`  없음   skills/${fresh}/NOTE.md\n`), drift.stdout)
+
+    apply(e)
+    assert.ok(!existsSync(join(e.team, "skills", old, "NOTE.md")))
+    assert.equal(read(join(e.team, "skills", fresh, "NOTE.md")), "committed\n")
+    // 팀 발행 절차가 관리하는 파일은 사람이 지운다
+    assert.equal(read(join(e.team, "skills", old, "CHANGELOG.md")), "## 1.0.0\n")
+    publishTeam(e)
+    assert.equal(run(e, "--team-changes").code, 0)
+    assert.equal(run(e).code, 0)
+  })
+
+  test("없앤 스킬을 팀에서 고친 변경은 지우기 전에 보인다", (t) => {
+    const e = setup(t)
+    const { old } = exportedBeforeRetire(e)
+    write(join(e.team, "skills", old, "NOTE.md"), "팀 수정\n")
+    publishTeam(e)
+    const blocked = run(e, "--apply")
+    assert.equal(blocked.code, 3, blocked.stdout + blocked.stderr)
+    assert.ok(blocked.stdout.includes(`수정 skills/${old}/NOTE.md`))
+    assert.equal(git(e.team, ["status", "--porcelain"]), "")
+  })
+
+  test("팀 변경 반영 기록에 없앤 스킬의 이름이 남아 있어도 읽는다", (t) => {
+    const e = setup(t)
+    e.skill = retiredNames[0]
+    acknowledge(e)
+    apply(e)
   })
 })
 
