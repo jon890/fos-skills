@@ -26,6 +26,10 @@ describe("마크다운 코드 블록 가르기", () => {
     assert.equal(kinds("```코드```", "뒤"), "text text")
   })
 
+  test("물결 블록의 여는 줄에는 백틱이 있어도 된다", () => {
+    assert.equal(kinds("~~~ `a`", "코드", "~~~"), "open code close")
+  })
+
   test("닫지 않은 블록은 끝까지 코드다", () => {
     assert.equal(kinds("```", "a", ""), "open code code")
   })
