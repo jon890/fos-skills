@@ -30,23 +30,29 @@
 // 종료 코드: 0 등록했다(또는 DRY_RUN 검증을 통과했다), 1 인자 오류·본문/줄 위치 검증 거부·등록 뒤 줄에 붙은 인라인이 모자람,
 //   그 밖에는 gh 가 낸 코드
 
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { spawnSync, write } from "./kit/io.ts"
 import { PY_SPACE, pyInt, pyJson, pyReadText, pyStr } from "./kit/py.ts"
 import { isMain } from "./kit/is-main.ts"
 import { HostError, resolveHost } from "./gh_host.ts"
 
 const GRADE_RE = /^(🔴 \*\*P0 긴급|🔴 \*\*P1 치명|🟠 \*\*P2 높음|🟡 \*\*P3 보통|🔵 \*\*P4 낮음|⚪ \*\*P5 참고)\*\*$/
+const LAUNCH_FILE = "review-launch.json"
 const SAME_PROVIDER_NOTICE = "같은 제공자 리뷰(한도)"
 
-// 작업을 맡긴 도구가 이 워크트리의 리뷰를 시작할 때 남긴 값이다. 수동 리뷰와 옛 워크트리에서는 파일이 없을 수 있다.
+// 작업을 맡긴 도구가 이 워크트리의 리뷰를 시작할 때 남긴 값이다. 수동 리뷰에서는 파일이 없다.
+// 옛 버전은 앞에 다른 낱말이 붙은 이름으로 적었다. 새 이름이 있으면 그것만 읽는다.
 function reviewLimitNotice(repo: string, pr: string): boolean {
-  const found = spawnSync("git", ["rev-parse", "--git-path", "review-launch.json"], { encoding: "utf8", timeout: 2000 })
+  const found = spawnSync("git", ["rev-parse", "--git-path", LAUNCH_FILE], { encoding: "utf8", timeout: 2000 })
   if (found.status !== 0 || !found.stdout.trim()) return false
   try {
-    const value = JSON.parse(readFileSync(found.stdout.trim(), "utf8"))
+    const dir = dirname(found.stdout.trim())
+    const files = readdirSync(dir).filter((name) => name.endsWith(LAUNCH_FILE))
+    const file = files.includes(LAUNCH_FILE) ? LAUNCH_FILE : files.sort()[0]
+    if (!file) return false
+    const value = JSON.parse(readFileSync(join(dir, file), "utf8"))
     return value?.sameProviderDueToLimit === true && value.pr === Number(pr) && typeof value.repo === "string" && value.repo.toLowerCase() === repo.toLowerCase()
   } catch {
     return false

@@ -457,6 +457,23 @@ describe("gh-review-post", () => {
     })
   }
 
+  // 옛 버전의 도구는 앞에 다른 낱말이 붙은 이름으로 적었다
+  for (const [name, files, expected] of [
+    ["옛 이름만 있으면 그 파일을 읽는다", { "old-review-launch.json": true }, 1],
+    ["둘 다 있으면 새 이름을 쓴다", { "old-review-launch.json": true, "review-launch.json": false }, 0],
+    ["이름이 다르면 읽지 않는다", { "review-launch.json.bak": true }, 0],
+  ] as const) {
+    test(`리뷰 시작 정보 파일: ${name}`, (t) => {
+      const s = setup(t)
+      for (const [file, sameProviderDueToLimit] of Object.entries(files)) writeFileSync(join(s.repo, ".git", file), JSON.stringify({ repo: "o/r", pr: 5, sameProviderDueToLimit }))
+      s.setRules([{ match: ["reviews", "POST"], stdout: posted() }])
+      const done = post(s, ["--summary", "o/r", "5", s.write("s.md", SUMMARY), "낱말S"])
+      assert.equal(done.code, 0, done.stderr)
+      const payload = JSON.parse(s.calls().find((call) => call.input !== null)!.input!)
+      assert.equal(payload.body.split("같은 제공자 리뷰(한도)").length - 1, expected)
+    })
+  }
+
   test("묶음 등록", (t) => {
     const s = setup(t)
     const first = s.write("i1.md", "🔴 **P1 치명**\n첫 인라인\n")
