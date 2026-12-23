@@ -60,7 +60,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^WORKER-IDLE \S+ exited /, LOST],
   [/^WORKER-IDLE (\S+)/, (m) => `\`orch worker continue --dispatch ${m[1]}\``],
   [/^WORKER-STALLED (\S+)/, (m) => `\`orch worker screen <터미널>\` 로 화면을 보고 \`orch worker send --dispatch ${m[1]} --no-reply --body "<이어서 할 일>"\``],
-  [/^WORKER-LIMITED /, "순서는 `orch worker relaunch --help`. Orca 가 같은 worker 에 대해 보낸 한도 경보에는 답하지 않는다. 답하면 worker 가 깨어나 다시 한도에 걸린다"],
+  [/^WORKER-LIMITED /, "다시 띄우기 전에 할 일은 `orch worker relaunch --help`. Orca 가 같은 worker 에 대해 보낸 한도 경보에는 답하지 않는다. 답하면 worker 가 깨어나 다시 한도에 걸린다"],
   [/^DONE-SUSPECT [\s\S]*(?:되돌리지 않았다|이어 맡기지 못했다)/, ""],
   [
     /^DONE-SUSPECT (\S+)/,
@@ -148,7 +148,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^MODEL-NEW (\S+)/, (m) => `보드 항목 ${modelItemId(m[1])} 을 사용자에게 묻는다. 처음 보는 계열은 표에 바로 넣지 않고 지금 모델과 비교한 뒤 정한다(\`orch routing --help\`)`],
   [
     /^MODEL-TABLE-STALE /,
-    "비교하지 않고 작은 worker(행 simple-apply)로 고치는 PR 을 낸다. 바꿀 곳은 scripts/core/model-table.ts 의 행, 등급, 한도 대체이고 새 세대의 단가 줄을 더한다. Claude 면 scripts/core/model-names.ts 의 CURRENT_FAMILY_IDS 도 함께 바꾼다. 그동안에도 띄우기는 새 세대로 띄운다",
+    "비교하지 않고 작은 worker(행 simple-apply)로 고치는 PR 을 낸다. 바꿀 곳은 scripts/core/model-table.ts 의 행, 등급, 한도 대체이고 새 세대의 단가 줄을 더한다. Claude 면 scripts/core/model-names.ts 의 CURRENT_FAMILY_IDS 도 함께 바꾼다. 그동안에도 띄우기는 새 세대로 띄운다(outside 를 적은 지시서는 적은 세대 그대로)",
   ],
   [/^MODEL-LIST-OLDER /, "설치된 Codex CLI 버전을 확인한다"],
   [/^MODEL-BOARD-FAIL /, "다음 확인 때 다시 쓴다. 되풀이되면 이유를 고친다"],
