@@ -6,9 +6,10 @@
 // 알림을 보낸 뒤 시각을 쓰지 못하면 다음 틱이 다시 보낸다.
 // 기준 위로 올라도 시각은 지우지 않는다. macOS 가 나중에 비울 수 있다고 표시하는 공간은 더하지 않는다.
 
-import { readFileSync, renameSync, statfsSync, writeFileSync } from "node:fs"
+import { readFileSync, statfsSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { ConfigError } from "../../core/config.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { machineDir } from "../../lib/machine/machine.ts"
@@ -67,9 +68,7 @@ export function readDiskNotice(file: string): NoticeFile | null {
 }
 
 function writeDiskNotice(file: string, sentAt: number): void {
-  const tmp = `${file}.tmp`
-  writeFileSync(tmp, JSON.stringify({ sent_at: sentAt }))
-  renameSync(tmp, file)
+  writeFileAtomic(file, JSON.stringify({ sent_at: sentAt }))
 }
 
 export function notifyDiskLow(deps: DiskNoticeDeps): { sent: boolean } {

@@ -4,8 +4,9 @@
 // 기록은 state/review-outage.json 의 { key, at } 하나다. key 는 읽은 초기화 시각들을 정렬해 쉼표로 이은 것이고 모르면 빈 문자열이다.
 // 같은 key 의 기록이 OUTAGE_SEC 안에 있으면 알려진 장애다. 초기화 시각이 「6am」 처럼 날짜 없이 되풀이되므로 시간으로도 끊는다.
 // 읽거나 쓰지 못하면 알려진 장애가 아닌 것으로 본다. 알림을 한 번 더 보내는 쪽이 안전하다
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { makeParent, pathOf } from "../paths.ts"
 
 export const OUTAGE_SEC = 12 * 60 * 60
@@ -32,9 +33,7 @@ export function recordReviewOutage(repo: string, resets: readonly string[], now 
   try {
     const file = fileOf(repo)
     makeParent(file, repo)
-    const tmp = `${file}.${process.pid}.tmp`
-    writeFileSync(tmp, `${JSON.stringify({ key: outageKey(resets), at: new Date(now).toISOString() })}\n`)
-    renameSync(tmp, file)
+    writeFileAtomic(file, `${JSON.stringify({ key: outageKey(resets), at: new Date(now).toISOString() })}\n`)
   } catch (e) {
     console.error(`review-outage: 기록을 쓰지 못했다: ${(e as Error).message.replace(/\s+/g, " ")}`)
   }

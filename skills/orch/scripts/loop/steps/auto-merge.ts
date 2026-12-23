@@ -101,9 +101,10 @@
 //     오류 이유는 `; ` 로 이어 errors 의 auto-merge 에 둔다(errors.ts 머리 주석의 「오류 줄 억제」). 바꿀 수 있는 명령은 orch-loop.ts 머리 주석의 「환경 변수」 의
 //     MERGE_WITH_FINISH, THREADS_CMD, PS 다.
 
-import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, openSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { currentChecks } from "../../core/checks.ts"
 import { isObject } from "../../core/json.ts"
 import type { Fact, Facts } from "../../core/merge-readiness.ts"
@@ -220,9 +221,7 @@ function isJoinRecord(value: unknown): value is JoinRecord {
 // lib/coordinator/loop.ts 의 replace 와 같다. 옆 파일에 쓰고 rename 한다
 function writeAutoMerge(file: string, repo: string, state: AutoMergeState): void {
   if (!existsSync(file)) makeParent(file, repo)
-  const temporary = `${file}.${process.pid}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(state, null, 1)}\n`)
-  renameSync(temporary, file)
+  writeFileAtomic(file, `${JSON.stringify(state, null, 1)}\n`)
 }
 
 // 이번 틱의 내 열린 PR 이 아닌 PR 의 항목을 지운다(머리 주석의 「자동 머지」 1)

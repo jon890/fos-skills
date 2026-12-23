@@ -2,8 +2,9 @@
 // 다른 맥에서 온 질문과 질문 터미널이 사라진 질문(core/questions.ts 의 senderGone)이 있으면 본문 둘째 줄부터 질문마다 `orch question close` 명령을 적는다.
 
 import { createHash } from "node:crypto"
-import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isUserDecision } from "../../lib/coordinator/decisions.ts"
 import { isRemoteQuestion, senderGone } from "../../core/questions.ts"
 import type { Message } from "../../core/questions.ts"
@@ -50,8 +51,7 @@ async function watchUnanswered(repo: string, run: string, pending: ReturnType<ty
   // 제목은 지금처럼 질문 id 묶음만 담는다
   if (ids.length) sendNotice("UNANSWERED", null, body, run, null, false, { subject: `UNANSWERED ${ids.join(", ").slice(0, 80)}` })
   makeParent(file, repo)
-  writeFileSync(`${file}.tmp`, JSON.stringify({ hash, ids }))
-  renameSync(`${file}.tmp`, file)
+  writeFileAtomic(file, JSON.stringify({ hash, ids }))
 }
 
 export async function checkUnanswered(ctx: StepContext, state: StepState): Promise<StepResult> {

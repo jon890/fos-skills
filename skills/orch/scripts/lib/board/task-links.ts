@@ -2,8 +2,9 @@
 // reason 은 첫 실패 이유를 보존하고 at 만 마지막 시도 시각으로 갱신한다. 로그와 기록 모두 최초 원인을 남긴다.
 // state/task-links.json: { items: { [id]: { ref, at(ISO), reason } }, config?: string }. 깨진 기록은 비운다.
 // 성공 TASK-LINK <id> <번호>, 첫 실패 TASK-LINK-FAIL <id> <번호> <이유>, 설정 오류 TASK-LINK-CONFIG <이유>.
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { boardPath, writeBoard } from "./board-file.ts"
-import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { taskAdapter, resolveTaskUrl } from "./task-adapters.ts"
 import { readBoard } from "./board.ts"
@@ -35,8 +36,7 @@ export async function fillTaskUrls(
   } catch {}
   const save = () => {
     makeParent(file, repo)
-    writeFileSync(`${file}.tmp`, JSON.stringify(record))
-    renameSync(`${file}.tmp`, file)
+    writeFileAtomic(file, JSON.stringify(record))
   }
   let adapter
   try {

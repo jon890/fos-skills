@@ -1,7 +1,8 @@
 // 여러 저장소의 피드백 조회와 알림 조건. collect는 읽기 전용, notify만 원래 파일을 고친다.
-import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { acceptedPr, duplicateOf, isCore, parse, scan, type Candidate } from "./feedback.ts"
 import { remoteHost } from "../github/gh.ts"
 import { github, jsonResult } from "../github/port.ts"
@@ -34,9 +35,7 @@ function saveBoardCache(collected: FeedbackCollected): void {
   const entries = collected.rows.filter((row) => row.group === "보낼 알림").map((row) => ({ repo: canonical(row.repo.path), slug: row.candidate.slug, status: row.candidate.values.상태 }))
   try {
     ensure("state", collected.core.path)
-    const temp = `${file}.tmp-${process.pid}`
-    writeFileSync(temp, JSON.stringify({ at: Date.now(), entries }))
-    renameSync(temp, file)
+    writeFileAtomic(file, JSON.stringify({ at: Date.now(), entries }))
   } catch {
     /* 캐시 오류는 collect의 후보 조회를 막지 않는다 */
   }
@@ -303,9 +302,7 @@ export function collectFeedback(repos = feedbackRepos(), trash = join(homedir(),
 export function saveStatus(candidate: Candidate, status: string): void {
   const text = candidate.text.replace(/^- 상태: .+$/m, `- 상태: ${status}`)
   if (!parse(text, candidate.file, candidate.slug)) throw new Error(`상태 형식이 잘못됐다: ${candidate.file}`)
-  const temp = `${candidate.file}.tmp-${process.pid}`
-  writeFileSync(temp, text, { flag: "wx" })
-  renameSync(temp, candidate.file)
+  writeFileAtomic(candidate.file, text)
 }
 
 export function notifyFeedback(collected: FeedbackCollected, trash: string, deps: { findMain: typeof findMain; notifyRun: typeof notifyRun } = { findMain, notifyRun }): string[] {

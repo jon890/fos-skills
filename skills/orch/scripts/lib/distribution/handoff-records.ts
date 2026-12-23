@@ -26,9 +26,9 @@
 //   가져오기 요청으로 돈 `--return` 이 진행 중 커밋이나 push 를 하지 못했을 때 원래 맥에 실패했다는 사실만 보낸다. 같은 이유는 한 번만 보낸다. reason 은 RETURN_REASONS 의 낱말이고 사용자 글을 넣지 않는다.
 //   로컬 send 의 --from 도 같은 문자열을 그대로 받으므로 이 확인은 위조를 막지 못한다. 요청은 claimIssue 가 이 맥으로 넘긴 댓글을, 회신은 finishSend 가 받는 맥의 맡음을 이슈에서 다시 확인한다.
 
-import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { pathOf } from "../paths.ts"
 import { matchedEntry, readPrivateWords } from "../private-words.ts"
 
@@ -134,17 +134,6 @@ function decodeRows(encoded: string): HandoffPrLink[] | null {
   }
 }
 
-// 같은 폴더의 임시 파일을 rename 해 반쯤 쓴 기록을 남기지 않는다. 새 파일도 만든다
-function replaceFile(target: string, text: string): void {
-  const temporary = `${target}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(temporary, text, { flag: "wx" })
-    renameSync(temporary, target)
-  } finally {
-    rmSync(temporary, { force: true })
-  }
-}
-
 export function handoffDir(repo: string): string {
   return join(pathOf("state", repo), "handoffs")
 }
@@ -180,7 +169,7 @@ export function writeRecord(repo: string, record: HandoffRecord): void {
   mkdirSync(handoffDir(repo), { recursive: true })
   record.updatedAt = new Date().toISOString()
   record.recordedAt ??= record.updatedAt
-  replaceFile(join(handoffDir(repo), `${record.id}.json`), JSON.stringify(record, null, 1) + "\n")
+  writeFileAtomic(join(handoffDir(repo), `${record.id}.json`), JSON.stringify(record, null, 1) + "\n")
 }
 
 // 이 메시지 id 들을 이미 처리했다(인계와 맞지 않아 건너뛴 메시지도 다시 알리지 않으려고 둔다)
@@ -191,7 +180,7 @@ export function readSeen(repo: string): Set<string> {
 
 export function writeSeen(repo: string, seen: Set<string>): void {
   mkdirSync(handoffDir(repo), { recursive: true })
-  replaceFile(join(handoffDir(repo), "seen.json"), JSON.stringify([...seen].slice(-1000)) + "\n")
+  writeFileAtomic(join(handoffDir(repo), "seen.json"), JSON.stringify([...seen].slice(-1000)) + "\n")
 }
 
 // 거절했지만 읽은 것으로 적지 않은 메시지 가운데 이미 알린 것. seen.json 과 나눠 두어 옛 seen.json 을 그대로 읽는다
@@ -202,7 +191,7 @@ export function readNoticed(repo: string): Set<string> {
 
 export function writeNoticed(repo: string, noticed: Set<string>): void {
   mkdirSync(handoffDir(repo), { recursive: true })
-  replaceFile(join(handoffDir(repo), "noticed.json"), JSON.stringify([...noticed].slice(-1000)) + "\n")
+  writeFileAtomic(join(handoffDir(repo), "noticed.json"), JSON.stringify([...noticed].slice(-1000)) + "\n")
 }
 
 export const finished = (record: HandoffRecord): boolean => (record.role === "send" ? record.state === "done" : record.state === "replied")

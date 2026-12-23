@@ -13,8 +13,9 @@
 // 큐가 넘김을 보는 때(머리 주석의 「넘김」, merge_queue.ts): 차례 PR 의 체크를 기다리는 동안(checks.ts 의 waitChecks)만 본다.
 //   기다리지 않는 큐에 PR 을 덧붙이면 큐 순서와 묶음을 다시 맞춰야 한다(ADR-020 의 「도는 큐에 넘긴 PR」 예외).
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { alive } from "../../lib/process.ts"
 import type { StepState } from "./model.ts"
@@ -65,9 +66,7 @@ export function readJoin(file: string): JoinEntry | null {
 
 export function writeJoin(file: string, entry: JoinEntry): void {
   mkdirSync(join(file, ".."), { recursive: true })
-  const temporary = `${file}.${process.pid}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(entry)}\n`)
-  renameSync(temporary, file)
+  writeFileAtomic(file, `${JSON.stringify(entry)}\n`)
 }
 
 // 큐가 넘김을 받는 설정인가. 앞지르기가 차례 PR 의 CI 를 쓸모없게 만들지 않는 큐만 받는다.

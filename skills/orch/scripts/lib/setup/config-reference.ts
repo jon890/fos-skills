@@ -8,10 +8,9 @@
 //   4. 임시 파일을 다 쓴 뒤 이름을 바꿔 교체한다(written). 실패하면 이전 파일이 그대로 남고 호출한 쪽이 이유를 알린다
 //   보존과 실패는 지문과 함께 state/config-reference.json 에 남겨 진입점이 같은 지문으로 생성기를 거듭 띄우지 않게 한다
 // 지문과 표지는 lib/config-reference-stamp.ts 가 정한다. 그 모듈은 zod 없이 진입점에서 돈다.
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { CONFIG_DETAILS } from "../../core/config-details.ts"
-import { randomUUID } from "node:crypto"
-import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { basename, dirname, join } from "node:path"
+import { existsSync, renameSync } from "node:fs"
 import { activeKeys, KEYS, problems } from "../../core/config-schema.ts"
 import type { DefaultInfo, KeyDoc } from "../../core/config-schema.ts"
 import { REMOVED_CONFIG_KEYS, SECTIONS } from "../../core/config.ts"
@@ -83,13 +82,7 @@ function tracked(repo: string, file: string): boolean {
 
 function replace(file: string, text: string, rename: typeof renameSync): void {
   if (existsSync(file)) return atomicWrite(file, text, rename)
-  const temporary = join(dirname(file), `.${basename(file)}.${randomUUID()}.tmp`)
-  try {
-    writeFileSync(temporary, text, { flag: "wx" })
-    rename(temporary, file)
-  } finally {
-    rmSync(temporary, { force: true })
-  }
+  writeFileAtomic(file, text, { rename })
 }
 
 export function refreshReference(repo: string, opts: { scriptsDir: string; create?: boolean; rename?: typeof renameSync }): { status: RefreshStatus; file: string } {

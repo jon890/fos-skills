@@ -19,8 +19,9 @@
 //     verifyRecords      모든 기록. 읽지 못한 파일은 건너뛴다
 //     verifyRecordAt     그 경로(실경로로 비교)의 기록. 없으면 null
 
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { basename, join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { realPath } from "../fs.ts"
 import { mainCheckout } from "../git.ts"
 import { ensure, pathOf } from "../paths.ts"
@@ -52,9 +53,7 @@ export function sessionId(env: NodeJS.ProcessEnv = process.env): string | null {
 export function writeVerifyRecord(repo: string, record: VerifyRecord): void {
   const file = fileOf(repo, record.name, true)
   mkdirSync(join(file, ".."), { recursive: true })
-  const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, `${JSON.stringify({ ...record, path: realPath(record.path) })}\n`, "utf8")
-  renameSync(tmp, file)
+  writeFileAtomic(file, `${JSON.stringify({ ...record, path: realPath(record.path) })}\n`)
 }
 
 function parse(text: string): VerifyRecord | null {

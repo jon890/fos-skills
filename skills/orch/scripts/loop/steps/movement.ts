@@ -17,9 +17,10 @@
 //     doing 에서 worker 와 띄우기 대기열 없이 30분이 지나면 주 Run 에 IDLE-ITEM <항목> <다음 단계> 를 바로 보낸다. [wait], [ask] 는 건너뛴다.
 //     보드를 읽지 못했거나 movement.json 을 쓰지 못하면 errors 의 movement 에 이유를 둔다(errors.ts 머리 주석의 「오류 줄 억제」).
 
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { idleNext } from "../../lib/help/board.ts"
 import { withNext } from "../../lib/help/next.ts"
-import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { basename, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { allowNoChecksOf } from "../../core/queue-settings.ts"
@@ -238,8 +239,7 @@ function watchMovement(
   try {
     makeParent(file, ctx.repo)
     const records = { screens, workers: idle.records, stages, ...(Object.keys(idleItems).length ? { idleItems } : {}) }
-    writeFileSync(`${file}.tmp`, `${JSON.stringify(records)}\n`)
-    renameSync(`${file}.tmp`, file)
+    writeFileAtomic(file, `${JSON.stringify(records)}\n`)
   } catch (e) {
     error = [error, `${file} 에 쓰지 못했다: ${oneLine(e)}`].filter(Boolean).join("; ")
   }

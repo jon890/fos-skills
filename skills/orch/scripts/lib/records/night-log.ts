@@ -16,8 +16,9 @@
 //   같은 이름 옆 .lock(withFileLock)을 잡고 임시 파일을 쓴 뒤 이름을 바꾼다. 훅과 루프 단계는 알린 날짜 칸만 바꾼다.
 //   진행 표시는 사람 없는 원격 인스턴스에서는 쓰지 않는다(instance-distribution 설계 DECISION29).
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { isObject } from "../../core/json.ts"
 import { pathOf } from "../paths.ts"
@@ -247,13 +248,7 @@ export function readProgress(repo: string): Progress {
 function writeProgressFile(repo: string, progress: Progress): void {
   const file = progressFile(repo)
   mkdirSync(dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.tmp`
-  try {
-    writeFileSync(tmp, JSON.stringify(progress, null, 2) + "\n")
-    renameSync(tmp, file)
-  } finally {
-    if (existsSync(tmp)) unlinkSync(tmp)
-  }
+  writeFileAtomic(file, JSON.stringify(progress, null, 2) + "\n")
 }
 
 export type ProgressIo = { read(): Progress; write(progress: Progress): void }

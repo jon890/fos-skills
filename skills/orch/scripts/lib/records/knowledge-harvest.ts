@@ -5,8 +5,9 @@
 // 요청 모듈이 이 파일을 부르므로 lib/records/knowledge.ts, request/, lib/coordinator/requests.ts, lib/cleanup/ 을 import 하지 않는다(설계 「책임과 경계」).
 
 import { createHash } from "node:crypto"
-import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs"
 import { dirname, join, relative, resolve, sep } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import {
@@ -148,13 +149,7 @@ export function harvestKeep(root: string): { keep: Set<string>; warning: string 
 
 function saveAtomic(file: string, text: string): void {
   mkdirSync(dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.tmp`
-  try {
-    writeFileSync(tmp, text)
-    renameSync(tmp, file)
-  } finally {
-    rmSync(tmp, { force: true })
-  }
+  writeFileAtomic(file, text)
 }
 
 export type MoveResult = { ok: true; rel: string; sha256: string } | { ok: false; reason: string }

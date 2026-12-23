@@ -2,8 +2,9 @@
 // 기록 실패는 머지 마무리를 실패로 바꾸지 않는다. 성공한 전송만 notified 에 남긴다.
 // 기록을 지우는 때(pruneUnmatched): 항목이 없어졌거나, 끝나지 않은 단계가 없거나, 이 PR 의 꼬리표가 붙은 단계가 끝났을 때다.
 //   다른 PR 의 꼬리표가 붙은 단계가 끝나도 이 PR 의 기록은 남는다.
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { LockTimeout, withFileLock } from "../../../../../modules/file-lock.ts"
 import { unmatchedMerge, unmatchedResolved as resolved } from "../../core/board.ts"
 import { parseEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
@@ -36,9 +37,7 @@ function access<T>(repo: string, write: boolean, work: (data: Store) => T): T | 
       if (!data.items || typeof data.items !== "object" || Array.isArray(data.items)) throw new Error("items 가 객체가 아니다")
       const result = work(data)
       if (write) {
-        const tmp = `${file}.${process.pid}.tmp`
-        writeFileSync(tmp, JSON.stringify(data))
-        renameSync(tmp, file)
+        writeFileAtomic(file, JSON.stringify(data))
       }
       return result
     })

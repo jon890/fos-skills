@@ -27,8 +27,9 @@
 //     같은 PR 의 마무리가 이미 돌면 다시 돌기 표시(lib/queue/finish-claim.ts 의 askRerun)만 남긴다.
 //     다시 띄우는 마무리에는 처음 마무리의 옵션(finish_args)을 그대로 주고, run 을 주면 그 값이 앞선다
 
-import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, openSync, readFileSync, renameSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withOwnerLock } from "../owner-lock.ts"
 import { boardItemId, boardTitle, checkedFollowups, dueFollowups, markDeployed, markDone, markNotified, noticeText, parseFollowups, pruneFollowups, undeployedFollowups } from "../../core/followups.ts"
 import type { Followup } from "../../core/followups.ts"
@@ -90,8 +91,7 @@ function locked<T, R>(repo: string, change: Change<T>, after: (items: Followup[]
       let items = before
       if (got.items !== before) {
         items = pruneFollowups(got.items, Date.now())
-        writeFileSync(`${file}.tmp`, `${JSON.stringify({ items }, null, 2)}\n`)
-        renameSync(`${file}.tmp`, file)
+        writeFileAtomic(file, `${JSON.stringify({ items }, null, 2)}\n`)
       }
       return after(items, got.value)
     },

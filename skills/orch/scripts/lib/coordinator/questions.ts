@@ -34,6 +34,7 @@
 //
 // 오류는 모두 Error 로 던진다. 부르는 쪽이 조회 실패로 다룬다.
 
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { objectOr } from "../../core/json.ts"
 import { isDecisionAck, isUserDecision } from "../../core/decisions.ts"
 import {
@@ -55,7 +56,7 @@ import { limitResetsAt, stopDispatch, stopReason } from "../../core/stop-reports
 import { limitedDispatches } from "../worker/worker-limited.ts"
 import type { Message, Notice } from "../../core/questions.ts"
 import { createHash } from "node:crypto"
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { context, isReport, readyOf, REPORT_TYPES } from "../spec/completion.ts"
 import { envMs } from "../env.ts"
@@ -318,9 +319,7 @@ export function poll(run: string | null, state: string, now: number, remindAfter
   }
   makeParent(state, repo)
   // 쓰는 도중에 끊겨도 앞 기록이 깨지지 않게 옆 파일에 쓰고 바꾼다
-  const temporary = state.replace(/\.json$/, "") + ".tmp"
-  writeFileSync(temporary, `${pyJson(seen)}\n`)
-  renameSync(temporary, state)
+  writeFileAtomic(state, `${pyJson(seen)}\n`)
   return { ...found, notices }
 }
 
@@ -487,9 +486,7 @@ export function pruneSharedClosed(now = Date.now()): void {
 export function shareClosedQuestion(run: string, id: string, reason: string): void {
   const file = sharedClosedFile(run, id)
   mkdirSync(dirname(file), { recursive: true })
-  const temporary = `${file}.${process.pid}.tmp`
-  writeFileSync(temporary, `${JSON.stringify({ run, id, reason })}\n`)
-  renameSync(temporary, file)
+  writeFileAtomic(file, `${JSON.stringify({ run, id, reason })}\n`)
 }
 
 type Closed = Record<string, Record<string, string>>
@@ -512,9 +509,7 @@ export function readClosed(file: string): Closed {
 
 export function writeClosed(file: string, closed: Closed, repo: string): void {
   makeParent(file, repo)
-  const temporary = file.replace(/\.json$/, "") + ".tmp"
-  writeFileSync(temporary, `${JSON.stringify(closed)}\n`)
-  renameSync(temporary, file)
+  writeFileAtomic(file, `${JSON.stringify(closed)}\n`)
 }
 
 // 닫은 질문 ------------------------------------------------------------------
@@ -542,9 +537,7 @@ export function dismissQuestion(id: string, reason: string): void {
   const file = dismissedFile()
   const all = { ...readDismissed(), [id]: reason }
   mkdirSync(dirname(file), { recursive: true })
-  const temporary = `${file}.${process.pid}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(all)}\n`)
-  renameSync(temporary, file)
+  writeFileAtomic(file, `${JSON.stringify(all)}\n`)
 }
 
 // 닫은 질문을 뺀 미답변 질문

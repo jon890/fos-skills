@@ -4,8 +4,9 @@
 //   prs     항목마다 PR 별 기록. state 는 pending(다음 틱에 반영), held(알리고 붙이지 않음), skipped(판정할 파일 없음),
 //           ignored(orch board ignore), linked(연결함). stages 는 바꾼 파일로 정한 단계, stage 는 held 때의 첫 미완료 기능 단계다
 // 쓰기는 파일 옆 잠금 안에서 읽고 rename 으로 바꾼다(lib/board/board-unmatched.ts 와 같다). 훅과 사건 목록은 잠금 없이 읽는다(peekFollowState).
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { isObject } from "../../core/json.ts"
 import { makeParent, pathOf } from "../paths.ts"
@@ -40,9 +41,7 @@ export function updateFollowState<T>(repo: string, work: (state: FollowState) =>
   return withFileLock(file, () => {
     const state = existsSync(file) ? parse(readFileSync(file, "utf8")) : empty()
     const result = work(state)
-    const tmp = `${file}.${process.pid}.tmp`
-    writeFileSync(tmp, JSON.stringify(state))
-    renameSync(tmp, file)
+    writeFileAtomic(file, JSON.stringify(state))
     return result
   })
 }

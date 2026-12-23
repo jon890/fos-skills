@@ -14,9 +14,10 @@
 //         등록하거나 마지막으로 시도한 뒤 TURN_IDLE_MS 가 지나도록 다시 시도하지 않은 요청. 루프가 살아 있어도 그 요청을 시도하지 못하는 경우다
 // 잃어도 되는 값이다. 지워지면 다음 틱이 다시 적는다.
 
-import { createHash, randomUUID } from "node:crypto"
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { machineDir } from "./machine.ts"
 
 export const TURN_STALE_MS = 10 * 60_000
@@ -59,13 +60,7 @@ export function publishWaiting(repo: string, head: WaitingHead | null, now = Dat
         }
       : {}),
   }
-  const temp = `${file}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(temp, JSON.stringify(entry), { flag: "wx", mode: 0o600 })
-    renameSync(temp, file)
-  } finally {
-    rmSync(temp, { force: true })
-  }
+  writeFileAtomic(file, JSON.stringify(entry), { mode: 0o600 })
 }
 
 // 차례를 막을 수 있는 항목인지. 머리 주석의 「양보」 를 따른다

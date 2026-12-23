@@ -35,8 +35,9 @@
 //     같은 브랜치의 PR 없는 단계는 한 번만 되돌린다. 루프가 되돌린 브랜치를 excludeBranches 로 넘기고, 두 번째는 수동 명령을 이유에 적어 건너뛴다.
 //     continue-stops.json 의 횟수는 세지 않는다. 그 기록은 멈춘 worker 이어 보내기의 몫이다.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { NAMES, orchDir } from "../paths.ts"
 import { failureText, github } from "../github/port.ts"
@@ -218,8 +219,7 @@ function countStop(repo: string, key: string): number {
   const tries = (Number.isInteger(all[key]) ? all[key] : 0) + 1
   all[key] = tries
   mkdirSync(join(orchDir(repo), NAMES.state), { recursive: true })
-  writeFileSync(`${file}.tmp`, `${JSON.stringify(all, null, 2)}\n`)
-  renameSync(`${file}.tmp`, file)
+  writeFileAtomic(file, `${JSON.stringify(all, null, 2)}\n`)
   return tries
 }
 

@@ -13,8 +13,9 @@
 //     알리지 못하면 그 항목을 기록에 반영하지 않아 다음 틱이 다시 알린다. 답글을 읽지 못하면 updatedAt 을 그대로 두어 다음 틱이 다시 읽는다.
 //     오류 이유는 `; ` 로 이어 errors 의 external-prs 에 둔다.
 
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { apiTarget, isBotLogin } from "../../lib/github/gh.ts"
 import { github } from "../../lib/github/port.ts"
@@ -131,9 +132,7 @@ export function readWatchState(file: string): WatchState {
 
 function writeWatchState(file: string, repo: string, state: WatchState): void {
   if (!existsSync(file)) makeParent(file, repo)
-  const temporary = `${file}.${process.pid}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(state, null, 1)}\n`)
-  renameSync(temporary, file)
+  writeFileAtomic(file, `${JSON.stringify(state, null, 1)}\n`)
 }
 
 export async function watchExternalPrs(ctx: StepContext, state: StepState): Promise<StepResult> {

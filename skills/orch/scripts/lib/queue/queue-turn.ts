@@ -27,8 +27,9 @@
 // 쓰기 실패는 큐를 멈추지 않는다. 기록은 루프의 로그와 최신화 판정을 돕는 것이라, 쓰지 못해도 머지 결과는 같다.
 // 부르는 쪽(merge_queue.ts)이 첫 실패만 stderr 에 한 줄 남긴다.
 
-import { readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { readdirSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { makeParent, pathOf } from "../paths.ts"
 import { run } from "../proc.ts"
 
@@ -65,9 +66,7 @@ export function writeTurn(repo: string, turn: QueueTurn): string {
 }
 
 export function writeTurnAt(file: string, turn: QueueTurn): void {
-  const temporary = `${file}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(turn)}\n`, "utf8")
-  renameSync(temporary, file)
+  writeFileAtomic(file, `${JSON.stringify(turn)}\n`)
 }
 
 export function clearTurn(repo: string, pid: number): void {

@@ -1,19 +1,14 @@
 // 지식 후보와 묶음 상태를 같은 잠금에서 다룬다. 승인 파일도 쓰면 지식 잠금을 먼저 얻는다.
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync } from "node:fs"
 import { dirname, join, sep } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { sha256 } from "../../core/knowledge-public.ts"
 import { ensure, pathOf } from "../paths.ts"
 import type { BundleSnapshot, KnowledgeState } from "./knowledge-due.ts"
 
 export function save(file: string, text: string): void {
-  const tmp = `${file}.tmp-${process.pid}`
-  try {
-    writeFileSync(tmp, text)
-    renameSync(tmp, file)
-  } finally {
-    rmSync(tmp, { force: true })
-  }
+  writeFileAtomic(file, text)
 }
 
 export function underLock<T>(repo: string, work: (dir: string) => T): T {

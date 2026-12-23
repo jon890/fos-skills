@@ -4,8 +4,9 @@
 // 복사는 파일마다 한 자리에 모으므로, 보고서 옆의 `eval/` 처럼 원본 폴더를 기준으로 적은 상대 경로는 사본에서 열리지 않는다.
 // 옆 폴더의 크기와 쓰임을 알 수 없어 함께 복사하지 않고, 띄우기 전에 besideWarnings 가 알린다.
 import { createHash } from "node:crypto"
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, sep } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { ensure, ensureIgnored, orchDir } from "../paths.ts"
 import { COMMON_FILE, commonFile, commonRefOf, isOwn, keptOriginal, ownMark } from "../spec/common-document.ts"
 import { readSpecFrontmatter, updateSpecFrontmatter } from "../spec/spec-frontmatter.ts"
@@ -52,13 +53,7 @@ export function writeWorkerCommon(worktree: string, text: string): string {
   // orch 루트를 다른 폴더로 옮긴 저장소에서도 worker 가 이 폴더를 커밋하지 않게 한다
   ensureIgnored(worktree, ".orch")
   mkdirSync(dirname(file), { recursive: true })
-  const temp = `${file}.${process.pid}.tmp`
-  try {
-    writeFileSync(temp, text)
-    renameSync(temp, file)
-  } finally {
-    rmSync(temp, { force: true })
-  }
+  writeFileAtomic(file, text)
   return file
 }
 

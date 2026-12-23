@@ -21,8 +21,9 @@
 //        알리지 못하면 announced 를 false 로 두고 다음 틱이 다시 알린다.
 //     오류 이유는 `; ` 로 이어 errors 의 bot-prs 에 둔다. 바꿀 수 있는 명령은 orch-loop.ts 머리 주석의 「환경 변수」 의 MERGE_WITH_FINISH, PS 다.
 
-import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, openSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { dueBotPrs, heldReason, matchesRule } from "../../core/bot-prs.ts"
 import { isObject } from "../../core/json.ts"
 import { sweepArgs } from "../../lib/pr/auto-merge.ts"
@@ -74,9 +75,7 @@ function readState(file: string): BotPrState {
 
 function writeState(file: string, repo: string, state: BotPrState): void {
   if (!existsSync(file)) makeParent(file, repo)
-  const temporary = `${file}.${process.pid}.tmp`
-  writeFileSync(temporary, `${JSON.stringify(state, null, 1)}\n`)
-  renameSync(temporary, file)
+  writeFileAtomic(file, `${JSON.stringify(state, null, 1)}\n`)
 }
 
 // 주 Run 에 쓰고 같은 줄을 로그에 쓴다. 쓰지 못하면 false 다

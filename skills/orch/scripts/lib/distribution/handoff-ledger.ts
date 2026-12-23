@@ -16,8 +16,9 @@
 // 이 모듈은 lib/distribution/distribute.ts 와 board/board-handoff.ts 가 함께 부르고, 둘을 부르지 않는다.
 
 import { randomUUID } from "node:crypto"
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs"
+import { closeSync, mkdirSync, openSync, readFileSync, statSync, writeSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { machineDir } from "../machine/machine.ts"
 import { reclaim } from "../coordinator/events.ts"
 import { identity } from "../process.ts"
@@ -75,13 +76,7 @@ function writeLedger(ledger: Ledger): void {
   const kept = new Set(ended)
   const rows = ledger.rows.filter((row) => !row.endedAt || kept.has(row))
   const file = ledgerFile()
-  const temporary = `${file}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(temporary, JSON.stringify({ ...ledger, rows }, null, 1) + "\n", { flag: "wx" })
-    renameSync(temporary, file)
-  } finally {
-    rmSync(temporary, { force: true })
-  }
+  writeFileAtomic(file, JSON.stringify({ ...ledger, rows }, null, 1) + "\n")
 }
 
 function sleepSync(ms: number): void {

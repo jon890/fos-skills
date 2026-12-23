@@ -14,8 +14,9 @@
 //   모을 것이 없으면 보내지 않는다. 마지막으로 보낸 시각(sent_at)은 처음 쌓은 시각으로 시작한다.
 //   같은 WATCH-ERROR 가 연속 세 번째 틱에(streaks) 그 틱에 바로 한 번 보낸다.
 // 파일: { sent_at: ISO, items: [{ kind, text, at }], streaks: { <키>: { reason, count, sent } } }. 보낸 뒤에만 items 를 비운다.
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { makeParent, pathOf } from "../paths.ts"
 import { runKey } from "./loop.ts"
 import { noticeNext } from "../help/notices.ts"
@@ -88,8 +89,7 @@ export function reportNetworkChanges(repo: string, run: string, tick: TickKind, 
       }
     }
     if (!lock.held()) return
-    writeFileSync(file + ".tmp", JSON.stringify(active))
-    renameSync(file + ".tmp", file)
+    writeFileAtomic(file, JSON.stringify(active))
   })
 }
 
@@ -115,8 +115,7 @@ function load(repo: string, run: string): Digest | null {
 function save(repo: string, run: string, data: Digest): void {
   const file = fileOf(repo, run)
   makeParent(file, repo)
-  writeFileSync(`${file}.tmp`, JSON.stringify(data))
-  renameSync(`${file}.tmp`, file)
+  writeFileAtomic(file, JSON.stringify(data))
 }
 
 // 모아 보낼 kind 의 알림을 쌓는다

@@ -1,7 +1,8 @@
 // 루프와 머지 전 검사가 같은 HEAD 를 동시에 보더라도 댓글 확인과 등록을 한 번씩 한다.
 import { createHash } from "node:crypto"
-import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { DEFAULT_REVIEW_MAX_ROUNDS, type TrustedReviewBot } from "../../core/auto-merge.ts"
 import { botQuotaLogins, reviewQuotaReset } from "../../core/merge-readiness.ts"
 import { quotaStillActive } from "../pr/merge-readiness.ts"
@@ -123,8 +124,7 @@ export function requestBotReview(
         const body = [bot.requestComment, "", marker, resumeLine].join("\n")
         const done = github().pulls.comment(target, target.number, body, { cwd: repo })
         if (!done.ok) return { kind: "failed", reason: `리뷰 요청 댓글 등록 실패: ${oneLine(done.failure.stderr || done.failure.stdout)}` }
-        writeFileSync(`${file}.tmp`, `${head}\n${resumeLine}`)
-        renameSync(`${file}.tmp`, file)
+        writeFileAtomic(file, `${head}\n${resumeLine}`)
         return { kind: "posted" }
       }
       const started = (candidate: TrustedReviewBot) => (source === "gate" && !requested ? botReviewStarted(head, data, candidate, maxRounds) : botReviewRunning(head, data, candidate))
@@ -149,8 +149,7 @@ export function requestBotReview(
       const body = [bot.requestComment, "", marker, ...(detail ? [detail] : [])].join("\n")
       const done = github().pulls.comment(target, target.number, body, { cwd: repo })
       if (!done.ok) return { kind: "failed", reason: `리뷰 요청 댓글 등록 실패: ${oneLine(done.failure.stderr || done.failure.stdout)}` }
-      writeFileSync(`${file}.tmp`, detail ? `${head}\n${detail}` : head)
-      renameSync(`${file}.tmp`, file)
+      writeFileAtomic(file, detail ? `${head}\n${detail}` : head)
       return { kind: "posted" }
     })
   } catch (error) {

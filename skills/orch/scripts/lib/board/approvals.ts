@@ -1,7 +1,8 @@
 // 승인 파일의 읽기·쓰기와 외부 조회. Orca 조회는 잠금 밖에서 하고 저장만 잠금 안에서 한다.
 import { createHash, randomUUID } from "node:crypto"
-import { copyFileSync, lstatSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { copyFileSync, lstatSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { applyPress, emptyFile, parseFile, prune, revertPress, signalMatches } from "../../core/approvals.ts"
 import type { Approval, ApprovalFile, CheckFacts, PressInput } from "../../core/approvals.ts"
@@ -69,19 +70,11 @@ export function updateApprovals<T>(
     }
     const next = change(file, now)
     if (next.file === file) return next.result
-    const tmp = `${target}.${process.pid}.tmp`
-    try {
-      writeFileSync(tmp, JSON.stringify(prune(next.file, now), null, 2) + "\n")
-      if (!lock.held()) throw new Error(`승인 파일 잠금을 잃었다: ${target}`)
-      renameSync(tmp, target)
-    } finally {
-      try {
-        unlinkSync(tmp)
-      } catch (error) {
-        // oxlint-disable-next-line eslint/no-unsafe-finally -- 임시 파일 삭제 실패는 호출자에게 알려야 한다.
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-      }
-    }
+    writeFileAtomic(target, JSON.stringify(prune(next.file, now), null, 2) + "\n", {
+      beforeRename: () => {
+        if (!lock.held()) throw new Error(`승인 파일 잠금을 잃었다: ${target}`)
+      },
+    })
     return next.result
   })
 }

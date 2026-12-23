@@ -23,8 +23,9 @@
 //   저장소 사실(lib/github/gh.ts 의 ghRepoFacts)만 공유 캐시를 쓰고 이슈 목록, 상태, 스펙 내용은 캐시 없이 읽는다.
 
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isFeatureItem } from "../../core/feature-stages.ts"
 import { stepChecksOf } from "../../core/step-check.ts"
 import {
@@ -145,13 +146,7 @@ export function readIssues(repo: string): IssuesData {
 export function writeIssues(repo: string, data: IssuesData): void {
   const file = issuesFile(repo)
   mkdirSync(join(file, ".."), { recursive: true })
-  const temporary = `${file}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(temporary, JSON.stringify(data, null, 1) + "\n", { flag: "wx" })
-    renameSync(temporary, file)
-  } finally {
-    rmSync(temporary, { force: true })
-  }
+  writeFileAtomic(file, JSON.stringify(data, null, 1) + "\n")
 }
 
 export function withIssueLock<T>(repo: string, fn: () => T): Promise<T> {

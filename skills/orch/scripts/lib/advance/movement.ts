@@ -43,6 +43,7 @@
 //   워크트리 상태가 있는 재촉 기록은 열린 dispatch 가 다시 멈출 때까지 둔다.
 // 조회(collectWorkers, collectStages)는 worker 목록, 워크트리 파일, git, 보드를 읽어 판정 함수에 넘긴다. 쓰지 않는다.
 
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { worktreeOf, judgeWorker, openRows, pendingStep, stalledStages, idleNotices as compareIdle, readRecords as readMovement } from "../../core/movement.ts"
 import type { IdleRecord as CoreIdleRecord, Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict } from "../../core/movement.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
@@ -51,8 +52,8 @@ import { firstPendingStep, mayHaveStepMark } from "./auto-advance.ts"
 import { autoAdvanceOf } from "../../core/auto-advance.ts"
 import { stepLaunches } from "./step-launches.ts"
 import type { StageOptions } from "../../core/movement.ts"
-import { createHash, randomUUID } from "node:crypto"
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from "node:fs"
 import { basename, dirname, isAbsolute, join } from "node:path"
 import { boardOwnership, itemSteps, readBoard } from "../board/board.ts"
 import { hideEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
@@ -237,13 +238,7 @@ export function recordWorkerHold(dispatch: string, condition: string | undefined
     return
   }
   mkdirSync(dirname(file), { recursive: true })
-  const temporary = `${file}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(temporary, `${JSON.stringify({ condition })}\n`, { mode: 0o600 })
-    renameSync(temporary, file)
-  } finally {
-    rmSync(temporary, { force: true })
-  }
+  writeFileAtomic(file, `${JSON.stringify({ condition })}\n`, { mode: 0o600 })
 }
 
 // Run 마다 열린 dispatch 를 판정한다. rowsOf 는 Run 의 worker 목록을 낸다(루프는 틱 안에서 한 번 읽은 값을 준다).

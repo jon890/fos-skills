@@ -10,9 +10,10 @@
 //     그 CODEX_HOME 에서는 codex update 가 설치 방식을 찾지 못해 실패한다. 이때는 링크 대상의 부모를 CODEX_HOME 으로 준
 //     `CODEX_HOME=<실제 설치 폴더> codex update` 를 낸다(updateCommand). 링크를 읽지 못하면 보통 명령을 낸다.
 // 종료 코드에 영향이 없는 경고다. 갱신은 하지 않는다(스펙 범위 밖).
-import { accessSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
+import { accessSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
 import { delimiter, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { machineDir } from "../lib/machine/machine.ts"
 import { run } from "../lib/proc.ts"
 import { shQuote } from "../lib/py.ts"
@@ -73,8 +74,7 @@ async function latestVersion(now: number): Promise<string | null> {
   if (version && url === LATEST_URL) {
     try {
       mkdirSync(dirname(cache), { recursive: true })
-      writeFileSync(`${cache}.${process.pid}.tmp`, JSON.stringify({ version, at: now }))
-      renameSync(`${cache}.${process.pid}.tmp`, cache)
+      writeFileAtomic(cache, JSON.stringify({ version, at: now }))
     } catch {
       /* 캐시를 못 쓰면 다음에 다시 읽는다 */
     }

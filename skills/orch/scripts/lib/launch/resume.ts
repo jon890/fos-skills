@@ -16,9 +16,10 @@
 //             <CODEX_HOME>/sessions/YYYY/MM/DD/rollout-*.jsonl 의 첫 줄({"type":"session_meta","payload":{"id","cwd"}})
 //     둘 다 기록 안에 dispatch 머리말의 dispatch id 가 남는다. 한 세션에 dispatch 여럿이 쌓일 수 있어 dispatch id 로 고른다.
 
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 
 export type Agent = "claude" | "codex"
 // nonce 는 실행마다 새로 만든다. go 파일 내용이 같은 nonce 일 때만 실행기가 출발한다.
@@ -219,12 +220,6 @@ export function shellLine(argv: string[]): string {
   return `exec ${argv.map((word) => `'${word.replaceAll("'", "'\\''")}'`).join(" ")}`
 }
 
-function writeAtomic(file: string, text: string): void {
-  const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, text, "utf8")
-  renameSync(tmp, file)
-}
-
 export function readRequest(dir: string): ResumeRequest {
   const data = JSON.parse(readFileSync(join(dir, REQUEST), "utf8")) as ResumeRequest
   if (
@@ -241,11 +236,11 @@ export function readRequest(dir: string): ResumeRequest {
 }
 
 export function writeRequest(dir: string, req: ResumeRequest): void {
-  writeAtomic(join(dir, REQUEST), `${JSON.stringify(req)}\n`)
+  writeFileAtomic(join(dir, REQUEST), `${JSON.stringify(req)}\n`)
 }
 
 export function writeFound(dir: string, found: Found): void {
-  writeAtomic(join(dir, FOUND), `${JSON.stringify(found)}\n`)
+  writeFileAtomic(join(dir, FOUND), `${JSON.stringify(found)}\n`)
 }
 
 export function readFound(dir: string): Found | null {
@@ -267,5 +262,5 @@ export function goFor(dir: string, nonce: string): boolean {
 }
 
 export function writeLaunch(dir: string, argv: string[]): void {
-  writeAtomic(join(dir, LAUNCH), `${shellLine(argv)}\n`)
+  writeFileAtomic(join(dir, LAUNCH), `${shellLine(argv)}\n`)
 }

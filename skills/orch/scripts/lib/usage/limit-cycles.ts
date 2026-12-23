@@ -8,8 +8,9 @@
 // 쓰기는 파일 잠금(modules/file-lock.ts) 안에서 읽고 고쳐 rename 한다. 같은 열쇠는 큰 값만 남기므로 쓰는 순서가 결과를 바꾸지 않는다.
 // 부르는 곳: 띄우기(worker/launch-worker.ts)가 한도를 읽은 뒤, 상주 루프의 loop/steps/limit-cycles.ts(30분마다).
 // 쓰기 실패는 부르는 쪽이 LIMIT-CYCLES-FAIL 한 줄로 남기고 원래 동작을 계속한다.
-import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import type { LimitReading } from "../accounts/launch-limits.ts"
 import { ensure, pathOf } from "../paths.ts"
@@ -65,9 +66,7 @@ export function recordLimitCycles(repo: string, readings: LimitReading[]): void 
   const file = join(ensure("state", repo), FILE)
   withFileLock(file, () => {
     const next = mergeReadings(readLimitCycles(repo), readings)
-    const temp = `${file}.${process.pid}.tmp`
-    writeFileSync(temp, `${JSON.stringify(next, null, 1)}\n`)
-    renameSync(temp, file)
+    writeFileAtomic(file, `${JSON.stringify(next, null, 1)}\n`)
   })
 }
 
