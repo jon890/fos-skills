@@ -65,7 +65,7 @@ beforeEach(() => {
   wt = join(tmp, "wt")
   // Orca 터미널 안에서 돌려도 이 변수가 가짜 orca 로 새지 않게 한다
   delete process.env.ORCA_TERMINAL_HANDLE
-  orca = fakeCommandRules(tmp, "orca", [])
+  orca = fakeCommandRules(tmp, "orca", [], { recordEnv: ["ORCA_TERMINAL_HANDLE"] })
   process.env.ORCA = orca.path
   process.env.ORCH_MACHINE_DIR = join(tmp, "machine")
 })
@@ -220,8 +220,9 @@ describe("cached", () => {
     const workers = cached(allWorkers)
     assert.equal(await blocker(join(tmp, "wt1"), new Set(), workers), "")
     assert.equal(await blocker(join(tmp, "wt2"), new Set(), workers), "")
-    // Run 마다 --run 한 번
-    assert.equal(calls("worker-list").length, 2, "worker-list 를 부른 횟수")
+    // Run 마다 --run 한 번과, 저장분을 확인할 최신 dispatch 목록 한 번
+    assert.equal(calls("--run").length, 2, "Run 별 worker-list 를 부른 횟수")
+    assert.equal(calls("worker-list").length, 3, "worker-list 를 부른 횟수")
   })
 
   test("실패 뒤 다음 호출이 다시 읽고 성공한 목록은 재사용한다", async () => {
@@ -331,6 +332,37 @@ describe("실행 단위 스냅샷과 끝난 Run 캐시", () => {
       calls("--run").map((call) => call.argv[call.argv.indexOf("--limit") + 1]),
       ["100", "1", "100"],
     )
+  })
+
+  test("모든 Run 의 최신 목록을 읽을 수 있으면 끝난 Run 을 하나씩 묻지 않고, 새 작업이 생긴 Run 만 다시 읽는다", async () => {
+    const done = (id: string) => ({ ...finished(id, id), dispatchId: `ctx_${id}` })
+    const live = { ...row("live", "owned", "run_a"), dispatchId: "ctx_live", dispatchStatus: "dispatched", workerState: "ready" }
+    const rules = (a: WorkerRow[]): FakeRule[] => [
+      { args: ["terminal", "list"], stdout: ok({ terminals: [] }) },
+      {
+        args: ["run-list"],
+        stdout: ok({
+          runs: [
+            { id: "run_a", updated_at: old },
+            { id: "run_b", updated_at: old },
+          ],
+        }),
+      },
+      { args: ["worker-list", "--run", "run_a"], stdout: ok({ scope: { source: "flag" }, workers: a }) },
+      { args: ["worker-list", "--run", "run_b"], stdout: ok({ scope: { source: "flag" }, workers: [done("run_b")] }) },
+      { args: ["worker-list"], stdout: ok({ scope: { source: "all" }, workers: [...a, done("run_b")] }) },
+    ]
+    orca.setRules(rules([done("run_a")]))
+    await allWorkers()
+    const first = calls("--run").length
+    assert.deepEqual(await allWorkers(), [done("run_a"), done("run_b")])
+    assert.equal(calls("--run").length, first, "끝난 Run 을 다시 묻지 않는다")
+    const newest = calls("worker-list").filter((call) => !call.argv.includes("--run"))
+    assert.ok(newest.length > 0 && newest.every((call) => call.cwd === "/" && call.env.ORCA_TERMINAL_HANDLE === null), "묶인 Run 을 찾지 못하게 부른다")
+    orca.setRules(rules([live, done("run_a")]))
+    assert.deepEqual(await allWorkers(), [live, done("run_a"), done("run_b")])
+    const later = calls("--run").slice(first)
+    assert.ok(later.length > 0 && later.every((call) => call.argv.includes("run_a")))
   })
 
   test("저장 뒤에 같은 갱신 시각으로 생긴 살아 있는 작업을 전체 목록에 넣는다", async () => {

@@ -5,6 +5,7 @@
 //     모든 Run 을 받았을 때만 all 이고, --run 을 주면 flag 다.
 //   - ORCA_TERMINAL_HANDLE 을 환경에서 빼도 범위는 넓어지지 않는다. 그 변수가 없으면 Orca CLI 가 작업 디렉터리의
 //     활성 터미널로 호출자를 정한다. 그래서 이 모듈은 그 변수를 빼는 방식으로 범위를 다루지 않는다.
+//     모든 Run 의 최신 목록이 필요한 lib/worker/newest-dispatches.ts 만 터미널 변수를 모두 빼고 / 에서 부르며, 답이 all 인지 확인한다.
 //   - 한 번에 100행까지 온다. --limit 100 으로 부르고 page.nextCursor 가 있으면 --cursor <값> 으로 끝까지 이어 읽는다.
 //     첫 페이지만 읽으면 다른 worker 를 놓친다.
 //
