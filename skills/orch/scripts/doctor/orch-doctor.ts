@@ -104,6 +104,7 @@
 //     반영됨·기각 알림과 머지된 저장소 몫 채택은 출력한 뒤 휴지통으로 옮긴다.
 //     하나 이상이면 FEEDBACK-OPEN 줄을 낸다. feedback.reviewer 가 있으면 옛 보류까지 세어 FEEDBACK-OPEN-DELEGATED 로 알린다.
 //     feedback.reviewer 가 없으면 이 폴더에 남은 옛 보류를 대상과 상관없이 세어 FEEDBACK-HELD 줄을 낸다. 파일은 바꾸지 않는다.
+//     담당을 둔 다른 저장소의 core 몫 옛 보류는 그 저장소가 알리지 않으므로 fos-skills 의 개수에 넣는다.
 //     다시 보는 때와 판정은 `orch feedback --help` 가 소유한다.
 //     폴더가 없거나 읽지 못하면 내지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //
@@ -1064,22 +1065,28 @@ function missingAdrReservation(repo: string, config: Config): string[] {
   return ["ADR-RESERVE-MISSING ADR 색인 생성 또는 번호 붙은 docs/adr 파일이 있는데 adr.dirs 설정이 없다", `  고칠 명령: ${orchWord()} config set adr.dirs '${json}' --json`]
 }
 
+function feedbackReviewer(config: unknown): string | null {
+  const reviewer = isObject(config) && isObject(config.feedback) ? config.feedback.reviewer : undefined
+  return isFeedbackReviewer(reviewer) ? String(reviewer) : null
+}
+
 function checkFeedback(repo: string, config: unknown): string[] {
   const dir = pathOf("feedback", repo)
   const found = scanFeedback(dir)
   if (found.legacy.length) process.stderr.write(`orch-doctor: 옛 개선 후보 메모 ${found.legacy.length}개는 feedback migrate 로 미리 본다: ${dir}\n`)
   const coreRepo = basename(repo) === "fos-skills"
-  const reviewer = isObject(config) && isObject(config.feedback) ? config.feedback.reviewer : undefined
-  const delegated = isFeedbackReviewer(reviewer)
-  // 담당을 둔 저장소는 옛 보류까지 담당에게 맡긴다. 아니면 보류는 파일이 있는 저장소의 FEEDBACK-HELD 로만 알린다
-  const counted = (candidate: FeedbackCandidate) => feedbackOpen(candidate) && (delegated || !isHeld(candidate))
+  const reviewer = feedbackReviewer(config)
+  const delegated = reviewer !== null
+  // 담당을 둔 저장소는 FEEDBACK-HELD 를 내지 않는다. 그 저장소의 옛 보류는 전처럼 여기서 센다
+  const counted = (candidate: FeedbackCandidate, withHeld = delegated) => feedbackOpen(candidate) && (withHeld || !isHeld(candidate))
   let count = found.candidates.filter((candidate) => counted(candidate) && (coreRepo || !isCore(candidate))).length + (coreRepo ? found.legacy.length : 0)
   if (coreRepo) {
     try {
       for (const other of feedbackRepos()) {
         if (mainCheckout(other.path) === repo) continue
         const remote = scanFeedback(pathOf("feedback", other.path))
-        count += remote.candidates.filter((candidate) => counted(candidate) && isCore(candidate)).length + remote.legacy.length
+        const withHeld = delegated || feedbackReviewer(readConfigFile(other.path).value) !== null
+        count += remote.candidates.filter((candidate) => counted(candidate, withHeld) && isCore(candidate)).length + remote.legacy.length
       }
     } catch (error) {
       process.stderr.write(`orch-doctor: 전체 저장소의 개선 후보를 세지 못했다: ${(error as Error).message}\n`)

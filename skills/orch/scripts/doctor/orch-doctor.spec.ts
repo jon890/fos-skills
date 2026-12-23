@@ -1535,6 +1535,10 @@ describe("저장소 판정", () => {
     assert.match(own.stdout, /^FEEDBACK-HELD 1 .*\n?.*orch feedback add --help.*후보.*기각\(이유\)/m)
     assert.doesNotMatch(own.stdout, /FEEDBACK-OPEN/)
     assert.doesNotMatch((await at(core)).stdout, /FEEDBACK-/)
+    // 담당을 둔 저장소는 전처럼 core 몫을 알리지 않으므로 fos-skills 가 센다
+    write(join(other, ".orch", "config.json"), JSON.stringify({ feedback: { reviewer: "bot:feedback-bot" } }))
+    assert.doesNotMatch((await at(other)).stdout, /FEEDBACK-/)
+    assert.match((await at(core)).stdout, new RegExp(`^FEEDBACK-OPEN 1 ${core}`, "m"))
     assert.equal(readFileSync(file, "utf8"), text)
   })
 
