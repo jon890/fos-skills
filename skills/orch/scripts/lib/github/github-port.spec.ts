@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { GhRateLimit, withGhRetryableErrors } from "./gh-call.ts"
+import { GhOffline, GhRateLimit, withGhRateLimitErrors, withGhRetryableErrors } from "./gh-call.ts"
 import { withRunAsync } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
 import { ghPort } from "./gh-port.ts"
@@ -68,6 +68,25 @@ describe("옛 글", () => {
     assert.equal(renderShape("{title, author: .author.login, isDraft} | tojson", { title: "t", author: { login: "octo" }, isDraft: true }), '{"title":"t","author":"octo","isDraft":true}')
     assert.equal(renderShape(".", { state: "OPEN" }), '{"state":"OPEN"}')
     assert.throws(() => renderShape(".a.b", {}), /알 수 없는 PR 필드 꼴/)
+  })
+})
+
+describe("한도만 던지는 방식", () => {
+  const view = (memory: MemoryGitHub) => memory.pulls.view("7", "state")
+
+  test("머지 큐의 방식은 한도만 던지고 연결 실패는 실패 값으로 돌려준다", () => {
+    const memory = new MemoryGitHub().failNext("pulls.view", { kind: "rateLimit" }).failNext("pulls.view", { kind: "offline" })
+    assert.throws(() => withGhRateLimitErrors(() => view(memory)), GhRateLimit)
+    assert.equal(withGhRateLimitErrors(() => view(memory)).ok, false)
+  })
+
+  test("머지 전 검사의 방식은 지금처럼 둘 다 던지고, 그 밖의 호출은 둘 다 실패 값으로 돌려준다", () => {
+    const memory = new MemoryGitHub()
+    for (let i = 0; i < 2; i++) memory.failNext("pulls.view", { kind: "rateLimit" }).failNext("pulls.view", { kind: "offline" })
+    assert.throws(() => withGhRetryableErrors(() => view(memory)), GhRateLimit)
+    assert.throws(() => withGhRetryableErrors(() => view(memory)), GhOffline)
+    assert.equal(view(memory).ok, false)
+    assert.equal(view(memory).ok, false)
   })
 })
 

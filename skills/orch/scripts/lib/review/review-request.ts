@@ -6,6 +6,7 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { DEFAULT_REVIEW_MAX_ROUNDS, type TrustedReviewBot } from "../../core/auto-merge.ts"
 import { botQuotaLogins, reviewQuotaReset } from "../../core/merge-readiness.ts"
 import { quotaStillActive } from "../pr/merge-readiness.ts"
+import { GhRateLimit, ghRateLimitOnly } from "../github/gh-call.ts"
 import { github } from "../github/port.ts"
 import { oneLine } from "../output.ts"
 import { withOwnerLock } from "../owner-lock.ts"
@@ -154,6 +155,8 @@ export function requestBotReview(
     })
   } catch (error) {
     if (error instanceof RunDeadline) throw error
+    // 머지 큐는 한도가 풀리기를 기다린 뒤 다시 판정한다. 머지 전 검사는 지금처럼 실패로 적고 리뷰 대기를 이어 간다
+    if (error instanceof GhRateLimit && ghRateLimitOnly()) throw error
     return { kind: "failed", reason: oneLine(String(error)) }
   }
 }
