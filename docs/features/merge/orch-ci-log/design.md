@@ -64,7 +64,7 @@ NEXT <다시 부를 명령>
 | GitHub 오류 표시 | `##[error]Process completed with exit code 1.` |
 | node:test TAP 실패 | `not ok 3 - 이름` |
 | node:test spec 실패 표시 | `✖ 이름 (12ms)` |
-| node:test 실패 모음(`✖ failing tests:` 부터 `결과: ` 나 `##[` 줄 앞까지) | 테스트마다 위치, 이름, 오류 내용 앞부분과 `[cause]:` 줄. 스택은 뺀다 |
+| node:test 실패 모음(`✖ failing tests:` 부터 들여 쓰지 않은 다른 줄 앞까지) | 테스트마다 위치, 이름, 오류 내용 앞부분과 `[cause]:` 줄. 스택은 뺀다. 60줄을 넘으면 오류 내용부터 줄인다 |
 | 이 저장소 run-tests 의 실패 줄 | `실패 skills/orch/tests/golden.spec.ts 22.1s (테스트 실패)` |
 | 이 저장소 run-tests 의 실패 로그 머리 줄 | `실패 로그 node.log: 전체는 산출물 run-tests-logs-2 에 있다` |
 | 오류 이름 | `AssertionError`, `TypeError:`, `Error:` 로 시작하는 줄 |

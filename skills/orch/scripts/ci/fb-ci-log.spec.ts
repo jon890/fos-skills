@@ -87,6 +87,36 @@ test("node:test 실패 모음에서 긴 오류 내용은 앞부분만 남기고 
   assert.deepEqual(lines.slice(-5), ["  … 오류 내용이 더 있다(LOG 파일)", "test at a.spec.ts:9:1", "✖ 다음 실패 (1ms)", "  'boom'", "결과: 통과 0, 실패 1, 전체 1"])
 })
 
+test("실패 모음 뒤에 같은 단계의 다른 도구가 낸 실패도 고른다", () => {
+  const block = ["✖ failing tests:", "", "test at a.spec.ts:1:1", "✖ 이름 (1ms)", "  Error: boom", "      at x (a.ts:1:1) {", "    code: 'X'", "  }"]
+  const rest = ["실패 로그 tsc.log: 전체는 산출물 x 에 있다", "src/a.ts(3,1): error TS2345: 다르다", "FAIL src/b.test.ts", "  ● 다른 실패"]
+  const { lines } = pickLines([...block, "", ...rest].join("\n"))
+  assert.deepEqual(lines.slice(3), ["  Error: boom", ...rest])
+})
+
+test("실패가 많아 상한을 넘으면 오류 내용을 줄이고 모든 테스트의 이름을 남긴다", () => {
+  const log = ["✖ failing tests:"]
+  for (let i = 0; i < 20; i++) log.push(`test at a.spec.ts:${i}:1`, `✖ 실패 ${i} (1ms)`, "  Error: 첫 줄", ...Array.from({ length: 20 }, (_, n) => `  줄 ${n}`), "      at x (a.ts:1:1)")
+  const { lines } = pickLines(log.join("\n"))
+  assert.ok(lines.length <= 60, String(lines.length))
+  assert.equal(lines.filter((line) => /^✖ 실패 \d+ /u.test(line)).length, 20)
+})
+
+test("at 으로 시작하는 오류 문장은 스택으로 보지 않고 뒤의 내용까지 고른다", () => {
+  const log = [
+    "✖ failing tests:",
+    "test at a.spec.ts:1:1",
+    "✖ 개수 (1ms)",
+    "  Error: expected",
+    "  at least 2 items",
+    "  got 1",
+    "      at async Promise.all (index 0)",
+    "      at new Promise (<anonymous>) {",
+    "    code: 'X'",
+  ]
+  assert.deepEqual(pickLines(log.join("\n")).lines.slice(3), ["  Error: expected", "  at least 2 items", "  got 1"])
+})
+
 test("Gradle 실패 로그에서 실패한 테스트 이름과 요약, 단언 오류 줄을 고른다", () => {
   const log = [
     "2026-12-09T03:10:01.0000000Z > Task :backend:test",

@@ -76,37 +76,34 @@ const EXIT_LINE = /^##\[error\]Process completed with exit code \d+\.?$/u
 
 // node:test spec 출력의 실패 모음. 오류 내용은 여러 줄(`1 !== 2`, 객체 차이)이라 줄 꼴로는 첫 줄만 남는다.
 // 모음 안에서는 테스트마다 위치, 이름, 오류 내용을 고르고 스택부터 다음 테스트 앞까지는 버린다. 원인 오류(`[cause]:`)는 남긴다.
+// 오류 내용과 스택은 들여 쓰므로, 위치와 이름이 아닌 들여 쓰지 않은 줄이 나오면 모음이 끝난 것이다.
 const FAILING_START = /^✖ failing tests:/u
-const FAILING_END = /^(?:결과: |##\[)/u
-const FAILING_TEST = /^test at /u
-const STACK_LINE = /^\s+at /u
+const FAILING_TEST = /^(?:test at |✖ )/u
+// `at least 2` 같은 오류 문장과 나누려고 줄 끝의 위치 꼴까지 본다
+const STACK_LINE = /^\s+at .*(?::\d+:\d+\)?|\((?:<anonymous>|native|index \d+)\))(?: \{)?$/u
 const CAUSE_LINE = /^\s*\[cause\]: /u
-// 테스트 하나의 오류 내용 상한. 큰 객체 차이 하나가 다른 실패를 밀어내지 않게 한다
-const MESSAGE_LINES = 12
+// 테스트 하나의 오류 내용 줄 수. 고른 줄이 상한을 넘으면 다음 값으로 줄여 모든 테스트의 이름을 먼저 남긴다
+const MESSAGE_LINES = [12, 6, 3, 1, 0]
 
-function failureLines(all: string[]): string[] {
+function failureLines(all: string[], limit: number): string[] {
   const hits: string[] = []
   let inside = false
   let stack = false
   let message = 0
   for (const line of all) {
     if (FAILING_START.test(line)) inside = true
-    else if (FAILING_END.test(line)) inside = false
+    else if (/^\S/u.test(line) && !FAILING_TEST.test(line)) inside = false
     if (!inside) {
       if (FAILURE_PATTERNS.some((p) => p.test(line))) hits.push(line)
-      continue
-    }
-    if (FAILING_START.test(line) || FAILING_TEST.test(line)) {
+    } else if (FAILING_TEST.test(line)) {
       stack = false
       message = 0
       hits.push(line)
     } else if (STACK_LINE.test(line)) stack = true
-    else if (stack) {
-      if (CAUSE_LINE.test(line)) hits.push(line)
-    } else if (line.trim() !== "") {
+    else if (line.trim() !== "" && (!stack || CAUSE_LINE.test(line))) {
       message++
-      if (message <= MESSAGE_LINES) hits.push(line)
-      else if (message === MESSAGE_LINES + 1) hits.push("  … 오류 내용이 더 있다(LOG 파일)")
+      if (message <= limit) hits.push(line)
+      else if (message === limit + 1 && limit > 0) hits.push("  … 오류 내용이 더 있다(LOG 파일)")
     }
   }
   return hits.map((line) => line.trimEnd())
@@ -118,7 +115,11 @@ export type Picked = { tail: boolean; lines: string[] }
 // 고른 줄이 없거나 끝맺음 줄뿐이면 끝 tail 줄을 tail 표시와 함께 낸다(스펙 REQ3). 빈 줄은 끝 줄에서도 뺀다.
 export function pickLines(clean: string, { max = 60, tail = 40 }: { max?: number; tail?: number } = {}): Picked {
   const all = clean.split("\n")
-  const hits = failureLines(all)
+  let hits: string[] = []
+  for (const limit of MESSAGE_LINES) {
+    hits = failureLines(all, limit)
+    if (hits.length <= max) break
+  }
   if (hits.every((line) => EXIT_LINE.test(line.trim())))
     return {
       tail: true,
