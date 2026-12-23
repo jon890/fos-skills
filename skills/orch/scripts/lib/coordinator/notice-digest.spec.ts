@@ -118,13 +118,14 @@ test("할 일 없는 루프 알림 일곱 종류는 바로 가지 않고 DIGEST 
   for (const kind of quiet) assert.match(bodies().at(-1)!, new RegExp(` ${kind} ${kind} 본문`))
 })
 
-test("루프가 새 설치본으로 다시 떴으면 DIGEST 맨 위 줄이 사람이 칠 /reload-plugins 안내다", () => {
+test("루프가 새 설치본으로 다시 떴으면 DIGEST 맨 위 줄에 유휴 시간에 알아서 업데이트된다고 알리고 사람에게 시키지 않는다", () => {
   sendNotice("STAGE-STALLED", null, "x", "R", repo)
   sendNotice("LOOP-UPDATED", null, "repo 루프: 1.0.0 → 2.0.0 으로 다시 떴다", "R", repo)
   assert.equal(flushDigest(repo, "R", 1, Date.now() + 5000), true)
   const lines = bodies().at(-1)!.split("\n")
   assert.equal(lines[0], RELOAD_HINT)
-  assert.match(lines[0], /\/reload-plugins/)
+  assert.match(lines[0], /유휴 시간에 알아서 업데이트된다/)
+  assert.doesNotMatch(lines[0], /reload-plugins/)
   assert.equal(lines[1], "2건")
   sendNotice("STAGE-STALLED", null, "y", "R", repo)
   assert.equal(flushDigest(repo, "R", 1, Date.now() + 9000), true)
@@ -146,7 +147,7 @@ test("LOOP-UPDATED 만 쌓였으면 주기가 지나도 DIGEST 를 보내지 않
   assert.deepEqual(kinds(), [])
   const held = heldLoopUpdates(repo, "R")
   assert.equal(held?.count, 2, "orch status 가 세션 시작 때 보일 묶은 줄이 있어야 한다")
-  assert.match(held!.line, /\/reload-plugins/)
+  assert.match(held!.line, /유휴 시간에/)
   assert.match(held!.line, /3\.0\.0 으로 다시 떴다 \(2건 묶음\)$/, "마지막 갱신 한 줄에 건수를 붙인다")
 })
 
@@ -176,7 +177,7 @@ test("들고 있던 LOOP-UPDATED 는 바로 보내는 다음 알림 끝 줄에 �
   const lines = bodies().at(-1)!.split("\n")
   assert.equal(splitNext(lines[0]).head, "CI 실패", "원래 본문은 그대로 맨 앞에 둔다")
   assert.ok(splitNext(lines[0]).action, "할 일은 원래 본문 바로 뒤에 붙는다")
-  assert.match(lines[1], /\/reload-plugins.*LOOP-UPDATED 1\.0\.0 → 2\.0\.0$/)
+  assert.match(lines[1], /유휴 시간에.*LOOP-UPDATED 1\.0\.0 → 2\.0\.0$/)
   assert.equal(heldLoopUpdates(repo, "R"), null)
   assert.equal(flushDigest(repo, "R", 1, Date.now() + 9000), false, "이미 보인 갱신을 DIGEST 로 다시 보내지 않는다")
   assert.equal(deliverNotice("R", "BOT-PR-QUEUED", "봇 PR 을 넣었다", null, { repo }).ok, true)

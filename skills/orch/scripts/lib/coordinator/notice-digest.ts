@@ -5,7 +5,7 @@
 //   같은 틱에 새로 끊긴 dispatch 는 lostNotice 로 본문 하나에 모은다. WORKER-LOST 는 모아 보내지 않는다.
 // 모아 보내는 kind(DIGEST_KINDS): WATCH-ERROR, LEGACY-NOTICE, STAGE-STALLED, LOOP-RESTARTED, TEST-TIMES-WEEKLY. 안내이거나 다음 틱에 풀리는 일이다.
 //   LOOP-UPDATED, BOARD-AUTO, LAUNCH-WAIT-STARTED, LAUNCH-WAIT-LONG, LIMIT-CHECK, NETWORK-DOWN, NETWORK-UP 도 모은다. 코디네이터가 받은 알림의 약 40% 가
-//   이 종류였고 깨워도 할 일이 없었다(사용자 결정 2026-12-12). LOOP-UPDATED 가 들었으면 DIGEST 본문 맨 위 줄에 사람이 칠 /reload-plugins 안내를 둔다.
+//   이 종류였고 깨워도 할 일이 없었다(사용자 결정 2026-12-12). LOOP-UPDATED 가 들었으면 DIGEST 본문 맨 위 줄에 유휴 시간에 알아서 업데이트된다는 설명을 둔다.
 //   APPROVAL-EXPIRED(누른 뒤 기한이 지나 정리가 닫은 승인 카드)도 모은다. 카드는 이미 닫혔고 필요하면 다시 올리면 된다.
 //   LOOP-UPDATED 만 쌓였으면 주기가 지나도 보내지 않고 들고 있는다. 할 일 없이 코디네이터와 사람을 깨우던 알림이다(사용자 결정 2026-12-14).
 //   들고 있는 것은 다른 kind 가 섞인 DIGEST, 바로 보내는 다음 알림(run-notice.ts 의 sendNotice, deliverNotice) 끝 줄, 세션 시작 때 보는 orch status 의
@@ -47,7 +47,7 @@ export const DIGEST_KINDS: ReadonlySet<string> = new Set([
   "NETWORK-UP",
   "APPROVAL-EXPIRED",
 ])
-export const RELOAD_HINT = "루프가 새 설치본으로 다시 떴다. 코디네이터 세션에서 사람이 /reload-plugins 를 친다"
+export const RELOAD_HINT = "루프가 새 설치본으로 다시 떴다. 열린 세션은 유휴 시간에 알아서 업데이트된다"
 export const STREAK_LIMIT = 3
 
 type TickKind = "fast" | "slow" | "all"
