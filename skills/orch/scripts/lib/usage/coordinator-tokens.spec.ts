@@ -1,4 +1,4 @@
-// 저장소마다 코디네이터 세션의 턴 토큰(smart-routing 스펙 REQ21, DECISION38). 임시 홈에 세 제공자의 세션 파일을 만든다.
+// 저장소마다 코디네이터 세션의 턴 토큰(model-measurement 스펙 REQ9, DECISION20). 임시 홈에 세 제공자의 세션 파일을 만든다.
 import assert from "node:assert/strict"
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"

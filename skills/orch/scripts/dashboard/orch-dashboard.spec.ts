@@ -1,4 +1,4 @@
-// orch dashboard 서버(smart-routing 스펙 REQ6, REQ7, DECISION16). 임의 포트로 띄워 응답과 접속 제한, 포트 충돌을 본다.
+// orch dashboard 서버(model-measurement 스펙 REQ8, DECISION16). 임의 포트로 띄워 응답과 접속 제한, 포트 충돌을 본다.
 // 프로세스를 띄우지 않는다. orch-dashboard.ts 의 main 을 in-process.ts 의 inProcess 로 이 프로세스에서 부르고 HTTP 로 묻는다.
 // 서버를 끄는 Ctrl+C 는 main 이 받는 끄기 함수(onStop)를 직접 불러 대신한다. 신호가 그 함수를 부르는 것은 운영체제와 기본값이 맡는다.
 // 진입점(bin/orch.ts)이 `orch dashboard` 를 이 스크립트로 푸는지 함수로 본다.

@@ -347,7 +347,7 @@ export const WORKER = {
   }),
   commit_check: valued(bool, true, "worker 워크트리에 커밋 검사 훅(한국어, 비공개 낱말)을 걸지"),
   readonly_tools: valued(stringItems, [] as string[], "worker 가 읽기 전용 호출만 직접 할 수 있는 도구 이름 목록"),
-  // 교대를 없애며 읽지 않는 옛 키다. 값이 남아 있으면 launch-worker 의 decideSettings 가 지우라고 한 줄 알린다(worker-model-choice 스펙 REQ6)
+  // 교대를 없애며 읽지 않는 옛 키다. 값이 남아 있으면 launch-worker 의 decideSettings 가 지우라고 한 줄 알린다(worker-model-choice 스펙 DECISION10)
   prefer_provider: legacy("교대가 없어져 읽지 않는 옛 키다. 지운다"),
   require_frontmatter: valued(trueOnly, false, "true 면 처음 띄우는 지시서에 YAML 프론트매터를 요구한다. 이미 띄운 기록이 있는 줄 형식 지시서는 경고만 낸다"),
 } as const satisfies SectionKeys

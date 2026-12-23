@@ -18,7 +18,7 @@ afterEach(() => {
 const source = readFileSync(join(import.meta.dirname, "..", "..", "..", "references", "agent-selection.md"), "utf8")
 const sol = "worker 선택: `codex` `gpt-6.1-sol` effort `medium`. 행: impl-planned. 이유: 계획서가 수정 위치를 정했다."
 
-test("REQ2: 모델 표의 행마다 적힌 후보 조합을 표 순서대로 읽고 그 조합은 이유만으로 통과한다", () => {
+test("REQ1: 모델 표의 행마다 적힌 후보 조합을 표 순서대로 읽고 그 조합은 이유만으로 통과한다", () => {
   const policies = modelPolicies(source)
   const section = source.split("\n## 모델\n")[1].split("\n#")[0]
   const rows = [...section.matchAll(/^\| `([^`]+)` \|[^|]+\| (.*?) \|[^|]+\|$/gm)]
@@ -197,7 +197,7 @@ test("같은 후보 밖 선택도 YAML 과 옛 줄 형식에 맞는 이유 칸�
   }
 })
 
-test("REQ5: Grok 을 고른 지시서 본문의 결제와 잠금 낱말은 첫 줄 번호와 낱말을 찾고 코드 블록과 다른 제공자는 보지 않는다", () => {
+test("REQ2: Grok 을 고른 지시서 본문의 결제와 잠금 낱말은 첫 줄 번호와 낱말을 찾고 코드 블록과 다른 제공자는 보지 않는다", () => {
   const head = grok("small-fix")
   assert.deepEqual(riskyGrokChoice([head, "허락: push 를 사용자가 허락했다.", "연락처 화면을 고친다.", "결제 실패 화면의 문구를 고친다.", "Lock 순서"].join("\n")), { no: 4, word: "결제" })
   assert.deepEqual(riskyGrokChoice([head, "분산락을 건다."].join("\n")), { no: 2, word: "락" })

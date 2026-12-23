@@ -38,7 +38,7 @@ afterEach(() => {
   else process.env.GROK_BIN = savedBin
 })
 
-test("REQ8: grok usage --json 의 성공 응답을 주간 창 하나로 옮기고 100% 면 소진으로 본다", () => {
+test("usage-limit REQ4: grok usage --json 의 성공 응답을 주간 창 하나로 옮기고 100% 면 소진으로 본다", () => {
   const read = parseGrokUsage(ok())
   assert.deepEqual(read, { windows: [{ label: "주간", used: 26.11, resetsAt: Date.parse(future) }] })
   assert.equal(exhaustedWindows(read.windows, now).length, 0)
@@ -46,13 +46,13 @@ test("REQ8: grok usage --json 의 성공 응답을 주간 창 하나로 옮기�
   assert.equal(exhaustedWindows(full.windows, now).length, 1)
 })
 
-test("REQ8: 초기화 시각이 지난 100% 응답은 소진으로 보지 않는다", () => {
+test("usage-limit REQ4: 초기화 시각이 지난 100% 응답은 소진으로 보지 않는다", () => {
   const past = parseGrokUsage(ok({ usedPercent: 100, resetsAt: new Date(now - 1000).toISOString() }))
   assert.equal(past.unknown, undefined)
   assert.equal(exhaustedWindows(past.windows, now).length, 0)
 })
 
-test("REQ8: 응답이 JSON 이 아니거나 성공 상태가 아니거나 값이 빠지면 원문 없이 이유만 남긴 미확인이다", () => {
+test("usage-limit REQ4: 응답이 JSON 이 아니거나 성공 상태가 아니거나 값이 빠지면 원문 없이 이유만 남긴 미확인이다", () => {
   const cases: [string, RegExp][] = [
     ["Error: secret-ish text", /JSON 이 아니다/],
     [JSON.stringify({ status: "error", usedPercent: 100 }), /성공 상태가 아니다/],
@@ -187,7 +187,7 @@ test("결제 API 가 401 또는 403 을 반환하면 응답 본문 없이 인증
   }
 })
 
-test("REQ8: 실행 파일은 GROK_BIN, 없으면 Orca 가 설치한 가장 높은 버전의 grok 을 쓴다", (t) => {
+test("usage-limit REQ4: 실행 파일은 GROK_BIN, 없으면 Orca 가 설치한 가장 높은 버전의 grok 을 쓴다", (t) => {
   const dir = { path: tempDir("grok-bin-", t) }
   delete process.env.GROK_BIN
   const savedPath = process.env.PATH

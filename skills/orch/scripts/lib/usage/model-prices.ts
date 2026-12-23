@@ -1,4 +1,4 @@
-// 모델별 단가표(references/model-prices.md 「## 단가」)를 읽는다. 표 꼴과 뜻은 그 파일과 docs/features/routing/smart-routing/design.md 의 「단가표」 가 소유한다.
+// 모델별 단가표(references/model-prices.md 「## 단가」)를 읽는다. 표 꼴과 뜻은 그 파일과 docs/features/routing/model-measurement/design.md 의 「단가표」 가 소유한다.
 // readModelPrices 는 파일을 읽지 못하거나 표가 없으면 빈 표를 돌려준다. 그러면 모든 비용이 "단가 없음" 이다.
 // loadModelPrices 는 파일을 읽지 못하면 실패를 돌려준다. 단가 절이 없는 파일은 빈 표로 성공이다.
 import { readFileSync } from "node:fs"

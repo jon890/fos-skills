@@ -1,8 +1,8 @@
-// 한도 판독 값을 초기화 주기마다 최댓값으로 쌓는다(smart-routing 스펙 REQ10).
-// 계약은 docs/features/routing/smart-routing/design.md 의 「새 상태 파일」 이다.
+// 한도 판독 값을 초기화 주기마다 최댓값으로 쌓는다.
+// 계약은 docs/features/routing/model-measurement/design.md 의 「계정 기록」 이다.
 //
 // 파일 <orch 루트>/state/limit-cycles.json: 열쇠 `<제공자>\t<계정 id>\t<한도 id>\t<초기화 시각을 시 단위로 반올림한 ISO>` 에서
-//     { provider, account, limit, label, max_used, first_at, last_at, resets_at } 로. 지우지 않는다(DECISION18).
+//     { provider, account, limit, label, max_used, first_at, last_at, resets_at } 로. 지우지 않는다(스펙 DECISION7).
 //     한도 id 는 창의 limit(Codex 의 limit_id)과 창 이름을 이은 값이다(`codex 주간`). limit 이 없으면 창 이름만이다(`주간`).
 //     초기화 시각은 읽을 때마다 밀리초가 조금씩 달라 시 단위로 반올림해 한 주기가 여러 열쇠로 나뉘지 않게 한다.
 // 쓰기는 파일 잠금(modules/file-lock.ts) 안에서 읽고 고쳐 rename 한다. 같은 열쇠는 큰 값만 남기므로 쓰는 순서가 결과를 바꾸지 않는다.

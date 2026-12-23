@@ -1,9 +1,9 @@
-// 토큰 절약 진단(smart-routing 스펙 REQ14, DECISION19, DECISION34). 네 패턴과 고정 기준값으로 작업을 고르고 더 든 비용을 추정한다.
+// 토큰 절약 진단(model-measurement 스펙 REQ9, DECISION19, 설계 DECISION2). 네 패턴과 고정 기준값으로 작업을 고르고 더 든 비용을 추정한다.
 //     cache-read     캐시 읽기가 PR 하나에 6천만 토큰 초과. 더 든 비용 = 넘은 토큰 x 그 모델 캐시 읽기 단가
 //     local-tests    로컬 테스트 시간 합계 30분 초과. 더 든 비용 = 작업 비용 x (넘은 시간 / 전체 시간)
 //     reviews        리뷰 4회 초과(모든 출처 합). 더 든 비용 = 작업 비용 x (넘은 회차 / 전체 회차)
 //     limit-handoff  한도로 멈춰 다른 모델로 이어 받음. 더 든 비용 = 바뀌기 전 worker 의 비용
-// 비용을 모르는 작업도 패턴에는 들고, 추정 합계에서 빼고 뺀 수(unknown)를 함께 낸다(REQ15).
+// 비용을 모르는 작업도 패턴에는 들고, 추정 합계에서 빼고 뺀 수(unknown)를 함께 낸다.
 export const CACHE_READ_LIMIT = 60_000_000
 export const LOCAL_TEST_LIMIT_SEC = 30 * 60
 export const REVIEW_LIMIT = 4

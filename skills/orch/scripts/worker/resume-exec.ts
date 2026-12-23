@@ -1,9 +1,9 @@
 // `orch worker resume` 가 연 새 터미널에서 도는 실행기다. 사용법: resume-exec.ts <요청 폴더>
 // 새 터미널의 셸이 `node resume-exec.ts <폴더> && . <폴더>/launch.sh` 로 부른다. 이 프로세스는 에이전트를 자식으로 띄우지 않는다.
-// launch.sh 를 쓰고 끝나면 셸이 그 줄을 exec 해 에이전트가 터미널의 직접 프로세스가 된다(설계 DECISION6).
+// launch.sh 를 쓰고 끝나면 셸이 그 줄을 exec 해 에이전트가 터미널의 직접 프로세스가 된다(설계 「실행기」).
 // lib/launch/resume.ts 만 import 한다. lib/bundle.ts 의 경고나 orca 조회 없이 뜨게 하려는 것이다.
 //
-// 차례(docs/features/routing/limit-resume/design.md 「실행기」):
+// 차례(docs/features/routing/usage-limit/design.md 「실행기」):
 //     1. request.json 을 읽고 자기 계정 환경의 기록 폴더에서 세션을 찾는다.
 //        Claude 는 CLAUDE_CONFIG_DIR(없으면 ~/.claude), Codex 는 CODEX_HOME(없으면 ~/.codex)이다
 //     2. Claude 면 --plugin-dir 을 정한다(ORCA_CLAUDE_AGENT_VIEW_PLUGIN_DIR, 없으면 request.json 의 pluginDir).

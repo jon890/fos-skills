@@ -440,7 +440,7 @@ describe("시작 전 모델 한도", () => {
   })
 
   for (const value of ["codex", "grok"]) {
-    test(`REQ6: 옛 설정 worker.prefer_provider(${value}) 가 남아 있으면 지우라는 경고 한 줄만 내고 지시서의 제공자로 띄운다`, async () => {
+    test(`옛 설정 worker.prefer_provider(${value}) 가 남아 있으면 지우라는 경고 한 줄만 내고 지시서의 제공자로 띄운다`, async () => {
       const claude = ["--agent", "claude", "--model", "claude-opus-5-5", "--effort", "medium"]
       mkdirSync(join(worktree, ".orch"), { recursive: true })
       writeFileSync(join(worktree, ".orch", "config.json"), JSON.stringify({ worker: { prefer_provider: value } }))
@@ -472,7 +472,7 @@ describe("시작 전 모델 한도", () => {
     )
   })
 
-  test("REQ1: 지시서 모델이 소진되면 한도 표의 같은 등급으로 시작하고 사전 검사에 교대 기록이 없다", async () => {
+  test("usage-limit REQ1: 지시서 모델이 소진되면 한도 표의 같은 등급으로 시작하고 사전 검사에 교대 기록이 없다", async () => {
     gitRepo(worktree)
     const { account } = codex(100)
     state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })
@@ -510,7 +510,7 @@ describe("시작 전 모델 한도", () => {
     return reset
   }
 
-  test("REQ8: Grok 한도가 남아 있으면 요금제 한도를 한 번 읽고 Grok 으로 띄운다", async () => {
+  test("usage-limit REQ4: Grok 한도가 남아 있으면 요금제 한도를 한 번 읽고 Grok 으로 띄운다", async () => {
     grok(99.9)
     writeFileSync(spec, GROK_SMALL)
     state(once)
@@ -522,7 +522,7 @@ describe("시작 전 모델 한도", () => {
     assert.equal(override(r)?.reason, "사용자 지정")
   })
 
-  test("REQ8: Grok 이 요금제 한도를 내지 않으면(Grok Build 1.0) 종료 코드를 이유로 USAGE-UNKNOWN 을 내고 Grok 으로 띄운다", async () => {
+  test("usage-limit REQ4: Grok 이 요금제 한도를 내지 않으면(Grok Build 1.0) 종료 코드를 이유로 USAGE-UNKNOWN 을 내고 Grok 으로 띄운다", async () => {
     grok(null)
     writeFileSync(spec, GROK_SMALL)
     state(once)
@@ -533,7 +533,7 @@ describe("시작 전 모델 한도", () => {
     assert.doesNotMatch(r.stdout, /Run \/usage/)
   })
 
-  test("REQ8, REQ9: Grok 이 소진되면 small-fix 행의 첫 비Grok 후보를 그 칸의 effort 로 띄우고 한도 이유를 기록한다", async () => {
+  test("usage-limit REQ1, REQ2: Grok 이 소진되면 small-fix 행의 첫 비Grok 후보를 그 칸의 effort 로 띄우고 한도 이유를 기록한다", async () => {
     const reset = grok(100)
     writeFileSync(spec, GROK_SMALL)
     state(once)
@@ -551,7 +551,7 @@ describe("시작 전 모델 한도", () => {
     assert.deepEqual(launchHistory(worktree).at(-1)?.effective?.candidateOverride?.from?.agent, "grok")
   })
 
-  test("REQ9: simple-apply 의 Grok 이 소진되면 행의 첫 후보 Claude Sonnet 을 그 칸의 effort low 로 띄운다", async () => {
+  test("usage-limit REQ2: simple-apply 의 Grok 이 소진되면 행의 첫 후보 Claude Sonnet 을 그 칸의 effort low 로 띄운다", async () => {
     grok(100)
     writeFileSync(spec, GROK_SMALL.replace("small-fix", "simple-apply"))
     state(once)
@@ -561,7 +561,7 @@ describe("시작 전 모델 한도", () => {
     assert.equal(override(r)?.effort, "low")
   })
 
-  test("REQ9: Grok 과 행의 다른 후보가 모두 소진되면 Task 를 만들기 전에 풀리는 시각을 알리고 멈춘다", async () => {
+  test("usage-limit REQ3: Grok 과 행의 다른 후보가 모두 소진되면 Task 를 만들기 전에 풀리는 시각을 알리고 멈춘다", async () => {
     grok(100)
     const { account } = codex(100)
     state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) } })
@@ -575,7 +575,7 @@ describe("시작 전 모델 한도", () => {
     assert.equal(started(), "")
   })
 
-  test("REQ9: Codex 와 같은 등급 Claude 가 소진되면 한도 표 끝의 Grok 으로 대체하고 결제 낱말 경고와 기록을 남긴다", async () => {
+  test("usage-limit REQ2: Codex 와 같은 등급 Claude 가 소진되면 한도 표 끝의 Grok 으로 대체하고 결제 낱말 경고와 기록을 남긴다", async () => {
     grok(10)
     const { account } = codex(100)
     state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) } })
@@ -612,7 +612,7 @@ describe("시작 전 모델 한도", () => {
     assert.match(started(), /--agent grok --model grok-4\.7 --effort high/)
   })
 
-  test("REQ9: Grok 으로 대체하지 않으면 결제 낱말이 있어도 한도 경고를 내지 않는다", async () => {
+  test("usage-limit REQ2: Grok 으로 대체하지 않으면 결제 낱말이 있어도 한도 경고를 내지 않는다", async () => {
     grok(100)
     const { account } = codex(100)
     state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) } })

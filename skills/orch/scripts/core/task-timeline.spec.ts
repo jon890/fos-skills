@@ -1,4 +1,4 @@
-// 작업 하나의 처리 로그(smart-routing 스펙 REQ13).
+// 작업 하나의 처리 로그(model-measurement 스펙 REQ8).
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { timeline } from "./task-timeline.ts"

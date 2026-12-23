@@ -1,4 +1,4 @@
-// 저장소마다 코디네이터 세션의 턴 토큰(smart-routing 스펙 REQ21, DECISION38). 계약은 docs/features/routing/smart-routing/design.md 의 「코디네이터 세션」 이다.
+// 저장소마다 코디네이터 세션의 턴 토큰(model-measurement 스펙 REQ9, DECISION20). 계약은 docs/features/routing/model-measurement/design.md 의 「코디네이터 세션」 이다.
 //
 // 코디네이터 세션: 주 checkout 경로에서 돈 에이전트 세션 가운데 `orca orchestration` 을 부른 도구 호출이 한 번이라도 있는 세션.
 //     Claude  각 Claude 홈의 projects/<주 checkout 이름>/<세션>.jsonl. 하위 에이전트 파일 <세션>/subagents/agent-*.jsonl 은 부모 세션의 판정을 따른다.

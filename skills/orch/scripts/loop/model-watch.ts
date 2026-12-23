@@ -1,5 +1,5 @@
-// 루프 부모가 하루 한 번 설치된 Codex CLI 의 모델 목록을 읽어 새 모델과 같은 계열의 새 세대를 알아챈다(스펙 REQ1, REQ3).
-// 계약은 docs/features/routing/model-auto-routing/spec.md 와 design.md 다. 이름 꼴과 세대 비교는 lib/accounts/model-generation.ts 가 소유한다.
+// 루프 부모가 하루 한 번 설치된 Codex CLI 의 모델 목록을 읽어 새 모델과 같은 계열의 새 세대를 알아챈다(스펙 REQ5, REQ7).
+// 계약은 docs/features/routing/worker-model-choice/spec.md 와 design.md 다. 이름 꼴과 세대 비교는 lib/accounts/model-generation.ts 가 소유한다.
 //
 // 기록: <머신 폴더>/model-watch.json(lib/machine/machine.ts). Codex CLI 와 계정이 머신에 하나라 목록 읽기는 머신에 한 번이다.
 //     { checked_at, baseline, models, found, decided: { <모델>: { at, via } }, repos: { <저장소>: { checked_at, announced, tables: { "<키>": { at } } } } }
@@ -8,7 +8,7 @@
 // 주기: 머신의 checked_at 에서 WATCH_MS(24시간)가 지나면 어느 저장소의 루프든 목록을 다시 읽는다. 읽지 못해도(codex 없음, 실패) checked_at 을 쓴다.
 //     저장소의 checked_at 이 머신의 checked_at 보다 이르면 그 저장소의 루프가 저장된 목록으로 자기 일(알림, 보드, 표)을 한다.
 //     다른 저장소의 루프가 먼저 목록을 읽어도 fos-skills 의 루프가 같은 목록으로 표를 본다.
-// 새 모델: 첫 목록에 보이는(visibility list) 모델을 기준점으로 남긴다. 단 FIRST_COMPARE 는 기준점에 넣지 않는다(스펙 DECISION15).
+// 새 모델: 첫 목록에 보이는(visibility list) 모델을 기준점으로 남긴다. 단 FIRST_COMPARE 는 기준점에 넣지 않는다(스펙 DECISION13).
 //     그 뒤 목록에 보이고 현재 세대(isCurrent)인데 기준점에 없는 모델을 found 에 넣는다.
 //     저장소마다 announced 에 없는 found 모델을 한 번 알린다. `MODEL-NEW <모델> <설명>` 을 등록된 Run 에 보내고,
 //     그 저장소의 보드 파일이 있으면 decide 항목 `model-new-<모델>`(제목 「새 모델 <모델>」)을 더한다. 보드에 쓰지 못하면 `MODEL-BOARD-FAIL <모델>: <이유>` 다.
@@ -22,13 +22,13 @@
 //     현재 세대(isCurrent)끼리 비교한다. 높은 세대가 Previous generation 으로만 남은 목록도 낮아진 목록이다.
 //     models 를 덮지 않고 저장된 목록을 둔다. checked_at 은 쓰고 `MODEL-LIST-OLDER <이유>` 를 한 번 알린다. 다음 날 다시 읽는다.
 //     Codex CLI 는 서버 목록을 받지 못하면 실행 파일에 든 기본 목록을 낸다. 2026-11-22 이 머신의 감지 기록이 codex-cli 0.166.0 의
-//     기본 목록(gpt-6.1-sol 이 「Latest」, gpt-6.2-* 없음)으로 덮였다(docs/features/routing/model-auto-routing/verification.md 「관찰 1」).
+//     기본 목록(gpt-6.1-sol 이 「Latest」, gpt-6.2-* 없음)으로 덮였다(docs/features/routing/worker-model-choice/design.md 「낡은 모델 목록의 관찰」).
 //     목록에서 사라진 계열은 보지 않는다. 계열이 없어진 것과 낡은 목록은 구분하지 못하고, 없어진 계열로는 띄우지 않는다.
 // 낡은 표 행: 저장된 목록으로 모델 표의 행마다 launch 와 같은 기준(staleRows, lib/accounts/model-generation.ts)으로 새 세대를 본다.
 //     표 문서는 이 저장소에 있으면(fos-skills) origin 기본 브랜치를 받아 그 것을, 없으면 번들의 것을 읽는다.
 //     옛 세대를 가리키는 행마다 `MODEL-TABLE-STALE <행> <옛> → <새>` 를 한 번 보내고, 새 세대마다 보드에 decide 항목
 //     `model-table-<새>`(제목 「모델 표를 <새> 로 바꿀 때」)를 한 번 더한다. 보드에 쓰지 못하면 `MODEL-BOARD-FAIL` 이고 다음에 목록을 읽을 때 다시 한다.
-//     루프는 표를 고치지 않는다. 코디네이터가 작은 worker 로 PR 을 내 고친다(스펙 REQ3, DECISION16). 띄우기는 그동안에도 launch 가 새 세대로 바꾼다.
+//     루프는 표를 고치지 않는다. 코디네이터가 작은 worker 로 PR 을 내 고친다(스펙 REQ7, DECISION14). 띄우기는 그동안에도 launch 가 새 세대로 바꾼다.
 //     tables 에 `stale:<행>:<옛>><새>` 와 `board:<새>` 로 알린 것을 둔다.
 // Claude 새 세대: Claude 는 모델 목록을 내는 명령이 없어 그 저장소의 띄우기 기록(lib/launch/launched.ts)과 띄우기 이력(launch-history.ts)만 본다. 모델을 부르거나 claude 를 실행하지 않는다.
 //     계열 이름으로 띄우면 Claude Code 가 최신으로 띄우므로, 세션 기록에서 읽은 effective.modelId 가 CURRENT_FAMILY_IDS 의 같은 계열보다 새 세대이면 감지한 것이다.
@@ -200,7 +200,7 @@ export function boardDecisions(repo: string): ReturnType<Decisions> {
 
 // 표 문서. 이 저장소에 있으면 origin 기본 브랜치를 받아 그 것, 없으면 번들의 것이다.
 // 받지 않으면 다른 체크아웃이 기본 브랜치에 올린 옛 세대 행을 놓친다. 받지 못하면 마지막으로 받은 것을 읽는다
-// fetch 가 false 면 원격에 접속하지 않고 마지막으로 받은 origin 기본 브랜치의 표를 읽는다(Claude 감지, 스펙 REQ24)
+// fetch 가 false 면 원격에 접속하지 않고 마지막으로 받은 origin 기본 브랜치의 표를 읽는다(Claude 감지, 스펙 REQ7)
 function tableOf(repo: string, exec: Exec, fetch = true): { text: string } | null {
   if (existsSync(join(repo, TABLE_PATH))) {
     const base = defaultBase(repo) ?? "main"

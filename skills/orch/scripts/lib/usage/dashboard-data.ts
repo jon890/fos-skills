@@ -1,18 +1,18 @@
-// 로컬 대시보드(orch dashboard)의 탭마다 JSON 을 만든다(smart-routing 스펙 REQ8~REQ15, REQ21). 계약은 docs/features/routing/smart-routing/design.md 의 「화면 API」 다.
+// 로컬 대시보드(orch dashboard)의 탭마다 JSON 을 만든다(model-measurement 스펙 REQ8, REQ9). 계약은 docs/features/routing/model-measurement/design.md 의 「화면 API」 다.
 // 로컬 기록을 읽기만 한다. 화면 서버가 스냅샷과 옛 PR 제목 조회를 맡는다.
 //
-// 저장소: ORCH_DASHBOARD_REPOS(줄로 나눈 경로)가 있으면 그것, 없으면 `orca repo list` 의 경로(DECISION2). 경로가 없으면 그 저장소는 "기록 없음" 이다.
+// 저장소: ORCH_DASHBOARD_REPOS(줄로 나눈 경로)가 있으면 그것, 없으면 `orca repo list` 의 경로. 경로가 없으면 그 저장소는 "기록 없음" 이다.
 //     orch 루트는 저장소마다 <주 checkout>/.orch 다. 서버를 띄운 저장소(home)만 그 셸의 ORCH_DIR 을 따른다.
-// 기간(DECISION27): this-week(로컬 월요일 0시부터), last-week, 4-weeks, all. 끝난 작업은 머지나 닫힌 시각으로 넣고 진행 중인 작업은 늘 넣는다(DECISION33).
+// 기간: this-week(로컬 월요일 0시부터), last-week, 4-weeks, all. 끝난 작업은 머지나 닫힌 시각으로 넣고 진행 중인 작업은 늘 넣는다.
 //     바로 앞 기간은 같은 길이의 앞 구간이고, all 이면 "앞 기간 없음" 이다.
 // 진행 중인 작업: state/launched-workers 가운데 completion 이 none 이 아닌 dispatch. 같은 dispatch 가 실측 기록에 있으면(정리 전 머지) 빼서 두 번 나오지 않는다.
 //     토큰은 띄운 때부터 지금까지 세션 판독한다(lib/usage/session-tokens.ts).
-// 빈 값은 {value: null, reason} 이다(REQ15). 합계와 평균은 값이 있는 작업만으로 내고 빠진 수(missing)를 함께 낸다.
+// 빈 값은 {value: null, reason} 이다. 합계와 평균은 값이 있는 작업만으로 내고 빠진 수(missing)를 함께 낸다.
 // 손상 줄: 실측 기록의 형식 오류 줄은 건너뛰고 저장소마다 corrupt 수로 낸다.
 // 로컬 테스트 기록은 작업 브랜치가 같고 시각이 첫 dispatch 와 끝 사이인 줄을 그 작업 몫으로 더한다.
 // 한도 멈춤 뒤 이어 받음: limit-stops 의 dispatch 가 작업에 있고 그 뒤 다른 후보 dispatch 가 있으면, 그 앞 dispatch 들의 비용이 더 든 비용이다.
 // 추천은 등록 저장소의 최초 배정과 종료 기록을 같은 시각으로 묶어 읽는다.
-// 작업 줄의 reason: dispatch 가 띄울 때의 1등(recommended)과 다른 후보로 떴으면 그 dispatch 의 이유(지시서 worker.reason)를 보인다(REQ20).
+// 작업 줄의 reason: dispatch 가 띄울 때의 1등(recommended)과 다른 후보로 떴으면 그 dispatch 의 이유(지시서 worker.reason)를 보인다(스펙 REQ5).
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { mainCheckout } from "../git.ts"
@@ -570,7 +570,7 @@ function coordinatorPart(ctx: Context, d: RepoData, range: Range, deadline: numb
       if (c.reason === NO_PRICE) noPrice++
     } else cost += c.value
   }
-  // 단가를 아는 턴이 하나도 없으면 0 이 아니라 "단가 없음" 이다(REQ15). missing 은 단가 없는 턴 수다
+  // 단가를 아는 턴이 하나도 없으면 0 이 아니라 "단가 없음" 이다. missing 은 단가 없는 턴 수다
   const priced = turns.length - noPrice
   return { status: null, turns: turns.length, tokens, cost: turns.length && !priced ? missing(NO_PRICE) : { value: cost, missing_turns: noPrice } }
 }

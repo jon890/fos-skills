@@ -2,7 +2,7 @@
 
 **같은 계열의 새 세대가 아닌 새 모델은 같은 지시서를 지금 모델과 함께 맡겨 비교하고, 사용자가 승인한 뒤에만 모델 표를 바꾼다.**
 자동 시작이나 두 worker 를 묶어 관리하는 코드는 없다. 코디네이터가 지금의 `orch worker launch` 로 이 절차를 따른다(사용자 결정 2026-11-23).
-결정값의 원본은 스펙 [model-auto-routing](../../../docs/features/routing/model-auto-routing/spec.md) 의 「결정」 표다. 이 문서는 그 값을 쓰는 순서만 갖는다.
+결정값의 원본은 스펙 [model-measurement](../../../docs/features/routing/model-measurement/spec.md) 의 「결정」 표다. 이 문서는 그 값을 쓰는 순서만 갖는다.
 같은 계열의 새 세대는 비교하지 않는다. `launch-worker` 가 바로 새 세대로 띄운다([`agent-selection.md`](agent-selection.md) 「새 모델과 새 세대」).
 
 ## 비교 시작
@@ -50,7 +50,7 @@
 ## 머지와 건의 결과
 
 - 두 리뷰어가 같은 쪽을 골랐으면 그 PR 을 머지한다.
-- 숨긴 리뷰가 갈리면 평소 리뷰의 P1·P2 수가 적은 쪽을 머지한다. P1·P2 수도 같으면 준비까지 분이 짧은 쪽을 머지한다(스펙 DECISION34). 어느 때든 숨긴 리뷰는 무승부로 센다.
+- 숨긴 리뷰가 갈리면 평소 리뷰의 P1·P2 수가 적은 쪽을 머지한다. P1·P2 수도 같으면 준비까지 분이 짧은 쪽을 머지한다(스펙 DECISION24). 어느 때든 숨긴 리뷰는 무승부로 센다.
   머지 전이라 `routing-log.jsonl` 의 `minutes_to_ready` 는 아직 없다. 두 쪽마다 `<orch 루트>/state/launch-history.jsonl` 에서 그 브랜치를 처음 띄운 시각(`at`)과, Run 메일함에서 그 worker 가 처음 `준비됨 #<PR>` 을 보낸 시각을 읽어 차를 분으로 쓴다. `minutes_to_ready` 와 같은 기준이다.
 - 한쪽 worker 가 실패하면(PR 을 준비하지 못했거나 abandon) 다른 쪽을 머지하고, 실패한 쪽의 나쁜 건으로 센다.
 - 머지하지 않은 PR 은 `gh pr close` 로 닫고, 그 worker 에게 「비교에서 다른 쪽을 머지해 닫았다. worker_done 을 보내고 끝낸다」 를 보낸다. 터미널과 워크트리는 [`cleanup.md`](cleanup.md) 대로 정리한다.
@@ -69,7 +69,7 @@
 | 토큰 | `tokens` 를 [`agent-selection.md`](agent-selection.md) 「실측 기록」 의 집계와 같은 가격으로 바꾼 값 |
 | 숨긴 리뷰 | 두 리뷰어의 선택과 순서 파일로 푼 결과(지금, 후보, 갈림) |
 
-아래 세 정의의 원본은 스펙 DECISION33 이다.
+아래 세 정의의 원본은 스펙 DECISION24 이다.
 
 **나쁜 건**은 후보가 리뷰 P1·P2, 첫 CI 실패, 리뷰 뒤 고친 커밋, 막힘, 재시도 가운데 하나라도 지금 모델보다 많은 건이다. 실패한 쪽도 나쁜 건이다.
 

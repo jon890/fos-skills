@@ -150,31 +150,31 @@ test("모델 비교 기록 틀은 그대로 복사해도 한국어 검사에 실
 
 test("모델 비교 절차, 두 틀, evidence 비교 절은 서로 가리키고 결정값을 담는다", () => {
   const procedure = read("references", "model-compare.md")
-  for (const link of ["../templates/spec-compare-review.md", "../templates/model-compare-record.md", "docs/features/routing/model-auto-routing/spec.md"]) {
+  for (const link of ["../templates/spec-compare-review.md", "../templates/model-compare-record.md", "docs/features/routing/model-measurement/spec.md"]) {
     assert.ok(procedure.includes(link), `model-compare.md 가 ${link} 를 가리키지 않는다`)
   }
-  // 사용자 결정값(스펙 DECISION4~8, 17)이 절차에서 빠지면 비교가 다른 기준으로 돈다
+  // 사용자 결정값(스펙 DECISION21, 22, 24)이 절차에서 빠지면 비교가 다른 기준으로 돈다
   for (const word of ["5건", "1.5배", "2배", "3건 이상", "5건 중 1건 이하", "후보 밖: 비교", "무승부", "나쁜 건", "orch board approval add", "--lint-ack"]) {
     assert.ok(procedure.includes(word), `model-compare.md 에 「${word}」 가 없다`)
   }
   for (const name of ["spec-compare-review.md", "model-compare-record.md"]) {
     assert.ok(read("templates", name).includes("skills/orch/references/model-compare.md"), `${name} 가 절차 문서를 가리키지 않는다`)
   }
-  assert.ok(read("templates", "model-compare-record.md").includes("docs/features/routing/orch-routing/evidence.md"))
-  const evidence = section(readFileSync(join(ORCH, "..", "..", "docs", "features", "routing", "orch-routing", "evidence.md"), "utf8"), "## 같은 일 두 모델 비교").join("\n")
+  assert.ok(read("templates", "model-compare-record.md").includes("docs/features/routing/model-measurement/evidence.md"))
+  const evidence = section(readFileSync(join(ORCH, "..", "..", "docs", "features", "routing", "model-measurement", "evidence.md"), "utf8"), "## 같은 일 두 모델 비교").join("\n")
   for (const link of ["skills/orch/references/model-compare.md", "skills/orch/templates/model-compare-record.md"]) assert.ok(evidence.includes(link), link)
   assert.ok(read("references", "agent-selection.md").includes("(model-compare.md)"), "agent-selection.md 가 model-compare.md 를 가리키지 않는다")
 })
 
 test("모델 비교 절차는 두 worker 줄, 숨긴 리뷰, 머지, 판단 순서를 스펙 결정대로 적는다", () => {
   const procedure = read("references", "model-compare.md")
-  // 후보 줄은 스펙 REQ18 과 글자까지 같다. 지금 모델 줄도 후보 밖 이유를 적는다
+  // 두 줄의 문구는 절차 문서가 원본이다. 지금 모델 줄도 후보 밖 이유를 적는다
   const launch = section(procedure, "## 두 worker 띄우기").join("\n")
-  assert.ok(launch.includes("`후보 밖: 비교, <지금 모델> 대조(사용자 결정 2026-11-20)`"), "후보 줄이 스펙 REQ18 과 다르다")
+  assert.ok(launch.includes("`후보 밖: 비교, <지금 모델> 대조(사용자 결정 2026-11-20)`"), "후보 줄의 후보 밖 이유가 없다")
   assert.ok(launch.includes("`후보 밖: 비교 기준, <후보 모델> 대조(사용자 결정 2026-11-20)`"), "지금 모델 줄의 후보 밖 이유가 없다")
-  // 표가 옛 세대일 때 지금 모델 쪽 worker 가 MODEL-OUTDATED 로 막히지 않게 새 세대를 적는다(verification.md 결함 2)
+  // 표가 옛 세대일 때 지금 모델 쪽 worker 가 MODEL-OUTDATED 로 막히지 않게 새 세대를 적는다
   for (const word of ["MODEL-TABLE-STALE", "MODEL-OUTDATED", "새 세대를 적는다"]) assert.ok(launch.includes(word), `두 worker 띄우기에 「${word}」 가 없다`)
-  // 비교 id 와 숨긴 리뷰 틀에 모델 이름이 들어가지 않는다(결함 1). 순서 파일의 뜻을 적는다(결함 3)
+  // 비교 id 와 숨긴 리뷰 틀에 모델 이름이 들어가지 않는다. 순서 파일의 뜻을 적는다
   const start = section(procedure, "## 비교 시작").join("\n")
   assert.ok(start.includes("`compare-<행>-<시작 날짜>-<번호>`") && !start.includes("compare-<모델>"), "비교 id 에 모델 이름이 들어간다")
   const review = section(procedure, "## 숨긴 리뷰").join("\n")
@@ -185,16 +185,16 @@ test("모델 비교 절차는 두 worker 줄, 숨긴 리뷰, 머지, 판단 순�
     .filter((line) => !line.startsWith("<!--"))
     .join("\n")
   for (const leak of ["모델 이름", "후보 모델", "지금 모델", "원래 지시서 경로", "compare-keys"]) assert.ok(!template.includes(leak), `숨긴 리뷰 틀 본문에 「${leak}」 가 있다`)
-  // 머지: 갈리면 P1·P2, 같으면 준비까지 분(스펙 DECISION34)
+  // 머지: 갈리면 P1·P2, 같으면 준비까지 분(스펙 DECISION24)
   const merge = section(procedure, "## 머지와 건의 결과").join("\n")
   // 머지 전에는 routing-log 가 없어 준비까지 분을 띄우기 기록과 준비됨 status 에서 읽는다
   for (const word of ["launch-history.jsonl", "`준비됨 #<PR>`"]) assert.ok(merge.includes(word), `머지 절에 「${word}」 가 없다`)
-  // 판단은 문제 → 시간 → 비용 순서다(스펙 DECISION5). 정의의 원본은 DECISION33 이다
+  // 판단은 문제 → 시간 → 비용 순서다(스펙 DECISION21). 정의의 원본은 DECISION24 이다
   const judge = section(procedure, "## 5건 뒤 판단")
     .filter((line) => /^\d\. /.test(line))
     .map((line) => line.slice(3, 5))
   assert.deepEqual(judge, ["문제", "시간", "비용"])
-  assert.ok(section(procedure, "## 건마다 기록할 값").join("\n").includes("DECISION33"))
+  assert.ok(section(procedure, "## 건마다 기록할 값").join("\n").includes("DECISION24"))
 })
 
 test("공통 지시서는 worker 가 이유 없이 기준 브랜치를 합치지 않게 한다", () => {

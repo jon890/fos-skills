@@ -1,5 +1,5 @@
 // 모델 이름의 계열과 세대를 읽고, 설치된 Codex CLI 의 모델 목록에서 같은 계열의 새 세대를 찾는다.
-// 계약은 docs/features/routing/model-auto-routing/spec.md(REQ1~REQ5)와 design.md 다.
+// 계약은 docs/features/routing/worker-model-choice/spec.md(REQ5~REQ7)와 design.md 다.
 //
 // 이름 꼴:
 //     codex   `gpt-<세대>-<계열>`. 세대는 점으로 나눈 숫자다(`gpt-6.2-sol` 은 계열 sol, 세대 6.2). 꼴이 다르면(`codex-auto-review`) 계열이 없다
@@ -10,7 +10,7 @@
 //     한 프로세스 안에서는 실행 파일과 계정마다 한 번만 부른다. 목록에 보이는 모델은 visibility 가 `list` 인 것이다.
 //     Orca 가 새 Codex worker 에 쓸 홈을 CODEX_HOME 으로 준다(worker-account.ts). 조회에 실패하면 모델 목록도 읽지 않는다.
 //     ORCH_WORKER_CODEX_HOME 으로 테스트의 홈을 정할 수 있다(빈 값이면 부른 셸 그대로).
-//     현재 세대는 목록에 보이고 설명이 `Legacy` 나 `Previous generation` 으로 시작하지 않는 것이다(스펙 REQ1).
+//     현재 세대는 목록에 보이고 설명이 `Legacy` 나 `Previous generation` 으로 시작하지 않는 것이다(스펙 REQ5).
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { machineDir } from "../machine/machine.ts"
@@ -106,7 +106,7 @@ export type Choice = { kind: "upgrade" | "kept" | "fallback"; generation: Genera
 // 「계열의 지금 세대」 를 고르는 하나뿐인 기준이다. 띄울 때(codexGeneration), 직접 고른 옛 세대 판정(pinnedCheck), 낡은 표 행 알림(staleRows)이 함께 쓴다.
 //     upgrade   목록의 현재 세대(isCurrent) 가운데 같은 계열에서 그 effort 를 지원하는 가장 높은 세대가 적힌 모델보다 높다. 그 세대로 바꾼다
 //     kept      더 높은 현재 세대가 있지만 그 effort 를 지원하지 않고, 적힌 모델은 받을 수 있다. 바꾸지 않고 이유를 남긴다(to 는 from 과 같다)
-//     fallback  적힌 모델을 이 계정이 받지 못한다(목록에 없거나 effort 미지원). 받을 수 있는 같은 계열 최신으로 그 띄우기만 바꾼다(스펙 REQ4)
+//     fallback  적힌 모델을 이 계정이 받지 못한다(목록에 없거나 effort 미지원). 받을 수 있는 같은 계열 최신으로 그 띄우기만 바꾼다(스펙 REQ6)
 // 현재 세대가 아닌(Previous generation, Legacy) 더 높은 세대로는 올리지 않는다. 표와 띄우기가 같은 세대를 고르게 하려는 것이다
 export function chooseGeneration(slug: string, effort: string | null, models: CodexModel[]): Choice | null {
   const name = parseModel(slug)
@@ -125,12 +125,12 @@ export function chooseGeneration(slug: string, effort: string | null, models: Co
   return null
 }
 
-// 띄울 Codex 모델의 세대(스펙 REQ2, REQ4). to 가 from 과 같으면 바꾸지 않고 이유만 남긴다. 판정은 chooseGeneration 이다
+// 띄울 Codex 모델의 세대(스펙 REQ6). to 가 from 과 같으면 바꾸지 않고 이유만 남긴다. 판정은 chooseGeneration 이다
 export function codexGeneration(slug: string, effort: string | null, models: CodexModel[]): Generation | null {
   return chooseGeneration(slug, effort, models)?.generation ?? null
 }
 
-// Claude 는 모델 목록을 내는 명령이 없다. 계열 이름(`fable`)으로 넘기면 Claude Code 가 그 계열의 최신 모델로 띄운다(스펙 REQ5, 근거는 design.md)
+// Claude 는 모델 목록을 내는 명령이 없다. 계열 이름(`fable`)으로 넘기면 Claude Code 가 그 계열의 최신 모델로 띄운다(스펙 REQ6, 근거는 design.md)
 export function claudeGeneration(slug: string): Generation | null {
   const name = parseModel(slug)
   if (!name || name.provider !== "claude" || name.generation === null) return null
@@ -157,7 +157,7 @@ function occurrences(line: string): { slug: string; effort: string | null }[] {
   return [...cells[3].matchAll(/`([^`]+)`/g)].map((m, k) => ({ slug: m[1], effort: efforts[k] ?? efforts[0] ?? null })).filter((at) => at.slug.startsWith("gpt-"))
 }
 
-// 모델 표(「## 모델」 절)에서 옛 세대를 가리키는 행(스펙 REQ3). 띄울 때와 같은 기준(chooseGeneration)이 새 세대로 올리는 자리만 낸다.
+// 모델 표(「## 모델」 절)에서 옛 세대를 가리키는 행(스펙 REQ7). 띄울 때와 같은 기준(chooseGeneration)이 새 세대로 올리는 자리만 낸다.
 // 그 effort 를 지원하지 않는 새 세대(kept)와 목록에 없는 표의 모델(fallback)은 표를 바꿀 근거가 아니라 내지 않는다.
 // 표는 루프가 고치지 않는다. 코디네이터가 이 결과를 보고 PR 로 고친다
 export function staleRows(table: string, models: CodexModel[]): StaleRow[] {
@@ -239,7 +239,7 @@ export type PinCheck = { kind: "outdated"; message: string } | { kind: "kept"; g
 
 const higher = (a: CodexModel | null, slug: string) => !!a && compareGeneration(parseModel(a.slug)!.generation, parseModel(slug)!.generation) > 0
 
-// 지시서가 `후보 밖:` 으로 직접 고른 Codex 모델을 판정한다(스펙 REQ23, DECISION30).
+// 지시서가 `후보 밖:` 으로 직접 고른 Codex 모델을 판정한다(스펙 DECISION12).
 //     outdated  worker 계정 목록에 같은 계열의 그 effort 를 지원하는 새 세대가 있다. 목록을 읽지 못했어도 감지 기록(knownModels)이 그런 새 세대를 알면 같다
 //     kept      더 높은 세대를 알지만(목록이나 감지 기록) 그 계정이 받지 못하거나 그 effort 를 지원하지 않는다. 옛 세대를 그대로 띄우고 이유를 남긴다
 //     none      더 높은 세대를 모른다. 목록을 읽지 못했으면 warning 에 이유가 있다

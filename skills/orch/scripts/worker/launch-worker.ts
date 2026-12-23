@@ -97,7 +97,7 @@
 //        저장소 설정 worker.require_frontmatter 를 켠 뒤 처음 띄우는 줄 형식 지시서(spec-lint 의 「전환」 막을 발견)도 --lint-ack 으로 넘기지 못하고 5 다
 //        「원격」 발견도 --lint-ack 으로 넘기지 못하고 5 로 멈춘다.
 //        spec-lint 에 앞서 스냅샷에서 그 행의 공동 1등을 읽어 검사에 넘긴다. 원격 띄우기는 추천 안내를 생략한다.
-//        표시 순서의 첫 공동 1등과 worker.reason 을 띄우기 이력의 recommended, reason 에 남긴다(smart-routing REQ20).
+//        표시 순서의 첫 공동 1등과 worker.reason 을 띄우기 이력의 recommended, reason 에 남긴다(model-measurement 스펙 REQ5).
 //        spec-lint 는 같은 프로세스에서 모듈로 부르고(spec/spec-lint.ts 의 lintSpecs) 발견 목록의 종류로 거부를 정한다. 출력 글을 다시 읽지 않는다.
 //        테스트는 main 의 네 번째 인자로 검사 함수를 바꿔 넣는다
 //     1-1-1. 저장소(주 checkout)가 Orca 에 등록됐는지 `orca repo show` 로 본다(lib/orca.ts 의 repoRegistered). repo_not_found 면 번호 예약과
@@ -837,7 +837,7 @@ function lintGate(
   return { stop: null, acked: a.lintAck, deferFinish: false }
 }
 
-// 지시서의 worker.reason. 줄 형식 옛 지시서는 이유를 읽지 않고 null 이다(smart-routing 설계 「다른 기능의 규칙 변경」)
+// 지시서의 worker.reason. 줄 형식 옛 지시서는 이유를 읽지 않고 null 이다(model-measurement 설계 「기록 항목」)
 function workerReason(text: string): string | null {
   const spec = readSpecFrontmatter(text)
   return spec.format === "frontmatter" ? (spec.meta.worker.reason ?? null) : null
@@ -900,7 +900,7 @@ export type Decided = {
   limitOverride: CandidateOverride | null
   generation: Generation | null
   accountsChanged: () => boolean
-  // 판정에서 읽은 한도(한도 주기 기록이 받는다)와 제공자의 선택 계정 id(smart-routing 설계 「계정 기록」)
+  // 판정에서 읽은 한도(한도 주기 기록이 받는다)와 제공자의 선택 계정 id(model-measurement 설계 「계정 기록」)
   limitReadings: () => LimitReading[]
   accountOf: (agent: string | null) => string | null
 }
@@ -1004,7 +1004,7 @@ export function decideSettings(
     initial = { ...requested, generation: null }
   } else initial = prepare(requested)
 
-  // 한도 대체 후보(worker-model-choice 스펙 REQ9). 행 후보는 모델 표의 순서와 그 칸의 effort 를 쓴다.
+  // 한도 대체 후보(usage-limit 스펙 REQ2). 행 후보는 모델 표의 순서와 그 칸의 effort 를 쓴다.
   // 후보를 낼 때마다 그 후보의 대응도 줄에 세워, 앞 후보가 모두 소진이면 다음 제공자까지 이어서 본다. 같은 조합은 한 번만 낸다
   function* alternatives(): Generator<Prepared> {
     let table: string
@@ -1052,7 +1052,7 @@ export function decideSettings(
   }
   let hookReason: string | null = null
   if (hooksPending(initial)) {
-    // Grok 은 한도 대체에서만 후보다(worker-model-choice 설계). hook 대기로는 Grok 으로 바꾸지 않고, 한도 판정의 다음 후보로만 남긴다
+    // Grok 은 한도 대체에서만 후보다(usage-limit 설계 「선택과 기록」). hook 대기로는 Grok 으로 바꾸지 않고, 한도 판정의 다음 후보로만 남긴다
     const all = [...rest()]
     const others = all.filter((c) => c.agent !== "grok")
     const home = codexHome("codex")?.home ?? "~/.codex"
@@ -1109,7 +1109,7 @@ export function decideSettings(
   }
   const { chosen, reason } = choice
   const { agent, model, effort, generation } = chosen
-  // 결제나 잠금 경로의 일도 한도 때문에 멈추지 않고 Grok 으로 대체한다(스펙 DECISION21). 대체 사실은 이 경고와 candidateOverride 기록으로 보인다
+  // 결제나 잠금 경로의 일도 한도 때문에 멈추지 않고 Grok 으로 대체한다(usage-limit 스펙 DECISION11). 대체 사실은 이 경고와 candidateOverride 기록으로 보인다
   const risky = reason && agent === "grok" && requested.agent !== "grok" ? riskyWord(text) : null
   if (risky) {
     warnings.push(`한도 때문에 Grok 으로 대체했다. 지시서 ${risky.no}번 줄에 결제나 잠금 낱말(${risky.word})이 있다. 다른 제공자의 리뷰로 결과를 확인한다`)
@@ -2446,7 +2446,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     } catch (e) {
       err(`launch-worker: 띄운 worker 를 기록하지 못했다. cleanup-sweep 이 이 터미널을 코디네이터의 것으로 알아보지 못한다: ${(e as Error).message}`)
     }
-    // 지시서의 worker.reason 과 띄울 때의 1등(smart-routing REQ20)을 이력에 같이 남긴다.
+    // 지시서의 worker.reason 과 띄울 때의 1등(model-measurement 스펙 REQ5)을 이력에 같이 남긴다.
     const historyRow = {
       ...launch,
       at: new Date().toISOString(),

@@ -1016,7 +1016,7 @@ describe("지시서 검사", () => {
     }
   })
 
-  test("REQ5: Grok 을 고른 지시서 본문에 결제나 잠금 낱말이 있으면 첫 줄에 Grok 경고 한 줄을 내고 막지는 않는다", () => {
+  test("REQ2: Grok 을 고른 지시서 본문에 결제나 잠금 낱말이 있으면 첫 줄에 Grok 경고 한 줄을 내고 막지는 않는다", () => {
     const spec = (agent: string, body: string) =>
       [
         "# 작은 수정",

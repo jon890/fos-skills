@@ -96,7 +96,7 @@ type Command = {
 | `worker send`, `worker adopt` | run(adopt 는 `--apply` 일 때만), repo(adopt) | worker send 의 run 은 run-current 에서만 채운다 |
 | `worker continue` | repo | run 은 채우지 않는다. 띄우기 기록의 Run 을 쓴다. 지금 Run 으로 채우면 다른 Run 의 worker 에 후속 Task 를 잘못 붙인다 |
 | `worker relaunch` | run, repo | run 은 required 이고 run-current 에서만 채운다. 옛 dispatch 의 Run 과 같은지 스크립트가 보고 다르면 거부한다 |
-| `worker resume` | repo | run 은 채우지 않는다. 옛 dispatch 의 runId 를 쓰며, 지금 Run 으로 채우면 다른 Run 의 worker 를 잘못 잇는다(docs/features/routing/limit-resume/design.md DECISION9) |
+| `worker resume` | repo | run 은 채우지 않는다. 옛 dispatch 의 runId 를 쓰며, 지금 Run 으로 채우면 다른 Run 의 worker 를 잘못 잇는다(docs/features/routing/usage-limit/design.md DECISION3) |
 | `queue merge`, `queue conflicts`, `queue ready`, `queue finish` | repo, run(ready 빼고) | queue merge 는 `explicit` 의 `--finish-arg`, `--sweep-arg` 안의 `--run` 도 명시로 본다 |
 | `queue run`, `queue gate`, `queue overlap`, `queue reserve`, `worker worktree`, `doctor gh-usage` | repo | |
 | `cleanup sweep` | repo, run, specs-dir | `--repo` 를 하나라도 주면 repo 를 채우지 않는다 |

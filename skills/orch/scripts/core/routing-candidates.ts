@@ -1,4 +1,4 @@
-// 입력 크기별 후보 실측. 계약은 docs/features/routing/fair-model-compare/design.md 의 「공통 실측과 순위 결과」다.
+// 입력 크기별 후보 실측. 계약은 docs/features/routing/model-measurement/design.md 의 「공통 실측과 순위 결과」다.
 import { canonicalEffort, canonicalModel, mixedModels, sameCandidate, usedModel } from "./model-names.ts"
 import { dispatchCost, NO_TOKENS, recordCost, type ModelTokens, type Prices, type Tokens } from "./task-cost.ts"
 
@@ -75,7 +75,7 @@ export function median(list: number[]): number | null {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
 }
 
-// 첫 리뷰 척도의 위 두 등급(DECISION30). 척도를 모르면 null
+// 첫 리뷰 척도의 위 두 등급. 척도를 모르면 null
 export function severeOf(counts: Record<string, number> | null | undefined): number | null {
   if (!counts) return null
   if (Object.hasOwn(counts, "P5")) return (counts.P1 ?? 0) + (counts.P2 ?? 0)

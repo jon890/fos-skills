@@ -1,4 +1,4 @@
-// 공통 크기 비중을 적용한 모델 순위. 계약은 docs/features/routing/fair-model-compare/design.md 의 「공통 실측과 순위 결과」다.
+// 공통 크기 비중을 적용한 모델 순위. 계약은 docs/features/routing/model-measurement/design.md 의 「공통 실측과 순위 결과」다.
 import { SIZE_BUCKETS, type CohortCandidate, type RoutingCohorts, type SizeBucket, type Worker } from "./routing-candidates.ts"
 
 export const MIN_PRS = 5

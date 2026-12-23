@@ -1,4 +1,4 @@
-<!-- 모델 비교 기록 틀이다. docs/features/routing/orch-routing/evidence.md 의 「같은 일 두 모델 비교」 절 아래에 비교마다 복사한다. -->
+<!-- 모델 비교 기록 틀이다. docs/features/routing/model-measurement/evidence.md 의 「같은 일 두 모델 비교」 절 아래에 비교마다 복사한다. -->
 <!-- 칸의 출처와 판단 규칙은 skills/orch/references/model-compare.md 가 소유한다. 이 주석은 복사하지 않는다. -->
 
 ### {{시작 날짜}} {{후보 모델}} 대 {{지금 모델}}, 행 {{행}}

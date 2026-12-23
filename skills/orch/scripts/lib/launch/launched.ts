@@ -41,7 +41,7 @@ export type CandidateOverride = {
   effortLimit?: string | null
   from?: { agent: string | null; model: string | null; effort: string | null; outsideReason?: string }
 }
-// 옛 교대(model-alternation)가 남긴 기록. 새 띄우기는 쓰지 않고, 앞서 띄운 worker 의 이어하기와 재시도가 처음 선택을 찾을 때만 읽는다
+// 옛 교대가 남긴 기록. 새 띄우기는 쓰지 않고, 앞서 띄운 worker 의 이어하기와 재시도가 처음 선택을 찾을 때만 읽는다
 export type Alternation = { grade: string; agent: "claude" | "codex"; reason: string; from: NonNullable<CandidateOverride["from"]> }
 // generation 은 띄울 때 바꾼 모델 세대(lib/accounts/model-generation.ts), modelId 는 Claude 를 계열 이름으로 띄웠을 때 세션 기록에서 읽은 실제 모델 ID 다
 export type Effective = {
@@ -84,7 +84,7 @@ export type Launch = {
   effort?: string | null
   effective?: Effective | null
   experiment?: string | null
-  // 띄울 때 고른 계정 id(smart-routing 설계 「계정 기록」). 시스템 기본은 system-default, null 은 모름. 옛 기록에 없다
+  // 띄울 때 고른 계정 id(model-measurement 설계 「계정 기록」). 시스템 기본은 system-default, null 은 모름. 옛 기록에 없다
   account?: string | null
 }
 
