@@ -184,7 +184,7 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 
 - `head` 는 표의 조건이 아니다. HEAD 가 붙은 값이 snapshot 에 들어올 때마다 core 가 먼저 보고, 다르면 조건을 더 보지 않는다. 문구는 `검사 중 HEAD 가 바뀌었다 checked=<8자리> now=<8자리>` 이고 `wait` 는 `HEAD 가 바뀌었다` 다.
 - 리뷰 설정이 없으면 9번은 보지 않는다. 8번은 그때만 걸린다.
-- `local-work` 는 워크트리 HEAD 가 PR HEAD 의 조상이거나 같고 추적 파일이 깨끗하면 걸리지 않는다. 큐가 base 를 합쳐 PR HEAD 만 앞선 경우와 추적하지 않는 파일만 있는 경우가 여기 든다. 두 HEAD 가 갈라졌으면 막는다.
+- `local-work` 는 워크트리 HEAD 가 PR HEAD 의 조상이거나 같고 추적 파일이 깨끗하면 걸리지 않는다. 큐가 base 를 합쳐 PR HEAD 만 앞선 경우와 추적하지 않는 파일만 있는 경우가 여기 든다. 두 HEAD 가 갈라졌으면 막는다. PR 브랜치를 rebase 중인 워크트리는 git 목록에 브랜치 이름이 없어 rebase 기록으로 찾고, rebase 전 브랜치 끝의 커밋도 함께 본다.
 - `local-work` 를 넘기는 것은 코디네이터의 `--allow-local PR번호:상태:이유` 뿐이다. 상태 값은 워크트리 HEAD 와 변경 내용으로 만들어, 그 뒤 커밋이나 수정이 생기면 다시 막힌다. 루프의 물음(`auto`)에는 이 값을 쓰지 않고, 루프와 worker 가 주면 명령이 거절한다. 넘긴 이유는 `LOCAL-WORK-ACK` 줄로 그 PR 의 큐 로그에 남긴다.
 - `review-config` 는 스레드 조회 앞에서 리뷰 설정을 확인한다(DECISION11).
 - 체크의 조회 실패는 `wait` 를 따로 둔다. 필수 체크 규칙을 읽지 못했으면 `CI 규칙을 읽지 못했다`, 그 틱의 CI 감시가 값을 주지 않았으면 `CI 없음` 이다. 지금 문구와 같다.

@@ -2,7 +2,7 @@
 //
 // 변경으로 보는 것: PR HEAD 에 없는 로컬 커밋(서로 갈라진 경우 포함), 추적하는 파일의 커밋하지 않은 변경.
 // 변경이 아닌 것: 워크트리가 없거나 폴더가 사라짐, PR HEAD 가 로컬보다 앞서기만 함(큐가 base 를 합친 뒤), 추적하지 않는 파일.
-// rebase 중처럼 HEAD 가 브랜치에서 떨어진 워크트리는 git 이 브랜치 이름을 내지 않아 찾지 못한다.
+// 그 브랜치를 rebase 중인 워크트리는 지금 HEAD 와 rebase 전 브랜치 끝의 커밋을 모두 본다.
 // GitHub API 는 부르지 않는다. PR HEAD 커밋이 로컬에 없을 때만 git fetch 로 받는다.
 
 import { createHash } from "node:crypto"
@@ -56,21 +56,29 @@ export function readLocalWork(repo: string, branch: string, head: string, fetch:
   // worker 가 쓰는 색인을 잠그지 않는다
   const status = git(tree.path, ["status", "--porcelain", "-z"], { env: { GIT_OPTIONAL_LOCKS: "0" } })
   if (status.code !== 0) return failed(`로컬 워크트리의 변경을 읽지 못했다(${tree.path})`, status)
+  const tips = [tree.head]
+  if (tree.rebasing) {
+    const tip = git(repo, ["rev-parse", "--verify", `refs/heads/${branch}`])
+    if (tip.code !== 0) return failed("rebase 중인 브랜치의 커밋을 읽지 못했다", tip)
+    tips.push(tip.stdout.trim())
+  }
   let ahead = 0
-  if (tree.head !== head) {
-    const count = () => git(repo, ["rev-list", "--count", `${head}..${tree.head}`])
+  for (const tip of tips) {
+    if (tip === head) continue
+    const count = () => git(repo, ["rev-list", "--count", `${head}..${tip}`])
     let counted = count()
     if (counted.code !== 0) {
       const got = fetch()
       if (got.code !== 0) return failed("로컬 커밋과 비교할 PR HEAD 를 받지 못했다", got)
       counted = count()
     }
-    ahead = Number(counted.stdout.trim() || Number.NaN)
-    if (counted.code !== 0 || !Number.isInteger(ahead)) return failed("로컬 커밋을 PR HEAD 와 비교하지 못했다", counted)
+    const commits = Number(counted.stdout.trim() || Number.NaN)
+    if (counted.code !== 0 || !Number.isInteger(commits)) return failed("로컬 커밋을 PR HEAD 와 비교하지 못했다", counted)
+    ahead = Math.max(ahead, commits)
   }
   const changes = trackedChanges(status.stdout)
   if (ahead === 0 && changes.length === 0) return { ok: true, value: null }
-  const hash = createHash("sha256").update(tree.head)
+  const hash = createHash("sha256").update(tips.join("\0"))
   try {
     for (const { row, file } of changes)
       hash.update(`\0${row}\0`).update(

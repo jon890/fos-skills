@@ -1,6 +1,6 @@
 // PR 브랜치를 연 로컬 워크트리의 변경 읽기. git 은 메모리 모델이 답하고 실제 저장소는 건드리지 않는다
 import assert from "node:assert/strict"
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -97,6 +97,25 @@ test("상태 값은 같은 변경에서 그대로이고 커밋하거나 파일�
   assert.notEqual(second, first)
   c.commit(c.tree, "a.txt", "둘\n")
   assert.notEqual(c.work(c.head)?.state, second)
+})
+
+test("worker 가 PR 브랜치를 rebase 하는 중이면 브랜치에서 떨어진 워크트리도 찾아, rebase 전의 push 하지 않은 커밋을 변경으로 읽는다", (t) => {
+  const c = world(t)
+  c.commit(c.tree, "b.txt", "b\n")
+  must(c.git, ["checkout", "-q", "--detach", c.head], c.tree)
+  assert.equal(c.work(c.head), null, "rebase 와 상관없이 떨어진 워크트리는 그 브랜치의 것으로 보지 않는다")
+  const dotGit = join(c.tree, ".git")
+  const gitDir =
+    existsSync(dotGit) && statSync(dotGit).isFile()
+      ? readFileSync(dotGit, "utf8")
+          .replace(/^gitdir: /, "")
+          .trim()
+      : dotGit
+  mkdirSync(join(gitDir, "rebase-merge"), { recursive: true })
+  writeFileSync(join(gitDir, "rebase-merge/head-name"), "refs/heads/other\n")
+  assert.equal(c.work(c.head), null, "다른 브랜치의 rebase 다")
+  writeFileSync(join(gitDir, "rebase-merge/head-name"), "refs/heads/feat\n")
+  assert.deepEqual([c.work(c.head)?.ahead, c.work(c.head)?.path], [1, c.tree])
 })
 
 test("워크트리 목록, 변경, 커밋 비교 가운데 하나라도 읽지 못하면 변경이 없는 것으로 보지 않는다", (t) => {
