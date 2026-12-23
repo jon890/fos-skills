@@ -2201,6 +2201,19 @@ test("합친 요청 항목에 기다리던 단계만 남았으면 답이 끝날 
   assert.deepEqual(stepsLeft(item), [true])
 })
 
+for (const [name, rest, status] of [
+  ["정할 것이 남은(decide)", { status: "decide", progress: "A안과 B안" }, "decide"],
+  ["남은 일 줄이 있는", { details: [waiting, { text: "남은 일: PR #9", done: false }] }, "doing"],
+  ["번호 없는 다음 할 일이 끝나지 않은", { next: [{ text: "사용자가 확인한다", done: false }] }, "doing"],
+  ["반영하지 않은 PR 이 있는", { pr: 12 }, "doing"],
+] as [string, Json, string][]) {
+  test(`${name} 합친 요청 항목은 답이 끝나면 대기 단계만 끝나고 닫히지 않는다`, async () => {
+    const item = await answerAbsorbed({ details: [waiting], ...rest })
+    assert.equal(item.status, status)
+    assert.deepEqual(stepsLeft(item), [true])
+  })
+}
+
 // 보낸 저장소의 보드를 실제 정리 명령으로 정리한다. 열린 PR 은 없다
 async function tidySender(): Promise<string> {
   const done = await call(() => withGitHub(new MemoryGitHub(), () => tidyMain(["--repo", sender, "--run", "rA"])), sender)

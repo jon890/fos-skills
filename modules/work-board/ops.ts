@@ -385,6 +385,12 @@ export function stepsOf(item: Item): { steps: Step[]; outside: { mark: number; l
   return { steps, outside }
 }
 
+// 번호 단계로 세지 않는 next 줄 가운데 끝나지 않은 것이 있는가. 단계만 세면 빠지는 할 일이다
+export function hasOpenNext(item: Record<string, unknown>): boolean {
+  const [source] = stepSource(item)
+  return normalizeLines(item.next || []).some((line) => !line.done && line.text.trim() !== "" && (source !== "next" || parseStep(line) === null))
+}
+
 export function itemFingerprint(item: Item): string {
   return createHash("sha256").update(JSON.stringify(item)).digest("hex")
 }

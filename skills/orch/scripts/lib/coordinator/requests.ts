@@ -16,7 +16,7 @@ import type { LockOptions } from "../../../../../modules/file-lock.ts"
 import { lineBody, lineProblem, MAX_BODY } from "../../../../../extensions/work-board/hooks/line-rules.js"
 import { requestDisplayName } from "../../../../../extensions/work-board/hooks/request-tag.js"
 import { itemObject, readBoard, stepsOf, type PurePlan } from "../../../../../modules/work-board/store.ts"
-import { absorbedIds, detailLines, detailText, prNumbers, type BoardDetail } from "../../core/board.ts"
+import { absorbedIds, detailLines, detailText, NOTE, prNumbers, reflectedPrs, type BoardDetail } from "../../core/board.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { boardIds, canFinishScope, isClosed, nextRequestState, replyKind, replyTarget, REQUEST_STATES } from "../../core/main-coordinator.ts"
 import type { RequestAction, RequestState } from "../../core/main-coordinator.ts"
@@ -24,7 +24,7 @@ import { orchWord } from "../commands.ts"
 import { boardItemObject, defaultMilestones, untouchedDefaultSteps } from "../board/board.ts"
 import { boardPath, writeBoard } from "../board/board-file.ts"
 import { waitsForItem } from "../board/board-ops.ts"
-import type { BoardOp, Fields } from "../../../../../modules/work-board/ops.ts"
+import { hasOpenNext, type BoardOp, type Fields } from "../../../../../modules/work-board/ops.ts"
 import { realPath } from "../fs.ts"
 import { loadFollowups } from "../advance/followups.ts"
 import { findReachableMain, runReachable } from "./main-coordinator.ts"
@@ -440,15 +440,23 @@ export function unstartedSeed(repo: string, item: ReturnType<typeof readBoard>["
   return { rest: (Array.isArray(raw.details) ? (raw.details as BoardDetail[]) : []).filter((line) => !seed.details.includes(detailText(line))) }
 }
 
-// 답이 끝난 합친 요청 항목(absorbed 칸)의 쓰기. 이 요청을 기다리던 [wait] 단계를 끝내고, 옮겨 온 단계나 작업 중인 worker 가 남았으면 doing 으로 둔다
+// 답이 끝난 합친 요청 항목(absorbed 칸)의 쓰기. 이 요청을 기다리던 [wait] 단계만 끝낸다.
+// 정할 것이 남은 항목(decide)의 상태는 두고, 다른 할 일이나 반영하지 않은 PR, 작업 중인 worker 가 남았으면 doing, 아무것도 없으면 done 이다
 function answeredPlan(id: string): PurePlan {
   return (board) => {
     const item = board.items.find((row) => row.id === id)
     if (!item || item.status === "done") return []
     const open = stepsOf(item).steps.filter((step) => !step.done)
     const waits = open.filter((step) => waitsForItem(step.text, id))
-    const busy = open.length > waits.length || boardWorkerRows(item).some((row) => row.status === "working")
-    return [...waits.map((step): BoardOp => ({ kind: "step", id, number: step.number, exact: true })), { kind: "set", id, status: busy ? "doing" : "done" }]
+    const reflected = reflectedPrs(item)
+    const left =
+      open.length > waits.length ||
+      hasOpenNext(item) ||
+      stepsOf(item).outside.some(({ line }) => line.text.startsWith(NOTE)) ||
+      [...prNumbers(item.pr)].some((pr) => !reflected.has(pr)) ||
+      boardWorkerRows(item).some((row) => row.status === "working")
+    const ops = waits.map((step): BoardOp => ({ kind: "step", id, number: step.number, exact: true }))
+    return item.status === "decide" ? ops : [...ops, { kind: "set", id, status: left ? "doing" : "done" }]
   }
 }
 
