@@ -51,6 +51,7 @@
 | [ADR-048](048-board-approval-decline-consumption.md) | board | 게시 거절의 마무리는 코디네이터가 현재 승인 기록을 확인한 뒤 반영한다 | accepted | - |
 | [ADR-049](049-knowledge-bundle-identity.md) | knowledge | 지식 전송 상태를 묶음별로 저장한다 | accepted | - |
 | [ADR-050](050-adaptive-routing-snapshot.md) | routing | 배정 결과는 머신 스냅샷에 둔다 | accepted | - |
+| [ADR-051](051-verification-record-source.md) | merge | 독립 검증 기록의 원본은 orch 상태 파일의 사건 목록이다 | accepted | - |
 
 ## 대체됨
 
