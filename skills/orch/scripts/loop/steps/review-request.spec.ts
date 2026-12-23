@@ -6,6 +6,7 @@ import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { autoMergeConfig } from "../../core/auto-merge.ts"
 import type { Config } from "../../core/config.ts"
+import { GhRateLimit, withGhRateLimitErrors, withGhRetryableErrors } from "../../lib/github/gh.ts"
 import { pathOf } from "../../lib/paths.ts"
 import { botReviewRequested, type BotReviewData } from "../../lib/review/review-bot.ts"
 import { requestBotReview } from "../../lib/review/review-request.ts"
@@ -115,6 +116,14 @@ test("루프가 요청한 리뷰 실행이 실패하면 머지 전 검사와 루
   assert.equal(tick(360_000).errors?.["review-request"], null)
   assert.equal(gateRequest().kind, "already")
   assert.equal(posts().length, 2)
+})
+
+test("요청 댓글이 GitHub API 한도로 거절되면 머지 전 검사는 지금처럼 실패로 적고, 머지 큐에는 한도를 그대로 알린다", (t) => {
+  const { github, snapshot, gateRequest } = setup(t)
+  snapshot()
+  github.failPosts({ kind: "rateLimit" })
+  assert.equal(withGhRetryableErrors(gateRequest).kind, "failed")
+  assert.throws(() => withGhRateLimitErrors(gateRequest), GhRateLimit)
 })
 
 test("재요청 뒤 요약 댓글이 다시 실행 실패로 갱신되면 이유를 한 줄로 알린다", (t) => {

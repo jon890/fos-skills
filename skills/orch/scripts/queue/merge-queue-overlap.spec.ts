@@ -620,6 +620,21 @@ describe("merge_queue 계약 머리 자동 합치기", () => {
     assert.equal(c.worktreeCount(), 1)
   })
 
+  test("합쳐 push 한 직후 조회가 GitHub API 한도로 거절되면 기다린 뒤 큐가 push 한 HEAD 로 알아보고 이어서 머지한다", async (t) => {
+    const c = setup(t)
+    c.branches({ "contracts/a.yaml": "version: 2-feat\n" }, { "contracts/a.yaml": "version: 2-main\n" })
+    contracts(c)
+    patchPr(c, { update_fails: "merge conflict", statusCheckRollup: [CI] }, 1)
+    // 첫 headRefOid 조회는 차례를 시작할 때의 것이다
+    c.writeState({ ...c.state(), limits: [{ at: "pulls.view headRefOid", skip: 1, reset_at: Date.now() + 60_000 }] })
+    const r = await run(c)
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, "API-RESUME 1")
+    assert.equal(count(r.stdout, "CONTRACT-MERGED"), 1, r.stdout)
+    const head = (c.state()["1"] as Json).headRefOid as string
+    has(c.log(), `pulls.merge 1 {"method":"merge","matchHead":"${head}"}`)
+  })
+
   test("합치기 명령이 도는 사이 worker 가 고치기 시작하면 push 도 update-branch 도 하지 않고 보류한다", async (t) => {
     const c = setup(t)
     c.branches({ "contracts/a.yaml": "version: 2-feat\n" }, { "contracts/a.yaml": "version: 2-main\n" })
@@ -705,6 +720,25 @@ describe("merge_queue 검사 중 들어온 기준 브랜치 합치기", () => {
     lacks(r.stdout, "검사 중 HEAD 가 바뀌었다")
     has(c.log(), `pulls.merge 1 {"method":"merge","matchHead":"${merged}"}`)
   })
+
+  for (const [who, committer, merges] of [
+    ["GitHub 가 기준 브랜치만 합치면 새 HEAD 로 다시 판정해 머지한다", "noreply@github.com", true],
+    ["worker 가 기준 브랜치를 합쳐 push 하면 빼고 머지하지 않는다", "t@x", false],
+  ] as const) {
+    test(`GitHub API 한도를 기다리는 동안 ${who}`, async (t) => {
+      const c = setup(t)
+      c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+      const next = baseMerge(c, committer)
+      c.git(["push", "-q", "origin", `${next}:refs/heads/feat`])
+      c.writeState({ ...c.state(), limits: [{ at: "checks.rollup", reset_at: Date.now() + 60_000, pr: { headRefOid: next } }] })
+      const r = await c.runQueue([])
+      assert.equal(r.code, merges ? 0 : 1, both(r))
+      has(r.stdout, "API-RESUME 1")
+      if (merges) has(c.log(), `pulls.merge 1 {"method":"merge","matchHead":"${next}"}`)
+      else has(r.stdout, "기다리는 동안 HEAD 가 바뀌었다")
+      assert.equal(c.merged(), merges)
+    })
+  }
 
   test("worker 가 기준 브랜치를 로컬에서 합쳐 push 하면 지금처럼 검사 중 HEAD 변경으로 떨어뜨린다", async (t) => {
     const c = setup(t)

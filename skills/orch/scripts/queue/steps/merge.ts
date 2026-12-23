@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { ConfigError } from "../../lib/config.ts"
 import { fire } from "../../lib/coordinator/events.ts"
 import { clearHookUpdateLimit } from "../../lib/queue/hook-update-limit.ts"
-import { apiTarget, isOwnPr, ownAuthors } from "../../lib/github/gh.ts"
+import { apiTarget, GhRateLimit, isOwnPr, ownAuthors, withGhRateLimitErrors } from "../../lib/github/gh.ts"
 import { github } from "../../lib/github/port.ts"
 import { reviewCapAckLine } from "../../lib/review/review-bot.ts"
 import { clearVerificationHold } from "../../lib/verification/holds.ts"
@@ -21,12 +21,14 @@ import { NO_LIMIT_MS, RunDeadline, runInherit, stopping, withRunDeadline } from 
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { queueChecks, sortedCheckNames } from "./checks.ts"
 import { askReadiness, baseChanged, gateReasons, holdWith, loadPr, refuseMergeHold } from "./gate.ts"
-import type { GateReason, GhPr, StepContext } from "./model.ts"
+import { LimitStop, LimitWaits } from "./limit.ts"
+import type { GateReason, GhPr, Pr, StepContext } from "./model.ts"
 import { CheckStop, HeadChanged, NotReady, REJUDGE_LIMIT } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
 import { docsOnly, overlapFiles, overlapsDeferred } from "./overlap.ts"
 import { eventContext, field, gatePr, githubBaseMerge, prEnv, prInput, turn } from "./pr.ts"
+import type { GatePr } from "./pr.ts"
 import { DEFAULT_MAX_WAIT, waitReview } from "./review.ts"
 import { chomp, failed, git, log, nap, out, refuseWhenStopping, stop } from "./runtime.ts"
 import { bringUpToDate, mergeForHook, remoteBase } from "./update.ts"
@@ -40,60 +42,10 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   // 콜론 뒤가 비면 일회성 명령은 돌리지 않는다. 콜론이 없으면 null 이다
   const prCommand = colon >= 0 ? item.slice(colon + 1) : null
   state.retryHeld.delete(n)
-  if ((await startPr(stepContext, state, n)) === "merged") return
-  state.gateWait.review = 0
-  let declined: string[]
-  let kind: "docs" | "code"
-  let output: MergeOutput | null = null
-  // 마지막 판정과 머지 호출 사이에 기준 브랜치나 검증 기록이 바뀌면 다시 판정한다
-  for (let judged = 1; ; judged++) {
-    if (state.mode === "quick") {
-      const clash = overlapsDeferred(stepContext, state)
-      if (clash) throw new NotReady(clash)
-    }
-    declined = await readyToMerge(stepContext, state, prCommand)
-
-    // 머지 뒤에는 merge-base 가 바뀌어 문서 PR 인지 다시 판정할 수 없다. 머지 전에 정한다
-    kind = o.docsGlob && docsOnly(stepContext, state) ? "docs" : "code"
-    refuseWhenStopping(n)
-    if (state.queueLock && !ownsQueueLock(state.queueLock, state.queueLockToken)) stop(`${n} 머지 큐 잠금을 잃었다`)
-    if (await baseChanged(stepContext, state)) {
-      if (judged >= REJUDGE_LIMIT) stop(`${n} 판정하는 동안 기준 브랜치가 ${REJUDGE_LIMIT}번 바뀌었다`)
-      log(`${n} 판정한 뒤 PR 의 기준 브랜치가 바뀌었다. 처음부터 다시 판정한다`)
-      // 필수 체크와 겹침, before-merge 의 입력이 모두 기준 브랜치에 달려 있어 PR 을 다시 읽는다
-      state.ruleChecks = null
-      if ((await startPr(stepContext, state, n)) === "merged") return
-      continue
-    }
-    const events = await refuseMergeHold(stepContext, state)
-    turn(stepContext, state, TURN_PHASES.merge)
-    output = mergeLocked(state, events)
-    if (output) break
-    if (judged >= REJUDGE_LIMIT) holdWith(state, [verificationReason(n, `판정하는 동안 독립 검증 기록이 ${REJUDGE_LIMIT}번 바뀌었다`)])
-    // 같은 HEAD 라 before-merge 는 다시 내지 않는다
-    log(`${n} 판정한 뒤 독립 검증 기록이 바뀌었다. 다시 판정한다`)
-  }
+  const done = await judgeThroughLimits(stepContext, state, n, prCommand)
+  if (!done) return
+  const { kind, declined } = done
   const p = state.p
-  // 옛 명령은 stderr 를 stdout 에 합쳐 마지막 줄만 찍었다
-  const last =
-    chomp(output.stdout + output.stderr)
-      .split("\n")
-      .pop() ?? ""
-  // 짧은 출력은 gh 의 줄을 따로 내지 않는다. 머지하지 못하면 아래 STOP 의 이유로 붙인다(설계 DECISION21)
-  if (last && !short()) out(last)
-  let merged = false
-  for (let i = 0; i < 3; i++) {
-    await nap(stepContext, 5)
-    if ((await field(stepContext, state, n, "state", ".state")) === "MERGED") {
-      merged = true
-      break
-    }
-  }
-  if (!merged) {
-    // 호출은 성공했는데 머지되지 않았다. done 으로 두면 다음 등록이 이미 머지된 PR 로 보고 거절한다
-    if (output.ok) recordMergeFailed(state)
-    stop(short() && last ? `${n} 머지 실패: ${oneLine(last)}` : `${n} 머지 실패`)
-  }
   log(`${n} MERGED`)
   state.merged.push([n, kind])
   recordDeclined(state, declined)
@@ -115,9 +67,152 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   await afterMerge(stepContext, state, branch)
 }
 
+// 머지를 마친 PR 의 값. 머지한 뒤의 처리가 쓴다
+type Merged = { pr: Pr; kind: "docs" | "code"; declined: string[] }
+
+// 한도를 기다린 뒤 다시 판정할 때 넘겨받는 것. 판정 결과는 넘기지 않는다
+type Resume = {
+  // 기다리기 전에 검사하던 PR. HEAD 가 그 사이 바뀌었는지 보는 데만 쓴다
+  seen: Pr | null
+  // 큐나 GitHub 가 기준 브랜치를 합쳐 만든 HEAD. 새 CI 가 붙기를 기다린다
+  freshHead: string | null
+  followed: number
+  // 머지 요청을 보냈으면 그때의 값. 다시 판정하기 전에 이미 머지된 것을 알면 이것으로 머지 뒤 처리를 한다
+  asked: Merged | null
+}
+
+// 머지 요청이 한도로 거절됐고 PR 이 아직 열려 있다. 확인하면서 이미 기다렸으므로 바로 다시 판정한다
+class AskAgain extends Error {}
+
+// 판정부터 머지 확인까지 한다. GitHub API 한도로 조회하지 못하면 풀리기를 기다린 뒤 처음부터 다시 판정한다(머리 주석의 「한도 대기」).
+// 이미 머지된 PR 이면 null 이다. 머지한 뒤의 처리는 이 밖에서 한다. 그때의 한도로 머지된 PR 을 보류로 읽지 않게 하려는 것이다
+async function judgeThroughLimits(stepContext: StepContext, state: StepState, n: string, prCommand: string | null): Promise<Merged | null> {
+  const limits = new LimitWaits(stepContext, state, n)
+  const resume: Resume = { seen: null, freshHead: null, followed: 0, asked: null }
+  for (;;) {
+    state.gateWait.review = 0
+    try {
+      const done = await withGhRateLimitErrors(() => judgeOnce(stepContext, state, n, prCommand, resume))
+      state.limitGaveUp = false
+      return done
+    } catch (error) {
+      if (!(error instanceof GhRateLimit || error instanceof AskAgain)) {
+        if (!(error instanceof LimitStop)) state.limitGaveUp = false
+        throw error
+      }
+      // 앞지르기 시도는 기다리지 않는다. 제 차례에 다시 본다
+      if (state.mode === "quick") throw new NotReady("GitHub API 한도로 조회하지 못했다")
+      const pr = state.pr
+      // base 는 loadPr 이 마지막에 채운다. 덜 읽은 값이면 앞서 검사하던 PR 을 그대로 둔다
+      if (pr?.n === n && pr.base) {
+        resume.seen = pr
+        resume.followed = pr.followed
+        if (pr.followedHead === pr.ph) resume.freshHead = pr.ph
+      }
+      if (error instanceof AskAgain) limits.spend("머지를 요청")
+      else await limits.wait(error, "머지 조건을 조회")
+      // 필수 체크도 다시 읽는다
+      state.ruleChecks = null
+    }
+  }
+}
+
+// 한도를 기다린 뒤 PR 을 다시 읽는다. 기다리는 사이 HEAD 가 바뀌었으면, 큐나 GitHub 가 기준 브랜치를 합친 것일 때만 이어서 판정한다.
+// 그 밖의 새 커밋은 이 큐에 걸 때 본 것이 아니라 뺀다. 정리 전 재판정에도 넣지 않는다
+async function rereadPr(stepContext: StepContext, state: StepState, seen: Pr, resume: Resume): Promise<GatePr> {
+  state.pr = seen
+  const now = await gatePr(stepContext, state, seen.n)
+  if (now.state !== "OPEN" || now.headRefOid === seen.ph) return now
+  const ours = now.headRefOid === seen.pushedHead || (resume.followed < REJUDGE_LIMIT && githubBaseMerge(state, now))
+  if (!ours) stop(`${seen.n} GitHub API 한도가 풀리기를 기다리는 동안 HEAD 가 바뀌었다 checked=${seen.ph.slice(0, 8)} now=${now.headRefOid.slice(0, 8)}`)
+  resume.freshHead = now.headRefOid
+  resume.followed += 1
+  return now
+}
+
+async function judgeOnce(stepContext: StepContext, state: StepState, n: string, prCommand: string | null, resume: Resume): Promise<Merged | null> {
+  const o = state.o
+  const snapshot = resume.seen ? await rereadPr(stepContext, state, resume.seen, resume) : undefined
+  if (snapshot?.state === "MERGED" && resume.asked) {
+    state.pr = resume.asked.pr
+    return resume.asked
+  }
+  if ((await startPr(stepContext, state, n, snapshot)) === "merged") return null
+  state.p.followedHead = resume.freshHead
+  state.p.followed = resume.followed
+  // 마지막 판정과 머지 호출 사이에 기준 브랜치나 검증 기록이 바뀌면 다시 판정한다
+  for (let judged = 1; ; judged++) {
+    if (state.mode === "quick") {
+      const clash = overlapsDeferred(stepContext, state)
+      if (clash) throw new NotReady(clash)
+    }
+    const declined = await readyToMerge(stepContext, state, prCommand)
+
+    // 머지 뒤에는 merge-base 가 바뀌어 문서 PR 인지 다시 판정할 수 없다. 머지 전에 정한다
+    const kind = o.docsGlob && docsOnly(stepContext, state) ? "docs" : "code"
+    refuseWhenStopping(n)
+    if (state.queueLock && !ownsQueueLock(state.queueLock, state.queueLockToken)) stop(`${n} 머지 큐 잠금을 잃었다`)
+    if (await baseChanged(stepContext, state)) {
+      if (judged >= REJUDGE_LIMIT) stop(`${n} 판정하는 동안 기준 브랜치가 ${REJUDGE_LIMIT}번 바뀌었다`)
+      log(`${n} 판정한 뒤 PR 의 기준 브랜치가 바뀌었다. 처음부터 다시 판정한다`)
+      // 필수 체크와 겹침, before-merge 의 입력이 모두 기준 브랜치에 달려 있어 PR 을 다시 읽는다
+      state.ruleChecks = null
+      if ((await startPr(stepContext, state, n)) === "merged") return null
+      continue
+    }
+    const events = await refuseMergeHold(stepContext, state)
+    turn(stepContext, state, TURN_PHASES.merge)
+    const output = mergeLocked(state, events)
+    if (output) {
+      const merged: Merged = { pr: state.p, kind, declined }
+      resume.asked = merged
+      await confirmMerged(stepContext, state, output)
+      return merged
+    }
+    if (judged >= REJUDGE_LIMIT) holdWith(state, [verificationReason(n, `판정하는 동안 독립 검증 기록이 ${REJUDGE_LIMIT}번 바뀌었다`)])
+    // 같은 HEAD 라 before-merge 는 다시 내지 않는다
+    log(`${n} 판정한 뒤 독립 검증 기록이 바뀌었다. 다시 판정한다`)
+  }
+}
+
+// 머지 요청을 보낸 뒤 MERGED 인지 확인한다. 한도로 읽지 못하면 앞지르기 시도라도 그 자리에서 기다려 상태를 먼저 본다.
+// 요청 자체가 한도로 거절됐고 PR 이 열려 있으면 AskAgain 이다. 거절된 요청이 실제로는 머지됐을 수 있어 확인 없이 다시 요청하지 않는다
+async function confirmMerged(stepContext: StepContext, state: StepState, output: MergeOutput): Promise<void> {
+  const n = state.p.n
+  // 옛 명령은 stderr 를 stdout 에 합쳐 마지막 줄만 찍었다
+  const last =
+    chomp(output.stdout + output.stderr)
+      .split("\n")
+      .pop() ?? ""
+  // 짧은 출력은 gh 의 줄을 따로 내지 않는다. 머지하지 못하면 아래 STOP 의 이유로 붙인다(설계 DECISION21)
+  if (last && !short()) out(last)
+  const limits = new LimitWaits(stepContext, state, n, true)
+  let limited = output.limited
+  for (;;) {
+    if (limited) await limits.wait(limited, "머지 결과를 확인")
+    let seen = ""
+    try {
+      for (let i = 0; i < 3; i++) {
+        await nap(stepContext, 5)
+        seen = await field(stepContext, state, n, "state", ".state")
+        if (seen === "MERGED") return
+      }
+    } catch (error) {
+      if (!(error instanceof GhRateLimit)) throw error
+      limited = error
+      continue
+    }
+    if (output.limited && !seen) stop(`${n} GitHub API 한도로 거절된 머지 요청의 결과를 확인하지 못했다`)
+    // 호출은 성공했는데 머지되지 않았다. done 으로 두면 다음 등록이 이미 머지된 PR 로 보고 거절한다
+    if (output.ok || output.limited) recordMergeFailed(state)
+    if (output.limited) throw new AskAgain()
+    stop(short() && last ? `${n} 머지 실패: ${oneLine(last)}` : `${n} 머지 실패`)
+  }
+}
+
 // PR 을 읽고 머지할 수 없는 PR 을 먼저 뺀다. 이미 MERGED 면 merged 다
-async function startPr(stepContext: StepContext, state: StepState, n: string): Promise<"open" | "merged"> {
-  if ((await loadPr(stepContext, state, n)) === "merged") return "merged"
+async function startPr(stepContext: StepContext, state: StepState, n: string, snapshot?: GatePr): Promise<"open" | "merged"> {
+  if ((await loadPr(stepContext, state, n, snapshot)) === "merged") return "merged"
   const p = state.p
   // 넘긴 PR 은 상주 루프가 판정한 HEAD 일 때만 머지한다. 그 뒤 push 된 커밋은 판정을 거치지 않았다(steps/join.ts)
   if (state.expectHead !== null && p.ph !== state.expectHead) {
@@ -127,7 +222,8 @@ async function startPr(stepContext: StepContext, state: StepState, n: string): P
   return "open"
 }
 
-type MergeOutput = { ok: boolean; stdout: string; stderr: string }
+// limited 는 머지 요청 자체가 GitHub API 한도로 거절된 것이다. 실제로 머지됐는지는 모른다
+type MergeOutput = { ok: boolean; stdout: string; stderr: string; limited?: GhRateLimit }
 
 const verificationReason = (n: string, text: string): GateReason => ({ kind: "verification", stage: "merge", text, next: `\`${VERIFICATION_COMMANDS.status(n)}\`` })
 
@@ -151,7 +247,14 @@ function mergeLocked(state: StepState, events: VerificationEvent[] | null): Merg
       if (!sameEvents(record.events, events)) return null
       record.append(mergeEvent(state, "attempt"))
       called = true
-      const merge = github().pulls.merge(n, { method: state.o.method, matchHead: ph })
+      let merge: ReturnType<ReturnType<typeof github>["pulls"]["merge"]>
+      try {
+        merge = github().pulls.merge(n, { method: state.o.method, matchHead: ph })
+      } catch (error) {
+        // attempt 만 남겨 둔다. 결과는 confirmMerged 가 PR 상태를 보고 정한다
+        if (error instanceof GhRateLimit) return { ok: false, stdout: "", stderr: "", limited: error }
+        throw error
+      }
       try {
         record.append(mergeEvent(state, merge.ok ? "done" : "failed"))
       } catch (error) {

@@ -13,9 +13,12 @@ import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.t
 import { isQueueCommand, processes } from "../../lib/queue/queue-process.ts"
 import { stopping } from "../../lib/proc.ts"
 import { readTurns } from "../../lib/queue/queue-turn.ts"
+import { endTurn } from "./pr.ts"
+import { GhRateLimit, withGhRateLimitErrors } from "../../lib/github/gh.ts"
+import { LimitWaits } from "./limit.ts"
 import { orderQueueMigrations } from "./migrations.ts"
 import type { QueueEvent, StepContext, StepResult } from "./model.ts"
-import { COPY_NAME, DOCS_ONLY_NOTE, QUEUE_EVENTS, Usage } from "./model.ts"
+import { COPY_NAME, DOCS_ONLY_NOTE, QUEUE_EVENTS, Stop, Usage } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { git, isDigits, isDir, log } from "./runtime.ts"
 
@@ -27,12 +30,35 @@ export async function setup(stepContext: StepContext, state: StepState): Promise
   try {
     setupImpl(stepContext, state)
     await lockQueue(state)
-    orderQueueMigrations(state)
+    await orderMigrations(stepContext, state)
     return { kind: "ready", changes: changes() }
   } catch (error) {
     unlockQueue(state)
     if (!(error instanceof Usage || error instanceof ConfigError)) throw error
     return { kind: "error", error, changes: changes() }
+  }
+}
+
+// 마이그레이션 파일을 한도로 읽지 못했으면 기다린 뒤 처음 PR 부터 다시 읽는다. 끝내 읽지 못하면 다른 조회 실패처럼 큐를 시작하지 않는다
+async function orderMigrations(stepContext: StepContext, state: StepState): Promise<void> {
+  const limits = new LimitWaits(stepContext, state, "시작 준비")
+  state.remaining = state.o.items.map((item) => Number(item.split(":")[0]))
+  for (;;) {
+    try {
+      withGhRateLimitErrors(() => orderQueueMigrations(state))
+      return
+    } catch (error) {
+      if (!(error instanceof GhRateLimit)) throw error
+      try {
+        await limits.wait(error, "마이그레이션 파일을 조회")
+      } catch (stopped) {
+        if (!(stopped instanceof Stop)) throw stopped
+        // 차례를 시작하지 못해 STOP 줄이 없다. 차례 기록에 남겨 상주 루프가 PR 마다 이유를 알리게 한다
+        state.heldReasons = state.remaining.map((pr) => ({ pr, reason: stopped.message }))
+        endTurn(stepContext, state)
+        throw new Usage(stopped.message)
+      }
+    }
   }
 }
 

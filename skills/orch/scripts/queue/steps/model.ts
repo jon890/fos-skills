@@ -141,8 +141,10 @@ export type Pr = {
   judgedBase: string | null
   // before-merge 의 합치기 요청으로 큐가 합친 HEAD. 이 HEAD 의 체크 대기는 체크가 없어도 멈추지 않고 붙기를 기다린다
   hookMergedHead: string | null
-  // 검사 중 GitHub 가 기준 브랜치를 합쳐 바뀐 HEAD(steps/merge.ts 의 followBaseMerge). 이 HEAD 의 체크 대기도 체크가 붙기를 기다린다
+  // 차례의 최신화나 검사 중 GitHub 의 기준 브랜치 합치기로 바뀐 HEAD(steps/update.ts, steps/merge.ts 의 followBaseMerge). 이 HEAD 의 체크 대기도 체크가 붙기를 기다린다
   followedHead: string | null
+  // 계약 합치기로 큐가 직접 push 한 HEAD. 한도를 기다리는 사이 HEAD 가 이것으로 바뀌었으면 큐가 바꾼 것이다
+  pushedHead: string | null
   // 위처럼 새 HEAD 로 검사를 이어 간 횟수
   followed: number
   ov: string[]
@@ -201,6 +203,10 @@ export class StepState {
   turnPath = ""
   // 차례 기록의 held. 뺀 PR 과 이유다
   heldReasons: { pr: number; reason: string }[] = []
+  // 차례 기록의 waiting. GitHub API 한도를 기다리는 동안만 채운다(steps/limit.ts)
+  waiting: { pr: number; reason: string }[] = []
+  // 한도를 끝까지 기다려도 풀리지 않아 PR 을 뺐다. 다음 PR 도 같은 한도에 걸리면 기다리지 않고 뺀다. 판정 하나가 한도 없이 끝나면 푼다
+  limitGaveUp = false
   // processPr 의 방식. defer 는 update-branch 뒤 대기를 미루고, quick 은 기다리지 않고 바로 머지할 수 있을 때만 머지한다
   mode: Mode = "normal"
   // 독립 검증이나 로컬 변경 때문에 뺀 PR 번호와 그 이유 이름. 이 PR 뒤에서 건너뛴 묶음의 PR 도 보류 기록에 적는다(steps/select.ts)

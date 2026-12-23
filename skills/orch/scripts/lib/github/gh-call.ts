@@ -19,7 +19,8 @@ export type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killS
   "cacheKey" | "ttlSeconds" | "refresh" | "prHistory" | "freshSince"
 >
 const contexts = new Map<string, { root: string; origin: string; expires: number }>()
-const retryableErrors = new AsyncLocalStorage<boolean>()
+// all 은 연결 실패와 한도를, rate-limit 은 한도만 예외로 던진다
+const retryableErrors = new AsyncLocalStorage<"all" | "rate-limit">()
 // gh() 에 넘긴 인자와 옵션을 차례로 받는 함수. 고정 입력 기록이 옮기기 전과 뒤의 호출 차례를 비교하려고 쓴다. 운영 경로에는 없다
 export type GhCallRecord = { args: string[]; opts: GhOptions }
 const traces = new AsyncLocalStorage<(call: GhCallRecord) => void>()
@@ -47,12 +48,21 @@ export class GhRateLimit extends Error {
 
 // 머지 전 검사만 GitHub 연결 실패와 API 한도에 걸렸을 때 기다린다.
 export function withGhRetryableErrors<T>(action: () => T): T {
-  return retryableErrors.run(true, action)
+  return retryableErrors.run("all", action)
+}
+
+// 머지 큐만 쓴다. 한도만 던지고 연결 실패는 지금처럼 실패 값으로 돌려줘 부르는 쪽의 재시도를 탄다.
+export function withGhRateLimitErrors<T>(action: () => T): T {
+  return retryableErrors.run("rate-limit", action)
+}
+
+export function ghRateLimitOnly(): boolean {
+  return retryableErrors.getStore() === "rate-limit"
 }
 
 // withGhRetryableErrors 안인가. 테스트의 메모리 모델이 연결 실패와 한도를 gh() 와 같게 던질지 정한다
 export function ghRetryable(): boolean {
-  return retryableErrors.getStore() === true
+  return retryableErrors.getStore() === "all"
 }
 
 // 한도에 걸린 호출의 자원 이름(REST 는 core, 검색은 search, 나머지는 graphql)
@@ -167,7 +177,7 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
     { passthrough: opts.cache === false, cacheKey: opts.cacheKey, ttlSeconds: opts.ttlSeconds, refresh: opts.refresh, prHistory: opts.prHistory, freshSince: opts.freshSince, limit },
   )
   if (retryableErrors.getStore() && result.code !== 0) {
-    if (ghTransportFailed(result)) throw new GhOffline()
+    if (ghRetryable() && ghTransportFailed(result)) throw new GhOffline()
     if (result.rateLimitedUntil !== undefined) {
       const output = `${result.stderr}\n${result.stdout}`
       throw new GhRateLimit(host, headerResource(output) ?? resource, result.rateLimitedUntil, rateLimitOutput(output)?.secondary ?? false)

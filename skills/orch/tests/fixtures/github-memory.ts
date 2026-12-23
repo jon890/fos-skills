@@ -9,6 +9,8 @@
 //   error({at, stderr, once}), transition({after, pr}), resources -> fb-gate-wait-state.spec.ts 의 가짜 gh 가 더한 칸. 호출 실패, 체크 조회마다 바뀌는 PR, 한도 초기화 시각
 //   _based, _list_fails, _edit_fails, _behind, _behind_after_update, merge_delay(merge_pending), update_fails, after_update*, pending_head, head_from
 //     -> 머지 큐 동작(PR2). 머지, 쌓인 PR 의 base 옮기기, base 비교, 브랜치 갱신과 그 뒤 조회를 가짜 gh 와 같게 바꾼다
+//   limits([{at, skip?, reset_at?, secondary?, pr?}]) -> at 메서드(pulls.view 는 `pulls.view <필드>` 로도 고른다)의 다음 호출을 GitHub API 한도로 거절한다. 항목 하나가 한 번이고, skip 이 있으면 그 수만큼 보내고
+//     적은 차례대로 쓴다. pr 은 거절한 뒤 PR 1 에 덮을 칸이다. 기다리는 동안 바뀐 상태를 꾸민다
 //   _reject_escape_flag 는 옮기지 않는다. gh CLI 의 동작이라 gh-port.spec.ts 가 본다.
 // 호출마다 가짜 상태를 가짜 gh 와 같은 차례로 바꾼 뒤 메모리 모델의 상태를 다시 만든다.
 // 끝난 뒤 바뀐 가짜 상태는 fakeStateFromMemory 로 받아 상태 파일에 되돌려 쓴다.
@@ -235,6 +237,7 @@ export class FakeStateGitHub extends MemoryGitHub {
         if (pr.merge_delay) pr.merge_pending = pr.merge_delay
       } else this.failNext(method, { kind: 'exit', code: 1, stdout: 'head mismatch\n' })
     }
+    this.limit(method, args)
     if (method === 'pulls.list' && fake._list_fails) fail()
     if (method === 'pulls.editBase') {
       if (fake._edit_fails) fail()
@@ -278,6 +281,19 @@ export class FakeStateGitHub extends MemoryGitHub {
     if (method === 'repos.behindBy') this.state.behind[`${args[1]}...${args[2]}`] = String(fake._behind ?? 0)
     if (viewOverride) Object.assign(this.state.prs[String(args[0])], viewOverride)
     this.save()
+  }
+
+  private limit(method: MemoryMethod, args: unknown[]): void {
+    const limits = this.fake.limits as { at: string; skip?: number; reset_at?: number; secondary?: boolean; pr?: Json }[] | undefined
+    const next = limits?.[0]
+    if (!next || (next.at !== method && next.at !== `${method} ${String(args[1])}`)) return
+    if (next.skip) {
+      next.skip -= 1
+      return
+    }
+    limits.shift()
+    this.failNext(method, { kind: 'rateLimit', resource: 'graphql', resetAt: next.reset_at, secondary: next.secondary })
+    Object.assign(this.fake['1'] as Json, next.pr)
   }
 
   // pr view 의 merge_pending(쓰기 뒤 상태가 늦게 보임), pending_head(갱신 뒤 HEAD 가 늦게 보임), head_from(직접 push 한 브랜치 끝).
