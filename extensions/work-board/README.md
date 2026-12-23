@@ -146,7 +146,7 @@ orch board clear-done --all             # 항목 안의 끝난 단계를 지우�
 
 상태는 `decide`(결정 필요), `doing`(진행 중), `wait`(대기), `done`(완료) 중 하나예요.
 "1. 구현" 처럼 번호로 시작하는 줄이 단계가 되고, 막대는 끝낸 단계 수로 채워져요. 진행 중 항목에는 단계가 하나 이상 있어야 해요.
-새 명령은 `orch board --help`, 칸을 고치는 옵션은 `board.ts --help` 에 있어요. 단계 번호, `--full`, 보드 파일 선택 규칙은 [보드 명령 안내](../../skills/orch/references/board.md#상태와-단계-고치기)에 있어요.
+새 명령은 `orch board --help`, 칸을 고치는 옵션은 `board.ts --help` 에 있어요. 단계와 `--full` 같은 옵션은 `orch board step --help` 처럼 명령마다의 도움말에, 다른 보드 파일을 쓰는 법은 `orch config show --all finish.board` 에 있어요.
 
 ## 받는 것
 
@@ -163,6 +163,6 @@ work-board 를 고치는 동안에는 [docs/contributing.md](../../docs/contribu
 
 ## 함께 쓰는 스킬
 
-- [orch](../../skills/orch/README.md): worker 를 띄우고 보드의 항목과 단계를 자동으로 고쳐요. 언제 무엇을 고치는지는 [갱신 담당 표](../../skills/orch/references/board.md#갱신-담당)에 있어요
+- [orch](../../skills/orch/README.md): worker 를 띄우고 보드의 항목과 단계를 자동으로 고쳐요. 언제 무엇을 고치는지는 `orch board --help` 에 있어요
 
 창이 무엇을 어떤 규칙으로 그리는지(멈춤 판정, 질문 조회 범위, 저장 형식)는 [동작 세부](references/behavior.md)에 있어요. 창이나 보드 명령을 고칠 때 읽어요.

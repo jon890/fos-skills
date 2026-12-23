@@ -66,7 +66,7 @@ export const SEND: HelpDoc = {
     ["--reply-to", "답할 질문 id"],
     ["--no-reply", "질문에 연결하지 않는다"],
     ["--spec", "후속 지시서. 충돌과 리뷰 반영은 PR 을 만든 worker 에게"],
-    ["--fix-pr", "PR 을 Draft 로 바꾸고 수정을 요청한다"],
+    ["--fix-pr", "PR 을 Draft 로 바꾸고 수정을 요청한다. 준비됨 보고가 Draft 를 푼다. 취소하면 직접 Ready 로 바꾼다"],
     ["--take-over", "--fix-pr 의 요청을 다른 worker 에게 넘긴다"],
     ["--hold", "기다릴 조건. 다음 메시지까지 재촉하지 않는다. 오래 멈추려면 orch worker pause"],
     ["--note, --origin", "--spec 에 붙일 말, returned 나 stopped"],

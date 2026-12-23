@@ -10,7 +10,7 @@ import { SESSION_WRAPUP } from "../../../skills/orch/scripts/lib/help/tools.ts"
 import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, FEEDBACK_PROMPT, WRAPUP_PROMPT } from "../hooks/register.js"
 
 test("피드백 요청문은 기존 판정 절차를 가리키고 알림까지 잇는다", () => {
-  for (const text of ["orch feedback collect", "references/feedback-review.md", "core 에 필요한지", "사용자가 고른", "worker", "PR 머지", "플러그인 버전", "orch feedback notify"]) {
+  for (const text of ["orch feedback collect", "orch feedback --help", "core 에 필요한지", "사용자가 고른", "worker", "PR 머지", "플러그인 버전", "orch feedback notify"]) {
     assert.ok(FEEDBACK_PROMPT.includes(text), text)
   }
   assert.doesNotMatch(FEEDBACK_PROMPT, /prompt\.submit/)

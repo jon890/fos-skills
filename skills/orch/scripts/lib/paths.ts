@@ -16,9 +16,9 @@
 //   hooks        hooks/             저장소의 이벤트 핸들러
 //   hooks-state  state/hooks/       이벤트 핸들러의 잠금
 //   bin          bin/               저장소 포장 스크립트
-//   feedback     feedback/          worker 가 쌓은 스킬 개선 후보(references/feedback-review.md)
-//   study        study/             일하다 생긴 공부 후보(references/study-candidates.md)
-//   knowledge    knowledge/         맥락 문서 저장소로 넘길 지식 후보(references/knowledge-candidates.md)
+//   feedback     feedback/          worker 가 쌓은 스킬 개선 후보(orch feedback --help)
+//   study        study/             일하다 생긴 공부 후보(orch study --help)
+//   knowledge    knowledge/         맥락 문서 저장소로 넘길 지식 후보(orch knowledge --help)
 //   previews     previews/          사용자가 볼 미리보기(승인 카드, content-preview 본문, /report 보고서). 승인 카드는 previews/<보드 항목 id>/
 //   from-workers from-workers/      worker 가 코디네이터에게 돌려주는 파일. pr-<번호>/ 와 pending/<워크트리 이름>/ 두 꼴이다.
 //                                   옛 handoff/ 는 첫 --apply 정리가 이리로 옮긴다(lib/cleanup/legacy-handoff.ts)

@@ -19,11 +19,11 @@ metadata:
 
 ## 순서
 
-0단계는 새 세션, 압축, 계정 전환 뒤에 하고, 나머지는 일마다 한다. 각 단계의 문서를 읽고 시작한다.
+0단계는 새 세션, 압축, 계정 전환 뒤에, 나머지는 일마다 한다. 단계마다 안내를 먼저 읽는다.
 
-| 단계 | 할 일 | 끝나는 조건 | 문서 |
+| 단계 | 할 일 | 끝나는 조건 | 안내 |
 | --- | --- | --- | --- |
-| 0 점검 | `orch doctor`, `orch status`, `orch worker adopt` 를 부르고 `.orch/overlay.md` 를 읽는다 | 줄마다 할 일을 마쳤다 | [doctor](references/doctor.md) |
+| 0 점검 | `orch doctor`, `orch status`, `orch worker adopt` 를 부르고 `.orch/overlay.md` 를 읽는다 | 줄마다 할 일을 마쳤다 | `orch doctor --help` |
 | 1 결정 | 요청의 전제를 코드와 운영 상태로 확인하고 기능 루프를 쓸지 정한다 | 사용자 결정에 답을 받았다 | [feature-loop](references/feature-loop.md) |
 | 2 모델 | 일의 내용으로 모델을 고른다 | 지시서의 `worker` 칸이 찼다 | [agent-selection](references/agent-selection.md) |
 | 3 지시서 | 작업 틀을 채운다 | `orch spec lint` 가 0 이다 | `orch spec --help` |
@@ -44,7 +44,7 @@ command -v orch >/dev/null || orch() { node "$SKILL_DIR/../../bin/orch" "$@"; }
 
 ## 사용자에게 묻는 것
 
-아래는 대신 정하지 않는다. 권장안을 붙여 [user-report](references/user-report.md) 대로 묻는다.
+아래는 대신 정하지 않는다. 권장안을 붙여 `orch question --help` 대로 묻는다. 결과와 상태는 `orch session --help` 대로 보고한다.
 
 - 저장 형식이나 사용자 데이터 변경, 사용자 규칙의 예외, 근거 없는 임시 값의 확대, 비용과 규모
 - 외부 게시, 스펙 확인, real 쓰기, 사용자가 칠 명령. 채팅보다 먼저 `orch board approval add` 로 올린다(`orch board approval --help`)
@@ -58,5 +58,5 @@ command -v orch >/dev/null || orch() { node "$SKILL_DIR/../../bin/orch" "$@"; }
 - `worker-start` 로 띄우거나 worker 터미널에 직접 쓰지 않는다.
 - 머지를 worker 에게 맡기지 않는다. auto mode 가 머지나 배포를 막으면 우회하지 않고, 명령을 보여 사용자가 실행하게 한다.
 - 워크트리를 git 으로 직접 지우지 않고 `orch cleanup worktree` 를 쓴다. 다른 세션이 띄운 것은 건드리지 않는다.
-- 나중에 맡기겠다고 한 일을 말로만 두지 않는다. 바로 맡기거나 보드에 남긴다.
-- 개선, 공부, 지식 후보를 대화에만 두지 않는다. `orch feedback add`, `orch study add`, `orch knowledge add` 로 적는다.
+- 나중에 맡기겠다고 한 일을 말로만 두지 않는다. 바로 맡기거나 보드에 남긴다(`orch board --help`).
+- 개선, 공부, 지식 후보를 대화에만 두지 않는다. `orch knowledge --help` 에서 어디에 적을지 골라 바로 적는다.

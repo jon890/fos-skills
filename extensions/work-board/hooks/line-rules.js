@@ -1,5 +1,5 @@
 // 보드 줄 규칙. 단계 줄과 하위 줄을 쓰는 명령(step-add, step-edit, step-mark wait, detail-add, detail-edit)이 쓴다.
-// 어기면 고칠 꼴을 문자열로 돌려주고, 지키면 null 이다. 규칙의 이유는 skills/orch/references/board.md 「줄 규칙」 이 갖는다.
+// 어기면 고칠 꼴을 문자열로 돌려주고, 지키면 null 이다. 긴 줄과 확인 기록이 쌓이면 보드를 읽을 수 없어서 둔다.
 import { parseStepMark } from "./step-marks.js"
 
 export const MAX_BODY = 80

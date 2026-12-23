@@ -331,7 +331,7 @@ function workerAlive(item: Record<string, unknown>, rows: WorkerRow[], ends: Rec
 }
 
 // 열린 단계의 종류. 사건 단계, 사람 차례, 루프가 끝내는 시각·사건 wait, 그 밖(표시 없는 줄과 [auto]).
-// 자동 진행이 꺼지면 [ask] 도 표시 없는 줄이다(references/board.md 의 자동 진행 표시).
+// 자동 진행이 꺼지면 [ask] 도 표시 없는 줄이다(표시의 뜻은 orch board step --help).
 function stepKind(step: BoardStep, events: Set<number>, autoAdvance: boolean): "event" | "human" | "loop" | "work" {
   if (events.has(step.number) || stageTag(step.text) !== null || parseEventTag(step.text) !== null) return "event"
   const mark = parseStepMark(step.text)

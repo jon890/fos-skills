@@ -19,6 +19,32 @@ export const QUESTION_CLOSE: HelpDoc = {
   exit: "0 닫았다, 1 저장 실패, 2 사용법 오류",
 }
 
+// `orch question --help` 의 동작 목록 뒤에 붙는 글. 코디네이터가 사용자에게 묻기 직전에 본다. 블록의 검사 규칙은 docs/data-schema.md 「사용자 결정 질문 형식」
+export const QUESTION_GUIDE = `사용자에게 묻기
+  1. 이미 물어 답을 기다리는 결정은 다시 묻지 않는다. worker 가 전한 단추, 순서, 화면 문구는 코드나 화면으로 확인한 뒤 전한다.
+  2. 배경이나 비교가 길면 report 스킬로 \`$(orch paths previews)/decision-<질문 id>.html\` 을 먼저 만든다. 선택지 비교와 권장 이유는 거기에 둔다.
+  3. 채팅에 아래 블록을 남긴다. 처음 듣는 사람도 알게 쓴다. worker 가 보낸 블록은 그대로 옮긴다.
+     결정: 무엇을 정하는지 한 줄
+     배경: 왜 지금 정해야 하는지 한 줄과 보고서 경로
+     선택지:
+     - 이름: 고르면 무엇이 달라지는지(둘 이상)
+     권장: 이름. 이유
+  4. worker 의 질문이면 고른 답을 orch worker send --reply-to 로 보낸다.
+승인만 받을 일(외부 게시, 스펙 확인, real 쓰기)은 orch board approval --help, 답을 받을 수 없으면 orch night add --section ask.
+`
+
+// `orch session --help` 의 동작 목록 뒤에 붙는 글. 코디네이터가 사용자에게 보고하기 직전에 본다
+export const SESSION_GUIDE = `사용자에게 보고하기
+  이유나 남은 일이 있는 보고는 report 스킬로 HTML 한 파일을 만들어 띄운다. 채팅에는 경로와 한두 줄만 남기고 본문을 붙이지 않는다.
+  파일은 \`$(orch paths previews)/<이름>.html\` 이고 같은 주제는 덮어쓴다.
+    status: 진행, 대기, 막힘. wrapup 의 [오늘 끝낸 일], 이유와 질문이 있는 알림도 여기 담는다
+    merge-<PR 번호나 항목 id>: 머지 결과와 남은 일. FINISH-FAIL 의 이유, 실패한 체크를 넘긴 이유와 대신 한 검증
+    spec-<보드 항목 id>: 확인받을 스펙. 목표, 범위 밖, 요구사항 표, 결정 표, 설계로 넘길 것. 작성자(위임) 행과 대신 정한 결정(plan 스킬의 check_feature.ts --list-proxy-decisions)은 따로 짚는다
+  아침 요약은 orch night morning 이 만든 파일을 연다.
+  채팅 한 줄로 끝내는 것: 할 일이 없는 확인, 루프 없이 띄운 이유, 지식 묶음의 개수.
+  묻는 법은 orch question --help.
+`
+
 export const INIT: HelpDoc = {
   command: "orch init",
   purpose:

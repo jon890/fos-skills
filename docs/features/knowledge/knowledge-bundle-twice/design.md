@@ -12,7 +12,7 @@
 ## 책임과 경계
 
 - [knowledge.ts](../../../../skills/orch/scripts/lib/records/knowledge.ts)의 `bundleStep`, `sendBundle`, `syncReplies`가 후보 선택, 전송, 회신을 맡는다. [knowledge-due.ts](../../../../skills/orch/scripts/lib/records/knowledge-due.ts)는 묶음 키를 읽고 아침 할 일을 파일만으로 판정한다. `night morning`은 아침 처리 경로로 호출하고, 명시적인 `knowledge bundle` 호출에서만 추가 묶음 준비와 대기 카드 갱신을 허용한다.
-- [기존 카드 절차](../../../../skills/orch/references/knowledge-candidates.md#아침-묶음)대로 코디네이터가 본문을 HTML로 렌더링하고 카드를 등록한다. 같은 카드의 내용이 바뀌면 `board approval add --replace`로 버전을 올린다. 카드 등록에 필요한 묶음 식별자는 `KNOWLEDGE-BUNDLE`의 날짜 자리에 돌려준다. 첫 묶음은 기존 출력과 같다.
+- `KNOWLEDGE-BUNDLE` 줄의 `다음:` 대로 코디네이터가 본문을 HTML로 렌더링하고 카드를 등록한다. 같은 카드의 내용이 바뀌면 `board approval add --replace`로 버전을 올린다. 카드 등록에 필요한 묶음 식별자는 `KNOWLEDGE-BUNDLE`의 날짜 자리에 돌려준다. 첫 묶음은 기존 출력과 같다.
 - [보드의 `WRAPUP_PROMPT`](../../../../extensions/work-board/hooks/register.js)와 채팅 마무리 절차(`orch session wrapup --help`)에 후보 기록 직후 `orch knowledge bundle`을 부르는 순서를 둔다. 코디네이터는 묶음 출력이 있을 때만 카드를 준비하고, 실패는 이유를 보고한다. 마무리에서는 전송이 시작된 후보를 뺀 뒤 묶을 후보가 있을 때만 본문을 준비한다. 아침의 오래된 공개 문서 점검은 아침 경로에서 이어 간다. [세션 마무리 명령](../../../../skills/orch/scripts/session/session-wrapup.ts)의 루프 종료 판정과 종료 코드는 그대로 쓴다.
 
 ## 인터페이스와 데이터
@@ -49,4 +49,4 @@
 | DECISION1 | 진행 표시의 키와 소유자 | 기존 지식 기록을 묶음 키로 확장한다. | 작성자 | 앞 묶음의 미리보기, 재시도, 회신을 보존하며, 기록 주체와 보관 및 배포 환경이 기존 지식 후보 기능과 같다. |
 | DECISION2 | 마무리 연결 | 코디네이터가 후보를 적은 다음 기존 묶음과 미리보기 절차를 부른다. | 작성자 | 대화와 출처를 아는 코디네이터가 준비를 맡으면 루프 종료 판정에서 지식 전송이 독립된다. |
 
-구현 시 [기존 지식 후보 스펙](../knowledge-candidates/spec.md#요구사항과-인수-조건)의 하루 한 묶음 규칙과 [기존 설계](../knowledge-candidates/design.md), [지식 점검 스펙](../knowledge-harvest/spec.md#요구사항과-인수-조건)의 마무리 절차를 이 설계에 맞춰 갱신한다. 저장 형식은 [데이터 스키마](../../../data-schema.md), 운영 절차는 [지식 후보 절차](../../../../skills/orch/references/knowledge-candidates.md)와 [보드 동작](../../../../extensions/work-board/references/behavior.md)에 반영한다. 공유 도메인 규칙은 스펙의 범위를 따른다.
+구현 시 [기존 지식 후보 스펙](../knowledge-candidates/spec.md#요구사항과-인수-조건)의 하루 한 묶음 규칙과 [기존 설계](../knowledge-candidates/design.md), [지식 점검 스펙](../knowledge-harvest/spec.md#요구사항과-인수-조건)의 마무리 절차를 이 설계에 맞춰 갱신한다. 저장 형식은 [데이터 스키마](../../../data-schema.md), 운영 절차는 `orch knowledge --help`와 [보드 동작](../../../../extensions/work-board/references/behavior.md)에 반영한다. 공유 도메인 규칙은 스펙의 범위를 따른다.

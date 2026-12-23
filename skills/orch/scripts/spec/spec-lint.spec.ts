@@ -1635,7 +1635,7 @@ describe("--check-overlay", () => {
       "- 검증: `bash src/net/verify.sh --fast` 와 `src/local.ts`\n" +
         "- 문서: `docs/adr/001.md`, `$SKILL_DIR/scripts/x.py`, `merge-queue.sh`, `docs/<이름>.md`\n" +
         "- 로컬: `.orch/bin/start.sh`, `~/bin/x.sh`, `/abs/x.sh`\n" +
-        "- 바깥: `references/board.md`, `scratchpad/aapi.sh`, `origin/release-1.2.x`, `github.com/o/r.git`\n" +
+        "- 바깥: `references/example.md`, `scratchpad/aapi.sh`, `origin/release-1.2.x`, `github.com/o/r.git`\n" +
         "- 예외: `src/local-only.sh` 는 로컬에만 둔다\n",
     )
     const r = checkOverlay(over)

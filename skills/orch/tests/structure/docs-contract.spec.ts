@@ -10,16 +10,16 @@ import { fileURLToPath } from "node:url"
 import { readSelectionTable } from "../../scripts/lib/accounts/limit-table.ts"
 import { COMMANDS } from "../../scripts/lib/commands.ts"
 import { DIGEST_KINDS } from "../../scripts/lib/coordinator/notice-digest.ts"
-import { GROUP_GUIDE } from "../../scripts/lib/help/index.ts"
+import { GROUP_GUIDE, HELP, renderHelp } from "../../scripts/lib/help/index.ts"
 import { hasNotice, noticeNext } from "../../scripts/lib/help/notices.ts"
 import { check } from "../../../../export-only-skills/korean-check/scripts/check-readability.ts"
 
 const ORCH = fileURLToPath(new URL("../..", import.meta.url))
 const read = (...parts: string[]) => readFileSync(join(ORCH, ...parts), "utf8")
 
-test("자동 진행 표시는 보드 문서에, 다음 단계에 할 일은 STEP-READY 알림에 있다", () => {
-  const board = section(read("references", "board.md"), "## 자동 진행 표시").join("\n")
-  for (const word of ["[auto]", "[ask]", "[wait]", "(스펙:", "(계획:", "(앞 사건:", "real", "feature-loop.md#전이"]) assert.ok(board.includes(word), word)
+test("자동 진행 표시는 단계 명령의 도움말에, 다음 단계에 할 일은 STEP-READY 알림에 있다", () => {
+  const step = renderHelp(HELP["board step"])
+  for (const word of ["[auto]", "[ask]", "[wait]", "(스펙:", "(계획:", "(앞 사건:", "real", "기능 루프의 다음 단계"]) assert.ok(step.includes(word), word)
   const featureLoop = section(read("references", "feature-loop.md"), "## 전이").join("\n")
   for (const word of [
     "spec → technical-design → plan → implementation",
@@ -39,14 +39,12 @@ test("자동 진행 표시는 보드 문서에, 다음 단계에 할 일은 STEP
 })
 
 test("보드 안내는 파일 직접 수정 대신 등록된 상태·단계 명령과 남는 board.ts 동작을 가리킨다", () => {
-  const doc = read("references", "board.md")
+  const guide = GROUP_GUIDE.board
+  assert.ok(guide.includes("board.json 은 직접 고치지 않는다"))
   for (const verb of ["set", "step", "add-step", "show", "get", "list", "del", "clear-done"]) {
     assert.ok(COMMANDS.some((row) => row.group === "board" && row.verb === verb))
-    assert.ok(doc.includes(`orch board ${verb}`))
   }
-  for (const verb of ["set", "mark", "detail-edit"]) assert.ok(doc.includes(`board.ts ${verb}`))
-  assert.ok(!doc.includes("board.ts del"))
-  assert.ok(!doc.includes("`board.ts set/step/mark`"))
+  for (const word of ["extensions/work-board/bin/board.ts", "set", "mark", "detail-edit", "--file"]) assert.ok(guide.includes(word), word)
 })
 
 // 공용 스킬은 팀 저장소로 내보내므로 orch 이름을 쓰지 않는다. 보드 승인은 orch 가 소유하고 공용 스킬은 외부 승인 도구와 채팅만 안내한다.

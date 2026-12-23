@@ -16,7 +16,7 @@ PR 은 둘이다(스펙 DECISION20). PR1 은 #490, PR2 는 #491 로 머지됐고
 | REQ5 | `lib/spec.ts` 의 새 `boardNewOf` 가 `보드 항목: 새로` 줄을 읽는다. `registerBoard` 는 그 줄이 있으면 자동 붙이기를 건너뛴다. `spec/spec-lint.ts` 가 그 줄과 `보드 항목 id:` 가 함께 있으면 오류를 낸다. PR1 |
 | REQ6 | 창(`extensions/work-board/hooks/register.js`)의 `workerFor` 를 줄 목록을 돌려주는 `workerRowsFor` 로 바꾸고, 접힌 보기와 펼친 보기의 그리기를 나눈다(「창」). PR2 |
 | REQ7 | 줄 끝내기는 보드 맞추기(`board/board-sync.ts`)가 한다. 루프의 보드 단계(`loop/steps/board.ts`)가 worker_done 과 Orca 행에서 끝난 dispatch 를 모아 `--worker-ends` 로 넘기고, 사라진 워크트리는 보드 맞추기가 직접 본다(「루프가 넘기는 끝남」). 리뷰 항목 판정과 멈춘 단계 판정은 「리뷰 항목 판정」, 「대표 칸을 읽는 곳」 대로 바꾼다. 창의 몫은 PR2 다(스펙 DECISION23) |
-| REQ8 | PR1: `docs/data-schema.md` 의 새 절, `skills/orch/references/board.md`, 지시서 쓰기 안내(지금은 `skills/orch/templates/spec-work.md`), `skills/orch/templates/spec-review.md`, 새 `skills/orch/templates/spec-verify.md`, `board.ts` 머리 주석과 도움말. PR2: `extensions/work-board/references/behavior.md` 의 창 설명과 `board.md` 의 동시 PR 단락 |
+| REQ8 | PR1: `docs/data-schema.md` 의 새 절, 보드 안내, 지시서 쓰기 안내(지금은 `skills/orch/templates/spec-work.md`), `skills/orch/templates/spec-review.md`, 새 `skills/orch/templates/spec-verify.md`, `board.ts` 머리 주석과 도움말. PR2: `extensions/work-board/references/behavior.md` 의 창 설명과 보드 안내의 동시 PR 단락 |
 
 ## 책임과 경계
 

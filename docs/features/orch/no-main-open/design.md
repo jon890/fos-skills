@@ -179,7 +179,7 @@ orca agent launch --agent <에이전트> [--model <모델>] --worktree path:<받
 | [메인 코디네이터 설계](../orch-main-coordinator/design.md) | REQ4 줄의 메인이 없을 때 안내 |
 | [지식 후보 설계](../../knowledge/knowledge-candidates/design.md) | REQ10 줄, `send` 출력, 메인 확인과 승인 확인의 순서 |
 | `orch request send` 의 `MAIN-OPEN-*` 줄과 [SKILL.md](../../../../skills/orch/SKILL.md) | `REQUEST-NO-MAIN` 뒤에 할 일. 질문에 넣을 것, 백그라운드 실행, 사람이 없을 때 열지 않는 규칙(스펙 DECISION8), worker 가 할 일 |
-| [knowledge-candidates.md](../../../../skills/orch/references/knowledge-candidates.md) | `KNOWLEDGE-NO-MAIN` 의 할 일 |
+| `orch knowledge --help` | `KNOWLEDGE-NO-MAIN` 의 할 일 |
 | [데이터 문서](../../../data-schema.md) | `state/main-open.json` |
 | 고친 스크립트의 파일 맨 위 설명 | 옵션, 줄, 종료 코드 |
 

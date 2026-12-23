@@ -1,6 +1,6 @@
 // 밤사이 기록을 쓰고(add), 검사하고(check), 아침에 처리한다(morning).
 // 설계: docs/features/orch/orch-folder-roles/design.md 「밤사이 기록 꼴」, 「아침 처리와 진행 표시」. 날짜 경계, 꼴, 진행 표시는 lib/records/night-log.ts 가 소유한다.
-// 절차: references/night-log.md.
+// 할 일은 출력 줄의 `다음:`(lib/help/records.ts)이 알린다.
 //
 // 사용법:
 //   orch night add --section decided|handled|ask --text <한 줄>   오늘 기록(nightDate)에 한국 시각을 붙여 덧붙인다
@@ -17,7 +17,7 @@
 //   3. 물을 것은 보드의 결정 필요 항목으로 저장하고 NIGHT-ASK 를 낸다. 이미 같은 질문이 있거나 옛 승인 카드로 올렸으면 NIGHT-ASKED 를 낸다
 //   4. 요약과 질문 처리가 끝난 기록을 <휴지통>/night-log/ 로 옮기고 진행 표시에서 그 날짜를 지운 뒤 NIGHT-DONE 을 낸다
 //   5. 진행 표시 잠금을 놓은 뒤 지식 묶음 단계(lib/records/knowledge.ts 의 bundleStep)를 부르고 KNOWLEDGE-* 줄을 낸다.
-//      묶음 단계가 실패해도 밤사이 기록 처리의 종료 코드는 바꾸지 않고 KNOWLEDGE-FAIL <이유> 를 낸다(references/knowledge-candidates.md)
+//      묶음 단계가 실패해도 밤사이 기록 처리의 종료 코드는 바꾸지 않고 KNOWLEDGE-FAIL <이유> 를 낸다
 //   미리보기는 <orch>/previews/night-log-<오늘 nightDate>/ 에 둔다. 이미 있는 미리보기 파일은 다시 쓰지 않는다.
 //
 // 짧은 출력:
@@ -31,7 +31,7 @@
 //   NIGHT-DONE <날짜> <옮긴 경로>
 //   NIGHT-NONE                              처리할 기록이 없다
 //   NIGHT-UNATTENDED <안내>
-//   KNOWLEDGE-*                             지식 묶음 단계의 줄. 뜻은 knowledge/knowledge-candidates.ts 와 references/knowledge-candidates.md
+//   KNOWLEDGE-*                             지식 묶음 단계의 줄. 뜻은 knowledge/knowledge-candidates.ts, 할 일은 lib/help/knowledge.ts
 // 종료 코드: 0 성공, 1 거절(깨진 기록에 add, check 가 깨진 기록을 찾음, 사람 없는 인스턴스의 add, Run 없음, 메인 아님), 2 사용법 오류.
 
 import { AsyncLocalStorage } from "node:async_hooks"

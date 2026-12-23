@@ -18,7 +18,7 @@ PR 전 사례는 임시 저장소·임시 보드·가짜 gh·가짜 Orca CLI 에
 | REQ3 | 같은 업무 번호 항목에 다른 워크트리의 후속 지시서로 `launch-worker`. `skills/orch/tests/launch-worker.spec.ts` | `BOARD-ATTACH <항목> follow` 출력, 원래 구현 줄 보존 | 통과 |
 | REQ5 | `보드 항목: 새로` 지시서로 `registerBoard`, 두 줄을 함께 쓴 지시서로 spec-lint | 새 항목이 생긴다. spec-lint 가 종료 코드 1 과 `보드:` 오류를 낸다 | 통과 |
 | REQ7 | `--worker-ends` 보드 맞추기, `stalledStages`. `core-board-workers.spec.ts`, `board-path-callers.spec.ts`, `board-sync.spec.ts`, `lib-movement.spec.ts` | worker_done·끝난 dispatch·사라진 워크트리가 각각 done·lost·lost. 리뷰 줄만 살아 있는 항목은 멈춘 단계로 나오지 않는다 | 통과 |
-| REQ8 | `docs/data-schema.md`, `skills/orch/references/board.md`, 당시의 지시서 쓰기 문서, 두 지시서 틀을 설계와 대조 | worker 줄 목록, 자동 붙이기, `보드 항목: 새로`, `worker 역할: 검증` 이 적혀 있다 | 통과 |
+| REQ8 | `docs/data-schema.md`, 보드 안내, 당시의 지시서 쓰기 문서, 두 지시서 틀을 설계와 대조 | worker 줄 목록, 자동 붙이기, `보드 항목: 새로`, `worker 역할: 검증` 이 적혀 있다 | 통과 |
 
 ### PR2 (#491)
 
@@ -28,7 +28,7 @@ PR 전 사례는 임시 저장소·임시 보드·가짜 gh·가짜 Orca CLI 에
 | REQ4 | 배포 단계와 `board.done_after: deploy` 가 있는 설정에서 앞 PR 머지 → 맞추기, 뒤 PR 머지 → 배포 성공 → 맞추기. `board-sync.spec.ts`, `finish-pr.spec.ts` | 남은 열린 PR 이 있는 동안 done 이 아니고, 마지막 PR 의 배포 성공 뒤 done | 통과 |
 | REQ6 | 작업 중 둘, 끝남 둘, 끊김 하나인 항목을 창 그리기 테스트로 그린다. `pane.test.ts` | 접힌 보기에 worker 줄 둘, 빨간 끊김 줄, 「✓ 끝난 worker 2」, 펼친 보기에 다섯 줄 | 통과 |
 | REQ7 | 리뷰 줄만 작업 중인 항목, 작업 중 리뷰 줄이 있는 done 항목을 그린다 | 앞 항목에 「worker 없음」이 없고 done 항목에 그 리뷰 줄이 있다 | 통과 |
-| REQ8 | `behavior.md`, `skills/orch/references/board.md`, `docs/data-schema.md` 를 설계와 대조 | 창의 worker 줄과 동시 PR 단계 규칙이 적혀 있다 | 통과 |
+| REQ8 | `behavior.md`, 보드 안내, `docs/data-schema.md` 를 설계와 대조 | 창의 worker 줄과 동시 PR 단계 규칙이 적혀 있다 | 통과 |
 
 개발 검증의 전체 테스트(`node scripts/run-tests.ts`, tsc 포함)는 PR2 에서 301건 통과, `claude plugin test .` 는 104건 통과였다.
 

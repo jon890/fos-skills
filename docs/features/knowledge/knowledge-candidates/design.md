@@ -9,7 +9,7 @@
 
 | ID | 해결 방법 |
 | --- | --- |
-| REQ1 | `templates/spec-common.md` 에 "지식 후보 보고" 절과 `orch-rule: knowledge-candidates` 규칙 줄을 더한다. 세 후보의 경계(스펙 DECISION1)는 새 `references/knowledge-candidates.md` 가 갖고, 절과 `references/study-candidates.md` 가 그 문서를 가리킨다. 새 명령 `orch knowledge add` 가 후보 하나를 `<orch>/knowledge/<id>.md` 파일 하나로 쓴다. 끝 보고의 "지식 후보 N건" 또는 "지식 후보 없음" 은 공통 지시서 규칙 줄이 요구한다 |
+| REQ1 | `templates/spec-common.md` 에 "지식 후보 보고" 절과 `orch-rule: knowledge-candidates` 규칙 줄을 더한다. 세 후보의 경계(스펙 DECISION1)는 새 지식 후보 안내가 갖고, 절과 공부 후보 안내가 그 문서를 가리킨다. 새 명령 `orch knowledge add` 가 후보 하나를 `<orch>/knowledge/<id>.md` 파일 하나로 쓴다. 끝 보고의 "지식 후보 N건" 또는 "지식 후보 없음" 은 공통 지시서 규칙 줄이 요구한다 |
 | REQ2 | `add` 는 `--layer`, `--topic`, `--fact` 가 비면 저장하지 않고 `KNOWLEDGE-MISSING <칸>` 과 종료 코드 2 를 낸다. `--source` 가 비면 상태 `보류` 로 저장한다. 출처는 비었는지만 본다. 설정 `knowledge.layers` 가 있으면 층 값이 그 안에 있어야 하고, 없으면 층 값을 보지 않는다 |
 | REQ3 | 코디네이터도 같은 `orch knowledge add` 를 부른다. 명령은 부른 곳이 워크트리여도 `pathOf('knowledge')`(주 checkout 의 orch 폴더)에 쓰므로 자리와 꼴이 같다. 사실 줄의 `적은 곳` 만 다르다(`worker <워크트리 이름>` 또는 `코디네이터`) |
 | REQ4 | 새 `core/knowledge-secrets.ts` 가 비밀값 꼴과 이메일 주소를 찾는 순수 함수다. `add` 가 모든 입력 칸에 대해 저장 전에 부르고, 걸리면 `KNOWLEDGE-SECRET <칸> <꼴 이름>` 과 종료 코드 1 로 끝난다. 걸린 값은 출력하지 않는다 |
@@ -36,7 +36,7 @@
 | `lib/commands.ts` | `knowledge` 묶음 등록. `add`, `list`, `set` 은 Run 이 필요 없고, `bundle`, `send` 는 Run 문맥과 메인 확인(`guardWrite`)을 거친다 | 1, 2 |
 | `core/config.ts`, `core/config-schema.ts` | `SECTIONS` 에 `knowledge` 를 더하고 아래 "설정" 표의 키를 둔다 | 1, 2, 3 |
 | `night/night-log.ts`, 훅과 루프 단계(폴더 역할 PR 3 이 만든다) | `morning` 이 밤사이 기록 단계와 그 잠금을 끝낸 뒤 묶음 단계를 부른다. 훅, `orch doctor` 의 `NIGHT-LOG` 줄, 루프 단계의 "아침에 할 일이 있다" 판정에 `bundleDue` 를 더한다 | 2 |
-| `templates/spec-common.md`, `references/knowledge-candidates.md`(새), `references/study-candidates.md`, `SKILL.md` | 적는 기준, 세 후보의 경계, 아침 묶음과 카드, 보내기 절차 | 1, 2 |
+| `templates/spec-common.md`, 지식 후보 안내(새), 공부 후보 안내, `SKILL.md` | 적는 기준, 세 후보의 경계, 아침 묶음과 카드, 보내기 절차 | 1, 2 |
 
 의존 방향은 지금과 같다. 명령이 `lib/` 를 부르고 `lib/` 는 `core/` 의 순수 규칙을 부른다.
 `lib/knowledge.ts` 와 `lib/knowledge-due.ts` 는 `lib/night-log.ts` 의 `nightDate` 를 쓴다. `lib/night-log.ts` 는 지식 모듈을 부르지 않는다. 두 판정을 합치는 자리는 훅, 루프 단계, doctor, `morning` 명령이다.
@@ -104,7 +104,7 @@
 | `orch knowledge bundle [--rebuild]` | 같은 날 추가 묶음을 준비하거나 아직 보내기 전인 카드를 갱신한다. `--rebuild` 는 보내기 전의 묶음을 다시 고른다 |
 | `orch knowledge send --card ID (--version V \| --chat --version V) [--direct]` | `KNOWLEDGE-SENT R<번호> <후보 수>`, `KNOWLEDGE-ALREADY-SENT R<번호>`, `KNOWLEDGE-DIRECT <본문 파일>`, `KNOWLEDGE-SELF <본문 파일>`, `KNOWLEDGE-NO-MAIN <저장소>`, `KNOWLEDGE-NO-CONFIG <설정 명령>` 과 0. `MAIN-OPEN-ASK` 와 `MAIN-OPEN-WITH` 는 `KNOWLEDGE-NO-MAIN` 뒤에 나온다. `--open-main <사용자 답>` 으로 이어 보내며 세션 열기 실패는 1 이다. `KNOWLEDGE-SEND-FAIL <이유>`, `APPROVAL-REJECT <이유>` 와 1 |
 
-worker 의 끝 보고 꼴과 적는 기준은 공통 지시서 틀이, 출력 줄의 뜻과 코디네이터 절차는 `references/knowledge-candidates.md` 가 소유한다.
+worker 의 끝 보고 꼴과 적는 기준은 공통 지시서 틀이, 출력 줄의 뜻과 코디네이터 절차는 지식 후보 안내가 소유한다.
 
 ### 묶음 단계와 진행 표시
 
@@ -113,7 +113,7 @@ worker 의 끝 보고 꼴과 적는 기준은 공통 지시서 틀이, 출력 �
 - 아침 처리는 밤사이 기록의 잠금을 놓은 뒤 `syncReplies` 를 부르고 그날 첫 카드만 준비한다. 카드 등록 전 끊겼으면 같은 키로 다시 준비한다. 이미 등록했거나 보내기 시작한 날은 `KNOWLEDGE-BUNDLED <날짜>` 로 끝난다.
 - `orch knowledge bundle` 은 아직 보내기 시작하지 않은 키를 재사용한다. 등록한 미리보기와 후보 범위가 같으면 카드를 유지한다. 오늘 전송을 시작한 후보와 다른 날의 전송 재시도 또는 회신 대기 후보는 제외한다.
 - 후보의 겹침 검색은 잠금 밖에서 한다. `보류` 는 개수로 세고, 묶을 후보가 있으면 본문을 만든다. 아침 처리에서는 오래된 공개 문서에서 고침 후보를 만들 수 있다.
-- 묶음 후보와 사실 줄 수를 지식 잠금 안에서 고정하고 `KNOWLEDGE-BUNDLE <묶음 키> <본문 경로> <개수>` 를 낸다. 지난 날짜의 열린 카드는 이유 `replaced` 로 닫는다. 코디네이터는 [운영 절차](../../../../skills/orch/references/knowledge-candidates.md#아침-묶음)에 따라 HTML을 만들고 카드를 올린다.
+- 묶음 후보와 사실 줄 수를 지식 잠금 안에서 고정하고 `KNOWLEDGE-BUNDLE <묶음 키> <본문 경로> <개수>` 를 낸다. 지난 날짜의 열린 카드는 이유 `replaced` 로 닫는다. 코디네이터는 그 줄의 `다음:` 에 따라 HTML을 만들고 카드를 올린다.
 
 `bundleDue` 는 파일만 읽어 참을 낸다: 오늘 날짜 항목이 없고 상태가 `후보` 인 파일이 하나 이상이거나, 오늘 항목은 있는데 승인 파일에 그 카드가 없거나, 상태가 `보냄: R<번호>` 인 파일이 있고 진행 표시의 `syncedOn` 이 오늘이 아닐 때다. 보류만 있는 날은 거짓이다.
 `syncReplies` 는 돈 날짜를 진행 표시의 `syncedOn` 에 적는다. 넘길 새 후보가 없고 보낸 후보만 있는 날에도 아침 처리가 돌아 회신을 읽기 위해서다. 회신만 읽고 묶을 것이 없으면 5단계에서 끝나고, 상태가 바뀐 후보는 `KNOWLEDGE-REPLY <id> <상태 칸>` 줄로 알린다. 완료됐는데 회신 꼴이 다른 요청은 묶을 후보가 없어도 `KNOWLEDGE-REPLY-MISMATCH R<번호> <후보 수>` 를 낸다. 코디네이터는 이 줄을 보면 요청 결과를 사용자에게 보이고 후보마다 넘김이나 뺌을 확인받아 `set` 으로 적는다. 이 줄은 `syncedOn` 이 바뀌는 날마다 한 번 나오므로 처리할 때까지 다음 아침에도 다시 나온다.
@@ -236,8 +236,8 @@ worker 의 끝 보고 꼴과 적는 기준은 공통 지시서 틀이, 출력 �
 
 ## 다른 기능의 규칙 변경
 
-- 공부 후보: `references/study-candidates.md` 의 적는 기준 절에 "팀이나 환경에서만 맞는 절차와 사실은 지식 후보로 적는다" 한 줄과 `references/knowledge-candidates.md` 링크를 더한다(스펙 DECISION1). `sameTopic` 은 `core/topic.ts` 로 옮기고 `lib/study.ts` 가 다시 내보내 공부 후보의 동작은 바뀌지 않는다.
-- 폴더 역할(밤사이 기록): `orch night morning` 에 묶음 단계와 `KNOWLEDGE-*` 줄을 더하고, 훅과 `orch doctor` 의 `NIGHT-LOG` 줄, 루프 단계의 "처리할 것이 있다" 판정에 `bundleDue` 를 더한다. `references/night-log.md` 의 아침 보고 절차에 묶음 보고 한 줄을 더한다. 그 기능의 스펙은 바꾸지 않는다.
+- 공부 후보: 공부 후보 안내의 적는 기준 절에 "팀이나 환경에서만 맞는 절차와 사실은 지식 후보로 적는다" 한 줄과 지식 후보 안내 링크를 더한다(스펙 DECISION1). `sameTopic` 은 `core/topic.ts` 로 옮기고 `lib/study.ts` 가 다시 내보내 공부 후보의 동작은 바뀌지 않는다.
+- 폴더 역할(밤사이 기록): `orch night morning` 에 묶음 단계와 `KNOWLEDGE-*` 줄을 더하고, 훅과 `orch doctor` 의 `NIGHT-LOG` 줄, 루프 단계의 "처리할 것이 있다" 판정에 `bundleDue` 를 더한다. 밤사이 기록 안내의 아침 보고 절차에 묶음 보고 한 줄을 더한다. 그 기능의 스펙은 바꾸지 않는다.
 - 원격 인스턴스 분배: 원격 인스턴스의 worker 가 적은 후보는 그 인스턴스의 orch 폴더에 쌓이고 잃지 않는다. 사람 없는 원격 인스턴스의 아침 처리가 묶음 카드를 자기 보드에 올리면 아무도 보지 않는다. 폴더 역할 설계가 밤사이 기록의 같은 문제를 그 기능의 기술 설계에 넘겼으므로, 묶음도 같은 질문 전달 길로 보낼지 그 설계가 함께 정한다. 이 설계는 원격 인스턴스 쪽 동작을 정하지 않는다.
 
 ## 결정
@@ -275,7 +275,7 @@ REQ12 는 PR 1 에서 `add` 와 설정 없음 판정을 맡고, PR 2 가 묶음 
 
 - `scripts/lib/paths.ts`(`knowledge`), 새 `scripts/core/topic.ts` 와 `scripts/lib/study.ts` 의 다시 내보내기, 새 `scripts/core/knowledge.ts`, 새 `scripts/core/knowledge-secrets.ts`, 새 `scripts/lib/knowledge.ts`, 새 `scripts/knowledge/knowledge.ts`(`add`, `list`, `set`), `scripts/lib/commands.ts`.
 - `scripts/core/config.ts` 의 `SECTIONS`, `scripts/core/config-schema.ts`(`knowledge.repo`, `knowledge.layers`), 생성되는 설정 참조.
-- `templates/spec-common.md` 의 "지식 후보 보고" 절, 새 `references/knowledge-candidates.md`(적는 기준, 세 후보 경계, 상태), `references/study-candidates.md` 한 줄, 지시서 쓰기 안내의 공통 절 목록, 오버레이 안내 표, `SKILL.md` 의 원칙 한 줄.
+- `templates/spec-common.md` 의 "지식 후보 보고" 절, 새 지식 후보 안내(적는 기준, 세 후보 경계, 상태), 공부 후보 안내 한 줄, 지시서 쓰기 안내의 공통 절 목록, 오버레이 안내 표, `SKILL.md` 의 원칙 한 줄.
 - `docs/data-schema.md` 의 orch 폴더 표(`knowledge/`)와 "config.json 에 더하는 절".
 - 테스트: `core/topic`, `core/knowledge`, `core/knowledge-secrets`, 명령. 변경 조각.
 
@@ -284,7 +284,7 @@ REQ12 는 PR 1 에서 `add` 와 설정 없음 판정을 맡고, PR 2 가 묶음 
 - `scripts/lib/knowledge.ts`(묶음 단계, `syncReplies`, `send`), 새 `scripts/lib/knowledge-due.ts`, `scripts/core/knowledge.ts`(회신 줄 파싱), `scripts/knowledge/knowledge.ts`(`bundle`, `send`), `scripts/lib/commands.ts`.
 - `scripts/night/night-log.ts` 의 `morning` 묶음 단계, `hooks/night-log-morning.ts` 와 `scripts/loop/steps/night-log.ts` 와 `scripts/doctor/orch-doctor.ts` 의 판정에 `bundleDue`.
 - `scripts/core/config-schema.ts`(`knowledge.search`, `knowledge.search_timeout_sec`).
-- `references/knowledge-candidates.md` 의 아침 묶음, 카드 올리기, 보내기, 회신 꼴 다름 처리 절차, `references/night-log.md` 의 묶음 보고 한 줄, `references/replying.md` 의 `KNOWLEDGE-*` 줄.
+- 지식 후보 안내의 아침 묶음, 카드 올리기, 보내기, 회신 꼴 다름 처리 절차, 밤사이 기록 안내의 묶음 보고 한 줄, `references/replying.md` 의 `KNOWLEDGE-*` 줄.
 - `docs/data-schema.md` 의 state 표(`knowledge.json`).
 - 테스트: 묶음 단계, `bundleDue`, 보내기, 회신 읽기, 아침 처리 통합. 변경 조각.
 
@@ -292,5 +292,5 @@ REQ12 는 PR 1 에서 `add` 와 설정 없음 판정을 맡고, PR 2 가 묶음 
 
 - `scripts/lib/knowledge.ts` 의 날짜 읽기, 오래된 쪽 판정과 고침 후보 만들기, `scripts/knowledge/knowledge.ts` 의 `add --fix`.
 - `scripts/core/config-schema.ts`(`knowledge.stale_days`).
-- `references/knowledge-candidates.md` 의 고침 후보 절.
+- 지식 후보 안내의 고침 후보 절.
 - 테스트와 변경 조각.

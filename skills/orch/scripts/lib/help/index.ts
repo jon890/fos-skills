@@ -1,14 +1,14 @@
 // 명령 도움말의 원본을 찾는 자리. 옮긴 묶음은 여기서 글을 내고, 옮기지 않은 묶음은 스크립트의 지금 출력을 그대로 둔다.
 // tests/structure/help-limits.spec.ts 가 길이 상한, 옵션 누락, 옮기지 않은 묶음 목록을 본다.
-import { APPROVAL_GUIDE, BOARD_HELP } from "./board.ts"
+import { APPROVAL_GUIDE, BOARD_GUIDE, BOARD_HELP } from "./board.ts"
 import { CLEANUP_GUIDE, HANDOFF, SWEEP, WORKTREE } from "./cleanup.ts"
 import * as config from "./config.ts"
 import * as doctor from "./doctor.ts"
 import type { HelpDoc } from "./format.ts"
-import { KNOWLEDGE_HELP } from "./knowledge.ts"
+import { KNOWLEDGE_GUIDE, KNOWLEDGE_HELP } from "./knowledge.ts"
 import { LOOP_GUIDE, LOOP_HELP } from "./loop.ts"
 import * as queue from "./queue.ts"
-import { FEEDBACK_HELP, FOLLOWUP_HELP, NIGHT_HELP, STUDY_HELP } from "./records.ts"
+import { FEEDBACK_GUIDE, FEEDBACK_HELP, FOLLOWUP_HELP, NIGHT_HELP, STUDY_GUIDE, STUDY_HELP } from "./records.ts"
 import { REQUEST_HELP } from "./request.ts"
 import { CONFIG_GUIDE, FRAGMENTS_GUIDE, INIT_GUIDE, PATHS_GUIDE } from "./setup.ts"
 import { SPEC_GUIDE, SPEC_HELP } from "./spec.ts"
@@ -84,16 +84,23 @@ export const UNMIGRATED_GROUPS: string[] = []
 // `orch <묶음> --help` 의 동작 목록 뒤에 붙는 글. 동작 하나에 넣을 수 없는 안내가 있는 묶음만 둔다
 // 두 낱말 동작의 앞 낱말까지 적은 이름(`board approval`)과 동작 없는 명령(`init`)도 쓴다
 export const GROUP_GUIDE: Record<string, string> = {
+  board: BOARD_GUIDE,
   "board approval": APPROVAL_GUIDE,
   cleanup: CLEANUP_GUIDE,
   config: CONFIG_GUIDE,
+  doctor: doctor.DOCTOR_GUIDE,
+  feedback: FEEDBACK_GUIDE,
   fragments: FRAGMENTS_GUIDE,
   init: INIT_GUIDE,
+  knowledge: KNOWLEDGE_GUIDE,
   loop: LOOP_GUIDE,
   paths: PATHS_GUIDE,
+  question: tools.QUESTION_GUIDE,
   queue: queue.QUEUE_GUIDE,
+  session: tools.SESSION_GUIDE,
   slot: tools.SLOT_GUIDE,
   spec: SPEC_GUIDE,
+  study: STUDY_GUIDE,
   worker: WORKER_GUIDE,
   worktree: tools.WORKTREE_GUIDE,
 }

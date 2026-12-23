@@ -10,6 +10,17 @@ const AT: [string, string] = ["--repo", "대상 저장소(기본 작업 폴더)"
 const NOT_MAIN: [string, string] = ["--not-main", "이유. 메인이 아닌 Run 에서 우회해 바꾼다"]
 const EXIT = "0 성공, 1 거절, 2 사용법 오류"
 
+// `orch study --help` 의 동작 목록 뒤에 붙는 글. 후보를 알리고 글 쓰기로 넘기는 순서다. 적는 기준은 study add 에 있다
+export const STUDY_GUIDE = `알리기
+  doctor 가 STUDY-OPEN 을 내면 개수와 폴더를 한 줄로 알린다. 고르라고 재촉하거나 남길지 뺄지 묻지 않는다. 사용자가 빼라고 한 후보만 뺌으로 바꾼다.
+사용자가 고르면 글 쓰기로 넘기기
+  1. 글이 놓일 저장소(오버레이의 "공부 후보" 칸)에 같은 주제의 글이 있으면 경로를 알리고 새로 쓸지 고칠지 묻는다.
+  2. \`orch study set --slug <slug> --status 리뷰함 --note "사용자가 고름"\`
+  3. 오버레이가 정한 글 쓰기 스킬에 후보 파일의 경로와 근거를 넘긴다. 정한 것이 없으면 어느 스킬로 어디에 쓸지 묻고 답을 오버레이에 적는다. 글의 범위와 공개 여부는 그 스킬이 정한다.
+  4. 글을 실제로 쓴 뒤 --status '글 씀' --note <글 경로>.
+후보 파일(study/<slug>.md)의 머리는 명령으로만 고치고, 본문에는 근거를 직접 더한다.
+`
+
 export const STUDY_HELP: Record<string, HelpDoc> = {
   "study list": {
     command: "orch study list",
@@ -26,6 +37,7 @@ export const STUDY_HELP: Record<string, HelpDoc> = {
       "2. 트레이드오프가 이번 선택을 정했다(사실 조회, 도구 사용법, 설정 실수, 내부 절차는 아니다)",
       "3. 공식 문서나 널리 알려진 글로 더 볼 거리가 있다",
       "4. 한두 문장 정의로 끝나지 않는다",
+      "적는 예: 분산 잠금과 유일 키 가운데 무엇으로 중복 실행을 막을지. 적지 않는 예: git rebase --onto 의 인자 순서. 작업 하나에 0건이 기본이다.",
       "어느 칸에도 회사 이름, 서비스 이름, 내부 식별자, 대상자 정보를 적지 않는다. 공개 글의 재료다. 팀에서만 맞는 사실은 orch knowledge add 다.",
     ].join("\n"),
     args: "--slug SLUG --topic 주제 --question 질문 --origin 생긴곳 [--ref 참고] [--memo 메모] [--repo DIR]",
@@ -56,6 +68,19 @@ export const STUDY_HELP: Record<string, HelpDoc> = {
     exit: EXIT,
   },
 }
+
+// `orch feedback --help` 의 동작 목록 뒤에 붙는 글. 코디네이터가 후보를 다시 보는 순서다. 올리는 세 기준은 feedback add 에 있다
+export const FEEDBACK_GUIDE = `다시 보는 때
+  doctor 가 FEEDBACK-OPEN 을 낸 날과 여러 worker 의 머지가 끝난 뒤다. 설정 feedback.reviewer 에 담당을 두면 코디네이터는 판정하지 않고, orch request 로 들어온 반영 요청만 PR 로 처리하고 알린다.
+판정
+  1. list --open 으로 본다. fos-skills 에서는 collect 로 모든 저장소의 후보를 모은다. 대상이 \`확인 필요\` 면 core 몫이다.
+  2. core 스킬에 필요한지 먼저 본다. 저장소 몫이면 set --status 후보 --target "이 저장소" --repo <그 저장소> 로 돌려보낸다.
+  3. 근거(파일과 줄, 로그, 재발 기록)를 지금 설치본과 대조한다. 기준에 못 미치거나 이미 고쳐졌으면 기각, 원인이나 재발 근거가 부족하면 다시 볼 조건을 적어 보류한다.
+올리기와 반영
+  4. 고칠 후보를 스킬과 저장소로 나눠 근거와 함께 사용자에게 한 번에 묻는다.
+  5. 고른 것만 지시서로 써 worker 에게 맡긴다. 같은 스킬은 PR 하나로 묶는다. PR 이 열리면 채택 #PR 로 바꾼다.
+  6. core 몫은 머지돼 플러그인 버전이 오른 뒤 notify 를 부른다. 저장소 몫은 그 저장소의 doctor 가 알린다. PR 이 머지 없이 닫혔고 다시 볼 것이면 후보로 돌린다.
+`
 
 export const FEEDBACK_HELP: Record<string, HelpDoc> = {
   "feedback list": {
@@ -180,7 +205,8 @@ const FEEDBACK_RULES: NextRule[] = [
 
 const NIGHT_RULES: NextRule[] = [
   [/^NIGHT-BROKEN /, "그 파일을 고칠지 사용자에게 묻고, 고쳤으면 같은 명령을 다시 돌린다"],
-  [/^NIGHT-REPORT /, "보고서를 열고 채팅에는 references/user-report.md 의 아침 요약대로만 남긴다"],
+  [/^NIGHT-REPORT /, "보고서를 열고 채팅에는 경로와 한두 줄만 남긴다. 보고서를 다시 쓰거나 아래 본문을 채팅에 붙이지 않는다. 파일이 .md 면 HTML 을 만들지 못한 것이니 이유와 요약만 알린다"],
+  [/^NIGHT-REPORTED /, "이미 보고했다. 다시 보고하지 않는다"],
   [/^NIGHT-ASK (\S+)/, (m) => `오늘 결정 목록에서 함께 묻고, 답을 받아 미룬 일을 이어 갈 때 orch board step ${m[1]} 1 done`],
   [/^NIGHT-ASKED (night-ask-\S+)/, (m) => `옛 승인 카드다. 미답 질문을 결정 목록에 함께 모으고, 채팅에서 답받으면 orch board approval cancel ${m[1]} --reason chat`],
 ]

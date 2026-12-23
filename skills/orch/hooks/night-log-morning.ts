@@ -20,8 +20,8 @@ import { pathOf } from "../scripts/lib/paths.ts"
 
 type Input = { hook_event_name?: unknown; cwd?: unknown; session_id?: unknown }
 
-export const MORNING_NOTICE = "처리하지 않은 밤사이 기록이 있다. orch night morning 을 먼저 돌리고 skills/orch/references/night-log.md 대로 보고한다"
-export const KNOWLEDGE_NOTICE = "아침 지식 묶음 할 일이 있다. orch night morning 을 먼저 돌리고 skills/orch/references/knowledge-candidates.md 대로 보고한다"
+export const MORNING_NOTICE = "처리하지 않은 밤사이 기록이 있다. orch night morning 을 먼저 돌리고 출력 줄의 `다음:` 대로 보고한다"
+export const KNOWLEDGE_NOTICE = "아침 지식 묶음 할 일이 있다. orch night morning 을 먼저 돌리고 출력 줄의 `다음:` 대로 보고한다"
 
 // 주 checkout 이면 그 경로, 워크트리나 git 밖이면 null
 function mainRepo(cwd: string): string | null {

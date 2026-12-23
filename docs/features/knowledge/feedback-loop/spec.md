@@ -7,7 +7,7 @@
 여러 저장소의 worker 와 코디네이터가 남긴 스킬 개선 후보를 fos-skills 세션에서 한 번에 모아 판정하고, 고친 결과를 후보를 남긴 저장소에 알린 뒤 후보 파일을 지운다.
 사용자는 보드의 단축키 하나로 이 흐름을 시작하고, 요청문을 직접 타이핑하지 않는다.
 
-지금은 후보가 저장소마다 `.orch/feedback/` 에 따로 쌓이고 그 저장소 세션이 각자 판정한다([`feedback-review.md`](../../../../skills/orch/references/feedback-review.md)).
+지금은 후보가 저장소마다 `.orch/feedback/` 에 따로 쌓이고 그 저장소 세션이 각자 판정한다(`orch feedback --help`).
 2026-11-20 에 7개 저장소에서 후보 43개를 확인했다. 그 가운데 12개는 반영 PR(#504~#516)이 모두 머지됐는데도 지워지지 않았고, 후보를 남긴 저장소는 고쳐졌다는 사실을 모른다.
 후보 11개 가운데 3개는 fos-skills 스킬이 아니라 다른 저장소의 스킬(ai-sdt 의 create-pr 검사기, ai-analysis 의 analysis-audit) 몫이었다.
 

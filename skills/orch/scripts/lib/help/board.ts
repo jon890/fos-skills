@@ -12,6 +12,21 @@ const NOT_MAIN: [string, string] = ["--not-main", "이유. 메인이 아닌 Run 
 const COMMON: [string, string][] = [REPO, BOARD, FULL, NOT_MAIN]
 const EXIT = "0 성공, 1 거절, 2 사용법이나 설정 오류"
 
+// `orch board --help` 의 동작 목록 뒤에 붙는 글. 누가 무엇을 고치는지와 단계에 적는 것이다
+export const BOARD_GUIDE = `누가 고치나(board.json 은 직접 고치지 않는다)
+  띄우기와 루프: 항목 만들기, PR 연결, PR 이 열리고 머지되고 배포되면 끝나는 단계, worker 의 보고와 끊김, 사람 차례만 남은 항목의 wait 와 doing, done. 빠졌으면 events 가 내는 명령으로 고치고, 틀렸으면 undo 로 되돌린다.
+  코디네이터: decide 와 wait 상태, 사건이 없는 단계, [auto] [ask] [wait] 표시, PR 줄의 문구, 끊긴 worker 줄, 루프가 못 붙인 사건(BOARD-LINK-HOLD, BOARD-UNMATCHED, BOARD-SYNC-SKIP).
+  저장소의 릴리스 절차: release. worker 는 보드를 고치지 않는다.
+새 일
+  바로 맡기면 띄우기가 지시서의 board 칸대로 항목을 만들거나 붙인다. 나중에 할 일만 set --title 로 만들고 add-step 으로 단계를 적는다.
+단계에 적는 것
+  사용자가 볼 마일스톤만 적는다. 구현 세부, PR 과 CI 상태, 확인 기록은 적지 않는다. 표시를 고르는 법은 step --help.
+기능 루프 항목
+  기능 하나의 진행을 담는다. 단계는 \`N. 기능 <단계>\` 이고 뒤에는 \`: 설명\` 이나 \`(설명)\` 만 붙인다. 머지되면 루프가 그 줄을 끝내고 다음 단계를 [ask] 로 더한다. 설계에 "PR 나눔" 표가 있으면 구현부터는 pr-row 로 고친다.
+이 명령에 없는 칸
+  \`node <플러그인 폴더>/extensions/work-board/bin/board.ts\` 의 set, 번호 없는 줄은 mark(완료)와 detail-edit(글). finish.board 로 옮긴 보드면 --file 을 준다.
+`
+
 export const SET: HelpDoc = {
   command: "orch board set",
   purpose:
@@ -22,7 +37,7 @@ export const SET: HelpDoc = {
     ["--reason", "done 으로 바꾸는 이유"],
     ["--priority", "양의 정수, none 은 지움"],
     ["--feature", "기능 폴더(저장소 안). '' 는 지움"],
-    ["--task, --task-ref", "업무 주소, 번호. 빈 값은 지움"],
+    ["--task, --task-ref", "업무 주소, 번호. 번호만 넣으면 루프가 주소를 만든다. 빈 값은 지움"],
     ...COMMON,
   ],
   exit: EXIT,
@@ -30,8 +45,11 @@ export const SET: HelpDoc = {
 
 export const STEP: HelpDoc = {
   command: "orch board step",
-  purpose:
-    "번호가 붙은 단계를 고친다. auto, ask, wait, plain 은 번호 뒤 자동 진행 표시만 바꾼다. [auto] 묻지 않고 worker 를 띄운다, [ask] 사용자에게 묻는다, [wait] 기다린다(외부 일정은 `누구/무엇` 40자 안, 사람이 끝낸다. `YYYY-MM-DD HH:MM`, `PR #N 머지`, 설정 board.wait_events 에 등록한 이름의 `사건 <이름>` 은 저절로 끝난다). 사건 단계([pr] PR 열림, [merge] 머지, [deploy] 배포, [release] 릴리스, 줄 끝 `(#N merge)`)는 그 사건이 끝낸다.",
+  purpose: `번호가 붙은 단계를 고친다. auto, ask, wait, plain 은 번호 뒤의 표시만 바꾼다.
+  [auto] 이미 허락된 일. 묻지 않고 띄운다. 기능 루프의 다음 단계, 배포, 리뷰 반영, 머지, 회차 뒤 정리에 붙이고, 글에 (스펙: <경로>), (계획: <경로>), (앞 사건: #N merge) 중 하나를 근거로 적는다.
+  [ask] 사용자에게 묻는다. 새 결정, 지시서의 허락 밖인 real 쓰기와 배포.
+  [wait] 기다린다. \`YYYY-MM-DD HH:MM\`(이 컴퓨터 시각), \`PR #N 머지\`, \`사건 <이름>\`(설정 board.wait_events)은 저절로 끝난다. 그 밖은 \`누구/무엇\` 40자 안으로 적고 조건이 풀리면 코디네이터가 done 으로 끝낸다.
+사건 단계([pr], [merge], [deploy], [release], 줄 끝 \`(#N merge)\`)는 그 사건이 끝낸다. 표시를 붙이지 않는다.`,
   args: '<항목> <번호> done|undo | text "<글>" [--on "<PR> <사건>"] | auto|ask|plain | wait ["<조건>"]',
   options: [["--on", "text 와만. 줄 끝에 (#PR 사건)을 단다. 사건은 pr, merge, deploy, release"], ...COMMON],
   exit: EXIT,
@@ -40,7 +58,7 @@ export const STEP: HelpDoc = {
 export const ADD_STEP: HelpDoc = {
   command: "orch board add-step",
   purpose:
-    "단계를 더한다. 사용자 마일스톤만 80자 안으로 적는다(구현 세부는 넣지 않는다). 표시: [auto] 묻지 않고 worker 를 띄움, [ask] 사용자에게 물음, [wait] 기다림(외부 일정은 `[wait: 누구/무엇]`. `사건 <이름>` 은 설정에 등록한 사건에만 쓴다). 줄 끝 `(#N merge)` 나 --on 은 그 사건이 끝낸다. 표시 없는 줄은 코디네이터가 끝낸다. 단, stages 와 사건 꼬리표가 없는 항목은 글에 적은 #N PR 이 머지되면 저절로 끝난다. 단계 정의의 [pr], [merge], [deploy], [release] 줄은 그 사건이 끝낸다.",
+    "단계를 더한다. 사용자 마일스톤만 80자 안으로 적는다. 앞에 [auto], [ask], [wait: 누구/무엇] 표시를 붙일 수 있다(고르는 법은 step --help). 표시 없는 줄은 코디네이터가 끝낸다. --on 을 붙인 줄은 그 사건이 끝낸다. 하나라도 붙이면 나머지 줄과 항목 상태는 코디네이터가 고치므로, PR 이 끝낼 줄마다 붙인다. 띄우기가 단계를 만든 항목(stages 칸이 있다)에는 붙이지 않는다. 둘 다 없는 항목은 글에 적은 #N PR 이 머지되면 끝나므로, 머지 뒤에 할 일이면 `(앞 사건: #N merge)` 로 적는다.",
   args: '<항목> "<글>" [--on "<PR> <사건>"]',
   options: [["--on", "줄 끝에 (#PR 사건)을 단다. 사건은 pr, merge, deploy, release"], ...COMMON],
   exit: EXIT,
@@ -116,7 +134,7 @@ export const IGNORE: HelpDoc = {
 export const CHECK: HelpDoc = {
   command: "orch board check",
   purpose:
-    "PR 배포(배포 설정이 없으면 머지) 뒤 루프가 셸 없이 명령을 돌려, 종료 코드 0 이고 stdout 에 기대 글이 있으면 그 단계를 끝낸다. 실패하면 30분 동안 다시 돈다. 허용하는 명령은 worker.readonly_tools 와 gh 조회다.",
+    "PR 배포(배포 설정이 없으면 머지) 뒤 루프가 셸 없이 명령을 돌려, 종료 코드 0 이고 stdout 에 기대 글이 있으면 그 단계를 끝낸다. 실패하면 30분 동안 다시 돈다. 허용하는 명령은 worker.readonly_tools 와 gh 조회다. 배포 뒤 조회 한 번으로 닫히는 단계에 코디네이터가 붙인다. worker 는 확인할 방법을 보고에 적어 넘긴다. 배포 뒤 할 일의 줄이면 그 할 일도 끝난다.",
   args: '<항목> <번호> --command "<명령>" --expect "<기대 출력>" --pr <N> | --clear [옵션]',
   options: [["--command", "루프가 돌릴 명령"], ["--expect", "stdout 에 있어야 하는 글"], ["--pr", "기다릴 PR 번호"], ["--clear", "붙인 확인을 뗀다"], ...COMMON],
   exit: EXIT,

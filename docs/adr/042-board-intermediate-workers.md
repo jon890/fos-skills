@@ -3,7 +3,7 @@
 - **status**: `accepted`
 - **영역**: `board`
 - **decision-type**: `domain-policy`
-- **현재 규칙의 원본**: `skills/orch/scripts/lib/board.ts` 의 `registerBoard`, `skills/orch/scripts/lib/conflicts.ts`, `skills/orch/scripts/finish-pr.ts` 머리 주석, [`../../skills/orch/references/board.md`](../../skills/orch/references/board.md)
+- **현재 규칙의 원본**: `skills/orch/scripts/lib/board.ts` 의 `registerBoard`, `skills/orch/scripts/lib/conflicts.ts`, `skills/orch/scripts/finish-pr.ts` 머리 주석, `orch board --help`
 - **결정**: 지시서에 `중간 과정: PR #N` 줄이 있으면 worker 를 띄울 때 보드 항목을 만들지 않고, 그 PR 의 기존 항목 하위 줄에 한 줄만 남긴다.
   `보드 항목 id:` 로 정한 항목이 done 이면 새 worker 를 띄울 때 doing 으로 다시 연다. 지난 단계는 완료로 두고 새 단계를 다음 번호부터 이어 붙이며, `pr` 필드의 머지된 PR 은 `merged-pr` 의 맨 앞으로 옮긴다. 남은 `progress` 값은 지워 단계 수로 센다.
   이미 있는 항목에 worker 를 다시 띄우면 제목을 바꾸지 않고, 끝나지 않은 항목에는 단계도 더하지 않는다. 이어 띄운 지시서의 머리줄이 마일스톤 제목을 덮었다(사용자 지적 2026-10-27).

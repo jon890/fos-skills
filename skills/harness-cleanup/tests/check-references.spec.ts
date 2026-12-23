@@ -128,18 +128,18 @@ describe("형제 스킬의 파일 참조", () => {
     const c = new Case()
     const installed = "cache/fos-skills/fos-skills/1/orch"
     c.homeSkill(installed)
-    write(join(c.home, ".claude/plugins", installed, "references/board.md"), "# 실행\n")
-    c.doc("AGENTS.md", "`orch` 스킬의 `references/board.md` 를 읽는다.\n")
+    write(join(c.home, ".claude/plugins", installed, "references/example.md"), "# 실행\n")
+    c.doc("AGENTS.md", "`orch` 스킬의 `references/example.md` 를 읽는다.\n")
     ok(c.check())
   })
 
   test("설치된 스킬에도 문서가 없으면 깨진 참조로 보고한다", () => {
     const c = new Case()
     c.homeSkill("cache/fos-skills/fos-skills/1/orch")
-    c.doc("AGENTS.md", "`orch` 스킬의 `references/board.md` 를 읽는다.\n")
+    c.doc("AGENTS.md", "`orch` 스킬의 `references/example.md` 를 읽는다.\n")
     const done = c.check()
     broken(done)
-    assert.match(done.stdout, /\[경로\] references\/board\.md/)
+    assert.match(done.stdout, /\[경로\] references\/example\.md/)
   })
 
   test("플러그인 이름을 붙인 형제 스킬의 경로는 깨진 참조가 아니다", () => {
@@ -601,8 +601,8 @@ describe("설치된 플러그인의 skills 경로", () => {
     const c = new Case()
     const installed = "cache/fos-skills/fos-skills/1"
     c.homeSkill(`${installed}/skills/orch`)
-    write(join(c.home, ".claude/plugins", installed, "skills/orch/references/board.md"), "# 작성\n")
-    c.claude("기준은 `skills/orch/references/board.md` 를 따른다.\n")
+    write(join(c.home, ".claude/plugins", installed, "skills/orch/references/example.md"), "# 작성\n")
+    c.claude("기준은 `skills/orch/references/example.md` 를 따른다.\n")
     ok(c.check())
   })
 
@@ -610,8 +610,8 @@ describe("설치된 플러그인의 skills 경로", () => {
     const c = new Case()
     const base = join(c.home, ".codex/plugins/cache/example/bundle/1")
     write(join(base, "skills/orch/SKILL.md"), "---\nname: orch\n---\n")
-    write(join(base, "skills/orch/references/board.md"), "# 작성\n")
-    c.claude("기준은 `skills/orch/references/board.md` 를 따른다.\n")
+    write(join(base, "skills/orch/references/example.md"), "# 작성\n")
+    c.claude("기준은 `skills/orch/references/example.md` 를 따른다.\n")
     ok(c.check())
   })
 
@@ -619,8 +619,8 @@ describe("설치된 플러그인의 skills 경로", () => {
     const c = new Case()
     const installed = "cache/fos-skills/fos-skills/1"
     c.homeSkill(`${installed}/skills/orch`)
-    write(join(c.home, ".claude/plugins", installed, "skills/orch/references/board.md"), "# 작성\n")
-    c.claude("`skills/orch/references/board.md`\n")
+    write(join(c.home, ".claude/plugins", installed, "skills/orch/references/example.md"), "# 작성\n")
+    c.claude("`skills/orch/references/example.md`\n")
     ok(c.check())
   })
 
