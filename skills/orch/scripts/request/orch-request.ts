@@ -10,7 +10,8 @@
 //
 //     연동: send --delivery-id <식별자> --json, get --repo <저장소> --id <번호> --json.
 //     연동 전송, 송신 조회(--to), 범위 제안의 --run 은 선택이다. 송신 조회는 --delivery-id 로도 찾으며 --after-version 은 해당 버전 뒤의 변경을 조회한다.
-//     연동 계약과 종료 코드는 references/requests.md 를 따른다.
+//     연동 JSON 의 칸과 오류 코드는 docs/data-schema.md 의 「요청 응답」 을 따른다.
+//     동작별 사용법과 옵션, 출력 줄 끝의 `다음:` 은 lib/help/request.ts 에 있다.
 //
 //     기존 send    --run 이 없으면(Run 없는 세션) from.run 을 null 로 기록해 그대로 보낸다. 답 알림을 받을 Run 이 없으므로
 //             REQUEST-SENT 줄 뒤에 받는 저장소의 요청 목록(list, get)으로 확인하라는 줄을 더한다.
@@ -58,6 +59,8 @@
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
 import { KNOWLEDGE_CRITERIA } from "../core/knowledge-harvest.ts"
+import { nextAction, withNext } from "../lib/help/next.ts"
+import { REQUEST_NEXT, requestHelp, requestUsage } from "../lib/help/request.ts"
 import { callerIsMain, callerRun, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { basename, resolve } from "node:path"
@@ -107,27 +110,6 @@ import {
   validResult,
 } from "../lib/coordinator/requests.ts"
 
-const USAGE = [
-  "사용법: orch-request.ts send --to <받는 저장소 경로 또는 이름> --title <제목> (--body <글> | --body-file <파일>) --repo <보낸 저장소> --run <보낸 Run> [--notice]",
-  "        orch-request.ts receiver --to <받는 저장소 경로 또는 이름> --repo <보낸 저장소> [--json]",
-  "        orch-request.ts (accept | hold | reject | done | fail) --id <번호> [--reason <이유>] --repo <받는 저장소> [--run <답한 Run>]",
-  "        orch-request.ts (done | fail) ... (--knowledge <후보 id>[,<후보 id>] | --no-knowledge <이유>)",
-  `        ${KNOWLEDGE_CRITERIA}을 orch knowledge add --criteria-checked 로 적는다.`,
-  "        orch-request.ts list [--open] --repo <받는 저장소>",
-].join("\n")
-
-const FULL_USAGE = [
-  USAGE,
-  "        orch-request.ts send ... --open-main <사용자 답> [--agent claude|codex] [--model <이름>] [--after-unknown <안내 시각>]",
-  "        orch-request.ts send --to <경로 또는 이름> --repo <원본> [--run <Run>] --title <제목> --body-file <파일> --delivery-id <ID> --json",
-  "        orch-request.ts get --to <경로 또는 이름> --repo <원본> [--run <Run>] (--id <번호> | --delivery-id <ID>) [--after-version <버전>] --json",
-  "        orch-request.ts get --repo <대상> --id <번호> --json",
-  "        orch-request.ts (done | fail) --id <번호> [--scope-version <버전>] [--result-file <JSON>] [--json]",
-  "        orch-request.ts propose-scope --id <번호> --to <경로 또는 이름> --repo <원본> [--run <Run>] --proposal-id <ID> --scope-version <버전> --body-file <파일> --json",
-  "        orch-request.ts answer-scope --id <번호> --repo <대상> --proposal-id <ID> --decision <accept|reject> --reason <이유> [--run <Run>] --json",
-  "        orch-request.ts mark-scope-applied --id <번호> --repo <대상> --scope-version <버전>",
-].join("\n")
-
 class Usage extends Error {}
 class RequestFailure extends Error {
   readonly status: 1 | 2 | 3 | 4
@@ -167,6 +149,11 @@ const SCOPE_OPTIONS = { ...VERSION_OPTION, "proposal-id": { type: "string" }, de
 
 function out(line: string): void {
   process.stdout.write(`${line}\n`)
+}
+
+// 사람이 읽는 판정 줄. 할 일이 있으면 끝에 붙인다. JSON 응답과 도움말은 out 으로 그대로 낸다
+function say(line: string): void {
+  out(withNext(line, nextAction(line, REQUEST_NEXT)))
 }
 
 function oneLine(text: string): string {
@@ -350,7 +337,7 @@ function receiver(values: Values): number {
   const fromRepo = checkout(required(values.repo, "repo"), "repo")
   const unknown = (reason: string): number => {
     if (values.json) return json({ state: "unknown", reason })
-    out(`REQUEST-MAIN-UNKNOWN ${oneLine(reason).slice(0, 200)}`)
+    say(`REQUEST-MAIN-UNKNOWN ${oneLine(reason).slice(0, 200)}`)
     return 0
   }
   let target: string
@@ -411,7 +398,7 @@ function send(values: Values, timing?: OpenMainClock): number {
   const toRepo = receiverRepo(to, fromRepo)
   const initial = findReceivingMain(toRepo, fromRepo)
   if (initial.main.kind === "unknown") {
-    out(`REQUEST-MAIN-UNKNOWN ${oneLine(initial.main.error).slice(0, 200)}`)
+    say(`REQUEST-MAIN-UNKNOWN ${oneLine(initial.main.error).slice(0, 200)}`)
     return 1
   }
   let target: FoundMain
@@ -421,7 +408,9 @@ function send(values: Values, timing?: OpenMainClock): number {
     if (toRepo === fromRepo) {
       out(`REQUEST-NO-MAIN ${toRepo}`)
       out(`  그 저장소를 맡는 메인 세션이 없다. 사용자에게 알리고, 그 저장소에서 메인 세션을 열거나(${orchWord()} loop start)`)
-      out(`  이미 있는 메인 저장소의 설정 pipeline.main_repos 에 이 저장소를 더해 묶은 뒤 다시 보낸다(references/requests.md 「여러 저장소를 맡는 메인」)`)
+      out(
+        `  이미 있는 메인 저장소의 설정 pipeline.main_repos 에 이 저장소를 더해 묶은 뒤 다시 보낸다. 그 메인 저장소에서 ${orchWord()} config set pipeline.main_repos '<기존 목록에 이 저장소 경로를 더한 JSON 배열>' --json`,
+      )
       return 3
     }
     const args = [
@@ -448,13 +437,13 @@ function send(values: Values, timing?: OpenMainClock): number {
   const { main, via } = target
   if (main.terminal !== "loop") clearOpenedMain(toRepo, main.terminal, (line) => process.stderr.write(line + "\n"), true)
   if (main.run === fromRun) {
-    out(`REQUEST-SELF ${main.run} ${toRepo}`)
+    say(`REQUEST-SELF ${main.run} ${toRepo}`)
     return 3
   }
   if (values.notice) {
     const sent = sendNotice(main.run, { repo: toRepo, fromRepo, title: oneLine(title), body })
     if (!sent.ok) {
-      out(`${sent.unconfirmed ? "REQUEST-SEND-UNCONFIRMED" : "REQUEST-SEND-FAIL"} ${oneLine(sent.error).slice(0, 200)}`)
+      say(`${sent.unconfirmed ? "REQUEST-SEND-UNCONFIRMED" : "REQUEST-SEND-FAIL"} ${oneLine(sent.error).slice(0, 200)}`)
       return 1
     }
     out(`REQUEST-NOTICE-SENT repo=${toRepo} main=${main.run}${via ? ` via=${via}` : ""} 「${oneLine(title)}」`)
@@ -467,7 +456,7 @@ function send(values: Values, timing?: OpenMainClock): number {
   const opened = openRequest(record, () => requestNotice(main.run, "REQUEST", record, requestText(record)))
   if (!opened.ok) {
     const code = opened.unconfirmed ? "REQUEST-SEND-UNCONFIRMED" : "REQUEST-SEND-FAIL"
-    out(`${code} ${record.id} ${oneLine(opened.error).slice(0, 200)}`)
+    say(`${code} ${record.id} ${oneLine(opened.error).slice(0, 200)}`)
     return 1
   }
   out(`REQUEST-SENT ${record.id} repo=${toRepo} main=${main.run}${via ? ` via=${via}` : ""} ${requestName(record)}`)
@@ -476,7 +465,7 @@ function send(values: Values, timing?: OpenMainClock): number {
       `  보낸 세션에 Run 이 없어 답 알림은 오지 않는다. 받는 저장소의 요청 목록에서 확인한다: ${orchWord()} request list --repo ${shQuote(toRepo)}, ${orchWord()} request get --repo ${shQuote(toRepo)} --id ${record.number} --json`,
     )
   }
-  for (const line of boardLines(opened.boards)) out(line)
+  for (const line of boardLines(opened.boards)) say(line)
   return 0
 }
 
@@ -521,7 +510,7 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
     const code = result.line.split(" ")[0]
     if (code === "REQUEST-KNOWLEDGE-UNKNOWN") {
       if (machine) throw new RequestFailure(2, code, result.line, requestId(number))
-      out(result.line)
+      say(result.line)
       return 2
     }
     if (code === "REQUEST-KNOWLEDGE-REQUIRED") {
@@ -532,12 +521,12 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
     }
     if (result.code === 2) {
       const reason = result.line.split(" ").slice(2).join(" ")
-      // 기계용 오류는 기록이 있으면 id 를 담는다(references/requests.md)
+      // 기계용 오류는 기록이 있으면 id 를 담는다(docs/data-schema.md 의 「요청 응답」)
       if (machine) throw new RequestFailure(2, "REQUEST-USAGE", reason, requestId(number))
       throw new Usage(reason)
     }
     if (machine) throw new RequestFailure(result.code, result.line.split(" ")[0], result.line, requestId(number))
-    out(result.line)
+    say(result.line)
     return result.code
   }
   const warning = result.warning ? `REQUEST-KNOWLEDGE-WARN ${result.record.id} ${oneLine(result.warning)}` : null
@@ -546,10 +535,18 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
     return json(requestResponse(result.record))
   }
   if (warning) out(warning)
-  if (result.skipped) out(`REQUEST-NOTIFY-SKIP ${result.record.id} ${result.skipped}`)
-  if (result.pending) out(`REQUEST-NOTIFY-PENDING ${result.record.id} ${oneLine(result.pending)}`)
-  out(`REQUEST-${result.record.state.toUpperCase()} ${result.record.id} to=${result.target ?? "-"} ${requestName(result.record)}`)
-  for (const line of boardLines(result.boards)) out(line)
+  if (result.skipped) say(`REQUEST-NOTIFY-SKIP ${result.record.id} ${result.skipped}`)
+  if (result.pending) say(`REQUEST-NOTIFY-PENDING ${result.record.id} ${oneLine(result.pending)}`)
+  const answered = `REQUEST-${result.record.state.toUpperCase()} ${result.record.id} to=${result.target ?? "-"} ${requestName(result.record)}`
+  out(
+    action === "accept"
+      ? withNext(
+          answered,
+          `worker 에게 맡기면 지시서의 board.id 에 ${result.record.board.to} 를 적는다. 머지 뒤 마무리가 완료를 보낸다. PR 없이 끝나거나 직접 처리하면 \`orch request done ${number} --repo ${shQuote(repo)}${result.record.delivery_id === undefined ? "" : " --scope-version <버전> --result-file <JSON>"}\` 으로 닫는다`,
+        )
+      : answered,
+  )
+  for (const line of boardLines(result.boards)) say(line)
   return 0
 }
 
@@ -632,13 +629,13 @@ export function main(argv: string[], timing?: OpenMainClock): number {
     parsed = parseArgs({ args: expandArgs(argv, options, ["title", "body", "reason", "no-knowledge", "open-main"]), options, allowPositionals: true })
   } catch (e) {
     if (machine) return jsonError(new Usage((e as Error).message))
-    process.stderr.write(`${USAGE}\norch-request: ${(e as Error).message}\n`)
+    process.stderr.write(`${requestUsage(argv[0])}\norch-request: ${(e as Error).message}\n`)
     return 2
   }
   const { values, positionals } = parsed
   machine = positionals[0] === "get" || scopeCommand || values.json === true || values["delivery-id"] !== undefined || values["after-version"] !== undefined
   if (values.help) {
-    out(FULL_USAGE)
+    out(requestHelp(positionals[0]))
     return 0
   }
   try {
@@ -659,11 +656,11 @@ export function main(argv: string[], timing?: OpenMainClock): number {
   } catch (e) {
     if (machine) return jsonError(e)
     if (e instanceof RequestFailure) {
-      out(`${e.code} ${e.message}`)
+      say(`${e.code} ${e.message}`)
       return e.status
     }
     if (!(e instanceof Usage)) throw e
-    process.stderr.write(`${USAGE}\norch-request: ${e.message}\n`)
+    process.stderr.write(`${requestUsage(positionals[0])}\norch-request: ${e.message}\n`)
     return 2
   }
 }

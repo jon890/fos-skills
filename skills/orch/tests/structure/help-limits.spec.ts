@@ -111,7 +111,24 @@ const BOARD_OPTIONS: Record<string, object> = {
 
 // 여러 동작이 옵션 표 하나를 함께 쓰는 스크립트. 동작마다 받는 것을 적고 아래 테스트가 합이 파서의 표와 같은지 본다
 const RELAY_COMMON = ["repo", "board", "run"]
+const OPEN_MAIN = ["open-main", "agent", "model", "after-unknown"]
+const ANSWER = ["reason", "run", "repo", "not-main"]
+const CLOSE = ["knowledge", "no-knowledge", "scope-version", "result-file", "json", ...ANSWER]
 const SHARED: Record<string, Record<string, string[]>> = {
+  "request/orch-request.ts": {
+    "request send": ["to", "title", "body", "body-file", "notice", "delivery-id", "json", "repo", "run", ...OPEN_MAIN],
+    "request receiver": ["to", "repo", "json"],
+    "request get": ["repo", "to", "id", "delivery-id", "run", "after-version", "json"],
+    "request accept": ANSWER,
+    "request hold": ANSWER,
+    "request reject": ANSWER,
+    "request done": CLOSE,
+    "request fail": CLOSE,
+    "request list": ["open", "repo"],
+    "request propose-scope": ["to", "repo", "run", "proposal-id", "scope-version", "body-file", "json"],
+    "request answer-scope": ["repo", "run", "proposal-id", "decision", "reason", "json"],
+    "request mark-scope-applied": ["repo", "scope-version", "json"],
+  },
   "relay/orch-relay.ts": {
     "relay ask": ["kind", "question", "question-file", "dispatch", "message", "revise", "fallback", ...RELAY_COMMON],
     "relay close": ["by", "answer", "answer-file", ...RELAY_COMMON],
@@ -140,7 +157,6 @@ const POSITIONAL = ["item", "id"]
 // 진입점이 동작 이름에서 바꿔 넘기거나 상주 루프가 틱 자식에게만 넘기는 옵션
 const ENTRY_ONLY = ["start", "stop", "status", "foreground", "tick", "tick-number", "fast", "slow", "check"]
 // 동작마다 받는 옵션. 아래 테스트가 합이 파서의 표와 같은지 본다
-const OPEN_MAIN = ["open-main", "agent", "model", "after-unknown"]
 const KNOWLEDGE: Record<string, string[]> = {
   add: ["criteria-checked", "layer", "topic", "fact", "source", "repo-doc", "fix", "repo"],
   list: ["open", "repo"],
@@ -306,7 +322,7 @@ describe("명령 도움말", () => {
     }
   })
 
-  test("relay, test-times, worktree, loop, worker 의 동작별 옵션 목록은 파서가 받는 옵션을 빠뜨리지 않는다", () => {
+  test("request, relay, test-times, worktree, loop, worker 의 동작별 옵션 목록은 파서가 받는 옵션을 빠뜨리지 않는다", () => {
     for (const [file, table] of Object.entries(SHARED)) {
       const union = new Set(Object.values(table).flat())
       assert.deepEqual(

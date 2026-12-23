@@ -16,6 +16,7 @@ import { bundleCardId } from "./knowledge-card.ts"
 import { writeState } from "./knowledge-state.ts"
 import { bundleDue, readKnowledgeState } from "./knowledge-due.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
+import { noticeHead } from "../../../tests/helpers/notice-head.ts"
 import type { InProcessOptions } from "../../../tests/helpers/in-process.ts"
 import { repoRunner } from "../../../tests/helpers/repo-git.ts"
 import { main as knowledgeCandidates } from "../../knowledge/knowledge-candidates.ts"
@@ -328,7 +329,7 @@ describe("보내기", () => {
       assert.ok(!existsSync(join(context, ".orch")))
       assert.deepEqual(readKnowledgeState(repo), stateBefore)
       const sent = await send(d, { openMain: { "open-main": "열어 주세요", agent: "codex" } })
-      assert.deepEqual(sent, { code: 0, lines: ["MAIN-OPEN-WAIT target agent=codex", "KNOWLEDGE-SENT R12 1"] })
+      assert.deepEqual({ ...sent, lines: sent.lines.map(noticeHead) }, { code: 0, lines: ["MAIN-OPEN-WAIT target agent=codex", "KNOWLEDGE-SENT R12 1"] })
       assert.deepEqual(checks, ["미리 확인", "미리 확인", "사용"])
       assert.equal(mainOpens.length, 1)
       assert.equal(calls.delivers.length, 1)
