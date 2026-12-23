@@ -3,9 +3,11 @@
 //
 //   bot-review-requests, gate-waits  안에 적힌 커밋이 열린 PR 의 HEAD 가 아니다. 읽는 쪽은 지금 HEAD 와 같은 기록만 쓴다.
 //                                    이 실행이 열린 PR 목록을 읽은 적이 없으면 모두 남긴다(lib/pr/pr-lookup.ts 의 knownOpenOids)
-//   requests                         닫혔고, 보낼 것이 남지 않았고, 받은 보드 항목이 끝났다. 내용은 requests/closed.json 에 남긴다
+//   requests                         닫혔고, 보낼 것이 남지 않았고, 받은 보드 항목이 끝났다. 내용은 requests/closed.json 에 남긴다.
+//                                    오늘 끝낸 일 보고가 읽으므로 하루는 기한이 짧아도 지킨다
 //   resume                           dispatch 가 끝났고, 잠금의 프로세스가 죽었고, 결과 터미널이 닫혔다
-//   handoffs                         보낸 인계는 넘김 장부의 줄이 끝났고, 받은 인계는 보드 항목이 끝났거나 되돌려 보냈다. 열린 질문이 있으면 남긴다
+//   handoffs                         보낸 인계는 넘김 장부의 줄이 끝났고, 받은 인계는 보드 항목이 끝났거나 되돌려 보냈다. 열린 질문이 있으면 남긴다.
+//                                    되돌아온 기능의 이슈를 닫을 때 두 기록을 함께 읽으므로, 이슈 기록에서 닫지 않은 이슈의 인계도 남긴다
 //   notice-digest, done-seen, unanswered, decision-pending
 //                                    루프에 등록되지 않았고, 코디네이터 터미널이 없고, 끝나지 않은 worker 도 없는 Run 의 파일이다
 //   compact                          압축 직후 훅이 한 번 읽는다. 기한만 본다
@@ -18,11 +20,14 @@
 
 import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync } from "node:fs"
 import { basename, join } from "node:path"
+import { issueKey } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
+import { readIssues } from "../../lib/board/issues.ts"
 import { LookupError } from "../../lib/cleanup/ownership.ts"
 import { moveRetained } from "../../lib/cleanup/folder-retention.ts"
 import { runCoordinators } from "../../lib/coordinator/main-coordinator.ts"
 import { archiveRequest, archivableRequests } from "../../lib/coordinator/requests.ts"
+import { ledgerSynced } from "../../lib/distribution/distribute.ts"
 import { openRows, readLedger } from "../../lib/distribution/handoff-ledger.ts"
 import { finished, handoffDir, readRecords } from "../../lib/distribution/handoff-records.ts"
 import { readRelays } from "../../lib/distribution/relay-records.ts"
@@ -30,7 +35,7 @@ import { HOLD_MS } from "../../lib/launch/relaunch-hold.ts"
 import { LOCK } from "../../lib/launch/resume.ts"
 import { LEFTOVER, LEFTOVER_MS } from "../../lib/owner-lock.ts"
 import { alive } from "../../lib/process.ts"
-import { oldFiles } from "../../lib/queue/queue-logs.ts"
+import { oldFiles, RETENTION_DAY_MS } from "../../lib/queue/queue-logs.ts"
 import { isFinished } from "../../lib/worker/worker-state.ts"
 import type { StepContext } from "./context.ts"
 import { lookupOf } from "./prs.ts"
@@ -127,13 +132,21 @@ function handoffFiles(repo: string, facts: FinishedFacts): string[] {
         .map((relay) => relay.handoff),
     )
     const ledger = readLedger()
+    const synced = ledgerSynced(repo, ledger)
     const open = new Set(openRows(ledger).map((row) => row.handoff))
+    const issueClosed = new Set(ledger.rows.filter((row) => row.endReason === "issue-closed").map((row) => row.handoff))
+    const issues = readIssues(repo)
+    const unclosed = new Set(
+      Object.values(issues.items)
+        .map((item) => issueKey(item.issue))
+        .filter((key) => key !== null && !issues.closures[key]?.closed),
+    )
     return old
       .filter((record) => {
-        if (asked.has(record.id)) return false
+        if (asked.has(record.id) || (unclosed.has(issueKey(record.issue)) && !issueClosed.has(record.id))) return false
         if (record.role === "receive") return record.pullDoneAt !== undefined || (facts.itemDone?.(record.item) ?? false)
-        // 장부에 id 가 없으면 잃었거나 읽지 못한 것이다. 보낸 기록으로 줄을 다시 만들어야 하므로 남긴다
-        return ledger.id !== "" && !open.has(record.id) && (!record.pullRequestedAt || record.pullSettledAt !== undefined)
+        // 장부를 잃었거나 다른 저장소가 새로 만들었으면 보낸 기록으로 줄을 다시 만들어야 하므로 남긴다
+        return synced && !open.has(record.id) && (!record.pullRequestedAt || record.pullSettledAt !== undefined)
       })
       .map((record) => join(handoffDir(repo), `${record.id}.json`))
   } catch {
@@ -199,14 +212,15 @@ export async function sweepFinishedState(ctx: StepContext, stateDir: string, fac
   }
 
   const { itemDone } = facts
+  const requestCutoff = Math.min(cutoff, now - RETENTION_DAY_MS)
   if (itemDone) {
-    for (const { number, file } of archivableRequests(repo, cutoff, itemDone)) {
+    for (const { number, file } of archivableRequests(repo, requestCutoff, itemDone)) {
       if (!args.apply) {
         move(file, "requests")
         continue
       }
       try {
-        archiveRequest(repo, number, cutoff, itemDone, () => move(file, "requests"))
+        archiveRequest(repo, number, requestCutoff, itemDone, () => move(file, "requests"))
       } catch (e) {
         log(`보존 기한이 지난 파일을 남긴다 ${file}: ${(e as Error).message}`)
       }

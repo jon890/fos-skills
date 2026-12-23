@@ -57,7 +57,7 @@ import { locked } from "../flock.ts"
 import { ghRepoVisibility } from "../github/gh.ts"
 import { github } from "../github/port.ts"
 import { git, mainCheckout } from "../git.ts"
-import { dropReservation, editLedger, endByHandoff, openCounts, openRow, openRows, readLedger, recordSend, RESERVE_STALE_MS, type EndReason, type LedgerRow } from "./handoff-ledger.ts"
+import { dropReservation, editLedger, endByHandoff, openCounts, openRow, openRows, readLedger, recordSend, RESERVE_STALE_MS, type EndReason, type Ledger, type LedgerRow } from "./handoff-ledger.ts"
 import { activeHandoff, lockFile, readRecord, readRecords, recordedAtOf, SUMMARY_MAX, summaryProblem, writeRecord, type HandoffRecord } from "./handoff-records.ts"
 import { ensureIssueForDistribution, featureRepoOf, repoKey } from "../board/issues.ts"
 import { dropLaunchWaitsOfItem, editLaunchWaits, launchWaits } from "../launch/launch-queue.ts"
@@ -216,6 +216,11 @@ export function closeLedgerRows(now: number, repo?: string): number {
     })
   }
   return ends.length + stale.length
+}
+
+// 이 저장소의 보낸 기록을 지금 장부에 맞춘 적이 있는가. 아니면 장부에 줄이 없는 것이 끝났다는 뜻이 아니다
+export function ledgerSynced(repo: string, ledger: Ledger): boolean {
+  return ledger.id !== "" && readMemo(repo).ledger === ledger.id
 }
 
 // 장부를 잃고 새로 만든 뒤 처음이면 이 저장소의 보낸 기록으로 줄을 다시 만든다. 이미 끝난 기능은 다음 끝내기 조회가 이슈 상태로 다시 끝낸다

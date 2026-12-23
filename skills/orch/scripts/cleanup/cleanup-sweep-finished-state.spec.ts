@@ -144,6 +144,13 @@ describe("요청 기록", () => {
     kept(stay, out)
   })
 
+  test("기한이 0 일이어도 오늘 끝낸 일 보고가 읽도록 하루 안에 끝난 요청은 남긴다", async () => {
+    board([])
+    writeFileSync(join(fx.repo, ".orch/config.json"), JSON.stringify({ cleanup: { state_days: 0 } }))
+    const stay = [request(1, "done", { updated_at: new Date(Date.now() - DAY / 2).toISOString() })]
+    kept(stay, await sweep())
+  })
+
   test("보드를 읽지 못하면 끝난 요청도 남긴다", async () => {
     board("{")
     const stay = [request(1, "done")]
@@ -235,6 +242,7 @@ describe("맥 사이 인계 기록", () => {
     fx.env.ORCH_MACHINE_DIR = machine
     mkdirSync(join(machine, "distribute"), { recursive: true })
     writeFileSync(join(machine, "distribute/ledger.json"), JSON.stringify(value))
+    file("distribute.json", { ledger: "ledger" })
   }
 
   test("기능까지 끝난 인계만 옮기고 진행 중인 인계와 열린 질문이 있는 인계는 남긴다", async () => {
@@ -259,6 +267,39 @@ describe("맥 사이 인계 기록", () => {
     const out = await sweep()
     moved(ended, out)
     kept(stay, out)
+  })
+
+  const ISSUE = "https://github.com/o/r/issues/7"
+  function issues(closed: boolean): void {
+    file("issues.json", { baseline: {}, items: { "item-1": { item: "item-1", issue: ISSUE, state: "handed-off" } }, closures: { "o/r#7": closed ? { closed: true } : {} } })
+  }
+
+  test("되돌아온 기능의 이슈를 아직 닫지 않았으면 보낸 기록과 받은 기록을 남기고, 닫은 뒤에 옮긴다", async () => {
+    board([{ id: "item-2", status: "done" }])
+    ledger({ id: "ledger", rows: [{ instance: "x", repo: fx.repo, item: "item-1", handoff: id(1), recordedAt: at, endedAt: at, endReason: "returned" }] })
+    issues(false)
+    const pair = [handoff(1, "send", "done", { issue: ISSUE }), handoff(2, "receive", "replied", { issue: ISSUE, returned: true })]
+    kept(pair, await sweep())
+    issues(true)
+    moved(pair, await sweep())
+  })
+
+  test("다른 맥에서 이슈가 닫혀 장부의 줄이 끝난 인계는 옮긴다", async () => {
+    board([])
+    ledger({ id: "ledger", rows: [{ instance: "x", repo: fx.repo, item: "item-1", handoff: id(1), recordedAt: at, endedAt: at, endReason: "issue-closed" }] })
+    issues(false)
+    moved([handoff(1, "send", "done", { issue: ISSUE })], await sweep())
+  })
+
+  test("이슈 기록을 읽지 못했거나, 장부를 다른 저장소가 새로 만들었으면 남긴다", async () => {
+    board([])
+    ledger({ id: "ledger", rows: [] })
+    file("issues.json", "{")
+    const stay = [handoff(1, "send", "done")]
+    kept(stay, await sweep())
+    rmSync(statePath("issues.json"))
+    file("distribute.json", { ledger: "old-ledger" })
+    kept(stay, await sweep())
   })
 
   test("넘김 장부나 보드를 읽지 못하면 남긴다", async () => {
