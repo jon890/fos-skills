@@ -614,7 +614,7 @@ test("스크립트, 주석, raw HTML 이 든 .md 는 본문이 잘리거나 사�
     assert.ok(html.includes("add &lt;id&gt; &lt;!-- 메모 --&gt;"))
     assert.ok(!html.includes("<!-- 메모"))
     assert.match(html, /<textarea id="src" hidden>\n# 계획/)
-    assert.match(html, /renderer: \{ html:/)
+    assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/)
   } finally {
     f.clean()
   }
