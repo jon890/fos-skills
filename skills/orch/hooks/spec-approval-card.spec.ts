@@ -170,6 +170,41 @@ describe("메인 세션이 쓴 스펙", () => {
     assert.equal(other.cards().length, 1, "스펙이라는 말로 확인을 묻는 질문")
   })
 
+  test("자동 카드의 미리보기는 원문을 담은 HTML 이고, 틀만 달라진 카드는 새 판으로 올리지 않는다", async () => {
+    const f = reviewed()
+    await f.stop()
+    const [card] = f.cards()
+    assert.match(card.preview!.path, /approval-[0-9a-f]{12}\.html$/)
+    assert.ok(readFileSync(card.preview!.path, "utf8").includes(specText()))
+    assert.equal(card.preview!.source!.sha256, createHash("sha256").update(specText()).digest("hex"))
+    const file = join(f.root, ".orch/state/approvals.json")
+    const current = JSON.parse(readFileSync(file, "utf8")) as ApprovalFile
+    writeFileSync(card.preview!.path, "<html><body>다른 틀</body></html>")
+    writeFileSync(file, JSON.stringify({ ...current, entries: current.entries.map((entry) => ({ ...entry, preview: { ...entry.preview!, sha256: "0".repeat(64) } })) }))
+    assert.equal(await f.stop(), "")
+    assert.equal(f.cards().length, 1)
+  })
+
+  test("끝 줄만 지운 스펙은 옛 HTML 에 들어 있는 내용이어도 새 판으로 올린다", async () => {
+    const f = reviewed({ second: true })
+    await f.stop()
+    f.write(f.spec, specText({ second: true }).replace(/\| DECISION2[^\n]*\n$/, ""))
+    await f.stop()
+    assert.deepEqual(
+      f.cards().map((card) => card.state),
+      ["replaced", "open"],
+    )
+  })
+
+  test("HTML 로 만들지 못하는 본문은 카드를 빠뜨리지 않고 원문을 연결한 채 이유를 알린다", async () => {
+    const f = reviewed({ goal: "본문에 </script> 를 적는다." })
+    const lines = (await f.stop()).split("\n")
+    assert.match(lines[0], /승인 카드를 올렸다$/)
+    assert.match(lines[1], /^SPEC-CARD-FAIL .* 원문을 연결했다/)
+    assert.equal(f.cards()[0].preview!.path.endsWith("spec.md"), true)
+    assert.equal(f.cards()[0].preview!.source, undefined)
+  })
+
   test("결정의 답이 비어 있는 쓰는 중인 스펙은 올리지 않는다", async () => {
     const f = reviewed({ answer: "미정" })
     assert.equal(await f.stop(), "")

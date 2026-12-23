@@ -566,6 +566,56 @@ test("post 가 아닌 종류는 표지 없는 미리보기도 그대로 받는�
     f.clean()
   }
 })
+test("직접 올린 .md 카드는 종류와 상관없이 HTML 을 연결하고, check 는 HTML 과 원문이 모두 그대로일 때만 통과한다", async () => {
+  const f = fixture()
+  try {
+    const plan = join(f.root, ".orch/previews/demo/plan.md")
+    writeFileSync(plan, "# 직접 쓴 계획\n\n본문 {{TITLE}} 그대로\n")
+    for (const [id, kind, extra] of [
+      ["a", "spec", []],
+      ["b", "step", ["--item", "item", "--step", "2"]],
+    ] as const) {
+      const result = await f.run(["add", id, "--title", "제목 <1>", "--kind", kind, "--preview", plan, "--run", "R", ...extra])
+      assert.equal(result.code, 0, result.err)
+    }
+    for (const entry of f.read().entries) {
+      const html = readFileSync(entry.preview!.path, "utf8")
+      assert.ok(entry.preview!.path.endsWith(".html"), entry.preview!.path)
+      assert.equal(entry.preview!.source!.path, plan)
+      assert.ok(html.includes("본문 {{TITLE}} 그대로"))
+      assert.ok(html.includes("제목 &lt;1&gt;"))
+      assert.ok(!html.includes("GitHub 미리보기"))
+    }
+    // 같은 원문을 다시 올리면 내용이 다르다고 거절하지 않는다
+    assert.equal((await f.run(["add", "a", "--title", "제목 <1>", "--kind", "spec", "--preview", plan, "--run", "R"])).code, 0)
+    f.approve()
+    const approved = f.read().entries.at(-1)!
+    assert.equal((await f.run(["check", "a", "--peek"])).out, "APPROVAL-OK a")
+    writeFileSync(plan, "# 고친 계획\n")
+    const changed = await f.run(["check", "a", "--peek"])
+    assert.equal(changed.code, 1)
+    assert.match(changed.err + changed.out, /미리보기가 바뀜/)
+    writeFileSync(plan, "# 직접 쓴 계획\n\n본문 {{TITLE}} 그대로\n")
+    writeFileSync(approved.preview!.path, "<html></html>")
+    const shell = await f.run(["check", "a", "--peek"])
+    assert.match(shell.err + shell.out, /미리보기가 바뀜/)
+  } finally {
+    f.clean()
+  }
+})
+test("HTML 로 만들지 못하는 .md 는 원문을 연결해 카드를 올리고 이유를 stderr 에 낸다", async () => {
+  const f = fixture()
+  try {
+    const plan = join(f.root, ".orch/previews/demo/plan.md")
+    writeFileSync(plan, "# 계획\n\n<script></script>\n")
+    const result = await f.run(["add", "a", "--title", "제목", "--kind", "spec", "--preview", plan, "--run", "R"])
+    assert.equal(result.code, 0, result.err)
+    assert.equal(result.err, "미리보기를 HTML 로 만들지 못해 원문을 연결했다: 본문에 </script> 가 있다")
+    assert.deepEqual(f.read().entries[0].preview, { path: plan, sha256: previewSha(plan) })
+  } finally {
+    f.clean()
+  }
+})
 test("없는 미리보기와 빈 Run 은 저장하지 않고 진입점도 Run 누락을 1로 낸다", async () => {
   const f = fixture()
   try {

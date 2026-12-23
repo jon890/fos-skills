@@ -91,9 +91,14 @@ export function cardToRaise(entries: Approval[], record: CardRecord, target: Car
   const { id, main, run, spec } = target
   // content-preview 가 만든 HTML 미리보기는 스펙 원문을 그대로 담는다. md 사본은 일부만 같아도 다른 판이라 해시로만 본다
   const body = spec.text.trim()
-  const sameContent = (entry: Approval) =>
-    entry.preview !== null && (entry.preview.sha256 === spec.sha || (!entry.preview.path.endsWith(".md") && (preview(entry.preview.path)?.includes(body) ?? false)))
-  const manual = (entry: Approval) => entry.state === "open" && entry.run === run && !record[entry.id] && entry.preview !== null && titleOf(preview(entry.preview.path) ?? "") === spec.title
+  const sameContent = (entry: Approval) => {
+    if (entry.preview === null) return false
+    // 원문을 함께 둔 카드는 HTML 껍데기와 무관하게 원문 해시로만 본다
+    if (entry.preview.source) return entry.preview.source.sha256 === spec.sha
+    return entry.preview.sha256 === spec.sha || (!entry.preview.path.endsWith(".md") && (preview(entry.preview.path)?.includes(body) ?? false))
+  }
+  const manual = (entry: Approval) =>
+    entry.state === "open" && entry.run === run && !record[entry.id] && entry.preview !== null && titleOf(preview(entry.preview.source?.path ?? entry.preview.path) ?? "") === spec.title
   const mine = entries.filter((entry) => entry.kind === "spec" && (entry.id === id || record[entry.id]?.main === main || sameContent(entry) || manual(entry)))
   if (!mine.length) return Object.values(record).some((row) => row.main === main && row.sha === spec.sha) ? null : { id, raise: true, drop: [] }
   const last = mine.reduce((latest, entry) => (entry.version > latest.version ? entry : latest))
