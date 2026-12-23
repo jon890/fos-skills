@@ -304,7 +304,7 @@ worker 를 띄우는 두 곳(`launch-worker.ts`, 후속 지시서를 보내는 `
 
 - `core/config.ts` 의 `BOARD_KEYS` 에 키를 더한다. 값은 새 함수 `autoAdvanceOf(config)` 가 읽는다. board 절의 다른 값을 읽는 `boardSettingsFromConfig` 에는 넣지 않는다. 넣으면 이 값 하나가 틀렸을 때 보드 동기화의 머지 반영과 띄울 때의 보드 연결까지 함께 실패한다.
 - 값이 틀리면 `auto-check` 는 종료 코드 2 로 끝난다. 루프는 시작할 때 설정을 읽는 `loop/steps/context.ts` 의 `context()` 에서 함께 읽어, 다른 설정 오류처럼 시작하지 않고 종료 코드 2 로 끝난다(PR B).
-- `docs/data-schema.md` 와 `references/overlay.md` 의 설정 표에 더한다.
+- `docs/data-schema.md` 와 오버레이 안내의 설정 표에 더한다.
 
 ### `[ask]` 단계와 승인 대기
 

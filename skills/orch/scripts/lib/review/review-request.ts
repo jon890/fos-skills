@@ -191,7 +191,7 @@ export function autoReviewHintLines(found: { ok: true; logins: string[] } | { ok
   }
   const unknown = found.logins.filter((login) => !KNOWN_BOTS[login])
   if (unknown.length > 0) {
-    lines.push(`${unknown.join(", ")} 는 넣을 값을 모른다. 영수증 표지와 커밋 줄은 skills/orch/references/overlay.md 의 "믿는 리뷰 봇의 영수증" 을 보고 정한다`)
+    lines.push(`${unknown.join(", ")} 는 넣을 값을 모른다. 영수증 표지와 커밋 줄은 orch config show --all queue.auto_review 의 예를 보고 정한다`)
   }
   return lines
 }

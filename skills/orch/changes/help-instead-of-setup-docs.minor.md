@@ -1,0 +1,4 @@
+- `orch init --help` 가 처음 설정하는 순서를, `orch config --help` 가 값, 명령, 글을 나눠 두는 자리를 알려 줘요.
+- `orch paths --help` 가 폴더마다 담는 것과 지우는 때를, `orch fragments --help` 가 공용 지침 조각을 고치는 순서를 알려 줘요.
+- 복사해 채우는 양식 `templates/overlay.md`, `templates/hook.ts`, `templates/repo-script.md` 가 생겼어요.
+- 호환성: `references/` 의 `overlay.md`, `hooks.md`, `onboarding.md`, `shared-fragments.md` 가 없어졌어요. 링크한 문서는 위 도움말과 양식으로 바꿔 주세요.

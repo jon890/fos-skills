@@ -11,11 +11,11 @@
 
 ## 책임과 경계
 
-원본은 읽는 코드와 함께 배포한다. 같은 orch 번들을 쓰면 네트워크 조회 없이 같은 사본을 만들 수 있다. 원본 배치와 기존 공통 지시서 명령의 관계는 [공통 지침 조각 참조](../../../../skills/orch/references/shared-fragments.md)가 설명한다.
+원본은 읽는 코드와 함께 배포한다. 같은 orch 번들을 쓰면 네트워크 조회 없이 같은 사본을 만들 수 있다. 원본 배치와 기존 공통 지시서 명령의 관계는 `orch fragments --help`가 설명한다.
 
 ## 인터페이스와 데이터
 
-표지 형식, 반영 명령과 doctor 출력은 [공통 지침 조각 참조](../../../../skills/orch/references/shared-fragments.md)를 따른다.
+표지 형식, 반영 명령과 doctor 출력은 `orch fragments --help`를 따른다.
 
 ## 실패와 일관성
 

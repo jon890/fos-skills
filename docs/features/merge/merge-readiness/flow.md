@@ -68,7 +68,7 @@ flowchart TD
 - 다시 리뷰받을 지적이 없으면 앞 커밋의 봇 영수증도 인정한다.
 - 리뷰 댓글의 문구로는 정하지 않는다.
 
-설정 방법은 [자동 머지 리뷰 조건](../../../../skills/orch/references/overlay.md#자동-머지-리뷰-조건)에 있다.
+설정 방법은 `orch config show --all queue.auto_review` 가 보인다.
 
 ## 순서와 마이그레이션
 

@@ -17,7 +17,7 @@
 | REQ4 | 기록 파일을 쓰지 못하게 막는다 | 경고 한 줄, 보류는 그대로 | 통과 |
 | REQ5 | REQ2 를 옵션 없음, `--continue-on-hold`, `--stop-on-hold`, `--require-up-to-date`, `--up-to-date-when overlap` 으로 돌린다 | 다섯 경로 모두 같은 결과 | 통과 |
 | REQ6 | before-merge 의 0, 10, 12 와 before-cleanup, verify-merged, after-merge 의 11 | 0 pass, 10 reject, 12 fail. 다른 이벤트의 11 은 `HOOK-FAIL <이벤트> 11`. 기존 머지 큐 테스트도 모두 통과 | 통과 |
-| REQ7 | `events.ts` 머리 주석, `references/hooks.md` 「실패 줄 읽기」, `docs/flow.md` 「갈래」, `docs/data-schema.md`, `merge_queue.ts` 머리 주석을 설계와 대조. `check-skill-docs.ts`, 한국어 검사 | 합치기 요청의 값과 큐의 동작이 있다 | 통과 |
+| REQ7 | `events.ts` 머리 주석, 핸들러 안내 「실패 줄 읽기」, `docs/flow.md` 「갈래」, `docs/data-schema.md`, `merge_queue.ts` 머리 주석을 설계와 대조. `check-skill-docs.ts`, 한국어 검사 | 합치기 요청의 값과 큐의 동작이 있다 | 통과 |
 | REQ8 | 한도 보류 기록이 있는 PR 로 루프 한 틱. `orch-loop-auto-merge.spec.ts`, `orch-loop-refresh.spec.ts`, `core-merge-readiness.spec.ts` | 같은 HEAD 는 `AUTO-MERGE-WAIT #1 base 합치기 요청 한도로 보류한 HEAD`, 큐를 걸지 않는다. 최신화는 `REFRESH-WAIT … 한도로 보류했다` 이고 update-branch 도 worker 지시도 없다. HEAD 가 다르면 다시 판정해 건다 | 통과 |
 | 스펙 DECISION7 | 앞지르기 시도 중인 뒤 PR 의 핸들러가 11 | `2 앞지르지 않는다: 훅이 base 합치기를 요청했다`, 제 차례에 머지 | 통과 |
 | 스펙 DECISION8 | 뒤처지지 않은 PR 에 11 | update-branch 없이 `STOP 1 합치기 요청을 받았지만 base(main) 보다 뒤처지지 않았다: <이유>` | 통과 |

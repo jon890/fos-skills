@@ -12,7 +12,7 @@
 | REQ4 | 횟수는 큐 실행 하나의 `StepState.hookUpdates`(PR 번호에서 횟수로)에 둔다. 넷째 요청이면 한도 보류 기록(아래 「한도 보류 기록」)에 PR 과 HEAD 를 쓰고 `HOOK-UPDATE-LIMIT <PR> <HEAD>` 줄을 낸 뒤 `STOP <PR> HOOK-UPDATE 한도(3번)를 넘었다: <이유>` 로 보류한다 |
 | REQ5 | `mergeForHook` 은 `--require-up-to-date`, `--up-to-date-when`, `--stop-on-hold` 를 보지 않고, 합친 뒤 대기를 미루지 않는다(DECISION8). 미룸은 자동 머지 경로에서만 켜지므로 미루면 경로마다 결과가 달라진다. 한도 보류 기록도 큐가 쓰므로 누가 건 큐든 같다 |
 | REQ6 | 11 을 `update` 로 읽는 것은 이벤트 표의 `updatable` 이 켜진 이벤트뿐이다. 나머지 이벤트의 11 과 before-merge 의 0, 10, 그 밖의 값은 지금 판정 그대로다 |
-| REQ7 | 계약 원본(`events.ts` 머리 주석), 큐 출력 계약(`queue/merge_queue.ts` 머리 주석의 before-merge 와 「보류」), 루프 동작(`loop/steps/auto-merge.ts`, `loop/steps/refresh.ts` 머리 주석), 안내 문서(`references/hooks.md`, `docs/flow.md`, `docs/data-schema.md`)를 같은 PR 에서 고친다 |
+| REQ7 | 계약 원본(`events.ts` 머리 주석), 큐 출력 계약(`queue/merge_queue.ts` 머리 주석의 before-merge 와 「보류」), 루프 동작(`loop/steps/auto-merge.ts`, `loop/steps/refresh.ts` 머리 주석), 안내 문서(핸들러 안내, `docs/flow.md`, `docs/data-schema.md`)를 같은 PR 에서 고친다 |
 | REQ8 | 큐가 쓴 한도 보류 기록을 상주 루프가 읽기만 한다. 자동 머지는 기록의 HEAD 가 지금 HEAD 와 같은 PR 을 걸지 않는다. 루프의 최신화(refresh)도 그 PR 에 update-branch 나 worker 합치기 지시를 보내지 않는다. HEAD 가 다르면 새 push 로 보고 다시 판정한다 |
 
 ## 책임과 경계

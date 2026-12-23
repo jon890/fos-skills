@@ -199,4 +199,4 @@ pipeline: fromKeys(PIPELINE, {
 - 5 는 읽는 곳이 가장 많고 머지 동작에 관련된다. 명령 옵션(`queue/steps/options.ts`)과 설정 기본값(`lib/queue/queue-defaults.ts`)이 합쳐지는 판정을 값 꼴로 옮길 수 있는지 plan 이 먼저 확인한다. 옮기지 못하면 그 절의 표본 테스트 행은 남는다.
 - 6 의 진입 조건은 위 "표본 테스트를 지우는 조건" 과 "다른 도구가 읽는 키 목록" 이다. `section` 을 타입 구역 안으로 숨기고, `check-drift.ts` 가 표를 읽게 바꾼 뒤 `*_KEYS` 를 정리하고, 표 밖 거절이 남지 않은 표본 테스트 행을 지운다. 이때 [설정 명령 설계](../orch-config-cli/design.md)의 "읽는 쪽과 어긋나지 않는지는 표본 테스트가 본다" 는 설명을 표에서 만든 검사로 고친다. 같은 문서의 "검사표는 orch-config 와 doctor 만 부른다" 는 지금 코드(`core/init.ts`, `lib/setup/config-reference.ts`, `lib/setup/init-apply.ts` 도 부른다)와 이미 다르므로 함께 바로잡는다.
 
-각 PR 의 확인은 위 "검증 전략" 의 해당 행과 그 절을 읽는 기존 테스트다. 다른 기능의 규칙은 바뀌지 않는다. 사람이 읽는 문서 표 두 곳(`skills/orch/references/overlay.md`, `docs/data-schema.md`)은 스펙 DECISION11 대로 고치지 않는다.
+각 PR 의 확인은 위 "검증 전략" 의 해당 행과 그 절을 읽는 기존 테스트다. 다른 기능의 규칙은 바뀌지 않는다. 사람이 읽는 문서 표 두 곳(오버레이 안내, `docs/data-schema.md`)은 스펙 DECISION11 대로 고치지 않는다.

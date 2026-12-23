@@ -1,5 +1,5 @@
-// orch 작업 폴더(handoff/, data/)에서 휴지통으로 옮길 항목을 고른다. 폴더마다 담는 것, 이름 꼴, 지우는 때는
-// references/overlay.md 「orch 작업 폴더」 표가 소유하고, 이 파일은 그 표의 handoff, data, previews 줄을 판정한다.
+// orch 작업 폴더(from-workers/, data/, previews/)에서 휴지통으로 옮길 항목을 고른다. 이름 꼴과 지우는 때의 자세한 기준은 이 주석이,
+// 폴더마다의 요약은 `orch paths --help`(lib/help/setup.ts)가 갖는다. 아래의 handoff/ 는 from-workers/ 의 옛 이름이다.
 // 정기 정리(cleanup/steps/state.ts)와 `orch cleanup handoff`(handoff 와 previews)가 쓴다. specs 줄은 cleanup/steps/specs.ts 가 본다.
 //
 // handoff/ 의 이름 꼴은 `pr-<번호>/` 와 `pending/<워크트리 이름>/` 두 가지다. 바로 아래 항목과 pending 바로 아래 항목만 본다.

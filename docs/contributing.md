@@ -143,7 +143,7 @@ CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.
 
 - PR 은 draft 없이 main 으로 열어요.
 - CI 의 `Tests` job 이 통과해야 머지해요.
-- orch 를 쓰면 이 저장소의 고유 규칙은 각자의 `.orch/overlay.md` 에 둬요. git 이 추적하지 않고, 적는 법은 [orch 오버레이 문서](../skills/orch/references/overlay.md)가 정해요.
+- orch 를 쓰면 이 저장소의 고유 규칙은 각자의 `.orch/overlay.md` 에 둬요. git 이 추적하지 않고, 적는 법은 [오버레이 양식](../skills/orch/templates/overlay.md)에 있어요.
 - 루트 README, `docs/`, 스킬 README 가 지금 동작과 어긋났으면 저장소 스킬 [`docs-refresh`](../.claude/skills/docs-refresh/SKILL.md) 로 고쳐 문서 PR 을 올려요. 플러그인에 넣지 않고 이 저장소에서만 떠요.
 
 ## 고치는 동안

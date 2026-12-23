@@ -2,7 +2,7 @@
 // 사용법: orch init [--repo DIR] [--json] [--out <확인 파일>] | orch init [--repo DIR] --apply <확인 파일>
 //   제안: 설정과 공통 지시서를 쓰지 않고 조사 중 찾은 명령을 실행하지 않는다. --out 은 확인 파일 초안을 준 경로에만 쓴다.
 //   적용: 확인 파일의 지문이 지금 설정과 공통 지시서와 같을 때만 쓴다. 다르면 쓰지 않고 새 제안을 낸다.
-// 판정은 core/init.ts, 근거는 lib/setup/init-evidence.ts, 쓰기는 lib/setup/init-apply.ts 가 맡는다. 확인 파일 형식은 skills/orch/references/onboarding.md 다.
+// 판정은 core/init.ts, 근거는 lib/setup/init-evidence.ts, 쓰기는 lib/setup/init-apply.ts 가 맡는다. 확인 파일을 채우는 법은 lib/help/setup.ts 의 INIT_GUIDE 다.
 // 종료 코드: 0 제안이나 적용 성공, 1 적용하지 않았거나 일부를 거절했다(이유를 INIT- 줄로 낸다), 2 사용법이나 파일 오류.
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { isAbsolute, resolve } from "node:path"

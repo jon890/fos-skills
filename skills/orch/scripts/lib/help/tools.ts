@@ -22,7 +22,7 @@ export const QUESTION_CLOSE: HelpDoc = {
 export const INIT: HelpDoc = {
   command: "orch init",
   purpose:
-    "저장소를 읽어 orch 설정을 제안하고, 확인받은 변경만 적용한다. 순서: --out 으로 확인 파일 초안을 만들고, 사용자에게 확인받아 고치고, --apply 로 쓴다. 확인 파일 형식은 references/onboarding.md 에 있다.",
+    '저장소를 읽어 orch 설정을 제안하고, 확인받은 변경만 적용한다. 순서: 옵션 없이 제안을 보고, --out "$(orch paths tmp)/init-confirm.json" 으로 확인 파일 초안을 만들고, 사용자에게 확인받은 값만 채우고, --apply 로 쓴다.',
   args: "[--repo DIR] [--json] [--out 파일] | [--repo DIR] --apply <확인 파일>",
   options: [REPO, ["--json", "제안과 초안을 JSON 으로"], ["--out", "확인 파일 초안을 저장소 밖에 쓴다"], ["--apply", "만든 뒤 설정과 공통 지시서가 안 바뀌었을 때만 쓴다"]],
   exit: "0 제안이나 적용 성공, 1 적용하지 않았거나 일부 거절, 2 사용법이나 파일 오류",

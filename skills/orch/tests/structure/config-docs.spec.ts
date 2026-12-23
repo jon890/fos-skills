@@ -10,18 +10,17 @@ import { CONFIG_DETAILS } from "../../scripts/core/config-details.ts"
 import { CONFIG_KEYS } from "../../scripts/core/config-keys.ts"
 import { docOf, KEYS } from "../../scripts/core/config-schema.ts"
 import { showAllRows } from "../../scripts/lib/setup/config-reference.ts"
+import { CONFIG_GUIDE } from "../../scripts/lib/help/setup.ts"
 import { ruleBodies } from "../../scripts/lib/spec/common-rules.ts"
 
 const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8")
 
 test("설정을 바꾸라는 안내는 config 명령으로 이어진다", () => {
-  for (const name of ["overlay", "heavy-checks", "board", "hooks", "cleanup"]) {
+  for (const name of ["heavy-checks", "board", "cleanup"]) {
     assert.match(read(`../../references/${name}.md`), /orch config set/, name)
   }
-  const overlay = read("../../references/overlay.md")
-  for (const command of ["show", "get", "set", "unset"]) assert.ok(overlay.includes(`orch config ${command}`), command)
-  assert.match(overlay, /--json/)
-  assert.match(overlay, /--run/)
+  assert.match(CONFIG_GUIDE, /orch config show --all/)
+  assert.match(read("../../templates/overlay.md"), /orch config set/)
 })
 
 test("공통 지시서는 worker 의 설정 변경 명령 호출을 금지한다", () => {

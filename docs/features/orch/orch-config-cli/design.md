@@ -19,7 +19,7 @@ PR 은 「PR 나누기」 의 번호다.
 | REQ9 | `lib/config.ts` 의 새 `updateConfig` 가 `withFileLock`(`modules/file-lock.ts`) 안에서 다시 읽고, 바꾸고, 옆 파일에 쓴 뒤 이름을 바꾼다. 파일이 없으면 `ensure('config', repo)` 로 orch 루트를 만든다. 옛 위치에 설정이 남은 저장소는 `requireMigrated` 로 먼저 막는다. `doctor migrate` 의 설정 쓰기 두 길도 이 함수로 옮긴다 | PR2 |
 | REQ10 | 명령이 `CONFIG-SET`, `CONFIG-UNSET` 한 줄을 만든다. 이전 값은 잠금 안에서 읽은 값이다 | PR2 |
 | REQ11 | `core/config-schema.ts` 의 `RESTART_KEYS` 에 든 경로를 바꿨고 `lib/loop.ts` 의 `loopStatus` 가 살아 있음이나 다시 확인 필요를 내면 stderr 에 한 줄을 낸다 | PR2 |
-| REQ12 | `skills/orch/references/overlay.md` 에 「설정 바꾸기」 절을 두고, 값을 직접 두라는 안내(`replying.md`, `heavy-checks.md`, `board.md`, `hooks.md`, `cleanup.md`, 지시서 쓰기 안내)를 `orch config set` 예시로 바꾼다. 키 타입 표도 코드 기준으로 맞춘다 | PR2 |
+| REQ12 | 오버레이 안내에 「설정 바꾸기」 절을 두고, 값을 직접 두라는 안내(`replying.md`, `heavy-checks.md`, `board.md`, `hooks.md`, `cleanup.md`, 지시서 쓰기 안내)를 `orch config set` 예시로 바꾼다. 키 타입 표도 코드 기준으로 맞춘다 | PR2 |
 | REQ13 | 공통 지시서 틀(`skills/orch/templates/spec-common.md`)에 `<!-- orch-rule: no-config-edit -->` 항목을 더한다 | PR2 |
 
 ## PR 나누기
@@ -270,7 +270,7 @@ orch config unset <경로>...
 `orch-doctor.ts` 의 설정 검사(415~432행)를 아래로 바꾼다. `OLD-INBOX-FILTER` 줄은 그대로다.
 
 - 파일을 `readConfigFile` 로 읽는다. 깨진 JSON 은 `INVALID-CONFIG config.json <이유>` 하나를 낸다.
-- 그 밖에는 `problems` 의 문제마다 `INVALID-CONFIG <경로> <이유>` 를 낸다. 옛 설정 칸의 이유는 지금 문구처럼 `orch doctor migrate-hooks --repo <저장소> --apply` 를 담아 `references/hooks.md` 줄 표의 꼴에 맞는다.
+- 그 밖에는 `problems` 의 문제마다 `INVALID-CONFIG <경로> <이유>` 를 낸다. 옛 설정 칸의 이유는 지금 문구처럼 `orch doctor migrate-hooks --repo <저장소> --apply` 를 담아 핸들러 안내 줄 표의 꼴에 맞는다.
 - 검사표를 못 불러오면 `CLI-DEPS-MISSING <이유>` 를 내고 설정 검사를 건너뛴다. 종료 코드에는 넣지 않는다. 다른 doctor 검사는 돈다.
 
 ## 실패와 일관성

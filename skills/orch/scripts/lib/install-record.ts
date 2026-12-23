@@ -1,6 +1,6 @@
 // 설치 기록에서 지금 쓸 fos-skills 번들을 고르는 규칙의 원본이다. 외부 패키지를 쓰지 않고 import 할 때 부수 효과가 없다.
 // 진입점(bin/orch.ts)과 직접 실행 경고(lib/bundle.ts)가 번들을 고른다. doctor 와 worker 는 checkInstallPaths 로 설치 기록의 경로를 점검한다.
-// 플러그인 루트의 실행기(bin/orch, CommonJS)와 references/overlay.md 의 한 줄 풀이는 이것을 import 할 수 없어 같은 규칙을 다시 쓴다.
+// 플러그인 루트의 실행기(bin/orch, CommonJS)와 templates/repo-script.md 의 한 줄 풀이는 이것을 import 할 수 없어 같은 규칙을 다시 쓴다.
 // 세 구현은 tests/fixtures/install-records.json 의 같은 사례 표로 묶는다. 규칙을 바꾸면 세 곳과 그 표를 함께 고친다.
 //
 // 규칙(selectBundle):

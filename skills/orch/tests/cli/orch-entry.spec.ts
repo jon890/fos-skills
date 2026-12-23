@@ -481,15 +481,15 @@ test("읽는 쪽이 stdout 파이프를 닫아 EPIPE 가 나면 오류 스택 �
   assert.throws(() => handler(Object.assign(new Error("write EIO"), { code: "EIO" })), /EIO/)
 })
 
-describe("overlay.md 의 실행기 경로 한 줄", () => {
-  const OVERLAY = fileURLToPath(new URL("../../references/overlay.md", import.meta.url))
+describe("repo-script.md 의 실행기 경로 한 줄", () => {
+  const REPO_SCRIPT = fileURLToPath(new URL("../../templates/repo-script.md", import.meta.url))
   const LAUNCHER = fileURLToPath(new URL("../../../../bin/orch", import.meta.url))
 
   // 저장소 스크립트가 붙여 쓰는 줄. `ORCH=$(node -e '<코드>') && "$ORCH" <명령>` 꼴이라 앞의 대입에서 코드만 떼어 평가한다.
   // 셸과 node 를 띄우지 않는다. os.homedir() 가 읽는 HOME 은 이 프로세스의 환경이라 inProcess 로도 바꾼다
   async function resolved(config: string): Promise<Result> {
-    const m = readFileSync(OVERLAY, "utf8").match(/ORCH=\$\(node -e '(.*?)'\) && "\$ORCH"/)
-    assert.ok(m, "overlay.md 에서 실행기를 푸는 줄을 찾지 못했다")
+    const m = readFileSync(REPO_SCRIPT, "utf8").match(/ORCH=\$\(node -e '(.*?)'\) && "\$ORCH"/)
+    assert.ok(m, "repo-script.md 에서 실행기를 푸는 줄을 찾지 못했다")
     const file = join(tmp, "overlay-line.cjs")
     writeFileSync(file, `#!/usr/bin/env node\n${m[1]}\n`)
     let result: Result = { code: 0, stdout: "", stderr: "" }

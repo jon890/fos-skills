@@ -56,7 +56,7 @@
 | 아침 처리 진행 표시 | `<orch>/state/night-log.json` | `orch night morning`, 훅과 상주 루프(알린 날짜만) | 그 날짜의 기록을 옮길 때 그 날짜 항목만 |
 | 밤사이 카드 미리보기 | `<orch>/previews/night-log-<처리한 날짜>/` | `orch night morning` | 미리보기 규칙(카드가 닫히면 옮긴다) |
 
-`references/overlay.md` 의 "작업 산출물의 자리와 지우는 때" 표가 위 자리의 원본이다. PR 2 와 PR 3 이 그 표에 줄을 더하고 `handoff/` 줄을 `from-workers/` 로 바꾼다.
+오버레이 안내의 "작업 산출물의 자리와 지우는 때" 표가 위 자리의 원본이다. PR 2 와 PR 3 이 그 표에 줄을 더하고 `handoff/` 줄을 `from-workers/` 로 바꾼다.
 
 ### 옛 경로 대응 기록
 
@@ -177,7 +177,7 @@
 
 ## 원칙 대조
 
-- 작업 폴더의 자리와 지우는 때는 `references/overlay.md` 표가 원본이라는 규칙(사용자 결정 2026-11-24)을 따른다. 판정 코드는 지금처럼 `lib/folder-retention.ts` 에 모은다.
+- 작업 폴더의 자리와 지우는 때는 오버레이 안내 표가 원본이라는 규칙(사용자 결정 2026-11-24)을 따른다. 판정 코드는 지금처럼 `lib/folder-retention.ts` 에 모은다.
 - [ADR-035](../../../adr/035-orch-main-coordinator.md) 의 Run 규칙은 지시서와 PR 본문을 그 Run 의 것만 옮기게 한다. 미리보기는 Run 에 묶이지 않아 스펙 DECISION14 대로 Run 과 상관없이 보되, 열린 카드와 끝나지 않은 항목이 다른 세션의 미리보기를 지킨다. 지시서 판정은 바꾸지 않는다.
 - 정리는 미리 보기와 `--apply` 를 나누고 지우지 않고 휴지통으로 옮긴다는 기존 규칙을 새 정리(옛 폴더, 밤사이 기록)도 따른다.
 - 승인 카드의 상태 종류는 늘리지 않는다. 기한이 지난 카드는 `cancelled` 와 이유 `expired` 로 닫는다. 보드 창과 `approval check` 가 이미 아는 상태라 화면 코드를 바꾸지 않는다.
@@ -212,7 +212,7 @@
 | 2 | 폴더 방향 나누기와 옛 폴더 옮기기 | REQ1, REQ2, REQ3, REQ4, REQ5, REQ14 | 1 |
 | 3 | 밤사이 기록 | REQ6, REQ7, REQ8, REQ9, REQ10 | 2 |
 
-순서는 스펙 DECISION11 을 따른다. PR 2 와 PR 3 이 함께 고치는 파일은 `lib/paths.ts` 의 `NAMES`, `cleanup/steps/state.ts`(PR 3 은 상태 파일 기한 목록 한 줄), `references/overlay.md` 표, `references/replying.md` 다. 순서대로 머지하면 PR 3 이 PR 2 위에서 시작해 충돌이 없다.
+순서는 스펙 DECISION11 을 따른다. PR 2 와 PR 3 이 함께 고치는 파일은 `lib/paths.ts` 의 `NAMES`, `cleanup/steps/state.ts`(PR 3 은 상태 파일 기한 목록 한 줄), 오버레이 안내 표, `references/replying.md` 다. 순서대로 머지하면 PR 3 이 PR 2 위에서 시작해 충돌이 없다.
 
 ### PR 1 바꿀 파일
 
@@ -223,7 +223,7 @@
 - `scripts/cleanup/handoff-cleanup.ts`: 미리보기를 `push`(Run 에 묶인 후보만 받는 함수) 밖에서 새 판정으로 보고, 카드 만료 단계와 `APPROVAL-EXPIRED` 줄을 정기 정리와 같이 둔다. 미리보기에서 `referenced` 를 쓰지 않는다.
 - `scripts/loop/steps/cleanup.ts`, `scripts/lib/notice-digest.ts`: `APPROVAL-EXPIRED` 알림과 그 종류 등록.
 - `references/waiting.md` 의 알림 표, `docs/data-schema.md` 의 state 표(`approval-expired.json`).
-- `references/overlay.md` 의 `previews/` 줄, `references/cleanup.md` 의 정리 설명, 머리 주석.
+- 오버레이 안내의 `previews/` 줄, `references/cleanup.md` 의 정리 설명, 머리 주석.
 - 테스트: `folder-retention`, `cleanup-sweep`, `handoff-cleanup`, 루프 정리 단계의 테스트 파일. 변경 조각 `skills/orch/changes/`.
 
 ### PR 2 바꿀 파일
@@ -233,7 +233,7 @@
 - `scripts/doctor/orch-doctor.ts`: `HANDOFF-RETIRED` 줄. `docs/data-schema.md` 의 state 표(`from-workers-moves.json`, `from-workers-moved`).
 - `scripts/spec/spec-lint.ts`, `scripts/spec/sync-common.ts`, `scripts/lib/spec.ts`(첨부 폴더), `scripts/lib/worker-spec-copy.ts`.
 - 옛 경로 거절: `scripts/board/board-approval.ts`, `scripts/worker/worker-ask.ts`, `scripts/worker/worker-report.ts`, `scripts/request/orch-request.ts`.
-- 문서: `templates/spec-common.md`, `references/replying.md`, 지시서 쓰기 안내, `references/overlay.md`, `references/cleanup.md`, 띄우기 안내.
+- 문서: `templates/spec-common.md`, `references/replying.md`, 지시서 쓰기 안내, 오버레이 안내, `references/cleanup.md`, 띄우기 안내.
 - 테스트: 위 모듈의 테스트와 `spec-lint`, `worker-spec-copy`, `pr-handoff`, `finish-pr` 테스트의 경로. 두 맥 인계 테스트는 고치지 않는다.
 
 ### PR 3 바꿀 파일
@@ -244,5 +244,5 @@
 - 새 `scripts/loop/steps/night-log.ts` 와 루프 단계 등록, `scripts/lib/notice-digest.ts` 와 `references/waiting.md` 의 `NIGHT-LOG` 알림.
 - `docs/data-schema.md` 의 state 표(`night-log.json`, `night-log-hook/`).
 - `scripts/cleanup/steps/state.ts`: `state/night-log-hook/` 을 상태 파일 기한 목록에 더한다.
-- 문서: 새 `references/night-log.md`(기록하는 때와 아침 보고 절차), `SKILL.md` 의 0단계와 "사용자에게 묻는 것", `references/replying.md` 의 사용자 결정 절, `references/overlay.md` 표.
+- 문서: 새 `references/night-log.md`(기록하는 때와 아침 보고 절차), `SKILL.md` 의 0단계와 "사용자에게 묻는 것", `references/replying.md` 의 사용자 결정 절, 오버레이 안내 표.
 - 테스트: `night-log` 라이브러리, 명령, 훅. 변경 조각.

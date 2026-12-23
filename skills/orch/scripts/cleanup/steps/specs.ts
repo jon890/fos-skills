@@ -1,6 +1,6 @@
 // 워크트리 없는 지시서 (저장소마다 리뷰 흔적 뒤에 한 번. --specs-dir 를 줬을 때):
 //     워크트리가 먼저 지워지면 worktrees.ts 의 워크트리 순회가 그 지시서를 만나지 못해 쌓인다. --specs-dir 바로 아래 .md 가운데
-//     spec-common.md 를 뺀 지시서마다 아래로 정한다(references/overlay.md 「orch 작업 폴더」 의 specs 줄).
+//     spec-common.md 를 뺀 지시서마다 아래로 정한다.
 //       - 그 브랜치를 쓰는 워크트리가 있거나, 열린 PR 이 있거나, PR 조회가 실패하면 남긴다
 //       - 줄의 브랜치마다 PR 이 있고 모두 MERGED 면 바로 옮긴다. 같은 이름의 로컬 브랜치가 있으면 끝점이 머지된 PR 의 headRefOid 와 같아야 하고,
 //         배포 뒤 할 일(followups.json)에 그 PR 의 끝나지 않은 항목이 없어야 한다. PR 본문의 기능 완료 근거 글은 보지 않는다

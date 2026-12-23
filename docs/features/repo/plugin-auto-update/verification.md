@@ -32,7 +32,7 @@
 | 문서 | 대조 결과 |
 | --- | --- |
 | [설계](design.md)와 [스펙](spec.md) | main 버전, 설치 범위, 30분, 실패 재시도, 세션 다시 읽기 조건이 구현과 맞다 |
-| [설정 계약](../../../data-schema.md)과 [orch 안내](../../../../skills/orch/references/overlay.md) | 기본값 true, false 의 저장소별 적용 범위가 코드와 맞다 |
+| [설정 계약](../../../data-schema.md)과 `orch config --help` | 기본값 true, false 의 저장소별 적용 범위가 코드와 맞다 |
 | [보드 동작](../../../../extensions/work-board/references/behavior.md) | 새 설치본 표시와 내장 명령 실행이 코드와 맞다 |
 
 공통화 후보 없음. 관련 [보드 버전 표시 스펙](../../board/board-plugin-version/spec.md)과 [루프 자동 갱신 스펙](../../orch/loop-self-update/spec.md)을 대조했다. 버전 비교는 루프의 Node 실행과 보드의 Claude mod 실행에 각각 필요하지만, 두 실행 환경이 공유하는 새 계약이나 도메인 규칙은 생기지 않았다.
