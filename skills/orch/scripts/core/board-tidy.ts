@@ -76,6 +76,7 @@ export function mergeBlock(facts: TidyFacts, picked = false): string | null {
   return unknown.length ? `합칠 때 옮기지 못하는 칸이 있다(${unknown.join(", ")})` : null
 }
 
+const MANY = "끝나지 않은 PR 이 둘 이상이다"
 const UNCLEAR = "PR 의 머지로 끝낼 단계를 하나로 정하지 못한다"
 
 // 둘 다 값이 있고 다르면 하나를 잃는다
@@ -90,8 +91,10 @@ function unclearTask(items: Item[]): string | null {
   return tasks.some((item) => !filled(item["task-ref"]) && tasks.some((other) => other.task !== item.task)) ? "업무 주소가 같은지 알 수 없다" : null
 }
 
-// 요청 항목에 합칠 때, PR 의 머지가 다른 할 일까지 끝내는가
-function sharedMerge({ link, shared }: TidyFacts): string | null {
+// 합친 뒤에는 PR 의 머지가 다른 할 일까지 끝내는가. 이미 합친 항목의 단계는 앞 합치기가 그 머지로 끝나게 붙인 것이라 보지 않는다
+function sharedMerge({ item, prs, link, shared }: TidyFacts): string | null {
+  if (absorbedIds(item).length > 0) return null
+  if (prs.length > 1) return MANY
   if (link === "unclear") return UNCLEAR
   return link && shared ? `PR #${link.pr} 머지로 함께 끝나는 단계가 있다: ${shared}` : null
 }
@@ -144,6 +147,8 @@ export function nextTidy(all: TidyFacts[], skip: (plan: TidyPlan) => boolean): {
         mergeBlock(drop) ??
         conflict(keep.item, drop.item, ["issue", "task-ref", "task", "owner"]) ??
         unclearTask([keep.item, drop.item]) ??
+        sharedMerge(keep) ??
+        sharedMerge(drop) ??
         (filled(drop.item.checks) ? "없어질 항목에 배포 뒤 확인이 있다" : null)
       add("same-pr", keep, drop, `PR #${a.end!.pr} 의 머지만 남았다`, block)
     }
@@ -175,7 +180,7 @@ export type BundlePlan = { kind: "items" | "request"; parts: TidyFacts[] }
 function pickBlock(facts: TidyFacts): string | null {
   const block = mergeBlock(facts, true)
   if (block) return block
-  if (facts.prs.length > 1) return "끝나지 않은 PR 이 둘 이상이다"
+  if (facts.prs.length > 1) return MANY
   return facts.link === "unclear" ? UNCLEAR : null
 }
 
