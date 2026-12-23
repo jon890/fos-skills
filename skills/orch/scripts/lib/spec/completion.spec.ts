@@ -111,6 +111,14 @@ describe("classify", () => {
     assert.deepEqual(prDecisionOf("# 일\n\n허락: push 는 사용자가 허락했다."), { decision: "unknown", line: 3 })
     assert.deepEqual(prDecisionOf("# 일\n## 할 일\n- 고친다"), { decision: "unknown", line: null })
     assert.deepEqual(prDecisionOf("허락: push 는 허락했다.\n- 커밋·PR 없음"), { decision: "no-pr", line: 2 })
+    const example = "허락: PR 생성까지 허락한다."
+    for (const lines of [
+      ["````md", "```", example, "```", "````"],
+      ["~~~", example, "~~~"],
+    ]) {
+      assert.deepEqual(prDecisionOf(lines.join("\n")), { decision: "unknown", line: null }, "예시 안의 허락은 읽지 않는다")
+      assert.deepEqual(prDecisionOf([...lines, example].join("\n")), { decision: "pr", line: lines.length + 1 })
+    }
   })
 
   test("worker_done 의 끝낸 단계 번호를 제목·본문·payload 에서 읽는다", () => {

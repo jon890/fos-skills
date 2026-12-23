@@ -94,6 +94,7 @@ describe("integrationProblems", () => {
     const fenced = body("```", record("core"), "```")
     assert.deepEqual(integrationProblems(outside, HEAD, [need("core")]).reasons, ["통합 테스트 기록이 검증 절 밖에 있다: core (./gradlew :core:integrationTest)"])
     assert.match(integrationProblems(fenced, HEAD, [need("core")]).reasons.join(), /기록 없음: core/)
+    assert.deepEqual(integrationProblems(body("```코드```", record("core")), HEAD, [need("core")]).reasons, [], "한 줄에서 끝나는 백틱 코드는 블록이 아니다")
     assert.deepEqual(integrationProblems(`${body(record("core"))}\n${record("core")}`, HEAD, [need("core")]).reasons, [])
   })
 

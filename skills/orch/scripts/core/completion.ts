@@ -21,6 +21,7 @@
 //   failure_report  worker_done --outcome failed 같은 실패 보고다. PR 준비를 요구하지 않는다
 //   suspicious      근거가 없다. type 을 suspicious_worker_done 으로, 원래 type 을 originalType 으로 둔다
 
+import { blankCode } from "../../../../modules/kit/code-fence.ts"
 import { objectOr } from "./json.ts"
 import { jsonEqual } from "./json.ts"
 import { senderOf } from "./message-fields.ts"
@@ -100,14 +101,7 @@ export function permissionDecision(line: string): PrDecision | null {
 }
 
 function visibleLines(text: string): string[] {
-  let inFence = false
-  return text.split("\n").map((line) => {
-    if (/^\s*```/.test(line)) {
-      inFence = !inFence
-      return ""
-    }
-    return inFence || /^\s*>/.test(line) ? "" : line
-  })
+  return blankCode(text.split("\n")).map((line) => (/^\s*>/.test(line) ? "" : line))
 }
 
 // 지시서 전체의 결정과 그 근거 줄 번호(1부터). 허락 줄이 없으면 line 은 null 이다
