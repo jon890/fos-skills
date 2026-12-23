@@ -125,7 +125,7 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[auto] 기능 implemen
 | PR 없는 완료 보고(계획) | `[auto] 기능 <다음 단계> (앞 사건: 보고)` |
 | `board.auto_advance` 가 `false` 인 저장소 | `[ask] 기능 <다음 단계>` |
 
-- `(앞 사건: 보고)` 는 바로 앞 기능 단계를 맡은 worker 가 완료 보고를 남겨 그 줄이 끝났을 때만 근거가 된다.
+- `(앞 사건: 보고)` 는 바로 앞 기능 단계를 맡은 worker 가 완료 보고를 남겨 그 줄이 끝났을 때만 근거가 된다. 구현 차수까지 맞아야 한다. `clear-done` 이 앞 줄을 지운 뒤에는 단계 번호 없이 남은 완료 보고를 첫 구현 차수의 근거로 본다.
 - 앞 사건만 근거인 이 줄(`core/feature-stages.ts` 의 `followStageLine`)은 앞 사건이 끝났으면 살아 있는 worker 나 열린 PR 과 상관없이 `STEP-READY <id> auto <줄>` 을 한 번 보낸다. 앞 worker 를 정리하기 전이나 다른 PR 이 열려 있을 때도 알림이 빠지지 않게 하려는 것이다. 알림의 `다음:` 은 `auto-check` 없이 바로 띄우라고 한다.
 - 스펙이나 계획 경로를 근거로 적은 `[auto]` 줄은 지금처럼 worker 와 PR 을 보고 `auto-check` 를 거친다. 확인 줄이 없는 스펙은 근거가 되지 않는다.
 - 이 줄은 사람 차례가 아니다. 다음 단계 줄만 남은 항목은 `wait` 로 바뀌지 않고 `doing` 에 남는다.

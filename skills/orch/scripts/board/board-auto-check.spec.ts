@@ -13,6 +13,7 @@ import { main } from "./auto-check.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { callIn } from "../../tests/helpers/queue-world.ts"
 import { freshReference, throughEntry } from "../../tests/helpers/entry-start.ts"
+import { applyOp } from "../../../../modules/work-board/ops.ts"
 
 function setup(t: { after(fn: () => void): void }) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "auto-check-")))
@@ -321,4 +322,40 @@ test("(앞 사건: 보고) 근거는 바로 앞 단계를 맡은 worker 가 완�
   assert.equal((await c.run()).first, "AUTO-REJECT a 2 앞 사건이 끝나지 않았다")
   put("1. 기능 plan", "done", "3")
   assert.equal((await c.run()).first, "AUTO-REJECT a 2 앞 사건이 끝나지 않았다")
+  // plan 다음은 첫 구현 차수다. 뒤 차수는 앞 차수가 보고로 끝난 것이 아니라 근거가 아니다
+  c.put([
+    c.item("", {
+      details: [
+        { text: "1. 기능 plan", done: true },
+        { text: "2. 기능 implementation 1/2", done: true },
+        { text: "3. [auto] 기능 implementation 2/2 (앞 사건: 보고)", done: false },
+      ],
+      workers: [{ worktree: "w", role: "impl", "feature-steps": "1", "feature-report": "done" }],
+    }),
+  ])
+  assert.equal((await c.run()).first, "AUTO-REJECT a 3 앞 사건이 끝나지 않았다")
+})
+
+test("clear-done 이 끝난 계획 단계 줄을 지워도 (앞 사건: 보고) 첫 구현 줄은 통과한다", async (t) => {
+  const c = setup(t)
+  const cleared = (line: string) => {
+    const board = {
+      items: [
+        c.item("", {
+          details: [
+            { text: "1. 기능 plan", done: true },
+            { text: line, done: false },
+          ],
+          workers: [{ worktree: "w", role: "impl", "feature-steps": "1", "feature-report": "done" }],
+        }),
+      ],
+    }
+    const applied = applyOp({ kind: "clear-done", id: "a" }, board as never)
+    assert.ok(applied.ok, JSON.stringify(applied))
+    c.put(board.items)
+  }
+  cleared("2. [auto] 기능 implementation 1/1 (앞 사건: 보고)")
+  assert.equal((await c.run()).first, "AUTO-OK a 1 앞 사건: 보고")
+  cleared("2. [auto] 기능 implementation 2/2 (앞 사건: 보고)")
+  assert.equal((await c.run()).first, "AUTO-REJECT a 1 앞 사건이 끝나지 않았다")
 })

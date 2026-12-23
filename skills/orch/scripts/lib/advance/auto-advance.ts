@@ -8,7 +8,7 @@ import { ADVANCE_REASONS as R, autoAdvanceOf, eventDone, itemBusy, judgeAdvance 
 import type { AdvanceInput, AdvanceVerdict, BoardView } from "../../core/auto-advance.ts"
 import { parseEvidence, type Evidence } from "../../core/evidence.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
-import { featureStageOfLine, nextFeatureStage } from "../../core/feature-stages.ts"
+import { featureStageOfLine, nextFeatureStage, sameFeatureStage } from "../../core/feature-stages.ts"
 import { boardSteps, prNumbers, readBoard } from "../board/board.ts"
 import { boardPath } from "../board/board-file.ts"
 import { loadConfig } from "../config.ts"
@@ -62,14 +62,18 @@ function boardViews(file: string, items: Record<string, unknown>[], pr: string):
 }
 
 // (앞 사건: 보고) 근거는 바로 앞 기능 단계를 맡은 worker 가 완료 보고를 남겨 그 줄이 끝났을 때만 참이다.
-// 아무 단계의 옛 보고로는 통과하지 않는다. 기능 단계 줄이 아니면 거짓이다
+// 구현 차수까지 맞아야 하고 다른 단계의 옛 보고로는 통과하지 않는다. 기능 단계 줄이 아니면 거짓이다.
+// 보고로 끝나는 단계는 plan 뿐이라, clear-done 이 앞 줄과 단계 번호를 지운 보고는 첫 구현 차수의 근거로 본다
 function stageReported(file: string, item: Record<string, unknown>, line: string): boolean {
   const stage = featureStageOfLine(line)
   if (!stage) return false
-  const reported = new Set(boardWorkerRows(item).flatMap((row) => (row["feature-report"] === "done" ? (row["feature-steps"]?.split(",") ?? []) : [])))
+  const reports = boardWorkerRows(item).filter((row) => row["feature-report"] === "done")
+  if (stage.name === "implementation" && stage.part === 1 && reports.some((row) => !row["feature-steps"])) return true
+  const reported = new Set(reports.flatMap((row) => row["feature-steps"]?.split(",") ?? []))
   return (boardSteps(String(item.id), file) ?? []).some((step) => {
     const before = step.done && reported.has(String(step.number)) ? featureStageOfLine(step.text) : undefined
-    return before !== undefined && nextFeatureStage([before])?.name === stage.name
+    const next = before && nextFeatureStage([before])
+    return Boolean(next && sameFeatureStage(next, stage))
   })
 }
 
