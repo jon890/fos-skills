@@ -43,9 +43,9 @@
 //   checkout 마다 따로 두어 워크트리와 함께 지워지게 한다. 시작할 때 항목 수가 COMPILE_CACHE_MAX_ENTRIES 를 넘으면 폴더를 비운다.
 //
 // tsc:
-//   node 는 타입을 지우기만 해서 잘못된 속성 접근이 실행 때까지 드러나지 않는다. 저장소에 package.json 과
-//   node_modules 를 두지 않으므로(docs/code-architecture.md 「저장소 실행 규칙」 의 「의존」) TypeScript 는 저장소 밖
-//   사용자 캐시 폴더에 설치한다. 버전은 TYPESCRIPT, NODE_TYPES 상수가 소유하고, 폴더는 FOS_TSC_DIR 로 바꾼다.
+//   node 는 타입을 지우기만 해서 잘못된 속성 접근이 실행 때까지 드러나지 않는다. 루트 package.json 에는 스크립트가 실행할 때 쓰는
+//   의존만 두고 검사에만 쓰는 TypeScript 는 넣지 않으므로 TypeScript 는 저장소 밖 사용자 캐시 폴더에 설치한다.
+//   버전은 TYPESCRIPT, NODE_TYPES 상수가 소유하고, 폴더는 FOS_TSC_DIR 로 바꾼다.
 //   저장소 루트의 의존(zod, 루트 package.json)은 저장소 안 node_modules 에 둔다. tsc 는 moduleResolution 이 bundler 라 그것을 찾는다.
 //
 // 의존 설치 확인:
