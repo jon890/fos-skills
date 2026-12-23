@@ -806,6 +806,29 @@ describe("계약 머리 자동 합치기", () => {
     })
   }
 
+  test("worker 가 없는 워크트리의 로컬 변경으로 미루면 기록하지 않고, 되돌린 뒤 다음 실행이 합친다", async () => {
+    const path = setupConflict()
+    workers()
+    contracts("printf '1\\nboth\\n3\\n' > a.txt && git add a.txt")
+    mergeResult = (cwd) => {
+      writeFileSync(join(cwd, "a.txt"), "1\nboth\n3\n")
+      const added = runGit(["git", "add", "a.txt"], { cwd })
+      return { code: added.code, stdout: added.stderr }
+    }
+    writeFileSync(join(path, "c.txt"), "고치는 중\n")
+    const held = await notify()
+    assert.match(held.stdout, /^CONTRACT-MERGE-FAIL 7 로컬 워크트리에 커밋하지 않은 파일 1개가 있다/m, held.both)
+    assert.doesNotMatch(held.stdout, /CONFLICT-ORPHAN/)
+    assert.equal(existsSync(stateFile()), false)
+    env.ORCH_OUTPUT = "short"
+    const brief = await notify()
+    assert.match(brief.stdout, /^CONFLICT 7 feat local-work$/m, brief.both)
+    delete env.ORCH_OUTPUT
+    writeFileSync(join(path, "c.txt"), "c\n")
+    const merged = await notify()
+    assert.match(merged.stdout, /^CONTRACT-MERGED 7 [0-9a-f]{8}$/m, merged.both)
+  })
+
   test("명령이 풀지 못하면 CONTRACT-MERGE-FAIL 을 내고 지금처럼 worker 에게 알린다", async () => {
     setupConflict()
     contracts("echo 본문 충돌이 남았다; exit 1")

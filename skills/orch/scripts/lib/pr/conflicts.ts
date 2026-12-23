@@ -19,7 +19,8 @@
 //                     충돌 파일이 모두 contracts.paths 에 맞으면 합쳐 push 하고 `CONTRACT-MERGED <PR> <새 HEAD 앞 8자리>` 를 낸 뒤 skip 이다.
 //                     새 HEAD 를 다음 실행이 다시 본다. 합치지 못하면 `CONTRACT-MERGE-FAIL <PR> <이유>` 를 내고 아래처럼 worker 에게 보낸다.
 //                     브랜치의 로컬 워크트리에 PR 에 없는 변경이 있거나 그 상태를 읽지 못해도 합치지 않는다. worker 의 push 가 거절되지 않게
-//                     합치기 전과 push 바로 앞에서 본다(lib/pr/local-work.ts 의 localWorkHold).
+//                     합치기 전과 push 바로 앞에서 본다(lib/pr/local-work.ts 의 localWorkHold). 이때 알릴 worker 가 없으면 skip 이다.
+//                     기록하지 않아 변경이 push 되거나 없어지면 다음 실행이 다시 합친다.
 //                     dryRun 이면 `CONTRACT-MERGE <PR> 합칠 것` 만 내고 skip 이다.
 //                     그다음 찾은 worker 에게 보내고 결과를 낸다. 보내는 방법과 send-to-worker 종료 코드의 분류는
 //                     notify-conflicts.ts 머리 주석의 표가 원본이다. 그 명령의 줄은 out 으로, 이유 줄은 stderr 로 같은 문구로 낸다.
@@ -302,10 +303,12 @@ export async function resolveConflict(args: {
       out(`CONTRACT-MERGE ${number} 합칠 것: ${files.join(", ")}`)
       return { kind: "skip" }
     }
-    const localHold = () => localWorkHold(repo, pr.headRefName, pr.headRefOid)
-    const held = localHold()
+    let held: string | null = null
+    const localHold = () => (held = localWorkHold(repo, pr.headRefName, pr.headRefOid))
     const merged: ContractMerge =
-      held === null ? await mergeContracts(repo, { number, branch: pr.headRefName, head: pr.headRefOid, base, baseSha }, contracts, localHold) : { kind: "failed", reason: held, output: "" }
+      localHold() === null
+        ? await mergeContracts(repo, { number, branch: pr.headRefName, head: pr.headRefOid, base, baseSha }, contracts, localHold)
+        : { kind: "failed", reason: held ?? "", output: "" }
     if (merged.kind === "pushed") {
       out(`CONTRACT-MERGED ${number} ${merged.head.slice(0, 8)}`)
       if (merged.output) out(`  ${merged.output.replaceAll("\n", "\n  ")}`)
@@ -314,6 +317,11 @@ export async function resolveConflict(args: {
     const why = merged.kind === "failed" ? merged.reason : merged.kind === "other" ? `다른 파일도 충돌한다: ${merged.files.join(", ")}` : "git 이 충돌 없이 합쳤다"
     out(`CONTRACT-MERGE-FAIL ${number} ${why}`)
     if (merged.kind === "failed" && merged.output) out(`  ${merged.output.replaceAll("\n", "\n  ")}`)
+    // 알릴 worker 가 없는데 기록하면 로컬 변경이 없어져도 같은 HEAD 를 다시 합치지 않는다
+    if (held !== null && "orphan" in found) {
+      out("  로컬 변경이 없어지면 다시 합친다")
+      return { kind: "skip" }
+    }
   }
   if ("orphan" in found) return orphaned(out, number, found.orphan, null, dryRun)
   const { path, row } = found
