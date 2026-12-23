@@ -46,8 +46,8 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     poll_max_sec: wholeSec,
     ci_expected_sec: wholeSec,
     auto_review: {
-      good: [{ review_checks: ['claude-review'] }, { pass: 'LGTM', block: 'BLOCK', require: ['verdict-on-head'], feature_head: false }, { max_rounds: 4 }, { review_checks: ['claude-review'], max_rounds: 2 }, { review_checks: ['claude-review'], on_cap: 'coordinator' }],
-      bad: ['x', { review_checks: [] }, { review_checks: 'claude-review' }, { review_checks: ['a'], hold: 'x' }, { request_after_sec: 0 }, { max_rounds: 0 }, { max_rounds: 1.5 }, { on_cap: 'auto' }],
+      good: [{ review_checks: ['claude-review'] }, { pass: 'LGTM', block: 'BLOCK', require: ['verdict-on-head'], feature_head: false }, { max_rounds: 4 }, { review_checks: ['claude-review'], max_rounds: 2 }, { review_checks: ['claude-review'], on_cap: 'coordinator' }, { review_checks: ['claude-review'], skip_authors: ['app/release-bot', 'other[bot]', 'third'] }],
+      bad: ['x', { review_checks: [] }, { review_checks: 'claude-review' }, { review_checks: ['a'], hold: 'x' }, { request_after_sec: 0 }, { max_rounds: 0 }, { max_rounds: 1.5 }, { on_cap: 'auto' }, { review_checks: ['a'], skip_authors: [] }, { review_checks: ['a'], skip_authors: 'app/x' }, { review_checks: ['a'], skip_authors: ['a b'] }, { skip_authors: ['app/x'] }],
     },
     integration_tests: {
       good: [[], [{ paths: 'modules/<모듈>/src/main/**', command: './gradlew :<모듈>:integrationTest', modules: ['api'] }], [{ paths: ['a/<모듈>/**', 'b/<모듈>/*.kt'], command: 'make it' }]],

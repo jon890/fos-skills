@@ -718,3 +718,116 @@ test("로컬 워크트리의 상태를 읽지 못하면 조회 실패로 막는�
     [["lookup", "git 실패"]],
   )
 })
+
+// queue.auto_review.skip_authors. 직접 거는 머지(full)와 상주 루프(auto)를 같은 표로 본다
+const skipReview: ReadinessPolicy["review"] = { checks: ["Review"], skipAuthors: ["release-bot"], maxRounds: 5 }
+const releaseBot = { login: "app/release-bot", bot: true }
+const reviewRow = (conclusion: string | null, over: Record<string, unknown> = {}) => ({ name: "Review", status: conclusion === null ? "IN_PROGRESS" : "COMPLETED", conclusion, ...over })
+const skipAsks: [string, ReadinessAsk][] = [
+  ["직접 머지", full],
+  ["상주 루프", loop],
+]
+function judgeSkip(ask: ReadinessAsk, rows: unknown[], author: { login: string; bot: boolean } | null, review = skipReview) {
+  // 리뷰 조건만 보도록 ci 조건의 체크는 통과로 둔다. 이전 커밋의 한도 기록은 없다
+  const facts: FactValues = { reviewRollup: { ok: true, value: rows, head: HEAD }, inheritedReviewQuota: { ok: true, value: [] }, ...(author ? { author: { ok: true, value: author } } : {}) }
+  return judgeReadiness(snap(facts), { ...policy, review }, ask)
+}
+
+for (const [who, ask] of skipAsks) {
+  test(`${who}: 목록에 있는 봇의 PR 은 리뷰 체크가 SKIPPED 여도 통과하고 근거에 작성자와 체크를 적는다`, () => {
+    const judged = judgeSkip(ask, [reviewRow("SKIPPED")], releaseBot)
+    const text = "리뷰 체크 Review 건너뜀 인정(작성자 app/release-bot, queue.auto_review.skip_authors)"
+    assert.deepEqual([judged.reasons, judged.need, judged.basis, judged.notes], [[], [], text, [text]])
+  })
+
+  test(`${who}: 목록에 없는 봇과 같은 이름의 사람 계정은 SKIPPED 를 지금처럼 막는다`, () => {
+    for (const author of [
+      { login: "app/other-bot", bot: true },
+      { login: "release-bot", bot: false },
+    ]) {
+      const judged = judgeSkip(ask, [reviewRow("SKIPPED")], author)
+      assert.deepEqual(
+        judged.reasons.map((r) => [r.code, r.text]),
+        [["review-missing", "HEAD aaaaaaaa 에 리뷰 체크(Review) 성공이 없다"]],
+        author.login,
+      )
+      assert.deepEqual([judged.basis, judged.notes], [null, []])
+    }
+  })
+
+  test(`${who}: 목록에 있는 봇이어도 리뷰 체크가 실패, 취소, 도는 중이거나 없으면 막는다`, () => {
+    const older = { startedAt: "2026-12-23T00:00:00Z" }
+    const cases: [string, unknown[]][] = [
+      ["실패", [reviewRow("FAILURE")]],
+      ["취소", [reviewRow("CANCELLED")]],
+      ["도는 중", [reviewRow(null)]],
+      ["체크 없음", []],
+      ["건너뛴 뒤 다시 돌아 실패", [reviewRow("SKIPPED", older), reviewRow("FAILURE", { startedAt: "2026-12-23T01:00:00Z" })]],
+      ["건너뛴 뒤 재실행 대기", [reviewRow("SKIPPED", older), reviewRow(null)]],
+    ]
+    for (const [name, rows] of cases) {
+      const judged = judgeSkip(ask, rows, releaseBot)
+      assert.deepEqual(
+        judged.reasons.map((r) => r.code),
+        ["review-missing"],
+        name,
+      )
+    }
+  })
+
+  test(`${who}: 목록에 있는 봇은 건너뛴 실행을 빼고 판정하고, 목록에 없는 봇은 마지막 실행이 건너뜀이면 늘 막는다`, () => {
+    const runs = (...conclusions: (string | null)[]) => conclusions.map((one, i) => reviewRow(one, { startedAt: `2026-12-23T0${i}:00:00Z` }))
+    const cases: [string, unknown[], string[]][] = [
+      ["실패 뒤 건너뜀", runs("FAILURE", "SKIPPED"), ["review-missing"]],
+      ["도는 중 뒤 건너뜀", runs(null, "SKIPPED"), ["review-missing"]],
+      ["성공 뒤 건너뜀", runs("SUCCESS", "SKIPPED"), []],
+      ["실패 뒤 성공 뒤 건너뜀", runs("FAILURE", "SUCCESS", "SKIPPED"), []],
+    ]
+    for (const [name, rows, expected] of cases) {
+      const codes = (author: { login: string; bot: boolean }) => judgeSkip(ask, rows, author).reasons.map((r) => r.code)
+      assert.deepEqual(codes(releaseBot), expected, name)
+      assert.deepEqual(codes({ login: "app/other-bot", bot: true }), ["review-missing"], `${name}(목록에 없는 봇)`)
+    }
+  })
+
+  test(`${who}: 리뷰 체크가 둘이면 하나만 건너뛰고 다른 하나가 실패한 PR 은 막는다`, () => {
+    const review = { ...skipReview, checks: ["Review", "Second"] }
+    const second = (conclusion: string) => ({ ...reviewRow(conclusion), name: "Second" })
+    assert.deepEqual(
+      judgeSkip(ask, [reviewRow("SKIPPED"), second("FAILURE")], releaseBot, review).reasons.map((r) => r.code),
+      ["review-missing"],
+    )
+    assert.deepEqual(judgeSkip(ask, [reviewRow("SKIPPED"), second("SKIPPED")], releaseBot, review).reasons, [])
+    assert.deepEqual(judgeSkip(ask, [reviewRow("SKIPPED"), second("SUCCESS")], releaseBot, review).reasons, [])
+  })
+}
+
+test("작성자는 skip_authors 가 있고 건너뜀을 인정할 수 있을 때만 읽는다", () => {
+  assert.deepEqual(judgeSkip(full, [reviewRow("SKIPPED")], null).need, ["author"])
+  assert.deepEqual(judgeSkip(full, [reviewRow("SUCCESS")], null).need, [])
+  assert.deepEqual(judgeSkip(full, [reviewRow("FAILURE")], null).need, [])
+  const without = judgeSkip(full, [reviewRow("SKIPPED")], null, { checks: ["Review"], maxRounds: 5 })
+  assert.deepEqual([without.need, without.reasons.map((r) => r.code)], [[], ["review-missing"]])
+})
+
+test("작성자를 읽지 못하면 통과로 보지 않고 조회 실패로 막는다", () => {
+  const facts: FactValues = { reviewRollup: { ok: true, value: [reviewRow("SKIPPED")], head: HEAD }, author: { ok: false, error: "#7 의 작성자 조회 실패" } }
+  const judged = judgeReadiness(snap(facts), { ...policy, review: skipReview }, full)
+  assert.deepEqual(
+    judged.reasons.map((r) => [r.code, r.text]),
+    [["lookup", "#7 의 작성자 조회 실패"]],
+  )
+})
+
+test("건너뛴 리뷰를 인정해도 미해결 스레드와 충돌은 그대로 막는다", () => {
+  const facts: FactValues = {
+    reviewRollup: { ok: true, value: [reviewRow("SKIPPED")], head: HEAD },
+    author: { ok: true, value: releaseBot },
+    threads: { ok: true, value: "1" },
+    mergeable: { ok: true, value: "CONFLICTING" },
+  }
+  assert.deepEqual(
+    judgeReadiness(snap(facts), { ...policy, review: skipReview }, full).reasons.map((r) => r.kind),
+    ["threads", "conflict"],
+  )
+})
