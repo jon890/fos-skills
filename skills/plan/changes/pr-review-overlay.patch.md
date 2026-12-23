@@ -1,1 +1,0 @@
-- `overlay_paths.ts --skill pr-review` 가 옛 이름 `review-fix-overlay.md` 도 함께 찾아요.
