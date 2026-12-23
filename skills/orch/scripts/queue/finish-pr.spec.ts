@@ -316,6 +316,15 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.doesNotMatch(r.stdout, /항목을 찾지 못했다/)
   })
 
+  test("중간 PR 의 마무리를 다시 돌려도 이미 반영한 항목을 찾지 못했다고 알리지 않는다", async (t) => {
+    const c = setup(t)
+    const file = join(c.tmp, "board.json")
+    writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", branch: "feat/x", "merged-pr": 77, details: ["1. PR #77", "2. PR #78"] }] }))
+    const r = await c.finish(["--board", file, "--intermediate"])
+    assert.equal(r.code, 0, both(r))
+    assert.doesNotMatch(r.stdout, /항목을 찾지 못했다/)
+  })
+
   test("보드에 이 PR 의 항목이 없으면 한 줄로 알리고, 읽지 못하면 이유를 알리며, 보드가 없으면 알리지 않는다", async (t) => {
     for (const [text, line] of [
       [JSON.stringify({ items: [{ id: "other", status: "doing", pr: 78 }] }), /보드에서 이 저장소의 PR 77 항목을 찾지 못했다$/m],

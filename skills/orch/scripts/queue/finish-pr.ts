@@ -735,11 +735,14 @@ function taggedBoardItem(args: Args, repo: string, item: string): boolean {
 
 // 보드가 있는데 이 저장소의 항목을 찾지 못했음을 알리는 줄. 보드 파일이 없으면 null 이다.
 // 이 저장소의 항목이 없는데 pr 칸에 이 번호가 든 항목은 모두 다른 저장소의 것이다
-function missingItemLine(file: string, pr: string): string | null {
+// merged-pr 에 이 PR 이 든 항목이 있으면 이미 반영한 것이라 알리지 않는다
+function missingItemLine(repo: string, file: string, pr: string): string | null {
   if (!existsSync(file)) return null
   let same: string[]
   try {
-    same = matchBoardItems(readBoard(file), pr, "", null)?.ids ?? []
+    const items = readBoard(file)
+    if (itemsOfRepo(repo, file, items).some((item) => prNumbers(item["merged-pr"]).has(pr))) return null
+    same = matchBoardItems(items, pr, "", null)?.ids ?? []
   } catch (e) {
     return `보드를 읽지 못해 PR ${pr} 의 항목을 찾지 못했다: ${(e as Error).message}`
   }
@@ -750,7 +753,7 @@ function missingItemLine(file: string, pr: string): string | null {
 function pickBoardItem(args: Args, repo: string, branch: string, worktree: string | null): { id: string; by: "pr" | "branch"; row?: string } | null {
   const found = findBoardItems(boardPath(repo, args.board), args.pr, branch, worktree, repo)
   if (found === null) {
-    const line = missingItemLine(boardPath(repo, args.board), args.pr)
+    const line = missingItemLine(repo, boardPath(repo, args.board), args.pr)
     if (line) log(line)
     return null
   }
