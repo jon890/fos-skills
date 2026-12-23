@@ -8,7 +8,8 @@
 //   pending 접두 안에서는 새 파일도 막지 않는다. 그 영역을 옮기는 PR 이 접두를 지울 때 함께 걸린다.
 //
 // 정책 파일의 키
-//   pending        { area, prefix } 배열. 아직 옮기지 않은 영역과 그 경로 접두. 한 접두가 다른 접두를 덮으면 형식 오류다
+//   pending        { area, prefix } 배열. 아직 옮기지 않은 영역과 그 경로 접두. 한 접두가 다른 접두를 덮으면 형식 오류다.
+//                  옮길 수 없어 남긴 파일은 reason 에 이유를 적는다(검사하지 않는다)
 //   legacy         한 major 동안 남기는 옛 이름 진입(node shebang JS)의 경로
 //   entry_js       허용하는 JS 진입(.js·.mjs·.cjs 와 확장자 없는 node 진입)의 경로
 //   bare_imports   { path, name } 배열. 상대 경로도 node: 도 아닌 import(bare import)를 허용하는 짝이다. path 는 저장소 상대 경로나

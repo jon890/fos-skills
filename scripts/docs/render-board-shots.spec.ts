@@ -1,0 +1,115 @@
+// 보드 사진 명령(scripts/docs/render-board-shots.ts)의 판단 테스트. Claude Code 와 Chrome 은 띄우지 않는다.
+
+import assert from "node:assert/strict"
+import { existsSync, readFileSync, statSync } from "node:fs"
+import { delimiter, join } from "node:path"
+import { test } from "node:test"
+import { captureOutput } from "../../modules/testkit/capture.ts"
+import { tempDir } from "../../modules/testkit/temp.ts"
+import { useSpawn } from "../lib/spawn.ts"
+import { demoEnv } from "./board-shot/capture.ts"
+import { demoData, type Scene, writeDemo } from "./board-shot/demo.ts"
+import { cellWidth, completePng, cropOf } from "./board-shot/draw.ts"
+import { respond } from "./board-shot/fake-cli.ts"
+import { main } from "./render-board-shots.ts"
+
+const NOW = new Date("2026-12-23T05:00:00Z")
+const SCENES: Scene[] = ["overview", "progress"]
+
+test("예시 데이터의 주소는 모두 예시 저장소와 example.com 이고 메일 주소와 홈 폴더 경로가 없다", () => {
+  for (const scene of SCENES) {
+    const text = JSON.stringify(demoData(scene, NOW, 1))
+    for (const [url] of text.matchAll(/https?:\/\/[^"\\\s]+/g)) assert.match(url, /^https:\/\/(github\.com\/example-shop\/shop-api|help\.example\.com)(\/|$)/)
+    assert.doesNotMatch(text, /@|\/Users\/|\/home\//)
+  }
+})
+
+test("가짜 orca 는 터미널의 마지막 출력 시각을 지금 기준으로 내고, 예시에 없는 명령은 응답하지 않는다", () => {
+  const { fixture } = demoData("overview", NOW, 1)
+  const terminals = JSON.parse(respond("orca", ["terminal", "list", "--json"], fixture, 1_000_000) ?? "").result.terminals
+  assert.equal(terminals[0].lastOutputAt, 980_000)
+  assert.equal(JSON.parse(respond("gh", ["pr", "list"], fixture, 0) ?? "").length, 2)
+  assert.equal(respond("gh", ["pr", "merge", "421"], fixture, 0), null)
+  assert.equal(respond("orca", ["orchestration", "send"], fixture, 0), null)
+})
+
+test("예시 저장소를 만들 때 이 맥의 git 설정을 쓰지 않고, gh, orca, git, curl 을 가짜로 둔다", (t) => {
+  const root = join(tempDir("board-shot-", t), "overview")
+  const envs: (NodeJS.ProcessEnv | undefined)[] = []
+  const before = useSpawn(((_command: string, _args: string[], options: { env?: NodeJS.ProcessEnv }) => {
+    envs.push(options.env)
+    return { status: 0, stdout: "", stderr: "" }
+  }) as never)
+  t.after(() => useSpawn(before))
+  const demo = writeDemo(root, "overview", 7, "abc1234", NOW)
+  assert.ok(envs.length > 0 && envs.every((env) => env?.GIT_CONFIG_GLOBAL === "/dev/null" && env.GIT_CONFIG_NOSYSTEM === "1"))
+  for (const tool of ["gh", "orca", "git", "curl"]) assert.ok(statSync(join(demo.bin, tool)).mode & 0o100, tool)
+  assert.match(readFileSync(join(demo.bin, "git"), "utf8"), /ls-remote.*abc1234/)
+  assert.ok(existsSync(join(demo.repo, ".orch", "state", "queue-turn", "7.json")))
+})
+
+test("Claude Code 에는 임시 홈과 가짜 키만 넘기고 이 세션의 환경 변수를 넘기지 않는다", () => {
+  const env = demoEnv("/tmp/demo-home", { repo: "/tmp/demo", bin: "/tmp/demo-bin", fixture: "/tmp/fixture.json" })
+  assert.equal(env.HOME, "/tmp/demo-home")
+  assert.equal(env.PATH?.split(delimiter)[0], "/tmp/demo-bin")
+  assert.match(env.ANTHROPIC_API_KEY ?? "", /not-a-real-key/)
+  assert.deepEqual(
+    Object.keys(env).filter((key) => key.startsWith("ORCA")),
+    [],
+  )
+})
+
+// 왼쪽 네 칸은 대화이고 첫 세로줄 뒤가 보드 창이다
+const SCREEN = ["대화│ 전체 진행률 6/11", "    │╭──────────────╮", "    ││ 진행 중  2   │", "    ││ ▶ 주문 작업 중 터미널 이동│", "    │╰──────────────╯", "    │"]
+
+test("창 전체 사진은 전체 진행률 줄부터, 진행 중 사진은 그 상자의 위 테두리부터 아래 테두리까지 자른다", () => {
+  assert.equal(cellWidth("대화 ab"), 7)
+  assert.deepEqual(cropOf(SCREEN, "overview"), { top: 0, end: 4, left: 5, right: 21 })
+  assert.deepEqual(cropOf(SCREEN, "progress"), { top: 1, end: 4, left: 5, right: 21 })
+})
+
+test("보드가 뜨지 않았거나 상자가 화면 밖으로 잘렸으면 사진을 쓰지 않고 이유를 낸다", () => {
+  assert.throws(() => cropOf(["대화만 있다"], "overview"), /진행 중 칸이 없다/)
+  assert.throws(() => cropOf(SCREEN.slice(0, 4), "overview"), /잘렸다/)
+  assert.throws(
+    () =>
+      cropOf(
+        SCREEN.filter((line) => !line.includes("작업 중")),
+        "overview",
+      ),
+    /조회를 마치기 전/,
+  )
+})
+
+test("Chrome 이 쓰다 만 사진이나 크기가 다른 사진은 받지 않는다", () => {
+  const png = Buffer.alloc(64)
+  png.write("PNG", 1, "latin1")
+  png.writeUInt32BE(20, 16)
+  png.writeUInt32BE(10, 20)
+  png.write("IEND", 56, "latin1")
+  assert.ok(completePng(png, 20, 10))
+  assert.ok(!completePng(png, 20, 12))
+  assert.ok(!completePng(png.subarray(0, 60), 20, 10))
+  assert.ok(!completePng(Buffer.alloc(0), 20, 10))
+})
+
+test("문서 사진 자리에 좁은 창을 쓰려 하거나 claude, Chrome 이 없으면 찍기 전에 2 로 끝난다", async () => {
+  const run = async (argv: string[]) => {
+    // 사용법 오류는 첫 await 앞에서 쓰므로 동기 구간의 출력만 모은다
+    let done: Promise<number> = Promise.resolve(-1)
+    const { stderr } = captureOutput(() => {
+      done = main(argv)
+    })
+    return { code: await done, text: stderr }
+  }
+  for (const [argv, reason] of [
+    [["--cols", "120"], /--out/],
+    [["--cols", "20", "--out", "/tmp/x"], /100 이상/],
+    [["--claude", "/없는/claude"], /claude 실행 파일/],
+    [["--claude", process.execPath, "--chrome", "/없는/chrome"], /Chrome/],
+  ] as const) {
+    const got = await run([...argv])
+    assert.equal(got.code, 2)
+    assert.match(got.text, reason)
+  }
+})
