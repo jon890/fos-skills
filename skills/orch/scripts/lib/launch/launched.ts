@@ -87,6 +87,8 @@ export type Launch = {
   experiment?: string | null
   // 띄울 때 고른 계정 id(model-measurement 설계 「계정 기록」). 시스템 기본은 system-default, null 은 모름. 옛 기록에 없다
   account?: string | null
+  // 검증 지시서를 띄우며 검증을 등록한 번호. 이어하기와 메인 교체도 그대로 넘긴다. 번호 없이 띄운 옛 기록을 이어 띄우면 앞 dispatch 를 적는다
+  verification?: string
 }
 
 const DIR = "launched-workers"
@@ -135,6 +137,7 @@ export function readLaunch(repo: string, dispatch: string): Launch | null {
       ...(invalidStamp || v.invalid_main_guard === true ? { invalid_main_guard: true as const } : stamp ? { main_guard: stamp } : {}),
       ...(typeof v.not_main === "string" ? { not_main: v.not_main } : {}),
       ...(typeof v.work_id === "string" ? { work_id: v.work_id } : {}),
+      ...(typeof v.verification === "string" && v.verification ? { verification: v.verification } : {}),
       ...(typeof v.base === "string" && v.base ? { base: v.base } : {}),
       ...(typeof v.base_commit === "string" && v.base_commit ? { base_commit: v.base_commit } : {}),
     }

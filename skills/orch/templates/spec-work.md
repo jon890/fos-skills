@@ -36,6 +36,7 @@ permissions: ["push", "pr-create", "review-comment"]
 - PR 없이 보고만 받는 일: permissions 는 [], paths 는 지우고, 완료 기준의 MERGED 줄 대신 worker_done 첫 줄을 `완료:` 로 쓴다고 적는다. 띄울 때 --no-pr 를 준다.
 필요할 때만 더하는 칸
 - merge: {draft: <이유>} 는 다른 배포를 기다려야 하는 PR 을 Draft 로 연다. ready_when: <조건> 과 pr-ready 허락을 함께 쓰면 worker 가 조건을 확인해 Ready 로 바꾼다. 사람이 머지하면 merge: {by: human}.
+- merge: {verification: <이유>} 는 구현하지 않은 담당자가 독립 검증을 통과시키기 전까지 이 PR 을 머지하지 않게 한다. 띄울 때 등록되고, 검증은 templates/spec-verify.md 로 따로 맡긴다(orch verification --help).
 - follow_up: true 는 같은 브랜치에 뒤이을 PR 이 있다는 뜻이다. pr_base 는 PR 의 기준 브랜치다.
 - reserve: {requests: [{kind: sql, module: <모듈>, name: <영문 이름>}]} 는 마이그레이션(sql, java)과 번호 붙은 ADR(adr)의 번호를 띄울 때 잡는다. Flyway out-of-order 는 켜지 않는다.
 - 있는 GitHub 이슈를 붙이려면 제목 아래에 이슈: <번호나 주소> 줄을 쓴다.

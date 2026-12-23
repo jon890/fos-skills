@@ -105,6 +105,8 @@
 //        워크트리를 만들기 전에 `orca repo add --path <저장소>` 를 안내하고 1 로 멈춘다. 등록되지 않은 저장소의 워크트리는 Orca 가 알아보지 못해
 //        worker-start 전에 실패하고, 다시 부르면 남은 경로 때문에 make-worktree 가 거부했다(2026-11-20 OCR.Metering).
 //        읽지 못하면 경고만 내고 진행한다. 원격 환경 옵션이 있으면 이 머신의 Orca 를 보지 않으므로 건너뛴다
+//     1-1-2. 독립 검증 등록(lib/verification/register.ts). 검증 지시서와 `merge.verification` 칸이 있는 지시서만 한다. 대기열에 넣기 전에 등록해 기다리는 동안에도 머지를 막는다.
+//        등록하지 못하면 띄우지 않고 1 로 끝난다. 검증 worker 가 뜨면 담당자로 적는다. --preflight 는 등록하지 않는다.
 //     1-2. 지시서에 `번호 예약:` 줄(lib/spec/spec-reserve.ts)이 있으면 줄마다 reserve-migration(`orch queue reserve`)을
 //        --branch <지시서의 첫 브랜치 줄> --kind --module --name 으로 부르고(--base 는 넘긴다), 받은 번호를 지시서의 예약 블록에 적는다.
 //        줄마다 `RESERVED-FOR-SPEC <종류> <모듈> <label> <경로>` 를 낸다. 같은 브랜치, 모듈, 이름이면 다시 띄워도 같은 번호다(reused).
@@ -262,6 +264,8 @@ import type { Rule } from "../lib/output.ts"
 import { installCommitCheck, removeCommitCheck } from "../lib/launch/commit-check.ts"
 import { configureShellSshAgent, configureSshAgent } from "../lib/launch/ssh-agent.ts"
 import { checkWorkerOrch } from "../lib/launch/worker-path.ts"
+import { oldQueueWarnings } from "../lib/verification/old-queue.ts"
+import { assignRegistered, registerSpec } from "../lib/verification/register.ts"
 import { reviewPrOfSpec, verifyTargetOfSpec } from "../lib/review/review.ts"
 import { assignedWorkId, claimAssignment, rememberAssignmentReceipt, settleAssignment, workAssignments, type AssignmentClaim } from "../lib/launch/work-assignment.ts"
 import { latestTerminal, launchHistory, recordHistory, specCounts } from "../lib/launch/launch-history.ts"
@@ -277,7 +281,7 @@ import { canonicalEffort, sameCandidate as samePolicyCandidate, sameWorker } fro
 import type { Worker } from "../core/routing-candidates.ts"
 import { recordLimitCycles } from "../lib/usage/limit-cycles.ts"
 import { allocateRouting, type RoutingAllocation } from "../lib/usage/routing-allocation.ts"
-import { admitLaunch, deferLaunch, REPLAY_FROM, REPLAY_ID, REPLAY_RUN, START_CALL, START_FENCED, type LaunchRequest } from "../lib/launch/launch-queue.ts"
+import { admitLaunch, deferLaunch, REPLAY_FROM, REPLAY_ID, REPLAY_RUN, START_CALL, START_FENCED, verificationNumber, type LaunchRequest } from "../lib/launch/launch-queue.ts"
 import { resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
 import { releaseRelaunch } from "../lib/launch/relaunch-hold.ts"
@@ -1573,7 +1577,25 @@ function waitFields(repo: string, specPath: string, worktree: string): { item?: 
   return { ...(item ? { item } : {}), ...(stage ? { stage } : {}) }
 }
 
-function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: string | null, run: string | null, item?: string | null): LaunchRequest {
+// 독립 검증을 대기열에 넣기 전에 등록한다(lib/verification/register.ts 의 registerSpec). 등록하지 못하면 이유를 내고 null 이다. 그때는 띄우지 않는다.
+// 검증도 merge.verification 칸도 없는 지시서면 아무것도 하지 않는다
+type Registered = { branch: string; number: string } | "none"
+function registerLaunch(a: Args, repo: string, terminal: string | null): Registered | null {
+  try {
+    const spec = realPath(a.spec)
+    const number = verificationNumber(repo, spec)
+    const done = registerSpec(repo, spec, readFileSync(a.spec, "utf8"), number, a.worktree ? { terminal, worktree: realPath(a.worktree.replace(/^path:/, "")) } : undefined)
+    if (!done) return "none"
+    for (const warning of oldQueueWarnings(repo, done.branch, done.pr)) err(`${warning.text}\n다음: ${warning.next}`)
+    return done.verify ? { branch: done.branch, number } : "none"
+  } catch (error) {
+    err(`거부: 독립 검증을 등록하지 못해 띄우지 않는다: ${(error as Error).message}`)
+    err("다음: 원인을 고친 뒤 같은 명령으로 다시 띄운다. 이미 등록한 검증은 `orch verification status` 로 본다")
+    return null
+  }
+}
+
+function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: string | null, run: string | null, registered: Registered, item?: string | null): LaunchRequest {
   const fields = waitFields(repo, a.spec, a.worktree)
   const picked = item || fields.item
   return {
@@ -1586,6 +1608,7 @@ function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: stri
     ...(fields.stage ? { stage: fields.stage } : {}),
     ...(a.worktree ? { worktree: realPath(a.worktree.replace(/^path:/, "")) } : {}),
     ...(terminal ? { reuseTerminal: terminal } : {}),
+    ...(registered === "none" ? {} : { verification: registered.number }),
   }
 }
 
@@ -1906,7 +1929,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const gate = lintGate(a, continuation, lint, local && !a.preflight, recommendations, yaml)
   if (gate.stop !== null) return gate.stop
   if (gate.deferFinish) {
-    const queued = await deferLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun))
+    const registered = registerLaunch(a, retryRepo, reusedTerminal)
+    if (!registered) return 1
+    const queued = await deferLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered))
     out(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
     return 0
   }
@@ -2005,9 +2030,18 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     }
     if (registered === null) err(`경고: 저장소가 Orca 에 등록됐는지 확인하지 못해 그대로 진행한다: ${orcaRepo}`)
   }
+  let verifyTarget: ReturnType<typeof verifyTargetOfSpec>
+  try {
+    verifyTarget = verifyTargetOfSpec(readFileSync(a.spec, "utf8"))
+  } catch (e) {
+    err(`거부: ${(e as Error).message}`)
+    return 2
+  }
+  const registered = registerLaunch(a, retryRepo, reusedTerminal)
+  if (!registered) return 1
   let replayed = false
   if (local) {
-    const capacity = await admitLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, preparedIssue.item))
+    const capacity = await admitLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered, preparedIssue.item))
     if ("id" in capacity) {
       out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`)
       return 0
@@ -2023,13 +2057,6 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   if (commandWarning) err(`경고: ${a.spec}:${commandWarning.no}: ${commandWarning.command} 명령은 worker 가 직접 실행하지 않는다. 명령과 대상을 ask 로 코디네이터에게 보낸다고 허락 줄에 적는다`)
   const autoStep = autoStepNumberOf(specText)
   const reviewPr = reviewPrOfSpec(specText)
-  let verifyTarget: ReturnType<typeof verifyTargetOfSpec>
-  try {
-    verifyTarget = verifyTargetOfSpec(specText)
-  } catch (e) {
-    err(`거부: ${(e as Error).message}`)
-    return 2
-  }
   const created = !a.worktree
   let worktree: string
   if (created) {
@@ -2509,11 +2536,20 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       // 띄울 때 고른 계정 id. 시스템 기본 계정은 system-default 다. 모르면 칸을 두지 않는다. 같은 터미널을 다시 쓰면 앞 기록의 값이다
       ...accountField(reused ? (inherited?.account ?? null) : settings.accountOf(launchFields.agent)),
       ...(gate.acked ? { lint_ack: gate.acked } : {}),
+      ...(registered === "none" ? {} : { verification: registered.number }),
     }
     try {
       recordLaunch(repo, launch)
     } catch (e) {
       err(`launch-worker: 띄운 worker 를 기록하지 못했다. cleanup-sweep 이 이 터미널을 코디네이터의 것으로 알아보지 못한다: ${(e as Error).message}`)
+    }
+    // 시작하지 못한 worker 는 담당자로 적지 않는다. 등록은 대기로 남아 다시 띄운 worker 가 맡는다
+    if (registered !== "none" && !startFailed) {
+      try {
+        assignRegistered(repo, registered.branch, registered.number, { dispatch, terminal: terminal || null })
+      } catch (error) {
+        err(`launch-worker: 독립 검증의 담당자를 적지 못했다. 상주 루프가 다음 틱에 채운다: ${(error as Error).message}`)
+      }
     }
     // 지시서의 worker.reason 과 띄울 때의 1등(model-measurement 스펙 REQ5)을 이력에 같이 남긴다.
     const historyRow = {
