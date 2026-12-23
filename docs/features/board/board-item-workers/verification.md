@@ -18,7 +18,7 @@ PR 전 사례는 임시 저장소·임시 보드·가짜 gh·가짜 Orca CLI 에
 | REQ3 | 같은 업무 번호 항목에 다른 워크트리의 후속 지시서로 `launch-worker`. `skills/orch/tests/launch-worker.spec.ts` | `BOARD-ATTACH <항목> follow` 출력, 원래 구현 줄 보존 | 통과 |
 | REQ5 | `보드 항목: 새로` 지시서로 `registerBoard`, 두 줄을 함께 쓴 지시서로 spec-lint | 새 항목이 생긴다. spec-lint 가 종료 코드 1 과 `보드:` 오류를 낸다 | 통과 |
 | REQ7 | `--worker-ends` 보드 맞추기, `stalledStages`. `core-board-workers.spec.ts`, `board-path-callers.spec.ts`, `board-sync.spec.ts`, `lib-movement.spec.ts` | worker_done·끝난 dispatch·사라진 워크트리가 각각 done·lost·lost. 리뷰 줄만 살아 있는 항목은 멈춘 단계로 나오지 않는다 | 통과 |
-| REQ8 | `docs/data-schema.md`, `skills/orch/references/board.md`, `spec-writing.md`, 두 지시서 틀을 설계와 대조 | worker 줄 목록, 자동 붙이기, `보드 항목: 새로`, `worker 역할: 검증` 이 적혀 있다 | 통과 |
+| REQ8 | `docs/data-schema.md`, `skills/orch/references/board.md`, 당시의 지시서 쓰기 문서, 두 지시서 틀을 설계와 대조 | worker 줄 목록, 자동 붙이기, `보드 항목: 새로`, `worker 역할: 검증` 이 적혀 있다 | 통과 |
 
 ### PR2 (#491)
 

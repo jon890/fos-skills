@@ -2,7 +2,7 @@
 
 **일의 내용으로 행을 고르고, 그 행의 후보와 이유를 지시서에 적는다. `launch-worker` 는 이 조합을 기준으로 띄운다.**
 에이전트·모델·effort 가운데 하나라도 행의 후보와 다르면 `worker` 칸의 `outside` 에 이유를 적는다. 사용자가 지정한 경우도 같다. 사용 한도는 적지 않는다. 띄우기가 [한도 표](#사용-한도에-걸렸을-때)로 바꾸고 이유를 남긴다.
-줄의 형식은 [`spec-writing.md`](spec-writing.md) 의 「넣을 것」 이 소유한다. 명령 예시는 고른 값을 `$AGENT`, `$MODEL`, `$EFFORT` 변수로 받는다.
+칸의 형식은 [작업 틀](../templates/spec-work.md)에 있다. 명령 예시는 고른 값을 `$AGENT`, `$MODEL`, `$EFFORT` 변수로 받는다.
 선택 근거와 실측은 [evidence.md](../../../docs/features/routing/model-measurement/evidence.md), 사용자 결정은 [worker 모델 선택 스펙](../../../docs/features/routing/worker-model-choice/spec.md) 에 둔다.
 
 <a id="기본-후보에서-뺀-모델"></a>

@@ -35,7 +35,7 @@ loop:
 `--resume-remote` 는 지시서 브랜치의 원격 ref 에서, `--worktree` 로 이어 띄우면 그 워크트리에서 읽는다.
 루프 선택 검사는 `spec-lint` 의 `루프` 발견이고 `launch-worker` 가 워크트리를 만들기 전에 종료 코드 5 로 멈춘다. 넘기는 길은 `--lint-ack "<이유>"` 뿐이다. 판정 규칙은 `spec-lint.ts` 머리 주석의 「루프」 가 소유한다.
 `kind: review`, `kind: pr` 지시서는 기능 구현이 아니라 보지 않는다. 이미 떠 있는 worker 의 지시서(`--active`)도 보지 않는다.
-`--terminal` 로 같은 worker 에게 이어 띄우는 후속 지시서는 새 일이라 본다. 기존 PR 을 마무리하는 후속 지시서에는 `kind: pr`, `pr` 번호와 `loop.none` 의 이유를 적는다([`spec-writing.md`](spec-writing.md)).
+`--terminal` 로 같은 worker 에게 이어 띄우는 후속 지시서는 새 일이라 본다. 기존 PR 을 마무리하는 후속 지시서에는 `kind: pr`, `pr` 번호와 `loop.none` 의 이유를 적는다.
 
 루프를 건너뛸지는 코디네이터가 위 표로 정하고 이유가 타당한지는 검사하지 않는다. `loop.none` 으로 띄우면 사용자에게 보내는 띄우기 보고에 그 이유를 한 줄로 적는다([`launch.md`](launch.md) 의 「띄운 직후 확인」). 그 한 줄의 자리는 [`user-report.md`](user-report.md) 가 정한다.
 
@@ -69,7 +69,7 @@ worker 지시서에는 공통 지시서 틀의 `spec-interview` 표지 줄이 �
 
 **기능 루프의 단계 하나는 worker 한 번이 맡는다(사용자 결정 2026-12-11).** 단계마다 PR 하나를 열고, 그 지시서의 완료 기준은 PR 하나의 MERGED 다.
 한 단계가 PR 여럿으로 나뉘면 PR 마다 새 worker 를 띄운다.
-계획만 만드는 plan 단계는 계획을 `.orch/data/<보드 항목 id>/plan/` 에 두어 머지할 변경이 없으므로 PR 없이 끝난다. 그 지시서는 [`spec-writing.md`](spec-writing.md) 의 PR 을 열지 않는 예외대로 `완료:` 보고를 쓰고, 계획 경로를 보고에 넣는다. 다음 단계 worker 는 위 「전이」 대로 그 보고를 받은 뒤 코디네이터가 새 지시서로 띄운다.
+계획만 만드는 plan 단계는 계획을 `.orch/data/<보드 항목 id>/plan/` 에 두어 머지할 변경이 없으므로 PR 없이 끝난다. 그 지시서는 완료 기준에 `worker_done` 첫 줄을 `완료:` 로 쓴다고 적고, 계획 경로를 보고에 넣는다. 다음 단계 worker 는 위 「전이」 대로 그 보고를 받은 뒤 코디네이터가 새 지시서로 띄운다.
 plan 은 고를 수 있는 단계다. 설계 PR 이 머지되면 보드는 `[ask] 기능 implementation 1/1` 줄을 남기고, 계획을 따로 맡길 때만 그 앞에 plan 지시서를 띄운다. plan 보고를 받으면 보드는 plan 줄을 끝내고 구현 줄을 다음 차례로 둔다.
 plan 단계만 맡는 지시서가 PR 을 연다고 정하면 `spec-lint` 의 `단계` 발견이 막는다. 보드가 오지 않을 PR 머지를 기다리게 되기 때문이다.
 

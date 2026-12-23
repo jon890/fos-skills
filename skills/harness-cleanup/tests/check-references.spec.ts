@@ -601,8 +601,8 @@ describe("설치된 플러그인의 skills 경로", () => {
     const c = new Case()
     const installed = "cache/fos-skills/fos-skills/1"
     c.homeSkill(`${installed}/skills/orch`)
-    write(join(c.home, ".claude/plugins", installed, "skills/orch/references/spec-writing.md"), "# 작성\n")
-    c.claude("기준은 `skills/orch/references/spec-writing.md` 를 따른다.\n")
+    write(join(c.home, ".claude/plugins", installed, "skills/orch/references/launch.md"), "# 작성\n")
+    c.claude("기준은 `skills/orch/references/launch.md` 를 따른다.\n")
     ok(c.check())
   })
 
@@ -610,8 +610,8 @@ describe("설치된 플러그인의 skills 경로", () => {
     const c = new Case()
     const base = join(c.home, ".codex/plugins/cache/example/bundle/1")
     write(join(base, "skills/orch/SKILL.md"), "---\nname: orch\n---\n")
-    write(join(base, "skills/orch/references/spec-writing.md"), "# 작성\n")
-    c.claude("기준은 `skills/orch/references/spec-writing.md` 를 따른다.\n")
+    write(join(base, "skills/orch/references/launch.md"), "# 작성\n")
+    c.claude("기준은 `skills/orch/references/launch.md` 를 따른다.\n")
     ok(c.check())
   })
 
@@ -619,8 +619,8 @@ describe("설치된 플러그인의 skills 경로", () => {
     const c = new Case()
     const installed = "cache/fos-skills/fos-skills/1"
     c.homeSkill(`${installed}/skills/orch`)
-    write(join(c.home, ".claude/plugins", installed, "skills/orch/references/spec-writing.md"), "# 작성\n")
-    c.claude("`skills/orch/references/spec-writing.md`\n")
+    write(join(c.home, ".claude/plugins", installed, "skills/orch/references/launch.md"), "# 작성\n")
+    c.claude("`skills/orch/references/launch.md`\n")
     ok(c.check())
   })
 

@@ -95,7 +95,7 @@ PR 651 본문의 막는 지적 출처 표(줄 댓글, 리뷰 state, 리뷰 본�
 | --- | --- | --- |
 | `docs/flow.md` | 자동 머지 그림과 표, `ci-passed` 이벤트, 설정 설명 | 어긋났던 것을 이 PR 에서 고침 |
 | `docs/data-schema.md` | `queue.allow_no_checks`, `queue.auto_review`, 폐기 키 | 맞음 |
-| `skills/orch/references/cleanup.md`, `replying.md`, `spec-writing.md` | `GATE-OK`, `GATE-FAIL`, `HOLD`, draft 실패 | 맞음 |
+| `skills/orch/references/cleanup.md`, `replying.md`, 당시의 지시서 쓰기 문서 | `GATE-OK`, `GATE-FAIL`, `HOLD`, draft 실패 | 맞음 |
 | `skills/orch/references/feature-loop.md` | 기능 PR 과 일반 PR 을 나누지 않는 리뷰 요구, 앞 리뷰 인정 | 맞음 |
 | `skills/orch/references/overlay.md` | 리뷰 설정이 없을 때, 앞 리뷰 인정, 폐기 행 | 부정확했던 한 문장을 이 PR 에서 고침 |
 | `docs/adr/016-orch-auto-merge.md` | "감당할 것" 보탬 | 맞음 |

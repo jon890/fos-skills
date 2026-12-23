@@ -92,6 +92,7 @@ node scripts/run-tests.ts --changed --changed-all  # 고른 검사를 모두 돌
 테스트는 자식 프로세스를 띄우지 않아요(test-speed 스펙 DECISION20, 2026-12-14). 남은 프로세스가 CPU 를 오래 쓰거나, 이 맥의 환경 변수가 테스트로 새는 일을 막으려는 거예요.
 
 - 판단은 함수로 직접 불러요. GitHub 와 git 은 메모리 가짜로 대신해요.
+  - git 가짜는 `modules/testkit/git-memory.ts` 를 써요. `SHARED_SKILLS` 에 든 스킬은 스킬 폴더 안 `scripts/kit/git-memory.ts` 복사본을 쓰고, 없으면 `node scripts/repo-checks/sync-kit.ts --add <스킬 폴더> git-memory.ts` 로 만들어요.
 - 프로세스 교체, 잠금 다툼, 종료 신호처럼 운영체제가 맡는 동작은 그렇게 동작한다고 봐요. 우리 코드의 판단만 함수로 뽑아 테스트해요.
 - orch 하위 명령의 실행 경로는 진입점이 그 하위 명령을 함수로 찾아 부르는 확인으로 지켜요. 하위 명령마다 하나씩 있는지는 `scripts/test-runner/check-subcommand-tests.ts` 가 세요.
 - `scripts/test-runner/check-no-process-tests.ts` 가 테스트 파일과 테스트 도우미를 검사해요. CI 에서도 돌아요. 지금 프로세스를 띄우는 파일은 `scripts/test-runner/no-process-allowlist.txt` 에 있고, 이 목록은 줄기만 해요.

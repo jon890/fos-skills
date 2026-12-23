@@ -52,7 +52,7 @@ metadata:
 | 0 | 시작 점검 | `orch doctor` 의 출력 줄마다 할 일을 마쳤다 | [`references/doctor.md`](references/doctor.md) |
 | 1 | 사실 확인과 결정 | 요청의 전제를 코드와 운영 상태로 확인했고, 사용자 결정에 답을 받았고, 기능 루프를 쓸지 정했다 | [`references/feature-loop.md`](references/feature-loop.md) |
 | 2 | 에이전트 고르기 | 지시서의 `worker` 칸에 에이전트, 모델, effort, 행 id, 고른 이유가 있다 | [`references/agent-selection.md`](references/agent-selection.md) |
-| 3 | 지시서 쓰기 | 이번에 띄울 지시서를 넘긴 `spec-lint` 가 0 으로 끝났다 | [`references/spec-writing.md`](references/spec-writing.md) |
+| 3 | 지시서 쓰기 | 이번에 띄울 지시서를 넘긴 `spec-lint` 가 0 으로 끝났다 | orch 의 `spec --help` |
 | 4 | 띄우기 | `orch worker launch` 가 종료 코드 0 과 `LAUNCHED` 줄로 끝났다 | [`references/launch.md`](references/launch.md) |
 | 5 | 기다리며 답하기 | worker 가 `준비됨 #<PR>, head <SHA>` 를 보냈다 | `orch loop start --help`, `orch worker send --help` |
 | 6 | 완료 검증 | diff 를 읽었고, 같은 head SHA 의 CI 결과와 다시 돌린 CI 밖 검사가 통과했다 | [`references/verification.md`](references/verification.md) |
@@ -108,12 +108,14 @@ orch doctor
 ## 3. 지시서 쓰기
 
 - 언제 들어오나: 에이전트를 고른 뒤.
-- 무엇을 하나: 공통 규칙은 띄울 때 스킬이 [공통 규칙](templates/spec-common.md)에 저장소 값과 고유 규칙을 합쳐 넘긴다. 개별 지시서는 [YAML 틀](templates/spec-work.md)로 담당 범위와 완료 기준만 적는다.
-- 무엇이 되면 끝나나: 지시 본문이 파일에 있고 `--spec` 에는 그 경로만 있으며, 그 지시서를 넘긴 `spec-lint` 가 0 으로 끝났다.
+- 무엇을 하나: orch 의 `spec --help` 를 읽고 [작업 틀](templates/spec-work.md)을 복사해 채운다. 칸마다 고르는 기준은 틀의 안내 주석에 있고, 다 쓰면 지운다.
+- 무엇이 되면 끝나나: 이번에 띄울 지시서를 모두 함께 넘긴 `orch spec lint` 가 0 으로 끝났다. `--spec` 에는 그 파일의 경로만 준다. 긴 지시는 잘려 도착하므로 후속 지시도 짧게 보내거나 새 파일로 준다.
 
-1단계에서 정한 루프 선택은 프론트매터의 `loop` 에, 허락 범위는 `permissions` 에 적는다. 기존 줄 형식에만 `## 할 일` 아래 첫 줄과 `허락:` 줄을 쓴다. 꼴이 틀리거나 가리킨 스펙이 확인받지 않은 것이면 `launch-worker` 가 띄우지 않는다.
-기존 줄 형식 지시서는 `orch spec migrate` 로 옮긴다. `launch-worker` 도 띄우기 전에 `spec-lint` 를 한 번 더 돌려 막는다.
-넣을 항목과 그 이유는 reference 가, `--spec` 에 들어갈 한 줄은 [`references/launch.md`](references/launch.md) 가 소유한다.
+남의 PR 리뷰는 `orch spec review <PR>` 로, 인수 검증은 [검증 틀](templates/spec-verify.md)로 쓴다. 열린 PR 의 CI 고침, 리뷰 반영, 충돌 해결은 작업 틀에 `kind: pr` 로 쓴다.
+지시서에 적지 않은 일은 빠진 채 완료로 보고된다. 해야 할 일과 완료 기준을 모두 적는다.
+**같은 파일이나 화면, 문서를 고치는 일은 동시에 맡기지 않는다.** 앞 PR 이 머지된 뒤 그 위에서 시작하게 한다. `spec-lint` 는 `paths` 에 적은 파일의 겹침만 찾는다.
+PR 을 열지 않는 일은 `permissions` 에서 `pr-create` 를 빼고, 완료 기준에 `worker_done` 첫 줄을 `완료:` 로 쓴다고 적는다. 띄울 때 `--no-pr` 를 준다.
+프론트매터가 없는 옛 지시서를 새로 띄우려면 `orch spec migrate` 로 옮긴다. 이미 띄운 일의 후속은 옛 형식으로 끝내도 된다.
 
 ## 4. 띄우기
 
@@ -176,7 +178,7 @@ CI 를 직접 기다릴 때는 `orch queue gate "$PR" --wait` 로 필수 체크�
 - **worker 는 모두 코디네이터가 띄운다.** worker 는 다시 worker 를 띄우지 못한다(`nested_worker_depth_exceeded`).
   일을 나눠야 하면 worker 에게는 계획서와 worktree 준비까지만 맡긴다. 소계획마다 `ready: <plan> <worktree 절대경로> <지시서 절대경로>` 를 `orch worker report --body` 로 받아 코디네이터가 띄운다
 - **worker 는 PR 이 머지될 때까지 맡는다.** 준비됨 뒤에도 CI 실패, 충돌, 리뷰를 worker 가 직접 처리한다. 기준 브랜치는 충돌이나 요청이 있을 때만 합친다.
-  PR 을 연 worker 는 MERGED 뒤에 `worker_done` 을 보낸다. 지시서 하나의 완료 기준은 PR 하나의 MERGED 다. PR 을 열지 않는 예외는 [`references/spec-writing.md`](references/spec-writing.md) 의 「넣을 것」 이 정한다.
+  PR 을 연 worker 는 MERGED 뒤에 `worker_done` 을 보낸다. 지시서 하나의 완료 기준은 PR 하나의 MERGED 다. PR 을 열지 않는 예외는 3단계에 있다.
   계획이 PR 여럿이면 지시서는 PR1 만 맡고, 앞 PR 이 머지되면 코디네이터가 다음 지시서를 써 새 worker 를 띄운다. worker 하나가 PR 여럿을 이어 맡지 않는다
 - **PR 생성은 사용자가 미리 허락한 경우에만 worker 에게 맡긴다.** 허락받지 않았으면 worker 는 push 까지만 하고, 코디네이터가 확인받은 뒤 PR 을 연다. 머지는 worker 에게 맡기지 않는다
 - **사용자 확인을 받을 때는 채팅 질문보다 먼저 보드 승인 대기를 올린다.** 채팅에도 한 줄 알린다.

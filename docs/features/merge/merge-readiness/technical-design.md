@@ -257,7 +257,7 @@ work-board 의 `ciPassed` 는 이번에 바꾸지 않는다(스펙 DECISION9).
 | 그 명령의 이벤트 | `lib/events.ts` 의 `before-ready`, `pr-ready` 와 `references/hooks.md` 의 행 |
 | 건너뛴 체크를 미등장으로 보는 옵션 | 머지 큐와 머지 전 검사의 `--skipped-is-missing`(`core/queue-options.ts`, `queue/steps/options.ts`), 루프의 `ctx.skippedIsMissing`(`loop/steps/context.ts`, `movement.ts`), `judgeChecks` 의 `skippedIsMissing` 인자 |
 | 설정 키 | `queue.skipped_is_missing`, `pipeline.ready_slots`. `core/config.ts` 의 키 목록에는 "읽지 않는 옛 키" 로 남겨 설정 오류가 되지 않게 한다 |
-| worker 지시 문구 | `templates/spec-common.md` 의 `{{DRAFT_PR_RULE}}` 줄과 `references/spec-writing.md` 의 설명 |
+| worker 지시 문구 | `templates/spec-common.md` 의 `{{DRAFT_PR_RULE}}` 줄과 `templates/spec-work.md` 의 안내 주석 |
 | 문서 | `references/overlay.md` 표의 "draft 로 CI 미루기", "draft 때 건너뛴 체크" 행과 예시 줄, `references/cleanup.md` 의 두 절, `docs/data-schema.md`, `docs/flow.md`, `docs/code-architecture.md` 의 해당 줄 |
 
 doctor 는 아래를 찾으면 `DRAFT-CI-RETIRED <자리>` 경고를 낸다. 종료 코드는 바꾸지 않는다.
@@ -327,7 +327,7 @@ PR4-PR7 은 바뀌는 동작만 기대값을 고친다. 그때 가짜 gh 테스�
 
 - `queue/gate.ts`, `queue/merge_queue.ts`, `loop/steps/auto-merge.ts` 의 파일 맨 위 설명
 - [`flow.md`](flow.md) 의 자동 머지 그림, `docs/data-schema.md`
-- `skills/orch/references/cleanup.md`, `spec-writing.md` 의 보류 설명, `replying.md` 의 `HOLD` 설명(여러 줄), `overlay.md` 의 "기능 PR 만 리뷰 설정이 필요하다" 문장
+- `skills/orch/references/cleanup.md`, 지시서 쓰기 안내의 보류 설명, `replying.md` 의 `HOLD` 설명(여러 줄), `overlay.md` 의 "기능 PR 만 리뷰 설정이 필요하다" 문장
 - [ADR-016](../../../adr/016-orch-auto-merge.md) 의 "적용 범위" 줄(PR3)과 "감당할 것" 보탬(PR7)
 
 ## 결정

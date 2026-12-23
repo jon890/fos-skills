@@ -199,8 +199,8 @@ doctor 가 `--repo` 저장소(없으면 작업 폴더의 주 checkout)에서 본
 | `board sync`, `board release` | `board-sync: …` 설명, 항목과 들여 쓴 board 명령, 끝 요약 | 항목마다 `BOARD <id> <바뀐 것>`(`done`, `updated`, 바꾸지 않은 이유 `finishing`), 끝 줄 `BOARD-SYNC <바뀐 항목 수>` 나 `BOARD-RELEASE <바뀐 항목 수>` | `references/board.md` |
 | `board auto-check` | 확인 결과와 단계·근거 설명 | `AUTO-OK <항목> <번호> <근거>`, `AUTO-REJECT <항목> <번호 또는 -> <이유>` | `references/replying.md` |
 | `study …` | 없음 | 지금 줄(`ADDED`, `SET`, `MIGRATED`, `TRASHED`, `list` 의 탭 줄)이 이미 판정 줄이나 데이터다 | `references/study-candidates.md` |
-| `spec review` | 없음 | `REVIEW-SPEC <파일>`, `REVIEW-SPEC-WORKER impl=<구현> review=<리뷰>`, `REVIEW-SPEC-FILL <설명>; <설명>`, `REVIEW-SPEC-WARN <이유>`, `REVIEW-SPEC-EXISTS <파일>`, `REVIEW-SPEC-FAIL <이유>` | `references/spec-writing.md` |
-| `spec lint` | `<지시서>: <발견>` | `SPEC-ERROR <지시서>: <발견>`, `SPEC-WARN <지시서>: <발견>` | `references/spec-writing.md` |
+| `spec review` | 없음 | `REVIEW-SPEC <파일>`, `REVIEW-SPEC-WORKER impl=<구현> review=<리뷰>`, `REVIEW-SPEC-FILL <설명>; <설명>`, `REVIEW-SPEC-WARN <이유>`, `REVIEW-SPEC-EXISTS <파일>`, `REVIEW-SPEC-FAIL <이유>` | `orch spec review --help` |
+| `spec lint` | `<지시서>: <발견>` | `SPEC-ERROR <지시서>: <발견>`, `SPEC-WARN <지시서>: <발견>` | `orch spec lint --help` |
 | `doctor` | `  안내: …` | 판정 줄과 들여 쓴 고칠 줄 | `SKILL.md` |
 | `doctor migrate`, `migrate-hooks` | 한국어 진행·결과 줄 | `MOVED <원래> <새 자리>`(dry-run `WOULD-MOVE`), `REWRITE <파일> <곳 수>`(`WOULD-REWRITE`), `CONFLICT <원래> <새 자리>`, `KEPT <파일> board`, `HANDLER <파일>`(`WOULD-HANDLER`), `TRACKED <명령>`, `NOTHING`, 고칠 참조의 위치 `OLD-REF <파일>:<줄>`, `OLD-REF-SCRIPT`, `WOULD-REWRITE <파일>:<줄>` | `references/overlay.md` |
 | `queue reserve`, `queue gate`, `wait user-active`, `wait questions`, `wait ack-lost`, `doctor gh-usage`, `doctor install-cli` | 없음 | 지금 줄이 판정 줄이다(`queue gate` 는 `GATE-OK <PR>` 나 `GATE-FAIL <PR>` 과 이유 줄. Draft와 Draft의 미완료 리뷰는 `HOLD <이유>`로 알리고, 준비 조건을 통과하면 종료 코드는 0이다) | |

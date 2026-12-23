@@ -25,7 +25,7 @@ work-board 형식의 `board.json` 으로 worker 와 PR 현황을 보여 주는 �
 ## 한 항목의 worker 들
 
 리뷰, 검증 worker 는 대상 PR 의 항목에, 후속 worker 는 같은 업무 번호나 브랜치의 열린 항목에 줄로 붙는다. 리뷰, 검증 줄은 상태와 단계를 바꾸지 않는다.
-별도 항목은 지시서 프론트매터에 `board: { new: true }`, 기존 항목은 `board.id`, 항목 없이 띄우면 `board.none` 에 이유를 적는다([붙일 보드 항목](spec-writing.md#붙일-보드-항목)). PR 전 검증 지시서는 `kind: verify` 와 `board.id` 를 쓴다.
+별도 항목은 지시서 프론트매터에 `board: { new: true }`, 기존 항목은 `board.id`, 항목 없이 띄우면 `board.none` 에 이유를 적는다. PR 전 검증 지시서는 `kind: verify` 와 `board.id` 를 쓴다.
 루프가 남긴 끊김 줄은 다시 띄울 일이 없다고 확인한 뒤 `orch board worker-dismiss` 로 접는다.
 
 ## 상태와 단계 고치기

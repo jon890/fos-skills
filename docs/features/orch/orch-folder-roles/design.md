@@ -233,7 +233,7 @@
 - `scripts/doctor/orch-doctor.ts`: `HANDOFF-RETIRED` 줄. `docs/data-schema.md` 의 state 표(`from-workers-moves.json`, `from-workers-moved`).
 - `scripts/spec/spec-lint.ts`, `scripts/spec/sync-common.ts`, `scripts/lib/spec.ts`(첨부 폴더), `scripts/lib/worker-spec-copy.ts`.
 - 옛 경로 거절: `scripts/board/board-approval.ts`, `scripts/worker/worker-ask.ts`, `scripts/worker/worker-report.ts`, `scripts/request/orch-request.ts`.
-- 문서: `templates/spec-common.md`, `references/replying.md`, `references/spec-writing.md`, `references/overlay.md`, `references/cleanup.md`, `references/launch.md`.
+- 문서: `templates/spec-common.md`, `references/replying.md`, 지시서 쓰기 안내, `references/overlay.md`, `references/cleanup.md`, `references/launch.md`.
 - 테스트: 위 모듈의 테스트와 `spec-lint`, `worker-spec-copy`, `pr-handoff`, `finish-pr` 테스트의 경로. 두 맥 인계 테스트는 고치지 않는다.
 
 ### PR 3 바꿀 파일
