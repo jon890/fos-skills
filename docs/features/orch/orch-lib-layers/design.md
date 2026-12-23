@@ -22,7 +22,7 @@
 | REQ14 | `wait-important` 의 끊긴 worker 찾기, worker-done 이벤트, 보드 pr 칸 채우기를 루프 단계로 옮긴다. 루프가 죽은 것은 이미 `orch status` 와 doctor 의 `LOOP-DEAD` 가 알린다. 다음 루프가 시작할 때 앞 루프가 멈춘 시간을 Run 에 알린다 | PR3 |
 | REQ15 | 루프의 「대기 확인」 단계를 「미답변 질문 확인」 으로 바꾼다. 재알림 기준(600초)을 넘긴 질문 id 묶음이 바뀔 때만 Run 에 알린다 | PR3 |
 | REQ16 | `handlers/decision-pending.ts` 가 터미널 입력 대신 `notifyRun` 으로 보낸다. 이벤트와 재시도 규칙(`lib/decisions.ts`)은 그대로다 | PR3 |
-| REQ17 | `references/hooks.md` 예시를 `orch worker send` 로 바꾼다. doctor 가 `.orch/hooks/` 의 파일에서 `worker nudge`, `nudge-worker` 를 찾으면 `NUDGE-HANDLER <파일>` 을 낸다 | PR3 |
+| REQ17 | 핸들러 안내 예시를 `orch worker send` 로 바꾼다. doctor 가 `.orch/hooks/` 의 파일에서 `worker nudge`, `nudge-worker` 를 찾으면 `NUDGE-HANDLER <파일>` 을 낸다 | PR3 |
 | REQ18 | 후속 일은 `허락:` 줄 검사를 거친 지시서로 보내고, 받은 새 dispatch 와 Task 를 `state/launch-history.jsonl` 에 남긴다 | PR2 |
 | REQ19 | `references/waiting.md` 를 Orca 깨움 기준으로 다시 쓰고 「사용자 답을 먼저」 규칙을 둔다 | PR3 |
 

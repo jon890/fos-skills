@@ -19,7 +19,7 @@
 
 - `DataHost`는 보호할 폴더 이름 집합 또는 `null`을 받는다. 폴더 판정 모듈 안에서 `holdOf`와 `previewNames`를 재사용해 승인 카드가 보호하는 `data/` 직계 폴더 이름을 구한다. `sweepData`가 이 이름을 보드로부터 얻은 보호 집합에 합친다. 승인 등록의 [`keepPreview`](../../../../skills/orch/scripts/lib/board/approvals.ts)는 일반적으로 카드가 사용할 복사본을 `previews/`에 둔다.
 - 자료 폴더는 폴더 자신과 하위 항목을 합쳐 가장 늦은 수정 시각이 기준 시각보다 이르면 후보가 된다. 기준 시각은 실행 시각에서 [기존 `cleanup.handoff_days`](../../../../skills/orch/scripts/core/config-keys.ts)를 뺀 값이다. 바로 아래 일반 파일은 기존 기한을 적용하고 심볼릭 링크는 후보에서 제외한다.
-- 후보 사유 `board-removed`와 설명을 새 조건에 맞춰 바꾼다. 명령과 짧은 출력의 줄 형식은 기존 경로를 사용한다. 구현 PR에서 [작업 산출물 정리 계약](../../../../skills/orch/references/overlay.md#작업-산출물의-자리와-지우는-때)의 `data/` 행을 함께 갱신한다.
+- 후보 사유 `board-removed`와 설명을 새 조건에 맞춰 바꾼다. 명령과 짧은 출력의 줄 형식은 기존 경로를 사용한다. 구현 PR에서 `orch paths --help`의 `data/` 행을 함께 갱신한다.
 
 ## 실패와 일관성
 

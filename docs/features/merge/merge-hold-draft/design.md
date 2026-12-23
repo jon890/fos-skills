@@ -73,7 +73,7 @@ Draft 여부의 원본은 GitHub PR 의 `isDraft` 하나다. orch 는 보류 이
 - 1번 PR: `skills/orch/references/cleanup.md`, `waiting.md`, [머지 판단 스펙](../merge-readiness/spec.md)과 [기술 설계](../merge-readiness/technical-design.md)의 Draft 조건 칸
 - 2번 PR: `skills/orch/references/board.md` 의 수정 요청 절
 - 3번 PR: 지시서 쓰기 안내, 공통 지시서 틀(`skills/orch/templates/`), `docs/features/orch/spec-frontmatter/` 의 `merge` 칸
-- 4번 PR: `skills/orch/references/overlay.md`, `docs/data-schema.md`, `docs/code-architecture.md`, `docs/adr/016-orch-auto-merge.md` 의 보류 설명, `docs/features/orch/orch-cli/` 의 보류 언급, 머지 판단 문서의 보류 조건 칸, 테스트 자료(`tests/golden/gate/hold-timeout`, `tests/fixtures/config-zone-pr5-docs.json`, `tests/fixtures/golden-gate-cases.ts`)
+- 4번 PR: 오버레이 안내, `docs/data-schema.md`, `docs/code-architecture.md`, `docs/adr/016-orch-auto-merge.md` 의 보류 설명, `docs/features/orch/orch-cli/` 의 보류 언급, 머지 판단 문서의 보류 조건 칸, 테스트 자료(`tests/golden/gate/hold-timeout`, `tests/fixtures/config-zone-pr5-docs.json`, `tests/fixtures/golden-gate-cases.ts`)
 
 ## 인터페이스와 데이터
 

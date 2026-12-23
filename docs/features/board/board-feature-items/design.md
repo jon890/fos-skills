@@ -185,7 +185,7 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[ask] 기능 implement
 
   - `command`: 비지 않은 문자열. 주 checkout 에서 `sh -c` 로 돈다. 종료 코드 0 이 「끝났다」, 1 이 「아직」 이다.
   - `timeout_sec`: 1 이상 600 이하의 정수. 기본 60.
-  - 이름 규칙이 틀리거나 다른 키가 있으면 설정 오류다. 판정은 `core/config-schema.ts` 가 소유하고 설명은 [overlay.md](../../../../skills/orch/references/overlay.md) 「마무리 설정 파일」 표와 [data-schema.md](../../../data-schema.md) 의 `board` 행이 갖는다.
+  - 이름 규칙이 틀리거나 다른 키가 있으면 설정 오류다. 판정은 `core/config-schema.ts` 가 소유하고 설명은 `orch config show --all board.wait_events` 와 [data-schema.md](../../../data-schema.md) 의 `board` 행이 갖는다.
 - 확인할 저장소: 줄마다 한 루프만 확인한다. 항목을 띄운 저장소(`lib/board.ts` 의 `boardOwnership`, 띄우기 이력의 dispatch 로 정한다)가 맡는다. 띄운 저장소가 없는 항목(보드 명령으로 직접 만든 항목)은 보드 파일이 든 저장소가 맡는다. 홈 보드(`~/.orch/board.json`)처럼 그것도 없으면 아무도 확인하지 않고 「확인할 저장소 없음」 실패로 한 번 알린다. 다른 루프는 그 줄을 건너뛴다. 명령은 맡은 저장소의 설정에서만 찾는다.
 - 루프 단계: 느린 틱에 보드 맞추기(`syncBoard`) 뒤에 돈다. 시각 대기가 같은 틱의 `board-sync` 에서 풀리므로 보드를 같은 주기로 본다. 맡은 줄 가운데 사건 대기 줄을 모두 모으고, 같은 이름은 한 번만 돌린다. 이름들은 동시에 돌린다.
 - 실행(`lib/proc.ts` 의 새 `runGroup`): 새 프로세스 그룹으로 띄운다. 시간 상한이 지나면 그룹에 TERM, 유예(`killGraceMs`) 뒤 KILL 을 보내고, 그룹이 사라질 때까지 확인한 뒤 돌아온다. 결과는 종료 코드 숫자가 아니라 종류로 돌려준다.
@@ -220,7 +220,7 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[ask] 기능 implement
   - `feature` 칸, `기능 <단계>` 줄, `feature-steps` 가 없는 항목은 지금 규칙 그대로다. 기존 항목을 한꺼번에 옮기지 않는다.
   - 진행 중인 기능을 옮기려면 코디네이터가 `board.ts set <id> --feature <폴더> --feature-repo <경로>` 를 쓰고, 다음 지시서부터 `기능 단계:` 를 적는다. 그 전의 마일스톤 줄은 남겨 둔다.
   - 이미 떠 있는 worker 의 지시서(`--active`)는 `보드`, `단계` 발견을 보지 않는다. `--resume-remote` 와 재시도는 지시서 브랜치에 이미 항목이 있어 2단계에서 찾는다.
-  - 옛 번들의 설정 검사기는 `board.wait_events` 를 모르는 키로 읽어 설정 오류를 낸다. [overlay.md](../../../../skills/orch/references/overlay.md) 「업무 도구 설정」 처럼 새 번들을 설치하고 루프를 다시 띄운 뒤에 넣으라고 적는다.
+  - 옛 번들의 설정 검사기는 `board.wait_events` 를 모르는 키로 읽어 설정 오류를 낸다. 오버레이 안내 「업무 도구 설정」 처럼 새 번들을 설치하고 루프를 다시 띄운 뒤에 넣으라고 적는다.
   - 옛 `board.ts` 는 `feature-advance` 를 모른다. orch 와 work-board 는 같은 플러그인 번들로 함께 갱신되므로 따로 맞출 것이 없다.
 
 ### 진행 중인 버그 수정과 겹치는 곳
@@ -255,7 +255,7 @@ board.ts feature-advance <id> --pr <N> --done 3,4 [--add "[ask] 기능 implement
 | --- | --- | --- |
 | 보드 항목은 기능 하나의 진행이다. 기능이 아닌 일은 지금 뜻 그대로다 | `core/feature-stages.ts`, `lib/board.ts`, `board/board-sync.ts`, `queue/finish-pr.ts` | [ADR-039](../../../adr/039-board-item-per-feature.md), [board.md](../../../../skills/orch/references/board.md) 의 새 「기능 항목」 절 |
 | 지시서 머리 줄 `기능 단계:`, `보드 항목 없음:` | `lib/spec.ts`, `spec-lint.ts` | [작업 틀](../../../../skills/orch/templates/spec-work.md), `spec-lint.ts` 머리 주석 |
-| 사건 대기와 확인 명령 | `lib/wait-events.ts`, 설정 검사 | [board.md](../../../../skills/orch/references/board.md) 「자동 진행 표시」, [overlay.md](../../../../skills/orch/references/overlay.md) |
+| 사건 대기와 확인 명령 | `lib/wait-events.ts`, 설정 검사 | [board.md](../../../../skills/orch/references/board.md) 「자동 진행 표시」, `orch config --help` |
 | 단계 머지 뒤 다음 단계 알림 | `[ask]` 줄과 `STEP-READY` | [feature-loop.md](../../../../skills/orch/references/feature-loop.md) 「전이」 |
 
 ## PR 분해

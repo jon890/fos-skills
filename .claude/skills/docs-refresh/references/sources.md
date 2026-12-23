@@ -30,7 +30,7 @@
 | 문서와 자리 | 원본 | 대조 |
 | --- | --- | --- |
 | `docs/features/orch/orch-events/flow.md` 「이벤트 목록」 의 이벤트와 「거부」 칸 | `skills/orch/scripts/lib/coordinator/events.ts` 의 `EVENTS` | 자동(`checkEvents`) |
-| `docs/features/orch/orch-events/flow.md` 「이벤트 목록」 의 `내는 명령` 칸 | `skills/orch/references/hooks.md` 「이벤트 고르기」 표, 각 명령의 `fire(` 호출 | 의미 |
+| `docs/features/orch/orch-events/flow.md` 「이벤트 목록」 의 `내는 명령` 칸 | 각 명령의 `fire(` 호출 | 의미 |
 | `docs/flow.md` 의 표 | `docs/features/*/*/flow.md` 파일 목록과 각 문서의 첫 문단 | 의미 |
 | `docs/features/merge/merge-readiness/flow.md` | `skills/orch/scripts/core/merge-readiness.ts` 의 조건 표, `skills/orch/scripts/loop/steps/auto-merge.ts` 머리 주석 | 의미 |
 | `docs/features/merge/last-pr/flow.md` | `skills/orch/scripts/lib/pr/last-pr.ts`, `skills/orch/scripts/queue/finish-pr.ts` 머리 주석 | 의미 |

@@ -16,7 +16,7 @@
 | 보드 단계 | 단계는 항목 `details` 의 `{"text": "1. PR", "done": false}` 줄이다. 사건 단계(`[pr]`, `[merge]`, `[deploy]`, `[release]`)는 스크립트가 끝내고, 꼬리표 없는 줄은 코디네이터가 끝내는 수동 단계다 | `skills/orch/references/board.md` 「마일스톤 단계」, `skills/orch/scripts/lib/milestones.ts` |
 | 줄 끝 사건 꼬리표 | 코디네이터가 직접 쓴 줄 끝의 `(#665 merge)` 는 그 PR 사건이 일어나면 그 줄만 끝낸다 | `board.md` 「직접 작성한 사건 단계」 |
 | 지금 루프의 멈춤 알림 | doing 항목의 끝나지 않은 첫 단계에 살아 있는 worker 가 없고 30분(`pipeline.idle_min`) 넘게 그대로면 `STAGE-STALLED` 를 한 번 보낸다. 다음 단계를 띄워도 되는지는 알리지 않는다 | `skills/orch/scripts/lib/movement.ts` 「멈춘 단계」, `skills/orch/scripts/loop/orch-loop.ts` 「움직임 확인」 |
-| 동시 worker 상한 | 코어에 없다. 저장소가 `before-launch` 핸들러로 막는 예시만 있다 | `skills/orch/references/hooks.md` |
+| 동시 worker 상한 | 코어에 없다. 저장소가 `before-launch` 핸들러로 막는 예시만 있다 | 핸들러 안내 |
 | 무거운 검사 | 전체 테스트는 `orch slot heavy --exclusive` 로 한 번에 하나만 돈다 | 공통 지시서, `docs/data-schema.md` 의 `heavy` |
 | 실제 보드 | ai-analysis 보드의 단계 줄은 자유 글이고 「참고:」, 「대기:」, 「남은 일:」 줄이 섞여 있다. 다음 일이 「→ worker 이름」 으로만 적힌 줄이 많다 | `/Users/nhn/projects/ai-analysis/.omc/board.json`(2026-11-10) |
 

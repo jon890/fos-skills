@@ -87,4 +87,4 @@ node .claude/skills/docs-refresh/scripts/install-hook.ts --orch-dir "$(orch path
 
 - `INSTALLED`, `UP-TO-DATE` 면 끝이다. 핸들러는 주 checkout 의 `check-drift.ts` 를 부르므로 규칙이 바뀌어도 다시 설치하지 않는다.
 - `HANDLER-EXISTS` 면 다른 `session-resume` 핸들러가 있어 덮지 않았다. 그 핸들러 끝에 `hooks/session-resume.ts` 의 호출 부분을 옮겨 붙인다.
-- 알림은 `--run` 을 준 doctor 에서만 난다. 스킬을 열 때의 `orch doctor` 는 이벤트를 내지 않는다(`skills/orch/references/hooks.md` 「이벤트 고르기」).
+- 알림은 `--run` 을 준 doctor 에서만 난다. 스킬을 열 때의 `orch doctor` 는 이벤트를 내지 않는다(`docs/features/orch/orch-events/flow.md` 「이벤트 목록」).

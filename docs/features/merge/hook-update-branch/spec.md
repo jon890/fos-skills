@@ -13,7 +13,7 @@
   fos-assistant 의 `scripts/pr/merge-ready.sh` 는 docs 도 세어 종료 코드 11(다시 합치기 필요)을 낸다.
 - fos-assistant 의 `.orch/hooks/before-merge.ts` 는 0 이 아닌 결과를 모두 10 으로 바꿔 낸다. 큐는 `HOOK-REJECT` 로 그 PR 을 보류한다(`skills/orch/scripts/queue/steps/merge.ts` 의 `beforeMerge`).
 - 자동 머지는 같은 HEAD 를 다시 걸지 않는다(`skills/orch/scripts/loop/steps/auto-merge.ts` 의 `tried`). 그래서 보류된 PR 은 HEAD 가 바뀔 때까지 머지되지 않는다.
-- 훅 종료 코드의 계약은 `skills/orch/scripts/lib/events.ts` 머리 주석과 `skills/orch/references/hooks.md` 가 소유한다. 지금은 0 통과, 10 거부, 그 밖은 `HOOK-FAIL` 이다.
+- 훅 종료 코드의 계약은 `skills/orch/scripts/lib/events.ts` 머리 주석과 핸들러 안내가 소유한다. 지금은 0 통과, 10 거부, 그 밖은 `HOOK-FAIL` 이다.
 
 ## 범위
 
@@ -22,7 +22,7 @@
 - before-merge 핸들러가 「base 합치기 요청」 을 낼 수 있는 새 결과와 그 계약.
 - 머지 큐가 그 요청을 받으면 차례가 온 그 PR 에 base 를 합치고, CI 를 다시 기다린 뒤 before-merge 부터 다시 판정하는 동작.
 - 요청이 되풀이될 때의 횟수 한도와 한도를 넘었을 때의 보류. 한도 보류를 자동 머지가 다시 걸지 않는 동작.
-- `events.ts` 머리 주석, `references/hooks.md`, `docs/flow.md` 의 갱신.
+- `events.ts` 머리 주석, 핸들러 안내, `docs/flow.md` 의 갱신.
 
 범위 밖:
 
@@ -40,7 +40,7 @@
 | REQ4 | 요청이 되풀이되면 3번에서 멈춘다(DECISION2) | 늘 11 을 내는 핸들러로, update-branch 가 3번 불린 뒤 그 PR 이 보류되고 보류 이유에 합치기 요청이 한도를 넘었다는 문구와 핸들러의 마지막 이유가 들어간다 |
 | REQ5 | 자동 머지와 직접 건 큐, 최신화 설정과 관계없이 같게 동작한다(DECISION3) | 상주 루프가 건 큐(`--continue-on-hold`)와 코디네이터가 직접 건 큐(`--stop-on-hold` 포함)에서 REQ2 의 테스트가 같은 결과를 낸다. 큐의 최신화 설정(`--require-up-to-date`)이 꺼져 있어도 같다 |
 | REQ6 | 11 을 내지 않는 기존 핸들러는 동작이 유지된다(DECISION4) | 0, 10, 11 이 아닌 그 밖의 종료 코드를 내는 기존 before-merge 핸들러의 결과와 줄이 지금과 같다. before-merge 가 아닌 이벤트에서 11 은 지금처럼 `HOOK-FAIL` 이다 |
-| REQ7 | 문서가 새 계약을 안내한다 | `events.ts` 머리 주석의 「종료 코드와 결과」, `references/hooks.md` 의 「실패 줄 읽기」 표, `docs/flow.md` 의 「갈래」 표에 합치기 요청의 값과 큐의 동작이 있다 |
+| REQ7 | 문서가 새 계약을 안내한다 | `events.ts` 머리 주석의 「종료 코드와 결과」, 핸들러 안내의 「실패 줄 읽기」 표, `docs/flow.md` 의 「갈래」 표에 합치기 요청의 값과 큐의 동작이 있다 |
 | REQ8 | 한도를 넘겨 보류된 PR 은 자동 머지가 다시 걸지 않는다(DECISION13) | 한도 보류 뒤 큐가 합친 HEAD 로 PR 이 남아도 다음 틱의 자동 머지가 그 PR 을 걸지 않고 로그에 대기 이유를 남긴다. 그 브랜치에 큐가 합친 것이 아닌 새 커밋이 push 되면 다시 판정한다 |
 
 ## 결정

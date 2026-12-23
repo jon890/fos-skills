@@ -18,7 +18,7 @@
 | 키 이름 검사 | 모르는 최상위 절은 `loadConfig` 가, 절 안의 모르는 키는 `section` 이 막는다. 절마다 아는 키 목록이 있고, `cleanup` 절의 목록은 내보내지 않는 지역 상수다 | `skills/orch/scripts/lib/config.ts`, `core/config.ts`, `core/finish-options.ts` 의 `FINISH_KEYS`, `lib/docker.ts` 의 `DOCKER_KEYS`, `cleanup/handoff-cleanup.ts` 109행의 `CLEANUP_KEYS` |
 | 값 검사 | 값의 꼴은 그 값을 읽는 스크립트가 따로 검사하고 처리도 제각각이다. 틀리면 설정 오류(종료 코드 2)인 키(`pipeline.tick_sec`), 받아 주는 키(글자 `"30"` 인 `finish.merge_timeout`), 조용히 무시하는 키(글자가 아닌 `finish.deploy_workflow`), doctor 만 알리는 키(모르는 `queue.auto_review.require` 조건)가 있다 | `loop/steps/context.ts` 93행, `queue/finish-pr.ts` 263행, `core/milestones.ts` 130행, `doctor/orch-doctor.ts` 422~425행 |
 | 틀린 값의 결과 | 루프 틱 자식이 설정 오류로 끝나면 부모가 `WATCH-ERROR` 를 알리고 다음 틱을 돈다. 루프가 멈추지는 않고 틱마다 실패한다 | `loop/lifecycle.ts` 562~597행 |
-| 키 타입의 문서 | `docs/data-schema.md` 「config.json 에 더하는 절」 과 `skills/orch/references/overlay.md` 「마무리 설정 파일」 이 키 타입을 적는다. 두 문서가 겹치는 절이 있고 몇 키는 타입이 다르다(`pipeline.ready_slots` 는 `number` 와 「1 이상의 정수」). `finish` 의 `repo`, `sweep_arg`, `board_id`, `merge_timeout`, `deploy_timeout`, `poll_interval`, `worker_done_timeout`, `pid_file` 과 `cleanup` 의 `repo`, `run`, `gh_host` 는 두 문서 표에 없다 | 두 문서, `core/finish-options.ts`, `cleanup/handoff-cleanup.ts` |
+| 키 타입의 문서 | `docs/data-schema.md` 「config.json 에 더하는 절」 과 오버레이 안내 「마무리 설정 파일」 이 키 타입을 적는다. 두 문서가 겹치는 절이 있고 몇 키는 타입이 다르다(`pipeline.ready_slots` 는 `number` 와 「1 이상의 정수」). `finish` 의 `repo`, `sweep_arg`, `board_id`, `merge_timeout`, `deploy_timeout`, `poll_interval`, `worker_done_timeout`, `pid_file` 과 `cleanup` 의 `repo`, `run`, `gh_host` 는 두 문서 표에 없다 | 두 문서, `core/finish-options.ts`, `cleanup/handoff-cleanup.ts` |
 | 루프가 읽는 때 | 틱마다 새 자식 프로세스가 설정을 다시 읽어 대부분의 키는 다음 틱에 반영된다. 부모가 시작할 때만 읽는 것은 `pipeline.tick_sec` 과, `--run` 없이 띄운 루프의 `finish.run`·`finish.specs_dir` 이다 | `loop/orch-loop.ts` 249행, `loop/lifecycle.ts` 의 `passArgs`(100~101행), 523, 562, 597행 |
 | doctor 의 설정 검사 | 옛 설정 칸, 모르는 리뷰 조건, `inbox` 절의 모르는 키만 `INVALID-CONFIG` 로 알린다. 깨진 JSON 과 모르는 절은 stderr 에만 쓰고 종료 코드에 넣지 않는다 | `doctor/orch-doctor.ts` 415~432행 |
 | 옛 설정 칸 | `queue.before`, `queue.verify_merged`, `queue.after_merged`, `finish.complete_cmd` 는 5.2.0 에서 지웠고, 남아 있으면 읽기가 실패한다. `orch doctor migrate-hooks --apply` 가 핸들러로 옮긴다 | `core/config.ts` 의 `REMOVED_CONFIG_KEYS`, `docs/data-schema.md` 119~124행 |
@@ -62,7 +62,7 @@
 | REQ9 | `set`·`unset` 은 파일 전체를 2칸 들여쓰기와 끝 줄바꿈으로 다시 쓴다. 키 순서는 그대로 두고 새 키는 그 객체 끝에, 새 절은 파일 끝에 둔다. 옆 파일에 쓴 뒤 이름을 바꾸고, 읽기부터 쓰기까지 파일 잠금을 지킨다. 파일이 없으면 다른 orch 파일과 같은 규칙으로 orch 루트를 만들고 stderr 에 「새로 만듦」 을 알린다. JSON 이 깨진 파일은 덮어쓰지 않고 거절한다. 옛 설정 칸이 남은 파일에서 다른 키의 `set` 은 옛 칸을 그대로 두고 쓴다 | 두 프로세스가 동시에 서로 다른 키를 `set` 해도 두 값이 모두 남는다. 파일이 없는 저장소에서 `set` 이 `.orch/config.json` 을 만든다. JSON 이 깨진 파일에서 `set` 은 종료 코드 1 이고 파일 바이트가 그대로다. 옛 설정 칸이 남은 파일에서 다른 키의 `set` 이 돌고 옛 칸이 남아 있다 |
 | REQ10 | 성공 출력은 바꾼 경로마다 한 줄이다. `CONFIG-SET <경로> <새 값 JSON> (이전: <옛 값 JSON 또는 없음>)`, `CONFIG-UNSET <경로> (이전: <옛 값 JSON 또는 없음>)`. 거절은 stderr 에 이유를 쓴다. 종료 코드는 0 반영(또는 조회 성공), 1 거절, 2 사용법 오류다 | 성공한 `set` 의 stdout 이 한 줄이고 이전 값이 들어 있다. 거절한 호출은 파일 바이트가 그대로이고 종료 코드 1 이다 |
 | REQ11 | 루프가 시작할 때만 읽는 키(`pipeline.tick_sec`, `--run` 없이 띄운 루프의 `finish.run`·`finish.specs_dir`)를 `set`·`unset` 으로 바꿨고 그 저장소의 상주 루프가 살아 있으면, stderr 에 「루프를 다시 띄워야 반영된다(orch loop stop 뒤 orch loop start)」 한 줄을 낸다. 저장은 그대로 한다 | 루프가 도는 저장소에서 `set pipeline.tick_sec 60 --json` 이 저장되고 그 한 줄이 나온다. 루프가 없으면 나오지 않는다. 틱마다 다시 읽는 키(`pipeline.digest_sec`, `queue.auto_merge`)에는 나오지 않는다 |
-| REQ12 | orch 스킬 문서가 설정을 바꿀 때 이 명령을 쓰라고 안내한다. 값을 직접 두라는 안내는 명령 예시로 바꾼다. 키의 타입과 뜻의 원본은 지금 문서에 그대로 둔다 | `skills/orch/references/overlay.md` 에 `orch config` 소개가 있고, `replying.md` 의 `board.auto_advance` 안내 같은 직접 고치기 안내가 `orch config set` 예시로 바뀌었다 |
+| REQ12 | orch 스킬 문서가 설정을 바꿀 때 이 명령을 쓰라고 안내한다. 값을 직접 두라는 안내는 명령 예시로 바꾼다. 키의 타입과 뜻의 원본은 지금 문서에 그대로 둔다 | 오버레이 안내에 `orch config` 소개가 있고, `replying.md` 의 `board.auto_advance` 안내 같은 직접 고치기 안내가 `orch config set` 예시로 바뀌었다 |
 | REQ13 | worker 는 `orch config set`, `unset` 을 부르지 않는다. 코드로 막지 않고 공통 지시서의 글 규칙으로 둔다 | 공통 지시서에 그 규칙 한 줄이 있다 |
 
 ## 결정
@@ -94,4 +94,4 @@
 
 ## 도메인 규칙 변경
 
-도메인 규칙 변경 없음: 설정 파일의 절과 키는 `docs/data-schema.md` 와 `skills/orch/references/overlay.md` 가 정한 그대로 두고, 보고 고치는 입구와 값 검사만 더한다. 두 문서의 타입이 어긋난 곳은 지금 코드에 맞춰 바로잡는다.
+도메인 규칙 변경 없음: 설정 파일의 절과 키는 `docs/data-schema.md` 와 오버레이 안내가 정한 그대로 두고, 보고 고치는 입구와 값 검사만 더한다. 두 문서의 타입이 어긋난 곳은 지금 코드에 맞춰 바로잡는다.

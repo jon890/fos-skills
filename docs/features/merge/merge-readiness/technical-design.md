@@ -254,11 +254,11 @@ work-board 의 `ciPassed` 는 이번에 바꾸지 않는다(스펙 DECISION9).
 | 지우는 것 | 자리 |
 | --- | --- |
 | draft 를 ready 로 바꾸는 명령 | `queue/ci-ready.ts`, `tests/ci-ready.spec.ts`, `lib/commands.ts` 의 `queue ready` 행. 명령 표의 `retired` 칸으로 옮겨 한 줄 안내와 종료 코드 2 를 낸다 |
-| 그 명령의 이벤트 | `lib/events.ts` 의 `before-ready`, `pr-ready` 와 `references/hooks.md` 의 행 |
+| 그 명령의 이벤트 | `lib/events.ts` 의 `before-ready`, `pr-ready` 와 핸들러 안내의 행 |
 | 건너뛴 체크를 미등장으로 보는 옵션 | 머지 큐와 머지 전 검사의 `--skipped-is-missing`(`core/queue-options.ts`, `queue/steps/options.ts`), 루프의 `ctx.skippedIsMissing`(`loop/steps/context.ts`, `movement.ts`), `judgeChecks` 의 `skippedIsMissing` 인자 |
 | 설정 키 | `queue.skipped_is_missing`, `pipeline.ready_slots`. `core/config.ts` 의 키 목록에는 "읽지 않는 옛 키" 로 남겨 설정 오류가 되지 않게 한다 |
 | worker 지시 문구 | `templates/spec-common.md` 의 `{{DRAFT_PR_RULE}}` 줄과 `templates/spec-work.md` 의 안내 주석 |
-| 문서 | `references/overlay.md` 표의 "draft 로 CI 미루기", "draft 때 건너뛴 체크" 행과 예시 줄, `references/cleanup.md` 의 두 절, `docs/data-schema.md`, `docs/flow.md`, `docs/code-architecture.md` 의 해당 줄 |
+| 문서 | 오버레이 안내 표의 "draft 로 CI 미루기", "draft 때 건너뛴 체크" 행과 예시 줄, `references/cleanup.md` 의 두 절, `docs/data-schema.md`, `docs/flow.md`, `docs/code-architecture.md` 의 해당 줄 |
 
 doctor 는 아래를 찾으면 `DRAFT-CI-RETIRED <자리>` 경고를 낸다. 종료 코드는 바꾸지 않는다.
 

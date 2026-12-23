@@ -22,7 +22,7 @@ PR 이 머지될 때까지 같은 worker 가 이어 받아야 하면 자동 rele
 **PR 머지는 `orch queue merge` 로 건다. 사용자가 말하지 않아도 마무리까지 함께 건다.** 옵션은 `orch queue merge --help` 가 알려 준다.
 오래 걸리므로 Bash 도구의 `run_in_background` 로 건다. 셸의 `&` 나 `nohup` 은 쓰지 않는다.
 PR 은 머지할 순서대로 주고, 뒤 PR 이 앞 PR 에 기대면 `--chain` 으로 묶는다.
-큐 옵션과 저장소마다 다른 마무리 값은 `orch config set` 으로 설정의 `queue`, `finish` 절에 둔다([`overlay.md`](overlay.md)).
+큐 옵션과 저장소마다 다른 마무리 값은 `orch config set` 으로 설정의 `queue`, `finish` 절에 둔다. 명령은 `orch config --help` 의 안내대로 `.orch/hooks/` 에 둔다.
 
 `queue.auto_merge` 를 켠 저장소에서는 상주 루프가 머지할 수 있는 PR 을 스스로 건다. 코디네이터는 루프가 걸지 않은 PR(지시서 밖, 큐가 멈춘 같은 HEAD, 보류를 푼 PR)만 건다.
 `QUEUE-STUCK` 을 받으면 큐 로그와 PR 상태로 정말 멈췄는지 확인한 뒤에 알림의 `orch queue stop` 명령을 돌린다.
@@ -58,7 +58,7 @@ PR 은 머지할 순서대로 주고, 뒤 PR 이 앞 PR 에 기대면 `--chain` 
 ### 머지 차례 전에 미리 최신화하기
 
 `pipeline.refresh_slots` 를 켠 저장소는 상주 루프가 뒤처진 PR 을 머지 차례 전에 최신화한다. 코디네이터가 할 일은 없다.
-판정은 `loop/steps/refresh.ts` 머리 주석이, 설정은 [`overlay.md`](overlay.md) 의 「뒤처진 PR 미리 최신화」 가 소유한다.
+판정은 `loop/steps/refresh.ts` 머리 주석이, 값을 고르는 법은 `orch config show --all pipeline.refresh_slots` 가 갖는다.
 
 ### 겹치지 않는 PR 은 최신화하지 않기
 
@@ -109,7 +109,7 @@ worker 터미널은 `worker_done` 뒤에도 PR 이 머지되거나 닫힐 때까
 | `.orch/queue` 의 끝난 머지 큐 로그와 마무리 로그 | 1일 | `cleanup.queue_days` |
 | `.orch/state` 의 끝난 일의 파일. 폴더별 기준은 `scripts/cleanup/steps/finished-state.ts` 머리 주석 | 3일 | `cleanup.state_days` |
 | `.orch/state/gh/logs` | 1일 | `cleanup.gh_log_days` |
-| `.orch/from-workers`, `.orch/data`, `.orch/specs` | [`overlay.md`](overlay.md) 의 「작업 산출물의 자리와 지우는 때」 | `cleanup.handoff_days`, `cleanup.specs_days` |
+| `.orch/from-workers`, `.orch/data`, `.orch/specs` | `orch paths --help` | `cleanup.handoff_days`, `cleanup.specs_days` |
 
 ### 워크트리 지우기
 
@@ -124,7 +124,7 @@ squash 머지라 거부되면 PR 이 `MERGED` 인 것을 확인하고 `--merged-
 
 ### 다음 PR 은 새 worker 로 띄운다
 
-계획이 PR 여럿이면 앞 PR 이 MERGED 인 것을 확인한 뒤 코디네이터가 뒤 PR 의 지시서를 쓴다. 지시서는 PR 하나만 맡기고 앞 PR 의 결과가 전제라면 그 내용을 적는다.
+계획이 PR 여럿이면 설계의 PR 나눔 표에 적힌 앞 PR 이 MERGED 인 것을 확인한 뒤 코디네이터가 뒤 PR 의 지시서를 쓴다. 앞 PR 칸이 빈 PR 끼리는 동시에 띄워도 된다. 지시서는 PR 하나만 맡기고 앞 PR 의 결과가 전제라면 그 내용을 적는다.
 worktree 는 재사용하지 않고 새로 만든다. 앞 PR 의 워크트리와 로컬 브랜치는 위 정리가 지우고, `launch-worker --repo --name` 이 원격을 갱신한 뒤 `origin/<기준 브랜치>`(앞 PR 이 머지된 최신) 위에 새 브랜치로 워크트리를 만든다. 앞 worker 의 터미널은 이미 닫혔으므로 이어 쓰지 않는다. 브랜치 이름은 앞 PR 과 다르게 한다.
 앞 PR 이 머지되지 않고 닫혔으면 뒤 지시서를 쓰지 않고 [`user-report.md`](user-report.md) 대로 사용자에게 알린다. 충돌과 리뷰 반영은 PR 을 만든 worker 가 이어 받으므로 이 규칙의 대상이 아니다.
 

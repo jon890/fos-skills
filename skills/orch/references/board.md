@@ -20,7 +20,7 @@ work-board 형식의 `board.json` 으로 worker 와 PR 현황을 보여 주는 �
 
 승인 대기는 보드 파일이 아니라 별도 승인 파일에 있다. `orch board approval add|list|check|cancel|decline-check` 만 읽고 쓴다(옵션은 각 `--help`). 출력은 `APPROVAL-ADD`, `APPROVAL-CANCEL`, `APPROVAL-OK`, `APPROVAL-REJECT` 줄이고 `decline-check` 는 JSON 한 줄이다. 같은 일에는 같은 id 를 쓰고, 신호를 받은 뒤 실행하기 직전에 `check` 한다.
 종류별 필수 값과 `post` 미리보기 규칙은 `orch board approval add --help`, 채팅 승인은 `cancel --help`, 거절 처리는 `decline-check --help` 에 있다.
-미리보기는 `$(orch paths previews)/<보드 항목 id>/` 에 둔다. 보존 기한 뒤 정리는 [작업 산출물의 자리와 지우는 때](overlay.md#작업-산출물의-자리와-지우는-때)를 따른다.
+미리보기는 `$(orch paths previews)/<보드 항목 id>/` 에 둔다. 보존 기한 뒤 정리는 `orch paths --help` 를 따른다.
 
 ## 한 항목의 worker 들
 

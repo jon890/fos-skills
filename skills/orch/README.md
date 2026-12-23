@@ -108,7 +108,7 @@
 | 설정 | 바뀌는 동작 |
 | --- | --- |
 | `finish.deploy_workflow`, `deploy_branch` | 머지 뒤 `develop` 의 dev 배포가 성공할 때까지 기다린 다음 업무와 보드를 마무리해요 |
-| `queue.auto_merge`, `auto_review` | 필수 체크가 통과하고, 미해결 스레드가 없고, 지금 HEAD 에 리뷰 체크(`review_checks`) success 나 믿는 봇의 영수증이 있는 PR 을 상주 루프가 스스로 머지 큐에 걸어요. 리뷰 결과가 없으면 걸지 않고 알려요. 설정 예시는 [`references/overlay.md`](references/overlay.md) 의 "자동 머지 리뷰 조건" 에 있어요 |
+| `queue.auto_merge`, `auto_review` | 필수 체크가 통과하고, 미해결 스레드가 없고, 지금 HEAD 에 리뷰 체크(`review_checks`) success 나 믿는 봇의 영수증이 있는 PR 을 상주 루프가 스스로 머지 큐에 걸어요. 리뷰 결과가 없으면 걸지 않고 알려요. 설정 예시는 `orch config show --all queue.auto_review` 가 보여요 |
 | `queue.up_to_date_when: overlap` | 앞 PR 과 바꾼 모듈이 겹치지 않으면 base 를 다시 합치지 않고 바로 머지해요. `shared_paths` 를 건드린 PR 은 늘 겹친 것으로 봐요 |
 | `pipeline.refresh_slots` | 상주 루프가 뒤처진 PR 에 base 를 머지 차례 전에 미리 합쳐 CI 를 함께 돌려요. 값은 동시에 도는 최신화의 상한이라 CI runner 수보다 작게 둬요. 머지는 머지 큐가 하나씩 해요 |
 | `migrations.dirs`, `before` | 마이그레이션이 든 PR 은 번호 순서를 지켜 머지하고, 머지 직전에 그 모듈의 DB 를 백업해요 |

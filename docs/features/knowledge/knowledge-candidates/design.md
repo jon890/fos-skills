@@ -55,7 +55,7 @@
 | 묶음 진행 표시 | `<orch>/state/knowledge.json` | 묶음 단계, `send` | 묶음 단계가 30일 지난 날짜 항목을 지운다. 그 항목의 요청으로 보낸 후보가 아직 `보냄: R<번호>` 이면 회신을 읽을 전송 정보가 필요하므로 지우지 않는다 |
 | 묶음 본문과 보낼 본문 | `<orch>/previews/knowledge-<날짜>/` | 묶음 단계, `send`, 코디네이터(HTML) | 미리보기 규칙(카드가 닫히면 옮긴다) |
 
-`references/overlay.md` 의 "작업 산출물의 자리와 지우는 때" 표, `docs/data-schema.md` 의 orch 폴더 표와 state 표, "config.json 에 더하는 절" 에 줄을 더한다. 그 표들이 자리의 원본이다.
+오버레이 안내의 "작업 산출물의 자리와 지우는 때" 표, `docs/data-schema.md` 의 orch 폴더 표와 state 표, "config.json 에 더하는 절" 에 줄을 더한다. 그 표들이 자리의 원본이다.
 
 ### 후보 파일
 
@@ -231,7 +231,7 @@ worker 의 끝 보고 꼴과 적는 기준은 공통 지시서 틀이, 출력 �
 - 다른 저장소에 일을 넘기는 길은 [ADR-035](../../../adr/035-orch-main-coordinator.md) 의 메인 코디네이터 요청이다. 새 전달 길을 만들지 않고, 연동 전송 ID 로 중복을 막고, 회신도 요청 기록의 결과 칸을 송신 쪽 조회로 읽는다. 요청 기록 꼴은 바꾸지 않는다.
 - 하루 한 번 알림은 [orch-folder-roles 설계](../../orch/orch-folder-roles/design.md)의 "다른 기능과 겹치는 곳" 대로 새 훅을 만들지 않고 `night morning` 에 단계를 더한다. 06시 경계는 `nightDate` 하나를 쓰고, 훅의 판정은 파일만 읽는다는 그 설계의 제약을 `bundleDue` 도 지킨다.
 - 외부 게시 카드의 미리보기는 content-preview 가 만든다는 사용자 결정(`references/replying.md`)과 실행 직전 `approval check`, 채팅 승인 규칙을 그대로 따른다. 그래서 카드는 명령이 아니라 코디네이터가 올린다.
-- 작업 산출물의 자리는 `references/overlay.md` 표가 원본이다. 새 자리는 그 표에 더한다.
+- 작업 산출물의 자리는 오버레이 안내 표가 원본이다. 새 자리는 그 표에 더한다.
 - ADR 은 만들지 않는다. 새 폴더와 명령은 기존 요청과 아침 처리 위에 얹히고, 되돌리기 어려운 구조 선택은 스펙 DECISION2 에서 사용자가 정했다.
 
 ## 다른 기능의 규칙 변경
@@ -268,14 +268,14 @@ worker 의 끝 보고 꼴과 적는 기준은 공통 지시서 틀이, 출력 �
 | 3 | 고침 후보 | REQ11 | 2 |
 
 순서는 스펙 DECISION8 을 따른다. PR 2 는 폴더 역할 설계의 PR 3(밤사이 기록, `lib/night-log.ts` 와 `orch night morning`)이 main 에 머지된 뒤 시작한다. 그 PR 이 만드는 `nightDate`, 아침 처리 단계, 훅 판정 위에 단계를 더하기 때문이다.
-PR 1 과 폴더 역할 PR 2, PR 3 이 함께 고치는 파일은 `lib/paths.ts` 의 `NAMES` 와 `references/overlay.md` 표다. 줄 하나씩 더하는 변경이라 먼저 머지된 쪽 위에서 합치면 된다.
+PR 1 과 폴더 역할 PR 2, PR 3 이 함께 고치는 파일은 `lib/paths.ts` 의 `NAMES` 와 오버레이 안내 표다. 줄 하나씩 더하는 변경이라 먼저 머지된 쪽 위에서 합치면 된다.
 REQ12 는 PR 1 에서 `add` 와 설정 없음 판정을 맡고, PR 2 가 묶음 단계와 `send` 의 설정 없음 줄을 같은 판정으로 더한다. REQ5 의 "겹침 표시가 넘겼던 쪽을 가리킨다" 는 PR 1 이 `이전` 칸을 적고 PR 2 의 묶음 본문이 보인다.
 
 ### PR 1 바꿀 파일
 
 - `scripts/lib/paths.ts`(`knowledge`), 새 `scripts/core/topic.ts` 와 `scripts/lib/study.ts` 의 다시 내보내기, 새 `scripts/core/knowledge.ts`, 새 `scripts/core/knowledge-secrets.ts`, 새 `scripts/lib/knowledge.ts`, 새 `scripts/knowledge/knowledge.ts`(`add`, `list`, `set`), `scripts/lib/commands.ts`.
 - `scripts/core/config.ts` 의 `SECTIONS`, `scripts/core/config-schema.ts`(`knowledge.repo`, `knowledge.layers`), 생성되는 설정 참조.
-- `templates/spec-common.md` 의 "지식 후보 보고" 절, 새 `references/knowledge-candidates.md`(적는 기준, 세 후보 경계, 상태), `references/study-candidates.md` 한 줄, 지시서 쓰기 안내의 공통 절 목록, `references/overlay.md` 표, `SKILL.md` 의 원칙 한 줄.
+- `templates/spec-common.md` 의 "지식 후보 보고" 절, 새 `references/knowledge-candidates.md`(적는 기준, 세 후보 경계, 상태), `references/study-candidates.md` 한 줄, 지시서 쓰기 안내의 공통 절 목록, 오버레이 안내 표, `SKILL.md` 의 원칙 한 줄.
 - `docs/data-schema.md` 의 orch 폴더 표(`knowledge/`)와 "config.json 에 더하는 절".
 - 테스트: `core/topic`, `core/knowledge`, `core/knowledge-secrets`, 명령. 변경 조각.
 

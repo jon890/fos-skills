@@ -15,7 +15,7 @@ PR 은 하나다(스펙 DECISION9). 구현은 PR #486 이고 검증 기록은 [v
 | REQ5 | `lib/board.ts` 의 새 `prTaskRef(repo, title)` 가 `finish.task_pattern` 으로 PR 제목에서 번호를 뽑고 맞춘다. 보드 맞추기(`board/board-sync.ts`)가 PR 을 찾아 `--pr` 을 쓰는 명령과 `linkBoardPr`(worker 완료 확인)가 그 번호를 `--fill --task-ref` 로 함께 쓴다 |
 | REQ6 | 새 루프 단계 `loop/steps/task-links.ts` 가 보드 맞추기와 결정 알림 뒤(틱 3-1)에 `lib/task-links.ts` 의 `fillTaskUrls` 를 부른다. 실패 기록은 `<orch 루트>/state/task-links.json` 에 남겨 30분 간격과 한 번만 남기는 로그를 루프가 다시 떠도 이어서 쓴다 |
 | REQ7 | 자동 경로의 쓰기는 모두 `board.ts set --fill` 이다. 루프의 주소 쓰기는 `--if-task-ref <읽은 번호>` 도 붙인다. 판정은 보드 잠금([ADR-029](../../../adr/029-board-write-lock.md)) 안에서 `board.ts` 가 한다 |
-| REQ8 | `docs/data-schema.md`(`board.task` 행, `state/task-links.json` 행, `board.task_line` 행 고침), `skills/orch/references/overlay.md`, `skills/orch/references/board.md`, `extensions/work-board/references/behavior.md`, `board.ts` 머리 주석과 도움말을 고친다 |
+| REQ8 | `docs/data-schema.md`(`board.task` 행, `state/task-links.json` 행, `board.task_line` 행 고침), 오버레이 안내, `skills/orch/references/board.md`, `extensions/work-board/references/behavior.md`, `board.ts` 머리 주석과 도움말을 고친다 |
 | REQ9 | `registerBoard` 의 같은 업무 찾기가 번호 칸(`task-ref`)이 같은 항목을 먼저 보고, 없으면 번호 칸이 빈 항목만 지금처럼 제목(`hasTask`)으로 본다. `specTitle` 은 번호를 제목 앞에 붙이지 않는다 |
 
 ## 책임과 경계

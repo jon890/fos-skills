@@ -5,7 +5,7 @@ orch 명령은 worker 띄우기, CI, 머지, 정리 같은 단계마다 이벤�
 
 | 알고 싶은 것 | 볼 곳 |
 | --- | --- |
-| 핸들러를 쓰는 법과 실패 줄 읽기 | [이벤트 핸들러](../../../../skills/orch/references/hooks.md) |
+| 핸들러를 쓰는 법과 실패 줄 읽기 | [핸들러 양식](../../../../skills/orch/templates/hook.ts) |
 | 핸들러가 받는 입력과 종료 코드 | [orch 이벤트 핸들러 입력](../../../data-schema.md#orch-이벤트-핸들러-입력) |
 | 기본 동작과 저장소 핸들러의 경계 | [orch 코어와 핸들러](../../../code-architecture.md#orch-코어와-핸들러) |
 
