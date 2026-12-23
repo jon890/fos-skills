@@ -80,7 +80,7 @@ node "$SKILL_DIR/scripts/leak-check.ts" "$PREVIEW_DIR/body.md"
 ### 4. 검토
 
 의미 점검을 할지, 누가 하는지는 [`../korean-check/SKILL.md`](../korean-check/SKILL.md) 의
-「검사기가 잡지 못하는 축을 본다」 를 따른다.
+「검사기가 잡지 못하는 축을 읽는다」 를 따른다.
 축과 발견 처리 방법은 [`../korean-check/references/review-axes.md`](../korean-check/references/review-axes.md) 를 읽고 수행한다.
 짧은 글이라 건너뛰었으면 그 사실을 6단계 보고에 적는다.
 
