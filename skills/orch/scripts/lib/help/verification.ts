@@ -66,9 +66,10 @@ export const VERIFICATION_GUIDE = `독립 검증은 구현하지 않은 담당�
   1. 등록한다. 그때부터 머지 큐가 PR 을 막는다. Draft 와는 별개다. 아래는 띄우거나 보고할 때 저절로 등록된다. 그 밖에는 request 로 한다.
      - 구현 지시서의 merge.verification 칸(이유를 적는다)
      - 검증 지시서(templates/spec-verify.md). 띄운 worker 가 담당자가 된다. 이어하기와 다시 띄우기도 담당자를 바꾼다
-     - 준비됨 보고의 --verification needed
+     - 준비됨 보고의 --verification needed. 보고할 때마다 needed 나 not-needed 를 꼭 고른다
   2. 검증 지시서를 띄워 맡긴다. 하위 에이전트로 하면 request --assign-self 다.
   3. 담당자가 result 로 기록한다. 통과면 막힌 PR 이 풀린다.
   4. 실패했거나 통과한 뒤 코드가 바뀌었으면 고친 다음 request 로 다시 검증한다.
 담당 worker 가 결과 없이 끝나면 상주 루프가 중단으로 적고 메인 코디네이터에게 VERIFICATION-HOLD 로 알린다. 검증 지시서를 다시 띄우거나 request 로 다시 요청한다.
+한 번도 고르지 않은 worker 의 PR 은 자동 머지되지 않는다. 고르기 전에 worker 가 끝나거나 멈추면 VERIFICATION-CHOICE-MISSING 으로 알린다. 직접 거는 orch queue merge 는 선택을 기다리지 않는다.
 기능을 다른 맥에 넘기면 기록도 함께 간다. 옛 버전은 검증 기록이 든 인계를 받지 못하므로, 등록하기 전에 모든 맥의 플러그인을 먼저 업데이트한다.`

@@ -66,7 +66,7 @@ function setup(t: TestContext) {
 
   const send = (args: string[] = ["--fix-pr", "42"], dispatch = "ctx_1", onMail?: OrcaMail) => cli(() => sendMain(["--dispatch", dispatch, "--no-reply", "--body", "고쳐 주세요", ...args]), onMail)
   const ready = (head = pr.headRefOid, dispatch: string | null = "ctx_1", onMail?: OrcaMail) =>
-    cli(() => reportMain(["--from", "term_1", "--task-id", "task_1", ...(dispatch ? ["--dispatch-id", dispatch] : []), "--ready", "42", "--head", head]), onMail)
+    cli(() => reportMain(["--from", "term_1", "--task-id", "task_1", ...(dispatch ? ["--dispatch-id", dispatch] : []), "--ready", "42", "--verification", "not-needed", "--head", head]), onMail)
   return { repo, file, pr, memory, cli, record, seed, send, ready, mailed: () => mailed, item: () => readBoard(board)[0] }
 }
 

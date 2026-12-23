@@ -1,0 +1,3 @@
+- 호환성: `orch worker report --ready` 에 `--verification needed` 나 `not-needed` 를 꼭 줘야 해요. 없으면 보내지 않고 바로 실행할 두 명령을 알려 줘요.
+- worker 의 PR 은 독립 검증이 필요한지 고른 뒤에만 자동 머지돼요. 직접 거는 `orch queue merge`, 봇 PR, 사람이 연 PR 은 전과 같아요.
+- 고르지 않은 채 worker 가 끝나거나 멈추거나 준비됨을 보낸 PR 은 `VERIFICATION-CHOICE-MISSING` 으로 한 번 알려 줘요.

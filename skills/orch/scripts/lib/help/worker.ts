@@ -85,20 +85,23 @@ export const SCREEN: HelpDoc = {
   exit: "0 읽었다, 2 사용법 오류, 5 Orca 오류",
 }
 
+// 준비됨 보고에서 needed 를 고르는 기준. 거절 출력과 도움말이 같은 글을 쓴다. 공통 지시서 틀(templates/spec-common.md)의 ready-status 규칙과 뜻이 같다
+export const NEEDED_WHEN = "검증을 요청하겠다고 했거나, 직접 확인하지 못한 요구사항이나 위험이 남았으면 needed 다"
+
 export const REPORT: HelpDoc = {
   command: "orch worker report",
   purpose: "worker 가 코디네이터를 깨워 보고한다. 0 이면 턴을 끝낸다.",
-  args: "(--ready <PR> [--verification needed|not-needed] [--head <SHA>] [--body <덧붙임>] | --body <본문> | --body-file <파일>) [옵션]",
+  args: "(--ready <PR> --verification needed|not-needed [--head <SHA>] [--body <덧붙임>] | --body <본문> | --body-file <파일>) [옵션]",
   options: [
     ["--ready", "`준비됨 #<PR>, head <SHA>` 를 보낸다. orch queue gate 가 GATE-OK 인 뒤에 쓰고, 새 커밋을 올리면 다시 보낸다"],
-    ["--verification", "독립 검증이 필요한지. needed 면 등록해 통과할 때까지 머지를 막는다. not-needed 는 이미 등록된 검증을 풀지 않는다"],
+    ["--verification", `--ready 에 꼭 준다. ${NEEDED_WHEN}. 등록돼 통과할 때까지 머지가 막힌다. not-needed 는 이미 등록된 검증을 풀지 않는다`],
     ["--head", "준비된 SHA(기본 PR head). 로컬 HEAD 와 PR head 가 다르면 보내지 않으므로 맞는 값을 준다"],
     ["--body, --body-file", "검증 요청이나 덧붙일 글. 대신 게시할 파일은 절대경로로 적는다"],
     ["--subject", "제목"],
     ["--from", "보내는 터미널(기본 ORCA_TERMINAL_HANDLE)"],
     ["--task-id, --dispatch-id", "Task 와 Dispatch(기본 Orca 조회). 못 찾으면 dispatch 머리말의 값을 준다"],
   ],
-  exit: "0 REPORTED, 1 수정 요청의 Draft 를 풀지 못했거나 --verification 을 저장하지 못했다(안내를 따른다), 2 인자나 전송 실패, 4 PASSIVE(같은 글을 orch worker ask 로 보낸다)",
+  exit: "0 REPORTED, 1 수정 요청의 Draft 를 풀지 못했거나 선택을 저장하지 못했다(안내를 따른다), 2 인자나 전송 실패, 4 PASSIVE(같은 글을 orch worker ask 로 보낸다)",
 }
 
 export const ASK: HelpDoc = {
