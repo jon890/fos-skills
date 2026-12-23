@@ -11,6 +11,7 @@ import { withGitTop } from "../../../../modules/work-board/path.ts"
 import { repoGit, repoTop } from "../../tests/helpers/repo-git.ts"
 import { withRun } from "../lib/proc.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
+import { recordHistory } from "../lib/launch/launch-history.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { pathOf } from "../lib/paths.ts"
 import { BOARD_SKIPPED, boardDecisions, boardWriter, FIRST_COMPARE, newModels, olderList, readWatch, TABLE_PATH, WATCH_MS, watchModels, type Notice } from "./model-watch.ts"
@@ -497,6 +498,12 @@ describe("Claude 새 세대", () => {
     const written: string[] = []
     assert.equal(claudeWatch(repo, 0, written).length, 1)
     assert.deepEqual(written, ["model-table-claude-opus-6 모델 표를 claude-opus-6 로 바꿀 때"])
+  })
+
+  test("띄우기 기록이 정리된 뒤에도 띄우기 이력에 남은 새 세대를 알린다", () => {
+    const repo = claudeRepo()
+    withRun(exec, () => recordHistory(repo, { dispatch: "ctx_old", at: "2026-12-23T00:00:00Z", terminal: null, worktree: repo, run: null, effective: { modelId: "claude-opus-5-6" } }))
+    assert.equal(claudeWatch(repo, 0).length, 1)
   })
 
   test("띄우기 기록을 읽지 못해도 Codex 감지는 돈다", () => {

@@ -20,7 +20,7 @@
 
 `loop/model-watch.ts` 가 Codex 감지와 같은 잠금과 `model-watch.json` 안에서 처리한다.
 
-- 근거는 띄우기 기록의 `effective.modelId`(세션 기록에서 읽은 실제 모델)다. `model` 칸은 읽지 못하면 표의 ID 가 남아 쓰지 않는다.
+- 근거는 띄우기 기록과 지우지 않는 띄우기 이력(`launch-history.jsonl`)의 `effective.modelId`(세션 기록에서 읽은 실제 모델)다. `model` 칸은 읽지 못하면 표의 ID 가 남아 쓰지 않는다.
 - 판정은 `lib/accounts/model-generation.ts` 의 `newerClaude` 다. 지금 세대 값은 `CURRENT_FAMILY_IDS` 다. ID 끝의 날짜는 세대로 읽지 않는다.
 - 저장소마다 하루 한 번 본다. 저장소 기록의 `tables` 에 `claude-checked`, `stale:claude:<새>`, `board:<새>` 를 둔다. 옛 상태 파일은 그대로 읽는다.
 - 알림 종류와 보드 항목 ID(`model-table-<새>`)는 낡은 표 행(REQ3)과 같아 알림의 할 일 안내를 함께 쓴다.

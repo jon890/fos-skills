@@ -30,7 +30,7 @@
 //     `model-table-<새>`(제목 「모델 표를 <새> 로 바꿀 때」)를 한 번 더한다. 보드에 쓰지 못하면 `MODEL-BOARD-FAIL` 이고 다음에 목록을 읽을 때 다시 한다.
 //     루프는 표를 고치지 않는다. 코디네이터가 작은 worker 로 PR 을 내 고친다(스펙 REQ3, DECISION16). 띄우기는 그동안에도 launch 가 새 세대로 바꾼다.
 //     tables 에 `stale:<행>:<옛>><새>` 와 `board:<새>` 로 알린 것을 둔다.
-// Claude 새 세대: Claude 는 모델 목록을 내는 명령이 없어 그 저장소의 띄우기 기록(lib/launch/launched.ts)만 본다. 모델을 부르거나 claude 를 실행하지 않는다.
+// Claude 새 세대: Claude 는 모델 목록을 내는 명령이 없어 그 저장소의 띄우기 기록(lib/launch/launched.ts)과 띄우기 이력(launch-history.ts)만 본다. 모델을 부르거나 claude 를 실행하지 않는다.
 //     계열 이름으로 띄우면 Claude Code 가 최신으로 띄우므로, 세션 기록에서 읽은 effective.modelId 가 CURRENT_FAMILY_IDS 의 같은 계열보다 새 세대이면 감지한 것이다.
 //     model 칸은 읽지 못했을 때 표의 ID 가 남아 근거로 쓰지 않는다. 비교 후보 계열만 보고 끝의 날짜는 세대로 읽지 않는다(newerClaude).
 //     저장소마다 하루 한 번 본다. 새 모델마다 `MODEL-TABLE-STALE <옛> → <새> (바꿀 곳: …)` 를 한 번 알리고, Codex 표 행과 같은 보드 항목 `model-table-<새>` 를 더한다.
@@ -50,6 +50,7 @@ import { run } from "../lib/proc.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
 import { readSelectionTable } from "../lib/accounts/limit-table.ts"
 import { allLaunches } from "../lib/launch/launched.ts"
+import { launchHistory } from "../lib/launch/launch-history.ts"
 
 export const WATCH_MS = 24 * 60 * 60 * 1000
 export const FIRST_COMPARE: readonly string[] = ["gpt-6.2-astra"]
@@ -222,7 +223,8 @@ function watchClaude(repo: string, file: string, now: number, exec: Exec, board:
   const mine: RepoWatch = state.repos[repo] ?? { checked_at: null, announced: [], boarded: [], tables: {} }
   const checked = mine.tables["claude-checked"]
   if (checked && now - checked.at < WATCH_MS) return
-  const used = allLaunches(repo).flatMap((launch) => launch.effective?.modelId ?? [])
+  // 띄우기 기록은 정리가 지운다. 보드 쓰기를 다시 하거나 루프가 오래 꺼졌다 켜져도 보게 지우지 않는 이력(launch-history.jsonl)도 읽는다
+  const used = [...allLaunches(repo), ...launchHistory(repo)].flatMap((launch) => launch.effective?.modelId ?? [])
   const notices: Notice[] = []
   const found = newerClaude(used, opts.currentClaude ?? CURRENT_FAMILY_IDS)
   const table = found.some(({ to }) => !mine.tables[`stale:claude:${to}`]) ? tableOf(repo, exec) : null
@@ -321,11 +323,16 @@ export function watchModels(repo: string, opts: WatchOptions): void {
   withFileLock(
     file,
     () => {
-      try {
-        watchCodex()
-      } finally {
-        watchClaude(repo, file, now, exec, board, opts)
+      // 한쪽이 던져도 다른 쪽은 돈다. 둘 다 던지면 두 이유를 함께 낸다
+      const failures: string[] = []
+      for (const watch of [watchCodex, () => watchClaude(repo, file, now, exec, board, opts)]) {
+        try {
+          watch()
+        } catch (e) {
+          failures.push((e as Error).message)
+        }
       }
+      if (failures.length > 0) throw new Error(failures.join(" / "))
     },
     { waitMs: 5_000, staleMs: 10 * 60_000 },
   )
