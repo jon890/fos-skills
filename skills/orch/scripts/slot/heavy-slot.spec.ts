@@ -963,6 +963,23 @@ describe("맥 상태 방식의 자리 잡기", () => {
     assert.equal((await alone.claimMachine(false, false, true)).ok, true, "exclusive 도 맨 앞이면 혼자 돈다")
   })
 
+  test("바로 시작한 검사는 앞 검사가 남긴 큰 허용량을 자기 무게로 줄여, 맥이 열려도 뒤의 검사가 한꺼번에 들어오지 않는다", async () => {
+    const alone = queue(101)
+    await alone.register(true)
+    assert.equal((await alone.claimMachine(true)).ok, true)
+    await alone.cleanup()
+    now = T + 10_000
+    const first = queue(102)
+    await first.register(false)
+    assert.equal((await first.claimMachine(false, false, true)).ok, true)
+    assert.equal(allowance().capacity, 1)
+    const next = queue(103)
+    await next.register(false)
+    assert.equal((await next.claimMachine(true)).ok, false, "늘린 뒤 2분이 지나지 않았다")
+    now = T + 10_000 + 120_000
+    assert.equal((await next.claimMachine(true)).ok, true)
+  })
+
   test("override 면 닫힘이어도 잡는다", async () => {
     const a = queue(101)
     await a.register(false)
@@ -1092,7 +1109,7 @@ describe("맥 상태 방식의 실행", () => {
     assert.equal(cpu.code, 0, cpu.stderr)
     assert.match(cpu.stderr, /heavy-slot: 맥이 바쁘다\(CPU 여유 5%, 메모리 free 50%\)/)
     assert.match(cpu.stderr, /맥 상태 대기가 0분을 넘어 CPU 기준을 넘긴다/)
-    const blocked = launch(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "memory", HEAVY_POLL: "0.02", HEAVY_STATE_WAIT: "0.1" }) })
+    const blocked = launch(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "memory", HEAVY_POLL: "0.02", HEAVY_STATE_WAIT: "0.1", HEAVY_RAISE_SEC: "0" }) })
     await new Promise((resolve) => setTimeout(resolve, 300))
     assert.deepEqual(blocked.spawned, [], "메모리로 닫힌 동안은 기다린다")
     blocked.signal("SIGTERM")
