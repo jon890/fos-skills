@@ -44,7 +44,7 @@ import { completePullFiles, GITHUB_PR_FILES_MAX, readDiffNameStatus } from "./pr
 import { addedPaths, pullRequestFiles } from "./reservations.ts"
 import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot, repoWriter, reviewCapAckLine, reviewCapConfirmMarker, reviewCapExceededLine, reviewRounds } from "../review/review-bot.ts"
 import { judgeVerifiedCommit } from "../verification/commit.ts"
-import { readVerification } from "../verification/store.ts"
+import { linkVerification } from "../verification/store.ts"
 import { APPROVAL_STATES, lookupWorkerTerminals } from "../worker/worker-terminal.ts"
 
 export type { ConditionKind, Reason, ReasonKind, ReadinessAsk, ReadinessSnapshot } from "../../core/merge-readiness.ts"
@@ -719,9 +719,9 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     if (!got.ok || !Number.isFinite(Date.parse(created))) return fail("PR 을 만든 시각을 읽지 못했다")
     return { ok: true, value: { issue, linkedAt, prCreatedAt: created } }
   },
-  // 기록이 없는 PR 은 파일이 없다는 것만 확인한다
+  // 기록이 없는 PR 은 파일이 없다는 것만 확인한다. PR 번호가 없는 사건이 있을 때만 PR 목록을 읽어 연결한다
   verification(c) {
-    const read = readVerification(c.target.repo, c.target.branch)
+    const read = linkVerification(c.target.repo, c.target.branch)
     return read.ok ? { ok: true, value: read.events } : fail(read.error)
   },
   verificationCommit(c) {
