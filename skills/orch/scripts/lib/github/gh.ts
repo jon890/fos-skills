@@ -68,10 +68,14 @@ export function ghBudgetSlowdown(cwd: string, now = Date.now()): Slowdown {
     const account = accountKey(process.env)
     let resources = readBudget(root, account, host, now)
     if (!resources) {
-      const got = github().checks.rateLimitReset(host, { cwd })
-      if (got.ok && got.value) {
-        resources = got.value
-        recordBudget(root, account, host, resources, now)
+      try {
+        const got = github().checks.rateLimitReset(host, { cwd })
+        if (got.ok && got.value) {
+          resources = got.value
+          recordBudget(root, account, host, resources, now)
+        }
+      } catch {
+        /* 아래의 헤더 값으로 판단한다 */
       }
     }
     let headers = readBudget(root, account, host, now, HEADER_SHARE)

@@ -112,3 +112,23 @@ test("머지 전 검사 안에서 헤더 조회가 한도나 연결 실패로 �
     inMemory(memory, () => withGhRetryableErrors(() => assert.equal(ghBudgetSlowdown(repo, NOW).factor, 4, failure.kind)))
   }
 })
+
+test("머지 전 검사 안에서 헤더 조회가 한도 초과로 끝나면 남음 0 으로 보고 늦춘다", (t) => {
+  const repo = setup(t)
+  const plenty = { remaining: 4000, limit: 5000, reset: RESET }
+  const memory = new MemoryGitHub({ rateLimits: { graphql: plenty, core: plenty } })
+  memory.failNext("checks.rateLimitHeaders", { kind: "rateLimit", resetAt: RESET * 1000 })
+  inMemory(memory, () => withGhRetryableErrors(() => assert.equal(ghBudgetSlowdown(repo, NOW).factor, 4)))
+})
+
+test("머지 전 검사 안에서 rate_limit 조회가 연결 실패로 끝나도 공유해 둔 헤더 값으로 늦춘다", (t) => {
+  const repo = setup(t)
+  const memory = new MemoryGitHub({ rateLimitHeaders: { core: { remaining: 0, limit: 5000, reset: RESET } } })
+  inMemory(memory, () =>
+    withGhRetryableErrors(() => {
+      assert.equal(ghBudgetSlowdown(repo, NOW).factor, 4)
+      memory.failNext("checks.rateLimitReset", { kind: "offline" })
+      assert.equal(ghBudgetSlowdown(repo, NOW + 61_000).factor, 4)
+    }),
+  )
+})
