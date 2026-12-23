@@ -1873,6 +1873,24 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     const decisionStop = reportDecision(decided)
     if (decisionStop !== null) return decisionStop
     if (decided !== firstDecision && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) return 1
+  } else if (deferDecision && !reusedTerminal) {
+    // 추첨은 워크트리를 만든 뒤에 한다. 어느 후보로도 띄울 수 없으면 번호와 워크트리를 남기지 않고 여기서 멈춘다(usage-limit 스펙 REQ3).
+    // 하나라도 띄울 수 있으면 이 결과는 버리고, 추첨으로 고른 조합의 한도를 뒤에서 다시 본다
+    const before = [...passthru]
+    const candidates = [savedSelection ?? requested, ...(mayDraw ? (policyRow?.candidates ?? []) : [])]
+    let blocked: Decided | null = null
+    for (const candidate of candidates) {
+      const probe = decide(candidate)
+      // 신뢰를 기록한 hook 은 다음 판정에 다시 나오지 않으므로 여기서 알린다
+      for (const notice of probe.notices) if (notice.startsWith("HOOK-")) out(notice)
+      if (!probe.reject || probe.accountsChanged()) {
+        blocked = null
+        break
+      }
+      blocked ??= { ...probe, notices: probe.notices.filter((notice) => !notice.startsWith("HOOK-")) }
+    }
+    passthru.splice(0, passthru.length, ...before)
+    if (blocked) return reportDecision(blocked)!
   }
   // --preflight 는 0~1-1 의 거부만 보고 끝낸다. 지시서, 워크트리, Orca 를 바꾸지 않는다(relaunch-worker 가 옛 worker 를 abandon 하기 전에 부른다)
   if (a.preflight) {

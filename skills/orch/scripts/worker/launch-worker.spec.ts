@@ -779,6 +779,41 @@ describe("시작 전 모델 한도", () => {
     assert.deepEqual(lines("make "), [])
   })
 
+  for (const left of ["none", "claude"] as const) {
+    const title = {
+      none: "추첨할 작업도 모든 제공자가 소진되면 Task 와 워크트리를 만들기 전에 멈춘다",
+      claude: "추첨할 작업은 지시서의 제공자가 소진돼도 다른 제공자가 남았으면 워크트리를 만든다",
+    }[left]
+    test(title, async () => {
+      gitRepo(worktree)
+      grok(100)
+      const { account } = codex(100)
+      state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, left === "none" ? 100 : 0) } })
+      const sol = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }
+      const opus = { agent: "claude", model: "claude-opus-5-6", effort: "medium" }
+      mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+      const row = {
+        id: "design",
+        default_candidate: sol,
+        distribution: "ready",
+        policy_version: "design",
+        candidates: [
+          { ...sol, rank: 1, ratio: 0.95 },
+          { ...opus, rank: null, ratio: 0.05 },
+        ],
+      }
+      writeFileSync(join(env.ORCH_MACHINE_DIR!, "routing-policy.json"), JSON.stringify({ recalculated_at: 1, catalog: [sol, opus], rows: [row] }))
+      env.ORCH_OUTPUT = "short"
+      writeFileSync(spec, PLANNED.replace("행: impl-explore", "행: design") + "\n브랜치: feat/limit\n")
+      const r = await launch(["--repo", worktree, "--name", "limit"], false)
+      assert.equal(lines("make ").length, left === "none" ? 0 : 1, both(r))
+      if (left === "claude") return
+      assert.equal(r.code, 1, both(r))
+      assert.match(r.stdout, /^USAGE-RESET /m)
+      assert.equal(started(), "")
+    })
+  }
+
   test("탐색 구현 행은 Codex 와 Claude 가 소진되면 후보 끝의 Grok grok-4.7 high 로 띄운다", async () => {
     const { account } = codex(100)
     state({ ...once, accounts: { codex: account, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) } })
