@@ -1730,7 +1730,13 @@ export class MemoryGit {
       const fromB = this.reachable(repo, [b])
       const common = [...this.reachable(repo, [a])].filter((sha) => fromB.has(sha))
       const best = common.filter((sha) => !common.some((other) => other !== sha && this.reachable(repo, [other]).has(sha)))
-      return best.length > 0 ? ok(this.newestFirst(best).map((sha) => `${sha}\n`).join("")) : fail(1, "")
+      return best.length > 0
+        ? ok(
+            this.newestFirst(best)
+              .map((sha) => `${sha}\n`)
+              .join(""),
+          )
+        : fail(1, "")
     }
     const base = this.mergeBase(repo, a, b)
     return base ? ok(`${base}\n`) : fail(1, "")
