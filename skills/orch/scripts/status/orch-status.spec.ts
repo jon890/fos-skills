@@ -323,7 +323,7 @@ describe("orch status", () => {
 
   test("등록된 Run 이 없는 MAIN-NONE 에는 다시 묶을 Run 이 없어 MAIN-REBIND 를 내지 않는다", async () => {
     const done = await status([], { ORCA_TERMINAL_HANDLE: "term_new" })
-    assert.match(done.stdout, /^MAIN-NONE stale=-$/m)
+    assert.match(done.stdout, /^MAIN-NONE stale=-\. 다음: .*orch loop start/m)
     assert.doesNotMatch(done.stdout, /MAIN-REBIND/)
   })
 

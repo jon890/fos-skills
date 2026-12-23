@@ -134,8 +134,13 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^MODEL-LIST-OLDER /, "설치된 Codex CLI 버전을 확인한다"],
   [/^MODEL-BOARD-FAIL /, "다음 확인 때 다시 쓴다. 되풀이되면 이유를 고친다"],
   // 다른 저장소와 인스턴스
-  [/^REQUEST /, "받을지 답한다. 방법은 references/requests.md 의 「요청 받기」"],
-  [/^REQUEST-SCOPE-/, "references/requests.md 의 「승인한 범위 변경 전달하기」 를 따른다"],
+  [/^REQUEST /, "본문을 읽고 위 명령으로 받음, 보류, 거절 가운데 하나를 바로 보낸다. 이 저장소의 사용자 결정과 다른 요청이면 사용자에게 먼저 묻는다"],
+  [
+    /^REQUEST-SCOPE-PROPOSED (?:REQ(\d+))?/,
+    (m) =>
+      `\`orch request get --repo <받은 저장소> --id ${m[1] ?? "<번호>"} --json\` 의 scope_proposals 를 읽고 \`orch request answer-scope\` 로 답한다. 수락하면 계획에 반영한 뒤 \`orch request mark-scope-applied\` 를 부른다`,
+  ],
+  [/^REQUEST-SCOPE-ANSWERED (?:REQ(\d+))?/, (m) => `\`orch request get --to <받는 저장소> --repo <보낸 저장소> --run <보낸 Run> --id ${m[1] ?? "<번호>"} --json\` 으로 결정과 이유를 읽는다`],
   [/^REQUEST-(?:HELD|REJECTED|FAILED) /, "이유를 보고 다시 요청할지 정한다"],
   [/^ISSUE-LEAK /, "적힌 위치의 비공개 낱말을 풀어 쓴다"],
   [/^ISSUE-ATTACH-REFUSED /, "이유를 고친 뒤 `orch board issue <항목> --attach <번호>` 로 다시 붙인다"],

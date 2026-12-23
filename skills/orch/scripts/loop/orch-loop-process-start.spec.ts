@@ -332,7 +332,7 @@ describe("--start, --status, --stop", () => {
     write(orchFile("state", "loop.json"), JSON.stringify(state))
     const out = await loop(["--start"], { ORCH_OUTPUT: "short" })
     assert.equal(out.code, 5, out.stdout + out.stderr)
-    assert.match(out.stdout, /^LOOP-START-UNBOUND r1$/m)
+    assert.match(out.stdout, /^LOOP-START-UNBOUND r1\. 다음: .*LOOP-REBIND/m)
     assert.match(out.stdout, /^LOOP-REBIND orca orchestration run-create --objective .* 메인.* && .* loop start --repo /m)
     assert.doesNotMatch(out.stdout, /run-use/)
     assert.deepEqual(loopState(), state)

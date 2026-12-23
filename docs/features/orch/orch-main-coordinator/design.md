@@ -16,7 +16,7 @@ PR2(메인이 아닌 세션의 쓰기 명령 거절과 우회 옵션)는 아래 
 | REQ7 | `finish-pr` 이 `FINISH-DONE` 직전에, 찾은 보드 항목이 요청 기록의 받는 쪽 항목이고 이번 마무리가 그 항목을 done 으로 닫았으면 마지막 PR 인지 판정하지 못한 경우에도 그 요청을 완료로 보낸다. 마지막 PR 이어도 같은 요청의 다른 PR 이나 끝나지 않은 단계가 남으면 `REQUEST-OPEN` 줄만 낸다. 보내지 못하면 기록에 `pending_done` 을 남기고 루프가 다음 틱에 다시 보낸다. 그 밖은 `orch request done\|fail <번호>` 로 직접 보낸다(`fail` 은 `--reason` 필수). 직접 닫을 때는 `--knowledge <후보 id>` 나 `--no-knowledge <이유>` 로 지식 점검을 적는다([지식 거두기 설계](../../knowledge/knowledge-harvest/design.md)) |
 | REQ8 | 답의 대상은 보낸 Run 의 코디네이터 터미널에 에이전트가 있으면 그 Run, 없으면 보낸 저장소의 지금 메인, 그것도 없으면 보낸 Run 이다. 요청 기록이 받는 저장소에 있으므로 메인이 바뀌어도 지금 메인이 `orch request list` 와 넘겨받기 출력으로 이어 맡는다 |
 | REQ9 | 새 루프 단계 `steps/requests.ts` 가 틱마다 받은 지 `pipeline.request_ack_sec`(기본 1800초)가 지난 `sent` 요청을 찾아 REQ8 의 대상에 `REQUEST-NO-ACK` 를 한 번 보낸다 |
-| REQ10 | 코드 변경 없음. 요청으로 띄운 worker 는 받은 메인의 Run 에 묶이므로 질문도 받은 메인에게 간다. `references/requests.md` 에 적는다 |
+| REQ10 | 코드 변경 없음. 요청으로 띄운 worker 는 받은 메인의 Run 에 묶이므로 질문도 받은 메인에게 간다. `orch request accept --help` 에 적는다 |
 | REQ11 | 아래 「쓰기 명령 제한」 |
 | REQ12 | 아래 「쓰기 명령 제한」 |
 | REQ13 | PR1 은 살아 있는 등록 Run 을 지우지 않는다(이미 등록된 Run 은 지금처럼 `LOOP-RUNNING`). 메인은 등록 순서로 첫 살아 있는 Run 이라 「가장 먼저 등록한 Run」 과 같다. doctor 는 `lib/main-guard.ts` 의 기록 조회로 남은 소유를 알린다 |
@@ -166,7 +166,7 @@ PR2(메인이 아닌 세션의 쓰기 명령 거절과 우회 옵션)는 아래 
 | `orch request fail <번호> --reason <이유> (--knowledge <후보 id> \| --no-knowledge <이유>)` | repo, run |
 | `orch request list [--open]` | repo |
 
-연동용 `send --delivery-id <ID> --json`, 송신 쪽 `get`, `propose-scope`는 필요한 저장소를 명시하고 선택 사항인 `--run`은 호출자가 준 값만 쓴다. 생략하면 송신 Run을 null로 다룬다. 받는 저장소, 원본 저장소, 송신 Run(null 포함), 전송 ID가 같으면 기존 요청 번호를 돌려준다. 번호 조회와 범위 제안도 최초 송신 저장소와 Run이 일치해야 한다. [요청 사용법](../../../../skills/orch/references/requests.md#연동에서-보내고-조회하기)에 호출 방법과 응답을 적었다.
+연동용 `send --delivery-id <ID> --json`, 송신 쪽 `get`, `propose-scope`는 필요한 저장소를 명시하고 선택 사항인 `--run`은 호출자가 준 값만 쓴다. 생략하면 송신 Run을 null로 다룬다. 받는 저장소, 원본 저장소, 송신 Run(null 포함), 전송 ID가 같으면 기존 요청 번호를 돌려준다. 번호 조회와 범위 제안도 최초 송신 저장소와 Run이 일치해야 한다. 호출 방법은 `orch request <동작> --help` 에, 응답은 [데이터 스키마](../../../data-schema.md#요청-응답)에 있다.
 
 `orch loop start` 는 `--take-over`, `--confirmed` 를 받는다.
 

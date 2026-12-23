@@ -4,6 +4,8 @@ import { readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { orchWord } from "../commands.ts"
+import { nextAction, withNext } from "../help/next.ts"
+import { OPEN_MAIN_NEXT } from "../help/request.ts"
 import { allLaunches } from "../launch/launched.ts"
 import { agentPaneTerminal, orcaJson, repoRegistered } from "../orca.ts"
 import { withOwnerLock } from "../owner-lock.ts"
@@ -188,7 +190,7 @@ function startApproved(input: Input, file: string, record: OpenRecord | null, ag
 
 function waitForMain(input: Input, record: OpenRecord & { terminal: string }, timing: OpenMainClock): FoundMain | Stop {
   const { repo, fromRepo, out } = input
-  out(`MAIN-OPEN-WAIT ${record.terminal} agent=${record.agent}`)
+  out(guided(`MAIN-OPEN-WAIT ${record.terminal} agent=${record.agent}`))
   const deadline = timing.now() + MAIN_WAIT_MS
   let step = record.agent_seen ? 1 : 0
   let seen = record.agent_seen
@@ -243,8 +245,18 @@ function waitForMain(input: Input, record: OpenRecord & { terminal: string }, ti
   }
 }
 
-// 처음 확인에서 메인이 없을 때만 부른다. 발신 작업이 잠그는 동안 메인이 시작할 수 있어 잠금 안에서 재확인한다.
+// 판정 줄 끝에 할 일을 붙인다(lib/help/request.ts)
+function guided(line: string): string {
+  return withNext(line, nextAction(line, OPEN_MAIN_NEXT))
+}
+
 export function ensureMain(input: Input, timing: OpenMainClock = clock): FoundMain | Stop {
+  const result = openOrWait(input, timing)
+  return "main" in result ? result : { ...result, lines: result.lines.map(guided) }
+}
+
+// 처음 확인에서 메인이 없을 때만 부른다. 발신 작업이 잠그는 동안 메인이 시작할 수 있어 잠금 안에서 재확인한다.
+function openOrWait(input: Input, timing: OpenMainClock): FoundMain | Stop {
   const { repo, fromRepo, options } = input
   const usage = openMainUsage(options, true)
   if (usage) return { code: 2, lines: [usage] }

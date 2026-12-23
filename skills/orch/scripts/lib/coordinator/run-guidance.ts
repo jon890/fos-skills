@@ -1,5 +1,5 @@
 // Run 이 없는 세션에 알리는 다음 명령. 진입점의 「--run 이 필요하다」(lib/coordinator/context.ts),
-// Run 없이 뜬 루프의 LOOP-NO-RUN(loop/lifecycle.ts)이 함께 쓴다. 순서는 references/requests.md 의 「Run 없는 세션」 이다.
+// Run 없이 뜬 루프의 LOOP-NO-RUN(loop/lifecycle.ts)이 함께 쓴다.
 // Run 은 스스로 만들지 않는다. 묻지 않고 만들면 사용자가 의도하지 않은 Run 이 생긴다.
 //
 //     createSteps   Run 을 만들고 이 저장소 루프에 묶는 명령 한 줄. retry 를 주면 그 명령을 --run 으로 다시 부르는 끝을 붙인다

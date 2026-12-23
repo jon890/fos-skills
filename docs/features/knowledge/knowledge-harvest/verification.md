@@ -114,7 +114,7 @@
 | [스펙](spec.md) DECISION11 | 코드는 한국 시간 06시 경계의 날과 이 머신의 달력 날짜를 모두 오늘로 센다. 스펙은 06시 경계만 적었다. 설계 문장과 [단위 테스트](../../../../skills/orch/scripts/lib/records/knowledge-harvest.spec.ts)는 둘 다 센다고 한다 | 문구 수정. 00시부터 06시 사이에 전날 후보도 세어지는 동작을 스펙에 적었다 |
 | [기술 설계](design.md) 세션 마무리 절 | 옮기지 않은 지식 파일 줄이 "둘째 PR에서 더한다"로 남아 있었다. 실제로는 구현됐고, 읽기 실패 때는 그 줄만 `확인 실패`로 바뀐다 | 문구 수정 |
 | [기술 설계](design.md) 나머지 | 모듈 경계, 닫기 순서, 종료 코드 표, 옮김 기록 꼴, 압축 기록 꼴, 정리 보존 규칙을 실제 실행과 코드로 대조했다 | 정합. 후보 폴더 읽기 실패 문장은 위 독립 검토 첫 항목으로 남겼다 |
-| [요청 참조](../../../../skills/orch/references/requests.md) | 두 옵션, 종료 코드 4, 지식 후보 절, 자동 닫기, 지식 묶음 요청 면제가 실제 동작과 같다 | 정합 |
+| 요청 참조(지금은 `orch request done --help`) | 두 옵션, 종료 코드 4, 지식 후보 절, 자동 닫기, 지식 묶음 요청 면제가 실제 동작과 같다 | 정합 |
 | [메인 코디네이터 설계](../../orch/orch-main-coordinator/design.md) | 요청 기록의 `knowledge` 칸(`lines`, `at`)과 명령 표의 새 옵션이 기록 파일과 같다 | 정합 |
 | [세션 마무리 설계](../../orch/coordinator-session-wrapup/design.md), [데이터 형식](../../../data-schema.md) | `[지식 점검]` 묶음의 항목과 종료 코드 예외가 출력과 같다. `state/knowledge-harvest.json`과 `state/compact/<세션 id>.json` 항목이 기록 파일과 같다 | 정합 |
 | [overlay 참조](../../../../skills/orch/references/overlay.md), [지식 후보 모으기](../../../../skills/orch/references/knowledge-candidates.md) | `knowledge/` 폴더 보존 예외와 압축 직후, 세션 마무리, 지식 파일 점검 안내가 실제 정리 결과와 안내 출력과 같다 | 정합 |

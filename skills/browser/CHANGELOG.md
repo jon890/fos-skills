@@ -2,6 +2,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.7.7 (2026-12-23)
+
+- 스킬 설명에서 회사 안에서만 아는 시스템 이름을 뺐어요. 전용 스킬이 있으면 먼저 쓰는 규칙은 그대로예요.
+
 ## 0.7.6 (2026-12-23)
 
 - README 의 데스크톱 앱 조작 안내가 Orca 의 `orca-computer-use` 스킬을 가리켜요.

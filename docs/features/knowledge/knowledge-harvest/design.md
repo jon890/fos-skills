@@ -157,7 +157,7 @@ orch request fail <n> --reason <이유> [기존 옵션] [--knowledge ... | --no-
 
 | 바뀌는 규칙 | 고칠 문서 |
 | --- | --- |
-| 요청 닫기의 새 옵션, 거절 코드, 종료 코드 4, 결과 요약의 지식 절 | [요청 참조](../../../../skills/orch/references/requests.md)의 직접 완료 절과 명령 예시, 코드 표, 요청 명령의 머리 주석 |
+| 요청 닫기의 새 옵션, 거절 코드, 종료 코드 4, 결과 요약의 지식 절 | `orch request done --help` 와 `orch request fail --help`, [요청 응답](../../../data-schema.md#요청-응답)의 코드 표, 요청 명령의 머리 주석 |
 | 요청 기록의 새 칸 `knowledge` | [메인 코디네이터 설계](../../orch/orch-main-coordinator/design.md)의 "요청 기록" 절 |
 | 세션 마무리의 종료 코드에서 지식 점검 묶음을 뺌 | [세션 마무리 설계](../../orch/coordinator-session-wrapup/design.md)의 출력 절과 세션 마무리 명령의 머리 주석 |
 | 세션 마무리 출력의 새 묶음 | [데이터 형식](../../../data-schema.md)의 "세션 마무리 출력" 표 |
