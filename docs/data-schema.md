@@ -101,7 +101,7 @@ orch 는 활성 키의 기본값을 담은 `.orch/config.reference.jsonc` 를 �
 
 `orch init --apply` 는 확인 파일(`orch-init-confirm/1`)에서 사용자가 고른 재정의 값과 공통 지시서의 값(`worker.common`)만 이 파일에 쓴다. 처음 쓰는 저장소에는 정리 표시만 든 공통 지시서 파일도 만든다. 확인 파일은 저장소 밖 임시 폴더에 두고, 형식은 [`skills/orch/references/onboarding.md`](../skills/orch/references/onboarding.md) 의 "확인 파일" 이 소유한다.
 
-옛 `queue.hold_check` 설정이 남으면 `orch doctor` 가 삭제 명령을 안내한다. 해당 검사도 [일반 실패 알림](../skills/orch/references/waiting.md#루프-알림)을 따른다.
+옛 `queue.hold_check` 설정이 남으면 `orch doctor` 가 삭제 명령을 안내한다. 해당 검사도 일반 CI 실패 알림을 따른다.
 
 orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 `finish.complete_cmd`와 대응 명령줄 옵션 `--before`, `--verify-merged`,

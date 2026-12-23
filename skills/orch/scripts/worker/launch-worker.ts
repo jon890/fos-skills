@@ -2316,7 +2316,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       const output = result.stdout + result.stderr
       if (passthru.includes("--terminal") && output.includes("agent_unconfigured")) {
         err(
-          "--terminal 의 터미널이 에이전트를 인식하지 못했다(agent_unconfigured). replying.md 「이어 쓸 수 없는 터미널」 을 따른다. " +
+          "--terminal 의 터미널이 에이전트를 인식하지 못했다(agent_unconfigured). " +
             "이 세션이 띄운 worker 의 작업이 push 됐는지 확인하고 orca terminal close 로 닫은 뒤 --terminal 을 빼고 --agent, --model, --effort 를 준다",
         )
         return 3

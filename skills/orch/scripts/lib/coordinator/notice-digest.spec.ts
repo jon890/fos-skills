@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { fakeCommandRules, type FakeBin } from "../../../tests/fixtures/fake-bin.ts"
 import { deliverNotice, sendNotice, setNoticeOwner } from "./run-notice.ts"
+import { splitNext } from "../help/next.ts"
 import { digestBody, flushDigest, heldLoopUpdates, markStreakSent, RELOAD_HINT, reportNetworkChanges, watchStreak } from "./notice-digest.ts"
 let repo: string, bin: FakeBin
 const saved = { ...process.env }
@@ -160,7 +161,8 @@ test("들고 있던 LOOP-UPDATED 는 다른 kind 가 섞인 다음 DIGEST 에 �
   assert.equal(lines[1], "3건")
   assert.equal(lines.filter((line) => line.includes("LOOP-UPDATED")).length, 1, "LOOP-UPDATED 는 한 줄로 묶는다")
   assert.match(lines[2], /LOOP-UPDATED 2\.0\.0 → 3\.0\.0 \(2건 묶음\)$/)
-  assert.match(lines[3], /STAGE-STALLED 단계 멈춤$/)
+  assert.match(splitNext(lines[3]).head, /STAGE-STALLED 단계 멈춤$/)
+  assert.ok(splitNext(lines[3]).action, "할 일이 있는 줄에는 다음 할 일을 붙인다")
   assert.equal(heldLoopUpdates(repo, "R"), null, "보낸 뒤에는 들고 있는 것이 없다")
 })
 
@@ -172,12 +174,13 @@ test("들고 있던 LOOP-UPDATED 는 바로 보내는 다음 알림 끝 줄에 �
   bin.setRules([{ args: ["send"], stdout: JSON.stringify({ ok: true, result: { message: { id: "n" } } }) }])
   sendNotice("CI-FAILED", 7, "CI 실패", "R", repo)
   const lines = bodies().at(-1)!.split("\n")
-  assert.equal(lines[0], "CI 실패", "원래 본문은 그대로 맨 앞에 둔다")
+  assert.equal(splitNext(lines[0]).head, "CI 실패", "원래 본문은 그대로 맨 앞에 둔다")
+  assert.ok(splitNext(lines[0]).action, "할 일은 원래 본문 바로 뒤에 붙는다")
   assert.match(lines[1], /\/reload-plugins.*LOOP-UPDATED 1\.0\.0 → 2\.0\.0$/)
   assert.equal(heldLoopUpdates(repo, "R"), null)
   assert.equal(flushDigest(repo, "R", 1, Date.now() + 9000), false, "이미 보인 갱신을 DIGEST 로 다시 보내지 않는다")
-  assert.equal(deliverNotice("R", "STEP-READY", "단계 준비", null, { repo }).ok, true)
-  assert.equal(bodies().at(-1), "단계 준비", "들고 있는 것이 없으면 본문을 바꾸지 않는다")
+  assert.equal(deliverNotice("R", "BOT-PR-QUEUED", "봇 PR 을 넣었다", null, { repo }).ok, true)
+  assert.equal(bodies().at(-1), "봇 PR 을 넣었다", "들고 있는 것이 없으면 본문을 바꾸지 않는다")
 })
 
 test("LOOP-UPDATED 가 한 건이면 DIGEST 줄 모양이 그대로다", () => {

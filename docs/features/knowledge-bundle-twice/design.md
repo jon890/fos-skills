@@ -13,7 +13,7 @@
 
 - [knowledge.ts](../../../skills/orch/scripts/lib/records/knowledge.ts)의 `bundleStep`, `sendBundle`, `syncReplies`가 후보 선택, 전송, 회신을 맡는다. [knowledge-due.ts](../../../skills/orch/scripts/lib/records/knowledge-due.ts)는 묶음 키를 읽고 아침 할 일을 파일만으로 판정한다. `night morning`은 아침 처리 경로로 호출하고, 명시적인 `knowledge bundle` 호출에서만 추가 묶음 준비와 대기 카드 갱신을 허용한다.
 - [기존 카드 절차](../../../skills/orch/references/knowledge-candidates.md#아침-묶음)대로 코디네이터가 본문을 HTML로 렌더링하고 카드를 등록한다. 같은 카드의 내용이 바뀌면 `board approval add --replace`로 버전을 올린다. 카드 등록에 필요한 묶음 식별자는 `KNOWLEDGE-BUNDLE`의 날짜 자리에 돌려준다. 첫 묶음은 기존 출력과 같다.
-- [보드의 `WRAPUP_PROMPT`](../../../extensions/work-board/hooks/register.js)와 [채팅 마무리 절차](../../../skills/orch/references/waiting.md#세션을-끝낼-때)에 후보 기록 직후 `orch knowledge bundle`을 부르는 순서를 둔다. 코디네이터는 묶음 출력이 있을 때만 카드를 준비하고, 실패는 이유를 보고한다. 마무리에서는 전송이 시작된 후보를 뺀 뒤 묶을 후보가 있을 때만 본문을 준비한다. 아침의 오래된 공개 문서 점검은 아침 경로에서 이어 간다. [세션 마무리 명령](../../../skills/orch/scripts/session/session-wrapup.ts)의 루프 종료 판정과 종료 코드는 그대로 쓴다.
+- [보드의 `WRAPUP_PROMPT`](../../../extensions/work-board/hooks/register.js)와 채팅 마무리 절차(`orch session wrapup --help`)에 후보 기록 직후 `orch knowledge bundle`을 부르는 순서를 둔다. 코디네이터는 묶음 출력이 있을 때만 카드를 준비하고, 실패는 이유를 보고한다. 마무리에서는 전송이 시작된 후보를 뺀 뒤 묶을 후보가 있을 때만 본문을 준비한다. 아침의 오래된 공개 문서 점검은 아침 경로에서 이어 간다. [세션 마무리 명령](../../../skills/orch/scripts/session/session-wrapup.ts)의 루프 종료 판정과 종료 코드는 그대로 쓴다.
 
 ## 인터페이스와 데이터
 

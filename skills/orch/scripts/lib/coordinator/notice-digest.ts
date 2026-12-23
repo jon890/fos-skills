@@ -18,6 +18,8 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { makeParent, pathOf } from "../paths.ts"
 import { runKey } from "./loop.ts"
+import { noticeNext } from "../help/notices.ts"
+import { withNext } from "../help/next.ts"
 import { notifyRun } from "./notice-transport.ts"
 import type { GhNetworkObservation } from "../github/gh-tick.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
@@ -163,12 +165,20 @@ export function loopUpdateLine(items: readonly Item[]): string | null {
   return `- ${last.at.slice(11, 16)} LOOP-UPDATED ${last.text}${updates.length > 1 ? ` (${updates.length}건 묶음)` : ""}`
 }
 
-// DIGEST 본문. LOOP-UPDATED 는 들고 있던 것까지 한 줄로 묶어 첫 LOOP-UPDATED 자리에 둔다
-export function digestBody(items: readonly Item[]): string {
+// DIGEST 본문. LOOP-UPDATED 는 들고 있던 것까지 한 줄로 묶어 첫 LOOP-UPDATED 자리에 둔다.
+// next 가 true 면 할 일이 있는 줄에 `다음:` 을 붙인다. 같은 할 일은 처음 나온 줄에만 붙인다
+export function digestBody(items: readonly Item[], next = false): string {
+  const told = new Set<string>()
+  const action = (item: Item): string | null => {
+    const found = next ? noticeNext(item.kind, item.text) : null
+    if (found === null || told.has(found)) return null
+    told.add(found)
+    return found
+  }
   const update = loopUpdateLine(items)
   const lines: string[] = []
   for (const item of items) {
-    if (item.kind !== "LOOP-UPDATED") lines.push(`- ${item.at.slice(11, 16)} ${item.kind} ${item.text}`)
+    if (item.kind !== "LOOP-UPDATED") lines.push(withNext(`- ${item.at.slice(11, 16)} ${item.kind} ${item.text}`, action(item)))
     else if (update && !lines.includes(update)) lines.push(update)
   }
   return [...(update ? [RELOAD_HINT] : []), `${items.length}건`, ...lines].join("\n")
@@ -196,7 +206,7 @@ export function flushDigest(repo: string, run: string, intervalSec: number, now 
   const data = load(repo, run)
   if (!data || data.items.length === 0 || onlyLoopUpdates(data.items)) return false
   if (now - Date.parse(data.sent_at) < intervalSec * 1000) return false
-  const sent = notifyRun(run, "DIGEST", digestBody(data.items))
+  const sent = notifyRun(run, "DIGEST", digestBody(data.items), null, { body: digestBody(data.items, true) })
   if (!sent.ok) {
     console.log(`NOTICE-FAIL DIGEST ${sent.error}`)
     return false

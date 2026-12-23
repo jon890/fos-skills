@@ -1,0 +1,176 @@
+// 루프와 명령이 Run 메일함에 보내는 알림의 할 일. 본문 끝에 `다음: <할 일>` 로 붙어 코디네이터가 문서를 찾지 않고 이어 간다.
+// 붙이는 자리는 lib/coordinator/notice-transport.ts(바로 보내는 알림)와 notice-digest.ts(모아 보내는 줄)다. 제목과 중복 억제 해시는 붙이기 전 글로 만든다.
+// 규칙은 `<알림 이름> <본문>` 에 맞춘다. 할 일이 없거나 본문이 이미 할 일을 말하는 알림은 빈 글로 둔다.
+// 새 알림을 만들면 여기에 한 줄을 더한다(tests/structure/docs-contract.spec.ts 가 빠진 이름을 찾는다).
+import { modelItemId } from "../../core/model-names.ts"
+import { nextAction } from "./next.ts"
+import type { NextRule } from "./next.ts"
+
+const FOLLOW_UP = '그 PR 의 worker 에게 고칠 일을 보낸다. 살아 있으면 `orch worker send --dispatch <id> --no-reply --body "<고칠 일>"`, 끝났으면 `orch worker send --dispatch <id> --spec <지시서>`'
+const LOST =
+  "워크트리에서 git status 와 git log 로 남은 커밋과 변경을 확인한다(변경은 버리지 않는다). 본문에 PID 가 있으면 그 PID 만 끈다. 그 뒤 `orch worker resume --dispatch <id>`, 이어지지 않으면 지시서에 이어서 할 일을 적고 `orch worker launch` 로 다시 띄운다"
+const STALLED_ITEM = '`orch board show <항목>` 과 `orch worker wait-list` 로 확인하고, worker 차례면 띄운다. 기다릴 일이면 `orch board step <항목> <번호> wait "<조건>"`, 사용자 몫이면 ask 로 바꾼다'
+const REMOTE_SESSION = "사용자가 원격 인스턴스 세션을 열어 확인하게 한다"
+
+// 붙일 글이 없는 알림. 읽고 넘어가거나 본문의 명령을 따른다
+const NOTHING = [
+  "ADDRESS-NOTICE",
+  "APPROVAL-EXPIRED",
+  "AUTO-MERGE",
+  "BOARD-AUTO",
+  "BOARD-LINK-HOLD",
+  "BOARD-PR-ROW-KEPT",
+  "BOARD-PR-ROW-UNASSIGNED",
+  "BOT-PR-QUEUED",
+  "DIGEST",
+  "DISK-LOW",
+  "DISTRIBUTED",
+  "DISTRIBUTE-RESENT",
+  "DONE-HANDOFF",
+  "DONE-RETURNED",
+  "FEEDBACK",
+  "FINISH-MISSING",
+  "LAUNCH-WAIT-HANDOFF",
+  "LAUNCH-WAIT-LONG",
+  "LAUNCH-WAIT-READY",
+  "LAUNCH-WAIT-STARTED",
+  "LAUNCH-WAIT-UNKNOWN",
+  "LOOP-HANDLE-MOVED",
+  "LOOP-QUESTION-FENCED",
+  "LOOP-UPDATED",
+  "MIGRATION-BLOCKED",
+  "NETWORK-DOWN",
+  "NETWORK-UP",
+  "REQUEST-ACCEPTED",
+  "REQUEST-DONE",
+  "REQUEST-NOTICE",
+  "REQUEST-NO-ACK",
+]
+
+export const NOTICE_NEXT: NextRule[] = [
+  // worker
+  [
+    /^UNANSWERED /,
+    '질문마다 `orch worker send --dispatch <id> --reply-to <질문 id> --body "<답>"`. 사용자가 정할 것이면 사용자에게 묻는다. 답할 터미널이 없거나 이미 답했으면 `orch question close <질문 id> --reason <이유>`',
+  ],
+  [/^DECISION-PENDING /, "질문을 옮기고 답을 보내는 방법은 `orch worker send --help`"],
+  [/^WORKER-LOST /, LOST],
+  [/^WORKER-IDLE \S+ exited /, LOST],
+  [/^WORKER-IDLE (\S+)/, (m) => `\`orch worker continue --dispatch ${m[1]}\``],
+  [/^WORKER-STALLED (\S+)/, (m) => `\`orch worker screen <터미널>\` 로 화면을 보고 \`orch worker send --dispatch ${m[1]} --no-reply --body "<이어서 할 일>"\``],
+  [/^WORKER-LIMITED /, "Orca 가 같은 worker 에 대해 보낸 한도 경보에는 답하지 않는다. 답하면 worker 가 깨어나 다시 한도에 걸린다"],
+  [/^DONE-SUSPECT [\s\S]*(?:되돌리지 않았다|이어 맡기지 못했다)/, ""],
+  [/^DONE-SUSPECT (\S+)/, (m) => `PR 과 근거를 확인한다. 일이 남았으면 \`orch worker continue --dispatch ${m[1]}\`, 끝났으면 완료 검증을 한다`],
+  [/^OLD-RUN-WORKER /, "마지막 보고를 읽는다. 그 worker 의 턴이 끝났으면 `orch loop start --take-over` 로 옮긴다"],
+  // PR 과 CI
+  [/^CI-FAILED [\s\S]*: 보냈다 /, ""],
+  [/^CI-FAILED [\s\S]*: (?:취소만 있음|\S+ 도 실패)/, "이 PR 의 잘못이 아니다. worker 에게 고치라고 하지 않고 원인을 따로 확인한다"],
+  [/^CI-FAILED [\s\S]*: 리뷰 계정 한도로 실패했다/, "worker 에게 고치라고 하지 않는다. 풀릴 때까지 기다리고, 급하면 직접 리뷰한다"],
+  [/^CI-FAILED /, FOLLOW_UP],
+  [/^CONFLICT-STALLED /, "화면을 확인하고 다시 띄울지 사용자에게 묻는다"],
+  [/^CONFLICT-ORPHAN /, `PR 을 만든 worker 를 찾아 충돌을 풀게 한다. ${FOLLOW_UP}`],
+  [/^QUEUE-CONFLICT /, `PR 을 만든 worker 가 충돌을 풀게 한다. ${FOLLOW_UP}`],
+  [/^QUEUE-DROPPED #(\d+)/, (m) => `이유를 해결하고 \`orch queue merge ${m[1]}\` 로 다시 넣는다`],
+  [/^QUEUE-STUCK /, "프로세스가 정말 멈췄는지 확인한 뒤 위 `멈추기:` 명령을 부른다"],
+  [/^AUTO-MERGE-END [\s\S]*(?:QUEUE-DONE|JOIN-MERGED)/, "그 보드 항목의 다음 단계를 본다"],
+  [/^AUTO-MERGE-END [\s\S]*(?:QUEUE-DUP|QUEUE-CLAIM-FAIL|JOIN-DECLINED|JOIN-HELD)/, "다른 큐가 맡았거나 루프가 다시 판정한다. 직접 다시 걸지 않는다. 되풀이되면 로그에서 이유를 찾는다"],
+  [/^AUTO-MERGE-END /, "로그에서 이유를 찾아 해결하고 `orch queue merge <PR>` 로 다시 건다"],
+  [/^AUTO-MERGE-NO-REVIEW /, "기다린다. 리뷰가 생기면 루프가 다시 한다. 계속 없으면 `orch config get queue.auto_review` 를 확인한다"],
+  [/^MIGRATION-CLASH /, "그 PR 의 worker 에게 `orch queue reserve --again` 으로 번호를 다시 받게 한다"],
+  [/^REVIEW-QUOTA /, "기다린다. 풀리면 루프가 다시 요청한다. 급하면 직접 리뷰한다"],
+  [/^BOT-PR-HELD /, "이유와 로그를 보고 해결한다"],
+  [/^EXTERNAL-PR-(?:PUSHED|REPLY) /, "PR 을 읽고 리뷰나 답을 할지 정한다. 머지와 정리는 하지 않는다"],
+  // 보드와 다음 단계
+  [
+    /^STEP-READY (\S+) auto /,
+    (m) =>
+      `\`orch board auto-check ${m[1]}\` 이 AUTO-OK 면 사용자에게 다시 묻지 않고 띄운다. 지시서의 board.id 와 board.step 에 항목과 단계 번호를 적고, 답에 "다음 단계 자동 진행" 한 줄을 쓴다. AUTO-REJECT 면 띄우지 않고 이유를 확인한다. 근거가 없거나 이미 띄운 단계는 \`orch board step\` 으로 ask 로 바꿔 사용자에게 묻는다`,
+  ],
+  // PR 줄(lib/advance/step-ready.ts 의 rowNotices)은 단계가 아니라 step 승인 카드를 만들 수 없다
+  [
+    /^STEP-READY (\S+) ask PR(\d+) /,
+    (m) => `앞 PR 이 머지돼 이 PR 의 차례다. 시작할지 채팅으로 사용자에게 묻는다. 승인받으면 지시서의 board.id 에 ${m[1]}, board.pr_row 에 ${m[2]} 를 적고 \`orch worker launch\` 로 띄운다`,
+  ],
+  [
+    /^STEP-READY (\S+) ask (?:(\d+)[.)])?/,
+    (m) => {
+      const step = m[2] ?? "<번호>"
+      return `승인 카드를 올린다. \`orch board approval add step-${m[1]}-${step} --kind step --item ${m[1]} --step ${step} --keep-open --title "<제목>" --preview <파일> --then "<할 일>"\`. 승인받은 뒤에만 진행하고, 띄우면 \`orch board step ${m[1]} ${step} plain\` 으로 표시를 지운다`
+    },
+  ],
+  [/^IDLE-ITEM /, STALLED_ITEM],
+  [/^STAGE-STALLED /, STALLED_ITEM],
+  [/^WAIT-EVENT /, "그 항목의 다음 단계를 진행하거나 사용자에게 묻는다"],
+  [/^WAIT-EVENT-ERROR /, "설정 `board.wait_events` 나 그 명령을 고친다"],
+  [/^STEP-CHECK-(?:REFUSED|FAIL) /, "이유를 고친 뒤 `orch board check` 로 다시 붙인다"],
+  [/^FOLLOWUP-READY /, "적힌 일을 하고 `orch followup done <PR>`"],
+  [/^BOARD-UNMATCHED /, "`orch board show <항목>` 으로 이 머지가 끝낸 단계를 찾아 맞춘다"],
+  // 띄우기 대기와 컴퓨터
+  [/^LAUNCH-WAIT-FAILED /, "본문의 이유를 고친다. NEXT 줄이 있으면 그 명령을, 없으면 `orch worker launch` 를 부른다"],
+  [/^HEAVY-SLOT-HELD /, "명령줄과 PID 로 어느 worker 의 검사인지 찾아 끝났는지 묻는다. 끊을지는 사용자에게 묻는다"],
+  [/^LIMIT-CHECK (\S+?):?(?:\s|$)/, (m) => `풀린 것을 확인했을 때만 \`orch worker limit-clear ${m[1]}\``],
+  // 루프
+  [/^LOOP-UPDATE-FAIL /, "이 세션에서 `orch loop stop` 뒤 `orch loop start`. start 만 부르면 옛 루프가 남을 수 있다"],
+  [/^PLUGIN-UPDATE-FAIL /, "이유를 해결하고 플러그인을 직접 갱신한다"],
+  [/^LOOP-RESTARTED /, "`orch status` 로 그사이 놓친 일이 있는지 본다"],
+  [/^MAIN-TAKEN /, "이 세션은 그 저장소에 쓰는 명령을 멈춘다"],
+  [/^NOT-MAIN /, "명령과 이유를 읽고 지금 하는 일과 겹치는지 본다"],
+  [/^WATCH-ERROR /, "세 번 이어져 바로 온 알림이면 이유를 고친다. 모아서 왔으면 다음 틱에 풀린다"],
+  [/^HOOK-FAIL .*\btimeout\b/, "tick 핸들러를 줄이거나 `orch config set hooks.timeouts.tick <초> --json` 으로 시간 제한을 늘린다"],
+  [/^HOOK-FAIL .*\block\b/, "앞 실행이 아직 끝나지 않았다. 다음 틱에 다시 돈다. 이어지면 앞 실행이 멈췄는지 본다"],
+  [/^HOOK-FAIL /, "loop.log 의 `[hook tick]` 줄에서 예외를 찾아 저장소의 tick 핸들러를 고친다"],
+  [/^LEGACY-NOTICE /, "옛 루프가 전하지 못한 알림이다. 아직 유효한 것만 처리한다"],
+  // 기록과 모델
+  [/^NIGHT-LOG /, "`orch night morning`"],
+  [/^TEST-TIMES-SLOW /, "보드 항목 test-speed-slow 의 다음 단계를 정한다. 기록은 `orch test-times top`"],
+  [/^TEST-TIMES-WEEKLY /, "보드와 함께 사용자에게 보인다"],
+  [/^MODEL-NEW (\S+)/, (m) => `보드 항목 ${modelItemId(m[1])} 을 사용자에게 묻는다`],
+  [/^MODEL-TABLE-STALE /, "작은 worker 로 references/agent-selection.md 의 모델 표를 고치는 PR 을 낸다"],
+  [/^MODEL-LIST-OLDER /, "설치된 Codex CLI 버전을 확인한다"],
+  [/^MODEL-BOARD-FAIL /, "다음 확인 때 다시 쓴다. 되풀이되면 이유를 고친다"],
+  // 다른 저장소와 인스턴스
+  [/^REQUEST /, "받을지 답한다. 방법은 references/requests.md 의 「요청 받기」"],
+  [/^REQUEST-SCOPE-/, "references/requests.md 의 「승인한 범위 변경 전달하기」 를 따른다"],
+  [/^REQUEST-(?:HELD|REJECTED|FAILED) /, "이유를 보고 다시 요청할지 정한다"],
+  [/^ISSUE-LEAK /, "적힌 위치의 비공개 낱말을 풀어 쓴다"],
+  [/^ISSUE-ATTACH-REFUSED /, "이유를 고친 뒤 `orch board issue <항목> --attach <번호>` 로 다시 붙인다"],
+  [/^ISSUE-ERROR /, "루프가 다음 틱에 다시 한다. 같은 이유는 다시 알리지 않으니, 권한이나 설정 문제면 바로 고친다"],
+  [/^ISSUE-SKIP /, "이유를 고친 뒤 `orch board issue <항목>` 으로 다시 한다"],
+  [/^ISSUE-/, ""],
+  [/^CLAIM-REFUSED /, "누가 맡았는지 확인하고, 그쪽이 놓을 때까지 손대지 않는다"],
+  [/^DISTRIBUTE-(?:HELD|CONFIG|NO-REPLY) /, "이유를 references/instance-distribution.md 에서 찾아 고친다"],
+  [
+    /^RELAY-QUESTION (\S+)/,
+    (m) =>
+      `승인 카드는 이미 올라갔다. \`orch relay show ${m[1]}\` 의 블록을 그대로 사용자에게 옮겨 묻고 \`orch relay answer ${m[1]} --answer "<답>"\`. 카드에 원격 세션에서 답하라고 적혀 있으면 여기서 답하지 않는다`,
+  ],
+  [/^RELAY-CLOSED /, "그 질문을 다시 묻지 않는다"],
+  [/^RELAY-LATE /, "원격에서 먼저 닫혀 이 답은 적용되지 않았다. 사용자에게 알리고, 바꾸려면 새로 지시하게 한다"],
+  [/^RELAY-UNACKED /, REMOTE_SESSION],
+  [/^RELAY-FOLLOWUP (\S+)/, (m) => `되물음의 답을 넣어 \`orch relay ask --revise ${m[1]} --question-file <파일>\``],
+  [/^HANDOFF-PULL-UNANSWERED /, ""],
+  [/^HANDOFF-RETURN-FAILED /, "이유를 해결한다. 절차는 references/instance-distribution.md 의 「맡음과 인계」"],
+  [/^(?:RELAY|HANDOFF)-/, ""],
+  [new RegExp(`^(?:${NOTHING.join("|")})(?: |$)`), ""],
+]
+
+const lineOf = (kind: string, text: string): string => `${kind} ${text}`
+
+// 알림에 붙일 할 일. 없으면 null
+export function noticeNext(kind: string, text: string): string | null {
+  return nextAction(lineOf(kind, text), NOTICE_NEXT) || null
+}
+
+// 그 이름의 규칙이 있는가. 본문이 이름마다 다르므로 이름 뒤의 자리는 흔한 꼴로 채워 본다
+export function hasNotice(kind: string): boolean {
+  return ["", "x ", "#1 ", "x auto ", "x ask "].some((text) => nextAction(lineOf(kind, text), NOTICE_NEXT) !== null)
+}
+
+// 보낼 본문. 한 줄이면 끝에 붙이고 여러 줄이면 마지막 줄로 둔다. 주소로 끝나는 줄에는 마침표를 붙이지 않는다
+export function noticeBody(kind: string, text: string): string {
+  const action = noticeNext(kind, text)
+  if (action === null) return text
+  const body = text.trimEnd()
+  if (body.includes("\n")) return `${body}\n다음: ${action}`
+  return /https?:\/\/\S+$/.test(body) ? `${body} 다음: ${action}` : `${body.replace(/\.$/, "")}. 다음: ${action}`
+}

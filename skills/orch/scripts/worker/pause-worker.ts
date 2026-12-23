@@ -31,8 +31,9 @@ import { orcaJson } from "../lib/orca.ts"
 import { oneLine } from "../lib/output.ts"
 import { clearPause, readPause, writePause } from "../lib/worker/pause.ts"
 import { sendToWorker } from "./send-to-worker.ts"
+import { renderHelp, usageError } from "../lib/help/format.ts"
+import { PAUSE, UNPAUSE } from "../lib/help/worker.ts"
 
-const USAGE = "사용법: orch worker pause --dispatch <id> --reason <이유>\n        orch worker unpause --dispatch <id>"
 const SEND_MS = 60_000
 
 const pauseBody = (reason: string) =>
@@ -44,8 +45,8 @@ const pauseBody = (reason: string) =>
 const UNPAUSE_BODY = "일시 중지를 푼다. 지시서의 남은 일을 이어서 한다.\n멈춘 사이에 온 CI, 충돌, 머지 알림이 있으면 그것부터 처리한다."
 
 const out = (line: string) => process.stdout.write(`${line}\n`)
-function usage(message: string): number {
-  process.stderr.write(`${USAGE}\npause-worker: ${message}\n`)
+function usage(message: string, doc = PAUSE): number {
+  process.stderr.write(`${usageError(doc, `pause-worker: ${message}`)}\n`)
   return 2
 }
 
@@ -58,23 +59,24 @@ async function tell(dispatch: string, body: string, notMain: string | undefined)
 }
 
 export async function main([command, ...argv]: string[]): Promise<number> {
+  const doc = command === "unpause" ? UNPAUSE : PAUSE
   const options = { ...MAIN_GUARD_OPTIONS, dispatch: { type: "string" }, reason: { type: "string" }, help: { type: "boolean", short: "h" } } as const
   let values
   try {
     values = parseArgs({ args: expandArgs(argv, options, ["dispatch", "reason"]), options, allowPositionals: false }).values
   } catch (e) {
-    return usage((e as Error).message)
+    return usage((e as Error).message, doc)
   }
   if (values.help) {
-    out(USAGE)
+    out(renderHelp(doc))
     return 0
   }
   if (command !== "pause" && command !== "unpause") return usage("pause 나 unpause 를 준다")
   const { dispatch } = values
-  if (!dispatch) return usage("--dispatch 가 필요하다")
+  if (!dispatch) return usage("--dispatch 가 필요하다", doc)
   const reason = (values.reason ?? "").replace(/\s+/g, " ").trim()
   if (command === "pause" && !reason) return usage("--reason 에 왜 멈추는지 적는다")
-  if (command === "unpause" && values.reason !== undefined) return usage("unpause 에는 --reason 을 주지 않는다")
+  if (command === "unpause" && values.reason !== undefined) return usage("unpause 에는 --reason 을 주지 않는다", doc)
 
   const word = command.toUpperCase()
   const before = readPause(dispatch)

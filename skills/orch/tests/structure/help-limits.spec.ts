@@ -124,10 +124,21 @@ const SHARED: Record<string, Record<string, string[]>> = {
     "test-times top": ["limit", "repo"],
     "test-times check": ["repo"],
   },
+  "loop/orch-loop.ts": {
+    "loop start": ["take-over", "confirmed", "run", "repo", "specs-dir"],
+    "loop stop": ["all", "force", "run", "repo"],
+    "loop status": ["repo"],
+    "loop run": ["once", "run", "repo", "specs-dir"],
+  },
+  "worker/launch-wait.ts": { "worker wait-list": ["json", "repo"], "worker wait-drop": ["repo", "not-main"] },
+  "worker/pause-worker.ts": { "worker pause": ["dispatch", "reason", "not-main"], "worker unpause": ["dispatch", "not-main"] },
+  "worker/make-worktree.ts": { "worker worktree": ["spec", "name", "base", "resume-remote", "repo", "not-main"], "worker check": ["spec"] },
   "worktree/verify-worktree.ts": { "worktree verify-add": ["name", "sha", "repo"], "worktree verify-remove": ["name", "repo"] },
 }
 // 위치 인자를 진입점이 바꿔 넘기는 옵션. 사람이 직접 쓰지 않아 도움말에 적지 않는다
 const POSITIONAL = ["item", "id"]
+// 진입점이 동작 이름에서 바꿔 넘기거나 상주 루프가 틱 자식에게만 넘기는 옵션
+const ENTRY_ONLY = ["start", "stop", "status", "foreground", "tick", "tick-number", "fast", "slow", "check"]
 // 동작마다 받는 옵션. 아래 테스트가 합이 파서의 표와 같은지 본다
 const OPEN_MAIN = ["open-main", "agent", "model", "after-unknown"]
 const KNOWLEDGE: Record<string, string[]> = {
@@ -164,6 +175,8 @@ const FOLLOWUP: Record<string, string[]> = {
   list: ["all", "repo"],
   done: ["note", "no-finish", "run", "repo", "not-main"],
 }
+// 옛 지시서가 넘겨도 받아 주지만 하는 일이 없는 옵션
+const ASK_IGNORED = ["resume", "timeout-ms", "max-wait"]
 const groupFlags = (group: string, table: Record<string, string[]>) => Object.fromEntries(Object.entries(table).map(([verb, names]) => [`${group} ${verb}`, flags(names)]))
 
 const SCRIPT_OPTIONS: Record<string, object> = {
@@ -186,6 +199,19 @@ const SCRIPT_OPTIONS: Record<string, object> = {
   "routing recommend": flags(parsed("routing/routing-recommend.ts")),
   dashboard: flags(["port"]),
   "distribute status": flags(parsed("distribute/distribute-status.ts")),
+  "loop stalled": flags(parsed("loop/stalled-workers.ts")),
+  "worker launch": flags(parsed("worker/launch-worker.ts")),
+  "worker send": flags("dispatch body body-file reply-to no-reply fix-pr take-over hold spec note origin run agent model effort not-main".split(" ")),
+  "worker screen": {},
+  "worker report": flags(parsed("worker/worker-report.ts")),
+  "worker ask": flags(parsed("worker/worker-ask.ts").filter((name) => !ASK_IGNORED.includes(name))),
+  "worker adopt": flags(parsed("worker/adopt-sessions.ts")),
+  "worker resume": flags(parsed("worker/resume-worker.ts")),
+  "worker relaunch": flags(parsed("worker/relaunch-worker.ts")),
+  "worker continue": flags(parsed("worker/continue-worker.ts")),
+  "worker deny": {},
+  "worker link-profile": flags(parsed("worker/link-claude-profile.ts")),
+  "worker limit-clear": flags(parsed("worker/limit-clear.ts")),
   "fragments sync": flags(parsed("fragments/sync.ts")),
   paths: flags(parsed("paths/orch_paths.ts")),
   status: flags(parsed("status/orch-status.ts")),
@@ -280,11 +306,11 @@ describe("명령 도움말", () => {
     }
   })
 
-  test("relay, test-times, worktree 의 동작별 옵션 목록은 파서가 받는 옵션을 빠뜨리지 않는다", () => {
+  test("relay, test-times, worktree, loop, worker 의 동작별 옵션 목록은 파서가 받는 옵션을 빠뜨리지 않는다", () => {
     for (const [file, table] of Object.entries(SHARED)) {
       const union = new Set(Object.values(table).flat())
       assert.deepEqual(
-        parsed(file).filter((name) => name !== "help" && !POSITIONAL.includes(name) && !union.has(name)),
+        parsed(file).filter((name) => name !== "help" && ![...POSITIONAL, ...ENTRY_ONLY].includes(name) && !union.has(name)),
         [],
         `${file}: 새 옵션을 동작별 목록과 도움말에 더한다`,
       )

@@ -77,12 +77,13 @@ import { classify, screenLines, screenTail } from "../core/screen.ts"
 import { checkWorkerOrch, installedLauncherDir } from "../lib/launch/worker-path.ts"
 import { isStructured, limitedScreen, terminalRows } from "../lib/worker/sessions.ts"
 import { LIVE_DISPATCH, worktreePaths } from "../lib/worker/workers.ts"
+import { renderHelp, usageError } from "../lib/help/format.ts"
+import { RESUME } from "../lib/help/worker.ts"
 
 type Json = Record<string, unknown>
 type Kind = "limited" | "restart" | "settled"
 type Stage = "target" | "find" | "cleanup" | "start-agent" | "link"
 
-const USAGE = "사용법: resume-worker.ts --dispatch ID [--run ID] [--repo DIR] [--timeout-ms N]"
 const DEFAULT_TIMEOUT_MS = 100_000
 // 실행기는 코디네이터의 시한보다 이만큼 더 go 를 기다린다. 코디네이터가 시한 끝에 go 를 써도 실행기가 먼저 포기하지 않게 한다
 const GO_GRACE_MS = 30_000
@@ -534,22 +535,22 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   try {
     values = parseArgs({ args: expandArgs(argv, options), options }).values
   } catch (error) {
-    process.stderr.write(`${USAGE}\n${(error as Error).message}\n`)
+    process.stderr.write(`${usageError(RESUME, `${(error as Error).message}`)}\n`)
     return 2
   }
   if (values.help) {
-    console.log(USAGE)
+    console.log(renderHelp(RESUME))
     return 0
   }
   const dispatch = values.dispatch ?? ""
   // dispatch id 는 요청 폴더 경로와 재귀 삭제에 쓰인다. lib/launch/launched.ts 와 같은 규칙이다
   if (!/^[\w.-]+$/.test(dispatch) || dispatch.startsWith(".")) {
-    process.stderr.write(`${USAGE}\n--dispatch 는 영문, 숫자, _, ., - 로 된 한 단계 이름이어야 한다\n`)
+    process.stderr.write(`${usageError(RESUME, "--dispatch 는 영문, 숫자, _, ., - 로 된 한 단계 이름이어야 한다")}\n`)
     return 2
   }
   const timeoutMs = values["timeout-ms"] === undefined ? DEFAULT_TIMEOUT_MS : Number(values["timeout-ms"])
   if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
-    process.stderr.write(`${USAGE}\n--timeout-ms 는 양의 정수다\n`)
+    process.stderr.write(`${usageError(RESUME, "--timeout-ms 는 양의 정수다")}\n`)
     return 2
   }
   const repo = dispatchRepo(mainCheckout(values.repo ?? process.cwd()), values.dispatch ?? "")

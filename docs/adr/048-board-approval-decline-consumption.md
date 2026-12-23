@@ -3,7 +3,7 @@
 - **status**: `accepted`
 - **decision-type**: `architecture`
 - **areas**: `data, operations`
-- **현재 규칙의 원본**: [게시 거절 기술 설계](../features/board-approval-decline/design.md#코디네이터의-마무리)와 [코디네이터의 보드 승인 절차](../../skills/orch/references/replying.md#보드-승인).
+- **현재 규칙의 원본**: [게시 거절 기술 설계](../features/board-approval-decline/design.md#코디네이터의-마무리)와 `orch board approval decline-check --help`.
 - **결정**: 승인 확인 경계에 게시 거절 확인과 마무리를 더한다. 코디네이터가 현재 거절 기록과 실제 신호를 확인한 뒤 연결된 보드 변경을 반영한다. 반영 결과는 승인 이력에 남긴다.
 - **맥락**: [승인 카드 설계](../features/board-approval/design.md#인터페이스와-데이터)는 정해진 승인 명령과 게시 전 확인을 정의한다. 외부 게시를 거절하면 게시 승인 확인과 별개로 해당 요청의 남은 일을 판단해야 한다. 카드가 놓인 창과 요청을 맡은 Run이 다를 수 있고, 코디네이터가 신호를 받기 전에 카드가 교체될 수 있다.
 - **대안 기각**:

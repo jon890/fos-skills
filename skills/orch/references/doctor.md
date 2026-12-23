@@ -13,5 +13,5 @@
 | `REVIEW-CI-UNSET` | 설정을 두면 [완료 검증](verification.md) 의 "리뷰는 설정한 결과로 본다" 를 따른다 |
 | `OLD-BOARD` | 다른 저장소나 홈의 공유 보드를 가리키는 `finish.board` 를 지우면 이 저장소의 보드를 읽게 된다 |
 | `RUN-UNBOUND <Run>` | 앞 Run 을 이어받을 세션일 때만 안내된 명령으로 묶는다. Run 이 사라졌으면 `run-create` 뒤 루프를 시작한다 |
-| 다른 Run 의 `LOOP-STALE` | 직접 멈추지 않고 `request send` 로 그 Run 에 알린다([플러그인을 갱신한 뒤](waiting.md#플러그인을-갱신한-뒤)) |
+| 다른 Run 의 `LOOP-STALE` | 직접 멈추지 않고 `request send` 로 그 Run 에 알린다 |
 | `LOOP-UPDATE-FAIL`(받은 알림) | 안내된 stop, start 명령으로 다시 시작한다 |

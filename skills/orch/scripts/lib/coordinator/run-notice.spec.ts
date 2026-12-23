@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { fakeCommandRules } from "../../../tests/fixtures/fake-bin.ts"
 import { registerRun } from "./loop.ts"
+import { splitNext } from "../help/next.ts"
 import { notifyRun, setNoticeOwner } from "./run-notice.ts"
 import { migrateLegacyNotices } from "../../cleanup/legacy-notices.ts"
 
@@ -30,7 +31,8 @@ test("STEP-READY 는 제목과 본문을 나누고 같은 Run 의 다른 저장�
   const args = bin.calls()[1].argv,
     flag = (name: string) => args[args.indexOf(name) + 1]
   assert.equal(flag("--subject"), subject)
-  assert.equal(flag("--body"), body)
+  assert.equal(splitNext(flag("--body")).head, body)
+  assert.match(String(splitNext(flag("--body")).action), /orch board auto-check a/)
   assert.deepEqual(JSON.parse(flag("--payload")), { source: "orch-loop", kind: "STEP-READY", pr: null, repo: "/repo/b" })
 })
 test("Run 메시지와 환경을 유지하고 consumer_fenced 만 발신자 없이 재시도한다", (t) => {

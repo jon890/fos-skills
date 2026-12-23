@@ -150,8 +150,13 @@ import { readKeys } from "../core/config-zone.ts"
 import { loadConfig } from "../lib/config.ts"
 import type { Context, TickResult } from "./steps/context.ts"
 import { dropStaleErrors } from "./steps/errors.ts"
-import { ciEntries, iso, lines, log, oneLine, setLogFile, stallEntries } from "./steps/shared.ts"
+import { ciEntries, iso, lines, log as writeLog, oneLine, setLogFile, stallEntries } from "./steps/shared.ts"
+import { LOOP_NEXT } from "../lib/help/loop.ts"
+import { next } from "../lib/help/tools.ts"
 import { worktreeSshAgentLines } from "../lib/launch/ssh-agent.ts"
+
+// 짧은 출력의 판정 줄에는 할 일을 붙인다(lib/help/loop.ts). 긴 출력과 loop.log 의 줄은 그대로다
+const log = (line: string): void => writeLog(short() ? next(line, LOOP_NEXT) : line)
 
 function startWaitMs(): number {
   return envMs("ORCH_LOOP_START_WAIT_SEC", 30)
@@ -322,7 +327,7 @@ async function joinLoop(ctx: Context, found: { pid: number; run: string }, raced
     const bound = await loopBound(ctx.repo, found.pid)
     if (bound !== null && bound !== ctx.run) {
       if (raced) unregisterRun(ctx.repo, ctx.run)
-      log(`LOOP-START-FENCED ${ctx.run} ${bound}`)
+      log(`LOOP-START-FENCED ${ctx.run} ${bound} loop`)
       log(
         `안내: 도는 루프(pid ${found.pid})는 ${bound === UNKNOWN_BOUND ? "명의를 알 수 없어(loop.json 에 bound_run 이 없다)" : `Run ${bound} 에 묶여`} ` +
           `Run ${ctx.run} 의 질문을 읽지 못한다. 그 루프가 맡은 Run 이 모두 빠진 뒤 Run ${ctx.run} 의 코디네이터 세션에서 --start 한다`,

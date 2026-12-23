@@ -56,7 +56,7 @@ PR 생성은 사용자가 미리 허락한 경우에만 worker 에게 맡기고,
       열린 PR #520 이 이번 머지로 base 와 충돌해, 그 PR 을 만든 worker 에게 base 를 합치라고 보냈습니다.
 ```
 
-**worker 에게 CI 를 기다리게 할 때** `orch worker send` 로 기다리라는 메시지를 보내면서 `--hold "CI 통과"` 를 함께 적는다. 다음 지시를 보낼 때까지 루프가 그 worker 에게 재촉하지 않는다. [대기 지시 보내기](references/replying.md)
+**worker 에게 CI 를 기다리게 할 때** `orch worker send` 로 기다리라는 메시지를 보내면서 `--hold "CI 통과"` 를 함께 적는다. 다음 지시를 보낼 때까지 루프가 그 worker 에게 재촉하지 않는다. 옵션은 `orch worker send --help` 에 있다
 
 ## 받는 것
 

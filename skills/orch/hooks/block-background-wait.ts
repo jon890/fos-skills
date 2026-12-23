@@ -2,7 +2,7 @@
 //
 // 셸의 `&` 로 띄운 대기는 끝나도 하네스가 완료 알림을 주지 않아 코디네이터가 깨어나지 못하고, 고아 프로세스로 남는다.
 // 둘째 대기는 `waiter_exists` 로 바로 끝나 그 뒤의 대기까지 망가진다(코디네이터 2회).
-// `references/waiting.md` 의 산문만으로는 같은 실수가 되풀이돼 명령 단계에서 막는다.
+// 산문 지침만으로는 같은 실수가 되풀이돼 명령 단계에서 막는다.
 //
 // 판정:
 //     한 줄(역슬래시 줄 잇기는 한 줄로 본다)에 `orchestration check` 와 `--wait` 가 함께 있거나 `wait-important` 가 있거나
@@ -32,7 +32,7 @@ const LINE_BREAK = /\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/
 const REASON =
   "orch: `orch wait`(옛 `wait-important`)와 `orca orchestration check --wait` 를 셸의 `&` 나 nohup 으로 띄우지 않는다. " +
   "끝나도 완료 알림이 오지 않고 고아 프로세스가 남는다. " +
-  "Bash 도구의 run_in_background 로 `&` 없이 돌린다. 근거와 명령은 orch 스킬의 references/waiting.md 에 있다."
+  "Bash 도구의 run_in_background 로 `&` 없이 돌린다. orch 코디네이터는 따로 기다리지 않는다. orch loop start 뒤 턴을 끝내면 Orca 가 깨운다."
 
 function backgroundedWait(command: string): boolean {
   // heredoc 본문은 명령이 아니라 입력이라 보지 않는다

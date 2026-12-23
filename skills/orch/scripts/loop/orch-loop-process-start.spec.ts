@@ -424,7 +424,7 @@ describe("--start, --status, --stop", () => {
     write(orchFile("state", "loop.json"), JSON.stringify({ pid, run: null, runs: [], repo, tick_sec: 300, started_at: now, alive_at: now, last_tick: null, ticks: 0, errors: {} }))
     const joined = await loop(["--run", "r2", "--start"])
     assert.equal(joined.code, 5, joined.stdout + joined.stderr)
-    assert.match(joined.stdout, /^LOOP-START-FENCED r2 unknown$/m)
+    assert.match(joined.stdout, /^LOOP-START-FENCED r2 unknown loop$/m)
     assert.match(joined.stdout, /명의를 알 수 없어/)
     assert.equal(existsSync(orchFile("state", "loop-runs", "r2.json")), false)
     // 이미 등록된 메인 Run 은 전처럼 LOOP-RUNNING 이다

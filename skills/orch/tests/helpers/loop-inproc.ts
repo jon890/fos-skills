@@ -21,6 +21,7 @@ import { setLogFile } from "../../scripts/loop/steps/shared.ts"
 import { inProcess, testReport } from "./in-process.ts"
 import type { InProcessOptions, InProcessResult } from "./in-process.ts"
 import { repoGit } from "./repo-git.ts"
+import { noticeHead } from "./notice-head.ts"
 
 export const LOOP_SCRIPT = fileURLToPath(new URL("../../scripts/loop/orch-loop.ts", import.meta.url))
 
@@ -77,7 +78,7 @@ export function fakeOrca(state: OrcaState = {}): FakeOrca {
     // orca send 로 보낸 알림. payload 의 kind 와 본문
     sent: () =>
       calls.flatMap((args) =>
-        args[1] === "send" && args.includes("--payload") ? [{ kind: (JSON.parse(args[args.indexOf("--payload") + 1]) as Json).kind, text: args[args.indexOf("--body") + 1] }] : [],
+        args[1] === "send" && args.includes("--payload") ? [{ kind: (JSON.parse(args[args.indexOf("--payload") + 1]) as Json).kind, text: noticeHead(args[args.indexOf("--body") + 1]) }] : [],
       ),
   }
   return fake

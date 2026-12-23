@@ -45,10 +45,18 @@ describe("명령 도움말 진입", () => {
     assert.deepEqual(r.started, [])
   })
 
-  test("위치 인자가 필수인 명령도 -h 를 --help 로 바꿔 스크립트에 넘긴다", async () => {
+  test("위치 인자가 필수인 명령도 -h 로 도움말을 낸다", async () => {
     const r = await help(["worker", "screen", "-h"])
     assert.equal(r.code, 0, r.stderr)
-    assert.deepEqual(r.started, [["--state", "--help"]])
+    assert.match(r.stdout, /사용법: orch worker screen <터미널>/)
+    assert.deepEqual(r.started, [])
+  })
+
+  test("도움말을 옮기지 않은 묶음은 -h 를 --help 로 바꿔 스크립트에 넘긴다", async () => {
+    const r = await help(["spec", "review", "-h"])
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(r.started.length, 1)
+    assert.equal(r.started[0].at(-1), "--help")
   })
 
   test("config 동작의 --help 는 스크립트를 띄우지 않고 도움말을 내고 0 으로 끝난다", async () => {

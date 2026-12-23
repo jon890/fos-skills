@@ -62,7 +62,7 @@ orch 고유의 전이만 둔다. 발견을 나눠 돌려보내는 차례(spec, t
 
 ## spec 인터뷰 중계
 
-worker 는 사용자에게 직접 묻지 못한다. worker 쪽 절차는 spec 의 [인터뷰 절차](../../spec/references/interview.md) 「직접 묻지 못할 때」 가, 코디네이터 쪽 중계는 [`replying.md`](replying.md) 의 「spec 인터뷰를 중계한다」 가 정한다.
+worker 는 사용자에게 직접 묻지 못한다. worker 쪽 절차는 spec 의 [인터뷰 절차](../../spec/references/interview.md) 「직접 묻지 못할 때」 가, 코디네이터가 답을 보내는 방법은 `orch worker send --help` 가 정한다.
 worker 지시서에는 공통 지시서 틀의 `spec-interview` 표지 줄이 있으면 된다. 저장소 오버레이에 같은 규칙을 다시 적지 않는다.
 
 ## worker 와 PR

@@ -24,7 +24,7 @@
 orch relay ask <항목> --question-file <파일> [--kind confirm] [--dispatch <d> --message <질문 id>]
 ```
 
-- 질문 본문은 맥 worker 의 결정 질문과 같은 결정 블록 꼴이다(블록 4개까지, [답하기](replying.md)). 확인 요청(`--kind confirm`)은 작업 브랜치에 push 한 문서의 GitHub 주소와 목표, 범위 밖, 요구사항, 결정의 요약이다.
+- 질문 본문은 맥 worker 의 결정 질문과 같은 결정 블록 꼴이다(블록 4개까지, `orch worker ask --help`). 확인 요청(`--kind confirm`)은 작업 브랜치에 push 한 문서의 GitHub 주소와 목표, 범위 밖, 요구사항, 결정의 요약이다.
 - worker 의 질문을 옮길 때는 `--dispatch` 와 `--message` 를 준다. 명령이 그 질문을 닫은 질문으로 적고, worker 에게 맥에 전했다는 안내를 보낸다.
 - `RELAY-SENT <번호> <환경>` 이 나오면 맥에 전한 것이다. 그 항목의 보드 단계가 "맥에 질문을 전하고 답을 기다린다" 기다림으로 바뀐다. `RELAY-SAME <번호>` 는 같은 결정이 이미 열려 있어 질문한 worker 만 바꿨다는 뜻이다.
 - 명령이 거절하는 본문: 결정 블록 꼴이 틀렸다, `시안:` 줄이 있다, 이 머신의 경로가 있다, 확인 요청에 GitHub 주소가 없다. 시안과 문서는 작업 브랜치에 push 하고 GitHub 주소로 바꿔 다시 부른다.

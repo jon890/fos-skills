@@ -35,8 +35,9 @@ import { run } from "../lib/proc.ts"
 import { launchBranch } from "../lib/spec/spec.ts"
 import { short } from "../lib/output.ts"
 import { addDenyRules } from "./worktree-deny.ts"
+import { renderHelp, usageError } from "../lib/help/format.ts"
+import { CHECK, MAKE_WORKTREE } from "../lib/help/worker.ts"
 
-const USAGE = ["사용법: make-worktree.ts --repo DIR --spec FILE --name NAME [--base BRANCH] [--resume-remote]", "        make-worktree.ts --check DIR --spec FILE"].join("\n")
 // fetch 와 worktree add 는 큰 저장소에서 기본 60초를 넘길 수 있다
 const GIT_LONG_MS = 600_000
 
@@ -152,6 +153,7 @@ function create(opts: { repo: string; name: string; base: string; resumeRemote: 
 }
 
 export function main(argv: string[]): number {
+  const doc = argv.some((arg) => arg === "--check" || arg.startsWith("--check=")) ? CHECK : MAKE_WORKTREE
   let values
   try {
     const options = {
@@ -166,11 +168,11 @@ export function main(argv: string[]): number {
     } as const
     values = parseArgs({ args: expandArgs(argv, options), options }).values
   } catch (e) {
-    err(`${USAGE}\nmake-worktree: ${(e as Error).message}`)
+    err(usageError(doc, `make-worktree: ${(e as Error).message}`))
     return 2
   }
   if (values.help) {
-    out(USAGE)
+    out(renderHelp(doc))
     return 0
   }
   try {
@@ -193,7 +195,7 @@ export function main(argv: string[]): number {
     return create({ repo, name: values.name, base: values.base as string, resumeRemote: values["resume-remote"] as boolean, branch })
   } catch (e) {
     if (!(e instanceof UsageError)) throw e
-    err(`${USAGE}\nmake-worktree: ${e.message}`)
+    err(usageError(doc, `make-worktree: ${e.message}`))
     return 2
   }
 }

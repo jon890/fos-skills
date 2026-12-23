@@ -77,13 +77,13 @@ git diff "origin/$BASE" -- "$FILE"
 
 출력에서 `-` 줄이 기준 브랜치에서 사라진 줄이다. 의도하지 않은 `-` 줄이 있으면 되살린다.
 
-**충돌은 그 PR 을 만든 worker 가 이어 받는다.** 후속 지시서를 보내는 방법은 [`replying.md`](replying.md) 의 「충돌과 리뷰 반영은 만든 worker 가 이어 받는다」 가 정한다.
+**충돌은 그 PR 을 만든 worker 가 이어 받는다.** 후속 지시서는 `orch worker send --dispatch <id> --spec <지시서>` 로 보낸다.
 푸는 사람이 누구든 push 전에 worker 와 같은 검사를 돌린다. 포맷, lint, 타입 검사와 바뀐 파일의 테스트다.
 
 ## 완료 전에 온 worker_done
 
 상주 루프는 PR 준비 근거 없는 성공 보고를 DONE-SUSPECT 메시지로 알린다. 근거 규칙은 `lib/spec/completion.ts`, 완료·보드 연결은 `loop/completion-watch.ts` 가 소유한다. 코디네이터는 아래 마무리 절차의 MERGED 확인을 그대로 한다.
-PR 이 열린 채 온 보고와 PR 을 열기 전에 온 보고는 루프가 먼저 그 worker 에게 되돌리고 DONE-RETURNED 로 알린다. 이어 맡지 못한 것만 DONE-SUSPECT 가 되며, 그때는 `orch worker continue --dispatch <id>` 로 같은 워크트리에서 이어 맡긴다(할 일은 [머지 전에 온 완료 보고](waiting.md#머지-전에-온-완료-보고)).
+PR 이 열린 채 온 보고와 PR 을 열기 전에 온 보고는 루프가 먼저 그 worker 에게 되돌리고 DONE-RETURNED 로 알린다. 이어 맡지 못한 것만 DONE-SUSPECT 가 되며, 그때는 `orch worker continue --dispatch <id>` 로 같은 워크트리에서 이어 맡긴다.
 PR 준비 보고가 필요 없는 dispatch 는 알리지 않는다. 지시서를 읽어 제외하는 규칙은 `scripts/lib/spec/completion.ts` 와 `scripts/lib/spec/spec.ts` 가 소유한다.
 이 검사는 발신 프로세스 인증이나 지시서 전체의 완료 증명이 아니다.
 이미 전송된 `worker_done` 은 Orca 에서 settled 로 기록된다. 분류 결과만으로 worker 를 해제하지 않고 아래 절차로 검증한다.

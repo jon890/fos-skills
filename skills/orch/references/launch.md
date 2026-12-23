@@ -94,7 +94,7 @@ orch worker launch --spec "$SPEC_FILE" --name "$NAME" --resume-remote \
 **그 워크트리에 터미널이 남아 있거나 커밋 안 된 변경이 있으면 스크립트가 `REFUSED <이유>` 로 거부한다**(목록은 `--full`). 이 세션이 띄운 터미널인지, 끝난 것인지 보고 `worker-release` 로 닫거나(조건은 [`cleanup.md`](cleanup.md) 의 「worker 터미널을 닫는 기본 경로」), 변경을 커밋하거나 정리한 뒤 다시 부른다. 끊긴 worker 의 변경을 새 worker 가 이어받는 일이면 `--dirty-ack <이유>` 를 준다.
 에이전트 없는 빈 셸만 남았으면 스크립트가 거부하기 전에 닫고 `LAUNCH-SHELL <handle>` 줄을 낸다. 빈 셸 판정은 `scripts/lib/cleanup/idle-shells.ts` 머리 주석이 소유한다.
 끝난 dispatch 의 터미널을 이어 쓰는 일은 `send-to-worker --dispatch <끝난 dispatch> --spec <후속 지시서>` 가 한다. 판정은 그 스크립트 머리 주석이 소유한다.
-떠 있는 에이전트를 이어 쓸 때만 `--` 뒤에 `--terminal` 로 준다. `--terminal` 은 `--agent`, `--model`, `--effort` 와 함께 쓰지 못한다(스크립트가 거부한다). `agent_unconfigured` 로 이어 쓰지 못하면 스크립트가 종료 코드 3 으로 끝나며, [`replying.md`](replying.md) 의 「이어 쓸 수 없는 터미널」 을 따른다.
+떠 있는 에이전트를 이어 쓸 때만 `--` 뒤에 `--terminal` 로 준다. `--terminal` 은 `--agent`, `--model`, `--effort` 와 함께 쓰지 못한다(스크립트가 거부한다). `agent_unconfigured` 로 이어 쓰지 못하면 스크립트가 종료 코드 3 으로 끝나며, 출력의 안내를 따른다.
 
 ```bash
 orch worker launch --spec "$SPEC_FILE" --worktree "$WORKTREE" \
@@ -356,7 +356,7 @@ orch worker resume --dispatch "$DISPATCH_ID"
 다시 띄우지 않기로 했으면 task 를 `task-update --status failed --result cancelled` 로 취소해 기록을 남긴다.
 `$DISPATCH_ID` 는 그 줄의 dispatch, `$TASK_ID` 는 `worker-show` 의 `dispatch.taskId`, `$WORKTREE` 는 처음 띄운 워크트리 경로다.
 이 절도 `launch-worker` 를 거쳐 같은 Task 를 다시 띄운다. `$SPEC` 은 지시서 경로이고, `$REPO` 는 저장소 경로다. 모델을 바꾸면 지시서의 선택 줄부터 고친다.
-이 절은 일하던 worker 가 끊긴 경우다. 충돌과 리뷰 반영은 [`replying.md`](replying.md) 의 「충돌과 리뷰 반영은 만든 worker 가 이어 받는다」 가 우선한다.
+이 절은 일하던 worker 가 끊긴 경우다. 충돌과 리뷰 반영은 `orch worker send --spec` 으로 그 PR 을 만든 worker 에게 먼저 맡긴다.
 
 어느 상태에서 어느 명령을 쓰는지는 이 표가 소유한다. `--retry-of` 는 실패하거나 막힌 Task 의 가장 최근 settled dispatch 에만 받아들여진다.
 

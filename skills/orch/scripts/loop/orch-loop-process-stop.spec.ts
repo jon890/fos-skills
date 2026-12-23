@@ -8,6 +8,7 @@ import { join } from "node:path"
 import { describe, test } from "node:test"
 import { tmp, repo, orca, alive, legacyRun, orchFile, write, config, loop, once, jsonl, argsOf, loopState, logText, useLoopHarness, world } from "../../tests/helpers/loop-harness.ts"
 import type { Json } from "../../tests/helpers/loop-harness.ts"
+import { splitNext } from "../lib/help/next.ts"
 
 useLoopHarness()
 
@@ -200,7 +201,15 @@ describe("--start, --status, --stop", () => {
     write(orchFile("state", "loop.json"), JSON.stringify({ pid, run: "r1", repo, tick_sec: 300, started_at: now, alive_at: now, last_tick: null, ticks: 0, errors: {} }))
     const again = await loop(["--run", "r2", "--start"], { ORCH_OUTPUT: "short" })
     assert.equal(again.code, 4, again.stdout + again.stderr)
-    assert.deepEqual(again.stdout.trim().split("\n"), [`LOOP-RUNNING ${pid} run=r1`, `LOOP-LEGACY ${pid} run=r1`])
+    const lines = again.stdout
+      .trim()
+      .split("\n")
+      .map((line) => splitNext(line))
+    assert.deepEqual(
+      lines.map((line) => line.head),
+      [`LOOP-RUNNING ${pid} run=r1`, `LOOP-LEGACY ${pid} run=r1`],
+    )
+    assert.match(lines[1].action ?? "", /orch loop stop/, "판정 줄 끝에 할 일을 붙인다")
   })
 
   test("마지막 Run 의 등록이 사라지면 다음 틱 전에 LOOP-EMPTY 로 끝난다", async () => {
