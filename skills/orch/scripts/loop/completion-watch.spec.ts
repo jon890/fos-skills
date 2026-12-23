@@ -756,8 +756,8 @@ function foreignSetup(t: Parameters<Parameters<typeof test>[1]>[0], dispatch: st
   if (loop !== "none") {
     registerRun(other, "R", null)
     const at = new Date(Date.now() - (loop === "live" ? 10_000 : 3_600_000)).toISOString()
-    mkdirSync(dirname(loopFile(other)), { recursive: true })
-    writeFileSync(loopFile(other), JSON.stringify({ pid: process.pid, run: "R", repo: other, tick_sec: 300, started_at: at, alive_at: at, last_tick: at, ticks: 1, errors: {} }))
+    mkdirSync(dirname(String(loopFile(other))), { recursive: true })
+    writeFileSync(String(loopFile(other)), JSON.stringify({ pid: process.pid, run: "R", repo: other, tick_sec: 300, started_at: at, alive_at: at, last_tick: at, ticks: 1, errors: {} }))
   }
   bin.setRules("orca", [
     { args: ["check", "worker_done"], stdout: envelope([done(`${dispatch}-done`, dispatch)]) },

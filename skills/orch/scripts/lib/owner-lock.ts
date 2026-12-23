@@ -17,6 +17,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
+import { asStateFile, type StateFile } from "./fs.ts"
 import { alive } from "./process.ts"
 
 export class OwnerLockBusy extends Error {}
@@ -143,26 +144,33 @@ function sweepLeftovers(lock: string): void {
   }
 }
 
-export function withOwnerLock<T>(lock: string, work: () => T, opts: { waitMs?: number; pollMs?: number } = {}): T {
+// lock 이 상태 파일의 손잡이면 시도할 때와 놓을 때마다 경로를 다시 구한다. work 는 그 사이에 돈다
+export function withOwnerLock<T>(lock: string | StateFile, work: () => T, opts: { waitMs?: number; pollMs?: number } = {}): T {
+  const file = asStateFile(lock)
   const { waitMs = 5000, pollMs = 50 } = opts
   const token = `${process.pid} ${randomUUID()}`
   const started = Date.now()
   const pause = new Int32Array(new SharedArrayBuffer(4))
-  mkdirSync(dirname(lock), { recursive: true })
+  // 잡았으면 null, 다시 해 볼 만하면 "retry", 다른 쪽이 쥐었으면 그 잠금이다
+  const attempt = (path: string): Seen | "retry" | null => {
+    mkdirSync(dirname(path), { recursive: true })
+    if (tryTake(path, token)) return null
+    const seen = peek(path)
+    return seen === null || (!held(seen) && reclaimDead(path, seen)) ? "retry" : seen
+  }
   for (;;) {
-    if (tryTake(lock, token)) break
-    const seen = peek(lock)
-    if (seen === null) continue
-    if (!held(seen) && reclaimDead(lock, seen)) continue
+    const seen = file.write(attempt)
+    if (seen === null) break
+    if (seen === "retry") continue
     if (Date.now() - started >= waitMs) {
       throw new OwnerLockBusy(`잠금을 ${waitMs / 1000}초 안에 잡지 못했다: ${lock} (쥔 쪽: ${seen.owner.trim() || "알 수 없음"})`)
     }
     Atomics.wait(pause, 0, 0, pollMs)
   }
-  sweepLeftovers(lock)
+  file.read(sweepLeftovers)
   try {
     return work()
   } finally {
-    release(lock, token, token.split(" ")[1])
+    file.read((path) => release(path, token, token.split(" ")[1]))
   }
 }

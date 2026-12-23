@@ -20,17 +20,29 @@
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { idleNext } from "../../lib/help/board.ts"
 import { withNext } from "../../lib/help/next.ts"
-import { readFileSync } from "node:fs"
-import { basename, isAbsolute, join } from "node:path"
+import { basename, isAbsolute } from "node:path"
 import { fileURLToPath } from "node:url"
 import { allowNoChecksOf } from "../../core/queue-settings.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { real } from "../../lib/fs.ts"
 import { ciState, requiredNames } from "../../lib/github/gh.ts"
 import { mainCheckout } from "../../lib/git.ts"
-import { collectBoardMovement, collectWorkers, idleItemNotices, idleNotices, livenessOf, markScreen, readRecords, stageNotices, tailHash, workerHold } from "../../lib/advance/movement.ts"
+import {
+  collectBoardMovement,
+  collectWorkers,
+  idleItemNotices,
+  idleNotices,
+  livenessOf,
+  markScreen,
+  readMovementFile,
+  readRecords,
+  stageNotices,
+  tailHash,
+  workerHold,
+} from "../../lib/advance/movement.ts"
 import type { IdleRecord, ScreenMark } from "../../lib/advance/movement.ts"
 import { makeParent, orchDir, pathOf } from "../../lib/paths.ts"
+import { stateFile } from "../../lib/state-layout.ts"
 import { run as runCommand } from "../../lib/proc.ts"
 import { inFlight, readRefresh, refreshFile } from "../../lib/queue/refresh.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
@@ -110,14 +122,8 @@ function watchMovement(
 ): string | null {
   const settings = ctx.movement
   if (settings.idleMin === 0 && !settings.exited) return null
-  const file = join(pathOf("state", ctx.repo), "movement.json")
-  let parsed: unknown = null
-  try {
-    parsed = JSON.parse(readFileSync(file, "utf8"))
-  } catch {
-    // 없거나 깨졌으면 빈 기록이다
-  }
-  const previous = readRecords(parsed)
+  const file = stateFile(ctx.repo, "movement.json")
+  const previous = readRecords(readMovementFile(ctx.repo))
   const now = Date.now()
   const screens: Record<string, ScreenMark> = { ...previous.screens }
   for (const [dispatch, tail] of tails) screens[dispatch] = markScreen(previous.screens[dispatch], tailHash(tail), now, backgroundWork(tail))
@@ -237,9 +243,11 @@ function watchMovement(
     }
   }
   try {
-    makeParent(file, ctx.repo)
     const records = { screens, workers: idle.records, stages, ...(Object.keys(idleItems).length ? { idleItems } : {}) }
-    writeFileAtomic(file, `${JSON.stringify(records)}\n`)
+    file.write((path) => {
+      makeParent(path, ctx.repo)
+      writeFileAtomic(path, `${JSON.stringify(records)}\n`)
+    })
   } catch (e) {
     error = [error, `${file} 에 쓰지 못했다: ${oneLine(e)}`].filter(Boolean).join("; ")
   }

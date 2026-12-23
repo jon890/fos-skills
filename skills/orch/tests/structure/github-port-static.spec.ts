@@ -23,6 +23,7 @@ const ALLOWED: Record<string, string> = {
   "lib/guard/guard.ts": "핸들러 PATH 의 gh 를 막는 가드",
   "lib/coordinator/events.ts": "핸들러 PATH 의 gh 가드와 진짜 gh 경로",
   "cleanup/steps/state.ts": "상태 폴더 state/gh 의 이름이다. 실행 파일이 아니다",
+  "lib/state-layout.ts": "상태 폴더 gh 의 이름이다. 실행 파일이 아니다",
   "lib/github/gh-call.ts": "포트 아래 gh() 한 벌",
   "lib/github/gh-budget.ts": "포트 아래 gh() 한 벌",
   "lib/github/gh-port.ts": "포트의 gh 구현",

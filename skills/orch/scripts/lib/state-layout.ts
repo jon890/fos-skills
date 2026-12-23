@@ -29,9 +29,12 @@
 import { randomUUID } from "node:crypto"
 import { closeSync, existsSync, mkdirSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { join, sep } from "node:path"
+import { asStateFile, plainFile, type StateFile } from "./fs.ts"
 import { peek } from "./owner-lock.ts"
 import { ensureIgnored, orchDir } from "./paths.ts"
 import { alive } from "./process.ts"
+
+export { asStateFile, plainFile, type StateFile }
 
 // 폴더마다 드는 이름. 이름 뒤에 `.` 과 글자가 붙은 것(잠금, 임시 파일, `.1` 로그)은 원래 이름을 따라간다.
 // 상태 파일을 새로 만들면 여기에 더한다
@@ -219,6 +222,11 @@ function rootOf(place: StatePlace): string {
   return "root" in place ? place.root : orchDir(place.repo, place.dir)
 }
 
+function repoGone(place: StatePlace, root: string): boolean {
+  const repo = typeof place === "string" ? place : "repo" in place ? place.repo : null
+  return repo !== null && root.startsWith(repo + sep) && !existsSync(repo)
+}
+
 function ignoreRoot(place: StatePlace): void {
   if (typeof place === "string") ensureIgnored(place)
   else if ("repo" in place) ensureIgnored(place.repo, place.dir)
@@ -298,6 +306,8 @@ function enter(root: string, place: StatePlace, write: boolean, waitMs: number):
     } catch (error) {
       if (codeOf(error) === "ENOENT") {
         if (!write && !STATE_ROOT_NAMES.some((name) => existsSync(join(root, name)))) return null
+        // 저장소가 사라졌으면 그 안의 상태 폴더로 저장소를 다시 만들지 않는다
+        if (repoGone(place, root)) throw error
         try {
           mkdirSync(gate, { recursive: true })
         } catch (failed) {
@@ -332,8 +342,7 @@ function baseOf(root: string, layout: Layout, name: string): string {
 // 이 프로세스에서 열린 구간의 배치. 표시를 만든 구간만 든다
 const openSections = new Map<string, Layout>()
 
-function section<T>(place: StatePlace, write: boolean, work: (state: StateSection) => T, options: SectionOptions): T {
-  const root = rootOf(place)
+function section<T>(place: StatePlace, write: boolean, work: (state: StateSection) => T, options: SectionOptions, root = rootOf(place)): T {
   const outer = openSections.get(root)
   const mark = outer ? null : enter(root, place, write, options.waitMs ?? defaultWaitMs)
   try {
@@ -370,6 +379,23 @@ export function readState<T>(place: StatePlace, work: (state: StateSection) => T
 
 export function writeState<T>(place: StatePlace, work: (state: StateSection) => T, options: SectionOptions = {}): T {
   return section(place, true, work, options)
+}
+
+// 상태 파일의 손잡이(lib/fs.ts 의 StateFile). 쓸 때마다 구간을 새로 열어 지금 경로를 받는다.
+// orch 루트는 만들 때 한 번만 구한다. 프로세스가 끝날 때 잠금을 놓는 코드는 git 을 부를 수 없다
+export function stateFile(place: StatePlace, name: StateName, ...rest: string[]): StateFile {
+  const root = rootOf(place)
+  return {
+    read: (work) => section(place, false, (state) => work(state.at(name, ...rest)), {}, root),
+    write: (work) => section(place, true, (state) => work(state.at(name, ...rest)), {}, root),
+    toString() {
+      try {
+        return handOverStatePath({ root }, name, ...rest)
+      } catch {
+        return [name, ...rest].join("/")
+      }
+    },
+  }
 }
 
 // 다른 프로세스에 넘기거나 사람에게 보일 지금 경로. 구간이 끝나면 옮겨질 수 있어 이 경로를 기억해 두고 읽거나 쓰지 않는다.

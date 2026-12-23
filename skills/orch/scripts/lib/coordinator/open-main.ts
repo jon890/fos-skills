@@ -1,7 +1,6 @@
 // 받는 메인이 없을 때 요청과 지식 묶음이 함께 쓰는 열기 절차다.
 // code 1 은 조회·열기·대기 실패, 2 는 에이전트 누락이다. code 가 없으면 호출자의 메인 없음 코드를 쓴다.
 import { readFileSync, rmSync } from "node:fs"
-import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { orchWord } from "../commands.ts"
 import { nextAction, withNext } from "../help/next.ts"
@@ -9,7 +8,7 @@ import { OPEN_MAIN_NEXT } from "../help/request.ts"
 import { allLaunches } from "../launch/launched.ts"
 import { agentPaneTerminal, orcaJson, repoRegistered } from "../orca.ts"
 import { withOwnerLock } from "../owner-lock.ts"
-import { ensure, pathOf } from "../paths.ts"
+import { stateFile, type StateFile } from "../state-layout.ts"
 import { RunDeadline, runDeadlineLeft, withRunDeadline } from "../proc.ts"
 import { shQuote } from "../py.ts"
 import { registeredRuns } from "./loop.ts"
@@ -76,15 +75,14 @@ function isoTime(value: unknown): value is string {
   return typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value
 }
 
-function recordFile(repo: string): string {
-  return join(pathOf("state", repo), "main-open.json")
+const recordFile = (repo: string): StateFile => stateFile(repo, "main-open.json")
+const openLock = (repo: string): StateFile => stateFile(repo, "main-open.lock")
+
+function readRecord(file: StateFile): OpenRecord | null {
+  return file.read(parseRecord)
 }
 
-function openLock(repo: string): string {
-  return join(pathOf("state", repo), "main-open.lock")
-}
-
-function readRecord(file: string): OpenRecord | null {
+function parseRecord(file: string): OpenRecord | null {
   let v: OpenRecord
   try {
     v = JSON.parse(readFileSync(file, "utf8")) as OpenRecord
@@ -107,8 +105,8 @@ function readRecord(file: string): OpenRecord | null {
 
 class BadRecord extends Error {}
 
-function writeRecord(file: string, record: OpenRecord): void {
-  writeFileAtomic(file, JSON.stringify(record) + "\n")
+function writeRecord(file: StateFile, record: OpenRecord): void {
+  file.write((path) => writeFileAtomic(path, JSON.stringify(record) + "\n"))
 }
 
 // 기록된 터미널만 정리한다. 시작한 루프나 이미 찾은 메인의 성공에는 정리 오류를 전파하지 않는다.
@@ -119,7 +117,7 @@ export function clearOpenedMain(repo: string, terminal: string, warn: (line: str
     if (!record || (record.terminal !== null && record.terminal !== terminal)) return
     withOwnerLock(openLock(repo), () => {
       const current = readRecord(file)
-      if (current?.terminal === terminal || (mainFound && current?.terminal === null && current.opened_at === record.opened_at)) rmSync(file)
+      if (current?.terminal === terminal || (mainFound && current?.terminal === null && current.opened_at === record.opened_at)) file.read((path) => rmSync(path))
     })
   } catch (error) {
     warn(`MAIN-OPEN-CLEANUP ${(error as Error).message}`)
@@ -163,7 +161,7 @@ function observe(record: OpenRecord | null, options: OpenMainOptions, now: numbe
   return { record: { ...record, terminal: record.terminal } }
 }
 
-function startApproved(input: Input, file: string, record: OpenRecord | null, agent: Agent | null, timing: OpenMainClock): Choice {
+function startApproved(input: Input, file: StateFile, record: OpenRecord | null, agent: Agent | null, timing: OpenMainClock): Choice {
   const options = input.options
   if (record?.terminal === null && record.opened_at !== options["after-unknown"]) return question(input, agent, record.opened_at)
   const chosen = agentOf(options.agent) ?? agent
@@ -175,7 +173,7 @@ function startApproved(input: Input, file: string, record: OpenRecord | null, ag
   writeRecord(file, pending)
   const launched = orcaJson<{ outcome?: { kind?: unknown; handle?: unknown } }>(args, { timeoutMs: 60_000 })
   if (!launched.ok && launched.rejected) {
-    rmSync(file)
+    file.read((path) => rmSync(path))
     return fail(launched.error)
   }
   const outcome = launched.ok ? launched.data?.outcome : undefined
@@ -280,10 +278,7 @@ function openOrWait(input: Input, timing: OpenMainClock): FoundMain | Stop {
       if (registered === null) return fail(`${repo} 의 Orca 등록 여부를 읽지 못했다`)
       if (!registered) return { noMain: true, lines: [`MAIN-OPEN-UNREGISTERED ${repo}`, "받는 저장소를 Orca 에 등록한 뒤 다시 보낸다."] }
       if (!options["open-main"]) return question(input, agent, current?.terminal === null ? current.opened_at : undefined)
-      if (!locked) {
-        ensure("state", repo)
-        return withOwnerLock(openLock(repo), () => choose(true), LOCK_WAIT)
-      }
+      if (!locked) return withOwnerLock(openLock(repo), () => choose(true), LOCK_WAIT)
       return startApproved(input, file, current, agent, timing)
     }
     // 승인 없이 처음 묻는 경우 잠금 파일조차 만들지 않는다. terminal=null 이면 열기를 끝낼 때까지 기다린다.

@@ -47,3 +47,21 @@ export function atomicWrite(target: string, text: string, rename: typeof renameS
   // umask 가 지운 비트까지 되돌리려고 이름을 바꾸기 전에 chmod 한다
   writeFileAtomic(target, text, { mode, rename, beforeRename: (temporary) => chmodSync(temporary, mode) })
 }
+
+// 경로가 바뀔 수 있는 파일 하나의 손잡이. 경로 대신 넘기거나 쥐고 있어도 되고, 쓸 때마다 콜백으로 지금 경로를 받는다.
+// 오래 쥐는 잠금과 파일을 인자로 받는 함수가 쓴다. 상태 파일의 손잡이는 lib/state-layout.ts 의 stateFile 이 만든다
+export type StateFile = {
+  read<T>(work: (path: string) => T): T
+  write<T>(work: (path: string) => T): T
+  // 사람에게 보일 지금 경로. 읽지 못하면 이름만 낸다
+  toString(): string
+}
+
+// 경로가 바뀌지 않는 파일(머신 폴더의 잠금, 사용자가 옵션으로 준 파일)의 손잡이
+export function plainFile(path: string): StateFile {
+  return { read: (work) => work(path), write: (work) => work(path), toString: () => path }
+}
+
+export function asStateFile(file: string | StateFile): StateFile {
+  return typeof file === "string" ? plainFile(file) : file
+}
