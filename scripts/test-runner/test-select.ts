@@ -30,7 +30,7 @@
 //   플러그인 테스트(claude plugin test .)는 `.claude-plugin/` 아래나 SKILL.md, *.test.ts 가 바뀌었을 때 돈다(스펙 DECISION21).
 //   hooks.json 의 modules 가 가리키는 hooks 모듈이 거슬러 불러오는 파일이 바뀌어도 돈다. 그 파일이 hooks 모듈에서 못 읽는 node: 모듈을
 //   새로 불러오면 플러그인 테스트에서만 드러나기 때문이다(PR #1164).
-//   전체, 플러그인 테스트, 고른 파일 SELECT_HEAVY_MIN 개 이상이면 무거운 검사 대기열을 거친다(needsHeavy).
+//   전체, 플러그인 테스트, 고른 파일이 구조 검사를 빼고 SELECT_HEAVY_MIN 개 이상이면 무거운 검사 대기열을 거친다(needsHeavy).
 
 import { spawnSync } from "../lib/spawn.ts"
 import { existsSync, readFileSync } from "node:fs"
@@ -50,11 +50,19 @@ export const RUNTIME_FILES = [
 ]
 const RUNTIME_PATTERN = /^tsconfig[^/]*\.json$/
 
+// orch 스크립트의 규칙을 보는 구조 검사 폴더. 소스를 글자로만 읽어 폴더 전체가 2초 안에 끝나므로(2026-12-23 실측 1.5초) 대기열 기준에서 세지 않는다.
+const STRUCTURE_DIR = "skills/orch/tests/structure/"
+
 // 파일 이름을 직접 참조하지 않는 검사를 바뀐 경로로 고른다.
 const STRUCTURAL_CHECKS = [
   { path: { test: (file: string) => TEST_FILE.test(file) || TEST_HELPER_FILE.test(file) }, tests: ["scripts/test-runner/check-no-process-tests.spec.ts"] },
   { path: /^skills\/[^/]+\/scripts\/.+\.ts$/, tests: ["scripts/repo-checks/runtime-policy.spec.ts"] },
   { path: /^skills\/orch\/scripts\/core\/.+\.ts$/, tests: ["skills/orch/tests/structure/core-boundary.spec.ts"] },
+  // scripts/ 폴더 전체를 훑는 검사. 어느 파일이 바뀌어도 깨질 수 있다.
+  {
+    path: /^skills\/orch\/scripts\/.+\.ts$/,
+    tests: ["board-approval-docs", "board-approval-static", "board-store-boundary", "check-peek", "core-dedup", "docs-contract", "github-port-static"].map((name) => `${STRUCTURE_DIR}${name}.spec.ts`),
+  },
   { path: /^skills\/machine-cleanup\/.+\.md$/, tests: ["skills/machine-cleanup/tests/rm-guard.spec.ts"] },
   { path: /^(?:README\.md|(?:skills|export-only-skills|docs|extensions)\/.+\.md)$/, tests: ["scripts/docs/doc-script-refs.spec.ts"] },
   { path: /^skills\/report\/.+\.md$/, tests: ["skills/report/tests/skill-doc.spec.ts"] },
@@ -485,7 +493,7 @@ export function reach(graph: Graph, starts: string[], tests: Set<string>): strin
 
 // 대기열을 거쳐야 하나. 전체, 플러그인 테스트, 많이 고른 경우다.
 export function needsHeavy(selection: Selection) {
-  return selection.full || selection.plugin || selection.tests.length >= SELECT_HEAVY_MIN
+  return selection.full || selection.plugin || selection.tests.filter((file) => !file.startsWith(STRUCTURE_DIR)).length >= SELECT_HEAVY_MIN
 }
 
 // 출력 첫 줄.
