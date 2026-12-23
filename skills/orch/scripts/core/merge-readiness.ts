@@ -19,12 +19,14 @@ import type { RequiredRule } from "./config-keys.ts"
 import { integrationCandidates, integrationNeeds, integrationProblems } from "./integration-evidence.ts"
 import type { IntegrationRule } from "./integration-evidence.ts"
 import { reviewCheckPassed } from "./review-checks.ts"
+import { verificationHold, verifiedCommit } from "./verification.ts"
+import type { VerificationEvent } from "./verification.ts"
 import { prIssueProblems } from "./issue-text.ts"
 import { botReviewAssigned, timelineCommit } from "./review-timeline.ts"
 import type { TimelineItem } from "./review-timeline.ts"
 
 // 조건의 종류. 호출부는 이 값으로 only, skip 을 고르고 머지 큐는 이유의 종류로 보류 방식을 고른다
-export type ConditionKind = "draft" | "ci" | "attempted" | "threads" | "conflict" | "review" | "evidence" | "migration" | "private" | "plan" | "issue" | "public"
+export type ConditionKind = "draft" | "ci" | "attempted" | "threads" | "conflict" | "review" | "evidence" | "migration" | "private" | "plan" | "issue" | "public" | "verification"
 // 이유의 종류. 조건의 종류에 mergeable(충돌 판정 불가), lookup(조회 실패), head(판단 중 HEAD 변경)를 더한다
 export type ReasonKind = ConditionKind | "mergeable" | "lookup" | "head"
 // ready 는 「준비됨을 알려도 되나」, merge 는 「지금 머지해도 되나」 단계다. merge 단계에서 막는 조건은 ready 단계 조건을 모두 포함한다
@@ -78,6 +80,10 @@ export type Facts = {
   issueLink: { issue: string; linkedAt: string | null; prCreatedAt: string }
   // 공개 지식 경로를 바꾼 PR 을 최신 base 와 합친 결과의 공개 검사(lib/records/knowledge-public-merge.ts). 통과면 null, 아니면 위반이나 검사 불가 사유다
   publicMerge: string | null
+  // 이 브랜치의 독립 검증 사건(lib/verification/store.ts). 기록이 없으면 null
+  verification: VerificationEvent[] | null
+  // 통과한 검증이 지금 HEAD 와 base 에서도 유효하면 null, 아니면 다시 검증해야 하는 이유(lib/verification/commit.ts)
+  verificationCommit: string | null
 }
 export type FactName = keyof Facts
 export type FactValues = { [K in FactName]?: Fact<Facts[K]> }
@@ -363,11 +369,35 @@ export const CONDITIONS: readonly Condition[] = [
     },
   },
   {
+    // 독립 검증 기록이 있으면 통과가 지금 HEAD 와 base 에서 유효할 때만 머지한다. 기록이 없으면 막지 않고 git 도 부르지 않는다.
+    // 이미 건 HEAD(attempted)보다 먼저 본다. 그 이유에 가려지면 검증을 기다리는 PR 인지 알 수 없다.
+    // 조회 실패도 lookup 이 아니라 이 종류의 이유로 내어, 큐가 검증 때문에 뺀 PR 로 기록하고 루프가 대기로 보게 한다
+    id: "verification",
+    kind: "verification",
+    stage: "merge",
+    scope: "light",
+    evaluate: 3,
+    output: 17,
+    needs: (ctx) => chain(ctx, ["verification"], () => (verifiedCommit(value(ctx, "verification") ?? null, ctx.pr.number) === null ? [] : ["verificationCommit"])),
+    tolerates: ["verification", "verificationCommit"],
+    judge(ctx) {
+      const hold = (code: string, text: string): Verdict => ({ reasons: [reason(this, code, text, "verification", text)] })
+      const record = ctx.facts.verification as Fact<Facts["verification"]>
+      if (!record.ok) return hold("verification-lookup", record.error)
+      const found = verificationHold(record.value, ctx.pr.number)
+      if (found) return hold(found.code, found.text)
+      const commit = ctx.facts.verificationCommit
+      if (commit === undefined) return {}
+      if (!commit.ok) return hold("verification-lookup", commit.error)
+      return commit.value === null ? {} : hold("verification-stale", `다시 독립 검증해야 한다. ${commit.value}`)
+    },
+  },
+  {
     id: "attempted",
     kind: "attempted",
     stage: "merge",
     scope: "light",
-    evaluate: 3,
+    evaluate: 5,
     output: 12,
     active: (ctx) => ctx.ask.auto !== undefined,
     needs: () => [],

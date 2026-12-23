@@ -7,6 +7,8 @@ import { baseHead, fetchPrHead } from "../../lib/pr/conflicts.ts"
 import { callerGitSshEnv, conflicts } from "../../lib/git.ts"
 import { checkReadiness } from "../../lib/pr/merge-readiness.ts"
 import type { ConditionKind, PrTarget, ReadinessAsk, ReadOptions } from "../../lib/pr/merge-readiness.ts"
+import { recordVerificationHold } from "../../lib/verification/holds.ts"
+import type { VerificationEvent } from "../../core/verification.ts"
 import { requiredChecks } from "./checks.ts"
 import type { Pr, StepContext } from "./model.ts"
 import { Conflict, HeadChanged, Stop, WorkerFix } from "./model.ts"
@@ -142,31 +144,61 @@ export function gateConflict(state: StepState): GateReason {
   return { kind: "conflict", stage: "ready", text: `${reason}. ${detail}` }
 }
 
-// 큐 차례 시작과 실제 머지 직전에 Draft 인지 확인한다
-export async function refuseMergeHold(stepContext: StepContext, state: StepState, { refreshDraft = false } = {}): Promise<void> {
-  if (refreshDraft) {
-    const draft = await field(stepContext, state, state.p.n, "isDraft", ".isDraft")
-    if (draft !== "true" && draft !== "false") stop(`${state.p.n} isDraft 조회 실패`)
-    state.p.draft = draft === "true"
+// Draft 여부와 기준 브랜치를 한 번에 다시 읽는다. 기준 브랜치가 검사하던 것과 다르면 true 다.
+// 머지 호출은 HEAD 만 대조한다. 검사하는 동안 바뀐 기준 브랜치는 여기서 찾아 다시 판정한다
+export async function baseChanged(stepContext: StepContext, state: StepState): Promise<boolean> {
+  const { n } = state.p
+  let fresh: { isDraft?: unknown; baseRefName?: unknown } | null = null
+  try {
+    fresh = JSON.parse(await field(stepContext, state, n, "isDraft,baseRefName", "."))
+  } catch {
+    /* 조회 실패는 아래에서 처리한다 */
   }
-  const readiness = await askReadiness(stepContext, state, { only: ["draft"] })
+  if (typeof fresh?.isDraft !== "boolean" || typeof fresh.baseRefName !== "string" || !fresh.baseRefName) stop(`${n} isDraft, baseRefName 조회 실패`)
+  state.p.draft = fresh.isDraft
+  return fresh.baseRefName !== state.p.base
+}
+
+// 큐 차례 시작과 실제 머지 직전에 Draft 와 독립 검증을 확인한다. 판정에 쓴 검증 사건을 돌려준다(기록이 없으면 null)
+export async function refuseMergeHold(stepContext: StepContext, state: StepState): Promise<VerificationEvent[] | null> {
+  const readiness = await askReadiness(stepContext, state, { only: ["draft", "verification"] })
   if (readiness.reasons.length > 0) holdWith(state, readiness.reasons)
+  const record = readiness.snapshot.facts.verification
+  return record?.ok ? record.value : null
+}
+
+// 큐가 독립 검증 때문에 뺀 PR 을 적는다. 검증이 풀린 뒤 자동 머지가 같은 HEAD 를 다시 건다. 적지 못해도 보류는 그대로 한다
+export function noteVerificationHold(state: StepState, n: string, head: string, reason: string): void {
+  try {
+    recordVerificationHold(state.repoDir, Number(n), head, reason)
+  } catch (error) {
+    out(`경고: ${n} 독립 검증 보류를 기록하지 못했다. 검증이 풀리면 직접 다시 건다: ${(error as Error).message}`)
+  }
 }
 
 // 모은 이유로 그 PR 을 멈춘다. 이유가 여럿이어도 STOP 줄 하나와 worker 에게 보내는 보류 이유 하나에 모두 담는다.
 // 충돌이 있으면 큐에서 빼는 충돌 처리로, worker 가 고칠 것(스레드, 통합 테스트 기록)이 있으면 worker 에게 알리는 보류로, 그 밖에는 알리지 않는 보류로 간다.
 // 체크 실패는 상주 루프의 CI 감시가 worker 에게 알리므로 체크만 걸렸을 때는 알리지 않는다
+// 독립 검증은 구현 worker 가 고칠 것이 아니다. Draft 처럼 GATE-HOLD 로 내고, 다른 이유와 함께 걸려도 worker 에게 보내는 이유에는 넣지 않는다
 // 리뷰 판정 대기와 보류는 일반 보류다. 리뷰 봇 재실행과 worker 수정 중 어느 쪽이 필요한지 알 수 없어 자동 알림을 보내지 않는다
 export function holdWith(state: StepState, reasons: GateReason[]): never {
   const n = state.p.n
-  for (const r of reasons) if (r.kind === "draft") out(`GATE-HOLD ${r.text}`)
+  for (const r of reasons) if (r.kind === "draft" || r.kind === "verification") out(`GATE-HOLD ${r.text}`)
   const joined = reasons.map((r) => r.text).join("; ")
+  const verification = reasons.filter((r) => r.kind === "verification")
+  if (verification.length > 0) {
+    state.verificationHeld.add(n)
+    noteVerificationHold(state, n, state.p.ph, verification.map((r) => r.text).join("; "))
+  }
   if (reasons.some((r) => r.kind === "conflict")) throw new Conflict(`${n} ${joined}`)
   if (reasons.some((r) => r.kind === "threads" || r.kind === "evidence" || r.kind === "migration" || r.kind === "private" || r.kind === "plan")) {
     // 스레드는 worker 가 고치는 동안 다른 PR 을 먼저 처리하고 정리 전에 한 번 다시 본다
     throw new WorkerFix(
       `${n} ${joined}`,
-      joined,
+      reasons
+        .filter((r) => r.kind !== "verification")
+        .map((r) => r.text)
+        .join("; "),
       reasons.some((r) => r.kind === "threads"),
     )
   }

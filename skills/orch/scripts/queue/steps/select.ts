@@ -9,7 +9,8 @@ import { processPr } from "./merge.ts"
 import type { Attempt, Mode, SelectionResult, StepContext, StepResult } from "./model.ts"
 import { Conflict, Deferred, HeadChanged, NotReady, Stop, WorkerFix } from "./model.ts"
 import type { StepState } from "./model.ts"
-import { turn } from "./pr.ts"
+import { noteVerificationHold } from "./gate.ts"
+import { field, turn } from "./pr.ts"
 import { log, out, stopOnHold } from "./runtime.ts"
 import { dropCopy } from "./setup.ts"
 
@@ -18,6 +19,20 @@ export function droppedBefore(stepContext: StepContext, state: StepState, n: str
   const chain = state.o.chains.find((c) => c.includes(n))
   if (!chain) return null
   return chain.slice(0, chain.indexOf(n)).find((m) => state.held.includes(m)) ?? null
+}
+
+// 앞 PR 이 독립 검증 때문에 빠져 건너뛴 묶음의 PR 도 보류로 적는다. 적지 않으면 앞 PR 이 머지된 뒤에도 자동 머지가 이 HEAD 를 다시 걸지 않는다
+async function noteSkipped(stepContext: StepContext, state: StepState, n: string, before: string): Promise<void> {
+  if (!state.verificationHeld.has(before)) return
+  const head = await field(stepContext, state, n, "headRefOid", ".headRefOid")
+  if (head) noteVerificationHold(state, n, head, `묶음의 앞 PR ${before} 가 독립 검증으로 보류됐다`)
+  else out(`경고: ${n} HEAD 를 읽지 못해 독립 검증 보류를 기록하지 못했다. 앞 PR ${before} 가 머지되면 직접 다시 건다`)
+}
+
+// 다시 판정한 PR 이 독립 검증으로 빠졌으면, 앞서 건너뛴 묶음의 뒤 PR 도 적는다
+async function noteFollowers(stepContext: StepContext, state: StepState, n: string): Promise<void> {
+  const chain = state.o.chains.find((c) => c.includes(n)) ?? []
+  for (const m of chain.slice(chain.indexOf(n) + 1)) if (state.held.includes(m)) await noteSkipped(stepContext, state, m, n)
 }
 
 // PR 하나를 처리하고 결과를 낸다. 보류와 충돌의 줄(STOP, CONFLICT)은 여기서 찍는다
@@ -184,6 +199,7 @@ export async function selectQueue(stepContext: StepContext, state: StepState): P
       out(`SKIP ${n} 묶음의 앞 PR ${before} 가 머지되지 않았다`)
       state.held.push(n)
       state.heldReasons.push({ pr: Number(n), reason: `묶음의 앞 PR ${before} 가 머지되지 않았다` })
+      await noteSkipped(stepContext, state, n, before)
       dropClaim(state, n)
       continue
     }
@@ -234,6 +250,7 @@ export async function selectQueue(stepContext: StepContext, state: StepState): P
       state.heldReasons = state.heldReasons.filter((held) => held.pr !== Number(n))
     } else if (result.kind === "held") {
       state.heldReasons = state.heldReasons.map((held) => (held.pr === Number(n) ? { pr: held.pr, reason: result.reason } : held))
+      await noteFollowers(stepContext, state, n)
       dropClaim(state, n)
     }
     state.retryItems.delete(item)
