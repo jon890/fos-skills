@@ -75,6 +75,20 @@ function viaSshConfig(host: string): string {
   return host
 }
 
+// 원격 주소가 github 의 그 저장소를 가리키는가. SSH config 별칭은 실제 호스트로 되돌려 본다. 읽지 못하는 주소면 false 다
+export function pointsTo(url: string, wantHost: string, slug: string): boolean {
+  const trimmed = pyStrip(url).replace(/\/+$/, "")
+  const host = fromUrl(trimmed).replace(/^.*@/, "").replace(/:\d+$/, "")
+  const repo = trimmed
+    .replace(/\.git$/, "")
+    .split(/[:/]/)
+    .slice(-2)
+    .join("/")
+  if (!host || repo.toLowerCase() !== slug.toLowerCase()) return false
+  const same = (name: string) => name.toLowerCase() === wantHost.toLowerCase()
+  return same(host) || (!/^https?:/.test(trimmed) && same(viaSshConfig(host)))
+}
+
 // `gh` 에 로그인된 호스트. 출력 순서를 그대로 쓴다.
 // `gh auth status` 는 호스트 하나라도 토큰 확인에 실패하면 종료 코드 1 이다.
 // github.com 은 로그인돼 있어도 다른 호스트의 timeout 때문에 1 이 나오므로

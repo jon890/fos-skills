@@ -94,12 +94,29 @@ function ruled(rules: Rule[]) {
 
 // 이 명령들이 git 에 묻는 것만 아는 가짜 저장소. origin 이 null 이면 리모트가 없다. status 는 `git status --short` 의 줄이다
 function fakeGit(origin: string | null) {
-  const state = { origin, branch: "main", status: [] as string[] }
+  const state = {
+    origin,
+    branch: "main",
+    status: [] as string[],
+    // 이름이 있는 다른 원격의 푸시 주소와 git config 값
+    remotes: {} as Record<string, string>,
+    config: {} as Record<string, string>,
+    // HEAD 가 포함하는 커밋과, 그 커밋 뒤에 쌓인 `git log --oneline` 줄
+    contains: [] as string[],
+    ahead: [] as string[],
+  }
   const answer = (args: string[]): Answer => {
     const key = args.join(" ")
     if (key === "remote get-url origin") return state.origin === null ? { code: 2, stderr: "error: No such remote 'origin'\n" } : { stdout: `${state.origin}\n` }
     if (key === "status --porcelain" || key === "status --short") return { stdout: state.status.map((line) => `${line}\n`).join("") }
     if (key === "branch --show-current") return { stdout: `${state.branch}\n` }
+    if (args[0] === "config" && args[1] === "--get") return args[2] in state.config ? { stdout: `${state.config[args[2]]}\n` } : { code: 1 }
+    if (key.startsWith("remote get-url --push --all ")) {
+      const url = args[4] === "origin" ? state.origin : state.remotes[args[4]]
+      return url ? { stdout: `${url}\n` } : { code: 2, stderr: "error: No such remote\n" }
+    }
+    if (key.startsWith("merge-base --is-ancestor ") && args[3] === "HEAD") return { code: state.contains.includes(args[2]) ? 0 : 1 }
+    if (key.startsWith("log --oneline --first-parent ") && args[3].endsWith("..HEAD")) return { stdout: state.ahead.map((line) => `${line}\n`).join("") }
     throw new Error(`가짜 git 이 모르는 명령: git ${key}`)
   }
   return { state, answer }
