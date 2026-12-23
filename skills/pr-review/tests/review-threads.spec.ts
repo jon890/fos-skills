@@ -1,4 +1,4 @@
-// review-fix 의 review_threads 명령 경계 테스트. main 을 부르고, 가짜 gh 가 GraphQL 인자에 맞춰 JSON 을 내고, 받은 인자와 stdout 바이트, 종료 코드를 본다.
+// pr-review 의 review_threads 명령 경계 테스트. main 을 부르고, 가짜 gh 가 GraphQL 인자에 맞춰 JSON 을 내고, 받은 인자와 stdout 바이트, 종료 코드를 본다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import assert from "node:assert/strict"
@@ -38,10 +38,22 @@ describe("list", () => {
     const s = setup(t)
     s.gh.setRules([listRule([false, true])])
     const done = rt(s, ["list", "o", "r", "1"])
-    assert.deepEqual([done.code, done.stdout], [0, '{"author":"bot","head":"x","id":"T0","line":0,"outdated":false,"path":"a.py","resolved":false}\n'])
+    assert.deepEqual([done.code, done.stdout], [0, '{"author":"bot","bot":false,"head":"x","id":"T0","line":0,"outdated":false,"path":"a.py","resolved":false}\n'])
     const [call] = s.gh.calls()
     assert.deepEqual(call.argv.slice(0, 2), ["api", "graphql"])
     assert.deepEqual([variable(call.argv, "owner"), variable(call.argv, "repo"), variable(call.argv, "num"), call.ghHost], ["o", "r", "1", "github.com"])
+  })
+
+  test("봇이 남긴 스레드만 bot 이 true 이고 계정 종류를 모르면 사람으로 다룬다", (t) => {
+    const s = setup(t)
+    const authors = [{ login: "b", __typename: "Bot" }, { login: "u", __typename: "User" }, { login: "x" }, null]
+    s.gh.setRules([listRule([false, false, false, false], undefined, (node, i) => Object.assign(node, { comments: { nodes: [{ author: authors[i], body: "x" }] } }))])
+    const lines = rt(s, ["list", "o", "r", "1"]).stdout.split("\n").filter(Boolean)
+    assert.deepEqual(
+      lines.map((l) => JSON.parse(l).bot),
+      [true, false, false, false],
+    )
+    assert.match(variable(s.gh.calls()[0].argv, "query")!, /author\{login __typename\}/)
   })
 
   test("list-all 은 resolve 된 것도 낸다", (t) => {
@@ -250,7 +262,16 @@ describe("carried", () => {
       },
     ])
     const done = rt(s, ["carried", "o", "r", "7"])
-    assert.deepEqual([done.code, done.stdout], [0, '{"author":"bot","head":"지적","id":"T1","line":3,"path":"a.py","pr":7,"reply_url":"u1","resolved":true}\n'])
+    assert.deepEqual([done.code, done.stdout], [0, '{"author":"bot","bot":false,"head":"지적","id":"T1","line":3,"path":"a.py","pr":7,"reply_url":"u1","resolved":true}\n'])
+  })
+
+  test("넘어온 스레드도 첫 댓글을 봇이 남겼는지 낸다", (t) => {
+    const s = setup(t)
+    const data = JSON.parse(carriedResponse([["T1", false, ["다음 PR"]]]))
+    data.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes[0].author.__typename = "Bot"
+    s.gh.setRules([{ match: ["graphql"], stdout: JSON.stringify(data) }])
+    assert.equal(JSON.parse(rt(s, ["carried", "o", "r", "7"]).stdout).bot, true)
+    assert.match(variable(s.gh.calls()[0].argv, "query")!, /author\{login __typename\}/)
   })
 
   test("첫 댓글의 문구는 회신이 아니다", (t) => {

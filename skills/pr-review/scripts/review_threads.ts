@@ -83,7 +83,7 @@ const LIST_QUERY = `
           reviewThreads(first:${PAGE_SIZE}) {
             totalCount
             nodes { id isResolved isOutdated path line originalLine
-                    comments(first:1){ nodes{ author{login} body } } }
+                    comments(first:1){ nodes{ author{login __typename} body } } }
           }
         }
       }
@@ -96,7 +96,7 @@ const CARRIED_QUERY = `
           reviewThreads(first:${PAGE_SIZE}) {
             totalCount
             nodes { id isResolved path line
-                    comments(first:50){ nodes{ author{login} body url } } }
+                    comments(first:50){ nodes{ author{login __typename} body url } } }
           }
         }
       }
@@ -284,6 +284,11 @@ function threadLine(node: Json): unknown {
   return node.line ?? node.originalLine ?? null
 }
 
+// 계정 종류를 모르면 사람으로 다룬다
+function isBot(comment: Json): boolean {
+  return comment.author?.__typename === "Bot"
+}
+
 function failure(err: string, out: string): void {
   write(2, `${pyStrip(err) || pyStrip(out)}\n`)
 }
@@ -319,6 +324,7 @@ function cmdList(host: string, owner: string, repo: string, num: string, onlyUnr
       path: node.path,
       line: threadLine(node),
       author: first.author?.login ?? null,
+      bot: isBot(first),
       head: pyHead(first.body || "", HEAD_LEN),
     })
   }
@@ -379,6 +385,7 @@ function cmdCarried(host: string, owner: string, repo: string, num: string, mark
       path: node.path,
       line: node.line,
       author: first.author?.login ?? null,
+      bot: isBot(first),
       head: pyHead(first.body || "", HEAD_LEN),
       reply_url: hits.at(-1).url ?? null,
     })
