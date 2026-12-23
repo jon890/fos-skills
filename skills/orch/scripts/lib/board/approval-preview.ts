@@ -27,26 +27,36 @@ const PAGE_RULES = String.raw`<script>
     var shown = function (text) {
       return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
     }
-    var allowed = function (href) {
-      var bare = String(href).replace(/[\u0000-\u0020]/g, "")
-      return !/[:&]/.test(bare.split(/[\/?#]/)[0]) || /^(https?|mailto):/i.test(bare)
+    // &amp; 와 숫자 문자 참조만 푼다. 푼 값을 검사하고 다시 이스케이프하므로 남은 참조는 글자 그대로다
+    var decoded = function (text) {
+      return String(text).replace(/&(?:amp|#(\d+)|#[xX]([0-9a-fA-F]+));/g, function (ref, dec, hex) {
+        var code = dec ? Number(dec) : hex ? parseInt(hex, 16) : 38
+        return code <= 0x10ffff ? String.fromCodePoint(code) : ref
+      })
+    }
+    // 스킴 자리에 ':' 나 이름 문자 참조(&colon; 등)가 있으면 http, https, mailto 만 연다
+    var allowed = function (url) {
+      var bare = url.replace(/[\u0000-\u0020]/g, "")
+      return /^(https?|mailto):/i.test(bare) || !/:|&[a-z][a-z0-9]*;/i.test(bare.split(/[\/?#]/)[0])
     }
     var titled = function (token) {
-      return token.title ? ' title="' + shown(token.title) + '"' : ""
+      return token.title ? ' title="' + shown(decoded(token.title)) + '"' : ""
     }
     marked.use({
       tokenizer: { def: function () {} },
       renderer: {
         html: function (token) {
-          return token.block ? "<pre>" + shown(token.text) + "</pre>" : shown(token.text)
+          return token.block ? '<pre style="white-space:pre-wrap;overflow-wrap:anywhere">' + shown(token.text) + "</pre>" : shown(token.text)
         },
         link: function (token) {
-          if (!allowed(token.href)) return shown(token.raw)
-          return '<a href="' + shown(token.href) + '"' + titled(token) + ">" + this.parser.parseInline(token.tokens) + "</a>"
+          var url = decoded(token.href)
+          if (!allowed(url)) return shown(token.raw)
+          return '<a href="' + shown(url) + '"' + titled(token) + ">" + this.parser.parseInline(token.tokens) + "</a>"
         },
         image: function (token) {
-          if (!allowed(token.href)) return shown(token.raw)
-          return '<img src="' + shown(token.href) + '" alt="' + shown(token.text) + '"' + titled(token) + ">"
+          var url = decoded(token.href)
+          if (!allowed(url)) return shown(token.raw)
+          return '<img src="' + shown(url) + '" alt="' + shown(decoded(token.text)) + '"' + titled(token) + ">"
         },
       },
       walkTokens: function (token) {
@@ -86,7 +96,9 @@ function templateFile(): string {
 // 만들지 못하면 던진다. source 는 화면에 적는 원문 경로다
 export function renderApprovalPreview(markdown: string, title: string, source: string, template = templateFile()): string {
   if (Buffer.byteLength(markdown) > MAX_BYTES) throw new Error("본문이 1MB 를 넘는다")
+  // 브라우저는 줄바꿈을 LF 로 바꾼 스크립트를 해시한다. CRLF 틀이면 CSP 가 렌더 스크립트를 막으므로 먼저 맞춘다
   const frame = readFileSync(template, "utf8")
+    .replace(/\r\n?/g, "\n")
     .replace(" — GitHub 미리보기", " — 승인 미리보기")
     .replace(/<div class="gh-note">[\s\S]*?<\/div>\n/, "")
   const charset = '<meta charset="utf-8">'

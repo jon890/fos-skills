@@ -1,8 +1,9 @@
 // lib/board/approval-preview.ts 가 만든 HTML 을 marked 를 거친 결과로 본다. 화면과 같은 marked 파일(devDependencies)을 써서 네트워크를 쓰지 않는다
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import vm from "node:vm"
@@ -73,13 +74,62 @@ test("허용한 주소의 링크와 이미지는 그대로 연다", () => {
     assert.ok(html.includes(tag), `${tag}: ${html}`)
 })
 
+test("문자 참조로 쓴 javascript 주소는 태그를 만들지 않는다", () => {
+  const inputs = [
+    "javascript&#58;alert(1)",
+    "javascript&#x3A;alert(1)",
+    "javascript&colon;alert(1)",
+    "&#106;avascript:alert(1)",
+    "&#x6A;avascript&#58;alert(1)",
+    "javascript&#x09;:alert(1)",
+    "javascript&Tab;:alert(1)",
+  ]
+  for (const href of inputs) {
+    for (const input of [`[y](${href})`, `![y](${href})`]) {
+      const { html } = drawn(input)
+      assert.ok(!/<(a|img)\b/.test(html), `${input}: ${html}`)
+    }
+  }
+})
+
+test("주소, 제목의 & 는 한 번만 이스케이프해 링크가 원래 주소로 열린다", () => {
+  const { html } = drawn('[a](https://x.com/?a=1&amp;b=2 "A &amp; B") [Q&A](Q&A.md) <https://x.com/?c=1&d=2>')
+  for (const tag of ['<a href="https://x.com/?a=1&amp;b=2" title="A &amp; B">a</a>', '<a href="Q&amp;A.md">', '<a href="https://x.com/?c=1&amp;d=2">']) assert.ok(html.includes(tag), `${tag}: ${html}`)
+})
+
+// 브라우저는 script-src 에 해시가 없는 인라인 스크립트를 실행하지 않아 본문이 안 그려진다
+function assertScriptsAllowed(page: string) {
+  const sources = /script-src ([^;"]*)/.exec(page)![1]
+  assert.ok(!sources.includes("unsafe-inline"), sources)
+  const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, code]) => code)
+  assert.ok(scripts.length >= 2, "틀의 렌더 스크립트와 승인 화면의 스크립트가 있어야 한다")
+  for (const code of scripts) assert.ok(sources.includes(`'sha256-${createHash("sha256").update(code).digest("base64")}'`), code.slice(0, 80))
+}
+
+test("CSP 가 만든 HTML 의 모든 인라인 스크립트를 해시로 허용한다", () => {
+  assertScriptsAllowed(renderApprovalPreview("# 제목", "제목", "/abs/spec.md", TEMPLATE))
+})
+
+test("틀의 줄바꿈이 CRLF 여도 LF 로 맞춰 해시가 브라우저가 읽는 스크립트와 같다", () => {
+  const folder = mkdtempSync(join(tmpdir(), "approval-preview-"))
+  try {
+    const crlf = join(folder, "template.html")
+    writeFileSync(crlf, readFileSync(TEMPLATE, "utf8").replace(/\r?\n/g, "\r\n"))
+    const page = renderApprovalPreview("# 제목", "제목", "/abs/spec.md", crlf)
+    assert.ok(!page.includes("\r"))
+    assertScriptsAllowed(page)
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})
+
 test("참조 정의 줄은 사라지지 않고 원문 글자로 남는다", () => {
   const { html } = drawn("[REQ1]: 완료\n\n[//]: # (메모)\n\n[REQ1] 을 본다")
   for (const text of ["[REQ1]: 완료", "[//]: # (메모)", "[REQ1] 을 본다"]) assert.ok(html.includes(text), `${text}: ${html}`)
 })
 
 test("블록 raw HTML 은 해석하지 않고 줄바꿈을 지킨 글자로 보인다", () => {
-  assert.equal(drawn("<div>\n첫 줄\n둘째 줄\n</div>").html, "<pre>&lt;div&gt;\n첫 줄\n둘째 줄\n&lt;/div&gt;</pre>")
+  assert.equal(drawn("<div>\n첫 줄\n둘째 줄\n</div>").html, '<pre style="white-space:pre-wrap;overflow-wrap:anywhere">&lt;div&gt;\n첫 줄\n둘째 줄\n&lt;/div&gt;</pre>')
 })
 
 test("marked 를 내려받지 못하면 원문을 줄바꿈 그대로 보인다", () => {
