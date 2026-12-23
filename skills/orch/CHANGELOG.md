@@ -1,5 +1,12 @@
 # CHANGELOG: orch
 
+## 0.175.0 (2026-12-23)
+
+- 요청 명령(`orch request send` 등)의 `--help` 가 동작마다 용도, 옵션, 종료 코드를 한 화면으로 보여 줘요.
+- 요청 명령, `orch loop start`, `orch status`, `orch doctor` 의 출력 끝에 `다음:` 으로 할 일이 붙어요.
+- `references/requests.md` 를 없앴어요. 연동 응답의 칸은 `docs/data-schema.md` 의 "요청 응답" 에서 볼 수 있어요.
+- 호환성: 이 문서를 링크한 저장소 오버레이는 `orch request send --help` 로 바꿔 주세요.
+
 ## 0.174.2 (2026-12-23)
 
 - 지시서의 할 일과 기여 안내, 스킬 문서를 읽을 때, 네 개짜리 백틱이나 `~~~` 로 감싼 예시 안에 다른 코드 블록이 있어도 끝까지 예시로 봐요.
