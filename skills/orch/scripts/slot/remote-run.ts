@@ -26,7 +26,7 @@
 //        workspace 의 상대 링크(node_modules/<패키지> -> ../packages/<패키지>)가 캐시를 만든 다른 실행의 폴더를 가리켜 옛 코드를 검사하기 때문이다.
 //        대신 패키지 관리자의 내려받기 캐시를 `~/.cache/orch-remote/packages/<pnpm|npm>-<lock 파일 sha256>` 에 두고 실행마다 푼 폴더에 설치한다.
 //        그래서 lock 이 같고 workspace 의 다른 파일이 달라도 섞이지 않는다. 동시 설치와 중단된 설치는 두 도구의 캐시가 견딘다.
-//        사용 표시와 14일 정리는 5-2 의 Gradle 캐시와 같다. pnpm 은 원격에 있어야 하고 packageManager 와 버전이 같아야 한다.
+//        사용 표시와 14일 기준은 5-2 의 Gradle 캐시와 같고, remote.deps 를 쓰는 검사가 돌 때 지운다. pnpm 은 원격에 있어야 하고 packageManager 와 버전이 같아야 한다.
 //        pnpm 과 corepack 이 다른 버전을 스스로 내려받는 기능은 꺼서 원격에 프로그램을 설치하지 않는다
 //     아래 5-1~5-3 은 docs/features/orch/instance-distribution/spec.md REQ9, 설계 design.md "무거운 검사 원격 실행 넓히기(PR1)" 와 DECISION1~3 이다.
 //     5-1. 설정의 remote.jdk 가 있으면 `${JAVA_HOME:+$JAVA_HOME/bin/}java -version` 의 주 버전(1.8 은 8)이 같아야 한다
@@ -462,16 +462,27 @@ export function depsPlan(worktree: string, dirs: string[], has: (path: string) =
       const hash = createHash("sha256")
         .update(readFileSync(join(worktree, at(locks[0]))))
         .digest("hex")
-      const declared: unknown = JSON.parse(readFileSync(join(worktree, at("package.json")), "utf8"))?.packageManager
+      const pkg = JSON.parse(readFileSync(join(worktree, at("package.json")), "utf8"))
+      // packageManager 가 없으면 pnpm 11 부터 devEngines.packageManager 를 보고 다른 버전을 내려받는다
+      const engine = pkg?.devEngines?.packageManager
+      const declared: unknown = pkg?.packageManager ?? (engine === undefined ? undefined : `${engine?.name}@${engine?.version}`)
       if (declared === undefined) return { dir, manager, hash }
       // `pnpm@12.25.1+sha512.…` 의 해시는 버전이 아니다
       const [, name, version] = /^([a-z]+)@(\d+\.\d+\.\d+[^+]*)(?:\+.*)?$/.exec(String(declared)) ?? []
-      if (name !== manager) return { dir, error: `package.json 의 packageManager ${JSON.stringify(declared)} 가 ${locks[0]} 과 맞지 않는다` }
+      if (name !== manager) return { dir, error: `package.json 의 packageManager ${JSON.stringify(declared)} 가 ${locks[0]} 과 맞지 않거나 12.25.1 처럼 정확한 버전이 아니다` }
       return { dir, manager, hash, version }
     } catch (e) {
       return { dir, error: `package.json 이나 ${locks[0]} 을 읽지 못했다: ${(e as Error).message}` }
     }
   })
+}
+
+// 맥에서 이미 아는 설치할 수 없는 폴더의 이유. 있으면 runRemote 가 보내지 않고 끝낸다. 원격 셸 본문도 같은 이유로 70 이다
+export function depsFailure(deps: Deps[]): RunResult | null {
+  for (const one of deps) {
+    if ("error" in one) return { kind: "unavailable", reason: `원격 준비가 실패했다(종료 코드 ${SETUP_FAILED}). 설정의 remote.deps 폴더 ${one.dir}: ${one.error}` }
+  }
+  return null
 }
 
 // 별칭이 ssh 설정에서 가리키는 실제 호스트. 접속하지 않는다(`ssh -G`). 읽지 못하면 null
@@ -554,14 +565,18 @@ export function runRemote(
 ): Promise<RunResult> {
   let body: Buffer
   let files: string[]
+  let deps: Deps[]
   try {
     files = packList(worktree)
+    const sent = new Set(files)
+    deps = depsPlan(worktree, remote.deps, (path) => sent.has(path))
+    const failed = depsFailure(deps)
+    if (failed) return Promise.resolve(failed)
     body = pack(worktree, files)
   } catch (e) {
     return Promise.resolve({ kind: "unavailable", reason: (e as Error).message })
   }
   const nonce = randomBytes(12).toString("hex")
-  const sent = new Set(files)
   const script = remoteScript(argv, nonce, {
     node: remote.node,
     jdk: remote.jdk,
@@ -569,7 +584,7 @@ export function runRemote(
     lockHash: lockHash(worktree),
     gradleHash: gradleHash(worktree, files),
     dir,
-    deps: depsPlan(worktree, remote.deps, (path) => sent.has(path)),
+    deps,
   })
   return new Promise((resolve) => {
     const [cmd, ...args] = guard(["ssh", ...SSH_OPTIONS, remote.host, `sh -c ${shq(script)}`])

@@ -95,7 +95,7 @@ PR2 는 [이슈 추적](../issue-tracking/design.md)의 `lib/issues.ts`(이슈 �
 `remote.deps` 의 폴더는 `node_modules` 를 캐시해 링크하지 않고, 실행마다 푼 폴더에 설치한다.
 pnpm workspace 의 `node_modules/<패키지>` 는 `../packages/<패키지>` 를 가리키는 상대 링크다. 캐시한 폴더를 링크로 걸면 캐시를 만든 다른 실행의 코드를 검사한다.
 
-- 내려받기 캐시(pnpm store, npm cache)만 `~/.cache/orch-remote/packages/<pnpm|npm>-<lock 파일 sha256>` 에 두고, Gradle 캐시와 같은 사용 표시로 14일 뒤 지운다.
+- 내려받기 캐시(pnpm store, npm cache)만 `~/.cache/orch-remote/packages/<pnpm|npm>-<lock 파일 sha256>` 에 두고, Gradle 캐시와 같은 사용 표시로 14일 지난 것을 지운다. `remote.deps` 를 쓰는 검사가 돌 때만 지우므로, 그 호스트에서 이 설정을 더 쓰지 않으면 남은 폴더를 직접 지운다.
 - lock 이 같고 workspace 의 다른 파일이 달라도 설치는 그 실행의 파일로 하므로 섞이지 않는다. lock 과 맞지 않으면 설치가 실패한다.
 - 원격 pnpm 이 `packageManager` 와 다르면 70 이다. pnpm 이 맞는 버전을 스스로 내려받는 기능은 끈다.
 - `remote.browsers` 는 이 폴더들의 `playwright-core` 를 `@playwright/test` 의 링크까지 따라가 찾는다.

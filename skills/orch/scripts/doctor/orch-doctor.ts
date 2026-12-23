@@ -622,7 +622,7 @@ function remoteDepsLines(repo: string, dirs: string[]): string[] {
   return depsPlan(repo, dirs, (path) => existsSync(join(repo, path))).map((one) => {
     if ("error" in one) return `  의존성(${one.dir}): 준비할 수 없어 맥에서 돈다. ${one.error}`
     const tool = one.manager === "npm" ? "npm 이" : one.version ? `pnpm ${one.version} 이(packageManager 와 같은 버전)` : "pnpm 이"
-    return `  의존성(${one.dir}): ${tool} 원격 PATH 에 있다. 검사가 설치하지 않는다. 내려받기 캐시는 원격 ~/.cache/orch-remote/packages/ 에 남는다(14일 안 쓰면 지운다)`
+    return `  의존성(${one.dir}): ${tool} 원격 PATH 에 있다. 검사가 설치하지 않는다. 내려받기 캐시는 원격 ~/.cache/orch-remote/packages/ 에 남는다(14일 안 쓰면 다음 remote.deps 검사가 지운다)`
   })
 }
 

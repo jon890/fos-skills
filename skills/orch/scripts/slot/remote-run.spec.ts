@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
-import { GRADLE_STALE_DAYS, SETUP_FAILED, depsPlan, gradleHash, gradleSweepLine, judge, lockHash, packList, remoteArgv, remoteScript, shortCommand } from "./remote-run.ts"
+import { GRADLE_STALE_DAYS, SETUP_FAILED, depsFailure, depsPlan, gradleHash, gradleSweepLine, judge, lockHash, packList, remoteArgv, remoteScript, shortCommand } from "./remote-run.ts"
 import type { Deps } from "./remote-run.ts"
 import { exitCode, remoteLog, wrappedArgs } from "../../../../scripts/run-tests.ts"
 
@@ -196,7 +196,8 @@ test("lock 파일이 없거나 모르는 종류거나 둘이거나 packageManage
     [{ "web/package.json": "{}" }, /lock 파일\(package-lock\.json 이나 pnpm-lock\.yaml\)이 없다/],
     [{ "web/package.json": "{}", "web/yarn.lock": "" }, /yarn\.lock 은 지원하지 않는다/],
     [{ "web/package.json": "{}", "web/package-lock.json": "{}", "web/pnpm-lock.yaml": "" }, /함께 있어/],
-    [{ "web/package.json": '{"packageManager":"yarn@4.0.0"}', "web/pnpm-lock.yaml": "" }, /packageManager "yarn@4\.0\.0" 가 pnpm-lock\.yaml 과 맞지 않는다/],
+    [{ "web/package.json": '{"packageManager":"yarn@4.0.0"}', "web/pnpm-lock.yaml": "" }, /packageManager "yarn@4\.0\.0" 가 pnpm-lock\.yaml 과 맞지 않/],
+    [{ "web/package.json": '{"devEngines":{"packageManager":{"name":"pnpm","version":"^12.0.0"}}}', "web/pnpm-lock.yaml": "" }, /정확한 버전이 아니다/],
     [{ "web/pnpm-lock.yaml": "" }, /package\.json 이나 pnpm-lock\.yaml 을 읽지 못했다/],
   ]
   for (const [files, reason] of cases) {
@@ -204,6 +205,25 @@ test("lock 파일이 없거나 모르는 종류거나 둘이거나 packageManage
     assert.ok("error" in one, JSON.stringify(files))
     assert.match(one.error, reason)
   }
+})
+
+test("packageManager 가 없으면 devEngines.packageManager 의 버전을 읽고, 둘 다 있으면 packageManager 를 따른다", (t) => {
+  const engine = '"devEngines":{"packageManager":{"name":"pnpm","version":"12.25.1","onFail":"download"}}'
+  for (const [body, version] of [
+    [`{${engine}}`, "12.25.1"],
+    [`{"packageManager":"pnpm@12.20.0",${engine}}`, "12.20.0"],
+  ]) {
+    const [one] = planOf(webRepo(t, { "web/pnpm-lock.yaml": "", "web/package.json": body }))
+    assert.equal("version" in one && one.version, version)
+  }
+})
+
+test("맥에서 이미 아는 설치할 수 없는 폴더는 원격으로 보내지 않고, 기록에 남을 이유에 폴더와 원인을 적는다", () => {
+  assert.equal(depsFailure([WEB]), null)
+  assert.deepEqual(depsFailure([WEB, { dir: "docs", error: "lock 파일이 없다" }]), {
+    kind: "unavailable",
+    reason: "원격 준비가 실패했다(종료 코드 70). 설정의 remote.deps 폴더 docs: lock 파일이 없다",
+  })
 })
 
 test("설치할 수 없는 폴더가 하나라도 있으면 아무것도 설치하지 않고 폴더와 이유를 내며 70 으로 끝난다", () => {
