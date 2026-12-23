@@ -1277,6 +1277,37 @@ test("한도 알림 뒤 회복했다 일반 오류로 멈추면 오류 감시를
   assert.equal(runEvents("A").filter((row) => row.kind === "WORKER-LIMITED").length, 2)
 })
 
+test("한도에서 회복한 유휴 화면만 보고 다시 한도에 걸려도 한 번 더 알린다", async () => {
+  register("A", "2026-01-01T00:00:00Z")
+  const state = { workers_by_run: { A: [worker("d1", "tA")] }, screens: { tA: "Your workspace is out of credits" } }
+  const limited = () => runEvents("A").filter((row) => row.kind === "WORKER-LIMITED").length
+  orca(state)
+  await tick()
+  state.screens.tA = CODEX_RECOVERED
+  orca(state)
+  await tick()
+  assert.equal(limited(), 1)
+  state.screens.tA = "Your workspace is out of credits"
+  orca(state)
+  await tick()
+  await tick()
+  assert.equal(limited(), 2)
+})
+
+test("한도 알림 뒤 판단하지 못한 화면을 거쳐 같은 한도 화면을 보면 다시 알리지 않는다", async () => {
+  register("A", "2026-01-01T00:00:00Z")
+  const state = { workers_by_run: { A: [worker("d1", "tA")] }, screens: { tA: "Your workspace is out of credits" } }
+  orca(state)
+  await tick()
+  state.screens.tA = "화면을 다시 그리는 중"
+  orca(state)
+  await tick()
+  state.screens.tA = "Your workspace is out of credits"
+  orca(state)
+  await tick()
+  assert.equal(runEvents("A").filter((row) => row.kind === "WORKER-LIMITED").length, 1)
+})
+
 test("한도 안내가 남아 있어도 작업 중인 화면은 한도 멈춤이 아니다", async () => {
   const { limitedScreen } = await import("../lib/worker/sessions.ts")
   assert.equal(limitedScreen(["Your workspace is out of credits"]), true)

@@ -893,6 +893,22 @@ describe("머지 알림", () => {
     assert.equal(sends().length, 1)
   })
 
+  test("워크트리 목록을 읽지 못한 틱에는 머지 알림을 미루고 다음 틱에 한 번 보낸다", async () => {
+    worker(1, "running")
+    github([pr(1, [check("test", "SUCCESS")])])
+    await once()
+    merged(1)
+    const run = git.run.bind(git)
+    git.run = (args, opts) => (args.includes("worktree") && args.includes("list") ? { code: 128, stdout: "", stderr: "fake" } : run(args, opts))
+    await once()
+    assert.deepEqual(sends(), [])
+    git.run = run
+    await once()
+    await once()
+    assert.equal(sends().length, 1)
+    assert.match(sends()[0].body, /^PR #1 이 MERGED 됐다/)
+  })
+
   test("마무리가 돈 PR 과 머지 없이 닫힌 PR 에는 알리지 않는다", async () => {
     worker(1, "running")
     github([pr(1, [check("test", "SUCCESS")])])

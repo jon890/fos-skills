@@ -358,6 +358,16 @@ describe("한도 화면과 선택 창", () => {
     assert.deepEqual(sent(), [])
   })
 
+  test("resume 을 받지 않는 Grok worker 가 한도 화면이면 relaunch 와 창을 닫는 방법만 알린다", async () => {
+    const dispatches = worker("running")
+    dispatches.ctx_1.worker.startOptions = { launch: { effective: { agent: "grok", model: "grok-code" } } }
+    state({ dispatches, screen: LIMITED.split("\n") })
+    const r = await send("--body", "이어서 한다", "--no-reply")
+    assert.equal(r.code, 6, both(r))
+    assert.match(r.stdout, /orch worker relaunch --dispatch ctx_1.*orca terminal read --terminal term_w --screen/)
+    assert.doesNotMatch(r.stdout, /worker resume/)
+  })
+
   test("명령 승인 창이 뜬 worker 에는 보내지 않고 창을 닫은 뒤 다시 보내라고 알린다", async () => {
     state({ dispatches: worker("running"), screen: CODEX_APPROVAL.split("\n") })
     const r = await send("--body", "이어서 한다", "--no-reply")

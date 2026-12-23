@@ -330,6 +330,9 @@ function typeOf(msgId: string, run: string): string {
 // launch-worker 의 --limited-provider 가 받는 제공자
 const LIMITED_PROVIDERS = new Set(["claude", "codex", "grok"])
 
+// orch worker resume 이 받는 에이전트
+const RESUMABLE = new Set(["claude", "codex"])
+
 // 끝난 dispatch 의 터미널이 한도 화면일 때 할 일. relaunch 와 resume 은 completed 를 거절하고, continue 는 이 명령의 --spec 을 거쳐 같은 화면에서 다시 막힌다.
 // 터미널을 닫으면 launch-worker 의 남은 터미널 검사를 통과하고, 같은 명령은 화면을 읽지 못해 그대로 보내므로 Orca 가 새 터미널을 연다
 function endedLimitHelp(described: Described, spec: string): string {
@@ -351,7 +354,11 @@ function screenBlock(dispatch: string, described: Described, spec: string | unde
   const lines = screenLines(objectOr(read.data))
   if (limitedScreen(lines)) {
     if (spec && !ACTIVE.has(String(described.status))) return `끝난 ${dispatch} 의 터미널이 사용 한도 화면이라 보내지 않았다. ${endedLimitHelp(described, spec)}`
-    return `${dispatch} 가 사용 한도 화면에서 멈춰 보내지 않았다. orch worker relaunch --dispatch ${dispatch} 로 다음 제공자에 넘긴다. 한도가 풀렸으면 orch worker resume --dispatch ${dispatch} 로 이어 간다`
+    // resume 은 claude 와 codex 만 받는다(resume-worker.ts). 에이전트를 모르면 resume 이 띄운 기록으로 판정하게 그대로 안내한다
+    const agent = String(described.settings.agent ?? "")
+    const recovered =
+      !agent || RESUMABLE.has(agent) ? `orch worker resume --dispatch ${dispatch} 로 이어 간다` : `orca terminal read --terminal ${handle} --screen 으로 확인하고 창을 닫은 뒤 다시 보낸다`
+    return `${dispatch} 가 사용 한도 화면에서 멈춰 보내지 않았다. orch worker relaunch --dispatch ${dispatch} 로 다음 제공자에 넘긴다. 한도가 풀렸으면 ${recovered}`
   }
   const prompt = choicePrompt(lines)
   return prompt && `${dispatch} 가 선택 창(${prompt})에서 기다려 보내지 않았다. orca terminal read --terminal ${handle} --screen 으로 확인하고 창을 닫은 뒤 다시 보낸다`

@@ -5,6 +5,7 @@
 //     마무리(finish-pr)가 돈 PR(lib/queue/finish-marks.ts)은 마무리가 같은 알림을 보내므로 보지 않는다. 판정한 PR 은 결과와 함께
 //     state/merged-notified.json 에 적어 다시 보지 않는다. 보내지 못해도 적는다. 닫힌 PR 은 다음 틱의 ci 에 없어 다시 볼 수 없다.
 //     worker 가 한도 화면이나 선택 창에 있어 보내지 않았으면(종료 코드 6) `WAITING` 으로 적고, 보내거나 dispatch 가 끝날 때까지 틱마다 다시 본다.
+//     워크트리 목록이 비었으면 git 이 실패한 것일 수 있어 `WAITING` 으로 적고 errors 에 이유를 둔 뒤 다음 틱에 다시 본다.
 //     PR 이나 worker 목록을 읽지 못하면 그 PR 은 적지 않고 errors 의 merged@<주 Run> 에 이유를 둔다(errors.ts 머리 주석의 「오류 줄 억제」)
 
 import { readFileSync, renameSync, writeFileSync } from "node:fs"
@@ -58,6 +59,12 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
       continue
     }
     lookup.paths ??= worktreePaths(ctx.repo)
+    // 워크트리 목록이 통째로 비었으면 git 이 실패한 것일 수 있어 worker 가 끝났다고 보지 않고 다음 틱에 다시 본다
+    if (lookup.paths.size === 0) {
+      note(n, `${WAITING} 워크트리 목록`)
+      errors.push(`#${n}: 워크트리 목록을 읽지 못했다`)
+      continue
+    }
     const path = lookup.paths.get(String(data.headRefName ?? ""))
     const owner = path ? ownerOf(path, lookup) : { ok: true as const, found: null }
     if (!owner.ok) {
