@@ -952,6 +952,8 @@ export function decideSettings(
     policyRow?: RoutingPolicyRow | null
     limitedProviders?: readonly string[]
     belowFloor?: (candidate: Candidate) => string | null
+    // 여러 조합을 한 번에 확인할 때 같은 한도 조회를 함께 쓴다
+    usage?: ReturnType<typeof launchLimits>
   },
 ): Decided {
   const warnings: string[] = []
@@ -985,7 +987,7 @@ export function decideSettings(
   }
 
   const now = Date.now()
-  const usage = launchLimits(remote, now)
+  const usage = opts.usage ?? launchLimits(remote, now)
   result.accountsChanged = usage.changed
   result.limitReadings = usage.readings
   result.accountOf = (agent) => (agent === "claude" || agent === "codex" || agent === "grok" ? usage.account(agent) : null)
@@ -1792,12 +1794,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   // 추첨에서 고를 수 있는 후보. 워크트리를 만들기 전의 한도 확인과 실제 추첨이 같은 계산을 쓴다
   const unlaunchable: Candidate[] = []
+  const isBlocked = (candidate: Candidate) => unlaunchable.some((one) => sameCandidate(one, candidate))
   const reviewRow = guardedPr !== null || rowId === "review" || rowId === "security-review"
   const implementer = mayDraw && reviewRow ? (review?.agent ?? null) : null
   const security = rowId === "security-review"
   const risky = riskyWord(requestText)
   const eligible = (worker: PolicyCandidate) =>
-    !unlaunchable.some((blocked) => sameCandidate(blocked, worker)) &&
+    !isBlocked(worker) &&
     !(risky && worker.agent === "grok") &&
     (!reviewRow || (implementer !== null && (security ? worker.agent === "claude" : worker.agent !== implementer) && !belowFloor?.(worker)))
   const tableFallback = (): PolicyCandidate | null => {
@@ -1810,17 +1813,26 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     }
     return normalizePolicyCandidate(worker, [])
   }
-  const fallback = (): PolicyCandidate | null => {
+  const fallback = (remaining: PolicyCandidate[]): PolicyCandidate | null => {
     const worker = tableFallback()
-    return worker && unlaunchable.some((blocked) => sameCandidate(blocked, worker)) ? (policyRow?.candidates?.find(eligible) ?? null) : worker
+    return worker && isBlocked(worker) ? (remaining[0] ?? null) : worker
   }
-  const allocate = (skip: Parameters<typeof allocateRouting>[0]["skip"], draw: () => number) =>
-    allocateRouting({ requested, snapshot: routingSnapshot, row: policyRow, skip: baselineReason ?? skip, eligible, fallback, random: draw })
+  // 크기를 재지 못하면 추첨하지 않고 지시서의 조합을 쓴다. 그 조합을 띄울 수 없으면 띄울 수 있는 후보에서 뽑는다
+  const allocate = (measured: boolean, draw: () => number) =>
+    allocateRouting({
+      requested,
+      snapshot: routingSnapshot,
+      row: policyRow,
+      skip: baselineReason ?? (measured || isBlocked(requested) ? undefined : "input_unverified"),
+      eligible,
+      fallback,
+      random: draw,
+    })
   const savedSelection = selectedFor(saved)
   const deferDecision = !a.preflight && (mayDraw || (!!savedSelection && !sameCandidate(savedSelection, requested)))
-  const decide = (selected?: Candidate) => {
+  const decide = (selected?: Candidate, usage?: ReturnType<typeof launchLimits>) => {
     passthru.splice(0, passthru.length, ...originalArgs)
-    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, selected, policyRow: policyRow ?? null, limitedProviders: a.limitedProviders, belowFloor })
+    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, selected, policyRow: policyRow ?? null, limitedProviders: a.limitedProviders, belowFloor, usage })
   }
   const firstDecision = deferDecision ? null : decide(a.preflight ? selectedFor(saved) : undefined)
   let decided = firstDecision
@@ -1913,19 +1925,20 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     // 추첨은 워크트리를 만든 뒤에 한다. 띄울 수 없는 후보를 뽑으면 번호와 워크트리만 남으므로 추첨에서 미리 빼고,
     // 남는 후보가 없으면 여기서 멈춘다(usage-limit 스펙 REQ3). 뽑은 조합의 한도는 추첨 뒤에 다시 본다
     const before = [...passthru]
-    const isBlocked = (candidate: Candidate) => unlaunchable.some((one) => sameCandidate(one, candidate))
+    const usage = launchLimits(remoteSelectorOf(passthru) !== null, Date.now())
     const checked: Candidate[] = []
     let firstBlocked: Decided | null = null
     let outcomes: Candidate[]
     let added: boolean
     do {
-      const allocation = allocate(undefined, () => 0)
+      const allocation = allocate(true, () => 0)
       outcomes = savedSelection ? [savedSelection] : allocation.kind === "weighted" ? allocation.shares : [allocation.selected]
       added = false
-      for (const candidate of outcomes) {
+      // 크기를 재지 못하면 지시서의 조합으로 띄우므로 뽑히지 않아도 함께 확인한다
+      for (const candidate of [...outcomes, ...(savedSelection ? [] : [requested])]) {
         if (checked.some((seen) => sameCandidate(seen, candidate))) continue
         checked.push(candidate)
-        const probe = decide(candidate)
+        const probe = decide(candidate, usage)
         reportHooks(probe)
         if (!probe.reject || probe.accountsChanged()) continue
         firstBlocked ??= probe
@@ -2097,7 +2110,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
           },
           (input) => ({
             requested,
-            ...allocate(!input.bucket ? "input_unverified" : undefined, random),
+            ...allocate(!!input.bucket, random),
           }),
         )
         if (claimed === "pending") {
