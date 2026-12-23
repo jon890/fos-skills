@@ -334,6 +334,7 @@ import { github, jsonResult } from "../lib/github/port.ts"
 import { processes } from "../lib/queue/queue-process.ts"
 import type { Proc } from "../lib/queue/queue-process.ts"
 import { queueTree, readTurns, stuckLine, stuckTurn } from "../lib/queue/queue-turn.ts"
+import { lineKinds } from "../../../../modules/kit/code-fence.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { DOCTOR, doctorNext } from "../lib/help/doctor.ts"
 import { withNext } from "../lib/help/next.ts"
@@ -1432,14 +1433,10 @@ const NEW_FORM = /(?:^|[\s(;|&{"'`$])orch\s+([a-z][a-z0-9-]*(?:\s+[^\s`;|&)]+)*)
 
 function codeParts(rows: string[]): { index: number; text: string }[] {
   const parts: { index: number; text: string }[] = []
-  let fenced = false
+  const kinds = lineKinds(rows)
   rows.forEach((row, index) => {
-    if (/^\s*(```|~~~)/.test(row)) {
-      fenced = !fenced
-      return
-    }
-    if (fenced) parts.push({ index, text: row })
-    else for (const m of row.matchAll(/`([^`]+)`/g)) parts.push({ index, text: m[1] })
+    if (kinds[index] === "code") parts.push({ index, text: row })
+    else if (kinds[index] === "text") for (const m of row.matchAll(/`([^`]+)`/g)) parts.push({ index, text: m[1] })
   })
   return parts
 }

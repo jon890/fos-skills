@@ -15,6 +15,7 @@ import { PY_SPACE, normalizeNewlines, pyHead, pyInt, pyLen, pyReadText, pySplitL
 import { checkLines, isFailure } from "../../export-only-skills/korean-check/scripts/check-readability.ts"
 import { checkChanges } from "./skill_changes.ts"
 import { isFile, skillDirs, sortedChildren, sourcePath } from "../lib/skill_paths.ts"
+import { lineKinds } from "../../modules/kit/code-fence.ts"
 import { isMain } from "../../modules/kit/is-main.ts"
 
 const ROOT = join(import.meta.dirname, "..", "..")
@@ -36,10 +37,10 @@ type Section = [heading: string, body: string[]]
 export function splitSections(text: string): { intro: string[]; sections: Section[] } {
   const intro: string[] = []
   const sections: Section[] = []
-  let fenced = false
-  for (const line of pySplitLines(text).slice(1)) {
-    if (line.startsWith("```")) fenced = !fenced
-    if (!fenced && line.startsWith("## ")) sections.push([pyStrip(line.slice(3)), []])
+  const lines = pySplitLines(text).slice(1)
+  const kinds = lineKinds(lines)
+  for (const [at, line] of lines.entries()) {
+    if (kinds[at] === "text" && line.startsWith("## ")) sections.push([pyStrip(line.slice(3)), []])
     else if (sections.length > 0) sections[sections.length - 1][1].push(line)
     else intro.push(line)
   }

@@ -10,6 +10,7 @@ import { normalizeRef, urlFromLine } from "../../core/task-adapters.ts"
 import type { TaskAdapter } from "../../core/task-adapters.ts"
 import { taskAdapter } from "./task-adapters.ts"
 import { INTERIM, prNumbers, NOTE, detailText, detailLines, WORKER_REPORT_STEP } from "../../core/board.ts"
+import { withoutCode } from "../../../../../modules/kit/code-fence.ts"
 import { linesRev } from "../../../../../modules/work-board/item.ts"
 import { hasPrRows, prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
 import { find, normalizeItem, stepsOf, type BoardOp, type Fields, type Item } from "../../../../../modules/work-board/ops.ts"
@@ -480,14 +481,7 @@ export function todoSteps(text: string): string[] {
 
 // 「할 일」 번호 → 보드 단계 글. todoSteps 와 같은 줄을 읽고, worker_done 의 steps= 번호를 단계 글로 옮길 때 쓴다
 export function todoNumbered(text: string): Map<number, string> {
-  let fence = false
-  const lines = text.split("\n").filter((line) => {
-    if (/^\s*(?:`{3,}|~{3,})/.test(line)) {
-      fence = !fence
-      return false
-    }
-    return !fence
-  })
+  const lines = withoutCode(text.split("\n"))
   const at = lines.findIndex((line) => /^##\s+할 일(?:\s.*)?$/.test(line))
   const steps = new Map<number, string>()
   if (at < 0) return steps
