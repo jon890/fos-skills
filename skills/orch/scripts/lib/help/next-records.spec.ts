@@ -50,6 +50,11 @@ describe("기록 묶음의 다음 할 일", () => {
     assert.match(knowledgeNext("KNOWLEDGE-BUNDLE 2026-12-23 /tmp/b.md 3 카드 knowledge-ab12cd34-2026-12-23"), /approval add knowledge-ab12cd34-2026-12-23 /)
   })
 
+  test("승인이 이미 쓰인 카드는 새 카드를 만들어 다시 승인받으라고 알린다", () => {
+    assert.match(knowledgeNext("APPROVAL-REJECT 이미 사용한 승인이다"), /orch knowledge bundle/)
+    assert.doesNotMatch(knowledgeNext("APPROVAL-REJECT 버전이 다름"), /orch knowledge bundle/)
+  })
+
   test("넘길 곳 설정이 없는 묶음 줄은 카드를 올리라고 하지 않는다", () => {
     const got = knowledgeNext("KNOWLEDGE-BUNDLE 2026-12-23 /tmp/b.md 3 맥락 문서 저장소 설정이 없다. orch config set knowledge.repo <경로> 으로 설정하면 넘길 수 있다")
     assert.match(got, /카드를 올리지 않고/)

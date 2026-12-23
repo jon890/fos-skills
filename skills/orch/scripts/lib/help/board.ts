@@ -349,7 +349,7 @@ export function boardUsage(verb: string | undefined): string {
 export const APPROVAL_REJECT_NEXT: Record<string, (id: string) => string> = {
   "기록 없음": (id) => `id 를 확인하고 없으면 orch board approval add ${id} 로 올린다`,
   "아직 누르지 않음": () => "사용자가 누른 신호를 기다린다. 실행하지 않는다",
-  "이미 사용함": () => "이미 실행했는지 확인한다. 다시 해야 하면 새로 올린다",
+  "이미 사용함": (id) => `이미 실행했는지 확인한다. 다시 해야 하면 ${/(^|-)knowledge-/.test(id) ? "orch knowledge bundle 로 새 카드를 만들어 올린다" : "새로 올린다"}`,
   "고쳐 달라": (id) => `요청대로 고쳐 같은 id(${id})로 --replace 해 다시 올린다`,
   "보내지 않음": (id) => `게시하지 않는다. 마무리는 orch board approval decline-check ${id} --help`,
   취소됨: () => "실행하지 않는다. 아직 필요하면 새로 올린다",

@@ -646,9 +646,17 @@ export function bundleStep(repo: string, opts: BundleOptions = {}): number {
       .filter(([key]) => parseBundleKey(key)!.date === date)
       .sort(([a], [b]) => parseBundleKey(b)!.sequence - parseBundleKey(a)!.sequence)
     const sending = (key: string, day: KnowledgeDay) => started(day) || usedBundleBinding(day, latest(approvals, bundleCardId(repo, key))) !== null
-    // 보내지 못한 채 승인만 쓰인 카드는 다시 승인받을 수 없다. 그 후보는 다음 순번의 새 카드에 담는다
-    const spent = (key: string) => latest(approvals, bundleCardId(repo, key))?.state === "used"
-    const pending = explicit ? days.find(([key, day]) => !sending(key, day) && !spent(key)) : state.days[date] && !sending(date, state.days[date]) ? ([date, state.days[date]] as const) : undefined
+    // 보내지 못한 채 승인만 쓰인 카드는 다시 승인받을 수 없다. 그 후보는 다음 순번의 새 카드에 담는다.
+    // 승인됐어도 보낼 후보가 남지 않은 카드(직접 처리했거나 모두 뺐다)는 끝난 묶음이다. 보내라고 안내하면 보낼 후보가 없어 실패한다
+    const spent = (key: string, day: KnowledgeDay) => {
+      const card = latest(approvals, bundleCardId(repo, key))
+      return card?.state === "used" || (card?.state === "approved" && !sendCandidates(dir, { ...day, candidates: day.bindings?.[card.version]?.snapshot.candidates ?? day.candidates }).length)
+    }
+    const pending = explicit
+      ? days.find(([key, day]) => !sending(key, day) && !spent(key, day))
+      : state.days[date] && !sending(date, state.days[date])
+        ? ([date, state.days[date]] as const)
+        : undefined
     if (!explicit && state.days[date] && sending(date, state.days[date])) return opts.rebuild ? "refused" : "bundled"
     if (opts.rebuild && !pending && days.length) return "refused"
     const sequence = days.length ? parseBundleKey(days[0][0])!.sequence + 1 : 1

@@ -163,6 +163,7 @@ const RULES: NextRule[] = [
   [/^KNOWLEDGE-SEND-FAIL (?!.*bundle --rebuild)/, `${RETRY}. 카드는 다시 누르지 않는다. 카드가 바뀌었으면 최신 미리보기로 다시 승인받는다`],
   [/^KNOWLEDGE-NO-MAIN /, "이어지는 안내를 따른다. MAIN-OPEN-ASK 면 사용자에게 묻고 승인받아 --open-main 으로 이어 보낸다. 안내가 없으면 그 저장소의 메인을 열거나 --direct 를 쓴다"],
   [/^KNOWLEDGE-(?:SELF|DIRECT) /, "본문 파일을 맥락 문서 저장소의 스킬로 처리하고 후보마다 orch knowledge set 으로 결과를 적는다"],
+  [/^APPROVAL-REJECT 이미 사용한 승인이다/, "이미 보냈는지 orch knowledge list 로 확인한다. 보내지 못했으면 orch knowledge bundle 로 새 카드를 만들어 다시 승인받는다"],
   [/^APPROVAL-REJECT /, "보내지 않는다. 이 이유를 사용자에게 알려 묻는다"],
   [/^KNOWLEDGE-PUBLIC-REFUSED /, RETRY],
   [/^KNOWLEDGE-PUBLIC-FAIL /, "문서가 없다는 뜻이 아니다. 설정 knowledge.public_remote 와 네트워크를 확인해 다시 찾는다"],
