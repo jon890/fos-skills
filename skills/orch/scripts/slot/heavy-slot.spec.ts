@@ -947,6 +947,22 @@ describe("맥 상태 방식의 자리 잡기", () => {
     assert.deepEqual(await d.claimMachine(true), { ok: false, why: "queue", head: true })
   })
 
+  test("CPU 로 닫혔을 때 바로 잡는 것은 도는 검사가 없을 때의 맨 앞 하나뿐이다", async () => {
+    const [a, b, c] = [queue(101), queue(102), queue(103)]
+    for (const each of [a, b, c]) await each.register(false)
+    assert.equal((await b.claimMachine(false, false, true)).ok, false, "맨 앞이 아니다")
+    assert.equal((await a.claimMachine(false, false, false)).ok, false, "메모리로 닫혔다")
+    assert.deepEqual(await a.claimMachine(false, false, true), { ok: true, head: true, first: true })
+    assert.equal((await b.claimMachine(false, false, true)).ok, false, "이미 도는 검사가 있다")
+    await a.cleanup()
+    assert.equal((await b.claimMachine(false, false, true)).ok, true, "늘리기 간격을 기다리지 않는다")
+    await b.cleanup()
+    await c.cleanup()
+    const alone = queue(104)
+    await alone.register(true)
+    assert.equal((await alone.claimMachine(false, false, true)).ok, true, "exclusive 도 맨 앞이면 혼자 돈다")
+  })
+
   test("override 면 닫힘이어도 잡는다", async () => {
     const a = queue(101)
     await a.register(false)
@@ -996,6 +1012,9 @@ describe("맥 상태 방식의 실행", () => {
   })
 
   test("CPU 로 닫혀 차례를 기다리는 동안 간격마다 앞 개수와 이유를 다시 알린다", async () => {
+    const holder = new Queue(machineSlots(), 0, { pid: 999_007, alive: () => true, mode: "machine", weight: 1, worktree: gitRepo("cpu-a"), lock: mem.lock })
+    await holder.register(false)
+    assert.equal((await holder.claimMachine(true)).ok, true)
     const run = launch(["--", "true"], {
       env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "cpu", HEAVY_POLL: "0.01", HEAVY_PROGRESS_SEC: "0.05", HEAVY_STATE_WAIT: "30" }),
     })
@@ -1008,6 +1027,19 @@ describe("맥 상태 방식의 실행", () => {
     assert.equal(done.stderr.split("\n").filter((row) => row.includes(` ${line(1)}`)).length, 1)
     assert.match(done.stderr, /heavy-slot: 맥이 바쁘다\(CPU 여유 5%, 메모리 free 50%\)/)
     assert.deepEqual(run.spawned, [])
+    await holder.cleanup()
+  })
+
+  test("도는 검사가 없으면 CPU 로 닫혀 있어도 맨 앞 하나는 바로 돌고, 메모리로 닫혔으면 기다린다", async () => {
+    const env = { MEM_GATE: gate, HEAVY_POLL: "0.02", HEAVY_STATE_WAIT: "600", HEAVY_RAISE_SEC: "600" }
+    const cpu = await slot(["--", "true"], { env: baseEnv({ ...env, ORCH_CAPACITY_FORCE: "cpu" }) })
+    assert.equal(cpu.code, 0, cpu.stderr)
+    assert.match(cpu.stderr, /도는 검사가 없어 CPU 가 바빠도 시작한다\(CPU 여유 5%, 메모리 free 50%\)/)
+    const mem = launch(["--", "true"], { env: baseEnv({ ...env, ORCH_CAPACITY_FORCE: "memory" }) })
+    await until(() => mem.stderr().includes("맥이 바쁘다"), "메모리 대기")
+    assert.deepEqual(mem.spawned, [])
+    mem.signal("SIGTERM")
+    await mem.done
   })
 
   test("안전 상한이 찬 맥 공용 대기열에서는 다른 저장소의 검사도 자리 한도라고 알리며 기다리고, 반납되면 돈다", async () => {
@@ -1053,17 +1085,21 @@ describe("맥 상태 방식의 실행", () => {
   })
 
   test("CPU 로 닫혔으면 넘기기 시간 뒤 돌고, 메모리로 닫혔으면 넘기지 않는다", async () => {
-    const cpu = await slot(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "cpu", HEAVY_POLL: "0.02", HEAVY_STATE_WAIT: "0.1" }) })
+    const holder = new Queue(machineSlots(), 0, { pid: 999_008, alive: () => true, mode: "machine", weight: 1, worktree: gitRepo("cpu-b"), lock: mem.lock })
+    await holder.register(false)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    const cpu = await slot(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "cpu", HEAVY_POLL: "0.02", HEAVY_STATE_WAIT: "0.1", HEAVY_RAISE_SEC: "0" }) })
     assert.equal(cpu.code, 0, cpu.stderr)
     assert.match(cpu.stderr, /heavy-slot: 맥이 바쁘다\(CPU 여유 5%, 메모리 free 50%\)/)
     assert.match(cpu.stderr, /맥 상태 대기가 0분을 넘어 CPU 기준을 넘긴다/)
-    const mem = launch(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "memory", HEAVY_POLL: "0.02", HEAVY_STATE_WAIT: "0.1" }) })
+    const blocked = launch(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "memory", HEAVY_POLL: "0.02", HEAVY_STATE_WAIT: "0.1" }) })
     await new Promise((resolve) => setTimeout(resolve, 300))
-    assert.deepEqual(mem.spawned, [], "메모리로 닫힌 동안은 기다린다")
-    mem.signal("SIGTERM")
-    const done = await mem.done
+    assert.deepEqual(blocked.spawned, [], "메모리로 닫힌 동안은 기다린다")
+    blocked.signal("SIGTERM")
+    const done = await blocked.done
     assert.equal(done.code, 143)
     assert.doesNotMatch(done.stderr, /CPU 기준을 넘긴다/)
+    await holder.cleanup()
     assert.deepEqual(entries(machineSlots()), [])
   })
 

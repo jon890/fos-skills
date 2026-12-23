@@ -15,6 +15,7 @@
 //     4. 넘치면 맨 앞만, raisedAt 에서 HEAVY_RAISE_SEC(기본 120초)가 지났고 잡힌 무게에 내 무게를 더해 안전 상한 이하일 때 capacity 를 올려 잡는다
 //     5. exclusive 는 잡힌 것이 없고 앞에 기다림이 없을 때만, 무게를 안전 상한으로 세어 3 이나 4 를 따른다
 //     6. 맨 앞에서 맥 상태(까닭 cpu)로만 HEAVY_STATE_WAIT(기본 1800초)를 기다렸으면 2 를 건너뛴다. 까닭이 memory 면 계속 기다린다
+//        잡힌 것이 하나도 없으면 까닭이 cpu 일 때 맨 앞은 2 와 4 의 간격을 기다리지 않고 바로 잡는다. "heavy-slot: 도는 검사가 없어 CPU 가 바빠도 시작한다"
 //     7. 반납할 때 기다리는 등록이 없으면 capacity 를 남은 잡힌 무게와 방금 반납한 무게의 합으로 낮추고 그 자리를 HEAVY_RAISE_SEC 동안 남긴다.
 //        그 안에 온 검사는 이어받기라 기다리지 않고, 기한이 지나면 잡힌 무게 합으로 낮춘다. 같은 워크트리 규칙으로만 막힌 앞 검사는 맨 앞과 앞 무게에서 뺀다
 // 무게: heavy.weights({ 정규식: 양의 정수 })에 맞는 조각의 가장 큰 값, 없으면 1. 안전 상한을 넘으면 줄이고 경고한다
@@ -138,7 +139,7 @@ type Row = { pid: number; ticket: number; exclusive: boolean; held: boolean; slo
 export type Mode = "machine" | "fixed" | "remote"
 // 맥 상태 방식의 자리 잡기 결과. why 는 잡지 못한 까닭(queue 앞선 대기나 규칙, busy 맥 상태가 닫힘), head 는 내가 맨 앞인지
 // stateOnly 는 why 가 busy 일 때, 맥 상태만 아니면 지금 들어갈 수 있었는지다. 30분 넘기기는 이 시간만 센다(스펙 DECISION31)
-export type ClaimResult = { ok: boolean; why?: "queue" | "busy"; head: boolean; stateOnly?: boolean }
+export type ClaimResult = { ok: boolean; why?: "queue" | "busy"; head: boolean; stateOnly?: boolean; first?: true }
 // warmUntil: 기다림 없이 반납한 자리를 이 시각까지 남겨 둔다. 한 worker 가 검사를 차례로 돌릴 때 2분씩 기다리지 않게 한다(규칙 7)
 type Allowance = { capacity: number; raisedAt: number; warmUntil?: number }
 const RAISE_SEC = "120"
@@ -379,8 +380,8 @@ export class Queue {
     return row.exclusive ? this.slotMax : Math.min(row.weight ?? 1, this.slotMax)
   }
 
-  // 맥 상태 방식의 자리 잡기(머리 주석의 "허용량"). open 은 queue.lock 밖에서 읽은 맥 상태, override 는 30분 넘기기다
-  claimMachine(open: boolean, override = false): Promise<ClaimResult> {
+  // 맥 상태 방식의 자리 잡기(머리 주석의 "허용량"). open 은 queue.lock 밖에서 읽은 맥 상태, override 는 30분 넘기기, cpuBusy 는 닫힌 까닭이 CPU 뿐인지다
+  claimMachine(open: boolean, override = false, cpuBusy = false): Promise<ClaimResult> {
     return this.lock(() => {
       const rows = this.rows()
       const own = rows.find((row) => row.pid === this.pid)
@@ -404,7 +405,9 @@ export class Queue {
       if (own.exclusive && (held.length > 0 || ahead.length > 0)) return blocked("exclusive 는 혼자 실행한다")
       let allowance = this.readAllowance()
       const heldWeight = held.reduce((sum, row) => sum + this.weightOf(row), 0)
-      if (!open && !override) {
+      // 도는 검사가 없으면 맥을 바쁘게 하는 것은 대기열 밖의 일이다. 기다려도 풀리지 않으므로 하나는 바로 돌린다(스펙 DECISION20)
+      const first = !open && cpuBusy && head && held.length === 0
+      if (!open && !override && !first) {
         // 맥 상태만 아니면 들어갈 수 있었는지. 안전 상한이나 늘리기 간격에도 막혔으면 넘기기 시간에 넣지 않는다
         const mineIfOpen = this.weightOf(own)
         const aheadIfOpen = aheadActive.reduce((sum, row) => sum + this.weightOf(row), 0)
@@ -425,7 +428,7 @@ export class Queue {
       const limit = Math.min(allowance.capacity, this.slotMax)
       let ready = heldWeight + aheadWeight + mine <= limit
       if (ready && allowance.warmUntil !== undefined) this.writeAllowance({ capacity: allowance.capacity, raisedAt: allowance.raisedAt })
-      if (!ready && head && this.now() - allowance.raisedAt >= this.raiseMs && heldWeight + mine <= this.slotMax) {
+      if (!ready && head && (first || this.now() - allowance.raisedAt >= this.raiseMs) && heldWeight + mine <= this.slotMax) {
         this.writeAllowance({ capacity: heldWeight + mine, raisedAt: this.now() })
         ready = true
       }
@@ -436,7 +439,7 @@ export class Queue {
       own.held_at = this.now()
       own.command = this.command
       writeFileSync(this.entry, JSON.stringify(own))
-      return { ok: true, head }
+      return { ok: true, head, ...(first ? { first } : {}) }
     })
   }
 
@@ -1001,8 +1004,11 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
       await queue.register(exclusive, ticket)
       continue
     }
-    const got = await queue.claimMachine(observed.open, overrideNow(override, observed.reason))
-    if (got.ok) break
+    const got = await queue.claimMachine(observed.open, overrideNow(override, observed.reason), observed.reason === "cpu")
+    if (got.ok) {
+      if (got.first) say(`heavy-slot: 도는 검사가 없어 CPU 가 바빠도 시작한다(${describe(observed)})`)
+      break
+    }
     if (stopSignal) return stopCode()
     const reason = got.why === "busy" ? `맥이 바쁘다(${describe(observed)})` : queue.waitReason
     if (got.why === "busy") say(`heavy-slot: ${reason}`)
