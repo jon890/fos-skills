@@ -97,7 +97,7 @@
 
 ## 발표 고유 금지어
 
-어휘 일반은 `korean-check` 스킬의 `references/korean-style.md` 「어색한 말 매핑 표」 가 소유한다.
+어휘 일반은 `korean-check` 검사기 폴더의 `references/korean-style.md` "어색한 말 매핑 표" 가 갖는다.
 아래는 발표 자료에 적용하는 규칙이다.
 
 ### 자동 검사
