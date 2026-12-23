@@ -309,6 +309,25 @@ describe("PR 을 열기 전 검증의 대상 커밋", () => {
     )
     assert.deepEqual(w.written(), [])
   })
+
+  test("fetch 가 실패해도 임시 ref 를 지우고, 서브모듈은 받지 않는다", (t) => {
+    // fetch 는 ref 를 쓴 뒤에도 실패할 수 있다. 이름이 매번 달라 지우지 않으면 쌓인다
+    const w = remoteWorld(t)
+    assert.throws(() => w.register(`target: ${BRANCH} ${w.local}`, (args) => (args.includes("fetch") ? { code: 1, stderr: "submodule 원격을 읽지 못했다" } : null)), /원격을 읽지 못해/)
+    const fetch = w.calls.find(({ args }) => args.includes("fetch"))!.args
+    assert.ok(fetch.includes("fetch.recurseSubmodules=false"), fetch.join(" "))
+    const ref = fetch.at(-1)!.split(":")[1]
+    assert.ok(
+      w.calls.some(({ args }) => args.includes("update-ref") && args.includes("-d") && args.at(-1) === ref),
+      JSON.stringify(w.calls.map(({ args }) => args.slice(2))),
+    )
+  })
+
+  test("얕은 clone 이어도 merge-base 가 실패한 것은 로컬 확인 실패로 알린다", (t) => {
+    const w = remoteWorld(t)
+    const broken = (args: string[]) => (args.includes("--is-shallow-repository") ? { code: 0, stdout: "true\n" } : args.includes("merge-base") ? { code: 128, stderr: "fatal: bad object" } : null)
+    assert.throws(() => w.register(`target: ${BRANCH} ${w.local}`, broken), /로컬 git 으로 검증 대상 커밋을 확인하지 못했다.*bad object/)
+  })
 })
 
 describe("원격이 없는 저장소의 검증 대상", () => {

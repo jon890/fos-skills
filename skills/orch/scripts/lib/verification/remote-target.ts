@@ -38,16 +38,20 @@ export function requirePushed(repo: string, { branch, head }: { branch: string; 
 
   // 브랜치 끝이 아닌 커밋은 원격 브랜치를 받아 그 이력에 있는지 본다. 동시에 확인하는 등록이 서로의 임시 ref 를 지우지 않게 이름을 매번 새로 짓는다
   const ref = `refs/orch/verify-register/${randomUUID()}`
-  const fetched = remote(["fetch", "-q", "origin", `+refs/heads/${branch}:${ref}`], FETCH_MS)
-  if (fetched.code !== 0) throw unread(fetched)
-  const found = git(repo, ["rev-parse", "--verify", "-q", `${head}^{commit}`])
-  const ancestor = found.code === 0 ? git(repo, ["merge-base", "--is-ancestor", found.stdout.trim(), ref]) : null
-  git(repo, ["update-ref", "-d", ref])
-  if (ancestor?.code === 0) return
-  // 얕은 clone 은 이력이 잘려 있어 이미 push 한 커밋도 없어 보인다
-  if (git(repo, ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true") {
-    throw new Error(`얕은 clone 이라 검증 대상 커밋 ${head} 이 origin/${branch} 에 있는지 확인하지 못했다. \`git fetch --unshallow\` 로 이력을 받은 뒤 다시 한다`)
+  // fetch 는 ref 를 쓴 뒤에도 실패할 수 있어 어느 길로 나가든 지운다. 서브모듈의 원격은 이 확인에 필요 없어 받지 않는다
+  try {
+    const fetched = remote(["-c", "fetch.recurseSubmodules=false", "fetch", "-q", "origin", `+refs/heads/${branch}:${ref}`], FETCH_MS)
+    if (fetched.code !== 0) throw unread(fetched)
+    const found = git(repo, ["rev-parse", "--verify", "-q", `${head}^{commit}`])
+    const ancestor = found.code === 0 ? git(repo, ["merge-base", "--is-ancestor", found.stdout.trim(), ref]) : null
+    if (ancestor?.code === 0) return
+    if (ancestor && ancestor.code !== 1) throw new Error(`로컬 git 으로 검증 대상 커밋을 확인하지 못했다(merge-base): ${oneLine(ancestor.stderr) || `종료 코드 ${ancestor.code}`}`)
+    // 얕은 clone 은 이력이 잘려 있어 이미 push 한 커밋도 없어 보인다
+    if (git(repo, ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true") {
+      throw new Error(`얕은 clone 이라 검증 대상 커밋 ${head} 이 origin/${branch} 에 있는지 확인하지 못했다. \`git fetch --unshallow\` 로 이력을 받은 뒤 다시 한다`)
+    }
+    throw pushFirst(`검증 대상 커밋 ${head} 이 ${branch} 에 없다(원격 origin/${branch})`)
+  } finally {
+    git(repo, ["update-ref", "-d", ref])
   }
-  if (ancestor && ancestor.code !== 1) throw new Error(`로컬 git 으로 검증 대상 커밋을 확인하지 못했다(merge-base): ${oneLine(ancestor.stderr) || `종료 코드 ${ancestor.code}`}`)
-  throw pushFirst(`검증 대상 커밋 ${head} 이 ${branch} 에 없다(원격 origin/${branch})`)
 }

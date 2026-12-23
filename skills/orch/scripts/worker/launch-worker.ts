@@ -1381,7 +1381,7 @@ async function prepareReview(worktree: string, repo: string, pr: number, execute
 // 차례 2-2(머리 주석). PR 전 검증 지시서의 검증 대상 커밋을 받아 워크트리를 그 커밋에 둔다. 멈춰야 하면 종료 코드, 아니면 null 이다
 async function prepareVerify(worktree: string, repo: string, target: { branch: string; head: string | null }, execute: typeof runAsync): Promise<number | null> {
   const ref = `refs/orch/verify/${createHash("sha256").update(target.branch).digest("hex").slice(0, 16)}`
-  const fetched = git(repo, ["fetch", "-q", "origin", `+refs/heads/${target.branch}:${ref}`], { timeoutMs: LONG_MS })
+  const fetched = git(repo, ["-c", "fetch.recurseSubmodules=false", "fetch", "-q", "origin", `+refs/heads/${target.branch}:${ref}`], { timeoutMs: LONG_MS })
   const tip = fetched.code === 0 ? git(repo, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).stdout.trim() : ""
   const sha = tip && target.head ? git(repo, ["rev-parse", "--verify", "-q", `${target.head}^{commit}`]).stdout.trim() : tip
   const onBranch = Boolean(sha) && (sha === tip || git(repo, ["merge-base", "--is-ancestor", sha, tip]).code === 0)
