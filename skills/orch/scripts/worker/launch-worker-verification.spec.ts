@@ -69,7 +69,7 @@ async function replay(dispatch: string): Promise<Launch> {
   return done
 }
 async function queued(text: string): Promise<void> {
-  env.ORCH_CAPACITY_FORCE = "cpu"
+  env.ORCH_CAPACITY_FORCE = "memory"
   const done = await start("ctx_unused", text)
   assert.match(done.stdout, /^LAUNCH-QUEUED /m, both(done))
 }
@@ -199,7 +199,7 @@ describe("대기열", () => {
     await queued(verifySpec("pr: 7"))
     putRecord(orch(), BRANCH, [])
     editWaits((row) => delete row.verification)
-    env.ORCH_CAPACITY_FORCE = "cpu"
+    env.ORCH_CAPACITY_FORCE = "memory"
     const [{ id }] = launchWaits(worktree)
     env[REPLAY_ID] = id
     await run(launchWaits(worktree)[0].args.slice(2))
