@@ -22,6 +22,7 @@
 //     orch 를 찾지 못하게 되는 자리(PATH 를 통째로 바꾸는 대입의 뒤, 옵션이 붙은 command 와 exec)면 고친 명령 대신 감싸는 형식을 안내한다.
 //
 // 판정하지 못하는 것: 스크립트 파일 안의 호출, xargs, find -exec, eval, 변수에 든 명령, 셸에 넘기는 heredoc 본문.
+//     중괄호나 반복문 전체를 `|` 나 `&` 에 물린 것 안의 cd. 바깥 폴더를 바꾼 것으로 읽는다.
 // 무심코 부르는 것을 막는 장치이고 보안 경계가 아니다.
 //
 // 사전 확인(lib/bash-rules.ts)이 unqueuedHeavy 를 훅 프로세스에서 바로 부른다. 그래서 여기서는 git 을 띄우지 않고 파일만 읽고, 무거운 import 는 main 안에서 한다.
@@ -30,6 +31,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { repoIdOf } from "../scripts/lib/multi-mac/session-repo.ts"
+import { shellCall } from "../scripts/core/shell-args.ts"
 import { directRun, hookInvocation } from "./shell-text.ts"
 
 // text 는 따옴표를 푼 낱말, shown 은 정규식에 댈 글, start 는 원문의 자리다
@@ -75,13 +77,19 @@ class Lexer {
     // 다음 낱말이 리다이렉션의 대상이면 그 연산자다
     let redirect: string | null = null
     let piped = false
+    // `&&` 와 `||` 로 이어진 묶음의 첫 명령. 묶음 끝의 `&` 는 묶음 전체를 서브셸에서 돌린다
+    let first = this.commands.length
+    let joined = false
     const end = (operator = "") => {
       const pipe = operator === "|" || operator === "|&"
       if (words.length > 0) {
         this.commands.push({ words, scope, detached: piped || pipe || operator === "&" })
         piped = false
       }
+      if (operator === "&") for (const command of this.commands.slice(first)) if (command.scope === scope) command.detached = true
       if (operator !== "") piped = pipe
+      if (words.length > 0 || operator !== "") joined = pipe || operator === "&&" || operator === "||"
+      if (!joined) first = this.commands.length
       words = []
       redirect = null
     }
@@ -260,7 +268,6 @@ const RUNNER_VALUE_FLAGS: Record<string, readonly string[]> = {
   gtimeout: ["-s", "--signal"],
   sudo: ["-u", "--user", "-g", "--group"],
 }
-const SHELLS = new Set(["sh", "bash", "zsh", "dash"])
 const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/
 
 const replacesPath = ({ text }: Word) => text.startsWith("PATH=") && !/\$(?:PATH\b|\{PATH\})/.test(text)
@@ -298,17 +305,10 @@ function layers(words: Word[]): { layers: Word[][]; script: string | null } {
   while (rest.length > 0) {
     out.push(rest)
     const program = basename(rest[0].text)
-    if (SHELLS.has(program)) {
-      let i = 1
-      let inline = false
-      while (rest[i] && /^[-+]/.test(rest[i].text)) {
-        const option = rest[i].text
-        if (/^-[a-zA-Z]*c/.test(option)) inline = true
-        // `-o pipefail`, `-euo pipefail` 의 값은 옵션도 글도 아니다
-        i += /^[-+][a-zA-Z]*o[a-zA-Z]*$/.test(option) || option === "--rcfile" || option === "--init-file" ? 2 : 1
-      }
-      if (inline) return { layers: out, script: rest[i]?.text ?? null }
-      rest = rest.slice(i)
+    const shell = shellCall(rest.map((word) => word.text))
+    if (shell?.inline) return { layers: out, script: rest[shell.at]?.text ?? null }
+    if (shell) {
+      rest = rest.slice(shell.at)
     } else if (RUNNERS.has(program)) {
       const valued = RUNNER_VALUE_FLAGS[program] ?? []
       let i = 1

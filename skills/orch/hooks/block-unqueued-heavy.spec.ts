@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
 import { compileHeavy } from "../scripts/core/heavy.ts"
-import { classify } from "../scripts/slot/heavy-slot.ts"
+import { classify, laneOf, weightOf } from "../scripts/slot/heavy-slot.ts"
 import { inProcess } from "../tests/helpers/in-process.ts"
 import { main, unqueuedHeavy } from "./block-unqueued-heavy.ts"
 import { matchingRules } from "./lib/bash-rules.ts"
@@ -97,6 +97,7 @@ describe("감싸지 않은 무거운 명령", () => {
       ["for m in a b; do ./gradlew :$m:test; done", `for m in a b; do ${S}./gradlew :$m:test; done`],
       ["bash -euo pipefail -c './gradlew test'", `${S}bash -euo pipefail -c './gradlew test'`],
       ["bash -o pipefail -c './gradlew test'", `${S}bash -o pipefail -c './gradlew test'`],
+      ["bash -O extglob -c './gradlew test'", `${S}bash -O extglob -c './gradlew test'`],
       ["bash -o pipefail gradlew test", `${S}bash -o pipefail gradlew test`],
       ["export PATH=/jdk/bin:$PATH; ./gradlew test", `export PATH=/jdk/bin:$PATH; ${S}./gradlew test`],
       // 앞 명령만 감싸고 뒤는 빠뜨린 꼴
@@ -124,9 +125,23 @@ test("light 로 시작하는 `bash -c` 글도 감싸면 대기열이 가벼운 �
     assert.equal(wrappedOf(`bash -c '${script}'`), `orch slot heavy -- bash -c '${script}'`)
     assert.equal(classify(["bash", "-c", script], heavy), "normal", script)
   }
-  for (const script of ["cd backend && ls", "echo a 2>&1", "ls &> a.txt"]) assert.equal(classify(["bash", "-c", script], heavy), "light", script)
+  for (const script of ["cd backend && ls", "cd backend\nls", "echo a 2>&1", "ls &> a.txt"]) assert.equal(classify(["bash", "-c", script], heavy), "light", script)
   // require_slot 이 없는 저장소의 분류는 그대로다
   assert.equal(classify(["bash", "-c", "cd a\nls"], compileHeavy({ light: HEAVY.light })), "light")
+})
+
+test("안내한 셸 호출에도 맨 앞에 맞춘 exclusive, weights, long 이 적용된다", () => {
+  const front = "^(\\S*/)?gradlew"
+  const heavy = compileHeavy({ ...HEAVY, exclusive: [front], weights: { [front]: 3 }, long: [front] })
+  const calls = [
+    ["bash", "-c", "cd backend && ./gradlew test"],
+    ["bash", "-c", "cd backend\n./gradlew test"],
+    ["bash", "-c", "cd backend & ./gradlew test"],
+    ["bash", "-c", 'echo "$(./gradlew test)"'],
+    ["bash", "-euo", "pipefail", "-c", "./gradlew test"],
+    ["/bin/bash", "-lc", "./gradlew test"],
+  ]
+  for (const argv of calls) assert.deepEqual([classify(argv, heavy), weightOf(argv, heavy, 4).weight, laneOf(argv, heavy)], ["exclusive", 3, "long"], argv.join(" "))
 })
 
 describe("막지 않는 명령", () => {
@@ -212,6 +227,8 @@ describe("설정을 읽는 저장소", () => {
     assert.ok(wrappedOf('cd "$DIR" && ./gradlew test'))
     assert.ok(wrappedOf("cd 없는-폴더; ./gradlew test"))
     for (const joined of ["&", "|"]) assert.ok(wrappedOf(`cd ${plain} ${joined} ./gradlew test`))
+    for (const joined of ["&&", "&&\n", "||"]) assert.ok(wrappedOf(`cd ${plain} ${joined} ls & ./gradlew test`), joined)
+    passes(`ls & cd ${plain} && ./gradlew test`)
     assert.ok(wrappedOf(`ls | cd ${plain}; ./gradlew test`))
     passes(`ls | cat; cd ${plain} || exit; ./gradlew test`)
   })
