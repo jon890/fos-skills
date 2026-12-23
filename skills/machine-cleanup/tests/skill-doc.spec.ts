@@ -70,6 +70,12 @@ describe("홈서버 절차(REQ3, REQ6, REQ7, REQ12)", () => {
     assert.ok(targets.includes("**표에 없는 용도는 3단계 승인에서 용도마다 두 가지를 함께 묻는다.**"))
   })
 
+  test("ssh 로 접속하기 전에 지정한 컴퓨터가 오버레이의 host 와 같은지 확인하고, 승인 질문에 host 를 적는다", () => {
+    const check = doc.indexOf("**접속하기 전에 `$HOST` 가 사용자가 지정한 컴퓨터인지 확인한다.**")
+    assert.ok(check > 0 && check < doc.indexOf('ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" true'))
+    assert.ok(doc.includes("질문과 묶음 이름에 「홈서버」 와 `$HOST` 를 붙인다"))
+  })
+
   test("이미지, 백업, 운영 checkout 은 잠금 아래에서 지우고 prune -a 와 sudo 는 스킬이 돌리지 않는다", () => {
     assert.ok(doc.includes('**Docker 이미지, 백업, 운영 checkout 의 브랜치와 워크트리는 `--lock "$LOCK"` 으로 돌린다.**'))
     assert.ok(doc.includes("**sudo 가 필요한 명령은 직접 돌리지 않는다.**"))
