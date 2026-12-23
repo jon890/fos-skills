@@ -2400,6 +2400,35 @@ describe("먼저 띄운 worker 가 고친 파일과의 겹침", () => {
     assert.equal(r.code, 0, r.stdout)
   })
 
+  test("worker 가 커밋했다가 원래대로 되돌린 파일은 고친 파일로 세지 않는다", () => {
+    const { file, tree } = launched("담당: `src/ui/**`\n")
+    const retry = join(tree, "src/net/retry.ts")
+    const before = readFileSync(retry, "utf8")
+    for (const text of ["export const retry = 2\n", before]) {
+      write(retry, text)
+      git("-C", tree, "add", "-A")
+      git("-C", tree, "commit", "-q", "-m", "change")
+    }
+    const r = run(["--repo", repo, "--active", file, spec("spec-new", "담당: `src/net/**`\n")])
+    assert.equal(r.code, 0, r.stdout)
+  })
+
+  test("띄운 뒤 다시 합친 기준 브랜치가 squash 로 머지되고 지워졌으면 남의 변경을 그 worker 의 것으로 세지 않는다", () => {
+    mergedByOthers()
+    const commit = git("-C", repo, "rev-parse", "HEAD~1").trim()
+    // worker 는 release 의 커밋에서 갈라져 제 커밋을 한 뒤, 기준 브랜치에 더해진 남의 커밋을 합친다
+    const others = git("-C", repo, "rev-parse", "HEAD").trim()
+    const { file, tree } = launched("담당: `src/ui/**`\n", { base: "feat-gone", base_commit: commit })
+    git("-C", tree, "reset", "-q", "--hard", commit)
+    write(join(tree, "src/ui/own.ts"), "export const own = 1\n")
+    git("-C", tree, "add", "-A")
+    git("-C", tree, "commit", "-q", "-m", "own")
+    git("-C", tree, "merge", "-q", "-m", "합친다", others)
+    git("-C", repo, "update-ref", "refs/remotes/origin/main", commit)
+    const r = run(["--repo", repo, "--active", file, spec("spec-new", "담당: `src/net/**`\n")])
+    assert.equal(r.code, 0, r.stdout)
+  })
+
   test("워크트리를 읽지 못하면 선언한 폴더 겹침을 막는다", () => {
     const { file, tree } = launched("담당: `src/net/**`\n")
     rmSync(tree, { recursive: true, force: true })
