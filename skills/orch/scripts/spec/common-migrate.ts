@@ -120,15 +120,18 @@ export type MigrationPlan = {
 }
 
 // 사본의 줄마다 지울지 정한다. 모르는 것은 남긴다
-function classify(copy: string, known: Known): { drop: Set<number>; items: TopItem[] } {
+function classify(copy: string, known: Known): { drop: Set<number>; items: TopItem[]; unclosed: number } {
   const lines = splitRuleLines(copy)
   const kinds = lineKinds(lines)
   const items = topItems(copy)
+  // 닫지 않은 코드 블록은 파일 끝까지 이어진다. 그 블록이 든 항목은 뒤의 저장소 글까지 품으므로 지우지 않는다. 없으면 -1
+  const unclosed = kinds.at(-1) === "code" || kinds.at(-1) === "open" ? kinds.lastIndexOf("open") : -1
   const isKnown = (index: number) => lines[index].trim() === "" || matchKnown(lines[index], known) !== null
   const drop = new Set<number>()
   const span = (head: number, end: number) => Array.from({ length: end - head }, (_, offset) => head + offset)
   const marks = ruleMarks(copy)
   for (const item of items) {
+    if (unclosed >= item.head && unclosed < item.end) continue
     const rows = span(item.head, item.end)
     const own = marks.filter((mark) => mark.no - 1 >= item.head && mark.no - 1 < item.end)
     const current = item.name !== null && RULE_NAMES.includes(item.name)
@@ -153,7 +156,7 @@ function classify(copy: string, known: Known): { drop: Set<number>; items: TopIt
     if (rows.every(isKnown)) for (const row of rows) drop.add(row)
     index = end
   }
-  return { drop, items }
+  return { drop, items, unclosed }
 }
 
 export function planMigration(repo: string, opts: { file?: string; template?: string } = {}): MigrationPlan {
@@ -174,7 +177,7 @@ export function planMigration(repo: string, opts: { file?: string; template?: st
   const copy = raw!
   const known = knownSentences(template)
   const lines = splitRuleLines(copy)
-  const { drop, items } = classify(copy, known)
+  const { drop, items, unclosed } = classify(copy, known)
 
   // 값. 지울 줄에서만 읽는다. 남는 줄의 값은 그 줄과 함께 남는다
   const found = new Map<string, Set<string>>()
@@ -196,6 +199,7 @@ export function planMigration(repo: string, opts: { file?: string; template?: st
   })
 
   const blocked: string[] = []
+  if (unclosed >= 0) blocked.push(`${unclosed + 1}줄: 코드 블록이 닫히지 않아 어디까지가 예시인지 알 수 없다. 여는 줄과 같은 글자로 같은 길이 이상인 줄을 넣어 닫는다`)
   const defaults = valueDefaults(trackedFiles(main))
   const now = slotValues(main, config, configured)
   const values: CommonValues = {}

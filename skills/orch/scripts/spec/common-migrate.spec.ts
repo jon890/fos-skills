@@ -114,9 +114,19 @@ test("틀의 제목과 주석은 지우고, 아래에 남길 줄이 있는 제�
 })
 
 test("저장소의 코드 블록은 안에 다른 코드 블록 표시가 있어도 닫는 줄까지 통째로 남긴다", () => {
-  const block = ["````md", "```", "## 공통 규칙 (모든 worker)", "```", "npm run ours", "````"]
+  const block = ["````md", "```", "- 지정된 워크트리에서만 작업한다.", "```", "npm run ours", "````"]
   const plan = world(`## 우리 절\n\n${block.join("\n")}\n`).plan()
   assert.deepEqual([texts(plan.keep), plan.remove], [["## 우리 절", ...block], []])
+})
+
+test("닫히지 않은 코드 블록이 있으면 그 뒤의 저장소 글을 지우지 않고 줄 번호로 막는다", () => {
+  for (const close of ["  ```", "  ```` 끝", ""]) {
+    const copy = `- 낡은 규칙 <!-- orch-rule: status-only -->\n  \`\`\`\`bash\n  npm test\n${close}\n- 우리 규칙 하나\n\n## 우리 절\n우리 문단\n`
+    const plan = world(copy).plan()
+    assert.deepEqual(plan.remove, [], close)
+    for (const mine of ["- 우리 규칙 하나", "## 우리 절", "우리 문단"]) assert.ok(texts(plan.keep).includes(mine), mine)
+    assert.match(plan.blocked.join("\n"), /^2줄: 코드 블록이 닫히지 않아/m)
+  }
 })
 
 const COPY = [
