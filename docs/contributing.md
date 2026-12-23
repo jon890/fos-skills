@@ -160,6 +160,7 @@ ORCH_SCRIPTS_DIR="$(git rev-parse --show-toplevel)/skills/orch/scripts" orch loo
 
 폴더마다 어떤 파일을 두는지는 [코드 구조의 "디렉터리 배치"](code-architecture.md#디렉터리-배치)에 있어요.
 
+- Claude 의 Bash 호출을 막는 새 규칙은 `hooks.json` 에 따로 등록하지 않고 `skills/orch/hooks/lib/bash-rules.ts` 의 목록에 더해요. 따로 등록하면 명령마다 node 가 하나씩 더 떠서 `plugin-manifest.spec.ts` 가 막아요.
 - 스킬 전용 훅과 스크립트는 그 스킬 안에 둬요. Git 훅과 Claude 실행 훅을 같은 폴더에 모으지 않아요.
 - 스킬 이름과 호출 명령은 유지돼요. 플러그인은 갱신하면 새 배치를 받아요.
 - 옛 경로의 스킬 사본이나 호환 링크는 저장소에 남기지 않아요. 팀 내보내기는 팀의 `skills/<이름>/` 구조를 유지하고 상대 참조도 맞춰요.

@@ -12,6 +12,7 @@ import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isMain } from "../../../../../modules/kit/is-main.ts"
+import { BASH_RULES } from "../../../hooks/lib/bash-rules.ts"
 import { CONFIG_FILE, judgeOrca, judgeShell, loadMachinePolicy, loadRepoConfig, machinePolicyFile, orcaCall, repoConfigFile, repoIdentity, type ConfigFile } from "../distribution/multi-mac-policy.ts"
 import { agentOf, realOrca } from "./orca-wrapper.ts"
 import { readListedWords } from "../private-words.ts"
@@ -66,17 +67,19 @@ function firstOrca(pathValue: string): string | null {
   return null
 }
 
-function hooksRegistered(): string | null {
+export function hooksRegistered(file = HOOKS_JSON, rules: readonly { file: string }[] = BASH_RULES): string | null {
   let text: string
   try {
-    text = readFileSync(HOOKS_JSON, "utf8")
+    text = readFileSync(file, "utf8")
   } catch (e) {
     return `hooks.json 을 읽지 못했다: ${(e as Error).message}`
   }
   const data = JSON.parse(text) as { hooks?: Record<string, Array<{ matcher?: string; hooks?: Array<{ command?: string }> }>> }
   const has = (event: string, file: string, matcher?: string) =>
     (data.hooks?.[event] ?? []).some((g) => (matcher === undefined || g.matcher === matcher) && (g.hooks ?? []).some((h) => h.command?.includes(file)))
-  if (!has("PreToolUse", "block-cross-mac.ts", "Bash")) return "PreToolUse(Bash) 에 block-cross-mac.ts 가 없다"
+  // 0.630.0 까지의 hooks.json 은 규칙을 직접 등록했다. 그 뒤로는 진입점이 규칙 목록에서 골라 부른다
+  const throughGate = has("PreToolUse", "bash-gate.ts", "Bash") && rules.some((rule) => rule.file === "block-cross-mac.ts")
+  if (!throughGate && !has("PreToolUse", "block-cross-mac.ts", "Bash")) return "PreToolUse(Bash) 에 block-cross-mac.ts 가 없다"
   if (!has("SessionStart", "multi-mac-env.ts")) return "SessionStart 에 multi-mac-env.ts 가 없다"
   return null
 }

@@ -3,17 +3,15 @@
 // hook 의 main 을 이 프로세스에서 부르고 stdin 대신 입력 글을 넘긴다. 워크트리와 git 프로세스는 만들지 않는다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { after, describe, test } from "node:test"
-import { fileURLToPath } from "node:url"
 import { inProcess } from "../tests/helpers/in-process.ts"
 import { linkedWorktree, repoRunner } from "../tests/helpers/repo-git.ts"
 import { main as gitAfterCd } from "./block-git-after-cd.ts"
 import { main } from "./block-worktree-path.ts"
-
-const HOOKS_JSON = fileURLToPath(new URL("./hooks.json", import.meta.url))
+import { BASH_RULES } from "./lib/bash-rules.ts"
 
 type Decision = { hookSpecificOutput: { hookEventName: string; permissionDecision: string; permissionDecisionReason: string } }
 
@@ -315,9 +313,7 @@ describe("block-worktree-path", () => {
     assert.equal(JSON.parse(cdOnCommit.stdout).hookSpecificOutput.permissionDecision, "deny")
   })
 
-  test("hooks.json 의 Bash 훅이 이 파일을 node 로 부른다", () => {
-    const entries = JSON.parse(readFileSync(HOOKS_JSON, "utf8")).hooks.PreToolUse as { matcher: string; hooks: { command: string }[] }[]
-    const commands = entries.filter((entry) => entry.matcher === "Bash").flatMap((entry) => entry.hooks.map((hook) => hook.command))
-    assert.ok(commands.includes('node --disable-warning=ExperimentalWarning "${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/block-worktree-path.ts"'))
+  test("Bash 규칙 목록에 이 파일이 있다", () => {
+    assert.ok(BASH_RULES.some((rule) => rule.file === "block-worktree-path.ts"))
   })
 })

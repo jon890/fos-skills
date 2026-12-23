@@ -1,5 +1,5 @@
 // git worktree 의 대상 경로와, 그 저장소가 Orca 자리를 쓰는지 판정한다.
-// block-worktree-path.ts, worktree-create.ts, block-direct-merge.ts 가 이 파일을 같이 쓴다. hooks 맨 위의 .ts 는 hooks.json 등록 대상이라 여기 둔다.
+// block-worktree-path.ts, worktree-create.ts, block-direct-merge.ts 가 이 파일을 같이 쓴다. hooks 맨 위의 .ts 는 hooks.json 이나 lib/bash-rules.ts 에 올리는 대상이라 여기 둔다.
 //
 // 자리:
 //     허용 자리는 <주 checkout>/worktrees/<저장소 이름>/ 아래다.

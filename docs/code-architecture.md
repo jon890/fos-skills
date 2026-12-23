@@ -75,7 +75,7 @@
 | `.claude-plugin/plugin.json` | 플러그인 이름, version, 담을 스킬과 검토 에이전트의 경로 | `claude plugin install`, 세션 시작 |
 | `scripts/release/bump-plugin-version.ts` | main 트리의 변경 이력 조각을 적용해 스킬 버전을 올리고, push 범위의 스킬 CHANGELOG 와 조각으로 플러그인 version 과 `.claude-plugin/CHANGELOG.md` 를 올린다 | `.github/workflows/plugin-version.yml` |
 | `scripts/release/skill_changes.ts` | 변경 이력 조각(`<스킬>/changes/<슬러그>.<등급>.md`)의 형식 검사, 머지 순서 정렬, 스킬 버전과 CHANGELOG 절 적용 | `scripts/release/check-skill-docs.ts`, `scripts/release/bump-plugin-version.ts` |
-| `skills/orch/hooks/` | Claude Code 실행 훅. `hooks.json` 이 `<이름>.ts` 를 PATH 의 node 로 부르고, Codex 용 등록은 `codex-hooks.json` 이 맡는다. 무엇을 거부하는지와 판정은 각 파일 머리 주석이 소유한다 | 세션 시작, 압축 직전, 사용자 입력, Bash 호출 전, 워크트리를 만들 때 |
+| `skills/orch/hooks/` | Claude Code 실행 훅. `hooks.json` 이 `<이름>.ts` 를 PATH 의 node 로 부르고, Codex 용 등록은 `codex-hooks.json` 이 맡는다. Bash 호출 전에는 진입점 `bash-gate.ts` 하나만 뜨고, `lib/bash-rules.ts` 의 목록에서 그 명령에 걸릴 수 있는 규칙만 골라 돌린다. 무엇을 거부하는지와 판정은 각 파일 머리 주석이 소유한다 | 세션 시작, 압축 직전, 사용자 입력, Bash 호출 전, 워크트리를 만들 때 |
 | `skills/orch/githooks/dispatch.mjs` | worker 워크트리에 거는 git 훅 본체. `scripts/lib/launch/commit-check.ts` 가 워크트리의 git 관리 폴더에 복사해 건다. 동작과 종료 코드는 머리 주석이 소유한다. Claude 훅이 아니다([ADR-036](adr/036-worker-commit-korean-check.md)) | worker 워크트리의 git |
 | `<스킬>/SKILL.md` | 그 스킬의 절차. 자기 스크립트를 `$SKILL_DIR` 로 부른다 | Claude |
 | `extensions/work-board/bin/board.ts` | 보드 편집 명령. orch 명령은 이 파일을 띄우지 않고 `modules/work-board/` 의 보드 저장소 함수를 부른다 | 코디네이터, 사람 |

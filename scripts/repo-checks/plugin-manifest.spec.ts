@@ -63,6 +63,17 @@ describe("플러그인 매니페스트", () => {
     for (const path of hooks) accessSync(join(ROOT, path))
   })
 
+  // Bash 명령마다 도는 훅은 하나당 node 하나다. 새 규칙은 skills/orch/hooks/lib/bash-rules.ts 의 목록에 더한다
+  test("Bash 호출 전에 도는 훅은 진입점 하나만 등록한다", () => {
+    type Group = { matcher?: string; hooks: { command?: string }[] }
+    const matchesBash = (matcher = "") => matcher === "" || matcher === "*" || new RegExp(`^(?:${matcher})$`).test("Bash")
+    const commands = (load(PLUGIN).hooks as string[]).flatMap((path) => {
+      const groups: Group[] = load(join(ROOT, path)).hooks?.PreToolUse ?? []
+      return groups.filter((group) => matchesBash(group.matcher)).flatMap((group) => group.hooks.map((hook) => hook.command))
+    })
+    assert.deepEqual(commands, ['node --disable-warning=ExperimentalWarning "${CLAUDE_PLUGIN_ROOT}/skills/orch/hooks/bash-gate.ts"'])
+  })
+
   test("보드가 플러그인 루트로 부르는 스크립트가 있다", () => {
     const source = readFileSync(join(ROOT, "extensions/work-board/hooks/register.js"), "utf8")
     const paths = [...source.matchAll(/\$\.plugin\.root \+ ['"](\/[^'"]+\.(?:ts|js))['"]/g)].map((m) => m[1])

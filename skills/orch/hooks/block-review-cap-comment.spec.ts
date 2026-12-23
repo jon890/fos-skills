@@ -5,13 +5,14 @@
 // 저장소 위치를 묻는 git 은 가벼운 가짜(tests/helpers/repo-git.ts)가 답한다. 그 밖의 자식 실행은 거절되어 spawned 에 남는다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { evalNodeBin } from "../../../modules/testkit/inproc-bin.ts"
 import { tempDir } from "../../../modules/testkit/temp.ts"
 import { withGitHub } from "../scripts/lib/github/port.ts"
 import { bodyMatchesRequest, main, reviewCommentPosts } from "./block-review-cap-comment.ts"
+import { BASH_RULES } from "./lib/bash-rules.ts"
 import { BOT, BOT_SETTING, receipt } from "../tests/fixtures/codex-review.ts"
 import { fakeBin, type FakeBin } from "../tests/fixtures/fake-bin.ts"
 import { portCallLine } from "../tests/fixtures/github-memory-model.ts"
@@ -118,13 +119,8 @@ test("요청 댓글은 본문 전체나 한 줄이 같을 때만 맞고 명령�
   assert.equal(variable[0].uncertain, true)
 })
 
-test("재리뷰 상한 댓글 훅을 Bash 훅에 등록한다", () => {
-  const config = JSON.parse(readFileSync(new URL("./hooks.json", import.meta.url), "utf8"))
-  assert.ok(
-    config.hooks.PreToolUse.some(
-      (entry: { matcher?: string; hooks?: { command?: string }[] }) => entry.matcher === "Bash" && entry.hooks?.some((hook) => hook.command?.includes("block-review-cap-comment.ts")),
-    ),
-  )
+test("재리뷰 상한 댓글 훅이 Bash 규칙 목록에 있다", () => {
+  assert.ok(BASH_RULES.some((rule) => rule.file === "block-review-cap-comment.ts"))
 })
 
 // 회차는 앞 영수증에 P1 지적이 있던 재리뷰만 센다. 마지막 영수증을 뺀 커밋마다 고친 P1 스레드를 둔다

@@ -11,6 +11,7 @@ import { main as orchPaths } from "../scripts/paths/orch_paths.ts"
 import { throughEntry } from "../tests/helpers/entry-start.ts"
 import { inProcess } from "../tests/helpers/in-process.ts"
 import { main } from "./block-shared-pr-body.ts"
+import { BASH_RULES } from "./lib/bash-rules.ts"
 
 test("진입점은 orch paths tmp 를 orch_paths 스크립트로 넘긴다", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "orch-test-"))
@@ -115,7 +116,6 @@ test("Bash 훅은 공유 임시 폴더 바로 아래의 PR 본문만 막는다",
   assert.equal(await invoke(`cd "${process.cwd()}" && gh pr create --body-file body.md`, "/tmp"), "")
 })
 
-test("PR 본문 검사를 Bash 훅에 등록한다", () => {
-  const config = JSON.parse(readFileSync(new URL("./hooks.json", import.meta.url), "utf8"))
-  assert.ok(config.hooks.PreToolUse.some((entry) => entry.matcher === "Bash" && entry.hooks.some((hook) => hook.command.includes("block-shared-pr-body.ts"))))
+test("PR 본문 검사가 Bash 규칙 목록에 있다", () => {
+  assert.ok(BASH_RULES.some((rule) => rule.file === "block-shared-pr-body.ts"))
 })
