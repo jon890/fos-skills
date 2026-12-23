@@ -204,7 +204,7 @@ git grep -nE '(pathOf|ensure)\("(state|heavy-slot|hooks-state)"|NAMES\.state|NAM
 | `ORCH_QUEUE_JOIN_DIR` 의 `queue-join/<pid>/` | 머지 큐 | 경로를 넘기는 `merge-with-finish` 가 큐 실행권을 쥔다. 실행권이 살아 있으면 미룬다. `merge-queue.lock` 은 자식이 나중에 잡아 이것만으로는 모자란다 |
 | `auto-merge/`, `bot-prs/` 의 로그 파일 | `merge-with-finish` 의 표준 출력 | 위와 같다. 실행권을 잡기 전과 놓은 뒤는 그 명령의 프로세스가 도는지로 확인한다 |
 | 자동 머지와 봇 PR 기록 안의 로그 경로 | 다음 틱의 루프 | 옮길 때 경로를 고친다 |
-| `ORCH_MAIN_GUARD_RECEIPT` 의 `launched-workers/not-main/` 파일 | 우회를 물려받는 자식 명령 | PR 1 이 절대경로 옆에 파일 이름을 더해 넘긴다. 새 버전은 이름으로 구간에서 찾고, 옛 버전은 절대경로를 그대로 쓴다 |
+| `ORCH_MAIN_GUARD_RECEIPT` 의 `launched-workers/not-main/` 파일 | 우회를 물려받는 자식 명령 | PR 1 이 절대경로 옆에 파일 이름을 더해 넘긴다. 새 버전은 이름으로 구간에서 찾고, 이름 칸이 없으면 절대경로의 마지막 이름을 쓴다. 옛 버전은 절대경로를 그대로 쓴다 |
 | 이벤트 핸들러의 `hooks/<이벤트>.lock` | 핸들러를 부른 명령 자신 | 잠금을 쥔 pid 가 살아 있으면 미룬다 |
 | `handover.err` | 넘겨받는 새 루프의 표준 오류 | 옮기기는 넘겨주기가 없을 때만 한다 |
 | Orca 메시지의 `log=<경로>` | 코디네이터 | 앞 메시지의 경로는 옮긴 뒤 열리지 않는다. `orch paths state/<옛 이름>` 으로 찾는다 |
