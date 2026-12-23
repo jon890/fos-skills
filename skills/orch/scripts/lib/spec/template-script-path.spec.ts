@@ -58,7 +58,7 @@ for (const [name, command, helpText] of [
   ["worker-ask", "worker ask", /0 ASKED 나 3 이면 턴을 끝내고[\s\S]*3 SENT-RUN, 5 출력된 메시지를 읽고/],
   ["migration", "queue reserve", /renewed.*기존 파일/],
   ["wait-in-turn", "queue gate", /GATE-FAIL.*다시 검사/],
-  ["feedback-add", "feedback add", /--structural/],
+  ["feedback-add", "feedback add", /--unguarded/],
   ["study-candidates", "study add", /--memo.*실제 선택/],
   ["knowledge-candidates", "knowledge add", /--source.*담당자 확인/],
 ] as const) {

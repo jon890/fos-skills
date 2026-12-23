@@ -69,16 +69,16 @@ export const STUDY_HELP: Record<string, HelpDoc> = {
   },
 }
 
-// `orch feedback --help` 의 동작 목록 뒤에 붙는 글. 코디네이터가 후보를 다시 보는 순서다. 올리는 세 기준은 feedback add 에 있다
+// `orch feedback --help` 의 동작 목록 뒤에 붙는 글. 코디네이터가 후보를 다시 보는 순서다. 적는 기준은 feedback add 에 있다
 export const FEEDBACK_GUIDE = `다시 보는 때
-  doctor 가 FEEDBACK-OPEN 을 낸 날과 여러 worker 의 머지가 끝난 뒤다. 설정 feedback.reviewer 에 담당을 두면 코디네이터는 판정하지 않고, orch request 로 들어온 반영 요청만 PR 로 처리하고 알린다.
+  doctor 가 FEEDBACK-OPEN, FEEDBACK-HELD 를 낸 날과 여러 worker 의 머지가 끝난 뒤다. 설정 feedback.reviewer 에 담당을 두면 코디네이터는 판정하지 않고, orch request 로 들어온 반영 요청만 PR 로 처리하고 알린다.
 판정
   1. list --open 으로 본다. fos-skills 에서는 collect 로 모든 저장소의 후보를 모은다. 대상이 \`확인 필요\` 면 core 몫이다.
   2. core 스킬에 필요한지 먼저 본다. 저장소 몫이면 set --status 후보 --target "이 저장소" --repo <그 저장소> 로 돌려보낸다.
-  3. 근거(파일과 줄, 로그, 재발 기록)를 지금 설치본과 대조한다. 기준에 못 미치거나 이미 고쳐졌으면 기각, 원인이나 재발 근거가 부족하면 다시 볼 조건을 적어 보류한다.
-올리기와 반영
-  4. 고칠 후보를 스킬과 저장소로 나눠 근거와 함께 사용자에게 한 번에 묻는다.
-  5. 고른 것만 지시서로 써 worker 에게 맡긴다. 같은 스킬은 PR 하나로 묶는다. PR 이 열리면 채택 #PR 로 바꾼다.
+  3. 근거(파일과 줄, 로그, 재발 기록)를 지금 설치본과 대조한다. add 의 기준을 모두 채우면 고치고, 하나라도 못 채우거나 이미 고쳐졌으면 기각한다. 옛 보류도 같다.
+반영
+  4. 도구의 결함은 사용자에게 묻지 않고 고쳐 결과만 알린다. 일하는 방식, 비용, 사용자에게 보이는 절차가 달라지는 것만 한 번에 묻는다.
+  5. 고칠 것을 지시서로 써 worker 에게 맡긴다. 같은 스킬은 PR 하나로 묶는다. PR 이 열리면 채택 #PR 로 바꾼다.
   6. core 몫은 머지돼 플러그인 버전이 오른 뒤 notify 를 부른다. 저장소 몫은 기각하거나 PR 이 머지되면 cleanup sweep 이나 doctor 가 휴지통으로 옮긴다. PR 이 머지 없이 닫혔고 다시 볼 것이면 후보로 돌린다.
 `
 
@@ -87,35 +87,34 @@ export const FEEDBACK_HELP: Record<string, HelpDoc> = {
     command: "orch feedback list",
     purpose: "개선 후보를 `slug 상태 제목`(탭 구분)으로 낸다.",
     args: "[--open] [--repo DIR]",
-    options: [["--open", "후보와 보류만"], REPO],
+    options: [["--open", "후보와 옛 보류만"], REPO],
     exit: EXIT,
   },
   "feedback add": {
     command: "orch feedback add",
     purpose:
-      "스킬 개선 후보를 적는다. 유의미하고(실제 시간이나 실패가 준다), 단순 함정이 아니며, 스크립트, 검사기, 구조로 막을 수 있을 때만 적고 세 이유를 각각 쓴다. 후보 파일은 add 와 set 으로만 고친다. 설명을 바꾸려면 앞 후보를 기각하고 새 이름으로 적는다.",
-    args: '--slug 이름 --title 제목 --target "core 스킬 | 이 저장소" --skill 스킬 --file 스킬파일 --situation 상황 --problem 문제 --want 바라는기능 --evidence 근거 --significance 이유 --nontrivial 이유 --structural 방법 [--repo DIR]',
+      "스킬 개선 후보를 적는다. 원인을 확인했고, 두 번 이상 났거나 작업이나 자료를 잃었고, 이미 막는 검사가 없을 때만 적는다. 아니면 완료 보고에 한 줄로만 남긴다. 후보 파일은 add 와 set 으로만 고친다. 설명을 바꾸려면 앞 후보를 기각하고 새 이름으로 적는다.",
+    args: '--slug 이름 --title 제목 --target "core 스킬 | 이 저장소" --skill 스킬 --file 스킬파일 --situation 상황 --problem 문제 --want 바라는기능 --evidence 근거 --cause 원인 (--times 횟수 | --lost 잃은것) --unguarded 확인 [--repo DIR]',
     options: [
       ["--slug", "영문 소문자, 숫자, 하이픈"],
       ["--title", "무엇이 안 됐는지 쉬운 말로"],
       ["--target", "다른 저장소에서도 생기면 core 스킬, 아니면 이 저장소"],
       ["--skill, --file", "스킬 이름과 파일"],
-      ["--situation", "어떤 일을 하다가"],
-      ["--problem", "무엇이 잘못됐고 무엇을 잃었는지"],
-      ["--want", "core 가 해 주면 되는 것"],
+      ["--situation", "하던 일"],
+      ["--problem", "무엇이 잘못됐는지"],
+      ["--want", "막는 스크립트나 구조"],
       ["--evidence", "세션, 로그, 파일과 줄"],
-      ["--significance", "유의미한 이유"],
-      ["--nontrivial", "단순 함정이 아닌 이유"],
-      ["--structural", "구조로 막는 방법"],
+      ["--cause", "확인한 원인. 추정은 안 된다"],
+      ["--times, --lost", "발생 횟수(2 이상), 잃은 작업이나 자료. 하나는 준다"],
+      ["--unguarded", "찾아본 검사와 못 막는 이유"],
       REPO,
     ],
     exit: "0 적음, 1 같은 이름이 있다, 2 사용법 오류",
   },
   "feedback set": {
     command: "orch feedback set",
-    purpose:
-      "상태를 바꾼다. 채택은 세 기준을 채우고 사용자가 고른 개선의 PR 이 열린 뒤, 기각은 기준에 못 미치거나 이미 고쳐졌을 때다. 추정뿐이면 `보류(이유와 다시 볼 조건)` 로 둔다. 중복은 `기각(중복: [저장소/]이름)` 이다.",
-    args: '--slug 이름 --status "후보 | 채택 #PR | 기각(이유) | 보류(이유)" [--target "core 스킬 | 이 저장소"] [--repo DIR]',
+    purpose: "상태를 바꾼다. 채택은 고치는 PR 이 열린 뒤, 기각은 add 의 기준에 못 미치거나 이미 고쳐졌을 때다. 중복은 `기각(중복: [저장소/]이름)` 이다.",
+    args: '--slug 이름 --status "후보 | 채택 #PR | 기각(이유)" [--target "core 스킬 | 이 저장소"] [--repo DIR]',
     options: [["--slug", "list 의 첫 칸"], ["--status", "새 상태"], ["--target", "몫을 바꿀 때"], REPO],
     exit: EXIT,
   },

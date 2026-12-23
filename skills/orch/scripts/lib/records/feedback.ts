@@ -31,8 +31,23 @@ export function validStatus(value: string): boolean {
   return reason !== undefined && reason.trim() !== ""
 }
 
+// 보류는 더 쓰지 않는다. 옛 파일을 읽을 때만 나온다
+export function isHeld(candidate: Candidate): boolean {
+  return candidate.values.상태.startsWith("보류(")
+}
+
 export function isOpen(candidate: Candidate): boolean {
-  return candidate.values.상태 === "후보" || candidate.values.상태.startsWith("보류(")
+  return candidate.values.상태 === "후보" || isHeld(candidate)
+}
+
+// 적는 기준 세 가지를 판단 칸 한 줄로 쓴다. 옛 파일의 판단 칸은 이유의 꼴이 달라 내용을 해석하지 않는다
+export function judgment(criteria: { cause: string; times?: number; lost?: string; unguarded: string }): string {
+  return [
+    `확인한 원인: ${criteria.cause}`,
+    ...(criteria.times === undefined ? [] : [`발생 횟수: ${criteria.times}`]),
+    ...(criteria.lost === undefined ? [] : [`잃은 것: ${criteria.lost}`]),
+    `막는 검사가 없다는 확인: ${criteria.unguarded}`,
+  ].join(" / ")
 }
 
 export function render(title: string, values: Record<Field, string>): string {
@@ -133,7 +148,8 @@ export function parseLegacy(text: string, source: string): Legacy[] {
     if (values.판단 === "확인 필요") values.판단 = judgments.join(" / ")
     // 원문 전체를 근거에 남겨 알 수 없는 칸과 파일 앞의 메모도 잃지 않는다.
     values.근거 = `${source}:${start + 1}; ${values.근거}; 원문: ${oneLine(i === 0 ? lines.slice(0, starts[1] ?? lines.length).join("\n") : section.join("\n"))}`
-    if (!validStatus(values.상태)) values.상태 = "보류(확인 필요: 옛 메모의 판정을 확인한다)"
+    // 상태를 모르거나 보류였던 옛 메모는 다시 판정할 후보로 옮긴다. 보류한 이유는 근거의 원문에 남는다
+    if (!validStatus(values.상태) || values.상태.startsWith("보류(")) values.상태 = "후보"
     const heading = section.find((line) => /^#{1,2} /.test(line))
     const title = heading?.replace(/^#{1,2} /, "").replace(/^\d+\.\s*/, "") || "확인 필요: 제목이 없는 옛 메모"
     return { title, values }

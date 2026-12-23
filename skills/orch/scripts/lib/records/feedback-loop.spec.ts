@@ -191,6 +191,28 @@ test("보드는 후보와 받은 알림을 저장소별로 세고 보류는 뺀�
   assert.equal(localFeedbackCount(local, repos), 3)
 })
 
+test("이미 있는 보류 파일은 모아 보기에서 보류로 묶고 저장소 몫은 저장소 묶음에 남긴다", () => {
+  const files = [candidate(local, "held", "보류(나중)", "core 스킬"), candidate(local, "old", "보류(나중)"), candidate(local, "own", "보류(나중)", "이 저장소")]
+  const texts = files.map((file) => readFileSync(file, "utf8"))
+  const { rows, errors } = collectFeedback([
+    { name: "fos-skills", path: core },
+    { name: "sample", path: local },
+  ])
+  assert.deepEqual(
+    rows.map((row) => [row.candidate.slug, row.group]),
+    [
+      ["held", "보류"],
+      ["old", "보류"],
+      ["own", "저장소 몫"],
+    ],
+  )
+  assert.deepEqual(errors, [])
+  assert.deepEqual(
+    files.map((file) => readFileSync(file, "utf8")),
+    texts,
+  )
+})
+
 // 기본 알림 경로는 터미널 핸들이 없어 받는 메인 없음으로 읽힌다
 test("PR 머지 뒤 실제 version 변경 commit이 있어야 알림 대상으로 분류한다", () => {
   assert.equal(releasedVersion(core, merged), "1.1.0")

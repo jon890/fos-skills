@@ -277,10 +277,11 @@
 ## 스킬 개선 후보 보고
 
 <!-- 후보를 다시 보는 때와 판정은 orch feedback --help 가 소유한다. -->
-- 다음 작업에도 도움이 될 스킬 개선 후보는 `orch feedback add` 로 기록한다. <!-- orch-rule: feedback-add -->
+- 원인을 확인했고, 두 번 이상 났거나 작업이나 자료를 잃었고, 이미 막는 검사가 없는 스킬 개선 후보만 `orch feedback add` 로 기록한다. <!-- orch-rule: feedback-add -->
+  - 하나라도 못 채우면 파일로 만들지 않고 `worker_done` 에 한 줄로만 남긴다.
 - `worker_done` 에 「스킬 개선 후보 N건: <이름 목록>」 또는 「스킬 개선 후보 없음」을 적는다. <!-- orch-rule: skill-feedback -->
 - 스킬 파일은 직접 고치지 않는다. <!-- orch-rule: no-skill-edit -->
-  - 코디네이터가 사용자와 정한 뒤 고친다.
+  - 코디네이터가 판정해 고친다.
 
 ## 공부 후보 보고
 
