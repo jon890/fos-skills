@@ -1,7 +1,7 @@
 # 문서마다 담을 것과 가독성 검사
 
 4단계(가독성)에서 읽는다.
-원본과의 대조는 [`sources.md`](sources.md) 가, 한국어 표현은 korean-check 가 소유한다.
+원본과의 대조는 [`sources.md`](sources.md) 가 갖고, 한국어 표현은 [`korean-core.md`](../../../../export-only-skills/korean-check/references/korean-core.md) 를 따른다.
 
 ## 문서마다 담을 것
 
@@ -42,4 +42,13 @@ node export-only-skills/korean-check/scripts/check.ts "$DOC"
 ```
 
 - 둘 다 0 이어야 한다. 종료 코드를 바꾸지 않는 경고(NEST, SECT)도 고친다.
-- 스크립트가 못 보는 분량과 나누는 방식은 [korean-check 의 writing-structure.md](../../../../export-only-skills/korean-check/references/writing-structure.md) 「분량 구간」, 「긴 문서에서 나누는 방식」, 「내용 점검」 으로 판정한다. 이 저장소의 설명 문서는 훑어 찾는 글이라 「긴 문서」 다.
+- 스크립트가 못 보는 분량과 나누는 방식은 아래 "나누는 기준" 으로 판정한다. 이 저장소의 설명 문서는 훑어 찾는 긴 문서다.
+
+## 나누는 기준
+
+- 한 단락이나 목록에 항목이 셋 이상이면 하위 목록으로 나눈다.
+- 한 단락이 여러 주제를 담으면 제목, 목록, 표 중 가장 작은 구조로 나눈다.
+- 항목이 셋 이상이고 모두 같은 속성을 가지면 표로 바꾼다. 속성이 항목마다 다르면 들여쓰기로 둔다.
+- 표와 본문, 요약에서 같은 사실을 되풀이하지 않는다.
+- 독자가 판단하거나 행동하는 데 필요하지 않은 내부 세부는 뺀다.
+- 링크 없는 관련 목록을 두지 않는다. 정보보다 제목과 강조가 많으면 구조를 줄인다.

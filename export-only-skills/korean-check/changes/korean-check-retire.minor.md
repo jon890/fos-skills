@@ -1,0 +1,3 @@
+- 호환성: `korean-check` 를 스킬로 부를 수 없어요. 글 규칙은 `references/korean-core.md` 를 읽고, 검사는 편집 훅과 `scripts/check.ts` 가 해요.
+- 호환성: 예시, 글 구조, 의미 점검 기준 문서를 지우고 `references/korean-style.md` 에는 금지어 표만 남겼어요.
+- 검사기의 발견 줄에 권장 표현이 함께 나오고, 오탐일 때 할 일을 알려요. `--staged` 의 `권장 표현:` 줄은 발견 줄로 합쳤어요.
