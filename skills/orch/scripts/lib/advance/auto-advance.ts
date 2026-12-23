@@ -64,7 +64,7 @@ function busyOf(repo: string, item: Record<string, unknown>, launches: ReturnTyp
   if (!runs.size) return null
   const live = { paths: new Set<string>(), dispatches: new Set<string>() }
   for (const id of runs) {
-    const got = workerRows(id, undefined, { strict: true, requireShape: true })
+    const got = workerRows(id, undefined, { strict: true, requireShape: true, remember: "live" })
     if (!got.ok) return null
     for (const row of openRows(got.rows)) {
       const path = worktreeOf(row)

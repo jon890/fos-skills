@@ -154,7 +154,7 @@ export function main(argv: string[]): number {
   }
   // 이 저장소의 워크트리에 있는 worker 만 센다(ownWorktree)
   const rowsOf = (run: string) => {
-    const got = workerRows(run)
+    const got = workerRows(run, undefined, { remember: "live" })
     return got.ok ? { ok: true as const, rows: got.rows.filter((row) => ownWorktree(repo, row)) } : got
   }
   const workers = collectWorkers({ runs, rowsOf, settings, now, screens: screenMarks(repo), waiting: (_run, row) => pauseReason(String(row.dispatchId)) })

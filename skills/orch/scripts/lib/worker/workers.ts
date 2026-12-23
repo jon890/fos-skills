@@ -3,14 +3,19 @@
 // orch-doctor.ts(--run 의 worker 판정은 workerRows, Orca 형식 점검은 missingRowKeys 를 쓴다),
 // board-handoff.ts 의 --return(stopWorker 로 그 항목의 일하는 worker 를 멈춘다).
 
-import { readFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject, objectOr } from "../../core/json.ts"
 import { LIVE_DISPATCH } from "../../core/workers.ts"
 import { LIVE_WORKER } from "./worker-state.ts"
+import { readWorkers, workerPage } from "./worker-pages.ts"
+import type { PageRequest, WorkerMemory, WorkerPage } from "./worker-pages.ts"
 import { writeBoard } from "../board/board-file.ts"
 import { git } from "../git.ts"
-import { closeTerminal, orcaJson } from "../orca.ts"
+import { machineDir } from "../machine/machine.ts"
+import { closeTerminal, orcaBin, orcaJson } from "../orca.ts"
 import type { RunOptions } from "../proc.ts"
 
 type Json = Record<string, unknown>
@@ -35,6 +40,9 @@ export function brokenRow(row: Json): boolean {
   const live = LIVE_DISPATCH.has(row.dispatchStatus) || LIVE_WORKER.has(String(row.workerState ?? ""))
   return live && missingRowKeys(row).length > 0
 }
+
+const wellShaped = (rows: readonly unknown[]): boolean => rows.every((row) => isObject(row) && !brokenRow(row))
+const SHAPE_ERROR = "worker-list 의 worker 목록이나 필수 키가 올바르지 않다"
 
 // {브랜치: 워크트리 경로}.
 export function worktreePaths(repo: string): Map<string, string> {
@@ -87,20 +95,54 @@ export function branchWorktree(repo: string, branch: string): { ok: true; found:
   return { ok: true, found: null }
 }
 
+// 끝까지 읽은 행의 기억(worker-pages.ts). 루프의 틱은 프로세스마다 새로 떠서 머신 폴더의 파일에 둔다. 없거나 깨졌으면 끝까지 읽는다
+const memoryDir = (): string => join(machineDir(), "worker-lists")
+function memoryFile(run: string): string {
+  const key = createHash("sha256").update(`${orcaBin()}\0${run}`).digest("hex")
+  return join(memoryDir(), `${key}.json`)
+}
+
+function loadMemory(run: string): WorkerMemory | null {
+  try {
+    const { rows, readAt } = objectOr(JSON.parse(readFileSync(memoryFile(run), "utf8")))
+    return Array.isArray(rows) && rows.every((row) => isObject(row) && !!row.dispatchId) && typeof readAt === "number" ? { rows, readAt } : null
+  } catch {
+    return null
+  }
+}
+
+// 쓰지 못하면 다음 조회가 끝까지 읽을 뿐이라 알리지 않는다. 끝난 Run 의 파일이 쌓이지 않게 오래 쓰지 않은 것을 함께 지운다
+const MEMORY_KEEP_MS = 7 * 24 * 60 * 60 * 1000
+function saveMemory(run: string, memory: WorkerMemory): void {
+  try {
+    mkdirSync(memoryDir(), { recursive: true })
+    writeFileAtomic(memoryFile(run), JSON.stringify(memory))
+    for (const name of readdirSync(memoryDir())) {
+      const file = join(memoryDir(), name)
+      if (Date.now() - statSync(file).mtimeMs > MEMORY_KEEP_MS) rmSync(file, { force: true })
+    }
+  } catch {
+    /* 위 주석 */
+  }
+}
+
+// worker-list 의 행을 모든 페이지에 걸쳐 읽는다. 첫 페이지만 읽으면 다른 worker 를 놓친다(lib/orca.ts 머리 주석).
 // strict 는 doctor 가 쓰던 계약이다. 객체가 아닌 응답은 실패하고 객체가 아닌 행은 건너뛴다.
 // 시간 초과로 실패한 페이지는 같은 인자로 한 번만 더 읽는다. 다른 실패는 바로 반환한다.
-// worker-list 의 행을 모든 페이지에 걸쳐 읽는다. 첫 페이지만 읽으면 다른 worker 를 놓친다(lib/orca.ts 머리 주석).
+// remember 는 끝까지 읽은 행을 기억해 두고 다음에는 바뀔 수 있는 것만 읽는다(worker-pages.ts 머리 주석). 돌려주는 행의 범위와 순서는 같다.
+//   all   끝난 행도 쓰는 자리(루프의 틱). 닫을 수 있는 터미널이 남은 끝난 행까지 새로 읽는다
+//   live  살아 있는 행만 쓰는 자리. 끝난 옛 행의 소유 상태는 앞서 읽은 값일 수 있다
 export function workerRows(
   run: string | null,
   opts?: RunOptions,
-  options: { strict?: boolean; requireShape?: boolean; shapeStatus?: boolean } = {},
+  options: { strict?: boolean; requireShape?: boolean; shapeStatus?: boolean; remember?: "all" | "live" } = {},
 ): { ok: true; rows: Json[]; shapeOk?: boolean } | { ok: false; error: string } {
-  const rows: Json[] = []
   const seen = new Set<string>()
   let shapeOk = true
-  let cursor = ""
-  for (;;) {
-    const args = ["orchestration", "worker-list", ...(run ? ["--run", run] : []), "--limit", "100", ...(cursor ? ["--cursor", cursor] : [])]
+  const fetch = ({ state, cursor }: PageRequest): { ok: true; page: WorkerPage } | { ok: false; error: string } => {
+    if (cursor && seen.has(cursor)) return { ok: false, error: "worker-list 의 다음 페이지가 앞 페이지와 같다" }
+    if (cursor) seen.add(cursor)
+    const args = ["orchestration", "worker-list", ...(run ? ["--run", run] : []), ...(state ? ["--terminal-state", state] : []), "--limit", "100", ...(cursor ? ["--cursor", cursor] : [])]
     let got = orcaJson<unknown>(args, opts)
     if (!got.ok && got.timedOut) got = orcaJson<unknown>(args, opts)
     if (!got.ok) return got
@@ -108,18 +150,27 @@ export function workerRows(
     const result = objectOr(got.data)
     // 자동 진행(shapeStatus)과 세션 마무리(requireShape)는 살아 있는 행의 형식을 확인하지 못하면 worker 가 없다고 판단하지 않는다.
     // 끝난 옛 행은 키가 빠져도 형식 실패로 보지 않는다(brokenRow). doctor 의 strict 조회는 모든 행의 누락 키를 따로 출력하므로 기존 동작을 유지한다.
-    shapeOk &&= isObject(got.data) && Array.isArray(result.workers) && result.workers.every((row) => isObject(row) && !brokenRow(row))
-    if (options.requireShape && (!Array.isArray(result.workers) || result.workers.some((row) => !isObject(row) || brokenRow(row)))) {
-      return { ok: false, error: "worker-list 의 worker 목록이나 필수 키가 올바르지 않다" }
-    }
-    const listed = Array.isArray(result.workers) ? result.workers : []
-    rows.push(...(options.strict ? listed.filter(isObject) : listed.map((value) => objectOr(value))))
-    const next = objectOr(result.page).nextCursor
-    cursor = typeof next === "string" ? next : ""
-    if (!cursor) return { ok: true, rows, ...(options.shapeStatus ? { shapeOk } : {}) }
-    if (seen.has(cursor)) return { ok: false, error: "worker-list 의 다음 페이지가 앞 페이지와 같다" }
-    seen.add(cursor)
+    const listed = isObject(got.data) && Array.isArray(result.workers) && result.workers.every(isObject)
+    if ((state && !listed) || (options.requireShape && !(listed && wellShaped(result.workers as unknown[])))) return { ok: false, error: SHAPE_ERROR }
+    shapeOk &&= listed
+    return { ok: true, page: workerPage(result, Array.isArray(result.workers) ? result.workers : []) }
   }
+  const memory = run && options.remember ? loadMemory(run) : null
+  const reading = readWorkers(memory, Date.now(), options.remember === "all")
+  let step = reading.next()
+  while (!step.done) {
+    const got = fetch(step.value)
+    // 좁힌 조회의 실패는 끝까지 읽기로 돌아간다
+    if (!got.ok && !step.value.state) return got
+    step = reading.next(got.ok ? got.page : null)
+  }
+  const { rows: listed, memory: next } = step.value
+  // 기억에서 온 행까지 함께 본다. 키가 빠진 살아 있는 행은 기억해도 다음 조회가 새로 읽는다(worker-pages.ts 의 changeable)
+  shapeOk &&= wellShaped(listed)
+  if (options.requireShape && !shapeOk) return { ok: false, error: SHAPE_ERROR }
+  if (run && options.remember && next) saveMemory(run, next)
+  const rows = options.strict ? listed.filter(isObject) : listed.map((value) => objectOr(value))
+  return { ok: true, rows, ...(options.shapeStatus ? { shapeOk } : {}) }
 }
 
 // 그 워크트리의 worker-list 행. 살아 있는 dispatch 를 먼저 고르고, 같은 상태끼리는 목록의 뒤쪽이다. 없으면 null.
