@@ -7,7 +7,7 @@ export const CONFIG_GUIDE = `저장소마다 다른 것을 두는 자리(폴더�
   글: overlay.md. 값이나 명령으로 적을 수 없는 절차와 판단. templates/overlay.md 를 복사해 채운다.
   worker 가 지킬 고유 규칙: specs/spec-common.md. \`orch spec common-check --help\`
 자주 바꾸는 값
-  검증 명령: worker.common.verify_command. 기준 브랜치: finish.base_branch
+  검증 명령: worker.common.verify_command. 기준 브랜치: finish.base_branch. 바꾸면 \`git remote set-head origin <브랜치>\` 도 부른다
   머지 전 최신 base 합치기: queue.require_up_to_date. 겹칠 때만이면 queue.up_to_date_when 을 overlap
   배포 완료 기다리기: finish.deploy_workflow 와 finish.deploy_branch
   루프의 자동 머지: queue.auto_merge 와 queue.auto_review
@@ -24,7 +24,7 @@ export const INIT_GUIDE = `확인 파일
   changes: {"op":"set","path":"절.키","value":값} 이나 {"op":"unset","path":"절.키"}. 제안과 정리 후보에서 사용자가 고른 것만 넣는다.
   spec_values: worker.common 의 나머지 값. format_command 는 꼭 정하고(없으면 false), 다른 값은 기본값과 다를 때만 적는다.
 확인받기
-  기준 브랜치, 필수 CI 체크, 검증 명령은 근거와 함께 묻고 나머지는 기본값을 따른다. trusted_bots(믿는 리뷰 봇)는 반드시 따로 확인받는다.
+  기준 브랜치, 필수 CI 체크, 검증 명령은 근거와 함께 묻고 나머지는 기본값을 따른다. trusted_bots(믿는 리뷰 봇)는 반드시 따로 확인받아 changes 에 queue.auto_review.trusted_bots 로 넣는다.
   적용한 검증 명령이 나중에 실패하면 고칠 명령을 확인받아 input 으로 다시 적용한다. 확인 전에는 실행하지 않는다.
 `
 
@@ -53,5 +53,5 @@ export const FRAGMENTS_GUIDE = `여러 저장소가 함께 쓰는 지침 조각
 반영하기
   1. 작업 워크트리에서 sync 로 차이를 본다.
   2. sync --apply 로 표지 사이만 바꾼다. FRAGMENT-INVALID 가 하나라도 있으면 아무 파일도 쓰지 않는다.
-  3. orch doctor 의 FRAGMENT-OK 를 확인하고 그 저장소에 PR 을 연다.
+  3. 같은 워크트리에서 부른 orch doctor 의 FRAGMENT-OK 를 확인하고 그 저장소에 PR 을 연다.
 `

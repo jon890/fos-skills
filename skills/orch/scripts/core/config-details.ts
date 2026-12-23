@@ -13,7 +13,8 @@ const DAYS = "타입: 0 이상의 수나 그렇게 읽히는 문자열"
 
 export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "queue.required": "타입: 비지 않은 문자열이나 그 목록. 쉼표가 든 체크 이름은 목록으로 둔다",
-  "queue.verify_merged_when": "합친 사본 검사 명령은 설정이 아니라 .orch/hooks/verify-merged.ts 에 둔다",
+  "queue.verify_merged_when":
+    "합친 사본 검사 명령은 설정이 아니라 .orch/hooks/verify-merged.ts 에 둔다. overlap 은 같은 파일을 고친 PR 이 앞서 머지됐을 때만, code 는 문서만 바꾼 PR 이 아니면 늘, always 는 모두 검사한다",
   "queue.docs_glob": "타입: 비지 않은 문자열이나 그 비지 않은 목록",
   "queue.up_to_date_when": "overlap 은 require_up_to_date 가 true 여야 한다. 겹침 규칙은 `orch queue overlap --help`",
   "queue.shared_paths": `타입: 비지 않은 Python 정규식 문자열이나 그 비지 않은 목록(| 로 잇는다). ${OVERLAP}`,

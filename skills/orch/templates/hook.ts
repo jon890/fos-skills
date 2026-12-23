@@ -34,8 +34,8 @@
 //   HOOK-FAIL <이벤트> lock: 앞 실행이 끝난 뒤 다시 부른다
 //
 // 아래는 verify-merged 의 예다. 검증 명령만 두고, 사본 만들기와 머지는 머지 큐에 맡긴다.
-// 배포(after-queue)면 앞에 `if (input.code_prs.length === 0) process.exit(0)` 를 두어 문서만 머지했을 때 건너뛰고,
-// 실패하면 10 대신 배포 명령의 종료 코드로 끝낸다. 머지는 이미 끝났으므로 실패한 배포만 다시 한다.
+// 배포(after-queue)면 앞에 `if (input.code_prs.length === 0) process.exit(0)` 를 두어 문서만 머지했을 때 건너뛰고(문서 PR 은 queue.docs_glob 으로 가린다. 없으면 모두 코드 PR 이다),
+// 실패하면 10 대신 배포 명령의 종료 코드로 끝낸다. 머지는 이미 끝났으므로 배포 명령만 직접 다시 돌린다.
 import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 
