@@ -38,7 +38,7 @@ function throwsAt(fn: () => unknown, path: string, value: string): void {
 }
 
 test("빈 설정에서 판정 함수는 옮기기 전과 같은 기본값을 낸다", () => {
-  assert.deepEqual(compileHeavy(undefined), { exclusive: [], normal: [], light: [], wait_idle: [], local_only: [], long: [], weights: [] })
+  assert.deepEqual(compileHeavy(undefined), { exclusive: [], normal: [], light: [], wait_idle: [], local_only: [], require_slot: [], long: [], weights: [] })
   assert.equal(remoteSettings(undefined), null)
   assert.equal(remoteSettings({}), null)
   assert.deepEqual(remoteSettings(REMOTE_MIN), { host: "h", commands: [/x/], when: "always", slots: 2, secrets: [], browsers: [] })
@@ -62,6 +62,7 @@ test("show --all 의 value 기본값은 판정 함수가 빈 설정에서 쓰는
     "heavy.light": heavy.light,
     "heavy.wait_idle": heavy.wait_idle,
     "heavy.local_only": heavy.local_only,
+    "heavy.require_slot": heavy.require_slot,
     "heavy.long": heavy.long,
     "heavy.weights": Object.fromEntries(heavy.weights.map(([re, n]) => [re.source, n])),
     "remote.when": remote.when,

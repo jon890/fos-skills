@@ -78,6 +78,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "heavy.wait_idle": `${REGEXP_LIST}. 이미지 빌드처럼 대기열 밖의 무거운 프로세스가 대상이다`,
   "heavy.weights": '명령 조각에 맞는 값 가운데 가장 큰 값을 쓰고 안전 상한을 넘으면 상한으로 줄인다. 예: {"gradlew": 2}',
   "heavy.local_only": `${REGEXP_LIST}. 화면 비교처럼 macOS 에서만 같은 결과가 나오는 검사를 적는다. 한 번만이면 HEAVY_LOCAL=1 을 붙인다`,
+  "heavy.require_slot": `${REGEXP_LIST}. light 에도 맞는 조각은 막지 않는다. 쓰는 법과 예시는 orch slot heavy --help`,
   "heavy.long": `${REGEXP_LIST}. 한 번만 이 줄에 세우려면 orch slot heavy --long 을 쓴다. 적지 않으면 모듈 검사 줄에 서서 짧은 검사를 막는다`,
 
   "remote.host":
