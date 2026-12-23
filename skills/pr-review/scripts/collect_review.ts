@@ -23,7 +23,11 @@
 // 리뷰 스레드를 함께 내는 이유는 「회신」 단계가 THREAD_ID 로 회신하기 때문이다.
 // REST 댓글의 `path` 와 `line` 을 스레드의 것과 대조해 어느 지적에 회신할지 정한다.
 //
-// `diff_hunk`, `html_url`, `_links`, `reactions` 는 토큰만 차지하므로 빼고 `body` 는 잘라 낸다.
+// 소스마다 `bot` 을 함께 낸다. 계정 종류를 모르면 false 라 사람이 남긴 것으로 다룬다. 스레드는 답글까지 본다(`review_threads.ts`).
+// 푸시 전에 확인받을지만 이 값으로 정한다. 수정 지시로 받을지는 믿는 작성자 규칙이 정한다.
+//
+// `diff_hunk`, `html_url`, `_links`, `reactions` 는 토큰만 차지하므로 빼고, 리뷰와 인라인 댓글의 `body` 는 잘라 낸다.
+// 일반 댓글의 본문은 자르지 않는다. 봇이 지적 전체를 댓글 하나에 담는 일이 있고, 자른 본문을 다시 읽는 명령이 없다.
 // PR URL 이나 HOST/OWNER/REPO 를 주면 그 호스트만 조회한다.
 // `<owner> <repo>` 를 주면 대상과 같은 origin 의 호스트를 먼저 쓰고, 다르면 로그인 호스트에서 찾는다.
 // 로그인된 호스트 어디에도 그 저장소가 없으면 현재 디렉터리의 origin 으로 되돌아가고,
@@ -35,8 +39,9 @@ import { host, isMain, write } from "./io.ts"
 
 const HERE = import.meta.dirname
 
-const REVIEW_JQ = "[.[] | {id, body: .body[0:1000], state, author: .user.login}]"
-const COMMENT_JQ = "[.[] | {id, path, line, body: .body[0:500], author: .user.login, in_reply_to_id}]"
+const REVIEW_JQ = '[.[] | {id, body: .body[0:1000], state, author: .user.login, bot: (.user.type == "Bot")}]'
+const COMMENT_JQ = '[.[] | {id, path, line, body: .body[0:500], author: .user.login, bot: (.user.type == "Bot"), in_reply_to_id}]'
+const ISSUE_JQ = '[.[] | {id, body, author: .user.login, bot: (.user.type == "Bot"), association: .author_association}]'
 
 const USAGE = `사용법:
     collect_review.ts <owner> <repo> <PR번호> [--carried-from <PR번호> ...] [--carried-marker 문구]
@@ -134,9 +139,9 @@ export function main(args: string[]): number {
   const threads = join(HERE, "review_threads.ts")
   let failed = false
 
-  failed = run("## 1. GitHub Review (요약 리뷰가 담기는 곳)", ["gh", "api", `repos/${owner}/${repo}/pulls/${num}/reviews`, "--jq", REVIEW_JQ], env) || failed
-  failed = run("## 2. 인라인 코드 리뷰 댓글 (diff 라인에 달림)", ["gh", "api", `repos/${owner}/${repo}/pulls/${num}/comments`, "--jq", COMMENT_JQ], env) || failed
-  failed = run("## 3. 일반 PR(issue) 댓글", ["gh", "pr", "view", num, "--repo", `${owner}/${repo}`, "--comments"], env) || failed
+  failed = run("## 1. GitHub Review (요약 리뷰가 담기는 곳)", ["gh", "api", "--paginate", `repos/${owner}/${repo}/pulls/${num}/reviews?per_page=100`, "--jq", REVIEW_JQ], env) || failed
+  failed = run("## 2. 인라인 코드 리뷰 댓글 (diff 라인에 달림)", ["gh", "api", "--paginate", `repos/${owner}/${repo}/pulls/${num}/comments?per_page=100`, "--jq", COMMENT_JQ], env) || failed
+  failed = run("## 3. 일반 PR(issue) 댓글", ["gh", "api", "--paginate", `repos/${owner}/${repo}/issues/${num}/comments?per_page=100`, "--jq", ISSUE_JQ], env) || failed
   failed = run("## 4. 미해결 리뷰 스레드 (「회신」 단계의 대상)", [node, threads, "list", owner, repo, num], env) || failed
   for (const prior of carried) {
     const extra = marker ? ["--marker", marker] : []

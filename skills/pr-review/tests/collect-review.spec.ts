@@ -1,4 +1,4 @@
-// review-fix 의 collect_review 명령 경계 테스트. 가짜 gh 하나가 collect_review 와 그것이 부르는 review_threads 의 호출을 함께 받는다. review_threads 는 자식 대신 main 을 이 프로세스에서 부른다.
+// pr-review 의 collect_review 명령 경계 테스트. 가짜 gh 하나가 collect_review 와 그것이 부르는 review_threads 의 호출을 함께 받는다. review_threads 는 자식 대신 main 을 이 프로세스에서 부른다.
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import assert from "node:assert/strict"
@@ -10,9 +10,10 @@ import { setup, threadsResponse, type Rule } from "./helpers.ts"
 const COMMAND = main
 // ──
 
-const REVIEW_JQ = "[.[] | {id, body: .body[0:1000], state, author: .user.login}]"
-const COMMENT_JQ = "[.[] | {id, path, line, body: .body[0:500], author: .user.login, in_reply_to_id}]"
-const THREAD_LINE = '{"author":"bot","head":"x","id":"T0","line":0,"outdated":false,"path":"a.py","resolved":false}\n'
+const REVIEW_JQ = '[.[] | {id, body: .body[0:1000], state, author: .user.login, bot: (.user.type == "Bot")}]'
+const COMMENT_JQ = '[.[] | {id, path, line, body: .body[0:500], author: .user.login, bot: (.user.type == "Bot"), in_reply_to_id}]'
+const ISSUE_JQ = '[.[] | {id, body, author: .user.login, bot: (.user.type == "Bot"), association: .author_association}]'
+const THREAD_LINE = '{"author":"bot","bot":false,"head":"x","id":"T0","line":0,"outdated":false,"path":"a.py","resolved":false}\n'
 
 const CARRIED = JSON.stringify({
   data: {
@@ -44,7 +45,7 @@ function baseRules(): Rule[] {
   return [
     { match: ["pulls/5/reviews"], stdout: "REVIEWS\n" },
     { match: ["pulls/5/comments"], stdout: "COMMENTS\n" },
-    { match: ["view", "--comments"], stdout: "ISSUE\n" },
+    { match: ["issues/5/comments"], stdout: "ISSUE\n" },
     { match: ["graphql", "num=5"], stdout: threadsResponse([false]) },
     { match: ["graphql", "num=3"], stdout: CARRIED },
     { match: ["graphql", "num=4"], stdout: CARRIED },
@@ -56,7 +57,7 @@ const H2 = "## 2. 인라인 코드 리뷰 댓글 (diff 라인에 달림)\n"
 const H3 = "## 3. 일반 PR(issue) 댓글\n"
 const H4 = "## 4. 미해결 리뷰 스레드 (「회신」 단계의 대상)\n"
 const PLAIN = `${H1}REVIEWS\n${H2}COMMENTS\n${H3}ISSUE\n${H4}${THREAD_LINE}`
-const carriedLine = '{"author":"bot","head":"지적","id":"T9","line":4,"path":"b.py","pr":%PR%,"reply_url":"u1","resolved":true}\n'
+const carriedLine = '{"author":"bot","bot":false,"head":"지적","id":"T9","line":4,"path":"b.py","pr":%PR%,"reply_url":"u1","resolved":true}\n'
 
 describe("collect_review", () => {
   test("네 소스를 머리말과 함께 순서대로 내고 gh 인자를 지킨다", (t) => {
@@ -65,9 +66,9 @@ describe("collect_review", () => {
     const done = s.exec(COMMAND, ["o", "r", "5"])
     assert.deepEqual([done.code, done.stdout], [0, PLAIN])
     const calls = s.gh.calls()
-    assert.deepEqual(calls[0].argv, ["api", "repos/o/r/pulls/5/reviews", "--jq", REVIEW_JQ])
-    assert.deepEqual(calls[1].argv, ["api", "repos/o/r/pulls/5/comments", "--jq", COMMENT_JQ])
-    assert.deepEqual(calls[2].argv, ["pr", "view", "5", "--repo", "o/r", "--comments"])
+    assert.deepEqual(calls[0].argv, ["api", "--paginate", "repos/o/r/pulls/5/reviews?per_page=100", "--jq", REVIEW_JQ])
+    assert.deepEqual(calls[1].argv, ["api", "--paginate", "repos/o/r/pulls/5/comments?per_page=100", "--jq", COMMENT_JQ])
+    assert.deepEqual(calls[2].argv, ["api", "--paginate", "repos/o/r/issues/5/comments?per_page=100", "--jq", ISSUE_JQ])
     assert.deepEqual(calls[3].argv.slice(0, 2), ["api", "graphql"])
     // origin 이 대상 저장소와 같아 호스트를 구하려고 gh 를 따로 부르지 않았다
     assert.equal(calls.length, 4)

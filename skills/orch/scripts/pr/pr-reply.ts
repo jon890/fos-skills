@@ -1,7 +1,7 @@
 // 사용법: orch pr reply --pr <N> <회신 map> [--resolve (--fix-commit <SHA> | --no-fix)] [--dry-run] [--repo <owner>/<repo>]
 //
-// worker 가 자기 PR 의 리뷰 스레드에 회신하고 해결하는 명령이다. 안에서 review-fix 의 `review_threads.ts reply-batch` 를 부른다.
-// map 꼴, 회신을 리뷰 하나로 묶는 흐름, 실패 처리는 그 스크립트(skills/review-fix/scripts/review_threads.ts)가 소유한다.
+// worker 가 자기 PR 의 리뷰 스레드에 회신하고 해결하는 명령이다. 안에서 pr-review 의 `review_threads.ts reply-batch` 를 부른다.
+// map 꼴, 회신을 리뷰 하나로 묶는 흐름, 실패 처리는 그 스크립트(skills/pr-review/scripts/review_threads.ts)가 소유한다.
 //
 // 따로 둔 까닭: worker 가 `gh api` 로 답글과 resolveReviewThread 를 부르면 auto mode 분류기가 거부해 코디네이터가 대신 달았다(PR #1118).
 // 워크트리 권한 설정(worker/worktree-deny.ts)이 이 명령만 허용해, 허락 범위를 자기 PR 의 회신과 해결로 좁힌다.
@@ -16,7 +16,7 @@
 // map 을 stdin(`-`)으로 받으면 처음 한 번 읽어 두고 다시 부를 때도 같은 내용을 넘긴다.
 //
 // 종료 코드: reply-batch 의 종료 코드를 그대로 낸다(0 성공, 1 GitHub 호출 실패, 2 사용법 오류, 3 확인이 필요해 멈췄다).
-// 이 명령의 인자가 틀리면 2, review-fix 스크립트를 찾지 못하면 3 이다.
+// 이 명령의 인자가 틀리면 2, pr-review 스크립트를 찾지 못하면 3 이다.
 
 import { spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { rateLimitOutput } from "../lib/github/gh-rate-limit.ts"
 import { oneLine } from "../lib/output.ts"
-import { REPLY_MAP_FORMAT, replyMapExamples } from "../../../review-fix/scripts/review-map-help.ts"
+import { REPLY_MAP_FORMAT, replyMapExamples } from "../../../pr-review/scripts/review-map-help.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { PR_REPLY } from "../lib/help/tools.ts"
 
@@ -33,8 +33,8 @@ export const USAGE = `사용법: orch pr reply --pr <N> <회신 map> [--resolve 
 받는 꼴: ${REPLY_MAP_FORMAT}
 ${replyMapExamples("orch pr reply")}`
 const SHA = /^[0-9a-fA-F]{40}$/
-// 플러그인 번들에서 orch 와 review-fix 는 같은 skills 폴더 아래에 있다(lib/pr/merge-readiness.ts 의 threadsScript 와 같은 자리)
-export const THREADS_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "review-fix", "scripts", "review_threads.ts")
+// 플러그인 번들에서 orch 와 pr-review 는 같은 skills 폴더 아래에 있다(lib/pr/merge-readiness.ts 의 threadsScript 와 같은 자리)
+export const THREADS_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "pr-review", "scripts", "review_threads.ts")
 
 export class Usage extends Error {}
 
@@ -135,7 +135,7 @@ export function main(argv: string[], script = THREADS_SCRIPT, deps: ReplyDeps = 
     return 2
   }
   if (!existsSync(script)) {
-    console.error(`orch pr reply: review-fix 스크립트가 없다: ${script}. fos-skills 플러그인에 review-fix 스킬이 함께 설치돼야 한다`)
+    console.error(`orch pr reply: pr-review 스크립트가 없다: ${script}. fos-skills 플러그인에 pr-review 스킬이 함께 설치돼야 한다`)
     return 3
   }
   const pr = args[args.indexOf("--pr") + 1]

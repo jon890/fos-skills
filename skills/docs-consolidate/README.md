@@ -25,10 +25,10 @@
 - 기능 문서 대조 결과
 - 공통화 후보와 근거 또는 후보 없음
 - 공통화 모드에서는 문서 변경과 채택, 보류, 기각 결과
-- implementation 과 review-fix 가 적은 반복 실패 후보를 저장소 규칙으로 옮긴 결과 (공통화 모드)
+- implementation 과 pr-review 가 적은 반복 실패 후보를 저장소 규칙으로 옮긴 결과 (공통화 모드)
 
 ## 함께 쓰는 스킬
 
 - `verify`: 스펙과 구현의 일치 확인
-- `implementation`, `review-fix`: 반복될 실패를 후보로 적어요. 규칙 파일로 옮기는 일은 이 스킬이 해요
+- `implementation`, `pr-review`: 반복될 실패를 후보로 적어요. 규칙 파일로 옮기는 일은 이 스킬이 해요
 - `docs-audit`: 일반 문서 감사

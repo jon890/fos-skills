@@ -27,4 +27,17 @@ git grep -nE "^(<<<<<<< |=======$|>>>>>>> )" -- . ; echo "exit=$?"   # exit 1 �
 
 - 해결 결과는 커밋 전에 충돌 파일마다 한 줄로 요약해 사용자에게 확인받는다.
 - 머지나 rebase 커밋은 fix 커밋과 별도로 둔다. 회귀했을 때 따로 revert 할 수 있다.
-- base 동기화를 먼저 push 한 뒤 fix 를 진행한다.
+- base 동기화를 먼저 push 한 뒤 fix 를 진행한다. `checkout_pr.ts` 가 푸시하지 않은 커밋을 알렸으면 전체 커밋 목록을 확인받은 뒤 push 한다.
+- merge 했으면 `checkout_pr.ts` 가 낸 push 명령을 그대로 쓴다.
+
+## rebase 한 뒤의 push
+
+PR 에 이미 올라간 커밋이 바뀌어 앞서 받은 push 명령은 거절된다. 같은 브랜치에서 [fix.md](fix.md) 2단계를 다시 돌리면 아래 꼴의 강제 푸시 명령이 나온다. 원격과 브랜치는 그대로고, 조건은 rebase 전 PR head 커밋이다.
+
+```bash
+git push --force-with-lease=refs/heads/<head 브랜치>:<rebase 전 PR head 커밋> <원격> HEAD:refs/heads/<head 브랜치>
+```
+
+- 강제 푸시는 봇 리뷰만 반영할 때도 언제나 사용자에게 확인받는다. 지시서를 받은 worker 는 지시서를 따른다. 확인받을 때 `git log --oneline "$BASE..HEAD"` 로 커밋 목록을 보인다.
+- 그 사이 다른 사람이 PR 에 커밋을 올렸으면 명령이 3 으로 끝나거나 push 가 거절된다. 조건을 빼지 말고 그 커밋을 가져와 다시 맞춘다.
+- push 한 뒤 2단계를 다시 돌려 fix 커밋에 쓸 새 push 명령을 받는다.

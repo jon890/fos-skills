@@ -1,16 +1,16 @@
 #!/usr/bin/env node
-// PR 의 리뷰 댓글과 스레드를 읽는다. 호스트는 git remote 에서 자동으로 찾는다.
+// PR 의 리뷰 댓글과 스레드를 읽는다. 호스트는 저장소 이름으로 찾는다.
 //
 // usage: node gh-review-list.ts <owner/repo> <PR번호> [--thread <root댓글id>] [--mine]
 //
-// 호스트 판별은 gh-host.ts 가 소유한다. review-fix 는 같은 일을 scripts/gh_host.py 로 한다.
+// 호스트 판별은 gh_host.ts 가 소유한다.
 // --paginate 로 100 건을 넘겨 받는다. per_page 만 두면 넘는 댓글이 조용히 잘린다.
 //
 // 종료 코드: 0 낸다, 1 인자 오류나 호스트를 못 찾음이나 gh 실패
 
-import { spawnSync, write } from "../../../modules/kit/io.ts"
-import { isMain } from "../../../modules/kit/is-main.ts"
-import { detectHost, HostError } from "./gh-host.ts"
+import { spawnSync, write } from "./kit/io.ts"
+import { isMain } from "./kit/is-main.ts"
+import { HostError, resolveHost } from "./gh_host.ts"
 import { renderComments, type Comment } from "./render-comments.ts"
 
 function die(message: string): number {
@@ -41,11 +41,12 @@ export function main(argv: string[]): number {
 
   let host: string
   try {
-    host = detectHost()
+    const [owner, name] = repo.split("/")
+    host = resolveHost(owner, name)
   } catch (error) {
     if (!(error instanceof HostError)) throw error
     if (error.message) write(2, `${error.message}\n`)
-    return die("git remote 에서 호스트를 찾지 못했습니다. GH_HOST 를 지정하세요.")
+    return die("저장소의 호스트를 찾지 못했습니다. GH_HOST 를 지정하세요.")
   }
   const env = { ...process.env, GH_HOST: host }
   let me = ""

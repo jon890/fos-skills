@@ -24,7 +24,7 @@ node "$SKILL_DIR/../plan/scripts/overlay_paths.ts" --skill docs-consolidate
 
 ## 기능 검증 뒤: 후보 추출
 
-입력은 검증한 스펙, 변경 diff, verify 결과와 관련 기능·공유 계약, 그리고 implementation·review-fix 가 PR 본문이나 결과 보고에 적은 저장소 규칙 후보다.
+입력은 검증한 스펙, 변경 diff, verify 결과와 관련 기능·공유 계약, 그리고 implementation·pr-review 가 PR 본문이나 결과 보고에 적은 저장소 규칙 후보다.
 결과는 [문서 대조 양식](templates/document-review.md)으로 쓴다.
 
 | 단계 | 이름 | 통과 조건 |
@@ -38,7 +38,7 @@ node "$SKILL_DIR/../plan/scripts/overlay_paths.ts" --skill docs-consolidate
 - **합의한 동작을 코드에 맞춰 바꾸지 않는다.** 이 기능 문서의 오타와 누락만 고친다. 의미 차이는 spec, technical-design, implementation 으로 돌려보낸다.
 - 공통 책임 문서의 필요한 정합성 수정은 후보로 미루지 않는다. 변경한 ADR 과 도메인 규칙은 [결정 기록의 단계별 책임](../spec/references/document-ownership.md#결정-기록의-단계별-책임)과 [단계별 책임](../spec/references/document-ownership.md#단계별-책임)의 docs-consolidate 행대로 대조한다.
 - 관련 스펙과 계약만 읽는다. 저장소 전체 감사는 docs-audit 의 일이다.
-- implementation·review-fix 가 적은 저장소 규칙 후보(반복될 실패를 일반화한 규칙 한 줄과 제안한 넣을 곳)도 후보로 옮긴다.
+- implementation·pr-review 가 적은 저장소 규칙 후보(반복될 실패를 일반화한 규칙 한 줄과 제안한 넣을 곳)도 후보로 옮긴다.
 - 이 모드에서는 공유 계약을 새로 추출하거나 재구성하지 않고, 저장소 규칙 파일도 고치지 않는다.
 - 코드·스펙의 동작 의미가 그대로면 제품 실행 테스트를 반복하지 않는다.
 - 후보가 남아 있어도 기능 완료를 막지 않는다. 실제 모순이 동작을 바꾸면 verify 에 돌려보낸다.
