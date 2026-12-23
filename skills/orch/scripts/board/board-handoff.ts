@@ -337,10 +337,14 @@ function sayUnowned(env: Env, record: HandoffRecord): void {
     if (got.ok) open.push(...got.pulls.filter((pull) => pull.open && !pull.fork).map((pull) => `PR ${pull.number}`))
     else open.push(`${mask(branch, readPrivateWords())} 의 PR(조회 실패)`)
   }
-  if (open.length > 0)
-    say(
-      `HANDOFF-UNOWNED ${record.id} ${open.join(", ")} 은 이 맥이 더 머지하지 않고 ${env.peer.environment} 도 자동으로 맡지 않는다. 다음: ${env.peer.environment} 에서 그 브랜치의 worker 를 띄우거나 \`orch queue merge <PR>\` 로 직접 건다`,
-    )
+  if (open.length === 0) return
+  // 되돌려 보낸 기능이면 상대가 띄운 worker 의 PR 은 상대가 다시 맡는다. 어느 PR 인지는 이 맥이 알 수 없다
+  const returning = readRecords(env.repo).some((r) => r.role === "receive" && r.peer.id === env.peer.id && issueKey(r.issue) === issueKey(record.issue))
+  const state = returning ? "가 띄운 worker 의 PR 이 아니면 자동으로 맡지 않는다" : "도 자동으로 맡지 않는다"
+  const check = returning ? "직접 띄운 worker 의 PR 인지 확인하고, 아니면 " : ""
+  say(
+    `HANDOFF-UNOWNED ${record.id} ${open.join(", ")} 은 이 맥이 더 머지하지 않고 ${env.peer.environment} ${state}. 다음: ${env.peer.environment} 에서 ${check}그 브랜치의 worker 를 띄우거나 \`orch queue merge <PR>\` 로 직접 건다`,
+  )
 }
 
 // 넘길 검증 기록. 잠금 안에서 읽어 쓰는 중인 사건을 놓치지 않는다. 사건의 이유와 근거는 사람이 쓴 글이고 메시지에서는 인코딩돼 경계 검사가 보지 못하므로 여기서 비공개 낱말을 본다
