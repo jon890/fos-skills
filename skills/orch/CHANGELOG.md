@@ -1,5 +1,10 @@
 # CHANGELOG: orch
 
+## 0.192.4 (2026-12-23)
+
+- `orch board ignore` 로 뺀 PR 이 못 맞춘 머지 알림(`BOARD-UNMATCHED`)에 다시 나오지 않아요. 이미 빼 둔 PR 의 남은 기록은 다음 보드 동기화가 지워요.
+- `BOARD-UNMATCHED` 안내에 관계없는 PR 을 빼는 `orch board ignore` 명령이 항목과 PR 번호를 채워 나와요.
+
 ## 0.192.3 (2026-12-23)
 
 - 훅이 없어진 `orch worker nudge` 와 `orch wait` 를 쓰라고 안내하지 않는다. 훅과 도움말이 없는 명령을 가리키면 테스트가 실패한다.
