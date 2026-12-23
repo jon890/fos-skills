@@ -10,8 +10,9 @@
 //   4. 같은 기능 폴더의 항목
 // 1, 2 단계에서 둘 이상이면 가장 최근 stepAt 을 고른다. 3, 4 단계에서 둘 이상이면 고르지 않고 many 다(같은 업무·기능의 열린 항목이 둘이면 잘못 만든 것이다).
 // explicit(지시서의 `보드 항목 id:`)가 있으면 순서를 보지 않는다. 그 항목이 다른 기능 폴더를 따라가면 conflict, 보드에 없으면 none 이다(새로 만든다).
+// 그 id 의 항목이 없고 다른 항목이 그 id 를 흡수했으면(absorbed 칸) 흡수한 항목이다.
 
-import type { BoardItem } from "./board-details.ts"
+import { itemById, type BoardItem } from "./board-details.ts"
 import { boardWorkerRows } from "./board-workers.ts"
 import { FEATURE_STAGE_FORM, ORDER, featureStageOfLine, featureStageText, followStageLine, unreadFeatureStageLine, type FeatureStage } from "./feature-stages.ts"
 
@@ -45,7 +46,7 @@ function latest(rows: BoardItem[]): BoardItem | undefined {
 
 export function findBoardItem(items: BoardItem[], q: BoardQuery): BoardFind {
   if (q.explicit) {
-    const given = items.find((item) => item.id === q.explicit)
+    const given = itemById(items, q.explicit)
     if (!given) return { none: true }
     return otherFeature(given, q.feature) ? { conflict: given.id } : { item: given }
   }

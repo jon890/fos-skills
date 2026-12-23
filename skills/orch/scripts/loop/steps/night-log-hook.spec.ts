@@ -43,10 +43,10 @@ afterEach(() => {
 })
 
 // 훅을 이 프로세스에서 부른다. 홈과 기계 설정은 가짜 홈의 것이다
-async function hook(input: Record<string, unknown>): Promise<string> {
+async function hook(input: Record<string, unknown>, now?: Date): Promise<string> {
   const done = await inProcess(
     () => {
-      process.stdout.write(hookOutput(input))
+      process.stdout.write(hookOutput(input, now))
       return 0
     },
     { env: { HOME: home, ORCH_MACHINE_CONFIG: join(home, "machine.json"), ORCH_DIR: undefined }, runner: (argv, opts, refuse) => repoGit(refuse)(argv, opts) },
@@ -144,6 +144,77 @@ describe("아침 안내 훅", () => {
     assert.equal(await hook({ hook_event_name: "UserPromptSubmit", cwd: repo, session_id: "s3" }), "")
     process.env.ORCH_DIR = join(repo, ".orch")
     assert.equal(readProgress(repo).notifiedOn, today())
+  })
+})
+
+describe("보드 정리 안내", () => {
+  const at = (time: string) => new Date(`2026-12-24T${time}:00+09:00`)
+  const prompt = (text: string, session = "s1", now = at("09:00"), cwd = repo) => hook({ hook_event_name: "UserPromptSubmit", cwd, session_id: session, prompt: text }, now)
+  const putBoard = () => {
+    mkdirSync(join(repo, ".orch", "state"), { recursive: true })
+    writeFileSync(join(repo, ".orch", "board.json"), JSON.stringify({ items: [] }))
+  }
+  const tidied = (date: string, finished = true) => writeFileSync(join(repo, ".orch", "state", "board-tidy.json"), JSON.stringify({ date, finished }))
+
+  test("밤사이 기록이 없어도 그날 첫 사용자 입력에 세션마다 한 번 안내하고, 보드가 없으면 조용하다", async () => {
+    assert.equal(await prompt("안녕"), "")
+    putBoard()
+    assert.equal(await hook({ hook_event_name: "SessionStart", cwd: repo, session_id: "s1" }, at("09:00")), "")
+    assert.match(await prompt("안녕"), /orch board tidy/)
+    assert.equal(await prompt("다음 일"), "")
+    assert.match(await prompt("안녕", "s2"), /orch board tidy/)
+  })
+
+  test("오늘 정리를 끝냈으면 안내하지 않고, 05시 59분은 전날, 06시는 오늘로 본다", async () => {
+    putBoard()
+    tidied("2026-12-23")
+    assert.equal(await prompt("안녕", "s1", at("05:59")), "")
+    assert.match(await prompt("안녕", "s1", at("06:00")), /orch board tidy/)
+    tidied("2026-12-24")
+    assert.equal(await prompt("안녕", "s2"), "")
+    tidied("2026-12-24", false)
+    assert.match(await prompt("안녕", "s3"), /orch board tidy/, "중간에 멈춘 정리는 다시 안내한다")
+  })
+
+  for (const [name, text] of [
+    ["Orca 알림", "\n  You have 1 orchestration message. Run `orca orchestration check`."],
+    ["여러 건의 Orca 알림", "You have 3 orchestration messages."],
+    ["하위 에이전트의 완료 알림", "<task-notification>\n<task-id>a</task-id>"],
+    ["머리가 붙은 시스템 알림", "[SYSTEM NOTIFICATION - NOT USER INPUT]\n완료"],
+    ["다른 세션의 글이 든 사용자 차례", "Another Claude session sent a message:\n<agent-message>고쳐 주세요</agent-message>"],
+    ["로컬 명령의 기록", "<local-command-caveat>Caveat: 아래는 로컬 명령의 기록이다</local-command-caveat>\n<command-name>/reload-plugins</command-name>"],
+    ["다른 세션이 보낸 글", '<cross-session-message from="x">안녕</cross-session-message>'],
+  ]) {
+    test(`${name}이 먼저 와도 안내하지 않고, 그 뒤 첫 사용자 입력에서 안내한다`, async () => {
+      putBoard()
+      assert.equal(await prompt(text), "")
+      assert.equal(existsSync(join(repo, ".orch", "state", "board-tidy-hook")), false)
+      assert.match(await prompt("안녕"), /orch board tidy/)
+    })
+  }
+
+  test("사용자가 붙여 넣은 글과 알림 문구를 인용한 글은 사용자 입력이다", async () => {
+    putBoard()
+    assert.match(await prompt('<pasted_content id="1">You have 1 orchestration message</pasted_content>'), /orch board tidy/)
+    assert.match(await prompt("왜 You have 1 orchestration message 가 떠?", "s2"), /orch board tidy/)
+  })
+
+  test("사람 없는 원격 인스턴스는 자동 입력에서도 안내하고, 워크트리의 worker 에게는 안내하지 않는다", async () => {
+    putBoard()
+    const tree = join(sandbox, "tree")
+    linkedWorktree(repo, tree)
+    assert.equal(await prompt("안녕", "s1", at("09:00"), tree), "")
+    writeFileSync(join(home, "machine.json"), JSON.stringify({ machine: { unattended: true } }))
+    assert.match(await prompt("You have 1 orchestration message."), /orch board tidy/)
+  })
+
+  test("보드 정리 기록이 깨져도 밤사이 기록 안내는 나온다", async () => {
+    putBoard()
+    writeFileSync(join(repo, ".orch", "state", "board-tidy.json"), "{")
+    writeRecord(yesterday())
+    const text = await hook({ hook_event_name: "UserPromptSubmit", cwd: repo, session_id: "s1", prompt: "안녕" })
+    assert.match(text, /orch night morning/)
+    assert.doesNotMatch(text, /orch board tidy/)
   })
 })
 

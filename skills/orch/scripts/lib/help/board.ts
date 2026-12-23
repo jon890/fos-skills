@@ -291,6 +291,15 @@ export const SYNC: HelpDoc = {
   exit: "0 반영했다(건너뛴 항목이 있어도), 1 보드를 읽지 못했거나 명령 실패, 2 사용법 오류",
 }
 
+export const TIDY: HelpDoc = {
+  command: "orch board tidy",
+  purpose:
+    "하루(한국 시간 06시부터)에 한 번 보드를 정리한다. 동기화를 먼저 돌리고, 끝난 항목을 닫고, 같은 PR 이나 같은 요청만 기다리는 두 항목을 하나로 합친다. 오늘 이미 했으면 그 결과를 다시 낸다. undo 는 오늘 정리가 바꾼 항목을 되돌리고, 그 뒤 진행이 있었던 항목은 그대로 두고 알린다. 동기화가 반영한 PR 은 orch board undo 로 되돌린다.",
+  args: "[undo] [옵션]",
+  options: [...COMMON.filter(([name]) => name !== "--full"), ["--run", "동기화 알림을 보낼 Run"]],
+  exit: "0 성공(보드가 없으면 건너뛴다), 1 동기화나 저장 실패(다시 부르면 이어서 한다), 되돌리지 못한 항목이 있음, 2 사용법 오류",
+}
+
 export const RELEASE: HelpDoc = {
   command: "orch board release",
   purpose: "릴리스에 든 PR 의 보드 항목에서 [release] 단계를 끝낸다. 릴리스를 머지한 뒤 저장소 절차가 부른다.",
@@ -355,6 +364,7 @@ export const BOARD_HELP: Record<string, HelpDoc> = {
   "board issue": ISSUE,
   "board handoff": HANDOFF,
   "board sync": SYNC,
+  "board tidy": TIDY,
   "board release": RELEASE,
   "board follow": FOLLOW,
   "board events": EVENTS,

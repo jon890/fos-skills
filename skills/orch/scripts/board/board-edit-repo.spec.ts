@@ -8,6 +8,7 @@ import { test } from "node:test"
 import { main as markBoard } from "../../../../extensions/work-board/bin/board.ts"
 import { main as entry } from "../../bin/orch.ts"
 import { repo, file, save, item, config, inEntry } from "../../tests/helpers/board-edit-world.ts"
+import { nightDate } from "../lib/records/night-log.ts"
 import { linkedWorktree } from "../../tests/helpers/repo-git.ts"
 
 // 진입점을 부르는 도우미는 파일마다 둔다. scripts/test-runner/check-subcommand-tests.ts 가 같은 파일 안의 호출만 하위 명령 확인으로 센다
@@ -118,6 +119,40 @@ test("보드 삭제는 끝난 항목만 지우고 강제 삭제와 사본을 지
   await ok(["del", "x", "--force"], "BOARD-DEL x")
   for (const args of [["del"], ["del", "x", "--done"], ["del", "--done", "--force"], ["del", "x", "--json"]]) await refused(args, /사용법/, 2)
 })
+
+test("끝난 항목 비우기는 오늘 아침 정리가 닫은 항목을 남기고 알리며, 어제 닫은 항목과 되돌린 항목은 지운다", async () => {
+  const done = (id: string) => ({ id, title: id, status: "done" })
+  const group = (id: string, state = "done") => ({ kind: "close", state, reason: "단계를 모두 끝냈다", before: [], after: done(id) })
+  const state = (date: string) => {
+    mkdirSync(join(repo, ".orch/state"), { recursive: true })
+    writeFileSync(join(repo, ".orch/state/board-tidy.json"), JSON.stringify({ date, finished: true, groups: [group("closed"), group("undone", "undone")] }))
+  }
+  const ids = () => (JSON.parse(readFileSync(file, "utf8")).items as { id: string }[]).map((row) => row.id)
+  save([done("closed"), done("undone"), done("old")])
+  state(nightDate(new Date()))
+  const result = await orch(["del", "--done"])
+  assert.equal(result.code, 0, result.err)
+  assert.match(result.err, /내일까지 남긴다: closed/)
+  assert.deepEqual(ids(), ["closed"])
+  writeFileSync(join(repo, ".orch/state/board-tidy.json"), "{")
+  await refused(["del", "--done"], /확인하지 못해 지우지 않았다/)
+  state("2026-01-01")
+  assert.equal((await orch(["del", "--done"])).code, 0)
+  assert.deepEqual(ids(), [])
+})
+
+test("board tidy 와 tidy undo 는 진입점에서 정리 스크립트로 간다", async () => {
+  const run = (args: string[]) => inEntry((start) => entry(["board", ...args], start))
+  const tidy = await run(["tidy"])
+  assert.equal(tidy.code, 0, tidy.err)
+  assert.match(tidy.out, /보드가 없어 건너뛴다/)
+  save([item()])
+  const undo = await run(["tidy", "undo"])
+  assert.equal(undo.code, 0, undo.err)
+  assert.match(undo.out, /되돌릴 것이 없다/)
+  assert.equal((await run(["tidy", "pick"])).code, 2)
+})
+
 test("상태 없이 업무 칸을 넣고 고치고 지운다", async () => {
   save([item({ status: "wait" })])
   mkdirSync(join(repo, ".orch"), { recursive: true })

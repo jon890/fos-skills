@@ -3,7 +3,7 @@ import { prNumbers } from "./board-details.ts"
 import type { BoardStep } from "./board-details.ts"
 import { stagesOf } from "./milestones.ts"
 
-export { NOTE, detailLines, detailText, noteLine, prNumbers, withNote } from "./board-details.ts"
+export { NOTE, absorbedIds, detailLines, detailText, itemById, noteLine, prNumbers, withNote } from "./board-details.ts"
 export type { BoardDetail, BoardItem, BoardStep } from "./board-details.ts"
 
 // CI 고침, 리뷰 반영, 충돌 해결처럼 기존 PR 을 마무리하는 지시서의 줄 머리. 단계 줄이 아니라 진행률에 세지 않는다

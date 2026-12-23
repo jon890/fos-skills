@@ -370,6 +370,7 @@ async function sweepRetention(ctx: StepContext, state: StepState): Promise<void>
   for (const file of relayCandidates(repo, cutoff)) trashState(file, "relay")
   // 아침 안내 훅이 세션마다 남긴 입력 안내 표시(hooks/night-log-morning.ts). state_days 가 지난 것만 옮긴다
   for (const { file } of oldFiles(at("night-log-hook"), /^[A-Za-z0-9._-]+$/, cutoff)) trashState(file, "night-log-hook")
+  for (const { file } of oldFiles(at("board-tidy-hook"), /^[A-Za-z0-9._-]+$/, cutoff)) trashState(file, "board-tidy-hook")
   // 머지 확인 시각(lib/queue/finish-marks.ts 의 markMergedAt). 세션 마무리는 오늘 파일만 본다. state_days 가 지난 것만 옮긴다
   for (const { file } of oldFiles(at("merged-at"), /^[1-9]\d*$/, cutoff)) trashState(file, "merged-at")
   sweepVerifications(ctx, { now, cutoff }, (file) => trashState(file, "verifications"))

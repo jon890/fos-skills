@@ -218,10 +218,11 @@ import { basename, dirname, join, resolve } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
-import { artifactBoardId, boardQuery, newBoardItemId, readBoard, registerBoard } from "../lib/board/board.ts"
+import { artifactBoardId, boardQuery, newBoardItemId, readBoard, registerBoard, specItemId } from "../lib/board/board.ts"
 import { findBoardItem, isNextStageMismatch } from "../core/board-find.ts"
 import { specLine } from "../spec/spec-line.ts"
 import { fixedRecommend, lintSpecs, renderFinding, UsageError as LintUsageError, type Finding, type LintOptions } from "../spec/spec-lint.ts"
+import { itemById } from "../core/board-details.ts"
 import { prNumbers } from "../core/board-pr-stages.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
 import { boardPath, staleBoardSetting } from "../lib/board/board-file.ts"
@@ -661,7 +662,7 @@ export async function claimStartRefusal(repo: string, id: string | undefined): P
   const board = boardPath(repo)
   const stale = staleBoardSetting(repo)
   if (stale) err(`경고: ${repo} 의 설정 finish.board(${stale[0]})에 파일이 없어 ${stale[1]} 를 읽는다. 코디네이터가 그 저장소의 finish.board 를 고치거나 지운다(orch doctor 의 MISSING-BOARD)`)
-  const read = () => readBoard(board).find((row) => row.id === id) as Record<string, unknown> | undefined
+  const read = () => itemById(readBoard(board), id) as Record<string, unknown> | undefined
   let item: Record<string, unknown> | undefined
   try {
     item = read()
@@ -669,6 +670,8 @@ export async function claimStartRefusal(repo: string, id: string | undefined): P
     err(`경고: 보드를 읽지 못해 맡음 확인 없이 시작한다: ${(e as Error).message}`)
     return null
   }
+  // 합치기 전의 id 로 물었으면 흡수한 항목의 맡음과 인계를 본다
+  if (item) id = String(item.id)
   if (!item?.issue) {
     // 이슈가 없는 항목도 인계 준비 표시(preparing)는 있을 수 있다. 표시가 있는 동안 새 작업을 시작하지 않는다
     try {
@@ -1552,7 +1555,7 @@ function waitFields(repo: string, specPath: string, worktree: string): { item?: 
     text = ""
   }
   const item =
-    boardIdOf(text)?.id ??
+    specItemId(repo, text) ??
     (() => {
       try {
         const board = boardPath(repo)
@@ -2579,7 +2582,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     }
 
     try {
-      const id = boardIdOf(text)?.id
+      const id = specItemId(repo, text)
       if (id) recordStepLaunch(repo, id, dispatch, launchFields.branch || null, autoStep)
     } catch (e) {
       err(`launch-worker: 띄운 단계 기록을 남기지 못했다: ${(e as Error).message}`)

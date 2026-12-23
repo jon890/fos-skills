@@ -59,7 +59,7 @@ import { dismissQuestion } from "../lib/coordinator/questions.ts"
 import { scriptPath } from "../lib/commands.ts"
 import { choicePrompt, classify, screenLines } from "../core/screen.ts"
 import { limitedScreen, STRUCTURED_PREFIX } from "../lib/worker/sessions.ts"
-import { artifactInstruction, autoStepNumberOf, boardIdOf, branchesOf, selectionsOf, specInstruction } from "../lib/spec/spec.ts"
+import { artifactInstruction, autoStepNumberOf, branchesOf, selectionsOf, specInstruction } from "../lib/spec/spec.ts"
 import { readSpecFrontmatter } from "../lib/spec/spec-frontmatter.ts"
 import { recordStepLaunch } from "../lib/advance/auto-advance.ts"
 import { selectionVerdict } from "../lib/spec/selection.ts"
@@ -71,7 +71,7 @@ import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
 import type { Effective } from "../lib/launch/launched.ts"
 import { assignedWorkId } from "../lib/launch/work-assignment.ts"
 import { recordHistory } from "../lib/launch/launch-history.ts"
-import { artifactBoardId, registerBoard } from "../lib/board/board.ts"
+import { artifactBoardId, registerBoard, specItemId } from "../lib/board/board.ts"
 import { launchBoardNotice } from "../lib/board/board-window.ts"
 import { fire } from "../lib/coordinator/events.ts"
 import { defaultBase, git, mainCheckout } from "../lib/git.ts"
@@ -630,7 +630,7 @@ async function recordFollowUp(a: Args, prior: Described, run: string, receipt: J
     err(`send-to-worker: 후속 worker 이력을 쓰지 못했다: ${(e as Error).message}`)
   }
   try {
-    const id = boardIdOf(spec.text)?.id
+    const id = specItemId(repo, spec.text)
     if (id) recordStepLaunch(repo, id, dispatch, launch.branch || null, autoStepNumberOf(spec.text))
   } catch (e) {
     err(`send-to-worker: 띄운 단계 기록을 남기지 못했다: ${(e as Error).message}`)
