@@ -74,13 +74,51 @@ export const FAILURE_PATTERNS: readonly RegExp[] = [
 // 보이기는 하되 고른 줄로 세지 않는다. 이 줄만 있으면 끝 줄을 낸다(스펙 REQ3).
 const EXIT_LINE = /^##\[error\]Process completed with exit code \d+\.?$/u
 
+// node:test spec 출력의 실패 모음. 오류 내용은 여러 줄(`1 !== 2`, 객체 차이)이라 줄 꼴로는 첫 줄만 남는다.
+// 모음 안에서는 테스트마다 위치, 이름, 오류 내용을 고르고 스택부터 다음 테스트 앞까지는 버린다. 원인 오류(`[cause]:`)는 남긴다.
+const FAILING_START = /^✖ failing tests:/u
+const FAILING_END = /^(?:결과: |##\[)/u
+const FAILING_TEST = /^test at /u
+const STACK_LINE = /^\s+at /u
+const CAUSE_LINE = /^\s*\[cause\]: /u
+// 테스트 하나의 오류 내용 상한. 큰 객체 차이 하나가 다른 실패를 밀어내지 않게 한다
+const MESSAGE_LINES = 12
+
+function failureLines(all: string[]): string[] {
+  const hits: string[] = []
+  let inside = false
+  let stack = false
+  let message = 0
+  for (const line of all) {
+    if (FAILING_START.test(line)) inside = true
+    else if (FAILING_END.test(line)) inside = false
+    if (!inside) {
+      if (FAILURE_PATTERNS.some((p) => p.test(line))) hits.push(line)
+      continue
+    }
+    if (FAILING_START.test(line) || FAILING_TEST.test(line)) {
+      stack = false
+      message = 0
+      hits.push(line)
+    } else if (STACK_LINE.test(line)) stack = true
+    else if (stack) {
+      if (CAUSE_LINE.test(line)) hits.push(line)
+    } else if (line.trim() !== "") {
+      message++
+      if (message <= MESSAGE_LINES) hits.push(line)
+      else if (message === MESSAGE_LINES + 1) hits.push("  … 오류 내용이 더 있다(LOG 파일)")
+    }
+  }
+  return hits.map((line) => line.trimEnd())
+}
+
 export type Picked = { tail: boolean; lines: string[] }
 
-// 정리한 로그에서 실패 줄을 고른다. max 를 넘으면 앞 max 줄과 남은 수 한 줄로 줄인다.
+// 정리한 로그에서 실패 줄을 고른다(node:test 실패 모음은 failureLines). max 를 넘으면 앞 max 줄과 남은 수 한 줄로 줄인다.
 // 고른 줄이 없거나 끝맺음 줄뿐이면 끝 tail 줄을 tail 표시와 함께 낸다(스펙 REQ3). 빈 줄은 끝 줄에서도 뺀다.
 export function pickLines(clean: string, { max = 60, tail = 40 }: { max?: number; tail?: number } = {}): Picked {
   const all = clean.split("\n")
-  const hits = all.filter((line) => FAILURE_PATTERNS.some((p) => p.test(line))).map((line) => line.trimEnd())
+  const hits = failureLines(all)
   if (hits.every((line) => EXIT_LINE.test(line.trim())))
     return {
       tail: true,

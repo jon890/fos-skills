@@ -79,6 +79,14 @@ test("node:test, TypeScript, jest 의 실패 꼴을 고른다", () => {
   ])
 })
 
+test("node:test 실패 모음에서 긴 오류 내용은 앞부분만 남기고 다음 실패와 모음 뒤의 줄을 이어서 고른다", () => {
+  const diff = Array.from({ length: 30 }, (_, i) => `  +   줄 ${i}`)
+  const log = ["✖ failing tests:", "", "test at a.spec.ts:1:1", "✖ 큰 차이 (1ms)", ...diff, "      at x (a.ts:1:1)", "test at a.spec.ts:9:1", "✖ 다음 실패 (1ms)", "  'boom'"]
+  const { lines } = pickLines([...log, "결과: 통과 0, 실패 1, 전체 1", "모음 밖의 줄"].join("\n"))
+  assert.deepEqual(lines.slice(0, 4), ["✖ failing tests:", "test at a.spec.ts:1:1", "✖ 큰 차이 (1ms)", "  +   줄 0"])
+  assert.deepEqual(lines.slice(-5), ["  … 오류 내용이 더 있다(LOG 파일)", "test at a.spec.ts:9:1", "✖ 다음 실패 (1ms)", "  'boom'", "결과: 통과 0, 실패 1, 전체 1"])
+})
+
 test("Gradle 실패 로그에서 실패한 테스트 이름과 요약, 단언 오류 줄을 고른다", () => {
   const log = [
     "2026-12-09T03:10:01.0000000Z > Task :backend:test",
