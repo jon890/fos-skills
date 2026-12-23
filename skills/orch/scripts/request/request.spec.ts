@@ -2257,6 +2257,21 @@ test("PR 이 있고 배포나 릴리스 단계가 열려 있으면 같은 요청
   }
 })
 
+for (const [name, line, reason, pr] of [
+  ["열린 PR 이 둘이면", "PR #12 반영 뒤 문서 고치기", /합치지 않았다: 끝나지 않은 PR 이 둘 이상이다/, "12, 13"],
+  ["다른 할 일에도 PR 번호가 적혀 있으면", "PR #12 반영 뒤 문서 고치기", /합치지 않았다: PR #12 머지로 함께 끝나는 단계가 있다: 3\. PR #12 반영/],
+  ["다른 할 일이 PR 과 상관없으면", "문서 고치기", null],
+] as [string, string, RegExp | null, string?][]) {
+  test(`같은 요청을 기다리는 항목의 ${name} 아침 정리가 ${reason ? "합치지 않고 이유를 알린다" : "합친다"}`, async () => {
+    assert.equal((await send()).code, 0)
+    addToSender({ id: "work", title: "로그인", status: "wait", pr: pr ?? 12, stages: "merge=2", details: [waiting, { text: "2. PR 머지", done: false }, { text: `3. ${line}`, done: false }] })
+    const facts = { state: "OPEN", isDraft: false, headRefName: "f", title: "x" }
+    const text = await tidySender(new MemoryGitHub({ prs: { "12": facts, "13": facts } } as never))
+    if (reason) assert.match(text, reason)
+    assert.equal(board(sender).length, reason ? 2 : 1, text)
+  })
+}
+
 test("답을 쓰는 사이 아침 정리가 요청 항목에 다른 항목을 합쳐도 옮겨 온 단계를 덮거나 닫지 않는다", async () => {
   assert.equal((await send()).code, 0)
   const file = join(sender, ".orch/board.json")

@@ -215,12 +215,14 @@ function lookAt(repo: string, file: string, snapshots: Map<string, ReturnType<ty
     const request = requestOf(repo, item)
     const prs = linked(item).map((pr) => ({ pr, state: snapshot(pr).state as PrState }))
     const rows = boardWorkerRows(item)
+    const link = linkOf(item, steps, prs)
     return {
       item,
       steps,
       prs,
       end: prEnd(item, steps, prs),
-      link: linkOf(item, steps, prs),
+      link,
+      shared: link && link !== "unclear" ? (steps.find((step) => !step.done && ![link.merge, link.prStep].includes(step.number) && mergePrSteps([step], link.pr).length > 0)?.text ?? null) : null,
       waits: waitsOf(steps),
       working: rows.some((row) => row.status === "working") || (rows.length === 0 && typeof item.worktree === "string" && item.worktree !== "" && !gone(item.worktree)),
       alive: aliveOf(item) || (typeof item.worktree === "string" && item.worktree !== "" && !gone(item.worktree)),
