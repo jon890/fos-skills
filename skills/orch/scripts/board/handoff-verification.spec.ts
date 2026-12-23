@@ -9,6 +9,7 @@ import { parseMessageV1 } from "../../tests/fixtures/handoff-parse-v1.ts"
 import { addToRecord, assign, fail, merge, pass, putRecord, recordEvents, request } from "../../tests/fixtures/verification-events.ts"
 import { asMac, box, giveBack, handedOver, holder, items, ok, rawBox, send, syncA, syncB, world, worldOf, type Mac, type World } from "../../tests/helpers/handoff-world.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
+import { verificationHold } from "../core/verification.ts"
 import type { VerificationEvent } from "../core/verification.ts"
 import { claimContext, claimIssue, releaseIssue } from "../lib/distribution/claims.ts"
 import { formatMessage, parseMessage, readRecords, type HandoffMessage } from "../lib/distribution/handoff-records.ts"
@@ -181,6 +182,7 @@ describe("받는 맥의 저장", () => {
     ok(await send(w))
     ok(await syncB(w))
     assert.deepEqual(types(w.b), ["request", "assign", "stopped"])
+    assert.equal(verificationHold(recordEvents(orch(w.b), "feat/x"), 1)?.code, "verification-stopped", "받은 맥에서도 그 PR 의 머지를 막는다")
     addToRecord(orch(w.b), "feat/x", assign(1, "r1", "ctx_b"))
     ok(await send(w))
     assert.equal(box(w).filter((message) => message.to === "mac-b").length, 2)
