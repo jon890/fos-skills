@@ -80,7 +80,7 @@ flowchart TD
 | [`review-fix`](skills/review-fix/README.md) | 내 PR 에 달린 리뷰를 코드에 반영할 때 |
 | [`docs-audit`](skills/docs-audit/README.md) | 저장소 문서가 코드와 맞는지 점검할 때 |
 | [`harness-cleanup`](skills/harness-cleanup/README.md) | CLAUDE.md 와 스킬 같은 에이전트 지침을 정리할 때 |
-| [`machine-cleanup`](skills/machine-cleanup/README.md) | 맥과 홈서버의 디스크와 메모리 상태를 확인하고 오래된 파일, 세션, 브랜치를 정리할 때 |
+| [`machine-cleanup`](skills/machine-cleanup/README.md) | 지정한 컴퓨터의 디스크와 메모리 상태를 확인하고 오래된 파일, 세션, 브랜치를 정리할 때 |
 | [`presentation`](skills/presentation/README.md) | 발표 자료를 HTML 슬라이드로 만들 때 |
 | [`test-speed`](skills/test-speed/README.md) | 느린 테스트를 찾아 확인 범위를 지키며 가볍게 할 때 |
 | [`refactor`](skills/refactor/README.md) | 다음 변경을 어렵게 하는 구조를 찾고, 동작을 보존하는 리팩터링을 검토할 때 |

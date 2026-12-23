@@ -1,6 +1,6 @@
 # 홈서버 정리 절차
 
-SKILL.md 「머신 고르기」 가 홈서버를 골랐을 때 읽는다. 단계 번호와 통과 조건의 뜻은 SKILL.md 의 실행 절차 표와 같다.
+대상이 개인 오버레이가 가리키는 리눅스 컴퓨터일 때 읽는다. 이 문서의 「홈서버」 는 그 컴퓨터다. 단계 번호와 통과 조건의 뜻은 SKILL.md 의 실행 절차 표와 같다.
 스크립트는 이 맥의 스킬 번들에서 ssh 로 보내 돌리므로 홈서버 checkout 을 갱신하지 않아도 된다.
 
 `$HS` 는 이번 정리의 파일을 둘 세션 임시 폴더이고, 아래 변수는 그 안의 파일이다.
@@ -15,6 +15,12 @@ CFG="$HS/config.json"; SURVEY="$HS/survey.json"; GIT="$HS/git.json"; ORPHANS="$H
 node "$SKILL_DIR/scripts/hs_overlay.ts" --json-out "$CFG"
 HOST=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).host)' "$CFG")
 LOCK=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).lock)' "$CFG")
+echo "$HOST"
+```
+
+**접속하기 전에 `$HOST` 가 사용자가 지정한 컴퓨터인지 확인한다.** 「홈서버」 라고 했으면 이 컴퓨터다. 다른 이름이나 주소를 댔는데 `$HOST` 와 다르면 접속하지 않고 맞는 절차가 없다고 알린다. 같은 컴퓨터의 별칭인지 분명하지 않으면 묻는다.
+
+```bash
 ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" true
 ```
 
@@ -42,7 +48,7 @@ node "$SKILL_DIR/scripts/hs_classify.ts" "$SURVEY" --config "$CFG" --git-out "$G
 
 ## 3. 승인
 
-승인 질문은 맥과 따로 둔다. 질문과 묶음 이름에 「홈서버」 를 붙인다.
+승인 질문은 다른 컴퓨터와 따로 둔다. 질문과 묶음 이름에 「홈서버」 와 `$HOST` 를 붙인다.
 선택지마다 확보 예상량, 되돌릴 수 있는지, sudo 가 필요한지를 적는다. 확인 필요 등급은 묶음 안에서도 항목별로 이름과 날짜를 보인다.
 
 묶음 예: 안전한 도구 캐시, 명시적 정리 명령이 있는 백업, 사람이 정하는 백업, 쓰지 않는 이미지, 휴지통, 머지된 브랜치와 워크트리, 대화 기록, Hermes 세션, sudo 정리.
@@ -102,7 +108,7 @@ node "$SKILL_DIR/scripts/remote.ts" --host "$HOST" --input "$CFG" --json-out "$S
 node "$SKILL_DIR/scripts/hs_classify.ts" "$SURVEY.after" --config "$CFG"
 ```
 
-1단계의 수치와 같은 항목을 「홈서버」 정리 전후 표로 보고한다. 맥 표와 합치지 않는다.
+1단계의 수치와 같은 항목을 「홈서버」 와 `$HOST` 를 적은 정리 전후 표로 보고한다. 맥 표와 합치지 않는다.
 보고에 따로 적는 것:
 
 - 메모리와 스왑: 진단 수치와 `hs_classify.ts` 의 제안. 스킬은 컨테이너 재시작이나 한도 변경을 하지 않는다. 바꿀 것은 fos-home-infra 변경으로 제안한다
@@ -114,7 +120,7 @@ node "$SKILL_DIR/scripts/hs_classify.ts" "$SURVEY.after" --config "$CFG"
 ## 실패 처리
 
 오버레이를 찾지 못했거나(`hs_overlay.ts` 종료 코드 1, 3), 접속하지 못했거나(ssh, `remote.ts` 종료 코드 255), 조사가 실패하면(`hs_survey.ts`, `hs_classify.ts` 가 0 이 아님. 실행 차단 3 을 포함한다) **홈서버는 아무것도 지우지 않는다.**
-「둘 다」 면 맥은 끝까지 정리한다. 보고에 「홈서버 조사하지 못함」 과 원인, 고칠 곳을 적는다.
+함께 지정한 다른 컴퓨터는 끝까지 정리한다. 보고에 「홈서버 조사하지 못함」 과 원인, 고칠 곳을 적는다.
 
 | 원인 | 고칠 곳 |
 | --- | --- |
