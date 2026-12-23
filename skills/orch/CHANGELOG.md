@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.171.7 (2026-12-23)
+
+- `orch cleanup handoff` 가 머지된 PR 의 worker 가 살아 있으면 그 worker 가 돌려준 자료를 남겨요. worker 를 조회하지 못해도 남겨요.
+
 ## 0.171.6 (2026-12-23)
 
 - worker 없이 직접 머지한 PR 로도 `orch request done <번호>` 가 요청을 끝내요. PR 마무리가 기록하지 않은 PR 은 GitHub 에서 머지 여부를 조회해 근거로 남겨요
