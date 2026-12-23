@@ -775,6 +775,21 @@ for (const [who, ask] of skipAsks) {
     }
   })
 
+  test(`${who}: 목록에 있는 봇은 건너뛴 실행을 빼고 판정하고, 목록에 없는 봇은 마지막 실행이 건너뜀이면 늘 막는다`, () => {
+    const runs = (...conclusions: (string | null)[]) => conclusions.map((one, i) => reviewRow(one, { startedAt: `2026-12-23T0${i}:00:00Z` }))
+    const cases: [string, unknown[], string[]][] = [
+      ["실패 뒤 건너뜀", runs("FAILURE", "SKIPPED"), ["review-missing"]],
+      ["도는 중 뒤 건너뜀", runs(null, "SKIPPED"), ["review-missing"]],
+      ["성공 뒤 건너뜀", runs("SUCCESS", "SKIPPED"), []],
+      ["실패 뒤 성공 뒤 건너뜀", runs("FAILURE", "SUCCESS", "SKIPPED"), []],
+    ]
+    for (const [name, rows, expected] of cases) {
+      const codes = (author: { login: string; bot: boolean }) => judgeSkip(ask, rows, author).reasons.map((r) => r.code)
+      assert.deepEqual(codes(releaseBot), expected, name)
+      assert.deepEqual(codes({ login: "app/other-bot", bot: true }), ["review-missing"], `${name}(목록에 없는 봇)`)
+    }
+  })
+
   test(`${who}: 리뷰 체크가 둘이면 하나만 건너뛰고 다른 하나가 실패한 PR 은 막는다`, () => {
     const review = { ...skipReview, checks: ["Review", "Second"] }
     const second = (conclusion: string) => ({ ...reviewRow(conclusion), name: "Second" })
@@ -787,7 +802,7 @@ for (const [who, ask] of skipAsks) {
   })
 }
 
-test("작성자는 skip_authors 가 있고 리뷰 체크가 모두 SKIPPED 일 때만 읽는다", () => {
+test("작성자는 skip_authors 가 있고 건너뜀을 인정할 수 있을 때만 읽는다", () => {
   assert.deepEqual(judgeSkip(full, [reviewRow("SKIPPED")], null).need, ["author"])
   assert.deepEqual(judgeSkip(full, [reviewRow("SUCCESS")], null).need, [])
   assert.deepEqual(judgeSkip(full, [reviewRow("FAILURE")], null).need, [])

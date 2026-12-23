@@ -23,7 +23,7 @@
 //                                    코디네이터 확인 댓글로 넘긴다(lib/review/review-bot.ts 의 coordinatorCapState)
 //                        리뷰 체크   queue.auto_review.review_checks 의 CI 체크가 지금 HEAD 에서 success 다(core/review-checks.ts).
 //                                    롤업이 지금 HEAD 의 체크만 담고 등급을 알 수 없어 앞 커밋의 결과는 인정하지 않는다. push 마다 CI 로 다시 돈다
-//                        건너뜀      queue.auto_review.skip_authors 의 봇이 연 PR 이고 리뷰 체크가 모두 지금 HEAD 에서 skipped 다.
+//                        건너뜀      queue.auto_review.skip_authors 의 봇이 연 PR 이고 리뷰 체크마다 지금 HEAD 에서 건너뜀을 인정할 수 있다(core/review-checks.ts).
 //                                    리뷰 workflow 가 봇 PR 을 일부러 건너뛰는 저장소용이다. 작성자는 이 경우에만 읽는다
 //                      리뷰 체크를 먼저 보고, success 면 봇 영수증을 조회하지 않는다(봇 조회 실패로 막지 않는다. core/merge-readiness.ts 의 review 조건).
 //                      둘 다 없으면 `리뷰 대기` 이고 missing 이다. 통과하면 근거를 `봇 영수증 <봇>(커밋 <앞 8자리>, <시각>)` 이나

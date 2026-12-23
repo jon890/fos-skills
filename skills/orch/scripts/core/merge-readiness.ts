@@ -18,7 +18,7 @@ import { allowedFailures, checkName, currentChecks, failedChecksText, judgeCheck
 import type { RequiredRule } from "./config-keys.ts"
 import { integrationCandidates, integrationNeeds, integrationProblems } from "./integration-evidence.ts"
 import type { IntegrationRule } from "./integration-evidence.ts"
-import { reviewCheckPassed, reviewCheckSkipped } from "./review-checks.ts"
+import { reviewCheckPassed, reviewSkipAccepted } from "./review-checks.ts"
 import { CHOICE_MISSING, hasChoice, VERIFICATION_COMMANDS, verificationHold, verifiedCommit } from "./verification.ts"
 import type { VerificationEvent } from "./verification.ts"
 import { prIssueProblems } from "./issue-text.ts"
@@ -63,7 +63,7 @@ export type Facts = {
   mergeable: string
   // 리뷰 체크를 볼 statusCheckRollup
   reviewRollup: unknown
-  // PR 을 연 계정. 리뷰 체크가 모두 건너뛰어졌고 queue.auto_review.skip_authors 가 있을 때만 읽는다
+  // PR 을 연 계정. 리뷰 체크마다 건너뜀을 인정할 수 있고 queue.auto_review.skip_authors 가 있을 때만 읽는다
   author: PrAuthor
   // 실패한 리뷰 체크(queue.auto_review.review_checks) 가운데 그 실행의 요약이나 로그에 한도 문구(REVIEW_QUOTA_PHRASES)가 있는 체크 이름.
   // 로그를 읽지 못한 체크는 넣지 않는다(실패 그대로다)
@@ -349,11 +349,11 @@ function reviewPassed(ctx: Ctx): string[] {
   return review.checks.filter((name) => reviewCheckPassed(value(ctx, "reviewRollup"), name))
 }
 
-// 작성자에 따라 통과가 정해지는가. skip_authors 가 있고 리뷰 체크가 모두 건너뛰어졌을 때다. 실패, 취소, 도는 중, 없는 체크가 하나라도 있으면 아니다
+// 작성자에 따라 통과가 정해지는가. skip_authors 가 있고 리뷰 체크마다 건너뜀을 인정할 수 있을 때다(core/review-checks.ts 의 「건너뜀 인정」)
 function skipDependsOnAuthor(ctx: Ctx): boolean {
   const review = ctx.policy.review
   if (!review?.skipAuthors?.length || review.checks.length === 0) return false
-  return review.checks.every((name) => reviewCheckSkipped(value(ctx, "reviewRollup"), name))
+  return review.checks.every((name) => reviewSkipAccepted(value(ctx, "reviewRollup"), name))
 }
 
 // 정한 봇의 PR 이라 건너뛴 것을 인정하는 리뷰 체크. 아니면 null 이다

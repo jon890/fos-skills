@@ -139,7 +139,7 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | `verificationCommit` | 통과한 검증이 지금 HEAD 와 기준 브랜치에서도 유효한지. 아니면 다시 검증해야 하는 이유 | git fetch 와 로컬 git(`lib/verification/commit.ts`). 통과한 검증이 없으면 읽지 않는다 | light |
 | `localWork` | 이 PC 에서 PR 브랜치를 연 워크트리에 있고 PR HEAD 에는 없는 커밋 수와, 추적 파일의 커밋하지 않은 변경 수. 그런 워크트리가 없거나 fork PR 이면 null | 로컬 git(`lib/pr/local-work.ts`). GitHub 는 조회하지 않는다 | light |
 | `reviewRollup` | 리뷰 체크를 볼 롤업 | gh PR 조회(`statusCheckRollup,headRefOid`), 캐시 없음. 리뷰 설정이 없으면 읽지 않는다 | light |
-| `author` | PR 을 연 계정의 login 과 봇인지 | gh PR 조회(`author`). `queue.auto_review.skip_authors` 가 있고 리뷰 체크가 모두 `SKIPPED` 일 때만 읽는다 | light |
+| `author` | PR 을 연 계정의 login 과 봇인지 | gh PR 조회(`author`). `queue.auto_review.skip_authors` 가 있고 리뷰 체크마다 건너뜀을 인정할 수 있을 때만 읽는다 | light |
 | `reviewQuota` | 실패한 리뷰 체크 가운데 리뷰 계정의 사용 한도로 실패한 체크 이름 | 실패한 리뷰 체크의 체크 실행 요약(REST `check-runs/<id>`), 없으면 job 로그(REST `actions/jobs/<id>/logs`). 문구는 core 의 `REVIEW_QUOTA_PHRASES` 다. 실패한 리뷰 체크가 없으면 읽지 않고, 읽지 못한 체크는 한도로 보지 않는다 | light |
 | `receipts` | 믿는 봇의 영수증 목록이나 봇이 거절한 이유 | `lib/review-bot.ts`. 리뷰 체크가 이미 성공했고 명시한 미반영 지적이 없으면 조회를 생략한다 | light |
 | `files` | 바뀐 파일 목록 | gh PR 조회(`files,headRefOid`). 100개면 REST. 3000개에 이르면 `git -c core.quotepath=off diff --name-status -M origin/<base>...<head>`. 구하지 못하면 머지하지 않는다 | light |
@@ -187,7 +187,8 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 
 - `head` 는 표의 조건이 아니다. HEAD 가 붙은 값이 snapshot 에 들어올 때마다 core 가 먼저 보고, 다르면 조건을 더 보지 않는다. 문구는 `검사 중 HEAD 가 바뀌었다 checked=<8자리> now=<8자리>` 이고 `wait` 는 `HEAD 가 바뀌었다` 다.
 - 리뷰 설정이 없으면 `review-missing` 과 `review-wait` 는 보지 않는다. `review-config` 는 그때만 걸린다.
-- `queue.auto_review.skip_authors` 의 봇이 연 PR 은 리뷰 체크의 마지막 실행이 모두 `SKIPPED` 여도 `review-missing` 에 걸리지 않는다. 리뷰 workflow 가 봇 PR 을 일부러 건너뛰는 저장소용이다.
+- `queue.auto_review.skip_authors` 의 봇이 연 PR 은 리뷰 체크가 `SKIPPED` 여도 `review-missing` 에 걸리지 않는다. 리뷰 workflow 가 봇 PR 을 일부러 건너뛰는 저장소용이다.
+  - 체크마다 건너뛴 실행을 빼고 가장 늦게 시작한 실행으로 본다. 남은 실행이 없거나 성공이면 인정한다. 앞서 실패했거나 도는 리뷰를 뒤의 건너뜀이 가리지 않게 하려는 것이다(사용자 결정 2026-12-24).
   - 실패, 취소, 도는 중, 없는 체크는 그대로 막는다. 다른 조건도 그대로 본다.
   - 봇 이름은 `botLogin` 으로 다듬어 비교하고, 계정 종류(`is_bot`)가 봇일 때만 인정한다. 이름만 같은 사람 계정이 통과하지 않게 하려는 것이다.
   - 인정한 작성자와 체크는 `basis` 와 `notes` 에 같은 글로 남긴다. `basis` 는 루프 로그에만 나오기 때문이다.
