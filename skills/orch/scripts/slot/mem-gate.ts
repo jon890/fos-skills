@@ -4,11 +4,13 @@
 //     `--` 로 시작하지 않는 인자는 보지 않는다. `--help` 나 `-h` 하나만 주면 이 사용법을 낸다
 //
 // 통과 판정 (환경 변수, 기본값):
-//     free 가 EASY_FREE_PCT(37) 이상이면 swap 사용량과 관계없이 통과한다.
+//     free 가 EASY_FREE_PCT(메모리 기준 + 2, 기본 37) 이상이면 swap 사용량과 관계없이 통과한다.
 //       macOS 는 메모리가 풀린 뒤에도 swap 을 잡아 둔다(free 50% 에 swap 13GB 가 남은 일이 있었다).
 //       swap 만으로는 지금 압박인지 알 수 없어 free 가 넉넉하면 swap 을 보지 않는다
-//     아니면 free 가 MIN_FREE_PCT(35) 이상이고 swap 사용량이 MAX_SWAP_MB(10240) 이하일 때 통과한다.
-//       free 가 35% 와 37% 사이면 swap 이 10GB 를 넘는 동안 기다린다. 35% 아래면 swap 과 관계없이 기다린다
+//     아니면 free 가 MIN_FREE_PCT(메모리 기준, 기본 35) 이상이고 swap 사용량이 MAX_SWAP_MB(10240) 이하일 때 통과한다.
+//       free 가 두 값 사이면 swap 이 10GB 를 넘는 동안 기다린다. MIN_FREE_PCT 아래면 swap 과 관계없이 기다린다
+//     메모리 기준은 검사 대기열과 같은 값이다(머신 설정 capacity.min_mem, lib/machine/capacity-limits.ts).
+//       기다리는 동안 설정을 바꾸면 다음에 볼 때부터 그 값을 쓴다. 대기열만 열리고 여기서 옛 기준으로 멈추지 않게 하려는 것이다
 //     MAX_WAIT(3600초) 동안 통과하지 못하면 명령을 실행하지 않고 끝낸다. POLL(30초) 마다 다시 본다
 //     macOS 의 free 는 `memory_pressure` 의 free percentage, swap 은 `sysctl -n vm.swapusage` 의 used 다
 //     Linux 의 free 는 장비 전체와 cgroup 상한 가운데 작은 여유이고 swap 은 0 으로 본다. 읽는 방법은 lib/machine/memory.ts 가 소유한다
@@ -21,14 +23,16 @@
 
 import { existsSync, realpathSync, writeSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+import { memLimit } from "../lib/machine/capacity-limits.ts"
 import { readMemory } from "../lib/machine/memory.ts"
 import { execCommand, NO_LIMIT_MS, run } from "../lib/proc.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { next, SLOT_MEM, SLOT_NEXT } from "../lib/help/tools.ts"
 
+// free 가 이만큼 더 넉넉하면 swap 을 보지 않는다
+const EASY_MARGIN = 2
+
 const DEFAULTS: ReadonlyArray<readonly [string, string]> = [
-  ["EASY_FREE_PCT", "37"],
-  ["MIN_FREE_PCT", "35"],
   ["MAX_SWAP_MB", "10240"],
   ["MAX_WAIT", "3600"],
   ["POLL", "30"],
@@ -40,8 +44,9 @@ function say(line: string): void {
 }
 
 // Python 의 int() 처럼 앞뒤 공백과 부호를 받는다. 정수가 아니면 Error 다
-function integer(name: string, fallback: string): number {
+function integer(name: string, fallback: string | number): number {
   const text = process.env[name] ?? fallback
+  if (typeof text === "number") return text
   if (!/^\s*[+-]?\d+\s*$/.test(text)) throw new Error(`${name} 는 정수여야 한다: ${text}`)
   return Number(text)
 }
@@ -55,9 +60,12 @@ export function main(argv: string[], deps: GateDeps = { exec: execCommand, say }
     return 0
   }
   const command = argv[0] === "--" ? argv.slice(1) : []
-  const [easy, minimum, maximum, limit, poll] = DEFAULTS.map(([name, fallback]) => integer(name, fallback))
+  const [maximum, limit, poll] = DEFAULTS.map(([name, fallback]) => integer(name, fallback))
   let waited = 0
   for (;;) {
+    const base = memLimit()
+    const easy = integer("EASY_FREE_PCT", base + EASY_MARGIN)
+    const minimum = integer("MIN_FREE_PCT", base)
     const memory = readMemory()
     if (!memory) {
       deps.say(next("mem-gate: memory probe failed", SLOT_NEXT))

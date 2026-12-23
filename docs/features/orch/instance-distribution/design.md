@@ -86,9 +86,9 @@ PR2 는 [이슈 추적](../issue-tracking/design.md)의 `lib/issues.ts`(이슈 �
 
 원격 셸 본문에 더하는 준비 단계는 아래와 같다. 기존 node 준비와 같은 자리(명령 시작 표시 앞)에 둔다.
 
-- 워크트리 루트에 `gradlew` 가 있으면 Gradle 저장소로 본다. 빌드 설정 파일(모든 `*.gradle`, `*.gradle.kts`, `gradle.properties`, `gradle/libs.versions.toml`, `gradle/wrapper/gradle-wrapper.properties`)의 경로와 내용으로 sha256 을 맥에서 만든다.
+- 워크트리 루트나 하위 폴더에 `gradlew` 가 있으면 Gradle 저장소로 본다. 루트에 있으면 하위 폴더의 `gradlew` 는 보지 않는다. 빌드 설정 파일(모든 `*.gradle`, `*.gradle.kts`, `gradle.properties` 와 `gradlew` 옆의 `gradle/libs.versions.toml`, `gradle/wrapper/gradle-wrapper.properties`)의 경로와 내용으로 sha256 을 맥에서 만든다.
 - 원격은 `GRADLE_USER_HOME=~/.cache/orch-remote/gradle/<해시>` 를 쓴다. 래퍼 배포판과 의존성이 여기 남는다. 동시 실행은 Gradle 의 캐시 잠금에 맡긴다. 원격 계정의 `~/.gradle/gradle.properties` 가 있으면 그 해시 폴더에 링크로 건다. 사설 저장소 자격 증명은 원격 계정이 가진 것만 쓰고 맥에서 보내지 않는다.
-- `GRADLE_OPTS` 에 `-Dorg.gradle.daemon=false` 를, `JAVA_TOOL_OPTIONS` 에 `-Djava.io.tmpdir=<검사 TMPDIR>` 를 넣는다. 데몬과 테스트 JVM 의 임시 파일이 원격에 남지 않게 한다. 데몬처럼 프로세스 그룹을 벗어난 것이 남는지는 PR1 의 실제 확인에서 본다.
+- `GRADLE_OPTS` 에 `-Dorg.gradle.daemon=false` 를, `JAVA_TOOL_OPTIONS` 에 `-Djava.io.tmpdir=<검사 TMPDIR>` 를 넣는다. 데몬과 테스트 JVM 의 임시 파일이 원격에 남지 않게 한다. 검사가 끝나거나 연결이 끊기면 검사 프로세스 그룹에 TERM 을 보낸다. 스스로 새 세션으로 옮긴 프로세스는 이 신호를 받지 않는다.
 - 준비 단계 맨 앞에서 마지막 사용 표시 파일이 14일 지난 `gradle/<해시>` 폴더를 지운다. 해시별로 남기면 디스크가 계속 늘기 때문이다.
 - `build/` 는 보내지 않으므로 원격은 늘 처음부터 빌드한다. 실패한 테스트 보고서(`build/reports`)는 원격과 함께 지워지고 맥은 콘솔 출력만 받는다. 스펙 REQ9 가 정한 범위(출력과 종료 코드)다.
 

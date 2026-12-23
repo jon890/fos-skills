@@ -6,9 +6,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
-import { remoteLines } from "../doctor/orch-doctor.ts"
+import { remoteLines as doctorLines } from "../doctor/orch-doctor.ts"
 
 let repo: string
+
+// 하위 폴더의 gradlew 를 찾는 git 조회도 대역으로 바꾼다. 기본은 없음이다
+const remoteLines = (dir: string, config: Parameters<typeof doctorLines>[1], hostnameOf: (alias: string) => string | null, wrappers: string[] = []) =>
+  doctorLines(dir, config, hostnameOf, () => wrappers)
 
 beforeEach(() => {
   repo = mkdtempSync(join(tmpdir(), "remote-doctor-"))
@@ -78,11 +82,14 @@ test("remote.deps 를 두면 준비 목록에 폴더마다 필요한 pnpm 버전
   assert.doesNotMatch(text, /npm ci/)
 })
 
-test("저장소 루트에 gradlew 가 있으면 Gradle 캐시와 사설 저장소 자격 증명 줄을 낸다", () => {
+test("저장소 루트나 하위 폴더에 gradlew 가 있으면 Gradle 캐시와 사설 저장소 자격 증명 줄을 낸다", () => {
+  const config = { remote: { host: "homeserver", commands: ["gradlew"], jdk: "17" } }
   writeFileSync(join(repo, "gradlew"), "#!/bin/sh\n")
-  const text = remoteLines(repo, { remote: { host: "homeserver", commands: ["gradlew"], jdk: "17" } }, () => "192.168.0.10").join("\n")
-  assert.match(text, /Gradle: 원격 ~\/\.cache\/orch-remote\/gradle\/ 에 빌드 설정별 캐시가 남는다/)
-  assert.match(text, /~\/\.gradle\/gradle\.properties/)
+  const root = doctorLines(repo, config, () => "192.168.0.10").join("\n")
+  for (const text of [root, remoteLines(repo, config, () => "192.168.0.10", ["backend/gradlew"]).join("\n")]) {
+    assert.match(text, /Gradle: 원격 ~\/\.cache\/orch-remote\/gradle\/ 에 빌드 설정별 캐시가 남는다/)
+    assert.match(text, /~\/\.gradle\/gradle\.properties/)
+  }
 })
 
 test("remote.jdk 나 remote.browsers 가 틀리면 준비 목록을 내지 않는다(INVALID-CONFIG 가 알린다)", () => {

@@ -295,7 +295,7 @@ import { bundleDue } from "../lib/records/knowledge-due.ts"
 import { dueRecords, nightDir } from "../lib/records/night-log.ts"
 import { autoMergeConfig, LEGACY_REVIEW_KEYS } from "../core/auto-merge.ts"
 import { remoteSettings } from "../core/remote.ts"
-import { depsPlan, sshHostname } from "../slot/remote-run.ts"
+import { depsPlan, gradleDirs, sshHostname } from "../slot/remote-run.ts"
 import { integrationNeeds, integrationRules } from "../core/integration-evidence.ts"
 import { COMMANDS, groupHelp, helpRequest, isGroup, LAUNCHER_MARK, legacyNames, orchWord, resolveLegacy, resolveNew, scriptIn, SCRIPTS_DIR } from "../lib/commands.ts"
 import { readConfigFile } from "../lib/config.ts"
@@ -303,7 +303,7 @@ import { distributePlan } from "../lib/distribution/distribute.ts"
 import type { Config } from "../lib/config.ts"
 import { fire, unknownHandlers } from "../lib/coordinator/events.ts"
 import { isFile, real, realPath } from "../lib/fs.ts"
-import { defaultBase, mainCheckout } from "../lib/git.ts"
+import { defaultBase, git as repoGit, mainCheckout } from "../lib/git.ts"
 import { orchContext } from "../lib/bundle.ts"
 import { fragmentDoctorLines } from "../lib/setup/shared-fragments.ts"
 import { isRegistered, loopStatus, readLoop, recheckMs, registeredRuns } from "../lib/coordinator/loop.ts"
@@ -585,7 +585,7 @@ async function checkRepo(repo: string, schema: Schema | null, read: ReturnType<t
 
 // 머리 주석의 REMOTE-ALIAS-MISSING 과 REMOTE-READY(스펙 docs/features/orch/machine-load/spec.md REQ14, REQ17).
 // remote 절이 없거나 틀렸으면 내지 않는다(틀린 값은 INVALID-CONFIG 가 알린다). 별칭은 `ssh -G` 로만 풀고 접속하지 않는다
-export function remoteLines(repo: string, config: Config, hostnameOf: (alias: string) => string | null = sshHostname): string[] {
+export function remoteLines(repo: string, config: Config, hostnameOf: (alias: string) => string | null = sshHostname, wrappersOf: (repo: string) => string[] = gradleWrappers): string[] {
   let remote: ReturnType<typeof remoteSettings>
   try {
     remote = isObject(config.remote) ? remoteSettings(config.remote) : null
@@ -615,10 +615,17 @@ export function remoteLines(repo: string, config: Config, hostnameOf: (alias: st
     `  JDK: ${remote.jdk ? `주 버전 ${remote.jdk} 의 java 가 JAVA_HOME 이나 PATH 에 있다` : "remote.jdk 가 없어 JDK 버전을 보지 않는다"}`,
     `  브라우저: ${remote.browsers.length ? `${remote.browsers.join(", ")} 가 의존성의 Playwright 리비전대로 ~/.cache/ms-playwright 에 있고 시스템 라이브러리가 있다(npx playwright install --with-deps ${remote.browsers.join(" ")})` : "remote.browsers 가 없어 브라우저를 보지 않는다"}`,
   )
-  if (existsSync(join(repo, "gradlew"))) {
+  if (gradleDirs(wrappersOf(repo)).length > 0) {
     lines.push("  Gradle: 원격 ~/.cache/orch-remote/gradle/ 에 빌드 설정별 캐시가 남는다(14일 안 쓰면 지운다). 사설 저장소를 쓰면 원격 계정의 ~/.gradle/gradle.properties 에 자격 증명이 있다")
   }
   return lines
+}
+
+// 저장소의 gradlew 경로. 원격 검사가 보내는 파일(remote-run.ts 의 packList)과 같은 범위에서 찾는다. git 이 답하지 않으면 루트만 본다
+function gradleWrappers(repo: string): string[] {
+  if (existsSync(join(repo, "gradlew"))) return ["gradlew"]
+  const found = repoGit(repo, ["ls-files", "-co", "--exclude-standard", "-z", "--", "*/gradlew"])
+  return found.code === 0 ? found.stdout.split("\0").filter((name) => name && existsSync(join(repo, name))) : []
 }
 
 // 준비 목록의 의존성 줄. 설정의 remote.deps 폴더마다 하나다. 설치할 수 없는 폴더는 이유를 낸다
