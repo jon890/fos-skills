@@ -41,7 +41,6 @@ import { restoreFirstInput, unmeasured, workAssignments, workLineage, type Input
 import type { RoutingAllocation } from "./routing-allocation.ts"
 import { launchHistory, type LaunchHistory } from "../launch/launch-history.ts"
 import { orcaJson } from "../orca.ts"
-import { atomicWrite } from "../fs.ts"
 import { ensure, pathOf } from "../paths.ts"
 import { SLACK_MS, sessionTokens, sessionUsage, TOKENS_READER, type ModelTokens, type SessionUsage } from "./session-tokens.ts"
 import type { SessionFileReader } from "./session-files.ts"
@@ -255,6 +254,18 @@ function readCorrections(repo: string): Corrections {
     return new Map(Object.entries(rows).flatMap(([pr, texts]) => (Array.isArray(texts) && texts.every((text) => typeof text === "string") ? [[Number(pr), texts] as const] : [])))
   } catch {
     return new Map()
+  }
+}
+
+// 처음 만들 때도 쓴다. 못 쓰면 다음 훑기가 다시 읽을 뿐이라 부르는 쪽은 실패를 넘긴다
+function writeCorrections(repo: string, corrections: Corrections): void {
+  const file = join(ensure("state", repo), CORRECTIONS_FILE)
+  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(temp, JSON.stringify(Object.fromEntries(corrections)) + "\n")
+    renameSync(temp, file)
+  } finally {
+    attempt(() => unlinkSync(temp))
   }
 }
 
@@ -860,7 +871,7 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
       now,
       corrections,
     )
-    if (corrections.size > known) atomicWrite(join(ensure("state", repo), CORRECTIONS_FILE), JSON.stringify(Object.fromEntries(corrections)) + "\n")
+    if (corrections.size > known) attempt(() => writeCorrections(repo, corrections))
     await storeFollowUps(repo, followUps)
     const allHistory = launchHistory(repo)
     const history = allHistory.filter((row) => row.branch && ms(row.at) >= now - 30 * 86400_000)
