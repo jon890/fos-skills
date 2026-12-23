@@ -4,16 +4,17 @@
 //
 // 사용: node scripts/release/check-skill-docs.ts [스킬 이름 ...]
 // 저장소는 이 파일의 상위 폴더다. 인자가 없으면 SKILL.md 가 있는 모든 디렉터리(옛 배치의 저장소 루트 포함)와
-// 모든 변경 이력 조각(`<단위>/changes/`, scripts/release/skill_changes.ts)을 본다. 이름을 주면 그 스킬과 그 스킬의 조각만 본다.
+// CHANGELOG.md 를 가진 구성 요소(scripts/release/skill_changes.ts 의 단위), 모든 변경 이력 조각(`<단위>/changes/`)을 본다.
+// SKILL.md 가 없는 구성 요소는 CHANGELOG 첫 절의 버전 대조만 건너뛴다. 이름을 주면 그 스킬이나 구성 요소와 그 조각만 본다.
 //
 // 출력: 위반마다 한 줄. 스킬 문서는 `<이름>/README.md: <이유>`, `<이름>/CHANGELOG.md: <이유>`,
 //       조각은 `<저장소 상대 경로>: <이유>` 다.
 // 종료 코드: 0 위반 없음, 1 위반이 있거나 스킬·README·CHANGELOG 를 읽지 못했다
 
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { PY_SPACE, normalizeNewlines, pyHead, pyInt, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip } from "../../modules/kit/py.ts"
 import { checkLines, isFailure } from "../../export-only-skills/korean-check/scripts/check-readability.ts"
-import { checkChanges } from "./skill_changes.ts"
+import { checkChanges, unitDirs } from "./skill_changes.ts"
 import { isFile, skillDirs, sortedChildren, sourcePath } from "../lib/skill_paths.ts"
 import { lineKinds } from "../../modules/kit/code-fence.ts"
 import { isMain } from "../../modules/kit/is-main.ts"
@@ -85,14 +86,15 @@ function readmeFiles(skillDir: string): string[] {
   return ["README.md", ...nested]
 }
 
-export function checkChangelog(name: string, text: string, skillVersion: string): string[] {
+// skillVersion 이 null 이면 SKILL.md 가 없는 구성 요소라 첫 절의 버전을 대조하지 않는다
+export function checkChangelog(name: string, text: string, skillVersion: string | null): string[] {
   const problems: string[] = []
   if (!firstLineIs(text, `# CHANGELOG: ${name}`)) problems.push(`첫 줄이 \`# CHANGELOG: ${name}\` 이 아니다`)
   const { sections } = splitSections(text)
   if (sections.length === 0) return [...problems, "버전 절이 없다"]
   const first = VERSION_HEADING.exec(sections[0][0])
   if (!first) return [...problems, `첫 절 \`## ${sections[0][0]}\` 이 \`## X.Y.Z (YYYY-MM-DD)\` 꼴이 아니다`]
-  if (sections[0][0].split(new RegExp(`${PY_SPACE}+`))[0] !== skillVersion) problems.push(`첫 절의 버전이 SKILL.md 의 ${skillVersion} 과 다르다`)
+  if (skillVersion !== null && sections[0][0].split(new RegExp(`${PY_SPACE}+`))[0] !== skillVersion) problems.push(`첫 절의 버전이 SKILL.md 의 ${skillVersion} 과 다르다`)
   const current = pyInt(first[1])
   for (const [heading, body] of sections) {
     const version = VERSION_HEADING.exec(heading)
@@ -121,19 +123,21 @@ export function checkChangelog(name: string, text: string, skillVersion: string)
 }
 
 export function checkSkill(name: string, root: string = ROOT): string[] {
-  const skillDir = sourcePath(root, name)
-  const match = SKILL_VERSION.exec(pyReadText(join(skillDir, "SKILL.md")))
+  const unit = unitDirs(root).find((dir) => basename(dir) === name && !isFile(join(dir, "SKILL.md")))
+  const skillDir = unit ?? sourcePath(root, name)
+  const version = unit ? null : (SKILL_VERSION.exec(pyReadText(join(skillDir, "SKILL.md")))?.[1] ?? "")
   const readme = pyReadText(join(skillDir, "README.md"))
   const changelog = pyReadText(join(skillDir, "CHANGELOG.md"))
   return [
     ...checkReadme(name, readme).map((problem) => `${name}/README.md: ${problem}`),
     ...readmeFiles(skillDir).flatMap((file) => checkReadmeSymbols(pyReadText(join(skillDir, file))).map((problem) => `${name}/${file}: ${problem}`)),
-    ...checkChangelog(name, changelog, match ? match[1] : "").map((problem) => `${name}/CHANGELOG.md: ${problem}`),
+    ...checkChangelog(name, changelog, version).map((problem) => `${name}/CHANGELOG.md: ${problem}`),
   ]
 }
 
 export function skillNames(root: string = ROOT): string[] {
-  return [...skillDirs(root, true).keys()].sort(pyStrCompare)
+  const units = unitDirs(root).filter((dir) => !isFile(join(dir, "SKILL.md")))
+  return [...new Set([...skillDirs(root, true).keys(), ...units.map((dir) => basename(dir))])].sort(pyStrCompare)
 }
 
 export function main(argv: string[], root: string = ROOT): number {

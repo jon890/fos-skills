@@ -6,8 +6,12 @@ import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
+import { SESSION_ENV } from "../../../../scripts/run-tests.ts"
 import { main as entry } from "../../bin/orch.ts"
 import { repo, file, save, item, inEntry } from "../../tests/helpers/board-edit-world.ts"
+
+// `node --test` 로 바로 돌리면 실행한 세션의 ORCA, ORCH 변수가 남아 진입점의 안내가 달라진다. run-tests.ts 와 같은 변수를 뺀다
+for (const key of Object.keys(process.env)) if (SESSION_ENV.test(key)) delete process.env[key]
 
 // 진입점을 부르는 도우미는 파일마다 둔다. scripts/test-runner/check-subcommand-tests.ts 가 같은 파일 안의 호출만 하위 명령 확인으로 센다
 async function orch(args: string[], cwd = repo) {
