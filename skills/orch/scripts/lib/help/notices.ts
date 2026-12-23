@@ -5,6 +5,7 @@
 import { modelItemId } from "../../core/model-names.ts"
 import { nextAction } from "./next.ts"
 import type { NextRule } from "./next.ts"
+import { LOCAL_WORK } from "./queue.ts"
 
 const FOLLOW_UP = '그 PR 의 worker 에게 고칠 일을 보낸다. 살아 있으면 `orch worker send --dispatch <id> --no-reply --body "<고칠 일>"`, 끝났으면 `orch worker send --dispatch <id> --spec <지시서>`'
 const LOST =
@@ -83,8 +84,13 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^AUTO-MERGE-END /, "로그에서 이유를 찾아 해결하고 `orch queue merge <PR>` 로 다시 건다"],
   [/^AUTO-MERGE-NO-REVIEW /, "기다린다. 리뷰가 생기면 루프가 다시 한다. 계속 없으면 `orch config get queue.auto_review` 를 확인한다"],
   [
-    /^AUTO-MERGE-LOCAL-WORK (?:#(\d+)[\s\S]*?\(상태 ([0-9a-f]{12}),)?/,
+    new RegExp(`^AUTO-MERGE-LOCAL-WORK [\\s\\S]*?${LOCAL_WORK.source}`),
     (m) => `worker 가 고치는 중이면 기다린다. 변경이 없어지면 루프가 다시 건다. 머지에서 빼도 되는 변경이면 확인하고 \`orch queue merge ${m[1]} --allow-local '${m[1]}:${m[2]}:<이유>'\` 로 넘긴다`,
+  ],
+  // 본문에서 PR 번호나 상태 값을 찾지 못했으면 빈 값이 든 명령을 내지 않는다
+  [
+    /^AUTO-MERGE-LOCAL-WORK /,
+    "worker 가 고치는 중이면 기다린다. 변경이 없어지면 루프가 다시 건다. 이 알림에서 PR 번호나 로컬 상태 값을 읽지 못해 넘기는 명령을 내지 못했다. 넘겨야 하면 `orch queue gate <PR>` 로 두 값을 확인한다",
   ],
   [/^MIGRATION-CLASH /, "그 PR 의 worker 에게 `orch queue reserve --again` 으로 번호를 다시 받게 한다"],
   [/^REVIEW-QUOTA /, "기다린다. 풀리면 루프가 다시 요청한다. 급하면 직접 리뷰한다"],

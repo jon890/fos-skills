@@ -61,6 +61,14 @@ test("이슈를 항목에 붙이지 못했으면 새 이슈를 만들 수 있는
   assert.match(noticeNext("ISSUE-ATTACH-REFUSED", "item-a: 이슈가 닫혔다") ?? "", /orch board issue <항목> --attach <번호>/)
 })
 
+test("로컬 변경 알림에서 PR 번호나 상태 값을 읽지 못하면 빈 값이 든 명령을 내지 않고 무엇을 모르는지 알린다", () => {
+  for (const text of ["", "PR 의 로컬 워크트리에 변경이 있다", "PR #7 의 로컬 워크트리에 커밋하지 않은 파일 1개가 있다"]) {
+    const next = noticeNext("AUTO-MERGE-LOCAL-WORK", text) ?? ""
+    assert.match(next, /PR 번호나 로컬 상태 값을 읽지 못해/, text)
+    assert.doesNotMatch(next, /undefined|--allow-local/, text)
+  }
+})
+
 test("자동 진행 단계는 확인 명령을, 물어볼 단계는 승인 카드를 할 일로 준다", () => {
   assert.match(noticeNext("STEP-READY", "item-a auto 2. [auto] 배포") ?? "", /orch board auto-check item-a/)
   assert.match(noticeNext("STEP-READY", "item-a ask 3. [ask] 배포") ?? "", /orch board approval add step-item-a-3 .*--step 3/)

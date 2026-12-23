@@ -199,7 +199,7 @@ export const RESERVE_PRUNE: HelpDoc = {
 const SAID = /Ready 로 바꾸|다시 (?:건|돌|실행|머지|부른|검사)|--required 로 준다|판단 필요|코디네이터 확인 필요|orch [a-z]|gh pr /
 
 // core/merge-readiness.ts 의 local-work 조건이 내는 이유. PR 번호와 상태 값을 꺼낸다
-const LOCAL_WORK = /PR #(\d+) 의 로컬 워크트리에 .*?\(상태 ([0-9a-f]{12}),/
+export const LOCAL_WORK = /PR #(\d+) 의 로컬 워크트리에 .*?\(상태 ([0-9a-f]{12}),/
 
 const localWorkNext = (m: RegExpExecArray): string =>
   `worker 가 커밋해 push 하거나 변경을 되돌린다. 머지에서 빼도 되는 변경이면 코디네이터가 확인하고 \`orch queue merge ${m[1]} --allow-local '${m[1]}:${m[2]}:<이유>'\` 로 넘긴다`
