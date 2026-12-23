@@ -66,7 +66,7 @@ export function allocateRouting({
   row?: StoredRow
   skip?: DefaultReason
   eligible?: (candidate: PolicyCandidate) => boolean
-  fallback?: () => PolicyCandidate | null
+  fallback?: (remaining: PolicyCandidate[]) => PolicyCandidate | null
   random: () => number
 }): RoutingAllocation {
   const version = typeof row?.policy_version === "string" ? row.policy_version : null
@@ -83,7 +83,7 @@ export function allocateRouting({
   const remaining = active.filter((candidate) => !outOfCandidates(candidate) && (eligible?.(candidate) ?? true))
   const filtered = remaining.length !== active.length
   const inRemaining = (candidate: PolicyCandidate | null) => candidate && remaining.some((allowed) => sameCandidate(candidate, allowed))
-  const receiver = filtered && !remaining.some(({ rank }) => isRanked(rank)) ? (inRemaining(current) ? current : (fallback?.() ?? null)) : current
+  const receiver = filtered && !remaining.some(({ rank }) => isRanked(rank)) ? (inRemaining(current) ? current : (fallback?.(remaining) ?? null)) : current
   const calculated = filtered ? assignRatios(remaining, receiver) : null
   const distribution = calculated
     ? calculated.status === "ready"

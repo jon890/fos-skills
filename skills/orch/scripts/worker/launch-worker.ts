@@ -47,7 +47,8 @@
 //        이어 띄울 때 저장한 최초 배정과 지시서(또는 인자)의 조합이 다르면 지시서를 따른다. 최초 요청과 같으면 최초 배정을 그대로 쓰고, 추첨 배정은 다시 추첨하지 않는다.
 //        최초 요청은 배정에 requested 로 함께 저장한다. 그 칸이 없는 옛 추첨 배정은 추첨 결과가 아니라 첫 실행 기록의 요청값이다. 시작하지 못한 배정도 추첨이 아니면 같은 규칙을 새 띄우기에 적용한다.
 //        요청과 배정이 어긋나면 LAUNCH-EFFECTIVE 와 실행 이력의 selection_changes 에 이유를 남긴다: spec_changed(지시서를 고쳐 배정을 버림),
-//        explicit_selection(인자로 고름), assignment_skipped(원격이나 고정 설정처럼 지시서 변경 없이 배정을 쓰지 않음), review_floor(리뷰 등급에 못 미쳐 버림), weighted_assignment(추첨 배정이 지시서와 다른 조합으로 띄움).
+//        explicit_selection(인자로 고름), assignment_skipped(원격이나 고정 설정처럼 지시서 변경 없이 배정을 쓰지 않음), review_floor(리뷰 등급에 못 미쳐 버림), weighted_assignment(추첨 배정이 지시서와 다른 조합으로 띄움),
+//        assignment_unlaunchable(배정이나 지시서의 조합이 모두 소진돼 띄울 수 있는 후보에서 다시 뽑음. 배정 기록은 그대로 둔다).
 //     0-0-0. `리뷰 PR:` 이 있는 지시서는 리뷰 모델이 구현 모델보다 낮은 등급이면 거부한다(사용자 결정 2026-12-18). 구현 모델은 그 PR 브랜치의 띄우기 이력에 남은
 //        실제 실행 설정이고, 등급은 references/agent-selection.md 「모델 등급」 표다. 같은 브랜치를 여러 모델이 만들었으면 가장 높은 등급과 대조한다.
 //        추첨과 한도 대체도 낮은 후보를 뺀다. 남는 후보가 없으면 띄우지 않는다. --grade-ack 이 있으면 대조하지 않는다.
@@ -952,6 +953,8 @@ export function decideSettings(
     policyRow?: RoutingPolicyRow | null
     limitedProviders?: readonly string[]
     belowFloor?: (candidate: Candidate) => string | null
+    // 여러 조합을 한 번에 확인할 때 같은 한도 조회를 함께 쓴다
+    usage?: ReturnType<typeof launchLimits>
   },
 ): Decided {
   const warnings: string[] = []
@@ -985,7 +988,7 @@ export function decideSettings(
   }
 
   const now = Date.now()
-  const usage = launchLimits(remote, now)
+  const usage = opts.usage ?? launchLimits(remote, now)
   result.accountsChanged = usage.changed
   result.limitReadings = usage.readings
   result.accountOf = (agent) => (agent === "claude" || agent === "codex" || agent === "grok" ? usage.account(agent) : null)
@@ -1790,17 +1793,65 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   } catch {
     // 실행할 때 최초 배정 기록의 오류를 알리고 기본 선택을 쓴다.
   }
+  // 추첨에서 고를 수 있는 후보. 워크트리를 만들기 전의 한도 확인과 실제 추첨이 같은 계산을 쓴다
+  const unlaunchable: Candidate[] = []
+  const isBlocked = (candidate: Candidate) => unlaunchable.some((one) => sameCandidate(one, candidate))
+  const reviewRow = guardedPr !== null || rowId === "review" || rowId === "security-review"
+  const implementer = mayDraw && reviewRow ? (review?.agent ?? null) : null
+  const security = rowId === "security-review"
+  const risky = riskyWord(requestText)
+  const eligible = (worker: PolicyCandidate) =>
+    !isBlocked(worker) &&
+    !(risky && worker.agent === "grok") &&
+    (!reviewRow || (implementer !== null && (security ? worker.agent === "claude" : worker.agent !== implementer) && !belowFloor?.(worker)))
+  const tableFallback = (): PolicyCandidate | null => {
+    const worker =
+      reviewRow && implementer ? reviewerFor(implementer, table, belowFloor ? review!.floor : null, security ? rowId : "review") : tableCandidates.find((candidate) => candidate.agent !== "grok")
+    if (!worker) return null
+    if (worker.agent === "codex") {
+      // 카탈로그는 같은 계열과 effort에서 실행 가능한 최신 Codex 조합을 하나만 담는다.
+      return routingSnapshot?.catalog.find((candidate) => sameWorker({ ...worker, effort: canonicalEffort(worker.effort) }, candidate)) ?? null
+    }
+    return normalizePolicyCandidate(worker, [])
+  }
+  const fallback = (remaining: PolicyCandidate[]): PolicyCandidate | null => {
+    const worker = tableFallback()
+    // 띄울 수 없는 후보를 뺀 뒤에는 추첨에 남은 후보 안에서만 고른다
+    if (!unlaunchable.length || (worker && remaining.some((candidate) => sameCandidate(candidate, worker)))) return worker
+    return remaining[0] ?? null
+  }
+  // 크기를 재지 못하면 추첨하지 않고 지시서의 조합을 쓴다. 그 조합을 띄울 수 없으면 띄울 수 있는 후보에서 뽑는다
+  const allocate = (measured: boolean, draw: () => number) =>
+    allocateRouting({
+      requested,
+      snapshot: routingSnapshot,
+      row: policyRow,
+      skip: baselineReason ?? (measured || isBlocked(requested) ? undefined : "input_unverified"),
+      eligible,
+      fallback,
+      random: draw,
+    })
   const savedSelection = selectedFor(saved)
   const deferDecision = !a.preflight && (mayDraw || (!!savedSelection && !sameCandidate(savedSelection, requested)))
-  const decide = (selected?: Candidate) => {
+  const decide = (selected?: Candidate, usage?: ReturnType<typeof launchLimits>) => {
     passthru.splice(0, passthru.length, ...originalArgs)
-    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, selected, policyRow: policyRow ?? null, limitedProviders: a.limitedProviders, belowFloor })
+    return decideSettings(a.spec, passthru, retryRepo, { retry: !!a.task, continuation, selected, policyRow: policyRow ?? null, limitedProviders: a.limitedProviders, belowFloor, usage })
   }
   const firstDecision = deferDecision ? null : decide(a.preflight ? selectedFor(saved) : undefined)
   let decided = firstDecision
+  // 신뢰를 기록한 hook 은 다음 판정에 나오지 않고, 기록하지 못한 hook 은 판정마다 나온다. 판정할 때마다 부르고 같은 줄은 한 번만 낸다
+  const reportedHooks = new Set<string>()
+  function reportHooks(decided: Decided) {
+    for (const notice of decided.notices) {
+      if (!notice.startsWith("HOOK-") || reportedHooks.has(notice)) continue
+      reportedHooks.add(notice)
+      out(notice)
+    }
+  }
   function reportDecision(decided: Decided): number | null {
     for (const warning of decided.warnings) err(`경고: ${warning}`)
-    for (const notice of decided.notices) out(notice)
+    reportHooks(decided)
+    for (const notice of decided.notices) if (!notice.startsWith("HOOK-")) out(notice)
     if (!decided.reject) return null
     const message = `거부: ${decided.reject.text}`
     if (short() && decided.notices.some((line) => line.startsWith("USAGE-LIMIT "))) out(message)
@@ -1873,6 +1924,33 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     const decisionStop = reportDecision(decided)
     if (decisionStop !== null) return decisionStop
     if (decided !== firstDecision && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) return 1
+  } else if (deferDecision && !reusedTerminal) {
+    // 추첨은 워크트리를 만든 뒤에 한다. 띄울 수 없는 후보를 뽑으면 번호와 워크트리만 남으므로 추첨에서 미리 빼고,
+    // 남는 후보가 없으면 여기서 멈춘다(usage-limit 스펙 REQ3). 뽑은 조합의 한도는 추첨 뒤에 다시 본다
+    const before = [...passthru]
+    const usage = launchLimits(remoteSelectorOf(passthru) !== null, Date.now())
+    const checked: Candidate[] = []
+    let firstBlocked: Decided | null = null
+    let outcomes: Candidate[]
+    let added: boolean
+    do {
+      const allocation = allocate(true, () => 0)
+      outcomes = !mayDraw && savedSelection ? [savedSelection] : allocation.kind === "weighted" ? allocation.shares : [allocation.selected]
+      added = false
+      // 크기를 재지 못하면 지시서의 조합으로, 앞서 저장한 배정이 있으면 그 조합으로 띄우므로 뽑히지 않아도 함께 확인한다
+      for (const candidate of [...outcomes, ...(mayDraw ? [requested] : []), ...(savedSelection ? [savedSelection] : [])]) {
+        if (checked.some((seen) => sameCandidate(seen, candidate))) continue
+        checked.push(candidate)
+        const probe = decide(candidate, usage)
+        reportHooks(probe)
+        if (!probe.reject || probe.accountsChanged()) continue
+        firstBlocked ??= probe
+        unlaunchable.push(candidate)
+        added = true
+      }
+    } while (added && mayDraw)
+    if (firstBlocked && outcomes.every(isBlocked)) return reportDecision(firstBlocked)!
+    passthru.splice(0, passthru.length, ...before)
   }
   // --preflight 는 0~1-1 의 거부만 보고 끝낸다. 지시서, 워크트리, Orca 를 바꾸지 않는다(relaunch-worker 가 옛 worker 를 abandon 하기 전에 부른다)
   if (a.preflight) {
@@ -2020,22 +2098,6 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   try {
     if (branch && (!reusedTerminal || previous)) {
-      const reviewRow = reviewPr !== null || rowId === "review" || rowId === "security-review"
-      const implementer = mayDraw && reviewRow ? (review?.agent ?? null) : null
-      const security = rowId === "security-review"
-      const risky = riskyWord(specText)
-      const eligible = (worker: PolicyCandidate) =>
-        !(risky && worker.agent === "grok") && (!reviewRow || (implementer !== null && (security ? worker.agent === "claude" : worker.agent !== implementer) && !belowFloor?.(worker)))
-      const fallback = (): PolicyCandidate | null => {
-        const worker =
-          reviewRow && implementer ? reviewerFor(implementer, table, belowFloor ? review!.floor : null, security ? rowId : "review") : tableCandidates.find((candidate) => candidate.agent !== "grok")
-        if (!worker) return null
-        if (worker.agent === "codex") {
-          // 카탈로그는 같은 계열과 effort에서 실행 가능한 최신 Codex 조합을 하나만 담는다.
-          return routingSnapshot?.catalog.find((candidate) => sameWorker({ ...worker, effort: canonicalEffort(worker.effort) }, candidate)) ?? null
-        }
-        return normalizePolicyCandidate(worker, [])
-      }
       try {
         const claimed = await claimAssignment(
           repo,
@@ -2051,15 +2113,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
           },
           (input) => ({
             requested,
-            ...allocateRouting({
-              requested,
-              snapshot: routingSnapshot,
-              row: policyRow,
-              skip: baselineReason ?? (!input.bucket ? "input_unverified" : undefined),
-              eligible,
-              fallback,
-              random,
-            }),
+            ...allocate(!!input.bucket, random),
           }),
         )
         if (claimed === "pending") {
@@ -2073,7 +2127,10 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       }
     }
     const allocation = assignment?.allocation
-    const selected = selectedFor(allocation)
+    const assigned = selectedFor(allocation)
+    // 저장된 배정이나 지시서의 조합이 띄울 수 없는 후보면, 워크트리를 만들기 전에 확인해 둔 후보에서 뽑는다. 배정 기록은 바꾸지 않는다
+    const redrawn = mayDraw && isBlocked(assigned ?? requested) ? allocate(true, random) : null
+    const selected = redrawn?.kind === "weighted" ? redrawn.selected : assigned
     if (!decided || (selected && !sameCandidate(selected, requested))) {
       decided = decide(selected)
       if (decided.accountsChanged()) {
@@ -2097,6 +2154,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         ? [belowFloor?.(allocation.selected) ? "review_floor" : explicitSelection ? "explicit_selection" : differsFromFirst(allocation) ? "spec_changed" : "assignment_skipped"]
         : []),
       ...(selected && !sameCandidate(selected, requested) ? ["weighted_assignment"] : []),
+      ...(selected !== assigned ? ["assignment_unlaunchable"] : []),
       ...(limitOverride ? [limitOverride.reason] : []),
       ...(generation && generation.from !== generation.to ? [generation.reason] : []),
     ]
