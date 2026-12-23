@@ -1,5 +1,11 @@
 # CHANGELOG: orch
 
+## 0.187.0 (2026-12-23)
+
+- `orch routing models` 로 일의 내용마다 고를 모델을 봐요. `--grades`, `--limits`, `--prices` 로 등급, 사용 한도에 걸렸을 때 바꾸는 순서, 단가도 볼 수 있어요.
+- 사용 한도와 새 모델 알림이 이어서 할 일을 더 자세히 알려 줘요. 다른 문서를 따로 읽지 않아도 돼요.
+- 호환성: `skills/orch/references/` 의 모델 문서 세 개를 없앴어요. 두 모델을 비교하는 절차는 `templates/model-compare-record.md` 로 옮겼어요.
+
 ## 0.186.0 (2026-12-23)
 
 - `orch verification request`, `status`, `result`, `cancel` 로 PR 에 독립 검증을 요청하고 결과를 기록해요. 통과를 기록할 때까지 머지 큐가 그 PR 을 막아요.
