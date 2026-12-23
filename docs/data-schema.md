@@ -124,6 +124,42 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 잘못된 인자나 저장소 경로는 기존 요청 명령과 같은 오류 형식인 `{ "code": "...", "reason": "..." }` 과 0이 아닌 종료 코드로 돌려준다.
 `--json` 을 생략하면 `REQUEST-MAIN`, `REQUEST-NO-MAIN`, `REQUEST-MAIN-UNKNOWN` 중 하나로 시작하는 한 줄을 출력한다.
 
+## 요청 응답
+
+`orch request` 의 `send --json`, `get`, `propose-scope`, `answer-scope`, `mark-scope-applied`, `done --json`, `fail --json` 은 표준 출력에 JSON 객체 하나를 쓴다. 경고와 진단은 표준 오류로 나온다.
+옵션과 종료 코드는 `orch request <동작> --help` 에, 전송 ID 로 같은 요청을 찾는 규칙은 [요청 설계](features/orch/orch-main-coordinator/design.md#명령-표)에 있다.
+
+| 칸 | 뜻 |
+| --- | --- |
+| `id`, `delivery_id` | 받는 저장소의 요청 번호와 전송 ID. 전송 ID 없이 보낸 요청은 null 이다 |
+| `state`, `reason` | `sent`, `accepted`, `held`, `rejected`, `done`, `failed` 중 현재 상태와 이유 |
+| `response_version`, `changed` | 생성, 전달, 보드 반영, 상태, 이유, 범위, 결과가 바뀔 때마다 버전이 오른다. 첫 응답이 3일 수 있으니 이전에 받은 값보다 큰지만 비교한다. 전체 응답의 `changed` 는 true 다. `--after-version` 이 현재 버전과 같으면 `id`, `response_version`, `changed: false` 만 온다 |
+| `delivery_state` | 메인 알림이 확인되거나 메인이 답했으면 `delivered`, 아직이면 `pending` |
+| `board` | `to` 와 `from` 은 보드 항목 ID 다. 같은 보드를 쓰면 `from` 은 null 이다. `pending` 은 반영을 기다리는 쪽의 목록이다 |
+| `result` | `merged_prs` 는 머지된 PR 주소, `deployment` 는 `success`, `not_required`, `unknown` 중 하나, `summary` 는 결과 요약 또는 null 이다. 기록한 결과가 없으면 `result` 가 null 이다. `--result-file` 도 이 꼴이다 |
+| `scope_version`, `scope_body` | 현재 범위의 버전과 본문. 처음에는 1 과 최초 본문이다 |
+| `scope_proposals` | 범위 변경 제안 목록. 제안마다 `proposal_id`, 기준 `scope_version`, 새 범위 `body`, `decision`(`pending`, `accepted`, `rejected`), `reason` 을 담는다 |
+| `issue` | 요청으로 올린 기능 항목의 GitHub 이슈 주소. 이슈가 없으면 칸이 없다 |
+| `title`, `body`, `applied_scope_version` | 받는 메인의 `get` 에만 있다. 제목, 최초 본문, 계획에 반영한 범위 버전이다 |
+
+실패하면 `{ "code": "...", "reason": "..." }` 을 돌려주고, 해당 요청이 이미 있으면 `id` 를 더한다.
+보내기에서 `id` 가 있는 `REQUEST-SEND-FAIL` 과 `REQUEST-SEND-UNCONFIRMED` 는 기록이 남은 것이다. 같은 전송 ID 로 다시 보내면 기존 번호가 돌아오고, 받는 저장소의 루프가 알림을 다시 보낼 때까지 `delivery_state` 는 `pending` 이다. 보드만 쓰지 못했으면 성공으로 응답하고 `board.pending` 에 남긴다. 알림은 다시 조회하라는 신호로만 쓰고, 최신 `response_version` 을 확인한다.
+
+| `code` | 뜻 |
+| --- | --- |
+| `REQUEST-USAGE` | 인자나 결과 파일의 칸이 틀렸다. `reason` 에 틀린 칸과 허용 값이 있다 |
+| `REQUEST-UNKNOWN` | 없는 번호이거나 최초로 보낸 저장소, Run 과 다르다 |
+| `REQUEST-VERSION-MISMATCH` | `--after-version` 이 현재 버전보다 높다 |
+| `REQUEST-NO-MAIN`, `REQUEST-SELF` | 받을 메인이 없다. 보낸 Run 이 받는 메인이다 |
+| `REQUEST-DELIVERY-CONFLICT` | 같은 전송 ID 로 저장한 제목이나 본문이 다르다. 제목은 공백을 한 칸으로 모으고 본문은 줄바꿈을 통일하고 양끝 공백을 뺀 뒤 비교한다 |
+| `REQUEST-SCOPE-VERSION-MISMATCH` | 준 범위 버전이 현재 버전과 다르다. 그 사이 새 범위를 수락했다 |
+| `REQUEST-SCOPE-NOT-APPLIED` | 수락한 범위를 계획에 반영했다는 표시가 없다 |
+| `REQUEST-WORK-REMAINING` | 연결된 PR, worker, 단계, 후속 작업이 남았거나 보드를 읽지 못했다 |
+| `REQUEST-RESULT-REQUIRED` | `done` 에 결과가 없거나, 결과에 머지된 PR 도 요약도 없다 |
+| `REQUEST-RESULT-UNCONFIRMED` | 결과의 PR 이나 배포가 기록한 근거와 다르다. `done` 에서 배포가 `unknown` 이거나, 배포가 필요한 저장소의 PR 인데 `success` 가 아니어도 이 코드다 |
+| `REQUEST-PR-LOOKUP-FAIL` | PR 의 머지 여부를 조회하지 못했다. 요청은 그대로다 |
+| `REQUEST-FINISHING` | 머지 뒤 마무리가 요청을 닫는 중이다 |
+
 ## 보드 파일
 
 보드의 기본 위치는 Git 작업 트리의 `.orch/board.json`이다. Git 밖에서 시작한 세션은 `~/.orch/board.json`을 사용한다. 옛 `.omc` 경로의 보드는 읽지 않고, 그 파일만 남았으면 옮길 자리를 알린다. `finish.board`로 명시한 위치가 기본값보다 앞선다. 경로 선택과 이전 방법은 [work-board README](../extensions/work-board/README.md#보드에-항목-적기)와 [orch 설정 문서](../skills/orch/references/overlay.md#옛-구조가-남았을-때)에 있다.
@@ -262,7 +298,7 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `state/movement.json` | 상주 루프의 움직임 확인 기록. `screens`(dispatch 에서 `{"hash", "changedAt"}` 로. 화면 끝 줄의 hash 와 그 hash 를 처음 본 시각(ms)), `workers`(dispatch 에서 알린 `{"run", "reason", "movedAt"}` 로. idle 은 `nudged`, `fired` 참거짓을 더 둔다. 없으면 이미 알린 옛 기록이다), `stages`(보드 항목 id 에서 `{"step", "since", "fired"}` 로), `idleItems`(보드 항목 id 에서 `{"since", "fired"}` 로) | 틱 자식이 옆 파일에 쓴 뒤 rename 한다. 열린 dispatch 가 아닌 화면 기록과 지금 멈추지 않은 알림 기록은 그 틱에 지운다. `stalled-workers` 와 work-board 의 `bin/worker-marks.ts` 는 `screens` 만 읽는다. 형식은 `lib/advance/movement.ts` 머리 주석이 소유한다 |
 | `state/requests/seq.json` | 다음 요청 번호(`next`) | 파일 옆 잠금에서 번호를 할당한다. 연동 전송은 같은 잠금에서 기존 식별자를 확인하고 원본을 만든다 |
 | `state/requests/R<n>.json` | 이 저장소가 받은 요청 하나. `id`, `number`, `repo`(받는 저장소), `title`, `body`, `state`(sent, accepted, held, rejected, done, failed), `reason`, `from`(`repo`, `run`, `terminal`. Run 없이 보낸 요청은 `run` 이 null 이다. 연동 요청은 호출에서 `--run` 을 생략하면 셸의 Run과 관계없이 null로 기록한다), `to_run`, `created_at`, `updated_at`, `ack_notice_at`, `board`(`to`, `from` 보드 항목 id. 새 id 는 `req-<받는 저장소 이름>-<n>`, 같은 보드면 `from` 은 null, `pending` 은 아직 보드에 반영하지 못한 쪽. 옛 기록은 `req-<n>` 과 생략된 `pending` 을 허용한다), `history`(`at`, `state`, `reason`, `run`), `pending_done`(보내지 못한 자동 완료 또는 null). 연동 요청은 `delivery_id`, `delivery_state`(pending, delivered), `pending_replies`(아직 보내지 못한 답 이력)를 기록한다. 받는 저장소, `from.repo`, `from.run`(null 포함), `delivery_id`로 같은 전송을 찾는다. `from.run`이 null이면 송신 쪽 알림을 대기에 넣지 않는다. 기존 요청도 알림이 시간 초과되거나 영수증 id가 없으면 `delivery_id` 없이 `delivery_state`를 pending으로 남긴다. 루프가 전달을 확인하면 그 칸을 지운다. 전송 ID 가 `knowledge-public-` 으로 시작하는 공개 지식 요청은 보드 항목과 받는 메인 알림 없이 전달로 적고, 받는 메인의 공개 처리가 후보마다 결과를 정한 뒤 `result.summary` 에 `<후보 id>\t<넘김 \| 뺌 \| 미반영>\t<PR 주소나 이유>` 줄로 한 번 답한다. `finish-pr` 은 이 요청을 닫지 않는다. `response_version`은 공개 응답이 바뀌면 올리며, 생략된 버전은 1로 읽는다. `issue` 는 그 요청으로 올린 기능 항목의 GitHub 이슈 주소이고 요청 조회와 응답이 보인다([기능 이슈 추적](features/orch/issue-tracking/design.md#요청-연결)). `knowledge` 는 done, failed 로 닫을 때 고정한 지식 후보 절의 `lines`(문자열 목록)와 `at`(고정한 시각)이고, 같은 절이 `result.summary` 끝에 붙는다([지식 거두기](features/knowledge/knowledge-harvest/design.md)) | `orch request` 명령, `finish-pr`의 자동 완료, 루프의 알림과 보드 복구가 `R<n>.json.lock` 파일 잠금 안에서 다시 읽고 쓴다. 보낸 저장소에는 기록이 없고 보드 항목만 있다([ADR-035](adr/035-orch-main-coordinator.md)) |
-| 요청 결과와 범위 | 같은 요청 파일의 `result`에는 `merged_prs`, `deployment`, `summary`를 둔다. `pr_evidence`는 PR별 `url`, `merge_commit`, `deployment`, `deploy_commit`과 실패하거나 시간이 지나면 `deploy_verdict`를 갖는다. 범위는 `scope_version`, `scope_body`, `scope_proposals`, `applied_scope_version`으로 기록하며 `pending_scope_notices`는 알림을 다시 보낼 쪽이다 | 옛 파일은 결과 없이 최초 범위로 읽는다. 범위와 결과의 조회 형식은 [요청 명령의 응답 표](../skills/orch/references/requests.md#연동에서-보내고-조회하기)를 따른다 |
+| 요청 결과와 범위 | 같은 요청 파일의 `result`에는 `merged_prs`, `deployment`, `summary`를 둔다. `pr_evidence`는 PR별 `url`, `merge_commit`, `deployment`, `deploy_commit`과 실패하거나 시간이 지나면 `deploy_verdict`를 갖는다. 범위는 `scope_version`, `scope_body`, `scope_proposals`, `applied_scope_version`으로 기록하며 `pending_scope_notices`는 알림을 다시 보낼 쪽이다 | 옛 파일은 결과 없이 최초 범위로 읽는다. 범위와 결과의 조회 형식은 [요청 응답](#요청-응답)을 따른다 |
 | `state/requests/closed.json` | 정기 정리가 옮긴 끝난 요청의 보관본. `R<n>` 에서 요청 기록 전체로 간다 | 정기 정리가 `cleanup.state_days` 가 지난 요청을 여기 적은 뒤 `R<n>.json` 을 휴지통으로 옮긴다. 번호와 전송 식별자로 찾는 조회와 늦은 답은 원본이 없으면 이 파일을 읽고, 요청 목록에는 나오지 않는다. 지우지 않는다 |
 | `state/requests/closing/R<n>/` | 요청의 외부 완료 후크부터 최종 저장까지 마무리 프로세스가 보유한다 | 같은 요청을 끝내거나 새 범위를 수락하는 명령이 겹치면 현재 마무리가 끝날 때까지 미룬다. 프로세스가 종료되면 다음 명령에서 회수한다 |
 | `state/limit-cycles.json` | 한도 판독 값을 초기화 주기마다 쌓은 기록. 열쇠 `<제공자>\t<계정 id>\t<한도 id>\t<초기화 시각을 시 단위로 반올림한 ISO>` 에서 `{"provider", "account", "limit", "label", "max_used", "first_at", "last_at", "resets_at"}` 로 간다. 띄우기와 상주 루프(30분마다)가 파일 옆 잠금 안에서 읽고 rename 으로 쓴다. 같은 열쇠는 큰 값만 남긴다. 대시보드 개요의 계정 한도 카드는 여러 저장소의 기록을 열쇠마다 합쳐 현재 주기의 사용률을 표시한다. 형식은 `skills/orch/scripts/lib/usage/limit-cycles.ts` 머리 주석이 소유한다 | 지우지 않는다(model-measurement 스펙 DECISION7). 주기 하나에 한 항목이라 작다 |

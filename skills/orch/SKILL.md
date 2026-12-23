@@ -132,7 +132,7 @@ orch doctor
 - 무엇이 되면 끝나나: worker 가 `준비됨 #<PR>, head <SHA>` 를 보냈다.
 
 worker 질문, 보고, 루프 알림은 Orca 가 코디네이터를 깨우므로 별도 대기를 걸지 않는다.
-`orch loop start` 가 `MAIN-EXISTS` 나 `LOOP-START-UNBOUND` 로 막으면 [`references/requests.md`](references/requests.md) 의 「`orch loop start` 가 막을 때」 를 따른다.
+`orch loop start` 가 막으면 줄 끝의 `다음:` 을 따른다. 다른 메인이나 앞 터미널에서 넘겨받을지는 사용자가 정하고, 코디네이터가 대신 답하지 않는다.
 사용자와 대화 중이면 사용자 답을 먼저 한다. 이미 답을 기다리는 결정은 다시 묻지 않는다.
 답과 지시는 `orch worker send` 로만 보내고, worker 터미널에 `orca terminal send` 로 직접 쓰지 않는다.
 충돌과 리뷰 반영은 그 PR 을 만든 worker 가 이어 받는다. `orch worker send` 가 종료 코드 3 이면 후속 지시서를 써서 `--spec` 으로 다시 보낸다.
@@ -169,8 +169,10 @@ CI 를 직접 기다릴 때는 `orch queue gate "$PR" --wait` 로 필수 체크�
   배경 칸의 길이는 [`references/user-report.md`](references/user-report.md) 의 「결정 질문」 이 정한다
 - **사용자에게 보이는 보고와 결정 질문의 배경은 [`references/user-report.md`](references/user-report.md) 를 따른다.**
 - **다른 저장소의 일은 그 저장소의 메인 세션에만 지시한다(사용자 결정 2026-11-21).** 내가 worker 를 띄우거나 그 일을 내 보드에 올리지 않는다.
-  `orch request send --to <저장소>` 로 요청하면 받은 메인 세션이 worker 에게 맡긴다. 한 메인이 여러 저장소를 맡는 설정과 `REQUEST-NO-MAIN` 뒤에 할 일은 [`references/requests.md`](references/requests.md) 가 소유한다.
-  Run 없는 세션에서 보내는 법과 답 확인은 [`references/requests.md`](references/requests.md) 가 소유한다
+  `orch request send --to <저장소>` 로 요청하면 받은 메인 세션이 worker 에게 맡긴다. 답이 필요 없으면 `--notice` 를 붙인다.
+  받는 메인이 없으면 사용자가 승인한 뒤에만 그 저장소의 세션을 연다. 한 메인이 여러 저장소를 맡게 하려면 설정 `pipeline.main_repos` 에 적는다
+- **요청을 받으면 받음, 보류, 거절 가운데 하나를 바로 답한다.** 이 저장소의 사용자 결정과 다른 요청이면 사용자에게 먼저 묻는다.
+  받은 일에서 생긴 사용자 결정은 받은 메인이 묻고 보낸 쪽에 넘기지 않는다. PR 없이 끝낸 일은 `orch request done <번호>` 로 직접 닫는다
 - **worker 는 모두 코디네이터가 띄운다.** worker 는 다시 worker 를 띄우지 못한다(`nested_worker_depth_exceeded`).
   일을 나눠야 하면 worker 에게는 계획서와 worktree 준비까지만 맡긴다. 소계획마다 `ready: <plan> <worktree 절대경로> <지시서 절대경로>` 를 `orch worker report --body` 로 받아 코디네이터가 띄운다
 - **worker 는 PR 이 머지될 때까지 맡는다.** 준비됨 뒤에도 CI 실패, 충돌, 리뷰를 worker 가 직접 처리한다. 기준 브랜치는 충돌이나 요청이 있을 때만 합친다.
