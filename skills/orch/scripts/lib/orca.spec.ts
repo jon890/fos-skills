@@ -30,6 +30,7 @@ before(() => {
     { args: ["stale-and-error"], stdout: "stdout 오류", stderr: "STALE-BUNDLE orch: 옛 설치본\nstderr 오류", code: 1 },
     { args: ["notok"], stdout: JSON.stringify({ ok: false, error: { code: "nope", message: "거부" } }) },
     { args: ["noresult"], stdout: JSON.stringify({ ok: true }) },
+    { args: ["refused"], stdout: JSON.stringify({ ok: false, error: { code: "invalid_argument", message: "Unknown flag --long" } }, null, 2), code: 1 },
     { args: ["pretty"], stdout: JSON.stringify({ ok: true, result: { a: 1 } }, null, 2) },
   ])
   process.env.ORCA = fake.path
@@ -73,6 +74,14 @@ describe("orca", () => {
         .map((c) => c.argv),
       [["terminal", "list"]],
     )
+  })
+})
+
+describe("orcaJson 의 실패 이유", () => {
+  test("Orca 의 오류 코드와 이유를 앞에 두고 보낸 글은 싣지 않는다", () => {
+    const got = orcaJson(["refused", "--subject", "제목 글", "--body", "첫 줄\n둘째 줄", "--to", "run:r"])
+    assert.equal(got.ok, false)
+    assert.equal(got.ok ? "" : got.error, "orca refused --subject <글> --body <글> --to run:r 가 종료 코드 1 로 끝났다: invalid_argument: Unknown flag --long")
   })
 })
 

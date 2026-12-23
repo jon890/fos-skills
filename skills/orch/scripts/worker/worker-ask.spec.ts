@@ -142,6 +142,22 @@ describe("`-` 로 시작하는 질문", () => {
       assert.equal(sentBy("send").get("body"), question)
     })
   }
+
+  test("대신 보내기까지 실패하면 Orca 가 낸 오류 코드를 마지막 줄에 보인다(짧은 출력 포함)", async () => {
+    fake('{"ok":false,"error":{"code":"dispatch_inactive","message":"ended"}}', 1, { sendRc: 1 })
+    env.FAKE_SEND_OUT = '{"ok":false,"error":{"code":"run_not_found","message":"Run run_x was not found."}}'
+    env.ORCH_OUTPUT = "short"
+    const r = await ask("--from", "term_w", "--question", "이대로 갈까")
+    assert.equal(r.code, 2, r.stderr)
+    assert.equal(r.stderr.trim().split("\n").at(-1), "worker-ask: 대신 보내기도 실패했다: run_not_found: Run run_x was not found.")
+  })
+
+  test("ask 가 거절되면 Orca 가 낸 이유를 함께 보인다", async () => {
+    fake('{"ok":false,"error":{"code":"invalid_argument","message":"Question is too long."}}', 1)
+    const r = await ask("--from", "term_w", "--question", "이대로 갈까")
+    assert.equal(r.code, 2, r.stderr)
+    assert.match(r.stderr, /ask 가 invalid_argument 로 실패했다.*Question is too long\./)
+  })
 })
 
 describe("묻고 답 받기", () => {

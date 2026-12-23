@@ -160,6 +160,13 @@ describe("worker-report", () => {
     })
   }
 
+  test("send 가 실패하면 마지막 줄에 Orca 가 낸 오류 코드와 이유를 보인다", async () => {
+    const refused = JSON.stringify({ ok: false, error: { code: "dispatch_run_mismatch", message: "Dispatch ctx_1 belongs to another Run." } }, null, 2)
+    const r = await report(["--body", "보고"], refused, 1)
+    assert.equal(r.status, 2)
+    assert.equal(r.stderr.trim().split("\n").at(-1), "worker-report: send 가 실패했다: dispatch_run_mismatch: Dispatch ctx_1 belongs to another Run.")
+  })
+
   test("본문 파일이나 본문 안의 경로가 옛 handoff/ 면 보내지 않고 옮긴 곳 안내와 함께 2 로 끝난다", async () => {
     const old = join(tmp, "handoff", "pr-12", "body.md")
     mkdirSync(join(tmp, "handoff", "pr-12"), { recursive: true })

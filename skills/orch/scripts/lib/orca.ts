@@ -247,12 +247,24 @@ function brief(text: string): string {
   return line.length > 500 ? `${line.slice(0, 500)}...` : line
 }
 
+// 실패 글에 적는 명령. 자유로운 글은 적지 않는다. 긴 본문 뒤에 있는 실패 이유가 잘리고, 글이 로그에 한 번 더 남는다
+function commandLabel(args: string[]): string {
+  return `orca ${args.map((arg, i) => (TEXT_OPTIONS.has(args[i - 1]) ? "<글>" : arg)).join(" ")}`
+}
+
+// Orca 오류 봉투의 `code: message` 한 줄. 봉투가 아니면 빈 문자열이다
+function errorHead(envelope: unknown): string {
+  const error = objectOr(objectOr(envelope).error)
+  const parts = [error.code, error.message].filter((part): part is string => typeof part === "string" && part !== "")
+  return parts.join(": ").replace(/\s+/g, " ")
+}
+
 // --json 을 붙여 부르고 응답 봉투의 result 를 data 로 낸다. 봉투 전체가 아니다.
 // 시간 초과여도 온전한 ok: true 와 result 가 있으면 성공이다. 그 밖의 비정상 종료는 실패이며,
 // 시간 초과 실패에는 재조회 판단용 timedOut 을 붙인다. 종료 코드 124 만으로 시간 초과를 추측하지 않는다.
 // rejected 는 Orca 가 동작을 거절한 경우다. 시간 초과, 깨진 응답, 열기 결과를 모른다는 봉투는 거절로 보지 않는다.
 export function orcaJson<T>(args: string[], opts?: RunOptions): { ok: true; data: T } | { ok: false; error: string; timedOut?: boolean; rejected?: boolean } {
-  const command = `orca ${args.join(" ")}`
+  const command = commandLabel(args)
   const { done, envelope, parsed } = readEnvelope(args, opts)
   const envelopeObject = parsed && isObject(envelope) ? envelope : null
   const rejected = !done.timedOut && envelopeObject?.ok === false && objectOr(envelopeObject.error).code !== "agent_session_operation_unknown"
@@ -262,7 +274,8 @@ export function orcaJson<T>(args: string[], opts?: RunOptions): { ok: true; data
       .split("\n")
       .filter((line) => !line.startsWith("STALE-BUNDLE "))
       .join("\n")
-    const detail = [brief(done.stdout), brief(stderr)].filter(Boolean).join(" ")
+    // 오류 봉투는 여러 줄 JSON 이라 첫 줄만 보는 호출자에게 이유가 보이지 않는다. 코드와 메시지를 한 줄로 낸다
+    const detail = [brief(errorHead(envelope) || done.stdout), brief(stderr)].filter(Boolean).join(" ")
     return { ok: false, ...(done.timedOut ? { timedOut: true } : {}), ...(rejected ? { rejected: true } : {}), error: `${command} 가 종료 코드 ${done.code} 로 끝났다: ${detail}` }
   }
   if (!parsed) return { ok: false, error: `${command} 의 출력이 JSON 이 아니다: ${brief(done.stdout)}` }
