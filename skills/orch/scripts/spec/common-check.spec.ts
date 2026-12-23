@@ -79,13 +79,18 @@ test("저장소마다 정리함, 정리 안 함, 빠진 값, 읽지 못한 이�
   const done = await w.run()
   assert.equal(done.code, 1, done.err)
   const missing = "format_command, verify_command"
-  const sorted = (line: string, repo: string) =>
-    line.slice(0, line.indexOf(repo) + repo.length + 1) +
-    line
-      .slice(line.indexOf(repo) + repo.length + 1)
-      .split(", ")
-      .sort()
-      .join(", ")
+  const sorted = (row: string, repo: string) => {
+    const [line, next] = row.split(" 다음: ")
+    assert.ok(next?.includes(`--repo ${repo}`), `고칠 명령이 그 저장소를 가리킨다: ${row}`)
+    return (
+      line.slice(0, line.indexOf(repo) + repo.length + 1) +
+      line
+        .slice(line.indexOf(repo) + repo.length + 1)
+        .split(", ")
+        .sort()
+        .join(", ")
+    )
+  }
   assert.equal(done.rows[0], `COMMON-OK ${own}`)
   assert.equal(sorted(done.rows[1], copy), `COMMON-COPY ${copy} ${missing}`)
   assert.equal(sorted(done.rows[2], values), `COMMON-VALUES ${values} ${missing}`)

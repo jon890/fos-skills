@@ -12,7 +12,7 @@ import { QUEUE_VALUE_OPTIONS } from "../../scripts/core/queue-options.ts"
 import { COMMANDS } from "../../scripts/lib/commands.ts"
 import { renderHelp, usageLine } from "../../scripts/lib/help/format.ts"
 import type { HelpDoc } from "../../scripts/lib/help/format.ts"
-import { HELP, UNMIGRATED_GROUPS } from "../../scripts/lib/help/index.ts"
+import { GROUP_GUIDE, HELP, UNMIGRATED_GROUPS } from "../../scripts/lib/help/index.ts"
 
 const LIMIT = 1000
 // 상한을 넘겨야 하는 명령과 이유
@@ -191,6 +191,8 @@ const FOLLOWUP: Record<string, string[]> = {
   list: ["all", "repo"],
   done: ["note", "no-finish", "run", "repo", "not-main"],
 }
+// orch worker launch 가 spec-lint 를 부를 때만 넘기는 옵션. 뜻은 spec-lint.ts 머리 주석에 있다
+const LINT_INTERNAL = ["spec-ref", "spec-root", "worktree", "recommended"]
 // 옛 지시서가 넘겨도 받아 주지만 하는 일이 없는 옵션
 const ASK_IGNORED = ["resume", "timeout-ms", "max-wait"]
 const groupFlags = (group: string, table: Record<string, string[]>) => Object.fromEntries(Object.entries(table).map(([verb, names]) => [`${group} ${verb}`, flags(names)]))
@@ -228,6 +230,13 @@ const SCRIPT_OPTIONS: Record<string, object> = {
   "worker deny": {},
   "worker link-profile": flags(parsed("worker/link-claude-profile.ts")),
   "worker limit-clear": flags(parsed("worker/limit-clear.ts")),
+  // 띄우기만 넘기는 옵션(LINT_INTERNAL)은 lint 도움말에 적지 않는다
+  "spec lint": flags(parsed("spec/spec-lint.ts").filter((name) => !LINT_INTERNAL.includes(name))),
+  "spec review": flags(parsed("spec/review-spec.ts").filter((name) => name !== "pr")),
+  "spec migrate": flags(parsed("spec/spec-migrate.ts")),
+  "spec common-check": flags(parsed("spec/common-check.ts")),
+  "spec common-migrate": flags(parsed("spec/common-migrate.ts")),
+  "spec line": flags(parsed("spec/spec-line.ts")),
   "fragments sync": flags(parsed("fragments/sync.ts")),
   paths: flags(parsed("paths/orch_paths.ts")),
   status: flags(parsed("status/orch-status.ts")),
@@ -295,6 +304,7 @@ describe("명령 도움말", () => {
   test("한 명령의 도움말은 상한이나 이유를 적은 예외 상한을 넘지 않는다", () => {
     const problems = Object.entries(HELP).map(([name, doc]) => overLimit(doc, EXCEPTIONS[name]?.limit ?? LIMIT))
     assert.deepEqual(problems.filter(Boolean), [])
+    for (const [group, guide] of Object.entries(GROUP_GUIDE)) assert.ok([...guide].length <= LIMIT, `${group} 묶음 안내가 ${[...guide].length}자로 상한 ${LIMIT}자를 넘었다`)
     for (const [name, { reason }] of Object.entries(EXCEPTIONS)) assert.ok(reason.trim() && HELP[name], `${name} 예외에는 이유가 있어야 하고 도움말이 있는 명령이어야 한다`)
   })
 

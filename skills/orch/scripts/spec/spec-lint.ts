@@ -188,7 +188,7 @@
 //                 오버레이에서 `예외:` 로 시작하는 줄은 건너뛴다.
 //                 로컬에만 있는 스크립트를 오버레이가 부르면 다른 워크트리와 worker 에서 그 단계가 「파일 없음」 으로 멈춘다
 //
-// 짧은 출력(진입점의 orch spec lint, lib/output.ts): 막을 발견은 `SPEC-ERROR <줄>`, 경고는 `SPEC-WARN <줄>` 이다. stderr 의 요약은 그대로다.
+// 짧은 출력(진입점의 orch spec lint, lib/output.ts): 막을 발견은 `SPEC-ERROR <줄>`, 경고는 `SPEC-WARN <줄>` 이고 줄 끝에 할 일(lib/help/spec.ts 의 lintLine)이 붙는다. stderr 의 요약은 그대로다.
 // 종료 코드:
 //     0  막을 발견이 없다(경로, 공통, 임시, 제목, 보드, 완료, 완료 시점, 완료 보고, PR 여부, 머지 보류, Grok 경고는 있을 수 있다)
 //     1  겹침, 코디네이터, 소유, 없음, 금지, 선택, 루프, 단계, 원격, 허락, 인계(공통 지시서 사본 포함), 첨부, 자료, 보드(id 설명 경고 제외), 전환(설정을 켠 저장소의 새 지시서), 오버레이 중 하나 이상
@@ -257,12 +257,11 @@ import type { Worker } from "../core/routing-candidates.ts"
 import { short } from "../lib/output.ts"
 import { TEMP_PATH } from "../lib/spec/temp-path.ts"
 import { COMMANDS, GROUPS } from "../lib/commands.ts"
+import { renderHelp, usageLine } from "../lib/help/format.ts"
+import { SPEC_HELP, lintLine } from "../lib/help/spec.ts"
 
-const USAGE = [
-  "사용법: spec-lint.ts --repo DIR [--overlay FILE] [--base BRANCH] [--spec-ref REF | --spec-root DIR] [--worktree DIR] [--active FILE ...] [--recommended JSON|none] [--json] SPEC [SPEC ...]",
-  "        spec-lint.ts --repo DIR [--overlay FILE] --check-overlay [--base main] [SPEC ...]",
-  "        spec-lint.ts --repo DIR --plan <계획 폴더> SPEC",
-].join("\n")
+const HELP = SPEC_HELP["spec lint"]
+const USAGE = usageLine(HELP)
 
 const DEFAULT_FORBIDDEN = ["--no-verify", "push --force", "push -f ", "reset --hard", "pkill", "killall"]
 const NEGATION = ["않", "말고", "대신", "금지", "없이"]
@@ -1660,7 +1659,7 @@ export function main(argv: string[], recommend?: Recommend): number {
   }
   const { values, positionals: specs } = parsed
   if (values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(HELP)}\n`)
     return 0
   }
   if (!values.repo) {
@@ -1703,7 +1702,7 @@ export function main(argv: string[], recommend?: Recommend): number {
     // 짧은 출력(진입점의 orch spec lint)은 발견마다 판정 낱말을 붙인다
     const brief = short()
     if (values.json) process.stdout.write(`${JSON.stringify({ findings })}\n`)
-    else for (const finding of findings) process.stdout.write(`${brief ? (finding.blocking ? "SPEC-ERROR " : "SPEC-WARN ") : ""}${renderFinding(finding)}\n`)
+    else for (const finding of findings) process.stdout.write(`${brief ? lintLine(finding, renderFinding(finding)) : renderFinding(finding)}\n`)
     process.stderr.write(`${lintSummary(findings)}\n`)
     return findings.some((f) => f.blocking) ? 1 : 0
   } catch (e) {

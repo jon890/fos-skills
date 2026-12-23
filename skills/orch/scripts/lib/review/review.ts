@@ -22,7 +22,7 @@
 //     완료 검증(lib/spec/completion.ts)이 결과 status 를 근거로 세고, cleanup-sweep 이 detached 리뷰 워크트리를 알아보는 데 쓴다.
 //     기록이 없거나 지시서를 읽지 못하면 지시서 이름만 본다. 정리가 띄우기 기록을 지운 뒤에는 영구 이력(lib/launch/launch-history.ts)의 spec 으로 본다.
 //
-// PR 전 검증(verifySpecOf, verifyTargetOfSpec): 머리에 `worker 역할: 검증` 줄이 있고 `리뷰 PR:` 줄이 없는 지시서다(references/spec-writing.md).
+// PR 전 검증(verifySpecOf, verifyTargetOfSpec): 머리에 `worker 역할: 검증` 줄이 있고 `리뷰 PR:` 줄이 없는 지시서다. 새 형식은 templates/spec-verify.md 를 쓴다.
 //     `검증 대상: \`<브랜치>\` [<SHA>]` 줄이 있으면 launch-worker 가 그 브랜치의 커밋(SHA 를 적었으면 그 커밋)에 워크트리를 detached 로 둔다.
 //     줄 꼴은 `리뷰 PR:` 줄과 같게 목록 기호와 굵은 글씨를 받는다. 브랜치를 감싸는 백틱은 없어도 된다.
 //     cleanup-sweep 은 띄우기 기록의 지시서가 PR 전 검증 지시서인 detached 워크트리를 검증 워크트리로 본다(검증 대상 줄은 보지 않는다).

@@ -16,9 +16,12 @@ import { mainCheckout } from "../lib/git.ts"
 import { orcaJson } from "../lib/orca.ts"
 import { pathOf } from "../lib/paths.ts"
 import { COMMON_FILE, readCommonDocument } from "../lib/spec/common-document.ts"
+import { renderHelp, usageLine } from "../lib/help/format.ts"
+import { SPEC_HELP, specNext } from "../lib/help/spec.ts"
 import { planMigration } from "./common-migrate.ts"
 
-const USAGE = "사용법: orch spec common-check [--repo DIR]"
+const HELP = SPEC_HELP["spec common-check"]
+const USAGE = usageLine(HELP)
 
 export function checkRepo(repo: string): { ok: boolean; line: string } {
   const bad = (kind: string, rest: string) => ({ ok: false, line: `COMMON-${kind} ${repo}${rest ? ` ${rest}` : ""}` })
@@ -58,7 +61,7 @@ export function main(argv: string[]): number {
     return 2
   }
   if (values.help) {
-    console.log(USAGE)
+    console.log(renderHelp(HELP))
     return 0
   }
   let repos: string[]
@@ -70,7 +73,7 @@ export function main(argv: string[]): number {
     return 2
   }
   const rows = repos.map(checkRepo)
-  for (const { line } of rows) console.log(line)
+  for (const { line } of rows) console.log(specNext(line))
   return rows.every((row) => row.ok) ? 0 : 1
 }
 

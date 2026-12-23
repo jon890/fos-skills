@@ -41,8 +41,11 @@ import { oneLine } from "../lib/output.ts"
 import { pathOf } from "../lib/paths.ts"
 import { readSelectionTable } from "../lib/accounts/limit-table.ts"
 import { fillReviewSpec, implementerOf, implementersOf, isRereviewFile, reviewBranchFor, reviewerFor, reviewFloorOf, unfilled } from "../lib/review/review-spec.ts"
+import { renderHelp, usageLine } from "../lib/help/format.ts"
+import { SPEC_HELP, specNext } from "../lib/help/spec.ts"
 
-const USAGE = "사용법: orch spec review <PR> [--repo DIR] [--specs-dir DIR] [--out FILE] [--impl-agent claude|codex|grok] [--review-worker] [--force]"
+const HELP = SPEC_HELP["spec review"]
+const USAGE = usageLine(HELP)
 
 // 같은 이름의 브랜치가 이미 있는 곳. 로컬 브랜치(워크트리에 체크아웃된 것 포함)와 원격 추적 브랜치(마지막 fetch 기준, 네트워크는 부르지 않는다)를 본다. 없으면 null 이다
 function branchTaken(repo: string, branch: string): string | null {
@@ -79,7 +82,7 @@ export function main(argv: string[]): number {
     return 2
   }
   if (values.help) {
-    process.stdout.write(`${USAGE}\n`)
+    process.stdout.write(`${renderHelp(HELP)}\n`)
     return 0
   }
   const given = values.pr ?? positionals[0]
@@ -102,8 +105,8 @@ export function main(argv: string[]): number {
       // 믿는 봇이나 리뷰 CI 가 있으면 그 결과를 기다린다. 지시서와 GitHub 조회는 하지 않는다
       const review = autoMergeConfig(loadConfig(repo)).review
       if (review && (review.checks.length > 0 || review.trustedBots)) {
-        if (review.trustedBots) process.stdout.write(`REVIEW-SPEC-BOT-WAIT #${number} 봇 리뷰 대기 (${review.trustedBots.map((bot) => bot.login).join(", ")})\n`)
-        if (review.checks.length > 0) process.stdout.write(`REVIEW-SPEC-CI-WAIT #${number} 리뷰 CI 대기 (${review.checks.join(", ")})\n`)
+        if (review.trustedBots) process.stdout.write(`${specNext(`REVIEW-SPEC-BOT-WAIT #${number} 봇 리뷰 대기 (${review.trustedBots.map((bot) => bot.login).join(", ")})`)}\n`)
+        if (review.checks.length > 0) process.stdout.write(`${specNext(`REVIEW-SPEC-CI-WAIT #${number} 리뷰 CI 대기 (${review.checks.join(", ")})`)}\n`)
         return 0
       }
     } catch (e) {
@@ -133,7 +136,7 @@ export function main(argv: string[]): number {
   const specsDir = resolve(values["specs-dir"] ?? pathOf("specs", repo))
   const file = resolve(values.out ?? join(specsDir, `spec-review-pr-${pr.number}.md`))
   if (existsSync(file) && !values.force) {
-    process.stdout.write(`REVIEW-SPEC-EXISTS ${file}\n`)
+    process.stdout.write(`${specNext(`REVIEW-SPEC-EXISTS ${file}`)}\n`)
     return 1
   }
   const branch = reviewBranchFor(pr.number, file)
@@ -150,7 +153,7 @@ export function main(argv: string[]): number {
   writeFileSync(file, text, "utf8")
   process.stdout.write(`REVIEW-SPEC ${file}\n`)
   process.stdout.write(`REVIEW-SPEC-WORKER impl=${implementer.agent}${implementer.model ? `/${implementer.model}` : ""} review=${reviewer.agent}/${reviewer.model}/${reviewer.effort}\n`)
-  process.stdout.write(`REVIEW-SPEC-FILL ${unfilled(text).join("; ")}\n`)
+  process.stdout.write(`${specNext(`REVIEW-SPEC-FILL ${unfilled(text).join("; ")}`)}\n`)
   if (!floor) process.stdout.write(`REVIEW-SPEC-WARN 구현 모델의 등급을 몰라 리뷰 모델을 맞추지 못했다. 구현 모델보다 낮지 않은지 확인한다\n`)
   else if (floor.worker.model !== implementer.model) process.stdout.write(`REVIEW-SPEC-WARN 같은 브랜치를 만든 가장 높은 모델 ${floor.worker.model} 의 등급에 맞춰 골랐다\n`)
   if (pr.state !== "OPEN") process.stdout.write(`REVIEW-SPEC-WARN PR #${pr.number} 의 상태가 ${pr.state} 다\n`)
