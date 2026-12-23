@@ -1815,7 +1815,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   const fallback = (remaining: PolicyCandidate[]): PolicyCandidate | null => {
     const worker = tableFallback()
-    return worker && isBlocked(worker) ? (remaining[0] ?? null) : worker
+    // 띄울 수 없는 후보를 뺀 뒤에는 추첨에 남은 후보 안에서만 고른다
+    if (!unlaunchable.length || (worker && remaining.some((candidate) => sameCandidate(candidate, worker)))) return worker
+    return remaining[0] ?? null
   }
   // 크기를 재지 못하면 추첨하지 않고 지시서의 조합을 쓴다. 그 조합을 띄울 수 없으면 띄울 수 있는 후보에서 뽑는다
   const allocate = (measured: boolean, draw: () => number) =>
@@ -2124,7 +2126,10 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       }
     }
     const allocation = assignment?.allocation
-    const selected = selectedFor(allocation)
+    const assigned = selectedFor(allocation)
+    // 저장된 배정이나 지시서의 조합이 띄울 수 없는 후보면, 워크트리를 만들기 전에 확인해 둔 후보에서 뽑는다. 배정 기록은 바꾸지 않는다
+    const redrawn = mayDraw && isBlocked(assigned ?? requested) ? allocate(true, random) : null
+    const selected = redrawn?.kind === "weighted" ? redrawn.selected : assigned
     if (!decided || (selected && !sameCandidate(selected, requested))) {
       decided = decide(selected)
       if (decided.accountsChanged()) {
@@ -2148,6 +2153,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         ? [belowFloor?.(allocation.selected) ? "review_floor" : explicitSelection ? "explicit_selection" : differsFromFirst(allocation) ? "spec_changed" : "assignment_skipped"]
         : []),
       ...(selected && !sameCandidate(selected, requested) ? ["weighted_assignment"] : []),
+      ...(selected !== assigned ? ["assignment_unlaunchable"] : []),
       ...(limitOverride ? [limitOverride.reason] : []),
       ...(generation && generation.from !== generation.to ? [generation.reason] : []),
     ]

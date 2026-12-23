@@ -138,6 +138,8 @@ describe("리뷰 worker 준비", () => {
   for (const scenario of [
     { name: "리뷰할 수 있는 제공자가 소진되면 구현 제공자의 한도가 남았어도 워크트리를 만들기 전에 멈춘다", extra: [], stops: true },
     { name: "지시서의 모델이 소진됐어도 대체할 모델이 있는 후보가 있으면 그 후보로 리뷰를 띄운다", extra: [{ ...fable, rank: null, ratio: 0.03 }] },
+    { name: "앞서 저장한 배정이 지시서와 같은 모델이고 그 모델이 소진됐으면 띄울 수 있는 후보로 리뷰를 띄운다", extra: [{ ...fable, rank: null, ratio: 0.03 }], saved: true },
+    { name: "표의 대체 모델이 행의 후보에 없어도 띄울 수 있는 후보로 리뷰를 띄운다", extra: [{ ...fable, rank: null, ratio: 0.03 }], effort: "xhigh" },
     { name: "지시서의 모델이 소진되고 크기를 재지 못해도 띄울 수 있는 후보로 리뷰를 띄운다", extra: [{ ...fable, rank: null, ratio: 0.03 }], unmeasured: true },
     {
       name: "비율이 없는 옛 모델이 후보 앞에 있어도 띄울 수 있는 후보로 리뷰를 띄운다",
@@ -147,11 +149,11 @@ describe("리뷰 worker 준비", () => {
       ],
     },
   ])
-    test(scenario.name, async () => {
+    test(scenario.name, async (t) => {
       const gh = new MemoryGitHub()
       gh.state.prs[5] = { headRefName: "feat/impl", url: "https://github.com/o/r/pull/5" }
       const astra = { agent: "codex", model: "gpt-6.3-astra", effort: "medium" }
-      const opus = { agent: "claude", model: "claude-opus-5-6", effort: "high" }
+      const opus = { agent: "claude", model: "claude-opus-5-6", effort: scenario.effort ?? "high" }
       recordHistory(proj, {
         dispatch: "ctx_impl",
         task: "task_impl",
@@ -167,7 +169,10 @@ describe("리뷰 worker 준비", () => {
         retry_of: null,
       })
       reviewSpec(5)
-      appendFileSync(spec, "worker 선택: `claude` `claude-opus-5-6` effort `high`. 행: review. 이유: 다른 제공자.\n" + (scenario.unmeasured ? "" : "담당: `src/a.ts`\n") + "## 할 일\n1. 검토한다\n")
+      appendFileSync(
+        spec,
+        `worker 선택: \`claude\` \`claude-opus-5-6\` effort \`${opus.effort}\`. 행: review. 이유: 다른 제공자.\n` + (scenario.unmeasured ? "" : "담당: `src/a.ts`\n") + "## 할 일\n1. 검토한다\n",
+      )
       env.GITHUB_MEMORY = join(tmp, "memory.json")
       writeFileSync(env.GITHUB_MEMORY, JSON.stringify({ state: { prs: gh.state.prs } }))
       mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
@@ -181,15 +186,23 @@ describe("리뷰 worker 준비", () => {
       writeFileSync(join(env.ORCH_MACHINE_DIR!, "routing-policy.json"), JSON.stringify({ recalculated_at: 1, catalog: [opus, astra, fable], rows: [row] }))
       env.ORCH_SYSTEM_CODEX_HOME = join(tmp, "codex-home")
       codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 0)
-      state({
-        accounts: { codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } }, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) },
-        next_ids: ["ctx_1"],
-        dispatches: { ctx_1: shown("input_accepted") },
-      })
+      const codexAccounts = { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } }
+      if (scenario.saved) {
+        t.mock.method(Math, "random", () => 0.5)
+        state({ accounts: { codex: codexAccounts, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 0) }, start_error_obj: { code: "invalid_argument", message: "거절" } })
+        const first = await launch(["--repo", proj, "--name", "review-pr-5"], false)
+        const [work] = JSON.parse(readFileSync(join(proj, ".orch/state/work-assignments.json"), "utf8"))
+        assert.deepEqual(work.allocation.selected, opus, both(first))
+        git("-C", proj, "worktree", "remove", "--force", reviewWt)
+        gitCommand(["-C", proj, "branch", "-D", "review/pr-5"])
+        rmSync(env.ORCA_CLAUDE_PROFILES!, { recursive: true, force: true })
+      }
+      const startsBefore = lines("orca orchestration worker-start").length
+      state({ accounts: { codex: codexAccounts, claude: claudeProfile(env.ORCA_CLAUDE_PROFILES!, 100) }, next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
       const r = await launch(["--repo", proj, "--name", "review-pr-5"], false)
       if (!scenario.stops) {
         assert.equal(r.code, 0, both(r))
-        assert.equal(lines("orca orchestration worker-start").length, 1)
+        assert.equal(lines("orca orchestration worker-start").length, startsBefore + 1)
         return
       }
       assert.equal(r.code, 1, both(r))
