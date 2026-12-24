@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, test } from "node:test"
 import { memoryLock } from "../../../tests/helpers/heavy-slot-world.ts"
 import { withLocker } from "../flock.ts"
 import { cpuIdlePct, decide, observe } from "./machine-capacity.ts"
-import type { State } from "./machine-capacity.ts"
+import type { State } from "./capacity-state.schema.ts"
 
 const T0 = 1_800_000_000_000
 const open = (at = T0): State => ({ open: true, changedAt: at, reason: null, lastSampleAt: at })

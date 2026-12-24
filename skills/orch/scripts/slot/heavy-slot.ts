@@ -7,7 +7,7 @@
 //     고정 자리 수 방식  --slot-dir 이나 HEAVY_SLOT_DIR 로 다른 폴더를 준 호출(테스트와 진단). "맥 공용 대기열이 아닌 <폴더> 를 쓴다" 를 내고
 //                    자리 수는 --slots, HEAVY_SLOTS, 기본 3 순이다. 맥 상태를 보지 않는다
 //
-// 허용량(맥 상태 방식): 폴더의 allowance.state 의 { capacity, raisedAt }. queue.lock 아래에서만 읽고 쓴다.
+// 허용량(맥 상태 방식): 폴더의 allowance.state 의 capacity, raisedAt(형식은 slot-allowance.schema.ts). queue.lock 아래에서만 읽고 쓴다.
 //     "앞 무게" 는 잡힌 무게 합과 내 앞에 기다리는 무게 합, "한도" 는 capacity 와 안전 상한 가운데 작은 값이다.
 //     1. exclusive 와 같은 워크트리 규칙을 먼저 본다
 //     2. 맥 상태가 닫힘이면 capacity 를 잡힌 무게 합으로 낮추고 잡지 않는다(예외는 6). "heavy-slot: 맥이 바쁘다(CPU 여유 n%, 메모리 free n%)"
@@ -48,7 +48,7 @@
 //     맥 대기열에 등록해 돈다. 시도마다 남기는 기록의 형식은 remote-runs.schema.ts 가 정의한다
 //     접속 실패, 준비 실패, 도는 중 끊김, 설정 바뀜이면 다시 보내지 않는다. 원격 입구가 메모리 부족으로 거절했으면(종료 코드 75) 맥 차례를
 //     기다리는 동안 원격에도 다시 보내, 먼저 되는 쪽에서 한 번만 돈다(retryRemote).
-//       - 원격 호스트마다 REMOTE_RETRY_MS(1분)에 한 검사만 다시 보낸다. 시각은 원격 대기열 폴더의 retry.state 에 두고 거절될 때마다 뒤로 민다(Queue 의 takeRetry).
+//       - 원격 호스트마다 REMOTE_RETRY_MS(1분)에 한 검사만 다시 보낸다. 시각은 원격 대기열 폴더의 retry.state(형식은 remote-slot-retry.schema.ts)에 두고 거절될 때마다 뒤로 민다(Queue 의 takeRetry).
 //         거절도 워크트리를 묶어 보내기 시작한 뒤에 오고, 방금 시작한 검사가 메모리를 쓰기까지 시간이 걸리기 때문이다
 //       - 원격 자리가 차 있으면 보내지 않고 맥 대기열에 그대로 선다. 원격 대기열에는 등록하지 않아 뒤에 온 검사를 막지 않는다
 //       - 보내는 동안은 맥 등록을 뺀다. 그동안 맥 자리가 나면 뒤의 검사가 쓰고, 다시 거절되면 처음 순서로 맥 대기열에 선다
@@ -103,9 +103,9 @@
 // `heavy-slot: wait_idle 대기가 <초>초를 넘었다: <맞은 명령줄 하나>` 를 내고 등록을 지운 뒤 124 로 끝난다.
 // ps 를 읽지 못하면 등록을 지우고 1 로 끝난다. ps 가 신호로 죽었고 이 프로세스도 INT 나 TERM 을 받았으면 128+신호 번호다.
 //
-// 대기열: slot 폴더의 <pid>.json 이 등록 하나다. 등록과 자리 잡기, 반납은 queue.lock 의 flock 아래에서 한다.
+// 대기열: slot 폴더의 <pid>.json 이 등록 하나다(형식은 slot-entry.schema.ts). 등록과 자리 잡기, 반납은 queue.lock 의 flock 아래에서 한다.
 // 같은 git 워크트리에서는 한 번에 검사 하나만 자리를 잡는다. 저장소 밖에서는 워크트리 제한을 적용하지 않는다.
-// 자리를 잡으면 등록에 held_at(잡은 시각, epoch ms)과 command(명령줄을 공백으로 이은 것)를 더한다. 상주 루프가 이것으로
+// 자리를 잡으면 등록에 held_at 과 command 를 더한다. 상주 루프가 이것으로
 // 자리를 오래 쥔 검사를 알린다(lib/machine/heavy-hold.ts, 상한은 HEAVY_HOLD_MAX). 이 명령은 그 값을 진행 줄에만 쓰고
 // 순서와 자리 판정에는 쓰지 않는다.
 // 등록이나 자리 잡기에서 잠금을 기다리는 중에 INT, TERM, HUP 을 받으면 기다림을 멈추고 128+신호 번호로 끝난다.
@@ -148,6 +148,9 @@ import { remoteTarget } from "../core/remote.ts"
 import type { Remote, Target } from "../core/remote.ts"
 import type { LocalCheck } from "./local-checks.schema.ts"
 import { loadRemote, record, recordBase, remoteArgv, runRemote, sshHostname } from "./remote-run.ts"
+import { parseRetryAt, type RemoteRetry } from "./remote-slot-retry.schema.ts"
+import { parseAllowance, type Allowance } from "./slot-allowance.schema.ts"
+import { parseSlotEntry, type Lane, type SlotEntry } from "./slot-entry.schema.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { next, SLOT_HEAVY, SLOT_NEXT } from "../lib/help/tools.ts"
 
@@ -161,15 +164,10 @@ const DOCS_AHEAD_MIN = 30
 const DOCS_AHEAD_NS = DOCS_AHEAD_MIN * 60 * 1e9
 
 export type Kind = "exclusive" | "normal" | "light"
-type Row = { pid: number; ticket: number; exclusive: boolean; held: boolean; slots: number; weight?: number; worktree?: string; lane?: Lane; idle?: true; held_at?: number; command?: string }
-export type Lane = "short" | "long"
 export type Mode = "machine" | "fixed" | "remote"
 // 맥 상태 방식의 자리 잡기 결과. why 는 잡지 못한 까닭(queue 앞선 대기나 규칙, busy 맥 상태가 닫힘), head 는 내가 맨 앞인지
 // stateOnly 는 why 가 busy 일 때, 맥 상태만 아니면 지금 들어갈 수 있었는지다. 30분 넘기기는 이 시간만 센다(스펙 DECISION31)
 export type ClaimResult = { ok: boolean; why?: "queue" | "busy"; head: boolean; stateOnly?: boolean; first?: true }
-// warmUntil: 기다림 없이 반납한 자리를 이 시각까지 남겨 둔다. 한 worker 가 검사를 차례로 돌릴 때 2분씩 기다리지 않게 한다(규칙 7)
-// last: 마지막에 자리를 잡은 줄. 두 줄이 번갈아 잡게 한다
-type Allowance = { capacity: number; raisedAt: number; warmUntil?: number; last?: Lane }
 const RAISE_SEC = "120"
 const STATE_WAIT_SEC = "1800"
 // 메모리 부족으로 거절된 검사를 같은 원격 호스트에 다시 보내는 간격(머리 주석의 "원격 실행")
@@ -296,7 +294,7 @@ function entryAlive(pid: number, since?: number, proc = "/proc"): boolean {
   }
 }
 
-const laneOfRow = (row: Row): Lane => row.lane ?? "short"
+const laneOfRow = (row: SlotEntry): Lane => row.lane ?? "short"
 
 // 하나의 파일 잠금 아래 등록과 선점을 처리해 pid 기록이 중간에 드러나지 않는다.
 export class Queue {
@@ -367,8 +365,8 @@ export class Queue {
   }
 
   // 잠금 아래에서만 부른다. 끝난 pid 의 등록은 지운다.
-  private rows(): Row[] {
-    const rows: Row[] = []
+  private rows(): SlotEntry[] {
+    const rows: SlotEntry[] = []
     for (const name of readdirSync(this.root)) {
       if (!name.endsWith(".json")) continue
       const stem = name.slice(0, -".json".length)
@@ -381,16 +379,7 @@ export class Queue {
         rmSync(file, { force: true })
         continue
       }
-      const row = JSON.parse(readFileSync(file, "utf8")) as Row
-      if (row === null || typeof row !== "object") throw new Error(`queue entry is not an object: ${file}`)
-      for (const key of ["pid", "ticket", "slots"] as const) {
-        if (typeof row[key] !== "number") throw new Error(`queue entry has no ${key}: ${file}`)
-      }
-      for (const key of ["exclusive", "held"] as const) {
-        if (typeof row[key] !== "boolean") throw new Error(`queue entry has no ${key}: ${file}`)
-      }
-      if (row.pid !== pid) throw new Error(`queue PID mismatch: ${file}`)
-      rows.push(row)
+      rows.push(parseSlotEntry(JSON.parse(readFileSync(file, "utf8")), pid, file))
     }
     return rows.sort((a, b) => a.ticket - b.ticket || a.pid - b.pid)
   }
@@ -401,7 +390,7 @@ export class Queue {
       // 같은 pid 를 쓰던 죽은 검사의 등록이 남아 있으면 아래 rows 가 산 등록으로 읽는다
       rmSync(this.entry, { force: true })
       if (this.mode === "fixed" && this.rows().some((row) => row.slots !== this.slots)) throw new Error("active queue uses a different HEAVY_SLOTS value")
-      const row: Row = { pid: this.pid, ticket, exclusive, held: false, slots: this.mode === "machine" ? 0 : this.slots, worktree: this.worktree }
+      const row: SlotEntry = { pid: this.pid, ticket, exclusive, held: false, slots: this.mode === "machine" ? 0 : this.slots, worktree: this.worktree }
       if (this.mode === "machine") {
         row.weight = this.weight
         row.lane = this.lane
@@ -417,7 +406,7 @@ export class Queue {
   async markIdle(idle: boolean): Promise<void> {
     if (this.mode !== "machine" || this.idle === idle) return
     await this.lock(() => {
-      const row = JSON.parse(readFileSync(this.entry, "utf8")) as Row
+      const row = JSON.parse(readFileSync(this.entry, "utf8")) as SlotEntry
       if (idle) row.idle = true
       else delete row.idle
       writeFileSync(this.entry, JSON.stringify(row))
@@ -463,16 +452,20 @@ export class Queue {
   // 이 원격 호스트에 다시 보내도 되는 시각(epoch ms). 없거나 깨졌거나, 시계가 되돌아가 간격보다 먼 미래면 0 이다
   private readRetryAt(everyMs: number): number {
     try {
-      const at = (JSON.parse(readFileSync(this.retryFile(), "utf8")) as { at?: unknown }).at
-      return typeof at === "number" && at - this.now() <= everyMs ? at : 0
+      return parseRetryAt(JSON.parse(readFileSync(this.retryFile(), "utf8")), this.now(), everyMs)
     } catch {
       return 0
     }
   }
 
+  private writeRetryAt(at: number): void {
+    const retry: RemoteRetry = { at }
+    writeFileSync(this.retryFile(), JSON.stringify(retry))
+  }
+
   // 원격이 메모리 부족으로 거절했다. 모든 검사의 다음 재시도를 지금부터 everyMs 뒤로 민다
   delayRetry(everyMs: number): Promise<void> {
-    return this.lock(() => writeFileSync(this.retryFile(), JSON.stringify({ at: this.now() + everyMs })))
+    return this.lock(() => this.writeRetryAt(this.now() + everyMs))
   }
 
   // 거절된 검사가 다시 보낼 자리를 잡는다. 못 잡으면 등록을 남기지 않는다. ticket 은 처음 부른 순서다.
@@ -486,10 +479,10 @@ export class Queue {
       const rows = this.rows()
       const limit = Math.min(this.slots, ...rows.map((row) => row.slots))
       if (rows.filter((row) => row.held || row.ticket < ticket).length >= limit) return false
-      const row: Row = { pid: this.pid, ticket, exclusive: false, held: true, slots: this.slots, held_at: this.now(), command: this.command }
+      const row: SlotEntry = { pid: this.pid, ticket, exclusive: false, held: true, slots: this.slots, held_at: this.now(), command: this.command }
       this.written = true
       writeFileSync(this.entry, JSON.stringify(row))
-      writeFileSync(this.retryFile(), JSON.stringify({ at: this.now() + everyMs }))
+      this.writeRetryAt(this.now() + everyMs)
       return true
     })
   }
@@ -498,23 +491,13 @@ export class Queue {
     return join(this.root, "allowance.state")
   }
 
-  // 잠금 아래에서만 부른다. 깨졌거나 없으면 허용량 0 이다.
-  // raisedAt 이 간격보다 먼 미래면(시계가 크게 되돌아갔다) 그 시각까지 아무도 늘리지 못하므로 깨진 것으로 본다
+  // 잠금 아래에서만 부른다. 깨졌거나 없으면 허용량 0 이다
   private readAllowance(): Allowance {
     try {
-      const raw = JSON.parse(readFileSync(this.allowanceFile(), "utf8")) as Partial<Allowance>
-      if (typeof raw.capacity === "number" && typeof raw.raisedAt === "number" && raw.raisedAt - this.now() <= this.raiseMs) {
-        return {
-          capacity: raw.capacity,
-          raisedAt: raw.raisedAt,
-          ...(typeof raw.warmUntil === "number" ? { warmUntil: raw.warmUntil } : {}),
-          ...(raw.last === "short" || raw.last === "long" ? { last: raw.last } : {}),
-        }
-      }
+      return parseAllowance(JSON.parse(readFileSync(this.allowanceFile(), "utf8")), this.now(), this.raiseMs)
     } catch {
-      // 없거나 깨졌다
+      return { capacity: 0, raisedAt: 0 }
     }
-    return { capacity: 0, raisedAt: 0 }
   }
 
   private writeAllowance(allowance: Allowance): void {
@@ -524,14 +507,14 @@ export class Queue {
   // 잠금 아래에서만 부른다. 자기 등록이 자리를 쥐었으면 그 무게, 아니면 null 이다
   private readOwnWeight(): number | null {
     try {
-      const row = JSON.parse(readFileSync(this.entry, "utf8")) as Row
+      const row = JSON.parse(readFileSync(this.entry, "utf8")) as SlotEntry
       return row.held ? this.weightOf(row) : null
     } catch {
       return null
     }
   }
 
-  private weightOf(row: Row): number {
+  private weightOf(row: SlotEntry): number {
     return row.exclusive ? this.slotMax : Math.min(row.weight ?? 1, this.slotMax)
   }
 

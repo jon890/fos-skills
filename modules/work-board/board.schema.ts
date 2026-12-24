@@ -10,7 +10,8 @@ import { normalizeLines } from "./item.ts"
 export const STORED = {
   path: ".orch/board.json",
   summary: "작업 현황 보드의 항목마다 상태, 단계 줄, PR, 맡은 worker 를 적는다.",
-  cleanup: "파일은 지우지 않는다. 항목은 `orch board del` 이 지우고, 아침 정리(`orch board tidy`)는 다른 항목에 합친 항목을, 맥 사이 인계는 넘긴 원본 항목을, 시작하지 않고 대기 목록에서 빠진 클라우드 작업은 그때 만든 그대로인 항목을 지운다.",
+  cleanup:
+    "파일은 지우지 않는다. 항목은 `orch board del` 이 지우고, 아침 정리(`orch board tidy`)는 다른 항목에 합친 항목을, 맥 사이 인계는 넘긴 원본 항목을, 시작하지 않고 대기 목록에서 빠진 클라우드 작업은 그때 만든 그대로인 항목을 지운다.",
 }
 
 // `details` 와 `next` 의 줄 하나. 번호로 시작하는 줄은 진행률에 세는 단계고, 번호 없는 줄은 세지 않는 참고 줄이다

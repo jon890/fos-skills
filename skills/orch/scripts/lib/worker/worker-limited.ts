@@ -1,4 +1,4 @@
-// 사용 한도 알림 시각은 머신 전체가 공유한다. 별도 파일 잠금 안에서 최신 시각만 남긴다.
+// 사용 한도 알림 시각은 머신 전체가 공유한다. 별도 파일 잠금 안에서 최신 시각만 남긴다. 형식은 worker-limited.schema.ts 가 정의한다.
 import { randomUUID } from "node:crypto"
 import type { Lock } from "../../../../../modules/file-lock.ts"
 import { readFileSync } from "node:fs"
@@ -6,21 +6,16 @@ import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { machineDir } from "../machine/machine.ts"
+import { parseLimited, type Check, type Limited } from "./worker-limited.schema.ts"
 
 const fileOf = () => join(machineDir(), "worker-limited.json")
-// dispatches 는 그 제공자로 한도에 걸린 것을 orch 가 본 dispatch 다. 한도를 본 때(at)부터 24시간 동안 그 dispatch 의 Orca 멈춤 경보는 질문이 아니다(lib/coordinator/questions.ts)
-// until 은 그 dispatch 의 Orca 경보가 알린 초기화 시각이다. 그때까지 확인 알림을 미룬다. 저절로 풀지는 않는다
-type Check = { run: string; provider: string; at: number; until?: number; checkedAt?: number; claim?: { id: string; at: number }; dispatches?: string[] }
-type Limited = { at: number; checks?: Record<string, Check> }
 export const LIMIT_CHECK_MS = 60 * 60_000
 export const LIMIT_CHECK_TTL_MS = 24 * LIMIT_CHECK_MS
 // 한도 창은 길어야 일주일이다. 이보다 먼 시각은 잘못 읽은 것으로 보고 적지 않는다
 const UNTIL_MAX_MS = 8 * LIMIT_CHECK_TTL_MS
 function readLimited(): Limited | null {
   try {
-    const value = JSON.parse(readFileSync(fileOf(), "utf8"))
-    if (typeof value?.at !== "number" || !Number.isFinite(value.at)) throw new Error("한도 알림 시각이 숫자가 아니다")
-    return value
+    return parseLimited(JSON.parse(readFileSync(fileOf(), "utf8")))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
     throw error
@@ -47,7 +42,8 @@ export function recordWorkerLimited(at: number, event?: { run: string; provider:
       if (dispatches.length) checks[key] = { ...checks[key], dispatches }
     }
     if (!event && (previous?.at ?? -Infinity) >= at) return
-    writeFileAtomic(file, JSON.stringify({ at: Math.max(previous?.at ?? -Infinity, at), ...(Object.keys(checks).length ? { checks } : {}) }) + "\n", { beforeRename: () => assertHeld(lock, file) })
+    const next: Limited = { at: Math.max(previous?.at ?? -Infinity, at), ...(Object.keys(checks).length ? { checks } : {}) }
+    writeFileAtomic(file, JSON.stringify(next) + "\n", { beforeRename: () => assertHeld(lock, file) })
   })
 }
 

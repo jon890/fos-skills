@@ -6681,6 +6681,242 @@
     "code": 0,
     "stdout": "docs/g.md\u0000skills/g.md\u0000"
    }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "--literal-pathspecs",
+    "diff",
+    "-U0",
+    "--no-renames",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "move",
+    "c68290590a5ee3e9ff92fe1c5d1e1569e1959b49",
+    "--",
+    "skills/g.md"
+   ],
+   "note": "옮긴 커밋에서 합친 트리로 바뀐 줄",
+   "expect": {
+    "code": 0,
+    "stdout": "diff --git a/skills/g.md b/skills/g.md\nindex 2c53bc4..fd791fe 100644\n--- a/skills/g.md\n+++ b/skills/g.md\n@@ -1 +1 @@\n-1줄\n+고친 줄\n"
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "--literal-pathspecs",
+    "diff",
+    "-U0",
+    "--no-renames",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "edit",
+    "c68290590a5ee3e9ff92fe1c5d1e1569e1959b49",
+    "--",
+    "skills/g.md"
+   ],
+   "note": "고친 커밋에서 합친 트리로 옮겨 간 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "diff --git a/skills/g.md b/skills/g.md\nnew file mode 100644\nindex <c4:short>..fd791fe\n--- /dev/null\n+++ b/skills/g.md\n@@ -0,0 +1,8 @@\n+고친 줄\n+2줄\n+3줄\n+4줄\n+5줄\n+6줄\n+7줄\n+8줄\n"
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "--literal-pathspecs",
+    "diff",
+    "-U0",
+    "--no-renames",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "edit",
+    "c68290590a5ee3e9ff92fe1c5d1e1569e1959b49",
+    "--",
+    "docs/g.md"
+   ],
+   "note": "고친 커밋에서 합친 트리로 없어진 파일",
+   "expect": {
+    "code": 0,
+    "stdout": "diff --git a/docs/g.md b/docs/g.md\ndeleted file mode 100644\nindex fd791fe..<c4:short>\n--- a/docs/g.md\n+++ /dev/null\n@@ -1,8 +0,0 @@\n-고친 줄\n-2줄\n-3줄\n-4줄\n-5줄\n-6줄\n-7줄\n-8줄\n"
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "--literal-pathspecs",
+    "diff",
+    "-U0",
+    "--no-renames",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "move",
+    "c68290590a5ee3e9ff92fe1c5d1e1569e1959b49",
+    "--",
+    "docs/g.md"
+   ],
+   "note": "합친 트리에서 바뀌지 않은 경로",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "r/icon.bin",
+   "text": "a\u0000b\n"
+  },
+  {
+   "write": "r/app/[slug]/page.ts",
+   "text": "-- 주석\n++i\n본문\n"
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "바이너리와 괄호 경로 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "bin"
+   ],
+   "note": "바이너리와 괄호 경로 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "r/icon.bin",
+   "text": "a\u0000c\n"
+  },
+  {
+   "write": "r/app/[slug]/page.ts",
+   "text": "본문\n"
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "바이너리와 괄호 경로를 고쳐 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "bin2"
+   ],
+   "note": "바이너리와 괄호 경로를 고친 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "--literal-pathspecs",
+    "diff",
+    "-U0",
+    "--no-renames",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "HEAD~2",
+    "HEAD~1",
+    "--",
+    "icon.bin"
+   ],
+   "note": "더한 바이너리의 패치",
+   "expect": {
+    "code": 0,
+    "stdout": "diff --git a/icon.bin b/icon.bin\nnew file mode 100644\nindex <c4:short>..1a23e4b\nBinary files /dev/null and b/icon.bin differ\n"
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "--literal-pathspecs",
+    "diff",
+    "-U0",
+    "--no-renames",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "HEAD~1",
+    "HEAD",
+    "--",
+    "icon.bin"
+   ],
+   "note": "고친 바이너리의 패치",
+   "expect": {
+    "code": 0,
+    "stdout": "diff --git a/icon.bin b/icon.bin\nindex 1a23e4b..659b724 100644\nBinary files a/icon.bin and b/icon.bin differ\n"
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "--literal-pathspecs",
+    "diff",
+    "-U0",
+    "--no-renames",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "HEAD",
+    "HEAD~2",
+    "--",
+    "icon.bin"
+   ],
+   "note": "지운 바이너리의 패치",
+   "expect": {
+    "code": 0,
+    "stdout": "diff --git a/icon.bin b/icon.bin\ndeleted file mode 100644\nindex 659b724..<c4:short>\nBinary files a/icon.bin and /dev/null differ\n"
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "--literal-pathspecs",
+    "diff",
+    "-U0",
+    "--no-renames",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "HEAD~1",
+    "HEAD",
+    "--",
+    "app/[slug]/page.ts"
+   ],
+   "note": "빼기와 더하기 글자로 시작하는 줄을 지운 패치",
+   "expect": {
+    "code": 0,
+    "stdout": "diff --git a/app/[slug]/page.ts b/app/[slug]/page.ts\nindex 530b908..a9f2a4c 100644\n--- a/app/[slug]/page.ts\n+++ b/app/[slug]/page.ts\n@@ -1,2 +0,0 @@\n--- 주석\n-++i\n"
+   }
   }
  ]
 }

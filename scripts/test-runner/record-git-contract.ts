@@ -27,6 +27,8 @@ const gErr = (cwd: string, note: string, ...args: string[]): Step => ({ cwd, git
 const gIn = (cwd: string, note: string, input: string, ...args: string[]): Step => ({ cwd, git: args, note, input })
 const gAt = (cwd: string, note: string, date: string, ...args: string[]): Step => ({ cwd, git: args, note, env: { GIT_COMMITTER_DATE: date } })
 const gEnv = (cwd: string, note: string, env: Record<string, string>, ...args: string[]): Step => ({ cwd, git: args, note, env })
+// 두 커밋이나 트리 사이에서 한 경로의 바뀐 줄을 볼 때의 옵션. 사용자의 색과 외부 diff 설정이 출력을 바꾸지 않게 한다
+const PATCH = ["-U0", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv"]
 export const STEPS: Step[] = [
   g(".", "bare 저장소를 만든다", "init", "-q", "--bare", "-b", "main", "origin.git"),
   g(".", "보내는 맥 저장소를 만든다", "init", "-q", "-b", "main", "a"),
@@ -597,6 +599,27 @@ export const STEPS: Step[] = [
   g("r", "비슷하지 않은 파일은 옮긴 것으로 보지 않는다", "merge-tree", "--write-tree", "--name-only", "--no-messages", "replaced", "edit"),
   g("r", "합친 트리와 옮긴 커밋의 차이", "diff", "--no-renames", "-z", "--name-only", "move", "c68290590a5ee3e9ff92fe1c5d1e1569e1959b49"),
   g("r", "합친 트리와 고친 커밋의 차이", "diff", "--no-renames", "-z", "--name-only", "edit", "c68290590a5ee3e9ff92fe1c5d1e1569e1959b49"),
+  // 합친 트리와 한 경로의 줄을 비교한다. 독립 검증을 이어 쓰는 판정(skills/orch/scripts/lib/verification/commit.ts)이 부르는 꼴이다
+  ...(
+    [
+      ["옮긴 커밋에서 합친 트리로 바뀐 줄", "move", "skills/g.md"],
+      ["고친 커밋에서 합친 트리로 옮겨 간 파일", "edit", "skills/g.md"],
+      ["고친 커밋에서 합친 트리로 없어진 파일", "edit", "docs/g.md"],
+      ["합친 트리에서 바뀌지 않은 경로", "move", "docs/g.md"],
+    ] as const
+  ).map(([note, from, file]) => g("r", note, "--literal-pathspecs", "diff", ...PATCH, from, "c68290590a5ee3e9ff92fe1c5d1e1569e1959b49", "--", file)),
+  { write: "r/icon.bin", text: "a\0b\n" },
+  { write: "r/app/[slug]/page.ts", text: "-- 주석\n++i\n본문\n" },
+  g("r", "바이너리와 괄호 경로 스테이징", "add", "-A"),
+  g("r", "바이너리와 괄호 경로 커밋", "commit", "-q", "-m", "bin"),
+  { write: "r/icon.bin", text: "a\0c\n" },
+  { write: "r/app/[slug]/page.ts", text: "본문\n" },
+  g("r", "바이너리와 괄호 경로를 고쳐 스테이징", "add", "-A"),
+  g("r", "바이너리와 괄호 경로를 고친 커밋", "commit", "-q", "-m", "bin2"),
+  g("r", "더한 바이너리의 패치", "--literal-pathspecs", "diff", ...PATCH, "HEAD~2", "HEAD~1", "--", "icon.bin"),
+  g("r", "고친 바이너리의 패치", "--literal-pathspecs", "diff", ...PATCH, "HEAD~1", "HEAD", "--", "icon.bin"),
+  g("r", "지운 바이너리의 패치", "--literal-pathspecs", "diff", ...PATCH, "HEAD", "HEAD~2", "--", "icon.bin"),
+  g("r", "빼기와 더하기 글자로 시작하는 줄을 지운 패치", "--literal-pathspecs", "diff", ...PATCH, "HEAD~1", "HEAD", "--", "app/[slug]/page.ts"),
 ]
 
 // 기록과 대조가 함께 쓰는 정규화. 테스트도 이 함수를 쓴다

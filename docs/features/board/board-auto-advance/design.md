@@ -223,7 +223,7 @@ worker 를 띄우는 두 곳(`launch-worker.ts`, 후속 지시서를 보내는 `
 
 ### 사용 한도 알림 시각 `<머신 폴더>/worker-limited.json`(PR B)
 
-- 칸은 [데이터 스키마](../../../data-schema.md)의 `worker-limited.json` 을 본다.
+- 칸은 [`worker-limited.schema.ts`](../../../../skills/orch/scripts/lib/worker/worker-limited.schema.ts)가 정의한다.
 - 저장소 폴더가 아니라 머신 폴더(`lib/machine.ts` 의 `machineDir`)에 둔다. 사용 한도는 계정에 걸려 저장소를 가리지 않는다. 한 저장소의 worker 가 한도에 걸리면 다른 저장소의 `auto-check` 도 30분 동안 거절한다.
 - 쓰는 쪽: `stalls.ts`가 한도 알림 전송 성공 뒤 제공자별 `checks`와 `at`를 쓴다. 제공자를 모르는 옛 worker는 확인 기록을 만들지 않으며, 다음 단계가 `limitedNotified`의 새 전이를 보고 `at`만 저장한다.
 - 여러 저장소의 루프가 파일 잠금 안에서 최신 기록을 읽고 옆 파일을 rename해 함께 쓴다. `at`는 되돌리지 않는다. 한도 확인은 한 시간마다 보내되 전송 예약은 3분, 한도 기록은 24시간 뒤 만료된다. `orch worker limit-clear`로 해당 Run·제공자의 알림을 끝낼 수 있다. 같은 제공자의 새 한도는 발생 시각부터 주기를 다시 시작한다.

@@ -24,7 +24,7 @@ export type VerificationEvent =
   | (Round & { type: "stopped"; assignee: Assignee; reason: string })
   | (Round & { type: "cancel"; cause: "wrong" | "unneeded"; reason: string; run: string })
   | (Common & { type: "choice"; choice: "needed" | "not-needed"; dispatch: string })
-  | (Common & { type: "merge"; head: string; step: "attempt" | "done" | "failed" })
+  | (Common & { type: "merge"; head: string; step: "attempt" | "done" | "failed"; carried?: string })
 
 export type VerificationStatus = "none" | "waiting" | "running" | "passed" | "failed" | "stopped" | "cancelled"
 // commit 은 passed 일 때 검증한 커밋이다
@@ -53,8 +53,9 @@ const FIELDS: Record<VerificationEvent["type"], (event: Record<string, unknown>)
   stopped: (e) => isAssignee(e.assignee) && text(e.reason),
   cancel: (e) => oneOf(e.cause, "wrong", "unneeded") && text(e.reason) && text(e.run),
   choice: (e) => oneOf(e.choice, "needed", "not-needed") && text(e.dispatch),
+  // carried 는 기준 브랜치와 겹쳤지만 앞 통과를 이어 쓴 이유다. 옛 버전은 이 칸을 무시하고 읽는다.
   // head 는 GitHub 가 준 값을 큐가 그대로 적는다. 여기서 꼴을 좁히면 큐가 쓴 기록을 스스로 읽지 못한다
-  merge: (e) => text(e.head) && oneOf(e.step, "attempt", "done", "failed"),
+  merge: (e) => text(e.head) && oneOf(e.step, "attempt", "done", "failed") && (e.carried === undefined || text(e.carried)),
 }
 const WITHOUT_ROUND = ["choice", "merge"]
 
