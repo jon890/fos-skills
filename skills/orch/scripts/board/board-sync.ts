@@ -399,8 +399,8 @@ function foreignPrsOf(rows: WorkerRow[], foreign: (row: WorkerRow) => boolean): 
 }
 
 // 끝나지 않았는데 머지된 PR 번호(#N)를 가리키는 단계. 이 틱의 명령이 끝낼 단계, stages 가 가리키는 사건 단계,
-// 사건 꼬리표나 자동 진행 표시가 있는 단계는 따로 끝나므로 뺀다
-function staleSteps(item: Record<string, unknown>, id: string, commands: BoardOp[], stateFor: (pr: unknown) => string | null): { number: number; pr: string; text: string }[] {
+// 사건 꼬리표나 자동 진행 표시가 있는 단계는 따로 끝나므로 뺀다. 다른 저장소의 PR(foreign)은 이 저장소에서 조회하지 않는다
+function staleSteps(item: Record<string, unknown>, id: string, commands: BoardOp[], stateFor: (pr: unknown) => string | null, foreign: Set<string>): { number: number; pr: string; text: string }[] {
   if (!/#\d/.test(JSON.stringify([item.details, item.next]))) return []
   const steps = itemSteps(item)
   const scheduled = new Set(stepNumbers(commands, id))
@@ -410,7 +410,7 @@ function staleSteps(item: Record<string, unknown>, id: string, commands: BoardOp
   for (const step of steps) {
     if (step.done || scheduled.has(step.number) || events.has(step.number)) continue
     if (stageTag(step.text) !== null || parseEventTag(step.text) || parseStepMark(step.text)?.mark) continue
-    const pr = stepPrs(step).find((num) => known.has(num) || stateFor(num) === "MERGED")
+    const pr = stepPrs(step).find((num) => known.has(num) || (!foreign.has(num) && stateFor(num) === "MERGED"))
     if (pr) found.push({ number: step.number, pr, text: step.text })
   }
   return found
@@ -911,6 +911,8 @@ export function main(argv: string[]): number {
       for (const step of tagged.filter((step) => !step.done)) {
         const tag = parseEventTag(step.text)!
         if (tag.event === "release") continue
+        // 다른 저장소의 PR 은 그 저장소의 동기화가 끝낸다. 이 저장소의 같은 번호는 다른 PR 이다
+        if (foreignPrs.has(tag.pr)) continue
         if (tag.event === "merge" && prNumbers(item["auto-undone"]).has(tag.pr)) {
           brief(`BOARD ${id} event-skipped ${step.number} PR #${tag.pr} merge: 되돌린 PR`)
           continue
@@ -1222,7 +1224,7 @@ export function main(argv: string[]): number {
     }
     let staleNotice: Decision["notice"] = null
     if (!hold && !closable() && !review && item.status !== "done") {
-      const stale = staleSteps(item, id, [...cmds, ...after], stateFor)
+      const stale = staleSteps(item, id, [...cmds, ...after], stateFor, foreignPrs)
       // 같은 항목·단계·PR·글은 한 번만 알린다. 해결돼 목록에서 빠지면 기록도 지워 다시 생기면 알린다
       const seen = notified[id] ?? {}
       const next: Record<string, string> = {}
