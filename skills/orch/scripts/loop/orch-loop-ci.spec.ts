@@ -15,6 +15,7 @@ import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { CODEX_APPROVAL, CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
 import { withoutFollowUpTurn } from "../core/follow-up-turn.ts"
 import { withLocker } from "../lib/flock.ts"
+import { RunDeadline } from "../lib/proc.ts"
 import { github as githubPort } from "../lib/github/port.ts"
 import { writeRecord } from "../lib/distribution/handoff-records.ts"
 import { withGitExec } from "../../../../modules/kit/git-exec.ts"
@@ -82,6 +83,8 @@ let env: NodeJS.ProcessEnv
 let gh: FakeBin
 let git: MemoryGit
 let offlineAfterSend: MemoryMethod | null
+// worker 에게 보내는 전체 시한이 끝나는 자리. send 면 Orca 가 메시지를 받은 뒤다
+let deadlineAt: "worker-show" | "send" | null
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "orch-loop-ci-")))
@@ -89,6 +92,7 @@ beforeEach(() => {
   mkdirSync(join(tmp, "received"), { recursive: true })
   git = new MemoryGit()
   offlineAfterSend = null
+  deadlineAt = null
   gh = fakeBin(tmp, "gh", [])
   env = {
     ...process.env,
@@ -184,7 +188,10 @@ async function loop(args: string[], tick?: TickRunner): Promise<void> {
         orca: (args) => {
           // worker 에게 보낸 뒤의 첫 GitHub 조회가 연결 실패로 끝난다
           if (offlineAfterSend && args[1] === "send" && args.some((arg) => arg.startsWith("dispatch:"))) (githubPort() as MemoryGitHub).failNext(offlineAfterSend, { kind: "offline" })
-          return runBody(FAKE_ORCA, [env.ORCA!, ...args])
+          if (deadlineAt === "worker-show" && args[1] === "worker-show") throw new RunDeadline()
+          const done = runBody(FAKE_ORCA, [env.ORCA!, ...args])
+          if (deadlineAt === "send" && args[1] === "send" && args.some((arg) => arg.startsWith("dispatch:"))) throw new RunDeadline()
+          return done
         },
         extra: (argv, opts) => (argv[0] === gh.path ? runBody(readFileSync(gh.path, "utf8"), argv, opts) : undefined),
       }),
@@ -391,15 +398,14 @@ describe("한도 화면이나 선택 창에 있는 worker", () => {
     )
   })
 
-  // 다른 프로세스가 알림 기록의 잠금을 잡고 있다. 기다리는 시간은 시계만 옮긴다.
-  // frees 면 첫 LockTimeout(5초) 뒤에 풀려 오류 알림은 쌓이고, 아니면 틱이 끝날 때까지 남아 loop.log 에만 남는다
-  for (const frees of [true, false])
-    test(`갔는지 모른다는 알림을 보내지도 쌓지도 못해도 이번 틱의 판정을 남겨 다시 보내지 않는다(잠금이 ${frees ? "5초 뒤 풀림" : "틱 내내 남음"})`, async (t) => {
-      await blockedTick()
-      screen(INPUT)
-      github([pr(2, [check("test", "SUCCESS")]), pr(1, [check("test", "FAILURE")])])
-      sendState({ unsure: true, notice_fail: true })
-      const lock = orchFile("state", "notice-digest", "r.json.lock")
+  // 다른 프로세스가 알림 기록의 잠금을 틱이 끝날 때까지 잡고 있다. 기다리는 시간은 시계만 옮긴다
+  test("갔는지 모른다는 알림을 보내지도 쌓지도 못하면 이번 틱의 판정과 표시를 남기고, 다음 틱에 알림만 다시 보낸다", async (t) => {
+    await blockedTick()
+    screen(INPUT)
+    github([pr(2, [check("test", "SUCCESS")]), pr(1, [check("test", "FAILURE")])])
+    sendState({ unsure: true, notice_fail: true })
+    const lock = orchFile("state", "notice-digest", "r.json.lock")
+    const lockedTick = async () => {
       write(lock, "other")
       const later = new Date(Date.now() + 3_600_000)
       utimesSync(lock, later, later)
@@ -407,23 +413,45 @@ describe("한도 화면이나 선택 창에 있는 worker", () => {
       let waited = 0
       t.mock.method(Date, "now", () => now() + waited)
       t.mock.method(Atomics, "wait", (_array: Int32Array, _index: number, _value: number, ms: number) => {
-        if (frees && waited > 5000) rmSync(lock, { force: true })
         waited += ms
         return "timed-out"
       })
       await once()
       t.mock.restoreAll()
-      assert.ok(waited >= 5000, "잠금을 기다리지 않았다")
-      const ci = loopCi() as Record<string, Json>
-      assert.equal(ci["2"]?.state, "passed", "앞서 판정한 PR 의 결과가 남는다")
-      assert.deepEqual([ci["1"]?.state, ci["1"]?.unsent], ["failed", undefined])
-      const queued = queuedNotices(orchFile()).some((row) => row.kind === "WATCH-ERROR" && String(row.text).includes(UNSURE))
-      assert.equal(queued, frees)
-      rmSync(lock, { force: true })
-      await once()
-      assert.equal(unsureSends(), 1)
-      assert.equal(received("ci-passed").length, 1)
-    })
+      assert.ok(waited > 4000, `잠금을 기다리지 않았다(${waited}ms)`)
+    }
+    await lockedTick()
+    const ci = loopCi() as Record<string, Json>
+    assert.equal(ci["2"]?.state, "passed", "앞서 판정한 PR 의 결과가 남는다")
+    assert.deepEqual([ci["1"]?.state, ci["1"]?.unsent, ci["1"]?.unsure], ["failed", undefined, { run: "r", text: `test: ${UNSURE}` }])
+    await lockedTick()
+    assert.deepEqual((loopCi() as Record<string, Json>)["1"]?.unsure, { run: "r", text: `test: ${UNSURE}` }, "또 실패하면 표시를 그대로 둔다")
+    rmSync(lock, { force: true })
+    sendState({})
+    const before = failures().length
+    await once()
+    await once()
+    assert.deepEqual(failures().slice(before), [`test: ${UNSURE}`])
+    assert.equal((loopCi() as Record<string, Json>)["1"]?.unsure, undefined)
+    assert.equal(unsureSends(), 1)
+    assert.deepEqual(sends(), [])
+    assert.equal(received("ci-passed").length, 1)
+    assert.equal(received("ci-failed").length, 1)
+  })
+
+  test("막혔던 CI 실패를 다시 보내다 전체 시한이 끝나면 다시 보내지 않고, 보내기 전에 끝난 것이 확실할 때만 다음 틱에 다시 보낸다", async () => {
+    await blockedTick()
+    screen(INPUT)
+    deadlineAt = "worker-show"
+    await once()
+    assert.equal((loopCi() as Record<string, Json>)["1"]?.unsent, true)
+    deadlineAt = "send"
+    await once()
+    deadlineAt = null
+    await once()
+    assert.equal(sends().length, 1, "시한이 끝난 보내기 하나만 갔다")
+    assert.deepEqual(failures().slice(1), [`test: ${UNSURE.replace("종료 코드 4", "시간 초과")}`])
+  })
 
   test("막혔던 머지 알림을 다시 보냈는데 갔는지 모르면 다시 보내지 않고 한 번 알린다", async () => {
     worker(1, "running")

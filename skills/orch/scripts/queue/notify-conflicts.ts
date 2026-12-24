@@ -33,6 +33,7 @@
 //     send-to-worker 종료 코드   살아 있는 dispatch     끝난 dispatch          기록과 출력
 //     0                          notified               resumed                기록. `<dispatch> 에 알렸다`
 //     4                          갔는지 모름            갔는지 모름            send-to-worker 가 갔는지 모른다고 알린 것이다. Orca 의 보내기 명령이 60초를 넘긴 경우가 여기에 든다. 124 처럼 기록한다
+//     124(보내기 전에 끊김)      보내지 못함            보내지 못함            결과의 unsent 로 가린다. 가지 않은 것이 분명해 기록하지 않는다
 //     1                          보내지 못함            아래 참고              살아 있는 경로는 메인 가드의 거절처럼 보내기 전에 멈춘 것이라 기록하지 않는다
 //     124(시간 초과)             갔는지 모름            아래 참고              기록해 자동 재전송을 막는다. `CONFLICT-STALLED <PR> <dispatch> 에 충돌 알림이 갔는지 모른다(시간 초과)…`
 //     3                          orphan                 orphan                 기록. `CONFLICT-ORPHAN <PR> <이유>`. 같은 키로 다시 알리지 않는다
