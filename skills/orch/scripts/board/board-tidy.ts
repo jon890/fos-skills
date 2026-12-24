@@ -38,7 +38,8 @@ import { readApprovals } from "../lib/board/approvals.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
 import { leftWork, mergePrSteps, waitsForItem } from "../lib/board/board-ops.ts"
 import { defaultMilestones, hasEventTags, itemsOfRepo } from "../lib/board/board.ts"
-import { unmatchedRecords } from "../lib/board/board-unmatched.ts"
+import { peekFollowState } from "../lib/board/board-follow-state.ts"
+import { followLinks, ignoredPrs, unmatchedRecords } from "../lib/board/board-unmatched.ts"
 import { prStages } from "../lib/board/milestones.ts"
 import type { TidyGroup, TidyProposal, TidyState } from "../lib/board/board-tidy.schema.ts"
 import { readTidy, withTidyLock, writeTidy } from "../lib/board/tidy-state.ts"
@@ -97,6 +98,7 @@ function heldReasons(repo: string, items: Item[]): (item: Item, picked?: boolean
   )
   const followups = new Set(read("배포 뒤 할 일 기록", () => openFollowups(loadFollowups(repo)), []).flatMap((one) => [boardItemId(one.pr), ...(one.board_item ? [one.board_item] : [])]))
   const unmatched = read("못 맞춘 머지 기록", () => unmatchedRecords(repo), {})
+  read("다른 세션 PR 연결 기록", () => peekFollowState(repo), null)
   const origins = read("띄우기 기록", () => reviewOriginsByItem(repo, items), new Map())
   // 클라우드 작업에는 worker 줄이 없어 작업 중인지 기록으로 본다
   const clouded = new Set(read("클라우드 작업 기록", () => unfinishedClouds(repo), []).map((row) => row.item))
@@ -195,8 +197,9 @@ function lookAt(repo: string, file: string, snapshots: Map<string, PrSnapshot>):
     if (!snapshots.has(pr)) snapshots.set(pr, prSnapshot(pr, repo))
     return snapshots.get(pr)!
   }
-  // 정리는 동기화가 끝난 뒤의 보드를 본다. 이미 반영한 PR 은 묻지 않는다(동기화와 다른 점은 board-activity.ts 머리 주석)
-  const activityOf = (item: Item) => itemActivity(activity, item, { skipPrs: reflectedPrs(item), snapshot })
+  // 정리는 동기화가 끝난 뒤의 보드를 본다. 이미 반영한 PR 과 항목에서 제외한 PR 은 묻지 않는다(동기화와 다른 점은 board-activity.ts 머리 주석)
+  const links = followLinks(repo)
+  const activityOf = (item: Item) => itemActivity(activity, item, { skipPrs: new Set([...reflectedPrs(item), ...ignoredPrs(repo, item, links)]), snapshot })
   // 다른 저장소의 작업은 PR 번호가 같아도 이 저장소의 것이 아니라서 보지 않는다
   const targets = itemsOfRepo(repo, file, items).filter((item) => item.status !== "done" && !boardWorkerRows(item).some(activity.foreign))
   // 오래 걸리는 PR 조회를 먼저 끝내고 로컬 기록을 읽는다. 그 뒤에 생긴 기록은 쓰기 직전에 다시 본다
@@ -212,6 +215,7 @@ function lookAt(repo: string, file: string, snapshots: Map<string, PrSnapshot>):
       item,
       steps,
       prs,
+      ignored: [...ignoredPrs(repo, item, links)],
       end: prEnd(item, steps, prs),
       link,
       shared: link && link !== "unclear" ? (steps.find((step) => !step.done && ![link.merge, link.prStep].includes(step.number) && mergePrSteps([step], link.pr).length > 0)?.text ?? null) : null,
@@ -219,7 +223,7 @@ function lookAt(repo: string, file: string, snapshots: Map<string, PrSnapshot>):
       working: worker.listed,
       holding: closing.listed,
       alive: closing.alive || closing.folder,
-      left: leftWork(item, { closing: request?.closed ? request.own : [] }),
+      left: leftWork(item, { closing: request?.closed ? request.own : [], prs: prs.map(({ pr }) => pr) }),
       loose: leftWork(item, { closing: steps.map((step) => step.number), prs: [] }),
       held: held(item),
       heldPicked: held(item, true),
@@ -234,6 +238,13 @@ function lookAt(repo: string, file: string, snapshots: Map<string, PrSnapshot>):
     return next ? { ...item, status: next } : item
   }
   return { items, facts, status }
+}
+
+// 사실을 모은 뒤에 제외한 PR 이 바뀐 항목. 보드 밖의 기록이라 쓰기 직전 보드 잠금 안에서 다시 본다
+function ignoreMoved(repo: string, world: World, ids: Set<string>): string | null {
+  const links = followLinks(repo)
+  const moved = world.facts.find(({ item, ignored }) => ids.has(item.id) && [...ignoredPrs(repo, item, links)].join() !== ignored.join())
+  return moved ? `${moved.item.id}: 제외한 PR 이 바뀌었다` : null
 }
 
 function closedItem(item: Item, request: TidyFacts["request"]): Item {
@@ -361,6 +372,8 @@ function tidy(repo: string, file: string, run: string | undefined, notMain: stri
       const held = heldReasons(repo, board.items)
       const changed = board.items.find((item) => group.before.some((one) => one.item.id === item.id) && held(item) !== null)
       if (changed) return { refuse: { kind: "stale", message: `${changed.id}: ${held(changed)}` } }
+      const moved = ignoreMoved(repo, world, new Set(group.before.map(({ item }) => item.id)))
+      if (moved) return { refuse: { kind: "stale", message: moved } }
       return [{ kind: "swap", from: group.before.map(({ item }) => item), to: [{ item: group.after }] }]
     })
     if (wrote.result.ok) group.state = "done"
@@ -579,6 +592,8 @@ function pick(repo: string, file: string, answer: string): number {
       const ids = new Set(groups.flatMap((group) => group.before.map(({ item }) => item.id)))
       const changed = board.items.find((item) => ids.has(item.id) && held(item, true) !== null)
       if (changed) return { refuse: { kind: "stale", message: `${changed.id}: ${held(changed, true)}` } }
+      const moved = ignoreMoved(repo, world, ids)
+      if (moved) return { refuse: { kind: "stale", message: moved } }
       return groups.map((group) => ({ kind: "swap" as const, from: group.before.map(({ item }) => item), to: [{ item: group.after }] }))
     })
     if (wrote.result.ok) {

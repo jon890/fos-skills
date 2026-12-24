@@ -7,6 +7,9 @@ import { beforeEach, test } from "node:test"
 import { lineProblem } from "../../../../extensions/work-board/hooks/line-rules.js"
 import { git, gitRepo, run, states, step, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
 import { cloudRow } from "../../tests/helpers/cloud-world.ts"
+import { repoRunner } from "../../tests/helpers/repo-git.ts"
+import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
+import { withRun } from "../lib/proc.ts"
 import { editCloudRecords } from "../lib/cloud/records.ts"
 import { boardWriteSeam } from "../lib/board/board-file.ts"
 import { main as tidyMain } from "./board-tidy.ts"
@@ -61,6 +64,9 @@ const todo = (id: string, title: string, rest: Json = {}): Json => ({ id, title,
 const withPr = (id: string, title: string, pr: number, rest: Json = {}): Json =>
   todo(id, title, { status: "doing", pr, stages: "merge=1", details: [step(`1. PR #${pr} 머지`, false), step("2. 화면 확인", false)], ...rest })
 
+const exclude = (id: string, ...prs: string[]) =>
+  withRun(repoRunner, () => updateFollowState(tmp, (state) => prs.forEach((pr) => setRecord(state, id, pr, { state: "ignored", mergedAt: "", stages: [], notified: null }))))
+
 test("정리한 뒤 묶을 수 있는 항목의 제목과 남은 단계를 후보로 내고, 작업 중이거나 기능 폴더가 연결된 항목은 뺀다", async () => {
   liveWorktree()
   save(todo("a", "카드 문구"), todo("b", "카드 실패 처리"), todo("c", "작업 중인 일", working), todo("d", "큰 기능", { feature: "docs/features/x" }))
@@ -81,6 +87,43 @@ test("제안마다 새 제목, 합칠 항목의 제목, 이유, 묶으면 달라
   assert.match(text, /묶으면: 항목 3개가 하나로 줄고, 각 작업은 그 항목의 단계로 남는다\. 남은 단계 4개, 연결된 PR #5, 기다리는 것 디자이너/)
   assert.match(text, /질문: .*고르지 않은 묶음은 그대로/)
   assert.equal(bytes(), before)
+})
+
+test("제외한 PR 의 기록이 합친 항목에 잘못 걸리는 묶음은 이유를 알리고 합치지 않으며, 그 PR 의 머지는 제외하지 않은 항목에 반영된다", async () => {
+  states["5"] = "OPEN"
+  save(todo("a", "카드 문구"), { ...withPr("b", "카드 실패 처리", 5), details: [step("1. PR #5 머지", false)] })
+  exclude("a", "5")
+  await ok([])
+  // 남을 항목이 제외한 PR 이 없어질 항목의 것이다
+  const kept = await propose(["로그인 카드", ["a", "b"]])
+  assert.equal(kept.code, 1)
+  assert.match(kept.stdout, /\(a\) 에서 제외한 PR #5 가 "카드 실패 처리"\(b\) 에 연결돼 있다/)
+  // 이미 제안한 묶음도 고를 때 다시 본다
+  withRun(repoRunner, () => updateFollowState(tmp, (state) => void (state.prs = {})))
+  await proposed(["로그인 카드", ["a", "b"]])
+  exclude("a", "5")
+  const picked = await command(["pick", "1"])
+  assert.equal(picked.code, 1)
+  assert.match(picked.stdout, /합치지 않음: .*\(a\) 에서 제외한 PR #5 가 .*\(b\) 에 연결돼 있다/)
+  assert.deepEqual(ids(), ["a", "b"])
+  states["5"] = "MERGED"
+  for (let tick = 0; tick < 3; tick++) await syncOnce()
+  assert.equal(byId("b").status, "done")
+})
+
+test("남을 항목이 제외한 PR 이 묶음의 다른 항목과 관계없으면 합치고, 합친 뒤에도 그 PR 의 머지를 반영하지 않는다", async () => {
+  states["5"] = "OPEN"
+  states["6"] = "OPEN"
+  save(todo("a", "카드 문구", { pr: 5 }), withPr("b", "카드 실패 처리", 6))
+  exclude("a", "5")
+  await ok([])
+  await proposed(["로그인 카드", ["a", "b"]])
+  await ok(["pick", "1"])
+  assert.deepEqual(ids(), ["a"])
+  states["5"] = "MERGED"
+  states["6"] = "MERGED"
+  for (let tick = 0; tick < 3; tick++) await syncOnce()
+  assert.deepEqual(String(byId("a")["merged-pr"]), "6")
 })
 
 test("고른 묶음만 한 항목이 되고, 각 작업의 단계와 PR, 대기 조건이 남으며, 고르지 않은 묶음은 그대로다", async () => {

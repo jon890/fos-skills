@@ -9,8 +9,10 @@ export type PrState = "OPEN" | "MERGED" | "CLOSED" | null
 export type TidyFacts = {
   item: Item
   steps: { number: number; done: boolean; text: string }[]
-  // 반영하지 않은 연결 PR 과 그 상태. null 은 조회하지 못한 것이다
+  // 반영하지 않은 연결 PR 과 그 상태. null 은 조회하지 못한 것이다. 이 항목에서 제외한 PR 은 뺀다
   prs: { pr: string; state: PrState }[]
+  // 이 항목에서 제외한 PR(orch board ignore). 기록이 항목 id 에 묶여 있어 합칠 때 옮기지 못한다
+  ignored: string[]
   // 열린 단계가 모두 반영하지 않은 PR 하나의 머지로 끝나면 그 PR 과 단계 번호
   end: { pr: string; merge: number; prStep?: number } | null
   // 끝나지 않은 PR 이 하나일 때 그 PR 과 열린 머지 단계. 머지 단계가 없으면 merge 가 비고, 하나로 정하지 못하면 "unclear" 다
@@ -101,6 +103,17 @@ function sharedMerge({ item, prs, link, shared }: TidyFacts): string | null {
   return link && shared ? `PR #${link.pr} 머지로 함께 끝나는 단계가 있다: ${shared}` : null
 }
 
+// 제외 기록은 남길 항목의 것만 남는다. 그대로 합치면 없어질 항목의 정당한 PR 이 남길 항목의 기록에 가려지거나,
+// 없어질 항목에서 제외한 PR 이 되살아난다
+function ignoreClash(keep: TidyFacts, drops: TidyFacts[], name = (item: Item) => item.id): string | null {
+  for (const drop of drops) {
+    if (drop.ignored.length > 0) return `${name(drop.item)} 에서 제외한 PR #${drop.ignored.join(", #")} 의 기록을 옮기지 못한다`
+    const hidden = drop.prs.find(({ pr }) => keep.ignored.includes(pr))
+    if (hidden) return `${name(keep.item)} 에서 제외한 PR #${hidden.pr} 가 ${name(drop.item)} 에 연결돼 있다`
+  }
+  return null
+}
+
 function samePr(a: TidyFacts, b: TidyFacts): boolean {
   return a.end !== null && b.end !== null && a.end.pr === b.end.pr && !a.request && !b.request
 }
@@ -151,6 +164,7 @@ export function nextTidy(all: TidyFacts[], skip: (plan: TidyPlan) => boolean): {
         unclearTask([keep.item, drop.item]) ??
         sharedMerge(keep) ??
         sharedMerge(drop) ??
+        ignoreClash(keep, [drop]) ??
         // 이슈가 있는 항목을 앞에 두므로(keepFirst), 없어질 항목에 이슈가 있으면 둘 다 있는 것이다
         (filled(drop.item.issue) ? "이슈가 연결된 항목이 둘 이상이다" : null) ??
         (filled(drop.item.checks) ? "없어질 항목에 배포 뒤 확인이 있다" : null)
@@ -170,7 +184,8 @@ export function nextTidy(all: TidyFacts[], skip: (plan: TidyPlan) => boolean): {
         (filled(other.item.issue) ? "기다리는 항목에 이슈가 연결됐다" : null) ??
         conflict(request.item, other.item, ["task-ref", "task", "owner"]) ??
         unclearTask([request.item, other.item]) ??
-        sharedMerge(other)
+        sharedMerge(other) ??
+        ignoreClash(request, [other])
       add("same-request", request, other, `${request.item.id} 의 답을 기다린다`, block)
     }
   }
@@ -214,13 +229,18 @@ export function planBundle(all: TidyFacts[], name: (item: Item) => string): Bund
     if (request.request!.seed === null) return { problem: `${name(request.item)}: 요청 항목에 기본 단계 말고 다른 진행이 있다` }
     if (filled(other.item.issue)) return { problem: `${name(other.item)}: 이슈가 연결됐다` }
     if (differ("task") || differ("task-ref")) return { problem: "업무 번호가 서로 다르다" }
+    const clash = ignoreClash(request, [other], name)
+    if (clash) return { problem: clash }
     return { kind: "request", parts: [request, other] }
   }
   if (all.filter(({ item }) => filled(item.issue)).length > 1) return { problem: "이슈가 연결된 항목이 둘 이상이다" }
   if (new Set(all.flatMap(({ prs }) => prs.map(({ pr }) => pr))).size > 1) return { problem: "끝나지 않은 PR 이 둘 이상이다. PR 이 끝난 뒤 다시 묶는다" }
   const [first, ...rest] = all
   const keep = rest.reduce((kept, facts) => keepFirst(kept, facts)[0], first)
-  return { kind: "items", parts: [keep, ...all.filter((facts) => facts !== keep)] }
+  const drops = all.filter((facts) => facts !== keep)
+  const clash = ignoreClash(keep, drops, name)
+  if (clash) return { problem: clash }
+  return { kind: "items", parts: [keep, ...drops] }
 }
 
 // 묶음 제안의 재료. hints 는 제목이 달라도 이어져 보이는 항목들이다. 비슷한 작업인지는 코디네이터가 판단한다
