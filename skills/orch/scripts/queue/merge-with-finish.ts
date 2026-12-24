@@ -119,9 +119,8 @@ import { isFile, real } from "../lib/fs.ts"
 import { repoArgProblem } from "../lib/git.ts"
 import { makeParent, pathOf, requireMigrated } from "../lib/paths.ts"
 import { allowLocalProblem } from "../lib/pr/local-work.ts"
-import { peek } from "../lib/owner-lock.ts"
-import { askRerun, takeRerun } from "../lib/queue/finish-claim.ts"
-import { claimFile, claimPrs, holderLiveness, newToken, refusal, releaseClaim } from "../lib/queue/pr-claim.ts"
+import { askRerun, finishRunning, takeRerun } from "../lib/queue/finish-claim.ts"
+import { claimPrs, newToken, refusal, releaseClaim } from "../lib/queue/pr-claim.ts"
 import type { Claim } from "../lib/queue/pr-claim.ts"
 import { NO_LIMIT_MS, runInherit, scriptCommand, signalCode, stopChildren } from "../lib/proc.ts"
 import { alive, signal as sendSignal } from "../lib/process.ts"
@@ -356,12 +355,6 @@ function launch(cmd: string[], fd: number): Promise<ChildProcess | string> {
       resolve(child)
     })
   })
-}
-
-// 그 PR 의 마무리 실행권을 쥔 프로세스가 살아 있는지(머리 주석의 1). 확인하지 못하면 겹쳐 띄우지 않게 true 다
-function finishRunning(repo: string, pr: string): boolean {
-  const seen = claimFile(repo, "finish", pr).read((file) => peek(file))
-  return seen !== null && holderLiveness(seen.owner) !== "dead"
 }
 
 // 도는 마무리가 머지 대기 기한을 다시 재게 한다(머리 주석의 1). 머지를 확인한 마무리에는 표시를 남기지 않는다.

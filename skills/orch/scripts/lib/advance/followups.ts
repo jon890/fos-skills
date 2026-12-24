@@ -44,8 +44,7 @@ import { makeParent, pathOf } from "../paths.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { launchDetached, scriptCommand } from "../proc.ts"
 import { scriptPath } from "../commands.ts"
-import { askRerun } from "../queue/finish-claim.ts"
-import { pidFileAlive } from "../process.ts"
+import { askRerun, finishRunning } from "../queue/finish-claim.ts"
 
 export type { Followup } from "../../core/followups.ts"
 
@@ -319,15 +318,15 @@ function withoutRun(args: string[]): string[] {
 }
 
 async function restartFinish(repo: string, pr: number, runId: string | undefined, notMain: string | undefined, item: Followup | null): Promise<{ ok: boolean; line: string }> {
-  // 처음 마무리가 --finish-log-dir 로 다른 pid 파일을 썼으면 그 파일을 봐야 도는 마무리를 알아본다(PR 558 리뷰)
+  // 처음 마무리가 --finish-log-dir 로 다른 pid 파일을 썼으면 같은 자리를 이어 쓴다. 도는지는 pid 파일이 아니라 실행권으로 본다
   const pidFile = item?.pid_file ?? join(pathOf("queue", repo), `finish-${pr}.pid`)
   const dir = dirname(pidFile)
   makeParent(join(dir, "x"), repo)
   // 도는 마무리가 이미 대기 경로를 지났을 수 있어, 끝날 때 한 번 더 돌게 표시를 남긴다(규칙은 lib/queue/finish-claim.ts 머리 주석).
-  // 표시를 먼저 쓰고 pid 를 본다. 살아 있으면 그 마무리가 끝내기 전에 표시를 본다. 아니면 표시를 둔 채 새 마무리를 띄운다.
+  // 표시를 먼저 쓰고 실행권을 본다. 살아 있으면 그 마무리가 끝내기 전에 표시를 본다. 아니면 표시를 둔 채 새 마무리를 띄운다.
   // 새 마무리는 실행권을 잡으면 표시를 지우고, 끝나던 마무리가 아직 쥐고 있어 잡지 못하면 그 마무리가 놓은 뒤 표시를 보고 한 번 더 돈다
   askRerun(repo, pr)
-  if (pidFileAlive(pidFile)) return { ok: true, line: `FINISH-RUNNING ${pr} ${pidFile}` }
+  if (finishRunning(repo, pr)) return { ok: true, line: `FINISH-RUNNING ${pr} ${pidFile}` }
   const outFile = join(dir, `finish-${pr}.out`)
   const finishArgs = item?.finish_args ?? []
   const replay = runId ? withoutRun(finishArgs) : finishArgs
