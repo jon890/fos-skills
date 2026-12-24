@@ -1,10 +1,7 @@
 // 루프 부모가 하루 한 번 설치된 Codex CLI 의 모델 목록을 읽어 새 모델과 같은 계열의 새 세대를 알아챈다(스펙 REQ5, REQ7).
 // 계약은 docs/features/routing/worker-model-choice/spec.md 와 design.md 다. 이름 꼴과 세대 비교는 lib/accounts/model-generation.ts 가 소유한다.
 //
-// 기록: <머신 폴더>/model-watch.json(lib/machine/machine.ts). Codex CLI 와 계정이 머신에 하나라 목록 읽기는 머신에 한 번이다.
-//     { checked_at, baseline, models, found, decided: { <모델>: { at, via } }, repos: { <저장소>: { checked_at, announced, tables: { "<키>": { at } } } } }
-//     checked_at 은 목록을 마지막으로 읽은 시각(ms), models 는 그때 읽은 목록, found 는 기준점 뒤에 나타난 현재 세대 모델이다.
-//     repos 는 저장소마다 마지막으로 본 시각, 알린 모델(announced), 보드에 쓴 모델(boarded), 표에서 다룬 바꿈이다. 옆 잠금 파일 안에서 읽고 rename 으로 쓴다.
+// 기록: <머신 폴더>/model-watch.json. 형식과 필드의 뜻은 model-watch.schema.ts 가 정한다. Codex CLI 와 계정이 머신에 하나라 목록 읽기는 머신에 한 번이다.
 // 주기: 머신의 checked_at 에서 WATCH_MS(24시간)가 지나면 어느 저장소의 루프든 목록을 다시 읽는다. 읽지 못해도(codex 없음, 실패) checked_at 을 쓴다.
 //     저장소의 checked_at 이 머신의 checked_at 보다 이르면 그 저장소의 루프가 저장된 목록으로 자기 일(알림, 보드, 표)을 한다.
 //     다른 저장소의 루프가 먼저 목록을 읽어도 fos-skills 의 루프가 같은 목록으로 표를 본다.
@@ -53,20 +50,12 @@ import type { RunOptions, RunResult } from "../lib/proc.ts"
 import { MODEL_ROWS, type Agent } from "../core/model-table.ts"
 import { allLaunches } from "../lib/launch/launched.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
+import { parseWatch, type RepoWatch, type WatchState } from "./model-watch.schema.ts"
 
 export const WATCH_MS = 24 * 60 * 60 * 1000
 export const FIRST_COMPARE: readonly string[] = ["gpt-6.2-astra"]
 export const TABLE_PATH = "skills/orch/scripts/core/model-table.ts"
 
-export type RepoWatch = { checked_at: number | null; announced: string[]; boarded: string[]; tables: Record<string, { at: number }> }
-export type WatchState = {
-  checked_at: number | null
-  baseline: string[] | null
-  models: CodexModel[] | null
-  found: string[]
-  decided: Record<string, { at: number; via: string }>
-  repos: Record<string, RepoWatch>
-}
 export type Notice = { kind: string; text: string }
 type Exec = (argv: string[], opts?: RunOptions) => RunResult
 // board 는 보드에 항목을 더한다. 성공하면 null, 보드가 없어 건너뛰었으면 BOARD_SKIPPED, 실패하면 이유를 낸다.
@@ -89,39 +78,15 @@ export function watchFile(): string {
   return join(machineDir(), "model-watch.json")
 }
 
-const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null)
-const object = (v: unknown): Record<string, any> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {})
-
+// 없거나 깨졌으면 처음부터다
 export function readWatch(file: string): WatchState {
-  let raw: Record<string, any> = {}
+  let raw: unknown = null
   try {
-    raw = object(JSON.parse(readFileSync(file, "utf8")))
+    raw = JSON.parse(readFileSync(file, "utf8"))
   } catch {
-    /* 없거나 깨졌으면 처음부터 */
+    /* parseWatch 가 빈 기록을 만든다 */
   }
-  const repos: Record<string, RepoWatch> = {}
-  for (const [repo, value] of Object.entries(object(raw.repos))) {
-    const r = object(value)
-    repos[repo] = {
-      checked_at: typeof r.checked_at === "number" ? r.checked_at : null,
-      announced: list(r.announced) ?? [],
-      boarded: list(r.boarded) ?? list(r.announced) ?? [],
-      tables: object(r.tables),
-    }
-  }
-  return {
-    checked_at: typeof raw.checked_at === "number" ? raw.checked_at : null,
-    baseline: list(raw.baseline),
-    models: Array.isArray(raw.models) ? (raw.models as CodexModel[]) : null,
-    found: list(raw.found) ?? [],
-    decided: Object.fromEntries(
-      Object.entries(object(raw.decided)).flatMap(([slug, value]) => {
-        const d = object(value)
-        return typeof d.at === "number" ? [[slug, { at: d.at, via: typeof d.via === "string" ? d.via : "" }]] : []
-      }),
-    ),
-    repos,
-  }
+  return parseWatch(raw)
 }
 
 function writeWatch(file: string, state: WatchState): void {
