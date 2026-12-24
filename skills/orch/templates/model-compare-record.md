@@ -37,7 +37,8 @@
 
 칸의 출처: 두 PR 이 머지되거나 닫힌 뒤 `"$(orch paths state/routing-log.jsonl)"` 에서 PR 번호로 줄을 찾는다.
 - 리뷰 P1, P2: first_review 의 P1, P2
-- 첫 CI: ci_failures 가 0 이면 통과, 아니면 실패
+- 첫 CI: events.ci 에서 가장 이른 실행의 conclusion 이 success 면 통과, failure, timed_out, startup_failure 면 실패. 취소됐거나 판정이 없는 실행은 건너뛰고 다음 실행을 본다.
+  워크플로가 여럿이면 첫 push 로 함께 시작한 실행을 모두 보고 하나라도 실패면 실패다. events.ci 가 없거나 비었으면 "모름" 으로 적는다. ci_failures 는 PR 이 끝날 때까지의 실패를 모두 센 수라 쓰지 않는다
 - 리뷰 뒤 고친 커밋: fix_commits_after_review
 - 막힘, 재시도: escalations 와, retry_of 가 있는 dispatch 수
 - 준비까지 분: minutes_to_ready
