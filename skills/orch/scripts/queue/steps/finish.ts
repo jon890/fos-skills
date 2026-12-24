@@ -42,9 +42,11 @@ async function runAfterMerged(stepContext: StepContext, state: StepState): Promi
   for (const [base, prs] of groups) await runForBase(state, base, prs)
 }
 
+const ending = (state: StepState) => (state.stopped ?? stopping()) !== null
+
 async function runForBase(state: StepState, base: string, prs: StepState["merged"]): Promise<void> {
   // 신호를 받았으면 핸들러가 뜨지 않는다. 기록을 남겨 다음 큐가 이어 하게 한다
-  if (stopping()) return
+  if (ending(state)) return
   const merged = prs.map(([n]) => n)
   const code = prs.filter(([, kind]) => kind === "code").map(([n]) => n)
   const mergedPrs = merged.join(" ")
@@ -81,7 +83,7 @@ async function runForBase(state: StepState, base: string, prs: StepState["merged
     label = "error"
   }
   // 도는 중에 신호를 받아 끊겼으면 끝까지 돌았는지 모른다. 기록을 남겨 다음 큐가 알리게 한다
-  if (!stopping()) dropPending(state, merged)
+  if (!ending(state)) dropPending(state, merged)
   if (label !== null) {
     out(`AFTER-MERGED-FAILED ${label}`)
     state.afterFailed = true

@@ -2377,7 +2377,7 @@ describe("merge_queue 남은 after-queue", () => {
       return { code: 1 }
     })
     const stopped = await c.runQueue({ "1": pr(), "2": pr({ headRefName: "b" }) }, ["1", "2"])
-    has(stopped.stdout, "PR 1 의 after-queue 를 돌리지 못하고 끝난다. 머지된 것은 다음 큐가 이어 한다")
+    assert.equal(count(stopped.stdout, "PR 1 의 after-queue 를 돌리지 못하고 끝난다. 머지된 것은 다음 큐가 이어 한다"), 1, both(stopped))
     restore(c, left)
 
     hook(c, "before-merge", "process.exit(0)")
@@ -2443,14 +2443,91 @@ describe("merge_queue 남은 after-queue", () => {
     }
   })
 
-  test("기록이 깨졌으면 조용히 넘기지 않고 알린다", async (t) => {
+  // 핸들러가 신호로 끊겨 큐 본문이 신호 처리기보다 먼저 끝나는 순서. 처리기는 큐가 끝난 뒤에 풀어 준다
+  function cutByTerm() {
+    let release = () => {}
+    let finished: Promise<void> = Promise.resolve()
+    const exits: number[] = []
+    const cut = () => {
+      finished = finishActiveQueue(
+        "SIGTERM",
+        () => new Promise((resolve) => (release = resolve)),
+        (code) => void exits.push(code),
+      )
+      return { code: 143 }
+    }
+    const finish = async () => {
+      release()
+      await finished
+      assert.deepEqual(exits, [143])
+    }
+    return { cut, finish }
+  }
+
+  test("before-merge 가 신호로 끊겨 큐 본문이 먼저 끝나도 남은 after-queue 를 한 번 알리고 기록을 남긴다", async (t) => {
     const c = setup(t)
-    hook(c, "after-queue", () => ({ code: 0 }))
-    mkdirSync(dirname(pendingFile(c)), { recursive: true })
-    writeFileSync(pendingFile(c), "{")
-    const r = await c.runQueue({ "1": pr({ state: "MERGED" }) }, ["1"])
-    assert.equal(r.code, 3, both(r))
-    has(r.stdout, "경고: 앞 큐가 남긴 after-queue 기록을 읽지 못했다")
+    const seen = join(c.tmp, "after.jsonl")
+    const term = cutByTerm()
+    hook(c, "after-queue", recorder(seen))
+    hook(c, "before-merge", (raw) => ((JSON.parse(raw).pr as Json).number === 2 ? term.cut() : { code: 0 }))
+    const stopped = await c.runQueue({ "1": pr(), "2": pr({ headRefName: "b" }) }, ["1", "2"])
+    await term.finish()
+    assert.equal(count(stopped.stdout, "PR 1 의 after-queue 를 돌리지 못하고 끝난다. 머지된 것은 다음 큐가 이어 한다"), 1, both(stopped))
+    assert.deepEqual(inputs(seen), [])
+
+    hook(c, "before-merge", "process.exit(0)")
+    const next = await c.runQueue({ "2": pr({ headRefName: "b" }) }, ["2"])
+    assert.equal(next.code, 0, both(next))
+    assert.deepEqual(
+      inputs(seen).map((input) => input.merged_prs),
+      [[1, 2]],
+    )
+  })
+
+  test("after-queue 가 신호로 끊겨 큐 본문이 먼저 끝나도 도는 중에 끝났다고 한 번 알린다", async (t) => {
+    const c = setup(t)
+    const term = cutByTerm()
+    hook(c, "after-queue", () => term.cut())
+    const stopped = await c.runQueue({ "1": pr() }, ["1"])
+    await term.finish()
+    assert.equal(count(stopped.stdout, "경고: 머지한 PR 1 의 after-queue 가 도는 중에 큐가 끝났다"), 1, both(stopped))
+    has(String(read(c)), '"stage":"started"')
+  })
+
+  test("깨진 기록은 한 번 알리고 옮긴 뒤 빈 기록으로 시작한다", async (t) => {
+    for (const broken of ["{", '[{"pr":"9","base":"main","kind":"code","stage":"later"}]']) {
+      const c = setup(t)
+      const during: (string | null)[] = []
+      hook(c, "after-queue", () => {
+        during.push(read(c))
+        return { code: 0 }
+      })
+      mkdirSync(dirname(pendingFile(c)), { recursive: true })
+      writeFileSync(pendingFile(c), broken)
+      const codes: number[] = []
+      const warned: number[] = []
+      for (const [n, branch] of [
+        ["1", "a"],
+        ["2", "b"],
+        ["3", "d"],
+      ]) {
+        const r = await c.runQueue({ [n]: pr({ headRefName: branch }) }, [n])
+        codes.push(r.code)
+        warned.push(count(r.stdout, "after-queue 기록"))
+        if (n !== "1") continue
+        const moved = readdirSync(dirname(pendingFile(c))).filter((name) => name.startsWith("after-queue.json."))
+        assert.equal(moved.length, 1)
+        has(r.stdout, join(dirname(pendingFile(c)), moved[0]))
+        assert.equal(readFileSync(join(dirname(pendingFile(c)), moved[0]), "utf8"), broken)
+      }
+      assert.deepEqual(codes, [3, 0, 0])
+      assert.deepEqual(warned, [1, 0, 0])
+      assert.deepEqual(
+        during.map((text) => (JSON.parse(text ?? "[]") as Json[]).map((one) => [one.pr, one.stage])),
+        [[["1", "started"]], [["2", "started"]], [["3", "started"]]],
+      )
+      assert.equal(read(c), null)
+    }
   })
 })
 

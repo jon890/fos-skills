@@ -6,8 +6,9 @@
 //     merged   머지를 확인했다. 다음 큐가 이어 한다
 //     started  핸들러를 부르기 시작했다. 어디까지 돌았는지 모르므로 다시 돌리지 않고 알리기만 한다
 // 쓰지 못해도 머지는 이어 가고 경고만 낸다.
+// 깨졌거나 모르는 값이 든 파일은 옆의 after-queue.json.broken-<시각> 으로 옮기고 빈 기록으로 시작한다. 옮긴 큐만 경고와 종료 코드 3 을 낸다.
 
-import { rmSync } from "node:fs"
+import { renameSync, rmSync } from "node:fs"
 import type { StateFile } from "../../lib/fs.ts"
 import { savedText, saveText } from "../../lib/fs.ts"
 import { stateFile } from "../../lib/state-layout.ts"
@@ -33,12 +34,28 @@ function isPending(value: unknown): value is Pending {
   )
 }
 
-function readPending(state: StepState): Pending[] {
-  const text = savedText(pendingFile(state))
-  if (text === null) return []
+function parsePending(text: string): Pending[] {
   const raw: unknown = JSON.parse(text)
   if (!Array.isArray(raw) || !raw.every(isPending)) throw new Error("형식이 틀렸다")
   return raw
+}
+
+function readPending(state: StepState): Pending[] {
+  const file = pendingFile(state)
+  const text = savedText(file)
+  if (text === null) return []
+  try {
+    return parsePending(text)
+  } catch (error) {
+    // 그대로 두면 뒤의 모든 큐가 같은 경고를 내고 새로 머지한 PR 도 적지 못한다
+    const suffix = `.broken-${Date.now()}`
+    file.write((path) => renameSync(path, path + suffix))
+    out(
+      `경고: 앞 큐가 남긴 after-queue 기록이 깨져 옮기고 빈 기록으로 시작한다. 머지한 PR 의 after-queue 가 빠졌는지 옮긴 파일을 보고 직접 확인한다(${file.beside(suffix)}): ${(error as Error).message}`,
+    )
+    state.afterFailed = true
+    return []
+  }
 }
 
 function change(state: StepState, edit: (entries: Pending[]) => Pending[]): void {
@@ -111,7 +128,8 @@ export async function resumePending(stepContext: StepContext, state: StepState):
   if (resumed.length > 0) log(`앞 큐가 머지하고 돌리지 못한 after-queue 를 이 큐 끝에서 이어 한다: ${numbers(resumed)}`)
 }
 
-// 신호로 끝나기 전에 무엇이 남았는지 알린다. 잠금을 쥔 큐의 기록만 읽는다
+// 신호로 끝나기 전에 무엇이 남았는지 알린다. 잠금을 쥔 큐의 기록만 읽는다.
+// 큐 본문과 신호 처리기 가운데 먼저 끝나는 쪽이 잠금을 풀기 전에 부른다. 늦은 쪽은 잠금이 없어 다시 알리지 않는다
 export function reportPending(state: StepState): void {
   if (!state.queueLock || !state.hooks.has("after-queue")) return
   try {

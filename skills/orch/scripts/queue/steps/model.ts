@@ -169,6 +169,8 @@ export class StepState {
   merged: [string, "code" | "docs"][] = []
   // 머지한 PR 번호에서 그 PR 의 base 로. after-queue 를 base 마다 낸다
   mergedBases = new Map<string, string>()
+  // 큐를 끝내라고 받은 신호. 받은 자리에서 바로 적는다(merge_queue.ts 의 finishActiveQueue)
+  stopped: NodeJS.Signals | null = null
   held: string[] = []
   // 충돌로 뺀 PR. held 에도 든다
   conflicted: string[] = []

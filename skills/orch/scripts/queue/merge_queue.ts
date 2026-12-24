@@ -339,6 +339,8 @@ function onSignal(signal: NodeJS.Signals): void {
 }
 
 export function finishActiveQueue(signal: NodeJS.Signals, stop: typeof stopChildren, exit: (code: number) => void): Promise<void> {
+  // 핸들러가 신호로 끊기면 큐 본문이 아래 처리보다 먼저 끝난다. 본문도 신호를 받은 것을 알게 먼저 적는다
+  if (active) active.stopped = signal
   return finishSignal(
     signal,
     stop,
@@ -453,6 +455,7 @@ async function claimedMain(argv: string[]): Promise<number> {
     return 2
   } finally {
     closeJoins(queue, "큐가 끝났다")
+    if (queue.stopped) reportPending(queue)
     dropCopy(stepContext, queue)
     endTurn(stepContext, queue)
     unlockQueue(queue)
