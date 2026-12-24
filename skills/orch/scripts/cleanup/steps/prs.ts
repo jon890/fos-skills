@@ -31,6 +31,9 @@
 //     같은 브랜치로 연 PR 가운데 하나가 머지됐어도 다른 하나는 열려 있을 수 있다. 원격 브랜치를 지우면 그 PR 이 닫힌다.
 //     그래서 브랜치를 지우기 직전에 열린 PR 의 head 를 새로 읽고(openHeadsNow), 그 이름이 있거나 읽지 못했으면 남긴다.
 //     조회는 지울 브랜치를 모두 모은 뒤 한 번만 한다. 워크트리 정리와 로컬 브랜치 정리가 지울 것이 있을 때 각각 한 번이다.
+//     워크트리 정리에서는 워크트리를 모두 지운 뒤 원격 브랜치를 지우기 직전이다. 워크트리를 지우기 전에는 열린 PR 을 새로 읽지 않는다.
+//     워크트리는 하나씩 기다리며 지우므로, 지우기 직전에 보려면 워크트리마다 GitHub 를 조회해야 한다. 커밋은 이미 원격이나 머지된 PR 에 있고,
+//     워크트리의 로컬 브랜치는 remove-worktree.ts 가 그 이름의 열린 PR 을 새로 읽어 없을 때만 지운다.
 //
 import { BY_PR, baseIsStale, git, lines, revArgs, run, trustedRefs, truthy } from "./shared.ts"
 import { ConfigError } from "../../lib/config.ts"
@@ -207,7 +210,7 @@ function findPr(repo: string, branch: string, base: string): Found {
         else unsure ??= reason
       }
     }
-    // MERGED PR 을 찾았으면 뒤의 이름은 묻지 않는다. 커밋은 그 PR 에 다 들어 있고, 이 브랜치가 쓰는 이름의 열린 PR 은 지우기 직전에 openHeadsNow 로 다시 본다
+    // MERGED PR 을 찾았으면 뒤의 이름은 묻지 않는다. 커밋은 그 PR 에 다 들어 있고, 이 브랜치가 쓰는 이름의 열린 PR 은 브랜치를 지우기 직전에 다시 본다(파일 맨 위 설명의 「열린 PR 의 head」). 워크트리를 지우기 전에는 다시 보지 않는다
     if (found?.state === "MERGED") break
   }
   if (unread) return { pr: null, failed: unread, blocked: true, foreign }
