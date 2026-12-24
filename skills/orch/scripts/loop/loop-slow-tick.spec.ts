@@ -15,6 +15,7 @@ import { ghTickOffline } from "../lib/github/gh-tick.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { chain, fakeOrca, loopCall } from "../../tests/helpers/loop-inproc.ts"
+import { fakePs } from "../../tests/helpers/fake-ps.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
 
 type Loop = ReturnType<typeof setup>
@@ -58,15 +59,31 @@ function setup(t: TestContext, pipeline: Record<string, unknown>, extraEnv: Reco
 const ok = (errors: Record<string, string | null> = {}): RunResult => ({ code: 0, stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors })}\n`, stderr: "", timedOut: false })
 
 // 부모 루프를 띄운다. slow 는 느린 틱 하나를 대신하고, 빠른 틱은 바로 결과 줄을 낸다
-function startLoop(t: TestContext, loop: Loop, slow: (opts: RunOptions) => Promise<RunResult>, github?: MemoryGitHub) {
+// result 는 빠른 틱의 결과 줄을 바꾸고, onAsync 는 부모가 기다리는 명령(플러그인 갱신)이 불릴 때를 본다
+function startLoop(
+  t: TestContext,
+  loop: Loop,
+  slow: (opts: RunOptions) => Promise<RunResult>,
+  github?: MemoryGitHub,
+  opts: { result?: () => RunResult; onAsync?: (argv: string[]) => void; ps?: typeof fakePs } = {},
+) {
   let fast = 0
-  const tick: TickRunner = async (args, opts) => {
-    if (args.includes("--slow")) return slow(opts)
+  const tick: TickRunner = async (args, tickOpts) => {
+    if (args.includes("--slow")) return slow(tickOpts)
     fast += 1
-    return ok()
+    return opts.result?.() ?? ok()
   }
   let ended = false
-  const call = () => loopCall(["--repo", loop.repo, "--run", "r", "--foreground"], { env: loop.env, tick, runner: chain(fakeOrca().runner, repoGit) })
+  const call = () =>
+    loopCall(["--repo", loop.repo, "--run", "r", "--foreground"], {
+      env: loop.env,
+      tick,
+      runner: chain(fakeOrca().runner, ...(opts.ps ? [opts.ps] : []), repoGit),
+      asyncRunner: async (argv, runOpts, sync) => {
+        opts.onAsync?.(argv)
+        return sync(argv, runOpts)
+      },
+    })
   const done = (github ? withGitHub(github, call) : call()).finally(() => {
     ended = true
   })
@@ -205,6 +222,68 @@ test("느린 틱이 시간 상한을 넘기면 끊고 WATCH-ERROR slow-tick 을 
   assert.equal(limits[0], 1000, "느린 틱에 ORCH_SLOW_TICK_LIMIT_SEC 의 상한을 준다")
   assert.match(loop.state().errors["slow-tick@r"], /^1초를 넘겨 끊었다$/)
   await run.wait(() => loop.notices().some((body) => body.startsWith("slow-tick: 1초를 넘겨 끊었다")), "WATCH-ERROR slow-tick 을 모아 보내기에 쌓지 않았다")
+})
+
+test("느린 틱 실패를 알리지 못하면 보낸 것으로 적지 않고, 다음 느린 틱의 같은 실패에 알린다", async (t) => {
+  const loop = setup(t, { tick_sec: 0.05, slow_sec: 1 })
+  // 모아 보내기 파일 자리에 폴더가 있어 알림을 쌓지 못한다
+  const digest = join(loop.orch, "state", "notice-digest", "r.json")
+  mkdirSync(digest, { recursive: true })
+  let slow = 0
+  const run = startLoop(t, loop, async () => {
+    slow += 1
+    if (slow === 2) rmSync(digest, { recursive: true })
+    return { code: 1, stdout: "", stderr: "보드를 읽지 못했다\n", timedOut: false }
+  })
+  await run.wait(() => slow >= 2, "느린 틱이 다시 돌지 않았다")
+  await run.wait(() => loop.notices().length > 0, "두 번째 느린 틱이 실패를 알리지 않았다")
+  assert.match(loop.notices()[0], /^slow-tick: 종료 코드 1/)
+})
+
+test("마지막 Run 이 빠져 느린 틱을 기다리는 동안 등록된 Run 은 끝내지 않고 맡는다", async (t) => {
+  const loop = setup(t, { tick_sec: 0.05, slow_sec: 3600 })
+  const release = gate()
+  let started = false
+  const run = startLoop(t, loop, async () => {
+    started = true
+    await release.opened
+    return ok()
+  })
+  await run.wait(() => started && loop.state()?.ticks >= 1, "느린 틱이 시작되지 않았다")
+  const runs = join(loop.orch, "state", "loop-runs")
+  const entry = JSON.parse(readFileSync(join(runs, "r.json"), "utf8"))
+  rmSync(join(runs, "r.json"))
+  // 빠른 틱이 멈출 때까지 기다린다. 그때 부모는 느린 틱이 끝나기를 기다린다
+  for (let before = -1; before !== run.fast();) {
+    before = run.fast()
+    await sleep(300)
+  }
+  writeFileSync(join(runs, "r2.json"), JSON.stringify({ ...entry, run: "r2" }))
+  loop.stops.push(async () => rmSync(join(runs, "r2.json"), { force: true }))
+  release.open()
+  await run.wait(() => loop.state()?.run === "r2", "느린 틱을 기다리는 동안 등록된 Run 을 맡지 않았다")
+})
+
+test("틱 결과는 플러그인 갱신을 기다리기 전에 loop.json 에 남는다", async (t) => {
+  const loop = setup(t, { tick_sec: 0.05 })
+  const plugins = join(loop.root, "claude", "plugins")
+  const installPath = join(plugins, "cache", "fos-skills", "fos-skills", "0.21.0")
+  mkdirSync(join(installPath, ".claude-plugin"), { recursive: true })
+  writeFileSync(join(installPath, ".claude-plugin", "plugin.json"), JSON.stringify({ version: "0.21.0" }))
+  writeFileSync(join(plugins, "installed_plugins.json"), JSON.stringify({ plugins: { "fos-skills@fos-skills": [{ scope: "user", version: "0.21.0", installPath }] } }))
+  const ci = { 7: { head: "a".repeat(40), state: "failed" } }
+  // 갱신이 main 버전을 묻는 때의 loop.json. 이때 루프가 끝나면 다음 루프가 이 값으로 이어 간다
+  let during: { ci?: unknown } | null = null
+  const run = startLoop(t, loop, async () => ok(), undefined, {
+    result: () => ({ code: 0, stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors: {}, ci })}\n`, stderr: "", timedOut: false }),
+    // 갱신 잠금이 이 프로세스의 식별 정보를 읽는다
+    ps: fakePs,
+    onAsync: (argv) => {
+      if (argv[1] === "ls-remote") during ??= loop.state()
+    },
+  })
+  await run.wait(() => during !== null, "플러그인 갱신을 확인하지 않았다")
+  assert.deepEqual(during!.ci, ci)
 })
 
 test("열린 PR 목록 읽기가 연결 실패로 끝나면 같은 틱의 남은 GitHub 호출은 실행 없이 건너뛴다", async (t) => {

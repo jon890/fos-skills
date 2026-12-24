@@ -217,6 +217,13 @@ function saveReport(dir: string, report: UpdateReport): void {
   writeFileAtomic(stateFile(dir), JSON.stringify(report) + "\n")
 }
 
+// 보내지 못한 실패 알림의 알린 표시를 지운다. 그 사이 다른 루프가 새로 확인했으면 그 기록을 둔다
+export function forgetFailureNotice(report: UpdateReport, stateDir = updateStateDir()): void {
+  const saved = readUpdateReport(stateDir)
+  if (saved?.checkedAt !== report.checkedAt || saved.failureNotified !== report.version) return
+  saveReport(stateDir, { ...saved, failureNotified: undefined })
+}
+
 function lockContent(file: string): string | null {
   try {
     return readFileSync(file, "utf8")
