@@ -12,6 +12,7 @@ function install(): void {
   if (!selected.some((file) => resolve(file) === resolve(entry))) return
   const repo = resolve(import.meta.dirname, "../..")
   const file = relative(repo, entry).split(sep).join("/")
+  failEarlyExit(file)
   const allowed = parseAllowlist(readFileSync(resolve(repo, ALLOWLIST), "utf8"))
   if (allowed.includes(file)) return
 
@@ -32,6 +33,20 @@ function install(): void {
       if (blocked) process.exitCode = 1
     })
   }
+}
+
+// 테스트나 제품 코드가 도중에 process.exit(0) 을 부르면 node 는 남은 테스트를 돌지 않고 그 파일을 통과로 보고한다.
+// 테스트를 모두 돌고 스스로 끝난 프로세스는 beforeExit 을 거친다.
+function failEarlyExit(file: string): void {
+  let finished = false
+  process.on("beforeExit", () => {
+    finished = true
+  })
+  process.on("exit", (code) => {
+    if (finished || code !== 0) return
+    writeSync(2, `테스트를 모두 돌기 전에 종료 코드 0 으로 끝났다: ${file}\n`)
+    process.exitCode = 1
+  })
 }
 
 install()

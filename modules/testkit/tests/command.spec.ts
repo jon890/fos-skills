@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
-import { describe, it } from "node:test"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { describe, it, type TestContext } from "node:test"
 import { nodeScript, runCommand, runCommandAsync } from "../command.ts"
+import { tempDir } from "../temp.ts"
 
 const node = (code: string) => [process.execPath, "-e", code]
 
@@ -36,6 +39,31 @@ describe("runCommand", () => {
 
   it("nodeScript 는 현재 node 로 스크립트를 부른다", () => {
     assert.deepEqual(nodeScript("a.ts", ["x"]), [process.execPath, "a.ts", "x"])
+  })
+})
+
+// 실행기가 테스트 파일마다 먼저 읽히는 no-process-preload.ts 를 실제 node --test 로 본다. 종료는 진짜 프로세스에서만 드러난다
+describe("실행기의 preload 아래 node --test", () => {
+  const PRELOAD = new URL("../../../scripts/test-runner/no-process-preload.ts", import.meta.url).href
+  function run(t: TestContext, body: string) {
+    const dir = tempDir("preload-", t)
+    const file = join(dir, "a.spec.ts")
+    writeFileSync(file, `import { test } from "node:test"\n${body}`)
+    return runCommand([process.execPath, "--test", `--import=${PRELOAD}`, file], {
+      cwd: dir,
+      env: { ...process.env, RUN_TESTS_FILES: JSON.stringify([file]), RUN_TESTS_PROCESS_REPORT: join(dir, "report.jsonl"), RUN_TESTS_FAIL_ON_PROCESS: "1" },
+    })
+  }
+
+  it("테스트 도중 process.exit(0) 을 부르면 남은 테스트를 돌지 않은 파일이 통과하지 않는다", (t) => {
+    const done = run(t, 'test("a", () => process.exit(0))\ntest("b", () => { throw new Error("돌지 않은 실패") })\n')
+    assert.equal(done.code, 1, done.stdout)
+    assert.match(done.stdout, /테스트를 모두 돌기 전에 종료 코드 0 으로 끝났다/)
+  })
+
+  it("테스트를 모두 돌고 끝난 파일은 통과한다", (t) => {
+    const done = run(t, 'test("a", async () => { await new Promise((r) => setTimeout(r, 10)) })\n')
+    assert.equal(done.code, 0, done.stdout)
   })
 })
 
