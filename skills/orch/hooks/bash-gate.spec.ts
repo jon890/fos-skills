@@ -87,7 +87,7 @@ const CASES: Record<string, { deny: string[]; pass: string[] }> = {
     pass: ["orca orchestration check --wait", "orca orchestration check &", "sleep 3 & wait", "orch wait &"],
   },
   "block-git-after-cd.ts": {
-    deny: ["cd /x; git push", "pushd /x\ngit -c a=b commit -m x", "(cd /x; git reset --hard)"],
+    deny: ["cd /x; git push", "pushd /x\ngit -c a=b commit -m x", "(cd /x; git reset --hard)", "time cd /x; git push", "if ! cd /x; then git push; fi", "case $x in a) cd /x; git push;; esac"],
     pass: ["cd /x && git push origin main:main --mirror", "cd /x; git status"],
   },
   "block-broken-commit-subject.ts": {
