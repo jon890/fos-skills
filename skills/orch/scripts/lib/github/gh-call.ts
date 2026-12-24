@@ -122,7 +122,9 @@ export function gh(args: string[], opts: GhOptions = {}): GhResult {
   const selection = openPrSelection(args)
   // 체크가 잘린 PR 은 하나씩 다시 읽는다. 목록에 준 캐시 열쇠와 TTL 은 넘기지 않고 저마다의 캐시를 쓴다
   const complete = (listed: GhResult, viewOpts: GhOptions): GhResult =>
-    selection?.fields.includes("statusCheckRollup") ? completeOpenPrChecks(listed, (args) => ghDirect(args, { ...viewOpts, cacheKey: undefined, ttlSeconds: undefined }), allCallsFail) : listed
+    selection?.fields.includes("statusCheckRollup")
+      ? completeOpenPrChecks(listed, (args, refresh) => ghDirect(args, { ...viewOpts, cacheKey: undefined, ttlSeconds: undefined, ...(refresh ? { refresh } : {}) }), allCallsFail)
+      : listed
   const use = selection ? openPrSnapshotUse(args, opts, readTtl(args), opts.cache === false ? ghTickStart() : undefined) : null
   if (selection && use) {
     const shared: GhOptions = { ...opts, cache: true, ...(use.kind === "tick" ? { freshSince: use.freshSince } : {}) }

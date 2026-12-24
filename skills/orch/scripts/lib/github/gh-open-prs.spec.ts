@@ -11,7 +11,7 @@ import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { openPrSelection, openPrSnapshotArgs, openPrSnapshotUse } from "./gh-open-prs.ts"
 import { entryUsable } from "./gh-budget.ts"
 import { withGhTick } from "./gh-tick.ts"
-import { ciState, ghJson } from "./gh.ts"
+import { ghJson } from "./gh.ts"
 import { PR_FIELDS as LOOP_PR_FIELDS } from "../../loop/steps/prs.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
 
@@ -235,21 +235,34 @@ test("잘리지 않은 체크와 체크를 묻지 않은 조회는 다시 읽지
   assert.deepEqual(unasked.calls, [openPrSnapshotArgs])
 })
 
-test("체크를 다시 읽지 못한 PR 만 진행 중으로 두고, 연결 실패나 한도면 목록 조회도 실패로 돌려준다", async (t) => {
+test("잘린 체크를 다시 읽지 못하면 한 번 더 읽고, 그래도 못 읽거나 연결 실패나 한도면 목록 조회를 실패로 돌려준다", async (t) => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), "orch-open-prs-checks-")))
   t.after(() => rmSync(repo, { force: true, recursive: true }))
   const args = ["pr", "list", "--state", "open", "--json", "number,headRefOid,statusCheckRollup"]
-  const read = async (name: string, fake: Fake) => (await invoke(fake, repo, cacheEnv(join(repo, name)), args)) as { ok: boolean; data: Row[] }
-  for (const [name, fake] of [
-    ["broken", checkServer(101, () => "{}")],
-    ["http", { ...checkServer(101), viewError: "HTTP 502: Bad Gateway (https://api.github.com/graphql)\n" }],
-  ] as const) {
-    const got = await read(name, fake)
-    assert.equal(got.ok, true, name)
-    assert.equal(got.data[0].headRefOid, "old", name)
-    assert.equal(ciState(got.data[0].statusCheckRollup, []).state, "pending", name)
-    assert.deepEqual(got.data[1], { number: 1, headRefOid: "old", statusCheckRollup: [] }, name)
+  const read = async (name: string, fake: Fake) => (await invoke(fake, repo, cacheEnv(join(repo, name)), args)) as { ok: boolean; data: Row[]; error?: string }
+  // 한 번만 실패하면 다시 읽은 체크를 쓴다
+  const once = checkServer(101)
+  let views = 0
+  const passing = once.answer
+  once.answer = (args) => (args[1] === "view" && ++views === 1 ? "" : passing(args))
+  const got = await read("once", once)
+  assert.equal(got.ok, true)
+  assert.equal(got.data[0].statusCheckRollup.length, 101)
+  const http = { ...checkServer(101), viewError: "HTTP 502: Bad Gateway (https://api.github.com/graphql)\n" }
+  const failed = await read("http", http)
+  assert.equal(failed.ok, false)
+  assert.match(failed.error ?? "", /PR 2 의 체크를 모두 읽지 못했다: HTTP 502/)
+  assert.deepEqual(http.calls, [openPrSnapshotArgs, VIEW, VIEW])
+  for (const [name, viewError] of [
+    ["offline", "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n"],
+    ["limit", "HTTP 403: API rate limit exceeded\n"],
+  ]) {
+    const fake = { ...checkServer(101), viewError }
+    assert.equal((await read(name, fake)).ok, false, name)
+    assert.deepEqual(
+      fake.calls.filter((args) => args[1] === "view"),
+      [VIEW],
+      name,
+    )
   }
-  assert.equal((await read("offline", { ...checkServer(101), viewError: "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n" })).ok, false)
-  assert.equal((await read("limit", { ...checkServer(101), viewError: "HTTP 403: API rate limit exceeded\n" })).ok, false)
 })
