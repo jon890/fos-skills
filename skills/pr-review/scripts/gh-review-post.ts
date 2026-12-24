@@ -37,6 +37,7 @@ import { dirname, join } from "node:path"
 import { spawnSync, write } from "./kit/io.ts"
 import { PY_SPACE, pyInt, pyJson, pyReadText, pyStr } from "./kit/py.ts"
 import { isMain } from "./kit/is-main.ts"
+import { findings } from "./check_reply_body.ts"
 import { HostError, resolveHost } from "./gh_host.ts"
 
 const GRADE_RE = /^(🔴 \*\*P0 긴급|🔴 \*\*P1 치명|🟠 \*\*P2 높음|🟡 \*\*P3 보통|🔵 \*\*P4 낮음|⚪ \*\*P5 참고)\*\*$/
@@ -62,8 +63,6 @@ function reviewLimitNotice(repo: string, pr: string): boolean {
 
 const AI_NOTICE = "🤖 이 리뷰는 AI 가 작성했습니다."
 const HUMAN_NOTICE = "🤖 이 리뷰는 AI 가 작성했고, 등록 전에 사람이 확인했습니다."
-// 옛 셸의 grep -E `\b` 는 UTF-8 로케일에서 한글도 낱말 글자로 본다. 그래서 `@claude가` 는 토큰 뒤에 낱말이 이어진 것이다
-const BOT_TOKEN = /(^|[^`])(\/review|@claude|@github-actions|@dependabot)(?![\p{L}\p{N}_])/iu
 const RSTRIP = new RegExp(`${PY_SPACE}+$`)
 const INT = new RegExp(`^${PY_SPACE}*([+-]?)(\\p{Nd}+)${PY_SPACE}*$`, "u")
 
@@ -83,6 +82,9 @@ class Exit extends Error {
     this.code = code
   }
 }
+
+// 봇을 다시 부르는 글이 있는가. 코드 스팬과 코드 블록을 빼는 기준은 회신 검사와 같게 check_reply_body.ts 가 소유한다
+const callsBot = (text: string) => findings(Buffer.from(text)).some(([, kind]) => kind === "재트리거 토큰")
 
 function die(message: string): never {
   write(2, `${message}\n`)
@@ -246,20 +248,21 @@ export function run(argv: string[], env: NodeJS.ProcessEnv = process.env): void 
   }
 
   // 본문 검증 — 옛 payload 가 등록되는 사고를 막는 마지막 검사
-  const read = (path: string) => readFileSync(path, "utf8")
-  let body = read(bodyFile)
+  let body = pyReadText(bodyFile)
+  const bodies = [body]
   let parsedInlines: InlineSpec[] = []
   if (mode === "batch") {
     if (inlines.length < 1) die("묶음 모드는 '--' 뒤에 <파일경로>:<줄번호>:<본문.md> 를 하나 이상 받습니다.")
     parsedInlines = inlines.map(parseInline)
     for (const { file: inlineFile } of parsedInlines) {
       if (!nonEmpty(inlineFile)) die(`본문 파일이 비어 있습니다: ${inlineFile}`)
-      const text = read(inlineFile)
+      const text = pyReadText(inlineFile)
+      bodies.push(text)
       if (!GRADE_RE.test(firstLine(text))) die(`${inlineFile} 의 첫 줄이 색 원과 등급(예: 🟠 **P2 높음**)이 아닙니다.`)
       body += `\n${text.replace(/\n+$/, "")}`
     }
   }
-  const bodyHead = firstLine(read(bodyFile))
+  const bodyHead = firstLine(bodies[0])
   if (mode === "review" || mode === "edit") {
     if (!GRADE_RE.test(bodyHead)) die("본문 첫 줄이 색 원과 등급(예: 🟠 **P2 높음**)이 아닙니다. references/grades.md 의 표기를 확인하세요.")
   } else if (mode === "summary" || mode === "batch") {
@@ -268,7 +271,7 @@ export function run(argv: string[], env: NodeJS.ProcessEnv = process.env): void 
   for (const kw of keywords) {
     if (!body.includes(kw)) die(`본문에 '${kw}' 가 없습니다. 다른 본문일 수 있습니다.`)
   }
-  if (body.split("\n").some((text) => BOT_TOKEN.test(text))) die("본문에 봇 재트리거 토큰이 있습니다. 백틱으로 감싸세요.")
+  if (bodies.some(callsBot)) die("본문에 봇 재트리거 토큰이 있습니다. 백틱으로 감싸세요.")
 
   if (mode === "review" || mode === "batch") {
     const locations = mode === "review" ? [{ path: filePath, line: parseLine(line) }] : parsedInlines
