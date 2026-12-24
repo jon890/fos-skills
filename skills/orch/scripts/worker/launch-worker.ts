@@ -1589,7 +1589,7 @@ function cloudNote(repo: string, id: string, model: string): string {
 function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: string | null, run: string | null, registered: Registered, cloud: boolean, item?: string | null): LaunchRequest {
   const fields = waitFields(repo, a.spec, a.worktree)
   // 클라우드 시작은 이 id 의 보드 항목에 적는다. 새 항목을 적은 지시서면 업무나 브랜치가 같은 기존 항목 대신 맥의 보드 등록이 만들 id 를 쓴다
-  const fresh = cloud && boardNewOf(readFileSync(a.spec, "utf8")) ? newBoardItemId(repo, a.name, a.name) : null
+  const fresh = cloud && existsSync(boardPath(repo)) && boardNewOf(readFileSync(a.spec, "utf8")) ? newBoardItemId(repo, a.name, a.name) : null
   const picked = fresh || item || fields.item
   return {
     command: "launch",

@@ -43,11 +43,25 @@ test("새 항목을 적은 클라우드 요청은 브랜치가 같은 기존 항
   const local = await start()
   assert.equal(local.code, 0, both(local))
   assert.equal(waits()[0].item, "old")
-  await withWorldGit(() => editLaunchWaits(tmp, (rows) => void rows.splice(0)))
+  // 기다리던 줄이 나중에 표시를 얻을 때와 처음부터 표시를 달고 등록할 때가 같다
   enable()
+  for (const waiting of [1, 0]) {
+    if (!waiting) await withWorldGit(() => editLaunchWaits(tmp, (rows) => void rows.splice(0)))
+    const done = await start()
+    assert.equal(done.code, 0, both(done))
+    assert.deepEqual(
+      waits().map((row) => [row.item, row.cloud]),
+      [["a", { key: null, issue: null }]],
+    )
+  }
+})
+
+test("보드가 없는 저장소의 새 항목 요청에는 보드 항목 id 를 적지 않는다", async () => {
+  enable()
+  mark("cloud: true", "board: { new: true }")
   const done = await start()
   assert.equal(done.code, 0, both(done))
-  assert.deepEqual([waits()[0].item, waits()[0].cloud], ["a", { key: null, issue: null }])
+  assert.equal("item" in waits()[0], false)
 })
 
 test("클라우드에서 되돌아온 요청을 다시 띄우면 클라우드에서 시작한다고 안내하지 않는다", async () => {
