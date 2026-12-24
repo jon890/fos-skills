@@ -7,7 +7,7 @@ import { isObject } from "../../core/json.ts"
 import { apiTarget, isOwnPr, ownAuthors } from "../github/gh.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { cloudMark } from "./prompt.ts"
-import type { CloudRecord } from "./records.ts"
+import type { CloudRecord, PrBasis } from "./records.ts"
 
 type Pr = { number: number; body: string; branch: string; createdAt?: string; url: string }
 
@@ -16,6 +16,7 @@ const ANY_MARK = /^[ \t]*<!-- orch-cloud [\w-]+ -->[ \t\r]*$/m
 const ADDRESS = /https:\/\/claude\.ai\/code\/session_[\w-]+(?:\?[^\s)>\]"'`]*)?/
 const LINKED = new RegExp(`\\[([^\\]]*)\\]\\(${ADDRESS.source}\\)`, "g")
 const BARE = new RegExp(ADDRESS.source, "g")
+const SESSION_ID = /session_[\w-]+/
 // 주소를 빼면 남는 것이 세션 표시 문구와 기호뿐인 줄
 const ONLY_ADDRESS = /^[\s\p{P}\p{S}]*(?:Claude-Session|Generated (?:by|with) \[?Claude Code\]?)?[\s\p{P}\p{S}]*$/iu
 
@@ -51,6 +52,14 @@ export function cloudPrOf<T extends Pr>(row: CloudRecord, prs: T[]): T | undefin
   const found = prs.find(ownLine) ?? prs.find((pr) => pr.body.includes(mark) && !ANY_MARK.test(pr.body)) ?? prs.find(sameBranch)
   if (found) hideSession(found)
   return found
+}
+
+// 이 PR 을 이 작업의 것으로 볼 근거. cloudPrOf 가 주소를 지우기 전에 읽은 본문으로 본다.
+// 글 안에 든 표시는 다른 PR 이 인용한 것일 수 있고, 다른 작업의 표시가 한 줄로 있으면 이 세션의 주소도 인용한 것으로 본다
+export function prBasis(row: CloudRecord, body: string): PrBasis {
+  if (body.split("\n").some((line) => line.trim() === cloudMark(row.id))) return "mark"
+  const session = SESSION_ID.exec(row.url ?? "")?.[0]
+  return session && !ANY_MARK.test(body) && [...body.matchAll(BARE)].some(([address]) => SESSION_ID.exec(address)?.[0] === session) ? "address" : "branch"
 }
 
 // merged 는 머지 시각이 있거나 머지한 상태면 true, 머지하지 않고 닫혔으면 false, 열렸거나 모르는 상태 값이면 null 이다

@@ -6,7 +6,7 @@ import { afterEach, beforeEach } from "node:test"
 import { REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
 import { ISSUE } from "../../tests/helpers/claims-data.ts"
 import { cloudRow, cloudWorld, waitRow, type CloudWorld } from "../../tests/helpers/cloud-world.ts"
-import { asMac, giveBack, handedOver, items, ok, send, syncA, syncB, world as handoffWorld, type Mac, type World } from "../../tests/helpers/handoff-world.ts"
+import { asMac, B, giveBack, handedOver, handoff as handoffCli, items, ok, send, SUMMARY, syncA, syncB, world as handoffWorld, type Mac, type World } from "../../tests/helpers/handoff-world.ts"
 import { test } from "../../tests/helpers/lock-test.ts"
 import { cloudFile, editCloudRecords, failCloud, foundPr, type CloudRecord } from "../lib/cloud/records.ts"
 import { readRecords, writeRecord, type HandoffRecord } from "../lib/distribution/handoff-records.ts"
@@ -47,19 +47,32 @@ test("PR 번호가 없는 클라우드 작업은 브랜치 이름이 같아도 �
     add({ state })
     assert.equal(owns(7, "feat/a"), false, state)
   }
-  world.run(() => editCloudRecords(world.repo, (rows) => foundPr(rows[0], { number: 7, branch: "feat/a" }, 1)))
+  world.run(() => editCloudRecords(world.repo, (rows) => foundPr(rows[0], { number: 7, branch: "feat/a" }, 1, "mark")))
   assert.equal(owns(7, "feat/a"), true)
 })
 
 test("PR 번호가 있으면 브랜치 이름이 달라도 맡고, 메인이 끝낸 뒤에도 그 PR 은 맡는다", () => {
-  add({ state: "pr-open", pr: 7, branch: "claude/x" })
+  add({ state: "pr-open", pr: 7, prBy: "mark", branch: "claude/x" })
   assert.equal(owns(7, "claude/renamed"), true)
   world.run(() => editCloudRecords(world.repo, (rows) => void Object.assign(rows[0], { state: "ended", endedAt: 1 })))
   assert.equal(owns(7, "claude/x"), true)
 })
 
+test("작업 표시나 세션 주소로 찾은 PR 만 맡고, 브랜치 이름으로 찾았거나 근거를 모르는 PR 은 맡지 않는다", () => {
+  for (const [prBy, mine] of [
+    ["mark", true],
+    ["address", true],
+    ["branch", false],
+    [undefined, false],
+  ] as const) {
+    world.run(() => editCloudRecords(world.repo, (rows) => void rows.splice(0)))
+    add({ state: "pr-open", pr: 7, prBy })
+    assert.equal(owns(7, "feat/a"), mine, prBy)
+  }
+})
+
 test("PR 을 찾은 작업과 끝난 작업의 브랜치 이름을 다른 PR 이 쓰면 맡지 않는다", () => {
-  add({ state: "pr-open", pr: 7 })
+  add({ state: "pr-open", pr: 7, prBy: "mark" })
   assert.equal(owns(9, "feat/a"), false)
   world.run(() => editCloudRecords(world.repo, (rows) => void Object.assign(rows[0], { state: "ended", endedAt: 1 })))
   assert.equal(owns(9, "feat/a"), false)
@@ -71,7 +84,7 @@ test("PR 을 찾은 작업과 끝난 작업의 브랜치 이름을 다른 PR 이
 })
 
 test("한 틱에서 같은 이름의 브랜치를 쓰는 두 PR 을 따로 판정한다", () => {
-  add({ state: "pr-open", pr: 7 })
+  add({ state: "pr-open", pr: 7, prBy: "mark" })
   const prs = [9, 7].map((number) => ({ number, branch: "feat/a" }))
   const { owned } = world.run(() => ownedPrs(prs, peerPrFilter(world.repo)))
   assert.deepEqual(
@@ -81,7 +94,7 @@ test("한 틱에서 같은 이름의 브랜치를 쓰는 두 PR 을 따로 판�
 })
 
 test("다른 인스턴스에 넘긴 작업의 PR 은 클라우드 기록이 있어도 맡지 않고, 되돌아오면 다시 맡는다", () => {
-  add({ state: "ended", endedAt: 1, pr: 7, branch: "claude/x" })
+  add({ state: "ended", endedAt: 1, pr: 7, prBy: "mark", branch: "claude/x" })
   assert.equal(owns(7, "claude/x"), true)
   handoff({ branch: "claude/x" })
   assert.equal(owns(7, "claude/x"), false)
@@ -101,7 +114,10 @@ const linked = (repo: string): Array<[string, Partial<CloudRecord>]> => [
 const addCloud = (w: World, link: Partial<CloudRecord>) =>
   asMac(w, w.a, () => {
     writeFileSync(join(w.a.repo, ".orch", "config.json"), "{}")
-    editCloudRecords(w.a.repo, (rows) => void rows.splice(0, rows.length, cloudRow("c", w.a.repo, { state: "ended", endedAt: 1, specBranch: "feat/second", branch: "claude/x", pr: 7, ...link })))
+    editCloudRecords(
+      w.a.repo,
+      (rows) => void rows.splice(0, rows.length, cloudRow("c", w.a.repo, { state: "ended", endedAt: 1, specBranch: "feat/second", branch: "claude/x", pr: 7, prBy: "mark", ...link })),
+    )
   })
 const macOwns = (w: World, mac: Mac) => asMac(w, mac, () => !peerPrFilter(mac.repo)(7, "claude/x"))
 
@@ -137,6 +153,33 @@ test("넘긴 기록에 클라우드 PR 의 브랜치가 없어도 항목과 이�
   for (const [name, link] of [item, issue]) {
     await addCloud(w, link)
     assert.equal(await macOwns(w, w.a), true, name)
+  }
+})
+
+test("흡수한 옛 항목의 클라우드 PR 은 되돌아온 기능을 다시 넘겨도 맡지 않는다", async () => {
+  const other = waitRow("c", "", { cloud: { key: null, issue: ISSUE.replace(/7$/, "8") } })
+  for (const [name, link] of [
+    ["이슈 없음", {}],
+    ["다른 이슈", { row: other }],
+  ] as const) {
+    const w = await handedOver({
+      prepare: async (w) => {
+        writeFileSync(w.a.board, JSON.stringify({ items: items(w.a).map((item) => ({ ...item, absorbed: ["old"] })) }))
+        await addCloud(w, { item: "old", ...link })
+      },
+    })
+    assert.equal(await macOwns(w, w.a), false, `${name}: 넘긴 뒤`)
+    ok(await giveBack(w))
+    ok(await syncA(w))
+    assert.equal(await macOwns(w, w.a), true, `${name}: 되돌아온 뒤`)
+    const again = () => handoffCli(w.a, "issue-7", "--on", B.environment, "--summary", SUMMARY)
+    ok(await again())
+    assert.equal(await macOwns(w, w.a), false, `${name}: 다시 넘긴 뒤`)
+    // 회신 전에 같은 인계를 다시 보낸다
+    ok(await again())
+    ok(await syncB(w))
+    ok(await syncA(w))
+    assert.equal(await macOwns(w, w.a), false, `${name}: 회신 뒤`)
   }
 })
 

@@ -1,8 +1,8 @@
 // 상대 인스턴스를 등록한 저장소에서 이 인스턴스가 띄웠거나 맡은 브랜치의 PR 만 충돌 알림과 자동 머지 대상으로 고른다. 건너뛴 PR 은 loop.log 의 PEER-PR-SKIP 으로 본다.
-// 이 인스턴스가 띄운 클라우드 작업의 PR 도 맡는다. 기록에 적힌 PR 번호로만 알아보고 브랜치 이름으로는 알아보지 않는다. 상대가 같은 이름의 브랜치를 쓸 수 있다.
-// 번호는 앞서 도는 클라우드 PR 찾기(steps/cloud-prs.ts)가 lib/cloud/track.ts 의 cloudPrOf 로 이 작업의 PR 인지 가려 적는다. 번호가 없으면 그 PR 이 아니라고 봤거나 아직 보지 못한 것이다.
+// 이 인스턴스가 띄운 클라우드 작업의 PR 도 맡는다. 기록에 적힌 PR 번호 가운데 본문의 작업 표시나 그 세션의 주소로 찾은 것(surePr)만 맡는다. 상대가 같은 이름의 브랜치로 PR 을 열 수 있어 브랜치 이름으로 찾은 번호는 쓰지 않는다.
+// 번호와 근거(prBy)는 같은 틱에서 앞서 도는 클라우드 PR 찾기(steps/cloud-prs.ts)가 적는다. 근거가 없는 옛 기록도 그때 지금 본문으로 채운다.
 import { issueKey } from "../core/issue-text.ts"
-import { cloudRecords, ofFeature } from "../lib/cloud/records.ts"
+import { cloudRecords, ofFeature, surePr } from "../lib/cloud/records.ts"
 import { parseIssueUrl, readClaims } from "../lib/distribution/claims.ts"
 import { readRecords, recordedAtOf, type HandoffRecord } from "../lib/distribution/handoff-records.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
@@ -40,7 +40,7 @@ function localBranches(repo: string): (pr: number, branch: string) => boolean {
   let board: ReturnType<typeof readReadinessBoard> | undefined
 
   return (pr, branch) => {
-    const cloud = clouds.find((row) => row.pr === pr)
+    const cloud = clouds.find((row) => row.pr === pr && surePr(row))
     // 인계는 이전 띄우기 기록보다 우선한다. 클라우드 PR 은 보드에 없어 인계 기록의 브랜치에서 빠질 수 있으므로, 그 작업의 기능을 넘긴 기록도 본다
     const handoff = records.find(
       ({ record, branches }) => branches.has(branch) || (cloud && (branches.has(cloud.specBranch) || ofFeature(cloud, { ids: itemsOf(record), issue: record.issue, branch: record.branch }))),

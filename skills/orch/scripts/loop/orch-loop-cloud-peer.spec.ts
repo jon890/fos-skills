@@ -125,6 +125,7 @@ function record(edit: Partial<CloudRecord> = {}): void {
   const row = cloudRow("a", repo, {
     state: "pr-open",
     pr: 7,
+    prBy: "mark",
     branch: "claude/other-name",
     startedAt: at,
     launchedAt: at,
@@ -232,16 +233,57 @@ test("PR 을 찾지 못한 작업과 브랜치 이름만 같은 PR 은 상대의
   ] as const
   for (const state of ["running", "overdue"] as const)
     for (const [name, edit] of cases) {
-      record({ state, pr: null, prAt: null, branch: "feat/a" })
+      record({ state, pr: null, prBy: undefined, prAt: null, branch: "feat/a" })
       openPr(head, "FAILURE", { headRefName: "feat/a", ...edit })
       assert.match(await tick(), /PEER-PR-SKIP #7 feat\/a/, `${state} ${name}`)
     }
   assert.deepEqual([sent("CI-FAILED"), sent("STUCK-PRS"), orders], [[], [], []])
-  record({ state: "overdue", pr: null, prAt: null, branch: "feat/a" })
+  record({ state: "overdue", pr: null, prBy: undefined, prAt: null, branch: "feat/a" })
   openPr(head, "SUCCESS", { headRefName: "feat/a", body: "<!-- orch-cloud a -->" })
   const log = await tick()
   assert.match(log, /CLOUD-PR a #7/)
   assert.doesNotMatch(log, /PEER-PR-SKIP/)
+})
+
+const saved = () => (JSON.parse(readFileSync(orchFile("state", "cloud-sessions.json"), "utf8")) as CloudRecord[])[0]
+const later = () => new Date(Date.now() - HOUR).toISOString()
+
+test("표시 없이 브랜치 이름과 시각으로만 찾은 PR 은 지금처럼 추적하지만 맡지 않고, 표시가 생기면 맡는다", async () => {
+  const head = pushed("feat/a", "cloud\n")
+  record({ state: "running", pr: null, prBy: undefined, prAt: null, branch: "feat/a" })
+  openPr(head, "FAILURE", { headRefName: "feat/a", createdAt: later() })
+  const log = await tick()
+  assert.match(log, /CLOUD-PR a #7/)
+  assert.match(log, /PEER-PR-SKIP #7 feat\/a/)
+  assert.deepEqual([saved().pr, saved().prBy, sent("STUCK-PRS")], [7, "branch", []])
+  openPr(head, "SUCCESS", { headRefName: "feat/a", createdAt: later(), body: "<!-- orch-cloud a -->" })
+  assert.doesNotMatch(await tick(), /PEER-PR-SKIP/)
+  assert.equal(saved().prBy, "mark")
+})
+
+test("이 세션의 주소가 있던 PR 은 본문에서 주소를 지운 뒤에도 맡는다", async () => {
+  const head = pushed("feat/a", "cloud\n")
+  record({ state: "running", pr: null, prBy: undefined, prAt: null, branch: "feat/a" })
+  const edit = { headRefName: "feat/a", createdAt: later() }
+  openPr(head, "SUCCESS", { ...edit, body: "https://claude.ai/code/session_fake01" })
+  assert.doesNotMatch(await tick(), /PEER-PR-SKIP/)
+  openPr(head, "SUCCESS", edit)
+  assert.doesNotMatch(await tick(), /PEER-PR-SKIP/)
+  assert.equal(saved().prBy, "address")
+})
+
+test("근거 칸이 없는 옛 기록은 끝난 작업이라도 지금 본문의 표시로 확인해 같은 틱에 맡고, 표시가 없으면 맡지 않는다", async () => {
+  const head = pushed("claude/other-name", "cloud\n")
+  for (const edit of [{}, { state: "ended", endedAt: 1 }] as const)
+    for (const [body, by] of [
+      ["<!-- orch-cloud a -->", "mark"],
+      ["", "branch"],
+    ] as const) {
+      record({ prBy: undefined, ...edit })
+      openPr(head, "SUCCESS", { body })
+      assert.equal(/PEER-PR-SKIP/.test(await tick()), by === "branch")
+      assert.equal(saved().prBy, by)
+    }
 })
 
 test("클라우드 작업 기록을 읽지 못하면 상대의 PR 로 보지 않고 오류로 낸다", async () => {
