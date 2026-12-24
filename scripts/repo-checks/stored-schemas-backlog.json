@@ -30,20 +30,7 @@
     "verifications"
   ],
   "notices": [
-    "board-stale-notified.json",
-    "decision-pending",
-    "done-seen",
-    "merged-notified.json",
-    "notice-digest",
-    "notify-conflicts.json",
-    "questions-closed.json",
-    "questions-seen.json",
-    "stuck-prs.json",
-    "takeover-notice.json",
-    "test-times-notified.json",
-    "unanswered",
-    "verification-notices.json",
-    "wait-important-lost.json"
+    "verification-notices.json"
   ],
   "board": [
   ],

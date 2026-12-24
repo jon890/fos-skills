@@ -4,7 +4,7 @@
 // 파일(<orch 루트>/state 아래)
 //   test-times.jsonl          기록 줄. 한 줄이 실행 하나다. 형식은 core/test-times.schema.ts 가 정의한다
 //   test-times-skipped.json   건너뛴 CI 실행의 갱신 시각과 이유. 8주 뒤 또는 재시도 뒤에는 다시 확인한다. 형식은 test-times-skipped.schema.ts 가 정의한다
-//   test-times-notified.json  { polled_at, weekly_at, closed_at, slow_pending }. CI 조회와 주간 알림을 마지막으로 한 시각, 기억한 닫은 시각, 아직 보내지 못한 TEST-TIMES-SLOW 본문이다
+//   test-times-notified.json  CI 조회와 알림의 기록. 꼴은 test-times-notified.schema.ts 가 정한다
 //   기록 파일은 루프와 로컬 실행기가 함께 쓴다. modules/file-lock.ts 의 잠금 안에서 읽고, 8주 지난 줄과 깨진 줄을 버리고, 더해 임시 파일로 바꾼다.
 //   같은 run 의 CI 줄은 하나만 남긴다. 수집기가 이후 재시도를 읽으면 이 줄을 바꾼다
 //
@@ -55,7 +55,8 @@ import { loadConfig } from "../config.ts"
 import { gh, ghJson } from "../github/gh.ts"
 import { git } from "../git.ts"
 import { jsonOf, textOf, withStateLock } from "../fs.ts"
-import { stateFile, type StateFile } from "../state-layout.ts"
+import { stateFile } from "../state-layout.ts"
+import { parseTestTimesNotified, type TestTimesNotified } from "./test-times-notified.schema.ts"
 import { parseSkippedRuns, type SkippedRun, type SkippedRuns } from "./test-times-skipped.schema.ts"
 
 export const POLL_MS = 30 * 60 * 1000
@@ -65,11 +66,6 @@ export const RUNS_PER_POLL = 3
 const recordsFile = (repo: string) => stateFile(repo, "test-times.jsonl")
 const skippedFile = (repo: string) => stateFile(repo, "test-times-skipped.json")
 const notifiedFile = (repo: string) => stateFile(repo, "test-times-notified.json")
-
-function readJson(file: StateFile): Record<string, unknown> {
-  const data = jsonOf(file)
-  return data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {}
-}
 
 function parseLines(text: string): TimesRecord[] {
   return text
@@ -108,13 +104,11 @@ function markSkipped(repo: string, run: string, entry: SkippedRun, now: number):
   })
 }
 
-type Notified = { polled_at?: string; weekly_at?: string; closed_at?: string | null; slow_pending?: string | null; empty_reason?: string | null }
-
-export function readNotified(repo: string): Notified {
-  return readJson(notifiedFile(repo)) as Notified
+export function readNotified(repo: string): TestTimesNotified {
+  return parseTestTimesNotified(jsonOf(notifiedFile(repo)))
 }
 
-function writeNotified(repo: string, patch: Notified): void {
+function writeNotified(repo: string, patch: TestTimesNotified): void {
   withStateLock(notifiedFile(repo), (path) => writeFileAtomic(path, JSON.stringify({ ...readNotified(repo), ...patch })))
 }
 
