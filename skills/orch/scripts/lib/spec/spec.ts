@@ -182,6 +182,16 @@ export function branchesOf(text: string): string[] {
   return branchLines(text).flatMap(({ branch }) => (branch === null ? [] : [branch]))
 }
 
+// 지시서에서 브랜치를 읽지 못한 이유. 브랜치를 읽었거나 브랜치 줄이 정말 없으면 null 이다.
+// branchesOf 는 둘 다 빈 목록으로 내므로, 브랜치가 없다는 이유로 지시서를 옮기는 쪽이 먼저 이것을 본다
+export function branchUnreadable(text: string): string | null {
+  const spec = readSpecFrontmatter(text)
+  if (spec.format === "invalid") return specDiagnostics(spec).join("; ")
+  if (spec.format === "frontmatter") return null
+  const bare = branchLines(text).find(({ branch }) => branch === null)
+  return bare ? `${bare.no}줄의 \`브랜치:\` 에 백틱으로 감싼 이름이 없다` : null
+}
+
 export function launchBranch(text: string): { branch: string } | { no: number; error: string } {
   const spec = readSpecFrontmatter(text)
   if (spec.format === "invalid") return { no: spec.errors[0].line, error: spec.errors[0].message }
