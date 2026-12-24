@@ -1,9 +1,9 @@
-// 정리가 오래 쓰는 브랜치를 남기는지 본다.
+// 정리가 오래 쓰는 브랜치를 남기는지와, 끝점을 확인한 뒤 push 된 원격 브랜치를 남기는지 본다.
 // 가짜 실행 파일, 상태와 공통 도우미는 tests/fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from "node:assert/strict"
 import { beforeEach, describe, test } from "node:test"
-import { branches, fx, git, has, remoteBranches, runSweep } from "../../../tests/fixtures/cleanup-sweep.ts"
+import { branches, fx, git, has, lacks, remoteBranches, runSweep } from "../../../tests/fixtures/cleanup-sweep.ts"
 
 const LONG_LIVED = ["master", "develop", "dev", "staging", "production", "alpha", "beta", "release/1.0"]
 
@@ -83,4 +83,23 @@ describe("오래 쓰는 브랜치 보호", () => {
       has(out, `원격 브랜치 삭제 ${name}`)
     }
   })
+})
+
+test("끝점을 확인한 뒤 새 커밋이 push 되면 원격 브랜치를 남긴다", async () => {
+  const oid = mergedBranch("feat-race", true)
+  const run = fx.git.run.bind(fx.git)
+  let late = ""
+  fx.git.run = (args, call) => {
+    // 정리가 끝점을 확인하고 삭제를 부르기 직전에 다른 사람이 push 한 상황이다
+    if (!late && args.includes("push") && args.includes("--delete") && args.includes("feat-race")) {
+      late = "pushing"
+      late = pushCommit("feat-race", oid)
+    }
+    return run(args, call)
+  }
+  const out = await runSweep(["--apply"])
+  assert.match(late, /^[0-9a-f]{40}$/, "삭제를 시도하지 않았다")
+  has(git("-C", fx.repo, "ls-remote", "--heads", "origin", "refs/heads/feat-race"), late)
+  has(out, "원격 브랜치 남김 feat-race: 확인한 뒤 원격 끝점이 바뀌었다")
+  lacks(out, "원격 브랜치 삭제")
 })

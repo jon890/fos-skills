@@ -2,7 +2,7 @@
 //     지울 이름은 PR 의 head 브랜치, upstream, `branch.<b>.merge`, 로컬 이름이다. 이름마다 기준 브랜치, `release/*`,
 //     오래 쓰는 브랜치와 저장소의 기본 브랜치(prs.ts 의 longLivedReason), 다른 열린 PR 의 base 는 지우지 않는다.
 //     원격 끝점이 머지된 PR HEAD(PR 이 없으면 로컬 브랜치 끝점)와 다르면 그 뒤에 커밋이 더해진 것이므로 지우지 않는다.
-//     fork 에서 온 PR 의 head 이름은 쓰지 않는다.
+//     확인한 끝점을 --force-with-lease 로 걸어 지운다. fork 에서 온 PR 의 head 이름은 쓰지 않는다.
 //
 //     --remote-branches 는 로컬 브랜치와 상관없이 내 PR 의 원격 브랜치를 판정한다. 기본은 지울 것만 보이고,
 //     --apply 이면 `git push origin --delete` 로 지운다. 판정한 끝점을 --force-with-lease 로 걸어, 그사이 push 된 브랜치는 지우지 않는다.
