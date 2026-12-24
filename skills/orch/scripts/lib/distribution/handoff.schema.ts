@@ -67,7 +67,7 @@ export type HandoffRecord = {
   pullSettledAt?: string
   // 받은 기록. 되돌림 송신을 마친 시각
   pullDoneAt?: string
-  // 받은 기록. 마지막으로 알린 되돌림 실패 이유. 같은 이유는 다시 알리지 않는다
+  // 받은 기록. 마지막으로 알린 되돌림 실패 이유. 같은 이유는 다시 알리지 않는다. 맥이 가져오기를 다시 요청하면 지운다
   pullFailedReason?: ReturnReason
   // 자동 인계가 함께 보낸 지시서 본문. 다시 보낼 때 메시지 헤더에 넣는다. 없으면 칸을 생략한다
   specs?: string[]

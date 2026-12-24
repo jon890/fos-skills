@@ -32,7 +32,7 @@ import { CheckStop, HeadChanged, NotReady, REJUDGE_LIMIT, Stop } from "./model.t
 import type { StepState } from "./model.ts"
 import { longLivedReason } from "../../cleanup/steps/prs.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
-import { blockUntilMoved, docsOnly, overlapFiles, overlapsDeferred, prFiles } from "./overlap.ts"
+import { blockUntilMoved, docsOnly, fetchOrigin, overlapFiles, overlapsDeferred, prFiles } from "./overlap.ts"
 import { dropPending, notePending, rebasePending } from "./pending.ts"
 import { eventContext, field, gatePr, githubBaseMerge, prEnv, prInput, turn } from "./pr.ts"
 import type { GatePr } from "./pr.ts"
@@ -76,7 +76,7 @@ export async function processPr(stepContext: StepContext, state: StepState, item
     out(`경고: ${n} 독립 검증 보류 기록을 지우지 못했다: ${(e as Error)?.message ?? String(e)}`)
   }
   // 머지 뒤 원격 추적 브랜치를 갱신해야 remove-worktree.ts 가 워크트리 커밋을 원격에 있다고 본다
-  git("fetch", "-q", "origin")
+  fetchOrigin("origin")
   // 머지한 뒤의 한도 대기는 원격 브랜치 정리와 머지 커밋 조회를 합쳐 PR 마다 LIMIT_WAITS 번이다. 머지 요청을 보낸 뒤라 asked 다
   const post = { limits: new LimitWaits(stepContext, state, n, true), waited: 0 }
   const branch = !o.keepBranch && !p.cross ? await cleanBranch(stepContext, state, post) : { retargeted: [], deleted: false }
@@ -655,7 +655,7 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     if (onlyNeedsBase(latest.reasons) && updateAgain()) continue
     if (latest.reasons.length) holdWith(state, latest.reasons)
     if (!p.cross) {
-      if (git("fetch", "-q", "origin", p.branch).code !== 0) stop(`${n} 원격 브랜치 fetch 실패`)
+      if (fetchOrigin("origin", p.branch).code !== 0) stop(`${n} 원격 브랜치 fetch 실패`)
       const rh = git("rev-parse", "-q", "--verify", `origin/${p.branch}`).stdout.trim()
       if (p.ph !== rh) stop(`${n} head 불일치 pr=${p.ph.slice(0, 8)} remote=${rh.slice(0, 8)}`)
     }
@@ -791,7 +791,7 @@ export function deleteBranch(stepContext: StepContext, state: StepState, retarge
   if (deleted) log(`${p.n} 원격 브랜치 삭제 ${p.branch}`)
   else if (waited) out(`경고: ${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 기다리는 동안 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
   else log(`${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 머지한 뒤 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
-  git("fetch", "-q", "--prune", "origin")
+  fetchOrigin("--prune", "origin")
   if (!deleted) tellLateCommits(state)
   return { retargeted, deleted }
 }

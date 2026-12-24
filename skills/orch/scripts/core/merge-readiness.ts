@@ -90,8 +90,6 @@ export type Facts = {
   privateWords: { findings: string | null; failed: string[] }
   // PR 이 base 에 새로 더하는 계획 폴더
   newPlanDirs: string[]
-  // PR 본문의 머지 보류 이유(비공개 낱말은 위치로 바꾼 것)
-  // 지시서의 머지 보류 이유(비공개 낱말은 위치로 바꾼 것)
   // 보드 항목 목록
   boardItems: BoardItem[]
   // PR 의 보드 항목에 연결한 이슈(docs/features/orch/issue-tracking/design.md 의 "PR 본문의 이슈 참조").
@@ -767,7 +765,7 @@ export const CONDITIONS: readonly Condition[] = [
     judge(ctx) {
       if (!(value(ctx, "integrationFiles") ?? []).some(underPublic)) return {}
       const problem = value(ctx, "publicMerge")
-      return problem ? { reasons: [reason(this, "public-knowledge", problem)] } : {}
+      return problem ? { reasons: [reason(this, "public-knowledge", problem, "public", problem)] } : {}
     },
   },
   {

@@ -29,14 +29,14 @@ beforeEach(() => {
   fx.answers.set(join(fx.bin, "docker"), (args) => docker(args))
 })
 
-async function collect(): Promise<Target[]> {
+async function collect(only?: { branch: string }): Promise<Target[]> {
   save()
   const before = { ...process.env }
   Object.assign(process.env, fx.env)
   delete process.env.ORCA_TERMINAL_HANDLE
   delete process.env.ORCH_DIR
   try {
-    const done = await inWorld(() => withCleanupGitHub(fx.env, () => collectOrphans({ repo: fx.repo, base: "main", allWorkers: () => allWorkers() })))
+    const done = await inWorld(() => withCleanupGitHub(fx.env, () => collectOrphans({ repo: fx.repo, base: "main", allWorkers: () => allWorkers(), only })))
     assert.ok(done.ok, done.ok ? "" : done.reason)
     return done.targets
   } finally {
@@ -391,5 +391,39 @@ describe("주인 없는 대상의 수집", () => {
       (await collect()).map((target) => target.branch),
       [],
     )
+  })
+
+  test("오래 쓰는 브랜치와 그 워크트리는 기준에 다 들어갔어도 대상이 아니다", async () => {
+    for (const branch of ["develop", "production"]) git("-C", fx.repo, "branch", branch)
+    worktree("staging", { commits: 0, push: false })
+    assert.deepEqual(
+      (await collect()).map((target) => target.branch),
+      [],
+    )
+  })
+
+  test("사람이 이름을 준 확인(cleanup discard)은 오래 쓰는 브랜치도 전처럼 읽는다", async () => {
+    git("-C", fx.repo, "branch", "develop")
+    assert.deepEqual(
+      (await collect({ branch: "develop" })).map((target) => target.branch),
+      ["develop"],
+    )
+  })
+
+  test("rebuildable 이 틀린 값이면 한 글자씩 나눠 읽지 않고 모름으로 남긴다", async () => {
+    const path = worktree("bad-config")
+    writeFileSync(join(path, ".gitignore"), "b/\n")
+    git("-C", path, "add", "-A")
+    git("-C", path, "commit", "-q", "-m", "ignore")
+    squashMerge("bad-config", path)
+    mkdirSync(join(path, "b"))
+    writeFileSync(join(path, "b", "notes.txt"), "남길 글")
+    mkdirSync(join(fx.repo, ".orch"), { recursive: true })
+    writeFileSync(join(fx.repo, ".orch", "config.json"), JSON.stringify({ cleanup: { orphan: { rebuildable: "build" } } }))
+    const target = await of("bad-config")
+    assert.equal(target.verdict.kind, "keep", target.verdict.reasons.join(" / "))
+    assert.equal(target.verdict.unknown, true)
+    assert.match(target.verdict.reasons.join(" / "), /rebuildable/)
+    assert.deepEqual(target.droppedDirs, [])
   })
 })

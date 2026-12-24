@@ -59,6 +59,8 @@ test("정리한 저장소와 정리하지 않은 저장소의 파일은 바꾸�
     assert.equal(done.status, 0, done.stdout + done.stderr)
     assert.equal(spec(repo.dir), before)
     assert.match(done.stdout, want)
+    // 사본은 손으로 고치지 않고 정리 명령으로 정리한다. 할 일은 하나만 낸다
+    assert.ok(!done.stdout.includes("그 파일을 직접 고친다"), done.stdout)
     assert.deepEqual(JSON.parse(config(repo.dir)!), { worker: { common: { verify_command: "make test" } } })
   }
 })

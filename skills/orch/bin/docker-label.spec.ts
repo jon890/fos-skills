@@ -66,6 +66,8 @@ test("진짜 docker 를 띄우지 못하면 뒤따르는 close 의 음수 코드
     other.emit("error", new Error("kill EPERM"))
     other.emit("close", 42, null)
     assert.equal(process.exitCode, 42)
+    assert.match(String(write.mock.calls[1].arguments[0]), /신호를 전하지 못했다: kill EPERM/)
+    assert.equal(write.mock.callCount(), 2)
   } finally {
     process.exitCode = before
   }

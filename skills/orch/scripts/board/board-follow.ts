@@ -15,6 +15,7 @@
 //   5. 항목마다 머지 시각이 가장 이른 pending 을 판정해 하나만 연결한다. 쓰기는 보드 저장소 트랜잭션의 계획 함수(linkPlan, redesignPlan)가
 //      잠금 안의 항목이 판정 때와 같은지(줄 지문, 적용 설계 커밋) 보고 저장한다. 다르면 다음 틱에 다시 판정한다.
 //      판정이 갈리거나 첫 미완료 기능 단계와 다르거나 보드 저장소가 그 밖의 이유로 거절하면 held 로 두고 BOARD-LINK-HOLD 를 한 번 보낸다.
+//      주 Run 이 없으면(--run 없음) 처음 보류한 틱에만 출력하고, 주 Run 이 생긴 틱에 보낸다.
 //      held 나 pending 의 PR 이 merged-pr 에 생기면(코디네이터가 직접 붙였다) linked, auto-undone 에 생기면 ignored 로 바꾼다.
 //      held 는 그 항목의 첫 미완료 기능 단계가 바뀌거나(many-items 는 후보가 하나로 줄면) pending 으로 돌린다. 알림은 PR 마다 한 번이다.
 //   연결 알림(BOARD-AUTO)은 루프 보드 단계가 보드의 되돌리기 기록에서 만든다(lib/board/board-auto-notice.ts). 여기서 보내지 않는다.
@@ -437,6 +438,8 @@ export function followTick(options: FollowOptions): number {
   let linked = 0
   const auto = followAuto(root)
   const notices: { id: string; pr: string; text: string; ids?: string[] }[] = []
+  // 이 틱 앞에 이미 보류였던 기록. 주 Run 이 없으면 알림을 보내지 못해 notified 가 비므로, 로그에 틱마다 되풀이하지 않게 여기서 거른다
+  const heldBefore = (id: string, pr: string): boolean => state.prs[id]?.[pr]?.state === "held"
   const work = (current: FollowState) => {
     if (!dryRun) {
       if (moveTo) current.cursor = moveTo
@@ -602,7 +605,7 @@ export function followTick(options: FollowOptions): number {
   const sent: { ids: string[]; pr: string }[] = []
   for (const notice of notices) {
     if (dryRun || !options.run) {
-      out(notice.text)
+      if (dryRun || !(notice.ids ?? [notice.id]).some((id) => heldBefore(id, notice.pr))) out(notice.text)
       continue
     }
     try {

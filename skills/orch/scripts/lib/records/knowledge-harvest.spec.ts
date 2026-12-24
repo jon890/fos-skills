@@ -2,9 +2,10 @@
 // 보드와 후보 파일은 임시 저장소의 .orch 에 실제로 쓰고, git 최상위는 withGitTop 이 답한다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import fs, { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { dirname, join } from "node:path"
-import { afterEach, beforeEach, describe } from "node:test"
+import { afterEach, beforeEach, describe, type TestContext } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { withGitTop } from "../../../../../modules/work-board/path.ts"
@@ -157,6 +158,65 @@ describe("from-workers/knowledge 지식 파일 거두기", () => {
     symlinkSync(join(filesDir(), "a.md"), join(filesDir(), "link.md"))
     const got = inRepo(() => unmovedKnowledgeFiles(root()))
     assert.deepEqual(got, [join(filesDir(), "a.md"), join(filesDir(), "b.md"), join(filesDir(), "sub", "c.txt")])
+  })
+
+  // 이름을 읽은 뒤 내용을 읽기 전에 다른 세션이 지운 때다. 다른 세션이 끼어드는 자리를 fs 함수에 끼워 만든다
+  const vanishAt = (t: TestContext, name: "lstatSync" | "readFileSync", target: string) => {
+    const real = fs[name] as (path: string, ...rest: unknown[]) => unknown
+    t.mock.method(fs, name, ((path: string, ...rest: unknown[]) => {
+      if (path === target && existsSync(target)) unlinkSync(target)
+      return real(path, ...rest)
+    }) as never)
+    syncBuiltinESMExports()
+  }
+  const restore = (t: TestContext) => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  }
+
+  test("목록을 읽는 사이 사라진 파일은 건너뛰고 남은 파일과 정리가 남길 이름을 그대로 준다", (t) => {
+    t.after(() => restore(t))
+    for (const name of ["lstatSync", "readFileSync"] as const) {
+      file("a.md", "하나")
+      file("b.md", "둘")
+      vanishAt(t, name, join(filesDir(), "a.md"))
+      assert.deepEqual(
+        inRepo(() => unmovedKnowledgeFiles(root())),
+        [join(filesDir(), "b.md")],
+        name,
+      )
+      restore(t)
+      file("a.md", "하나")
+      vanishAt(t, name, join(filesDir(), "a.md"))
+      assert.deepEqual(
+        inRepo(() => harvestKeep(root())),
+        { keep: new Set(["knowledge"]), warning: null },
+        name,
+      )
+      restore(t)
+    }
+  })
+
+  test("사라진 것이 아닌 읽기 오류는 그대로 던진다", (t) => {
+    t.after(() => restore(t))
+    file("a.md", "하나")
+    const real = fs.readFileSync as (path: string, ...rest: unknown[]) => unknown
+    t.mock.method(fs, "readFileSync", ((path: string, ...rest: unknown[]) => {
+      if (path === join(filesDir(), "a.md")) throw Object.assign(new Error("EACCES: 권한이 없다"), { code: "EACCES" })
+      return real(path, ...rest)
+    }) as never)
+    syncBuiltinESMExports()
+    assert.throws(() => inRepo(() => unmovedKnowledgeFiles(root())), /EACCES/)
+  })
+
+  test("옮김을 적기 직전에 파일이 사라지면 기록을 만들지 않고 파일이 없다고 거절한다", (t) => {
+    t.after(() => restore(t))
+    file("a.md", "하나")
+    const target = join(filesDir(), "a.md")
+    vanishAt(t, "readFileSync", target)
+    const got = inRepo(() => markKnowledgeMoved(repo, target, { ids: [], none: "이유" }))
+    assert.match(!got.ok ? got.reason : "", /^파일이 없다: /)
+    assert.equal(existsSync(String(harvestRecordFile(root()))), false)
   })
 
   test("후보 id 로 옮김을 표시하면 그 파일이 빠지고 파일 바이트와 수정 시각은 그대로다", () => {

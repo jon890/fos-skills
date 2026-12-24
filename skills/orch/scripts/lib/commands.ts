@@ -787,7 +787,7 @@ export function resolveNew(argv: string[]): Resolved | { error: string; usage?: 
     const shown = rest[0] === undefined ? "동작이 없다" : `모르는 동작이다: ${rest[0]}`
     return {
       error: `${shown}. 쓸 수 있는 동작: ${rows
-        .filter((c) => c.verb !== null)
+        .filter((c) => c.verb !== null && !c.retired)
         .map((c) => c.verb)
         .join(", ")}`,
     }
@@ -849,19 +849,24 @@ export function scriptIn(dir: string, name: string): string | null {
   return files.find((f) => existsSync(f)) ?? null
 }
 
+// 도움말의 한 줄. 없어진 명령은 옛 옵션 대신 없어졌다는 표시만 낸다
+function usageLine(c: Command): string {
+  return `  ${c.retired ? `${form(c)} (폐기됨)` : c.usage}`
+}
+
 // 사람이 읽는 사용법. 묶음을 주면 그 묶음만 낸다
 export function helpText(group?: string, lead?: string): string {
   const rows = group ? COMMANDS.filter((c) => c.group === group && (!lead || c.verb === lead || c.verb?.startsWith(lead + " "))) : COMMANDS
   const lines = group
-    ? [`사용법: orch ${group}${lead ? " " + lead : ""} <동작> [인자]`, "", ...rows.map((c) => `  ${c.usage}`)]
+    ? [`사용법: orch ${group}${lead ? " " + lead : ""} <동작> [인자]`, "", ...rows.map(usageLine)]
     : [
         "사용법: orch <묶음> <동작> [인자]",
         "",
-        "저장소(--repo), Run(--run), 지시서 폴더(--specs-dir), 대기의 루프 저장소(--loop-repo)는 주지 않으면 작업 폴더와 코디네이터 터미널에서 읽는다.",
+        "저장소(--repo), Run(--run), 지시서 폴더(--specs-dir)는 주지 않으면 작업 폴더와 코디네이터 터미널에서 읽는다.",
         "기본 출력은 판정 줄이다. --full 을 주면 스크립트의 지금 출력을 낸다.",
         "옛 꼴 `orch.ts <스크립트 이름> [인자]` 와 `orch.ts --path [이름]` 도 받는다.",
         "",
-        ...GROUPS.flatMap((g) => [`${g}:`, ...COMMANDS.filter((c) => c.group === g).map((c) => `  ${c.usage}`)]),
+        ...GROUPS.flatMap((g) => [`${g}:`, ...COMMANDS.filter((c) => c.group === g).map(usageLine)]),
       ]
   return `${lines.join("\n")}\n`
 }

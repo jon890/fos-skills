@@ -23,7 +23,6 @@ import {
   readDeviceWords,
   readListedWords,
   readPrivateWords,
-  redactLine,
   repoVisibility as rememberedVisibility,
   textFindings,
   VISIBILITY_TTL_MS,
@@ -204,11 +203,6 @@ describe("찾기", () => {
   test("커밋 메시지는 자르는 줄 아래를 보지 않는다", () => {
     const message = `제목\n\n본문 ${WORD}\n# ------------------------ >8 ------------------------\n+${WORD}\n`
     assert.deepEqual(messageFindings(message, words), [{ where: "커밋 메시지 3번째 줄", entry: 1 }])
-  })
-
-  test("보류 이유에 낱말이 있으면 위치만 남긴다(REQ5)", () => {
-    assert.equal(redactLine("배포 대기", words, "PR 본문", "머지 보류: 배포 대기"), "배포 대기")
-    assert.equal(redactLine(`${WORD} 확인 전`, words, "PR 본문", `본문\n- 머지 보류: ${WORD} 확인 전`), "비공개 낱말이 있어 값을 생략한다(PR 본문 2번째 줄)")
   })
 
   test("댓글 줄은 [id, body] JSON 이고 깨지면 null 이다", () => {

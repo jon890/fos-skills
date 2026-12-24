@@ -1,5 +1,6 @@
 // 주인 없는 워크트리와 브랜치를 판정할 값을 모은다. 읽기만 한다(origin 의 기준 브랜치 fetch 는 한다).
 // 대상은 주 checkout 을 뺀 브랜치 워크트리와, 어느 워크트리도 쓰지 않는 로컬 브랜치다. 기준, release/*, 열린 PR 의 base 는 뺀다.
+// develop, staging 처럼 오래 쓰는 브랜치와 저장소의 기본 브랜치도 뺀다(prs.ts 의 longLivedReason). 사람이 이름을 준 확인(only)은 빼지 않는다.
 // 조건은 docs/features/orch/orphan-cleanup/design.md 의 "삭제 조건" 이 갖고, 우선순위는 lib/cleanup/orphan-judge.ts 가 갖는다.
 // 조회에 실패한 확인은 모름이다. 주인이나 표시가 확인되면 그 대상의 나머지 확인은 하지 않는다.
 
@@ -13,6 +14,7 @@ import { holderRows, idleShellVerdict, loginShell } from "../../lib/cleanup/idle
 import { dedicatedFolder } from "../../lib/cleanup/orphan-repos.ts"
 import { block, CHECKS, judge, PASS, unknown, type Check, type CheckName, type Checks, type Verdict } from "../../lib/cleanup/orphan-judge.ts"
 import { blocker, listedTerminals, LookupError, rowHandles, workerWorktree, type WorkerRow } from "../../lib/cleanup/ownership.ts"
+import { readKeys } from "../../core/config-zone.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { inside, realPath } from "../../lib/fs.ts"
 import { launchWaits, type LaunchWait } from "../../lib/launch/launch-queue.ts"
@@ -25,8 +27,8 @@ import { run } from "../../lib/proc.ts"
 import { branchesOf } from "../../lib/spec/spec.ts"
 import { heldDispatches, isLive } from "../../lib/worker/worker-state.ts"
 import { startedOutsideOrca } from "./processes.ts"
-import { lookupOf, prCandidates, prList } from "./prs.ts"
-import { git, lines, readText, truthy, unquoteGit, type Json, type Pr, type Terminal } from "./shared.ts"
+import { longLivedReason, lookupOf, prCandidates, prList } from "./prs.ts"
+import { git, lines, readText, truthy, unquoteGit, type Pr, type Terminal } from "./shared.ts"
 import { externalLaunched, launchedOwn } from "./terminals.ts"
 
 // 이 시간 안에 출력이 있던 터미널은 사용 중이다
@@ -186,7 +188,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
   const branches = git(repo, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads")
   if (branches.code !== 0) return { ok: false, reason: "로컬 브랜치 목록을 읽지 못했다" }
 
-  const excluded = (branch: string) => branch === base || branch.startsWith("release/")
+  const excluded = (branch: string) => branch === base || branch.startsWith("release/") || (!only && longLivedReason(repo, branch, base) !== null)
   const used = new Set(worktrees.map((w) => w.branch))
   // rebase 중인 워크트리는 detached 로 보이지만 그 브랜치를 쓰고 있다
   const rebasing = new Set<string>()
@@ -229,6 +231,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
   const processes = once("프로세스", psRows)
   const fetched = once("origin fetch", () => (git(repo, "fetch", "-q", "origin", base).code === 0 ? true : null))
   const config = once("설정", () => loadConfig(repo))
+  const extraRebuildable = once("cleanup.orphan.rebuildable 설정", () => readKeys(loadConfig(repo), "cleanup", ["orphan"]).orphan?.rebuildable ?? [])
   // 대상마다 같은 docker 조회를 되풀이하지 않는다
   const dockerMemo = new Map<string, ReturnType<typeof defaultRunner>>()
   const docker: typeof defaultRunner = (args) => {
@@ -378,13 +381,14 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         const staged = gitExact(path, ["ls-files", "--stage", "-z"])
         checks.submodules = submoduleCheck(path, staged)
 
-        const ignored = settings.ok ? classifyIgnored({ worktree: path, main: main.path, rebuildable: rebuildableOf(settings.value) }) : ({ ok: false, reason: settings.reason } as const)
+        const extra = extraRebuildable()
+        const ignored = extra.ok ? classifyIgnored({ worktree: path, main: main.path, rebuildable: extra.value }) : extra
         target.keptIgnored = ignored.ok ? ignored.keep : []
         target.droppedDirs = ignored.ok ? ignored.dropped : []
         checks.ignored = !ignored.ok ? unknown(ignored.reason) : ignored.keep.length ? block(`남길 무시 파일 ${ignored.keep.length}개`) : PASS
         mark(status.stdout)
         mark(staged.stdout)
-        const rebuildable = new Set([...REBUILDABLE_DIRS, ...(settings.ok ? rebuildableOf(settings.value) : [])])
+        const rebuildable = new Set([...REBUILDABLE_DIRS, ...(extra.ok ? extra.value : [])])
         for (const list of [entries.map((e) => e.path), hidden, target.keptIgnored]) for (const rel of list) stamp(path, rel, rebuildable, mark)
       }
       const mineStash = stashes()
@@ -432,11 +436,6 @@ function attemptSync<T>(read: () => T): { ok: true; value: T } | { ok: false; re
     if (!(e instanceof LookupError)) throw e
     return { ok: false, reason: `worker 행 확인 실패 (${e.message})` }
   }
-}
-
-function rebuildableOf(config: Json): string[] {
-  const cleanup = config.cleanup as { orphan?: { rebuildable?: string[] } } | undefined
-  return cleanup?.orphan?.rebuildable ?? []
 }
 
 function launchWaitCheck(repo: string, path: string | null, branch: string, waits: Once<LaunchWait[]>, now: number): Check {

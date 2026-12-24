@@ -575,6 +575,8 @@ function receivePull(env: Env, m: PullMessage, peer: Peer, messageId: string): O
   if (received.role !== "receive" || received.peer.id !== peer.id) return skip(messageId, `이 인스턴스가 그 상대에게서 받은 인계 ${m.id} 의 기록이 없다`, received.role !== "send")
   if (received.pullDoneAt) return { outcome: "done", lines: [] }
   received.pullRequestedAt ??= iso()
+  // 맥이 다시 요청했으면 앞 실패를 잊고 한 번 더 해 본다. 남겨 두면 비공개 낱말로 멈춘 되돌림을 건너뛰고, 같은 이유의 실패도 알리지 않아 맥은 답을 받지 못한다
+  delete received.pullFailedReason
   writeRecord(env.repo, received)
   // 되돌림은 잠금 밖에서 board-handoff.ts 의 runRelayFollowups 가 받은 기록의 pullRequestedAt 을 보고 한다
   return { outcome: "done", lines: [`HANDOFF-PULL-RECEIVED ${received.item} ${received.id}`, ...closeOpenForPull(env, received.id)] }

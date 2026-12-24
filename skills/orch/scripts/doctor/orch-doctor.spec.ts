@@ -2182,6 +2182,119 @@ describe("worker 판정", () => {
   })
 })
 
+describe("남긴 끊긴 worker 와 주인 없이 남은 것의 판정", () => {
+  let repo: string
+  let skill: string
+  beforeEach(() => {
+    skill = join(tmp, "skill")
+    write(join(skill, "SKILL.md"), "# 스킬\n")
+    const origin = join(tmp, "origin")
+    repo = join(tmp, "repo")
+    git("init", "-q", "-b", "main", origin)
+    write(join(origin, "a.txt"), "a")
+    git("-C", origin, "add", "-A")
+    git("-C", origin, "commit", "-q", "-m", "init")
+    git("clone", "-q", origin, repo)
+  })
+
+  function tree(name: string): string {
+    const path = join(tmp, "wts", name)
+    git("-C", repo, "worktree", "add", "-q", "-b", name, path, "origin/main")
+    write(join(path, `${name}.txt`), name)
+    git("-C", path, "add", "-A")
+    git("-C", path, "commit", "-q", "-m", name)
+    return path
+  }
+  // Orca 가 끊긴 것으로 닫고 반납한 dispatch 행. 하루가 넘은 시각이다
+  const lost = (path: string, dispatch: string, detail = "terminal_missing") => ({
+    dispatchId: dispatch,
+    taskId: `task_${dispatch}`,
+    runId: "run_x",
+    dispatchStatus: "failed",
+    workerState: "abandoned",
+    agentTerminalHandle: null,
+    resource: { worktreeId: `x::${path}`, ownershipState: "released", releaseState: "released", releaseCompletedAt: "2026-11-20 07:07:47" },
+    projection: { stage: { detail } },
+  })
+  const pr = (path: string, state: string) => ({ state, headRefName: basename(path), headRefOid: git("-C", path, "rev-parse", "HEAD"), baseRefName: "main" })
+  async function held(rows: unknown[], prs: Record<string, PrFacts> = {}): Promise<string> {
+    const file = join(tmp, "workers.json")
+    write(file, JSON.stringify(rows))
+    const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill, "--repo", repo], { env: { FAKE_WORKERS: file, FAKE_PS: join(tmp, "none"), ...memoryEnv(prs).env } })
+    return r.stdout + r.stderr
+  }
+
+  test("브랜치 없는 리뷰와 검증 워크트리도 KEPT-LOST 로 알린다", async () => {
+    const path = join(tmp, "wts", "review-1")
+    git("-C", repo, "worktree", "add", "-q", "--detach", path, "origin/main")
+    const out = await held([lost(path, "ctx_review")])
+    assert.match(out, new RegExp(`^KEPT-LOST ${path} ctx_review 2026-11-20T07:07:47Z$`, "m"))
+    assert.ok(out.includes(`--remove-kept ${path} --apply`), out)
+  })
+
+  test("PR 이 머지된 process_exited 는 정리가 지우므로 알리지 않고, terminal_missing 은 그대로 알린다", async () => {
+    const exited = tree("exited")
+    const missing = tree("missing")
+    const out = await held([lost(exited, "ctx_exited", "process_exited"), lost(missing, "ctx_missing")], { 1: pr(exited, "MERGED"), 2: pr(missing, "MERGED") })
+    assert.doesNotMatch(out, /ctx_exited/)
+    assert.match(out, /^KEPT-LOST \S+ ctx_missing /m)
+  })
+
+  test("PR 이 없는 process_exited 는 알린다", async () => {
+    assert.match(await held([lost(tree("exited"), "ctx_exited", "process_exited")]), /^KEPT-LOST \S+ ctx_exited /m)
+  })
+
+  test("PR 이 열려 있으면 거절될 정리 명령 대신 이어 가는 명령을 권한다", async () => {
+    const path = tree("open")
+    const out = await held([lost(path, "ctx_open")], { 7: pr(path, "OPEN") })
+    assert.match(out, /^KEPT-LOST \S+ ctx_open /m)
+    assert.match(out, /^ {2}고칠 명령: orch worker resume --dispatch ctx_open/m)
+    assert.match(out, /PR #7 이 열려 있어/)
+    assert.doesNotMatch(out, /고칠 명령: orch cleanup sweep/)
+  })
+
+  // 다른 저장소의 루프는 폴더가 사라진 등록을 `branch:` 키로 적고 사라진 경로를 함께 둔다
+  const orphan = (key: string, path: string | null) =>
+    write(
+      join(repo, ".orch", "state", "orphans.json"),
+      JSON.stringify({
+        entries: {
+          [key]: {
+            branch: "vanished",
+            path,
+            tip: "a",
+            ahead: 1,
+            dirty: null,
+            lastCommitAt: null,
+            kept: [],
+            lost: [],
+            verdict: "notify",
+            reasons: ["base 에 없는 커밋이 있다"],
+            first_seen: "2026-01-01T00:00:00Z",
+            checked_at: "2026-01-02T00:00:00Z",
+            fingerprint: "x",
+          },
+        },
+      }),
+    )
+
+  test("폴더가 사라진 워크트리도 브랜치 이름으로 ORPHAN-KEPT 를 내고 등록을 먼저 지우게 한다", async () => {
+    const path = join(tmp, "wts", "vanished")
+    orphan("branch:vanished", path)
+    const out = await held([])
+    assert.match(out, /^ORPHAN-KEPT branch:vanished 2026-01-01T00:00:00Z$/m)
+    assert.ok(out.includes(`git -C ${repo} worktree remove ${path} && orch cleanup discard vanished --repo ${repo}`), out)
+    assert.match(out, /git worktree repair/)
+    assert.doesNotMatch(out, /cleanup keep/)
+  })
+
+  test("경로로 적힌 기록의 폴더가 사라졌으면 다음 판정이 고칠 때까지 내지 않는다", async () => {
+    const path = join(tmp, "wts", "vanished")
+    orphan(path, path)
+    assert.doesNotMatch(await held([]), /ORPHAN-KEPT/)
+  })
+})
+
 describe("Orca 형식 판정", () => {
   const full = {
     dispatchId: "ctx_1",

@@ -42,7 +42,7 @@ import {
   type SizeBucket,
   type TokensSource,
 } from "./routing-log.schema.ts"
-import { closedPrs, FIELDS, rateLimited } from "./closed-prs.ts"
+import { closedPrs, FIELDS, rateLimited, RECENT_MS } from "./closed-prs.ts"
 import { restoreFirstInput, unmeasured, workAssignments, workLineage } from "../launch/work-assignment.ts"
 import type { InputSize } from "../launch/work-assignments.schema.ts"
 import { allLaunches } from "../launch/launched.ts"
@@ -799,9 +799,8 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
     if (corrections.size > known) attempt(() => writeCorrections(repo, corrections))
     await storeFollowUps(repo, followUps)
     const allHistory = launchHistory(repo)
-    const history = allHistory.filter((row) => row.branch && ms(row.at) >= now - 30 * 86400_000)
     const branches = new Map<string, LaunchHistory>()
-    for (const row of history) {
+    for (const row of allHistory) {
       const branch = row.branch
       // 닫힘으로 적은 PR 은 다시 열려 머지될 수 있어 계속 본다
       if (!branch || records.some((record) => record.outcome === "merged" && record.branch === branch && record.dispatches.some((dispatch) => dispatch.dispatch === row.dispatch))) continue
@@ -824,6 +823,8 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
         for (const pr of prs) {
           if (pr.state !== "CLOSED" && pr.state !== "MERGED") continue
           if (pr.state === "MERGED" && finishStarted(repo, pr.number)) continue
+          // 띄운 지도 끝난 지도 오래된 PR 은 두어, 옛 이력을 한꺼번에 조회하거나 실패를 끝없이 되풀이하지 않는다
+          if (Math.max(ms(branches.get(branch)!.at), ms(pr.mergedAt ?? pr.closedAt)) < now - RECENT_MS) continue
           if (!dispatchesFor(pr, prs, allHistory).length) continue
           // 이미 이 결과로 적은 PR 은 collect 가 PR 을 조회한 뒤에야 빠진다. 같은 브랜치의 새 실행 이력이 남아 있으면 훑기마다 되풀이된다
           if (recorded(records, pr)) continue

@@ -2012,6 +2012,40 @@ describe("붙일 보드 항목", () => {
     ])
   })
 
+  test("기능 단계가 없는 지시서와 리뷰, 검증, 중간 과정 지시서의 PR 줄 번호도 띄우기 전에 검사한다", () => {
+    const row = (id: string, number: number, name: string, pr: number, merged = false) => ({ id, number, name, requirements: [], after: [], prs: [{ repo: "", number: pr, merged }] })
+    const item = { id: "feature-a", status: "doing", details: [{ text: "1. 기능 technical-design", done: true }] }
+    board([
+      { ...item, "pr-rows": [row("r1", 1, "저장", 91, true), row("r2", 2, "화면", 92)] },
+      { ...item, id: "plain" },
+    ])
+    const loop = "루프 없이: 작은 수정"
+    const spec = (name: string, head: string, id = "feature-a") => boardSpec(name, `보드 항목 id: ${id}\n${head}`, loop)
+    const boards = (specs: string[]) => findings(lint(specs).stdout).filter((line) => line.includes(": 보드: "))
+    assert.deepEqual(boards([spec("work", "PR 줄: 2"), spec("review", "PR 줄: 1\n리뷰 PR: #91"), spec("verify", "PR 줄: 1\nworker 역할: 검증"), spec("fix", "PR 줄: 2\n중간 과정: PR #92")]), [])
+    const missing = "항목 feature-a 에 PR 줄 9 가 없다. 있는 줄: 1 저장, 2 화면"
+    assert.deepEqual(
+      boards([
+        spec("work", "PR 줄: 9"),
+        spec("merged", "PR 줄: 1"),
+        spec("review", "PR 줄: 9\n리뷰 PR: #91"),
+        spec("other", "PR 줄: 2\n리뷰 PR: #91"),
+        spec("verify", "PR 줄: 9\nworker 역할: 검증"),
+        spec("fix", "PR 줄: 9\n중간 과정: PR #92"),
+        spec("plain", "PR 줄: 1", "plain"),
+      ]).map((line) => line.replace(/^(\w+)\.md:\d+: 보드: /, "$1 ")),
+      [
+        `work ${missing}`,
+        "merged 항목 feature-a 의 PR 줄 1 저장 은 이미 머지됐다",
+        `review ${missing}`,
+        "other 항목 feature-a: 지시서의 PR 줄 PR2 과 PR #91 가 걸린 줄 PR1 이 다르다",
+        `verify ${missing}`,
+        `fix ${missing}`,
+        "plain 항목 plain 에 PR 줄이 없다. PR 줄은 PR 나눔 표가 있는 설계 PR 이 머지될 때 생긴다",
+      ],
+    )
+  })
+
   test("PR 줄이 모두 머지된 항목은 끝나지 않은 숨긴 기능 docs-consolidate 줄로 기능 전체 문서 정리를 띄우고, 끝난 verify 는 막는다", () => {
     const a = feature("a", true)
     const merged = (id: string, number: number, name: string) => ({ id, number, name, requirements: [], after: [], status: "머지됨", prs: [{ repo: "", number: 90 + number, merged: true }] })

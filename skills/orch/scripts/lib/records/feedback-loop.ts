@@ -62,7 +62,8 @@ export function localFeedbackCount(repoPath: string, repos: FeedbackRepo[] = fee
       const status = candidate.values.상태
       if (existsSync(sentMarker(candidate.file))) continue
       if (status === "후보" && (coreBoard ? isCore(candidate) || canonical(repo.path) === current : !isCore(candidate))) count++
-      else if ((status.startsWith("반영됨 ") || status.startsWith("기각(")) && canonical(repo.path) === current) count++
+      // 중복으로 기각한 core 후보는 받은 알림이 아니라 대표의 결과를 기다리는 후보다(스펙 DECISION20). 보낼 수 있을 때만 아래에서 센다
+      else if ((status.startsWith("반영됨 ") || (status.startsWith("기각(") && !(isCore(candidate) && duplicateOf(candidate)))) && canonical(repo.path) === current) count++
       else if (coreBoard && isCore(candidate) && sendable.has(`${canonical(repo.path)}\t${candidate.slug}\t${status}`)) count++
     }
   }

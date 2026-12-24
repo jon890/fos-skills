@@ -1,6 +1,6 @@
 # 테스트의 git 메모리 가짜 기술 설계
 
-테스트가 진짜 `git` 을 띄우면 끝난 뒤에도 남은 프로세스가 CPU 를 쓰거나, 그 컴퓨터의 환경 변수가 테스트로 샐 수 있다. 그래서 테스트는 자식 프로세스를 띄우지 않기로 했다(사용자 결정 2026-12-14, [테스트에서 프로세스를 띄우지 않기](../../../contributing.md#테스트에서-프로세스를-띄우지-않기)).
+테스트가 진짜 `git` 을 띄우면 끝난 뒤에도 남은 프로세스가 CPU 를 쓰거나, 그 컴퓨터의 환경 변수가 테스트로 샐 수 있다. 그래서 테스트는 자식 프로세스를 띄우지 않기로 했다(사용자 결정 2026-12-14, [테스트에서 프로세스를 띄우지 않기](../../../contributing.md#테스트에서-프로세스를-띄우지-않기)). 가짜가 진짜와 같은지 비교하는 테스트는 예외로 진짜 `git` 을 띄운다([계약](#계약)).
 
 이 문서는 `git` 대신 쓰는 **메모리 가짜**를 설명한다. 진짜 `git` 과 같은 인자를 받아 같은 꼴의 답을 내는 TypeScript 클래스이고, 커밋과 브랜치를 메모리에만 둔다. GitHub 는 이미 같은 방식으로 바꿨다([ADR-046](../../../adr/046-github-port-boundary.md)).
 
@@ -29,8 +29,9 @@ git 을 위한 새 인터페이스는 만들지 않는다. 제품 코드는 git 
 
 - **메모리에 두는 것**: 커밋, 브랜치와 태그 같은 참조, 원격, 워크트리 목록, 색인(스테이징), 저장소 설정, 워크트리마다의 HEAD 기록.
 - **디스크에 두는 것**: 작업 파일은 진짜 파일이다. `status` 와 `add` 는 디스크를 읽고 `worktree add` 는 커밋의 파일을 디스크에 쓴다. 테스트가 `writeFileSync` 로 만든 변경을 그대로 본다.
-- **git 폴더**: 디스크에는 `.git/info` 폴더(bare 면 `info`)와 연결 워크트리의 `.git` 파일, 그 파일이 가리키는 폴더만 만든다. 경로를 실제로 읽거나 `info/exclude` 에 쓰는 코드가 그대로 돈다.
-- **id**: 커밋 id 는 꼴만 진짜와 같다. 트리 id 는 진짜 git 과 같은 값이다(충돌한 `merge-tree` 는 예외). 단 모든 파일을 실행 권한 없는 파일(100644)로 본다.
+- **git 폴더**: 디스크에는 `.git/info` 폴더(bare 면 `info`)와 연결 워크트리의 `.git` 파일, 그 파일이 가리키는 `<저장소>/.git/worktrees/<이름>` 폴더만 만든다. 경로를 실제로 읽거나 `info/exclude` 에 쓰는 코드가 그대로 돈다.
+- **파일 모드**: 일반 파일(100644), 실행 파일(100755), 심볼릭 링크(120000)를 가려 기억한다. 서브모듈은 다루지 않는다.
+- **id**: 커밋 id 는 꼴만 진짜와 같다. 트리 id 는 진짜 git 과 같은 값이다(충돌한 `merge-tree` 는 예외).
 - **원격**: `route(주소, bare 폴더)` 로 원격 주소를 가짜 안의 bare 저장소에 연결한다. 가짜가 아는 저장소의 절대 경로나 `file://` 주소도 원격으로 쓸 수 있다.
 
 ### 모르는 명령
@@ -42,10 +43,22 @@ git 을 위한 새 인터페이스는 만들지 않는다. 제품 코드는 git 
 ### 모든 명령에 통하는 규칙
 
 - **커밋 이름**: 브랜치, 참조, id 앞부분, `HEAD`, `FETCH_HEAD` 를 읽는다. 뒤에 `~<n>` 과 `^<n>`(n 번째 부모)을 붙일 수 있다.
-- **`-c` 옵션**: 둘만 읽고 나머지는 무시한다. `core.quotePath=false`(`off` 도 같다)는 `--name-status` 의 경로 표기에, `core.excludesFile=<파일>` 은 아래의 따로 둔 저장소에 쓴다.
-- **`--literal-pathspecs`**: 맨 앞에 있으면 떼고 읽는다.
+- **`-c` 옵션**: 워크트리 설정과 저장소 설정보다 앞선다. 아래 표의 설정만 동작을 바꾸고 나머지는 무시한다.
+- **`--literal-pathspecs`**: 맨 앞에 있으면 경로의 `*` 같은 글자를 그대로 읽는다.
 
-호출 환경에 `GIT_DIR` 이 있으면 **따로 둔 저장소**로 본다. 실제 저장소를 건드리지 않고 폴더 내용의 트리 id 를 구할 때 쓰는 임시 저장소다. 그래서 `init -q`, `add -A .`, `write-tree` 만 받는다. `add` 는 `GIT_WORK_TREE` 의 파일을 넣고, 무시 규칙은 `core.excludesFile` 과 맨 위 `.gitignore` 를 따른다.
+| 읽는 설정 | 쓰는 곳 |
+| --- | --- |
+| `core.quotePath` | 경로를 내는 명령의 따옴표 표기 |
+| `core.excludesFile` | 무시 규칙. 따로 둔 저장소에서는 `-c` 로 준 것만 읽는다 |
+| `core.fileMode` | 꺼졌으면 디스크의 실행 권한 대신 색인의 것을 쓴다 |
+| `core.hooksPath` | `rev-parse --git-path hooks` 의 답 |
+| `core.attributesFile` | 패치를 낼 때 `diff` 속성이 있는지 본다 |
+| `status.showUntrackedFiles` | `status` 가 새 파일을 내는 방식 |
+| `status.renames`, `diff.renames` | 이름 바꿈을 찾을지. `copies` 는 129 다 |
+
+차이를 비교하는 `diff` 와 `log` 는 그 밖의 `diff.*` 설정이 있으면 129 로 끝난다. `diff.noprefix` 와 `diff.mnemonicPrefix` 는 패치에만 걸리고, 꺼졌거나 `--src-prefix=a/ --dst-prefix=b/` 를 함께 주면 받는다.
+
+호출 환경에 `GIT_DIR` 이 있으면 **따로 둔 저장소**로 본다. 실제 저장소를 건드리지 않고 폴더 내용의 트리 id 를 구할 때 쓰는 임시 저장소다. 그래서 `init -q`, `add -A .`, `write-tree` 만 받는다. `add` 는 `GIT_WORK_TREE` 의 파일을 모드와 함께 넣고, 무시 규칙은 `core.excludesFile` 과 폴더마다의 `.gitignore` 를 따른다.
 
 ## 지원하는 명령
 
@@ -81,44 +94,41 @@ git 을 위한 새 인터페이스는 만들지 않는다. 제품 코드는 git 
 - `commit`: `-q`, `-m`, `-a`, `--allow-empty`, `--no-verify`. `-qam <메시지>` 처럼 묶어 써도 된다.
 - `reset`: `-q`, `-q --hard [<rev>]`, `-q -- <경로>...`
 - `mv <원래> <새 경로>`, `rm [-r] [-q] <경로>...`
-- `status`: `--porcelain`, `--porcelain -z [--untracked-files=all]`. 색인에서 내용이 같은 이름 바꿈은 `R` 이다.
+- `status`: `--porcelain [-z] [--untracked-files=all|normal|no]`. 색인에서 이름을 바꾼 파일은 `R` 이다. 찾는 기준은 `diff` 와 같다.
 - `ls-files`: `[-z] [-c | --cached] [-o | --others --exclude-standard] [-- <경로>...]`, `--error-unmatch <경로>`
 - `check-ignore`: `-q [--no-index] <경로>`, `-v <경로>`, `-z --stdin`
 - `stash list`: 늘 빈 목록이다. 가짜는 stash 를 두지 않는다.
 
+`reset --hard` 는 추적하지 않는 파일을 남긴다. `add` 는 추적하는 파일이면 무시 규칙에 맞아도 색인에 남기고, 안에 든 다른 저장소를 넣으려 하면 129 로 끝난다.
+
 커밋 시각은 호출 환경의 `GIT_COMMITTER_DATE` 이고, 없으면 지금이다. `ls-files` 는 새 파일을 먼저, 색인의 파일을 뒤에 낸다.
 
-`check-ignore` 는 `.gitignore` 와 `info/exclude` 에서 `*` 와 끝의 `/` 만 읽는다. `-v` 는 걸린 규칙의 출처와 줄을 내고 `--stdin` 은 표준 입력의 경로를 읽는다. `-v` 와 `--stdin` 은 색인에 있는 파일을 무시된 것으로 보지 않는다. `-q` 는 색인을 보지 않고 규칙만 본다.
+무시 규칙은 폴더마다의 `.gitignore`, `info/exclude`, `core.excludesFile` 에서 읽는다. 진짜 git 처럼 `!`, `/build`, 끝의 `/`, `*`, `**`, `?`, `[ab]` 를 알고, 가까운 폴더의 규칙과 뒤 줄이 앞선다. 무시한 폴더 안의 파일은 `!` 로 되살리지 못한다.
+
+`check-ignore` 는 색인에 있는 파일을 무시된 것으로 보지 않는다. `-q` 에 `--no-index` 를 주면 색인을 보지 않고 규칙만 본다. `-v` 는 걸린 규칙의 출처와 줄을 내고, `!` 규칙이 걸려도 낸다. `--stdin` 은 표준 입력의 경로를 읽는다.
 
 ### 차이 보기: `diff`
 
 무엇과 무엇을 비교하는지에 따라 받는 꼴이 다르다.
 
-- **HEAD 와 색인**(`--cached`): `--name-only [-z]`, `--name-status -z --find-renames`, `-U0` 패치. `--name-only` 에는 `--diff-filter` 를 줄 수 있다.
-- **두 커밋의 이름 목록**: `--name-only`, `--name-status` 에 `[--no-renames] <A> <B>`. `--name-status -z` 는 `-M` 도 받는다.
-- **두 커밋의 경로 패치**: `-U0 [옵션] <A> <B> -- <경로>...`
-- **커밋과 작업 트리**: `[--quiet | -U0] [옵션] <rev> -- <경로>...`, `--name-only [--no-renames] [--diff-filter=X] [-z] <rev>`
+- **커밋과 색인**: `--cached [<rev>]`. `<rev>` 가 없으면 HEAD 다.
+- **커밋과 작업 트리**: `<rev>`
+- **두 커밋**: `<A> <B>`, `<A>..<B>`, `<A>...<B>`. `...` 는 갈라진 커밋(merge-base)부터 `<B>` 까지다.
 
-이름 목록의 `<A>...<B>` 는 갈라진 커밋(merge-base)부터 `<B>` 까지다. 이름 바꿈은 내용이 똑같은 것만 `R100` 으로 묶는다.
+출력은 `--name-only [-z]`, `--name-status [-z]`, `-U0`(패치), `--quiet` 가운데 하나를 꼭 고른다. 어느 꼴에나 `--diff-filter=<대문자 종류>` 와 `-- <경로>...` 를 붙일 수 있다. 경로는 `cwd` 기준이다. 색인과 작업 트리를 비교하는 인자 없는 `diff` 는 받지 않는다.
 
-`<A>`, `<B>` 자리에는 커밋 대신 **트리 id** 도 줄 수 있다. `merge-tree` 와 `write-tree` 처럼 이 가짜가 낸 40자 id 여야 한다.
+이름 바꿈은 옵션이 없어도 찾는다. 내용의 절반 이상이 같으면 `R077` 처럼 비슷한 정도를 붙여 묶는다. `diff.renames` 로 끌 수 있고, `-M`(`--find-renames`)과 `--no-renames` 는 설정보다 앞선다. 둘을 함께 주면 뒤의 것을 따른다.
 
-- 받는다: `--name-only`(`-z` 를 줘도 된다), `-z` 없는 `--name-status`, 경로 패치
-- 받지 않는다: `--name-status -z`, `<A>...<B>`
+`<rev>`, `<A> <B>` 자리에는 커밋 대신 **트리 id** 도 줄 수 있다. `merge-tree` 와 `write-tree` 처럼 이 가짜가 낸 40자 id 여야 한다. `..` 과 `...` 에는 줄 수 없다.
 
-`[옵션]` 은 사용자의 색과 외부 비교 도구 설정이 출력을 바꾸지 않게 하는 것들이다. 가짜는 받기만 하고 출력은 같다.
+`--no-color`, `--no-ext-diff`, `--no-textconv`, `--src-prefix=a/`, `--dst-prefix=b/` 는 사용자의 설정이 출력을 바꾸지 않게 하는 옵션이다. 가짜는 받기만 하고 출력은 같다.
 
-| 꼴 | 받는 `[옵션]` |
-| --- | --- |
-| 두 커밋의 경로 패치 | `--no-renames`, `--no-color`, `--no-ext-diff`, `--no-textconv` |
-| 커밋과 작업 트리 | `--text`, `--no-color`, `--no-ext-diff`, `--no-textconv` |
-
-두 커밋의 경로 패치는 저장소 최상위 기준의 경로를 받는다. 이 꼴은 글이 아닌 파일(NUL 바이트가 든 파일)을 줄 대신 `Binary files … differ` 로 낸다. 다른 꼴은 그런 파일도 글로 본다.
+패치는 글이 아닌 파일(NUL 바이트가 든 파일)을 줄 대신 `Binary files … differ` 로 낸다. `--text` 를 주면 그런 파일도 줄로 낸다. 바뀐 파일의 위 폴더에 패치를 바꾸는 `diff` 속성(`-diff`, `diff=java`, `binary`)이 있으면 129 로 끝난다. `--text` 를 주면 `diff=java` 꼴만 본다.
 
 ### 이력과 내용 읽기
 
-- `log`: `--format=<형식>` 이 꼭 있어야 한다. 범위와 경로는 `A..B`, `--all`, `--not`, `--remotes[=<원격>]`, `-- <경로>...` 다.
-- `log` 의 다른 옵션: `-1`, `-n <수>`, `--first-parent`, `--full-history`, `--reverse`, `--name-only [-z]`, `--name-status`, `-p -U0`, `-F --grep=<글>`, `--diff-filter`
+- `log`: `--format=<형식>` 이나 `--pretty=format:<형식>` 이 꼭 있어야 한다. 앞의 것은 커밋마다 끝에, 뒤의 것은 커밋 사이에 줄바꿈을 넣는다. 범위와 경로는 `A..B`, `--all`, `--not`, `--remotes[=<원격>]`, `-- <경로>...` 다.
+- `log` 의 다른 옵션: `-1`, `-n <수>`, `--first-parent`, `--full-history`, `--reverse`, `--name-only`, `--name-status`, `-p -U0`, `-z`, `-c`, `--diff-merges=first-parent`, `--no-renames`, `[-F] --grep=<글>`, `--diff-filter`
 - `show`: `<rev>:<경로>`, `:<경로>`(색인). `./` 로 시작하는 경로는 `cwd` 기준이다.
 - `cat-file`: `-e <rev>^{commit}`, `-e <rev>:<경로>`, `-t <rev>[:<경로>]`. `./` 는 `show` 와 같다.
 - `grep`: `-qw <낱말>`, `-l [-w] -F -e <글>... [-- <경로>...]`
@@ -127,37 +137,46 @@ git 을 위한 새 인터페이스는 만들지 않는다. 제품 코드는 git 
 - `merge-base`: `[--is-ancestor | --all] <A> <B>`
 - `cherry <upstream> [<head>]`: 같은 변경이면 `-` 다. 진짜 git 처럼 공백 차이는 보지 않는다.
 
-`log` 의 형식은 `%s`, `%B`, `%H`, `%h`, `%P`, `%ct`, `%cs`, `%S`, `%n`, `%x00` 꼴을 안다. `--name-status` 는 병합 커밋을 내지 않는다. `--diff-filter` 는 경로 아래에서 그 종류로 바뀐 커밋만 남긴다.
+`log` 의 형식은 `%s`, `%B`, `%H`, `%h`, `%P`, `%ct`, `%cs`, `%S`, `%n`, `%x00` 꼴을 안다. `-z` 는 커밋과 경로를 NUL 로 끝낸다. `-p` 와는 함께 쓰지 못한다. `--diff-filter` 는 경로 아래에서 그 종류로 바뀐 커밋만 남긴다.
 
-`ls-tree -d` 에 준 경로가 `/` 로 끝나면 그 바로 아래 폴더를 낸다.
+병합 커밋은 머리 줄만 내고 바뀐 파일은 내지 않는다. `--first-parent` 나 `--diff-merges=first-parent` 를 주면 첫 부모와의 차이를 낸다. `-c` 는 `--name-only` 와만 쓰고, 모든 부모와 다른 파일을 낸다.
+
+`ls-tree -r -z` 는 파일마다 모드, 내용 id, 경로를 낸다. `ls-tree -d` 에 준 경로가 `/` 로 끝나면 그 바로 아래 폴더를 낸다.
 
 ### 옮기기와 합치기
 
 - `checkout`: `-q -- <경로>...`, `-q --detach [<rev>]`, `-q -b <이름> [<rev>]`, `-qb`, `-q <브랜치나 rev>`
-- `merge`: `-q [--no-ff | --ff-only] [-m <메시지>] <rev>`. 같은 파일을 양쪽이 바꾼 합치기는 129 다.
+- `merge`: `-q [--no-ff | --ff-only] [-m <메시지>] <rev>`. 같은 파일을 양쪽이 바꿔도 줄 단위로 합친다. 충돌하면 129 다.
 - `pull`: `-q [--ff-only] <원격> <브랜치>`. 빨리 감기만 한다.
 - `merge-tree`: `--write-tree --name-only --no-messages [--merge-base=<커밋>] <A> <B>`
 - `commit-tree <트리> -p <rev> -m <메시지>`
 
 `checkout -- <경로>` 는 색인의 내용으로 작업 파일을 되돌린다. 커밋이 없는 저장소의 `checkout -b` 는 HEAD 의 이름만 바꾼다.
 
-`merge-tree` 는 줄 단위로 합쳐 본다. 겹치거나 바로 붙은 줄을 양쪽이 다르게 바꾸면 충돌이다. 한쪽이 이름을 바꾼 파일은 내용의 절반 이상이 같으면 다른 쪽의 수정을 새 경로에 합친다.
+`checkout`, `merge`, `pull` 은 추적하지 않는 파일과 고친 내용을 남긴다. 그것을 덮어쓰게 되면 진짜 git 처럼 거절한다.
 
-`merge-tree` 가 진짜 git 과 다른 점은 셋이다.
+`merge` 와 `merge-tree` 는 줄 단위로 합친다. 겹치거나 바로 붙은 줄을 양쪽이 다르게 바꾸면 충돌이다. 한쪽이 이름을 바꾼 파일은 내용의 절반 이상이 같으면 다른 쪽의 수정을 새 경로에 합친다. 이력이 이어지지 않은 두 커밋은 128 로 거절한다.
 
-- 폴더째 옮긴 곳에 다른 쪽이 더한 파일을 따라 옮기지 않는다.
-- 이름이 바뀐 파일을 찾을 때 파일 이름이 같은 짝을 먼저 보지 않는다. 진짜 git 은 먼저 본다.
-- 충돌 때의 트리 id 는 값이 다르다.
+답을 하나로 정할 수 없거나 흉내 내지 않는 합치기는 129 로 끝난다.
+
+- 되풀이되는 줄을 맞추는 방법에 따라 결과가 달라지는 파일. 진짜 git 도 버전마다 답이 다르다.
+- 갈라진 커밋이 여럿이고 그 내용이 서로 다른 이력
+- 한쪽이 폴더째 옮긴 자리에 다른 쪽이 파일을 더한 것
+- 한쪽의 파일 자리에 다른 쪽이 폴더를 만든 것
+
+`merge-tree` 가 충돌 때 내는 트리 id 는 진짜 git 과 값이 다르다.
 
 충돌을 풀며 합치는 흐름은 가짜가 하지 않는다. 그 테스트는 [`conflict-git.ts`](../../../../skills/orch/tests/helpers/conflict-git.ts) 가 이 가짜를 감싸 흉내 낸다.
 
 ### 원격
 
-- `ls-remote`: `[--heads] <원격> [<참조>]`, `--symref <원격> HEAD`. 원격을 경로로 주면 저장소 밖에서도 읽는다.
-- `push`: `-q [-u] <원격> <src>[:<dst>]`, 인자 없는 `-q`, `-q <원격> --delete <브랜치>...`, `:<브랜치>`, `--force-with-lease=<참조>:<값>`
+- `ls-remote`: `[--heads] <원격> [<참조>]`, `--symref <원격> HEAD`. 참조를 주지 않으면 진짜 git 처럼 `HEAD` 줄도 낸다(`--heads` 면 뺀다). 원격을 경로로 주면 저장소 밖에서도 읽는다.
+- `push`: `-q [-u] <원격> <src>[:<dst>]`, 인자 없는 `-q`, `-q <원격> --delete <브랜치>...`, `:<브랜치>`, `--force`, `--force-with-lease=<참조>[:<값>]`
 - `fetch`: `-q [--prune] [--depth <n>] <원격> [<브랜치나 커밋>[:<로컬 브랜치>]]`, `--all -q`
 
 `push` 는 원격이 앞서 있으면 거절한다. 인자가 없으면 upstream 으로 보낸다.
+
+`--force-with-lease` 는 원격의 참조가 `<값>` 과 같을 때만 덮어쓰거나 지운다. `<값>` 을 적지 않으면 원격 추적 브랜치의 값과 비교한다. 빈 값이나 0 이 40개인 값은 원격에 그 참조가 없어야 한다는 뜻이다.
 
 `fetch` 는 원격 추적 브랜치를 고친다. 브랜치나 커밋을 줬을 때만 `FETCH_HEAD` 도 고친다.
 
@@ -165,13 +184,18 @@ git 을 위한 새 인터페이스는 만들지 않는다. 제품 코드는 git 
 
 ## 계약
 
-가짜가 진짜와 같은지는 **계약 기록**으로 본다. 진짜 git 으로 한 번 돌린 명령과 그 답을 [`git-memory-contract.json`](../../../../modules/testkit/tests/git-memory-contract.json) 에 저장해 두고, [`git-memory.spec.ts`](../../../../modules/testkit/tests/git-memory.spec.ts) 가 같은 명령을 가짜에만 다시 돌려 대조한다.
+가짜가 진짜와 같은지는 두 가지로 본다.
+
+**계약 기록**은 진짜 git 으로 한 번 돌린 명령과 그 답을 [`git-memory-contract.json`](../../../../modules/testkit/tests/git-memory-contract.json) 에 저장해 두고, [`git-memory.spec.ts`](../../../../modules/testkit/tests/git-memory.spec.ts) 가 같은 명령을 가짜에만 다시 돌려 대조한다.
+
+**비교 시나리오**는 [`git-memory-cases.ts`](../../../../modules/testkit/tests/git-memory-cases.ts) 에 있다. [`git.spec.ts`](../../../../modules/testkit/tests/git.spec.ts) 가 설치된 진짜 git 과 가짜에 나란히 돌려 종료 코드, 출력, 파일을 비교한다. 자식 프로세스를 띄워도 되는 파일이라 여기서만 돌린다.
 
 명령을 더할 때의 순서는 이렇다.
 
 1. 가짜의 `COMMANDS` 표에 명령을 더하고, 이 문서의 해당 묶음에 꼴을 적는다.
 2. 기록 스크립트 [`record-git-contract.ts`](../../../../scripts/test-runner/record-git-contract.ts) 의 단계에 같은 명령을 더하고 다시 기록한다. 커밋 시각처럼 환경 변수가 필요하면 단계의 `env` 에 적는다. 기록과 대조에 같은 값이 쓰인다.
-3. 복사본을 맞춘다(아래 "내보내는 스킬의 복사본").
+3. 파일과 색인의 상태에 따라 답이 갈리는 동작이면 비교 시나리오에도 더한다.
+4. 복사본을 맞춘다(아래 "내보내는 스킬의 복사본").
 
 지원하는 명령이 기록에 한 번도 없으면 테스트가 실패한다. 이 검사는 명령 이름만 본다. 옵션을 더하고 기록하지 않은 것은 잡지 못한다.
 

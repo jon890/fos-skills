@@ -9,6 +9,7 @@
 //     draft       입력란에 누가 쓰다 만 글이 있다. 덧붙여 보내면 그 글과 섞인다
 //     permission  권한 확인 창에서 기다린다. 코디네이터가 대신 고르지 않는다
 //     unknown     어느 것도 아니다
+//     입력란과 지난 입력 줄(❯, ›, >)의 글은 `Wait…` 처럼 작업 줄과 꼴이 같아도 working 으로 읽지 않는다.
 //     판정 순서는 permission, working, 입력란이다. 자동 재시도 중인 오류 화면은 「esc to interrupt」 가 있어 working 이다.
 //     입력란이 비었으면 끊김 줄, 오류 줄 순서로 본다. 끊김 줄도 「■ 」 로 시작해 오류 줄의 꼴과 겹치기 때문이다.
 //
@@ -69,7 +70,7 @@ const LIMIT_REQUEST = /^\s*Request a limit increase\b/u
 const OTHER_ACCOUNT = /\bThis session belongs to another account\b/u
 const OPTION = /^\s*([❯›]\s*)?(\d+)\.\s+\S/u
 const YES_NO = /\((?:y|n)\)\s*$/u
-const WORKING = /esc to interrupt|^\s*• Working \(|^[·✢✳✶✻✽*]\s+(?!\S+ for \d+[dhms]\b)\S[^…]*…\s*(?:\(|$)|^●\s+\S[^…]*…\s*\(\d+[hms]\b|^[^\s⏺●•]\s+[A-Z][a-z]+…/u
+const WORKING = /esc to interrupt|^\s*• Working \(|^[·✢✳✶✻✽*]\s+(?!\S+ for \d+[dhms]\b)\S[^…]*…\s*(?:\(|$)|^●\s+\S[^…]*…\s*\(\d+[hms]\b|^[^\s⏺●•❯›>]\s+[A-Z][a-z]+…/u
 const CLAUDE_INPUT = /^\s*❯(?:\s(.*))?$/u
 const CODEX_INPUT = /^\s*›(?:\s(.*))?$/u
 // Codex 는 빈 입력란에 안내 문구를 흐리게 보여 준다. 화면 문자열로는 입력한 글과 구분되지 않아 알려진 문구만 빈 것으로 본다

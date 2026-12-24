@@ -231,3 +231,11 @@ test("Claude 의 도는 줄은 한 낱말이 아니어도 작업 중이고, 끝�
   ])
     assert.equal(screen(line), "idle", line)
 })
+
+test("줄임표가 든 지난 입력과 쓰다 만 글은 작업 중이 아니다", () => {
+  const claude = (past: string, input: string) => readScreen([past, "⏺ 검사를 끝냈다.", "✻ Cooked for 10s", "───", input, "───"]).state
+  assert.equal(claude("❯ Wait… 테스트부터 고쳐", "❯ "), "idle")
+  assert.equal(claude("> Wait… 테스트부터 고쳐", "❯ "), "idle")
+  assert.equal(claude("❯ 계속해", "❯ Wait… 테스트부터 고쳐"), "draft")
+  assert.equal(readScreen(["› Wait… 테스트부터 고쳐", "• 테스트를 고쳤다.", "› Ask Codex to do anything", "  ? for shortcuts"]).state, "idle")
+})

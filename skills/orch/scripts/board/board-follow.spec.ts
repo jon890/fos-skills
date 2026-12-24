@@ -111,7 +111,7 @@ function setup(t: { after(fn: () => void): void }, items: Record<string, unknown
   }
   const sent: string[] = []
   const lines: string[] = []
-  const tick = (extra: { dryRun?: boolean; since?: string; lockWaitMs?: number } = {}) => {
+  const tick = (extra: { dryRun?: boolean; since?: string; lockWaitMs?: number; run?: string | null } = {}) => {
     lines.length = 0
     const code = withRun(runner, () =>
       withGitHub(github, () =>
@@ -386,6 +386,24 @@ test("제목의 번호가 PR 이 아닌 직접 커밋은 건너뛰고 커서를 
   const cursor = peekFollowState(s.repo).cursor
   assert.deepEqual(s.tick(), ["BOARD-FOLLOW-SKIP gh 조회가 실패해 커서를 옮기지 않았다"])
   assert.equal(peekFollowState(s.repo).cursor, cursor, "일시 장애는 커서를 멈춘다")
+})
+
+test("주 Run 이 없는 루프는 보류를 처음 판정한 틱에만 로그에 적고, 주 Run 이 생기면 알림을 보낸다", (t) => {
+  const s = setup(t, (repo) => [
+    featureItem(repo, "feat", [["[ask] 기능 spec", false]]),
+    ...["a", "b"].map((id) => ({ ...featureItem(repo, id, [["[ask] 기능 spec", false]]), feature: "docs/features/twin" })),
+  ])
+  s.tick({ run: null })
+  s.merge(101, designOps)
+  s.merge(102, [[["docs/features/twin/spec.md", "# 스펙\n"]]])
+  const holds = () => s.tick({ run: null }).filter((line) => line.startsWith("BOARD-LINK-HOLD"))
+  assert.deepEqual(
+    holds().map((line) => line.split(":")[0]),
+    ["BOARD-LINK-HOLD feat PR #101", "BOARD-LINK-HOLD a, b PR #102"],
+  )
+  assert.deepEqual(holds(), [])
+  s.tick()
+  assert.equal(s.sent.length, 2, s.sent.join("\n"))
 })
 
 test("보류 알림 전송이 실패하면 다음 틱에 다시 보낸다", (t) => {

@@ -840,6 +840,50 @@ test("닫힘으로 적은 PR 이 다시 열려 머지되면 훑기가 머지로 
   )
 })
 
+test("띄운 지 30일이 지나 끝난 PR 도 훑기가 남긴다", async (t) => {
+  const ended = Date.parse("2026-12-20T02:00:00Z")
+  const now = ended + 3600_000
+  t.mock.method(Date, "now", () => now)
+  Object.assign(f.state.pr, { mergedAt: new Date(ended).toISOString() })
+  f.save()
+  await sweepRouting(f.dir, now)
+  assert.deepEqual(
+    f.rows().map((row) => [row.pr, row.outcome]),
+    [[7, "merged"]],
+  )
+})
+
+test("띄운 지도 끝난 지도 30일이 지난 PR 은 수집하지 않고 목록은 하루에 한 번만 읽는다", async (t) => {
+  let now = Date.parse(PR.mergedAt) + 31 * 86400_000
+  t.mock.method(Date, "now", () => now)
+  // 실행 뒤 끝난 PR 이 없는 브랜치도 오래된 실행이면 30분이 아니라 하루 동안 기억한다
+  f.history(launch({ dispatch: "ctx_quiet", branch: "feat/quiet" }))
+  const lists = () => f.calls().filter(([method]) => method === "pulls.closedByHeads").length
+  await sweepRouting(f.dir, now)
+  assert.equal(lists(), 1)
+  now += 3600_000
+  await sweepRouting(f.dir, now)
+  assert.equal(lists(), 1)
+  now += 86400_000
+  await sweepRouting(f.dir, now)
+  assert.equal(lists(), 2)
+  assert.deepEqual(f.rows(), [])
+  assert.ok(!f.calls().some(([method]) => method === "pulls.viewJson"))
+})
+
+test("오래된 브랜치가 많아도 첫 훑기는 100개씩 묶어 읽고 한도에 걸리면 첫 묶음에서 멈춘다", async (t) => {
+  const now = Date.parse(PR.mergedAt) + 31 * 86400_000
+  t.mock.method(Date, "now", () => now)
+  // 앞의 feat/a 와 더해 250개다
+  f.history(...Array.from({ length: 249 }, (_, i) => launch({ dispatch: `ctx_old_${i}`, branch: `feat/old-${i}` })))
+  const methods = () => f.calls().map(([method]) => method)
+  f.github.failNext("pulls.closedByHeads", { kind: "rateLimit" })
+  await sweepRouting(f.dir, now)
+  assert.deepEqual(methods(), ["repos.info", "pulls.closedByHeads"])
+  await sweepRouting(f.dir, now)
+  assert.deepEqual(methods().slice(2), ["repos.info", ...Array(3).fill("pulls.closedByHeads")])
+})
+
 test("계정 전환 기록은 앞 쓰기가 줄 중간에서 끊겼어도 다음 줄을 잃지 않는다", () => {
   const row = (dispatch: string) => ({ at: "2026-11-06T01:15:00.000Z", dispatch, from: "ctx_a", worktree: "/temp/worktree", account: "acct-b" })
   recordAccountSwitch(f.dir, row("one"))

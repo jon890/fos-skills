@@ -194,7 +194,8 @@
 //
 // 남긴 끊긴 worker 판정(늘 본다):
 //     마지막 dispatch 가 끊긴 워크트리(정리 도구가 남기는 것. cleanup/steps/worktrees.ts 파일 맨 위 설명의 「남기는 워크트리」)가 쌓이지 않게 알린다.
-//     PR 이 열려 있어 다른 이유로 남는 워크트리도 걸린다. 그때는 resume 으로 이어 가거나 worker 를 새로 맡긴다.
+//     브랜치 없는 리뷰와 검증 워크트리도 본다. PR 이 MERGED 인 process_exited 는 정리가 지우므로 뺀다(heldDispatch 의 merged).
+//     PR 이 열려 있으면 직접 정리 명령도 거절된다. 그때는 정리 명령 대신 resume 명령을 고칠 명령으로 낸다. PR 을 읽지 못하면 PR 이 없을 때와 같다.
 //     --run 의 worker-list 행(없으면 호출 터미널의 Run, 그것도 없으면 모든 Run)을 경로마다 모아 lib/worker/worker-state.ts 의 heldDispatch 로 본다.
 //     --repo 의 git 워크트리 가운데 그 결과가 있고 끊긴 지 하루(HELD_NOTICE_MS)가 넘은 것마다 KEPT-LOST 줄과 직접 정리 명령 한 줄을 낸다.
 //     끊긴 시각은 heldSince, 없으면 worker-show 의 dispatch.completedAt 이다. 둘 다 없으면 내지 않는다.
@@ -203,7 +204,9 @@
 //     남김 표시(orch cleanup keep)한 워크트리는 내지 않는다
 // 주인 없이 남은 것 판정:
 //     루프가 적은 orphans.json(lib/cleanup/orphan-record.ts)에서 남은 작업이 24시간 넘게 있는 것과 지울 예정인 것을 ORPHAN-KEPT 로 낸다.
-//     남김 표시한 경로, KEPT-LOST 로 낸 경로, 사라진 경로는 뺀다. 경고라 종료 코드를 바꾸지 않는다
+//     남김 표시한 경로와 KEPT-LOST 로 낸 경로는 뺀다. 경고라 종료 코드를 바꾸지 않는다.
+//     폴더가 사라진 워크트리는 `branch:` 로 적힌 것만 낸다(다른 저장소의 루프가 prune 하지 않고 적은 것). 등록이 남아 discard 가 거절하므로 그 등록을 지우는 명령을 앞에 붙인다.
+//     경로로 적힌 것은 다음 판정이 고쳐 적으므로 뺀다
 //
 // session-resume 이벤트(--run 을 줄 때, lib/coordinator/events.ts 머리 주석의 「이벤트별 필드」):
 //     loop_alive  --repo 의 주 checkout 에서 상주 루프가 살아 있는지(lib/coordinator/loop.ts 의 loopStatus).
@@ -318,7 +321,8 @@ import { fire, unknownHandlers } from "../lib/coordinator/events.ts"
 import { isFile, real, realPath } from "../lib/fs.ts"
 import { peekFollowups } from "../lib/advance/followups.ts"
 import { GRACE_MS, loadEntries } from "../lib/cleanup/orphan-record.ts"
-import { lockedWorktrees } from "../cleanup/steps/shared.ts"
+import { merged } from "../cleanup/steps/prs.ts"
+import { lockedWorktrees, worktrees } from "../cleanup/steps/shared.ts"
 import { defaultBase, git as repoGit, mainCheckout } from "../lib/git.ts"
 import { orchContext } from "../lib/bundle.ts"
 import { fragmentDoctorLines } from "../lib/setup/shared-fragments.ts"
@@ -335,7 +339,7 @@ import { ownerNotice } from "../lib/coordinator/run-guidance.ts"
 import { checkWorkerOrch } from "../lib/launch/worker-path.ts"
 import { ageSeconds, closedReason, snapshot } from "../lib/coordinator/questions.ts"
 import { waiterPids as findWaiters } from "../lib/coordinator/waiters.ts"
-import { missingRowKeys, workerRows, worktreePaths } from "../lib/worker/workers.ts"
+import { missingRowKeys, workerRows } from "../lib/worker/workers.ts"
 import { orcaJson } from "../lib/orca.ts"
 import { willSelfUpdate } from "../loop/plugin-auto-update.ts"
 import { senderOf } from "../core/message-fields.ts"
@@ -343,6 +347,7 @@ import { remoteSender } from "../lib/distribution/handoff-records.ts"
 import { environmentPeers, loadMachinePolicy, loadRepoConfig, machinePolicyPath, repoConfigPath, repoIdentity } from "../lib/distribution/multi-mac-policy.ts"
 import { adoptHint } from "../lib/worker/sessions.ts"
 import { heldDispatch, heldSince, isLive, judge, readScreens, screenHandles } from "../lib/worker/worker-state.ts"
+import type { Held } from "../lib/worker/worker-state.ts"
 import { emit } from "../lib/output.ts"
 import { checkInstallPaths } from "../lib/install-record.ts"
 import { codexOutdatedLines } from "./codex-version.ts"
@@ -1352,11 +1357,37 @@ export function checkHeldWorktrees(runId: string | null, repo: string, now = Dat
   return [...lost, ...orphanLines(repo, now, (path) => marks?.has(path) === true || shown.has(path))]
 }
 
+function lostAt(held: Held): number | null {
+  const since = heldSince(held.row)
+  if (since !== null) return since
+  const shown = orcaJson<{ dispatch?: { completedAt?: unknown } }>(["orchestration", "worker-show", "--dispatch", held.dispatch], { timeoutMs: WORKERS_TIMEOUT_MS })
+  const at = shown.ok && typeof shown.data?.dispatch?.completedAt === "string" ? Date.parse(shown.data.dispatch.completedAt) : Number.NaN
+  return Number.isFinite(at) ? at : null
+}
+
+// [경로, 브랜치] 목록. 브랜치가 없으면 빈 문자열이다. 읽지 못하면 판정하지 않는다
+function linkedWorktrees(repo: string): [string, string][] {
+  try {
+    return worktrees(repo)
+  } catch {
+    return []
+  }
+}
+
+// 정리와 같은 규칙으로 찾은 그 브랜치의 PR. 없거나 읽지 못하면 null 이다. 조회가 던져도 나머지 진단은 낸다
+function branchPr(repo: string, branch: string): ReturnType<typeof merged>["pr"] {
+  try {
+    return merged(repo, branch, defaultBase(repo) ?? "main").pr
+  } catch {
+    return null
+  }
+}
+
 function heldLost(runId: string | null, repo: string, now: number, marked: (path: string) => boolean, listed: Set<string>): string[] {
   const got = workerRows(runId, { timeoutMs: WORKERS_TIMEOUT_MS })
   if (!got.ok) return []
   const lines: string[] = []
-  for (const path of new Set(worktreePaths(repo).values())) {
+  for (const [path, branch] of linkedWorktrees(repo)) {
     const target = realPath(path)
     if (target === realPath(repo) || marked(target)) continue
     const rows = got.rows.filter((row) => {
@@ -1364,21 +1395,27 @@ function heldLost(runId: string | null, repo: string, now: number, marked: (path
       const at = id.indexOf("::")
       return at >= 0 && realPath(id.slice(at + 2)) === target
     })
-    const held = heldDispatch(rows)
+    let held = heldDispatch(rows)
     if (!held) continue
-    let since = heldSince(held.row)
-    if (since === null) {
-      const shown = orcaJson<{ dispatch?: { completedAt?: unknown } }>(["orchestration", "worker-show", "--dispatch", held.dispatch], { timeoutMs: WORKERS_TIMEOUT_MS })
-      const at = shown.ok && typeof shown.data?.dispatch?.completedAt === "string" ? Date.parse(shown.data.dispatch.completedAt) : Number.NaN
-      since = Number.isFinite(at) ? at : null
-    }
+    let since = lostAt(held)
     if (since === null || now - since <= HELD_NOTICE_MS) continue
+    // PR 은 알릴 워크트리만 조회한다
+    const pr = branch ? branchPr(repo, branch) : null
+    if (pr?.state === "MERGED") {
+      held = heldDispatch(rows, { merged: true })
+      if (!held) continue
+      since = lostAt(held)
+      if (since === null || now - since <= HELD_NOTICE_MS) continue
+    }
     const run = typeof held.row.runId === "string" && held.row.runId ? held.row.runId : runId
     listed.add(target)
+    const sweep = `${orchWord()} cleanup sweep --repo ${shQuote(repo)}${run ? ` --run ${shQuote(run)}` : ""} --remove-kept ${shQuote(path)} --apply`
+    const resume = `${orchWord()} worker resume --dispatch ${shQuote(held.dispatch)}${repoOption(repo)}`
     lines.push(
       `KEPT-LOST ${path} ${held.dispatch} ${new Date(since).toISOString().replace(/\.\d{3}Z$/, "Z")}`,
-      `  고칠 명령: ${orchWord()} cleanup sweep --repo ${shQuote(repo)}${run ? ` --run ${shQuote(run)}` : ""} --remove-kept ${shQuote(path)} --apply`,
-      `  안내: 다시 띄우려면 ${orchWord()} worker resume --dispatch ${shQuote(held.dispatch)}${repoOption(repo)}. 다시 띄우지 않을 것이면 위 명령으로 지운다`,
+      ...(pr?.state === "OPEN"
+        ? [`  고칠 명령: ${resume}`, `  안내: PR #${pr.number} 이 열려 있어 정리 명령은 이 워크트리를 지우지 않는다. 다시 띄우지 않을 것이면 PR 을 머지하거나 닫은 뒤 정리한다: ${sweep}`]
+        : [`  고칠 명령: ${sweep}`, `  안내: 다시 띄우려면 ${resume}. 다시 띄우지 않을 것이면 위 명령으로 지운다`]),
     )
   }
   return lines
@@ -1399,14 +1436,18 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
     return [...lines, `ORPHAN-KEPT 확인 불가: ${(e as Error).message.split("\n")[0]}`]
   }
   for (const [key, entry] of Object.entries(entries)) {
-    if (entry.path && (skip(entry.path) || !existsSync(entry.path))) continue
+    const vanished = entry.path != null && !existsSync(entry.path)
+    if (entry.path && (skip(entry.path) || (vanished && !key.startsWith("branch:")))) continue
     const waited = entry.verdict === "notify" && entry.first_seen !== undefined && now - Date.parse(entry.first_seen) > GRACE_MS
     if (!waited && !entry.would_delete_at) continue
-    const name = entry.path ?? entry.branch ?? key.replace(/^branch:/, "")
+    const path = vanished ? null : entry.path
+    const name = path ?? entry.branch ?? key.replace(/^branch:/, "")
+    const unregister = vanished ? `git -C ${shQuote(repo)} worktree remove ${shQuote(entry.path!)} && ` : ""
+    const moved = vanished ? `. 워크트리 폴더 ${entry.path} 가 없다. 저장소를 옮겼으면 위 명령 대신 git worktree repair 로 되살린다` : ""
     lines.push(
-      `ORPHAN-KEPT ${entry.path ?? key} ${entry.first_seen}`,
-      `  고칠 명령: ${orchWord()} cleanup discard ${shQuote(name)} --repo ${shQuote(repo)}`,
-      `  안내: ${entry.verdict === "delete" ? "지워도 되는 상태라 지울 예정이다" : entry.reasons.join(", ")}. 위 명령은 사라질 것만 보인다${entry.path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(entry.path)} --reason <이유>${repoOption(repo)}` : ""}`,
+      `ORPHAN-KEPT ${path ?? key} ${entry.first_seen}`,
+      `  고칠 명령: ${unregister}${orchWord()} cleanup discard ${shQuote(name)} --repo ${shQuote(repo)}`,
+      `  안내: ${entry.verdict === "delete" ? "지워도 되는 상태라 지울 예정이다" : entry.reasons.join(", ")}. 위 명령은 사라질 것만 보인다${moved}${path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(path)} --reason <이유>${repoOption(repo)}` : ""}`,
     )
   }
   return lines

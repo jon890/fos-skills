@@ -157,6 +157,7 @@
 //                 `보드 항목 id:` 의 항목이 다른 기능 폴더를 따라가면 오류다. `보드 항목 없음:` 은 이유를 적고 기존 항목 id 를 넣지 않는다.
 //                 붙일 항목이 정해지고 지시서에 `기능 단계:` 가 있으면 첫 단계를 보드의 다음 단계와 맞춘다(startStageProblem). 어긋나면 오류다.
 //                 브랜치는 `브랜치:` 줄에서 읽는다. `리뷰 PR:`, `중간 과정:` 지시서와 --active 지시서는 보지 않는다.
+//                 `PR 줄:` 번호는 기능 단계가 없는 지시서와 항목 id 를 적은 리뷰, 중간 과정 지시서에서도 본다. 없는 줄이면 오류고, 머지된 줄은 리뷰와 검증만 받는다.
 //                 확인되지 않은 일로 worker 가 보드 항목 없이 떠서 코디네이터가 항목을 손대야 했다(R39)
 //     완료        `## 완료 기준` 절(또는 `완료 기준:` 줄)에 PR 이 둘 이상 든다. `PR1`, `PR #12` 처럼 번호가 다른 PR 이 둘 이상이거나
 //                 `PR1~PR3`, `PR 두 개` 꼴이다. 지시서 하나의 완료 기준은 PR 하나의 MERGED 다. 이 지시서는 PR1 만 맡고 뒤 PR 은
@@ -216,7 +217,7 @@ import { confirmProblem, splitLines } from "../lib/spec/spec-confirm.ts"
 import { commonRefOf, isOwn, missingText, readCommonDocument } from "../lib/spec/common-document.ts"
 import { nameIssues, outsideFences } from "../lib/spec/common-rules.ts"
 import { featureStageLineHead, featureStageText, ORDER, parseFeatureStages, parseFeatureStagesWithError, prlessStages } from "../core/feature-stages.ts"
-import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, prRowOf, taskFirstLine } from "../lib/spec/spec.ts"
+import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, prRowOf, taskFirstLine, workerRoleOf } from "../lib/spec/spec.ts"
 import { legacyMergeHoldLines, readSpecFrontmatter, specDiagnostics, specOutputPaths, type FrontmatterRead } from "../lib/spec/spec-frontmatter.ts"
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
@@ -244,9 +245,10 @@ import { reviewPrOf, reviewPrOfSpec, verifySpecOf } from "../lib/review/review.t
 import { prDecisionOf } from "../lib/spec/completion.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { boardQuery, readBoard } from "../lib/board/board.ts"
+import { itemById, type BoardItem } from "../core/board.ts"
 import { findBoardItem, similarItems, startStageProblem } from "../core/board-find.ts"
 import { adoptsAskStage, stepSource } from "../../../../modules/work-board/item.ts"
-import { branchRowNumber, hiddenStageLine, prRowsOf, rowMerged } from "../../../../modules/work-board/pr-rows.ts"
+import { branchRowNumber, hiddenStageLine, pickRow, prRowsOf, rowMerged } from "../../../../modules/work-board/pr-rows.ts"
 import { sections } from "../../../../modules/kit/markdown-tables.ts"
 import {
   assignsMergeToHuman,
@@ -1238,10 +1240,12 @@ function featureStageErrors(spec: Spec): Draft[] {
 // 머리 주석의 「보드」 가운데 붙일 항목 찾기와 시작 단계 대조. 보드 파일을 읽지 못하면 보지 않는다
 function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree: string): Draft[] {
   const { text, document } = spec
-  if (reviewPrOfSpec(text) !== null || interimOf(text) !== null) return []
+  const reviewPr = reviewPrOfSpec(text)
+  // 리뷰와 중간 과정 지시서는 붙일 항목을 PR 로 찾으므로, 적은 항목의 PR 줄 번호만 본다
+  const rowOnly = reviewPr !== null || interimOf(text) !== null
+  if (rowOnly && (!prRowLine(text) || !boardIdOf(text))) return []
   const yaml = document.format === "frontmatter"
   const idField = yaml ? "`board.id`" : "`보드 항목 id:`"
-  const rowField = yaml ? "`board.pr_row`" : "`PR 줄:`"
   const board = (no: number, text: string) => draft(spec.name, no, "보드", text)
   const given = boardIdOf(text)
   const none = boardNoneOf(text)
@@ -1267,6 +1271,7 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
     const fix = yaml ? `\`board.none\` 대신 \`board.id: ${id}\` 를 적는다` : `지시서 머리에 \`보드 항목 id: ${id}\` 를 적는다`
     return [board(none.line, `${yaml ? "`board.none`" : "`보드 항목 없음:`"} 이유에 기존 항목 ${id} 가 있다. ${fix}`)]
   }
+  if (rowOnly) return prRowErrors(spec, itemById(items, given!.id), given!.id, reviewPr)
   const query = boardQuery(repoRoot, text, worktree ? basename(worktree) : "")
   const found = findBoardItem(items, { ...query, explicit: given?.id })
   const idLine = document.format === "frontmatter" ? document.line(["board", "id"]) : spec.lines.findIndex((line) => boardIdOfLine(line)) + 1
@@ -1287,9 +1292,9 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
   }
   const stages = featureStagesOf(text)
   const target = featureSpecOf(text)
-  if (!stages?.length || target === null) return []
   const item = "item" in found ? found.item : undefined
   const id = item?.id ?? given!.id
+  if (!stages?.length || target === null) return prRowErrors(spec, item, id)
   const designAt = target && target !== LOOP_NEW ? `${dirname(target)}/design.md` : null
   const hasDesign = !!designAt && !("why" in readLoopSpec(repoRoot, source, designAt))
   const rows = prRowsOf(item)
@@ -1304,20 +1309,27 @@ function boardErrors(spec: Spec, repoRoot: string, source: LoopSource, worktree:
     rows: rows.length > 0 ? { open: rows.filter((row) => !rowMerged(row)).length, later: allLines.filter((line) => hiddenStageLine(item!, line.text)) } : null,
   })
   const problems = problem ? [board(featureStageLine(text)?.line ?? 1, problem)] : []
-  // `PR 줄:` 은 있는 줄의 번호여야 한다. 띄운 뒤 보드 명령이 거절하면 worker 가 보드 줄 없이 뜬다
+  return [...problems, ...prRowErrors(spec, item, id)]
+}
+
+// `PR 줄:` 은 있는 줄의 번호여야 한다. 틀린 채 띄우면 worker 가 PR 줄이나 보드 줄 없이 뜬다. 머지된 줄은 리뷰와 검증 지시서만 받는다
+function prRowErrors(spec: Spec, item: BoardItem | undefined, id: string, reviewPr: number | null = null): Draft[] {
+  const { text, document } = spec
   const rowLine = prRowLine(text)
-  if (rowLine) {
-    const listed = rows
-      .filter((row) => row.number !== null)
-      .map((row) => `${row.number} ${row.name}`)
-      .join(", ")
-    const picked = rows.find((row) => String(row.number) === rowLine.text)
-    if (!/^[1-9]\d*$/.test(rowLine.text)) problems.push(board(rowLine.line, `${rowField} 에는 PR 줄 번호 하나를 적는다: ${rowLine.text || "빈 값"}`))
-    else if (rows.length === 0) problems.push(board(rowLine.line, `항목 ${id} 에 PR 줄이 없다. PR 줄은 PR 나눔 표가 있는 설계 PR 이 머지될 때 생긴다`))
-    else if (!picked) problems.push(board(rowLine.line, `항목 ${id} 에 PR 줄 ${rowLine.text} 가 없다. 있는 줄: ${listed}`))
-    else if (rowMerged(picked)) problems.push(board(rowLine.line, `항목 ${id} 의 PR 줄 ${rowLine.text} ${picked.name} 은 이미 머지됐다`))
+  if (!rowLine) return []
+  const problem = (message: string) => [draft(spec.name, rowLine.line, "보드", message)]
+  const rows = prRowsOf(item)
+  if (!/^[1-9]\d*$/.test(rowLine.text)) return problem(`${document.format === "frontmatter" ? "`board.pr_row`" : "`PR 줄:`"} 에는 PR 줄 번호 하나를 적는다: ${rowLine.text || "빈 값"}`)
+  if (!item || rows.length === 0) return problem(`항목 ${id} 에 PR 줄이 없다. PR 줄은 PR 나눔 표가 있는 설계 PR 이 머지될 때 생긴다`)
+  const row = rows.find((one) => String(one.number) === rowLine.text)
+  if (!row) {
+    const listed = rows.filter((one) => one.number !== null).map((one) => `${one.number} ${one.name}`)
+    return problem(`항목 ${id} 에 PR 줄 ${rowLine.text} 가 없다. 있는 줄: ${listed.join(", ")}`)
   }
-  return problems
+  const picked = reviewPr === null ? row : pickRow(item, { number: Number(rowLine.text), pr: reviewPr })
+  if (typeof picked === "string") return problem(`항목 ${id}: ${picked}`)
+  if (rowMerged(row) && reviewPr === null && workerRoleOf(text) === null) return problem(`항목 ${id} 의 PR 줄 ${rowLine.text} ${row.name} 은 이미 머지됐다`)
+  return []
 }
 
 // 머리 주석의 「전환」. 설정 worker.require_frontmatter 가 켜졌는지. 설정을 읽지 못하면 막지 않고 경고로 남긴다

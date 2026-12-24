@@ -37,6 +37,7 @@
 //      push 하기 전에 origin 에 없는 커밋 전부(worker 가 이미 만든 커밋 포함)의 메시지, 파일 이름, 더한 줄을 비공개 낱말 검사에 넣는다.
 //   4, 5 의 커밋, 검사, push 가 실패하면 워크트리와 준비 표시를 그대로 두고 원래 맥에 `[orch 되돌림 실패]` 메시지로 실패 이유 낱말만 보낸다.
 //   같은 이유는 한 번만 보낸다(받은 기록의 pullFailedReason). 커밋과 push 실패, 독립 검증 기록을 보내지 못한 실패(그 기록의 비공개 낱말 포함)는 다음 --sync 가 이어 가고, 진행 중 변경의 비공개 낱말과 목록 없음은 사람이 원격 세션에서 푼다.
+//   맥이 가져오기를 다시 요청하면 앞 실패 이유를 지우고(lib/distribution/relay.ts 의 receivePull) 한 번 더 해 본다. 다시 실패하면 그 요청의 답으로 한 번 알린다.
 // 상대 알아보기: 머신 정책의 저장소 규칙이 `match: "environment"` 인 상대는 보낸 쪽 터미널이 아니라 장치 이름(peers[].devices)으로 알아본다.
 //   그 상대의 회신은 기록에 적힌 코디네이터 주소와 지금 주소가 달라도 받는다. 그 밖의 상대는 지금처럼 터미널 주소로 대조한다.
 // 주소 변경: --sync 는 `[orch 주소 변경]` 메시지도 처리한다. 환경으로 알아보는 상대의 장치에서 왔으면 저장소 경계 설정의 그 상대 coordinator 와
@@ -1320,7 +1321,7 @@ function relayMessage(env: Env, { message: m, peer, messageId }: Inbound<RelayMe
 }
 
 // --sync 가 잠금을 푼 뒤 할 일. 기록에 남은 전하지 않은 답을 질문한 worker 에게 전하고, GitHub 에 닿는 틱이면 넘긴 기능에 남은 대기 항목을 지우고 받은 가져오기 요청의 되돌림을 한다.
-// 되돌림은 받은 기록의 pullRequestedAt 이 있고 pullDoneAt 이 없을 때다. 알린 실패 이유가 비공개 낱말이나 목록 없음이면 사람이 풀 때까지 다시 하지 않는다
+// 되돌림은 받은 기록의 pullRequestedAt 이 있고 pullDoneAt 이 없을 때다. 알린 실패 이유가 비공개 낱말이나 목록 없음이면 사람이 풀거나 맥이 다시 요청할 때까지 다시 하지 않는다
 export async function runRelayFollowups(env: Env, runId: string, opts: { relayOnly?: boolean; out?: (line: string) => void } = {}): Promise<void> {
   const out = opts.out ?? say
   for (const line of await deliverAnswers(env, runId)) out(line)

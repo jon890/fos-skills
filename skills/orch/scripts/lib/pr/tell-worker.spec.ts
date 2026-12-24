@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { tellBranchWorker } from "./tell-worker.ts"
+import { registerRun } from "../coordinator/loop.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
@@ -41,15 +42,17 @@ function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
   return fake.answer(argv.slice(1)) ?? { code: 0, stdout: `${JSON.stringify({ ok: true, result: { workers: rows, page: {} } })}\n`, stderr: "", timedOut: false }
 }
 
-async function tell(branch: string, run: string, body: string) {
+// guarded 면 저장소에 Run 을 등록하고 터미널을 준다. 가짜 orca 는 run-current 에 Run 을 답하지 않아 메인 가드가 거절한다
+async function tell(branch: string, run: string, body: string, guarded = false) {
   let got: Awaited<ReturnType<typeof tellBranchWorker>> | undefined
   const result = await inProcess(
     async () => {
+      if (guarded) registerRun(repo, "run_main", null)
       got = await tellBranchWorker(repo, branch, run, body)
       return 0
     },
-    // 메인 가드가 이 터미널의 Run 을 찾지 않게 한다
-    { runner, env: { ORCA: fake.orca, ORCH_MACHINE_DIR: join(tmp, "machine"), ORCA_TERMINAL_HANDLE: undefined } },
+    // guarded 가 아니면 메인 가드가 이 터미널의 Run 을 찾지 않게 한다
+    { runner, env: { ORCA: fake.orca, ORCH_MACHINE_DIR: join(tmp, "machine"), ORCA_TERMINAL_HANDLE: guarded ? "term_other" : undefined } },
   )
   assert.equal(result.code, 0, result.stderr)
   assert.deepEqual(result.spawned, [], "자식 프로세스를 띄우지 않는다")
@@ -96,5 +99,11 @@ test("한도 화면이나 선택 창에 있는 worker 에는 보내지 않고 �
   fake.set({ dispatches: { d1: { status: "running", run: "run_x", worktree: join(tmp, "feat"), handle: "term_w" } } })
   screen = CODEX_LIMIT_REQUEST
   assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "d1 에 보내지 못했다(send-to-worker 종료 코드 6)", undelivered: true })
+  assert.deepEqual(fake.sent(), [])
+})
+
+test("메인 가드가 보내기 전에 거절하면(종료 코드 1) 보낸 것으로 보지 않고 보내지 못했다는 이유를 낸다", async () => {
+  workers([{ id: "d1", status: "running", path: join(tmp, "feat") }])
+  assert.deepEqual(await tell("feat", "run_x", "b", true), { skipped: "d1 에 보내지 못했다(send-to-worker 종료 코드 1)", undelivered: true })
   assert.deepEqual(fake.sent(), [])
 })

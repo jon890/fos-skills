@@ -19,13 +19,17 @@ export function dispatchReleased(row: Json): boolean {
   )
 }
 
+// Orca 는 재시작 복구에서 터미널을 잃은 dispatch 를 failed 로 닫으며 같은 때 반납한다(lib/worker/worker-state.ts 의 「failed 의 이유」).
+// 그 반납은 일부러 끝낸 것이 아니다. process_exited 는 행만으로 사람이 닫은 것과 구분하지 못해 여기 넣지 않는다
+const lostInRecovery = (row: Json): boolean => row.dispatchStatus === "failed" && obj(obj(row.projection).stage).detail === "terminal_missing"
+
 export function lostWorkers(rows: Json[], watched: Set<unknown>): Lost[] {
   const lost: Lost[] = []
   for (const w of rows) {
     if (!w.dispatchId || !watched.has(w.dispatchId)) continue
     // 정리로 터미널이 사라져도 이미 끝난 dispatch 는 끊김이 아니다
     if (w.dispatchStatus === "completed" || w.dispatchStatus === "abandoned") continue
-    if (dispatchReleased(w)) continue
+    if (dispatchReleased(w) && !lostInRecovery(w)) continue
     const projection = obj(w.projection)
     if (projection.outcome === "succeeded" || projection.outcome === "cancelled") continue
     const detail = obj(projection.stage).detail

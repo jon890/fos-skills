@@ -121,11 +121,12 @@ export function pressExpired(entry: Approval, nowMs: number, days: number): bool
   return Number.isFinite(at) && nowMs - at > Math.max(days, PRESS_MIN_DAYS) * 86400000
 }
 // 누른 지 days 일이 지난 approved, revise 카드를 cancelled(이유 expired)로 닫는다. only 를 주면 그 `<id>@<버전>` 만 닫는다.
+// 같은 id 로 다시 올린 카드의 앞 기록은 이미 처리한 답이라 상태를 바꾸지 않는다
 // closedAt 은 누른 시각 그대로 둔다. 지금 시각으로 바꾸면 닫힌 카드의 대기 시간(lib/cleanup/folder-retention.ts)이 다시 생긴다
 export function applyExpire(file: ApprovalFile, now: Date, days: number, only: ReadonlySet<string> | null = null): { file: ApprovalFile; expired: Approval[] } {
   const expired: Approval[] = []
   const entries = file.entries.map((e) => {
-    if (!pressExpired(e, now.getTime(), days) || (only && !only.has(`${e.id}@${e.version}`))) return e
+    if (!pressExpired(e, now.getTime(), days) || latest(file, e.id) !== e || (only && !only.has(`${e.id}@${e.version}`))) return e
     const closed: Approval = { ...e, state: "cancelled", reason: "expired" }
     expired.push(closed)
     return closed

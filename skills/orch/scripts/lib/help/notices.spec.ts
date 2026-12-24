@@ -84,6 +84,7 @@ test("못 맞춘 머지 알림에서 항목이나 PR 번호를 읽지 못하면 
 
 test("자동 진행 단계는 확인 명령을, 물어볼 단계는 승인 카드를 할 일로 준다", () => {
   assert.match(noticeNext("STEP-READY", "item-a auto 2. [auto] 배포") ?? "", /orch board auto-check item-a/)
+  assert.match(noticeNext("STEP-READY", "item-a auto 2. [auto] 배포") ?? "", /"다음 단계 자동 진행: <무엇을>, <agent·모델>, <묻지 않은 이유\(근거\)>" 한 줄/)
   assert.match(noticeNext("STEP-READY", "item-a ask 3. [ask] 배포") ?? "", /orch board approval add step-item-a-3 .*--step 3/)
 })
 

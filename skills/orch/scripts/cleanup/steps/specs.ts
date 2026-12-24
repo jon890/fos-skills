@@ -1,6 +1,8 @@
 // 워크트리 없는 지시서 (저장소마다 리뷰 흔적 뒤에 한 번. --specs-dir 를 줬을 때):
 //     워크트리가 먼저 지워지면 worktrees.ts 의 워크트리 순회가 그 지시서를 만나지 못해 쌓인다. --specs-dir 바로 아래 .md 가운데
 //     spec-common.md 를 뺀 지시서마다 아래로 정한다.
+//       - 지시서의 브랜치를 읽지 못하면(파일 읽기 실패, 틀린 프론트매터, 백틱 없는 `브랜치:` 줄) 기한과 상관없이 남긴다.
+//         브랜치가 없는 것과 다르다. 살아 있는 브랜치의 지시서일 수 있다
 //       - 그 브랜치를 쓰는 워크트리가 있거나, 열린 PR 이 있거나, PR 조회가 실패하면 남긴다
 //       - 줄의 브랜치마다 PR 이 있고 모두 MERGED 면 바로 옮긴다. 같은 이름의 로컬 브랜치가 있으면 끝점이 머지된 PR 의 headRefOid 와 같아야 하고,
 //         배포 뒤 할 일(followups.json)에 그 PR 의 끝나지 않은 항목이 없어야 한다. PR 본문의 기능 완료 근거 글은 보지 않는다
@@ -16,7 +18,7 @@
 import type { Args, Log, Pr, Sweep } from "./shared.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { branchTip, prList } from "./prs.ts"
-import { allLiveSpecPaths, branchesOf, deleteSpecs, specCandidates, specsOnBranch } from "../../lib/spec/spec.ts"
+import { allLiveSpecPaths, branchesOf, branchUnreadable, deleteSpecs, specCandidates, specsOnBranch } from "../../lib/spec/spec.ts"
 import { basename, dirname, join, resolve } from "node:path"
 import { launchesAt, allLaunches } from "../../lib/launch/launched.ts"
 import { launchWaits } from "../../lib/launch/launch-queue.ts"
@@ -172,7 +174,13 @@ async function sweepStaleSpecs(repo: string, args: Args, checkedOut: Set<string>
   }
   for (const name of names) {
     const file = join(dir, name)
-    const branches = [...new Set(branchesOf(readText(file) ?? ""))]
+    const text = readText(file)
+    const unreadable = text === null ? "파일을 읽지 못했다" : branchUnreadable(text)
+    if (text === null || unreadable) {
+      log(`워크트리 없는 지시서 남김 ${file}: 지시서의 브랜치를 읽지 못했다(${unreadable}). 고치거나, 쓰지 않으면 직접 지운다`)
+      continue
+    }
+    const branches = [...new Set(branchesOf(text))]
     const proofs: string[] = []
     let keep = ""
     // 열린 PR 에도 머지에도 속하지 않는다(브랜치 줄 없음, PR 없음, 닫힌 PR 뿐). 기한이 지나야 옮긴다

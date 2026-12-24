@@ -16,13 +16,13 @@
 - 단계 줄 모양: details 와 next 의 모든 줄이 같은 들여쓰기와 두 칸짜리 표시 칸(끝냄 「✓」, 지금 「▶」, 남음과 참고 줄은 빈칸)을 갖는다. `done` 값으로 표시를 정해 번호와 본문이 같은 열에서 시작하고, 줄바꿈된 뒷줄도 본문 열에서 시작한다
 - 지금 단계: 진행률을 세는 쪽(아래 「진행률」)의 끝나지 않은 첫 단계 줄이다. 거기 없으면 다른 쪽의 끝나지 않은 첫 단계, 단계 줄이 하나도 없으면 첫 참고 줄을 쓴다. 단계가 모두 끝났으면 지금 단계는 없다
 - 머리 줄: `live.at`(실제 상태를 읽은 시각)과 보드 파일의 `updatedAt` 중 늦은 쪽을 「HH:MM 업데이트」 한 줄로 보인다. 둘 다 없으면 「읽는 중」이다. Run ID 와 수동·자동 구분은 보이지 않는다
-- 플러그인 버전: 머리 줄의 시각 뒤에 지금 세션이 읽은 설치본을 「fos-skills 1.4.0 (b1e2c09)」 처럼 version 과 커밋 앞 7자리로 보인다. `--plugin-dir` 로 읽은 작업 트리는 「작업 트리」 와 HEAD 커밋이다. main 과 같으면 「최신」 을 흐리게, 다르면 「→ 최신 1.5.0 (…) · p 로 갱신」 을 노란색으로, 읽지 못하면 「최신 확인 불가」 를 흐리게 붙인다
+- 플러그인 버전: 머리 줄의 시각 뒤에 지금 세션이 읽은 설치본을 「fos-skills 1.4.0 (b1e2c09)」 처럼 version 과 커밋 앞 7자리로 보인다. `--plugin-dir` 로 읽은 작업 트리는 「작업 트리」 와 HEAD 커밋이다. main 과 같거나 설치본이 더 높으면 「최신」 을 흐리게, 뒤처졌으면 「→ 최신 1.5.0 (…) · p 로 갱신」 을 노란색으로, 읽지 못하면 「최신 확인 불가」 를 흐리게 붙인다
   - 설치 기록의 version 이 세션이 읽은 설치본보다 새것이면 main 확인 결과와 관계없이 「새 버전 설치됨 · 쉴 때 다시 읽음」 을 먼저 보인다. `$.command.list()` 에 내장 `reload-plugins` 가 있으면 `$.command.run()` 이 세션이 쉴 때 이를 실행한다. 입력란은 건드리지 않는다. 내장 명령이 없거나 실행에 실패하면 `p` 버튼으로 직접 갱신할 수 있다. 다시 읽은 뒤 main 이 더 앞서 있으면 기존 `p` 안내를 보인다
   - 설치본은 `$.plugin.root`(마켓플레이스 캐시 폴더)와 같은 설정 폴더의 `plugins/installed_plugins.json` 에서 scope 와 커밋을 읽는다
   - 등록된 마켓플레이스 폴더를 직접 읽은 세션은 폴더의 `.claude-plugin/plugin.json` 에서 더 새 버전을 확인하고, 같은 버전은 한 번만 다시 읽도록 예약한다
   - main 은 `git ls-remote <plugin.json 의 repository> refs/heads/main` 과 그 커밋의 `plugin.json` 원문(`curl`)으로 읽는다. 세션 시작, `/board` 열 때, 활성 상태에서 30분마다, 갱신 직후에 읽고 명령마다 10초를 기다린다. 활성 상태는 아래 「네트워크 조회」 를 따른다
   - 둘 다 version 이 있으면 version 으로 비교한다. version 을 올리지 않은 커밋은 `update` 가 받지 않기 때문이다. 어느 한쪽에 없으면 커밋으로 비교한다
-- 플러그인 갱신: `p` 는 그 설치본의 scope 로 `claude plugin update fos-skills@fos-skills --scope <scope>` 를 돌린다(project·local scope 는 그 프로젝트 폴더에서). 성공하면 입력란에 `/reload-plugins` 를 채우고 Enter 로 새 설치본을 읽는다. 실패하면 toast 에 이유를 보이고 입력란은 그대로다. directory 소스 마켓플레이스의 폴더를 그대로 읽은 설치본(`known_marketplaces.json` 의 directory path 가 `$.plugin.root` 와 같고 어떻게 읽었든(`--plugin-dir` 포함) 같은 설치본이다. 등록되지 않은 다른 폴더만 작업 트리다)은 `claude plugin update` 가 받을 것이 없으므로, `p` 가 그 폴더에서 현재 브랜치가 main 인지, 추적 파일 변경이 없는지, `git fetch origin main` 뒤 fast-forward 할 수 있는지 보고 `git pull --ff-only origin main` 을 돌린다. 하나라도 어긋나면 받지 않고 toast 에 「main 이 아니라서」, 「고치는 중인 파일이 있어서」, 「fast-forward 할 수 없어서」 중 이유를 보인다. 받은 뒤 설치본을 다시 읽어 머리 줄이 새 version 을 보인다. 최신으로 확인됐거나 작업 트리면 `p` 가 없다
+- 플러그인 갱신: `p` 는 그 설치본의 scope 로 `claude plugin update fos-skills@fos-skills --scope <scope>` 를 돌린다(project·local scope 는 그 프로젝트 폴더에서). 새 설치본이 있으면 입력란에 `/reload-plugins` 를 채우고 Enter 로 읽는다. 명령이 성공해도 설치 기록의 version 이나 폴더의 커밋이 그대로면 toast 에 「새로 받은 버전이 없어요」 를 보이고 입력란은 그대로다. 실패하면 toast 에 이유를 보이고 입력란은 그대로다. directory 소스 마켓플레이스의 폴더를 그대로 읽은 설치본(`known_marketplaces.json` 의 directory path 가 `$.plugin.root` 와 같고 어떻게 읽었든(`--plugin-dir` 포함) 같은 설치본이다. 등록되지 않은 다른 폴더만 작업 트리다)은 `claude plugin update` 가 받을 것이 없으므로, `p` 가 그 폴더에서 현재 브랜치가 main 인지, 추적 파일 변경이 없는지, `git fetch origin main` 뒤 fast-forward 할 수 있는지 보고 `git pull --ff-only origin main` 을 돌린다. 하나라도 어긋나면 받지 않고 toast 에 「main 이 아니라서」, 「고치는 중인 파일이 있어서」, 「fast-forward 할 수 없어서」 중 이유를 보인다. 받은 뒤 설치본을 다시 읽어 머리 줄이 새 version 을 보인다. 최신으로 확인됐거나 작업 트리면 `p` 가 없다
 - 단축키 상자: 「단축키」 제목의 테두리 상자 하나에 `s` 오늘 시작, `q` 정할 것 묻기, `n` 오늘 마무리, `e` 세션 끝내기, `a` PR 작성자 필터, `p` 플러그인 갱신(뒤처졌거나 확인하지 못했을 때) 버튼을 모은다. 버튼 폭의 합이 상자보다 넓으면 다음 줄로 넘어간다
 - 열린 PR: 줄마다 작성자를 「@login」 으로 흐리게 붙인다. `a` 는 전체에서 작성자 가나다순으로 돌아 다시 전체로 오며, 필터를 적용한 동안에는 상자 머리에 「작성자 @login」 과 필터 적용 뒤의 수를 보인다. 선택한 작성자의 PR 이 모두 닫히면 전체로 돌아간다. 필터 값은 세션 동안만 남는다
   - 한 번에 100개까지 읽는다(`bin/github.ts` 의 `PR_LIMIT`). 목록이 한도만큼 오면 빠진 PR 이 있을 수 있어 상자 머리의 수와 상태 줄의 PR 수, CI 실패 수에 `+` 를 붙인다. 작성자로 필터링한 수도 전체 목록의 길이로 판정한다
@@ -64,7 +64,7 @@
   - 누른 사람: `ui.press`, `ui.input` 이벤트에는 `origin` 필드가 없다(2026-11-10 사용자 실측에서 `press.origin` 이 모두 `none` 이었다). 그래서 이 두 이벤트의 훅이 `e.origin.kind`, 없으면 호출을 일으킨 쪽 `next.origin.plugin` 을 남기고, 사람이 누른 버튼은 엔진의 호출이라 `engine` 이다. 훅은 `onPress`, `onSubmit` 보다 먼저 돌아 처리가 그 값을 `--origin` 으로 넘겨 `press.origin` 에 남긴다. 나중에 확인할 기록이고 버튼을 막는 조건이 아니다
   - 창 전용 명령(`self`, `press`)과 기존 호출을 위한 `where` 는 orch 명령 표에 없다. 에이전트의 Bash 도구가 `press` 를 부르면 orch 의 PreToolUse hook(`skills/orch/hooks/block-approval-press.ts`)이 거부한다. 창의 `$.process.run` 은 Bash 도구를 거치지 않는다
 - 기준 저장소: Claude 를 띄운 폴더(시작 폴더)의 저장소다. 처음 한 번 `$.session.root()` 로 정해 세션 상태 `fos-skills/board-start` 에 두고, 창 코드를 다시 로드하거나 `/clear`, 압축 뒤에도 그 값을 쓴다. 명령의 `cd` 로는 바뀌지 않고, 옮겨 갔다는 표시도 하지 않는다. 시작 폴더가 워크트리면 주 checkout, git 밖이면 그 폴더다. 창이 부르는 명령(git, gh 조회, orch 스크립트)은 모두 시작 폴더에서 돈다. `root()` 가 없는 host 는 작업 폴더를 쓴다. 근거는 [스펙](../../../docs/features/board/board-session-root/spec.md)이다. `orch board` 같은 명령줄 도구는 지금처럼 부른 폴더나 `--repo` 기준이다
-- 창은 `bin/board-file.ts`에 주 checkout을 넘겨 `finish.board` 또는 기본 경로를 받는다. Git 밖에서는 세션을 시작한 폴더를 넘기며 기본 경로의 기준은 홈이다. 명령이 실패하면 `modules/work-board/locations.ts`의 순서로 기본 경로와 옛 경로를 확인한다. 주 checkout 을 찾는 git 조회가 실패하면 45초 뒤 다시 찾는다. git 저장소가 아니라는 답이면 다시 찾지 않는다.
+- 창은 `bin/board-file.ts`에 주 checkout을 넘겨 `finish.board` 또는 기본 경로를 받는다. Git 밖에서는 세션을 시작한 폴더를 넘기며 기본 경로의 기준은 홈이다. 명령이 실패하면 기본 경로(`modules/work-board/locations.ts`의 `BOARD_FILE`)를 읽는다. 옛 경로의 파일은 읽지 않고, 보드가 없을 때 옮길 자리만 알린다. 주 checkout 을 찾는 git 조회가 실패하면 45초 뒤 다시 찾는다. git 저장소가 아니라는 답이면 다시 찾지 않는다.
 업무 칩은 제목 윗줄, 표시 다음에 `[<도구 이름> <번호>]`(번호가 없으면 `[<도구 이름>]`)로 보인다. 주소가 있으면 링크, 없으면 흐린 글자다. 이름은 orch 설정 `board.task` 의 어댑터가 정한다. 설정이 없으면 주소 호스트가 두레이면 「두레이」, 그 밖은 「업무」이며 주소도 없으면 「업무」다. 제목은 칩 다음 줄에 두 칸 들여 쓴다(칩이 없는 항목은 표시와 제목이 한 줄). 제목 안 `#342` 는 링크로 그리지 않는다. `orch board set <id> --task <주소> --task-ref <번호>` 로 넣는다. PR 번호는 열린 PR 목록과 펼친 보기의 담당·PR 줄에서 저장소 주소의 `[PR #877]` 링크로 그린다. 링크는 밑줄과 색(업무는 청록, PR 은 자주)으로 구분한다. worker 줄의 PR 번호도 「PR #877」 로 적는다. 터미널에서는 OSC 8 링크로 열리고, 지원하지 않는 터미널은 주소를 흐리게 붙인다.
 - 항목: 제목, 담당·PR, 업무 주소(task), 업무 번호(task-ref), 하위 항목(details), 다음 할 일(next), 워크트리(worktree), worker 줄 목록(workers). orch 가 쓰는 필드로 브랜치(branch), 처리한 머지 PR(merged-pr), 사건과 단계 번호의 짝(stages)이 있다. 창은 이 셋을 그리지 않는다. worker 줄의 필드는 `modules/work-board/board.schema.ts` 의 `Worker` 가 정한다
 - Orca 조회(`worker-list`, `check`, `inbox`, `run-current`)는 `--full` 을 붙여 전체 기록으로 읽는다. Orca 1.4.246 부터 `--full` 없이 부르면 줄인 보기라 `dispatchStatus`, `resource`, `from_handle`, `thread_id` 가 빠져 워커 상태와 결정 필요가 비어 보였다
@@ -156,9 +156,9 @@ Claude Code 2.1.329의 `plugin-authoring/types/claude-code.d.ts`에서
 `board.json` 에는 예약을 쓰지 않는다.
 
 창은 열린 PR 뒤, 수동 보드 항목 앞에 「예약」 구역을 그린다. 예약마다 사람이 읽는 주기,
-프롬프트 첫 줄, 다음 실행 시각, 만료 시각을 한 줄에 보인다. 보일 예약이 없으면 구역을 숨긴다.
+프롬프트 첫 줄, 다음 실행 시각을 한 줄에 보이고, 만료 시각은 줄을 눌러 펼친 자리에 보인다. 보일 예약이 없으면 구역을 숨긴다.
 한 번만 도는 예약은 다음 실행 시각이 지나면 빼고, 반복 예약은 도구가 준 수명(`maxAgeMs`)이
-지나면 뺀다. 수명이 0 이면 만료가 없고, 도구가 수명을 주지 않으면 생성 후 7일로 본다.
+지난 뒤 마지막으로 한 번 돌면 뺀다. 수명이 0 이면 만료가 없고, 도구가 수명을 주지 않으면 생성 후 7일로 본다.
 도구가 준 첫 실행 시각의 오프셋은 다음 실행을 cron 식으로 다시 계산할 때도 유지한다.
 렌더는 보이는 줄만 계산하고 상태를 쓰지 않는다. 끝난 예약은 다음 예약 도구 이벤트에서 상태에서도 지운다.
 

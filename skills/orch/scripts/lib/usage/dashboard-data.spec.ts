@@ -1,12 +1,13 @@
 // 로컬 대시보드 탭 JSON(model-measurement 스펙 REQ8, REQ9). 가짜 기록을 넣은 임시 저장소 둘과 기록 없는 저장소 하나로 본다.
 import assert from "node:assert/strict"
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import {
   candidatesJson,
+  recommendation,
   recommendationSnapshot,
   topFor,
   diagnosisJson,
@@ -21,6 +22,7 @@ import {
   weekStart,
   type Context,
 } from "./dashboard-data.ts"
+import { codexTokenFactor, readCodexFactor } from "./codex-token-factor.ts"
 import { createCoordinatorReader } from "./coordinator-tokens.ts"
 import { claudeProjectName } from "./tokens-claude.ts"
 import { createSessionFileReader } from "./session-files.ts"
@@ -430,7 +432,7 @@ test("저장소와 종료 기간과 작업 종류를 함께 고르고 지난 기
   assert.deepEqual(empty.active, [])
 })
 
-test("0달러와 6달러를 평균에 넣고 일부 토큰이 빠진 PR은 비용을 미기록으로 표시한다", () => {
+test("평균 비용은 토큰을 쓴 모델마다 나누고 0달러를 넣으며 일부 토큰이 빠진 PR은 미기록으로 표시한다", () => {
   const recent = new Date(NOW - 60_000).toISOString()
   const second = { dispatch: "retry", at: recent, effective: { agent: "codex", model: "gpt-6.2-sol", effort: "low" }, opened_pr: false, tokens: M(500_000) }
   const first = { dispatch: "open", at: recent, effective: opus, opened_pr: true, tokens: M(1_000_000) }
@@ -446,7 +448,7 @@ test("0달러와 6달러를 평균에 넣고 일부 토큰이 빠진 PR은 비�
   const s = snapshot(context)
   const result = taskCardsJson(s, context, a, "this-week", "impl-planned", 0)
   const card = result.cards.find((c) => c.worker.model === opus.model)!
-  assert.deepEqual([card.done_count, card.cost_observed, card.cost_missing, card.average_cost.value, card.insufficient], [3, 2, 1, 3, true])
+  assert.deepEqual([card.done_count, card.cost_observed, card.cost_missing, card.average_cost.value, card.insufficient], [3, 2, 1, 2.5, true])
   assert.deepEqual(
     card.tasks.map((t) => t.cost.value),
     [0, 6, null],
@@ -459,6 +461,8 @@ test("0달러와 6달러를 평균에 넣고 일부 토큰이 빠진 PR은 비�
     retry.tasks.map((t) => t.key),
     ["4"],
   )
+  // 직접 연 PR 의 2달러에 다른 모델이 연 PR 에서 쓴 1달러를 더한다
+  assert.deepEqual([retry.done_count, retry.cost_observed, retry.cost_missing, retry.average_cost.value], [1, 1, 0, 3])
   assert.equal(retry.cohorts[0].by_size.small.cost_per_pr.value, 3)
 })
 
@@ -529,6 +533,36 @@ test("진단은 토큰을 읽지 못한 PR 을 0 으로 세지 않고, 빠진 �
   assert.ok(alpha().task_tokens.value! > 0)
   assert.equal(alpha().task_tokens.missing, 1)
   assert.equal(alpha().share.missing, 1)
+})
+
+test("옛 Codex 기록의 보정은 tasks 나 report 를 부르기 전과 뒤에 화면과 추천에서 같다", () => {
+  process.env.ORCH_DASHBOARD_REPOS = [a, b].join("\n")
+  const sessions = join(dir, "home", ".codex", "sessions")
+  mkdirSync(sessions, { recursive: true })
+  for (const id of ["a1", "a2", "a3"]) {
+    mkdirSync(join(dir, "codex-accounts", id, "home"), { recursive: true })
+    symlinkSync(sessions, join(dir, "codex-accounts", id, "home", "sessions"))
+  }
+  const ended = new Date(NOW - 1000).toISOString()
+  const sol = { agent: "codex", model: "gpt-6.2-sol", effort: null }
+  const old = record("test/alpha", 1, ended, { tokens: M(4_000_000), tokens_reader: undefined, input_size: { bucket: "small" } }, [{ dispatch: "old", at: ended, effective: sol, opened_pr: true }])
+  write(a, "routing-log.jsonl", [old])
+  write(b, "routing-log.jsonl", [])
+  const context = ctx()
+  context.prices = new Map([["gpt-6.2-sol", { input: 2 }]])
+  const read = () => {
+    const s = snapshot(context)
+    const recommended = recommendation(recommendationSnapshot(context), context, "impl-planned").candidates.find((c) => c.model === sol.model)!
+    return { tokens: taskLogJson(s, a, "1", context)!.tokens, cost: overviewJson(s, context, a, "all").cost_total.value, recommended: recommended.cost_per_pr.value }
+  }
+  const expected = { tokens: M(1_000_000), cost: 2, recommended: 2 }
+  assert.deepEqual(read(), expected)
+  assert.equal(readCodexFactor(a), null, "화면과 추천은 값을 재기만 하고 파일을 쓰지 않는다")
+  // 뒤 저장소에만 고정한 값이 있어도 다시 재지 않고 그 값을 쓴다
+  assert.equal(codexTokenFactor(b), 4)
+  mkdirSync(join(dir, "codex-accounts", "a4", "home"), { recursive: true })
+  symlinkSync(sessions, join(dir, "codex-accounts", "a4", "home", "sessions"))
+  assert.deepEqual(read(), expected)
 })
 
 test("추천은 존재하는 등록 저장소의 최초 배정과 PR을 합치고 표본이 부족해도 관측값을 보인다", () => {

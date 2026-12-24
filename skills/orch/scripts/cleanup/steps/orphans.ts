@@ -5,6 +5,7 @@
 import { appendHistory, loadEntries, saveEntries, updateEntries, withOrphanLock, type Judged } from "../../lib/cleanup/orphan-record.ts"
 import { sendOtherRepoNotice } from "../../lib/cleanup/orphan-notice.ts"
 import { loopPresent, OTHER_REPO_CYCLE_MS } from "../../lib/cleanup/orphan-repos.ts"
+import { readKeys } from "../../core/config-zone.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { defaultBase } from "../../lib/git.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
@@ -17,12 +18,10 @@ export function judged(target: Target): Judged {
   return { key, verdict, fingerprint, path, branch, tip, ahead, dirty: dirtyCount, lastCommitAt, kept: keptIgnored, lost }
 }
 
-// 다른 저장소는 30분에 한 번 본다(loop/steps/orphan-repos.ts)
+// 다른 저장소는 30분에 한 번 본다(loop/steps/orphan-repos.ts). 틀린 slow_sec 은 루프처럼 거절해 던진다
 function cycleMs(repo: string, otherRepo: boolean): number {
   if (otherRepo) return OTHER_REPO_CYCLE_MS
-  const pipeline = loadConfig(repo).pipeline as { slow_sec?: unknown } | undefined
-  const seconds = Number(pipeline?.slow_sec)
-  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0
+  return (readKeys(loadConfig(repo), "pipeline", ["slow_sec"]).slow_sec ?? 0) * 1000
 }
 
 export async function cleanupOrphans(ctx: StepContext, _state: StepState): Promise<StepResult> {
