@@ -42,6 +42,8 @@ export class LimitWaits {
   private freeUntil = 0
   private freeLimit: number | undefined
   private uncounted = 0
+  // 지금까지 들은 늦은 쪽 시각(ms) 가운데 가장 늦은 것
+  private announced = 0
   private readonly stepContext: StepContext
   private readonly state: StepState
   // STOP 줄의 PR 번호. 큐의 시작 준비에서는 `시작 준비` 다
@@ -76,13 +78,24 @@ export class LimitWaits {
     return now < this.freeUntil && (this.asked || !this.state.limitGaveUp)
   }
 
+  // 횟수로 세는 대기에서 한 번에 기다릴 늦은 쪽의 시각. 먼저 풀리는 쪽만 보면 그쪽의 되풀이 거절로 횟수를 다 쓴다.
+  // 앞서 들은 시각이 오기도 전에 더 뒤로 밀렸으면 믿을 수 없는 시각이라 따라가지 않는다
+  private laterReset(error: GhRateLimit, now: number): number | undefined {
+    const later = error.laterResetAt
+    if (later === undefined || later <= now) return undefined
+    const slid = now < this.announced && later > this.announced
+    this.announced = Math.max(this.announced, later)
+    return slid ? undefined : later
+  }
+
   // 한도가 풀리는 시각까지 기다린다. what 은 거절된 일이다. 대기 횟수로 셌으면 참이다
   async wait(error: GhRateLimit, what: string): Promise<boolean> {
     const { stepContext, state, n } = this
     const now = Date.now()
     const free = this.isFree(error, now)
     const step = free ? Math.min(this.uncounted++, BACKOFF_SEC.length - 1) : this.spend(what)
-    const reset = resetOf(error, state.repoDir, now)
+    const later = this.laterReset(error, now)
+    const reset = (free ? undefined : later) ?? resetOf(error, state.repoDir, now)
     // 풀린다던 시각이 지나고도 거절됐으면 그 시각만 믿지 않고 더 기다린다
     const backoff = now + (reset !== undefined && step === 0 ? 1 : BACKOFF_SEC[step]) * 1000
     // 늦은 쪽이 풀리면 그쪽으로 읽을 수 있으므로 그보다 오래 자지 않는다
