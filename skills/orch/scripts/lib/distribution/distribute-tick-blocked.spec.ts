@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { claimMarker, KEY } from "../../../tests/helpers/claims-fixture.ts"
+import { claimMarker, ISSUE, KEY } from "../../../tests/helpers/claims-fixture.ts"
 import { B, MIN, T0, handoff, reserve, world, gitA, tick, waitFile, waits, enqueue, items, setItems, box, patchGh, ledger, kinds } from "../../../tests/helpers/distribute-tick-world.ts"
 import type { World } from "../../../tests/helpers/distribute-tick-world.ts"
 
@@ -67,6 +67,37 @@ describe("기다린 기능을 다른 인스턴스로 넘긴다", () => {
         ["other-b", null],
       ],
     )
+  })
+
+  test("없어진 저장소가 넘긴 기능의 장부 줄은 이슈가 닫혔을 때만 끝내고, 열려 있거나 읽지 못하면 남긴다", async () => {
+    const w = world()
+    mkdirSync(join(w.a.machine, "distribute"), { recursive: true })
+    const at = new Date(T0 - 60 * MIN).toISOString()
+    const gone = join(w.root, "gone")
+    writeFileSync(
+      join(w.a.machine, "distribute", "ledger.json"),
+      JSON.stringify({
+        id: "g1",
+        rows: [
+          { instance: B.id, repo: gone, item: "gone-a", issue: ISSUE, handoff: "ho-gone-a", recordedAt: at },
+          { instance: B.id, repo: gone, item: "gone-b", issue: ISSUE.replace(/7$/, "404"), handoff: "ho-gone-b", recordedAt: at },
+        ],
+      }),
+    )
+    const ends = () => ledger(w.a).map((row) => [row.item, row.endReason ?? null])
+    await tick(w.a, 15)
+    assert.deepEqual(ends(), [
+      ["gone-a", null],
+      ["gone-b", null],
+    ])
+    patchGh(w, (state) => {
+      state.issues[KEY].state = "closed"
+    })
+    await tick(w.a, 30)
+    assert.deepEqual(ends(), [
+      ["gone-a", "issue-closed"],
+      ["gone-b", null],
+    ])
   })
 
   test("죽은 프로세스가 오래전에 남긴 장부 잠금은 회수하고 예약한다", async () => {

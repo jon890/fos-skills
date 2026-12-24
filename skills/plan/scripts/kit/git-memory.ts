@@ -1063,12 +1063,12 @@ export class MemoryGit {
           .join(""),
       )
     }
-    // 두 커밋 사이의 이름 목록(diff --name-only <a> <b>)과 이름 상태(diff --name-status <a> <b>)
+    // 두 커밋 사이의 이름 목록(diff --name-only <a> <b>)과 이름 상태(diff --name-status <a> <b>). merge-tree 와 write-tree 가 낸 트리 id 도 받는다
     const listed = args.includes("--name-only") || args.includes("--name-status")
     if (revs.length === 2 && listed && !args.includes("--cached") && !args.includes("--staged")) {
       if (args.some((a) => a.startsWith("-") && !known.has(a) && !a.startsWith("--diff-filter="))) return unsupported(all)
       const { repo, tree } = this.locate(cwd)
-      const [from, to] = revs.map((rev) => this.treeOf(this.mustResolve(repo, tree, rev)))
+      const [from, to] = revs.map((rev) => this.trees.get(rev) ?? this.treeOf(this.mustResolve(repo, tree, rev)))
       if (args.includes("--name-status")) return ok(this.nameStatus(from, to, filter))
       const end = args.includes("-z") ? "\0" : "\n"
       return ok(
@@ -1934,6 +1934,7 @@ export class MemoryGit {
 
   // merge-tree --write-tree --name-only --no-messages [--merge-base=<커밋>] <a> <b>. 작업 트리를 건드리지 않고 합쳐 본다.
   // 충돌이 없으면 합친 트리 id 한 줄과 0, 있으면 트리 id 와 충돌한 파일 이름 줄과 1 이다(lib/git.ts 의 conflicts 가 읽는 꼴).
+  // 한쪽이 이름을 바꾼 파일은 다른 쪽의 수정을 새 경로에 합친다(mergeTrees).
   // 충돌은 파일 단위로 본다. 양쪽이 같은 파일을 base 와 다르게, 서로 다르게 바꿨으면 충돌이다. 충돌 때 트리 id 는 실제 git 과 값이 다르다
   cmdMergeTree(args: string[], cwd: string, all: string[]): GitResult {
     const flags = ["--write-tree", "--name-only", "--no-messages"]
@@ -1944,18 +1945,8 @@ export class MemoryGit {
     const ours = this.mustResolve(repo, tree, revs[0])
     const theirs = this.mustResolve(repo, tree, revs[1])
     const base = this.treeOf(given === undefined ? this.mergeBase(repo, ours, theirs) : this.mustResolve(repo, tree, given))
-    const [left, right] = [this.treeOf(ours), this.treeOf(theirs)]
-    const merged: Tree = {}
-    const conflicted: string[] = []
-    for (const path of new Set([...Object.keys(base), ...Object.keys(left), ...Object.keys(right)])) {
-      const [b, l, r] = [base[path], left[path], right[path]]
-      const pick = l === b ? r : r === b || r === l ? l : b !== undefined && l !== undefined && r !== undefined ? mergeLines(b, l, r) : null
-      if (pick === null) {
-        conflicted.push(path)
-        merged[path] = `<<<<<<< conflict\n`
-      } else if (pick !== undefined) merged[path] = pick
-    }
-    const id = gitTreeHash(merged)
+    const { merged, conflicted } = mergeTrees(base, this.treeOf(ours), this.treeOf(theirs))
+    const id = this.treeId(merged)
     if (conflicted.length === 0) return ok(`${id}\n`)
     return fail(
       1,
@@ -2486,6 +2477,73 @@ function edits(before: string[], after: string[]): Array<{ start: number; end: n
     out.push({ start: si, end: i, lines: after.slice(sj, j) })
   }
   return out
+}
+
+// git 의 이름 변경 유사도(0~1). 줄이나 64바이트마다 자른 조각 가운데 옮겨 간 바이트를 큰 쪽 크기로 나눈다
+function similarity(before: string, after: string): number {
+  const chunks = (text: string): Map<string, number> => {
+    const bytes = Buffer.from(text)
+    const out = new Map<string, number>()
+    for (let at = 0; at < bytes.length;) {
+      let end = at
+      while (end < bytes.length && end - at < 64) if (bytes[end++] === 10) break
+      const key = bytes.toString("latin1", at, end)
+      out.set(key, (out.get(key) ?? 0) + end - at)
+      at = end
+    }
+    return out
+  }
+  const [from, to] = [chunks(before), chunks(after)]
+  let copied = 0
+  for (const [key, size] of from) copied += Math.min(size, to.get(key) ?? 0)
+  return copied / Math.max(Buffer.byteLength(before), Buffer.byteLength(after), 1)
+}
+
+// 한쪽(side)이 이름을 바꾼 파일. 옛 경로에서 새 경로로 간다. 내용이 같은 것을 먼저, 그다음 절반 넘게 같은 것을 비슷한 순서로 짝짓는다.
+// 실제 git 이 먼저 보는 파일 이름 짝과, 폴더째 옮긴 곳에 다른 쪽이 더한 파일은 다루지 않는다
+function renamesOf(base: Tree, side: Tree): Map<string, string> {
+  const added = Object.keys(side).filter((path) => base[path] === undefined)
+  const gone = Object.keys(base).filter((path) => side[path] === undefined)
+  const pairs = gone.flatMap((old) => added.map((path) => ({ old, path, score: base[old] === side[path] ? 1 : base[old] && side[path] ? Math.min(similarity(base[old], side[path]), 0.999) : 0 })))
+  const found = new Map<string, string>()
+  const taken = new Set<string>()
+  for (const { old, path } of pairs.filter((pair) => pair.score >= 0.5).sort((x, y) => y.score - x.score)) {
+    if (found.has(old) || taken.has(path)) continue
+    found.set(old, path)
+    taken.add(path)
+  }
+  return found
+}
+
+// 두 트리의 세 갈래 합치기. 충돌한 파일의 내용은 실제 git 과 다르다
+function mergeTrees(base: Tree, left: Tree, right: Tree): { merged: Tree; conflicted: string[] } {
+  const merged: Tree = {}
+  const conflicted: string[] = []
+  const put = (path: string, b: string | undefined, l: string | undefined, r: string | undefined): void => {
+    const pick = l === b ? r : r === b || r === l ? l : b !== undefined && l !== undefined && r !== undefined ? mergeLines(b, l, r) : null
+    if (pick === null) {
+      conflicted.push(path)
+      merged[path] = `<<<<<<< conflict\n`
+    } else if (pick !== undefined) merged[path] = pick
+  }
+  const done = new Set<string>()
+  const [ours, theirs] = [renamesOf(base, left), renamesOf(base, right)]
+  for (const old of new Set([...ours.keys(), ...theirs.keys()])) {
+    const [l, r] = [ours.get(old), theirs.get(old)]
+    const paths = [...new Set([l, r].filter((path) => path !== undefined))]
+    done.add(old)
+    for (const path of paths) done.add(path)
+    // 서로 다른 이름으로 바꿨거나, 다른 쪽이 지웠거나, 새 경로에 다른 쪽도 파일을 만들었으면 충돌이다
+    const clash = paths.length > 1 || (l === undefined ? left[old] === undefined || left[paths[0]] !== undefined : r === undefined && (right[old] === undefined || right[l] !== undefined))
+    if (!clash) put(paths[0], base[old], left[l ?? old], right[r ?? old])
+    else
+      for (const path of paths.length > 1 ? [old, ...paths] : paths) {
+        conflicted.push(path)
+        merged[path] = `<<<<<<< conflict\n`
+      }
+  }
+  for (const path of new Set([...Object.keys(base), ...Object.keys(left), ...Object.keys(right)])) if (!done.has(path)) put(path, base[path], left[path], right[path])
+  return { merged, conflicted }
 }
 
 // 줄 단위 세 갈래 합치기. 양쪽이 바꾼 구간이 겹치거나 맞닿으면(같은 내용이 아니면) 충돌로 null 이다. git 의 기본 합치기와 같은 기준이다

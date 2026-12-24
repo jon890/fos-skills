@@ -4,7 +4,8 @@
 // 양쪽이 같은 코드를 쓰고, 역할은 기록의 role 이 정한다. 원격 쪽은 ask, 맥 쪽은 relay 다.
 // 메시지는 인계와 같은 `orchestration send --on`(경계 래퍼를 지난다)로만 보낸다. 주소는 늘 그때의 저장소 경계 설정에서 상대 id 로 읽는다.
 // 잠금: 기록을 바꾸는 함수는 모두 저장소 인계 잠금(lib/distribution/handoff-records.ts 의 lockFile) 안에서 부른다. --sync 가 이미 그 잠금을 잡고 돈다.
-//   worker 에게 답을 전하는 일과 가져오기의 되돌림은 잠금 밖에서 한다(takeFollowups 로 넘긴 일을 board-handoff.ts 의 runRelayFollowups 가 한다).
+//   worker 에게 답을 전하는 일과 가져오기의 되돌림은 잠금 밖에서 한다(board-handoff.ts 의 runRelayFollowups).
+//   전하는 일은 전달 잠금(deliverLockFile)을 따로 잡아 겹친 --sync 와 루프가 같은 답을 두 번 보내지 않게 한다.
 //
 // 원격 쪽
 //   askRelay     받은 인계 기록을 찾고, 질문 검사(core/relay.ts 의 askProblems)와 비공개 낱말 검사 뒤 기록을 만들고 [orch 질문] 을 보낸다.
@@ -12,7 +13,10 @@
 //                전한 worker 질문은 닫은 질문 기록(lib/coordinator/questions.ts 의 dismissQuestion, 이유 relayed <번호>)에 적는다.
 //                그 항목의 첫 열린 질문이면 사건 단계(머지, 배포 등)를 뺀 보드 첫 미완료 단계를 wait "맥에 질문을 전하고 답을 기다린다" 로 바꾸고 원래 표시를 stepMark 에 남긴다.
 //   closeRelay   원격 세션이나 worker 세션의 직접 답. open 일 때만 closed 로 바꾸고 [orch 질문 닫힘] 을 보낸다
-//   받은 답      open 일 때만 적용한다. 바꾼 쪽만 잠금 밖에서 worker 에게 전한다. 되물음은 기록을 닫지 않는다
+//   받은 답      open 일 때만 적용한다. 되물음은 기록을 닫지 않는다
+//   deliverAnswers  맥의 답이 있고 deliveredAt 이 없는 기록을 틱마다 찾아 질문한 worker 에게 전한다. 답을 적은 직후 끊겨도 다음 틱이 이어 간다.
+//                보내기 전에 worker 의 메일함을 보아 이미 있는 답은 다시 보내지 않는다. 전하지 못하면 RELAY-ANSWER 로 한 번 알리고, 살아 있는 동안 알림 없이 다시 보낸다.
+//                그 worker 가 끝나면 한 번 더 알리고 멈춘다. 그 답은 코디네이터가 맡는다
 //   받은 가져오기 열린 질문을 pull 로 닫아 알린 뒤 잠금 밖에서 PR3 의 되돌림을 부른다
 // 맥 쪽
 //   받은 질문    기록과 승인 카드 relay-<번호> 를 만들고 받음(open)을 보낸다. 카드를 올리지 못하면 받음을 보내지 않고 메시지를 처리하지 않은 채 둔다
@@ -58,11 +62,13 @@ import {
 import { previewSha, updateApprovals } from "../board/approvals.ts"
 import { boardSteps, readBoard } from "../board/board.ts"
 import { stagesOf } from "../../core/board-pr-stages.ts"
+import { withoutFollowUpTurn } from "../../core/follow-up-turn.ts"
+import { LIVE_DISPATCH } from "../../core/workers.ts"
 import { parseEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
 import { writeBoard } from "../board/board-file.ts"
 import type { BoardOp } from "../../../../../modules/work-board/ops.ts"
 import { issueTitle, parseIssueUrl } from "./claims.ts"
-import { lockFile, readRecord, readRecords, recordedAtOf, writeRecord, type Env, type HandoffRecord, type Peer } from "./handoff-records.ts"
+import { deliverLockFile, lockFile, readRecord, readRecords, recordedAtOf, writeRecord, type Env, type HandoffRecord, type Peer } from "./handoff-records.ts"
 import { unattended } from "../machine/machine-config.ts"
 import { orcaJson } from "../orca.ts"
 import { pathOf } from "../paths.ts"
@@ -74,15 +80,6 @@ import { sendToWorker } from "../../worker/send-to-worker.ts"
 
 export type Lines = string[]
 export type Result = { code: number; lines: Lines }
-
-// 잠금 밖에서 할 일. 질문한 worker 에게 맥의 답을 전한다. 가져오기의 되돌림은 받은 기록이 소유한다(board-handoff.ts 의 runRelayFollowups)
-export type FollowUp = { kind: "deliver"; id: string; dispatch: string; message: string; answer: string }
-let pending: FollowUp[] = []
-export function takeFollowups(): FollowUp[] {
-  const out = pending
-  pending = []
-  return out
-}
 
 const iso = (ms = Date.now()) => new Date(ms).toISOString()
 const time = (value: string | undefined) => (value ? Date.parse(value) : null)
@@ -504,8 +501,7 @@ function receiveAnswer(env: Env, m: AnswerMessage, peer: Peer, messageId: string
   writeRelay(env.repo, rec)
   const lines = settleStep(env, rec.item)
   reply("applied")
-  if (rec.worker) pending.push({ kind: "deliver", id: rec.id, dispatch: rec.worker.dispatch, message: rec.worker.message, answer: m.body })
-  else lines.push(`RELAY-ANSWER ${rec.id} ${rec.item ?? "-"}`)
+  // 질문한 worker 에게 전하거나 RELAY-ANSWER 로 알리는 일은 잠금을 푼 뒤 deliverAnswers 가 이 기록을 보고 한다
   return { outcome: "done", lines }
 }
 
@@ -752,7 +748,7 @@ export function renotice(env: Env, runId: string, told: Set<string> = new Set())
         }
       }
       lines.push(`RELAY-QUESTION ${rec.id} ${peer?.environment ?? rec.peer} ${rec.issue}`)
-    } else if (rec.role === "ask" && rec.state === "answered" && rec.answeredBy === "mac" && !rec.deliveredAt) {
+    } else if (undelivered(rec)) {
       lines.push(`RELAY-ANSWER ${rec.id} ${rec.item ?? "-"}`)
     }
   }
@@ -767,28 +763,95 @@ export async function workerSend(args: string[]): Promise<{ code: number; out: s
   return { code: done.timedOut ? 1 : done.code, out: done.stdout.trim() }
 }
 
-// 짧은 출력이 REPLIED(깨운 것)나 SENT 일 때만 전한 것으로 본다. no-wake 나 ENDED 는 끝난 dispatch 라 코디네이터가 다시 띄운 worker 에게 전한다
+// 짧은 출력에 REPLIED(깨운 것)나 SENT 줄이 있을 때만 전한 것으로 본다. no-wake 나 ENDED 는 끝난 dispatch 라 코디네이터가 다시 띄운 worker 에게 전한다.
+// 다른 Run 의 dispatch 이거나 보내는 방법을 바꿔 다시 보냈으면 앞에 NOTE 줄이 붙으므로 모든 줄을 본다
 export function delivered(out: string): boolean {
-  const first = out.split("\n").find((line) => /^(REPLIED|SENT|ENDED|NOTE|FAIL|DELIVERED|RESUMED|RESTARTED|FOLLOW-UP)\b/.test(line)) ?? ""
-  return (/^REPLIED\b/.test(first) && !/\bno-wake\b/.test(first)) || /^SENT\b/.test(first)
+  return out.split("\n").some((line) => /^SENT\b/.test(line) || (/^REPLIED\b/.test(line) && !/\bno-wake\b/.test(line)))
 }
 
-// 맥의 답을 질문한 worker 에게 전한다. 잠금 밖에서 보내고, 전했으면 잠금 안에서 deliveredAt 을 적는다
-export async function deliverAnswer(env: Env, f: FollowUp, runId: string): Promise<Lines> {
-  const body = `질문 ${f.id} 에 맥에서 사용자가 답했다.\n\n${f.answer}`
-  const sent = await workerSend(["--dispatch", f.dispatch, "--body", body, "--reply-to", f.message, "--run", runId])
-  if (!delivered(sent.out))
-    return [
-      `RELAY-ANSWER ${f.id} ${readRelay(env.repo, f.id)?.item ?? "-"} worker 에게 전하지 못했다(${oneLine(sent.out) || `종료 ${sent.code}`}). 코디네이터가 다시 띄운 worker 에게 전하고 \`orch relay show ${f.id} --delivered\` 를 부른다`,
-    ]
-  await locked(lockFile(env.repo), () => {
-    const rec = readRelay(env.repo, f.id)
-    if (rec && !rec.deliveredAt) {
-      rec.deliveredAt = iso()
-      writeRelay(env.repo, rec)
+const undelivered = (rec: RelayRecord): boolean => rec.role === "ask" && rec.state === "answered" && rec.answeredBy === "mac" && !rec.deliveredAt
+
+// 질문한 worker 의 상태. 끝난 것과 읽지 못한 것을 나눈다. 읽지 못했으면 다음 틱에 다시 본다
+type Asker = { state: "live" | "ended"; handle: string } | { state: "unknown"; error: string }
+function askerOf(dispatch: string): Asker {
+  const shown = orcaJson<{ dispatch?: { status?: unknown; assigneeHandle?: unknown }; worker?: { agentTerminalHandle?: unknown } }>(["orchestration", "worker-show", "--dispatch", dispatch])
+  // 없어진 dispatch 는 다시 살아나지 않는다
+  if (!shown.ok) return /\bdispatch_not_found\b/.test(shown.error) ? { state: "ended", handle: "" } : { state: "unknown", error: shown.error }
+  const handle = String(shown.data?.worker?.agentTerminalHandle || shown.data?.dispatch?.assigneeHandle || "")
+  return { state: LIVE_DISPATCH.has(String(shown.data?.dispatch?.status)) ? "live" : "ended", handle }
+}
+
+// 이 본문이 worker 의 메일함에 이미 있는가. 보낸 직후 끊기면 deliveredAt 없이 메시지만 남는다. 메일함을 읽지 못하면 이유를 돌려준다
+function inMailbox(dispatch: string, handle: string, body: string): boolean | { error: string } {
+  for (const terminal of new Set([`dispatch:${dispatch}`, handle].filter(Boolean))) {
+    const inbox = orcaJson<{ messages?: Array<{ body?: unknown }> }>(["orchestration", "inbox", "--terminal", terminal, "--limit", "200"])
+    if (!inbox.ok) return { error: inbox.error }
+    if ((inbox.data?.messages ?? []).some((m) => typeof m.body === "string" && withoutFollowUpTurn(m.body) === body)) return true
+  }
+  return false
+}
+
+// 맥의 답 가운데 worker 에게 전하지 않은 것을 전한다. 저장소 인계 잠금 밖에서 부른다
+export async function deliverAnswers(env: Env, runId: string): Promise<Lines> {
+  if (!readRelays(env.repo).some(undelivered)) return []
+  return locked(deliverLockFile(env.repo), async () => {
+    const lines: Lines = []
+    for (const { id } of readRelays(env.repo).filter(undelivered)) {
+      // 앞 기록을 전하는 사이 코디네이터가 직접 전했다고 적었을 수 있어 다시 읽는다
+      const rec = readRelay(env.repo, id)
+      if (rec && undelivered(rec)) lines.push(...(await deliverAnswer(env, rec, runId)))
     }
+    return lines
   })
-  return [`RELAY-DELIVERED ${f.id} ${f.dispatch}`]
+}
+
+// noticedRun 의 뒤에 붙으면 worker 가 끝나기 전에(또는 상태를 모른 채) 알린 것이다. 그 worker 가 끝나면 코디네이터가 맡아야 해 한 번 더 알린다
+const RETRYING = " retrying"
+
+async function deliverAnswer(env: Env, rec: RelayRecord, runId: string): Promise<Lines> {
+  const told = `RELAY-ANSWER ${rec.id} ${rec.item ?? "-"}`
+  if (!rec.worker) return rec.noticedRun ? [] : failed(env, rec.id, runId, told)
+  const { dispatch, message } = rec.worker
+  const asker = askerOf(dispatch)
+  // 끝난 worker 의 답은 이미 알려 코디네이터가 맡았다
+  if (asker.state === "ended" && rec.noticedRun && !rec.noticedRun.endsWith(RETRYING)) return []
+  const body = `질문 ${rec.id} 에 맥에서 사용자가 답했다.\n\n${rec.answer ?? ""}`.trim()
+  const there = asker.state === "unknown" ? { error: asker.error } : inMailbox(dispatch, asker.handle, body)
+  let why: string | null = null
+  if (typeof there === "object") why = there.error
+  else if (!there) {
+    const sent = await workerSend(["--dispatch", dispatch, "--body", body, "--reply-to", message, "--run", runId])
+    if (!delivered(sent.out)) why = sent.out || `종료 ${sent.code}`
+  } else if (asker.state === "ended") why = "답은 메일함에 이미 있지만 worker 가 끝나 읽었는지 알 수 없다"
+  if (why === null) {
+    await edit(env, rec.id, (now) => {
+      now.deliveredAt = iso()
+    })
+    return [`RELAY-DELIVERED ${rec.id} ${dispatch}`]
+  }
+  const mark = `\`orch relay show ${rec.id} --delivered\` 를 부른다`
+  const line = `${told} worker 에게 전하지 못했다(${oneLine(why)}). `
+  if (asker.state === "ended") return failed(env, rec.id, runId, `${line}${there === true ? "답이 반영됐는지 먼저 보고, 아니면 " : ""}코디네이터가 다시 띄운 worker 에게 전하고 ${mark}`)
+  if (rec.noticedRun) return []
+  return failed(env, rec.id, `${runId}${RETRYING}`, `${line}다음 틱부터 알림 없이 다시 전한다. 코디네이터가 직접 전했으면 ${mark}`)
+}
+
+// 전하지 못한 답을 알린다. 주 Run 이 바뀌면 renotice 가 다시 알린다
+async function failed(env: Env, id: string, noticed: string, line: string): Promise<Lines> {
+  await edit(env, id, (now) => {
+    now.noticedRun = noticed
+  })
+  return [line]
+}
+
+// 아직 전하지 않은 기록을 저장소 인계 잠금 안에서 다시 읽고 고친다
+async function edit(env: Env, id: string, change: (rec: RelayRecord) => void): Promise<void> {
+  await locked(lockFile(env.repo), () => {
+    const rec = readRelay(env.repo, id)
+    if (!rec || !undelivered(rec)) return
+    change(rec)
+    writeRelay(env.repo, rec)
+  })
 }
 
 // 질문한 worker 에게 맥에 전했다는 안내를 보낸다. 실패해도 질문은 이미 보냈으니 줄만 낸다

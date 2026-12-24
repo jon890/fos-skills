@@ -15,6 +15,7 @@
 //     6. 이번 실행의 nonce 를 담은 go 를 쓴다. 이때부터 셸이 exec 로 에이전트가 되어 세션에 붙는다. 옛 터미널을 닫은 뒤라 한 세션에 두 프로세스가 붙지 않는다
 //     7. 새 터미널의 agentIdentity 가 요청 에이전트이고 화면이 idle, error, interrupted 가 될 때까지 기다린다
 //        (resume 한 화면은 앞 대화의 한도 오류 줄이 다시 그려져 error 로 보일 수 있다)
+//        다른 계정의 세션이라는 선택 창(core/screen.ts 의 otherAccountPrompt)이 뜨면 시한을 기다리지 않고 멈춘다. 그 창에서 대신 고르지 않는다
 //     8. worker-start --task <T> --terminal <새> --worktree path:<W> --run <Run> 으로 같은 Task 에 잇는다.
 //        Task 가 failed, blocked 면 --retry-of <옛 dispatch> 를 붙인다
 //        대기열의 코디네이터가 바뀌어 연결을 확실히 거절당하면 새 터미널을 닫고 자리를 돌려준다. 닫기에 실패하면 그 터미널 자리를 계속 센다.
@@ -44,7 +45,8 @@
 //                  같은 세션이 이미 다른 터미널에서 돌거나 확인하지 못한 것도 이 단계다(NEXT 는 두 터미널을 보고 고르는 명령).
 //                  새 터미널을 열지 못한 것도 이 단계다(NEXT 는 같은 명령)
 //     cleanup      3 / abandon 이 실패했으면 그대로 / 닫는다 / 같은 명령(옛 터미널 닫기가 실패했으면 그것부터)
-//     start-agent  3 / 정리됨 / 닫는다 / 같은 명령(정리된 dispatch 를 settled 로 받는다)
+//     start-agent  3 / 정리됨 / 닫는다 / 같은 명령(정리된 dispatch 를 settled 로 받는다).
+//                  다른 계정의 세션이면 다시 불러도 같은 창이 뜨므로 orch worker launch --task …(새 터미널의 새 worker)
 //     link         1 / 정리됨 / 닫지 않고 handle 을 낸다 / orch worker launch --task … -- --terminal <새> 하나. 같은 명령은 안내하지 않는다.
 //                  잇기 전 Task 상태를 읽지 못한 것도 이 단계다(NEXT 는 상태 확인 뒤 worker-start)
 //     3~7 단계에서 새 터미널을 닫지 못하면 RESUME-WARN 으로 그 handle 을 알린다. 잇기 뒤 기록이나 보드 줄 바꾸기 실패는 RESUME-WARN 으로 내고 RESUMED 를 낸다.
@@ -82,7 +84,7 @@ import { checkLaunchSettings } from "../lib/accounts/model-check.ts"
 import { shQuote } from "../lib/py.ts"
 import { FOUND, GO, readFound, writeRequest } from "../lib/launch/resume.ts"
 import type { Agent } from "../lib/launch/resume.ts"
-import { classify, screenLines, screenTail } from "../core/screen.ts"
+import { classify, otherAccountPrompt, screenLines, screenTail } from "../core/screen.ts"
 import { checkWorkerOrch, installedLauncherDir } from "../lib/launch/worker-path.ts"
 import { isStructured, limitedScreen, terminalRows } from "../lib/worker/sessions.ts"
 import { LIVE_DISPATCH, worktreePaths } from "../lib/worker/workers.ts"
@@ -247,7 +249,7 @@ async function waitFound(dir: string, until: number) {
   }
 }
 
-async function waitAgent(handle: string, agent: Agent, until: number): Promise<{ ready: boolean; state: string; lines: string[] }> {
+async function waitAgent(handle: string, agent: Agent, until: number): Promise<{ ready: boolean; state: string; lines: string[]; otherAccount?: true }> {
   let state = "unknown"
   let lines: string[] = []
   for (;;) {
@@ -261,12 +263,25 @@ async function waitAgent(handle: string, agent: Agent, until: number): Promise<{
       lines = screenOf(handle) ?? lines
       state = classify(lines)
       if (READY_STATES.has(state)) return { ready: true, state, lines }
+      // 기다려도 풀리지 않는다. 이 창에서 대신 고르지 않는다
+      if (otherAccountPrompt(lines)) return { ready: false, state, lines, otherAccount: true }
     } else {
       state = `agentIdentity=${identity === null ? "-" : String(identity)}`
     }
     if (Date.now() > until) return { ready: false, state, lines }
     await sleep(AGENT_POLL_MS)
   }
+}
+
+// 다른 계정의 세션이라 같은 resume 으로는 이을 수 없을 때의 NEXT. 명령을 그대로 옮겨 쓰게 설명을 앞에 둔다
+function relaunchNext(target: Target, recovery: string[]): string {
+  const command = recovery.map(shQuote).join(" ")
+  const first = `같은 resume 을 다시 부르지 않는다. ${orchWord()} worker --help 의 「끊긴 worker 다시 띄우기」 대로 지시서에 재개 절을 쓴 뒤`
+  const tasks = orcaJson<Json>(["orchestration", "task-list", "--run", target.run])
+  const status = tasks.ok ? text(objectOr((Array.isArray(tasks.data.tasks) ? tasks.data.tasks : []).find((t) => objectOr(t).id === target.task)).status) : ""
+  const retry = `--retry-of ${shQuote(target.dispatch)}`
+  if (!status) return `${first}, Task 상태를 확인해 failed, blocked 면 ${retry} 를 붙여 ${command}`
+  return `${first} ${command}${status === "failed" || status === "blocked" ? ` ${retry}` : ""}`
 }
 
 // 같은 세션이 이미 돌고 있는지 본다. 없으면 null, 연결할 수 있는 터미널이면 그것이고, 나머지는 두 번째를 띄우지 않게 던진다.
@@ -324,6 +339,8 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   const started = Date.now()
   const deadline = started + timeoutMs
   const again = `${orchWord()} worker resume --dispatch ${shQuote(dispatchId)}`
+  const recoverySpec = readLaunch(repo, dispatchId)?.spec ?? "<지시서 경로>"
+  const recovery = [orchWord(), "worker", "launch", "--spec", recoverySpec, "--repo", repo, "--task", target.task, "--run", target.run]
   emit(`RESUME-TARGET ${dispatchId} kind=${target.kind} task=${target.task} worktree=${target.worktree} agent=${target.agent}`)
   if (target.kind === "limited") emit(["RESUME-SCREEN", ...target.screen.map((line) => `  ${line}`)].join("\n"), [], { fix: true })
   const pluginDir = target.kind === "limited" && target.agent === "claude" && target.oldTerminal ? oldPluginDir(target.oldTerminal) : null
@@ -406,11 +423,9 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
       // 7. 에이전트 준비
       const ready = await waitAgent(fresh, target.agent, deadline)
       if (!ready.ready) {
-        throw new Fail(
-          "start-agent",
-          `시한 안에 ${target.agent} 가 입력을 받을 화면이 되지 않았다(마지막 상태 ${ready.state})${ready.lines.length ? `\n${ready.lines.map((l) => `  ${l}`).join("\n")}` : ""}`,
-          again,
-        )
+        const screen = ready.lines.length ? `\n${ready.lines.map((l) => `  ${l}`).join("\n")}` : ""
+        if (ready.otherAccount) throw new Fail("start-agent", `세션 ${session} 이 다른 계정의 세션이라는 선택 창이 떠서 멈췄다${screen}`, relaunchNext(target, recovery))
+        throw new Fail("start-agent", `시한 안에 ${target.agent} 가 입력을 받을 화면이 되지 않았다(마지막 상태 ${ready.state})${screen}`, again)
       }
     }
   } catch (error) {
@@ -432,8 +447,6 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     emit(`RESUME-ATTACHED ${terminal} ${attached.dispatch}`)
   }
   // 8. 같은 Task 에 잇는다. 연결 결과가 불명확하면 터미널을 보존하고 재시도하지 않는다
-  const recoverySpec = readLaunch(repo, dispatchId)?.spec ?? "<지시서 경로>"
-  const recovery = [orchWord(), "worker", "launch", "--spec", recoverySpec, "--repo", repo, "--task", target.task, "--run", target.run]
   const tasks = orcaJson<Json>(["orchestration", "task-list", "--run", target.run])
   if (!tasks.ok) {
     // Task 상태를 모르면 --retry-of 를 정하지 못한다. 터미널은 남긴다

@@ -10,7 +10,8 @@ import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 
 // 열린 PR 조회의 한도와 칸. 세션 마무리(skills/orch/scripts/session/report.ts)도 같은 값으로 GitHub 포트를 부른다
-export const PR_LIMIT = 30
+// 창은 register.js 의 PR_LIMIT 로 목록이 잘렸는지 판정한다. 두 값이 같은지는 tests/github.spec.ts 가 본다
+export const PR_LIMIT = 100
 export const PR_FIELDS = "number,title,isDraft,mergeStateStatus,headRefName,statusCheckRollup,author"
 export const PR_ARGS = ["pr", "list", "--state", "open", "--limit", String(PR_LIMIT), "--json", PR_FIELDS]
 export const URL_ARGS = ["repo", "view", "--json", "url", "--jq", ".url"]

@@ -6208,6 +6208,479 @@
     "code": 0,
     "stdout": "2\n"
    }
+  },
+  {
+   "cwd": ".",
+   "git": [
+    "init",
+    "-q",
+    "-b",
+    "main",
+    "r"
+   ],
+   "note": "이름 변경 저장소",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "r/docs/g.md",
+   "text": "1줄\n2줄\n3줄\n4줄\n5줄\n6줄\n7줄\n8줄\n"
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "이름 변경 처음 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "init"
+   ],
+   "note": "이름 변경 처음 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "move"
+   ],
+   "note": "옮기는 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "rm",
+    "-q",
+    "docs/g.md"
+   ],
+   "note": "문서를 옮긴다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "r/skills/g.md",
+   "text": "1줄\n2줄\n3줄\n4줄\n5줄\n6줄\n7줄\n8줄\n"
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "옮긴 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "move"
+   ],
+   "note": "옮긴 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "moveedit"
+   ],
+   "note": "옮기며 고치는 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "r/skills/g.md",
+   "text": "1줄\n2줄\n3줄\n4줄\n5줄\n6줄\n7줄\n끝\n"
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "옮기며 고친 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "moveedit"
+   ],
+   "note": "옮기며 고친 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "edit",
+    "main"
+   ],
+   "note": "고치는 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "r/docs/g.md",
+   "text": "고친 줄\n2줄\n3줄\n4줄\n5줄\n6줄\n7줄\n8줄\n"
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "고친 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "edit"
+   ],
+   "note": "고친 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "other",
+    "main"
+   ],
+   "note": "다른 이름으로 옮기는 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "rm",
+    "-q",
+    "docs/g.md"
+   ],
+   "note": "다른 이름으로 옮기려고 지운다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "r/skills/h.md",
+   "text": "1줄\n2줄\n3줄\n4줄\n5줄\n6줄\n7줄\n8줄\n"
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "다른 이름 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "other"
+   ],
+   "note": "다른 이름 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "gone",
+    "main"
+   ],
+   "note": "지우는 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "rm",
+    "-q",
+    "docs/g.md"
+   ],
+   "note": "문서를 지운다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "지운 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "gone"
+   ],
+   "note": "지운 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "checkout",
+    "-q",
+    "-b",
+    "replaced",
+    "main"
+   ],
+   "note": "내용이 다른 파일로 바꾸는 브랜치",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "rm",
+    "-q",
+    "docs/g.md"
+   ],
+   "note": "바꾸려고 지운다",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "write": "r/skills/g.md",
+   "text": "전혀\n다른\n글\n"
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "add",
+    "-A"
+   ],
+   "note": "바꾼 스테이징",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "commit",
+    "-q",
+    "-m",
+    "replaced"
+   ],
+   "note": "바꾼 커밋",
+   "expect": {
+    "code": 0,
+    "stdout": ""
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "merge-tree",
+    "--write-tree",
+    "--name-only",
+    "--no-messages",
+    "move",
+    "edit"
+   ],
+   "note": "옮긴 쪽과 고친 쪽을 합쳐 본다",
+   "expect": {
+    "code": 0,
+    "stdout": "<c41>\n"
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "merge-tree",
+    "--write-tree",
+    "--name-only",
+    "--no-messages",
+    "edit",
+    "moveedit"
+   ],
+   "note": "고친 쪽에서 옮긴 쪽을 합쳐 본다",
+   "expect": {
+    "code": 0,
+    "stdout": "<c42>\n"
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "merge-tree",
+    "--write-tree",
+    "--name-only",
+    "--no-messages",
+    "move",
+    "other"
+   ],
+   "note": "서로 다른 이름으로 옮긴 쪽을 합쳐 본다",
+   "expect": {
+    "code": 1,
+    "stdout": "<c43>\ndocs/g.md\nskills/g.md\nskills/h.md\n"
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "merge-tree",
+    "--write-tree",
+    "--name-only",
+    "--no-messages",
+    "move",
+    "gone"
+   ],
+   "note": "옮긴 쪽과 지운 쪽을 합쳐 본다",
+   "expect": {
+    "code": 1,
+    "stdout": "<c44>\nskills/g.md\n"
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "merge-tree",
+    "--write-tree",
+    "--name-only",
+    "--no-messages",
+    "replaced",
+    "edit"
+   ],
+   "note": "비슷하지 않은 파일은 옮긴 것으로 보지 않는다",
+   "expect": {
+    "code": 1,
+    "stdout": "<c45>\ndocs/g.md\n"
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "diff",
+    "--no-renames",
+    "-z",
+    "--name-only",
+    "move",
+    "c68290590a5ee3e9ff92fe1c5d1e1569e1959b49"
+   ],
+   "note": "합친 트리와 옮긴 커밋의 차이",
+   "expect": {
+    "code": 0,
+    "stdout": "skills/g.md\u0000"
+   }
+  },
+  {
+   "cwd": "r",
+   "git": [
+    "diff",
+    "--no-renames",
+    "-z",
+    "--name-only",
+    "edit",
+    "c68290590a5ee3e9ff92fe1c5d1e1569e1959b49"
+   ],
+   "note": "합친 트리와 고친 커밋의 차이",
+   "expect": {
+    "code": 0,
+    "stdout": "docs/g.md\u0000skills/g.md\u0000"
+   }
   }
  ]
 }

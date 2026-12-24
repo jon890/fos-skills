@@ -3,10 +3,11 @@
 // (워크트리는 `.git` 폴더와 linkedWorktree). 진입점(bin/orch.ts)이 `orch study <동작>` 을 이 스크립트로 푸는지 함수로 본다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, test } from "node:test"
+import { afterEach, beforeEach, describe, mock, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
@@ -59,6 +60,31 @@ function seed(name: string, text: string): string {
 }
 
 const today = localDate()
+
+// 다른 실행이 후보 폴더의 잠금을 쥔 상태를 만든다. 이쪽이 기다리면 그 실행의 쓰기(work)를 하고 잠금을 푼다.
+// 잠금을 보지 않는 코드는 기다리지 않고 먼저 쓰므로, 그때는 이쪽이 끝난 뒤에도 waited 가 false 다
+async function whileLocked<T>(work: () => void, action: () => Promise<T>): Promise<{ result: T; waited: boolean }> {
+  mkdirSync(dir, { recursive: true })
+  const lock = join(dir, ".lock")
+  writeFileSync(lock, "다른 실행")
+  let waited = false
+  const wait = mock.method(Atomics, "wait", () => {
+    if (!waited) {
+      work()
+      rmSync(lock)
+    }
+    waited = true
+    return "timed-out"
+  })
+  try {
+    return { result: await action(), waited }
+  } finally {
+    wait.mock.restore()
+    rmSync(lock, { force: true })
+  }
+}
+
+const saved = (topic: string, status = "후보") => `---\n주제: ${topic}\n질문: 먼저 적은 질문\n생긴 곳: o\n참고:\n상태: ${status}\n적은 날: ${today}\n---\n`
 
 describe("파일 읽기", () => {
   test("상태 칸의 첫머리 낱말이 상태다", async () => {
@@ -128,6 +154,31 @@ describe("add", () => {
     assert.match(r.stderr, /--origin 를 준다/)
   })
 
+  test("다른 worker 가 같은 이름을 먼저 저장하는 중이면 기다렸다가 거절하고 먼저 적은 후보를 덮어쓰지 않는다", async () => {
+    const file = join(dir, "a.md")
+    const { result: r, waited } = await whileLocked(
+      () => writeFileSync(file, saved("낙관적 잠금")),
+      () => addOne("a", "낙관적 잠금"),
+    )
+    assert.equal(waited, true, "잠금을 기다리지 않고 저장했다")
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stderr, /같은 후보가 이미 있다\(후보\)/)
+    assert.equal(readFileSync(file, "utf8"), saved("낙관적 잠금"))
+    assert.deepEqual(readdirSync(dir), ["a.md"])
+  })
+
+  test("주제나 질문에 유니코드 줄 구분 문자가 들어도 빈칸으로 바꿔 적어 목록에서 사라지지 않는다", async () => {
+    for (const [slug, mark] of [
+      ["line", "\u2028"],
+      ["paragraph", "\u2029"],
+    ]) {
+      assert.equal((await addOne(slug, `${slug}${mark}잠금`)).code, 0)
+      assert.equal((await run("list")).stdout.includes(`${slug}\t${today}\t후보\t${slug} 잠금\n`), true, slug)
+      assert.equal((await run("set", "--slug", slug, "--status", "리뷰함", "--note", `다시${mark}본다`)).code, 0)
+      assert.equal((await run("list", "--open")).stdout.includes(`${slug}\t${today}\t리뷰함: 다시 본다\t${slug} 잠금\n`), true, slug)
+    }
+  })
+
   test("옛 표 파일이 남아 있으면 stderr 에 옮기라고 알리고 계속한다", async () => {
     seed("candidates.md", readFileSync(FIXTURE, "utf8"))
     const r = await addOne("a", "a")
@@ -161,6 +212,18 @@ describe("set", () => {
     r = await run("set", "--slug", "b", "--status", "리뷰함", "--note", "x")
     assert.equal(r.code, 1)
     assert.match(r.stderr, /바꿀 수 있는 상태: 없다/)
+  })
+
+  test("다른 실행이 후보를 빼는 중이면 기다렸다가 바뀐 상태로 판단해 뺀 후보를 다시 열지 않는다", async () => {
+    const file = seed("a.md", saved("낙관적 잠금"))
+    const { result: r, waited } = await whileLocked(
+      () => writeFileSync(file, saved("낙관적 잠금", "뺌: 이미 안다")),
+      () => run("set", "--slug", "a", "--status", "리뷰함", "--note", "공부한다"),
+    )
+    assert.equal(waited, true, "잠금을 기다리지 않고 저장했다")
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stderr, /뺌 에서 리뷰함 로 바꿀 수 없다/)
+    assert.match(readFileSync(file, "utf8"), /^상태: 뺌: 이미 안다$/m)
   })
 
   test("없는 후보는 1, 모르는 상태와 메모 없음은 사용법 오류다", async () => {
@@ -263,6 +326,69 @@ describe("migrate", () => {
     assert.equal(r.code, 1)
     assert.match(r.stderr, /8 번이 앞 줄과 slug 나 주제가 겹친다: minio-key-length/)
     assert.deepEqual(readdirSync(dir), ["candidates.md"])
+  })
+
+  test("후보를 만든 뒤 옛 파일을 옮기지 못하고 끊겨도 같은 명령을 다시 돌리면 마저 옮긴다", async () => {
+    const legacy = seed("candidates.md", readFileSync(FIXTURE, "utf8"))
+    const rename = fs.renameSync
+    const broken = mock.method(fs, "renameSync", (from: string, to: string) => {
+      if (from === legacy) throw Object.assign(new Error("옮기는 중에 끊겼다"), { code: "EIO" })
+      rename(from, to)
+    })
+    syncBuiltinESMExports()
+    try {
+      const r = await run("migrate", ...slugArgs(), "--trash", trash)
+      assert.equal(r.code, 1)
+      assert.match(r.stderr, /옮기는 중에 끊겼다/)
+    } finally {
+      broken.mock.restore()
+      syncBuiltinESMExports()
+    }
+    assert.equal(readdirSync(dir).length, 9)
+    const r = await run("migrate", ...slugArgs(), "--trash", trash)
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(r.stdout, `MIGRATED 8 ${dir}\nTRASHED ${legacy} ${join(trash, "candidates.md")}\n`)
+    assert.equal(readdirSync(dir).length, 8)
+  })
+
+  test("끊긴 뒤 내용이 달라진 후보가 있으면 덮어쓰지 않고 1 이다", async () => {
+    seed("candidates.md", readFileSync(FIXTURE, "utf8"))
+    const file = seed("minio-key-length.md", saved("S3 호환 저장소의 키 구조와 MinIO 의 파일 이름 길이 한도"))
+    const r = await run("migrate", ...slugArgs(), "--trash", trash)
+    assert.equal(r.code, 1)
+    assert.match(r.stderr, /1 번과 같은 후보가 이미 있다/)
+    assert.equal(readFileSync(file, "utf8"), saved("S3 호환 저장소의 키 구조와 MinIO 의 파일 이름 길이 한도"))
+  })
+
+  test("앞 실행이 만든 파일이 있어도 다른 후보와 주제가 겹치면 옮기지 않고 1 이다", async () => {
+    const legacy = seed("candidates.md", readFileSync(FIXTURE, "utf8"))
+    assert.equal((await run("migrate", ...slugArgs(), "--trash", trash)).code, 0)
+    writeFileSync(legacy, readFileSync(join(trash, "candidates.md")))
+    utimesSync(legacy, new Date(), new Date())
+    seed("other.md", saved("ClickHouse 쿼리 메모리 한도"))
+    const r = await run("migrate", ...slugArgs(), "--trash", trash)
+    assert.equal(r.code, 1)
+    assert.match(r.stderr, /3 번과 같은 후보가 이미 있다: .*other\.md/)
+    assert.equal(existsSync(legacy), true)
+  })
+
+  test("휴지통이 다른 볼륨이라 이름을 바꿀 수 없으면 복사한 뒤 옛 파일을 지운다", async () => {
+    const legacy = seed("candidates.md", readFileSync(FIXTURE, "utf8"))
+    const rename = fs.renameSync
+    const crossed = mock.method(fs, "renameSync", (from: string, to: string) => {
+      if (from === legacy) throw Object.assign(new Error("cross-device link"), { code: "EXDEV" })
+      rename(from, to)
+    })
+    syncBuiltinESMExports()
+    try {
+      const r = await run("migrate", ...slugArgs(), "--trash", trash)
+      assert.equal(r.code, 0, r.stderr)
+    } finally {
+      crossed.mock.restore()
+      syncBuiltinESMExports()
+    }
+    assert.equal(existsSync(legacy), false)
+    assert.equal(readFileSync(join(trash, "candidates.md"), "utf8"), readFileSync(FIXTURE, "utf8"))
   })
 
   test("옛 파일이 없으면 1, 틀린 --slug 는 사용법 오류다", async () => {

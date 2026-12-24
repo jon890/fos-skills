@@ -91,6 +91,9 @@
 //     - 커밋 안 된 변경이 있다
 //     - 주 checkout 에 같은 내용이 없는 설정 파일(`.env` 류, `*.local.*`)이 있다(remove-worktree.ts 파일 맨 위 설명의 「무시된 설정 파일」)
 //     - 원격에도 머지된 PR HEAD 에도 없는 커밋이 있다
+//     - 안에 다른 워크트리가 있다. git 이 무시하는 폴더에 있으면 `git worktree remove` 가 막지 않고 함께 지운다.
+//       터미널을 닫기 전에 보고, 기다리는 사이 생길 수 있어 지우기 바로 앞에서 다시 본다.
+//       --kill-holders 이고 닫을 터미널이 없으면 바깥 폴더를 쥔 프로세스를 먼저 끈 뒤 남긴다
 //     - 살아 있는 worker 가 그 worktree 를 맡고 있다(위 「일하는 중」).
 //       PR 이 MERGED 가 아닌 브랜치(cherry 판정)는 Dispatch 상태와 상관없이 그 worker 의 터미널이
 //       `orca terminal list` 에 살아 있어도 살아 있다고 본다.
@@ -116,7 +119,8 @@
 //       - 커밋 안 된 변경과 주 checkout 에 없는 설정 파일이 없다(위 「건너뜀」 과 같다)
 //       - 그 경로를 작업 디렉터리로 쓰는 프로세스가 없고, 그 경로에 Orca 터미널이 없다
 //       - 그 경로의 가장 최근 dispatch 가 끊기지 않았다(「남기는 워크트리」 의 끊긴 worker. 검증 워크트리도 같다)
-//     HEAD 가 원격에 있는지는 보지 않는다. 리뷰 워크트리의 HEAD 는 PR head 이고 `refs/pull/<N>/head` 는 원격 추적 브랜치가 아니다.
+//       - HEAD 가 원격 추적 브랜치나 그 PR 의 head 에 들어 있다. 리뷰하며 만든 커밋은 브랜치가 없어 지우면 사라진다.
+//         PR head(`refs/pull/<N>/head`)는 원격 추적 브랜치가 아니라 따로 받아 본다. PR 을 읽지 못하면 남긴다
 //     출력은 `리뷰 워크트리를 지울 것 <경로> (#<N>)`, `리뷰 워크트리 삭제 <경로> (#<N>)`, `건너뜀 리뷰 워크트리 <경로> (#<N>): <이유>` 다.
 //     지운 뒤 reviews.ts 파일 맨 위 설명의 「리뷰 흔적」 이 그것을 만든 `review/pr-<N>` 브랜치를 PR 이 닫혔으면 지운다.
 //
@@ -230,7 +234,8 @@
 //
 // 실행 순서 (worktree 마다):
 //     그 경로의 Orca 터미널 close(PR 이 MERGED 이거나 PR 없이 끝난 워크트리일 때만. 머지 없이 CLOSED 가 된 내 PR 이면 그 dispatch 의 터미널만), 끝난 Dispatch release, `remove-worktree.ts --delete-branch --merged-head`,
-//     원격 브랜치 삭제(이미 없으면 통과), 지시서와 PR 본문 파일을 휴지통으로 옮기기.
+//     지시서와 PR 본문 파일을 휴지통으로 옮기기.
+//     원격 브랜치 삭제(이미 없으면 통과)는 워크트리를 모두 본 뒤 모아서 한다(prs.ts 파일 맨 위 설명의 「열린 PR 의 head」).
 //     지시서는 모든 Run 의 살아 있는 dispatch 가 가리키지 않을 때만 옮긴다(specs.ts 의 liveSpecsAllRuns). 그 목록을 읽지 못하면 남긴다.
 //     remove-worktree.ts 는 scriptPath('remove-worktree') 와 lib/proc.ts 의 scriptCommand 로 cleanup/remove-worktree.ts 를 부른다.
 //     기준 브랜치, `release/*`, 다른 열린 PR 의 base 인 브랜치는 지우지 않는다.
@@ -287,7 +292,8 @@ import {
   workersAt,
 } from "./terminals.ts"
 import { closeTerminal as closeOrcaTerminal } from "../../lib/orca.ts"
-import { deleteRemote, merged, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from "./prs.ts"
+import { deleteRemote, ensureCommit, merged, openHeadsNow, ownPr, prCandidates, protectedReason, remotePlan, unpushed } from "./prs.ts"
+import type { RemotePlan } from "./prs.ts"
 import { deleteSpecFiles, liveSpecsAllRuns, specsKept, trashLaunchedSpecs, unsuccessfulKept } from "./specs.ts"
 import { finishStarted } from "../../lib/queue/finish-marks.ts"
 import { fire } from "../../lib/coordinator/events.ts"
@@ -296,7 +302,7 @@ import { idleShellVerdict } from "../../lib/cleanup/idle-shells.ts"
 import { heldDispatch, isFinished, isLive, judge, readScreens, screenHandles } from "../../lib/worker/worker-state.ts"
 import type { Held } from "../../lib/worker/worker-state.ts"
 import { isObject } from "../../core/json.ts"
-import { liveReviewPrs, liveVerify, originBranch, reviewPrOf, reviewPrOfBranch, verifyOriginKept, verifySpecOf } from "../../lib/review/review.ts"
+import { liveReviewPrs, liveVerify, originBranch, reviewPrOf, reviewPrOfBranch, reviewPrState, verifyOriginKept, verifySpecOf } from "../../lib/review/review.ts"
 import { blocker as ownershipBlocker, LookupError, rowHandles, sessionBase, workerWorktree } from "../../lib/cleanup/ownership.ts"
 import { realPath } from "../../lib/fs.ts"
 import { dockerWorktreeBlocker, finishedReclaims, reclaimCandidates, sharedProjects } from "../../lib/cleanup/docker.ts"
@@ -307,6 +313,7 @@ import { launchWaits } from "../../lib/launch/launch-queue.ts"
 import { relaunchHoldAt } from "../../lib/launch/relaunch-hold.ts"
 import { scriptCommand } from "../../lib/proc.ts"
 import { scriptPath } from "../../lib/commands.ts"
+import { withNext } from "../../lib/help/next.ts"
 import {
   VERIFY_MERGED_MS,
   VERIFY_TTL_MS,
@@ -358,6 +365,22 @@ function onRemote(repo: string, commit: string): boolean {
   return done.code === 0 && done.out !== ""
 }
 
+// 그 커밋이 PR head 에 들어 있는지. PR 이나 커밋을 읽지 못하면 false 다
+function inPrHead(repo: string, commit: string, n: number): boolean {
+  const pr = reviewPrState(repo, n)
+  if (!pr?.head) return false
+  ensureCommit(repo, { number: n, state: pr.state, headRefOid: pr.head })
+  return git(repo, "merge-base", "--is-ancestor", commit, pr.head).code === 0
+}
+
+// path 안에 있는 다른 워크트리의 실경로
+function nestedWorktrees(repo: string, path: string): string[] {
+  const target = realPath(path)
+  return worktrees(repo)
+    .map(([other]) => realPath(other))
+    .filter((other) => other !== target && under(other, target))
+}
+
 // 지우고 버리는 detached 워크트리. 리뷰 워크트리는 PR 번호, 검증 워크트리는 띄우기 기록의 지시서로 알아본다
 type Throwaway = { kind: "review"; n: number } | { kind: "verify"; spec: string }
 
@@ -391,8 +414,8 @@ function sweepVerifyOrigin(repo: string, origin: string, args: Args, log: Log): 
 async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args: Args, terminals: Terminal[], log: Log, report: Report): Promise<void> {
   const noun = kind.kind === "review" ? "리뷰 워크트리" : "검증 워크트리"
   const tag = kind.kind === "review" ? `#${kind.n}` : basename(kind.spec)
-  const skip = (reason: string) => {
-    log(`건너뜀 ${noun} ${path} (${tag}): ${reason}`)
+  const skip = (reason: string, next: string | null = null) => {
+    log(withNext(`건너뜀 ${noun} ${path} (${tag}): ${reason}`, next))
     report.skipped.push({ path, reason: `${noun}: ${reason}` })
   }
   const livePaths = await (args.allLiveSpecs ?? allLiveSpecPaths)()
@@ -410,9 +433,15 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
   const pids = holderPids(path, REAL_HOST)
   if (pids.length) return skip(`그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`)
   if (terminalsAt(terminals, path).length) return skip("Orca 터미널이 있다")
-  if (kind.kind === "verify") {
-    const head = git(path, "rev-parse", "HEAD")
-    if (head.code !== 0 || !onRemote(repo, head.out)) return skip("HEAD 가 원격에 없다")
+  const head = git(path, "rev-parse", "HEAD")
+  if (head.code !== 0) return skip("HEAD 를 읽지 못했다")
+  if (!onRemote(repo, head.out)) {
+    if (kind.kind === "verify") return skip("HEAD 가 원격에 없다")
+    if (!inPrHead(repo, head.out, kind.n)) {
+      // PR 이 강제 push 되면 옛 HEAD 는 다시 실행해도 확인되지 않는다. 사람이 보고 지우게 한다
+      const byHand = `\`git -C ${path} log HEAD --not --remotes\` 로 커밋을 보고, 남길 것이 없으면 \`git worktree remove ${path}\` 로 직접 지운다`
+      return skip("HEAD 가 원격 브랜치나 PR head 에 있는지 확인하지 못했다", byHand)
+    }
   }
   if (!args.apply) {
     log(`${noun}를 지울 것 ${path} (${tag})`)
@@ -707,7 +736,8 @@ function closedOwnTerminals(s: Sweep, pr: Pr | null, mine: WorkerRow[], terminal
   return terminalsAt(terminals, path).filter((h) => own.has(h) && !foreign?.has(h))
 }
 
-async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Terminal[]): Promise<void> {
+// 원격 브랜치는 여기서 지우지 않고 지울 계획을 remotes 에 더한다
+async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Terminal[], remotes: RemotePlan[]): Promise<void> {
   const { repo, args, workers, specsDir, log, report } = s
   let terminals = listed
   const name = basename(path)
@@ -898,6 +928,14 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     }
     return keep(m.why, `남김 ${path}: ${m.why}`)
   }
+  // 머리 주석의 「건너뜀」 의 안쪽 워크트리
+  const inner = nestedWorktrees(repo, path)
+  if (inner.length) {
+    const reason = "안에 다른 워크트리가 있다"
+    const using = args.apply && args.killHolders && !terminalsAt(terminals, path).length ? cwdHolders(path) : null
+    const outer = using?.ok === true && using.holders.some(({ cwd }) => !inner.some((other) => under(cwd, other)))
+    if (!outer) return keep(reason, `건너뜀 ${path}: ${reason}`)
+  }
   // 터미널을 닫고 dispatch 를 반납하기 전에 본다. 삭제 직전에는 remove-worktree.ts 가 다시 본다
   const loss = unsaved(path, mainCheckout(repo))
   if (loss) return keep(loss, `건너뜀 ${path}: ${loss}`)
@@ -1007,7 +1045,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
       log(`  터미널을 닫은 뒤에도 프로세스 ${pids.length} 개가 남으면 다음 실행으로 미룬다`)
     }
     log(`  worktree 와 로컬 브랜치를 지울 것 ${branch}`)
-    deleteRemote(repo, plan, args.base, false, log)
+    remotes.push(plan)
     if (forced || !(specsKept(s, m.pr) || (m.pr?.state !== "MERGED" && unsuccessfulKept(s, mine)))) {
       const specGuard = specsDir ? await liveSpecsAllRuns(args) : null
       trashLaunchedSpecs(repo, specsDir, path, false, log, specGuard, args.trash)
@@ -1037,10 +1075,8 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     if (blocker) {
       log(`  남은 프로세스를 끄지 않는다: ${blocker}`)
     } else {
-      const nested = worktrees(repo)
-        .map(([other]) => other)
-        .filter((other) => other.startsWith(`${path}/`))
-      pids = await stopHolders(path, nested, args.wait, log, args.pollInterval)
+      // 프로세스의 작업 폴더는 실제 이름으로 오므로 안쪽 워크트리도 실제 이름으로 준다
+      pids = await stopHolders(path, nestedWorktrees(repo, path), args.wait, log, args.pollInterval)
     }
   }
   const hooks = sessionEndHooks(pids, REAL_HOST)
@@ -1056,6 +1092,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   }
   if (keepQueuedWorktree()) return
   if (orphan && !(await checkOrphanUse())) return
+  if (nestedWorktrees(repo, path).length) return keep("안에 다른 워크트리가 있다", `건너뜀 ${path}: 안에 다른 워크트리가 있다`)
   const removeArgs = [path, "--delete-branch", ...(m.mergedHead ? ["--merged-head", m.mergedHead] : [])]
   if (args.notMain !== undefined) removeArgs.push("--not-main", args.notMain)
   // remove-worktree.ts 는 OMC session-end hook 이 끝나기를 ORCH_HOOK_WAIT 초(기본 180)까지 기다린다
@@ -1068,7 +1105,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     return
   }
   report.removed.push(path)
-  deleteRemote(repo, plan, args.base, true, log)
+  remotes.push(plan)
   if (forced || !(specsKept(s, m.pr) || (m.pr?.state !== "MERGED" && unsuccessfulKept(s, mine)))) {
     const specGuard = specsDir ? await liveSpecsAllRuns(args) : null
     trashLaunchedSpecs(repo, specsDir, path, true, log, specGuard, args.trash)
@@ -1081,14 +1118,23 @@ export async function cleanupWorktrees(ctx: StepContext, state: StepState): Prom
   state.overlaps = verifyOverlaps(ctx.repo, ctx.args)
   const { repo, args, workers, terminals, log } = ctx
   const s: Sweep = { repo, args, workers, log, ...state, marks: lockedWorktrees(repo) }
-  for (const [path, branch] of state.listed) {
-    try {
-      await sweepWorktree(s, path, branch, terminals)
-    } catch (e) {
-      // 쓰는 프로세스를 모르면 그 워크트리만 남기고 다음으로 간다
-      if (!(e instanceof HolderLookupError)) throw e
-      log(`남김 ${path}: ${e.message}`)
-      s.report.skipped.push({ path, reason: e.message })
+  const remotes: RemotePlan[] = []
+  try {
+    for (const [path, branch] of state.listed) {
+      try {
+        await sweepWorktree(s, path, branch, terminals, remotes)
+      } catch (e) {
+        // 쓰는 프로세스를 모르면 그 워크트리만 남기고 다음으로 간다
+        if (!(e instanceof HolderLookupError)) throw e
+        log(`남김 ${path}: ${e.message}`)
+        s.report.skipped.push({ path, reason: e.message })
+      }
+    }
+  } finally {
+    // 도중에 오류로 끝나도 이미 지운 워크트리의 원격 브랜치는 정리한다. 다음 실행은 로컬 브랜치가 없어 찾지 못한다
+    if (remotes.length) {
+      const heads = openHeadsNow(repo)
+      for (const plan of remotes) deleteRemote(repo, plan, heads, args.base, args.apply, log)
     }
   }
   dropVanishedVerify(repo, args, log)

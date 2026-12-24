@@ -25,6 +25,11 @@
 //     읽지 못하면(null 이거나 ConfigError) 그 저장소에서 원격 브랜치 정리와 CLOSED PR 의 터미널 정리를 하지 않고
 //     stderr 에 이유를 내고 종료 코드를 2 로 둔다. 누가 내 PR 인지 모른 채 지우거나 닫지 않는다.
 //
+// 열린 PR 의 head:
+//     같은 브랜치로 연 PR 가운데 하나가 머지됐어도 다른 하나는 열려 있을 수 있다. 원격 브랜치를 지우면 그 PR 이 닫힌다.
+//     그래서 브랜치를 지우기 직전에 열린 PR 의 head 를 새로 읽고(openHeadsNow), 그 이름이 있거나 읽지 못했으면 남긴다.
+//     조회는 지울 브랜치를 모두 모은 뒤 한 번만 한다. 워크트리 정리와 로컬 브랜치 정리가 지울 것이 있을 때 각각 한 번이다.
+//
 import { BY_PR, git, lines, truthy } from "./shared.ts"
 import { ConfigError } from "../../lib/config.ts"
 import type { Log, Owners, Pr } from "./shared.ts"
@@ -33,8 +38,12 @@ import { apiTarget, isOwnPr, ownAuthors } from "../../lib/github/gh.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
 import { isObject } from "../../core/json.ts"
 import { defaultBase } from "../../lib/git.ts"
+import { withNext } from "../../lib/help/next.ts"
 
 const MAX_VARIANTS = 4
+
+// 삭제 직전에 읽는 열린 PR 수. 이만큼 찼으면 뒤가 잘렸을 수 있어 읽지 못한 것으로 본다
+const OPEN_HEADS_LIMIT = 1000
 
 // title, isDraft, url 은 before-cleanup 의 pr 입력용이다. author 는 그 입력과 CLOSED PR 의 내 PR 판정에 쓴다
 const PR_FIELDS = "number,state,headRefOid,headRefName,baseRefName,isCrossRepository,title,author,isDraft,url,body"
@@ -101,7 +110,7 @@ export function prCandidates(repo: string, branch: string): [string, boolean][] 
 }
 
 // PR HEAD 가 로컬에 없으면 `refs/pull/<번호>/head` 로 받아 온다. 머지 큐의 update-branch 로 앞서 간 HEAD 가 그런 경우다.
-function ensureCommit(repo: string, pr: Pr): void {
+export function ensureCommit(repo: string, pr: Pr): void {
   const head = pr.headRefOid
   if (!truthy(head) || git(repo, "cat-file", "-e", `${String(head)}^{commit}`).code === 0) return
   git(repo, "fetch", "-q", "origin", `refs/pull/${pr.number}/head`)
@@ -202,7 +211,17 @@ export function merged(repo: string, branch: string, base: string, orphan = fals
   if (cherry.code !== 0) return { ok: false, mergedHead: null, why: "git cherry 실패", pr }
   const plus = lines(cherry.out).filter((line) => line.startsWith("+")).length
   if (plus) return { ok: false, mergedHead: null, why: `upstream gone 이지만 base 에 없는 커밋 ${plus} 개`, pr }
+  const merges = mergeCommits(repo, branch, base)
+  if (merges) return { ok: false, mergedHead: null, why: merges > 0 ? `upstream gone 이지만 base 에 없는 머지 커밋 ${merges} 개` : "머지 커밋 확인 실패", pr }
   return { ok: true, mergedHead: null, why: "upstream gone, base 에 없는 커밋 0 개", pr }
+}
+
+// base 에 없는 머지 커밋 수. git cherry 는 머지 커밋을 보지 않아, 충돌을 풀며 고친 내용처럼 거기에만 있는 변경을 놓친다. 확인하지 못하면 -1 이다.
+export function mergeCommits(repo: string, branch: string, base: string): number {
+  const range = `refs/remotes/origin/${base}..refs/heads/${branch}`
+  const all = git(repo, "rev-list", "--count", range)
+  const plain = git(repo, "rev-list", "--count", "--no-merges", range)
+  return all.code === 0 && plain.code === 0 ? Number(all.out) - Number(plain.out) : -1
 }
 
 // 원격에도 머지된 PR HEAD 에도 없는 커밋 수. cherry 로 판정했으면 이미 base 에 있으므로 0 이다. 확인하지 못하면 -1 이다.
@@ -248,7 +267,28 @@ export function protectedReason(repo: string, branch: string, base: string): str
   return null
 }
 
-type RemotePlan = { names: string[]; expect: string | null }
+// 열린 PR 의 head 브랜치 이름. 캐시와 이 실행이 앞서 읽은 목록을 쓰지 않고 새로 읽는다. fork 의 브랜치는 이 저장소의 것이 아니라 뺀다.
+// 읽지 못했거나 목록이 잘렸으면 null 이다
+export function openHeadsNow(repo: string): Set<string> | null {
+  const query = { state: "open", limit: OPEN_HEADS_LIMIT, fields: "headRefName,isCrossRepository" }
+  const done = jsonResult<unknown>(github().pulls.list(query, { cwd: repo, cache: false, refresh: true, repoFromCwd: true, lookup: "open-prs" }))
+  if (!done.ok || !Array.isArray(done.data) || done.data.length >= OPEN_HEADS_LIMIT) return null
+  const heads = new Set<string>()
+  for (const pr of done.data) {
+    if (!isObject(pr) || typeof pr.headRefName !== "string") return null
+    if (!truthy(pr.isCrossRepository)) heads.add(pr.headRefName)
+  }
+  return heads
+}
+
+// 열린 PR 때문에 그 이름의 브랜치를 남기는 이유. heads 는 openHeadsNow 의 결과다
+export function openHeadReason(heads: ReadonlySet<string> | null, names: readonly string[]): string | null {
+  if (!heads) return "열린 PR 을 다시 읽지 못했다"
+  const open = names.find((name) => heads.has(name))
+  return open === undefined ? null : `열린 PR 의 head 다 (${open})`
+}
+
+export type RemotePlan = { names: string[]; expect: string | null }
 
 // 지울 원격 브랜치 이름과, 그 끝점이 가져야 할 커밋. 로컬 브랜치를 지우기 전에 만든다.
 export function remotePlan(repo: string, branch: string, pr: Pr | null): RemotePlan {
@@ -260,11 +300,15 @@ export function remotePlan(repo: string, branch: string, pr: Pr | null): RemoteP
   return { names: [...new Set(names)], expect }
 }
 
-export function deleteRemote(repo: string, plan: RemotePlan, base: string, apply: boolean, log: Log): void {
+// heads 는 지우기 직전에 읽은 openHeadsNow 의 결과다
+export function deleteRemote(repo: string, plan: RemotePlan, heads: ReadonlySet<string> | null, base: string, apply: boolean, log: Log): void {
   for (const name of plan.names) {
-    const reason = protectedReason(repo, name, base)
+    const protectedBy = protectedReason(repo, name, base)
+    const reason = protectedBy ?? openHeadReason(heads, [name])
     if (reason) {
-      log(`  원격 브랜치 남김 ${name}: ${reason}`)
+      // 로컬 브랜치는 이미 지웠을 수 있어 그냥 다시 돌리면 이 원격 브랜치를 찾지 못한다
+      const next = apply && !heads && !protectedBy ? "`orch cleanup sweep --remote-branches` 로 대상을 보고 `--apply` 를 붙여 다시 돌린다" : null
+      log(withNext(`  원격 브랜치 남김 ${name}: ${reason}`, next))
       continue
     }
     const listed = git(repo, "ls-remote", "--heads", "origin", `refs/heads/${name}`)

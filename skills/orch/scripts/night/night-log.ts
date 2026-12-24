@@ -95,8 +95,10 @@ function writeAtomic(file: string, body: string): void {
   writeFileAtomic(file, body)
 }
 
-export function addEntry(repo: string, section: Section, text: string, now = new Date()): { code: number; line: string } {
+export function addEntry(repo: string, section: Section, text: string, at?: Date): { code: number; line: string } {
   return withProgress(repo, () => {
+    // 잠금을 기다리는 사이 06시를 넘기면 전날 기록은 이미 아침 처리가 옮겼을 수 있다. 그래서 잡은 뒤의 시각을 쓴다
+    const now = at ?? new Date()
     const date = nightDate(now)
     const file = recordPath(repo, date)
     let record: NightRecord = emptyRecord(date)
@@ -401,7 +403,8 @@ export function main(argv: string[]): number {
       if (!section || !Object.hasOwn(SECTIONS, section)) throw new Usage("--section 은 decided, handled, ask 가운데 하나다")
       const text = values.text?.trim() ?? ""
       if (!text) throw new Usage("--text 가 비었다")
-      if (/[\r\n]/.test(text)) throw new Usage("--text 는 한 줄이다. 줄바꿈 없이 쓴다")
+      // 기록을 읽는 정규식의 `.` 이 U+2028, U+2029 에서도 끊긴다. 하나만 들어가도 그날 기록 전체가 깨진다
+      if (/[\r\n\u2028\u2029]/.test(text)) throw new Usage("--text 는 한 줄이다. 줄바꿈 없이 쓴다")
       if (unattended()) {
         console.log(UNATTENDED_NOTICE)
         return 1

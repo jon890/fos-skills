@@ -6,8 +6,9 @@ import { syncBuiltinESMExports } from "node:module"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import { readRecords } from "../lib/distribution/handoff-records.ts"
+import type { RunResult } from "../lib/proc.ts"
 import { byEnvironment, handoff, ok, rawBox, send, syncA, syncB, world } from "../../tests/helpers/handoff-world.ts"
-import { ask, board, cards, DECISION, idOf, relay, relays, relayTick, relayWorld, sent, subjects, type RelayWorld } from "../../tests/helpers/relay-world.ts"
+import { ask, board, cards, DECISION, idOf, relay, relays, relayTick, relayWorld, sent, subjects, workerState, type RelayWorld } from "../../tests/helpers/relay-world.ts"
 
 // 질문 메시지는 나갔지만 명령이 결과를 받기 전에 끊긴 상태를 만든다
 async function cutAsk(w: RelayWorld, call: () => Promise<{ status: number | null; stdout: string }>): Promise<void> {
@@ -314,5 +315,176 @@ describe("질문 전달의 엇갈림", () => {
     ok(online)
     assert.match(online.stdout, new RegExp(`^HANDOFF-PULL-RECEIVED issue-7 ${id}$`, "m"))
     assert.ok(readRecords(w.b.repo).find((r) => r.id === id)?.pullDoneAt, "받은 기능을 되돌린다")
+  })
+})
+
+// 가짜 orca 앞에 한 명령만 달리 답하는 함수를 끼운다. null 을 돌려주면 원래 가짜가 답한다. 되돌리는 함수를 돌려준다
+function intercept(w: RelayWorld, answer: (argv: string[], pass: () => RunResult | null) => RunResult | null): () => void {
+  const key = w.b.env.ORCA!
+  const orca = w.orca.get(key)!
+  w.orca.set(key, (argv, env) => answer(argv, () => orca(argv, env)) ?? orca(argv, env))
+  return () => void w.orca.set(key, orca)
+}
+const reply = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }) + "\n", stderr: "", timedOut: false })
+const refused: RunResult = { code: 1, stdout: JSON.stringify({ ok: false, error: { code: "unreachable", message: "닿지 못했다" } }) + "\n", stderr: "", timedOut: false }
+const isInbox = (argv: string[], terminal: string) => argv[0] === "orchestration" && argv[1] === "inbox" && argv[argv.indexOf("--terminal") + 1] === terminal
+const told = (tick: { notices: Array<{ kind: string; text: string }> }, id: string) =>
+  tick.notices.filter((n) => /^RELAY-(ANSWER|DELIVERED)$/.test(n.kind) && n.text.startsWith(`${id} `)).map((n) => n.kind)
+
+// 맥이 답을 보냈고 원격은 아직 받지 않았다
+async function answered(): Promise<{ w: RelayWorld; id: string }> {
+  const w = await relayWorld()
+  const id = idOf((await ask(w)).stdout)
+  ok(await syncA(w))
+  ok(await relay(w.a, "answer", id, "--answer", "1시간"))
+  return { w, id }
+}
+
+// 원격이 답을 기록하고 받음을 보낸 직후 프로세스가 끊겼다. 그 뒤의 Orca 호출은 모두 끊긴다
+async function cutAfterRecord(w: RelayWorld): Promise<void> {
+  let cut = false
+  const restore = intercept(w, (argv) => {
+    if (cut) throw new Error("끊김")
+    cut = argv.some((arg) => arg.startsWith("[orch 받음] "))
+    return null
+  })
+  await syncB(w)
+  restore()
+  assert.equal(relays(w.b)[0].state, "answered")
+  assert.equal(relays(w.b)[0].deliveredAt, undefined)
+  assert.equal(sent(w).filter((row) => row.kind === "reply").length, 0)
+}
+
+// worker 에게 답을 보낸 직후 끊겼다. 메시지는 닿았지만 deliveredAt 은 없다
+async function cutAfterReply(w: RelayWorld): Promise<void> {
+  const restore = intercept(w, (argv, pass) => {
+    if (argv[1] !== "reply") return null
+    pass()
+    throw new Error("끊김")
+  })
+  await syncB(w)
+  restore()
+  assert.equal(sent(w).filter((row) => row.kind === "reply").length, 1)
+  assert.equal(relays(w.b)[0].deliveredAt, undefined)
+}
+// 보낸 답이 worker 의 메일함에 보인다. 가짜 orca 의 메일함은 늘 비어 있다
+const mailbox = (w: RelayWorld) =>
+  intercept(w, (argv) =>
+    isInbox(argv, "dispatch:ctx_1") ? reply({ messages: sent(w).map((row, at) => ({ id: `msg_r${at}`, thread_id: row.to, to_handle: "dispatch:ctx_1", body: row.body })) }) : null,
+  )
+
+describe("원격이 기록한 답을 worker 에게 전하기", () => {
+  test("답을 기록한 직후 끊겨도 다음 틱이 worker 에게 한 번 전한다", async () => {
+    const { w, id } = await answered()
+    await cutAfterRecord(w)
+    assert.deepEqual(told(await relayTick(w.b, "run_b", 1), id), ["RELAY-DELIVERED"])
+    assert.ok(relays(w.b)[0].deliveredAt)
+    assert.deepEqual(told(await relayTick(w.b, "run_b", 2), id), [])
+    const replies = sent(w).filter((row) => row.kind === "reply")
+    assert.equal(replies.length, 1)
+    assert.match(replies[0].body, /1시간/)
+  })
+
+  test("worker 에게 보낸 직후 끊겼으면 메일함에 있는 답을 보고 다시 보내지 않는다", async () => {
+    const { w, id } = await answered()
+    await cutAfterReply(w)
+    mailbox(w)
+    assert.deepEqual(told(await relayTick(w.b, "run_b", 1), id), ["RELAY-DELIVERED"])
+    assert.ok(relays(w.b)[0].deliveredAt)
+    assert.equal(sent(w).filter((row) => row.kind === "reply").length, 1)
+  })
+
+  test("worker 에게 잠시 보내지 못하면 한 번만 알리고, 보낼 수 있게 된 틱에 전한다", async () => {
+    const { w, id } = await answered()
+    const restore = intercept(w, (argv) => (argv[1] === "reply" ? refused : null))
+    assert.deepEqual(told(await relayTick(w.b, "run_b", 1), id), ["RELAY-ANSWER"])
+    assert.deepEqual(told(await relayTick(w.b, "run_b", 2), id), [])
+    restore()
+    assert.deepEqual(told(await relayTick(w.b, "run_b", 3), id), ["RELAY-DELIVERED"])
+    assert.equal(sent(w).filter((row) => row.kind === "reply").length, 1)
+  })
+
+  test("받을 worker 가 끝났으면 틱마다 다시 보내거나 알리지 않는다", async () => {
+    const { w, id } = await answered()
+    await cutAfterRecord(w)
+    workerState(w, { ended: true })
+    assert.deepEqual(told(await relayTick(w.b, "run_b", 1), id), ["RELAY-ANSWER"])
+    const count = sent(w).length
+    assert.deepEqual(told(await relayTick(w.b, "run_b", 2), id), [])
+    assert.deepEqual(told(await relayTick(w.b, "run_b", 3), id), [])
+    assert.equal(sent(w).length, count)
+  })
+
+  test("잠시 보내지 못해 알린 뒤 worker 가 끝나면, 코디네이터가 맡도록 한 번 더 알린다", async () => {
+    const { w, id } = await answered()
+    const restore = intercept(w, (argv) => (argv[1] === "reply" ? refused : null))
+    assert.deepEqual(told(await relayTick(w.b, "run_b", 1), id), ["RELAY-ANSWER"])
+    restore()
+    workerState(w, { ended: true })
+    const ended = await relayTick(w.b, "run_b", 2)
+    assert.deepEqual(told(ended, id), ["RELAY-ANSWER"])
+    assert.match(ended.notices.find((n) => n.kind === "RELAY-ANSWER")!.text, /다시 띄운 worker 에게 전하고/)
+    assert.deepEqual(told(await relayTick(w.b, "run_b", 3), id), [])
+  })
+
+  test("worker 의 상태를 읽지 못해 알린 뒤 worker 가 끝났으면 한 번 더 알린다", async () => {
+    const { w, id } = await answered()
+    const restore = intercept(w, (argv) => (argv[1] === "worker-show" ? refused : null))
+    assert.deepEqual(told(await relayTick(w.b, "run_b", 1), id), ["RELAY-ANSWER"])
+    restore()
+    workerState(w, { ended: true })
+    assert.deepEqual(told(await relayTick(w.b, "run_b", 2), id), ["RELAY-ANSWER"])
+    assert.deepEqual(told(await relayTick(w.b, "run_b", 3), id), [])
+  })
+
+  test("worker 의 dispatch 가 없어졌으면 끝난 것으로 보아 코디네이터에게 맡긴다", async () => {
+    const { w, id } = await answered()
+    intercept(w, (argv) =>
+      argv[1] === "worker-show" ? { code: 1, stdout: JSON.stringify({ ok: false, error: { code: "dispatch_not_found", message: "없다" } }) + "\n", stderr: "", timedOut: false } : null,
+    )
+    const gone = await relayTick(w.b, "run_b", 1)
+    assert.match(gone.notices.find((n) => n.kind === "RELAY-ANSWER")!.text, /다시 띄운 worker 에게 전하고/)
+    assert.deepEqual(told(await relayTick(w.b, "run_b", 2), id), [])
+  })
+
+  test("worker 에게 보낸 직후 끊긴 사이 worker 가 끝났으면 다시 보내지 않고, 반영됐는지 확인하라고 한 번 알린다", async () => {
+    const { w, id } = await answered()
+    await cutAfterReply(w)
+    workerState(w, { ended: true })
+    mailbox(w)
+    const ended = await relayTick(w.b, "run_b", 1)
+    assert.deepEqual(told(ended, id), ["RELAY-ANSWER"])
+    assert.match(ended.notices.find((n) => n.kind === "RELAY-ANSWER")!.text, /메일함에 이미 있/)
+    assert.deepEqual(told(await relayTick(w.b, "run_b", 2), id), [])
+    assert.equal(sent(w).filter((row) => row.kind === "reply").length, 1)
+    assert.equal(relays(w.b)[0].deliveredAt, undefined)
+  })
+
+  for (const [what, blocked] of [
+    ["메일함", (argv: string[]) => isInbox(argv, "dispatch:ctx_1")],
+    ["worker 의 상태", (argv: string[]) => argv[1] === "worker-show"],
+  ] as const)
+    test(`${what}을 읽지 못하면 보내지 않고 한 번 알린 뒤, 읽을 수 있게 된 틱에 전한다`, async () => {
+      const { w, id } = await answered()
+      const restore = intercept(w, (argv) => (blocked(argv) ? refused : null))
+      assert.deepEqual(told(await relayTick(w.b, "run_b", 1), id), ["RELAY-ANSWER"])
+      assert.deepEqual(told(await relayTick(w.b, "run_b", 2), id), [])
+      assert.equal(sent(w).filter((row) => row.kind === "reply").length, 0)
+      restore()
+      assert.deepEqual(told(await relayTick(w.b, "run_b", 3), id), ["RELAY-DELIVERED"])
+    })
+
+  test("worker 의 Run 이 지금 주 Run 과 달라도 전한 답을 틱마다 되풀이해 보내지 않는다", async () => {
+    const { w, id } = await answered()
+    assert.deepEqual(told(await relayTick(w.b, "run_b2", 1), id), ["RELAY-DELIVERED"])
+    assert.deepEqual(told(await relayTick(w.b, "run_b2", 2), id), [])
+    assert.equal(sent(w).filter((row) => row.kind === "reply").length, 1)
+  })
+
+  test("루프의 틱과 --sync 명령이 겹쳐도 한 번만 전한다", async () => {
+    const { w } = await answered()
+    await cutAfterRecord(w)
+    await Promise.all([syncB(w), syncB(w)])
+    assert.equal(sent(w).filter((row) => row.kind === "reply").length, 1)
   })
 })

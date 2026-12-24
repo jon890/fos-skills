@@ -262,6 +262,14 @@ describe("검사", () => {
     assert.match(stray.stdout, /:5: tag: 여는 태그 없이 <\/p> 가 나온다/)
   })
 
+  test("시작 태그의 > 가 빠지면 잡고, 따옴표로 감싼 값 안의 따옴표와 꺾쇠는 허용한다", (t) => {
+    const s = setup(t)
+    const path = s.write(OK_BODY.replace("<nav>", "<p <br>글</p><nav>"))
+    const done = s.run(path)
+    assert.deepEqual([done.code, done.stdout], [1, `${path}:5: tag: <p> 의 속성 따옴표가 맞지 않는다: <br\n위반 1건\n`])
+    assert.equal(s.run(s.write(OK_BODY.replace("<nav>", `<nav title="it's <b>" data-x='say "hi" > there'>`))).code, 0)
+  })
+
   test("끝에 닫히지 않은 태그는 여는 줄을 알린다", (t) => {
     const s = setup(t)
     const path = s.write(OK_BODY.replace("<body>", "<body>\n<main>"))
