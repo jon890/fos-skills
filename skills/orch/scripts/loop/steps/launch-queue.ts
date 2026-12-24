@@ -24,10 +24,9 @@
 // 클라우드         중단된 클라우드 시작을 맥 재시도보다 먼저 복구하고, 표시한 항목도 맥 재시도보다 먼저 시작한다(lib/cloud/dispatch.ts). 정리를 기다려 미룬
 //                  표시한 항목(cloudPending)은 맥이 막혀 있어도 다시 띄워 본다. 자기 메인이 없는 담당 저장소의 항목은 복구만 하고 시작하지 않는다.
 import { constants } from "node:os"
-import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { readFileSync } from "node:fs"
-import { needsRecovery, recoverClouds, startCloudWaits, type CloudDeps } from "../../lib/cloud/dispatch.ts"
+import { needsRecovery, recoverClouds, replayLock, startCloudWaits, type CloudDeps } from "../../lib/cloud/dispatch.ts"
 import { cloudEnabled } from "../../lib/cloud/gate.ts"
 import { unfinishedClouds } from "../../lib/cloud/records.ts"
 import { launchSkipsPr } from "../../lib/spec/completion.ts"
@@ -54,7 +53,7 @@ import { readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
 import { TURN_BUSY_MS } from "../../lib/machine/launch-turn.ts"
 import { launchBlock, observe, reserveWorker } from "../../lib/machine/machine-capacity.ts"
 import { growIntervalSec } from "../../lib/machine/machine-config.ts"
-import { orchDir, pathOf } from "../../lib/paths.ts"
+import { orchDir } from "../../lib/paths.ts"
 import { runAsync, scriptCommand, type RunResult } from "../../lib/proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
 import { LIVE_DISPATCH, workerFor, workerRows } from "../../lib/worker/workers.ts"
@@ -352,7 +351,7 @@ export async function retryLaunchWaits(
   // 틱마다 등록부의 시각을 갱신해 이 루프가 살아 있음을 알린다. 비었으면 지운다
   publishLaunchTurn(repo, waits, clock())
   if (waits.length === 0 && !needsRecovery(repo)) return
-  const lock = join(pathOf("queue", repo), "launch-wait-replay.lock")
+  const lock = replayLock(repo)
   const held = acquireQueueLock(lock)
   if (!held) return
   const now = clock()
@@ -563,7 +562,7 @@ export async function retryLaunchWaits(
     else {
       try {
         await settlePending()
-        await startCloudWaits(repo, { now: clock, log, ...deps.cloud })
+        await startCloudWaits(repo, held, { now: clock, log, ...deps.cloud })
       } catch (error) {
         failures.push(oneLine(error))
         interrupted = new Set(unfinishedClouds(repo).map((row) => row.id))

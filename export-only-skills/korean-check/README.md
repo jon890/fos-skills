@@ -6,7 +6,7 @@
 
 ## 이럴 때 쓴다
 
-- `.md` 를 고칠 때마다 바꾼 줄을 자동으로 검사하고 싶어요. 플러그인의 편집 훅이 해요
+- `.md` 를 고칠 때마다 바꾼 줄을 자동으로 검사하고 싶어요. 편집 훅이 든 플러그인에서는 그 훅이 하고, 훅이 없는 배치에서는 "준비" 의 설정으로 직접 걸어요
 - 커밋하기 전에 스테이징한 문서의 금지어를 막고 싶어요. git 커밋 훅에서 `check.ts --staged` 를 불러요
 - 업무 제목이나 커밋 메시지처럼 파일이 아닌 한 줄, 또는 편집 훅이 보지 못한 파일을 직접 검사하고 싶어요
 
@@ -56,10 +56,10 @@ pr-body.md:20  실패 [DASH] 평문의 엠대시: 콜론이나 접속사로 바�
 Node 24 이상이 필요해요.
 
 플러그인에 편집 훅(`hooks/hooks.json`)이 들어 있으면 이미 걸려 있어요. 아래 설정을 더하면 같은 알림이 두 번 와요.
-편집 훅이 없는 배치에서는 검사기를 링크하고 `~/.claude/settings.json` 의 `hooks` 에 아래를 넣어요. `$CHECKOUT` 은 이 저장소를 체크아웃한 경로예요.
+편집 훅이 없는 배치에서는 검사기를 링크하고 `~/.claude/settings.json` 의 `hooks` 에 아래를 넣어요.
 
 ```bash
-ln -sfn "$CHECKOUT"/export-only-skills/korean-check/scripts/korean-style-check.ts ~/.claude/scripts/korean-style-check.ts
+ln -sfn "$KOREAN_CHECK"/scripts/korean-style-check.ts ~/.claude/scripts/korean-style-check.ts
 ```
 
 ```json
@@ -76,7 +76,7 @@ ln -sfn "$CHECKOUT"/export-only-skills/korean-check/scripts/korean-style-check.t
 채팅 답변도 같은 기준을 따르게 하려면 핵심 규칙을 규칙 폴더에 걸어요. 모든 세션의 맥락을 차지하니 이 파일 하나만 걸어요.
 
 ```bash
-ln -sfn "$CHECKOUT"/export-only-skills/korean-check/references/korean-core.md ~/.claude/rules/korean-core.md
+ln -sfn "$KOREAN_CHECK"/references/korean-core.md ~/.claude/rules/korean-core.md
 ```
 
 ## 함께 쓰는 스킬

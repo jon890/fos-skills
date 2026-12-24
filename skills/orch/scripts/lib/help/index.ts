@@ -70,6 +70,7 @@ export const HELP: Record<string, HelpDoc> = {
   "test-times record": tools.TEST_TIMES_RECORD,
   "test-times top": tools.TEST_TIMES_TOP,
   "test-times check": tools.TEST_TIMES_CHECK,
+  "test-times bench": tools.TEST_TIMES_BENCH,
   "distribute status": tools.DISTRIBUTE_STATUS,
   "fragments sync": tools.FRAGMENTS_SYNC,
   paths: tools.PATHS,

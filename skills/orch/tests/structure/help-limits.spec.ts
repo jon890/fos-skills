@@ -256,6 +256,7 @@ const SCRIPT_OPTIONS: Record<string, object> = {
   "slot heavy": flags(["exclusive", "slot-dir", "slots"]),
   "slot mem": {},
   "slot docker": flags(["min-disk", "min-mem", "wait"]),
+  "test-times bench": flags(matched("test-times/bench.ts", /arg === "--([a-z-]+)"/g)),
   "cleanup sweep": SWEEP_OPTIONS,
   "cleanup worktree": WORKTREE_OPTIONS,
   "cleanup handoff": HANDOFF_OPTIONS,

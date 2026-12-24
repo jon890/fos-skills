@@ -1,6 +1,6 @@
 // orch board issue 의 요청 연결, 기능 항목이 아닌 항목, 설정을 켤 때의 기존 항목 목록을 본다. 스펙: docs/features/orch/issue-tracking/spec.md REQ2, REQ4
 import assert from "node:assert/strict"
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { newRecord, readRequest, requestResponse, requestText, writeRequest } from "../coordinator/requests.ts"
@@ -128,14 +128,15 @@ test("설정 파일을 직접 고쳐 켜면 처음 다루는 쪽이 기존 항�
 test("요청 기록 쓰기가 한 번 실패해도 다시 부른 명령이 요청에 이슈를 적는다", async () => {
   const f = issueFixture()
   const number = await withRequest(f, "feat-a")
-  const dir = join(f.repo, ".orch", "state", "requests")
-  chmodSync(dir, 0o555)
+  // 원자적 쓰기의 임시 파일 자리를 폴더로 막아 쓰기만 실패시킨다. 권한으로 막으면 root 에서는 써진다
+  const blocker = join(f.repo, ".orch", "state", "requests", `R${number}.json.${process.pid}.tmp`)
+  mkdirSync(blocker)
   try {
     const first = await boardIssue(f, "feat-a")
     assert.match(first.stdout, /ISSUE-ERROR feat-a: 요청 기록에 이슈를 적지 못했다/)
     assert.equal(boardItems(f)[0].issue, URL1, "요청 기록 실패와 관계없이 이슈와 항목은 연결된다")
   } finally {
-    chmodSync(dir, 0o755)
+    rmSync(blocker, { recursive: true })
   }
   assert.equal((await inIssues(f, () => readRequest(f.repo, number)))!.issue, undefined)
   await boardIssue(f, "feat-a")
