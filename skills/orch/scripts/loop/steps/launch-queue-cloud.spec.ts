@@ -221,6 +221,36 @@ test("새 항목 요청은 이름만 같은 끝난 인계가 있어도 시작하
   assert.match(launchWaits(world.repo)[0].cloudBlocked!, /bbbb 은 다른 맥에 넘겼다/)
 })
 
+test("이슈 준비가 새 항목의 이름을 저장한 요청도 이름만 같은 끝난 인계는 막지 않고, 같은 브랜치를 넘긴 인계는 막는다", async () => {
+  const given = (item: string, branch: string) => writeRecord(world.repo, { id: `ho-20261207000000-${item}`, role: "send", state: "done", item, branch } as Parameters<typeof writeRecord>[1])
+  given("aaaa", "feat/old")
+  given("bbbb", "feat/b")
+  board()
+  const other = cloudSpec(world.repo, "b", { lines: ["cloud: true", "board: { new: true }"] })
+  const named = (name: string) => ({ item: name, args: ["--name", name] })
+  await queue(world.repo, wait("a", { spec: withBoard("new: true"), ...named("aaaa") }), wait("b", { spec: other, ...named("bbbb"), registeredAt: 1_799_999_000_001 }))
+  await tick()
+  assert.deepEqual([states(), waiting()], [["a running"], ["b"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /bbbb 은 다른 맥에 넘겼다/)
+})
+
+for (const [name, item, count] of [
+  ["끝난 다른 일이면 그 항목을 바꾸지 않고 이유를 남긴다", { id: "a", status: "done", branch: "feat/old", issue: "https://github.com/octo/app/issues/3" }, 0],
+  ["워크트리 이름만 같은 열린 일이면 그 항목을 바꾸지 않고 이유를 남긴다", { id: "x", status: "doing", branch: "feat/x", worktree: "a" }, 0],
+  ["같은 브랜치로 시작하다 만 일이면 그 항목으로 시작한다", { id: "a", status: "doing", branch: "feat/a" }, 1],
+] as const) {
+  test(`새 항목의 이름이 이미 있는 항목과 겹칠 때 ${name}`, async () => {
+    board({ title: "앞선 일", ...item })
+    const before = boardRow()
+    await queue(world.repo, wait("a", { spec: withBoard("new: true") }))
+    await tick()
+    assert.equal(started.length, count)
+    if (count) return assert.equal(recordOf().item, "a")
+    assert.deepEqual(boardRow(), before)
+    assert.match(launchWaits(world.repo)[0].cloudBlocked!, /이름이 이미 있는 보드 항목 .* 겹친다.*wait-drop/)
+  })
+}
+
 test("인계를 쓴 저장소에서 보드 항목 없이 이슈만 준비한 작업은 이슈의 맡은 쪽을 확인하지 못하면 시작하지 않는다", async () => {
   const issue = "https://github.com/octo/app/issues/7"
   writeRecord(world.repo, { id: "ho-20261207000000-abcd", role: "send", state: "done", item: "feat-a", branch: "", issue } as Parameters<typeof writeRecord>[1])

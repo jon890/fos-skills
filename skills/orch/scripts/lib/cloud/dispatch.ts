@@ -10,7 +10,7 @@ import { issueKey } from "../../core/issue-text.ts"
 import { lintSpecs, renderFinding, fixedRecommend } from "../../spec/spec-lint.ts"
 import { optionValue } from "../args.ts"
 import { boardPath } from "../board/board-file.ts"
-import { readBoard } from "../board/board.ts"
+import { newBoardItemId, readBoard } from "../board/board.ts"
 import { handlerFile } from "../coordinator/events.ts"
 import { handoffHold } from "../distribution/handoff-hold.ts"
 import { lockFile, readRecords } from "../distribution/handoff-records.ts"
@@ -88,13 +88,27 @@ function onBoard(repo: string, row: LaunchWait): string | null {
   return (readBoard(boardPath(repo)).find((item) => issueKey(item.issue) === key)?.id as string | undefined) ?? null
 }
 
+const nameOf = (row: LaunchWait): string => optionValue(row.args, "--name") ?? row.id
+
+// 새 항목을 적은 지시서의 이름이 다른 일의 보드 항목과 겹치면 그 항목의 이슈, 맡음, 인계와 섞인다. 브랜치가 같으면 앞서 시작하다 만 같은 일이다
+function nameTaken(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | null {
+  if (!meta.board.new || !existsSync(boardPath(repo))) return null
+  const id = newBoardItemId(repo, nameOf(row), nameOf(row))
+  const item = readBoard(boardPath(repo)).find((one) => one.id === id)
+  return item && item.branch !== meta.branch
+    ? `새 항목의 이름이 이미 있는 보드 항목 ${id} 와 겹친다. 클라우드에서 시작하려면 \`orch worker wait-drop ${row.id}\` 로 빼고 다른 --name 으로 띄운다`
+    : null
+}
+
 function heldBy(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | null {
   const hold = handoffHold(repo, { item: row.item, branch: meta.branch })
   if (hold) return `${hold.item} 은 인계 준비 중이다(${hold.handoff})`
   // 인계가 끝나면 보드 항목이 지워져 맡음 확인이 볼 이슈가 없다. 이슈를 아는 요청은 ready 가 이슈에서 맡은 쪽을 보므로, 모르는 요청만 넘긴 기록으로 본다
   try {
     if (!row.item || row.cloud?.issue || onBoard(repo, row)) return null
-    const given = readRecords(repo).find((one) => one.role === "send" && one.state === "done" && one.item === row.item)
+    // 새 항목의 id 가 띄우기의 이름이면 브랜치가 다른 끝난 인계는 이름만 같은 다른 일이다
+    const other = (branch: string) => meta.board.new === true && row.item === nameOf(row) && branch !== meta.branch
+    const given = readRecords(repo).find((one) => one.role === "send" && one.state === "done" && one.item === row.item && !other(one.branch))
     return given ? `${given.item} 은 다른 맥에 넘겼다(${given.id}). 맥에서도 띄우지 않으려면 \`orch worker wait-drop ${row.id}\` 로 뺀다` : null
   } catch (error) {
     return `인계 기록이나 보드를 읽지 못했다: ${(error as Error).message}`
@@ -114,7 +128,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say): Prom
   const spec = readSpecFrontmatter(text)
   if (spec.format !== "frontmatter" || !spec.meta.cloud) return no("지시서에 cloud 표시가 없거나 형식이 틀렸다")
   const { meta } = spec
-  const hold = heldBy(repo, row, meta)
+  const hold = heldBy(repo, row, meta) ?? nameTaken(repo, row, meta)
   if (hold) return no(hold)
   // 같은 틱에서 앞 항목이 같은 브랜치로 시작했을 수 있다. 기록은 재시도 잠금을 쥔 이 단계만 만들어, 여기서 보면 자리를 잡을 때까지 그대로다
   const clouded = cloudRefusal(repo, row.spec!)
@@ -166,7 +180,7 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number): Pro
 
 async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Required<CloudDeps>): Promise<void> {
   const { now, log } = deps
-  const name = optionValue(row.args, "--name") ?? row.id
+  const name = nameOf(row)
   let item = row.item ?? null
   let linked = false
   let itemPending = true
