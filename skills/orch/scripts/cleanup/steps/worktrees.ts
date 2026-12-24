@@ -157,7 +157,8 @@
 //     같은 경로에 이 정리가 읽은 worker 행이나 띄우기 기록이 있으면 낡은 기록으로 보고 보통 판정을 따른다.
 //     그 밖의 커밋 안 된 변경, 추적하지 않는 파일, 무시된 설정 파일은 막지 않는다. 검증은 의존성 설치와 빌드 산출물을 남기는 것이 보통이고 코드를 고치지 않는다.
 //     출력은 `검증 워크트리를 지울 것 <경로> (기록 <이름>)`, `검증 워크트리 삭제 …`, `남김 검증 워크트리 <경로> (기록 <이름>): <이유>` 다.
-//     워크트리가 사라진 기록은 저장소의 워크트리를 다 본 뒤 지운다. 줄은 `검증 워크트리 기록 정리 <이름>: 워크트리가 없다` 다
+//     워크트리가 사라진 기록은 저장소의 워크트리를 다 본 뒤 지운다. 지우다 끊겨 등록과 `.git` 없이 폴더만 남은 것도 사라진 것이고,
+//     그 폴더는 아래 「워크트리 자리에 남은 폴더」 가 본다. 줄은 `검증 워크트리 기록 정리 <이름>: 워크트리가 없다` 다
 //     (dry-run 은 `검증 워크트리 기록을 지울 것 <이름>`). Run 범위로 좁힌 정리(guardWorktrees)에서는 하지 않는다.
 //
 // 옛 검증 워크트리(워크트리마다. 기록 없는 브랜치 없는 워크트리):
@@ -578,7 +579,8 @@ function dropVanishedVerify(repo: string, args: Args, log: Log): void {
   if (args.guardWorktrees?.get(repo) || !verifyOverlaps(repo, args)?.saved) return
   const live = new Set(worktrees(repo).map(([path]) => realPath(path)))
   for (const record of verifyRecords(repo)) {
-    if (live.has(record.path) || existsSync(record.path)) continue
+    // 지우다 .git 까지 지우고 끊기면 등록은 prune 되고 폴더만 남는다. 기록을 지워야 sweepResidue 가 그 폴더를 본다
+    if (live.has(record.path) || existsSync(join(record.path, ".git"))) continue
     if (!args.apply) {
       log(`검증 워크트리 기록을 지울 것 ${record.name}`)
       continue

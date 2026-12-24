@@ -504,6 +504,29 @@ describe("워크트리 자리에 남은 폴더", () => {
     has(out, `남김 ${path}: 워크트리 자리에 남은 폴더다. 살아 있는 dispatch 가 경로를 쓴다 (ctx_live)`)
   })
 
+  // 검증 워크트리를 지우다 끊겨 .git 만 사라진 폴더. 실제 git 은 이런 등록을 worktree prune 으로 지운다. 기록은 남아 있다
+  function cutOff(name: string, files: string[]): string {
+    const path = verifyWorktree(name, VERIFY_TTL_MS + HOUR)
+    git("-C", fx.repo, "worktree", "remove", "--force", path)
+    residue(`verify-${name}`, files)
+    assert.ok(readVerifyRecord(fx.repo, name))
+    return path
+  }
+
+  test("검증 워크트리를 지우다 끊겨 기록과 폴더만 남았으면 기록을 지우고 폴더를 남은 폴더로 정리한다", async () => {
+    const built = cutOff("cut-built", ["node_modules/a/index.js"])
+    const files = cutOff("cut-files", ["src/a.ts"])
+    const dry = await runSweep()
+    has(dry, "검증 워크트리 기록을 지울 것 cut-built")
+    exists(built, dry)
+    const out = await runSweep(["--apply"])
+    assert.equal(readVerifyRecord(fx.repo, "cut-built"), null, out)
+    gone(built, out)
+    has(out, `남은 폴더 옮김 ${built} -> `)
+    exists(join(files, "src/a.ts"), out)
+    has(out, `남김 ${files}: 워크트리 자리에 남은 폴더다. 빌드 산출물`)
+  })
+
   test("git 워크트리와 검증 기록이 가리키는 폴더는 남은 폴더로 보지 않는다", async () => {
     const wt = join(fx.repo, "worktrees", "repo", "tmp-check")
     git("-C", fx.repo, "worktree", "add", "-q", "--detach", wt, "origin/main")
