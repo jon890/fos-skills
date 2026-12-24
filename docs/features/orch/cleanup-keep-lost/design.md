@@ -30,7 +30,7 @@
 | `failed`, `abandoned`, `abandoned` | 31 | 버림 | error |
 | `failed`, `failed`, `agent_readiness` 와 `dispatch_input` | 38 | 띄우기 실패 | error |
 
-ai-analysis 의 16:06(07:06 UTC) 재부팅 표본은 `terminal_missing` 19건으로, 반납 시각이 모두 07:07:47 UTC 다.
+사내 저장소 A 의 재부팅 표본은 `terminal_missing` 19건으로, 반납 시각이 모두 재부팅 1분여 뒤의 같은 초다.
 같은 때 Run 에는 제목 `Worker lost without reporting`, payload `stopReason: lost` 인 멈춤 보고 10건이 왔다.
 멈춤 보고는 메시지함을 따로 읽어야 하고 오래된 메시지는 목록에서 밀려나므로 쓰지 않았다.
 `lastFailure` 문구는 `worker-show` 를 dispatch 마다 불러야 해서 쓰지 않았다.

@@ -1,17 +1,17 @@
 # ADR 링크·색인·번호 검사를 fos-skills 가 소유한다: 기술 설계
 
-스펙: [spec.md](spec.md). PR 단위는 스펙 DECISION8(fos-skills PR 하나, 그 뒤 ai-analysis PR 하나)이다.
+스펙: [spec.md](spec.md). PR 단위는 스펙 DECISION8(fos-skills PR 하나, 그 뒤 사내 저장소 A PR 하나)이다.
 
 ## 요구사항 연결
 
 | ID | 해결 방법 |
 | --- | --- |
-| REQ1 | plan 번들에 TypeScript 검사기 `skills/plan/scripts/adr-docs.ts` 를 둔다. 「검사 항목」 절의 다섯 검사를 하고 `경로:줄: 코드 내용` 줄과 종료 코드 0/1/2 를 낸다. `adr-docs.spec.ts` 가 임시 저장소 표본으로 검사마다 위반과 통과를 본다. ai-analysis 와 같은 결과인지는 이전 PR 이 두 검사기를 같은 커밋에 돌려 대조한다(스펙 DECISION16) |
+| REQ1 | plan 번들에 TypeScript 검사기 `skills/plan/scripts/adr-docs.ts` 를 둔다. 「검사 항목」 절의 다섯 검사를 하고 `경로:줄: 코드 내용` 줄과 종료 코드 0/1/2 를 낸다. `adr-docs.spec.ts` 가 임시 저장소 표본으로 검사마다 위반과 통과를 본다. 사내 저장소 A 와 같은 결과인지는 이전 PR 이 두 검사기를 같은 커밋에 돌려 대조한다(스펙 DECISION16) |
 | REQ2 | 「설정」 절. ADR 폴더(`--adr-dir` glob 여러 개)와 대체 배치(`--flat`)를 인자로 받고, 식별자 형식은 파일 이름에서 읽는다. 표본은 모듈 폴더 여럿, `ADR-M01`, `ADR-20261007` 세 꼴이다 |
 | REQ3 | `write-index` 동작이 「색인 형식」 절의 두 표를 만든다. 대체 관계는 `대체된 부분`·`대체` 항목 안의 ADR 링크를 링크 글에 식별자가 들어 있기만 하면 받는다(스펙 DECISION10). `--index ids` 면 번호 집합만 맞춘다 |
 | REQ4 | 「스킬 연결」 절. 네 스킬 문서가 같은 명령을 부르고, `check_adr_layout.py` 를 지우며 `static_check.py` 에서 링크·색인 검사를 뺀다 |
 | REQ5 | 「옛 호출 자리」 절의 목록을 같은 PR 에서 바꾸고, 다른 저장소는 구현 PR 이 다시 검색해 목록을 남긴다. plan 은 major 로 직접 올리고 CHANGELOG 에 `호환성:` 항목을 둔다. docs-audit 는 minor 조각이다(DECISION6) |
-| REQ6 | 두 번째 PR(ai-analysis). 「ai-analysis 이전」 절대로 오버레이 값을 적고 `check-docs.py` 에서 일반 검사를 지운 뒤 `write-index` 로 색인 7개를 다시 만든다 |
+| REQ6 | 두 번째 PR(사내 저장소 A). 「사내 저장소 A 이전」 절대로 오버레이 값을 적고 `check-docs.py` 에서 일반 검사를 지운 뒤 `write-index` 로 색인 7개를 다시 만든다 |
 | REQ7 | 「fos-skills 첫 적용」 절. 첫 PR 이 이 저장소 plan 오버레이를 새로 만들어 「ADR 색인 생성」 을 켜고, 대체된 ADR 둘을 `superseded/` 로 옮기고, 저장소 전체 위반을 고친 뒤 `docs/adr/INDEX.md` 를 `write-index` 로 다시 만든다 |
 
 ## 책임과 경계
@@ -73,7 +73,7 @@
 | [ADR-005](superseded/005-separate.md) | 두 개발 환경의 검증과 배포를 분리한다 | superseded | [ADR-007](007-use-cloud.md) |
 ```
 
-- 제목은 첫 `#`/`##` 제목의 `ADR-식별자:`(날짜 꼴은 `ADR-식별자 / 슬러그:`) 뒤 글이다. 링크 글도 식별자 그대로다(날짜 꼴은 `ADR-20261007 / slug`). 없으면 `제목 확인 필요` 다. 상태는 `- **status**: \`값\`` 이고 없으면 `accepted` 다. ai-analysis 생성기와 같다.
+- 제목은 첫 `#`/`##` 제목의 `ADR-식별자:`(날짜 꼴은 `ADR-식별자 / 슬러그:`) 뒤 글이다. 링크 글도 식별자 그대로다(날짜 꼴은 `ADR-20261007 / slug`). 없으면 `제목 확인 필요` 다. 상태는 `- **status**: \`값\`` 이고 없으면 `accepted` 다. 사내 저장소 A 생성기와 같다.
 - 「대체됨」 은 상태가 `superseded` 인 ADR 이다. 나머지는 「현행」 이다. 일부만 대체된 `accepted` 는 「현행」 에 남는다.
 - 대체 관계는 이 ADR 을 대체한 ADR 이다. `- **대체된 부분**:` 항목(다음 `- ` 항목이나 제목 전까지) 안의 링크 가운데 링크 글에 ADR 식별자가 있고 대상이 ADR 파일인 것을 순서대로 중복 없이 적는다. 색인에 적는 글은 링크 글이 아니라 **대상 파일의 식별자**다. 링크 글과 대상이 어긋난 링크(`001-plugin-from-repo-root.md:4` 의 `[ADR-020](021-...)`)에서도 실제 파일을 가리킨다. 어긋남 자체를 위반으로 보는 검사는 이번 범위가 아니다. 없으면 `-` 다.
   `- **대체**:` 항목은 읽지 않는다. 이 저장소에서 「나를 대체한 ADR」(옛 001·002)과 「내가 대체한 ADR」(021·022) 두 뜻으로 쓰여 대체 관계가 뒤집힌다. 전체 대체도 「대체된 부분」 에 적는다는 [adr-rules.md 「대체와 이동」](../../../../skills/technical-design/references/adr-rules.md#대체와-이동)과 ADR 양식을 따른다(코디네이터 확인 2026-11-06).
@@ -133,9 +133,9 @@
 - 저장소 전체를 검사해 나온 위반(계획서 밖 링크 없는 `ADR-NNN` 30여 곳 등)을 같은 PR 의 별도 커밋에서 고친다. 이 저장소가 첫 사용처라 전체가 0 이어야 생성과 검사를 함께 검증한다(스펙 DECISION15).
 - 그다음 `write-index` 로 `docs/adr/INDEX.md` 를 두 표로 다시 만든다.
 
-### ai-analysis 이전
+### 사내 저장소 A 이전
 
-두 번째 PR 은 orch worker 가 ai-analysis 에서 한다.
+두 번째 PR 은 orch worker 가 사내 저장소 A 에서 한다.
 
 - 루트 plan 오버레이에 「ADR 폴더」(`docs/adr`, `modules/*/docs/adr`)와 「ADR 색인 생성: 한다」 를 적는다. 「ADR 대체 배치」 는 이미 「폴더 없음」 이다.
 - `scripts/check/check-docs.py` 에서 `adr_directories`, `adr_files`, `index_content`, `heading_anchors`, `check` 의 링크·번호 부분과 `--write-index`, `--only index` 를 지운다. 저장소 고유 검사(`check_top_level_docs`, `data_schema_history_warnings`, `code_architecture_*`)는 남긴다.
@@ -163,7 +163,7 @@ node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index [--adr-dir GLOB]...
 - 두 PR 이 같은 ADR 폴더에 ADR 을 더하면 색인이 충돌한다. 충돌 뒤 `write-index` 를 다시 돌리면 풀린다. 생성 색인은 직접 합치지 않는다.
 - 호환과 배포 순서:
   1. orch PR3 머지 뒤 fos-skills PR 을 연다(스펙 DECISION7). node-runtime 저장소 기반 PR(`repo-base`)이 먼저 머지됐으면 그 허용 목록(`scripts/runtime-policy.json` 의 `pending`)에서 지운 `check_adr_layout.py` 와 테스트를 뺀다.
-  2. fos-skills PR 머지와 플러그인 갱신 뒤 ai-analysis PR 을 연다. 그 전에는 ai-analysis 가 옛 `check-docs.py` 로 돈다.
+  2. fos-skills PR 머지와 플러그인 갱신 뒤 사내 저장소 A PR 을 연다. 그 전에는 사내 저장소 A 가 옛 `check-docs.py` 로 돈다.
   3. 팀 저장소는 node-runtime 의 팀 PR 이 함께 반영한다. 그 전 급한 내보내기는 `team-export` 브랜치(node-runtime DECISION10)를 쓰며, 이 기능의 변경은 넣지 않는다. 팀 사본은 Python 검사기에 머문다.
 
 ## 검증 전략
@@ -171,12 +171,12 @@ node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" write-index [--adr-dir GLOB]...
 | REQ | 경계 | 방법 |
 | --- | --- | --- |
 | REQ1 | 명령 경계 | `skills/plan/tests/adr-docs.spec.ts`(`node:test`)가 임시 git 저장소에 표본을 만들고 명령을 실행해 stdout 줄과 종료 코드를 본다. 검사 코드마다 위반 하나와 통과 하나, 코드 블록·코드 스팬·계획서 폴더 예외, 한글 제목 앵커와 중복 제목 `-1` 을 넣는다 |
-| REQ1 | ai-analysis 대조 | 첫 PR 의 verify 가 ai-analysis 를 읽기만 해 한 번 대조하고, 두 번째 PR 이 이전 뒤 다시 한다. 같은 ai-analysis 커밋에서 옛 `check-docs.py` 의 링크·앵커·번호 참조·중복 위반 목록과 새 검사기의 목록을 비교해 PR 본문에 붙인다. 새 검사기가 더 잡는 줄은 범위가 넓어진 것인지(스펙 DECISION18) 분류한다 |
+| REQ1 | 사내 저장소 A 대조 | 첫 PR 의 verify 가 사내 저장소 A 를 읽기만 해 한 번 대조하고, 두 번째 PR 이 이전 뒤 다시 한다. 같은 사내 저장소 A 커밋에서 옛 `check-docs.py` 의 링크·앵커·번호 참조·중복 위반 목록과 새 검사기의 목록을 비교해 PR 본문에 붙인다. 새 검사기가 더 잡는 줄은 범위가 넓어진 것인지(스펙 DECISION18) 분류한다 |
 | REQ2 | 명령 경계 | 같은 테스트에 `modules/*/docs/adr` 두 폴더(같은 번호 겹침), `ADR-M01`, `ADR-20261007` 표본을 둔다 |
 | REQ3 | 명령 경계 | `write-index` 뒤 `check` 가 0, 직접 고친 색인이면 `INDEX_STALE`, 접두 링크 글의 대체 관계, 「대체됨」 분류, 빈 절의 `없음` 을 본다 |
 | REQ4 | 문서 계약 | 기존 계약 테스트(`skills/plan/tests/test_technical_design_contract.py` 등)의 꼴로 네 스킬 문서가 `adr-docs.ts` 를 부르는지, `check_adr_layout` 을 부르는 문서가 없는지 본다. `git grep check_adr_layout` 이 변경 이력 밖에서 비어야 한다 |
 | REQ5 | 문서 | 이 저장소의 호출(`git grep`)과 다른 저장소 검색 결과를 PR 본문에 남긴다. plan 의 CHANGELOG 호환성 항목 |
-| REQ6 | ai-analysis | `scripts/verify.sh docs` 통과, `check-docs.py` 에 일반 검사 함수가 없음(`grep`) |
+| REQ6 | 사내 저장소 A | `scripts/verify.sh docs` 통과, `check-docs.py` 에 일반 검사 함수가 없음(`grep`) |
 | REQ7 | 이 저장소 | `node skills/plan/scripts/adr-docs.ts check --index generated` 가 0 |
 
 CI 는 지금 `node --test` 를 폴더 목록으로 돈다(`.github/workflows/ci.yml:42`). 새 테스트가 돌도록 `skills/plan/tests/*.spec.ts` 를 더한다. testkit 실행기가 먼저 머지됐으면 그 실행기의 대상에 더한다.

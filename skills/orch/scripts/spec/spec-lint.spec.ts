@@ -787,7 +787,7 @@ describe("지시서 검사", () => {
     const bad = spec(
       "spec-root",
       [
-        "보고는 `/Users/nhn/personal/fos-skills/from-workers/pending/review/report.md` 에 둔다",
+        "보고는 `/Users/me/personal/fos-skills/from-workers/pending/review/report.md` 에 둔다",
         "워크트리는 `worktrees/foo/from-workers/pending/review/report.md` 에 둔다",
         "상대는 `../from-workers/pending/review/report.md` 와 `./from-workers/pending/review/report.md` 에 둔다",
         "홈은 `~/repo/from-workers/pending/review/report.md` 에 둔다",
@@ -796,7 +796,7 @@ describe("지시서 검사", () => {
     const badRun = lint([bad])
     assert.equal(badRun.code, 1, badRun.stdout)
     for (const shown of [
-      "/Users/nhn/personal/fos-skills/from-workers/pending/review/report.md",
+      "/Users/me/personal/fos-skills/from-workers/pending/review/report.md",
       "worktrees/foo/from-workers/pending/review/report.md",
       "../from-workers/pending/review/report.md",
       "./from-workers/pending/review/report.md",
@@ -820,7 +820,7 @@ describe("지시서 검사", () => {
       [
         "짧은 경로는 `from-workers/pending/<워크트리 이름>/body.md` 다",
         "orch 안은 `.orch/from-workers/pending/review/report.md` 다",
-        "절대 orch 는 `/Users/nhn/personal/fos-skills/.orch/from-workers/pr-7/review-reply.md` 다",
+        "절대 orch 는 `/Users/me/personal/fos-skills/.orch/from-workers/pr-7/review-reply.md` 다",
         "명령 치환은 `$(orch paths root)/from-workers/pending/review/report.md` 와 `$( orch paths root )/from-workers/pending/review/report.md` 다",
         "한 번 쓰는 파일은 `.orch/from-workers/pr-7/preview.html` 이다",
         "다른 명령은 `$(not orch)/from-workers/pending/review/report.md` 다",
@@ -860,12 +860,12 @@ describe("지시서 검사", () => {
         "링크는 [본문](.orch/from-workers/pending/worker/body.md) 다",
         "명령 링크는 [본문]($(orch paths root)/from-workers/pending/worker/body.md) 다",
         "괄호는 본문(from-workers/pending/worker/body.md) 다",
-        "나쁜 링크는 [본문](/Users/nhn/personal/fos-skills/from-workers/pending/worker/body.md) 다",
+        "나쁜 링크는 [본문](/Users/me/personal/fos-skills/from-workers/pending/worker/body.md) 다",
       ].join("\n"),
     )
     const r = lint([file])
     assert.equal(r.code, 1, r.stdout)
-    assert.ok(r.stdout.includes("인계: `/Users/nhn/personal/fos-skills/from-workers/pending/worker/body.md` 는 orch 루트 밖에 있다"), r.stdout)
+    assert.ok(r.stdout.includes("인계: `/Users/me/personal/fos-skills/from-workers/pending/worker/body.md` 는 orch 루트 밖에 있다"), r.stdout)
     assert.equal(count(r.stdout, "루트 밖에"), 1, r.stdout)
     assert.equal(count(r.stdout, "인계:"), 1, r.stdout)
   })

@@ -758,7 +758,7 @@ describe("세션 임시 폴더 경로가 든 질문", () => {
   test("공유 자리 경로와 경로 없는 본문은 그대로 보낸다", async () => {
     fake(OK, 0)
     env.TMPDIR = join(tmp, "session-tmp")
-    for (const question of ["요청 본문: /Users/nhn/personal/repo/.orch/from-workers/pending/wt/req.json", "경로 없는 질문"]) {
+    for (const question of ["요청 본문: /Users/me/personal/repo/.orch/from-workers/pending/wt/req.json", "경로 없는 질문"]) {
       const r = await ask("--from", "term_w", "--question", question)
       assert.equal(r.code, 0, r.stderr)
       assert.equal(firstLine(r.stdout), "answer: 받았다")

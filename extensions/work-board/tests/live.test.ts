@@ -333,18 +333,18 @@ test("PR 의 CI 결과를 통과, 실패, 진행으로 나누고 worker 에 붙�
 test("PR 작성자를 읽고, 작성자 거르기는 전체에서 가나다순으로 돌아 전체로 돌아온다", () => {
   const prs = parsePullRequests(
     JSON.stringify([
-      { number: 2, title: "b", headRefName: "b", author: { login: "kim" }, statusCheckRollup: [] },
-      { number: 1, title: "a", headRefName: "a", author: { login: "bifos" }, statusCheckRollup: [] },
-      { number: 3, title: "c", headRefName: "c", author: { login: "kim" }, statusCheckRollup: [] },
+      { number: 2, title: "b", headRefName: "b", author: { login: "teammate" }, statusCheckRollup: [] },
+      { number: 1, title: "a", headRefName: "a", author: { login: "octocat" }, statusCheckRollup: [] },
+      { number: 3, title: "c", headRefName: "c", author: { login: "teammate" }, statusCheckRollup: [] },
       { number: 4, title: "d", headRefName: "d", statusCheckRollup: [] },
     ]),
   )
-  expect(prs.map((pr) => pr.author)).toEqual(["kim", "bifos", "kim", ""])
-  expect(prAuthors(prs)).toEqual(["bifos", "kim"])
-  expect(nextAuthor(prs, "")).toBe("bifos")
-  expect(nextAuthor(prs, "bifos")).toBe("kim")
-  expect(nextAuthor(prs, "kim")).toBe("")
-  expect(nextAuthor(prs, "gone")).toBe("bifos")
+  expect(prs.map((pr) => pr.author)).toEqual(["teammate", "octocat", "teammate", ""])
+  expect(prAuthors(prs)).toEqual(["octocat", "teammate"])
+  expect(nextAuthor(prs, "")).toBe("octocat")
+  expect(nextAuthor(prs, "octocat")).toBe("teammate")
+  expect(nextAuthor(prs, "teammate")).toBe("")
+  expect(nextAuthor(prs, "gone")).toBe("octocat")
   expect(nextAuthor(null, "")).toBe("")
 })
 
