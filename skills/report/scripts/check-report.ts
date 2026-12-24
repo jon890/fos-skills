@@ -9,13 +9,15 @@
 //   node "$SKILL_DIR/scripts/check-report.ts" --korean <파일.html> 보이는 글을 korean-check 의 check.ts 로 검사한다
 //
 // korean-check 의 검사기는 .md 만 받고, HTML 을 그대로 넘기면 태그로 시작하는 줄을 건너뛰어 금지어를 놓친다.
-// 그래서 --korean 은 보이는 글을 임시 .md 로 써서 넘긴다. 줄 머리의 <, |, # 는 \ 를 붙여
-// 표 행이나 제목으로 읽혀 검사에서 빠지지 않게 한다.
+// 그래서 --korean 은 보이는 글을 임시 .md 로 써서 넘긴다. 줄 머리의 <, |, #, ```, ---, [이름]: 은 \ 를 붙여
+// 표 행이나 제목으로 읽혀 검사에서 빠지지 않게 하고, ~ 에도 붙여 취소선으로 읽히지 않게 한다.
+// 그래서 --korean 이 알리는 열은 붙인 \ 만큼 --text 출력보다 밀린다.
 // korean-check 는 KOREAN_CHECK 환경 변수, 이 스킬의 형제 디렉터리, ~/.claude/skills/korean-check 순서로 찾는다.
 // 플러그인 설치본은 저장소 전체를 복사하므로 형제 디렉터리에 있다.
 //
 // 검사 항목 (위반 줄 형식: <파일>:<줄>: <종류>: <설명>)
 //   tag       닫히지 않은 태그, 짝이 맞지 않는 끝 태그, <html> 이 없는 파일. 끝 태그를 생략할 수 있는 요소도 닫아야 한다
+//             따옴표가 어긋난 속성, 닫지 않은 주석, <script/> 처럼 뒤 내용을 삼키는 표기도 막는다
 //   external  밖에서 불러오는 script, CSS, 글꼴, 이미지 같은 자원. data: 와 # 는 허용한다.
 //             개인 오버레이에 적은 HTTPS 주소는 HTML 스타일시트 링크에서만 허용한다.
 //             CSS 주석 안의 url() 은 보지 않는다. 상대 경로도 다른 파일에 기대므로 막는다. 본문의 <a href="https://..."> 는 허용한다
@@ -31,7 +33,7 @@
 //   태그를 열고 닫고, script·style(과 title·textarea)의 안쪽은 끝 태그까지 글로 보고, 글과 속성 값의 문자 참조를 푼다.
 //   이름 문자 참조는 entities.ts 의 HTML5 표(2231개)로 푼다.
 //
-// 종료 코드: 0 통과, 1 위반, 2 검사기가 돌지 못함 (인자가 틀렸거나 파일이 없음, --korean 에서 korean-check 를 못 찾음)
+// 종료 코드: 0 통과, 1 위반, 2 검사기가 돌지 못함 (인자가 틀렸거나 파일이 없거나 UTF-8 로 읽지 못함, --korean 에서 korean-check 를 못 찾음)
 
 import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
@@ -45,7 +47,7 @@ const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input"
 // 태그별로 불러오는 자원을 가리키는 속성
 const RESOURCE_ATTRS: Record<string, string[]> = {
   script: ["src"],
-  link: ["href"],
+  link: ["href", "imagesrcset"],
   img: ["src", "srcset"],
   iframe: ["src"],
   source: ["src", "srcset"],
@@ -63,7 +65,11 @@ const RESOURCE_ATTRS: Record<string, string[]> = {
   th: ["background"],
 }
 const CSS_URL = /url\(\s*['"]?([^'")\s]*)/gi
-const CSS_IMPORT = /@import\s+(?:url\(\s*)?['"]?([^'")\s;]*)/gi
+// `@import url(...)` 은 CSS_URL 이 본다
+const CSS_IMPORT = /@import\s*['"]([^'"]*)/gi
+// 안에 url(), type() 이 올 수 있다. 그 둘의 글자는 여기서 볼 주소가 아니다
+const CSS_IMAGE_SET = /image-set\(([^()]*)\)/gi
+const CSS_URL_OR_TYPE = /(?:url|type)\([^()]*\)/gi
 const CSS_COMMENT = /\/\*[\s\S]*?\*\//g
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*\.html$/
 // --text 에서 줄을 나누는 요소
@@ -100,6 +106,9 @@ const BLOCK = new Set([
   "tr",
   "ul",
   "br",
+  "hr",
+  // SVG 의 라벨. 라벨마다 따로 놓인 글이다
+  "text",
 ])
 const HIDDEN = new Set(["script", "style", "code", "pre", "template"])
 // 안쪽을 태그로 읽지 않는 요소. script, style, xmp, iframe, noembed, noframes 는 원문 그대로, title, textarea 는 문자 참조만 푼다.
@@ -174,25 +183,30 @@ export type Handlers = {
   startend(tag: string, attrs: Attrs, line: number): void
   end(tag: string, line: number, offset: number): void
   data(text: string, line: number): void
+  // 브라우저가 뒤 내용을 말없이 삼키는 꼴
+  swallow?(message: string, line: number): void
 }
 
 // 시작 태그의 속성을 읽는다. 끝 `>` 의 위치와 자체 닫힘 여부를 낸다. 끝을 못 찾으면 null 이다
-function readStartTag(text: string, from: number): { tag: string; attrs: Attrs; end: number; selfClosing: boolean } | null {
+function readStartTag(text: string, from: number): { tag: string; attrs: Attrs; end: number; selfClosing: boolean; misquoted: string | null } | null {
   const n = text.length
   let i = from + 1
   const nameStart = i
   while (i < n && !/[\t\n\r\f />\0]/.test(text[i])) i++
   const tag = text.slice(nameStart, i).toLowerCase()
   const attrs: Attrs = []
+  // 이름에 따옴표나 < 가 들거나 따옴표 없는 값에 " 가 들면, 앞에서 따옴표 하나를 빠뜨린 것이다
+  let misquoted: string | null = null
   for (;;) {
     while (i < n && (isTagSpace(text[i]) || (text[i] === "/" && text[i + 1] !== ">"))) i++
     if (i >= n) return null
-    if (text[i] === ">") return { tag, attrs, end: i + 1, selfClosing: false }
-    if (text[i] === "/") return { tag, attrs, end: i + 2, selfClosing: true }
+    if (text[i] === ">") return { tag, attrs, end: i + 1, selfClosing: false, misquoted }
+    if (text[i] === "/") return { tag, attrs, end: i + 2, selfClosing: true, misquoted }
     const attrStart = i
     i++
     while (i < n && !isTagSpace(text[i]) && !"/=>".includes(text[i])) i++
     const name = text.slice(attrStart, i).toLowerCase()
+    if (/["'<]/.test(name)) misquoted ??= name
     let j = i
     while (j < n && isTagSpace(text[j])) j++
     let value: string | null = null
@@ -208,6 +222,7 @@ function readStartTag(text: string, from: number): { tag: string; attrs: Attrs; 
         const valueStart = j
         while (j < n && text[j] !== ">" && !isTagSpace(text[j])) j++
         value = unescape(text.slice(valueStart, j))
+        if (text.slice(valueStart, j).includes('"')) misquoted ??= name
         i = j
       }
     }
@@ -227,6 +242,8 @@ export function parseHtml(text: string, handlers: Handlers): void {
   let i = 0
   let raw: string | null = null
   let rawKind: "raw" | "rcdata" = "raw"
+  // 안쪽을 글로 읽는 요소(script, title 등)의 자체 닫힘은 SVG 와 MathML 안에서만 닫는다. HTML 에서는 여는 태그와 같다
+  let foreign = 0
   while (i < n) {
     if (raw !== null) {
       const close = new RegExp(`</${raw}(?=[\\t\\n\\r\\f />])`, "i").exec(text.slice(i))
@@ -254,10 +271,14 @@ export function parseHtml(text: string, handlers: Handlers): void {
       const parsed = readStartTag(text, i)
       if (!parsed) break
       const at = lineAt(i)
-      if (parsed.selfClosing) {
+      const opaque = RAW_TEXT.has(parsed.tag) || RCDATA.has(parsed.tag) || parsed.tag === "plaintext"
+      if (parsed.misquoted !== null) handlers.swallow?.(`<${parsed.tag}> 의 속성 따옴표가 맞지 않는다: ${parsed.misquoted}`, at)
+      if (parsed.selfClosing && opaque && !foreign) handlers.swallow?.(`<${parsed.tag}/> 는 닫힌 태그가 아니다. </${parsed.tag}> 로 닫는다`, at)
+      if (parsed.selfClosing && (!opaque || foreign)) {
         handlers.startend(parsed.tag, parsed.attrs, at)
       } else {
         handlers.start(parsed.tag, parsed.attrs, at, i)
+        if (parsed.tag === "svg" || parsed.tag === "math") foreign++
         if (parsed.tag === "plaintext") {
           if (parsed.end < n) handlers.data(text.slice(parsed.end), lineAt(parsed.end))
           break
@@ -278,12 +299,18 @@ export function parseHtml(text: string, handlers: Handlers): void {
       const named = /^<\/([a-zA-Z][^\t\n\r\f />\0]*)/.exec(text.slice(i, gt + 1))
       // `</` 뒤에 글자가 없으면 주석처럼 읽어 건너뛴다
       if (named) handlers.end(named[1].toLowerCase(), lineAt(i), gt + 1)
+      if (named && /^(?:svg|math)$/i.test(named[1])) foreign = Math.max(0, foreign - 1)
       i = gt + 1
     } else if (text.startsWith("<!--", i)) {
       // 닫는 꼴은 `-->` 와 `--!>` 다. 뒤에 그런 꼴이 없을 때만 `<!-->`, `<!--->` 가 빈 주석으로 닫힌다
       const close = /--!?>/.exec(text.slice(i + 4))
-      if (close) i = i + 4 + close.index + close[0].length
-      else if (text[i + 4] === ">") i += 5
+      if (close) {
+        const inside = text.slice(i + 4, i + 4 + close.index)
+        // 줄 가운데에 `<!--` 글자만 적은 주석은 제대로 닫힌 것이다. 그 앞에 태그가 있거나 줄 머리에서 새로 열면 내용을 삼킨 것이다
+        if (/\n[\t ]*<!--/.test(inside) || /<\/?[a-zA-Z][^>]*>/.test(inside.slice(0, Math.max(0, inside.lastIndexOf("<!--")))))
+          handlers.swallow?.("주석이 닫히지 않고 다음 주석까지 이어진다", lineAt(i))
+        i = i + 4 + close.index + close[0].length
+      } else if (text[i + 4] === ">") i += 5
       else if (text.startsWith("->", i + 4)) i += 6
       else i = n
     } else if (text.startsWith("<![CDATA[", i)) {
@@ -315,6 +342,16 @@ const SVG_CSS_ATTRS = new Set(["clip-path", "cursor", "fill", "filter", "marker"
 const allowed = (url: string) => {
   const trimmed = url.replace(new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, "g"), "")
   return trimmed === "" || trimmed.startsWith("data:") || trimmed.startsWith("#")
+}
+// srcset 의 주소들. 주소는 공백까지다. `data:` 주소에는 쉼표가 들 수 있어 쉼표로 자르지 않는다
+const srcsetUrls = (value: string) => [...value.matchAll(/[\s,]*(\S*[^\s,])(?:,|\s+(?:\([^)]*\)|[^,(])*|$)/g)].map((m) => m[1])
+// 퍼센트로 적은 앵커를 푼다. 풀 수 없으면 그대로다
+function decodeAnchor(target: string): string {
+  try {
+    return decodeURIComponent(target)
+  } catch {
+    return target
+  }
 }
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
@@ -355,29 +392,34 @@ class Checker {
   }
 
   checkCss(css: string, line: number): void {
-    const stripped = css.replace(CSS_COMMENT, "")
-    for (const pattern of [CSS_URL, CSS_IMPORT]) {
-      for (const m of stripped.matchAll(pattern)) {
-        if (!allowed(m[1])) this.add("external", `CSS 가 밖의 자원을 불러온다: ${m[1]}`, line)
-      }
+    // 주석을 지워도 줄 수는 남긴다
+    const stripped = css.replace(CSS_COMMENT, (comment) => comment.replace(/[^\n]/g, ""))
+    const report = (url: string, index: number) => {
+      if (!allowed(url)) this.add("external", `CSS 가 밖의 자원을 불러온다: ${url}`, line + stripped.slice(0, index).split("\n").length - 1)
+    }
+    for (const pattern of [CSS_URL, CSS_IMPORT]) for (const m of stripped.matchAll(pattern)) report(m[1], m.index)
+    for (const set of stripped.replace(CSS_URL_OR_TYPE, (part) => part.replace(/[^\n]/g, " ")).matchAll(CSS_IMAGE_SET)) {
+      for (const m of set[1].matchAll(/"([^"]*)"|'([^']*)'/g)) report(m[1] ?? m[2], set.index)
     }
   }
 
   attrs(tag: string, attrs: Attrs, line: number): void {
     const a = new Map<string, string>()
-    for (const [key, value] of attrs) a.set(key, value ?? "")
+    // 같은 속성이 두 번 나오면 브라우저는 앞의 값을 쓴다
+    for (const [key, value] of attrs) if (!a.has(key)) a.set(key, value ?? "")
     let names = RESOURCE_ATTRS[tag] ?? []
     const inSvg = tag === "svg" || this.stack.some((element) => element.tag === "svg")
     const stylesheetLink = tag === "link" && !inSvg && /^[\t\n\r\f ]*stylesheet[\t\n\r\f ]*$/i.test(a.get("rel") ?? "") && attrs.filter(([name]) => name === "href" || name === "rel").length === 2
     if (inSvg && tag !== "a") names = [...new Set([...names, "href", "xlink:href"])]
     if (tag === "input" && (a.get("type") ?? "").toLowerCase() === "image") names = ["src"]
-    if (tag === "meta" && (a.get("http-equiv") ?? "").toLowerCase() === "refresh" && (a.get("content") ?? "").toLowerCase().includes("url=")) {
+    // `초; url=주소` 의 `url=` 은 생략할 수 있다. 초 뒤에 글이 있으면 주소다
+    if (tag === "meta" && (a.get("http-equiv") ?? "").toLowerCase() === "refresh" && /^[\d.]*(?:[^\s;,\d.]|[\s;,]+[^\s;,])/.test((a.get("content") ?? "").trim())) {
       this.add("external", "<meta http-equiv=refresh> 가 다른 주소로 넘긴다", line)
     }
     for (const name of names) {
       const value = a.get(name)
       if (value === undefined) continue
-      const urls = name === "srcset" ? value.split(",").map((part) => part.replace(new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, "g"), "").split(" ")[0]) : [value]
+      const urls = name.endsWith("srcset") ? srcsetUrls(value) : [value]
       for (const url of urls) {
         if (stylesheetLink && name === "href" && this.externalStylesheets.has(url)) continue
         if (!allowed(url)) this.add("external", `<${tag} ${name}> 가 밖의 자원을 불러온다: ${url}`, line)
@@ -462,9 +504,9 @@ class Checker {
 
   finish(): Problem[] {
     for (const element of this.stack) this.add("tag", `<${element.tag}> 가 닫히지 않았다`, element.line)
-    const targets = new Set(this.links.map(([target]) => target))
+    const targets = new Set(this.links.flatMap(([target]) => [target, decodeAnchor(target)]))
     for (const [target, line] of this.links) {
-      if (!this.ids.has(target)) this.add("ref", `#${target} 를 가리키지만 그 id 가 없다`, line)
+      if (!this.ids.has(target) && !this.ids.has(decodeAnchor(target))) this.add("ref", `#${target} 를 가리키지만 그 id 가 없다`, line)
     }
     for (const [ident, line] of this.ids) {
       if (ident.startsWith("src-") && !targets.has(ident)) this.add("source", `출처 ${ident} 를 가리키는 본문 링크가 없다`, line)
@@ -506,12 +548,13 @@ export function check(path: string, body: string, externalStylesheets: ReadonlyS
     startend: (tag, attrs, line) => checker.startend(tag, attrs, line),
     end: (tag, line) => checker.end(tag, line),
     data: (text, line) => checker.data(text, line),
+    swallow: (message, line) => checker.add("tag", message, line),
   })
   const problems = checker.finish()
   const shown = extractText(body).join(" ")
   const samples = TEMPLATE_SAMPLES.filter((sample) => shown.includes(sample))
   problems.unshift(...samples.map((sample): Problem => [1, "template", `틀의 예시 문구가 남았다: ${sample}`]))
-  if (!body.toLowerCase().includes("<html")) problems.unshift([1, "tag", "<html> 요소가 없다. 틀을 복사해 채운 보고서가 아니다"])
+  if (!checker.seen.has("html")) problems.unshift([1, "tag", "<html> 요소가 없다. 틀을 복사해 채운 보고서가 아니다"])
   if (!SLUG.test(basename(path))) problems.unshift([1, "name", `파일 이름 ${basename(path)} 이 슬러그(영문 소문자, 숫자, -)가 아니다`])
   return problems
 }
@@ -532,6 +575,12 @@ export function extractText(body: string): string[] {
 // 줄 머리가 마크다운의 표 행, 제목, HTML 로 읽혀 korean-check 가 건너뛰지 않게 한다.
 export function mdSafe(line: string): string {
   return "<|#".includes(line.slice(0, 1)) && line !== "" ? `\\${line}` : line
+}
+
+// --korean 이 넘기는 임시 .md 의 한 줄. HTML 에서는 뜻이 없는 물결표와, 줄 머리에서 링크 정의(`[D1]:`), 코드 블록, 구분선으로 읽힐 글자에도 \\ 를 붙인다
+function mdForKorean(line: string): string {
+  const safe = mdSafe(line).replaceAll("~", "\\~")
+  return /^(?:\[[^\]]*\]:|```|---)/.test(safe) ? `\\${safe}` : safe
 }
 
 function findKoreanCheck(): string | null {
@@ -558,7 +607,7 @@ function korean(path: string, shown: string): number {
   try {
     const stem = basename(path).replace(/(?<=.)\.[^.]*$/, "")
     const md = join(dir, `${stem}.md`)
-    writeFileSync(md, `${extractText(pyReadText(path)).map(mdSafe).join("\n")}\n`)
+    writeFileSync(md, `${extractText(pyReadText(path)).map(mdForKorean).join("\n")}\n`)
     const result = spawnSync(process.execPath, [checkTs, md], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 })
     // 임시 파일 이름 대신 보고서 이름으로 알린다. 줄 번호는 --text 출력의 줄이다
     write(1, (result.stdout ?? "").replaceAll(md, `${shown} (--text 줄)`))
@@ -583,16 +632,26 @@ export function main(argv: string[]): number {
     return 2
   }
   const shown = pyPath(args[0])
-  if (!existsSync(args[0]) || !statSync(args[0]).isFile()) {
+  try {
+    return inspect(mode, args[0], shown)
+  } catch (error) {
+    // 잡지 않으면 node 가 1 로 끝나 위반으로 읽힌다
+    write(2, `check-report: 파일을 읽지 못했다: ${shown} (${(error as Error).message})\n`)
+    return 2
+  }
+}
+
+function inspect(mode: string, path: string, shown: string): number {
+  if (!existsSync(path) || !statSync(path).isFile()) {
     write(2, `check-report: 파일이 없다: ${shown}\n`)
     return 2
   }
   if (mode === "--text") {
-    for (const line of extractText(pyReadText(args[0]))) write(1, `${mdSafe(line)}\n`)
+    for (const line of extractText(pyReadText(path))) write(1, `${mdSafe(line)}\n`)
     return 0
   }
-  if (mode === "--korean") return korean(args[0], shown)
-  const problems = check(args[0], pyReadText(args[0]), readExternalStylesheets())
+  if (mode === "--korean") return korean(path, shown)
+  const problems = check(path, pyReadText(path), readExternalStylesheets())
   for (const [line, kind, msg] of problems) write(1, `${shown}:${line}: ${kind}: ${msg}\n`)
   if (problems.length) {
     write(1, `위반 ${problems.length}건\n`)
