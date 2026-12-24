@@ -358,9 +358,9 @@ function candidates(dispatchId: string, handle: string, kinds?: Set<string>, run
 }
 
 function liveHandles(): Set<string> {
-  // 잘린 목록에 없다고 닫힌 터미널로 보면 살아 있는 worker 옆에 새 터미널을 연다(lib/worker/sessions.ts 의 terminalRows 와 같은 규칙)
+  // 잘린 목록에 없다고 닫힌 터미널로 보면 살아 있는 worker 옆에 새 터미널을 연다
   const got = workerOrcaJson(["terminal", "list", "--limit", "10000"])
-  if (!Array.isArray(got.terminals) || got.truncated) throw new OrcaFailed("터미널 목록이 잘렸거나 형식이 잘못됐다")
+  if (got.truncated) throw new OrcaFailed("터미널 목록이 잘렸다")
   return new Set(
     rows(got.terminals)
       .map((t) => String(t.handle || ""))
