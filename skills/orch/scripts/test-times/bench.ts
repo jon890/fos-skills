@@ -8,7 +8,7 @@
 //   --runs     쪽마다 돌릴 횟수. 기본 3. before, after, before, after ... 순서로 번갈아 돈다
 //   --repo     고친 뒤 쪽 저장소. 기본은 지금 폴더의 git 최상위
 //   --keep     기준 복사본을 지우지 않고 경로를 알린다
-//   --no-slot  orch slot heavy 를 거치지 않는다(orch 가 없는 저장소, 테스트)
+//   --no-slot  orch slot heavy 를 거치지 않는다(대기열을 쓰지 않을 때, 테스트)
 //
 // 기준 복사본: 임시 폴더(os.tmpdir())에 `git clone --shared` 로 만들고 기준 커밋을 detach 로 꺼낸다.
 //   git 저장소라 git ls-files 를 쓰는 도구(scripts/test-runner/check-subcommand-tests.ts)가 복사본에서도 같은 목록을 본다.
@@ -45,6 +45,7 @@ import { loadavg, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isMain } from "../../../../modules/kit/is-main.ts"
+import "../lib/bundle.ts"
 
 export type Side = "before" | "after"
 export type RunResult = { index: number; side: Side; seconds: number; cpu: number | null; load: number; passed: number | null; code: number; ran?: number; skipped?: number }
