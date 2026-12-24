@@ -12,6 +12,7 @@
 //       - node_modules, 빌드 결과처럼 다시 만들 수 있는 폴더 안(GENERATED). git 이 추적하는 파일이 있는 폴더는 이름이 같아도 본다
 //       - 심볼릭 링크. 링크를 지워도 원본은 남는다
 //       - orch 가 워크트리에 두는 파일(OWN_FILES). 복사한 뒤 규칙을 더해 주 checkout 의 것과 내용이 다르다
+//     반대로 주 checkout 쪽이 링크를 거쳐 그 워크트리 안의 파일로 끝나면 같은 내용이 있어도 없는 것으로 센다. 지우면 원본이 사라진다
 // 유휴 셸: 점유 프로세스가 OMC session-end hook 뿐이 아니면, 먼저 lib/cleanup/idle-shells.ts 의 idleShellVerdict 로 Orca 기본 셸만 쥐었는지 본다.
 // 닫을 것이면 소유 상태를 다시 읽고 그 터미널을 `orca terminal close` 로 닫은 뒤 셸이 끝나기를 IDLE_GRACE 초까지 기다린다.
 // 살아 있는 dispatch 의 터미널(모든 Run)은 닫지 않는다. 그 워크트리에 끝난 worker dispatch 기록(resource.worktreeId)이 없으면
@@ -56,7 +57,7 @@ import { github } from "../lib/github/port.ts"
 import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../lib/cleanup/idle-shells.ts"
 import { LookupError, allWorkers, blocker, rowHandles, sessionBase } from "../lib/cleanup/ownership.ts"
 import { LIVE_DISPATCH } from "../lib/worker/workers.ts"
-import { keepMarkReason, lockedWorktrees } from "./steps/shared.ts"
+import { keepMarkReason, lockedWorktrees, under } from "./steps/shared.ts"
 import { liveReviews, liveVerify, originBranch, reviewKeepReason, reviewPrOfBranch, reviewPrState, verifyOriginKept, verifySpecAt } from "../lib/review/review.ts"
 import { allLiveSpecPaths } from "../lib/spec/spec.ts"
 import { NO_LIMIT_MS, run, withRun } from "../lib/proc.ts"
@@ -173,9 +174,13 @@ function isLocalConfig(name: string): boolean {
   return name === ".envrc" || name.startsWith(".env.") || name.endsWith(".env") || name.includes(".local.")
 }
 
-function sameFile(a: string, b: string): boolean {
+// 워크트리를 지워도 주 checkout 의 같은 자리에 같은 내용이 남는지. 주 checkout 쪽이 링크로 워크트리 안에서 끝나면 함께 사라진다.
+// 실경로를 확인하지 못하면 남지 않는 것으로 본다. native 는 OS 의 realpath 다
+function keptInMain(target: string, main: string, path: string): boolean {
   try {
-    return readFileSync(a).equals(readFileSync(b))
+    const kept = realpathSync.native(join(main, path))
+    if (under(kept, realpathSync.native(target))) return false
+    return readFileSync(kept).equals(readFileSync(join(target, path)))
   } catch {
     return false
   }
@@ -196,7 +201,7 @@ function lostConfigs(target: string, main: string): string[] {
         const path = dir ? `${dir}/${entry.name}` : entry.name
         if (entry.name === ".git" || OWN_FILES.has(path)) continue
         if (entry.isDirectory()) (GENERATED.has(entry.name) ? generated : dirs).push(path)
-        else if (entry.isFile() && isLocalConfig(entry.name) && !sameFile(join(target, path), join(main, path))) files.push(path)
+        else if (entry.isFile() && isLocalConfig(entry.name) && !keptInMain(target, main, path)) files.push(path)
       }
     }
     if (!files.length && !generated.length) break
