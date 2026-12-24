@@ -289,6 +289,7 @@ import {
   admitLaunch,
   CloudRefused,
   deferLaunch,
+  dropHanded,
   launchWaits,
   REPLAY_FROM,
   REPLAY_ID,
@@ -2033,6 +2034,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const registered = registerLaunch(a, retryRepo, reusedTerminal)
   if (!registered) return 1
   let replayed = false
+  // 이 띄우기로 직접 맡긴 지시서의 대기 항목. 시작을 확인한 뒤 뺀다
+  let handed: string[] = []
   const wish = cloudWish(a, retryRepo, remoteSelector !== null)
   if (wish && !wish.ok) err(`경고: 지시서에 cloud 표시가 있지만 클라우드에서 시작하지 않는다. ${wish.reason}`)
   if (local) {
@@ -2055,6 +2058,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     }
     admission.lease = capacity.lease ?? undefined
     replayed = capacity.replayed
+    handed = capacity.handed ?? []
   }
   const reserved = await reserveNumbers(a, retryRepo, execute)
   if (reserved !== null) return reserved
@@ -2495,6 +2499,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       failed?.terminal ||
       passValue(passthru, "--terminal")
     // 짧은 출력은 터미널을 함께 낸다. 직접 실행(send-to-worker 가 읽는다)은 지금 꼴이다
+    if (!stalled) for (const line of await dropHanded(retryRepo, handed)) err(line)
     if (!stalled) out(short() ? `LAUNCHED ${dispatch} ${terminal || "-"} ${worktree}` : `LAUNCHED ${dispatch} ${worktree}`)
     if (waiting) {
       out(`LAUNCH-WAITING-PERSON ${dispatch} ${terminal || "-"} ${worktree} ${waiting}`)

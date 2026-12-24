@@ -557,7 +557,7 @@ test("기다리던 지시서를 살아 있는 터미널에 직접 맡기면 그 
   await queue(world.repo, wait("a"), wait("b", { registeredAt: 1_799_999_000_001 }))
   const reuse = async () => ({ lease: null })
   const given = await world.run(() => admitLaunch(world.repo, { ...request("a"), reuseTerminal: "term-1" }, reuse))
-  assert.deepEqual(given, { lease: null, replayed: false })
+  assert.deepEqual(given, { lease: null, replayed: false, handed: ["a"] })
   await tick()
   assert.deepEqual([states(), waiting()], [["b running"], ["a"]])
   assert.match(launchWaits(world.repo)[0].cloudReturned!, /직접 맡겼다/)

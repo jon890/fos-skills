@@ -164,16 +164,43 @@ function refuseCloud(repo: string, request: Pick<LaunchRequest, "spec">): void {
 const cloudInUse = (repo: string): boolean => unfinishedClouds(repo).length > 0 || cloudEnabled(repo)
 
 // 지시서를 살아 있는 맥의 worker 에게 직접 맡기기 직전에 부른다. 클라우드에서 도는 지시서면 CloudRefused 를 던진다.
-// 기다리던 같은 지시서의 항목은 클라우드에서 시작하지 않게 한다. 그대로 두면 같은 일이 두 곳에서 돈다
-export async function handToMac(repo: string, spec: string | null): Promise<void> {
-  if (!spec || !cloudInUse(repo)) return
-  await editLaunchWaits(repo, (rows) => {
+// 기다리던 같은 지시서의 항목은 클라우드에서 시작하지 않게 한다. 그대로 두면 같은 일이 두 곳에서 돈다.
+// 그 항목들의 id 를 돌려준다. 부른 쪽은 전달을 확인한 뒤 dropHanded 로 뺀다. 클라우드를 쓰지 않는 저장소는 항목을 건드리지 않는다
+export async function handToMac(repo: string, spec: string | null): Promise<string[]> {
+  if (!spec || !cloudInUse(repo)) return []
+  return editLaunchWaits(repo, (rows) => {
     refuseCloud(repo, { spec })
-    for (const row of rows) if (row.spec === spec && !row.outcome && (row.cloud || row.cloudPending)) stayOnMac(row, "기다리는 동안 맥의 worker 에게 직접 맡겼다")
+    const same = rows.filter((row) => row.spec === spec && !row.outcome)
+    for (const row of same) if (row.cloud || row.cloudPending) stayOnMac(row, "기다리는 동안 맥의 worker 에게 직접 맡겼다")
+    return same.filter((row) => row.command === "launch").map((row) => row.id)
   })
 }
 
-export async function admitLaunch(repo: string, request: LaunchRequest, reserve = reserveWorker): Promise<{ lease: WorkerLease | null; replayed: boolean } | { id: string; reason: string }> {
+// 직접 맡긴 지시서의 전달을 확인한 뒤 부른다. 남기면 이어받은 워크트리의 브랜치가 지시서와 다를 때 같은 작업이 한 번 더 뜬다.
+// 이미 띄우는 중인 항목은 그 실행의 것이라 두고 알린다. 전달은 끝났으므로 실패해도 던지지 않고, 사람에게 보일 줄을 돌려준다
+export async function dropHanded(repo: string, ids: string[]): Promise<string[]> {
+  if (ids.length === 0) return []
+  try {
+    return await editLaunchWaits(repo, (rows) =>
+      ids.flatMap((id) => {
+        const at = rows.findIndex((row) => row.id === id)
+        if (at < 0) return []
+        if (rows[at].claimedAt !== undefined || rows[at].outcome)
+          return [`같은 지시서의 대기 항목 ${id} 는 이미 띄우는 중이거나 띄운 뒤라 빼지 못했다. 같은 작업이 두 번 떴는지 worker 목록을 확인한다`]
+        rows.splice(at, 1)
+        return [`지시서를 직접 맡겨 대기 항목 ${id} 를 뺐다`]
+      }),
+    )
+  } catch (error) {
+    return [`지시서를 직접 맡겼지만 대기 항목을 빼지 못했다(${(error as Error).message}). ${ids.map((id) => `orch worker wait-drop ${id}`).join(", ")} 로 뺀다`]
+  }
+}
+
+export async function admitLaunch(
+  repo: string,
+  request: LaunchRequest,
+  reserve = reserveWorker,
+): Promise<{ lease: WorkerLease | null; replayed: boolean; handed?: string[] } | { id: string; reason: string }> {
   const replay = process.env[REPLAY_ID]
   delete process.env[REPLAY_ID]
   // 차례는 등록 시각 순이다. 다시 시도하는 요청은 등록했던 시각을, 새 요청은 지금을 쓴다
@@ -235,8 +262,8 @@ export async function admitLaunch(repo: string, request: LaunchRequest, reserve 
   try {
     const reused = !replay && (admitted.lease === null || admitted.replacing)
     if (reused || (!replay && !cloud && !existsSync(join(pathOf("queue", repo), "launch-wait.json")))) {
-      if (cloud) await handToMac(repo, request.spec)
-      return { ...admitted, replayed: false }
+      const handed = cloud ? await handToMac(repo, request.spec) : []
+      return { ...admitted, replayed: false, ...(handed.length ? { handed } : {}) }
     }
     const queued = await editLaunchWaits(repo, (rows) => check(rows))
     if (!queued) return { ...admitted, replayed: Boolean(replay) }
