@@ -6,14 +6,14 @@ import { test } from "node:test"
 import { fakeRun } from "../../../../../modules/testkit/fake-run.ts"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
-import { checkReadiness, defaultThreadsCmd, quotaStillActive } from "./merge-readiness.ts"
+import { checkReadiness, defaultThreadsCmd, quotaStillActive, retryRefLock } from "./merge-readiness.ts"
 import type { PrTarget } from "./merge-readiness.ts"
 import { withGitHub } from "../github/port.ts"
 import { ghPort, withGhCall } from "../github/gh-port.ts"
 import { emptyMemoryState, MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
 import type { PrFacts } from "../github/port.ts"
 import { withRun } from "../proc.ts"
-import type { Runner } from "../proc.ts"
+import type { Runner, RunResult } from "../proc.ts"
 import { assign, pass, putRecord, recordFile, request } from "../../../tests/fixtures/verification-events.ts"
 import { diffNameStatusArgs, GITHUB_PR_FILES_MAX, parseDiffNameStatus } from "./pr-files.ts"
 
@@ -170,7 +170,7 @@ test("PR 파일이 100개로 잘리면 101번째 마이그레이션을 다시 �
   const memory = github({ files: capped }, rest)
   const fake = gitOnly([
     { args: ["fetch"], code: 0 },
-    { args: ["ls-tree"], stdout: "db/api/V2__a.sql\n" },
+    { args: ["ls-tree"], stdout: "db/api/V2__a.sql\0" },
   ])
   const got = await readiness(memory, fake, () => checkReadiness(target(repo), { scope: "light", only: ["migration"] }))
   const files = got.snapshot.facts.files
@@ -192,6 +192,81 @@ test("PR 파일이 99개면 마이그레이션 파일 목록을 다시 읽지 �
   assert.equal(got.snapshot.facts.baseMigrations, undefined)
   assert.deepEqual(got.reasons, [])
   assert.equal(portCalls(memory).includes("pulls.files"), false)
+})
+
+// 실제 git(2.43)이 임시 저장소에서 낸 답을 옮긴 것이다. 메모리 git 은 태그를 받는 fetch 와 -z 를 붙인 이름 목록을 모른다
+const answer = (code = 0, stdout = "", stderr = ""): RunResult => ({ code, stdout, stderr, timedOut: false })
+const LOCK_LOST = `error: cannot lock ref 'refs/remotes/origin/main': is at ${"1".repeat(40)} but expected ${"2".repeat(40)}\n`
+
+async function migrationReasons(repo: string, git: Runner): Promise<string[]> {
+  const memory = github({ files: [{ path: "db/api/V7__order.sql", changeType: "ADDED" }] })
+  const got = await withGitHub(memory, () => withRun(git, () => checkReadiness(target(repo), { scope: "light", only: ["migration"] })))
+  return got.reasons.map((reason) => reason.text)
+}
+
+// 기준 브랜치에 V7__주문.sql 이 있는 저장소. sub 이면 하위 폴더에서 부른 것이다
+const koreanTree =
+  (sub: boolean): Runner =>
+  (argv) => {
+    if (!argv.includes("ls-tree")) return answer()
+    if (sub && !argv.includes("--full-tree")) return answer()
+    return answer(0, argv.includes("-z") ? "db/api/V7__주문.sql\0" : '"db/api/V7__\\354\\243\\274\\353\\254\\270.sql"\n')
+  }
+
+test("기준 브랜치의 한글 이름 마이그레이션과 같은 번호의 PR 은 막는다. --repo 가 하위 폴더여도 같다", async (t) => {
+  const repo = migrationRepo(t)
+  for (const sub of [false, true]) assert.match((await migrationReasons(repo, koreanTree(sub))).join(), /api V7: base 최고 V7 이하/, `하위 폴더 ${sub}`)
+})
+
+test("기준 브랜치와 이름이 같은 태그가 있어도 브랜치를 받아 번호를 본다", async (t) => {
+  const repo = migrationRepo(t)
+  let fresh = false
+  const git: Runner = (argv) => {
+    // 이름만 적은 fetch 는 태그를 받고 0 으로 끝나 origin/main 을 옛 커밋에 둔다
+    if (argv.includes("fetch")) fresh ||= argv.at(-1)?.startsWith("+refs/heads/main:") === true
+    return argv.includes("ls-tree") ? answer(0, fresh ? "db/api/V7__a.sql\0" : "db/api/V6__a.sql\0") : answer()
+  }
+  assert.match((await migrationReasons(repo, git)).join(), /api V7: base 최고 V7 이하/)
+})
+
+test("번호 검사의 fetch 가 ref 잠금 충돌로 실패하면 다시 받아 판정하고, 끝까지 실패하면 그 이유로 막는다", async (t) => {
+  const repo = migrationRepo(t)
+  let fetches = 0
+  const losing =
+    (times: number): Runner =>
+    (argv) => {
+      if (argv.includes("fetch")) return ++fetches <= times ? answer(1, "", LOCK_LOST) : answer()
+      return argv.includes("ls-tree") ? answer(0, "db/api/V6__a.sql\0") : answer()
+    }
+  assert.deepEqual([await migrationReasons(repo, losing(2)), fetches], [[], 3])
+  fetches = 0
+  assert.match((await migrationReasons(repo, losing(Infinity))).join(), /origin\/main fetch 실패: error: cannot lock ref 'refs\/remotes\/origin\/main': is at/)
+  assert.equal(fetches, 4)
+})
+
+test("ref 잠금 충돌만 되풀이하고 인증, 없는 브랜치, 네트워크, 이름이 겹치는 ref 의 실패는 한 번에 돌려준다", () => {
+  const calls = (stderr: string): number => {
+    let count = 0
+    const failed = answer(1, "", stderr)
+    assert.equal(
+      retryRefLock(() => (count++, failed)),
+      failed,
+    )
+    return count
+  }
+  const once = [
+    "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n",
+    "fatal: couldn't find remote ref refs/heads/nope\n",
+    "fatal: unable to access 'https://github.com/o/r/': Could not resolve host: github.com\n",
+    "error: cannot lock ref 'refs/remotes/origin/x': 'refs/remotes/origin/x/y' exists; cannot create 'refs/remotes/origin/x'\n",
+    "",
+  ]
+  assert.deepEqual(
+    once.map(calls),
+    once.map(() => 1),
+  )
+  assert.equal(calls(LOCK_LOST), 4)
+  assert.equal(calls("error: cannot lock ref 'refs/remotes/origin/main': Unable to create '/r/.git/refs/remotes/origin/main.lock': File exists.\n"), 4)
 })
 
 const PLAN_FILES_ERROR = "계획 폴더 검사에 필요한 전체 PR 파일 목록을 읽지 못했다"
@@ -320,7 +395,7 @@ test("PR 파일이 3000개에 닿으면 git diff 에만 있는 마이그레이�
   const fake = gitOnly([
     { args: ["fetch"], code: 0 },
     { args: ["diff", "--name-status", "-M", DIFF_ARG], stdout: nameStatus(GITHUB_PR_FILES_MAX, ["A\tdb/api/V1__late.sql"]) },
-    { args: ["ls-tree"], stdout: "db/api/V2__a.sql\n" },
+    { args: ["ls-tree"], stdout: "db/api/V2__a.sql\0" },
   ])
   const got = await readiness(github({ files: noteFiles(100) }, apiRows(GITHUB_PR_FILES_MAX)), fake, () =>
     checkReadiness(target(repo), { scope: "light", only: ["migration"] }, { retries: 1, nap: async () => {} }),
@@ -440,6 +515,22 @@ test("통과한 PR 은 base 와 HEAD 를 받아 로컬 git 으로만 판정하�
   const got = await verificationOf(repo, memory, git)
   assert.deepEqual([got.reasons, portCalls(memory)], [[], []])
   assert.ok(judging(git).some((line) => line.includes("fetch")))
+})
+
+test("원격에 PR 브랜치와 이름이 같은 태그가 있어도 브랜치를 받아 유효한 통과를 보류하지 않는다", async (t) => {
+  const repo = setup(t)
+  putRecord(join(repo, ".orch"), "feat/x", [request(7), assign(7), pass(7, HEAD)])
+  let hasHead = false
+  const run: Runner = (argv) => {
+    if (argv.includes("--git-common-dir")) return answer(1)
+    // 이름만 적은 fetch 는 태그를 받고 0 으로 끝나 HEAD 가 오지 않는다
+    if (argv.includes("fetch")) hasHead ||= argv.at(-1) === "refs/heads/feat/x"
+    if (argv.includes("cat-file")) return answer(hasHead ? 0 : 128)
+    if (argv.includes("--all")) return answer(0, "base\n")
+    return answer(0, argv.includes("merge-tree") ? `${"e".repeat(40)}\n` : "")
+  }
+  const got = await withGitHub(github(), () => withRun(run, () => checkReadiness(target(repo), { scope: "full", only: ["verification"] })))
+  assert.deepEqual(got.reasons, [])
 })
 
 test("통과한 PR 의 base 를 받지 못하거나 기록이 깨졌으면 머지를 막는다", async (t) => {

@@ -50,8 +50,8 @@
 | 데이터 | 자리와 찾는 기준 |
 | --- | --- |
 | 보내는 쪽의 후보와 묶음 | [지식 후보 설계](../knowledge-candidates/design.md#데이터-자리와-주인)를 따른다. 공개 전송은 승인 고정본, 처음 고른 목적지, 전송 ID 를 더 남긴다 |
-| 받은 요청 | [요청 기록](../../../data-schema.md#orch-루트에-더하는-파일)을 그대로 쓴다. 본문에 적힌 저장소 이름과 층은 요청 기록, 승인 고정본과 맞을 때만 쓴다 |
-| 처리 기록과 원고 | 형식은 [knowledge-public-store.ts](../../../../skills/orch/scripts/lib/records/knowledge-public-store.ts)가 갖는다. 후보는 출처와 후보 id 로, PR 은 출처와 묶음으로 찾는다 |
+| 받은 요청 | [요청 기록](../../../../skills/orch/scripts/lib/coordinator/request.schema.ts)을 그대로 쓴다. 본문에 적힌 저장소 이름과 층은 요청 기록, 승인 고정본과 맞을 때만 쓴다 |
+| 처리 기록과 원고 | 형식은 [knowledge-public-store.schema.ts](../../../../skills/orch/scripts/lib/records/knowledge-public-store.schema.ts)가 정의한다. 후보는 출처와 후보 id 로, PR 은 출처와 묶음으로 찾는다 |
 | 게시 승인 | 기존 [승인 저장소](../../../../skills/orch/scripts/lib/board/approvals.ts)의 외부 게시 카드다. 미리보기, 게시할 파일, PR 제목과 본문의 해시를 원고 버전에 묶는다 |
 | 공개 문서 | `docs/knowledge/public/<주제 키>.md`. 제목, 작업 맥락, 공개 근거, 마지막 확인 날짜를 둔다 |
 

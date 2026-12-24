@@ -11,7 +11,7 @@
 
 import { createHash } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
-import { FIELDS, GET_FIELDS, LEAD_MARK, adoptsAskStage, stepSource, fieldText, itemTitle, linesRev, normalizeLine, normalizeLines, prRowsRev, type Line } from "./item.ts"
+import { FIELDS, GET_FIELDS, LEAD_MARK, adoptsAskStage, stepSource, fieldText, itemTitle, linesRev, normalizeLine, normalizeLines, prRowsRev } from "./item.ts"
 import {
   OPEN_ORDER,
   addRowPr,
@@ -38,11 +38,11 @@ import {
   stagePart,
   unpickedText,
   type MergedTablePr,
-  type PrRow,
   type RowMove,
   type TableRow,
 } from "./pr-rows.ts"
 import { isBoardPriority } from "./priority.ts"
+import type { AutoRecord, Board, DeclineMarker, Item, Line, Nested, PrRow, StepCheck, Worker } from "./board.schema.ts"
 import { NOTE, absorbedIds, prNumbers, reflectedPrs } from "../../skills/orch/scripts/core/board.ts"
 import { boardWorkerRows } from "../../skills/orch/scripts/core/board-workers.ts"
 import { featureStageLineHead, featureStageOfLine, nextStageLine, openFeatureStageLine, sameFeatureStage } from "../../skills/orch/scripts/core/feature-stages.ts"
@@ -51,6 +51,9 @@ import { withStepMark, parseStepMark } from "../../extensions/work-board/hooks/s
 import { lineProblem, waitConditionProblem } from "../../extensions/work-board/hooks/line-rules.js"
 
 export { stepSource, type Line }
+// 보드 파일의 형식은 board.schema.ts 가 정한다. 이 파일의 이름으로 불러 쓰던 곳을 위해 다시 내보낸다
+export { normalizeItem } from "./board.schema.ts"
+export type { Board, Item, StepCheck } from "./board.schema.ts"
 
 // === 동작, 결과, 거절, 경고의 꼴 ===
 export type RefusalKind = "no-item" | "exists" | "condition" | "line-rule" | "needs-status" | "needs-progress" | "invalid" | "stale" | "retry-later" | "busy" | "lost" | "conflict"
@@ -424,7 +427,6 @@ export function uniqueStep(item: Item, number: number | null): Step | null {
 }
 
 type ApprovalDeclineOp = Extract<BoardOp, { kind: "approval-decline" }>
-type DeclineMarker = { id: string; version: number; closedAt: string }
 
 function retainedDeclines(item: Item, now: Date, retainMs: number): DeclineMarker[] {
   const rows = item["approval-decline-handled"]
@@ -567,9 +569,6 @@ const MISSING_PROGRESS = (id: string) => `doing 항목에는 진행률이 필요
   단계 줄을 적는다: --next '1. 구현' --next '2. 리뷰 반영' --next '3. 머지' (끝낸 단계는 앞에 ✓ 나 [x])
   단계로 나타낼 수 없으면 --progress 끝낸단계/전체단계 (예: --progress 2/5) 를 준다`
 
-export type Item = Record<string, unknown> & { id: string }
-export type Board = Record<string, unknown> & { items: Item[] }
-
 class Refused extends Error {
   readonly kind: RefusalKind
   constructor(message: string, kind: RefusalKind = "invalid") {
@@ -598,12 +597,6 @@ function inheritLines(texts: string[], old: Line[] | undefined): Line[] {
     if (!LEAD_MARK.test(raw) && taken) line.done = taken.done
     return line
   })
-}
-
-export function normalizeItem(item: Item): void {
-  for (const key of ["details", "next"]) {
-    if (key in item) item[key] = normalizeLines(item[key])
-  }
 }
 
 // 단계 줄이면 [번호, 끝냈는지] 를, 아니면 null 을 돌려준다.
@@ -887,9 +880,6 @@ function linesOf(item: Item) {
 }
 
 // === 배포 뒤 확인(머리 주석의 「배포 뒤 확인」) ===
-// body 는 붙일 때의 단계 글에서 번호를 뺀 것이다. 루프가 끝내기 직전에 같은 단계인지 본다. clear-done 이 번호를 다시 매겨도 그대로다
-export type StepCheck = { step: number; run: string; expect: string; pr: string; attachedAt: string; body: string }
-
 export function checksOf(item: Item): StepCheck[] {
   if (!Array.isArray(item.checks)) return []
   return item.checks.filter(
@@ -1131,8 +1121,6 @@ function clearDone(item: Item): ClearResult | string {
 // === 자동 반영 기록(머리 주석의 「자동 반영 기록」) ===
 // 메모리에서는 줄과 칸을 한 평면의 열쇠로 다룬다. line:<번호>, rest, 칸 이름, feature-report@<워크트리>
 export type Snap = Record<string, unknown>
-type Nested = { lines: Record<string, unknown>; fields: Record<string, unknown> }
-type AutoRecord = { kind: string; pr: string; at: string; before: Nested; after: Nested }
 // 기록에 담는 PR 줄의 고정 값(rowCore)
 type RowCore = ReturnType<typeof rowCore> & { prs: { repo: string; number: number; merged: boolean }[] }
 
@@ -1680,22 +1668,6 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     }
     if (!item) throw noItem(id)
     const stamp = localIso(now)
-    type Worker = {
-      role: string
-      dispatch: string | null
-      worktree: string
-      branch: string | null
-      pr: unknown
-      stages?: string
-      "pr-row"?: string
-      "pr-row-lost"?: boolean
-      "feature-steps"?: string
-      "todo-steps"?: string
-      "feature-report"?: "pending" | "done"
-      status: string
-      at: string
-      endedAt: string | null
-    }
     const rows = (Array.isArray(item.workers) ? item.workers : []) as Worker[]
     const work = (row: Worker) => ["impl", "follow"].includes(row.role)
     let assigned: PrRow | undefined

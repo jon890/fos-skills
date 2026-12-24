@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { globSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
-import { isWholeFolder, STATE_FOLDERS } from "../../skills/orch/scripts/lib/state-folders.ts"
+import { isWholeFolder, STATE_FOLDERS, UNKNOWN } from "../../skills/orch/scripts/lib/state-folders.ts"
 import { COMMAND, DOC, loadSchemas, renderIndex, replaceIndex, schemaFiles, schemaProblems, type Stored } from "../docs/render-schema-index.ts"
 
 const ROOT = join(import.meta.dirname, "..", "..")
@@ -36,6 +36,7 @@ const within = (path: string, state: string): boolean => path === state || path.
 
 // states 는 상태 파일이나 폴더의 경로, defined 는 schema 파일이 정의한 경로다.
 // 잠금(`.lock`)은 형식을 정의하지 않아도 되고, 정의하면 잠금 이름이나 잠그는 파일의 이름이 states 에 있어야 한다.
+// 폴더를 정하지 못한 파일을 두는 `store/unknown/` 은 담는 이름이 정해져 있지 않아 STATE_FOLDERS 에 없어도 된다.
 // 형식이 여럿인 폴더를 일부만 옮기면 남은 것을 `<폴더>/<파일>` 로 목록에 적는다. 폴더 이름만 두면 무엇이 남았는지 모른다
 function backlogProblems(states: readonly string[], defined: readonly string[], backlog: readonly string[]): string[] {
   const known = (path: string) => states.some((state) => within(path, state) || within(path.replace(/\.lock$/, ""), state))
@@ -44,7 +45,7 @@ function backlogProblems(states: readonly string[], defined: readonly string[], 
       .filter((state) => !state.endsWith(".lock") && ![...defined, ...backlog].some((path) => within(path, state)))
       .map((state) => `${state}: 형식 정의가 없다. 이 파일을 쓰는 코드 옆에 <이름>.schema.ts 를 만들고 ${COMMAND} 를 돌린다. ${BACKLOG} 에는 더하지 않는다`),
     ...defined
-      .filter((path) => path.startsWith("store/") && !known(path))
+      .filter((path) => path.startsWith("store/") && !within(path, `store/${UNKNOWN}`) && !known(path))
       .map((path) => `${path}: ${FOLDERS} 의 STATE_FOLDERS 에 없는 경로다. 이 경로를 적은 schema 파일의 STORED.path 를 고치거나, 없앤 상태면 schema 파일을 지운다`),
     ...backlog
       .filter((path) => defined.some((done) => within(done, path)))
@@ -179,6 +180,11 @@ describe("검사가 잡는 것", () => {
     const states = ["store/notices/a.json"]
     assert.match(backlogProblems(states, ["store/notices/a.json", "store/notice/a.json"], []).join("\n"), /^store\/notice\/a\.json: .*STORED\.path 를 고치거나/)
     assert.deepEqual(backlogProblems(states, ["store/notices/a.json", "~/.cache/orch/b.json"], []), [])
+  })
+
+  test("폴더를 정하지 못한 파일을 두는 폴더는 STATE_FOLDERS 에 없어도 정의할 수 있고, 이름이 비슷한 폴더는 잡는다", () => {
+    assert.deepEqual(backlogProblems([], ["store/unknown/"], []), [])
+    assert.equal(backlogProblems([], ["store/unknowns/"], []).length, 1)
   })
 
   test("형식이 여럿인 폴더를 일부만 옮기면 폴더 줄을 남은 파일의 줄로 바꾸게 한다", () => {

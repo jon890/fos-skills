@@ -752,6 +752,8 @@ function taskExecutions(record: RoutingRecord, s: Snapshot, ctx: Context, pendin
   })
 }
 
+// `GET /api/tasks/log?repo=<저장소>&key=<작업 카드의 키>` 의 응답. 처리 단계(steps)와 함께 최초 배정(allocation)과 시도별 배정 변경 사유(executions[].selection_changes)를 담아,
+// 최초 선택과 실제 모델과 비용을 한 상세에서 비교하게 한다. 진행 중이면 최초 배정 파일을, 끝났으면 종료 PR 에 복사한 값을 읽는다. 배정과 사유는 기록이 있을 때만 넣는다
 export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Context, deadline?: number) {
   const d = s.data.find((x) => x.repo.path === repo)
   if (!d) return null

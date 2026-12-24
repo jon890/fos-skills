@@ -1,32 +1,11 @@
 // 기능 항목의 PR 줄(`pr-rows`) 규칙. 보드 명령(board.ts), 보드 창(register.js), orch 가 같은 함수를 쓴다.
 // 계약은 docs/features/board/board-feature-pr-rows/spec.md 와 design.md 가 소유한다. 창도 읽으므로 node 모듈을 import 하지 않는다.
-//
-// 줄 하나: { id, number, was?, name, requirements, after, status, wait?, progress?, wait-note?, open?, decision?, prs }
-//   id        항목 안에서 바뀌지 않는 식별자(r1, r2). 표의 순번이 바뀌어도 그대로다
-//   number    지금 표의 순번. 표에서 빠진 줄은 null 이고 옛 순번을 was 에 남긴다
-//   after     앞 줄의 id 목록
-//   status    자동 상태 글. wait 는 자동으로 정한 기본 기다림이다
-//   progress  코디네이터가 적은 진행 문구와 적을 때의 자동 상태. wait-note 는 코디네이터가 적은 기다림이다
-//   open      마지막으로 성공한 조회에서 읽은 열린 PR 의 상태와 기다림. 머지 없이 닫힌 PR 만 남았으면 상태는 빈 글이다. decision 은 담당 워커의 결정 질문이 열려 있는지다
-//   prs       실제 PR 목록. 키는 저장소(주 checkout 경로, 모르면 빈 글)와 번호이고 머지를 확인하면 merged 를 둔다
+// 줄의 형식은 board.schema.ts 의 PrRow 가 정한다.
 import { prNumbers } from "../../skills/orch/scripts/core/board-pr-stages.ts"
+import type { PrRow, RowPr } from "./board.schema.ts"
 
-export type RowPr = { repo: string; number: number; merged?: boolean }
-export type PrRow = {
-  id: string
-  number: number | null
-  was?: number
-  name: string
-  requirements: string[]
-  after: string[]
-  status: string
-  wait?: string
-  progress?: { text: string; status: string }
-  "wait-note"?: string
-  open?: { status: string; wait?: string }
-  decision?: boolean
-  prs: RowPr[]
-}
+export type { PrRow, RowPr } from "./board.schema.ts"
+
 export type TableRow = { number: number; name: string; requirements: string[]; predecessors: number[] }
 export type MergedTablePr = { row: number; repo: string; number: number }
 type Item = Record<string, unknown>

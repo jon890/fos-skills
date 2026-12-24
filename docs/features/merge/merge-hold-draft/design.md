@@ -71,7 +71,7 @@ worker 가 지킬 규칙은 공통 지시서 틀(`skills/orch/templates/spec-com
 
 머지를 기다리던 PR 을 worker 에게 고치게 할 때, 고치는 사이 머지되지 않도록 orch 가 PR 을 Draft 로 바꾼다. worker 가 새 커밋을 올리고 준비됨을 보내면 다시 Ready 로 되돌린다(이 문서의 [DECISION2](#결정)).
 
-Draft 로 바꾼 PR 은 상태 파일 `fix-drafts.json` 에 적는다. 수정을 맡은 worker 의 작업 번호(dispatch), 요청할 때의 head 커밋, 요청마다 새로 만드는 값(nonce), 시각이 들어간다. 정확한 칸은 `lib/board/fix-drafts.schema.ts` 에 있다.
+Draft 로 바꾼 PR 은 상태 파일 `fix-drafts.json` 에 적는다. 칸은 [`fix-drafts.schema.ts`](../../../../skills/orch/scripts/lib/board/fix-drafts.schema.ts) 가 정의한다.
 
 ### 요청할 때: `orch worker send --fix-pr <PR>`
 

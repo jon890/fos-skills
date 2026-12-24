@@ -1,6 +1,9 @@
 // 보드 항목을 읽는 orch 와 항목을 편집하는 board.ts 가 같은 형식과 줄 지문을 쓴다.
 import { createHash } from "node:crypto"
 import { rowsRevText } from "./pr-rows.ts"
+import type { Line } from "./board.schema.ts"
+
+export type { Line } from "./board.schema.ts"
 
 export const LEAD_MARK = /^\s*(✓|\[[xX ]\]|▶|◇)\s*/
 export const FIELDS = [
@@ -26,7 +29,6 @@ export const FIELDS = [
 export const GET_FIELDS = ["status", ...FIELDS, "priority", "step"] as const
 
 const DONE_MARKS = ["✓", "[x]", "[X]"]
-export type Line = { text: string; done: boolean }
 
 // 옛 문자열을 {text, done} 으로 바꾼다. 객체의 done 값이 앞 표시보다 우선한다.
 export function normalizeLine(line: unknown): Line {
