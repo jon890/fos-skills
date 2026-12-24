@@ -435,9 +435,11 @@ export function scan(path: string, matchers: Matcher[], advice: Map<string, stri
   let fence: Fence | null = null
 
   const lines = pySplitLines(pyReadText(path))
-  const allowed = [...COMPOUND_ALLOW, ...loadAllow(path)]
+  const allowed = [...COMPOUND_ALLOW, ...loadAllow(path)].map((name) => name.normalize("NFC"))
 
-  lines.forEach((raw, index) => {
+  lines.forEach((source, index) => {
+    // 매핑 표는 완성형(NFC)이다. macOS 파일 이름처럼 자모로 나뉜(NFD) 글자도 같은 낱말로 찾는다
+    const raw = source.normalize("NFC")
     const n = index + 1
     // YAML frontmatter 는 건너뛴다. description 은 트리거 예시를 담고,
     // triggers 는 검색 식별자라 금지어 자체가 값으로 들어가야 한다.
