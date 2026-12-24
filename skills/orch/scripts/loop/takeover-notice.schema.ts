@@ -7,7 +7,7 @@ export const STORED = {
   cleanup: "명령이 지우지 않고 새 내용으로 덮는다. 지우면 지금 남은 worker 를 한 번 더 알린다.",
 }
 
-// 전송에 성공한 뒤에만 적는다
+// 전송에 성공한 뒤에만 적는다. 알릴 worker 가 없어졌으면 보내지 않고 hash 를 null 로 적는다
 export type TakeoverNotice = {
   // 알림을 받은 메인 Run. 메인이 바뀌면 같은 목록도 다시 알린다
   run: string

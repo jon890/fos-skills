@@ -13,7 +13,7 @@ export type NotifyConflicts = {
   // 열쇠는 `<PR>@<PR HEAD SHA>#<충돌 파일 지문>`(core/conflicts.ts 의 notifiedKey)이다. 지문은 정렬한 충돌 파일 목록을 줄바꿈으로 이은 SHA-256 의 앞 12자리다.
   // worker 가 push 해 HEAD 가 바뀌거나 충돌 파일이 달라지면 열쇠가 달라져 다시 알린다. base 만 움직이면 다시 알리지 않는다. worker 가 아직 풀고 있는 같은 충돌이라서다.
   // 옛 열쇠 `<PR>@<base SHA>` 는 새 열쇠와 맞지 않아, 그 PR 은 한 번 다시 알린다.
-  // 값은 충돌을 맡긴 worker 의 dispatch id 다. 알릴 worker 가 없었으면 `orphan` 이다. 읽는 쪽은 열쇠가 있는지만 본다
+  // 값은 충돌을 맡긴 worker 의 dispatch id 다. worker 가 없거나 보낼 수 없었으면 `orphan` 이다. 다시 알릴지는 열쇠만으로 정하고, 값은 명령의 출력에 쓴다
   [key: string]: string
 }
 

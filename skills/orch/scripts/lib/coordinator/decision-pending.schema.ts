@@ -32,7 +32,7 @@ export type DecisionRetry = {
   reason: string
 }
 
-// 두 목록이 배열이 아니면 던진다. 빈 기록으로 보면 이미 알린 결정을 다시 알린다. 다른 칸은 쓰는 쪽이 확인한다. file 은 오류에 적을 파일이다
+// 두 목록이 배열이 아니면 던진다. 빈 기록으로 보면 이미 알린 결정을 다시 알린다. retry.keys 는 쓰는 쪽이 배열인지 보고, 나머지 칸은 확인하지 않는다. file 은 오류에 적을 파일이다
 export function parseDecisionPending(value: unknown, file: { toString(): string }): DecisionPending {
   const data = value as DecisionPending
   if (!Array.isArray(data.announced) || !Array.isArray(data.notified)) throw new Error(`결정 알림 기록 형식이 잘못됐다: ${file}`)

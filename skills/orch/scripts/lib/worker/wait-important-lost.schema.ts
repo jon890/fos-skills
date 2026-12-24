@@ -1,5 +1,5 @@
 // store/notices/wait-important-lost.json 의 형식. 읽고 쓰는 곳은 lib/worker/lost-workers.ts 다. 전송이 성공한 뒤에만 lost 를 적어, 실패하면 다음 틱이 다시 보낸다.
-// 옛 wait 명령이 쓰던 이름과 꼴(한 칸 들여쓰기)을 그대로 둔다. 바꾸면 이미 처리한 dispatch 를 다시 알린다.
+// 옛 wait 명령이 쓰던 이름과 꼴(한 칸 들여쓰기)을 그대로 둔다. 이미 처리한 dispatch 의 기록을 이어 써 다시 알리지 않으려는 것이다.
 import { objectOr } from "../../core/json.ts"
 
 export const STORED = {
