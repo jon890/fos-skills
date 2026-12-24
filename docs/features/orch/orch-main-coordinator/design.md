@@ -72,7 +72,7 @@ PR2(메인이 아닌 세션의 쓰기 명령 거절과 우회 옵션)는 아래 
    5. `MAIN-TAKEN <새 Run> from=<지운 Run 목록>` 을 내고, 명시적 넘겨받기면 앞 메인 Run 에 `MAIN-TAKEN` 알림을 보낸다. 본문에 사용자 답을 담는다.
    6. 끝나지 않은 요청마다 `REQUEST-OPEN <번호> <상태> <제목>` 을 낸다.
 
-[ADR-032](../../../adr/032-loop-bundle-handover.md) 의 넘겨받기(옛 루프가 새 루프를 자식으로 띄우고 잠금을 넘긴다)는 쓰지 않는다. 새 루프는 넘겨받는 터미널의 명의로 떠야 해서, 옛 루프가 띄우면 다시 옛 명의가 된다.
+[루프 자동 재시작](../loop-self-update/design.md#다시-뜨는-차례)의 넘겨받기(옛 루프가 새 루프를 자식으로 띄우고 잠금을 넘긴다)는 쓰지 않는다. 새 루프는 넘겨받는 터미널의 명의로 떠야 해서, 옛 루프가 띄우면 다시 옛 명의가 된다.
 명시적 넘겨받기에서 앞 메인이 돌리던 머지 큐와 마무리 프로세스는 그대로 끝까지 돈다. 루프를 멈춰도 그 프로세스는 루프의 자식이 아니다.
 
 새 종료 코드 6 은 「메인이 있어 등록하지 않았다」 다. 5(명의)와 4(이미 돈다)와 나눈다.
@@ -194,7 +194,7 @@ PR2(메인이 아닌 세션의 쓰기 명령 거절과 우회 옵션)는 아래 
 ## 쓰기 명령 제한
 
 쓰기 명령은 `findMain` 을 그대로 써서 「명령을 부른 Run 이 대상 저장소의 메인인가」 를 묻는 판정 하나(`callerIsMain(repo)`)를 더하고, `worker launch`, `send-to-worker`, `queue merge`, 정리, 보드 쓰기 명령 앞에서 부른다.
-우회 옵션(`--not-main "<이유>"`)은 `state/launched-workers/not-main/<id>.json` 에 대상 저장소·부른 Run·메인 Run·명령·이유·시각을 기록한다(스펙 DECISION27). 가짜 dispatch 는 만들지 않는다. worker 를 띄우면 기존 dispatch 기록에도 `not_main` 칸으로 이유를 남긴다. 메인에게 가는 알림은 이 PR 의 `notifyRun` 을 쓴다.
+우회 옵션(`--not-main "<이유>"`)은 `state/launched-workers/not-main/<id>.json` 에 기록한다(스펙 DECISION27). 형식은 [`not-main.schema.ts`](../../../../skills/orch/scripts/lib/coordinator/not-main.schema.ts)가 정의한다. 가짜 dispatch 는 만들지 않는다. worker 를 띄우면 기존 dispatch 기록에도 `not_main` 칸으로 이유를 남긴다. 메인에게 가는 알림은 이 PR 의 `notifyRun` 을 쓴다.
 `request` 명령의 답 명령(accept 등)도 같은 검사를 거친다.
 막기는 명령 진입점에서 한다. 보드 쓰기 lib 층에 넣으면 `request send` 가 보낸 저장소 보드에 쓰는 일과 받는 쪽 답이 보낸 저장소 보드에 쓰는 일이 막힌다.
 doctor 의 「다른 Run 이 띄운 남은 worker」, 「메인이 아닌 등록된 Run」 알림(REQ13)도 PR2 다. 넘겨받기에서 옮기지 못하고 끝난 Run 에 남은 worker 의 워크트리와 지시서도 그 알림이 다룬다. 새 메인의 Run 별 정리는 그 Run 이 띄운 것만 치운다.

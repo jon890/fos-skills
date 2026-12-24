@@ -89,10 +89,10 @@ test("모든 직접 실행 스크립트가 공용 경고 모듈에 닿는다", (
   const groups = readdirSync(SCRIPTS, { withFileTypes: true })
     .filter((d) => d.isDirectory() && !["core", "lib", "handlers"].includes(d.name))
     .map((d) => d.name)
-  // 스크립트 옆에 둔 테스트(*.spec.ts)는 운영 스크립트가 아니라 번들 검사에서 뺀다
+  // 스크립트 옆에 둔 테스트(*.spec.ts)와 저장 파일의 형식 정의(*.schema.ts)는 직접 실행하지 않아 번들 검사에서 뺀다
   const names = groups.flatMap((group) =>
     readdirSync(join(SCRIPTS, group))
-      .filter((name) => name.endsWith(".ts") && !name.endsWith(".spec.ts"))
+      .filter((name) => name.endsWith(".ts") && !name.endsWith(".spec.ts") && !name.endsWith(".schema.ts"))
       .map((name) => `${group}/${name}`),
   )
   assert.ok(names.length > 0)

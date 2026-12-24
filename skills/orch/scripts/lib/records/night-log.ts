@@ -1,27 +1,19 @@
 // 밤사이 기록의 날짜 경계, 파일 꼴, 진행 표시. 쓰기는 orch night add, 아침 처리는 orch night morning(night/night-log.ts)이 한다.
 // 설계: docs/features/orch/orch-folder-roles/design.md 「밤사이 기록 꼴」, 「아침 처리와 진행 표시」. 할 일은 출력 줄의 `다음:`(lib/help/records.ts)이 알린다.
 //
-// 자리: <orch>/night-log/<YYYY-MM-DD>.md 하나가 그날 기록이다. 진행 표시는 <orch>/state/night-log.json 이다.
+// 자리: <orch>/night-log/<YYYY-MM-DD>.md 하나가 그날 기록이다. 진행 표시(night-log.json)의 형식은 night-log.schema.ts 가 정의한다.
 // 날짜(nightDate): 한국 시간(Asia/Seoul) 06시 전이면 전날이다. 머신 시간대와 상관없다(설계 DECISION10).
 // 처리할 기록: 날짜가 nightDate(now) 보다 이른 기록이다. 오늘 날짜의 기록은 다음 날 06시 뒤에 처리한다.
 //
 // 기록 꼴: 제목 줄 `# 밤사이 기록 <날짜>` 하나와 세 절(대신 정한 결정, 처리한 알림과 막힘, 아침에 물을 것)이 이 순서로 있고,
 //   절 안은 `- HH:MM <글>` 한 줄 항목과 빈 줄만 있다. 빈 절은 허용한다. 꼴이 틀리면 parseRecord 가 줄 번호와 이유를 돌려준다.
-//
-// 진행 표시: { notifiedOn, loopNotifiedOn, pendingSummary, records }.
-//   notifiedOn      훅이 깨진 기록만 남았다고 마지막으로 알린 날짜(nightDate)
-//   loopNotifiedOn  상주 루프가 NIGHT-LOG 를 마지막으로 보낸 날짜
-//   pendingSummary  보고를 시작한 요약 묶음 { dates, id }. 파일을 만들기 전에 적고, 요약을 기록한 뒤 지운다
-//   records         기록 날짜마다 { summary: 요약 id 또는 null, asks: { <항목 해시>: <결정 항목 또는 옛 질문 카드 id> } }
-//   같은 이름 옆 .lock(withLongStateLock)을 잡고 임시 파일을 쓴 뒤 이름을 바꾼다. 훅과 루프 단계는 알린 날짜 칸만 바꾼다.
-//   진행 표시는 사람 없는 원격 인스턴스에서는 쓰지 않는다(instance-distribution 설계 DECISION29).
 import { createHash } from "node:crypto"
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { isObject } from "../../core/json.ts"
 import { saveText, savedText, textOf, withLongStateLock } from "../fs.ts"
 import { pathOf } from "../paths.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
+import { emptyProgress, parseProgress, type Progress } from "./night-log.schema.ts"
 
 export const NIGHT_TIME_ZONE = "Asia/Seoul"
 export const NIGHT_BOUNDARY_HOUR = 6
@@ -188,23 +180,7 @@ export function dueRecords(repo: string, now: Date): DueRecords {
   return out
 }
 
-export type RecordProgress = { summary: string | null; asks: Record<string, string> }
-export type Progress = {
-  notifiedOn: string | null
-  loopNotifiedOn: string | null
-  pendingSummary: { dates: string[]; id: string } | null
-  records: Record<string, RecordProgress>
-}
-
-export function emptyProgress(): Progress {
-  return { notifiedOn: null, loopNotifiedOn: null, pendingSummary: null, records: {} }
-}
-
 export const progressFile = (repo: string): StateFile => stateFile(repo, "night-log.json")
-
-function text(value: unknown): string | null {
-  return typeof value === "string" && value ? value : null
-}
 
 // 진행 표시를 읽는다. 파일이 없으면 빈 표시다. JSON 이 깨졌으면 예외를 던진다(같은 질문을 두 번 올리지 않으려고 추측하지 않는다)
 export function readProgress(repo: string): Progress {
@@ -217,24 +193,8 @@ export function readProgress(repo: string): Progress {
   } catch (e) {
     throw new Error(`${file}: 진행 표시를 읽지 못했다(${(e as Error).message})`)
   }
-  if (!isObject(body)) throw new Error(`${file}: 진행 표시가 객체가 아니다`)
-  const progress = emptyProgress()
-  progress.notifiedOn = text(body.notifiedOn)
-  progress.loopNotifiedOn = text(body.loopNotifiedOn)
-  const pending = body.pendingSummary
-  if (isObject(pending) && Array.isArray(pending.dates)) {
-    // 옛 카드 id 에서 같은 보고서 이름을 복원한다.
-    const id = text(pending.id) ?? text(pending.card)?.replace(/^night-/, "")
-    if (id && /^summary-[0-9a-f]{12}$/.test(id)) progress.pendingSummary = { dates: pending.dates.filter((d): d is string => typeof d === "string" && DATE_RE.test(d)), id }
-  }
-  if (isObject(body.records)) {
-    for (const [date, value] of Object.entries(body.records)) {
-      if (!DATE_RE.test(date) || !isObject(value)) continue
-      const asks: Record<string, string> = {}
-      if (isObject(value.asks)) for (const [key, card] of Object.entries(value.asks)) if (typeof card === "string") asks[key] = card
-      progress.records[date] = { summary: text(value.summary), asks }
-    }
-  }
+  const progress = parseProgress(body)
+  if (!progress) throw new Error(`${file}: 진행 표시가 객체가 아니다`)
   return progress
 }
 

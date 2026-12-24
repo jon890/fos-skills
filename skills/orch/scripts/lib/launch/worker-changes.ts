@@ -4,7 +4,8 @@
 import { existsSync } from "node:fs"
 import { realPath } from "../fs.ts"
 import { git } from "../git.ts"
-import { allLaunches, type Launch } from "./launched.ts"
+import { allLaunches } from "./launched.ts"
+import type { Launch } from "./launched-workers.schema.ts"
 
 // worker 가 직접 한 커밋이 바꾼 것, 커밋하지 않은 것, 추적하지 않는 새 파일.
 // 직접 한 커밋은 bases 어디에도 없는 커밋이다. 합치기 커밋은 모든 부모와 다른 파일만 센다(양쪽이 같은 파일을 고쳐 자동으로 합친 것도 든다).

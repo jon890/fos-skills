@@ -36,7 +36,7 @@
 | `lib/gh.ts` | `ghRepoVisibility` 를 넓혀 공개 여부와 소유자, 기본 브랜치를 한 번에 돌려주는 `ghRepoFacts` 를 둔다. 공유 캐시를 쓴다 |
 | 띄우기(`worker/launch-worker.ts`) | worker 시작 전 맡음 확인(`claimStartRefusal`) 자리에서 `prepareIssue` 를 부르고, worker 지시서 줄에 이슈 안내를 더한다. worker 시작 뒤 보드 연결(`registerBoard`) 다음에 `linkPreparedIssue` 로 보드 칸을 적는다 |
 | 상주 루프(`loop/steps/issues.ts` 새 단계) | 틱마다 `syncIssues` 를 한 번 부르고, 돌려받은 알림 줄을 주 Run 에 보낸다 |
-| 머지 조건(`core/merge-readiness.ts` 의 `CONDITIONS`, 값 읽기는 `lib/merge-readiness.ts`) | 이슈를 연결한 항목의 PR 본문을 본다. 머지 전 검사, 머지 큐, 루프 자동 머지가 같은 표를 쓴다([ADR-037](../../../adr/037-orch-merge-readiness.md)) |
+| 머지 조건(`core/merge-readiness.ts` 의 `CONDITIONS`, 값 읽기는 `lib/merge-readiness.ts`) | 이슈를 연결한 항목의 PR 본문을 본다. 머지 전 검사, 머지 큐, 루프 자동 머지가 같은 표를 쓴다([이유](../../merge/merge-readiness/technical-design.md#장기-결정)) |
 
 이슈 쪽 상태의 원본은 GitHub 이고, 이 맥이 한 일의 기록(무엇을 만들었고 무엇을 알렸는지)은 이슈 기록 파일이 갖는다. 보드의 `issue` 칸은 두 맥 협업이 이미 쓰는 표시이자 연결이다.
 별도 서비스나 공용 보드를 두지 않는 것은 [두 맥 협업 설계의 모듈 배치](../multi-mac/design.md#결정)와 같다.
@@ -209,7 +209,7 @@
 | [요청 응답](../../../data-schema.md#요청-응답) | 요청 조회와 답의 이슈 줄 |
 | [작업 틀](../../../../skills/orch/templates/spec-work.md) | 머리의 `이슈:` 줄 |
 | [implementation 마감](../../../../skills/implementation/references/step-finish.md) | PR 본문의 `이슈:` 줄과 닫는 낱말 금지 |
-| [머지 조건 결정](../../../adr/037-orch-merge-readiness.md) | 고치지 않는다. 조건 표에 한 줄을 더하는 일은 그 결정이 정한 방식 그대로다 |
+| [머지 조건 결정](../../merge/merge-readiness/technical-design.md#장기-결정) | 고치지 않는다. 조건 표에 한 줄을 더하는 일은 그 결정이 정한 방식 그대로다 |
 
 두 맥 협업 스펙의 담당 라벨을 맡음 규칙으로 고치는 일(스펙 결정 14)은 스펙 PR 에서 끝났다.
 
@@ -268,7 +268,7 @@
 | DECISION5 | 닫는 자리 | 상주 루프의 이슈 단계가 이슈별로 같은 보드의 연결 항목을 모아 닫는다. 보드를 정상으로 읽고 두 틱 연속 없을 때만 삭제로 판단한다 | 작성자 | 항목이 done 이 되거나 지워지는 길이 여럿이라 한 곳에서 비교해야 빠지지 않는다. 보드 읽기 실패나 일시적인 빈 보드로 잘못 닫지 않는다 |
 | DECISION6 | 다른 맥이 맡았거나 넘기는 중인 이슈의 닫기 | 닫지 않고 알린다 | 작성자 | 한 맥에 남은 낡은 항목이 다른 맥이 진행 중인 기능을 닫지 않는다 |
 | DECISION7 | 보낸 쪽 요청 항목의 이슈 칸 | 적지 않고 답의 이력 줄로만 보인다 | 작성자 | `issue` 칸이 있으면 맡음 확인과 인계가 그 항목을 기능 항목으로 다룬다 |
-| DECISION8 | PR 본문 이슈 참조를 지키는 곳 | 띄우기가 worker 지시서 줄에 `이슈:` 를 더하고, 머지 조건 표의 새 조건이 닫는 낱말과 빠진 링크를 막는다 | 작성자 | 지시서 사본은 Claude worker 에게만 생겨 모든 worker 에게 닿는 지시서 줄을 쓴다. 머지 조건은 [ADR-037](../../../adr/037-orch-merge-readiness.md) 대로 표 한 곳에 두어 자동 머지에서도 빠지지 않는다 |
+| DECISION8 | PR 본문 이슈 참조를 지키는 곳 | 띄우기가 worker 지시서 줄에 `이슈:` 를 더하고, 머지 조건 표의 새 조건이 닫는 낱말과 빠진 링크를 막는다 | 작성자 | 지시서 사본은 Claude worker 에게만 생겨 모든 worker 에게 닿는 지시서 줄을 쓴다. 머지 조건은 [머지 조건 결정](../../merge/merge-readiness/technical-design.md#장기-결정)대로 표 한 곳에 두어 자동 머지에서도 빠지지 않는다 |
 | DECISION9 | 만들기 응답을 놓쳤을 때 | 본문 표지 토큰과 작성자, 시각으로 이슈 목록 API 에서 찾는다 | 작성자 | 같은 이슈를 두 번 만들지 않는다. 검색 API 는 색인이 늦다 |
 | DECISION10 | 이미 있는 이슈 붙이기의 설정 조건 | `issues.enabled` 는 보지 않고 저장소 공개 여부와 소유자만 본다 | 작성자 | 사람이 고른 연결이다. 회사 저장소는 소유자 확인이 막는다 |
 | DECISION11 | 스펙을 처음 쓰는 기능의 이슈를 만드는 때 | 스펙 PR 이 머지돼 기능 폴더가 정해진 뒤 스펙의 제목과 목표 절로 만든다. 확인한 스펙으로 설계부터 시작하면 띄울 때 만든다 | 사용자 2026-12-07 | 스펙이 없으면 이슈 본문의 목표 문장과 스펙 링크를 만들 수 없다. 코디네이터가 공개용 글을 따로 쓰지 않고, 인터뷰는 한 맥에서 진행해 동시에 맡을 일이 드물다 |

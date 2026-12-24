@@ -1,8 +1,9 @@
 // worker 띄우기와 루프가 함께 쓰는 보드 연동. 쓰기는 board.ts 에 맡긴다.
 // 지시서에 `중간 과정:` 줄이 있으면 띄울 때 항목을 만들지 않고 그 PR 의 기존 항목에 한 줄만 남긴다.
-// `보드 항목 id:` 로 정한 항목이 done 이면 doing 으로 다시 열고 지난 단계 뒤에 새 단계를 잇는다(ADR-042).
+// `보드 항목 id:` 로 정한 항목이 done 이면 doing 으로 다시 열고 지난 단계 뒤에 새 단계를 잇는다
+// (이유는 docs/features/board/board-item-workers/design.md 의 「기존 항목에 붙이는 이유」).
 // id 는 백틱 안의 글이나 공백 앞 첫 토큰이다(lib/spec/spec.ts 의 boardIdOf). 설명이 붙었는데 보드에 없는 id 면 항목을 만들지 않는다
-// 새 단계는 지시서의 「할 일」 이 아니라 사용자 마일스톤 단계다(lib/board/milestones.ts, ADR-018). 기본은 「PR 머지」 한 줄이다.
+// 새 단계는 지시서의 「할 일」 이 아니라 사용자 마일스톤 단계다(lib/board/milestones.ts). 기본은 「PR 머지」 한 줄이다.
 // PR 없는 지시서(core/completion.ts 의 noPrInstruction)만 「할 일」 의 번호 줄을 단계로 쓴다(todoSteps)
 // 이미 있는 항목의 제목은 바꾸지 않는다. 새 항목도 set --create-only 로 만들어 그 사이 생긴 같은 id 를 덮지 않는다
 
@@ -776,7 +777,7 @@ export function boardSteps(id: string, file: string): BoardStep[] | null {
 
 // PR 제목의 업무 번호를 설정 규칙으로 읽고 어댑터의 번호 꼴로 맞춘다. 규칙이나 설정을 읽지 못하면 null 이다.
 // extractTaskNumber 는 마지막 PR 판정의 기존 영문 번호 계약을 유지한다.
-// 보드 번호는 한글 프로젝트도 받아야 하므로 별도로 검사한다(ADR-031, 설계 DECISION5).
+// 보드 번호는 한글 프로젝트도 받아야 하므로 별도로 검사한다(docs/features/board/board-task-link/design.md 의 DECISION5).
 // 보드 연결 기능 때문에 마지막 PR 판정의 허용 문자를 넓히지 않는다.
 export function prTaskRef(repo: string, title: string): string | null {
   try {

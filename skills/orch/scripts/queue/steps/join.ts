@@ -19,7 +19,7 @@
 // 쓰기는 옆 파일에 쓰고 rename 한다.
 //
 // 큐가 넘김을 보는 때(머리 주석의 「넘김」, merge_queue.ts): 차례 PR 의 체크를 기다리는 동안(checks.ts 의 waitChecks)만 본다.
-//   기다리지 않는 큐에 PR 을 덧붙이면 큐 순서와 묶음을 다시 맞춰야 한다(ADR-020 의 「도는 큐에 넘긴 PR」 예외).
+//   기다리지 않는 큐에 PR 을 덧붙이면 큐 순서와 묶음을 다시 맞춰야 한다(docs/features/merge/merge-readiness/flow.md 의 「도는 큐에 PR 을 넘기는 이유」).
 
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"

@@ -1,5 +1,6 @@
 import { outOfCandidates, sameCandidate } from "../../core/model-names.ts"
 import type { Worker } from "../../core/routing-candidates.ts"
+import type { DefaultReason, RoutingAllocation } from "../launch/work-assignments.schema.ts"
 import { isPolicyCandidate, type PolicyCandidate, type Snapshot, type StoredRow } from "./routing-snapshot.ts"
 
 export type RankedShare = PolicyCandidate & { rank: number | null }
@@ -40,17 +41,6 @@ export function assignRatios(candidates: RankedShare[], unrankedReceiver: Policy
     })),
   }
 }
-
-type DefaultReason = "explicit_selection" | "remote_account" | "policy_unavailable" | "default_not_allowed" | "input_unverified"
-type DrawReason = "explore" | "ranked" | "unranked_default"
-type Share = PolicyCandidate & { ratio: number }
-
-type AllocationBase = { default: Worker; selected: Worker }
-
-export type RoutingAllocation =
-  | (AllocationBase & { kind: "default" | "challenger"; policy_version: number; approval_version: string; reason: string })
-  | (AllocationBase & { kind: "default"; policy_version: string | null; reason: DefaultReason })
-  | (AllocationBase & { kind: "weighted"; policy_version: string; shares: Share[] } & ({ reason: DrawReason } | { reason: "filtered"; basis: DrawReason }))
 
 export function allocateRouting({
   requested,

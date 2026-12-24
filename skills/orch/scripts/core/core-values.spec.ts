@@ -40,7 +40,8 @@ test("배포 결과와 완료 보고는 값만으로 정한다", () => {
   assert.deepEqual(classify([ready, done])[1].completionVerification, { status: "ready", pr: 1, head, statusMessageId: "ready" })
 })
 
-import { judgeLoop, type LoopState } from "./loop.ts"
+import { judgeLoop } from "./loop.ts"
+import type { LoopState } from "./loop.schema.ts"
 import { judgeWorker } from "./movement.ts"
 import { unanswered, ageSeconds } from "./questions.ts"
 import { decisionEntries } from "./decisions.ts"

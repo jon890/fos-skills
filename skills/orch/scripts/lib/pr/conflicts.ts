@@ -28,7 +28,7 @@
 //   concludeConflict  기록한 뒤 pr-conflict 를 낸다. 이벤트를 내지 못한 오류는 stderr 에 한 줄 남기고 넘어간다
 //   sentVerdict       send-to-worker 의 종료 코드와 출력을 결과 하나로 분류한다. worker 에게는 send-to-worker 함수(sendToWorker)로 보낸다
 //
-// 후속 지시서 이름: <지시서 폴더>/spec-conflict-<PR>.md(conflictSpecPath). PR 마다 하나이고 다시 알릴 때 덮어쓴다(ADR-042).
+// 후속 지시서 이름: <지시서 폴더>/spec-conflict-<PR>.md(conflictSpecPath). PR 마다 하나이고 다시 알릴 때 덮어쓴다.
 //   앞 base 의 지시서는 다음 base 에서 쓸모가 없다. `중간 과정: PR #<PR>` 줄을 담아 launch-worker 가 보드에 새 항목을 만들지 않는다.
 //   그 PR 의 마무리(finish-pr.ts)가 머지 뒤 conflictSpecFiles 로 찾아 지운다. 옛 이름 spec-conflict-<PR>-<base SHA 앞 8자리>.md 도 그 목록에 든다.
 //   worker 값은 늘 채운다. send-to-worker 가 worker 선택이 없는 지시서를 사용법 오류(2)로 거절해 매 틱 멈추기 때문이다.
@@ -56,7 +56,8 @@ import { jsonOf, saveText } from "../fs.ts"
 import { makeParent, pathOf } from "../paths.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { LIVE_DISPATCH } from "../worker/workers.ts"
-import { readLaunch, type Launch } from "../launch/launched.ts"
+import { readLaunch } from "../launch/launched.ts"
+import type { Launch } from "../launch/launched-workers.schema.ts"
 import { selectionsOf } from "../spec/spec.ts"
 import { allows, readSpecFrontmatter, specDiagnostics, writeSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"

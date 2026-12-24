@@ -107,36 +107,10 @@ export function isKnowledgeDelivery(id: string | null | undefined): boolean {
   return deliveryBundleKey(id, "knowledge-") !== null
 }
 
-// from-workers/knowledge/ 지식 파일의 옮김 기록(<orch 루트>/state/knowledge-harvest.json). 키는 knowledge/ 기준 상대경로다.
-// 근거는 설계의 「지식 파일 거두기」 다. 파일을 읽고 쓰는 일은 lib/records/knowledge-harvest.ts 가 한다
-export type HarvestEntry = { sha256: string; at: string; ids: string[]; none: string | null }
-export type HarvestRecord = { version: 1; files: Record<string, HarvestEntry> }
-
 export const UNMOVED_PREFIX = "옮기지 않은 지식 파일: "
 
-export function emptyHarvestRecord(): HarvestRecord {
-  return { version: 1, files: {} }
-}
-
-function isEntry(value: unknown): value is HarvestEntry {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
-  const v = value as Record<string, unknown>
-  return typeof v.sha256 === "string" && typeof v.at === "string" && Array.isArray(v.ids) && v.ids.every((id) => typeof id === "string") && (v.none === null || typeof v.none === "string")
-}
-
-// 옮김 기록 글을 읽는다. JSON 이 깨졌거나 꼴이 다르면 던진다
-export function parseHarvestRecord(text: string): HarvestRecord {
-  const data = JSON.parse(text) as unknown
-  if (typeof data !== "object" || data === null || Array.isArray(data)) throw new Error("옮김 기록이 객체가 아니다")
-  const { version, files } = data as { version?: unknown; files?: unknown }
-  if (version !== 1) throw new Error(`옮김 기록의 version 이 1 이 아니다: ${String(version)}`)
-  if (typeof files !== "object" || files === null || Array.isArray(files)) throw new Error("옮김 기록의 files 가 객체가 아니다")
-  for (const [rel, entry] of Object.entries(files)) if (!isEntry(entry)) throw new Error(`옮김 기록의 항목 꼴이 다르다: ${rel}`)
-  return { version: 1, files: files as Record<string, HarvestEntry> }
-}
-
-// 기록이 없거나 지문이 지금 내용과 다른 파일의 상대경로. 이름 차례다
-export function unmovedFiles(files: readonly { rel: string; sha256: string }[], record: HarvestRecord): string[] {
+// 옮김 기록이 없거나 지문이 지금 내용과 다른 파일의 상대경로. 이름 차례다. 기록의 형식은 lib/records/knowledge-harvest.schema.ts 가 정의한다
+export function unmovedFiles(files: readonly { rel: string; sha256: string }[], record: { files: Readonly<Record<string, { sha256: string }>> }): string[] {
   return files
     .filter((file) => record.files[file.rel]?.sha256 !== file.sha256)
     .map((file) => file.rel)

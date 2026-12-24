@@ -171,6 +171,13 @@ ORCH_SCRIPTS_DIR="$(git rev-parse --show-toplevel)/skills/orch/scripts" orch loo
 - 스킬 이름과 호출 명령은 유지돼요. 플러그인은 갱신하면 새 배치를 받아요.
 - 옛 경로의 스킬 사본이나 호환 링크는 저장소에 남기지 않아요. 팀 내보내기는 팀의 `skills/<이름>/` 구조를 유지하고 상대 참조도 맞춰요.
 
+### 결정 기록의 번호
+
+`docs/adr/` 에는 다른 기술이나 구조를 고를 수 있었고 우리 상황 때문에 이것을 골랐다고 한두 문장으로 말할 수 있는 결정만 둬요. 기준은 [ADR-043](adr/043-adr-technical-decisions-only.md) 에 있어요.
+2026-12-24 에 이 기준에 맞지 않는 기록을 지우고 이유를 기능 문서와 이 문서로 옮겼어요. 지운 기록은 `git show 330dbf4:docs/adr/<파일>` 로 봐요.
+
+지운 번호는 다시 쓰지 않아요. 052번까지 썼으니 다음 기록은 053번부터예요. 번호 예약 명령은 남은 파일의 가장 큰 번호 다음을 줘서 지금은 052번을 줘요. 그래서 다음 기록 하나는 이 명령을 쓰지 않아요. 코디네이터가 053번으로 정해 지시서에 적어요. 053번이 main 에 들어간 뒤부터 다시 예약 명령을 써요.
+
 ## 스크립트를 쓸 때
 
 언어, 의존, import 범위의 규칙은 [저장소 실행 규칙](code-architecture.md#저장소-실행-규칙)에 있어요. 쓰는 법은 아래를 따라요.
@@ -198,7 +205,10 @@ node scripts/repo-checks/runtime-policy.ts --pending
 
 - `browser-driver` 의 소유자는 `browser` 스킬이에요. 팀 저장소에는 `skills/browser` 아래에 스킬과 함께 들어가요.
 - 스킬은 이 도구를 저장소 안에서 찾고, 없으면 개인이 걸어 둔 것으로 내려가요.
-- 이 플러그인의 루트 `bin/` 에는 orch 실행기 `orch` 하나만 있어요. `browser-driver` 는 PATH 명령으로 넣지 않아요. 근거는 [ADR-004](adr/004-no-plugin-bin.md) 에 있어요.
+- 이 플러그인의 루트 `bin/` 에는 orch 실행기 `orch` 하나만 있어요. `browser-driver` 는 PATH 명령으로 넣지 않아요.
+  - Claude Code 는 켜진 플러그인마다 루트 `bin/` 을 PATH 에 넣어요. PATH 의 `browser-driver` 는 팀 플러그인 `nhn-dev` 가 가져요. 여기에도 두면 어느 쪽이 실행될지 PATH 순서가 정하고, 두 사본의 버전도 달라요.
+  - 명령을 이 플러그인으로 옮기지도 않아요. `nhn-dev` 만 설치한 팀원이 그 명령을 잃어요.
+  - `orch` 하나를 허용한 것은 사용자 결정(2026-11-04)이에요. 이 플러그인만 쓰는 이름이라 겹치지 않아요. 근거는 [orch-cli 스펙](features/orch/orch-cli/spec.md)의 DECISION4 에 있어요.
 
 `extensions/work-board/` 는 작업 현황 창 `/board` 를 그리는 mod 예요.
 orch 스킬이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여기 있어요. 동작은 [`extensions/work-board/README.md`](../extensions/work-board/README.md) 에 있어요.
@@ -298,7 +308,17 @@ node scripts/docs/render-board-shots.ts
 - 팀에도 내보낼 스킬이면 `scripts/team-export/export-to-team.ts` 의 `SHARED_SKILLS`
 
 매니페스트의 `skills` 와 `agents` 배열은 이름순으로 둬요. 검토 에이전트를 더하면 Claude 매니페스트의 `agents` 배열만 고쳐요. Codex 매니페스트에는 이 배열을 두지 않아요.
-`export-only-skills/korean-check` 는 `SKILL.md` 가 없는 검사기 폴더라 배열에 넣지 않아요([ADR-052](adr/052-korean-check-folder-without-skill.md)).
+
+`export-only-skills/korean-check` 는 `SKILL.md` 가 없는 검사기 폴더라 배열에 넣지 않아요. 이유는 아래와 같아요.
+
+- 사용자 결정(2026-12-23): 글쓰기 규칙은 모든 세션이 읽는 `korean-core.md` 한 장으로 두고, 글을 쓸 때마다 스킬을 여는 단계는 없애요. 금지어는 편집 훅과 커밋 훅이 잡아요.
+- 줄인 `SKILL.md` 도 남기지 않아요. 스킬 목록에 있으면 글을 쓸 때마다 다시 호출돼요.
+- 폴더를 `scripts/` 나 `modules/` 로 옮기거나 금지어 표를 코드 상수로 바꾸지 않아요. 개인 설정, worker 커밋 훅, 덱 검사기, 내보내기, `content-preview` 가 이 경로를 직접 가리켜요.
+- 편집 훅은 `.md` 만 봐요. HTML 같은 글은 그 글을 만드는 스킬이 검사 명령을 불러야 해요. Codex 와 팀 플러그인에는 편집 훅이 없어요.
+- 팀 저장소에서 `korean-check` 를 스킬 이름이나 `SKILL.md` 로 가리키는 곳은 내보낼 때 함께 고쳐요.
+
+`export-only-skills/content-preview` 는 두 배열에 계속 등록해요. 팀 플러그인을 설치할 수 없는 환경에서도 쓰기 위해서예요. 두 플러그인을 함께 설치하면 같은 스킬이 두 번 떠요.
+
 배열을 고친 뒤 설치까지 확인하려면 `node scripts/repo-checks/test-plugin-install.ts` 를 돌려요.
 
 두 `skills` 배열 가운데 하나라도 빠뜨리면 `node scripts/run-tests.ts scripts/repo-checks` 가 실패해요.
