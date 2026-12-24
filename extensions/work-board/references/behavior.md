@@ -26,6 +26,7 @@
 - 단축키 상자: 「단축키」 제목의 테두리 상자 하나에 `s` 오늘 시작, `q` 정할 것 묻기, `n` 오늘 마무리, `e` 세션 끝내기, `a` PR 작성자 필터, `p` 플러그인 갱신(뒤처졌거나 확인하지 못했을 때) 버튼을 모은다. 버튼 폭의 합이 상자보다 넓으면 다음 줄로 넘어간다
 - 열린 PR: 줄마다 작성자를 「@login」 으로 흐리게 붙인다. `a` 는 전체에서 작성자 가나다순으로 돌아 다시 전체로 오며, 필터를 적용한 동안에는 상자 머리에 「작성자 @login」 과 필터 적용 뒤의 수를 보인다. 선택한 작성자의 PR 이 모두 닫히면 전체로 돌아간다. 필터 값은 세션 동안만 남는다
   - 한 번에 100개까지 읽는다(`bin/github.ts` 의 `PR_LIMIT`). 목록이 한도만큼 오면 빠진 PR 이 있을 수 있어 상자 머리의 수와 상태 줄의 PR 수, CI 실패 수에 `+` 를 붙인다. 작성자로 필터링한 수도 전체 목록의 길이로 판정한다
+  - CI 수는 orch 와 같은 판정(`skills/orch/scripts/core/checks.ts`)으로 센다. 같은 검사를 다시 돌렸으면 마지막 실행만 센다. 취소, 시작 실패, 사람 조치 필요, 오래됨으로 끝난 검사도 실패다
   - 30개까지만 그리고 나머지는 「나머지 PR n개」 단추로 접는다. 누르면 펼치고 다시 누르면 접는다
 - 머지 줄: 큐를 쓰는 저장소에서만 열린 PR 상자의 PR 마다 CI 줄 아래에 한 줄을 붙인다. 머지 큐를 위한 상자를 따로 두지 않고, 보드 항목 제목 옆에도 큐 순서를 붙이지 않는다
   - 직접 확인한 현재 PR의 작업 중 표시는 [보드 작업 중 표시 설계](../../../docs/features/board/board-working-indicator/design.md#머지-큐-차례)를 따른다
@@ -48,6 +49,7 @@
   - 제목 줄 누르기는 9개 제한이 없고 숫자 단축키가 붙지 않는다. 완료와 결정 항목, 펼친 보기의 상세 줄은 버튼이 아니다. 업무 칩은 제목 버튼 밖, 제목 윗줄에 따로 그려 링크를 누를 수 있다
   - 재개 요청문은 항목 id 와 제목, 대기 사유, 업무 주소(`task`), worker, PR 을 적고, 기다리던 답이나 결정, 배포, 외부 회신이 왔는지 확인하게 한다. 왔으면 다음 단계를 진행해 진행 중으로 올리고, 아직이면 무엇을 누구에게 기다리는지와 재촉하거나 우회할 방법을 제안하게 한다. 대기 사유(`waitReasons`)는 끝나지 않은 단계(지금 단계 포함)와, 끝나지 않은 참고 줄 가운데 「대기」, 「기다」, 「회신」 이 든 줄이다. 없으면 「적혀 있지 않음」 이다
   - 요청문은 항목 id, 제목, 끝나지 않은 단계, worker, PR 번호를 적고 PR·CI·배포·worker 보고·업무 상태와 대조해 지금 상태를 확인하게 한다. 멈춰 있으면 다음 단계를 진행하거나 정할 것을 묻게 한다. 지시 부분은 `register.js` 의 `CHECK_PROMPT` 가 소유한다
+  - 요청문의 worker 는 `worktree` 칸의 worker 이고, 그 worker 가 없으면 일하고 있는 리뷰나 검증 worker 다. worker 목록을 읽지 못했으면 「없음」 대신 「확인하지 못함」 으로 적는다
 - 훅이 직접 보내지 않는 이유: 훅의 `prompt.submit` 과 `command.run` 의 `text` 는 코디네이터 모델에 이르지 않는다. 그래서 입력란을 채우고 사람이 Enter 로 보낸다. `/board` 외의 명령은 등록하지 않는다
 - 상태 줄: 프롬프트 아래에 개수 요약이 5초마다 갱신된다. 글이 바뀔 때만 보낸다. SDK(`stream-json`)로 띄운 세션은 상태 줄마다 `ui_status` 메시지를 host 에 보내기 때문이다. 보드 파일과 실제 상태가 모두 없으면 나오지 않는다. 열린 승인 대기가 있으면 맨 앞, 결정 필요 앞에 「승인 n」 이 붙는다
 - 승인 대기: 결정 필요 상자 바로 위의 「승인 대기 n」 상자. 코디네이터가 `orch board approval add` 로 올린 열린 대기를 그 저장소의 모든 Run 이 올린 것까지 보이고, 상태 줄에 「승인 n」(결정 필요 앞)을 붙인다. 열린 대기가 없으면 상자도 「승인 n」 도 없다. 규칙은 [스펙](../../../docs/features/board/board-approval/spec.md)과 [설계](../../../docs/features/board/board-approval/design.md)가 소유하고 이 절은 창이 하는 일만 적는다
@@ -68,6 +70,8 @@
 - Orca 조회(`worker-list`, `check`, `inbox`, `run-current`)는 `--full` 을 붙여 전체 기록으로 읽는다. Orca 1.4.246 부터 `--full` 없이 부르면 줄인 보기라 `dispatchStatus`, `resource`, `from_handle`, `thread_id` 가 빠져 워커 상태와 결정 필요가 비어 보였다
 - 워커: 창은 orch 의 공개 조회 함수를 부른다. 그 함수가 `orca orchestration worker-list` 의 모든 페이지를 읽고, 다음 주기부터는 첫 페이지와 바뀔 수 있는 옛 worker 만 다시 읽는다(조건은 `skills/orch/scripts/lib/worker/worker-pages.ts` 머리 주석이 소유한다). 옛 모양(`dispatchStatus`, `agentTerminalHandle`, `resource.worktreeId`)과 structured 모드 모양(`outcome`, `state`, `terminal`, `workspace`)을 모두 읽고, `outcome` 이 `succeeded`·`failed` 이거나 `state` 가 `abandoned` 인 것은 끝난 것으로 뺀다. worker 줄마다 dispatch 가 같은 워커, 없으면 워크트리 이름이 같은 워커의 상태를 붙인다. workers 칸이 없는 옛 항목은 항목의 worktree 와 같은 이름의 워커 하나를 붙인다. 이 저장소에서 돌지만 어느 항목에도 없는 워커는 「항목에 없는 워커」 로 모은다. done 이 아닌 항목의 worktree 와 모든 항목(done 포함)의 작업 중 줄이 붙잡은 워커는 「항목에 없는 워커」 가 아니다
 - worker 줄 그리기: 항목 아래에 작업 중 worker 를 역할(구현, 후속, 리뷰, 검증), 워크트리, PR·CI, Orca 상태로 한 줄씩 그린다. 리뷰·검증 줄의 PR 은 줄의 pr(대상 PR)이다. 끝난 worker 는 「✓ 끝난 worker N」 한 줄(단추)로 묶고, 그 줄을 누르면 줄 아래에 끝난 worker 줄만 펼친 보기와 같은 모양으로 그린다(작업 중과 끊김 줄 자리는 그대로이고, 접는 단추 줄은 남는다). worker_done 없이 끝난 worker(끊김)는 접힌 보기에서도 빨간 줄로 한 줄씩 그린다. 완료 항목은 작업 중 줄만 그린다(완료 칸은 펼쳐야 보인다). 작업 중 줄이 있으면 「worker 없음」 을 그리지 않는다. 창은 저장된 `status` 를 읽기만 하고 줄이 끝났는지 판정하지 않는다. 판정은 orch 의 보드 맞추기가 한다. 그리는 순수 함수는 `register.js` 의 `workerRowsFor`, `workerRowLine`, `unmappedWorkers` 다
+- PR 번호: `pr` 칸은 orch 와 같은 규칙(`core/board-pr-stages.ts` 의 `prNumbers`)으로 읽는다. `#49dfc2f9` 나 `(v2)` 처럼 글자에 붙은 숫자는 번호가 아니고, worker 줄의 `pr` 이 여럿이면 하나씩 적는다. worker 줄에 `pr` 이 없으면 워크트리 이름과 똑같은 브랜치의 PR 을, 그것도 없으면 브랜치 끝이 그 이름인 PR 을 붙인다
+- 다른 저장소의 항목: `feature-repo` 가 이 저장소가 아니거나 PR 줄에 다른 저장소의 PR 로만 걸린 번호는 이 저장소의 같은 번호 PR 이 아니다. 번호를 링크 없이 글자로만 그리고, 열린 PR 의 CI 와 머지 큐의 「작업 중」 을 붙이지 않는다. 저장소를 적지 않은 항목은 이 저장소의 것으로 본다
 - worker 줄 표시: 항목의 worker 줄과 「항목에 없는 워커」 의 줄 끝에 상태를 빨간색으로 붙인다. 상태는 저절로 사라진다
   - 「멈춤 N분」: `bin/worker-marks.ts` 는 창이 이번 주기에 읽은 살아 있는 worker 를 넘겨받아 orch 의 공개 조회 함수로 표시할 값을 낸다. 워크트리 파일, 브랜치 커밋, 상주 루프가 적은 화면 변화(`store/loop/movement.json`)가 orch 설정 `pipeline.idle_min`(기본 30분) 넘게 그대로면 멈춤이다. 답을 기다리는 질문을 보냈거나 PR 이 CI 를 통과해 머지를 기다리는 worker, 질문을 읽지 못한 때는 루프처럼 멈춤으로 보지 않는다. 시간은 60분부터 「N시간」, 하루부터 「N일」 로 적는다
   - 「멈춤 · 터미널 종료」: Orca 가 프로세스가 끝났다고 본 worker 다. `pipeline.idle_exited` 가 false 면 보지 않는다

@@ -8,6 +8,8 @@ import { answeringDispatches, boardActivity } from "../../../modules/work-board/
 import { hasPrRows, prRowsOf, rowMerged, rowPaneText, rowViews, rowsProgress } from "../../../modules/work-board/pr-rows.ts"
 import { compareFosPluginVersions } from "../../../modules/kit/fos-plugin-version.ts"
 import { boardFormatProblem } from "../../../modules/work-board/format.ts"
+import { prNumbers as prNumberTexts } from "../../../skills/orch/scripts/core/board-pr-stages.ts"
+import { currentChecks, FAILED_CONCLUSIONS, FAILED_STATES } from "../../../skills/orch/scripts/core/checks.ts"
 import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from "./wait-reasons.js"
 import { requestDisplayName, requestView } from "./request-tag.js"
 import { PR_MS, createNetworkPoll } from "./network-poll.js"
@@ -131,14 +133,24 @@ function hostOf(url) {
   }
 }
 
-// 항목의 pr 칸(숫자 하나나 「492, 495」 문자열)에서 PR 번호를 모두 뽑는다
+// 항목의 pr 칸(숫자 하나나 「492, 495」 문자열)에서 PR 번호를 모두 뽑는다. orch 와 같은 규칙이라 「#49dfc2f9」, 「(v2)」 의 숫자는 번호가 아니다
 export function prNumbers(value) {
-  if (typeof value === "number") return [value]
-  return (
-    String(value || "")
-      .match(/\d+/g)
-      ?.map(Number) || []
-  )
+  return [...prNumberTexts(value)].map(Number)
+}
+
+// 항목의 PR 번호 n 이 다른 저장소의 것인가. feature-repo 칸이 다른 저장소이거나, PR 줄에 다른 저장소의 PR 로만 걸린 번호다. 저장소를 적지 않은 항목은 이 저장소의 것으로 본다
+export function foreignPr(item, n, root) {
+  if (!root) return false
+  if (item["feature-repo"]) return item["feature-repo"] !== root
+  const linked = prRowsOf(item).flatMap((row) => row.prs.filter((pr) => pr.number === n))
+  return linked.length > 0 && linked.every((pr) => pr.repo && pr.repo !== root)
+}
+
+// 이 항목의 worker 줄과 요청문에서 찾아볼 열린 PR 목록. 다른 저장소의 항목이면 같은 번호와 브랜치가 다른 PR 이라 null 이다
+export function ownPrs(item, prs, root) {
+  if (!Array.isArray(prs)) return prs
+  if (root && item["feature-repo"] && item["feature-repo"] !== root) return null
+  return prs.filter((pr) => !foreignPr(item, pr.number, root))
 }
 
 // 번호와 주소를 제목과 분리한 업무 칩. 도구 이름은 저장소 설정에서 받고 없으면 주소 호스트로 정한다.
@@ -505,7 +517,8 @@ export function nextAuthor(prs, current) {
 export function parsePullRequests(stdout) {
   const rows = JSON.parse(stdout)
   return rows.map((pr) => {
-    const checks = Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : []
+    // 같은 검사를 다시 돌렸으면 마지막 실행만 센다(orch 와 같은 판정)
+    const checks = currentChecks(pr.statusCheckRollup)
     let pass = 0
     let fail = 0
     let pending = 0
@@ -513,7 +526,7 @@ export function parsePullRequests(stdout) {
     for (const check of checks) {
       const result = String(check.conclusion || check.state || "").toUpperCase()
       if (result === "SUCCESS" || result === "SKIPPED" || result === "NEUTRAL") pass += 1
-      else if (result === "FAILURE" || result === "ERROR" || result === "CANCELLED" || result === "TIMED_OUT") {
+      else if (FAILED_CONCLUSIONS.includes(result) || FAILED_STATES.includes(result)) {
         fail += 1
         failed.push(String(check.name || check.context || ""))
       } else pending += 1
@@ -533,10 +546,10 @@ export function parsePullRequests(stdout) {
   })
 }
 
-// 워크트리 이름이 브랜치 이름이거나 그 끝(<owner>/<워크트리>)인 PR 을 worker 에 붙인다.
+// 워크트리 이름이 브랜치 이름이거나 그 끝(<owner>/<워크트리>)인 PR 을 worker 에 붙인다. 이름이 똑같은 브랜치가 먼저다
 export function prFor(worker, prs) {
   if (!worker.worktree || !Array.isArray(prs)) return null
-  return prs.find((pr) => pr.branch === worker.worktree || pr.branch.endsWith("/" + worker.worktree)) || null
+  return prs.find((pr) => pr.branch === worker.worktree) || prs.find((pr) => pr.branch.endsWith("/" + worker.worktree)) || null
 }
 
 // 항목의 worktree 와 이름이 같은 worker 를 찾는다.
@@ -586,11 +599,13 @@ export function workerRowsFor(item, workers) {
 // PR 은 줄의 pr(리뷰·검증은 대상 PR)이 있으면 그 번호를 열린 PR 목록에서 찾고, 없으면 워크트리 이름으로 찾는다. 옛 줄(legacy)은 workerLine 과 같은 글이다
 export function workerRowLine(row, prs) {
   if (row.legacy) return workerLine(row.live, prs)
-  const number = row.pr === null || row.pr === undefined ? NaN : Number(String(row.pr).replace(/\D/g, ""))
-  const own = Number.isInteger(number) && number > 0 ? number : null
-  const found = own !== null && Array.isArray(prs) ? prs.find((pr) => pr.number === own) || null : null
-  const pr = own !== null ? found : prFor({ worktree: row.worktree }, prs)
-  const prText = own !== null ? "  PR #" + own + (found ? " " + checkSummary(found) : "") : pr ? "  PR #" + pr.number + " " + checkSummary(pr) : ""
+  const own = prNumbers(row.pr).filter((number) => number > 0)
+  const pr = own.length > 0 ? null : prFor({ worktree: row.worktree }, prs)
+  const ownText = (number) => {
+    const found = Array.isArray(prs) ? prs.find((one) => one.number === number) : undefined
+    return "  PR #" + number + (found ? " " + checkSummary(found) : "")
+  }
+  const prText = own.length > 0 ? own.map(ownText).join("") : pr ? "  PR #" + pr.number + " " + checkSummary(pr) : ""
   const state = row.live && row.live.state && row.live.state !== "ready" ? "  " + row.live.state : ""
   return (ROLE_LABELS[row.role] || row.role || "worker") + " " + row.worktree + prText + state
 }
@@ -925,14 +940,20 @@ export const CHECK_PROMPT = [
   "3. 확인한 상태, 진행한 것, 내가 정할 것만 짧게 보고해 줘.",
 ].join("\n")
 
+// 요청문의 worker 줄. known 이 false 면 worker 목록을 읽지 못한 것이라 없다고 적지 않는다
+function promptWorker(item, worker, prs, known) {
+  if (worker) return workerLine(worker, prs)
+  return (known ? "없음" : "확인하지 못함") + (item.worktree ? " (워크트리 " + item.worktree + ")" : "")
+}
+
 // 항목 하나의 상태 확인 요청문. 진행 중 항목의 제목 줄을 누르면 입력란에 채운다
-export function checkPrompt(item, worker, prs) {
+export function checkPrompt(item, worker, prs, known = true) {
   const steps = stepRows(item)
     .filter((row) => row.step && (row.state === "now" || row.state === "todo"))
     .map((row) => stepBody(row.text))
   const prRows = openPrRowTexts(item)
   const numbers = prNumbers(item.pr)
-  const who = worker ? workerLine(worker, prs) : item.worktree ? "없음 (워크트리 " + item.worktree + ")" : "없음"
+  const who = promptWorker(item, worker, prs, known)
   return [
     "보드 항목 " + item.id + " 의 지금 상태를 확인하고 다음 단계를 이어 가 줘. (" + (item.title || item.id) + ")",
     "- 끝나지 않은 단계: " + (steps.length ? steps.join(" / ") : prRows.length ? "없음(아래 PR 줄이 남았다)" : "없음"),
@@ -954,10 +975,10 @@ export const RESUME_PROMPT = [
 ].join("\n")
 
 // 대기 항목 하나의 재개 요청문. 대기 사유를 다시 확인하고 조사를 이어 가게 한다
-export function resumePrompt(item, worker, prs) {
+export function resumePrompt(item, worker, prs, known = true) {
   const reasons = waitReasons(item)
   const numbers = prNumbers(item.pr)
-  const who = worker ? workerLine(worker, prs) : item.worktree ? "없음 (워크트리 " + item.worktree + ")" : "없음"
+  const who = promptWorker(item, worker, prs, known)
   return [
     "보드 항목 " + item.id + " 의 대기 사유를 다시 확인하고 조사를 재개해 줘. (" + (item.title || item.id) + ")",
     "- 대기 사유: " + (reasons.length ? reasons.join(" / ") : "적혀 있지 않음"),
@@ -969,8 +990,8 @@ export function resumePrompt(item, worker, prs) {
 }
 
 // 제목 줄 클릭이 채우는 요청문. 대기 항목은 재개 요청문, 진행 중 항목은 상태 확인 요청문이다
-export function itemPrompt(item, worker, prs) {
-  return item.status === "wait" ? resumePrompt(item, worker, prs) : checkPrompt(item, worker, prs)
+export function itemPrompt(item, worker, prs, known = true) {
+  return item.status === "wait" ? resumePrompt(item, worker, prs, known) : checkPrompt(item, worker, prs, known)
 }
 
 // ---- 플러그인 버전 ----
@@ -1428,7 +1449,7 @@ async function loadLive($) {
           root,
           next.workers ? next.runId : "",
           asking,
-          mergingIds(next.workers || [], next.prs),
+          mergingIds(next.workers || [], live.prs),
           Boolean(next.errors.questions),
           openWorkers,
         )
@@ -2094,7 +2115,7 @@ export function register(on) {
       const text = "[" + tag + (label ? " " + label : "") + "]"
       return href ? Link({ key, href, children: [Text({ ...look, children: [text] })] }) : Text({ key, ...look, children: [text] })
     }
-    const prLink = (n) => tagged("pr-" + n, "PR", repoUrl ? repoUrl + "/pull/" + n : "", "#" + n)
+    const prLink = (n, item = null) => tagged("pr-" + n, "PR", repoUrl && !(item && foreignPr(item, n, rootDir)) ? repoUrl + "/pull/" + n : "", "#" + n)
     const chipOf = (item, done) => {
       const chip = taskChip(item, taskTool)
       const claim = claimChip(item)
@@ -2269,7 +2290,7 @@ export function register(on) {
               key: "check-" + item.id,
               plain: true,
               onPress: () => {
-                fillPrompt($, itemPrompt(item, worker, live.prs))
+                fillPrompt($, itemPrompt(item, worker, ownPrs(item, live.prs, rootDir), live.workers !== null))
                 $.ui.invalidate("ui.render")
               },
               children: [Text({ key: "title", bold: true, wrap: "wrap", children: title })],
@@ -2300,22 +2321,24 @@ export function register(on) {
         done ? working : allRows,
         rows.map((row) => ({ ...row, number: parseStep(row.text)?.number })),
         activityInput,
-        done ? undefined : { item, activePrs: live.queue?.activePrs || [] },
+        done ? undefined : { item, activePrs: (live.queue?.activePrs || []).filter((n) => !foreignPr(item, n, rootDir)) },
         done ? [] : activityPrRows(item, rootDir),
       )
       const prLines = done ? [] : prRowLines(item).map((line) => prRowLine(item, line, line.id ? activity.rows.get(line.id) : undefined))
       // 제목 버튼의 요청문에는 대표 줄(작업 중 구현·후속 줄 가운데 worktree 칸과 같은 것)의 worker 하나를 넘긴다
       const lead = working.find((row) => (row.role === "impl" || row.role === "follow") && row.worktree === item.worktree)
-      const worker = (lead && lead.live) || workerFor(item, live.workers)
+      // 그 worker 가 없으면 일하고 있는 다른 줄(리뷰, 검증)의 worker 를 넘긴다
+      const worker = (lead && lead.live) || workerFor(item, live.workers) || working.find((row) => row.live)?.live || null
       const rowView = (name, row) => {
         // 옛 항목의 줄 하나는 지금처럼 키 w 로 그린다
         const key = row.legacy ? "w" : name
         if (row.status === "working") {
-          const label = Text({ key, color: "yellow", wrap: "wrap", children: [(row.legacy ? "⚙ worker " : "⚙ ") + workerRowLine(row, live.prs), ...(row.live ? noteTexts(row.live) : [])] })
+          const label = Text({ key, color: "yellow", wrap: "wrap", children: [(row.legacy ? "⚙ worker " : "⚙ ") + workerRowLine(row, itemPrs), ...(row.live ? noteTexts(row.live) : [])] })
           return indent(key, 2, workerActivityLine(item.id + "-" + key, label, activity.workers.get(row)))
         }
+      const itemPrs = ownPrs(item, live.prs, rootDir)
         if (row.status === "lost") return indent(key, 2, Text({ key, color: "red", wrap: "wrap", children: ["⚠ 끊김 " + (ROLE_LABELS[row.role] || row.role) + " " + row.worktree] }))
-        return indent(key, 2, Text({ key, dimColor: true, wrap: "wrap", children: ["✓ " + workerRowLine({ ...row, live: null }, live.prs)] }))
+        return indent(key, 2, Text({ key, dimColor: true, wrap: "wrap", children: ["✓ " + workerRowLine({ ...row, live: null }, itemPrs)] }))
       }
       // 끝난 worker 는 요약 한 줄이고 단추다. 펼치면 그 줄 아래에 끝난 줄만 그린다(작업 중과 끊김 줄은 그대로다)
       const ended = allRows.filter((row) => row.status === "done")
@@ -2348,7 +2371,7 @@ export function register(on) {
                     key: "meta",
                     dimColor: true,
                     wrap: "wrap",
-                    children: [...(item.owner ? [item.owner] : []), ...prNumbers(item.pr).flatMap((n, i) => [...(item.owner || i > 0 ? ["  ·  "] : []), prLink(n)])],
+                    children: [...(item.owner ? [item.owner] : []), ...prNumbers(item.pr).flatMap((n, i) => [...(item.owner || i > 0 ? ["  ·  "] : []), prLink(n, item)])],
                   }),
                 ),
               ]

@@ -38,6 +38,10 @@ test("worker 와 PR, 남은 단계가 없으면 없음으로 적는다", () => {
   assert.match(checkPrompt({ id: "n", status: "doing", pr: 9 }, null, null), /worker: 없음\n- PR: #9/)
 })
 
+test("요청문의 PR 줄은 메시지 id 와 버전 숫자를 PR 번호로 적지 않는다", () => {
+  for (const prompt of [checkPrompt, resumePrompt]) assert.match(prompt({ id: "a", status: "doing", pr: "#492 (v2), #49dfc2f9" }, null, null), /\n- PR: #492\n/)
+})
+
 test("요청문은 상태 확인과 다음 단계 진행이나 정할 것 묻기를 시킨다", () => {
   const sentence = "PR·CI·배포·worker 보고·업무 상태와 대조해 지금 상태를 확인하고, 멈춰 있으면 다음 단계를 진행하거나 내가 정할 것을 물어 줘"
   assert.ok(CHECK_PROMPT.includes(sentence))
