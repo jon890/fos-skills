@@ -79,6 +79,24 @@ describe("무시 파일 분류", () => {
     assert.deepEqual(keep(), ["build/secret.env"])
   })
 
+  test("안의 파일만 무시하는 build/* 규칙이면 build 안의 파일을 버리지 않고 남긴다", () => {
+    for (const [name, rule] of [
+      ["build", "build/*"],
+      ["out", "out/**"],
+    ]) {
+      writeFileSync(join(main, ".git", "info", "exclude"), `${rule}\n`, { flag: "a" })
+      write(tree, `${name}/.env`, "SECRET=1")
+    }
+    assert.deepEqual(keep(), ["build/.env", "out/.env"])
+  })
+
+  test("주 checkout 의 폴더가 워크트리를 가리키는 링크면 그 파일을 남긴다", () => {
+    write(main, ".git/info/exclude", "cfg\n")
+    write(tree, "cfg/secret", "x")
+    symlinkSync(join(tree, "cfg"), join(main, "cfg"))
+    assert.deepEqual(keep(), ["cfg/secret"])
+  })
+
   test("설정에 더한 산출물 이름은 무시하는 폴더일 때 버린다", () => {
     write(tree, ".turbo/cache", "x")
     assert.deepEqual(keep(), [".turbo/cache"])

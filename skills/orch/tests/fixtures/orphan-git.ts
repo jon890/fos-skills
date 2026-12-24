@@ -3,8 +3,8 @@
 //   ls-files --others --ignored --directory, ls-files -v
 //   stash list --format=%gs
 //   전역 --no-optional-locks, status 의 --ignore-submodules=none
-import { existsSync, readdirSync, realpathSync } from "node:fs"
-import { isAbsolute, join, relative, sep } from "node:path"
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { basename, isAbsolute, join, relative, sep } from "node:path"
 import type { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 
 export type OrphanGit = {
@@ -16,6 +16,8 @@ export type OrphanGit = {
   marks: Map<string, Record<string, "h" | "S">>
   // 같은 이름의 태그가 있는 브랜치. 실제 git 은 refname:short 에 heads/ 를 붙인다
   tagged: Set<string>
+  // 워크트리 실경로에서 색인에 있는 서브모듈(gitlink) 경로
+  gitlinks: Map<string, string[]>
 }
 
 type Result = { code: number; stdout: string; stderr: string }
@@ -31,7 +33,7 @@ const quoted = (text: string): string => {
 const failed = (code: number, stderr: string) => ({ code, stdout: "", stderr, timedOut: false })
 
 export function orphanGit(fake: MemoryGit): OrphanGit {
-  const state: OrphanGit = { locks: new Map(), stashes: [], marks: new Map(), tagged: new Set() }
+  const state: OrphanGit = { locks: new Map(), stashes: [], marks: new Map(), tagged: new Set(), gitlinks: new Map() }
   const base = fake.run.bind(fake)
 
   const run = (args: string[], call: Parameters<MemoryGit["run"]>[1] = {}): Result => {
@@ -51,6 +53,7 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
       const done = passed()
       return { ...done, stdout: done.stdout.split("\n").map((name) => (state.tagged.has(name) ? `heads/${name}` : name)).join("\n") }
     }
+    if (command === "check-ignore" && verb === "-q" && rest.length === 3) return checkIgnore(cwd, rest[2], passed)
     if (command === "stash" && verb === "list") return ok(state.stashes.map((title) => `${title}\n`).join(""))
 
     if (command === "worktree" && (verb === "lock" || verb === "unlock")) {
@@ -81,6 +84,13 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
     }
 
     if (command === "ls-files" && rest.includes("--ignored") && rest.includes("--directory")) return ignoredList(cwd)
+    // 가짜는 색인의 해시를 내지 않는다. 경로와 서브모듈 표시만 쓴다
+    if (command === "ls-files" && verb === "--stage") {
+      const top = base(["rev-parse", "--show-toplevel"], { cwd }).stdout.trim()
+      const files = base(["ls-files"], { cwd }).stdout.split("\n").filter(Boolean)
+      const rows = [...files.map((path) => `100644 ${"0".repeat(40)} 0\t${path}`), ...(state.gitlinks.get(real(top)) ?? []).map((path) => `160000 ${"0".repeat(40)} 0\t${path}`)]
+      return ok(rows.map((row) => `${row}\0`).join(""))
+    }
     if (command === "ls-files" && verb === "-v") {
       const top = base(["rev-parse", "--show-toplevel"], { cwd }).stdout.trim()
       const marks = state.marks.get(real(top)) ?? {}
@@ -94,6 +104,23 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
       )
     }
     return passed()
+  }
+
+  // 폴더를 물을 때 실제 git 이 답하는 값(git 2.x 로 확인). `name/*` 처럼 안만 무시하는 규칙은 `name/` 로 물으면 0, `name` 으로 물으면 1 이다.
+  // `name/` 규칙은 둘 다 0 인데, 가짜는 `/` 없이 물으면 폴더인지 보지 않아 여기서 붙여 묻는다
+  function checkIgnore(cwd: string, asked: string, passed: () => Result): Result {
+    const rel = asked.replace(/\/$/, "")
+    const at = isAbsolute(rel) ? rel : join(cwd, rel)
+    if (!existsSync(at) || !statSync(at).isDirectory()) return passed()
+    if (contentsOnly(cwd, rel)) return asked.endsWith("/") ? ok() : failed(1, "")
+    return base(["check-ignore", "-q", `${rel}/`], { cwd })
+  }
+
+  function contentsOnly(cwd: string, rel: string): boolean {
+    const common = base(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd }).stdout.trim()
+    const top = base(["rev-parse", "--show-toplevel"], { cwd }).stdout.trim()
+    const rules = [join(common, "info", "exclude"), join(top, ".gitignore")].filter((file) => existsSync(file)).flatMap((file) => readFileSync(file, "utf8").split("\n"))
+    return rules.includes(`${basename(rel)}/*`) || rules.includes(`${basename(rel)}/**`)
   }
 
   // 실제 git 처럼 모두 무시되는 폴더는 `폴더/` 하나로 접는다. 가짜의 .gitignore 는 루트 한 곳만 읽는다

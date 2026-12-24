@@ -2,7 +2,7 @@
 // 규칙은 docs/features/orch/orphan-cleanup/design.md 의 "무시 파일" 절이 갖는다. 읽지 못하면 버릴 수 있다고 보지 않는다.
 
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, type Stats } from "node:fs"
-import { basename, join } from "node:path"
+import { basename, join, sep } from "node:path"
 import { isObject } from "../../core/json.ts"
 import { SETTINGS_REL, WORKTREE_RULES } from "../../worker/worktree-deny.ts"
 import { git } from "../git.ts"
@@ -67,7 +67,8 @@ export function classifyIgnored({ worktree, main, rebuildable = [] }: { worktree
     if (!names.has(basename(dir))) return false
     let known = ignoredDirs.get(dir)
     if (known === undefined) {
-      const done = git(worktree, ["check-ignore", "-q", `${dir}/`])
+      // 끝에 / 를 붙여 물으면 `build/*` 처럼 안의 파일만 무시하는 규칙에도 0 이 나온다
+      const done = git(worktree, ["check-ignore", "-q", dir])
       if (done.code !== 0 && done.code !== 1) throw new Unreadable(`무시 규칙을 확인하지 못했다: ${dir}`)
       known = done.code === 0
       ignoredDirs.set(dir, known)
@@ -97,7 +98,10 @@ export function classifyIgnored({ worktree, main, rebuildable = [] }: { worktree
     if (rel === SETTINGS_REL && stat.isFile() && sameSettings(mine, theirs)) return
     files += 1
     bytes += stat.size
-    if (files > COMPARE_MAX_FILES || bytes > COMPARE_MAX_BYTES || !stat.isFile() || !other?.isFile() || other.size !== stat.size || !readFileSync(mine).equals(readFileSync(theirs))) keep.add(rel)
+    // 주 checkout 의 같은 자리가 링크를 거쳐 이 워크트리 안이면 원본은 워크트리에 있다
+    const borrowed = other?.isFile() && realpathSync(theirs).startsWith(realpathSync(worktree) + sep)
+    if (borrowed || files > COMPARE_MAX_FILES || bytes > COMPARE_MAX_BYTES || !stat.isFile() || !other?.isFile() || other.size !== stat.size || !readFileSync(mine).equals(readFileSync(theirs)))
+      keep.add(rel)
   }
 
   const walk = (rel: string): void => {
