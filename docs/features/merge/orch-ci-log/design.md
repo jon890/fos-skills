@@ -2,116 +2,193 @@
 
 스펙: [spec.md](spec.md)
 
+`orch ci log` 는 실행이 끝나기 전에도 실패한 job 의 로그를 받아 원인 줄만 보인다. `--rerun` 을 주면 실행이 끝나기를 기다렸다가 실패한 job 을 다시 돌린다.
+
+실행, job, 회차, 지시서 같은 말의 뜻은 [스펙](spec.md#이-문서에서-쓰는-말)에 있다. 그냥 DECISION 이라고 쓴 것은 이 문서의 결정이고, 스펙의 결정은 "스펙 DECISION" 이라고 쓴다.
+
+이 문서에서는 다음 말도 쓴다.
+
+- **롤업**: GitHub 가 PR 하나의 체크와 커밋 상태를 모아 주는 목록(`statusCheckRollup`)이다. 체크 하나가 한 행이다.
+- **작업 폴더**: 명령을 부른 폴더다. worker 는 자기 워크트리에서, 코디네이터와 사람은 보통 주 checkout 에서 부른다.
+- **명령 표**: `orch <이름>` 을 실행할 스크립트로 바꾸는 표(`lib/commands.ts`)다. 명령에 따라 저장소 경로를 함께 넘기는데, 이것을 저장소 문맥이라 한다.
+
 ## 요구사항 연결
 
 | ID | 해결 방법 |
 | --- | --- |
-| REQ1 | `gh run view` 를 쓰지 않고 job 로그 API(`repos/<저장소>/actions/jobs/<job>/logs`)를 `gh api --allow-escape-sequences` 로 받는다. `gh api` 는 이 옵션 없이 제어 문자가 든 응답을 거절한다(2026-12-06 실측). 진행 중인 실행의 끝난 job 로그를 이 API 가 주는지는 verify 에서 실제 실행으로 확인한다 |
-| REQ2 | 순수 함수 `cleanLog` 가 색 코드와 그 밖의 제어 문자, 줄 머리의 GitHub 시각 도장을 지운다. `pickLines` 가 알려진 실패 꼴의 줄만 고른다. job 마다 `JOB <이름> <결론> <주소>` 머리 줄, 고른 줄, `LOG <파일>` 줄을 낸다 |
-| REQ3 | `pickLines` 가 고른 줄이 없거나 GitHub 의 끝맺음 줄(`##[error]Process completed with exit code N.`)뿐이면 정리한 로그의 끝 40줄을 `(고를 줄이 없어 끝 <n>줄)` 표시와 함께 낸다. 끝맺음 줄은 거의 모든 실패 job 에 있어 원인을 알려 주지 못한다 |
-| REQ4 | 지금 실행의 롤업에 실패 행이 없으면(외부 CI 의 실패도 없으면) `NO-FAILED` 줄과 진행 중인 체크마다 `PENDING <이름>` 줄을 내고 종료 코드 3 으로 끝난다 |
-| REQ5 | `gh` 호출이 실패하면 `ERROR <무엇을 하다가> <gh 오류의 끝 줄>` 을 stderr 에 내고 종료 코드 1 로 끝난다 |
-| REQ6 | `--rerun` 은 실패 job 이 든 실행마다 `repos/<저장소>/actions/runs/<실행>` 의 status 가 completed 가 되기를 기다린다. 실패 job 의 `run_attempt`(jobs API)가 실행의 `run_attempt` 보다 작으면 이미 다시 돌린 것이라 건너뛴다. PR 을 가리켰으면 `runs/<실행>/rerun-failed-jobs`, job 을 가리켰으면 `jobs/<job>/rerun` 에 POST 하고 `RERUN <실행 주소> <job 이름들>` 을 낸다 |
-| REQ7 | 대기 한도는 부른 때부터 잰 전체 시간이다(기본 540초, `--max-wait`). 넘으면 남은 실행마다 `WAITING <실행 주소>` 와 다시 부를 명령 `NEXT orch ci log <같은 인자>` 를 내고 종료 코드 3 으로 끝난다. 끝난 실행은 한도 안에서 먼저 다시 돌린다 |
-| REQ8 | `--rerun` 은 작업 폴더(`process.cwd()`)의 `git rev-parse --show-toplevel` 을 실경로로 바꾼 값이 주 checkout(lib/git.ts 의 `mainCheckout`)과 다르면 GitHub 를 부르기 전에 거절한다. 명령 표가 채우는 저장소 문맥은 주 checkout 이라 이 판단에 쓰지 않는다. `REFUSED 허락 칸이 아직 없다. orch worker ask 로 코디네이터에게 요청한다` 를 내고 종료 코드 1 이다 |
+| REQ1 | `gh run view` 대신 job 로그 API 로 job 하나의 로그를 받는다(DECISION2) |
+| REQ2 | 제어 문자와 GitHub 의 시각 표시를 지우고, 알려진 실패 꼴의 줄만 고른다 |
+| REQ3 | 고른 줄이 없으면 로그의 끝 40줄을 `(고를 줄이 없어 끝 <n>줄)` 표시와 함께 낸다 |
+| REQ4 | 롤업에 실패 행이 없으면 `NO-FAILED` 와 `PENDING` 줄을 내고 종료 코드 3 으로 끝난다 |
+| REQ5 | `ERROR <무엇을 하다가> <gh 오류의 끝 줄>` 을 stderr 에 내고 종료 코드 1 로 끝난다 |
+| REQ6 | 실행이 끝나면 다시 돌리기 API 를 부르고 `RERUN` 줄을 낸다 |
+| REQ7 | 부른 때부터 전체 시간을 잰다. 한도(기본 540초)를 넘으면 `WAITING` 과 `NEXT` 줄을 내고 종료 코드 3 으로 끝난다 |
+| REQ8 | 워크트리에서 불렀으면 GitHub 를 부르기 전에 지시서의 허락을 확인한다("worker 의 `--rerun` 허락") |
+
+REQ3 에서 GitHub 의 끝맺음 줄(`##[error]Process completed with exit code N.`)뿐일 때도 끝 40줄을 낸다. 이 줄은 거의 모든 실패 job 에 있어 원인을 알려 주지 못한다.
 
 ## 책임과 경계
 
-순수 함수는 `scripts/core/`, 진입점은 새 묶음 `scripts/ci/` 에 둔다.
+값만 받아 결과를 정하는 순수 함수는 [`core/ci-log.ts`](../../../../skills/orch/scripts/core/ci-log.ts) 에 둔다. 인자 풀기, 로그 정리, 줄 고르기, 롤업 나누기다. 파일과 프로세스를 건드리지 않아 표본 문자열로 테스트한다. 이렇게 나누는 것은 저장소 원칙이다([ADR-028](../../../adr/028-orch-core-layer.md), [코드 구조](../../../code-architecture.md)).
 
-- `scripts/core/ci-log.ts`: 순수 함수만 둔다. 인자 해석(`parseTarget`), 로그 정리(`cleanLog`), 줄 고르기(`pickLines`), 롤업 행에서 실패, 진행 중, 외부 상태를 나누기(`splitChecks`)다. 파일과 프로세스를 건드리지 않아 표본 문자열로 테스트한다.
-- `scripts/ci/ci-log.ts`: 진입점이다. `lib/gh.ts` 의 `gh`, `ghJson` 으로 조회와 다시 돌리기를 부르고, 로그 파일을 쓰고, 판정 줄과 종료 코드를 낸다.
+조회, 다시 돌리기, 로그 파일 쓰기, 출력과 종료 코드는 진입점 [`ci/ci-log.ts`](../../../../skills/orch/scripts/ci/ci-log.ts) 가 맡는다. 처음 설계는 순수 함수도 `ci/` 에 두었고, 계획 검토(2026-12-06)에서 바꿨다.
 
-`lib/commands.ts` 에 `orch ci log` 행 하나를 더한다. 문맥은 쓰지 않는다. `repo` 문맥은 워크트리에서 불러도 주 checkout 을 채워(lib/context.ts), 지금 브랜치의 PR, worker 판별, 로그 자리를 모두 틀리게 만든다. 스크립트는 `--repo` 를 받지 않고 이 세 가지를 모두 작업 폴더의 저장소 루트로 정한다. 판정 규칙은 스크립트가 갖고 명령 표는 이름과 인자만 바꾼다는 기존 원칙을 따른다.
-지금 실행을 고르는 규칙은 `core/checks.ts` 의 `currentChecks` 를 그대로 쓴다(DECISION10). 행은 같은 파일의 `judgeChecks(...).checks` 로 `CiCheck` 꼴로 바꾸고 실패는 `failedCheck` 로 판정한다. 진행 중은 `CiCheck.status` 가 끝난 값(`COMPLETED`, `SUCCESS`, `FAILURE`, `ERROR`)이 아닌 것으로 본다. 같은 파일의 `pendingRow` 와 같은 뜻이고, 그 함수는 내보내지 않아 `core/ci-log.ts` 에 이 대응을 주석과 함께 둔다. status 가 없는 행은 `pendingRow` 처럼 끝난 것으로 본다.
-job 행은 주소의 호스트와 저장소가 PR 과 같고 경로가 `/<저장소>/actions/runs/<n>/job/<n>` 인 행이다(`baseWorkflowFailed` 와 같은 기준). 그 밖의 행은 Actions 가 아닌 앱의 체크나 커밋 상태라 외부 행으로 본다.
+### 저장소 문맥을 받지 않는다
 
-순수 함수를 `core/` 에 두는 이유: 입력 값으로 결과를 정하는 함수는 `scripts/core/` 에 두는 것이 저장소 원칙이다([ADR-028](../../../adr/028-orch-core-layer.md), [코드 구조](../../../code-architecture.md)). 묶음 폴더에는 명령 표의 진입 스크립트만 둔다(`tests/script-folders.spec.ts`). 처음 설계는 `scripts/ci/` 에 두었고 계획 검토(2026-12-06)에서 바꿨다.
+이 명령은 명령 표의 저장소 문맥과 `--repo` 를 쓰지 않는다. 저장소 문맥은 워크트리에서 불러도 주 checkout 을 가리킨다. 그대로 쓰면 지금 브랜치의 PR, worker 판별, 로그 자리가 모두 틀린다. 세 가지 모두 작업 폴더의 저장소 루트로 정한다.
+
+### 롤업 행을 나누는 규칙
+
+지금 실행을 고르는 규칙과 실패 판정은 머지 전 검사와 같은 함수([`core/checks.ts`](../../../../skills/orch/scripts/core/checks.ts))를 쓴다(스펙 DECISION10). job 하나를 직접 가리켰을 때만 그 job 의 결론을 바로 본다.
+
+- **실패 job**: 실패한 행 가운데, 주소의 호스트와 저장소가 PR 과 같고 경로가 `/<저장소>/actions/runs/<n>/job/<n>` 인 것이다.
+- **외부 실패**: 그 밖의 실패한 행이다. Actions 가 아닌 앱의 체크이거나 커밋 상태다.
+- **진행 중**: 상태가 끝난 값이 아닌 행이다. 체크는 `COMPLETED`, 커밋 상태는 `SUCCESS`, `FAILURE`, `ERROR` 가 끝난 값이다. 상태가 없으면 끝난 것으로 본다.
+
+### worker 의 `--rerun` 허락
+
+작업 폴더의 저장소 루트가 주 checkout 과 다르면 worker 가 부른 것으로 본다(DECISION3). `--rerun` 이면 GitHub 를 부르기 전에 아래를 차례로 확인한다.
+
+1. 이 터미널에 지금 배정된 일을 Orca(worker 의 터미널과 워크트리를 관리하는 도구)에 묻는다. 터미널은 환경 변수 `ORCA_TERMINAL_HANDLE` 로 안다.
+2. orch 가 그 일을 띄울 때 남긴 기록을 읽어, 적힌 워크트리와 터미널이 지금과 같은지 본다. 다른 worker 로 대체된 옛 일의 허락은 쓰지 않는다.
+3. 그 일의 지시서 `permissions` 에 `ci-rerun` 이 있는지 본다. 머리 칸이 없는 옛 형식의 지시서는 늘 거절한다.
+4. 지시서와 띄운 기록에 적힌 브랜치가 지금 브랜치와 같은지 본다. 리뷰와 검증 지시서는 브랜치 대신 지시서에 적힌 PR 을 쓴다. 그 worker 의 브랜치는 PR 의 브랜치가 아니다.
+
+허락이 확인되면 PR 을 조회해, 그 브랜치의 PR 이고 fork 에서 온 것이 아닌지 본다. 지시서에 PR 번호도 적혀 있으면 그 PR 이어야 한다. job 을 가리켰으면 그 PR 의 실패 job 이어야 한다.
+
+실행이 끝나기를 기다린 뒤 다시 돌리기 직전에 허락을 한 번 더 확인한다. 기다리는 동안 일이 바뀔 수 있기 때문이다.
+
+하나라도 맞지 않으면 `REFUSED <이유>` 를 내고 종료 코드 1 로 끝난다. 허락이 없을 때는 `orch worker ask` 로 코디네이터에게 요청하라고 알린다.
 
 ## 인터페이스와 데이터
 
 ```text
-orch ci log [<PR 번호> | <job 주소>] [--job <job 번호>] [--rerun [--max-wait <초>]]
+orch ci log [<PR 번호> | <job 주소>] [--job <job 번호나 주소>] [--rerun [--max-wait <초>]]
 ```
 
-- 인자가 없으면 작업 폴더에서 부른 `gh pr view` 가 지금 브랜치의 PR 을 찾는다. git 저장소 밖에서 부르면 사용법 오류(종료 코드 2)다. 숫자는 PR 번호다. `…/actions/runs/<실행>/job/<job>` 꼴 주소는 그 job 하나다.
-- job 번호만 줄 때는 `--job` 을 쓴다. PR 번호와 job 번호는 둘 다 숫자라 위치 인자 하나로는 나눌 수 없다. 스펙 DECISION1 의 "job 번호" 는 이 옵션으로 받는다.
-- PR 조회는 `gh pr view <PR> --json number,url,headRefOid,baseRefName,statusCheckRollup` 한 번이다. 롤업의 `detailsUrl` 에서 실행과 job 번호를 읽는다. job 주소가 없는 행(외부 CI 의 커밋 상태)은 `EXTERNAL <이름> <주소>` 줄만 내고 로그를 받지 않는다(DECISION5, DECISION14).
-- 필수 체크 여부는 `lib/gh.ts` 의 `requiredNames(주 checkout, 호스트, 저장소, baseRefName)` 로 읽고, 필수가 아니면 머리 줄 끝에 `(필수 아님)` 을 붙인다(DECISION15). 읽지 못하거나 job 하나만 가리켜 PR 정보가 없으면 붙이지 않고 계속한다.
-- job 조회는 `gh api repos/<저장소>/actions/jobs/<job>` 이다. 저장소와 호스트는 PR 주소나 job 주소에서 읽어(`apiTarget`) `--hostname` 으로 준다. `--job <번호>` 만 주면 작업 폴더에서 `gh repo view --json url` 로 저장소 주소를 얻는다.
-- 모든 `gh` 호출에 `cache: false` 를 준다. GET 응답은 기본 60초 캐시라 대기 중 조회가 옛 상태를 읽고, 수 MB 로그가 캐시 폴더에 쌓이기 때문이다. 사람이 부르는 명령이라 호출 수는 적다.
-- 전체 로그는 `<작업 폴더의 저장소 루트>/.orch/scratch/ci-log/<job>.log` 에 쓴다. 쓰기 전에 `git check-ignore` 로 그 자리가 Git 이 무시하는 곳인지 확인하고, 아니면(`ORCH_DIR` 을 바꿨거나 무시 줄이 아직 없는 저장소) 시스템 임시 폴더의 `orch-ci-log/<job>.log` 에 쓴다. 같은 job 을 다시 받으면 덮어쓴다.
+- 인자가 없으면 지금 브랜치의 PR 이다. git 저장소 밖에서 부르면 사용법 오류다.
+- 위치 인자의 숫자는 PR 번호다. `…/actions/runs/<실행>/job/<job>` 꼴 주소는 그 job 하나다.
+- job 번호는 `--job` 으로 준다(DECISION1). 위치 인자와 함께 쓰지 못한다.
+- `--max-wait` 는 `--rerun` 과만 쓴다.
 
-출력 줄(stdout):
+### 조회
+
+PR 은 `gh pr view` 한 번으로 읽고, 롤업의 주소에서 실행과 job 번호를 얻는다. 저장소와 호스트도 PR 이나 job 의 주소에서 읽는다. `--job <번호>` 만 주면 작업 폴더에서 저장소 주소를 얻는다.
+
+필수 체크가 아닌 job 은 머리 줄 끝에 `(필수 아님)` 을 붙인다(스펙 DECISION15). 필수 여부를 읽지 못하거나 job 하나만 가리켜 PR 정보가 없으면 붙이지 않고 계속한다.
+
+외부 실패는 `EXTERNAL` 줄로 낸다. GitHub 체크에 요약이나 본문이 있으면 아래에 함께 보인다. 칸마다 최대 1,200자, 12줄이다. 비밀값이 감지되면 그 칸 전체를 가린다. 이 조회가 실패하면 주소만 보이고 종료 코드를 바꾸지 않는다.
+
+### 전체 로그 파일
+
+`<작업 폴더의 저장소 루트>/.orch/scratch/ci-log/<job>.log` 에 쓴다. 같은 job 을 다시 받으면 덮어쓴다.
+
+쓰기 전에 그 자리를 Git 이 무시하는지 확인한다. 무시하지 않으면 시스템 임시 폴더의 `orch-ci-log/<job>.log` 에 쓴다. `ORCH_DIR` 로 orch 폴더를 옮겼거나 무시 줄이 아직 없는 저장소가 그렇다.
+
+### 출력 줄
+
+아래 줄은 표준 출력에 낸다. `ERROR` 줄, 사용법 오류, 지시서 머리의 형식 오류는 표준 오류에 낸다.
 
 ```text
 JOB <job 이름> <결론> <job 주소> [(필수 아님)]
   <고른 줄 또는 끝 줄>
 LOG <파일>
 EXTERNAL <이름> <주소>
+  <GitHub 체크의 요약과 본문>
 PENDING <이름>
-NO-FAILED <PR 번호> 진행 중 <개수>
+NO-FAILED <#PR 번호, 또는 job <번호>> 진행 중 <개수>
 RERUN <실행 주소> <job 이름, 쉼표로>
 ALREADY <실행 주소>
 WAITING <실행 주소>
 NEXT <다시 부를 명령>
+REFUSED <이유>
 ```
 
-고르는 줄(`pickLines`)은 아래 꼴이다. 줄마다 하나라도 맞으면 고른다. 한 job 에서 최대 60줄이고, 넘으면 `… <남은 수>줄 더(LOG 파일)` 한 줄로 줄인다.
+`ERROR`, `EXTERNAL`, 진행 중인 것이 있는 `NO-FAILED` 줄 끝에는 ` 다음: <할 일>` 이 붙는다.
+
+### 고르는 줄
+
+줄마다 아래 꼴 하나라도 맞으면 고른다. 표의 차례는 코드의 `FAILURE_PATTERNS` 와 같다. 셋째 줄의 실패 모음만 따로 처리한다.
 
 | 꼴 | 예 |
 | --- | --- |
-| GitHub 오류 표시 | `##[error]Process completed with exit code 1.` |
+| GitHub 오류 표시 | `##[error]` 로 시작하는 줄. 끝맺음 줄도 여기 든다 |
 | node:test TAP 실패 | `not ok 3 - 이름` |
-| node:test spec 실패 표시 | `✖ 이름 (12ms)` |
-| node:test 실패 모음(`✖ failing tests:` 부터 들여 쓰지 않은 다른 줄 앞까지) | 테스트마다 위치, 이름, 오류 내용 앞부분과 `[cause]:` 줄. 스택은 뺀다. 60줄을 넘으면 오류 내용부터 줄인다 |
+| node:test spec 실패 표시와 실패 모음 | `✖ 이름 (12ms)`, `✖ failing tests:` |
 | 이 저장소 run-tests 의 실패 줄 | `실패 skills/orch/tests/golden.spec.ts 22.1s (테스트 실패)` |
 | 이 저장소 run-tests 의 실패 로그 머리 줄 | `실패 로그 node.log: 전체는 산출물 run-tests-logs-2 에 있다` |
-| 오류 이름 | `AssertionError`, `TypeError:`, `Error:` 로 시작하는 줄 |
+| 오류 이름 | `AssertionError`, `TypeError`, `ReferenceError`, `SyntaxError`, `RangeError`, `Error:` 로 시작하는 줄 |
 | TypeScript 컴파일 오류 | `error TS2345:` |
 | jest, vitest 실패 | `FAIL path`, `● 이름` |
-| 결과 요약 | `결과: 통과 196, 실패 1`, `# fail 1` |
+| 실패가 1 이상인 결과 요약 | `결과: 통과 196, 실패 1`, `# fail 1` |
+| Gradle, JUnit 의 실패와 요약 | `XxxTest > saves action() FAILED`, `12 tests completed, 1 failed` |
+| 단언 오류 이름 | `org.opentest4j.AssertionFailedError` |
 
-이 저장소의 테스트 실행기는 CI 에서 실패하면 실패 모음을 job 로그에도 쓴다(`scripts/test-runner/ci-failure-log.ts`). 그래서 이 명령은 산출물을 내려받지 않는다.
+실패 모음은 node:test 가 끝에 모아 내는 실패 목록이다. `✖ failing tests:` 부터 시작한다. `test at …` 과 `✖ <이름>` 이 아니면서 들여 쓰지 않은 줄이 나오면 끝난 것이다. 여기서는 테스트마다 위치, 이름, 오류 내용 앞부분, `[cause]:` 줄을 고르고 스택은 뺀다.
+
+한 job 에서 최대 60줄을 낸다. 넘으면 실패 모음의 오류 내용부터 줄여 테스트 이름을 먼저 남긴다. 그래도 넘으면 `… <남은 수>줄 더(LOG 파일)` 한 줄로 줄인다.
+
+이 저장소의 테스트 실행기는 CI 에서 실패하면 실패 모음을 job 로그에도 쓴다. 그래서 이 명령은 산출물을 내려받지 않는다.
 
 ## 실패와 일관성
 
-종료 코드는 여러 경우가 겹치면 1(오류나 거절) > 3(아직) > 0 차례로 정한다.
+### 종료 코드
+
+여러 경우가 겹치면 1(오류나 거절), 3(아직), 0 차례로 앞의 것을 쓴다.
 
 | 경우 | 종료 코드 |
 | --- | --- |
 | 실패 job 로그를 보였다. 다른 job 이 진행 중이어도 같다 | 0 |
 | 외부 CI 의 실패만 있어 `EXTERNAL` 줄만 냈다 | 0 |
-| 실패도 외부 실패도 없다(`NO-FAILED`) | 3 |
-| `--job` 으로 가리킨 job 이 아직 진행 중이다(`PENDING`) | 3 |
-| `--rerun` 에서 한 실행은 다시 돌렸고 다른 실행은 대기 한도를 넘겼다 | 3 |
 | `--rerun` 에서 모든 대상을 다시 돌렸거나 이미 다시 돌린 것뿐이다 | 0 |
-| 로그 받기, 조회, 다시 돌리기 가운데 하나라도 실패했다. worker 거절 | 1 |
+| 로그 받기, 조회, 다시 돌리기 가운데 하나라도 실패했다. worker 의 `--rerun` 을 거절했다 | 1 |
 | 인자 오류, git 저장소 밖 | 2 |
+| 실패도 외부 실패도 없다(`NO-FAILED`) | 3 |
+| 가리킨 job 이 아직 진행 중이거나 실패가 아니다. worker 의 `--rerun` 이면 거절이라 1 이다 | 3 |
+| `--rerun` 에서 대기 한도를 넘긴 실행이 있다. 다른 실행은 다시 돌렸어도 같다 | 3 |
 
-- 읽기는 부분 실패를 허용한다. job 하나의 로그 받기가 실패하면 그 job 의 머리 줄 아래에 `ERROR 로그 받기 <원인>` 을 내고 다음 job 으로 간다. 하나라도 실패하면 종료 코드는 1 이다.
-- `--rerun` 의 대기는 실행마다 15초 간격으로 status 를 읽는다. 다시 돌리면 실행 번호는 그대로고 회차(`run_attempt`)만 오른다. 새 회차의 job 이 대기 중이면 롤업은 옛 실패 행을 그대로 보인다(`currentChecks` 가 시작 시각이 없는 행을 빼지 않는다). 그래서 다시 돌렸는지는 그 실행의 실패 job 회차 가운데 가장 늦은 것과 실행의 회차를 비교해 판단하고, 이미 다시 돌린 실행은 기다리지도 다시 돌리지도 않는다(DECISION13). 상태를 따로 저장하지 않는다.
-- 대기 중 실행 조회가 실패하면 다음 조회에서 다시 본다. 한도까지 실패하면 `ERROR 실행 조회` 로 끝낸다.
-- 다시 돌리기 POST 가 실패하면 그 실행만 `ERROR 다시 돌리기 <원인>` 을 내고 종료 코드 1 이다. 이미 다시 돌린 실행은 되돌리지 않는다.
-- 쓰는 호출은 lib/gh.ts 의 규칙대로 `timeoutMs: NO_LIMIT_MS` 를 준다.
-- worker 거절(REQ8)은 GitHub 를 부르기 전에 한다. 거절된 호출은 아무것도 쓰지 않는다. 작업 폴더가 git 저장소가 아니면(최상위 폴더를 못 읽으면) 거절이 아니라 사용법 오류다.
+### 로그를 받지 못했을 때
+
+job 하나의 로그 받기가 실패하면 `ERROR 로그 받기 <원인>` 을 내고 다음 job 으로 간다. 로그 파일을 쓰지 못하면 `ERROR 로그 저장 <원인>` 을 낸다. 둘 다 종료 코드는 1 이다.
+
+### 다시 돌리기를 기다릴 때
+
+- 실행의 상태를 15초 간격으로 읽는다. 기다리는 중에 조회가 실패하면 다음 조회에서 다시 본다. 한도까지 실패하면 `ERROR 실행 조회` 로 끝낸다.
+- PR 을 가리켰으면 실행의 실패 job 을 모두, job 을 가리켰으면 그 job 만 다시 돌린다.
+- 요청이 실패하면 `ERROR 다시 돌리기 <원인>` 을 내고 다음 실행으로 간다. 이미 다시 돌린 실행은 되돌리지 않는다.
+- 다시 돌리기 요청에는 시간 제한을 두지 않는다. GitHub 에 쓰는 `gh` 호출의 공통 규칙이다.
+
+이미 다시 돌린 실행은 `ALREADY` 를 내고 건너뛴다. 실패 job 들의 가장 늦은 회차가 실행의 회차보다 작으면 이미 다시 돌린 것이다. 이 판단은 기다리는 동안에도 한다. 상태를 따로 저장하지 않는다.
+
+롤업만 보고는 알 수 없다. 새 회차의 job 이 시작하기 전이면 롤업은 옛 실패 행을 그대로 보인다.
 
 ## 검증 전략
 
-- 순수 함수: `tests/fb-ci-log.spec.ts` 에서 걸리는 표본(색 코드가 섞인 실패 로그, node:test 실패, run-tests 실패 줄)과 걸리지 않는 표본(통과 로그, 알려진 꼴이 없는 실패 로그의 끝 줄)을 문자열로 준다. 2026-12-06 에 받은 이 저장소의 실패 job 로그를 줄여 표본으로 쓴다.
-- 진입점: 가짜 `gh`(`GH` 환경 변수, tests/fixtures 의 `writeNodeBin`)로 실패와 진행 중이 섞인 PR, 실패 없는 PR, 조회 실패, 외부 상태, `--rerun` 의 대기 한도 초과와 다시 돌리기, worker 워크트리의 거절을 돌려 종료 코드와 출력 줄, 가짜 `gh` 가 받은 호출을 본다.
-- 명령 표: `bin/orch.ts ci log` 가 같은 스크립트를 부르는지 본다.
-- 실제 GitHub: PR 전에 이 저장소의 실패한 실행 하나에 `orch ci log --job <번호>` 와 `orch ci log <PR>` 을 돌려 고른 실패 줄이 나오는지 본다. 진행 중인 실행이 있으면 그 실행의 끝난 job 로그도 받아 본다. 없으면 이 확인을 PR 본문에 미확인으로 남긴다. 다시 돌린 회차가 롤업에 보이는 모습도 사람이 다시 돌린 실행이 있을 때만 확인한다. `--rerun` 은 실제로 부르지 않는다(사용자가 허락한 쓰기 범위 밖).
-- 워크트리 거절은 임시 저장소에 `git worktree add` 로 만든 워크트리에서 `bin/orch.ts ci log --rerun` 을 불러, 명령 표를 거쳐도 거절되는지 본다.
+| 확인할 것 | 방법 |
+| --- | --- |
+| 순수 함수 | 걸리는 표본과 걸리지 않는 표본을 문자열로 준다. 이 저장소의 실패 job 로그를 줄여 쓴다 |
+| 진입점 | 가짜 `gh` 로 종료 코드, 출력 줄, `gh` 가 받은 호출을 본다 |
+| 명령 표 | `bin/orch.ts ci log` 가 같은 스크립트를 부르는지 본다 |
+| worker 의 `--rerun` | 임시 저장소의 워크트리에서 명령 표를 거쳐 부른다. 허락이 없으면 거절되고, 있으면 자기 PR 의 실패 job 만 다시 돌리는지 본다 |
+
+앞의 네 가지는 `skills/orch/scripts/ci/fb-ci-log.spec.ts` 에 있다.
+
+실제 GitHub 에서는 이 명령을 만드는 PR 전에 이 저장소의 실패한 실행으로 로그 받기만 확인하기로 했다. `--rerun` 은 실제로 부르지 않기로 했다. 그 작업에서 사용자가 허락한 쓰기 범위 밖이었다.
+
+REQ1 은 진행 중인 실행에서도 끝난 job 의 로그를 API 가 준다는 것에 기댄다. 이것과 다시 돌린 회차의 롤업 모습은 그런 실행이 있을 때만 확인하고, 없으면 PR 본문에 미확인으로 남기기로 했다.
 
 ## 결정
 
-| ID | 결정 | 답 | 누가 | 근거 |
-| --- | --- | --- | --- | --- |
-| DECISION1 | job 번호를 받는 꼴 | `--job <번호>`. 위치 인자의 숫자는 PR 번호다 | 작성자 | PR 번호와 job 번호는 둘 다 숫자라 하나의 위치 인자로는 나눌 수 없다. 실패 알림은 주소를 주므로 주소는 위치 인자로 받는다 |
-| DECISION2 | 로그를 받는 방법 | `gh api --allow-escape-sequences repos/…/actions/jobs/<job>/logs` | 작성자 | `gh run view --log-failed` 는 실행이 끝나야 준다. 옵션 없는 `gh api` 는 제어 문자 때문에 거절한다(2026-12-06 실측) |
-| DECISION3 | worker 판별 | `process.cwd()` 의 최상위 폴더(실경로)가 주 checkout 과 다르면 worker 로 본다. 명령 표의 저장소 문맥과 `--repo` 는 쓰지 않는다 | 작성자 | 스펙 REQ8 은 "주 checkout 에서 부르는 코디네이터와 사람" 만 허락한다. 저장소 문맥은 워크트리에서도 주 checkout 을 채워 판별이 늘 통과한다(설계 검토 2026-12-06) |
-| DECISION4 | 전체 로그 자리 | 작업 폴더 저장소 루트의 `.orch/scratch/ci-log/<job>.log`. Git 이 무시하지 않으면 시스템 임시 폴더 | 작성자 | 공통 지시서가 출력 파일을 워크트리 안의 Git 무시 폴더(`.orch/scratch/`)에 두게 한다. 무시되지 않는 자리에 쓰면 실수로 커밋될 수 있다 |
-| DECISION6 | 이미 다시 돌린 실행 판단 | 실패 job 의 회차가 실행의 회차보다 작으면 이미 다시 돌렸다 | 작성자 | 다시 돌려도 실행 번호와 옛 실패 행이 롤업에 남는다(설계 검토 2026-12-06) |
-| DECISION7 | gh 캐시 | 모든 호출에서 끈다 | 작성자 | 대기 중 조회가 60초 동안 옛 응답을 읽고, 로그가 캐시에 쌓인다 |
-| DECISION5 | 고르는 줄의 상한 | job 마다 60줄, 고른 줄이 없으면 끝 40줄 | 작성자 | 실패 job 여럿을 한 번에 봐도 에이전트 맥락이 수백 줄을 넘지 않게 한다. 나머지는 LOG 파일에서 본다 |
+모두 작성자가 정했다.
+
+| ID | 결정 | 답 | 근거 |
+| --- | --- | --- | --- |
+| DECISION1 | job 번호를 받는 꼴 | `--job <번호>` | PR 번호와 job 번호는 둘 다 숫자라 위치 인자 하나로는 나눌 수 없다. 실패 알림이 주는 주소는 위치 인자로 받는다 |
+| DECISION2 | 로그를 받는 방법 | `gh api --allow-escape-sequences` 로 job 로그 API 를 부른다 | `gh run view --log-failed` 는 실행이 끝나야 준다 |
+| DECISION3 | worker 판별 | 작업 폴더의 저장소 루트(실경로)가 주 checkout 과 다르면 worker 로 본다 | 저장소 문맥은 워크트리에서도 주 checkout 이라 worker 를 알아보지 못한다(설계 검토 2026-12-06) |
+| DECISION4 | 전체 로그 자리 | 저장소 루트의 `.orch/scratch/ci-log/`. Git 이 무시하지 않으면 시스템 임시 폴더 | 공통 지시서가 출력 파일을 이 폴더에 두게 한다. 무시되지 않는 자리에 쓰면 실수로 커밋될 수 있다 |
+| DECISION5 | 고르는 줄의 상한 | job 마다 60줄. 고른 줄이 없으면 끝 40줄 | 실패 job 여럿을 한 번에 봐도 에이전트 맥락이 수백 줄을 넘지 않는다. 나머지는 파일에서 본다 |
+| DECISION6 | 이미 다시 돌린 실행 판단 | 실패 job 의 회차가 실행의 회차보다 작으면 이미 다시 돌렸다 | 다시 돌려도 실행 번호와 옛 실패 행이 롤업에 남는다(설계 검토 2026-12-06) |
+| DECISION7 | gh 캐시 | 모든 호출에서 끈다 | GET 응답은 기본 60초 캐시라 대기 중 조회가 옛 상태를 읽는다. 수 MB 로그가 캐시에 쌓인다 |
+
+DECISION2 의 `--allow-escape-sequences` 가 없으면 `gh api` 는 제어 문자가 든 응답을 거절한다(2026-12-06 실측). 이 옵션을 모르는 옛 `gh` 에서는 옵션 없이 다시 읽는다.

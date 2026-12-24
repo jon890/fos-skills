@@ -1,7 +1,8 @@
 // plan_copy 가 원본을 바꾸지 않고, 실패한 뒤 다시 돌릴 수 있는지 본다.
 
 import assert from "node:assert/strict"
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync } from "node:fs"
+import fs, { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { join } from "node:path"
 import { test } from "node:test"
 import { PLAN_COPY, run, tempDir, write } from "../tests/fixtures.ts"
@@ -139,4 +140,42 @@ test("복사하다 실패하면 만들다 만 새 폴더를 치워 다시 돌릴
   assert.equal(existsSync(dest), false)
   assert.equal(existsSync(deep), true)
   assert.equal(run(PLAN_COPY, { args: [source, join(root, "b")] }).code, 0)
+})
+
+test("복사 도중 강제로 꺼져도 새 이름의 폴더는 없어 다시 돌리면 된다", (t) => {
+  const root = tempDir("plan-copy-")
+  const source = join(root, "a")
+  write(join(source, "index.json"), JSON.stringify({ name: "a" }))
+  write(join(source, "phase-01.md"), "본문")
+  const dest = join(root, "tasks/b")
+  // 강제로 꺼지면 뒤처리도 돌지 않는다. 두 번째 파일에서 멈추고 지우기를 막아 그 상태를 만든다
+  const copyFile = fs.copyFileSync
+  let copied = 0
+  t.mock.method(fs, "copyFileSync", ((from: string, to: string) => {
+    if (copied++) throw new Error("꺼짐")
+    copyFile(from, to)
+  }) as never)
+  t.mock.method(fs, "rmSync", (() => undefined) as never)
+  syncBuiltinESMExports()
+  try {
+    assert.throws(() => copyPlan(source, dest), /꺼짐/)
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  }
+  assert.equal(copied, 2)
+  assert.equal(existsSync(dest), false)
+  const done = run(PLAN_COPY, { args: [source, dest] })
+  assert.equal(done.code, 0, done.stderr)
+  assert.equal(JSON.parse(readFileSync(join(dest, "index.json"), "utf8")).name, "b")
+  assert.equal(readFileSync(join(dest, "phase-01.md"), "utf8"), "본문")
+})
+
+test("다 만든 새 폴더는 권한이 보통 폴더와 같고 임시 폴더를 남기지 않는다", () => {
+  const root = tempDir("plan-copy-")
+  write(join(root, "a/index.json"), JSON.stringify({ name: "a" }))
+  mkdirSync(join(root, "보통"))
+  assert.equal(run(PLAN_COPY, { args: [join(root, "a"), join(root, "b")] }).code, 0)
+  assert.deepEqual(readdirSync(root).sort(), ["a", "b", "보통"])
+  assert.equal(lstatSync(join(root, "b")).mode, lstatSync(join(root, "보통")).mode)
 })

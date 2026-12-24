@@ -171,6 +171,15 @@ test("확인 파일 초안은 고르지 않은 상태로 저장소 밖에만 쓴
   writeFileSync(join(repo.tmp, "x"), "")
 })
 
+test("확인 파일 초안을 쓰지 못하면 이유 한 줄과 2 로 끝난다", async () => {
+  const repo = makeRepo({ "package.json": JSON.stringify({ scripts: { test: "x" } }) })
+  for (const out of [join(repo.tmp, "없는 폴더", "draft.json"), repo.tmp]) {
+    const done = await initScript(repo, ["--out", out], '["unit"]')
+    assert.equal(done.status, 2, done.stdout)
+    assert.match(done.stderr, /^orch init: 확인 파일 초안을 쓰지 못했다.*\n$/)
+  }
+})
+
 test("진입점은 orch init 을 init/orch-init.ts 로 풀고 받은 인자를 넘긴다", async () => {
   const repo = makeRepo({})
   const r = await throughEntry((start) => orch(["init", "--json", "--repo", repo.dir], start), repo.dir)

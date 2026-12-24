@@ -10,9 +10,10 @@ import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { memoryCalls, withMemorySpec, type ListAnswer, type MemorySpec } from "../../tests/fixtures/github-spec.ts"
-import { portCallLine } from "../../tests/fixtures/github-memory-model.ts"
+import { MemoryGitHub, portCallLine } from "../../tests/fixtures/github-memory-model.ts"
 import { inProcess, type InProcessOptions } from "../../tests/helpers/in-process.ts"
 import { main } from "./reserve-migration.ts"
+import { withGitHub } from "../lib/github/port.ts"
 import { localDateDigits } from "../lib/pr/reservations.ts"
 import { GITHUB_PR_FILES_MAX } from "../lib/pr/pr-files.ts"
 
@@ -128,7 +129,7 @@ function writeMemory(): void {
   rmSync(join(tmp, "memory-calls"), { force: true })
 }
 
-async function reserve(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; afterGit?: (args: string[], env?: NodeJS.ProcessEnv) => void } = {}): Promise<Result> {
+async function reserve(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; afterGit?: (args: string[], env?: NodeJS.ProcessEnv) => void; github?: MemoryGitHub } = {}): Promise<Result> {
   writeMemory()
   const runner: InProcessOptions["runner"] = (argv, options, refuse) => {
     if (argv[0] !== "git") return refuse(argv, options)
@@ -171,7 +172,8 @@ async function reserve(args: string[], opts: { cwd?: string; env?: NodeJS.Proces
     return result
   }
   const givenEnv = { ...env, ...opts.env }
-  const result = await inProcess(() => withMemorySpec(givenEnv, () => main(["--repo", repo, ...args])), { env: givenEnv, cwd: opts.cwd ?? tmp, runner })
+  const run = () => main(["--repo", repo, ...args])
+  const result = await inProcess(() => withMemorySpec(givenEnv, () => (opts.github ? withGitHub(opts.github, run) : run())), { env: givenEnv, cwd: opts.cwd ?? tmp, runner })
   assert.deepEqual(result.spawned, [], result.stderr)
   return { status: result.code, stdout: result.stdout, stderr: result.stderr }
 }
@@ -375,6 +377,30 @@ describe("예약", () => {
     )
     assert.ok(!Number.isNaN(Date.parse(saved.at as string)), `at 이 시각이 아니다: ${saved.at}`)
     assert.equal(existsSync(stateFile("migration-reservations.lock")), false, "잠금이 남았다")
+  })
+
+  test("base 에 한글 이름으로 든 마이그레이션과 ADR 의 번호도 피한다", async () => {
+    write(join(repo, "db", "api", "V5__주문.sql"), "select 5;\n")
+    write(join(repo, "docs", "adr", "ADR-084-주문-처리.md"), "# 주문\n")
+    git(["add", "."])
+    git(["commit", "-q", "-m", "한글 이름"])
+    git(["push", "-q", "origin", "main"])
+    write(join(repo, ".orch", "config.json"), JSON.stringify({ migrations: { dirs: { api: "db/api" } }, adr: { dirs: { core: "docs/adr" } } }))
+    github({ open: [] })
+    assert.equal(ok(await reserve(["--module", "api", "--name", "new", "--branch", "feat-a"])), "RESERVED api V6 db/api/V6__new.sql\n")
+    assert.equal(ok(await reserve(["--kind", "adr", "--module", "core", "--name", "new", "--branch", "feat-a"])), "RESERVED core ADR-085 docs/adr/ADR-085-new.md\n")
+  })
+
+  test("base 를 받은 직후 다른 PR 이 머지돼 열린 PR 목록에서 빠져도 그 번호를 다시 주지 않는다", async () => {
+    // 열린 PR V3 이 base 를 받은 직후 머지된다. 받은 base 에도, 그 뒤에 읽는 열린 PR 목록에도 V3 이 없다
+    const merging = new MemoryGitHub({ prs: { 7: { ...openPr(7, "feat-b", "db/api/V3__b.sql"), state: "OPEN" } } })
+    const done = await reserve(["--module", "api", "--name", "new", "--branch", "feat-a"], {
+      github: merging,
+      afterGit: (args) => {
+        if (args.includes("fetch")) merging.state.prs[7].state = "MERGED"
+      },
+    })
+    assert.equal(ok(done), "RESERVED api V4 db/api/V4__new.sql\n")
   })
 
   test("같은 인자로 다시 부르면 같은 예약을 reused 로 준다. --again 이면 새 번호다", async () => {

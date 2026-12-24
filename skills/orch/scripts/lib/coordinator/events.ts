@@ -129,7 +129,7 @@ import { ensureIgnored, NAMES, orchDir, pathOf } from "../paths.ts"
 import { asStateFile, stateFile, type StateFile } from "../state-layout.ts"
 import { killGraceMs } from "../env.ts"
 import { groupAlive, killGroup, signalCode, stoppedReason, stopping, trackChild } from "../proc.ts"
-import { alive } from "../process.ts"
+import { holderAlive, modifiedAt } from "../owner-lock.ts"
 import type { HookLogLine } from "./hooks-log.schema.ts"
 
 // updatable: 종료 코드 11 을 base 합치기 요청(update)으로 읽는지. 다른 이벤트로 넓힐 때 이 칸만 바꾼다
@@ -185,6 +185,8 @@ const LOCK_POLL_MS = 500
 // wx 로 만든 직후 pid 를 쓰기 전의 빈 파일을 깨진 잠금으로 회수하지 않게, 이 시간 안의 빈 파일은 쥔 것으로 본다.
 const EMPTY_LOCK_GRACE_MS = 2_000
 const LOG_LIMIT = 1_048_576
+// setTimeout 이 셀 수 있는 최댓값(약 24.8일). 넘으면 Node 가 1ms 로 바꿔 핸들러를 바로 끊는다
+const MAX_TIMER_MS = 2 ** 31 - 1
 
 const GUARD_DIR = fileURLToPath(new URL("../guard", import.meta.url))
 const SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
@@ -290,7 +292,8 @@ function readLock(lock: string): string | null {
   }
 }
 
-function held(lock: string, content: string): boolean {
+// at 은 내용을 읽기 전의 수정 시각이다. 그보다 늦게 시작한 프로세스는 죽은 주인의 pid 를 다시 받은 다른 프로그램이다(lib/owner-lock.ts 의 holderAlive)
+function held(lock: string, content: string, at: number): boolean {
   const text = content.trim()
   if (text === "") {
     try {
@@ -299,7 +302,7 @@ function held(lock: string, content: string): boolean {
       return false
     }
   }
-  return /^\d+$/.test(text) && alive(Number(text))
+  return /^\d+$/.test(text) && holderAlive(Number(text), at)
 }
 
 // 죽은 pid(깨진 내용 포함)의 잠금을 회수한다.
@@ -351,9 +354,10 @@ export async function acquireLock(lock: string | StateFile, deadline: number): P
   const file = asStateFile(lock)
   const attempt = (path: string): boolean | null => {
     if (createLock(path)) return true
+    const at = modifiedAt(path)
     const seen = readLock(path)
     if (seen === null) return null
-    return !held(path, seen) && reclaim(path, seen) === "retry" ? null : false
+    return !held(path, seen, at) && reclaim(path, seen, at) === "retry" ? null : false
   }
   for (;;) {
     const got = file.write(attempt)
@@ -622,7 +626,7 @@ export async function fire(event: string, input: Record<string, unknown>, ctx: F
       cwd: ctx.cwd ?? repo,
       env,
       input: JSON.stringify(payload),
-      timeoutMs: seconds * 1000,
+      timeoutMs: Math.min(seconds * 1000, MAX_TIMER_MS),
       prefix: `[hook ${event}] `,
       out,
     })

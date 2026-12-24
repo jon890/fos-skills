@@ -13,7 +13,7 @@ import { statSync } from "node:fs"
 import { homedir } from "node:os"
 import { iterTextLinesReplace, spawn } from "./io.ts"
 import { pyHead, pyPathCompare } from "../../../modules/kit/py.ts"
-import { exists, isDir, pathName, pathParent, pathParts, pathStem, pjoin, pyRepr, pyre, walk } from "./pylike.ts"
+import { exists, isDir, pathParent, pathParts, pathStem, pjoin, pyRepr, pyre, walk } from "./pylike.ts"
 
 export const MESSAGE_TYPES = ["user", "assistant"]
 // JSON 을 해석하기 전에 거르는 빠른 검사. 최종 판정은 해석한 type 으로 한다
@@ -91,8 +91,9 @@ export const isSubagent = (path: string): boolean => pathParts(path).includes("s
 // 하위 에이전트 기록도 주 세션 id 로 묶는다
 export function sessionId(path: string, record?: Message | null): string {
   if (record && record.sessionId) return record.sessionId
-  if (isSubagent(path)) return pathName(pathParent(pathParent(path)))
-  return pathStem(path)
+  const parts = pathParts(path)
+  const at = parts.lastIndexOf("subagents")
+  return at > 0 ? parts[at - 1] : pathStem(path)
 }
 
 // 보고에 적는 세션 표기. 앞 8자만 쓴다

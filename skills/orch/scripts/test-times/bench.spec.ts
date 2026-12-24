@@ -7,6 +7,7 @@ import { EventEmitter } from "node:events"
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { PassThrough } from "node:stream"
 import { after, describe, test } from "node:test"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
@@ -27,6 +28,7 @@ function repo() {
   writeFileSync(join(root, "package.json"), "{}\n")
   writeFileSync(join(root, "side.txt"), "after")
   mkdirSync(join(root, "node_modules", "dep"), { recursive: true })
+  mkdirSync(join(root, "한글 폴더", "node_modules"), { recursive: true })
 
   const calls: { args: string[]; cwd: string }[] = []
   function runGit(args: string[], cwd: string) {
@@ -48,7 +50,9 @@ function repo() {
       writeFileSync(join(cwd, "side.txt"), "before")
       return success()
     }
-    if (args[0] === "ls-files") return success("package.json")
+    // 진짜 git 은 -z 가 없으면 한글 경로를 따옴표로 감싸 8진수로 낸다
+    if (args[0] === "ls-files")
+      return success(args.includes("-z") ? "package.json\0한글 폴더/package.json\0" : 'package.json\n"\\355\\225\\234\\352\\270\\200 \\355\\217\\264\\353\\215\\224/package.json"')
     return assert.fail(`가짜 Git 에 없는 호출 ${args.join(" ")}`)
   }
   return { root, base, runGit, calls }
@@ -154,6 +158,7 @@ describe("순서와 표", () => {
   test("명령이 없거나 --runs 가 1 미만이면 인자 오류 문자열을 낸다", () => {
     assert.equal(typeof parseArgs(["--runs", "2"]), "string")
     assert.equal(typeof parseArgs(["--runs", "0", "--", "true"]), "string")
+    assert.equal(typeof parseArgs(["--repo", "", "--", "true"]), "string")
     assert.deepEqual(parseArgs(["--base", "HEAD~1", "--runs", "2", "--no-slot", "--", "node", "-v"]), {
       base: "HEAD~1",
       runs: 2,
@@ -169,12 +174,12 @@ describe("기준 복사본", () => {
   test("복사본은 기준 커밋을 꺼낸 git 저장소이고 저장소의 node_modules 를 링크한다", () => {
     const { root, base, runGit, calls } = repo()
     const dir = join(temp(), "before")
-    assert.deepEqual(makeBaseCopy(root, base, dir, runGit), { sha: base, linked: ["node_modules"] })
+    assert.deepEqual(makeBaseCopy(root, base, dir, runGit), { sha: base, linked: ["node_modules", "한글 폴더/node_modules"] })
     assert.deepEqual(calls, [
       { args: ["rev-parse", "--verify", `${base}^{commit}`], cwd: root },
       { args: ["clone", "-q", "--shared", "--no-checkout", root, dir], cwd: root },
       { args: ["checkout", "-q", "--detach", base], cwd: dir },
-      { args: ["ls-files", "--", "package.json", "**/package.json"], cwd: root },
+      { args: ["ls-files", "-z", "--", "package.json", "**/package.json"], cwd: root },
     ])
     assert.equal(readFileSync(join(dir, "side.txt"), "utf8"), "before")
     assert.equal(readFileSync(join(dir, "package.json"), "utf8"), "{}\n")
@@ -197,7 +202,7 @@ function fakeStart(endings: Ending[]) {
     const ending = endings[calls.length] ?? assert.fail(`정해 두지 않은 실행 ${file}`)
     const pipes = options.stdio?.length ?? 0
     calls.push({ argv: [file, ...args], pipes })
-    const streams = Array.from({ length: pipes }, () => new EventEmitter())
+    const streams = Array.from({ length: pipes }, () => Object.assign(new EventEmitter(), { setEncoding: () => {} }))
     const child = Object.assign(new EventEmitter(), { stdout: streams[1], stderr: streams[2], stdio: streams })
     setImmediate(() => {
       if (ending.error) return child.emit("error", new Error("ENOENT"))
@@ -261,6 +266,58 @@ describe("CPU 시간", () => {
       assert.equal((await run(command, "/")).code, 128)
       assert.equal((await run(command, "/")).code, 127)
       assert.deepEqual(calls[1], { argv: command, pipes: 3 })
+    })
+  }
+})
+
+describe("자식의 파이프", () => {
+  // 표준 입력, 출력, 오류를 진짜 스트림으로 준 가짜 자식
+  function child() {
+    const [stdin, stdout, stderr] = Array.from({ length: 3 }, () => new PassThrough())
+    return Object.assign(new EventEmitter(), { stdin, stdout, stderr, stdio: [stdin, stdout, stderr] })
+  }
+
+  // 첫 실행(perl 확인)은 정한 결과로 끝내고, 그 뒤 실행에는 받은 옵션으로 만든 자식을 준다
+  function runner(probe: Ending, make: (options: SpawnOptions) => EventEmitter) {
+    const { calls, start } = fakeStart([probe])
+    return cpuRunner((file, args, options) => (calls.length === 0 ? start(file, args, options) : (make(options) as unknown as ChildProcess)))
+  }
+
+  for (const [name, probe] of [
+    ["CPU 시간을 잴 때", { report: "0 0.01" }],
+    ["CPU 시간을 재지 못할 때", { error: true }],
+  ] as [string, Ending][]) {
+    test(`${name} 입력을 기다리는 명령도 빈 표준 입력을 받아 끝난다`, async () => {
+      const run = runner(probe, (options) => {
+        const fake = child()
+        // cat 처럼 표준 입력이 비어 있거나 닫혀야 끝난다
+        const close = () => fake.emit("close", 0, null)
+        if (Array.isArray(options.stdio) && options.stdio[0] === "ignore") setImmediate(close)
+        else fake.stdin.on("finish", close)
+        return fake
+      })
+      const late = new Promise<"멈춤">((done) => setTimeout(() => done("멈춤"), 500))
+      assert.notEqual(await Promise.race([run(["cat"], "/"), late]), "멈춤")
+    })
+  }
+
+  for (const name of ["stdout", "stderr"] as const) {
+    test(`글자 가운데에서 나뉘어 온 ${name} 의 한글을 깨뜨리지 않고 읽는다`, async () => {
+      const run = runner({ error: true }, () => {
+        const fake = child()
+        const bytes = Buffer.from("결과: 통과 12, 실패 0")
+        setImmediate(() => {
+          fake[name].write(bytes.subarray(0, 1))
+          setImmediate(() => {
+            fake[name].end(bytes.subarray(1))
+            fake[name].on("end", () => fake.emit("close", 0, null))
+          })
+        })
+        return fake
+      })
+      const { output } = await run(["node"], "/")
+      assert.equal(output, "결과: 통과 12, 실패 0")
+      assert.equal(passCount(output), 12)
     })
   }
 })

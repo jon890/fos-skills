@@ -32,6 +32,7 @@
 //
 // 종료 코드: 0 위반 없음, 1 위반 있음, 2 실행하지 못했다
 
+import { isUtf8 } from "node:buffer"
 import { lstatSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join, posix, relative, resolve, sep } from "node:path"
 import { isMain, spawnSync, withoutComments, write } from "./io.ts"
@@ -903,7 +904,10 @@ export function main(argv: string[]): number {
       const abs = resolve(process.cwd(), written)
       if (!lstatSync(abs, { throwIfNoEntry: false })?.isFile()) throw new UsageError(`문서를 찾지 못했다: ${written}`)
       const path = relative(root, abs).split(sep).join("/")
-      const text = readFileSync(abs, "utf8")
+      const bytes = readFileSync(abs)
+      // 깨진 글자로 읽은 내용을 adopt 가 다시 쓰면 원래 글자를 되찾을 수 없다
+      if (!isUtf8(bytes)) throw new UsageError(`${written}: UTF-8 이 아니어서 읽지 못했다. UTF-8 로 바꾼 뒤 다시 부른다`)
+      const text = bytes.toString("utf8")
       const doc = parseDoc(path, text)
       const kind = given ?? ((doc.markers[0]?.kind ?? kindByPath(path)) as Kind | null)
       if (!kind || !(kind in REQUIRED_SECTIONS)) throw new UsageError(`${written}: 문서 종류를 알 수 없다. --kind 로 준다`)

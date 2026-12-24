@@ -300,6 +300,26 @@ describe("원본에서 없앤 스킬", () => {
     assert.equal(run(e).code, 0)
   })
 
+  test("없앤 스킬이 링크로 놓여 있으면 링크도 지워 다음 내보내기가 기록을 읽는다", (t) => {
+    const e = setup(t)
+    const [old] = retiredNames
+    const body = join(e.team, "plugins/nhn-dev/skills", old)
+    write(join(body, "NOTE.md"), "committed\n")
+    write(join(body, "CHANGELOG.md"), "## 1.0.0\n")
+    symlinkSync(`../plugins/nhn-dev/skills/${old}`, join(e.team, "skills", old))
+    publishTeam(e)
+    acknowledge(e)
+
+    apply(e)
+    assert.ok(!existsSync(join(body, "NOTE.md")))
+    assert.equal(read(join(body, "CHANGELOG.md")), "## 1.0.0\n")
+    publishTeam(e)
+    const reported = run(e, "--team-changes")
+    assert.equal(reported.code, 0, reported.stdout + reported.stderr)
+    assert.equal(lstatSync(join(e.team, "skills", old), { throwIfNoEntry: false }), undefined)
+    assert.equal(run(e).code, 0)
+  })
+
   test("없앤 스킬을 팀에서 고친 변경은 지우기 전에 보인다", (t) => {
     const e = setup(t)
     const { old } = exportedBeforeRetire(e)
@@ -947,6 +967,58 @@ describe("export-to-team 의 링크 옮기기", () => {
         "[같은](./NOTE.md) [위](../spec/NOTE.md)\n" +
         '문자열 "../../export-only-skills/korean-check/NOTE.md"\n',
     )
+  })
+
+  // plan 의 NOTE.md 를 내보낸 뒤의 팀 사본을 돌려준다
+  function exportedNote(t: Parameters<typeof setup>[0], markdown: string): string {
+    const e = setup(t)
+    nestSources(e)
+    write(join(e.repo, "skills/plan/NOTE.md"), markdown)
+    publishSource(e)
+    apply(e)
+    return read(join(e.team, "skills/plan/NOTE.md"))
+  }
+
+  test("파일 이름이 한글이나 특수 문자로 시작해도 폴더와 이름 사이의 / 를 지우지 않는다", (t) => {
+    assert.equal(
+      exportedNote(
+        t,
+        "[같은 스킬](./references/규칙.md) [옆 스킬](../spec/%EA%B7%9C%EC%B9%99.md)\n" +
+          "[다른 루트](../../export-only-skills/korean-check/규칙.md#절)\n" +
+          "[빈칸](<../../export-only-skills/korean-check/(초안) a.md>)\n" +
+          "[폴더](../../export-only-skills/korean-check/#절) [폴더](<../../export-only-skills/korean-check/>)\n",
+      ),
+      "[같은 스킬](./references/규칙.md) [옆 스킬](../spec/%EA%B7%9C%EC%B9%99.md)\n" +
+        "[다른 루트](../korean-check/규칙.md#절)\n" +
+        "[빈칸](<../korean-check/(초안) a.md>)\n" +
+        "[폴더](../korean-check#절) [폴더](<../korean-check>)\n",
+    )
+  })
+
+  test("한 줄짜리 ```코드``` 는 코드 블록을 열지 않아 그 뒤의 링크도 옮긴다", (t) => {
+    assert.equal(exportedNote(t, "```npm test``` 로 확인한다.\n\n[문서](../../export-only-skills/korean-check/NOTE.md)\n"), "```npm test``` 로 확인한다.\n\n[문서](../korean-check/NOTE.md)\n")
+  })
+
+  test("목록 표시와 같은 줄에서 연 코드 블록 안은 두고 닫힌 뒤의 링크는 옮긴다", (t) => {
+    const block = "1. ```markdown\n   [예시](../../export-only-skills/korean-check/NOTE.md)\n   ```\n"
+    assert.equal(exportedNote(t, block + "\n[문서](../../export-only-skills/korean-check/NOTE.md)\n"), block + "\n[문서](../korean-check/NOTE.md)\n")
+  })
+
+  test("깊은 목록 항목과 문단의 이어지는 줄은 네 칸을 들여 써도 링크를 옮긴다", (t) => {
+    const link = "[문서](../../export-only-skills/korean-check/NOTE.md)"
+    const moved = "[문서](../korean-check/NOTE.md)"
+    const note = (prose: string) =>
+      `- 하나\n  - 둘\n    - 셋 ${prose}\n\n      셋의 둘째 문단 ${prose}\n\n          목록 안의 코드 ${link}\n\n문단\n    이어지는 줄 ${prose}\n\n    코드 ${link}\n\n    코드의 둘째 줄 ${link}\n`
+    assert.equal(exportedNote(t, note(link)), note(moved))
+  })
+
+  test("짝이 없는 백틱은 다른 문단, 제목, 목록 항목, 표의 행에 있는 백틱과 짝짓지 않는다", (t) => {
+    const note = (link: string) =>
+      `백틱(\`)은 빼고 쓴다.\n\n${link} 의 \`규칙\`\n\n- 백틱(\`)\n- ${link} 의 \`규칙\`\n\n` +
+      `# 백틱(\`)\n${link} 의 \`규칙\`\n\n` +
+      `| 글자 | 문서 |\n| --- | --- |\n| \` | 백틱 |\n| \`가\` | ${link} |\n\n` +
+      `글자 \\\`, \`\` 와 ${link} 의 \`규칙\`\n`
+    assert.equal(exportedNote(t, note("[문서](../../export-only-skills/korean-check/NOTE.md)")), note("[문서](../korean-check/NOTE.md)"))
   })
 
   test("검토 에이전트 본문을 부르는 스킬의 review-agents 로 넣고 링크를 그 자리에서 푼다", (t) => {

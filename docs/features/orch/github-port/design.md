@@ -40,7 +40,14 @@ gh 응답 캐시와 호출 예산의 기본값은 `skills/orch/scripts/lib/githu
 | `gh()` 의 자리 | 몸통은 `lib/github/gh-call.ts`, `lib/gh.ts` 가 다시 내보낸다 | 같다. 다시 내보내는 파일이 `lib/github/gh.ts` 다 | 폴더 이동만 다르다 |
 | 메모리 모델 | `lib/github/memory.ts`(DECISION5) | `skills/orch/tests/fixtures/github-memory-model.ts` | PR3 가 테스트 폴더로 옮겼다. 이유는 커밋에 적히지 않았다. 아래 "타입 검사 밖" 을 본다 |
 | 포트 타입 | 위 코드 블록의 `Repos`, `Pulls`, `Checks`, `Issues` | `lib/github/types.ts` 의 `GitHub` 인터페이스. 메서드 이름과 인자는 PR 마다 달라졌다 | 이 문서가 "이름은 plan 이 바꿀 수 있다" 고 미리 정했다 |
+| `gh()` 아래의 실제 호출 | 포트 메서드 하나가 `gh pr view` 나 `gh pr list` 를 한 번 부른다 | 포트가 넘기는 인자는 같고, `gh()` 가 REST 로 먼저 읽는다(아래 "REST 로 먼저 읽기") | GraphQL 한도가 먼저 바닥나 띄우기와 머지가 멈췄다 |
 | 포트 밖 직접 호출 | `lib/github/outside.ts` 의 `withOutside` | 같다. 허용 목록은 `skills/orch/tests/structure/github-port-static.spec.ts` 의 `ALLOWED` 가 갖는다 | 허용 목록의 경로가 폴더 이동을 따라갔다 |
+
+**REST 로 먼저 읽기.** `gh pr view` 와 `gh pr list` 가 묻는 칸을 REST 응답 하나로 답할 수 있으면 `gh()` 가 REST 를 먼저 부른다. 답할 수 없는 칸이 있거나, 저장소를 정하지 못하거나, REST 가 실패하면 원래 인자로 부른다.
+
+- `lib/github/gh-rest.ts`: REST 로 읽을지 정하고 읽는다.
+- `lib/github/rest-pr.ts`: REST 응답을 `gh pr view` 의 값으로 바꾼다. 머지 큐도 이것을 쓴다.
+- `lib/github/gh-etag.ts`: 되풀이하는 REST 읽기를 조건부 요청(ETag)으로 보낸다. 304 는 REST 한도를 쓰지 않는다.
 
 **타입 검사 밖.** 루트 `tsconfig.json` 의 `include` 는 `skills/orch/scripts` 와 `hooks` 만 보고 `skills/orch/tests` 는 보지 않는다. 메모리 모델이 테스트 폴더로 가면서 DECISION5 의 근거(포트가 바뀌었을 때 메모리 모델이 어긋난 것을 CI 의 tsc 가 잡는다)가 지켜지지 않는다.
 2026-12-14 에 이 파일만 tsc 대상에 넣어 돌렸을 때 오류는 0 이었다. 지금 어긋난 곳은 없고, 앞으로의 어긋남은 계약 테스트가 덮는 메서드와 시나리오에서만 잡힌다.

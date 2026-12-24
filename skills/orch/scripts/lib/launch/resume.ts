@@ -129,11 +129,15 @@ function threadsFromDb(file: string, cwds: string[]): Thread[] | null {
 function firstLine(file: string): string {
   const fd = openSync(file, "r")
   try {
-    const buf = Buffer.alloc(64 * 1024)
-    const n = readSync(fd, buf, 0, buf.length, 0)
-    const text = buf.subarray(0, n).toString("utf8")
-    const end = text.indexOf("\n")
-    return end < 0 ? text : text.slice(0, end)
+    // Codex 는 첫 줄에 기본 지침까지 적어 줄이 길다. 줄바꿈이 나올 때까지 이어 읽는다
+    const parts: Buffer[] = []
+    for (;;) {
+      const buf = Buffer.alloc(64 * 1024)
+      const part = buf.subarray(0, readSync(fd, buf, 0, buf.length, null))
+      const end = part.indexOf(10)
+      parts.push(end < 0 ? part : part.subarray(0, end))
+      if (!part.length || end >= 0) return Buffer.concat(parts).toString("utf8")
+    }
   } finally {
     closeSync(fd)
   }

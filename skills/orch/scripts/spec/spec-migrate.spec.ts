@@ -307,3 +307,66 @@ describe("spec-migrate CLI", () => {
     )
   })
 })
+
+describe("migrateSpec 가 값을 잃거나 예시를 값으로 옮기지 않는다", () => {
+  const migrate = (text: string) => {
+    const migrated = migrateSpec(text, { permissions: ["push", "pr-create"] })
+    assert.deepEqual(migrated.problems, [])
+    const read = readSpecFrontmatter(migrated.text!)
+    assert.equal(read.format, "frontmatter")
+    if (read.format !== "frontmatter") throw new Error("새 형식이 아니다")
+    return { ...migrated, read }
+  }
+
+  test("콜론을 굵은 글씨 밖에 적은 허락 줄도 원문을 남긴다", () => {
+    const { text } = migrate(WORK.replace("허락: push", "**허락**: push"))
+    assert.match(text!, /^허락 원문\(실행 값은 프론트매터 permissions\): push 와 PR 생성/m)
+  })
+
+  test("머리의 코드 블록에 든 제목 뒤에서도 공통 지시서를 찾는다", () => {
+    const { read } = migrate(WORK.replace("공통 지시서:", "```md\n## 예시\n```\n\n공통 지시서:"))
+    assert.equal(read.meta.common, "/specs/spec-common.md")
+    assert.doesNotMatch(read.body, /^공통 지시서:/m)
+  })
+
+  test("코드 블록에 든 리뷰 PR 예시로 작업 유형을 바꾸지 않는다", () => {
+    assert.equal(migrate(WORK.replace("브랜치: `example/in-code`", "리뷰 PR: #77")).read.meta.kind, "work")
+  })
+
+  test("머지 보류 줄이 여럿이면 이유를 모두 옮긴다", () => {
+    const { read } = migrate(WORK.replace("머지 보류: 사용자 확인 대기", "머지 보류: 사용자 확인 대기\n머지 보류: 서버 배포 뒤"))
+    assert.equal(read.meta.merge?.draft, "사용자 확인 대기 / 서버 배포 뒤")
+  })
+
+  test("base 뒤의 마침표는 브랜치 이름에 넣지 않는다", () => {
+    assert.equal(migrate(WORK.replace("PR 생성(base main)은 사용자가 허락했다.", "PR 생성을 허락했다. base main.")).read.meta.pr_base, "main")
+  })
+
+  test("본문 코드 블록 안의 잇단 빈 줄은 줄이지 않는다", () => {
+    const { read } = migrate(WORK.replace("브랜치: `example/in-code`", "a\n\n\nb"))
+    assert.match(read.body, /```\na\n\n\nb\n```/)
+    assert.doesNotMatch(read.body.split("```")[0], /\n\n\n/)
+  })
+
+  test("프론트매터로 옮기지 않고 지우는 글은 줄 번호와 함께 알린다", () => {
+    const { notes } = migrate(
+      WORK.replace("보드 항목 id: spec-frontmatter", "보드 항목 id: spec-frontmatter\n보드 항목 id: other\n검증 대상: `feat/x`\n리뷰 PR: 아직 없다")
+        .replace("머지 보류: 사용자 확인 대기", "머지는 사람이 한다. 배포 창이 열린 뒤에 한다.")
+        .replace("spec-frontmatter/spec.md)", "spec-frontmatter/spec.md). 스펙은 고치지 않는다."),
+    )
+    const lost = notes.filter((note) => /^\d+줄/.test(note))
+    assert.deepEqual(lost, [
+      "8줄은 옮기지 않고 지운다: 보드 항목 id: other",
+      "9줄은 옮기지 않고 지운다: 검증 대상: `feat/x`",
+      "10줄은 옮기지 않고 지운다: 리뷰 PR: 아직 없다",
+      "15줄의 뒤 글은 옮기지 않는다: 배포 창이 열린 뒤에 한다.",
+      "19줄의 뒤 글은 옮기지 않는다: 스펙은 고치지 않는다.",
+    ])
+    const unread = migrate(WORK.replace("머지 보류: 사용자 확인 대기", "머지는 사람이 한다 (배포 창을 봐야 한다)"))
+    assert.ok(unread.notes.includes("12줄은 옮기지 않고 지운다: 머지는 사람이 한다 (배포 창을 봐야 한다)"), unread.notes.join("\n"))
+    assert.deepEqual(
+      migrate(WORK).notes.filter((note) => /^\d+줄/.test(note)),
+      [],
+    )
+  })
+})

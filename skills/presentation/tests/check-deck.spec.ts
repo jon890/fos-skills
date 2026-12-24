@@ -431,8 +431,13 @@ describe("인자", () => {
     assert.match(done.stderr, /^파일을 읽지 못했다: .*deck\.html/)
   })
 
-  test("모르는 -- 옵션은 무시한다", () => {
+  test("모르는 옵션이면 무엇을 모르는지 알리고 2", () => {
     const s = setup()
-    assert.equal(s.run([s.write(DECK), "--whatever"]).code, 0)
+    const deck = s.write(DECK)
+    for (const args of [[deck, "--browsr"], ["--browsr", deck], ["--browsr"], [deck, "--browser", "--browsr"]]) {
+      const done = s.run(args)
+      assert.deepEqual([done.code, done.stdout, done.stderr], [2, "", `모르는 옵션: --browsr\n사용법: ${SCRIPTS[0]} <deck.html> [--browser]\n`])
+    }
+    assert.match(s.run([deck, "--browser=1", "-b"]).stderr, /^모르는 옵션: --browser=1 -b\n/)
   })
 })

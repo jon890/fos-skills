@@ -4,65 +4,122 @@
 
 ## 목표
 
-`/board` 창에서 지금 세션이 읽은 fos-skills 설치본의 버전과 main 의 최신 버전을 보고, 뒤처졌으면 창의 단축키로 갱신할 수 있다.
-창이 좁아도 단축키 상자의 모든 단축키가 보인다.
+`/board` 창에서 지금 세션이 읽은 fos-skills 의 버전과 main 의 최신 버전을 비교해 보고, 뒤처졌으면 단축키 `p` 로 갱신한다. 전에는 설치한 플러그인이 낡았는지 창에서 알 수 없었다.
+
+함께 창이 좁아도 단축키 상자의 모든 단축키가 보이게 고친다.
+
+### 이 문서에서 쓰는 말
+
+- **설치본**: Claude 가 실제로 읽는 플러그인 폴더다. 세 종류가 있다.
+- **캐시 설치본**: 마켓플레이스에서 받아 `plugins/cache/` 아래에 복사된 것이다. 일반 사용자의 설치가 이것이다.
+- **directory 설치본**: 마켓플레이스가 이 컴퓨터의 git 폴더를 그대로 가리키는 것이다. 그 폴더의 파일이 곧 설치본이다.
+- **작업 트리**: 마켓플레이스에 등록하지 않은 폴더를 `--plugin-dir` 로 읽은 것이다. 개발 중인 코드를 확인할 때 쓴다.
+- **scope**: 설치가 적용되는 범위다. 사용자 전체(user), 저장소(project), 저장소에서 나만(local)이 있다.
 
 ## 범위
 
-이번 범위:
-
-- 창 머리 줄에 설치본의 플러그인 version 과 커밋, 최신 여부를 보인다.
-- 최신 커밋과 그 커밋의 플러그인 version 을 원격 저장소에서 읽는다.
-- 갱신 단축키로 설치본을 갱신하고 다시 불러오기를 안내한다.
+- 창 머리 줄에 설치본의 version 과 커밋, 최신 여부를 보인다.
+- 최신 커밋과 그 커밋의 version 을 원격 저장소에서 읽는다.
+- 갱신 단축키로 설치본을 갱신하고, 플러그인을 다시 불러오는 명령 `/reload-plugins` 를 안내한다.
 - 단축키 상자가 좁은 폭에서 줄바꿈되게 고친다.
 - `plugin.json` 에 `version` 을 두고 main 에 머지될 때마다 자동으로 올린다([ADR-019](../../../adr/019-plugin-version-auto-bump.md)).
-- 상태 줄을 글이 바뀔 때만 보낸다. SDK 로 띄운 세션에서 같은 `ui_status` 메시지가 5초마다 쌓이지 않게 한다.
+- 상태 줄(터미널 아래에 늘 보이는 보드 요약 한 줄)을 글이 바뀔 때만 보낸다. 다른 프로그램이 SDK 로 띄운 세션에는 같은 상태 줄 메시지(`ui_status`)가 5초마다 쌓였는데, 창을 고치는 김에 함께 막는다.
 
-범위 밖:
+다음은 하지 않는다.
 
-- 스킬마다 있는 `metadata.version` 과 CHANGELOG 를 창에 보이는 것.
-- 다른 플러그인(omc, ai-sdt 등)의 버전.
-- 갱신 내용(바뀐 커밋 목록)을 창에 보이는 것.
+- 스킬마다 있는 `metadata.version` 과 CHANGELOG 는 창에 보이지 않는다.
+- 다른 플러그인(omc, ai-sdt 등)의 버전은 보이지 않는다.
+- 갱신 내용(바뀐 커밋 목록)은 창에 보이지 않는다.
 
 ## 요구사항과 인수 조건
 
 | ID | 요구사항 | 관측할 인수 조건 |
 | --- | --- | --- |
-| R1 | 창에 지금 세션이 읽은 설치본의 version 과 커밋을 보인다 | 마켓플레이스 설치본이면 「fos-skills 1.4.0 (b1e2c09)」 처럼 설치본 `plugin.json` 의 version 과 설치 기록의 커밋 앞 7자리가, `--plugin-dir` 로 읽은 작업 트리면 「작업 트리」 와 그 HEAD 커밋이 머리 줄에 보인다. version 이 없으면 커밋만 보인다 |
-| R2 | main 의 최신 버전과 비교해 최신 여부를 보인다 | 같으면 「최신」 이 흐리게, 다르면 최신 version·커밋과 「p 로 갱신」 이 노란색으로, 확인하지 못하면 「최신 확인 불가」 가 흐리게 보인다. 둘 다 version 이 있으면 version 으로, 아니면 커밋으로 비교한다 |
-| R3 | 갱신 단축키 `p` 가 설치본을 갱신한다 | `p` 를 누르면 그 설치본의 scope 로 `claude plugin update` 가 돌고, 성공하면 입력란에 `/reload-plugins` 가 채워진다. 실패하면 toast 에 이유가 보이고 입력란은 그대로다. 최신으로 확인됐거나 작업 트리면 `p` 가 없다 |
+| R1 | 창에 지금 세션이 읽은 설치본의 version 과 커밋을 보인다 | 머리 줄에 `fos-skills 1.4.0 (b1e2c09)` 꼴로 보인다. 작업 트리면 이름 뒤에 "작업 트리" 가 붙는다. version 이 없으면 커밋만 보인다 |
+| R2 | main 의 최신 버전과 비교해 최신 여부를 보인다 | 같으면 "최신" 이 흐리게, 다르면 최신 버전과 "p 로 갱신" 이 노란색으로, 확인하지 못하면 "최신 확인 불가" 가 흐리게 보인다 |
+| R3 | 갱신 단축키 `p` 가 설치본을 갱신한다 | `p` 를 누르면 그 설치본의 scope 로 `claude plugin update` 가 돈다. 성공하면 입력란에 `/reload-plugins` 가 채워진다 |
 | R4 | 좁은 창에서도 단축키가 모두 보인다 | 터미널 폭 70칸에서 `/board` 를 열면 단축키 상자에 모든 단축키가 잘리지 않고 보인다(줄바꿈 허용) |
-| R5 | directory 소스 마켓플레이스의 폴더에서 읽은 설치본도 `p` 로 갱신한다 | `known_marketplaces.json` 의 directory path 가 설치본 폴더와 같으면(`--plugin-dir` 로 읽었어도) 「작업 트리」 가 아니라 「fos-skills 1.4.0 (…)」 로 보이고 뒤처지면 「p 로 갱신」 이 보인다. `p` 는 그 폴더가 main 이고 추적 파일 변경이 없고 fast-forward 할 수 있을 때만 `git pull --ff-only origin main` 을 돌리고 `/reload-plugins` 를 채운다. 아니면 받지 않고 toast 에 이유(「main 이 아니라서」, 「고치는 중인 파일이 있어서」, 「fast-forward 할 수 없어서」)를 보인다. 받은 뒤 머리 줄은 새 version 을 보인다 |
+| R5 | directory 설치본도 `p` 로 갱신한다 | 등록된 폴더면 `--plugin-dir` 로 읽었어도 "작업 트리" 가 아니라 R1 의 꼴로 보인다. `p` 는 그 폴더에서 main 을 fast-forward 로만 받는다 |
+
+### R2 의 비교 방법
+
+둘 다 version 이 있으면 version 으로, 아니면 커밋으로 비교한다.
+
+커밋보다 version 을 먼저 보는 이유가 있다. version 이 그대로인 커밋은 `claude plugin update` 가 받지 않는다. 머지 직후 자동으로 version 을 올리는 커밋이 붙기 전이 그렇다. 커밋으로 비교하면 받을 것이 없는데도 "p 로 갱신" 이 계속 보인다.
+
+### R3 의 예외
+
+- 갱신에 실패하면 toast(잠깐 떴다 사라지는 알림)에 이유가 보이고 입력란은 그대로다.
+- 최신으로 확인됐거나 작업 트리면 `p` 가 없다.
+
+### R5 의 예외
+
+`p` 는 다음 세 조건을 모두 만족할 때만 폴더를 바꾼다. 하나라도 아니면 받지 않고 toast 에 이유를 보인다.
+
+- 폴더의 브랜치가 main 이다.
+- 추적하는 파일에 커밋하지 않은 변경이 없다.
+- fast-forward 할 수 있다.
+
+받은 뒤에는 `/reload-plugins` 를 채우고 머리 줄에 새 version 을 보인다.
+
+## 이 스펙 뒤에 바뀐 것
+
+- **자동 갱신이 생겼다.** 상주 루프(백그라운드에서 worker 를 살피는 프로세스)가 30분마다 캐시 설치본을 갱신하고, 창은 세션이 쉴 때 플러그인을 스스로 다시 불러온다([플러그인 자동 갱신](../../repo/plugin-auto-update/spec.md)). `p` 는 자동 갱신을 기다리지 않고 받을 때 쓴다.
+- **머리 줄의 상태가 늘었다.** 아직 확인하지 않았으면 "최신 확인 중", 새 설치본이 있으면 `새 버전 설치됨 · 쉴 때 다시 읽음` 이 보인다. 다시 불러오기를 기다리는 동안에는 `p` 가 없고, 다시 불러오기가 실패하면 `p` 가 다시 나온다.
+- **버전을 올리는 규칙이 바뀌었다.** 지금 규칙은 [버전과 변경 이력](../../../contributing.md#버전과-변경-이력)에 있다. 지금 버전은 `0.Y.Z` 꼴이고, D6 의 자동 major 와 플러그인 CHANGELOG 는 없다.
+
+지금 창이 보이는 글과 읽는 조건은 [보드 동작 문서](../../../../extensions/work-board/references/behavior.md)에 있다.
 
 ## 설계
 
-- 표시: `extensions/work-board/hooks/register.js` 의 머리 줄 Box(`updated-at`)가 「HH:MM 업데이트  ·  <버전 글>」 을 줄바꿈 허용으로 그린다. 버전 글과 색은 `versionLabel` 이 정한다.
-- 읽는 시점: 세션 시작에 설치본을 한 번 읽고(`loadInstall`), main 은 세션 시작, `/board` 열 때, 30분마다(`VERSION_MS`), 갱신 직후에 읽는다(`loadLatest`). 명령마다 10초 시간 초과다.
-- 최신 version: `git ls-remote` 로 받은 커밋의 `plugin.json` 을 `https://raw.githubusercontent.com/<owner>/<repo>/<커밋>/.claude-plugin/plugin.json` 에서 `curl` 로 읽는다. 커밋 주소라 CDN 캐시에 낡은 값이 남지 않는다. 읽지 못하면 커밋으로만 비교한다.
-- version 으로 비교하는 이유: version 을 올리지 않은 커밋은 `update` 가 받지 않는다. 커밋으로 비교하면 받을 것이 없는데도 「p 로 갱신」 이 계속 보인다.
-- 갱신: `updatePlugin` 이 `claude plugin update <key> --scope <scope>` 를 project·local scope 면 그 `projectPath` 에서 돌린다. 시간 초과는 3분이다.
-- directory 설치본: `claude plugin update` 는 folder 에서 읽는 마켓플레이스에서 갱신할 것이 없다고 끝난다. 설정 폴더의 `plugins/known_marketplaces.json` 에서 source 가 directory 이고 path 가 `$.plugin.root` 와 같으면 어떻게 읽었든(`--plugin-dir` 로 같은 폴더를 읽은 경우 포함) `kind: 'directory'` 로 본다(`directoryMarketplaceOf`). 등록되지 않은 다른 폴더를 `--plugin-dir` 로 읽은 것만 작업 트리(`tree`)다. 프로세스 인자는 보지 않는다. 작업 중인 변경은 아래 세 보호가 지킨다. 최신 판정은 같다(폴더의 version 과 origin main 의 version). `p` 는 `updatePlugin` 이 브랜치, 추적 파일 변경, `git fetch origin main` 뒤 fast-forward 가능 여부를 보고(`checkDirectory`, `directoryRefusal`) `git -C <폴더> pull --ff-only origin main` 을 돌린다. 이 설치본은 폴더를 그대로 읽으므로 받은 뒤 `loadInstall` 로 다시 읽어 머리 줄이 새 version 을 보인다. 캐시 설치본은 세션 동안 한 번만 읽는다
-- 단축키 줄: 버튼 줄 Box(`shortcut-row`)에 `flexWrap: 'wrap'` 을 준다.
+### 최신 버전 읽기
 
-조사 결과는 아래와 같다.
+main 의 최신 버전은 세션 시작, `/board` 를 열 때, 30분마다, 갱신 직후에 읽는다. 30분 주기는 창이 보이고 마지막 입력 뒤 10분 안일 때만 돈다.
 
-- 설치본 위치: mod 의 `$.plugin.root` 가 설치본 폴더다. 마켓플레이스 설치본은 `<설정 폴더>/plugins/cache/fos-skills/fos-skills/<버전>` 이다([ADR-019](../../../adr/019-plugin-version-auto-bump.md)). version 을 두기 전 조사 때는 마지막 폴더가 커밋 앞 12자리였다.
-  `<설정 폴더>/plugins/installed_plugins.json` 의 같은 `installPath` 항목에 `gitCommitSha` 40자리와 `scope` 가 있다.
-- 최신 커밋: `git ls-remote https://github.com/jon890/fos-skills refs/heads/main` 이 인증 없이 0.5초 안팎에 끝난다(2026-11-02 실측 0.46초). 저장소 주소는 설치본의 `plugin.json` 의 `repository` 에서 읽는다.
-  `<설정 폴더>/plugins/marketplaces/fos-skills` 의 HEAD 는 마켓플레이스를 갱신할 때만 바뀌어 최신 판정에 쓰지 않는다.
-- 갱신 명령: `claude plugin update fos-skills@fos-skills --scope <user|project|local>`. 한 머신에 user 와 project scope 설치본이 함께 있을 수 있어(2026-11-02 이 머신) scope 를 지정한다. 적용은 `/reload-plugins` 다.
-- 단축키 잘림: 단축키 상자의 줄은 `flexDirection: 'row'` 에 `flexWrap` 이 없다. 다섯 버튼 폭의 합(약 81칸)이 상자 안쪽 폭보다 넓으면 오른쪽 버튼이 잘린다.
-  2026-11-02 tmux 70칸 터미널에서 `d: 단계와 완료 펼치기` 가 보이지 않는 것을 재현했다.
+먼저 `git ls-remote` 로 main 의 커밋을 얻는다. 그다음 그 커밋의 `plugin.json` 을 GitHub 원문 주소(`raw.githubusercontent.com/<owner>/<repo>/<커밋>/…`)에서 읽는다. 커밋이 든 주소라 CDN 캐시의 낡은 값이 오지 않는다. 읽지 못하면 커밋으로만 비교한다.
+
+두 조회의 시간 초과는 10초다.
+
+`plugins/marketplaces/fos-skills` 의 HEAD 는 비교에 쓰지 않는다. 마켓플레이스를 갱신할 때만 바뀌어서 main 보다 늦다.
+
+### 캐시 설치본 갱신
+
+`claude plugin update <설치 이름> --scope <scope>` 를 돌린다. project 와 local scope 는 설치 기록에 적힌 프로젝트 폴더에서 돌린다. 시간 초과는 3분이다.
+
+scope 를 꼭 넣는 이유는 한 컴퓨터에 user 와 project 설치본이 함께 있을 수 있기 때문이다. 2026-11-02 에 실제로 그런 상태를 확인했다.
+
+설치 기록은 설정 폴더의 `plugins/installed_plugins.json` 이다. 커밋 40자리와 scope 가 여기 있다.
+
+### directory 설치본 갱신
+
+`claude plugin update` 는 폴더를 그대로 읽는 마켓플레이스에서 "갱신할 것이 없다" 며 끝난다. 그래서 `p` 가 그 폴더에서 `git pull --ff-only origin main` 을 직접 돌린다.
+
+directory 설치본인지는 설정 폴더의 `plugins/known_marketplaces.json` 으로 정한다. source 가 directory 이고 path 가 지금 읽은 플러그인 폴더와 같으면 directory 설치본이다. 등록되지 않은 폴더를 `--plugin-dir` 로 읽은 것만 작업 트리다.
+
+캐시 설치본과 달리 폴더의 파일이 바로 바뀐다. 그래서 받은 뒤 버전을 다시 읽어 머리 줄에 보인다.
+
+### 단축키 상자
+
+단축키 상자의 줄은 줄바꿈을 허용하지 않았다. 당시 다섯 버튼 폭의 합(약 81칸)이 상자 안쪽 폭보다 넓으면 오른쪽 버튼이 잘렸다. 2026-11-02 에 70칸 터미널에서 마지막 버튼이 보이지 않는 것을 재현했고, 줄바꿈을 허용해 고쳤다.
+
+### 조사 결과
+
+- `git ls-remote https://github.com/jon890/fos-skills refs/heads/main` 은 인증 없이 0.5초 안팎에 끝난다(2026-11-02 실측 0.46초).
+- 캐시 설치본의 폴더는 `<설정 폴더>/plugins/cache/fos-skills/fos-skills/<버전>` 이다. version 을 두기 전에는 마지막 폴더가 커밋 앞 12자리였다.
 
 ## 결정
 
 | ID | 결정 | 답 | 누가 | 근거 |
 | --- | --- | --- | --- | --- |
-| D1 | 버전 표시 위치와 형식 | 머리 줄에 붙인다. 뒤처지면 노란색과 「p 로 갱신」, 형식은 「fos-skills 1.4.0 (b1e2c09)」 | 사용자 2026-11-02 | 창 높이가 늘지 않고 뒤처졌을 때만 눈에 띈다 |
-| D2 | 최신 확인 시점과 오프라인 동작 | 세션 시작, `/board` 열 때, 30분마다, 갱신 직후. 실패(시간 초과 10초)하면 「최신 확인 불가」 를 흐리게 보인다 | 사용자 2026-11-02 | 네트워크 호출이 시간당 두세 번이다 |
+| D1 | 버전 표시 위치와 형식 | 머리 줄에 `fos-skills 1.4.0 (b1e2c09)` 꼴로 붙인다. 뒤처지면 노란색과 "p 로 갱신" 을 보인다 | 사용자 2026-11-02 | 창 높이가 늘지 않고 뒤처졌을 때만 눈에 띈다 |
+| D2 | 최신 확인 시점과 오프라인 동작 | 세션 시작, `/board` 열 때, 30분마다, 갱신 직후. 실패(시간 초과 10초)하면 "최신 확인 불가" 를 흐리게 보인다 | 사용자 2026-11-02 | 네트워크 호출이 시간당 두세 번이다 |
 | D3 | 갱신 단축키 키와 실행 방식 | `p`. 보드가 그 세션 설치본의 scope 로 `claude plugin update` 를 직접 돌리고 성공하면 입력란에 `/reload-plugins` 를 채운다. 최신일 때는 숨긴다 | 사용자 2026-11-02 | 모델 턴 없이 끝나고, 설치본이 scope 마다 다를 수 있다 |
 | D4 | plugin.json version 도입 | 둔다. 변경마다 올린다. [ADR-002](../../../adr/superseded/002-plugin-version-is-commit-sha.md) 를 [ADR-019](../../../adr/019-plugin-version-auto-bump.md) 로 대체한다 | 사용자 2026-11-02 | 플러그인 버전을 사람이 읽는 값으로 관리하고 싶다 |
 | D5 | 좁은 폭의 단축키 배치 | 줄바꿈을 허용한다 | 사용자 2026-11-02 | 넓은 창은 지금과 같다 |
-| D6 | version 을 자동으로 올리는 방식 | main push 때 GitHub Actions 가 version 과 `.claude-plugin/CHANGELOG.md` 를 올린다. 바뀐 스킬 CHANGELOG 에 `호환성:` 항목이 있으면 major, 새 버전 절이 있으면 minor, 그 밖은 patch | 사용자 2026-11-02 | 동시 PR 끼리 충돌하지 않고 머지 경로와 상관없이 빠지지 않는다 |
-| D7 | directory 소스 마켓플레이스 설치본의 갱신 | 따로 판정(`kind: 'directory'`)하고 `p` 가 폴더에서 `git pull --ff-only origin main` 을 돌린다. 막을 이유(main 아님, 추적 파일 변경, fast-forward 불가)는 받기 전에 toast 로 보인다. 그 이유를 보이려고 뒤처졌으면 이유와 상관없이 `p` 를 보인다 | 사용자 2026-11-03 | `claude plugin update` 는 folder 에서 읽은 마켓플레이스에서 받을 것이 없다. 작업 중인 변경은 덮지 않는다 |
-| D8 | 등록된 폴더를 `--plugin-dir` 로 읽은 경우 | 프로세스 인자로 구분하지 않고 directory 로 본다. 작업 중인 변경은 세 보호(main 인지, 추적 파일 변경, fast-forward 가능 여부)가 지킨다 | 사용자 2026-11-03 | ps 판정을 빼고 세 보호로 작업 트리를 지킨다. 프로세스 인자 해석은 상대경로, 공백 경로, 병행 세션, 조회 실패마다 예외가 생긴다 |
+| D6 | version 을 자동으로 올리는 방식 | main push 때 GitHub Actions 가 version 과 `.claude-plugin/CHANGELOG.md` 를 올린다. 어느 숫자(major, minor, patch)를 올릴지는 바뀐 스킬의 CHANGELOG 로 정한다 | 사용자 2026-11-02 | 동시 PR 끼리 충돌하지 않고 머지 경로와 상관없이 빠지지 않는다 |
+| D7 | directory 설치본의 갱신 | 따로 구분하고 `p` 가 폴더에서 `git pull --ff-only origin main` 을 돌린다. 막을 이유는 받기 전에 toast 로 보인다 | 사용자 2026-11-03 | `claude plugin update` 는 받을 것이 없다. 작업 중인 변경은 덮지 않는다 |
+| D8 | 등록된 폴더를 `--plugin-dir` 로 읽은 경우 | 프로세스 인자로 구분하지 않고 directory 로 본다. 작업 중인 변경은 R5 의 세 조건이 지킨다 | 사용자 2026-11-03 | 프로세스 인자 해석은 예외가 많다 |
+
+- **D6**: 처음 규칙은 이랬다. CHANGELOG 에 `호환성:` 항목이 있으면 major, 새 버전 절이 있으면 minor, 그 밖은 patch 다. 지금은 major 를 자동으로 올리지 않고 플러그인 CHANGELOG 도 없다(사용자 결정 2026-11-26, 2026-12-24, [ADR-019](../../../adr/019-plugin-version-auto-bump.md)).
+- **D7**: 받지 못할 이유가 있어도 뒤처졌으면 `p` 를 보인다. 눌러야 그 이유를 볼 수 있기 때문이다.
+- **D8**: 상대경로, 공백이 든 경로, 함께 도는 세션, 조회 실패마다 예외가 생겨 프로세스 인자를 쓰지 않았다.

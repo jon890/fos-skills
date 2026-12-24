@@ -2479,7 +2479,7 @@ export function stagedPath(repo: string, value: string, tasksDir: string): strin
   if (isFile(pjoin(repo, direct))) return direct
   const nested = posixNormpath(posixJoin(tasksDir, direct))
   if (isFile(pjoin(repo, nested))) return nested
-  throw new ValueError(`phase 파일을 찾지 못했다: ${value} (${tasksDir}/ 아래도 찾았다). ${STAGED_EXAMPLE}`)
+  throw new ValueError(`phase 파일을 찾지 못했다: ${value} (${tasksDir}/ 아래도 찾았다). 지금 실행한 위치는 ${repo} 다. 저장소 루트에서 부른다. ${STAGED_EXAMPLE}`)
 }
 
 const SPEC: Spec = {

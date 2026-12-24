@@ -68,6 +68,7 @@ export function parseArgs(argv: string[]): Options | string {
     else if (arg === "--no-slot") opts.slot = false
     else if ((arg === "--base" || arg === "--repo" || arg === "--runs") && argv[i + 1] !== undefined) {
       const value = argv[++i]
+      if (arg === "--repo" && !value) return "--repo 의 값이 비었다"
       if (arg === "--base") opts.base = value
       else if (arg === "--repo") opts.repo = resolve(value)
       else {
@@ -187,8 +188,8 @@ export function makeBaseCopy(repo: string, base: string, dir: string, runGit = g
   const checked = runGit(["checkout", "-q", "--detach", sha], dir)
   if (!checked.ok) return `기준 커밋을 꺼내지 못했다: ${checked.err}`
   const linked: string[] = []
-  const manifests = runGit(["ls-files", "--", "package.json", "**/package.json"], repo)
-  for (const manifest of manifests.ok ? manifests.out.split("\n").filter(Boolean) : []) {
+  const manifests = runGit(["ls-files", "-z", "--", "package.json", "**/package.json"], repo)
+  for (const manifest of manifests.ok ? manifests.out.split("\0").filter(Boolean) : []) {
     const rel = join(dirname(manifest), "node_modules")
     const source = join(repo, rel)
     const target = join(dir, rel)
@@ -230,10 +231,14 @@ function runOnce(command: string[], cwd: string, start: Start, withCpu: boolean)
   return new Promise((done) => {
     const started = performance.now()
     const [file, ...args] = withCpu ? cpuCommand(command) : command
-    const stdio: StdioOptions = withCpu ? ["pipe", "pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe"]
+    // 표준 입력은 비운다. 파이프로 열어 두면 입력을 기다리는 명령이 끝나지 않는다
+    const stdio: StdioOptions = withCpu ? ["ignore", "pipe", "pipe", "pipe"] : ["ignore", "pipe", "pipe"]
     const child = start(file, args, { cwd, env: { ...process.env, RUN_TESTS_NO_RECORD: "1" }, stdio })
     let output = ""
     let report = ""
+    // 한 글자가 두 조각으로 나뉘어 와도 깨지지 않게 글자로 풀어 받는다
+    child.stdout?.setEncoding("utf8")
+    child.stderr?.setEncoding("utf8")
     child.stdout?.on("data", (chunk) => (output += chunk))
     child.stderr?.on("data", (chunk) => (output += chunk))
     child.stdio[3]?.on("data", (chunk) => (report += chunk))

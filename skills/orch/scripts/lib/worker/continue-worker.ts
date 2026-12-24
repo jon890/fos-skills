@@ -256,9 +256,10 @@ export async function continueWorker(
   if (options.notMain !== undefined) args.push("--not-main", options.notMain)
   const sent = await sendToWorker(args, { timeoutMs: SEND_MS })
   const shown = `${sent.stdout}${sent.stderr}`.trim()
-  const tries = counted && sent.code === 0 ? countStop(repo, key) : undefined
+  // 새 dispatch 를 받은 뒤 기록하다가 시한이 지나거나 실패해도 지시는 이미 갔다. 실패로 알리면 같은 지시를 다시 보낸다
   const follow = FOLLOW_UP.exec(sent.stdout)
-  if (sent.code === 0 && follow) return { kind: "ok", target, dispatch: follow[2], task: follow[3], line: follow[0], tries }
+  const tries = counted && (sent.code === 0 || follow) ? countStop(repo, key) : undefined
+  if (follow) return { kind: "ok", target, dispatch: follow[2], task: follow[3], line: follow[0], tries }
   // delivered(새 Task 없이 전달)와 살아 있는 dispatch 에 보낸 SENT 도 코드 0 이다. 새 dispatch 는 없거나 모른다
   if (sent.code === 0) return { kind: "ok", target, dispatch, task: "", line: shown.split("\n").at(-1) ?? "", tries }
   return { kind: "fail", reason: `send-to-worker 가 종료 코드 ${sent.code} 로 끝났다: ${shown.split("\n").at(-1) ?? ""}`, target }
