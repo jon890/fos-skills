@@ -382,6 +382,18 @@ describe("checkout_pr 의 푸시할 곳", () => {
     untouched(s)
   })
 
+  test("작업 트리 상태를 읽지 못하면 깨끗하다고 보지 않고 3 으로 멈춘다", (t) => {
+    const s = world(t)
+    on(s, "feat", ["origin", "feat"])
+    s.git.statusError = "fatal: .git/index: index file smaller than expected\n"
+    s.gh.setRules([view(), user()])
+    const done = s.exec(COMMAND, ["7"])
+    assert.deepEqual([done.code, done.stdout], [3, ""])
+    assert.match(done.stderr, /작업 트리 상태를 확인하지 못했다/)
+    assert.match(done.stderr, /index file smaller than expected/)
+    assert.deepEqual(checkouts(s), [])
+  })
+
   test("체크아웃이 실패하면 3 과 gh 의 stderr", (t) => {
     const s = setup(t)
     s.gh.setRules([view(), user(), { match: ["checkout"], stderr: "conflict\n", code: 1 }])

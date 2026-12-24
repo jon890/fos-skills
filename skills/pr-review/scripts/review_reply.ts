@@ -99,7 +99,9 @@ function isFile(path: string): boolean {
 
 function readBody(path: string, label: string): string {
   if (!isFile(path)) throw new MapError(`${label}: 본문 파일을 읽을 수 없다: ${path}`)
-  return normalizeNewlines(pyDecode(readFileSync(path)))
+  const body = normalizeNewlines(pyDecode(readFileSync(path)))
+  if (!pyStrip(body)) throw new MapError(`${label}: 본문 파일이 비어 있다: ${path}`)
+  return body
 }
 
 // map 을 [{스레드 ID, 본문}] 으로 푼다.
@@ -270,7 +272,8 @@ export function replyAsReview(gh: Gh, entries: Entry[], opts: Options): number {
     const others = pending ? Math.max(0, pending.comments - p.skippedPending) : 0
     const submit = p.todo.length > 0 || p.skippedPending > 0
     const resolveIds = opts.fixCommit || opts.noFix ? p.unresolved : []
-    if (opts.fixCommit && resolveIds.length) checkFixCommit(gh, p, opts.fixCommit)
+    // 스레드가 이미 닫혀 있어도 답글이 이 커밋으로 고쳤다고 말하므로 확인한다
+    if (opts.fixCommit && (submit || resolveIds.length)) checkFixCommit(gh, p, opts.fixCommit)
     const mark = opts.dryRun ? "할 일: " : ""
 
     const drafts: string[] = []
