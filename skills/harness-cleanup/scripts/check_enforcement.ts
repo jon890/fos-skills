@@ -21,6 +21,7 @@
 //
 
 import { existsSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
+import { constants } from "node:os"
 import { capture, isMain, readTextReplace, write } from "./io.ts"
 import { pySplitLines, pyStrip } from "../../../modules/kit/py.ts"
 import { isDir, isFile, NOT_WORD_AFTER, NOT_WORD_BEFORE, pathParent, pjoin, pyPath, pyre } from "./pylike.ts"
@@ -54,6 +55,8 @@ const EDIT_TOOLS = ["Write", "Edit", "MultiEdit"]
 const PARTIAL_DENY = /\w+\((?!\*\))[^)]*\)/gu
 // 셸이 명령을 찾지 못하거나(127) 실행하지 못할 때(126) 내는 코드. 검사가 낸 결과가 아니다
 const NOT_RUN_CODES = [126, 127]
+// 셸이 돌린 명령이 신호로 죽으면 셸은 128+신호 번호로 끝난다. 255 는 위반에 쓰는 도구가 있어 넣지 않는다
+const SIGNAL_CODES = Object.values(constants.signals).map((signal) => 128 + signal)
 // `check-ignore -v` 는 `!` 로 시작하는 예외 규칙에 걸린 경로도 종료 코드 0 으로 낸다. 그 경로는 무시되지 않는다
 const NEGATED_RULE = /^.*?:\d+:!/u
 
@@ -137,8 +140,8 @@ function modeProbe(repo: string, mode: string, probe: string, body: string, cmd:
   out += "---\n"
   out += `exit code: ${done.code}\n`
 
-  // 음수는 신호로 죽은 것이다. 메모리 부족으로 죽은 린터는 위반을 잡은 것이 아니다
-  if (NOT_RUN_CODES.includes(done.code) || done.code < 0) {
+  // 음수는 셸이 신호로 죽은 것이다. 메모리 부족으로 죽은 린터는 위반을 잡은 것이 아니다
+  if (NOT_RUN_CODES.includes(done.code) || SIGNAL_CODES.includes(done.code) || done.code < 0) {
     out += "판정: 검사 명령을 실행하지 못했다. 막는지 알 수 없다.\n"
     out += "      명령을 고쳐 다시 돌린다. 그때까지 문장 지침을 남긴다.\n"
     write(1, out)

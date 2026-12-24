@@ -63,3 +63,15 @@ test("신호로 죽은 검사 명령을 위반을 잡은 것으로 읽지 않는
   assert.equal(done.code, 2, done.stdout)
   assert.ok(!done.stdout.includes("지울 수 있다"), done.stdout)
 })
+
+test("여러 명령 가운데 하나가 신호로 죽어 셸이 128+번호로 끝나도 위반으로 읽지 않는다", () => {
+  for (const mode of ["lint", "grep"]) {
+    for (const status of [134, 137, 143]) {
+      const done = withResult([mode, "p.txt", "x", "cd web && eslint ."], { status })
+      assert.equal(done.code, 2, `${mode} ${status}: ${done.stdout}`)
+      assert.ok(!done.stdout.includes("지울 수 있다"), done.stdout)
+    }
+  }
+  // 255 는 검사 도구가 위반에 쓰기도 하는 코드다
+  assert.equal(withResult(["lint", "p.txt", "x", "php -l p.txt"], { status: 255 }).code, 0)
+})
