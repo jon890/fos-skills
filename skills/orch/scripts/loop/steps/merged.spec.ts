@@ -37,11 +37,14 @@ function setup(t: TestContext) {
   }
   delete env.ORCH_DIR
   const sent: string[] = []
+  // 켜면 worker 에게 보내는 호출이 시간 초과로 끝난다. 메시지는 갔을 수 있어 sent 에 남는다
+  const net = { timeout: false }
   const reply = (result: unknown): RunResult => ({ code: 0, stdout: `${JSON.stringify({ ok: true, result })}\n`, stderr: "", timedOut: false })
   const row = { resource: { worktreeId: `wt::${path}` }, dispatchId: "d1", dispatchStatus: "running", taskId: "t1" }
   const orca = (args: string[]): RunResult => {
     const opt = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : "")
     if (args[1] === "send" && opt("--to") === "dispatch:d1") sent.push(opt("--body"))
+    if (args[1] === "send" && opt("--to") === "dispatch:d1" && net.timeout) return { code: 124, stdout: "", stderr: "", timedOut: true }
     if (args[1] === "send") return reply({ message: { id: "m" } })
     if (args[1] === "worker-list") return reply({ workers: [row], page: {} })
     if (args[1] === "worker-show") return reply({ dispatch: { id: "d1", status: "running", runId: "r" }, worker: { worktreeId: row.resource.worktreeId, agentTerminalHandle: "" } })
@@ -78,7 +81,7 @@ function setup(t: TestContext) {
   // 머지 알림이 PR 상태를 조회한 횟수
   const views = () => memoryCalls(env.GITHUB_MEMORY_CALLS!).filter((call) => call.method === "pulls.viewJson" && call.args[1] === "state,headRefName,mergeCommit").length
   const record = () => (JSON.parse(readFileSync(join(repo, ".orch", "state", "merged-notified.json"), "utf8")) as Record<string, string>)["1"]
-  return { tick, sent, views, record }
+  return { tick, sent, views, record, net }
 }
 
 test("목록에서 빠진 PR 을 묵은 OPEN 으로 읽은 틱이 이어져도, MERGED 로 읽힌 틱에 한 번 알린다", async (t) => {
@@ -120,4 +123,17 @@ test("목록에 다시 나온 PR 은 OPEN 기록을 지워, 뒤에 다시 빠지
   assert.match(record(), /^WAITING OPEN /)
   await tick(125, false, "MERGED")
   assert.equal(sent.length, 1)
+})
+
+test("OPEN 을 기다리던 PR 의 첫 전송이 실패로 끝나도 같은 알림을 되풀이하지 않는다", async (t) => {
+  const { tick, sent, record, net } = setup(t)
+  await tick(0, true)
+  await tick(5, false)
+  net.timeout = true
+  await tick(10, false, "MERGED")
+  const first = sent.length
+  assert.ok(first > 0)
+  assert.match(record(), /^MERGED d1 종료 코드 (?:5|124) /)
+  await tick(15, false, "MERGED")
+  assert.equal(sent.length, first)
 })

@@ -12,8 +12,10 @@ export type MergedNotified = {
   //   MERGED <dispatch> 종료 코드 <n>    worker 에게 보냈다. 처음 보내다 실패한 것도 적어 틱마다 다시 보내지 않는다
   //   MERGED 살아 있는 dispatch 없음     알릴 worker 가 없다
   //   <GitHub 의 PR 상태>                머지되지 않고 닫혔다(CLOSED)
+  //   OPEN                               목록에서 빠졌는데 한 시간 넘게 열린 PR 로 읽혀 그만 봤다. 목록에 다시 나오면 지운다
   //   WAITING ...                        아직 끝내지 못했다. 이 머리로 시작하는 PR 만 다음 틱에 다시 본다. 뒤의 글은 아래 가운데 하나다
   //     PR 조회, 워크트리 목록, worker 목록   그것을 읽지 못했다
+  //     OPEN                             목록에서 빠졌는데 열린 PR 로 읽혔다. 뒤의 시각은 처음 본 때이고, 기다리는 동안 고치지 않는다
   //     <dispatch>                       worker 가 한도 화면이나 선택 창에 있어 보내지 않았다
   //     <dispatch> 종료 코드 <n>         그렇게 기다리다 다시 보냈지만 전송 오류(5)나 시간 초과(124)가 났다
   [pr: string]: string

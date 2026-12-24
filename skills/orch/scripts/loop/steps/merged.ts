@@ -102,7 +102,8 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
       continue
     }
     // 처음 보내다 실패한 것은 적고 끝내 같은 PR 을 틱마다 다시 보내지 않는다. 막혀서 기다리던 알림은 전송 오류 한 번에 잃지 않게 계속 기다린다
-    const retry = waits(n) && (sent.code === 5 || sent.code === 124)
+    // OPEN 을 기다리던 PR 은 이번이 첫 전송이다. 시간 초과로 끝나도 실제로는 갔을 수 있어 되풀이하지 않는다
+    const retry = waits(n) && !waitsOpen(n) && (sent.code === 5 || sent.code === 124)
     note(n, retry ? `${WAITING} ${dispatch} 종료 코드 ${sent.code}` : `MERGED ${dispatch} 종료 코드 ${sent.code}`)
     if (sent.code !== 0 && sent.code !== 4) errors.push(`#${n}: ${dispatch} 에 머지를 알리지 못했다(종료 코드 ${sent.code})`)
   }
