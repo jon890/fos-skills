@@ -12,7 +12,7 @@ export type FinishMissing = {
   [pr: string]: string
 }
 
-// 객체가 아니면 빈 기록이다. 읽는 쪽은 PR 번호가 있는지만 보므로 값은 거르지 않는다
+// 객체가 아니면 빈 기록이다. 읽는 쪽은 PR 번호가 있는지만 보므로 값은 확인하지 않는다
 export function parseFinishMissing(value: unknown): FinishMissing {
   return isObject(value) ? (value as FinishMissing) : {}
 }

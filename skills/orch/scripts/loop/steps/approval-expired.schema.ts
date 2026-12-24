@@ -12,7 +12,7 @@ export type ApprovalExpired = {
   [cardId: string]: string
 }
 
-// 객체가 아니면 빈 기록이다. 값은 거르지 않는다. 시각이 아닌 값이 든 항목은 정리 단계가 기한이 지난 항목과 함께 지운다
+// 객체가 아니면 빈 기록이다. 값은 확인하지 않는다. 시각이 아닌 값이 든 항목은 정리 단계가 기한이 지난 항목과 함께 지운다
 export function parseApprovalExpired(value: unknown): ApprovalExpired {
   return isObject(value) ? (value as ApprovalExpired) : {}
 }
