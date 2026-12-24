@@ -33,7 +33,8 @@ const HEADING = new RegExp(`^ {0,3}(#+)${SPACE}+(.*)$`)
 const TABLE_SEP = new RegExp(`^${SPACE}*\\|${SPACE}*:?-+:?${SPACE}*(?:\\|${SPACE}*:?-+:?${SPACE}*)*\\|?${SPACE}*$`)
 const TABLE_ROW = new RegExp(`^${SPACE}*\\|`)
 const INDENTED = /^(?: {4}| {0,3}\t)/
-const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/
+// 이어지는 내용을 네 칸 들여 쓰는 자리. 목록 항목과 각주 정의다
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)]|\[\^[^\]]+\]:)\s/
 // 머리말의 `키:` 줄
 const FRONTMATTER_KEY = /^[^\s#:][^:]*:(?:\s|$)/
 // 표의 열을 세기 전에 역슬래시 이스케이프를 지운다.
@@ -175,7 +176,7 @@ export function checkMarkdown(path: string, lines: string[]): string[] {
     if (strip(line)) {
       const afterBlank = lineno !== lastText + 1
       if (LIST_ITEM.test(line)) inList = true
-      else if (afterBlank && /^\S/.test(line)) inList = false
+      else if (/^\S/.test(line) && (afterBlank || HEADING.test(line))) inList = false
       // 빈 줄 뒤에서 네 칸 들여 쓴 줄은 목록 안이 아니면 표가 아니라 코드다
       inCode = INDENTED.test(line) && !inList && (afterBlank || inCode)
       lastText = lineno
