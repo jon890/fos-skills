@@ -31,10 +31,11 @@ const PLACEHOLDER_HOMES = new Set(["me", "a", "u", "x", "user", "someone", "nobo
 const HOME_PATH = /(?:(?<![\w.~*<>{}$-])|(?<=\\[nrt]))\/(?:Users|home)\/([A-Za-z0-9](?:[\w.-]*[\w-])?)/g
 
 // password 꼴은 평범한 설정 예시에도 걸려 쓰지 않는다. email 과 private-key 는 아래에서 따로 판정한다
-// 줄바꿈 표기(\n) 바로 뒤의 @ 와 주소 안의 계정 칸(https://계정:값@호스트)은 메일 주소가 아니다
-const EMAIL = new RegExp(`(?<!\\\\|://[^\\s/?]*)${patternOf("email").source}`, "g")
+// 줄바꿈 표기(\n) 바로 뒤의 @ 와 주소 안의 계정 칸(https://계정:값@호스트)은 메일 주소가 아니다.
+// 따옴표, 백틱, 표의 칸 구분, 쉼표, 세미콜론, 닫는 괄호에서는 앞의 주소가 끝난 것으로 본다. 빈칸 없는 JSON 의 메일 주소를 계정 칸으로 넘기지 않게 한다
+const EMAIL = new RegExp(`(?<!\\\\|://[^\\s/?"'\`|,;)]*)${patternOf("email").source}`, "g")
 const TOKENS = SECRET_PATTERNS.filter(({ name }) => !["email", "password", "private-key"].includes(name)).map(({ name }) => ({ name, pattern: globalPattern(name) }))
-const PRIVATE_KEY = new RegExp(`${patternOf("private-key").source}(?:\\s|\\\\n)*[A-Za-z0-9+/=]{20,}`, "g")
+const PRIVATE_KEY = new RegExp(`${patternOf("private-key").source}(?:\\s|\\\\[rn])*[A-Za-z0-9+/=]{20,}`, "g")
 
 function patternOf(name: string): RegExp {
   const found = SECRET_PATTERNS.find((entry) => entry.name === name)

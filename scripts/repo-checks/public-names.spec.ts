@@ -23,6 +23,19 @@ describe("걸리는 표본", () => {
     for (const address of [at("hong.gildong", "corp-mail.net"), at("dev", "mail.company.co.kr"), at("someone", "myexample.com")]) assert.deepEqual(kinds(`담당: ${address}`), ["email"], address)
   })
 
+  test("빈칸 없이 앞에 주소가 있어도 메일 주소를 찾는다", () => {
+    const address = at("gildong", "corp-mail.net")
+    for (const text of [
+      `{"url":"https://a.test","mail":"${address}"}`,
+      `{'url':'https://a.test','mail':'${address}'}`,
+      `|https://a.test|${address}|`,
+      `https://a.test,${address}`,
+      `[글](https://a.test)${address}`,
+      `\`https://a.test\`${address}`,
+    ])
+      assert.deepEqual(kinds(text), ["email"], text)
+  })
+
   test("저장소 주인이 아닌 계정의 GitHub noreply 주소를 찾는다", () => {
     assert.deepEqual(kinds(at("123+other", "users.noreply.github.com"), "owner"), ["email"])
   })
@@ -40,7 +53,7 @@ describe("걸리는 표본", () => {
   })
 
   test("본문이 이어지는 비밀키를 찾는다", () => {
-    for (const gap of ["\n", "\\n"]) assert.deepEqual(kinds(`-----BEGIN ${"PRIVATE KEY"}-----${gap}${BODY}`), ["private-key"])
+    for (const gap of ["\n", "\\n", "\r\n", "\\r\\n"]) assert.deepEqual(kinds(`-----BEGIN ${"PRIVATE KEY"}-----${gap}${BODY}`), ["private-key"])
   })
 
   test("예시 이름이 아닌 macOS 와 Linux 의 홈 폴더 경로를 찾는다", () => {
