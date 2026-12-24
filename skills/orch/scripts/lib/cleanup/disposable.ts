@@ -17,7 +17,11 @@ const ORCH_SPEC = /^\.orch\/worker-specs\/(?:spec-common\.md$|[0-9a-f]{12}\/)/
 export const COMPARE_MAX_FILES = 1000
 export const COMPARE_MAX_BYTES = 50 * 1024 * 1024
 
-export type Ignored = { ok: true; keep: string[] } | { ok: false; reason: string }
+// dropped 는 이름으로 통째로 버리는 폴더다. 판단이 틀렸으면 지우기 전에 알 수 있게 낸다
+export type Ignored = { ok: true; keep: string[]; dropped: string[] } | { ok: false; reason: string }
+
+// worker 가 남긴 출력이라 그 아래에는 이름으로 버리는 규칙을 쓰지 않는다
+export const inScratch = (rel: string): boolean => rel === ".orch/scratch" || rel.startsWith(".orch/scratch/")
 
 class Unreadable extends Error {}
 
@@ -56,10 +60,9 @@ function ignoresItself(dir: string): boolean {
   const file = join(dir, ".gitignore")
   // git 은 링크인 .gitignore 를 읽지 않는다
   if (!statOf(file)?.isFile()) return false
-  const rules = readFileSync(file, "utf8")
-    .split("\n")
-    .map((line) => line.trim())
-  return rules.includes("*") && !rules.some((line) => line.startsWith("!"))
+  // git 은 앞에 공백이 있거나 CR 이 붙은 `*` 를 이 규칙으로 보지 않는다. 되살리는 줄은 공백이 붙어 있어도 있는 것으로 본다
+  const lines = readFileSync(file, "utf8").split("\n")
+  return lines.includes("*") && !lines.some((line) => line.trimStart().startsWith("!"))
 }
 
 // git 이 폴더를 통째로 무시하고 그 안에 추적 파일이 없는지. 그럴 때만 알리지 않고 버린다. 확인하지 못하면 null 이다.
@@ -82,12 +85,13 @@ export function classifyIgnored({ worktree, main, rebuildable = [] }: { worktree
   const ignoredDirs = new Map<string, boolean>()
   const keep = new Set<string>()
   const seen = new Set<string>()
+  const dropped = new Set<string>()
   let files = 0
   let bytes = 0
 
   // 이름이 산출물이고 git 이 폴더 자체를 무시하는지. 안의 파일이 모두 무시돼 접힌 폴더는 거짓이다
   const rebuilt = (dir: string): boolean => {
-    if (!names.has(basename(dir))) return false
+    if (inScratch(dir) || !names.has(basename(dir))) return false
     let known = ignoredDirs.get(dir)
     if (known === undefined) {
       const answer = ignoresFolder(worktree, dir)
@@ -95,6 +99,7 @@ export function classifyIgnored({ worktree, main, rebuildable = [] }: { worktree
       known = answer
       ignoredDirs.set(dir, known)
     }
+    if (known) dropped.add(dir)
     return known
   }
 
@@ -106,7 +111,7 @@ export function classifyIgnored({ worktree, main, rebuildable = [] }: { worktree
   const file = (rel: string, stat: Stats): void => {
     if (seen.has(rel)) return
     seen.add(rel)
-    if (REBUILDABLE_FILE.test(basename(rel)) || ORCH_SPEC.test(rel)) return
+    if ((REBUILDABLE_FILE.test(basename(rel)) && !inScratch(rel)) || ORCH_SPEC.test(rel)) return
     const mine = join(worktree, rel)
     const theirs = join(main, rel)
     const other = statOf(theirs)
@@ -149,5 +154,5 @@ export function classifyIgnored({ worktree, main, rebuildable = [] }: { worktree
   } catch (error) {
     return { ok: false, reason: error instanceof Unreadable ? error.message : `무시 파일을 읽지 못했다: ${(error as Error).message}` }
   }
-  return { ok: true, keep: [...keep].sort() }
+  return { ok: true, keep: [...keep].sort(), dropped: [...dropped].sort() }
 }

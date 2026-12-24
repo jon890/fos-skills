@@ -165,6 +165,15 @@ describe("orch cleanup discard", () => {
     exists(path, done.out)
   })
 
+  test("미리 보기는 이름으로 버리는 폴더를 한 줄로 낸다", async () => {
+    const path = leftover("dropped-dirs")
+    writeFileSync(join(fx.repo, ".git", "info", "exclude"), ".env*\ndist/\n")
+    mkdirSync(join(path, "dist"), { recursive: true })
+    writeFileSync(join(path, "dist", "out.js"), "x")
+    const { out } = await discard(path)
+    has(out, "다시 만들 수 있어 버리는 폴더: dist/")
+  })
+
   test("초기화한 서브모듈이 있는 워크트리는 버리지 않는다", async () => {
     const path = leftover("with-sub")
     mkdirSync(join(path, "sub"), { recursive: true })
@@ -172,7 +181,7 @@ describe("orch cleanup discard", () => {
     world.gitlinks.set(path, ["sub"])
     const done = await discard(path)
     assert.equal(done.code, 1, done.out)
-    has(done.out, "초기화한 서브모듈이 있다: sub")
+    has(done.out, "서브모듈 폴더에 파일이 있다: sub")
     exists(path, done.out)
   })
 

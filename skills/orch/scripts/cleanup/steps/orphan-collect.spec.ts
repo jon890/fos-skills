@@ -343,6 +343,26 @@ describe("주인 없는 대상의 수집", () => {
     )
   })
 
+  test("초기화하지 않은 서브모듈 폴더에 파일이 있으면 지울 대상이 되지 않고, 비어 있으면 막지 않는다", async () => {
+    const path = merged("uninit")
+    mkdirSync(join(path, "sub"), { recursive: true })
+    world.gitlinks.set(path, ["sub"])
+    assert.equal((await of("uninit")).checks.submodules?.state, "pass")
+    writeFileSync(join(path, "sub", "memo.txt"), "only here")
+    assert.equal((await of("uninit")).checks.submodules?.state, "block")
+  })
+
+  test(".orch/scratch 의 남긴 폴더 안 out 이 바뀌면 지문이 달라진다", async () => {
+    const path = merged("scratch")
+    writeFileSync(join(fx.repo, ".git", "info", "exclude"), ".orch/\n")
+    mkdirSync(join(path, ".orch", "scratch", "out"), { recursive: true })
+    for (let i = 0; i <= COMPARE_MAX_FILES; i++) writeFileSync(join(path, ".orch", "scratch", `${i}`), "a")
+    writeFileSync(join(path, ".orch", "scratch", "out", "result"), "a")
+    const before = (await of("scratch")).fingerprint
+    writeFileSync(join(path, ".orch", "scratch", "out", "result"), "bbbb")
+    assert.notEqual((await of("scratch")).fingerprint, before)
+  })
+
   test("초기화한 서브모듈이 있으면 그 확인이 막아 지울 대상이 되지 않는다", async () => {
     const path = merged("submodule")
     mkdirSync(join(path, "sub"), { recursive: true })
@@ -350,7 +370,7 @@ describe("주인 없는 대상의 수집", () => {
     world.gitlinks.set(path, ["sub"])
     const target = await of("submodule")
     assert.equal(target.checks.submodules?.state, "block")
-    assert.match(await reasons("submodule"), /초기화한 서브모듈이 있다: sub\. .*직접 확인해/)
+    assert.match(await reasons("submodule"), /서브모듈 폴더에 파일이 있다: sub\. .*직접 확인해/)
     assert.notEqual(target.verdict.kind, "delete")
   })
 

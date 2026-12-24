@@ -7,7 +7,7 @@ import { createHash } from "node:crypto"
 import { existsSync, lstatSync, readdirSync } from "node:fs"
 import { basename, join } from "node:path"
 import { peekFollowups } from "../../lib/advance/followups.ts"
-import { classifyIgnored, ignoresFolder, REBUILDABLE_DIRS, REBUILDABLE_FILE } from "../../lib/cleanup/disposable.ts"
+import { classifyIgnored, ignoresFolder, inScratch, REBUILDABLE_DIRS, REBUILDABLE_FILE } from "../../lib/cleanup/disposable.ts"
 import { defaultRunner, finishedReclaims, orphanContainers, reclaimCandidates, sharedProjects } from "../../lib/cleanup/docker.ts"
 import { holderRows, idleShellVerdict, loginShell } from "../../lib/cleanup/idle-shells.ts"
 import { block, CHECKS, judge, PASS, unknown, type Check, type CheckName, type Checks, type Verdict } from "../../lib/cleanup/orphan-judge.ts"
@@ -43,6 +43,8 @@ export type Target = {
   dirtyCount: number | null
   lastCommitAt: string | null
   keptIgnored: string[]
+  // 이름으로 통째로 버리는 폴더
+  droppedDirs: string[]
   // 끊긴 dispatch. 이어 가거나 반납할 때 쓴다
   lost: string[]
   fingerprint: string
@@ -139,10 +141,10 @@ function stamp(path: string, rel: string, rebuildable: ReadonlySet<string>, mark
     if (code !== "ENOENT" && code !== "ENOTDIR") throw e
     return mark(`${rel}:없음`)
   }
-  if (!stat.isDirectory()) return inner && REBUILDABLE_FILE.test(basename(rel)) ? undefined : mark(`${rel}:${stat.size}:${stat.mtimeMs}`)
+  if (!stat.isDirectory()) return inner && !inScratch(rel) && REBUILDABLE_FILE.test(basename(rel)) ? undefined : mark(`${rel}:${stat.size}:${stat.mtimeMs}`)
   const dir = rel.replace(/\/$/, "")
   const isIgnored = () => ignoresFolder(path, dir) === true
-  if (inner && rebuildable.has(basename(dir)) && (ignored || isIgnored())) return
+  if (inner && !inScratch(dir) && rebuildable.has(basename(dir)) && (ignored || isIgnored())) return
   const below = inner ? ignored : isIgnored()
   mark(`${dir}/`)
   for (const name of readdirSync(join(path, dir)).sort()) stamp(path, `${dir}/${name}`, rebuildable, mark, true, below)
@@ -241,6 +243,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       dirtyCount: null,
       lastCommitAt: null,
       keptIgnored: [],
+      droppedDirs: [],
       lost: [],
       fingerprint: "",
     }
@@ -363,6 +366,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
 
         const ignored = settings.ok ? classifyIgnored({ worktree: path, main: main.path, rebuildable: rebuildableOf(settings.value) }) : ({ ok: false, reason: settings.reason } as const)
         target.keptIgnored = ignored.ok ? ignored.keep : []
+        target.droppedDirs = ignored.ok ? ignored.dropped : []
         checks.ignored = !ignored.ok ? unknown(ignored.reason) : ignored.keep.length ? block(`남길 무시 파일 ${ignored.keep.length}개`) : PASS
         mark(status.stdout)
         mark(staged.stdout)
@@ -381,15 +385,20 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
   return { ok: true, targets }
 }
 
-// `git worktree remove` 가 거절하는 조건과 같다. --force 는 그 보호를 넘으므로 먼저 본다.
+function holdsFiles(dir: string): boolean {
+  return lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() === true && readdirSync(dir).length > 0
+}
+
+// `git worktree remove` 가 거절하는 조건보다 넓게 본다. --force 는 git 의 보호를 넘으므로 먼저 본다.
 // 서브모듈 안에만 있는 커밋과 무시 파일은 바깥 status 에 나오지 않는다
 function submoduleCheck(path: string, staged: { code: number; stdout: string }): Check {
   const dir = git(path, "rev-parse", "--absolute-git-dir")
   if (dir.code !== 0 || staged.code !== 0) return unknown("서브모듈을 확인하지 못했다")
   const byHand = "안의 커밋과 파일을 직접 확인해 옮긴 뒤 git worktree remove --force 로 지운다"
   const links = staged.stdout.split("\0").filter((row) => row.startsWith("160000 "))
-  const populated = links.map((row) => row.slice(row.indexOf("\t") + 1)).filter((rel) => existsSync(join(path, rel, ".git")))
-  if (populated.length) return block(`초기화한 서브모듈이 있다: ${populated.join(", ")}. ${byHand}`)
+  // 초기화하지 않은 서브모듈 폴더의 파일은 status 에 안 나오고 git 은 그 워크트리를 그냥 지운다. 그래서 `.git` 이 아니라 빈 폴더인지 본다
+  const filled = links.map((row) => row.slice(row.indexOf("\t") + 1)).filter((rel) => holdsFiles(join(path, rel)))
+  if (filled.length) return block(`서브모듈 폴더에 파일이 있다: ${filled.join(", ")}. ${byHand}`)
   // deinit 하거나 지운 서브모듈의 저장소는 이 워크트리의 git 폴더에 남는다
   const modules = join(dir.out, "modules")
   return existsSync(modules) && readdirSync(modules).length ? block(`워크트리의 git 폴더에 서브모듈 저장소가 남아 있다. ${byHand}`) : PASS

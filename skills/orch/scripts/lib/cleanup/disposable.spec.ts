@@ -121,6 +121,27 @@ describe("무시 파일 분류", () => {
     assert.ok(keep().includes("out/.env"))
   })
 
+  test(".orch/scratch 아래의 산출물 이름 폴더와 파일은 상위가 무시돼도 남긴다", () => {
+    write(tree, ".orch/scratch/out/result.md", "r")
+    write(tree, ".orch/scratch/.DS_Store", "r")
+    assert.deepEqual(keep(), [".orch/scratch/.DS_Store", ".orch/scratch/out/result.md"])
+  })
+
+  test("앞에 공백이 있거나 CR 이 붙은 * 는 스스로를 무시하는 규칙으로 보지 않는다", () => {
+    writeFileSync(join(main, ".git", "info", "exclude"), "build/*\nout/*\n", { flag: "a" })
+    write(tree, "build/.gitignore", " *\n")
+    write(tree, "out/.gitignore", "*\r\n")
+    assert.deepEqual(keep(), ["build/.gitignore", "out/.gitignore"])
+  })
+
+  test("이름으로 통째로 버리는 폴더를 함께 낸다", () => {
+    write(tree, "node_modules/a/index.js", "x")
+    write(tree, "dist/out.js", "x")
+    const done = run()
+    assert.ok(done.ok)
+    assert.deepEqual(done.dropped, ["dist", "node_modules"])
+  })
+
   test("주 checkout 의 폴더가 워크트리를 가리키는 링크면 그 파일을 남긴다", () => {
     write(main, ".git/info/exclude", "cfg\n")
     write(tree, "cfg/secret", "x")

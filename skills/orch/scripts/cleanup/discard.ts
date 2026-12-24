@@ -43,6 +43,8 @@ const OPTIONS = {
 
 // 빈 셸을 닫은 뒤 그 셸이 끝나기를 기다리는 시간(초)
 const IDLE_GRACE = 10
+// 버리는 폴더 줄에 이름을 적는 수
+const DROPPED_SHOWN = 10
 
 const out = (line: string) => process.stdout.write(`${line}\n`)
 const err = (line: string) => process.stderr.write(`${line}\n`)
@@ -113,6 +115,14 @@ function listed(title: string, items: string[]): void {
   for (const item of items) out(`  ${item}`)
 }
 
+// 이름만으로 버리는 판단이 틀렸으면 지우기 전에 알 수 있게 폴더를 한 줄로 낸다
+function droppedLine(dirs: string[]): void {
+  if (!dirs.length) return
+  const shown = dirs.slice(0, DROPPED_SHOWN).map((dir) => `${dir}/`)
+  const rest = dirs.length - shown.length
+  out(`다시 만들 수 있어 버리는 폴더: ${shown.join(", ")}${rest ? ` 외 ${rest}개` : ""}`)
+}
+
 function preview(repo: string, base: string, target: Target, given: string): void {
   out(`버릴 대상: ${target.path ? `${target.path} (브랜치 ${target.branch})` : `브랜치 ${target.branch}`}, 끝 커밋 ${target.tip.slice(0, 12)}`)
   listed("기준에 없는 커밋", rows(git(repo, "log", "--format=%h %s", `origin/${base}..refs/heads/${target.branch}`).stdout))
@@ -124,6 +134,7 @@ function preview(repo: string, base: string, target: Target, given: string): voi
     )
     listed("status 에 안 보이게 표시한 파일", hiddenFiles(git(target.path, "ls-files", "-v", "-z").stdout))
     listed("함께 지워지는 남길 무시 파일", target.keptIgnored)
+    droppedLine(target.droppedDirs)
   }
   out("stash 는 지우지 않는다")
   out(`버리려면: ${orchWord()} cleanup discard ${shQuote(target.path ?? target.branch)} --repo ${shQuote(repo)} --confirm ${target.fingerprint}${given}`)

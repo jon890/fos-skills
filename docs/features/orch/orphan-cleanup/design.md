@@ -43,7 +43,7 @@
 | 쓰는 프로세스가 없다. 있다면 Orca 가 띄운 자식 없는 로그인 셸뿐이고 그 수가 터미널 수와 같다. Orca 밖에서 띄운 것이 하나라도 있으면(`startedOutsideOrca`) 사용 중이다 | `lsof`, `ps` 실패 | 셸을 닫은 뒤 다시 | 사용 중 |
 | 컨테이너가 없다. `dockerWorktreeBlocker` 에 더해, 멈춘 컨테이너에 볼륨이 붙어 있어도 막는다(끝난 dispatch 의 `orch.dispatch` 라벨은 뺀다). `remove-worktree.ts` 의 뒷정리가 볼륨까지 지우기 때문이다 | Docker 조회 실패 | 새로 조회 | 사용 중 |
 | 안에 다른 워크트리가 없다 | 명령 실패 | 다시 조회 | 사용 중 |
-| 초기화한 서브모듈이 없고 워크트리의 git 폴더에 `modules` 가 비어 있다. 서브모듈 안의 커밋과 무시 파일은 밖의 `status` 에 나오지 않고 `git worktree remove --force` 는 git 의 거절을 넘는다 | 명령 실패 | 다시 조회 | 사용 중 |
+| 서브모듈 폴더가 비어 있고 워크트리의 git 폴더에 `modules` 가 비어 있다. 서브모듈 폴더의 파일과 커밋은 밖의 `status` 에 나오지 않고 `git worktree remove --force` 는 git 의 거절을 넘는다 | 명령 실패 | 다시 조회 | 사용 중 |
 | 커밋 안 된 변경이 없다. `git --no-optional-locks status --porcelain --untracked-files=all --ignore-submodules=none` 이 비고, `ls-files -v` 에 `assume-unchanged`, `skip-worktree` 파일이 없다 | 명령 실패 | 다시 실행 | 남은 작업 |
 | 커밋이 모두 기준에 있다(아래 "들어간 커밋") | `fetch` 나 PR 조회 실패 | 끝 커밋이 판정 때와 같은지 | 남은 작업 |
 | stash 가 없다. 제목이 `WIP on <브랜치>:` 나 `On <브랜치>:` 인 것 | 명령 실패 | 다시 조회 | 남은 작업 |
@@ -64,7 +64,8 @@
 
 - 다시 만들 수 있는 것: 폴더 자체가 `git check-ignore` 에 걸리는(끝에 `/` 를 붙이지 않고 묻는다. 붙이면 `build/*` 같은 안만 무시하는 규칙에도 걸린다) `node_modules`, `.venv`, `.gradle`, `build`, `dist`, `out`, `target`, `.next`, `coverage`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache` 와 파일 `.DS_Store`, `*.pyc`, `*.tsbuildinfo`. 설정 `cleanup.orphan.rebuildable` 로 이름을 더한다. 안의 파일이 모두 무시돼 `ls-files` 가 접었을 뿐인 폴더는 이름으로 버리지 않는다. 안의 `.gitignore` 가 `*` 이고 `!` 줄이 없는 폴더(도구 캐시)도 무시하는 것으로 보되, 어느 쪽이든 추적 파일이 있는 폴더는 버리지 않는다.
 - orch 가 만든 것: `.orch/worker-specs/` 의 `spec-common.md` 와 12자리 해시 폴더. `.claude/settings.local.json` 은 모든 값이 주 checkout 의 것이나 `worker/worktree-deny.ts` 가 더하는 규칙일 때다.
-- worker 산출물: `.orch/scratch/` 는 버리지 않는다. worker 가 남긴 출력이라 아래 비교를 따른다.
+- worker 산출물: `.orch/scratch/` 는 버리지 않는다. worker 가 남긴 출력이라 아래 비교를 따르고, 그 아래에는 이름으로 버리는 규칙을 쓰지 않는다.
+- 이름으로 통째로 버리는 폴더는 `discard` 미리 보기에 한 줄로 낸다. 상위 폴더가 무시된 `data/build/` 같은 폴더도 이름으로 버리므로, 자동 삭제를 만들기 전에 이 범위를 정한다.
 - 그 밖: 주 checkout 의 같은 상대 경로와 바이트가 같아야 한다. 폴더는 안을 재귀로 보고, 1000개나 50MB 를 넘으면 남긴다.
 
 ### 기록
