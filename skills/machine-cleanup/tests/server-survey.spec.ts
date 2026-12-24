@@ -1,0 +1,281 @@
+// 설정이 없거나 일부만 있는 서버의 조사와 등급을 본다(스펙 REQ1, REQ2, REQ3, REQ4). 서버는 server-helpers.ts 의 가짜다.
+
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { describe, test } from "node:test"
+import { Flow, ID, NOW } from "./server-helpers.ts"
+import { fromRemoteRegistry } from "../scripts/lib/image_refs.ts"
+import { bigDirs, containerMemory, deniedPaths, lastDailyPrune, parseDf, parseDockerSize, parseMeminfo, parseMounts } from "../scripts/server_survey.ts"
+
+const at = (sec: number) => new Date(sec * 1000).toISOString()
+
+describe("출력 읽기", () => {
+  test("디스크에 있는 마운트만 고르고 같은 장치의 bind mount 는 뺀다", () => {
+    const text = [
+      "22 1 8:1 / / rw - ext4 /dev/sda1 rw",
+      "23 22 0:5 / /proc rw - proc proc rw",
+      "24 22 8:1 /srv/x /mnt/bind rw - ext4 /dev/sda1 rw",
+      "25 22 8:2 / /data\\040disk rw shared:1 - xfs /dev/sdb1 rw",
+      "26 22 8:2 /sub /home/me/sub rw - xfs /dev/sdb1 rw",
+      "27 22 0:40 / /run rw - tmpfs tmpfs rw",
+      "28 22 0:50 / /net rw - nfs4 nas:/x rw",
+    ].join("\n")
+    assert.deepEqual(parseMounts(text), ["/", "/data disk"])
+  })
+
+  test("크기의 대부분이 안쪽 폴더에서 나오면 안쪽만 보인다", () => {
+    const sizes = new Map([
+      ["/", 1000],
+      ["/srv", 900],
+      ["/srv/app", 890],
+      ["/srv/app/data", 500],
+      ["/var", 100],
+    ])
+    assert.deepEqual(
+      bigDirs(sizes, "/").map((d) => d.path),
+      ["/srv/app", "/srv/app/data", "/var"],
+    )
+  })
+
+  test("du 가 읽지 못한 폴더를 GNU 와 BusyBox 문구에서 모은다", () => {
+    assert.deepEqual(deniedPaths("du: cannot read directory '/root': Permission denied\ndu: can't open '/var/lib/x y': Permission denied\ndu: /a: No such file\n"), ["/root", "/var/lib/x y"])
+  })
+
+  test("df 를 바이트로 읽고, 매일 정리 시각은 서버의 시간대에서 가장 최근 것이다", () => {
+    assert.deepEqual(parseDf("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 100 60 40 60% /a b\n"), { disk_total: 102400, disk_free: 40960 })
+    const now = Date.parse("2026-11-20T02:00:00+09:00") / 1000
+    assert.equal(at(lastDailyPrune(now, "+0900", "03:00")), "2026-11-18T18:00:00.000Z")
+    assert.equal(at(lastDailyPrune(now, "+0900", "01:30")), "2026-11-19T16:30:00.000Z")
+    assert.equal(at(lastDailyPrune(now, "-0330", "03:00")), "2026-11-19T06:30:00.000Z")
+  })
+
+  test("meminfo 에서 여유 메모리와 스왑 사용량을 바이트로 읽는다", () => {
+    assert.deepEqual(parseMeminfo("MemTotal: 1000 kB\nMemAvailable: 400 kB\nSwapTotal: 200 kB\nSwapFree: 50 kB\n"), {
+      mem_total: 1024000,
+      mem_available: 409600,
+      swap_total: 204800,
+      swap_used: 153600,
+    })
+  })
+
+  test("docker stats 와 inspect 한도를 이름으로 합친다", () => {
+    assert.equal(parseDockerSize("95.5MiB"), Math.round(95.5 * 1024 * 1024))
+    const rows = containerMemory('{"Name":"web","MemUsage":"100MiB / 384MiB"}\n{"Name":"free","MemUsage":"1GiB / 7.6GiB"}\n', "/web 402653184 805306368\n/free 0 0\n")
+    assert.deepEqual(rows[0], { name: "free", usage: 1024 ** 3, limit: null, swap_limit: null })
+    assert.deepEqual(rows[1], { name: "web", usage: 100 * 1024 ** 2, limit: 402653184, swap_limit: 805306368 })
+  })
+
+  test("다른 곳에 있는 레지스트리의 digest 만 다시 받을 수 있다고 본다", () => {
+    for (const ref of ["nginx@sha256:1", "library/nginx@sha256:1", "ghcr.io/a/b@sha256:1", "registry.example.com:5000/a@sha256:1"]) assert.ok(fromRemoteRegistry(ref), ref)
+    for (const ref of ["localhost/a@sha256:1", "localhost:5000/a@sha256:1", "10.0.0.2:5000/a@sha256:1", "registry:5000/a@sha256:1", "nas.local/a@sha256:1"]) assert.ok(!fromRemoteRegistry(ref), ref)
+  })
+})
+
+function images(f: Flow): void {
+  f.server.images = [
+    { id: ID("a"), tags: ["app:1"], digests: ["app@sha256:1"] },
+    { id: ID("b"), tags: ["nginx:1"], digests: ["nginx@sha256:1"] },
+    { id: ID("c"), tags: ["mine:1"], lastTag: at(NOW - 90 * 86400) },
+    { id: ID("d"), tags: ["fresh:1"], digests: ["fresh@sha256:1"], lastTag: at(NOW - 3600) },
+    { id: ID("e"), tags: ["pulled:1"], digests: ["pulled@sha256:1"] },
+    { id: ID("f"), tags: ["localhost:5000/x:1"], digests: ["localhost:5000/x@sha256:1"] },
+  ]
+  f.server.used = [ID("a")]
+  f.server.events = [{ Action: "pull", time: NOW - 7200, Actor: { ID: "pulled:1", Attributes: { name: "pulled" } } }]
+}
+
+describe("설정이 없는 서버", () => {
+  test("Node 없이 디스크, 큰 폴더, 메모리, 후보가 나오고 권한이 없는 곳을 표시한다(REQ1)", async () => {
+    const f = new Flow()
+    images(f)
+    f.trash("old.zip")
+    f.server.files.set("/home/example-user/.npm/x", "xx")
+    const before = [...f.server.files]
+    const r = await f.classify()
+    assert.equal(r.code, 0, r.stderr)
+    assert.match(r.stdout, /디스크 여유 400\.0K \/ 1000\.0K/)
+    assert.match(r.stdout, /- \/srv\/app\/data: 39\.1M/)
+    assert.match(r.stdout, /권한이 없어 재지 못한 곳 1개: \/root/)
+    assert.match(r.stdout, /- 10 java: 2\.0M/)
+    assert.match(r.stdout, /- old\.zip: 1\.0K, 옮긴 시각 2026-11-01T10:00:00/)
+    assert.match(r.stdout, /\[안전\] ~\/\.npm/)
+    assert.deepEqual([...f.server.files], before, "조사 전후로 서버의 파일이 같다")
+    assert.deepEqual(f.sent, [], "서버로 스크립트를 보내지 않는다")
+  })
+
+  test("방금 받은 이미지는 남기고, 다시 받을 수 없는 이미지는 하나씩 고르게 한다(REQ2)", async () => {
+    const f = new Flow()
+    images(f)
+    const r = await f.classify()
+    assert.deepEqual(readFileSync(f.file("images.tsv"), "utf8").trim().split("\n"), [
+      `확인 필요\tnginx:1=${ID("b")}\t묶음`,
+      `확인 필요\tmine:1=${ID("c")}\t하나씩`,
+      `확인 필요\tlocalhost:5000/x:1=${ID("f")}\t하나씩`,
+    ])
+    assert.match(r.stdout, /\| 유지 \| d{12} \| fresh:1 .*24시간이 안 됐다/)
+    assert.match(r.stdout, /\| 유지 \| e{12} \| pulled:1 .*24시간이 안 됐다/)
+  })
+
+  test("빌드한 이미지에도 digest 가 붙는 containerd 저장소에서는 모두 하나씩 고르게 한다(REQ2)", async () => {
+    const f = new Flow()
+    images(f)
+    f.server.dockerInfo.DriverStatus = [["driver-type", "io.containerd.snapshotter.v1"]]
+    await f.classify()
+    assert.doesNotMatch(readFileSync(f.file("images.tsv"), "utf8"), /묶음/)
+  })
+
+  test("백업, pnpm, snap, 대화 기록은 후보가 아니고, 설정에 적으면 되는 것을 한 번 알린다(REQ2)", async () => {
+    const f = new Flow()
+    for (const p of [".local/share/pnpm/x", ".cache/a/x", "backup/x"]) f.server.files.set(`${f.server.home}/${p}`, "x")
+    f.server.tools.add("pnpm").add("snap")
+    const r = await f.classify()
+    const c = f.json("clearance.json")
+    assert.deepEqual([c.caches, c.backups, c.worktrees, c.hermes, c.orphans_digest], [[], [], [], [], null])
+    assert.doesNotMatch(r.stdout, /pnpm|\.cache|snap |대화 기록 \(/)
+    assert.equal(r.stdout.match(/설정에 적으면 더 정리할 수 있는 것/g)?.length, 1)
+    assert.match(r.stdout, /- backup: 백업 폴더의 용도별 정리/)
+  })
+
+  test("관리자 권한 명령은 root 로 접속했어도 보이기만 하고, 이 컴퓨터면 ssh 를 붙이지 않는다(REQ2, REQ4)", async () => {
+    const f = new Flow()
+    f.server.files.set("/var/cache/apt/x", "x")
+    assert.match((await f.classify()).stdout, /- ssh -t web 'sudo apt-get clean'\n- ssh -t web 'sudo journalctl --vacuum-size=1G'/)
+    f.server.uid = 0
+    assert.match((await f.classify()).stdout, /- ssh -t web 'apt-get clean'/)
+    assert.match((await f.classify("--local")).stdout, /\n- apt-get clean/)
+    assert.deepEqual(f.server.text("apt-get"), [])
+  })
+
+  test("Docker 가 없거나, 조회가 실패하거나, 다른 서버의 엔진을 가리키면 Docker 만 건너뛴다(REQ2)", async () => {
+    const cases: [(f: Flow) => void, RegExp][] = [
+      [(f) => f.server.tools.delete("docker"), /- Docker: docker 명령이 없다/],
+      [(f) => (f.server.before = (a) => (a[1] === "info" ? { code: 1, stderr: "permission denied" } : null)), /읽지 못함: docker 에 접속하지 못했다: permission denied/],
+      [(f) => (f.server.before = (a) => (a[1] === "ps" ? { code: 1, stderr: "down" } : null)), /읽지 못함: docker ps 가 실패했다: down/],
+      [(f) => (f.server.dockerHost = "tcp://other:2375"), /이 서버가 아닌 엔진을 가리킨다\(tcp\)/],
+    ]
+    for (const [setup, reason] of cases) {
+      const f = new Flow()
+      images(f)
+      f.trash("old.zip")
+      setup(f)
+      const r = await f.classify()
+      assert.equal(r.code, 0, r.stderr)
+      assert.match(r.stdout, reason)
+      assert.deepEqual([f.json("clearance.json").images, f.json("clearance.json").trash.length], [[], 1])
+    }
+  })
+
+  test("du 가 제한 시간을 넘으면 잰 데까지 보이고 그 사실을 적는다(REQ1)", async () => {
+    const f = new Flow()
+    f.server.before = (a) => (a.includes("-d") && a[0] === "timeout" ? { code: 124, stdout: "10\t/srv\n" } : null)
+    assert.match((await f.classify()).stdout, /일부만 쟀다: 600초 안에 다 재지 못했다.*\n- \/srv: 10\.0K/)
+  })
+
+  test("서버의 flock 을 쓸 수 없으면 조사만 하고 삭제 입력을 비운다", async () => {
+    const f = new Flow()
+    f.trash("old.zip")
+    f.server.tools.delete("flock")
+    const r = await f.classify()
+    assert.equal(r.code, 3)
+    assert.match(r.stdout, /- 잠금: 서버에 util-linux 의 flock/)
+    assert.deepEqual(f.json("clearance.json").trash, [])
+  })
+})
+
+describe("설정에 문제가 있는 서버", () => {
+  test("조사 결과는 보이되 후보, 삭제 입력, 관리자 명령을 하나도 내지 않는다(REQ3)", async () => {
+    const f = new Flow()
+    images(f)
+    f.trash("old.zip")
+    f.server.files.set("/var/cache/apt/x", "x")
+    f.configs({ host: "web", owned_image: [] })
+    const r = await f.classify()
+    assert.equal(r.code, 3)
+    assert.match(r.stdout, /## 실행 차단 .*\n- 설정 파일: .*owned_image: 모르는 항목이다/)
+    assert.match(r.stdout, /- \/srv\/app\/data/)
+    assert.doesNotMatch(r.stdout, /ssh -t/)
+    const c = f.json("clearance.json")
+    assert.deepEqual([c.images, c.trash, c.caches, c.git_digest], [[], [], [], null])
+    assert.equal(readFileSync(f.file("images.tsv"), "utf8"), "")
+  })
+})
+
+describe("일부만 적은 서버", () => {
+  const backups = {
+    sessions: { agents: [], logs: [], log_age_days: 30, orphans: { created: 1, orphans: [] } },
+    backups: { root: "/srv/backup", rules_found: false, rows: [{ label: "old", rule: null, rule_key: null, entries: [], size: 5, complete: true }] },
+  }
+
+  test("백업만 적으면 공통 후보에 백업을 더하고, 적지 않은 항목은 이유와 함께 건너뛴다(REQ3)", async () => {
+    const f = new Flow()
+    f.server.node = "24.1.0"
+    f.trash("old.zip")
+    f.configs({ host: "web", backup: { root: "/srv/backup" } })
+    f.script = () => ({ stdout: JSON.stringify(backups) })
+    const r = await f.classify()
+    assert.equal(r.code, 0, r.stdout)
+    assert.match(r.stdout, /- git 저장소: 설정에 repos 가 없다\n- Hermes 세션: 설정에 hermes 가 없다/)
+    const c = f.json("clearance.json")
+    assert.deepEqual([c.backups, c.trash.length], [["old"], 1])
+  })
+
+  test("서버의 조사 스크립트가 실패하면 모든 삭제를 막는다(REQ3)", async () => {
+    const f = new Flow()
+    f.server.node = "24.1.0"
+    f.trash("old.zip")
+    f.configs({ host: "web", backup: { root: "/srv/backup" } })
+    f.script = () => ({ code: 1 })
+    const r = await f.classify()
+    assert.equal(r.code, 3)
+    assert.match(r.stdout, /- 백업: 서버에서 조사 스크립트가 실패했다\(종료 코드 1\)/)
+    assert.deepEqual(f.json("clearance.json").trash, [])
+  })
+
+  test("설정이 있는 서버에서 Docker 조회가 실패하면 모든 삭제를 막는다(REQ3)", async () => {
+    const f = new Flow()
+    f.trash("old.zip")
+    f.configs({ host: "web" })
+    f.server.before = (a) => (a[1] === "ps" ? { code: 1, stderr: "down" } : null)
+    assert.equal((await f.classify()).code, 3)
+    assert.deepEqual(f.json("clearance.json").trash, [])
+  })
+
+  test("Node 가 없으면 공통 정리만 하고, 설정이 가리키는 이미지를 모르므로 이미지는 모두 남긴다(REQ3)", async () => {
+    const f = new Flow()
+    images(f)
+    f.trash("old.zip")
+    f.configs({ host: "web", checkout: "/srv/app", configured_images: { compose: ["compose.yaml"] }, backup: { root: "/srv/backup" } })
+    const r = await f.classify()
+    assert.equal(r.code, 0, r.stdout)
+    assert.match(r.stdout, /- 백업: 서버에 Node 24 이상이 없다\(없음\)/)
+    const c = f.json("clearance.json")
+    assert.deepEqual([c.images, c.backups, c.trash.length], [[], [], 1])
+  })
+
+  test("설정이 가리키는 이미지를 찾지 못하면 막고, 찾으면 그 이미지를 남긴다(REQ3)", async () => {
+    const f = new Flow()
+    images(f)
+    f.server.node = "24.1.0"
+    f.configs({ host: "web", checkout: "/srv/app", lock: "/srv/ops.lock", configured_images: { compose: ["compose.yaml"] } })
+    f.script = () => ({ stdout: JSON.stringify({ sessions: backups.sessions, configured_refs: { error: "checkout 폴더가 없다: /srv/app" } }) })
+    const r = await f.classify()
+    assert.equal(r.code, 3)
+    assert.match(r.stdout, /- Docker 이미지: 설정이 가리키는 이미지를 읽지 못했다: checkout 폴더가 없다/)
+    f.script = () => ({ stdout: JSON.stringify({ sessions: backups.sessions, configured_refs: ["mine:1"] }) })
+    const ok = await f.classify()
+    assert.equal(ok.code, 0, ok.stdout)
+    assert.ok(!f.json("clearance.json").images.some((i: string) => i.startsWith("mine:1")))
+  })
+
+  test("이미지 규칙은 있는데 잠금이 없으면 받은 지 24시간이 안 된 이미지를 남긴다", async () => {
+    const f = new Flow()
+    images(f)
+    f.server.node = "24.1.0"
+    f.configs({ host: "web", checkout: "/srv/app", configured_images: { compose: ["compose.yaml"] } })
+    f.script = () => ({ stdout: JSON.stringify({ sessions: backups.sessions, configured_refs: ["mine:1"] }) })
+    await f.classify()
+    const names = f.json("clearance.json").images.map((i: string) => i.split("=")[0])
+    assert.deepEqual(names, ["nginx:1", "localhost:5000/x:1"])
+    assert.equal(f.json("clearance.json").image_grace_sec, 86400)
+  })
+})

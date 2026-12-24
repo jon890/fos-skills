@@ -21,6 +21,10 @@ const MAC_ONLY = [
   "runtime_start.ts",
   "survey_docker.ts",
   "docker_cleanup.ts",
+  "remote.ts",
+  "server_target.ts",
+  "server_survey.ts",
+  "server_delete.ts",
 ]
 
 describe("홈서버에서 도는 스크립트", () => {

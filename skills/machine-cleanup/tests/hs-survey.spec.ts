@@ -3,13 +3,13 @@
 
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { readdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import type { FakeRule } from "../../../modules/testkit/fake-bin.ts"
 import { Repo, Sandbox, write } from "./helpers.ts"
 import { DAY, fakeProc, hermesDb, nowSec, sampleConfig } from "./hs-helpers.ts"
-import { backupRules, configuredRefs, containerMemory, isConfigured, lastDailyPrune, parseDockerSize, parseLinked, parseMeminfo, parseRef, ruleFor } from "../scripts/hs_survey.ts"
+import { backupRules, configuredRefs, parseLinked, ruleFor } from "../scripts/hs_survey.ts"
+import { isConfigured, parseRef } from "../scripts/lib/image_refs.ts"
 
 describe("이미지 판정(homeserver-cleanup 에서 옮김)", () => {
   test("레지스트리 포트의 콜론은 태그로 읽지 않고, 태그와 digest 를 나눈다", () => {
@@ -68,58 +68,15 @@ describe("백업 규칙(homeserver-cleanup 에서 옮김)", () => {
 })
 
 describe("메모리와 기타 해석", () => {
-  test("meminfo 에서 여유 메모리와 스왑 사용량을 바이트로 읽는다", () => {
-    assert.deepEqual(parseMeminfo("MemTotal: 1000 kB\nMemAvailable: 400 kB\nSwapTotal: 200 kB\nSwapFree: 50 kB\n"), {
-      mem_total: 1024000,
-      mem_available: 409600,
-      swap_total: 204800,
-      swap_used: 153600,
-    })
-  })
-
-  test("docker stats 와 inspect 한도를 이름으로 합친다", () => {
-    assert.equal(parseDockerSize("95.5MiB"), Math.round(95.5 * 1024 * 1024))
-    const rows = containerMemory('{"Name":"web","MemUsage":"100MiB / 384MiB"}\n{"Name":"free","MemUsage":"1GiB / 7.6GiB"}\n', "/web 402653184 805306368\n/free 0 0\n")
-    assert.deepEqual(rows[0], { name: "free", usage: 1024 ** 3, limit: null, swap_limit: null })
-    assert.deepEqual(rows[1], { name: "web", usage: 100 * 1024 ** 2, limit: 402653184, swap_limit: 805306368 })
-  })
-
-  test("매일 정리 시각은 지금보다 앞선 가장 최근 시각이다", () => {
-    const now = new Date(2026, 10, 21, 2, 0)
-    assert.equal(lastDailyPrune(now, "03:00"), new Date(2026, 10, 20, 3, 0).getTime() / 1000)
-    assert.equal(lastDailyPrune(new Date(2026, 10, 21, 4, 0), "03:00"), new Date(2026, 10, 21, 3, 0).getTime() / 1000)
-  })
-
   test("연결 조회 출력의 탭과 줄로 나뉜 id 를 모으고 NULL 은 뺀다", () => {
     assert.deepEqual(parseLinked("a\tb\nNULL\tc\n\nb\n"), ["a", "b", "c"])
   })
 })
 
-const IMAGES = JSON.stringify([
-  { Id: "sha256:used", RepoTags: ["app:1"], RepoDigests: [], Created: "2026-11-01T00:00:00Z", Size: 100 },
-  { Id: "sha256:old", RepoTags: ["app:0"], RepoDigests: [], Created: "2026-10-01T00:00:00Z", Size: 50 },
-  { Id: "sha256:conf", RepoTags: ["browser:v2"], RepoDigests: [], Created: "2026-10-02T00:00:00Z", Size: 70 },
-])
-
-const DOCKER: FakeRule[] = [
-  { args: ["info"], stdout: "27.0\n" },
-  { args: ["system", "df"], stdout: '{"Type":"Images","Size":"220B","Reclaimable":"120B"}\n' },
-  { args: ["ps", "-aq"], stdout: "c1\n" },
-  { args: ["ps", "-q"], stdout: "c1\n" },
-  { args: ["inspect", "{{.Image}} {{.Config.Image}}"], stdout: "sha256:used app:1\n" },
-  { args: ["inspect", "{{.Name}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}"], stdout: "/app 402653184 805306368\n" },
-  { args: ["image", "ls"], stdout: "sha256:used\nsha256:old\nsha256:conf\n" },
-  { args: ["image", "inspect"], stdout: IMAGES },
-  { args: ["volume", "ls"], stdout: "v1\nv2\n" },
-  { args: ["stats"], stdout: '{"Name":"app","MemUsage":"380MiB / 384MiB"}\n' },
-]
-
 // 가상 홈서버 하나를 만든다. 저장소, 워크트리, 백업, 휴지통, Hermes 세션, 가짜 /proc
 function homeserver(opts: { worktreeBusy?: boolean; unreadable?: boolean; linkedFails?: boolean } = {}) {
   const box = new Sandbox("hss-")
   const cfg = sampleConfig(box.root)
-  box.fake("docker", DOCKER)
-  box.fake("journalctl", [{ args: ["--disk-usage"], stdout: "Archived and active journals take up 1.2G in the file system.\n" }])
   box.fake("linked-sessions", opts.linkedFails ? [{ code: 1, stderr: "db down" }] : [{ stdout: "linked-1\tNULL\n" }])
   box.fake("flock", [{ code: 75 }])
   // 운영 checkout: main 하나, 머지된 브랜치 하나, 머지된 워크트리 하나
@@ -135,12 +92,6 @@ function homeserver(opts: { worktreeBusy?: boolean; unreadable?: boolean; linked
   write(join(cfg.backup.root, "db/a/x"), "aa")
   write(join(cfg.backup.root, "db/b/x"), "bb")
   write(join(cfg.backup.root, "oneoff-20261001/x"), "cc")
-  write(join(box.home, ".local/share/Trash/info/f.trashinfo"), "[Trash Info]\nDeletionDate=2026-11-01T10:00:00\n")
-  write(join(box.home, ".local/share/Trash/files/f"), "zz")
-  write(join(box.home, "ci/logs/1.log"), "log")
-  write(join(box.home, ".hermes.failed-20261118T042930Z/.env"), "X=1")
-  write(join(box.home, "notes.bak/a"), "a")
-  for (let i = 0; i < 12; i++) write(join(box.home, `big-${String(i).padStart(2, "0")}/f`), "x".repeat(8192 * (i + 2)))
   const old = nowSec() - 40 * DAY
   hermesDb(join(cfg.hermes.data, "state.db"), [
     ["root-old", null, "cron", old],
@@ -165,81 +116,39 @@ function survey(h: ReturnType<typeof homeserver>, extra: string[] = []) {
 }
 
 describe("hs_survey 명령", () => {
-  test("모든 절이 나오고 메모리 네 항목이 있다(REQ5, REQ8)", () => {
+  test("설정에 적은 항목의 절만 나온다(REQ3)", () => {
     const h = homeserver()
     const s = survey(h, ["--no-fetch"])
-    for (const key of ["host", "memory", "docker", "backups", "paths", "cache_dirs", "trash", "journal", "snaps", "git", "sessions", "hermes"]) assert.ok(key in s, key)
-    assert.equal(s.memory.mem_available, 2000000 * 1024)
-    assert.equal(s.memory.swap_used, 1000000 * 1024)
-    assert.deepEqual(s.memory.containers[0], { name: "app", usage: 380 * 1024 ** 2, limit: 402653184, swap_limit: 805306368 })
-    assert.deepEqual(
-      s.memory.swap_top.map((p: any) => p.name),
-      ["other", "shell"],
-    )
-    assert.equal(s.journal, "1.2G")
-    assert.deepEqual(
-      s.docker.unused_images.map((i: any) => [i.id, i.configured, i.running_other_version]),
-      [
-        ["sha256:old", false, true],
-        ["sha256:conf", true, false],
-      ],
-    )
+    assert.deepEqual(Object.keys(s).sort(), ["backups", "configured_refs", "git", "hermes", "sessions"])
+    assert.deepEqual(s.configured_refs, ["browser:v2"])
     assert.deepEqual(s.backups.rows.map((r: any) => [r.label, r.rule]).sort(), [
       ["db", "최신 1개"],
       ["oneoff-20261001", null],
     ])
-    assert.ok(s.paths.some((p: any) => p.path === "~/ci/logs" && p.owner === "CI 실행 스크립트"))
-    assert.equal(s.trash[0].moved, "2026-11-01T10:00:00")
+    writeFileSync(h.cfgFile, JSON.stringify({ host: "h", backup: { root: h.cfg.backup.root } }))
+    const part = survey(h, ["--no-fetch"])
+    assert.deepEqual(Object.keys(part).sort(), ["backups", "sessions"])
+    assert.ok(part.backups.rows.every((r: any) => r.rule === null) && part.backups.rules_found === false)
   })
 
-  test("홈 아래 큰 폴더 상위와, 순위 밖이어도 사본 이름(.failed-, .bak)을 낸다(묶음 8)", () => {
-    const s = survey(homeserver(), ["--no-fetch"])
-    const rows = s.home_dirs.rows
-    assert.deepEqual(
-      rows.slice(0, 3).map((r: any) => r.name),
-      ["big-11", "big-10", "big-09"],
-    )
-    assert.ok(rows.slice(0, 10).every((r: any) => r.size > 0))
-    const copies = rows
-      .filter((r: any) => r.copy)
-      .map((r: any) => r.name)
-      .sort()
-    assert.deepEqual(copies, [".hermes.failed-20261118T042930Z", "notes.bak"])
-    assert.equal(rows.length, 12)
-  })
-
-  test("docker ps 가 실패하면 실행 차단(3)이 되고 홈서버의 어떤 삭제도 돌지 않는다(REQ12, 리뷰 P2)", () => {
+  test("설정이 가리키는 이미지를 하나도 찾지 못하거나 checkout 이 없으면 오류다(REQ3)", () => {
     const h = homeserver()
-    h.box.fake("docker", [{ args: ["ps", "-aq"], code: 1, stderr: "down" }, ...DOCKER])
+    rmSync(join(h.cfg.checkout, "services"), { recursive: true })
+    assert.match(survey(h, ["--no-fetch"]).configured_refs.error, /이미지를 가리키는 파일을 하나도 찾지 못했다/)
+    h.cfg.checkout = join(h.box.root, "none")
+    writeFileSync(h.cfgFile, JSON.stringify(h.cfg))
+    assert.match(survey(h, ["--no-fetch"]).configured_refs.error, /checkout 폴더가 없다/)
+  })
+
+  test("보관 규칙 표를 읽지 못하거나 백업 루트 아래에 홈이나 checkout 이 있으면 백업 조사는 실패다(REQ3)", () => {
+    const h = homeserver()
+    rmSync(join(h.cfg.checkout, "docs/rules.md"))
+    assert.match(survey(h, ["--no-fetch"]).backups.error, /보관 규칙 표를 읽지 못했다/)
+    h.cfg.backup.root = h.box.root
+    writeFileSync(h.cfgFile, JSON.stringify(h.cfg))
     const s = survey(h, ["--no-fetch"])
-    assert.equal(s.docker.error, "docker ps 가 실패했다")
-    const file = write(join(h.box.root, "survey.json"), JSON.stringify(s))
-    const out = (n: string) => join(h.box.root, n)
-    const c = h.box.run("hs_classify", [
-      file,
-      "--config",
-      h.cfgFile,
-      "--images-out",
-      out("images.tsv"),
-      "--git-out",
-      out("git.json"),
-      "--hermes-out",
-      out("hermes.tsv"),
-      "--orphans-out",
-      out("orphans.json"),
-      "--clearance-out",
-      out("clear.json"),
-    ])
-    assert.equal(c.code, 3, c.stderr)
-    assert.match(c.stdout, /## 실행 차단 \(필수 조사가 실패했다\. 홈서버는 아무것도 지우지 않는다\)\n- Docker 이미지: docker ps 가 실패했다/)
-    // 다른 범주의 삭제 입력도 비어 있고, clearance 가 차단을 담아 hs_delete --apply 가 거부한다
-    assert.equal(readFileSync(out("images.tsv"), "utf8"), "")
-    assert.equal(readFileSync(out("hermes.tsv"), "utf8"), "")
-    assert.deepEqual(JSON.parse(readFileSync(out("git.json"), "utf8")), [])
-    assert.deepEqual(JSON.parse(readFileSync(out("orphans.json"), "utf8")).orphans, [])
-    assert.equal(JSON.parse(readFileSync(out("clear.json"), "utf8")).blocked[0].category, "Docker 이미지")
-    const del = h.box.run("hs_delete", ["trash", "--clearance", out("clear.json"), "--apply", "f"])
-    assert.equal(del.code, 5)
+    assert.match(s.backups.error, /백업 루트 아래에 다른 용도의 폴더가 있다/)
+    assert.deepEqual(s.backups.rows, [])
   })
 
   test("조사 전후로 파일 목록이 같다(REQ5)", () => {
