@@ -7,7 +7,7 @@ import { beforeEach, describe, test } from "node:test"
 import type { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import { git, gitRepo, run, states, step, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
 import { github } from "../lib/github/port.ts"
-import { itemActivity, type ActivityInput, type PrSnapshot } from "./board-activity.ts"
+import { currentBranch, itemActivity, type ActivityInput, type PrSnapshot } from "./board-activity.ts"
 import { main as syncMain } from "./board-sync.ts"
 import { main as tidyMain } from "./board-tidy.ts"
 
@@ -81,6 +81,51 @@ describe("동기화와 아침 정리가 같은 값을 내는 자리", () => {
       assert.equal(byId("a").status, expected)
     })
   }
+
+  test("branch 칸이 빈 항목의 워크트리가 남아 있으면 합친 항목을 두 명령 모두 doing 으로 두고, 동기화한 뒤에도 정리를 되돌린다", async () => {
+    git(tmp, "worktree", "add", "-q", "-b", "feat/a", join(tmp, "wt"))
+    save(ask("a", { worktree: "wt", workers: [worker("impl", "wt", "d1", { status: "done", branch: null, endedAt: "2026-01-02" })] }), ask("b"))
+    await pick()
+    assert.deepEqual([byId("a").absorbed, byId("a").status], [["b"], "doing"])
+    await sync()
+    assert.equal(byId("a").status, "doing")
+    assert.match((await tidy(["undo"])).stdout, /BOARD-TIDY-UNDO 1/)
+    assert.deepEqual(
+      items().map((item) => [item.id, item.absorbed]),
+      [
+        ["a", undefined],
+        ["b", undefined],
+      ],
+    )
+  })
+
+  test("폴더 이름이 같은 워크트리가 둘이면 두 명령 모두 두 브랜치를 살아 있는 것으로 보고 항목을 닫지 않는다", async () => {
+    git(tmp, "worktree", "add", "-q", "-b", "feat/first", join(tmp, "p/same"))
+    git(tmp, "worktree", "add", "-q", "-b", "feat/second", join(tmp, "q/same"))
+    const finished = { status: "doing", details: [step("1. 조사", true)] }
+    save(
+      ask("a", { branch: "feat/first" }),
+      ask("b"),
+      ask("second", { branch: "feat/second" }),
+      ask("first-finished", { branch: "feat/first", ...finished }),
+      ask("second-finished", { branch: "feat/second", ...finished }),
+    )
+    await sync()
+    assert.deepEqual(
+      items().map((item) => [item.id, item.status]),
+      [
+        ["a", "doing"],
+        ["b", "wait"],
+        ["second", "doing"],
+        ["first-finished", "doing"],
+        ["second-finished", "doing"],
+      ],
+    )
+    await pick()
+    assert.deepEqual([byId("a").absorbed, byId("a").status], [["b"], "doing"])
+    await sync()
+    assert.equal(byId("a").status, "doing")
+  })
 })
 
 describe("동기화와 아침 정리가 다르게 정하는 자리", () => {
@@ -114,45 +159,6 @@ describe("동기화와 아침 정리가 다르게 정하는 자리", () => {
     assert.deepEqual([byId("b").status, (byId("b").workers as Json[])[0].status], ["wait", "lost"])
   })
 
-  // 정리는 항목의 branch 칸만 보고, 동기화는 worktree 칸의 워크트리가 지금 연 브랜치를 먼저 본다
-  test("branch 칸이 빈 항목의 워크트리가 남아 있으면 정리가 wait 로 둔 합친 항목을 동기화가 doing 으로 바꾼다", async () => {
-    git(tmp, "worktree", "add", "-q", "-b", "feat/a", join(tmp, "wt"))
-    save(ask("a", { worktree: "wt", workers: [worker("impl", "wt", "d1", { status: "done", branch: null, endedAt: "2026-01-02" })] }), ask("b"))
-    await pick()
-    assert.deepEqual([byId("a").absorbed, byId("a").status], [["b"], "wait"])
-    await sync()
-    assert.equal(byId("a").status, "doing")
-  })
-
-  // 동기화는 워크트리를 폴더 이름으로 모아, 이름이 같은 폴더가 둘이면 git 목록에서 뒤에 나온 브랜치만 남긴다
-  test("폴더 이름이 같은 워크트리가 둘이면 동기화는 앞 브랜치를 없는 것으로, 정리는 있는 것으로 본다", async () => {
-    git(tmp, "worktree", "add", "-q", "-b", "feat/first", join(tmp, "p/same"))
-    git(tmp, "worktree", "add", "-q", "-b", "feat/second", join(tmp, "q/same"))
-    const finished = { status: "doing", details: [step("1. 조사", true)] }
-    save(
-      ask("a", { branch: "feat/first" }),
-      ask("b"),
-      ask("second", { branch: "feat/second" }),
-      ask("closed", { branch: "feat/first", ...finished }),
-      ask("kept", { branch: "feat/second", ...finished }),
-    )
-    await sync()
-    assert.deepEqual(
-      items().map((item) => [item.id, item.status]),
-      [
-        ["a", "wait"],
-        ["b", "wait"],
-        ["second", "doing"],
-        ["closed", "done"],
-        ["kept", "doing"],
-      ],
-    )
-    await pick()
-    assert.deepEqual([byId("a").absorbed, byId("a").status], [["b"], "doing"])
-    await sync()
-    assert.equal(byId("a").status, "wait")
-  })
-
   test("board.auto_advance 를 읽지 못하면 두 명령 모두 상태를 정하지 않고, 이유는 동기화만 알린다", async () => {
     save(ask("a", { status: "doing", details: [step("1. 구현", false)] }), ask("b"))
     const broken = () => writeFileSync(join(tmp, ".orch/config.json"), JSON.stringify({ board: { auto_advance: "no" } }))
@@ -168,6 +174,28 @@ describe("동기화와 아침 정리가 다르게 정하는 자리", () => {
 })
 
 describe("동기화가 넘기는 값", () => {
+  // 항목 a 는 p/same 의 feat/first 이고, 다른 작업인 q/same 의 feat/second 에는 머지된 PR 8 이 있다
+  const finishedRow = (rest: Json = {}) => ({ workers: [worker("impl", "same", "d1", { status: "done", branch: "feat/first", endedAt: "2026-01-02", ...rest })] })
+  const sameFolders: [string, boolean, Json][] = [
+    ["worktree 칸", false, {}],
+    ["worker 줄", false, finishedRow()],
+    ["단계 묶음이 있는 worker 줄", false, { ...finishedRow({ stages: "merge=2" }), stages: "merge=1", details: [step("1. 앞 PR 머지", false), step("2. 후속 PR 머지", false)] }],
+    ["worktree 칸", true, {}],
+    ["worker 줄", true, finishedRow()],
+  ]
+  for (const [name, detached, rest] of sameFolders) {
+    const state = detached ? "둘이고 자기 폴더가 브랜치를 놓았으면(rebase 중)" : "둘이면"
+    test(`폴더 이름이 같은 워크트리가 ${state} ${name}에 함께 적힌 브랜치를 지켜, 다른 작업의 머지된 PR 을 연결하거나 항목을 닫지 않는다`, async () => {
+      git(tmp, "worktree", "add", "-q", ...(detached ? ["--detach"] : ["-b", "feat/first"]), join(tmp, "p/same"))
+      git(tmp, "worktree", "add", "-q", "-b", "feat/second", join(tmp, "q/same"))
+      Object.assign(states, { 8: "MERGED", "info:8": { title: "다른 작업", headRefName: "feat/second" }, list: [{ number: 8, headRefName: "feat/second", title: "다른 작업", state: "MERGED" }] })
+      save(ask("a", { status: "doing", worktree: "same", branch: "feat/first", details: [step("1. 구현", true)], ...rest }))
+      await sync()
+      const { status, branch, pr } = byId("a")
+      assert.deepEqual([status, branch, pr], ["doing", "feat/first", undefined])
+    })
+  }
+
   test("단계를 모두 끝낸 기능 항목은 worker 가 끝난 틱이 아니라 다음 틱에 닫는다", async () => {
     git(tmp, "worktree", "add", "-q", "-b", "feat/a", join(tmp, "wt"))
     save(ask("a", { status: "doing", feature: "x/y", "feature-final-report": "d0", details: [step("1. 구현", true)], workers: [worker("impl", "wt", "d1", { branch: null })] }))
@@ -195,8 +223,8 @@ describe("itemActivity", () => {
       asked.push(pr)
       return prs[pr] ?? { state: null, draft: false }
     }
-    const repo = { gone: (name: string) => name !== "wt", autoAdvance }
-    return { ...itemActivity(repo, item, { branch: "", liveBranches: new Set(["feat/a"]), skipPrs: new Set(), snapshot, ...input }), asked }
+    const repo = { branches: new Map<string, string[]>(), checkedOut: new Set(["feat/a"]), gone: (name: string) => name !== "wt", autoAdvance }
+    return { ...itemActivity(repo, item, { skipPrs: new Set(), snapshot, ...input }), asked }
   }
 
   test("worker 를 적힌 줄, 도는 줄, 남은 폴더, 남은 브랜치로 나눠 낸다", () => {
@@ -209,9 +237,33 @@ describe("itemActivity", () => {
       ["이번에 끝나는 줄", row("wt"), { ends: { d1: "done" } }, { listed: true }],
       ["줄이 없는 옛 항목의 폴더", { worktree: "wt" }, {}, { listed: true, folder: true, alive: true }],
       ["끝난 줄이 있는 항목의 폴더", { worktree: "wt", ...row("wt", { status: "done" }) }, {}, { folder: true }],
-      ["대표 브랜치의 워크트리", {}, { branch: "feat/a" }, { branch: true, alive: true }],
+      ["대표 브랜치의 워크트리", { branch: "feat/a" }, {}, { branch: true, alive: true }],
     ]
     for (const [name, item, input, expected] of cases) assert.deepEqual(look(ask("a", item), input).worker, { ...none, ...expected }, name)
+  })
+
+  test("브랜치는 worktree 의 워크트리가 연 것이고, 없으면 적힌 branch 다. 폴더 이름이 겹치면 적힌 branch 를 먼저 고른다", () => {
+    const repo = {
+      branches: new Map([
+        ["wt", ["feat/open"]],
+        ["same", ["feat/first", "feat/second"]],
+        ["detached", ["", "feat/second"]],
+      ]),
+    }
+    const cases: [Json, string][] = [
+      [{ worktree: "wt", branch: "feat/a" }, "feat/open"],
+      [{ worktree: "wt" }, "feat/open"],
+      [{ worktree: "없음", branch: "feat/a" }, "feat/a"],
+      [{ branch: "feat/a" }, "feat/a"],
+      [{ worktree: "same", branch: "feat/first" }, "feat/first"],
+      [{ worktree: "same", branch: "feat/second" }, "feat/second"],
+      [{ worktree: "same", branch: "feat/a" }, "feat/a"],
+      [{ worktree: "detached", branch: "feat/first" }, "feat/first"],
+      [{ worktree: "detached" }, "feat/second"],
+      [{ worktree: "same" }, "feat/second"],
+      [{}, ""],
+    ]
+    for (const [item, expected] of cases) assert.equal(currentBranch(repo, item), expected, JSON.stringify(item))
   })
 
   test("뺀 PR 은 묻지 않고, 나머지 가운데 하나라도 읽지 못하면 상태를 정하지 않는다", () => {
