@@ -10,6 +10,8 @@ import { orchWord } from "../lib/commands.ts"
 import { shQuote } from "../lib/py.ts"
 import { activeHandles, handover, matchingSpecs } from "../lib/worker/sessions.ts"
 import { withGitHub } from "../lib/github/port.ts"
+import { recordHistory } from "../lib/launch/launch-history.ts"
+import type { LaunchHistory } from "../lib/launch/launch-history.schema.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { main as adopt } from "./adopt-sessions.ts"
 import { fakeBin } from "../../tests/fixtures/fake-bin.ts"
@@ -376,11 +378,19 @@ for (const target of [
       },
       ...rules,
     ])
+    await inProcess(
+      () => {
+        recordHistory(repo, { dispatch: "ctx_f", task: "task_r", run: "run_a", worktree, at: "2026-12-01T00:00:00Z" } as LaunchHistory)
+        return 0
+      },
+      { runner: answer, env: { ORCH_DIR: undefined } },
+    )
     const command = `${orchWord(PATH)} worker launch --spec ${shQuote(spec)} --repo ${shQuote(repo)} --task task_r --run run_a`
     const json = await run(["--json"])
     assert.equal(json.status, 0, json.stderr)
     const [found] = JSON.parse(json.stdout).restartable
     assert.deepEqual(found.commands, [command])
+    assert.equal(orca.calls().filter((c) => c.argv.includes("worker-show")).length, 1)
     assert.match(found.note, new RegExp(target.why))
     const text = await run()
     assert.equal(text.status, 0, text.stderr)

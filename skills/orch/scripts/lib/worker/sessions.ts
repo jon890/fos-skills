@@ -4,6 +4,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join, resolve, relative, sep } from "node:path"
 import { github, jsonResult } from "../github/port.ts"
+import { lastLaunchOfTask } from "../launch/launch-history.ts"
 import { readLaunch } from "../launch/launched.ts"
 import { orcaJson } from "../orca.ts"
 import { allWorkers, rowHandles } from "../cleanup/ownership.ts"
@@ -62,7 +63,8 @@ export async function discoverSessions(repo: string): Promise<Session[]> {
 // 다시 띄울 worker. limited 는 살아 있는 dispatch 인데 화면이 사용 한도 안내에서 멈춘 것, restart 는 Task 가 ready 인데
 // 마지막 dispatch 가 failed 이고 그 터미널이 열려 있지 않은 것(재부팅으로 터미널과 루프가 사라진 경우)이다.
 // commands 는 부를 명령 한 줄이다. limited 는 `orch worker relaunch`, restart 는 앞 세션을 이어 같은 Task 에 잇는 `orch worker resume` 이다.
-// resume 이 받지 않는 restart(구조화 worker, claude 와 codex 밖의 에이전트)는 같은 Task 에 새로 띄우는 `orch worker launch` 이고 note 가 이유와 먼저 할 일이다
+// resume 이 받지 않는 restart(구조화 worker, claude 와 codex 밖의 에이전트)는 같은 Task 에 새로 띄우는 `orch worker launch` 이고 note 가 이유와 먼저 할 일이다.
+// 그 Task 의 띄우기 이력이 없으면 launch --task 도 거절되므로 같은 워크트리에 새 Task 로 띄우는 명령이다
 export type Stuck = {
   kind: "limited" | "restart"
   terminal: string | null
@@ -153,7 +155,7 @@ function resumeCommand(dispatch: string): string {
 
 // 끊긴 worker 를 다시 띄우는 명령. resume 이 거절하는 worker(worker/resume-worker.ts 의 judge)면 새로 띄우는 명령과 이유다.
 // worker 를 읽지 못하면 resume 을 낸다. resume 이 이유와 다음 명령을 낸다
-function restartCommands(repo: string, stuck: Pick<Stuck, "dispatch" | "task" | "run" | "branch" | "agent">): Pick<Stuck, "commands" | "note"> {
+function restartCommands(repo: string, stuck: Pick<Stuck, "dispatch" | "task" | "run" | "worktree" | "branch" | "agent">): Pick<Stuck, "commands" | "note"> {
   const resume = { commands: [resumeCommand(stuck.dispatch)] }
   const shown = orcaJson<unknown>(["orchestration", "worker-show", "--dispatch", stuck.dispatch])
   if (!shown.ok) return resume
@@ -168,9 +170,16 @@ function restartCommands(repo: string, stuck: Pick<Stuck, "dispatch" | "task" | 
   if (!why) return resume
   const specs = matchingSpecs(pathOf("specs", repo), stuck.branch)
   const spec = recorded?.spec ?? (specs.length === 1 ? specs[0] : "<지시서 경로>")
-  const command = [orchWord(), "worker", "launch", "--spec", shQuote(spec), "--repo", shQuote(repo), "--task", shQuote(stuck.task), ...(stuck.run ? ["--run", shQuote(stuck.run)] : [])]
+  // launch --task 는 이력에서 그 Task 의 워크트리를 읽고, 이력이 없으면 거절한다
+  const known = lastLaunchOfTask(repo, stuck.task) !== null
+  const where = known ? ["--repo", shQuote(repo), "--task", shQuote(stuck.task)] : ["--worktree", shQuote(stuck.worktree)]
+  const command = [orchWord(), "worker", "launch", "--spec", shQuote(spec), ...where, ...(stuck.run ? ["--run", shQuote(stuck.run)] : [])]
   return {
-    note: `resume 은 이 worker 를 받지 않는다(${why}). ${orchWord()} worker --help 의 "끊긴 worker 다시 띄우기" 대로 지시서에 "재개" 절을 쓴 뒤 아래 명령을 부른다`,
+    note:
+      `resume 은 이 worker 를 받지 않는다(${why}). ${orchWord()} worker --help 의 "끊긴 worker 다시 띄우기" 대로 지시서에 "재개" 절을 쓴 뒤 아래 명령을 부른다` +
+      (known
+        ? ""
+        : `. 띄우기 이력이 없어 같은 Task 로는 띄울 수 없고 새 Task 가 생긴다. worker 가 뜨면 옛 Task 를 \`orca orchestration task-update --id ${shQuote(stuck.task)} --status failed --result cancelled\` 로 닫는다`),
     commands: [command.join(" ")],
   }
 }

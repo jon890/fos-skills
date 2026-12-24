@@ -11,6 +11,8 @@ import { memoryOf } from "../../../tests/fixtures/github-spec.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 import { withGitHub } from "../github/port.ts"
+import { recordHistory } from "../launch/launch-history.ts"
+import type { LaunchHistory } from "../launch/launch-history.schema.ts"
 import { discoverAll, limitedScreen } from "./sessions.ts"
 import type { Stuck } from "./sessions.ts"
 
@@ -59,8 +61,14 @@ describe("사용 한도 화면", () => {
 })
 
 describe("다시 띄울 worker 의 명령", () => {
-  // Task 가 ready 이고 마지막 dispatch ctx_f 가 failed 인 저장소에서 찾은 것. shown 은 worker-show 의 worker 칸이고 null 이면 조회가 실패한다
-  async function restart(t: { after(fn: () => void): void }, agent: string, shown: Record<string, unknown> | null, specs = ["feat.md"]): Promise<{ found: Stuck[]; repo: string }> {
+  // Task 가 ready 이고 마지막 dispatch ctx_f 가 failed 인 저장소에서 찾은 것. shown 은 worker-show 의 worker 칸이고 null 이면 조회가 실패한다. history 가 false 면 띄우기 이력이 없다
+  async function restart(
+    t: { after(fn: () => void): void },
+    agent: string,
+    shown: Record<string, unknown> | null,
+    specs = ["feat.md"],
+    history = true,
+  ): Promise<{ found: Stuck[]; repo: string; worktree: string; shows: number }> {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "sessions-restart-")))
     t.after(() => rmSync(root, { recursive: true, force: true }))
     const repo = join(root, "repo")
@@ -88,14 +96,17 @@ describe("다시 띄울 worker 의 명령", () => {
     }
     const out = (code: number, stdout: string) => ({ code, stdout, stderr: "", timedOut: false })
     let found: Stuck[] = []
+    let shows = 0
     const done = await inProcess(
       () =>
         withGitHub(memoryOf({ state: { prs: {} } }), async () => {
+          if (history) recordHistory(repo, { dispatch: "ctx_f", task: "task_r", run: "run_a", worktree, at: "2026-12-01T00:00:00Z" } as LaunchHistory)
           found = (await discoverAll(repo)).restartable
           return 0
         }),
       {
         runner: (argv, opts, refuse) => {
+          if (argv[2] === "worker-show") shows += 1
           if (basename(argv[0]) === "orca")
             return argv[2] in answers ? out(0, JSON.stringify({ ok: true, result: answers[argv[2]] })) : out(1, JSON.stringify({ ok: false, error: { code: "failed", message: argv[2] } }))
           if (!argv.join(" ").endsWith("worktree list --porcelain")) return repoGit(refuse)(argv, opts)
@@ -105,7 +116,7 @@ describe("다시 띄울 worker 의 명령", () => {
       },
     )
     assert.equal(done.code, 0, done.stderr)
-    return { found, repo }
+    return { found, repo, worktree, shows }
   }
 
   for (const [label, agent, shown, why] of [
@@ -113,13 +124,20 @@ describe("다시 띄울 worker 의 명령", () => {
     ["구조화 worker", "claude", { agentTerminalHandle: "structworker_1", startOptions: { mode: { mode: "structured" }, agent: "claude" } }, "구조화 worker"],
   ] as const) {
     test(`resume 이 받지 않는 ${label}는 처음부터 같은 Task 에 새로 띄우는 명령과 이유를 낸다`, async (t) => {
-      const { found, repo } = await restart(t, agent, shown)
+      const { found, repo, shows } = await restart(t, agent, shown)
+      assert.equal(shows, 1)
       assert.equal(found.length, 1)
       assert.equal(found[0].commands.length, 1)
       assert.ok(found[0].commands[0].endsWith(` worker launch --spec ${join(repo, ".orch", "specs", "feat.md")} --repo ${repo} --task task_r --run run_a`), found[0].commands[0])
       assert.match(found[0].note ?? "", new RegExp(`resume 은 이 worker 를 받지 않는다\\(${why}\\).*"재개" 절`))
     })
   }
+
+  test("띄우기 이력이 없으면 거절되는 --task 대신 같은 워크트리에 새 Task 로 띄우는 명령과 옛 Task 를 닫는 명령을 낸다", async (t) => {
+    const { found, repo, worktree } = await restart(t, "grok", { agentTerminalHandle: "term_gone", startOptions: { agent: "grok" } }, ["feat.md"], false)
+    assert.ok(found[0].commands[0].endsWith(` worker launch --spec ${join(repo, ".orch", "specs", "feat.md")} --worktree ${worktree} --run run_a`), found[0].commands[0])
+    assert.match(found[0].note ?? "", /띄우기 이력이 없어 .*`orca orchestration task-update --id task_r --status failed --result cancelled`/)
+  })
 
   test("지시서를 하나로 정하지 못하면 자리만 남긴다", async (t) => {
     const { found } = await restart(t, "grok", { agentTerminalHandle: "term_gone", startOptions: { agent: "grok" } }, ["a.md", "b.md"])
