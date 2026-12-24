@@ -137,7 +137,8 @@ function parseDoc(path: string, source: string): Doc {
       trail.length = Math.min(trail.length, level - 2)
       while (trail.length < level - 2) trail.push("")
       trail.push(title)
-      sections.push({ key: trail.filter(Boolean).join(" > "), title, level, at: i + 1, lines: [] })
+      // 이 이름은 주석인 표시에 적힌다. 제목의 `-->` 를 그대로 두면 주석이 거기서 끝나 남은 절을 읽지 못한다
+      sections.push({ key: trail.filter(Boolean).join(" > ").replaceAll("-->", "→"), title, level, at: i + 1, lines: [] })
       return
     }
     if (heading) return
