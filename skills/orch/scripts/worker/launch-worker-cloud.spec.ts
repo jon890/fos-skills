@@ -68,6 +68,15 @@ for (const [name, args] of [
   })
 }
 
+test("맥에서 이미 도는 지시서를 다시 띄우면 대기 항목에 클라우드 표시를 달지 않고 이유를 알린다", async () => {
+  enable()
+  state({ workers: [{ dispatchId: "d1", taskId: "t1", dispatchStatus: "running" }], tasks: [{ id: "t1", spec }] })
+  const done = await start()
+  assert.equal(done.code, 0, both(done))
+  assert.match(done.stderr, /클라우드에서 시작하지 않는다. 같은 지시서의 worker 가 맥에서 돌고 있다/)
+  assert.equal(waits()[0].cloud, undefined)
+})
+
 test("같은 지시서가 클라우드에서 돌면 끈 저장소에서도 아무것도 만들지 않고 거절한다", async () => {
   running()
   env.ORCH_CAPACITY_FORCE = "open"

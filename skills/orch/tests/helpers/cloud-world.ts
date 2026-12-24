@@ -31,6 +31,10 @@ export function cloudWorld() {
     facts: PUBLIC_REPO as Record<string, unknown> | null,
     accounts: null as unknown,
     refused: [] as string[][],
+    // 저장소와 origin 의 브랜치, 살아 있는 worker 의 지시서 경로. null 이면 조회가 실패한다
+    localBranches: [] as string[] | null,
+    remoteBranches: [] as string[] | null,
+    live: [] as string[] | null,
     // 테스트가 더하는 답. null 이면 아래 기본 답으로 간다
     extra: null as ((argv: string[], opts: RunOptions) => RunResult | null) | null,
     github: memoryOf({ state: {} }),
@@ -51,11 +55,24 @@ export function cloudWorld() {
         world.refused.push(argv)
         return answer("", 127)
       }
+      const macWork = (argv: string[]): RunResult | null => {
+        const reply = (result: unknown) => (world.live === null ? answer("", 1) : answer(JSON.stringify({ ok: true, result })))
+        const refs = (names: string[]) => names.map((name) => `refs/heads/${name}\n`).join("")
+        if (argv.includes("for-each-ref")) return world.localBranches === null ? answer("", 128) : answer(refs(world.localBranches))
+        if (argv.includes("ls-remote")) {
+          if (world.remoteBranches === null) return answer("", 128)
+          return world.remoteBranches.some((name) => argv.at(-1) === `refs/heads/${name}`) ? answer("0\tref\n") : answer("", 2)
+        }
+        const scope = { source: argv.includes("--run") ? "flag" : "all" }
+        if (argv.includes("worker-list")) return reply({ workers: (world.live ?? []).map((_, at) => ({ taskId: `t${at}`, dispatchStatus: "running" })), scope, page: {} })
+        if (argv.includes("task-list")) return reply({ tasks: (world.live ?? []).map((path, at) => ({ id: `t${at}`, spec: path })), scope, page: {} })
+        return null
+      }
       const runner = fakePs((argv, opts = {}) => {
         const own = world.extra?.(argv, opts)
         if (own) return own
         if (basename(argv[0]) === "orca" && argv[1] === "account") return answer(JSON.stringify({ ok: true, result: world.accounts }))
-        return repoGit(refuse)(argv, opts)
+        return macWork(argv) ?? repoGit(refuse)(argv, opts)
       })
       world.github.state.repo.api = world.facts ?? undefined
       const probe = (command: string, args: string[]) => (command === "git" && args[0] === "remote" && world.remote ? { status: 0, stdout: `${world.remote}\n` } : { status: 1, stdout: "" })

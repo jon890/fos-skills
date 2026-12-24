@@ -19,10 +19,11 @@ import { claimStartRefusal, issueStartRefusal } from "../launch/claim-start.ts"
 import { editLaunchWaits, keepOffCloud, launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
 import { shortResource } from "../machine/machine-capacity.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
-import { liveSpecPaths, siblingSpecs } from "../spec/spec.ts"
+import { allLiveSpecPaths, liveSpecPaths, siblingSpecs } from "../spec/spec.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { boardItemOf, cloudBoardItem, cloudIssue, linkCloudIssue, takenItem } from "./board.ts"
 import { cloudEnabled, cloudSpecProblems, cloudVerdict, noteActive, roomLeft, withCloudLock, type CloudAccount, type Verdict } from "./gate.ts"
+import { macWork, remoteWork, type MacWork } from "./mac-work.ts"
 import { cloudPrompt } from "./prompt.ts"
 import { cloudRecords, cloudRefusal, editCloudRecords, failCloud, newCloudRecord, updateCloudRecord } from "./records.ts"
 import { refreshClone, startCloudSession, type CloudStart, type StartInput } from "./start.ts"
@@ -112,6 +113,8 @@ function heldBy(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | 
   }
 }
 
+const macReason = (work: NonNullable<MacWork>): string => ("found" in work ? work.found : `${work.unknown}. 맥에서 도는 일인지 몰라 시작하지 않는다`)
+
 // 시작 직전의 확인. 기다리는 동안 지시서, 맡음, 인계, 한도가 바뀔 수 있어 모두 다시 본다. 네트워크를 쓰는 확인은 뒤에 둔다
 async function ready(repo: string, row: LaunchWait, now: number, log: Say): Promise<Verdict<Ready>> {
   const no = (reason: string) => ({ ok: false as const, reason })
@@ -137,7 +140,11 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say): Prom
   if (!verdict.ok) return verdict
   const [problem] = cloudSpecProblems(meta, verdict.base)
   if (problem) return no(problem.text)
-  const active = siblingSpecs(row.spec!, liveSpecPaths(row.run ?? null) ?? [])
+  // 지시서를 띄운 뒤 코디네이터의 Run 이 바뀌었을 수 있어 모든 Run 을 본다
+  const live = allLiveSpecPaths()
+  const mac = macWork(repo, row.spec!, meta.branch!, live)
+  if (mac) return no(macReason(mac))
+  const active = siblingSpecs(row.spec!, live ?? [])
   const acked = optionValue(row.args, "--lint-ack") !== null
   const found = lintSpecs({ repo, specs: [row.spec!], active, base: verdict.base, recommend: fixedRecommend(null) }).find((one) => one.blocking && (!acked || one.kind === "클라우드"))
   if (found) return no(`지시서 검사가 막았다: ${renderFinding(found)}`)
@@ -146,6 +153,8 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say): Prom
   if (claim) return no(claim)
   const common = readCommonDocument(repo, { file: commonRefOf(row.spec!, repo) })
   if (common.errors.length) return no(`공통 지시서: ${common.errors[0]}`)
+  const remote = remoteWork(repo, meta.branch!)
+  if (remote) return no(macReason(remote))
   const clone = refreshClone(verdict.slug, verdict.base)
   if (!clone.ok) return clone
   return { ok: true, meta, title: spec.title ?? meta.branch!, body: spec.body, text, common: common.text, dir: clone.dir, base: verdict.base, account: verdict.account, settings: verdict.settings }
@@ -156,7 +165,10 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say): Prom
 async function reserve(repo: string, row: LaunchWait, input: Ready, now: number): Promise<Verdict> {
   return await locked(lockFile(repo), () => {
     const hold = heldBy(repo, row, input.meta) ?? nameTaken(repo, row, input.meta)
-    return hold ? { ok: false as const, reason: hold } : takeRoom(repo, row, input, now)
+    if (hold) return { ok: false as const, reason: hold }
+    // 복사본을 받는 사이 맥에서 먼저 떴을 수 있다. 잠금을 오래 쥐지 않게 원격은 다시 묻지 않고, worker 는 이 저장소의 Run 만 본다
+    const mac = macWork(repo, row.spec!, input.meta.branch!, liveSpecPaths(row.run ?? null) ?? allLiveSpecPaths())
+    return mac ? { ok: false as const, reason: macReason(mac) } : takeRoom(repo, row, input, now)
   })
 }
 

@@ -126,17 +126,61 @@ test("동시 수에 찼으면 항목과 이유를 남기고, 자리가 나면 �
 test("살아 있는 작업의 지시서가 지워졌거나 다른 저장소에 있으면 겹침 검사에서 빼고 시작한다", async () => {
   const other = world.addRepo("other")
   const live = [join(world.repo, "gone.md"), cloudSpec(other, "a")]
-  const extra = world.extra!
-  world.extra = (argv, opts) => {
-    const reply = (result: unknown) => answer(JSON.stringify({ ok: true, result }))
-    if (argv.includes("worker-list")) return reply({ workers: [{ dispatchId: "d1", taskId: "t1", dispatchStatus: "running" }], scope: { source: "flag" }, page: {} })
-    if (argv.includes("task-list")) return reply({ tasks: [{ id: "t1", spec: live.join("\n") }], scope: { source: "flag" }, page: {} })
-    return extra(argv, opts)
-  }
+  world.live = live
   await queue(world.repo, wait("a", { run: "run_a" }))
   assert.deepEqual([...(world.run(() => liveSpecPaths("run_a")) ?? [])].sort(), [...live].sort(), "두 경로 모두 활성 목록에 있다")
   await tick()
   assert.deepEqual([states(), waiting()], [["a running"], []])
+})
+
+for (const [name, change, reason] of [
+  ["맥에서 같은 지시서의 worker 가 돌고 있으면", () => void (world.live = [join(world.repo, "a.md")]), /같은 지시서의 worker 가 맥에서 돌고 있다/],
+  ["지시서의 로컬 브랜치가 있으면", () => void (world.localBranches = ["main", "feat/a"]), /로컬 브랜치 feat\/a 가 이미 있다/],
+  ["원격에 같은 이름의 브랜치만 있어도", () => void (world.remoteBranches = ["feat/a"]), /원격 브랜치 origin\/feat\/a 가 이미 있다/],
+  ["살아 있는 worker 의 목록을 읽지 못하면", () => void (world.live = null), /목록을 읽지 못했다/],
+  ["로컬 브랜치를 읽지 못하면", () => void (world.localBranches = null), /로컬 브랜치를 읽지 못했다/],
+  ["원격 브랜치를 읽지 못하면", () => void (world.remoteBranches = null), /있는지 읽지 못했다/],
+] as const) {
+  test(`${name} 클라우드에서 시작하지 않고 이유를 남기며, 풀리면 다음 틱에 시작한다`, async () => {
+    await queue(world.repo, wait("a"))
+    change()
+    await tick()
+    assert.deepEqual([started.length, states(), waiting()], [0, [], ["a"]])
+    assert.match(launchWaits(world.repo)[0].cloudBlocked!, reason)
+    Object.assign(world, { live: [], localBranches: ["feat/a/other"], remoteBranches: [] })
+    await tick()
+    assert.deepEqual([started.length, waiting()], [1, []])
+  })
+}
+
+for (const [name, change] of [
+  ["worker", () => void (world.live = [join(world.repo, "a.md")])],
+  ["로컬 브랜치", () => void (world.localBranches = ["feat/a"])],
+] as const) {
+  test(`복사본을 받는 사이 맥에 같은 일의 ${name} 가 생기면 시작하지 않는다`, async () => {
+    await queue(world.repo, wait("a"))
+    const answers = world.extra!
+    const clone = cloudClone("octo/app")
+    world.extra = (argv, opts) => {
+      if (argv[0] === "git" && (argv.includes(clone) || opts.cwd === clone)) change()
+      return answers(argv, opts)
+    }
+    await tick()
+    assert.deepEqual([started.length, states(), waiting()], [0, [], ["a"]])
+    assert.match(launchWaits(world.repo)[0].cloudBlocked!, /맥에서/)
+  })
+}
+
+test("시작에 실패해 맥으로 되돌아온 작업은 브랜치나 worker 가 있어도 새 확인에 막히지 않고 맥에서 다시 띄운다", async () => {
+  result = () => ({ kind: "none", reason: "폴더를 신뢰하지 않았다" })
+  await queue(world.repo, wait("a"))
+  await tick()
+  Object.assign(world, { live: [join(world.repo, "a.md")], localBranches: ["feat/a"], remoteBranches: ["feat/a"] })
+  short = null
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  await tick()
+  assert.deepEqual([started.length, replayed], [1, ["a"]])
+  assert.equal(launchWaits(world.repo)[0].cloudBlocked, undefined)
 })
 
 test("한 항목의 확인이 예외로 끝나면 그 항목에 이유를 남기고 다음 항목을 시작한다", async () => {

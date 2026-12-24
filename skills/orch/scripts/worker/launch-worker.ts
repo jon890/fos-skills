@@ -240,7 +240,7 @@ import { checkInstallPaths } from "../lib/install-record.ts"
 import { checkLaunchSettings } from "../lib/accounts/model-check.ts"
 import { claudeGeneration, codexGeneration, parseModel, pinnedCheck, readCodexModels, sameFamily, type Generation, type WorkerHome } from "../lib/accounts/model-generation.ts"
 import { claudeModelOf } from "../lib/usage/tokens-claude.ts"
-import { defaultBase, git, mainCheckout } from "../lib/git.ts"
+import { defaultBase, git, mainCheckout, remoteBranch } from "../lib/git.ts"
 import { lintLine } from "../lib/help/spec.ts"
 import { launchNext } from "../lib/help/worker.ts"
 import { launchesAt, readLaunch, recordLaunch, type CandidateOverride, type Effective } from "../lib/launch/launched.ts"
@@ -283,6 +283,7 @@ import { recordLimitCycles } from "../lib/usage/limit-cycles.ts"
 import { allocateRouting, type RoutingAllocation } from "../lib/usage/routing-allocation.ts"
 import { claimStartRefusal } from "../lib/launch/claim-start.ts"
 import { cloudEnabled, cloudVerdict } from "../lib/cloud/gate.ts"
+import { macWork } from "../lib/cloud/mac-work.ts"
 import { cloudRefusal } from "../lib/cloud/records.ts"
 import {
   admitLaunch,
@@ -1573,7 +1574,10 @@ function cloudWish(a: Args, repo: string, remote: boolean): { ok: true; model: s
     [a.noPr, "--no-pr"],
     [remote, "원격 선택"],
   ].filter(([on]) => on)
-  return given.length ? { ok: false, reason: `${given.map(([, name]) => name).join(", ")} 이(가) 있어 맥에서만 띄운다` } : { ok: true, model: spec.meta.worker.model }
+  if (given.length) return { ok: false, reason: `${given.map(([, name]) => name).join(", ")} 이(가) 있어 맥에서만 띄운다` }
+  // 맥에서 이미 도는 일이면 표시하지 않는다. 읽지 못했으면 표시를 두고, 시작 직전에 루프가 다시 본다
+  const mac = spec.meta.branch ? macWork(repo, a.spec, spec.meta.branch, liveSpecPaths(a.run || null)) : null
+  return mac && "found" in mac ? { ok: false, reason: mac.found } : { ok: true, model: spec.meta.worker.model }
 }
 
 // 대기 줄에 덧붙이는 클라우드 판단. 실제 시작은 상주 루프만 한다
@@ -1603,9 +1607,6 @@ function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: stri
   }
 }
 
-// 원격 확인에 쓰는 시간. ssh 나 인증이 물으면 멈추지 않고 확인하지 못한 것으로 본다
-const REMOTE_CHECK_MS = 20_000
-
 // Orca 가 그 dispatch 의 것으로 답한 Task. 읽지 못하면 빈 문자열이다
 function dispatchTask(dispatch: string): string {
   const shown = orca(["orchestration", "worker-show", "--dispatch", dispatch, "--json"])
@@ -1619,14 +1620,8 @@ export function remoteBranchRefusal(repo: string, specText: string, resumeRemote
   const found = launchBranch(specText)
   if (!("branch" in found)) return null
   const { branch } = found
-  const listed = git(repo, ["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${branch}`], {
-    env: { GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || "ssh -o BatchMode=yes" },
-    input: "",
-    timeoutMs: REMOTE_CHECK_MS,
-  })
-  // --exit-code 는 찾은 ref 가 없으면 2 다. 그 밖의 실패는 원격을 읽지 못한 것이다
-  if (listed.code !== 0 && listed.code !== 2) return null
-  const remoteExists = listed.code === 0
+  const remoteExists = remoteBranch(repo, branch)
+  if (remoteExists === null) return null
   if (remoteExists === resumeRemote) return null
   const split = argv.includes("--") ? argv.indexOf("--") : argv.length
   const fixed = remoteExists
