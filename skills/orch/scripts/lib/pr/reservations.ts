@@ -3,12 +3,7 @@
 //
 // 파일: 예약 종류(ReservationStore)마다 하나다. 마이그레이션은 <orch 루트>/state/migration-reservations.json,
 //   ADR 은 같은 폴더의 adr-reservations.json 이다. ADR 예약을 따로 두는 것은 자동 머지가 ADR 번호를 마이그레이션 번호로 세지 않게 하려는 것이다.
-//   {"reservations": [{"module", "version"(숫자 목록), "label"(`V13`, ADR 은 `ADR-084`), "branch", "name"(파일 이름의 설명 조각),
-//   "path"(저장소 루트 기준 파일 경로), "at"(ISO 8601 UTC)}]}
-//   (branch, module, name) 은 한 항목에만 있다. 번호 꼴은 (module, version) 도 한 항목에만 있다.
-//   날짜 꼴 ADR(ADR-YYYYMMDD-<설명>.md)은 같은 날의 다른 설명을 허용해 (module, version) 이 겹칠 수 있다. 그때는 (module, version, name) 이 한 항목이다.
-//   두 파일의 module 은 서로 다른 이름 공간이다.
-//   name 은 받은 설명을 migrationName 으로 바꾼 값이다. SQL 은 slug, Java 는 받은 이름 그대로, ADR 은 adrSlug 다. 같은 예약인지 이 값으로 가린다.
+//   칸의 뜻과 어느 값이 한 항목에만 있는지는 migration-reservations.schema.ts 와 adr-reservations.schema.ts 가 정의한다. 같은 예약인지는 name 으로 가린다.
 //   again 이고 그 브랜치와 모듈의 예약이 하나면 설명이 달라도 그 예약을 다시 정한다. 여럿이면 옛 번호(againLabel)로 고른 것만 다시 정하고,
 //   번호가 없으면 ReserveRejected 로 후보를 보인다.
 //   쓰는 쪽은 잠금 안에서 옆 파일(<파일>.<pid>.tmp)에 쓰고 rename 한다. 읽는 쪽은 잠금 없이 읽어도 반쯤 쓴 파일을 보지 않는다.
@@ -54,8 +49,7 @@ import type { Migration } from "./auto-merge.ts"
 import { adrDateName, adrDirs, adrFileNumber } from "../../core/reservations.ts"
 import { savedText, saveText } from "../fs.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
-
-export type Reservation = { module: string; version: number[]; label: string; branch: string; name: string; path: string; at: string }
+import { parseReservations, type Reservation, type Reservations } from "./migration-reservations.schema.ts"
 
 // gh 의 files 행 가운데 더한 파일로 보는 changeType. 없는 행도 더한 파일로 본다
 const ADDED_CHANGES: ReadonlySet<string> = new Set(["ADDED", "RENAMED", "COPIED"])
@@ -73,13 +67,6 @@ export function lockFile(repo: string): StateFile {
   return stateFile(repo, "migration-reservations.lock")
 }
 
-function isReservation(value: unknown): value is Reservation {
-  if (!isObject(value)) return false
-  const text = (key: string) => typeof value[key] === "string" && value[key] !== ""
-  const version = value.version
-  return ["module", "label", "branch", "name", "path", "at"].every(text) && Array.isArray(version) && version.length > 0 && version.every((n) => Number.isInteger(n) && n >= 0)
-}
-
 export function readReservations(repo: string, store: ReservationStore = "migration"): { list: Reservation[]; skipped: number } {
   const file = reservationsFile(repo, store)
   const text = savedText(file)
@@ -90,13 +77,14 @@ export function readReservations(repo: string, store: ReservationStore = "migrat
   } catch (e) {
     throw new Error(`${file} 가 JSON 이 아니다: ${(e as Error).message}`)
   }
-  if (!isObject(parsed) || !Array.isArray(parsed.reservations)) throw new Error(`${file} 의 최상위는 {"reservations": [...]} 여야 한다`)
-  const list = parsed.reservations.filter(isReservation)
-  return { list, skipped: parsed.reservations.length - list.length }
+  const found = parseReservations(parsed)
+  if (!found) throw new Error(`${file} 의 최상위는 {"reservations": [...]} 여야 한다`)
+  return found
 }
 
 export function writeReservations(repo: string, list: Reservation[], store: ReservationStore = "migration"): void {
-  saveText(reservationsFile(repo, store), `${JSON.stringify({ reservations: list }, null, 2)}\n`)
+  const saved: Reservations = { reservations: list }
+  saveText(reservationsFile(repo, store), `${JSON.stringify(saved, null, 2)}\n`)
 }
 
 export function addedPaths(files: unknown): string[] {

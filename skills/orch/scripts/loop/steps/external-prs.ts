@@ -3,7 +3,7 @@
 //     설정이 비었거나(기본) 열린 PR 을 읽지 못한 틱은 아무것도 하지 않는다.
 //     대상은 열린 PR 조회(prs.ts)의 others 가운데 작성자가 watch_authors 에 있는(`*` 면 모두) PR 이다. 봇(lib/github/gh.ts 의 isBotLogin)은 늘 뺀다.
 //     상대 맥 설정이 있으면 이 맥이 맡은 PR 만 본다(skipPeerPr).
-//     기록은 state/external-prs.json 이다(prs. 형식은 docs/data-schema.md). 없거나 깨졌으면 빈 기록이고, 옆 파일에 쓰고 rename 한다.
+//     기록은 state/external-prs.json 이다(형식은 external-prs.schema.ts). 없거나 깨졌으면 빈 기록이고, 옆 파일에 쓰고 rename 한다.
 //     1. 기록에서 이번 틱에 감시 대상이 아닌 PR 을 지운다. 머지됐거나 닫혔거나 설정에서 빠진 것이다.
 //     2. 처음 본 PR 은 head, updatedAt, 작성자의 마지막 답글 시각을 기준으로 적고 알리지 않는다. 답글을 읽지 못하면 적지 않고 다음 틱에 다시 본다.
 //     3. head 가 기록과 다르면 EXTERNAL-PR-PUSHED(pr 그 PR, text `#<PR>(<작성자>) 외부 PR 에 새 커밋 <SHA 7자리> 이 올라왔다. <URL>`)를 보낸다.
@@ -13,7 +13,6 @@
 //     알리지 못하면 그 항목을 기록에 반영하지 않아 다음 틱이 다시 알린다. 답글을 읽지 못하면 updatedAt 을 그대로 두어 다음 틱이 다시 읽는다.
 //     오류 이유는 `; ` 로 이어 errors 의 external-prs 에 둔다.
 
-import { isObject } from "../../core/json.ts"
 import { apiTarget, isBotLogin } from "../../lib/github/gh.ts"
 import { github } from "../../lib/github/port.ts"
 import { asStateFile, jsonOf, saveText } from "../../lib/fs.ts"
@@ -21,12 +20,10 @@ import { stateFile, type StateFile } from "../../lib/state-layout.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
+import { parseWatchState, type WatchState } from "./external-prs.schema.ts"
 import { log, oneLine } from "./shared.ts"
 import type { OtherPr } from "./shared.ts"
 
-// reply_at 은 기준으로 삼은 작성자의 마지막 답글 시각(ISO 8601)이다. 답글이 없었으면 null 이다
-export type WatchEntry = { head: string; updated_at: string; reply_at: string | null }
-export type WatchState = { prs: Record<string, WatchEntry> }
 export type Reply = { at: string; url: string }
 
 export type WatchDeps = {
@@ -108,15 +105,8 @@ export function authorReplies(repo: string, pr: OtherPr): Reply[] | string {
   return found
 }
 
-function isEntry(value: unknown): value is WatchEntry {
-  return isObject(value) && typeof value.head === "string" && typeof value.updated_at === "string" && (value.reply_at === null || typeof value.reply_at === "string")
-}
-
 export function readWatchState(file: string | StateFile): WatchState {
-  const parsed = jsonOf(asStateFile(file))
-  const prs: Record<string, WatchEntry> = {}
-  if (isObject(parsed) && isObject(parsed.prs)) for (const [key, entry] of Object.entries(parsed.prs)) if (isEntry(entry)) prs[key] = entry
-  return { prs }
+  return parseWatchState(jsonOf(asStateFile(file)))
 }
 
 export async function watchExternalPrs(ctx: StepContext, state: StepState): Promise<StepResult> {
