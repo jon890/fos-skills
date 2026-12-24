@@ -248,7 +248,7 @@ for (const squash of [false, true]) {
     assert.equal(c.sent.length, 1)
     assert.equal(
       c.sent[0].body,
-      `#12 머지한 뒤 브랜치 feat 에 커밋 2개(${second.slice(0, 7)} fix: e, ${first.slice(0, 7)} fix: d)가 더 올라왔다. 머지한 HEAD 는 ${head.slice(0, 8)} 이고 이 커밋은 기준 브랜치에 없다. 다음: 커밋을 읽고 필요한 고침이면 새 PR 로 연다`,
+      `#12 머지한 뒤 브랜치 feat 에 커밋 2개(${second.slice(0, 7)} fix: e, ${first.slice(0, 7)} fix: d)가 더 올라왔다. 머지한 HEAD 는 ${head.slice(0, 8)} 이고 이 커밋은 기준 브랜치에 없다. 다음: 커밋을 읽고 이 PR 의 고침이면 새 PR 로 연다. 같은 이름의 브랜치에서 시작한 새 작업이면 둔다`,
     )
     assert.equal(c.tick(), null)
     assert.equal(c.sent.length, 1)

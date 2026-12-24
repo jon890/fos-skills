@@ -188,7 +188,7 @@ function noticeLate(repo: string, run: string | null, heads: ReadonlyMap<string,
       continue
     }
     if (late.commits.length > 0) {
-      const text = `#${merged.pr} 머지한 뒤 브랜치 ${branch} 에 ${lateText(late.commits)}가 더 올라왔다. 머지한 HEAD 는 ${merged.head.slice(0, 8)} 이고 이 커밋은 기준 브랜치에 없다. 다음: 커밋을 읽고 필요한 고침이면 새 PR 로 연다`
+      const text = `#${merged.pr} 머지한 뒤 브랜치 ${branch} 에 ${lateText(late.commits)}가 더 올라왔다. 머지한 HEAD 는 ${merged.head.slice(0, 8)} 이고 이 커밋은 기준 브랜치에 없다. 다음: 커밋을 읽고 이 PR 의 고침이면 새 PR 로 연다. 같은 이름의 브랜치에서 시작한 새 작업이면 둔다`
       log(`MERGED-LATE ${text}`)
       try {
         // 전용 이름은 lib/help/notices.ts 에 할 일 규칙이 있어야 해 머지 뒤 빠진 일을 알리는 이름을 함께 쓴다
