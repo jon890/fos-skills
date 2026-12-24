@@ -8,6 +8,7 @@
 //                   같은 폴더의 부모(`<specs-dir>/..`)에 있는 그 PR 의 옛 위치 본문 파일 `pr-<이름>.md` 도 지운다(지금 PR 본문은 worker 세션 임시 폴더에 둔다).
 //                   이름은 worktree 이름, 브랜치의 `/` 를 `-` 로 바꾼 것, 브랜치의 첫 `/` 뒤, PR 번호다.
 //                   `브랜치:` 줄이 머지된 브랜치를 가리키는 지시서도 이름과 관계없이 지운다(lib/spec/spec.ts 의 specsOnBranch).
+//                   다른 브랜치도 적은 지시서는 어떻게 찾았든 여기서 지우지 않는다. 아래 「워크트리 없는 지시서」 가 브랜치를 모두 보고 정한다.
 //                   앞 워크트리를 이어 쓴 후속 지시서처럼 이름이 워크트리와 다른 지시서가 남지 않게 한다
 //                   고르기와 지우기는 lib/spec/spec.ts 의 specCandidates, specsOnBranch 와 deleteSpecs 다
 //                   워크트리를 지우면 launch-worker 가 그 워크트리에 준 지시서(lib/launch/launched.ts 의 기록. 이어받기, 충돌 해소, 후속 지시서처럼

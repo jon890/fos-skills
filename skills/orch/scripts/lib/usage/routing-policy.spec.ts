@@ -7,7 +7,8 @@ import { collectCandidateObservations, type CandidateRecord, type RoutingCohorts
 import type { Prices } from "../../core/task-cost.ts"
 import { claude, codex, MODEL_GRADES, MODEL_LIMITS, type ModelRow, type ModelTable, type RowWorker } from "../../core/model-table.ts"
 import { WATCH_MS } from "../../loop/model-watch.ts"
-import { assignRatios, buildCatalog, collectStarts, nextDefault, refreshRoutingPolicy, type PolicyCandidate, type RankedShare, type StartRow } from "./routing-policy.ts"
+import type { PolicyCandidate } from "./routing-policy.schema.ts"
+import { assignRatios, buildCatalog, collectStarts, nextDefault, refreshRoutingPolicy, type RankedShare, type StartRow } from "./routing-policy.ts"
 
 const close = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) <= 1e-10, `${actual} 와 ${expected} 의 차가 1e-10 보다 크다`)
 

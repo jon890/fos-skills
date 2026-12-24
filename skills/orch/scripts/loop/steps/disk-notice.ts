@@ -1,6 +1,6 @@
 // 빠른 틱의 디스크 알림. 홈 폴더 여유(statfs 의 bavail * bsize)가 machine.disk_free_gb 아래이고
 // 마지막 전송 후 24시간이 지났으면 주 Run 에 DISK-LOW 를 바로 보낸다. DIGEST 로 모으지 않는다.
-// 기준 0 이면 알림이 나가지 않는다. 전송에 성공한 뒤에만 disk-notice.json 의 sent_at 을 쓴다.
+// 기준 0 이면 알림이 나가지 않는다. 전송에 성공한 뒤에만 disk-notice.json(형식은 disk-notice.schema.ts)의 sent_at 을 쓴다.
 // 주 Run 이 없거나, 디스크를 못 읽거나, 잠금을 못 잡거나, 전송이 실패하면 시각을 바꾸지 않는다.
 // 잠금이나 시각 파일의 입출력 실패는 로그만 남기고 그 틱의 다음 단계는 계속한다.
 // 알림을 보낸 뒤 시각을 쓰지 못하면 다음 틱이 다시 보낸다.
@@ -16,6 +16,7 @@ import { machineDir } from "../../lib/machine/machine.ts"
 import { diskFreeGb } from "../../lib/machine/machine-config.ts"
 import { LockTimeout, withFileLock } from "../../../../../modules/file-lock.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
+import { parseDiskNotice, type DiskNotice } from "./disk-notice.schema.ts"
 import { log, oneLine } from "./shared.ts"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -28,13 +29,11 @@ function isDiskIoError(error: unknown): boolean {
   return typeof code === "string" && DISK_IO_CODES.has(code)
 }
 
-type NoticeFile = { sent_at?: number }
-
 export type DiskNoticeDeps = {
   freeBytes: () => number
   thresholdGb: number
   nowMs: number
-  readNotice: () => NoticeFile | null
+  readNotice: () => DiskNotice | null
   writeNotice: (sentAt: number) => void
   primary: string | null
   repo: string
@@ -47,7 +46,7 @@ export type DiskNoticeIo = {
   lock: <T>(work: () => T) => T
   freeBytes: () => number
   nowMs: () => number
-  readNotice: () => NoticeFile | null
+  readNotice: () => DiskNotice | null
   writeNotice: (sentAt: number) => void
   primary: string | null
   repo: string
@@ -55,20 +54,16 @@ export type DiskNoticeIo = {
   log: (line: string) => void
 }
 
-export function readDiskNotice(file: string): NoticeFile | null {
+export function readDiskNotice(file: string): DiskNotice | null {
   try {
-    const data: unknown = JSON.parse(readFileSync(file, "utf8"))
-    if (!data || typeof data !== "object" || Array.isArray(data)) return null
-    const sent = (data as { sent_at?: unknown }).sent_at
-    if (typeof sent !== "number" || !Number.isFinite(sent)) return null
-    return { sent_at: sent }
+    return parseDiskNotice(JSON.parse(readFileSync(file, "utf8")))
   } catch {
     return null
   }
 }
 
 function writeDiskNotice(file: string, sentAt: number): void {
-  writeFileAtomic(file, JSON.stringify({ sent_at: sentAt }))
+  writeFileAtomic(file, JSON.stringify({ sent_at: sentAt } satisfies DiskNotice))
 }
 
 export function notifyDiskLow(deps: DiskNoticeDeps): { sent: boolean } {
@@ -84,7 +79,7 @@ export function notifyDiskLow(deps: DiskNoticeDeps): { sent: boolean } {
     return { sent: false }
   }
   if (freeBytes >= deps.thresholdGb * GIB) return { sent: false }
-  let notice: NoticeFile | null = null
+  let notice: DiskNotice | null = null
   try {
     notice = deps.readNotice()
   } catch {

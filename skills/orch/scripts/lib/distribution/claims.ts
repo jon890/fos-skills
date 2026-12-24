@@ -14,7 +14,8 @@ import { writeBoard } from "../board/board-file.ts"
 import { github } from "../github/port.ts"
 import type { GhFailure, Got } from "../github/port.ts"
 import { readRecords, reclaimVerification, writeRecord, type HandoffRecord } from "./handoff-records.ts"
-import { loadMachinePolicy, type SelfMac } from "./multi-mac-policy.ts"
+import type { SelfMac } from "./machine-policy.schema.ts"
+import { loadMachinePolicy } from "./multi-mac-policy.ts"
 
 export type ClaimKind = "claim" | "release" | "handoff"
 export type Marker = { kind: ClaimKind; mac: string; name?: string; to?: string; toName?: string; handoff?: string; yield?: boolean }
