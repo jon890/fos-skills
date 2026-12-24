@@ -45,7 +45,7 @@ export class CleanupGitHub extends MemoryGitHub {
   private headRows(head: string): PrRow[] {
     const p = this.st.prs?.[head] as unknown[] | undefined
     const author = head in (this.st.pr_authors ?? {}) ? { login: this.st.pr_authors[head] } : null
-    return p ? [{ number: 1, state: String(p[0]), headRefOid: p[1], headRefName: head, isCrossRepository: p.length > 2 && p[2], author }] : []
+    return p ? [{ number: 1, state: String(p[0]), headRefOid: p[1], headRefName: head, baseRefName: p[3] ?? 'main', isCrossRepository: p.length > 2 && p[2], author }] : []
   }
 
   protected override byHead(head: string): PrRow[] | undefined {

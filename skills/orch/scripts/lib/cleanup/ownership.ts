@@ -52,6 +52,14 @@ export class LookupError extends Error {}
 
 export type WorkerRow = Record<string, unknown>
 
+// 터미널 목록 전체. 잘린 목록은 없는 터미널을 가릴 수 있어 실패다
+export async function listedTerminals(): Promise<Record<string, unknown>[]> {
+  const result = await query(["terminal", "list", "--limit", "10000"])
+  if (!Array.isArray(result.terminals) || result.truncated === true) throw new LookupError("터미널 목록 형식 오류나 잘린 목록")
+  if (!result.terminals.every(isObject)) throw new LookupError("터미널 행 형식 오류")
+  return result.terminals as Record<string, unknown>[]
+}
+
 export function workerWorktree(row: WorkerRow): string | null {
   const id = resourceOf(row).worktreeId
   const projection = isObject(row.projection) ? row.projection : {}
@@ -355,11 +363,8 @@ export function sessionBase(worktree: string, env: NodeJS.ProcessEnv = process.e
 export async function blocker(worktree: string, ignore: ReadonlySet<unknown> = new Set(), workers: () => Promise<WorkerRow[]> = allWorkers): Promise<string> {
   try {
     const target = realPath(worktree)
-    const terminals = (await query(["terminal", "list"])).terminals
-    if (!Array.isArray(terminals)) throw new LookupError("터미널 목록 형식 오류")
     const handles = new Set<unknown>()
-    for (const terminal of terminals) {
-      if (!isObject(terminal)) throw new LookupError("터미널 행 형식 오류")
+    for (const terminal of await listedTerminals()) {
       const path = terminal.worktreePath
       if (!given(path)) continue
       if (typeof path !== "string") throw new LookupError("터미널 경로 형식 오류")

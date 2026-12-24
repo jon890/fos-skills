@@ -36,7 +36,7 @@ import { isObject } from "../../core/json.ts"
 const MAX_VARIANTS = 4
 
 // title, isDraft, url 은 before-cleanup 의 pr 입력용이다. author 는 그 입력과 CLOSED PR 의 내 PR 판정에 쓴다
-const PR_FIELDS = "number,state,headRefOid,headRefName,isCrossRepository,title,author,isDraft,url,body"
+const PR_FIELDS = "number,state,headRefOid,headRefName,baseRefName,isCrossRepository,title,author,isDraft,url,body"
 
 // 저장소마다 PR 조회를 묶는다(lib/pr/pr-lookup.ts). 한 실행 안에서 같은 저장소는 같은 것을 쓴다
 const lookups = new Map<string, PrLookup>()

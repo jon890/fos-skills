@@ -96,6 +96,9 @@ export function pidFileAlive(file: string): boolean {
 // dir 이나 그 하위를 작업 디렉터리로 쓰는 프로세스의 pid 와 작업 디렉터리.
 // 조회에 실패하면 빈 목록이 아니라 ok: false 를 낸다. 부르는 쪽은 이것을 「누군가 쥐고 있다」 로 본다.
 // 빈 목록으로 내면 쓰는 중인 워크트리를 지울 수 있어서다.
+// 작업 디렉터리를 가진 프로세스 전부. 여러 폴더를 볼 때 lsof 를 한 번만 부른다
+export const cwdAll = () => cwdHolders("/")
+
 export function cwdHolders(dir: string): { ok: true; holders: { pid: number; cwd: string }[] } | { ok: false; error: string } {
   // macOS 의 임시 폴더는 /var 와 /private/var 로 갈리고 lsof 는 실경로를 내므로 dir 을 실경로로 바꿔 비교한다.
   const target = real(dir)
@@ -103,6 +106,10 @@ export function cwdHolders(dir: string): { ok: true; holders: { pid: number; cwd
   // lsof 는 맞는 프로세스가 없으면 1 로 끝난다. 그 밖의 종료 코드는 안전을 증명하지 못한다.
   if (done.code !== 0 && done.code !== 1) {
     return { ok: false, error: `작업 디렉터리 점유 프로세스를 조회하지 못했다(lsof 종료 코드 ${done.code}): ${done.stderr.trim()}` }
+  }
+  // 종료 코드 1 이어도 목록 없이 stderr 만 있으면 조회 실패다. 점유 프로세스가 없다고 볼 수 없다
+  if (done.code === 1 && done.stderr.trim() && !/^p/m.test(done.stdout)) {
+    return { ok: false, error: `작업 디렉터리 점유 프로세스를 조회하지 못했다(lsof): ${done.stderr.trim()}` }
   }
   const holders: { pid: number; cwd: string }[] = []
   let pid: number | null = null
