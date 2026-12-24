@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 덱 HTML 한 파일의 구조를 검사한다.
 //
-// 눈으로 훑어서는 놓치는 것만 본다. 장 수와 주석 번호, 활성 장 개수,
+// 눈으로 훑어서는 놓치는 것만 본다. 장 수와 주석 번호, section 과 template 의 짝, 활성 장 개수,
 // JS 문법, 이전에 남은 하드코딩 값, 노트 누락, 금지어다.
 // 전역 금지어는 korean-check 에서 읽고 발표용 금지어는 아래 목록에서 읽는다.
 // 세로 넘침은 렌더링해야 알 수 있으므로 --browser 로 따로 잰다.
@@ -13,6 +13,7 @@
 import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
+import { Script } from "node:vm"
 import { spawnSync, write } from "./kit/io.ts"
 import { isMain } from "./kit/is-main.ts"
 
@@ -104,6 +105,31 @@ function readText(path: string): string {
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(path)).replace(/\r\n?/g, "\n")
 }
 
+// 짝이 맞지 않는 section 과 template 을 찾는다. 둘 중 하나가 닫히지 않으면 브라우저가 뒤의 장을 그 안에 넣어 화면에서 사라진다.
+// 주석, script, style 안의 태그는 보지 않는다. 줄 번호가 그대로이도록 그 자리를 같은 길이의 공백으로 바꾼다
+function unpaired(src: string): string[] {
+  const body = src.replace(/<!--[\s\S]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, (all) => all.replace(/[^\n]/g, " "))
+  const found: string[] = []
+  const open: { tag: string; line: number }[] = []
+  let line = 1
+  let counted = 0
+  for (const m of body.matchAll(/<(\/?)(section|template)(?=[\s/>])(?:[^"'>]|"[^"]*"|'[^']*')*>/gi)) {
+    for (; counted < m.index; counted++) if (body[counted] === "\n") line++
+    const tag = m[2].toLowerCase()
+    if (!m[1]) {
+      open.push({ tag, line })
+      continue
+    }
+    if (!open.some((element) => element.tag === tag)) {
+      found.push(`${line}줄: 여는 태그 없이 </${tag}> 가 나온다`)
+      continue
+    }
+    for (let element = open.pop()!; element.tag !== tag; element = open.pop()!) found.push(`${element.line}줄: <${element.tag}> 가 닫히지 않고 </${tag}> 를 만났다`)
+  }
+  for (const element of open) found.push(`${element.line}줄: <${element.tag}> 가 닫히지 않았다`)
+  return found
+}
+
 const WORD = "[\\p{L}\\p{N}_]"
 
 export function main(argv: string[], opts: { skill?: string; env?: NodeJS.ProcessEnv } = {}): number {
@@ -148,6 +174,8 @@ export function main(argv: string[], opts: { skill?: string; env?: NodeJS.Proces
   const nActive = (src.match(new RegExp(`class="slide[^"]*(?<!${WORD})active(?!${WORD})`, "gu")) ?? []).length
   if (nActive !== 1) bad.push(`active 장이 ${nActive}개다. 정확히 1개여야 한다`)
 
+  bad.push(...unpaired(src))
+
   const emptyTitles = sections.flatMap((t, i) => (strip(t) === "" ? [i + 1] : []))
   if (emptyTitles.length) bad.push(`data-title 이 빈 장: [${emptyTitles.join(", ")}]`)
 
@@ -169,14 +197,12 @@ export function main(argv: string[], opts: { skill?: string; env?: NodeJS.Proces
     // script 글자는 오류 문에 적는 태그 이름이다. 개수는 이 검사가 센 숫자이고 HTML 로 넣지 않는다.
     bad.push(`<script> 블록이 ${scripts.length}개다. 1개여야 한다`) // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag
   } else {
-    const dir = mkdtempSync(join(tmpdir(), "check-deck-"))
+    // 브라우저처럼 일반 스크립트로 읽기만 하고 실행하지 않는다.
+    // node --check 는 CommonJS 나 모듈로 읽어, 브라우저에서 멈추는 최상위 return, await, import 를 통과시킨다
     try {
-      const tmp = join(dir, "deck.js")
-      writeFileSync(tmp, scripts[0])
-      const r = spawnSync(process.execPath, ["--check", tmp], { encoding: "utf8" })
-      if (r.status !== 0) bad.push(`JS 문법 오류: ${splitLines(strip(r.stderr ?? ""))[0]}`)
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
+      new Script(scripts[0], { filename: "deck.js" })
+    } catch (error) {
+      bad.push(`JS 문법 오류: ${splitLines(String((error as Error).stack))[0]}`)
     }
   }
 
