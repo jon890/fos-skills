@@ -88,7 +88,9 @@ export function deleteSpecFiles(specsDir: string | null, name: string, apply: bo
   if (!specsDir) return
   const prNumber = pr && truthy(pr.number) ? pr.number : undefined
   const { specs: named, prBodies } = specCandidates({ specsDir, name, branch, prNumber })
-  const specs = [...new Set([...named, ...specsOnBranch(specsDir, branch)])]
+  // 다른 브랜치도 적은 지시서는 그 브랜치의 PR 이 남았을 수 있어 뒤의 「워크트리 없는 지시서」 가 브랜치를 모두 보고 정한다
+  const onBranch = specsOnBranch(specsDir, branch).filter((spec) => branchesOf(readText(spec) ?? "").every((other) => other === branch))
+  const specs = [...new Set([...named, ...onBranch])]
   deleteSpecs({ root: dirname(realPath(specsDir)), specs, prBodies, live, mode: { trash }, apply, log: (line) => log(`  ${line}`) })
 }
 
@@ -172,7 +174,7 @@ async function sweepStaleSpecs(repo: string, args: Args, checkedOut: Set<string>
     let keep = ""
     // 열린 PR 에도 머지에도 속하지 않는다(브랜치 줄 없음, PR 없음, 닫힌 PR 뿐). 기한이 지나야 옮긴다
     let orphan = branches.length === 0 ? "`브랜치:` 줄이 없다" : ""
-    let last: Pr | null = null
+    const mergedPrs: Pr[] = []
     for (const branch of branches) {
       if (checkedOut.has(branch)) {
         keep = `브랜치 ${branch} 의 워크트리가 남아 있다`
@@ -198,19 +200,17 @@ async function sweepStaleSpecs(repo: string, args: Args, checkedOut: Set<string>
         keep = `로컬 브랜치 ${branch} 의 끝점이 머지된 PR 과 다르다`
         break
       }
-      last = pr
+      mergedPrs.push(pr)
       proofs.push(`브랜치 ${branch} PR #${pr.number} MERGED`)
     }
     if (keep) {
       log(`워크트리 없는 지시서 남김 ${file}: ${keep}`)
       continue
     }
-    if (last) {
-      const pending = followupPending(repo, last)
-      if (pending) {
-        log(`워크트리 없는 지시서 남김 ${file}: ${pending}`)
-        continue
-      }
+    const pending = mergedPrs.map((pr) => followupPending(repo, pr)).find((why) => why !== null)
+    if (pending) {
+      log(`워크트리 없는 지시서 남김 ${file}: ${pending}`)
+      continue
     }
     if (orphan) {
       if (old(file)) await trash(file, `${[...proofs, orphan].join(", ")}, ${specsDays}일 넘게 바뀌지 않았다`)

@@ -205,6 +205,32 @@ describe("머지 판정과 기본 정리", () => {
       assert.ok(!existsSync(join(specs, "spec-mixed-done.md")))
     })
 
+    test("브랜치를 여럿 적은 지시서는 어느 PR 이든 배포 뒤 할 일이 남았으면 남긴다", async () => {
+      const { specs, trash } = setup()
+      fx.ghRaw["first"] = JSON.stringify([{ number: 21, state: "MERGED", headRefOid: "a".repeat(40), headRefName: "first", isCrossRepository: false }])
+      fx.ghRaw["second"] = JSON.stringify([{ number: 22, state: "MERGED", headRefOid: "b".repeat(40), headRefName: "second", isCrossRepository: false }])
+      const spec = join(specs, "spec-two.md")
+      writeFileSync(spec, "브랜치: `first`\n브랜치: `second`\n")
+      mkdirSync(join(fx.repo, ".orch/state"), { recursive: true })
+      writeFileSync(join(fx.repo, ".orch/state/followups.json"), JSON.stringify({ items: [{ pr: 21, text: "배포 뒤 확인", deploy: "success", done_at: null }] }))
+      const out = await runSweep(sweepArgs(trash, ["--run", "run_x", "--apply"]))
+      assert.ok(existsSync(spec), out)
+      has(out, "spec-two.md: PR #21 의 배포 뒤 할 일이 남았다")
+    })
+
+    test("브랜치를 여럿 적은 지시서는 한 브랜치의 워크트리를 지울 때 함께 옮기지 않는다", async () => {
+      const { specs, trash } = setup()
+      const path = worktree("feat-done")
+      squashMerge("feat-done", path)
+      fx.prs["feat-open"] = ["OPEN", "b".repeat(40)]
+      const spec = join(specs, "spec-two.md")
+      writeFileSync(spec, "브랜치: `feat-done`\n브랜치: `feat-open`\n")
+      const out = await runSweep(sweepArgs(trash, ["--apply"]))
+      gone(path, out)
+      assert.ok(existsSync(spec), out)
+      has(out, "spec-two.md: 브랜치 feat-open 에 열린 PR 이 있다")
+    })
+
     test("워크트리가 남은 브랜치의 지시서는 옮기지 않는다", async () => {
       const { specs, trash } = setup()
       const path = worktree("still-here")
