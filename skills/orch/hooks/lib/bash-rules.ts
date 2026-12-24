@@ -73,10 +73,12 @@ function requiredHere(cwd: string): RegExp[] {
 
 // 따옴표, 치환, 괄호, 리다이렉션이 없는 명령. 연산자로만 나눠도 규칙과 같은 낱말이 나온다
 const PLAIN = /^[^'"\\$`(){}<>#]*$/
+// 이보다 긴 명령은 자리마다 정규식을 대는 데 훅의 제한 시간을 넘길 수 있어 규칙에 바로 맡긴다
+const LONG_PIECES = 5_000
 
 // 규칙이 정규식을 대는 글은 낱말 목록의 앞을 몇 개 뺀 것이다(대입, 제어문, nohup 같은 도구). 어느 자리부터 읽어도 맞지 않으면 걸릴 수 없다
 function couldMatch(command: string, required: RegExp[]): boolean {
-  if (!PLAIN.test(command)) return true
+  if (command.length > LONG_PIECES || !PLAIN.test(command)) return true
   return command.split(/[;&|\n]/).some((piece) => {
     const words = piece.split(/[ \t\r]+/).filter(Boolean)
     return words.some((_, i) => required.some((pattern) => pattern.test(words.slice(i).join(" "))))

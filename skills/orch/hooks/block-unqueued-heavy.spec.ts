@@ -259,6 +259,19 @@ test("설정이 있는 저장소에서도 걸리지 않는 명령은 규칙의 �
   )
 })
 
+// 낱말마다 뒤의 글 전체를 다시 이으면 낱말 6만 개에서 20초가 넘는다. 훅의 제한 시간(15초)에 걸리면 모든 규칙의 거절이 사라진다
+test("낱말이 많은 명령도 사전 확인이 제한 시간 안에 끝난다", () => {
+  const long = `echo${" a".repeat(40_000)}`
+  const started = performance.now()
+  assert.deepEqual(matchingRules(inputOf(long, repo)), [])
+  assert.deepEqual(
+    matchingRules(inputOf(`${long}; ./gradlew test`, repo)).map(({ file }) => file),
+    ["block-unqueued-heavy.ts"],
+  )
+  const took = performance.now() - started
+  assert.ok(took < 3_000, `${took}ms`)
+})
+
 test("사전 확인은 워크트리, 하위 폴더, 다른 저장소로의 cd 에서도 규칙이 막을 명령을 빠뜨리지 않는다", () => {
   const picked = (command: string, cwd: string) => matchingRules(inputOf(command, cwd)).some(({ file }) => file === "block-unqueued-heavy.ts")
   for (const dir of [repo, join(repo, "backend"), worktree, join(worktree, "backend")]) assert.ok(picked("./gradlew test", dir), dir)
