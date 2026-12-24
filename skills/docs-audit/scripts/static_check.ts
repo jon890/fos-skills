@@ -16,9 +16,11 @@
 //   2  검사가 돌지 못함
 //
 // 경고 라인은 `: WARN ` 을 담는다. 종료 코드를 바꾸지 않는다.
+// UTF-8 이 아닌 문서는 `<경로>: WARN NOT_UTF8` 줄을 낸다. 깨진 글자 때문에 놓친 위반이 있을 수 있으므로 그 문서는 통과로 보지 않는다.
 //
 // 검사 파일 수를 표준 오류로 낸다. 0 이면 통과가 아니라 종료 코드 2 다.
 
+import { isUtf8 } from "node:buffer"
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { isMain, spawnSync, splitLines, strip, SPACE, write } from "./text.ts"
 
@@ -32,6 +34,8 @@ const HEADING = new RegExp(`^ {0,3}(#+)${SPACE}+(.*)$`)
 // 모든 칸이 줄표인 줄만 구분선이다. `| -v | 값 |` 은 데이터 행이다
 const TABLE_SEP = new RegExp(`^${SPACE}*\\|${SPACE}*:?-+:?${SPACE}*(?:\\|${SPACE}*:?-+:?${SPACE}*)*\\|?${SPACE}*$`)
 const TABLE_ROW = new RegExp(`^${SPACE}*\\|`)
+// 여러 줄 HTML 주석의 여는 줄
+const COMMENT_OPEN = /^ {0,3}<!--(?!.*-->)/
 const INDENTED = /^(?: {4}| {0,3}\t)/
 // 빈 줄이 없어도 목록을 끝내는, 들여 쓰지 않은 제목과 구분선과 인용
 const LIST_END = /^(?:#+\s|>|([-*_])(?:\s*\1){2,}\s*$)/
@@ -101,12 +105,10 @@ export function mdFiles(scope: string): string[] {
   return [...new Set(names)]
 }
 
-function readLines(path: string): string[] {
-  return splitLines(
-    readFileSync(path)
-      .toString("utf8")
-      .replace(/^\uFEFF/, ""),
-  )
+// UTF-8 이 아니면 valid 가 false 다. 그래도 줄은 내어 깨지지 않은 자리의 위반을 계속 보게 한다
+function readLines(path: string): { lines: string[]; valid: boolean } {
+  const bytes = readFileSync(path)
+  return { lines: splitLines(bytes.toString("utf8").replace(/^\uFEFF/, "")), valid: isUtf8(bytes) }
 }
 
 type Fences = {
@@ -175,10 +177,26 @@ export function checkMarkdown(path: string, lines: string[]): string[] {
   let inCode = false
   let lastText = 0
   let lastLine = 0
-  for (const [lineno, line] of outside) {
-    // 사이에 빠진 줄은 코드 블록이다. 들여 쓰지 않은 블록도 목록을 끝낸다
-    if (lineno !== lastLine + 1 && /^\S/.test(lines[lineno - 2])) inList = false
+  let commentEnd = 0
+  for (const [index, [lineno, line]] of outside.entries()) {
+    // 사이에 빠진 줄은 코드 블록이다. 블록은 표를 끝내고, 들여 쓰지 않은 블록은 목록도 끝낸다
+    if (lineno !== lastLine + 1) {
+      cols = null
+      separated = false
+      if (/^\S/.test(lines[lineno - 2])) inList = false
+    }
     lastLine = lineno
+    // 주석은 화면에 나오지 않는다. 닫지 않은 주석은 뒤의 위반을 숨기지 않게 주석으로 보지 않는다
+    if (lineno > commentEnd && COMMENT_OPEN.test(line)) {
+      commentEnd = outside.slice(index + 1).find(([, next]) => next.includes("-->"))?.[0] ?? 0
+      // 들여 쓰지 않은 주석은 목록을 끝낸다
+      if (commentEnd && /^\S/.test(line)) inList = false
+    }
+    if (lineno <= commentEnd) {
+      cols = null
+      separated = false
+      continue
+    }
     if (strip(line)) {
       const afterBlank = lineno !== lastText + 1
       if (LIST_END.test(line) || (afterBlank && /^\S/.test(line))) inList = false
@@ -293,6 +311,11 @@ export function main(argv: string[]): number {
 }
 
 function run(argv: string[]): number {
+  // 남는 인자를 버리면 첫 범위만 보고 통과한다
+  if (argv.length > 2) {
+    write(2, `사용법 오류: 문서 범위는 하나만 받는다. 남은 인자: ${argv.slice(2).join(" ")}\n`)
+    return 2
+  }
   const adrDir = argv[0] ?? ""
   const scope = argv[1] ?? "."
 
@@ -313,7 +336,8 @@ function run(argv: string[]): number {
   for (const path of mdFiles(scope)) {
     if (!existsSync(path) || !statSync(path).isFile()) continue
     checked += 1
-    const lines = readLines(path)
+    const { lines, valid } = readLines(path)
+    if (!valid) warnings.push(`${path}: WARN NOT_UTF8 UTF-8 이 아니어서 제대로 읽지 못했다. UTF-8 로 바꾼 뒤 다시 검사한다`)
     results.push(...checkMarkdown(path, lines), ...checkPlanRef(path, lines))
     warnings.push(...checkListedItems(path, lines))
   }

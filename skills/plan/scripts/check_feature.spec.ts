@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { join } from "node:path"
 import { test } from "node:test"
-import { DESIGN, FEATURE, Repo, type Result, run, tempDir, VALID_REQ, write } from "../tests/helpers.ts"
+import { DESIGN, FEATURE, memoryCommand, Repo, type Result, run, tempDir, VALID_REQ, write } from "../tests/helpers.ts"
 
 // 스펙과 설계를 저장소 밖 임시 폴더에 두고 검사한다
 function check(spec: string, design?: string): Result {
@@ -119,4 +119,23 @@ test("줄 끝에 주석이 붙은 예전 행의 위반은 계속 경고이고, �
   assert.match(kept.stderr, /이미 있던 줄\): DECISION3/)
   repo.file("spec.md", VALID_REQ + legacy + hidden.replace("<!--\n", "").replace("-->\n", ""))
   refused(repo.run(FEATURE, ["spec.md", "--base", "HEAD"]), /DECISION4: 누가 칸/)
+})
+
+test("git 이 이력에 서명 확인 결과를 섞어 내도 확인 뒤 바뀐 요구사항을 막는다", () => {
+  const repo = new Repo("check-feature-", true)
+  repo.git("commit", "-qm", "init", "--allow-empty")
+  repo.git("checkout", "-q", "-b", "work")
+  repo.file("docs/spec.md", VALID_REQ)
+  repo.git("add", "-A")
+  repo.git("commit", "-qm", "spec")
+  repo.file("docs/spec.md", edited(VALID_REQ, "타 사용자는 거부", "타 사용자는 404"))
+  // log.showSignature 를 켠 사용자의 git. 서명한 커밋마다 해시 앞에 확인 결과 줄을 낸다
+  const git: typeof memoryCommand = (args, call) => {
+    const done = memoryCommand(args, call)
+    if (!args.includes("log") || args.includes("log.showSignature=false")) return done
+    return { ...done, stdout: String(done.stdout).replace(/^(?=[0-9a-f]{40}$)/gm, "No signature\n") }
+  }
+  const check = (command: typeof memoryCommand) => repo.run(FEATURE, ["docs/spec.md", "--base", "main"], { commands: { git: command } })
+  refused(check(memoryCommand), /REQ1: 사용자 확인 뒤 요구사항 행이 바뀌었다/)
+  refused(check(git), /REQ1: 사용자 확인 뒤 요구사항 행이 바뀌었다/)
 })

@@ -9,6 +9,7 @@
 //
 // 보는 설정 키는 autoMemoryEnabled, language, env, permissions 다.
 // 훅은 settings.json 의 PreToolUse 와 git 훅 이름이다.
+// git 이 부르는 이름의 훅에 실행 권한이 없으면 보류로 낸다. `commit-msg.ts` 처럼 확장자가 붙은 파일은 설치 전의 원본이라 권한을 보지 않는다.
 // 문자열 값은 출력하지 않는다. 훅 명령은 파일 이름만 낸다. 값과 명령 경로는 비밀이거나 그 머신에만 있는 경로일 수 있다.
 //
 // 종료 코드:
@@ -17,7 +18,7 @@
 //     2  사용법 오류, 파일 없음, JSON 이 아님
 //
 
-import { readTextReplace, isMain, write } from "./io.ts"
+import { isExecutable, readTextReplace, isMain, write } from "./io.ts"
 import { blankCode } from "../../../modules/kit/code-fence.ts"
 import { type Spec, parseCli, UsageError } from "../../../modules/kit/cli.ts"
 import { escapeRegExp, isDir, isFile, pjoin, walk } from "./pylike.ts"
@@ -32,6 +33,7 @@ const USAGE = `개인 지침 문장 가운데 설정, 훅, 스킬이 맡을 후�
 
 보는 설정 키는 autoMemoryEnabled, language, env, permissions 다.
 훅은 settings.json 의 PreToolUse 와 git 훅 이름이다.
+git 이 부르는 이름의 훅에 실행 권한이 없으면 보류로 낸다. \`commit-msg.ts\` 처럼 확장자가 붙은 파일은 설치 전의 원본이라 권한을 보지 않는다.
 문자열 값은 출력하지 않는다. 훅 명령은 파일 이름만 낸다. 값과 명령 경로는 비밀이거나 그 머신에만 있는 경로일 수 있다.
 
 종료 코드:
@@ -65,7 +67,8 @@ type Candidate = {
 
 type SettingsFile = { path: string; raw: string; data: Record<string, unknown> }
 type HookHit = { path: string; line: number; event: string; matcher: string; base: string }
-type GitHook = { name: string; file: string }
+// runs 가 false 면 git 이 부르는 이름인데 실행 권한이 없어 돌지 않는다
+type GitHook = { name: string; file: string; runs: boolean }
 type Para = { lines: { n: number; text: string }[] }
 type SkillTopic = { id: string; when: RegExp[]; skill: string; same: RegExp[] }
 type HookTopic = { id: string; when: RegExp[]; event: string; enforcedBy: RegExp[] }
@@ -342,7 +345,7 @@ function gitHooks(dir: string): GitHook[] | string {
     for (const suffix of ["", ".ts", ".sh", ".js"]) {
       const file = pjoin(dir, `${name}${suffix}`)
       if (isFile(file)) {
-        found.push({ name, file })
+        found.push({ name, file, runs: suffix !== "" || isExecutable(file) })
         break
       }
     }
@@ -407,6 +410,8 @@ function hookEvidence(hook: HookHit): string {
   return `${hook.path}:${hook.line} 훅 ${hook.event}${matcher} ${hook.base}`
 }
 
+const gitHookEvidence = (hook: GitHook): string => `${hook.file}:1 훅 ${hook.name}${hook.runs ? "" : " (실행 권한 없음)"}`
+
 function inventory(files: SettingsFile[], hooks: HookHit[], git: GitHook[] | null): string[] {
   const lines = ["설정 키:"]
   const memory = boolAt(files, "autoMemoryEnabled")
@@ -434,7 +439,7 @@ function inventory(files: SettingsFile[], hooks: HookHit[], git: GitHook[] | nul
   lines.push(...(hooks.length ? hooks.map(hookEvidence) : ["없음"]))
   lines.push("git 훅:")
   if (!git) lines.push("디렉터리를 주지 않음")
-  else lines.push(...(git.length ? git.map((hook) => `${hook.file}:1 훅 ${hook.name}`) : ["없음"]))
+  else lines.push(...(git.length ? git.map(gitHookEvidence) : ["없음"]))
   return lines
 }
 
@@ -571,10 +576,10 @@ function candidatesOf(rules: { path: string; text: string }[], files: SettingsFi
           file: rule.path,
           line,
           axis: "도구 대체",
-          verdict: hook ? "제거" : "추가",
-          action: hook ? "문장을 지운다. git 훅이 있다" : `git 훅을 만든다. 이름은 ${topic.hooks[0]} 다`,
-          evidence: hook ? `${hook.file}:1 훅 ${hook.name}` : `git 훅 ${topic.hooks[0]} 없음`,
-          grade: "도구 대체",
+          verdict: !hook ? "추가" : hook.runs ? "제거" : "보류",
+          action: !hook ? `git 훅을 만든다. 이름은 ${topic.hooks[0]} 다` : hook.runs ? "문장을 지운다. git 훅이 있다" : "git 훅에 실행 권한이 없어 git 이 돌리지 않는다. 권한을 준 뒤 다시 본다",
+          evidence: hook ? gitHookEvidence(hook) : `git 훅 ${topic.hooks[0]} 없음`,
+          grade: hook && !hook.runs ? "추정" : "도구 대체",
         })
       }
       for (const topic of SKILL_TOPICS) {

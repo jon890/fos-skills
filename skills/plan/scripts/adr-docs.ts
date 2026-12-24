@@ -82,6 +82,7 @@
 //     판정 기준은 technical-design 의 adr-rules.md 「한 ADR 에 관심사 하나」 와 「대체와 이동」 이 소유한다
 //   stderr `경고: <경로>:<줄>: ADR_POLICY_TYPE ...`   --changed-since 기준에 없던(새로 더한) 현행 ADR 의 decision-type 이 domain-policy 다.
 //     종료 코드에 세지 않는다. 기존 ADR 과 --changed-since 없는 실행은 보지 않는다. 기준은 adr-rules.md 「결정 종류와 관심 영역」 이 소유한다
+//   stderr `경고: <경로>:1: NOT_UTF8 ...`   UTF-8 이 아니어서 제대로 읽지 못한 문서다. 놓친 위반이 있을 수 있다. 종료 코드에 세지 않는다
 //   --changed-since 면 바뀐 문서의 양식도 본다. FORM_ 으로 시작하는 위반과 경고의 뜻은 doc-forms.ts 머리 주석에 있다
 //   stderr 마지막 줄: `검사한 Markdown: N개, ADR 폴더: M개`
 //
@@ -100,8 +101,10 @@
 //   0  위반 없음 (write-index 는 썼거나 쓸 것이 없었다. supersede 의 --dry-run 도 0)
 //   1  위반 있음 (--changed-since 면 바뀐 쪽 위반만 센다. supersede 는 파일을 쓴 뒤 check 가 위반이면 1)
 //   2  실행하지 못했다. 인자 오류, git 저장소 밖, 기준 ref 를 읽지 못함, 읽기·쓰기 실패, write-index 할 폴더가 없음,
-//      supersede 경로가 ADR 이 아님, 옛 경로와 새 경로가 같음, 보관 경로에 이미 파일이 있음
+//      supersede 경로가 ADR 이 아님, 옛 경로와 새 경로가 같음, 보관 경로에 이미 파일이 있음,
+//      supersede 가 고칠 문서가 UTF-8 이 아님(쓰면 글자가 깨져 아무것도 쓰지 않는다)
 
+import { isUtf8 } from "node:buffer"
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, posix, relative, resolve, sep } from "node:path"
@@ -367,6 +370,8 @@ type Repo = {
   adrDirs: string[]
   adrs: AdrFile[]
   text: Map<string, string>
+  // read 가 읽은 문서 가운데 UTF-8 이 아닌 것
+  notUtf8: Set<string>
   dirs: Map<string, Set<string>>
 }
 
@@ -383,13 +388,15 @@ function loadRepo(root: string, globs: string[]): Repo {
     const parsed = parseAdrName(posix.basename(path))
     if (parsed) adrs.push({ ...parsed, path, dir })
   }
-  return { root, markdown, adrDirs, adrs, text: new Map(), dirs: new Map() }
+  return { root, markdown, adrDirs, adrs, text: new Map(), notUtf8: new Set(), dirs: new Map() }
 }
 
 function read(repo: Repo, path: string) {
   let text = repo.text.get(path)
   if (text === undefined) {
-    text = readFileSync(join(repo.root, path), "utf8")
+    const bytes = readFileSync(join(repo.root, path))
+    if (!isUtf8(bytes)) repo.notUtf8.add(path)
+    text = bytes.toString("utf8")
     repo.text.set(path, text)
   }
   return text
@@ -1085,6 +1092,7 @@ function collectViolations(root: string, opts: Options, changes: Changes | null 
     checked++
     if (generated.has(path)) continue
     const lines = prose(read(repo, path))
+    if (repo.notUtf8.has(path) && (!changes || changes.changed.has(path))) warnings.push(`${path}:1: NOT_UTF8 UTF-8 이 아니어서 제대로 읽지 못했다. UTF-8 로 바꾼 뒤 다시 검사한다`)
     violations.push(...checkLinks(repo, path, lines, anchors, warnings, ambiguous))
     if (pattern) violations.push(...checkUnlinked(repo, path, lines, pattern))
   }
@@ -1423,6 +1431,9 @@ function runSupersede(root: string, opts: Options): string[] {
     texts.set(path, rewritten.text)
     for (const edit of rewritten.edits) reports.push({ path, line: edit.line, code: "LINK_REWRITE", message: edit.target })
   }
+  // 깨진 글자로 읽은 내용을 다시 쓰면 원래 글자를 되찾을 수 없다
+  const unreadable = [from, ...texts.keys()].filter((path) => repo.notUtf8.has(path))
+  if (unreadable.length) throw new UsageError(`${[...new Set(unreadable)].join(", ")}: UTF-8 이 아니어서 고칠 수 없다. UTF-8 로 바꾼 뒤 다시 부른다`)
   const indexes = generated ? previewIndexes(repo, opts, from, dest, texts) : []
   for (const index of indexes) {
     if (index.changed) reports.push({ path: index.path, line: 1, code: "INDEX_WRITE", message: "색인을 다시 만든다" })

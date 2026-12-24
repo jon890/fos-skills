@@ -45,7 +45,7 @@ import { join } from "node:path"
 import { parseCli, type Spec } from "../cli.ts"
 import { isMain, readStdin, write } from "../io.ts"
 import { PY_SPACE, pyHead, pyReadText } from "../kit/py.ts"
-import { clearOutput, escapeHtml, scriptBreak, writeOutput } from "../preview_output.ts"
+import { clearOutput, escapeHtml, isSameFile, scriptBreak, writeOutput } from "../preview_output.ts"
 import { gatePreviewBody } from "../style-check.ts"
 
 const TEMPLATE = join(import.meta.dirname, "template.html")
@@ -214,6 +214,10 @@ export function main(argv: string[]): number {
   const mode = args.mode ?? "task"
   const author = args.author ?? "작성자"
   const strict = Boolean(args.strict)
+  if (isSameFile(args.out, args["md-file"])) {
+    write(2, `오류: --out 이 본문 파일과 같다. 본문을 덮지 않게 다른 경로를 준다: ${args.out}\n`)
+    return 2
+  }
   clearOutput(args.out)
 
   const md = args["md-file"] === "-" ? readStdin() : pyReadText(args["md-file"])

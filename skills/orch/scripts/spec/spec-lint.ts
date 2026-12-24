@@ -1369,15 +1369,40 @@ function cloudSpecs(root: string, specs: string[], errors: Draft[]): Map<string,
   }
 }
 
+type CloudHead = { url?: unknown; headRefOid?: unknown }
+
+// 클라우드 작업들의 PR 주소와 HEAD. 열린 PR 목록을 처음 물을 때 한 번 읽어 나눠 쓰고, 목록에 없는 번호만 하나씩 읽는다. 읽지 못하면 null 이다.
+// 옛 HEAD 로 겹침을 놓치지 않게 공유 캐시는 쓰지 않는다. 틱 안에서는 그 틱에 받은 목록을 쓴다(lib/github/gh-open-prs.ts)
+function cloudHeads(root: string): (number: number) => CloudHead | null {
+  let open: Map<unknown, CloudHead> | undefined
+  const readOpen = (): Map<unknown, CloudHead> => {
+    try {
+      const got = github().pulls.list({ state: "open", limit: 1000, fields: "number,url,headRefOid" }, { cwd: root, cache: false })
+      const rows = got.ok && Array.isArray(got.value) ? (got.value as (CloudHead & { number?: unknown })[]) : []
+      return new Map(rows.filter((row) => typeof row?.url === "string" && typeof row.headRefOid === "string").map((row) => [row.number, row]))
+    } catch {
+      // 호출 한도(GhRateLimit)는 던져진다. 하나씩 읽는 조회가 판정한다
+      return new Map()
+    }
+  }
+  return (number) => {
+    open ??= readOpen()
+    const known = open.get(number)
+    if (known) return known
+    const viewed = github().pulls.view(number, "url,headRefOid", { cwd: root })
+    return viewed.ok ? viewed.value : null
+  }
+}
+
 // PR 이 열린 클라우드 작업이 고친 파일. 받아 둔 원격 브랜치가 PR 의 head 와 같을 때만 git 비교를 믿고, 다르면 PR 의 파일 목록을 읽는다.
 // 전체를 알 수 없으면 null 이라 부르는 쪽이 선언한 경로로 막는다. PR 이 없으면 원격 브랜치가 일부이거나 옛 작업의 것일 수 있고,
 // PR 의 파일이 0개면 아직 고치기 전일 수 있다
-function cloudChanges(root: string, cloud: Cloud, defaultBranch: string): string[] | null {
+function cloudChanges(root: string, cloud: Cloud, defaultBranch: string, headOf: ReturnType<typeof cloudHeads>): string[] | null {
   if (cloud.pr === null) return null
   try {
-    const viewed = github().pulls.view(cloud.pr, "url,headRefOid", { cwd: root })
-    if (!viewed.ok) return null
-    const { url, headRefOid } = viewed.value
+    const head = headOf(cloud.pr)
+    if (!head) return null
+    const { url, headRefOid } = head
     const branch = `refs/remotes/origin/${cloud.branch}`
     const fetched = git(root, ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`])
     if (fetched.code === 0 && fetched.stdout.trim() === headRefOid) {
@@ -1429,7 +1454,8 @@ function lint(
     parsed.filter(running).map((spec) => [spec.key, launchedChanges(repo.root, spec.path, spec.document.format === "frontmatter" ? spec.document.meta.pr_base : undefined, defaultBranch)]),
   )
 
-  for (const [key, cloud] of clouds) changes.set(key, cloudChanges(repo.root, cloud, defaultBranch))
+  const headOf = cloudHeads(repo.root)
+  for (const [key, cloud] of clouds) changes.set(key, cloudChanges(repo.root, cloud, defaultBranch, headOf))
   // 클라우드 작업의 브랜치를 맥에서 이어받는 지시서는 같은 파일을 고치는 것이 정상이다
   const continues = (spec: Spec, cloud: Cloud | undefined) => cloud !== undefined && !clouds.has(spec.key) && branchesOf(spec.text).includes(cloud.branch)
 

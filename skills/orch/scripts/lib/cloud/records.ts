@@ -19,7 +19,7 @@ import { withOwnerLock } from "../owner-lock.ts"
 import { launchBranch } from "../spec/spec.ts"
 import { cloudOnlySpec } from "../spec/spec-frontmatter.ts"
 import { stateFile, type StatePlace } from "../state-layout.ts"
-import { startText, type CloudRetry } from "./confirm.ts"
+import { orderText, startText, type CloudOrder, type CloudProblem, type CloudRetry, type ProblemKind } from "./confirm.ts"
 
 export type CloudState = "starting" | "running" | "overdue" | "pr-open" | "ended"
 const STATES: readonly string[] = ["starting", "running", "overdue", "pr-open", "ended"] satisfies CloudState[]
@@ -60,7 +60,7 @@ export type CloudRecord = {
   run: string | null
   ci: CloudCi | null
   // 보낸 알림. 보내지 못하면 적지 않는다
-  notified: { start?: true; ci?: true; ciWait?: true; quiet?: true; overdue?: true; failed?: true }
+  notified: { start?: true; ci?: true; ciWait?: true; quiet?: true; idle?: true; overdue?: true; failed?: true }
   // 기한이 지난 뒤 닫힌 PR 까지 든 목록에서 PR 을 찾지 못한 마지막 시각
   closedCheckedAt?: number
   // PR 을 모르는 동안 이 작업의 것이 아니라고 본 PR 번호. 열린 목록에 있었거나 닫힌 PR 까지 든 목록과 대조했다. 머지돼도 다시 조회하지 않는다
@@ -70,8 +70,23 @@ export type CloudRecord = {
   startSignal?: true
   startSeenAt?: number
   retry?: CloudRetry
-  // 다시 시도를 다 쓴 작업의 브랜치를 마지막으로 fetch 한 시각. 실패한 fetch 도 적는다. 틱마다 프로세스가 달라 기록에 둔다
+  // 다시 시도를 다 쓴 작업이나 PR 을 기다리는 작업의 브랜치를 마지막으로 fetch 한 시각. 실패한 fetch 도 적는다. 틱마다 프로세스가 달라 기록에 둔다
   branchCheckedAt?: number
+  // 원격 작업 브랜치의 마지막 커밋과 그것을 처음 본 시각
+  branchHead?: { sha: string; at: number }
+  // 세션을 시작한 Orca 계정의 id. 없으면 이 칸이 생기기 전의 기록이다. 메일 주소는 적지 않는다
+  account?: string
+  // 도는 세션에 마지막으로 보낸 지시. 본문은 적지 않는다
+  order?: CloudOrder
+  // 종류마다 세션에 보낸 PR 의 문제. 풀린 것을 보면 지운다
+  problems?: Partial<Record<ProblemKind, CloudProblem>>
+  // 문제는 있지만 세션이 고칠 것이 없다고 본 HEAD 와 시각, 그때 본 값(mark). 같은 값을 틱마다 다시 조회하지 않는다.
+  // unread 는 리뷰 작성자의 권한을 읽지 못한 이유다. 있으면 더 짧은 간격으로 다시 조회한다
+  passes?: Partial<Record<ProblemKind, { head: string; at: number; mark: string; why: string; unread?: string }>>
+  // 보낸 뒤 PR 작성자가 답글을 단 리뷰 스레드. 메인에게 알렸고 다시 보내지 않는다
+  answered?: string[]
+  // 담당 저장소에서 PR 의 충돌과 리뷰를 마지막으로 본 시각
+  openCheckedAt?: number
   // 세션이 없어 항목을 되돌린 이유
   failure: string | null
   // 끝난 이유
@@ -89,6 +104,13 @@ export const cloudFile = (place: StatePlace) => stateFile(place, FILE)
 const text = (value: unknown): value is string => typeof value === "string"
 const maybe = (check: (value: unknown) => boolean) => (value: unknown) => value === null || check(value)
 const time = (value: unknown) => typeof value === "number" && Number.isFinite(value)
+const optional = (check: (value: unknown) => boolean) => (value: unknown) => value === undefined || check(value)
+const sentOrder = (value: unknown) => isObject(value) && time(value.at) && text(value.outcome) && text(value.result)
+const each = (check: (value: unknown) => boolean) => optional((all) => isObject(all) && Object.values(all).every(check))
+const texts = optional((all) => Array.isArray(all) && all.every(text))
+const problem = (value: unknown) =>
+  sentOrder(value) && isObject(value) && text(value.head) && time(value.count) && optional(time)(value.movedAt) && texts(value.threads) && texts(value.unread) && each(time)(value.sentAt)
+const pass = (value: unknown) => isObject(value) && text(value.head) && time(value.at) && text(value.mark) && text(value.why) && optional(text)(value.unread)
 
 function valid(row: unknown): row is CloudRecord {
   return (
@@ -107,6 +129,13 @@ function valid(row: unknown): row is CloudRecord {
     (row.startSeenAt === undefined || time(row.startSeenAt)) &&
     (row.retry === undefined || (isObject(row.retry) && time(row.retry.count) && time(row.retry.at) && text(row.retry.result))) &&
     (row.branchCheckedAt === undefined || time(row.branchCheckedAt)) &&
+    optional((head) => isObject(head) && text(head.sha) && time(head.at))(row.branchHead) &&
+    optional(text)(row.account) &&
+    optional((order) => sentOrder(order) && isObject(order) && text(order.kind))(row.order) &&
+    each(problem)(row.problems) &&
+    each(pass)(row.passes) &&
+    texts(row.answered) &&
+    optional(time)(row.openCheckedAt) &&
     isObject(row.row) &&
     row.row.id === row.id &&
     typeof row.returning === "boolean" &&
@@ -186,7 +215,14 @@ export const unfinishedClouds = (place: StatePlace): CloudRecord[] => cloudRecor
 export function cloudLine(row: CloudRecord, now = Date.now()): string {
   const actual = row.actual ? `${row.actual.model}/${row.actual.effort ?? "모름"}` : "모름"
   const waiting = startText(row, now)
-  const cells = [...(waiting ? [waiting] : []), `시작 ${new Date(row.startedAt).toISOString()}`, `주소 ${row.url ?? "모름"}`, `PR ${row.pr === null ? "-" : `#${row.pr}`}`, `실제 모델 ${actual}`]
+  const cells = [
+    ...(waiting ? [waiting] : []),
+    `시작 ${new Date(row.startedAt).toISOString()}`,
+    `주소 ${row.url ?? "모름"}`,
+    `PR ${row.pr === null ? "-" : `#${row.pr}`}`,
+    `실제 모델 ${actual}`,
+    ...(row.order ? [orderText(row.order)] : []),
+  ]
   return `CLOUD ${row.id} ${row.state} ${cells.join(" ")} ${row.title}${row.note ? ` (${row.note})` : ""}`
 }
 

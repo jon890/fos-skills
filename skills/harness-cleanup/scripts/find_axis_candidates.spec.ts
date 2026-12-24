@@ -1,6 +1,7 @@
 // find_axis_candidates 가 아직 필요한 문장을 지우라고 하거나, 이미 있는 수단을 없다고 하던 결함의 회귀 테스트.
 
 import assert from "node:assert/strict"
+import { chmodSync } from "node:fs"
 import { describe, test } from "node:test"
 import { Repo } from "../tests/helpers.ts"
 
@@ -128,4 +129,28 @@ test("환경 변수의 값을 다른 변수의 값이나 다른 문장의 낱말
 test("명령 전체의 경로를 따옴표로 감싼 훅도 찾는다", () => {
   const settings = { hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/secret-guard.ts"' }] }] } }
   assert.deepEqual(verdicts("비밀값을 출력하지 않는다.\n", settings), ["1 제거"])
+})
+
+test("실행 권한이 없는 git 훅은 돌지 않으므로 지우라고 하지 않고 이유와 함께 보류한다", () => {
+  const check = (files: [name: string, mode: number][]) => {
+    const r = new Repo("hc-axis-")
+    r.file("rules.md", "커밋 메시지의 금지어는 검사로 막는다.\n")
+    r.file("settings.json", "{}\n")
+    for (const [name, mode] of files) chmodSync(r.file(`hooks/${name}`, "#!/bin/sh\n"), mode)
+    return r.run("find_axis_candidates", ["--rules", "rules.md", "--settings", "settings.json", "--git-hooks", "hooks"]).stdout
+  }
+  const off = check([["commit-msg", 0o644]])
+  assert.match(off, /git 훅:\nhooks\/commit-msg:1 훅 commit-msg \(실행 권한 없음\)\n/)
+  assert.match(off, /판정: 보류\n안: .*실행 권한이 없어 git 이 돌리지 않는다.*\n근거: hooks\/commit-msg:1 훅 commit-msg \(실행 권한 없음\)\n등급: 추정/)
+  assert.match(check([["commit-msg", 0o755]]), /판정: 제거\n/)
+  // git 이 부르는 이름의 파일이 돌지 않으면 옆의 원본이 있어도 막지 못한다
+  assert.match(
+    check([
+      ["commit-msg", 0o644],
+      ["commit-msg.ts", 0o755],
+    ]),
+    /판정: 보류\n/,
+  )
+  // 확장자가 붙은 파일은 설치하기 전의 원본이다. 실행 권한은 설치할 때 붙는다
+  assert.match(check([["commit-msg.ts", 0o644]]), /판정: 제거\n안: 문장을 지운다\. git 훅이 있다\n근거: hooks\/commit-msg\.ts:1 훅 commit-msg\n/)
 })

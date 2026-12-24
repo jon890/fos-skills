@@ -162,6 +162,22 @@ describe("gh-review-list", () => {
     assert.equal(s.run(COMMANDS.list, ["o/r", "7", "--thread"]).code, 1)
   })
 
+  test("탈퇴한 계정의 댓글은 알 수 없는 작성자로 내고 나머지를 계속 읽으며, 내 댓글로 세지 않는다", (t) => {
+    const s = setup(t)
+    const ghost = { id: 4, user: null, path: "b.ts", line: 2, body: "떠난 사람" }
+    s.setRules([
+      { match: ["api", "user", "--jq", ".login"], stdout: "bob\n" },
+      { match: ["--slurp"], stdout: JSON.stringify([[ghost, ...rows]]) },
+    ])
+    const done = s.run(COMMANDS.list, ["o/r", "7"])
+    assert.equal(done.code, 0, done.stderr)
+    assert.match(done.stdout, /^댓글 4건\n/)
+    assert.match(done.stdout, /루트 4  알 수 없는 작성자 +b\.ts:2\n {5}떠난 사람\n루트 1  alice/)
+    const mine = s.run(COMMANDS.list, ["o/r", "7", "--mine"])
+    assert.match(mine.stdout, /^댓글 2건\n/)
+    assert.ok(!mine.stdout.includes("떠난 사람"))
+  })
+
   test("gh 가 실패하면 0 이 아니게 끝난다", (t) => {
     const s = setup(t)
     s.setRules([{ match: ["--slurp"], code: 1 }])
@@ -340,6 +356,31 @@ describe("gh-review-post", () => {
       assert.equal(post(s, ["o/r", "5", "a.ts", "1", s.write("b2.md", `${REVIEW}/review.\n`), "낱말A"], dry).code, 1)
     })
 
+    test("코드 스팬과 코드 블록 안의 경로와 명령은 막지 않고, 코드 스팬 뒤의 봇 호출은 막는다", (t) => {
+      const s = setup(t)
+      const dry = { DRY_RUN: "1" }
+      const code = "`src/review/Foo.java` 와 `gh pr comment --body /review` 를 본다.\n\n```sh\ngh pr comment --body '@claude'\n```\n"
+      const inline = s.write("i.md", `${REVIEW}${code}`)
+      const passed = post(s, ["--batch", "o/r", "5", s.write("s.md", `${SUMMARY}${code}`), "낱말S", "--", `a.ts:1:${inline}`], dry)
+      assert.equal(passed.code, 0, passed.stderr)
+      for (const text of ["`Foo`/review 다", "`설정` 을 @claude 가 본다", "1. 가\n   ```sh\n   x\n2. @claude 확인"]) {
+        const args = ["--batch", "o/r", "5", s.write("s.md", SUMMARY), "낱말S", "--", `a.ts:1:${s.write("i.md", `${REVIEW}${text}\n`)}`]
+        const blocked = post(s, args, dry)
+        assert.equal(blocked.code, 1, text)
+        assert.match(blocked.stderr, /봇 재트리거 토큰/)
+      }
+    })
+
+    test("GitHub 웹에서 쓴 댓글처럼 줄바꿈이 CRLF 인 본문도 첫 줄의 등급을 읽는다", (t) => {
+      const s = setup(t)
+      const inline = s.write("i.md", REVIEW.replaceAll("\n", "\r\n"))
+      const done = post(s, ["--edit", "o/r", "5", "9", inline, "낱말A"], { DRY_RUN: "1" })
+      assert.equal(done.code, 0, done.stderr)
+      assert.match(done.stdout, /첫 줄 {3}: 🟠 \*\*P2 높음\*\*\n/)
+      const batch = post(s, ["--batch", "o/r", "5", s.write("s.md", SUMMARY), "낱말S", "--", `a.ts:1:${inline}`], { DRY_RUN: "1" })
+      assert.equal(batch.code, 0, batch.stderr)
+    })
+
     test("줄 번호가 정수가 아니면 등록 전에 1", (t) => {
       const s = setup(t)
       for (const line of ["abc", "1e3", "12.0", "0x10"]) {
@@ -437,6 +478,76 @@ describe("gh-review-post", () => {
     assert.equal(done.code, 1)
     assert.match(done.stdout, /등록 완료: 리뷰 77\n$/)
     assert.equal(done.stderr, "경고: 인라인 1건을 등록했지만 줄에 붙은 것은 0건입니다. 줄이 diff 에 없을 수 있습니다.\n")
+  })
+
+  describe("--reviewed-commit", () => {
+    const REVIEWED = "a".repeat(40)
+    const PUSHED = "b".repeat(40)
+    const headRule = (sha: string): Rule => ({ match: ["repos/o/r/pulls/5 ", ".head.sha"], stdout: `${sha}\n` })
+    const modes = (s: ReturnType<typeof setup>) => {
+      const body = s.write("body.md", REVIEW)
+      const summary = s.write("summary.md", SUMMARY)
+      return [
+        ["o/r", "5", "a/b.ts", "12", body, "낱말A"],
+        ["--summary", "o/r", "5", summary, "낱말S"],
+        ["--batch", "o/r", "5", summary, "낱말S", "--", `a/b.ts:12:${body}`],
+      ]
+    }
+
+    test("리뷰하는 동안 새 커밋이 올라왔으면 등록하지 않고 1", (t) => {
+      const s = setup(t)
+      s.setRules([headRule(PUSHED), { match: ["reviews", "POST"], stdout: posted() }, { match: ["--paginate", "--jq"], stdout: verifyLine }])
+      for (const args of modes(s)) {
+        for (const env of [{}, { DRY_RUN: "1" }]) {
+          const done = post(s, ["--human-reviewed", "--reviewed-commit", REVIEWED, ...args], env)
+          assert.equal(done.code, 1, done.stdout)
+          assert.match(done.stderr, new RegExp(`${REVIEWED}[^]*${PUSHED}[^]*등록하지 않았습니다`))
+        }
+      }
+      assert.ok(s.calls().every((call) => call.input === null))
+    })
+
+    test("head 가 그대로면 리뷰한 커밋에 묶어 등록한다", (t) => {
+      const s = setup(t)
+      s.setRules([headRule(REVIEWED), { match: ["reviews", "POST"], stdout: posted() }, { match: ["--paginate", "--jq"], stdout: verifyLine }])
+      for (const args of modes(s)) {
+        const done = post(s, ["--reviewed-commit", REVIEWED.toUpperCase(), "--human-reviewed", ...args])
+        assert.equal(done.code, 0, done.stderr)
+      }
+      const payloads = s.calls().flatMap((call) => (call.input === null ? [] : [JSON.parse(call.input)]))
+      assert.deepEqual(
+        payloads.map((payload) => payload.commit_id),
+        [REVIEWED, REVIEWED, REVIEWED],
+      )
+    })
+
+    test("head 를 읽지 못하면 등록하지 않는다", (t) => {
+      const s = setup(t)
+      for (const [rule, code] of [
+        [{ ...headRule(""), code: 4 }, 4],
+        [headRule(""), 1],
+      ] as const) {
+        s.setRules([rule])
+        assert.equal(post(s, ["--reviewed-commit", REVIEWED, ...modes(s)[0]]).code, code)
+      }
+      assert.ok(s.calls().every((call) => call.input === null))
+    })
+
+    test("SHA 가 40자리가 아니거나 답글과 수정 모드에 주면 조회 전에 1", (t) => {
+      const s = setup(t)
+      const body = s.write("body.md", REVIEW)
+      for (const args of [
+        ["--reviewed-commit", "abc1234", "o/r", "5", "a/b.ts", "12", body, "낱말A"],
+        ["--reviewed-commit"],
+        ["--reviewed-commit", REVIEWED, "--reply", "o/r", "5", "9", body, "낱말A"],
+        ["--reviewed-commit", REVIEWED, "--edit", "o/r", "5", "9", body, "낱말A"],
+      ]) {
+        const done = post(s, args)
+        assert.equal(done.code, 1, args.join(" "))
+        assert.match(done.stderr, /--reviewed-commit/)
+      }
+      assert.deepEqual(s.calls(), [])
+    })
   })
 
   test("요약 등록", (t) => {

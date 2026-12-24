@@ -204,7 +204,7 @@ describe("show-preview 드라이버로 띄우기", () => {
     assert.equal(calls()[0].split(" ")[1], "open")
   })
 
-  test("다른 워크트리의 탭이면 알리고 새로 연다", (t) => {
+  test("기존 탭이 다른 워크트리에 있으면 사용자가 연 탭일 수 있어 닫지 않고, 알린 뒤 새로 연다", (t) => {
     const { s, exec, calls } = withDriver(t, (want) => ({ ...OK(want), worktree: ([page]) => ok(page === "P7" ? "/elsewhere" : want)(), open: ok("P8") }))
     write(s.tabid, "P7\n")
     const done = exec()
@@ -216,6 +216,7 @@ describe("show-preview 드라이버로 띄우기", () => {
       calls().map((c) => c.split(" ").slice(0, 2).join(" ")),
       ["drv url", "drv worktree", "drv worktree", "drv open", "drv worktree", "drv worktree"],
     )
+    assert.ok(!calls().some((c) => c.startsWith("drv close")), "기존 탭을 닫지 않는다")
   })
 
   test("갱신에 실패하면 알리고 새로 연다", (t) => {
