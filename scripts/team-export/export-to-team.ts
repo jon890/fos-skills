@@ -86,7 +86,7 @@ const LINK_OR_CODE = new RegExp(
 const LIST_MARK = /^(?:[-*+]|\d{1,9}[.)])[ \t]{1,4}(?=[^ \t])/
 const HEADING_OR_RULE = /^(?:#{1,6}(?:\s|$)|(?:[-*_=][ \t]*){3,}\s*$)/
 
-// 코드 블록 밖의 줄을 종류로 나눈다. code 는 들여쓰기 코드, start 는 앞 줄과 다른 문단이 시작하는 줄(빈 줄, 목록 항목, 제목, 표의 행)이다.
+// 코드 블록 밖의 줄을 종류로 나눈다. code 는 들여쓰기 코드, start 는 앞 줄과 다른 문단이 시작하는 줄(빈 줄, 문단의 첫 줄, 목록 항목, 제목, 표의 행)이다.
 // 문단에 이어지는 줄과 목록 항목의 본문은 네 칸을 넘게 들여 써도 코드가 아니다.
 function proseKinds(lines: string[], fences: ReturnType<typeof lineKinds>): ("code" | "start" | "text")[] {
   const items: number[] = []
@@ -109,8 +109,9 @@ function proseKinds(lines: string[], fences: ReturnType<typeof lineKinds>): ("co
       body = body.slice(mark[0].length)
       items.push(column)
     }
+    const first = !paragraph
     paragraph = !rule && fences[at] === "text"
-    return starts || body.startsWith("|") ? "start" : "text"
+    return first || starts || body.startsWith("|") ? "start" : "text"
   })
 }
 

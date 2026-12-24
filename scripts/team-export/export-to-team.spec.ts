@@ -1012,9 +1012,10 @@ describe("export-to-team 의 링크 옮기기", () => {
     assert.equal(exportedNote(t, note(link)), note(moved))
   })
 
-  test("짝이 없는 백틱은 다른 문단, 목록 항목, 표의 행에 있는 백틱과 짝짓지 않는다", (t) => {
+  test("짝이 없는 백틱은 다른 문단, 제목, 목록 항목, 표의 행에 있는 백틱과 짝짓지 않는다", (t) => {
     const note = (link: string) =>
       `백틱(\`)은 빼고 쓴다.\n\n${link} 의 \`규칙\`\n\n- 백틱(\`)\n- ${link} 의 \`규칙\`\n\n` +
+      `# 백틱(\`)\n${link} 의 \`규칙\`\n\n` +
       `| 글자 | 문서 |\n| --- | --- |\n| \` | 백틱 |\n| \`가\` | ${link} |\n\n` +
       `글자 \\\`, \`\` 와 ${link} 의 \`규칙\`\n`
     assert.equal(exportedNote(t, note("[문서](../../export-only-skills/korean-check/NOTE.md)")), note("[문서](../korean-check/NOTE.md)"))
