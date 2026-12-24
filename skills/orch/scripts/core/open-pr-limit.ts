@@ -34,6 +34,7 @@ export type LimitRow = {
   outcome?: unknown
   claimedAt?: number
   retry?: { at: number }
+  held?: unknown
   cloudOnly?: true
   cloudBlocked?: string
 }
@@ -43,7 +44,7 @@ export const limited = (row: LimitRow): boolean => row.newWork !== undefined && 
 
 // 자리가 나면 바로 시작할 수 있는 앞 항목. 다른 이유로 시작하지 못하는 항목까지 세면 뒤의 작업이 까닭 없이 기다린다
 export const takesTurn = (row: LimitRow, now: number): boolean =>
-  limited(row) && row.newWork === "pr" && !row.outcome && row.claimedAt === undefined && !(row.retry && row.retry.at > now) && !(row.cloudOnly && row.cloudBlocked !== undefined)
+  limited(row) && row.newWork === "pr" && !row.outcome && row.claimedAt === undefined && !row.held && !(row.retry && row.retry.at > now) && !(row.cloudOnly && row.cloudBlocked !== undefined)
 
 // 시작했지만 PR 이 없는 작업의 수. 한 작업이 여러 기록에 있어도 브랜치가 같으면 하나다
 export const unopenedCount = (open: OpenPrs, started: readonly string[]): number => new Set(started.filter((branch) => !open.branches.has(branch))).size

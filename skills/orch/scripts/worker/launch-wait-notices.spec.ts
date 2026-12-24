@@ -150,5 +150,8 @@ test("상한에 걸려 오래 기다린 작업은 대기 목록과 30분 알림�
   const shown: string[] = []
   t.mock.method(console, "log", (line: string) => void shown.push(line))
   assert.equal(await world.run(() => waitCommand(["list", "--repo", world.repo])), 0)
-  assert.match(shown.join("\n"), /^w1 .*열린 PR 이 줄기를 기다림: 열린 PR 1개, 상한 1개$/m)
+  await editLaunchWaits(world.repo, (rows) => void (rows[0].held = { at: 1, reason: "후속 지시가 worker 에게 갔는지 몰라" }))
+  assert.equal(await world.run(() => waitCommand(["list", "--repo", world.repo])), 0)
+  assert.match(shown.at(-1)!, /^w1 .* 붙잡음: 후속 지시가 worker 에게 갔는지 몰라 .*orch worker wait-drop w1 --repo /)
+  assert.match(shown[0], /^w1 .*열린 PR 이 줄기를 기다림: 열린 PR 1개, 상한 1개$/m)
 })

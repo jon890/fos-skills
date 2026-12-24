@@ -103,6 +103,25 @@ test("메모리가 모자라면 표시한 항목을 등록 순서대로 시작�
   assert.match(started[0].prompt, /<!-- orch-cloud a -->/)
 })
 
+test("후속 지시가 갔는지 몰라 붙잡은 항목은 클라우드에서도 시작하지 않고, 사람이 다시 띄우면 시작한다", async () => {
+  await queue(world.repo, wait("a", { cloudFirst: true, held: { at: 1, reason: "모른다" } }), wait("b"), wait("c", { cloud: undefined, cloudPending: true, held: { at: 1, reason: "모른다" } }))
+  await tick()
+  assert.deepEqual([started.map((input) => input.id), replayed, waiting()], [["b"], [], ["a", "c"]])
+  const [row] = launchWaits(world.repo)
+  const again = await world.run(() => queueCloudFirst(world.repo, { command: "launch", spec: row.spec, args: row.args, cwd: row.cwd, cloud: saved }))
+  assert.equal(again?.id, "a")
+  await tick()
+  assert.deepEqual(waiting(), ["c"])
+})
+
+test("붙잡힌 항목의 지시서를 클라우드에서만 시작하도록 고쳐도 표시와 id 를 지킨다", async () => {
+  await queue(world.repo, wait("a", { cloud: undefined, spec: cloudSpec(world.repo, "a", { lines: ["cloud: only"] }), held: { at: 1, reason: "모른다" } }))
+  editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("a", world.repo, { state: "ended" })))
+  const before = launchWaits(world.repo)
+  await tick()
+  assert.deepEqual([launchWaits(world.repo), started, replayed], [before, [], []])
+})
+
 test("Orca 가 잊은 사용량을 기억한 값으로 판단했으면 시작 기록에 한 번 적고 알림으로는 보내지 않는다", async () => {
   const lines: string[] = []
   const log = (line: string) => void lines.push(line)

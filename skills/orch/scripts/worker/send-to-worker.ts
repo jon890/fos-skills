@@ -11,7 +11,7 @@
 // 새 터미널 조회나 기록 쓰기 실패는 경고만 내며 이미 전달된 일을 다시 띄우지 않는다.
 // 보내는 동안 이어 띄우기와 다시 띄우기의 잠금을 쥔다(lib/launch/resume-lock.ts). 그 명령이 돌고 있거나 같은 Task 나 앞서 보낸 후속 지시의 Task 를 다른 dispatch 가 이어받아 살아 있으면 보내지 않고 5 다. 지시서 없이 본문만 보낼 때도 같다.
 // 그 지시서가 띄우기를 기다리고 있었으면 전달을 확인한 뒤 대기 항목을 뺀다(클라우드를 켰거나 도는 작업이 있는 저장소). 확인하지 못하면 그대로 둔다.
-// 후속 지시가 갔는지 모르면(4, 보내기 시작한 뒤의 시한, 읽지 못한 응답, 불완전한 영수증) 같은 지시서의 대기 항목을 남긴 채 자동으로 띄우지 않게 하고, 확인한 뒤 버리거나 띄우는 명령을 한 번 알린다(holdWaits). 거절당한 지시의 항목은 그대로 둔다.
+// 후속 지시가 갔는지 모르면(4, 보내기 시작한 뒤의 시한, 읽지 못한 응답, 불완전한 영수증) 같은 지시서의 대기 항목을 남긴 채 자동으로 띄우지 않게 하고(대기 항목의 held), 확인한 뒤 버리거나 띄우는 명령을 한 번 알린다(holdWaits). 거절당한 지시의 항목은 그대로 둔다.
 // send 거절 때만 launch-worker 로 내려간다. 재사용 터미널의 agent_unconfigured 는 소유 확인 뒤 새 터미널로 복구한다.
 // --spec 없이 끝난 dispatch 에 보내는 본문은 질문 답이 아니면 작업 중인 화면에만 send 한다.
 // 이 경로는 후속 Task 가 되지만 지시서가 없어 띄우기 기록을 남기지 못한다는 경고를 stderr 에 낸다.
@@ -79,7 +79,7 @@ import type { WorkerRef } from "../lib/verification/register.ts"
 import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
 import { holdFollowUp } from "../lib/launch/resume-lock.ts"
 import type { Effective } from "../lib/launch/launched-workers.schema.ts"
-import { CloudRefused, dropHanded, editLaunchWaits, handToMac, launchWaits, type LaunchWait } from "../lib/launch/launch-queue.ts"
+import { CloudRefused, dropHanded, editLaunchWaits, handToMac, heldText, launchWaits, type LaunchWait } from "../lib/launch/launch-queue.ts"
 import { sendNotice } from "../lib/coordinator/run-notice.ts"
 import { assignedWorkId } from "../lib/launch/work-assignment.ts"
 import { coveredClouds } from "../lib/cloud/gate.ts"
@@ -1234,8 +1234,6 @@ async function send(argv: string[]): Promise<number> {
   return (await passThrough(scriptCommand(launchWorker(), fresh), LAUNCH_MS)) === 0 ? 0 : 1
 }
 
-// 갔는지 모르는 지시서의 대기 항목이 다음 차례를 갖지 않게 하는 시각. 이 칸을 읽는 자리들이 ISO 시각으로 바꾸므로 그 범위 안에서 가장 먼 때로 둔다
-const HELD_UNTIL = Date.parse("9999-12-31T00:00:00Z")
 // 붙잡고 알리는 데 쓰는 시간. 부른 쪽의 시한이 이미 끝났을 수 있어 따로 준다
 const HOLD_WAITS_MS = 60_000
 
@@ -1251,14 +1249,8 @@ async function holdWaits(repo: string, spec: string, run: string): Promise<void>
       const held = await editLaunchWaits(repo, (rows) =>
         rows.filter(same).map((row) => {
           if (row.claimedAt !== undefined) return { id: row.id, run: "", text: `대기 항목 ${row.id} 는 이미 띄우는 중이라 붙잡지 못했다. 같은 작업이 두 번 떴는지 worker 목록을 확인한다` }
-          const drop = `orch worker wait-drop ${row.id}`
-          const own = row.args.slice(0, row.args.includes("--") ? row.args.indexOf("--") : undefined)
-          const runArgs = row.run && !own.some((arg) => arg === "--run" || arg.startsWith("--run=")) ? ["--run", row.run] : []
-          const launch = ["orch", "worker", "launch", ...runArgs, ...row.args].map(shQuote).join(" ")
-          const text =
-            `후속 지시가 worker 에게 갔는지 몰라 대기 항목 ${row.id} 를 자동으로 띄우지 않는다. worker 화면을 확인한다. ` +
-            `갔으면 \`${drop}\` 로 버린다. 가지 않았으면 \`${drop} && cd ${shQuote(row.cwd)} && ${launch}\` 로 띄운다`
-          row.retry = { count: 0, at: HELD_UNTIL, reset: true, reason: text }
+          row.held = { at: Date.now(), reason: "후속 지시가 worker 에게 갔는지 몰라" }
+          const text = heldText(repo, row)
           row.notifiedAt = call.capture ? null : Date.now()
           return { id: row.id, run: row.run ?? run, text }
         }),
@@ -1277,7 +1269,7 @@ async function holdWaits(repo: string, spec: string, run: string): Promise<void>
       if (told.length) await editLaunchWaits(repo, (rows) => rows.filter((row) => told.includes(row.id)).forEach((row) => (row.notifiedAt = Date.now())))
     })
   } catch (e) {
-    err(`경고: 같은 지시서의 대기 항목을 붙잡지 못했다. 자리가 나면 새 worker 가 뜰 수 있으니 \`orch worker wait-list\` 로 보고 뺀다: ${oneLine((e as Error).message)}`)
+    err(`경고: 같은 지시서의 대기 항목을 붙잡지 못했다. 자리가 나면 새 worker 가 뜰 수 있으니 \`orch worker wait-list --repo ${shQuote(repo)}\` 로 보고 뺀다: ${oneLine((e as Error).message)}`)
   }
 }
 

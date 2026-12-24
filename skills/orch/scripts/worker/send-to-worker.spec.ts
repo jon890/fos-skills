@@ -18,7 +18,7 @@ import { RunDeadline, withRun } from "../lib/proc.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { evalNodeBin } from "../../../../modules/testkit/inproc-bin.ts"
 import { main as orch } from "../../bin/orch.ts"
-import { throughEntry } from "../../tests/helpers/entry-start.ts"
+import { freshReference, SCRIPTS, startScript, throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { withGitExec } from "../../../../modules/kit/git-exec.ts"
@@ -1604,7 +1604,9 @@ describe("Orca 후속 일과 기록", () => {
         // 뒤 항목의 차례는 막지 않는다
         assert.equal(nextLaunchWait(rowsNow())?.id, "other")
         assert.ok(
-          r.stdout.includes(`갔으면 \`orch worker wait-drop next\` 로 버린다. 가지 않았으면 \`orch worker wait-drop next && cd ${tmp} && orch worker launch --run run_x --spec next.md\` 로 띄운다`),
+          r.stdout.includes(
+            `갔으면 \`orch worker wait-drop next --repo ${tmp}\` 로 버린다. 가지 않았으면 \`orch worker wait-drop next --repo ${tmp} && cd ${tmp} && orch worker launch --run run_x --spec next.md\` 로 띄운다`,
+          ),
           r.stdout,
         )
         assert.equal(typeof rowsNow()[0].notifiedAt, "number", "이미 알려 30분 알림을 다시 내지 않는다")
@@ -1640,7 +1642,29 @@ describe("Orca 후속 일과 기록", () => {
     assert.equal(r.code, 4, both(r))
     const [row] = rowsNow()
     assert.equal(row.notifiedAt, null)
-    assert.match(row.retry!.reason, /orch worker wait-drop next/)
+    assert.deepEqual([row.held?.reason, row.retry], ["후속 지시가 worker 에게 갔는지 몰라", undefined])
+  })
+
+  lockTest("다른 저장소 폴더에서 안내한 버리기 명령을 그대로 실행하면 붙잡은 항목이 빠진다", async () => {
+    follow()
+    queued(false)
+    // 저장소마다 자기 .orch 를 쓰는 실제 배치로 둔다
+    delete env.ORCH_DIR
+    const file = join(tmp, ".orch/queue/launch-wait.json")
+    mkdirSync(dirname(file), { recursive: true })
+    freshReference(join(tmp, ".orch"))
+    writeFileSync(file, readFileSync(waitFile(), "utf8"))
+    stalled = { action: "send" }
+    const r = await send("--spec", join(tmp, "next.md"))
+    const command = /갔으면 `orch ([^`]+)`/.exec(r.stdout)![1]
+    const elsewhere = join(tmp, "main-repo")
+    mkdirSync(elsewhere)
+    const dropped = await inProcess(() => faked(() => orch(command.split(" "), startScript)), { env: { ...env, ORCH_SCRIPTS_DIR: SCRIPTS }, runner, cwd: elsewhere })
+    assert.equal(dropped.code, 0, dropped.stdout + dropped.stderr)
+    assert.deepEqual(
+      (JSON.parse(readFileSync(file, "utf8")) as LaunchWait[]).map((row) => row.id),
+      ["other"],
+    )
   })
 
   lockTest("지금 띄우는 중인 대기 항목은 빼지 않고 두 번 뜨지 않았는지 보라고 알린다", async () => {

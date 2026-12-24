@@ -30,8 +30,7 @@ export type LaunchRequest = {
 }
 
 // 시작 전에 잠깐의 문제로 거절돼 다시 시도를 기다리는 상태(launch-retry.ts). count 는 지금까지 잡은 다시 시도의 수, at 은 다음 시각이다.
-// reset 은 초기화 시각을 기다리는 중이라 횟수로 세지 않은 기다림이다. limitResetAt 은 맥 계정의 사용 한도를 기다릴 때만 있는 초기화 시각이다. 그 전에도 다시 보므로 at 은 이보다 이르다.
-// 같은 지시서의 후속 지시가 worker 에게 갔는지 모르면 worker/send-to-worker.ts 가 at 을 9999년으로 두어 자동으로 띄우지 않게 한다. 이때 reason 은 확인할 명령이다
+// reset 은 초기화 시각을 기다리는 중이라 횟수로 세지 않은 기다림이다. limitResetAt 은 맥 계정의 사용 한도를 기다릴 때만 있는 초기화 시각이다. 그 전에도 다시 보므로 at 은 이보다 이르다
 export type RetryWait = { count: number; at: number; reason: string; reset?: true; limitResetAt?: number }
 
 export type LaunchWait = LaunchRequest & {
@@ -45,6 +44,9 @@ export type LaunchWait = LaunchRequest & {
   lastTry?: LastTry
   // 옛 항목에는 없다. 이 칸을 모르는 옛 버전은 다음 시각을 기다리지 않고 바로 다시 시도한다
   retry?: RetryWait
+  // 같은 지시서의 후속 지시가 worker 에게 갔는지 몰라 붙잡은 항목(worker/send-to-worker.ts). 있는 동안 맥과 클라우드의 차례에 들지 않고, 다른 인스턴스에 넘기지 않고, 뒤의 요청도 막지 않는다.
+  // at 은 붙잡은 시각(ms)이다. 사람이 같은 지시서로 다시 띄우면 지운다. 옛 항목에는 없다. 이 칸을 모르는 옛 버전은 무시하고 띄운다
+  held?: { at: number; reason: string }
   distributeNote?: string
   // 열린 PR 상한에 걸려 기다리는 이유. 있는 동안 맥과 클라우드의 차례에 들지 않고 뒤의 요청도 막지 않는다
   prHold?: string

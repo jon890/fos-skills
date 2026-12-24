@@ -3,6 +3,8 @@
 // 뜨지 못한 이유는 그 항목의 lastTry 에 남겨 맥 공용 차례 등록부(lib/machine/launch-turn.ts)와 30분 대기 알림이 쓴다.
 // 시작 전에 잠깐의 문제로 거절된 요청은 retry 에 다음 시각을 적고 남긴다(launch-retry.ts). 그때까지 맥의 차례와 맥 공용 차례에 들지 않아 뒤의 요청을 막지 않는다.
 //   기다리는 동안 같은 띄우기를 직접 다시 부르면 그 실행이 항목을 가져간다.
+// 같은 지시서의 후속 지시가 worker 에게 갔는지 모르는 항목은 held 를 적어 붙잡는다(worker/send-to-worker.ts). 어느 차례에도 들지 않고 다른 인스턴스에 넘기지도 않는다.
+//   사람이 같은 지시서로 다시 띄우거나 다시 보낸 지시가 거절돼 띄우기로 내려오면 확인을 마친 것으로 보고 지운다. 루프가 다시 부른 실행(REPLAY_ID)은 지우지 않고 그대로 남긴다.
 // 분배(lib/distribution/distribute.ts)가 읽는 칸: item 은 띄우기와 이어 띄우기가 찾은 보드 항목 id, stage 는 지시서의 첫 기능 단계다. 둘 다 없을 수 있다.
 //   spec 경로는 지시서의 loop none(작은 고침)과 인계 메시지에 넣을 본문을 읽는 데 쓴다. 없을 수 있다.
 //   distributeNote 는 분배 단계가 넘기지 못한 이유(core/distribute.ts 머리 주석의 낱말로 시작)를 적어, 이유가 바뀔 때만 알리는 데 쓴다.
@@ -53,6 +55,7 @@ import { noPrInstruction } from "../spec/completion.ts"
 import { branchesOf, launchBranch } from "../spec/spec.ts"
 import { cloudOnlySpec, readSpecFrontmatter, specMeta, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { identity, sameIdentity } from "../process.ts"
+import { shQuote } from "../py.ts"
 
 export const REPLAY_ID = "ORCH_LAUNCH_WAIT_ID"
 export const REPLAY_RUN = "ORCH_LAUNCH_WAIT_RUN"
@@ -98,6 +101,7 @@ function list(file: string): LaunchWait[] {
           (row.stage === undefined || typeof row.stage === "string") &&
           (row.verification === undefined || typeof row.verification === "string") &&
           (row.distributeNote === undefined || typeof row.distributeNote === "string") &&
+          (row.held === undefined || (isObject(row.held) && Number.isFinite(row.held.at) && typeof row.held.reason === "string")) &&
           cloudFields(row) &&
           (row.newWork === undefined || row.newWork === "pr" || row.newWork === "no-pr") &&
           textOrNone(row.openPrAck) &&
@@ -145,8 +149,23 @@ function waitingReason(repo: string, reason: string): string {
   return loopStatus(repo, Date.now()).alive ? reason : `${reason}. 상주 루프가 꺼져 있으면 자동으로 다시 띄우지 못한다. orch loop status 로 확인하고 다시 시작한다`
 }
 
-// 맥의 차례를 기다리는 항목. 클라우드에서 아직 시작해 보지 않았거나, 클라우드에서만 시작하거나, 열린 PR 상한에 걸렸거나, 다시 시도할 시각이 되지 않은 항목은 아니다
-export const waitsForMac = (row: LaunchWait, now: number): boolean => !row.outcome && !row.cloudFirst && !row.cloudOnly && row.prHold === undefined && !retryWaiting(row, now)
+// 붙잡은 항목의 이유와 확인할 명령. 코디네이터는 담당 저장소가 아닌 폴더에 있을 수 있어 wait-drop 에 저장소를 적는다
+export function heldText(repo: string, row: LaunchWait): string {
+  const drop = `orch worker wait-drop ${row.id} --repo ${shQuote(repo)}`
+  const own = row.args.slice(0, row.args.includes("--") ? row.args.indexOf("--") : undefined)
+  const runArgs = row.run && !own.some((arg) => arg === "--run" || arg.startsWith("--run=")) ? ["--run", row.run] : []
+  const launch = ["orch", "worker", row.command, ...runArgs, ...row.args].map(shQuote).join(" ")
+  return (
+    `${row.held?.reason ?? ""} 대기 항목 ${row.id} 를 자동으로 띄우지 않는다. worker 화면을 확인한다. ` +
+    `갔으면 \`${drop}\` 로 버린다. 가지 않았으면 \`${drop} && cd ${shQuote(row.cwd)} && ${launch}\` 로 띄운다`
+  )
+}
+
+// 루프가 다시 부르는 사이 붙잡힌 항목의 결과. 표시와 다른 칸을 그대로 둔다
+const stillHeld = (row: LaunchWait) => ({ id: row.id, reason: "후속 지시가 worker 에게 갔는지 몰라 붙잡은 항목이다. 코디네이터가 확인할 때까지 띄우지 않는다" })
+
+// 맥의 차례를 기다리는 항목. 붙잡혔거나, 클라우드에서 아직 시작해 보지 않았거나, 클라우드에서만 시작하거나, 열린 PR 상한에 걸렸거나, 다시 시도할 시각이 되지 않은 항목은 아니다
+export const waitsForMac = (row: LaunchWait, now: number): boolean => !row.outcome && !row.cloudFirst && !row.cloudOnly && row.prHold === undefined && !row.held && !retryWaiting(row, now)
 
 // 이 저장소에서 차례를 아직 못 받은 가장 이른 요청을 맥 공용 등록부에 적는다. 없으면 지운다
 export function publishLaunchTurn(repo: string, rows: LaunchWait[], now = Date.now()): void {
@@ -564,7 +583,8 @@ function markOnly(repo: string, row: LaunchWait, request: Pick<LaunchRequest, "c
 // 지시서를 읽지 못하면 그대로 둔다. 고치는 중인 only 작업을 맥에서 띄우지 않으려는 것이다
 export async function syncCloudOnly(repo: string): Promise<void> {
   const changed = (row: LaunchWait) => {
-    if (row.outcome || row.claimedAt !== undefined || row.command !== "launch") return null
+    // 붙잡은 항목은 다시 띄울 때 맞춘다. 지금 고치면 id 가 바뀌어 알린 명령이 항목을 찾지 못한다
+    if (row.outcome || row.held || row.claimedAt !== undefined || row.command !== "launch") return null
     const meta = specMeta(row.spec)
     return meta && (meta.cloud === "only") !== Boolean(row.cloudOnly) ? meta : null
   }
@@ -666,6 +686,8 @@ async function queueCloudOnly(repo: string, request: LaunchRequest, meta: SpecFr
       row = { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null }
       rows.push(row)
     }
+    if (replay && row.held) return stillHeld(row)
+    delete row.held
     takeLimit(row, request)
     markOnly(repo, row, request)
     const hold = holdStart(repo, gate, rows, row)
@@ -700,7 +722,8 @@ export async function queueCloudFirst(repo: string, request: LaunchRequest & { c
     }
     if (replay) {
       const own = replayedRow(rows, replay, request)
-      if (own.cloudReturned !== undefined) return null
+      // 붙잡힌 항목은 부른 쪽이 이어 부르는 admitLaunch 가 남긴다
+      if (own.held || own.cloudReturned !== undefined) return null
       takeLimit(own, request)
       markCloud(own, request)
       own.cloudFirst = true
@@ -713,6 +736,7 @@ export async function queueCloudFirst(repo: string, request: LaunchRequest & { c
       markCloud(same, request)
       same.cloudFirst = true
     }
+    if (same?.cloudFirst) delete same.held
     if (same) return same.cloudFirst ? held(same) : null
     const row: LaunchWait = { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null, cloudFirst: true }
     rows.push(row)
@@ -758,6 +782,7 @@ export async function admitLaunch(
   const held = (rows: LaunchWait[]): { id: string; reason: string } | null => {
     const own = replay ? replayedRow(rows, replay, request) : rows.find((row) => sameRequest(row, request))
     if (own?.claimedAt !== undefined) return null
+    if (replay && own?.held) return stillHeld(own)
     if (own) takeLimit(own, request)
     const reason = holdReason(repo, gate, rows, own ?? request)
     if (!reason) {
@@ -765,6 +790,7 @@ export async function admitLaunch(
       return null
     }
     const row: LaunchWait = own ?? { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null }
+    delete row.held
     if (own) markCloud(own, request)
     else rows.push(row)
     if (limitWaiting(row)) delete row.retry
@@ -816,6 +842,8 @@ export async function admitLaunch(
       if (gate && admitted && request.newWork === "pr") noteStart(repo, request.spec)
       return null
     }
+    // 바로 띄우지 못해 차례를 기다린다. 다시 부른 것이 확인을 마쳤다는 뜻이라 붙잡은 표시를 지운다
+    if (same) delete same.held
     if (same?.cloudFirst) {
       // 클라우드에서 시작할 수 없어 부른 요청이다. 이제 맥의 차례를 기다린다
       markCloud(same, request)
@@ -882,6 +910,7 @@ export async function deferLaunch(repo: string, request: LaunchRequest, reason =
   const queued = await editLaunchWaits(repo, (rows) => {
     if (replay) {
       const own = replayedRow(rows, replay, request)
+      if (own.held) return stillHeld(own)
       mark(own)
       if (limitWaiting(own)) delete own.retry
       recordTry(own, failure)
@@ -890,6 +919,7 @@ export async function deferLaunch(repo: string, request: LaunchRequest, reason =
     const same = rows.find((row) => sameRequest(row, request))
     if (same) {
       if (same.claimedAt === undefined) {
+        delete same.held
         mark(same)
         recordTry(same, failure)
       }
