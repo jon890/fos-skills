@@ -88,6 +88,16 @@ jobs:
       - name: Check Oxfmt
         if: ${{ !cancelled() }}
         run: npx -y oxfmt@0.82.0 --check
+      - name: Check commit emails
+        # PR 이 더한 커밋만 본다. checkout 의 HEAD 는 합친 커밋이라 PR 브랜치의 끝을 따로 받는다.
+        # 얕은 복제에서는 범위가 끊기므로 나머지 이력을 받되, tree:0 으로 파일 없이 커밋만 받는다
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --quiet --no-tags --unshallow --filter=tree:0 origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "$HEAD_SHA"
+          node scripts/repo-checks/author-mail.ts "refs/remotes/origin/$BASE_REF" "$HEAD_SHA"
       - name: Upload test logs
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4
