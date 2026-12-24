@@ -750,6 +750,12 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     return {
       save,
       load,
+      // 이 항목에는 받는 쪽 머리 줄이 없어, 요청을 닫으면 보드 반영이 pending 으로 남고 다음 마무리가 연동 요청으로 보지 않는다.
+      // 반영이 끝난 상태로 만들어야 다시 실행한 마무리도 연동 요청의 경로를 탄다
+      settle: () => {
+        const saved = JSON.parse(readFileSync(record, "utf8"))
+        writeFileSync(record, JSON.stringify({ ...saved, board: { ...saved.board, pending: [] } }))
+      },
       finish: (args = COMPLETE, env = {}, pr = "77") => c.finish([...args, "--board", file], env, pr),
       states: () => [load().status, JSON.parse(readFileSync(record, "utf8")).state],
       lasts: () => inputs(event).map((input) => input.last_of_task),
@@ -850,6 +856,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
         has(r.stdout, "마지막 PR 판정: 중간(업무 PROJ-123, 남은 PR #80")
         assert.equal(existsSync(join(c.specs, "spec-x.md")), true)
         // 이미 닫은 항목의 마무리를 다시 실행해도 같다
+        it.settle()
         const again = await it.finish(JUDGE)
         assert.deepEqual(it.lasts(), [false, false], both(again))
       })
@@ -863,7 +870,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
       assert.deepEqual([it.states(), it.lasts()], [["done", "done"], [true]], both(r))
     })
 
-    // 판정을 건너뛰거나 하지 못한 경우는 항목을 닫는 조건이 last_of_task 를 정한다. --intermediate 도 항목이 닫히면 참이다
+    // 판정을 건너뛰거나 하지 못한 경우는 항목을 닫는 조건이 last_of_task 를 정한다. --intermediate 도 이번에 반영해 닫거나 이미 닫은 항목이면 참이다
     for (const [name, args, listFails] of [
       ["--complete", ["--complete", ...JUDGE], false],
       ["--intermediate", ["--intermediate", ...JUDGE], false],
@@ -877,6 +884,9 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
         c.state.listFails = listFails
         const r = await it.finish([...args])
         assert.deepEqual([it.states(), it.lasts()], [["done", "done"], [true]], both(r))
+        it.settle()
+        const again = await it.finish([...args])
+        assert.deepEqual(it.lasts(), [true, true], both(again))
       })
     }
 

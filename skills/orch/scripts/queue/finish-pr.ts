@@ -71,7 +71,7 @@
 //     옛 단계 항목의 어느 단계도(끝난 단계 포함) PR 번호를 적지 않았고 남은 단계가 하나뿐이면 그 단계를 이 PR 의 단계로 본다.
 //     항목을 닫을 때만 그 단계를 끝낸다. 남은 단계가 둘 이상이면 고르지 않고 지금처럼 둔다
 //     연동 요청의 항목은 last_of_task 와 지시서 정리를 항목을 닫을 수 있는지로 정하되, 마지막 PR 이 아니라고 판정했으면 거짓이다.
-//     --intermediate 만 예외로, 이번에 반영해 항목을 닫으면 참이다(다시 실행해 닫으면 거짓).
+//     --intermediate 만 예외로, 이번에 반영해 항목을 닫거나 이미 닫은 항목을 다시 마무리하면 참이다(열어 둔 항목을 다시 실행해 닫으면 거짓).
 //     근거 줄의 예: `마지막 PR 판정: 중간(업무 PROJ-12, 남은 PR #31 #33, 남은 지시서 spec-b.md)`
 //
 // 보드 항목:
@@ -1291,7 +1291,7 @@ async function finish(args: Args, repo: string): Promise<number> {
     // 완료 훅에 보낼 판정과 보드를 닫을 판정에 같은 단계 및 PR 조건을 쓴다.
     closable = deployed && !handoffProblem && reflectBoard({ preview: true, allowClose: true })
     // 마지막 PR 이 아니라고 판정했으면 항목은 닫되 업무의 마지막 PR 로 알리지 않는다.
-    // --intermediate 는 이번에 반영해 닫는 항목이면 닫는 조건을 따르고, 다시 실행해 닫는 항목이면 거짓이다
+    // --intermediate 는 닫는 조건을 따르고, 열어 둔 항목을 다시 실행해 닫을 때만 거짓이다
     const midTask = verdict.known && !verdict.last && (closeReflected || !args.intermediate)
     last = closable && !midTask
   }
