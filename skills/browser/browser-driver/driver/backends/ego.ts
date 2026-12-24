@@ -373,6 +373,8 @@ export class EgoBackend extends Backend {
       noteOthers()
       return null
     }
+    // 마지막 줄은 이 공간을 닫았는지 남겼는지다(help 의 계약). 다른 프로필 안내는 그 앞에 낸다
+    noteOthers()
     const space = pyStrOf(result.get("space"))
     eprint(`reset 대상 공간: ${space}`)
     const closed = new Set<string>(res.get("closedManagedLabels") || [])
@@ -385,7 +387,6 @@ export class EgoBackend extends Backend {
       if (pyTruthy(res.get("keptManagedLabels"))) left.push("소유를 판정하지 못한 page " + (res.get("keptManagedLabels") as string[]).join(", "))
       eprint(`공간 ${space} 는 닫지 않았다: ${left.join(", ") || "남은 탭이 있다"}.` + " 에이전트가 연 page 만 닫았다. 남은 탭은 사용자가 닫는다")
     }
-    noteOthers()
     const lines = (result.get("closing") as [string, string][]).filter(([label]) => closed.has(label)).map(([, line]) => line)
     return lines.join("\n") || null
   }
