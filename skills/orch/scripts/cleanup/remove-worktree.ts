@@ -100,7 +100,8 @@ function given(value: unknown): boolean {
 }
 
 // worker 행의 resource.worktreeId(`<저장소 id>::<경로>`)에 적힌 경로의 실경로. 없으면 null 이다.
-// 절대 경로가 아니면 지금 작업 폴더를 기준으로 풀려 다른 워크트리와 같아질 수 있어 없는 것으로 본다
+// 절대 경로가 아니면 지금 작업 폴더를 기준으로 풀려 다른 워크트리와 같아질 수 있어 없는 것으로 본다.
+// lib/cleanup/ownership.ts 의 workerWorktree 는 workspace 도 본다. 여기서 쓰면 셸을 닫는 경우가 늘어, 사람이 연 셸을 지키려고 따로 둔다
 function worktreeOf(row: Record<string, unknown>): string | null {
   const resource = row.resource
   const id = typeof resource === "object" && resource !== null ? String((resource as Record<string, unknown>).worktreeId ?? "") : ""
