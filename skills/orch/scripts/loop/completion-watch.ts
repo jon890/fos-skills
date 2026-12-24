@@ -129,6 +129,10 @@ export function launchRecordedAt(repo: string, dispatch: string): string | null 
   return at === undefined ? null : new Date(at).toISOString()
 }
 
+// 보고가 적은 번호의 PR 이 이 저장소에 없다. 다시 물어도 그 보고만 실패한다
+class PrGone extends Error {}
+const PR_GONE = /Could not resolve to a PullRequest/
+
 export async function watchCompletions(repo: string, run: string, base: string, completed?: Json[]): Promise<void> {
   const file = stateFile(repo, "done-seen", `${runKey(run)}.json`)
   const before = file.read((path) => (existsSync(path) ? parseDoneSeen(JSON.parse(readFileSync(path, "utf8"))) : null))
@@ -243,7 +247,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
           passed(message)
           return
         }
-        if (!got.ok) throw new Error(got.error)
+        if (!got.ok) throw PR_GONE.test(got.error) ? new PrGone(got.error) : new Error(got.error)
         v = got.data
       }
       if (v) {
@@ -328,12 +332,14 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     passed(message)
   }
 
-  // 보고 하나가 실패해도 뒤 보고는 이어서 본다. 실패한 보고는 seen 에 넣지 않아 다음 틱이 다시 본다
+  // 보고의 PR 이 없어 실패하면 뒤 보고는 이어서 본다. 실패한 보고는 seen 에 넣지 않아 다음 틱이 다시 본다.
+  // 그 밖의 실패(연결 끊김, 한도, 전송 실패)는 뒤 보고도 함께 실패해 잘못 끝낸 것으로 적을 수 있어 여기서 멈춘다
   for (const message of classified)
     try {
       await watchOne(message)
     } catch (e) {
       failures.push((e as Error).message)
+      if (!(e instanceof PrGone)) break
     }
   if (failures.length) throw new Error([...new Set(failures)].join("; "))
 }
