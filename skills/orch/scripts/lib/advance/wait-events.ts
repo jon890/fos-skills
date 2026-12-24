@@ -6,7 +6,7 @@
 //   여러 저장소가 띄운 항목도 이 저장소 하나만 돌리고 다른 루프는 건너뛴다.
 //   첫 줄의 dispatch 가 이 컴퓨터의 어느 저장소 이력에도 없으면(lib/board/dispatch-owner.ts) 아무도 돌리지 않고, 보드 파일이 든 저장소가 한 번 알린다.
 //   보드 파일이 저장소 밖에 있으면 먼저 본 루프가 알린다.
-//   없으면(보드 명령으로 직접 만든 항목) 보드 파일이 든 저장소(lib/coordinator/main-guard.ts 의 boardRepo)가 맡는다.
+//   dispatch 가 있는 줄이 없으면(보드 명령으로 직접 만든 항목) 보드 파일이 든 저장소(lib/coordinator/main-guard.ts 의 boardRepo)가 맡는다.
 //   그 자리가 git 저장소가 아니면(홈 보드) 아무도 돌리지 않고 「확인할 저장소 없음」 으로 한 번 알린다.
 //   명령은 맡은 저장소의 설정(board.wait_events, core/wait-events.ts)에서만 찾는다.
 // 실행: 같은 이름은 한 번만, 이름들은 동시에 lib/proc.ts 의 runGroup 으로 주 checkout 에서 `sh -c` 로 돌린다.
