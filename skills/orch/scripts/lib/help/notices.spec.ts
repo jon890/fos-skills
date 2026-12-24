@@ -166,6 +166,11 @@ test("대기하던 띄우기가 실패하면 본문이 준 명령을 먼저 따�
   assert.match(noticeNext("LAUNCH-WAIT-FAILED", "id-1 orch worker resume\n이유\nNEXT orch worker relaunch") ?? "", /NEXT 줄이 있으면 그 명령/)
 })
 
+test("다시 시도를 다 쓴 띄우기는 이유를 고치라는 대신 풀렸는지 확인하고 다시 띄우게 한다", () => {
+  const next = noticeNext("LAUNCH-WAIT-FAILED", "id-1 /spec.md\n잠깐의 문제로 5번 다시 시도했지만 시작하지 못했다. 마지막 이유: HTTP 502") ?? ""
+  assert.match(next, /풀렸는지 확인한다.*orch worker launch/)
+})
+
 test("루프 합류가 막히면 터미널이 다른 때와 도는 루프가 다른 때를 나눠 안내한다", () => {
   assert.match(nextAction("LOOP-START-FENCED r1 X", LOOP_NEXT) ?? "", /Run r1 의 코디네이터 터미널에서 부른다/)
   assert.match(nextAction("LOOP-START-FENCED r1 unknown", LOOP_NEXT) ?? "", /^Run r1 의 코디네이터 터미널에서 부른다/)
@@ -175,4 +180,8 @@ test("루프 합류가 막히면 터미널이 다른 때와 도는 루프가 다
 test("모르는 알림 이름은 규칙이 없다고 답한다", () => {
   assert.equal(hasNotice("CI-FAILED"), true)
   assert.equal(hasNotice("NO-SUCH-NOTICE"), false)
+})
+
+test("머지하지 않고 닫힌 클라우드 PR 은 CI 결과와 상관없이 다시 맡길지 정하게 한다", () => {
+  for (const ci of ["CI 통과", "CI 실패(test)"]) assert.equal(noticeNext("CLOUD-PR-CLOSED", `a 작업\nPR #3 ${ci}. 머지하지 않고 닫혔다`), "PR 에서 닫은 이유를 보고 다시 맡길지 정한다")
 })

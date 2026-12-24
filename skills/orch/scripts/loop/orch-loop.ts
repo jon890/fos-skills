@@ -103,6 +103,7 @@
 //     3-2. 업무 주소 채우기. steps/task-links.ts
 //     3-3. 기능 이슈 동기화. steps/issues.ts. 이슈 만들기, 띄울 때 준비한 이슈의 보드 연결, 닫기
 //     4. 정리. steps/cleanup.ts
+//     4-0. 루프가 꺼진 다른 저장소의 주인 없는 워크트리와 브랜치. steps/orphan-repos.ts
 //     4-1. 대화 기록 회수. steps/session-reclaim.ts
 //     4-2. 클라우드 PR 찾기. steps/cloud-prs.ts. 첫 CI 결과를 클라우드 알림에 맡기게 CI 감시 앞에 둔다
 //     5. CI 감시. steps/ci.ts
@@ -196,6 +197,7 @@ import { checkCi } from "./steps/ci.ts"
 import { notifyClouds } from "./steps/cloud-notices.ts"
 import { findCloudPrs } from "./steps/cloud-prs.ts"
 import { sweepRuns } from "./steps/cleanup.ts"
+import { sweepOtherRepos } from "./steps/orphan-repos.ts"
 import { reclaimSessions } from "./steps/session-reclaim.ts"
 import { settleConflicts } from "./steps/conflicts.ts"
 import { context, initialState, stepContext } from "./steps/context.ts"
@@ -299,6 +301,7 @@ async function tick(config: Context, n: number, kind: TickKind, parent: ParentGu
           collect(state, await step("fillTaskLinks", () => fillTaskLinks(ctx, state)))
           collect(state, await step("syncIssueStep", () => withGhTickChild(() => syncIssueStep(ctx, state))))
           collect(state, await step("sweepRuns", () => withGhTickChild(() => sweepRuns(ctx, state))))
+          collect(state, await step("sweepOtherRepos", () => sweepOtherRepos(ctx, state)))
           collect(state, await step("reclaimSessions", () => reclaimSessions(ctx, state)))
         }
         const reportNetwork = () => {

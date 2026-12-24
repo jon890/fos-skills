@@ -106,7 +106,8 @@
 // 개선 후보 판정(늘 본다):
 //     --repo 의 <orch 루트>/feedback/(lib/paths.ts 의 feedback) 바로 아래 저장소 몫 후보를 센다.
 //     fos-skills 에서는 Orca 등록 저장소의 core 몫 후보와 옛 메모도 센다.
-//     반영됨·기각 알림과 머지된 저장소 몫 채택은 출력한 뒤 휴지통으로 옮긴다.
+//     반영됨·기각 알림과 머지된 저장소 몫 채택은 출력한 뒤 휴지통으로 옮긴다. 출력하기 전에 끊기면 남아 다음 doctor 가 알린다.
+//     그사이 내용이 바뀐 후보와 --dry-run 이면 옮기지 않는다. 옮기지 못하면 맨 끝에 FEEDBACK-TRASH-FAIL 줄을 낸다.
 //     하나 이상이면 FEEDBACK-OPEN 줄을 낸다. feedback.reviewer 가 있으면 옛 보류까지 세어 FEEDBACK-OPEN-DELEGATED 로 알린다.
 //     feedback.reviewer 가 없으면 이 폴더에 남은 옛 보류를 대상과 상관없이 세어 FEEDBACK-HELD 줄을 낸다. 파일은 바꾸지 않는다.
 //     담당을 둔 다른 저장소의 core 몫 옛 보류는 그 저장소가 알리지 않으므로 fos-skills 의 개수에 넣는다.
@@ -1150,7 +1151,8 @@ function feedbackReviewer(config: unknown): string | null {
   return isFeedbackReviewer(reviewer) ? String(reviewer) : null
 }
 
-function checkFeedback(repo: string, config: unknown): string[] {
+// lines 는 낼 줄이고 trash 는 처리한 후보를 휴지통으로 옮긴 뒤 옮기지 못한 줄을 낸다. trash 는 lines 를 출력한 뒤에 부른다
+function checkFeedback(repo: string, config: unknown): { lines: string[]; trash: () => string[] } {
   const dir = pathOf("feedback", repo)
   const found = scanFeedback(dir)
   if (found.legacy.length) process.stderr.write(`orch-doctor: 옛 개선 후보 메모 ${found.legacy.length}개는 feedback migrate 로 미리 본다: ${dir}\n`)
@@ -1176,7 +1178,8 @@ function checkFeedback(repo: string, config: unknown): string[] {
   if (count > 0) lines.push(delegated ? `FEEDBACK-OPEN-DELEGATED ${count} reviewer=${reviewer}` : `FEEDBACK-OPEN ${count} ${dir}`)
   const held = delegated ? 0 : found.candidates.filter(isHeld).length
   if (held > 0) lines.push(`FEEDBACK-HELD ${held} ${dir}`)
-  const trash = process.env.ORCH_FEEDBACK_TRASH || join(homedir(), ".Trash", "orch-feedback")
+  const trashDir = join(process.env.ORCH_FEEDBACK_TRASH || join(homedir(), ".Trash", "orch-feedback"), basename(repo))
+  const finished: { candidate: FeedbackCandidate; sent: boolean }[] = []
   for (const candidate of found.candidates) {
     const status = candidate.values.상태
     const sent = existsSync(sentMarker(candidate.file))
@@ -1186,14 +1189,21 @@ function checkFeedback(repo: string, config: unknown): string[] {
     if (isCore(candidate) && status.startsWith("기각(중복:")) continue
     const detail = merged ? `저장소 PR #${accepted} 머지됨` : status
     if (!sent) lines.push(`FEEDBACK-NOTICE ${candidate.title}: ${detail}`)
-    try {
-      moveToTrash(candidate.file, join(trash, basename(repo)))
-      if (sent) unlinkSync(sentMarker(candidate.file))
-    } catch (error) {
-      lines.push(`FEEDBACK-TRASH-FAIL ${candidate.file} ${(error as Error).message}`)
-    }
+    finished.push({ candidate, sent })
   }
-  return lines
+  const trash = () =>
+    finished.flatMap(({ candidate, sent }) => {
+      try {
+        // 알리는 사이에 다른 doctor 가 옮겼거나 판정이 바뀐 후보는 두고, 남은 것은 다음 doctor 가 다시 본다
+        if (!existsSync(candidate.file) || readFileSync(candidate.file, "utf8") !== candidate.text) return []
+        moveToTrash(candidate.file, trashDir)
+        if (sent) unlinkSync(sentMarker(candidate.file))
+        return []
+      } catch (error) {
+        return [`FEEDBACK-TRASH-FAIL ${candidate.file} ${(error as Error).message}`]
+      }
+    })
+  return { lines, trash }
 }
 
 // 머리 주석의 「멈춘 큐 판정」
@@ -1660,6 +1670,7 @@ async function executeMain(argv: string[]): Promise<number> {
   const { lines: installLines } = checkInstallPaths(configDir)
   const { schema, problem: schemaProblem } = await loadSchema()
   const config = readRepoConfig(repo)
+  const feedback = checkFeedback(repo, config.value)
   const repoLines = [
     ...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []),
     ...(await checkRepo(repo, schema, config)),
@@ -1671,7 +1682,7 @@ async function executeMain(argv: string[]): Promise<number> {
     ...distributeLines(repo),
     ...unattendedLines(),
     ...peerDeviceLines(repo, runId),
-    ...checkFeedback(repo, config.value),
+    ...feedback.lines,
     ...checkQueueStuck(repo),
     ...checkStudy(repo),
     ...nightLogLines(repo, undefined, repoOption(repo)),
@@ -1712,6 +1723,10 @@ async function executeMain(argv: string[]): Promise<number> {
     [],
     { fix: true },
   )
+  // 파이프로 가는 출력은 늦게 나갈 수 있어 다 나간 것을 확인한 뒤에 옮긴다. 읽는 쪽이 끊겼으면 옮기지 않는다
+  const delivered = !values["dry-run"] && (await new Promise<boolean>((done) => process.stdout.write("", (error) => done(!error))))
+  const untrashed = delivered ? feedback.trash() : []
+  if (untrashed.length) emit(doctorNext(untrashed).join("\n"), [], { fix: true })
 
   if (runId) {
     try {

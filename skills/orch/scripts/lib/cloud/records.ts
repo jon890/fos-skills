@@ -70,6 +70,8 @@ export type CloudRecord = {
   startSignal?: true
   startSeenAt?: number
   retry?: CloudRetry
+  // 다시 시도를 다 쓴 작업의 브랜치를 마지막으로 fetch 한 시각. 실패한 fetch 도 적는다. 틱마다 프로세스가 달라 기록에 둔다
+  branchCheckedAt?: number
   // 세션이 없어 항목을 되돌린 이유
   failure: string | null
   // 끝난 이유
@@ -104,6 +106,7 @@ function valid(row: unknown): row is CloudRecord {
     (row.startSignal === undefined || row.startSignal === true) &&
     (row.startSeenAt === undefined || time(row.startSeenAt)) &&
     (row.retry === undefined || (isObject(row.retry) && time(row.retry.count) && time(row.retry.at) && text(row.retry.result))) &&
+    (row.branchCheckedAt === undefined || time(row.branchCheckedAt)) &&
     isObject(row.row) &&
     row.row.id === row.id &&
     typeof row.returning === "boolean" &&

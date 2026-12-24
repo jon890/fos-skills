@@ -10,7 +10,7 @@ import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { COMPARE_MAX_FILES } from "../lib/cleanup/disposable.ts"
 import { loadEntries } from "../lib/cleanup/orphan-record.ts"
 import { stateFile } from "../lib/state-layout.ts"
-import { dedicatedFolder } from "./steps/orphan-collect.ts"
+import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
 
 const SCRIPT = join(import.meta.dirname, "discard.ts")
 const REMOVE = join(import.meta.dirname, "remove-worktree.ts")

@@ -10,6 +10,7 @@ import { peekFollowups } from "../../lib/advance/followups.ts"
 import { classifyIgnored, ignoresFolder, inScratch, REBUILDABLE_DIRS, REBUILDABLE_FILE } from "../../lib/cleanup/disposable.ts"
 import { defaultRunner, finishedReclaims, orphanContainers, reclaimCandidates, sharedProjects } from "../../lib/cleanup/docker.ts"
 import { holderRows, idleShellVerdict, loginShell } from "../../lib/cleanup/idle-shells.ts"
+import { dedicatedFolder } from "../../lib/cleanup/orphan-repos.ts"
 import { block, CHECKS, judge, PASS, unknown, type Check, type CheckName, type Checks, type Verdict } from "../../lib/cleanup/orphan-judge.ts"
 import { blocker, listedTerminals, LookupError, rowHandles, workerWorktree, type WorkerRow } from "../../lib/cleanup/ownership.ts"
 import { loadConfig } from "../../lib/config.ts"
@@ -59,13 +60,11 @@ export type CollectInput = {
   now?: number
   // 이 대상만 본다(cleanup discard)
   only?: { path?: string; branch?: string }
+  // 폴더가 사라진 워크트리의 브랜치를 워크트리 없는 브랜치의 조건으로 판정한다. prune 하지 않는 다른 저장소(--other-repo)에서 쓴다
+  missingAsBranch?: boolean
 }
 
 type Listed = { path: string; branch: string; head: string; locked: string | null }
-
-export function dedicatedFolder(repo: string): string {
-  return join(repo, "worktrees", basename(repo))
-}
 
 function listWorktrees(repo: string): Listed[] | null {
   const done = git(repo, "worktree", "list", "--porcelain")
@@ -126,6 +125,15 @@ function hasCompose(path: string): boolean {
   return names.some((name) => COMPOSE.test(name))
 }
 
+// 없다고 확인한 것만 없는 것으로 본다. 읽지 못한 폴더는 뒤 확인이 실패해 모름이 된다
+function isMissing(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) === undefined
+  } catch {
+    return false
+  }
+}
+
 type Mark = (value: string) => void
 
 // 지문에 파일의 크기와 수정 시각을 넣는다. 폴더 항목은 안의 파일마다 넣고, 안에 든 다시 만들 수 있는 것은 뺀다.
@@ -169,7 +177,7 @@ export function statusEntries(out: string): { line: string; path: string }[] {
   return entries
 }
 
-export async function collectOrphans({ repo, base, allWorkers, now = Date.now(), only }: CollectInput): Promise<Collected> {
+export async function collectOrphans({ repo, base, allWorkers, now = Date.now(), only, missingAsBranch = false }: CollectInput): Promise<Collected> {
   const worktrees = listWorktrees(repo)
   if (!worktrees?.length) return { ok: false, reason: "git worktree 목록을 읽지 못했다" }
   const [main, ...others] = worktrees
@@ -177,8 +185,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
   const branches = git(repo, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads")
   if (branches.code !== 0) return { ok: false, reason: "로컬 브랜치 목록을 읽지 못했다" }
 
-  const bases = lookupOf(repo).openBases()
-  const excluded = (branch: string) => branch === base || branch.startsWith("release/") || bases?.has(branch) === true
+  const excluded = (branch: string) => branch === base || branch.startsWith("release/")
   const used = new Set(worktrees.map((w) => w.branch))
   // rebase 중인 워크트리는 detached 로 보이지만 그 브랜치를 쓰고 있다
   const rebasing = new Set<string>()
@@ -191,12 +198,16 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
     }
   }
 
-  const candidates = [
+  const local = [
     ...others.filter((tree) => tree.branch && !excluded(tree.branch)).map((tree) => ({ path: tree.path as string | null, branch: tree.branch, locked: tree.locked })),
     ...lines(branches.out)
       .filter((branch) => branch && !used.has(branch) && !excluded(branch))
       .map((branch) => ({ path: null, branch, locked: null })),
   ].filter((c) => !only || (only.path !== undefined ? c.path === realPath(only.path) : c.branch === only.branch))
+  // 볼 것이 없는 저장소에서는 gh 와 fetch 를 부르지 않는다
+  if (!local.length) return { ok: true, targets: [] }
+  const bases = lookupOf(repo).openBases()
+  const candidates = local.filter((c) => bases?.has(c.branch) !== true)
   if (!candidates.length) return { ok: true, targets: [] }
 
   lookupOf(repo).prefetch(candidates.flatMap((c) => prCandidates(repo, c.branch).map(([name]) => name)))
@@ -231,9 +242,11 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
     const { path, branch } = candidate
     const tip = git(repo, "rev-parse", "--verify", "-q", `refs/heads/${branch}^{commit}`).out
     const outside = path !== null && !inside(path, realPath(dedicatedFolder(repo)))
+    const missing = path !== null && isMissing(path)
     const checks: Checks = {}
     const target: Target = {
-      key: path ?? `branch:${branch}`,
+      // 그 저장소의 루프가 켜지면 등록을 prune 해 워크트리 없는 브랜치가 된다. 처음 본 시각이 이어지게 같은 키를 쓴다
+      key: path === null || (missing && missingAsBranch) ? `branch:${branch}` : path,
       path,
       branch,
       tip,
@@ -309,7 +322,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         continue
       }
 
-      if (path && !existsSync(path)) {
+      if (missing && !missingAsBranch) {
         checks.changes = unknown("워크트리 폴더가 없다. git worktree prune 을 실행한다")
         settle()
         continue
@@ -325,7 +338,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       const hash = createHash("sha256")
       const mark: Mark = (value) => void hash.update(value).update("\0")
       mark(tip)
-      if (!path) {
+      if (!path || missing) {
         checks.terminals = checks.processes = checks.containers = checks.submodules = checks.changes = checks.ignored = PASS
         checks.nested = rebasing.has(branch) ? block("이 브랜치를 rebase 중인 워크트리가 있다") : PASS
       } else {

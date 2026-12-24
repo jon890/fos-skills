@@ -141,9 +141,14 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^CLOUD-PR-CI [\s\S]*?이미 닫혔거나 머지됐다/, "PR 이 머지됐는지 닫혔는지 본다. 머지됐으면 할 일이 없고, 닫혔으면 다시 맡길지 정한다"],
   [/^CLOUD-PR-CI [\s\S]*?CI 통과/, "머지는 다른 PR 과 같은 조건으로 한다. PR 을 읽고 `orch queue --help` 의 머지 전 확인을 한다. 클라우드 세션은 머지하지 않는다"],
   [/^CLOUD-PR-CI /, "실패를 읽는다. 고칠 일이면 새 지시서에 같은 브랜치를 적고 `orch worker launch --resume-remote` 로 맥에서 이어받는다"],
+  [/^CLOUD-PR-CLOSED /, "PR 에서 닫은 이유를 보고 다시 맡길지 정한다"],
   [/^CLOUD-OVERDUE (\S+)/, (m) => `세션 주소를 열어 진행을 본다. 자동으로 다시 시작하지 않는다. 끝난 작업이면 \`orch worker cloud-done --id ${m[1]}\` 로 끝내고, 필요하면 다시 띄운다`],
   // 띄우기 대기와 컴퓨터
   [/^LAUNCH-WAIT-SPEC /, "본문의 지시서를 되살리거나 고친다. 다음 틱에 다시 본다. 하지 않을 작업이면 `orch worker wait-drop <id>` 로 뺀다"],
+  [
+    /^LAUNCH-WAIT-FAILED [^\n]*\n잠깐의 문제로 \d+번 다시 시도했지만/,
+    "본문의 마지막 이유가 풀렸는지 확인한다. 풀렸으면 본문에 이어 띄우는 명령이 있을 때 그 명령을, 없으면 `orch worker launch` 를 부른다",
+  ],
   [/^LAUNCH-WAIT-FAILED /, "본문의 이유를 고친다. NEXT 줄이 있으면 그 명령을, 없으면 `orch worker launch` 를 부른다"],
   [/^HEAVY-SLOT-HELD /, "명령줄과 PID 로 어느 worker 의 검사인지 찾아 끝났는지 묻는다. 끊을지는 사용자에게 묻는다"],
   [/^LIMIT-CHECK (\S+?):?(?:\s|$)/, (m) => `풀린 것을 확인했을 때만 \`orch worker limit-clear ${m[1]}\``],

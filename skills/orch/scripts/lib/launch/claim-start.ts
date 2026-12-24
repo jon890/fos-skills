@@ -5,11 +5,17 @@ import { readBoard } from "../board/board.ts"
 import { startCheck, syncClaim } from "../distribution/claims.ts"
 import { activeHandoff, finished, lockFile, readRecords } from "../distribution/handoff-records.ts"
 import { locked } from "../flock.ts"
+import { transientOf, type LaunchRetry } from "./launch-retry.ts"
 
 // 지시서의 보드 항목이 이슈를 연결했으면 맡음을 판정하고 보드의 맡은 쪽 표시를 이슈에 맞춘다. 시작을 막을 이유가 있으면 그 글, 없으면 null.
 // 띄우기(worker/launch-worker.ts)와 클라우드 시작(lib/cloud/dispatch.ts)이 함께 쓴다. say 는 경고와 맡음 표시 줄을 낼 곳이다.
+// retry 는 이슈를 잠깐의 문제로 읽지 못해 거절할 때 그 원인을 받는다.
 // 인계 송신과 같은 잠금(lib/distribution/handoff-records.ts 의 lockFile) 안에서 판정한다. 보드를 읽지 못하면 이슈를 알 수 없어 경고하고 지금처럼 시작한다
-export async function claimStartRefusal(repo: string, id: string | undefined, say: { out: (line: string) => void; err: (line: string) => void }): Promise<string | null> {
+export async function claimStartRefusal(
+  repo: string,
+  id: string | undefined,
+  say: { out: (line: string) => void; err: (line: string) => void; retry?: (cause: LaunchRetry) => void },
+): Promise<string | null> {
   const { out, err } = say
   if (!id) return null
   const board = boardPath(repo)
@@ -50,6 +56,9 @@ export async function claimStartRefusal(repo: string, id: string | undefined, sa
         err(`경고: ${(e as Error).message}`)
       }
     }
+    // 판정(state) 없이 거절됐고 인계 중도 아니면 이슈를 읽지 못한 것이다
+    const cause = !verdict.ok && !verdict.state && !active ? transientOf(verdict.reason) : null
+    if (cause) say.retry?.(cause)
     return verdict.ok ? null : verdict.reason
   })
 }

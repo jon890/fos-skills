@@ -207,6 +207,9 @@
 //            4 --agent 에 없는 --model, 그 모델이 지원하지 않는 --effort, `후보 밖:` 으로 고른 낡은 세대(MODEL-OUTDATED)(worktree 를 만들기 전에 멈춘다),
 //            5 spec-lint 가 막을 발견을 냈고 --lint-ack 이 없거나, 넘길 수 없는 발견을 냈다. 단계 불일치만 있고 같은 항목의 정리가 돌면 LAUNCH-QUEUED 다(worktree 를 만들기 전에 멈춘다)
 //
+// 다시 시도: 대기열이 다시 부른 실행이 worker-start 전에 네트워크 오류, 원격의 5xx, 요청이 잦다는 거절, 초기화 시각을 아는 사용 한도로 멈추면
+//            stderr 에 `LAUNCH-RETRY <JSON>` 을 낸다. 대기열이 이 줄로 항목을 남길지 정한다(lib/launch/launch-retry.ts). 종료 코드는 그대로다.
+//
 // 환경 변수: ORCA, MAKE_WORKTREE 로 실행 도구를 바꾼다. 첫 지시 줄은 spec-line.ts 의 specLine 을 같은 프로세스에서 부른다. ORCA_CLAUDE_PROFILES 로 0-2 의 프로필 폴더를 바꾼다. ORCH_WORKER_PATH 는 0-3 이 보는 worker 셸의 PATH 를 정하고, ORCH_WORKER_SHELL 은 그 셸을 정한다. 도구는 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand).
 //            확인 간격(초)은 LAUNCH_POLL=5, LAUNCH_WT_WAIT=30, LAUNCH_WT_POLL=2, LAUNCH_MODEL_WAIT=60 이 기본값이다. 소수도 받는다.
 //
@@ -313,6 +316,7 @@ import {
   verificationNumber,
   type LaunchRequest,
 } from "../lib/launch/launch-queue.ts"
+import { gitTransient, retryLine, transientOf, type LaunchRetry } from "../lib/launch/launch-retry.ts"
 import { resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
 import { releaseRelaunchesAt } from "../lib/launch/relaunch-hold.ts"
@@ -889,7 +893,8 @@ type RequestedAllocation = RoutingAllocation & { requested?: Candidate }
 
 export type Decided = {
   // limited 는 이 컴퓨터에서 쓸 계정의 한도 때문에 거절한 것이다. 클라우드 계정의 한도와는 따로다
-  reject: { text: string; code: number; limited?: true } | null
+  // retryAt 은 막힌 후보 가운데 하나가 가장 먼저 풀리는 시각이다. 모르면 없다
+  reject: { text: string; code: number; limited?: true; retryAt?: number } | null
   warnings: string[]
   notices: string[]
   limitOverride: CandidateOverride | null
@@ -1096,7 +1101,12 @@ export function decideSettings(
         : grokChecked
           ? "같은 등급과 행의 Grok 후보에서 사용 한도가 남은 모델이 없다"
           : "같은 등급에서 사용 한도가 남은 모델이 없다"
-    return { ...result, reject: { text: opts.belowFloor ? `${none}. 구현 모델보다 낮은 리뷰 모델로는 바꾸지 않는다` : none, code: 1, limited: true } }
+    // 한 모델은 소진된 창이 모두 풀려야 쓸 수 있다
+    const retryAt = Math.min(...choice.blocked.map((entry) => Math.max(...entry.windows.map((window) => window.resetsAt ?? Infinity))))
+    return {
+      ...result,
+      reject: { text: opts.belowFloor ? `${none}. 구현 모델보다 낮은 리뷰 모델로는 바꾸지 않는다` : none, code: 1, limited: true, ...(Number.isFinite(retryAt) ? { retryAt } : {}) },
+    }
   }
   const { chosen, reason } = choice
   const { agent, model, effort, generation } = chosen
@@ -1351,20 +1361,21 @@ function commitCheckEnabled(repo: string): boolean {
 }
 
 // 차례 2-1(머리 주석). 리뷰 PR head 를 받아 워크트리를 그 커밋에 두고 저장소의 생성물 준비 명령을 한 번 돌린다. 멈춰야 하면 종료 코드, 아니면 null 이다
-async function prepareReview(worktree: string, repo: string, pr: number, execute: typeof runAsync): Promise<number | null> {
+async function prepareReview(worktree: string, repo: string, pr: number, execute: typeof runAsync, markRetry: MarkRetry): Promise<number | null> {
   const ref = `refs/orch/review/pr-${pr}`
   const fetched = git(repo, ["fetch", "-q", "origin", `+refs/pull/${pr}/head:${ref}`], { timeoutMs: LONG_MS })
   const sha = fetched.code === 0 ? git(repo, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).stdout.trim() : ""
   git(repo, ["update-ref", "-d", ref])
   if (!sha) {
     err(`리뷰 PR head 를 받지 못했다(#${pr}): ${fetched.stderr.trim()}. 다음: 원인을 고친 뒤 같은 지시서로 --worktree 를 주어 다시 띄운다`)
+    markRetry(gitTransient(fetched))
     return 1
   }
   return placeAt(worktree, repo, sha, { tag: `REVIEW-CHECKOUT #${pr}`, noun: `리뷰 PR head`, place: "리뷰 워크트리", target: "PR head", who: `#${pr}`, env: { ORCH_REVIEW_PR: String(pr) } }, execute)
 }
 
 // 차례 2-2(머리 주석). PR 전 검증 지시서의 검증 대상 커밋을 받아 워크트리를 그 커밋에 둔다. 멈춰야 하면 종료 코드, 아니면 null 이다
-async function prepareVerify(worktree: string, repo: string, target: { branch: string; head: string | null }, execute: typeof runAsync): Promise<number | null> {
+async function prepareVerify(worktree: string, repo: string, target: { branch: string; head: string | null }, execute: typeof runAsync, markRetry: MarkRetry): Promise<number | null> {
   const ref = `refs/orch/verify/${createHash("sha256").update(target.branch).digest("hex").slice(0, 16)}`
   const fetched = git(repo, ["-c", "fetch.recurseSubmodules=false", "fetch", "-q", "origin", `+refs/heads/${target.branch}:${ref}`], { timeoutMs: LONG_MS })
   const tip = fetched.code === 0 ? git(repo, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).stdout.trim() : ""
@@ -1373,6 +1384,7 @@ async function prepareVerify(worktree: string, repo: string, target: { branch: s
   git(repo, ["update-ref", "-d", ref])
   if (!tip) {
     err(`검증 대상 브랜치를 받지 못했다(${target.branch}): ${fetched.stderr.trim()}`)
+    markRetry(gitTransient(fetched))
     return 1
   }
   if (!onBranch) {
@@ -1662,6 +1674,36 @@ export function remoteBranchRefusal(repo: string, specText: string, resumeRemote
   return [`거부: ${reason}. 대기열에 넣지 않았고 아무것도 만들지 않았다. 아래로 다시 띄운다`, `${orchWord()} worker launch ${fixed.map(shQuote).join(" ")}`]
 }
 
+// 잠깐의 문제로 시작 전에 멈출 때 대기열에 알린다. 구분하지 못했으면 null 이고 아무것도 내지 않는다
+type MarkRetry = (retry: LaunchRetry | null) => void
+
+// 새 워크트리를 만든 뒤 멈춘 띄우기를 그 워크트리로 이어 가는 인자. 나머지 인자는 처음 부른 그대로다
+function worktreeArgs(a: Args, argv: string[], worktree: string): string[] {
+  const split = argv.indexOf("--")
+  const values: [string, string | null | undefined][] = [
+    ["--run", a.run || null],
+    ["--base", a.base || null],
+    ["--not-main", a.notMain],
+    ["--lint-ack", a.lintAck],
+    ["--dirty-ack", a.dirtyAck],
+    ["--grade-ack", a.gradeAck],
+    ["--limited-provider", a.limitedProviders.join(",") || null],
+    ["--origin", a.origin],
+    ["--continued-from", a.continuedFrom || null],
+  ]
+  return [
+    "--spec",
+    a.spec,
+    "--worktree",
+    worktree,
+    "--watch",
+    String(a.watch),
+    ...values.flatMap(([name, value]) => (value === null || value === undefined ? [] : [`${name}=${value}`])),
+    ...(a.noPr ? ["--no-pr"] : []),
+    ...(split < 0 ? [] : argv.slice(split)),
+  ]
+}
+
 async function executeMain(argv: string[], execute: typeof runAsync, admission: { lease?: WorkerLease }, lint: SpecLint, random: () => number): Promise<number> {
   const a = parse(argv)
   if (a === "help") {
@@ -1680,6 +1722,15 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     a.repo = resolved.repo
   }
   let retryRepo = a.repo || process.cwd()
+  // admitLaunch 가 REPLAY_ID 를 지우므로 먼저 읽는다
+  const queueReplay = Boolean(process.env[REPLAY_ID])
+  let madeWorktree: string | null = null
+  const markRetry: MarkRetry = (retry) => {
+    if (!queueReplay || !retry) return
+    // 이어 띄우기가 다른 저장소의 대기 목록을 보게 되면 이어 갈 수 없다
+    if (madeWorktree && realPath(mainCheckout(madeWorktree)) !== realPath(retryRepo)) return
+    err(retryLine({ ...retry, ...(madeWorktree ? { worktree: madeWorktree, args: worktreeArgs(a, argv, madeWorktree) } : {}) }))
+  }
   const specExists = isFile(a.spec)
   let yaml = false
   if (!a.task && !specExists) {
@@ -1730,13 +1781,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   const caller = !a.run && a.notMain !== undefined ? callerRun() : null
   const queueRun = a.run || mainGuard.ownerRun || (caller?.kind === "caller" && caller.run) || mainGuard.stamp.main
-  if (!a.worktree) {
-    const refusal = remoteBranchRefusal(retryRepo, readFileSync(a.spec, "utf8"), a.resumeRemote, argv)
-    if (refusal) {
-      for (const line of refusal) err(line)
-      return 1
-    }
+  const branchRefused = (): boolean => {
+    const refusal = a.worktree ? null : remoteBranchRefusal(retryRepo, readFileSync(a.spec, "utf8"), a.resumeRemote, argv)
+    for (const line of refusal ?? []) err(line)
+    return refusal !== null
   }
+  // 대기열은 한도에 걸린 항목을 15분마다 다시 부른다. 그 실행은 원격을 읽는 이 확인을 한도 확인 뒤로 미룬다
+  if (!queueReplay && branchRefused()) return 1
   const explicitSelection = ["--agent", "--model", "--effort"].some((name) => passthru.includes(name))
   // 원래 인자의 출처를 보존한 뒤 이어하기 판단과 지시서 대조에 쓸 기본값을 채운다.
   const filledNotice = fillSelectionDefaults(a.spec, passthru)
@@ -1907,6 +1958,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     const message = `거부: ${decided.reject.text}`
     if (short() && decided.notices.some((line) => line.startsWith("USAGE-LIMIT "))) out(message)
     else err(message)
+    if (decided.reject.retryAt !== undefined) markRetry({ cause: "limit", reason: decided.reject.text, resetAt: decided.reject.retryAt })
     return decided.reject.code
   }
   // 맥 계정의 한도는 맥에서 띄울 때만 막는다. 클라우드에 먼저 맡길 수 있는 작업이면 거절을 미루고 등록부터 한다(머리 주석의 0-0)
@@ -1967,6 +2019,45 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     return 1
   }
 
+  // 추첨은 워크트리를 만든 뒤에 한다. 띄울 수 없는 후보를 뽑으면 번호와 워크트리만 남으므로 추첨에서 미리 빼고,
+  // 남는 후보가 없으면 여기서 멈춘다(usage-limit 스펙 REQ3). 뽑은 조합의 한도는 추첨 뒤에 다시 본다
+  const stopIfAllBlocked = (): number | null => {
+    const before = [...passthru]
+    const usage = launchLimits(remoteSelectorOf(passthru) !== null, Date.now())
+    const checked: Candidate[] = []
+    let firstBlocked: Decided | null = null
+    const resets: number[] = []
+    let outcomes: Candidate[]
+    let added: boolean
+    do {
+      const allocation = allocate(true, () => 0)
+      outcomes = !mayDraw && savedSelection ? [savedSelection] : allocation.kind === "weighted" ? allocation.shares : [allocation.selected]
+      added = false
+      // 크기를 재지 못하면 지시서의 조합으로, 앞서 저장한 배정이 있으면 그 조합으로 띄우므로 뽑히지 않아도 함께 확인한다
+      for (const candidate of [...outcomes, ...(mayDraw ? [requested] : []), ...(savedSelection ? [savedSelection] : [])]) {
+        if (checked.some((seen) => sameCandidate(seen, candidate))) continue
+        checked.push(candidate)
+        const probe = decide(candidate, usage)
+        reportHooks(probe)
+        if (!probe.reject || probe.accountsChanged()) continue
+        firstBlocked ??= probe
+        if (probe.reject.retryAt !== undefined) resets.push(probe.reject.retryAt)
+        unlaunchable.push(candidate)
+        added = true
+      }
+    } while (added && mayDraw)
+    if (firstBlocked?.reject?.limited && resets.length) firstBlocked.reject.retryAt = Math.min(...resets)
+    if (firstBlocked && outcomes.every(isBlocked) && !holdLimit(firstBlocked)) return reportDecision(firstBlocked)!
+    passthru.splice(0, passthru.length, ...before)
+    return null
+  }
+  const drawLater = !decided && deferDecision && !reusedTerminal
+  // 대기열이 다시 부른 실행은 GitHub 를 읽을 수 있는 지시서 검사보다 한도를 먼저 본다
+  if (drawLater && queueReplay) {
+    const stopped = stopIfAllBlocked()
+    if (stopped !== null) return stopped
+  }
+
   const recommendations = pin ? [] : snapshotTop(policyRow)
   const recommended = recommendations[0] ?? null
   const gate = lintGate(a, continuation, lint, local && !a.preflight, recommendations, yaml)
@@ -1994,39 +2085,17 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     const decisionStop = reportDecision(decided)
     if (decisionStop !== null) return decisionStop
     if (decided !== firstDecision && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) return 1
-  } else if (!decided && deferDecision && !reusedTerminal) {
-    // 추첨은 워크트리를 만든 뒤에 한다. 띄울 수 없는 후보를 뽑으면 번호와 워크트리만 남으므로 추첨에서 미리 빼고,
-    // 남는 후보가 없으면 여기서 멈춘다(usage-limit 스펙 REQ3). 뽑은 조합의 한도는 추첨 뒤에 다시 본다
-    const before = [...passthru]
-    const usage = launchLimits(remoteSelectorOf(passthru) !== null, Date.now())
-    const checked: Candidate[] = []
-    let firstBlocked: Decided | null = null
-    let outcomes: Candidate[]
-    let added: boolean
-    do {
-      const allocation = allocate(true, () => 0)
-      outcomes = !mayDraw && savedSelection ? [savedSelection] : allocation.kind === "weighted" ? allocation.shares : [allocation.selected]
-      added = false
-      // 크기를 재지 못하면 지시서의 조합으로, 앞서 저장한 배정이 있으면 그 조합으로 띄우므로 뽑히지 않아도 함께 확인한다
-      for (const candidate of [...outcomes, ...(mayDraw ? [requested] : []), ...(savedSelection ? [savedSelection] : [])]) {
-        if (checked.some((seen) => sameCandidate(seen, candidate))) continue
-        checked.push(candidate)
-        const probe = decide(candidate, usage)
-        reportHooks(probe)
-        if (!probe.reject || probe.accountsChanged()) continue
-        firstBlocked ??= probe
-        unlaunchable.push(candidate)
-        added = true
-      }
-    } while (added && mayDraw)
-    if (firstBlocked && outcomes.every(isBlocked) && !holdLimit(firstBlocked)) return reportDecision(firstBlocked)!
-    passthru.splice(0, passthru.length, ...before)
+  } else if (drawLater && !queueReplay) {
+    const stopped = stopIfAllBlocked()
+    if (stopped !== null) return stopped
   }
   // --preflight 는 0~1-1 의 거부만 보고 끝낸다. 지시서, 워크트리, Orca 를 바꾸지 않는다(relaunch-worker 가 옛 worker 를 abandon 하기 전에 부른다)
   if (a.preflight) {
     out("PREFLIGHT-OK")
     return 0
   }
+
+  if (queueReplay && branchRefused()) return 1
 
   // 보드 항목의 이슈를 worker 시작 전에 만들거나 지시서의 이슈 줄로 붙이고 맡는다(lib/board/issues.ts, docs/features/orch/issue-tracking/design.md 의 "띄우기의 순서").
   // 자동 만들기의 실패와 건너뜀은 알리고 지금처럼 띄운다. 맡음 거절과 지시서가 고른 이슈의 붙이기 실패만 멈춘다
@@ -2053,14 +2122,17 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   for (const line of preparedIssue.lines) out(line)
   if (!preparedIssue.ok) {
     if (!preparedIssue.lines.some((line) => line.startsWith("CLAIM-REFUSED "))) out(`CLAIM-REFUSED 지시서의 이슈를 붙이지 못해 시작하지 않는다. 이슈 줄을 고치거나 지운 뒤 다시 띄운다`)
+    markRetry(transientOf(preparedIssue.lines.filter((line) => line.startsWith("ISSUE-")).join("\n")))
     return 1
   }
 
   // 이슈를 연결한 항목은 이 맥이 맡았을 때만 시작한다(lib/distribution/claims.ts, docs/features/orch/multi-mac/design.md). 실행 자리와 번호 예약 전에 본다
   // 지시서에 id 가 없어도 이슈 준비가 같은 기능 폴더로 찾은 항목이면 그 항목으로 본다
-  const claimRefusal = await claimStartRefusal(issueRepo, preparedIssue.item ?? boardIdOf(readFileSync(a.spec, "utf8"))?.id, { out, err })
+  let claimRetry: LaunchRetry | null = null
+  const claimRefusal = await claimStartRefusal(issueRepo, preparedIssue.item ?? boardIdOf(readFileSync(a.spec, "utf8"))?.id, { out, err, retry: (cause) => void (claimRetry = cause) })
   if (claimRefusal) {
     out(`CLAIM-REFUSED ${claimRefusal}`)
+    markRetry(claimRetry)
     return 1
   }
 
@@ -2120,6 +2192,16 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     replayed = capacity.replayed
     handed = capacity.handed ?? []
   }
+  // make-worktree 는 origin 을 받지 못한 까닭을 내지 않는다. 대기열이 다시 부른 실행은 번호와 워크트리를 만들기 전에 받아 보고 까닭을 알린다
+  if (queueReplay && !a.worktree) {
+    const fetched = git(retryRepo, ["fetch", "-q", "origin"], { timeoutMs: LONG_MS })
+    const cause = gitTransient(fetched)
+    if (cause) {
+      err(`거부: origin 을 받지 못해 워크트리를 만들지 않았다: ${cause.reason}`)
+      markRetry(cause)
+      return 1
+    }
+  }
   const reserved = await reserveNumbers(a, retryRepo, execute)
   if (reserved !== null) return reserved
 
@@ -2141,6 +2223,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       return 1
     }
     worktree = made.stdout.trim()
+    madeWorktree = worktree
     out(`워크트리를 만들었다: ${worktree}`)
   } else {
     const target = realPath(a.worktree.replace(/^path:/, ""))
@@ -2317,7 +2400,10 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     if (reviewPr !== null || verifyTarget !== null) {
       let stopped: number | null
       try {
-        stopped = reviewPr !== null ? await prepareReview(worktree, repo, reviewPr, execute) : await prepareVerify(worktree, repo, verifyTarget as NonNullable<typeof verifyTarget>, execute)
+        stopped =
+          reviewPr !== null
+            ? await prepareReview(worktree, repo, reviewPr, execute, markRetry)
+            : await prepareVerify(worktree, repo, verifyTarget as NonNullable<typeof verifyTarget>, execute, markRetry)
       } catch (e) {
         if (!(e instanceof ConfigError)) throw e
         err(`launch-worker: ${e.message}`)
