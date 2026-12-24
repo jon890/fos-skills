@@ -34,7 +34,7 @@
 
 ### 3. `--other-repo`, `--notice-run`
 
-`guardWrite` 대신 `callerProblem` 을 쓰고, 거절하면 1 로 끝난다. `orphans.ts` 단계만 돈다. 잠금을 잡은 뒤와 알림을 보내기 전에 루프가 없는지 다시 본다. 정리 주기는 30분으로 넣는다.
+`guardWrite` 대신 `otherRepoProblem` 을 쓰고, 거절하면 1 로 끝난다. `orphans.ts` 단계만 돈다. 잠금을 잡은 뒤와 알림을 보내기 전에 루프가 없는지 다시 본다. 정리 주기는 30분으로 넣는다.
 
 ### 4. 받을 코디네이터
 

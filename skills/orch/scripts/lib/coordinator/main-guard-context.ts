@@ -18,13 +18,14 @@ function processInfo(pid: number): { parent: number; identity: string } | null {
   return row ? { parent: Number(row[1]), identity: row[2] } : null
 }
 
-function loopAncestor(pid: number, identity: string): boolean {
+// 이 프로세스를 pid 의 루프가 띄웠는지. identity 를 주면 그 pid 를 다른 프로세스가 다시 받지 않았는지도 본다
+export function loopAncestor(pid: number, identity?: string): boolean {
   const seen = new Set<number>()
   for (let current = process.pid; current > 1 && !seen.has(current);) {
     seen.add(current)
     const info = processInfo(current)
     if (!info) return false
-    if (current === pid) return info.identity === identity && /orch-loop/.test(info.identity)
+    if (current === pid) return (identity === undefined || info.identity === identity) && /orch-loop/.test(info.identity)
     current = info.parent
   }
   return false

@@ -25,13 +25,12 @@
 
 ### 1. `loop-lock.ts` 로 잠금 규칙을 옮긴다
 
-`lockHolder`, `tryLoopLock`(한 번 시도), `releaseLoopLock` 을 둔다. lifecycle 의 넘겨받기 대기(`from`)는 lifecycle 에 남긴다.
+`lockHolder`, `lockPid`, `tryLoopLock`(한 번 시도), `releaseLock` 을 둔다. 기다리며 다시 해 보는 것은 lifecycle 에 남긴다.
 
 ### 2. `orphan-repos.ts` 에 확인 함수를 둔다
 
-- `loopProcesses()`: `ps -axww` 에서 `orch-loop` 줄. 읽지 못하면 null
 - `loopPresent(repo)`: 루프가 있거나 확인하지 못하면 이유, 없으면 null
-- `callerProblem(repo)`: 조상 프로세스가 머신 잠금(`orphan-repos.lock`)을 쥔 루프가 아니거나 대상에 루프가 있으면 이유
+- `otherRepoProblem(repo)`: 조상 프로세스가 머신 잠금(`orphan-repos.lock`)을 쥔 루프가 아니면 이유, 맞으면 `skipReason` 의 결과
 - `skipReason(repo)`: 옛 위치, 상태나 설정 읽기 실패, `origin/HEAD` 없음, 루프 있음
 
 `main-guard-context.ts` 의 `loopAncestor` 를 내보내고 `identity` 를 생략할 수 있게 한다.
@@ -56,3 +55,7 @@ node scripts/run-tests.ts --tsc-only
 | `skills/orch/scripts/lib/cleanup/orphan-repos.spec.ts` | 신규 |
 | `skills/orch/scripts/lib/coordinator/main-guard-context.ts` | 수정 |
 | `skills/orch/scripts/loop/lifecycle.ts` | 수정 |
+| `skills/orch/scripts/loop/orch-loop-process-race.spec.ts` | 수정 |
+| `skills/orch/tests/cli/state-layouts.spec.ts` | 수정 |
+| `skills/orch/tests/helpers/loop-host.ts` | 수정 |
+| `skills/orch/tests/fixtures/process-table.ts` | 신규 |

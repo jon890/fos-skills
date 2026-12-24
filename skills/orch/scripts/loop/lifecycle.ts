@@ -95,7 +95,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { spawn } from "node:child_process"
-import { closeSync, existsSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { basename, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { homedir } from "node:os"
@@ -106,6 +106,7 @@ import { envMs } from "../lib/env.ts"
 import { notifyAddress } from "../lib/distribution/address-notice.ts"
 import { issueClosed } from "../lib/distribution/distribute.ts"
 import { reclaim } from "../lib/coordinator/events.ts"
+import { createLock, freshEmpty, lockHolder, lockPid, readText, releaseLock, tryLoopLock } from "../lib/coordinator/loop-lock.ts"
 import {
   DEFAULT_ALIVE_SEC,
   slowTickLimitMs,
@@ -182,9 +183,6 @@ export function pluginUpdateNoticeSuffix(report: UpdateReport | null, targetVers
   return report?.version === targetVersion && report.results.length ? "\n" + updateSummary(report) : ""
 }
 
-// wx 로 만든 직후 pid 를 쓰기 전의 빈 잠금을 깨진 잠금으로 회수하지 않게, 이 시간 안의 빈 파일은 쥔 것으로 본다(lib/coordinator/events.ts 와 같다)
-const EMPTY_LOCK_GRACE_MS = 2_000
-
 // 부모가 틱 자식 그룹에 TERM 을 보낸 뒤 KILL 까지 기다리는 시간. 틱 자식의 STOP_GRACE_MS 보다 길다(머리 주석의 「틱 자식」)
 export const TICK_STOP_GRACE_MS = STOP_GRACE_MS + 3_000
 
@@ -205,84 +203,17 @@ function passArgs(ctx: Context): string[] {
   return ["--repo", ctx.repo, ...(ctx.run ? ["--run", ctx.run] : []), ...(ctx.specsDir ? ["--specs-dir", ctx.specsDir] : [])]
 }
 
-function readText(file: string): string | null {
-  try {
-    return readFileSync(file, "utf8")
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null
-    throw e
-  }
-}
-
-function createLock(lock: string, self = process.pid): boolean {
-  let fd: number
-  try {
-    fd = openSync(lock, "wx")
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false
-    throw e
-  }
-  try {
-    writeSync(fd, String(self))
-  } finally {
-    closeSync(fd)
-  }
-  return true
-}
-
-// 잠금에 적힌 pid. 없거나 정수가 아니면 NaN
-function lockPid(lock: StateFile): number {
-  const text = (lock.read(readText) ?? "").trim()
-  return /^\d+$/.test(text) ? Number(text) : Number.NaN
-}
-
-// 잠금을 쥔 살아 있는 루프의 pid. 없거나, 죽었거나, 루프 프로세스가 아니면 null. 판정할 수 없으면 루프로 본다(머리 주석의 「한 저장소에 하나」)
-function lockHolder(lock: StateFile): number | null {
-  const pid = lockPid(lock)
-  return isLoopProcess(pid) !== false ? pid : null
-}
-
-function freshEmpty(lock: string): boolean {
-  try {
-    return Date.now() - statSync(lock).mtimeMs < EMPTY_LOCK_GRACE_MS
-  } catch {
-    return false
-  }
-}
-
 // 잠금을 얻으면 null, 살아 있는 다른 루프가 쥐고 있으면 그 pid 다.
 // self 는 잠금에 적을 pid 다. 테스트의 가짜 자식(withLoopSpawner)만 이 프로세스가 아닌 pid 를 준다
 async function takeLock(lock: StateFile, repo: string, from: number | null = null, self = process.pid): Promise<number | null> {
   lock.write((path) => makeParent(path, repo))
-  const attempt = (path: string): { holder: number | null } | "retry" | "wait" => {
-    if (createLock(path, self)) return { holder: null }
-    const seen = readText(path)
-    if (seen === null) return "retry"
-    const text = seen.trim()
-    if (text === String(self)) return { holder: null }
-    if (from !== null && text === String(from) && isLoopProcess(from) !== false) return "wait"
-    // 루프 프로세스가 아닌 pid 는 죽은 잠금이다. 아래 reclaim 으로 회수한다. 판정할 수 없으면(null) 회수하지 않는다
-    if (/^\d+$/.test(text) && isLoopProcess(Number(text)) !== false) return { holder: Number(text) }
-    if (text === "" && freshEmpty(path)) return "wait"
-    return reclaim(path, seen)
-  }
   const deadline = Date.now() + startWaitMs()
   while (Date.now() < deadline) {
-    const got = lock.write(attempt)
+    const got = lock.write((path) => tryLoopLock(path, self, from))
     if (typeof got === "object") return got.holder
     if (got === "wait") await sleep(POLL_MS)
   }
   throw new Error(`${lock} 를 ${startWaitMs() / 1000}초 안에 얻지 못했다`)
-}
-
-export function releaseLock(lock: StateFile, self = process.pid): void {
-  try {
-    lock.release((path) => {
-      if ((readText(path) ?? "").trim() === String(self)) unlinkSync(path)
-    })
-  } catch {
-    // 이미 없거나 다른 루프가 쥐었다. 남의 잠금은 지우지 않는다
-  }
 }
 
 function runOf(state: LoopState | null, pid: number): string {
