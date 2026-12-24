@@ -7,7 +7,7 @@ import { PassThrough } from "node:stream"
 import { MemoryGit } from "../modules/testkit/git-memory.ts"
 import { useSpawn } from "./lib/spawn.ts"
 import assert from "node:assert/strict"
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { appendFileSync, chmodSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { availableParallelism, tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { after, before, describe, test } from "node:test"
@@ -126,7 +126,11 @@ function runnerChild(calls: LaunchCall[], onStall?: () => void) {
         assert.equal(options.detached, true)
         const files: string[] = JSON.parse(options.env?.RUN_TESTS_FILES ?? "[]")
         assert.equal(args[1], `--import=${new URL("./test-runner/no-process-preload.ts", import.meta.url).href}`)
-        assert.deepEqual(args.slice(-files.length), files)
+        // node --test 는 경로를 glob 으로 읽는다. 풀었을 때 고른 파일이 나와야 그 파일이 돈다
+        assert.deepEqual(
+          args.slice(-files.length).flatMap((arg) => globSync(arg, { cwd: String(options.cwd) })),
+          files,
+        )
         const fixtures = files.map((file) => readFileSync(resolve(String(options.cwd), file), "utf8"))
         let failed = false
         let signal: string | null = null
@@ -320,6 +324,21 @@ describe("run-tests", () => {
       assert.ok(done.err.includes(`고른 테스트 파일이 없다: ${missing}`), done.err)
       assert.doesNotMatch(done.out, /^결과: /m)
     }
+  })
+
+  test("이름에 glob 글자가 든 실제 파일과 폴더는 그대로 고르고, 없는 이름만 glob 으로 읽는다", async () => {
+    const root = tempDir()
+    for (const file of ["app/[id]/page.spec.ts", "app/[id]/sub/deep.spec.ts", "app/i/page.spec.ts", "app/d/page.spec.ts", "t/a*b?.spec.ts", "t/axby.spec.ts"]) write(root, file, PASS)
+    const picked = async (...args: string[]) => {
+      const done = await runner(root, args)
+      assert.equal(done.code, 0, done.out + done.err)
+      return JSON.parse(done.calls[0].options.env?.RUN_TESTS_FILES ?? "[]")
+    }
+    assert.deepEqual(await picked("app/[id]/page.spec.ts"), ["app/[id]/page.spec.ts"])
+    for (const folder of ["app/[id]", "app/[id]/"]) assert.deepEqual(await picked(folder), ["app/[id]/page.spec.ts", "app/[id]/sub/deep.spec.ts"])
+    assert.deepEqual(await picked("t/a*b?.spec.ts"), ["t/a*b?.spec.ts"])
+    assert.deepEqual(await picked("app/[di]/*.spec.ts"), ["app/d/page.spec.ts", "app/i/page.spec.ts"])
+    assert.deepEqual(await picked("t/*.spec.ts"), ["t/a*b?.spec.ts", "t/axby.spec.ts"])
   })
 
   test("--tsc-only 는 테스트 파일이 없어도 돌고 파일 인자와 함께 주면 2 다", async () => {

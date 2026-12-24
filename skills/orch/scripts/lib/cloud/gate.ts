@@ -1,4 +1,4 @@
-// 클라우드 세션에서 시작해도 되는지 판단한다. 켜짐, 저장소 허용, 계정 한도, 맥 전체 동시 수를 본다.
+// 클라우드 세션에서 시작해도 되는지 판단한다. 켜짐, 저장소 허용, 계정 한도, 맥 전체 동시 수, 앞서 시작한 세션의 시작 확인을 본다.
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「설정」, 「기록과 상태」.
 //
 // 맥 전체 수  머신 폴더 cloud/active/ 에 클라우드 작업이 있는 orch 루트를 한 파일씩 적고, 그 루트의 기록을 읽어 센다.
@@ -6,23 +6,28 @@
 //             적는 일과 루프가 맞추는 일은 cloud/launch.lock 안에서 한다. 루트가 없어진 줄은 세는 쪽이 잠금 없이도 지운다. 머신 폴더를 지우면 루프가 다시 적을 때까지 그 저장소를 세지 못한다.
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { repoAllowed } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
 import { exhaustedWindows } from "../../core/model-limits.ts"
 import { readClaudeLimits } from "../accounts/claude-limits.ts"
 import { managedClaudeAccount, readAccountList, type ClaudeAccount } from "../accounts/worker-account.ts"
+import { expandArgs, optionValue } from "../args.ts"
 import { ConfigError } from "../config.ts"
 import { handlerFile } from "../coordinator/events.ts"
+import { resolveRepoArg } from "../coordinator/main-coordinator.ts"
 import { loadMachinePolicy, repoIdentity } from "../distribution/multi-mac-policy.ts"
 import { locked } from "../flock.ts"
+import { real } from "../fs.ts"
+import { mainCheckout, repoArgProblem } from "../git.ts"
 import { ghRepoFacts } from "../github/gh.ts"
 import { machineDir } from "../machine/machine.ts"
 import { cloudSettings, type CloudSettings } from "../machine/machine-config.ts"
 import { orchDir } from "../paths.ts"
 import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
-import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX } from "./records.ts"
+import { startPhase, unconfirmed } from "./confirm.ts"
+import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX, type CloudRecord } from "./records.ts"
 
 export { cloudEnabled } from "./records.ts"
 
@@ -30,6 +35,24 @@ export { cloudEnabled } from "./records.ts"
 export type Verdict<T = unknown> = ({ ok: true } & T) | { ok: false; reason: string; fix?: string }
 
 export const MAC_FIX = "맥에서 띄우려면 지시서의 `cloud` 줄을 지운다"
+
+// --repo 를 고유 접두로 줄여 쓴 인자도 읽는다. launch-worker 의 옵션 가운데 --re 로 시작하는 것을 모두 둔다
+const REPO_OPTIONS = { repo: { type: "string" }, "resume-remote": { type: "boolean" }, "retry-of": { type: "string" } } as const
+
+// 작업의 대상 저장소가 대기 목록을 가진 저장소(queueRepo)인지. 띄우기와 시작 직전 확인이 함께 쓴다.
+// 세션, 복사본, PR 추적은 모두 queueRepo 로 돌아, 다른 저장소의 작업을 시작하면 코드가 없는 곳에서 열리고 그 저장소의 cloud.enabled 도 보지 않는다.
+// 대상은 띄우기 인자의 --repo 이고, 없으면 띄운 폴더(cwd)의 저장소다. 확인하지 못하면 거절한다
+export function cloudTarget(queueRepo: string, request: { args: string[]; cwd: string }): Verdict {
+  const given = optionValue(expandArgs(request.args, REPO_OPTIONS), "--repo")
+  let target = request.cwd
+  if (given !== null) {
+    const found = resolveRepoArg(resolve(request.cwd, given))
+    if (!found.ok) return { ok: false, reason: `작업의 대상 저장소를 확인하지 못했다: ${found.error}` }
+    target = found.repo
+  } else if (repoArgProblem(target)) return { ok: false, reason: `작업의 대상 저장소를 확인하지 못했다: 띄운 폴더가 git 작업 트리가 아니다(${target})` }
+  const [own, other] = [queueRepo, target].map((path) => real(mainCheckout(path)))
+  return own === other ? { ok: true } : { ok: false, reason: `작업의 대상 저장소(${other})가 대기 목록을 가진 저장소(${own})와 달라 맥에서만 띄운다`, fix: MAC_FIX }
+}
 
 // 회사 저장소를 보내지 않으려고 github.com 의 공개 저장소이거나 머신 정책의 owner 가 가진 저장소만 받는다. 확인하지 못하면 거절한다
 export function cloudRepo(repo: string): Verdict<{ slug: string; base: string }> {
@@ -66,11 +89,11 @@ function accountIn(settings: CloudSettings, list: unknown): Verdict<{ account: C
   return account ? { ok: true, account } : { ok: false, reason: "머신 설정 cloud.account 의 Claude 계정을 Orca 에서 찾지 못했다", ...(isObject(list) ? { fix: ACCOUNT_FIX } : {}) }
 }
 
-// 정해 둔 계정만 찾는다. 한도는 보지 않는다
+// 정해 둔 계정만 찾는다. 한도는 보지 않으므로 Claude 계정만 읽는다. 한도까지 읽으면 Orca 가 25초까지 걸릴 수 있다
 export function cloudAccount(): Verdict<{ account: CloudAccount }> {
   try {
     const settings = cloudSettings()
-    return accountIn(settings, settings.account ? readAccountList() : null)
+    return accountIn(settings, settings.account ? readAccountList("claude") : null)
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error
     return { ok: false, reason: error.message, fix: "머신 설정을 고친다" }
@@ -110,9 +133,9 @@ export function noteActive(repo: string): void {
   writeFileAtomic(lineOf(root), JSON.stringify({ root }), { mode: 0o600 })
 }
 
-// 시작할 때는 withCloudLock 안에서 센다. 미리 보는 판단은 잠그지 않고 센다
-export function countActive(): Verdict<{ count: number }> {
-  let count = 0
+// 맥 전체에서 동시 수에 세는 기록. 시작할 때는 withCloudLock 안에서 읽는다. 미리 보는 판단은 잠그지 않고 읽는다
+function activeRecords(): Verdict<{ rows: CloudRecord[] }> {
+  const rows: CloudRecord[] = []
   for (const name of readdirSync(activeDir()).filter((entry) => entry.endsWith(".json"))) {
     const file = join(activeDir(), name)
     let root: unknown
@@ -127,18 +150,35 @@ export function countActive(): Verdict<{ count: number }> {
       continue
     }
     try {
-      count += cloudRecords({ root }).filter(counted).length
+      rows.push(...cloudRecords({ root }).filter(counted))
     } catch (error) {
       return { ok: false, reason: `다른 저장소의 클라우드 작업을 셀 수 없다(${root}): ${(error as Error).message}` }
     }
   }
-  return { ok: true, count }
+  return { ok: true, rows }
 }
 
-export function roomLeft(settings: CloudSettings): Verdict {
-  const active = countActive()
+export function countActive(): Verdict<{ count: number }> {
+  const active = activeRecords()
+  return active.ok ? { ok: true, count: active.rows.length } : active
+}
+
+// 첫 신호를 기다리는 세션을 이만큼까지만 쌓는다. 잇달아 시작한 세션이 실제 한도에 걸려 함께 멈추지 않게 한다
+const WAITING_MAX = 4
+
+// 자리가 있는지. 실제 한도는 공개된 값이 없고 cloud.max 보다 낮을 수 있다. 시작하지 못한 것으로 의심하는 세션이 있으면 시작을 확인한 수를 상한으로 본다.
+// 의심하는 세션도 동시 수에 들어 그동안은 늘 상한을 넘는다. 모두 시작했거나 끝났거나 시도를 다 쓰면 cloud.max 로 돌아간다
+export function roomLeft(settings: CloudSettings, now = Date.now()): Verdict {
+  const active = activeRecords()
   if (!active.ok) return active
-  return active.count >= settings.max ? { ok: false, reason: `클라우드 동시 수 ${active.count}/${settings.max}` } : { ok: true }
+  const { rows } = active
+  if (rows.length >= settings.max) return { ok: false, reason: `클라우드 동시 수 ${rows.length}/${settings.max}` }
+  const inPhase = (phase: "waiting" | "suspect") => rows.filter((row) => startPhase(row, now) === phase).length
+  const suspects = inPhase("suspect")
+  const confirmed = rows.filter((row) => row.state !== "starting" && !unconfirmed(row)).length
+  if (suspects > 0) return { ok: false, reason: `시작을 확인하지 못한 클라우드 세션이 ${suspects}개 있다. 그동안의 상한은 시작을 확인한 ${confirmed}개다` }
+  const waiting = inPhase("waiting")
+  return waiting >= WAITING_MAX ? { ok: false, reason: `시작 확인을 기다리는 클라우드 세션이 ${waiting}개다. ${WAITING_MAX}개보다 적어지면 시작한다` } : { ok: true }
 }
 
 // 이 저장소의 줄을 기록에 맞춘다. 맞으면 잠그지 않는다
@@ -169,7 +209,7 @@ export function cloudVerdict(repo: string, model: string, now = Date.now()): Ver
   const limits = cloudLimits(settings, model, now)
   if (!limits.ok) return limits
   if (existsSync(activeDir())) {
-    const room = roomLeft(settings)
+    const room = roomLeft(settings, now)
     if (!room.ok) return room
   }
   // GitHub 를 부르는 확인은 마지막에 둔다. 자리나 한도가 없는 동안 틱마다 부르지 않게 하려는 것이다

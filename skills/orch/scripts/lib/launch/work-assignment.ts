@@ -10,7 +10,7 @@ import { changeFiles, ownedPaths, planDirectory, planReferences } from "../spec/
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { autoStepNumberOf, boardIdOf, prRowOf, selectionsOf } from "../spec/spec.ts"
 import { git } from "../git.ts"
-import { identity } from "../process.ts"
+import { identity, sameIdentity } from "../process.ts"
 import { launchHistory, recordHistory, type DocumentVersion, type HistoricalDocument, type LaunchHistory } from "./launch-history.ts"
 import { launchesAt, readLaunch } from "./launched.ts"
 import type { RoutingAllocation } from "../usage/routing-allocation.ts"
@@ -302,7 +302,7 @@ function ownerMayLive(owner: PendingStart["owner"]): boolean {
   if (!owner) return false
   try {
     const now = identity(owner.pid)
-    return now !== null && (owner.identity === null || now === owner.identity)
+    return now !== null && (owner.identity === null || sameIdentity(owner.identity, now))
   } catch {
     return true
   }

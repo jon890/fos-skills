@@ -147,6 +147,41 @@ test("TZ 가 다른 프로세스가 갱신 잠금을 보아도 살아 있는 주
   assert.equal(readFileSync(lock, "utf8"), token)
 })
 
+// 같은 pid 를 정해 둔 시작 시각과 명령줄로 답하는 ps
+const psLine =
+  (line: string): Runner =>
+  () => ({ code: 0, stdout: `${line}\n`, stderr: "", timedOut: false })
+
+test("시간대만 다르게 저장된 살아 있는 주인의 갱신 잠금은 회수하지 않는다", (t) => {
+  const lock = join(fixture(t).stateDir, "plugin-auto-update.lock")
+  const token = withRun(psLine("Mon Dec 14 09:00:00 2026 node orch-loop.ts"), () => acquireUpdateLock(lock))
+  assert.ok(token)
+  assert.equal(
+    withRun(psLine("Mon Dec 14 00:00:00 2026 node orch-loop.ts"), () => acquireUpdateLock(lock)),
+    null,
+  )
+  assert.equal(readFileSync(lock, "utf8"), token)
+})
+
+test("명령줄이 다른 프로세스가 주인의 pid 를 다시 받았으면 갱신 잠금을 회수한다", (t) => {
+  const lock = join(fixture(t).stateDir, "plugin-auto-update.lock")
+  const old = withRun(psLine("Mon Dec 14 09:00:00 2026 node orch-loop.ts"), () => acquireUpdateLock(lock))
+  const token = withRun(psLine("Mon Dec 14 00:00:00 2026 node other.ts"), () => acquireUpdateLock(lock))
+  assert.ok(token)
+  assert.notEqual(token, old)
+  assert.equal(readFileSync(lock, "utf8"), token)
+})
+
+test("주인이 살아 있는데 식별 정보를 읽지 못하면 갱신 잠금을 회수하지 않는다", (t) => {
+  const lock = join(fixture(t).stateDir, "plugin-auto-update.lock")
+  const held = JSON.stringify({ pid: process.ppid, identity: "Mon Dec 14 00:00:00 2026 node orch-loop.ts" })
+  writeFileSync(lock, held)
+  const own = psLine("Mon Dec 14 00:00:00 2026 node own.ts")
+  const ps: Runner = (argv, opts) => (argv.includes(String(process.ppid)) ? { code: 1, stdout: "", stderr: "", timedOut: false } : own(argv, opts))
+  assert.throws(() => withRun(ps, () => acquireUpdateLock(lock)), /읽지 못했다/)
+  assert.equal(readFileSync(lock, "utf8"), held)
+})
+
 test("작업 폴더를 읽는 설치본에는 갱신 명령이나 폴더 안 git 명령을 실행하지 않는다", async (t) => {
   const f = fixture(t)
   const checkout = join(f.root, "checkout")

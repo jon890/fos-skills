@@ -28,7 +28,7 @@ import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
 import { allLiveSpecPaths, liveSpecPaths, siblingSpecs } from "../spec/spec.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { boardItemOf, cloudBoardItem, cloudIssue, linkCloudIssue, takenItem } from "./board.ts"
-import { cloudEnabled, cloudSpecProblems, cloudVerdict, MAC_FIX, noteActive, roomLeft, withCloudLock, type CloudAccount, type Verdict } from "./gate.ts"
+import { cloudEnabled, cloudSpecProblems, cloudTarget, cloudVerdict, MAC_FIX, noteActive, roomLeft, withCloudLock, type CloudAccount, type Verdict } from "./gate.ts"
 import { macWork, remoteWork, type MacWork } from "./mac-work.ts"
 import { cloudPrompt } from "./prompt.ts"
 import { cloudRecords, editCloudRecords, ENABLE_FIX, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
@@ -147,6 +147,8 @@ const macReason = (work: NonNullable<MacWork>): string => ("found" in work ? wor
 // 시작 직전의 확인. 기다리는 동안 지시서, 맡음, 인계, 한도가 바뀔 수 있어 모두 다시 본다. 네트워크를 쓰는 확인은 뒤에 둔다
 async function ready(repo: string, row: LaunchWait, now: number, log: Say, readLive: () => Set<string> | null): Promise<Verdict<Ready>> {
   const no = (reason: string, fix?: string) => ({ ok: false as const, reason, ...(fix ? { fix } : {}) })
+  const target = cloudTarget(repo, row)
+  if (!target.ok) return target
   if (handlerFile("before-launch", repo)) return no("before-launch 핸들러가 있는 저장소는 맥에서만 띄운다. 핸들러가 볼 워크트리가 없다", MAC_FIX)
   let text: string
   try {
@@ -203,7 +205,7 @@ async function reserve(repo: string, row: LaunchWait, input: Ready, now: number)
 
 function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number): Promise<Verdict> {
   return withCloudLock(async () => {
-    const room = roomLeft(input.settings)
+    const room = roomLeft(input.settings, now)
     if (!room.ok) return room
     noteActive(repo)
     return editLaunchWaits(repo, (rows): Verdict => {
@@ -246,6 +248,8 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
     record.itemPending = itemPending
     if (linked) record.issueKey = null
     record.launchedAt = now()
+    // 위의 본문이 브랜치를 먼저 push 하게 한다. 루프가 그 브랜치로 시작을 확인한다
+    record.startSignal = true
   })
   // 되돌리는 일은 상태를 바꾼 쪽이 한다. 여기서 또 되돌리면 이미 맥에서 뜬 항목이 다시 들어갈 수 있다
   if (!mine) return log(`CLOUD-START-SKIP ${row.id} 시작하는 사이 기록이 바뀌어 터미널을 열지 않았다`)
