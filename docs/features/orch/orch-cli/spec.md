@@ -106,12 +106,12 @@
 
 | 저장소와 파일 | 하는 일 | 짧은 출력(PR2)의 영향 | 폴더 이동(PR3)의 영향 | 처리 |
 | --- | --- | --- | --- | --- |
-| ai-analysis `.orch/bin/wait-summary.py` | 대기 출력 파일의 한 줄 JSON 과 `LAST_DELIVERY`, `NEXT_WAIT` 줄을 읽어 메시지마다 한 줄로 줄인다 | 옛 꼴 `NEXT_WAIT` 로 건 대기가 짧은 출력을 내면 JSON 을 못 읽는다 | 없음 | doctor 가 알린다. `orch wait` 의 짧은 출력이 같은 일을 하므로 그 저장소는 이 파일을 지울 수 있다 |
+| 사내 저장소 A `.orch/bin/wait-summary.py` | 대기 출력 파일의 한 줄 JSON 과 `LAST_DELIVERY`, `NEXT_WAIT` 줄을 읽어 메시지마다 한 줄로 줄인다 | 옛 꼴 `NEXT_WAIT` 로 건 대기가 짧은 출력을 내면 JSON 을 못 읽는다 | 없음 | doctor 가 알린다. `orch wait` 의 짧은 출력이 같은 일을 하므로 그 저장소는 이 파일을 지울 수 있다 |
 | 13개 저장소 `.orch/specs/spec-common.md` 사본 | worker 가 `$ORCH_SCRIPTS/worker-ask.ts`, `study-candidates.ts`, `heavy-slot.ts`, `reserve-migration.ts` 를 경로로 직접 부르고 `answer: ` 줄을 읽는다 | 없음(직접 실행) | 경로가 사라진다 | 틀(`templates/spec-common.md`)은 PR1 에서 새 꼴로 바꾼다. 사본은 doctor 가 알리고 코디네이터가 PR3 머지 전에 고친다(DECISION17) |
-| gersang-lab `.orch/overlay.md` | `$SKILL_DIR/scripts/merge-with-finish.ts`, `remove-worktree.ts` 를 경로로 직접 부른다 | 없음 | 경로가 사라진다 | doctor 가 알리고 코디네이터가 PR3 머지 전에 고친다(DECISION17) |
-| gersang-lab `.orch/bin/orch.mts`, `with-heavy-slot.sh` | 3.x 진입점 사본의 `--path mem-gate` 로 경로 한 줄을 읽는다 | 없음 | 3.x 사본은 `orch/scripts` 만 찾아 이미 엇나간다 | doctor 가 알린다 |
-| fos-assistant, fos-graphrag, fos-home-infra `.orch/hooks/after-cleanup.ts` | `<installPath>/orch/scripts/handoff-cleanup.ts` 를 박아 부르고 출력을 그대로 넘긴다 | 없음 | 경로가 사라진다(코디네이터가 2026-11-04 에 4.x 경로를 더했다) | doctor 가 알리고 코디네이터가 PR3 머지 전에 고친다(DECISION17) |
-| ai-analysis `.orch/bin/release.sh`, `.claude/skills/release/scripts/release.py` | `*/orch/scripts/board-release.ts` 를 찾는다 | 없음 | 경로가 사라진다(코디네이터가 2026-11-04 에 4.x 경로를 더했다) | doctor 가 알리고 코디네이터가 PR3 머지 전에 고친다(DECISION17) |
+| 개인 저장소 A `.orch/overlay.md` | `$SKILL_DIR/scripts/merge-with-finish.ts`, `remove-worktree.ts` 를 경로로 직접 부른다 | 없음 | 경로가 사라진다 | doctor 가 알리고 코디네이터가 PR3 머지 전에 고친다(DECISION17) |
+| 개인 저장소 A `.orch/bin/orch.mts`, `with-heavy-slot.sh` | 3.x 진입점 사본의 `--path mem-gate` 로 경로 한 줄을 읽는다 | 없음 | 3.x 사본은 `orch/scripts` 만 찾아 이미 엇나간다 | doctor 가 알린다 |
+| fos-assistant, fos-graphrag, 홈서버 설정 저장소 `.orch/hooks/after-cleanup.ts` | `<installPath>/orch/scripts/handoff-cleanup.ts` 를 박아 부르고 출력을 그대로 넘긴다 | 없음 | 경로가 사라진다(코디네이터가 2026-11-04 에 4.x 경로를 더했다) | doctor 가 알리고 코디네이터가 PR3 머지 전에 고친다(DECISION17) |
+| 사내 저장소 A `.orch/bin/release.sh`, `.claude/skills/release/scripts/release.py` | `*/orch/scripts/board-release.ts` 를 찾는다 | 없음 | 경로가 사라진다(코디네이터가 2026-11-04 에 4.x 경로를 더했다) | doctor 가 알리고 코디네이터가 PR3 머지 전에 고친다(DECISION17) |
 | 다른 세션이 기억한 명령, 도는 루프와 대기 | 옛 꼴과 옛 `NEXT_WAIT` | 짧은 출력을 받는다 | 진입점 이름표가 새 경로로 넘긴다 | 바꿀 일 없음. 옛 번들로 도는 것은 doctor 의 `LOOP-STALE` 이 알린다 |
 
 이 저장소 안의 읽는 쪽(위 표)은 해당 PR 에서 고친다. 저장소 밖은 고치지 않고 doctor 가 판정 줄과 고칠 꼴을 알린다(REQ7). 고치는 일은 코디네이터가 그 저장소 worker 에게 맡긴다.
@@ -170,18 +170,18 @@
 
 | 저장소 | 파일 | 부르는 경로 | 지금 상태 |
 | --- | --- | --- | --- |
-| ai-analysis | `.orch/specs/spec-common.md` | `installPath/orch/scripts` 의 `worker-ask.ts`, `study-candidates.ts`, `reserve-migration.ts` | 옛 경로 |
-| ai-analysis | `.orch/bin/release.sh`, `.claude/skills/release/scripts/release.py` | `skills/orch/scripts/board-release.ts` 와 `orch/scripts/board-release.ts` 를 차례로 찾는다 | 4.x 경로 |
-| AiSdtSkill | `.orch/specs/spec-common.md` | `installPath/skills/orch/scripts/worker-ask.ts` | 4.x 경로 |
+| 사내 저장소 A | `.orch/specs/spec-common.md` | `installPath/orch/scripts` 의 `worker-ask.ts`, `study-candidates.ts`, `reserve-migration.ts` | 옛 경로 |
+| 사내 저장소 A | `.orch/bin/release.sh`, `.claude/skills/release/scripts/release.py` | `skills/orch/scripts/board-release.ts` 와 `orch/scripts/board-release.ts` 를 차례로 찾는다 | 4.x 경로 |
+| 사내 저장소 B | `.orch/specs/spec-common.md` | `installPath/skills/orch/scripts/worker-ask.ts` | 4.x 경로 |
 | dooray-cli | `.orch/specs/spec-common.md` | `installPath/orch/scripts/worker-ask.ts` | 옛 경로 |
 | fos-accountbook | `.orch/specs/spec-common.md` | `installPath/orch/scripts` 의 `worker-ask.ts`, `heavy-slot.ts` | 옛 경로 |
 | fos-agents, fos-blog | `.orch/specs/spec-common.md` | `installPath/skills/orch/scripts` 의 `worker-ask.ts`, `heavy-slot.ts` | 4.x 경로 |
 | fos-assistant | `.orch/specs/spec-common.md` | `installPath/skills/orch/scripts/worker-ask.ts`. 18줄의 무거운 검사 블록은 `installPath/orch/bin/orch.ts heavy-slot` | 18줄은 옛 경로, 나머지는 4.x 경로 |
-| fos-graphrag, fos-home-infra, gersang-lab, spring-next-starter | `.orch/specs/spec-common.md` | `installPath/skills/orch/scripts/worker-ask.ts` | 4.x 경로 |
+| fos-graphrag, 홈서버 설정 저장소, 개인 저장소 A, spring-next-starter | `.orch/specs/spec-common.md` | `installPath/skills/orch/scripts/worker-ask.ts` | 4.x 경로 |
 | nhncloud-cli | `.orch/specs/spec-common.md` | 옛 캐시 경로 `cache/fos-skills/fos-skills/88daf0fe2fe7/orch/scripts/worker-ask.ts` 를 직접 적었다 | 옛 경로 |
-| fos-assistant, fos-graphrag, fos-home-infra | `.orch/hooks/after-cleanup.ts` | `installPath/orch/scripts/handoff-cleanup.ts` 와 `installPath/skills/orch/scripts/handoff-cleanup.ts` | 4.x 경로 |
-| gersang-lab | `.orch/overlay.md` | `$SKILL_DIR/scripts/merge-with-finish.ts`, `$SKILL_DIR/scripts/remove-worktree.ts` | 4.x 경로 |
-| gersang-lab | `.orch/bin/orch.mts`(진입점 사본), `.orch/bin/with-heavy-slot.sh` | `installPath/skills/orch/scripts/<이름>.ts` | 4.x 경로. PR3 의 폴더 이동 뒤에는 이 사본이 새 경로를 모른다. `orch` 로 바꾸거나 플러그인 루트의 실행기 `bin/orch` 를 복사한다(새 진입점은 lib 를 import 해 파일 하나로 돌지 않는다) |
+| fos-assistant, fos-graphrag, 홈서버 설정 저장소 | `.orch/hooks/after-cleanup.ts` | `installPath/orch/scripts/handoff-cleanup.ts` 와 `installPath/skills/orch/scripts/handoff-cleanup.ts` | 4.x 경로 |
+| 개인 저장소 A | `.orch/overlay.md` | `$SKILL_DIR/scripts/merge-with-finish.ts`, `$SKILL_DIR/scripts/remove-worktree.ts` | 4.x 경로 |
+| 개인 저장소 A | `.orch/bin/orch.mts`(진입점 사본), `.orch/bin/with-heavy-slot.sh` | `installPath/skills/orch/scripts/<이름>.ts` | 4.x 경로. PR3 의 폴더 이동 뒤에는 이 사본이 새 경로를 모른다. `orch` 로 바꾸거나 플러그인 루트의 실행기 `bin/orch` 를 복사한다(새 진입점은 lib 를 import 해 파일 하나로 돌지 않는다) |
 | fos-skills | `.orch/specs/spec-common.md` | `installPath/skills/orch/scripts` 의 `worker-ask.ts`, `study-candidates.ts` | 4.x 경로. PR1 이 틀(`templates/spec-common.md`)을 새 꼴로 바꾼 뒤 사본도 맞춘다 |
 
 모든 행은 PR3 머지 전에 새 꼴(`orch <묶음> <동작>`)로 고친다. 옛 경로 행은 지금도 깨져 있어 먼저 고칠 수 있다.
