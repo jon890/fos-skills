@@ -5,7 +5,7 @@
 // NOT-WORKTREE <경로>, REFUSED <이유 첫 줄>, CLOSED <터미널> 과 Docker 줄의 판정(lib/cleanup/docker.ts 의 dockerShortLine)만 낸다.
 // 거부하는 경우: 그 경로를 쓰는 프로세스가 --wait 초 뒤에도 남았다, 커밋 안 된 변경이 있다,
 // 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다. 이유를 출력한다.
-// 해시가 달라도 원격에 제목과 변경 내용이 모두 같은 커밋이 있으면 rebase 된 것으로 보고 세지 않는다(onRemoteByPatch).
+// 해시가 달라도 원격에 제목과 변경 내용이 모두 같은 커밋이 있으면 rebase 된 것으로 보고 세지 않는다(onRemoteByContent). 공백만 달라도 다른 커밋이다.
 // 제목만 같은 커밋은 센다. squash 머지는 제목이 달라 센다. 그때 --merged-head 를 주면 그 커밋의 조상은 원격에 있는 것으로 센다.
 // 무시된 설정 파일: git status 는 git 이 무시하는 파일을 보이지 않아 `.env` 같은 파일이 말없이 사라졌다. 이름이 설정 파일이고
 //     (isLocalConfig) 주 checkout 의 같은 자리에 같은 내용이 없으면 거부하고 파일 이름을 낸다. 내용은 내지 않는다. 아래는 막지 않는다.
@@ -73,7 +73,7 @@ const NEEDS_NEXT = /^(?:거부:|남김:|브랜치 남김|없음:|git worktree �
 const HOOK = /--omc-session-end-worker|hooks\/session-end\/worker\.js/
 // 조상을 따라 올라가는 최대 단계. ps 출력의 부모 고리가 꼬여도 끝나게 한다
 const MAX_DEPTH = 50
-// 같은 제목의 원격 커밋을 견주는 최대 횟수. 넘으면 원격에 없는 커밋으로 센다
+// 내용을 비교할 같은 제목의 원격 커밋 수. 그 안에 없으면 원격에 없는 커밋으로 센다
 const MAX_CANDIDATES = 20
 // 다시 만들 수 있는 폴더의 이름. 무시된 설정 파일을 찾을 때 들어가지 않는다
 const GENERATED = new Set(
@@ -225,26 +225,31 @@ export function unsaved(target: string, main: string): string | null {
   }
 }
 
-// rebase 로 해시만 바뀐 커밋인지. 원격에 제목과 변경 내용(git cherry 의 patch-id)이 모두 같은 커밋이 있으면 true 다.
-// 후보는 commit 의 조상이 아닌 원격 커밋 가운데 메시지에 그 제목이 든 것으로 좁힌다. git cherry 는 후보까지의 갈라진 커밋을 모두 견주므로,
-// 다음 후보는 이미 견준 후보에서 닿지 않는 것만 찾는다. 원격이 한 줄기면 한 번에 끝난다. 확인하지 못하면 false 다.
-// -F 는 제목을 정규식이 아니라 글자 그대로 찾게 해 괄호나 점이 든 제목도 맞게 한다.
-// git cherry 는 commit 의 조상도 함께 판정한다. 내용이 원격에 있는 것으로 나온 커밋을 proven 에 모아 다시 견주지 않는다
-function onRemoteByPatch(target: string, commit: string, proven: Set<string>): boolean {
-  if (proven.has(commit)) return true
-  const subject = git(target, ["log", "-1", "--format=%s", commit]).stdout.trim()
-  if (!subject) return false
-  const tried: string[] = []
-  while (tried.length < MAX_CANDIDATES) {
-    const candidate = git(target, ["log", "--remotes", "--format=%H", "-F", `--grep=${subject}`, "-1", "--not", commit, ...tried]).stdout.trim()
-    if (!candidate) return false
-    const cherry = git(target, ["cherry", candidate, commit])
-    if (cherry.code !== 0) return false
-    for (const line of cherry.stdout.split("\n")) if (line.startsWith("- ")) proven.add(line.slice(2))
-    if (proven.has(commit)) return true
-    tried.push(candidate)
-  }
-  return false
+// 커밋의 변경 내용에서 rebase 가 바꾸는 blob 해시와 줄 번호만 뺀 글. 비교할 수 없으면 null 이다.
+// 변경이 없는 커밋과 머지 커밋은 비교할 내용이 없다. UTF-8 이 아닌 내용(바이너리)은 서로 다른 바이트가 같은 대체 글자로 읽혀 비교하지 않는다.
+// 덩어리의 줄 수는 남긴다. 내용에 든 NUL 에서 잘린 글이 온전한 글과 같아지지 않게 한다
+function changeText(diff: string): string | null {
+  if (diff.includes("\uFFFD") || diff.includes("\0")) return null
+  const kept = diff.split("\n").filter((line) => !line.startsWith("index "))
+  const text = kept.map((line) => line.replace(/^@@ -\d+(,\d+)? \+\d+(,\d+)? @@.*$/, "@@ $1 $2")).join("\n")
+  // 줄 끝 공백도 내용이라 줄바꿈만 뗀다
+  return text.replace(/^\n+|\n+$/g, "") || null
+}
+
+// rebase 로 해시만 바뀐 커밋인지. 원격에 제목과 변경 내용이 모두 같은 커밋이 있으면 true 다. 확인하지 못하면 false 다.
+// 후보는 commit 의 조상이 아닌 원격 커밋 가운데 메시지에 그 제목이 든 최근 MAX_CANDIDATES 개다. git 한 번으로 후보의 내용까지 읽는다.
+// git cherry 와 git patch-id 는 공백을 무시해, 들여쓰기만 고친 커밋도 원격에 있는 것으로 낸다. 그래서 diff 를 글자 그대로 비교한다.
+// -F 는 제목을 정규식이 아니라 글자 그대로 찾게 해 괄호나 점이 든 제목도 맞게 한다
+function onRemoteByContent(target: string, commit: string): boolean {
+  const patch = ["-p", "--text", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color"]
+  const own = git(target, ["log", "-1", "--format=%s%x00", ...patch, commit])
+  const end = own.stdout.indexOf("\0")
+  if (own.code !== 0 || end < 1) return false
+  const mine = changeText(own.stdout.slice(end + 1))
+  if (mine === null) return false
+  const subject = own.stdout.slice(0, end)
+  const found = git(target, ["log", "--remotes", "--format=%x00", "-F", `--grep=${subject}`, "-n", String(MAX_CANDIDATES), ...patch, "--not", commit])
+  return found.code === 0 && found.stdout.split("\0").some((other) => changeText(other) === mine)
 }
 
 // 사라질 파일, --merged-head 와 맞지 않는 HEAD, 원격에 없는 커밋 가운데 걸린 것의 거부 줄. 지워도 되면 null 이다.
@@ -259,8 +264,7 @@ function refusal(target: string, main: string, mergedHead: string): string | nul
   }
   const commits = git(target, ["rev-list", "HEAD", "--not", "--remotes"])
   if (commits.code !== 0) return "거부: 원격에 없는 커밋 조회 실패"
-  const proven = new Set<string>()
-  const lost = commits.stdout.split("\n").filter((commit) => commit && !onRemoteByPatch(target, commit, proven)).length
+  const lost = commits.stdout.split("\n").filter((commit) => commit && !onRemoteByContent(target, commit)).length
   return lost ? `거부: ${target} 에 원격에 없는 커밋 ${lost} 개` : null
 }
 
