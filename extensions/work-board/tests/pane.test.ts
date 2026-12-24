@@ -252,7 +252,7 @@ test("끝낸 단계와 남은 단계는 누른 목록만 펼쳐 적힌 순서대
 test("열린 PR 에 작성자를 붙이고, a 로 한 작성자의 PR 만 거른다", async ($, on) => {
   const list = JSON.stringify([
     { number: 7, title: "하나", headRefName: "x", author: { login: "octocat" }, statusCheckRollup: [] },
-    { number: 8, title: "둘", headRefName: "y", author: { login: "kim" }, statusCheckRollup: [] },
+    { number: 8, title: "둘", headRefName: "y", author: { login: "teammate" }, statusCheckRollup: [] },
   ])
   await start($, on, (argv) =>
     String(argv[2]).endsWith("/github.ts") && argv[3] === "prs"
