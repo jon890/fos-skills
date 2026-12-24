@@ -3,9 +3,13 @@
 // origin/<base> 와 합친 충돌 파일이 모두 contracts.paths 에 맞으면 로컬에서 합쳐 push 하고 update-branch 를 부르지 않는다.
 // 합치지 못하면 `CONTRACT-MERGE-FAIL` 을 로그에 쓰고 지금처럼 update-branch 를 부른다(충돌이면 Conflict 로 worker 에게 간다).
 // update-branch 와 계약 합치기의 push 바로 앞에서 로컬 변경을 다시 본다(gate.ts 의 refuseLocalWork). 있으면 합치지 않고 그 PR 을 보류한다.
+// 앞 독립 검증을 이어 쓰는 설정(queue.verification_carry_over)을 켠 저장소에서는, 겹친 변경이 아직 HEAD 에 없으면 --require-up-to-date 와 관계없이 합친다(carriedPass).
 // before-merge 핸들러의 합치기 요청(종료 코드 11)도 같은 합치기(mergeBaseOnce)를 쓴다. 횟수 한도와 보류는 mergeForHook 이 정한다.
 
 import { isPublicBranch } from "../../core/knowledge-public.ts"
+import { carriedCommit } from "../../core/merge-readiness.ts"
+import type { CarriedCommit } from "../../core/merge-readiness.ts"
+import { verificationCarryOverOf } from "../../core/queue-settings.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { requestBaseMerge } from "../../lib/records/knowledge-public-store.ts"
 import { contractSettings, mergeContracts, onlyContracts } from "../../lib/pr/contract-merge.ts"
@@ -16,7 +20,7 @@ import { conflicts, git as gitIn } from "../../lib/git.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { waitChecks } from "./checks.ts"
 import type { Judged } from "./checks.ts"
-import { refuseLocalWork } from "./gate.ts"
+import { askReadiness, refuseLocalWork } from "./gate.ts"
 import type { StepContext } from "./model.ts"
 import { Conflict, Deferred, HOOK_UPDATE_LIMIT, NotReady, REJUDGE_LIMIT } from "./model.ts"
 import type { StepState } from "./model.ts"
@@ -71,6 +75,14 @@ export async function contractMerged(stepContext: StepContext, state: StepState)
   return false
 }
 
+// 기준 브랜치와 겹쳐도 앞 독립 검증을 이어 쓰는 통과. 설정을 끈 저장소에서는 묻지 않는다. 다른 이유로 막히면 null 이고 머지 전 검사가 그 이유를 낸다
+async function carriedPass(stepContext: StepContext, state: StepState, checks: Judged): Promise<CarriedCommit | null> {
+  state.carryOver ??= verificationCarryOverOf(loadConfig(state.repoDir)) !== null
+  if (!state.carryOver) return null
+  const readiness = await askReadiness(stepContext, state, { only: ["verification"], mergesBase: true }, checks ? { rollup: checks.rollup } : undefined)
+  return readiness.reasons.length > 0 ? null : carriedCommit(readiness.snapshot.facts)
+}
+
 // 필수 체크를 기다리고, 켜져 있으면 base 최신화와 문서 PR 갱신을 한다. 마지막에 읽은 체크를 돌려준다
 export async function bringUpToDate(stepContext: StepContext, state: StepState): Promise<Judged> {
   const o = state.o
@@ -84,7 +96,7 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
     // 차례를 처음 볼 때 체크가 하나도 없으면 기다리지 않고 멈춘다. 마지막 재판정은 HEAD 가 바뀐 PR 도 다시 보므로 새 CI 가 붙기를 기다린다.
     // before-merge 의 요청으로 방금 합친 HEAD 도 새 CI 가 아직 붙지 않았을 수 있어 기다린다
     const checks = await waitChecks(stepContext, state, {
-      noChecksStop: rounds === 0 && !state.rechecking && p.hookMergedHead !== p.ph && p.followedHead !== p.ph,
+      noChecksStop: rounds === 0 && !state.rechecking && p.hookMergedHead !== p.ph && p.followedHead !== p.ph && !state.carryHeads.has(p.ph),
       firstWait: rounds === 0,
     })
     let updateDocs = false
@@ -98,7 +110,9 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
         updateDocs = true
       }
     }
-    if (!(o.upToDate || updateDocs)) return checks
+    const carried = await carriedPass(stepContext, state, checks)
+    const needsBase = carried?.needsBase === true
+    if (!(o.upToDate || updateDocs || needsBase)) return checks
     // 비교보다 먼저 읽는다. 그 사이 base 가 움직였으면 나중에 다른 값으로 보여 다시 판정한다
     const baseAtCompare = remoteBase(stepContext, state)
     const behind = behindBy(state)
@@ -109,20 +123,21 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
       p.judgedBase = baseAtCompare
       return checks
     }
-    // 문서 PR 갱신(updateDocs)은 겹침을 이미 확인한 뒤의 결정이라 판정을 거치지 않는다
-    if (o.upToDateWhen === "overlap" && !updateDocs) {
+    // 문서 PR 갱신(updateDocs)과 이어 쓰는 검증의 합치기(needsBase)는 겹침을 이미 확인한 뒤의 결정이라 판정을 거치지 않는다
+    if (o.upToDateWhen === "overlap" && !updateDocs && !needsBase) {
       // 갱신하고 CI 를 기다리는 사이 base 가 또 움직였을 수 있어, 이 자리에 올 때마다 새로 판정한다
       p.judgments += 1
       if (p.judgments > REJUDGE_LIMIT + 1) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 base(${p.base}) 가 계속 움직인다`)
       if (!needsUpdate(stepContext, state)) return checks
     }
-    if (state.mode === "quick") blockUntilMoved(state, "update", "base 최신화가 필요하다")
+    if (state.mode === "quick") blockUntilMoved(state, "update", needsBase ? "앞 독립 검증을 이어 쓰려면 base 최신화가 필요하다" : "base 최신화가 필요하다")
     rounds += 1
     if (rounds > (o.upToDateWhen === "overlap" ? REJUDGE_LIMIT + 1 : 3)) {
       stop(`${n} base 를 ${rounds - 1}번 merge 해도 최신이 아니다. base 가 계속 움직인다`)
     }
-    log(`${n} base(${p.base}) 보다 ${behind} 커밋 뒤처졌다. update-branch 후 체크를 다시 기다린다`)
+    log(`${n} base(${p.base}) 보다 ${behind} 커밋 뒤처졌다. update-branch 후 체크를 다시 기다린다${needsBase ? ". 합친 커밋의 CI 가 통과하면 앞 독립 검증을 이어 쓴다" : ""}`)
     await mergeBaseOnce(stepContext, state)
+    if (carried) state.carryHeads.add(p.ph)
     // 체크를 기다리는 동안 뒤 PR 을 먼저 머지할 수 있게 대기를 미룬다(머리 주석의 「앞지르기」). 바꾼 파일을 읽지 못하면 미루지 않는다
     if (state.mode === "defer") {
       const files = prFiles(stepContext, state)

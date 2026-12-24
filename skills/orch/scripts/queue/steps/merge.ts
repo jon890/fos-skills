@@ -13,6 +13,7 @@ import { clearVerificationHold } from "../../lib/verification/holds.ts"
 import { withVerificationLock } from "../../lib/verification/store.ts"
 import { sameEvents, VERIFICATION_COMMANDS } from "../../core/verification.ts"
 import type { VerificationEvent } from "../../core/verification.ts"
+import { carriedNote, onlyNeedsBase } from "../../core/merge-readiness.ts"
 import type { Reason } from "../../core/merge-readiness.ts"
 import type { ConditionKind } from "../../lib/pr/merge-readiness.ts"
 import { oneLine, short } from "../../lib/output.ts"
@@ -59,6 +60,7 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   recordDeclined(state, declined)
   recordReviewCapAck(state)
   recordLocalAck(state)
+  recordCarried(state)
   try {
     clearHookUpdateLimit(state.repoDir, Number(n))
   } catch (e) {
@@ -290,7 +292,12 @@ async function judgeOnce(stepContext: StepContext, state: StepState, n: string, 
       if ((await startPr(stepContext, state, n)) === "merged") return null
       continue
     }
-    const events = await refuseMergeHold(stepContext, state)
+    const { events, needsBase } = await refuseMergeHold(stepContext, state, "merge")
+    if (needsBase.length > 0) {
+      if (judged >= REJUDGE_LIMIT) holdWith(state, needsBase)
+      log(`${n} 판정한 뒤 기준 브랜치가 PR 과 같은 파일을 바꿨다. 기준 브랜치를 합치고 다시 판정한다`)
+      continue
+    }
     // 마지막 대조와 여기 사이의 조회 동안에도 base 가 움직일 수 있어 머지 바로 앞에서 다시 본다
     if (state.p.judgedBase && remoteBase(stepContext, state) !== state.p.judgedBase) {
       if (judged >= REJUDGE_LIMIT) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 base(${state.p.base}) 가 계속 움직인다`)
@@ -386,7 +393,7 @@ async function startPr(stepContext: StepContext, state: StepState, n: string, sn
   if (state.expectHead !== null && p.ph !== state.expectHead) {
     throw new NotReady(`HEAD(${p.ph.slice(0, 8)}) 가 넘길 때 판정한 HEAD(${state.expectHead.slice(0, 8)}) 와 다르다`)
   }
-  await refuseMergeHold(stepContext, state)
+  await refuseMergeHold(stepContext, state, "start")
   return "open"
 }
 
@@ -402,6 +409,7 @@ const mergeEvent = (state: StepState, step: "attempt" | "done" | "failed"): Veri
   pr: Number(state.p.n),
   head: state.p.ph,
   step,
+  ...(state.p.carried ? { carried: state.p.carried } : {}),
 })
 
 // 검증 기록을 잠근 채 머지한다. 판정에 쓴 사건(events)이 바뀌었으면 머지하지 않고 null 이다.
@@ -476,6 +484,11 @@ function recordLocalAck(state: StepState): void {
   if (state.p.localAck) recordAck(state, state.p.localAck, "로컬 변경을 넘긴 이유를")
 }
 
+// 앞 독립 검증을 이어 쓰고 머지했으면 그 이유를 남긴다. 검증 기록의 merge 사건에도 같은 이유가 있다
+function recordCarried(state: StepState): void {
+  if (state.p.carried) recordAck(state, `VERIFICATION-CARRIED ${state.p.n} ${state.p.carried}`, "앞 독립 검증을 이어 쓴 이유를")
+}
+
 function recordAck(state: StepState, note: string, what: string): void {
   const { n, ph } = state.p
   out(note)
@@ -523,6 +536,13 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
   const o = state.o
   const p = state.p
   const n = p.n
+  // 최신화한 뒤 기준 브랜치가 PR 과 같은 파일을 또 바꿔, 앞 독립 검증을 이어 쓰려면 다시 합쳐야 한다. 한도를 넘으면 false 이고 그 이유로 보류한다
+  const updateAgain = (): boolean => {
+    moved += 1
+    if (moved > REJUDGE_LIMIT) return false
+    log(`${n} 판정한 뒤 기준 브랜치가 PR 과 같은 파일을 바꿨다. 기준 브랜치를 합치고 다시 판정한다`)
+    return true
+  }
   for (;;) {
     let checks: Judged
     try {
@@ -530,7 +550,7 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     } catch (e) {
       // 체크를 넘지 못해도 스레드, 충돌, 통합 테스트 기록에 걸리는지 함께 보고 이유를 한 번에 낸다
       if (e instanceof CheckStop) {
-        const rest = await gateReasons(stepContext, state, "none")
+        const rest = await gateReasons(stepContext, state, "none", undefined, true)
         if (rest.reasons.length > 0) holdWith(state, [{ kind: "ci", stage: "ready", text: e.reason }, ...rest.reasons])
       }
       throw e
@@ -550,11 +570,18 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     })
     log(`${n} ${gate.summary}`)
     reportCapExceeded(gate.notes)
+    if (onlyNeedsBase(gate.reasons) && updateAgain()) continue
     if (gate.reasons.length > 0) holdWith(state, gate.reasons)
     // 통합 테스트를 생략한 모듈은 머지 출력에 경고로 남긴다. base 가 움직여 다시 판정해도 같은 HEAD 면 한 번만 낸다
     if (p.beforeHead !== p.ph)
       for (const note of gate.notes) {
-        if (!note.startsWith("BOT-FINDING-DECLINED ") && !note.startsWith("REVIEW-CAP-ACK ") && !note.startsWith("REVIEW-CAP-EXCEEDED ") && !note.startsWith("LOCAL-WORK-ACK "))
+        if (
+          !note.startsWith("BOT-FINDING-DECLINED ") &&
+          !note.startsWith("REVIEW-CAP-ACK ") &&
+          !note.startsWith("REVIEW-CAP-EXCEEDED ") &&
+          !note.startsWith("LOCAL-WORK-ACK ") &&
+          carriedNote(note) === null
+        )
           out(`경고: ${n} ${note}`)
       }
 
@@ -608,6 +635,7 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
       latest = await waitForReview(stepContext, state, () => askReadiness(stepContext, state, { fresh: true, requireQuotaConfirmation: true }))
     }
     reportCapExceeded(latest.notes)
+    if (onlyNeedsBase(latest.reasons) && updateAgain()) continue
     if (latest.reasons.length) holdWith(state, latest.reasons)
     if (!p.cross) {
       if (git("fetch", "-q", "origin", p.branch).code !== 0) stop(`${n} 원격 브랜치 fetch 실패`)

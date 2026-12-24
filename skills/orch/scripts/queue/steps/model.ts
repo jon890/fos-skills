@@ -168,6 +168,8 @@ export type Pr = {
   draft: boolean
   // --allow-local 로 넘긴 로컬 변경의 기록 줄(LOCAL-WORK-ACK). 넘긴 것이 없으면 null
   localAck: string | null
+  // 기준 브랜치와 겹쳤지만 앞 독립 검증을 이어 쓴 이유(queue.verification_carry_over). 이어 쓰지 않았으면 null
+  carried: string | null
   url: string
 }
 
@@ -208,6 +210,11 @@ export class StepState {
   pr: Pr | null = null
   requiredChecks: string[] = []
   allowNoChecks = false
+  // 앞 독립 검증을 이어 쓰려고 기준 브랜치를 합친 HEAD. 겹친 변경은 이 HEAD 의 CI 만 확인하므로 체크가 없어도 되는 설정을 인정하지 않고 붙기를 기다린다.
+  // Pr 은 미룸과 재판정에서 새로 만들어지므로 큐 실행 하나에 둔다
+  carryHeads = new Set<string>()
+  // 이어 쓰는 설정을 켰는가. 처음 쓸 때 읽는다(steps/update.ts 의 carriedPass)
+  carryOver: boolean | null = null
   // 설정의 리뷰 체크(queue.auto_review.review_checks). 한도로 실패했는지 볼 체크다. 비었으면 이름에 review 가 든 체크를 본다.
   // 처음 쓸 때 읽는다(steps/checks.ts 의 queueChecks)
   reviewChecks: string[] | null = null

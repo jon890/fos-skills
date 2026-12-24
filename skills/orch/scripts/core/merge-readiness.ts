@@ -392,6 +392,15 @@ function carriedText(commit: CarriedCommit): string {
   return `기준 브랜치 ${commit.base} 가 PR 이 고친 파일을 바꿨지만 PR 이 더하고 뺀 줄은 검증한 때와 같다(${files})`
 }
 
+// 판정에 읽은 값에서 이어 쓰는 통과. 이어 쓰지 않으면 null 이다
+export function carriedCommit(facts: FactValues): CarriedCommit | null {
+  const commit = facts.verificationCommit
+  return commit?.ok && typeof commit.value === "object" ? commit.value : null
+}
+
+// 걸린 이유가 기준 브랜치를 합치기만 하면 풀리는 독립 검증뿐인가
+export const onlyNeedsBase = (reasons: readonly Reason[]): boolean => reasons.length > 0 && reasons.every((reason) => reason.code === "verification-update")
+
 // 이어 쓴 통과의 알림 줄에서 이유. 머지 큐가 머지 기록에 적는다. 다른 알림이면 null 이다
 export function carriedNote(note: string): string | null {
   return note.startsWith(`${CARRIED}: `) ? note.slice(CARRIED.length + 2) : null

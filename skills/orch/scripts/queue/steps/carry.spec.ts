@@ -1,0 +1,288 @@
+// 머지 큐가 앞 독립 검증을 이어 쓰는 길을 본다(queue.verification_carry_over, 스펙 verify-before-merge 의 DECISION23).
+// 이력은 git 메모리 가짜, GitHub 는 메모리 모델이 답한다. 줄 비교와 조건 표의 규칙은 lib/verification/commit.spec.ts 와 core/merge-readiness.spec.ts 가 본다.
+import assert from "node:assert/strict"
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { describe, test } from "node:test"
+import type { TestContext } from "node:test"
+import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
+import { tempDir } from "../../../../../modules/testkit/temp.ts"
+import { assign, pass, putRecord, recordEvents, request } from "../../../tests/fixtures/verification-events.ts"
+import { joinFile, JOIN_DIR_ENV, readJoin, writeJoin } from "./join.ts"
+import { queueIn, shell } from "../../../tests/helpers/queue-world.ts"
+import type { Done } from "../../../tests/helpers/queue-world.ts"
+
+type Json = Record<string, unknown>
+const check = (name: string, conclusion: string) => ({ name, status: "COMPLETED", conclusion, startedAt: "2026-01-01T00:00:00Z", completedAt: "2026-01-01T00:00:00Z" })
+const GREEN = [check("backend", "SUCCESS")]
+const ON = { verification_carry_over: { enabled: true, reverify_paths: ["src/auth/**"], reverify_labels: ["security"] } }
+const both = (r: Done) => `종료 코드 ${r.code}\n--- stdout\n${r.stdout}\n--- stderr\n${r.stderr}`
+const text = (first: string, middle: string, last: string) => [first, "2", "3", "4", middle, "6", "7", "8", last].join("\n") + "\n"
+
+// PR 1(feat)은 a.ts 의 첫 줄을 고쳤고 그 커밋(verified)이 독립 검증을 통과했다. 그 뒤 기준 브랜치가 a.ts 의 끝 줄을 고쳤다(first).
+// second 는 기준 브랜치가 a.ts 의 가운데 줄을 더 고친 커밋이다. 아직 올라가지 않았고 moveBase 를 부르면 올라간다.
+// merged 와 again 은 GitHub 의 update-branch 가 차례로 만들 HEAD 다
+function world(t: TestContext, queue: Json = ON) {
+  const tmp = realpathSync(tempDir("queue-carry-", t))
+  const [repo, origin] = [join(tmp, "repo"), join(tmp, "origin.git")]
+  const memory = new MemoryGit()
+  let clock = 1_700_000_000
+  const at = (cwd: string, ...args: string[]): string => {
+    const done = memory.run(args, { cwd, env: { GIT_COMMITTER_DATE: `${(clock += 60)} +0000` } })
+    if (done.code !== 0) throw new Error(`git ${args.join(" ")}: ${done.stderr}`)
+    return done.stdout.trim()
+  }
+  const git = (...args: string[]) => at(repo, ...args)
+  const commit = (branch: string, body: string): string => {
+    if (git("rev-parse", "--abbrev-ref", "HEAD") !== branch) git("checkout", "-q", branch)
+    writeFileSync(join(repo, "a.ts"), body)
+    git("add", "a.ts")
+    git("commit", "-q", "-m", "작업")
+    return git("rev-parse", "HEAD")
+  }
+  const mergeOf = (ours: string, theirs: string) => git("commit-tree", git("merge-tree", "--write-tree", "--name-only", "--no-messages", ours, theirs), "-p", ours, "-p", theirs, "-m", "합친다")
+  at(tmp, "init", "-q", "--bare", "-b", "main", origin)
+  at(tmp, "init", "-q", "-b", "main", repo)
+  git("remote", "add", "origin", origin)
+  commit("main", text("1", "5", "9"))
+  git("branch", "tmp-base")
+  git("checkout", "-q", "-b", "feat")
+  const verified = commit("feat", text("PR", "5", "9"))
+  const first = commit("main", text("1", "5", "기준 하나"))
+  const second = commit("main", text("1", "기준 둘", "기준 하나"))
+  const merged = mergeOf(verified, first)
+  const again = mergeOf(merged, second)
+  // 앞 차례 PR 2 의 HEAD. 다른 파일만 고쳤다
+  git("checkout", "-q", "-b", "front", "tmp-base")
+  writeFileSync(join(repo, "b.ts"), "앞 PR\n")
+  git("add", "b.ts")
+  git("commit", "-q", "-m", "앞 PR")
+  const front = git("rev-parse", "HEAD")
+  const names = { front, verified, first, second, merged, again }
+  for (const [name, sha] of Object.entries(names)) {
+    git("update-ref", `refs/heads/tmp-${name}`, sha)
+    git("push", "-q", "origin", `tmp-${name}`)
+  }
+  git("update-ref", "refs/heads/main", first)
+  const setBase = (sha: string) => void at(origin, "update-ref", "refs/heads/main", sha)
+  setBase(first)
+
+  mkdirSync(join(repo, ".orch"))
+  writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ queue }))
+  putRecord(join(repo, ".orch"), "feat", [request(1), assign(1), pass(1, verified)])
+  const stateFile = join(tmp, "state.json")
+  const logFile = join(tmp, "log.txt")
+  writeFileSync(logFile, "")
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ORCA: "orca",
+    HOME: join(tmp, "home"),
+    TMPDIR: tmp,
+    FAKE_STATE: stateFile,
+    FAKE_LOG: logFile,
+    FAKE_GH_CALLS: join(tmp, "gh.txt"),
+    MERGE_QUEUE_SLEEP_SCALE: "0",
+  }
+  for (const name of ["GH", "MERGE_QUEUE_FAKE_GIT", "ORCH_DIR"]) delete env[name]
+  const commands: Record<string, () => void> = {}
+  const state = () => JSON.parse(readFileSync(stateFile, "utf8")) as Record<string, Json>
+  const joins = join(tmp, "joins")
+  const w = {
+    names,
+    // 도는 큐에 PR 1 을 넘긴다. 큐가 끝난 뒤 답을 읽는다
+    offer(head: string): () => ReturnType<typeof readJoin> {
+      env[JOIN_DIR_ENV] = joins
+      writeJoin(joinFile(joins, 1), { pr: 1, item: "1", head, run: "run_t", last: false, pid: process.pid, at: "2026-01-01T00:00:00Z", status: "pending" })
+      return () => readJoin(joinFile(joins, 1))
+    },
+    commands,
+    moveBase: () => setBase(second),
+    // 마지막 판정이 시작된 뒤 처음 도는 git 앞에서 한 번 부른다
+    beforeMerge: null as (() => void) | null,
+    change(over: Json): void {
+      const now = state()
+      Object.assign(now["1"], over)
+      writeFileSync(stateFile, JSON.stringify(now))
+    },
+    head: () => state()["1"].headRefOid,
+    // 검증한 커밋 위에 문서만 더한 HEAD. 기준 브랜치의 변경은 들어 있지 않다
+    stuck(i: number): string {
+      git("checkout", "-q", "feat")
+      mkdirSync(join(repo, "docs"), { recursive: true })
+      writeFileSync(join(repo, "docs", "a.md"), `문서 ${i}\n`)
+      git("add", "docs/a.md")
+      git("commit", "-q", "-m", "문서")
+      git("push", "-q", "origin", "feat:refs/heads/tmp-stuck")
+      return git("rev-parse", "HEAD")
+    },
+    merged: () => state()["1"].state === "MERGED",
+    merges: () => recordEvents(join(repo, ".orch"), "feat").flatMap((event) => (event.type === "merge" ? [event] : [])),
+    run(over: Json, ...args: string[]): Promise<Done> {
+      const pr = {
+        state: "OPEN",
+        statusCheckRollup: GREEN,
+        mergeable: "MERGEABLE",
+        url: "https://git.example.com/owner/repo/pull/1",
+        headRefName: "feat",
+        baseRefName: "main",
+        headRefOid: verified,
+        isCrossRepository: false,
+        labels: [],
+        after_update: GREEN,
+        after_update_heads: [merged, again],
+        ...over,
+      }
+      writeFileSync(
+        stateFile,
+        JSON.stringify({
+          "1": pr,
+          "2": { ...pr, headRefName: "front", headRefOid: front, url: pr.url.replace("/1", "/2"), statusCheckRollup: [], appear: { left: 14, checks: GREEN } },
+          _behind: 1,
+          _behind_after_update: 1,
+        }),
+      )
+      return queueIn(["--repo", repo, "--threads-cmd", "echo 0", "--no-sweep", ...args], env, {
+        bash: shell(commands),
+        git: (argv, opts) => {
+          if (w.beforeMerge && readFileSync(logFile, "utf8").includes("isDraft,baseRefName")) {
+            const inject = w.beforeMerge
+            w.beforeMerge = null
+            inject()
+          }
+          // PR 브랜치의 원격 끝은 GitHub 의 HEAD 다
+          at(origin, "update-ref", "refs/heads/feat", String(w.head()))
+          at(origin, "update-ref", "refs/heads/front", front)
+          return { ...memory.run(argv.slice(1), { cwd: opts.cwd ?? repo, env: opts.env }), timedOut: false }
+        },
+      })
+    },
+  }
+  return w
+}
+
+const WHY = "기준 브랜치 main 가 PR 이 고친 파일을 바꿨지만 PR 이 더하고 뺀 줄은 검증한 때와 같다(a.ts)"
+
+describe("앞 독립 검증을 이어 쓰는 큐", () => {
+  test("겹친 PR 은 최신화 옵션이 없어도 기준 브랜치를 합치고, 합친 HEAD 의 CI 를 기다린 뒤 이유를 남기고 머지한다", async (t) => {
+    const w = world(t)
+    const r = await w.run({}, "1")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual([w.merged(), w.head()], [true, w.names.merged], both(r))
+    assert.match(r.stdout, /합친 커밋의 CI 가 통과하면 앞 독립 검증을 이어 쓴다/)
+    assert.ok(r.stdout.includes(`VERIFICATION-CARRIED 1 ${WHY}`), both(r))
+    assert.deepEqual(
+      w.merges().map(({ step, head, carried }) => [step, head, carried]),
+      [
+        ["attempt", w.names.merged, WHY],
+        ["done", w.names.merged, WHY],
+      ],
+    )
+  })
+
+  test("설정하지 않은 저장소는 지금처럼 합치지 않고 다시 검증으로 보류한다", async (t) => {
+    const w = world(t, {})
+    const r = await w.run({}, "1")
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stdout, /^GATE-HOLD 다시 독립 검증해야 한다\. 기준 브랜치 main 가 PR 이 고친 파일을 바꿨다: a\.ts\. 같은 커밋을/m)
+    assert.deepEqual([w.merged(), w.head(), w.merges()], [false, w.names.verified, []])
+  })
+
+  test("합친 HEAD 의 CI 가 실패하면 합치기 전 CI 가 통과했어도 머지하지 않는다", async (t) => {
+    const w = world(t)
+    const r = await w.run({ after_update: [check("backend", "FAILURE")] }, "1")
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stdout, /^STOP 1 .*backend/m, both(r))
+    assert.deepEqual([w.merged(), w.head()], [false, w.names.merged])
+  })
+
+  test("실패를 허용한 체크라도 합친 HEAD 에서 실패하면 이어 쓰지 않는다", async (t) => {
+    const w = world(t)
+    const r = await w.run({ after_update: [...GREEN, check("flaky", "FAILURE")] }, "--allow-fail", "flaky", "1")
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stdout, /^GATE-HOLD 다시 독립 검증해야 한다\. .*실패를 허용한 체크가 실패했다\(flaky\)/m, both(r))
+    assert.equal(w.merged(), false)
+  })
+
+  test("체크가 없어도 되는 저장소도 합친 HEAD 에는 체크가 붙기를 기다리고, 끝내 없으면 머지하지 않는다", async (t) => {
+    const waits = world(t, { ...ON, allow_no_checks: true })
+    const ok = await waits.run({ after_update_left: 4 }, "1")
+    assert.deepEqual([ok.code, waits.merged()], [0, true], both(ok))
+    const none = world(t, { ...ON, allow_no_checks: true })
+    const r = await none.run({ after_update: [] }, "1")
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stdout, /^STOP 1 .*CI 체크가/m, both(r))
+    assert.equal(none.merged(), false)
+  })
+
+  test("다시 검증하도록 정한 라벨은 처음부터 있어도, 합친 뒤에 붙어도 막는다", async (t) => {
+    const before = world(t)
+    const b = await before.run({ labels: [{ name: "Security" }] }, "1")
+    assert.match(b.stdout, /^GATE-HOLD 다시 독립 검증해야 한다\. .*라벨이 있어 앞 통과를 이어 쓰지 못한다: Security/m, both(b))
+    assert.deepEqual([before.merged(), before.head()], [false, before.names.verified])
+    const late = world(t)
+    late.commands.라벨 = () => late.change({ labels: [{ name: "security" }] })
+    const l = await late.run({}, "1:라벨")
+    assert.match(l.stdout, /^GATE-HOLD 다시 독립 검증해야 한다/m, both(l))
+    assert.deepEqual([late.merged(), late.merges()], [false, []])
+  })
+
+  test("머지 전 명령을 도는 사이나 머지 직전에 기준 브랜치가 같은 파일을 또 바꾸면, 다시 합치고 CI 를 본 뒤 머지한다", async (t) => {
+    for (const when of ["명령", "직전"]) {
+      const w = world(t)
+      let ran = 0
+      w.commands.명령 = () => {
+        ran += 1
+        if (when === "명령" && ran === 1) w.moveBase()
+      }
+      if (when === "직전") w.beforeMerge = w.moveBase
+      const r = await w.run({}, "1:명령")
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stdout, /판정한 뒤 기준 브랜치가 PR 과 같은 파일을 바꿨다\. 기준 브랜치를 합치고 다시 판정한다/)
+      assert.deepEqual([w.merged(), w.head(), ran], [true, w.names.again, 2], both(r))
+      assert.deepEqual([...new Set(w.merges().map((event) => event.head))], [w.names.again])
+    }
+  })
+
+  test("최신화 옵션을 켠 저장소도 겹친 PR 을 한 번만 합치고 머지한다", async (t) => {
+    const w = world(t)
+    const r = await w.run({}, "--require-up-to-date", "--up-to-date-when", "overlap", "--required", "backend", "1")
+    assert.deepEqual([r.code, w.merged(), w.head()], [0, true, w.names.merged], both(r))
+  })
+
+  test("앞 PR 이 CI 를 기다리는 동안에는 겹친 PR 을 앞질러 합치지 않고, 제 차례에 합쳐 머지한다", async (t) => {
+    const w = world(t)
+    const r = await w.run({}, "--required", "backend", "--require-up-to-date", "--up-to-date-when", "overlap", "2", "1")
+    assert.match(r.stdout, /1 앞지르지 않는다: 앞 독립 검증을 이어 쓰려면 base 최신화가 필요하다/, both(r))
+    assert.deepEqual([r.code, w.merged(), w.head()], [0, true, w.names.merged], both(r))
+    assert.ok(r.stdout.indexOf("2 MERGED") < r.stdout.indexOf("1 MERGED"), both(r))
+  })
+
+  test("도는 큐에 넘긴 PR 도 같은 판정을 받는다. 합치기 전이면 돌려주고, 합친 HEAD 의 CI 가 통과했으면 이어 써서 머지한다", async (t) => {
+    const args = ["--required", "backend", "--sweep-arg", "--run", "--sweep-arg", "run_t", "2"]
+    const before = world(t)
+    const declined = before.offer(before.names.verified)
+    const b = await before.run({}, ...args)
+    assert.equal(declined()?.status, "declined", both(b))
+    assert.match(declined()?.reason ?? "", /앞 독립 검증을 이어 쓰려면 base 최신화가 필요하다/)
+    assert.deepEqual([before.merged(), before.head()], [false, before.names.verified])
+    const after = world(t)
+    const answer = after.offer(after.names.merged)
+    const a = await after.run({ headRefOid: after.names.merged }, ...args)
+    assert.deepEqual([answer()?.status, after.merged()], ["merged", true], both(a))
+    assert.ok(a.stdout.includes(`VERIFICATION-CARRIED 1 ${WHY}`), both(a))
+    const labeled = world(t)
+    const held = labeled.offer(labeled.names.merged)
+    const l = await labeled.run({ headRefOid: labeled.names.merged, labels: [{ name: "security" }] }, ...args)
+    assert.notEqual(held()?.status, "merged", both(l))
+    assert.equal(labeled.merged(), false)
+  })
+
+  test("기준 브랜치가 판정할 때마다 같은 파일을 바꾸면 한도까지 다시 판정한 뒤 보류한다", async (t) => {
+    const w = world(t)
+    // update-branch 가 겹친 변경을 담지 못한 HEAD 를 계속 만드는 경우다
+    const r = await w.run({ after_update_heads: Array.from({ length: 12 }, (_, i) => w.stuck(i)) }, "1")
+    assert.equal(r.code, 1, both(r))
+    assert.match(r.stdout, /^STOP 1 /m, both(r))
+    assert.equal(w.merged(), false)
+  })
+})

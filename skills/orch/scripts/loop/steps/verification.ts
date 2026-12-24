@@ -356,7 +356,8 @@ async function holdOf(ctx: StepContext, pr: OwnPr, sent: (round: string | null, 
   if (verifiedCommit(read.events, pr.number) === null || sent(round, "verification-stale")) return null
   const { repo } = ctx
   const { number, head, base, branch, host, slug, draft } = pr
-  const [reason] = (await checkReadiness({ repo, number, head, base, branch, host, slug, draft }, { scope: "light", only: ["verification"] })).reasons
+  const [reason] = (await checkReadiness({ repo, number, head, base, branch, host, slug, draft }, { scope: "light", only: ["verification"], mergesBase: true })).reasons
+  // 앞 독립 검증을 이어 쓰거나, 머지 큐가 기준 브랜치를 합치면 이어 쓸 PR 은 알리지 않는다(queue.verification_carry_over)
   if (!reason) return null
   // 커밋을 확인하지 못한 것은 다음 틱에 풀릴 수 있다. 보류로 알리지 않고 오류 이유로 낸다
   if (reason.code !== "verification-stale") {

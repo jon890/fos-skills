@@ -10,6 +10,8 @@
 //   1. 이미 MERGED 면 건너뛴다. OPEN 이 아니면 멈춘다. Draft 면 머지하지 않는다.
 //      Draft 는 `GATE-HOLD <이유>` 를 내고 STOP 으로 멈춘다. 실제 머지 직전에도 Draft 인지 다시 확인한다.
 //      독립 검증 기록(lib/verification/store.ts)이 있으면 통과가 지금 HEAD 와 base 에서 유효할 때만 머지한다. 막히면 Draft 와 같은 줄을 낸다.
+//      queue.verification_carry_over 를 켠 저장소는 base 가 PR 과 같은 파일을 바꿨어도 PR 이 더하고 뺀 줄이 그대로면 앞 통과를 이어 쓴다.
+//      겹친 변경이 HEAD 에 없으면 --require-up-to-date 가 없어도 2 에서 base 를 합치고, 새 HEAD 의 CI 가 통과해야 머지한다. 머지하면 `VERIFICATION-CARRIED <PR> <이유>` 를 낸다.
 //      머지 직전에 PR 의 base 가 바뀌었거나 검증 기록이 바뀌었으면 다시 판정한다. 기록은 잠근 채 머지해 그 사이의 등록을 놓치지 않는다
 //   2. 첫 체크와 모든 필수 체크가 나타나고 끝날 때까지 기다린다(--check-timeout 분까지).
 //      차례를 처음 볼 때 체크가 하나도 없고 필수 체크 이름도 없으면 기다리지 않고 `PR 에 CI 체크가 하나도 없다` 로 바로 멈춘다(머지 전 검사와 같은 판정).

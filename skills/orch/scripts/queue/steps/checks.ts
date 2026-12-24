@@ -124,7 +124,7 @@ export async function queueChecks(stepContext: StepContext, state: StepState, fr
     ...judgeChecks(rows, {
       required,
       allowFail: [...allowFail, ...quota],
-      allowNoChecks: state.allowNoChecks,
+      allowNoChecks: state.allowNoChecks && !state.carryHeads.has(state.p.ph),
       skippedFails,
     }),
     quota,
@@ -211,7 +211,11 @@ export function notWorthTrying(stepContext: StepContext, state: StepState, candi
     const row = byNumber.get(n)
     if (!row) continue
     const head = String(row.headRefOid ?? "")
-    const checks = judgeChecks(currentChecks(row.statusCheckRollup, head), { required: state.requiredChecks, allowFail: state.o.allowFail, allowNoChecks: state.allowNoChecks })
+    const checks = judgeChecks(currentChecks(row.statusCheckRollup, head), {
+      required: state.requiredChecks,
+      allowFail: state.o.allowFail,
+      allowNoChecks: state.allowNoChecks && !state.carryHeads.has(head),
+    })
     const blocked = state.blocked.get(n)
     if (row.isDraft === true) skipped.set(n, "Draft PR 이다")
     else if (checks.state === "pending") skipped.set(n, "체크가 아직 돈다")

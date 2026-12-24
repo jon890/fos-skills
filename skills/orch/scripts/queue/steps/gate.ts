@@ -9,6 +9,7 @@ import { checkReadiness, defaultThreadsCmd } from "../../lib/pr/merge-readiness.
 import type { ConditionKind, PrTarget, ReadinessAsk, ReadOptions } from "../../lib/pr/merge-readiness.ts"
 import { renderShape } from "../../lib/github/port.ts"
 import { recordVerificationHold } from "../../lib/verification/holds.ts"
+import { carriedNote, onlyNeedsBase } from "../../core/merge-readiness.ts"
 import type { VerificationEvent } from "../../core/verification.ts"
 import { withNext } from "../../lib/help/next.ts"
 import { stopping } from "../../lib/proc.ts"
@@ -48,6 +49,7 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
     author: null,
     draft: false,
     localAck: null,
+    carried: null,
     url: "",
   })
 
@@ -118,7 +120,7 @@ export function readOptions(stepContext: StepContext, state: StepState, seen?: S
     threadsCmd: o.threadsCmd,
     required: state.requiredChecks,
     allowFail: o.allowFail,
-    allowNoChecks: state.allowNoChecks,
+    allowNoChecks: state.allowNoChecks && !state.carryHeads.has(state.p.ph),
     retries: state.ghRetries,
     retrySeconds: state.ghRetrySeconds,
     nap: (seconds) => nap(stepContext, seconds),
@@ -143,9 +145,10 @@ export async function askReadiness(stepContext: StepContext, state: StepState, a
 // 머지 전 조건에 걸린 이유를 모두 모은다. summary 는 로그에 남길 `fails=0 threads=0 mergeable=MERGEABLE` 꼴이다.
 // notes 는 막지 않고 보이기만 하는 `통합 테스트 생략 <모듈>: <이유>` 줄이다
 // 지금 HEAD 를 기준으로 본다. 조회 실패는 lookup 이유로 모으고, 검사하는 사이 HEAD 가 바뀌면 HeadChanged 를 던진다
-export function gateReasons(stepContext: StepContext, state: StepState, checks: "none" | "all", seen?: Seen) {
+// mergesBase 는 머지 큐처럼 기준 브랜치를 합친 뒤 다시 묻는 자리다
+export function gateReasons(stepContext: StepContext, state: StepState, checks: "none" | "all", seen?: Seen, mergesBase = false) {
   const skip: ConditionKind[] = checks === "none" ? ["ci"] : []
-  return askReadiness(stepContext, state, { skip }, seen)
+  return askReadiness(stepContext, state, { skip, mergesBase }, seen)
 }
 
 // GitHub 가 이미 충돌을 확인했으면 CI 를 기다리기 전에 Git 에서 파일 이름을 구한다.
@@ -179,13 +182,17 @@ export async function baseChanged(stepContext: StepContext, state: StepState): P
   return fresh.baseRefName !== state.p.base
 }
 
-// 큐 차례 시작과 실제 머지 직전에 Draft, 독립 검증, 로컬 워크트리의 변경을 확인한다. 판정에 쓴 검증 사건을 돌려준다(기록이 없으면 null)
-export async function refuseMergeHold(stepContext: StepContext, state: StepState): Promise<VerificationEvent[] | null> {
-  const readiness = await askReadiness(stepContext, state, { only: ["draft", "verification", "local"] })
+// 큐 차례 시작(start)과 실제 머지 직전(merge)에 Draft, 독립 검증, 로컬 워크트리의 변경을 확인한다. events 는 판정에 쓴 검증 사건이다(기록이 없으면 null).
+// 머지 직전에 needsBase 의 이유가 있으면 앞 독립 검증을 이어 쓰기 전에 기준 브랜치를 합쳐야 한다. 부르는 쪽이 처음부터 다시 판정한다.
+// 차례 시작에서는 막지 않는다. 최신화 단계(steps/update.ts)가 합친다
+export async function refuseMergeHold(stepContext: StepContext, state: StepState, at: "start" | "merge"): Promise<{ events: VerificationEvent[] | null; needsBase: GateReason[] }> {
+  const readiness = await askReadiness(stepContext, state, { only: ["draft", "verification", "local"], mergesBase: at === "start" })
   state.p.localAck = readiness.notes.find((note) => note.startsWith("LOCAL-WORK-ACK ")) ?? null
-  if (readiness.reasons.length > 0) holdWith(state, readiness.reasons)
+  state.p.carried = readiness.notes.map(carriedNote).find((why) => why !== null) ?? null
+  const needsBase = onlyNeedsBase(readiness.reasons)
+  if (readiness.reasons.length > 0 && !needsBase) holdWith(state, readiness.reasons)
   const record = readiness.snapshot.facts.verification
-  return record?.ok ? record.value : null
+  return { events: record?.ok ? record.value : null, needsBase: needsBase ? readiness.reasons : [] }
 }
 
 // 원격 브랜치에 base 를 합치기 바로 앞에서 로컬 변경을 다시 본다. 차례를 시작한 뒤 CI 를 기다리는 사이 worker 가 고치기 시작했으면

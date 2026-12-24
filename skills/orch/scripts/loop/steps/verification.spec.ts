@@ -477,6 +477,56 @@ describe("보류 알림", () => {
   })
 })
 
+// 기준 브랜치가 PR 과 같은 파일(src/a.ts)을 바꿨고 PR 이 더하고 뺀 줄은 그대로인 이력을 답한다. merged 면 겹친 변경이 HEAD 에 이미 있다
+const overlapGit =
+  (merged: boolean) =>
+  (line: string): { code: number; stdout: string; stderr: string; timedOut: false } | undefined => {
+    const ok = (stdout = "") => ({ code: 0, stdout, stderr: "", timedOut: false as const })
+    const tree = "e".repeat(40)
+    if (/ (?:fetch|rev-list|ls-tree) | --is-ancestor /.test(line)) return ok()
+    if (line.includes("merge-base --all")) return ok("mb\n")
+    if (line.includes("merge-tree --write-tree")) return ok(`${tree}\n`)
+    if (line.includes("--literal-pathspecs diff")) return ok("diff --git a/src/a.ts b/src/a.ts\n@@ -1 +1 @@\n-1\n+a\n")
+    if (line.includes("diff --no-renames -z --name-only")) return ok(line.endsWith(`${COMMIT} ${COMMIT}`) || (merged && line.endsWith(`${COMMIT} ${tree}`)) ? "" : "src/a.ts\0")
+    return undefined
+  }
+const CARRY_ON = JSON.stringify({ queue: { verification_carry_over: { enabled: true, reverify_paths: ["src/auth/**"], reverify_labels: ["security"] } } })
+
+describe("앞 독립 검증을 이어 쓰는 저장소의 보류 알림", () => {
+  const facts = { headRefOid: COMMIT, statusCheckRollup: [{ name: "Tests", status: "COMPLETED", conclusion: "SUCCESS" }], labels: [] }
+  function overlapped(t: TestContext, { config = CARRY_ON, merged = false, over = {} as PrFacts } = {}) {
+    const w = loop(t, { prs: { "1": { ...facts, ...over } } })
+    if (config) w.write(".orch/config.json", config)
+    w.answerGit(overlapGit(merged))
+    w.put(request(1), assign(1), pass(1, COMMIT))
+    return w
+  }
+
+  test("이어 쓰는 PR 과 머지 큐가 기준 브랜치를 합치면 되는 PR 은 알리지도 오류로 적지도 않는다", async (t) => {
+    for (const merged of [true, false]) {
+      const w = overlapped(t, { merged })
+      const { error } = await w.tick()
+      assert.deepEqual([w.holds(), error], [[], null])
+    }
+  })
+
+  test("다시 검증하도록 정한 라벨이 있거나 설정하지 않은 저장소면 지금처럼 다시 검증하라고 알린다", async (t) => {
+    for (const options of [{ over: { labels: [{ name: "security" }] } }, { config: "" }]) {
+      const w = overlapped(t, options)
+      await w.tick()
+      assert.equal(w.holds().length, 1, JSON.stringify(w.orca.sent))
+      assert.match(w.holds()[0], /다시 독립 검증해야 한다/)
+    }
+  })
+
+  test("이어 쓸지 정할 라벨을 읽지 못하면 조용히 넘기지 않고 오류 이유로 남긴다", async (t) => {
+    const w = overlapped(t, { over: { labels: null as never } })
+    const { error } = await w.tick()
+    assert.deepEqual(w.holds(), [])
+    assert.match(error ?? "", /#1 독립 검증을 이어 쓸지 정할 라벨을 읽지 못했다/)
+  })
+})
+
 describe("선택 알림", () => {
   // 지시서로 띄운 구현 worker 의 PR 이고, 자동 머지를 켠 저장소다
   function chosen(t: TestContext, open = [own(1)]) {
