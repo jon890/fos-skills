@@ -384,7 +384,7 @@ test("호출 수 명령은 UTC 날짜 경계를 넘어 최근 한 시간과 하�
     { now: Date.parse("2026-01-02T00:30:00Z"), env: { ORCH_DIR: join(repo, ".orch") } },
   )
   assert.equal(result.code, 0, result.stderr)
-  assert.equal(result.stdout, "GH-USAGE last-hour calls=1 cache-hits=1\n" + "GH-USAGE last-day calls=2 cache-hits=1 hit-rate=33.3% pr-list-calls=1 pr-list-hit-rate=50.0%\n")
+  assert.equal(result.stdout, "GH-USAGE last-hour calls=1 cache-hits=1 not-modified=0\n" + "GH-USAGE last-day calls=2 cache-hits=1 hit-rate=33.3% pr-list-calls=1 pr-list-hit-rate=50.0% not-modified=0 rest-pr-list-calls=0 rest-pr-list-not-modified=0 rest-pr-list-hit-rate=0.0%\n")
 })
 
 test("orch doctor gh-usage 는 진입점이 doctor/gh-usage.ts 를 받은 인자로 부른다", async (t) => {
