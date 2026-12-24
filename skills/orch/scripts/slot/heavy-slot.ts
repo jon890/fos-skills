@@ -34,7 +34,7 @@
 //     로컬 Gradle 직접 호출은 대기열 등록 전에 같은 cwd 와 환경에서 Java 실행 여부를 확인한다.
 //     명령은 perl 지킴이(GUARD)의 자식으로 새 세션에서 돈다. 지킴이는 heavy-slot 이 쥔 fd 3 파이프가 닫히면(heavy-slot 이 KILL 로 죽어도)
 //     그룹에 TERM, 유예 뒤 KILL 을 보낸다. 지킴이는 명령의 종료 코드(신호면 128+번호)로 끝난다
-// 부른 쪽 감시: 등록 뒤 조상 가운데 가장 가까운 에이전트(claude, codex)를, 없으면 orch 진입점(bin/orch.ts)의 부모를 HEAVY_POLL 마다 본다(findWatched).
+// 부른 쪽 감시: 등록 뒤 조상 가운데 가장 가까운 에이전트(claude, codex)를, 없으면 orch 명령(실행기 bin/orch 와 진입점 bin/orch.ts)을 부른 프로세스를 HEAVY_POLL 마다 본다(findWatched).
 //     사라지면 "heavy-slot: 부른 쪽(<이름> <pid>)이 사라져 끝낸다" 를 내고 HUP 을 받은 것처럼 끝낸다(129)
 //
 // 원격 실행(스펙 REQ11~REQ13, REQ16~REQ18, 설계 "원격 실행(PR4)"): 저장소 설정의 remote 절(core/remote.ts)이 있고 명령 조각 하나라도
@@ -916,9 +916,17 @@ export function progressMinute(elapsedMs: number, told: number, intervalMs: numb
 
 type PsRow = { pid: number; ppid: number; command: string }
 
+// node 로 도는 orch 실행기나 진입점의 명령줄인가. 셸의 명령줄(`zsh -c orch ...`)은 아니다
+function isOrchCommand(command: string): boolean {
+  const words = command.trim().split(/\s+/)
+  const script = words.slice(1).find((word) => !word.startsWith("-")) ?? ""
+  return basename(words[0]) === "node" && /^orch(\.ts)?$/.test(basename(script))
+}
+
 // 감시할 부른 쪽(스펙 REQ5, 설계 DECISION5). 자기 조상 가운데 가장 가까운 에이전트 프로세스다.
 // 에이전트: 명령줄 첫 낱말의 파일 이름이 claude 나 codex 이거나, 첫 낱말이 node 이고 둘째 낱말 경로에 claude-code 나 @openai/codex 가 든 것.
-// 없으면 조상 가운데 명령줄에 bin/orch.ts 가 든 것(orch 진입점)의 부모다. 그것도 없으면 null 이다
+// 없으면 조상 가운데 명령줄에 bin/orch.ts 가 든 것(orch 진입점)을 부른 프로세스다. 그것도 없으면 null 이다.
+// 진입점의 부모가 실행기(bin/orch)나 다른 번들의 진입점이면 그 위를 본다. 둘은 자식이 끝날 때까지 살아 있어, 감시하면 셸이 사라져도 모른다
 export function findWatched(rows: PsRow[], selfPid: number): { pid: number; label: string } | null {
   const byPid = new Map(rows.map((row) => [row.pid, row]))
   const chain: PsRow[] = []
@@ -935,9 +943,10 @@ export function findWatched(rows: PsRow[], selfPid: number): { pid: number; labe
     const script = words.slice(1).find((word) => !word.startsWith("-")) ?? ""
     if (exe === "node" && /claude-code|@openai\/codex/.test(script)) return { pid: row.pid, label: /codex/.test(script) ? "codex" : "claude" }
   }
-  const entry = chain.find((row) => row.command.includes("bin/orch.ts"))
-  if (entry && entry.ppid > 1) return { pid: entry.ppid, label: "orch 를 부른 프로세스" }
-  return null
+  let at = chain.findIndex((row) => row.command.includes("bin/orch.ts"))
+  if (at < 0) return null
+  while (at + 1 < chain.length && isOrchCommand(chain[at + 1].command)) at++
+  return chain[at].ppid > 1 ? { pid: chain[at].ppid, label: "orch 를 부른 프로세스" } : null
 }
 
 let watchTimer: NodeJS.Timeout | undefined

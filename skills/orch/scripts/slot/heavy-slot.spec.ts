@@ -1544,6 +1544,21 @@ describe("낮은 등급과 부른 쪽 감시", () => {
     assert.equal(findWatched([{ pid: 10, ppid: 1, command: "node heavy-slot.ts" }], 10), null)
   })
 
+  test("에이전트 없이 orch 명령으로 부르면 실행기(bin/orch)와 진입점을 지나 그것을 부른 셸을 감시한다", () => {
+    // 실행기는 진입점이 끝날 때까지 산다. 실행기를 감시하면 셸이 사라져도 검사가 끝나지 않는다
+    const rows = (launcher: string, shell: number) => [
+      { pid: 10, ppid: 9, command: "/opt/node/bin/node /x/skills/orch/scripts/slot/heavy-slot.ts -- make" },
+      { pid: 9, ppid: 8, command: "/opt/node/bin/node --disable-warning=ExperimentalWarning /x/skills/orch/bin/orch.ts slot heavy -- make" },
+      { pid: 8, ppid: shell, command: launcher },
+      { pid: 7, ppid: 1, command: "/bin/zsh -c /x/bin/orch slot heavy -- make" },
+    ]
+    const caller = { pid: 7, label: "orch 를 부른 프로세스" }
+    assert.deepEqual(findWatched(rows("node /x/bin/orch slot heavy -- make", 7), 10), caller)
+    assert.deepEqual(findWatched(rows("node /home/me/.local/bin/orch slot heavy -- make", 7), 10), caller)
+    assert.deepEqual(findWatched(rows("node /old/skills/orch/bin/orch.ts slot heavy -- make", 7), 10), caller, "다른 번들의 진입점으로 한 번 더 넘긴 경우")
+    assert.equal(findWatched(rows("node /x/bin/orch slot heavy -- make", 1), 10), null)
+  })
+
   test("명령은 새 세션의 지킴이 아래에서 fd 3 파이프를 쥐고 띄워, heavy-slot 이 KILL 로 죽어도 지킴이가 명령을 끝낼 수 있게 한다", async () => {
     const r = await slot(["--exclusive", "--", "true"], { env: slotEnv({ ORCH_KILL_GRACE_SEC: "3" }) })
     assert.equal(r.code, 0, r.stderr)
