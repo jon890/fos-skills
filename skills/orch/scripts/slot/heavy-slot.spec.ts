@@ -667,6 +667,31 @@ describe("명령 수명", () => {
     }
   })
 
+  test("Java 없는 맥에서 원격을 기다리는 동안 컴퓨터가 잠들었다 깨도 잠든 시간으로 끝내지 않고 원격에 다시 보낸다", async (t) => {
+    mkdirSync(join(tmp, ".git"))
+    mkdirSync(join(tmp, ".orch"))
+    writeFileSync(join(tmp, ".orch/config.json"), JSON.stringify({ remote: { host: "homeserver", commands: ["gradlew"] } }))
+    const now = Date.now.bind(Date)
+    let slept = 0
+    t.mock.method(Date, "now", () => now() + slept)
+    let sends = 0
+    const run = launch(["--", "./gradlew", "test"], {
+      env: slotEnv({ JAVA_HOME: "./missing-jdk", HEAVY_POLL: "0.1", HEAVY_STATE_WAIT: "1800" }),
+      java: () => 127,
+      deps: {
+        sshHostname: () => "homeserver.example",
+        runRemote: () => Promise.resolve(++sends === 1 ? { kind: "unavailable", reason: "원격 메모리가 모자라 받지 않았다", refused: true } : { kind: "result", code: 0 }),
+      },
+    })
+    await until(() => run.stderr().includes("다시 시도한다"), "첫 거절")
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    slept = 8 * 3600 * 1000
+    const r = await run.done
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(sends, 2)
+    assert.doesNotMatch(r.stderr, /Gradle 을 시작할 Java 를 실행하지 못했다/)
+  })
+
   test("Gradle 실행과 사전 확인에 같은 작업 폴더와 env 의 JAVA_HOME 을 쓴다", async () => {
     const cwd = join(tmp, "project")
     mkdirSync(join(cwd, "jdk home", "bin"), { recursive: true })
