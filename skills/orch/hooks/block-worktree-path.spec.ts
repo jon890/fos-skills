@@ -131,8 +131,16 @@ describe("block-worktree-path", () => {
       `ls | while read d; do cd ${plain}; done`,
       `{ cd ${plain} | cat; }`,
       `cd ${plain} | cat`,
+      "if [ -d sub ]; then\n  cd sub\nfi",
+      "for d in a; do\n  cd $d\ndone",
     ])
       assert.equal(denied(await outcome({ cwd: repo, tool_input: { command: `${lead}; git worktree add ../x` } }, repo)), true, lead)
+    // then 은 조건의 cd 가 성공해야 돈다. else 와 fi 뒤는 원래 폴더일 수 있다
+    const inCondition = (command: string) => outcome({ cwd: repo, tool_input: { command } }, repo)
+    assert.equal(await inCondition(`if cd ${plain}; then git worktree add ../x; fi`), null)
+    assert.equal(await inCondition(`if cd ${plain} && ls; then git worktree add ../x; fi`), null)
+    assert.equal(denied(await inCondition(`if cd ${plain}; then ls; else git worktree add ../x; fi`)), true)
+    assert.equal(denied(await inCondition(`if cd ${plain}; then ls; fi; git worktree add ../x`)), true)
     assert.equal(denied(await outcome({ cwd: plain, tool_input: { command: `if cd ${repo}; then git worktree add ../x; fi` } }, repo)), true)
   })
 

@@ -371,6 +371,9 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
   const assigned = new Map<string, string>()
   // 열린 괄호마다 닫힐 때 돌아갈 폴더. 인자 안의 `$(` 처럼 명령 앞이 아닌 괄호는 null 이고 폴더를 되돌리지 않는다
   const scopes: (string[] | null)[] = []
+  // 열린 if, while, for 마다 그 앞의 폴더. 안의 cd 는 돌지 않았을 수 있어 else 와 fi, done 에서 다시 후보로 넣는다
+  const blocks: string[][] = []
+  const merge = (...lists: string[][]) => [...new Set(lists.flat())].slice(0, MAX_BASES)
   // null 은 괄호가 닫힌 자리다
   const rest: (Segment | null)[] = splitSegments(command).toReversed()
   while (rest.length > 0) {
@@ -383,8 +386,14 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
     let certain = !next.piped
     for (let lead = LEAD.exec(segment); lead; lead = LEAD.exec(segment)) {
       if (lead[1]) assigned.set(lead[1], /\$\(\S*/.exec(segment)?.[0] ?? "")
-      if (lead[0].endsWith("(")) scopes.push(bases)
-      else certain = false
+      const word = lead[0].trim()
+      if (word.endsWith("(")) scopes.push(bases)
+      else if (word === "if" || word === "while" || word === "until") blocks.push(bases)
+      else {
+        if (word === "else" || word === "elif") bases = merge(blocks.at(-1) ?? bases, bases)
+        // 조건의 cd 는 성공해야 then 으로 가므로 옮긴 폴더만 본다
+        if (word !== "elif") certain = false
+      }
       segment = segment.slice(lead[0].length)
     }
     const { at, opened } = closing(segment)
@@ -414,10 +423,12 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
     }
     tokens = expanded
     if (tokens.length === 0) continue
+    if (tokens[0] === "for" || tokens[0] === "select") blocks.push(bases)
+    if (tokens[0] === "fi" || tokens[0] === "done") bases = merge(blocks.pop() ?? bases, bases)
     if (tokens[0] === "cd" && tokens.length > 1) {
       const target = tokens.slice(1).find((token) => !/^-[LPe@-]+$/.test(token)) ?? "~"
       const moved = bases.map((base) => resolvePath(base, target))
-      bases = [...new Set(certain ? moved : [...bases, ...moved])].slice(0, MAX_BASES)
+      bases = certain ? merge(moved) : merge(bases, moved)
       continue
     }
     const found = worktreeTarget(tokens)
