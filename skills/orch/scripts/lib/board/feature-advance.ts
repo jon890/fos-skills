@@ -3,7 +3,8 @@
 //   - 그 단계가 설계 단계면 머지 커밋의 「PR 나눔」 표를 읽어 같은 명령에 PR 줄 생성을 담는다(--pr-rows, --design)
 //     표가 깨졌거나 머지 커밋을 읽지 못하면 { problem } 을 돌려준다. 부르는 쪽이 이유를 알리고 다음 실행에서 다시 읽는다
 //   - PR 줄에 걸린 PR 은 줄 머지로 반영한다(pr-row-merge)
-//   - PR 나눔 표보다 먼저 띄운 구현 worker 의 PR(계획 단계 worker 안에서 연 첫 PR)은 그 단계의 PR 나눔 번호 줄에 걸고 머지로 반영한다(stageRowMerge)
+//   - PR 나눔 표보다 먼저 띄운 구현 worker 의 PR(계획 단계 worker 안에서 연 첫 PR)은 그 단계의 PR 나눔 번호나 브랜치의 -prN 줄에 걸고 머지로 반영한다(stageRowMerge).
+//     줄을 고를 근거가 없으면 걸지 않고 { problem } 으로 알린다
 //   - PR 줄이 없는 항목의 마지막 구현 단계는 같은 단계의 다른 worker 줄이 머지 전이거나 뒤 PR 이 남았으면(laterPr) 닫지 않고 머지만 적는다
 //     (core/feature-stages.ts 의 implementationHold). 구현 PR 이 여럿인 기능에서 첫 PR 머지가 verify 로 넘기지 않게 한다
 //   - 걸린 단계가 이미 끝났거나 어긋난 PR(core/merge-stage.ts 의 mergeStageHold)은 머지만 적는다. 두 경로가 changedFiles, stageHoldLine, mergedOnlyOp 를 함께 쓴다
@@ -169,9 +170,10 @@ function rowMerge(repo: string, item: BoardItem, steps: BoardStep[], pr: string)
 
 // 표를 적용하기 전에 띄운 구현 worker 의 PR 머지. 계획 단계 worker 가 PR 나눔 표보다 먼저 첫 PR 을 열면 worker 줄은 PR 줄이 아니라 구현 단계 줄을 맡는다.
 // 표가 적용되면 그 구현 단계 줄은 PR 줄에 가려 단계 목록에 없고, 줄에도 PR 이 없어 단계 반영도 줄 머지도 하지 못했다(arch-config-zone 의 PR1 #1109).
-// 맡은 줄이 모두 구현 단계면 PR 나눔 번호(`기능 implementation 1/6`), 없으면 브랜치의 -prN, 그것도 없으면 1번 줄에 PR 을 걸고 머지로 적는다.
+// 맡은 줄이 모두 구현 단계면 PR 나눔 번호(`기능 implementation 1/6`), 없으면 브랜치의 -prN 줄에 PR 을 걸고 머지로 적는다.
+// 둘 다 없으면 줄을 추측하지 않고 { problem } 으로 알린다(PR 줄 스펙 DECISION11). 줄이 하나뿐이면 띄울 때와 같이 그 줄이다.
 // 그 줄에 이미 PR 이 걸려 있으면 어느 PR 이 맞는지 모르므로 걸지 않는다
-function stageRowMerge(repo: string, item: BoardItem, steps: BoardStep[], pr: string): FeatureAdvance | null {
+function stageRowMerge(repo: string, item: BoardItem, steps: BoardStep[], pr: string): FeatureAdvance | AdvanceProblem | null {
   if (!hasPrRows(item)) return null
   const owner = boardWorkerRows(item).find((row) => row["feature-steps"] && !row["feature-report"] && String(row.pr) === pr)
   if (!owner) return null
@@ -182,9 +184,15 @@ function stageRowMerge(repo: string, item: BoardItem, steps: BoardStep[], pr: st
     .filter((text) => owned.has(Number(/^\s*(\d+)\./.exec(text)?.[1])))
   const stages = texts.map((text) => featureStageOfLine(text))
   if (stages.length !== owned.size || !stages.every((stage) => stage?.name === "implementation")) return null
-  // 파서는 차수가 없는 `기능 implementation` 도 part 1 로 채운다. 글에 `N/M` 으로 적힌 차수만 PR 나눔 번호로 쓴다
-  const written = texts.map((text) => /기능 implementation\s+(\d+)\s*\//.exec(text)?.[1]).find(Boolean)
-  const number = (written ? Number(written) : undefined) ?? branchRowNumber(owner.branch) ?? 1
+  // 파서는 차수가 없는 `기능 implementation` 도 part 1 로 채운다. 글에 `N/M` 으로 적힌 차수만 PR 나눔 번호로 쓴다.
+  // 차수를 생략한 지시서를 표보다 먼저 띄우면 글이 `1/1` 이다. 줄이 둘 이상이면 이 1 도 채운 값이라 근거로 보지 않는다(lib/board/board.ts 의 partUnknown 과 같다)
+  const rows = prRowsOf(item)
+  const written = texts.map((text) => /기능 implementation\s+(\d+)\s*\/\s*(\d+)/.exec(text)).find((found) => found && (rows.length === 1 || Number(found[2]) > 1))?.[1]
+  const number = (written ? Number(written) : undefined) ?? branchRowNumber(owner.branch) ?? (rows.length === 1 ? rows[0].number : undefined)
+  if (typeof number !== "number")
+    return {
+      problem: `pr-row-unpicked: 머지된 PR #${pr} 을 걸 PR 줄의 근거(설계 PR 나눔 번호, 브랜치 이름의 -prN)가 없어 걸지 않았다. orch board pr-row ${item.id} <번호> --move ${pr} --merged 로 맞는 줄에 건다`,
+    }
   const root = mainCheckout(repo)
   const next = structuredClone(item) as Record<string, unknown>
   const target = prRowsOf(next).find((row) => row.number === number)
