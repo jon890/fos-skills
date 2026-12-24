@@ -9,12 +9,14 @@ import { fileURLToPath } from "node:url"
 import { BOT, BOT_SETTING, receipt } from "../../tests/fixtures/codex-review.ts"
 import { FAKE_GIT } from "../../tests/fixtures/queue-fake-git.ts"
 import { runBody } from "../../tests/fixtures/node-body.ts"
-import { queueIn, shell } from "../../tests/helpers/queue-world.ts"
+import { portRunner, withFakeState } from "../../tests/fixtures/merge-queue-run.ts"
+import type { FakeStateGitHub } from "../../tests/fixtures/github-memory.ts"
+import { callIn, queueIn, shell } from "../../tests/helpers/queue-world.ts"
 import type { Bins, Done, HookFake } from "../../tests/helpers/queue-world.ts"
 import type { RunResult } from "../lib/proc.ts"
 import { sendOrcaRun } from "../../tests/helpers/send-orca-fake.ts"
 import { CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
-import { finishSignal } from "./merge_queue.ts"
+import { finishSignal, main } from "./merge_queue.ts"
 import { assertNoPortedGh } from "../../tests/fixtures/github-memory.ts"
 
 const SCRIPT = fileURLToPath(new URL("./merge_queue.ts", import.meta.url))
@@ -2297,5 +2299,53 @@ describe("merge_queue 넘김", () => {
     assert.equal(r.code, 0, both(r))
     lacks(c.log(), "pulls.merge 2")
     assert.equal(result(file).status, "pending")
+  })
+})
+
+// GitHub 호출 사이에 상태를 바꾼다. 바꾼 상태 파일은 다음 호출부터 보인다
+function watchedQueue(c: Ctx, state: Json, args: string[], watch: (method: string, args: unknown[], memory: FakeStateGitHub) => void): Promise<Done> {
+  c.writeState(state)
+  const run = () =>
+    withFakeState("0", (memory) => {
+      memory.onEveryCall((method, callArgs) => watch(method, callArgs, memory))
+      return main(["--repo", c.tmp, "--threads-cmd", "echo 0", ...args], portRunner(true))
+    })
+  return callIn(run, c.env, c.bins, { hooks: c.hooks })
+}
+
+describe("merge_queue 머지 결과 확인", () => {
+  // 머지 호출 뒤의 PR 조회를 fails 번 실패시킨다
+  const failViews = (fails: number) => {
+    let left = -1
+    return (method: string, _args: unknown[], memory: FakeStateGitHub) => {
+      if (method === "pulls.merge") left = fails
+      if (method !== "pulls.view" || left <= 0) return
+      left -= 1
+      memory.failNext("pulls.view", { kind: "exit", code: 1, stderr: "HTTP 502\n" })
+    }
+  }
+
+  test("머지한 뒤 상태 조회가 세 번 모두 실패해도 보류하지 않고, 머지된 것을 확인해 머지 뒤 명령을 돌린다", async (t) => {
+    const c = setup(t)
+    const seen = join(c.tmp, "after.jsonl")
+    hook(c, "after-merge", recorder(seen))
+    hook(c, "after-queue", recorder(seen))
+    // 조회 하나가 세 번씩 다시 부르므로 12번이면 확인 네 번이 모두 빈 응답이다
+    const r = await watchedQueue(c, { "1": pr() }, ["1"], failViews(12))
+    assert.equal(r.code, 0, both(r))
+    lacks(r.stdout, "STOP 1")
+    has(r.stdout, "경고: 1 머지를 요청했지만 PR 상태를 읽지 못했다")
+    assert.deepEqual(
+      inputs(seen).map((input) => input.event),
+      ["after-merge", "after-queue"],
+    )
+    assert.equal(mergedLines(c.log()).length, 1)
+  })
+
+  test("상태를 읽었는데 머지되지 않았으면 지금처럼 보류한다", async (t) => {
+    const c = setup(t)
+    const r = await watchedQueue(c, { "1": pr({ merge_delay: 20 }) }, ["1"], failViews(3))
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, "STOP 1 머지 실패")
   })
 })
