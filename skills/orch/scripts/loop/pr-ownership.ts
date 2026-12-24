@@ -5,7 +5,7 @@ import { launchHistory } from "../lib/launch/launch-history.ts"
 import { allLaunches } from "../lib/launch/launched.ts"
 import { readReadinessBoard } from "../lib/pr/merge-readiness.ts"
 import { loadMachinePolicy, loadRepoConfig, repoConfigPath } from "../lib/distribution/multi-mac-policy.ts"
-import { log } from "./steps/shared.ts"
+import { log, oneLine } from "./steps/shared.ts"
 
 function localBranches(repo: string): (branch: string) => boolean {
   const config = loadRepoConfig(repoConfigPath(repo))
@@ -48,6 +48,22 @@ function localBranches(repo: string): (branch: string) => boolean {
     }
     return false
   }
+}
+
+// 이 인스턴스가 맡는 PR 만 고른다. 담당 범위를 읽지 못한 PR 은 unread 로 따로 낸다. 그 PR 하나 때문에 단계 전체를 멈추지 않되,
+// 부르는 쪽은 unread 의 기록을 지우지 않는다. 지우면 다시 읽었을 때 같은 일을 또 한다
+export function ownedPrs<T extends { number: number; branch: string }>(prs: T[], skip: (pr: number, branch: string) => boolean): { owned: T[]; unread: T[]; errors: string[] } {
+  const owned: T[] = []
+  const unread: T[] = []
+  const errors: string[] = []
+  for (const pr of prs)
+    try {
+      if (!skip(pr.number, pr.branch)) owned.push(pr)
+    } catch (e) {
+      unread.push(pr)
+      errors.push(`#${pr.number} 의 담당 범위를 읽지 못했다: ${oneLine(e)}`)
+    }
+  return { owned, unread, errors }
 }
 
 // CI 감시와 자동 머지, 충돌 단계가 이번 틱의 판정과 로그를 공유한다.

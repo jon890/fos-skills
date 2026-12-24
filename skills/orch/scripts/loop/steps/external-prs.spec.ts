@@ -2,7 +2,7 @@
 // 답글 읽기는 프로세스를 띄우지 않는 가짜 gh(modules/testkit/fake-run.ts)로 본다. GitHub 와 Orca 에는 닿지 않는다.
 
 import assert from "node:assert/strict"
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
@@ -11,10 +11,13 @@ import type { FakeRule } from "../../../../../modules/testkit/fake-bin.ts"
 import { withRun } from "../../lib/proc.ts"
 import { ConfigError } from "../../lib/config.ts"
 import { watchAuthors } from "../../lib/github/gh.ts"
-import { authorReplies, readWatchState, watchedPrs, watchStep } from "./external-prs.ts"
+import { authorReplies, readWatchState, watchedPrs, watchExternalPrs, watchStep } from "./external-prs.ts"
 import type { WatchState } from "./external-prs.schema.ts"
 import type { Reply, WatchDeps } from "./external-prs.ts"
 import type { OtherPr } from "./shared.ts"
+import { fakeOrca } from "../../../tests/helpers/loop-inproc.ts"
+import { repoGit } from "../../../tests/helpers/repo-git.ts"
+import type { StepContext, StepState } from "./context.ts"
 
 const HEAD_A = "a".repeat(40)
 const HEAD_B = "b".repeat(40)
@@ -151,6 +154,42 @@ describe("외부 PR 의 변화 알림", () => {
     watchStep([pr(7, { updatedAt: "u" })], state, deps({}, []))
     assert.deepEqual(Object.keys(state.prs), ["7"])
   })
+})
+
+test("담당 범위를 읽지 못한 PR 이 있어도 다른 PR 의 변화를 알리고, 읽지 못한 PR 의 기준은 남긴다", async (t) => {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "external-prs-step-")))
+  const saved = { ORCH_DIR: process.env.ORCH_DIR, ORCA: process.env.ORCA }
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    rmSync(repo, { recursive: true, force: true })
+  })
+  Object.assign(process.env, { ORCH_DIR: join(repo, ".orch"), ORCA: "orca" })
+  const file = join(repo, ".orch", "state", "external-prs.json")
+  mkdirSync(join(repo, ".git"))
+  mkdirSync(join(repo, ".orch", "state"), { recursive: true })
+  const base = { head: HEAD_A, updated_at: "2026-12-01T00:00:00Z", reply_at: null }
+  writeFileSync(file, JSON.stringify({ prs: { 7: base, 8: base } }))
+  const orca = fakeOrca()
+  const skipPeerPr = (number: number) => {
+    if (number === 7) throw new Error("HTTP 410: This issue was deleted")
+    return false
+  }
+  const ctx = { repo, primary: "r", previous: {}, watchAuthors: ["alice"], skipPeerPr } as unknown as StepContext
+  const state = { prs: { ok: true, mine: [], others: [pr(7, { head: HEAD_B }), pr(8, { head: HEAD_B })] } } as unknown as StepState
+  const git = repoGit((argv) => assert.fail(`모르는 명령: ${argv.join(" ")}`))
+  const { errors } = await withRun(orca.runner(git), () => watchExternalPrs(ctx, state))
+  assert.deepEqual(
+    orca
+      .sent()
+      .filter((one) => one.kind === "EXTERNAL-PR-PUSHED")
+      .map((one) => /^#\d+/.exec(one.text)?.[0]),
+    ["#8"],
+  )
+  assert.match(String(errors?.["external-prs@r"]), /^#7 의 담당 범위를 읽지 못했다: HTTP 410/)
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).prs, { 7: base, 8: { ...base, head: HEAD_B } })
 })
 
 describe("기록 파일과 설정", () => {
