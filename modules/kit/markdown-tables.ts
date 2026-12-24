@@ -1,6 +1,8 @@
 import { PY_SPACE, pySplitLines, pyStrip } from "./py.ts"
 
 const FENCE = new RegExp("^" + PY_SPACE + "*(`{3,}|~{3,})")
+// 여는 줄은 `1. ```sh` 처럼 목록 표시와 같은 줄에도 온다. 닫는 줄에는 목록 표시가 올 수 없다(code-fence.ts 와 같다)
+const LISTED_FENCE = new RegExp("^" + PY_SPACE + "*(?:(?:[-*+]|\\d{1,9}[.)])[ \\t]{1,4})+(`{3,}(?!.*`)|~{3,})")
 export const SPLIT_CELLS = /(?<!\\)\|/
 
 // 코드 예시 안의 제목과 표는 계약으로 읽지 않는다. 첫 `##` 앞은 빈 이름('')의 머리로 모은다
@@ -9,7 +11,7 @@ export function sections(text: string): Map<string, string> {
   let current = ''
   let fence: string | null = null
   for (const line of pySplitLines(text)) {
-    const marker = FENCE.exec(line)
+    const marker = FENCE.exec(line) ?? (fence === null ? LISTED_FENCE.exec(line) : null)
     if (marker) {
       const token = marker[1]
       if (fence === null) {
