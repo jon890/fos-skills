@@ -349,10 +349,14 @@ export function syncReplies(repo: string, opts: { now?: Date; to: string | null;
     const state = readKnowledgeState(repo)
     const byId = new Map(scan(dir).candidates.map((c) => [c.id, c]))
     const found: Job[] = []
+    // 다시 열린 후보를 다른 묶음으로 보냈으면 그 묶음의 회신만 읽는다. 목적지가 바뀌면 요청 번호가 같을 수 있다
+    const resent = (date: string, number: number, id: string) =>
+      Object.entries(state.days).some(([other, day]) => other !== date && day.delivery?.number === number && id in day.candidates && !day.returned?.includes(id))
     for (const [date, day] of Object.entries(state.days)) {
       const number = day.delivery?.number
       if (!number || !day.run || !day.delivery) continue
-      const ids = Object.keys(day.candidates).filter((id) => !day.returned?.includes(id) && requestNumberOf(byId.get(id)?.values["상태"] ?? "") === number)
+      // returned 만 적고 후보 상태를 쓰기 전에 끊긴 후보는 아직 보냄이라 회신을 다시 읽는다
+      const ids = Object.keys(day.candidates).filter((id) => requestNumberOf(byId.get(id)?.values["상태"] ?? "") === number && !(day.returned?.includes(id) && resent(date, number, id)))
       // 공개 전송은 처음 보낸 목적지에서 회신을 읽고 확장 결과(미반영)를 해석한다
       if (ids.length) found.push({ date, number, deliveryId: day.delivery.id, run: day.run, ids, to: day.public?.destination ?? day.plain?.destination ?? opts.to, extended: day.public !== undefined })
     }

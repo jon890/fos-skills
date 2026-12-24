@@ -490,6 +490,26 @@ describe("보낸 결과 읽기", () => {
     )
   })
 
+  test("실패 회신을 진행 표시에만 적고 끊기면 다음 묶음 단계가 회신을 다시 읽어 후보로 되돌린다", async () => {
+    const [a] = await sent()
+    const state = readKnowledgeState(repo)
+    state.days["2026-12-12"].returned = [a]
+    writeState(repo, state)
+    bundle(reply("failed", null, "받는 쪽 검사 실패"), next)
+    assert.equal(status(a), "후보")
+  })
+
+  test("다시 열려 다른 묶음으로 보낸 후보는 요청 번호가 같아도 앞 묶음의 회신으로 바꾸지 않는다", async () => {
+    const [a] = await sent()
+    bundle(reply("failed", null, "받는 쪽 검사 실패"), next)
+    await send(deps({ number: 12 }).deps, { card: "knowledge-2026-12-13" })
+    assert.match(status(a), /^보냄: R12 /)
+    const asked: string[] = []
+    const query: ReplyQuery = (q) => (asked.push(q.deliveryId), { ok: true, state: "accepted", reason: null, summary: null })
+    bundle(query, new Date("2026-12-14T01:00:00Z"))
+    assert.deepEqual(asked, ["knowledge-2026-12-13-3"])
+  })
+
   test("거절 회신은 줄이 없는 후보를 모두 뺌과 거절 이유로 바꾼다", async () => {
     const ids = await sent()
     bundle(reply("rejected", null, "범위 밖"), next)
