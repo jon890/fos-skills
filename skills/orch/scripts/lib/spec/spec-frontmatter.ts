@@ -445,8 +445,8 @@ export function readSpecFrontmatter(raw: string): FrontmatterRead {
   return { format: "frontmatter", meta: parsed.data, title: titleAt ? titleAt.replace(/^#\s+/, "").trim() : null, body, bodyLine, line: (path) => pathLine(doc, counter, path) }
 }
 
-// 클라우드에서만 시작하는 지시서 파일의 값. 표시가 없거나 파일을 읽지 못하거나 형식이 틀리면 null 이다
-export function cloudOnlySpec(file: string | null): SpecFrontmatter | null {
+// 지시서 파일의 프론트매터 값. 파일을 읽지 못하거나 프론트매터가 없거나 형식이 틀리면 null 이다
+export function specMeta(file: string | null): SpecFrontmatter | null {
   if (file === null) return null
   let raw: string
   try {
@@ -455,7 +455,13 @@ export function cloudOnlySpec(file: string | null): SpecFrontmatter | null {
     return null
   }
   const spec = readSpecFrontmatter(raw)
-  return spec.format === "frontmatter" && spec.meta.cloud === "only" ? spec.meta : null
+  return spec.format === "frontmatter" ? spec.meta : null
+}
+
+// 클라우드에서만 시작하는 지시서 파일의 값. 표시가 없거나 값을 읽지 못하면 null 이다
+export function cloudOnlySpec(file: string | null): SpecFrontmatter | null {
+  const meta = specMeta(file)
+  return meta?.cloud === "only" ? meta : null
 }
 
 export function specDiagnostics(result: Extract<FrontmatterRead, { format: "invalid" }>, file?: string): string[] {

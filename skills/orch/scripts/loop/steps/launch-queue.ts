@@ -13,6 +13,7 @@
 //                  아직 클라우드에서 시도하지 않은 항목(cloudFirst)은 맥 재시도가 건너뛴다. 클라우드 시작이 예외로 끝나도 나머지 항목의 맥 재시도는 한다.
 // 클라우드에서만    cloudOnly 항목은 맥 재시도가 보지 않는다. 기다려도 풀리지 않거나 시작을 되풀이해 실패한 항목은 클라우드 시작이 결과를 붙이고, 같은 틱에 한 번 알린 뒤 뺀다.
 //                  담당 저장소처럼 클라우드에서 시작해 볼 루프가 없으면 이유를 적고 남긴다.
+//                  기다리는 동안 지시서를 고쳤을 수 있어 틱의 처음과 맥 재시도 직전에 표시를 지시서의 현재 값으로 맞춘다. 지시서를 읽지 못하면 표시를 그대로 둔다.
 // 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것(이 저장소의 앞 요청이나 마지막으로 뜨지 못한 이유)을 적는다.
 // 실패 알림        LAUNCH-WAIT-FAILED 는 거부 이유 줄(`거부: `, `REFUSED `, `...-REFUSED `)을 맨 앞에 두고 출력 끝을 그 뒤에 붙인다.
 //                  경고 줄로 끝나는 출력의 끝만 보이면 원인이 묻힌다.
@@ -49,6 +50,7 @@ import {
   START_FENCED,
   WAIT_NOTICE_MS,
   onlyWait,
+  syncCloudOnly,
   waitsForMac,
   type LaunchWait,
 } from "../../lib/launch/launch-queue.ts"
@@ -553,6 +555,7 @@ export async function retryLaunchWaits(
   }
   try {
     await recoverClouds(repo, now)
+    await syncCloudOnly(repo)
     const rows = launchWaits(repo)
     const told = new Set(rows.filter((row) => row.outcome).map((row) => row.id))
     for (const row of rows) {
@@ -581,6 +584,7 @@ export async function retryLaunchWaits(
     }
     // 클라우드 시작이 이번 틱에 결과를 붙인 항목. 알림을 보내지 못한 항목은 다음 틱에 다시 보낸다
     for (const row of launchWaits(repo)) if (row.cloudOnly && row.outcome && !told.has(row.id)) await sendOutcome(row)
+    await syncCloudOnly(repo)
     await retry()
     if (failures.length) throw new Error(failures.join(" | "))
   } finally {

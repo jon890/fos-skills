@@ -31,7 +31,7 @@ import { boardItemOf, cloudBoardItem, cloudIssue, linkCloudIssue, takenItem } fr
 import { cloudEnabled, cloudSpecProblems, cloudVerdict, MAC_FIX, noteActive, roomLeft, withCloudLock, type CloudAccount, type Verdict } from "./gate.ts"
 import { macWork, remoteWork, type MacWork } from "./mac-work.ts"
 import { cloudPrompt } from "./prompt.ts"
-import { cloudRecords, editCloudRecords, ENABLE_FIX, failCloud, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
+import { cloudRecords, editCloudRecords, ENABLE_FIX, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
 import { refreshClone, startCloudSession, type CloudStart, type StartInput } from "./start.ts"
 
 type Say = (line: string) => void
@@ -45,13 +45,12 @@ const giveUp = (row: LaunchWait, text: string): void => void (row.outcome = { ki
 
 export const needsRecovery = (repo: string): boolean => cloudRecords(repo).some((row) => row.state === "starting" || row.returning)
 
-// 클라우드에서만 시작하는 항목이 돌아갈 꼴. 끝난 기록이 앞 id 를 쓰고 기록은 id 로 찾으므로 새 id 를 준다.
-// 같은 기록에서는 늘 같은 id 가 나와, 넣다가 끊겨도 두 번 들어가지 않는다
-function onlyAgain(record: CloudRecord): LaunchWait {
+// 클라우드에서만 시작하는 항목이 돌아갈 꼴. 끝난 기록이 앞 id 를 쓰므로 새 id 를 준다
+function onlyAgain(record: CloudRecord, records: CloudRecord[]): LaunchWait {
   const { cloudFirst: _first, ...row } = record.row
   const cloudFailures = (row.cloudFailures ?? 0) + 1
   const reason = record.failure ?? "이유를 읽지 못했다"
-  const again: LaunchWait = { ...row, id: `${row.id.replace(/-r\d+$/, "")}-r${cloudFailures}`, cloudFailures }
+  const again: LaunchWait = { ...row, id: freshId(records, row.id), cloudFailures }
   again.cloudBlocked = onlyWait(`세션을 만들지 못했다(${cloudFailures}/${START_FAILURES}): ${reason}`)
   if (cloudFailures >= START_FAILURES)
     giveUp(again, `클라우드에서 ${cloudFailures}번 시작하지 못해 멈췄다. 클라우드에서만 시작하는 작업이라 맥에서 띄우지 않았다. 마지막 이유: ${reason}. 이유를 고친 뒤 다시 띄운다`)
@@ -65,11 +64,12 @@ function macAgain(record: CloudRecord): LaunchWait {
 
 // 되돌린 항목은 클라우드 표시를 빼고 등록했던 자리에 넣는다. 항목을 먼저 넣고 표시를 지워, 사이에 끊겨도 항목이 사라지지 않는다
 async function returnRows(repo: string): Promise<void> {
-  const back = cloudRecords(repo).filter((row) => row.returning)
+  const records = cloudRecords(repo)
+  const back = records.filter((row) => row.returning)
   if (back.length === 0) return
   await editLaunchWaits(repo, (rows) => {
     for (const record of back) {
-      const back = record.row.cloudOnly ? onlyAgain(record) : macAgain(record)
+      const back = record.row.cloudOnly ? onlyAgain(record, records) : macAgain(record)
       if (rows.some((row) => row.id === back.id)) continue
       const at = rows.findIndex((other) => other.registeredAt > back.registeredAt)
       rows.splice(at < 0 ? rows.length : at, 0, back)
@@ -152,10 +152,10 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   try {
     text = readFileSync(row.spec!, "utf8")
   } catch (error) {
-    return no(`지시서를 읽지 못했다: ${(error as Error).message}`, "지시서를 되살린 뒤 다시 띄운다")
+    return no(`지시서를 읽지 못했다: ${(error as Error).message}`)
   }
   const spec = readSpecFrontmatter(text)
-  if (spec.format !== "frontmatter" || !spec.meta.cloud) return no("지시서에 cloud 표시가 없거나 형식이 틀렸다", "지시서를 고친 뒤 다시 띄운다")
+  if (spec.format !== "frontmatter" || !spec.meta.cloud) return no("지시서에 cloud 표시가 없거나 형식이 틀렸다")
   const { meta } = spec
   const hold = heldBy(repo, row, meta) ?? nameTaken(repo, row, meta)
   // 인계를 시작한 뒤에 등록한 요청은 넘기는 쪽이 표시를 지우지 못했다. 인계가 끝나면 막을 근거가 없어지므로 여기서 지운다

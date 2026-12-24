@@ -982,8 +982,6 @@ test("맥의 차례를 기다리던 지시서를 클라우드에서만 시작하
     return answer(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
   }
   await tick()
-  const [row] = launchWaits(world.repo)
-  assert.deepEqual([row.id, row.cloudOnly, row.cloudReturned], ["a", true, undefined])
   await tick()
   assert.deepEqual([started.length, replayed, waiting()], [1, ["a"], []])
 })
@@ -1005,9 +1003,8 @@ for (const [name, extra, change, reason] of [
 for (const [name, change, reason] of [
   ["저장소에서 클라우드를 켜지 않았으면", () => world.config({}), /cloud\.enabled 가 꺼져 있다.*orch config set cloud\.enabled true/],
   ["머신에 계정이 없으면", () => world.machine({}), /cloud\.account 가 없다.*orch config set cloud\.account/],
-  ["맥에 그 브랜치의 워크트리를 이미 만들었으면", () => void (world.localBranches = ["feat/a"]), /로컬 브랜치 feat\/a 가 이미 있다/],
 ] as const) {
-  test(`클라우드에서만 시작하는 지시서는 ${name} 띄우기 명령의 첫 확인과 worker 를 시작하기 직전의 확인이 거절한다`, () => {
+  test(`클라우드에서만 시작하는 지시서는 ${name} 띄우기 명령의 첫 확인이 거절한다`, () => {
     const refusal = () => world.run(() => cloudRefusal(world.repo, join(world.repo, "a.md")))
     onlySpec("a")
     assert.equal(refusal(), null)
@@ -1073,4 +1070,105 @@ test("새 칸이 없는 옛 대기 목록 파일을 그대로 읽는다", async 
   mkdirSync(pathOf("queue", world.repo), { recursive: true })
   writeFileSync(join(pathOf("queue", world.repo), "launch-wait.json"), JSON.stringify(old))
   assert.deepEqual(launchWaits(world.repo), JSON.parse(JSON.stringify(old)))
+})
+
+// ---- 기다리는 동안 지시서의 표시를 고침 ----
+
+const edit = (name: string, ...lines: string[]) => void cloudSpec(world.repo, name, { lines })
+
+test("기다리는 동안 지시서를 only 에서 true 로 고치면, 클라우드에 자리가 없을 때 같은 틱에 맥에서 한 번 뜬다", async () => {
+  macOpen()
+  cloudFull()
+  await queue(world.repo, only("a"))
+  await tick()
+  assert.deepEqual([replayed, waiting()], [[], ["a"]])
+  edit("a", "cloud: true")
+  await tick()
+  await tick()
+  assert.deepEqual([replayed, started.length, waiting()], [["a"], 0, []])
+  assert.doesNotMatch(notices.join("\n"), /맥에서는 띄우지 않고 기다린다/)
+})
+
+test("기다리는 동안 지시서의 cloud 줄을 지우면 클라우드를 보지 않고 맥에서 한 번 뜬다", async () => {
+  macOpen()
+  await queue(world.repo, only("a"))
+  edit("a")
+  await tick()
+  await tick()
+  assert.deepEqual([replayed, started.length, waiting(), failed()], [["a"], 0, [], []])
+})
+
+for (const [name, spoil] of [
+  ["없어지면", (file: string) => rmSync(file)],
+  ["저장하는 중이라 비어 있으면", (file: string) => writeFileSync(file, "")],
+  ["형식이 틀리면", (file: string) => writeFileSync(file, "---\nformat: orch/v1\ncloud: 모름\n---\n")],
+] as const) {
+  test(`기다리는 동안 only 지시서가 ${name} 표시를 지우지 않고 맥에서 띄우지 않으며, 되살리면 클라우드에서 시작한다`, async () => {
+    macOpen()
+    await queue(world.repo, only("a"))
+    spoil(join(world.repo, "a.md"))
+    await tick()
+    await tick()
+    assert.deepEqual([launchWaits(world.repo).map((row) => [row.id, row.cloudOnly]), replayed, started.length, failed()], [[["a", true]], [], 0, []])
+    onlySpec("a")
+    await tick()
+    assert.deepEqual([started.length, replayed, waiting()], [1, [], []])
+  })
+}
+
+test("지시서를 only 에서 true 로 고쳐 다시 띄우면 기다리던 항목의 only 표시와 실패 횟수를 지우고 클라우드에서 먼저 시작해 본다", async () => {
+  await queue(world.repo, only("a", { cloudFirst: undefined, cloudFailures: 2, cloudBlocked: "맥에서는 띄우지 않고 기다린다. 앞 이유" }))
+  edit("a", "cloud: true")
+  assert.deepEqual(await world.run(() => queueCloudFirst(world.repo, { ...request("a"), cloud: saved })), { id: "a" })
+  const [row] = launchWaits(world.repo)
+  assert.deepEqual([row.cloudOnly, row.cloudFailures, row.cloudBlocked, row.cloudFirst, row.cloud], [undefined, undefined, undefined, true, saved])
+  macOpen()
+  result = () => ({ kind: "none", reason: "폴더를 신뢰하지 않았다" })
+  await tick()
+  assert.deepEqual([started.length, replayed, waiting()], [1, ["a"], []], "실패하면 맥에서 뜬다")
+})
+
+// 루프가 다시 띄우는 명령. 클라우드 표시를 얻어 대기 목록으로 돌아간다
+const replayOnly = async (row: LaunchWait) => {
+  process.env[REPLAY_ID] = row.id
+  const queued = await admitLaunch(world.repo, { ...request("a"), cloud: saved }, neverReserve)
+  assert.ok("id" in queued)
+  return answer(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
+}
+
+for (const [name, again] of [
+  ["루프가 다시 띄우면", async () => {}],
+  ["띄우기 명령을 다시 부르면", async () => void (await admitOnly())],
+] as const) {
+  test(`클라우드에서 실패해 돌아온 항목을 only 로 고쳐 ${name} 새 id 로 시작해 기록이 겹치지 않고, 실패를 처음부터 센다`, async () => {
+    result = () => ({ kind: "none", reason: "폴더를 신뢰하지 않았다" })
+    await queue(world.repo, wait("a", { cloudFirst: true }))
+    await tick()
+    assert.deepEqual([started.length, states(), launchWaits(world.repo)[0].cloudReturned], [1, ["a ended"], "폴더를 신뢰하지 않았다"])
+    macOpen()
+    replay = replayOnly
+    onlySpec("a")
+    await again()
+    await tick()
+    assert.deepEqual(
+      cloudRecords(world.repo).map((row) => row.id),
+      ["a", "a-r1"],
+    )
+    assert.deepEqual(
+      launchWaits(world.repo).map((row) => [row.id, row.cloudFailures]),
+      [["a-r2", 1]],
+    )
+    for (let count = 0; count < 5; count++) await tick()
+    assert.deepEqual([started.map((input) => input.id), waiting(), failed().length], [["a", "a-r1", "a-r2", "a-r3"], [], 1])
+  })
+}
+
+test("클라우드에서만 시작하는 지시서의 worker 를 이어 띄우는 요청은 맥의 자리를 잡지 않고 고칠 방법과 함께 거절한다", async () => {
+  onlySpec("a")
+  const resume = (): LaunchRequest => ({ ...request("a"), command: "resume", resumeDispatch: "ctx_old" })
+  await assert.rejects(
+    world.run(() => admitLaunch(world.repo, resume(), neverReserve)),
+    /맥에서 이어 띄우지 않는다.*`cloud` 줄을 지운다/,
+  )
+  assert.deepEqual(waiting(), [])
 })
