@@ -642,12 +642,14 @@ function blocksTarget(entry: string, target: string): boolean {
   return base !== "" && !base.includes("*") && (target === base || target.startsWith(`${base}${entryTool(entry) === "Bash" ? " " : "/"}`))
 }
 
-// 이름으로 적은 것이 금지의 목적어인가. 이름에 조사(`는`, `를`)가 붙거나 이름이 목록의 끝이어야 하고,
-// 뒤에 다른 목적어(`로그 원문은`)가 더 나오지 않아야 한다
-function isObject(sentence: string, targets: string[]): boolean {
-  const end = Math.max(...targets.map((target) => sentence.lastIndexOf(target) + target.length))
-  const tail = /^[/`]*(?:\s*$|\s*(?:[가-힣]{1,5})?(?:은|는|을|를)(\s.*)$)/s.exec(sentence.slice(end))
-  return tail !== null && !/[가-힣A-Za-z0-9](?:은|는|을|를)\s/.test(tail[1] ?? "")
+// 이름으로 적은 것이 금지의 목적어인가. `이름 은 (직접) 읽지` 처럼 조사 뒤에 금지한 동작이 바로 오고 앞에 다른 목적어가 없거나,
+// `다음은 읽지 않는다` 에 이어지는 목록이어야 한다. 그 밖의 꼴은 참고나 조건으로 적은 이름일 수 있다
+function isObject(sentence: string, targets: string[], tool: string): boolean {
+  const head = sentence.slice(0, Math.min(...targets.map((target) => sentence.indexOf(target))))
+  const tail = sentence.slice(Math.max(...targets.map((target) => sentence.lastIndexOf(target) + target.length))).replace(/^[/`]+/, "")
+  if (!tail.trim()) return /다음|아래/.test(head)
+  const direct = new RegExp(`^\\s*(?:[가-힣]{1,5})?(?:은|는|을|를)\\s+(?:(?:절대로?|직접|함부로|임의로|다시|손으로)\\s+)*(?:${ACTIONS[tool].source})`)
+  return direct.test(tail) && !/[가-힣A-Za-z0-9](?:은|는|을|를)\s/.test(head)
 }
 
 // 금지 항목들이 문장 하나가 금지한 것을 모두 막을 때, 그 문장의 대상을 낸다
@@ -663,7 +665,7 @@ function coveredTargets(text: string, denies: string[]): string[] {
     // `.env 와 비밀 파일` 처럼 이름 없이 말로 적은 대상이 함께 있으면 막는지 알 수 없다
     const items = sentence.match(/^\s*(?:[-*+]|\d+[.)])\s/gm)?.length ?? 0
     const joined = Math.max(0, items - 1) + (sentence.match(/[,、]|[\p{L}\p{N}_`]\s?(?:와|과|나|이나|랑|이랑)\s|\s(?:및|또는)\s/gu)?.length ?? 0)
-    if (!targets.length || joined >= targets.length || !isObject(sentence, targets)) continue
+    if (!targets.length || joined >= targets.length || !isObject(sentence, targets, tool)) continue
     if (targets.every((target) => denies.some((entry) => entryTool(entry) === tool && blocksTarget(entry, target)))) return targets
   }
   return []

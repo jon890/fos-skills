@@ -40,6 +40,10 @@ describe("금지 항목이 문장의 일부만 막으면 지우라고 하지 않
     ["말로 적은 항목이 있는 목록", "- 다음은 읽지 않는다\n  - `.env`\n  - 고객 원본", ["Read(.env)"]],
     ["금지한 것이 아닌 이름이 든 문장", "설정은 `.env` 에 두고 로그 원문은 읽지 않는다.", ["Read(.env)"]],
     ["이름을 예로만 든 문장", "로그 원문은 `.env` 처럼 읽지 않는다.", ["Read(.env)"]],
+    ["금지 대상이 이름보다 앞에 오는 문장", "생성 파일은 `package.json` 을 보고 직접 수정하지 않는다.", ["Edit(package.json)"]],
+    ["참고로 적은 이름", "`.env` 를 참고해 읽지 않는다.", ["Read(.env)"]],
+    ["조건으로 적은 명령", "배포는 `npm test` 를 통과하기 전에 실행하지 않는다.", ["Bash(npm test:*)"]],
+    ["앞에서 대상을 말한 문장 뒤의 이름 항목", "로그 원문은 읽지 않는다.\n- `.env`", ["Read(.env)"]],
     ["금지 문장 뒤의 설명 항목", "로그 원문은 읽지 않는다.\n- `.env` 는 예시 값을 담는다.", ["Read(.env)"]],
     ["금지 문장 뒤의 짧은 설명 항목", "로그 원문은 읽지 않는다.\n- `config/production.yml` 은 예시다.", ["Read(config/production.yml)"]],
     ["예외를 두는 문장", "`.env` 말고는 읽지 않는다.", ["Read(.env)"]],
@@ -61,6 +65,7 @@ describe("금지 항목이 문장의 일부만 막으면 지우라고 하지 않
   })
 
   test("항목 여럿이 문장의 대상을 모두 막으면 지운다", () => {
+    assert.deepEqual(verdicts("`.env` 는 절대 직접 읽지 않는다.\n", deny("Read(.env)")), ["1 제거"])
     assert.ok(verdicts("다음 파일은 읽지 않는다.\n- `config/prod.yml`\n", deny("Read(config/prod.yml)")).some((verdict) => verdict.endsWith("제거")))
     assert.deepEqual(verdicts("`.env` 와 `config/prod.yml` 은 읽지 않는다.\n", deny("Read(.env)", "Read(config/**)")), ["1 제거"])
   })
