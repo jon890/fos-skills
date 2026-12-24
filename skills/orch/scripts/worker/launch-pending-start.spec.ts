@@ -22,7 +22,9 @@ import {
   withWorldGit,
   worktree,
 } from "../../tests/helpers/launch-worker-world.ts"
+import { startProbe } from "../lib/launch/pending-start.ts"
 import { claimAssignment, releaseStalePending, STALE_START_MS, type StartProbe } from "../lib/launch/work-assignment.ts"
+import { withRun, withRunAsync } from "../lib/proc.ts"
 
 useLaunchWorld()
 
@@ -127,8 +129,14 @@ for (const [name, extra, reason] of [
   [
     "그 시작의 dispatch 가 이미 끝까지 일했으면",
     () => ({ workers: [worker({ dispatchStatus: "completed", workerState: "succeeded" })], tasks: [{ id: "task_lost", status: "completed", spec: `지시서 ${spec} 를 읽는다` }] }),
-    /dispatch ctx_lost 가 이미 끝났다/,
+    /dispatch\(ctx_lost 중 하나\)가 이미 끝났다/,
   ],
+  [
+    "같은 지시서로 끝난 dispatch 의 워크트리를 모르면",
+    () => ({ workers: [worker({ dispatchStatus: "completed", workerState: "succeeded", resource: null })], tasks: [{ id: "task_lost", status: "completed", spec: `지시서 ${spec} 를 읽는다` }] }),
+    /어느 워크트리에서 일했는지 확인하지 못했다/,
+  ],
+  ["끝난 dispatch 의 Task 를 찾지 못하면", () => ({ workers: [worker({ dispatchStatus: "completed", workerState: "succeeded" })] }), /끝난 dispatch 의 Task/],
   ["worker 행의 필수 칸을 읽지 못하면", () => ({ workers: [{ dispatchId: "ctx_lost", dispatchStatus: "running" }] }), /확인하지 못했다/],
   ["살아 있는 dispatch 의 Task 를 찾지 못하면", () => ({ workers: [worker({ resource: { worktreeId: "w::/elsewhere", ownershipState: "owned" } })] }), /확인하지 못했다/],
 ] as const) {
@@ -144,6 +152,69 @@ for (const [name, extra, reason] of [
     assert.equal(saved()[0].pending?.token, pending!.token)
   })
 }
+
+for (const [name, placed] of [
+  ["같은 워크트리에서", true],
+  ["워크트리를 모르는 채", false],
+] as const) {
+  test(`${name} 다른 지시서로 끝난 dispatch 는 원래 지시서의 실패한 Task 가 있어도 표시를 푸는 것을 막지 않는다`, async () => {
+    await leavePending()
+    ready({
+      workers: [worker({ dispatchId: "ctx_other", taskId: "task_other", dispatchStatus: "completed", workerState: "succeeded", ...(placed ? {} : { resource: null }) })],
+      tasks: [
+        { id: "task_other", status: "completed", spec: "지시서 /specs/other.md 를 읽는다" },
+        { id: "task_lost", status: "failed", spec: `지시서 ${spec} 를 읽는다` },
+      ],
+    })
+    const before = starts()
+    const again = await launch(args())
+    assert.equal(again.code, 0, both(again))
+    assert.equal(starts(), before + 1)
+  })
+}
+
+test("커서 없이 다음 쪽이 있다는 worker 목록이면 확인하지 못한 것으로 보고 풀지 않는다", async () => {
+  const reply = (page: Record<string, unknown>) => (argv: string[]) =>
+    result(0, JSON.stringify({ ok: true, result: argv[2] === "run-list" ? { runs: [{ id: "run_a" }] } : { workers: [], tasks: [], scope: { source: "flag" }, page } }))
+  const probe = (page: Record<string, unknown>) =>
+    withRun(reply(page), () =>
+      withRunAsync(
+        async (argv) => reply(page)(argv),
+        () => startProbe(spec, worktree)({ worktree, prior_dispatches: [] }),
+      ),
+    )
+  assert.deepEqual(await probe({ hasMore: false }), { clear: true })
+  const found = await probe({ hasMore: true })
+  assert.equal(found.clear, false)
+  assert.match(JSON.stringify(found), /다음 페이지 확인 실패/)
+})
+
+test("--environment local 로 띄운 표시도 시간이 지나고 worker 가 없으면 풀어 한 번 시작한다", async () => {
+  const local = () => ["--worktree", worktree, "--", ...CLAUDE, "--environment", "local"]
+  state({ start_fail_receipt: {} })
+  const first = await launch(local())
+  assert.ok(saved()[0].pending, both(first))
+  edit((pending) => {
+    pending.at = new Date(Date.now() - HOURS).toISOString()
+    pending.owner = { pid: DEAD, identity: "Thu Dec 24 00:00:00 2026 node" }
+  })
+  ready()
+  const before = starts()
+  const again = await launch(local())
+  assert.equal(again.code, 0, both(again))
+  assert.deepEqual([starts(), saved()[0].first_dispatch], [before + 1, "ctx_1"])
+})
+
+test("환경 변수가 원격 Orca 를 고르면 이 컴퓨터의 worker 를 확인하지 못한 것으로 본다", async () => {
+  const old = process.env.ORCA_ENVIRONMENT
+  process.env.ORCA_ENVIRONMENT = "remote"
+  try {
+    assert.match(JSON.stringify(await startProbe(spec, worktree)({ worktree, prior_dispatches: [] })), /"clear":false.*원격 Orca/)
+  } finally {
+    if (old === undefined) delete process.env.ORCA_ENVIRONMENT
+    else process.env.ORCA_ENVIRONMENT = old
+  }
+})
 
 test("실패로 끝난 dispatch 만 남았으면 풀고 다시 시작한다", async () => {
   await leavePending()

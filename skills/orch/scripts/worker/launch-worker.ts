@@ -2215,7 +2215,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
           previous,
           boardItem: preparedIssue.item,
           at: new Date().toISOString(),
-          remote: !local || remoteSelector !== null,
+          // --environment local 은 이 컴퓨터라 여기서 확인할 수 있다
+          remote: !local,
         }
         const claim = () => claimAssignment(repo, request, (input) => ({ requested, ...allocate(!!input.bucket, random) }))
         let claimed = await claim()
