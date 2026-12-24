@@ -103,6 +103,7 @@
 //       OMC session-end hook worker 는 세지 않는다. 스스로 끝나므로 `remove-worktree.ts` 가 끝날 때까지 기다린다
 //       단, PR 이 MERGED 이고 남은 프로세스가 전부 자식 없는 로그인 셸(Orca 가 worker 를 반납한 뒤 띄운 빈 셸)이고
 //       그 경로에 Orca 터미널이 있으면, 그 터미널을 `orca terminal close` 로 닫고 한 번 더 기다린다
+//     - 그 경로를 쓰는 프로세스를 조회하지 못했다. 줄은 `남김 <경로>: <이유>` 다. 리뷰, 검증, detached 워크트리와 남은 폴더도 같다
 //     - before-cleanup 핸들러가 거부하거나 실패하거나 시간을 넘겼다(아래 「이벤트」)
 //
 // 리뷰 워크트리 (워크트리마다. 「건너뜀」 를 지난 detached 워크트리):
@@ -249,7 +250,7 @@
 //     worker 터미널과 dispatch 는 여기서 닫고 반납하므로, 마무리를 뒤늦게 돌려도 정리는 다시 할 일이 없다
 import type { Args, Json, Log, Pr, Report, Sweep, Terminal } from "./shared.ts"
 import { BY_NO_PR, BY_PR, RUN_TIMEOUT_SEC, dirty, git, readText, resourceOf, run, truthy, under, worktrees } from "./shared.ts"
-import { REAL_HOST, describe, holderPids, holdersOf, onlyIdleShells, sessionEndHooks, stopHolders, waitFree } from "./processes.ts"
+import { HolderLookupError, REAL_HOST, describe, holderPids, holdersOf, onlyIdleShells, sessionEndHooks, stopHolders, waitFree } from "./processes.ts"
 import { unsaved } from "../remove-worktree.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import type { Verdict } from "../../lib/worker/worker-state.ts"
@@ -513,7 +514,13 @@ async function residueKept(s: Sweep, path: string, terminals: Terminal[]): Promi
     if (livePaths === null) return "살아 있는 지시서 목록을 읽지 못했다"
     if (launches.some((launch) => liveVerify(livePaths, launch.spec as string))) return "그 경로의 지시서를 살아 있는 dispatch 가 쓴다"
   }
-  const pids = holderPids(path, REAL_HOST)
+  let pids: string[]
+  try {
+    pids = holderPids(path, REAL_HOST)
+  } catch (e) {
+    if (!(e instanceof HolderLookupError)) throw e
+    return e.message
+  }
   if (pids.length) return `그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`
   if (terminalsAt(terminals, path).length) return "Orca 터미널이 있다"
   try {
@@ -997,7 +1004,16 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
 export async function cleanupWorktrees(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { repo, args, workers, terminals, log } = ctx
   const s: Sweep = { repo, args, workers, log, ...state }
-  for (const [path, branch] of state.listed) await sweepWorktree(s, path, branch, terminals)
+  for (const [path, branch] of state.listed) {
+    try {
+      await sweepWorktree(s, path, branch, terminals)
+    } catch (e) {
+      // 쓰는 프로세스를 모르면 그 워크트리만 남기고 다음으로 간다
+      if (!(e instanceof HolderLookupError)) throw e
+      log(`남김 ${path}: ${e.message}`)
+      s.report.skipped.push({ path, reason: e.message })
+    }
+  }
   dropVanishedVerify(repo, args, log)
   await sweepResidue(s, terminals)
   const remaining = new Set(worktrees(repo).map(([, branch]) => branch))

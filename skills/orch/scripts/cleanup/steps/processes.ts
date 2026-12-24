@@ -18,9 +18,14 @@
 //     열린 파일로만 그 경로를 쥔 프로세스는 끄지 않는다.
 //     워크트리 삭제를 막는 것은 작업 디렉터리이고, 작업 디렉터리가 밖에 있는 Gradle daemon 같은 프로세스는
 //     다른 워크트리의 빌드도 맡을 수 있다.
+//
+// 프로세스 조회 실패:
+//     조회는 lib/process.ts 의 cwdHolders 한 곳이 한다. 실패하면 holderCwds 가 HolderLookupError 를 던진다. 빈 목록으로 내면
+//     쓰는 중인 워크트리를 지운다. worktrees.ts 가 워크트리마다 받아 그 워크트리를 남기고 이유를 한 줄로 낸다.
 import type { Holder } from "../../lib/cleanup/idle-shells.ts"
 import type { Log } from "./shared.ts"
 import { basename } from "node:path"
+import { cwdHolders } from "../../lib/process.ts"
 import { lines, run, under } from "./shared.ts"
 import { setTimeout as sleepMs } from "node:timers/promises"
 
@@ -34,9 +39,12 @@ const ORCA_APP = "Orca.app/"
 // OMC session-end hook worker 의 명령줄에 든 문자열. 끄지도 세지도 않고 remove-worktree.ts 가 기다린다
 const SESSION_END_MARKS = ["--omc-session-end-worker", "hooks/session-end/worker.js"]
 
+// 그 경로를 쓰는 프로세스를 조회하지 못했다(파일 맨 위 설명의 「프로세스 조회 실패」)
+export class HolderLookupError extends Error {}
+
 // 프로세스 조회와 대기. 테스트가 대역으로 바꾼다
 export type Host = {
-  // 그 경로나 하위를 작업 디렉터리로 쓰는 프로세스의 pid 에서 작업 디렉터리로
+  // 그 경로나 하위를 작업 디렉터리로 쓰는 프로세스의 pid 에서 작업 디렉터리로. 조회에 실패하면 HolderLookupError 를 던진다
   holderCwds: (path: string) => Map<string, string>
   // pid 에서 [ppid, command] 로
   psRows: () => Map<string, [string, string]>
@@ -46,13 +54,9 @@ export type Host = {
 
 export const REAL_HOST: Host = {
   holderCwds(path) {
-    const found = new Map<string, string>()
-    let pid: string | null = null
-    for (const line of lines(run(["lsof", "-d", "cwd", "-Fpn"]).out)) {
-      if (line.startsWith("p")) pid = line.slice(1)
-      else if (line.startsWith("n") && pid !== null && under(line.slice(1), path)) found.set(pid, line.slice(1))
-    }
-    return found
+    const listing = cwdHolders(path)
+    if (!listing.ok) throw new HolderLookupError(listing.error)
+    return new Map(listing.holders.map(({ pid, cwd }) => [String(pid), cwd]))
   },
   psRows() {
     const rows = new Map<string, [string, string]>()
@@ -183,11 +187,18 @@ export async function stopHolders(path: string, nested: string[], seconds: numbe
   return holderPids(path, host)
 }
 
-// 그 경로를 작업 디렉터리로 쓰는 프로세스의 명령과 자식 유무(lib/cleanup/idle-shells.ts 의 Holder)
+// 그 경로를 작업 디렉터리로 쓰는 프로세스의 명령과 자식 유무(lib/cleanup/idle-shells.ts 의 Holder).
+// 터미널을 닫을지 정하는 idleShellVerdict 에만 넘긴다. 그 판정은 프로세스가 없으면 닫지 않으므로 조회에 실패하면 빈 목록을 낸다.
+// launch-worker.ts 도 부른다. 던지면 빈 셸을 확인하지 못했다는 이유로 띄우기가 오류로 끝난다
 export function holdersOf(path: string, host: Host): Holder[] {
+  let pids: string[]
+  try {
+    pids = holderPids(path, host)
+  } catch (e) {
+    if (!(e instanceof HolderLookupError)) throw e
+    return []
+  }
   const rows = host.psRows()
   const parents = new Set([...rows.values()].map(([ppid]) => ppid))
-  return holderPids(path, host)
-    .filter((pid) => rows.has(pid))
-    .map((pid) => ({ pid, command: (rows.get(pid) as [string, string])[1], hasChildren: parents.has(pid) }))
+  return pids.filter((pid) => rows.has(pid)).map((pid) => ({ pid, command: (rows.get(pid) as [string, string])[1], hasChildren: parents.has(pid) }))
 }
