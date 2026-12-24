@@ -3,6 +3,7 @@
 // launch-worker.spec.ts 에서 나눈 파일이다. 공유 준비와 도우미는 launch-worker-world.ts 에 있다.
 
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { linkBin } from "../../../../modules/testkit/fake-bin.ts"
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -421,6 +422,25 @@ describe("리뷰 worker 준비", () => {
     assert.match(r.stderr, /생성기 실패/)
     assert.match(r.stderr, /경고: 리뷰 생성물 준비가 종료 코드 3 로 끝났다/)
     assert.equal(lines("orca orchestration worker-start").length, 1)
+  })
+
+  test("같은 PR 이나 브랜치를 준비하는 다른 띄우기가 자기 임시 ref 를 지워도 받은 커밋으로 띄운다", async () => {
+    for (const [write, prefix] of [
+      [() => reviewSpec(5), "refs/orch/review/pr-5"],
+      [() => verifySpec("`feat/impl`"), `refs/orch/verify/${createHash("sha256").update("feat/impl").digest("hex").slice(0, 16)}`],
+    ] as const) {
+      write()
+      command("git", (argv, opts) => {
+        const done = gitCommand(argv.slice(1), opts)
+        if (argv.includes("fetch") && argv.some((word) => word.includes(`:${prefix}`))) gitCommand(["-C", proj, "update-ref", "-d", prefix])
+        return done
+      })
+      state({ next_ids: [`ctx_${prefix.length}`], dispatches: { [`ctx_${prefix.length}`]: shown("input_accepted") } })
+      const r = existsSync(reviewWt) ? await launch(["--worktree", reviewWt, "--grade-ack", "x", "--", ...CLAUDE]) : await launchReview()
+      assert.equal(r.code, 0, both(r))
+      assert.match(r.stdout, new RegExp(`^(?:REVIEW-CHECKOUT #5|VERIFY-CHECKOUT feat/impl) ${prHead}`, "m"))
+      assert.equal(git("-C", proj, "for-each-ref", "refs/orch/"), "")
+    }
   })
 
   test("PR head 를 받지 못하면 띄우지 않고 1 이며 임시 ref 를 남기지 않는다", async () => {
@@ -984,6 +1004,14 @@ describe("worker 셸의 orch 판정", () => {
       assert.match(r.stdout, /^COMMIT-CHECK-SKIP 원격 환경의 worker 라 걸지 않는다$/m)
     })
   }
+
+  test("원격의 node 경로에 공백이 있어도 확인 줄을 읽어 띄운다", async () => {
+    withoutOrchOnPath(false)
+    env.LAUNCH_PROBE_WAIT = "0"
+    state({ next_ids: ["ctx_1"], screen: probeScreen("/r/orch", "/r/Library/Application Support/fnm/node"), dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--worktree", worktree, "--", ...CODEX, "--on", "macbook"])
+    assert.equal(r.code, 0, both(r))
+  })
 
   test("--pairing-code 는 페어링 코드를 그대로 넘겨 확인한다", async () => {
     withoutOrchOnPath(false)

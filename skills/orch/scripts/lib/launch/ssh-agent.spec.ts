@@ -122,6 +122,12 @@ describe("configureSshAgent", () => {
     assert.equal(g(wt, "config", "--get", "core.sshCommand").stdout.trim(), "ssh -o IdentityAgent=/tmp/new.sock")
   })
 
+  test("앞서 둔 값의 소켓 경로에 공백이 있어도 새 소켓으로 갱신한다", () => {
+    inGit(() => configureSshAgent(wt, "/tmp/a b/old.sock"))
+    assert.equal(inGit(() => configureSshAgent(wt, "/tmp/new.sock")).status, "set")
+    assert.equal(g(wt, "config", "--get", "core.sshCommand").stdout.trim(), "ssh -o IdentityAgent=/tmp/new.sock")
+  })
+
   test("소켓이 없거나 git 작업 트리가 아니면 건너뛴다", () => {
     inGit(() => {
       assert.equal(configureSshAgent(wt, undefined).status, "skipped")
