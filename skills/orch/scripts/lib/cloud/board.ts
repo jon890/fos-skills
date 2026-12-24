@@ -18,7 +18,7 @@ import { boardPath } from "../board/board-file.ts"
 import { defaultMilestones, defaultSteps, itemSteps, needsReopen, newBoardItemId, readBoard, reopened, specTitle, taskRefOf, untouchedDefaultSteps } from "../board/board.ts"
 import { writeBoard } from "../board/board-file.ts"
 import { linkPreparedIssue, readIssues, writeIssues } from "../board/issues.ts"
-import { detailLines, detailText, itemById, reflectedPrs, type BoardItem } from "../../core/board.ts"
+import { detailLines, detailText, itemById, prNumbers, reflectedPrs, type BoardItem } from "../../core/board.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { featureStageText, type FeatureStage } from "../../core/feature-stages.ts"
 import { issueKey } from "../../core/issue-text.ts"
@@ -34,12 +34,16 @@ import { cloudRecords, updateCloudRecord, type CloudRecord } from "./records.ts"
 // 대기 항목이 보드에 한 일. status 는 그때의 상태, branch 는 있던 항목에 이번에 적은 브랜치, copy 는 이번에 만든 항목의 만든 직후 모습이다.
 // saved 는 그 항목에 연결한, 띄우기가 준비한 이슈다. 대기 항목의 cloud 칸은 맥의 차례로 넘어가면 지워져 따로 둔다.
 // asked 는 그때 지시서의 board 지정이고, begun 은 시작하면서 wait 를 doing 으로 바꿨다는 표시다. steps 면 기본 단계도 넣었다.
-// 구현 단계의 시작은 여러 칸을 바꿔, 바뀐 칸의 앞뒤 값(from, to)과 배정을 담은 worker 줄의 이름(row)을 begun.stage 에 적는다. to 가 없으면 쓰기 전이거나 쓰다 끊긴 것이다
+// 구현 단계의 시작은 여러 칸을 바꿔, 바뀐 칸의 앞뒤 값(from, to)과 배정을 담은 worker 줄의 이름(row)을 begun.stage 에 적는다. to 가 없으면 쓰기 전이거나 쓰다 끊긴 것이다.
+// had 는 시작할 때 이미 있던 worker 줄의 이름과 pr 칸이다. 되돌릴 때 그 뒤에 붙은 것과 구분한다. 옛 기록에는 없다
 export type WaitBoard = { item: string; status: string; branch?: string; copy?: Item; saved?: SavedIssue; asked?: string; begun?: { steps: boolean; stage?: StageStart } }
-type StageStart = { row: string; from: Record<string, unknown>; to?: Record<string, unknown> }
+type StageStart = { row: string; from: Record<string, unknown>; to?: Record<string, unknown>; had?: { rows: string[]; pr: string } }
 type SavedIssue = { key: string | null; issue: string | null }
 
-const validStage = (value: unknown): boolean => value === undefined || (isObject(value) && typeof value.row === "string" && isObject(value.from) && (value.to === undefined || isObject(value.to)))
+const validHad = (value: unknown): boolean => isObject(value) && Array.isArray(value.rows) && value.rows.every((one) => typeof one === "string") && typeof value.pr === "string"
+const validStage = (value: unknown): boolean =>
+  value === undefined ||
+  (isObject(value) && typeof value.row === "string" && isObject(value.from) && (value.to === undefined || isObject(value.to)) && (value.had === undefined || validHad(value.had)))
 export const validWaitBoard = (value: unknown): boolean =>
   value === undefined ||
   (isObject(value) &&
@@ -114,6 +118,9 @@ function startFields(repo: string, item: BoardItem): Pick<Extract<BoardOp, { kin
 // 구현 단계의 배정을 담는 worker 줄의 이름. 지시서의 브랜치마다 하나라 다시 시작해도 같은 줄을 쓴다
 const stageRow = (branch: string): string => `cloud-${branch.replaceAll("/", "-")}`
 
+// pr 칸의 번호 목록. 숫자와 글로 적힌 같은 값을 같게 본다
+const prText = (value: unknown): string => [...prNumbers(value)].join(", ")
+
 // 구현 단계의 시작. 맡은 기능 단계나 PR 줄을 worker 줄에 남긴다(머리 주석의 「구현 단계」). 대표 워크트리와 이미 적힌 브랜치는 그대로 둔다
 function startStage(
   repo: string,
@@ -147,13 +154,19 @@ function startStage(
     { kind: "worker-end", id, result: "done", worktree: row },
     { kind: "set", id, fields: { worktree: typeof item?.worktree === "string" ? item.worktree : "", branch: item?.branch && !moved ? String(item.branch) : branch } },
   ]
-  const begin = (change: Omit<StageStart, "row">): void => {
+  const had = {
+    rows: boardWorkerRows(item ?? {})
+      .map((one) => one.worktree)
+      .filter((name) => name !== row),
+    pr: prText(item?.pr),
+  }
+  const begin = (change: Omit<StageStart, "row" | "had">): void => {
     const { copy, branch: wrote, ...rest } = own ?? { item: id, status: String(item!.status) }
     note({
       ...rest,
       ...(copy ? { copy: { ...copy, ...(moved ? { branch } : {}) } } : {}),
       ...(wrote !== undefined ? { branch: moved ? branch : wrote } : {}),
-      begun: { steps: false, stage: { row, ...change } },
+      begun: { steps: false, stage: { row, had, ...change } },
     })
   }
   const before = item && (structuredClone(item) as Record<string, unknown>)
@@ -172,7 +185,7 @@ function startStage(
 }
 
 // 세션 없이 끝난 구현 단계의 시작을 거둔다. 그 뒤 다른 쪽이 고친 칸은 두고, 시작이 적은 값 그대로인 칸만 되돌린다
-function restStage(repo: string, waited: WaitBoard, { row, from, to }: StageStart): void {
+function restStage(repo: string, waited: WaitBoard, { row, from, to, had }: StageStart): void {
   write(repo, (board) => {
     const now = waited.copy ? (madeItem(board.items as BoardItem[], waited) as Item | undefined) : find(board, waited.item)
     if (!now) return []
@@ -184,8 +197,10 @@ function restStage(repo: string, waited: WaitBoard, { row, from, to }: StageStar
       if (left.length) next.workers = left
       else delete next.workers
     }
-    // 그 사이 맥의 worker 나 PR 이 붙었으면 이제 그쪽이 도는 일이다. 클라우드 줄만 지운다
-    if (boardWorkerRows(next).length > 0 || next.pr) return mine ? [{ kind: "swap", from: [structuredClone(now)], to: [{ item: next as Item }] }] : []
+    // 시작한 뒤 붙은 worker 줄, 일하는 줄, 바뀐 PR 이 있으면 이제 그쪽이 도는 일이다. 클라우드 줄만 지운다.
+    // had 가 없는 옛 기록은 시작 전부터 있던 것인지 몰라 남은 줄과 PR 을 모두 새것으로 본다
+    const others = boardWorkerRows(next).some((one) => one.status === "working" || !had?.rows.includes(one.worktree))
+    if (others || prText(next.pr) !== (had?.pr ?? "")) return mine ? [{ kind: "swap", from: [structuredClone(now)], to: [{ item: next as Item }] }] : []
     const same = (key: string) => (to ? JSON.stringify(now[key] ?? null) === JSON.stringify(to[key]) : key === "status" && now.status === "doing")
     for (const [key, value] of Object.entries(from)) {
       if (!same(key)) continue

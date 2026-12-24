@@ -319,3 +319,38 @@ test("workers 칸이 없는 옛 항목에서도 시작하고, 세션 없이 끝�
     assert.deepEqual([now], before)
   }
 })
+
+test("시작 전부터 끝난 worker 줄이나 PR 이 있던 항목은 세션 없이 끝나면 원래 상태와 단계로 돌아간다", () => {
+  const plain = () => rows().map(({ stepAt: _stepAt, ...one }) => one)
+  const ended = { role: "impl", worktree: "wt-1", dispatch: "ctx_0", branch: "feat/pay-pr1", pr: 40, at: "2026-01-01", status: "done", endedAt: "2026-01-02", "feature-steps": "1" }
+  const waiting = { id: "a", title: "결제", status: "wait", branch: "feat/a", feature: PAY, "feature-repo": world.repo, details: [{ text: "1. 기능 implementation 1/3", done: true }] }
+  for (const had of [{ workers: [ended], "merged-pr": 40 }, { pr: 60 }, { workers: [ended], pr: 60 }]) {
+    board({ ...waiting, ...had })
+    const before = plain()
+    stageItem("id: a")
+    assert.deepEqual([row("a").status, row("a").details.length], ["doing", 2], JSON.stringify(had))
+    const start = structuredClone(noted!)
+    assert.ok(validWaitBoard(JSON.parse(JSON.stringify(start))))
+    world.run(() => restWaitItem(world.repo, start))
+    assert.deepEqual(plain(), before, JSON.stringify(had))
+
+    // 시작 뒤에 다시 일하게 된 줄과 바뀐 PR 은 도는 일이다
+    for (const change of [(one: Row) => ({ ...one, workers: [{ ...ended, status: "working" }, ...one.workers] }), (one: Row) => ({ ...one, pr: "60, 61" })]) {
+      board({ ...waiting, ...had })
+      stageItem("id: a")
+      const next = change(row("a"))
+      board({ ...next, workers: next.workers.filter((one, at, all) => all.findIndex((other) => other.worktree === one.worktree) === at) })
+      world.run(() => restWaitItem(world.repo, noted!))
+      assert.deepEqual([row("a").status, row("a").details.length, (row("a").workers ?? []).some((one) => one.worktree === "cloud-feat-a")], ["doing", 2, false])
+    }
+
+    // 시작 전 모습을 적지 않은 옛 기록은 누구의 줄인지 몰라 항목을 그대로 둔다
+    board({ ...waiting, ...had })
+    stageItem("id: a")
+    const old = structuredClone(noted!)
+    delete (old.begun!.stage as Record<string, unknown>).had
+    assert.ok(validWaitBoard(old))
+    world.run(() => restWaitItem(world.repo, old))
+    assert.equal(row("a").status, "doing")
+  }
+})
