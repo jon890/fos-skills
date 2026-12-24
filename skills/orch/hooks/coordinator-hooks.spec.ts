@@ -476,10 +476,13 @@ describe("block-git-after-cd", () => {
       "a || { b && cd /x; } && git push",
       "set -e\na || cd /x\ngit push",
       "cd /x || b || cd /y && git push",
+      "a || cd /x && { cd /y || exit 1; }; git push",
     ])
       assert.equal(await decide(HOOK, command), "deny", command)
     for (const command of [
       "a || { cd /x && git push; }",
+      "a || cd /x && { cd /y || exit 1; } && git push",
+      "a || cd /x && { cd /y || exit 1; git push; }",
       "cd /x || cd /y && git push",
       "cd /x && a || cd /y && git push",
       "cd /x || mkdir /x && cd /x && git push",

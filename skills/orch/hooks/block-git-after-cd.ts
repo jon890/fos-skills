@@ -215,10 +215,12 @@ function unsafeChain(text: string, errexit: boolean, paired = true): boolean {
   let enclosing: number | null = null
   let outer: number | null = null
   const enclose = () => {
-    if (enclosing === null && afterCd && !unsafe && nest > cdNest) enclosing = cdNest
+    if (enclosing === null && afterCd && (!unsafe || skipped) && nest > cdNest) enclosing = cdNest
   }
   // `a || cd X` 처럼 앞이 성공하면 건너뛰는 자리의 깊이. 그 자리가 끝날 때까지 cd 가 있는지 본다
   let optional: number | null = null
+  // 마지막 cd 가 그런 자리에 있었는가. `a || cd X && { ... }` 의 묶음은 cd 가 실패하면 통째로 건너뛰어진다
+  let skipped = false
   // 이 깊이로 돌아오면 cd 를 건너뛰었을 수 있어 원래 폴더인지 모른다
   let lost: number | null = null
   const passBraces = (to: number) => {
@@ -289,6 +291,7 @@ function unsafeChain(text: string, errexit: boolean, paired = true): boolean {
       if (outer !== null && nest <= outer) outer = null
       enclose()
       outer ??= enclosing
+      skipped = optional !== null
       if (optional !== null) lost = optional
       cdDepth = depth
       cdNest = nest
