@@ -101,6 +101,7 @@ import { branchPulls } from "../lib/verification/pulls.ts"
 import { dropLaunchWaitsOfItem, editLaunchWaits, keepOffCloud, launchWaits, type LaunchWait } from "../lib/launch/launch-queue.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
 import { git } from "../lib/git.ts"
+import { baseRefspec, retryRefLock } from "../lib/pr/merge-readiness.ts"
 import { endByHandoff, openRows, readLedger, recordSend } from "../lib/distribution/handoff-ledger.ts"
 import { isRelaySubject, parseRelay, PULL_SUMMARY, type RelayMessage } from "../core/relay.ts"
 import { closeRelaysOfHandoff, deliverAnswers, handleRelayMessage, markResend, pullHandoff } from "../lib/distribution/relay.ts"
@@ -784,14 +785,15 @@ function showFile(repo: string, commit: string, file: string): string | null {
   return shown.code === 0 ? shown.stdout : null
 }
 
-// 설계를 읽을 커밋. 브랜치 없는 인계는 기준 브랜치다. 이 맥에 없으면 받아 온다
+// 설계를 읽을 커밋. 브랜치 없는 인계는 기준 브랜치다. 이 맥에 없으면 받아 온다.
+// 이름만 적으면 git 이 이름이 같은 태그를 먼저 받으므로 브랜치는 전체 이름으로 받는다. 브랜치를 모르면 커밋 id 로 받는다
 function designCommit(repo: string, branch: string, commit: string): string | null {
   if (commit) {
-    if (git(repo, ["cat-file", "-e", `${commit}^{commit}`]).code !== 0) git(repo, ["fetch", "--quiet", "origin", branch || commit])
+    if (git(repo, ["cat-file", "-e", `${commit}^{commit}`]).code !== 0) git(repo, ["fetch", "--quiet", "origin", branch ? `refs/heads/${branch}` : commit])
     const sha = git(repo, ["rev-parse", "--verify", "-q", `${commit}^{commit}`])
     return sha.code === 0 ? sha.stdout.trim() : null
   }
-  git(repo, ["fetch", "--quiet", "origin", "main"])
+  retryRefLock(() => git(repo, ["fetch", "--quiet", "origin", baseRefspec("main")]))
   for (const ref of ["origin/HEAD", "origin/main"]) {
     const sha = git(repo, ["rev-parse", "--verify", "-q", `${ref}^{commit}`])
     if (sha.code === 0) return sha.stdout.trim()
