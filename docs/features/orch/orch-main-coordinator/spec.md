@@ -91,4 +91,4 @@ PR 순서: PR1 은 메인 판별, 메인 교대와 넘겨받기, 요청 명령�
 
 | 결정 | 종류 | 선택 이유를 남길 ADR | 현재 규칙의 원본 |
 | --- | --- | --- | --- |
-| DECISION3 | architecture | technical-design 이 [ADR-012](../../../adr/superseded/012-orch-loop-multi-run.md) 를 대체하는 새 ADR 을 쓴다 | 이 스펙의 REQ1, REQ2, REQ13 |
+| DECISION3 | architecture | 두지 않는다. 이유와 기각한 대안은 [기술 설계의 결정 표](design.md#결정) D1 에 있다 | 이 스펙의 REQ1, REQ2, REQ13 |

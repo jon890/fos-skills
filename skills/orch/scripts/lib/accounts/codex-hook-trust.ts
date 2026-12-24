@@ -1,7 +1,8 @@
 // Codex 계정 홈의 hook 신뢰 상태를 읽고, 믿을 수 있는 출처의 hook 은 신뢰로 기록한다. launch 가 codex 를 고르기 전에, doctor 가 늘 부른다.
 //     Codex 는 신뢰하지 않은 hook(untrusted)이나 해시가 바뀐 hook(modified)이 있으면 시작 때 「Hooks need review」 화면에서 멈춘다.
 //     신뢰는 CODEX_HOME 마다 따로 저장되고, 플러그인을 갱신해 hook 명령이나 실행 파일 내용이 바뀌면 다시 묻는다. 어느 플러그인의 hook 이든 같다.
-//     읽는 방법은 docs/adr/007 의 실측과 같다: `codex app-server` 에 initialize 뒤 `hooks/list` 를 보낸다.
+//     읽는 방법: `codex app-server` 에 initialize 뒤 `hooks/list` 를 보낸다. Codex 0.177.3 에서 설치 캐시의 훅이
+//     `source: plugin` 과 matcher 를 달고 나오는 것을 확인했다.
 // app-server 는 stdin 이 닫히면 답하기 전에 끝나므로, 이 파일을 자식 프로세스로 띄워 응답 한 줄을 받는다(동기 호출 쪽 readHookTrust, writeHookTrust).
 //
 // 신뢰 유지(keepHookTrust). 사용자 결정(2026-12-03): 사람 손 없이 hook 신뢰를 유지한다.
