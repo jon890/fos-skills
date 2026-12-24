@@ -14,12 +14,11 @@ import { registeredRuns, runKey } from "./loop.ts"
 import { boardPath } from "../board/board-file.ts"
 import { stateFile } from "../state-layout.ts"
 import { saveText, savedText } from "../fs.ts"
+import { parseDecisionPending, type DecisionPending } from "./decision-pending.schema.ts"
 import type { Message } from "./questions.ts"
 import { LIVE_DISPATCH, workerRows } from "../worker/workers.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
 
-type Retry = { keys: string[]; failures: number; at: number; reason: string }
-type Seen = { announced: string[]; notified: string[]; acknowledged?: string[]; coordinator?: string | null; retry?: Retry | null }
 const RETRY_MAX_SEC = 3600
 
 function retryMs(failures: number): number {
@@ -49,13 +48,12 @@ export async function notifyDecisions(
   )
   const file = stateFile(repo, "decision-pending", `${runKey(run)}.json`)
   const text = savedText(file)
-  const before: Seen = text !== null ? JSON.parse(text) : { announced: [], notified: [] }
-  if (!Array.isArray(before.announced) || !Array.isArray(before.notified)) throw new Error(`결정 알림 기록 형식이 잘못됐다: ${file}`)
+  const before: DecisionPending = text !== null ? parseDecisionPending(JSON.parse(text), file) : { announced: [], notified: [] }
   const ids = entries.flatMap(({ question }) => (question?.id ? [String(question.id)] : []))
   const accepted = ids.filter((id) => acknowledged.has(id) || before.acknowledged?.includes(id))
   const coordinator = registeredRuns(repo).find((entry) => entry.run === run)?.coordinator_terminal ?? null
   const sameCoordinator = before.coordinator === undefined || before.coordinator === coordinator
-  const seen: Seen = {
+  const seen: DecisionPending = {
     announced: sameCoordinator ? before.announced : [],
     notified: sameCoordinator ? before.notified : [],
     coordinator,

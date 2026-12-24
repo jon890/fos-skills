@@ -7,7 +7,7 @@
 //   loop-runs.lock       --start 의 등록과 마지막 Run 의 --stop 종료 신호를 직렬화한다(loop/lifecycle.ts 머리 주석의 「등록 잠금」)
 //   loop-runs/<Run>.json         루프에 등록된 Run 하나. 아래 「Run 등록」
 //
-// Run 등록(registerRun, unregisterRun, registeredRuns. ADR-012 가 들였고 지금 Run 규칙은 ADR-035):
+// Run 등록(registerRun, unregisterRun, registeredRuns. Run 규칙은 docs/features/orch/orch-main-coordinator/design.md):
 //   루프는 저장소마다 하나이고 여러 Run 을 맡는다. 등록은 Run 마다 파일 하나라 잠금 없이 만들고(옆 파일에 쓰고 rename) 지운다.
 //   loop.json 은 루프의 부모만 쓰는 파일이라 다른 프로세스(--start, --stop)가 쓰지 않게 등록을 따로 둔다.
 //   이미 등록된 Run 을 다시 등록하면 registered_at 은 그대로 두고 specs_dir 만 바꾼다. 주 Run 의 차례가 바뀌지 않게 하려는 것이다.

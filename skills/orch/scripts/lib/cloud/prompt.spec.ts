@@ -6,7 +6,8 @@ import { test } from "../../../tests/helpers/lock-test.ts"
 import { commonTemplate } from "../spec/common-document.ts"
 import { RULE_NAMES, topItems } from "../spec/common-rules.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
-import { actualOf, CLOUD_RULES, cloudMark, cloudPrompt, cloudRules } from "./prompt.ts"
+import type { FeatureDocs } from "./gate.ts"
+import { actualOf, CLOUD_RULES, cloudMark, cloudPrompt, cloudRules, STAGE_RULES } from "./prompt.ts"
 
 let world: CloudWorld
 beforeEach(() => {
@@ -15,10 +16,10 @@ beforeEach(() => {
 afterEach(() => world.close())
 
 const ISSUE = "https://github.com/octo/app/issues/5"
-function prompt(lines: string[] = [], { issue = null as string | null, common = commonTemplate(), body = "" } = {}): string {
+function prompt(lines: string[] = [], { issue = null as string | null, common = commonTemplate(), body = "", docs = null as FeatureDocs | null } = {}): string {
   const document = readSpecFrontmatter(readFileSync(cloudSpec(world.repo, "a", { lines: ["cloud: true", ...lines], body }), "utf8"))
   assert.ok(document.format === "frontmatter")
-  return cloudPrompt({ id: "id-1", meta: document.meta, title: document.title ?? "", body: document.body, common, base: "main", issue })
+  return cloudPrompt({ id: "id-1", meta: document.meta, docs, title: document.title ?? "", body: document.body, common, base: "main", issue })
 }
 
 test("모든 공통 규칙 이름에 보낼지 뺄지 바꿀지가 정해져 있다", () => {
@@ -120,4 +121,75 @@ test("다른 일보다 먼저 브랜치를 만들어 빈 커밋 없이 push 하�
     .split("\n")
     .find((line) => line.startsWith("- "))
   assert.match(first ?? "", /^- 다른 일을 하기 전에 먼저 .*`main` 최신에서 `feat\/a` 브랜치를 만들고 `git push -u origin feat\/a` 로 그대로 push 한다.*빈 커밋은 만들지 않고/)
+})
+
+const DOCS = { spec: "docs/features/pay/spec.md", design: "docs/features/pay/design.md" }
+const stagePrompt = (stages = "implementation 2/3", docs: FeatureDocs = DOCS, lines: string[] = []) => prompt([`loop: { spec: ${docs.spec}, stages: ${stages} }`, ...lines], { docs })
+
+test("구현 단계의 본문에는 두 문서의 경로, 몇 번째 PR 인지, 맡은 단계가 들어가고 먼저 끝까지 읽게 한다", () => {
+  const text = stagePrompt()
+  assert.match(text, /기능 구현 PR 3개 가운데 2번째다\. 맡은 단계는 `implementation 2\/3` 하나다/)
+  assert.match(text, /구현하기 전에 스펙 `docs\/features\/pay\/spec\.md` 과 기술 설계 `docs\/features\/pay\/design\.md` 를 끝까지 읽는다/)
+  assert.match(stagePrompt("implementation", { spec: DOCS.spec, design: DOCS.spec }), /기술 설계는 그 안의 `## 기술 설계` 절이다/)
+})
+
+test("몇 번째 PR 인지는 pr_row, 브랜치의 -prN, 적힌 차수 순으로 고르고 모르는 수는 쓰지 않는다", () => {
+  const bare = (lines: string[]) => stagePrompt("implementation", DOCS, lines)
+  const byRow = bare(["board: { id: pay, pr_row: 2 }", "branch: feat/pay-pr3"])
+  assert.match(byRow, /설계의 PR 나눔에서 2번째 구현 PR 이다\. 맡은 단계는 `implementation` 하나다/)
+  assert.match(bare(["branch: feat/pay-pr3"]), /설계의 PR 나눔에서 3번째 구현 PR 이다/)
+  const unknown = bare([])
+  assert.match(unknown, /맡은 단계는 `implementation` 하나다/)
+  for (const text of [byRow, unknown]) assert.doesNotMatch(text, /1\/1|PR \d+개|1번째/)
+  assert.doesNotMatch(unknown, /번째/)
+  assert.match(stagePrompt("implementation 2/3", DOCS, ["board: { id: pay, pr_row: 2 }"]), /기능 구현 PR 3개 가운데 2번째다/)
+})
+
+test("구현 단계는 스펙과 설계에 없는 결정을 고르지 않고 Draft PR 의 정할 것 절에 남기게 한다", () => {
+  const text = stagePrompt()
+  assert.match(text, /결정이 필요하면 고르지 않는다\..*PR 을 Draft 로 둔다\. PR 본문의 `정할 것` 절에/)
+  assert.match(text, /기술 판단은 권장안으로 진행하고 고른 안과 이유를 PR 본문의 결정 절에/)
+  assert.doesNotMatch(text, /가장 작은 변경을 고르고|스펙과 계획 없이 바로 구현한다/)
+  assert.match(text, /요구사항마다 구현한 곳, 확인한 방법과 결과/)
+})
+
+test("구현 단계에서 바꾸는 규칙은 모두 있는 이름이고 orch 명령과 코디네이터를 시키지 않는다", () => {
+  for (const [name, rule] of Object.entries(STAGE_RULES)) {
+    assert.ok([...RULE_NAMES].includes(name), name)
+    if (typeof rule === "object") assert.doesNotMatch(rule.to, /`(?:orch|orca) |worker_done|코디네이터/, name)
+  }
+})
+
+test("작은 작업의 본문은 구현 단계를 받기 전과 같다", () => {
+  const common = ["## 규칙", "- 루프 없이 한다. <!-- orch-rule: loop-none -->", "- 근거를 적는다. <!-- orch-rule: feature-evidence -->", "- 묻는다. <!-- orch-rule: ask-only -->"].join("\n")
+  assert.equal(
+    prompt([], { common }),
+    `# a 작업
+
+사람이 지켜보지 않는 클라우드 세션의 작업이다. 이 절의 지시가 뒤의 저장소 규칙과 작업 지시보다 앞선다.
+
+- 다른 일을 하기 전에 먼저 저장소의 기본 브랜치 \`main\` 최신에서 \`feat/a\` 브랜치를 만들고 \`git push -u origin feat/a\` 로 그대로 push 한다. 원격의 이 브랜치로 세션이 시작했는지 확인한다. 빈 커밋은 만들지 않고, 브랜치 이름을 바꾸지 않는다.
+- 끝까지 혼자 진행한다. 이 세션에는 답할 사람이 없다. 질문하고 멈추지 않는다. 판단이 필요하면 지시를 만족하는 가장 작은 변경을 고르고 이유를 PR 본문에 적는다.
+- 담당 경로 밖을 고쳐야 끝나는 일이면 담당 안에서 할 수 있는 데까지 하고 PR 을 연다. 남은 일과 필요한 파일을 PR 본문에 적는다.
+- 도구 출력 파일은 \`sed\`, \`cat\` 같은 셸 명령 대신 Read 도구로 읽는다. 확인 창이 뜨는 명령은 되풀이하지 않고 다른 방법을 쓴다.
+- 아래 경로만 고친다: \`src/a/\`
+- PR 하나를 \`main\` 를 base 로 연다. \`gh pr\` 명령은 막혀 있으므로 내장 GitHub 도구나 \`gh api\` 를 쓴다.
+- PR 본문에 \`<!-- orch-cloud id-1 -->\` 를 글자 그대로 한 줄로 넣고, 본문을 고칠 때도 지우지 않는다.
+- PR 을 연 뒤 CI 결과를 보고, 실패하면 원인을 고쳐 같은 브랜치에 push 한다.
+- PR 을 머지하지 않고 자동 머지도 켜지 않는다.
+- 커밋, PR 제목, PR 본문에 이 세션의 주소와 사용자 컴퓨터의 경로(\`/Users/\`, \`~/\`)를 적지 않는다.
+- \`rm\` 이 든 명령을 쓰지 않는다. 승인을 기다리며 세션이 멈추고 눌러 줄 사람이 없다. 임시 폴더와 임시 워크트리는 그대로 둔다. 저장소 파일은 \`git rm\` 으로 지운다.
+- 이 환경에는 \`orch\`, \`orca\` 명령과 사용자 컴퓨터의 파일이 없다. 그것을 쓰라는 규칙은 건너뛰고, 건너뛴 규칙을 PR 본문에 적는다.
+
+## 규칙
+- 스펙과 계획 없이 바로 구현한다. PR 본문에 확인한 방법과 결과를 적는다.
+- 화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 지시서 범위를 넘는 변경, 데이터 삭제가 필요하면 하지 않고 PR 본문에 적는다.
+
+## 작업 지시
+
+## 할 일
+
+- 한 줄을 고친다.
+`,
+  )
 })

@@ -10,6 +10,8 @@
 //   1. 이미 MERGED 면 건너뛴다. OPEN 이 아니면 멈춘다. Draft 면 머지하지 않는다.
 //      Draft 는 `GATE-HOLD <이유>` 를 내고 STOP 으로 멈춘다. 실제 머지 직전에도 Draft 인지 다시 확인한다.
 //      독립 검증 기록(lib/verification/store.ts)이 있으면 통과가 지금 HEAD 와 base 에서 유효할 때만 머지한다. 막히면 Draft 와 같은 줄을 낸다.
+//      queue.verification_carry_over 를 켠 저장소는 base 가 PR 과 같은 파일을 바꿨어도 PR 이 더하고 뺀 줄이 그대로면 앞 통과를 이어 쓴다.
+//      겹친 변경이 HEAD 에 없으면 --require-up-to-date 가 없어도 2 에서 base 를 합치고, 새 HEAD 의 CI 가 통과해야 머지한다. 머지하면 `VERIFICATION-CARRIED <PR> <이유>` 를 낸다.
 //      머지 직전에 PR 의 base 가 바뀌었거나 검증 기록이 바뀌었으면 다시 판정한다. 기록은 잠근 채 머지해 그 사이의 등록을 놓치지 않는다
 //   2. 첫 체크와 모든 필수 체크가 나타나고 끝날 때까지 기다린다(--check-timeout 분까지).
 //      차례를 처음 볼 때 체크가 하나도 없고 필수 체크 이름도 없으면 기다리지 않고 `PR 에 CI 체크가 하나도 없다` 로 바로 멈춘다(머지 전 검사와 같은 판정).
@@ -149,7 +151,7 @@
 //
 // 차례 기록: 큐를 도는 동안 <orch 루트>/state/queue-turn/<pid>.json 에 남은 PR, 차례 PR, 단계, 단계 시작 시각을 적는다.
 //   정리 인자에 --run 이 있으면 그 Run 도 적는다. 세션 마무리가 바뀐 설정이 아니라 실행 당시 Run 으로 큐의 소유를 판정하게 하려는 것이다.
-//   형식과 단계 이름은 lib/queue/queue-turn.ts 가 소유한다. 상주 루프가 읽어, 큐 때문에 자동 머지를 미룬 틱에 큐가 무엇을 기다리는지
+//   형식은 lib/queue/queue-turn.schema.ts, 단계 이름은 lib/queue/queue-turn.ts 가 소유한다. 상주 루프가 읽어, 큐 때문에 자동 머지를 미룬 틱에 큐가 무엇을 기다리는지
 //   로그에 남기고(AUTO-MERGE-HELD), 차례 PR 은 미리 최신화하지 않는다. 차례 PR 의 HEAD 가 큐 밖에서 바뀌면 그 PR 이 STOP 으로 멈추기 때문이다.
 //   큐가 끝나거나 신호로 끝나면 단계를 `끝` 으로 남긴다. 지우는 것은 상주 루프다. 쓰지 못해도 머지는 이어 가고 첫 실패만 stderr 에 경고한다
 //
@@ -315,7 +317,7 @@ import { TURN_PHASES } from "../lib/queue/queue-turn.ts"
 import { afterQueue, stopOnConfig, sweep } from "./steps/finish.ts"
 import { finishJoined } from "./steps/handover.ts"
 import { closeJoins, JOIN_DIR_ENV } from "./steps/join.ts"
-import type { JoinEntry } from "./steps/join.ts"
+import type { JoinEntry } from "./steps/queue-join.schema.ts"
 import type { StepContext } from "./steps/model.ts"
 import { StepState, Usage } from "./steps/model.ts"
 import { parseArgs, runArg } from "./steps/options.ts"

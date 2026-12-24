@@ -1,4 +1,4 @@
-// PR 종료 시 남기는 관측 기록. 본문·질문·금액은 저장하지 않는다.
+// PR 종료 시 남기는 관측 기록. 형식과 칸의 뜻은 routing-log.schema.ts 가 정의하고, 여기에는 값을 세는 규칙을 적는다.
 // 수집기 실패는 해당 값만 null, 쓰기 실패는 ROUTING-LOG-FAIL 한 줄이며 정리를 막지 않는다.
 //
 // 첫 리뷰: routing.review_sources 의 출처마다 그 계정의 첫 리뷰를 읽는다. 옛 키(review_author, review_pattern, size_pattern)는 표 출처 하나다.
@@ -8,18 +8,10 @@
 //     출처마다 척도가 달라 first_reviews 에 출처와 시각을 함께 남긴다. first_review 와 리뷰 뒤 커밋은 가장 이른 출처의 것이다.
 // 리뷰 회차: 같은 출처들의 리뷰를 모두 세어 review_rounds 와 reviews([{source, at, commit}])에 남긴다. 표 출처는 표나 크기 꼴이 든 리뷰와 댓글,
 //     배지 출처는 그 계정의 PR 리뷰와 「문제 없음」 댓글이 한 회차다. 같은 커밋에 두 번 받아도 둘이다. 출처 설정이 없거나 조회에 실패하면 null 이다.
-// 처리 로그: events 에 준비 시각(ready_at), 질문과 첫 답 시각(questions), CI 실행 시각과 판정(ci)을 남긴다.
-//     minutes_waiting_user_to_end 는 첫 dispatch 부터 머지나 닫힘까지 질문이 답을 기다린 시간이다. 겹친 구간은 한 번 세고, 답 없는 질문이 있으면 null 이다.
-// 이유와 1등: 띄우기 이력의 reason(지시서의 worker.reason)과 recommended(띄울 때 한도가 남은 1등 {agent, model, effort})를
-//     dispatches[].reason, dispatches[].recommended 로 옮긴다. 이력에 없으면(옛 이력, 줄 형식 지시서, 1등 없음) null 이다.
 // 일의 크기: 리뷰 봇과 무관하게 PR 의 바뀐 줄(additions+deletions), 파일 수, 건드린 최상위 모듈 수와 그 셋으로 정한 구간을 size 에 남긴다.
 //     구간 경계(sizeBucket)는 2026-11-20~27 12개 저장소 PR 261건의 세 분위수에서 정한 고정값이다.
 //     줄 120·350, 파일 6·15, 모듈 3·6 미만이면 그 지표가 0·1, 이상이면 2 점이다. 합이 1 이하 small, 4 이하 medium, 그 위 large 다.
 //     그 표본에서 small 91, medium 82, large 88 건이고, 백분위 평균으로 셋으로 나눈 구간과 236건(90%)이 같다.
-//     리뷰 봇이 남긴 등급은 따로 size_grade 다.
-// 이어 맡기기: 머지 전 완료 보고를 되돌리거나(origin returned) 멈춘 worker 를 이어 보내(origin stopped) 생긴 dispatch 가 PR 준비를 알려도
-//     opened_pr 는 retry_of 를 거슬러 이어 맡기 전 dispatch 에 둔다. opened_pr 는 PR 의 모델과 품질을 붙일 dispatch 다.
-//     returned 는 되돌림으로 생긴 dispatch 수, stopped 는 이 PR 의 dispatch 가 보고 없이 멈춘(Orca 의 finished 멈춤 보고) 수다.
 import { readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
@@ -34,112 +26,40 @@ import { acquireLock, releaseLock } from "../coordinator/events.ts"
 import { apiTarget } from "../github/gh.ts"
 import { github, jsonResult } from "../github/port.ts"
 import type { Got } from "../github/types.ts"
-import { observeFollowUps, type Corrections, type FollowUp, type FollowUpUpdate } from "./routing-follow-up.ts"
+import { observeFollowUps, type FollowUpUpdate } from "./routing-follow-up.ts"
+import { parseCorrections, type Corrections, type StoredCorrections } from "./routing-corrections.schema.ts"
+import {
+  parseRoutingRecord,
+  type FirstReview,
+  type Outcome,
+  type PrSize,
+  type QuestionEvent,
+  type ReviewObservation,
+  type ReviewRound,
+  type RoutingEvents,
+  type RoutingRecord,
+  type Segment,
+  type SizeBucket,
+  type TokensSource,
+} from "./routing-log.schema.ts"
 import { closedPrs, FIELDS, rateLimited } from "./closed-prs.ts"
 import { restoreFirstInput, unmeasured, workAssignments, workLineage } from "../launch/work-assignment.ts"
-import type { InputSize, RoutingAllocation } from "../launch/work-assignments.schema.ts"
-import { launchHistory, type LaunchHistory } from "../launch/launch-history.ts"
+import type { InputSize } from "../launch/work-assignments.schema.ts"
+import { launchHistory } from "../launch/launch-history.ts"
+import type { LaunchHistory } from "../launch/launch-history.schema.ts"
 import { orcaJson } from "../orca.ts"
 import { jsonOf, savedText, saveText } from "../fs.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
-import { SLACK_MS, sessionTokens, sessionUsage, TOKENS_READER, type ModelTokens, type SessionUsage } from "./session-tokens.ts"
+import { SLACK_MS, sessionTokens, sessionUsage, TOKENS_READER, type SessionUsage } from "./session-tokens.ts"
 import type { SessionFileReader } from "./session-files.ts"
 import type { Tokens } from "../../core/task-cost.ts"
-import { accountSwitches, type AccountSwitch } from "./account-switches.ts"
+import { accountSwitches } from "./account-switches.ts"
+import type { AccountSwitch } from "./account-switches.schema.ts"
 import { readLimitCycles, resetCuts } from "./limit-cycles.ts"
 import { isQuietStop, stopDispatch } from "../../core/stop-reports.ts"
 import { recipientOf, senderOf, threadOf } from "../../core/message-fields.ts"
 
 type Json = Record<string, any>
-type Outcome = "merged" | "closed"
-export type TokensSource = "session" | "orca-usage" | "stale" | "unavailable"
-export type SizeBucket = "small" | "medium" | "large"
-export type Segment = { from: string; until: string; tokens: Tokens | null }
-export type PrSize = { lines: number; files: number; modules: number; bucket: SizeBucket }
-export type FirstReview = { source: string; at: string; counts: Record<string, number> }
-// 리뷰 한 번. commit 은 PR 리뷰의 commit_id, 댓글이면 null 이다
-export type ReviewObservation = FirstReview & { provider: ReviewProvider | null; relation: "same" | "different" | "unknown" }
-export type ReviewRound = { source: string; at: string; commit: string | null }
-export type RoutingRecord = {
-  version: 1
-  recorded_at: string
-  pr: number
-  repo: string
-  branch: string
-  pr_title?: string | null
-  merged_at: string | null
-  merge_sha?: string
-  follow_up?: FollowUp
-  closed_at: string | null
-  outcome: Outcome
-  // origin, alternation, spec_todos, spec_files 는 옛 기록에 없다
-  dispatches: Array<{
-    dispatch: string
-    at: string
-    agent: string | null
-    model: string | null
-    effort: string | null
-    effective: { agent: string | null; model: string | null; effort: string | null } | null
-    selection_changes?: string[]
-    experiment: string | null
-    row: string | null
-    retry_of: string | null
-    opened_pr: boolean
-    origin?: "returned" | "stopped" | null
-    alternation?: boolean
-    spec_todos?: number | null
-    spec_files?: number | null
-    // 아래는 옛 기록에 없다. tokens 는 세션 판독일 때만 있고 아니면 null 이다
-    tokens?: Tokens | null
-    tokens_source?: TokensSource | null
-    // 세션 기록에서 읽은 본 세션의 실제 모델과, 하위 에이전트까지 모델별로 나눈 토큰. 옛 기록과 세션을 못 읽은 실행에 없다
-    models?: string[]
-    model_tokens?: ModelTokens | null
-    // 띄울 때 고른 계정, 이어 띄우기로 바뀐 계정과 시각, 한도 초기화와 계정 바뀜에서 나눈 토큰 조각
-    account?: string | null
-    accounts?: Array<{ at: string; account: string }>
-    segments?: Segment[] | null
-    // 옛 기록에 없다
-    reason?: string | null
-    recommended?: { agent: string | null; model: string | null; effort: string | null } | null
-  }>
-  work_id?: string
-  allocation?: RoutingAllocation
-  input_size?: InputSize
-  redispatched?: boolean | null
-  human_questions?: number | null
-  review_observations?: ReviewObservation[] | null
-  task_row: string | null
-  size_grade: string | null
-  first_review: Record<string, number> | null
-  // 아래 넷은 옛 기록에 없다. first_review_source 가 없는 옛 first_review 는 출처를 모른다
-  first_review_source?: string | null
-  first_review_at?: string | null
-  first_reviews?: FirstReview[] | null
-  size?: PrSize | null
-  returned?: number | null
-  stopped?: number | null
-  // 리뷰 회차. 옛 기록에 없다. 리뷰 조회에 실패하면 null 이다
-  review_rounds?: number | null
-  reviews?: ReviewRound[] | null
-  fix_commits_after_review: number | null
-  ci_failures: number | null
-  questions: number | null
-  escalations: number | null
-  coordinator_messages: number | null
-  minutes_to_ready: number | null
-  minutes_waiting_user: number | null
-  tokens: Tokens | null
-  // tokens 를 어디서 읽었는지. null 이면 이유: stale 은 Orca 사용량 파일이 dispatch 시작보다 오래됨, unavailable 은 못 찾음
-  tokens_source?: TokensSource
-  // 판독 버전(lib/usage/session-tokens.ts 의 TOKENS_READER). 없는 옛 기록의 Codex 토큰은 읽을 때 보정한다(core/task-cost.ts)
-  tokens_reader?: number
-  // 처리 로그 시각과 머지까지 사용자 대기. 옛 기록에 없다. 읽지 못한 묶음은 null 이다
-  events?: RoutingEvents | null
-  minutes_waiting_user_to_end?: number | null
-}
-export type QuestionEvent = { at: string; answered_at: string | null }
-export type RoutingEvents = { ready_at: string | null; questions: QuestionEvent[] | null; ci: Array<{ at: string; conclusion: string | null }> | null }
 
 const CI_FAILURES = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE"])
 const VIEW_FIELDS = `${FIELDS},title,additions,deletions,changedFiles,mergeCommit`
@@ -187,16 +107,15 @@ export function routingRecords(repo: string, onInvalid?: (error: Error) => void)
   const rows: RoutingRecord[] = []
   for (const [index, line] of text.split("\n").entries()) {
     if (!line.trim()) continue
-    try {
-      const row = JSON.parse(line)
-      if (!object(row) || !Number.isInteger(row.pr) || !["merged", "closed"].includes(row.outcome)) throw new Error("routing 기록 형식 오류")
-      rows.push(row as RoutingRecord)
-    } catch {
-      // JSON 원문에는 뜻하지 않은 본문이 섞일 수 있어 오류에 출력하지 않는다.
-      const error = new Error(`${file}:${index + 1}: routing 기록 형식 오류`)
-      if (!onInvalid) throw error
-      onInvalid(error)
+    const row = parseRoutingRecord(line)
+    if (row) {
+      rows.push(row)
+      continue
     }
+    // JSON 원문에는 뜻하지 않은 본문이 섞일 수 있어 오류에 출력하지 않는다.
+    const error = new Error(`${file}:${index + 1}: routing 기록 형식 오류`)
+    if (!onInvalid) throw error
+    onInvalid(error)
   }
   return rows
 }
@@ -240,14 +159,13 @@ const correctionsFile = (repo: string) => stateFile(repo, "routing-corrections.j
 
 // 없거나 읽지 못하면 비어 있는 것으로 보고 다시 읽는다
 function readCorrections(repo: string): Corrections {
-  const rows = jsonOf(correctionsFile(repo))
-  if (!object(rows)) return new Map()
-  return new Map(Object.entries(rows).flatMap(([pr, texts]) => (Array.isArray(texts) && texts.every((text) => typeof text === "string") ? [[Number(pr), texts] as const] : [])))
+  return parseCorrections(jsonOf(correctionsFile(repo)))
 }
 
 // 처음 만들 때도 쓴다. 못 쓰면 다음 훑기가 다시 읽을 뿐이라 부르는 쪽은 실패를 넘긴다
 function writeCorrections(repo: string, corrections: Corrections): void {
-  saveText(correctionsFile(repo), JSON.stringify(Object.fromEntries(corrections)) + "\n")
+  const data: StoredCorrections = Object.fromEntries(corrections)
+  saveText(correctionsFile(repo), JSON.stringify(data) + "\n")
 }
 
 export async function storeFollowUps(repo: string, updates: FollowUpUpdate[]): Promise<void> {
@@ -626,9 +544,6 @@ export function collectTokens(rows: LaunchHistory[], history: LaunchHistory[], e
 
 const modelUsage = (usage: SessionUsage | undefined) => (usage ? { models: usage.models, model_tokens: usage.model_tokens } : {})
 
-// 띄우기 이력 행의 이유와 1등. 머리 주석의 「이유와 1등」
-type Recommended = { agent: string | null; model: string | null; effort: string | null }
-
 export function routingSettings(row: LaunchHistory) {
   const effective = row.effective
   return {
@@ -640,17 +555,17 @@ export function routingSettings(row: LaunchHistory) {
   }
 }
 
-export function launchNote(row: LaunchHistory): { reason: string | null; recommended: Recommended | null } {
-  const raw = row as LaunchHistory & { reason?: unknown; recommended?: unknown }
-  const rec = raw.recommended as Partial<Recommended> | null | undefined
+// 띄우기 이력 행의 이유와 1등. 이력을 읽을 때 이 두 칸은 확인하지 않으므로 여기서 본다
+export function launchNote(row: LaunchHistory): { reason: string | null; recommended: NonNullable<LaunchHistory["recommended"]> | null } {
+  const rec = row.recommended
   const str = (v: unknown) => (typeof v === "string" ? v : null)
   return {
-    reason: str(raw.reason),
+    reason: str(row.reason),
     recommended: rec && typeof rec === "object" && typeof rec.agent === "string" && typeof rec.model === "string" ? { agent: rec.agent, model: rec.model, effort: str(rec.effort) } : null,
   }
 }
 
-// 이어 맡은 dispatch 면 retry_of 를 거슬러 이어 맡기 전 dispatch 를 낸다(머리 주석의 「이어 맡기기」)
+// 이어 맡은 dispatch 면 retry_of 를 거슬러 이어 맡기 전 dispatch 를 낸다(routing-log.schema.ts 의 opened_pr)
 export function continuedFrom<T extends { dispatch: string; retry_of?: string | null; origin?: string | null }>(rows: T[], row: T): T {
   const seen = new Set<string>()
   let owner = row

@@ -4,9 +4,8 @@
 // 프로세스가 늘어 맥의 CPU 를 다 쓴다(2026-12-23 실측: Run 97개, 30초에 orca 426번). 그래서 worker 터미널 목록을 한 세션만 만들고 이 맥의 세션이 함께 쓴다.
 //
 // 파일(머신 폴더 worker-terminals/)
-//     <orca 실행 파일의 해시>.json   { at, handles, failedAt, timeout }. at 은 목록을 만든 시각이고 만든 적이 없으면 0 이다.
-//                                    failedAt 은 그 뒤 만들지 못한 시각, timeout 은 그 까닭이 시간 초과인지다. 성공하면 failedAt 은 0 이다
-//     <같은 해시>.claim              목록을 만드는 세션이 적은 표시. CLAIM_MS 가 지났으면 만들던 세션이 죽은 것으로 보고 다음 세션이 가져간다
+//     <orca 실행 파일의 해시>.json   목록. 형식은 worker-terminals.schema.ts 가 정의한다
+//     <같은 해시>.claim              목록을 만드는 세션이 적은 표시(worker-terminals-claim.schema.ts). CLAIM_MS 가 지났으면 만들던 세션이 죽은 것으로 보고 다음 세션이 가져간다
 //
 // 답하는 차례
 //     1. 목록이 SNAPSHOT_MS 안이거나 RETRY_MS 안에 실패했으면 orca 를 부르지 않는다
@@ -18,10 +17,10 @@ import { createHash, randomUUID } from "node:crypto"
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { objectOr } from "../../core/json.ts"
 import { machineDir } from "../machine/machine.ts"
 import { orcaBin } from "../orca.ts"
 import { ACTIVE_STATE, LIVE_STATES, allWorkerHandles, lookupWorkerTerminals } from "../worker/worker-terminal.ts"
+import { parseSnapshot, type Snapshot } from "./worker-terminals.schema.ts"
 
 export const SNAPSHOT_MS = 5 * 60_000
 export const MAX_AGE_MS = 15 * 60_000
@@ -32,14 +31,11 @@ const WAIT_MS = 30_000
 const POLL_MS = 500
 
 type Answer = { worker: boolean | null; timeout: boolean }
-type Snapshot = { at: number; handles: string[]; failedAt: number; timeout: boolean }
 type Deps = { clock?: () => number; sleep?: (ms: number) => Promise<void> }
 
 function readSnapshot(file: string): Snapshot | null {
   try {
-    const { at, handles, failedAt, timeout } = objectOr(JSON.parse(readFileSync(file, "utf8")))
-    if (typeof at !== "number" || typeof failedAt !== "number" || !Array.isArray(handles)) return null
-    return { at, handles: handles.filter((h): h is string => typeof h === "string"), failedAt, timeout: timeout === true }
+    return parseSnapshot(JSON.parse(readFileSync(file, "utf8")))
   } catch {
     return null
   }

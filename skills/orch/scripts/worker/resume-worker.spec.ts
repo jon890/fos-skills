@@ -19,6 +19,7 @@ import { verificationState } from "../core/verification.ts"
 import type { VerificationEvent } from "../core/verification.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
+import { accountSwitches } from "../lib/usage/account-switches.ts"
 import { LAUNCHER_MARK } from "../lib/commands.ts"
 import { type Locker, withLocker } from "../lib/flock.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
@@ -57,7 +58,8 @@ if (has('terminal', 'create')) {
   save()
 }
 fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(entry) + '\\n')
-if (has('run-list')) say({ runs: s.capacity ? [{ id: s.dispatch.runId }] : [] })
+if (has('account', 'list') && s.account) say({ claude: { activeAccountId: s.account, accounts: [{ id: s.account, authMethod: 'subscription-oauth', home: '/homes/' + s.account }] } })
+else if (has('run-list')) say({ runs: s.capacity ? [{ id: s.dispatch.runId }] : [] })
 else if (has('worker-list')) say({
   scope: { source: 'flag' },
   workers: s.dispatch.status === 'running' ? [{ dispatchId: s.dispatch.id, workerState: 'ready', agentTerminalHandle: 'term_old' }] : [],
@@ -225,6 +227,7 @@ async function run(args: string[] = ["--dispatch", "ctx_old"], extra: Record<str
       ORCH_MACHINE_CONFIG: join(root, "machine.json"),
       ORCH_CAPACITY_FORCE: "open",
       CLAUDE_CONFIG_DIR: join(root, "config"),
+      ORCA_CLAUDE_PROFILES: join(root, "profiles"),
       ORCH_OUTPUT: "",
       ORCH_WORKER_PATH: workerPathWithOrch(root),
       CODEX_BIN: "codex-none",
@@ -1056,6 +1059,23 @@ test("이어 띄우면 상주 루프가 볼 옛 dispatch 와 세션을 기록에
   assert.deepEqual([from, session], ["ctx_old", "sess-1"])
   assert.ok(Date.parse(at) > 0)
 })
+
+for (const [name, now, switched] of [
+  ["같은 계정으로 이어 띄우면 계정이 바뀐 기록을 남기지 않는다", "acct-a", []],
+  ["다른 계정으로 이어 띄우면 계정이 바뀐 기록을 한 줄 남긴다", "acct-b", [["ctx_new", "ctx_old", "acct-b"]]],
+  ["지금 계정을 읽지 못하면 바뀐 기록 없이 앞 계정을 옮긴다", null, []],
+] as const)
+  test(name, async () => {
+    setState((s) => (s.account = now))
+    recordLaunch(repo, { dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, branch: "feat/old", run: "run_a", spec: "/specs/old.md", account: "acct-a" })
+    const r = await run()
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.deepEqual(
+      accountSwitches(repo).map((row) => [row.dispatch, row.from, row.account]),
+      switched,
+    )
+    assert.equal(readLaunch(repo, "ctx_new")!.account, now ?? "acct-a")
+  })
 
 const refusals: [string, () => void, RegExp][] = [
   ["후속 터미널이 작업 중이면", () => revived((s) => (s.screens.term_twin = ["✻ Working… (12s · esc to interrupt)"])), /이미 다른 터미널에서 돈다: term_twin/],

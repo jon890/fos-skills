@@ -1,4 +1,4 @@
-// 메인 코디네이터 넘겨받기(ADR-035). lifecycle.ts 의 mainGate 가 메인을 판정한 뒤 부른다. 계약은
+// 메인 코디네이터 넘겨받기. lifecycle.ts 의 mainGate 가 메인을 판정한 뒤 부른다. 계약은
 // docs/features/orch/orch-main-coordinator/design.md 의 「`orch loop start` 의 차례」 와 「worker 옮기기」 다.
 //
 // 언제: 메인이 없을 때(자동, 스펙 REQ2), 메인이 이 Run 인데 도는 루프가 다른 Run 의 명의로 묶였을 때(다시 띄우기),
@@ -73,6 +73,7 @@ import type { Session } from "../lib/worker/sessions.ts"
 import { worktreePaths, workerRows } from "../lib/worker/workers.ts"
 import { log, oneLine } from "./steps/shared.ts"
 import { parsePending, type Pending, type PendingWorker } from "./takeover.schema.ts"
+import { parseTakeoverNotice, type TakeoverNotice } from "./takeover-notice.schema.ts"
 
 type Json = Record<string, unknown>
 
@@ -340,8 +341,8 @@ export function notifyOldWorkers(repo: string, run: string): string[] {
   const { lines, errors } = oldWorkerReports(repo)
   const file = stateFile(repo, "takeover-notice.json")
   const text = lines.length ? [...lines, ...errors].join("\n") : ""
-  const current = { run, hash: text ? createHash("sha256").update(text).digest("hex") : null }
-  const before = objectOr(readRecord(file))
+  const current: TakeoverNotice = { run, hash: text ? createHash("sha256").update(text).digest("hex") : null }
+  const before = parseTakeoverNotice(readRecord(file))
   if (current.run === before.run && current.hash === before.hash) return errors
   if (text) {
     const sent = notifyRun(run, "OLD-RUN-WORKER", `옛 Run 에 남은 worker\n${text}`, null, { repo, subject: "OLD-RUN-WORKER 옛 Run 에 남은 worker" })

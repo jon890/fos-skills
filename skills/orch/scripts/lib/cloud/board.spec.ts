@@ -1,17 +1,21 @@
 // 클라우드 작업의 보드 항목과 이슈 연결을 함수로 본다. 임시 보드 파일과 이슈 기록만 쓴다.
 import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { boardPath } from "../board/board-file.ts"
-import { readBoard } from "../board/board.ts"
-import { readIssues, writeIssues, type IssueRecord } from "../board/issues.ts"
+import { readBoard, registerBoard } from "../board/board.ts"
+import { hasFeaturePr } from "../board/feature-advance.ts"
+import { readIssues, writeIssues } from "../board/issues.ts"
+import type { IssueRecord } from "../board/issues.schema.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { prepareIssue } from "../board/issues.ts"
 import { boardItems, emptyBaseline, FOLDER, inIssues, issueFixture } from "../../../tests/helpers/issues-fixture.ts"
 import { editCloudRecords } from "./records.ts"
-import { cloudBoardItem, cloudIssue, linkCloudIssue } from "./board.ts"
+import { board as syncFile, setStates, sync, tmp as syncRepo } from "../../../tests/helpers/board-sync-world.ts"
+import { cloudBoardItem, cloudIssue, linkCloudIssue, linkCloudPr, restWaitItem, validWaitBoard, type WaitBoard } from "./board.ts"
 
 const ISSUE = "https://github.com/octo/app/issues/7"
 const SAVED = "https://github.com/octo/app/issues/9"
@@ -150,4 +154,203 @@ test("끝난 항목을 id 로 고른 지시서는 맥의 띄우기처럼 항목�
   // 다시 부르면 단계를 또 더하지 않는다
   item("id: feat-a")
   assert.equal((rows()[0].details as unknown[]).length, details.length)
+})
+
+// ---- 기능의 구현 단계 ----
+
+const PAY = "docs/features/pay"
+const prRow = (number: number, name: string, prs: unknown[] = []) => ({ id: `r${number}`, number, name, requirements: ["REQ1"], after: [], status: "계획 전", prs })
+let noted: WaitBoard | undefined
+// 구현 단계 지시서로 보드를 맞춘다. waited 는 기다리는 동안 올려 둔 항목이다
+function stageItem(line: string, { stages = "implementation 2/3", waited = null as WaitBoard | null, known = null as string | null, log = [] as string[] } = {}): string | null {
+  const text = readFileSync(cloudSpec(world.repo, "a", { lines: ["cloud: true", `board: { ${line} }`, `loop: { spec: ${PAY}/spec.md, stages: ${stages} }`] }), "utf8")
+  const spec = readSpecFrontmatter(text)
+  assert.ok(spec.format === "frontmatter", JSON.stringify(spec))
+  return world.run(() =>
+    cloudBoardItem(
+      world.repo,
+      { meta: spec.meta, text, branch: "feat/a", known, name: "a", waited },
+      (one) => log.push(one),
+      (next) => (noted = structuredClone(next)),
+    ),
+  )
+}
+type Row = Record<string, unknown> & { details: { text: string; done: boolean }[]; workers: Record<string, unknown>[]; "pr-rows": { prs: unknown[]; status: string }[] }
+const row = (id: string) => rows().find((one) => one.id === id) as Row
+// PR 을 찾아 항목에 적고, 그 PR 이 머지된 뒤의 보드 맞추기를 실제 코드로 한 번 돈다. 저장소 경로만 맞추기 테스트의 폴더로 바꾼다
+async function merge(id: string, number = 51, branch = "feat/a") {
+  world.run(() => linkCloudPr(world.repo, id, { number, branch, before: "feat/a" }))
+  assert.ok(hasFeaturePr(row(id), String(number)), "머지 마무리(finish-pr)도 이 연결로 기능 항목의 PR 을 찾는다")
+  const moved = JSON.parse(JSON.stringify(rows()).replaceAll(world.repo, syncRepo)) as Record<string, unknown>[]
+  // 보드 맞추기는 브랜치로 찾은 PR 을 이어받은 worker 줄에도 건다
+  setStates({ [number]: "MERGED", list: [{ number, headRefName: branch, state: "MERGED" }] })
+  const got = await sync(moved)
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.ok(syncFile)
+  return { item: got.board[id] as Row, stdout: got.result.stdout }
+}
+
+test("PR 줄이 있는 항목은 시작할 때 그 줄을 맡고, 세션이 다른 브랜치로 연 PR 이 머지돼도 그 줄이 끝난다", async () => {
+  const design = { id: "pay", title: "결제", status: "doing", feature: PAY, "feature-repo": world.repo, "pr-rows-design": "c0", details: ["1. 기능 technical-design"] }
+  board({ ...design, "pr-rows": [prRow(1, "모델", [{ repo: world.repo, number: 40, merged: true }]), prRow(2, "화면"), prRow(3, "알림")] })
+  assert.equal(stageItem("id: pay"), "pay")
+  assert.deepEqual(
+    row("pay").workers.map((one) => [one["pr-row"], one.branch, one.status, one.dispatch]),
+    [["r2", "feat/a", "done", null]],
+  )
+  assert.equal(row("pay").worktree, undefined, "없는 워크트리를 대표 칸에 남기지 않는다")
+  const { item, stdout } = await merge("pay", 51, "claude/other")
+  assert.doesNotMatch(stdout, /pr-row-unlinked/)
+  assert.deepEqual([item["pr-rows"].map((one) => one.status), item.status], [["머지됨", "머지됨", "계획 전"], "doing"])
+})
+
+test("PR 줄이 없는 항목은 맡은 구현 단계가 머지로 끝나고 다음 단계 줄이 붙는다", async () => {
+  board({ id: "pay", title: "결제", status: "doing", feature: PAY, "feature-repo": world.repo, worktree: "", branch: "docs/pay", details: ["1. 기능 implementation 2/3"] })
+  assert.equal(stageItem("id: pay"), "pay")
+  assert.deepEqual([row("pay").details.map((one) => one.text), row("pay").branch], [["1. 기능 implementation 2/3"], "docs/pay"], "같은 단계 줄을 하나 더 만들지 않고 적힌 브랜치를 지킨다")
+  const { item } = await merge("pay")
+  assert.equal(item.details[0].done, true)
+  assert.match(item.details[1].text, /기능 implementation 3\/3/)
+  assert.equal(item.status, "doing")
+})
+
+test("새 항목과 단계 없이 기다리던 항목에는 기본 단계 대신 맡은 구현 단계가 들어가고 머지로 끝난다", async () => {
+  for (const start of ["new", "wait"]) {
+    board(...(start === "wait" ? [{ id: "a", title: "기다리던 일", status: "wait", branch: "feat/a" }] : []))
+    assert.equal(stageItem(start === "new" ? "new: true" : "id: a"), "a")
+    const made = row("a")
+    assert.deepEqual([made.status, made.feature, made.stages, made.details.map((one) => one.text)], ["doing", PAY, undefined, ["1. 기능 implementation 2/3"]], start)
+    const { item } = await merge("a")
+    assert.equal(item.details[0].done, true, start)
+    assert.match(item.details[1].text, /기능 implementation 3\/3/, start)
+  }
+})
+
+test("차수와 pr_row 가 없고 PR 줄이 여럿이면 1번으로 추측하지 않고 붙일 줄을 고르라고 알린다", () => {
+  const rowsOf = { "pr-rows-design": "c0", "pr-rows": [prRow(1, "모델"), prRow(2, "화면")], details: ["1. 기능 technical-design"] }
+  board({ id: "pay", title: "결제", status: "doing", feature: PAY, "feature-repo": world.repo, ...rowsOf })
+  const log: string[] = []
+  stageItem("id: pay", { stages: "implementation", log })
+  assert.equal(row("pay").workers[0]["pr-row"], undefined)
+  assert.match(log.join("\n"), /orch board pr-row pay <번호> --assign/)
+  stageItem("id: pay, pr_row: 2", { stages: "implementation" })
+  assert.deepEqual(
+    row("pay").workers.map((one) => one["pr-row"]),
+    ["r2"],
+  )
+})
+
+test("세션 없이 끝나면 맡은 단계와 줄을 거두고 기다리던 모습으로 돌아가며, 그 사이 더해진 값은 남는다", () => {
+  const plain = () => rows().map(({ stepAt: _stepAt, ...one }) => one)
+  board({ id: "a", title: "기다리던 일", status: "wait", branch: "feat/a", details: ["참고"] })
+  const before = plain()
+  stageItem("id: a")
+  assert.equal(row("a").workers.length, 1)
+  assert.ok(validWaitBoard(JSON.parse(JSON.stringify(noted))), "대기 목록이 읽을 수 있는 형식이다")
+  world.run(() => restWaitItem(world.repo, noted!))
+  assert.deepEqual(plain(), before)
+
+  stageItem("id: a")
+  board({ ...row("a"), issue: ISSUE })
+  world.run(() => restWaitItem(world.repo, noted!))
+  assert.deepEqual(plain(), [{ ...before[0], issue: ISSUE }])
+
+  stageItem("id: a")
+  world.run(() => linkCloudPr(world.repo, "a", { number: 51, branch: "feat/a", before: "feat/a" }))
+  world.run(() => restWaitItem(world.repo, noted!))
+  assert.equal(row("a").workers[0].pr, 51, "PR 이 붙은 줄은 거두지 않는다")
+})
+
+test("멈춘 구현을 맥에서 이어받아도 단계 줄이 늘지 않고, 그 PR 의 머지로 맡은 단계가 한 번 끝난다", async () => {
+  board()
+  stageItem("new: true")
+  world.run(() => registerBoard(world.repo, join(world.repo, "a.md"), join(world.root, "wt-a"), "a", "feat/a", "ctx_1"))
+  assert.deepEqual(
+    [row("a").workers.map((one) => [one.worktree, one["feature-steps"]]), row("a").details.length, row("a").worktree],
+    [
+      [
+        ["cloud-feat-a", "1"],
+        ["wt-a", "1"],
+      ],
+      1,
+      "wt-a",
+    ],
+  )
+  const { item } = await merge("a")
+  assert.deepEqual([item.details.map((one) => one.done), item["merged-pr"]], [[true, false], 51])
+})
+
+test("클라우드가 끝나기 전에 맥 worker 나 PR 이 붙은 항목은 클라우드 줄만 지우고 도는 일로 둔다", () => {
+  const waiting = { id: "a", title: "기다리던 일", status: "wait", branch: "feat/a" }
+  board(waiting)
+  stageItem("id: a")
+  world.run(() => registerBoard(world.repo, join(world.repo, "a.md"), join(world.root, "wt-a"), "a", "feat/a", "ctx_1"))
+  world.run(() => restWaitItem(world.repo, noted!))
+  const left = row("a")
+  assert.deepEqual([left.status, left.feature, left.details.length, left.workers.map((one) => [one.worktree, one.status])], ["doing", PAY, 1, [["wt-a", "working"]]])
+
+  board(waiting)
+  stageItem("id: a")
+  board({ ...row("a"), pr: 60 })
+  world.run(() => restWaitItem(world.repo, noted!))
+  assert.deepEqual([row("a").status, row("a").feature, row("a").pr, row("a").workers], ["doing", PAY, 60, undefined])
+})
+
+test("마지막 차수를 맥에서 이어받아도 같은 단계 줄이 두 번 생기지 않고 머지로 한 번 끝난다", async () => {
+  board()
+  stageItem("new: true", { stages: "implementation 3/3" })
+  world.run(() => registerBoard(world.repo, join(world.repo, "a.md"), join(world.root, "wt-a"), "a", "feat/a", "ctx_1"))
+  const { item } = await merge("a")
+  const implementation = item.details.filter((one) => /기능 implementation/.test(one.text))
+  assert.deepEqual([implementation.length, implementation[0].done, item["merged-pr"]], [1, true, 51])
+  assert.equal(item.details.filter((one) => /기능 verify/.test(one.text)).length, 1)
+})
+
+test("workers 칸이 없는 옛 항목에서도 시작하고, 세션 없이 끝나면 옛 칸 그대로 돌아간다", () => {
+  const plain = () => rows().map(({ stepAt: _stepAt, ...one }) => one)
+  for (const extra of [{}, { worktree: "old-tree", branch: "feat/old", details: ["1. 지난 단계"] }]) {
+    board({ id: "a", title: "옛 일", status: "wait", ...extra })
+    const before = plain()
+    assert.equal(stageItem("id: a"), "a")
+    assert.deepEqual([row("a").status, row("a").workers.length, row("a").worktree], ["doing", 1, "worktree" in extra ? "old-tree" : undefined])
+    world.run(() => restWaitItem(world.repo, noted!))
+    const [now] = plain()
+    if (!("branch" in extra)) delete now.branch
+    assert.deepEqual([now], before)
+  }
+})
+
+test("시작 전부터 끝난 worker 줄이나 PR 이 있던 항목은 세션 없이 끝나면 원래 상태와 단계로 돌아간다", () => {
+  const plain = () => rows().map(({ stepAt: _stepAt, ...one }) => one)
+  const ended = { role: "impl", worktree: "wt-1", dispatch: "ctx_0", branch: "feat/pay-pr1", pr: 40, at: "2026-01-01", status: "done", endedAt: "2026-01-02", "feature-steps": "1" }
+  const waiting = { id: "a", title: "결제", status: "wait", branch: "feat/a", feature: PAY, "feature-repo": world.repo, details: [{ text: "1. 기능 implementation 1/3", done: true }] }
+  for (const had of [{ workers: [ended], "merged-pr": 40 }, { pr: 60 }, { workers: [ended], pr: 60 }]) {
+    board({ ...waiting, ...had })
+    const before = plain()
+    stageItem("id: a")
+    assert.deepEqual([row("a").status, row("a").details.length], ["doing", 2], JSON.stringify(had))
+    const start = structuredClone(noted!)
+    assert.ok(validWaitBoard(JSON.parse(JSON.stringify(start))))
+    world.run(() => restWaitItem(world.repo, start))
+    assert.deepEqual(plain(), before, JSON.stringify(had))
+
+    // 시작 뒤에 다시 일하게 된 줄과 바뀐 PR 은 도는 일이다
+    for (const change of [(one: Row) => ({ ...one, workers: [{ ...ended, status: "working" }, ...one.workers] }), (one: Row) => ({ ...one, pr: "60, 61" })]) {
+      board({ ...waiting, ...had })
+      stageItem("id: a")
+      const next = change(row("a"))
+      board({ ...next, workers: next.workers.filter((one, at, all) => all.findIndex((other) => other.worktree === one.worktree) === at) })
+      world.run(() => restWaitItem(world.repo, noted!))
+      assert.deepEqual([row("a").status, row("a").details.length, (row("a").workers ?? []).some((one) => one.worktree === "cloud-feat-a")], ["doing", 2, false])
+    }
+
+    // 시작 전 모습을 적지 않은 옛 기록은 누구의 줄인지 몰라 항목을 그대로 둔다
+    board({ ...waiting, ...had })
+    stageItem("id: a")
+    const old = structuredClone(noted!)
+    delete (old.begun!.stage as Record<string, unknown>).had
+    assert.ok(validWaitBoard(old))
+    world.run(() => restWaitItem(world.repo, old))
+    assert.equal(row("a").status, "doing")
+  }
 })

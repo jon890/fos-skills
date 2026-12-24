@@ -1,4 +1,4 @@
-// worker 가 Flyway 마이그레이션 파일이나 ADR 문서를 만들기 전에 다음 번호를 잠금을 걸고 예약한다. 근거는 docs/adr/017-orch-migration-reserve.md 다.
+// worker 가 Flyway 마이그레이션 파일이나 ADR 문서를 만들기 전에 다음 번호를 잠금을 걸고 예약한다. 이유는 docs/features/merge/migration-reserve/flow.md 에 있다.
 // 파일은 만들지 않는다. 경로만 돌려주고 worker 가 그 이름으로 만든다. 명령이 만들면 다른 worktree 의 경로와 섞인다.
 //
 // 사용법:
@@ -145,7 +145,8 @@ import type { RunOptions } from "../lib/proc.ts"
 import { rateLimitedAt, rateLimitedLine } from "../lib/github/gh-rate-limit.ts"
 import { completePullFiles } from "../lib/pr/pr-files.ts"
 import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, readReservations, ReserveRejected, writeReservations } from "../lib/pr/reservations.ts"
-import type { Reservation, ReservationStore, ReserveKind } from "../lib/pr/reservations.ts"
+import type { Reservation } from "../lib/pr/migration-reservations.schema.ts"
+import type { ReservationStore, ReserveKind } from "../lib/pr/reservations.ts"
 
 // 사용법 오류에도 결과 줄의 뜻과 실패 처리가 보이게 도움말을 함께 낸다. 공통 지시서의 번호 예약 항목이 여기에 기댄다
 const USAGE = `${renderHelp(RESERVE)}\n${usageLine(RESERVE_PRUNE)}`

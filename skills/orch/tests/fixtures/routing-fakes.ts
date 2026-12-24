@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { recordHistory } from '../../scripts/lib/launch/launch-history.ts'
-import type { LaunchHistory } from '../../scripts/lib/launch/launch-history.ts'
+import type { LaunchHistory } from '../../scripts/lib/launch/launch-history.schema.ts'
 import { routingRecords } from '../../scripts/lib/usage/routing-log.ts'
 import { fakeCommand, fakeNodeCommand } from '../helpers/command-test.ts'
 import { MemoryGitHub } from './github-memory-model.ts'

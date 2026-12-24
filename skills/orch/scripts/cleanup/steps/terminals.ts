@@ -17,7 +17,7 @@ function orcaResult(args: string[]): unknown {
   if (done.code !== 0) return null
   try {
     const data: unknown = JSON.parse(done.out)
-    return isObject(data) ? (data.result ?? null) : null
+    return isObject(data) && data.ok !== false ? (data.result ?? null) : null
   } catch {
     return null
   }
@@ -55,13 +55,11 @@ export function workersAt(workers: WorkerRow[], path: string, terminals: Termina
   return workers.filter((row) => workerWorktree(row) === target || (isLive(row) && [...rowHandles(row)].some((handle) => handles.has(handle))))
 }
 
-// 살아 있는 터미널 목록. 조회에 실패하면 null 이다.
+// 살아 있는 터미널 목록. 조회에 실패하거나 목록이 잘렸으면 null 이다. 잘린 목록은 있는 터미널을 가린다
 export function liveTerminals(): Terminal[] | null {
-  const result = orcaResult(["terminal", "list"])
-  if (!isObject(result)) return null
-  const terminals = result.terminals ?? []
-  if (!Array.isArray(terminals)) return null
-  return terminals.filter(isObject)
+  const result = orcaResult(["terminal", "list", "--limit", "10000"])
+  if (!isObject(result) || !Array.isArray(result.terminals) || result.truncated === true) return null
+  return result.terminals.filter(isObject)
 }
 
 export function terminalsAt(terminals: Terminal[] | null, path: string): string[] {

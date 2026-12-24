@@ -4,7 +4,7 @@
 // 머지 뒤 단계에서 걸려 잠금을 쥔 채 끝나지 않는 큐(상주 루프와 doctor 의 QUEUE-STUCK, lib/queue/queue-turn.ts 머리 주석의 「멈춘 큐 판정」)를 풀려는 것이다.
 // 머지 큐는 SIGTERM 을 받으면 진행 중인 자식을 끊고 합친 사본, 차례 기록, 잠금, 실행권을 정리한 뒤 끝난다(merge_queue.ts 머리 주석의 「신호」).
 //
-// 쓰기 경계: 다른 Run 의 PR 까지 든 저장소 큐를 끄므로 lib/coordinator/main-guard.ts 의 guardWrite('queue stop') 를 먼저 부른다(ADR-035).
+// 쓰기 경계: 다른 Run 의 PR 까지 든 저장소 큐를 끄므로 lib/coordinator/main-guard.ts 의 guardWrite('queue stop') 를 먼저 부른다.
 //   메인이 아닌 Run 은 NOT-MAIN 으로 거절한다. 꼭 꺼야 하면 --not-main <이유> 로 우회 기록을 남기고 메인에게 알린다.
 //
 // 끄기 전 확인(하나라도 어긋나면 신호를 보내지 않는다):

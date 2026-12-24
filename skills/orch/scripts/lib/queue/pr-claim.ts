@@ -4,10 +4,7 @@
 // 실행권은 <orch 루트>/state/pr-claims/<종류>-<PR> 디렉터리 하나다. 만들기, 죽은 실행권 회수, 놓기는 lib/owner-lock.ts 의
 // rename 규칙을 그대로 쓴다. 그래서 같은 PR 을 동시에 잡으려 해도 한쪽만 잡고, 잡을 때 기다리는 잠금이 없다.
 // 쥔 프로세스가 사는 동안 쥐고, 죽으면 다음에 잡는 쪽이 회수한다. 넘겨주는 절차가 없어 넘겨주다 죽은 상태도 없다.
-//   owner 파일: {"pid", "identity", "token", "at", "note"}
-//     identity  쥔 프로세스의 시작 시각과 명령줄(lib/process.ts 의 identity). pid 가 다른 프로세스에 다시 쓰이면 죽은 것으로 본다
-//     token     쥔 쪽을 가리키는 난수. 래퍼(merge-with-finish.ts)가 자식 머지 큐에 넘겨, 자식이 부모의 실행권을 제 것으로 읽는다
-//     note      진행 중인 쪽을 알릴 때 붙이는 글(명령과 Run)
+//   안에는 쥔 프로세스를 적은 owner 파일만 있다. 형식은 pr-claims.schema.ts 가 정의한다.
 // 머지 큐 실행권은 그 PR 을 큐가 맡고 있는 동안만 쥔다. 큐가 보류로 뺀 PR 의 실행권은 그 자리에서 놓는다(queue/steps/select.ts 의 dropClaim).
 // 큐가 끝날 때까지 쥐면, 보류가 풀린 PR 을 다시 걸어도 「이미 진행 중」 으로 거절되고 앞 큐는 그 PR 을 다시 보지 않아 아무도 맡지 않는다
 // 쥔 쪽이 살아 있는지 읽지 못하면(ps 실패) 회수하지 않고 unknown 을 낸다. 부르는 쪽은 아무것도 시작하지 않고 끝낸다.
@@ -22,6 +19,7 @@ import type { Seen } from "../owner-lock.ts"
 import { asStateFile, type StateFile } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
 import { alive, identity, sameIdentity } from "../process.ts"
+import { parseClaimOwner, type ClaimOwner } from "./pr-claims.schema.ts"
 
 export type ClaimKind = "queue" | "finish"
 export type Holder = { pid: number; at: string; note: string }
@@ -51,19 +49,13 @@ export function claimFile(repo: string, kind: ClaimKind, pr: string | number): S
   return stateFile(repo, "pr-claims", `${kind}-${prNumber(pr)}`)
 }
 
-type Owner = { pid: number; identity: string; token: string; at: string; note: string }
-
-function parseOwner(text: string): Owner | null {
-  let raw: unknown
+// owner 파일의 글. JSON 이 아니거나 형식이 틀리면 null 이다
+function parseOwner(text: string): ClaimOwner | null {
   try {
-    raw = JSON.parse(text)
+    return parseClaimOwner(JSON.parse(text))
   } catch {
     return null
   }
-  if (typeof raw !== "object" || raw === null) return null
-  const row = raw as Record<string, unknown>
-  if (!Number.isInteger(row.pid) || Number(row.pid) < 1 || typeof row.identity !== "string" || typeof row.token !== "string") return null
-  return { pid: row.pid as number, identity: row.identity, token: row.token, at: typeof row.at === "string" ? row.at : "", note: typeof row.note === "string" ? row.note : "" }
 }
 
 // 쥔 프로세스가 살아 있는지 묻는 두 함수. 기본은 lib/process.ts 의 alive 와 identity 다
@@ -71,7 +63,7 @@ export type HolderProbe = { alive: (pid: number) => boolean; identity: (pid: num
 const REAL_PROBE: HolderProbe = { alive, identity }
 
 // 깨진 owner 는 죽은 것이다. 잡기가 내용을 다 쓴 디렉터리를 rename 하므로 반쯤 쓴 owner 는 보이지 않는다
-function liveness(owner: Owner | null, probe: HolderProbe = REAL_PROBE): "live" | "dead" | { unknown: string } {
+function liveness(owner: ClaimOwner | null, probe: HolderProbe = REAL_PROBE): "live" | "dead" | { unknown: string } {
   if (owner === null || !probe.alive(owner.pid)) return "dead"
   let now: string | null
   try {

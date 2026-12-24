@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { fileURLToPath } from "node:url"
 import { chmodSync, existsSync, mkdirSync, rmSync, utimesSync, readFileSync, writeFileSync, symlinkSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import { cloudRow } from "../../tests/helpers/cloud-world.ts"
 import { editCloudRecords, endCloud } from "../lib/cloud/records.ts"
@@ -587,6 +587,20 @@ describe("상태 파일 보존 기한", () => {
     assert.ok(!existsSync(trash))
   })
 
+  test("rebase 로 멈춰 브랜치가 안 보이는 워크트리가 남아 있으면 그 PR 의 마무리 표시를 남긴다", async () => {
+    const path = worktree("feat-rebase")
+    fx.prs["feat-rebase"] = ["MERGED", git("-C", path, "rev-parse", "HEAD")]
+    fx.prViews["62"] = { state: "MERGED", headRefName: "feat-rebase" }
+    git("-C", path, "checkout", "-q", "--detach", "origin/main")
+    const state = join(fx.repo, ".git/worktrees", basename(path), "rebase-merge")
+    mkdirSync(state, { recursive: true })
+    writeFileSync(join(state, "head-name"), "refs/heads/feat-rebase\n")
+    const mark = file("state/finish-started/62", "2026-10-01T10:00:00Z\n")
+    const out = await runSweep(["--apply", "--trash", join(fx.tmp, "trash")])
+    exists(path, out)
+    exists(mark, out)
+  })
+
   test("from-workers 의 끝난 산출물을 정기 정리가 옮기고 열린 PR 과 기한 안의 것은 남긴다", async () => {
     const trash = join(fx.tmp, "trash")
     const merged = file("from-workers/pr-565-review-3n09s8zy/out.md", "리뷰", 0)
@@ -628,8 +642,10 @@ describe("상태 파일 보존 기한", () => {
     fx.prViews["584"] = { state: "MERGED" }
     const review = file("from-workers/pr-1/review.md", "검토", 0)
     const other = file("from-workers/pr-584/review.md", "검토", 0)
+    const both = file("from-workers/pr-584-pr-1-compare/review.md", "비교", 0)
     const out = await runSweep(["--apply", "--trash", trash])
     exists(review, out)
+    exists(both, out)
     gone(other, out)
     has(out, "PR 1 의 worker 가 아직 살아 있다")
     ownTerminal(path)
