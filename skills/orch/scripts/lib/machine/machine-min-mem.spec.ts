@@ -93,6 +93,23 @@ test("환경 변수 ORCH_CAPACITY_MEM 이 설정보다 앞서고 네 곳에 모�
   assert.deepEqual((await ask(19, { env })).verdict, all(false))
 })
 
+test("값이 빈 환경 변수는 없는 것으로 보고 설정과 기본값의 보호를 끄지 않는다", async () => {
+  write({ min_mem: 60 })
+  for (const value of ["", " "]) assert.deepEqual((await ask(1, { env: { ORCH_CAPACITY_MEM: value } })).verdict, all(false), JSON.stringify(value))
+  const names = ["ORCH_CAPACITY_OPEN_CPU", "ORCH_CAPACITY_CLOSE_CPU", "ORCH_MACHINE_CONFIG"]
+  const old = names.map((name) => process.env[name])
+  Object.assign(process.env, { ORCH_CAPACITY_OPEN_CPU: "", ORCH_CAPACITY_CLOSE_CPU: "", ORCH_MACHINE_CONFIG: join(root, "none.json") })
+  try {
+    const limits = thresholds()
+    assert.deepEqual([limits.openCpu, limits.closeCpu], [30, 15])
+  } finally {
+    for (const [i, name] of names.entries()) {
+      if (old[i] === undefined) delete process.env[name]
+      else process.env[name] = old[i]
+    }
+  }
+})
+
 test("메모리 대기의 MIN_FREE_PCT 와 EASY_FREE_PCT 는 설정보다 앞선다", async () => {
   write({ min_mem: 60 })
   assert.equal((await ask(25, { env: { MIN_FREE_PCT: "25" } })).verdict.passes, true)
