@@ -25,7 +25,7 @@
 
 import { readFileSync } from "node:fs"
 import { isMain, write } from "./io.ts"
-import { normalizeNewlines, PY_SPACE, pyDecode } from "./kit/py.ts"
+import { normalizeNewlines, PY_SPACE, pyDecode, pyStrip } from "./kit/py.ts"
 
 // \w, \d 와 \b 의 앞뒤 경계(lookaround)
 const W = "[\\p{L}\\p{N}_]"
@@ -36,7 +36,10 @@ const TRIGGER = new RegExp(`(?:/review|@claude|@github-actions|@dependabot)${NOT
 const NAME = "[\\p{L}\\p{N}_.-]+"
 const AUTOLINK = new RegExp(`(?:${NAME}/${NAME})?#\\p{Nd}+|${NOT_W_BEFORE}GH-\\p{Nd}+${NOT_W_AFTER}`, "gu")
 const CODE_SPAN = /`[^`\n]*`/g
-const FENCE = new RegExp(`^${PY_SPACE}*\`\`\``)
+// 여는 백틱 뒤에 백틱이 또 있으면 펜스가 아니라 한 줄짜리 코드 스팬이다. 앞의 목록 표시도 받는다
+const FENCE_OPEN = new RegExp(`^((?:${PY_SPACE}|(?:[-*+]|\\d+[.)])${PY_SPACE})*)(\`{3,})[^\`]*$`)
+const FENCE_CLOSE = new RegExp(`^${PY_SPACE}*(\`{3,})${PY_SPACE}*$`)
+const UNINDENTED = new RegExp(`^(?!${PY_SPACE}).`)
 
 type Finding = [lineno: number, kind: string, text: string]
 
@@ -46,14 +49,25 @@ export function findings(bytes: Uint8Array): Finding[] {
   const lines = text.split("\n")
   if (lines.at(-1) === "") lines.pop()
   const out: Finding[] = []
-  let inFence = false
+  // 목록 표시 뒤에서 연 펜스는 안쪽도 검사한다. 닫는 줄을 여는 줄로 잘못 세지 않으려고 자리만 기억한다
+  let fence: { length: number; inList: boolean } | null = null
   lines.forEach((raw, index) => {
     const lineno = index + 1
-    if (FENCE.test(raw)) {
-      inFence = !inFence
-      return
+    // 들여쓰지 않은 줄이 오면 목록이 끝난 것이라 그 안의 펜스도 끝난다
+    if (fence?.inList && UNINDENTED.test(raw)) fence = null
+    if (fence) {
+      if ((FENCE_CLOSE.exec(raw)?.[1].length ?? 0) >= fence.length) {
+        fence = null
+        return
+      }
+      if (!fence.inList) return
+    } else {
+      const open = FENCE_OPEN.exec(raw)
+      if (open) {
+        fence = { length: open[2].length, inList: pyStrip(open[1]) !== "" }
+        if (!fence.inList) return
+      }
     }
-    if (inFence) return
     const line = raw.replace(CODE_SPAN, "")
     for (const [kind, pattern] of [
       ["재트리거 토큰", TRIGGER],

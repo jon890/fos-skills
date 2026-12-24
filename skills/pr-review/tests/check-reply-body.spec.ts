@@ -77,6 +77,17 @@ describe("check_reply_body", () => {
     assert.equal(done.out, `F0:1: 재트리거 토큰 \`/review\`\nF0:8: 재트리거 토큰 \`@claude\`\n${GUIDE}`)
   })
 
+  for (const [name, body, found] of [
+    ["줄 맨 앞의 한 줄짜리 ``` 코드 스팬 뒤", "```a``` 로 바꿨다\n@claude 확인\n", "F0:2: 재트리거 토큰 `@claude`"],
+    ["목록 안에서 연 펜스를 닫은 뒤", "- ```sh\n  npm test\n  ```\n\n#12 확인\n", "F0:5: auto-link `#12`"],
+    ["목록 안에서 닫지 않은 펜스는 목록이 끝나면 닫힌 것이라 그 뒤", "- ```sh\n  npm test\n끝 #1\n```\ncode\n```\n#2\n", "F0:3: auto-link `#1`\nF0:7: auto-link `#2`"],
+    ["백틱 네 개로 연 펜스 안에 세 개가 있고, 닫은 뒤", "````md\n```\n#1\n````\n/review 끝\n", "F0:5: 재트리거 토큰 `/review`"],
+  ]) {
+    test(`${name}의 글도 검사한다`, (t) => {
+      assert.equal(check(t, body).out, `${found}\n${GUIDE}`)
+    })
+  }
+
   test("닫히지 않은 펜스는 끝까지 검사하지 않는다", (t) => {
     const done = check(t, "```\n/review\n#12\n")
     assert.deepEqual([done.code, done.stdout], [0, ""])
