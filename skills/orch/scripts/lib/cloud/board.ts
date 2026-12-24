@@ -23,16 +23,18 @@ export function boardItemOf(repo: string, id: string | null): Record<string, unk
 }
 
 // 지시서의 보드 항목을 찾거나 만들고 브랜치를 적는다. 보드에 두지 않는 지시서이거나 보드가 없으면 null 이다.
-// known 은 대기 항목이 띄울 때 찾아 둔 항목 id, name 은 띄우기의 --name 이다
+// known 은 대기 항목이 띄울 때 찾아 둔 항목 id, name 은 띄우기의 --name 이다. 인계와 맡음 확인은 새 항목 지시서에서도 known 을 본다
 export function cloudBoardItem(repo: string, input: { meta: SpecFrontmatter; text: string; branch: string; known: string | null; name: string }, log: (line: string) => void): string | null {
   const { meta, text, branch, known, name } = input
   if (meta.board.none || !existsSync(boardPath(repo))) return null
   const items = readBoard(boardPath(repo))
-  const asked = meta.board.id ?? known ?? name
+  // 새 항목을 적은 지시서는 맥의 보드 등록처럼 띄우기의 이름으로만 찾는다. known 은 업무나 브랜치가 같은 다른 일이고, 흡수된 옛 id 도 다른 일이다
+  const fresh = meta.board.new === true
+  const asked = fresh ? name : (meta.board.id ?? known ?? name)
   // 기다리는 동안 다른 항목에 합쳐졌으면 흡수한 항목에 적는다
-  const item = itemById(items, asked)
+  const item = fresh ? items.find((row) => row.id === asked) : itemById(items, asked)
   const id = String(item?.id ?? asked)
-  if (item && needsReopen(item, meta.board.id !== undefined, branch)) {
+  if (item && needsReopen(item, fresh || meta.board.id !== undefined, branch)) {
     const { fields, detail } = reopened(item, specSteps(text) ?? defaultSteps(repo))
     write(repo, [{ kind: "set", id, status: "doing", fields: { ...fields, branch }, detail }])
     return id

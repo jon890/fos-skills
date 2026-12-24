@@ -94,8 +94,6 @@ function heldBy(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | 
   // 인계가 끝나면 보드 항목이 지워져 맡음 확인이 볼 이슈가 없다. 이슈를 아는 요청은 ready 가 이슈에서 맡은 쪽을 보므로, 모르는 요청만 넘긴 기록으로 본다
   try {
     if (!row.item || row.cloud?.issue || onBoard(repo, row)) return null
-    // 새 항목을 적은 지시서의 id 는 띄우기의 이름이라, 끝난 인계와 겹쳐도 다른 일이다. 등록한 뒤에 넘겼으면 그때 keepOffCloud 가 표시를 지웠다
-    if (meta.board.new) return null
     const given = readRecords(repo).find((one) => one.role === "send" && one.state === "done" && one.item === row.item)
     return given ? `${given.item} 은 다른 맥에 넘겼다(${given.id}). 맥에서도 띄우지 않으려면 \`orch worker wait-drop ${row.id}\` 로 뺀다` : null
   } catch (error) {

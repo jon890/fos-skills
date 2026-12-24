@@ -17,7 +17,7 @@ import { cloudClone, type CloudStart, type StartInput } from "../../lib/cloud/st
 import { writeRecord } from "../../lib/distribution/handoff-records.ts"
 import { ensure, pathOf } from "../../lib/paths.ts"
 import { saveText } from "../../lib/fs.ts"
-import { admitLaunch, deferLaunch, editLaunchWaits, keepOffCloud, launchWaits, REPLAY_ID, type LaunchRequest, type LaunchWait } from "../../lib/launch/launch-queue.ts"
+import { admitLaunch, deferLaunch, editLaunchWaits, launchWaits, REPLAY_ID, type LaunchRequest, type LaunchWait } from "../../lib/launch/launch-queue.ts"
 import { liveSpecPaths } from "../../lib/spec/spec.ts"
 import { ownMark } from "../../lib/spec/common-document.ts"
 import type { RunResult } from "../../lib/proc.ts"
@@ -208,18 +208,17 @@ test("다른 맥이 받아 가 보드에서 지워진 기능은 시작하지 않
   assert.deepEqual([started.length, waiting()], [1, []])
 })
 
-test("전에 다른 맥에 넘긴 항목과 이름만 같은 새 항목 요청은 시작하고, 기다리는 동안 그 항목을 넘기면 시작하지 않는다", async () => {
-  writeRecord(world.repo, { id: "ho-20261207000000-abcd", role: "send", state: "done", item: "a", branch: "feat/old" } as Parameters<typeof writeRecord>[1])
+test("새 항목 요청은 이름만 같은 끝난 인계가 있어도 시작하고, 브랜치가 같은 기존 항목을 넘겼으면 시작하지 않는다", async () => {
+  const given = (item: string) => writeRecord(world.repo, { id: `ho-20261207000000-${item}`, role: "send", state: "done", item, branch: "" } as Parameters<typeof writeRecord>[1])
+  given("aaaa")
+  given("bbbb")
   board()
-  const row = () => wait("a", { item: "a", spec: withBoard("new: true") })
-  await queue(world.repo, row())
-  await world.run(() => keepOffCloud(world.repo, { ids: ["a"], issue: null }))
+  // 띄우기는 브랜치나 업무가 같은 기존 항목을 찾았을 때만 item 을 적는다
+  const other = cloudSpec(world.repo, "b", { lines: ["cloud: true", "board: { new: true }"] })
+  await queue(world.repo, wait("a", { spec: withBoard("new: true"), args: ["--name", "aaaa"] }), wait("b", { spec: other, item: "bbbb", registeredAt: 1_799_999_000_001 }))
   await tick()
-  assert.deepEqual([started.length, waiting()], [0, ["a"]])
-  await editLaunchWaits(world.repo, (rows) => void rows.splice(0))
-  await queue(world.repo, row())
-  await tick()
-  assert.deepEqual([started.length, waiting()], [1, []])
+  assert.deepEqual([states(), waiting(), recordOf().item], [["a running"], ["b"], "aaaa"])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /bbbb 은 다른 맥에 넘겼다/)
 })
 
 test("인계를 쓴 저장소에서 보드 항목 없이 이슈만 준비한 작업은 이슈의 맡은 쪽을 확인하지 못하면 시작하지 않는다", async () => {

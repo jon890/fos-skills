@@ -134,7 +134,7 @@ function recordTry(row: LaunchWait, failure: Pick<LastTry, "reason" | "cause" | 
   row.lastTry = { ...failure, at, ...(lockBusy ? { busySince: row.lastTry?.busySince ?? at } : {}) }
 }
 
-// 요청의 클라우드 표시와 그때의 보드 항목 id 를 대기 항목에 옮긴다. 클라우드에서 되돌아온 항목에는 다시 적지 않는다. 적으면 틱마다 실패를 되풀이한다
+// 요청의 클라우드 표시를 대기 항목에 옮긴다. 클라우드에서 되돌아온 항목에는 다시 적지 않는다. 적으면 틱마다 실패를 되풀이한다
 function markCloud(row: LaunchWait, request: LaunchRequest): void {
   delete row.cloud
   delete row.cloudPending
@@ -142,10 +142,6 @@ function markCloud(row: LaunchWait, request: LaunchRequest): void {
   if (row.cloudReturned !== undefined) return
   if (request.cloud) row.cloud = request.cloud
   else if (request.cloudPending) row.cloudPending = true
-  else return
-  // 클라우드 시작은 이 id 의 보드 항목에 적는다. 표시 없이 기다리던 줄에는 맥의 띄우기가 찾은 다른 항목이 적혀 있을 수 있다
-  if (request.item === undefined) delete row.item
-  else row.item = request.item
 }
 
 // 같은 작업이 클라우드에서 돌아 띄우지 않는다

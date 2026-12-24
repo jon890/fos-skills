@@ -404,8 +404,10 @@ export async function handingOver<T>(env: Env, itemId: string, act: () => T): Pr
 function refuseCloud(repo: string, item: Record<string, unknown>): void {
   const ids = [item.id, ...absorbedIds(item)]
   const key = issueKey(item.issue)
-  // 보드에 두지 않는 작업은 기록에 항목이 없어 이슈로도 본다
-  const row = unfinishedClouds(repo).find((entry) => (entry.item !== null && ids.includes(entry.item)) || (key !== null && issueKey(entry.row.cloud?.issue) === key))
+  // 보드에 두지 않는 작업은 기록에 항목이 없어 이슈로도 보고, 새 항목을 적은 작업은 다른 항목과 브랜치가 같을 수 있어 브랜치로도 본다
+  const row = unfinishedClouds(repo).find(
+    (entry) => (entry.item !== null && ids.includes(entry.item)) || (!!item.branch && entry.specBranch === item.branch) || (key !== null && issueKey(entry.row.cloud?.issue) === key),
+  )
   if (row) throw new Refused(`${item.id} 에 클라우드에서 끝나지 않은 작업(${row.id}, ${row.state})이 있다. PR 이 끝나거나 \`orch worker cloud-done --id ${row.id}\` 로 끝낸 뒤 넘긴다`)
 }
 

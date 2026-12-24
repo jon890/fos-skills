@@ -41,7 +41,7 @@ test("보드에 두지 않는 지시서와 보드가 없는 저장소는 항목�
 test("이미 있는 항목에는 빈 브랜치 칸만 채우고 제목과 다른 브랜치를 바꾸지 않는다", () => {
   board({ id: "feat-a", title: "사용자 제목", status: "doing", progress: "0/1" }, { id: "feat-b", title: "묶음", status: "doing", progress: "0/1", branch: "feat/other" })
   assert.equal(item("id: feat-a"), "feat-a")
-  assert.equal(item("new: true", "feat-b"), "feat-b")
+  assert.equal(item("id: feat-b"), "feat-b")
   assert.deepEqual(
     rows().map((row) => [row.title, row.branch]),
     [
@@ -53,10 +53,35 @@ test("이미 있는 항목에는 빈 브랜치 칸만 채우고 제목과 다른
 
 test("기다리는 동안 다른 항목에 합쳐진 작업은 흡수한 항목에 적고 새 항목을 만들지 않는다", () => {
   board({ id: "merged", title: "합친 항목", status: "doing", progress: "0/1", absorbed: ["feat-a"] })
-  assert.equal(item("new: true", "feat-a"), "merged")
+  assert.equal(item("id: feat-a"), "merged")
   assert.deepEqual(
     rows().map((row) => [row.id, row.branch]),
     [["merged", "feat/a"]],
+  )
+})
+
+test("새 항목을 적은 지시서는 브랜치가 같은 기존 항목이나 같은 이름을 흡수한 항목이 있어도 띄우기의 이름으로 새 항목을 만든다", () => {
+  const old = { id: "old", title: "앞선 일", status: "doing", progress: "0/1" }
+  board({ ...old, branch: "feat/a" }, { ...old, id: "merged", absorbed: ["a"] })
+  assert.equal(item("new: true", "old"), "a")
+  assert.deepEqual(
+    rows().map((row) => [row.id, row.branch]),
+    [
+      ["old", "feat/a"],
+      ["merged", undefined],
+      ["a", "feat/a"],
+    ],
+  )
+  assert.equal(item("new: true", "old"), "a", "다시 해도 만든 항목을 찾는다")
+  assert.equal(rows().length, 3)
+})
+
+test("새 항목의 이름이 끝난 항목과 같으면 그 항목을 다시 열어 작업이 보드에 보인다", () => {
+  board({ id: "a", title: "끝난 일", status: "done", branch: "feat/old", pr: "3" })
+  assert.equal(item("new: true"), "a")
+  assert.deepEqual(
+    rows().map((row) => [row.status, row.branch, row.pr || "", String(row["merged-pr"])]),
+    [["doing", "feat/a", "", "3"]],
   )
 })
 
