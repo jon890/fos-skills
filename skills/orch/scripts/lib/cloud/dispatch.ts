@@ -92,7 +92,9 @@ const nameOf = (row: LaunchWait): string => optionValue(row.args, "--name") ?? r
 
 function nameTaken(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | null {
   const taken = takenItem(repo, meta, nameOf(row))
-  return taken ? `새 항목의 이름이 이미 있는 보드 항목 ${taken} 와 겹친다. 클라우드에서 시작하려면 \`orch worker wait-drop ${row.id}\` 로 빼고 다른 --name 으로 띄운다` : null
+  return taken
+    ? `새 항목의 이름이 이미 있는 보드 항목 ${taken} 와 겹친다. 클라우드에서 시작하려면 \`orch worker wait-drop ${row.id}\` 로 빼고, 다른 일이면 다른 --name 으로, 같은 일이면 지시서에 \`board: { id: ${taken} }\` 를 적어 띄운다`
+    : null
 }
 
 function heldBy(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | null {

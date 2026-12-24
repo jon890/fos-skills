@@ -23,12 +23,13 @@ export function boardItemOf(repo: string, id: string | null): Record<string, unk
 }
 
 // 새 항목을 적은 지시서의 이름과 겹치는 다른 일의 보드 항목 id. 겹친 항목에 적으면 그 항목의 이슈, 맡음, 인계와 섞인다.
-// 지시서와 브랜치가 같거나, 같은 브랜치의 지시서로 클라우드에서 돌았던 항목이면 같은 일이다. 뒤의 항목은 PR 을 찾으면서 브랜치가 실제 이름으로 바뀌었을 수 있다
+// 지시서와 브랜치가 같거나, 같은 브랜치의 지시서로 클라우드에서 돌았던 항목이면 같은 일이다. 뒤의 항목은 PR 을 찾으면서 브랜치가 실제 이름으로 바뀌었을 수 있다.
+// 지금 시작하는 작업의 기록은 아직 터미널을 열지 않아(launchedAt 이 null) 근거로 쓰지 않는다
 export function takenItem(repo: string, meta: SpecFrontmatter, name: string): string | null {
   if (!meta.board.new || !existsSync(boardPath(repo))) return null
   const id = newBoardItemId(repo, name, name)
   const item = readBoard(boardPath(repo)).find((row) => row.id === id)
-  if (!item || item.branch === meta.branch || cloudRecords(repo).some((row) => row.item === id && row.specBranch === meta.branch)) return null
+  if (!item || item.branch === meta.branch || cloudRecords(repo).some((row) => row.launchedAt !== null && row.item === id && row.specBranch === meta.branch)) return null
   return String(id)
 }
 

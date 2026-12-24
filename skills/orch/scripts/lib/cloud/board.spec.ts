@@ -96,8 +96,14 @@ test("새 항목의 이름이 브랜치가 다른 항목과 겹치면 적지 않
   board({ id: "a", title: "앞선 일", status: "doing", progress: "0/1", branch: "claude/feat-a" })
   const before = rows()
   assert.throws(() => item("new: true"), /이름이 이미 있는 보드 항목 a 와 겹친다/)
+  const record = (launchedAt: number | null) =>
+    world.run(() =>
+      editCloudRecords(world.repo, (all) => void all.splice(0, all.length, cloudRow("c", world.repo, { state: launchedAt ? "ended" : "starting", launchedAt, item: "a", specBranch: "feat/a" }))),
+    )
+  record(null)
+  assert.throws(() => item("new: true"), /겹친다/, "지금 시작하는 작업의 기록은 근거가 아니다")
   assert.deepEqual(rows(), before)
-  world.run(() => editCloudRecords(world.repo, (all) => void all.push(cloudRow("c", world.repo, { state: "ended", item: "a", specBranch: "feat/a" }))))
+  record(1)
   assert.equal(item("new: true"), "a")
   assert.equal(rows().length, 1)
 })
