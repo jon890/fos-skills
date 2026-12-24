@@ -48,7 +48,7 @@ import {
 } from "../../core/issue-text.ts"
 import { boardPath, writeBoard } from "./board-file.ts"
 import { boardSteps, readBoard, specItemId } from "./board.ts"
-import { claimIssue, ClaimError, claimText, currentLogin, failLine, parseIssueUrl, permissionReader, readClaims, sameSide, syncClaim, type ClaimContext } from "../distribution/claims.ts"
+import { claimIssue, ClaimError, claimText, currentLogin, failLine, parseIssueUrl, permissionReader, readClaims, sameSide, syncClaim, TIMED_OUT, type ClaimContext } from "../distribution/claims.ts"
 import { ConfigError, loadConfig } from "../config.ts"
 import { locked } from "../flock.ts"
 import { realPath, savedText, saveText } from "../fs.ts"
@@ -770,7 +770,7 @@ function attachLocked(repo: string, input: AttachInput): Outcome {
   if (target.repo.toLowerCase() !== slug.toLowerCase()) return refuse(`이슈 저장소(${target.repo})가 기능 폴더 저장소(${slug})와 다르다`)
   const facts = ghRepoFacts(input.featureRepo, slug)
   const allowed = input.source === "task" ? taskRepoAllowed(facts, m.owner) : repoAllowed(facts, m.owner)
-  if (!allowed.ok) return refuse(allowed.reason, facts.failure)
+  if (!allowed.ok) return refuse(facts.failure === "timeout" ? `${allowed.reason}: ${TIMED_OUT}` : allowed.reason, facts.failure)
   if (ctx.board && input.item) {
     const item = boardItem(repo, input.item)
     if (!item) return refuse(`보드에 항목이 없다: ${input.item}`)

@@ -113,7 +113,7 @@ test("이슈 줄로 붙이다 저장소의 공개 여부 조회에서 시간을 
   const f = withSeven()
   const first = await attachSeven(f, { method: "repos.info", failure: { kind: "timeout" } })
   assert.deepEqual([first.ok, first.failure], [false, "timeout"])
-  assert.match(first.lines.join("\n"), /공개 여부를 읽지 못했다/)
+  assert.match(first.lines.join("\n"), /공개 여부를 읽지 못했다: 제한 시간 안에 답하지 않았다$/)
   assert.equal(ghState(f).issues[`${SLUG}#7`].comments.length, 0)
 })
 

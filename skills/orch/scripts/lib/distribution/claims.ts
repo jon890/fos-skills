@@ -129,12 +129,14 @@ function withoutBody(command: string): string {
   return command.replace(/ body=[\s\S]*?(?= --jq |$)/u, "")
 }
 
+export const TIMED_OUT = "제한 시간 안에 답하지 않았다"
+
 // 실패한 gh 의 첫 줄. 시간을 넘긴 호출은 출력이 비거나 받다 만 응답이라 원인을 적고 stderr 만 덧붙인다
 export function failLine(f: GhFailure): string {
   const first = (text: string) => text.trim().split("\n")[0]
   if (f.kind !== "timeout") return first(f.stderr || f.stdout)
   const line = first(f.stderr)
-  return `제한 시간 안에 답하지 않았다${line ? `: ${line}` : ""}`
+  return `${TIMED_OUT}${line ? `: ${line}` : ""}`
 }
 
 export type ClaimContext = { cwd: string; issue: IssueRef; self: SelfMac; login: string }
