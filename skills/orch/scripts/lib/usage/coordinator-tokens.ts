@@ -227,7 +227,7 @@ export function createCoordinatorReader() {
         if (!total || !Number.isFinite(at)) return
         const cached = num(total.cached_input_tokens)
         const now: Tokens = { input: Math.max(0, num(total.input_tokens) - cached), output: num(total.output_tokens), cache_read: cached, cache_write: 0 }
-        if (codexRestarted(c.last, now)) c.last = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+        if (codexRestarted(now)) c.last = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
         const delta: Tokens = { input: now.input! - c.last.input!, output: now.output! - c.last.output!, cache_read: now.cache_read! - c.last.cache_read!, cache_write: 0 }
         // 같은 누적값을 다시 낸 사건은 턴이 아니다
         if (delta.input! <= 0 && delta.output! <= 0 && delta.cache_read! <= 0) return

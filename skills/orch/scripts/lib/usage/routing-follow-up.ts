@@ -34,7 +34,8 @@ function refersTo(text: string, original: OriginalMerge, target: Target): boolea
   return new RegExp(`(?:^|[^\\w/])#${original.pr}(?!\\d)`).test(references) || (!!original.merge_sha && new RegExp(`\\b${original.merge_sha}\\b`, "i").test(references))
 }
 
-// 원 PR 자신의 커밋. 통합 브랜치의 PR 에는 원 PR 의 머지 커밋(GitHub 가 정한 첫 줄)이나 squash 커밋(PR 제목과 번호)이 그대로 들어 있다
+// 원 PR 자신의 커밋. 통합 브랜치의 PR 에는 원 PR 의 머지 커밋(GitHub 가 정한 첫 줄)이나 squash 커밋(PR 제목과 번호)이 그대로 들어 있다.
+// 끝의 번호만 같은 커밋은 원 PR 을 고친다고 적은 것일 수 있어 뺄 수 없다. 그래서 PR 제목과 다른 제목으로 squash 한 커밋은 여전히 재수정으로 센다
 function ownCommit(message: string, original: OriginalMerge): boolean {
   const first = message.split(/\r?\n/, 1)[0].trim()
   return first.startsWith(`Merge pull request #${original.pr} from `) || (!!original.pr_title && first === `${original.pr_title.trim()} (#${original.pr})`)

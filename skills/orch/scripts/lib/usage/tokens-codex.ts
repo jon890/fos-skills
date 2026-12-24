@@ -62,9 +62,8 @@ function parseRollout(text: string) {
 }
 
 type Counts = Pick<Tokens, "input" | "output" | "cache_read">
-const totalOf = (t: Counts): number => (t.input ?? 0) + (t.output ?? 0) + (t.cache_read ?? 0)
-// 누적값이 앞 값보다 줄었으면 Codex 가 0 부터 다시 쌓은 것이다
-export const codexRestarted = (before: Counts, now: Counts): boolean => totalOf(now) < totalOf(before)
+// Codex 가 누적값을 되돌린 사건인가. 되돌린 값은 늘 0 이다. 0 이 아닌 값으로 준 것은 두 프로세스가 한 rollout 에 번갈아 쓴 것일 수 있어 되돌린 것으로 보지 않는다
+export const codexRestarted = (now: Counts): boolean => !now.input && !now.output && !now.cache_read
 
 export function codexUsage(w: Window, readFile: SessionFileReader = readSessionFile): SessionUsage | null {
   const spent: UsageTurn[] = []
@@ -102,7 +101,7 @@ export function codexUsage(w: Window, readFile: SessionFileReader = readSessionF
         for (const turn of rollout.turns) {
           if (!(turn.at < w.until)) continue
           const now = { input: turn.tokens.input ?? 0, output: turn.tokens.output ?? 0, cache_read: turn.tokens.cache_read ?? 0 }
-          if (codexRestarted(before, now)) before = { input: 0, output: 0, cache_read: 0 }
+          if (codexRestarted(now)) before = { input: 0, output: 0, cache_read: 0 }
           spent.push({
             model: turn.model,
             sub: rollout.sub,

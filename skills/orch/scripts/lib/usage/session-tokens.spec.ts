@@ -149,6 +149,18 @@ test("Codex 누적값이 세션 도중 0 으로 돌아가도 앞뒤 토큰을 �
   assert.deepEqual(sessionTokens("codex", window), { input: 490, output: 115, cache_read: 660, cache_write: 0 })
 })
 
+test("Codex 누적값이 0 이 아닌 값으로 줄면 다시 쌓은 것으로 보지 않는다", () => {
+  // 한 세션을 두 터미널이 돌면 두 프로세스의 누적값이 번갈아 적힐 수 있다. 줄 때마다 누적값 전체를 다시 더하면 몇 배가 된다
+  const day = join(dir, "home", ".codex", "sessions", "2026/12/11")
+  mkdirSync(day, { recursive: true })
+  const inputs = [1000, 1100, 1050, 1200, 1100, 1300]
+  writeFileSync(
+    join(day, "rollout-a.jsonl"),
+    lines([{ type: "session_meta", payload: { cwd: worktree, timestamp: "2026-12-11T01:01:00Z" } }, ...inputs.map((input, i) => total(`2026-12-11T01:1${i}:00Z`, input, 0, 0))]),
+  )
+  assert.deepEqual(sessionTokens("codex", window), { input: 1300, output: 0, cache_read: 0, cache_write: 0 })
+})
+
 test("기간의 끝 다음 날짜 폴더에 적힌 Codex rollout 도 읽는다", () => {
   // 로컬 날짜 폴더(UTC+9)다. 기간의 끝은 12-11T15:30Z 라 로컬로는 12-12 다
   const day = join(dir, "home", ".codex", "sessions", "2026/12/12")
