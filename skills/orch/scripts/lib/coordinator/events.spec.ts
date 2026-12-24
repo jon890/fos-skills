@@ -486,6 +486,18 @@ describe("잠금", () => {
     assert.deepEqual(readdirSync(dir), [], "처음 읽은 죽은 잠금이 지워지지 않았다")
   })
 
+  test("내용이 같아도 판정에 쓴 수정 시각과 다르면 같은 pid 의 새 주인이 쥔 잠금이라 되돌린다", () => {
+    const repo = makeRepo()
+    const lock = lockFile(repo, "tick")
+    mkdirSync(join(lock, ".."), { recursive: true })
+    writeFileSync(lock, "424242")
+    const now = statSync(lock).mtimeMs
+    assert.equal(reclaim(lock, "424242", now - 60_000), "wait")
+    assert.deepEqual([readFileSync(lock, "utf8"), statSync(lock).mtimeMs], ["424242", now])
+    assert.equal(reclaim(lock, "424242", now), "retry")
+    assert.equal(existsSync(lock), false)
+  })
+
   test("살아 있는 pid 의 잠금이 있으면 기다리고 그 잠금을 지운 뒤에 핸들러가 돈다", async () => {
     const repo = makeRepo()
     let started = 0

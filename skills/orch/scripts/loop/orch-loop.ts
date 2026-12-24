@@ -186,7 +186,7 @@ import { DEFAULT_ALIVE_SEC } from "../lib/coordinator/loop.ts"
 import { signalCode, stopping, withRun } from "../lib/proc.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
 import { setNoticeOwner } from "../lib/coordinator/run-notice.ts"
-import { aliveSec, foreground, handleSignals, start, status, stop, Usage, watchParent } from "./lifecycle.ts"
+import { aliveSec, foreground, givenParent, handleSignals, start, status, stop, Usage, watchParent } from "./lifecycle.ts"
 import type { ParentGuard, TickRunner } from "./lifecycle.ts"
 import { runAutoMerge } from "./steps/auto-merge.ts"
 import { runBotPrs } from "./steps/bot-prs.ts"
@@ -462,7 +462,7 @@ async function executeMain(argv: string[], entrypoint: string, tickRunner?: Tick
   if (mode === "start") return start(ctx, entrypoint, { takeOver: values["take-over"] as boolean, confirmed: (values.confirmed as string | undefined)?.trim() ?? null })
   handleSignals()
   if (mode === "tick") {
-    return tick(ctx, tickNumber, values.slow ? "slow" : values.fast ? "fast" : "all", watchParent())
+    return tick(ctx, tickNumber, values.slow ? "slow" : values.fast ? "fast" : "all", watchParent(undefined, givenParent() ?? undefined))
   }
   return foreground(ctx, values.once as boolean, interval, entrypoint, tickRunner)
 }

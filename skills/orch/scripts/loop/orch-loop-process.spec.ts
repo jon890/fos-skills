@@ -4,7 +4,8 @@
 // 여러 Run 의 --start 와 --stop 경합은 orch-loop-process-race.spec.ts 에 있다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, rmSync, statSync, utimesSync } from "node:fs"
+import fs, { existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { describe, test } from "node:test"
@@ -136,6 +137,24 @@ describe("단계 사이의 부모 확인", () => {
     assert.deepEqual(r.calls, [`stop SIGHUP ${STOP_GRACE_MS}`, "exit 129"])
   })
 
+  test("틱 자식이 부모를 보기 전에 부모가 죽어 ppid 가 이미 바뀌었어도, 부모가 넘긴 pid 와 달라 첫 단계를 시작하지 않는다", async () => {
+    board()
+    const r = recorder()
+    r.release()
+    const done = await withExit(r.hooks, () => loop(["--run", "r", "--tick", "--tick-number", "1"], { ORCH_LOOP_PARENT: "910001" }))
+    assert.equal(done.code, 129, done.stdout + done.stderr)
+    assert.equal(argsOf("board").length, 0, "부모가 죽은 뒤 단계를 시작했다")
+  })
+
+  test("부모는 틱 자식에게 자기 pid 를 넘긴다", async () => {
+    const given: unknown[] = []
+    await loop(["--run", "r", "--foreground", "--once"], {}, async (_args, opts) => {
+      given.push(opts.env?.ORCH_LOOP_PARENT)
+      return { code: 0, stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors: {} })}\n`, stderr: "", timedOut: false }
+    })
+    assert.deepEqual(given, [String(process.pid)])
+  })
+
   test("보드 동기화 중에 부모가 KILL 로 죽으면 틱은 정리를 시작하지 않고 결과 줄 없이 129 로 끝난다", async () => {
     board()
     const r = recorder()
@@ -193,6 +212,21 @@ describe("다시 쓰인 pid 의 잠금", () => {
   const BEFORE = new Date("2026-12-01T00:00:00Z")
   const AFTER = new Date("2026-12-15T00:00:00Z")
   const loopIn = (pid: number, of: string) => world.entries.set(pid, { command: `node /x/orch-loop.ts --repo ${of} --foreground`, alive: true, signals: [] })
+  // 저장소를 알 수 있게 둘 다 .git 폴더를 둔다
+  function otherRepo(): string {
+    const other = join(tmp, "other")
+    for (const dir of [other, repo]) mkdirSync(join(dir, ".git"), { recursive: true })
+    return other
+  }
+  // 다른 루프가 ps 로 옛 주인을 보는 사이, 같은 pid 를 다시 받은 새 루프가 그 잠금을 이어받는다
+  function takenDuringPs(lock: string, pid: number): void {
+    const ps = world.ps.bind(world)
+    world.ps = (args) => {
+      const seen = ps(args)
+      if (args[args.indexOf("-p") + 1] === String(pid)) utimesSync(lock, new Date(), new Date())
+      return seen
+    }
+  }
   function lockAt(name: string, pid: number, at: Date): string {
     const file = orchFile("state", name)
     write(file, String(pid))
@@ -201,8 +235,7 @@ describe("다시 쓰인 pid 의 잠금", () => {
   }
 
   test("loop.lock 의 pid 를 다른 저장소의 루프가 받았으면 회수하고 돌며, 그 루프를 건드리지 않는다", async () => {
-    const other = join(tmp, "other")
-    mkdirSync(other)
+    const other = otherRepo()
     loopIn(910_001, other)
     lockAt("loop.lock", 910_001, AFTER)
     const done = await loop(["--run", "r", "--foreground", "--once"])
@@ -229,6 +262,43 @@ describe("다시 쓰인 pid 의 잠금", () => {
     assert.ok(during > AFTER.getTime(), `틱이 도는 동안 잠금의 수정 시각: ${new Date(during).toISOString()}`)
   })
 
+  test("옛 잠금을 회수하려는 사이 같은 pid 를 받은 새 루프가 그 잠금을 이어받으면, 지우지 않고 LOOP-RUNNING 과 4 로 물러난다", async () => {
+    loopIn(910_001, repo)
+    const lock = lockAt("loop.lock", 910_001, BEFORE)
+    takenDuringPs(lock, 910_001)
+    const done = await loop(["--run", "r", "--foreground", "--once"])
+    assert.equal(done.code, 4, done.stdout + done.stderr)
+    assert.equal(readFileSync(lock, "utf8"), "910001")
+  })
+
+  test("같은 pid 의 옛 잠금을 이어받는 사이 다른 루프가 회수해 새로 쥐었으면, 그 루프에 지고 4 로 물러난다", async (t) => {
+    loopIn(910_001, repo)
+    const lock = lockAt("loop.lock", process.pid, BEFORE)
+    const touch = fs.utimesSync
+    const mocked = t.mock.method(fs, "utimesSync", (path: string, atime: Date, mtime: Date) => {
+      touch(path, atime, mtime)
+      if (path === lock) write(lock, "910001")
+    })
+    syncBuiltinESMExports()
+    try {
+      const done = await loop(["--run", "r", "--foreground", "--once"])
+      assert.equal(done.code, 4, done.stdout + done.stderr)
+    } finally {
+      mocked.mock.restore()
+      syncBuiltinESMExports()
+    }
+    assert.equal(readFileSync(lock, "utf8"), "910001")
+  })
+
+  test("등록 잠금을 회수하려는 사이 같은 pid 의 새 주인이 다시 쥐었으면 지우지 않고 기다린다", async () => {
+    const other = world.otherProcess()
+    const lock = lockAt("loop-runs.lock", other, BEFORE)
+    takenDuringPs(lock, other)
+    const done = await loop(["--run", "r", "--start"], { ORCH_LOOP_RUNS_LOCK_WAIT_SEC: "0.3" })
+    assert.doesNotMatch(done.stdout, /^LOOP-STARTED /m)
+    assert.equal(readFileSync(lock, "utf8"), String(other))
+  })
+
   test("등록 잠금의 pid 를 다른 프로세스가 받았으면 기다리지 않고 회수해 루프를 띄운다", async () => {
     const other = world.otherProcess()
     lockAt("loop-runs.lock", other, BEFORE)
@@ -238,8 +308,7 @@ describe("다시 쓰인 pid 의 잠금", () => {
   })
 
   test("--stop 은 loop.json 의 pid 를 다른 저장소의 루프가 받았으면 TERM 을 보내지 않는다", async () => {
-    const other = join(tmp, "other")
-    mkdirSync(other)
+    const other = otherRepo()
     loopIn(910_001, other)
     write(orchFile("state", "loop.json"), JSON.stringify({ pid: 910_001, run: "r", runs: ["r"], repo, started_at: AFTER.toISOString(), alive_at: BEFORE.toISOString() }))
     lockAt("loop.lock", 910_001, AFTER)

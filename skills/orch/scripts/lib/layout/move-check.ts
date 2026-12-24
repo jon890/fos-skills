@@ -240,11 +240,12 @@ function takePidLock(place: Place, name: "takeover.lock" | "loop-runs.lock" | "l
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
       }
       if (mine(lock)) return "mine"
+      const at = modifiedAt(lock)
       const seen = existsSync(lock) ? readFileSync(lock, "utf8") : null
       if (seen === null) continue
       const pid = Number(seen.trim() || Number.NaN)
-      if (Number.isInteger(pid) ? holds(pid, modifiedAt(lock)) : holderOf(lock) !== null) return null
-      if (reclaim(lock, seen) === "wait") return null
+      if (Number.isInteger(pid) ? holds(pid, at) : holderOf(lock) !== null) return null
+      if (reclaim(lock, seen, at) === "wait") return null
     }
     return null
   })
