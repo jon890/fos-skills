@@ -286,9 +286,12 @@ function nearDone(state: StepState, checks: { pending: number; missing: readonly
   return !state.o.wait && checks.pending > 0 && checks.pending + checks.missing.length <= NEAR_DONE_CHECKS
 }
 
-const REST_DONE = ["success", "neutral", "skipped"]
+// 새 실행에 밀려 취소된 실행은 REST 응답만으로 진짜 취소와 나눌 수 없다. 끝난 것으로 보고 판정은 롤업에 맡긴다
+const REST_DONE = ["success", "neutral", "skipped", "cancelled"]
+// 롤업에서 끝난 체크의 status. 커밋 상태는 status 자리에 state 가 온다
+const ROLLUP_DONE = ["COMPLETED", "SUCCESS", "FAILURE", "ERROR"]
 
-// 기다리던 체크가 모두 통과로 끝났는지 REST 로 본다. 다시 읽을 때를 정하는 데만 쓰고 머지 판정에는 쓰지 않는다.
+// 기다리던 체크가 모두 통과나 취소로 끝났는지 REST 로 본다. 다시 읽을 때를 정하는 데만 쓰고 머지 판정에는 쓰지 않는다.
 // 직전 롤업에서 이미 끝난 체크와 실패를 허용한 체크(allowed)는 끝났는지만 본다. 롤업 판정이 실패로 세지 않는 체크 때문에 끝난 것을 놓치지 않게 한다.
 // 기다리던 체크나 새로 붙은 체크가 실패했거나 다 읽지 못하면 거짓이고, 부르는 쪽은 보통 간격의 롤업 조회에서 판정한다
 function restDone(state: StepState, checks: { checks: readonly { name: string; status: string | null }[]; missing: readonly string[] }, allowed: readonly string[]): boolean {
@@ -301,7 +304,7 @@ function restDone(state: StepState, checks: { checks: readonly { name: string; s
     if (!Array.isArray(body?.check_runs) || body.total_count !== body.check_runs.length) return false
     const runs = body.check_runs as { id?: unknown; name?: unknown; status?: unknown; conclusion?: unknown }[]
     if (!runs.every((run) => run.status === "completed")) return false
-    const awaited = [...checks.missing, ...checks.checks.filter((check) => check.status !== "COMPLETED" && check.status !== "SUCCESS").map((check) => check.name)]
+    const awaited = [...checks.missing, ...checks.checks.filter((check) => !ROLLUP_DONE.includes(check.status ?? "")).map((check) => check.name)]
     // 이름이 같은 실행이 여럿이면 가장 새 실행을 본다. 새 실행에 밀려 취소된 옛 실행이 남아 있을 수 있다
     const latest = new Map<string, (typeof runs)[number]>()
     for (const run of runs) {
@@ -314,8 +317,11 @@ function restDone(state: StepState, checks: { checks: readonly { name: string; s
     if (left.length === 0) return true
     // 체크 실행이 아니라 커밋 상태로 올라오는 체크
     const statuses = github().checks.commitStatuses(ref, p.ph, read)
-    const combined = statuses.ok ? (statuses.value as { state?: unknown; statuses?: { context?: unknown }[] } | null) : null
-    return combined?.state === "success" && left.every((name) => (combined.statuses ?? []).some((status) => status.context === name))
+    const combined = statuses.ok ? (statuses.value as { statuses?: { context?: unknown; state?: unknown }[] } | null) : null
+    return left.every((name) => {
+      const state = (combined?.statuses ?? []).find((status) => status.context === name)?.state
+      return state === "success" || (allowed.includes(name) && (state === "failure" || state === "error"))
+    })
   } catch (error) {
     // REST 한도에 걸려도 큐를 세우지 않는다. 판정은 롤업으로 한다
     if (error instanceof GhRateLimit) return false
