@@ -10,7 +10,7 @@ import type { TestContext } from "node:test"
 import { isLoopProcess, loopFile, tickPids, loopStatus, recheckMs, registerRun, registeredRuns } from "./loop.ts"
 import { withRun } from "../proc.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
-import { repoGit } from "../../../tests/helpers/repo-git.ts"
+import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 
 let tmp: string
 let repo: string
@@ -149,12 +149,34 @@ describe("loopStatus", () => {
   test("다른 저장소의 루프가 pid 를 다시 받았으면 이 저장소의 루프가 아니고, 저장소를 알 수 없으면 루프로 본다", (t) =>
     faked(() => {
       const other = join(tmp, "other")
-      mkdirSync(other)
+      for (const dir of [other, repo]) mkdirSync(join(dir, ".git"), { recursive: true })
       const command = (args: string) => `node /x/orch-loop.ts ${args} --foreground`
       fakeProcesses(t, { 1001: command(`--repo ${repo} --run r`), 1002: command(`--repo ${other}`), 1003: command("--repo ."), 1004: command(`--repo ${tmp}/none`) })
       const verdicts = [1001, 1002, 1003, 1004].map((pid) => isLoopProcess(pid, { repo, since: Number.NaN }))
       assert.deepEqual(verdicts, [true, false, true, true])
     }))
+
+  test("git 이 저장소를 찾지 못하면 다른 저장소로 보지 않고 루프로 본다. 워크트리의 .git 만 지워졌거나 git 이 잠깐 실패한 때다", (t) => {
+    mkdirSync(join(repo, ".git"))
+    const [broken, linked] = [join(tmp, "broken"), join(tmp, "linked")]
+    mkdirSync(broken)
+    linkedWorktree(repo, linked)
+    const command = (dir: string) => `node /x/orch-loop.ts --repo ${dir} --foreground`
+    fakeProcesses(t, { 1001: command(broken), 1002: command(linked), 1003: command(repo) })
+    const judge = (pid: number, own: string) => isLoopProcess(pid, { repo: own, since: Number.NaN })
+    assert.equal(
+      faked(() => judge(1001, repo)),
+      true,
+      ".git 이 없는 폴더",
+    )
+    // git 이 모두 실패한다. 연결된 워크트리의 주 checkout 을 알 수 없다
+    const noGit: Runner = (argv, opts) => (argv[0] === "git" ? { code: 128, stdout: "", stderr: "fatal\n", timedOut: false } : runner(argv, opts))
+    assert.deepEqual(
+      withRun(noGit, () => [judge(1002, repo), judge(1003, linked)]),
+      [true, true],
+      "git 실패",
+    )
+  })
 
   test("루프가 떠 있던 시각보다 늦게 시작한 프로세스는 pid 를 다시 받은 것이라 그 루프가 아니다", (t) =>
     faked(() => {
