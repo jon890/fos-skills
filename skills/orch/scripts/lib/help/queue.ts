@@ -25,7 +25,7 @@ export const QUEUE_GUIDE = `준비됨을 받은 뒤 머지 전 확인
 export const MERGE: HelpDoc = {
   command: "orch queue merge",
   purpose:
-    "PR 을 순서대로 머지하고 PR 마다 머지 뒤 마무리(queue finish)를 함께 건다. 오래 걸리니 Bash 의 run_in_background 로 건다(& 와 nohup 은 쓰지 않는다). 머지할 순서대로 주고, 앞 PR 에 기대는 PR 은 --chain 으로 묶는다. 작은 PR 도 gh pr merge 대신 이것으로 머지한다. 명령줄에 없는 큐 옵션은 설정 queue 절에서 채운다. 빠진 PR 만 다시 걸어도 마무리는 겹쳐 돌지 않는다. PR 하나는 도는 큐가 먼저 머지할 수 있다(JOIN-MERGED). API-WAIT, JOIN-DECLINED, QUEUE-WAIT 는 기다리는 중이니 끄거나 다시 걸지 않는다.",
+    "PR 을 순서대로 머지하고 PR 마다 머지 뒤 마무리(queue finish)를 함께 건다. 오래 걸리니 Bash 의 run_in_background 로 건다(&, nohup 금지). 머지할 순서대로 주고, 앞 PR 에 기대는 PR 은 --chain 으로 묶는다. 작은 PR 도 gh pr merge 대신 이것으로 머지한다. 명령줄에 없는 큐 옵션은 설정 queue 절에서 채운다. 빠진 PR 만 다시 걸어도 마무리는 겹쳐 돌지 않는다. PR 하나는 도는 큐가 먼저 머지할 수 있다(JOIN-MERGED). API-WAIT, JOIN-DECLINED, QUEUE-WAIT 는 기다리는 중이니 끄거나 다시 걸지 않는다.",
   args: "[옵션] PR[!|~][:머지 전 명령]...",
   options: [
     ["PR! PR~", "남은 일이 없다고 알 때만 !(마지막 PR), 뒤 작업이 남았으면 ~(중간 PR). 없으면 마무리가 판정한다"],
@@ -40,7 +40,7 @@ export const MERGE: HelpDoc = {
     NOT_MAIN,
     ["(그 밖)", "`orch queue run` 의 옵션을 모두 받는다"],
   ],
-  exit: "0 모두 머지, 1 보류, 충돌, 실행권 확인 실패, 마무리 띄우기 실패, 2 사용법 오류, 3 머지 뒤 핸들러 실패, 4 다른 큐가 맡음(다시 걸지 않는다), 130, 143 신호",
+  exit: "0 모두 머지, 1 보류나 충돌, 큐를 걸지 못함, 2 사용법 오류, 3 머지 뒤 핸들러 실패, 4 다른 큐가 맡음(다시 걸지 않는다), 129, 130, 143 신호(표는 queue run)",
 }
 
 export const RUN: HelpDoc = {
@@ -73,7 +73,10 @@ export const RUN: HelpDoc = {
     ["--sweep-arg", "정리에 넘길 인자. 하나라도 주면 queue.sweep_args 는 안 씀"],
     NOT_MAIN,
   ],
-  exit: "0 모두 머지, 1 보류나 충돌, 2 사용법 오류, 3 머지 뒤 핸들러 실패, 4 다른 큐가 맡음(QUEUE-DUP), 130, 143 신호",
+  exit: `0 모두 머지, 1 보류나 충돌, 2 사용법 오류, 3 머지 뒤 핸들러 실패, 4 다른 큐가 맡음(QUEUE-DUP), 130, 143 신호
+  도는 큐에 넘긴 PR: 그 큐가 머지하면 0(핸들러 실패는 3), 멈추면 1, 받지 않으면 제 큐의 결과
+  queue merge: 큐를 걸지 못하거나 결과 전에 출력이 닫히면 1, SIGHUP 은 129. 머지 뒤 마무리 실패는 들지 않으니 finish-<PR>.out 의 끝 줄로 본다
+  | tail 로 이으면 셸이 뒤 명령의 코드를 낸다`,
 }
 
 export const FINISH: HelpDoc = {
