@@ -4,8 +4,11 @@ import assert from "node:assert/strict"
 import { writeFileSync } from "node:fs"
 import { test } from "node:test"
 import { launchIssueInput, linkPreparedIssue, prepareIssue, type LaunchInput } from "./issues.ts"
+import { withGitHub } from "../github/port.ts"
+import { FileIssuesGitHub } from "../../../tests/fixtures/issues-github.ts"
+import type { MemoryFailure, MemoryMethod } from "../../../tests/fixtures/github-memory-model.ts"
 import { claimMarker, PEER } from "../../../tests/helpers/claims-fixture.ts"
-import { boardItems, creates, emptyBaseline, FOLDER, ghState, inIssues, issueFixture, issueRecords, SLUG, type IssueFixture } from "../../../tests/helpers/issues-fixture.ts"
+import { boardItems, creates, emptyBaseline, FOLDER, ghState, inIssues, issueFixture, issueRecords, patchGh, SLUG, type IssueFixture } from "../../../tests/helpers/issues-fixture.ts"
 
 const URL1 = `https://github.com/${SLUG}/issues/1`
 const URL7 = `https://github.com/${SLUG}/issues/7`
@@ -71,6 +74,75 @@ test("지시서의 이슈 줄을 다른 쪽이 맡았으면 준비가 거절되�
     prepared.lines.join("\n"),
   )
   assert.equal(boardItems(f)[0].issue, undefined)
+})
+
+// 지시서의 이슈 줄 7 을 붙이는 준비. method 를 주면 그 호출의 n 번째(1부터)를 failure 로 끝낸다
+function attachSeven(f: IssueFixture, fail?: { method: MemoryMethod; n?: number; failure: MemoryFailure }) {
+  return inIssues(f, () => {
+    const memory = new FileIssuesGitHub(f.state)
+    if (fail) memory.onCall(fail.method, fail.n ?? 1, () => memory.failNext(fail.method, fail.failure))
+    return withGitHub(memory, () => prepareIssue(f.repo, input(f, { ref: "7" })))
+  })
+}
+const withSeven = () => issueFixture({ gh: { issues: { [`${SLUG}#7`]: { title: "있던 이슈", comments: [], assignees: [], state: "open" } } } })
+
+for (const [name, method, n] of [
+  ["이슈 상태 조회", "issues.view", 1],
+  ["로그인 계정 조회", "repos.currentUser", 1],
+  ["맡기 전 댓글 조회", "issues.comments", 1],
+  ["맡음 댓글 달기", "issues.comment", 1],
+  ["맡은 뒤 댓글 조회", "issues.comments", 2],
+  ["작성자 권한 조회", "repos.permissionText", 1],
+  ["담당자 넣기", "issues.assign", 1],
+] as const) {
+  test(`이슈 줄로 붙이다 ${name}에서 시간을 넘기면 실패 종류와 원인을 알리고, 다시 준비해도 맡음 댓글은 하나다`, async () => {
+    const f = withSeven()
+    const first = await attachSeven(f, { method, n, failure: { kind: "timeout" } })
+    assert.equal(first.ok, false)
+    assert.equal(first.failure, "timeout")
+    assert.match(first.lines.join("\n"), /^ISSUE-.*제한 시간 안에 답하지 않았다$/m)
+    const again = await attachSeven(f)
+    assert.equal(again.ok, true, again.lines.join("\n"))
+    assert.equal(again.issue, URL7)
+    assert.equal(ghState(f).issues[`${SLUG}#7`].comments.length, 1)
+    assert.equal(creates(f).length, 0)
+  })
+}
+
+test("이슈 줄로 붙이다 저장소의 공개 여부 조회에서 시간을 넘기면 붙이지 않고 실패 종류를 알린다", async () => {
+  const f = withSeven()
+  const first = await attachSeven(f, { method: "repos.info", failure: { kind: "timeout" } })
+  assert.deepEqual([first.ok, first.failure], [false, "timeout"])
+  assert.match(first.lines.join("\n"), /공개 여부를 읽지 못했다: 제한 시간 안에 답하지 않았다$/)
+  assert.equal(ghState(f).issues[`${SLUG}#7`].comments.length, 0)
+})
+
+test("맡음 댓글이 달린 뒤 응답만 시간을 넘겨도 다시 준비할 때 댓글을 또 달지 않는다", async () => {
+  const f = withSeven()
+  const first = await inIssues(f, () => {
+    const memory = new FileIssuesGitHub(f.state)
+    const { comment } = memory.issues
+    memory.issues.comment = (...args) => {
+      comment(...args)
+      return { ok: false, failure: { kind: "timeout", code: 124, stdout: "", stderr: "", command: "gh api comments" } }
+    }
+    return withGitHub(memory, () => prepareIssue(f.repo, input(f, { ref: "7" })))
+  })
+  assert.equal(first.failure, "timeout")
+  const again = await attachSeven(f)
+  assert.equal(again.ok, true, again.lines.join("\n"))
+  assert.equal(ghState(f).issues[`${SLUG}#7`].comments.length, 1)
+})
+
+test("다시 시도하면 안 되는 이슈 줄의 거절은 시간 초과로 알리지 않는다", async () => {
+  const f = withSeven()
+  const missing = await attachSeven(f, { method: "issues.view", failure: { kind: "exit", stderr: "gh: Not Found (HTTP 404)\n" } })
+  assert.equal(missing.failure, "exit")
+  const wrong = await inIssues(f, () => prepareIssue(f.repo, input(f, { ref: "일곱" })))
+  assert.deepEqual([wrong.ok, wrong.failure], [false, undefined])
+  patchGh(f, { issues: { [`${SLUG}#7`]: { title: "있던 이슈", comments: [{ id: 1, ...claimMarker("jon890", PEER) }], assignees: [], state: "open" } } })
+  const taken = await attachSeven(f)
+  assert.deepEqual([taken.ok, taken.failure], [false, undefined])
 })
 
 test("다른 저장소의 이슈를 적은 이슈 줄은 준비가 거절된다", async () => {

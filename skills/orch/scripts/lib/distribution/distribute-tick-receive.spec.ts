@@ -4,10 +4,34 @@ import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
+import { formatRelay } from "../../core/relay.ts"
+import { relaySyncTick } from "./distribute.ts"
 import { parseMessage, readRecords } from "./handoff-records.ts"
 import { readSpecFiles } from "../pr/last-pr.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
-import { A, B, MIN, T0, FOLDER, SLUG, world, gitA, tick, waitFile, waits, enqueue, items, setItems, box, ghState, ledger, kinds, syncB, handoff } from "../../../tests/helpers/distribute-tick-world.ts"
+import {
+  A,
+  B,
+  MIN,
+  T0,
+  FOLDER,
+  SLUG,
+  world,
+  gitA,
+  tick,
+  waitFile,
+  waits,
+  enqueue,
+  items,
+  setItems,
+  box,
+  ghState,
+  ledger,
+  kinds,
+  syncB,
+  handoff,
+  onMac,
+} from "../../../tests/helpers/distribute-tick-world.ts"
 import type { World } from "../../../tests/helpers/distribute-tick-world.ts"
 
 describe("받은 기능과 사람 없는 인스턴스", () => {
@@ -32,6 +56,64 @@ describe("받은 기능과 사람 없는 인스턴스", () => {
     assert.deepEqual(kinds(held), ["DISTRIBUTE-HELD"])
     assert.match(held.notices[0].text, /^issue-7 received /)
     assert.equal(box(w).filter((m) => m.to === A.environment && m.subject.startsWith("[orch 인계] ")).length, 0)
+  })
+
+  // 우편함의 마지막 메시지를 고친다
+  const editMail = (w: World, change: (mail: { subject: string; body: string; from_handle: string }) => void) => {
+    const mail = JSON.parse(readFileSync(w.box, "utf8"))
+    change(mail.messages.at(-1))
+    writeFileSync(w.box, JSON.stringify(mail))
+  }
+
+  test("등록하지 않은 상대라 보류한 인계는 코디네이터에게 한 번만 알리고, 고치면 받는다", async () => {
+    const w = world()
+    enableB(w)
+    enqueue(w.a, "w1", "feat-a")
+    await tick(w.a, 10)
+    let from = ""
+    editMail(w, (mail) => {
+      from = mail.from_handle
+      mail.from_handle = "term_stranger on DEVICE-X"
+    })
+    const held = await tick(w.b, 11)
+    assert.deepEqual(kinds(held), ["HANDOFF-SKIP"])
+    assert.match(held.notices[0].text, /^msg_\d+ 보낸 쪽\(term_stranger on DEVICE-X\)이 이 저장소에 등록한 상대 코디네이터가 아니다$/)
+    assert.deepEqual((await tick(w.b, 12)).notices, [], "틱마다 되풀이하지 않는다")
+    editMail(w, (mail) => void (mail.from_handle = from))
+    assert.deepEqual(kinds(await tick(w.b, 13)), ["HANDOFF-RECEIVED"])
+  })
+
+  test("인계보다 가져오기 요청이 먼저 처리되면 저절로 풀리므로 상대 등록을 고치라고 알리지 않고, 다음 틱에 이어서 처리한다", async () => {
+    const w = world()
+    enableB(w)
+    enqueue(w.a, "w1", "feat-a")
+    await tick(w.a, 10)
+    const { id } = readRecords(w.a.repo)[0]
+    const mail = JSON.parse(readFileSync(w.box, "utf8"))
+    const request = mail.messages.at(-1)
+    mail.messages.push({ ...request, id: "msg_pull", sequence: request.sequence + 1, ...formatRelay({ type: "pull", id, from: A.id, to: B.id }) })
+    writeFileSync(w.box, JSON.stringify(mail))
+    // GitHub 에 닿지 않는 틱은 인계 요청을 미루고 질문 전달 메시지만 본다
+    const log: string[] = []
+    const offline = () => onMac(w.b, () => relaySyncTick(w.b.repo, "run_main", { now: () => T0 + 11 * MIN, offline: true }, (line) => void log.push(line)))
+    assert.deepEqual(await offline(), [])
+    assert.deepEqual(await offline(), [])
+    assert.equal(log.filter((line) => line.startsWith(`HANDOFF-WAIT ${id} `)).length, 1, log.join("\n"))
+    assert.deepEqual(kinds(await tick(w.b, 12)).slice(0, 2), ["HANDOFF-RECEIVED", "HANDOFF-PULL-RECEIVED"])
+  })
+
+  test("다시 봐도 같아 끝낸 메시지는 기록에만 남기고 코디네이터에게 알리지 않는다", async () => {
+    const w = world()
+    enableB(w)
+    enqueue(w.a, "w1", "feat-a")
+    await tick(w.a, 10)
+    editMail(w, (mail) => void (mail.body = "깨진 본문"))
+    const skipped = await tick(w.b, 11)
+    assert.deepEqual(skipped.notices, [])
+    assert.ok(
+      skipped.log.some((line) => /^HANDOFF-SKIP msg_\d+ 인계 메시지의 꼴이 틀렸다$/.test(line)),
+      skipped.log.join("\n"),
+    )
   })
 
   test("넘길 인스턴스를 적지 않은 받기 전용 인스턴스도 받은 기능을 보드에 올리고, 자기 대기 기능은 넘기지 않는다", async () => {

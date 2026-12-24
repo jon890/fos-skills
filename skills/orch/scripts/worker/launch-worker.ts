@@ -311,12 +311,13 @@ import {
   REPLAY_FROM,
   REPLAY_ID,
   REPLAY_RUN,
+  replayHandedOver,
   START_CALL,
   START_FENCED,
   verificationNumber,
   type LaunchRequest,
 } from "../lib/launch/launch-queue.ts"
-import { gitTransient, retryLine, transientOf, type LaunchRetry } from "../lib/launch/launch-retry.ts"
+import { ghTransient, gitTransient, retryLine, type LaunchRetry } from "../lib/launch/launch-retry.ts"
 import { resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
 import { releaseRelaunchesAt } from "../lib/launch/relaunch-hold.ts"
@@ -2096,6 +2097,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
 
   if (queueReplay && branchRefused()) return 1
+  // 등록할 때 보드 항목을 정하지 못한 요청은 인계가 대기 목록에서 지우지 못한다. 이슈를 만들거나 맡기 전에 멈춘다
+  const replayBranch = queueReplay ? launchBranch(readFileSync(a.spec, "utf8")) : null
+  const elsewhere = replayBranch && "branch" in replayBranch ? replayHandedOver(retryRepo, replayBranch.branch) : null
+  if (elsewhere) {
+    err(`거부: ${elsewhere}`)
+    return 1
+  }
 
   // 보드 항목의 이슈를 worker 시작 전에 만들거나 지시서의 이슈 줄로 붙이고 맡는다(lib/board/issues.ts, docs/features/orch/issue-tracking/design.md 의 "띄우기의 순서").
   // 자동 만들기의 실패와 건너뜀은 알리고 지금처럼 띄운다. 맡음 거절과 지시서가 고른 이슈의 붙이기 실패만 멈춘다
@@ -2122,7 +2130,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   for (const line of preparedIssue.lines) out(line)
   if (!preparedIssue.ok) {
     if (!preparedIssue.lines.some((line) => line.startsWith("CLAIM-REFUSED "))) out(`CLAIM-REFUSED 지시서의 이슈를 붙이지 못해 시작하지 않는다. 이슈 줄을 고치거나 지운 뒤 다시 띄운다`)
-    markRetry(transientOf(preparedIssue.lines.filter((line) => line.startsWith("ISSUE-")).join("\n")))
+    markRetry(ghTransient(preparedIssue.lines.filter((line) => line.startsWith("ISSUE-")).join("\n"), preparedIssue.failure))
     return 1
   }
 

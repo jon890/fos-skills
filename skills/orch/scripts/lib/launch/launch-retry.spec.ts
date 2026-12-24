@@ -1,9 +1,12 @@
 // 시작 전 거절의 원인을 가리는 규칙과, 띄우기가 대기열이 다시 부른 실행에서만 결과 줄을 내는지 본다. 가짜 orca 와 메모리 git 을 쓴다.
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { beforeEach, describe, test } from "node:test"
+import { afterEach, beforeEach, describe, mock, test } from "node:test"
+import { FileIssuesGitHub } from "../../../tests/fixtures/issues-github.ts"
 import { FAKE_LINT_ENV, fakeLintValue } from "../../../tests/fixtures/fake-spec-lint.ts"
+import { claimMarker, PEER } from "../../../tests/helpers/claims-fixture.ts"
+import { issueFixture, patchGh, type IssueFixture } from "../../../tests/helpers/issues-fixture.ts"
 import { claudeProfile, codexUsage, CREATOR } from "../../../tests/fixtures/usage-limits.ts"
 import {
   both,
@@ -19,12 +22,13 @@ import {
   spec,
   state,
   tmp,
+  useGit,
   useLaunchWorld,
   withWorldGit,
   type Launch,
 } from "../../../tests/helpers/launch-worker-world.ts"
 import { launchWaits, REPLAY_ID } from "./launch-queue.ts"
-import { gitTransient, LAUNCH_RETRY, LIMIT_RECHECK_MS, nextRetry, readRetry, RETRY_DELAYS_MS, retryLine, transientOf } from "./launch-retry.ts"
+import { ghTransient, gitTransient, LAUNCH_RETRY, LIMIT_RECHECK_MS, nextRetry, readRetry, RETRY_DELAYS_MS, retryLine, transientOf } from "./launch-retry.ts"
 
 const NOW = Date.parse("2026-01-01T00:00:00Z")
 
@@ -52,6 +56,18 @@ describe("원인 가리기", () => {
   test("git 이 답 없이 시간을 넘기면 잠깐의 문제다", () => {
     assert.equal(gitTransient({ code: 124, stdout: "", stderr: "", timedOut: true })?.cause, "network")
     assert.equal(gitTransient({ code: 0, stdout: "", stderr: "Connection refused", timedOut: false }), null)
+  })
+})
+
+describe("gh 실패 종류로 가리기", () => {
+  test("시간 초과는 글에 원인이 없어도 네트워크 문제이고, 한도를 적었으면 한도가 앞선다", () => {
+    assert.deepEqual(ghTransient("이슈를 읽지 못했다\n", "timeout"), { cause: "network", reason: "이슈를 읽지 못했다" })
+    assert.equal(ghTransient("API rate limit exceeded", "timeout")?.cause, "busy")
+  })
+
+  test("다른 실패 종류는 글로만 가리고, 원인이 없으면 구분하지 못한 실패다", () => {
+    assert.equal(ghTransient("gh: Bad Gateway (HTTP 502)", "exit")?.cause, "network")
+    for (const failure of ["exit", "parse", undefined] as const) assert.equal(ghTransient("이슈를 읽지 못했다", failure), null)
   })
 })
 
@@ -222,5 +238,56 @@ describe("띄우기가 내는 결과 줄", () => {
     assert.equal(done.code, 1, both(done))
     assert.equal(readRetry(done.stderr)?.cause, "limit", both(done))
     assert.deepEqual([lines("lint ").length, lines("make ")], [1, []])
+  })
+})
+
+describe("지시서의 이슈를 붙이지 못한 띄우기의 결과 줄", () => {
+  useLaunchWorld()
+
+  let f: IssueFixture
+
+  beforeEach(() => {
+    f = issueFixture()
+    useGit(f.git)
+    assert.equal(gitCommand(["-C", f.repo, "commit", "-q", "--allow-empty", "-m", "init"]).code, 0)
+    for (const key of ["GH", "GITHUB_ISSUES_STATE", "ORCH_MULTI_MAC_POLICY", "ORCH_PRIVATE_WORDS", "ORCH_GH_CACHE"]) env[key] = f.env[key]
+    writeFileSync(spec, "# 기능 A 설계\n\n보드 항목 id: feat-a\n이슈: 7\n허락: push 와 draft PR 생성은 사용자가 허락했다.\n")
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+  })
+  afterEach(() => {
+    mock.restoreAll()
+    rmSync(f.root, { recursive: true, force: true })
+  })
+
+  const seven = (comments: object[] = []) => patchGh(f, { issues: { "jon890/fos-skills#7": { title: "있던 이슈", comments, assignees: [], state: "open" } } })
+  // 대기열에 넣은 뒤 change 로 GitHub 쪽 상황을 바꾸고 루프가 다시 부른 것처럼 돈다
+  async function replay(change: () => void): Promise<Launch> {
+    seven()
+    const args = ["--repo", f.repo, "--name", "issue", "--", ...CLAUDE]
+    env.ORCH_CAPACITY_FORCE = "memory"
+    const queued = await launch(args)
+    assert.match(queued.stdout, /^LAUNCH-QUEUED /m, both(queued))
+    env.ORCH_CAPACITY_FORCE = "open"
+    env[REPLAY_ID] = withWorldGit(() => launchWaits(f.repo))[0].id
+    change()
+    const done = await launch(args)
+    delete env[REPLAY_ID]
+    assert.equal(done.code, 1, both(done))
+    assert.match(done.stdout, /^CLAIM-REFUSED /m)
+    return done
+  }
+
+  test("맡음을 확인하다 시간을 넘기면 다시 시도할 원인을 낸다", async () => {
+    // 상태 파일의 fail 은 종료 코드 실패만 꾸민다. 댓글 조회만 시간 초과로 바꾼다
+    const memory = FileIssuesGitHub.prototype as unknown as { failureOf: (method: string) => unknown }
+    const done = await replay(() => void mock.method(memory, "failureOf", (method: string) => (method === "issues.comments" ? { kind: "timeout" } : undefined)))
+    const retry = readRetry(done.stderr)
+    assert.equal(retry?.cause, "network")
+    assert.match(retry?.reason ?? "", /제한 시간 안에 답하지 않았다/)
+  })
+
+  test("다른 쪽이 맡은 이슈면 원인을 내지 않는다", async () => {
+    const done = await replay(() => seven([{ id: 1, ...claimMarker("jon890", PEER) }]))
+    assert.equal(readRetry(done.stderr), null)
   })
 })

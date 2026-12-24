@@ -194,3 +194,17 @@ test("멈춘 PR 알림은 본문에 나온 이유의 할 일만 붙인다", () =
   assert.match(both, /orch worker send[\s\S]*orch queue gate <PR>/)
   assert.doesNotMatch(both, /Ready 로 바꾼다/)
 })
+
+test("보류한 인계 메시지는 상대 등록을 고치면 다시 처리한다고 안내한다", () => {
+  const next = noticeNext("HANDOFF-SKIP", "msg_1 보낸 쪽(term_x on DEVICE-X)이 이 저장소에 등록한 상대 코디네이터가 아니다") ?? ""
+  assert.match(next, /orch distribute --help/)
+  assert.match(next, /다음 틱에 다시 처리한다/)
+})
+
+test("기다리는 사이 넘긴 기능의 띄우기 실패는 다시 띄우라고 하지 않는다", () => {
+  const why = "거부: 브랜치 feat/a 의 기능을 인계 ho-20261224000000-abcd 로 다른 인스턴스(mac-b)에 넘겼다. 여기서 시작하지 않는다"
+  const next = noticeNext("LAUNCH-WAIT-FAILED", `w1 /specs/a.md\n${why}`) ?? ""
+  assert.match(next, /여기서 다시 띄우지 않는다/)
+  assert.match(next, /orch board handoff --pull ho-20261224000000-abcd/)
+  assert.doesNotMatch(next, /orch worker launch/)
+})

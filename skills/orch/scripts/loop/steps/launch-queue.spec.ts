@@ -599,6 +599,102 @@ test("메인 루프가 절대경로 작업 폴더를 써도 담당 저장소의 
 test("메인 루프가 상대경로 작업 폴더를 써도 담당 저장소의 대기를 재시도하고 알림을 받는다", () => checkQueuedLaunch(false, "relative"))
 test("조회 뒤 시작이 거절되면 다시 묶는 명령과 루프 시작을 알리고 증원 간격을 새로 걸지 않는다", () => checkQueuedLaunch(true, undefined, true))
 
+// 보드에서 항목을 하나로 정하지 못한 띄우기를 대기 목록에 넣은 뒤, 인계 기록을 두고 루프처럼 다시 부른다. worker-start 에 닿았는지와 결과를 낸다
+async function replayAfterHandoff(record: (registeredAt: number) => Partial<Parameters<typeof writeRecord>[1]>): Promise<{ reached: boolean; result: RunResult }> {
+  const git = new MemoryGit()
+  for (const args of [
+    ["init", "-q", "-b", "main", repo],
+    ["commit", "-qm", "init", "--allow-empty"],
+  ])
+    assert.equal(git.run(args, { cwd: repo }).code, 0)
+  const spec = join(root, "start.md")
+  writeFileSync(join(root, "spec-common.md"), `${ownMark()}\n`)
+  writeFileSync(
+    spec,
+    "# 확인\n\n브랜치: `main`\n허락: 파일 읽기를 사용자가 허락했다. PR 은 열지 않는다.\nworker 선택: `claude` `claude-opus-5-5` effort `medium`. 행: impl-explore. 이유: 테스트. 후보 밖: 사용자가 지정했다.\n## 할 일\n루프 없이: 테스트 지시서다\n",
+  )
+  let reached = false
+  const reply = (result: unknown) => ({ code: 0, stdout: `${JSON.stringify({ ok: true, result })}\n`, stderr: "", timedOut: false })
+  const env = { ORCA: join(root, "orca"), GH: join(root, "gh"), ORCH_GH_CACHE: "0", ORCH_WORKER_CODEX_HOME: "", ORCA_CLAUDE_PROFILES: join(root, "no-profiles") }
+  const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
+    if (argv[0] === env.ORCA) {
+      if (argv.includes("worker-start")) {
+        reached = true
+        return { code: 1, stdout: `${JSON.stringify({ ok: false, error: { code: "fixture_stop", message: "fixture_stop" } })}\n`, stderr: "", timedOut: false }
+      }
+      if (argv.includes("run-list")) return reply({ runs: [{ id: "run_a", coordinator_handle: "term_coordinator" }] })
+      if (argv.includes("worker-list")) return reply({ scope: { source: "flag" }, workers: [] })
+      if (argv[1] === "worktree") return reply({ worktrees: [{ path: repo }] })
+      if (argv[1] === "terminal") return reply({ terminals: [] })
+      return reply(argv[1] === "repo" ? { repo: { externalWorktreeVisibility: "hide" } } : {})
+    }
+    if (argv[0] === env.GH) return { code: 0, stdout: "[]\n", stderr: "", timedOut: false }
+    if (argv[0] === "ps") return { code: 0, stdout: argv.includes("-p") ? "Mon Dec 14 00:00:00 2026 node launch-worker.ts\n" : "", stderr: "", timedOut: false }
+    if (basename(argv[0]) === "git") return git.run(argv.slice(1), { cwd: opts.cwd, input: typeof opts.input === "string" ? opts.input : undefined })
+    return refuse(argv, opts)
+  }
+  const asyncRunner = (argv: string[], opts: RunOptions, sync: Runner) => inprocAsyncRunner(async (a, o) => sync(a, o))(argv, opts)
+  const args = ["--worktree", repo, "--spec", spec, "--run", "run_a", "--", "--agent", "claude", "--model", "claude-opus-5-5", "--effort", "medium"]
+  const start = async (extra: Record<string, string> = {}): Promise<RunResult> => {
+    let result: RunResult | null = null
+    await inProcess(
+      async () => {
+        result = await launchInProcess(args, { cwd: repo, env: { ...process.env, ...extra } })
+        return result.code
+      },
+      { env, cwd: repo, runner, asyncRunner },
+    )
+    return result!
+  }
+  const queued = await start()
+  assert.match(queued.stdout, /^LAUNCH-QUEUED /m, queued.stdout + queued.stderr)
+  const [row] = launchWaits(repo)
+  assert.equal(row.item, undefined, "보드 항목을 정하지 못한 요청이다")
+  writeRecord(repo, {
+    version: 1,
+    id: "ho-20261224000000-abcd",
+    role: "send",
+    state: "done",
+    issue: "",
+    item: "feat-a",
+    peer: { id: "env-b", environment: "mac-b", coordinator: "term_b" },
+    branch: "main",
+    commit: "",
+    summary: "",
+    messages: [],
+    recordedAt: new Date(row.registeredAt + 1000).toISOString(),
+    updatedAt: "",
+    ...record(row.registeredAt),
+  })
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  return { result: await start({ [REPLAY_ID]: row.id }), reached }
+}
+
+const handed = { verificationTargets: [{ branch: "main", prs: [] }] }
+for (const [name, record] of [
+  ["회신까지 끝난 인계", () => handed],
+  ["회신을 기다리는 인계", () => ({ ...handed, state: "sent" as const })],
+  ["인계 준비 표시", () => ({ state: "preparing" as const })],
+] as const) {
+  test(`항목을 정하지 못한 대기 띄우기는 기다리는 사이 그 브랜치를 넘겼으면 시작 직전에 멈춘다(${name})`, async () => {
+    const { reached, result } = await replayAfterHandoff(record)
+    assert.equal(reached, false, result.stdout + result.stderr)
+    assert.equal(result.code, 1)
+    assert.match(result.stderr, /^거부: 브랜치 main 의 기능을 인계 ho-20261224000000-abcd 로 다른 인스턴스\(mac-b\)에 (?:넘겼다|넘기려고 표시했다)/m)
+  })
+}
+
+for (const [name, record] of [
+  ["되돌아온 기능이면", () => ({})],
+  ["인계가 끝난 뒤 새로 등록한 요청이면", (at: number) => ({ ...handed, recordedAt: new Date(at - 1000).toISOString() })],
+  ["다른 브랜치를 넘겼으면", () => ({ branch: "feat/x", verificationTargets: [{ branch: "feat/x", prs: [] }] })],
+] as const) {
+  test(`항목을 정하지 못한 대기 띄우기라도 ${name} 막지 않는다`, async () => {
+    const { reached, result } = await replayAfterHandoff(record)
+    assert.equal(reached, true, result.stdout + result.stderr)
+  })
+}
+
 async function lookupCoordinator(ambiguous: boolean): Promise<{ value: string | undefined; lists: string[][]; used: boolean }> {
   const calls: string[][] = []
   const envelope = (result: unknown) => JSON.stringify({ ok: true, result })
