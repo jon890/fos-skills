@@ -30,7 +30,9 @@
 //        기준 브랜치를 합쳐 한 번 push 하고, 머지 전 검사 통과 뒤 준비됨을 보내라고 알린다.
 //        보냈으면(0) value 가 dispatch 이고 `REFRESH-WORKER #<PR> <dispatch> 에 합치기를 보냈다…` 를 로그에 쓴다.
 //        갔는지 모르면(lib/pr/conflicts.ts 의 lostReason) 두 번 보내지 않게 value 는 같게 두고 `… 에 합치기가 갔는지 모른다(<이유>)…` 를 쓴다.
-//        오류 이유로도 두어 코디네이터에게 알린다
+//        코디네이터에게는 그 worker 의 Run 에 CONFLICT-STALLED 로 바로 알린다. 화면을 확인하라는 할 일이 같아 충돌 처리의 이름을 함께 쓴다(할 일은 lib/help/notices.ts).
+//        오류 이유에 합치면 같은 틱의 GitHub 연결 오류와 함께 가려진다. 보낸 자리에서 value 를 `<dispatch> unsure <Run 또는 -> <이유>` 로 적고 알린 뒤 dispatch 만 남겨,
+//        알리지 못했으면 다음 틱에 이 알림만 다시 보낸다. 그 Run 이 등록에서 빠졌으면 주 Run 에 보낸다
 //        워크트리나 살아 있는 dispatch 가 없거나 send-to-worker 가 3 이면 value 가 orphan 이고 `REFRESH-ORPHAN #<PR> <이유>: <판정 이유>` 를 로그에만 쓴다.
 //        새 worker 는 띄우지 않는다. 2 면 그 틱의 최신화를 멈추고 `send-to-worker 사용법 오류`, 그 밖의 종료 코드(1 은 메인 가드의 거절처럼 보내기 전에 멈춘 것이다)와 worker 목록을 읽지 못한 것은
 //        기록하지 않고 오류 이유로 둔다. 다음 틱이 다시 본다
@@ -53,9 +55,10 @@ import { LIVE_DISPATCH, worktreePaths } from "../../lib/worker/workers.ts"
 import type { Context, StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { processes, queueTurns } from "./queue-turns.ts"
-import { iso, log, oneLine, ownerOf, relay } from "./shared.ts"
+import { iso, log, oneLine, ownerOf, primaryRun, relay } from "./shared.ts"
 import type { CiEntry } from "../../core/loop.schema.ts"
 import type { Lookup, OwnPr } from "./shared.ts"
+import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
 
 // 머리 주석의 「최신화」 3 의 리뷰 봇 기다리기. 기다릴 이유, 없으면 null 이다
@@ -71,7 +74,8 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
   const file = refreshFile(ctx.repo)
   const records = readRefresh(file)
   const byNumber = new Map(mine.map((pr) => [pr.number, pr]))
-  for (const key of Object.keys(records)) if (!byNumber.has(Number(key))) delete records[key]
+  // 아직 알리지 못한 것(tellUnsure)은 PR 이 닫혔어도 알릴 때까지 둔다
+  for (const key of Object.keys(records)) if (!byNumber.has(Number(key)) && !UNSURE.test(records[key].value)) delete records[key]
   const ciOf = (pr: OwnPr) => {
     const entry = ci[String(pr.number)]
     return entry?.head === pr.head ? (entry.required ?? entry.state) : null
@@ -186,7 +190,15 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
     } else {
       used += 1
       log(`REFRESH-WORKER #${pr.number} ${told.value} 에 ${told.why || "합치기를 보냈다"}: ${judged.reason}`)
-      if (told.lost) errors.add(told.lost)
+      if (told.lost) {
+        records[String(pr.number)].value = `${told.value} unsure ${told.run ?? "-"} ${told.lost}`
+        // 이 틱이 중간에 끝나도 worker 에게 다시 보내지 않게 바로 적는다
+        try {
+          writeRefresh(file, ctx.repo, records)
+        } catch (e) {
+          errors.add(`refresh.json 을 쓰지 못했다: ${oneLine(e)}`)
+        }
+      }
     }
   }
   try {
@@ -198,7 +210,7 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
 }
 
 // 최신화에 worker 판단이 필요한 PR 의 살아 있는 dispatch 에 base 합치기를 보낸다(머리 주석의 「최신화」).
-// value 는 보냈거나 갔을 수 있는 dispatch 이거나 orphan(worker 없음)이다. why 가 있으면 갔는지 모르는 것이고, lost 는 기록하면서도 알릴 오류 이유다. error 면 기록하지 않고 다음 틱이 다시 본다
+// value 는 보냈거나 갔을 수 있는 dispatch 이거나 orphan(worker 없음)이다. lost 는 갔는지 모르는 까닭이고 run 은 그것을 알릴 Run 이다. error 면 기록하지 않고 다음 틱이 다시 본다
 async function tellRefresh(
   ctx: Context,
   pr: OwnPr,
@@ -206,7 +218,7 @@ async function tellRefresh(
   baseSha: string,
   reason: string,
   lookup: Lookup,
-): Promise<{ usage?: true; error?: string; lost?: string; value: string; why: string }> {
+): Promise<{ usage?: true; error?: string; lost?: string; run?: string | null; value: string; why: string }> {
   lookup.paths ??= worktreePaths(ctx.repo)
   const path = lookup.paths.get(pr.branch)
   if (!path) return { value: "orphan", why: "워크트리 없음" }
@@ -226,11 +238,50 @@ async function tellRefresh(
   if (sent.code === 3) return { value: "orphan", why: `${dispatch} 에 보낼 수 없다(send-to-worker 종료 코드 3)` }
   if (sent.code === 0) return { value: dispatch, why: "" }
   const lost = lostReason(sent)
-  if (lost) return { value: dispatch, why: `합치기가 갔는지 모른다(${lost})`, lost: `#${pr.number} 의 합치기가 ${dispatch} 에 갔는지 모른다(${lost}). 다시 보내지 않으니 worker 를 확인한다` }
+  if (lost) return { value: dispatch, why: `합치기가 갔는지 모른다(${lost})`, lost, run: owner.found?.run ?? null }
   return { error: `#${pr.number} 를 ${dispatch} 에 보내지 못했다(send-to-worker 종료 코드 ${sent.code})`, value: "", why: "" }
 }
 
+// 알리지 못한 「갔는지 모름」 의 value. 차례로 dispatch, 알릴 Run, 까닭이다
+const UNSURE = /^(\S+) unsure (\S+) (.+)$/
+
+// 갔는지 모르는 합치기를 코디네이터에게 알린다(머리 주석의 5). 보내지 못한 것은 기록에 남아 다음 틱이 다시 부른다
+function tellUnsure(ctx: Context, lookup: Lookup): void {
+  const file = refreshFile(ctx.repo)
+  const records = readRefresh(file)
+  for (const [n, record] of Object.entries(records)) {
+    const [, dispatch, run, why] = UNSURE.exec(record.value) ?? []
+    if (!dispatch) continue
+    const text = `#${n} 의 합치기가 ${dispatch} 에 갔는지 모른다(${why}). 다시 보내지 않는다. worker 화면을 확인한 뒤 필요할 때만 전한다`
+    log(`CONFLICT-STALLED ${text}`)
+    try {
+      sendNotice("CONFLICT-STALLED", Number(n), text, lookup.runs.some((entry) => entry.run === run) ? run : primaryRun(lookup))
+    } catch (e) {
+      log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
+      continue
+    }
+    record.value = dispatch
+    writeRefresh(file, ctx.repo, records)
+  }
+}
+
+// 알림이나 기록 쓰기가 던져도 이 틱의 결과를 잃지 않게 한다. 열린 PR 을 읽지 못한 틱에도 앞 틱에 보내지 못한 알림은 보낸다
 export async function refreshPrs(ctx: StepContext, state: StepState): Promise<StepResult> {
+  const tell = () => {
+    try {
+      tellUnsure(ctx, ctx.lookup)
+    } catch (e) {
+      log(`orch-loop: 갔는지 모르는 합치기 알림을 정리하지 못했다: ${oneLine(e)}`)
+    }
+  }
+  // base 가 움직이면 새로 거는 최신화가 앞 기록을 덮으므로, 앞 틱에 보내지 못한 알림을 먼저 보낸다
+  tell()
+  const result = await refreshOpen(ctx, state)
+  tell()
+  return result
+}
+
+async function refreshOpen(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { lookup } = ctx
   const { prs, ci, conflictBase, found } = state
   if (!prs.ok) return {}
