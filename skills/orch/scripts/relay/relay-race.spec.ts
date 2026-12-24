@@ -1,11 +1,32 @@
 // 원격 세션의 직접 답과 맥의 답이 엇갈릴 때, 같은 메시지가 두 번 올 때, 낮은 버전이 늦게 올 때 먼저 기록을 바꾼 쪽만 적용하는지 본다.
 // 스펙: docs/features/orch/instance-distribution/spec.md 의 REQ20(중복과 순서), REQ21(먼저 닫은 쪽).
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import fs, { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
-import { ok, rawBox, syncA, syncB } from "../../tests/helpers/handoff-world.ts"
-import { ask, cards, DECISION, idOf, relay, relays, relayTick, relayWorld, sent, subjects } from "../../tests/helpers/relay-world.ts"
+import { readRecords } from "../lib/distribution/handoff-records.ts"
+import { byEnvironment, handoff, ok, rawBox, send, syncA, syncB, world } from "../../tests/helpers/handoff-world.ts"
+import { ask, board, cards, DECISION, idOf, relay, relays, relayTick, relayWorld, sent, subjects, type RelayWorld } from "../../tests/helpers/relay-world.ts"
+
+// 질문 메시지는 나갔지만 명령이 결과를 받기 전에 끊긴 상태를 만든다
+async function cutAsk(w: RelayWorld, call: () => Promise<{ status: number | null; stdout: string }>): Promise<void> {
+  const key = w.a.env.ORCA!
+  const orca = w.orca.get(key)!
+  const before = subjects(w, "[orch 질문] ").length
+  w.orca.set(key, (argv, env) => {
+    const done = orca(argv, env)
+    if (argv.some((arg) => arg.startsWith("[orch 질문] "))) throw new Error("끊김")
+    return done
+  })
+  const got = await call()
+  assert.notEqual(got.status, 0)
+  assert.doesNotMatch(got.stdout, /RELAY-SENT/)
+  w.orca.set(key, orca)
+  assert.equal(subjects(w, "[orch 질문] ").length, before + 1)
+}
+
+const stepText = async (w: RelayWorld): Promise<string> => (JSON.parse((await board(w.b, "steps", "issue-7")).stdout) as Array<{ text: string }>)[1].text
 
 describe("질문 전달의 엇갈림", () => {
   test("원격 세션이 먼저 닫으면 맥의 늦은 답은 적용하지 않고 맥에 RELAY-LATE 를 낸다", async () => {
@@ -150,5 +171,148 @@ describe("질문 전달의 엇갈림", () => {
     assert.equal(relays(w.a)[0].state, "closed")
     const acks = subjects(w, "[orch 받음] ").map((m) => /^result: (\S+)$/m.exec(m.body)?.[1])
     assert.ok(acks.includes("already-closed"))
+  })
+
+  test("질문보다 먼저 처리한 닫힘 알림의 받음도 원격이 받아들여 닫힘 알림을 다시 보내지 않는다", async () => {
+    const w = await relayWorld()
+    const id = idOf((await ask(w)).stdout)
+    ok(await relay(w.b, "close", id, "--by", "session", "--answer", "1일"))
+    // 미리보기 폴더 자리에 파일을 두어 승인 카드를 올리지 못하게 한다. 맥은 질문을 미루고 닫힘 알림을 먼저 처리한다
+    const previews = join(w.a.repo, ".orch", "previews")
+    mkdirSync(dirname(previews), { recursive: true })
+    writeFileSync(previews, "")
+    ok(await syncA(w))
+    assert.equal(relays(w.a)[0].state, "closed")
+    const got = await syncB(w)
+    ok(got)
+    assert.doesNotMatch(got.stdout, /HANDOFF-SKIP/)
+    assert.ok(relays(w.b)[0].closedAckedAt, "맥이 닫힘을 받았다는 회신을 적는다")
+    const ticks = [...(await relayTick(w.b, "run_b", 31)).log, ...(await relayTick(w.b, "run_b", 62)).log]
+    assert.deepEqual(
+      ticks.filter((line) => /^RELAY-(RESENT|UNACKED)/.test(line)),
+      [],
+    )
+  })
+
+  test("이미 닫힌 질문에 보낸 되물음은 늦은 답으로 한 번 알리고, 받음이 없는 것으로 보아 다시 보내지 않는다", async () => {
+    const w = await relayWorld()
+    const id = idOf((await ask(w)).stdout)
+    ok(await syncA(w))
+    ok(await relay(w.b, "close", id, "--by", "session", "--answer", "1일"))
+    // 닫힘 알림이 닿기 전에 맥에서 되물었다
+    ok(await relay(w.a, "answer", id, "--answer", "값이 얼마나 자주 바뀌나", "--followup"))
+    ok(await syncB(w))
+    const late = await syncA(w)
+    assert.match(late.stdout, new RegExp(`^RELAY-LATE ${id}$`, "m"))
+    assert.ok(relays(w.a)[0].answerAckedAt)
+    const ticks = [...(await relayTick(w.a, "run_a", 31)).log, ...(await relayTick(w.a, "run_a", 62)).log]
+    assert.deepEqual(
+      ticks.filter((line) => /^RELAY-(RESENT|UNACKED|LATE)/.test(line)),
+      [],
+    )
+  })
+
+  test("질문을 보낸 직후 끊겨도 기록이 남아, 문장을 바꿔 다시 물은 질문이 새 번호로 맥에 닿는다", async () => {
+    const w = await relayWorld()
+    ok(await board(w.b, "step-add", "issue-7", "구현"))
+    await cutAsk(w, () => ask(w))
+    const again = await ask(w, DECISION.replace("자주 새로 읽는다", "더 자주 새로 읽는다"))
+    ok(again)
+    ok(await syncA(w))
+    const seen = relays(w.a).map((rec) => rec.body)
+    assert.ok(
+      seen.some((body) => body.includes("더 자주 새로 읽는다")),
+      `다시 물은 질문이 맥에 없다: ${JSON.stringify(seen)}`,
+    )
+    assert.deepEqual(
+      relays(w.a).map((rec) => rec.id),
+      relays(w.b).map((rec) => rec.id),
+    )
+    assert.match(await stepText(w), /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
+  })
+
+  test("질문을 보낸 직후 끊긴 뒤 같은 질문을 다시 물어도 보드 단계는 답을 기다리는 표시다", async () => {
+    const w = await relayWorld()
+    ok(await board(w.b, "step-add", "issue-7", "구현"))
+    await cutAsk(w, () => ask(w))
+    ok(await ask(w))
+    assert.equal(relays(w.b).length, 1)
+    assert.match(await stepText(w), /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
+  })
+
+  for (const ticked of [false, true])
+    test(`질문을 기록하고 보드에 표시하는 사이 끊겨도, ${ticked ? "틱이 질문을 보낸 뒤 " : ""}다시 물으면 표시하고 답을 받으면 되돌린다`, async (t) => {
+      const w = await relayWorld()
+      ok(await board(w.b, "step-add", "issue-7", "구현"))
+      // 질문 기록을 두 번째로 쓸 때 끊긴다
+      const rename = fs.renameSync
+      let writes = 0
+      const cut = t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+        if (String(to).endsWith("-q1.json") && ++writes === 2) throw new Error("끊김")
+        rename(from, to)
+      })
+      syncBuiltinESMExports()
+      try {
+        assert.notEqual((await ask(w)).status, 0)
+      } finally {
+        cut.mock.restore()
+        syncBuiltinESMExports()
+      }
+      assert.equal(writes, 2)
+      if (ticked) await relayTick(w.b, "run_b", 1)
+      const again = await ask(w)
+      ok(again)
+      const id = relays(w.b)[0].id
+      assert.match(again.stdout, new RegExp(`^RELAY-SAME ${id}`, "m"))
+      assert.match(await stepText(w), /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
+      if (!ticked) await relayTick(w.b, "run_b", 1)
+      ok(await syncA(w))
+      ok(await relay(w.a, "answer", id, "--answer", "1시간"))
+      ok(await syncB(w))
+      assert.equal(relays(w.b)[0].state, "answered")
+      assert.equal(await stepText(w), "2. 구현")
+    })
+
+  test("보내지 못한 둘째 질문을 다시 물어도 첫 질문의 무응답 표시를 덮지 않는다", async () => {
+    const w = await relayWorld()
+    ok(await board(w.b, "step-add", "issue-7", "구현"))
+    ok(await ask(w))
+    await relayTick(w.b, "run_b", 31)
+    await relayTick(w.b, "run_b", 62)
+    const second = DECISION.replace("1일", "1주")
+    await cutAsk(w, () => ask(w, second))
+    assert.equal(relays(w.b).filter((rec) => rec.resendDue).length, 1)
+    ok(await ask(w, second))
+    assert.match(await stepText(w), /\[wait: 맥이 응답하지 않아 답을 기다린다\]/)
+  })
+
+  test("무응답으로 표시한 질문을 고쳐 보내다 끊겨도 보드 단계는 답을 기다리는 표시로 돌아온다", async () => {
+    const w = await relayWorld()
+    ok(await board(w.b, "step-add", "issue-7", "구현"))
+    const id = idOf((await ask(w)).stdout)
+    await relayTick(w.b, "run_b", 31)
+    await relayTick(w.b, "run_b", 62)
+    assert.match(await stepText(w), /\[wait: 맥이 응답하지 않아 답을 기다린다\]/)
+    await cutAsk(w, () => relay(w.b, "ask", "--revise", id, "--question", DECISION.replace("1일", "1주")))
+    ok(await syncA(w))
+    ok(await syncB(w))
+    assert.ok(relays(w.b)[0].ackedAt)
+    assert.match(await stepText(w), /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
+  })
+
+  test("인계를 아직 받지 못한 원격에 가져오기가 먼저 닿아도, 인계를 받은 뒤 되돌린다", async () => {
+    const w = world()
+    byEnvironment(w)
+    ok(await send(w))
+    const id = readRecords(w.a.repo)[0].id
+    ok(await handoff(w.a, "--pull", id))
+    // GitHub 에 닿지 않는 틱은 인계 요청을 미루고 질문 전달 제목만 본다
+    const offline = await handoff(w.b, "--sync", "--relay-only", "--run", "run_b")
+    ok(offline)
+    assert.equal(readRecords(w.b.repo).length, 0)
+    const online = await syncB(w)
+    ok(online)
+    assert.match(online.stdout, new RegExp(`^HANDOFF-PULL-RECEIVED issue-7 ${id}$`, "m"))
+    assert.ok(readRecords(w.b.repo).find((r) => r.id === id)?.pullDoneAt, "받은 기능을 되돌린다")
   })
 })
