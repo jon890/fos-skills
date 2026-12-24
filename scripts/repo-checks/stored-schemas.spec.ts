@@ -53,9 +53,13 @@ function backlogProblems(states: readonly string[], defined: readonly string[], 
   ]
 }
 
-// 실행할 때 불러오는 모듈 이름. `import type` 은 실행할 때 사라져 세지 않는다. 이름 뒤의 // 주석은 통째로 넘겨 그 안의 따옴표에서 끊기지 않는다
+// 실행할 때 불러오는 모듈 이름. `import type` 은 실행할 때 사라져 세지 않는다. 이름 뒤의 주석은 runtime-policy.ts 의 STATIC_IMPORTS 처럼 통째로 넘긴다
 function runtimeImports(text: string): string[] {
-  return [...text.matchAll(/^(?:import|export)\s+(?!type\b)(?:(?:\/\/[^\n]*\n|\/(?!\/)|[^"'`;/])*?\bfrom\s+)?["']([^"']+)["']/gm)].map((m) => m[1])
+  return [
+    ...text.matchAll(
+      /^(?:import|export)\s+(?!type\b)(?:(?:\/\/(?:(?!\*\/)[^\n])*\n|\/\*(?:(?!\*\/)[^\n])*\*\/|\/(?!\/(?:(?!\*\/)[^\n])*\n|\*(?:(?!\*\/)[^\n])*\*\/)|[^"'`;/])*?\bfrom\s+)?["']([^"']+)["']/gm,
+    ),
+  ].map((m) => m[1])
 }
 
 const FILE_IO = /^(?:node:)?fs(?:\/promises)?$|\/(?:fs|state-layout)\.ts$/
@@ -223,7 +227,7 @@ describe("검사가 잡는 것", () => {
   })
 
   test("이름 뒤의 주석에 따옴표나 백틱이 있어도 import 를 잡는다", () => {
-    for (const comment of ["// `x` 만 쓴다", "// don't", "// a; b"])
-      assert.equal(importProblems("a/bad.schema.ts", () => `import {\n  readFileSync, ${comment}\n} from "node:fs"\n`).length, 1, comment)
+    for (const comment of ["// `x` 만 쓴다", "// don't", "// a; b", "/* it's */", "/* https://a.test/b */", "/* 설명\n  https://a.test/b */"])
+      assert.equal(importProblems("a/bad.schema.ts", () => `import {\n  readFileSync, ${comment}${comment.startsWith("//") ? "\n" : " "}} from "node:fs"\n`).length, 1, comment)
   })
 })
