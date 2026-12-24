@@ -133,9 +133,10 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
         continue
       }
       if (item.status === "done") continue
-      // 통과로 끝낸 단계를 사람이 다시 열었으면 처음부터 다시 센다. 그대로 두면 표시만 남고 아무도 돌리지 않는다
+      // 통과로 끝낸 단계를 사람이 다시 열었으면 처음부터 다시 센다. 그대로 두면 표시만 남고 아무도 돌리지 않는다.
+      // 배포는 이미 보았으므로 30분은 다시 연 것을 본 지금부터 센다. 머지 시각부터 세면 첫 실패에 바로 멈춘다
       if (record.passed) {
-        record = records[key] = emptyRecord()
+        record = records[key] = { ...emptyRecord(), deployedAt: iso() }
         reset.add(key)
       }
       if (record.stopped) continue

@@ -275,3 +275,24 @@ test("앞 줄을 알리는 동안 바뀐 뒤 줄은 옛 결과로 끝내지 않�
   assert.deepEqual(sent, ["WAIT-EVENT a 2 dev-eval"])
   assert.equal(c.rows()[1].details[1].done, false)
 })
+
+test("같은 번호의 단계가 앞에 있으면 그 줄을 대신 끝내지 않고, 줄을 끝내지 못했다고 돌려준다", async (t) => {
+  const c = setup(t)
+  c.configure({ "dev-eval": { command: c.command(0), timeout_sec: 5 } })
+  c.put([
+    c.item({
+      details: [
+        { text: "2. 사람이 할 일", done: false },
+        { text: LINE, done: false },
+      ],
+    }),
+  ])
+  const result = await c.check()
+  assert.deepEqual(
+    c.rows()[0].details.map((line: Json) => line.done),
+    [false, false],
+  )
+  assert.deepEqual(c.sent, [])
+  assert.deepEqual(result.done, [])
+  assert.equal(result.failed.length, 1)
+})
