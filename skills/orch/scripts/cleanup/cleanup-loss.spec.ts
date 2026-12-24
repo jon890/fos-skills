@@ -2,12 +2,42 @@
 // 가짜 실행 파일, 상태와 공통 도우미는 tests/fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs"
+import { dirname, join, relative } from "node:path"
 import { describe } from "node:test"
-import { branches, calls, exists, fx, git, gone, has, lacks, remoteBranches, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { branches, calls, exists, fx, git, gone, has, inWorld, lacks, remoteBranches, runSweep, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
+import { withCleanupGitHub } from "../../tests/fixtures/cleanup-github.ts"
+import type { StepContext, StepState } from "./steps/context.ts"
+import { prepare } from "./steps/prepare.ts"
+
+// macOS 의 git 은 등록할 때 쓴 대소문자를 그대로 낸다. 그 워크트리를 wts 대신 WTS 로 등록한 것처럼 git worktree list 의 출력을 바꾼다.
+// 대소문자를 가리는 디스크에서는 WTS 를 같은 폴더를 가리키는 링크로 흉내 낸다. 바뀐 경로를 돌려준다
+function listedInOtherCase(path: string): string {
+  const wts = join(fx.tmp, "WTS")
+  if (!existsSync(wts)) symlinkSync(fx.wts, wts)
+  const other = join(wts, relative(fx.wts, path))
+  const run = fx.git.run.bind(fx.git)
+  fx.git.run = (args, call) => {
+    const done = run(args, call)
+    return args.join(" ").endsWith("worktree list --porcelain") ? { ...done, stdout: done.stdout.replace(`worktree ${path}\n`, `worktree ${other}\n`) } : done
+  }
+  return other
+}
+
+describe("Run 범위로 좁힌 정리", () => {
+  test("대소문자가 다른 경로로 등록한 워크트리도 범위에 든다", async () => {
+    const path = worktree("feat-scoped")
+    const listedPath = listedInOtherCase(path)
+    worktree("feat-other")
+    const args = { base: "main", apply: false, specsDir: fx.tmp, guardWorktrees: new Map([[fx.repo, new Set([path])]]) }
+    save()
+    const ctx = { repo: fx.repo, args, workers: [], terminals: [], log: () => {} } as unknown as StepContext
+    const { listed } = await inWorld(() => withCleanupGitHub(fx.env, () => prepare(ctx, {} as StepState)))
+    assert.deepEqual(listed, [[listedPath, "feat-scoped"]])
+  })
+})
 
 describe("안에 다른 워크트리가 있는 머지된 워크트리", () => {
   // 머지된 워크트리의 무시된 폴더 안에 커밋 안 된 파일이 있는 detached 워크트리를 둔다
@@ -44,6 +74,22 @@ describe("안에 다른 워크트리가 있는 머지된 워크트리", () => {
     const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
     has(calls(), "kill -TERM 852")
     has(out, `건너뜀 ${outer}: 안에 다른 워크트리가 있다`)
+    exists(note, out)
+  })
+
+  test("대소문자가 다른 경로로 등록한 안쪽 워크트리의 프로세스는 끄지 않는다", async () => {
+    const { outer, note } = outerWithInner("feat-o")
+    listedInOtherCase(join(outer, ".claude/worktrees/agent-1"))
+    fx.workers = [{ dispatchId: "ctx_o", workerState: "succeeded", agentTerminalHandle: "term_gone", resource: { worktreeId: `x::${outer}`, releaseState: "released" } }]
+    fx.processes = [
+      { pid: 851, ppid: 1, cwd: join(outer, ".claude/worktrees/agent-1"), command: "claude" },
+      { pid: 852, ppid: 1, cwd: outer, command: "node plugin.js" },
+    ]
+    const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
+    const kills = calls()
+      .split("\n")
+      .filter((line) => line.startsWith("kill "))
+    assert.deepEqual(kills, ["kill -TERM 852"], out)
     exists(note, out)
   })
 

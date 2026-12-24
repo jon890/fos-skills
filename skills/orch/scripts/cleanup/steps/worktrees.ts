@@ -1003,10 +1003,8 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     if (blocker) {
       log(`  남은 프로세스를 끄지 않는다: ${blocker}`)
     } else {
-      const nested = worktrees(repo)
-        .map(([other]) => other)
-        .filter((other) => other.startsWith(`${path}/`))
-      pids = await stopHolders(path, nested, args.wait, log, args.pollInterval)
+      // 프로세스의 작업 폴더는 실제 이름으로 오므로 안쪽 워크트리도 실제 이름으로 준다
+      pids = await stopHolders(path, nestedWorktrees(repo, path), args.wait, log, args.pollInterval)
     }
   }
   const hooks = sessionEndHooks(pids, REAL_HOST)
