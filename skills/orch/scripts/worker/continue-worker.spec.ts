@@ -53,6 +53,8 @@ function setup(
   const projection = options.stage ? { projection: { stage: options.stage } } : {}
   bins.setRules("orca", [
     { args: ["worker-show"], stdout: result({ dispatch: { id: "d1", runId: options.showRun ?? "R", status: options.status ?? "completed" }, worker: { worktreeId: repo }, ...projection }) },
+    // 앞서 보낸 후속 지시의 dispatch 는 끝난 것으로 답한다. 살아 있는 동안은 마지막 테스트가 본다
+    { args: ["dispatch-show", "--task", "task2"], stdout: result({ dispatch: { id: "d2", status: "completed" } }) },
   ])
   bins.setRules("gh", [
     { args: ["merged"], stdout: JSON.stringify(options.merged ?? []) },
@@ -226,4 +228,27 @@ test("orch worker continue 는 continue-worker.ts 를 dispatch 와 저장소로 
     r.started.map((s) => [s.script, s.args]),
     [["worker/continue-worker.ts", ["--dispatch", "d1", "--repo", repo]]],
   )
+})
+
+test("이어 맡은 dispatch 가 살아 있는 동안 같은 dispatch 를 다시 이어 맡겨도 지시를 두 번 보내지 않는다", async () => {
+  setup()
+  assert.equal((await run("--dispatch", "d1")).code, 0)
+  bins.setRules("orca", [
+    { args: ["worker-show"], stdout: result({ dispatch: { id: "d1", runId: "R", status: "completed" }, worker: { worktreeId: repo } }) },
+    { args: ["dispatch-show", "--task", "task2"], stdout: result({ dispatch: { id: "d2", status: "dispatched" } }) },
+  ])
+  const again = await run("--dispatch", "d1")
+  assert.notEqual(again.code, 0, again.stdout)
+  assert.match(again.stdout + again.stderr, /d2/)
+  assert.equal(sent().length, 1)
+})
+
+test("후속 지시를 보낸 뒤 기록하다가 시한이 지나도 보낸 것으로 알린다", async (t) => {
+  setup({ prs: [] })
+  const now = performance.now.bind(performance)
+  t.mock.method(performance, "now", () => now() + (sent().length > 0 ? 3_600_000 : 0))
+  const r = await run("--dispatch", "d1")
+  assert.equal(sent().length, 1)
+  assert.equal(r.code, 0, r.stdout + r.stderr)
+  assert.equal(r.stdout, `CONTINUED d1 d2 task2 pr=- tries=1/${STOP_LIMIT}`)
 })

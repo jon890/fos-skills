@@ -175,12 +175,12 @@ export function workerRows(
   return { ok: true, rows, ...(options.shapeStatus ? { shapeOk } : {}) }
 }
 
-// 그 워크트리의 worker-list 행. 살아 있는 dispatch 를 먼저 고르고, 같은 상태끼리는 목록의 뒤쪽이다. 없으면 null.
+// 그 워크트리의 worker-list 행. 살아 있는 dispatch 를 먼저 고르고, 같은 상태끼리는 가장 최근 것(목록의 앞쪽)이다. 없으면 null.
 export function workerFor(rows: Json[], path: string): Json | null {
   const here = rows.filter((row) => String(objectOr(row.resource).worktreeId ?? "").endsWith(`::${path}`) && row.dispatchId)
   const live = here.filter((row) => LIVE_DISPATCH.has(String(row.dispatchStatus)))
   const pick = live.length > 0 ? live : here
-  return pick.length > 0 ? pick[pick.length - 1] : null
+  return pick[0] ?? null
 }
 
 // 보드 worker 줄 하나의 worker 를 멈춘다. Orca 터미널을 닫고 보드 줄을 끝난 상태(done)로 바꾼다.

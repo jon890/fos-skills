@@ -365,7 +365,9 @@ export async function main(argv: string[]): Promise<number> {
     // 끊은 ask 는 질문을 이미 보냈을 수 있다. 아래 실패 경로(Run 메일함으로 대신 보내기)로 가지 않게 시간 초과를 먼저 본다.
     // run 이 끊으면 출력이 비어 코드 없는 실패로 보이기 때문이다
     if (done.timedOut) err(`worker-ask: ask 가 ${limitMs}ms 안에 끝나지 않아 끊었다`)
-    if (done.timedOut || /"timedOut"\s*:\s*true|timed out/.test(output)) {
+    const answer = done.code === 0 ? answerOf(done.stdout) : ""
+    // 답을 받았으면 답 글에 든 timed out 을 시간 초과로 읽지 않는다
+    if (done.timedOut || (!answer && /"timedOut"\s*:\s*true|timed out/.test(output))) {
       if (messageId) {
         asked(messageId, output)
         err(`worker-ask: 질문 ${messageId} 를 보냈다. 턴을 끝낸다. 답이 오면 Orca 가 깨우고, 깬 뒤 orca orchestration check 로 읽는다`)
@@ -376,7 +378,6 @@ export async function main(argv: string[]): Promise<number> {
       return 2
     }
     if (done.code === 0) {
-      const answer = answerOf(done.stdout)
       if (answer) {
         answered(answer, output)
         const missing = values.decision && !isDecisionAck(answer) ? missingAnswers(question, answer) : []
