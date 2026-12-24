@@ -147,6 +147,17 @@ export function updateCloudRecord(repo: string, id: string, edit: (row: CloudRec
   })
 }
 
+// starting 일 때만 고친다. 그 사이 복구나 사람이 다른 상태로 넘겼으면 고치지 않고 false 다
+export function updateStarting(repo: string, id: string, edit: (row: CloudRecord) => void): boolean {
+  let edited = false
+  updateCloudRecord(repo, id, (row) => {
+    if (row.state !== "starting") return
+    edit(row)
+    edited = true
+  })
+  return edited
+}
+
 export const counted = (row: CloudRecord): boolean => COUNTED.has(row.state)
 // 세션이 없어 끝낸 작업도 대기 목록에 되돌리기 전까지는 끝나지 않았다. 그 사이에 다시 띄우면 되돌린 항목과 겹친다
 export const unfinished = (row: CloudRecord): boolean => row.state !== "ended" || row.returning
@@ -204,6 +215,14 @@ export function endCloud(row: CloudRecord, note: string, now: number): void {
   row.state = "ended"
   row.endedAt = now
   row.note = note
+}
+
+// 세션이 돌거나 생겼을 수 있는 작업으로 넘긴다. 도는 작업에 옛 실패 이유가 남으면 시작 실패 알림이 함께 나간다
+export function runCloud(row: CloudRecord, found: { url: string } | { note: string }): void {
+  row.state = "running"
+  row.failure = null
+  if ("url" in found) row.url = found.url
+  else row.note = found.note
 }
 
 // 세션이 없는 것을 확인한 작업을 끝내고 대기 목록에 되돌릴 표시를 남긴다
