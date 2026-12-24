@@ -138,13 +138,19 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     return { fate: pr && pr.merged !== null ? (pr.merged ? "merged" : "closed") : seen, url: pr?.url ?? "" }
   }
   // PR 의 base 를 기록한다. 처음 본 base 가 지시한 것과 다르면 한 번 알린다. 알리지 못했으면 적지 않아 다음 틱에 다시 알린다
-  const noteBase = (row: CloudRecord, pr: { number: number; base: string; url: string }): void => {
-    if (!pr.base || row.prBase === pr.base) return
-    const wrong = row.prBase === undefined && row.base !== undefined && row.base !== pr.base && !row.notified.base
-    const text = `PR #${pr.number} 의 base 가 ${pr.base} 다. 지시한 base 는 ${row.base} 다\n${pr.url}\n${sessionText(row)}\n다음: 머지하기 전에 PR 의 base 를 ${row.base} 로 바꾸고, 다른 브랜치의 커밋이 섞였는지 본다. base 를 바꿔도 계속 추적한다`
-    if (wrong && !send(row, "base", "CLOUD-PR-BASE", text, pr.number)) return
+  // 머지하지 않고 닫은 PR 은 base 를 고칠 일이 없어 적기만 한다. 알리지 못했으면 false 다
+  const noteBase = (row: CloudRecord, pr: { number: number; base: string; url: string; open?: boolean; merged?: boolean | null }): boolean => {
+    if (!pr.base || row.prBase === pr.base) return true
+    const over = pr.open === false
+    const wrong = !(over && !pr.merged) && row.prBase === undefined && row.base !== undefined && row.base !== pr.base && !row.notified.base
+    const next = over
+      ? `이미 ${pr.base} 에 머지됐다. 그 변경을 ${row.base} 로 옮길지, ${pr.base} 에서 되돌릴지 정한다`
+      : `머지하기 전에 PR 의 base 를 ${row.base} 로 바꾸고, 다른 브랜치의 커밋이 섞였는지 본다. base 를 바꿔도 계속 추적한다`
+    const text = `PR #${pr.number} 의 base 가 ${pr.base} 다. 지시한 base 는 ${row.base} 다\n${pr.url}\n${sessionText(row)}\n다음: ${next}`
+    if (wrong && !send(row, "base", "CLOUD-PR-BASE", text, pr.number)) return false
     row.prBase = pr.base
     updateCloudRecord(repo, row.id, (entry) => void (entry.prBase = pr.base))
+    return true
   }
   const end = (row: CloudRecord) => void updateCloudRecord(repo, row.id, (entry) => endCloud(entry, "PR 이 닫혔거나 머지됐다", now))
 
@@ -378,6 +384,8 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
       updateCloudRecord(repo, row.id, (entry) => seePrs(entry, candidates.get(row.id) ?? []))
       return false
     }
+    // 끝난 PR 은 다시 볼 일이 없어 PR 을 적기 전에 알린다. 알리지 못하면 다음에 다시 찾는다
+    if (!pr.open && !noteBase(row, pr)) return true
     const found = updateCloudRecord(repo, row.id, (entry) => {
       foundPr(entry, pr, now)
       entry.actual = actualOf(pr.body)

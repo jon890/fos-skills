@@ -210,6 +210,23 @@ test("세션이 다른 base 로 PR 을 열면 처음 볼 때 한 번 알리고, 
   assert.deepEqual([kinds().length, record().state], [1, "ended"])
 })
 
+test("이미 끝난 PR 을 뒤늦게 찾으면 머지하기 전에 base 를 바꾸라고 하지 않는다", async () => {
+  seed()
+  prs = [pr({ baseRefName: "main", state: "MERGED", mergedAt: new Date().toISOString() })]
+  commits.main = [mergeCommit]
+  await run()
+  assert.deepEqual([kinds(), record().state], [["CLOUD-PR-BASE"], "ended"])
+  assert.doesNotMatch(sent[0].body, /머지하기 전에/)
+  assert.match(sent[0].body, /이미 main 에 머지됐다/)
+  sent = []
+  commits.main = []
+  const old = Date.now() - 3 * 60 * MINUTE
+  seed({ startedAt: old, launchedAt: old, notified: { start: true, quiet: true, idle: true } })
+  prs = [pr({ baseRefName: "main", state: "CLOSED" })]
+  await run()
+  assert.deepEqual([kinds(), record().state], [["CLOUD-PR-CLOSED"], "ended"], "머지하지 않고 닫은 PR 은 base 를 따로 알리지 않는다")
+})
+
 test("맞게 연 PR 의 base 를 코디네이터가 바꾼 것과, pr_base 가 없는 작업의 base 는 알리지 않는다", async () => {
   seed()
   prs = [pr()]
