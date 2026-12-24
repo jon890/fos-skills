@@ -63,7 +63,7 @@ if (is('terminal', 'close')) {
   if (state.close_fails) { state.close_fails = false; out({}, 1) }
   state.terminals = state.terminals.filter((t) => t.handle !== opt('--terminal'))
   // Orca 는 worker 터미널을 닫으면 그 탭에 빈 셸을 다시 연다
-  if (state.reopen_shell && opt('--terminal') === 'term_old') state.terminals.push({ handle: 'term_shell', title: 'Terminal 1', worktreePath: state.worktree })
+  if (state.reopen_shell && opt('--terminal') === 'term_old') state.terminals.push({ handle: 'term_shell', title: 'Terminal 1', worktreePath: state.shell_path || state.worktree })
   out({})
 }
 if (is('orchestration', 'worker-show')) {
@@ -989,6 +989,21 @@ describe("다시 띄우기의 갈래", () => {
       ["orchestration worker-abandon --dispatch", "terminal close --terminal", "terminal close --terminal", "orchestration worker-start --run"],
     )
     assert.match(r.stdout, /^RELAUNCHED ctx_old ctx_new$/m)
+  })
+
+  test("다시 연 빈 셸이 링크로 적은 경로로 와도 닫고, 다른 폴더의 셸은 닫지 않는다", async () => {
+    writeSpec("claude", "claude-opus-5-5", "medium")
+    const link = join(tmp, "wt-link")
+    symlinkSync(wt, link)
+    for (const [path, closed] of [
+      [tmp, false],
+      [link, true],
+    ] as const) {
+      state({ reopen_shell: true, shell_path: path })
+      const r = await relaunch()
+      assert.equal(r.code, 0, r.out)
+      assert.equal(/^RELAUNCH-SHELL term_shell /m.test(r.stdout), closed, r.out)
+    }
   })
 
   test("Task 목록을 읽지 못하면 멈추고 표시를 남긴다", async () => {

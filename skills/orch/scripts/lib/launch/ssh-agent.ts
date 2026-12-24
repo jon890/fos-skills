@@ -10,7 +10,7 @@
 //
 // 공유 설정(.git/config)에는 sshCommand 를 쓰지 않는다. 다른 워크트리와 주 checkout 의 ssh 가 바뀌면 안 된다.
 // 워크트리 단위 설정은 `extensions.worktreeConfig` 가 켜져 있어야 해서, 꺼져 있으면 공유 설정에서 켠다(lib/launch/worktree-config.ts 의 enableWorktreeConfig).
-// 사용자가 이미 core.sshCommand 를 정했으면(어느 범위든) 덮지 않는다. 이 함수가 앞서 둔 값(`ssh -o IdentityAgent=` 로 시작. 공백이 든 경로는 그 낱말이 작은따옴표로 시작한다)만 새 소켓으로 갱신한다.
+// 사용자가 이미 core.sshCommand 를 정했으면(어느 범위든) 덮지 않는다. 이 함수가 앞서 둔 값(`ssh -o IdentityAgent=` 로 시작하거나, 저장한 orch.sshAgentSocket 으로 만든 명령과 같다)만 새 소켓으로 갱신한다.
 // core.bare 나 core.worktree 가 공유 설정에 있으면 extensions.worktreeConfig 를 켜지 않고 건너뛴다. 그 판정은 lib/launch/worktree-config.ts 가 소유한다.
 
 import { statSync } from "node:fs"
@@ -21,7 +21,7 @@ import { enableWorktreeConfig, setGitConfig } from "./worktree-config.ts"
 
 export type SshAgentResult = { status: "set"; command: string } | { status: "skipped"; reason: string } | { status: "failed"; reason: string }
 
-const OURS = /^ssh -o '?IdentityAgent=/
+const OURS = /^ssh -o IdentityAgent=/
 const SHELL_SOCKET_KEY = "orch.sshAgentSocket"
 const SHELL_SSH_AGENT_ENV = `SSH_AUTH_SOCK="\${SSH_AUTH_SOCK:-$(git config --worktree --get ${SHELL_SOCKET_KEY})}"`
 
@@ -33,6 +33,11 @@ export function sshCommandFor(sock: string): string | null {
   return `ssh -o ${shQuote(option)}`
 }
 
+// 앞서 저장한 소켓으로 만든 명령. 공백이 든 소켓은 따옴표가 붙어 앞부분만으로는 사용자가 정한 명령과 구분하지 못한다
+function savedCommand(worktree: string): string | null {
+  return sshCommandFor(git(worktree, ["config", "--worktree", "--get", SHELL_SOCKET_KEY]).stdout.replace(/\r?\n$/, ""))
+}
+
 export function configureSshAgent(worktree: string, sock: string | undefined): SshAgentResult {
   if (!sock) return { status: "skipped", reason: "SSH_AUTH_SOCK 이 없다" }
   const command = sshCommandFor(sock)
@@ -42,7 +47,7 @@ export function configureSshAgent(worktree: string, sock: string | undefined): S
 
   const existing = git(worktree, ["config", "--get", "core.sshCommand"])
   const current = existing.stdout.trim()
-  if (existing.code === 0 && current && !OURS.test(current)) return { status: "skipped", reason: `core.sshCommand 가 이미 있다: ${current}` }
+  if (existing.code === 0 && current && !OURS.test(current) && current !== savedCommand(worktree)) return { status: "skipped", reason: `core.sshCommand 가 이미 있다: ${current}` }
 
   const enabled = enableWorktreeConfig(worktree)
   if (!enabled.ok) return { status: enabled.status, reason: enabled.reason }

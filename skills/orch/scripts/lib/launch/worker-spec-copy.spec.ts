@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { ownMark } from "../spec/common-document.ts"
 import { besideWarnings, copyWorkerSpec, receivedCommon, workerCommonPath as commonAt, workerSpecLine, writeOwnFile, writeWorkerCommon } from "./worker-spec-copy.ts"
@@ -413,6 +413,20 @@ test("저장소 경로에 공백과 한글이 있거나 경로 뒤에 조사와 
       )
       writeFileSync(spec, `${plan}를 읽는다\n`)
       assert.equal(besideWarnings(spec, root, () => false).length, 1)
+      // 상대 경로로 부른 지시서도 `./` 로 적은 자료를 절대 경로로 읽지 않는다
+      writeFileSync(join(root, ".orch/specs/notes.md"), "`eval/` 을 본다")
+      mkdirSync(join(root, ".orch/specs/eval"))
+      writeFileSync(spec, "`./notes.md` 를 본다\n")
+      const cwd = process.cwd()
+      process.chdir(dirname(spec))
+      try {
+        assert.deepEqual(
+          besideWarnings(basename(spec), root, () => false),
+          besideWarnings(spec, root, () => false),
+        )
+      } finally {
+        process.chdir(cwd)
+      }
     } finally {
       rmSync(top, { recursive: true, force: true })
     }

@@ -8,7 +8,7 @@
 // 옆 폴더의 크기와 쓰임을 알 수 없어 함께 복사하지 않고, 띄우기 전에 besideWarnings 가 알린다.
 import { createHash } from "node:crypto"
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
-import { basename, dirname, extname, isAbsolute, join, normalize, relative, sep } from "node:path"
+import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { ensure, ensureIgnored, orchDir } from "../paths.ts"
 import { COMMON_FILE, commonFile, commonRefOf, isOwn, keptOriginal, ownMark } from "../spec/common-document.ts"
@@ -124,7 +124,7 @@ export function besideWarnings(spec: string, repo: string, inWorktree: (rel: str
   const source = realpathSync(spec)
   const root = realpathSync(repo)
   const canCopy = copyable(root, dirname(source))
-  const absolute = absoluteIn([root, repo, orchDir(root), dirname(source), dirname(spec)])
+  const absolute = absoluteIn([root, resolve(repo), orchDir(root), dirname(source), dirname(resolve(spec))])
   const stated = new Set<string>()
   const found: { line: number; file: string; paths: Map<string, string> }[] = []
   const seen = new Set<string>()
@@ -193,7 +193,7 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string, com
     return inside(file, root) ? join(worktree, relative(root, file)) : null
   }
   const canCopy = copyable(root, sourceDir)
-  const absolute = absoluteIn([root, repo, orchDir(root), sourceDir, dirname(spec)])
+  const absolute = absoluteIn([root, resolve(repo), orchDir(root), sourceDir, dirname(resolve(spec))])
   const copy = (file: string): string => {
     const real = realpathSync(file)
     if (real !== source && commons.has(real)) return common

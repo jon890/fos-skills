@@ -180,6 +180,13 @@ describe("워크트리 만들기", () => {
     assert.equal(git("-C", wt(), "branch", "--show-current"), "feature/x")
   })
 
+  test("기준 브랜치로 origin/HEAD 를 주면 원격의 기본 브랜치에서 만든다", async () => {
+    // 메모리 가짜는 추적 ref 의 심볼릭 링크를 풀지 않는다. 같은 커밋을 가리키는 ref 로 둔다
+    git("-C", repo, "update-ref", "refs/remotes/origin/HEAD", git("-C", repo, "rev-parse", "origin/main"))
+    await make(["--base", "origin/HEAD"])
+    assert.equal(git("-C", wt(), "rev-parse", "HEAD"), git("-C", repo, "rev-parse", "origin/main"))
+  })
+
   test("원격 브랜치가 이미 있어 거부할 때 --resume-remote 를 안내한다", async () => {
     git("-C", repo, "push", "-q", "origin", "HEAD:feature/x")
     assert.match(await make([], 1), /이미 있다\. 그 브랜치를 이어 받으려면 --resume-remote/)

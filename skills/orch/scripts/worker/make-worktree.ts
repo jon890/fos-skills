@@ -99,7 +99,7 @@ function create(opts: { repo: string; name: string; base: string; resumeRemote: 
   const base = opts.base ? opts.base.replace(/^origin\//, "") : (defaultBase(repo) ?? "main")
   const exists = (ref: string) => g(["rev-parse", "--verify", "-q", ref]).code === 0
   // 일반 fetch 는 원격에서 지워진 브랜치의 추적 ref 를 남긴다. 사람이 준 기준 브랜치는 원격에 있는지 다시 본다
-  if (!resumeRemote && (!exists(`refs/remotes/origin/${base}`) || (opts.base && remoteBranch(repo, base) === false))) {
+  if (!resumeRemote && (!exists(`refs/remotes/origin/${base}`) || (opts.base && base !== "HEAD" && remoteBranch(repo, base) === false))) {
     err(`origin/${base} 가 없다`)
     return 1
   }
