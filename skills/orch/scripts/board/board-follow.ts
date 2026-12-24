@@ -42,11 +42,13 @@ import {
   type FileChange,
   type HoldReason,
   type LinkInput,
+  type LinkPlan,
   type SpecChange,
   type StageName,
 } from "../core/feature-link.ts"
 import { prNumbers, type BoardItem, type BoardStep } from "../core/board.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
+import { featureStageOfLine } from "../core/feature-stages.ts"
 import { itemSteps, readBoard } from "../lib/board/board.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { featureLinkOp, redesignOp } from "../lib/board/board-ops.ts"
@@ -190,6 +192,24 @@ function handled(root: string, item: BoardItem, pr: MergedPr, requests: Set<stri
   return handedOff(root, item, pr.number, requests)
 }
 
+// 연결 대상으로 보는 상태
+const followed = (item: Record<string, unknown>): boolean => item.status === "doing" || item.status === "wait"
+
+// 끝낼 단계가 마지막 구현 단계이고 그 단계를 맡은 worker 줄이 아직 머지 전이면 PR 만 잇고 단계는 두는 계획으로 바꾼다.
+// 걸린 PR 이 merged-pr 에 없거나, PR 없이 작업 중인 줄이다. worker PR 의 머지 반영(core/feature-stages.ts 의 implementationHold)과 같은 규칙이다
+function heldPlan(item: BoardItem, steps: BoardStep[], plan: LinkPlan): LinkPlan {
+  const finals = steps.filter((step) => {
+    const stage = plan.done.includes(step.number) ? featureStageOfLine(step.text) : undefined
+    return stage?.name === "implementation" && stage.part === stage.total
+  })
+  const numbers = finals.map((step) => String(step.number))
+  const merged = prNumbers(item["merged-pr"])
+  const waiting = boardWorkerRows(item).some(
+    (row) => !row["feature-report"] && Boolean(row["feature-steps"]?.split(",").some((number) => numbers.includes(number))) && (row.pr ? !merged.has(String(row.pr)) : row.status === "working"),
+  )
+  return waiting ? { ...plan, done: plan.done.filter((number) => !numbers.includes(String(number))), add: null, status: "doing", lastStage: false } : plan
+}
+
 // 연결 쓰기의 계획 함수. 잠금 안에서 받은 항목의 줄 지문이 판정 때(rev)와 다르면 다음 틱에 다시 판정한다.
 // 지문은 orch 가 직접 비교하고 동작에는 넣지 않는다(지문은 CLI 에만 둔다, 설계 DECISION7). 대신 board.ts 가 지문을 보기 전에
 // 바뀐 것 없이 끝내던 경우(이미 merged-pr 나 되돌린 PR, 보고를 이미 반영한 worker 줄)는 먼저 보고 동작을 그대로 넘긴다.
@@ -204,6 +224,8 @@ export function linkPlan(id: string, op: BoardOp, rev: string): PurePlan {
       op.report !== undefined && (Array.isArray(item.workers) ? (item.workers as Record<string, unknown>[]) : []).some((row) => row.dispatch === op.report && row["feature-report"] === "done")
     if ((op.pr && (merged.has(op.pr) || undonePrs(item).includes(op.pr))) || reported) return [op]
     if (linesRev(item) !== rev) return { refuse: { kind: "retry-later", message: `읽은 뒤 ${id} 의 줄이 바뀌어 저장하지 않았다` } }
+    // 연결은 상태를 작업 중으로 바꾼다. 그 사이 닫았거나 결정 대기로 바꾼 항목을 되돌리지 않는다
+    if (!followed(item)) return { refuse: { kind: "retry-later", message: `읽은 뒤 ${id} 의 상태가 바뀌어 저장하지 않았다` } }
     return [op]
   }
 }
@@ -217,6 +239,8 @@ export function redesignPlan(id: string, op: BoardOp, applied: string): PurePlan
     if (!item) return [op]
     if (item["pr-rows-design"] === op.design || (op.pr && undonePrs(item).includes(op.pr))) return [op]
     if (String(item["pr-rows-design"] ?? "") !== applied) return { refuse: { kind: "retry-later", message: `읽은 뒤 ${id} 의 설계 반영이 바뀌어 저장하지 않았다` } }
+    // 새 줄이 생기면 끝난 항목도 다시 열린다. 그 사이 닫았거나 결정 대기로 바꾼 항목은 고치지 않는다
+    if (!followed(item)) return { refuse: { kind: "retry-later", message: `읽은 뒤 ${id} 의 상태가 바뀌어 저장하지 않았다` } }
     return [op]
   }
 }
@@ -342,9 +366,7 @@ export function followTick(options: FollowOptions): number {
     process.stderr.write(`board-follow: 보드나 연결 기록을 읽지 못했다: ${(e as Error).message}\n`)
     return 1
   }
-  const features = items.filter(
-    (item) => (item.status === "doing" || item.status === "wait") && typeof item.feature === "string" && item.feature && item["feature-repo"] && resolve(String(item["feature-repo"])) === root,
-  )
+  const features = items.filter((item) => followed(item) && typeof item.feature === "string" && item.feature && item["feature-repo"] && resolve(String(item["feature-repo"])) === root)
   const stamp = now().toISOString()
 
   // 2. 새 커밋
@@ -513,19 +535,17 @@ export function followTick(options: FollowOptions): number {
           out(`BOARD-FOLLOW ${item.id} PR #${pr} held refused ${record.stages.join("+") || "-"}/${currentStage ?? "-"}`)
           break
         }
-        out(
-          `BOARD-FOLLOW ${item.id} PR #${pr} link ${verdict.stage}${table ? " -> pr-rows" : verdict.plan.add ? ` -> ${verdict.plan.add.replace(/^\[(?:auto|ask)\] 기능 | \(앞 사건[^)]*\)$/g, "")}` : ""}`,
-        )
+        const plan = heldPlan(item, steps, verdict.plan)
+        out(`BOARD-FOLLOW ${item.id} PR #${pr} link ${verdict.stage}${table ? " -> pr-rows" : plan.add ? ` -> ${plan.add.replace(/^\[(?:auto|ask)\] 기능 | \(앞 사건[^)]*\)$/g, "")}` : ""}`)
         if (dryRun) {
           // 판정을 이어서 보이려고 반영한 셈 친다
           linked++
-          const done = new Set(verdict.plan.done)
+          const done = new Set(plan.done)
           steps = steps.map((step) => (done.has(step.number) ? { ...step, done: true } : step))
-          if (verdict.plan.add)
-            steps = [...steps, { number: Math.max(0, ...steps.map((step) => step.number)) + 1, done: false, text: `${Math.max(0, ...steps.map((step) => step.number)) + 1}. ${verdict.plan.add}` }]
+          if (plan.add) steps = [...steps, { number: Math.max(0, ...steps.map((step) => step.number)) + 1, done: false, text: `${Math.max(0, ...steps.map((step) => step.number)) + 1}. ${plan.add}` }]
           continue
         }
-        const wrote = transact(board, linkPlan(item.id, featureLinkOp(item.id, pr, verdict.plan, table), rev), { waitMs: lockWaitMs })
+        const wrote = transact(board, linkPlan(item.id, featureLinkOp(item.id, pr, plan, table), rev), { waitMs: lockWaitMs })
         if (wrote.ok) {
           record.state = "linked"
           linked++

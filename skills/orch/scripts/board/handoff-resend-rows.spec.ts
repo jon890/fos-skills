@@ -1,0 +1,105 @@
+// 이미 맡은 인계가 다시 왔을 때 받는 항목의 PR 줄을 본다. 준비 도구는 distribute-tick-world.ts 에 있다.
+
+import assert from "node:assert/strict"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { test } from "node:test"
+import { writeBoard } from "../lib/board/board-file.ts"
+import { B, enqueue, gitA, handoff, items, setItems, syncB, tick, world } from "../../tests/helpers/distribute-tick-world.ts"
+
+const FOLDER = "docs/features/retarget-pr"
+const SPEC = "# 기능\n\n확인: 2026-12-10\n\n## 요구사항과 인수 조건\n\n| ID | 내용 |\n| --- | --- |\n| REQ1 | 한다 |\n"
+const DESIGN = "# 설계\n\n## PR 나눔\n\n| 번호 | 이름 | 맡는 요구사항 | 앞 PR |\n| --- | --- | --- | --- |\n| 1 | 앞 | REQ1 | - |\n| 2 | 뒤 | REQ1 | - |\n"
+const WORK = [
+  "---",
+  "version: 1",
+  "kind: work",
+  "branch: fix/small",
+  "common: spec-common.md",
+  "worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}",
+  "board: {id: feat-a, pr_row: 2}",
+  `loop: {spec: ${FOLDER}/spec.md, stages: "implementation 2/2"}`,
+  "permissions: []",
+  "---",
+  "기능 구현 본문이다.",
+  "",
+].join("\n")
+
+type Row = { number: number; prs: { number: number; merged?: boolean }[] }
+
+// 2번 줄의 구현을 넘겨 받는 쪽이 맡은 상태를 만든다
+async function received() {
+  const w = world()
+  writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
+  mkdirSync(join(w.a.repo, FOLDER), { recursive: true })
+  writeFileSync(join(w.a.repo, FOLDER, "spec.md"), SPEC)
+  writeFileSync(join(w.a.repo, FOLDER, "design.md"), DESIGN)
+  gitA(w, w.a.repo, "add", FOLDER)
+  gitA(w, w.a.repo, "commit", "-q", "-m", "feature")
+  gitA(w, w.a.repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+  setItems(
+    w.a,
+    items(w.a).map((item) => ({ ...item, feature: FOLDER })),
+  )
+  writeFileSync(join(w.a.repo, "w1.md"), WORK)
+  enqueue(w.a, "w1", "feat-a", 0, { stage: "implementation 2/2" })
+  await tick(w.a, 10)
+  await syncB(w)
+  const rows = () => (items(w.b)[0]["pr-rows"] as Row[]).map((row) => [row.number, ...row.prs.map((pr) => `${pr.number} ${pr.merged === true}`)])
+  assert.deepEqual(rows(), [[1], [2]])
+  // 보낸 쪽이 회신을 처리하기 전에 다시 보낸다. 그 사이 보낸 쪽 1번 줄의 PR 이 머지됐다
+  const resend = async () => {
+    const [sent] = items(w.a)
+    setItems(w.a, [{ ...sent, "pr-rows": [{ id: "r1", number: 1, name: "앞", requirements: ["REQ1"], after: [], prs: [{ repo: "", number: 101, merged: true }] }] }])
+    assert.equal((await handoff(w.a, "feat-a", "--on", B.environment)).status, 0)
+    const out = String((await syncB(w)).stdout)
+    assert.match(out, /HANDOFF-RECEIVED issue-7/)
+    return out
+  }
+  return { w, rows, resend }
+}
+
+test("같은 인계가 다시 오면 그 사이 머지된 PR 을 받은 줄에 적는다", async () => {
+  const { rows, resend } = await received()
+  await resend()
+  assert.deepEqual(rows(), [[1, "101 true"], [2]])
+})
+
+test("받은 뒤 재설계로 PR 줄이 바뀌었으면 같은 인계가 다시 와도 옛 표로 되돌리지 않고, 자리가 같은 줄에만 머지된 PR 을 적는다", async () => {
+  for (const [names, expected] of [
+    [
+      ["앞", "뒤", "새로 나눈 일"],
+      [[1, "101 true"], [2], [3]],
+    ],
+    // 온 번호가 어느 표의 1번인지 알 수 없어 적지 않고 알린다
+    [
+      ["새로 나눈 일", "앞", "뒤"],
+      [[1], [2], [3]],
+    ],
+  ] as const) {
+    const { w, rows, resend } = await received()
+    const table = names.map((name, i) => ({ name, number: i + 1, requirements: ["REQ1"], predecessors: [] }))
+    const design = "f".repeat(40)
+    const applied = writeBoard(w.b.board, [{ kind: "pr-rows-apply", id: "issue-7", prRows: JSON.stringify(table), design }])
+    assert.equal(applied.code, 0, applied.stderr)
+    const out = await resend()
+    assert.deepEqual([rows(), items(w.b)[0]["pr-rows-design"]], [expected, design])
+    const told = /^HANDOFF-PR-ROWS issue-7 재설계로 줄이 바뀌어 PR #101 을 적지 않았다/m
+    if (names[0] === "앞") assert.doesNotMatch(out, told)
+    else assert.match(out, told)
+  }
+})
+
+test("재설계로 자리가 바뀐 줄에 이미 걸린 PR 이 머지돼 다시 오면 그 줄을 머지로 적는다", async () => {
+  const { w, rows, resend } = await received()
+  const apply = (names: string[], design: string, links?: string) => {
+    const table = names.map((name, i) => ({ name, number: i + 1, requirements: ["REQ1"], predecessors: [] }))
+    const applied = writeBoard(w.b.board, [{ kind: "pr-rows-apply", id: "issue-7", prRows: JSON.stringify(table), design, ...(links ? { links } : {}) }])
+    assert.equal(applied.code, 0, applied.stderr)
+  }
+  apply(["앞", "뒤"], "e".repeat(40), JSON.stringify([{ number: 1, pr: 101, merged: false }]))
+  apply(["새로 나눈 일", "앞", "뒤"], "f".repeat(40))
+  assert.deepEqual(rows(), [[1], [2, "101 false"], [3]])
+  assert.doesNotMatch(await resend(), /적지 않았다/)
+  assert.deepEqual(rows(), [[1], [2, "101 true"], [3]])
+})

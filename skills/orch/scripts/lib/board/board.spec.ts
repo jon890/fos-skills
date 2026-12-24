@@ -6,7 +6,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
-import { linkBoardPr, prTaskRef, findBoardItems, interimOf, noteLine, prNumbers } from "./board.ts"
+import { linkBoardPr, prTaskRef, findBoardItems, interimOf, noteLine, prNumbers, seedDefaultSteps } from "./board.ts"
+import { boardWriteSeam } from "./board-file.ts"
 import { intermediateOps, opArgs, rewriteFirst } from "./board-ops.ts"
 import type { BoardOp } from "../../../../../modules/work-board/ops.ts"
 
@@ -228,4 +229,28 @@ test("하이픈으로 시작하는 업무 번호도 PR 과 함께 연결한다",
   assert.equal(linkBoardPr(tmp, file, "99", "feat/dash", "-x"), "dash")
   assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0]["task-ref"], "-x")
   assert.equal(findBoardItems(file, "99", "feat/dash", null, tmp)?.by, "pr")
+})
+
+test("기본 단계를 넣기 직전에 다른 명령이 단계를 더했으면 그 단계를 지우지 않고 기본 단계를 넣지 않는다", () => {
+  const seeded = (race: Record<string, unknown> | null) => {
+    const file = board([{ id: "a", status: "wait", details: ["인계 받음(원격): 요약"] }])
+    boardWriteSeam.before = () => {
+      delete boardWriteSeam.before
+      if (race) writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "wait", ...race }] }))
+    }
+    try {
+      seedDefaultSteps(tmp, file, "a")
+    } finally {
+      delete boardWriteSeam.before
+    }
+    const item = JSON.parse(readFileSync(file, "utf8")).items[0]
+    return { details: item.details.map((line: string | { text: string }) => (typeof line === "string" ? line : line.text)), stages: item.stages }
+  }
+  assert.deepEqual(seeded(null), { details: ["인계 받음(원격): 요약", "1. PR 머지"], stages: "merge=1" })
+  assert.deepEqual(seeded({ details: ["인계 받음(원격): 요약", { text: "1. 사용자가 더한 단계", done: false }] }), {
+    details: ["인계 받음(원격): 요약", "1. 사용자가 더한 단계"],
+    stages: undefined,
+  })
+  // 단계가 아닌 줄만 늘었으면 그 줄을 남기고 기본 단계를 넣는다
+  assert.deepEqual(seeded({ details: ["인계 받음(원격): 요약", "뒤에 더한 설명"] }).details, ["인계 받음(원격): 요약", "뒤에 더한 설명", "1. PR 머지"])
 })
