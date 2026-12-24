@@ -24,7 +24,7 @@ import {
 import { createCoordinatorReader } from "./coordinator-tokens.ts"
 import { claudeProjectName } from "./tokens-claude.ts"
 import { createSessionFileReader } from "./session-files.ts"
-import type { RoutingRecord } from "./routing-log.ts"
+import type { RoutingRecord } from "./routing-log.schema.ts"
 import { claude, codex, type ModelTable } from "../../core/model-table.ts"
 import type { Prices } from "../../core/task-cost.ts"
 import { fixtureReason, writeTaskCardFixtures } from "../../../tests/helpers/dashboard-task-card-fixture.ts"

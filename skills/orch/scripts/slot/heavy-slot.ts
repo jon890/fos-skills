@@ -45,7 +45,7 @@
 //     실제 호스트는 `ssh -G` 의 hostname 이라 다른 별칭으로 같은 호스트를 써도 함께 센다. heavy.local_only 도 remote 와 같은 기본 자리 설정에서 읽는다.
 //     차례가 오면 설정을 다시 읽어 별칭이 같고 여전히 대상일 때만 slot/remote-run.ts 로 보낸다. 끝나면 "heavy-slot: 원격 <별칭>(<hostname>)에서 돌았다" 를 내고
 //     원격 검사의 종료 코드로 끝난다. 원격이 안 되거나(접속, 준비 실패, 도는 중 끊김) 설정이 바뀌었으면 이유를 내고, 처음 부른 시각의 순서로
-//     맥 대기열에 등록해 돈다. 시도마다 기록은 remote-run.ts 머리 주석이 소유한다
+//     맥 대기열에 등록해 돈다. 시도마다 남기는 기록의 형식은 remote-runs.schema.ts 가 정의한다
 //     접속 실패, 준비 실패, 도는 중 끊김, 설정 바뀜이면 다시 보내지 않는다. 원격 입구가 메모리 부족으로 거절했으면(종료 코드 75) 맥 차례를
 //     기다리는 동안 원격에도 다시 보내, 먼저 되는 쪽에서 한 번만 돈다(retryRemote).
 //       - 원격 호스트마다 REMOTE_RETRY_MS(1분)에 한 검사만 다시 보낸다. 시각은 원격 대기열 폴더의 retry.state 에 두고 거절될 때마다 뒤로 민다(Queue 의 takeRetry).
@@ -146,6 +146,7 @@ import { slotMax } from "../lib/machine/machine-config.ts"
 import { machineDir, machineSlotDir } from "../lib/machine/machine.ts"
 import { remoteTarget } from "../core/remote.ts"
 import type { Remote, Target } from "../core/remote.ts"
+import type { LocalCheck } from "./local-checks.schema.ts"
 import { loadRemote, record, recordBase, remoteArgv, runRemote, sshHostname } from "./remote-run.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { next, SLOT_HEAVY, SLOT_NEXT } from "../lib/help/tools.ts"
@@ -1285,9 +1286,8 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   return code
 }
 
-// 맥에서 돈 실행 한 번을 그 저장소의 state/local-checks.jsonl 에 남긴다(docs/data-schema.md 의 상태 파일 표).
-// 토큰 절약 진단의 「로컬 테스트 30분」 이 읽는다. 원격 실행과 HEAVY_SLOT_HELD 중첩 실행은 남기지 않아 두 번 세지 않는다.
-// orch state 폴더가 없는 저장소(orch 를 쓰지 않는 저장소)에는 남기지 않는다.
+// 맥에서 돈 실행 한 번을 그 저장소의 local-checks.jsonl 에 남긴다. 형식과 남기지 않는 실행은 local-checks.schema.ts 가 정의한다.
+// 토큰 절약 진단의 「로컬 테스트 30분」 이 읽는다.
 // 쓰기 실패는 LOCAL-CHECKS-FAIL 한 줄만 남기고 종료 코드를 바꾸지 않는다
 export function recordLocalCheck(cwd: string, queuedAt: number, ranAt: number, endedAt: number, code: number, lane?: Lane): void {
   try {
@@ -1295,7 +1295,7 @@ export function recordLocalCheck(cwd: string, queuedAt: number, ranAt: number, e
     const branch = git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"])
     if (top.code !== 0) return
     const worktree = real(top.stdout.trim())
-    const line = {
+    const line: LocalCheck = {
       at: new Date(endedAt).toISOString(),
       worktree,
       branch: branch.code === 0 ? branch.stdout.trim() || null : null,

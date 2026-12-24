@@ -2,13 +2,14 @@
 // 규칙은 docs/features/orch/orphan-cleanup/design.md 의 "기록" 이 갖는다.
 //   orphans.json          대상마다 한 항목. 형식은 orphans.schema.ts 가 정의한다
 //   orphans.lock          루프와 수동 정리가 동시에 쓰지 않게 하는 잠금
-//   orphan-history.jsonl  지운 것과, 지울 예정이었다가 주인이 생기거나 바뀐 것
+//   orphan-history.jsonl  지운 것과, 지울 예정이었다가 주인이 생기거나 바뀐 것. 형식은 orphan-history.schema.ts 가 정의한다
 
 import { appendFileSync, mkdirSync } from "node:fs"
 import { dirname } from "node:path"
 import { acquireLock, releaseLock } from "../coordinator/events.ts"
 import { savedText, saveText } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
+import type { OrphanHistory } from "./orphan-history.schema.ts"
 import type { Verdict } from "./orphan-judge.ts"
 import { parseOrphans, type Entries, type Entry, type OrphanInfo, type Orphans } from "./orphans.schema.ts"
 
@@ -20,11 +21,9 @@ export const STALL_MS = 60 * 60 * 1000
 // 판정할 대상 하나. cleanup/steps/orphan-collect.ts 의 Target 에서 뽑는다
 export type Judged = OrphanInfo & { key: string; verdict: Verdict; fingerprint: string }
 
-export type History = { at: string; event: "owner" | "changed" | "discarded"; key: string; branch: string; tip: string; reason: string; path?: string | null; ignored?: string[] }
-
-export function updateEntries(before: Entries, targets: readonly Judged[], now: number, cycleMs = 0): { entries: Entries; history: History[] } {
+export function updateEntries(before: Entries, targets: readonly Judged[], now: number, cycleMs = 0): { entries: Entries; history: OrphanHistory[] } {
   const entries: Entries = {}
-  const history: History[] = []
+  const history: OrphanHistory[] = []
   const stall = Math.max(STALL_MS, 3 * cycleMs)
   const at = new Date(now).toISOString()
   for (const target of targets) {
@@ -80,7 +79,7 @@ export function saveEntries(repo: string, entries: Entries): void {
   saveText(stateFile(repo, "orphans.json"), `${JSON.stringify(data, null, 2)}\n`)
 }
 
-export function appendHistory(repo: string, rows: readonly History[]): void {
+export function appendHistory(repo: string, rows: readonly OrphanHistory[]): void {
   if (!rows.length) return
   stateFile(repo, "orphan-history.jsonl").write((path) => {
     mkdirSync(dirname(path), { recursive: true })

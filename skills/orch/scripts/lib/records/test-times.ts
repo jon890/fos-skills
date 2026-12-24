@@ -2,8 +2,8 @@
 // 스펙: docs/features/repo/test-speed/spec.md 의 REQ1 부터 REQ3, REQ10. 설계: docs/features/repo/test-speed/design.md.
 //
 // 파일(<orch 루트>/state 아래)
-//   test-times.jsonl          기록 줄. 한 줄이 실행 하나다. 꼴은 core/test-times.ts 머리 주석의 「기록 줄」
-//   test-times-skipped.json   건너뛴 CI 실행의 갱신 시각과 이유. 8주 뒤 또는 재시도 뒤에는 다시 확인한다
+//   test-times.jsonl          기록 줄. 한 줄이 실행 하나다. 형식은 core/test-times.schema.ts 가 정의한다
+//   test-times-skipped.json   건너뛴 CI 실행의 갱신 시각과 이유. 8주 뒤 또는 재시도 뒤에는 다시 확인한다. 형식은 test-times-skipped.schema.ts 가 정의한다
 //   test-times-notified.json  { polled_at, weekly_at, closed_at, slow_pending }. CI 조회와 주간 알림을 마지막으로 한 시각, 기억한 닫은 시각, 아직 보내지 못한 TEST-TIMES-SLOW 본문이다
 //   기록 파일은 루프와 로컬 실행기가 함께 쓴다. modules/file-lock.ts 의 잠금 안에서 읽고, 8주 지난 줄과 깨진 줄을 버리고, 더해 임시 파일로 바꾼다.
 //   같은 run 의 CI 줄은 하나만 남긴다. 수집기가 이후 재시도를 읽으면 이 줄을 바꾼다
@@ -40,14 +40,14 @@ import {
   KEEP_DAYS,
   mergeShards,
   parseJunit,
-  parseRecord,
   parseRunTestsSummary,
   prune,
   testTimesSettings,
   topFiles,
   weeklyText,
 } from "../../core/test-times.ts"
-import type { Judgement, Machine, Shard, TestTimesSettings, TimesRecord } from "../../core/test-times.ts"
+import type { Judgement, Shard, TestTimesSettings } from "../../core/test-times.ts"
+import { parseRecord, type Machine, type TimesRecord } from "../../core/test-times.schema.ts"
 import { boardPath, writeBoard } from "../board/board-file.ts"
 import type { BoardOp } from "../../../../../modules/work-board/ops.ts"
 import { readBoard } from "../board/board.ts"
@@ -56,6 +56,7 @@ import { gh, ghJson } from "../github/gh.ts"
 import { git } from "../git.ts"
 import { jsonOf, textOf, withStateLock } from "../fs.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
+import { parseSkippedRuns, type SkippedRun, type SkippedRuns } from "./test-times-skipped.schema.ts"
 
 export const POLL_MS = 30 * 60 * 1000
 export const WEEK_MS = 7 * DAY_MS
@@ -94,23 +95,11 @@ export function appendRecord(repo: string, record: TimesRecord, now = Date.now()
   })
 }
 
-type Skipped = { updatedAt: string; reason: string }
-
-function readSkipped(repo: string, now: number): Record<string, Skipped> {
-  const raw = readJson(skippedFile(repo))
-  const skipped: Record<string, Skipped> = {}
-  for (const [id, value] of Object.entries(raw)) {
-    // 예전 형식은 skipped job 때문에 빠졌는지 알 수 없어 다시 확인한다
-    if (!value || typeof value !== "object") continue
-    const { updatedAt, reason } = value as Partial<Skipped>
-    if (typeof updatedAt === "string" && typeof reason === "string" && Date.parse(updatedAt) >= now - KEEP_DAYS * DAY_MS) {
-      skipped[id] = { updatedAt, reason }
-    }
-  }
-  return skipped
+function readSkipped(repo: string, now: number): SkippedRuns {
+  return parseSkippedRuns(jsonOf(skippedFile(repo)), now - KEEP_DAYS * DAY_MS)
 }
 
-function markSkipped(repo: string, run: string, entry: Skipped, now: number): void {
+function markSkipped(repo: string, run: string, entry: SkippedRun, now: number): void {
   withStateLock(skippedFile(repo), (path) => {
     const skipped = readSkipped(repo, now)
     if (Date.parse(skipped[run]?.updatedAt ?? "") > Date.parse(entry.updatedAt)) return
