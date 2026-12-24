@@ -71,6 +71,11 @@ describe("repoArgOf", () => {
     try {
       assert.equal(repoArgOf(`node merge_queue.ts --repo ${copy} --run r 9`), copy)
       assert.equal(repoArgOf(`node merge_queue.ts --repo=${copy} --run r 9`), copy)
+      assert.equal(repoArgOf(`node orch-loop.ts --repo ${copy} --tick`), copy)
+      // 다 이으면 PR 번호가 남지 않는 큐는 그 낱말이 PR 번호다
+      assert.equal(repoArgOf(`node merge_queue.ts --repo ${repo} 2 --keep-branch`), repo)
+      assert.equal(repoArgOf(`node merge_queue.ts 9 --repo ${copy} --keep-branch`), copy)
+      assert.equal(repoArgOf(`node merge-with-finish.ts --repo ${copy} --keep-branch 9!:true`), copy)
       // 뒤에 옵션이 없으면 남은 낱말은 PR 번호다
       assert.equal(repoArgOf(`node merge_queue.ts --run r --repo ${repo} 2`), repo)
       assert.equal(repoArgOf(`node merge_queue.ts --repo ${repo} 2 3 --keep-branch`), repo)
