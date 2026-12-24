@@ -43,7 +43,7 @@ metadata:
 
 ## 2. 후보 찾기
 
-[후보 찾기](references/find-candidates.md)를 읽고 따른다. 보고서를 보인 뒤 어느 후보를 볼지 묻고 멈춘다.
+[후보 찾기](references/find-candidates.md)를 읽고 따른다. 보고서를 보인 뒤 어느 후보를 볼지 묻고 멈춘다. 후보가 없으면 그 사실을 알리고 끝낸다.
 
 ## 3. 후보 고르기
 

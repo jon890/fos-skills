@@ -15,7 +15,7 @@
 
 ```bash
 SCOPE="."
-git log -n 300 --no-merges --name-only --pretty=format: -- "$SCOPE" | grep . | sort | uniq -c | sort -rn | head -30
+git -c core.quotePath=false log -n 300 --no-merges --name-only --pretty=format: -- "$SCOPE" | grep . | sort | uniq -c | sort -rn | head -30
 ```
 
 횟수가 많은 파일은 `git log -p` 로 무엇이 바뀌었는지 확인한다. 주석이나 형식만 바뀐 것은 자주 바뀐 곳으로 치지 않는다.
@@ -25,7 +25,8 @@ git log -n 300 --no-merges --name-only --pretty=format: -- "$SCOPE" | grep . | s
 ## 둘러보기
 
 새 하위 에이전트에게 맡긴다. 하위 에이전트를 쓸 수 없는 환경이면 직접 한다.
-맡길 때는 범위, 자주 바뀐 파일, 읽을 ADR 과 용어 문서의 경로, 이 절의 기준, 아래 "후보 절" 의 항목을 넘긴다. 읽기 전용이고 다시 하위 에이전트를 띄우지 않는다고 적는다.
+맡길 때는 범위, 자주 바뀐 파일, 읽을 ADR 과 용어 문서의 경로를 넘긴다. 이 문서의 "범위 정하기" 에 있는 제외 규칙, 이 절의 기준, "ADR 과 어긋나는 후보", "후보가 없을 때", "후보 절" 도 함께 넘긴다.
+뺀 후보는 이유와 함께 돌려 달라고 적는다. 읽기 전용이고 다시 하위 에이전트를 띄우지 않는다고 적는다.
 돌려받은 근거는 보고서에 넣기 전에 파일을 열어 확인한다.
 
 ### 판단에 쓰는 말
@@ -64,6 +65,7 @@ git log -n 300 --no-merges --name-only --pretty=format: -- "$SCOPE" | grep . | s
 ## 후보가 없을 때
 
 억지로 채우지 않는다. 보고서를 만들지 않고, 살펴본 범위와 고른 근거, ADR 때문에 뺀 것을 적어 후보가 없다고 알린다.
+여기서 끝낸다. 3단계부터의 검토와 판정은 하지 않는다.
 
 ## 보고서
 
