@@ -344,3 +344,19 @@ test("묶음과 두 낱말 동작의 앞 낱말 뒤 --help 만 묶음 도움말�
   assert.equal(groupHelp(["spec", "nope", "--help"]), null)
   assert.equal(groupHelp(["nope", "--help"]), null)
 })
+
+test("없어진 명령은 도움말에 폐기됨으로 표시하고 옛 옵션을 보여 주지 않는다", () => {
+  const lines = helpText().split("\n")
+  for (const command of COMMANDS.filter((c) => c.retired)) assert.ok(lines.includes(`  ${form(command)} (폐기됨)`), form(command))
+  assert.doesNotMatch(helpText(), /--loop-repo|orch worker nudge --terminal/)
+  assert.match(helpText("worker"), /^ {2}orch worker nudge \(폐기됨\)$/m)
+  // 지금 있는 명령은 사용법을 그대로 낸다
+  for (const command of COMMANDS.filter((c) => !c.retired)) assert.ok(lines.includes(`  ${command.usage}`), command.usage)
+})
+
+test("모르는 동작의 안내는 없어진 동작을 쓸 수 있다고 하지 않는다", () => {
+  const unknown = resolveNew(["worker", "nope"])
+  assert.ok("error" in unknown)
+  assert.match(unknown.error, /쓸 수 있는 동작: .*screen/)
+  assert.doesNotMatch(unknown.error, /nudge/)
+})
