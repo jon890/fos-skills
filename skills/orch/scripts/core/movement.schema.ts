@@ -34,9 +34,9 @@ export type ScreenMark = {
 export type IdleRecord = {
   run: string
   reason: "idle" | "exited"
-  // 알릴 때 본 마지막 움직임의 시각(ms). 모르면 null
+  // 마지막으로 멈춤을 본 틱의 움직임 시각(ms). 모르면 null
   movedAt: number | null
-  // 아래 셋은 idle 만 있다. 이 멈춤에서 worker 에게 이어 하라는 말을 보냈는지, 그 뒤 코디네이터에게 알렸는지.
+  // 아래 셋은 idle 만 있다. 이 멈춤에서 worker 에게 이어 하라는 말을 보냈는지(선택 창이 떠 보내지 않고 넘긴 것도 참이다), 그 뒤 코디네이터에게 알렸는지.
   // 없으면 옛 기록이고 이미 알린 것으로 본다
   nudged?: boolean
   fired?: boolean

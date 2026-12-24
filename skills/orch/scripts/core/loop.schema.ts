@@ -38,7 +38,7 @@ export type LoopState = {
   last_tick: string | null
   // 이 루프가 뜬 뒤 끝난 틱 수
   ticks: number
-  // 출처마다 마지막 오류 이유. 성공하면 null 이다. 키는 `<출처>@<Run>` 이고, 공유 출처는 `<출처>@<주 Run>`, Run 이 없으면 출처 이름 그대로다.
+  // 출처마다 마지막으로 알린 오류 이유. 성공했거나, 알림을 보내지 못했거나, GitHub 연결 장애면 null 이다. 키는 `<출처>@<Run>` 이고, 공유 출처는 `<출처>@<주 Run>`, Run 이 없으면 출처 이름 그대로다.
   // 출처 목록과 알리는 때, 키를 지우는 때는 loop/steps/errors.ts 머리 주석의 「오류 줄 억제」 가 정한다
   errors: Record<string, string | null>
   // PR 번호마다 검사 상태. 열린 PR 을 읽지 못한 틱은 앞 값을 둔다
@@ -75,7 +75,7 @@ export type Stall = {
   // worker 를 띄운 Run 과 worker 의 터미널 핸들
   run: string
   terminal: string
-  // limited 는 일반 멈춤 없이 사용 한도 알림의 기록만 둔 항목이다
+  // limited 는 일반 멈춤 없이 사용 한도 알림의 기록만 둔 항목이다. hash 는 빈 문자열, errors 와 ticks 는 0 이고 since 는 틱마다 새로 쓴다
   state: StallState | "limited"
   // 멈춘 화면의 해시(core/screen.ts 의 stallHash)
   hash: string
@@ -87,7 +87,7 @@ export type Stall = {
   ticks: number
   // 코디네이터에게 알렸는지
   fired: boolean
-  // 이번 한도 멈춤을 이미 알렸다. 한도가 아닌 화면을 볼 때까지 둔다. 알리지 않았으면 없다
+  // 이번 한도 멈춤을 이미 알렸다. 한도가 아닌 화면을 볼 때까지 둔다. 없거나 false 면 알리지 않았다
   limitedNotified?: boolean
 }
 

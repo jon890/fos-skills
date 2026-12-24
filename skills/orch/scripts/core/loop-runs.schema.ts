@@ -5,14 +5,15 @@
 export const STORED = {
   path: "store/loop/loop-runs/<Run>.json",
   summary: "상주 루프에 등록된 Run 하나를 적는다.",
-  cleanup: "`orch loop stop` 과 메인 넘겨받기가 지운다. 새로 뜬 루프는 앞 루프가 마지막으로 살아 있던 때까지 등록된 다른 Run 을 지운다.",
+  cleanup:
+    "`orch loop stop` 과 메인 넘겨받기가 지운다. 새로 뜬 루프는 앞 루프가 마지막으로 살아 있던 때까지 등록된 다른 Run 을 지운다. 넘겨받을 때 남기기로 한 Run 은 두고, 번들이 바뀌어 넘겨받은 루프는 지우지 않는다.",
 }
 
 export type RunEntry = {
   run: string
-  // 지시서 폴더. 주지 않았으면 null
+  // 지시서 폴더. 준 적이 없으면 null 이다. 다시 등록할 때 주지 않으면 앞 값을 둔다
   specs_dir: string | null
-  // 등록한 시각(ISO 8601 UTC). 가장 이른 Run 이 주 Run 이고, 같으면 Run id 순이다. 다시 등록해도 그대로 두며, 살아 있는 루프 없이 --start 할 때만 새로 쓴다.
+  // 등록한 시각(ISO 8601 UTC). 가장 이른 Run 이 주 Run 이고, 같으면 Run id 순이다. 다시 등록해도 그대로 둔다. 살아 있는 루프 없이 --start 하거나 막 뜨는 루프에 합류하면 새로 쓴다.
   // 넘겨받은 Run 은 남긴 Run 보다 앞서게 더 이른 시각을 적는다
   registered_at: string
   // 이 Run 을 등록한 코디네이터의 터미널 핸들. 모르면 null

@@ -9,7 +9,7 @@ export const STORED = {
 }
 
 export type Pending = {
-  // 옮길 worker 가 있는 Run. 넘겨받기가 등록을 지울 때 더한다. 옮기지 못한 worker 가 있거나 worker 목록 조회에 실패한 Run 이 남는다
+  // 옮길 worker 가 있는 Run. 넘겨받기가 등록을 지울 때 더한다. 옮기지 못한 worker 가 있거나 worker 목록을 읽지 못한 Run 이 남고, 터미널 목록을 읽지 못하면 모두 남는다
   from: string[]
   // Run 마다 옮기지 못한 worker. 새 메인이 마지막 보고를 읽기 전용으로 확인하는 데 쓴다. 남은 worker 가 없는 Run 은 쓰지 않는다
   workers?: Record<string, PendingWorker[]>
