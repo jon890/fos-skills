@@ -39,3 +39,25 @@ test("TMPDIR 값 아래는 /private 접두와 끝 점을 무시하고 잡는다"
 test("글자 그대로의 $TMPDIR 경로를 잡는다", () => {
   assert.deepEqual(sessionTempPaths("cat $TMPDIR/x.json 와 ${TMPDIR}/y.json", NO_TMPDIR), ["$TMPDIR/x.json", "${TMPDIR}/y.json"])
 })
+
+test("콜론, 강조, 표, 괄호 바로 뒤에 적은 세션 임시 경로도 잡고 뒤 표시는 뗀다", () => {
+  for (const text of ["보고서:/tmp/claude-0/s/a.md 를 본다", "**/tmp/claude-0/s/a.md** 를 본다", "|/tmp/claude-0/s/a.md|", "「/tmp/claude-0/s/a.md」", "[/tmp/claude-0/s/a.md]"])
+    assert.deepEqual(sessionTempPaths(text, NO_TMPDIR), ["/tmp/claude-0/s/a.md"], text)
+  for (const text of [
+    "src/tmp/claude-0/a.md",
+    "문서/tmp/claude-0/a.md",
+    "~/tmp/claude-0/a.md",
+    "<repo>/tmp/claude-0/a.md",
+    "$(pwd)/tmp/claude-0/a.md",
+    "packages/*/tmp/claude-0/a.md",
+    "app/[id]/tmp/claude-0/a.md",
+    "@/tmp/claude-0/a.md",
+    "web:/tmp/claude-0/a.log",
+    "**/tmp/claude-0/a.md 를",
+  ])
+    assert.deepEqual(sessionTempPaths(text, NO_TMPDIR), [], text)
+})
+
+test("임시 폴더 이름만 말한 글은 넘긴 파일이 아니다", () => {
+  assert.deepEqual(sessionTempPaths("$TMPDIR/ 아래는 지워도 되나", NO_TMPDIR), [])
+})

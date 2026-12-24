@@ -300,3 +300,10 @@ test("표의 값을 바꾸면 그 값으로 검사한다", () => {
   assert.deepEqual(selectionVerdict(sol.replace("`medium`", "`low`"), repo, { table }), [])
   assert.match(selectionVerdict(sol, repo, { table }).join(), /후보 밖/)
 })
+
+test("개수를 적은 시안 지시는 잡고, 만들지 말라는 문장은 막지 않는다", () => {
+  const verdict = (line: string) => selectionVerdict(`# 화면 개선\n${choose("codex", "gpt-6.1-sol", "medium", "impl-planned")}\n## 할 일\n- ${line}\n`, repo).join("\n")
+  for (const line of ["화면 시안 3개를 만든다.", "기존 시안은 만들지 말고 새 시안 2종을 만든다.", "시안을 그리지 말고 HTML 로 만든다."]) assert.match(verdict(line), /ui-design/, line)
+  for (const line of ["시안은 만들지 말고 바로 구현한다.", "확정한 시안을 따르고 새 컴포넌트는 만들지 말고 기존 컴포넌트로 만든다.", "시안대로 하되 아이콘을 새로 그리지 말고 기존 아이콘으로 만든다."])
+    assert.doesNotMatch(verdict(line), /ui-design/, line)
+})
