@@ -2,13 +2,12 @@
 // 설계는 docs/features/orch/orphan-cleanup/design.md 의 "루프 없는 저장소" 다.
 // 사용처: loop/steps/orphan-repos.ts(차례로 볼 저장소), cleanup/steps/cli.ts 와 cleanup/steps/orphans.ts(--other-repo 로 불린 자식).
 //
-// 머신 잠금: <머신 폴더>/orphan-repos.lock. 쥔 루프 하나만 다른 저장소를 돈다. 회수 규칙은 lib/coordinator/loop-lock.ts 다.
-// 차례: <머신 폴더>/orphan-repos.json. 저장소마다 마지막으로 본 시각과 그때 건너뛴 이유를 둔다. 지워지면 한 번 일찍 다시 볼 뿐이다.
+// 머신 잠금: <머신 폴더>/orphan-repos.lock(형식은 orphan-repos-lock.schema.ts). 쥔 루프 하나만 다른 저장소를 돈다. 회수 규칙은 lib/coordinator/loop-lock.ts 다.
+// 차례: <머신 폴더>/orphan-repos.json(형식은 orphan-repos.schema.ts).
 // 확인하지 못한 것은 모두 "루프가 있다" 로 본다. 도는 루프와 함께 같은 저장소를 판정하지 않게 하려는 것이다.
 
 import { existsSync, mkdirSync } from "node:fs"
 import { basename, join } from "node:path"
-import { isObject } from "../../core/json.ts"
 import { loadConfig } from "../config.ts"
 import { loopAncestor } from "../coordinator/main-guard-context.ts"
 import { registeredCheckouts } from "../coordinator/main-coordinator.ts"
@@ -21,6 +20,7 @@ import { oneLine } from "../output.ts"
 import { legacyPaths } from "../paths.ts"
 import { processes, repoArgOf } from "../queue/queue-process.ts"
 import { stateFile } from "../state-layout.ts"
+import { parseTurns, type OrphanRepos, type RepoTurns } from "./orphan-repos.schema.ts"
 
 // 저장소 하나를 다시 볼 때까지의 간격
 export const OTHER_REPO_CYCLE_MS = 30 * 60 * 1000
@@ -119,19 +119,14 @@ export function otherRepos(own: string): { ok: true; repos: string[] } | { ok: f
   return { ok: true, repos: listed.repos.filter((repo) => repo !== self && hasTrace(repo)) }
 }
 
-export type RepoTurn = { checked_at: string; skipped?: string }
-export type RepoTurns = Record<string, RepoTurn>
-
 const turnsFile = (): StateFile => plainFile(join(machineDir(), "orphan-repos.json"))
 
 export function loadTurns(): RepoTurns {
-  const data = jsonOf(turnsFile())
-  if (!isObject(data) || !isObject(data.repos)) return {}
-  return Object.fromEntries(Object.entries(data.repos).filter(([, turn]) => isObject(turn) && typeof turn.checked_at === "string")) as RepoTurns
+  return parseTurns(jsonOf(turnsFile()))
 }
 
 export function saveTurns(repos: RepoTurns): void {
-  saveText(turnsFile(), `${JSON.stringify({ repos }, null, 2)}\n`)
+  saveText(turnsFile(), `${JSON.stringify({ repos } satisfies OrphanRepos, null, 2)}\n`)
 }
 
 // 볼 차례가 된 저장소를 오래 못 본 순서로 낸다. 시계가 뒤로 가 앞날의 시각이 적혀 있으면 차례가 된 것으로 본다

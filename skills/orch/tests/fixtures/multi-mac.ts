@@ -9,7 +9,9 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { withProbe, type MachinePolicy, type Probe, type RepoConfig } from '../../scripts/lib/distribution/multi-mac-policy.ts'
+import type { MachinePolicy } from '../../scripts/lib/distribution/machine-policy.schema.ts'
+import { withProbe, type Probe } from '../../scripts/lib/distribution/multi-mac-policy.ts'
+import type { RepoConfig } from '../../scripts/lib/distribution/repo-peers.schema.ts'
 import { withRun } from '../../scripts/lib/proc.ts'
 
 export const POLICY: MachinePolicy = {

@@ -1,23 +1,6 @@
 // 머신 설정(lib/machine/machine-config.ts 의 파일)의 검사표. 저장소 설정(core/config.ts)과 달리 이 맥 하나의 값만 둔다.
-// 원본 표는 docs/data-schema.md 「머신 설정」 이다.
-//
-//   capacity.slot_max    맥 공용 검사 대기열의 안전 상한(양의 안전한 정수, 기본 DEFAULT_SLOT_MAX)
-//   capacity.worker_max  맥 전체 worker 안전 상한(양의 안전한 정수, 기본 DEFAULT_WORKER_MAX)
-//   capacity.open_cpu    닫힌 맥이 열리는 CPU 여유 비율(0~100 의 수, 기본 DEFAULT_OPEN_CPU)
-//   capacity.close_cpu   열린 맥이 닫히는 CPU 여유 비율(0~100 의 수, 기본 DEFAULT_CLOSE_CPU). 열림 기준보다 작아야 한다
-//   capacity.min_mem     검사 대기열, worker 띄우기, 메모리 대기가 함께 쓰는 메모리 free 최소 비율(MIN_MEM_FLOOR~100 의 수, 기본 DEFAULT_MIN_MEM)
-//   capacity.launch_cpu  worker 띄우기가 기다리는 최소 CPU 여유 비율(0~100 의 수, 기본 없음). 없으면 띄우기는 CPU 를 보지 않는다. 검사 대기열은 이 값을 읽지 않는다
-//   capacity.grow_interval_sec  맥 전체 worker 수를 늘린 뒤 다음 증원까지 기다리는 초(양의 안전한 정수, 기본 DEFAULT_GROW_INTERVAL_SEC)
-//   distribute.instances, distribute.wait_min  기다리는 기능을 넘길 인스턴스와 대기 시간. 검사와 기본값은 core/distribute.ts 가 소유한다
-//   machine.unattended   사람 없는 원격 인스턴스인지(참, 거짓, 기본 거짓). 참이면 capacity.worker_max 의 기본값이 DEFAULT_UNATTENDED_WORKER_MAX 이고,
-//                        코디네이터는 `orch relay --help` 의 안내를 따른다. 설계: docs/features/orch/instance-distribution/design.md 의 "원격 인스턴스 코디네이터(PR3)"
-//   machine.session_keep_days  orch 워크트리 대화 기록을 지우기 전 보관 일수(양의 안전한 정수, 기본 DEFAULT_SESSION_KEEP_DAYS). JSON false 면 지우지 않는다. 0 은 거절한다
-//   machine.disk_free_gb  홈 폴더 여유 알림 기준(GB, 1024^3, 0 이상의 유한한 수, 기본 DEFAULT_DISK_FREE_GB). 0 이면 여유가 음수가 될 수 없어 알림이 나가지 않는다. 음수와 JSON false 는 거절한다
-//   cloud.account        클라우드 세션을 시작할 Orca 의 Claude 계정 id(기본 없음). 없으면 시작하지 않는다
-//   cloud.max            맥 전체에서 동시에 도는 클라우드 작업 수(양의 안전한 정수)
-//   cloud.waiting_max    첫 신호를 기다리는 클라우드 세션을 쌓아 둘 수(양의 안전한 정수, 기본 DEFAULT_CLOUD_WAITING_MAX)
-//   cloud.weekly_limit   이 주간 사용량(%)을 넘으면 시작하지 않는다(0~100 의 수)
-//   cloud.deadline_min   PR 이 없으면 알리는 기한(분, 양의 안전한 정수)
+// 키의 뜻, 값, 기본값은 lib/machine/machine-config.schema.ts 의 타입 옆 주석에 있다. 키를 더하거나 기본값을 바꾸면 그 주석도 고친다.
+// distribute 절의 검사와 기본값은 core/distribute.ts 가 소유한다.
 //
 // machineProblems 는 파일 전체의 문제를 `<경로>: <이유>` 글로 모은다. 던지지 않는다.
 // 읽는 쪽은 절마다 따로 본다(machineSectionProblems). 한 절의 문제가 다른 절을 읽지 못하게 만들지 않는다.

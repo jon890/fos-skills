@@ -1,6 +1,15 @@
 // 다음 단계 알림의 중복과 사용 한도 뒤 재알림을 판단한다. 입출력은 호출자가 맡는다.
 export const LIMITED_PAUSE_MS = 30 * 60_000
-export type ReadyNotice = { step: string; mark: "auto" | "ask"; at: number; again: number | null }
+// 항목이나 PR 줄에 마지막으로 보낸 알림. 저장 형식은 lib/advance/step-ready.schema.ts 가 정한다
+export type ReadyNotice = {
+  // 알린 단계 글. 사건 꼬리표를 뗀 글이다
+  step: string
+  mark: "auto" | "ask"
+  // 알린 시각(ms)
+  at: number
+  // 다시 알리는 데 쓴 사용 한도 알림의 시각(ms). 다시 알린 적이 없으면 null 이다
+  again: number | null
+}
 // key 는 알림 기록의 열쇠다. 없으면 항목 id 다. 한 항목에서 여러 알림이 나가는 PR 줄은 `<항목>#<줄 id>` 를 쓴다.
 // kind 는 알림 종류다. 없으면 STEP-READY 다
 // once 는 앞 사건이 끝나 바로 띄울 기능 단계 줄과 PR 줄이다. 표시는 auto 지만 worker·PR 상태를 보지 않고 글마다 한 번만 알린다
