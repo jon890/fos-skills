@@ -240,35 +240,50 @@ describe("질문 전달의 엇갈림", () => {
     assert.match(await stepText(w), /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
   })
 
-  test("질문을 기록하고 보드에 표시하는 사이 끊겨도, 다시 물으면 표시하고 답을 받으면 되돌린다", async (t) => {
+  for (const ticked of [false, true])
+    test(`질문을 기록하고 보드에 표시하는 사이 끊겨도, ${ticked ? "틱이 질문을 보낸 뒤 " : ""}다시 물으면 표시하고 답을 받으면 되돌린다`, async (t) => {
+      const w = await relayWorld()
+      ok(await board(w.b, "step-add", "issue-7", "구현"))
+      // 질문 기록을 두 번째로 쓸 때 끊긴다
+      const rename = fs.renameSync
+      let writes = 0
+      const cut = t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+        if (String(to).endsWith("-q1.json") && ++writes === 2) throw new Error("끊김")
+        rename(from, to)
+      })
+      syncBuiltinESMExports()
+      try {
+        assert.notEqual((await ask(w)).status, 0)
+      } finally {
+        cut.mock.restore()
+        syncBuiltinESMExports()
+      }
+      assert.equal(writes, 2)
+      if (ticked) await relayTick(w.b, "run_b", 1)
+      const again = await ask(w)
+      ok(again)
+      const id = relays(w.b)[0].id
+      assert.match(again.stdout, new RegExp(`^RELAY-SAME ${id}`, "m"))
+      assert.match(await stepText(w), /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
+      if (!ticked) await relayTick(w.b, "run_b", 1)
+      ok(await syncA(w))
+      ok(await relay(w.a, "answer", id, "--answer", "1시간"))
+      ok(await syncB(w))
+      assert.equal(relays(w.b)[0].state, "answered")
+      assert.equal(await stepText(w), "2. 구현")
+    })
+
+  test("보내지 못한 둘째 질문을 다시 물어도 첫 질문의 무응답 표시를 덮지 않는다", async () => {
     const w = await relayWorld()
     ok(await board(w.b, "step-add", "issue-7", "구현"))
-    // 질문 기록을 두 번째로 쓸 때 끊긴다
-    const rename = fs.renameSync
-    let writes = 0
-    const cut = t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
-      if (String(to).endsWith("-q1.json") && ++writes === 2) throw new Error("끊김")
-      rename(from, to)
-    })
-    syncBuiltinESMExports()
-    try {
-      assert.notEqual((await ask(w)).status, 0)
-    } finally {
-      cut.mock.restore()
-      syncBuiltinESMExports()
-    }
-    assert.equal(writes, 2)
-    const again = await ask(w)
-    ok(again)
-    const id = relays(w.b)[0].id
-    assert.match(again.stdout, new RegExp(`^RELAY-SAME ${id}`, "m"))
-    assert.match(await stepText(w), /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
-    await relayTick(w.b, "run_b", 1)
-    ok(await syncA(w))
-    ok(await relay(w.a, "answer", id, "--answer", "1시간"))
-    ok(await syncB(w))
-    assert.equal(relays(w.b)[0].state, "answered")
-    assert.equal(await stepText(w), "2. 구현")
+    ok(await ask(w))
+    await relayTick(w.b, "run_b", 31)
+    await relayTick(w.b, "run_b", 62)
+    const second = DECISION.replace("1일", "1주")
+    await cutAsk(w, () => ask(w, second))
+    assert.equal(relays(w.b).filter((rec) => rec.resendDue).length, 1)
+    ok(await ask(w, second))
+    assert.match(await stepText(w), /\[wait: 맥이 응답하지 않아 답을 기다린다\]/)
   })
 
   test("무응답으로 표시한 질문을 고쳐 보내다 끊겨도 보드 단계는 답을 기다리는 표시로 돌아온다", async () => {

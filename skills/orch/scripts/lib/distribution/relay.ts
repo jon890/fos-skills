@@ -302,8 +302,9 @@ export function askRelay(env: Env, opts: AskOptions): Result & { notify?: { disp
       // 다시 띄운 worker 가 같은 결정을 다시 물었다. 번호를 새로 만들지 않고 질문한 worker 만 바꾼다
       if (worker) same.worker = worker
       writeRelay(env.repo, same)
-      // 앞 호출이 질문을 보내기 전에 끊겼으면 보드 표시도 빠졌을 수 있다
-      if (same.resendDue && !same.unreachableAt) lines.push(...markStep(env, same, WAIT_ASKED))
+      // 앞 호출이 표시하기 전에 끊겼으면 보드 표시가 빠져 있다. 같은 항목의 다른 질문이 표시를 가졌으면 그 표시를 둔다
+      const holder = all.find((r) => r.role === "ask" && r.item === item && r.stepMark)
+      if (!same.unreachableAt && (!holder || holder === same)) lines.push(...markStep(env, same, WAIT_ASKED))
       if (opts.message) dismissQuestion(opts.message, `relayed ${same.id}`)
       return { code: 0, lines: [...lines, `RELAY-SAME ${same.id}`], ...(worker ? { notify: { dispatch: worker.dispatch, id: same.id } } : {}) }
     }
