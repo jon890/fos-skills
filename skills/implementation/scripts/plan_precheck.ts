@@ -145,7 +145,12 @@ export function findLocal(repo: string, plan: string, tasksDir = "tasks"): strin
 // 이력을 보지 않으면 「plan 을 먼저 돌린다」 로 잘못 안내한다.
 // --all 이라 아직 머지되지 않은 PR 브랜치에서 지운 것도 찾는다.
 export function findDeleted(repo: string, plan: string, tasksDir = "tasks"): [string, string] | null {
-  const out = tryRun(["git", "log", "--all", "--diff-filter=D", "--format=commit %h", "--name-only", "--", `${tasksDir}/*/index.json`], repo)
+  // 병합 커밋으로 합친 브랜치에서 더하고 지운 계획서는 --full-history 가 없으면 이력에서 빠진다.
+  // 같은 커밋에서 비슷한 계획서를 더하면 git 이 이름 바꿈으로 묶어 지운 것으로 내지 않고, 한글 이름은 따옴표로 감싼다.
+  const out = tryRun(
+    ["git", "-c", "core.quotePath=false", "log", "--all", "--full-history", "--no-renames", "--diff-filter=D", "--format=commit %h", "--name-only", "--", `${tasksDir}/*/index.json`],
+    repo,
+  )
   let commit = ""
   for (const line of lines(out ?? "")) {
     if (line.startsWith("commit ")) {

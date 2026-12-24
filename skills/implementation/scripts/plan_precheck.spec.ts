@@ -266,3 +266,45 @@ describe("기준 브랜치에 머지됐는지", () => {
     assert.deepEqual([done.code, done.stdout], [1, "plan001-x: 사용자 결정이 필요하다.\n  - 이미 기준 브랜치에 머지된 계획은 재개하지 않는다\n"])
   })
 })
+
+describe("로컬에 없는 계획서", () => {
+  test("이름이 한글인 지운 계획서를 이력에서 찾는다", () => {
+    const s = setup()
+    s.index("tasks/plan001-로그인")
+    s.commit("add")
+    s.git("rm", "-r", "-q", "tasks/plan001-로그인")
+    s.commit("delete")
+    const done = s.check()
+    assert.equal(done.code, 1, done.stderr)
+    assert.match(done.stdout, /^plan001-로그인: .*\n {2}- `plan001-로그인` 은 커밋 [0-9a-f]+ 에서 지운 계획서다/)
+  })
+
+  test("지운 커밋에서 비슷한 계획서를 더해도 지운 것으로 찾는다", () => {
+    const s = setup()
+    s.index("tasks/plan001-x")
+    s.commit("add")
+    s.git("rm", "-r", "-q", "tasks/plan001-x")
+    s.index("tasks/plan002-y")
+    s.commit("replace")
+    const done = s.check()
+    assert.equal(done.code, 1, done.stderr)
+    assert.match(done.stdout, /`plan001-x` 은 커밋 [0-9a-f]+ 에서 지운 계획서다/)
+  })
+
+  test("병합 커밋으로 머지한 브랜치에서 지운 계획서를 찾는다", () => {
+    const s = setup()
+    s.git("checkout", "-q", "-b", "work")
+    s.index("tasks/plan001-x")
+    s.commit("add")
+    s.git("rm", "-r", "-q", "tasks/plan001-x")
+    s.commit("delete")
+    s.git("checkout", "-q", "main")
+    s.git("merge", "-q", "--no-ff", "-m", "merge", "work")
+    s.git("branch", "-q", "-D", "work")
+    // 병합 앞뒤로 계획서가 없으면 실제 git 은 --full-history 없이 합쳐진 쪽 이력을 따라가지 않는다
+    s.hook.git = (args) => (args.includes("log") && !args.includes("--full-history") ? { status: 0, stdout: "" } : null)
+    const done = s.check()
+    assert.equal(done.code, 1, done.stderr)
+    assert.match(done.stdout, /`plan001-x` 은 커밋 [0-9a-f]+ 에서 지운 계획서다/)
+  })
+})
