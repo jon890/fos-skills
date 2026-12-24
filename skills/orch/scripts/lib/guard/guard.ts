@@ -19,7 +19,7 @@
 //
 // 하위 명령은 플래그를 건너뛴 위치 인자로 정한다. `gh pr -R o/r merge 1` 과 `gh -R o/r pr merge 1` 이 모두 pr merge 다.
 // - 로 시작하는 낱말은 플래그다. --name=value 는 한 낱말이다. 값을 받는 플래그는 다음 낱말도 건너뛴다.
-// 값을 받는 짧은 플래그에 글자가 붙은 꼴(-XPUT)은 붙은 글자가 값이다.
+// 값을 받는 짧은 플래그에 글자가 붙은 꼴(-XPUT)은 붙은 글자가 값이다. 값을 받지 않는 짧은 플래그 뒤의 글자는 다음 플래그다(-iXPUT).
 //
 // 종료 코드: 거부하면 stderr 에 이유와 「코어 명령을 쓴다」 를 내고 126 이다.
 // ORCH_REAL_<도구> 가 없거나, 절대경로가 아니거나, 실경로가 가드 폴더 안이면 이유와 함께 126 이다.
@@ -86,14 +86,18 @@ function parse(argv: string[], valueFlags: ReadonlySet<string>): Parsed {
       else flags.push({ name: word, value: null })
       continue
     }
-    const short = word.slice(0, 2)
-    if (valueFlags.has(short)) {
+    // 값을 받지 않는 짧은 플래그에는 다음 짧은 플래그가 붙을 수 있다(-iXPUT)
+    for (let at = 1; at < word.length; at++) {
+      const short = `-${word[at]}`
+      if (!valueFlags.has(short)) {
+        flags.push({ name: short, value: null })
+        continue
+      }
       // -XPUT 처럼 값이 붙은 꼴은 붙은 글자가 값이다. -f=x 꼴도 gh(pflag)는 = 뒤를 값으로 읽는다.
-      const attached = word.slice(2)
+      const attached = word.slice(at + 1)
       if (attached) flags.push({ name: short, value: attached.startsWith("=") ? attached.slice(1) : attached })
       else flags.push({ name: short, value: argv[++i] ?? null })
-    } else {
-      flags.push({ name: word, value: null })
+      break
     }
   }
   return { positionals, flags }
