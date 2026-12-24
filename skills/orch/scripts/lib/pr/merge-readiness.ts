@@ -27,6 +27,7 @@ import { payloadOf, recipientOf, senderOf, threadOf } from "../../core/message-f
 import { dispatchOf } from "../../core/questions.ts"
 import { readJobLog } from "../github/action-job-log.ts"
 import { readBoard } from "../board/board.ts"
+import { followLinks, ignoredPrs } from "../board/board-unmatched.ts"
 import { boardPath } from "../board/board-file.ts"
 import { loadConfig } from "../config.ts"
 import { readIssues } from "../board/issues.ts"
@@ -411,6 +412,14 @@ export function readReadinessBoard(repo: string): Fact<Facts["boardItems"]> {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? { ok: true, value: [] } : fail(`보드를 읽지 못했다: ${oneLine((error as Error).message)}`)
   }
+}
+
+// 이 PR 을 제외한 항목(orch board ignore)을 뺀다. 남기면 그 항목의 이슈를 PR 본문에 요구한다.
+// 자동 머지처럼 부르는 쪽이 보드를 읽어 넘긴 값에도 적용한다. 연결 기록을 읽지 못하면 제외한 PR 이 없는 것으로 보아 이슈를 그대로 요구한다
+function withoutIgnoring(c: ReadContext, board: Fact<Facts["boardItems"]>): Fact<Facts["boardItems"]> {
+  if (!board.ok || !board.value.some((item) => item.issue)) return board
+  const links = followLinks(c.target.repo)
+  return { ...board, value: board.value.filter((item) => !ignoredPrs(c.target.repo, { ...item, id: String(item.id) }, links).has(String(c.target.number))) }
 }
 
 // 포트에 넘기는 저장소. slug 가 owner/repo 꼴이 아니어도 옛 명령처럼 빈 조각으로 둔다
@@ -858,7 +867,8 @@ export async function checkReadiness(target: PrTarget, ask: ReadinessAsk, read: 
     const judged = judgeReadiness(snapshot, policy, ask)
     if (judged.need.length > 0) {
       const name = READ_ORDER.find((one) => judged.need.includes(one)) ?? judged.need[0]
-      ;(snapshot.facts as Record<string, Fact<unknown>>)[name] = await readFact(name, c)
+      const fact = await readFact(name, c)
+      ;(snapshot.facts as Record<string, Fact<unknown>>)[name] = name === "boardItems" ? withoutIgnoring(c, fact as Fact<Facts["boardItems"]>) : fact
       continue
     }
     // 이유와 알림 줄에는 PR 본문에서 옮긴 글(통합 테스트 생략 이유)이 섞인다. 출력으로 나가기 전에 비공개 낱말을 가린다
