@@ -29,6 +29,10 @@ describe("통과", () => {
     assert.deepEqual(run(commit({ message }), commit({ author: "noreply@GitHub.com" })), { code: 0, output: "OK 커밋 2개\n" })
   })
 
+  test("Codex 가 붙이는 공동 작성자 줄은 통과한다", () => {
+    assert.equal(coAuthor("Co-authored-by: Codex <noreply@openai.com>").code, 0)
+  })
+
   test("범위에 커밋이 없으면 통과한다", () => {
     assert.equal(run().code, 0)
   })

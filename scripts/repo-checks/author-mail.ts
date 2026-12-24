@@ -13,7 +13,13 @@
 import { isMain } from "../../modules/kit/is-main.ts"
 import { spawnSync } from "../lib/spawn.ts"
 
-const ALLOWED_DOMAINS = new Set(["gmail.com", "users.noreply.github.com", "github.com", "anthropic.com"])
+const ALLOWED_DOMAINS = new Set([
+  "gmail.com", // 저장소 주인의 공개 메일
+  "users.noreply.github.com", // GitHub 가 계정마다 주는 비공개용 메일과 봇
+  "github.com", // GitHub 웹에서 만든 커밋의 커미터
+  "anthropic.com", // Claude 로 만든 커밋의 작성자와 공동 작성자
+  "openai.com", // Codex 로 만든 커밋의 공동 작성자
+])
 
 export type Commit = { short: string; author: string; committer: string; message: string }
 // git 의 인자를 받아 표준 출력을 돌려준다. 실패하면 null 이다
