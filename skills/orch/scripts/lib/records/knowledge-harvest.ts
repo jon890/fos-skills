@@ -79,7 +79,17 @@ export type KnowledgeFile = { rel: string; path: string; sha256: string }
 
 const sha256 = (data: Buffer | string) => createHash("sha256").update(data).digest("hex")
 
-// 하위 폴더까지 일반 파일. 점으로 시작하는 이름과 심볼릭 링크는 뺀다. 폴더가 없으면 빈 목록이다
+// 사라진 파일이면 null 이다. 다른 세션이 목록을 읽는 사이 지식 파일을 지울 수 있다. 그 밖의 오류는 그대로 던진다
+function unlessGone<T>(read: () => T): T | null {
+  try {
+    return read()
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null
+    throw e
+  }
+}
+
+// 하위 폴더까지 일반 파일. 점으로 시작하는 이름과 심볼릭 링크, 읽는 사이 사라진 파일은 뺀다. 폴더가 없으면 빈 목록이다
 export function listKnowledgeFiles(root: string): KnowledgeFile[] {
   const base = knowledgeFilesDir(root)
   const out: KnowledgeFile[] = []
@@ -93,9 +103,11 @@ export function listKnowledgeFiles(root: string): KnowledgeFile[] {
     for (const name of names) {
       if (name.startsWith(".")) continue
       const path = join(dir, name)
-      const stat = lstatSync(path)
-      if (stat.isDirectory()) walk(path)
-      else if (stat.isFile()) out.push({ rel: relative(base, path).split(sep).join("/"), path, sha256: sha256(readFileSync(path)) })
+      const stat = unlessGone(() => lstatSync(path))
+      if (stat?.isDirectory()) walk(path)
+      if (!stat?.isFile()) continue
+      const data = unlessGone(() => readFileSync(path))
+      if (data !== null) out.push({ rel: relative(base, path).split(sep).join("/"), path, sha256: sha256(data) })
     }
   }
   walk(base)
@@ -167,7 +179,9 @@ export function markKnowledgeMoved(repo: string, file: string, opts: { ids: read
     } catch (e) {
       return { ok: false, reason: `옮김 기록을 읽지 못해 고치지 않았다: ${(e as Error).message}` }
     }
-    const digest = sha256(readFileSync(real))
+    const data = unlessGone(() => readFileSync(real))
+    if (data === null) return { ok: false, reason: `파일이 없다: ${given}` }
+    const digest = sha256(data)
     record.files[rel] = { sha256: digest, at: (opts.now ?? new Date()).toISOString(), ids: [...opts.ids], none: opts.none }
     saveText(harvestRecordFile(root), `${JSON.stringify(record, null, 2)}\n`)
     return { ok: true, rel, sha256: digest }
