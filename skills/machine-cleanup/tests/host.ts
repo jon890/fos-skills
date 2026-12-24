@@ -17,8 +17,9 @@ import { existsSync, lstatSync, readdirSync, statSync } from "node:fs"
 import type { SpawnSyncOptions, SpawnSyncReturns } from "node:child_process"
 import { createRequire } from "node:module"
 import { delimiter, isAbsolute, join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 import { evalNodeBin, isNodeBin } from "../../../modules/testkit/inproc-bin.ts"
-import { restoreHost, setHost } from "../scripts/io.ts"
+import { type Host, restoreHost, setHost } from "../scripts/io.ts"
 
 export const SCRIPTS_DIR = join(import.meta.dirname, "..", "scripts")
 
@@ -122,16 +123,16 @@ function fakeSpawn(output: (fd: 1 | 2, text: string) => void) {
   }
 }
 
-export type RunOptions = { cwd?: string; env?: NodeJS.ProcessEnv; input?: string }
+export type RunOptions = { cwd?: string; env?: NodeJS.ProcessEnv; input?: string; pipe?: Host["pipe"] }
 
-// scripts/<name>.ts 의 main 을 부른다. 처리하지 못한 예외는 실제 node 처럼 종료 코드 1 과 표준 오류의 스택이다
-export function runMain(name: string, argv: string[], opts: RunOptions = {}): Result {
-  const mod = require(join(SCRIPTS_DIR, `${name}.ts`)) as { main(argv: string[]): number }
-  let stdout = ""
-  let stderr = ""
+type Main = (argv: string[]) => number | Promise<number>
+
+// 명령을 부르는 동안의 환경과 교체 자리. finish 가 되돌리고 결과를 만든다
+function enter(opts: RunOptions) {
+  const out = { stdout: "", stderr: "" }
   const output = (fd: 1 | 2, text: string) => {
-    if (fd === 1) stdout += text
-    else stderr += text
+    if (fd === 1) out.stdout += text
+    else out.stderr += text
   }
   const savedEnv = { ...process.env }
   const savedCwd = process.cwd()
@@ -145,6 +146,11 @@ export function runMain(name: string, argv: string[], opts: RunOptions = {}): Re
   if (opts.cwd) process.chdir(opts.cwd)
   const before = setHost({
     spawn: fakeSpawn(output),
+    pipe:
+      opts.pipe ??
+      (() => {
+        throw new Error("테스트가 셸 연결을 등록하지 않았다")
+      }),
     output,
     stdin: () => Buffer.from(opts.input ?? ""),
     sleep: (seconds) => {
@@ -152,20 +158,62 @@ export function runMain(name: string, argv: string[], opts: RunOptions = {}): Re
     },
     clock: () => virtualNow,
   })
-  let code: number
-  try {
-    code = mod.main(argv)
-  } catch (error) {
-    stderr += `${(error as Error)?.stack ?? String(error)}\n`
-    code = 1
-  } finally {
+  const failed = (error: unknown): number => {
+    out.stderr += `${(error as Error)?.stack ?? String(error)}\n`
+    return 1
+  }
+  const finish = (code: number): Result => {
     restoreHost(before)
     process.chdir(savedCwd)
     for (const key of Object.keys(process.env)) delete process.env[key]
     Object.assign(process.env, savedEnv)
     process.exitCode = savedExitCode
+    return { code, ...out }
   }
-  return { code, stdout, stderr }
+  return { failed, finish }
+}
+
+const loadMain = (name: string): Main => (require(join(SCRIPTS_DIR, `${name}.ts`)) as { main: Main }).main
+
+// scripts/<name>.ts 의 main 을 부른다. 처리하지 못한 예외는 실제 node 처럼 종료 코드 1 과 표준 오류의 스택이다
+export function runMain(name: string, argv: string[], opts: RunOptions = {}): Result {
+  const main = loadMain(name)
+  const scope = enter(opts)
+  let code: number
+  try {
+    const done = main(argv)
+    if (typeof done !== "number") throw new Error(`${name} 은 비동기 명령이다. runMainAsync 로 부른다`)
+    code = done
+  } catch (error) {
+    code = scope.failed(error)
+  }
+  return scope.finish(code)
+}
+
+// 명령이 아니라 함수 하나를 같은 환경에서 부른다. value 는 함수가 돌려준 값이다
+export function withHost<T>(fn: () => T, opts: RunOptions = {}): Result & { value: T } {
+  const scope = enter(opts)
+  let value: T
+  try {
+    value = fn()
+  } catch (error) {
+    scope.finish(1)
+    throw error
+  }
+  return { ...scope.finish(0), value }
+}
+
+// 셸 연결을 쓰는 비동기 명령. 환경이 프로세스 전체에 걸리므로 한 번에 하나만 부른다
+export async function runMainAsync(name: string, argv: string[], opts: RunOptions = {}): Promise<Result> {
+  const { main } = (await import(pathToFileURL(join(SCRIPTS_DIR, `${name}.ts`)).href)) as { main: Main }
+  const scope = enter(opts)
+  let code: number
+  try {
+    code = await main(argv)
+  } catch (error) {
+    code = scope.failed(error)
+  }
+  return scope.finish(code)
 }
 
 // du -s 의 같은 프로세스 판. 파일 블록 수로 크기를 센다(-k 는 KiB, -h 는 사람이 읽는 꼴). -x 는 받기만 한다
