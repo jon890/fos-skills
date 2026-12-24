@@ -46,6 +46,7 @@
 //        새 실행은 agent/model/effort 도 대조한다. 지시서와 다른 조합은 같은 행의 후보라도 거부한다. 같은 지시서·설정의 이어하기는 옛 형식을 허용한다.
 //        이어 띄울 때 저장한 최초 배정과 지시서(또는 인자)의 조합이 다르면 지시서를 따른다. 최초 요청과 같으면 최초 배정을 그대로 쓰고, 추첨 배정은 다시 추첨하지 않는다.
 //        최초 요청은 배정에 requested 로 함께 저장한다. 그 칸이 없는 옛 추첨 배정은 추첨 결과가 아니라 첫 실행 기록의 요청값이다. 시작하지 못한 배정도 추첨이 아니면 같은 규칙을 새 띄우기에 적용한다.
+//        같은 작업의 앞 시작이 확인 중이면 거절한다. dispatch 번호 없이 한 시간이 지난 표시는 그 띄우기가 끝났고 그 워크트리나 지시서를 쓰는 worker 가 어느 Run 에도 없을 때만 풀고 시작한다(releaseStalePending). 조회하지 못하면 풀지 않는다.
 //        요청과 배정이 어긋나면 LAUNCH-EFFECTIVE 와 실행 이력의 selection_changes 에 이유를 남긴다: spec_changed(지시서를 고쳐 배정을 버림),
 //        explicit_selection(인자로 고름), assignment_skipped(원격이나 고정 설정처럼 지시서 변경 없이 배정을 쓰지 않음), review_floor(리뷰 등급에 못 미쳐 버림), weighted_assignment(추첨 배정이 지시서와 다른 조합으로 띄움),
 //        assignment_unlaunchable(배정이나 지시서의 조합이 모두 소진돼 띄울 수 있는 후보에서 다시 뽑음. 배정 기록은 그대로 둔다).
@@ -57,8 +58,8 @@
 //        옛 저장소 설정 worker.prefer_provider 가 남아 있으면 띄우기를 막지 않고 지우라는 경고 한 줄을 낸다. 제공자는 바꾸지 않는다.
 //        Grok 은 `grok usage --json` 의 요금제 한도를 읽는다(lib/accounts/grok-limits.ts). 읽지 못하면 `USAGE-UNKNOWN grok <이유>` 한 줄을 내고 그대로 띄운다.
 //        Grok 이 소진되면 지시서 행의 후보를, Codex 나 Claude 가 소진되면 한도 표에 적힌 대응을 순서대로 본다. 본 후보도 소진이면 그 후보의 대응까지 이어서 본다.
-//        지시서가 spec 단계를 맡으면 Grok 은 다른 후보를 모두 본 뒤에만 고른다(사용자 결정 2026-12-17).
 //        한도가 남은 후보가 없어도 지금 클라우드에서 시작할 수 있는 지시서(cloud 칸)는 거절하지 않고 클라우드 대기열에 먼저 넣는다. 클라우드 계정의 한도는 따로다. 넣지 못해 맥에서 띄울 차례가 되면 그때 거절한다.
+//        지시서가 spec 단계를 맡으면 Grok 은 다른 후보를 모두 본 뒤에만 고른다(사용자 결정 2026-12-17).
 //        --limited-provider 는 relaunch-worker 가 실행 중 한도에 걸린 제공자를 넘기는 값이다. 한도 기록에 아직 보이지 않아도 이번 띄우기에서 소진으로 본다.
 //        풀리는 시각을 모르는 소진(Codex 크레딧)이면 `USAGE-DEPLETED <제공자> <푸는 방법>` 한 줄을 낸다. Orca 경보가 초기화 시각을 알렸으면 그 시각을 함께 보인다.
 //        행 후보로 바꿀 때 effort 는 그 후보 칸의 값이다. 한도로 Grok 이 정해졌는데 지시서 본문에 결제나 잠금 낱말이 있으면 경고 한 줄을 낸다(멈추지 않는다).
@@ -267,7 +268,17 @@ import { checkWorkerOrch } from "../lib/launch/worker-path.ts"
 import { oldQueueWarnings } from "../lib/verification/old-queue.ts"
 import { assignRegistered, registerSpec } from "../lib/verification/register.ts"
 import { reviewPrOfSpec, verifyTargetOfSpec } from "../lib/review/review.ts"
-import { assignedWorkId, claimAssignment, rememberAssignmentReceipt, settleAssignment, workAssignments, type AssignmentClaim } from "../lib/launch/work-assignment.ts"
+import {
+  assignedWorkId,
+  claimAssignment,
+  releaseStalePending,
+  rememberAssignmentReceipt,
+  settleAssignment,
+  STALE_START_MS,
+  workAssignments,
+  type AssignmentClaim,
+} from "../lib/launch/work-assignment.ts"
+import { startProbe } from "../lib/launch/pending-start.ts"
 import { lastLaunchOfTask, latestTerminal, launchForRetry, launchHistory, recordHistory, specCounts } from "../lib/launch/launch-history.ts"
 import { candidateOverrideOf, pinnedSelection, riskyWord, routingPin, rowWorkers, selectionVerdict } from "../lib/spec/selection.ts"
 import { MODEL_TABLE, type ModelTable } from "../core/model-table.ts"
@@ -1895,17 +1906,6 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     else err(message)
     return decided.reject.code
   }
-  // 이미 거부할 상황이면 계정 전환 때문에 이전 한도를 읽은 것인지 바로 확인한다.
-  if (decided?.reject && !decided.accountsChanged() && !holdLimit(decided)) return reportDecision(decided)!
-  if (deferDecision && !reusedTerminal) {
-    const rejected = selectionReject(a.spec, originalArgs, retryRepo, !!a.task, continuation, policyRow ?? null) ?? belowFloor?.(requested)
-    if (rejected) {
-      err(`거부: ${rejected}`)
-      return 1
-    }
-  }
-  const projectDirs = a.worktree ? [retryRepo, a.worktree.replace(/^path:/, "")] : [retryRepo]
-  if (decided && !decided.reject && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) {
   // 맥 계정의 한도는 맥에서 띄울 때만 막는다. 클라우드에 먼저 맡길 수 있는 작업이면 거절을 미루고 등록부터 한다(머리 주석의 0-0)
   const replayId = process.env[REPLAY_ID]
   // 루프가 다시 띄우는 항목은 이미 클라우드에서 시작해 봤다. 정리를 기다리느라 미룬 항목만 처음이다
@@ -1921,6 +1921,17 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     if (cloudTakes) heldLimit = decided
     return cloudTakes === true
   }
+  // 이미 거부할 상황이면 계정 전환 때문에 이전 한도를 읽은 것인지 바로 확인한다.
+  if (decided?.reject && !decided.accountsChanged() && !holdLimit(decided)) return reportDecision(decided)!
+  if (deferDecision && !reusedTerminal) {
+    const rejected = selectionReject(a.spec, originalArgs, retryRepo, !!a.task, continuation, policyRow ?? null) ?? belowFloor?.(requested)
+    if (rejected) {
+      err(`거부: ${rejected}`)
+      return 1
+    }
+  }
+  const projectDirs = a.worktree ? [retryRepo, a.worktree.replace(/^path:/, "")] : [retryRepo]
+  if (decided && !decided.reject && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) {
     reportDecision(decided)
     return 1
   }
@@ -1967,6 +1978,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   // 번호와 워크트리를 만들기 직전에 다시 조회한다. 준비 중 계정이 바뀌었으면 새 계정으로 한도를 읽는다.
   if (decided && (decided.reject || decided.accountsChanged())) {
+    heldLimit = null
     decided = decide(a.preflight ? selectedFor(saved) : undefined)
     if (decided.accountsChanged()) {
       const message = "거부: Orca 의 선택 계정이 검사 중 계속 바뀌었다. 선택한 뒤 다시 띄운다"
@@ -1978,7 +1990,6 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   if (decided && !holdLimit(decided)) {
     const decisionStop = reportDecision(decided)
     if (decisionStop !== null) return decisionStop
-    heldLimit = null
     if (decided !== firstDecision && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) return 1
   } else if (!decided && deferDecision && !reusedTerminal) {
     // 추첨은 워크트리를 만든 뒤에 한다. 띄울 수 없는 후보를 뽑으면 번호와 워크트리만 남으므로 추첨에서 미리 빼고,
@@ -2089,6 +2100,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         )
         return 0
       }
+      // 클라우드에 맡기지 못해 맥에서 띄울 차례다. 미룬 한도 거절을 여기서 낸다. only 는 맥에서 띄우지 않으므로 그대로 등록한다
+      if (heldLimit && !(wish?.ok && cloudOnlySpec(a.spec))) return reportDecision(heldLimit)!
       capacity = await admitLaunch(retryRepo, { ...base, ...(wish?.ok ? { cloud, ...(blocked ? { cloudBlocked: blocked } : {}) } : {}) })
     } catch (e) {
       if (!(e instanceof CloudRefused)) throw e
@@ -2100,8 +2113,6 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       return 0
     }
     if (blocked) err(`경고: 클라우드에서 먼저 시작하지 못해 맥에서 띄운다. ${blocked}`)
-      // 클라우드에 맡기지 못해 맥에서 띄울 차례다. 미룬 한도 거절을 여기서 낸다. only 는 맥에서 띄우지 않으므로 그대로 등록한다
-      if (heldLimit && !(wish?.ok && cloudOnlySpec(a.spec))) return reportDecision(heldLimit)!
     admission.lease = capacity.lease ?? undefined
     replayed = capacity.replayed
     handed = capacity.handed ?? []
@@ -2173,6 +2184,16 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       err(`launch-worker: 최초 배정의 시작 실패를 기록하지 못했다: ${(error as Error).message}`)
     }
   }
+  // 시작을 확인하지 못한 채 표시가 남았으면 바로 다시 부르는 명령이 거절된다. 언제 되는지 함께 알린다
+  const pendingNote = (): string => {
+    try {
+      const pending = workAssignments(repo).find((row) => row.work_id === assignment?.work_id)?.pending
+      if (!pending || pending.token !== assignment?.token || pending.receipt) return ""
+      return `\n시작했는지 확인하지 못해 ${new Date(Date.parse(pending.at) + STALE_START_MS).toISOString()} 까지는 이 명령도 거절한다. 그 뒤에는 그 시작의 worker 가 없는 것을 확인하고 띄운다`
+    } catch {
+      return ""
+    }
+  }
   let started = false
   // 실패한 시작이 Task 를 남겼는가. 그 Task 로 다시 띄우는 명령을 이미 냈으면 --worktree 명령을 또 내지 않는다. 그 명령을 쓰면 같은 일의 Task 가 하나 더 생긴다
   let taskHinted = false
@@ -2185,27 +2206,34 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   try {
     if (branch && (!reusedTerminal || previous)) {
       try {
-        const claimed = await claimAssignment(
-          repo,
-          {
-            spec: a.spec,
-            text: specText,
-            worktree,
-            branch,
-            task: a.task || null,
-            previous,
-            boardItem: preparedIssue.item,
-            at: new Date().toISOString(),
-          },
-          (input) => ({
-            requested,
-            ...allocate(!!input.bucket, random),
-          }),
-        )
+        const request = {
+          spec: a.spec,
+          text: specText,
+          worktree,
+          branch,
+          task: a.task || null,
+          previous,
+          boardItem: preparedIssue.item,
+          at: new Date().toISOString(),
+          remote: !local || remoteSelector !== null,
+        }
+        const claim = () => claimAssignment(repo, request, (input) => ({ requested, ...allocate(!!input.bucket, random) }))
+        let claimed = await claim()
         if (claimed === "pending") {
-          alreadyClaimed = true
-          err("최초 배정의 시작이 확인 중이거나 이미 시작했다. Orca 실행과 이력을 먼저 확인한다")
-          return 1
+          // 조회 오류로 배정 기록 없이 시작하면 같은 작업이 두 번 뜬다. 확인하지 못한 표시는 그대로 막는다
+          const check = await releaseStalePending(repo, request, startProbe(a.spec, worktree)).catch((error: unknown) => ({
+            released: false as const,
+            reason: `표시를 확인하지 못했다: ${(error as Error).message}`,
+          }))
+          if (check.released) {
+            err("시작을 확인하지 못한 채 남은 최초 배정 표시를 풀었다. 그 워크트리와 지시서를 쓰는 worker 가 없다")
+            claimed = await claim().catch((): "pending" => "pending")
+          }
+          if (claimed === "pending") {
+            alreadyClaimed = true
+            err(`최초 배정의 시작이 확인 중이거나 이미 시작했다. ${check.released ? "확인하는 사이 다른 띄우기가 이 작업을 시작했다" : check.reason}`)
+            return 1
+          }
         }
         assignment = claimed
       } catch (error) {
@@ -2692,7 +2720,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
               ? cloudOnlySpec(a.spec)
                 ? ". 이 띄우기가 만든 것이다. 클라우드에서만 시작하는 작업이라 맥에서는 띄우지 않는다. 이 워크트리와 로컬 브랜치를 치워 두지 않으면 클라우드에서도 시작하지 못한다"
                 : ". 이 띄우기가 만든 것이다. 작업은 클라우드에서 시작했거나 대기 목록으로 돌아가는 중이다. 이 워크트리와 로컬 브랜치를 치워 두지 않으면, 대기 목록으로 돌아왔을 때 맥에서 다시 뜨지 못한다"
-              : `\n같은 --name 으로 다시 부르면 make-worktree 가 거부한다. --repo/--name/--base 대신 --worktree 로 이어 띄운다:\n  ${againWith(["--worktree", worktree, ...(a.run ? ["--run", a.run] : [])])}`),
+              : `\n같은 --name 으로 다시 부르면 make-worktree 가 거부한다. --repo/--name/--base 대신 --worktree 로 이어 띄운다:\n  ${againWith(["--worktree", worktree, ...(a.run ? ["--run", a.run] : [])])}${pendingNote()}`),
       )
       try {
         const left = leftTerminals(worktree)
