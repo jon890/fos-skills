@@ -55,6 +55,7 @@ export type CloudOrder = { kind: OrderKind; at: number; outcome: OrderOutcome; r
 // head 는 보낼 때의 PR HEAD, movedAt 은 그 뒤 다른 HEAD 를 처음 본 시각, threads 는 보낸 리뷰 스레드다.
 // unread 는 작성자의 권한을 읽지 못해 이 지시에 넣지 못한 스레드다. 읽으면 횟수를 늘리지 않고 이어서 보낸다.
 // sentAt 은 스레드마다 마지막으로 보낸 시각이다. 없는 옛 기록은 at 을 쓴다.
+// noted 는 더 보내지 않기로 한 뒤 메인에게 알린, 세션에 보내지 않은 스레드다. 같은 스레드를 두 번 알리지 않는다.
 // reported 는 보내지 못한 이유를, told 는 더 보내지 않는다는 것을 메인에게 알렸다는 표시다
 export type CloudProblem = Omit<CloudOrder, "kind"> & {
   head: string
@@ -63,6 +64,7 @@ export type CloudProblem = Omit<CloudOrder, "kind"> & {
   threads?: string[]
   sentAt?: Record<string, number>
   unread?: string[]
+  noted?: string[]
   reported?: true
   told?: true
 }
