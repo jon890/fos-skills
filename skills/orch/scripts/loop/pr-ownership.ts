@@ -40,7 +40,12 @@ function localBranches(repo: string): (branch: string) => boolean {
     if (launches.has(branch)) return true
     if (!self) return false
 
-    board ??= readReadinessBoard(repo)
+    try {
+      board ??= readReadinessBoard(repo)
+    } catch (e) {
+      // 보드 위치를 정하는 설정이 틀렸다
+      throw new ScopeUnread(oneLine(e))
+    }
     if (!board.ok) throw new ScopeUnread(board.error)
     for (const item of board.value) {
       if (item.branch !== branch) continue
