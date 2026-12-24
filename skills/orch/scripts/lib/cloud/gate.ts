@@ -247,11 +247,12 @@ export function countActive(): Verdict<{ count: number }> {
   return active.ok ? { ok: true, count: active.rows.length } : active
 }
 
-// 첫 신호를 기다리는 세션을 이만큼까지만 쌓는다. 잇달아 시작한 세션이 실제 한도에 걸려 함께 멈추지 않게 한다
-const WAITING_MAX = 4
+// 시작하지 못한 것으로 의심하는 세션이 이만큼이면 새 시작을 미룬다. 하나는 그 세션만의 문제일 때가 많아 다른 일까지 막지 않는다
+const SUSPECT_LIMIT = 2
 
-// 자리가 있는지. 실제 한도는 공개된 값이 없고 cloud.max 보다 낮을 수 있다. 시작하지 못한 것으로 의심하는 세션이 있으면 시작을 확인한 수를 상한으로 본다.
-// 의심하는 세션도 동시 수에 들어 그동안은 늘 상한을 넘는다. 모두 시작했거나 끝났거나 시도를 다 쓰면 cloud.max 로 돌아간다
+// 자리가 있는지. 실제 한도는 공개된 값이 없고 cloud.max 보다 낮을 수 있다. 시작하지 못한 것으로 의심하는 세션이 SUSPECT_LIMIT 개가 되면 시작을 확인한 수를 상한으로 본다.
+// 의심하는 세션도 동시 수에 들어 그동안은 늘 상한을 넘는다. 시작했거나 끝났거나 시도를 다 써서 그보다 줄면 cloud.max 로 돌아간다.
+// 첫 신호를 기다리는 세션은 cloud.waiting_max 개까지만 쌓는다. 잇달아 시작한 세션이 실제 한도에 걸려 함께 멈추지 않게 한다
 export function roomLeft(settings: CloudSettings, now = Date.now()): Verdict {
   const active = activeRecords()
   if (!active.ok) return active
@@ -260,9 +261,9 @@ export function roomLeft(settings: CloudSettings, now = Date.now()): Verdict {
   const inPhase = (phase: "waiting" | "suspect") => rows.filter((row) => startPhase(row, now) === phase).length
   const suspects = inPhase("suspect")
   const confirmed = rows.filter((row) => row.state !== "starting" && !unconfirmed(row)).length
-  if (suspects > 0) return { ok: false, reason: `시작을 확인하지 못한 클라우드 세션이 ${suspects}개 있다. 그동안의 상한은 시작을 확인한 ${confirmed}개다` }
+  if (suspects >= SUSPECT_LIMIT) return { ok: false, reason: `시작을 확인하지 못한 클라우드 세션이 ${suspects}개 있다. 그동안의 상한은 시작을 확인한 ${confirmed}개다` }
   const waiting = inPhase("waiting")
-  return waiting >= WAITING_MAX ? { ok: false, reason: `시작 확인을 기다리는 클라우드 세션이 ${waiting}개다. ${WAITING_MAX}개보다 적어지면 시작한다` } : { ok: true }
+  return waiting >= settings.waitingMax ? { ok: false, reason: `시작 확인을 기다리는 클라우드 세션이 ${waiting}개다. ${settings.waitingMax}개보다 적어지면 시작한다` } : { ok: true }
 }
 
 // 이 저장소의 줄을 기록에 맞춘다. 맞으면 잠그지 않는다
