@@ -478,6 +478,21 @@ describe("원격에 없는 커밋", () => {
     git("-C", repo, "rev-parse", "--verify", "refs/heads/feat")
   })
 
+  test("되풀이되는 블록에서 고친 자리만 다르면 거부한다", async () => {
+    const jobs = (changed: number) => [0, 1, 2].map((n) => `job:\n  a\n  b\n  c\n  d: ${n === changed ? 2 : 1}\n  e\n  f\n  g\n`).join("")
+    writeFileSync(join(repo, "a.txt"), jobs(-1))
+    git("-C", repo, "add", "a.txt")
+    git("-C", repo, "commit", "-q", "-m", "base")
+    git("-C", repo, "push", "-q", "origin", "main")
+    git("-C", wt, "reset", "-q", "--hard", "origin/main")
+    localCommit(jobs(2))
+    remoteCommits("other", [{ text: jobs(1) }])
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, `거부: ${wt} 에 원격에 없는 커밋 1 개`)
+    assert.equal(existsSync(wt), true)
+  })
+
   test("rebase 로 해시만 바뀐 커밋이 원격에 있으면 지운다", async () => {
     localCommit("a", "fix(x): 같은 제목 (#1)")
     remoteCommits("rebased", [{ text: "a", title: "fix(x): 같은 제목 (#1)" }])
@@ -495,12 +510,12 @@ describe("원격에 없는 커밋", () => {
     assert.equal(existsSync(wt), false)
   })
 
-  test("원격 커밋의 내용을 읽지 못하면 거부한다", async (t) => {
+  test("원격 커밋과 비교하지 못하면 거부한다", async (t) => {
     localCommit("a")
     remoteCommits("rebased", [{ text: "a" }])
     const real = memoryGit.run.bind(memoryGit)
     t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) =>
-      args.includes("--remotes") && args.includes("log") ? { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false as const } : real(args, call),
+      args.includes("merge-tree") ? { code: 128, stdout: "", stderr: "fatal: 실패\n", timedOut: false as const } : real(args, call),
     )
     const r = await removeWorktree({})
     assert.equal(r.code, 1, r.out)
