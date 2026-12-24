@@ -74,8 +74,6 @@ const READABILITY = join(import.meta.dirname, "check-readability.ts")
 const HUNK = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/
 // 뺀 쪽과 더한 쪽을 함께 읽는다. 수가 같으면 차례로 짝을 짓는다
 const HUNK_SIDES = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
-// 두 검사기의 발견 줄은 「경로:줄번호:」 또는 「경로:줄번호  경고/실패」 로 시작한다.
-const FINDING = /^(.+?):(\d+)[: ]/
 const isFailure = (row: string) => BANNED_ROW.test(row) || /  실패 \[(?:TILDE|DASH|QUOTE|DOT)\]/.test(row)
 // 금지어 발견 줄을 알아보는 꼴. 낱말은 바꾸기 전 줄의 발견과 맞춰 보는 데 쓴다
 const BANNED_ROW = /: 금지어 "([^"]+)"/
@@ -276,19 +274,25 @@ export function main(argv: string[]): number {
   }
 
   const fresh: string[] = []
+  // - 로 시작하는 이름은 자식 검사기가 옵션으로 읽으므로 ./ 를 붙여 넘기고, 발견 줄에서 원래 이름으로 되돌린다
+  const passed = new Map(paths.map((p) => [p.startsWith("-") ? `./${p}` : p, p]))
+  // 긴 경로부터 맞춰 본다. 한 경로가 다른 경로의 앞부분일 수 있다
+  const names = [...passed.keys()].sort((a, b) => b.length - a.length)
   const old: string[] = []
   let status = 0
   for (const script of [STYLE, READABILITY]) {
-    const { code, out, err } = runChecker(script, paths)
+    const { code, out, err } = runChecker(script, [...passed.keys()])
     if (code === 2) {
       write(2, err || `check-diff: 검사기가 돌지 못했다: ${script}\n`)
       return 2
     }
-    for (const row of out) {
-      const m = FINDING.exec(row)
-      if (!m || !added.has(m[1])) continue
-      const scope = added.get(m[1])
-      if (scope === null || (scope as Set<number>).has(Number(m[2]))) {
+    for (const line of out) {
+      const found = findingOf(line, names)
+      if (!found) continue
+      const path = passed.get(found.path) as string
+      const row = path + line.slice(found.path.length)
+      const scope = added.get(path)
+      if (scope === null || (scope as Set<number>).has(found.line)) {
         fresh.push(row)
         if (isFailure(row)) status = 1
       } else old.push(row)
@@ -472,7 +476,8 @@ function copyAllowFiles(root: string, tmp: string, path: string, done: Set<strin
   }
 }
 
-// 발견 줄이 가리키는 경로와 줄 번호. 넘긴 경로 가운데 줄 머리와 맞는 가장 긴 것을 고른다.
+// 발견 줄이 가리키는 경로와 줄 번호. 두 검사기의 발견 줄은 「경로:줄번호:」 또는 「경로:줄번호  경고/실패」 로 시작한다.
+// 넘긴 경로 가운데 줄 머리와 맞는 가장 긴 것을 고른다.
 // 정규식으로 첫 `:<숫자>` 에서 끊으면 이름에 그 꼴이 든 파일의 발견을 버린다
 function findingOf(row: string, paths: string[]): { path: string; line: number } | null {
   for (const path of paths) {
