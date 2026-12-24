@@ -8,7 +8,7 @@
 //     하나라도 확인하지 못하면 닫지 않고 RESUME-TWIN 을 그 Run 에 문제마다 한 번만 보낸다(기록의 resumed.notified).
 //     조회 실패와 터미널마다의 중복은 다른 문제다. 조회 실패를 알린 뒤 실제 중복을 찾으면 다시 알리고, 확인되면 닫는다.
 //     전할 지시는 닫기 전에 기록의 undelivered 에 ending 표시와 함께 적는다. 닫은 직후 죽으면 다음 틱이 그 dispatch 의 상태를 읽어 남은 정리와 전달을 이어서 한다.
-//     그 dispatch 가 멈추는 중이거나 멈춘 결과를 모르면 지시를 남기고 틱마다 다시 확인한다. ENDING_WAIT_MS 를 넘게 그대로면 한 번 알리고 계속 확인한다.
+//     그 dispatch 가 멈추는 중이거나, 멈춘 결과를 모르거나, 상태를 읽지 못하면 지시를 남기고 틱마다 다시 확인한다. ENDING_WAIT_MS 를 넘게 그대로면 한 번 알리고 계속 확인한다.
 //     보냈거나, 보내지 못했다고 RESUME-TWIN 으로 알릴 때까지 틱마다 다시 한다. 기록의 worker 가 끝났으면 같은 Task 의 살아 있는 worker 에게 보내고, 없으면 알린다.
 //     `orch worker resume` 이 지시를 전하기 전에 죽은 것도 같은 칸으로 이어받는다. 그 실행이 살아 있는 동안에는 건드리지 않는다.
 
@@ -85,6 +85,8 @@ function finishEnding(repo: string, run: string, launch: Launch, heir: Heir | nu
     const got = endOf(entry.dispatch)
     if ("error" in got) {
       log(`RESUME-TWIN-FAIL ${launch.dispatch} ${entry.dispatch} 를 읽지 못했다: ${oneLine(got.error)}`)
+      waiting = true
+      waitEnding(repo, run, launch, entry)
       continue
     }
     if (got.end === "unknown") {
@@ -149,9 +151,9 @@ function settle(repo: string, run: string, kept: Resumed, rows: Row[], terminals
     if (!stopped.ok || stopped.data.processAction !== "closed_agent_terminal") {
       const settled = stopped.ok && stopped.data.alreadySettled === true
       const now = settled ? null : endOf(twin.dispatch)
-      if (now && "end" in now && now.end === "unknown") {
-        // 적어 둔 지시를 남긴다. 다음 틱의 finishEnding 이 결과를 다시 확인한다
-        log(`RESUME-TWIN-WAIT ${twin.terminal} ${twin.dispatch} 를 멈춘 결과를 아직 모른다`)
+      if (now && ("error" in now || now.end === "unknown" || now.end === "ours")) {
+        // 명령은 실패로 답했지만 멈췄을 수 있다. 적어 둔 지시를 남기고 다음 틱의 finishEnding 이 정리와 전달을 한다
+        log(`RESUME-TWIN-WAIT ${twin.terminal} ${twin.dispatch} 를 멈춘 결과를 다음 틱에 다시 확인한다`)
         continue
       }
       dropUndelivered(repo, kept.dispatch, twin.dispatch)

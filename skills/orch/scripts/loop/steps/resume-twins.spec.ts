@@ -340,6 +340,44 @@ test("멈춤 명령이 결과를 모른다고 끝나면 지시를 남기고 다�
   assert.equal(w.toWorker().length, 1, w.output)
 })
 
+for (const [name, lost] of [
+  ["worker 는 멈췄으면", false],
+  ["상태도 읽지 못하면", true],
+] as const)
+  test(`멈춤 명령이 실패로 답했지만 ${name} 지시를 남겼다가, 다음 틱에 정리하고 전한다`, async (t) => {
+    const w = world(t)
+    w.fail.push("worker-stop")
+    w.onStop = () => {
+      halfStopped(w, "stopped")
+      w.rows[1].dispatchStatus = "failed"
+      if (lost) w.fail.push("worker-show")
+    }
+    await w.tick(() => {
+      recordLaunch(w.repo, w.kept())
+      recordLaunch(w.repo, twinLaunch(w))
+    })
+    if (lost) await w.tick()
+    assert.deepEqual(w.sent, [], w.output)
+    w.fail.length = 0
+    await w.tick()
+    assert.deepEqual(w.changes(), ["task-update task_ctx_twin"], w.output)
+    assert.equal(w.toWorker().length, 1, w.output)
+    assert.deepEqual(w.notices(), [])
+    assert.equal(await w.read("ctx_twin"), null)
+  })
+
+test("끝내던 worker 의 상태를 한도를 넘게 읽지 못하면 메인에 한 번만 알린다", async (t) => {
+  const w = world(t)
+  halfStopped(w, "stopped")
+  w.fail.push("worker-show")
+  await w.tick(() => recordLaunch(w.repo, ending(w)))
+  assert.deepEqual(w.sent, [])
+  await w.tick(() => longAgo(w))
+  await w.tick()
+  assert.equal(w.notices().length, 1, w.output)
+  assert.equal((await w.read("ctx_kept"))!.undelivered!.length, 1)
+})
+
 // 이어 띄우기가 후속 dispatch(ctx_twin)를 끝낸 뒤 죽어 옛 dispatch(ctx_old)의 기록에 지시가 남은 상태다
 function interrupted(w: World): void {
   w.rows = [
