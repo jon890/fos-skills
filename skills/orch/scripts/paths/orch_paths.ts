@@ -12,6 +12,7 @@
 //     상태 폴더 하나를 가리키는 이름은 없다. 파일마다 자리가 다를 수 있다.
 //     board 는 lib/board/board-file.ts 의 boardPath 가 고른 보드 위치다.
 //     --ensure  폴더를 만들고 git 이 루트를 무시하게 한다. 파일 이름이면 그 부모 폴더를 만든다.
+//               --repo 로 준 경로가 폴더가 아니면 만들지 않고 종료 코드 2 다. 잘못 적은 경로에 새 작업 폴더가 생기지 않게 한다
 //               옛 구조가 남아 있으면 만들지 않고 종료 코드 2 다. 빈 새 폴더에서 조용히 시작하지 않게 한다
 //     check     옛 구조가 남아 있으면 옮기는 명령을 알리고 종료 코드 2 다. 셸 스크립트가 시작할 때 부른다
 //     layout    상태 파일의 배치를 보고, 되돌리고, 자동 옮기기를 다시 켠다(state-layout-command.ts)
@@ -20,7 +21,7 @@
 // 종료 코드: 0 냈다, 2 사용법 오류이거나 옛 구조가 남아 있다(check, --ensure), 3 도는 일이 있어 되돌리지 않았다(layout revert)
 
 import { createHash } from "node:crypto"
-import { lstatSync, mkdirSync, mkdtempSync } from "node:fs"
+import { lstatSync, mkdirSync, mkdtempSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
@@ -63,8 +64,8 @@ function terminalTmp(base: string, handle: string): string | null {
 function statePath(repo: string, name: string, make: boolean): string | null {
   const path = resolveOldName(repo, name)
   if (path === null || !make) return path
-  // 이름이 파일인지 폴더인지는 확장자로 본다. 파일이면 그 부모 폴더를 만든다
-  writeState(repo, () => mkdirSync(/\.[a-z]+$/.test(path) ? dirname(path) : path, { recursive: true }) !== undefined)
+  // 이름이 파일인지 폴더인지는 확장자로 본다. 번호가 붙은 로그(loop.log.1)도 파일이다. 파일이면 그 부모 폴더를 만든다
+  writeState(repo, () => mkdirSync(/\.[a-z]+(\.\d+)?$/.test(path) ? dirname(path) : path, { recursive: true }) !== undefined)
   return path
 }
 
@@ -82,7 +83,13 @@ export function main(argv: string[]): number {
     return 0
   }
   if (positionals[0] === "layout" && positionals.length <= 2 && !values.ensure && (positionals.length === 1 || (LAYOUT_ACTIONS as readonly string[]).includes(positionals[1]))) {
-    return stateLayout(resolve(values.repo ?? "."), (positionals[1] ?? null) as LayoutAction, (line) => process.stdout.write(`${line}\n`))
+    try {
+      return stateLayout(resolve(values.repo ?? "."), (positionals[1] ?? null) as LayoutAction, (line) => process.stdout.write(`${line}\n`))
+    } catch (e) {
+      if (!(e instanceof ConfigError)) throw e
+      process.stderr.write(`orch_paths: ${e.message.replace(/\s+/g, " ")}\n`)
+      return 2
+    }
   }
   if (positionals.length !== 1 || !(CHOICES.includes(positionals[0]) || STATE.test(positionals[0]))) {
     const given =
@@ -106,6 +113,10 @@ export function main(argv: string[]): number {
       process.stderr.write(`orch_paths: 임시 폴더를 만들지 못했다. ${(e as Error).message}\n`)
       return 2
     }
+  }
+  if (values.ensure && values.repo !== undefined && !statSync(values.repo, { throwIfNoEntry: false })?.isDirectory()) {
+    process.stderr.write(`orch_paths: --repo 가 디렉터리가 아니다: ${values.repo}\n`)
+    return 2
   }
   const repo = resolve(values.repo ?? ".")
   if (name === "check") return requireMigrated(repo, "orch_paths", null) ? 0 : 2
