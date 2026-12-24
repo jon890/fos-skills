@@ -104,6 +104,8 @@ function setup(t: TestContext, repo?: string) {
         }
         return { ...done, stdout: "mb\n" }
       }
+      // 충돌 없이 합쳐진다. 합친 트리에 검증하지 않은 내용은 없다(아래 diff 에 답이 없으면 빈 목록이다)
+      if (args.includes("merge-tree --write-tree")) return { ...done, stdout: `${"e".repeat(40)}\n` }
       const files = /diff --no-renames -z --name-only mb (?:refs\/remotes\/origin\/)?(\S+)$/.exec(args)
       if (files) return { ...done, stdout: `${c.overlaps[files[1]] ?? (files[1] === HEAD ? "src/a.ts" : "")}\0` }
       return done
