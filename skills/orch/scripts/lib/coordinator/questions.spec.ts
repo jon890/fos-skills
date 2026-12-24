@@ -141,25 +141,26 @@ test("관측 뒤 재조회한 failed dispatch·completed Task·닫힌 질문은 
 })
 
 test("두 명령이 함께 질문을 닫아도 서로의 기록을 덮지 않는다", (t) => {
-  const rename = fs.renameSync
-  const other = () => dismissQuestion("q_other", "answer_conflict")
+  const { openSync, writeFileSync: write } = fs
   let waiting = true
-  // 파일을 바꾸는 순간에 다른 명령의 쓰기를 끼운다. 잠금이 있으면 다른 명령은 기다리므로 바꾼 뒤에 쓴다
-  const mocked = t.mock.method(fs, "renameSync", (from: string, to: string) => {
-    if (waiting && to.endsWith("questions-dismissed.json") && !existsSync(`${to}.lock`)) {
-      waiting = false
-      other()
-    }
-    rename(from, to)
-  })
+  // 다른 명령의 쓰기를 잠금을 잡기 직전에 끼운다. 잠금 없이 쓰면 임시 파일을 만들기 직전이다. 어느 쪽이든 그 앞에서 읽은 값으로 쓰면 덮는다
+  const once = (file: unknown) => {
+    const path = String(file)
+    if (!waiting || !/questions-dismissed\.json\.(lock|\d+\.tmp)$/.test(path) || (path.endsWith(".tmp") && existsSync(path.replace(/\.\d+\.tmp$/, ".lock")))) return
+    waiting = false
+    dismissQuestion("q_other", "answer_conflict")
+  }
+  const opened = t.mock.method(fs, "openSync", (...args: Parameters<typeof openSync>) => (once(args[0]), openSync(...args)))
+  const written = t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof write>) => (once(args[0]), write(...args)))
   syncBuiltinESMExports()
   try {
     dismissQuestion("q_mine", "dispatch_inactive")
   } finally {
-    mocked.mock.restore()
+    opened.mock.restore()
+    written.mock.restore()
     syncBuiltinESMExports()
   }
-  if (waiting) other()
+  assert.equal(waiting, false)
   assert.deepEqual(readDismissed(), { q_mine: "dispatch_inactive", q_other: "answer_conflict" })
 })
 
