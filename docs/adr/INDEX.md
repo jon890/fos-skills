@@ -7,7 +7,7 @@
 | 번호 | 영역 | 결정 | 상태 | 대체 관계 |
 | --- | --- | --- | --- | --- |
 | [ADR-006](006-work-board-in-plugin.md) | board | 작업 현황 창은 따로 배포하지 않고 이 플러그인 안에 넣는다 | accepted | - |
-| [ADR-009](009-orch-event-handlers.md) | orch | 저장소마다 다른 일은 orch 가 단계마다 부르는 TypeScript 파일에 맡긴다 | accepted | - |
+| [ADR-009](009-orch-event-handlers.md) | orch | 저장소가 orch 의 단계별 이벤트에 hook 을 걸어 자기 일을 더할 수 있게 한다 | accepted | - |
 | [ADR-019](019-plugin-version-auto-bump.md) | repo | 플러그인 버전은 main 에 머지될 때마다 GitHub Actions 가 올린다 | accepted | - |
 | [ADR-023](023-version-at-merge.md) | repo | 스킬 버전은 PR 이 아니라 머지된 뒤에 변경 이력 조각을 모아 올린다 | accepted | - |
 | [ADR-025](025-script-runtime-typescript.md) | repo | 스크립트와 테스트는 모두 TypeScript 로 쓰고 빌드 없이 Node 24 로 실행한다 | accepted | [ADR-030](030-plugin-npm-dependencies.md) |
