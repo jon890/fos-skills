@@ -910,7 +910,7 @@ function watchCaller(pollMs: number): void {
 type RemotePlan = { remote: Remote; worktree: string; cwd: string; argv: string[]; dir: string }
 
 // 원격 실행을 한 번 시도한다(머리 주석의 "원격 실행"). 숫자면 그 종료 코드로 끝내고, fallback 이면 맥 대기열로 돌아간다
-async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): Promise<number | "fallback"> {
+async function tryRemote(plan: RemotePlan, command: string[], heavy: Heavy, pollMs: number): Promise<number | "fallback"> {
   const alias = plan.remote.host
   const hostname = deps.sshHostname(alias)
   const base = () => recordBase(plan.worktree, alias, hostname, plan.argv)
@@ -939,7 +939,7 @@ async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): P
     } catch {
       now = null
     }
-    if (!now || now.host !== alias || !remoteTarget(parts(command), now, localOnly).remote) {
+    if (!now || now.host !== alias || !remoteTarget(partsFor(command, heavy), now, localOnly).remote) {
       const reason = "기다리는 사이 저장소 설정의 remote 가 바뀌었다"
       record(plan.worktree, { ...base(), result: "mismatch", reason })
       process.stderr.write(`heavy-slot: ${reason}. 원격 ${alias} 로 보내지 않고 맥에서 돈다\n`)
@@ -1026,7 +1026,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   // 원격을 한 번 시도해 안 됐으면 이 검사는 다시 보내지 않고 맥에서 돈다
   let remoteTried = false
   if (plan && plan.remote.when === "always") {
-    const got = await tryRemote(plan, command, pollMs)
+    const got = await tryRemote(plan, command, heavy, pollMs)
     if (got !== "fallback") return got
     remoteTried = true
   }
@@ -1037,7 +1037,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   if (javaCode !== 0) {
     if (plan?.remote.when === "busy" && queue.mode === "machine" && !(await observe()).open) {
       if (stopSignal) return stopCode()
-      const got = await tryRemote(plan, command, pollMs)
+      const got = await tryRemote(plan, command, heavy, pollMs)
       if (got !== "fallback") return got
     }
     if (stopSignal) return stopCode()
@@ -1095,7 +1095,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     // remote.when 이 busy 면 맥 상태가 닫혔을 때 맥 대기열 등록을 빼고 원격으로 간다. 자리를 잡으려 할 때마다 다시 본다(스펙 DECISION16, DECISION34)
     if (plan && !remoteTried && plan.remote.when === "busy" && !observed.open) {
       await queue.cleanup()
-      const got = await tryRemote(plan, command, pollMs)
+      const got = await tryRemote(plan, command, heavy, pollMs)
       if (got !== "fallback") return got
       remoteTried = true
       if (stopSignal) return stopCode()
