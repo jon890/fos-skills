@@ -24,6 +24,7 @@ async function ready(config?: Record<string, unknown>): Promise<Flow> {
   assert.equal(r.code, 0, r.stdout)
   return f
 }
+const sessions = { agents: [], logs: [], log_age_days: 30, orphans: { created: 1, orphans: [] } }
 const removed = (f: Flow): string[] => f.server.text("docker image rm")
 
 describe("이미지", () => {
@@ -71,6 +72,7 @@ describe("이미지", () => {
       [(f) => (f.server.images[0].id = ID("c")), /남김 app:0: 조사 뒤 다른 이미지를 가리킨다/],
       [(f) => (f.server.images[0].lastTag = at(NOW - 60)), /남김 app:0: 받거나 만든 지 24시간이 안 됐다/],
       [(f) => f.server.events.push({ Action: "pull", time: NOW - 60, Actor: { ID: "app:0" } }), /남김 app:0: 받거나 만든 지 24시간이 안 됐다/],
+      [(f) => (f.server.before = (a) => (a[1] === "events" ? { code: 1 } : null)), /남김 app:0: 그사이 새로 받았는지 확인하지 못함/],
       [(f) => (f.server.before = (a) => (a[1] === "ps" ? { code: 1 } : null)), /남김 app:0: 컨테이너가 쓰는 이미지를 읽지 못함/],
       [(f) => (f.server.before = (a) => (a[1] === "image" && a[2] === "inspect" ? { stdout: "\n" } : null)), /남김 app:0: 지금 이미지 정보를 읽지 못함/],
     ]
@@ -81,6 +83,33 @@ describe("이미지", () => {
       assert.match(r.stdout, reason)
       assert.deepEqual(removed(f), [])
     }
+  })
+
+  test("조사 뒤 docker 가 다른 서버의 엔진을 가리키면 거부한다", async () => {
+    const f = await ready()
+    f.server.dockerHost = "ssh://prod.example.com"
+    const r = await f.delete("images", "--apply", item("app:0", "a"))
+    assert.equal(r.code, 5)
+    assert.deepEqual(removed(f), [])
+  })
+
+  test("설정이 가리키는 이미지를 지우기 직전에 다시 읽어, 배포가 바꿨으면 남기고 못 읽으면 거부한다(REQ3)", async () => {
+    const f = new Flow()
+    f.server.node = "24.0.0"
+    f.server.images = [{ id: ID("a"), tags: ["app:0"] }]
+    f.server.files.set("/srv/ops.lock", "x")
+    f.configs({ host: "web", checkout: "/srv/app", lock: "/srv/ops.lock", configured_images: { compose: ["compose.yaml"] } })
+    const refs =
+      (...names: string[]) =>
+      () => ({ stdout: JSON.stringify({ sessions, configured_refs: { refs: names, unresolved: [] } }) })
+    f.script = refs("app:1")
+    assert.equal((await f.classify()).code, 0)
+    f.script = refs("app:0")
+    assert.match((await f.delete("images", "--apply", item("app:0", "a"))).stdout, /남김 app:0: 지금 설정이 가리킨다/)
+    assert.match(f.sent.at(-1)!, /--only-images/)
+    f.script = () => ({ code: 1 })
+    assert.equal((await f.delete("images", "--apply", item("app:0", "a"))).code, 5)
+    assert.deepEqual(removed(f), [])
   })
 
   test("앞 이미지를 지우는 동안 뒤 이미지를 컨테이너가 쓰게 되면 남긴다", async () => {
@@ -219,7 +248,6 @@ describe("실행 차단", () => {
 })
 
 describe("서버로 스크립트를 보내는 삭제", () => {
-  const sessions = { agents: [], logs: [], log_age_days: 30, orphans: { created: 1, orphans: [] } }
   test("백업은 두 잠금을 잡고 hs_delete.ts 로, --keep 과 승인 파일을 함께 넘긴다", async () => {
     const f = new Flow()
     f.server.node = "24.0.0"
@@ -236,6 +264,11 @@ describe("서버로 스크립트를 보내는 삭제", () => {
     const busy = await f.delete("backup", "--apply", "db")
     assert.equal(busy.code, 75)
     assert.match(busy.stderr, /아무것도 지우지 않았다/)
+    f.script = () => ({ code: 255, stdout: "지움 /srv/backup/db\n" })
+    const cut = await f.delete("backup", "--apply", "db")
+    assert.equal(cut.code, 1, "도중에 끊기면 지우지 않았다고 하지 않는다")
+    assert.match(cut.stderr, /일부를 지웠을 수 있다/)
+    assert.doesNotMatch(cut.stderr, /지우지 않았다|돌지 않았다/)
   })
 })
 

@@ -32,7 +32,7 @@ import { parseArgs } from "node:util"
 import { gitRun, isMain, runText, write } from "./io.ts"
 import { backupGrade, HERMES_DAYS, hermesCandidates, keptCount } from "./hs_classify.ts"
 import { type BackupRule, backupRootProblem, expandHome, hermesDbs, procCwds, readHermesDb, readLinked, readRules, ruleFor } from "./hs_survey.ts"
-import { readClearance } from "./lib/server_state.ts"
+import { type Clearance, readClearance } from "./lib/server_state.ts"
 import { parseWorktrees, worktreeLoss } from "./lib/git_survey.ts"
 
 type Json = Record<string, any>
@@ -40,7 +40,6 @@ type Json = Record<string, any>
 export const LOCK_REQUIRED = 4
 export const BLOCKED = 5
 
-const APPROVED: Record<string, "backups" | "worktrees" | "hermes"> = { backup: "backups", worktrees: "worktrees", hermes: "hermes" }
 const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const REMOVABLE = new Set(["제거 후보", "제거 후보(PR 머지됨)", "기록만 남음"])
 
@@ -68,7 +67,7 @@ export function backupPlan(rule: BackupRule | null, rulesRead: boolean, keep: nu
   return { keep }
 }
 
-function backup(cfg: Json, labels: string[], apply: boolean, keep: number | null): number {
+function backup(cfg: Json, labels: string[], apply: boolean, keep: number | null, surveyed: Clearance["backups"]): number {
   const root = expandHome(cfg.backup.root).replace(/\/+$/, "")
   // 지우기 직전에 보관 규칙 표를 다시 읽는다. 승인 묶음의 문구와 달리 폴더째 지우는 일을 막는다
   const problem = backupRootProblem(cfg)
@@ -106,13 +105,22 @@ function backup(cfg: Json, labels: string[], apply: boolean, keep: number | null
       continue
     }
     const targets = plan.keep === null ? [dir] : oldEntries(dir, plan.keep)
-    if (targets === null) {
+    const changed = changedEntries(dir, surveyed.find((b) => b.label === label)?.entries ?? [])
+    if (targets === null || changed === null) {
       write(2, `실패 ${label}: 항목을 읽지 못했다\n`)
       bad += 1
       continue
     }
+    if (plan.keep === null && changed.size) {
+      write(1, `남김 ${label}: 조사 뒤 생기거나 바뀐 항목이 있다(${[...changed].join(", ")}). 다시 조사한다\n`)
+      continue
+    }
     if (plan.keep !== null) write(1, `남김 ${label}: 최신 ${plan.keep}개, 지울 것 ${targets.length}개\n`)
     for (const target of targets) {
+      if (changed.has(target.slice(dir.length + 1))) {
+        write(1, `남김 ${target}: 조사 뒤 생기거나 바뀌었다\n`)
+        continue
+      }
       if (!apply) {
         write(1, `지울 것 ${target}\n`)
         continue
@@ -127,6 +135,16 @@ function backup(cfg: Json, labels: string[], apply: boolean, keep: number | null
     }
   }
   return bad ? 1 : 0
+}
+
+// 조사 때 없었거나 수정 시각이 달라진 항목의 이름. 폴더를 읽지 못하면 null
+function changedEntries(dir: string, surveyed: [string, number | null][]): Set<string> | null {
+  const before = new Map(surveyed)
+  try {
+    return new Set(readdirSync(dir).filter((name) => before.get(name) !== lstatSync(`${dir}/${name}`).mtimeMs / 1000))
+  } catch {
+    return null
+  }
 }
 
 // 폴더 안 항목을 수정 시각이 새로운 순서로 세워 앞 keep 개를 뺀 나머지 경로를 오래된 것부터 낸다. 시각이 같으면 이름이 뒤인 것을 새것으로 본다
@@ -370,7 +388,8 @@ export function main(argv: string[]): number {
     write(2, `실행 차단: ${read.problem}. 아무것도 지우지 않는다\n`)
     return BLOCKED
   }
-  const allowed = new Set(read.clearance[APPROVED[sub]])
+  const { clearance } = read
+  const allowed = new Set(sub === "backup" ? clearance.backups.map((b) => b.label) : sub === "worktrees" ? clearance.worktrees : clearance.hermes)
   const extra = positionals.filter((item) => !allowed.has(item))
   if (extra.length) {
     write(2, `실행 차단: 조사에서 후보로 나오지 않은 항목이다(${extra.join(", ")}). 아무것도 지우지 않는다\n`)
@@ -398,7 +417,7 @@ export function main(argv: string[]): number {
   }
   const cfg = readJson(values.config, "config")
   if (!cfg) return 2
-  return sub === "backup" ? backup(cfg, positionals, apply, keep) : hermes(cfg, positionals, apply)
+  return sub === "backup" ? backup(cfg, positionals, apply, keep, clearance.backups) : hermes(cfg, positionals, apply)
 }
 
 if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

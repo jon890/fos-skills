@@ -61,6 +61,21 @@ describe("백업(REQ7)", () => {
     assert.ok(existsSync(join(b.cfg.backup.root, "ops")))
   })
 
+  test("승인한 뒤 생기거나 바뀐 백업은 폴더째 지우기에서도 --keep 에서도 남긴다", () => {
+    const b = backups()
+    const oneoff = join(b.cfg.backup.root, "oneoff")
+    write(join(oneoff, "1.dump"), "x")
+    const args = [["oneoff"], ["ops"]].map((items) => applyArgs(b.box, ...items).map((a) => (a.endsWith("clearance.json") ? write(join(b.box.root, `${items[0]}.json`), readFileSync(a, "utf8")) : a)))
+    write(join(oneoff, "2-new.dump"), "x")
+    const whole = b.run(args[0])
+    assert.match(whole.stdout, /남김 oneoff: 조사 뒤 생기거나 바뀐 항목이 있다\(2-new\.dump\)/)
+    assert.ok(existsSync(join(oneoff, "1.dump")))
+    utimesSync(b.ops("d1"), nowSec() - 9.5 * DAY, nowSec() - 9.5 * DAY)
+    const keep = b.run(["--keep", "2", ...args[1]])
+    assert.match(keep.stdout, /남김 .*ops\/d1: 조사 뒤 생기거나 바뀌었다/)
+    assert.deepEqual([existsSync(b.ops("d1")), existsSync(b.ops("d2"))], [true, false])
+  })
+
   test("명시적 정리 용도는 --keep 이 없거나 규칙보다 적으면 폴더째 지우지 않는다(묶음 8)", () => {
     const b = backups()
     const bare = b.run([...applyArgs(b.box, "ops")])

@@ -26,7 +26,8 @@
 // cache   `npm cache clean --force`, `pnpm store prune`.
 // 나머지  hs_delete.ts, delete_branches.ts, delete_sessions.ts 를 서버로 보내 돌린다. 항목마다 하는 확인은 그 파일들이 소유한다.
 //
-// 종료 코드: 0 실패 없음, 1 실패나 없음이 하나라도 있음, 2 사용법 오류, 5 실행 차단, 75, 76, 77 잠금 실패, 255 접속 실패.
+// 종료 코드: 0 실패 없음, 1 실패나 없음이 하나라도 있거나 도중에 끊김, 2 사용법 오류, 5 실행 차단, 70 서버의 임시 폴더 실패,
+// 75, 76, 77 잠금 실패, 78 다른 서버에 접속함, 255 접속 실패.
 // 0 과 1 이 아니면 아무것도 지우지 않았다.
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -36,10 +37,10 @@ import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 import { sendScript } from "./remote.ts"
 import { sourcesDigest } from "./server_target.ts"
-import { parseRef, recentPulls, taggedAt } from "./lib/image_refs.ts"
+import { foreignEngine, isConfigured, parseRef, recentPulls, taggedAt } from "./lib/image_refs.ts"
 import { probe } from "./lib/server_probe.ts"
-import { type Clearance, digest, loadTarget, readClearance, type Target } from "./lib/server_state.ts"
-import { type Lock, openSession, type Session, SessionError } from "./lib/session.ts"
+import { type Clearance, digest, hasNode, loadTarget, readClearance, type Target } from "./lib/server_state.ts"
+import { type Lock, openSession, type Session, SessionError, SSH_FAILED } from "./lib/session.ts"
 
 export const BLOCKED = 5
 
@@ -79,17 +80,39 @@ export async function usedImages(s: Session): Promise<Set<string> | null> {
   return inspect === null ? null : new Set(inspect.split(/\s+/).filter(Boolean))
 }
 
+type Image = { id: string; created: string; lastTag: string; tags: string[]; digests: string[] }
+
 // 그사이 새로 받았거나 태그를 붙였으면 이유. 확인하지 못해도 이유를 돌려준다
-async function freshReason(s: Session, image: { id: string; tags: string[]; lastTag: string; created: string }, graceSec: number): Promise<string | null> {
+async function freshReason(s: Session, image: Image, graceSec: number): Promise<string | null> {
   if (!graceSec) return null
   const now = Number(await s.text(["date", "+%s"]))
   if (!now) return "서버의 시각을 읽지 못함"
-  const tagged = taggedAt(image.lastTag, image.id, image.tags, await recentPulls(s, now))
+  const pulls = await recentPulls(s, now)
+  if (pulls === null) return "그사이 새로 받았는지 확인하지 못함"
+  const tagged = taggedAt(image.lastTag, image.id, [...image.tags, ...image.digests], pulls)
   const created = Date.parse(image.created) / 1000 || 0
   return Math.max(tagged ?? 0, created) > now - graceSec ? `받거나 만든 지 ${graceSec / 3600}시간이 안 됐다` : null
 }
 
-async function images(s: Session, items: string[], apply: boolean, clearance: Clearance): Promise<number> {
+// 배포가 그사이 바꿨을 수 있어, 설정이 가리키는 이미지를 지우기 직전에 다시 읽는다. 읽지 못하면 null
+function currentRefs(target: Target): string[] | null {
+  if (!hasNode(target)) return null
+  const dir = mkdtempSync(join(tmpdir(), "mc-refs-"))
+  try {
+    const config = join(dir, "config.json")
+    writeFileSync(config, JSON.stringify(target.config))
+    const done = sendScript({ where: target, inputs: [config], script: "hs_survey.ts", args: ["--config", config, "--only-images"], capture: true })
+    const refs = done.code === 0 ? JSON.parse(done.stdout.toString("utf8")).configured_refs?.refs : null
+    return Array.isArray(refs) ? refs : null
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    return null
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+async function images(s: Session, items: string[], apply: boolean, clearance: Clearance, refs: string[]): Promise<number> {
   const count = { removed: 0, kept: 0, failed: 0, missing: 0 }
   const keep = (ref: string, reason: string) => {
     write(1, `남김 ${ref}: ${reason}\n`)
@@ -98,24 +121,35 @@ async function images(s: Session, items: string[], apply: boolean, clearance: Cl
   for (const item of items) {
     const [ref, expected] = parseImageItem(item)!
     // 항목마다 지우기 직전에 다시 본다. 앞 항목을 지우는 동안 작업이 컨테이너를 띄웠을 수 있다
-    const found = await s.run(["docker", "image", "inspect", "--format", '{{json .Id}} {{json .Created}} {{with .Metadata}}{{json .LastTagTime}}{{else}}""{{end}} {{json .RepoTags}}', ref])
+    const found = await s.run([
+      "docker",
+      "image",
+      "inspect",
+      "--format",
+      '{{json .Id}} {{json .Created}} {{with .Metadata}}{{json .LastTagTime}}{{else}}""{{end}} {{json .RepoTags}} {{json .RepoDigests}}',
+      ref,
+    ])
     if (found.failure) throw new Stop(found.message)
     if (found.code !== 0) {
       write(2, `없음 ${ref}: ${found.stderr.trim()}\n`)
       count.missing += 1
       continue
     }
-    let image: { id: string; created: string; lastTag: string; tags: string[] }
+    let image: Image
     try {
-      const [id, created, lastTag, tags] = JSON.parse(`[${found.stdout.trim().split(" ").join(",")}]`)
+      const [id, created, lastTag, tags, digests] = JSON.parse(`[${found.stdout.trim().split(" ").join(",")}]`)
       if (!FULL_ID.test(id)) throw new Error("이미지 ID 가 없다")
-      image = { id, created, lastTag, tags: tags ?? [] }
+      image = { id, created, lastTag, tags: tags ?? [], digests: digests ?? [] }
     } catch {
       keep(ref, "지금 이미지 정보를 읽지 못함")
       continue
     }
     if (image.id !== expected) {
       keep(ref, `조사 뒤 다른 이미지를 가리킨다(조사 ${expected.slice(7, 19)}, 지금 ${String(image.id).slice(7, 19)})`)
+      continue
+    }
+    if (isConfigured(image.tags, image.digests, refs)) {
+      keep(ref, "지금 설정이 가리킨다")
       continue
     }
     const fresh = await freshReason(s, image, clearance.image_grace_sec)
@@ -224,7 +258,7 @@ export function notApproved(kind: Kind, items: string[], c: Clearance): string[]
     images: (i) => c.images.includes(i) && parseImageItem(i) !== null,
     trash: (i) => names.includes(i) && isTrashName(i),
     cache: (i) => c.caches.includes(i) && Object.hasOwn(CACHE_COMMANDS, i),
-    backup: (i) => c.backups.includes(i),
+    backup: (i) => c.backups.some((b) => b.label === i),
     worktrees: (i) => c.worktrees.includes(i),
     hermes: (i) => c.hermes.includes(i),
     branches: () => false,
@@ -336,7 +370,12 @@ export async function main(argv: string[]): Promise<number> {
     try {
       const other = await sameMachine(session, target)
       if (other) return refuse(other)
-      if (kind === "images") return await images(session, items, apply, clearance)
+      if (kind === "images") {
+        const foreign = await foreignEngine(session)
+        if (foreign) return refuse(`docker 명령이 이 서버가 아닌 엔진을 가리킨다(${foreign})`)
+        const refs = target.config?.configured_images ? currentRefs(target) : []
+        return refs === null ? refuse("설정이 가리키는 이미지를 다시 읽지 못했다") : await images(session, items, apply, clearance, refs)
+      }
       if (kind === "trash") return await trash(session, items, apply, clearance, target)
       if (kind === "cache") return await cache(session, items, apply)
     } finally {
@@ -356,7 +395,11 @@ export async function main(argv: string[]): Promise<number> {
     const files = { config: join(dir, "config.json"), clearance: join(dir, "clearance.json") }
     writeFileSync(files.config, JSON.stringify(target.config ?? {}))
     writeFileSync(files.clearance, JSON.stringify(clearance))
-    return sendScript({ where: target, lock, ...scriptFor(kind, values, items, files) }).code
+    const { code } = sendScript({ where: target, lock, ...scriptFor(kind, values, items, files) })
+    // 바로 앞에서 접속에 성공했으므로 도중에 끊긴 것일 수 있다. 아무것도 지우지 않았다고 말할 수 없다
+    if (code !== SSH_FAILED || !apply) return code
+    write(2, "멈춤: 일부를 지웠을 수 있다. server_target.ts 부터 다시 조사한다\n")
+    return 1
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

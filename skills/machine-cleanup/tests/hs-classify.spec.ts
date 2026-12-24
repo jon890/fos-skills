@@ -245,6 +245,8 @@ const sampleTarget = (root: string): Target => ({
   host: "example-host",
   label: "example-host",
   identity: "i",
+  stamp: "s",
+  names: [],
   home: "/home/example-user",
   uid: 1000,
   node: "24.0.0",

@@ -119,12 +119,13 @@ export function imageGrade(image: Json, owned: Json[]): Grade & { owner?: string
 
 // 어느 서버에나 쓰는 규칙. 무엇이 중요한지 모르는 서버라, 방금 받은 것은 남기고 다시 받을 수 있는지로 나눈다.
 // single 이면 묶음으로 고르지 않고 하나씩 고른다
-export function commonImageGrade(image: Json, now: number, containerd: boolean): Grade & { single?: boolean } {
+export function commonImageGrade(image: Json, now: number, containerd: boolean, own: string[] = []): Grade & { single?: boolean } {
   if (isRecent(image, now)) return RECENT
-  const again = !containerd && (image.digests ?? []).some(fromRemoteRegistry)
-  if (again) return { grade: "확인 필요", reason: `쓰는 컨테이너가 없다. 레지스트리에서 다시 받을 수 있다${image.tagged ? "" : ". 언제 받았는지는 모른다"}` }
+  if (canPullAgain(image, containerd, own)) return { grade: "확인 필요", reason: `쓰는 컨테이너가 없다. 레지스트리에서 다시 받을 수 있다${image.tagged ? "" : ". 언제 받았는지는 모른다"}` }
   return { grade: "확인 필요", reason: `쓰는 컨테이너가 없다. 다시 받을 수 없거나 확인하지 못했다${containerd ? "(이 엔진은 직접 빌드한 이미지에도 digest 를 붙인다)" : ""}`, single: true }
 }
+
+const canPullAgain = (image: Json, containerd: boolean, own: string[]): boolean => !containerd && (image.digests ?? []).some((d: string) => fromRemoteRegistry(d, own))
 
 const RECENT: Grade = { grade: "유지", reason: "받거나 만든 지 24시간이 안 됐다. 배포가 곧 쓸 수 있다" }
 const isRecent = (image: Json, now: number): boolean => Math.max(image.tagged ?? 0, createdSec(image) ?? 0) > now - RECENT_SEC
@@ -169,6 +170,16 @@ export function pathGrade(row: Json): Grade & { command?: string; sudo?: boolean
   return PATH_GRADES[row.path] ?? { grade: "확인 필요", reason: "규칙이 없는 경로다" }
 }
 
+const under = (path: string, dir: string): boolean => path === dir || path.startsWith(`${dir}/`)
+const expand = (path: string, home: string): string => (path.startsWith("~/") ? `${home}/${path.slice(2)}` : path).replace(/\/+$/, "")
+
+// 설정의 owned_paths 가운데 이 경로를 소유한 것. 그 안이거나 같으면 소유한 것이다.
+// whole 이면 경로를 통째로 비우는 정리라, 안쪽에 소유한 경로가 있어도 소유한 것으로 본다
+export function pathOwner(path: string, owned: Json[], home: string, whole = false): string | null {
+  const at = expand(path, home)
+  return owned.find((o) => under(at, expand(o.path, home)) || (whole && under(expand(o.path, home), at)))?.owner ?? null
+}
+
 // 홈 바로 아래 큰 폴더. 고정 경로 규칙이 없어 모두 확인 필요다. 사본 이름이면 이유를 따로 붙인다
 export function homeDirGrade(row: Json): Grade {
   if (row.copy) return { grade: "확인 필요", reason: "실패한 작업이나 백업이 남긴 사본으로 보인다. 비밀 파일 사본이 들었을 수 있어 내용을 본 뒤 지운다" }
@@ -183,6 +194,10 @@ export type HermesCandidate = { profile: string; root: string; source: string; a
 export function hermesCandidates(hermes: Json, now: number, days = HERMES_DAYS): { candidates: HermesCandidate[] } | { error: string } {
   if (!hermes || hermes.error) return { error: hermes?.error ?? "Hermes 조사 결과가 없다" }
   if (hermes.linked_error || !Array.isArray(hermes.linked)) return { error: hermes.linked_error ?? "assistant 연결 세션 목록이 없다" }
+  // 조회 명령이 오류 문구나 표를 내고 0 으로 끝나면 연결된 세션을 하나도 모르는 채로 지우게 된다
+  const known = new Set((hermes.profiles ?? []).flatMap((p: Json) => (p.sessions ?? []).map(([id]: any[]) => id)))
+  if (hermes.linked.length && known.size && !hermes.linked.some((id: string) => known.has(id)))
+    return { error: "assistant 연결 세션 목록이 세션 DB 와 하나도 맞지 않는다. linked 명령의 출력을 확인한다" }
   const linked = new Set<string>(hermes.linked)
   const cutoff = now - days * DAY
   const out: HermesCandidate[] = []
@@ -280,29 +295,71 @@ export function blockedOf(survey: Json, target: Pick<Target, "state" | "problems
 
 // ---------- 보고 ----------
 
+// 설정의 잠금으로 배포와 겹치지 않는지. 잠금 파일이 없으면 경로가 틀렸을 수 있다
+const locksDeploy = (survey: Json, cfg: Json): boolean => Boolean(cfg.lock) && !survey.lock_missing
+
 // 이미지 하나의 등급. 설정의 소유 규칙이 먼저고, 설정이 가리키는 이미지를 아는 서버는 그 규칙, 모르는 서버는 공통 규칙이다
-function gradeImage(image: Json, survey: Json, cfg: Json): Grade & { owner?: string; single?: boolean } {
+function gradeImage(image: Json, survey: Json, cfg: Json, own: string[]): Grade & { owner?: string; single?: boolean } {
   const owned = cfg.owned_images ?? []
+  const containerd = survey.docker.containerd !== false
   if (image.configured === "unknown") return { grade: "유지", reason: "설정이 가리키는 이미지인지 확인하지 못했다(서버에 Node 가 없다)" }
-  if (!cfg.configured_images) return ownerOf(image, owned) ? imageGrade(image, owned) : commonImageGrade(image, survey.now, survey.docker.containerd !== false)
+  if (!cfg.configured_images) return ownerOf(image, owned) ? imageGrade(image, owned) : commonImageGrade(image, survey.now, containerd, own)
   const grade = imageGrade(image, owned)
+  if (grade.grade === "유지") return grade
   // 배포 잠금을 모르는 서버에서는 배포가 막 받은 이미지를 남긴다
-  return grade.grade !== "유지" && !cfg.lock && isRecent(image, survey.now) ? RECENT : grade
+  if (!locksDeploy(survey, cfg) && isRecent(image, survey.now)) return RECENT
+  const unresolved: string[] = survey.docker.unresolved_refs ?? []
+  if (unresolved.length) return { ...grade, reason: `${grade.reason}. 설정에서 이름을 풀지 못한 이미지가 있어(${unresolved.join(", ")}) 그것인지 확인한다`, single: true }
+  return canPullAgain(image, containerd, own) ? grade : { ...grade, single: true }
 }
 
-export function classify(survey: Json, target: Pick<Target, "host" | "uid" | "state" | "problems" | "config">): Json {
+const TRASH = "~/.local/share/Trash"
+const TOOL_CACHES: [string, string][] = [
+  ["npm", "~/.npm"],
+  ["pnpm", "~/.local/share/pnpm"],
+]
+// 명령 하나로 통째로 비우거나 항목을 지우는 자리
+const WHOLE = new Set([TRASH, "/var/cache/apt", ...TOOL_CACHES.map(([, path]) => path)])
+const kept = (reason: string): Grade => ({ grade: "유지", reason })
+
+export function classify(survey: Json, target: Pick<Target, "host" | "uid" | "state" | "problems" | "config" | "names">): Json {
   const cfg = target.config ?? {}
+  const owned: Json[] = cfg.owned_paths ?? []
+  const home: string = survey.home ?? ""
   const lastPrune: number | null = survey.last_daily_prune ?? null
   const blocked = blockedOf(survey, target)
   const docker = survey.docker ?? {}
-  const images = (docker.unused_images ?? []).map((i: Json) => ({ ...i, ...gradeImage(i, survey, cfg) }))
-  const backups = (survey.backups?.rows ?? []).map((r: Json) => ({ ...r, ...backupGrade(r.rule), over: null as string | null }))
-  for (const b of backups) if (b.grade === "유지") b.over = backupOverRetention(b, lastPrune)
-  const paths = (Array.isArray(survey.paths) ? survey.paths : []).map((p: Json) => ({ ...p, ...pathGrade(p) }))
-  const homeDirs = (Array.isArray(survey.home_dirs?.rows) ? survey.home_dirs.rows : []).map((d: Json) => ({ ...d, ...homeDirGrade(d) }))
+  const images = (docker.unused_images ?? []).map((i: Json) => ({ ...i, ...gradeImage(i, survey, cfg, target.names) }))
+  const backups = (survey.backups?.rows ?? []).map((r: Json) => {
+    const owner = pathOwner(`${survey.backups.root}/${r.label}`, owned, home, true)
+    const grade = owner ? kept(`${owner} 가 소유한다`) : r.misread ? kept(`보관 규칙 표에 \`${r.label}\` 로 적혀 있어 규칙을 읽지 못했다. \`${r.label}/\` 로 고친다`) : backupGrade(r.rule)
+    return { ...r, ...grade, over: owner || r.misread ? grade.reason : (null as string | null) }
+  })
+  for (const b of backups) if (b.grade === "유지" && b.over === null) b.over = backupOverRetention(b, lastPrune)
+  // 같은 경로가 기본 목록과 owned_paths 에 모두 있으면 소유한 줄만 남긴다
+  const rows: Json[] = Array.isArray(survey.paths) ? survey.paths : []
+  const ownedRows = new Set(rows.filter((p) => p.owner).map((p) => expand(p.path, home)))
+  const paths = rows
+    .filter((p) => p.owner || !ownedRows.has(expand(p.path, home)))
+    .map((p) => {
+      const graded: Json = { ...p, ...pathGrade({ ...p, owner: p.owner ?? pathOwner(p.path, owned, home, WHOLE.has(p.path)) }) }
+      const tool = TOOL_CACHES.find(([, path]) => path === p.path)?.[0]
+      if (tool && graded.command && !(survey.tools ?? []).includes(tool)) return { ...graded, command: undefined, reason: `${graded.reason}. ${tool} 명령을 찾지 못해 건너뛴다` }
+      // 막힌 서버에는 직접 돌릴 정리 명령을 보이지 않는다
+      return blocked.length ? { ...graded, command: undefined } : graded
+    })
+  const homeDirs = (Array.isArray(survey.home_dirs?.rows) ? survey.home_dirs.rows : []).map((d: Json) => {
+    const owner = pathOwner(`~/${d.name}`, owned, home)
+    return { ...d, ...(owner ? kept(`${owner} 가 소유한다`) : homeDirGrade(d)) }
+  })
+  // 옮긴 시각을 모르면 같은 이름의 다른 파일로 바뀌었는지 삭제 직전에 확인하지 못한다
+  const trash = (Array.isArray(survey.trash) ? survey.trash : []).map((t: Json) => ({
+    ...t,
+    keep: pathOwner(TRASH, owned, home, true) ? "설정의 owned_paths 가 소유한다" : t.moved ? null : "옮긴 시각을 몰라 지우지 않는다",
+  }))
   const sudo: string[] = []
   for (const p of paths) if (p.sudo && p.command) sudo.push(sudoCommand(target, p.command))
-  if (survey.journal && typeof survey.journal === "string") sudo.push(sudoCommand(target, "journalctl --vacuum-size=1G"))
+  if (survey.journal && typeof survey.journal === "string" && !pathOwner("/var/log/journal", owned, home, true)) sudo.push(sudoCommand(target, "journalctl --vacuum-size=1G"))
   for (const s of Array.isArray(survey.snaps) ? survey.snaps : [])
     if (/^[a-z0-9_-]+$/.test(s.name) && /^x?\d+$/.test(s.revision)) sudo.push(sudoCommand(target, `snap remove ${s.name} --revision=${s.revision}`))
   const repos = (survey.git?.repos ?? []).map((r: Json) => {
@@ -316,9 +373,10 @@ export function classify(survey: Json, target: Pick<Target, "host" | "uid" | "st
     images,
     image_over: imageOverRetention(docker.unused_images ?? [], cfg.owned_images ?? [], lastPrune),
     backups,
-    to_table: backups.filter((b: Json) => b.rule === null).map((b: Json) => b.label),
+    to_table: backups.filter((b: Json) => b.rule === null && b.grade !== "유지").map((b: Json) => b.label),
     paths,
     home_dirs: homeDirs,
+    trash,
     // 막힌 서버에는 직접 돌릴 정리 명령도 보이지 않는다
     sudo: blocked.length ? [] : sudo,
     repos,
@@ -328,10 +386,6 @@ export function classify(survey: Json, target: Pick<Target, "host" | "uid" | "st
 }
 
 const REMOVABLE = new Set(["제거 후보", "제거 후보(PR 머지됨)", "기록만 남음"])
-const TOOL_CACHES: [string, string][] = [
-  ["npm", "~/.npm"],
-  ["pnpm", "~/.local/share/pnpm"],
-]
 
 // 승인 파일의 내용. 막혔으면 후보가 하나도 없다
 export function clearanceOf(survey: Json, target: Pick<Target, "identity" | "config">, c: Json, files: { git: string | null; orphans: string | null }): Clearance {
@@ -342,10 +396,10 @@ export function clearanceOf(survey: Json, target: Pick<Target, "identity" | "con
   return {
     ...base,
     images: list(imageItems(c.images).map(([, item]) => item)),
-    image_grace_sec: cfg.configured_images && cfg.lock ? 0 : RECENT_SEC,
-    trash: list((Array.isArray(survey.trash) ? survey.trash : []).map((t: Json) => ({ name: t.name, moved: t.moved }))),
-    caches: list(TOOL_CACHES.filter(([tool, path]) => (survey.tools ?? []).includes(tool) && c.paths.some((p: Json) => p.path === path && p.grade !== "유지")).map(([tool]) => tool)),
-    backups: list(c.backups.filter((b: Json) => b.grade !== "유지").map((b: Json) => b.label)),
+    image_grace_sec: cfg.configured_images && locksDeploy(survey, cfg) ? 0 : RECENT_SEC,
+    trash: list(c.trash.filter((t: Json) => !t.keep).map((t: Json) => ({ name: t.name, moved: t.moved }))),
+    caches: list(TOOL_CACHES.filter(([, path]) => c.paths.some((p: Json) => p.path === path && p.command)).map(([tool]) => tool)),
+    backups: list(c.backups.filter((b: Json) => b.grade !== "유지").map((b: Json) => ({ label: b.label, entries: b.entries.map((e: Json) => [e.name, e.mtime]) }))),
     worktrees: list(c.repos.filter((r: Json) => !r.survey_only && !r.error).flatMap((r: Json) => (r.worktrees ?? []).filter((w: Json) => REMOVABLE.has(w.class)).map((w: Json) => w.path))),
     hermes: list("candidates" in c.hermes ? c.hermes.candidates.map((h: HermesCandidate) => `${h.profile}:${h.root}`) : []),
     git_digest: open && files.git !== null ? digest(files.git) : null,
@@ -445,9 +499,8 @@ export function report(survey: Json, target: Pick<Target, "label" | "state" | "c
     out.push(`- [${p.grade}${p.sudo ? ", sudo" : ""}] ${p.path}: ${human(p.size)}${p.complete ? "" : " (권한 없는 곳 제외)"}. ${p.reason}${p.command && !p.sudo ? `. 명령: ${p.command}` : ""}`)
   if (target.config) reportConfigPaths(out, survey, c)
   out.push("\n## 휴지통 (확인 필요, 오늘 옮긴 것은 권하지 않는다)")
-  const trash = Array.isArray(survey.trash) ? survey.trash : []
-  for (const t of trash) out.push(`- ${t.name}: ${human(t.size)}, 옮긴 시각 ${t.moved || "모름"}`)
-  if (!trash.length) out.push("- 없음")
+  for (const t of c.trash) out.push(`- ${t.name}: ${human(t.size)}, 옮긴 시각 ${t.moved || "모름"}${t.keep ? `. ${t.keep}` : ""}`)
+  if (!c.trash.length) out.push("- 없음")
   out.push(`\n## journal\n${typeof survey.journal === "string" ? survey.journal : survey.journal === undefined ? "건너뜀" : "읽지 못함"}`)
   if (target.config) {
     out.push("\n## snap 이전 리비전")

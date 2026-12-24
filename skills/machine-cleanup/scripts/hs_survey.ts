@@ -24,6 +24,7 @@ import { createHash } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import { parseArgs } from "node:util"
 import { isMain, runText, write } from "./io.ts"
+import { isSystemFolder } from "./lib/server_config.ts"
 import { DEFAULT_GH_TIMEOUT, reportWorktree, surveyRepo } from "./lib/git_survey.ts"
 import { claudeProjectsDir, dirSizes, expandLogDirs, findOrphanSessions, isAgent, parsePs } from "./lib/session_survey.ts"
 
@@ -142,31 +143,36 @@ export function contentTag(name: string, files: string[], length: number): strin
   return `${name}:${hash.digest("hex").slice(0, length)}`
 }
 
-// Compose 의 image, Dockerfile 의 FROM, settings 의 image, 내용 해시 태그가 지금 쓰도록 정한 이미지다
-export function configuredRefs(checkout: string, spec: Json): Set<string> {
+export type ConfiguredImages = { refs: string[]; unresolved: string[]; problems: string[] }
+
+// Compose 의 image, Dockerfile 의 FROM, settings 의 image, 내용 해시 태그가 지금 쓰도록 정한 이미지다.
+// 맞는 파일이 없는 경로나 읽지 못한 파일은 problems, 변수를 풀지 못한 이름은 unresolved 다. 말없이 빼면 그것이 지키던 이미지가 후보가 된다
+export function configuredImages(checkout: string, spec: Json): ConfiguredImages {
   const refs = new Set<string>()
-  for (const pattern of spec.compose ?? []) {
-    for (const file of globFiles(checkout, pattern)) {
-      const env = envFile(readText(`${file.slice(0, file.lastIndexOf("/"))}/.env`) ?? "")
-      for (const m of (readText(file) ?? "").matchAll(/^\s*image:\s*["']?([^\s"'#]+)/gm)) {
-        const resolved = expandVars(m[1], env)
-        if (resolved) refs.add(resolved)
-      }
-    }
+  const unresolved = new Set<string>()
+  const problems: string[] = []
+  const filesOf = (kind: string): { file: string; text: string }[] =>
+    (spec[kind] ?? []).flatMap((pattern: string) => {
+      const files = globFiles(checkout, pattern)
+      if (!files.length) problems.push(`${kind} 의 ${pattern} 에 맞는 파일이 없다`)
+      return files.flatMap((file) => {
+        const text = readText(file)
+        if (text === null) problems.push(`${file} 을 읽지 못했다`)
+        return text === null ? [] : [{ file, text }]
+      })
+    })
+  const add = (ref: string) => (ref.includes("$") ? unresolved : refs).add(ref)
+  for (const { file, text } of filesOf("compose")) {
+    const env = envFile(readText(`${file.slice(0, file.lastIndexOf("/"))}/.env`) ?? "")
+    for (const m of text.matchAll(/^\s*image:\s*["']?([^\s"'#]+)/gm)) add(expandVars(m[1], env) || m[1])
   }
-  for (const pattern of spec.dockerfile ?? []) {
-    for (const file of globFiles(checkout, pattern)) {
-      for (const m of (readText(file) ?? "").matchAll(/^\s*FROM\s+(?:--\S+\s+)*(\S+)/gm)) refs.add(m[1])
-    }
-  }
-  for (const pattern of spec.settings ?? []) {
-    for (const file of globFiles(checkout, pattern)) {
-      try {
-        const image = JSON.parse(readText(file) ?? "{}").image
-        if (typeof image === "string") refs.add(image)
-      } catch {
-        continue
-      }
+  for (const { text } of filesOf("dockerfile")) for (const m of text.matchAll(/^\s*FROM\s+(?:--\S+\s+)*(\S+)/gm)) add(m[1])
+  for (const { file, text } of filesOf("settings")) {
+    try {
+      const image = JSON.parse(text)?.image
+      if (typeof image === "string") add(image)
+    } catch {
+      problems.push(`${file} 의 JSON 을 읽지 못했다`)
     }
   }
   for (const t of spec.content_tags ?? []) {
@@ -176,16 +182,18 @@ export function configuredRefs(checkout: string, spec: Json): Set<string> {
       t.length,
     )
     if (ref) refs.add(ref)
+    else problems.push(`content_tags 의 ${t.name} 이 쓰는 파일을 읽지 못했다`)
   }
-  return new Set([...refs].filter((r) => !r.includes("$")))
+  return { refs: [...refs].sort(), unresolved: [...unresolved].sort(), problems }
 }
 
-// 설정이 가리키는 이미지 목록. 찾은 것이 하나도 없으면 경로가 틀린 것으로 본다. 빈 목록으로 넘기면 지켜야 할 이미지가 후보가 된다
-export function configuredSection(cfg: Json): string[] | { error: string } {
+// 설정이 가리키는 이미지. 하나라도 확인하지 못했거나 찾은 것이 없으면 오류다
+export function configuredSection(cfg: Json): Omit<ConfiguredImages, "problems"> | { error: string } {
   const checkout = expandHome(cfg.checkout)
   if (!isDir(checkout)) return { error: `checkout 폴더가 없다: ${cfg.checkout}` }
-  const refs = [...configuredRefs(checkout, cfg.configured_images)].sort()
-  return refs.length ? refs : { error: `checkout 아래에서 이미지를 가리키는 파일을 하나도 찾지 못했다: ${cfg.checkout}` }
+  const { refs, unresolved, problems } = configuredImages(checkout, cfg.configured_images)
+  if (problems.length) return { error: problems.join(" / ") }
+  return refs.length || unresolved.length ? { refs, unresolved } : { error: `checkout 아래에서 이미지를 가리키는 파일을 하나도 찾지 못했다: ${cfg.checkout}` }
 }
 
 // ---------- 백업 ----------
@@ -212,6 +220,12 @@ export function backupRules(markdown: string, section: string): BackupRule[] {
     rules.push({ key: m[1], re: new RegExp(`^${pattern}$`), keep: cells[cells.length - 1] })
   }
   return rules.sort((a, b) => Number(a.key.includes("{")) - Number(b.key.includes("{")))
+}
+
+// 표에 `용도/` 가 아니라 `용도` 로 적힌 이름. 규칙으로 읽히지 않아 "표에 없음" 이 되므로 따로 가려낸다
+export const slashless = (markdown: string, section: string, label: string): boolean => {
+  const body = markdown.split(`\n## ${section}\n`)[1]?.split("\n## ")[0] ?? ""
+  return body.split("\n").some((line) => line.trim().replace(/^\|/, "").split("|")[0].trim() === `\`${label}\``)
 }
 
 export const ruleFor = (label: string, rules: BackupRule[]): BackupRule | null => rules.find((r) => r.re.test(label)) ?? null
@@ -273,6 +287,8 @@ const real = (path: string): string | null => {
 export function backupRootProblem(cfg: Json): string | null {
   const root = real(expandHome(cfg.backup.root))
   if (root === null) return null
+  // 링크를 따라간 실제 자리도 백업 폴더여야 한다
+  if (isSystemFolder(root)) return `백업 루트가 시스템 폴더나 홈 폴더를 가리킨다(${root})`
   for (const path of ["~", cfg.checkout, cfg.lock, cfg.hermes?.data, ...(cfg.repos ?? []).map((r: Json) => r.path)]) {
     const inside = path === undefined ? null : real(expandHome(path))
     if (inside !== null && (root === "/" || inside === root || inside.startsWith(`${root}/`))) return `백업 루트 아래에 다른 용도의 폴더가 있다: ${path === "~" ? "홈 폴더" : path}`
@@ -301,6 +317,8 @@ function backupsSection(cfg: Json): Json {
   } catch (error) {
     return { root: cfg.backup.root, error: `백업 루트를 읽지 못했다: ${(error as NodeJS.ErrnoException).code ?? error}`, rows: [] }
   }
+  const path = rulesPath(cfg)
+  const doc = path === null ? "" : (readText(path) ?? "")
   const rows = labels.map((label) => {
     const dir = `${root}/${label}`
     const { size, complete } = treeSize(dir)
@@ -313,7 +331,7 @@ function backupsSection(cfg: Json): Json {
       entries = []
     }
     const rule = ruleFor(label, rules)
-    return { label, entries, size, complete, mtime: mtimeOf(dir), rule: rule?.keep ?? null, rule_key: rule?.key ?? null }
+    return { label, entries, size, complete, mtime: mtimeOf(dir), rule: rule?.keep ?? null, rule_key: rule?.key ?? null, misread: rule === null && slashless(doc, cfg.backup.section, label) }
   })
   return { root: cfg.backup.root, rules_found: rules.length > 0, rows: rows.sort((a, b) => (b.size ?? 0) - (a.size ?? 0)) }
 }
@@ -492,7 +510,14 @@ export function main(argv: string[]): number {
   try {
     values = parseArgs({
       args: argv,
-      options: { config: { type: "string" }, "no-fetch": { type: "boolean" }, "no-check-prs": { type: "boolean" }, "gh-timeout": { type: "string" }, json: { type: "boolean" } },
+      options: {
+        config: { type: "string" },
+        "no-fetch": { type: "boolean" },
+        "no-check-prs": { type: "boolean" },
+        "only-images": { type: "boolean" },
+        "gh-timeout": { type: "string" },
+        json: { type: "boolean" },
+      },
     }).values
   } catch (error) {
     write(2, `usage: hs_survey.ts --config FILE [--no-fetch] [--no-check-prs] [--gh-timeout SEC]\n${(error as Error).message}\n`)
@@ -508,6 +533,10 @@ export function main(argv: string[]): number {
   } catch (error) {
     write(2, `CONFIG 를 읽지 못했다: ${(error as Error).message}\n`)
     return 2
+  }
+  if (values["only-images"]) {
+    write(1, `${JSON.stringify({ configured_refs: section(() => configuredSection(cfg)) })}\n`)
+    return 0
   }
   const data: Json = { sessions: section(sessionsSection) }
   if (cfg.configured_images) data.configured_refs = section(() => configuredSection(cfg))

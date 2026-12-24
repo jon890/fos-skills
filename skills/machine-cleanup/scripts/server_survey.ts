@@ -22,7 +22,7 @@ import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { isMain, write, type RunResult } from "./io.ts"
 import { sendScript } from "./remote.ts"
-import { isConfigured, parseRef, recentPulls, taggedAt } from "./lib/image_refs.ts"
+import { foreignEngine, isConfigured, parseRef, recentPulls, taggedAt } from "./lib/image_refs.ts"
 import { needsNode, type Json } from "./lib/server_config.ts"
 import { probe } from "./lib/server_probe.ts"
 import { hasNode, loadTarget, MIN_NODE_MAJOR, type Target } from "./lib/server_state.ts"
@@ -157,13 +157,16 @@ export function parseJournal(text: string): string | null {
   return m ? m[1] : null
 }
 
+// 지금 쓰는 리비전이 따로 있는 snap 의 이전 리비전. 사용자가 꺼 둔 앱은 하나뿐인 리비전도 disabled 라 뺀다
 export function parseSnaps(text: string): { name: string; revision: string }[] {
-  return text
+  const rows = text
     .split("\n")
     .slice(1)
     .map((l) => l.split(/\s+/).filter(Boolean))
-    .filter((f) => f.length >= 6 && f[f.length - 1].includes("disabled"))
-    .map((f) => ({ name: f[0], revision: f[2] }))
+    .filter((f) => f.length >= 6)
+  const off = (f: string[]) => f[f.length - 1].includes("disabled")
+  const active = new Set(rows.filter((f) => !off(f)).map((f) => f[0]))
+  return rows.filter((f) => off(f) && active.has(f[0])).map((f) => ({ name: f[0], revision: f[2] }))
 }
 
 // 실패한 작업이나 직접 만든 사본으로 보이는 이름. 고정 경로 목록에 없어도 확인 필요로 낸다
@@ -215,7 +218,8 @@ export class Surveyor {
     if (!lock.failure && [0, COMMON_LOCK_FAILED].includes(lock.code) && this.tools.has("timeout")) this.tools.add("flock")
   }
 
-  // 설정의 잠금 파일이 아직 없으면 알린다. 배포가 처음 돌 때 생기는 파일일 수 있어 막지는 않는다
+  // 설정의 잠금 파일이 아직 없으면 알린다. 배포가 처음 돌 때 생기는 파일일 수 있어 막지는 않는다.
+  // 경로가 틀렸을 수도 있어, 이미지는 lock 을 적지 않은 서버처럼 다룬다(lock_missing)
   async lockNote(): Promise<string | null> {
     if (!this.config?.lock) return null
     const there = await this.s.run(["test", "-e", this.expand(this.config.lock)])
@@ -271,9 +275,8 @@ export class Surveyor {
 
   // now 는 서버의 시각이다
   async docker(now: number): Promise<Json> {
-    const context = await this.s.run(["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"])
-    const endpoint = !context.failure && context.code === 0 ? context.stdout.trim() : ((await this.s.text(["sh", "-c", 'printf %s "$DOCKER_HOST"'])) ?? "")
-    if (endpoint && !endpoint.startsWith("unix://")) throw new SectionError(`docker 명령이 이 서버가 아닌 엔진을 가리킨다(${endpoint.split("://")[0]})`)
+    const foreign = await foreignEngine(this.s)
+    if (foreign) throw new SectionError(`docker 명령이 이 서버가 아닌 엔진을 가리킨다(${foreign})`)
     const info = await this.s.run(["docker", "info", "--format", "{{json .}}"])
     let engine: Json = {}
     try {
@@ -334,7 +337,7 @@ export class Surveyor {
             repos,
             digests,
             created: d.Created,
-            tagged: taggedAt(d.Metadata?.LastTagTime, d.Id, tags, pulls),
+            tagged: taggedAt(d.Metadata?.LastTagTime, d.Id, [...tags, ...digests], pulls ?? new Map()),
             size: d.Size,
             running_other_version: repos.some((r) => runningRepos.has(r)),
           }
@@ -466,6 +469,7 @@ export async function survey(target: Target, digest: string, opts: { args: strin
     Object.assign(data, await s.clock())
     const lockNote = await s.lockNote()
     if (lockNote) skip("잠금", lockNote)
+    data.lock_missing = lockNote !== null
     data.host = await section(() => s.disk())
     data.memory = await section(() => s.memory())
     if (s.tools.has("docker")) data.docker = await section(() => s.docker(data.now))
@@ -499,8 +503,10 @@ export async function survey(target: Target, digest: string, opts: { args: strin
       delete more.configured_refs
       Object.assign(data, more)
       if (config.configured_images && data.docker && !data.docker.error) {
-        if (Array.isArray(refs)) for (const i of data.docker.unused_images) i.configured = isConfigured(i.tags, i.digests, refs)
-        else data.docker = { error: `설정이 가리키는 이미지를 읽지 못했다: ${refs?.error ?? "결과가 없다"}` }
+        if (Array.isArray(refs?.refs)) {
+          for (const i of data.docker.unused_images) i.configured = isConfigured(i.tags, i.digests, refs.refs)
+          data.docker.unresolved_refs = refs.unresolved
+        } else data.docker = { error: `설정이 가리키는 이미지를 읽지 못했다: ${refs?.error ?? "결과가 없다"}` }
       }
     } else {
       const reason = `서버에 Node ${MIN_NODE_MAJOR} 이상이 없다(${target.node ?? "없음"})`

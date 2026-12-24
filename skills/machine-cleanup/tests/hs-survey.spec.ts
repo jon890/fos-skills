@@ -3,12 +3,12 @@
 
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { readdirSync, rmSync, writeFileSync } from "node:fs"
+import { readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { Repo, Sandbox, write } from "./helpers.ts"
 import { DAY, fakeProc, hermesDb, nowSec, sampleConfig } from "./hs-helpers.ts"
-import { backupRules, configuredRefs, parseLinked, ruleFor } from "../scripts/hs_survey.ts"
+import { backupRules, configuredImages, parseLinked, ruleFor, slashless } from "../scripts/hs_survey.ts"
 import { isConfigured, parseRef } from "../scripts/lib/image_refs.ts"
 
 describe("이미지 판정(homeserver-cleanup 에서 옮김)", () => {
@@ -29,13 +29,14 @@ describe("이미지 판정(homeserver-cleanup 에서 옮김)", () => {
     write(join(root, "services/app/settings.json"), '{"image": "browser:v2"}')
     write(join(root, "services/ci/Dockerfile"), "FROM alpine\n")
     write(join(root, "services/ci/start.sh"), "a\n")
-    const refs = configuredRefs(root, {
+    const { refs, unresolved, problems } = configuredImages(root, {
       compose: ["services/*/compose.yaml"],
       dockerfile: ["services/*/Dockerfile"],
       settings: ["services/*/settings.json"],
       content_tags: [{ name: "ci-image", files: ["services/ci/Dockerfile", "services/ci/start.sh"], length: 12 }],
     })
     const ci = createHash("sha256").update("FROM alpine\na\n").digest("hex").slice(0, 12)
+    assert.deepEqual([unresolved, problems], [["${GONE_IMAGE:?없음}"], []])
     assert.deepEqual([...refs].sort(), ["alpine", "browser:v2", `ci-image:${ci}`, "ghcr.io/me/app:1", "ghcr.io/me/job:abc", "python:3.12@sha256:aaa"].sort())
   })
 
@@ -60,6 +61,8 @@ describe("백업 규칙(homeserver-cleanup 에서 옮김)", () => {
     assert.equal(ruleFor("mysql-full-upgrade", rules)?.keep, "사람이 지운다")
     assert.equal(ruleFor("other", rules), null)
     assert.equal(ruleFor("dbx", rules), null)
+    assert.ok(slashless("\n## 백업\n| `dbx` | a | b | 최신 1개 |\n## 끝\n| `y` |\n", "백업", "dbx"))
+    assert.ok(!slashless("\n## 백업\n| `dbx` | a | b | 최신 1개 |\n## 끝\n| `y` |\n", "백업", "y"))
   })
 
   test("절이 없으면 다른 절의 표에서 규칙을 읽지 않는다", () => {
@@ -88,6 +91,8 @@ function homeserver(opts: { worktreeBusy?: boolean; unreadable?: boolean; linked
   const wt = join(box.root, "wt-feature")
   repo.git("worktree", "add", "-q", wt, "feature-wt")
   write(join(cfg.checkout, "services/web/settings.json"), '{"image": "browser:v2"}')
+  write(join(cfg.checkout, "services/web/compose.yaml"), "services:\n  web:\n    image: ghcr.io/me/web:${TAG:?태그}\n")
+  write(join(cfg.checkout, "services/web/Dockerfile"), "FROM alpine\n")
   write(join(cfg.checkout, "docs/rules.md"), "## 백업\n\n| 용도 | 무엇 | 누가 | 보관 |\n| --- | --- | --- | --- |\n| `db/` | 덤프 | s | 최신 1개 |\n")
   write(join(cfg.backup.root, "db/a/x"), "aa")
   write(join(cfg.backup.root, "db/b/x"), "bb")
@@ -120,7 +125,7 @@ describe("hs_survey 명령", () => {
     const h = homeserver()
     const s = survey(h, ["--no-fetch"])
     assert.deepEqual(Object.keys(s).sort(), ["backups", "configured_refs", "git", "hermes", "sessions"])
-    assert.deepEqual(s.configured_refs, ["browser:v2"])
+    assert.deepEqual(s.configured_refs, { refs: ["alpine", "browser:v2"], unresolved: ["ghcr.io/me/web:${TAG:?태그}"] })
     assert.deepEqual(s.backups.rows.map((r: any) => [r.label, r.rule]).sort(), [
       ["db", "최신 1개"],
       ["oneoff-20261001", null],
@@ -131,10 +136,14 @@ describe("hs_survey 명령", () => {
     assert.ok(part.backups.rows.every((r: any) => r.rule === null) && part.backups.rules_found === false)
   })
 
-  test("설정이 가리키는 이미지를 하나도 찾지 못하거나 checkout 이 없으면 오류다(REQ3)", () => {
+  test("설정이 가리키는 이미지를 일부라도 읽지 못하거나 checkout 이 없으면 오류다(REQ3)", () => {
     const h = homeserver()
-    rmSync(join(h.cfg.checkout, "services"), { recursive: true })
-    assert.match(survey(h, ["--no-fetch"]).configured_refs.error, /이미지를 가리키는 파일을 하나도 찾지 못했다/)
+    const only = () => survey(h, ["--only-images"]).configured_refs
+    assert.deepEqual(only().refs, ["alpine", "browser:v2"])
+    write(join(h.cfg.checkout, "services/web/settings.json"), "{ image: }")
+    assert.match(only().error, /settings\.json 의 JSON 을 읽지 못했다/)
+    rmSync(join(h.cfg.checkout, "services/web/compose.yaml"))
+    assert.match(only().error, /compose 의 services\/\*\/compose\.yaml 에 맞는 파일이 없다/)
     h.cfg.checkout = join(h.box.root, "none")
     writeFileSync(h.cfgFile, JSON.stringify(h.cfg))
     assert.match(survey(h, ["--no-fetch"]).configured_refs.error, /checkout 폴더가 없다/)
@@ -144,6 +153,11 @@ describe("hs_survey 명령", () => {
     const h = homeserver()
     rmSync(join(h.cfg.checkout, "docs/rules.md"))
     assert.match(survey(h, ["--no-fetch"]).backups.error, /보관 규칙 표를 읽지 못했다/)
+    const linked = join(h.box.root, "linked-backup")
+    symlinkSync("/usr/lib", linked)
+    h.cfg.backup.root = linked
+    writeFileSync(h.cfgFile, JSON.stringify(h.cfg))
+    assert.match(survey(h, ["--no-fetch"]).backups.error, /시스템 폴더나 홈 폴더를 가리킨다/)
     h.cfg.backup.root = h.box.root
     writeFileSync(h.cfgFile, JSON.stringify(h.cfg))
     const s = survey(h, ["--no-fetch"])
