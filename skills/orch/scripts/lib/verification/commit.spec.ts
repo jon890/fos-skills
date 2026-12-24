@@ -146,6 +146,12 @@ describe("검증한 뒤 붙은 커밋", () => {
     clash.base({ "src/a.ts": "b\n2\n3\n" })
     clash.mergeAs({ "src/a.ts": "a와 b\n2\n3\n" })
     clash.stale(mine, CODE)
+
+    const documents = world(t)
+    const guide = documents.commit({ "docs/guide.md": "PR 의 안내\n" })
+    documents.base({ "docs/guide.md": "기준 브랜치의 안내\n" })
+    documents.mergeAs({ "docs/guide.md": "둘을 합친 안내\n" })
+    documents.stale(guide, CODE)
   })
 
   test("rebase 나 강제 push 로 검증한 커밋이 이력에서 빠지면 다시 검증하고, 되돌려 다시 들어오면 유효하다", (t) => {
@@ -195,12 +201,60 @@ describe("검증한 뒤 바뀐 기준 브랜치", () => {
     }
   })
 
-  test("검증한 뒤 붙은 문서 커밋의 파일도 PR 이 고친 파일로 센다", (t) => {
+  test("docs 아래의 문서와 그림만 겹치면 합쳤는지와 관계없이 유효하다", (t) => {
+    for (const file of ["docs/guide.md", "docs/img/a.png"]) {
+      for (const merged of [false, true]) {
+        const w = world(t)
+        w.base({ [file]: "1\n2\n3\n" })
+        w.merge()
+        const verified = w.commit({ "src/a.ts": "a\n2\n3\n", [file]: "PR\n2\n3\n" })
+        w.base({ [file]: "1\n2\n기준\n" })
+        if (merged) w.mergeAs({ [file]: "PR\n2\n기준\n" })
+        w.valid(verified)
+      }
+    }
+    const after = world(t)
+    const verified = after.commit({ "src/a.ts": "a\n2\n3\n" })
+    after.commit({ "docs/guide.md": "검증한 뒤 고친 안내\n" })
+    after.base({ "docs/guide.md": "기준 브랜치의 안내\n" })
+    after.valid(verified)
+  })
+
+  test("문서와 코드가 함께 겹치면 다시 검증하고 이유에는 막는 파일만 적는다", (t) => {
+    const w = world(t)
+    const verified = w.commit({ "src/a.ts": "a\n2\n3\n", "docs/guide.md": "PR 의 안내\n" })
+    w.base({ "src/a.ts": "1\n2\n바꿈\n", "docs/guide.md": "기준 브랜치의 안내\n" })
+    w.stale(verified, /바꿨다: src\/a\.ts\. /)
+  })
+
+  test("스킬의 Markdown 과 docs 아래의 설정이 겹치면 다시 검증한다", (t) => {
+    for (const file of ["skills/x/SKILL.md", "skills/x/docs/guide.md", "docs/site.json"]) {
+      const w = world(t)
+      const verified = w.commit({ [file]: "PR\n" })
+      w.base({ [file]: "기준 브랜치\n" })
+      w.stale(verified, OVERLAP)
+    }
+  })
+
+  test("겹쳐서 막으면 기준 브랜치를 합친 커밋으로 검증해야 풀린다고 알리고, 그렇게 검증하면 유효하다", (t) => {
     const w = world(t)
     const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
-    w.commit({ "docs/guide.md": "고친 안내\n" })
+    w.base({ "src/a.ts": "1\n2\n바꿈\n" })
+    w.stale(verified, /기준 브랜치를 합친 커밋으로 검증해야 풀리므로/)
+    w.mergeAs({ "src/a.ts": "a\n2\n바꿈\n" })
+    w.stale(verified, OVERLAP)
+    w.valid(w.git("rev-parse", "feat"))
+  })
+
+  test("검증한 뒤 지운 계획 폴더의 파일도 PR 이 고친 파일로 센다", (t) => {
+    const w = world(t)
+    const index = JSON.stringify({ name: "plan-x", phases: [{ file: "phase-01.md" }] })
+    w.base({ [`${PLAN}/index.json`]: index, [`${PLAN}/phase-01.md`]: "1\n" })
+    w.merge()
+    const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
+    w.commit({ [`${PLAN}/index.json`]: null, [`${PLAN}/phase-01.md`]: null })
     w.valid(verified)
-    w.base({ "docs/guide.md": "기준 브랜치의 안내\n" })
+    w.base({ [`${PLAN}/index.json`]: `${index}\n` })
     w.stale(verified, OVERLAP)
   })
 
