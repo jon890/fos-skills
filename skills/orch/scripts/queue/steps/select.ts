@@ -306,6 +306,6 @@ export async function selectQueue(stepContext: StepContext, state: StepState): P
 }
 
 function queueChanges(state: StepState): Partial<StepState> {
-  const { merged, held, conflicted, sweepBase, afterFailed, notifyFailed, heldReasons, retryItems } = state
-  return { merged, held, conflicted, sweepBase, afterFailed, notifyFailed, heldReasons, retryItems }
+  const { merged, held, conflicted, sweepBases, afterFailed, notifyFailed, heldReasons, retryItems } = state
+  return { merged, held, conflicted, sweepBases, afterFailed, notifyFailed, heldReasons, retryItems }
 }

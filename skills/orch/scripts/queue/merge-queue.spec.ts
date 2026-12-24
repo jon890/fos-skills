@@ -9,12 +9,14 @@ import { fileURLToPath } from "node:url"
 import { BOT, BOT_SETTING, receipt } from "../../tests/fixtures/codex-review.ts"
 import { FAKE_GIT } from "../../tests/fixtures/queue-fake-git.ts"
 import { runBody } from "../../tests/fixtures/node-body.ts"
-import { queueIn, shell } from "../../tests/helpers/queue-world.ts"
+import { portRunner, withFakeState } from "../../tests/fixtures/merge-queue-run.ts"
+import type { FakeStateGitHub } from "../../tests/fixtures/github-memory.ts"
+import { callIn, queueIn, shell } from "../../tests/helpers/queue-world.ts"
 import type { Bins, Done, HookFake } from "../../tests/helpers/queue-world.ts"
 import type { RunResult } from "../lib/proc.ts"
 import { sendOrcaRun } from "../../tests/helpers/send-orca-fake.ts"
 import { CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
-import { finishSignal } from "./merge_queue.ts"
+import { finishActiveQueue, finishSignal, main } from "./merge_queue.ts"
 import { assertNoPortedGh } from "../../tests/fixtures/github-memory.ts"
 
 const SCRIPT = fileURLToPath(new URL("./merge_queue.ts", import.meta.url))
@@ -416,7 +418,7 @@ describe("merge_queue 기본 흐름", () => {
     has(r.stdout, "QUEUE-DONE")
     assert.equal(readFileSync(marker, "utf8"), "1 feat owner/repo\n")
     has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"abc"}')
-    has(c.log(), "git push -q origin --delete feat")
+    has(c.log(), "git push -q --force-with-lease=refs/heads/feat:abc origin --delete feat")
     t.diagnostic(
       `기본 PR 머지의 gh 호출: ${
         c
@@ -1617,8 +1619,8 @@ describe("merge_queue 보류", () => {
     has(c.log(), 'pulls.merge 2 {"method":"merge"')
     has(r.stdout, "QUEUE-HELD 1 3")
     lacks(r.stdout, "QUEUE-DONE")
-    // 머지된 PR 이 있으니 정리는 돈다. base 는 마지막으로 읽은 PR(3) 의 것이다
-    has(readFileSync(c.sweepLog, "utf8"), "--base main --apply")
+    // 머지된 PR 이 있으니 정리는 돈다. base 는 머지한 PR(2) 의 것이고, 머지하지 않은 PR 의 base 로는 돌지 않는다
+    has(readFileSync(c.sweepLog, "utf8"), "--base develop --apply")
   })
 
   for (const [form, runArgs] of [
@@ -1883,7 +1885,7 @@ describe("merge_queue 이벤트", () => {
     assert.equal(r.code, 0, both(r))
     const log = c.log()
     const edit = log.indexOf("pulls.editBase 7 main")
-    const push = log.indexOf("git push -q origin --delete feat")
+    const push = log.indexOf("git push -q --force-with-lease=refs/heads/feat:abc origin --delete feat")
     assert.ok(edit >= 0 && push > edit, `base 를 옮긴 뒤 지워야 한다:\n${log}`)
     const [input] = inputs(file)
     assert.deepEqual(input.retargeted, [7])
@@ -2297,5 +2299,453 @@ describe("merge_queue 넘김", () => {
     assert.equal(r.code, 0, both(r))
     lacks(c.log(), "pulls.merge 2")
     assert.equal(result(file).status, "pending")
+  })
+})
+
+// GitHub 호출 사이에 상태를 바꾼다. 바꾼 상태 파일은 다음 호출부터 보인다
+function watchedQueue(c: Ctx, state: Json, args: string[], watch: (method: string, args: unknown[], memory: FakeStateGitHub) => void): Promise<Done> {
+  c.writeState(state)
+  const run = () =>
+    withFakeState("0", (memory) => {
+      memory.onEveryCall((method, callArgs) => watch(method, callArgs, memory))
+      return main(["--repo", c.tmp, "--threads-cmd", "echo 0", ...args], portRunner(true))
+    })
+  return callIn(run, c.env, c.bins, { hooks: c.hooks })
+}
+
+const mergeState = (c: Ctx, fields: Json) => c.writeState({ ...c.state(), ...fields })
+const isLastRead = (method: string, args: unknown[]) => method === "pulls.view" && args[1] === "isDraft,baseRefName"
+
+describe("merge_queue 머지 결과 확인", () => {
+  // 머지 호출 뒤의 PR 조회를 fails 번 실패시킨다
+  const failViews = (fails: number) => {
+    let left = -1
+    return (method: string, _args: unknown[], memory: FakeStateGitHub) => {
+      if (method === "pulls.merge") left = fails
+      if (method !== "pulls.view" || left <= 0) return
+      left -= 1
+      memory.failNext("pulls.view", { kind: "exit", code: 1, stderr: "HTTP 502\n" })
+    }
+  }
+
+  test("머지한 뒤 상태 조회가 세 번 모두 실패해도 보류하지 않고, 머지된 것을 확인해 머지 뒤 명령을 돌린다", async (t) => {
+    const c = setup(t)
+    const seen = join(c.tmp, "after.jsonl")
+    hook(c, "after-merge", recorder(seen))
+    hook(c, "after-queue", recorder(seen))
+    // 조회 하나가 세 번씩 다시 부르므로 12번이면 확인 네 번이 모두 빈 응답이다
+    const r = await watchedQueue(c, { "1": pr() }, ["1"], failViews(12))
+    assert.equal(r.code, 0, both(r))
+    lacks(r.stdout, "STOP 1")
+    has(r.stdout, "경고: 1 머지를 요청했지만 PR 상태를 읽지 못했다")
+    assert.deepEqual(
+      inputs(seen).map((input) => input.event),
+      ["after-merge", "after-queue"],
+    )
+    assert.equal(mergedLines(c.log()).length, 1)
+  })
+
+  test("상태를 계속 읽지 못하면 경과 시간과 멈추는 명령을 주기적으로 알린다", async (t) => {
+    const c = setup(t)
+    const r = await watchedQueue(c, { "1": pr() }, ["1"], failViews(90))
+    assert.equal(r.code, 0, both(r))
+    const notes = r.stdout.split("\n").filter((line) => /경고: 1 머지를 요청하고 \d+분째 .*`orch queue stop`/.test(line))
+    assert.equal(notes.length, 2, both(r))
+  })
+
+  test("머지한 뒤 상태 조회가 한도로 계속 거절돼도 보류하지 않고, 확인한 뒤 머지 뒤 명령을 돌린다", async (t) => {
+    const c = setup(t)
+    const seen = join(c.tmp, "after.jsonl")
+    hook(c, "after-merge", recorder(seen))
+    hook(c, "after-queue", recorder(seen))
+    // 첫 state 조회는 차례를 시작할 때의 것이다. 뒤의 다섯 번은 한 PR 의 대기 상한(3번)을 넘는다
+    const limits = [0, 1, 2, 3, 4].map((i) => ({ at: "pulls.view state", ...(i === 0 ? { skip: 1 } : {}) }))
+    const r = await c.runQueue({ "1": pr(), limits }, ["1"])
+    assert.equal(r.code, 0, both(r))
+    lacks(r.stdout, "STOP 1")
+    assert.equal(count(r.stdout, "API-WAIT 1 "), 5, both(r))
+    assert.equal(count(r.stdout, "경고: 1 머지를 요청했지만 GitHub API 한도가 풀리지 않아"), 1, both(r))
+    assert.deepEqual(
+      inputs(seen).map((input) => input.event),
+      ["after-merge", "after-queue"],
+    )
+    assert.equal(mergedLines(c.log()).length, 1)
+  })
+
+  test("상태를 읽었는데 머지되지 않았으면 지금처럼 보류한다", async (t) => {
+    const c = setup(t)
+    const r = await watchedQueue(c, { "1": pr({ merge_delay: 20 }) }, ["1"], failViews(3))
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, "STOP 1 머지 실패")
+  })
+})
+
+describe("merge_queue 남은 after-queue", () => {
+  const pendingFile = (c: Ctx) => join(realpathSync(c.tmp), ".orch", "state", "queue-turn", "after-queue.json")
+  const read = (c: Ctx) => (existsSync(pendingFile(c)) ? readFileSync(pendingFile(c), "utf8") : null)
+  // 큐가 그 자리에서 죽은 것처럼 그때의 기록을 되살린다. 테스트의 큐는 프로세스를 끝내지 않고 이어 돈다
+  const restore = (c: Ctx, text: string | null) => {
+    if (text !== null) writeFileSync(pendingFile(c), text)
+  }
+
+  test("다음 PR 을 기다리다 멈춘 큐가 머지한 PR 의 after-queue 를 다음 큐가 한 번 이어 한다", async (t) => {
+    const c = setup(t)
+    const seen = join(c.tmp, "after.jsonl")
+    let left: string | null = null
+    hook(c, "after-queue", () => ({ code: 0 }))
+    hook(c, "before-merge", async (raw) => {
+      if ((JSON.parse(raw).pr as Json).number !== 2) return { code: 0 }
+      left = read(c)
+      await finishActiveQueue(
+        "SIGTERM",
+        async () => {},
+        () => {},
+      )
+      return { code: 1 }
+    })
+    const stopped = await c.runQueue({ "1": pr(), "2": pr({ headRefName: "b" }) }, ["1", "2"])
+    assert.equal(count(stopped.stdout, "PR 1 의 after-queue 를 돌리지 못하고 끝난다. 머지된 것은 다음 큐가 이어 한다"), 1, both(stopped))
+    restore(c, left)
+
+    hook(c, "before-merge", "process.exit(0)")
+    hook(c, "after-queue", recorder(seen))
+    const next = await c.runQueue({ "2": pr({ headRefName: "b" }) }, ["2"])
+    assert.equal(next.code, 0, both(next))
+    assert.deepEqual(
+      inputs(seen).map((input) => input.merged_prs),
+      [[1, 2]],
+    )
+    assert.equal(read(c), null)
+
+    const later = await c.runQueue({ "3": pr({ headRefName: "d" }) }, ["3"])
+    assert.equal(later.code, 0, both(later))
+    assert.deepEqual(
+      inputs(seen).map((input) => input.merged_prs),
+      [[1, 2], [3]],
+    )
+  })
+
+  test("after-queue 가 도는 중에 끝났으면 다시 돌리지 않고 무엇이 남았는지 한 번 알린다", async (t) => {
+    const c = setup(t)
+    const seen = join(c.tmp, "after.jsonl")
+    let left: string | null = null
+    hook(c, "after-queue", () => {
+      left = read(c)
+      return { code: 0 }
+    })
+    await c.runQueue({ "1": pr() }, ["1"])
+    restore(c, left)
+
+    hook(c, "after-queue", recorder(seen))
+    const merged = { "1": pr({ state: "MERGED" }) }
+    const next = await c.runQueue(merged, ["1"])
+    assert.equal(next.code, 3, both(next))
+    has(next.stdout, "경고: 머지한 PR 1 의 after-queue 가 도는 중에 큐가 끝났다")
+    assert.deepEqual(inputs(seen), [])
+    const later = await c.runQueue(merged, ["1"])
+    assert.equal(later.code, 0, both(later))
+  })
+
+  test("머지를 요청하다 끝났으면 다음 큐가 머지된 PR 만 이어 한다", async (t) => {
+    for (const [state, expected] of [
+      ["MERGED", [[1]]],
+      ["OPEN", []],
+    ] as const) {
+      const c = setup(t)
+      const seen = join(c.tmp, "after.jsonl")
+      let left: string | null = null
+      hook(c, "after-queue", () => ({ code: 0 }))
+      await watchedQueue(c, { "1": pr() }, ["1"], (method) => {
+        if (method === "pulls.merge") left = read(c)
+      })
+      restore(c, left)
+      hook(c, "after-queue", recorder(seen))
+      const next = await c.runQueue({ "1": pr({ state }), "2": pr({ state: "MERGED" }) }, ["2"])
+      assert.equal(next.code, 0, both(next))
+      assert.deepEqual(
+        inputs(seen).map((input) => input.merged_prs),
+        expected,
+      )
+      assert.equal(read(c), null)
+    }
+  })
+
+  // 핸들러가 신호로 끊겨 큐 본문이 신호 처리기보다 먼저 끝나는 순서. 처리기는 큐가 끝난 뒤에 풀어 준다
+  function cutByTerm() {
+    let release = () => {}
+    let finished: Promise<void> = Promise.resolve()
+    const exits: number[] = []
+    const cut = () => {
+      finished = finishActiveQueue(
+        "SIGTERM",
+        () => new Promise((resolve) => (release = resolve)),
+        (code) => void exits.push(code),
+      )
+      return { code: 143 }
+    }
+    const finish = async () => {
+      release()
+      await finished
+      assert.deepEqual(exits, [143])
+    }
+    return { cut, finish }
+  }
+
+  test("before-merge 가 신호로 끊겨 큐 본문이 먼저 끝나도 남은 after-queue 를 한 번 알리고 기록을 남긴다", async (t) => {
+    const c = setup(t)
+    const seen = join(c.tmp, "after.jsonl")
+    const term = cutByTerm()
+    hook(c, "after-queue", recorder(seen))
+    hook(c, "before-merge", (raw) => ((JSON.parse(raw).pr as Json).number === 2 ? term.cut() : { code: 0 }))
+    const stopped = await c.runQueue({ "1": pr(), "2": pr({ headRefName: "b" }) }, ["1", "2"])
+    await term.finish()
+    assert.equal(count(stopped.stdout, "PR 1 의 after-queue 를 돌리지 못하고 끝난다. 머지된 것은 다음 큐가 이어 한다"), 1, both(stopped))
+    assert.deepEqual(inputs(seen), [])
+
+    hook(c, "before-merge", "process.exit(0)")
+    const next = await c.runQueue({ "2": pr({ headRefName: "b" }) }, ["2"])
+    assert.equal(next.code, 0, both(next))
+    assert.deepEqual(
+      inputs(seen).map((input) => input.merged_prs),
+      [[1, 2]],
+    )
+  })
+
+  test("after-queue 가 신호로 끊겨 큐 본문이 먼저 끝나도 도는 중에 끝났다고 한 번 알린다", async (t) => {
+    const c = setup(t)
+    const term = cutByTerm()
+    hook(c, "after-queue", () => term.cut())
+    const stopped = await c.runQueue({ "1": pr() }, ["1"])
+    await term.finish()
+    assert.equal(count(stopped.stdout, "경고: 머지한 PR 1 의 after-queue 가 도는 중에 큐가 끝났다"), 1, both(stopped))
+    has(String(read(c)), '"stage":"started"')
+  })
+
+  test("깨진 기록은 한 번 알리고 옮긴 뒤 빈 기록으로 시작한다", async (t) => {
+    for (const broken of ["{", '[{"pr":"9","base":"main","kind":"code","stage":"later"}]']) {
+      const c = setup(t)
+      const during: (string | null)[] = []
+      hook(c, "after-queue", () => {
+        during.push(read(c))
+        return { code: 0 }
+      })
+      mkdirSync(dirname(pendingFile(c)), { recursive: true })
+      writeFileSync(pendingFile(c), broken)
+      const codes: number[] = []
+      const warned: number[] = []
+      for (const [n, branch] of [
+        ["1", "a"],
+        ["2", "b"],
+        ["3", "d"],
+      ]) {
+        const r = await c.runQueue({ [n]: pr({ headRefName: branch }) }, [n])
+        codes.push(r.code)
+        warned.push(count(r.stdout, "after-queue 기록"))
+        if (n !== "1") continue
+        const moved = readdirSync(dirname(pendingFile(c))).filter((name) => name.startsWith("after-queue.json."))
+        assert.equal(moved.length, 1)
+        has(r.stdout, join(dirname(pendingFile(c)), moved[0]))
+        assert.equal(readFileSync(join(dirname(pendingFile(c)), moved[0]), "utf8"), broken)
+      }
+      assert.deepEqual(codes, [3, 0, 0])
+      assert.deepEqual(warned, [1, 0, 0])
+      assert.deepEqual(
+        during.map((text) => (JSON.parse(text ?? "[]") as Json[]).map((one) => [one.pr, one.stage])),
+        [[["1", "started"]], [["2", "started"]], [["3", "started"]]],
+      )
+      assert.equal(read(c), null)
+    }
+  })
+})
+
+describe("merge_queue 확인한 base 대조", () => {
+  const ALWAYS = ["--required", "backend", "--require-up-to-date", "1"]
+  const checked = () => pr({ statusCheckRollup: [check("backend")], after_update: [check("backend")] })
+
+  test("always 도 최신인지 확인한 뒤 base 가 움직이면 갱신하고 새 HEAD 로 머지한다", async (t) => {
+    const c = setup(t)
+    hook(c, "before-merge", stateHook(c, { _base_head: "moved", _behind: 3 }))
+    const r = await c.runQueue({ "1": checked(), _behind: 0 }, ALWAYS)
+    has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"new"}')
+    lacks(c.log(), '"matchHead":"abc"')
+    has(r.stdout, "1 판정한 뒤 base(main) 가 움직였다")
+  })
+
+  for (const [when, extra] of [
+    ["always", []],
+    ["overlap", ["--up-to-date-when", "overlap"]],
+  ] as const) {
+    test(`${when} 에서 마지막 조회 동안 base 가 움직여도 머지 직전에 알아채 다시 판정한다`, async (t) => {
+      const c = setup(t)
+      let moved = false
+      const r = await watchedQueue(c, { "1": checked(), _behind: 0, ...OVERLAPS_AFTER_MOVE }, [...extra, ...ALWAYS], (method, args) => {
+        if (moved || !isLastRead(method, args)) return
+        moved = true
+        mergeState(c, { _base_head: "moved", _behind: 1 })
+      })
+      assert.equal(r.code, 0, both(r))
+      has(r.stdout, "1 머지 직전에 base(main) 가 움직였다")
+      has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"new"}')
+      lacks(c.log(), '"matchHead":"abc"')
+    })
+  }
+
+  test("base 가 머지 직전마다 움직이면 머지하지 않고 멈춘다", async (t) => {
+    const c = setup(t)
+    let moves = 0
+    const r = await watchedQueue(c, { "1": checked(), _behind: 0 }, ALWAYS, (method, args) => {
+      if (isLastRead(method, args)) mergeState(c, { _base_head: `base${++moves}` })
+    })
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, "STOP 1 다시 판정을 5번 했는데도 base(main) 가 계속 움직인다")
+    lacks(c.log(), "pulls.merge")
+  })
+})
+
+describe("merge_queue 여러 base", () => {
+  const sweeps = (c: Ctx) => {
+    const bases: string[] = []
+    c.bins.python3 = (argv) => {
+      bases.push(argv[argv.indexOf("--base") + 1])
+      return result()
+    }
+    return bases
+  }
+
+  test("머지한 PR 의 base 마다 after-queue 와 정리를 돌리고, 머지하지 않은 PR 의 base 로는 돌지 않는다", async (t) => {
+    const c = setup(t)
+    const seen = join(c.tmp, "after.jsonl")
+    hook(c, "after-queue", recorder(seen))
+    const bases = sweeps(c)
+    const state = {
+      "1": pr(),
+      "2": pr({ headRefName: "b", baseRefName: "develop" }),
+      "3": pr({ headRefName: "d" }),
+      "4": pr({ headRefName: "e", baseRefName: "hotfix", statusCheckRollup: FAILED }),
+    }
+    const r = await c.runQueue(state, ["1", "2", "3", "4"])
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual(
+      inputs(seen).map((input) => [input.base, input.merged_prs, input.held_prs]),
+      [
+        ["main", [1, 3], [4]],
+        ["develop", [2], [4]],
+      ],
+    )
+    assert.deepEqual(bases, ["main", "develop"])
+  })
+
+  const byBase = (seen: string) => inputs(seen).map((input) => [input.base, input.merged_prs])
+
+  test("쌓인 PR 을 차례로 머지하면 없어진 브랜치의 PR 도 마지막 base 에서 함께 넘긴다", async (t) => {
+    const c = setup(t)
+    const seen = join(c.tmp, "after.jsonl")
+    hook(c, "after-queue", recorder(seen))
+    const bases = sweeps(c)
+    const two = await c.runQueue({ "1": pr({ headRefName: "child", baseRefName: "feat" }), "2": pr() }, ["1", "2"])
+    assert.equal(two.code, 0, both(two))
+    assert.deepEqual(byBase(seen), [["main", [1, 2]]])
+    assert.deepEqual(bases, ["main"])
+
+    const state = {
+      "3": pr({ headRefName: "top", baseRefName: "mid" }),
+      "4": pr({ headRefName: "mid", baseRefName: "low" }),
+      "5": pr({ headRefName: "low", baseRefName: "develop" }),
+    }
+    const three = await c.runQueue(state, ["3", "4", "5"])
+    assert.equal(three.code, 0, both(three))
+    assert.deepEqual(byBase(seen).slice(1), [["develop", [3, 4, 5]]])
+    assert.deepEqual(bases, ["main", "develop"])
+  })
+
+  test("남은 after-queue 기록도 옮긴 base 로 적어 다음 큐가 한 번에 이어 한다", async (t) => {
+    const c = setup(t)
+    const seen = join(c.tmp, "after.jsonl")
+    const file = join(realpathSync(c.tmp), ".orch", "state", "queue-turn", "after-queue.json")
+    let left = ""
+    hook(c, "after-queue", () => ({ code: 0 }))
+    hook(c, "before-merge", (raw) => {
+      if ((JSON.parse(raw).pr as Json).number === 3) left = readFileSync(file, "utf8")
+      return { code: 0 }
+    })
+    await c.runQueue({ "1": pr({ headRefName: "child", baseRefName: "feat" }), "2": pr(), "3": pr({ headRefName: "d" }) }, ["1", "2", "3"])
+    assert.deepEqual(
+      (JSON.parse(left) as Json[]).map((one) => [one.pr, one.base]),
+      [
+        ["1", "main"],
+        ["2", "main"],
+      ],
+    )
+    writeFileSync(file, left)
+    hook(c, "after-queue", recorder(seen))
+    const next = await c.runQueue({ "4": pr({ headRefName: "e" }) }, ["4"])
+    assert.equal(next.code, 0, both(next))
+    assert.deepEqual(byBase(seen), [["main", [1, 2, 4]]])
+  })
+
+  test("GitHub 가 스스로 지워 큐의 삭제가 실패해도 없어진 브랜치의 PR 을 옮긴다", async (t) => {
+    for (const [lsRemote, expected] of [
+      [2, [["main", [1, 2]]]],
+      [
+        0,
+        [
+          ["feat", [1]],
+          ["main", [2]],
+        ],
+      ],
+    ] as const) {
+      const c = setup(t)
+      const seen = join(c.tmp, "after.jsonl")
+      hook(c, "after-queue", recorder(seen))
+      c.env.MERGE_QUEUE_FAKE_GIT = "0"
+      c.bins.git = (argv, opts) => {
+        if (argv.includes("--delete")) return { ...result(), code: 1 }
+        if (argv.includes("--exit-code")) return { ...result(), code: lsRemote }
+        return runBody(FAKE_GIT, argv, { env: opts.env })
+      }
+      const r = await c.runQueue({ "1": pr({ headRefName: "child", baseRefName: "feat" }), "2": pr() }, ["1", "2"])
+      assert.equal(r.code, 0, both(r))
+      assert.deepEqual(byBase(seen), expected)
+    }
+  })
+
+  test("지우지 않은 브랜치가 base 인 묶음은 그대로 돌린다", async (t) => {
+    const c = setup(t)
+    const bases = sweeps(c)
+    const r = await c.runQueue({ "1": pr({ headRefName: "child", baseRefName: "feat" }), "2": pr() }, ["--keep-branch", "1", "2"])
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(bases, ["feat", "main"])
+  })
+
+  test("머지한 PR 이 없으면 보류한 PR 의 base 로 정리하지 않는다", async (t) => {
+    const c = setup(t)
+    const bases = sweeps(c)
+    const r = await c.runQueue({ "1": pr({ statusCheckRollup: FAILED }) }, ["1"])
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual(bases, [])
+  })
+})
+
+describe("merge_queue 원격 브랜치 삭제", () => {
+  test("머지한 HEAD 그대로일 때만 지우게 처음부터 --force-with-lease 를 붙인다", async (t) => {
+    const c = setup(t)
+    const r = await c.runQueue({ "1": pr() }, ["1"])
+    assert.equal(r.code, 0, both(r))
+    const pushes = c
+      .log()
+      .split("\n")
+      .filter((line) => line.startsWith("git push "))
+    assert.deepEqual(pushes, ["git push -q --force-with-lease=refs/heads/feat:abc origin --delete feat"])
+  })
+
+  test("정리 명령이 지키는 오래 쓰는 브랜치는 남긴다", async (t) => {
+    for (const headRefName of ["develop", "staging", "release/1.0"]) {
+      const c = setup(t)
+      const r = await c.runQueue({ "1": pr({ headRefName }), _based: [MINE] }, ["1"])
+      assert.equal(r.code, 0, both(r))
+      lacks(c.log(), "--delete")
+      lacks(c.log(), "pulls.editBase")
+      has(r.stdout, `브랜치라 남긴다 ${headRefName}`)
+    }
   })
 })
