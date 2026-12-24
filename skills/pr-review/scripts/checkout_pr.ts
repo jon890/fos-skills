@@ -9,7 +9,7 @@
 //   0  현재 브랜치가 PR 의 head 브랜치다. --check 면 내 PR 이다
 //   1  작업 트리가 dirty 하다. 다른 작업 중일 수 있으므로 체크아웃하지 않는다
 //   2  사용법이 틀렸다
-//   3  PR 의 head 를 읽거나 체크아웃하지 못했다. 또는 PR 의 head 로 푸시할 원격이나 쓸 로컬 브랜치가 없다
+//   3  작업 트리 상태나 PR 의 head 를 읽지 못했거나 체크아웃하지 못했다. 또는 PR 의 head 로 푸시할 원격이나 쓸 로컬 브랜치가 없다
 //   4  다른 계정의 PR 이다. 코드를 고치지 않고 리뷰만 쓴다
 //   5  작성자나 로그인 계정을 확인하지 못했다. 코드를 바꾸지 않고 사용자에게 묻는다
 //
@@ -45,7 +45,7 @@ const USAGE = `사용법:
     0  현재 브랜치가 PR 의 head 브랜치다. --check 면 내 PR 이다
     1  작업 트리가 dirty 하다. 다른 작업 중일 수 있으므로 체크아웃하지 않는다
     2  사용법이 틀렸다
-    3  PR 의 head 를 읽거나 체크아웃하지 못했다. 또는 PR 의 head 로 푸시할 원격이나 쓸 로컬 브랜치가 없다
+    3  작업 트리 상태나 PR 의 head 를 읽지 못했거나 체크아웃하지 못했다. 또는 PR 의 head 로 푸시할 원격이나 쓸 로컬 브랜치가 없다
     4  다른 계정의 PR 이다. 코드를 고치지 않고 리뷰만 쓴다
     5  작성자나 로그인 계정을 확인하지 못했다. 코드를 바꾸지 않고 사용자에게 묻는다
 `
@@ -184,7 +184,9 @@ export function main(args: string[]): number {
     return 0
   }
 
-  if (pyStrip(git("status", "--porcelain").stdout)) {
+  const status = git("status", "--porcelain")
+  if (status.code !== 0) return stop("작업 트리 상태를 확인하지 못했다. 고치지 않고 멈춘다", pyStrip(status.stderr))
+  if (pyStrip(status.stdout)) {
     write(2, "작업 트리가 dirty 하다. 사용자에게 확인받는다 (stash·커밋·중단).\n")
     write(2, git("status", "--short").stdout)
     return 1

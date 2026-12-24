@@ -115,6 +115,14 @@ describe("fold_fixup", () => {
     assert.deepEqual(r.writes(), [])
   })
 
+  test("원인 커밋이 머지 커밋이면 2 로 거부하고 이력을 건드리지 않는다", (t) => {
+    const r = repo(t, { [`rev-list --merges --no-walk ${B}`]: { stdout: `${B}\n` } })
+    const done = r.fold(B)
+    assert.equal(done.code, 2, done.stderr)
+    assert.match(done.stderr, /원인 커밋이 머지 커밋이라 접을 수 없다/)
+    assert.deepEqual(r.writes(), [])
+  })
+
   test("rebase 가 충돌하면 rebase --abort 로 되돌리고 fixup 커밋을 HEAD 에 남긴 채 1", (t) => {
     const r = repo(t, { [`rebase -i --autosquash --autostash ${B}^`]: { code: 1 } })
     const done = r.fold(B)
