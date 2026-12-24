@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, it } from "node:test"
@@ -7,6 +8,7 @@ import { GIT_CONFIG_FILE, gitEnv } from "../git-config.ts"
 import { MemoryGit } from "../git-memory.ts"
 import { copyRepo, git, templateRepo } from "../git.ts"
 import { tempDir } from "../temp.ts"
+import { CASES, Pair, type RealGit } from "./git-memory-cases.ts"
 
 describe("git 도우미", () => {
   it("gitEnv 아래 커밋의 작성자가 testkit 값이다", () => {
@@ -149,4 +151,14 @@ describe("무시 폴더를 묻는 check-ignore 의 답", () => {
       )
     })
   }
+})
+
+// 메모리 가짜가 실제 git 과 다르게 답하던 동작을 지금 설치된 git 과 나란히 돌려 견준다. 시나리오와 이유는 git-memory-cases.ts 에 있다
+describe("실제 git 과 메모리 가짜의 답", () => {
+  const base = { ...gitEnv(), LC_ALL: "C" }
+  const real: RealGit = (args, call) => {
+    const done = spawnSync("git", args, { cwd: call.cwd, env: { ...base, ...call.env }, encoding: "utf8", input: call.input })
+    return { code: done.status ?? 1, stdout: done.stdout, stderr: done.stderr }
+  }
+  for (const { name, run } of CASES) it(name, () => run(new Pair(real)))
 })
