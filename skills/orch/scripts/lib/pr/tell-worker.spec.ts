@@ -8,6 +8,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { tellBranchWorker } from "./tell-worker.ts"
 import { registerRun } from "../coordinator/loop.ts"
+import { RunDeadline } from "../proc.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
@@ -23,6 +24,8 @@ let memory: MemoryGit
 let rows: unknown[] = []
 // worker 터미널의 화면
 let screen = ""
+// 보내는 Orca 호출이 제한 시간을 넘기는가
+let stalled = false
 const env = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@e", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@e" }
 
 function git(cwd: string, ...args: string[]): void {
@@ -38,6 +41,7 @@ function workers(list: { id: string; status: string; path: string }[]): void {
 function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
   if (argv[0] === "git") return memory.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
   if (argv[0] !== fake.orca) return refuse(argv, opts)
+  if (stalled && argv[1] === "orchestration" && argv[2] === "send") throw new RunDeadline()
   if (argv[1] === "terminal" && argv[2] === "read") return { code: 0, stdout: `${JSON.stringify({ ok: true, result: { terminal: { tail: screen.split("\n") } } })}\n`, stderr: "", timedOut: false }
   return fake.answer(argv.slice(1)) ?? { code: 0, stdout: `${JSON.stringify({ ok: true, result: { workers: rows, page: {} } })}\n`, stderr: "", timedOut: false }
 }
@@ -63,6 +67,7 @@ beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "lib-tell-worker-")))
   repo = join(tmp, "repo")
   screen = ""
+  stalled = false
   memory = new MemoryGit()
   git(tmp, "init", "-q", "-b", "main", repo)
   git(repo, "commit", "-q", "--allow-empty", "-m", "init")
@@ -106,4 +111,10 @@ test("메인 가드가 보내기 전에 거절하면(종료 코드 1) 보낸 것
   workers([{ id: "d1", status: "running", path: join(tmp, "feat") }])
   assert.deepEqual(await tell("feat", "run_x", "b", true), { skipped: "d1 에 보내지 못했다(send-to-worker 종료 코드 1)", undelivered: true })
   assert.deepEqual(fake.sent(), [])
+})
+
+test("보내기가 제한 시간을 넘기면 갔는지 모른다고 내고 보내지 못한 것으로 내지 않는다", async () => {
+  workers([{ id: "d1", status: "running", path: join(tmp, "feat") }])
+  stalled = true
+  assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "d1 에 갔는지 모른다(시간 초과). 다시 보내지 않는다", unknown: true })
 })

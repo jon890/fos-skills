@@ -2,13 +2,14 @@
 // 상주 루프는 여러 Run 의 worker 행을 틱 안에서 한 번만 읽으므로 자기 찾기(loop/steps/shared.ts 의 ownerOf)를 쓴다.
 // 프로세스를 띄우지 않고 send-to-worker 함수(sendToWorker)로 보낸다.
 // send-to-worker 의 0 과 4(클라우드 세션에 갔는지 모름)는 보낸 것으로 본다. 1(메인 가드의 거절이나 보내기 준비의 실패)과 6(한도 화면이나 선택 창)은 보내기 전에 멈춘 것이라 보내지 못한 것이다.
+// 보내기가 제한 시간을 넘기면 갔는지 모르는 것(unknown)이다. 이미 갔을 수 있어 undelivered 를 내지 않는다. 부르는 쪽이 대신 전하라고 알리면 같은 지시가 두 번 간다.
 // 여기서는 다시 보내지 않는다. 받을 worker 가 있는데 보내지 못했으면 undelivered 를 함께 내고, 부르는 쪽이 코디네이터에게 대신 전하라고 알린다.
 
 import { SEND_MS } from "./conflicts.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
 import { LIVE_DISPATCH, workerFor, workerRows, worktreePaths } from "../worker/workers.ts"
 
-export async function tellBranchWorker(repo: string, branch: string, run: string, body: string): Promise<{ sent: string } | { skipped: string; undelivered?: true }> {
+export async function tellBranchWorker(repo: string, branch: string, run: string, body: string): Promise<{ sent: string } | { skipped: string; undelivered?: true; unknown?: true }> {
   const path = worktreePaths(repo).get(branch)
   if (!path) return { skipped: "워크트리 없음" }
   const rows = workerRows(run)
@@ -18,5 +19,6 @@ export async function tellBranchWorker(repo: string, branch: string, run: string
   const dispatch = String(row.dispatchId)
   const sent = await sendToWorker(["--dispatch", dispatch, "--body", body, "--no-reply", "--run", run], { cwd: repo, timeoutMs: SEND_MS })
   if (sent.code === 0 || sent.code === 4) return { sent: dispatch }
+  if (sent.timedOut) return { skipped: `${dispatch} 에 갔는지 모른다(시간 초과). 다시 보내지 않는다`, unknown: true }
   return { skipped: `${dispatch} 에 보내지 못했다(send-to-worker 종료 코드 ${sent.code})`, undelivered: true }
 }
