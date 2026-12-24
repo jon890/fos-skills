@@ -185,15 +185,18 @@ export function pickInstance(list: Instance[], counts: Record<string, number>): 
 // 지시서 본문(프론트매터 뒤)의 절대 경로, 홈 경로, 저장소 상대 경로 가운데 isLocal 이 이 맥에만 있다고 본 것을 처음 나온 순서로 낸다.
 // 상대 경로는 `/` 가 든 낱말이다(.orch/data/... 같은 경로). 해석은 isLocal 이 저장소 기준으로 한다.
 // 프론트매터의 common, loop.spec, paths 는 받는 쪽이 고쳐 쓰므로 보지 않는다. URL 안의 경로는 경로로 보지 않는다
-// 조사와 줄 번호가 붙은 낱말(`plan.md를`, `plan.md:12`)은 적힌 그대로가 없을 때만 떼고 다시 본다
-const PATH_TOKEN = /(?<![\w.:/~-])(?:~\/|\/|[\w.-]+\/)[^\s`'"()<>[\]{},;|*「」『』]+/g
-const HANGUL_PATH_TOKEN = /(?<![\p{L}\p{N}_.:/~-])[\w.-]*[가-힣][\p{L}\p{N}_.-]*\/[^\s`'"()<>[\]{},;|*「」『』]+/gu
+// 조사, 줄 번호, 닫는 낫표가 붙은 낱말(`plan.md를`, `plan.md:12`)은 적힌 그대로가 없을 때만 떼고 다시 본다
+const PATH_TOKEN = /(?<![\w.:/~-])(?:~\/|\/|[\w.-]+\/)[^\s`'"()<>[\]{},;|*]+/g
+const HANGUL_PATH_TOKEN = /(?<![\p{L}\p{N}_.:/~-])[\w.-]*[가-힣][\p{L}\p{N}_.-]*\/[^\s`'"()<>[\]{},;|*]+/gu
 const PARTICLE = /(?<=[A-Za-z0-9])[가-힣]+$/
 
 function pathForms(token: string): string[] {
-  const path = token.replace(/[.,:;!?]+$/, "")
-  const bare = path.replace(PARTICLE, "")
-  return [path, bare, bare.replace(/:\d+(?:[-:]\d+)?$/, "")].filter((form, at, all) => form.length > 1 && all.indexOf(form) === at)
+  const forms = [token, token.replace(/[」』].*$/u, "")].flatMap((text) => {
+    const path = text.replace(/[.,:;!?]+$/, "")
+    const bare = path.replace(PARTICLE, "")
+    return [path, bare, bare.replace(/:\d+(?:[-:]\d+)?$/, "")]
+  })
+  return forms.filter((form, at, all) => form.length > 1 && all.indexOf(form) === at)
 }
 
 export function specLocalRefs(text: string, isLocal: (path: string) => boolean): string[] {

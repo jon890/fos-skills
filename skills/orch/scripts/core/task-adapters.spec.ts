@@ -37,6 +37,7 @@ test("주소 뒤에 붙은 마크다운 표시와 조사는 주소에 넣지 않
   const url = "https://x.dooray.com/project/tasks/1"
   for (const line of [`**업무: ${url}**`, `[업무 ${url}]`, `업무: ${url};`, `| ${url}|`, `${url}에 적었다`, `${url}을 본다`, `${url}에서 이어 간다`, `**${url}**에 적었다`, `${url}을.`])
     assert.equal(urlFromLine(dooray, line), url, line)
+  assert.equal(urlFromLine(dooray, `[${url}?tag=[bug]]`), `${url}?tag=[bug]`, "짝이 있는 괄호는 주소다")
   assert.equal(urlFromLine(dooray, "https://x.dooray.com/wiki/2분기 를 본다"), "https://x.dooray.com/wiki/2분기")
   assert.equal(urlFromLine(dooray, "https://x.dooray.com/wiki/회의 를 본다"), "https://x.dooray.com/wiki/회의")
 })

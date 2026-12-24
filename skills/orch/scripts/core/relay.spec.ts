@@ -97,6 +97,19 @@ describe("보내기 전 질문 검사: 경계", () => {
   test("앞에 기호나 글이 붙은 이 머신 경로도 막고, 주소와 다른 머신 경로는 막지 않는다", () => {
     for (const text of ["file:///Users/me/spec.md", "참고:/Users/me/spec.md", "</home/me/a.md>", "[스펙](/Users/me/spec.md)", "「/tmp/a.md」", "~/notes.md", "| /var/a |"])
       assert.equal(local(text), true, text)
-    for (const text of ["https://ex.com/home/a", "https://ex.com/#/home/a", "server:/opt/app", "docs/home/a.md", "./tmp/a", "a~/b"]) assert.equal(local(text), false, text)
+    for (const text of [
+      "https://ex.com/home/a",
+      "https://ex.com/#/home/a",
+      "server:/opt/app",
+      "docs/home/a.md",
+      "./tmp/a",
+      "a~/b",
+      "https://github.com/o/r/blob/b/src/[locale]/home/page.tsx",
+      "app/(main)/home/page.tsx",
+      "GET /users/{id}/home/feed",
+      "@/home/x",
+      "<repo>/tmp/a",
+    ])
+      assert.equal(local(text), false, text)
   })
 })
