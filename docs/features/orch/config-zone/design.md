@@ -108,7 +108,7 @@ rawSection(config, section)                   // 절이 객체인지와 모르�
 
 **설정 오류를 내지 않는 읽기는 `readKeys` 를 쓰지 않는다.** `pipeline.main_repos` 를 읽는 `coveredRepos` 가 그렇다. 설정 파일이 깨져도 빈 목록으로 넘어가고, 틀린 항목만 빼고 읽는다. 이 키는 표에서 무엇이든 받게 두었다.
 
-pipeline 절을 표 밖에서 읽는 곳은 하나 더 있다. `cleanup/steps/orphans.ts` 는 `slow_sec` 를 바로 읽어 글자로 적은 수도 받고, 틀린 값은 0 으로 본다. 다른 절의 표 밖 읽기는 `config-keys.ts` 의 주석에 있다.
+pipeline 절을 표 밖에서 읽는 곳은 이 하나다. 다른 절의 표 밖 읽기는 `config-keys.ts` 의 주석에 있다.
 
 글자로 적은 숫자를 받던 키는 그런 값도 받는 꼴을 쓴다. finish 절의 시간 키가 그렇다.
 
@@ -121,7 +121,7 @@ pipeline 절을 표 밖에서 읽는 곳은 하나 더 있다. `cleanup/steps/or
 | 키 | 읽는 곳 | 거절하는 값 | null |
 | --- | --- | --- | --- |
 | `tick_sec`, `digest_sec`, `request_ack_sec` | `loop/steps/context.ts` | 양수가 아닌 값. 상한은 검사표만 본다 | 생략과 같음 |
-| `slow_sec` | `loop/steps/context.ts` | 위와 같다 | 생략과 같음. 기본값이 없어 느린 단계도 틱마다 돈다 |
+| `slow_sec` | `loop/steps/context.ts`, `cleanup/steps/orphans.ts` | 위와 같다 | 생략과 같음. 기본값이 없어 느린 단계도 틱마다 돈다 |
 | `stall_ticks` | `loop/steps/context.ts` | 객체가 아니거나, 모르는 하위 키, 0 이상 정수가 아닌 하위 값 | 거절 |
 | `stall_error_retries` | `loop/steps/context.ts` | 0 이상 정수가 아닌 값 | 생략과 같음 |
 | `fragment_prs` | `loop/steps/context.ts`, `doctor/orch-doctor.ts` | 참거짓이 아닌 값 | 생략과 같음 |

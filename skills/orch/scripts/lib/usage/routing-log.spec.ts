@@ -884,6 +884,94 @@ test("오래된 브랜치가 많아도 첫 훑기는 100개씩 묶어 읽고 한
   assert.deepEqual(methods().slice(2), ["repos.info", ...Array(3).fill("pulls.closedByHeads")])
 })
 
+// 한 훑기가 기록할 PR 두 개. 브랜치마다 하나다
+function twoPrs(): void {
+  f.config()
+  f.history(launch({ dispatch: "ctx_b", branch: "feat/b", at: "2026-11-06T01:05:00Z" }))
+  f.state.siblings = [{ ...PR, number: 8, headRefName: "feat/b", url: "https://github.com/test/repo/pull/8" }]
+  f.save()
+}
+
+for (const part of ["issues/7/comments", "pulls/7/files", "pulls/7/commits", "actions/runs"]) {
+  test(`훑기가 ${part} 를 읽다 GitHub 한도에 걸리면 줄을 적지 않고 멈추고, 다음 훑기가 이어 모은다`, async (t) => {
+    const now = Date.parse("2026-11-06T03:00:00Z")
+    t.mock.method(Date, "now", () => now)
+    twoPrs()
+    let limited = true
+    f.github.onEveryCall((method, args) => {
+      if (!limited || method !== "repos.rest" || !String(args[1]).includes(part)) return
+      limited = false
+      f.github.failNext("repos.rest", { kind: "rateLimit" })
+    })
+    const lines: string[] = []
+    const write = t.mock.method(process.stderr, "write", (line: string) => lines.push(line) > 0)
+    await sweepRouting(f.dir, now)
+    assert.equal(limited, false)
+    assert.deepEqual(f.rows(), [])
+    assert.ok(!f.calls().some(([, endpoint]) => /(?:pulls|issues)\/8\b/.test(endpoint ?? "")), "다음 PR 은 묻지 않는다")
+    assert.equal(f.calls().filter(([method]) => method === "pulls.viewJson").length, 1)
+    assert.deepEqual(lines, ["ROUTING-LOG-FAIL sweep GitHub API 한도에 걸려 훑기를 멈췄다. 남은 브랜치 2개는 다음 훑기에서 읽는다\n"])
+    await sweepRouting(f.dir, now)
+    write.mock.restore()
+    assert.deepEqual(
+      f.rows().map((row) => [row.pr, row.size?.lines, row.first_review_source]),
+      [
+        [7, 130, "review-bot"],
+        [8, 130, "review-bot"],
+      ],
+    )
+  })
+}
+
+test("머지 큐가 부른 기록은 한도에 걸려도 그 칸만 비우고 줄을 남긴다", async () => {
+  f.config()
+  f.github.failNext("repos.rest", { kind: "rateLimit" })
+  await recordRouting(f.dir, 7, "merged")
+  assert.deepEqual(
+    f.rows().map((row) => [row.pr, row.first_reviews, row.size?.lines]),
+    [[7, null, 130]],
+  )
+})
+
+test("한 브랜치에서 끝난 PR 이 여럿이어도 훑기는 그 브랜치의 목록을 한 번만 묻는다", async (t) => {
+  const now = Date.parse("2026-11-06T03:00:00Z")
+  t.mock.method(Date, "now", () => now)
+  f.config()
+  f.history(launch({ dispatch: "ctx_b", at: "2026-11-06T02:05:00Z" }))
+  const later = { number: 8, url: "https://github.com/test/repo/pull/8", createdAt: "2026-11-06T02:10:00Z", mergedAt: "2026-11-06T02:30:00Z" }
+  f.state.siblings = [{ ...PR }, { ...PR, ...later }]
+  f.save()
+  await sweepRouting(f.dir, now)
+  assert.deepEqual(
+    f.rows().map((row) => [row.pr, row.dispatches.map((one) => one.dispatch)]),
+    [
+      [8, ["ctx_b"]],
+      [7, ["ctx_a"]],
+    ],
+  )
+  assert.equal(f.calls().filter(([method]) => method === "pulls.list").length, 1)
+})
+
+test("같은 브랜치의 앞 PR 이 열려 있으면 뒤 PR 을 적지 않아 dispatch 하나를 두 번 세지 않는다", async (t) => {
+  const now = Date.parse("2026-11-06T01:50:00Z")
+  t.mock.method(Date, "now", () => now)
+  const first = { ...PR, state: "OPEN", mergedAt: null as string | null }
+  const second = { ...PR, number: 8, url: "https://github.com/test/repo/pull/8", state: "CLOSED", createdAt: "2026-11-06T01:20:00Z", mergedAt: null, closedAt: "2026-11-06T01:40:00Z" }
+  Object.assign(f.state.pr, first)
+  f.state.siblings = [first, second]
+  f.save()
+  await sweepRouting(f.dir, now)
+  assert.deepEqual(f.rows(), [])
+  for (const one of [f.state.pr, first]) Object.assign(one, { state: "MERGED", mergedAt: PR.mergedAt })
+  f.save()
+  await recordRouting(f.dir, 7, "merged")
+  await sweepRouting(f.dir, now)
+  assert.deepEqual(
+    f.rows().map((row) => [row.pr, row.dispatches.map((one) => one.dispatch)]),
+    [[7, ["ctx_a"]]],
+  )
+})
+
 test("계정 전환 기록은 앞 쓰기가 줄 중간에서 끊겼어도 다음 줄을 잃지 않는다", () => {
   const row = (dispatch: string) => ({ at: "2026-11-06T01:15:00.000Z", dispatch, from: "ctx_a", worktree: "/temp/worktree", account: "acct-b" })
   recordAccountSwitch(f.dir, row("one"))
