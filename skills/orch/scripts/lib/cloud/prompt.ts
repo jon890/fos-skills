@@ -3,11 +3,13 @@
 //
 // 공통 규칙은 이름마다 그대로 보낼지, 뺄지, 다른 문장으로 바꿀지를 CLOUD_RULES 가 정한다. RULE_NAMES 와 이름이 다르면 테스트가 실패한다.
 // 이름 없는 저장소 규칙과 표에 없는 이름은 그대로 보낸다.
+import { featureStageText, type FeatureStage } from "../../core/feature-stages.ts"
 import { issueLine } from "../../core/issue-text.ts"
 import { parseModel } from "../../core/model-names.ts"
 import { withoutEmptyHeadings } from "../spec/common-document.ts"
 import { splitRuleLines, topItems } from "../spec/common-rules.ts"
 import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
+import { cloudStage, type FeatureDocs } from "./gate.ts"
 
 // to 는 항목 전체를 바꾸는 문장이다. rest 가 있으면 하위 줄 가운데 맥의 명령과 코디네이터를 말하지 않는 줄은 남긴다
 export type CloudRule = "keep" | "drop" | { to: string; rest?: true }
@@ -101,10 +103,23 @@ export const CLOUD_RULES: Readonly<Record<string, CloudRule>> = {
   "knowledge-candidates": "drop",
 }
 
+// 구현 단계에 보낼 때만 CLOUD_RULES 대신 쓰는 값. 작은 작업에 보내는 규칙은 바꾸지 않는다
+export const STAGE_RULES: Readonly<Record<string, CloudRule>> = {
+  "loop-with-spec": { to: "스펙과 기술 설계는 이미 확인된 것으로 보고 다시 정하지 않는다. 코드와 어긋나 지킬 수 없으면 PR 본문의 `정할 것` 절에 적는다." },
+  "loop-none": "drop",
+  "feature-evidence": { to: "PR 본문에 이 PR 이 맡은 요구사항마다 구현한 곳, 확인한 방법과 결과를 적는다. 확인하지 못한 인수 조건은 이유와 함께 적는다." },
+  "implementation-only": { to: "구현과 개발 테스트까지 맡고, 독립 검증과 문서 통합은 뒤의 담당자에게 넘긴다." },
+  "plan-per-pr": { to: "계획이 필요하면 이 PR 의 범위로만 세우고, 계획 파일은 커밋하지 않는다." },
+  "ask-only": {
+    to: "스펙과 설계에 없는 화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 지시서 범위를 넘는 변경, 데이터 삭제가 필요하면 하지 않고 PR 본문의 `정할 것` 절에 적는다.",
+  },
+}
+
 const MARK = /\s*<!--\s*orch-rule:[^>]*-->/g
 const LOCAL = /\b(?:orch|orca)\b|`gh pr|코디네이터|허락|워크트리/
 
-export function cloudRules(common: string): string {
+export function cloudRules(common: string, stage = false): string {
+  const table = stage ? { ...CLOUD_RULES, ...STAGE_RULES } : CLOUD_RULES
   const lines = splitRuleLines(common)
   const items = new Map(topItems(common).map((item) => [item.head, item]))
   const kept: string[] = []
@@ -114,7 +129,7 @@ export function cloudRules(common: string): string {
       kept.push(lines[index])
       continue
     }
-    const rule = (item.name && Object.hasOwn(CLOUD_RULES, item.name) ? CLOUD_RULES[item.name] : null) ?? "keep"
+    const rule = (item.name && Object.hasOwn(table, item.name) ? table[item.name] : null) ?? "keep"
     if (rule === "keep") kept.push(...item.lines)
     else if (rule !== "drop") kept.push(`- ${rule.to}`, ...(rule.rest ? item.lines.slice(1).filter((line) => !LOCAL.test(line)) : []))
     index = item.end - 1
@@ -139,13 +154,26 @@ export function actualOf(body: string): { model: string; effort: string | null }
   return { model: found[1], effort: /^[a-z]+$/.test(found[2] ?? "") ? found[2] : null }
 }
 
-export type PromptInput = { id: string; meta: SpecFrontmatter; title: string; body: string; common: string; base: string; issue: string | null }
+// 구현 단계에서만 더하는 고정 문장. 도중에 물을 수 없으므로 스펙과 설계에 없는 결정은 PR 에 남겨 사람이 정하게 한다
+const stageLines = (stage: FeatureStage, docs: FeatureDocs): string[] => [
+  `기능 구현 PR ${stage.total}개 가운데 ${stage.part}번째다. 맡은 단계는 \`${featureStageText(stage)}\` 하나다. 스펙, 기술 설계, 독립 검증, 문서 통합 단계는 하지 않는다.`,
+  docs.design === docs.spec
+    ? `구현하기 전에 스펙 \`${docs.spec}\` 을 끝까지 읽는다. 기술 설계는 그 안의 \`## 기술 설계\` 절이다.`
+    : `구현하기 전에 스펙 \`${docs.spec}\` 과 기술 설계 \`${docs.design}\` 를 끝까지 읽는다.`,
+  "기술 판단은 권장안으로 진행하고 고른 안과 이유를 PR 본문의 결정 절에 적는다.",
+  "스펙과 설계에 없는 결정이 필요하면 고르지 않는다. 그 결정 없이 할 수 있는 데까지 구현하고 PR 을 Draft 로 둔다. PR 본문의 `정할 것` 절에 정할 내용, 고를 수 있는 안, 권장안, 남은 일을 적는다.",
+]
 
-export function cloudPrompt({ id, meta, title, body, common, base, issue }: PromptInput): string {
+// docs 는 gate.ts 의 featureDocs 가 확인한 문서다. 작은 작업이면 null 이다
+export type PromptInput = { id: string; meta: SpecFrontmatter; docs: FeatureDocs | null; title: string; body: string; common: string; base: string; issue: string | null }
+
+export function cloudPrompt({ id, meta, docs, title, body, common, base, issue }: PromptInput): string {
   const draft = meta.merge?.draft
+  const stage = docs ? cloudStage(meta) : null
   const fixed = [
     `다른 일을 하기 전에 먼저 저장소의 기본 브랜치 \`${base}\` 최신에서 \`${meta.branch}\` 브랜치를 만들고 \`git push -u origin ${meta.branch}\` 로 그대로 push 한다. 원격의 이 브랜치로 세션이 시작했는지 확인한다. 빈 커밋은 만들지 않고, 브랜치 이름을 바꾸지 않는다.`,
-    "끝까지 혼자 진행한다. 이 세션에는 답할 사람이 없다. 질문하고 멈추지 않는다. 판단이 필요하면 지시를 만족하는 가장 작은 변경을 고르고 이유를 PR 본문에 적는다.",
+    `끝까지 혼자 진행한다. 이 세션에는 답할 사람이 없다. 질문하고 멈추지 않는다.${stage ? "" : " 판단이 필요하면 지시를 만족하는 가장 작은 변경을 고르고 이유를 PR 본문에 적는다."}`,
+    ...(stage && docs ? stageLines(stage, docs) : []),
     "담당 경로 밖을 고쳐야 끝나는 일이면 담당 안에서 할 수 있는 데까지 하고 PR 을 연다. 남은 일과 필요한 파일을 PR 본문에 적는다.",
     "도구 출력 파일은 `sed`, `cat` 같은 셸 명령 대신 Read 도구로 읽는다. 확인 창이 뜨는 명령은 되풀이하지 않고 다른 방법을 쓴다.",
     `아래 경로만 고친다: ${(meta.paths ?? []).map((path) => `\`${path}\``).join(", ")}`,
@@ -165,7 +193,7 @@ export function cloudPrompt({ id, meta, title, body, common, base, issue }: Prom
 
 ${fixed.map((line) => `- ${line}`).join("\n")}
 
-${cloudRules(common)}
+${cloudRules(common, stage !== null)}
 
 ## 작업 지시
 
