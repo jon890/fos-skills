@@ -2,7 +2,7 @@
 // 두 자식을 동시에 띄운다. --collect 가 기존 절을, --collect-events 가 「보드에 반영 안 된 사건」 절(lib/board/board-events.ts)을 계산한다.
 // 전체 예산은 READ_BUDGET_MS(6초), 사건 쪽은 그 안의 EVENTS_BUDGET_MS(4초)다. 사건 쪽이 늦거나 실패하면 그 절만 빠지고 나머지는 그대로 보인다.
 // --collect 자식은 끝에 「지식 점검」 절을 더한다. 압축 전 대화 기록 위치(압축 직전 훅 compact-transcript-mark.ts 가 남긴
-// state/compact/<세션 id>.json, 없으면 직후 훅 입력의 transcript_path), 출처 꼴 예, 옮기지 않은 지식 파일을 보인다.
+// store/notes/compact/<세션 id>.json, 없으면 직후 훅 입력의 transcript_path), 출처 꼴 예, 옮기지 않은 지식 파일을 보인다.
 // 부모가 훅 입력의 session_id, transcript_path 를 --session, --transcript 인자로 넘긴다. 코디네이터 Run 이 확인되면 이 절은 늘 나와,
 // 보드 파일이 없거나 깨져도 보드 절만 빠진다. 근거는 docs/features/knowledge/knowledge-harvest/design.md 의 「압축 직전 기록과 직후 안내」 다.
 // 훅은 보드와 상태 파일을 쓰지 않는다.
