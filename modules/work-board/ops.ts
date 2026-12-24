@@ -1113,6 +1113,8 @@ function clearDone(item: Item): ClearResult | string {
 export type Snap = Record<string, unknown>
 type Nested = { lines: Record<string, unknown>; fields: Record<string, unknown> }
 type AutoRecord = { kind: string; pr: string; at: string; before: Nested; after: Nested }
+// 기록에 담는 PR 줄의 고정 값(rowCore)
+type RowCore = ReturnType<typeof rowCore> & { prs: { repo: string; number: number; merged: boolean }[] }
 
 function workerRowsOf(item: Item): Record<string, unknown>[] {
   return (Array.isArray(item.workers) ? item.workers : []).filter((row): row is Record<string, unknown> => row !== null && typeof row === "object")
@@ -1204,6 +1206,41 @@ export function recordAuto(item: Item, pre: Snap, flag: AutoFlag, now: Date): vo
     return
   }
   item["auto-undo"] = { kind: flag.kind, pr: flag.pr, at: matches ? old.at : localIso(now), before: nested(before), after: nested(after) }
+}
+
+// 줄을 고쳐(pr-row --detach, --move) 항목이 끝나거나 다시 열릴 때 함께 바뀌는 칸
+const CLOSING_FIELDS = ["status", "worktree", "feature-final-pr"]
+
+// 자동 반영 뒤에 줄을 고쳐 항목이 끝났으면, 그 반영을 되돌릴 때 함께 돌릴 값을 기록에 더한다. 빠지면 되돌려 줄이 다시 열려도 항목은 끝난 채 남는다.
+// 반영이 없었어도 끝났을 항목이면 더하지 않는다. 줄을 고친 일 자체와 반영 전에 적힌 마지막 PR 은 되돌리지 않는다. pre 는 줄을 고치기 직전 모습이다
+function recordRowFix(item: Item, pre: Snap): void {
+  const record = autoRecord(item)
+  if (!record) return
+  const [before, after, post] = [flat(record.before), flat(record.after), snapshot(item)]
+  // 기록한 칸을 사람이 바꿨으면 되돌리기가 거절한다. 그 판정이 바뀌지 않게 기록을 그대로 둔다
+  if (CLOSING_FIELDS.some((key) => key in after && !sameValue(pre[key], after[key]))) return
+  const pr = Number(record.pr)
+  const mergedRows = (snap: Snap) => Object.keys(snap).filter((key) => key.startsWith("pr-row:") && (snap[key] as RowCore).prs.some((one) => one.number === pr && one.merged))
+  // 이 반영이 머지로 적은 PR 을 줄에 걸었으면 그 줄의 머지 표시도 반영에서 나온 것이다. 되돌리면 PR 은 그 줄에 남고 머지 표시만 빠진다
+  if (record.kind === "merge" && "merged-pr" in before && !mergedPrs({ id: item.id, "merged-pr": before["merged-pr"] }).has(record.pr) && !mergedRows(pre).length)
+    for (const key of mergedRows(post)) {
+      before[key] = { ...(pre[key] as RowCore), prs: (post[key] as RowCore).prs.map((one) => (one.number === pr ? { ...one, merged: false } : one)) }
+      after[key] = post[key]
+    }
+  const without = structuredClone(item)
+  restoreAuto(without, before)
+  if (!rowsItemDone(without, openStepCount(without)))
+    for (const key of CLOSING_FIELDS) {
+      // 반영이 없었으면 줄을 고친 뒤에도 끝나지 않은 줄이나 단계가 있어 doing 이다(settleStatus)
+      const value = key === "status" && post.status !== "decide" ? "doing" : pre[key]
+      if (!(key in before) && sameValue(value, post[key])) continue
+      if (!(key in before)) before[key] = value
+      after[key] = post[key]
+      if (!sameValue(before[key], after[key])) continue
+      delete before[key]
+      delete after[key]
+    }
+  if (Object.keys(after).length) item["auto-undo"] = { ...record, before: nested(before), after: nested(after) }
 }
 
 function autoLabel(key: string): string {
@@ -1531,7 +1568,12 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     const row = pickRow(item, a.rowId !== undefined ? { rowId: a.rowId } : { number: Number(a.status) })
     if (typeof row === "string" || row === null) throw new Refused(row ?? `PR 줄을 고르지 못했다: ${id}`)
     // 잘못 붙은 PR 을 떼거나 옮기는 일은 머지로 표시된 줄에도 한다. 잘못 붙은 머지 PR 이 줄을 머지됨으로 만든 경우를 바로잡는다
-    if (a.detach !== undefined || a.move !== undefined) return fixRowPr(item, id, row, a)
+    if (a.detach !== undefined || a.move !== undefined) {
+      const pre = snapshot(item)
+      const fixed = fixRowPr(item, id, row, a)
+      recordRowFix(item, pre)
+      return fixed
+    }
     if (rowMerged(row)) throw new Refused(`머지된 PR 줄은 고치지 않는다: ${id} ${rowLabel(row) || row.name}. 잘못 붙은 PR 은 --detach 나 --move 로 고친다`)
     if (a.drop) {
       // 표에서 빠진 줄의 PR 을 머지 없이 닫은 뒤 코디네이터가 그 줄을 치운다. 남겨 두면 그 줄이 항목 완료를 계속 막는다
