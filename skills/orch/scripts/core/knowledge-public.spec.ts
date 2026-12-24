@@ -234,7 +234,6 @@ const ALLOWED_HOSTS = [
   "11.0.0.1",
   "2001:db8::1",
   "fec0::1",
-  "wiki.lan.example.com",
 ]
 const inUrl = (host: string) => (host.includes(":") ? `[${host}]` : host)
 const PLACES: Array<[string, (host: string) => string[]]> = [
@@ -264,6 +263,29 @@ for (const [place, problems] of PLACES) {
   })
 }
 
+test("점으로 시작하는 도메인과 가운데에 사내 라벨이 든 호스트를 본문에서 막는다", () => {
+  for (const text of [
+    "쿠키 도메인은 .wiki.corp 다",
+    "NO_PROXY 에 .svc.lan 을 넣는다",
+    "(.wiki.lan)",
+    "`.team.internal` 을 쓴다",
+    "`.a.wiki.local` 을 쓴다",
+    "git.corp.example.com 을 연다",
+    "wiki.internal.example.com 을 연다",
+    "wiki.lan.example.com 을 연다",
+    "`git.corp.example.com` 을 연다",
+    "https://git.corp.example.com/a 를 연다",
+    "`https://git.corp.example.com:8443` 을 연다",
+    "https://settings.local.json/ 을 연다",
+    "wiki.lan.home 을 연다",
+    "subversion 10.1.2.3 에 접속한다",
+    "확인한다.10.1.2.3 이다",
+  ])
+    assert.deepEqual(textProblems(text), ["사내 주소"], text)
+  assert.deepEqual(checkText("```\ngit clone git.corp.example.com\n```"), { verdict: "blocked", reasons: ["사내 주소"] })
+  assert.deepEqual(linkProblems("https://git.corp.example.com/a"), [], "근거 링크는 도메인의 끝만 본다")
+})
+
 test("버전 번호, 파일 이름, 속성 이름은 사내 주소로 보지 않는다", () => {
   for (const text of [
     "버전 10.1.2.3 을 쓴다",
@@ -276,6 +298,8 @@ test("버전 번호, 파일 이름, 속성 이름은 사내 주소로 보지 않
     "`.claude/settings.local.json` 을 고친다",
     "CLAUDE.local.md 를 읽는다",
     "`.env.local` 을 만든다",
+    "config/.env.local 을 만든다",
+    "application.local.properties 와 app.internal.yaml 을 읽는다",
     "~/.local/bin 에 둔다",
     "user.home 속성을 읽는다",
     "시각은 12:30:45 이다",
