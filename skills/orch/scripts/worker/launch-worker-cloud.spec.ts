@@ -1,11 +1,12 @@
 // 띄우기 명령이 클라우드 표시를 대기 목록에 옮기고, 클라우드에서 도는 작업을 다시 띄우지 않는지 본다. 가짜 orca 와 메모리 git 을 쓴다.
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { beforeEach } from "node:test"
-import { cloudRow, cloudSpec, waitRow } from "../../tests/helpers/cloud-world.ts"
+import { afterEach, beforeEach } from "node:test"
+import { CLOUD_ACCOUNT, accountList } from "../../tests/fixtures/cloud-accounts.ts"
+import { cloudRow, cloudSpec, PUBLIC_REPO, waitRow } from "../../tests/helpers/cloud-world.ts"
 import { test } from "../../tests/helpers/lock-test.ts"
-import { both, env, hook, launch, lines, spec, state, tmp, useLaunchWorld, withWorldGit, worktree, shown } from "../../tests/helpers/launch-worker-world.ts"
+import { both, env, gitCommand, hook, launch, lines, spec, state, tmp, useLaunchWorld, withWorldGit, worktree, shown } from "../../tests/helpers/launch-worker-world.ts"
 import { editCloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
 import { editLaunchWaits, launchWaits, REPLAY_ID, type LaunchWait } from "../lib/launch/launch-queue.ts"
 
@@ -26,12 +27,94 @@ const start = (...args: string[]) => launch(["--repo", tmp, "--name", "a", ...ar
 const waits = (): LaunchWait[] => withWorldGit(() => launchWaits(tmp))
 const running = (edit: Partial<CloudRecord> = {}) => withWorldGit(() => editCloudRecords(tmp, (rows) => void rows.push(cloudRow("x", tmp, { spec, branch: "feat/a", state: "running", ...edit }))))
 
+// 상주 루프가 도는 것처럼 이 테스트 프로세스의 pid 를 적는다
+const loopFile = () => join(tmp, ".orch/state/loop.json")
+const loop = () => {
+  mkdirSync(join(tmp, ".orch/state"), { recursive: true })
+  writeFileSync(loopFile(), JSON.stringify({ pid: process.pid, run: "run_a", tick_sec: 300, alive_at: new Date().toISOString() }))
+}
+// 지금 클라우드에서 시작할 수 있는 환경. 계정, 한도, 공개 저장소를 모두 가짜로 준다
+const cloudOpen = (weekly = 10) => {
+  enable()
+  loop()
+  env.ORCH_CAPACITY_FORCE = "open"
+  writeFileSync(env.ORCH_MACHINE_CONFIG!, JSON.stringify({ cloud: { account: CLOUD_ACCOUNT } }))
+  gitCommand(["-C", tmp, "remote", "add", "origin", "https://github.com/octo/app.git"])
+  env.GITHUB_MEMORY = join(tmp, "github.json")
+  writeFileSync(env.GITHUB_MEMORY, JSON.stringify({ state: { repo: { api: PUBLIC_REPO } } }))
+  state({ account_list: accountList(join(tmp, "account"), { now: Date.now(), weekly }) })
+}
+afterEach(() => {
+  delete env.GITHUB_MEMORY
+  rmSync(env.ORCH_MACHINE_CONFIG!, { force: true })
+  rmSync(loopFile(), { force: true })
+  gitCommand(["-C", tmp, "remote", "remove", "origin"])
+})
+const macStarts = () => lines("orca orchestration worker-start").length
+
+test("맥에 자리가 있어도 표시한 작업은 맥에서 띄우지 않고, 클라우드에서 먼저 시작한다는 것과 다음 할 일을 알린다", async () => {
+  cloudOpen()
+  const done = await start()
+  assert.equal(done.code, 0, both(done))
+  assert.match(done.stdout, /^LAUNCH-QUEUED \S+ 클라우드에서 먼저 시작한다\..*시작하지 못하면 맥에서 띄운다.*orch loop status/m)
+  assert.deepEqual([macStarts(), lines("make "), waits().map((row) => row.cloudFirst)], [0, [], [true]])
+  const again = await start()
+  assert.match(again.stdout, /클라우드에서 먼저 시작한다/)
+  assert.deepEqual([macStarts(), waits().length], [0, 1], "같은 명령을 다시 불러도 항목은 하나다")
+})
+
+test("클라우드 사용량이 기준을 넘었으면 맥에서 바로 시작하고 이유를 알린다", async () => {
+  cloudOpen(95)
+  const done = await start()
+  assert.match(done.stderr, /클라우드에서 먼저 시작하지 못해 맥에서 띄운다.*95%/)
+  assert.deepEqual([macStarts(), waits()], [1, []], both(done))
+})
+
+test("상주 루프가 멈추면 클라우드를 기다리던 작업도 같은 명령을 다시 불러 맥에서 한 번 시작한다", async () => {
+  cloudOpen()
+  await start()
+  assert.equal(waits().length, 1)
+  rmSync(loopFile())
+  const done = await start()
+  assert.match(done.stderr, /맥에서 띄운다\. 이 저장소의 상주 루프가 돌지 않는다/)
+  assert.deepEqual([macStarts(), waits()], [1, []], both(done))
+})
+
+test("루프가 돌아도 Run 이 없으면 대기 목록을 처리하지 않으므로 맥에서 바로 시작한다", async () => {
+  cloudOpen()
+  writeFileSync(loopFile(), JSON.stringify({ pid: process.pid, run: null, runs: [], tick_sec: 300, alive_at: new Date().toISOString() }))
+  const done = await start()
+  assert.match(done.stderr, /맥에서 띄운다\. 이 저장소의 상주 루프에 Run 이 없어/)
+  assert.deepEqual([macStarts(), waits()], [1, []], both(done))
+})
+
+test("정리를 기다리느라 미룬 항목은 루프가 다시 띄울 때 맥에 자리가 있어도 클라우드 차례를 얻는다", async () => {
+  cloudOpen()
+  await start()
+  const [{ id }] = waits()
+  await withWorldGit(() =>
+    editLaunchWaits(tmp, (rows) => {
+      delete rows[0].cloud
+      delete rows[0].cloudFirst
+      rows[0].cloudPending = true
+    }),
+  )
+  env[REPLAY_ID] = id
+  const done = await start()
+  delete env[REPLAY_ID]
+  assert.match(done.stdout, new RegExp(`^LAUNCH-QUEUED ${id} 클라우드에서 먼저`, "m"), both(done))
+  const [row] = waits()
+  assert.deepEqual([macStarts(), row.cloudFirst, row.cloudPending], [0, true, undefined])
+})
+
 test("켠 저장소는 표시한 요청에 클라우드 칸을 적고, 지금 클라우드에서 시작하지 못하는 이유를 대기 줄에 덧붙인다", async () => {
   enable()
+  loop()
   const done = await start()
   assert.equal(done.code, 0, both(done))
   assert.match(done.stdout, /^LAUNCH-QUEUED \S+ .*메모리.*클라우드에서도 시작하지 않는다: 머신 설정 cloud\.account 가 없다\./m)
   assert.deepEqual(waits()[0].cloud, { key: null, issue: null })
+  assert.match(waits()[0].cloudBlocked!, /cloud\.account 가 없다/)
 })
 
 test("클라우드에서 되돌아온 요청을 다시 띄우면 클라우드에서 시작한다고 안내하지 않는다", async () => {

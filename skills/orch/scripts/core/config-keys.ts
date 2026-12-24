@@ -405,7 +405,7 @@ export const ISSUES = {
 // 읽는 곳: lib/cloud/gate.ts. 계정, 동시 수와 사용량 기준은 머신 설정이 둔다.
 // 켤 수 있는 저장소인지는 orch config set 과 시작 직전에 확인한다(docs/features/orch/cloud-session-launch/design.md 의 「설정」)
 export const CLOUD = {
-  enabled: valued(bool, false, "true 면 메모리나 worker 상한 때문에 기다리는 작업 중 지시서에 cloud: true 를 적은 것을 Claude 클라우드 세션에서 시작한다"),
+  enabled: valued(bool, false, "true 면 지시서에 cloud: true 를 적은 작업을 맥의 자리와 상관없이 Claude 클라우드 세션에서 먼저 시작한다. 시작할 수 없으면 맥에서 띄운다"),
 } as const satisfies SectionKeys
 
 // 표 밖 읽기: core/distribute.ts 의 repoDistribute 는 던지지 않고 문제 목록을 돌려준다(docs/features/orch/instance-distribution/design.md 의 「분배 설정」).

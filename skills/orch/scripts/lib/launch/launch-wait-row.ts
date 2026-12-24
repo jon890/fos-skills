@@ -20,6 +20,8 @@ export type LaunchRequest = {
   cloud?: { key: string | null; issue: string | null }
   // 표시했지만 정리를 기다리느라 이슈 준비와 맡음 확인을 거치지 않은 요청. 루프가 맥이 막혀 있어도 다시 띄워 본다
   cloudPending?: true
+  // 띄우기나 루프가 클라우드에서 시작하지 못한다고 본 이유
+  cloudBlocked?: string
 }
 
 export type LaunchWait = LaunchRequest & {
@@ -32,6 +34,7 @@ export type LaunchWait = LaunchRequest & {
   outcome?: { kind: string; text: string }
   lastTry?: LastTry
   distributeNote?: string
-  cloudBlocked?: string
+  // 상주 루프가 클라우드에서 먼저 시작해 볼 요청. 맥의 차례를 기다리지 않고 다른 요청을 막지도 않는다
+  cloudFirst?: true
   cloudReturned?: string
 }
