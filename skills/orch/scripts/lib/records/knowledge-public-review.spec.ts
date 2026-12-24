@@ -353,7 +353,7 @@ test("새 원고를 만들기 전에는 고치기 전 원고로 카드를 올리
 })
 
 test("근거 링크의 경로가 공개 검사에 걸리면 그 후보만 닫고 나머지는 카드까지 간다", async () => {
-  const url = "https://example.com/docs/certificates-for-localhost/ 공식 문서"
+  const url = "https://example.com/docs/wiki.lan/ 공식 문서"
   updateStore(repo, (s) =>
     registerRequest(s, {
       number: 7,
@@ -421,7 +421,7 @@ test("고칠 쪽이 지금 없으면 같은 주제의 기존 문서를 고친다
 })
 
 test("확인 담당자가 고친 본문이 있는 문서의 후보는 원래 근거 링크 때문에 닫지 않는다", () => {
-  const source = "https://example.com/docs/certificates-for-localhost/ 공식 문서"
+  const source = "https://example.com/docs/wiki.lan/ 공식 문서"
   updateStore(repo, (s) => {
     registerRequest(s, { number: 7, payload: payload([cand("a", { topic: "로컬 인증서", facts: [{ date: "2026-12-16", fact: "공개 기관이 내주지 않는다", source }] })]), excluded: {} })
     // 옛 버전에서 고쳐 PR 까지 연 묶음은 이 칸을 갖고 있다
