@@ -424,6 +424,13 @@ describe("세션 마무리의 루프 종료", () => {
     assert.match(got.sections["루프 상태"][0], new RegExp(`^- FAILED ps 로 루프 프로세스인지 확인하지 못했다 pid=${loopPid}`))
   })
 
+  test("정리 출력이 줄바꿈 없이 끊겨도 마지막 줄과 오류 줄을 붙이지 않는다", async () => {
+    register("r1")
+    loopJson(["r1"])
+    const got = await call([], { sweep: { code: 124, stdout: "REMOVED wt/merged PR #1 MERGED", stderr: "cleanup-sweep: 시간 초과\n" } })
+    assert.deepEqual(got.sections["정리 결과"].slice(0, 2), ["- REMOVED wt/merged PR #1 MERGED", "- cleanup-sweep: 시간 초과"])
+  })
+
   test("정리 명령이 0 이 아니면 이미 나온 정리 줄을 두고 루프 종료를 시작하지 않으며 종료 코드 1 이다", async () => {
     register("r1")
     loopJson(["r1"])

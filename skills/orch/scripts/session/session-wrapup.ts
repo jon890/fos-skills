@@ -276,7 +276,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
   const sweepLines =
     main !== null
       ? [`건너뜀: 이 세션의 Run 은 메인이 아니라 워크트리와 브랜치를 정리하지 않았다. 정리는 메인 ${main} 이 한다`]
-      : `${swept.stdout}${sweepFailed ? swept.stderr : ""}`.split("\n").filter((line) => line.trim())
+      : [swept.stdout, sweepFailed ? swept.stderr : ""].flatMap((text) => text.split("\n")).filter((line) => line.trim())
   if (sweepFailed) sweepLines.push(`확인 실패: 정리 명령이 종료 코드 ${swept.code} 로 끝났다`)
 
   // 4. 남은 일 재확인. 루프 판정은 이 결과로 한다
