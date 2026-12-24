@@ -42,13 +42,18 @@ test("오늘 시작 요청문은 보드 갱신, 정리, 감시, 보고, 확인 �
     "orch cleanup handoff --apply",
     "done 항목은 orch board del --done 으로 비워",
     "cleanup-sweep 이 맡는다",
-    "wait-important",
+    "orch loop status 로 상주 루프가 도는지 확인",
+    "쌓인 worker 보고",
     "정할 것은 바로 물어봐",
     "확인 단계",
     "사람이 할 확인만",
   ]) {
     assert.ok(START_PROMPT.includes(text), text)
   }
+})
+
+test("요청문은 없어진 대기 명령을 시키지 않는다", () => {
+  for (const prompt of [START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, WRAPUP_PROMPT, FEEDBACK_PROMPT]) assert.doesNotMatch(prompt, /wait-important|orch wait|orch worker nudge/)
 })
 
 test("오늘 시작 요청문은 전날 미룬 결정과 아침 확인 목록을 맨 앞 단계로 둔다", () => {
