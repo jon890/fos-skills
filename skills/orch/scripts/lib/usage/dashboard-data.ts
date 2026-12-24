@@ -407,8 +407,16 @@ export function overviewJson(s: Snapshot, ctx: Context, repo: string, period: Pe
   const before = previous ? med(pickRecords(previous)) : null
   const tokens = addTokens(records.map((r) => recordTokens(r, s.factor)))
   const totalTokens = KEYS.reduce((a, k) => a + (tokens.tokens[k] ?? 0), 0)
-  const limits = s.cycles
-    .filter((c) => isAccountCycle(c) && Date.parse(c.resets_at) > ctx.now)
+  // 한도가 일찍 초기화되면 끝나지 않은 옛 주기가 새 주기와 함께 남는다. 계정의 한도마다 마지막에 읽은 주기만 지금 값이다
+  const newest = new Map<string, LimitCycle>()
+  for (const c of s.cycles) {
+    if (!isAccountCycle(c)) continue
+    const key = [c.provider, c.account, c.limit].join("\t")
+    const old = newest.get(key)
+    if (!old || c.last_at > old.last_at || (c.last_at === old.last_at && c.resets_at > old.resets_at)) newest.set(key, c)
+  }
+  const limits = [...newest.values()]
+    .filter((c) => Date.parse(c.resets_at) > ctx.now)
     .map((c) => ({ provider: c.provider, account: c.account, label: c.label, used_pct: c.max_used, resets_at: c.resets_at }))
     .sort((a, b) => a.provider.localeCompare(b.provider) || a.account.localeCompare(b.account))
   // 한도 기록이 있었던 제공자 가운데 지금 보일 한도가 없는 것. 화면의 한도 카드는 사용률 숫자가 있어야 그려 이름은 limits_note 에 적는다

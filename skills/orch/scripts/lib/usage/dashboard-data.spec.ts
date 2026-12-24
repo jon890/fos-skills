@@ -660,3 +660,20 @@ test("요청의 토큰 판독 예산을 다 쓰면 작업은 먼저 남기고 �
   assert.deepEqual(groups.find((x) => x.repo === b)!.active[0].tokens, { value: null, reason: "읽는 중" })
   assert.equal(groups.find((x) => x.repo === a)!.coordinator.status, "읽는 중")
 })
+
+test("한도가 일찍 초기화돼 같은 계정의 두 주기가 남아 있으면 마지막에 읽은 주기만 보인다", () => {
+  const cycle = (max_used: number, last_at: string, resets_at: string) => ({ ...weekly("claude", resets_at), max_used, last_at })
+  writeFileSync(join(state(a), "limit-cycles.json"), JSON.stringify({ old: cycle(97, "2026-12-11T00:00:00.000Z", AHEAD), now: cycle(1, "2026-12-12T00:00:00.000Z", "2026-12-18T21:00:00.000Z") }))
+  // 다른 저장소의 루프가 같은 계정을 다른 때에 읽은 기록도 함께 본다
+  write(b, "limit-cycles.json", [])
+  writeFileSync(join(state(b), "limit-cycles.json"), JSON.stringify({ old: cycle(90, "2026-12-10T00:00:00.000Z", AHEAD), other: { ...cycle(30, PAST, AHEAD), account: "acct2" } }))
+  const { limits } = overviewJson(snapshot(ctx()), ctx(), "all", "this-week")
+  assert.ok(Array.isArray(limits))
+  assert.deepEqual(
+    limits.map((l) => [l.account, l.used_pct]),
+    [
+      ["acct", 1],
+      ["acct2", 30],
+    ],
+  )
+})
