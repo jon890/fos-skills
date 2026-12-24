@@ -13,19 +13,7 @@ import { git } from "../git.ts"
 import { identity, sameIdentity } from "../process.ts"
 import { launchHistory, recordHistory, type DocumentVersion, type HistoricalDocument, type LaunchHistory } from "./launch-history.ts"
 import { launchesAt, readLaunch } from "./launched.ts"
-import type { RoutingAllocation } from "../usage/routing-allocation.ts"
-
-export const INPUT_SIZE_VERSION = 1
-export type SizeBucket = "small" | "medium" | "large"
-export type InputSize = {
-  version: typeof INPUT_SIZE_VERSION
-  todo_count: number | null
-  owned_file_count: number | null
-  planned_file_count: number | null
-  bucket: SizeBucket | null
-  sources: { spec?: DocumentVersion; plan?: DocumentVersion[]; plan_linked?: boolean; initial_dispatch?: string }
-  reason?: string
-}
+import { INPUT_SIZE_VERSION, parseWorkAssignments, type InputSize, type PendingStart, type RoutingAllocation, type SizeBucket, type WorkAssignment } from "./work-assignments.schema.ts"
 
 export function unmeasured(reason: string): InputSize {
   return { version: INPUT_SIZE_VERSION, todo_count: null, owned_file_count: null, planned_file_count: null, bucket: null, sources: {}, reason }
@@ -142,41 +130,9 @@ export function measureInput(
   return { ...measured, bucket: inputBucket(result.todo_count, Math.max(owned.size, planned?.size ?? 0)) }
 }
 
-export type WorkAssignment = {
-  work_id: string
-  first_requested_at: string
-  first_started_at?: string
-  first_dispatch?: string
-  task_row: string | null
-  branch: string
-  spec: string
-  board: { item: string; step: number | null; pr_row: number | null } | null
-  input_size: InputSize
-  allocation?: RoutingAllocation
-  tasks: string[]
-  dispatches: string[]
-  failed_dispatches?: string[]
-  last_settled_at?: string
-  pending?: PendingStart
-}
-// owner 는 이 표시를 적은 띄우기 프로세스다. remote 는 원격에서 시작해 이 컴퓨터의 Orca 로는 확인하지 못하는 시작이다. 옛 표시에는 둘 다 없다
-type PendingStart = {
-  token: string
-  worktree: string
-  at: string
-  prior_dispatches: string[]
-  task: string | null
-  receipt?: LaunchHistory
-  owner?: { pid: number; identity: string | null }
-  remote?: true
-}
-
 export function workAssignments(repo: string): WorkAssignment[] {
   const text = savedText(stateFile(repo, "work-assignments.json"))
-  if (text === null) return []
-  const rows: unknown = JSON.parse(text)
-  if (!Array.isArray(rows) || rows.some((row) => !row || typeof row.work_id !== "string" || !Array.isArray(row.tasks) || !Array.isArray(row.dispatches))) throw new Error("최초 배정 기록 형식 오류")
-  return rows
+  return text === null ? [] : parseWorkAssignments(JSON.parse(text))
 }
 
 async function update<T>(repo: string, change: (rows: WorkAssignment[]) => T): Promise<T> {

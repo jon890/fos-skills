@@ -19,7 +19,7 @@ import {
 } from "./work-assignment.ts"
 import { currentRunner, withRun } from "../proc.ts"
 import { launch } from "../../../tests/fixtures/routing-fakes.ts"
-import type { RoutingAllocation } from "../usage/routing-allocation.ts"
+import type { RoutingAllocation } from "./work-assignments.schema.ts"
 
 function sample(files: string[], todos = 1, extra = ""): string {
   return [

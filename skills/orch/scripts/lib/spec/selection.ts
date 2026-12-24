@@ -3,7 +3,7 @@
 // 지시서의 조합이 그 행의 후보이거나 routing.pins 에 고정한 조합이면 이유만으로, 아니면 `후보 밖:` 이유가 있어야 받는다.
 // launch 는 지시서의 조합 그대로 띄운다(교대 없음). 고정은 허용 조합을 더할 뿐 표 후보를 빼지 않는다.
 import { selectionsOf, type Candidate } from "./spec.ts"
-import type { CandidateOverride } from "../launch/launched.ts"
+import type { CandidateOverride } from "../launch/launched-workers.schema.ts"
 import { outsideFences } from "./common-rules.ts"
 import { readSpecFrontmatter } from "./spec-frontmatter.ts"
 import { ROUTING } from "../../core/config-keys.ts"
