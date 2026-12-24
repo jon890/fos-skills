@@ -1,5 +1,6 @@
 // 경로를 확인하는 테스트는 임시 폴더의 .git 표지를 읽는 대역을 쓴다.
 // 테스트가 직접 준 withRun 은 그대로 우선하고, 그 밖의 명령은 기존 실행 함수로 보낸다.
+import "./session-env.ts"
 import { test as nodeTest, type TestContext } from "node:test"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { withGitTop } from "../../../../modules/work-board/path.ts"
