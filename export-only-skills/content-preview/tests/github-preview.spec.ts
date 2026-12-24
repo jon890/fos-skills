@@ -95,6 +95,20 @@ describe("github-preview", () => {
     assert.equal(done.html, "")
   })
 
+  test("템플릿의 script 블록을 깨는 다른 꼴도 거부하고, 깨지 않는 꼴은 그대로 넣는다", () => {
+    for (const input of ["a </SCRIPT> b", "a </script > b", "a </script\n> b", "a </script/> b", "a\n</script", "a `<!-- <script>` b"]) {
+      const done = generate(COMMAND, ["--title", "t", "--md-file", "-"], { input, stale: "STALE" })
+      assert.equal(done.code, 1, input)
+      assert.ok(done.stderr.includes("미리보기가 깨진다"), input)
+      assert.equal(done.html, "", input)
+    }
+    for (const input of ["a <!-- <script> --> b", "a <!-- 주석 --> <script> b", "a </scripts> b", "a <!--> <script> b"]) {
+      const done = generate(COMMAND, ["--title", "t", "--md-file", "-"], { input })
+      assert.equal(done.code, 0, input)
+      assert.ok(done.html.includes(input), input)
+    }
+  })
+
   test("본문 파일은 CRLF 를 LF 로 읽고 표준 입력은 그대로 읽는다", () => {
     const dir = tempDir("content-preview-")
     const md = join(dir, "body.md")
