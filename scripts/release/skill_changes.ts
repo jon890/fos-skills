@@ -148,7 +148,8 @@ export function trimChangelog(changelog: string): string {
     else (sections.at(-1) ?? intro).push(line)
   }
   const kept = sections.filter(([heading, ...body]) => !SUMMARY_HEADING.test(heading) && !isFixOnly(heading, body)).slice(0, MAX_SECTIONS)
-  if (kept.length === sections.length) return changelog
+  // SKILL.md 가 없는 단위는 첫 절이 버전을 갖는다. 남길 절이 없으면 버전을 잃지 않게 그대로 둔다
+  if (kept.length === 0 || kept.length === sections.length) return changelog
   return [...intro, ...kept.flat()].join("").replace(/\n+$/, "\n")
 }
 
