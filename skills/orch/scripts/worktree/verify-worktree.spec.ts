@@ -5,7 +5,7 @@
 // git 이 아닌 명령은 거절로 남아 spawned 에 쌓인다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe } from "node:test"
@@ -17,6 +17,7 @@ import { inProcess } from "../../tests/helpers/in-process.ts"
 import type { InProcessResult } from "../../tests/helpers/in-process.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { readVerifyRecord, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
+import { stateFile } from "../lib/state-layout.ts"
 import { main } from "./verify-worktree.ts"
 
 let tmp = ""
@@ -223,6 +224,52 @@ describe("orch worktree verify-remove", () => {
     assert.ok(existsSync(path))
     git.passed = [start]
     assert.equal((await verify("remove", "--name", "stray")).code, 0)
+  })
+
+  test("같은 커밋으로 만들면 양쪽 기록에 겹쳤다고 적고, 한쪽을 지워도 남는다", async () => {
+    const sha = git.head()
+    for (const name of ["a", "b"]) assert.equal((await verify("add", "--name", name, "--sha", "HEAD")).code, 0)
+    assert.deepEqual(readVerifyRecord(repo, "a")?.shared, [sha])
+    assert.deepEqual(readVerifyRecord(repo, "b")?.shared, [sha])
+    assert.equal((await verify("remove", "--name", "a")).code, 0)
+    assert.deepEqual(readVerifyRecord(repo, "b")?.shared, [sha])
+  })
+
+  test("만든 뒤 같은 커밋으로 옮겨 온 상대에게 지우기 전에 적고, 적지 못하면 지우지 않는다", async () => {
+    const first = git.head()
+    assert.equal((await verify("add", "--name", "a", "--sha", first)).code, 0)
+    const second = git.commit()
+    assert.equal((await verify("add", "--name", "b", "--sha", second)).code, 0)
+    assert.deepEqual(readVerifyRecord(repo, "b")?.shared, [])
+    git.run(["checkout", "-q", "--detach", first], join(repo, "worktrees", "repo", "verify-b"))
+    // 원자적 쓰기의 임시 파일 자리를 폴더로 막아 기록을 쓰지 못하게 한다
+    const blocked = stateFile(repo, "verify-worktrees", "b.json").write((file) => {
+      mkdirSync(`${file}.${process.pid}.tmp`)
+      return `${file}.${process.pid}.tmp`
+    })
+    const refused = await verify("remove", "--name", "a")
+    assert.equal(refused.code, 1)
+    assert.match(refused.stdout, /^VERIFY-WORKTREE-UNMARKED /m)
+    assert.ok(existsSync(join(repo, "worktrees", "repo", "verify-a")))
+    rmSync(blocked, { recursive: true })
+    assert.equal((await verify("remove", "--name", "a")).code, 0)
+    assert.deepEqual(readVerifyRecord(repo, "b")?.shared, [first])
+  })
+
+  test("처음 만든 커밋이 강제 푸시로 어느 브랜치에도 없어도 지운다", async () => {
+    const origin = join(tmp, "origin.git")
+    git.run(["init", "-q", "--bare", "-b", "main", origin], tmp)
+    git.run(["remote", "add", "origin", origin])
+    const base = git.head()
+    const first = git.commit()
+    assert.equal((await verify("add", "--name", "forced", "--sha", first)).code, 0)
+    git.run(["reset", "-q", "--hard", base])
+    const next = git.commit()
+    git.run(["push", "-q", "-u", "origin", "main"])
+    git.run(["checkout", "-q", "--detach", next], join(repo, "worktrees", "repo", "verify-forced"))
+    git.passed = [first]
+    const r = await verify("remove", "--name", "forced")
+    assert.equal(r.code, 0, r.stderr)
   })
 
   test("안쪽에 다른 워크트리가 있으면 거부한다", async () => {

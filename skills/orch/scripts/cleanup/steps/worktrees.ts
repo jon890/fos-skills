@@ -138,14 +138,15 @@
 //           VERIFY_TTL_MS(6시간)가 지났다
 //           지금 HEAD 커밋의 검증 결과(lib/verification/store.ts 의 result 사건. 통과와 실패 모두)가 그 뒤에 적혔다.
 //           지금보다 늦은 시각의 결과는 보지 않고, 그 브랜치에 대기나 진행 중인 검증이 있으면 쓰지 않는다.
-//           HEAD 가 같은 detached 워크트리가 또 있으면 어느 쪽의 결과인지 몰라 쓰지 않는다. 검증 기록을 읽지 못하면 결과가 없는 것으로 본다
+//           HEAD 가 다른 검증 워크트리나 detached 워크트리와 겹친 적이 있으면 어느 쪽의 결과인지 몰라 쓰지 않는다. 상대가 먼저 지워져도 알 수 있게
+//           정리를 시작할 때 겹친 것을 생성 기록에 적고(noteOverlaps), 적지 못하면 이번 정리는 검증 워크트리와 그 기록을 지우지 않는다. 검증 기록을 읽지 못하면 결과가 없는 것으로 본다
 //           지금 HEAD 가 origin/<기준> 에 들어갔고 VERIFY_MERGED_MS(1시간)가 지났다.
 //           기준 브랜치의 커밋을 비교하려고 방금 만든 워크트리를 지우지 않으려는 시간이다
 //       - 그 경로나 하위 폴더를 작업 디렉터리로 쓰는 프로세스가 없다
 //       - HEAD 가 기록한 커밋 그대로이거나, 옮겨졌어도 원격 추적 브랜치에 있다. 원격에 없으면 그 커밋을 잃을 수 있어
 //         `orch worktree verify-remove` 처럼 남긴다
 //       - HEAD reflog 에 나온 커밋이 모두 로컬 브랜치나 원격 추적 브랜치에 있다. 워크트리에서 커밋하고 다른 커밋으로 옮겼으면
-//         reflog 만 그 커밋을 가리키고, 워크트리와 함께 사라진다. 6시간이 지났고 움직이지 않았으면 만든 커밋은 보지 않는다
+//         reflog 만 그 커밋을 가리키고, 워크트리와 함께 사라진다. 처음 만든 커밋은 보지 않는다
 //       - 안쪽에 다른 워크트리가 없다
 //       - 6시간 전에 지우거나 HEAD 가 옮겨졌으면 git 이 추적하는 파일에 변경이 없다
 //     같은 경로에 이 정리가 읽은 worker 행이나 띄우기 기록이 있으면 낡은 기록으로 보고 보통 판정을 따른다.
@@ -313,6 +314,7 @@ import {
   innerWorktree,
   listedWorktrees,
   lostCommit,
+  noteOverlaps,
   trackedChanges,
   verifyHead,
   verifyRecordAt,
@@ -468,7 +470,7 @@ function verifyingNow(events: readonly VerificationEvent[]): boolean {
 }
 
 // 6시간 전에 지우지 않을 이유. 검증이 끝나 바로 지워도 되면 null 이다(머리 주석의 「기록한 검증 워크트리」).
-// since 는 만든 시각과 HEAD 를 옮긴 시각 가운데 늦은 쪽이고, shared 는 HEAD 가 같은 detached 워크트리가 또 있다는 뜻이다
+// since 는 만든 시각과 HEAD 를 옮긴 시각 가운데 늦은 쪽이고, shared 는 HEAD 가 다른 워크트리와 겹친 적이 있다는 뜻이다
 function verifyUnfinished(repo: string, sha: string, since: number, shared: boolean, base: string): string | null {
   const now = Date.now()
   if (now - since >= VERIFY_MERGED_MS && git(repo, "merge-base", "--is-ancestor", sha, `refs/remotes/origin/${base}`).code === 0) return null
@@ -476,12 +478,13 @@ function verifyUnfinished(repo: string, sha: string, since: number, shared: bool
   const { records, errors } = verificationRecords(repo)
   const reported = records.filter(({ events }) => events.some((event) => event.type === "result" && event.commit === sha && Date.parse(event.at) > since && Date.parse(event.at) <= now))
   if (reported.length === 0) return `${waiting}${errors.length ? `. 읽지 못한 검증 기록 ${errors.length}개` : ""}`
-  if (shared) return `${waiting}. HEAD 가 같은 워크트리가 또 있어 어느 쪽의 검증 결과인지 모른다`
+  if (shared) return `${waiting}. HEAD 가 다른 워크트리와 겹친 적이 있어 어느 쪽의 검증 결과인지 모른다`
   return reported.some(({ events }) => verifyingNow(events)) ? `${waiting}. 그 브랜치에 끝나지 않은 검증이 있다` : null
 }
 
 // 기록한 검증 워크트리를 지운다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다
-function sweepRecordedVerify(repo: string, path: string, record: VerifyRecord, args: Args, log: Log, report: Report): void {
+function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord): void {
+  const { repo, args, log, report, overlaps } = s
   const tag = `기록 ${record.name}`
   const keep = (reason: string) => {
     log(`남김 검증 워크트리 ${path} (${tag}): ${reason}`)
@@ -492,15 +495,16 @@ function sweepRecordedVerify(repo: string, path: string, record: VerifyRecord, a
   const head = verifyHead(path, record)
   if (!head) return keep("HEAD 나 HEAD 를 옮긴 기록(reflog)을 읽지 못했다")
   const listed = listedWorktrees(repo)
-  if (!listed) return keep("워크트리 목록을 읽지 못했다")
+  if (!listed || !overlaps) return keep("워크트리 목록을 읽지 못했다")
+  if (!overlaps.saved) return keep("HEAD 가 겹친 검증 워크트리를 생성 기록에 적지 못했다")
   const since = Math.max(at, head.since)
   const early = Date.now() - since < VERIFY_TTL_MS
-  const shared = listed.filter((worktree) => worktree.detached && worktree.sha === head.sha).length > 1
+  const shared = overlaps.paths.has(record.path) || Boolean(record.shared?.includes(head.sha))
   const unfinished = early ? verifyUnfinished(repo, head.sha, since, shared, args.base) : null
   if (unfinished) return keep(unfinished)
   const pids = holderPids(path, REAL_HOST)
   if (pids.length) return keep(`그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`)
-  const lost = lostCommit(path, record, head, !early && !head.moved)
+  const lost = lostCommit(path, record, head)
   if (lost && lost === head.sha && head.moved) return keep(`HEAD 가 만든 커밋 ${record.sha} 에서 원격에 없는 ${head.sha} 로 움직였다`)
   if (lost) return keep(`HEAD 가 거쳐 간 커밋 ${lost} 이 어느 브랜치에도 없다`)
   const inner = innerWorktree(listed, path)
@@ -739,7 +743,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (!branch) {
     const record = verifyRecordAt(repo, path)
     // 기록이 남은 채 같은 경로를 worker 가 다시 쓰면 그 worker 의 판정을 따른다
-    if (record && mine.length === 0 && launchesAt(repo, path).length === 0) return sweepRecordedVerify(repo, path, record, args, log, report)
+    if (record && mine.length === 0 && launchesAt(repo, path).length === 0) return sweepRecordedVerify(s, path, record)
     if (legacyVerify(repo, path, mine)) {
       const reason = "생성 기록이 없어 지우지 않는다. 쓰지 않는 것을 확인했으면 git worktree remove 로 지운다"
       return keep(reason, `옛 검증 워크트리 ${path}: ${reason}`)
@@ -1068,7 +1072,10 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
 
 export async function cleanupWorktrees(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { repo, args, workers, terminals, log } = ctx
-  const s: Sweep = { repo, args, workers, log, ...state, marks: lockedWorktrees(repo) }
+  // 검증 워크트리를 하나라도 지우기 전에 겹친 것을 적는다. 지운 뒤에는 겹쳤다는 것을 알 수 없다
+  const verifyListed = verifyRecords(repo).length ? listedWorktrees(repo) : []
+  const overlaps = verifyListed && noteOverlaps(repo, verifyListed, args.apply)
+  const s: Sweep = { repo, args, workers, log, ...state, marks: lockedWorktrees(repo), overlaps }
   for (const [path, branch] of state.listed) {
     try {
       await sweepWorktree(s, path, branch, terminals)
@@ -1079,7 +1086,7 @@ export async function cleanupWorktrees(ctx: StepContext, state: StepState): Prom
       s.report.skipped.push({ path, reason: e.message })
     }
   }
-  dropVanishedVerify(repo, args, log)
+  if (overlaps?.saved) dropVanishedVerify(repo, args, log)
   await sweepResidue(s, terminals)
   const remaining = new Set(worktrees(repo).map(([, branch]) => branch))
   remaining.add(git(repo, "branch", "--show-current").out)

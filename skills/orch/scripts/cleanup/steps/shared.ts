@@ -155,4 +155,17 @@ export function err(line: string): void {
 // 「내 PR」 의 작성자 목록. 읽지 못했으면 null 이다
 export type Owners = () => string[] | null
 
-export type Sweep = { repo: string; args: Args; workers: WorkerRow[]; specsDir: string | null; log: Log; report: Report; owners: Owners; marks: Map<string, string> | null }
+// HEAD 가 겹친 검증 워크트리(lib/cleanup/verify-records.ts 의 noteOverlaps). 워크트리 목록을 읽지 못했으면 null 이다
+export type VerifyOverlaps = { paths: Set<string>; saved: boolean }
+
+export type Sweep = {
+  repo: string
+  args: Args
+  workers: WorkerRow[]
+  specsDir: string | null
+  log: Log
+  report: Report
+  owners: Owners
+  marks: Map<string, string> | null
+  overlaps: VerifyOverlaps | null
+}

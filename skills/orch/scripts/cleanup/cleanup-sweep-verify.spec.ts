@@ -8,6 +8,7 @@ import { join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { exists, fx, git, gone, has, inWorld, lacks, runSweep, runSweepFull, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { stateFile } from "../lib/state-layout.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
 import { withVerificationLock, verificationFile } from "../lib/verification/store.ts"
 import { VERIFY_MERGED_MS, VERIFY_TTL_MS, readVerifyRecord, verifyPath, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
@@ -275,7 +276,7 @@ describe("6시간을 기다리지 않는 정리", () => {
     exists(paths[0], out)
     exists(paths[1], out)
     gone(paths[2], out)
-    has(out, "HEAD 가 같은 워크트리가 또 있어")
+    has(out, "HEAD 가 다른 워크트리와 겹친 적이 있어")
   })
 
   for (const steps of [["request"], ["request", "assign"]] as Step[][]) {
@@ -347,18 +348,75 @@ describe("6시간을 기다리지 않는 정리", () => {
     gone(kept.path, out)
   })
 
-  test("만든 커밋을 가리키는 브랜치가 지워졌으면 6시간까지 남기고 그 뒤에 지운다", async () => {
+  test("처음 만든 커밋이 강제 푸시로 어느 브랜치에도 없어도 새 커밋의 결과나 6시간으로 지운다", async () => {
     const early = branchVerify("orphan", 10 * MINUTE)
-    recordRound(early.sha, MINUTE)
     const old = branchVerify("orphan-old", VERIFY_TTL_MS + HOUR)
+    recordRound(move(early.path, "orphan", true, 5 * MINUTE), MINUTE)
+    move(old.path, "orphan-old", true, VERIFY_TTL_MS + MINUTE)
     for (const name of ["orphan", "orphan-old"]) {
       git("-C", fx.repo, "worktree", "remove", "--force", join(fx.wts, `feat-${name}`))
       git("-C", fx.repo, "push", "-q", "origin", "--delete", `feat-${name}`)
       git("-C", fx.repo, "branch", "-D", `feat-${name}`)
     }
     const out = await runSweep(["--apply"])
-    exists(early.path, out)
+    gone(early.path, out)
     gone(old.path, out)
+  })
+
+  // 같은 커밋의 검증 워크트리를 하나 더 만든다
+  function twin(name: string, sha: string, ageMs: number): string {
+    const path = verifyPath(fx.repo, name)
+    git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, sha)
+    writeVerifyRecord(fx.repo, { name, path, sha, at: new Date(Date.now() - ageMs).toISOString(), session: null })
+    headLog.set(path, [[sha, ageMs]])
+    return path
+  }
+
+  test("겹친 워크트리를 정리가 먼저 지워도 남은 쪽은 앞서 적힌 결과로 지우지 않는다", async () => {
+    const { path, sha } = branchVerify("pair", 10 * MINUTE)
+    const old = twin("pair-old", sha, VERIFY_TTL_MS + HOUR)
+    recordRound(sha, MINUTE)
+    gone(old, await runSweep(["--apply"]))
+    assert.deepEqual(readVerifyRecord(fx.repo, "pair")?.shared, [sha])
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, "HEAD 가 다른 워크트리와 겹친 적이 있어")
+  })
+
+  test("겹친 상대가 명령 밖에서 지워져 기록만 남았어도 남은 쪽을 지우지 않는다", async () => {
+    const { path, sha } = branchVerify("left", 10 * MINUTE)
+    git("-C", fx.repo, "worktree", "remove", "--force", twin("left-gone", sha, 10 * MINUTE))
+    recordRound(sha, MINUTE)
+    for (let i = 0; i < 2; i++) exists(path, await runSweep(["--apply"]))
+    assert.equal(readVerifyRecord(fx.repo, "left-gone"), null)
+  })
+
+  test("상대가 같은 커밋을 거쳐 다른 커밋으로 옮겨 갔어도 겹친 것으로 본다", async () => {
+    const { path, sha } = branchVerify("passed", 10 * MINUTE)
+    const other = branchVerify("passer", 10 * MINUTE)
+    headLog.set(other.path, [[other.sha, 3 * MINUTE], [sha, 5 * MINUTE], ...headLog.get(other.path)!])
+    recordRound(sha, 4 * MINUTE)
+    exists(path, await runSweep(["--apply"]))
+  })
+
+  test("겹쳤던 커밋에서 새 커밋으로 옮긴 뒤 적힌 결과로는 지운다", async () => {
+    const { path, sha } = branchVerify("moved-on", 10 * MINUTE)
+    writeVerifyRecord(fx.repo, { ...readVerifyRecord(fx.repo, "moved-on")!, shared: [sha] })
+    recordRound(move(path, "moved-on", true, 5 * MINUTE), MINUTE)
+    gone(path, await runSweep(["--apply"]))
+  })
+
+  test("겹친 것을 적지 못하면 6시간이 지난 쪽도 지우지 않고, dry-run 은 적지 않는다", async () => {
+    const { path, sha } = branchVerify("readonly", 10 * MINUTE)
+    const old = twin("readonly-old", sha, VERIFY_TTL_MS + HOUR)
+    await runSweep()
+    assert.deepEqual(readVerifyRecord(fx.repo, "readonly")?.shared, [])
+    // 원자적 쓰기의 임시 파일 자리를 폴더로 막아 기록을 쓰지 못하게 한다
+    stateFile(fx.repo, "verify-worktrees", "readonly.json").write((file) => mkdirSync(`${file}.${process.pid}.tmp`))
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    exists(old, out)
+    has(out, "생성 기록에 적지 못했다")
   })
 
   test("안쪽에 다른 워크트리가 있으면 남긴다", async () => {
