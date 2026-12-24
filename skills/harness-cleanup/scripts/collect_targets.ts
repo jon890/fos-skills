@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 하네스 감사 대상과 줄 수를 출력한다.
 // Git 이 무시하는 경로는 제외한다. Orch 공통 지시서와 오버레이는 감사에 포함한다.
+// UTF-8 이 아닌 대상은 표준 오류로 알린다. 종료 코드는 바꾸지 않는다.
 // Git 무시 규칙을 확인할 수 없으면 경고하고 기존 방식으로 대상을 고른다.
 //
 // 사용법: node collect_targets.ts [repo-root] [--scope <저장소 안 경로>]
@@ -11,7 +12,8 @@
 //        범위에 Markdown 은 없고 스크립트만 있으면 그 수를 표준 오류로 알린다
 // 1 은 내지 않는다. 판정은 출력의 대상 파일 수로 한다.
 
-import { readdirSync } from "node:fs"
+import { isUtf8 } from "node:buffer"
+import { readdirSync, readFileSync } from "node:fs"
 import { isMain, ljust, readTextReplace, rjust, spawn, write } from "./io.ts"
 import { pyPathCompare, pySplitLines } from "../../../modules/kit/py.ts"
 import { isDir, isRelativeTo, isSymlink, pjoin, pyPath, pyResolve, relativeTo, exists } from "./pylike.ts"
@@ -97,6 +99,8 @@ export function main(argv: string[]): number {
       external += 1
       continue
     }
+    // 뒤의 검사는 깨진 글자를 바꿔 읽고 0건으로 끝난다. 대상을 모으는 여기서 한 번 알린다
+    if (!isUtf8(readFileSync(path))) write(2, `경고: UTF-8 이 아니어서 제대로 읽지 못한다. 발견 0건을 통과로 보지 않는다: ${relative}\n`)
     const size = pySplitLines(readTextReplace(path)).length
     out += `  ${ljust(relative, 60)} ${rjust(String(size), 5)}\n`
     count += 1
