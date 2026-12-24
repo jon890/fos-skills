@@ -739,6 +739,8 @@ export function main(argv: string[]): number {
     const closable = (): boolean => bases.some((basis) => closeBlock(basis) === null)
     // 기능 단계 반영 하나. 닫는지를 그 동작에 담는다(settledOp)
     let advance: FeatureAdvance | null = null
+    // 닫는 이유의 안내. 닫을 때만 낸다
+    let finishNotice: string | null = null
     // 닫은 뒤에 적는 칸 기록
     let record: BoardOp[] = []
     // 이번 틱에 머지 반영을 미룬 항목(기능 검증, 마무리 진행, 다시 판정)은 끝나지 않은 단계를 갱신 필요로 알리지 않는다
@@ -1185,7 +1187,7 @@ export function main(argv: string[]): number {
                 const met = closeUnjudged(verdict, { rulesUnreadable, openPrs: openNumbers.length, activeWorker, remainingNote: hasNote(), reachedDone: got.done, allStepsDone: allStepsWillBeDone })
                 bases.push({ by: "unjudged", left: { unmet: !met } })
                 if (closable()) {
-                  out(`board-sync: ${id} 는 마지막 PR 을 판정하지 못했지만 모든 단계가 끝났고 열린 PR, 작업 중 worker, 남은 일 줄이 없어 done 으로 바꾼다`)
+                  finishNotice = `board-sync: ${id} 는 마지막 PR 을 판정하지 못했지만 모든 단계가 끝났고 열린 PR, 작업 중 worker, 남은 일 줄이 없어 done 으로 바꾼다`
                   reflect(got)
                 } else {
                   if (rulesUnreadable) out(`board-sync: ${id} 는 마지막 PR 판정 규칙을 읽지 못해 done 으로 바꾸지 않는다`)
@@ -1244,7 +1246,7 @@ export function main(argv: string[]): number {
             featureStage: feature && !stageFinished,
           },
         })
-        if (closable()) out(`board-sync: ${id} 는 단계를 모두 끝냈고 열린 PR, 워크트리, 남은 일 줄이 없어 done 으로 바꾼다`)
+        finishNotice = `board-sync: ${id} 는 단계를 모두 끝냈고 열린 PR, 워크트리, 남은 일 줄이 없어 done 으로 바꾼다`
       }
       if (autoAdvance !== null && !hold && !closable() && tagged.length === 0 && (item.status === "doing" || item.status === "wait")) {
         const statusSet = [...cmds, ...after].some((op) => op.kind === "set" && op.id === id && ["decide", "doing", "wait", "done"].includes(String(op.status)))
@@ -1292,6 +1294,7 @@ export function main(argv: string[]): number {
     // 합친 항목의 남은 일은 PR 상태를 조회하므로 닫자는 근거가 있을 때만 본다
     const request = requestItems.has(id)
     const finish = closable() && closeBlock({ by: "item", left: { request, absorbed: !request && absorbed && mergedLeft() !== null } }) === null
+    if (finish && finishNotice !== null) out(finishNotice)
     // 닫는 동작을 만드는 곳. 기능 단계 반영은 그 동작에 닫을지를 담고, 나머지는 단계 뒤에 닫는 동작 하나를 둔다
     if (advance) cmds.push(settledOp(advance, finish))
     else if (finish) after.push({ kind: "set", id, status: "done", fields: { worktree: "" } })

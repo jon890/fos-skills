@@ -262,6 +262,26 @@ test("남은 일이 있는 합친 항목은 단계를 모두 끝냈어도 닫는
   assert.doesNotMatch(got.result.stdout, /done 으로 바꾼다/)
 })
 
+test("요청에 연결돼 닫지 않는 항목은 단계를 모두 끝냈어도 닫는다고 알리지 않는다", async () => {
+  mkdirSync(join(tmp, ".orch/state/requests"), { recursive: true })
+  writeFileSync(
+    join(tmp, ".orch/state/requests/R1.json"),
+    JSON.stringify({ id: "R1", number: 1, repo: tmp, title: "연동 요청", state: "accepted", from: { repo: tmp, run: "r" }, delivery_id: "approval", board: { to: "a" }, scope_version: 2 }),
+  )
+  const item = { id: "a", title: "항목", status: "doing", details: [step("1. 구현", true)] }
+  for (const tick of [1, 2, 3]) {
+    const got = await sync([item])
+    assert.equal(got.board.a.status, "doing", `${tick}번째`)
+    assert.doesNotMatch(got.result.stdout, /done 으로 바꾼다/, `${tick}번째`)
+  }
+})
+
+test("단계를 모두 끝내 닫는 항목은 닫는 이유를 한 번 알린다", async () => {
+  const got = await sync([{ id: "a", title: "항목", status: "doing", details: [step("1. 구현", true)] }])
+  assert.equal(got.board.a.status, "done")
+  assert.equal(got.result.stdout.match(/a 는 단계를 모두 끝냈고 .* done 으로 바꾼다/g)?.length, 1)
+})
+
 // 갈래마다 하나만 남아도 닫지 않는 것. 규칙 표에서 이름이 빠지면 여기서 드러난다
 const BLOCKS: Record<keyof typeof CLOSE_RULES, string[]> = {
   review: ["wait"],
