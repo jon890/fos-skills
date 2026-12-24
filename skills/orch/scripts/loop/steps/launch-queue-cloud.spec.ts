@@ -486,6 +486,16 @@ test("터미널이 열렸는지 모르면 도는 것으로 남기고 대기 목�
 
 const request = (name: string): LaunchRequest => ({ command: "launch", spec: join(world.repo, `${name}.md`), args: ["--spec", `${name}.md`, "--name", name], cwd: world.repo })
 
+test("기다리던 지시서를 살아 있는 터미널에 직접 맡기면 그 대기 항목은 클라우드에서 시작하지 않고, 다른 항목은 그대로 둔다", async () => {
+  await queue(world.repo, wait("a"), wait("b", { registeredAt: 1_799_999_000_001 }))
+  const reuse = async () => ({ lease: null })
+  const given = await world.run(() => admitLaunch(world.repo, { ...request("a"), reuseTerminal: "term-1" }, reuse))
+  assert.deepEqual(given, { lease: null, replayed: false })
+  await tick()
+  assert.deepEqual([states(), waiting()], [["b running"], ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudReturned!, /직접 맡겼다/)
+})
+
 test("루프가 시작하는 사이에 같은 지시서를 띄우면 대기 목록이 비어 있어도 거절한다", async () => {
   await queue(world.repo, wait("a"))
   process.env.ORCH_CAPACITY_FORCE = "open"

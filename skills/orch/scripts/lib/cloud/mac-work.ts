@@ -14,12 +14,13 @@ function localBranch(repo: string, branch: string): MacWork {
   return listed.stdout.split("\n").includes(ref) ? { found: `로컬 브랜치 ${branch} 가 이미 있다. 맥에서 시작한 일일 수 있다` } : null
 }
 
-// 네트워크 없이 볼 수 있는 것. live 는 살아 있는 worker 의 지시서 목록이고, 읽지 못했으면 null 이다
-export function macWork(repo: string, spec: string, branch: string, live: Set<string> | null): MacWork {
+// 네트워크 없이 볼 수 있는 것. live 는 살아 있는 worker 의 지시서 목록을 읽는다(실패하면 null). 조회가 여러 번이라 브랜치에서 막히지 않았을 때만 부른다
+export function macWork(repo: string, spec: string, branch: string, live: () => Set<string> | null): MacWork {
   const local = localBranch(repo, branch)
   if (local) return local
-  if (live === null) return { unknown: "살아 있는 worker 의 지시서 목록을 읽지 못했다" }
-  return live.has(realPath(spec)) ? { found: "같은 지시서의 worker 가 맥에서 돌고 있다" } : null
+  const specs = live()
+  if (specs === null) return { unknown: "살아 있는 worker 의 지시서 목록을 읽지 못했다" }
+  return specs.has(realPath(spec)) ? { found: "같은 지시서의 worker 가 맥에서 돌고 있다" } : null
 }
 
 export function remoteWork(repo: string, branch: string): MacWork {

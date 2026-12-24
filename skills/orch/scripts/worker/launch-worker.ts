@@ -1576,7 +1576,7 @@ function cloudWish(a: Args, repo: string, remote: boolean): { ok: true; model: s
   ].filter(([on]) => on)
   if (given.length) return { ok: false, reason: `${given.map(([, name]) => name).join(", ")} 이(가) 있어 맥에서만 띄운다` }
   // 맥에서 이미 도는 일이면 표시하지 않는다. 읽지 못했으면 표시를 두고, 시작 직전에 루프가 다시 본다
-  const mac = spec.meta.branch ? macWork(repo, a.spec, spec.meta.branch, liveSpecPaths(a.run || null)) : null
+  const mac = spec.meta.branch ? macWork(repo, a.spec, spec.meta.branch, () => liveSpecPaths(a.run || null)) : null
   return mac && "found" in mac ? { ok: false, reason: mac.found } : { ok: true, model: spec.meta.worker.model }
 }
 
@@ -2339,6 +2339,12 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         if (!prepareReviewLaunch && settings.accountsChanged()) {
           await releaseUnstarted()
           return accountChanged()
+        }
+        // 자리를 얻은 뒤 워크트리와 Task 가 생기기 전까지는 클라우드 시작이 이 띄우기를 알아보지 못한다. 그 사이 시작했으면 여기서 멈춘다
+        const taken = cloudRefusal(retryRepo, realPath(a.spec))
+        if (taken) {
+          await releaseUnstarted()
+          return stop(`거부: 준비하는 사이 ${taken}. 만든 워크트리 ${worktree} 는 남아 있다`)
         }
         snapshot = worktreeSnapshot(worktree)
         admission.lease?.starting()

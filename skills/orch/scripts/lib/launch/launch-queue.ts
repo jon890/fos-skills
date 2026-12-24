@@ -145,6 +145,13 @@ function markCloud(row: LaunchWait, request: LaunchRequest): void {
   else if (request.cloudPending) row.cloudPending = true
 }
 
+function stayOnMac(row: LaunchWait, reason: string): void {
+  delete row.cloud
+  delete row.cloudPending
+  delete row.cloudBlocked
+  row.cloudReturned = reason
+}
+
 // 같은 작업이 클라우드에서 돌아 띄우지 않는다
 export class CloudRefused extends Error {}
 
@@ -215,7 +222,13 @@ export async function admitLaunch(repo: string, request: LaunchRequest, reserve 
   try {
     const reused = !replay && (admitted.lease === null || admitted.replacing)
     if (reused || (!replay && !cloud && !existsSync(join(pathOf("queue", repo), "launch-wait.json")))) {
-      if (cloud) await editLaunchWaits(repo, () => refuseCloud(repo, request))
+      if (cloud) {
+        await editLaunchWaits(repo, (rows) => {
+          refuseCloud(repo, request)
+          // 기다리던 같은 지시서를 살아 있는 터미널에 직접 맡겼다. 그 항목이 클라우드에서도 시작하면 같은 일이 두 곳에서 돈다
+          for (const row of rows) if (request.spec && row.spec === request.spec && !row.outcome && (row.cloud || row.cloudPending)) stayOnMac(row, "기다리는 동안 맥의 worker 에게 직접 맡겼다")
+        })
+      }
       return { ...admitted, replayed: false }
     }
     const queued = await editLaunchWaits(repo, (rows) => check(rows))
@@ -276,12 +289,7 @@ export async function keepOffCloud(repo: string, feature: { ids: string[]; issue
     !row.outcome && (row.cloud || row.cloudPending) && ((row.item !== undefined && feature.ids.includes(row.item)) || (key !== null && issueKey(row.cloud?.issue) === key) || onBranch(row))
   if (!launchWaits(repo).some(same)) return
   await editLaunchWaits(repo, (rows) => {
-    for (const row of rows.filter(same)) {
-      delete row.cloud
-      delete row.cloudPending
-      delete row.cloudBlocked
-      row.cloudReturned = "기다리는 동안 다른 맥에 넘기기로 했다"
-    }
+    for (const row of rows.filter(same)) stayOnMac(row, "기다리는 동안 다른 맥에 넘기기로 했다")
   })
 }
 

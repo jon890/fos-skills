@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { beforeEach } from "node:test"
 import { cloudRow, cloudSpec } from "../../tests/helpers/cloud-world.ts"
 import { test } from "../../tests/helpers/lock-test.ts"
-import { both, env, launch, lines, spec, state, tmp, useLaunchWorld, withWorldGit } from "../../tests/helpers/launch-worker-world.ts"
+import { both, env, hook, launch, lines, spec, state, tmp, useLaunchWorld, withWorldGit } from "../../tests/helpers/launch-worker-world.ts"
 import { editCloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
 import { editLaunchWaits, launchWaits, type LaunchWait } from "../lib/launch/launch-queue.ts"
 
@@ -84,6 +84,22 @@ test("같은 지시서가 클라우드에서 돌면 끈 저장소에서도 아�
   assert.equal(done.code, 1, both(done))
   assert.match(both(done), /거부: 같은 지시서가 클라우드에서 도는 중이다\(x, running\).*cloud-done --id x/)
   assert.deepEqual([lines("make "), waits()], [[], []])
+})
+
+test("워크트리를 준비하는 사이 같은 지시서가 클라우드에서 시작했으면 worker 를 시작하지 않는다", async () => {
+  enable()
+  env.ORCH_CAPACITY_FORCE = "open"
+  mkdirSync(join(tmp, ".orch/hooks"), { recursive: true })
+  writeFileSync(join(tmp, ".orch/hooks/before-launch.ts"), "")
+  hook("before-launch", () => {
+    running()
+    return { code: 0 }
+  })
+  const done = await start()
+  assert.equal(done.code, 1, both(done))
+  assert.match(done.stderr, /준비하는 사이 같은 지시서가 클라우드에서 도는 중이다/)
+  assert.equal(lines("make ").length, 1)
+  assert.deepEqual(lines("orca orchestration worker-start"), [])
 })
 
 test("같은 브랜치는 PR 이 열리기 전에만 거절하고, 끝난 작업의 지시서는 다시 띄울 수 있다", async () => {

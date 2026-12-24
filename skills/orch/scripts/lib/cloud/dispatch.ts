@@ -141,8 +141,8 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say): Prom
   const [problem] = cloudSpecProblems(meta, verdict.base)
   if (problem) return no(problem.text)
   // 지시서를 띄운 뒤 코디네이터의 Run 이 바뀌었을 수 있어 모든 Run 을 본다
-  const live = allLiveSpecPaths()
-  const mac = macWork(repo, row.spec!, meta.branch!, live)
+  let live: Set<string> | null = null
+  const mac = macWork(repo, row.spec!, meta.branch!, () => (live = allLiveSpecPaths()))
   if (mac) return no(macReason(mac))
   const active = siblingSpecs(row.spec!, live ?? [])
   const acked = optionValue(row.args, "--lint-ack") !== null
@@ -166,8 +166,8 @@ async function reserve(repo: string, row: LaunchWait, input: Ready, now: number)
   return await locked(lockFile(repo), () => {
     const hold = heldBy(repo, row, input.meta) ?? nameTaken(repo, row, input.meta)
     if (hold) return { ok: false as const, reason: hold }
-    // 복사본을 받는 사이 맥에서 먼저 떴을 수 있다. 잠금을 오래 쥐지 않게 원격은 다시 묻지 않고, worker 는 이 저장소의 Run 만 본다
-    const mac = macWork(repo, row.spec!, input.meta.branch!, liveSpecPaths(row.run ?? null) ?? allLiveSpecPaths())
+    // 복사본을 받는 사이 맥에서 먼저 떴을 수 있다. 잠금을 오래 쥐지 않게 원격은 다시 묻지 않고, worker 는 요청의 Run 만 본다. Run 을 모르는 요청만 모두 본다
+    const mac = macWork(repo, row.spec!, input.meta.branch!, () => (row.run ? liveSpecPaths(row.run) : allLiveSpecPaths()))
     return mac ? { ok: false as const, reason: macReason(mac) } : takeRoom(repo, row, input, now)
   })
 }
