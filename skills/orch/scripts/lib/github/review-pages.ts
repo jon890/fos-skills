@@ -48,9 +48,16 @@ export type ReviewPageFetch = (request: ReviewPageRequest) => Record<string, unk
 // branch 와 files 는 첫 리뷰 한 번으로 끝내는 PR 인지 정하는 데 쓴다(lib/review/review-once.ts)
 export type ReviewPages = { ok: true; data: ReviewNodes; open: boolean; branch?: string; files?: PrFiles } | { ok: false; wait: string }
 
+function addedOrEdited(row: Record<string, unknown>, timeline: readonly unknown[]): boolean {
+  if (typeof row.updatedAt === "string" && row.updatedAt !== row.createdAt) return true
+  return typeof row.id === "string" && !timeline.some((item) => isObject(item) && item.id === row.id)
+}
+
 export function readReviewPages(fetchPage: ReviewPageFetch, head: string): ReviewPages {
   const rows: Record<Connection, unknown[]> = { comments: [], reviews: [], reviewThreads: [], timelineItems: [] }
   const cursors = new Map<Connection, string | null>(CONNECTIONS.map((key) => [key, null]))
+  // 스레드를 끝까지 읽은 뒤의 요청에서 받은 댓글과 리뷰
+  let late: Record<string, unknown>[] = []
   let open = true
   let commits: string[] | undefined
   let reactions: ReviewNodes["reactions"]
@@ -102,6 +109,14 @@ export function readReviewPages(fetchPage: ReviewPageFetch, head: string): Revie
       else if (hasNextPage === false) cursors.delete(key)
       else return { ok: false, wait: REVIEW_LOOKUP_FAILURE }
       rows[key].push(...page.nodes)
+      if (!request.read.includes("reviewThreads")) late.push(...page.nodes)
+    }
+    // 스레드를 읽은 뒤에 달리거나 고쳐진 댓글과 리뷰가 있으면 그것과 함께 단 지적이 스레드 목록에 없을 수 있다. 스레드를 처음부터 다시 읽는다.
+    // 타임라인은 첫 요청에서 끝 쪽을 읽으므로 거기 없는 ID 는 그 뒤에 달렸거나, 읽은 쪽보다 오래된 것이다
+    if (cursors.size === 0 && late.some((row) => addedOrEdited(row, rows.timelineItems))) {
+      late = []
+      rows.reviewThreads = []
+      cursors.set("reviewThreads", null)
     }
   }
   const data = { ...(rows as Omit<ReviewNodes, "commits" | "reactions">), ...(author ? { author } : {}), ...(commits ? { commits } : {}), ...(reactions ? { reactions } : {}) }
