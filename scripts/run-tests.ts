@@ -9,7 +9,7 @@
 // 묶음 (인자가 없을 때)
 //   git 이 추적하거나 무시하지 않는 파일 가운데 *.spec.ts 를 `node --test` 한 번으로 돌고, tsc 도 함께 돈다.
 //   테스트는 tests/ 폴더 아래에 두어도, 스크립트 옆에 두어도 모은다. 판정은 test-select.ts 의 TEST_FILE 이 소유한다.
-//   node 테스트와 그 자식 프로세스는 실행별 임시 홈을 쓰고, 실행한 세션의 ORCA, ORCA_*, ORCH_* 변수를 받지 않는다(testEnv).
+//   node 테스트와 그 자식 프로세스는 실행별 임시 홈을 쓰고, 실행한 세션의 ORCA, ORCA_*, ORCH_* 변수와 에이전트 설정 폴더 변수를 받지 않는다(testEnv).
 //   실행 전후 원래 홈 보드의 내용이나 수정 시각이 달라지면 한 줄로 알리되 실패로 세지 않는다. 다른 세션이 고친 경우가 흔하다.
 //   인자를 주면 그 파일이나 glob, 폴더만 돈다(tsc 는 돌지 않는다). 폴더는 그 아래 *.spec.ts, 나머지는 node 파일이다.
 //   이름에 `[`, `*`, `?` 가 들어도 그 파일이나 폴더가 실제로 있으면 glob 으로 읽지 않는다.
@@ -286,8 +286,10 @@ function childEnv(extra: Record<string, string> = {}) {
 // node --test 에 넘기는 환경. 실행한 세션의 Orca, orch 변수(ORCA, ORCA_*, ORCH_*)와 대기열 지시(HEAVY_LOCAL)를 모두 빼고 등록 저장소 목록을 비운다.
 // 이 값이 남으면 orch 의 run-current 조회가 `orca terminal list` 로 핸들을 먼저 확인해 가짜 orca 를 한 번 더 부르거나,
 // ORCH_DIR 같은 값이 테스트를 이 맥의 실제 orch 폴더로 보낸다. Orca 터미널, 상주 루프, CI 에서 돈 테스트 환경이 같아진다.
+// 에이전트 설정 폴더(CLAUDE_CONFIG_DIR, CODEX_HOME, GROK_HOME)도 뺀다. 남으면 임시 홈을 줘도 테스트가 이 맥의 실제 대화 기록을 읽는다.
+// 상주 루프 테스트가 기록 6.7GB 를 읽어 파일 하나에 25분 넘게 걸린 적이 있다(실측 2026-12-25, 빼면 16초).
 // 이 값이 필요한 테스트는 스스로 넣는다.
-export const SESSION_ENV = /^(ORCA|ORCA_.*|ORCH_.*|HEAVY_LOCAL)$/
+export const SESSION_ENV = /^(ORCA|ORCA_.*|ORCH_.*|HEAVY_LOCAL|CLAUDE_CONFIG_DIR|CODEX_HOME|GROK_HOME)$/
 export function testEnv(base: Record<string, string | undefined>): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {}
   for (const [key, value] of Object.entries(base)) if (!SESSION_ENV.test(key)) env[key] = value

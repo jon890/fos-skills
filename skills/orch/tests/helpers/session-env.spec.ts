@@ -51,7 +51,19 @@ test("불러오면 실행한 셸의 세션 변수가 지워진다", async () => 
 })
 
 test("지우는 변수는 테스트 실행기와 같다", () => {
-  const shell = { PATH: "/bin", ORCA: "/bin/orca", ORCA_PANE_KEY: "p", ORCH_OUTPUT: "short", ORCH_DASHBOARD_REPOS: "/repo", HEAVY_LOCAL: "1", ORCAX: "x", MY_ORCH_DIR: "y" }
+  const shell = {
+    PATH: "/bin",
+    ORCA: "/bin/orca",
+    ORCA_PANE_KEY: "p",
+    ORCH_OUTPUT: "short",
+    ORCH_DASHBOARD_REPOS: "/repo",
+    HEAVY_LOCAL: "1",
+    CLAUDE_CONFIG_DIR: "/c",
+    CODEX_HOME: "/x",
+    GROK_HOME: "/g",
+    ORCAX: "x",
+    MY_ORCH_DIR: "y",
+  }
   const env: NodeJS.ProcessEnv = { ...shell }
   clearSessionEnv(env)
   assert.deepEqual(env, testEnv(shell))
