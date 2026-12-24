@@ -55,16 +55,14 @@ export const openerOf = (r: CandidateRecord): Dispatch | undefined => r.dispatch
 // 작업 도중 모델이 바뀐 실행이 있는 PR. 모델 비교 집계에서 뺀다
 export const mixedRecord = (r: { dispatches: Array<{ models?: string[] | null }> }): boolean => r.dispatches.some(mixedModels)
 
-// 첫 실행부터 머지까지의 시간에서 사용자 대기를 뺀다.
+// 첫 실행부터 머지까지의 시간에서 사용자 대기를 뺀다. 끝까지의 대기 칸이 없는 옛 기록은 준비까지의 대기를 뺀다.
+// 두 칸이 모두 없거나 읽지 못한 값이면 대기를 0 으로 보지 않고 시간도 모르는 것으로 둔다.
 export function mergeMinutes(r: CandidateRecord): Value {
   const first = Math.min(...r.dispatches.map((d) => ms(d.at)))
   const end = endOf(r)
   if (!Number.isFinite(first) || !Number.isFinite(end)) return { value: null, reason: NO_RECORD }
-  let wait = 0
-  if (Object.hasOwn(r, "minutes_waiting_user_to_end")) {
-    if (r.minutes_waiting_user_to_end == null) return { value: null, reason: NO_RECORD }
-    wait = r.minutes_waiting_user_to_end
-  } else if (typeof r.minutes_waiting_user === "number") wait = r.minutes_waiting_user
+  const wait = Object.hasOwn(r, "minutes_waiting_user_to_end") ? r.minutes_waiting_user_to_end : r.minutes_waiting_user
+  if (wait == null) return { value: null, reason: NO_RECORD }
   return { value: Math.max(0, (end - first) / 60_000 - wait) }
 }
 
