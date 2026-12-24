@@ -149,6 +149,20 @@ test("간격 설정이 없으면 2분 전에는 늘리지 않는다", async () =
   assert.match(((await reserve([row("old"), row("started")])) as { reason: string }).reason, /2분을 기다린다/)
 })
 
+test("시계를 되돌려 앞날로 남은 끝난 띄우기는 worker 자리를 계속 차지하지 않는다", async () => {
+  write({ worker_max: 1 })
+  const real = now
+  now = real + 5 * 60 * 60_000
+  const lost = await reserve([])
+  assert.ok("lease" in lost && lost.lease, JSON.stringify(lost))
+  lost.lease.starting()
+  lost.lease.finish()
+  now = real
+  const next = await reserve([])
+  assert.ok("lease" in next && next.lease, JSON.stringify(next))
+  next.lease.finish()
+})
+
 test("다른 저장소에서 먼저 등록한 요청이 있으면 나중에 등록한 요청은 양보한다", async () => {
   publishWaiting("/repo/a", { id: "a1", registeredAt: now - 10_000 }, now)
   const later = await reserve([], { turn: { repo: "/repo/b", registeredAt: now - 5_000 } })

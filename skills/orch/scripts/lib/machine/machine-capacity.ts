@@ -200,7 +200,8 @@ export async function observe(now = Date.now(), deps: Deps = {}): Promise<Observ
   return locked(lock, () => {
     const stateFile = join(dir, "state.json")
     const prev = parseState(readJson(stateFile))
-    const lastSampleAgeSec = prev ? (at - prev.lastSampleAt) / 1000 : Infinity
+    // 시계를 되돌리면 앞날의 시각이 남는다. 그만큼 떨어진 표본도 낡은 것으로 본다
+    const lastSampleAgeSec = prev ? Math.abs(at - prev.lastSampleAt) / 1000 : Infinity
     const next = decide(prev, { cpuIdlePct: idlePct, memFreePct, windowSec, lastSampleAgeSec, shortCheck }, at)
     writeFileSync(stateFile, JSON.stringify(next))
     const observed: Observed = {
@@ -225,7 +226,7 @@ function writeLog(dir: string, at: number, observed: Observed): void {
   appendFileSync(file, `${JSON.stringify(line)}\n`)
   const marker = join(dir, "log-pruned")
   const last = parsePrunedAt(readJson(marker))
-  if (at - last < LOG_PRUNE_MS) return
+  if (Math.abs(at - last) < LOG_PRUNE_MS) return
   let lines: string[] = []
   try {
     lines = readFileSync(file, "utf8").split("\n").filter(Boolean)
@@ -352,7 +353,7 @@ export async function reserveWorker(
       }
       const visible = (start.dispatch !== null && listed.has(start.dispatch)) || (start.terminal && terminals.has(start.terminal))
       const running = typeof start.identity === "string" && sameIdentity(start.identity, identity(start.pid))
-      let pendingStart = running || now - Math.max(start.startedAt ?? 0, start.at) < WORKER_START_MS
+      let pendingStart = running || Math.abs(now - Math.max(start.startedAt ?? 0, start.at)) < WORKER_START_MS
       if (!visible && start.terminal) {
         terminalList ??= (deps.terminals ?? terminalFacts)(3_000)
         // 닫힘을 확인하거나 dispatch 목록에 들어오기 전에는 이미 실행 중인 에이전트의 자리를 지킨다.

@@ -14,6 +14,7 @@ import { createHash } from "node:crypto"
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { mainCheckout } from "../git.ts"
 import { machineDir } from "./machine.ts"
 import { parseWaiting, type WaitCause, type Waiting } from "./launch-turn.schema.ts"
 
@@ -32,8 +33,10 @@ function fileOf(repo: string): string {
   return join(waitingDir(), `${createHash("sha1").update(repo).digest("hex").slice(0, 16)}.json`)
 }
 
-// head 가 null 이면 이 저장소는 기다리는 요청이 없다
-export function publishWaiting(repo: string, head: WaitingHead | null, now = Date.now()): void {
+// head 가 null 이면 이 저장소는 기다리는 요청이 없다.
+// 띄우기는 받은 --repo(워크트리나 심볼릭 링크일 수 있다)로, 루프는 주 checkout 으로 부른다. 한 저장소가 둘로 남아 자기 요청에 양보하지 않게 주 checkout 으로 맞춘다
+export function publishWaiting(given: string, head: WaitingHead | null, now = Date.now()): void {
+  const repo = mainCheckout(given)
   const file = fileOf(repo)
   if (head === null) {
     rmSync(file, { force: true })
@@ -59,11 +62,12 @@ export function publishWaiting(repo: string, head: WaitingHead | null, now = Dat
 
 // 차례를 막을 수 있는 항목인지. 머리 주석의 「양보」 를 따른다
 function blocks(entry: Waiting, now: number): boolean {
-  if (now - entry.seenAt > TURN_STALE_MS) return false
+  // 시계를 되돌리면 앞날의 시각이 남는다. 앞날이어도 기간만큼 멀면 낡은 것으로 본다
+  if (Math.abs(now - entry.seenAt) > TURN_STALE_MS) return false
   if (entry.cause === "other") return false
   if (entry.cause === "busy" && entry.busySince !== undefined && now - entry.busySince >= TURN_BUSY_MS) return false
   const tried = Number.isFinite(entry.triedAt) ? Math.max(entry.triedAt as number, entry.registeredAt) : entry.registeredAt
-  return now - tried <= TURN_IDLE_MS
+  return Math.abs(now - tried) <= TURN_IDLE_MS
 }
 
 // turn 보다 먼저 등록한 다른 저장소의 요청. 없으면 null 이다
@@ -74,6 +78,7 @@ export function earlierWaiter(turn: { repo: string; registeredAt: number }, now:
   } catch {
     return null
   }
+  const repo = mainCheckout(turn.repo)
   let best: Waiting | null = null
   for (const name of names) {
     let entry: Waiting | null
@@ -83,8 +88,8 @@ export function earlierWaiter(turn: { repo: string; registeredAt: number }, now:
       continue
     }
     if (entry === null) continue
-    if (entry.repo === turn.repo || !blocks(entry, now)) continue
-    const earlier = entry.registeredAt < turn.registeredAt || (entry.registeredAt === turn.registeredAt && entry.repo < turn.repo)
+    if (entry.repo === repo || !blocks(entry, now)) continue
+    const earlier = entry.registeredAt < turn.registeredAt || (entry.registeredAt === turn.registeredAt && entry.repo < repo)
     if (earlier && (best === null || entry.registeredAt < best.registeredAt)) best = entry
   }
   return best
