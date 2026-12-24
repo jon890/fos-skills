@@ -971,6 +971,17 @@ describe("확인한 뒤 브랜치에 생긴 커밋", () => {
     assert.equal(tipOf("feat"), made.sha)
   })
 
+  test("원격에 없는 커밋을 조회한 직후에 생긴 커밋도 확인하지 않은 것으로 보고 브랜치를 남긴다", async (t) => {
+    // 끝 커밋을 조회 뒤에 읽으면 이 커밋을 확인한 것으로 잘못 알고 지운다
+    const made = commitAfter(t, "feat", (args) => args.includes("rev-list") && args.includes("HEAD") && args.includes("--remotes"))
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "브랜치 남김 feat: 확인한 뒤 끝 커밋이 바뀌었다")
+    lacks(r.out, "deleted branch")
+    assert.notEqual(made.sha, "")
+    assert.equal(tipOf("feat"), made.sha)
+  })
+
   test("기다리는 사이에 워크트리가 다른 커밋으로 옮겨 갔으면 확인하지 않은 처음 브랜치를 남긴다", async (t) => {
     git("-C", wt, "commit", "-q", "--allow-empty", "-m", "원격에 없는 커밋")
     const local = tipOf("feat")
