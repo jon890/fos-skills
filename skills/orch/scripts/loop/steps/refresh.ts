@@ -28,9 +28,11 @@
 //        실패하면 value 가 failed 이고 `#<PR> update-branch 실패: …` 를 오류 이유로 둔다. 같은 base 에는 다시 부르지 않는다
 //     5. worker: 브랜치의 워크트리와 worker(shared.ts 머리 주석의 「worker 찾기」)가 살아 있는 dispatch 면 send-to-worker --dispatch <d> --body <글> --no-reply [--run <Run>] 으로
 //        기준 브랜치를 합쳐 한 번 push 하고, 머지 전 검사 통과 뒤 준비됨을 보내라고 알린다.
-//        보냈으면(0, 1, 4) value 가 dispatch 이고 `REFRESH-WORKER #<PR> <dispatch> 에 합치기를 보냈다…` 를 로그에 쓴다.
+//        보냈으면(0) value 가 dispatch 이고 `REFRESH-WORKER #<PR> <dispatch> 에 합치기를 보냈다…` 를 로그에 쓴다.
+//        갔는지 모르면(4 는 클라우드 세션, 124 는 시간 초과) 두 번 보내지 않게 value 는 같게 두고 `… 에 합치기가 갔는지 모른다(<이유>)…` 를 쓴다.
+//        시간 초과는 오류 이유로도 두어 코디네이터에게 알린다. 4 는 send-to-worker 의 줄이 알린다
 //        워크트리나 살아 있는 dispatch 가 없거나 send-to-worker 가 3 이면 value 가 orphan 이고 `REFRESH-ORPHAN #<PR> <이유>: <판정 이유>` 를 로그에만 쓴다.
-//        새 worker 는 띄우지 않는다. 2 면 그 틱의 최신화를 멈추고 `send-to-worker 사용법 오류`, 그 밖의 종료 코드와 worker 목록을 읽지 못한 것은
+//        새 worker 는 띄우지 않는다. 2 면 그 틱의 최신화를 멈추고 `send-to-worker 사용법 오류`, 그 밖의 종료 코드(1 은 메인 가드의 거절처럼 보내기 전에 멈춘 것이다)와 worker 목록을 읽지 못한 것은
 //        기록하지 않고 오류 이유로 둔다. 다음 틱이 다시 본다
 //     공개 지식 PR(브랜치 knowledge-public/*)은 3 의 대기 판정 전에 게시 모듈의 합치기 요청(requestBaseMerge)으로 넘기고 update 와 worker 를 하지 않는다.
 //     충돌 처리(pr-conflict)와 메시지와 기록을 합치지 않는다. 충돌한 PR 은 충돌 찾기의 clean 에 없어 이 단계에 오지 않는다.
@@ -183,7 +185,8 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
       log(`REFRESH-ORPHAN #${pr.number} ${told.why}: ${judged.reason}`)
     } else {
       used += 1
-      log(`REFRESH-WORKER #${pr.number} ${told.value} 에 합치기를 보냈다${told.why}: ${judged.reason}`)
+      log(`REFRESH-WORKER #${pr.number} ${told.value} 에 ${told.why || "합치기를 보냈다"}: ${judged.reason}`)
+      if (told.lost) errors.add(told.lost)
     }
   }
   try {
@@ -195,8 +198,15 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
 }
 
 // 최신화에 worker 판단이 필요한 PR 의 살아 있는 dispatch 에 base 합치기를 보낸다(머리 주석의 「최신화」).
-// value 는 보낸 dispatch 이거나 orphan(worker 없음)이다. error 면 기록하지 않고 다음 틱이 다시 본다
-async function tellRefresh(ctx: Context, pr: OwnPr, base: string, baseSha: string, reason: string, lookup: Lookup): Promise<{ usage?: true; error?: string; value: string; why: string }> {
+// value 는 보냈거나 갔을 수 있는 dispatch 이거나 orphan(worker 없음)이다. why 가 있으면 갔는지 모르는 것이고, lost 는 기록하면서도 알릴 오류 이유다. error 면 기록하지 않고 다음 틱이 다시 본다
+async function tellRefresh(
+  ctx: Context,
+  pr: OwnPr,
+  base: string,
+  baseSha: string,
+  reason: string,
+  lookup: Lookup,
+): Promise<{ usage?: true; error?: string; lost?: string; value: string; why: string }> {
   lookup.paths ??= worktreePaths(ctx.repo)
   const path = lookup.paths.get(pr.branch)
   if (!path) return { value: "orphan", why: "워크트리 없음" }
@@ -215,7 +225,9 @@ async function tellRefresh(ctx: Context, pr: OwnPr, base: string, baseSha: strin
   if (sent.code === 2) return { usage: true, value: "", why: "" }
   if (sent.code === 3) return { value: "orphan", why: `${dispatch} 에 보낼 수 없다(send-to-worker 종료 코드 3)` }
   if (sent.code === 0) return { value: dispatch, why: "" }
-  if (sent.code === 1 || sent.code === 4) return { value: dispatch, why: `(깨우지 못했다, 종료 코드 ${sent.code})` }
+  if (sent.timedOut)
+    return { value: dispatch, why: "합치기가 갔는지 모른다(시간 초과)", lost: `#${pr.number} 의 합치기가 ${dispatch} 에 갔는지 모른다(시간 초과). 다시 보내지 않으니 worker 를 확인한다` }
+  if (sent.code === 4) return { value: dispatch, why: "합치기가 갔는지 모른다(종료 코드 4)" }
   return { error: `#${pr.number} 를 ${dispatch} 에 보내지 못했다(send-to-worker 종료 코드 ${sent.code})`, value: "", why: "" }
 }
 
