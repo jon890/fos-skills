@@ -23,7 +23,7 @@ import { queueChecks, sortedCheckNames } from "./checks.ts"
 import { askReadiness, baseChanged, gateReasons, holdWith, loadPr, refuseMergeHold } from "./gate.ts"
 import { LimitStop, LimitWaits } from "./limit.ts"
 import type { GateReason, GhPr, Pr, StepContext } from "./model.ts"
-import { CheckStop, HeadChanged, NotReady, REJUDGE_LIMIT } from "./model.ts"
+import { CheckStop, HeadChanged, NotReady, REJUDGE_LIMIT, Stop } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
 import { docsOnly, overlapFiles, overlapsDeferred } from "./overlap.ts"
@@ -63,8 +63,77 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   }
   // 머지 뒤 원격 추적 브랜치를 갱신해야 remove-worktree.ts 가 워크트리 커밋을 원격에 있다고 본다
   git("fetch", "-q", "origin")
-  const branch = !o.keepBranch && !p.cross ? deleteBranch(stepContext, state) : { retargeted: [], deleted: false }
-  await afterMerge(stepContext, state, branch)
+  // 머지한 뒤의 한도 대기는 원격 브랜치 정리와 머지 커밋 조회를 합쳐 PR 마다 LIMIT_WAITS 번이다. 머지 요청을 보낸 뒤라 asked 다
+  const limits = new LimitWaits(stepContext, state, n, true)
+  const branch = !o.keepBranch && !p.cross ? await cleanBranch(stepContext, state, limits) : { retargeted: [], deleted: false }
+  await afterMerge(stepContext, state, branch, limits)
+}
+
+// 머지한 뒤의 GitHub 조회가 API 한도에 걸리면 judgeThroughLimits 와 같은 LimitWaits 로 기다렸다가 action 을 처음부터 다시 부른다.
+// 잠금을 쥔 채 기다린다. 뒤 PR 의 판정도 같은 계정의 같은 한도를 써서, 먼저 포기해도 뒤 PR 이 빨라지지 않는다.
+// 머지한 PR 은 보류로 바꾸지 않는다. 끝내 하지 못하면(다 기다렸거나 신호를 받았다) 이유를 돌려주고 부른 쪽이 남은 일을 알린다.
+// onFirstWait 는 처음 기다리기 전에 부른다. 기다리다 큐가 끝나도 직접 할 일이 출력에 남게 하려는 것이다
+async function afterMergeThroughLimits<T>(
+  state: StepState,
+  limits: LimitWaits,
+  what: string,
+  onFirstWait: () => void,
+  action: (waited: boolean) => T | Promise<T>,
+): Promise<{ ok: true; value: T } | { ok: false; why: string }> {
+  const n = state.p.n
+  for (let waited = false; ; waited = true) {
+    try {
+      return { ok: true, value: await withGhRateLimitErrors(async () => action(waited)) }
+    } catch (error) {
+      if (!(error instanceof GhRateLimit)) throw error
+      // 앞 단계가 대기를 다 썼으면 기다리지 않으므로 이어 한다고 알리지 않는다
+      if (!waited && !state.limitGaveUp) onFirstWait()
+      // 머지한 PR 은 기다리다 큐가 끝나도 판정하지 못해 빠진 PR 이 아니다. 대기 동안 남은 PR 에서 뺀다
+      const remaining = state.remaining
+      state.remaining = remaining.filter((pr) => pr !== Number(n))
+      try {
+        await limits.wait(error, what)
+      } catch (stopped) {
+        if (!(stopped instanceof Stop)) throw stopped
+        // Stop 의 메시지는 `<PR> <이유>` 다
+        return { ok: false, why: stopped.message.slice(n.length + 1) }
+      } finally {
+        state.remaining = remaining
+      }
+      log(`${n} 머지 뒤 처리로 ${what}한다`)
+    }
+  }
+}
+
+// 복사해 셸에 붙일 값. 브랜치 이름에는 셸이 해석하는 글자가 들 수 있다
+const quoted = (value: string) => (/^[\w./:=-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
+const repoFlag = (p: Pr) => `--repo ${quoted(`${p.apiHost}/${p.owner}/${p.repo}`)}`
+// 원격 브랜치가 머지한 HEAD 그대로일 때만 지운다. 그 뒤에 올라온 커밋이 있으면 원격이 거절한다
+const lease = (p: Pr) => `--force-with-lease=refs/heads/${p.branch}:${p.ph}`
+
+// 원격 브랜치를 정리한다. 한도에 걸리면 기다렸다가 열린 PR 조회부터 다시 한다. 앞 시도에서 base 를 옮긴 PR 번호는 이어 둔다
+async function cleanBranch(stepContext: StepContext, state: StepState, limits: LimitWaits): Promise<{ retargeted: number[]; deleted: boolean }> {
+  const p = state.p
+  const retargeted: number[] = []
+  const byHand = () => {
+    out(`  1. 이 브랜치를 base 로 둔 열린 PR 을 본다: \`gh pr list ${repoFlag(p)} --state open --base ${quoted(p.branch)} --json number,author,url\``)
+    out(`  2. 모두 내 PR 이면 base 를 옮긴다: \`gh pr edit <번호> ${repoFlag(p)} --base ${quoted(p.base)}\`. 다른 사람의 PR 이 있으면 브랜치를 남긴다`)
+    out(`  3. 원격 브랜치를 지운다: \`git push ${quoted(lease(p))} origin --delete ${quoted(p.branch)}\``)
+  }
+  const done = await afterMergeThroughLimits(
+    state,
+    limits,
+    "원격 브랜치를 정리",
+    () => {
+      out(`경고: ${p.n} 머지는 끝났다. GitHub API 한도가 풀리면 원격 브랜치 ${p.branch} 정리를 이어 한다. 그 전에 큐가 끝나면 직접 한다`)
+      byHand()
+    },
+    (waited) => deleteBranch(stepContext, state, retargeted, waited),
+  )
+  if (done.ok) return done.value
+  out(`경고: ${p.n} 머지는 끝났지만 원격 브랜치 ${p.branch} 를 정리하지 못하고 남긴다: ${done.why}. 한도가 풀린 뒤 직접 한다`)
+  byHand()
+  return { retargeted, deleted: false }
 }
 
 // 머지를 마친 PR 의 값. 머지한 뒤의 처리가 쓴다
@@ -478,10 +547,19 @@ export async function beforeMerge(stepContext: StepContext, state: StepState, pr
 }
 
 // after-merge 를 낸다. PR 은 이미 머지됐으므로 실패해도 멈추지 않고 HOOK-FAIL 줄만 남긴다(종료 코드 3)
-export async function afterMerge(stepContext: StepContext, state: StepState, branch: { retargeted: number[]; deleted: boolean }): Promise<void> {
+export async function afterMerge(stepContext: StepContext, state: StepState, branch: { retargeted: number[]; deleted: boolean }, limits: LimitWaits): Promise<void> {
   if (!state.hooks.has("after-merge")) return
   const p = state.p
-  const commit = await field(stepContext, state, p.n, "mergeCommit", '.mergeCommit.oid // ""')
+  const read = `\`gh pr view ${p.n} ${repoFlag(p)} --json mergeCommit --jq .mergeCommit.oid\``
+  const done = await afterMergeThroughLimits(
+    state,
+    limits,
+    "머지 커밋을 조회",
+    () => out(`경고: ${p.n} 머지는 끝났다. GitHub API 한도가 풀리면 after-merge 를 낸다. 그 전에 큐가 끝나면 after-merge 는 돌지 않는다. 머지 커밋은 ${read} 로 읽는다`),
+    () => field(stepContext, state, p.n, "mergeCommit", '.mergeCommit.oid // ""'),
+  )
+  if (!done.ok) out(`경고: ${p.n} 머지 커밋을 읽지 못해 after-merge 에 빈 값으로 넘긴다: ${done.why}. 직접 읽는다: ${read}`)
+  const commit = done.ok ? done.value : ""
   const input = { pr: prInput(stepContext, state), merge_commit: commit || null, remote_branch_deleted: branch.deleted, retargeted: branch.retargeted }
   try {
     if (failed(await fire("after-merge", input, eventContext(stepContext, state)))) state.notifyFailed = true
@@ -511,10 +589,10 @@ export function ownPr(stepContext: StepContext, state: StepState, pr: GhPr): boo
 }
 
 // 머지한 PR 의 원격 브랜치를 지운다. 그 브랜치를 base 로 둔 열린 PR 이 모두 내 PR 이면 먼저 머지한 PR 의 base 로 옮긴다.
-// 지우면 그 브랜치를 base 로 둔 열린 PR 이 닫히므로, 다른 사람의 PR 이 있거나 조회나 옮기기가 실패하면 남긴다
-export function deleteBranch(stepContext: StepContext, state: StepState): { retargeted: number[]; deleted: boolean } {
+// 지우면 그 브랜치를 base 로 둔 열린 PR 이 닫히므로, 다른 사람의 PR 이 있거나 조회나 옮기기가 실패하면 남긴다.
+// retargeted 에는 base 를 옮긴 PR 을 더한다. 한도를 기다린 뒤(waited)에는 그 사이 올라온 커밋을 지우지 않게 머지한 HEAD 그대로일 때만 지운다
+export function deleteBranch(stepContext: StepContext, state: StepState, retargeted: number[] = [], waited = false): { retargeted: number[]; deleted: boolean } {
   const p = state.p
-  const retargeted: number[] = []
   const kept = (why: string) => {
     log(`${p.n} ${why} ${p.branch}`)
     return { retargeted, deleted: false }
@@ -543,8 +621,9 @@ export function deleteBranch(stepContext: StepContext, state: StepState): { reta
     if (left === null || left.length > 0) return kept("다른 열린 PR 의 base 이거나 조회 실패라 남긴다")
   }
   if (stopping()) return kept(`${stopping()} 를 받아 끝내는 중이라 남긴다`)
-  const deleted = git("push", "-q", "origin", "--delete", p.branch).code === 0
+  const deleted = git("push", "-q", ...(waited ? [lease(p)] : []), "origin", "--delete", p.branch).code === 0
   if (deleted) log(`${p.n} 원격 브랜치 삭제 ${p.branch}`)
+  else if (waited) out(`경고: ${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 기다리는 동안 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
   git("fetch", "-q", "--prune", "origin")
   return { retargeted, deleted }
 }
