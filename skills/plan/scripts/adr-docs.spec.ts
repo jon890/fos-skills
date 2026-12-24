@@ -24,7 +24,12 @@ function check(root: string, args: string[] = ["check"], commands: Record<string
 }
 
 test("목록 표시나 인용 표시와 같은 줄에서 연 코드 블록 뒤도 검사한다", () => {
-  for (const block of ["1. ```bash\n   [예시](example.md)\n   ```\n", "- - ~~~\n    [예시](example.md)\n    ~~~\n", "> ```md\n> [예시](example.md)\n> ```\n"]) {
+  for (const block of [
+    "1. ```bash\n   [예시](example.md)\n   ```\n",
+    "- - ~~~\n    [예시](example.md)\n    ~~~\n",
+    "- ```md\n\t[예시](example.md)\n\t```\n",
+    "> ```md\n> [예시](example.md)\n> ```\n",
+  ]) {
     const r = check(repo({ "a.md": `${block}\n[깨짐](missing.md)\n` }))
     assert.deepEqual([r.code, r.out], [1, ["a.md:5: BROKEN_LINK missing.md"]], block)
   }

@@ -7,6 +7,9 @@ const FENCE = /^((?:\s*(?:>|(?:[-*+]|\d+[.)])(?=\s)))*)\s*(`{3,}(?!.*`)|~{3,})/
 const FENCE_END = /^\s*(`{3,}|~{3,})\s*$/
 const QUOTE = /^(?:\s*>)+/
 
+// 탭을 4칸 자리까지 늘려 센 칸 수
+const columns = (text: string) => [...text].reduce((at, char) => (char === "\t" ? at + 4 - (at % 4) : at + 1), 0)
+
 // 줄을 차례로 받아 코드 블록의 줄인지 낸다. 여는 줄이면 "open", 그 안과 닫는 줄이면 "inside", 밖이면 null 이다.
 // canOpen 이 false 면 그 줄에서 새로 열지 않는다
 export function fenceReader(): (line: string, canOpen?: boolean) => "open" | "inside" | null {
@@ -14,7 +17,7 @@ export function fenceReader(): (line: string, canOpen?: boolean) => "open" | "in
   return (line, canOpen = true) => {
     // 인용이나 목록 항목이 끝나면 그 안에서 연 펜스도 끝난다
     if (fence?.quoted && !QUOTE.test(line)) fence = null
-    if (fence && line.trim() !== "" && /^\s*/.exec(line)![0].length < fence.indent) fence = null
+    if (fence && line.trim() !== "" && columns(/^\s*/.exec(line)![0]) < fence.indent) fence = null
     if (fence) {
       const token = FENCE_END.exec(fence.quoted ? line.replace(QUOTE, "") : line)?.[1]
       if (token && token[0] === fence.token[0] && token.length >= fence.token.length) fence = null
@@ -23,7 +26,7 @@ export function fenceReader(): (line: string, canOpen?: boolean) => "open" | "in
     const open = canOpen ? FENCE.exec(line) : null
     if (!open) return null
     const quoted = open[1].includes(">")
-    fence = { token: open[2], quoted, indent: open[1] !== "" && !quoted ? open[0].length - open[2].length : 0 }
+    fence = { token: open[2], quoted, indent: open[1] !== "" && !quoted ? columns(open[0].slice(0, -open[2].length)) : 0 }
     return "open"
   }
 }

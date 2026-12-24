@@ -26,4 +26,6 @@ test("목록이나 인용과 같은 줄에서 연 코드 블록 뒤의 글은 �
 
 test("목록에서 연 코드 블록은 그 항목이 끝나면 끝난다", () => {
   assert.deepEqual(lines("- ```sh\n  npm ci\n\n글"), ["", "", "", "글"])
+  // 탭은 4칸 자리까지다. 한 칸으로 세면 블록이 일찍 끝나고 닫는 줄이 새 블록을 연다
+  for (const open of ["- ```sh", "1. ```sh", "1.\t```sh"]) assert.deepEqual(lines(`${open}\n\tnpm ci\n\t\`\`\`\n글`), ["", "", "", "글"], open)
 })
