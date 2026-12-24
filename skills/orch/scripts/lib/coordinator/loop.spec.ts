@@ -7,10 +7,10 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import type { TestContext } from "node:test"
-import { isLoopProcess, loopFile, loopStatus, recheckMs, registerRun, registeredRuns } from "./loop.ts"
+import { isLoopProcess, loopFile, tickPids, loopStatus, recheckMs, registerRun, registeredRuns } from "./loop.ts"
 import { withRun } from "../proc.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
-import { repoGit } from "../../../tests/helpers/repo-git.ts"
+import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 
 let tmp: string
 let repo: string
@@ -144,6 +144,86 @@ describe("loopStatus", () => {
       assert.equal(isLoopProcess(424245), false)
       writeState({ pid: other, tick_sec: 10, alive_at: ago(121) })
       assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `alive_at ${ago(121)} 이후 응답 없음`, recheck: true })
+    }))
+
+  test("다른 저장소의 루프가 pid 를 다시 받았으면 이 저장소의 루프가 아니고, 저장소를 알 수 없으면 루프로 본다", (t) =>
+    faked(() => {
+      const other = join(tmp, "other")
+      for (const dir of [other, repo]) mkdirSync(join(dir, ".git"), { recursive: true })
+      const command = (args: string) => `node /x/orch-loop.ts ${args} --foreground`
+      fakeProcesses(t, { 1001: command(`--repo ${repo} --run r`), 1002: command(`--repo ${other}`), 1003: command("--repo ."), 1004: command(`--repo ${tmp}/none`) })
+      const verdicts = [1001, 1002, 1003, 1004].map((pid) => isLoopProcess(pid, { repo, since: Number.NaN }))
+      assert.deepEqual(verdicts, [true, false, true, true])
+    }))
+
+  test("git 이 저장소를 찾지 못하면 다른 저장소로 보지 않고 루프로 본다. 워크트리의 .git 만 지워졌거나 git 이 잠깐 실패한 때다", (t) => {
+    mkdirSync(join(repo, ".git"))
+    const [broken, linked] = [join(tmp, "broken"), join(tmp, "linked")]
+    mkdirSync(broken)
+    linkedWorktree(repo, linked)
+    const command = (dir: string) => `node /x/orch-loop.ts --repo ${dir} --foreground`
+    fakeProcesses(t, { 1001: command(broken), 1002: command(linked), 1003: command(repo) })
+    const judge = (pid: number, own: string) => isLoopProcess(pid, { repo: own, since: Number.NaN })
+    assert.equal(
+      faked(() => judge(1001, repo)),
+      true,
+      ".git 이 없는 폴더",
+    )
+    // git 이 모두 실패한다. 연결된 워크트리의 주 checkout 을 알 수 없다
+    const noGit: Runner = (argv, opts) => (argv[0] === "git" ? { code: 128, stdout: "", stderr: "fatal\n", timedOut: false } : runner(argv, opts))
+    assert.deepEqual(
+      withRun(noGit, () => [judge(1002, repo), judge(1003, linked)]),
+      [true, true],
+      "git 실패",
+    )
+  })
+
+  test("루프가 떠 있던 시각보다 늦게 시작한 프로세스는 pid 를 다시 받은 것이라 그 루프가 아니다", (t) =>
+    faked(() => {
+      const started = "Thu Dec 24 01:00:00 2026"
+      fakeProcesses(t, { 1001: `${started} node /x/orch-loop.ts --repo ${repo} --foreground` })
+      const at = Date.parse(`${started} UTC`)
+      assert.equal(isLoopProcess(1001, { repo, since: at + 1_000 }), true)
+      assert.equal(isLoopProcess(1001, { repo, since: at - 3_600_000 }), false)
+    }))
+
+  test("잠금보다 늦게 시작한 것으로 보여도 loop.json 의 pid 가 같고 alive_at 이 시작 뒤면 산 루프다. 다른 pid, 시작 전의 alive_at, 다른 저장소는 아니다", (t) =>
+    faked(() => {
+      const other = join(tmp, "other")
+      for (const dir of [other, repo]) mkdirSync(join(dir, ".git"), { recursive: true })
+      const started = "Sun Oct 25 10:00:00 2026"
+      const at = Date.parse(`${started} UTC`)
+      const row = (dir: string) => `${started} node /x/orch-loop.ts --repo ${dir} --foreground`
+      fakeProcesses(t, { 1001: row(repo), 1002: row(other) })
+      const judge = (pid: number, fields: Record<string, unknown>) => {
+        writeState(fields)
+        return isLoopProcess(pid, { repo, since: at - 3_600_000 })
+      }
+      const after = new Date(at + 1_000).toISOString()
+      assert.deepEqual(
+        [
+          judge(1001, { pid: 1001, alive_at: after }),
+          judge(1001, { pid: 1003, alive_at: after }),
+          judge(1001, { pid: 1001, alive_at: new Date(at - 1_000).toISOString() }),
+          judge(1002, { pid: 1002, alive_at: after }),
+        ],
+        [true, false, false, false],
+      )
+    }))
+
+  test("앞 루프가 남긴 틱은 이 저장소의 --tick 만 고른다", () =>
+    faked(() => {
+      const other = join(tmp, "other")
+      mkdirSync(other)
+      const loop = "node /x/orch-loop.ts --repo"
+      const list = [
+        `${loop} ${repo} --run r --tick --tick-number 3 --fast`,
+        `${loop} ${repo} --run r --foreground`,
+        `${loop} ${other} --tick --tick-number 3`,
+        `node other.ts --repo ${repo} --tick`,
+        `${loop} ${repo} --tick --tick-number 1 --slow`,
+      ].map((command, pid) => ({ pid, command }))
+      assert.deepEqual(tickPids(list, repo), [0, 4])
     }))
 
   test("recheckMs 는 ORCH_LOOP_ALIVE_SEC 에 5초를 더하고, 값이 없거나 양수가 아니면 30초에 더한다", () => {

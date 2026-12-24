@@ -59,7 +59,7 @@ export type CloudRecord = {
   run: string | null
   ci: CloudCi | null
   // 보낸 알림. 보내지 못하면 적지 않는다
-  notified: { start?: true; ci?: true; overdue?: true; failed?: true }
+  notified: { start?: true; ci?: true; ciWait?: true; quiet?: true; overdue?: true; failed?: true }
   // 기한이 지난 뒤 닫힌 PR 까지 든 목록에서 PR 을 찾지 못한 마지막 시각
   closedCheckedAt?: number
   // PR 을 모르는 동안 이 작업의 것이 아니라고 본 PR 번호. 열린 목록에 있었거나 닫힌 PR 까지 든 목록과 대조했다. 머지돼도 다시 조회하지 않는다

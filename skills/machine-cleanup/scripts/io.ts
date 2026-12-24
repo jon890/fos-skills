@@ -121,6 +121,8 @@ export type RunResult = { code: number; stdout: string; stderr: string; failure:
 export type RunOptions = { cwd?: string; env?: NodeJS.ProcessEnv; timeoutSec?: number; closeStdin?: boolean; mergeStderr?: boolean }
 
 const STRICT = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+// ps 는 남의 프로세스 명령줄을 그대로 낸다. 깨진 글자가 든 프로세스 하나 때문에 조사가 멈추지 않게 바꿔 읽는다
+const LOSSY = new TextDecoder("utf-8", { ignoreBOM: true })
 
 export function runText(argv: string[], opts: RunOptions = {}): RunResult {
   const command = opts.mergeStderr ? ["/bin/sh", "-c", 'exec "$@" 2>&1', "sh", ...argv] : argv
@@ -147,10 +149,11 @@ export function runText(argv: string[], opts: RunOptions = {}): RunResult {
       message: osErrorMessage(done.error, opts.cwd !== undefined && code === "ENOENT" && opts.cwd !== "" && !statOk(opts.cwd) ? opts.cwd : argv[0]),
     }
   }
+  const decoder = argv[0] === "ps" ? LOSSY : STRICT
   return {
     code: returncode(done),
-    stdout: normalizeNewlines(STRICT.decode(done.stdout)),
-    stderr: normalizeNewlines(STRICT.decode(done.stderr)),
+    stdout: normalizeNewlines(decoder.decode(done.stdout)),
+    stderr: normalizeNewlines(decoder.decode(done.stderr)),
     failure: null,
     message: "",
   }

@@ -7,7 +7,7 @@ description: |
   worker PR 의 머지 뒤 워크트리, 브랜치 정리는 `orch` 가 맡는다. 이 스킬은 orch 가 띄운 워크트리를 지우지 않는다.
   하네스 지침(CLAUDE.md, 스킬 문서) 정리는 `harness-cleanup` 이 맡는다.
 metadata:
-  version: "0.8.2"
+  version: "0.9.0"
 ---
 
 # machine-cleanup
@@ -53,7 +53,7 @@ node "$SKILL_DIR/scripts/overlay_path.ts"
 
 | 단계 | 이름 | 통과 조건 | reference |
 | --- | --- | --- | --- |
-| 1 | 조사 | 조사 스크립트가 모두 종료 코드 0 으로 끝났고(`survey_docker.ts` 가 1 이면 실패한 런타임을 조사하지 않았다고 적는다), 정리 전 수치를 적어 두었다. 꺼진 런타임은 조사하지 않았다고 적고 VM 디스크 크기를 확인했다 | `references/runtimes.md` |
+| 1 | 조사 | 조사 스크립트가 모두 종료 코드 0 으로 끝났고(`survey_docker.ts` 가 1 이면 실패한 런타임을, `survey_gradle.ts` 가 1 이면 Gradle 을 조사하지 않았다고 적는다), 정리 전 수치를 적어 두었다. 꺼진 런타임은 조사하지 않았다고 적고 VM 디스크 크기를 확인했다 | `references/runtimes.md` |
 | 2 | 후보 분류 | 모든 후보에 크기와 등급(안전 / 확인 필요 / 유지)이 붙었다 | `references/targets.md` |
 | 3 | 승인 | 사용자가 묶음별로 고른 답이 있다. 꺼진 런타임을 켤지와 Docker 정리를 런타임마다 따로 물었다 | |
 | 4 | 실행 | 승인한 묶음의 명령만 돌렸고 각 명령의 종료 코드와 확보량을 기록했다. 승인한 런타임만 켰다 | `references/targets.md`, `references/git-and-sessions.md` |
@@ -68,7 +68,7 @@ node "$SKILL_DIR/scripts/overlay_path.ts"
 node "$SKILL_DIR/scripts/survey_system.ts" --trash-json-out "$TRASH"
 node "$SKILL_DIR/scripts/container_runtimes.ts" --json-out "$RUNTIMES"
 node "$SKILL_DIR/scripts/survey_docker.ts" "$RUNTIMES" --out-dir "$DOCKER_DIR"
-node "$SKILL_DIR/scripts/survey_sessions.ts" --json-out "$ORPHANS"
+node "$SKILL_DIR/scripts/survey_sessions.ts" --json-out "$ORPHANS" --process-json-out "$PROCS"
 node "$SKILL_DIR/scripts/survey_git.ts" --json-out "$SURVEY"
 node "$SKILL_DIR/scripts/survey_gradle.ts"
 node "$SKILL_DIR/scripts/survey_plugin_cache.ts" --json-out "$PLUGINS"

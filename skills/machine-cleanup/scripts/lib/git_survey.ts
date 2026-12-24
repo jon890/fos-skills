@@ -5,6 +5,7 @@
 
 import { gitRun, runText, write } from "../io.ts"
 import { pyHead, pySplitLines, pyStrCompare, pyStrip } from "../kit/py.ts"
+import { nestedGitProblem } from "./nested_git.ts"
 import { expanduser, isDir, loadJson, osJoin, parsePyInt, pyResolve, pyTime, walk } from "../pylike.ts"
 
 export const DEFAULT_GH_TIMEOUT = 20
@@ -17,6 +18,46 @@ const BASE_CANDIDATES = ["origin/main", "origin/master", "main", "master"]
 const KEEP_BRANCHES = new Set(["main", "master", "develop", "alpha", "beta"])
 
 type Json = Record<string, any>
+
+// 조회가 실패한 값. 0 이나 "없음" 으로 다루지 않으므로 제거 후보에서 빠진다
+export const UNKNOWN = "확인하지 못함"
+
+// 분류가 "유지" 여도 확인하지 못한 것이 있으면 보고에 남긴다
+export const reportWorktree = (w: Json): boolean => w.class !== "유지" || w.pr_state === "error" || w.dirty === UNKNOWN || w.stash === UNKNOWN
+
+// 도구가 통째로 다시 만드는 폴더. 안의 파일은 이름을 보지 않는다
+const REBUILT_DIRS = new Set(["node_modules", ".venv", "venv", "__pycache__", ".gradle", ".next", ".mypy_cache", ".dart_tool", ".terraform", ".tox", "vendor", "coverage"])
+// 빌드 결과 폴더. 안에서는 일부러 `.env` 류만 본다. 빌드가 복사한 설정 파일까지 보면 빌드한 워크트리가 거의 다 남는다. `.env` 류는 배포 폴더로 쓰며 사람이 넣었을 수 있다
+const OUTPUT_DIRS = new Set(["build", "dist", "out", "target"])
+const ENV_RE = /^\.env|\.env$/i
+// 안의 파일을 이름과 상관없이 설정으로 보는 폴더
+const SETTINGS_DIR_RE = /^(?:\.?secrets?|\.?credentials?|\.envs|\.env\..+|\.aws|\.kube|\.ssh|\.gnupg)$/i
+// 사람이 채운 값이 들어 다시 만들 수 없는 설정 파일로 보이는 이름
+const SETTINGS_RE =
+  /^(?:\.dev\.vars.*|\.npmrc|\.netrc|\.pypirc|\.pgpass|\.?htpasswd|\.?tokens?(?:\.txt)?|.*firebase[-_]adminsdk.*\.json|.+\.local|(?:.*[._-])?(?:config|settings|application|local|auth|tokens?|service[-_]?account)(?:[._-].*)?\.(?:jsonc?|ya?ml|toml|properties|ini|conf|cfg|xml|py|md|[cm]?[jt]s)|(?:.*[._-])?(?:credentials?|secrets?|kube-?config)(?:[._-].*)?|.+\.(?:pem|key|p12|pfx|jks|keystore|tfvars|tfstate)|id_(?:rsa|ed25519|ecdsa))$/i
+
+export function isSettingsPath(path: string): boolean {
+  const parts = path.split("/").filter(Boolean)
+  const name = parts.pop() ?? ""
+  if (parts.some((p) => REBUILT_DIRS.has(p))) return false
+  if (ENV_RE.test(name)) return true
+  if (parts.some((p) => OUTPUT_DIRS.has(p))) return false
+  return SETTINGS_RE.test(name) || parts.some((p) => SETTINGS_DIR_RE.test(p))
+}
+
+// 워크트리에서 git 이 무시하는 설정 파일. `git worktree remove` 는 무시된 파일을 말없이 지운다. 목록을 읽지 못하면 null
+export function ignoredSettings(worktree: string): string[] | null {
+  const done = gitRun(worktree, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], { timeoutSec: 120 })
+  return done.code === 0 ? done.stdout.split("\0").filter((p) => p && isSettingsPath(p)) : null
+}
+
+// 워크트리를 지우면 되살릴 수 없는 것이 함께 지워지는 이유. 없으면 null
+export function worktreeLoss(worktree: string): string | null {
+  const settings = ignoredSettings(worktree)
+  if (settings === null) return "git 이 무시하는 파일을 확인하지 못함"
+  if (settings.length) return `git 이 무시하는 설정 파일이 있다(${settings.join(", ")}). 옮기거나 지운 뒤 다시 돌린다`
+  return nestedGitProblem(worktree, { ownGit: true })
+}
 
 export type Worktree = { path: string; branch: string | null; head: string | null; prunable: boolean; detached: boolean }
 
@@ -176,7 +217,8 @@ export function surveyRepo(repo: string, cwds: Set<string> | null, orca: Set<str
   const allBranches = parseBranches(git(repo, "for-each-ref", "refs/heads", `--format=${BRANCH_FORMAT}`).stdout)
   const gone = new Set(allBranches.filter((b) => b.upstream_gone).map((b) => b.name))
   const hasUpstream = new Set(allBranches.filter((b) => b.has_upstream).map((b) => b.name))
-  const stashes = parseStashBranches(git(repo, "stash", "list", "--format=%gs").stdout)
+  const stashList = git(repo, "stash", "list", "--format=%gs")
+  const stashes = stashList.code === 0 ? parseStashBranches(stashList.stdout) : null
   const prCache = new Map<string, string | null>()
 
   // --check-prs 일 때 머지 판정이 안 됐고 upstream 이 있는 브랜치만 gh 로 묻고 끝 커밋을 대조한다. 결과는 저장소 안에서 재사용한다
@@ -195,9 +237,10 @@ export function surveyRepo(repo: string, cwds: Set<string> | null, orca: Set<str
   for (const wt of wts.slice(1)) {
     const entry: Json = { path: wt.path, branch: wt.branch, tip: wt.head, prunable: wt.prunable, orca: orca === null ? null : orca.has(pyResolve(wt.path)) }
     if (!wt.prunable) {
-      entry.dirty = pySplitLines(git(wt.path, "status", "--porcelain").stdout).filter((l) => l).length
-      entry.stash = wt.branch ? (stashes.get(wt.branch) ?? 0) : 0
-      entry.in_use = cwds === null ? "확인하지 못함" : inUse(wt.path, cwds)
+      const status = git(wt.path, "status", "--porcelain")
+      entry.dirty = status.code === 0 ? pySplitLines(status.stdout).filter((l) => l).length : UNKNOWN
+      entry.stash = stashes === null ? UNKNOWN : wt.branch ? (stashes.get(wt.branch) ?? 0) : 0
+      entry.in_use = cwds === null ? UNKNOWN : inUse(wt.path, cwds)
       entry.merged = Boolean(wt.branch) && git(repo, "merge-base", "--is-ancestor", wt.branch!, base).code === 0
       const ahead = wt.branch ? git(repo, "rev-list", "--count", `${base}..${wt.branch}`) : null
       entry.ahead = ahead && ahead.code === 0 ? parsePyIntOrZero(ahead.stdout.trim()) : null

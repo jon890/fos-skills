@@ -5,9 +5,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
-import { alive, cwdHolders, identity, sameIdentity } from "./process.ts"
-import { withRun } from "./proc.ts"
-import type { RunResult } from "./proc.ts"
+import { alive, cwdHolders, identity, sameIdentity, sameProcess, withPidTable } from "./process.ts"
+import { childEnv, withRun } from "./proc.ts"
+import type { Runner, RunResult } from "./proc.ts"
 
 let tmp: string
 
@@ -47,49 +47,24 @@ describe("alive", () => {
 })
 
 describe("프로세스 식별", () => {
-  // ps 처럼 받은 TZ 로 시작 시각을 쓴다. 프로세스는 2026-12-14 00:00 UTC 에 시작했다
-  const ps = (_argv: string[], opts: { env?: NodeJS.ProcessEnv } = {}) =>
-    result({ stdout: `Mon Dec 14 ${{ UTC0: "00", "Asia/Seoul": "09" }[opts.env?.TZ ?? process.env.TZ ?? "UTC0"]}:00:00 2026 node finish-pr.ts 77\n` })
-
-  function inShell<T>(tz: string, action: () => T): T {
-    const before = process.env.TZ
-    process.env.TZ = tz
-    try {
-      return withRun(ps, action)
-    } finally {
-      if (before === undefined) delete process.env.TZ
-      else process.env.TZ = before
-    }
-  }
-
-  test("셸의 시간대로 읽는 저장 형식을 바꾸지 않는다. 옛 버전은 글자가 같아야 살아 있다고 본다", () => {
+  test("저장 형식을 바꾸지 않는다. 옛 버전은 글자가 같아야 살아 있다고 본다", () => {
     const seen: unknown[] = []
-    withRun(
+    const line = "Mon Dec 14 09:00:00 2026 node finish-pr.ts 77"
+    const saved = withRun(
       (argv, opts) => {
         seen.push([argv.slice(1), opts?.env])
-        return ps(argv, opts)
+        return result({ stdout: `${line}\n` })
       },
       () => identity(process.pid),
     )
-    assert.deepEqual(seen, [[["-p", String(process.pid), "-o", "lstart=", "-o", "command="], { LC_ALL: "C" }]])
-    assert.equal(
-      inShell("Asia/Seoul", () => identity(process.pid)),
-      "Mon Dec 14 09:00:00 2026 node finish-pr.ts 77",
-    )
+    assert.equal(saved, line)
+    // TZ 를 지워 시스템 시간대로 읽는다. UTC 같은 고정 시간대를 넣으면 옛 버전이 저장하는 값과 글자가 달라진다
+    assert.deepEqual(seen, [[["-p", String(process.pid), "-o", "lstart=", "-o", "command="], { LC_ALL: "C", TZ: undefined }]])
   })
 
-  test("시간대가 다른 셸이 읽은 값끼리도 같은 프로세스로 본다", () => {
-    const saved = inShell("Asia/Seoul", () => identity(process.pid))
-    assert.ok(saved)
-    assert.equal(
-      sameIdentity(
-        saved,
-        inShell("UTC0", () => identity(process.pid)),
-      ),
-      true,
-    )
+  test("가장 먼 두 시간대로 적힌 값끼리도 같은 프로세스로 본다", () => {
     // 로스앤젤레스와 서울은 17시간, 가장 먼 두 시간대(UTC-12 와 UTC+14)는 26시간 차이다
-    assert.equal(sameIdentity(saved, "Sun Dec 13 16:00:00 2026 node finish-pr.ts 77"), true)
+    assert.equal(sameIdentity("Mon Dec 14 09:00:00 2026 node finish-pr.ts 77", "Sun Dec 13 16:00:00 2026 node finish-pr.ts 77"), true)
     assert.equal(sameIdentity("Sun Dec 13 12:00:00 2026 node finish-pr.ts 77", "Mon Dec 14 14:00:00 2026 node finish-pr.ts 77"), true)
   })
 
@@ -177,4 +152,33 @@ test("캐시 잠금 확인은 ESRCH 만 종료로 보고 알 수 없는 오류�
     throw errno("ESRCH")
   })
   assert.equal(alive(4242, { keepOnUnknownError: true }), false)
+})
+
+// 받은 TZ 로 시작 시각을 적는 ps. TZ 가 없으면 이 맥의 시간대를 쓴다
+const ps: Runner = (_argv, opts = {}) => ({ code: 0, stdout: `시작 시각(${childEnv(opts.env)?.TZ ?? "맥의 시간대"}) node a.ts\n`, stderr: "", timedOut: false })
+
+test("부르는 쪽의 TZ 가 달라도 같은 프로세스를 같은 값으로 읽고, TZ 없이 저장한 옛 값과 같다", (t) => {
+  const saved = process.env.TZ
+  t.after(() => {
+    if (saved === undefined) delete process.env.TZ
+    else process.env.TZ = saved
+  })
+  const read = (tz?: string) => {
+    if (tz === undefined) delete process.env.TZ
+    else process.env.TZ = tz
+    return withRun(ps, () => identity(process.pid))
+  }
+  // 옛 버전은 부르는 쪽의 TZ 를 그대로 물려주었다. 보통은 TZ 가 없어 맥의 시간대로 저장돼 있다
+  const old = "시작 시각(맥의 시간대) node a.ts"
+  assert.deepEqual([read(), read("UTC"), read("America/New_York")], [old, old, old])
+})
+
+test("ps 가 실패한 동안에는 같은 프로세스로 보되 기억하지 않아, 다음에 읽은 시작 시각으로 다시 쓰인 pid 를 알아본다", () => {
+  const started = Date.parse("Thu Dec 24 01:00:00 2026 UTC")
+  let fails = true
+  const answer: Runner = () => (fails ? { code: 1, stdout: "", stderr: "ps: 실패\n", timedOut: false } : { code: 0, stdout: "Thu Dec 24 01:00:00 2026\n", stderr: "", timedOut: false })
+  const ask = () => withPidTable({ signal: () => {} }, () => withRun(answer, () => sameProcess(4243, started - 3_600_000)))
+  assert.equal(ask(), true)
+  fails = false
+  assert.equal(ask(), false)
 })

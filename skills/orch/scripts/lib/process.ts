@@ -40,12 +40,12 @@ export function signal(pid: number, sig: NodeJS.Signals | 0): void {
 
 // pid 의 시작 시각과 명령줄. pid 가 다른 프로세스에 다시 쓰였는지 구분하는 데 쓴다(큐 잠금, PR 실행권).
 // 죽었으면 null 이고, 살아 있는데 읽지 못하면 던진다. 읽지 못한 것을 죽음으로 보면 살아 있는 쪽의 잠금을 회수한다
-// 시작 시각은 부르는 셸의 시간대로 쓴다. 이 형식을 바꾸지 않는다. 옛 버전은 저장된 값과 글자가 같아야 살아 있다고 보므로,
+// 시작 시각은 시스템 시간대로 쓴다(셸의 TZ 는 지운다). 이 형식을 바꾸지 않는다. 옛 버전은 저장된 값과 글자가 같아야 살아 있다고 보므로,
 // 형식을 바꾸면 옛 버전을 쓰는 세션이 새 버전의 잠금을 회수해 머지 큐와 마무리가 두 개씩 돈다.
-// 시간대가 다른 셸이 저장한 값일 수 있으니 `===` 대신 sameIdentity 로 비교한다
+// 옛 버전이 TZ 가 다른 셸에서 저장했거나 그 뒤 시스템 시간대가 바뀌었을 수 있으니 `===` 대신 sameIdentity 로 비교한다
 export function identity(pid: number): string | null {
   if (!alive(pid)) return null
-  const read = run([process.env.PS || "ps", "-p", String(pid), "-o", "lstart=", "-o", "command="], { env: { LC_ALL: "C" } })
+  const read = run([process.env.PS || "ps", "-p", String(pid), "-o", "lstart=", "-o", "command="], { env: { LC_ALL: "C", TZ: undefined } })
   if (read.code !== 0 || !read.stdout.trim()) {
     if (!alive(pid)) return null
     throw new Error(`pid ${pid} 의 시작 시각과 명령줄을 읽지 못했다`)
@@ -59,7 +59,7 @@ const QUARTER_MS = 15 * 60_000
 const MAX_OFFSET_MS = 26 * 60 * 60_000
 
 // 저장해 둔 identity 값 saved 가 지금 읽은 값 now 와 같은 프로세스인지. now 가 null(죽었다)이면 false 다.
-// 두 값의 시작 시각은 각각 읽은 셸의 시간대이고, 어느 시간대인지는 적혀 있지 않다. 명령줄이 같고 시각 차이가 시간대 차이로
+// 두 값의 시간대가 다를 수 있고(identity 의 주석), 어느 시간대인지는 적혀 있지 않다. 명령줄이 같고 시각 차이가 시간대 차이로
 // 설명되면(15분의 배수, 26시간까지) 같은 프로세스로 본다. 잘못 다르다고 보면 같은 일이 두 번 돈다
 export function sameIdentity(saved: string, now: string | null): boolean {
   if (now === null) return false
@@ -99,7 +99,9 @@ export function sameProcess(pid: number, origin: number): boolean {
   } catch {
     /* 확인하지 못했다 */
   }
-  if (started !== null && started > origin + START_SLACK_MS) return false
+  // 읽지 못한 것은 기억하지 않는다. 다음에 읽었을 때 다른 프로세스로 드러날 수 있다
+  if (started === null) return true
+  if (started > origin + START_SLACK_MS) return false
   confirmed.add(key)
   return true
 }

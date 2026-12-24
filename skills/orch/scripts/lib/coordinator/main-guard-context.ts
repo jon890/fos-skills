@@ -11,9 +11,10 @@ import { run as execute } from "../proc.ts"
 
 export const LOOP_CALLER_ENV = "ORCH_LOOP_CALLER"
 
+// 틱과 자식의 TZ 가 달라도 같은 값으로 읽게 부르는 쪽의 TZ 는 물려주지 않는다(lib/process.ts 의 identity 와 같다)
 function processInfo(pid: number): { parent: number; identity: string } | null {
   if (!Number.isInteger(pid) || pid < 1) return null
-  const got = execute(["ps", "-p", String(pid), "-o", "ppid=", "-o", "lstart=", "-o", "command="], { env: { LC_ALL: "C" } })
+  const got = execute(["ps", "-p", String(pid), "-o", "ppid=", "-o", "lstart=", "-o", "command="], { env: { LC_ALL: "C", TZ: undefined } })
   const row = got.code === 0 ? got.stdout.trim().match(/^(\d+)\s+(.+)$/) : null
   return row ? { parent: Number(row[1]), identity: row[2] } : null
 }

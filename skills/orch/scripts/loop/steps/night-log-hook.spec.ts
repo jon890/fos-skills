@@ -13,7 +13,7 @@ import { throughEntry } from "../../../tests/helpers/entry-start.ts"
 import { hookOutput } from "../../../hooks/night-log-morning.ts"
 import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
-import { nightDate, readProgress, recordPath, renderRecord } from "../../lib/records/night-log.ts"
+import { nightDate, readProgress, recordPath, renderRecord, withProgress } from "../../lib/records/night-log.ts"
 import { nightLogLines } from "../../doctor/orch-doctor.ts"
 import { nightLogTick } from "./night-log.ts"
 import { addCandidate } from "../../lib/records/knowledge.ts"
@@ -235,6 +235,38 @@ describe("상주 루프 알림", () => {
     assert.match(sent[0].text, /orch night morning/)
     assert.equal(readProgress(repo).loopNotifiedOn, today())
     assert.deepEqual(nightLogTick(repo, "R", new Date(Date.now() + DAY), send), { sent: true })
+  })
+
+  test("전송이 30초를 넘겨도 다른 실행이 잠금을 넘겨받지 못해 같은 알림이 두 번 나가지 않는다", () => {
+    process.env.ORCH_DIR = join(repo, ".orch")
+    writeRecord(yesterday())
+    let sent = 0
+    const send = () => {
+      sent++
+      if (sent > 1) return { ok: true as const }
+      // 전송이 170초 걸린 것처럼 잠금의 시각을 되돌리고, 그사이 다른 실행이 같은 알림을 보내려 한다
+      const old = new Date(Date.now() - 170_000)
+      utimesSync(join(repo, ".orch", "state", "night-log.json.lock"), old, old)
+      assert.throws(() => withProgress(repo, () => assert.fail("전송 중인 잠금을 넘겨받았다"), 0), /잡지 못했다/)
+      return { ok: true as const }
+    }
+    assert.deepEqual(nightLogTick(repo, "R", new Date(), send), { sent: true })
+    assert.equal(sent, 1)
+  })
+
+  test("일하는 사이 다른 실행이 잠금을 넘겨받았으면 그 실행의 진행 표시를 덮어쓰지 않는다", () => {
+    process.env.ORCH_DIR = join(repo, ".orch")
+    withProgress(repo, (io) => io.write({ ...io.read(), notifiedOn: "2026-01-01" }))
+    assert.throws(
+      () =>
+        withProgress(repo, (io) => {
+          const seen = io.read()
+          writeFileSync(join(repo, ".orch", "state", "night-log.json.lock"), "1-other")
+          io.write({ ...seen, notifiedOn: "2026-12-24" })
+        }),
+      /다른 실행이 잠금을 넘겨받아/,
+    )
+    assert.equal(readProgress(repo).notifiedOn, "2026-01-01")
   })
 
   test("보내지 못하면 날짜를 적지 않아 다음 틱이 다시 보낸다", () => {

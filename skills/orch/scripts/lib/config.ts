@@ -5,12 +5,13 @@
 // docker 절은 lib/cleanup/docker.ts 의 dockerRules 가 읽는다.
 //
 // 판정:
-//   - 파일이 없으면 빈 객체다
+//   - 파일도 링크도 없으면 빈 객체다. 끊긴 링크나 열 수 없는 파일은 없는 것으로 보지 않고 ConfigError 다
 //   - JSON 이 깨졌거나, 최상위가 객체가 아니거나, 모르는 최상위 절이 있거나, 절이 객체가 아니면 ConfigError 다
 //     모르는 최상위 절도 막는 것은 절 이름의 오타(queu)가 조용히 무시되지 않게 하려는 것이다
 //   - 절 안의 키는 명령이 타입 구역(core/config-zone.ts 의 readKeys, rawSection)으로 읽는다. 아는 키는 키 정의 표(core/config-keys.ts)가 갖고,
 //     모르는 키가 있으면 ConfigError 다
 // 명령은 ConfigError 를 사용법 오류(종료 코드 2)로 바꾼다.
+// updateConfig 는 링크를 따라간 실제 파일에 원래 권한으로 쓴다.
 // readConfigFile 은 검사 없이 읽는다(파일 없음, 깨진 JSON 과 값을 구분해 돌려준다). orch doctor 가 쓴다.
 //
 // REMOVED_CONFIG_KEYS 는 orch 5.2.0 에서 지운 키다. 실행 전에 거부하고 핸들러로 옮기는 명령을 알린다.
@@ -20,19 +21,28 @@ import { isObject } from "../core/json.ts"
 import { SECTIONS } from "../core/config.ts"
 import { ConfigError, RemovedConfigError, REMOVED_CONFIG_KEYS, REMOVED_SECTIONS } from "../core/config.ts"
 import type { Config } from "../core/config.ts"
-import { readFileSync } from "node:fs"
+import { chmodSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { resolve } from "node:path"
 import { orchWord } from "./commands.ts"
-import { isFile } from "./fs.ts"
 import { ensure, pathOf } from "./paths.ts"
 import { shQuote } from "./py.ts"
 import { withFileLock, type LockOptions } from "../../../../modules/file-lock.ts"
+
+// 파일이나 링크가 있는지. 확인하지 못하면 있다고 보고, 까닭은 이어지는 읽기가 알린다
+function present(file: string): boolean {
+  try {
+    lstatSync(file)
+    return true
+  } catch (e) {
+    return !["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "")
+  }
+}
 
 // opts.file 이 없으면 <orch 루트>/config.json 이다. 상대경로 file 은 작업 디렉터리 기준이다.
 
 export function loadConfig(repo: string, opts: { file?: string } = {}): Config {
   const file = opts.file ? resolve(opts.file) : pathOf("config", repo)
-  if (!isFile(file)) return {}
+  if (!present(file)) return {}
   let parsed: unknown
   try {
     parsed = JSON.parse(readFileSync(file, "utf8"))
@@ -60,10 +70,10 @@ export function loadConfig(repo: string, opts: { file?: string } = {}): Config {
   return parsed as Config
 }
 
-// 검사 없이 읽는다. 파일이 없으면 exists false, JSON 이 깨졌거나 읽지 못했으면 error 에 이유, 아니면 value 다.
+// 검사 없이 읽는다. 파일도 링크도 없으면 exists false, JSON 이 깨졌거나 읽지 못했으면 error 에 이유, 아니면 value 다.
 // loadConfig 는 검사하며 읽어 던지지만, 설정 문제를 모두 알리는 곳(orch doctor)은 검사표(core/config-schema.ts)로 따로 본다.
 export function readConfigFile(repo: string, file = pathOf("config", repo)): { file: string; exists: boolean; value?: unknown; error?: string } {
-  if (!isFile(file)) return { file, exists: false }
+  if (!present(file)) return { file, exists: false }
   try {
     return { file, exists: true, value: JSON.parse(readFileSync(file, "utf8")) }
   } catch (e) {
@@ -83,8 +93,13 @@ export function updateConfig(repo: string, change: (value: unknown, exists: bool
       const next = change(read.exists ? read.value : {}, read.exists)
       if (next === undefined) return
       if (opts.file === undefined) ensure("config", repo)
-      writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`, {
-        beforeRename: () => {
+      // 링크에 그대로 쓰면 링크가 일반 파일로 바뀐다. 권한은 umask 가 지운 비트까지 되돌린다
+      const target = read.exists ? realpathSync(file) : file
+      const mode = read.exists ? statSync(target).mode & 0o7777 : undefined
+      writeFileAtomic(target, `${JSON.stringify(next, null, 2)}\n`, {
+        mode,
+        beforeRename: (temporary) => {
+          if (mode !== undefined) chmodSync(temporary, mode)
           if (!lock.held()) throw new ConfigError(`설정 파일 잠금을 잃었다: ${file}. 다시 실행한다`)
         },
       })

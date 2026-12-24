@@ -24,7 +24,7 @@ import { createHash } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import { parseArgs } from "node:util"
 import { isMain, runText, write } from "./io.ts"
-import { DEFAULT_GH_TIMEOUT, surveyRepo } from "./lib/git_survey.ts"
+import { DEFAULT_GH_TIMEOUT, reportWorktree, surveyRepo } from "./lib/git_survey.ts"
 import { claudeProjectsDir, dirSizes, expandLogDirs, findOrphanSessions, isAgent, parsePs } from "./lib/session_survey.ts"
 
 type Json = Record<string, any>
@@ -584,7 +584,7 @@ function gitSection(cfg: Json, opts: { fetch: boolean; checkPrs: boolean; ghTime
       continue
     }
     if (!entry.survey_only) {
-      result.worktrees = result.worktrees.filter((w: Json) => w.class !== "유지" || w.pr_state === "error")
+      result.worktrees = result.worktrees.filter(reportWorktree)
       result.branches = result.branches.filter((b: Json) => b.class !== "유지" || b.pr_state === "error")
     }
     repos.push({ ...entry, ...result, path: r.path, repo: path })
@@ -614,7 +614,7 @@ function sessionsSection(): Json {
     return { dir, total, older_than_days: old }
   })
   const projects = claudeProjectsDir()
-  const orphans = mtimeOf(projects) !== null ? findOrphanSessions(projects) : []
+  const orphans = mtimeOf(projects) !== null ? findOrphanSessions(projects, (path) => write(2, `경고: 대화 기록을 읽지 못해 후보에서 뺀다: ${path}\n`)) : []
   // created 는 조사 시각(초)이다. delete_sessions.ts 가 이 시각으로 나이를 계산한다.
   return { agents, logs, log_age_days: 30, orphans: { base: projects, created: Date.now() / 1000, orphans } }
 }

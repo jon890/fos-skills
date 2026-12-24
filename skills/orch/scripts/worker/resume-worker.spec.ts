@@ -645,7 +645,7 @@ test("살아 있는 실행이 잡은 잠금은 회수하지 않는다. 동시에
     s.terminals = []
   })
   mkdirSync(reqDir, { recursive: true })
-  writeFileSync(join(reqDir, "lock"), JSON.stringify({ pid: process.pid, startedAt: "2026-01-01T00:00:00Z", terminal: null }))
+  writeFileSync(join(reqDir, "lock"), JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), terminal: null }))
   const r = await run()
   assert.equal(r.status, 3)
   assert.match(r.stdout, /^RESUME-FAIL target 앞 실행이 진행 중이거나 결과 터미널 - 이 열려 있다/m)
