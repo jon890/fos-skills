@@ -153,11 +153,11 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
     if (!state.prs.ok || state.prs.full || pushed === null) return
     const there = pushed
     // 한 틱에 하나만 보내므로 가장 오래 기다린 작업부터 본다
-    const due = rows.filter((one) => retryDue(one, now) && !there.has(one.branch)).sort((a, b) => nextCheckAt(a)! - nextCheckAt(b)!)
-    if (due.length === 0) return
+    const suspects = rows.filter((one) => retryDue(one, now) && !there.has(one.branch)).sort((a, b) => nextCheckAt(a)! - nextCheckAt(b)!)
+    if (suspects.length === 0) return
     // 루프가 멈춘 사이 닫힌 PR 이 있으면 보내지 않는다. 끝난 세션이 지워진 브랜치를 다시 push 할 수 있다. 시도마다 열쇠를 달리해 앞서 받은 목록을 쓰지 않는다
-    if (readClosed(`cloud-retry:${due[0].id}:${due[0].retry?.count ?? 0}`) === null) return
-    const row = due.find((one) => !fromClosed(one))
+    if (readClosed(`cloud-retry:${suspects[0].id}:${suspects[0].retry?.count ?? 0}`) === null) return
+    const row = suspects.find((one) => !fromClosed(one))
     if (!row) return
     // 보내기 전에 적는다. 보내다 끊겨도 틱마다 되풀이하지 않는다
     let claimed = false
