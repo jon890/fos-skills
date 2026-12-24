@@ -10,7 +10,7 @@ import { branches, exists, fx, git, has, inWorld, lacks, runSweep, squashMerge, 
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { orphanItem, sendOrphanNotice } from "../lib/cleanup/orphan-notice.ts"
 import { GRACE_MS, loadEntries, saveEntries } from "../lib/cleanup/orphan-record.ts"
-import { dedicatedFolder } from "./steps/orphan-collect.ts"
+import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
 
 beforeEach(() => {
   orphanGit(fx.git)

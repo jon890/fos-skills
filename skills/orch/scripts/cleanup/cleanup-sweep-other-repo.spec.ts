@@ -13,7 +13,7 @@ import { ProcessTable } from "../../tests/fixtures/process-table.ts"
 import { GRACE_MS, loadEntries, saveEntries } from "../lib/cleanup/orphan-record.ts"
 import { loopFile } from "../lib/coordinator/loop.ts"
 import { saveText } from "../lib/fs.ts"
-import { dedicatedFolder } from "./steps/orphan-collect.ts"
+import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
 
 const LOOP = 4100
 let table: ProcessTable

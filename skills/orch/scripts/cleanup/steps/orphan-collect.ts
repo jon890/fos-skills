@@ -10,6 +10,7 @@ import { peekFollowups } from "../../lib/advance/followups.ts"
 import { classifyIgnored, ignoresFolder, inScratch, REBUILDABLE_DIRS, REBUILDABLE_FILE } from "../../lib/cleanup/disposable.ts"
 import { defaultRunner, finishedReclaims, orphanContainers, reclaimCandidates, sharedProjects } from "../../lib/cleanup/docker.ts"
 import { holderRows, idleShellVerdict, loginShell } from "../../lib/cleanup/idle-shells.ts"
+import { dedicatedFolder } from "../../lib/cleanup/orphan-repos.ts"
 import { block, CHECKS, judge, PASS, unknown, type Check, type CheckName, type Checks, type Verdict } from "../../lib/cleanup/orphan-judge.ts"
 import { blocker, listedTerminals, LookupError, rowHandles, workerWorktree, type WorkerRow } from "../../lib/cleanup/ownership.ts"
 import { loadConfig } from "../../lib/config.ts"
@@ -64,10 +65,6 @@ export type CollectInput = {
 }
 
 type Listed = { path: string; branch: string; head: string; locked: string | null }
-
-export function dedicatedFolder(repo: string): string {
-  return join(repo, "worktrees", basename(repo))
-}
 
 function listWorktrees(repo: string): Listed[] | null {
   const done = git(repo, "worktree", "list", "--porcelain")

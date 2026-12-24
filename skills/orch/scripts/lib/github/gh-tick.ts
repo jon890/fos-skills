@@ -33,6 +33,40 @@ export async function withGhTickChild<T>(action: () => Promise<T>): Promise<T> {
   }
 }
 
+export type GhHostTicks = {
+  // 그 호스트의 저장소를 보는 자식에게 넘길 환경 변수
+  env(host: string): Record<string, string>
+  // 그 호스트에 이미 연결하지 못했는가
+  offline(host: string): boolean
+  close(): void
+}
+
+// 여러 저장소를 차례로 볼 때 호스트마다 표시를 따로 둔다. 한 호스트의 연결 실패가 다른 호스트의 저장소를 막지 않는다.
+// 이번 틱이 이미 연결하지 못한 호스트는 처음부터 실패로 표시한다
+export function ghHostTicks(): GhHostTicks {
+  const root = mkdtempSync(join(tmpdir(), "orch-gh-hosts-"))
+  const failed = new Set(ghNetworkObservations().flatMap((seen) => (seen.failed ? [seen.host] : [])))
+  const markers = new Map<string, string>()
+  const markerOf = (given: string): string => {
+    const host = given.toLowerCase()
+    let marker = markers.get(host)
+    if (marker === undefined) {
+      const dir = join(root, String(markers.size))
+      mkdirSync(dir)
+      writeFileSync(join(dir, "start"), String(Date.now()))
+      marker = join(dir, "offline")
+      if (failed.has(host)) mkdirSync(marker)
+      markers.set(host, marker)
+    }
+    return marker
+  }
+  return {
+    env: (host) => ({ [ENV]: markerOf(host) }),
+    offline: (host) => existsSync(markerOf(host)),
+    close: () => rmSync(root, { recursive: true, force: true }),
+  }
+}
+
 function failureMarker(): string | undefined {
   return tickFailure.getStore() ?? process.env[ENV]
 }
