@@ -20,7 +20,7 @@
 - **다시 쓰는 것:** 모든 Run 의 worker 조회, `heldDispatch`, `blocker`, `idleShellVerdict`, `cwdHolders`, `dockerWorktreeBlocker`, `launchWaits`, `relaunchHoldAt`, `remove-worktree.ts`, `sendNotice`.
 - **다시 쓰되 확인 실패를 통과로 내는 자리는 고친다.** 터미널 목록은 `--limit 10000` 으로 읽고 `truncated` 면 `모름` 이다(`blocker` 도 같다). `lsof` 가 출력 없이 오류만 내면 `lib/cleanup/orphans.ts` 처럼 실패다. 배포 뒤 할 일 파일은 옮기지 않고 읽으며, 깨졌거나 `.broken-*` 가 있으면 `모름` 이다. 워크트리에 compose 파일이 있는데 Docker 데몬이 꺼져 있으면 `모름` 이다.
 - **새로 만드는 것:** 판정, 무시 파일 분류, 기록, 명령 `orch cleanup keep` 과 `orch cleanup discard`.
-- **유예 없는 삭제를 좁힌다(PR 2).** 남기는 것은 셋이다. PR 이 MERGED 인 worker 워크트리(base 를 가리지 않는 지금 그대로, 스펙 범위 밖), 기준 브랜치로 MERGED 된 PR 의 워크트리 없는 브랜치(`prs.ts` 조회에 `baseRefName` 을 더한다), 사람이 `--remove-kept` 로 지목한 것(끊긴 worker 스펙 REQ5). "PR 없이 끝난 워크트리", "기준 브랜치에 머지됨", `upstream gone`, 기준이 아닌 브랜치로 머지한 워크트리 없는 브랜치는 새 판정으로 넘긴다. 리뷰, 검증, 저장소 밖 detached, 검사용 `-clean` 브랜치 정리는 그대로다.
+- **유예 없는 삭제를 좁힌다(PR 2).** 남기는 것은 셋이다. PR 이 MERGED 인 worker 워크트리(어느 Run 의 worker 행이나 띄우기 기록이 있는 경로. base 를 가리지 않는 지금 그대로, 스펙 범위 밖. 그런 기록이 없는 MERGED 워크트리는 새 판정으로 간다), 기준 브랜치로 MERGED 된 PR 의 워크트리 없는 브랜치(`prs.ts` 조회에 `baseRefName` 을 더한다), 사람이 `--remove-kept` 로 지목한 것(끊긴 worker 스펙 REQ5). "PR 없이 끝난 워크트리", "기준 브랜치에 머지됨", `upstream gone`, 기준이 아닌 브랜치로 머지한 워크트리 없는 브랜치는 새 판정으로 넘긴다. 리뷰, 검증, 저장소 밖 detached, 검사용 `-clean` 브랜치 정리는 그대로다.
 
 ## 인터페이스와 데이터
 
@@ -81,7 +81,7 @@
 - **유예**는 `first_seen` 부터 벽시계 24시간이다(스펙 DECISION3). `모름` 이 아닌 앞 확인과의 간격이 1시간(정리 주기의 3배가 더 길면 그 값)을 넘으면 루프가 멈췄던 것으로 보고 `resumed_at` 을 적어, 그때부터 1시간이 지나기 전에는 지우지 않는다. `first_seen` 은 그대로다. 두 값(멈춤으로 보는 간격, 더 지켜보는 시간)은 `orphan-record.ts` 의 상수 하나를 함께 쓴다.
 - **주인이 확인되면** 항목을 지워 `first_seen` 과 `notified_at` 이 함께 사라진다. 다시 주인이 없어지면 새로 세고 한 번 더 알린다.
 - **지문이 바뀌면** `first_seen` 만 새로 잡는다. 지문은 끝 커밋, `status` 출력, 변경 파일과 남길 무시 파일의 크기와 수정 시각, stash 해시다. 다시 만들 수 있는 것은 넣지 않는다.
-- **`모름` 이면** 항목을 그대로 두고 이유만 바꾼다. 조회 실패로 다시 알리지 않는다.
+- **알림 대상이 아닌 `모름` 이면** 항목을 그대로 두고 이유만 바꾼다. 조회 실패로 다시 알리지 않는다. 알림 대상이면 `first_seen` 과 지문을 평소대로 적는다.
 - **알림**은 위 2 의 알림 대상이고 유예가 지났고 `notified_at` 이 없는 것을 모아 주 Run 에 `ORPHAN-KEPT` 하나로 바로 보낸다. 보내기에 성공했을 때만 `notified_at` 을 적는다. Run 이 없으면 적지 않는다. 도입할 때 쌓인 것은 같은 틱에 유예가 끝나 한 알림이 된다.
 - **알림 항목**은 경로나 브랜치, 앞선 커밋 수, 커밋 안 된 파일 수, 마지막 커밋 시각, 남길 무시 파일 이름(내용 없음), 이어 가는 명령, 버리는 명령이다. 이어 가는 명령은 끊긴 dispatch 가 있으면 `orch worker resume`, 없으면 `orch worker launch --worktree`, 브랜치면 `git worktree add` 다.
 
@@ -92,13 +92,13 @@
 
 ## 실패와 일관성
 
-- **삭제 순서:** 잠금 확인, 직전 조회 전부, `before-cleanup` 이벤트, 빈 셸 닫기, 프로세스가 빠지기를 기다림, 직전 조회를 다시, `remove-worktree.ts`, 브랜치 삭제, 기록. `remove-worktree.ts` 는 프로세스가 하나도 없을 때만 부르고(안에서 오래 기다리지 않게), `--merged-head` 에 판정 때 끝 커밋을 주며 `--delete-branch` 는 쓰지 않는다. 닫은 뒤에 막히면 워크트리는 남고 다음 틱이 다시 판정한다. 프로세스는 끄지 않는다(`--kill-holders` 를 쓰지 않는다).
+- **삭제 순서:** 잠금 확인, 직전 조회 전부, `before-cleanup` 이벤트, 직전 조회를 다시(핸들러가 오래 걸릴 수 있다), 빈 셸 닫기, 프로세스가 빠지기를 기다림, 직전 조회를 다시, `remove-worktree.ts`, 브랜치 삭제, 기록. `remove-worktree.ts` 는 프로세스가 하나도 없을 때만 부르고(안에서 오래 기다리지 않게), `--merged-head` 에 판정 때 끝 커밋을 주며 `--delete-branch` 는 쓰지 않는다. 닫은 뒤에 막히면 워크트리는 남고 다음 틱이 다시 판정한다. 프로세스는 끄지 않는다(`--kill-holders` 를 쓰지 않는다).
 - **저장소 핸들러:** `remove-worktree.ts` 는 이벤트를 내지 않으므로 새 단계가 낸다. `before-cleanup` 이 `pass` 나 `none` 이 아니면 워크트리와 터미널을 남긴다. 지운 워크트리는 `after-cleanup` 의 `removed` 에 넣는다. `discard` 도 워크트리를 지우기 전에 같은 이벤트를 낸다.
 - **git 의 마지막 방어:** `-c status.showUntrackedFiles=all` 을 주고 `--force` 를 쓰지 않아 그 사이 생긴 변경과 추적하지 않는 파일이 있으면 git 이 거부한다. 무시 파일은 git 이 막지 않아 직전 분류가 유일한 방어다. 브랜치는 끝 커밋이 판정 때와 같은지 본 뒤 `git branch -D` 로 지운다. 다른 워크트리가 그 브랜치를 rebase 중이면 git 이 거부한다.
 - **남는 한계:** Orca 는 터미널의 셸 pid 를 주지 않는다. 터미널이 작업 폴더 밖에서 출력 없는 명령을 돌리고, 다른 워크트리의 Orca 빈 셸이 이 폴더에 들어와 있으면 그 터미널을 빈 셸로 보고 닫을 수 있다. 파일 손실 조건은 따로 확인하므로 잃는 것은 그 명령이다.
 - **보이지 않는 사용자:** 다른 폴더의 세션이 쓰는 워크트리는 프로세스로 보이지 않는다. 유예, 지문, 남김 표시로만 지킨다.
 - **끊긴 dispatch:** 워크트리를 지운 뒤 반납한다. 반납이 실패해도 삭제 기록은 남긴다. 지시서는 옮기지 않고 "워크트리 없는 지시서" 기한을 따른다.
-- **진단:** `orch doctor` 는 `orphans.json` 과 `heldDispatch` 를 합쳐 경로마다 한 번만 낸다. 끊긴 dispatch 가 있으면 지금의 `KEPT-LOST` 줄 형식을 유지하고, 그 밖은 `ORPHAN-KEPT` 줄이다. 열린 PR 때문에 남은 끊긴 worker 도 계속 보인다. 남김 표시한 경로는 두 줄 모두 내지 않고 `keep` 목록에만 보인다.
+- **진단:** `orch doctor` 는 `orphans.json` 과 `heldDispatch` 를 합쳐 경로마다 한 번만 낸다. 끊긴 dispatch 가 있으면 지금의 `KEPT-LOST` 줄 형식을 유지하고, 그 밖은 `ORPHAN-KEPT` 줄이다. 열린 PR 때문에 남은 끊긴 worker 도 계속 보인다. 남김 표시한 경로는 두 줄 모두 내지 않고 `keep` 목록에만 보인다. `.broken-*` 처럼 저절로 풀리지 않는 `모름` 은 그 파일 경로를 알린다.
 
 ## 검증 전략
 
