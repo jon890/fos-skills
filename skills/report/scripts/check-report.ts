@@ -15,7 +15,8 @@
 // 플러그인 설치본은 저장소 전체를 복사하므로 형제 디렉터리에 있다.
 //
 // 검사 항목 (위반 줄 형식: <파일>:<줄>: <종류>: <설명>)
-//   tag       닫히지 않은 태그, 짝이 맞지 않는 끝 태그, <html> 이 없는 파일. 끝 태그를 생략할 수 있는 요소도 닫아야 한다
+//   tag       닫히지 않은 태그, 짝이 맞지 않는 끝 태그, <html> 이 없는 파일. 끝 태그를 생략할 수 있는 요소도 닫아야 한다.
+//             속성의 따옴표나 태그의 > 가 빠진 시작 태그와, 닫히지 않아 다음 주석까지 이어진 주석도 본다. 그 사이의 본문이 화면에서 사라진다
 //   external  밖에서 불러오는 script, CSS, 글꼴, 이미지 같은 자원. data: 와 # 는 허용한다.
 //             개인 오버레이에 적은 HTTPS 주소는 HTML 스타일시트 링크에서만 허용한다.
 //             CSS 주석 안의 url() 은 보지 않는다. 상대 경로도 다른 파일에 기대므로 막는다. 본문의 <a href="https://..."> 는 허용한다
@@ -63,7 +64,7 @@ const RESOURCE_ATTRS: Record<string, string[]> = {
   th: ["background"],
 }
 const CSS_URL = /url\(\s*['"]?([^'")\s]*)/gi
-const CSS_IMPORT = /@import\s+(?:url\(\s*)?['"]?([^'")\s;]*)/gi
+const CSS_IMPORT = /@import(?![\w-])\s*(?:url\(\s*)?['"]?([^'")\s;]*)/gi
 const CSS_COMMENT = /\/\*[\s\S]*?\*\//g
 const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*\.html$/
 // --text 에서 줄을 나누는 요소
@@ -174,25 +175,33 @@ export type Handlers = {
   startend(tag: string, attrs: Attrs, line: number): void
   end(tag: string, line: number, offset: number): void
   data(text: string, line: number): void
+  // 브라우저가 고쳐 읽어 본문이 사라질 수 있는 문법 오류
+  malformed?(message: string, line: number): void
 }
 
-// 시작 태그의 속성을 읽는다. 끝 `>` 의 위치와 자체 닫힘 여부를 낸다. 끝을 못 찾으면 null 이다
-function readStartTag(text: string, from: number): { tag: string; attrs: Attrs; end: number; selfClosing: boolean } | null {
+// 시작 태그의 속성을 읽는다. 끝 `>` 의 위치와 자체 닫힘 여부를 낸다. 끝을 못 찾으면 null 이다.
+// 속성 이름이나 따옴표 없는 값에 따옴표나 < 가 들면 앞에서 따옴표나 > 가 빠진 것이다. 처음 나온 조각을 broken 으로 낸다
+function readStartTag(text: string, from: number): { tag: string; attrs: Attrs; end: number; selfClosing: boolean; broken: string | null } | null {
   const n = text.length
   let i = from + 1
   const nameStart = i
   while (i < n && !/[\t\n\r\f />\0]/.test(text[i])) i++
   const tag = text.slice(nameStart, i).toLowerCase()
   const attrs: Attrs = []
+  let broken: string | null = null
+  const inspect = (part: string) => {
+    if (broken === null && /["'<]/.test(part)) broken = part
+  }
   for (;;) {
     while (i < n && (isTagSpace(text[i]) || (text[i] === "/" && text[i + 1] !== ">"))) i++
     if (i >= n) return null
-    if (text[i] === ">") return { tag, attrs, end: i + 1, selfClosing: false }
-    if (text[i] === "/") return { tag, attrs, end: i + 2, selfClosing: true }
+    if (text[i] === ">") return { tag, attrs, end: i + 1, selfClosing: false, broken }
+    if (text[i] === "/") return { tag, attrs, end: i + 2, selfClosing: true, broken }
     const attrStart = i
     i++
     while (i < n && !isTagSpace(text[i]) && !"/=>".includes(text[i])) i++
     const name = text.slice(attrStart, i).toLowerCase()
+    inspect(name)
     let j = i
     while (j < n && isTagSpace(text[j])) j++
     let value: string | null = null
@@ -207,6 +216,7 @@ function readStartTag(text: string, from: number): { tag: string; attrs: Attrs; 
       } else {
         const valueStart = j
         while (j < n && text[j] !== ">" && !isTagSpace(text[j])) j++
+        inspect(text.slice(valueStart, j))
         value = unescape(text.slice(valueStart, j))
         i = j
       }
@@ -254,6 +264,7 @@ export function parseHtml(text: string, handlers: Handlers): void {
       const parsed = readStartTag(text, i)
       if (!parsed) break
       const at = lineAt(i)
+      if (parsed.broken !== null) handlers.malformed?.(`<${parsed.tag}> 의 속성에서 따옴표나 > 가 빠졌다: ${parsed.broken.slice(0, 40)}`, at)
       if (parsed.selfClosing) {
         handlers.startend(parsed.tag, parsed.attrs, at)
       } else {
@@ -282,8 +293,11 @@ export function parseHtml(text: string, handlers: Handlers): void {
     } else if (text.startsWith("<!--", i)) {
       // 닫는 꼴은 `-->` 와 `--!>` 다. 뒤에 그런 꼴이 없을 때만 `<!-->`, `<!--->` 가 빈 주석으로 닫힌다
       const close = /--!?>/.exec(text.slice(i + 4))
-      if (close) i = i + 4 + close.index + close[0].length
-      else if (text[i + 4] === ">") i += 5
+      if (close) {
+        // 주석 안에 다른 주석의 시작이 있으면 앞 주석이 닫히지 않아 그 사이를 삼킨 것이다
+        if (text.slice(i + 4, i + 4 + close.index).includes("<!--")) handlers.malformed?.("주석이 --> 로 닫히지 않고 다음 주석까지 이어진다", lineAt(i))
+        i = i + 4 + close.index + close[0].length
+      } else if (text[i + 4] === ">") i += 5
       else if (text.startsWith("->", i + 4)) i += 6
       else i = n
     } else if (text.startsWith("<![CDATA[", i)) {
@@ -506,6 +520,7 @@ export function check(path: string, body: string, externalStylesheets: ReadonlyS
     startend: (tag, attrs, line) => checker.startend(tag, attrs, line),
     end: (tag, line) => checker.end(tag, line),
     data: (text, line) => checker.data(text, line),
+    malformed: (message, line) => checker.add("tag", message, line),
   })
   const problems = checker.finish()
   const shown = extractText(body).join(" ")

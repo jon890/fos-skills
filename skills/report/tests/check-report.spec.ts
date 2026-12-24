@@ -155,6 +155,7 @@ describe("검사", () => {
     ["상대 경로 이미지", OK_BODY.replace('src="data:image/png;base64,AAAA"', 'src="a.png"')],
     ["CSS url", OK_BODY.replace("body{color:#000}", "body{background:url(https://x.example/bg.png)}")],
     ["CSS import", OK_BODY.replace("<style>", "<style>@import 'https://fonts.example/f.css';")],
+    ["공백 없는 CSS import", OK_BODY.replace("<style>", '<style>@import"https://fonts.example/f.css";')],
     ["style 속성의 url", OK_BODY.replace("<section ", '<section style="background:url(bg.png)" ')],
     ["svg use", OK_BODY.replace("</section>", '<svg><use href="icons.svg#a"/></svg></section>')],
     ["meta refresh", OK_BODY.replace("<title>", '<meta http-equiv="refresh" content="0; url=https://x.example"><title>')],
@@ -260,6 +261,32 @@ describe("검사", () => {
     assert.match(crossed.stdout, /: tag: 여는 태그 없이 <\/span> 가 나온다/)
     const stray = s.run(s.write(OK_BODY.replace("<nav>", "</p><nav>")))
     assert.match(stray.stdout, /:5: tag: 여는 태그 없이 <\/p> 가 나온다/)
+  })
+
+  test("속성의 따옴표나 > 가 빠지면 본문이 사라져도 태그 짝이 맞으므로 따로 알린다", (t) => {
+    const s = setup(t)
+    for (const [markup, message] of [
+      ['<p class="a>사라지는 글</p>\n<p class="b">남는 글</p>', '<p> 의 속성에서 따옴표나 > 가 빠졌다: b"'],
+      ['<p class=box">글</p>', '<p> 의 속성에서 따옴표나 > 가 빠졌다: box"'],
+      ["<p <br>글</p>", "<p> 의 속성에서 따옴표나 > 가 빠졌다: <br"],
+    ]) {
+      const path = s.write(OK_BODY.replace("<nav>", `${markup}<nav>`))
+      const done = s.run(path)
+      assert.deepEqual([done.code, done.stdout], [1, `${path}:5: tag: ${message}\n위반 1건\n`])
+    }
+  })
+
+  test("따옴표로 감싼 값 안의 다른 따옴표와 꺾쇠는 허용한다", (t) => {
+    const s = setup(t)
+    const body = OK_BODY.replace("<nav>", `<nav title="it's <b>" data-x='say "hi" > there'>`)
+    assert.equal(s.run(s.write(body)).code, 0)
+  })
+
+  test("닫히지 않은 주석이 다음 주석까지 삼키면 여는 줄을 알린다", (t) => {
+    const s = setup(t)
+    const path = s.write(OK_BODY.replace("<nav>", "<!-- 요약 --\n<section><p>사라지는 결론</p></section>\n<!-- 목차 -->\n<nav>"))
+    const done = s.run(path)
+    assert.deepEqual([done.code, done.stdout], [1, `${path}:5: tag: 주석이 --> 로 닫히지 않고 다음 주석까지 이어진다\n위반 1건\n`])
   })
 
   test("끝에 닫히지 않은 태그는 여는 줄을 알린다", (t) => {
