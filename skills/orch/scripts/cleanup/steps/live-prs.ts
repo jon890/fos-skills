@@ -23,11 +23,14 @@ export async function livePrs(
   for (const [worktree, branch] of listed) {
     const prs = new Set<number>()
     // 리뷰 worker 의 워크트리에는 브랜치가 없다. 그 지시서가 보는 PR 을 읽는다
-    for (const { spec } of launchesAt(repo, worktree)) {
+    const launches = launchesAt(repo, worktree)
+    for (const { spec } of launches) {
       const pr = spec ? reviewPrOf(basename(spec), existsSync(spec) ? readFileSync(spec, "utf8") : null) : null
       if (pr !== null && ended.has(pr)) prs.add(pr)
     }
-    for (const [head, sure] of branch ? prCandidates(repo, branch) : []) {
+    // rebase 로 멈춘 워크트리도 브랜치가 없다. 띄우기 기록의 브랜치로 찾는다
+    const branches = branch ? [branch] : [...new Set(launches.flatMap((launch) => launch.branch || []))]
+    for (const [head, sure] of branches.flatMap((name) => prCandidates(repo, name))) {
       if (!sure) continue
       const list = prList(repo, head)
       if (!list.ok) return null
