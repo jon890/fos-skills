@@ -68,11 +68,13 @@ export type DiffRef = {
   cross?: boolean
 }
 
-// merge-readiness.ts 의 retryRefLock 과 같은 재시도다. 그 파일이 이 파일을 import 해서, 여기서 불러오면 순환이 된다.
-// 두 벌이 같은 문구에 같은 횟수로 다시 받는지는 pr-files.spec.ts 가 본다
+// 다른 프로세스가 같은 ref 를 먼저 옮겼거나, 처음 만들었거나, 잠그고 있을 때의 git 문구다. 다시 받으면 풀린다.
+// 같은 `cannot lock ref` 라도 이름이 겹치는 ref(x 와 x/y)는 다시 해도 풀리지 않아 넣지 않는다
 const REF_LOCK_CONFLICT = /cannot lock ref '[^']+': (?:is at [0-9a-f]+ but expected [0-9a-f]+|reference already exists|Unable to create '[^\n]+\.lock': File exists)/
+// 다시 받기 전에 쉬는 시간(ms). 개수가 다시 받는 횟수다
 const REF_LOCK_WAITS_MS = [100, 200, 300]
 
+// fetch 가 ref 잠금 충돌로 실패했을 때만 다시 한다. 다른 실패는 바로, 끝까지 풀리지 않은 충돌은 마지막 결과를 그대로 돌려준다
 export function retryRefLock(fetch: () => RunResult): RunResult {
   let done = fetch()
   for (const ms of REF_LOCK_WAITS_MS) {
