@@ -36,7 +36,7 @@
 // 다른 orch 스크립트는 프로세스를 띄우지 않고 sendToWorker 를 부른다(아래 「함수로 부르기」). CLI 입구(orch worker send)는 그대로다.
 // 짧은 출력은 REPLIED, SENT, DELIVERED, FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>,
 // RESUMED, RESTARTED, ENDED, NOTE, FAIL 이다. 복구 자식에는 짧은 출력 신호를 넘긴다.
-// 종료 코드: 0 전달됨, 1 다시 띄우기 실패나 클라우드에서 도는 지시서의 거절(기록을 읽지 못한 때도 같다), 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 5 Orca/영수증 오류, 6 한도 화면이나 선택 창이라 보내지 않음.
+// 종료 코드: 0 전달됨, 1 띄우기나 보내기 준비의 실패, 클라우드에서 도는 지시서의 거절(기록을 읽지 못한 때도 같다), 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 5 Orca/영수증 오류, 6 한도 화면이나 선택 창이라 보내지 않음.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { orcaJson, orcaJsonOrThrow, closeTerminal } from "../lib/orca.ts"

@@ -204,7 +204,7 @@ test("앞 항목의 세션을 시작하는 사이 맥에 뜬 worker 와 같은 �
   await queue(world.repo, wait("a"), wait("b", { registeredAt: 1_799_999_000_001 }))
   await tick()
   assert.deepEqual([states(), waiting()], [["a running"], ["b"]])
-  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /지시서 검사가 막았다/)
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /지시서 검사가 막았다: .*c\.md/)
 })
 
 test("시작하지 못한 항목이 여럿이어도 모든 Run 의 worker 목록은 한 틱에 한 번만 읽는다", async () => {

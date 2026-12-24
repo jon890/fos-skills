@@ -255,7 +255,7 @@ export async function startCloudWaits(repo: string, given: CloudDeps = {}): Prom
   const marked = (row: LaunchWait) => row.cloud && row.spec && row.command === "launch" && !row.outcome && row.claimedAt === undefined
   const rows = launchWaits(repo).filter(marked)
   if (rows.length === 0 || !cloudEnabled(repo) || (await deps.short()) === null) return
-  // 모든 Run 의 조회는 비싸 막힌 항목이 이어지는 동안은 다시 읽지 않는다. 세션 시작은 오래 걸려, 시작한 뒤에는 그 사이 뜬 worker 와의 파일 겹침을 보게 다시 읽는다
+  // 모든 Run 의 조회는 비싸 막힌 항목이 이어지는 동안은 다시 읽지 않는다. 세션 시작은 오래 걸려, 시작한 뒤에는 그 사이 뜬 worker 와의 파일 겹침을 보게 다시 읽는다. 복사본을 받는 사이의 겹침은 보지 않는다
   let live: { specs: Set<string> | null } | undefined
   const readLive = () => (live ??= { specs: allLiveSpecPaths() }).specs
   for (const row of rows.sort((a, b) => a.registeredAt - b.registeredAt)) {
