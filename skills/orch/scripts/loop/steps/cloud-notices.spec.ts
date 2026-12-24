@@ -1288,29 +1288,185 @@ test("스레드가 두 번 보낸 뒤에도 남으면 메인에게 한 번 알�
 
 // ---- 브랜치에 새 커밋이 없는 작업 ----
 
-test("첫 push 뒤 30분 동안 새 커밋도 PR 도 없으면 멈췄다고 단정하지 않고 한 번 알리고, 새 커밋이 오면 다시 기다린다", async () => {
-  seed({ startSignal: true, startSeenAt: Date.now() - 50 * MINUTE, startedAt: Date.now() - 50 * MINUTE, launchedAt: Date.now() - 50 * MINUTE })
+const sleeping = (edit: Partial<CloudRecord> = {}) =>
+  seed({ startSignal: true, startSeenAt: Date.now() - 50 * MINUTE, startedAt: Date.now() - 50 * MINUTE, launchedAt: Date.now() - 50 * MINUTE, ...edit })
+// 마지막 커밋과 보낸 글의 시각만 옮긴다. 기한은 그대로다
+const still = (minutes: number, id = "a") =>
+  updateCloudRecord(world.repo, id, (row) => {
+    row.branchHead!.at -= minutes * MINUTE
+    if (row.nudge) row.nudge.at -= minutes * MINUTE
+  })
+const age = (minutes: number) => updateCloudRecord(world.repo, "a", (row) => void ((row.launchedAt! -= minutes * MINUTE), (row.startedAt -= minutes * MINUTE)))
+
+test("30분 동안 새 커밋도 PR 도 없으면 이어서 하라는 글을 한 번 보내고, 20분 뒤에도 그대로면 한 번만 알린다", async () => {
+  sleeping()
   pushed = ["feat/a"]
   await run("fast")
-  const wait = (minutes: number) => updateCloudRecord(world.repo, "a", (row) => void (row.branchHead!.at -= minutes * MINUTE))
-  wait(29)
+  still(29)
+  await run("fast")
+  assert.deepEqual([resent.length, kinds()], [0, []])
+  still(2)
+  await run("fast")
+  await run("fast")
+  assert.deepEqual([resent.length, kinds()], [1, []])
+  assert.match(resent[0].argv.join(" "), /이미 열었거나 일을 끝냈으면 아무것도 하지 않는다[\s\S]*feat\/a[\s\S]*처음 지시를 이어서 한다/)
+  still(19)
+  await run("fast")
+  assert.deepEqual(kinds(), [])
+  still(2)
+  for (const _ of [1, 2]) await run("fast")
+  still(300)
+  await run("fast")
+  assert.deepEqual([resent.length, kinds()], [1, ["CLOUD-IDLE"]])
+  assert.match(sent[0].body, /52분 동안 새 커밋이 없고 PR 도 없다\. 21분 전에 이어서 하라는 글을 보냈지만 그대로다\([^)]+\)\. 아직 일하는 중일 수 있다\n[\s\S]*다음: 세션 화면을 열어/)
+  assert.equal(lists(), 1, "GitHub 는 열린 PR 목록만 읽는다")
+})
+
+test("커밋이 이어지는 세션에는 글도 알림도 보내지 않는다", async () => {
+  sleeping()
+  pushed = ["feat/a"]
+  for (const digit of "2345") {
+    tip = digit.repeat(40)
+    await run("fast")
+    still(29)
+    await run("fast")
+  }
+  assert.deepEqual([resent.length, kinds()], [0, []])
+})
+
+test("글을 보낸 뒤나 알린 뒤에 새 커밋을 보면 처음부터 다시 센다", async () => {
+  sleeping()
+  pushed = ["feat/a"]
+  await run("fast")
+  still(31)
   await run("fast")
   tip = "2".repeat(40)
   await run("fast")
-  wait(29)
+  assert.equal(record().nudge, undefined)
+  still(29)
   await run("fast")
-  assert.deepEqual(kinds(), [])
-  wait(2)
+  assert.deepEqual([resent.length, kinds()], [1, []])
+  still(2)
+  await run("fast")
+  still(21)
+  await run("fast")
+  assert.deepEqual([resent.length, kinds()], [2, ["CLOUD-IDLE"]])
+  tip = "3".repeat(40)
+  await run("fast")
+  assert.equal(record().notified.idle, undefined)
+  still(31)
+  await run("fast")
+  still(21)
+  await run("fast")
+  assert.deepEqual([resent.length, kinds()], [3, ["CLOUD-IDLE", "CLOUD-IDLE"]])
+})
+
+test("글을 보내지 못해도 되풀이하지 않고 그 이유를 알림에 적는다", async () => {
+  sleeping()
+  pushed = ["feat/a"]
+  resendReply = { code: 1, stdout: "", stderr: "Error: session archived", timedOut: false }
+  await run("fast")
+  still(31)
+  await run("fast")
+  still(21)
+  await run("fast")
+  assert.deepEqual([resent.length, kinds()], [1, ["CLOUD-IDLE"]])
+  assert.match(sent[0].body, /session archived/)
+})
+
+test("멈췄다고 알린 뒤 기한이 지나면 기한 알림을 더 보내지 않는다", async () => {
+  sleeping()
+  pushed = ["feat/a"]
+  await run("fast")
+  still(31)
+  await run("fast")
+  still(21)
+  await run("fast")
+  age(20)
   await run("fast")
   await run("fast")
-  assert.deepEqual(kinds(), ["CLOUD-IDLE"])
-  assert.match(sent[0].body, /31분 동안 새 커밋이 없고 PR 도 없다\. 아직 일하는 중일 수 있다\n[\s\S]*세션 화면을 열어/)
+  assert.deepEqual([kinds(), record().state, record().notified.overdue, lists()], [["CLOUD-IDLE"], "overdue", true, 1])
+})
+
+test("멈춘 채 기한이 지나면 기한 알림 하나에 함께 적고, 새 커밋 뒤에 다시 멈추면 따로 알린다", async () => {
+  sleeping()
+  pushed = ["feat/a"]
+  await run("fast")
+  still(31)
+  await run("fast")
+  age(20)
+  await run("fast")
+  still(60)
+  await run("fast")
+  assert.deepEqual([resent.length, kinds()], [1, ["CLOUD-OVERDUE"]])
+  assert.match(sent[0].body, /31분 동안 새 커밋이 없다\. 이어서 하라는 글을 보낸 결과: /)
+  tip = "2".repeat(40)
+  await run("fast")
+  still(31)
+  await run("fast")
+  still(21)
+  await run("fast")
+  await run("fast")
+  assert.deepEqual([resent.length, kinds()], [2, ["CLOUD-OVERDUE", "CLOUD-IDLE"]])
+})
+
+test("커밋이 이어지던 작업은 기한 알림을 그대로 받고 멈췄다고 적지 않는다", async () => {
+  sleeping()
+  pushed = ["feat/a"]
+  await run("fast")
+  age(20)
+  await run("fast")
+  assert.deepEqual([resent.length, kinds(), record().notified.idle], [0, ["CLOUD-OVERDUE"], undefined])
+  assert.doesNotMatch(sent[0].body, /새 커밋이 없다/)
+})
+
+test("여러 세션이 함께 멈추면 한 틱에 하나씩, 오래 멈춘 것부터 보낸다", async () => {
+  sleeping()
+  const { startSignal, startSeenAt, startedAt, launchedAt, url, notified } = record()
+  editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("b", world.repo, { state: "running", startSignal, startSeenAt, startedAt, launchedAt, url, notified })))
+  pushed = ["feat/a", "feat/b"]
+  await run("fast")
+  still(31)
+  still(40, "b")
+  const nudged = () =>
+    cloudRecords(world.repo)
+      .filter((row) => row.nudge)
+      .map((row) => row.id)
+  await run("fast")
+  assert.deepEqual([resent.length, nudged()], [1, ["b"]])
+  await run("fast")
+  assert.deepEqual([resent.length, nudged()], [2, ["a", "b"]])
+})
+
+test("fetch 가 실패했거나 작업 브랜치의 마지막 커밋을 읽지 못한 틱은 옛 커밋으로 멈췄다고 보지 않는다", async () => {
+  sleeping()
+  pushed = ["feat/a"]
+  await run("fast")
+  still(31)
+  remote = null
+  await run("fast")
+  assert.equal(resent.length, 0)
+  remote = []
+  const answers = world.extra!
+  world.extra = (argv, opts) => (argv.some((arg) => arg.includes("%(objectname)")) ? { code: 128, stdout: "", stderr: "fatal: bad object", timedOut: false } : answers(argv, opts))
+  // 앞 틱에 글을 보낸 작업도 알리지 않는다
+  updateCloudRecord(world.repo, "a", (row) => void (row.nudge = { at: Date.now() - 21 * MINUTE, result: "보냈다" }))
+  const state = await run("fast")
+  assert.deepEqual([resent.length, kinds()], [0, []])
+  assert.match(String(Object.values(state.errors).join()), /마지막 커밋을 읽지 못했다: fatal: bad object/)
+})
+
+test("옛 판이 이미 멈췄다고 알린 기록은 다시 알리지 않는다", async () => {
+  sleeping({ notified: { start: true, idle: true }, branchHead: { sha: tip, at: Date.now() - 45 * MINUTE } })
+  pushed = ["feat/a"]
+  await run("fast")
+  still(30)
+  await run("fast")
+  assert.deepEqual([resent.length, kinds()], [1, []])
 })
 
 // ---- 틱 도중 메인이 끝낸 작업 ----
 
-const sleeping = (edit: Partial<CloudRecord> = {}) =>
-  seed({ startSignal: true, startSeenAt: Date.now() - 50 * MINUTE, startedAt: Date.now() - 50 * MINUTE, launchedAt: Date.now() - 50 * MINUTE, ...edit })
 // 명령을 부르는 사이 `orch worker cloud-done` 이 끼어든다
 const doneDuring = (when: (argv: string[]) => boolean) => {
   const answers = world.extra!
@@ -1442,23 +1598,30 @@ test("알린 뒤에는 같은 스레드를 틱마다 읽지 않는다", async ()
   assert.equal(world.github.calls.filter((call) => call.method === "pulls.reviews").length, 0)
 })
 
-test("모든 단계를 도는 틱만 있어도 새 커밋이 30분 없으면 알리고, 짧은 틱에는 10분 간격으로만 받는다", async () => {
-  seed({ startSignal: true, startSeenAt: Date.now() - 50 * MINUTE, startedAt: Date.now() - 50 * MINUTE, launchedAt: Date.now() - 50 * MINUTE })
+test("모든 단계를 도는 틱만 있어도 멈춘 것을 알리고, 짧은 틱에는 10분 간격으로만 받으며, 알린 뒤에도 새 커밋을 계속 본다", async () => {
+  sleeping()
   pushed = ["feat/a"]
   await run()
   assert.equal(record().branchHead?.sha, tip)
   await run()
   await run()
   assert.equal(fetches.length, 1)
-  updateCloudRecord(world.repo, "a", (row) => {
-    row.branchHead!.at -= 31 * MINUTE
-    row.branchCheckedAt! -= 11 * MINUTE
-  })
+  const later = (minutes: number) => {
+    still(minutes)
+    updateCloudRecord(world.repo, "a", (row) => void (row.branchCheckedAt! -= 11 * MINUTE))
+  }
+  later(31)
   await run()
-  assert.deepEqual([fetches.length, kinds()], [2, ["CLOUD-IDLE"]])
-  updateCloudRecord(world.repo, "a", (row) => void (row.branchCheckedAt! -= 11 * MINUTE))
   await run()
-  assert.deepEqual([fetches.length, kinds()], [2, ["CLOUD-IDLE"]])
+  assert.deepEqual([fetches.length, resent.length, kinds()], [2, 1, []])
+  later(21)
+  await run()
+  await run()
+  assert.deepEqual([fetches.length, resent.length, kinds()], [3, 1, ["CLOUD-IDLE"]])
+  tip = "2".repeat(40)
+  later(0)
+  await run()
+  assert.deepEqual([fetches.length, record().branchHead?.sha, record().notified.idle], [4, tip, undefined])
 })
 
 test("워크트리 목록을 읽지 못하면 맥이 이어받지 않은 것으로 보지 않고, 읽은 다음 틱에 보낸다", async () => {
