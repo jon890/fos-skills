@@ -6,7 +6,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { run } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
-import { budgetGh, etagStore, readTtl, repoUrlOnly } from "./gh-budget.ts"
+import { budgetGh, etagStore, limitText, readTtl, repoUrlOnly } from "./gh-budget.ts"
 import { conditionalPath, conditionalRun, etagKey, splitHeaders } from "./gh-etag.ts"
 import { completeOpenPrChecks, openPrSelection, openPrSnapshotArgs, openPrSnapshotUse, selectOpenPrs, validOpenPrSnapshot } from "./gh-open-prs.ts"
 import { ghTickOffline, ghTickStart, ghTransportFailed, recordGhNetworkResult } from "./gh-tick.ts"
@@ -80,9 +80,9 @@ export const GH_TICK_SKIPPED = "이번 틱에 GitHub 에 연결하지 못해 gh 
 
 export function throwOnGhRateLimit(result: RunResult, host: string, resource: string, now = Date.now()): void {
   if (!retryableErrors.getStore() || result.code === 0) return
-  const output = `${result.stderr}\n${result.stdout}`
-  const found = rateLimitOutput(output)
+  const found = rateLimitOutput(limitText(result))
   if (!found) return
+  const output = `${result.stderr}\n${result.stdout}`
   throw new GhRateLimit(host, headerResource(output) ?? resource, headerResetAt(output, now), found.secondary)
 }
 
@@ -99,7 +99,7 @@ function networkHost(args: string[], opts: GhOptions, origin: string): string {
 
 // 다른 조회도 이어서 실패할 까닭(연결 실패, 한도)으로 끝난 결과인가
 function allCallsFail(result: GhResult): boolean {
-  return result.skipped === true || result.rateLimitedUntil !== undefined || ghTransportFailed(result) || rateLimitOutput(`${result.stderr}\n${result.stdout}`) !== null
+  return result.skipped === true || result.rateLimitedUntil !== undefined || ghTransportFailed(result) || rateLimitOutput(limitText(result)) !== null
 }
 
 export function gh(args: string[], opts: GhOptions = {}): GhResult {
@@ -233,7 +233,7 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
     if (ghRetryable() && ghTransportFailed(result)) throw new GhOffline()
     if (result.rateLimitedUntil !== undefined) {
       const output = `${done.stderr}\n${done.stdout}`
-      throw new GhRateLimit(host, headerResource(output) ?? resource, result.rateLimitedUntil, rateLimitOutput(output)?.secondary ?? false)
+      throw new GhRateLimit(host, headerResource(output) ?? resource, result.rateLimitedUntil, rateLimitOutput(limitText(done))?.secondary ?? false)
     }
     throwOnGhRateLimit(done, host, resource)
   }
