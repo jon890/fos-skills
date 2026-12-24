@@ -54,6 +54,8 @@ const merge70 = { kind: "merge", pr: "70", extend: false } as const
 const rowMerge: BoardOp = { kind: "pr-row-merge", id: "a", pr: "70", auto: merge70 }
 const fieldMerge: BoardOp = { kind: "set", id: "a", fields: { pr: "", "merged-pr": "70" }, auto: merge70 }
 const undo: BoardOp = { kind: "undo", id: "a" }
+// 이름이 차례대로 주어진 줄인 설계 표. 순번은 앞에서부터 1 이다
+const table = (...names: number[]) => names.map((name, at) => ({ number: at + 1, name: `줄 ${name}`, requirements: [], predecessors: [] }))
 // 상태, 마지막 PR, 워크트리, 줄마다 걸린 PR(머지는 m)
 const state = () => {
   const [item] = readBoard(file).items
@@ -173,21 +175,69 @@ test("머지를 반영한 PR 을 줄에 걸었다가 떼거나 다른 줄로 옮
   }
 })
 
-test("머지가 만들거나 직접 끝낸 줄을 고친 뒤에는 되돌리기를 거절하고 줄을 지킨다", () => {
-  const refuse = () => {
+test("머지가 줄을 만들었거나 직접 닫은 항목을 다시 연 뒤에는 되돌리기를 거절하고 줄을 지킨다", () => {
+  const refuse = (key: RegExp) => {
     const saved = state()
     const result = transact(file, () => [undo])
-    assert.match(result.ok ? "되돌렸다" : result.refusal.message, /pr-row:r1 칸/)
+    assert.match(result.ok ? "되돌렸다" : result.refusal.message, key)
     assert.deepEqual(state(), saved)
   }
-  const prRows = [1, 2].map((number) => ({ number, name: `줄 ${number}`, requirements: ["REQ1"], predecessors: [] }))
   seed({ pr: 70 }, false)
-  ok({ kind: "feature-advance", id: "a", pr: "70", done: "1", status: "doing", prRows, design: "c1", guard: {}, auto: merge70 })
+  ok({ kind: "feature-advance", id: "a", pr: "70", done: "1", status: "doing", prRows: table(1, 2), design: "c1", guard: {}, auto: merge70 })
   ok(move(1, "70"))
-  refuse()
+  refuse(/pr-row:r1 칸/)
 
+  seed({ pr: 70, "pr-rows": [row(1, open(70))] })
+  ok(rowMerge)
+  ok(detach(1, "70"))
+  refuse(/status 칸/)
+})
+
+test("머지로 닫힌 뒤 그 PR 을 떼어도 다른 PR 로 끝난 항목은 되돌려도 끝난 채로 둔다", () => {
   seed({ pr: 70, "merged-pr": 77, "pr-rows": [row(1, merged(77), open(70))] })
   ok(rowMerge)
   ok(detach(1, "70"))
-  refuse()
+  ok(undo)
+  assert.deepEqual(state(), ["done", undefined, undefined, ["77m"]])
+})
+
+test("머지가 상태를 바꿨거나 표가 순번을 바꾼 뒤에도 줄에 건 PR 을 떼고 되돌린다", () => {
+  const reflect: BoardOp = { kind: "feature-advance", id: "a", pr: "70", done: "1", status: "doing", guard: {}, auto: merge70 }
+  seed({ status: "wait", pr: 70, "pr-rows": [row(1), row(2)] }, false)
+  ok(reflect)
+  ok(move(1, "70"))
+  ok(detach(1, "70"))
+  ok(undo)
+  assert.deepEqual(state(), ["wait", undefined, "w", ["", ""]])
+
+  seed({ pr: 70, "pr-rows": [row(1), row(2)] }, false)
+  ok(reflect)
+  ok(move(1, "70"))
+  ok({ kind: "pr-rows-apply", id: "a", prRows: table(2, 1), design: "c2" })
+  ok({ kind: "pr-row", id: "a", rowId: "r1", detach: "70" })
+  ok(undo)
+  const rows = readBoard(file).items[0]["pr-rows"] as { id: string; number: number; prs: unknown[] }[]
+  assert.deepEqual(
+    rows.map((one) => [one.id, one.number, one.prs]),
+    [
+      ["r2", 1, []],
+      ["r1", 2, []],
+    ],
+  )
+})
+
+test("머지가 지운 진행 문구는 그 PR 을 줄에서 뺀 뒤 되돌려도 돌아온다", () => {
+  for (const [fix, rows] of [
+    [detach(1, "70"), ["", ""]],
+    [move(2, "70"), ["", "70"]],
+  ] as const) {
+    const progress = { text: "구현 중", status: "작업 중" }
+    seed({ pr: 70, "pr-rows": [{ ...row(1, open(70)), progress, "wait-note": "검수" }, row(2)] })
+    ok(rowMerge)
+    ok(fix)
+    ok(undo)
+    assert.deepEqual(state(), ["doing", undefined, "w", rows])
+    const [first] = readBoard(file).items[0]["pr-rows"] as Record<string, unknown>[]
+    assert.deepEqual([first.progress, first["wait-note"]], [progress, "검수"])
+  }
 })

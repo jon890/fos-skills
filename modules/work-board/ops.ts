@@ -1219,32 +1219,41 @@ function recordRowFix(item: Item, pre: Snap): void {
     const pr = Number(record.pr)
     const marked = (snap: Snap) => Object.keys(snap).filter((key) => key.startsWith("pr-row:") && (snap[key] as RowCore).prs.some((one) => one.number === pr && one.merged))
     const unmarked = (row: RowCore) => row.prs.map((one) => (one.number === pr ? { ...one, merged: false } : one))
-    const old = marked(pre)
-    // 앞서 더한 표시는 줄을 다시 고칠 때마다 새로 적는다. 반영 전부터 있던 표시, 반영이 만들었거나 PR 까지 건 줄, 반영이 상태까지 바꾼 항목의 줄은 건드리지 않아
-    // 고쳤으면 전처럼 되돌리기가 거절한다
-    const ours = (key: string) => !("status" in before) && before[key] && sameValue(pre[key], after[key]) && sameValue((before[key] as RowCore).prs, unmarked(pre[key] as RowCore))
-    if (old.every(ours)) {
-      const was = { ...pre, ...before }
-      for (const key of old) {
+    // 기록이 이 PR 의 머지 표시와 그때 지워진 진행 문구만 담은 줄인가. 순번처럼 표가 정하는 값은 뒤에 바뀌어도 된다.
+    // 반영이 만들었거나 PR 까지 건 줄은 아니다. 그런 줄을 고쳤으면 전처럼 되돌리기가 거절한다
+    const own = (key: string) => {
+      const [was, now, seen] = [before[key], after[key], pre[key]] as (RowCore | null)[]
+      if (!was || !now || !seen) return false
+      const texts = (row: RowCore) => [row.prs, row.progress, row["wait-note"]]
+      return sameValue({ ...was, prs: 0, progress: 0, "wait-note": 0 }, { ...now, prs: 0, progress: 0, "wait-note": 0 }) && sameValue(was.prs, unmarked(now)) && sameValue(texts(seen), texts(now))
+    }
+    const [old, marks] = [marked(pre), marked(post)]
+    // 줄을 다시 고칠 때마다 새로 적는다. 반영 전부터 있던 표시는 기록에 없으므로 그대로 둔다
+    if (old.every(own) && marks.every((key) => !(key in before) || own(key)))
+      for (const key of new Set([...old, ...marks])) {
+        const [was, now] = [before[key] ?? pre[key], post[key]] as RowCore[]
+        before[key] = { ...now, prs: unmarked(now), progress: was.progress, "wait-note": was["wait-note"] }
+        after[key] = now
+        if (!sameValue(before[key], now)) continue
         delete before[key]
         delete after[key]
       }
-      for (const key of marked(post)) {
-        if (key in before) continue
-        before[key] = { ...(was[key] as RowCore), prs: unmarked(post[key] as RowCore) }
-        after[key] = post[key]
-      }
-    }
   }
   const without = structuredClone(item)
   restoreAuto(without, before)
-  // 반영이 없었어도 끝났을 항목이면 줄을 고친 일이 끝낸 것이라 더하지 않는다
-  if (!rowsItemDone(without, openStepCount(without)))
+  if (!rowsItemDone(without, openStepCount(without))) {
     for (const key of ["worktree", "feature-final-pr"]) {
       if (sameValue(pre[key], post[key]) || (key in after && !sameValue(pre[key], after[key]))) continue
       if (!(key in before)) before[key] = pre[key]
       after[key] = post[key]
     }
+  } else if (post.status === "done" && after.status === "done") {
+    // 줄을 고쳐 이 반영이 없었어도 끝났을 항목이 됐으면 되돌려도 다시 열지 않는다
+    for (const key of ["status", "worktree"]) {
+      delete before[key]
+      delete after[key]
+    }
+  }
   item["auto-undo"] = { ...record, before: nested(before), after: nested(after) }
 }
 
