@@ -89,8 +89,9 @@ const LINES = "1\n2\n3\n4\n5\n"
 // 메모리 git 은 한 파일 안의 변경을 합치지 못해, 사본에서 합치는 명령은 성공했다고만 답한다.
 // setUp 은 큐가 돌기 전에 저장소를 바꾸고 핸들러와 가짜를 정한다. answer 가 값을 돌려준 git 호출은 메모리 모델로 가지 않는다
 type Git = (...call: string[]) => string
-type World = { hooks?: Record<string, HookFake>; answer?: (args: string[], run: () => RunResult) => RunResult | undefined }
-async function mergeTwo(t: TestContext, args: string[], setUp: (git: Git) => World = () => ({}), keepBranch = true) {
+type EditPr = (n: string, change: object) => void
+type World = { prs?: Record<string, object>; hooks?: Record<string, HookFake>; answer?: (args: string[], run: () => RunResult) => RunResult | undefined }
+async function mergeTwo(t: TestContext, args: string[], setUp: (git: Git, editPr: EditPr) => World = () => ({}), keepBranch = true) {
   const dir = tempDir("queue-two-", t)
   const repo = join(dir, "repo")
   const model = new MemoryGit()
@@ -122,8 +123,13 @@ async function mergeTwo(t: TestContext, args: string[], setUp: (git: Git) => Wor
   git("add", "-A")
   git("commit", "-q", "-m", "other")
   git("checkout", "-q", "main")
-  const { hooks = {}, answer } = setUp(git)
   const stateFile = join(dir, "state.json")
+  const editPr: EditPr = (n, change) => {
+    const state = JSON.parse(readFileSync(stateFile, "utf8"))
+    writeFileSync(stateFile, JSON.stringify({ ...state, [n]: { ...state[n], ...change } }))
+  }
+  const { prs: changed = {}, hooks = {}, answer } = setUp(git, editPr)
+  for (const [n, change] of Object.entries(changed)) Object.assign(prs[n] as object, change)
   const log = join(dir, "calls.txt")
   writeFileSync(stateFile, JSON.stringify(prs))
   const all: Record<string, HookFake> = {
@@ -252,6 +258,36 @@ test("겹침 검사를 켜지 않은 큐는 기준 브랜치를 원격에서 읽
   assert.deepEqual(r.merged, ["2"], r.text)
   assert.equal(r.baseReads, 0)
 })
+
+// PR 2 의 기준 브랜치 stack 이 before-merge 가 도는 동안 main 에 머지되고 지워진다. GitHub 는 PR 2 의 기준을 main 으로 바꾼다
+for (const [label, args] of [
+  ["옵션 없음", []],
+  ["겹침 검사", ["--stop-on-overlap"]],
+  ["최신화와 겹침 검사", ["--required", "CI", "--require-up-to-date", "--stop-on-overlap"]],
+] as const) {
+  test(`판정한 뒤 PR 의 기준 브랜치가 머지되고 지워지면 새 기준으로 다시 판정해 머지한다: ${label}`, async (t) => {
+    let calls = 0
+    const r = await mergeTwo(t, [...args, "2"], (git, editPr) => {
+      git("push", "-q", "origin", "other:refs/heads/stack")
+      return {
+        prs: { 2: { baseRefName: "stack" } },
+        hooks: {
+          "before-merge.ts": () => {
+            calls += 1
+            if (calls > 1) return { code: 0 }
+            git("push", "-q", "origin", "other:main")
+            git("push", "-q", "origin", ":refs/heads/stack")
+            editPr("2", { baseRefName: "main" })
+            return { code: 0 }
+          },
+        },
+      }
+    })
+    assert.equal(r.code, 0, r.text)
+    assert.deepEqual(r.merged, ["2"], r.text)
+    assert.match(r.stdout, /판정한 뒤 PR 의 기준 브랜치가 바뀌었다/)
+  })
+}
 
 // 메모리 git 은 --delete 에 이름만 주면 브랜치로 읽는다. 실제 git 처럼 원격의 브랜치와 태그에서 찾게 한다.
 // 둘 다 있으면 거절하고, 태그만 있으면 태그를 지운다(git 2.43 의 임시 저장소에서 확인했다)

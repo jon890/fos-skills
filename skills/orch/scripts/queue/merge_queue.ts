@@ -38,7 +38,8 @@
 //      겹치는지 본다. 겹치면 --stop-on-overlap 은 겹친 파일을 찍고 멈추고, verify-merged 핸들러는 base 와 합친
 //      임시 사본에서 그 명령을 돌려 0 일 때만 이어 간다. 체크는 PR 기준으로 돌아 같은 파일을 고친 base 와 합친
 //      상태는 아무도 검사하지 않았기 때문이다. 겹치지 않으면 그대로 이어 간다.
-//      --verify-merged-when 으로 겹치지 않아도 검사하게 하고, --docs-glob 에 맞는 문서 PR 은 검사 없이 머지한다
+//      --verify-merged-when 으로 겹치지 않아도 검사하게 하고, --docs-glob 에 맞는 문서 PR 은 검사 없이 머지한다.
+//      판정한 뒤 base 가 움직이면 2 부터 다시 판정하고, 다섯 번을 넘으면 보류한다
 //   4. before-merge 이벤트를 내고, 그 PR 에 붙인 `PR:명령` 이 있으면 그 뒤에 돌린다. 거부나 실패면 멈춘다(DB 백업 같은 것).
 //      같은 HEAD 에는 한 번만 돈다. base 가 움직여 다시 판정해도 HEAD 가 같으면 다시 내지 않는다.
 //      핸들러가 base 합치기를 요청하면(종료 코드 11) `PR:명령` 을 돌리지 않고 base 를 합친 뒤 2 부터 다시 한다(아래 「이벤트」 의 before-merge)
@@ -225,7 +226,8 @@
 //   --unit-prefix P       overlap 에서 폴더 하나를 단위로 보는 접두. 기본 modules/
 //   --unit-group A,B      overlap 에서 한 단위로 세는 단위 묶음. 여러 번 줄 수 있다. 계약 파일 없이 서로의 응답 모양에
 //                         기대는 모듈 쌍(화면 모듈과 그 BFF)은 폴더가 달라도 묶음 안 어느 쪽이 바뀌든 겹친 것으로 본다
-//   --stop-on-overlap     PR 의 바뀐 파일이 PR 기준 이후 base 에서 바뀐 파일과 겹치면 `STOP PR 겹침: 파일...` 로 멈춘다
+//   --stop-on-overlap     PR 의 바뀐 파일이 PR 기준 이후 base 에서 바뀐 파일과 겹치면 `STOP PR 겹침: 파일...` 로 멈춘다.
+//                         판정한 뒤 base 가 움직이면 다시 판정하고, 다섯 번을 넘으면 보류한다
 //   --verify-merged-when W  합친 사본 검사를 언제 할지. overlap(기본, 겹칠 때만), code(문서만 바꾼 PR 이 아니면 늘),
 //                         always(모든 PR). 파일이 겹치지 않아도 합쳐서 깨질 수 있다(두 PR 이 각자 통과했지만 합치니
 //                         같은 상한을 함께 넘었다). code 와 always 는 hooks/verify-merged.ts 가 있어야 한다

@@ -670,7 +670,18 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
       const rh = git("rev-parse", "-q", "--verify", `origin/${p.branch}`).stdout.trim()
       if (p.ph !== rh) stop(`${n} head 불일치 pr=${p.ph.slice(0, 8)} remote=${rh.slice(0, 8)}`)
     }
-    if (!p.judgedBase || remoteBase(stepContext, state) === p.judgedBase) return latest.notes.filter((note) => note.startsWith("BOT-FINDING-DECLINED "))
+    const declined = latest.notes.filter((note) => note.startsWith("BOT-FINDING-DECLINED "))
+    if (!p.judgedBase) return declined
+    let unread: unknown = null
+    try {
+      if (remoteBase(stepContext, state) === p.judgedBase) return declined
+    } catch (error) {
+      unread = error
+    }
+    // 쌓인 PR 의 기준 브랜치가 머지되고 지워지면 PR 의 기준이 바뀐다. 없어진 브랜치 때문에 멈추지 않고, 새 기준으로 다시 판정하는 일은 judgeOnce 에 맡긴다.
+    // PR 조회가 늘지 않게 기준 커밋이 다르거나 읽히지 않을 때만 묻는다
+    if (await baseChanged(stepContext, state)) return declined
+    if (unread) throw unread
     moved += 1
     if (moved > REJUDGE_LIMIT) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 base(${p.base}) 가 계속 움직인다`)
     log(`${n} 판정한 뒤 base(${p.base}) 가 움직였다. 새로 들어온 변경으로 다시 판정한다`)
