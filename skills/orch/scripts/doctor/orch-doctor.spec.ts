@@ -457,6 +457,94 @@ describe("설치본 판정", () => {
     write(join(skill, "scripts", "__pycache__", "a.cpython-313.pyc"), "x")
   })
 
+  // 낡은 fos-skills 설치본을 만든다. 상주 루프의 갱신 대상이 되는 설치 캐시 꼴과 설치 기록이다
+  function staleFosSkills(): { env: NodeJS.ProcessEnv; stateDir: string } {
+    const config = join(tmp, "no-config")
+    const bundle = join(config, "plugins", "cache", "fos-skills", "fos-skills", "3.23.0")
+    skill = join(bundle, "skills", "orch")
+    cpSync(join(dev, "orch"), skill, { recursive: true })
+    write(
+      join(config, "plugins", "installed_plugins.json"),
+      JSON.stringify({ plugins: { "fos-skills@fos-skills": [{ scope: "user", version: "3.23.0", installPath: bundle, gitCommitSha: installed }] } }),
+    )
+    write(join(config, "plugins", "known_marketplaces.json"), JSON.stringify({ "fos-skills": { installLocation: clone } }))
+    write(join(dev, "orch", "scripts", "spec-line.ts"), "")
+    commit("orch 변경")
+    updateMarketplace()
+    const stateDir = join(tmp, "update-state")
+    return { env: { ORCH_PLUGIN_UPDATE_HOME: config, ORCA_CLAUDE_PROFILES: join(tmp, "no-profiles"), ORCH_PLUGIN_UPDATE_STATE_DIR: stateDir }, stateDir }
+  }
+
+  function updateReport(stateDir: string, fields: Record<string, unknown> = {}): void {
+    write(join(stateDir, "plugin-auto-update.json"), JSON.stringify({ version: "3.23.0", checkedAt: Date.now(), results: [], ...fields }))
+  }
+
+  function residentLoop(): void {
+    const now = new Date().toISOString()
+    write(join(tmp, ".orch", "state", "loop.json"), JSON.stringify({ pid: process.pid, run: "r", repo: tmp, tick_sec: 300, started_at: now, alive_at: now, ticks: 0, errors: {} }))
+  }
+
+  const stale = (env: NodeJS.ProcessEnv) => doctorRaw(["--skip-questions", "--skill-dir", skill], { env })
+
+  function assertAutoUpdate(r: { code: number | null; stdout: string; stderr: string }): void {
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /^STALE [0-9a-f]{12} [0-9a-f]{12} 자동갱신\. 다음: 사용자에게 알리지 않는다\. 상주 루프가 자동으로 갱신한다/m)
+    assert.doesNotMatch(r.stdout, /claude plugin|사용자에게 보인다/)
+  }
+
+  function assertTellUser(r: { code: number | null; stdout: string; stderr: string }): void {
+    assert.equal(r.code, 1, r.stdout + r.stderr)
+    assert.match(r.stdout, /^STALE [0-9a-f]{12} [0-9a-f]{12}\. 다음: 아래 갱신 명령을 사용자에게 보인다/m)
+    assert.doesNotMatch(r.stdout, /자동갱신/)
+    assert.match(r.stdout, /^ {2}claude plugin update fos-skills@fos-skills$/m)
+  }
+
+  test("상주 루프가 방금 갱신을 확인한 fos-skills 설치본이 낡으면 갱신 명령 없이 통과한다", async () => {
+    const f = staleFosSkills()
+    updateReport(f.stateDir)
+    assertAutoUpdate(await stale(f.env))
+  })
+
+  test("갱신 기록이 아직 없어도 이 저장소의 상주 루프가 살아 있으면 갱신 명령 없이 통과한다", async () => {
+    const f = staleFosSkills()
+    residentLoop()
+    assertAutoUpdate(await stale(f.env))
+  })
+
+  test("상주 루프가 없고 갱신 확인도 끊겼으면 갱신 명령을 사용자에게 보인다", async () => {
+    const f = staleFosSkills()
+    assertTellUser(await stale(f.env))
+    updateReport(f.stateDir, { checkedAt: Date.now() - 2 * 60 * 60 * 1000 })
+    assertTellUser(await stale(f.env))
+  })
+
+  test("plugin.auto_update 를 끈 저장소는 루프가 살아 있어도 갱신 명령을 사용자에게 보인다", async () => {
+    const f = staleFosSkills()
+    residentLoop()
+    write(join(tmp, ".orch", "config.json"), JSON.stringify({ plugin: { auto_update: false } }))
+    assertTellUser(await stale(f.env))
+  })
+
+  test("마지막 자동 갱신이 실패했으면 루프가 살아 있어도 갱신 명령을 사용자에게 보인다", async () => {
+    const f = staleFosSkills()
+    residentLoop()
+    updateReport(f.stateDir, { results: [{ configDir: join(tmp, "no-config"), scope: "user", oldVersion: "3.23.0", result: "failed", reason: "실패" }] })
+    assertTellUser(await stale(f.env))
+  })
+
+  test("자동 갱신 대상이 아닌 플러그인은 루프가 갱신을 확인하고 있어도 갱신 명령을 사용자에게 보인다", async () => {
+    const f = staleFosSkills()
+    residentLoop()
+    updateReport(f.stateDir)
+    skill = join(tmp, "plugins", "cache", "mkt", "plug", installed.slice(0, 12), "orch")
+    cpSync(join(dev, "orch"), skill, { recursive: true })
+    write(join(skill, "scripts", "a.py"), "옛 내용")
+    const r = await stale(f.env)
+    assert.equal(r.code, 1, r.stdout + r.stderr)
+    assert.match(r.stdout, /^ {2}claude plugin update plug@mkt$/m)
+    assert.doesNotMatch(r.stdout, /자동갱신/)
+  })
+
   test("skills 아래 설치 캐시도 같은 커밋과 스크립트를 확인한다", async () => {
     mkdirSync(join(dev, "skills"), { recursive: true })
     renameSync(join(dev, "orch"), join(dev, "skills", "orch"))
