@@ -20,7 +20,8 @@ export type Pr = Json & { number: number; state: string }
 
 export type Log = (line: string) => void
 
-export type Report = { removed: string[]; skipped: { path: string; reason: string }[] }
+// planned 는 미리 보기에서 지울 것으로 낸 워크트리다. byRemover 는 remove-worktree.ts 가 지울 것이라 그 compose 컨테이너도 함께 지운다는 뜻이다
+export type Report = { removed: string[]; skipped: { path: string; reason: string }[]; planned?: { path: string; byRemover: boolean }[] }
 
 export type Args = {
   guardWorktrees?: Map<string, Set<string>>
@@ -31,7 +32,7 @@ export type Args = {
   killHolders: boolean
   agentGlob: string
   closeOwnTakenOver: boolean
-  // --remove-kept 로 준 워크트리 실경로. 끊긴 worker 와 후속 검증 대기의 남김을 넘어선다(worktrees.ts 파일 맨 위 설명의 「남기는 워크트리」)
+  // --remove-kept 로 준 워크트리 실경로. 끊긴 worker 의 남김을 넘어선다(worktrees.ts 파일 맨 위 설명의 「남기는 워크트리」)
   removeKept: Set<string>
   remoteBranches: boolean
   orphans: boolean
