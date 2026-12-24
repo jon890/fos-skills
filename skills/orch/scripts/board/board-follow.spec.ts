@@ -504,6 +504,29 @@ test("대기 중인 PR 도 연결 직전에 마무리가 돌고 있으면 다음
   assert.deepEqual(s.tick(), ["BOARD-FOLLOW feat PR #162 link implementation -> verify", "BOARD-FOLLOW-DONE 1"])
 })
 
+test("같은 구현 단계를 맡은 worker 의 PR 이 머지 전이거나 작업 중이면 다른 세션의 구현 PR 로 그 단계를 끝내지 않는다", (t) => {
+  const lines: [string, boolean][] = [
+    ["기능 spec", true],
+    ["기능 technical-design", true],
+    ["[auto] 기능 implementation 1/1", false],
+  ]
+  const worker = { role: "impl", worktree: "wa", branch: "feat/a", dispatch: "d1", status: "working", "feature-steps": "3", at: "2026-12-05T10:00:00+09:00", pr: null }
+  for (const [row, pr] of [
+    [worker, undefined],
+    [{ ...worker, pr: "10", status: "done" }, "10"],
+  ] as const) {
+    const s = setup(t, (repo) => [featureItem(repo, "feat", lines, { workers: [row], ...(pr ? { pr } : {}) })])
+    s.tick()
+    s.merge(11, implOps)
+    assert.deepEqual(s.tick(), ["BOARD-FOLLOW feat PR #11 wait other-rows", "BOARD-FOLLOW-DONE 0"])
+    assert.equal(s.steps("feat").at(-1), "· 3. [auto] 기능 implementation 1/1")
+    assert.equal(peekFollowState(s.repo).prs.feat["11"].state, "pending")
+    // 그 worker 가 PR 없이 끊겼거나 PR 이 머지됐으면 연결한다
+    s.setBoard([featureItem(s.repo, "feat", lines, { workers: [{ ...row, status: "lost" }], ...(pr ? { "merged-pr": pr } : {}) })])
+    assert.deepEqual(s.tick(), ["BOARD-FOLLOW feat PR #11 link implementation -> verify", "BOARD-FOLLOW-DONE 1"])
+  }
+})
+
 test("스펙의 기술 설계 절에서 문단을 지우기만 한 PR 도 기술 설계로 판정한다", (t) => {
   const spec = (body: string) => `# 데모\n\n확인: 2026-12-05\n\n## 기술 설계\n\n${body}## 결정\n`
   const s = setup(t, (repo) => [

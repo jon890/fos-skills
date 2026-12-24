@@ -20,7 +20,7 @@
 //   연결 알림(BOARD-AUTO)은 루프 보드 단계가 보드의 되돌리기 기록에서 만든다(lib/board/board-auto-notice.ts). 여기서 보내지 않는다.
 // --dry-run 은 보드, 기록, 커서를 쓰지 않고 알림도 보내지 않는다. 판정을 보이려고 연결한 셈 치고 같은 항목의 다음 PR 도 이어서 판정한다.
 //   항목 생성 시각을 모르면(createdAt, worker 줄, 처음 본 시각 모두 없음) 지난 머지를 거르지 않는다.
-// 출력: PR 마다 `BOARD-FOLLOW <항목> PR #<N> link <단계>[ -> <더한 단계>]|held <이유> <판정 단계>/<첫 미완료 기능 단계>|skip|wait handed-off`, 끝 줄 `BOARD-FOLLOW-DONE <연결 수>`.
+// 출력: PR 마다 `BOARD-FOLLOW <항목> PR #<N> link <단계>[ -> <더한 단계>]|held <이유> <판정 단계>/<첫 미완료 기능 단계>|skip|wait handed-off|wait other-rows`, 끝 줄 `BOARD-FOLLOW-DONE <연결 수>`.
 //   fetch 나 gh 가 실패하면 `BOARD-FOLLOW-SKIP <이유>` 를 내고 0 이다. 종료 코드: 0 성공, 1 보드나 기록을 읽거나 쓰지 못했다, 2 사용법 오류.
 import { existsSync, realpathSync } from "node:fs"
 import { join, resolve } from "node:path"
@@ -47,6 +47,7 @@ import {
 } from "../core/feature-link.ts"
 import { prNumbers, type BoardItem, type BoardStep } from "../core/board.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
+import { featureStageOfLine } from "../core/feature-stages.ts"
 import { itemSteps, readBoard } from "../lib/board/board.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { featureLinkOp, redesignOp } from "../lib/board/board-ops.ts"
@@ -188,6 +189,19 @@ function handled(root: string, item: BoardItem, pr: MergedPr, requests: Set<stri
   if (prNumbers(item["merged-pr"]).has(pr.number) || prNumbers(item["auto-undone"]).has(pr.number)) return true
   if (pr.head && boardWorkerRows(item).some((row) => row.branch === pr.head)) return true
   return handedOff(root, item, pr.number, requests)
+}
+
+// 연결 대상으로 보는 상태
+const followed = (item: Record<string, unknown>): boolean => item.status === "doing" || item.status === "wait"
+
+// 끝낼 구현 단계(numbers)를 맡은 worker 줄이 아직 머지 전인가. 걸린 PR 이 merged-pr 에 없거나, PR 없이 작업 중이다.
+// worker PR 의 머지 반영이 보는 규칙(core/feature-stages.ts 의 implementationHold 의 other-rows)과 같다
+function othersPending(item: BoardItem, steps: BoardStep[], numbers: number[]): boolean {
+  const owned = steps.filter((step) => numbers.includes(step.number) && featureStageOfLine(step.text)?.name === "implementation").map((step) => String(step.number))
+  const merged = prNumbers(item["merged-pr"])
+  return boardWorkerRows(item).some(
+    (row) => !row["feature-report"] && Boolean(row["feature-steps"]?.split(",").some((number) => owned.includes(number))) && (row.pr ? !merged.has(String(row.pr)) : row.status === "working"),
+  )
 }
 
 // 연결 쓰기의 계획 함수. 잠금 안에서 받은 항목의 줄 지문이 판정 때(rev)와 다르면 다음 틱에 다시 판정한다.
@@ -468,6 +482,11 @@ export function followTick(options: FollowOptions): number {
           Object.assign(record, { state: "held", reason: verdict.reason, stage: verdict.current })
           out(`BOARD-FOLLOW ${item.id} PR #${pr} held ${verdict.reason} ${record.stages.join("+") || "-"}/${verdict.current ?? "-"}`)
           continue
+        }
+        // 같은 구현 단계를 맡은 worker 가 끝나기 전에 그 단계를 끝내면 하지 않은 구현을 두고 verify 로 넘어간다
+        if (verdict.kind === "link" && othersPending(item, steps, verdict.plan.done)) {
+          out(`BOARD-FOLLOW ${item.id} PR #${pr} wait other-rows`)
+          break
         }
         // 설계 머지는 머지 커밋의 PR 나눔 표를 읽는다. 읽지 못하면 다음 틱에 다시 읽고, 표가 깨졌으면 보류로 알린다
         let table: { rows: unknown[]; commit: string } | undefined
