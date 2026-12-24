@@ -33,6 +33,10 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
   const file = stateFile(ctx.repo, "merged-notified.json")
   const seen = parseMergedNotified(jsonOf(file))
   const waits = (n: string) => String(seen[n] ?? "").startsWith(WAITING)
+  // 다시 열린 PR 은 닫혔을 때의 판정을 지운다. 남겨 두면 뒤에 머지돼도 이미 본 PR 로 건너뛴다
+  const reopened = [...open].filter((n) => Object.hasOwn(seen, n) && !waits(n))
+  for (const n of reopened) delete seen[n]
+  if (reopened.length > 0) saveText(file, `${JSON.stringify(seen)}\n`)
   const gone = [...new Set([...Object.keys(previous), ...Object.keys(seen).filter(waits)])].filter((n) => !open.has(n) && !finishStarted(ctx.repo, n))
   if (gone.length === 0 || !lookup.runs.some((entry) => entry.run)) return null
   const errors: string[] = []

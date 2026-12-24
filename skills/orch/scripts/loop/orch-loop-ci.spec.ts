@@ -993,6 +993,40 @@ describe("머지 알림", () => {
     assert.match(sends()[0].body, /^PR #1 이 MERGED 됐다/)
   })
 
+  for (const state of ["CLOSED", "OPEN"])
+    test(`목록에서 빠질 때 ${state} 이던 PR 이 다시 열린 뒤 머지되면 알린다`, async () => {
+      worker(1, "running")
+      const open = [pr(1, [check("test", "SUCCESS")])]
+      github(open)
+      await once()
+      merged(1, { state })
+      await once()
+      github(open)
+      await once()
+      assert.deepEqual(sends(), [])
+      merged(1)
+      await once()
+      await once()
+      assert.equal(sends().length, 1)
+      assert.match(sends()[0].body, /^PR #1 이 MERGED 됐다/)
+    })
+
+  test("CI 를 읽다 GitHub 연결이 끊긴 틱에 머지된 PR 의 알림은 다음 틱에 한 번 보낸다", async () => {
+    worker(1, "running")
+    const left = pr(2, [check("test", "SUCCESS")])
+    const state = { prs: { 1: { state: "MERGED", headRefName: "feat-1", mergeCommit: { oid: "c0ffee" } } } }
+    github([pr(1, [check("test", "SUCCESS")]), left])
+    await once()
+    github([left], { kind: "offline" }, 0, { state })
+    await once()
+    assert.deepEqual(sends(), [])
+    github([left], ["test"], 0, { state })
+    await once()
+    await once()
+    assert.equal(sends().length, 1)
+    assert.match(sends()[0].body, /^PR #1 이 MERGED 됐다/)
+  })
+
   test("마무리가 돈 PR 과 머지 없이 닫힌 PR 에는 알리지 않는다", async () => {
     worker(1, "running")
     github([pr(1, [check("test", "SUCCESS")])])
