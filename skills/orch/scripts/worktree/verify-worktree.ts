@@ -12,6 +12,7 @@
 //         verify-add 의 기록이 없거나 기록의 경로가 다르면 `VERIFY-WORKTREE-UNRECORDED <경로>` 와 1 로 거부한다. worker 의 워크트리일 수 있다.
 //         HEAD 가 기록한 커밋에서 움직였고 그 커밋이 원격 추적 브랜치에 없으면 잃지 않게 `VERIFY-WORKTREE-MOVED <경로> <HEAD>` 와 1 로 거부한다.
 //         지우기 전에 원격을 한 번 받아 받은 브랜치만 근거로 쓴다(cleanup/steps/shared.ts 의 RemoteProof). 받지 못하면 같은 줄과 1 이다.
+//         받는 동안 커밋이 생겼을 수 있어, 받았으면 HEAD 와 거쳐 간 커밋을 다시 읽는다.
 //         원격이 없어도 잃을 커밋이 없으면(HEAD 가 그대로이고 거쳐 간 커밋이 로컬 브랜치에 있으면) 받지 않는다.
 //         원격에 있으면 지운다. 다만 움직인 워크트리에 git 이 추적하는 파일의 변경이 있으면 같은 줄과 1 로 거부한다.
 //         HEAD 가 거쳐 간 커밋(HEAD reflog)이 어느 브랜치에도 없거나, HEAD 나 reflog 를 읽지 못해도 같은 줄과 1 이다.
@@ -29,6 +30,7 @@ import { RemoteProof } from "../cleanup/steps/shared.ts"
 import { expandArgs } from "../lib/args.ts"
 import { real, realPath } from "../lib/fs.ts"
 import { git, mainCheckout, repoArgProblem } from "../lib/git.ts"
+import type { VerifyHead } from "../lib/cleanup/verify-records.ts"
 import {
   dropVerifyRecord,
   innerWorktree,
@@ -122,9 +124,17 @@ function remove(repo: string, name: string): number {
     process.stderr.write(`verify-worktree: verify-add 의 기록이 없는 워크트리라 지우지 않는다. worker 나 다른 하위 에이전트가 쓰는 것일 수 있다\n`)
     return 1
   }
-  const head = verifyHead(path, record)
+  const proof = new RemoteProof(repo)
   // 원격이 없어도 잃을 것이 없으면 받지 않는다. 받아야 알 수 있으면 받은 ref 만 근거로 쓴다
-  const missing = head && lostCommit(path, record, head, []) ? new RemoteProof(repo).lost((refs) => lostCommit(path, record, head, refs)) : null
+  const check = (head: VerifyHead | null) => (head && lostCommit(path, record, head, []) ? proof.lost((refs) => lostCommit(path, record, head, refs)) : null)
+  let head = verifyHead(path, record)
+  let missing = check(head)
+  // 원격을 받는 동안(원격마다 최대 2분) 커밋이 생겼을 수 있다. 받았으면 HEAD 부터 다시 본다. 원격마다 한 번만 받으므로 곧 끝난다
+  for (let seen = 0; head && !missing && proof.fetches !== seen;) {
+    seen = proof.fetches
+    head = verifyHead(path, record)
+    missing = check(head)
+  }
   const lost = missing && (missing.left ?? head!.sha)
   // 멈춘 동안 git status 가 깨끗할 수 있어 HEAD 가 움직이지 않았어도 본다
   const stopped = stoppedWork(path)
@@ -133,7 +143,7 @@ function remove(repo: string, name: string): number {
     const why = !head
       ? "HEAD 나 HEAD 를 옮긴 기록(reflog)을 읽지 못했다"
       : missing?.why
-        ? `커밋 ${lost} 이 원격에 있는지 확인하지 못했다(${missing.why}). \`git -C ${repo} fetch --prune\` 이 되는지 보고 다시 실행한다`
+        ? `커밋 ${lost} 이 원격에 있는지 확인하지 못했다(${missing.why}). \`git -C ${repo} fetch\` 가 되는지 보고 다시 실행한다`
         : lost
           ? lost === head.sha
             ? `HEAD 가 만든 커밋 ${record.sha} 에서 원격에 없는 커밋으로 움직였다`

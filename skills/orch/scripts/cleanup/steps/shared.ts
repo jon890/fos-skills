@@ -121,9 +121,19 @@ export function trustsAllRemotes(repo: string, base: string): boolean {
   return trustedRefs(repo, base).includes(ALL_REMOTES)
 }
 
-// 이번 실행이 받은 ref. 받지 않은 저장소면 빈 목록이다. remove-worktree.ts 에 넘겨 다시 받지 않게 한다
+// 이번 실행이 받은 ref. 받지 않은 저장소면 빈 목록이다. remove-worktree.ts 에 넘겨 다시 받지 않게 한다.
+// 그 명령은 구체적인 이름만 받으므로, 모두 믿는 회차에는 refs/remotes/ 바로 아래의 이름으로 풀어 준다
 export function receivedRefs(repo: string, base: string): string[] {
-  return fetchedRefs.has(repo) ? trustedRefs(repo, base) : []
+  if (!fetchedRefs.has(repo)) return []
+  const refs = trustedRefs(repo, base)
+  if (!refs.includes(ALL_REMOTES)) return refs
+  const names = lines(git(repo, "for-each-ref", "--format=%(refname)", ALL_REMOTES).out).map((ref) => /^refs\/remotes\/[^/]+\/?/.exec(ref)?.[0] ?? ref)
+  return [...new Set([`${ALL_REMOTES}origin/`, ...names])]
+}
+
+// --fetched 로 받을 수 있는 이름. 로컬 브랜치나 범위(`..`), 여러 원격을 한꺼번에 가리키는 값은 커밋이 원격에 있다는 근거가 못 된다
+export function isRemoteRef(ref: string): boolean {
+  return /^refs\/remotes\/[^/]/.test(ref) && !/\.\.|\/\/|@\{|[\s~^:?*[\\]/.test(ref)
 }
 
 // 받은 원격 브랜치에 what 이 없을 때의 이유. 다른 원격 브랜치에는 있을 수 있으면 그 까닭을 적는다
@@ -172,16 +182,18 @@ function captured(pattern: string, name: string): string | null {
   return name.length >= head.length + tail.length && name.startsWith(head) && name.endsWith(tail) ? name.slice(head.length, name.length - tail.length) : null
 }
 
-// 그 원격의 전체 fetch 가 방금 갱신한 원격 추적 ref. all 이면 그 원격의 모든 브랜치다.
+// 그 원격의 전체 fetch 가 방금 갱신한 원격 추적 ref. all 이면 그 원격의 모든 브랜치가 들어 있다. 함께 적은 다른 항목(PR head 같은 것)이 갱신한 ref 도 넣는다.
 // 빼는 refspec(^)에 걸린 브랜치의 ref 는 fetch 도 --prune 도 건드리지 않아 옛 값이라 넣지 않는다. 기호 참조는 가리키는 ref 로 충분해 뺀다
 function updatedRefs(repo: string, remote: string): { all: boolean; refs: string[] } {
   const listed = git(repo, "config", "--get-all", `remote.${remote}.fetch`)
   const specs = listed.code === 0 ? lines(listed.out).map((spec) => spec.trim().replace(/^\+/, "")) : []
-  const own = `${ALL_REMOTES}${remote}/`
   const skipped = specs.filter((spec) => spec.startsWith("^")).map((spec) => spec.slice(1))
-  if (!skipped.length && specs.includes(`refs/heads/*:${own}*`)) return { all: true, refs: [own] }
   const pairs = specs.map((spec) => spec.split(":")).filter(([src, dst]) => src && !src.startsWith("^") && dst)
+  // 빼는 항목이 없으면 `<폴더>/*` 로 받는 폴더는 통째로 새것이다. 원격에 없는 것은 --prune 이 지운다. PR 마다 있는 ref 를 하나씩 적으면 인자가 너무 길어진다
+  const folders = skipped.length ? [] : pairs.map(([, dst]) => dst).filter((dst) => dst.startsWith(ALL_REMOTES) && dst.indexOf("*") === dst.length - 1 && dst.endsWith("/*"))
+  const whole = [...new Set(folders.map((dst) => dst.slice(0, -1)))]
   const updated = (ref: string): boolean =>
+    !whole.some((folder) => ref.startsWith(folder)) &&
     pairs.some(([src, dst]) => {
       const middle = captured(dst, ref)
       if (middle === null) return false
@@ -190,15 +202,22 @@ function updatedRefs(repo: string, remote: string): { all: boolean; refs: string
       return !skipped.some((pattern) => captured(pattern, from) !== null)
     })
   const rows = lines(git(repo, "for-each-ref", "--format=%(refname) %(symref)", ALL_REMOTES).out).map((row) => row.split(" "))
-  return { all: false, refs: rows.filter(([ref, symref]) => !symref && updated(ref)).map(([ref]) => ref) }
+  const all = !skipped.length && specs.includes(`refs/heads/*:${ALL_REMOTES}${remote}/*`)
+  return { all, refs: [...whole, ...rows.filter(([ref, symref]) => !symref && updated(ref)).map(([ref]) => ref)] }
 }
 
 // failed 는 전체 fetch 가 실패한 이유, baseFailed 는 끝내 기준을 받지 못한 이유다. all 이 아니어도 refs 는 이번에 받은 것이다
 type Received = { all: boolean; refs: string[]; failed: string | null; baseFailed: string | null; timedOut: boolean }
 
+// 원격 하나를 받고 사라진 원격 추적 ref 를 지운다. 사용자가 pruneTags 를 켜 두었으면 --prune 이 원격에 없는 로컬 태그까지 지워,
+// 그 태그만 가리키던 커밋을 잃는다. 그 설정만 끈다. remote.<이름>.pruneTags 는 fetch.pruneTags 를 이기므로 하나로 충분하고 --no-prune-tags 와 같다
+function fetchPruned(repo: string, remote: string): RunResult {
+  return retryRefLock(() => gitExact(repo, ["-c", `remote.${remote}.pruneTags=false`, "fetch", "-q", "--prune", remote], { timeoutMs: RUN_TIMEOUT_SEC * 1000 }))
+}
+
 // 원격 하나의 브랜치를 모두 받는다. base 를 주면 전체 fetch 가 실패했거나 기준을 담지 않을 때 기준만 다시 받는다
 function receive(repo: string, remote: string, base: string | null): Received {
-  const done = fetchOrigin(repo, "--prune", remote)
+  const done = fetchPruned(repo, remote)
   const failed = done.code === 0 ? null : fetchError(done)
   const got = { ...(done.code === 0 ? updatedRefs(repo, remote) : { all: false, refs: [] }), failed, baseFailed: null, timedOut: done.timedOut }
   const own = `${ALL_REMOTES}${remote}/${base}`
@@ -235,6 +254,8 @@ export class RemoteProof {
   private refs: string[]
   private remotes: string[] | null
   private readonly why: string[] = []
+  // 지금까지 받은 횟수. 받는 동안 워크트리가 바뀔 수 있어, 늘었으면 부르는 쪽이 앞에서 본 것을 다시 본다
+  fetches = 0
 
   constructor(repo: string, received: string[] = []) {
     this.repo = repo
@@ -255,6 +276,7 @@ export class RemoteProof {
       }
       const remote = this.remotes.shift()
       if (remote === undefined) break
+      this.fetches++
       const got = receive(this.repo, remote, remote === "origin" ? (defaultBase(this.repo) ?? "main") : null)
       this.refs.push(...got.refs)
       if (got.failed !== null) this.why.push(`원격을 받지 못했다: ${remote}: ${got.failed}`)

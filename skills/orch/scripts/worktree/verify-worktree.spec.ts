@@ -59,6 +59,8 @@ class RepoGit {
   // 명령이 부른 fetch 의 수와, 주면 fetch 가 내는 실패 답
   fetches = 0
   fetchFails: RunResult | null = null
+  // fetch 가 끝난 바로 뒤에 다른 세션이 한 일
+  afterFetch: (() => void) | null = null
 
   // git worktree add --detach <path> <커밋>. 이미 있으면 false
   addWorktree(path: string, at: string): boolean {
@@ -91,6 +93,9 @@ class RepoGit {
       if (argv.includes("fetch")) {
         this.fetches += 1
         if (this.fetchFails) return this.fetchFails
+        const done = this.memory.run(argv.slice(1), { cwd: opts.cwd })
+        this.afterFetch?.()
+        return done
       }
       if (!argv.includes("--format=%H %gd"))
         return this.memory.run(
@@ -262,8 +267,18 @@ describe("orch worktree verify-remove", () => {
       assert.equal(r.code, 1, r.stdout)
       assert.match(r.stdout, /^VERIFY-WORKTREE-MOVED /m)
       assert.match(r.stderr, /원격에 있는지 확인하지 못했다\(원격을 받지 못했다: origin: fatal: unable to access\)/)
-      assert.ok(r.stderr.includes(`git -C ${repo} fetch --prune`), r.stderr)
+      assert.ok(r.stderr.includes(`git -C ${repo} fetch`), r.stderr)
       assert.ok(existsSync(path))
+    })
+
+    test("받는 동안 커밋이 생겼으면 거부하고 워크트리를 남긴다", async () => {
+      const path = await movedToTopic("racing")
+      git.afterFetch = () => git.commitIn(path)
+      const r = await verify("remove", "--name", "racing")
+      assert.equal(r.code, 1, r.stdout)
+      assert.match(r.stdout, /^VERIFY-WORKTREE-MOVED /m)
+      assert.ok(existsSync(path))
+      assert.ok(r.stderr.includes("원격에 없는 커밋으로 움직였다"), r.stderr)
     })
 
     test("원격에 그대로 있으면 한 번 받아 보고 지운다", async () => {
