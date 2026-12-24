@@ -23,7 +23,8 @@ export function gradeOf(table: ModelTable, worker: { model: string | null; effor
 // 4등급 리뷰에 Opus 5.6 high 를 쓰는 예외(사용자 결정 2026-12-22)를 표의 칸 하나로 정한다. 모델의 등급 자체는 바뀌지 않는다
 export function reviewsAt(table: ModelTable, grade: number, worker: { model: string | null; effort: string | null }): boolean {
   const model = canonicalModel(worker.model)
-  const parsed = parseModel(model)
+  // canonicalModel 은 계열 이름(`opus`)을 옛 기록의 세대로 읽는다. 지금 띄우는 계열 이름은 최신 세대라 세대는 받은 이름에서 읽는다
+  const parsed = parseModel(worker.model)
   if (!model || !parsed) return false
   const effort = EFFORTS.indexOf(canonicalEffort(worker.effort) ?? "")
   return table.grades

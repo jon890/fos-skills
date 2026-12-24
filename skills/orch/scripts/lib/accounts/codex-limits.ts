@@ -33,7 +33,9 @@ function rolloutFiles(root: string, checkBudget: () => void): CandidateFile[] {
       if (depth < 3 && entry.isDirectory() && (depth === 0 ? /^\d{4}$/ : /^\d{2}$/).test(entry.name)) {
         visit(file, depth + 1)
       } else if (depth === 3 && entry.isFile() && /^rollout-.*\.jsonl$/.test(entry.name)) {
-        files.push({ file, modified: statSync(file).mtimeMs })
+        // Codex 가 세션을 보관하며 파일을 옮길 수 있다. 목록을 읽은 뒤 사라진 파일은 없는 것으로 본다
+        const stat = statSync(file, { throwIfNoEntry: false })
+        if (stat) files.push({ file, modified: stat.mtimeMs })
       }
     }
   }
@@ -168,7 +170,12 @@ export function readCodexLimits(
       // 사용률 창은 7일이면 모두 초기화된다. 크레딧 소진은 저절로 풀리지 않으므로, 소진인지 정상인지 정하는 가장 늦은 관측을 찾을 때까지 더 읽는다
       if (modified < now - WEEK_MS && [...found.values()].some((window) => !window.model && window.at >= modified)) break
       reading = modified
-      readFirstTurn(lines(file, budget), creatorId, found, now)
+      try {
+        readFirstTurn(lines(file, budget), creatorId, found, now)
+      } catch (error) {
+        // 목록을 읽은 뒤 사라진 파일 하나 때문에 다른 파일에서 찾은 소진을 버리지 않는다
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+      }
     }
     budget.check()
   } catch (error) {
