@@ -4,7 +4,7 @@ import { cloudRow, cloudWorld, type CloudWorld } from "../../../tests/helpers/cl
 import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { cloudMark } from "./prompt.ts"
-import { allOwnPrs, cloudPrOf, prBasis, withoutSessionAddress } from "./track.ts"
+import { allOwnPrs, cloudPrOf, hideSession, prBasis, withoutSessionAddress } from "./track.ts"
 
 const SESSION = "https://claude.ai/code/session_fake01"
 const FOOTER = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
@@ -31,11 +31,13 @@ test("다른 글이 함께 있는 줄에서는 주소만 뺀다", () => {
   assert.equal(withoutSessionAddress(`- 확인은 [이 세션](${SESSION})에서 했다`), "- 확인은 이 세션에서 했다")
 })
 
-test("작업의 PR 을 찾으면 읽어 둔 본문에서 주소를 지워 한 번만 고친다", () => {
+test("PR 을 찾기만 하면 본문을 고치지 않고, 주소를 지울 때 읽어 둔 본문으로 한 번만 고친다", () => {
   const row = cloudRow("a", world.repo)
   world.github.state.issues["octo/app#3"] = { title: "", body: "", comments: [], assignees: [], state: "open", author: "octo" }
   const found = world.run(() => cloudPrOf(row, [pr(`본문\n${cloudMark("a")}\n\n${SESSION}`)]))
   assert.equal(found?.number, 3)
+  assert.equal(world.github.calls.length, 0)
+  world.run(() => hideSession(found!))
   assert.deepEqual(
     world.github.calls.map((call) => call.method),
     ["issues.editBody"],
@@ -43,17 +45,15 @@ test("작업의 PR 을 찾으면 읽어 둔 본문에서 주소를 지워 한 �
   assert.equal(world.github.state.issues["octo/app#3"].body, `본문\n${cloudMark("a")}\n`)
 })
 
-test("주소가 없거나 다른 작업의 PR 이면 고치지 않고, 고치지 못해도 PR 은 찾는다", () => {
+test("다른 작업의 표시가 있는 PR 은 고르지 않고, 주소가 없으면 본문을 고치지 않는다", () => {
   const row = cloudRow("a", world.repo)
   assert.equal(world.run(() => cloudPrOf(row, [pr(cloudMark("a"))]))?.number, 3)
   assert.equal(
     world.run(() => cloudPrOf(row, [pr(`${cloudMark("b")}\n${SESSION}`)])),
     undefined,
   )
+  world.run(() => hideSession(pr(cloudMark("a"))))
   assert.equal(edits().length, 0)
-  // 메모리 모델에 없는 PR 은 고치기가 실패한다
-  assert.equal(world.run(() => cloudPrOf(row, [pr(`${cloudMark("a")}\n${SESSION}`)]))?.number, 3)
-  assert.equal(edits().length, 1)
 })
 
 test("브랜치가 같아도 다른 작업의 표시가 한 줄로 있으면 고르지 않고, 글에 인용한 표시는 세지 않는다", () => {

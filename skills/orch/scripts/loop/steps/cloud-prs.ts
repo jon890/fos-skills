@@ -3,12 +3,13 @@
 //     보드 항목에는 PR 번호와 실제 브랜치를 적고, 시작할 때 연결하지 못한 이슈를 다시 연결한다. GitHub 는 이슈를 다시 연결할 때만 더 부른다.
 //     첫 CI 결과를 아직 알리지 않은 PR 번호를 cloudFirst 로 넘긴다. CI 감시가 같은 실패를 따로 알리지 않게 하려는 것이다. 그 뒤의 실패는 클라우드 알림 단계(cloud-notices.ts)가 그 PR 을 연 세션에 보낸다.
 //     PR 을 이 작업의 것으로 본 근거(prBy)도 적는다. 근거가 없거나 브랜치 이름뿐인 기록은 틱마다 지금 본문으로 다시 본다. 메인이 끝낸 작업의 PR 도 열려 있으면 본다. 담당 판정(loop/pr-ownership.ts)이 읽는다.
+//     본문의 세션 주소는 번호와 근거를 적은 뒤에 지우고, 지우지 못했으면 다음 틱에 다시 지운다.
 //     담당 저장소의 작업은 cloud-covered.ts 가 linkCloudPrs 에 그 저장소의 PR 목록을 주어 돈다. cloudFirst 는 이 저장소의 번호만 담는다.
 import { existsSync } from "node:fs"
 import { settleCloudBoard } from "../../lib/cloud/board.ts"
 import { actualOf } from "../../lib/cloud/prompt.ts"
 import { cloudRecords, foundPr, surePr, unfinished, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
-import { cloudPrOf, prBasis } from "../../lib/cloud/track.ts"
+import { cloudPrOf, hasOwnSession, hideSession, prBasis } from "../../lib/cloud/track.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { log, oneLine, type OwnPr } from "./shared.ts"
@@ -25,7 +26,7 @@ export async function findCloudPrs(ctx: StepContext, state: StepState): Promise<
   const { report, errors } = reporter(ctx)
   const { repo } = ctx
   try {
-    if (state.prs.ok) noteBasis(repo, state.prs.mine)
+    if (state.prs.ok) settleBodies(repo, state.prs.mine)
     const rows = cloudRecords(repo).filter(linkable)
     if (rows.length === 0 && !ctx.previous[`cloud@${ctx.primary}`]) return {}
     const failed = await linkCloudPrs(repo, rows, state.prs.ok ? state.prs.mine : [])
@@ -37,11 +38,14 @@ export async function findCloudPrs(ctx: StepContext, state: StepState): Promise<
   }
 }
 
-function noteBasis(repo: string, mine: OwnPr[]): void {
+// 번호를 아는 작업의 PR 본문으로 빠진 근거를 채우고, 남은 세션 주소를 지운다. 끝난 작업도 PR 이 열려 있으면 본다
+export function settleBodies(repo: string, mine: OwnPr[]): void {
   for (const row of cloudRecords(repo)) {
-    const pr = row.pr === null || surePr(row) ? undefined : mine.find((one) => one.number === row.pr)
-    const by = pr && prBasis(row, pr.body)
-    if (by && by !== row.prBy) updateCloudRecord(repo, row.id, (entry) => void (entry.prBy = by))
+    const pr = row.pr === null ? undefined : mine.find((one) => one.number === row.pr)
+    if (!pr) continue
+    const by = surePr(row) ? row.prBy : prBasis(row, pr.body)
+    if (by !== row.prBy) updateCloudRecord(repo, row.id, (entry) => void (entry.prBy = by))
+    if (by !== "branch" && hasOwnSession(row, pr.body)) hideSession(pr)
   }
 }
 
@@ -63,6 +67,7 @@ export async function linkCloudPrs(repo: string, rows: CloudRecord[], mine: OwnP
           entry.branch = pr.branch
           entry.actual = actual
         })
+        if (row.pr === null) hideSession(pr)
       }
     }
     try {

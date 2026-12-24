@@ -1,8 +1,9 @@
 // 클라우드 작업의 PR 을 찾는다. PR 본문의 표시가 먼저고, 없으면 지시서의 브랜치와 같고 시작한 뒤에 만든 PR 이다.
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「PR 찾기와 알림」.
 //
-// 세션 주소  클라우드 환경이 PR 본문 끝에 세션 주소를 붙인다. 공개 저장소에 남지 않게, PR 을 처음 알아볼 때 본문에서 지운다.
-//            목록에서 이미 읽은 본문을 쓰고 주소가 있을 때만 REST 를 한 번 부른다. 고치지 못해도 PR 추적은 그대로 한다.
+// 세션 주소  클라우드 환경이 PR 본문 끝에 세션 주소를 붙인다. 공개 저장소에 남지 않게 본문에서 지운다(hideSession).
+//            주소는 이 작업의 PR 이라는 근거(prBasis)이기도 하다. 부르는 쪽은 번호와 근거를 기록에 적은 뒤에 지운다. 먼저 지우면 기록하지 못했을 때 근거를 잃는다.
+//            목록에서 이미 읽은 본문을 쓰고 주소가 있을 때만 REST 를 한 번 부른다. 고치지 못해도 PR 추적은 그대로 하고, 열린 PR 이면 다음 틱에 다시 지운다.
 import { isObject } from "../../core/json.ts"
 import { apiTarget, isOwnPr, ownAuthors } from "../github/gh.ts"
 import { github, jsonResult } from "../github/port.ts"
@@ -32,7 +33,7 @@ export function withoutSessionAddress(body: string): string {
     .join("\n")
 }
 
-function hideSession(pr: Pr): void {
+export function hideSession(pr: Pick<Pr, "number" | "body" | "url">): void {
   const body = withoutSessionAddress(pr.body)
   const slug = apiTarget(pr.url)?.slug
   if (body === pr.body || !slug) return
@@ -40,7 +41,7 @@ function hideSession(pr: Pr): void {
   if (!done.ok) process.stderr.write(`cloud: PR #${pr.number} 본문의 세션 주소를 지우지 못했다. 직접 지운다\n`)
 }
 
-// 부르는 쪽은 아직 PR 을 모르는 작업에만 부른다. 찾은 PR 의 본문에서 세션 주소를 지운다(머리 주석의 「세션 주소」)
+// 부르는 쪽은 아직 PR 을 모르는 작업에만 부른다. 찾기만 하고 본문은 고치지 않는다(머리 주석의 「세션 주소」)
 export function cloudPrOf<T extends Pr>(row: CloudRecord, prs: T[]): T | undefined {
   const mark = cloudMark(row.id)
   // GitHub 의 시각은 초 단위다. 시작한 초에 만든 PR 을 놓치지 않는다
@@ -49,17 +50,20 @@ export function cloudPrOf<T extends Pr>(row: CloudRecord, prs: T[]): T | undefin
   const sameBranch = (pr: T) => pr.branch === row.branch && Date.parse(pr.createdAt ?? "") >= after && !ANY_MARK.test(pr.body)
   // 자기 표시가 한 줄로 있는 PR 이 먼저다. 줄 안에 든 표시는 다른 작업의 PR 이 인용한 것이 아닐 때만 받는다
   const ownLine = (pr: T) => pr.body.split("\n").some((line) => line.trim() === mark)
-  const found = prs.find(ownLine) ?? prs.find((pr) => pr.body.includes(mark) && !ANY_MARK.test(pr.body)) ?? prs.find(sameBranch)
-  if (found) hideSession(found)
-  return found
+  return prs.find(ownLine) ?? prs.find((pr) => pr.body.includes(mark) && !ANY_MARK.test(pr.body)) ?? prs.find(sameBranch)
 }
 
-// 이 PR 을 이 작업의 것으로 볼 근거. cloudPrOf 가 주소를 지우기 전에 읽은 본문으로 본다.
+// 본문에 이 세션의 주소가 있는지
+export function hasOwnSession(row: CloudRecord, body: string): boolean {
+  const session = SESSION_ID.exec(row.url ?? "")?.[0]
+  return session !== undefined && [...body.matchAll(BARE)].some(([address]) => SESSION_ID.exec(address)?.[0] === session)
+}
+
+// 이 PR 을 이 작업의 것으로 볼 근거. 주소를 지우기 전에 읽은 본문으로 본다.
 // 글 안에 든 표시는 다른 PR 이 인용한 것일 수 있고, 다른 작업의 표시가 한 줄로 있으면 이 세션의 주소도 인용한 것으로 본다
 export function prBasis(row: CloudRecord, body: string): PrBasis {
   if (body.split("\n").some((line) => line.trim() === cloudMark(row.id))) return "mark"
-  const session = SESSION_ID.exec(row.url ?? "")?.[0]
-  return session && !ANY_MARK.test(body) && [...body.matchAll(BARE)].some(([address]) => SESSION_ID.exec(address)?.[0] === session) ? "address" : "branch"
+  return hasOwnSession(row, body) && !ANY_MARK.test(body) ? "address" : "branch"
 }
 
 // merged 는 머지 시각이 있거나 머지한 상태면 true, 머지하지 않고 닫혔으면 false, 열렸거나 모르는 상태 값이면 null 이다
