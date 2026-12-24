@@ -67,7 +67,12 @@ function opt(name) {
 }
 const is = (a, b) => args[0] === a && args[1] === b
 if (state.fail) print('boom', 1)
-if (is('terminal', 'list')) out({ terminals: state.terminals || [] })
+// 목록이 잘리면 --limit 을 준 만큼만 낸다. terminals_max 는 --limit 을 주지 않았을 때와 줄 수 있는 가장 큰 수다
+if (is('terminal', 'list')) {
+  const all = state.terminals || []
+  const shown = all.slice(0, Math.min(Number(opt('--limit') || state.terminals_default || 1000), state.terminals_max || Infinity))
+  out({ terminals: shown, truncated: shown.length < all.length })
+}
 if (is('terminal', 'read') && state.read_fails) out({}, 1)
 if (is('terminal', 'read')) out({ terminal: { tail: state.screen || [] } })
 if (is('terminal', 'close')) out({}, state.close_fails ? 1 : 0)
@@ -945,6 +950,27 @@ describe("끝난 dispatch", () => {
     assert.deepEqual(lines("launch"), [])
   })
 
+  test("터미널이 많아도 목록 뒤쪽의 살아 있는 터미널을 찾아 이어 쓴다", async () => {
+    state({ dispatches: worker("completed"), terminals: [{ handle: "term_other" }, { handle: "term_w" }], terminals_default: 1 })
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(lines("launch"), [`launch --spec ${join(tmp, "next.md")} --worktree /w/feat --run run_x -- --terminal term_w`])
+  })
+
+  test("잘린 터미널 목록에 없다고 터미널이 닫힌 것으로 보지 않고 5 로 멈춘다", async () => {
+    state({ dispatches: worker("completed"), terminals: [{ handle: "term_other" }, { handle: "term_w" }], terminals_max: 1 })
+    for (const args of [
+      ["--spec", join(tmp, "next.md")],
+      ["--body", "x"],
+    ]) {
+      const r = await send(...args)
+      assert.equal(r.code, 5, both(r))
+      assert.match(r.stdout, /터미널 목록이 잘렸/)
+      assert.doesNotMatch(r.stdout, /터미널도 없다/)
+    }
+    assert.deepEqual(lines("launch"), [])
+  })
+
   test("상태가 없는 dispatch 는 옛 명령처럼 (None) 으로 보인다", async () => {
     const dispatches = worker("completed")
     delete dispatches.ctx_1.dispatch.status
@@ -1457,6 +1483,28 @@ describe("Orca 후속 일과 기록", () => {
     }
   })
 
+  // 후속 지시는 새 Task 를 만든다. 앞 Task 만 보면 먼저 보낸 후속 지시로 일하는 worker 가 보이지 않는다
+  test("앞서 보낸 후속 지시로 생긴 dispatch 가 살아 있으면 끝난 dispatch 에 또 보내지 않고, 그 dispatch 도 끝났으면 보낸다", async () => {
+    follow()
+    assert.equal((await send("--spec", join(tmp, "next.md"))).code, 0)
+    state({ ...readState(), latest: { id: "ctx_new", status: "dispatched" } })
+    for (const args of [
+      ["--spec", join(tmp, "next.md")],
+      ["--spec", join(tmp, "next.md"), "--note", "다시 확인한다"],
+    ]) {
+      const again = await send(...args)
+      assert.equal(again.code, 5, both(again))
+      assert.match(again.stdout, /ctx_new 가 이어받아 일하고 있다/)
+    }
+    assert.equal(sent().length, 1)
+    // 후속 Task 의 dispatch 도 다시 이어 띄울 수 있다. 그 Task 의 마지막 dispatch 로 본다
+    state({ ...readState(), latest: { id: "ctx_again", status: "running" } })
+    assert.match((await send("--spec", join(tmp, "next.md"))).stdout, /ctx_again 가 이어받아 일하고 있다/)
+    state({ ...readState(), latest: { id: "ctx_new", status: "completed" } })
+    assert.equal((await send("--spec", join(tmp, "next.md"))).code, 0)
+    assert.equal(sent().length, 2)
+  })
+
   test("이어 띄우기나 다시 띄우기가 도는 동안에는 끝난 dispatch 에 보내지 않고, 보낸 뒤에는 잠금을 남기지 않는다", async () => {
     follow()
     const resume = join(tmp, "orch/state/resume/ctx_1")
@@ -1476,6 +1524,29 @@ describe("Orca 후속 일과 기록", () => {
     rmSync(relaunch, { recursive: true })
     assert.equal((await send("--spec", join(tmp, "next.md"))).code, 0)
     assert.deepEqual([existsSync(resume), existsSync(relaunch)], [false, false])
+  })
+
+  test("짧은 메시지도 이어 띄우는 중이거나 다른 dispatch 가 이어받아 살아 있으면 끝난 dispatch 에 보내지 않는다", async () => {
+    const working = { terminals: [{ handle: "term_w" }], screen: ["✻ Cooking… (12s · esc to interrupt)"] }
+    follow("follow_up", working)
+    const resume = join(tmp, "orch/state/resume/ctx_1")
+    mkdirSync(resume, { recursive: true })
+    writeFileSync(join(resume, "lock"), JSON.stringify({ pid: process.pid, terminal: null }))
+    const resuming = await send("--body", "main 을 합쳐라")
+    assert.equal(resuming.code, 5, both(resuming))
+    assert.match(resuming.stdout, /이어 띄우는 잠금이 남아 있다/)
+    rmSync(resume, { recursive: true })
+    const st = readState()
+    st.dispatches.ctx_1.dispatch.taskId = "task_1"
+    state({ ...st, latest: { id: "ctx_resumed", status: "dispatched" } })
+    const taken = await send("--body", "main 을 합쳐라")
+    assert.equal(taken.code, 5, both(taken))
+    assert.match(taken.stdout, /ctx_resumed 가 이어받아 일하고 있다/)
+    assert.deepEqual(sent(), [])
+    state({ ...st, latest: { id: "ctx_1", status: "completed" } })
+    assert.equal((await send("--body", "main 을 합쳐라")).code, 0)
+    assert.equal(sent().length, 1)
+    assert.equal(existsSync(resume), false)
   })
 
   test("worker 의 워크트리가 없어졌어도 그 경로에 폴더를 만들려다 멈추지 않고 후속 지시를 보낸다", async () => {

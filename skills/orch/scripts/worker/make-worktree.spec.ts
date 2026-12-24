@@ -28,12 +28,15 @@ let spec: string
 let mem: MemoryGit
 // Orca 의 externalWorktreeVisibility. null 이면 Orca 조회가 실패한다
 let visibility: string | null
+// 저장소의 post-checkout 훅이 실패하는지. Git 은 워크트리를 다 만든 뒤 훅의 종료 코드로 끝난다
+let hookFails: boolean
 let env: Record<string, string | undefined>
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "make-worktree-")))
   mem = new MemoryGit()
   visibility = null
+  hookFails = false
   env = { ORCA, ORCH_OUTPUT: undefined }
   origin = join(tmp, "repo-origin.git")
   repo = join(tmp, "repo")
@@ -59,7 +62,18 @@ function gitCode(...args: string[]): number {
 
 // git 은 메모리 가짜, Orca 의 저장소 조회는 visibility 로 답한다. 그 밖의 명령은 거절로 남긴다
 function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
-  if (argv[0] === "git") return mem.run(argv.slice(1), { cwd: opts.cwd })
+  if (argv[0] === "git") {
+    // 메모리 가짜는 ls-remote 의 --exit-code 를 모른다. 찾은 ref 가 없으면 2 다
+    if (argv.includes("--exit-code")) {
+      const found = mem.run(
+        argv.slice(1).filter((word) => word !== "--exit-code"),
+        { cwd: opts.cwd },
+      )
+      return found.code === 0 && !found.stdout ? { ...found, code: 2 } : found
+    }
+    const done = mem.run(argv.slice(1), { cwd: opts.cwd })
+    return hookFails && argv.includes("worktree") && argv.includes("add") && done.code === 0 ? { ...done, code: 1, stderr: "post-checkout 실패\n" } : done
+  }
   if (argv[0] === ORCA) {
     if (visibility === null) return { code: 127, stdout: "", stderr: "orca: 없다\n", timedOut: false }
     return { code: 0, stdout: `${JSON.stringify({ result: { repo: { externalWorktreeVisibility: visibility } } })}\n`, stderr: "", timedOut: false }
@@ -143,6 +157,34 @@ describe("워크트리 만들기", () => {
     assert.notEqual(git("-C", wt(), "rev-parse", "HEAD"), git("-C", repo, "rev-parse", "origin/main"))
     assert.equal(git("-C", wt(), "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"), "origin/feature/x")
     assert.equal(git("-C", repo, "status", "--porcelain"), "")
+  })
+
+  test("post-checkout 훅이 실패해 워크트리만 남아도 deny 규칙을 두고, 실패로 끝내며 이어 띄울 경로를 알린다", async () => {
+    hookFails = true
+    const out = await make([], 1)
+    assert.match(out, /post-checkout 실패/)
+    assert.ok(out.includes(`--worktree path:${wt()}`), out)
+    assert.deepEqual(settings().permissions.deny, DENY)
+    assert.equal(git("-C", repo, "status", "--porcelain"), "")
+  })
+
+  test("원격에서 지운 브랜치의 낡은 추적 ref 로 새 브랜치를 막거나 옛 기준 커밋에서 만들지 않는다", async () => {
+    for (const name of ["feature/x", "old-base"]) {
+      git("-C", repo, "push", "-q", "origin", `HEAD:${name}`)
+      git("-C", repo, "fetch", "-q", "origin")
+      git("-C", origin, "update-ref", "-d", `refs/heads/${name}`)
+      assert.equal(gitCode("-C", repo, "rev-parse", "--verify", "-q", `refs/remotes/origin/${name}`), 0)
+    }
+    assert.match(await make(["--base", "old-base"], 1), /origin\/old-base 가 없다/)
+    await make()
+    assert.equal(git("-C", wt(), "branch", "--show-current"), "feature/x")
+  })
+
+  test("기준 브랜치로 origin/HEAD 를 주면 원격의 기본 브랜치에서 만든다", async () => {
+    // 메모리 가짜는 추적 ref 의 심볼릭 링크를 풀지 않는다. 같은 커밋을 가리키는 ref 로 둔다
+    git("-C", repo, "update-ref", "refs/remotes/origin/HEAD", git("-C", repo, "rev-parse", "origin/main"))
+    await make(["--base", "origin/HEAD"])
+    assert.equal(git("-C", wt(), "rev-parse", "HEAD"), git("-C", repo, "rev-parse", "origin/main"))
   })
 
   test("원격 브랜치가 이미 있어 거부할 때 --resume-remote 를 안내한다", async () => {

@@ -9,7 +9,7 @@
 // 실행 설정은 새 dispatch 의 실제 값, 앞 기록 순으로 물려받고 보드와 worker-launched 이벤트도 갱신한다.
 // delivered 영수증은 새 Task 없이 전달된 것으로 0 이다. 다른 불완전 영수증은 전송 사실과 값을 알리고 5 다.
 // 새 터미널 조회나 기록 쓰기 실패는 경고만 내며 이미 전달된 일을 다시 띄우지 않는다.
-// 보내는 동안 이어 띄우기와 다시 띄우기의 잠금을 쥔다(lib/launch/resume-lock.ts). 그 명령이 돌고 있거나 같은 Task 를 다른 dispatch 가 이어받아 살아 있으면 보내지 않고 5 다.
+// 보내는 동안 이어 띄우기와 다시 띄우기의 잠금을 쥔다(lib/launch/resume-lock.ts). 그 명령이 돌고 있거나 같은 Task 나 앞서 보낸 후속 지시의 Task 를 다른 dispatch 가 이어받아 살아 있으면 보내지 않고 5 다. 지시서 없이 본문만 보낼 때도 같다.
 // 그 지시서가 띄우기를 기다리고 있었으면 전달을 확인한 뒤 대기 항목을 뺀다(클라우드를 켰거나 도는 작업이 있는 저장소). 확인하지 못하면 그대로 둔다.
 // send 거절 때만 launch-worker 로 내려간다. 재사용 터미널의 agent_unconfigured 는 소유 확인 뒤 새 터미널로 복구한다.
 // --spec 없이 끝난 dispatch 에 보내는 본문은 질문 답이 아니면 작업 중인 화면에만 send 한다.
@@ -79,7 +79,7 @@ import { assignedWorkId } from "../lib/launch/work-assignment.ts"
 import { coveredClouds } from "../lib/cloud/gate.ts"
 import { cloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
 import { sendOrder } from "../lib/cloud/resend.ts"
-import { recordHistory } from "../lib/launch/launch-history.ts"
+import { launchHistory, recordHistory } from "../lib/launch/launch-history.ts"
 import { artifactBoardId, registerBoard, specItemId } from "../lib/board/board.ts"
 import { launchBoardNotice } from "../lib/board/board-window.ts"
 import { fire } from "../lib/coordinator/events.ts"
@@ -242,12 +242,60 @@ function describe(dispatchId: string): Described {
   return { status: dispatch.status, handle, worktree, runId: String(dispatch.runId || ""), taskId: String(dispatch.taskId || ""), settings }
 }
 
-// 같은 Task 를 이어받아 살아 있는 다른 dispatch. 없으면 null.
+// 같은 Task 나, 이 dispatch 에 보낸 후속 지시의 Task 를 이어받아 살아 있는 다른 dispatch. 없으면 null.
 // 끝난 dispatch 에 후속 지시를 보내면 Orca 가 그 세션을 새 터미널에서 다시 연다. 이미 이어 띄운 worker 가 있으면 한 세션이 두 터미널에서 돈다
-function newerDispatch(dispatchId: string, task: string): string | null {
-  if (!task) return null
-  const latest = objectOr(workerOrcaJson(["orchestration", "dispatch-show", "--task", task]).dispatch)
-  return latest.id && latest.id !== dispatchId && ACTIVE.has(String(latest.status)) ? String(latest.id) : null
+function newerDispatch(repo: string, dispatchId: string, task: string): string | null {
+  const live = (of: string): string | null => {
+    const latest = objectOr(workerOrcaJson(["orchestration", "dispatch-show", "--task", of]).dispatch)
+    return latest.id && latest.id !== dispatchId && ACTIVE.has(String(latest.status)) ? String(latest.id) : null
+  }
+  const own = task ? live(task) : null
+  if (own) return own
+  // 후속 지시마다 새 Task 가 생긴다. 띄우기 이력은 시간순이라 한 번 훑으면 후속의 후속까지 모인다
+  const line = new Set([dispatchId])
+  const tasks = new Set<string>()
+  let history: ReturnType<typeof launchHistory> = []
+  try {
+    history = launchHistory(repo)
+  } catch (e) {
+    err(`경고: 띄우기 이력을 읽지 못해 앞서 보낸 후속 지시가 아직 도는지는 확인하지 못했다: ${(e as Error).message}`)
+  }
+  for (const row of history) {
+    if (!row.retry_of || !line.has(row.retry_of)) continue
+    line.add(row.dispatch)
+    if (row.task && row.task !== task) tasks.add(row.task)
+  }
+  for (const of of tasks) {
+    try {
+      const newer = live(of)
+      if (newer) return newer
+    } catch (e) {
+      if (!(e instanceof OrcaFailed)) throw e
+      // 구조화된 거절은 Orca 가 이미 지운 Task 다. 이 확인은 보태는 것이라 읽지 못해도 보내기는 막지 않는다
+      if (!e.rejected) err(`경고: 앞서 보낸 후속 지시의 Task ${of} 를 읽지 못해 아직 도는지는 확인하지 못했다: ${oneLine(e.message)}`)
+    }
+  }
+  return null
+}
+
+// 끝난 dispatch 에 보내는 동안 이어 띄우기와 다시 띄우기를 막는다. 그 명령이 돌고 있거나 다른 dispatch 가 이어받았으면 이유를 내고 null 이다
+function holdEnded(repo: string, dispatchId: string, task: string): (() => void) | null {
+  const hold = holdFollowUp(repo, dispatchId)
+  if (!hold.ok) {
+    out(`send-to-worker: ${hold.reason}. 같은 세션이 두 터미널에서 돌지 않게 보내지 않았다. 다음: ${hold.next}`)
+    return null
+  }
+  let newer: string | null
+  try {
+    newer = newerDispatch(repo, dispatchId, task)
+  } catch (e) {
+    hold.release()
+    throw e
+  }
+  if (!newer) return hold.release
+  hold.release()
+  out(`send-to-worker: ${dispatchId} 의 Task 를 ${newer} 가 이어받아 일하고 있다. 같은 세션이 두 터미널에서 돌지 않게 보내지 않았다. --dispatch ${newer} 로 보낸다`)
+  return null
 }
 
 // 그 Run 의 메시지. check --run 은 그 Run 의 코디네이터만 읽는다. 다른 Run 의 dispatch 거나 check 가 막히면
@@ -316,8 +364,11 @@ function candidates(dispatchId: string, handle: string, kinds?: Set<string>, run
 }
 
 function liveHandles(): Set<string> {
+  // 잘린 목록에 없다고 닫힌 터미널로 보면 살아 있는 worker 옆에 새 터미널을 연다
+  const got = workerOrcaJson(["terminal", "list", "--limit", "10000"])
+  if (got.truncated) throw new OrcaFailed("터미널 목록이 잘렸다")
   return new Set(
-    rows(workerOrcaJson(["terminal", "list"]).terminals)
+    rows(got.terminals)
       .map((t) => String(t.handle || ""))
       .filter(Boolean),
   )
@@ -971,17 +1022,9 @@ async function send(argv: string[]): Promise<number> {
       if (body) out("note: 끝난 dispatch 에는 --body 가 가지 않는다. 후속 지시는 --spec 지시서에 적어야 한다")
       // 워크트리가 없어졌으면 그 경로 아래에 잠금을 만들 수 없다. 부른 쪽의 저장소에서 잡는다
       const repo = mainCheckout(existsSync(described.worktree) ? described.worktree : current().cwd)
-      const hold = holdFollowUp(repo, a.dispatch)
-      if (!hold.ok) {
-        out(`send-to-worker: ${hold.reason}. 같은 세션이 두 터미널에서 돌지 않게 보내지 않았다. 다음: ${hold.next}`)
-        return 5
-      }
+      const release = holdEnded(repo, a.dispatch, described.taskId)
+      if (!release) return 5
       try {
-        const newer = newerDispatch(a.dispatch, described.taskId)
-        if (newer) {
-          out(`send-to-worker: ${a.dispatch} 의 Task 를 ${newer} 가 이어받아 일하고 있다. 같은 세션이 두 터미널에서 돌지 않게 보내지 않았다. --dispatch ${newer} 로 보낸다`)
-          return 5
-        }
         let handed: string[]
         try {
           handed = await handToMac(repo, realPath(a.spec))
@@ -1009,7 +1052,7 @@ async function send(argv: string[]): Promise<number> {
           return code
         }
       } finally {
-        hold.release()
+        release()
       }
     }
     alive = handle ? liveHandles().has(handle) : false
@@ -1034,7 +1077,14 @@ async function send(argv: string[]): Promise<number> {
     try {
       const screen = workerOrcaJson(["terminal", "read", "--terminal", handle, "--screen"])
       if (classify(screenLines(screen)) === "working") {
-        const receipt = sendNewResult(a.dispatch, body, run)
+        const release = holdEnded(mainCheckout(existsSync(worktree) ? worktree : current().cwd), a.dispatch, described.taskId)
+        if (!release) return 5
+        let receipt: Json
+        try {
+          receipt = sendNewResult(a.dispatch, body, run)
+        } finally {
+          release()
+        }
         const sent = sentId(receipt)
         keepVerifier(a.dispatch, String(receipt.dispatchId || ""), handle, worktree || current().cwd)
         err(`send-to-worker: 지시서 없이 후속 Task 로 보냈으므로 띄우기 기록에 남지 않는다: ${a.dispatch}`)
