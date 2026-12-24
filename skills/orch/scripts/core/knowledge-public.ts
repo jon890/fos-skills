@@ -312,9 +312,11 @@ export function linkProblems(raw: string): string[] {
 const IPV4_IN_TEXT = /(?<!\w|\d\.)(?<!(?:버전|\bversion)[은는이가을를]?\s*:?\s*)\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2}(?!\d))?(?!\w|\.\d|\s*버전)/gi
 const IPV6_IN_TEXT = /(?:(?<![\w:.])|(?<=[a-z]:))(?:[0-9a-f]{0,4}:){2,}[0-9a-f]{0,4}(?:\/\d{1,3}(?!\d))?(?!\w)/gi
 const NAME_IN_TEXT = /(?<![\w-])[\w-]*\w(?:\.[\w-]*\w)+/g
-// 파일 이름으로 보는 꼴은 둘뿐이다. settings.local.json 처럼 확장자로 끝나는 것과, .env.local 처럼 점으로 시작하고 라벨이 둘이며 .local 로 끝나는 것이다
-const FILE_NAME = /\.(?:jsonc?|json5|mdx?|ya?ml|toml|properties|xml|ini|conf|cfg|txt|[cm]?[jt]s|[jt]sx|py|java|kts?|gradle|sql|log|lock|html|css|csv)$/i
-const DOT_FILE = /(?<![^\s`'"(/])\.[\w-]+\.local(?![\w-]|\.\w)/gi
+// 파일 이름으로 보는 꼴은 둘뿐이다. .env.local 과, settings.local.json 처럼 <이름>.<사내 라벨>.<확장자> 세 라벨인 것이다.
+// 라벨이 더 많으면 git.corp.example.com.conf 처럼 호스트 이름을 그대로 쓴 파일이라 확장자를 떼고 판정한다
+const DOT_FILE = /(?<![^\s`'"(/])\.env\.local(?![\w-]|\.\w)/gi
+const FILE_EXT = /\.(?:jsonc?|json5|mdx?|ya?ml|toml|properties|xml|ini|conf|cfg|txt|[cm]?[jt]s|[jt]sx|py|java|kts?|gradle|sql|log|lock|html|css|csv)$/i
+const FILE_NAME = new RegExp(`^[\\w-]+\\.(?:${INTERNAL_LABELS})${FILE_EXT.source}`, "i")
 
 function hostsInText(text: string): string[] {
   const ips = [...(text.match(IPV4_IN_TEXT) ?? []), ...(text.match(IPV6_IN_TEXT) ?? [])]
@@ -324,7 +326,7 @@ function hostsInText(text: string): string[] {
     .map((ip) => ip.replace(/\/.*$/, ""))
   // user.home 같은 속성 이름과 구분되지 않아 라벨이 둘인 .home 은 링크에서만 본다. 숫자뿐인 것은 위에서 봤다
   const names = (text.replace(DOT_FILE, " ").match(NAME_IN_TEXT) ?? []).filter((name) => !/^[\d.]+$|^[\w-]+\.home$/i.test(name) && !FILE_NAME.test(name))
-  return [...ips.filter((ip) => parseIp(ip) !== null), ...names]
+  return [...ips.filter((ip) => parseIp(ip) !== null), ...names.map((name) => name.replace(FILE_EXT, "")).filter((name) => name.includes("."))]
 }
 
 // 본문 URL 뒤에 붙은 문장 부호와 조사를 뗀다. 남겨 두면 포트를 읽지 못해 검사를 건너뛴다
