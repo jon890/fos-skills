@@ -25,7 +25,8 @@
 //        보드 파일 본문 검색은 쓰지 않는다. 끝난 항목의 이름이 보드에 남아 그 폴더를 계속 지켰다(2026-12-11)
 //     3. 남은 이름 가운데 닫힌 카드가 그 안을 가리키는 폴더는 기한 없이 `approval-closed`, 그 밖에 folderDays 넘게 바뀌지 않은
 //        파일과 폴더는 `preview-stale` 이다. 보드를 읽지 못하면(statuses 가 null) 후보를 내지 않는다
-//     4. 만료 카드는 미리보기가 어디 있든 모두 돌려준다. 호출한 쪽이 폴더를 옮긴 뒤 옮기기에 실패한 폴더를 가리키지 않는 카드를 닫는다
+//     4. 만료 카드는 미리보기가 어디 있든 모두 돌려준다. 같은 id 로 다시 올린 카드의 앞 기록은 이미 처리한 답이라 뺀다.
+//        호출한 쪽이 폴더를 옮긴 뒤 옮기기에 실패한 폴더를 가리키지 않는 카드를 닫는다
 //     확인을 통과한 직후에는 코디네이터가 그 폴더의 본문으로 등록하므로 닫힌 카드도 graceMs 동안 지킨다.
 //     끝나지 않은 보드 항목이 주인인 폴더는 카드가 모두 닫혔어도 옮기지 않는다. 카드 하나가 승인돼도 그 항목의
 //     발표 자료나 보고서는 아직 쓰는 중일 수 있다(2026-12-07 doing 항목의 previews/<항목 id>/ 가 승인 카드가 닫힌 뒤 옮겨졌다)
@@ -191,7 +192,7 @@ export function dataCandidates(dir: string, host: DataHost): RetentionCandidate[
   return found
 }
 
-const CLOSED = new Set<Approval["state"]>(["used", "cancelled", "replaced"])
+const CLOSED = new Set<Approval["state"]>(["used", "declined", "cancelled", "replaced"])
 
 // 카드가 닫힌 뒤 미리보기를 옮기기까지 기다리는 시간. 확인(approval check)을 통과한 코디네이터가 그 폴더의 본문으로 등록할 시간이다
 export const PREVIEW_GRACE_MS = 30 * 60_000
@@ -276,7 +277,8 @@ export function previewCandidates(dir: string, entries: readonly Approval[], sta
     const hold = holdOf(entry, host)
     // 미리보기가 없는 카드(command)는 미리보기 정리와 상관없어 닫지 않는다
     // 공유 승인 파일에서는 이 저장소 previews 안의 미리보기를 가진 카드만 이 저장소의 보존 기간으로 닫는다
-    if (entry.preview && pressExpired(entry, host.now, host.folderDays) && (names.size > 0 || !host.sharedApprovals)) expired.push({ entry, names: [...names.keys()] })
+    if (entry.preview && pressExpired(entry, host.now, host.folderDays) && !entries.some((e) => e.id === entry.id && e.version > entry.version) && (names.size > 0 || !host.sharedApprovals))
+      expired.push({ entry, names: [...names.keys()] })
     for (const [name, nested] of names) {
       if (hold === "hold") held.add(name)
       else if (nested) closed.add(name)

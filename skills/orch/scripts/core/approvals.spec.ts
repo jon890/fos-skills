@@ -298,3 +298,26 @@ test("따옴표 안에 공백이 있는 환경 변수, 변수로 시작하는 �
   ])
     assert.equal(commandStepRefusal(sentence), COMMAND_STEP_HINT, sentence)
 })
+
+test("같은 id 로 다시 올린 뒤 남은 앞 기록은 기한이 지나도 끝난 상태 그대로 두고 최신 기록만 만료로 닫는다", () => {
+  const pressedAt = new Date(now.getTime() - 4 * 86400000).toISOString()
+  const revised: Approval = { ...approved(), version: 1, state: "revise", closedAt: pressedAt, press: { action: "revise", terminal: null, origin: "human", at: pressedAt, nonce: "n" } }
+  const again: Approval = { ...revised, version: 2, state: "open", closedAt: null, press: null }
+  const reopened = applyExpire({ seq: 2, entries: [revised, again] }, now, 3)
+  assert.deepEqual(reopened.expired, [])
+  assert.deepEqual(
+    reopened.file.entries.map((e) => [e.version, e.state, e.reason]),
+    [
+      [1, "revise", null],
+      [2, "open", null],
+    ],
+  )
+  const pressedAgain = applyExpire({ seq: 2, entries: [revised, { ...revised, version: 2, state: "approved" }] }, now, 3)
+  assert.deepEqual(
+    pressedAgain.file.entries.map((e) => [e.version, e.state, e.reason]),
+    [
+      [1, "revise", null],
+      [2, "cancelled", "expired"],
+    ],
+  )
+})
