@@ -496,6 +496,15 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `data/knowledge-public-repo/store.json` | 받는 fos-skills 메인의 공개 지식 처리 기록. 송신 저장소와 후보 id 로 찾는 후보별 결과, 묶음별 원고(버전, 해시, 기준 커밋, 사람 확인, 카드 버전과 미리보기 해시), 게시(브랜치, 커밋, PR, 상태), 요청별 회신 여부를 담는다. 형식과 잠금은 `skills/orch/scripts/lib/records/knowledge-public-store.ts` 머리 주석이 소유한다. 같은 폴더의 `cache.git` 은 검색과 아침 묶음이 원격 기본 브랜치를 받아 두는 bare 저장소다 | 명령이 지우지 않는다. 재전송을 앞 처리로 이어 가려고 종결한 후보도 남긴다 |
 | `study/<slug>.md` | 공부 후보 하나. `orch study add` 가 만들고 `orch study set` 이 상태를 고친다. 형식과 상태 전이는 `lib/records/study.ts` 머리 주석이 소유한다. `add`, `set`, `migrate` 는 `study/.lock` 잠금 안에서 읽고 쓴다 | 명령이 지우지 않는다 |
 
+`cloud-sessions.json` 에서 도는 세션에 보내는 지시는 아래 선택 칸을 쓴다. 보낸 글의 본문은 담지 않는다.
+
+- `account`: 세션을 시작한 Orca 계정의 id. 없으면 옛 기록이다
+- `order`: 마지막으로 보낸 지시의 종류, 시각, 결과
+- `problems`: 문제의 종류(`ci`, `conflict`, `review`)마다 보낸 HEAD, 횟수, 결과. 풀린 것을 보면 지운다
+- `passes`: 세션이 고칠 것이 없다고 본 HEAD 와 이유
+- `branchHead`: 원격 브랜치의 마지막 커밋과 그것을 처음 본 시각
+- `openCheckedAt`: 담당 저장소에서 충돌과 리뷰를 마지막으로 본 시각
+
 ### 열린 PR 상한이 세는 작업
 
 설정 `pipeline.max_open_prs` 가 1 이상이면 새 작업을 시작하기 전에 아래 세 가지를 더해 상한과 비교해요. 합이 상한 이상이면 그 작업은 대기 목록에서 기다려요.
