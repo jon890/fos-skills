@@ -24,7 +24,6 @@
     "./skills/report",
     "./skills/spec",
     "./skills/technical-design",
-    "./skills/test-speed",
     "./skills/verify"
   ],
   "agents": [

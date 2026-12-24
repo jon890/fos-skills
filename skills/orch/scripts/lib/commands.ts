@@ -591,6 +591,8 @@ const ROWS: Row[] = [
   },
   { group: "test-times", verb: "top", script: "test-times/orch-test-times.ts", prepend: ["top"], context: ["repo"], usage: "orch test-times top [--limit N]" },
   { group: "test-times", verb: "check", script: "test-times/orch-test-times.ts", prepend: ["check"], context: ["repo"], usage: "orch test-times check" },
+  // bench 는 `--` 뒤의 명령을 그대로 돌리고, orch 설정이 없는 저장소에서도 돌아 문맥을 채우지 않는다
+  { group: "test-times", verb: "bench", script: "test-times/bench.ts", passthrough: true, usage: "orch test-times bench [--base REF] [--runs N] [--repo DIR] [--keep] [--no-slot] -- <명령>" },
   // distribute. 다른 인스턴스로 넘겨 둔 기능(lib/distribution/distribute.ts). 넘기기 자체는 상주 루프가 한다
   { group: "distribute", verb: "status", script: "distribute/distribute-status.ts", legacy: null, usage: "orch distribute status [--json]" },
   // spec
