@@ -441,6 +441,8 @@ export function judgeOrca(call: OrcaCall, ctx: Context): Verdict {
 // `--environment $X` 처럼 옵션 값의 변수는 펼친 뒤 원격 지정이 될 수 있어 막는다.
 
 const SHELLS: ReadonlySet<string> = new Set(["bash", "sh", "zsh", "eval", "xargs", "source", "."])
+// 실행기 뒤에서도 셸로 보는 것. eval, source 와 . 은 실행기가 실행하지 못하고 . 은 경로 인자로 흔하다
+const RUN_SHELLS: ReadonlySet<string> = new Set(["bash", "sh", "zsh"])
 const REMOTE_SHELLS: ReadonlySet<string> = new Set(["ssh", "scp", "sftp", "rsync", "mosh", "curl", "wget", "nc", "telnet"])
 const PREFIXES: ReadonlySet<string> = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "time", "command", "exec", "nohup", "sudo"])
 // 뒤의 낱말을 명령으로 실행하는 실행기. 옵션과 값을 건너뛴 뒤의 낱말이 실제 실행 파일이다
@@ -787,7 +789,9 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
       .map((c, k) => (masked[start + k] === " " ? " " : c))
       .join("")
     const visible = blankMaskedRedirectTargets(slice, piece)
-    const raw = visible.replace(/^[\s({]+/, "").replace(/[)}\s]+$/, "")
+    // 함수 정의(`f() {`)와 case 의 갈래(`case x in a)`, `a)`) 머리도 뗀다. 대입이 든 낱말은 갈래로 보지 않는다
+    const headless = visible.replace(/^\s*(?:function\s+[\w-]+\s*(?:\(\s*\))?|[\w-]+\s*\(\s*\))\s*[{(]/, "").replace(/^\s*(?:case\s+\S+\s+in\s+)?[^\s()$`'"=]+\)\s/, "")
+    const raw = headless.replace(/^[\s({]+/, "").replace(/[)}\s]+$/, "")
     const words = shellWords(raw)
     const env: Record<string, Word> = {}
     let head = 0
@@ -820,7 +824,9 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
     }
     // 실행 위치의 낱말(조각 머리, 또는 env, timeout 같은 실행기 뒤)은 따옴표로 감싸도 실행 파일이다.
     // 그 밖 자리의 따옴표 낱말(커밋 메시지의 'orca' 같은)은 인자라서 보지 않는다
-    const runner = RUNNERS.has(basename(first.text))
+    // time -p, exec -a 처럼 PREFIXES 로 먼저 뗀 실행기는 옵션이 조각 머리에 남는다
+    const runner = RUNNERS.has(basename(first.text)) || (first.text.startsWith("-") && head > 0 && RUNNERS.has(words[head - 1].text))
+    const shell = words.find((w, i) => (i === head && SHELLS.has(basename(w.text))) || (i > head && runner && RUN_SHELLS.has(basename(w.text))))
     // printf, echo 같은 일반 명령의 인자로 든 orca 는 실행되지 않으므로 보지 않는다
     const at = words.findIndex((w, i) => i >= head && basename(w.text) === "orca" && (i === head || runner))
     // 원격 셸도 조각 머리이거나 실행기(timeout 10 ssh ...) 뒤에 있으면 실제로 실행된다
@@ -839,8 +845,8 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
       found = { kind: "orca", argv: withoutRedirects(words.slice(at + 1)), env }
     } else if (remoteAt >= 0) continue
     else if (first.dynamic && REMOTE_MARK.test(raw)) out.push({ kind: "deny", reason: "실행 파일 자리가 변수나 명령 치환이라 orca 원격 호출인지 확인할 수 없다. 실행 파일 이름을 글자 그대로 적는다" })
-    else if (SHELLS.has(basename(first.text)) && /\borca\b/.test(raw) && REMOTE_MARK.test(raw)) {
-      out.push({ kind: "deny", reason: `\`${basename(first.text)}\` 를 거친 orca 원격 호출은 인자를 확인할 수 없다. orca 를 직접 부른다` })
+    else if (shell && /\borca\b/.test(raw) && REMOTE_MARK.test(raw)) {
+      out.push({ kind: "deny", reason: `\`${basename(shell.text)}\` 를 거친 orca 원격 호출은 인자를 확인할 수 없다. orca 를 직접 부른다` })
     }
     if (!found) continue
     const guarded = guardedEnv(env)
