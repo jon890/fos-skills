@@ -37,6 +37,19 @@ describe("넘겨받은 기능을 원래 맥으로 되돌린다", () => {
     assert.match(String((await syncB(w)).stdout), /^HANDOFF-DONE issue-7 /m)
   })
 
+  test("같은 이슈의 끝난 항목이 남아 있어도 되돌아온 일을 그 항목에 붙이지 않고 새 항목으로 올린다", async () => {
+    const w = await handedOver()
+    const part = { id: "part-1", title: "첫 PR", status: "done", issue: items(w.b)[0].issue, "merged-pr": "12" }
+    writeFileSync(w.a.board, JSON.stringify({ items: [part] }))
+    ok(await giveBack(w))
+    const received = await syncA(w)
+    ok(received)
+    assert.match(String(received.stdout), /^HANDOFF-RECEIVED issue-7 /m)
+    const [first, back] = items(w.a)
+    assert.deepEqual(first, part)
+    assert.deepEqual([back.id, back.status], ["issue-7", "wait"])
+  })
+
   test("맥의 가져오기 요청이 없으면 되돌리지 않고, 질문 요지 인자는 더 받지 않는다", async () => {
     const w = await handedOver()
     const refused = await handoff(w.b, "issue-7", "--return")
