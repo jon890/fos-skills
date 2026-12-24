@@ -1,10 +1,14 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { modelItemId } from "../../core/model-names.ts"
 import { RETURN_REASONS } from "../distribution/handoff-records.ts"
 import { LOOP_NEXT } from "./loop.ts"
 import { nextAction, splitNext } from "./next.ts"
 import { hasNotice, noticeBody, noticeNext } from "./notices.ts"
+import { STATUS_NEXT } from "./tools.ts"
 
 test("한 줄 알림은 원래 글 뒤에 할 일을 붙이고 떼면 원래 글이 나온다", () => {
   const body = noticeBody("WORKER-STALLED", "ctx_1 45분 움직임 없음")
@@ -191,6 +195,39 @@ test("루프 합류가 막히면 터미널이 다른 때와 도는 루프가 다
 test("모르는 알림 이름은 규칙이 없다고 답한다", () => {
   assert.equal(hasNotice("CI-FAILED"), true)
   assert.equal(hasNotice("NO-SUCH-NOTICE"), false)
+})
+
+// 알림을 보내는 함수는 파일마다 send, notify 처럼 감싸 부르고 인자를 여러 줄로 적기도 한다. 이름 앞에는 변수나 짧은 글자가 셋까지 온다.
+// tests/structure/docs-contract.spec.ts 는 sendNotice 같은 공용 함수만 찾아 감싼 호출의 이름을 놓친다
+test("감싼 함수로 보내는 알림도 이름마다 할 일 규칙이 있다", () => {
+  const scripts = fileURLToPath(new URL("../..", import.meta.url))
+  const kinds = new Set<string>()
+  for (const file of readdirSync(scripts, { recursive: true, encoding: "utf8" })) {
+    if (!file.endsWith(".ts") || file.endsWith(".spec.ts")) continue
+    const text = readFileSync(join(scripts, file), "utf8")
+    for (const found of text.matchAll(/\b(?:send|deliver|notify)\w*\((?:\s*(?:[\w.!]+|"[\w-]+"),){0,3}\s*"([A-Z]+(?:-[A-Z]+)+)"/g)) kinds.add(found[1])
+  }
+  for (const kind of ["CLOUD-PR-BASE", "CLOUD-IDLE", "EXTERNAL-PR-REPLY", "WORKER-LOST"]) assert.ok(kinds.has(kind), `${kind} 를 보내는 호출을 찾지 못했다. 찾는 규칙을 고친다`)
+  assert.deepEqual(
+    [...kinds].filter((kind) => !hasNotice(kind)),
+    [],
+  )
+})
+
+test("본문이 할 일을 말하는 클라우드 알림에는 할 일을 다시 붙이지 않는다", () => {
+  for (const kind of ["CLOUD-PR-BASE", "CLOUD-CI-WAIT", "CLOUD-QUIET", "CLOUD-IDLE"]) {
+    assert.equal(hasNotice(kind), true, kind)
+    const text = "a 작업\n본문\n다음: 세션 화면을 본다"
+    assert.equal(noticeBody(kind, text), text)
+  }
+})
+
+test("앞 Run 에 남은 worker 는 넘겨받기 옵션 없이 다시 옮기라고 안내한다", () => {
+  const texts = [noticeNext("OLD-RUN-WORKER", "옛 Run 에 남은 worker"), nextAction("WORKER-NOT-MOVED term_1 ctx_1 작업 중", LOOP_NEXT), nextAction("OLD-RUN-WORKER run=r1 dispatch=d1", STATUS_NEXT)]
+  for (const next of texts) {
+    assert.match(next ?? "", /`orch loop start`/)
+    assert.doesNotMatch(next ?? "", /--take-over/)
+  }
 })
 
 test("클라우드 PR 의 제목에 Draft 가 들어도 상태 줄이 Draft 일 때만 정할 것 절을 안내한다", () => {

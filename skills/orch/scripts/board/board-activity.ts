@@ -131,6 +131,8 @@ export function currentBranch({ branches }: Pick<ActivityRepo, "branches">, { wo
 export type WorkerInput = {
   // 이번에 끝나는 dispatch
   ends?: Record<string, "done" | "lost">
+  // 셀 worker 줄. 주지 않으면 역할과 관계없이 모두 센다. 항목 닫기는 구현과 후속만 센다(lib/pr/last-pr.ts 의 holdsClose)
+  counts?: (row: WorkerRow) => boolean
 }
 
 export type WorkerActivity = {
@@ -149,9 +151,9 @@ export type WorkerActivity = {
 type WorkerRepo = Pick<ActivityRepo, "branches" | "checkedOut" | "gone">
 
 // 워크트리 목록을 읽지 못하면 남아 있는 것으로 본다(ActivityRepo 의 gone)
-export function workerActivity(repo: WorkerRepo, item: Record<string, unknown>, { ends = {} }: WorkerInput = {}): WorkerActivity {
+export function workerActivity(repo: WorkerRepo, item: Record<string, unknown>, { ends = {}, counts = () => true }: WorkerInput = {}): WorkerActivity {
   const rows = boardWorkerRows(item)
-  const listed = rows.filter((row) => row.status === "working")
+  const listed = rows.filter((row) => row.status === "working" && counts(row))
   const working = listed.some((row) => !(row.dispatch && Object.hasOwn(ends, row.dispatch)) && !repo.gone(row.worktree))
   const folder = typeof item.worktree === "string" && item.worktree !== "" && !repo.gone(item.worktree)
   const old = rows.length === 0 && folder

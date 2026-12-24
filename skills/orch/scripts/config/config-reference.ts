@@ -6,6 +6,7 @@ import { existsSync, realpathSync } from "node:fs"
 import { resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { fileURLToPath } from "node:url"
+import { RETRY_MS } from "../lib/config-reference-stamp.ts"
 import { keptMessage, refreshReference } from "../lib/setup/config-reference.ts"
 import { pathOf } from "../lib/paths.ts"
 
@@ -26,7 +27,9 @@ export function main(argv: string[]): number {
     if (kept) process.stderr.write(`${kept}\n`)
     return 0
   } catch (e) {
-    process.stderr.write(`orch: 설정 참고 파일(${pathOf("reference", repo)})을 갱신하지 못했다: ${(e as Error).message}. 이전 파일을 그대로 두고 다음 orch 실행에서 다시 시도한다\n`)
+    process.stderr.write(
+      `orch: 설정 참고 파일(${pathOf("reference", repo)})을 갱신하지 못했다: ${(e as Error).message}. 이전 파일을 그대로 두고 ${RETRY_MS / 60_000}분 뒤의 orch 실행에서 다시 시도한다\n`,
+    )
     return 1
   }
 }

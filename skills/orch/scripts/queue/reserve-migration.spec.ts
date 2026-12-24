@@ -14,6 +14,7 @@ import { MemoryGitHub, portCallLine } from "../../tests/fixtures/github-memory-m
 import { inProcess, type InProcessOptions } from "../../tests/helpers/in-process.ts"
 import { main } from "./reserve-migration.ts"
 import { withGitHub } from "../lib/github/port.ts"
+import type { RunResult } from "../lib/proc.ts"
 import { localDateDigits } from "../lib/pr/reservations.ts"
 import { GITHUB_PR_FILES_MAX } from "../lib/pr/pr-files.ts"
 
@@ -129,7 +130,10 @@ function writeMemory(): void {
   rmSync(join(tmp, "memory-calls"), { force: true })
 }
 
-async function reserve(args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; afterGit?: (args: string[], env?: NodeJS.ProcessEnv) => void; github?: MemoryGitHub } = {}): Promise<Result> {
+async function reserve(
+  args: string[],
+  opts: { cwd?: string; env?: NodeJS.ProcessEnv; afterGit?: (args: string[], env?: NodeJS.ProcessEnv) => void; fetch?: () => RunResult | null; github?: MemoryGitHub } = {},
+): Promise<Result> {
   writeMemory()
   const runner: InProcessOptions["runner"] = (argv, options, refuse) => {
     if (argv[0] !== "git") return refuse(argv, options)
@@ -140,6 +144,8 @@ async function reserve(args: string[], opts: { cwd?: string; env?: NodeJS.Proces
     if (diffGit && gitArgs.includes("cat-file") && gitArgs.includes("-e")) return { code: 0, stdout: "", stderr: "", timedOut: false }
     const cwd = gitArgs[0] === "-C" ? gitArgs[1] : (options.cwd ?? process.cwd())
     const [verb, ...flags] = gitArgs[0] === "-C" ? gitArgs.slice(2) : gitArgs
+    const failed = verb === "fetch" ? opts.fetch?.() : null
+    if (failed) return failed
     const gitOptions = { ...options, cwd }
     let result
     // 메모리 git 은 경로 앞의 -- 없이 색인 조회, 추가, 파일 이동을 받는다.
@@ -207,6 +213,23 @@ test("번호 예약의 fetch와 ls-remote는 호출한 워크트리의 SSH 명�
   await observe(undefined, command)
   await observe("ssh -F /tmp/override", "ssh -F /tmp/override")
   await observe(undefined, undefined, repo)
+})
+
+test("번호 예약의 fetch 가 ref 잠금 충돌이면 다시 받고, 끝까지 풀리지 않으면 조회 실패로 알린다", async () => {
+  const stderr = `error: cannot lock ref 'refs/remotes/origin/main': is at ${"1".repeat(40)} but expected ${"2".repeat(40)}`
+  const reserveAfter = async (failures: number) => {
+    let fetches = 0
+    const fetch = () => (++fetches <= failures ? { code: 1, stdout: "", stderr, timedOut: false } : null)
+    const done = await reserve(["--module", "api", "--name", "new_index", "--branch", "worker"], { fetch })
+    return { ...done, fetches }
+  }
+  const stuck = await reserveAfter(Infinity)
+  assert.notEqual(stuck.status, 0)
+  assert.equal(stuck.fetches, 4)
+  assert.match(stuck.stdout, /^LOOKUP-FAIL origin main 를 받지 못했다.*cannot lock ref/)
+  const again = await reserveAfter(2)
+  assert.equal(again.status, 0, again.stdout + again.stderr)
+  assert.equal(again.fetches, 3)
 })
 
 function ok(done: Result): string {

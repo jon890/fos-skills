@@ -3,15 +3,19 @@
 import { mergeBundle, mergeSamePr } from "../../../../modules/work-board/merge-items.ts"
 import { render as renderKnowledge } from "../core/knowledge.ts"
 import assert from "node:assert/strict"
+import { AsyncLocalStorage } from "node:async_hooks"
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import { main as orch } from "../../bin/orch.ts"
 import { main, reportError } from "./finish-pr.ts"
 import { writeBoard } from "../lib/board/board-file.ts"
+import { registerRun } from "../lib/coordinator/loop.ts"
 import { closeAnswered } from "../lib/coordinator/requests.ts"
+import { run, RunDeadline, withRun } from "../lib/proc.ts"
+import type { Runner, RunResult } from "../lib/proc.ts"
 import { github, withGitHub } from "../lib/github/port.ts"
 import type { GitHub } from "../lib/github/types.ts"
 import { askRerun, beginFinish } from "../lib/queue/finish-claim.ts"
@@ -2515,6 +2519,64 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     assert.equal(r.code, 0, both(r))
     has(r.stdout, "notify: ctx_w 에 머지를 알리지 못했다(종료 코드 5). 기다리지 않고 정리한다")
     lacks(r.stdout, "끝나기를 기다린다")
+  })
+
+  // Orca 호출 사이에 끼어든 채 마무리를 돌린다. 나머지 명령은 원래 가짜가 답한다
+  const around =
+    (orca: (argv: string[], answer: () => RunResult) => RunResult) =>
+    (args: string[]): Promise<number> => {
+      const outside = AsyncLocalStorage.snapshot()
+      const runner: Runner = (argv, opts) => {
+        const answer = () => outside(() => run(argv, opts))
+        return basename(argv[0]) === "orca" ? orca(argv.slice(1), answer) : answer()
+      }
+      return withRun(runner, () => main(args))
+    }
+
+  test("메인 가드가 보내기 전에 거절하면(종료 코드 1) 알렸다고 하지 않고 기다리지 않는다", async (t) => {
+    const c = setup(t)
+    live(c)
+    Object.assign(c.state.orca!, { runs: [{ id: "run_main", coordinator_handle: "term_m" }], terminals: [{ handle: "term_m", agentIdentity: "claude", connected: true }] })
+    // 마무리의 가드는 지나고, 보내기가 가드 바로 앞에서 부르는 worker-show 때 다른 Run 이 메인으로 등록된다
+    const entry = around((argv, answer) => {
+      if (argv[1] === "worker-show") registerRun(c.repo, "run_main", null)
+      return answer()
+    })
+    const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "0.001"], { ORCA_TERMINAL_HANDLE: "term_other" }, "77", entry)
+    assert.deepEqual(starting(c.calls(), SEND), [])
+    has(r.stdout, "notify: ctx_w 에 머지를 알리지 못했다(종료 코드 1). 기다리지 않고 정리한다", both(r))
+    lacks(r.stdout, "머지를 알렸다")
+    lacks(r.stdout, "끝나기를 기다린다")
+  })
+
+  test("머지를 알리다가 시간이 초과되면 알렸다고 하지 않고, 갔을 수 있어 worker 가 끝나기를 기다린다", async (t) => {
+    const c = setup(t)
+    live(c)
+    const entry = around((argv, answer) => {
+      const done = answer()
+      if (argv[1] === "send") throw new RunDeadline()
+      return done
+    })
+    const r = await c.finish(["--run", "run_1", "--complete"], { FAKE_SEND_ENDS: "1" }, "77", entry)
+    assert.equal(r.code, 0, both(r))
+    assert.equal(starting(c.calls(), SEND).length, 1)
+    has(r.stdout, "notify: ctx_w 에 PR #77 머지 알림이 갔는지 모른다(시간 초과)")
+    has(r.stdout, "notify: worker 끝남: ctx_w (completed)")
+    lacks(r.stdout, "머지를 알렸다")
+  })
+
+  test("머지 알림이 갔는지 모르는 worker 를 멈추면 머지 알림 뒤에 멈췄다고 하지 않는다", async (t) => {
+    const c = setup(t)
+    live(c)
+    Object.assign(c.state.orca as Json, { projections: { ctx_w: { stage: { activity: "done" } } } })
+    const entry = around((argv, answer) => {
+      if (argv[1] === "send") throw new RunDeadline()
+      return answer()
+    })
+    const r = await c.finish(["--run", "run_1", "--complete", "--worker-done-timeout", "0.001"], {}, "77", entry)
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, "notify: worker 멈춤: ctx_w 에 머지 알림이 갔는지 모른 채")
+    lacks(r.stdout, "머지 알림 뒤")
   })
 
   const prompted = (c: Ctx, screens: string[]) => {

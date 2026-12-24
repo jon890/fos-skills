@@ -75,7 +75,7 @@ const COMMON_CHECK: HelpDoc = {
     "저장소의 공통 지시서가 띄울 수 있는 상태인지 본다. 값(검증 명령 등)은 설정 worker.common 에, 고유 규칙은 지시서 폴더의 spec-common.md 에 목록 항목으로 적는다. 스킬의 공통 규칙(templates/spec-common.md) 하나를 다르게 하려면 항목 첫 줄 끝에 `<!-- orch-rule: <그 규칙 이름> -->` 을 붙인다. 그 규칙 대신 저장소 문장만 나온다. 규칙을 빼는 방법은 없다. 스킬 문서는 `skills/<스킬>/references/<파일>` 로 적는다. 고친 내용은 새로 띄우는 worker 부터 받는다.",
   args: "[--repo DIR]",
   options: [["--repo", "대상 저장소. 없으면 Orca 에 등록된 저장소를 모두 본다"]],
-  exit: "0 모두 COMMON-OK, 1 아닌 곳이 있다, 2 사용법이나 조회 오류",
+  exit: "0 모두 COMMON-OK, 1 아닌 곳이 있다, 2 사용법이나 조회 오류, 볼 저장소가 없음",
 }
 
 const COMMON_MIGRATE: HelpDoc = {

@@ -22,7 +22,13 @@ const MIN = 60_000
 const refuse: Runner = (argv) => {
   throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
 }
-const answerGit = repoGit(refuse)
+// orca 는 저장소 목록만 답한다
+let listed: string[] = []
+const answerGit = repoGit((argv, opts) =>
+  argv.slice(0, 3).join(" ") === "orca-fake repo list"
+    ? { code: 0, stdout: JSON.stringify({ ok: true, result: { repos: listed.map((path) => ({ path })) } }), stderr: "", timedOut: false }
+    : refuse(argv, opts),
+)
 const checkStepChecks = (...args: Parameters<typeof realCheckStepChecks>) =>
   withGitExec(
     (gitArgs, opts) => answerGit(["git", ...gitArgs], { cwd: opts.cwd }),
@@ -43,7 +49,8 @@ function setup(t: TestContext) {
   mkdirSync(join(repo, ".git"))
   const board = join(repo, "board.json")
   const saved = { ...process.env }
-  Object.assign(process.env, { ORCH_DIR: join(repo, ".orch"), ORCH_MACHINE_DIR: join(root, "machine") })
+  Object.assign(process.env, { ORCH_DIR: join(repo, ".orch"), ORCH_MACHINE_DIR: join(root, "machine"), ORCA: "orca-fake" })
+  listed = [repo]
   t.after(() => {
     for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
     Object.assign(process.env, saved)
@@ -299,10 +306,27 @@ test("다른 저장소가 띄운 항목은 건너뛰고, 그 저장소가 남긴
   const key = `${realpathSync(c.board)}#a#${new Date(T0).toISOString()}`
   writeFileSync(String(stepChecksFile(c.repo)), JSON.stringify({ checks: { [key]: { stopped: true, notified: "x" } } }))
   c.put(c.item({ workers: [{ worktree: "w", role: "impl", dispatch: "ctx_other", status: "done" }] }))
+  const other = join(c.repo, "../other")
+  mkdirSync(join(other, ".orch/state"), { recursive: true })
+  mkdirSync(join(other, ".git"))
+  writeFileSync(join(other, ".orch/state/launch-history.jsonl"), JSON.stringify({ dispatch: "ctx_other", at: new Date(T0).toISOString(), worktree: "/w" }) + "\n")
+  listed = [c.repo, other]
   await c.tick()
   assert.equal(c.runs.length, 0)
   assert.deepEqual(c.sent, [])
   assert.equal(c.state()[key].stopped, true)
+})
+
+test("어느 저장소 이력에도 없는 worker 가 띄운 항목의 확인은 돌리지 않고 한 번만 알린다", async (t) => {
+  const c = setup(t)
+  c.put(c.item({ workers: [{ worktree: "w", role: "impl", dispatch: "ctx_gone", status: "done" }] }))
+  await c.tick()
+  c.at(T0 + MIN)
+  await c.tick()
+  assert.equal(c.runs.length, 0)
+  assert.equal(c.sent.length, 1)
+  assert.match(c.sent[0], /^STEP-CHECK-REFUSED a 2: 확인할 저장소를 모른다/)
+  assert.equal(c.row().details[1].done, false)
 })
 
 test("확인으로 끝낸 단계를 사람이 다시 열면 처음부터 다시 돌린다", async (t) => {

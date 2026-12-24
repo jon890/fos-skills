@@ -155,8 +155,8 @@ type State = {
   vars: Vars
   // 앞선 cd 를 따라간 폴더. 파이프 안의 cd 처럼 바깥을 바꾸지 않을 수 있으면 옮기기 전 폴더도 함께 둔다
   bases: string[]
-  // 열린 괄호마다 그 앞의 폴더. 인자 안의 `$(` 처럼 명령 앞이 아닌 괄호는 restore 가 거짓이고, 안에서 exit 로 끝났을 때만 되돌린다
-  scopes: { bases: string[]; restore: boolean }[]
+  // 열린 괄호마다 닫힌 뒤에 돌아갈 폴더. `cd X $(...)` 의 괄호는 X 로 옮긴 폴더다
+  scopes: string[][]
   // 열린 if, while, for, case, `{`
   blocks: Block[]
 }
@@ -221,6 +221,7 @@ function splitSegments(command: string): Segment[] {
   let join = ""
   let current = ""
   let quote = ""
+  let ticked = false
   let i = 0
   while (i < command.length) {
     const char = command[i]
@@ -258,6 +259,13 @@ function splitSegments(command: string): Segment[] {
     if (startsComment(command, i)) {
       const nl = command.indexOf("\n", i)
       i = nl < 0 ? command.length : nl
+      continue
+    }
+    // 백틱은 `$( )` 와 같은 명령 치환이라 같은 글로 바꿔 읽는다
+    if (char === "`") {
+      ticked = !ticked
+      current += ticked ? "$(" : ")"
+      i += 1
       continue
     }
     const separator = SEPARATORS.find((item) => command.startsWith(item, i))
@@ -466,9 +474,8 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
     const next = rest.pop() ?? null
     if (next === null) {
       for (const state of states) {
-        const scope = state.scopes.pop()
-        // 괄호 안의 exit 는 하위 셸만 끝낸다. 바깥 셸은 이어진다
-        if (scope && (scope.restore || state.bases.length === 0)) state.bases = scope.bases
+        // 괄호 안의 cd 와 exit 는 하위 셸의 것이다. 바깥 셸은 원래 폴더에서 이어진다
+        state.bases = state.scopes.pop() ?? state.bases
       }
       continue
     }
@@ -489,7 +496,7 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
       const word = lead[0].trim()
       for (const state of states) {
         if (lead[1]) state.vars.set(lead[1], /\$\(\S*/.exec(segment)?.[0] ?? "")
-        if (word.endsWith("(")) state.scopes.push({ bases: state.bases, restore: true })
+        if (word.endsWith("(")) state.scopes.push(state.bases)
         else if (word === "{") openBlock(state, "{", maybe || named)
         else if (word === "if" || word === "while" || word === "until") openBlock(state, "", maybe)
         else if (word === "else" || word === "elif") nextBranch(state, word === "else")
@@ -526,7 +533,7 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
       rest.push(after, null)
       segment = segment.slice(0, at)
     }
-    for (let i = 0; i < opened; i++) for (const state of states) state.scopes.push({ bases: state.bases, restore: false })
+    for (let i = 0; i < opened; i++) for (const state of states) state.scopes.push(state.bases)
     let tokens: string[]
     try {
       tokens = shSplit(segment)
@@ -561,7 +568,10 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
         const target = words.slice(1).find((word) => !/^-[LPe@-]+$/.test(word)) ?? "~"
         const moved = bases.map((base) => resolvePath(base, target))
         // `do cd $d` 처럼 제어문에 붙은 cd 는 그 폴더가 있는지 모르면 옮기지 못한 경우도 본다
-        state.bases = certain && (!led || moved.every(isDirectory)) ? merge(moved) : merge(bases, moved)
+        const after = certain && (!led || moved.every(isDirectory)) ? merge(moved) : merge(bases, moved)
+        // 인자의 `$( )` 가 이 조각에서 닫히지 않았으면 그 안은 아직 옮기기 전이다
+        if (opened > 0) state.scopes[state.scopes.length - opened] = after
+        else state.bases = after
         continue
       }
       const reason = targetReason(words, new Set(parts.flatMap((part) => part.missing)), bases, rootOf, env)

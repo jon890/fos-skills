@@ -1,7 +1,7 @@
 // 루프와 명령이 Run 메일함에 보내는 알림의 할 일. 본문 끝에 `다음: <할 일>` 로 붙어 코디네이터가 문서를 찾지 않고 이어 간다.
 // 붙이는 자리는 lib/coordinator/notice-transport.ts(바로 보내는 알림)와 notice-digest.ts(모아 보내는 줄)다. 제목과 중복 억제 해시는 붙이기 전 글로 만든다.
 // 규칙은 `<알림 이름> <본문>` 에 맞춘다. 할 일이 없거나 본문이 이미 할 일을 말하는 알림은 빈 글로 둔다.
-// 새 알림을 만들면 여기에 한 줄을 더한다(tests/structure/docs-contract.spec.ts 가 빠진 이름을 찾는다).
+// 새 알림을 만들면 여기에 한 줄을 더한다(tests/structure/docs-contract.spec.ts 와 이 폴더의 notices.spec.ts 가 빠진 이름을 찾는다).
 import { followStageLine } from "../../core/feature-stages.ts"
 import { modelItemId } from "../../core/model-names.ts"
 import { REASONS } from "../../core/stuck-prs.schema.ts"
@@ -43,6 +43,10 @@ const NOTHING = [
   "BOARD-PR-ROW-KEPT",
   "BOARD-PR-ROW-UNASSIGNED",
   "BOT-PR-QUEUED",
+  "CLOUD-CI-WAIT",
+  "CLOUD-IDLE",
+  "CLOUD-PR-BASE",
+  "CLOUD-QUIET",
   "CLOUD-STARTED",
   "CLOUD-START-FAILED",
   "DIGEST",
@@ -93,7 +97,7 @@ export const NOTICE_NEXT: NextRule[] = [
   ],
   [/^RESUME-TWIN [\s\S]*전하지 못했다/, '남은 worker 에게 `orch worker send --dispatch <id> --no-reply --body "<지시서 경로와 할 일>"` 로 전한다'],
   [/^RESUME-TWIN /, "두 터미널의 화면을 보고 원래 Task 에 이은 쪽을 남긴다. 다른 쪽이 사용자가 연 터미널일 수 있으면 닫기 전에 사용자에게 묻는다"],
-  [/^OLD-RUN-WORKER /, "마지막 보고를 읽는다. 그 worker 의 턴이 끝났으면 `orch loop start --take-over` 로 옮긴다"],
+  [/^OLD-RUN-WORKER /, "마지막 보고를 읽는다. 그 worker 의 턴이 끝났으면 이 메인 세션에서 `orch loop start` 를 다시 불러 옮긴다"],
   // PR 과 CI
   [/^CI-FAILED [\s\S]*: 보냈다 /, ""],
   [/^(?:CI-FAILED|CONFLICT-ORPHAN) [\s\S]*클라우드 세션에 보내지 못했다/, TAKE_CLOUD],

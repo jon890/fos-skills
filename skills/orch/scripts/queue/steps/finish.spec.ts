@@ -62,6 +62,22 @@ test("origin 을 받아 오지 못하면 머지한 커밋인지 확인할 수 �
   assert.match(got.line ?? "", /받아 오지 못했다\(fatal: unable to access\)/)
 })
 
+test("origin 을 받다가 ref 잠금이 부딪히면 다시 받고, 끝까지 풀리지 않으면 after-queue 를 부르지 않는다", () => {
+  const lost = `error: cannot lock ref 'refs/remotes/origin/main': is at ${MERGED} but expected ${OLD}`
+  const sync = (failures: number) => {
+    const c = checkout()
+    let fetches = 0
+    const got = syncBaseForHook((args) => (args[0] === "fetch" && ++fetches <= failures ? { code: 1, out: "", err: lost } : c.git(args)), "main")
+    return { ...got, fetches, head: c.head() }
+  }
+  const again = sync(2)
+  assert.deepEqual([again.run, again.fetches, again.head], [true, 3, MERGED])
+  const stuck = sync(Infinity)
+  assert.equal(stuck.run, false)
+  assert.equal(stuck.fetches, 4)
+  assert.match(stuck.line ?? "", /받아 오지 못했다\(error: cannot lock ref/)
+})
+
 test("주 checkout 이 다른 브랜치면 fetch 도 하지 않고 지금처럼 after-queue 를 돌린다", () => {
   const c = checkout({ branch: "feature/x" })
   const got = syncBaseForHook(c.git, "main")

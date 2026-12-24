@@ -3,6 +3,7 @@
 // 기록을 지우는 때(pruneUnmatched): 항목이 없어졌거나, 끝나지 않은 단계가 없거나, 이 PR 의 꼬리표가 붙은 단계가 끝났을 때다.
 //   다른 PR 의 꼬리표가 붙은 단계가 끝나도 이 PR 의 기록은 남는다.
 // 항목에서 제외한 PR(orch board ignore, 연결 기록의 ignored)은 기록하지 않는다. 남은 기록은 ignore 가 바로 지우고(clearUnmatched), 놓친 것은 pruneUnmatched 가 지운다.
+// PR 줄을 고를 근거가 없는 머지(unpicked, recordUnpicked)는 단계가 아니라 PR 줄로 푼다. 보드 맞추기가 여전히 근거가 없다고 볼 때만 남기고, orch board pr-row --move 가 바로 지운다.
 //   제외 여부는 이 기록의 잠금 안에서 읽는다. ignore 는 연결 기록을 먼저 바꾸고 지우므로, 동시에 돌아도 제외한 PR 의 기록이 남지 않는다.
 //   연결 기록을 읽지 못하면 제외한 PR 이 없는 것으로 보고 기록을 남긴다.
 import { existsSync } from "node:fs"
@@ -16,7 +17,7 @@ import { savedText, withLongStateLock, withStateLock } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
 import type { FollowState } from "./board-follow.schema.ts"
 import { peekFollowState } from "./board-follow-state.ts"
-import { parseBoardUnmatched, type BoardUnmatched } from "./board-unmatched.schema.ts"
+import { parseBoardUnmatched, type BoardUnmatched, type UnmatchedEntry } from "./board-unmatched.schema.ts"
 import { notifyRun } from "../coordinator/run-notice.ts"
 import { unmatchedNext } from "../help/board.ts"
 import { withNext } from "../help/next.ts"
@@ -29,7 +30,13 @@ export const eventReferences = (steps: BoardStep[]) =>
 export function unmatchedResolved(steps: BoardStep[], pr: string): boolean {
   return resolved(steps, pr, eventReferences(steps))
 }
-export const unmatchedLine = (id: string, pr: string): string => withNext(`BOARD-UNMATCHED ${id} PR #${pr}`, unmatchedNext(id, pr))
+export const unmatchedLine = (id: string, pr: string, unpicked = false): string =>
+  unpicked
+    ? withNext(
+        `BOARD-UNMATCHED ${id} PR #${pr}: 머지됐지만 걸 PR 줄의 근거가 없다`,
+        `맞는 줄이 있으면 orch board pr-row ${id} <번호> --move ${pr} --merged. 이 항목과 관계없는 PR 이면 orch board ignore ${id} ${pr} 로 뺀다`,
+      )
+    : withNext(`BOARD-UNMATCHED ${id} PR #${pr}`, unmatchedNext(id, pr))
 const fileOf = (repo: string) => stateFile(repo, "board-unmatched.json")
 
 function access<T>(repo: string, write: boolean, work: (data: BoardUnmatched) => T): T | undefined {
@@ -69,18 +76,26 @@ export function recordUnmatched(repo: string, item: Record<string, unknown>, ste
   // unmatchedMerge 는 `#49dfc2f9` 같은 id 도 PR 49 로 읽는다. PR 번호로 읽지 않는 줄(stepPrs)은 글을 비워 넘긴다
   const read = steps.map((step) => (stepPrs(step).includes(pr) ? step : { ...step, text: "" }))
   if (!unmatchedMerge(item, read, pr, eventReferences(steps))) return null
-  const saved = access(repo, true, (data) => {
-    const id = String(item.id)
+  const id = String(item.id)
+  return record(repo, id, pr, {}) ? unmatchedLine(id, pr) : null
+}
+
+// PR 줄을 고를 근거가 없어 반영하지 않은 머지를 적는다. 이미 적었으면 쓰지 않으므로 틱마다 불러도 알림은 한 번이다
+export function recordUnpicked(repo: string, id: string, pr: string): void {
+  if (!unmatchedRecords(repo)[id]?.[pr]) record(repo, id, pr, { unpicked: true })
+}
+
+function record(repo: string, id: string, pr: string, extra: Pick<UnmatchedEntry, "unpicked">): boolean | undefined {
+  return access(repo, true, (data) => {
     if (isIgnored(followLinks(repo), id, pr)) return false
     if (!Object.hasOwn(data.items, id)) Object.defineProperty(data.items, id, { value: Object.create(null), enumerable: true, configurable: true })
     const records = data.items[id]
-    records[pr] ??= { at: new Date().toISOString(), notified: null }
+    records[pr] ??= { at: new Date().toISOString(), notified: null, ...extra }
     return true
   })
-  return saved ? unmatchedLine(String(item.id), pr) : null
 }
 
-// 연결 기록을 ignored 로 바꾼 뒤에 부른다. 그 항목의 다른 PR 기록은 남긴다
+// 연결 기록을 ignored 로 바꾸거나 PR 을 PR 줄에 옮긴 뒤에 부른다. 그 항목의 다른 PR 기록은 남긴다
 export function clearUnmatched(repo: string, id: string, pr: string): void {
   if (!fileOf(repo).read(existsSync)) return
   access(repo, true, (data) => {
@@ -92,7 +107,8 @@ export function clearUnmatched(repo: string, id: string, pr: string): void {
 }
 
 // 목록은 잠금 밖에서 얻는다. 조회 실패한 항목(undefined)은 기록을 보존하고 없는 항목(null)은 지운다.
-export function pruneUnmatched(repo: string, rows: Map<string, BoardStep[] | null | undefined>): void {
+// stillUnpicked 는 PR 줄을 고를 근거가 아직 없는지다. 그 기록은 단계가 모두 끝나도 이것으로만 지운다
+export function pruneUnmatched(repo: string, rows: Map<string, BoardStep[] | null | undefined>, stillUnpicked: (id: string, pr: string) => boolean = () => true): void {
   if (!fileOf(repo).read(existsSync)) return
   access(repo, true, (data) => {
     const links = followLinks(repo)
@@ -100,7 +116,9 @@ export function pruneUnmatched(repo: string, rows: Map<string, BoardStep[] | nul
       if (!rows.has(id)) continue
       const steps = rows.get(id)
       if (steps === undefined) continue
-      for (const pr of Object.keys(records)) if (steps === null || isIgnored(links, id, pr) || unmatchedResolved(steps, pr)) delete records[pr]
+      for (const [pr, entry] of Object.entries(records)) {
+        if (steps === null || isIgnored(links, id, pr) || (entry.unpicked ? !stillUnpicked(id, pr) : unmatchedResolved(steps, pr))) delete records[pr]
+      }
       if (Object.keys(records).length === 0) delete data.items[id]
     }
   })
@@ -119,7 +137,7 @@ export function notifyUnmatched(repo: string, run: string | null, send = notifyR
           () => {
             const entry = access(repo, false, (data) => data.items[id]?.[pr])
             if (!entry || entry.notified) return
-            const sent = send(run, "BOARD-UNMATCHED", unmatchedLine(id, pr), Number(pr))
+            const sent = send(run, "BOARD-UNMATCHED", unmatchedLine(id, pr, entry.unpicked), Number(pr))
             if (!sent.ok) {
               console.error(`NOTICE-FAIL BOARD-UNMATCHED ${sent.error}`)
               return

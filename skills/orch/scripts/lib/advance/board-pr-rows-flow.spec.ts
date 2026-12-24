@@ -198,6 +198,35 @@ test("PR 나눔 표보다 먼저 연 첫 PR 이 머지되면 구현 단계 번�
   assert.equal((item as Record<string, unknown>).pr, undefined)
 })
 
+test("표보다 먼저 띄운 구현 worker 의 PR 은 차수와 브랜치에 근거가 없으면 1번 줄에 걸지 않고 알린다", (t) => {
+  const repo = tempDir("pr-rows-unpicked-", t)
+  const row = (number: number) => ({ id: `r${number}`, number, name: `줄${number}`, requirements: [], after: [], status: "계획 전", prs: [] })
+  const make = (stage: string, branch: string, rows: number[]) => ({
+    id: "a",
+    status: "doing",
+    feature: "docs/features/a",
+    "feature-repo": repo,
+    pr: "1109",
+    workers: [{ role: "follow", worktree: "w", branch, pr: 1109, status: "done", "feature-steps": "2" }],
+    details: [
+      { text: "1. 기능 technical-design", done: true },
+      { text: `2. 기능 ${stage}`, done: false },
+    ],
+    "pr-rows": rows.map(row),
+  })
+  const plan = (item: ReturnType<typeof make>) => featureAdvance(repo, item, stepsOf(item as never).steps, "1109")
+  const rowOf = (got: ReturnType<typeof plan>) => (got && !("problem" in got) ? (got.op as { row?: number }).row : got)
+  // 차수를 생략한 지시서를 표보다 먼저 띄우면 단계 글이 `implementation 1/1` 로 적힌다. 줄이 둘 이상이면 그 1 도 채운 값이다
+  for (const stage of ["implementation", "implementation 1/1"]) {
+    const got = plan(make(stage, "feat/a", [1, 2]))
+    assert.ok(got && "problem" in got, `${stage}: ${JSON.stringify(got)}`)
+    assert.match(got.problem, /^pr-row-unpicked: .*PR #1109 .*orch board pr-row a <번호> --move 1109 --merged/)
+    assert.equal(rowOf(plan(make(stage, "feat/a-pr2", [1, 2]))), 2, "브랜치의 -prN 은 근거다")
+    assert.equal(rowOf(plan(make(stage, "feat/a", [1]))), 1, "줄이 하나뿐이면 그 줄이다")
+  }
+  assert.equal(rowOf(plan(make("implementation 2/2", "feat/a", [1, 2]))), 2)
+})
+
 test("구현 단계 PR 을 걸 줄에 이미 다른 PR 이 있으면 어느 PR 이 맞는지 모르므로 걸지 않는다", (t) => {
   const repo = tempDir("pr-rows-taken-", t)
   const item = {

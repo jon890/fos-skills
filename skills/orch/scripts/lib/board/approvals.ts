@@ -136,25 +136,35 @@ export function readSignal(entry: Approval): CheckFacts["message"] {
   const message = result.data.messages.find((m) => isObject(m) && signalMatches(payloadOf(m), entry))
   return isObject(message) ? { found: true, sender: senderOf(message) } : { found: false }
 }
-const DECLINE_INBOX_TIMEOUT_MS = 10_000
-function declineSubject(entry: Approval): string {
-  return `DECLINED ${entry.id} ${entry.version}`
+const PRESS_INBOX_TIMEOUT_MS = 10_000
+type PressAction = PressInput["action"]
+// 누름마다 올린 Run 으로 보내는 신호의 종류와 제목. 보내는 쪽(recordPress)과 메일함에서 찾는 쪽(readPressSignal)이 함께 쓴다
+const PRESS_SIGNALS: Record<PressAction, { type: string; title: string }> = {
+  approve: { type: "status", title: "APPROVED" },
+  revise: { type: "status", title: "REVISE" },
+  decline: { type: "question", title: "DECLINED" },
 }
-export function readDeclineSignal(entry: Approval, messageId?: string): { id: string; sender: string } | null {
-  if (entry.press?.action !== "decline") return null
+const pressSubject = (entry: Approval, action: PressAction): string => `${PRESS_SIGNALS[action].title} ${entry.id} ${entry.version}`
+// 누름의 신호가 올린 Run 의 메일함에 도착했는지. 없거나 메일함을 읽지 못하면 null 이다. messageId 를 주면 그 메시지만 본다
+function readPressSignal(entry: Approval, messageId?: string): { id: string; sender: string } | null {
+  const press = entry.press
+  if (!press) return null
   const result = orcaJson<{ messages?: unknown }>(["orchestration", "inbox", "--terminal", `run:${entry.run}`, "--limit", "200", "--full"], {
-    timeoutMs: DECLINE_INBOX_TIMEOUT_MS,
+    timeoutMs: PRESS_INBOX_TIMEOUT_MS,
   })
   if (!result.ok || !Array.isArray(result.data?.messages)) return null
   for (const message of result.data.messages) {
     if (!isObject(message) || typeof message.id !== "string" || !message.id || (messageId !== undefined && message.id !== messageId)) continue
-    if (message.type !== "question" || recipientOf(message) !== `run:${entry.run}` || subjectOf(message) !== declineSubject(entry)) continue
+    if (message.type !== PRESS_SIGNALS[press.action].type || recipientOf(message) !== `run:${entry.run}` || subjectOf(message) !== pressSubject(entry, press.action)) continue
     const payload = payloadOf(message)
-    if (payload.source !== "board-approval" || payload.action !== "decline" || payload.id !== entry.id || payload.version !== entry.version || payload.nonce !== entry.press.nonce) continue
+    if (payload.source !== "board-approval" || payload.action !== press.action || payload.id !== entry.id || payload.version !== entry.version || payload.nonce !== press.nonce) continue
     const sender = senderOf(message)
     if (sender) return { id: message.id, sender }
   }
   return null
+}
+export function readDeclineSignal(entry: Approval, messageId?: string): { id: string; sender: string } | null {
+  return entry.press?.action === "decline" ? readPressSignal(entry, messageId) : null
 }
 export async function signalWorkers(handles: string[]): Promise<CheckFacts["workers"]> {
   const result = await lookupWorkerTerminals([...new Set(handles.filter(Boolean))], { states: APPROVAL_STATES, deadline: Date.now() + WORKER_LOOKUP_MS })
@@ -180,11 +190,12 @@ export async function checkSelfWorkerRetrying(note: (line: string) => void, chec
 
 export type PressRequest = Pick<PressInput, "id" | "version" | "action" | "note" | "origin">
 export type PressOutcome = { ok: true; messageId: string } | { ok: false; reason: string }
-// 창의 PRESS_TIMEOUT_MS 는 worker 조회, 저장 잠금, 발송과 거절 메일함 조회 또는 복구를 포함한다.
+// 창의 PRESS_TIMEOUT_MS 는 worker 조회, 저장 잠금, 발송, 메일함 조회, 복구를 포함한다.
 export const SEND_TIMEOUT_MS = 30_000
 const REVERT_FAILED = "승인 기록을 되돌리지 못했어요. 코디네이터에게 다시 올려 달라고 하세요"
 // 창에서 사람이 누른 버튼을 기록하고 올린 Run 으로 신호를 보낸다. 창 전용 스크립트 bin/approvals.ts 만 부른다.
-// 기록을 먼저 쓰고 신호를 보내며, 보내지 못하면 되돌린다. 성공하면 기록을 다시 쓰지 않는다(check 가 nonce 로 메시지를 찾는다).
+// 기록을 먼저 쓰고 신호를 보내며, 보내지 못하면 되돌린다. 보냈는지 모르면(시간 초과, 메시지 id 없는 영수증) 메일함에서 신호를 먼저 찾고, 있으면 보낸 것으로 본다.
+// 찾지 못하면 승인과 고쳐 달라는 되돌리고, 거절은 기록을 둔다. 성공하면 기록을 다시 쓰지 않는다(check 가 nonce 로 메시지를 찾는다).
 export async function recordPress(repo: string, request: PressRequest): Promise<PressOutcome> {
   const terminal = process.env.ORCA_TERMINAL_HANDLE || null
   if (terminal) {
@@ -204,7 +215,7 @@ export async function recordPress(repo: string, request: PressRequest): Promise<
     return { ok: false, reason: `승인 파일을 쓰지 못했어요: ${(error as Error).message}` }
   }
   const decline = request.action === "decline"
-  const subject = decline ? declineSubject(pressed) : `${request.action === "approve" ? "APPROVED" : "REVISE"} ${pressed.id} ${pressed.version}`
+  const subject = pressSubject(pressed, request.action)
   const body = (
     decline ? [pressed.title, pressed.note] : [subject, pressed.title, pressed.then ? `승인 뒤 할 일: ${pressed.then}` : "", pressed.preview ? `미리보기: ${pressed.preview.path}` : "", pressed.note]
   )
@@ -212,7 +223,7 @@ export async function recordPress(repo: string, request: PressRequest): Promise<
     .join("\n")
   const payload = JSON.stringify({ source: "board-approval", action: request.action, id: pressed.id, version: pressed.version, nonce })
   const sent = orcaJson<Record<string, unknown>>(
-    ["orchestration", "send", "--to", `run:${pressed.run}`, "--type", decline ? "question" : "status", "--subject", subject, "--body", body, "--payload", payload],
+    ["orchestration", "send", "--to", `run:${pressed.run}`, "--type", PRESS_SIGNALS[request.action].type, "--subject", subject, "--body", body, "--payload", payload],
     {
       timeoutMs: SEND_TIMEOUT_MS,
     },
@@ -220,10 +231,10 @@ export async function recordPress(repo: string, request: PressRequest): Promise<
   const message = sent.ok ? sent.data?.message : null
   const id = sent.ok ? ((isObject(message) ? message.id : undefined) ?? sent.data?.messageId ?? sent.data?.id) : null
   if (sent.ok && typeof id === "string" && id) return { ok: true, messageId: id }
-  if (decline && (sent.ok || !sent.rejected)) {
-    const delivered = readDeclineSignal(pressed)
+  if (sent.ok || !sent.rejected) {
+    const delivered = readPressSignal(pressed)
     if (delivered) return { ok: true, messageId: delivered.id }
-    return { ok: false, reason: "거절 신호가 도착했는지 확인하지 못했어요. 코디네이터에게 카드를 다시 올려 달라고 하세요" }
+    if (decline) return { ok: false, reason: "거절 신호가 도착했는지 확인하지 못했어요. 코디네이터에게 카드를 다시 올려 달라고 하세요" }
   }
   const why = sent.ok ? "신호 영수증에 메시지 id 가 없어요" : sent.error
   try {

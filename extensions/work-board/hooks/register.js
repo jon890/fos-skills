@@ -201,7 +201,7 @@ const PRS_SHOWN = 30 // 열린 PR 상자가 접지 않고 그리는 PR 수
 const SELF_LIVE_MS = 60000 // 승인 대기가 있을 때 worker 터미널인지 다시 읽는 주기
 const SELF_TIMEOUT_MS = 40000
 const SELF_RETRY_MS = 10000 // worker 여부를 모를 때(조회 실패나 Orca 지연) 한 번 더 확인하기까지의 간격
-// worker 조회 33초, 저장 잠금 5초, 발송 30초, 거절 신호 확인 10초 또는 복구 잠금 5초에 여유를 더한다.
+// worker 조회 33초, 저장 잠금 5초, 발송 30초, 신호 확인 10초, 복구 잠금 5초를 모두 거치면 약 83초다. 여기에 여유를 더한다.
 // 이보다 짧으면 기록을 쓴 뒤 창이 자식을 끊어 기록만 남는다
 const PRESS_TIMEOUT_MS = 90000
 const REAL_ARM_MS = 10000 // real 대기의 「승인」 을 처음 누른 뒤 다시 눌러야 하는 기한

@@ -149,13 +149,17 @@ Orca 조회에 실패하면 보내지 않고 알린 시각도 적지 않는다. 
 
 ## 인터페이스와 데이터
 
-대상은 주 checkout 을 뺀 브랜치 워크트리와, 어느 워크트리도 쓰지 않는 로컬 브랜치다. 기준 브랜치, `release/*`, 열린 PR 의 base 는 뺀다.
+대상은 주 checkout 을 뺀 브랜치 워크트리와, 어느 워크트리도 쓰지 않는 로컬 브랜치다. 기준 브랜치, `release/*`, 열린 PR 의 base 는 뺀다. `develop`, `staging` 처럼 오래 쓰는 이름과 저장소의 기본 브랜치도 뺀다. 이름 목록은 `cleanup/steps/prs.ts` 의 `longLivedReason` 에 있다.
+
+사람이 이름을 준 `orch cleanup discard` 는 오래 쓰는 이름과 기본 브랜치라는 이유만으로는 빼지 않는다.
 
 전용 폴더는 `<주 checkout>/worktrees/<주 checkout 폴더 이름>/` 이고 실경로로 비교한다.
 
 ### 삭제 조건
 
-이 표가 조건의 원본이다. "걸리면" 의 네 갈래는 표 아래 우선순위를 정한다. 확인에 실패하면 모두 모름이다.
+이 표가 조건의 원본이다. "걸리면" 의 네 갈래는 표 아래 우선순위를 정한다. 확인에 실패하면 모두 모름이다. 설정 `cleanup.orphan.rebuildable` 의 값이 틀려도 무시 파일을 확인하지 못한 것이라 모름이다.
+
+설정 `pipeline.slow_sec` 의 값이 틀리면 유예를 셀 수 없어 이 단계를 `주인 없음 건너뜀` 한 줄로 건너뛴다. 뒤의 정리는 이어 간다.
 
 | 조건 | 확인 방법 | 걸리면 |
 | --- | --- | --- |
@@ -287,6 +291,10 @@ git 은 무시 파일이 있어도 워크트리 삭제를 막지 않는다. 그�
 **끊긴 dispatch.** 워크트리를 지운 뒤 반납한다. 반납은 Orca 에서 그 dispatch 를 닫는 것이다(`worker-release`). 반납이 실패해도 삭제 기록은 남긴다. 지시서는 이때 옮기지 않는다. 지시서를 정리하는 단계가 `cleanup.specs_days`(기본 3일) 뒤 옮긴다.
 
 **진단.** `orch doctor` 는 경로마다 한 번만 낸다. 끊긴 dispatch 가 있으면 `KEPT-LOST`, 그 밖은 `ORPHAN-KEPT` 다. 열린 PR 때문에 남은 끊긴 worker 도 계속 보인다. 남김 표시한 경로는 내지 않고 `keep` 목록에만 보인다. 깨진 파일처럼 저절로 풀리지 않는 모름은 그 파일 경로를 알린다.
+
+`KEPT-LOST` 는 정리가 남긴 것만 낸다. 에이전트 프로세스가 끝났고(`process_exited`) PR 이 MERGED 면 정리가 지우므로 뺀다. 브랜치 없는 워크트리도 낸다. PR 이 열려 있으면 고칠 명령은 `orch worker resume` 이다([끊긴 worker 의 설계](../cleanup-keep-lost/design.md#요구사항-연결)).
+
+폴더가 사라졌는데 git 등록만 남은 워크트리는 `ORPHAN-KEPT branch:<이름>` 으로 낸다. 고칠 명령은 `git worktree remove` 로 등록을 지운 뒤 `orch cleanup discard` 를 부른다. 저장소를 옮긴 것이면 대신 `git worktree repair` 로 되살리라고 안내한다.
 
 ## 검증 전략
 

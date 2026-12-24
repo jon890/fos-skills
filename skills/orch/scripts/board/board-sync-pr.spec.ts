@@ -574,7 +574,7 @@ describe("board-sync 마일스톤 항목", () => {
     states["7"] = "MERGED"
     states["8"] = "OPEN"
     const cases = [
-      { id: "worker", pr: 7, stages: "pr=1,merge=2", details: [step("1. PR", false), step("2. 머지", false)], workers: [worker("review", "r", "d1")] },
+      { id: "worker", pr: 7, stages: "pr=1,merge=2", details: [step("1. PR", false), step("2. 머지", false)], workers: [worker("impl", "r", "d1")] },
       { id: "open", pr: "7, 8", stages: "pr=1,merge=2", details: [step("1. PR", false), step("2. 머지", false)] },
       { id: "step", pr: 7, stages: "pr=1,merge=2", details: [step("1. PR", false), step("2. 머지", false), step("3. 추가 확인", false)] },
     ].map((item) => ({ status: "doing", ...item }))
@@ -590,10 +590,10 @@ describe("board-sync 마일스톤 항목", () => {
     assert.equal(String(r.board.open["merged-pr"]), "7")
   })
 
-  test("판정하지 못한 PR 은 다른 Run 의 끝난 리뷰 worker 줄이 working 으로 남았을 뿐이면 done 으로 바꾼다", async () => {
+  test("판정하지 못한 PR 은 다른 Run 의 끝난 구현 worker 줄이 working 으로 남았을 뿐이면 done 으로 바꾼다", async () => {
     states["7"] = "MERGED"
     states.dispatches = { d1: "completed" }
-    const r = await sync([{ id: "a", status: "doing", pr: 7, stages: "pr=1,merge=2", details: [step("1. PR", false), step("2. 머지", false)], workers: [worker("review", "r", "d1", { pr: 7 })] }])
+    const r = await sync([{ id: "a", status: "doing", pr: 7, stages: "pr=1,merge=2", details: [step("1. PR", false), step("2. 머지", false)], workers: [worker("impl", "r", "d1", { pr: 7 })] }])
     assert.equal(r.code, 0, r.result.stderr)
     assert.equal(r.board.a.status, "done")
     assert.deepEqual(r.board.a.details, [step("1. PR", true), step("2. 머지", true)])
@@ -610,12 +610,20 @@ describe("board-sync 마일스톤 항목", () => {
     states["7"] = "MERGED"
     states.dispatches = { live: "running", empty: "", odd: "unknown", gone: "abandoned" }
     for (const dispatch of ["live", "empty", "odd", "gone", "missing"]) {
-      const r = await sync([
-        { id: "a", status: "doing", pr: 7, stages: "pr=1,merge=2", details: [step("1. PR", false), step("2. 머지", false)], workers: [worker("review", "r", dispatch, { pr: 7 })] },
-      ])
+      const r = await sync([{ id: "a", status: "doing", pr: 7, stages: "pr=1,merge=2", details: [step("1. PR", false), step("2. 머지", false)], workers: [worker("impl", "r", dispatch, { pr: 7 })] }])
       assert.equal(r.code, 0, r.result.stderr)
       assert.equal(r.board.a.status, "doing", dispatch)
     }
+  })
+
+  test("판정하지 못한 PR 은 살아 있는 리뷰와 검증 worker 가 있어도 상태를 묻지 않고 done 으로 바꾼다", async () => {
+    states["7"] = "MERGED"
+    states.dispatches = { d1: "running", d2: "running" }
+    const workers = [worker("review", "r", "d1", { pr: 7 }), worker("verify", "v", "d2")]
+    const r = await sync([{ id: "a", status: "doing", pr: 7, stages: "pr=1,merge=2", details: [step("1. PR", false), step("2. 머지", false)], workers }])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, "done")
+    assert.equal(r.board.a.workers.length, 2, "끝날 때까지 줄은 남는다")
   })
 
   test("배포 워크플로가 머지 커밋을 성공으로 배포했으면 [deploy] 단계까지 끝낸다", async () => {

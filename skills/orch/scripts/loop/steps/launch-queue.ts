@@ -46,15 +46,15 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { findSecret, SECRET_PATTERNS } from "../../core/knowledge-secrets.ts"
 import { needsRecovery, recoverClouds, replayLock, startCloudWaits, type CloudDeps } from "../../lib/cloud/dispatch.ts"
 import type { OpenPrs } from "../../core/open-pr-limit.ts"
-import { cloudEnabled, cloudKeeper } from "../../lib/cloud/gate.ts"
+import { cloudEnabled, cloudKeeper, prBaseOf } from "../../lib/cloud/gate.ts"
 import { unfinishedClouds } from "../../lib/cloud/records.ts"
 import { specMeta } from "../../lib/spec/spec-frontmatter.ts"
 import { launchSkipsPr } from "../../lib/spec/completion.ts"
-import { git } from "../../lib/git.ts"
+import { defaultBase, git } from "../../lib/git.ts"
 import { remoteHost } from "../../lib/github/gh-call.ts"
 import { ghHostTicks } from "../../lib/github/gh-tick.ts"
 import { handoffHold } from "../../lib/distribution/handoff-hold.ts"
-import { launchHistory, recordHistory } from "../../lib/launch/launch-history.ts"
+import { lastLaunchOfTask, latestTerminal, launchForRetry, launchHistory, recordHistory } from "../../lib/launch/launch-history.ts"
 import {
   editLaunchWaits,
   launchClaimActive,
@@ -79,7 +79,8 @@ import {
 } from "../../lib/launch/launch-queue.ts"
 import { LAUNCH_RETRY, limitWaiting, nextRetry, readRetry, retryText, retryWaiting } from "../../lib/launch/launch-retry.ts"
 import { reconcileWaitingAssignments, recoverAssignment } from "../../lib/launch/work-assignment.ts"
-import { readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
+import type { Launch } from "../../lib/launch/launched-workers.schema.ts"
+import { launchesAt, readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
 import { TURN_BUSY_MS } from "../../lib/machine/launch-turn.ts"
 import { launchBlock, observe, reserveWorker } from "../../lib/machine/machine-capacity.ts"
 import { growIntervalSec } from "../../lib/machine/machine-config.ts"
@@ -266,14 +267,52 @@ export function noPrArg(args: string[]): boolean {
   return args.slice(0, split).some((word) => word.length > "--no-".length && "--no-pr".startsWith(word))
 }
 
-// 대기 항목 인자의 --base 값. 띄운 기록과 같게 origin/ 을 뗀다. -- 뒤 전달 인자는 보지 않고, 줄임과 마지막 값 우선은 launch-worker 와 같다
-export function baseArg(args: string[]): string | undefined {
+// 대기 항목 인자에서 launch-worker 옵션 하나의 값. -- 뒤 전달 인자는 보지 않고, 줄임(shortest 까지)과 마지막 값 우선은 launch-worker 와 같다
+function launchArg(args: string[], name: string, shortest: string): string | undefined {
   const split = args.includes("--") ? args.indexOf("--") : args.length
   const own = args.slice(0, split)
-  const at = own.findLastIndex((word) => word.length > 2 && "--base".startsWith(word.split("=")[0]) && word.startsWith("--b"))
+  const at = own.findLastIndex((word) => word.startsWith(shortest) && name.startsWith(word.split("=")[0]))
   if (at < 0) return undefined
-  const value = own[at].includes("=") ? own[at].slice(own[at].indexOf("=") + 1) : own[at + 1]
-  return value?.replace(/^origin\//, "") || undefined
+  return (own[at].includes("=") ? own[at].slice(own[at].indexOf("=") + 1) : own[at + 1]) || undefined
+}
+
+// 대기 항목 인자의 --base 값. 띄운 기록과 같게 origin/ 을 뗀다
+export function baseArg(args: string[]): string | undefined {
+  return launchArg(args, "--base", "--b")?.replace(/^origin\//, "") || undefined
+}
+
+// 이 요청이 이어 쓴다고 가리킨 앞 기록. launch-worker 의 priorSelection 과 같이 --terminal(-- 뒤), --task 와 --retry-of, --continued-from 순이다.
+// 같은 경로에 남은 다른 기록은 지운 워크트리의 것일 수 있어 보지 않는다. 다시 띄우기는 launch-worker 가 이미 Task 를 확인한 뒤 시작했다
+function priorLaunch(repo: string, row: LaunchWait, worktree: string): Launch | null {
+  if (row.command === "resume") return row.resumeDispatch ? readLaunch(repo, row.resumeDispatch) : null
+  const passed = row.args.includes("--") ? row.args.slice(row.args.indexOf("--") + 1) : []
+  const terminal = passed.includes("--terminal") ? passed[passed.indexOf("--terminal") + 1] : undefined
+  const task = launchArg(row.args, "--task", "--t")
+  const retryOf = launchArg(row.args, "--retry-of", "--ret")
+  const continued = launchArg(row.args, "--continued-from", "--c")
+  return (
+    (terminal
+      ? (latestTerminal(repo, terminal) ??
+        launchesAt(repo, worktree)
+          .filter((launch) => launch.terminal === terminal)
+          .at(-1))
+      : null) ??
+    (task ? (retryOf ? launchForRetry(repo, retryOf, task, () => true) : lastLaunchOfTask(repo, task)) : null) ??
+    (continued ? readLaunch(repo, continued) : null)
+  )
+}
+
+// 띄운 기록에 적을 기준 브랜치. launch-worker 와 같은 순서다. --base 다음에 새 워크트리는 지시서의 pr_base, 이어 쓰는 워크트리는 앞 기록을 먼저 본다.
+// 기본 브랜치를 적은 pr_base 는 적지 않은 것과 같다. 갈라진 커밋(base_commit)은 recordLaunch 가 이 값으로 구한다
+function foundBase(repo: string, row: LaunchWait, worktree: string): string | undefined {
+  const given = baseArg(row.args)
+  if (given) return given
+  const meta = specMeta(row.spec)
+  const own = meta && prBaseOf(meta)
+  const start = own && own !== (defaultBase(repo) ?? "main") ? own : undefined
+  const prior = priorLaunch(repo, row, worktree)?.base
+  const created = row.command === "launch" && !launchArg(row.args, "--worktree", "--wo") && !launchArg(row.args, "--task", "--t")
+  return created ? start || prior : prior || start
 }
 
 function specText(spec: string | null): string {
@@ -295,7 +334,7 @@ async function recordFound(repo: string, run: string, row: LaunchWait, found: Js
     const inHistory = launchHistory(repo).some((entry) => entry.dispatch === dispatch)
     if (recorded && inHistory) return "띄우기 기록은 이미 있다"
     const head = git(worktree, ["symbolic-ref", "--short", "HEAD"])
-    const base = baseArg(row.args)
+    const base = recorded ? undefined : foundBase(repo, row, worktree)
     const launch = recorded ?? {
       // 정상 띄우기와 같은 판정으로 PR 없는 작업을 남긴다. 빠지면 완료 감시가 그 완료 보고를 PR 작업으로 보고 되돌린다
       ...(launchSkipsPr(noPrArg(row.args), specText(row.spec)) ? { completion: "none" as const } : {}),
