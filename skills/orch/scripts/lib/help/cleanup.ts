@@ -45,11 +45,12 @@ export const SWEEP: HelpDoc = {
 export const WORKTREE: HelpDoc = {
   command: "orch cleanup worktree",
   purpose:
-    "끝난 워크트리 하나를 지운다. 커밋 안 된 변경, 원격에 없는 커밋, 진행 중인 rebase, git am, merge, 안쪽 워크트리가 있으면 거부한다. 원격 브랜치는 두고 간다. orca worktree rm 을 이미 썼으면 폴더가 사라진 뒤 git worktree prune 을 부른다.",
-  args: "<워크트리> [--delete-branch] [--merged-head SHA] [--wait SEC] [--not-main 이유]",
+    "끝난 워크트리 하나를 지운다. 커밋 안 된 변경, 원격에 없는 커밋, 진행 중인 rebase, git am, merge, 안쪽 워크트리가 있으면 거부한다. 지우기 전에 원격을 받고, 못 받으면 거부한다. 원격 브랜치는 두고 간다. orca worktree rm 을 이미 썼으면 폴더가 사라진 뒤 git worktree prune 을 부른다.",
+  args: "<워크트리> [--delete-branch] [--merged-head SHA] [--fetched REF]... [--wait SEC] [--not-main 이유]",
   options: [
     ["--delete-branch", "열린 PR 이 없으면 로컬 브랜치도 지운다"],
     ["--merged-head", "머지된 PR 의 head SHA. 그 조상 커밋은 원격에 있는 것으로 본다. squash 머지라 거절되면 PR 이 MERGED 인 것을 확인하고 묻지 않고 준다"],
+    ["--fetched", "방금 받은 원격 추적 ref. 다시 받지 않는다. sweep 이 넘긴다"],
     ["--wait", "그 경로를 쓰는 프로세스를 기다리는 초(기본 0). OMC session-end hook 은 ORCH_HOOK_WAIT(180)초까지"],
     NOT_MAIN,
   ],
@@ -99,6 +100,8 @@ export const HANDOFF: HelpDoc = {
 export const CLEANUP_NEXT: NextRule[] = [
   [/끊긴 worker|끊김인지|다시 띄우|다음 실행/, ""],
   [/세션의 기준 폴더/, "작업 폴더를 주 checkout 으로 옮긴다. 기준 폴더는 세션을 압축하거나 재개할 때 바뀌니 그 뒤에 다시 실행한다"],
+  [/원격을 받지 못했다: /, "`git fetch --prune <원격>` 이 되는지 확인하고 다시 실행한다. PR 이 MERGED 면 --merged-head <PR head SHA> 를 준다"],
+  [/모든 브랜치를 받지 않는다\)/, "커밋이 든 원격 브랜치를 `git config --get-all remote.<원격>.fetch` 의 항목에 넣고 다시 실행한다. PR 이 MERGED 면 --merged-head <PR head SHA> 를 준다"],
   [/커밋 안 된 변경/, "`git -C <워크트리> status` 로 보고 커밋해 push 하거나 버린 뒤 다시 실행한다"],
   [/머지된 커밋 \S+ 와 같지도/, "그 PR 의 head SHA(headRefOid) 를 --merged-head 에 주거나 남은 커밋을 push 한다"],
   [/원격에 없는 커밋 \d+/, "남길 커밋은 push 한다. squash 머지된 PR 이면 --merged-head <PR head SHA> 를 준다"],

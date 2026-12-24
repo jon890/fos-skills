@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { run as runCommand, type RunResult } from "../../lib/proc.ts"
 import { realPath } from "../../lib/fs.ts"
-import { git as gitExact } from "../../lib/git.ts"
+import { defaultBase, git as gitExact } from "../../lib/git.ts"
 import { baseRefspec, retryRefLock } from "../../lib/pr/merge-readiness.ts"
 
 export const RUN_TIMEOUT_SEC = 120
@@ -121,6 +121,11 @@ export function trustsAllRemotes(repo: string, base: string): boolean {
   return trustedRefs(repo, base).includes(ALL_REMOTES)
 }
 
+// 이번 실행이 받은 ref. 받지 않은 저장소면 빈 목록이다. remove-worktree.ts 에 넘겨 다시 받지 않게 한다
+export function receivedRefs(repo: string, base: string): string[] {
+  return fetchedRefs.has(repo) ? trustedRefs(repo, base) : []
+}
+
 // 받은 원격 브랜치에 what 이 없을 때의 이유. 다른 원격 브랜치에는 있을 수 있으면 그 까닭을 적는다
 export function notReceived(repo: string, base: string, what: string): string {
   if (trustsAllRemotes(repo, base)) return `${what} 원격에 없다`
@@ -208,6 +213,11 @@ function fetchError(done: RunResult): string {
   return done.timedOut ? "시간 초과" : done.stderr.trim().split("\n")[0] || `종료 코드 ${done.code}`
 }
 
+function remotesOf(repo: string): string[] {
+  const names = lines(git(repo, "remote").out)
+  return [...names.filter((name) => name === "origin"), ...names.filter((name) => name !== "origin")]
+}
+
 // 정리 회차의 처음에 origin 을 받고 무엇을 믿을지 적는다. 기준 브랜치를 받지 못했으면 그 이유다
 export function fetchAll(repo: string, base: string): string | null {
   const got = receive(repo, "origin", base)
@@ -215,6 +225,45 @@ export function fetchAll(repo: string, base: string): string | null {
   // 모든 브랜치를 받은 회차에는 다른 원격의 ref 도 있는 것을 쓴다
   markRemotes(repo, got.all ? [ALL_REMOTES] : got.refs, !got.all && got.failed === null)
   return got.baseFailed
+}
+
+// 워크트리 하나를 직접 지우는 명령(remove-worktree.ts, verify-worktree.ts)이 잃을 커밋을 찾는 자리.
+// 지금 있는 원격 추적 ref 로도 잃을 것이 있으면 받지 않는다. 없으면 원격을 받아 보고, 받은 ref 만 근거로 다시 찾는다.
+// 원격마다 한 번만 받고, origin 에서 찾았으면 다른 원격은 받지 않는다. received 를 주면 부른 쪽이 방금 받은 것이라 받지 않는다
+export class RemoteProof {
+  private readonly repo: string
+  private refs: string[]
+  private remotes: string[] | null
+  private readonly why: string[] = []
+
+  constructor(repo: string, received: string[] = []) {
+    this.repo = repo
+    this.refs = [...received]
+    this.remotes = received.length ? [] : null
+  }
+
+  // find 는 그 ref 들에 없어 잃을 것을 내고, 없으면 null 이다. 모두 원격에 있으면 null 을 돌려준다.
+  // why 는 더 받지 못한 까닭이고, 있으면 잃는지 모르는 것이다
+  lost<T>(find: (refs: string[]) => T | null): { left: T | null; why: string | null } | null {
+    let left = this.remotes?.length === 0 ? null : find([ALL_REMOTES])
+    if (left !== null) return { left, why: null }
+    this.remotes ??= remotesOf(this.repo)
+    for (;;) {
+      if (this.refs.length) {
+        left = find(this.refs)
+        if (left === null) return null
+      }
+      const remote = this.remotes.shift()
+      if (remote === undefined) break
+      const got = receive(this.repo, remote, remote === "origin" ? (defaultBase(this.repo) ?? "main") : null)
+      this.refs.push(...got.refs)
+      if (got.failed !== null) this.why.push(`원격을 받지 못했다: ${remote}: ${got.failed}`)
+      else if (!got.all) this.why.push(`remote.${remote}.fetch 가 모든 브랜치를 받지 않는다`)
+      // 네트워크가 끊겼으면 원격마다 제한 시간을 다시 기다리지 않는다
+      if (got.timedOut) this.remotes = []
+    }
+    return { left, why: this.why.join(", ") || (this.refs.length ? null : "받을 원격이 없다") }
+  }
 }
 
 // 기본 체크아웃을 뺀 [경로, 브랜치] 목록. 브랜치가 없으면 빈 문자열이다.

@@ -280,6 +280,7 @@ import {
   lockedWorktrees,
   notReceived,
   readText,
+  receivedRefs,
   rebasingBranch,
   resourceOf,
   run,
@@ -1155,6 +1156,8 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   if (nestedWorktrees(repo, path).length) return keep("안에 다른 워크트리가 있다", `건너뜀 ${path}: 안에 다른 워크트리가 있다`)
   const removeArgs = [path, "--delete-branch", ...(m.mergedHead ? ["--merged-head", m.mergedHead] : [])]
   if (args.notMain !== undefined) removeArgs.push("--not-main", args.notMain)
+  // 이번 회차에 받은 것을 넘겨 워크트리마다 다시 받지 않게 한다. Run 범위로 좁힌 정리는 받지 않았으므로 그 명령이 필요할 때 받는다
+  for (const ref of receivedRefs(repo, args.base)) removeArgs.push("--fetched", ref)
   // remove-worktree.ts 는 OMC session-end hook 이 끝나기를 ORCH_HOOK_WAIT 초(기본 180)까지 기다린다
   const injected = removers.getStore()
   const removed = injected ? await injected(removeArgs) : run(scriptCommand(REMOVE, removeArgs), { timeoutSec: args.removeTimeoutSec })
