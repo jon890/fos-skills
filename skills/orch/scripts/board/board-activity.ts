@@ -16,7 +16,7 @@
 // 두 명령의 다른 점: 부르는 쪽이 인자(ActivityInput)로 정하고, worker 를 읽는 방법의 차이는 결과(WorkerActivity)의 이름으로 나뉜다.
 //     branch        동기화는 worktree 칸의 워크트리가 지금 연 브랜치를 먼저 보고, 정리는 branch 칸만 본다
 //     liveBranches  동기화는 폴더 이름으로 모은 branches 의 값이라 이름이 같은 폴더가 둘이면 하나가 빠지고, 정리는 checkedOut 전부다
-//     skipPrs       동기화는 다른 저장소의 PR 과 (stages 가 없는 항목의) 되돌린 PR 을, 정리는 이미 반영한 PR 과 되돌린 PR 을 뺀다
+//     skipPrs       동기화는 다른 저장소의 PR 과 되돌린 PR(stages 가 있거나 기능인 항목은 빼지 않는다)을, 정리는 이미 반영한 PR 과 되돌린 PR 을 뺀다
 //     elsewhere     동기화만 준다. 정리는 다른 저장소의 worker 줄이 있는 항목을 처음부터 보지 않는다
 //     ends, closing 동기화만 준다. 정리는 동기화가 끝난 뒤의 보드를 봐서 이번에 끝낼 것이 없다
 
@@ -78,7 +78,7 @@ function worktreeNames(repo: string): Set<string> | null {
   return new Set(done.stdout.split("\n").flatMap((line) => (line.startsWith("worktree ") ? [basename(line.slice("worktree ".length))] : [])))
 }
 
-// 항목들을 판정할 때 함께 보는 저장소의 사실. 명령 한 번에 한 번 읽는다
+// 항목들을 판정할 때 함께 보는 저장소의 사실. 동기화는 명령마다 한 번, 정리는 보드를 다시 읽을 때마다 읽는다
 export type ActivityRepo = {
   // 워크트리 폴더 이름마다 연 브랜치. 이름이 같은 폴더가 둘이면 git 목록에서 뒤에 나온 것만 남는다
   branches: Map<string, string>

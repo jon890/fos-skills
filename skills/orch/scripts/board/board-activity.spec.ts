@@ -42,7 +42,7 @@ async function call(main: (argv: string[]) => number, args: string[] = [], code 
   assert.equal(result.code, code, result.stdout + result.stderr)
   return { ...result, viewed }
 }
-const sync = () => call(syncMain)
+const sync = (args: string[] = []) => call(syncMain, args)
 const tidy = (args: string[] = [], code = 0) => call(tidyMain, args, code)
 
 // 두 항목 a, b 를 사용자가 고른 묶음으로 합친다. 합친 항목은 a 다. before 는 제안을 보인 뒤 고르기 전에 돈다
@@ -167,6 +167,25 @@ describe("동기화와 아침 정리가 다르게 정하는 자리", () => {
   })
 })
 
+describe("동기화가 넘기는 값", () => {
+  test("단계를 모두 끝낸 기능 항목은 worker 가 끝난 틱이 아니라 다음 틱에 닫는다", async () => {
+    git(tmp, "worktree", "add", "-q", "-b", "feat/a", join(tmp, "wt"))
+    save(ask("a", { status: "doing", feature: "x/y", "feature-final-report": "d0", details: [step("1. 구현", true)], workers: [worker("impl", "wt", "d1", { branch: null })] }))
+    await sync(["--worker-ends", '{"d1":"done"}'])
+    assert.equal(byId("a").status, "doing")
+    await sync()
+    assert.equal(byId("a").status, "done")
+  })
+
+  test("되돌린 PR 은 stages 가 없는 항목에서만 열린 PR 로 세지 않는다", async () => {
+    states["5"] = "OPEN"
+    const undone = { pr: 5, "auto-undone": ["5"] }
+    save(ask("plain", undone), ask("staged", { ...undone, stages: "merge=2", details: [step("1. [wait: 사용자] 답", false), step("2. PR #5 머지", false)] }))
+    await sync()
+    assert.deepEqual([byId("plain").status, byId("staged").status], ["wait", "doing"])
+  })
+})
+
 describe("itemActivity", () => {
   const work = [step("1. 구현", false)]
   // 워크트리는 wt 하나만 남아 있다. asked 는 상태를 물은 PR 이다
@@ -218,6 +237,8 @@ describe("itemActivity", () => {
     assert.equal(look(ask("a", { pr: 5 }), {}, draft).status, null)
     const read = look(ask("a", { pr: 5 }), { elsewhere: ["8"] }, draft)
     assert.deepEqual([read.asked, read.status], [["5"], "doing"])
+    assert.equal(look(ask("a"), { elsewhere: ["8"] }).status, "doing")
+    assert.equal(look(ask("a", { status: "doing" }), { elsewhere: ["8"] }).status, null)
   })
 
   test("이번에 닫는 단계를 빼고 사람 차례를 정한다", () => {

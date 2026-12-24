@@ -225,6 +225,8 @@ function lookAt(repo: string, file: string, snapshots: Map<string, PrSnapshot>):
   })
   // 동기화가 곧바로 상태를 바꾸면 되돌릴 수 없으므로 같은 판정으로 상태를 정한다
   const status = (item: Item): Item => {
+    // 어차피 바꾸지 않을 항목은 PR 을 묻지 않는다
+    if (item.status === "decide" || activity.autoAdvance === null) return item
     const { status: next } = activityOf(item)
     return next ? { ...item, status: next } : item
   }
