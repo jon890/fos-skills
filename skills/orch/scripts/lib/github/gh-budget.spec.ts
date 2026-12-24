@@ -109,7 +109,9 @@ test("캐시 분류는 읽기만 허용하고 환경 변수로 TTL 과 끄기를
   ])
     assert.equal(readTtl(args), 60)
   assert.equal(readTtl(["api", "repos/o/r/rules/branches/main"]), 300)
-  assert.equal(readTtl(["repo", "view", "--json", "url"]), 300)
+  // 저장소 주소만 하루 기억한다. 공개 여부나 기본 브랜치가 함께 있으면 바뀔 수 있어 300초다
+  assert.equal(readTtl(["repo", "view", "--json", "url"]), 86_400)
+  for (const fields of ["visibility", "defaultBranchRef", "url,visibility"]) assert.equal(readTtl(["repo", "view", "--json", fields]), 300)
   // 이미 찾은 종료 PR 은 하루 동안, 아직 없으면 60초만 기억한다
   const history = ["pr", "list", "--state", "merged", "--head", "feature", "--json", "number"]
   const found = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false })
