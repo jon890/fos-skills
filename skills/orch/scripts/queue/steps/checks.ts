@@ -23,13 +23,13 @@ import { github } from "../../lib/github/port.ts"
 import { readReviewQuota, ruleRequiredChecks } from "../../lib/pr/merge-readiness.ts"
 import { blockSkippedRequiredOf, requiredRulesOf } from "../../core/queue-settings.ts"
 import { run } from "../../lib/proc.ts"
-import type { StepContext } from "./model.ts"
+import type { BlockedUntil, StepContext } from "./model.ts"
 import { CheckPending, CheckStop, Deferred, NotReady, RUNNING_SINCE_JQ, SETTLED_JQ, SETTLED_SEC } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { joinable, pendingJoins } from "./join.ts"
-import { prFiles } from "./overlap.ts"
-import { checkRows } from "./pr.ts"
-import { chomp, log, nap, slowedPoll, stop } from "./runtime.ts"
+import { aheadOf, blockedStill, prFiles } from "./overlap.ts"
+import { checkRollup } from "./pr.ts"
+import { chomp, git, log, nap, slowedPoll, stop } from "./runtime.ts"
 
 export function requiredChecks(state: StepState): string[] {
   const o = state.o
@@ -97,21 +97,22 @@ function allowedOf(state: StepState, checks: Judged | null): string[] {
 // 취소된 체크가 있으면 같은 HEAD 의 실행 목록을 읽어 새 실행에 밀린 취소를 다시 판정한다(core/checks.ts 의 supersedeCancelled).
 // 상주 루프의 CI 감시(loop/steps/ci.ts)와 같은 판정이다
 export async function queueChecks(stepContext: StepContext, state: StepState, fresh = false) {
-  let rows = await checkRows(stepContext, state, fresh)
-  if (rows === null) return null
+  let rollup = await checkRollup(stepContext, state, fresh)
+  if (rollup === null) return null
+  let rows = currentChecks(rollup.statusCheckRollup, rollup.headRefOid)
   if (hasCancelled(rows)) {
     const p = state.p
     const slug = `${p.owner}/${p.repo}`
     let runs = readHeadRuns(state.o.repo, p.apiHost, slug, p.ph, fresh)
     // 체크 롤업 캐시(최대 300초)가 실행 목록(30초)보다 앞서, 끝난 새 실행의 체크가 아직 없으면 롤업을 한 번 다시 읽는다
     if (runs && !fresh && rollupMissesCompletedRun(rows, runs)) {
-      const again = await checkRows(stepContext, state, true)
+      const again = await checkRollup(stepContext, state, true)
       if (again) {
-        rows = again
+        rollup = again
         runs = readHeadRuns(state.o.repo, p.apiHost, slug, p.ph, true) ?? runs
       }
     }
-    if (runs) rows = supersedeCancelled((await checkRows(stepContext, state, false, runs)) ?? rows, runs)
+    if (runs) rows = supersedeCancelled(currentChecks(rollup.statusCheckRollup, rollup.headRefOid, runs), runs)
   }
   // 리뷰 계정의 사용 한도로 실패한 리뷰 체크는 실패로 세지 않는다(quota). 알림 줄은 머지 전 조건 표의 ci 조건이 낸다
   const quota = reviewQuota(state, rows)
@@ -130,6 +131,7 @@ export async function queueChecks(stepContext: StepContext, state: StepState, fr
     quota,
     skippedFails,
     allowFail,
+    rollup,
   }
 }
 
@@ -142,25 +144,30 @@ export function sortedCheckNames<T extends string | null>(names: readonly T[]): 
   })
 }
 
-async function checkTime(stepContext: StepContext, state: StepState, jq: string): Promise<string> {
-  const rows = await checkRows(stepContext, state)
-  if (rows === null) return ""
+// 읽어 둔 롤업의 체크. 새로 읽지 않는다
+function rowsOf(checks: Judged): Record<string, unknown>[] {
+  return checks ? currentChecks(checks.rollup.statusCheckRollup, checks.rollup.headRefOid) : []
+}
+
+function checkTime(checks: Judged, jq: string): string {
+  if (!checks) return ""
+  const rows = rowsOf(checks)
   const filtered = run(["jq", "-r", jq], { input: JSON.stringify({ statusCheckRollup: rows }) })
   return filtered.code === 0 ? chomp(filtered.stdout) : ""
 }
 
 // --ci-expected-sec 에서 지금 도는 체크 가운데 가장 먼저 시작한 것의 경과를 뺀 초. 옵션이 없거나 시작 시각을 모르면 null 이다
-export async function expectedCiLeft(stepContext: StepContext, state: StepState): Promise<number | null> {
+function expectedCiLeft(state: StepState, checks: Judged): number | null {
   if (!state.o.ciExpectedSec) return null
-  const started = await checkTime(stepContext, state, RUNNING_SINCE_JQ)
+  const started = checkTime(checks, RUNNING_SINCE_JQ)
   const at = Date.parse(started)
   if (!started || !Number.isFinite(at)) return null
   return Number(state.o.ciExpectedSec) - (Date.now() - at) / 1000
 }
 
 // 롤업의 마지막 체크가 끝난 뒤 지난 초. 끝난 시각이 없는 체크(StatusContext 는 시작 시각을 쓴다)가 있거나 읽지 못하면 -1 이다
-export async function settledSec(stepContext: StepContext, state: StepState): Promise<number> {
-  const latest = await checkTime(stepContext, state, SETTLED_JQ)
+function settledSec(checks: Judged): number {
+  const latest = checkTime(checks, SETTLED_JQ)
   const at = Date.parse(latest)
   return latest && Number.isFinite(at) ? (Date.now() - at) / 1000 : -1
 }
@@ -168,10 +175,10 @@ export async function settledSec(stepContext: StepContext, state: StepState): Pr
 // 앞지르기를 시도하지 않을 뒤 PR 과 그 이유. PR 을 읽기 전에 열린 PR 공유 목록 한 벌(lib/github/gh-open-prs.ts, 상주 루프와 60초 나눠 쓴다)로 본다.
 // 후보마다 PR 을 읽으면 조회가 큐에 든 PR 수의 제곱으로 늘어난다. 도는 중이거나 Draft 인 PR 과 앞서 걸린 PR(state.blocked)만 빼고, 머지 판정은 시도에서 새로 읽어 한다.
 // 목록을 읽지 못하면 null 이다
-export function notWorthTrying(state: StepState, candidates: readonly string[]): Map<string, string> | null {
+export function notWorthTrying(stepContext: StepContext, state: StepState, candidates: readonly string[]): Map<string, string> | null {
   let rows: unknown
   try {
-    const got = github().pulls.list({ state: "open", limit: 1000, fields: "number,headRefOid,isDraft,statusCheckRollup" }, { cwd: state.o.repo })
+    const got = github().pulls.list({ state: "open", limit: 1000, fields: "number,headRefOid,isDraft,baseRefName,statusCheckRollup" }, { cwd: state.o.repo })
     rows = got.ok ? got.value : null
   } catch (error) {
     if (!(error instanceof GhRateLimit)) throw error
@@ -179,6 +186,28 @@ export function notWorthTrying(state: StepState, candidates: readonly string[]):
   if (!Array.isArray(rows)) return null
   const byNumber = new Map((rows as Record<string, unknown>[]).map((row) => [String(row.number), row]))
   const skipped = new Map<string, string>()
+  // base 의 지금 SHA. 이름마다 한 번 원격에 묻는다. 읽지 못했으면 빈 글이고 그대로인 것으로 보지 않는다
+  const bases = new Map<string, string>()
+  const baseNow = (base: string): string => {
+    if (!bases.has(base)) {
+      const got = git("ls-remote", "origin", `refs/heads/${base}`)
+      bases.set(base, got.code === 0 ? got.stdout.split("\t")[0].trim() : "")
+    }
+    return bases.get(base) ?? ""
+  }
+  // 최신화나 겹침에 걸렸던 PR 은 base 와 앞 PR 목록이 모두 그대로일 때만 그대로 건너뛴다. 하나라도 바뀌었으면 다시 판정한다
+  const still = (n: string, base: unknown, until: BlockedUntil): string | null => {
+    if (base !== until.pr.base) return null
+    const { why = "" } = state.blocked.get(n) ?? {}
+    if (until.ahead === aheadOf(state, n) && until.sha !== "" && baseNow(until.pr.base) === until.sha) return `앞서 걸린 뒤 HEAD, base, 앞 PR 목록이 그대로다(${why})`
+    if (front === undefined) {
+      const files = state.against?.files ?? prFiles(stepContext, state)
+      front = files && { n: state.against?.n ?? state.p.n, files }
+    }
+    return front && blockedStill(stepContext, state, n, front)
+  }
+  // 차례 PR 과 바꾼 파일. 다시 판정할 PR 이 있을 때만 읽는다
+  let front: { n: string; files: string[] } | null | undefined
   for (const n of candidates) {
     const row = byNumber.get(n)
     if (!row) continue
@@ -188,7 +217,10 @@ export function notWorthTrying(state: StepState, candidates: readonly string[]):
     if (row.isDraft === true) skipped.set(n, "Draft PR 이다")
     else if (checks.state === "pending") skipped.set(n, "체크가 아직 돈다")
     // 체크 실패로 걸렸던 PR 은 다시 돌려 통과하면 다시 시도한다
-    else if (blocked?.head === head && (!blocked.checks || checks.state === "failed")) skipped.set(n, `앞서 걸린 뒤 HEAD 가 그대로다(${blocked.why})`)
+    else if (blocked?.head === head && (!blocked.checks || checks.state === "failed")) {
+      const why = blocked.until ? still(n, row.baseRefName, blocked.until) : `앞서 걸린 뒤 HEAD 가 그대로다(${blocked.why})`
+      if (why !== null) skipped.set(n, why)
+    }
   }
   return skipped
 }
@@ -201,7 +233,7 @@ function deferFirstWait(stepContext: StepContext, state: StepState): void {
   const p = state.p
   if (state.mode !== "defer" || state.firstDeferred.has(p.n) || p.beforeHead !== null || p.hookMergedHead === p.ph) return
   state.firstDeferred.add(p.n)
-  const skipped = notWorthTrying(state, state.candidates)
+  const skipped = notWorthTrying(stepContext, state, state.candidates)
   if (skipped === null || state.candidates.every((n) => skipped.has(n))) return
   const files = prFiles(stepContext, state)
   if (files !== null) throw new Deferred(p.n, files, "first")
@@ -223,7 +255,7 @@ function failedLine(state: StepState, checks: Judged | null, count: number): str
   return failedChecksText(count, checks?.checks ?? null, allowedOf(state, checks), state.p.n, checks?.skippedFails)
 }
 
-type Judged = Awaited<ReturnType<typeof queueChecks>>
+export type Judged = Awaited<ReturnType<typeof queueChecks>>
 
 const RERUN_NOTE = "단계 없이 취소된 필수 체크를 다시 돌렸다. 새 결과를 기다린다"
 
@@ -275,7 +307,7 @@ function rerunCancelled(state: StepState, checks: Judged | null): boolean {
 export const WAIT_NOTE_SEC = 60
 
 // 남은 체크가 NEAR_DONE_CHECKS 개 이하면 머지 큐가 보통 간격 사이에 REST 로 보는 간격(초). CI 가 끝난 것을 늦게 알아채지 않게 한다.
-// GraphQL 은 저장소마다 루프와 worker 가 함께 써 한도가 먼저 바닥나므로(2026-12-24 실측) 롤업은 보통 간격으로만 읽는다.
+// GraphQL 은 저장소마다 루프와 worker 가 함께 써 한도가 먼저 바닥나므로(2026-12-24 실측) 이 확인은 REST 로만 한다.
 // 한도가 낮으면 다른 대기처럼 slowedPoll 의 배수만큼 늘린다
 export const NEAR_DONE_SEC = 20
 export const NEAR_DONE_CHECKS = 2
@@ -364,23 +396,23 @@ function waitNote(n: string, waited: number, pending: number, missing: readonly 
 // 큐 설정의 update-branch 뒤는 필수 체크 이름이 있어야 하는 옵션(--require-up-to-date, --update-docs-on-overlap)에서만 생겨 이 판정에 들지 않는다.
 // before-merge 의 합치기 요청으로 합친 HEAD 는 필수 체크 이름이 없어도 생겨, 부르는 쪽(update.ts 의 bringUpToDate)이 끈다
 // firstWait: 차례 PR 의 첫 체크 대기다. 앞지르기를 허용한 큐면 이 대기를 한 번 미룬다(deferFirstWait)
-export async function waitChecks(stepContext: StepContext, state: StepState, opts: { noChecksStop?: boolean; firstWait?: boolean } = {}): Promise<void> {
+export async function waitChecks(stepContext: StepContext, state: StepState, opts: { noChecksStop?: boolean; firstWait?: boolean } = {}): Promise<Judged> {
   const n = state.p.n
   if (state.mode === "quick") {
     // 앞지르기는 기다리지 않는다. 지금 모두 통과했고 끝난 지 SETTLED_SEC 가 지났을 때만 이어 간다
     // 공유 캐시에서 이미 끝나지 않은 것으로 보이면 캐시를 건너뛰어 다시 읽지 않는다. 머지할 PR 은 아래에서 새로 읽어 판정한다
     const shared = await queueChecks(stepContext, state)
-    const f = (shared?.state === "pending" ? shared : await queueChecks(stepContext, state, true))?.failed.length
-    const pending = (await queueChecks(stepContext, state))?.pending
-    const checks = await queueChecks(stepContext, state)
+    const checks = shared?.state === "pending" ? shared : await queueChecks(stepContext, state, true)
+    const f = checks?.failed.length
+    const pending = checks?.pending
     const missing = checks?.missing.length
     if (f !== 0 || pending !== 0 || checks?.state !== "passed") {
       const why = `체크가 끝나지 않았거나 실패했다(fails=${f ?? "?"} pending=${pending ?? "?"} missing=${missing ?? "?"})`
       if (f) state.blocked.set(n, { head: state.p.ph, why, checks: true })
       throw new NotReady(why)
     }
-    if ((await settledSec(stepContext, state)) < SETTLED_SEC) throw new NotReady(`체크가 끝난 지 ${SETTLED_SEC}초가 지나지 않았다`)
-    return
+    if (settledSec(checks) < SETTLED_SEC) throw new NotReady(`체크가 끝난 지 ${SETTLED_SEC}초가 지나지 않았다`)
+    return checks
   }
   const timeout = state.rechecking ? Math.min(5, Number(state.o.checkTimeout)) : Number(state.o.checkTimeout)
   const limit = Math.max(0, timeout * 60 - (state.rechecking ? state.recheckWaited : 0))
@@ -395,7 +427,9 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
   // REST 와 롤업이 한 번 어긋나면 이 대기에서는 REST 로 더 보지 않는다. 롤업 조회가 되풀이되지 않게 한다
   let probing = true
   let notes = Math.floor(waited / WAIT_NOTE_SEC)
+  let last: Judged = null
   for (;;) {
+    // 이 바퀴의 판정은 모두 여기서 읽은 체크 하나로 한다
     let judged = await queueChecks(stepContext, state, settledByRest || stepContext.waitLeft?.() === 0 || waited >= limit || (missingLimit > 0 && idle >= missingLimit))
     let f = judged?.failed.length
     if (f !== 0) {
@@ -406,11 +440,12 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
       // 단계 없이 취소된 필수 체크를 다시 돌렸으면 실패로 멈추지 않고 아래에서 새 결과를 기다린다
       if (!rerunCancelled(state, judged)) throw new CheckStop(n, failedLine(state, judged, f ?? 0))
     }
-    const pending = (await queueChecks(stepContext, state))?.pending
-    const checks = await queueChecks(stepContext, state)
-    if (pending === undefined || checks === null) stop(`${n} 체크 조회 실패`)
+    const checks = judged
+    if (checks === null) stop(`${n} 체크 조회 실패`)
+    const pending = checks.pending
     if (pending === 0 && checks.state === "passed") {
-      if (settledByRest) return
+      if (settledByRest) return checks
+      last = checks
       break
     }
     if (settledByRest) probing = false
@@ -427,14 +462,12 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
     }
     if (waited >= limit) {
       if (waitingForFirst) throw missingCheckStop(state, true, `체크 대기 ${timeout}분 초과(CI 체크가 하나도 없다)`)
-      const names = (await queueChecks(stepContext, state))?.missing.join(",") ?? ""
-      throw missingCheckStop(state, checks.none, `체크 대기 ${timeout}분 초과(진행 중 ${pending}, 나타나지 않은 필수 체크 ${names})`)
+      throw missingCheckStop(state, checks.none, `체크 대기 ${timeout}분 초과(진행 중 ${pending}, 나타나지 않은 필수 체크 ${checks.missing.join(",")})`)
     }
     if (pending !== 0) idle = 0
     if (missingLimit > 0 && idle >= missingLimit) {
-      const names = (await queueChecks(stepContext, state))?.missing.join(", ") ?? ""
-      const rows = await checkRows(stepContext, state)
-      const seen = JSON.stringify(sortedCheckNames((rows ?? []).map(checkName)))
+      const names = checks.missing.join(", ")
+      const seen = JSON.stringify(sortedCheckNames(rowsOf(checks).map(checkName)))
       throw missingCheckStop(
         state,
         checks.none,
@@ -449,7 +482,7 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
       notes = Math.floor(waited / WAIT_NOTE_SEC)
       log(progress)
     }
-    const expectedLeft = pending !== 0 ? await expectedCiLeft(stepContext, state) : null
+    const expectedLeft = pending !== 0 ? expectedCiLeft(state, checks) : null
     let seconds = Math.min(
       slowedPoll(stepContext, state.repoDir, queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec), expectedLeft)),
       Math.max(0, limit - waited),
@@ -483,9 +516,9 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
   // 체크가 끝난 직후에 새 체크가 붙는 경우가 있어 잠시 뒤 다시 본다.
   // 차례가 왔을 때 이미 모두 끝나 있었고 마지막 체크가 끝난 지 SETTLED_SEC 초가 지났으면 그 기다림은 이미 지난 것이라 건너뛴다.
   // 상주 루프가 미리 최신화해 CI 를 통과한 PR 이 차례마다 1분씩 더 기다리지 않게 한다
-  if (attempt === 0 && (await settledSec(stepContext, state)) >= SETTLED_SEC) {
+  if (attempt === 0 && settledSec(last) >= SETTLED_SEC) {
     log(`${n} 체크가 ${SETTLED_SEC}초 넘게 전에 끝나 있어 다시 보는 대기를 건너뛴다`)
-    return
+    return last
   }
   const settle = state.rechecking ? Math.min(60, Math.max(0, timeout * 60 - state.recheckWaited)) : 60
   if (state.rechecking && settle < 60) throw new CheckStop(n, `체크 대기 ${timeout}분 초과(체크 안정화 대기 포함)`)
@@ -494,8 +527,8 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
   await nap(stepContext, seconds)
   if (checkpoint) checkpoint.settle += seconds
   if (state.rechecking) state.recheckWaited += settle
-  const pending = (await queueChecks(stepContext, state, true))?.pending
-  const checks = await queueChecks(stepContext, state)
+  const checks = await queueChecks(stepContext, state, true)
+  const pending = checks?.pending
   const missing = checks?.missing.length
   if (checkpoint && checks?.failed.length) {
     if (rerunCancelled(state, checks)) throw new CheckPending(RERUN_NOTE)
@@ -510,4 +543,5 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
   if (!(pending === 0 && missing === 0)) {
     throw new CheckStop(n, `새로 붙은 체크가 아직 돈다(진행 중 ${pending ?? "?"}, 미등장 ${missing ?? "?"}). 다시 돌린다`)
   }
+  return checks
 }

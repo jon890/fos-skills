@@ -8,13 +8,13 @@ import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { after, beforeEach } from "node:test"
 import { test, withRepoPathGit } from "../../../tests/helpers/repo-path-test.ts"
-import { inheritOverride, overrideHash, withInProcessChild, withLoopCaller } from "./main-guard-context.ts"
+import { inheritOverride, loopCaller, overrideHash, withInProcessChild, withLoopCaller } from "./main-guard-context.ts"
 import { callerRun, guardWrite, mainDoctorLines } from "./main-guard.ts"
 import { allLaunches, forgetLaunch, readLaunch, recordLaunch } from "../launch/launched.ts"
 import { recordHistory } from "../launch/launch-history.ts"
 import { registerRun, writeLoop } from "./loop.ts"
 import { orchDir } from "../paths.ts"
-import { withRun, withRunAsync } from "../proc.ts"
+import { childEnv, withRun, withRunAsync } from "../proc.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
 import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
 import { portCallLine } from "../../../tests/fixtures/github-memory.ts"
@@ -528,6 +528,28 @@ it("루프 밖에서 만든 표시는 등록된 메인이나 다른 Run 도 신�
   ]) {
     process.env.ORCH_LOOP_CALLER = JSON.stringify(marker)
     assert.equal(guardWrite(repo, "board set", undefined).code, 1)
+  }
+})
+
+it("루프의 자식이 다른 TZ 로 돌아도 이 저장소의 루프가 띄운 자식으로 알아본다", async () => {
+  const saved = process.env.TZ
+  // 받은 TZ 로 시작 시각을 적는 ps. TZ 가 없으면 이 맥의 시간대를 쓴다
+  const ps: Runner = (argv, opts = {}) =>
+    basename(argv[0]) === "ps" ? { code: 0, stdout: `1 시작 시각(${childEnv(opts.env)?.TZ ?? "맥의 시간대"}) node fake-orch-loop.ts\n`, stderr: "", timedOut: false } : runner(argv, opts)
+  const now = new Date().toISOString()
+  writeLoop(repo, { pid: process.pid, run: "main", repo, tick_sec: 60, started_at: now, alive_at: now, last_tick: null, ticks: 0, errors: {} })
+  process.env.TZ = "Asia/Seoul"
+  try {
+    const seen = await withRun(ps, () =>
+      withLoopCaller(repo, "main", async () => {
+        process.env.TZ = "UTC"
+        return loopCaller(repo)
+      }),
+    )
+    assert.equal(seen, "main")
+  } finally {
+    if (saved === undefined) delete process.env.TZ
+    else process.env.TZ = saved
   }
 })
 

@@ -203,6 +203,8 @@ export function claimIssue(ctx: ClaimContext, handoff?: string): ClaimResult {
   if (sameSide(before.holder, self) && !before.pending) {
     // 앞 호출이 맡음 댓글을 단 뒤 실패했을 수 있다. 회신까지 끝난 인계만 푼다. 그 전의 인계는 넘김 댓글을 달기 전일 수 있다
     reclaimSends(ctx, (record) => record.state === "done")
+    // 담당자를 넣다 실패했을 수도 있다. 이미 담당자면 바뀌지 않는다
+    assignee(ctx, true)
     return { ok: true, state: before, posted: false, note: "이미 맡았다" }
   }
   if (before.pending) {
@@ -225,8 +227,9 @@ export function releaseIssue(ctx: ClaimContext): ClaimResult {
   const state = readClaims(ctx).state
   if (state.pending) return { ok: false, state, reason: `${claimText(state)}. 넘기는 중에는 놓지 않는다` }
   if (!sameSide(state.holder, me(ctx))) return { ok: false, state, reason: `이 맥이 맡은 이슈가 아니다(${claimText(state)})` }
-  post(ctx, { kind: "release", mac: ctx.self.id, name: ctx.self.name })
+  // 담당자를 먼저 뺀다. 놓음 댓글을 먼저 달면 담당자를 빼다 실패한 뒤 다시 불러도 맡은 쪽이 아니라서 거절한다
   assignee(ctx, false)
+  post(ctx, { kind: "release", mac: ctx.self.id, name: ctx.self.name })
   return { ok: true, state: readClaims(ctx).state, posted: true }
 }
 

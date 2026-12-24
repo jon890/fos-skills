@@ -87,7 +87,7 @@ const views = (calls: Call[], fields: string) => calls.filter((call) => call.met
 
 test("CI 를 기다리는 중 머지되면 남은 머지 전 조건을 읽지 않는다", async (t) => {
   const { gate } = setup(t)
-  const result = await gate({ transition: { after: 4, pr: { state: "MERGED", mergeable: "UNKNOWN", mergeCommit: { oid: MERGE }, statusCheckRollup: PASSED } } })
+  const result = await gate({ transition: { after: 2, pr: { state: "MERGED", mergeable: "UNKNOWN", mergeCommit: { oid: MERGE }, statusCheckRollup: PASSED } } })
   assert.equal(result.code, 0, result.stderr)
   assert.equal(result.stdout, `GATE-MERGED ${MERGE}\n`)
   assert.ok(called(result.calls, "checks.rollup"), "CI 상태를 읽지 않았다")

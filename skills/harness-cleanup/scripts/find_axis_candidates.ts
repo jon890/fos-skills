@@ -115,13 +115,29 @@ const GIT_HOOK_NAMES = [
   "pre-auto-gc",
 ]
 
-const PROHIBITION = /금지|읽지|쓰지\s*않|출력하지|막는다|허용하지|두지\s*않/
+const PROHIBITION = /금지|읽지|쓰지\s*않|출력하지|막는다|허용하지|두지\s*않|(?:실행|수정|편집)하지\s*(?:않|마)|(?:고치|돌리)지\s*(?:않|마)/
 const ENV_SET = /넣는다|넣어라|넣으라|둔다|두어라|설정한다|만든다|지정한다/
 const ENV_BLOCK = /출력하지|쓰지\s*않|넣지\s*않|사용하지|금지|노출하지|찍지\s*않|남기지\s*않/
 // 끄라는 말과 켜라는 말을 나눈다. 사용하지 와 비활성화 는 켜라는 말이 아니다. 저장만으로는 방향을 정하지 않는다.
 const MEMORY_OFF = /쓰지\s*않|사용하지\s*않|끄라고|끈다|꺼\s*둔|비활성|금지/
 const MEMORY_ON = /사용해|사용한다|사용하라|켜라고|켠다|켜\s*둔|(?<!비)활성화(?!하지)/
 const ENV_WORD = /환경\s*변수|환경변수/
+const LIST_ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s/
+// 환경 변수에 넣을 값으로 적은 글자. `0 으로`, `true 를`, `값은 1` 꼴이다
+const VALUE = /값은\s*[`"']?([A-Za-z0-9_./:@~-]*[A-Za-z0-9])(?![A-Za-z0-9])(?![`"']?\s*[가이]\s)|([A-Za-z0-9_./:@~-]*[A-Za-z0-9])[`"']?\s*(?:을|를|으로|로)(?![가-힣])/g
+// 설정 파일 이름과 그 안의 `env` 는 값이 아니다
+const NOT_VALUE = /^(?:env|settings|.*\.(?:json|toml|ya?ml|md|sh))$/i
+// 동작마다 `지 않는다` 앞에 오는 말
+const BANNED: Record<string, string> = { Read: "읽", Edit: "(?:수정하|편집하|고치|쓰|덮어쓰)", Bash: "(?:실행하|돌리)" }
+// 문장을 끝내는 금지형. `않으면`, `않고` 처럼 이어지는 꼴은 그 이름을 금지하는지 알 수 없다
+const BAN_END = "지\\s*(?:않는다|않습니다|않아요|않음|않도록 한다|마라|마세요|마십시오|말 것|말아라|말아야 한다)[.!:]?\\s*"
+// 금지한 동작의 낱말. 한 문장에 다른 동작이 함께 있으면 금지 항목 하나로 막지 못한다
+const ACTIONS: Record<string, RegExp> = {
+  Read: /읽/,
+  Edit: /고치|고친|수정|편집|쓰지|쓰거나|덮어/,
+  Bash: /실행|돌리/,
+  기타: /커밋|출력|푸시|공유|전송|노출|남기|복사|삭제|지우|만들/,
+}
 const TOKEN = /[A-Za-z0-9_.-]{6,}/g
 
 function asObject(value: unknown): Record<string, unknown> | null {
@@ -176,6 +192,10 @@ function paragraphs(text: string): Para[] {
   const raw = blankCode(text.split("\n"))
   const found: Para[] = []
   let current: Para = { lines: [] }
+  // 지금 항목의 들여쓰기. 목록이 아니면 null 이다
+  let depth: number | null = null
+  // 목록에 바로 이어지는 앞 줄. `다음 파일은 읽지 않는다:` 처럼 모든 항목에 걸린다
+  let intro: Para["lines"] = []
   const flush = () => {
     if (current.lines.length) found.push(current)
     current = { lines: [] }
@@ -184,7 +204,16 @@ function paragraphs(text: string): Para[] {
     const line = raw[i]
     if (line.trim() === "") {
       flush()
+      depth = null
       continue
+    }
+    // 같은 깊이의 다음 항목은 다른 문장이다. 더 들여쓴 항목은 윗항목을 잇는다
+    const item = LIST_ITEM.exec(line)
+    if (item && (depth === null || item[1].length <= depth)) {
+      if (depth === null) intro = current.lines
+      else flush()
+      current = { lines: [...intro] }
+      depth = item[1].length
     }
     current.lines.push({ n: i + 1, text: line })
   }
@@ -209,7 +238,7 @@ function matchLine(para: Para, patterns: RegExp[]): number | null {
 }
 
 function commandBase(command: string): string {
-  const token = command.split(/\s+/).find((part) => /\.(?:ts|js|mjs|py|sh)$/.test(part)) ?? command.split(/\s+/)[0] ?? ""
+  const token = command.split(/\s+/).find((part) => /\.(?:ts|js|mjs|py|sh)['"]?$/.test(part)) ?? command.split(/\s+/)[0] ?? ""
   const cleaned = token.replace(/^['"]|['"]$/g, "")
   const parts = cleaned.split(/[/\\]/)
   return parts[parts.length - 1] || cleaned
@@ -359,6 +388,20 @@ function envNames(text: string): string[] {
   return [...names]
 }
 
+// 문장이 그 변수에 정한 값. 변수 이름 뒤에서 다음 변수나 문장 끝까지를 먼저 보고, 없으면 글 전체에서 찾는다.
+// 값을 이름보다 먼저 적은 글은 짝을 알 수 없어 글에 나온 값을 모두 낸다
+function statedValues(text: string, name: string, names: string[]): string[] {
+  const values = (part: string) => [...part.matchAll(VALUE)].map((match) => match[1] ?? match[2]).filter((value) => !names.includes(value) && !NOT_VALUE.test(value))
+  const at = (part: string, other: string) => part.search(new RegExp(`\`?(?<![A-Za-z0-9_])${escapeRegExp(other)}(?![A-Za-z0-9_])`))
+  const first = Math.min(...names.map((other) => at(text, other)).filter((index) => index >= 0))
+  if (values(text.slice(0, first)).length) return values(text)
+  const after = text.slice(at(text, name)).replace(/^`?/, "").slice(name.length)
+  const ends = [after.search(/[.!?](?:\s|$)/), ...names.filter((other) => other !== name).map((other) => at(after, other))].filter((index) => index >= 0)
+  const segment = after.slice(0, Math.min(after.length, ...ends))
+  const own = [...values(segment), ...[...segment.matchAll(/`([^`\s]+)`/g)].map((match) => match[1]).filter((value) => !NOT_VALUE.test(value))]
+  return own.length ? own : values(text)
+}
+
 function hookEvidence(hook: HookHit): string {
   const matcher = hook.matcher ? ` ${hook.matcher}` : ""
   return `${hook.path}:${hook.line} 훅 ${hook.event}${matcher} ${hook.base}`
@@ -446,36 +489,42 @@ function candidatesOf(rules: { path: string; text: string }[], files: SettingsFi
         })
       }
       for (const name of envNames(text)) {
-        let hit: { path: string; line: number } | null = null
+        let hit: { path: string; line: number; value: unknown } | null = null
         for (const file of files) {
           const item = envKeys(file).find((key) => key.name === name)
-          if (item) hit = { path: file.path, line: item.line }
+          if (item) hit = { path: file.path, line: item.line, value: asObject(file.data.env)?.[name] }
         }
         const line = para.lines.find((item) => item.text.includes(name))?.n ?? para.lines[0].n
         const evidence = hit ? `${hit.path}:${hit.line} 키 env.${name}` : `${files[0].path} 키 env.${name} 없음`
         const asks = ENV_SET.test(text) && !ENV_BLOCK.test(text)
+        const wanted = statedValues(text, name, envNames(text))
+        const differs = asks && hit !== null && wanted.some((value) => value !== String(hit?.value))
         found.push({
           file: rule.path,
           line,
           axis: "도구 대체",
-          verdict: asks ? (hit ? "제거" : "추가") : "보류",
-          action: asks ? (hit ? `문장을 지운다. env.${name} 키가 있다` : `env.${name} 키를 만든다`) : "env 키는 이 문장을 대신하지 않는다",
+          verdict: asks && !differs ? (hit ? "제거" : "추가") : "보류",
+          action: differs ? `env.${name} 키의 값이 문장과 같은지 확인한다` : asks ? (hit ? `문장을 지운다. env.${name} 키가 있다` : `env.${name} 키를 만든다`) : "env 키는 이 문장을 대신하지 않는다",
           evidence,
-          grade: asks ? "도구 대체" : "추정",
+          grade: asks && !differs ? "도구 대체" : "추정",
         })
       }
       if (PROHIBITION.test(text)) {
         const overlaps = (item: { entry: string }) => permissionTokens(item.entry).some((token) => text.includes(token))
-        const covers = (item: { entry: string }) => {
-          const tool = sentenceTool(text)
-          return overlaps(item) && tool !== null && entryTool(item.entry) === tool
-        }
+        const denies = entries.filter((item) => item.kind === "deny").map((item) => item.entry)
+        const covered = coveredTargets(text, denies)
+        const covers = (item: { entry: string }) => covered.some((target) => blocksTarget(item.entry, target))
+        // 짧은 이름(`.env`)은 permissionTokens 가 보지 않는다. 대상 가운데 하나라도 막으면 겹친 것이다
+        const touches = (item: { entry: string }) => overlaps(item) || namedTargets(text, entryTool(item.entry)).some((target) => blocksTarget(item.entry, target))
         const denyCover = entries.find((item) => item.kind === "deny" && covers(item))
-        const denyOverlap = entries.find((item) => item.kind === "deny" && overlaps(item))
+        const denyOverlap = entries.find((item) => item.kind === "deny" && touches(item))
         const allow = entries.find((item) => item.kind === "allow" && overlaps(item))
         const entry = denyCover ?? denyOverlap ?? allow
         if (entry) {
-          const line = para.lines.find((item) => permissionTokens(entry.entry).some((token) => item.text.includes(token)))?.n ?? para.lines[0].n
+          const line =
+            para.lines.find(
+              (item) => namedTargets(item.text, entryTool(entry.entry)).some((target) => blocksTarget(entry.entry, target)) || permissionTokens(entry.entry).some((token) => item.text.includes(token)),
+            )?.n ?? para.lines[0].n
           const blocks = entry.kind === "deny" && covers(entry)
           found.push({
             file: rule.path,
@@ -558,7 +607,9 @@ function candidatesOf(rules: { path: string; text: string }[], files: SettingsFi
       }
     }
   }
-  return found
+  // 목록 앞 줄에서 나온 후보는 항목마다 되풀이된다
+  const key = (item: Candidate): string => JSON.stringify(item)
+  return found.filter((item, i) => found.findIndex((other) => key(other) === key(item)) === i)
 }
 
 function permissionTokens(entry: string): string[] {
@@ -574,6 +625,54 @@ function sentenceTool(text: string): string | null {
 
 function entryTool(entry: string): string {
   return /^([A-Za-z]+)\(/.exec(entry)?.[1] ?? ""
+}
+
+// 문장이 이름으로 적은 대상. 백틱 조각과 백틱 밖의 영문 낱말이다. 명령은 인자까지 한 대상이다
+function namedTargets(sentence: string, tool: string): string[] {
+  const quoted = [...sentence.matchAll(/`([^`]+)`/g)].map((match) => match[1])
+  const word = tool === "Bash" ? /[\w.~/@:=*-]+(?: +[\w.~/@:=*-]+)*/g : /[\w.~/@:=*-]+/g
+  const bare = [...sentence.replace(/`[^`]*`/g, " , ").matchAll(word)].map((match) => match[0].replace(/[.:]+$/, "")).filter((text) => /[A-Za-z]/.test(text))
+  return [...quoted, ...bare].map((text) => text.trim().replace(/^\.\//, "").replace(/\/$/, ""))
+}
+
+// 항목이 그 대상 전체를 막는가. 일부 낱말만 같으면 다른 대상이다
+function blocksTarget(entry: string, target: string): boolean {
+  const spec = /^[A-Za-z]+\((.+)\)$/.exec(entry)?.[1]
+  if (!spec) return false
+  const wide = /(?::\*| \*|\/\*\*?)$/.test(spec)
+  // 와일드카드 없는 명령은 인자가 더 붙은 명령을 막지 않는다
+  if (entryTool(entry) === "Bash" && !wide) return false
+  const base = spec.replace(/^(?:\.\/|\*\*\/)/, "").replace(/(?::\*| \*|\/\*\*?|\/)$/, "")
+  return base !== "" && !base.includes("*") && (target === base || target.startsWith(`${base}${entryTool(entry) === "Bash" ? " " : "/"}`))
+}
+
+// 이름으로 적은 것이 금지의 목적어인가. `이름 은 (직접) 읽지` 처럼 조사 뒤에 금지형이 바로 와서 문장이 끝나고 앞에 다른 목적어가 없거나,
+// `다음은 읽지 않는다` 에 이어지는 목록이어야 한다. 그 밖의 꼴은 참고나 조건으로 적은 이름일 수 있다
+function isObject(sentence: string, targets: string[], tool: string): boolean {
+  const head = sentence.slice(0, Math.min(...targets.map((target) => sentence.indexOf(target))))
+  const tail = sentence.slice(Math.max(...targets.map((target) => sentence.lastIndexOf(target) + target.length))).replace(/^[/`]+/, "")
+  if (!tail.trim()) return new RegExp(`(?:다음|아래).*${BANNED[tool]}${BAN_END}\n`).test(head)
+  const direct = new RegExp(`^\\s*(?:[가-힣]{1,5})?(?:은|는|을|를)\\s+(?:(?:절대로?|직접|함부로|임의로|다시|손으로)\\s+)*${BANNED[tool]}${BAN_END}$`)
+  return direct.test(tail) && !/[가-힣A-Za-z0-9](?:은|는|을|를)\s/.test(head)
+}
+
+// 금지 항목들이 문장 하나가 금지한 것을 모두 막을 때, 그 문장의 대상을 낸다
+function coveredTargets(text: string, denies: string[]): string[] {
+  // 이름만 적은 항목은 앞 문장에 이어지는 대상이다
+  for (const sentence of text.split(/(?<=[.!?])\s+(?!(?:[-*+]|\d+[.)])\s+`[^`\n]+`\s*(?:\n|$))/)) {
+    // `.env 말고는`, `.env 뿐 아니라` 는 적은 이름 밖의 것을 금지한다
+    if (!PROHIBITION.test(sentence) || /말고|외에|제외|빼고|뿐/.test(sentence)) continue
+    const tool = sentenceTool(sentence)
+    const actions = Object.keys(ACTIONS).filter((name) => ACTIONS[name].test(sentence))
+    if (tool === null || actions.length !== 1 || actions[0] !== tool) continue
+    const targets = namedTargets(sentence, tool)
+    // `.env 와 비밀 파일` 처럼 이름 없이 말로 적은 대상이 함께 있으면 막는지 알 수 없다
+    const items = sentence.match(/^\s*(?:[-*+]|\d+[.)])\s/gm)?.length ?? 0
+    const joined = Math.max(0, items - 1) + (sentence.match(/[,、]|[\p{L}\p{N}_`]\s?(?:와|과|나|이나|랑|이랑)\s|\s(?:및|또는)\s/gu)?.length ?? 0)
+    if (!targets.length || joined >= targets.length || !isObject(sentence, targets, tool)) continue
+    if (targets.every((target) => denies.some((entry) => entryTool(entry) === tool && blocksTarget(entry, target)))) return targets
+  }
+  return []
 }
 
 function render(files: SettingsFile[], hooks: HookHit[], git: GitHook[] | null, found: Candidate[]): string {

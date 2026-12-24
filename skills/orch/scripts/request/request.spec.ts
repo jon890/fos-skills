@@ -10,7 +10,7 @@
 // 같은 전송의 동시 요청은 프로세스 경쟁 대신, 번호 잠금을 기다리는 사이 다른 전송이 등록을 끝내는 순서를 registerDelivery 로 만들어 본다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
@@ -2410,4 +2410,98 @@ test("답이 끝난 요청 항목이 worker 줄 때문에 남아 있으면 아�
   put([waiting, { text: "2. 문서 정리", done: false }])
   assert.match(await tidySender(), /확인: req-receiver-1: 보낸 요청은 끝났지만 닫지 않았다. 끝나지 않은 단계가 있다/)
   assert.notEqual(board(sender)[0].status, "done")
+})
+
+test("복사한 저장소에서 답하면 원래 저장소의 요청을 닫지 않고 알림도 보내지 않는다", async () => {
+  assert.equal((await send()).code, 0)
+  const copy = join(tmp, "receiver-copy")
+  cpSync(receiver, copy, { recursive: true })
+  const before = sends().length
+  const done = ["done", "--id", "R1", "--repo", copy, "--no-knowledge", "점검했다"]
+  const codes = [(await request(done)).code, (await request(done)).code]
+  assert.deepEqual({ codes, origin: record(receiver, "R1").state, copy: record(copy, "R1").state, notices: sends().length - before }, { codes: [3, 3], origin: "sent", copy: "sent", notices: 0 })
+})
+
+test("두 메인이 같은 저장소를 맡으면 요청을 받은 메인이 본문을 읽는다", async () => {
+  // 받는 저장소에는 끝난 메인 rB 의 등록만 남아 있다. Orca 목록에서는 hub 가 먼저다
+  const hub = join(tmp, "hub")
+  git(hub)
+  register(hub, "rH")
+  register(sender, "rA")
+  for (const repo of [hub, sender]) writeFileSync(join(repo, ".orch/config.json"), JSON.stringify({ pipeline: { main_repos: [receiver] } }))
+  const runs = {
+    runs: [
+      { id: "rA", coordinator_handle: "tA" },
+      { id: "rH", coordinator_handle: "tH" },
+    ],
+    terminals: [
+      { handle: "tA", agentIdentity: "claude", connected: true },
+      { handle: "tH", agentIdentity: "claude", connected: true },
+    ],
+    repos: [{ path: hub }, { path: sender }],
+  }
+  orca({ ...runs, caller: "rX" })
+  assert.equal((await send(["--run", "rX"])).code, 0)
+  assert.equal(record(receiver, "R1").to_run, "rA")
+  const get = ["get", "--repo", receiver, "--id", "R1", "--json"]
+  orca({ ...runs, caller: "rA" })
+  const mine = await machine(get)
+  assert.equal(mine.code, 0, JSON.stringify(mine.value))
+  assert.equal(mine.value.body, "로그인 오류를 고쳐 달라")
+  orca({ ...runs, caller: "rH" })
+  assert.equal((await machine(get)).value.code, "NOT-MAIN")
+})
+
+test("보낸 저장소 경로가 없으면 요청을 보내지 않는다", async () => {
+  const sent = await send(["--repo", join(tmp, "sendr")])
+  assert.equal(sent.code, 1, sent.lines.join("\n"))
+  assert.match(sent.lines[0], /^REQUEST-REPO-FAIL /)
+  assert.equal(sends().length, 0)
+})
+
+test("없는 번호의 done --json 오류에는 id 가 없다", async () => {
+  const got = await machine(["done", "R9", "--repo", receiver, "--no-knowledge", "점검했다", "--json"])
+  assert.equal(got.code, 3)
+  assert.equal(got.value.code, "REQUEST-UNKNOWN")
+  assert.equal("id" in got.value, false, JSON.stringify(got.value))
+})
+
+test("번호 파일이 사라져도 새 요청이 앞 요청 기록을 덮지 않는다", async () => {
+  assert.equal((await send()).code, 0)
+  rmSync(join(receiver, ".orch/state/requests/seq.json"))
+  const next = await send(["--title", "다른 요청"])
+  assert.equal(next.code, 0, next.lines.join("\n"))
+  assert.equal(record(receiver, "R1").title, "로그인 고침")
+  assert.equal(record(receiver, "R2").title, "다른 요청")
+})
+
+test("번호 파일을 잃었을 때 손상된 기록의 번호도 다시 쓰지 않고, 보관본을 읽지 못하면 보내지 않는다", async () => {
+  const dir = join(receiver, ".orch/state/requests")
+  assert.equal((await send()).code, 0)
+  // R1 은 보관본에만 있고 형식이 깨졌다. R2 는 기록 파일이 깨졌다
+  rmSync(join(dir, "R1.json"))
+  writeFileSync(join(dir, "closed.json"), '{"R1": {}}')
+  writeFileSync(join(dir, "R2.json"), "{")
+  rmSync(join(dir, "seq.json"))
+  const next = await send(["--title", "다른 요청"])
+  assert.equal(next.code, 0, next.lines.join("\n"))
+  assert.equal(record(receiver, "R3").title, "다른 요청")
+  assert.equal(readFileSync(join(dir, "R2.json"), "utf8"), "{")
+  rmSync(join(dir, "seq.json"))
+  writeFileSync(join(dir, "closed.json"), "{")
+  const before = sends().length
+  for (let i = 0; i < 2; i++) {
+    const refused = await send(["--title", "셋째 요청"])
+    assert.equal(refused.code, 1, refused.lines.join("\n"))
+    assert.match(refused.lines[0], /^REQUEST-IO-FAIL /)
+  }
+  assert.equal(sends().length, before)
+})
+
+test("끝난 요청 보관본이 손상돼도 새 요청을 보낸다", async () => {
+  assert.equal((await send()).code, 0)
+  writeFileSync(join(receiver, ".orch/state/requests/closed.json"), "{")
+  const next = await send(["--title", "다른 요청"])
+  assert.equal(next.code, 0, next.lines.join("\n"))
+  assert.equal(record(receiver, "R2").title, "다른 요청")
 })

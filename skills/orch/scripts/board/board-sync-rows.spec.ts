@@ -443,7 +443,7 @@ test("표에서 줄이 빠져 배정이 풀린 worker 의 PR 이 머지돼도 �
     rowsOf(got.board.a).map((row) => row.status),
     ["계획 전", "차례 전"],
   )
-  assert.match(got.result.stdout, /^BOARD-SYNC-SKIP a pr-row-unlinked: 머지된 PR #101 /m)
+  assert.match(got.result.stdout, /^BOARD-SYNC-SKIP a pr-row-unlinked: 머지된 PR #101 .*orch board pr-row a <번호> --move 101 --merged /m)
 })
 
 test("어느 줄에도 걸리지 않은 머지 PR 이 앞에 있어도 PR 줄에 걸린 뒤 PR 의 머지는 반영하고, 걸리지 않은 PR 은 계속 알린다", async () => {

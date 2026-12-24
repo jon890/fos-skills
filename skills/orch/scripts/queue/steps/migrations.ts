@@ -7,6 +7,7 @@ import { loadConfig } from "../../lib/config.ts"
 import { github } from "../../lib/github/port.ts"
 import { completePullFiles } from "../../lib/pr/pr-files.ts"
 import { addedPaths } from "../../lib/pr/reservations.ts"
+import { restFiles, restPr } from "./rest.ts"
 import { Usage } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { out } from "./runtime.ts"
@@ -59,11 +60,14 @@ export function orderQueueMigrations(state: StepState): void {
   const slug = { current: null as { slug: string; host: string } | null }
   const items = state.o.items.map((item, i) => {
     const pr = Number(item.split(":")[0])
-    const read = github().pulls.view(pr, "files,state", { cwd: state.repoDir })
+    const now = restPr(state, String(pr))
+    const listed = now && now.state !== "MERGED" ? restFiles(state, String(pr)) : []
+    const read = now && listed ? { ok: true as const, value: { state: now.state, files: listed } } : github().pulls.view(pr, "files,state", { cwd: state.repoDir })
     if (!read.ok) throw new Usage(`#${pr} 마이그레이션 파일을 읽지 못했다`)
     const data = read.value as { files: unknown; state: string }
     if (data.state === "MERGED") return { pr, readyAt: new Date(i).toISOString(), migrations: [] }
-    const completed = completePullFiles(state.repoDir, { number: pr, files: data.files }, slug)
+    // REST 목록은 이미 전체다. gh pr view 의 목록만 잘렸는지 본다
+    const completed = listed && now ? { ok: true as const, files: data.files } : completePullFiles(state.repoDir, { number: pr, files: data.files }, slug)
     if (!completed.ok) throw new Usage(`#${pr} 마이그레이션 파일을 읽지 못했다: ${completed.error}`)
     return { pr, readyAt: new Date(i).toISOString(), migrations: migrations(completed.files, dirs) }
   })

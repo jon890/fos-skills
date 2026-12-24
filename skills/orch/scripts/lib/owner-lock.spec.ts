@@ -7,6 +7,9 @@ import { join } from "node:path"
 import { test } from "node:test"
 import type { TestContext } from "node:test"
 import { OwnerLockBusy, peek, reclaimDead, withOwnerLock } from "./owner-lock.ts"
+import { withPidTable } from "./process.ts"
+import { withRun } from "./proc.ts"
+import { ownerHeld } from "../../tests/fixtures/old-loop-lock.ts"
 
 function dir(t: TestContext): string {
   const made = mkdtempSync(join(tmpdir(), "owner-lock-"))
@@ -39,7 +42,9 @@ test("쥔 프로세스가 살아 있으면 수정 시각이 오래돼도 넘겨�
   plant(lock, `${live} live-token`)
   const old = new Date(Date.now() - 120_000)
   utimesSync(lock, old, old)
-  assert.throws(() => withOwnerLock(lock, () => "ran", { waitMs: 200 }), OwnerLockBusy)
+  // ps 로 시작 시각을 읽지 못해도 주인으로 본다
+  const noPs = () => ({ code: 1, stdout: "", stderr: "ps: 실패\n", timedOut: false })
+  withRun(noPs, () => assert.throws(() => withOwnerLock(lock, () => "ran", { waitMs: 200 }), OwnerLockBusy))
   assert.equal(readFileSync(join(lock, "owner"), "utf8"), `${live} live-token`)
   assert.ok(
     kill.mock.calls.some((call) => call.arguments[0] === live && call.arguments[1] === 0),
@@ -116,4 +121,63 @@ test("일하는 동안 남이 바꾼 잠금은 놓을 때 지우지 않는다", 
   const lock = join(dir(t), "a.lock")
   withOwnerLock(lock, () => writeFileSync(join(lock, "owner"), `${process.pid} other-token`))
   assert.equal(readFileSync(join(lock, "owner"), "utf8"), `${process.pid} other-token`)
+})
+
+// pid 는 모두 살아 있고 그 시작 시각이 startedAt 인 프로세스 표에서 돈다. ps 를 부른 횟수를 낸다
+function started<T>(startedAt: number, action: () => T): { value: T; asked: number } {
+  let asked = 0
+  // ps 의 lstart 는 TZ=UTC0 에서 `Thu Dec 24 01:02:03 2026` 꼴이다
+  const [day, date, month, year, time] = new Date(startedAt).toUTCString().replace(",", "").split(" ")
+  const lstart = `${day} ${month} ${date} ${time} ${year}\n`
+  const value = withPidTable({ signal: () => {} }, () =>
+    withRun(() => {
+      asked++
+      return { code: 0, stdout: lstart, stderr: "", timedOut: false }
+    }, action),
+  )
+  return { value, asked }
+}
+
+const HOUR = 3_600_000
+
+test("쥔 프로세스가 죽고 그 pid 를 다른 프로세스가 다시 받았으면 옛 꼴과 새 꼴 잠금을 모두 회수한다", (t) => {
+  const base = dir(t)
+  const old = new Date(Date.now() - 2 * HOUR)
+  for (const [name, owner] of [
+    ["old.lock", "424301 old-token"],
+    ["new.lock", `424302 ${old.getTime() - HOUR}-token`],
+  ]) {
+    const lock = join(base, name)
+    plant(lock, owner)
+    utimesSync(lock, old, old)
+    const { value } = started(Date.now() - HOUR, () => withOwnerLock(lock, () => "ran", { waitMs: 0 }))
+    assert.equal(value, "ran", name)
+  }
+})
+
+test("쥔 프로세스가 잠금을 만들기 전부터 돌고 있으면 오래된 잠금도 넘겨받지 않고, 기다리는 동안 ps 를 한 번만 부른다", (t) => {
+  const lock = join(dir(t), "a.lock")
+  const origin = Date.now() - 3 * HOUR
+  plant(lock, `424303 ${origin}-token`)
+  const old = new Date(Date.now() - 2 * HOUR)
+  utimesSync(lock, old, old)
+  const { asked } = started(origin, () => assert.throws(() => withOwnerLock(lock, () => "ran", { waitMs: 60, pollMs: 5 }), OwnerLockBusy))
+  assert.equal(asked, 1)
+})
+
+test("방금 만든 잠금과 겹치면 ps 를 부르지 않고 기다린다", (t) => {
+  const lock = join(dir(t), "a.lock")
+  plant(lock, "424304 token")
+  const { asked } = started(Date.now(), () => assert.throws(() => withOwnerLock(lock, () => "ran", { waitMs: 20, pollMs: 5 }), OwnerLockBusy))
+  assert.equal(asked, 0)
+})
+
+test("새 버전이 쥔 잠금을 옛 버전도 살아 있는 잠금으로 읽는다", (t) => {
+  const lock = join(dir(t), "a.lock")
+  const owner = withOwnerLock(lock, () => readFileSync(join(lock, "owner"), "utf8"))
+  assert.match(owner, new RegExp(`^${process.pid} ${Math.round(performance.timeOrigin)}-`))
+  assert.equal(
+    ownerHeld(owner, (pid) => pid === process.pid),
+    true,
+  )
 })

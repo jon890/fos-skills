@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { writeFileAtomic } from "../atomic-write.ts"
+import { withRealHome } from "../real-home-guard.ts"
 
 describe("원자적 파일 쓰기", () => {
   let dir = ""
@@ -87,6 +88,50 @@ describe("원자적 파일 쓰기", () => {
     assert.equal(writeFileAtomic(target, "새 내용", { beforeRename: () => false }), false)
     assert.equal(readFileSync(target, "utf8"), "원본")
     assert.deepEqual(readdirSync(dir), ["state.json"])
+  })
+
+  test("대상이 심볼릭 링크면 링크를 남기고 가리키는 파일을 바꾼다", () => {
+    mkdirSync(join(dir, "dotfiles"))
+    const original = join(dir, "dotfiles", "config.json")
+    writeFileSync(original, "원본")
+    symlinkSync(join("dotfiles", "config.json"), join(dir, "middle.json"))
+    symlinkSync("middle.json", target)
+    assert.equal(writeFileAtomic(target, "새 내용"), true)
+    assert.equal(lstatSync(target).isSymbolicLink(), true)
+    assert.equal(lstatSync(join(dir, "middle.json")).isSymbolicLink(), true)
+    assert.equal(readFileSync(original, "utf8"), "새 내용")
+    assert.deepEqual(readdirSync(join(dir, "dotfiles")), ["config.json"])
+    assert.deepEqual(readdirSync(dir).sort(), ["dotfiles", "middle.json", "state.json"])
+  })
+
+  test("가리키는 파일이 없는 링크 자리에는 새 파일을 만든다", () => {
+    symlinkSync("none.json", target)
+    assert.equal(writeFileAtomic(target, "새 내용"), true)
+    assert.equal(readFileSync(target, "utf8"), "새 내용")
+    assert.deepEqual(readdirSync(dir), ["state.json"])
+  })
+
+  test("테스트가 링크를 거쳐 실제 홈의 .orch 에 쓰는 것도 막는다", () => {
+    const home = join(dir, "home")
+    mkdirSync(join(home, ".orch"), { recursive: true })
+    const board = join(home, ".orch", "board.json")
+    writeFileSync(board, "원본")
+    symlinkSync(board, target)
+    const shape = { argv: ["node", "x.spec.ts"], execArgv: [], env: {} }
+    assert.throws(() => withRealHome(home, shape, () => writeFileAtomic(target, "새 내용")), /실제 홈/)
+    assert.equal(readFileSync(board, "utf8"), "원본")
+  })
+
+  test("같은 프로세스 번호로 남은 임시 파일의 권한과 연결을 물려받지 않는다", () => {
+    const temporary = `${target}.${process.pid}.tmp`
+    const other = join(dir, "other")
+    writeFileSync(other, "다른 파일")
+    chmodSync(other, 0o644)
+    linkSync(other, temporary)
+    writeFileAtomic(target, "비밀", { mode: 0o600 })
+    assert.equal(statSync(target).mode & 0o7777, 0o600)
+    assert.equal(readFileSync(target, "utf8"), "비밀")
+    assert.equal(readFileSync(other, "utf8"), "다른 파일")
   })
 
   test("준 권한으로 만들고, 직전 확인에서 바꾼 권한은 대상에 남는다", () => {

@@ -27,6 +27,7 @@
 //   DISTRIBUTE-RESENT <항목> <인계 번호>, DISTRIBUTE-NO-REPLY <항목> <인계 번호> <글>,
 //   HANDOFF-RECEIVED/HANDOFF-DONE/HANDOFF-ADDRESS/HANDOFF-RETURN-FAILED(인계 명령의 줄 그대로), ADDRESS-NOTICE <글>(lib/distribution/address-notice.ts)
 
+import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, isAbsolute, join, relative, sep } from "node:path"
@@ -163,6 +164,10 @@ function records(repo: string): HandoffRecord[] | null {
   }
 }
 
+// 이 인계의 이슈가 since 뒤에 이 맥으로 되돌아왔는가
+const returnedAfter = (list: HandoffRecord[], record: HandoffRecord, since: number): boolean =>
+  list.some((r) => r.role === "receive" && r.returned && r.issue === record.issue && recordedAtOf(r) > since)
+
 // 끝나지 않은 줄을 본다. 끝낸 줄 수를 돌려준다.
 //   이 저장소의 줄: 인계 기록으로 본다. 기능이 되돌아왔거나 인계 기록이 사라졌으면 끝내고, 오래된 예약은 지운다. 파일만 읽으므로 틱마다 한다.
 //     다른 저장소의 줄은 기록으로 판단하지 않는다. 저장소마다 orch 폴더(ORCH_DIR)가 다를 수 있어 이 프로세스로는 그 저장소의 기록을 찾지 못할 수 있다
@@ -184,7 +189,7 @@ export function closeLedgerRows(now: number, repo?: string): number {
       }
       const record = list.find((r) => r.id === row.handoff)
       if (!record) ends.push({ handoff: row.handoff, reason: "record-gone" })
-      else if (list.some((r) => r.role === "receive" && r.returned && r.issue === record.issue && recordedAtOf(r) > Date.parse(row.recordedAt))) ends.push({ handoff: row.handoff, reason: "returned" })
+      else if (returnedAfter(list, record, Date.parse(row.recordedAt))) ends.push({ handoff: row.handoff, reason: "returned" })
     }
   }
   // 다른 저장소의 루프가 먼저 잡았으면 이슈 조회는 건너뛴다. 조회는 잠금 밖에서 한다
@@ -223,7 +228,10 @@ export function ledgerSynced(repo: string, ledger: Ledger): boolean {
 
 // 장부를 잃고 새로 만든 뒤 처음이면 이 저장소의 보낸 기록으로 줄을 다시 만든다. 이미 끝난 기능은 다음 끝내기 조회가 이슈 상태로 다시 끝낸다
 export function rebuildLedger(repo: string): void {
-  const sends = readRecords(repo).filter((r) => r.role === "send" && r.state !== "preparing" && r.issue)
+  const list = readRecords(repo)
+  const sends = list.filter((r) => r.role === "send" && r.state !== "preparing" && r.issue)
+  // 되돌아온 인계만 있으면 넣을 줄이 없다. 맞춘 것을 메모에 남기려고 장부 번호는 만든다
+  if (sends.length > 0 && !readLedger().id) editLedger((ledger) => void (ledger.id ||= randomUUID()))
   const ledger = readLedger()
   const memo = readMemo(repo)
   const fresh = !ledger.id || memo.ledger !== ledger.id
@@ -231,6 +239,8 @@ export function rebuildLedger(repo: string): void {
     // 끝나지 않은 인계는 늘 맞춘다. 회신까지 끝난 인계는 장부가 바뀌었을 때만 다시 넣는다
     if (record.state === "done" && !fresh) continue
     if (ledger.rows.some((row) => row.handoff === record.id)) continue
+    // 되돌아온 인계는 넣지 않는다. recordSend 가 같은 항목의 열린 줄을 이어 써서, 지금 넘겨 둔 인계의 줄에 앞 인계의 번호나 시각이 남는다
+    if (returnedAfter(list, record, recordedAtOf(record))) continue
     recordSend({ instance: record.peer.id, repo: repoKey(repo), item: record.item, issue: record.issue, handoff: record.id, recordedAt: new Date(recordedAtOf(record)).toISOString() })
   }
   const id = readLedger().id
@@ -295,7 +305,10 @@ function relayActive(repo: string): boolean {
   const list = records(repo) ?? []
   if (list.some((r) => (r.role === "receive" && !r.pullDoneAt) || (r.role === "send" && (r.state !== "done" || (r.pullRequestedAt !== undefined && !r.pullSettledAt))))) return true
   const key = repoKey(repo)
-  if (openRows(readLedger()).some((row) => row.repo === key)) return true
+  const ledger = readLedger()
+  if (openRows(ledger).some((row) => row.repo === key)) return true
+  // 장부를 잃었으면 회신까지 끝난 보낸 기록만 있어도 이 틱의 rebuildLedger 가 줄을 다시 만든다
+  if (list.some((r) => r.role === "send" && r.state !== "preparing" && r.issue) && !ledgerSynced(repo, ledger)) return true
   return distributePlan(repo).state === "on"
 }
 

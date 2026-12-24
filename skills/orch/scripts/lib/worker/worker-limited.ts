@@ -153,11 +153,20 @@ export function limitedDispatches(run: string, now: number): Set<string> {
   return found
 }
 
-// 이 Run 에서 한도 기록이 살아 있는 제공자. 다시 띄우기가 앞서 걸린 제공자로 되돌아가지 않는 데 쓴다. 풀리는 조건은 limitedDispatches 와 같다.
-export function limitedProviders(run: string, now: number): string[] {
+const resetPassed = (check: Check, now: number) => check.until !== undefined && check.until <= now
+
+// 이 Run 에서 한도 기록이 살아 있는 제공자. 다시 띄우기가 앞서 걸린 제공자로 되돌아가지 않는 데 쓴다.
+// 초기화 시각이 지났거나 switched 가 계정을 바꾼 뒤라고 답한 기록은 뺀다. 그때는 부르는 쪽이 실제 한도 값을 읽는다. 시각을 모르는 기록은 limitedDispatches 처럼 24시간 동안 본다
+export function limitedProviders(run: string, now: number, switched: (provider: string, dispatches: string[]) => boolean = () => false): string[] {
   return Object.values(readLimited()?.checks ?? {})
-    .filter((check) => check.run === run && now - check.at < LIMIT_CHECK_TTL_MS)
+    .filter((check) => check.run === run && now - check.at < LIMIT_CHECK_TTL_MS && !resetPassed(check, now) && !switched(check.provider, check.dispatches ?? []))
     .map((check) => check.provider)
+}
+
+// 그 dispatch 가 걸린 한도의 초기화 시각이 지났는지. 기록이 없거나 시각을 모르면 false 다
+export function limitResetPassed(run: string, provider: string, dispatch: string, now: number): boolean {
+  const check = readLimited()?.checks?.[JSON.stringify([run, provider])]
+  return !!check?.dispatches?.includes(dispatch) && resetPassed(check, now)
 }
 
 // 해제를 확인한 코디네이터가 자기 Run의 제공자 알림만 끝낸다. at는 기존 자동 진행 기준이라 보존한다.

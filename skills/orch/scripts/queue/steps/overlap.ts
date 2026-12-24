@@ -2,8 +2,9 @@
 
 import { isDoc, judge, parseSharedGroup, verdictText } from "../../core/overlap.ts"
 import { overlapVerdict } from "../overlap_units.ts"
-import type { StepContext } from "./model.ts"
+import type { BlockedUntil, StepContext } from "./model.ts"
 import type { StepState } from "./model.ts"
+import { NotReady } from "./model.ts"
 import { git, log } from "./runtime.ts"
 
 export function fetchPrRefs(stepContext: StepContext, state: StepState): boolean {
@@ -43,21 +44,61 @@ export function prFiles(stepContext: StepContext, state: StepState): string[] | 
   return mb.code !== 0 ? null : names(stepContext, state, mb.stdout.trim(), p.ph)
 }
 
-// 앞지르기 하려는 PR 이 미룬 차례 PR 과 겹치는지. 판정은 --up-to-date-when overlap 과 같다(core/overlap.ts 의 judge). 읽지 못하면 겹친 것으로 본다
+// 앞지르기 하려는 PR 이 미룬 차례 PR 이나 한도 앞지르기에서 지나온 앞 PR(passedOver)과 겹치는지. 판정은 --up-to-date-when overlap 과 같다(core/overlap.ts 의 judge). 읽지 못하면 겹친 것으로 본다
 export function overlapsDeferred(stepContext: StepContext, state: StepState): string | null {
-  const against = state.against
-  if (!against) return null
+  if (!state.against) return null
   const mine = prFiles(stepContext, state)
-  if (mine === null) return `#${against.n} 과 겹치는지 판정하지 못했다`
   const o = state.o
-  const verdict = judge(mine, against.files, {
-    sharedPaths: o.sharedPaths,
-    sharedGroups: o.sharedGroups.map(parseSharedGroup),
-    unitPrefix: o.unitPrefix,
-    docsGlobs: o.docsGlob.split(",").filter((g) => g),
-    groups: o.unitGroups.map((group) => group.split(",")),
-  })
-  return verdict.update ? `#${against.n} 과 겹친다(${verdict.reason})` : null
+  for (const ahead of [state.against, ...state.passedOver]) {
+    if (mine === null || ahead.files === null) return `#${ahead.n} 과 겹치는지 판정하지 못했다`
+    const verdict = judge(mine, ahead.files, {
+      sharedPaths: o.sharedPaths,
+      sharedGroups: o.sharedGroups.map(parseSharedGroup),
+      unitPrefix: o.unitPrefix,
+      docsGlobs: o.docsGlob.split(",").filter((g) => g),
+      groups: o.unitGroups.map((group) => group.split(",")),
+    })
+    if (verdict.update) return `#${ahead.n} 과 겹친다(${verdict.reason})`
+  }
+  return null
+}
+
+// 앞지르기가 base 최신화나 앞 PR 과의 겹침에 걸렸다. HEAD, base, 앞 PR 목록이 그대로인 동안 다시 읽지 않게 적는다(steps/checks.ts 의 notWorthTrying).
+// base 는 방금 판정에 쓴 origin/<base> 다. 넘겨받은 PR 은 큐에 자리가 없어 적지 않는다
+export function blockUntilMoved(state: StepState, by: BlockedUntil["by"], why: string): never {
+  const p = state.p
+  if (state.expectHead === null) {
+    state.blocked.set(p.n, { head: p.ph, why, checks: false, until: { by, sha: judgedBaseOf(p.base), ahead: aheadOf(state, p.n), pr: p } })
+  }
+  throw new NotReady(why)
+}
+
+function judgedBaseOf(base: string): string {
+  return git("rev-parse", "-q", "--verify", `origin/${base}`).stdout.trim()
+}
+
+// base 나 앞 PR 목록이 바뀌었다. HEAD 는 그대로이므로 PR 을 다시 읽지 않고 git 으로 같은 판정만 다시 한다. 아직 걸리면 그 이유, 풀렸으면 null 이다.
+// null 이면 부르는 쪽이 PR 을 새로 읽어 처음부터 판정한다. front 는 차례 PR 이다
+export function blockedStill(stepContext: StepContext, state: StepState, n: string, front: { n: string; files: string[] }): string | null {
+  const blocked = state.blocked.get(n)
+  const until = blocked?.until
+  if (!blocked || !until || until.by === "docs") return null
+  const { pr, against } = state
+  state.pr = until.pr
+  state.against = front
+  try {
+    const why = until.by === "clash" ? overlapsDeferred(stepContext, state) : needsUpdate(stepContext, state) ? blocked.why : null
+    if (why !== null) state.blocked.set(n, { ...blocked, why, until: { ...until, sha: judgedBaseOf(until.pr.base), ahead: aheadOf(state, n) } })
+    return why
+  } finally {
+    state.pr = pr
+    state.against = against
+  }
+}
+
+// 이 PR 앞에 남은 큐의 PR 번호
+export function aheadOf(state: StepState, n: string): string {
+  return state.remaining.slice(0, Math.max(0, state.remaining.indexOf(Number(n)))).join(",")
 }
 
 // PR 이 바꾼 파일이 모두 --docs-glob 에 맞으면 true. 바꾼 파일이 없거나 판정하지 못하면 false

@@ -13,13 +13,13 @@
 //   loopNotifiedOn  상주 루프가 NIGHT-LOG 를 마지막으로 보낸 날짜
 //   pendingSummary  보고를 시작한 요약 묶음 { dates, id }. 파일을 만들기 전에 적고, 요약을 기록한 뒤 지운다
 //   records         기록 날짜마다 { summary: 요약 id 또는 null, asks: { <항목 해시>: <결정 항목 또는 옛 질문 카드 id> } }
-//   같은 이름 옆 .lock(withFileLock)을 잡고 임시 파일을 쓴 뒤 이름을 바꾼다. 훅과 루프 단계는 알린 날짜 칸만 바꾼다.
+//   같은 이름 옆 .lock(withLongStateLock)을 잡고 임시 파일을 쓴 뒤 이름을 바꾼다. 훅과 루프 단계는 알린 날짜 칸만 바꾼다.
 //   진행 표시는 사람 없는 원격 인스턴스에서는 쓰지 않는다(instance-distribution 설계 DECISION29).
 import { createHash } from "node:crypto"
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { isObject } from "../../core/json.ts"
-import { saveText, savedText, withLongStateLock } from "../fs.ts"
+import { saveText, savedText, textOf, withLongStateLock } from "../fs.ts"
 import { pathOf } from "../paths.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 
@@ -244,7 +244,24 @@ function writeProgressFile(repo: string, progress: Progress): void {
 
 export type ProgressIo = { read(): Progress; write(progress: Progress): void }
 
-// 진행 표시 잠금 안에서 일한다. work 가 알림을 보내므로 잠금은 구간 밖에서 쥔다. 두 세션이 함께 morning 을 부르면 하나가 기다리고, night add 도 같은 잠금 안에서 읽고 검사하고 덧붙인다
+// 알림 전송은 발신자 재시도까지 두 번, 각 60초 한도다. 잠금의 만료는 그보다 길게 둔다(lib/board/board-unmatched.ts 와 같다)
+const PROGRESS_STALE_MS = 180_000
+
+// 진행 표시 잠금 안에서 일한다. work 가 알림을 보내므로 잠금은 구간 밖에서 쥔다. 두 세션이 함께 morning 을 부르면 하나가 기다리고, night add 도 같은 잠금 안에서 읽고 검사하고 덧붙인다.
+// 쓰기 직전에 잠금을 아직 쥐고 있는지 본다. 맥이 잠들었다 깨면 만료를 넘겨 다른 실행이 넘겨받았을 수 있다. 그때 쓰면 그 실행의 표시를 덮으므로 던진다
 export function withProgress<T>(repo: string, work: (io: ProgressIo) => T, waitMs = 30_000): T {
-  return withLongStateLock(progressFile(repo), () => work({ read: () => readProgress(repo), write: (p) => writeProgressFile(repo, p) }), { waitMs })
+  const lock = progressFile(repo).beside(".lock")
+  return withLongStateLock(
+    progressFile(repo),
+    () => {
+      // 방금 잡은 잠금의 표지다. 잡을 때마다 달라 남이 넘겨받으면 바뀐다
+      const mine = textOf(lock)
+      const write = (progress: Progress): void => {
+        if (mine === null || textOf(lock) !== mine) throw new Error(`${lock}: 일하는 사이 다른 실행이 잠금을 넘겨받아 진행 표시를 쓰지 않았다`)
+        writeProgressFile(repo, progress)
+      }
+      return work({ read: () => readProgress(repo), write })
+    },
+    { waitMs, staleMs: PROGRESS_STALE_MS },
+  )
 }

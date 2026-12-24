@@ -1,15 +1,15 @@
 // lib/layout/move-check.ts 의 옮길 조건과 잠금을 임시 저장소에서 본다. 프로세스를 띄우지 않는다.
 // 프로세스 목록은 손으로 만든 표를 주고, 살아 있는 다른 프로세스는 이 테스트의 부모 pid 로 흉내 낸다.
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { fakePs } from "../../../tests/helpers/fake-ps.ts"
 import { repoRunner } from "../../../tests/helpers/repo-git.ts"
-import { withRun } from "../proc.ts"
+import { withRun, type RunResult } from "../proc.ts"
 import { identity } from "../process.ts"
-import { moveWhenIdle, olderThan, oldSessions, processTable, whyNotMove, type Process } from "./move-check.ts"
+import { loopRuns, moveWhenIdle, olderThan, oldSessions, processTable, whyNotMove, type Process } from "./move-check.ts"
 import { withMoveProbe } from "../state-move.ts"
 
 let top: string
@@ -218,10 +218,50 @@ test("상주 루프가 스스로 옮길 때는 이미 쥔 루프 잠금을 새 �
   for (const lock of ["loop/takeover.lock", "loop/loop-runs.lock", "merge/merge-queue.lock"]) assert.equal(existsSync(join(root, "store", lock)), false, lock)
 })
 
+// pid 를 다시 받은 다른 프로세스. 가짜 ps 의 시작 시각은 2026-12-14 이고, 명령줄은 loop 로 준다
+const psOf =
+  (command: string) =>
+  (argv: string[]): RunResult => ({ code: 0, stdout: `${argv.includes("lstart=") ? "Mon Dec 14 00:00:00 2026 " : ""}${argv.includes("command=") ? command : ""}\n`, stderr: "", timedOut: false })
+const withPs = <T>(command: string, work: () => T): T => withRun((argv, opts) => repoRunner(argv, opts ?? {}, psOf(command)), work)
+function lockAt(name: string, at: string): void {
+  put(name, String(OTHER))
+  utimesSync(join(root, name), new Date(at), new Date(at))
+}
+const moveWith = (command: string) => withPs(command, () => moveWhenIdle({ repo }, { to: "new", trash: join(top, "trash") }, () => []))
+
+for (const name of ["takeover.lock", "loop-runs.lock"])
+  test(`${name} 의 pid 를 잠금보다 늦게 시작한 프로세스가 받았으면 회수하고 옮긴다`, () => {
+    lockAt(`state/${name}`, "2026-12-01T00:00:00Z")
+    moved(moveWith("node other.ts"))
+  })
+
+test("loop.lock 의 pid 를 다른 저장소의 루프나 잠금보다 늦게 시작한 루프가 받았으면 회수하고 옮기며, 이 저장소의 루프면 미룬다", () => {
+  const other = join(top, "other")
+  mkdirSync(join(other, ".git"), { recursive: true })
+  const mine = `node orch-loop.ts --repo ${repo} --foreground`
+  lockAt("state/loop.lock", "2026-12-15T00:00:00Z")
+  deferred(/상주 루프가 돈다/, moveWith(mine))
+  moved(moveWith(`node orch-loop.ts --repo ${other} --foreground`))
+  moved(move([], "old"))
+  rmSync(join(root, "store-gate/hold.json"), { force: true })
+  lockAt("state/loop.lock", "2026-12-01T00:00:00Z")
+  moved(moveWith(mine))
+})
+
+test("되돌리기 전에 루프가 도는지 볼 때도 다른 저장소의 루프와 잠금보다 늦게 시작한 루프는 세지 않는다", () => {
+  const other = join(top, "other")
+  mkdirSync(join(other, ".git"), { recursive: true })
+  const runs = (of: string) => withPs(`node orch-loop.ts --repo ${of} --foreground`, () => loopRuns({ repo }))
+  lockAt("state/loop.lock", "2026-12-15T00:00:00Z")
+  assert.deepEqual([runs(repo), runs(other)], [true, false])
+  lockAt("state/loop.lock", "2026-12-01T00:00:00Z")
+  assert.equal(runs(repo), false)
+})
+
 test("상주 루프가 돌면 되돌리기를 거절하고, 되돌린 뒤 잠금을 남기지 않는다", () => {
   moved()
   put("store/loop/loop.lock", String(OTHER))
-  const loopPs = (argv: string[]) => (argv.includes("command=") && !argv.includes("lstart=") ? { code: 0, stdout: "node orch-loop.ts\n", stderr: "", timedOut: false } : fakePs(refuse)(argv))
+  const loopPs = psOf("node orch-loop.ts")
   const answer = withRun(
     (argv, opts) => repoRunner(argv, opts ?? {}, loopPs),
     () => moveWhenIdle({ repo }, { to: "old", trash: top }, () => []),

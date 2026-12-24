@@ -42,7 +42,7 @@ export function signal(pid: number, sig: NodeJS.Signals | 0): void {
 // 죽었으면 null 이고, 살아 있는데 읽지 못하면 던진다. 읽지 못한 것을 죽음으로 보면 살아 있는 쪽의 잠금을 회수한다
 export function identity(pid: number): string | null {
   if (!alive(pid)) return null
-  const read = run([process.env.PS || "ps", "-p", String(pid), "-o", "lstart=", "-o", "command="], { env: { LC_ALL: "C" } })
+  const read = run([process.env.PS || "ps", "-p", String(pid), "-o", "lstart=", "-o", "command="], { env: { LC_ALL: "C", TZ: undefined } })
   if (read.code !== 0 || !read.stdout.trim()) {
     if (!alive(pid)) return null
     throw new Error(`pid ${pid} 의 시작 시각과 명령줄을 읽지 못했다`)
@@ -77,7 +77,9 @@ export function sameProcess(pid: number, origin: number): boolean {
   } catch {
     /* 확인하지 못했다 */
   }
-  if (started !== null && started > origin + START_SLACK_MS) return false
+  // 읽지 못한 것은 기억하지 않는다. 다음에 읽었을 때 다른 프로세스로 드러날 수 있다
+  if (started === null) return true
+  if (started > origin + START_SLACK_MS) return false
   confirmed.add(key)
   return true
 }

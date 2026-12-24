@@ -315,10 +315,13 @@ function held(lock: string, content: string): boolean {
 //           이미 띄웠으면 두 실행이 함께 돈다(머리 주석의 「잠금」 이 적은 보장 범위)
 //   없다    다른 실행이 먼저 옮겼다. wx 생성을 다시 시도한다
 // wx 가 한 실행만 통과시키므로 둘이 함께 회수해도 새 잠금은 하나다.
-// seen 은 부르는 쪽이 처음 읽은 내용이다.
+// seen 은 부르는 쪽이 처음 읽은 내용이다. at 은 부르는 쪽이 판정에 쓴 수정 시각(lib/owner-lock.ts 의 modifiedAt)이고, 주면 내용과 함께 대조한다.
+// pid 만 적는 잠금은 죽은 주인의 pid 를 다시 받은 프로세스가 새로 쥐어도 내용이 같다. 시각까지 봐야 그 새 잠금을 되돌린다.
+// 떼어 내기 전에도 시각을 다시 봐서, 판정하는 사이 바뀌었으면 건드리지 않고 처음부터 판정하게 한다. 떼었다가 되돌리는 사이에는 셋째 실행이 잠금을 만들 수 있다.
 // 사용처: 이 모듈의 핸들러 잠금(acquireLock)과 loop/lifecycle.ts 의 state/loop.lock. 루프의 잠금도 같은 wx 와 pid 방식이라 회수를 한 벌로 둔다.
 // 테스트도 import 한다. 읽은 뒤 잠금이 바뀐 경합을 seen 으로 흉내 낸다.
-export function reclaim(lock: string, seen: string): "retry" | "wait" {
+export function reclaim(lock: string, seen: string, at?: number): "retry" | "wait" {
+  if (at !== undefined && statSync(lock, { throwIfNoEntry: false })?.mtimeMs !== at) return "retry"
   const moved = `${lock}.reclaim-${process.pid}-${randomUUID()}`
   try {
     renameSync(lock, moved)
@@ -326,8 +329,8 @@ export function reclaim(lock: string, seen: string): "retry" | "wait" {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return "retry"
     throw e
   }
-  const now = readLock(moved)
-  if (now !== seen) {
+  const same = readLock(moved) === seen && (at === undefined || statSync(moved).mtimeMs === at)
+  if (!same) {
     try {
       linkSync(moved, lock)
     } catch (e) {
@@ -339,7 +342,7 @@ export function reclaim(lock: string, seen: string): "retry" | "wait" {
   } catch {
     // 떼어 낸 파일은 이 실행만 아는 이름이다. 지우지 못해도 잠금 판정에는 영향이 없다.
   }
-  return now === seen ? "retry" : "wait"
+  return same ? "retry" : "wait"
 }
 
 // deadline(epoch ms)까지 잠금을 얻으려 한다. 다시 읽기에서 잠금을 잃어 다시 부를 때도 처음 정한 기한을 쓴다.
