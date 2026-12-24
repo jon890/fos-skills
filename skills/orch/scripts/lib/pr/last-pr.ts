@@ -165,8 +165,9 @@ export function specDeclaresFollowUp(text: string): boolean {
   return text.split(/\r?\n/).some((line) => LATER_PR_SECTION.test(line.trim()))
 }
 
+// 머지된 PR 조회는 prHistory 를 끈다. 포크 PR 만 있던 브랜치에 나중에 이 저장소의 PR 이 머지될 수 있어 하루 동안 다시 쓰지 않는다
 function list(repo: string, query: PrListQuery, fresh: boolean): Record<string, unknown>[] | null {
-  const got = github().pulls.list(query, { cwd: repo, cache: !fresh })
+  const got = github().pulls.list(query, { cwd: repo, cache: !fresh, ...(query.state === "merged" ? { prHistory: false } : {}) })
   if (!got.ok || !Array.isArray(got.value)) return null
   return got.value.filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null)
 }
