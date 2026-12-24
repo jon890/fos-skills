@@ -47,6 +47,13 @@
         "stdout": "{\"ok\":true,\"result\":{\"messages\":[{\"id\":\"q0\",\"type\":\"question\",\"from_handle\":\"term_r1-0\",\"to_handle\":\"run:r1\",\"run_id\":\"r1\",\"task_id\":\"t-r1\",\"dispatch_id\":\"d-r1-0\",\"created_at\":\"2026-11-09T23:00:00Z\",\"body\":\"방법을 알려 주세요\",\"payload\":{\"question\":\"방법을 알려 주세요\"}},{\"id\":\"q1\",\"type\":\"question\",\"from_handle\":\"term_r1-1\",\"to_handle\":\"run:r1\",\"run_id\":\"r1\",\"task_id\":\"t-r1\",\"dispatch_id\":\"d-r1-1\",\"created_at\":\"2026-11-09T23:00:00Z\",\"body\":\"방법을 알려 주세요\",\"payload\":{\"question\":\"방법을 알려 주세요\"}},{\"id\":\"q2\",\"type\":\"question\",\"from_handle\":\"term_r1-2\",\"to_handle\":\"run:r1\",\"run_id\":\"r1\",\"task_id\":\"t-r1\",\"dispatch_id\":\"d-r1-2\",\"created_at\":\"2026-11-09T23:00:00Z\",\"body\":\"방법을 알려 주세요\",\"payload\":{\"question\":\"방법을 알려 주세요\"}},{\"id\":\"q3\",\"type\":\"question\",\"from_handle\":\"term_r1-3\",\"to_handle\":\"run:r1\",\"run_id\":\"r1\",\"task_id\":\"t-r1\",\"dispatch_id\":\"d-r1-3\",\"created_at\":\"2026-11-09T23:00:00Z\",\"body\":\"방법을 알려 주세요\",\"payload\":{\"question\":\"방법을 알려 주세요\"}},{\"id\":\"q4\",\"type\":\"question\",\"from_handle\":\"term_r1-4\",\"to_handle\":\"run:r1\",\"run_id\":\"r1\",\"task_id\":\"t-r1\",\"dispatch_id\":\"d-r1-4\",\"created_at\":\"2026-11-09T23:00:00Z\",\"body\":\"방법을 알려 주세요\",\"payload\":{\"question\":\"방법을 알려 주세요\"}},{\"id\":\"q5\",\"type\":\"question\",\"from_handle\":\"term_r1-5\",\"to_handle\":\"run:r1\",\"run_id\":\"r1\",\"task_id\":\"t-r1\",\"dispatch_id\":\"d-r1-5\",\"created_at\":\"2026-11-09T23:00:00Z\",\"body\":\"방법을 알려 주세요\",\"payload\":{\"question\":\"방법을 알려 주세요\"}}]}}\n"
       },
       {
+        "args": [
+          "repo",
+          "list"
+        ],
+        "stdout": "{\"ok\":true,\"result\":{\"repos\":[]}}\n"
+      },
+      {
         "stdout": "{\"ok\":true,\"result\":{\"messages\":[],\"workers\":[],\"runs\":[],\"page\":{},\"message\":{\"id\":\"notice\"},\"scope\":{\"source\":\"all\"}}}\n"
       }
     ],
