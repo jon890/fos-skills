@@ -68,6 +68,24 @@ describe("표, 제목, 코드 펜스", () => {
     assert.deepEqual(lines("t.md", "# 하나\n## 둘\n### 셋"), [])
   })
 
+  test("물결 펜스와 네 개짜리 펜스 안의 예시를 본문으로 보지 않는다", () => {
+    for (const body of [
+      "# 하나\n\n~~~bash\n### 셸 주석\n~~~",
+      "# 하나\n\n````markdown\n```bash\n### 예시\n```\n````",
+      "# 하나\n\n````markdown\n```bash\n````\n\n## 둘",
+      "# 하나\n\n~~~text\n```\n~~~\n\n## 둘",
+      "# 하나\n\n```npm test``` 를 돌린다.\n\n## 둘",
+    ])
+      assert.deepEqual(lines("t.md", body), [], body)
+  })
+
+  test("닫히지 않은 물결 펜스와 짧은 펜스로 닫은 블록은 짝이 안 맞는다", () => {
+    assert.deepEqual(lines("t.md", "# 제목\n~~~bash\necho 열림"), ["t.md: 코드 펜스 짝이 안 맞음 (~~~ 1개)"])
+    assert.deepEqual(lines("t.md", "# 제목\n````bash\necho 열림\n```"), ["t.md: 코드 펜스 짝이 안 맞음 (``` 1개)"])
+    // 앞 블록을 닫지 않고 새 블록을 연 문서는 마지막 펜스가 닫혀도 알린다
+    assert.deepEqual(lines("t.md", "# 제목\n```bash\necho 1\n\n```bash\necho 2\n```"), ["t.md: 코드 펜스 짝이 안 맞음 (``` 3개)"])
+  })
+
   test("닫히지 않은 코드 펜스", () => {
     assert.deepEqual(lines("t.md", "# 제목\n```bash\necho 열림"), ["t.md: 코드 펜스 짝이 안 맞음 (``` 1개)"])
   })

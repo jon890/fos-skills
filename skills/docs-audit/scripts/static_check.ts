@@ -22,7 +22,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { isMain, spawnSync, splitLines, strip, SPACE, write } from "./text.ts"
 
-const FENCE = new RegExp(`^${SPACE}*\`\`\``)
+const FENCE = new RegExp(`^${SPACE}*(\`{3,}|~{3,})(.*)$`)
 const HEADING = new RegExp(`^(#+)${SPACE}+(.*)$`)
 const TABLE_SEP = new RegExp(`^${SPACE}*\\|${SPACE}*:?-`)
 const TABLE_ROW = new RegExp(`^${SPACE}*\\|`)
@@ -90,16 +90,42 @@ function readLines(path: string): string[] {
   return splitLines(readFileSync(path).toString("utf8"))
 }
 
-// 코드 블록 밖의 [줄번호, 줄] 만 낸다.
-function* outsideFence(lines: string[]): Generator<[number, string]> {
-  let inFence = false
+type FenceScan = {
+  outside: [number, string][] // 코드 블록 밖의 [줄번호, 줄]
+  inside: [number, string, string][] // 코드 블록 안의 [줄번호, 줄, 여는 펜스의 언어]
+  broken: string | null // 짝이 안 맞으면 그 펜스 글자와 수
+}
+
+// 코드 블록 안팎을 가른다. 닫는 펜스는 여는 펜스와 글자가 같고 길이가 그 이상이며 뒤에 글이 없다.
+//   네 개짜리 펜스 안의 ``` 와 ~~~ 안의 ``` 는 예시라 블록을 닫지 않는다.
+//   ``` 뒤에 백틱이 또 있는 줄(```npm test``` 를 돌린다)은 펜스가 아니라 코드 스팬이다.
+//   블록 안에 언어를 붙인 같은 길이의 펜스가 있으면 앞 블록을 닫지 않은 것일 수 있어 짝을 세는 수에 넣는다.
+function scanFences(lines: string[]): FenceScan {
+  const scan: FenceScan = { outside: [], inside: [], broken: null }
+  let open: string | null = null
+  let lang = ""
+  let count = 0
   for (const [i, line] of lines.entries()) {
-    if (FENCE.test(line)) {
-      inFence = !inFence
+    const m = FENCE.exec(line)
+    if (open === null) {
+      if (m && !(m[1][0] === "`" && m[2].includes("`"))) {
+        open = m[1]
+        lang = strip(m[2]).toLowerCase()
+        count += 1
+      } else scan.outside.push([i + 1, line])
       continue
     }
-    if (!inFence) yield [i + 1, line]
+    if (m && m[1][0] === open[0] && m[1].length >= open.length && !m[2].includes("`")) {
+      count += 1
+      if (strip(m[2]) === "") {
+        open = null
+        continue
+      }
+    }
+    scan.inside.push([i + 1, line, lang])
   }
+  if (open !== null || count % 2) scan.broken = `${(open ?? "`")[0].repeat(3)} ${count}개`
+  return scan
 }
 
 // 렌더가 어긋나는 결정적 오류만 본다.
@@ -107,9 +133,9 @@ export function checkMarkdown(path: string, lines: string[]): string[] {
   const out: string[] = []
   let cols: number | null = null
   let prevLevel = 0
-  const fences = lines.filter((line) => FENCE.test(line)).length
+  const { outside, broken } = scanFences(lines)
 
-  for (const [lineno, line] of outsideFence(lines)) {
+  for (const [lineno, line] of outside) {
     if (TABLE_SEP.test(line)) continue // 구분선은 열 수 비교 대상이 아니지만 표를 끊지도 않는다
     if (TABLE_ROW.test(line)) {
       const n = line.replace(ESCAPE, "").split("|").length - 1
@@ -127,7 +153,7 @@ export function checkMarkdown(path: string, lines: string[]): string[] {
     }
   }
 
-  if (fences % 2) out.push(`${path}: 코드 펜스 짝이 안 맞음 (\`\`\` ${fences}개)`)
+  if (broken) out.push(`${path}: 코드 펜스 짝이 안 맞음 (${broken})`)
   return out
 }
 
@@ -148,7 +174,7 @@ export function checkPlanRef(path: string, lines: string[]): string[] {
   const parents = path.split("/").slice(0, -1)
   const tasksIndex = parents.indexOf("tasks")
   const ownNames = tasksIndex < 0 ? [] : parents.slice(tasksIndex + 1)
-  for (const [lineno, line] of outsideFence(lines)) {
+  for (const [lineno, line] of scanFences(lines).outside) {
     const names = [...line.matchAll(PLAN_NAME)].filter((m) => {
       if (ownNames.includes(m[0])) return false
       const prefix = line.slice(0, m.index)
@@ -157,18 +183,6 @@ export function checkPlanRef(path: string, lines: string[]): string[] {
     for (const m of [...line.matchAll(PLAN_REF), ...names].sort((a, b) => a.index - b.index)) out.push(`${path}:${lineno}: PLAN_REF 계획서를 번호로 가리킨다 → ${m[0]}`)
   }
   return out
-}
-
-// 코드 블록 안의 [줄번호, 줄, 여는 펜스의 언어] 만 낸다.
-function* fenceLines(lines: string[]): Generator<[number, string, string]> {
-  let lang: string | null = null
-  for (const [i, line] of lines.entries()) {
-    if (FENCE.test(line)) {
-      lang = lang === null ? strip(strip(line).slice(3)).toLowerCase() : null
-      continue
-    }
-    if (lang !== null) yield [i + 1, line, lang]
-  }
 }
 
 // 괄호 안에 쉼표로 셋 이상 늘어놓은 첫 괄호. 없으면 null 이다.
@@ -192,14 +206,15 @@ function isCodeArchitecture(path: string): boolean {
 export function checkListedItems(path: string, lines: string[]): string[] {
   if (!isCodeArchitecture(path)) return []
   const found: [number, string][] = []
-  for (const [lineno, line] of outsideFence(lines)) {
+  const { outside, inside } = scanFences(lines)
+  for (const [lineno, line] of outside) {
     if (TABLE_ROW.test(line) && !TABLE_SEP.test(line)) {
       const cells = strip(line).split(CELL_SEP).slice(1, -1)
       const hit = listedItems(cells.slice(1).join("|"))
       if (hit) found.push([lineno, hit])
     }
   }
-  for (const [lineno, line, lang] of fenceLines(lines)) {
+  for (const [lineno, line, lang] of inside) {
     if (TREE_FENCE_LANGS.has(lang)) {
       const hit = listedItems(line)
       if (hit) found.push([lineno, hit])
