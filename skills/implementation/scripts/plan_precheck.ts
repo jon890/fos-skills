@@ -8,7 +8,8 @@
 //   --branch    원격 브랜치 이름 (기본: task 디렉터리 이름)
 //   --base      기준 브랜치. 저장소 설정에서 정한 값을 넘긴다
 //   --tasks-dir 계획서 디렉터리. 저장소 루트 기준 상대 경로이거나 절대 경로 (기본: tasks)
-//               저장소 밖이거나 Git 이 무시하는 폴더면 그 폴더의 index.json 만 보고, 원격 브랜치와 삭제 이력은 보지 않는다
+//               저장소 밖이거나 Git 이 무시하는 폴더면 그 폴더의 index.json 만 보고, 원격 브랜치와 삭제 이력은 보지 않는다.
+//               무시하는 폴더여도 Git 이 추적하는 계획서면 원격 브랜치를 본다
 //   --docs-dir  기획 커밋으로 볼 docs 경로. 여러 번 줄 수 있다 (기본: docs)
 //   --resume    인계된 같은 계획·브랜치의 재개. 구현 변경/열린 PR 만 허용하고 완료·삭제 보호는 유지한다. --branch 가 필요하다
 //   --json      사실을 JSON 으로 출력한다
@@ -20,7 +21,7 @@
 //   2  검사기가 돌지 못함, 또는 사용법 오류
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { parseArgs } from "node:util"
 import { isMain, spawnSync, write } from "./io.ts"
 import { expandArgs } from "./kit/args.ts"
@@ -90,7 +91,7 @@ const isFile = (path: string) => existsSync(path) && statSync(path).isFile()
 
 function outsideRepo(repo: string, abs: string): boolean {
   const rel = relative(repo, abs)
-  return rel.startsWith("..") || isAbsolute(rel)
+  return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)
 }
 
 // check-ignore 종료 코드 0 이 무시하는 경로다. 폴더 규칙은 끝의 / 가 있어야 맞을 수 있다.
@@ -99,14 +100,29 @@ function gitIgnored(repo: string, abs: string): boolean {
   return probe(abs) || (!abs.endsWith("/") && probe(`${abs}/`))
 }
 
-// 절대 경로와, git 경로로 쓸 저장소 상대 경로. 저장소 밖이거나 Git 이 무시하면 git 경로는 null 이다.
+// 링크를 따라간 경로. 없는 경로는 있는 부모까지만 따라간다.
+function realPath(path: string): string {
+  if (existsSync(path)) return realpathSync(path)
+  const parent = dirname(path)
+  return parent === path ? path : join(realPath(parent), basename(path))
+}
+
+// git 이 내는 경로와 대조할 저장소 상대 경로. `./tasks` 는 `tasks` 다.
+const gitRelative = (repo: string, path: string) => relative(repo, resolve(repo, path)).split(sep).join("/") || "."
+
+// 절대 경로와, git 경로로 쓸 저장소 상대 경로. 저장소 밖이면 git 경로는 null 이다.
 function locateTasks(repo: string, tasksDir: string): { abs: string; gitPath: string | null } {
-  const resolved = resolve(repo, tasksDir)
-  const abs = existsSync(resolved) ? realpathSync(resolved) : resolved
-  if (outsideRepo(repo, abs) || gitIgnored(repo, abs)) return { abs, gitPath: null }
-  if (!isAbsolute(tasksDir)) return { abs, gitPath: tasksDir }
-  const rel = relative(repo, abs).split(sep).join("/")
-  return { abs, gitPath: rel }
+  const abs = realPath(resolve(repo, tasksDir))
+  if (outsideRepo(repo, abs)) return { abs, gitPath: null }
+  return { abs, gitPath: gitRelative(repo, isAbsolute(tasksDir) ? abs : tasksDir) }
+}
+
+// 원격과 삭제 이력에 계획서가 없는 폴더인지 본다.
+// 폴더를 무시해도 `!tasks/<계획>/` 같은 예외 규칙이나 git add -f 로 이 계획서는 추적할 수 있다. 찾은 계획서는 그 파일로 다시 본다.
+// --no-index 를 빼면 git 은 추적하는 파일을 무시한다고 답하지 않는다.
+function untracked(repo: string, located: { abs: string; gitPath: string | null }, taskDir: string | null): boolean {
+  if (located.gitPath === null) return true
+  return gitIgnored(repo, located.abs) && (taskDir === null || exec(["git", "check-ignore", "-q", join(taskDir, "index.json")], repo).ok)
 }
 
 // plan 이름이나 그 앞부분으로 task 디렉터리를 찾는다.
@@ -375,11 +391,11 @@ export function main(argv: string[]): number {
   let where: string
   let deleted: [string, string] | null
   let mergedPrs: Pr[]
-  // 저장소 밖이거나 Git 이 무시하는 폴더는 원격과 삭제 이력에 계획서가 없다.
-  const localOnly = located.gitPath === null
+  let localOnly: boolean
   try {
     taskDir = findLocal(repo, plan, located.abs)
     name = taskDir ? basename(taskDir) : plan
+    localOnly = untracked(repo, located, taskDir)
     if (localOnly) {
       if (!taskDir) {
         throw new PrecheckError(`'${plan}' 의 index.json 을 ${located.abs}/ 에서 찾지 못했다. 이 폴더는 저장소 밖이거나 Git 이 무시해서 원격 브랜치와 삭제 이력을 보지 않는다.`)
@@ -391,7 +407,7 @@ export function main(argv: string[]): number {
       deleted = null
       mergedPrs = []
     } else {
-      const prefixes = [tasksDir, ...(values["docs-dir"]?.length ? values["docs-dir"] : ["docs"])].map((d) => `${d.replace(/\/+$/, "")}/`)
+      const prefixes = [tasksDir, ...(values["docs-dir"]?.length ? values["docs-dir"] : ["docs"])].map((d) => `${gitRelative(repo, d)}/`)
       const base = resolveBase(repo, values.base)
       branch = branchFacts(repo, values.branch || name, base, prefixes)
       prs = branch.remote_exists ? openPr(repo, branch.branch) : []

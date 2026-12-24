@@ -197,6 +197,64 @@ describe("index.json 의 내용", () => {
   })
 })
 
+describe("계획 폴더의 자리", () => {
+  const implement = (s: ReturnType<typeof setup>) => {
+    s.write("src/new.ts", "x\n")
+    s.commit("impl")
+    s.git("push", "-q", "origin", "plan001-x")
+  }
+
+  // check-ignore 가 무시한다고(종료 코드 0) 답하는 경로를 git 2.43 의 답대로 정한다. 가짜는 예외 규칙과 추적 여부를 읽지 않는다
+  const folder = (path: string) => path === "tasks/"
+  for (const [name, ignored] of [
+    ["`tasks/*` 의 예외 규칙으로", folder],
+    // 폴더 규칙이 파일에는 맞지 않아서, 파일에 / 를 붙여 물으면 무시한다고 답한다
+    ["`tasks/**` 의 예외 규칙으로", (path: string) => folder(path) || path.endsWith("index.json/")],
+    ["`tasks/` 를 무시하고 git add -f 로", (path: string, args: string[]) => path === "tasks" || folder(path) || args.includes("--no-index")],
+  ] as [string, (path: string, args: string[]) => boolean][]) {
+    test(`${name} 추적하는 계획서는 원격 브랜치를 본다`, () => {
+      const s = setup()
+      s.planBranch()
+      implement(s)
+      s.hook.git = (args) => (args[0] === "check-ignore" ? { status: ignored(args.at(-1)!.slice(s.repo.length + 1), args) ? 0 : 1 } : null)
+      const done = s.check()
+      assert.deepEqual([done.code, done.stdout], [1, "plan001-x: 사용자 결정이 필요하다.\n  - 브랜치에 이미 구현 변경이 있다: src/new.ts\n"])
+    })
+  }
+
+  test("이름이 .. 으로 시작하는 저장소 안 폴더는 저장소 밖이 아니다", () => {
+    const s = setup()
+    s.planBranch("..plans/plan001-x")
+    implement(s)
+    const done = s.check("--tasks-dir", "..plans")
+    assert.deepEqual([done.code, done.stdout], [1, "plan001-x: 사용자 결정이 필요하다.\n  - 브랜치에 이미 구현 변경이 있다: src/new.ts\n"])
+  })
+
+  test("./ 로 시작하는 --tasks-dir 와 --docs-dir 의 문서는 구현이 아니다", () => {
+    const s = setup()
+    s.planBranch()
+    s.write("docs/schema.json", "{}\n")
+    s.commit("docs")
+    s.git("push", "-q", "origin", "plan001-x")
+    const done = s.check("--tasks-dir", "./tasks", "--docs-dir", "./docs")
+    assert.deepEqual([done.code, done.stdout], [0, `plan001-x: ${PENDING}\n`])
+  })
+
+  test("링크를 거친 절대 경로는 계획을 지워 폴더가 없어도 저장소 안이다", () => {
+    const s = setup()
+    s.index("tasks/plan001-x")
+    s.commit("add")
+    s.git("rm", "-r", "-q", "tasks/plan001-x")
+    s.commit("delete")
+    rmSync(join(s.repo, "tasks"), { recursive: true, force: true })
+    const link = join(s.root, "link")
+    symlinkSync(s.repo, link)
+    const done = s.run("plan001", "--repo", link, "--base", "main", "--tasks-dir", join(link, "tasks"))
+    assert.equal(done.code, 1, done.stderr)
+    assert.match(done.stdout, /`plan001-x` 은 커밋 [0-9a-f]+ 에서 지운 계획서다/)
+  })
+})
+
 describe("기준 브랜치에 머지됐는지", () => {
   test("git 이 브랜치 목록에 색을 넣어도 머지된 계획을 재개하지 않는다", () => {
     const s = setup()
