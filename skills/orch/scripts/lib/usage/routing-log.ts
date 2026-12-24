@@ -45,7 +45,6 @@ import {
 } from "./routing-log.schema.ts"
 import { closedPrs, FIELDS, rateLimited, RECENT_MS } from "./closed-prs.ts"
 import { restoreFirstInput, unmeasured, workAssignments, workLineage } from "../launch/work-assignment.ts"
-import type { InputSize } from "../launch/work-assignments.schema.ts"
 import { allLaunches } from "../launch/launched.ts"
 import type { Launch } from "../launch/launched-workers.schema.ts"
 import { launchHistory } from "../launch/launch-history.ts"
@@ -121,18 +120,6 @@ export function routingRecords(repo: string, onInvalid?: (error: Error) => void)
     onInvalid(error)
   }
   return rows
-}
-
-export function routingInputSize(repo: string, record: RoutingRecord): InputSize {
-  if (record.input_size) return record.input_size
-  const opener = record.dispatches.find((row) => row.opened_pr)
-  if (!opener) return unmeasured("first_dispatch_unverified")
-  const history = launchHistory(repo).filter((row) => record.dispatches.some((entry) => entry.dispatch === row.dispatch))
-  const opened = history.find((row) => row.dispatch === opener.dispatch)
-  if (!opened) return unmeasured("first_dispatch_unverified")
-  const lineage = workLineage(opened, history, workAssignments(repo))
-  if (!lineage.first || !history.every((row) => lineage.rows.includes(row))) return unmeasured("first_dispatch_unverified")
-  return lineage.assignment?.input_size ?? restoreFirstInput(repo, lineage.first)
 }
 
 // 같은 outcome은 보존하고 closed → merged만 바꾼다. 잠금 뒤 다시 읽어 동시 PR도 보존한다.

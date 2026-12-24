@@ -923,6 +923,23 @@ for (const part of ["issues/7/comments", "pulls/7/files", "pulls/7/commits", "ac
   })
 }
 
+test("훑기가 권한 없음처럼 한도가 아닌 실패를 만나면 그 칸만 비우고 다음 PR 까지 기록한다", async (t) => {
+  const now = Date.parse("2026-11-06T03:00:00Z")
+  t.mock.method(Date, "now", () => now)
+  twoPrs()
+  f.github.onEveryCall((method, args) => {
+    if (method === "repos.rest" && String(args[1]).includes("pulls/7/files")) f.github.failNext(method, { kind: "exit", stderr: "gh: Resource not accessible by integration (HTTP 403)" })
+  })
+  await sweepRouting(f.dir, now)
+  assert.deepEqual(
+    f.rows().map((row) => [row.pr, row.size?.lines ?? null]),
+    [
+      [7, null],
+      [8, 130],
+    ],
+  )
+})
+
 test("머지 큐가 부른 기록은 한도에 걸려도 그 칸만 비우고 줄을 남긴다", async () => {
   f.config()
   f.github.failNext("repos.rest", { kind: "rateLimit" })
