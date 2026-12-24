@@ -400,6 +400,7 @@ describe("폴더를 훑는 검사 선택", () => {
   ]
   const skillDocs = "scripts/release/check-skill-docs.spec.ts"
   const manifest = "scripts/repo-checks/plugin-manifest.spec.ts"
+  const schemas = "scripts/repo-checks/stored-schemas.spec.ts"
   const repoWide = [
     { changed: "scripts/new.py", expected: [runtime] },
     { changed: "docs/tool.sh", expected: [runtime] },
@@ -408,11 +409,12 @@ describe("폴더를 훑는 검사 선택", () => {
     { changed: "skills/browser/browser-driver/README.md", expected: [skillDocs] },
     { changed: "extensions/work-board/CHANGELOG.md", expected: [skillDocs] },
     { changed: "skills/new/SKILL.md", expected: [skillDocs, manifest] },
+    { changed: "skills/orch/scripts/loop/steps/new.schema.ts", expected: [runtime, schemas] },
     { changed: "skills/plan/references/guide.md", expected: [] },
   ]
   for (const { changed, expected } of repoWide) {
-    test(`저장소를 훑는 실행 정책, 스킬 문서, 매니페스트 검사: ${changed}`, () => {
-      const available = [skillDocs, manifest, runtime]
+    test(`저장소를 훑는 실행 정책, 스킬 문서, 매니페스트, 저장 형식 검사: ${changed}`, () => {
+      const available = [skillDocs, manifest, runtime, schemas]
       const s = select({ changes: { changed: [changed], deleted: [] }, known: [...available, changed], tests: available, read: () => "" })
       assert.deepEqual(s.directTests, expected)
     })

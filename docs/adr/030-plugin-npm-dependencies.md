@@ -4,7 +4,7 @@
 - **영역**: `repo`
 - **decision-type**: `architecture`
 - **areas**: `operations, quality`
-- **현재 규칙의 원본**: [저장소 실행 규칙](../code-architecture.md#저장소-실행-규칙)의 「의존」 행, 루트 `package.json`, `package-lock.json`, `scripts/runtime-policy.ts`
+- **현재 규칙의 원본**: [저장소 실행 규칙](../code-architecture.md#저장소-실행-규칙)의 "의존" 항목, 루트 `package.json`, `package-lock.json`, `scripts/runtime-policy.ts`
 - **결정**: 저장소 루트(플러그인 루트)에 `package.json` 과 `package-lock.json` 을 두고 npm 의존을 정확한 버전으로 적는다. `node_modules` 는 커밋하지 않고 빌드 단계도 두지 않는다. 사용자 머신의 설치는 Claude Code 가 플러그인을 캐시에 복사할 때 하는 의존 설치에 맡긴다. 의존은 허용 목록의 orch 파일에서만 import 하고, 그 밖의 스킬과 도구는 지금처럼 Node 내장 모듈만 쓴다. 첫 의존은 설정 값 검사의 zod 다. 사용자 결정 2026-11-12.
 - **맥락**: `orch config set` 이 설정 키 60여 개의 값을 검사해야 했고([orch-config-cli 설계](../features/orch/orch-config-cli/design.md)), 사용자는 검사를 zod 로 선언하기를 원했다.
   [ADR-010](superseded/010-orch-typescript.md) 과 [ADR-025](025-script-runtime-typescript.md) 는 플러그인이 저장소를 그대로 복사해 설치되어 `npm install` 단계가 없다고 보고 npm 의존을 두지 않았다.

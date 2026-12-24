@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { GRACE_MS, STALL_MS, updateEntries, type Entries, type Judged } from "./orphan-record.ts"
+import { GRACE_MS, STALL_MS, updateEntries, type Judged } from "./orphan-record.ts"
 import type { Verdict } from "./orphan-judge.ts"
+import type { Entries } from "./orphans.schema.ts"
 
 const START = Date.parse("2026-12-01T00:00:00Z")
 const MINUTE = 60_000
