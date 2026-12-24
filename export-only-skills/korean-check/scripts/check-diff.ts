@@ -131,11 +131,12 @@ const fromRoot = (root: string, path: string): string => relative(root, join(rea
 
 const isUntracked = (path: string): boolean => git(["ls-files", "--error-unmatch", "--", path]).status !== 0
 
-// 범위 안에서 바뀐 .md 와 추적하지 않는 새 .md 를 cwd 기준 경로로 낸다.
-function changedMarkdown(root: string, mergeBase: string): string[] {
+// 범위 안에서 바뀐 .md 와 추적하지 않는 새 .md 를 cwd 기준 경로로 낸다. git 이 실패하면 null 이다.
+function changedMarkdown(root: string, mergeBase: string): string[] | null {
   // diff --name-only 는 저장소 루트 기준 경로를 내고, ls-files 는 cwd 밑만 본다.
   // 둘 다 루트에서 불러 같은 기준으로 맞춘다.
   const tracked = git(["diff", "--name-only", "-z", "--diff-filter=AMR", mergeBase, "--", "*.md"], root)
+  if (tracked.status !== 0 || untracked.status !== 0) return null
   const untracked = git(["ls-files", "-z", "--others", "--exclude-standard", "--", "*.md"], root)
   const names = [...tracked.stdout.split("\0"), ...untracked.stdout.split("\0")].filter(Boolean)
   return [...new Set(names.map((name) => relative(process.cwd(), join(root, name))))].sort(pyStrCompare)
@@ -248,6 +249,7 @@ export function main(argv: string[]): number {
   if (mb.status !== 0) return fail(`기준을 찾지 못했다: ${base}`)
   const mergeBase = pyStrip(mb.stdout)
 
+  if (paths === null) return fail("바뀐 문서 목록을 읽지 못했다")
   const paths = files.length ? files : changedMarkdown(root, mergeBase)
   for (const p of paths) {
     if (!isFile(p)) return fail(`대상이 없다: ${p}`)
