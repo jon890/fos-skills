@@ -110,7 +110,7 @@ export type RequestRecord = {
   pending_done?: { reason: string; at: string } | null
   // 이 요청으로 올린 기능 항목의 GitHub 이슈 주소(lib/board/issues.ts). 요청 조회와 응답이 보인다
   issue?: string
-  // done, failed 로 닫을 때 고정한 지식 후보 절의 줄과 고정한 시각. 닫은 뒤 후보를 바꿔도 다시 만들지 않는다(docs/features/knowledge/knowledge-harvest/design.md DECISION16)
+  // done, failed 로 닫을 때 고정한 지식 후보 절의 줄과 고정한 시각. 닫은 뒤 후보를 바꿔도 다시 만들지 않는다(docs/features/knowledge/knowledge-harvest/spec.md DECISION16)
   knowledge?: { lines: string[]; at: string }
 }
 
