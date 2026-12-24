@@ -89,7 +89,7 @@ export const DOCTOR_NEXT: NextRule[] = [
   [/^UNATTENDED /, "`orch relay --help` 를 먼저 읽고 시작한다"],
   [/^CLI-NOT-ON-PATH /, "아래 셸 설정을 사용자에게 알린다"],
   [/^CLI-DEPS-MISSING /, "설정 검사만 건너뛰었다. `claude plugin update fos-skills@fos-skills` 나 플러그인 폴더의 `npm ci --ignore-scripts` 로 고친다"],
-  [/^OLD-BOARD /, "finish.board 가 다른 저장소나 홈의 보드를 가리키면 옮기지 않고 `orch config unset finish.board` 로 지운다. 이 저장소의 보드를 읽게 된다"],
+  [/^OLD-BOARD /, "finish.board 가 다른 저장소나 홈의 보드를 가리키면 앞의 안내 대신 `orch config unset finish.board` 로 지운다. 이 저장소의 보드를 읽게 된다"],
   // 이유가 이미 할 일을 말하면 붙이지 않는다
   [/^INVALID-CONFIG (?!.*(?:지운다|옮긴다|고친다|바꾼다|적는다|준다))/, "그 파일의 해당 경로를 고친다(저장소 설정은 `orch config set` 이나 `orch config unset`)"],
   [/^INTEGRATION-MODULE-NOT-FOUND /, "queue.integration_tests 의 modules 나 paths 를 고친다"],

@@ -1,10 +1,12 @@
 // 비공개 낱말로 실패한 되돌림을 맥이 다시 요청했을 때 원격 인스턴스가 한 번 더 해 보는지 본다.
+// 맨 아래 테스트는 브랜치 없는 인계가 저장소의 기본 브랜치에서 설계 표를 읽는지 본다.
 // 스펙: docs/features/orch/instance-distribution/spec.md 의 REQ24, DECISION42. 요청 없이 동기화만 할 때는 handoff-pull.spec.ts 가 본다.
 import assert from "node:assert/strict"
-import { writeFileSync } from "node:fs"
+import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { test } from "node:test"
+import { test, type TestContext } from "node:test"
 import { readRecords } from "../lib/distribution/handoff-records.ts"
+import * as rowsWorld from "../../tests/helpers/distribute-tick-world.ts"
 import { byEnvironment, handoff, ok, syncA, syncB } from "../../tests/helpers/handoff-world.ts"
 import { relayWorld, subjects } from "../../tests/helpers/relay-world.ts"
 
@@ -42,4 +44,117 @@ test("고치지 않고 다시 요청하면 요청마다 한 번만 해 보고 �
   // 맥은 실패를 답으로 받아 무응답으로 보지 않는다
   assert.match((await syncA(w)).stdout, /^HANDOFF-RETURN-FAILED feat-a /m)
   assert.ok(sent().pullSettledAt)
+})
+
+// 받는 쪽의 origin/<기본 브랜치> 가 설계가 들어오기 전 커밋일 때 브랜치 없는 인계를 받고, 받은 항목의 PR 줄 번호를 낸다.
+// head 는 받는 쪽의 origin/HEAD 가 가리키는 브랜치다. null 이면 origin/HEAD 가 없다
+async function receivedRows(base: string, head: string | null, prepare: (w: rowsWorld.World) => void = () => {}) {
+  const w = rowsWorld.world()
+  const { a, b } = w
+  const folder = "docs/features/retarget-pr"
+  const old = rowsWorld.gitA(w, a.repo, "rev-parse", "HEAD")
+  mkdirSync(join(a.repo, folder), { recursive: true })
+  writeFileSync(join(a.repo, folder, "spec.md"), "# 기능\n\n확인: 2026-12-10\n\n## 요구사항과 인수 조건\n\n| ID | 내용 |\n| --- | --- |\n| REQ1 | 한다 |\n")
+  writeFileSync(join(a.repo, folder, "design.md"), "# 설계\n\n## PR 나눔\n\n| 번호 | 이름 | 맡는 요구사항 | 앞 PR |\n| --- | --- | --- | --- |\n| 1 | 앞 | REQ1 | - |\n| 2 | 뒤 | REQ1 | - |\n")
+  rowsWorld.gitA(w, a.repo, "add", folder)
+  rowsWorld.gitA(w, a.repo, "commit", "-q", "-m", "feature")
+  rowsWorld.gitA(w, a.repo, "push", "-q", "origin", `HEAD:refs/heads/${base}`)
+  rowsWorld.setItems(
+    a,
+    rowsWorld.items(a).map((item) => ({ ...item, feature: folder })),
+  )
+  writeFileSync(
+    join(a.repo, "w1.md"),
+    [
+      "---",
+      "version: 1",
+      "kind: work",
+      "branch: fix/small",
+      "common: spec-common.md",
+      "worker: {agent: claude, model: claude-opus-5-5, effort: medium, row: impl-explore, reason: 테스트}",
+      "board: {id: feat-a, pr_row: 2}",
+      `loop: {spec: ${folder}/spec.md, stages: "implementation 2/2"}`,
+      "permissions: []",
+      "---",
+      "기능 구현 본문이다.",
+      "",
+    ].join("\n"),
+  )
+  rowsWorld.enqueue(a, "w1", "feat-a", 0, { stage: "implementation 2/2" })
+  await rowsWorld.tick(a, 10)
+  rowsWorld.gitA(w, b.repo, "fetch", "-q", "origin")
+  rowsWorld.gitA(w, b.repo, "update-ref", `refs/remotes/origin/${base}`, old)
+  if (head) rowsWorld.gitA(w, b.repo, "symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${head}`)
+  // 메모리 git 의 ls-remote 는 --exit-code 를 모른다. 실제 git 처럼 찾은 ref 가 없으면 2 로 답한다
+  const run = b.git.run
+  b.git.run = function (args, call) {
+    if (!args.includes("ls-remote") || !args.includes("--exit-code")) return run.call(this, args, call)
+    const listed = run.call(
+      this,
+      args.filter((arg) => arg !== "--exit-code"),
+      call,
+    )
+    return listed.code === 0 && !listed.stdout ? { ...listed, code: 2 } : listed
+  }
+  prepare(w)
+  await rowsWorld.syncB(w)
+  return (rowsWorld.items(b)[0]["pr-rows"] as { number: number }[] | undefined)?.map((row) => row.number)
+}
+
+test("기본 브랜치가 develop 이면 브랜치 없는 인계는 지금 develop 의 설계 표로 줄을 만든다", async () => {
+  assert.deepEqual(await receivedRows("develop", "develop"), [1, 2])
+})
+
+test("기본 브랜치를 알 수 없으면 브랜치 없는 인계는 지금 main 의 설계 표로 줄을 만든다", async () => {
+  assert.deepEqual(await receivedRows("main", null), [1, 2])
+})
+
+test("origin/HEAD 가 원격에서 지워진 브랜치를 가리키면 브랜치 없는 인계는 지금 main 의 설계 표로 줄을 만든다", async () => {
+  // 원격의 기본 브랜치가 master 에서 main 으로 바뀌었다. 앞은 prune 해 origin/master 가 없고, 뒤는 옛 origin/master 가 남아 있다
+  assert.deepEqual(await receivedRows("main", "master"), [1, 2])
+  const kept = await receivedRows("main", "master", (w) => {
+    rowsWorld.gitA(w, w.b.repo, "update-ref", "refs/remotes/origin/master", rowsWorld.gitA(w, w.b.repo, "rev-parse", "refs/remotes/origin/main"))
+  })
+  assert.deepEqual(kept, [1, 2])
+})
+
+test("기본 브랜치 이름에 / 가 있어도 브랜치 없는 인계는 그 브랜치의 설계 표로 줄을 만든다", async () => {
+  assert.deepEqual(await receivedRows("release/next", "release/next"), [1, 2])
+})
+
+// 받아 둔 origin/develop 에 main 에 없는 설계가 있을 때 develop 받기를 times 번 실패시킨다. offline 이면 원격을 부르는 명령이 모두 실패한다.
+// 받은 줄 번호와, develop 이 원격에 있는지 물은 횟수를 낸다
+async function receivedWhenFetchFails(t: TestContext, stderr: string, times: number, offline = false) {
+  let asked = 0
+  let failed = 0
+  const rows = await receivedRows("develop", "develop", (w) => {
+    rowsWorld.gitA(w, w.b.repo, "update-ref", "refs/remotes/origin/develop", rowsWorld.gitA(w, w.a.repo, "rev-parse", "HEAD"))
+    const run = w.b.git.run
+    t.mock.method(w.b.git, "run", function (this: typeof w.b.git, args: string[], call?: Parameters<typeof run>[1]) {
+      const asks = args.includes("ls-remote")
+      if (asks && args.includes("refs/heads/develop")) asked++
+      const fetches = args.includes("fetch") && args.at(-1) === "+refs/heads/develop:refs/remotes/origin/develop"
+      if (fetches && failed < times) {
+        failed++
+        return { code: 1, stdout: "", stderr }
+      }
+      if (offline && (asks || args.includes("fetch"))) return { code: 128, stdout: "", stderr }
+      return run.call(this, args, call)
+    })
+  })
+  assert.ok(failed > 0)
+  return { rows, asked }
+}
+
+test("develop 받기가 연결 오류로 한 번 실패하면 main 이 아니라 받아 둔 develop 의 설계 표를 읽는다", async (t) => {
+  assert.deepEqual(await receivedWhenFetchFails(t, "fatal: unable to access the remote\n", 1), { rows: [1, 2], asked: 1 })
+})
+
+test("develop 의 ref 잠금 파일이 남아 있으면 받아 둔 develop 의 설계 표를 읽는다", async (t) => {
+  const lock = "error: cannot lock ref 'refs/remotes/origin/develop': Unable to create '/repo/.git/refs/remotes/origin/develop.lock': File exists.\n"
+  assert.deepEqual(await receivedWhenFetchFails(t, lock, Infinity), { rows: [1, 2], asked: 1 })
+})
+
+test("네트워크가 완전히 끊겨 원격에 브랜치가 있는지 모르면 받아 둔 develop 의 설계 표를 읽는다", async (t) => {
+  assert.deepEqual(await receivedWhenFetchFails(t, "fatal: unable to access the remote\n", Infinity, true), { rows: [1, 2], asked: 1 })
 })
