@@ -129,3 +129,43 @@ test("기준 브랜치가 이름을 바꾼 문서에 합쳐지는 내용도 검�
   assert.match(mergeProblem(got)!, new RegExp(B))
   assert.doesNotMatch(mergeProblem(got)!, /fake\.person/)
 })
+
+test("이름이 규칙에 맞지 않는 공개 파일을 지우거나 고쳐 부르는 PR 은 통과한다", () => {
+  const bad = "docs/knowledge/public/Review Doc.md"
+  const base = fake.commit({ [bad]: good("Codex 리뷰") })
+  assert.equal(checkPublicMerge("/r", base, fake.commit({}, [base], "docs: 지움")).verdict, "pass")
+  const got = checkPublicMerge("/r", base, fake.commit({ [A]: good("Codex 리뷰") }, [base], "docs: 이름 고침"))
+  assert.equal(got.verdict, "pass")
+  assert.deepEqual(got.verdict === "pass" && got.paths, [A])
+})
+
+test("기준 브랜치가 공개 경로로 옮긴 문서를 옛 경로에서 고치는 PR 도 검사한다", () => {
+  const root = fake.commit({ "docs/draft.md": good("Codex 리뷰") })
+  const base = fake.commit({ [A]: good("Codex 리뷰") }, [root], "docs: 공개로 옮김")
+  const leak = good("Codex 리뷰", "담당은 fake.person@example.com 이다")
+  const head = fake.commit({ "docs/draft.md": leak }, [root], "docs: 고침")
+  // 진짜 git 은 이름 변경을 따라 새 경로에 합친다
+  const tree = fake.commit({ [A]: leak })
+  const got = withRun(
+    (argv, opts) => (argv.includes("merge-tree") ? { code: 0, stdout: `${tree}\n`, stderr: "", timedOut: false } : fake.runner(argv, opts)),
+    () => checkPublicMerge("/r", base, head),
+  )
+  assert.equal(got.verdict, "blocked")
+})
+
+test("공개 경로 밖 PR 도 합친 트리의 목록을 읽지 못하면 none 으로 넘기지 않는다", () => {
+  const base = fake.commit({ "README.md": fake.doc("a") })
+  const head = fake.commit({ "README.md": fake.doc("b") }, [base], "docs: b")
+  const got = withRun(
+    (argv, opts) => (argv.includes("--no-renames") ? { code: 128, stdout: "", stderr: "fatal: fake", timedOut: false } : fake.runner(argv, opts)),
+    () => checkPublicMerge("/r", base, head),
+  )
+  assert.equal(got.verdict, "unknown")
+})
+
+test("공개 경로와 상관없는 PR 은 합치면 충돌해도 none 이다", () => {
+  const root = fake.commit({ "README.md": fake.doc("a") })
+  const base = fake.commit({ "README.md": fake.doc("b") }, [root], "docs: b")
+  const head = fake.commit({ "README.md": fake.doc("c") }, [root], "docs: c")
+  assert.equal(checkPublicMerge("/r", base, head).verdict, "none")
+})
