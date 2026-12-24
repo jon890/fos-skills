@@ -60,7 +60,8 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
       entries[key] = { ...old, ...(old ? {} : { branch: target.branch, path: target.path }), verdict: verdict.kind, reasons: verdict.reasons }
       continue
     }
-    const changed = old?.fingerprint !== undefined && old.fingerprint !== fingerprint
+    // 지문을 읽지 못한 확인은 바뀐 것으로 보지 않고 앞 지문을 둔다
+    const changed = fingerprint !== "" && old?.fingerprint !== undefined && old.fingerprint !== "" && old.fingerprint !== fingerprint
     const fresh = !old?.first_seen || changed
     const stalled = !fresh && old.checked_at !== undefined && now - Date.parse(old.checked_at) > stall
     const next: Entry = {
@@ -69,7 +70,7 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
       reasons: verdict.reasons,
       first_seen: fresh ? at : old.first_seen,
       checked_at: at,
-      fingerprint,
+      fingerprint: fingerprint || (old?.fingerprint ?? ""),
     }
     const resumed = stalled ? at : fresh ? undefined : old.resumed_at
     if (resumed) next.resumed_at = resumed

@@ -2,13 +2,14 @@
 // 설계의 "확인할 예외" 가운데 막는 조건이다. 실제 Orca, gh, lsof, Docker 와 워크트리는 건드리지 않는다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { withCleanupGitHub } from "../../../tests/fixtures/cleanup-github.ts"
 import { fx, git, idleShell, inWorld, save, squashMerge, worktree, type Row } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
+import { COMPARE_MAX_FILES } from "../../lib/cleanup/disposable.ts"
 import { followupsFile } from "../../lib/advance/followups.ts"
 import { allWorkers } from "../../lib/cleanup/ownership.ts"
 import { saveText } from "../../lib/fs.ts"
@@ -280,6 +281,43 @@ describe("주인 없는 대상의 수집", () => {
     const path = merged("two-lost")
     fx.allWorkers = [row(path, "ctx_one"), row(path, "ctx_two", { runId: "run_b" })]
     assert.deepEqual((await of("two-lost")).lost.sort(), ["ctx_one", "ctx_two"])
+  })
+
+  test("추적하던 폴더를 파일로 바꾼 워크트리도 남은 작업으로 읽고 지문을 낸다", async () => {
+    const path = merged("swapped")
+    mkdirSync(join(path, "a"), { recursive: true })
+    commit(path, "a/b")
+    rmSync(join(path, "a"), { recursive: true })
+    writeFileSync(join(path, "a"), "x")
+    const target = await of("swapped")
+    assert.equal(target.verdict.kind, "notify", target.verdict.reasons.join(" / "))
+    assert.ok(target.fingerprint)
+    assert.doesNotMatch(target.verdict.reasons.join(" / "), /ENOTDIR/)
+  })
+
+  test("남긴 폴더 안의 다시 만들 수 있는 것이 바뀌어도 지문은 같다", async () => {
+    const path = merged("cached")
+    writeFileSync(join(fx.repo, ".git", "info", "exclude"), "data/\nnode_modules/\n")
+    mkdirSync(join(path, "data", "node_modules"), { recursive: true })
+    for (let i = 0; i <= COMPARE_MAX_FILES; i++) writeFileSync(join(path, "data", `${i}`), "a")
+    writeFileSync(join(path, "data", "node_modules", "dep"), "a")
+    const before = (await of("cached")).fingerprint
+    writeFileSync(join(path, "data", "node_modules", "dep"), "bbbb")
+    assert.equal((await of("cached")).fingerprint, before)
+    writeFileSync(join(path, "data", "7"), "bbbb")
+    assert.notEqual((await of("cached")).fingerprint, before)
+  })
+
+  test("남은 작업을 확인한 뒤 다른 확인이 실패해도 알림 대상으로 남는다", async () => {
+    const path = merged("late-failure")
+    writeFileSync(join(path, "compose.yml"), "services: {}\n")
+    fx.answers.set(join(fx.bin, "docker"), () => {
+      throw new Error("docker 가 터졌다")
+    })
+    const target = await of("late-failure")
+    assert.equal(target.verdict.kind, "notify", target.verdict.reasons.join(" / "))
+    assert.match(target.verdict.reasons.join(" / "), /커밋 안 된 변경/)
+    assert.equal(target.verdict.unknown, true)
   })
 
   test("기준과 release 브랜치, 열린 PR 의 base 는 대상이 아니다", async () => {

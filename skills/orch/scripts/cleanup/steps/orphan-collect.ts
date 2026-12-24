@@ -7,10 +7,10 @@ import { createHash } from "node:crypto"
 import { existsSync, lstatSync, readdirSync } from "node:fs"
 import { basename, join } from "node:path"
 import { peekFollowups } from "../../lib/advance/followups.ts"
-import { classifyIgnored } from "../../lib/cleanup/disposable.ts"
+import { classifyIgnored, REBUILDABLE_DIRS, REBUILDABLE_FILE } from "../../lib/cleanup/disposable.ts"
 import { defaultRunner, finishedReclaims, orphanContainers, reclaimCandidates, sharedProjects } from "../../lib/cleanup/docker.ts"
 import { holderRows, idleShellVerdict, loginShell } from "../../lib/cleanup/idle-shells.ts"
-import { block, judge, PASS, unknown, type Check, type Checks, type Verdict } from "../../lib/cleanup/orphan-judge.ts"
+import { block, CHECKS, judge, PASS, unknown, type Check, type CheckName, type Checks, type Verdict } from "../../lib/cleanup/orphan-judge.ts"
 import { blocker, listedTerminals, LookupError, rowHandles, workerWorktree, type WorkerRow } from "../../lib/cleanup/ownership.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { inside, realPath } from "../../lib/fs.ts"
@@ -124,19 +124,25 @@ function hasCompose(path: string): boolean {
   return names.some((name) => COMPOSE.test(name))
 }
 
-// 지문에 넣는 파일의 크기와 수정 시각. 폴더 항목은 안의 파일마다 넣는다. 읽지 못하면 던져 그 대상이 모름이 된다
-function stamp(path: string, rel: string): string[] {
-  const full = join(path, rel)
-  const stat = lstatSync(full, { throwIfNoEntry: false })
-  if (!stat) return [`${rel}:없음`]
-  if (!stat.isDirectory()) return [`${rel}:${stat.size}:${stat.mtimeMs}`]
+type Mark = (value: string) => void
+
+// 지문에 파일의 크기와 수정 시각을 넣는다. 폴더 항목은 안의 파일마다 넣고, 안에 든 다시 만들 수 있는 것은 뺀다.
+// 읽지 못하면 던져 그 대상이 모름이 된다. 파일이 아주 많을 수 있어 배열로 모으지 않는다
+function stamp(path: string, rel: string, rebuildable: ReadonlySet<string>, mark: Mark, inner = false): void {
+  let stat
+  try {
+    stat = lstatSync(join(path, rel))
+  } catch (e) {
+    // 폴더를 파일로 바꾸면 그 안이던 경로는 ENOTDIR 이다
+    const code = (e as NodeJS.ErrnoException).code
+    if (code !== "ENOENT" && code !== "ENOTDIR") throw e
+    return mark(`${rel}:없음`)
+  }
+  if (!stat.isDirectory()) return inner && REBUILDABLE_FILE.test(basename(rel)) ? undefined : mark(`${rel}:${stat.size}:${stat.mtimeMs}`)
   const dir = rel.replace(/\/$/, "")
-  return [
-    `${dir}/`,
-    ...readdirSync(full)
-      .sort()
-      .flatMap((name) => stamp(path, `${dir}/${name}`)),
-  ]
+  if (inner && rebuildable.has(basename(dir)) && git(path, "check-ignore", "-q", `${dir}/`).code === 0) return
+  mark(`${dir}/`)
+  for (const name of readdirSync(join(path, dir)).sort()) stamp(path, `${dir}/${name}`, rebuildable, mark, true)
 }
 
 // `ls-files -v -z` 에서 assume-unchanged(소문자)와 skip-worktree(S) 로 표시한 파일
@@ -162,7 +168,8 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
   const worktrees = listWorktrees(repo)
   if (!worktrees?.length) return { ok: false, reason: "git worktree 목록을 읽지 못했다" }
   const [main, ...others] = worktrees
-  const branches = git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+  // short 는 같은 이름의 태그가 있으면 heads/ 를 붙인다
+  const branches = git(repo, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads")
   if (branches.code !== 0) return { ok: false, reason: "로컬 브랜치 목록을 읽지 못했다" }
 
   const bases = lookupOf(repo).openBases()
@@ -297,7 +304,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       }
 
       if (path && !existsSync(path)) {
-        checks.changes = unknown("워크트리 폴더가 없다")
+        checks.changes = unknown("워크트리 폴더가 없다. git worktree prune 을 실행한다")
         settle()
         continue
       }
@@ -309,7 +316,9 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       const at = git(repo, "log", "-1", "--format=%ct", tip)
       target.lastCommitAt = at.code === 0 && Number(at.out) ? new Date(Number(at.out) * 1000).toISOString() : null
 
-      const marks: string[] = [tip]
+      const hash = createHash("sha256")
+      const mark: Mark = (value) => void hash.update(value).update("\0")
+      mark(tip)
       if (!path) {
         checks.terminals = checks.processes = checks.containers = checks.changes = checks.ignored = PASS
         checks.nested = rebasing.has(branch) ? block("이 브랜치를 rebase 중인 워크트리가 있다") : PASS
@@ -334,7 +343,9 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         const ignored = settings.ok ? classifyIgnored({ worktree: path, main: main.path, rebuildable: rebuildableOf(settings.value) }) : ({ ok: false, reason: settings.reason } as const)
         target.keptIgnored = ignored.ok ? ignored.keep : []
         checks.ignored = !ignored.ok ? unknown(ignored.reason) : ignored.keep.length ? block(`남길 무시 파일 ${ignored.keep.length}개`) : PASS
-        marks.push(status.stdout, ...[...entries.map((e) => e.path), ...hidden, ...target.keptIgnored].flatMap((rel) => stamp(path, rel)))
+        mark(status.stdout)
+        const rebuildable = new Set([...REBUILDABLE_DIRS, ...(settings.ok ? rebuildableOf(settings.value) : [])])
+        for (const list of [entries.map((e) => e.path), hidden, target.keptIgnored]) for (const rel of list) stamp(path, rel, rebuildable, mark)
 
         // 사용 중
         checks.nested = worktrees.some((tree) => tree.path !== path && inside(tree.path, path)) ? block("안에 다른 워크트리가 있다") : PASS
@@ -347,15 +358,22 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         }
       }
       const mineStash = stashes()
-      if (mineStash.ok) marks.push(...mineStash.value.filter((title) => stashOf(title, branch)))
-      target.fingerprint = createHash("sha256").update(JSON.stringify(marks)).digest("hex").slice(0, 16)
+      if (mineStash.ok) for (const title of mineStash.value) if (stashOf(title, branch)) mark(title)
+      target.fingerprint = hash.digest("hex").slice(0, 16)
       settle()
     } catch (e) {
-      checks.changes = unknown(`확인하지 못했다 (${(e as Error).message.split("\n")[0]})`)
+      fail(checks, unknown(`확인하지 못했다 (${(e as Error).message.split("\n")[0]})`))
       settle()
     }
   }
   return { ok: true, targets }
+}
+
+// 이미 확인한 값(특히 남은 작업)은 덮지 않고, 아직 못 읽은 확인에 실패를 넣는다. 모두 읽었으면 통과 하나를 바꾼다
+function fail(checks: Checks, failed: Check): void {
+  const names = Object.keys(CHECKS) as CheckName[]
+  const slot = names.find((name) => !checks[name]) ?? names.find((name) => checks[name]?.state === "pass")
+  if (slot) checks[slot] = failed
 }
 
 function attemptSync<T>(read: () => T): { ok: true; value: T } | { ok: false; reason: string } {
@@ -387,25 +405,31 @@ function launchWaitCheck(repo: string, path: string | null, branch: string, wait
   return PASS
 }
 
+// PR 을 찾을 head 이름. upstream 이 기준이나 release 브랜치인 작업 브랜치는 그 이름의 PR 이 자기 것이 아니다
+export function ownCandidates(repo: string, base: string, branch: string): [string, boolean][] {
+  return prCandidates(repo, branch).filter(([name]) => name === branch || (name !== base && !name.startsWith("release/")))
+}
+
+// 그 PR 을 이 브랜치의 것으로 셀지. fork 의 PR 은 세지 않고, 확실하지 않은 이름은 끝 커밋이 조상 관계일 때만 센다
+export function countsAsOwn(repo: string, tip: string, pr: Pr, exact: boolean): boolean {
+  if (truthy(pr.isCrossRepository)) return false
+  const head = truthy(pr.headRefOid) ? String(pr.headRefOid) : ""
+  if (head && git(repo, "cat-file", "-e", `${head}^{commit}`).code !== 0) git(repo, "fetch", "-q", "origin", `refs/pull/${pr.number}/head`)
+  const ancestor = (a: string, b: string) => git(repo, "merge-base", "--is-ancestor", a, b).code === 0
+  return exact || (head !== "" && (ancestor(tip, head) || ancestor(head, tip)))
+}
+
 // 그 브랜치의 PR 을 찾는다. upstream, branch.<b>.merge, 로컬 이름은 커밋이 달라도 세고, 이름 변형은 끝 커밋이 조상 관계일 때만 센다
 function openPrCheck(repo: string, base: string, branch: string, tip: string, basesUnknown: boolean): { check: Check; prs: Pr[]; failed: boolean } {
   const prs: Pr[] = []
   let failed = basesUnknown
-  const ancestor = (a: string, b: string) => git(repo, "merge-base", "--is-ancestor", a, b).code === 0
-  for (const [name, exact] of prCandidates(repo, branch)) {
-    // upstream 이 기준이나 release 브랜치인 작업 브랜치는 그 이름의 PR 이 자기 것이 아니다
-    if (name !== branch && (name === base || name.startsWith("release/"))) continue
+  for (const [name, exact] of ownCandidates(repo, base, branch)) {
     const listed = prList(repo, name)
     if (!listed.ok) {
       failed = true
       continue
     }
-    for (const pr of listed.prs) {
-      if (truthy(pr.isCrossRepository)) continue
-      const head = truthy(pr.headRefOid) ? String(pr.headRefOid) : ""
-      if (head && git(repo, "cat-file", "-e", `${head}^{commit}`).code !== 0) git(repo, "fetch", "-q", "origin", `refs/pull/${pr.number}/head`)
-      if (exact || (head && (ancestor(tip, head) || ancestor(head, tip)))) prs.push(pr)
-    }
+    for (const pr of listed.prs) if (countsAsOwn(repo, tip, pr, exact)) prs.push(pr)
   }
   const open = prs.find((pr) => pr.state === "OPEN")
   return { check: open ? block(`열린 PR #${open.number}`) : failed ? unknown("PR 조회 실패") : PASS, prs, failed }

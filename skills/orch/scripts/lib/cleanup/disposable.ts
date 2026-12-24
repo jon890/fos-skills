@@ -9,7 +9,7 @@ import { git } from "../git.ts"
 
 // 다시 만들 수 있는 산출물. 폴더는 git 이 그 폴더 자체를 무시할 때만 버린다
 export const REBUILDABLE_DIRS = ["node_modules", ".venv", ".gradle", "build", "dist", "out", "target", ".next", "coverage", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"]
-const REBUILDABLE_FILE = /^\.DS_Store$|\.pyc$|\.tsbuildinfo$/
+export const REBUILDABLE_FILE = /^\.DS_Store$|\.pyc$|\.tsbuildinfo$/
 // orch 가 워크트리에 쓰는 지시서. 원본이 orch 루트에 있어 버려도 된다
 const ORCH_SPEC = /^\.orch\/worker-specs\/(?:spec-common\.md$|[0-9a-f]{12}\/)/
 

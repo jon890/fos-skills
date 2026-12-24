@@ -41,7 +41,8 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
       lead.push(flag, value)
       if (flag === "-C") cwd = isAbsolute(value) ? value : join(cwd, value)
     }
-    const passed = () => base([...lead, ...rest.filter((a) => a !== "--ignore-submodules=none")], call)
+    // 가짜는 refs/heads 의 lstrip=2 를 모른다. 태그가 없는 가짜에서는 short 와 같다
+    const passed = () => base([...lead, ...rest.filter((a) => a !== "--ignore-submodules=none").map((a) => a.replace("%(refname:lstrip=2)", "%(refname:short)"))], call)
     const [command, verb] = rest
 
     if (command === "stash" && verb === "list") return ok(state.stashes.map((title) => `${title}\n`).join(""))

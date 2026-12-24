@@ -63,6 +63,13 @@ describe("주인 없는 대상의 기록", () => {
     assert.deepEqual(entry.reasons, ["keep"])
   })
 
+  test("알림 대상의 지문을 읽지 못한 확인은 첫 시각을 새로 잡지 않는다", () => {
+    const old = run({}, START, START + MINUTE, target("notify"))
+    const entry = updateEntries(old, [target("notify", { fingerprint: "" }, true)], START + 2 * MINUTE).entries["/w/a"]
+    assert.equal(entry.first_seen, old["/w/a"].first_seen)
+    assert.equal(entry.fingerprint, "f1")
+  })
+
   test("루프가 멈췄다 다시 돌면 1시간이 지나기 전에는 지울 예정을 적지 않는다", () => {
     const old = run({}, START, START + MINUTE)
     const back = START + GRACE_MS + 3 * STALL_MS
