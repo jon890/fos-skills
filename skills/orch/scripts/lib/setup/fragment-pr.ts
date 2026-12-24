@@ -37,7 +37,8 @@ type Target = { copy: Copy; edit: Edit; digest: string }
 type Pr = { number: number; state: string; title: string; body: string; url: string; base: string; marks: Map<string, string> }
 export type FragmentPrResult = { action: "opened" | "updated" | null; pr: number | null; url: string; names: string[]; holds: string[] }
 
-const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim().slice(0, 200)
+// GitHub 규칙 위반은 안내 주소 뒤에 어긴 규칙을 적어 200자로는 이유가 잘린다
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim().slice(0, 500)
 const short = (sha: string): string => sha.slice(0, 7)
 const unique = (names: string[]): string[] => [...new Set(names)].sort()
 
@@ -52,6 +53,16 @@ function ghReason(failure: GhFailure): string {
   const command = failure.command.split(" ").slice(0, 3).join(" ")
   const stderr = failure.stderr.replace(/^Warning: \d+ uncommitted changes?$/gm, "")
   return oneLine(failureText({ ...failure, command, stderr })).replace(/:$/, "")
+}
+
+// 원격이 push 를 거절한 이유. 커밋은 틱마다 새로 만들어 SHA 가 다르므로 지워야 같은 이유가 같은 글이 된다. 진행률 줄도 뺀다
+function pushReason(pushed: RunResult, commit: string): string {
+  const answer = pushed.stderr
+    .split(/[\r\n]+/)
+    .filter((line) => !/^remote: [^:]+:\s+\d+% \(/.test(line))
+    .join("\n")
+    .replace(/\b[0-9a-f]{7,64}\b/g, (word) => (word.length >= 40 || commit.startsWith(word) ? "<커밋>" : word))
+  return oneLine(answer) || `종료 코드 ${pushed.code}`
 }
 
 function treeEntries(repo: string, commit: string, paths: string[]): Map<string, { mode: string; sha: string }> {
@@ -227,7 +238,7 @@ function repoRef(repo: string): RepoRef {
 function push(repo: string, commit: string): void {
   const pushed = git(repo, ["push", "origin", `${commit}:refs/heads/${FRAGMENT_BRANCH}`], NETWORK)
   // 응답만 잃었을 수 있어 원격의 head 로 확인한다. 다른 맥이 먼저 push 했으면 여기서 멈추고 다음 틱이 다시 본다
-  if (pushed.code !== 0 && remoteHead(repo, FRAGMENT_BRANCH) !== commit) throw new Hold(`갱신 브랜치를 push 하지 못했다: ${oneLine(pushed.stderr)}`)
+  if (pushed.code !== 0 && remoteHead(repo, FRAGMENT_BRANCH) !== commit) throw new Hold(`갱신 브랜치를 push 하지 못했다: ${pushReason(pushed, commit)}`)
 }
 
 function sync(repo: string, base: string, sources: string, holds: string[]): Omit<FragmentPrResult, "holds"> {
