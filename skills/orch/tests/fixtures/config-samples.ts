@@ -32,6 +32,10 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
       good: [[], [{ when: { label: '검사:전체', paths: ['web/**'] }, require: ['e2e-tests'] }], [{ when: { paths: 'e2e/**' }, require: 'e2e-tests' }]],
       bad: [{}, 'x', [{}], [{ when: {}, require: 'a' }], [{ when: { label: '' }, require: 'a' }], [{ when: { label: 'a' }, require: [] }], [{ when: { paths: [] }, require: 'a' }], [{ when: { label: 'a' }, require: 'b', x: 1 }]],
     },
+    verification_carry_over: {
+      good: [{ enabled: false }, { enabled: true, reverify_paths: ['src/auth/**'] }, { enabled: true, reverify_paths: 'src/pay/**', reverify_labels: ['security'] }],
+      bad: [true, [], {}, { enabled: true }, { enabled: 'true', reverify_paths: 'a/**' }, { enabled: true, reverify_paths: [] }, { enabled: true, reverify_paths: '/a/**' }, { enabled: true, reverify_paths: 'a/**', reverify_labels: [] }, { enabled: true, reverify_paths: 'a/**', x: 1 }],
+    },
     hold_check: { good: ['merge-hold', '', null, 1], bad: [] },
     bot_prs: {
       good: [[{ author: 'app/release-bot', head: 'release-*', after_min: 60 }], [{ author: 'bot[bot]', head: 'bump' }, { author: 'b', head: '*', after_min: 0 }]],

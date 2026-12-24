@@ -3,7 +3,7 @@
 
 import { readKeys } from "./config-zone.ts"
 import type { Config } from "./config.ts"
-import type { RequiredRule } from "./config-keys.ts"
+import type { RequiredRule, VerificationCarryOver } from "./config-keys.ts"
 
 // queue.allow_no_checks. 없으면 false 이고 참거짓이 아니면 ConfigError 다
 export function allowNoChecksOf(config: Config): boolean {
@@ -18,4 +18,9 @@ export function blockSkippedRequiredOf(config: Config): boolean {
 // queue.required_rules. 없으면 빈 목록이고 꼴이 틀리면 ConfigError 다
 export function requiredRulesOf(config: Config): RequiredRule[] {
   return readKeys(config, "queue", ["required_rules"]).required_rules ?? []
+}
+
+// queue.verification_carry_over. 없거나 끄면 null 이고, 꼴이 틀리거나 경로 없이 켜면 ConfigError 다
+export function verificationCarryOverOf(config: Config): VerificationCarryOver | null {
+  return readKeys(config, "queue", ["verification_carry_over"]).verification_carry_over ?? null
 }

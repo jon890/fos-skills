@@ -267,6 +267,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     allow_no_checks: null,
     block_skipped_required: null,
     required_rules: null,
+    verification_carry_over: null,
     auto_merge: null,
     auto_review: REVIEW_JUDGE,
     hold_check: null,
