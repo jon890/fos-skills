@@ -58,13 +58,24 @@ export class PrLookup {
 
   private repoTarget(): { host: string; owner: string; name: string } | null {
     if (this.target !== undefined) return this.target
-    // GH_REPO 가 있으면 pr view 와 pr list 는 그 저장소를 보고 repo view 는 무시한다. 다른 저장소를 묶어 읽지 않게 하나씩 읽는다
-    if (process.env.GH_REPO) return (this.target = null)
-    const view = jsonResult<{ url?: unknown }>(github().repos.info(null, "url", { cwd: this.repo }))
-    const found = view.ok && isObject(view.data) && typeof view.data.url === "string" ? apiTarget(view.data.url) : null
+    const found = this.givenRepo() ?? this.viewedRepo()
     const [owner, name] = found ? found.slug.split("/") : []
     this.target = found && owner && name ? { host: found.host, owner, name } : null
     return this.target
+  }
+
+  // GH_REPO 가 있으면 pr view 와 pr list 는 그 저장소를 보고 repo view 는 무시한다. 묶음도 같은 저장소를 읽는다. 꼴은 [호스트/]주인/이름이나 주소다
+  private givenRepo(): { host: string; slug: string } | null {
+    const given = process.env.GH_REPO
+    if (!given) return null
+    return apiTarget(given.split("/").length === 2 ? `${process.env.GH_HOST || "github.com"}/${given}` : given)
+  }
+
+  private viewedRepo(): { host: string; slug: string } | null {
+    // 읽지 못하는 꼴의 GH_REPO 면 다른 저장소를 읽지 않게 하나씩 읽는 길로 보낸다
+    if (process.env.GH_REPO) return null
+    const view = jsonResult<{ url?: unknown }>(github().repos.info(null, "url", { cwd: this.repo }))
+    return view.ok && isObject(view.data) && typeof view.data.url === "string" ? apiTarget(view.data.url) : null
   }
 
   // 아직 읽지 않은 이름을 묶어 읽는다. 읽지 못한 이름은 남겨 두고 list 가 이름마다 읽는다

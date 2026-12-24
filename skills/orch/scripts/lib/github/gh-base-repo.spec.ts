@@ -1,5 +1,6 @@
 // 하루 기억하는 저장소 주소를 gh 의 기준 저장소가 바뀌면 다시 읽는지 본다. 실제 gh 와 git 은 부르지 않는다
 import assert from "node:assert/strict"
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { TestContext } from "node:test"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
@@ -19,6 +20,7 @@ function setup(t: TestContext) {
     ORCH_GH_CACHE: "1",
     ORCH_GH_CACHE_TTL_SECONDS: undefined,
     GH: undefined,
+    GH_CONFIG_DIR: join(repo, "gh-config"),
   }
   let calls = 0
   set.GH = fakeCommand(join(repo, "gh"), () => ({ stdout: String(++calls) }))
@@ -39,7 +41,7 @@ function setup(t: TestContext) {
       () => gh(["repo", "view", "--json", fields], { cwd: repo }).stdout,
     )
   }
-  return { view }
+  return { view, config: join(repo, "gh-config") }
 }
 
 test("원격 설정이 그대로면 저장소 주소를 다시 묻지 않는다", (t) => {
@@ -61,4 +63,16 @@ test("원격 설정을 읽지 못하면 저장소 주소를 기억하지 않고 
   const broken = { code: 128, stderr: "fatal: bad config line 1\n" }
   assert.equal(view(broken), "1")
   assert.equal(view(broken), "2")
+})
+
+test("다른 호스트에 로그인해 로그인 파일이 바뀌면 저장소 주소를 다시 묻는다", (t) => {
+  const { view, config } = setup(t)
+  const both = { stdout: ORIGIN + UPSTREAM }
+  mkdirSync(config)
+  writeFileSync(join(config, "hosts.yml"), "")
+  utimesSync(join(config, "hosts.yml"), 1, 1)
+  assert.equal(view(both), "1")
+  assert.equal(view(both), "1")
+  utimesSync(join(config, "hosts.yml"), 2, 2)
+  assert.equal(view(both), "2")
 })

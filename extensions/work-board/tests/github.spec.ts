@@ -47,6 +47,7 @@ function fixture(t: TestContext) {
     const sub = argv.slice(3).join(" ")
     if (sub === "rev-parse --path-format=absolute --git-common-dir") return answer({ stdout: `${join(dir, ".git")}\n` })
     if (sub === "remote get-url origin") return answer({ stdout: "https://example.invalid/o/r.git\n" })
+    if (sub.startsWith("config --get-regexp ")) return answer({ stdout: "remote.origin.url https://example.invalid/o/r.git\n" })
     return answer({ code: 128, stderr: "fatal: 가짜 git" })
   }
   const worktree = (name: string) => {

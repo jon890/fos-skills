@@ -131,10 +131,10 @@ export function gh(args: string[], opts: GhOptions = {}): GhResult {
   return ghDirect(args, opts)
 }
 
-// gh 가 기준 저장소를 고를 때 보는 원격 주소와 `gh repo set-default` 의 값. upstream 을 더하거나 기준을 바꾸면 달라진다.
+// gh 가 기준 저장소를 고를 때 보는 원격 주소, `gh repo set-default` 의 값, 주소를 바꿔 쓰는 insteadOf 설정. upstream 을 더하거나 기준을 바꾸면 달라진다.
 // 맞는 값이 없으면 git 은 출력 없이 1 로 끝난다. 읽지 못하면 null 이다
 function baseRemotes(repo: string): string | null {
-  const read = git(repo, ["config", "--get-regexp", "^remote\\..*\\.(url|gh-resolved)$"])
+  const read = git(repo, ["config", "--get-regexp", "^(remote\\..*\\.(url|gh-resolved)|url\\..*\\.insteadof)$"])
   return read.code === 0 || (read.code === 1 && !read.stderr.trim()) ? read.stdout : null
 }
 
@@ -161,7 +161,8 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
     process.env.GITHUB_ENTERPRISE_TOKEN,
     // 브랜치에서 PR 을 추론하는 호출은 다른 워크트리와 섞지 않는다.
     args[0] === "pr" && ["view", "checks"].includes(args[1]) && (!args[2] || args[2].startsWith("-")) ? repo : null,
-    ...(remotes ? [remotes] : []),
+    // gh 는 로그인한 호스트의 원격만 후보로 보므로 로그인이 바뀐 것도 넣는다
+    ...(remotes ? [remotes, machineAccountKey(process.env)] : []),
   ]
   const env = { ...(opts.host ? { GH_HOST: opts.host } : {}), ...(opts.repoFromCwd ? { GH_REPO: undefined } : {}), ORCH_GH_BUDGET_PARENT: String(process.pid) }
   const host = networkHost(args, opts, context.origin)
