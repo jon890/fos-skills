@@ -180,7 +180,8 @@ test("공개 검사에 걸린 후보와 원본 문서 후보만 값 없는 사�
   )
 })
 
-type CardState = { approval: Approval | null; adds: number; consumed: number[] }
+// past 는 새 카드로 바뀐 옛 카드다. 열려 있던 카드만 replaced 가 되고 답한 카드는 그 답을 갖는다
+type CardState = { approval: Approval | null; adds: number; consumed: number[]; past?: Approval[] }
 
 function ports(card: CardState, over: Partial<ReviewPorts> = {}): ReviewPorts {
   return {
@@ -190,6 +191,7 @@ function ports(card: CardState, over: Partial<ReviewPorts> = {}): ReviewPorts {
     addCard: async ({ id, preview }) => {
       card.adds += 1
       const version = card.adds
+      if (card.approval) card.past = [...(card.past ?? []), card.approval.state === "open" ? { ...card.approval, state: "replaced" } : card.approval]
       card.approval = {
         id,
         version,
@@ -214,6 +216,12 @@ function ports(card: CardState, over: Partial<ReviewPorts> = {}): ReviewPorts {
       return { version }
     },
     card: () => card.approval,
+    cardAt: (_id, version) => [card.approval, ...(card.past ?? [])].find((e) => e?.version === version) ?? null,
+    cancel: async (_id, reason) => {
+      if (card.approval?.state !== "open") return "열린 대기가 없다"
+      card.approval = { ...card.approval, state: "cancelled", reason }
+      return null
+    },
     consume: async (_id, version) => {
       card.consumed.push(version)
       if (card.approval) card.approval = { ...card.approval, state: "used" }
@@ -557,14 +565,155 @@ for (const [state, over, why] of [
   })
 }
 
-test("어긋난 카드를 새로 올리기 전에 사용자가 거절하면 새 카드를 올리지 않는다", async () => {
+// 옛 카드에 할 수 있는 답과, 그 답이 로그에 남는 줄
+const ANSWERS = [
+  ["declined", { note: "공개하지 않는다" }, /^KNOWLEDGE-PUBLIC-CLOSED \S+ v1 거절됨: 공개하지 않는다/],
+  ["cancelled", { reason: "거뒀다" }, /^KNOWLEDGE-PUBLIC-CLOSED \S+ v1 취소됨: 거뒀다/],
+  ["revise", { note: "제목을 고친다" }, /^KNOWLEDGE-PUBLIC-REVISE \S+ 제목을 고친다$/],
+] as const
+
+for (const [state, over, said] of ANSWERS) {
+  // 고쳐 달라는 답은 고칠 때까지 회차마다 알린다
+  const later = (lines: string[]) => (state === "revise" ? assert.match(lines.join("\n"), said) : assert.deepEqual(lines, []))
+
+  test(`어긋난 카드를 새로 올리기 전에 ${state} 로 답하면 새 카드를 올리지 않는다`, async () => {
+    const t = await openCard()
+    t.tamper()
+    await t.tick()
+    t.answer(state, over)
+    assert.match((await t.tick()).join("\n"), said)
+    later(await t.tick())
+    // 닫힌 카드는 7일 뒤 지워진다
+    t.card.approval = null
+    assert.deepEqual(await t.tick(), [])
+    assert.equal(t.card.adds, 1)
+  })
+
+  test(`새 카드의 미리보기를 만드는 동안 ${state} 로 답하면 새 카드를 올리지 않는다`, async () => {
+    const t = await openCard()
+    t.tamper()
+    await t.tick()
+    const preview: ReviewPorts["preview"] = (input) => (t.answer(state, over), ports(t.card).preview(input))
+    assert.match((await t.tick({ preview })).join("\n"), said)
+    later(await t.tick())
+    assert.equal(t.card.adds, 1)
+  })
+
+  test(`새 카드를 올리는 동안 ${state} 로 답하면 올린 카드를 거두고 그 답을 따른다`, async () => {
+    const t = await openCard()
+    t.tamper()
+    await t.tick()
+    const addCard: ReviewPorts["addCard"] = (input) => (t.answer(state, over), ports(t.card).addCard(input))
+    assert.match((await t.tick({ addCard })).join("\n"), said)
+    assert.deepEqual([t.card.approval?.version, t.card.approval?.state], [2, "cancelled"])
+    later(await t.tick())
+    // 옛 카드의 기록이 지워져도 다시 올리지 않는다
+    t.card.past = []
+    assert.deepEqual(await t.tick(), [])
+    assert.equal(t.card.adds, 2)
+  })
+
+  test(`${state} 로 답한 뒤 올라온 카드를 거두지 못하면 그 승인을 쓰지 않고 다음 회차에 다시 거둔다`, async () => {
+    const t = await openCard()
+    t.tamper()
+    await t.tick()
+    const cancel: ReviewPorts["cancel"] = async () => "worker 판정 실패"
+    const addCard: ReviewPorts["addCard"] = (input) => (t.answer(state, over), ports(t.card).addCard(input))
+    assert.match((await t.tick({ addCard, cancel })).join("\n"), /카드 v2 를 거두지 못했다: worker 판정 실패/)
+    const open = t.card.approval!
+    t.answer("approved")
+    await t.tick({ cancel })
+    assert.deepEqual(t.card.consumed, [])
+    assert.equal(t.bundle().publish, null)
+    t.card.approval = open
+    updateStore(repo, (s) => void Object.assign(s.bundles[t.key].draft!, { retract: 2 }))
+    await t.tick()
+    assert.equal(t.card.approval?.state, "cancelled")
+    assert.equal(t.card.adds, 2)
+  })
+}
+
+test("새 카드를 올린 직후 끊겨도 옛 카드의 답을 따르고 남은 새 카드를 거둔다", async () => {
   const t = await openCard()
   t.tamper()
   await t.tick()
+  const addCard: ReviewPorts["addCard"] = async (input) => {
+    t.answer("declined", { note: "공개하지 않는다" })
+    await ports(t.card).addCard(input)
+    throw new Error("끊김")
+  }
+  assert.match((await t.tick({ addCard })).join("\n"), /처리하다 오류가 났다: 끊김/)
+  await t.tick()
+  assert.equal(t.card.approval?.state, "cancelled")
+  assert.equal(t.card.adds, 2)
+})
+
+test("거절 신호를 보내지 못해 답이 되돌려지면 새 카드를 다시 올린다", async () => {
+  const t = await openCard()
+  t.tamper()
+  await t.tick()
+  t.answer("declined")
+  await t.tick()
+  t.answer("open")
+  await t.tick()
+  assert.equal(t.card.adds, 2)
+  t.answer("approved")
+  await t.tick()
+  assert.deepEqual(t.card.consumed, [2])
+})
+
+// 묶음 둘. 앞 묶음은 거절했고 뒤 묶음은 승인했다
+async function twoBundles() {
+  const t = await openCard()
   t.answer("declined", { note: "공개하지 않는다" })
-  assert.match((await t.tick()).join("\n"), /^KNOWLEDGE-PUBLIC-CLOSED \S+ v1 거절됨: 공개하지 않는다/)
+  const other = join(sandbox, "blog")
+  mkdirSync(join(other, ".git"), { recursive: true })
+  const from = payload([cand("b", { topic: "다른 설정" })])
+  updateStore(repo, (s) => registerRequest(s, { number: 8, payload: { ...from, source: { repo: other, run: "run_o" } }, excluded: {} }))
+  const key = Object.keys(readStore(repo).bundles).find((k) => k !== t.key)!
+  draftAll(ctx(), { ok: true, commit: BASE, branch: "main", files: [] }, [])
+  confirmDraft(repo, shortId(key), { by: "원고 확인 담당", note: "공식 문서를 확인했다" }, "2026-12-16T01:00:00Z")
+  const second: CardState = { approval: null, adds: 0, consumed: [] }
+  await cardAll(ctx(), ports(second), [])
+  second.approval = { ...second.approval!, state: "approved" }
+  return { t, key, both: { card: (id: string) => (id === cardId(key) ? second.approval : t.card.approval) } }
+}
+
+test("한 묶음이 예외로 끝나도 다른 묶음의 거절 이유가 로그에 남고 되풀이하지 않는다", async () => {
+  const { t, key, both } = await twoBundles()
+  const boom: Partial<ReviewPorts> = {
+    ...both,
+    consume: async () => {
+      throw new Error("승인 파일 오류")
+    },
+  }
+  const first = (await t.tick(boom)).join("\n")
+  assert.match(first, /KNOWLEDGE-PUBLIC-CLOSED \S+ v1 거절됨: 공개하지 않는다/)
+  assert.ok(first.includes(`KNOWLEDGE-PUBLIC-WAIT ${shortId(key)} 처리하다 오류가 났다: 승인 파일 오류`))
+  assert.doesNotMatch((await t.tick(boom)).join("\n"), /KNOWLEDGE-PUBLIC-CLOSED/)
+})
+
+test("거절 이유를 로그에 쓰지 못하고 끊기면 다음 회차에 다시 알린다", async () => {
+  const t = await openCard()
+  t.answer("declined", { note: "공개하지 않는다" })
+  const cut = (line: string) => {
+    if (line.includes("CLOSED")) throw new Error("끊김")
+  }
+  await publicTick({ ...ctx(), ports: ports(t.card), log: cut }).catch(() => {})
+  assert.match((await t.tick()).join("\n"), /^KNOWLEDGE-PUBLIC-CLOSED /)
   assert.deepEqual(await t.tick(), [])
-  assert.equal(t.card.adds, 1)
+})
+
+test("뒤 단계가 예외로 끝나도 앞에서 만든 줄은 로그에 남는다", async () => {
+  const t = await openCard()
+  mkdirSync(join(repo, ".orch/state/requests"), { recursive: true })
+  writeFileSync(join(repo, ".orch/state/requests/R9.json"), JSON.stringify(record(payload([cand("z")]), { id: "R9", number: 9, state: "held" })))
+  const base: ReviewPorts["base"] = () => {
+    throw new Error("끊김")
+  }
+  const logged: string[] = []
+  await assert.rejects(publicTick({ ...ctx(), ports: ports(t.card, { base }), log: (line) => void logged.push(line) }), /끊김/)
+  assert.match(logged.join("\n"), /^KNOWLEDGE-PUBLIC-HOLD R9 /)
 })
 
 test("거절한 원고에서 후보를 빼면 남은 후보로 새 버전의 카드가 올라온다", async () => {
