@@ -88,6 +88,7 @@ test("실제 진입점으로 두 저장소를 모아 중앙값·평균·요청�
       stopped_mean: null,
       output_tokens_median: 200_000,
       estimated_cost_usd_median: 5.025,
+      estimated_cost_missing: { "토큰 기록 없음": 1 },
       first_dispatch_samples: 3,
       retried_pr_ratio: 0,
     },
@@ -136,9 +137,50 @@ test("단가표의 모델 id를 읽고 표에 없는 모델과 단가표 부재�
     .split("\n")[0]
     .split("|")
     .map((cell) => cell.trim())
-  assert.equal(full.stdout.trim().split("\n")[2].split("|")[head.indexOf("비용 추정 중앙($)")].trim(), "")
+  assert.equal(full.stdout.trim().split("\n")[2].split("|")[head.indexOf("비용 추정 중앙($)")].trim(), "단가 없음 1건")
   const other = modelPrices([{ model: "gpt-6.1-sol", input: 3, output: 15, cache_read: 0.15, cache_write: null, checked: "2026-12-23", source: "테스트" }])
   assert.equal(reportRows([record(1)], other)[0].estimated_cost_usd_median, 4.575)
+})
+
+test("비용 칸은 모두 계산하면 값, 일부면 값과 빠진 건수, 하나도 못 하면 단가 없음·토큰 기록 없음을 보인다", async () => {
+  const unpriced = (pr: number, task_row: string) => {
+    const r = record(pr, { task_row })
+    r.dispatches[0].effective = { ...sol, model: "unknown" }
+    return r
+  }
+  // 단가 없는 모델과 토큰 없는 PR 이 한 행에 모이면 두 이유를 함께 낸다
+  const both = unpriced(6, "both")
+  const a = repo("a", [
+    record(1, { task_row: "all" }),
+    record(2, { task_row: "partial" }),
+    record(3, { task_row: "partial", tokens: null }),
+    unpriced(4, "no-price"),
+    record(5, { task_row: "no-tokens", tokens: null }),
+    both,
+    { ...unpriced(7, "both"), tokens: null },
+  ])
+  const full = await cli(["--repo", a, "--full"])
+  assert.equal(full.status, 0, full.stderr)
+  const lines = full.stdout
+    .trim()
+    .split("\n")
+    .map((line) => line.split("|").map((cell) => cell.trim()))
+  const column = (title: string) => lines[0].indexOf(title)
+  const costs = Object.fromEntries(lines.slice(2).map((cells) => [cells[column("지침 행")], cells[column("비용 추정 중앙($)")]]))
+  assert.deepEqual(costs, {
+    all: "3.05",
+    partial: "3.05 (토큰 기록 없음 1건 제외)",
+    "no-price": "단가 없음 1건",
+    "no-tokens": "토큰 기록 없음 1건",
+    both: "단가 없음 1건, 토큰 기록 없음 1건",
+  })
+  const json = JSON.parse((await cli(["--repo", a, "--json"])).stdout) as Array<{ task_row: string; estimated_cost_usd_median: number | null; estimated_cost_missing: object }>
+  const partial = json.find((row) => row.task_row === "partial")!
+  assert.equal(partial.estimated_cost_usd_median, 3.05)
+  assert.deepEqual(partial.estimated_cost_missing, { "토큰 기록 없음": 1 })
+  assert.deepEqual(json.find((row) => row.task_row === "all")!.estimated_cost_missing, {})
+  const compared = await cli(["--repo", a, "--compare", "--full"])
+  assert.match(compared.stdout, /\| 3\.05 \(토큰 기록 없음 1건 제외\) \|/)
 })
 
 test("Claude 캐시 읽기와 5분 쓰기 배수를 쓴다", () => {
