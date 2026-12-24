@@ -15,7 +15,7 @@
 //                      「보드」 발견(붙일 보드 항목을 정하지 못함)은 넘기지 못한다(1-1)
 //     --task           같은 Task 다시 띄우기. failed/blocked 는 --retry-of 를 함께 주고 ready 는 생략한다.
 //                      워크트리는 이전 이력에서 읽는다. 이력 도입 전 기록은 launched-workers 에서 읽는다
-//     --repo, --name   새 워크트리를 make-worktree 로 만든다. --base, --resume-remote 는 make-worktree 에 넘긴다.
+//     --repo, --name   새 워크트리를 make-worktree 로 만든다. --base(없으면 지시서의 pr_base), --resume-remote 는 make-worktree 에 넘긴다.
 //                      지시서 브랜치가 origin 에 있는지와 --resume-remote 가 어긋나면 대기열에 넣기 전에 고칠 명령과 함께 거부한다
 //     --worktree       기존 워크트리(`path:` 접두를 받는다). 그 경로에 터미널이 남아 있으면 목록을 보이고 거부한다.
 //                      같은 워크트리에 이어 띄우면 앞 세션이 닫히지 않고 쌓인다. --terminal 로 이어 쓰는 터미널은 세지 않는다.
@@ -95,7 +95,7 @@
 //        막을 발견이 모두 단계 불일치이고 itemFinishRunning 이 참이면 발견 줄을 내지 않고 대기열에 넣은 뒤 0 으로 끝난다. 자리는 잡지 않는다.
 //        --preflight 와 원격 띄우기는 그 경우에도 5 다. 정리가 돌지 않으면 발견 줄이 정리가 끝났는지 확인하라고 안내한다.
 //        활성 지시서를 읽지 못하면 경고하고 이 지시서 하나만 검사한다. spec-lint 가 1 이 아닌 코드로 끝나도(저장소를 읽지 못함 같은 것) 경고만 하고 진행한다
-//        --base(없으면 origin/HEAD 의 브랜치)를 spec-lint 의 --base 로 넘긴다. 「할 일」 첫 줄의 상대경로 스펙은 worker 가 시작할 곳에서 읽는다.
+//        --base(없으면 지시서의 pr_base, 그것도 없으면 origin/HEAD 의 브랜치)를 spec-lint 의 --base 로 넘긴다. 「할 일」 첫 줄의 상대경로 스펙은 worker 가 시작할 곳에서 읽는다.
 //        새 워크트리면 origin/<base>, --resume-remote 면 --spec-ref origin/<지시서 브랜치>, --worktree 면 --spec-root <그 워크트리> 다.
 //        첫 줄 검사(spec-lint 의 「루프」)에 걸려도 같은 5 다. 확인받은 스펙 없이 기능 worker 를 띄우지 않게 한다
 //        지시서에 보드 항목 id 가 없는데 붙일 항목을 찾지 못해도(spec-lint 의 「보드」) 같은 5 다. --worktree 면 그 워크트리를 --worktree 로 넘긴다
@@ -114,7 +114,7 @@
 //            PR 전 검증의 대상 브랜치나 커밋이 원격에 없거나 원격을 읽지 못하면 등록하지 않고 띄우지 않는다.
 //        등록하지 못하면 띄우지 않고 1 로 끝난다. 검증 worker 가 뜨면 담당자로 적는다. --preflight 는 등록하지 않는다.
 //     1-2. 지시서에 `번호 예약:` 줄(lib/spec/spec-reserve.ts)이 있으면 줄마다 reserve-migration(`orch queue reserve`)을
-//        --branch <지시서의 첫 브랜치 줄> --kind --module --name 으로 부르고(--base 는 넘긴다), 받은 번호를 지시서의 예약 블록에 적는다.
+//        --branch <지시서의 첫 브랜치 줄> --kind --module --name 으로 부르고(--base 나 지시서의 pr_base 는 넘긴다), 받은 번호를 지시서의 예약 블록에 적는다.
 //        줄마다 `RESERVED-FOR-SPEC <종류> <모듈> <label> <경로>` 를 낸다. 같은 브랜치, 모듈, 이름이면 다시 띄워도 같은 번호다(reused).
 //        줄 꼴이 틀리거나 브랜치 줄이 없거나 예약이 2(사용법 오류, 모르는 모듈 같은 것)로 끝나면 워크트리를 만들기 전에 2 로 멈춘다.
 //        1(조회 실패)이나 4(잠금)면 경고만 내고 그 줄은 적지 않는다. worker 가 공통 지시서대로 직접 예약한다.
@@ -197,7 +197,7 @@
 //
 // 이벤트 입력(lib/coordinator/events.ts 머리 주석의 「이벤트별 필드」):
 //     repo     --repo, --worktree 로 불렀으면 그 경로의 주 checkout
-//     base     --base, 없으면 origin/HEAD 의 브랜치, 그것도 없으면 빈 문자열. 앞의 `origin/` 은 뗀다(--base origin/main 도 main)
+//     base     --base, 없으면 지시서의 pr_base, 없으면 origin/HEAD 의 브랜치, 그것도 없으면 빈 문자열. 앞의 `origin/` 은 뗀다(--base origin/main 도 main)
 //     run      --run, 없으면 null
 //     worker   task, dispatch, terminal, worktree(절대경로), spec(절대경로). before-launch 의 task 는 --task, terminal 은 WORKER_ARGS 의
 //              --terminal 이고 dispatch 는 null 이다. worker-launched 의 task 는 worker-start 결과, dispatch 는 LAUNCHED 의 id,
@@ -304,7 +304,7 @@ import { allocateRouting } from "../lib/usage/routing-allocation.ts"
 import { claimStartRefusal } from "../lib/launch/claim-start.ts"
 import { readLoop } from "../lib/coordinator/loop.ts"
 import { boardMoved, connectWaitItem, type WaitBoard } from "../lib/cloud/board.ts"
-import { cloudEnabled, cloudLoop, cloudTarget, cloudVerdict, MAC_FIX } from "../lib/cloud/gate.ts"
+import { cloudEnabled, cloudLoop, cloudTarget, cloudVerdict, MAC_FIX, prBaseOf } from "../lib/cloud/gate.ts"
 import { macWork } from "../lib/cloud/mac-work.ts"
 import { cloudRefusal, sessionRefusal } from "../lib/cloud/records.ts"
 import {
@@ -683,6 +683,15 @@ function listed(worktree: string): boolean {
   return rows.some((row) => realPath(String((row as { path?: unknown })?.path || "/nonexistent")) === target)
 }
 
+// 시작 브랜치. --base, 없으면 지시서의 pr_base 다. 둘 다 없거나 pr_base 가 기본 브랜치면 빈 문자열이라 부르는 쪽의 기본값을 쓴다.
+// 사람이 인자를 주었는지 보는 곳(cloudWish, keptOptions)은 a.base 를 그대로 본다. 섞으면 pr_base 를 적은 작업이 클라우드 표시를 잃는다
+function launchBase(a: Args, repo: string): string {
+  if (a.base) return a.base
+  const spec = readSpecFrontmatter(readFileSync(a.spec, "utf8"))
+  const own = spec.format === "frontmatter" ? prBaseOf(spec.meta) : null
+  return own && own !== (defaultBase(repo) ?? "main") ? own : ""
+}
+
 // 루프 검사가 상대경로 스펙을 읽을 곳. --worktree 면 그 워크트리, --resume-remote 면 origin/<지시서 브랜치>, 아니면 spec-lint 의 기본(origin/<base>)이다
 function loopSource(a: Args, specPath: string): Pick<LintOptions, "specRoot" | "specRef"> {
   if (a.worktree) return { specRoot: realPath(a.worktree.replace(/^path:/, "")) }
@@ -807,7 +816,7 @@ function lintGate(
   if (live === null) err("경고: 활성 지시서를 읽지 못해 이 지시서 하나만 검사한다(다른 지시서와의 겹침은 보지 못한다)")
   const others = siblingSpecs(specPath, live ?? [])
   // 루프 검사가 상대경로 스펙을 worker 가 시작할 곳에서 읽게 한다. 머리 주석의 「1-1」
-  const base = (a.base || defaultBase(repo) || "").replace(/^origin\//, "")
+  const base = (launchBase(a, repo) || defaultBase(repo) || "").replace(/^origin\//, "")
   const source = loopSource(a, specPath)
   // 이어 띄우면 보드 검사(spec-lint 의 `보드`)가 그 워크트리의 worker 줄로 항목을 찾는다
   const worktree = a.worktree ? realPath(a.worktree.replace(/^path:/, "")) : undefined
@@ -1474,9 +1483,10 @@ async function reserveNumbers(a: Args, repo: string, execute: typeof runAsync): 
   }
   const reserve = process.env.RESERVE_MIGRATION || scriptPath("reserve-migration")
   const got: Reserved[] = []
+  const base = launchBase(a, repo)
   for (const request of requests) {
     const args = ["--repo", repo, "--kind", request.kind, "--module", request.module, "--name", request.name, "--branch", branch]
-    if (a.base) args.push("--base", a.base)
+    if (base) args.push("--base", base)
     const done = await execute(scriptCommand(reserve, args), { timeoutMs: LONG_MS })
     const line = reservedLine(done.stdout)
     if (done.code === 2) {
@@ -2256,11 +2266,12 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const autoStep = autoStepNumberOf(specText)
   const reviewPr = reviewPrOfSpec(specText)
   const created = !a.worktree
+  const startBase = launchBase(a, retryRepo)
   let worktree: string
   if (created) {
     const args = ["--repo", a.repo, "--spec", a.spec, "--name", a.name]
     if (a.notMain !== undefined) args.push("--not-main", a.notMain)
-    if (a.base) args.push("--base", a.base)
+    if (startBase) args.push("--base", startBase)
     if (a.resumeRemote) args.push("--resume-remote")
     const made = await execute(scriptCommand(process.env.MAKE_WORKTREE || scriptPath("make-worktree"), args), { timeoutMs: LONG_MS })
     if (made.code !== 0) {
@@ -2483,7 +2494,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     const artifacts = artifactInstruction(specText, repo, worktree, artifactBoardId(repo, specText, worktree, a.name))
     if (artifacts) workerSpecLine += ` ${artifacts}`
     // 핸들러는 base 를 브랜치 이름으로 받는다. --base origin/main 으로 불러도 defaultBase 와 같은 꼴(main)로 넘긴다
-    const ctx: FireContext = { repo, base: (a.base || defaultBase(repo) || "").replace(/^origin\//, ""), run: a.run || null }
+    const ctx: FireContext = { repo, base: (startBase || defaultBase(repo) || "").replace(/^origin\//, ""), run: a.run || null }
     const launchFields = {
       branch,
       agent: passValue(passthru, "--agent"),
@@ -2748,6 +2759,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         ...(requireActualModel && !effective?.model && !effective?.modelId ? { model_unverified: true as const } : {}),
       }
     }
+    // 이어 쓰는 워크트리는 처음 갈라진 브랜치를 남긴다. 지시서의 pr_base 는 앞 기록에 없을 때만 쓴다
+    const launchedBase = (a.base || (created ? startBase || priorSelection?.base : priorSelection?.base || startBase) || "").replace(/^origin\//, "")
     const launch = {
       main_guard: priorSelection?.main_guard ?? (priorSelection || mainGuard.worktrees ? { ...mainGuard.stamp, main: null } : mainGuard.stamp),
       ...(mainGuard.reason ? { not_main: mainGuard.reason } : {}),
@@ -2760,7 +2773,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       terminal: terminal || null,
       worktree,
       branch: launchFields.branch,
-      ...(a.base ? { base: a.base.replace(/^origin\//, "") } : priorSelection?.base ? { base: priorSelection.base } : {}),
+      ...(launchedBase ? { base: launchedBase } : {}),
       run: a.run || jget(result.stdout, "dispatch.runId|task.runId|run.id|worker.runId") || failed?.run || null,
       spec: resolve(a.spec),
       agent: reused ? (inherited?.agent ?? null) : launchFields.agent,

@@ -34,6 +34,7 @@ import { readVerification } from "../../lib/verification/store.ts"
 import { pauseReason } from "../../lib/worker/pause.ts"
 import { LIVE_DISPATCH, worktreePaths } from "../../lib/worker/workers.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
+import { ownedPrs } from "../pr-ownership.ts"
 import { reporter } from "./errors.ts"
 import { processes, queueTurns } from "./queue-turns.ts"
 import { log, oneLine, ownerOf, rowsOf } from "./shared.ts"
@@ -191,11 +192,12 @@ export async function notifyStuckPrs(ctx: StepContext, state: StepState): Promis
   const { repo, primary } = ctx
   if (!prs.ok || !primary) return { errors }
   try {
-    const mine = prs.mine.filter((pr) => !ctx.skipPeerPr(pr.number, pr.branch))
+    const { owned, unread, errors: failed } = ownedPrs(prs.mine, ctx.skipPeerPr)
     const file = stateFile(repo, "stuck-prs.json")
     const previous = readStuckRecord(jsonOf(file))
     // 앞 단계가 오래 걸렸어도 목록을 읽은 시각으로 센다. 그 사이의 새 커밋을 모르기 때문이다
-    const verdicts = factsOf(ctx, state, mine).map((facts) => judgeStuck(facts, prs.at ?? Date.now(), previous.prs[facts.number]))
+    const judged = factsOf(ctx, state, owned).map((facts) => judgeStuck(facts, prs.at ?? Date.now(), previous.prs[facts.number]))
+    const verdicts = [...judged, ...unread.map(({ number }) => ({ kind: "unknown" as const, number }))]
     const { kept, send } = planNotice(previous, verdicts, Date.now())
     let record = kept
     if (send) {
@@ -209,8 +211,8 @@ export async function notifyStuckPrs(ctx: StepContext, state: StepState): Promis
     }
     // 멈춘 PR 이 없던 저장소에는 파일을 만들지 않는다
     if (stuckRecordText(record) !== stuckRecordText(previous)) saveText(file, stuckRecordText(record))
-    // 새 오류 칸을 매 틱 더하지 않고, 앞 틱의 실패를 풀 때만 쓴다
-    if (Object.hasOwn(ctx.previous, `stuck-prs@${primary}`)) report("stuck-prs", null)
+    // 새 오류 칸을 매 틱 더하지 않고, 실패했거나 앞 틱의 실패를 풀 때만 쓴다
+    if (failed.length || Object.hasOwn(ctx.previous, `stuck-prs@${primary}`)) report("stuck-prs", failed.length ? failed.join("; ") : null)
   } catch (error) {
     report("stuck-prs", oneLine(error))
   }

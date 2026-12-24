@@ -1,0 +1,53 @@
+// lib/pr/conflicts.ts 의 충돌 찾기. git 은 부른 명령에 맞춰 답하는 가짜, GitHub 는 메모리 모델이 답한다
+
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { findConflicts } from "./conflicts.ts"
+import { withGitHub } from "../github/port.ts"
+import type { PrFacts } from "../github/types.ts"
+import { withRun } from "../proc.ts"
+import type { RunResult } from "../proc.ts"
+import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
+
+const oid = (number: number) => number.toString(16).padStart(40, "0")
+
+// 목록의 맨 끝 PR(번호 count)만 충돌한다. 메모리 모델은 번호가 작은 순으로 목록을 준다
+function find(count: number) {
+  const prs: Record<string, PrFacts> = {}
+  for (let number = 1; number <= count; number++) {
+    prs[number] = {
+      state: "OPEN",
+      title: `PR ${number}`,
+      headRefName: `b${number}`,
+      headRefOid: oid(number),
+      baseRefName: "main",
+      isCrossRepository: false,
+      isDraft: false,
+      author: { login: "dev" },
+      url: `https://github.com/o/r/pull/${number}`,
+    }
+  }
+  const runner = (argv: string[]): RunResult => {
+    if (argv[0] !== "git") throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
+    const done = (code: number, stdout = "") => ({ code, stdout, stderr: "", timedOut: false })
+    if (argv.includes("rev-parse")) return done(0, `${"f".repeat(40)}\n`)
+    if (argv.includes("merge-tree")) return argv.includes(oid(count)) ? done(1, `${"e".repeat(40)}\nshared.ts\n\nCONFLICT\n`) : done(0, `${"e".repeat(40)}\n`)
+    return done(0)
+  }
+  return withGitHub(new MemoryGitHub({ prs }), () => withRun(runner, () => findConflicts("/repo", "main")))
+}
+
+test("열린 PR 이 200개를 넘어도 목록 뒤쪽 PR 의 충돌을 찾는다", () => {
+  const got = find(201)
+  assert.ok(got.ok)
+  assert.deepEqual(
+    got.found.map((one) => one.pr.number),
+    [201],
+  )
+  assert.equal(got.clean.length, 200)
+})
+
+test("열린 PR 목록이 조회 상한에서 잘리면 전체를 본 것으로 치지 않는다", () => {
+  const got = find(1000)
+  assert.equal(got.ok, false)
+})

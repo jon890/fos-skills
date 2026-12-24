@@ -19,6 +19,7 @@ import { asStateFile, jsonOf, saveText } from "../../lib/fs.ts"
 import { stateFile, type StateFile } from "../../lib/state-layout.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
+import { ownedPrs } from "../pr-ownership.ts"
 import { reporter } from "./errors.ts"
 import { parseWatchState, type WatchState } from "./external-prs.schema.ts"
 import { log, oneLine } from "./shared.ts"
@@ -115,11 +116,11 @@ export async function watchExternalPrs(ctx: StepContext, state: StepState): Prom
   if (!prs.ok || ctx.watchAuthors.length === 0) return { errors }
   const file = stateFile(ctx.repo, "external-prs.json")
   const record = readWatchState(file)
-  const found: string[] = []
+  const { owned, unread, errors: found } = ownedPrs(watchedPrs(prs.others ?? [], ctx.watchAuthors), ctx.skipPeerPr)
+  const kept = unread.flatMap(({ number }) => (Object.hasOwn(record.prs, number) ? [[number, record.prs[number]] as const] : []))
   try {
-    const watched = watchedPrs(prs.others ?? [], ctx.watchAuthors).filter((pr) => !ctx.skipPeerPr(pr.number, pr.branch))
     found.push(
-      ...watchStep(watched, record, {
+      ...watchStep(owned, record, {
         replies: (pr) => authorReplies(ctx.repo, pr),
         notify: (kind, pr, text) => {
           log(`${kind} #${pr} ${text}`)
@@ -136,6 +137,7 @@ export async function watchExternalPrs(ctx: StepContext, state: StepState): Prom
   } catch (e) {
     found.push(oneLine(e))
   } finally {
+    for (const [number, entry] of kept) record.prs[number] = entry
     try {
       saveText(file, `${JSON.stringify(record, null, 1)}\n`)
     } catch (e) {

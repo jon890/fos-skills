@@ -64,7 +64,7 @@ let env: NodeJS.ProcessEnv
 let memoryGit: MemoryGit
 // 포트를 거치지 않고 gh 실행 파일을 부른 호출
 let ghCalls: string[]
-// 사용자의 git 설정이 status.showUntrackedFiles=no 인 것처럼 답한다. 메모리 가짜는 이 설정을 읽지 않는다
+// 사용자의 git 설정이 status.showUntrackedFiles=no 인 것처럼 답한다. 메모리 가짜는 저장소 설정과 -c 만 읽고 사용자 설정은 모른다
 let hideUntracked: boolean
 // 브랜치를 지우는 git push 를 git 이 거절할 때의 stderr. 빈 문자열이면 거절하지 않는다
 let rejectPush: (argv: string[]) => string
@@ -767,10 +767,9 @@ describe("git status 가 보이지 않는 파일", () => {
   })
 
   test("추적하는 *.local.* 파일은 막지 않는다", async () => {
-    // 메모리 가짜는 무시 규칙에 걸린 추적 파일을 지워진 것으로 본다. 규칙 없이 추적 여부만 본다
-    writeFileSync(join(repo, ".git", "info", "exclude"), "")
+    // 무시 규칙에 맞는 파일은 -f 를 줘야 추적한다. 추적한 뒤에는 규칙에 맞아도 무시하는 파일이 아니다
     put(wt, "config/app.local.json", "{}")
-    git("-C", wt, "add", "config/app.local.json")
+    git("-C", wt, "add", "-f", "config/app.local.json")
     git("-C", wt, "commit", "-q", "-m", "설정")
     git("-C", wt, "push", "-q", "origin", "feat")
     const r = await removeWorktree({})
@@ -804,14 +803,17 @@ describe("git status 에서 숨긴 추적 파일", () => {
     git("-C", wt, "add", "-A")
     git("-C", wt, "commit", "-q", "-m", "파일")
     git("-C", wt, "push", "-q", "origin", "feat")
-    writeFileSync(join(repo, ".git", "index"), "색인")
+    // 연결된 워크트리의 색인은 공용 폴더가 아니라 그 워크트리의 git 폴더에 있다
+    const own = git("-C", wt, "rev-parse", "--path-format=absolute", "--git-path", "index").trim()
+    mkdirSync(dirname(own), { recursive: true })
+    writeFileSync(own, "색인")
     const real = memoryGit.run.bind(memoryGit)
     memoryGit.run = (args, call = {}) => {
       const answer = (code: number, stdout = "") => ({ code, stdout, stderr: code > 1 ? "fatal: 실패\n" : "", timedOut: false as const })
       if (failOn && args.includes(failOn)) return answer(128)
       if (args.includes("status")) {
         const done = real(args, call)
-        const visible = done.stdout.split("\n").filter((line) => line && !(line.slice(3) in marks))
+        const visible = done.stdout.split("\n").filter((line) => line && !Object.keys(marks).some((file) => quoted(file) === line.slice(3)))
         return { ...done, stdout: visible.map((line) => `${line}\n`).join("") }
       }
       // 실제 git 은 숨긴 파일이 달라졌거나 없어도 막지 않고 지운다
@@ -825,7 +827,7 @@ describe("git status 에서 숨긴 추적 파일", () => {
       if (args.includes("update-index")) {
         // 실제 색인을 바꾸면 사용자가 숨긴 표시가 사라진다. 사본만 고쳐야 한다
         const index = call.env?.GIT_INDEX_FILE
-        assert.ok(index && index !== join(repo, ".git", "index") && readFileSync(index, "utf8") === "색인", `사본이 아닌 색인: ${index}`)
+        assert.ok(index && index !== own && readFileSync(index, "utf8") === "색인", `사본이 아닌 색인: ${index}`)
         if (args.includes("--index-info")) {
           for (const row of (call.input ?? "").split("\n").filter(Boolean)) {
             assert.match(row, /^100644 0{40} 0\t/)

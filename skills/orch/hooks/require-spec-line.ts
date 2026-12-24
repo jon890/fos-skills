@@ -56,8 +56,10 @@ function rawRetry(command: string): boolean {
   const text = stripHeredocs(command)
   const masked = mask(text)
   return pieces(masked).some(({ start, end }) => {
-    if (!masked.slice(start, end).trim()) return false
-    const words = commandWords(text.slice(start, end))
+    // 가린 글에서 주석은 공백이다. 조각 끝의 주석을 떼어 주석 속 --task 를 옵션으로 읽지 않는다
+    const shape = masked.slice(start, end).trimEnd()
+    if (!shape) return false
+    const words = commandWords(text.slice(start, start + shape.length))
     const executable = words[0] ?? ""
     const orca = /(?:^|\/)orca(?:-dev|-ide)?$/.test(executable) || /^\$\{?ORCA(?:_CLI_COMMAND)?\}?$/.test(executable)
     const args = words.slice(1)

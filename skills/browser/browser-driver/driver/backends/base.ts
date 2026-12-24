@@ -1,6 +1,21 @@
 // 백엔드 공통 계약. 새 백엔드는 이것을 상속한다.
 
+import { eprint } from "../io.ts"
 import { which } from "../pylike.ts"
+
+// 탭을 연 뒤의 준비가 실패하면 그 탭을 닫고 원래 오류를 던진다. 부르는 쪽은 핸들을 받지 못해 스스로 닫을 수 없다
+export function closeOnFailure(handle: string, ready: () => void, close: () => void): void {
+  try {
+    ready()
+  } catch (error) {
+    try {
+      close()
+    } catch {
+      eprint(`열다 만 탭이 남았다. close 로 닫는다: ${handle}`)
+    }
+    throw error
+  }
+}
 
 export abstract class Backend {
   abstract readonly name: string

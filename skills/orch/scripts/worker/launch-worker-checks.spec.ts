@@ -14,6 +14,7 @@ import { grokRules, itemFinishRunning as itemFinishRunningImpl, lintLaunchLines,
 import type { Finding } from "../spec/spec-lint.ts"
 import { claudeProfile, codexUsage, CREATOR } from "../../tests/fixtures/usage-limits.ts"
 import { FAKE_LINT_ENV, fakeLintValue, type LoggedLint } from "../../tests/fixtures/fake-spec-lint.ts"
+import { cloudSpec } from "../../tests/helpers/cloud-world.ts"
 import { claimMarker, ME, PEER } from "../../tests/helpers/claims-fixture.ts"
 import { boardItems, creates, issueFixture, patchGh, type IssueFixture } from "../../tests/helpers/issues-fixture.ts"
 import {
@@ -357,6 +358,37 @@ describe("spec-lint 검사", () => {
     assert.equal(r.code, 0, both(r))
     const record = JSON.parse(readFileSync(join(proj, ".orch/state/launched-workers/ctx_1.json"), "utf8"))
     assert.equal(record.base, "release")
+  })
+
+  test("--base 가 없으면 지시서의 pr_base 를 워크트리, 지시서 검사, 띄운 기록에 쓰고, 준 --base 가 앞선다", async () => {
+    fakeLint(0)
+    const proj = join(tmp, "proj")
+    gitCommand(["init", "-q", "-b", "main", proj])
+    cloudSpec(tmp, "spec", { lines: ["branch: feat/a", "pr_base: origin/design/x"] })
+    for (const [given, base, passed] of [
+      [[], "design/x", "design/x"],
+      [["--base", "origin/release"], "release", "origin/release"],
+    ] as const) {
+      resetLog()
+      state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+      const r = await launch(["--repo", proj, "--name", "x", ...given, "--"], false)
+      assert.equal(r.code, 0, both(r))
+      assert.ok(lines("make ")[0].endsWith(` --base ${passed}`), lines("make ")[0])
+      assert.equal(lintCall().base, base)
+      assert.equal(JSON.parse(readFileSync(join(proj, ".orch/state/launched-workers/ctx_1.json"), "utf8")).base, base)
+    }
+  })
+
+  test("pr_base 가 기본 브랜치면 적지 않은 것과 같게 띄운다", async () => {
+    fakeLint(0)
+    const proj = join(tmp, "proj")
+    gitCommand(["init", "-q", "-b", "main", proj])
+    cloudSpec(tmp, "spec", { lines: ["branch: feat/a", "pr_base: main"] })
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--repo", proj, "--name", "x", "--"], false)
+    assert.equal(r.code, 0, both(r))
+    assert.doesNotMatch(lines("make ")[0], /--base/)
+    assert.equal("base" in JSON.parse(readFileSync(join(proj, ".orch/state/launched-workers/ctx_1.json"), "utf8")), false)
   })
 
   for (const wrong of [["--lint-ack", "이유"], ["--dirty-ack=이유"], ["--grade-ack", "이유"], ["--preflight"]]) {

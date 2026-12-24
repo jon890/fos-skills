@@ -87,7 +87,7 @@ import type { BoardOp, Fields, RefusalKind } from "../../../../modules/work-boar
 import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssue, issueTitle, parseIssueUrl, readClaims, sameSide, selfMac, type ClaimContext } from "../lib/distribution/claims.ts"
 import { senderOf } from "../core/message-fields.ts"
 import { featureStageOfLine, featureStageText, parseFeatureStages } from "../core/feature-stages.ts"
-import { prRowsOf } from "../../../../modules/work-board/pr-rows.ts"
+import { prRowsOf, rowsOfPr } from "../../../../modules/work-board/pr-rows.ts"
 import { absorbedIds } from "../core/board-details.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
 import { hasVerification } from "../core/verification.ts"
@@ -146,7 +146,7 @@ import { unattended } from "../lib/machine/machine-config.ts"
 import { environmentPeers, loadMachinePolicy, loadRepoConfig, repoConfigPath, repoIdentity, setRepoCoordinator } from "../lib/distribution/multi-mac-policy.ts"
 import { orcaJson } from "../lib/orca.ts"
 import { ensure } from "../lib/paths.ts"
-import { tableOfDocs } from "../lib/board/design-table.ts"
+import { designNewer, tableOfDocs } from "../lib/board/design-table.ts"
 import { commonFile } from "../lib/spec/common-document.ts"
 import { deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec } from "../lib/spec/spec-frontmatter.ts"
 import { diffFindings, findingsText, mask, matchedEntry, messageFindings, nameFindings, readListedWords, readPrivateWords, stagedDiff, stagedNames } from "../lib/private-words.ts"
@@ -447,6 +447,8 @@ export function sendHandoff(env: Env, itemId: string, on: string, summary: strin
   const ctx = claimContext(env.repo, item.issue)
   let record = activeSend(env.repo, item.issue, itemId)
   if (record && record.peer.id !== peer.id) throw new Refused(`같은 이슈의 인계 ${record.id} 가 다른 상대(${record.peer.environment})로 진행 중이다`)
+  // 이어 보내면 그 항목이 아니라 앞 인계의 본문이 가고, 회신도 앞 항목을 내린다
+  if (record && record.state !== "preparing" && record.item !== itemId && findItem(env, record.item)) throw new Refused(`같은 이슈의 인계 ${record.id} 가 다른 항목(${record.item})으로 진행 중이다`)
   // 사람이 단 준비 표시는 사람이 보낸다. 루프의 자격 판단과 송신 사이에 생긴 표시를 루프가 가져가지 않는다
   if (opts.auto && record?.state === "preparing") throw new Refused(`${itemId} 에 사람이 단 인계 준비 표시 ${record.id} 가 있어 루프가 넘기지 않는다`)
   if (record && record.state !== "preparing") {
@@ -844,7 +846,7 @@ function restoreReceivedStage(env: Env, itemId: string, files: string[]): void {
 
 // 보낸 쪽 PR 줄 번호는 받은 항목에 없다. 기준 브랜치 설계 표로 줄을 만들고, 표에 없는 번호는 지시서에서 뺀다.
 // links 가 있으면 만든 줄에 그 PR 을 걸고 머지된 줄은 머지로 적는다
-function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[], links: HandoffPrLink[] | undefined): void {
+function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[], links: HandoffPrLink[] | undefined, again: boolean): void {
   const targets = files.flatMap((file) => {
     const read = readSpecFrontmatter(readFileSync(file, "utf8"))
     if (read.format !== "frontmatter" || read.meta.board.pr_row === undefined) return []
@@ -865,17 +867,35 @@ function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[],
     const label = receivedStageLabel(readFileSync(plan.target.file, "utf8"))
     if (label) addReceivedStage(env, record.item, label)
   }
+  // 적을 줄을 정하지 못한 PR 이다. 지시서가 여럿이어도 한 번만 알린다
+  const unplaced = new Set<number>()
   for (const plan of plans) {
     const { target, located, docs, table } = plan
     if (sha && table?.kind === "valid") {
-      const applied = boardCall(env, {
+      // 맡은 뒤 재설계로 표가 바뀌었을 수 있다. 다시 온 인계의 옛 표로 덮으면 새로 생긴 줄이 사라진다.
+      // 이미 적용한 표를 두고 함께 온 PR 만 적는다. 메시지에는 번호만 있어 어느 표의 번호인지 모르므로, 두 표에서 번호와 이름이 같은 줄에만 적는다
+      const before = findItem(env, record.item)
+      const applied = before?.["pr-rows-design"]
+      const keep = again && typeof applied === "string" && applied !== "" && !designNewer(env.repo, applied, sha)
+      const now = keep && Array.isArray(before?.["pr-rows"]) ? (before["pr-rows"] as Array<{ number?: unknown; name?: unknown }>) : []
+      const placed = !keep
+        ? links
+        : links?.flatMap((link) => {
+            // 이미 걸린 PR 은 번호를 볼 필요 없이 그 줄에 적는다
+            const held = rowsOfPr(before!, "", link.pr).flatMap((row) => row.number ?? [])
+            if (held.length > 0) return held.map((number) => ({ ...link, number }))
+            if (table.rows.some((old) => old.number === link.number && now.some((row) => row.number === old.number && String(row.name).trim() === old.name.trim()))) return [link]
+            unplaced.add(link.pr)
+            return []
+          })
+      const wrote = boardCall(env, {
         kind: "pr-rows-apply",
         id: record.item,
         prRows: JSON.stringify(table.rows),
-        design: sha,
-        ...(links && links.length > 0 ? { links: JSON.stringify(links) } : {}),
+        design: keep ? applied : sha,
+        ...(placed && placed.length > 0 ? { links: JSON.stringify(placed) } : {}),
       })
-      if (!applied.ok) say(`HANDOFF-PR-ROWS ${record.item} PR 줄을 만들지 못했다: ${applied.error}`)
+      if (!wrote.ok) say(`HANDOFF-PR-ROWS ${record.item} PR 줄을 만들지 못했다: ${wrote.error}`)
     }
     const item = findItem(env, record.item)
     const rows = Array.isArray(item?.["pr-rows"]) ? (item["pr-rows"] as Array<{ number?: unknown }>) : []
@@ -904,6 +924,7 @@ function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[],
               : `표에 PR 줄 ${target.row} 이 없다`
     say(`HANDOFF-PR-ROWS ${record.item} ${why}. 지시서에서 PR 줄 ${target.row} 을 뺐다`)
   }
+  if (unplaced.size > 0) say(`HANDOFF-PR-ROWS ${record.item} 재설계로 줄이 바뀌어 PR ${[...unplaced].map((pr) => `#${pr}`).join(", ")} 을 적지 않았다. 맞는 줄에 직접 적는다`)
 }
 
 function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome {
@@ -925,7 +946,7 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
     if (m.verifications) record.verifiedBranches = m.verifications.map((v) => v.branch)
     if (!record.messages.includes(messageId)) record.messages.push(messageId)
     writeRecord(env.repo, record)
-    adoptReceivedSpecs(env, record, m)
+    adoptReceivedSpecs(env, record, m, record.state !== "registered")
     // 같은 인계가 다시 왔다. 회신까지 끝났으면 회신만 다시 보낸다
     if (finished(record)) return reply(env, record)
     return continueReceive(env, record)
@@ -938,7 +959,8 @@ function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome
   // 이 맥이 넘겼던 이슈가 돌아왔다. 받은 기록에 적고 넘김 장부의 그 줄을 끝낸다(되돌아온 기능은 상한에서 뺀다)
   const sentBefore = readRecords(env.repo).filter((r) => r.role === "send" && r.state !== "preparing" && issueKey(r.issue) === issueKey(m.issue))
   const items = readBoard(env.board) as Array<Record<string, unknown>>
-  const existing = items.find((row) => row.issue === m.issue)
+  // 같은 이슈의 끝난 항목에 붙이면 받은 일이 끝난 것으로 보여 사라진다
+  const existing = items.find((row) => row.issue === m.issue && row.status !== "done")
   if (existing) {
     // 원본 항목에 남은 표시가 이 맥이 보낸 인계면 되돌림이다. 회신을 처리하기 전에 되돌아와도 받는다.
     // 이슈에 이 요청 번호로 이 맥에 넘기는 댓글이 있을 때만이다. 확인되지 않은 요청이 원본 항목의 표시를 덮어쓰지 않게 한다
@@ -1007,11 +1029,12 @@ function returnVerified(env: Env, m: HandoffMessage): boolean {
   }
 }
 
-// 받은 지시서를 저장한 뒤 기능 단계 줄과 PR 줄을 받는 항목에 맞춘다. 어느 쪽이 실패해도 수신은 이어 간다
-function adoptReceivedSpecs(env: Env, record: HandoffRecord, m: HandoffMessage): void {
+// 받은 지시서를 저장한 뒤 기능 단계 줄과 PR 줄을 받는 항목에 맞춘다. 어느 쪽이 실패해도 수신은 이어 간다.
+// again 은 이미 맡은 인계가 다시 온 것이다
+function adoptReceivedSpecs(env: Env, record: HandoffRecord, m: HandoffMessage, again = false): void {
   const files = saveHandoffSpecs(env.repo, m.id, m.specs, record.item)
   restoreReceivedStage(env, record.item, files)
-  restoreReceivedPrRows(env, record, files, m.rows)
+  restoreReceivedPrRows(env, record, files, m.rows, again)
   // 기능 단계 줄과 PR 줄을 맞춘 뒤에도 단계가 없으면 기본 단계를 넣는다
   seedDefaultSteps(env.repo, env.board, record.item)
 }

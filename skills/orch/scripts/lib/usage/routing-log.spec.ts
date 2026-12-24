@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { utimesSync } from "node:fs"
 import { afterEach, beforeEach, type TestContext } from "node:test"
@@ -18,8 +18,11 @@ import {
   reviewCounts,
   reviewSources,
   sizeBucket,
+  sweepRouting,
   writeRoutingRecord,
 } from "./routing-log.ts"
+import { accountSwitches, recordAccountSwitch } from "./account-switches.ts"
+import { recordLaunch } from "../launch/launched.ts"
 import { specCounts } from "../launch/launch-history.ts"
 import { fixture, launch, msg, PR } from "../../../tests/fixtures/routing-fakes.ts"
 
@@ -744,4 +747,107 @@ test("실행 시작 뒤 영구 이력 저장 전에 들어온 원 질문과 CI�
   assert.equal(row.work_id, "known-assignment")
   assert.equal(row.input_size?.bucket, "small")
   assert.ok(f.calls().some((call) => call[1]?.includes(encodeURIComponent(at))))
+})
+
+const claudeLaunch = (extra: Parameters<typeof launch>[0] = {}) =>
+  launch({ agent: "claude", model: "claude-sonnet-5-5", effective: { agent: "claude", model: "claude-sonnet-5-5", effort: "medium" }, ...extra })
+const usage = (n: number) => ({ input_tokens: n, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })
+
+test("다른 에이전트가 넘겨받으면 앞 실행의 마지막 5분 토큰도 세고 같은 에이전트면 다음 세션 몫으로 남긴다", async () => {
+  for (const [agent, at, expected] of [
+    ["codex", "2026-11-06T01:30:00Z", 2100],
+    ["codex", "2026-11-06T01:04:00Z", 100],
+    ["claude", "2026-11-06T01:30:00Z", 100],
+  ] as const) {
+    writeFileSync(join(f.dir, ".orch/state/launch-history.jsonl"), "")
+    writeFileSync(join(f.dir, ".orch/state/routing-log.jsonl"), "")
+    const next = { dispatch: "ctx_b", terminal: "term_b", at, retry_of: "ctx_a" }
+    withRepoPathGit(() => f.history(claudeLaunch(), agent === "claude" ? claudeLaunch(next) : launch(next)))
+    f.claudeSession("/temp/worktree", [assistant("m1", "2026-11-06T01:03:00Z", usage(100)), assistant("m2", "2026-11-06T01:26:00Z", usage(1000)), assistant("m3", "2026-11-06T01:29:00Z", usage(1000))])
+    await recordRouting(f.dir, 7, "merged")
+    assert.equal(f.rows()[0].dispatches[0].tokens?.input, expected, `${agent} ${at}`)
+  }
+})
+
+// orch worker resume 이 남기는 기록. 새 dispatch 는 띄우기 이력에 없고 launched-workers 의 resumed 로만 이어진다
+const resume = (dispatch: string, from: string, terminal: string, at: string) =>
+  withRepoPathGit(() => recordLaunch(f.dir, { dispatch, task: "task_a", terminal, worktree: "/temp/worktree", run: "run_a", spec: null, branch: "feat/a", resumed: { from, session: "s", at } }))
+
+test("이어 띄운 dispatch 의 질문, 멈춤, 지시, 준비 보고도 원래 dispatch 의 것으로 센다", async () => {
+  resume("ctx_new", "ctx_a", "term_new", "2026-11-06T01:15:00.000Z")
+  resume("ctx_newer", "ctx_new", "term_newer", "2026-11-06T01:32:00.000Z")
+  writeFileSync(
+    join(f.dir, ".orch/state/work-assignments.json"),
+    JSON.stringify([
+      {
+        work_id: "w1",
+        first_requested_at: "2026-11-06T01:00:00.000Z",
+        first_started_at: "2026-11-06T01:00:00.000Z",
+        first_dispatch: "ctx_a",
+        tasks: ["task_a"],
+        dispatches: ["ctx_a"],
+        input_size: { version: 1, todo_count: 1, owned_file_count: 1, planned_file_count: null, bucket: "small", sources: { plan_linked: false } },
+      },
+    ]),
+  )
+  const sent = (dispatch: string, terminal: string) => ({ dispatch_id: dispatch, from_handle: terminal })
+  const reply = { type: "status", from_handle: "run:run_a", dispatch_id: null }
+  f.state.inbox["run:run_a"] = [
+    msg("q0", { type: "question", created_at: "2026-11-06T01:10:00Z" }),
+    // 옛 터미널이 물은 질문에 이어 띄운 터미널로 답했다
+    msg("r0", { ...reply, thread_id: "q0", to_handle: "term_new", created_at: "2026-11-06T01:16:00Z" }),
+    msg("q1", { type: "question", created_at: "2026-11-06T01:20:00Z", ...sent("ctx_new", "term_new") }),
+    msg("r1", { ...reply, thread_id: "q1", to_handle: "term_new", created_at: "2026-11-06T01:30:00Z" }),
+    msg("e1", { type: "escalation", created_at: "2026-11-06T01:35:00Z", ...sent("ctx_newer", "term_newer") }),
+    msg("msg_stop_1", { type: "escalation", created_at: "2026-11-06T01:37:00Z", from_handle: "orca", dispatch_id: null, payload: { dispatchId: "ctx_new", stopReason: "finished" } }),
+    msg("ready", { created_at: "2026-11-06T01:40:00Z", body: `준비됨 #7, head ${"a".repeat(40)}`, ...sent("ctx_newer", "term_newer") }),
+  ]
+  // 이어 띄운 dispatch 의 메일함에만 있는 지시
+  f.state.inbox["dispatch:ctx_newer"] = [msg("r2", { ...reply, thread_id: "e1", to_handle: "dispatch:ctx_newer", created_at: "2026-11-06T01:36:00Z" })]
+  f.save()
+  await recordRouting(f.dir, 7, "merged")
+  const row = f.rows()[0]
+  assert.deepEqual(
+    [row.questions, row.human_questions, row.escalations, row.stopped, row.coordinator_messages, row.minutes_to_ready, row.minutes_waiting_user, row.minutes_waiting_user_to_end],
+    [2, 2, 1, 1, 3, 40, 17, 17],
+  )
+  assert.deepEqual(
+    row.dispatches.map((d) => [d.dispatch, d.opened_pr]),
+    [["ctx_a", true]],
+  )
+  const events = liveEvents([launch()], Date.parse("2026-11-06T02:00:00Z"), f.dir)
+  assert.equal(events?.ready_at, "2026-11-06T01:40:00Z")
+  assert.equal(events?.questions?.length, 3)
+})
+
+test("닫힘으로 적은 PR 이 다시 열려 머지되면 훑기가 머지로 바꾼다", async (t) => {
+  let now = Date.parse("2026-11-06T03:00:00Z")
+  t.mock.method(Date, "now", () => now)
+  Object.assign(f.state.pr, { state: "CLOSED", mergedAt: null, closedAt: PR.mergedAt })
+  f.save()
+  await sweepRouting(f.dir, now)
+  assert.deepEqual(
+    f.rows().map((row) => row.outcome),
+    ["closed"],
+  )
+  Object.assign(f.state.pr, { ...PR, mergedAt: "2026-11-06T05:00:00Z" })
+  f.save()
+  now += 3 * 86400_000
+  await sweepRouting(f.dir, now)
+  assert.deepEqual(
+    f.rows().map((row) => [row.pr, row.outcome]),
+    [[7, "merged"]],
+  )
+})
+
+test("계정 전환 기록은 앞 쓰기가 줄 중간에서 끊겼어도 다음 줄을 잃지 않는다", () => {
+  const row = (dispatch: string) => ({ at: "2026-11-06T01:15:00.000Z", dispatch, from: "ctx_a", worktree: "/temp/worktree", account: "acct-b" })
+  recordAccountSwitch(f.dir, row("one"))
+  appendFileSync(join(f.dir, ".orch/state/account-switches.jsonl"), '{"at":"2026-11')
+  recordAccountSwitch(f.dir, row("two"))
+  recordAccountSwitch(f.dir, row("three"))
+  assert.deepEqual(
+    accountSwitches(f.dir).map((entry) => entry.dispatch),
+    ["one", "two", "three"],
+  )
 })

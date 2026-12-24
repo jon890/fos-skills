@@ -137,6 +137,46 @@ test("인계한 일이 새 항목으로 되돌아오면 맡은 뒤 이전 머지
   assert.match(issue1(f).comments.at(-1)!.body, /^머지된 PR: #12, #15\n/)
 })
 
+test("넘겼다가 되돌려 받은 항목을 끝내지 않고 지우면 완료가 아니라 계획 안 함으로 닫는다", async () => {
+  const f = await linked()
+  const dir = join(f.repo, ".orch", "state", "handoffs")
+  mkdirSync(dir, { recursive: true })
+  const put = (id: string, role: string, recordedAt: string) =>
+    writeFileSync(
+      join(dir, `${id}.json`),
+      JSON.stringify({
+        version: 1,
+        id,
+        role,
+        state: role === "send" ? "done" : "claimed",
+        issue: URL1,
+        item: "feat-a",
+        peer: { id: PEER.id },
+        recordedAt,
+        ...(role === "send" ? {} : { returned: true }),
+      }),
+    )
+  put("ho-20261207000000-ab", "send", "2026-12-07T00:00:00.000Z")
+  put("ho-20261208000000-ab", "receive", "2026-12-08T00:00:00.000Z")
+  await tick(f)
+  setBoard(f, [])
+  assert.deepEqual(await tick(f), [])
+  assert.equal(issue1(f).state, "open")
+  assert.equal(issueRecords(f).items["feat-a"].state, "linked")
+  assert.match((await tick(f)).join("\n"), /ISSUE-CLOSED .* not-planned/)
+})
+
+test("틱 뒤에 머지 반영을 되돌리고 바로 지운 항목은 완료로 닫지 않는다", async () => {
+  const f = await linked()
+  setBoard(f, [item(f, { "merged-pr": "15", "feature-final-pr": "15" })])
+  await tick(f)
+  setBoard(f, [item(f, { "merged-pr": undefined, "feature-final-pr": undefined })])
+  const del = await orch(f, "board/board-edit.ts", ["del", "feat-a", "--force", "--repo", f.repo])
+  assert.equal(del.code, 0, del.stderr)
+  const lines = [...(await tick(f)), ...(await tick(f))].join("\n")
+  assert.match(lines, /ISSUE-CLOSED .* not-planned/)
+})
+
 test("다른 맥이 맡았거나 넘기는 중인 이슈는 항목이 사라져도 닫지 않고 알린다", async () => {
   const f = await linked()
   const state = JSON.parse(readFileSync(f.state, "utf8"))

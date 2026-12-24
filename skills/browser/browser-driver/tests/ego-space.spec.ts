@@ -129,6 +129,81 @@ describe("open 의 공간 이름", () => {
   })
 })
 
+// 공간의 page 를 기억하는 가짜 ego 다. 끝날 때 남은 page 를 stderr 에 적는다(실패한 호출의 stderr 는 드라이버가 그대로 낸다)
+describe("open 이 쓰는 page", () => {
+  function open(t: T, opts: { spaces?: Space[]; pages: Record<string, string>; failGoto?: boolean; failClose?: boolean; slowGoto?: number; env?: Record<string, string> }) {
+    const box = new Box(t)
+    box.env.BROWSER_DRIVER = "ego"
+    const prelude = `
+const opts = ${JSON.stringify({ spaces: [], ...opts })};
+const pages = opts.pages;
+// 기다리는 시간을 50배 빠르게 흘린다
+const setTimeout = (fn, ms) => globalThis.setTimeout(fn, ms / 50);
+process.on('exit', () => process.stderr.write('남은 page: ' + JSON.stringify(pages) + '\\n'));
+const profiles = async () => [{ id: 'Default', name: 'Personal', isDefault: true }];
+const listTaskSpaces = async () => opts.spaces;
+const pageOf = (label) => ({
+  label,
+  goto: async (url) => { pages[label] = url; if (opts.failGoto) throw new Error('net::ERR_NAME_NOT_RESOLVED');
+    if (opts.slowGoto) await new Promise((done) => setTimeout(done, opts.slowGoto)); },
+  waitForLoadState: async () => {},
+  close: async () => { if (opts.failClose) throw new Error('닫기 실패'); delete pages[label]; },
+});
+const taskSpace = async (key) => ({
+  spaceId: typeof key === 'number' ? key : 99,
+  page: pageOf,
+  newPage: async () => { const label = 'p' + (Object.keys(pages).length + 1); pages[label] = 'about:blank'; return pageOf(label); },
+  tabs: async () => Object.entries(pages).map(([label, url]) => ({ label, url, openedBy: 'agent' })),
+});
+`
+    box.fake("ego-browser", [{ prelude }])
+    return box.run(["open", "https://b.example"], { BROWSER_EGO_PROFILE: "Default", ...opts.env })
+  }
+  const shared = [space("browser-driver/Default", { id: 12 })]
+
+  test("새 공간의 빈 p1 은 다시 쓴다", (t) => {
+    const done = open(t, { pages: { p1: "about:blank" } })
+    assert.deepEqual([done.code, done.stdout], [0, "99:p1\n"], done.stderr)
+  })
+
+  test("이미 있던 공간의 빈 page 는 다른 호출이 연 것이라 쓰지 않는다", (t) => {
+    // 다른 호출이 about:blank 로 열었거나, 새 공간의 p1 을 잡고 아직 주소를 옮기는 중이다
+    const done = open(t, { spaces: shared, pages: { p1: "about:blank" } })
+    assert.deepEqual([done.code, done.stdout], [0, "12:p2\n"], done.stderr)
+  })
+
+  test("주소로 가지 못하면 새로 만든 page 만 닫는다", (t) => {
+    const done = open(t, { spaces: shared, pages: { p1: "https://other.example" }, failGoto: true })
+    assert.deepEqual([done.code, done.stdout], [1, ""])
+    assert.ok(done.stderr.includes("ERR_NAME_NOT_RESOLVED"))
+    assert.ok(done.stderr.endsWith('남은 page: {"p1":"https://other.example"}\n'), done.stderr)
+  })
+
+  test("닫지 못했거나 공간의 첫 page 라 남긴 것은 핸들을 알린다", (t) => {
+    const stuck = open(t, { spaces: shared, pages: { p1: "https://other.example" }, failGoto: true, failClose: true })
+    assert.equal(stuck.code, 1)
+    assert.ok(stuck.stderr.includes("ERR_NAME_NOT_RESOLVED") && stuck.stderr.includes("열다 만 page 가 남았다: 12:p2"), stuck.stderr)
+    const first = open(t, { pages: { p1: "about:blank" }, failGoto: true })
+    assert.equal(first.code, 1)
+    assert.ok(first.stderr.includes("열다 만 page 가 남았다: 99:p1"), first.stderr)
+  })
+
+  test("이동이 늦으면 ego 프로세스가 강제로 끝나기 전에 만든 page 를 닫는다", (t) => {
+    // 기본 대기 30초에 5초를 더한 뒤 프로세스가 강제로 끝난다. 그때까지 기다리면 page 를 닫을 코드가 돌지 않는다
+    const done = open(t, { spaces: shared, pages: { p1: "https://other.example" }, slowGoto: 34500 })
+    assert.deepEqual([done.code, done.stdout], [1, ""], done.stderr)
+    assert.ok(done.stderr.endsWith('남은 page: {"p1":"https://other.example"}\n'), done.stderr)
+  })
+
+  test("새 공간의 유일한 page 는 close 로 닫으라고 하지 않는다", (t) => {
+    // 에이전트 page 를 모두 닫으면 공간이 사용자에게 넘어가 reset 으로도 닫을 수 없다
+    const named = open(t, { pages: { p1: "about:blank" }, failGoto: true, env: { BROWSER_EGO_SPACE: "작업" } })
+    assert.ok(named.stderr.includes("reset") && !named.stderr.includes("close 로 닫"), named.stderr)
+    const base = open(t, { pages: { p1: "about:blank" }, failGoto: true })
+    assert.ok(base.stderr.includes("nav") && !/reset|close 로 닫/.test(base.stderr), base.stderr)
+  })
+})
+
 describe("pages 와 reset", () => {
   test("pages 는 기본 이름을 그대로 쓴다", (t) => {
     const spaces = [space("browser-driver/Default", { id: 5 }), space("작업")]
@@ -245,6 +320,28 @@ describe("pages 와 reset", () => {
     assert.equal(done.code, 0)
     assert.equal(done.stdout, "")
     assert.ok(done.stderr.endsWith("reset 대상 공간: (공간 없음)\n"))
+  })
+
+  test("reset 이 다른 프로필로 연 같은 이름의 공간을 남기면 마지막 줄로 알린다", (t) => {
+    const env = { BROWSER_EGO_SPACE: "작업" }
+    const spaces = [space("작업", { profile: "Profile 2", id: 47 }), space("다른 작업", { profile: "Profile 2", id: 48 }), space("작업", { profile: "Profile 3", ownership: "user", id: 49 })]
+    const done = exec(t, ["reset"], env, spaces).done
+    assert.deepEqual([done.code, done.stdout], [0, ""])
+    const last = done.stderr.trimEnd().split("\n").at(-1)!
+    assert.ok(last.startsWith('공간 47 는 닫지 않았다: "작업" 은 다른 프로필(Profile 2)의 공간이다.'), done.stderr)
+    assert.ok(!/4[89]/.test(done.stderr), done.stderr)
+    // 프로필을 인자로 준 호출은 환경변수를 붙여도 같은 프로필에서 돈다. 공간 id 로 닫는 길을 알린다
+    assert.ok(last.includes("reset --space-id 47"), last)
+  })
+
+  test("reset 이 이 프로필의 공간을 닫아도 다른 프로필에 남은 같은 이름의 공간을 알린다", (t) => {
+    const spaces = [space("작업", { profile: "Profile 2", id: 47 }), space("작업 #2", { id: 3 })]
+    const { done } = exec(t, ["reset"], { BROWSER_EGO_SPACE: "작업" }, spaces)
+    assert.deepEqual([done.code, done.stdout], [0, "3:p1\tabout:blank\n"])
+    const lines = done.stderr.trimEnd().split("\n")
+    // 마지막 줄은 help 가 적은 대로 이 공간을 닫았는지다
+    assert.equal(lines.at(-1), "공간 3 를 닫았다")
+    assert.ok(lines.at(-3)!.startsWith('공간 47 는 닫지 않았다: "작업" 은 다른 프로필(Profile 2)의 공간이다.'), done.stderr)
   })
 
   test("pages 와 reset 은 관계없는 공간을 만들거나 쓰지 않는다", (t) => {

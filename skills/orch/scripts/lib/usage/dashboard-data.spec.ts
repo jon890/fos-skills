@@ -660,3 +660,62 @@ test("요청의 토큰 판독 예산을 다 쓰면 작업은 먼저 남기고 �
   assert.deepEqual(groups.find((x) => x.repo === b)!.active[0].tokens, { value: null, reason: "읽는 중" })
   assert.equal(groups.find((x) => x.repo === a)!.coordinator.status, "읽는 중")
 })
+
+test("한도가 일찍 초기화돼 같은 계정의 두 주기가 남아 있으면 마지막에 읽은 주기만 보인다", () => {
+  const cycle = (max_used: number, last_at: string, resets_at: string) => ({ ...weekly("claude", resets_at), max_used, last_at })
+  writeFileSync(join(state(a), "limit-cycles.json"), JSON.stringify({ old: cycle(97, "2026-12-11T00:00:00.000Z", AHEAD), now: cycle(1, "2026-12-12T00:00:00.000Z", "2026-12-18T21:00:00.000Z") }))
+  // 다른 저장소의 루프가 같은 계정을 다른 때에 읽은 기록도 함께 본다
+  write(b, "limit-cycles.json", [])
+  writeFileSync(join(state(b), "limit-cycles.json"), JSON.stringify({ old: cycle(90, "2026-12-10T00:00:00.000Z", AHEAD), other: { ...cycle(30, PAST, AHEAD), account: "acct2" } }))
+  const { limits } = overviewJson(snapshot(ctx()), ctx(), "all", "this-week")
+  assert.ok(Array.isArray(limits))
+  assert.deepEqual(
+    limits.map((l) => [l.account, l.used_pct]),
+    [
+      ["acct", 1],
+      ["acct2", 30],
+    ],
+  )
+})
+
+const live = (dispatch: string, at: number, agent: string, extra: Record<string, unknown> = {}) => ({
+  dispatch,
+  at: new Date(at).toISOString(),
+  worktree: join(dir, "wt-beta"),
+  terminal: "t",
+  run: null,
+  branch: "feat/live",
+  agent,
+  effective: { agent, model: agent === "claude" ? "claude-opus-5-5" : null, effort: null },
+  row: "impl-planned",
+  title: null,
+  retry_of: null,
+  ...extra,
+})
+
+test("진행 중 Grok 작업이 주지 않은 캐시 쓰기는 0 이 아니라 모름이다", () => {
+  write(b, "launch-history.jsonl", [live("live1", NOW - 3600_000, "grok")])
+  const session = join(dir, "grok", "sessions", encodeURIComponent(join(dir, "wt-beta")), "s1")
+  mkdirSync(session, { recursive: true })
+  writeFileSync(join(session, "usage.json"), JSON.stringify({ turns: [{ endedAt: new Date(NOW - 600_000).toISOString(), inputTokens: 50, cachedReadTokens: 20, outputTokens: 3 }] }))
+  const got = snapshot(ctx()).readActiveRecords()[0].record
+  assert.deepEqual(got.tokens, { input: 30, output: 3, cache_read: 20, cache_write: null })
+})
+
+test("진행 중 작업을 다른 에이전트가 넘겨받으면 앞 실행의 마지막 5분 토큰도 센다", () => {
+  const next = NOW - 1800_000
+  write(b, "launch-history.jsonl", [live("live0", NOW - 3600_000, "claude"), live("live1", next, "codex")])
+  const project = join(dir, "home", ".claude", "projects", claudeProjectName(join(dir, "wt-beta")))
+  mkdirSync(project, { recursive: true })
+  const turn = (id: string, at: number, input: number) =>
+    JSON.stringify({ type: "assistant", timestamp: new Date(at).toISOString(), message: { id, model: "claude-opus-5-5", usage: { input_tokens: input, output_tokens: 0 } } })
+  writeFileSync(join(project, "w.jsonl"), [turn("w1", next - 600_000, 100), turn("w2", next - 60_000, 2000)].join("\n") + "\n")
+  const got = snapshot(ctx()).readActiveRecords()[0].record
+  assert.deepEqual(
+    got.dispatches.map((d) => [d.dispatch, d.tokens?.input ?? null]),
+    [
+      ["live0", 2100],
+      ["live1", null],
+    ],
+  )
+})

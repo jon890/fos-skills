@@ -319,6 +319,23 @@ test("확인으로 끝낸 단계를 사람이 다시 열면 처음부터 다시 
   assert.equal(record.passed, false)
 })
 
+test("머지하고 30분이 지나 다시 연 확인은 첫 실패에 멈추지 않고 다시 연 때부터 30분을 센다", async (t) => {
+  const c = setup(t)
+  await c.tick(null)
+  assert.equal(c.row().details[1].done, true)
+  assert.equal(board(["step", "a", "2", "--undo", "--file", c.board]).status, 0)
+  c.at(T0 + 60 * MIN)
+  c.setReply(fail())
+  await c.tick(null)
+  assert.deepEqual(c.sent, [])
+  assert.equal(c.runs.length, 2)
+  c.at(T0 + 91 * MIN)
+  await c.tick(null)
+  assert.equal(c.runs.length, 3)
+  assert.equal(c.sent.length, 1)
+  assert.match(c.sent[0], /^STEP-CHECK-FAIL a 2 PR #12: 30분 동안/)
+})
+
 test("확인이 붙은 미러 줄의 할 일은 배포 뒤 할 일 알림에서 빠진다", () => {
   const items = [
     {

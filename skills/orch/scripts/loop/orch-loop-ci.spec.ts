@@ -10,7 +10,7 @@ import type { FakeBin } from "../../tests/fixtures/fake-bin.ts"
 import { memoryCalls, writeMemorySpec } from "../../tests/fixtures/github-spec.ts"
 import type { MemorySpec } from "../../tests/fixtures/github-spec.ts"
 import type { MemoryFailure, MemoryState } from "../../tests/fixtures/github-memory-model.ts"
-import { REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
+import { POLICY, REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { CODEX_APPROVAL, CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
 import { withoutFollowUpTurn } from "../core/follow-up-turn.ts"
@@ -425,6 +425,56 @@ describe("알림 한 번", () => {
       [1],
     )
     assert.equal(received("ci-failed").length, 1)
+  })
+
+  test("담당 범위를 읽지 못한 PR 이 있어도 다른 PR 의 판정은 남아 같은 실패를 다시 알리지 않는다", async () => {
+    worker(1, "running")
+    write(orchFile("peer-boundary.json"), JSON.stringify(REPO_CONFIG))
+    const policy = join(tmp, "machine-policy.json")
+    write(policy, JSON.stringify({ ...POLICY, self: { id: "local", name: "local-mac" } }))
+    env.ORCH_MULTI_MAC_POLICY = policy
+    write(orchFile("state", "launched-workers", "d1.json"), JSON.stringify({ dispatch: "d1", worktree: join(tmp, "wt-1"), branch: "feat-1" }))
+    write(orchFile("board.json"), JSON.stringify({ items: [{ id: "x", status: "doing", branch: "feat-2", issue: "https://github.com/o/r/issues/15" }] }))
+    const rows = [pr(1, [check("test", "FAILURE")]), pr(2, [check("test", "FAILURE")]), pr(3, [check("test", "SUCCESS")])]
+    const gone = { kind: "exit" as const, code: 1, stderr: "HTTP 410: This issue was deleted" }
+    for (let i = 0; i < 3; i++) {
+      github(rows, ["test"], 0, { failures: { "issues.comments": Array(9).fill(gone) } })
+      await once()
+    }
+    assert.equal(sends().length, 1)
+    assert.equal(received("ci-failed").length, 1)
+    assert.deepEqual(
+      events()
+        .filter((e) => e.kind === "CI-FAILED")
+        .map((e) => e.pr),
+      [1],
+    )
+    assert.deepEqual(Object.keys(loopCi()), ["1", "3"])
+    assert.ok(events().some((e) => e.kind === "WATCH-ERROR" && String(e.text).startsWith("ci: #2 ")))
+  })
+
+  test("담당 설정이 깨졌으면 실패한 PR 이 늘어도 ci 오류를 다시 알리지 않는다", async () => {
+    write(orchFile("peer-boundary.json"), "{")
+    for (const numbers of [[1], [1, 2]]) {
+      github(numbers.map((n) => pr(n, [check("test", "FAILURE")])))
+      await once()
+    }
+    assert.equal(events().filter((e) => e.kind === "WATCH-ERROR" && String(e.text).startsWith("ci: ")).length, 1)
+  })
+
+  test("보드 설정이 틀려 담당 범위를 읽지 못하면 실패한 PR 이 늘어도 ci 오류를 다시 알리지 않는다", async () => {
+    write(orchFile("peer-boundary.json"), JSON.stringify(REPO_CONFIG))
+    write(orchFile("config.json"), JSON.stringify({ finish: { board: 5 } }))
+    const policy = join(tmp, "machine-policy.json")
+    write(policy, JSON.stringify({ ...POLICY, self: { id: "local", name: "local-mac" } }))
+    env.ORCH_MULTI_MAC_POLICY = policy
+    for (const numbers of [[1], [1, 2]]) {
+      github(numbers.map((n) => pr(n, [check("test", "FAILURE")])))
+      await once()
+    }
+    const told = events().filter((e) => e.kind === "WATCH-ERROR" && String(e.text).startsWith("ci: "))
+    assert.equal(told.length, 1)
+    assert.match(String(told[0].text), /finish\.board/)
   })
 
   test("같은 HEAD 의 실패를 두 틱 연속 보면 ci-failed 와 CI-FAILED 는 한 번이다", async () => {
@@ -987,6 +1037,52 @@ describe("머지 알림", () => {
     await once()
     assert.deepEqual(sends(), [])
     writeFileSync(join(tmp, "send.json"), JSON.stringify({}))
+    await once()
+    await once()
+    assert.equal(sends().length, 1)
+    assert.match(sends()[0].body, /^PR #1 이 MERGED 됐다/)
+  })
+
+  for (const state of ["CLOSED", "OPEN"])
+    test(`목록에서 빠질 때 ${state} 이던 PR 이 다시 열린 뒤 머지되면 알린다`, async () => {
+      worker(1, "running")
+      const open = [pr(1, [check("test", "SUCCESS")])]
+      github(open)
+      await once()
+      merged(1, { state })
+      await once()
+      github(open)
+      await once()
+      assert.deepEqual(sends(), [])
+      merged(1)
+      await once()
+      await once()
+      assert.equal(sends().length, 1)
+      assert.match(sends()[0].body, /^PR #1 이 MERGED 됐다/)
+    })
+
+  test("머지를 알린 PR 이 묵은 열린 목록에 한 번 다시 나와도 머지 알림을 두 번 보내지 않는다", async () => {
+    worker(1, "running")
+    const open = [pr(1, [check("test", "SUCCESS")])]
+    for (let i = 0; i < 2; i++) {
+      github(open)
+      await once()
+      merged(1)
+      await once()
+    }
+    assert.equal(sends().length, 1)
+  })
+
+  test("CI 를 읽다 GitHub 연결이 끊긴 틱에 머지된 PR 의 알림은 다음 틱에 한 번 보낸다", async () => {
+    worker(1, "running")
+    const left = pr(2, [check("test", "SUCCESS")])
+    const state = { prs: { 1: { state: "MERGED", headRefName: "feat-1", mergeCommit: { oid: "c0ffee" } } } }
+    github([pr(1, [check("test", "SUCCESS")]), left])
+    await once()
+    github([left], { kind: "offline" }, 0, { state })
+    await once()
+    assert.deepEqual(sends(), [])
+    github([left], ["test"], 0, { state })
     await once()
     await once()
     assert.equal(sends().length, 1)

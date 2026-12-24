@@ -504,6 +504,33 @@ test("대기 중인 PR 도 연결 직전에 마무리가 돌고 있으면 다음
   assert.deepEqual(s.tick(), ["BOARD-FOLLOW feat PR #162 link implementation -> verify", "BOARD-FOLLOW-DONE 1"])
 })
 
+test("같은 구현 단계를 맡은 worker 의 PR 이 머지 전이거나 작업 중이면 다른 세션의 구현 PR 은 잇기만 하고 그 단계를 끝내지 않는다", (t) => {
+  const lines: [string, boolean][] = [
+    ["기능 spec", true],
+    ["기능 technical-design", true],
+    ["[auto] 기능 implementation 1/1", false],
+  ]
+  const worker = { role: "impl", worktree: "wa", branch: "feat/a", dispatch: "d1", status: "working", "feature-steps": "3", at: "2026-12-05T10:00:00+09:00", pr: null }
+  const tried = { ...worker, pr: "10", status: "done" }
+  for (const [row, extra, held] of [
+    [worker, {}, true],
+    [tried, { pr: "10" }, true],
+    [{ ...worker, status: "lost" }, {}, false],
+    [tried, { "merged-pr": "10" }, false],
+  ] as const) {
+    const s = setup(t, (repo) => [featureItem(repo, "feat", lines, { workers: [row], ...extra })])
+    s.tick()
+    s.merge(11, implOps)
+    assert.deepEqual(s.tick(), [`BOARD-FOLLOW feat PR #11 link implementation${held ? "" : " -> verify"}`, "BOARD-FOLLOW-DONE 1"])
+    assert.equal(s.steps("feat").length, held ? 3 : 4)
+    assert.equal(s.steps("feat")[2], `${held ? "·" : "✓"} 3. [auto] 기능 implementation 1/1`)
+    // PR 은 연결돼 뒤 머지를 막지 않고, worker 가 단계를 끝낸 뒤 어긋난 PR 로 알리지 않는다
+    assert.match(String(s.item("feat")["merged-pr"]), /\b11\b/)
+    assert.equal(s.item("feat").status, "doing")
+    assert.equal(peekFollowState(s.repo).prs.feat["11"].state, "linked")
+  }
+})
+
 test("스펙의 기술 설계 절에서 문단을 지우기만 한 PR 도 기술 설계로 판정한다", (t) => {
   const spec = (body: string) => `# 데모\n\n확인: 2026-12-05\n\n## 기술 설계\n\n${body}## 결정\n`
   const s = setup(t, (repo) => [
@@ -642,6 +669,12 @@ test("연결 계획 함수는 판정 뒤 줄이 바뀐 보드면 다음 틱으�
   const linked = write(structuredClone(item))
   assert.equal(linked.ok, true, linked.ok ? "" : linked.refusal.message)
   assert.equal(String(s.item("feat")["merged-pr"]), "11")
+  // 그 사이 사람이 닫거나 결정 대기로 바꿨으면 작업 중으로 되돌리지 않는다
+  for (const status of ["done", "decide"]) {
+    const closed = write({ ...structuredClone(item), status })
+    assert.deepEqual(closed.ok ? null : closed.refusal.kind, "retry-later", status)
+    assert.equal(s.item("feat").status, status)
+  }
   const already = write({ ...structuredClone(item), "merged-pr": "11", details: [{ text: "1. [ask] 기능 spec 사람이 고침", done: true }, item.details[1]] })
   assert.deepEqual(already.ok ? already.saved : already.refusal.kind, false)
 })
@@ -651,6 +684,12 @@ test("재설계 계획 함수는 판정 뒤 적용 설계 커밋이 바뀌면 �
   const s = setup(t, [{ id: "feat", status: "doing", "pr-rows-design": "c9" }])
   const moved = transact(s.board, redesignPlan("feat", op, "c1"))
   assert.deepEqual(moved.ok ? null : moved.refusal.kind, "retry-later")
+  // 그 사이 닫은 항목은 새 줄로 다시 열지 않는다
+  const rows = [{ name: "앞", number: 1, requirements: ["REQ1"], predecessors: [] }]
+  s.setBoard([{ id: "feat", status: "done", "pr-rows-design": "c1" }])
+  const closed = transact(s.board, redesignPlan("feat", redesignOp("feat", "11", { rows, commit: "c2" }), "c1"))
+  assert.deepEqual(closed.ok ? null : closed.refusal.kind, "retry-later")
+  assert.equal(s.item("feat").status, "done")
   s.setBoard([{ id: "feat", status: "doing", "pr-rows-design": "c2" }])
   const same = transact(s.board, redesignPlan("feat", op, "c1"))
   assert.deepEqual(same.ok ? same.saved : same.refusal.kind, false)

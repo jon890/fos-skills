@@ -9,6 +9,7 @@ import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { checkReadiness, defaultThreadsCmd, quotaStillActive, retryRefLock } from "./merge-readiness.ts"
 import type { PrTarget } from "./merge-readiness.ts"
 import { withGitHub } from "../github/port.ts"
+import { ghPort, withGhCall } from "../github/gh-port.ts"
 import { emptyMemoryState, MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
 import type { PrFacts } from "../github/port.ts"
 import { withRun } from "../proc.ts"
@@ -678,4 +679,42 @@ test("리뷰 체크가 성공했거나 skip_authors 가 없으면 작성자를 �
   const repo = skipRepo(t, ["release-bot"])
   writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: { review_checks: ["claude-review"] } } }))
   assert.equal(await reads(repo, skippedPr(bot)), false)
+})
+
+// 이전 커밋 mid 의 리뷰 상태는 커밋 상태 31번째라 첫 쪽(30개)에 없고, 그보다 옛 커밋 old 의 리뷰 상태는 아직 풀리지 않은 한도 실패다
+test("이전 커밋의 상태가 30개를 넘어도 가장 가까운 커밋의 리뷰 상태로 한도를 판정한다", async (t) => {
+  const repo = skipRepo(t, ["release-bot"])
+  const [mid, old] = ["b".repeat(40), "c".repeat(40)]
+  const quota = {
+    context: "claude-review",
+    state: "failure",
+    created_at: new Date(Date.now() - 60_000).toISOString(),
+    target_url: "https://github.com/o/r/actions/runs/10/job/20",
+  }
+  const resets = `${((new Date(Date.now() + 2 * 3_600_000).getUTCHours() + 11) % 12) + 1}${new Date(Date.now() + 2 * 3_600_000).getUTCHours() < 12 ? "am" : "pm"} (UTC)`
+  const statuses: Record<string, unknown[]> = {
+    [mid]: [...Array.from({ length: 30 }, (_, i) => ({ context: `check-${i}`, state: "success" })), { context: "claude-review", state: "success", created_at: quota.created_at }],
+    [old]: [quota],
+  }
+  const judge = (order: string[]) => {
+    const memory = github({ statusCheckRollup: [], commits: order.map((oid) => ({ oid })) })
+    memory.state.checkRuns["20"] = { output: { title: `You've hit your weekly limit · resets ${resets}` } }
+    memory.checks = { ...memory.checks, commitStatuses: ghPort.checks.commitStatuses }
+    return withGhCall(
+      (args) => {
+        const url = new URL(args.at(-1) ?? "", "https://api.github.com/")
+        const all = statuses[url.pathname.split("/")[5]]
+        const [size, page] = [Number(url.searchParams.get("per_page") ?? 30), Number(url.searchParams.get("page") ?? 1)]
+        return { code: 0, stdout: JSON.stringify({ total_count: all.length, statuses: all.slice((page - 1) * size, page * size) }), stderr: "", timedOut: false }
+      },
+      () => readiness(memory, gitOnly(), () => checkReadiness(target(repo), { scope: "full", only: ["review"] })),
+    )
+  }
+  const inherited = await judge([old, HEAD])
+  assert.equal(inherited.basis, "review-quota claude-review")
+  const nearer = await judge([old, mid, HEAD])
+  assert.deepEqual(
+    nearer.reasons.map((r) => r.code),
+    ["review-missing"],
+  )
 })

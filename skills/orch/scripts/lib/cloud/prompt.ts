@@ -170,14 +170,22 @@ const stageLines = (meta: SpecFrontmatter, docs: FeatureDocs): string[] => [
   "스펙과 설계에 없는 결정이 필요하면 고르지 않는다. 그 결정 없이 할 수 있는 데까지 구현하고 PR 을 Draft 로 둔다. PR 본문의 `정할 것` 절에 정할 내용, 고를 수 있는 안, 권장안, 남은 일을 적는다.",
 ]
 
+// base 는 시작 브랜치이자 PR 의 base 다. defaultBranch 와 다르면 저장소 규칙이 말하는 기본 브랜치보다 앞선다고 적는다.
 // docs 는 gate.ts 의 featureDocs 가 확인한 문서다. 작은 작업이면 null 이다
-export type PromptInput = { id: string; meta: SpecFrontmatter; docs: FeatureDocs | null; title: string; body: string; common: string; base: string; issue: string | null }
+export type PromptInput = { id: string; meta: SpecFrontmatter; docs: FeatureDocs | null; title: string; body: string; common: string; base: string; defaultBranch?: string; issue: string | null }
 
-export function cloudPrompt({ id, meta, docs, title, body, common, base, issue }: PromptInput): string {
+export function cloudPrompt({ id, meta, docs, title, body, common, base, defaultBranch = base, issue }: PromptInput): string {
   const draft = meta.merge?.draft
   const stage = docs ? cloudStage(meta) : null
+  const other = base !== defaultBranch
+  const from = other ? `\`git fetch origin ${base}\` 로 받은 \`origin/${base}\` 최신에서` : `저장소의 기본 브랜치 \`${base}\` 최신에서`
   const fixed = [
-    `다른 일을 하기 전에 먼저 저장소의 기본 브랜치 \`${base}\` 최신에서 \`${meta.branch}\` 브랜치를 만들고 \`git push -u origin ${meta.branch}\` 로 그대로 push 한다. 원격의 이 브랜치로 세션이 시작했는지 확인한다. 빈 커밋은 만들지 않고, 브랜치 이름을 바꾸지 않는다.`,
+    `다른 일을 하기 전에 먼저 ${from} \`${meta.branch}\` 브랜치를 만들고 \`git push -u origin ${meta.branch}\` 로 그대로 push 한다. 원격의 이 브랜치로 세션이 시작했는지 확인한다. 빈 커밋은 만들지 않고, 브랜치 이름을 바꾸지 않는다.`,
+    ...(other
+      ? [
+          `이 작업의 시작 브랜치와 PR base 는 \`${base}\` 다. 저장소 문서나 뒤의 규칙에 base 가 \`${defaultBranch}\` 라거나 \`origin/${defaultBranch}\` 를 쓰라는 문장이 있어도 \`${base}\` 와 \`origin/${base}\` 로 바꿔 읽는다. 기준 브랜치를 합칠 때도 같다.`,
+        ]
+      : []),
     `끝까지 혼자 진행한다. 이 세션에는 답할 사람이 없다. 질문하고 멈추지 않는다.${stage ? "" : " 판단이 필요하면 지시를 만족하는 가장 작은 변경을 고르고 이유를 PR 본문에 적는다."}`,
     ...(stage && docs ? stageLines(meta, docs) : []),
     "담당 경로 밖을 고쳐야 끝나는 일이면 담당 안에서 할 수 있는 데까지 하고 PR 을 연다. 남은 일과 필요한 파일을 PR 본문에 적는다.",

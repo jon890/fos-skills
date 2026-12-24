@@ -25,7 +25,7 @@ import { coveredRepos, findMain, registeredCheckouts, resolveRepoArg } from "../
 import { loadMachinePolicy, repoIdentity } from "../distribution/multi-mac-policy.ts"
 import { locked } from "../flock.ts"
 import { real } from "../fs.ts"
-import { git, mainCheckout, repoArgProblem } from "../git.ts"
+import { git, mainCheckout, remoteBranch, repoArgProblem } from "../git.ts"
 import { ghRepoFacts } from "../github/gh.ts"
 import { machineDir } from "../machine/machine.ts"
 import { cloudSettings, type CloudSettings } from "../machine/machine-config.ts"
@@ -94,8 +94,12 @@ export function stageNumber(meta: SpecFrontmatter): { part: number; total: numbe
   return part === undefined ? null : { part, total: written?.part === part ? written.total : null }
 }
 
-// `cloud` 를 적을 수 없는 지시서의 이유. 맥의 워크트리, 보드 진행, 다른 시작 브랜치가 있어야 하거나 스스로 PR 을 열지 못하는 작업이다
-export function cloudSpecProblems(meta: SpecFrontmatter, defaultBranch: string): { path: string[]; text: string }[] {
+// 지시서의 pr_base. 앞의 origin/ 은 뗀다. 적지 않았으면 null 이다
+export const prBaseOf = (meta: SpecFrontmatter): string | null => meta.pr_base?.replace(/^origin\//, "") || null
+
+// `cloud` 를 적을 수 없는 지시서의 이유. 맥의 워크트리나 보드 진행이 있어야 하거나 스스로 PR 을 열지 못하는 작업이다.
+// pr_base 가 원격에 있는지는 저장소를 받는 featureDocs 가 본다. 그래서 기본 브랜치는 받기만 하고 쓰지 않는다(spec/spec-lint.ts 가 넘긴다)
+export function cloudSpecProblems(meta: SpecFrontmatter, _defaultBranch?: string): { path: string[]; text: string }[] {
   const found: { path: string[]; text: string }[] = []
   if (meta.kind !== "work") found.push({ path: ["kind"], text: `${meta.kind} 지시서는 클라우드에 맡길 수 없다. work 만 받는다` })
   if (meta.loop.none === undefined && !cloudStage(meta))
@@ -117,17 +121,32 @@ export function cloudSpecProblems(meta: SpecFrontmatter, defaultBranch: string):
   if (!meta.permissions.includes("pr-create")) found.push({ path: ["permissions"], text: "클라우드 작업은 PR 로 끝난다. permissions 에 pr-create 가 없다" })
   if (meta.reserve !== undefined) found.push({ path: ["reserve"], text: "번호 예약은 맥에서만 한다. 예약이 있는 지시서는 클라우드에 맡길 수 없다" })
   if (meta.merge?.verification !== undefined) found.push({ path: ["merge", "verification"], text: "독립 검증은 맥의 워크트리에서 한다. 검증이 있는 지시서는 클라우드에 맡길 수 없다" })
-  if (meta.pr_base !== undefined && meta.pr_base.replace(/^origin\//, "") !== defaultBranch)
-    found.push({ path: ["pr_base"], text: `클라우드 세션은 기본 브랜치 ${defaultBranch} 에서 시작한다. pr_base 가 ${meta.pr_base} 다` })
   return found
 }
 
 export type FeatureDocs = { spec: string; design: string }
 
-// 구현 단계 지시서의 스펙과 기술 설계. 지시서 검사와 시작 직전 확인이 함께 쓴다. 작은 작업이면 docs 가 null 이고 git 을 부르지 않는다.
-// 세션은 원격 기본 브랜치에서 시작하므로 작업 폴더나 다른 PR 에만 있는 문서는 없는 것으로 본다. repo 가 받아 둔 origin/<base> 를 읽고 새로 받지 않는다.
+// 세션이 시작하고 PR 의 base 로 쓸 브랜치. pr_base 가 defaultBranch 와 다르면 원격에 있는지 묻는다. 없는 것(fix 있음)과 읽지 못한 것(fix 없음)을 나눈다
+export function startBase(repo: string, defaultBranch: string, meta: SpecFrontmatter): Verdict<{ base: string }> {
+  const base = prBaseOf(meta) ?? defaultBranch
+  if (base === defaultBranch) return { ok: true, base }
+  const there = remoteBranch(repo, base)
+  if (there === null) return { ok: false, reason: `원격을 읽지 못해 pr_base \`${base}\` 가 있는지 확인하지 못했다` }
+  if (there) return { ok: true, base }
+  return {
+    ok: false,
+    reason: `pr_base \`${base}\` 가 원격에 없다`,
+    fix: `그 브랜치를 push 하거나 지시서의 pr_base 를 고친 뒤 다시 띄운다. pr_base 를 적지 않으면 기본 브랜치 ${defaultBranch} 에서 시작한다`,
+  }
+}
+
+// 시작할 브랜치와, 구현 단계 지시서의 스펙과 기술 설계. 지시서 검사와 시작 직전 확인이 함께 쓴다. 작은 작업이면 docs 가 null 이고, pr_base 가 다른 브랜치일 때만 git 을 부른다.
+// 세션은 원격의 그 브랜치에서 시작하므로 작업 폴더나 다른 PR 에만 있는 문서는 없는 것으로 본다. repo 가 받아 둔 origin/<base> 를 읽고 새로 받지 않는다.
 // 설계의 자리는 lib/board/design-table.ts 와 같다. 스펙 옆의 design.md 이고, 없으면 스펙의 `## 기술 설계` 절이다
-export function featureDocs(repo: string, base: string, meta: SpecFrontmatter): Verdict<{ docs: FeatureDocs | null }> {
+export function featureDocs(repo: string, defaultBranch: string, meta: SpecFrontmatter): Verdict<{ docs: FeatureDocs | null }> {
+  const start = startBase(repo, defaultBranch, meta)
+  if (!start.ok) return start
+  const { base } = start
   if (!cloudStage(meta)) return { ok: true, docs: null }
   const given = meta.loop.spec!
   const spec = posix.normalize(given)
@@ -425,9 +444,9 @@ export function cloudOnlyProblem(repo: string, meta: SpecFrontmatter): string | 
   if (!account.ok && account.fix) return `${account.reason}. ${account.fix}`
   const allowed = cloudRepo(repo)
   if (!allowed.ok && allowed.fix) return `${allowed.reason}. ${allowed.fix}`
-  // 기본 브랜치를 읽지 못했으면 pr_base 는 시작 직전에 다시 본다
-  const [problem] = cloudSpecProblems(meta, allowed.ok ? allowed.base : (meta.pr_base ?? "").replace(/^origin\//, ""))
+  const [problem] = cloudSpecProblems(meta)
   if (problem) return `${problem.text}. 지시서를 고친다`
+  // 기본 브랜치를 읽지 못했으면 pr_base 와 문서는 시작 직전에 다시 본다
   const found = allowed.ok ? featureDocs(repo, allowed.base, meta) : null
   return found && !found.ok && found.fix ? `${found.reason}. ${found.fix}` : null
 }

@@ -1,5 +1,9 @@
 # testkit 이 테스트 git 의 전역 설정으로 준다. 이 기계의 ~/.gitconfig 대신 읽힌다(GIT_ISOLATION).
 # 테스트가 이 파일에 쓰지 않는다. git config --global 을 부르는 테스트는 자기 임시 파일을 GIT_CONFIG_GLOBAL 로 준다.
+# git 은 따로 적지 않으면 사용자의 ~/.config/git/ignore 와 attributes 를 읽는다. 빈 파일로 바꿔 답이 기계마다 달라지지 않게 한다
+[core]
+	excludesFile = /dev/null
+	attributesFile = /dev/null
 [maintenance]
 	autoDetach = false
 # git 2.47 전에는 maintenance 가 부른 `gc --auto` 가 이 값을 보고 백그라운드로 남는다

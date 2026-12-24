@@ -145,7 +145,7 @@ export function botReviewStarted(head: string, data: BotReviewData, bot: Trusted
   return (
     botReviewRunning(head, data, bot) ||
     codexReviewState(head, data, bot) !== null ||
-    data.reviews.some((review) => fromBot(review.author, bot) && review.commit?.oid === head) ||
+    data.reviews.some((review) => fromBot(review.author, bot) && review.commit?.oid === head && review.state !== "DISMISSED") ||
     // PR 본문의 👀 만으로는 지적을 고친 새 HEAD 에서 리뷰를 시작했는지 알 수 없다.
     // 재리뷰 대기는 설정한 상한으로 본다. 기본값 4를 쓰면 상한을 늘린 뒤에도 남은 👀 가 요청을 건너뛴다.
     (botReviewInProgress(head, data, bot) && !botRereviewAwaited(head, data, [bot], undefined, maxRounds))
@@ -273,10 +273,11 @@ function commitOrder(data: BotReviewData, commit: string): number {
 }
 
 // 해결한 스레드에 사람이 단 마지막 답글의 커밋. 답글이 없으면 undefined, 답글 커밋을 모르거나 PR 커밋 목록 밖이면 null 이다.
-// 수정 회신은 고친 커밋을 push 한 뒤 달므로 이 커밋은 지적을 고친 커밋과 같거나 뒤다
+// 수정 회신은 고친 커밋을 push 한 뒤 달므로 이 커밋은 지적을 고친 커밋과 같거나 뒤다.
+// 지워진 계정(author 가 null)의 답글도 센다. 빼면 고친 커밋을 놓쳐 그 앞 커밋의 영수증을 인정한다
 function fixedCommit(data: BotReviewData, thread: Thread): string | null | undefined {
   if (!thread.isResolved) return undefined
-  const commits = (thread.replies?.nodes ?? []).filter((reply) => reply.author !== null && reply.author.__typename !== "Bot").map((reply) => reply.pullRequestReview?.commit?.oid.toLowerCase())
+  const commits = (thread.replies?.nodes ?? []).filter((reply) => reply.author?.__typename !== "Bot").map((reply) => reply.pullRequestReview?.commit?.oid.toLowerCase())
   if (commits.length === 0) return undefined
   if (commits.some((commit) => commit === undefined || commitOrder(data, commit) < 0)) return null
   return (commits as string[]).reduce((last, commit) => (commitOrder(data, commit) > commitOrder(data, last) ? commit : last))
