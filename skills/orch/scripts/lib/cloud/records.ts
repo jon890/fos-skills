@@ -9,12 +9,17 @@
 // starting, running, overdue 만 동시 수에 센다. 끝난 기록은 지우지 않는다. 시작, PR 열림, 끝난 시각을 맥 작업과 비교하려는 것이다.
 // 읽지 못한 기록은 빈 목록으로 보지 않고 CloudRecordsError 를 던진다. 빈 목록으로 보면 도는 작업을 다시 시작한다.
 import { existsSync, readFileSync } from "node:fs"
+import { readKeys } from "../../core/config-zone.ts"
 import { isObject } from "../../core/json.ts"
+import { ConfigError, loadConfig } from "../config.ts"
 import { savedText, saveText, real } from "../fs.ts"
 import type { LaunchWait } from "../launch/launch-wait-row.ts"
+import { cloudSettings } from "../machine/machine-config.ts"
 import { withOwnerLock } from "../owner-lock.ts"
 import { launchBranch } from "../spec/spec.ts"
+import { cloudOnlySpec } from "../spec/spec-frontmatter.ts"
 import { stateFile, type StatePlace } from "../state-layout.ts"
+import { macWork } from "./mac-work.ts"
 
 export type CloudState = "starting" | "running" | "overdue" | "pr-open" | "ended"
 const STATES: readonly string[] = ["starting", "running", "overdue", "pr-open", "ended"] satisfies CloudState[]
@@ -230,12 +235,49 @@ export function failCloud(row: CloudRecord, reason: string, now: number): void {
   endCloud(row, "세션을 만들지 못했다", now)
   row.failure = reason
   row.returning = true
+  // 시작 실패 알림(loop/steps/cloud-notices.ts)은 맥의 대기 목록으로 되돌렸다고 알린다. 클라우드에서만 시작하는 작업은 되풀이해 실패했을 때 대기열 단계가 한 번 알린다
+  if (row.row.cloudOnly) row.notified.failed = true
 }
 
 // ---- 다시 띄우기 거부 ----
 
-// 클라우드에서 도는 작업과 같은 지시서이거나, 그 작업이 PR 을 열기 전의 같은 브랜치면 거부하는 이유. 없으면 null 이다
+export const ENABLE_FIX = "`orch config set cloud.enabled true` 로 켠다"
+export const ACCOUNT_FIX = "`orch config set cloud.account <Orca 의 Claude 계정 id> --machine` 으로 정한다"
+
+// 저장소가 클라우드 시작을 켰는지. 설정이 틀렸으면 꺼진 것으로 본다
+export function cloudEnabled(repo: string): boolean {
+  try {
+    return readKeys(loadConfig(repo), "cloud", ["enabled"]).enabled === true
+  } catch (error) {
+    if (error instanceof ConfigError) return false
+    throw error
+  }
+}
+
+// 띄우기 명령이 맨 앞과 worker 를 시작하기 직전에 묻는 거부 이유. 없으면 null 이다
 export function cloudRefusal(repo: string, spec: string | null): string | null {
+  return sessionRefusal(repo, spec) ?? onlyRefusal(repo, spec)
+}
+
+// `cloud: only` 인 지시서를 이 맥에서 더 진행하지 않을 이유. 네트워크를 쓰지 않는 것만 본다. 나머지는 대기 목록에 넣기 전에 gate.ts 의 cloudOnlyProblem 이 본다.
+// 클라우드 시작은 로컬 브랜치를 만들지 않는다. 브랜치가 있으면 맥에서 시작했거나 시작하려고 워크트리를 만든 것이다. 원격 선택처럼 대기 목록을 거치지 않는 띄우기도 여기서 멈춘다
+function onlyRefusal(repo: string, spec: string | null): string | null {
+  const meta = cloudOnlySpec(spec)
+  if (!meta) return null
+  const no = (reason: string, fix: string) => `클라우드에서만 시작하는 지시서(cloud: only)인데 ${reason}. ${fix}`
+  if (!cloudEnabled(repo)) return no("이 저장소의 cloud.enabled 가 꺼져 있다", ENABLE_FIX)
+  try {
+    if (!cloudSettings().account) return no("머신 설정 cloud.account 가 없다", ACCOUNT_FIX)
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error
+    return no("머신 설정을 읽지 못했다", error.message)
+  }
+  const mac = meta.branch ? macWork(repo, spec!, meta.branch, () => new Set()) : null
+  return mac ? no("found" in mac ? mac.found : mac.unknown, "맥의 워크트리와 브랜치를 확인해 치운 뒤 다시 띄운다") : null
+}
+
+// 클라우드에서 도는 작업과 같은 지시서이거나, 그 작업이 PR 을 열기 전의 같은 브랜치면 거부하는 이유. 없으면 null 이다
+export function sessionRefusal(repo: string, spec: string | null): string | null {
   if (spec === null) return null
   const rows = unfinishedClouds(repo)
   if (rows.length === 0) return null

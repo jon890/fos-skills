@@ -24,7 +24,7 @@
 //   줄은 \n 과 \r\n 으로만 나눈다. 기존 판독기는 U+2028 같은 문자도 줄 경계로 보지만 지시서에 쓰지 않아 줄 번호 기준을 하나로 둔다.
 //   코드 블록과 인용(`>`) 줄은 예시라 보지 않는다. 일반 문장 속의 허락이나 보류 낱말도 줄 머리가 아니면 보지 않는다.
 
-import { existsSync, statSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { isAbsolute, join, relative, sep } from "node:path"
@@ -96,8 +96,10 @@ function buildSchema(z: typeof Z) {
     permissions: z.array(z.enum(PERMISSIONS)),
     pr_base: text.optional(),
     follow_up: z.literal(true).optional(),
-    // 클라우드 세션에서 먼저 시작하는 작업. 시작할 수 없으면 맥에서 띄운다. 저장소의 cloud.enabled 가 켜진 때만 쓴다(lib/cloud/gate.ts)
-    cloud: z.literal(true).optional(),
+    // 클라우드 세션에서 시작하는 작업(lib/cloud/gate.ts).
+    //   true  먼저 시작해 보고, 시작할 수 없으면 맥에서 띄운다. 저장소의 cloud.enabled 가 꺼져 있으면 무시한다
+    //   only  맥에서는 띄우지 않는다. 기다려도 시작할 수 없으면 띄우기를 거절한다
+    cloud: z.literal([true, "only"]).optional(),
     merge: z
       .strictObject({
         by: z.enum(["coordinator", "human"]).optional(),
@@ -441,6 +443,19 @@ export function readSpecFrontmatter(raw: string): FrontmatterRead {
 
   const titleAt = outsideFences(body.split(/\r?\n/)).find((line) => /^#\s+\S/.test(line))
   return { format: "frontmatter", meta: parsed.data, title: titleAt ? titleAt.replace(/^#\s+/, "").trim() : null, body, bodyLine, line: (path) => pathLine(doc, counter, path) }
+}
+
+// 클라우드에서만 시작하는 지시서 파일의 값. 표시가 없거나 파일을 읽지 못하거나 형식이 틀리면 null 이다
+export function cloudOnlySpec(file: string | null): SpecFrontmatter | null {
+  if (file === null) return null
+  let raw: string
+  try {
+    raw = readFileSync(file, "utf8")
+  } catch {
+    return null
+  }
+  const spec = readSpecFrontmatter(raw)
+  return spec.format === "frontmatter" && spec.meta.cloud === "only" ? spec.meta : null
 }
 
 export function specDiagnostics(result: Extract<FrontmatterRead, { format: "invalid" }>, file?: string): string[] {

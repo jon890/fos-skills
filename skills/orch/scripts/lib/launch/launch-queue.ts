@@ -8,14 +8,16 @@
 //   cloudFirst 는 상주 루프가 클라우드에서 아직 시작해 보지 않은 요청이다. 맥의 차례에 들지 않아 맥은 띄우지 않고, 뒤의 요청도 막지 않는다.
 //   루프가 시작하지 못하면 cloudFirst 를 지워 그때부터 등록한 순서로 맥의 차례를 기다린다. 루프가 멈췄으면 같은 띄우기를 다시 부른 쪽이 항목을 가져가 맥에서 띄운다(admitLaunch).
 //   cloudBlocked 는 클라우드에서도 시작하지 못한 이유, cloudReturned 는 시작에 실패했거나 다른 맥에 넘겨 맥에서만 띄우는 이유다.
+//   cloudOnly 는 지시서가 `cloud: only` 인 요청이다. 어느 경우에도 맥의 차례에 들지 않고 뒤의 요청도 막지 않는다. 무엇을 기다리는지는 cloudBlocked 에 적는다.
+//   cloudFailures 는 그 요청이 세션 없이 끝난 횟수다. 한도에 이르면 lib/cloud/dispatch.ts 가 결과를 붙여 한 번 알리고 뺀다.
 import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { issueKey } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
-import { cloudEnabled } from "../cloud/gate.ts"
-import { cloudRefusal, unfinishedClouds } from "../cloud/records.ts"
+import { cloudEnabled, cloudOnlyProblem, MAC_FIX } from "../cloud/gate.ts"
+import { sessionRefusal, unfinishedClouds } from "../cloud/records.ts"
 import { locked } from "../flock.ts"
 import { publishWaiting, type LastTry } from "../machine/launch-turn.ts"
 import type { LaunchRequest, LaunchWait } from "./launch-wait-row.ts"
@@ -23,6 +25,7 @@ import { loopStatus } from "../coordinator/loop.ts"
 import { reserveWorker, type WorkerLease } from "../machine/machine-capacity.ts"
 import { ensure, pathOf } from "../paths.ts"
 import { branchesOf } from "../spec/spec.ts"
+import { cloudOnlySpec, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { identity } from "../process.ts"
 
 export const REPLAY_ID = "ORCH_LAUNCH_WAIT_ID"
@@ -42,6 +45,8 @@ const cloudFields = (row: Record<string, unknown>) =>
   (row.cloud === undefined || (isObject(row.cloud) && [row.cloud.key, row.cloud.issue].every((value) => value === null || typeof value === "string"))) &&
   (row.cloudPending === undefined || row.cloudPending === true) &&
   (row.cloudFirst === undefined || row.cloudFirst === true) &&
+  (row.cloudOnly === undefined || row.cloudOnly === true) &&
+  (row.cloudFailures === undefined || Number.isInteger(row.cloudFailures)) &&
   textOrNone(row.cloudBlocked) &&
   textOrNone(row.cloudReturned)
 
@@ -101,9 +106,12 @@ function waitingReason(repo: string, reason: string): string {
   return loopStatus(repo, Date.now()).alive ? reason : `${reason}. 상주 루프가 꺼져 있으면 자동으로 다시 띄우지 못한다. orch loop status 로 확인하고 다시 시작한다`
 }
 
+// 맥의 차례를 기다리는 항목. 클라우드에서 아직 시작해 보지 않았거나 클라우드에서만 시작하는 항목은 아니다
+export const waitsForMac = (row: LaunchWait): boolean => !row.outcome && !row.cloudFirst && !row.cloudOnly
+
 // 이 저장소에서 차례를 아직 못 받은 가장 이른 요청을 맥 공용 등록부에 적는다. 없으면 지운다
 export function publishLaunchTurn(repo: string, rows: LaunchWait[], now = Date.now()): void {
-  const waiting = rows.filter((row) => !row.outcome && !row.cloudFirst && row.claimedAt === undefined)
+  const waiting = rows.filter((row) => waitsForMac(row) && row.claimedAt === undefined)
   const head = waiting.reduce<LaunchWait | null>((best, row) => (best === null || row.registeredAt < best.registeredAt ? row : best), null)
   publishWaiting(repo, head && { id: head.id, registeredAt: head.registeredAt, ...(head.lastTry ? { lastTry: head.lastTry } : {}) }, now)
 }
@@ -111,7 +119,7 @@ export function publishLaunchTurn(repo: string, rows: LaunchWait[], now = Date.n
 // 다시 시도할 수 있는 항목. 앞에 결과 없는 항목이 모두 살아 있는 실행에 선점됐을 때만 그 뒤를 띄운다
 export function nextLaunchWait(rows: LaunchWait[]): LaunchWait | undefined {
   for (const row of rows) {
-    if (row.outcome || row.cloudFirst) continue
+    if (!waitsForMac(row)) continue
     if (row.claimedAt === undefined) return row
     if (!launchClaimActive(row)) return undefined
   }
@@ -145,6 +153,7 @@ function clearCloud(row: LaunchWait): void {
   delete row.cloudPending
   delete row.cloudFirst
   delete row.cloudBlocked
+  delete row.cloudOnly
 }
 
 // 요청의 클라우드 표시를 대기 항목에 옮긴다. 클라우드에서 되돌아온 항목에는 다시 적지 않는다. 적으면 틱마다 실패를 되풀이한다
@@ -159,16 +168,40 @@ function markCloud(row: LaunchWait, request: LaunchRequest): void {
   } else if (request.cloudPending) row.cloudPending = true
 }
 
+// 클라우드에서만 시작하는 항목이 기다리는 이유. 대기 목록 명령과 30분 알림이 cloudBlocked 를 그대로 보인다
+export const onlyWait = (reason: string): string => `맥에서는 띄우지 않고 기다린다. ${reason}`
+
+// `cloud: only` 인 요청의 표시. 맥으로 되돌아왔던 항목이어도 지시서를 only 로 바꿨으면 클라우드만 기다린다
+function markOnly(row: LaunchWait, request: LaunchRequest): void {
+  clearCloud(row)
+  delete row.cloudReturned
+  row.cloudOnly = true
+  if (request.cloud) {
+    row.cloud = request.cloud
+    if (request.cloudBlocked) row.cloudBlocked = onlyWait(request.cloudBlocked)
+    else row.cloudFirst = true
+  } else {
+    row.cloudPending = true
+    row.cloudBlocked = onlyWait(FINISH_WAIT_REASON)
+  }
+}
+
 function stayOnMac(row: LaunchWait, reason: string): void {
   clearCloud(row)
   row.cloudReturned = reason
 }
 
-// 같은 작업이 클라우드에서 돌아 띄우지 않는다
-export class CloudRefused extends Error {}
+// 같은 작업이 클라우드에서 돌거나, 클라우드에서만 시작하는 지시서라 맥에서 띄우지 않는다
+export class CloudRefused extends Error {
+  constructor(message: string) {
+    super(message)
+    // 잡지 않는 호출부는 stack 을 그대로 낸다. 사람이 읽을 이유 한 줄만 보이게 한다
+    this.stack = message
+  }
+}
 
 function refuseCloud(repo: string, request: Pick<LaunchRequest, "spec">): void {
-  const refusal = cloudRefusal(repo, request.spec)
+  const refusal = sessionRefusal(repo, request.spec)
   if (refusal) throw new CloudRefused(refusal)
 }
 
@@ -179,6 +212,7 @@ const cloudInUse = (repo: string): boolean => unfinishedClouds(repo).length > 0 
 // 기다리던 같은 지시서의 항목은 클라우드에서 시작하지 않게 한다. 그대로 두면 같은 일이 두 곳에서 돈다.
 // 그 항목들의 id 를 돌려준다. 부른 쪽은 전달을 확인한 뒤 dropHanded 로 뺀다. 클라우드를 쓰지 않는 저장소는 항목을 건드리지 않는다
 export async function handToMac(repo: string, spec: string | null): Promise<string[]> {
+  if (cloudOnlySpec(spec)) throw new CloudRefused(`클라우드에서만 시작하는 지시서(cloud: only)라 맥의 worker 에게 맡기지 않는다. ${MAC_FIX}`)
   if (!spec || !cloudInUse(repo)) return []
   return editLaunchWaits(repo, (rows) => {
     refuseCloud(repo, { spec })
@@ -208,6 +242,32 @@ export async function dropHanded(repo: string, ids: string[]): Promise<string[]>
   }
 }
 
+// 표시할 때 클라우드에서 시작할 수 없는 요청이었으면(launch-worker 의 cloudWish) 거절한다
+function requireCloud(request: LaunchRequest): void {
+  if (request.cloud || request.cloudPending) return
+  throw new CloudRefused(
+    `클라우드에서만 시작하는 지시서(cloud: only)인데 맥에서만 띄울 수 있는 인자(--base, --worktree, --task, --resume-remote, --no-pr, 원격 선택)가 있거나 맥에서 이미 도는 일이다. 인자를 빼거나 맥의 작업을 끝낸 뒤 다시 띄운다. ${MAC_FIX}`,
+  )
+}
+
+// 클라우드에서만 시작하는 요청을 대기 목록에 넣는다. 맥의 자리는 보지 않는다. 기다려도 시작할 수 없으면 넣지 않고 거절한다
+async function queueCloudOnly(repo: string, request: LaunchRequest, meta: SpecFrontmatter, replay: string | undefined): Promise<{ id: string; reason: string }> {
+  requireCloud(request)
+  const problem = cloudOnlyProblem(repo, meta)
+  if (problem) throw new CloudRefused(`클라우드에서만 시작하는 지시서(cloud: only)인데 ${problem}`)
+  return editLaunchWaits(repo, (rows) => {
+    refuseCloud(repo, request)
+    let row = replay ? replayedRow(rows, replay, request) : rows.find((entry) => sameRequest(entry, request))
+    if (row?.claimedAt !== undefined) throw new CloudRefused(`같은 지시서를 맥에서 띄우는 중이다(${row.id}). 결과를 확인한 뒤 다시 띄운다`)
+    if (!row) {
+      row = { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null }
+      rows.push(row)
+    }
+    markOnly(row, request)
+    return { id: row.id, reason: waitingReason(repo, "클라우드에서만 시작하는 작업이라 맥에서 띄우지 않고 기다린다") }
+  })
+}
+
 const sameRequest = (row: LaunchWait, request: LaunchRequest): boolean =>
   !row.outcome && row.command === request.command && (request.command === "launch" ? row.spec === request.spec : row.resumeDispatch === request.resumeDispatch)
 
@@ -221,8 +281,10 @@ function replayedRow(rows: LaunchWait[], id: string, request: LaunchRequest): La
 }
 
 // 맥의 자리를 보지 않고, 상주 루프가 클라우드에서 먼저 시작할 항목으로 넣는다. 부르는 쪽이 루프가 도는지와 지금 시작할 수 있는지를 먼저 본다.
-// 같은 지시서가 이미 맥의 차례를 기다리거나 클라우드에서 되돌아왔으면 null 이다. 부른 쪽은 admitLaunch 로 간다
+// 같은 지시서가 이미 맥의 차례를 기다리거나 클라우드에서 되돌아왔으면 null 이다. 부른 쪽은 admitLaunch 로 간다.
+// 클라우드에서만 시작하는 지시서도 null 이다. 부른 쪽의 안내가 시작하지 못하면 맥에서 띄운다고 적으므로 admitLaunch 가 따로 넣는다
 export async function queueCloudFirst(repo: string, request: LaunchRequest & { cloud: NonNullable<LaunchRequest["cloud"]> }): Promise<{ id: string } | null> {
+  if (cloudOnlySpec(request.spec)) return null
   const replay = process.env[REPLAY_ID]
   const queued = await editLaunchWaits(repo, (rows) => {
     refuseCloud(repo, request)
@@ -243,11 +305,15 @@ export async function queueCloudFirst(repo: string, request: LaunchRequest & { c
   return queued
 }
 
-// 클라우드에서 시작해 볼 루프가 없거나 저장소가 껐을 때, 기다리던 항목을 모두 맥의 차례로 돌린다
-export async function releaseCloudFirst(repo: string): Promise<void> {
-  if (!launchWaits(repo).some((row) => row.cloudFirst)) return
+// 클라우드에서 시작해 볼 루프가 없거나 저장소가 껐을 때, 기다리던 항목을 모두 맥의 차례로 돌린다. 클라우드에서만 시작하는 항목은 이유를 적고 계속 기다린다
+export async function releaseCloudFirst(repo: string, reason: string): Promise<void> {
+  const blocked = onlyWait(reason)
+  if (!launchWaits(repo).some((row) => row.cloudFirst || (row.cloudOnly && row.cloudBlocked !== blocked))) return
   await editLaunchWaits(repo, (rows) => {
-    for (const row of rows) delete row.cloudFirst
+    for (const row of rows) {
+      delete row.cloudFirst
+      if (row.cloudOnly) row.cloudBlocked = blocked
+    }
   })
 }
 
@@ -258,6 +324,8 @@ export async function admitLaunch(
 ): Promise<{ lease: WorkerLease | null; replayed: boolean; handed?: string[] } | { id: string; reason: string }> {
   const replay = process.env[REPLAY_ID]
   delete process.env[REPLAY_ID]
+  const only = request.command === "launch" ? cloudOnlySpec(request.spec) : null
+  if (only) return queueCloudOnly(repo, request, only, replay)
   // 차례는 등록 시각 순이다. 다시 시도하는 요청은 등록했던 시각을, 새 요청은 지금을 쓴다
   const turn = { repo, registeredAt: (replay ? launchWaits(repo).find((row) => row.id === replay)?.registeredAt : undefined) ?? Date.now() }
   // 켰거나 도는 작업이 있는 저장소는 자리를 확정할 때마다 대기 목록 잠금 안에서 클라우드 기록을 본다. 루프가 같은 지시서를 시작하는 중일 수 있다
@@ -265,7 +333,7 @@ export async function admitLaunch(
   // admitted 는 맥의 자리를 잡은 뒤인가다
   const check = (rows: LaunchWait[], failure?: Pick<LastTry, "reason" | "cause" | "retryAt">, admitted = false) => {
     if (cloud) refuseCloud(repo, request)
-    const head = rows.find((row) => !row.outcome && !row.cloudFirst)
+    const head = rows.find(waitsForMac)
     if (replay) {
       const own = replayedRow(rows, replay, request)
       markCloud(own, request)
@@ -346,22 +414,26 @@ export async function deferLaunch(repo: string, request: LaunchRequest, reason =
   const replay = process.env[REPLAY_ID]
   delete process.env[REPLAY_ID]
   const failure = { reason, cause: "other" as const }
+  const only = request.command === "launch" && cloudOnlySpec(request.spec) !== null
+  if (only) requireCloud(request)
+  const mark = only ? markOnly : markCloud
   const queued = await editLaunchWaits(repo, (rows) => {
     if (replay) {
       const own = replayedRow(rows, replay, request)
-      markCloud(own, request)
+      mark(own, request)
       recordTry(own, failure)
       return { id: replay, reason: failure.reason }
     }
     const same = rows.find((row) => sameRequest(row, request))
     if (same) {
       if (same.claimedAt === undefined) {
-        markCloud(same, request)
+        mark(same, request)
         recordTry(same, failure)
       }
       return { id: same.id, reason: same.claimedAt === undefined ? failure.reason : "이미 같은 요청을 등록했다" }
     }
     const row: LaunchWait = { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null }
+    mark(row, request)
     recordTry(row, failure)
     rows.push(row)
     return { id: row.id, reason: failure.reason }
@@ -370,6 +442,7 @@ export async function deferLaunch(repo: string, request: LaunchRequest, reason =
 }
 
 // 다른 맥에 넘긴 기능의 대기 항목은 클라우드에서 시작하지 않게 한다. 인계가 끝나면 보드 항목이 지워져, 뒤에서는 어느 대기 항목이 그 기능인지 알 수 없다.
+// 클라우드에서만 시작하는 항목은 맥에 남길 수 없어 결과를 붙인다. 상주 루프가 한 번 알리고 뺀다.
 // ids 는 항목과 그것이 흡수한 항목의 id 다. 항목 없이 이슈만 준비한 요청은 issue 로, 새 항목을 적은 요청은 다른 항목과 브랜치가 같을 수 있어 지시서의 branch 로도 찾는다
 export async function keepOffCloud(repo: string, feature: { ids: string[]; issue: unknown; branch: unknown }): Promise<void> {
   const key = issueKey(feature.issue)
@@ -385,7 +458,10 @@ export async function keepOffCloud(repo: string, feature: { ids: string[]; issue
     !row.outcome && (row.cloud || row.cloudPending) && ((row.item !== undefined && feature.ids.includes(row.item)) || (key !== null && issueKey(row.cloud?.issue) === key) || onBranch(row))
   if (!launchWaits(repo).some(same)) return
   await editLaunchWaits(repo, (rows) => {
-    for (const row of rows.filter(same)) stayOnMac(row, "기다리는 동안 다른 맥에 넘기기로 했다")
+    for (const row of rows.filter(same)) {
+      if (row.cloudOnly) row.outcome = { kind: "LAUNCH-WAIT-HANDOFF", text: "기다리는 동안 다른 맥에 넘기기로 해 클라우드에서 시작하지 않는다. 맥에서도 띄우지 않았다. 인계를 거두면 다시 띄운다" }
+      else stayOnMac(row, "기다리는 동안 다른 맥에 넘기기로 했다")
+    }
   })
 }
 
