@@ -24,8 +24,7 @@
 //
 // CLI(extensions/work-board/bin/board.ts)는 recompute 를 끄고 부른다. 출력과 종료 코드를 그대로 두라는 스펙 REQ3 때문이다.
 //
-// 읽기 정규화: details 와 next 의 줄은 {text, done} 으로 바꾼다.
-// 옛 형식(items 객체, status 'goal')은 읽지 않고 format.ts 의 안내로 예외를 던진다.
+// 파일의 형식과 읽기 정규화는 board.schema.ts 가 정한다. 옛 형식(items 객체, status 'goal')은 읽지 않고 format.ts 의 안내로 예외를 던진다.
 
 import { createHash } from "node:crypto"
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync } from "node:fs"
@@ -33,8 +32,8 @@ import { dirname } from "node:path"
 import { writeFileAtomic } from "../kit/atomic-write.ts"
 import { refuseRealHomeInTest } from "../kit/real-home-guard.ts"
 import { LockTimeout, withFileLock, type Lock } from "../file-lock.ts"
-import { boardFormatProblem } from "./format.ts"
-import { applyOp, autoRefusal, backsUp, find, localIso, normalizeItem, recordAuto, snapshot, stepKey, type Board, type BoardOp, type Item, type OpValue, type Refusal, type Warning } from "./ops.ts"
+import { parseBoard } from "./board.schema.ts"
+import { applyOp, autoRefusal, backsUp, find, localIso, recordAuto, snapshot, stepKey, type Board, type BoardOp, type OpValue, type Refusal, type Warning } from "./ops.ts"
 
 export { fieldOf, itemObject, itemView, stepsOf } from "./ops.ts"
 export type { Board, BoardOp, Item, OpValue, Refusal, RefusalKind, Warning, WarningKind } from "./ops.ts"
@@ -49,15 +48,6 @@ export type TxResult = { ok: true; saved: boolean; outcomes: OpOutcome[]; warnin
 
 // 다시 하기 한도. 처음 시도 뒤 두 번까지 다시 한다
 const RETRIES = 2
-
-function parseBoard(text: string, file: string): Board {
-  const board = JSON.parse(text) as Record<string, unknown>
-  const problem = board.items === undefined ? "보드 items 가 목록이 아니다" : boardFormatProblem(board)
-  if (problem) throw new Error(`${problem}: ${file}`)
-  const items = board.items as Item[]
-  for (const item of items) normalizeItem(item)
-  return { ...board, items }
-}
 
 // 잠그지 않는다. 파일이 없으면 예외다
 export function readBoard(file: string): Board {

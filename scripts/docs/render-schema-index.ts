@@ -4,7 +4,7 @@
 // 왜 필요한가:
 //   형식의 원본은 그 파일을 쓰는 코드 옆의 `<이름>.schema.ts` 하나다. 문서에는 어디에 무엇이 있는지만 두어, 필드를 고칠 때 문서를 함께 고치지 않게 한다.
 //
-// 읽는 것: skills/, export-only-skills/, extensions/ 아래 모든 *.schema.ts 의 STORED({ path, summary, cleanup }).
+// 읽는 것: skills/, export-only-skills/, extensions/, modules/ 아래 모든 *.schema.ts 의 STORED({ path, summary, cleanup }).
 // 쓰는 것: docs/data-schema.md 의 시작 표시(START)와 끝 표시(END) 사이. 폴더(TITLES)마다 제목과 표를 두고, 경로 순서로 한 줄에 경로, 담는 것 한 문장, schema 파일 링크를 적는다.
 //   옮긴 형식이 없는 폴더도 제목과 한 줄을 둔다. 여러 PR 이 서로 다른 폴더의 형식을 함께 옮길 때 같은 줄을 고치지 않게 하려는 것이다.
 //
@@ -59,7 +59,7 @@ export type Schema = { file: string; stored: unknown }
 export type Stored = { path: string; summary: string; cleanup: string }
 
 export function schemaFiles(root: string): string[] {
-  return globSync("{skills,export-only-skills,extensions}/**/*.schema.ts", { cwd: root, exclude: (name) => basename(name) === "node_modules" }).sort()
+  return globSync("{skills,export-only-skills,extensions,modules}/**/*.schema.ts", { cwd: root, exclude: (name) => basename(name) === "node_modules" }).sort()
 }
 
 export async function loadSchemas(root: string): Promise<Schema[]> {

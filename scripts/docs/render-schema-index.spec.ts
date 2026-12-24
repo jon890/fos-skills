@@ -55,6 +55,14 @@ describe("render-schema-index 명령", () => {
     assert.equal((await f.run("--check")).code, 0)
   })
 
+  test("스킬, 내보내기 전용 스킬, 확장, 공용 모듈의 schema 파일을 모두 읽고 다른 폴더는 읽지 않는다", async (t) => {
+    const read = ["skills/a/a.schema.ts", "export-only-skills/a/b.schema.ts", "extensions/a/c.schema.ts", "modules/a/d.schema.ts"]
+    const f = fixture(t, Object.fromEntries([...read, "docs/e.schema.ts"].map((file) => [file, stored(`${file}.json`)])))
+    assert.equal((await f.run()).code, 0)
+    for (const file of read) assert.ok(f.doc().includes(`| \`${file}.json\` |`), file)
+    assert.ok(!f.doc().includes("e.schema.ts"))
+  })
+
   test("--check 는 목차가 다르면 1 로 끝나고 돌릴 명령을 알리며 문서를 고치지 않는다", async (t) => {
     const f = fixture(t, { "skills/a/a.schema.ts": stored("store/a.json") })
     const before = f.doc()
