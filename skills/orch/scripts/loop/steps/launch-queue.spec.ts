@@ -6,10 +6,11 @@ import { afterEach, beforeEach } from "node:test"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { ownMark } from "../../lib/spec/common-document.ts"
+import { specMeta } from "../../lib/spec/spec-frontmatter.ts"
 import { writeRecord } from "../../lib/distribution/handoff-records.ts"
 import { admitLaunch, deferLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLaunchWaits, launchWaits, REPLAY_ID, WAIT_NOTICE_MS, type LaunchRequest } from "../../lib/launch/launch-queue.ts"
 import { reserveWorker } from "../../lib/machine/machine-capacity.ts"
-import { withRunAsync, type RunOptions, type RunResult, type Runner } from "../../lib/proc.ts"
+import { withRun, withRunAsync, type RunOptions, type RunResult, type Runner } from "../../lib/proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
 import { LIMIT_RECHECK_MS, RETRY_DELAYS_MS, retryLine, type LaunchRetry } from "../../lib/launch/launch-retry.ts"
 import { earlierWaiter } from "../../lib/machine/launch-turn.ts"
@@ -1194,6 +1195,63 @@ test("끊긴 띄우기의 복구 기록은 --no-pr 로 넣은 요청을 PR 없�
   assert.equal(noPrArg(["--no-p"]), true)
   assert.equal(noPrArg(["--no-"]), false)
   assert.equal(readLaunch(repo, "ctx_live")?.base, "release")
+})
+
+// 지시서의 pr_base 로 띄우다 끊긴 요청 하나를 되살리고 그 기록의 기준을 돌려준다. git 은 기본 브랜치와 갈라진 커밋만 답한다
+async function recoveredWithPrBase(name: string, prBase: string, extra: string[] = [], priorBase?: string) {
+  const spec = request(name).spec!
+  const head = [
+    "version: 1",
+    "kind: work",
+    `branch: feat/${name}`,
+    "common: .orch/specs/spec-common.md",
+    "paths: [src/a.ts]",
+    "worker: { agent: claude, model: claude-opus-5-5, effort: medium, row: impl-planned, reason: 계획대로 한다 }",
+  ]
+  const rest = ["board: { new: true }", "loop: { none: 작은 수정 }", "permissions: [push, pr-create]", `pr_base: ${prBase}`]
+  writeFileSync(spec, ["---", ...head, ...rest, "---", "# 작업", "", "## 할 일", "", "1. 고친다", ""].join("\n"))
+  assert.equal(specMeta(spec)?.pr_base, prBase)
+  const row = request(name)
+  assert.ok("id" in (await admitLaunch(repo, { ...row, args: [...row.args, ...extra] })))
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const worktree = join(root, `wt-${name}`)
+  mkdirSync(join(worktree, ".git"), { recursive: true })
+  if (priorBase) recordLaunch(repo, { dispatch: "ctx_prior", task: null, terminal: null, worktree, run: "run_a", branch: null, spec: null, base: priorBase, base_commit: "9".repeat(40) })
+  const runner: Runner = (argv) => {
+    const answer = (code: number, stdout = ""): RunResult => ({ code, stdout, stderr: "", timedOut: false })
+    // 잠금이 이 프로세스의 시작 시각과 명령줄을 읽는다(lib/process.ts 의 identity)
+    if (argv[0] === "ps") return answer(0, "Mon Dec 14 00:00:00 2026 node launch-queue.spec.ts\n")
+    if (argv.includes("refs/remotes/origin/HEAD")) return answer(0, "origin/main\n")
+    if (argv.includes("merge-base")) return answer(0, `${forks[argv.at(-2)!]}\n`)
+    return answer(1)
+  }
+  const forks: Record<string, string> = { "origin/feat/all": "a".repeat(40), "origin/release": "b".repeat(40), "origin/feat/old": "c".repeat(40) }
+  await withRun(runner, () =>
+    retryLaunchWaits(repo, "run_a", {
+      notify: () => ({ ok: true, id: "sent" }),
+      replay: async () => interrupted(worktree),
+      workers: () => ({ ok: true, rows: [liveRow(worktree)] }),
+    }),
+  )
+  const found = readLaunch(repo, "ctx_live")
+  assert.ok(found)
+  return { base: found.base, base_commit: found.base_commit }
+}
+
+test("끊긴 띄우기의 복구 기록에 지시서의 pr_base 와 갈라진 커밋을 남긴다", async () => {
+  assert.deepEqual(await recoveredWithPrBase("integ", "origin/feat/all"), { base: "feat/all", base_commit: "a".repeat(40) })
+})
+
+test("복구 기록의 기준 브랜치는 --base 가 pr_base 보다 앞선다", async () => {
+  assert.deepEqual(await recoveredWithPrBase("given", "feat/all", ["--base", "origin/release"]), { base: "release", base_commit: "b".repeat(40) })
+})
+
+test("이어 쓰는 워크트리의 복구 기록은 pr_base 보다 앞 기록의 기준 브랜치를 지킨다", async () => {
+  assert.deepEqual(await recoveredWithPrBase("kept", "feat/all", [], "feat/old"), { base: "feat/old", base_commit: "c".repeat(40) })
+})
+
+test("pr_base 가 기본 브랜치면 정상 띄우기와 같이 복구 기록에 기준 브랜치를 두지 않는다", async () => {
+  assert.deepEqual(await recoveredWithPrBase("plain", "main"), { base: undefined, base_commit: undefined })
 })
 
 test("대기열이 비어 있어도 처음 선택을 기다리던 실행이 일하기 시작하면 최초 배정과 이력을 잇는다", async () => {
