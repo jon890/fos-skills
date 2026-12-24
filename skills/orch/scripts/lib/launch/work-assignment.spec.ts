@@ -4,7 +4,20 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { withRepoPathGit } from "../../../tests/helpers/repo-path-test.ts"
-import { assignedWorkId, claimAssignment, hashDocument, inputBucket, measureInput, recoverAssignment, restoreFirstInput, settleAssignment, workAssignments } from "./work-assignment.ts"
+import {
+  assignedWorkId,
+  claimAssignment,
+  hashDocument,
+  inputBucket,
+  measureInput,
+  recoverAssignment,
+  releaseStalePending,
+  restoreFirstInput,
+  settleAssignment,
+  STALE_START_MS,
+  workAssignments,
+} from "./work-assignment.ts"
+import { currentRunner, withRun } from "../proc.ts"
 import { launch } from "../../../tests/fixtures/routing-fakes.ts"
 import type { RoutingAllocation } from "../usage/routing-allocation.ts"
 
@@ -109,6 +122,35 @@ test("동시 요청은 한 번만 시작하고 실패와 복구, 재시도에도
     assert.equal(picks, 1)
     const next = await claimAssignment(repo, { ...request, spec: join(repo, "another.md") })
     assert.ok(next && next !== "pending" && next.work_id !== key)
+  })
+})
+
+test("오래된 시작 표시는 시간대만 다른 살아 있는 주인이면 두고, 명령줄이 다른 프로세스가 pid 를 받았으면 푼다", async (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "work-assignment-owner-"))
+  const prior = process.env.ORCH_DIR
+  process.env.ORCH_DIR = join(repo, ".orch")
+  t.after(() => {
+    if (prior === undefined) delete process.env.ORCH_DIR
+    else process.env.ORCH_DIR = prior
+    rmSync(repo, { recursive: true, force: true })
+  })
+  // 이 프로세스의 시작 시각과 명령줄만 바꿔 답한다
+  const seenAs = <T>(line: string, action: () => T): T => {
+    const rest = currentRunner()
+    return withRun((argv, opts) => (argv.includes("lstart=") && argv.includes(String(process.pid)) ? { code: 0, stdout: `${line}\n`, stderr: "", timedOut: false } : rest(argv, opts)), action)
+  }
+  await withRepoPathGit(async () => {
+    const at = "2026-12-16T00:00:00Z"
+    const request = { spec: join(repo, "spec.md"), text: sample(["src/a.ts"]), worktree: repo, branch: "feat/a", task: null, previous: null, at }
+    const later = Date.parse(at) + 2 * STALE_START_MS
+    const claim = await seenAs("Mon Dec 14 09:00:00 2026 node launch-worker.ts", () => claimAssignment(repo, request))
+    assert.ok(claim && claim !== "pending")
+    const kept = await seenAs("Mon Dec 14 00:00:00 2026 node launch-worker.ts", () => releaseStalePending(repo, request, async () => assert.fail("주인이 살아 있으면 조회하지 않아야 한다"), later))
+    assert.match(JSON.stringify(kept), /아직 돈다/)
+    assert.equal(workAssignments(repo)[0].pending?.token, claim.token)
+    const released = await seenAs("Mon Dec 14 00:00:00 2026 node other.ts", () => releaseStalePending(repo, request, async () => ({ clear: true }), later))
+    assert.deepEqual(released, { released: true })
+    assert.equal(workAssignments(repo)[0].pending, undefined)
   })
 })
 
