@@ -1365,6 +1365,14 @@ describe("Orca 후속 일과 기록", () => {
     assert.deepEqual([existsSync(resume), existsSync(relaunch)], [false, false])
   })
 
+  test("worker 의 워크트리가 없어졌어도 그 경로에 폴더를 만들려다 멈추지 않고 후속 지시를 보낸다", async () => {
+    follow()
+    delete env.ORCH_DIR
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 0, both(r))
+    assert.equal(sent().length, 1, both(r))
+  })
+
   test("delivered 영수증이면 보낸 것으로 끝내고 후속 기록을 만들지 않는다", async () => {
     follow("delivered", { receipt: { delivery: "delivered", message: { id: "msg_live" } } })
     env.ORCH_OUTPUT = "short"

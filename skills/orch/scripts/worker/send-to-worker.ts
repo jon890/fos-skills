@@ -908,7 +908,8 @@ async function send(argv: string[]): Promise<number> {
     // --spec 경로는 터미널이 닫혀 있어도 Orca 가 새 터미널로 다시 연다.
     if (a.spec && spec) {
       if (body) out("note: 끝난 dispatch 에는 --body 가 가지 않는다. 후속 지시는 --spec 지시서에 적어야 한다")
-      const hold = holdFollowUp(mainCheckout(described.worktree || current().cwd), a.dispatch)
+      // 워크트리가 없어졌으면 그 경로 아래에 잠금을 만들 수 없다. 부른 쪽의 저장소에서 잡는다
+      const hold = holdFollowUp(mainCheckout(existsSync(described.worktree) ? described.worktree : current().cwd), a.dispatch)
       if (!hold.ok) {
         out(`send-to-worker: ${hold.reason}. 같은 세션이 두 터미널에서 돌지 않게 보내지 않았다. 다음: ${hold.next}`)
         return 5
