@@ -9,7 +9,7 @@
 //     여유       작은 컨테이너(PROBE_IMAGE) 안에서 읽은 `df /` 의 Available 과 /proc/meminfo 의 MemAvailable.
 //                컨테이너의 루트는 데몬의 데이터 디스크 위에 있고 /proc/meminfo 는 VM 전체 값이라, 런타임(Colima, Docker Desktop 등)과 관계없이 읽힌다.
 //                디스크가 가득 차 컨테이너를 만들지 못하면(no space left on device) 여유 0 으로 본다
-// POLL_SEC 마다 다시 보고, waitSec 를 넘기면 포기한다. 여유를 재는 데 걸린 시간도 기다린 시간에 넣는다. 이미지를 지우지 않는다.
+// POLL_SEC 마다 다시 보고, waitSec 를 넘기면 포기한다. 기다린 시간은 쉬려던 시간과 여유를 재는 데 걸린 시간의 합이고, 컴퓨터가 잠든 시간은 세지 않는다. 이미지를 지우지 않는다.
 //
 // 종료: 0 통과, 124 시간 초과, 1 설정이나 VM 을 읽지 못함. 0 이 아니면 heavy-slot 이 빌드를 시작하지 않는다
 
@@ -23,7 +23,7 @@ export type Room = { diskGb: number; memGb: number | null }
 
 const PROBE_IMAGE = "alpine"
 const POLL_SEC = 30
-// 한 번 다시 보는 데 걸리는 시간의 상한(ps 60초와 docker 120초). 더 길면 컴퓨터가 잠든 것이라 넣지 않는다
+// 여유를 한 번 재는 시간의 상한(ps 60초와 docker 120초). 더 길면 컴퓨터가 잠든 것이라 세지 않는다
 const PROBE_MAX_SEC = 180
 const GIB_KB = 1024 * 1024
 // 값을 따로 받는 docker compose 전역 옵션
@@ -101,6 +101,7 @@ export function main(text = process.env.ORCH_DOCKER_GATE): number {
       }
       reason = `Docker VM 의 여유가 모자라다. ${state}(필요: 디스크 ${minDiskGb}GB, 메모리 ${minMemGb}GB)`
     }
+    const probed = (performance.now() - started) / 1000
     if (waited >= waitSec) {
       say(next(`${waitSec}초를 기다려도 시작할 수 없어 빌드하지 않는다. ${reason}`, SLOT_NEXT))
       return 124
@@ -109,7 +110,7 @@ export function main(text = process.env.ORCH_DOCKER_GATE): number {
     said = reason
     const slept = run(["sleep", String(POLL_SEC)], { timeoutMs: NO_LIMIT_MS })
     if (slept.code !== 0) throw new Error(`sleep 이 종료 코드 ${slept.code} 로 끝났다`)
-    waited += Math.max(POLL_SEC, Math.min((performance.now() - started) / 1000, POLL_SEC + PROBE_MAX_SEC))
+    waited += POLL_SEC + (probed <= PROBE_MAX_SEC ? probed : 0)
   }
 }
 

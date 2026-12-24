@@ -79,6 +79,16 @@ describe("docker-gate: 빌드를 시작하기 전에 공유 Docker VM 의 여유
     assert.ok(clock <= 900_000, `600초를 넘겨 ${clock / 1000}초를 기다렸다`)
   })
 
+  test("쉬거나 여유를 재는 동안 컴퓨터가 잠들었다 깨도 잠든 시간은 세지 않아 --wait 만큼 기다린다", async (t) => {
+    let clock = 0
+    t.mock.method(performance, "now", () => clock)
+    const rooms = Array.from({ length: 200 }, () => room(5, 8))
+    const asleep = await gate({ rooms, settings: { waitSec: 120 }, onRun: (name) => (clock += name === "sleep" ? 930_000 : 0) })
+    assert.deepEqual([asleep.code, asleep.sleeps], [124, 4], asleep.stderr)
+    const probing = await gate({ rooms, settings: { waitSec: 120 }, onRun: (name) => (clock += name === "sleep" ? 30_000 : name === "docker" ? 900_000 : 0) })
+    assert.deepEqual([probing.code, probing.sleeps], [124, 4], probing.stderr)
+  })
+
   test("디스크가 가득 차 확인용 컨테이너도 만들지 못하면 여유 0 으로 보고 기다린다", async () => {
     const r = await gate({ rooms: [fail("docker: failed to extract layer: no space left on device"), room(30, 8)] })
     assert.deepEqual([r.code, r.sleeps], [0, 1], r.stderr)

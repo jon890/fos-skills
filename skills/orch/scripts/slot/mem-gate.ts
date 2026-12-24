@@ -12,7 +12,7 @@
 //     메모리 기준은 검사 대기열과 같은 값이다(머신 설정 capacity.min_mem, lib/machine/capacity-limits.ts).
 //       기다리는 동안 설정을 바꾸면 다음에 볼 때부터 그 값을 쓴다. 대기열만 열리고 여기서 옛 기준으로 멈추지 않게 하려는 것이다
 //     MAX_WAIT(3600초) 동안 통과하지 못하면 명령을 실행하지 않고 끝낸다. POLL(30초) 마다 다시 본다.
-//       POLL 이 0 이어도 끝나도록 실제로 지난 시간을 함께 센다
+//       POLL 이 0 이어도 끝나도록 메모리를 재는 데 걸린 시간을 함께 센다. 컴퓨터가 잠든 시간은 세지 않는다
 //     macOS 의 free 는 `memory_pressure` 의 free percentage, swap 은 `sysctl -n vm.swapusage` 의 used 다
 //     Linux 의 free 는 장비 전체와 cgroup 상한 가운데 작은 여유이고 swap 은 0 으로 본다. 읽는 방법은 lib/machine/memory.ts 가 소유한다
 //     기다릴 때는 PATH 의 sleep 을 부른다
@@ -30,8 +30,8 @@ import { execCommand, NO_LIMIT_MS, run } from "../lib/proc.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { next, SLOT_MEM, SLOT_NEXT } from "../lib/help/tools.ts"
 
-// 한 번 다시 보는 데 메모리 조회가 쓰는 시간의 상한. 더 길면 컴퓨터가 잠든 것이라 기다린 시간에 넣지 않는다
-const PROBE_MAX_SEC = 60
+// 메모리를 한 번 재는 시간의 상한(명령 두 개, 각각 60초). 더 길면 컴퓨터가 잠든 것이라 세지 않는다
+const PROBE_MAX_SEC = 120
 // free 가 이만큼 더 넉넉하면 swap 을 보지 않는다
 const EASY_MARGIN = 2
 
@@ -80,6 +80,7 @@ export function main(argv: string[], deps: GateDeps = { exec: execCommand, say }
       deps.say(`mem-gate: ok free=${freePct}% swap=${swapMb}MB`)
       return command.length > 0 ? deps.exec(command, "mem-gate") : 0
     }
+    const probed = (performance.now() - started) / 1000
     if (waited >= limit) {
       deps.say(next(`mem-gate: timeout free=${freePct}% swap=${swapMb}MB`, SLOT_NEXT))
       return 1
@@ -88,7 +89,7 @@ export function main(argv: string[], deps: GateDeps = { exec: execCommand, say }
     // 따로 띄운 sleep 은 신호로 끊을 수 있고, 테스트가 가짜 실행기로 기다림을 센다
     const slept = run(["sleep", String(poll)], { timeoutMs: NO_LIMIT_MS })
     if (slept.code !== 0) throw new Error(`sleep ${poll} 이 종료 코드 ${slept.code} 로 끝났다: ${slept.stderr.trim()}`)
-    waited += Math.max(poll, Math.min((performance.now() - started) / 1000, poll + PROBE_MAX_SEC))
+    waited += poll + (probed <= PROBE_MAX_SEC ? probed : 0)
   }
 }
 
