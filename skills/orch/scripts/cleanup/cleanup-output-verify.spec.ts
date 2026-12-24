@@ -2,13 +2,33 @@
 // 스펙: docs/features/repo/verify-worktree/spec.md 의 REQ3, REQ4, DECISION5. 줄 규칙은 scripts/cleanup/steps/output.ts 의 sweepLine 이 소유한다.
 
 import assert from "node:assert/strict"
-import { describe } from "node:test"
+import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { exists, fx, git, gone, runSweep } from "../../tests/fixtures/cleanup-sweep.ts"
 import { sweepLine } from "./cleanup-sweep.ts"
 import { VERIFY_TTL_MS, verifyPath, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
 
 const HOUR = 60 * 60 * 1000
+
+// 메모리 git 은 커밋과 시각을 담은 reflog, 서브모듈 옵션을 모른다. 그 두 꼴만 여기서 답한다.
+// headLog 는 워크트리 경로에서 HEAD 가 거쳐 간 [커밋, 몇 ms 전]으로, 최근 것부터 둔다. 없는 경로는 읽지 못한 것이다
+const headLog = new Map<string, [string, number][]>()
+
+beforeEach(() => {
+  headLog.clear()
+  const git = fx.git
+  const run = git.run.bind(git)
+  git.run = (args, call) => {
+    if (!args.includes("--format=%H %gd"))
+      return run(
+        args.filter((arg) => arg !== "--ignore-submodules=none"),
+        call,
+      )
+    const log = headLog.get(args[1])
+    const lines = (log ?? []).map(([sha, ago]) => `${sha} HEAD@{${Math.floor((Date.now() - ago) / 1000)}}\n`)
+    return { code: log ? 0 : 128, stdout: lines.join(""), stderr: "", timedOut: false }
+  }
+})
 
 // cleanup-sweep-verify.spec.ts 의 같은 이름 도우미와 같다. ageMs 가 null 이면 기록 없이 만든다(옛 워크트리)
 function verifyWorktree(name: string, ageMs: number | null): string {
@@ -17,6 +37,7 @@ function verifyWorktree(name: string, ageMs: number | null): string {
   if (ageMs !== null) {
     const sha = git("-C", path, "rev-parse", "HEAD")
     writeVerifyRecord(fx.repo, { name, path, sha, at: new Date(Date.now() - ageMs).toISOString(), session: "sess-1" })
+    headLog.set(path, [[sha, ageMs]])
   }
   return path
 }

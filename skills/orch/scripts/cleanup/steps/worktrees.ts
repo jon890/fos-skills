@@ -133,15 +133,20 @@
 //     검증 하위 에이전트가 `orch worktree verify-add` 로 만든 워크트리는 lib/cleanup/verify-records.ts 의 기록이 있다.
 //     하위 에이전트는 worker 가 아니라 worker 행이 없어, --run 의 「이 Run 의 워크트리가 아니다」 앞에서 본다.
 //     아래가 모두 참이면 `git worktree remove --force` 로 지우고 기록도 지운다(스펙 docs/features/repo/verify-worktree/spec.md 의 DECISION1).
-//       - 아래 가운데 하나다
-//           기록의 at 에서 VERIFY_TTL_MS(6시간)가 지났다
-//           지금 HEAD 커밋의 검증 결과(lib/verification/store.ts 의 result 사건. 통과와 실패 모두)가 기록의 at 뒤에 적혔다.
-//           검증 기록을 읽지 못하면 결과가 없는 것으로 본다
-//           지금 HEAD 가 origin/<기준> 에 들어갔고 기록의 at 에서 VERIFY_MERGED_MS(1시간)가 지났다.
+//       - 아래 가운데 하나다. 시각은 기록의 at 과 HEAD 를 마지막으로 옮긴 시각(그 워크트리의 HEAD reflog) 가운데 늦은 쪽부터 잰다.
+//         오래된 워크트리를 새 커밋으로 옮겨 재검증하는 중일 수 있다. reflog 를 읽지 못하면 남긴다
+//           VERIFY_TTL_MS(6시간)가 지났다
+//           지금 HEAD 커밋의 검증 결과(lib/verification/store.ts 의 result 사건. 통과와 실패 모두)가 그 뒤에 적혔다.
+//           지금보다 늦은 시각의 결과는 보지 않고, 그 브랜치에 대기나 진행 중인 검증이 있으면 쓰지 않는다.
+//           HEAD 가 같은 detached 워크트리가 또 있으면 어느 쪽의 결과인지 몰라 쓰지 않는다. 검증 기록을 읽지 못하면 결과가 없는 것으로 본다
+//           지금 HEAD 가 origin/<기준> 에 들어갔고 VERIFY_MERGED_MS(1시간)가 지났다.
 //           기준 브랜치의 커밋을 비교하려고 방금 만든 워크트리를 지우지 않으려는 시간이다
 //       - 그 경로나 하위 폴더를 작업 디렉터리로 쓰는 프로세스가 없다
 //       - HEAD 가 기록한 커밋 그대로이거나, 옮겨졌어도 원격 추적 브랜치에 있다. 원격에 없으면 그 커밋을 잃을 수 있어
 //         `orch worktree verify-remove` 처럼 남긴다
+//       - HEAD reflog 에 나온 커밋이 모두 로컬 브랜치나 원격 추적 브랜치에 있다. 워크트리에서 커밋하고 다른 커밋으로 옮겼으면
+//         reflog 만 그 커밋을 가리키고, 워크트리와 함께 사라진다. 6시간이 지났고 움직이지 않았으면 만든 커밋은 보지 않는다
+//       - 안쪽에 다른 워크트리가 없다
 //       - 6시간 전에 지우거나 HEAD 가 옮겨졌으면 git 이 추적하는 파일에 변경이 없다
 //     같은 경로에 이 정리가 읽은 worker 행이나 띄우기 기록이 있으면 낡은 기록으로 보고 보통 판정을 따른다.
 //     그 밖의 커밋 안 된 변경, 추적하지 않는 파일, 무시된 설정 파일은 막지 않는다. 검증은 의존성 설치와 빌드 산출물을 남기는 것이 보통이고 코드를 고치지 않는다.
@@ -301,9 +306,22 @@ import { launchWaits } from "../../lib/launch/launch-queue.ts"
 import { relaunchHoldAt } from "../../lib/launch/relaunch-hold.ts"
 import { scriptCommand } from "../../lib/proc.ts"
 import { scriptPath } from "../../lib/commands.ts"
-import { VERIFY_MERGED_MS, VERIFY_TTL_MS, dropVerifyRecord, trackedChanges, verifyHead, verifyRecordAt, verifyRecords } from "../../lib/cleanup/verify-records.ts"
+import {
+  VERIFY_MERGED_MS,
+  VERIFY_TTL_MS,
+  dropVerifyRecord,
+  innerWorktree,
+  listedWorktrees,
+  lostCommit,
+  trackedChanges,
+  verifyHead,
+  verifyRecordAt,
+  verifyRecords,
+} from "../../lib/cleanup/verify-records.ts"
 import type { VerifyRecord } from "../../lib/cleanup/verify-records.ts"
 import { verificationRecords } from "../../lib/verification/store.ts"
+import { verificationState } from "../../core/verification.ts"
+import type { VerificationEvent } from "../../core/verification.ts"
 import { existsSync, readdirSync } from "node:fs"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { mainCheckout } from "../../lib/git.ts"
@@ -442,13 +460,24 @@ async function sweepDetached(repo: string, path: string, args: Args, terminals: 
   }
 }
 
-// 6시간 전에 지우지 않을 이유. 검증이 끝나 바로 지워도 되면 null 이다(머리 주석의 「기록한 검증 워크트리」)
-function verifyUnfinished(repo: string, sha: string, record: VerifyRecord, base: string): string | null {
-  const at = Date.parse(record.at)
-  if (Date.now() - at >= VERIFY_MERGED_MS && git(repo, "merge-base", "--is-ancestor", sha, `refs/remotes/origin/${base}`).code === 0) return null
+// 그 브랜치에 대기나 진행 중인 검증이 있는지. 검증(round)마다 따로 본다. PR 번호는 나중에 채워지므로 가리지 않는다
+function verifyingNow(events: readonly VerificationEvent[]): boolean {
+  const rounds = new Map<string, VerificationEvent[]>()
+  for (const event of events) if ("round" in event) rounds.set(event.round, [...(rounds.get(event.round) ?? []), { ...event, pr: null }])
+  return [...rounds.values()].some((round) => ["waiting", "running"].includes(verificationState(round, null).status))
+}
+
+// 6시간 전에 지우지 않을 이유. 검증이 끝나 바로 지워도 되면 null 이다(머리 주석의 「기록한 검증 워크트리」).
+// since 는 만든 시각과 HEAD 를 옮긴 시각 가운데 늦은 쪽이고, shared 는 HEAD 가 같은 detached 워크트리가 또 있다는 뜻이다
+function verifyUnfinished(repo: string, sha: string, since: number, shared: boolean, base: string): string | null {
+  const now = Date.now()
+  if (now - since >= VERIFY_MERGED_MS && git(repo, "merge-base", "--is-ancestor", sha, `refs/remotes/origin/${base}`).code === 0) return null
+  const waiting = `만들거나 HEAD 를 옮긴 지 6시간이 지나지 않았다(${new Date(since).toISOString()})`
   const { records, errors } = verificationRecords(repo)
-  if (records.some(({ events }) => events.some((event) => event.type === "result" && event.commit === sha && Date.parse(event.at) > at))) return null
-  return `만든 지 6시간이 지나지 않았다(${record.at})${errors.length ? `. 읽지 못한 검증 기록 ${errors.length}개` : ""}`
+  const reported = records.filter(({ events }) => events.some((event) => event.type === "result" && event.commit === sha && Date.parse(event.at) > since && Date.parse(event.at) <= now))
+  if (reported.length === 0) return `${waiting}${errors.length ? `. 읽지 못한 검증 기록 ${errors.length}개` : ""}`
+  if (shared) return `${waiting}. HEAD 가 같은 워크트리가 또 있어 어느 쪽의 검증 결과인지 모른다`
+  return reported.some(({ events }) => verifyingNow(events)) ? `${waiting}. 그 브랜치에 끝나지 않은 검증이 있다` : null
 }
 
 // 기록한 검증 워크트리를 지운다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다
@@ -461,13 +490,21 @@ function sweepRecordedVerify(repo: string, path: string, record: VerifyRecord, a
   const at = Date.parse(record.at)
   if (!Number.isFinite(at)) return keep(`만든 시각을 읽지 못했다(${record.at})`)
   const head = verifyHead(path, record)
-  if (!head) return keep("HEAD 를 읽지 못했다")
-  const early = Date.now() - at < VERIFY_TTL_MS
-  const unfinished = early ? verifyUnfinished(repo, head.sha, record, args.base) : null
+  if (!head) return keep("HEAD 나 HEAD 를 옮긴 기록(reflog)을 읽지 못했다")
+  const listed = listedWorktrees(repo)
+  if (!listed) return keep("워크트리 목록을 읽지 못했다")
+  const since = Math.max(at, head.since)
+  const early = Date.now() - since < VERIFY_TTL_MS
+  const shared = listed.filter((worktree) => worktree.detached && worktree.sha === head.sha).length > 1
+  const unfinished = early ? verifyUnfinished(repo, head.sha, since, shared, args.base) : null
   if (unfinished) return keep(unfinished)
   const pids = holderPids(path, REAL_HOST)
   if (pids.length) return keep(`그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`)
-  if (head.lost) return keep(`HEAD 가 만든 커밋 ${record.sha} 에서 원격에 없는 ${head.sha} 로 움직였다`)
+  const lost = lostCommit(path, record, head, !early && !head.moved)
+  if (lost && lost === head.sha && head.moved) return keep(`HEAD 가 만든 커밋 ${record.sha} 에서 원격에 없는 ${head.sha} 로 움직였다`)
+  if (lost) return keep(`HEAD 가 거쳐 간 커밋 ${lost} 이 어느 브랜치에도 없다`)
+  const inner = innerWorktree(listed, path)
+  if (inner) return keep(`안에 다른 워크트리가 있다(${inner})`)
   if ((early || head.moved) && trackedChanges(path)) return keep("git 이 추적하는 파일에 변경이 있다")
   if (!args.apply) {
     log(`검증 워크트리를 지울 것 ${path} (${tag})`)

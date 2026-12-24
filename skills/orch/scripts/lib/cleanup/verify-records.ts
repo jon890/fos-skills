@@ -12,7 +12,10 @@
 // 내보내는 것:
 //     VERIFY_TTL_MS      검증이 끝난 것을 알 수 없을 때 정리 도구가 지우기까지 기다리는 시간(6시간 고정. 스펙 DECISION4)
 //     VERIFY_MERGED_MS   HEAD 가 기준 브랜치에 들어간 워크트리를 지우기까지 기다리는 시간(1시간 고정. 스펙 DECISION1)
-//     verifyHead         지금 HEAD 와, 만든 커밋에서 움직였는지, 지우면 잃을 커밋인지. 정리와 verify-remove 가 함께 쓴다
+//     verifyHead         지금 HEAD 와 옮긴 기록. 정리와 verify-remove 가 아래 셋과 함께 쓴다
+//     lostCommit         지우면 잃을 수 있는 커밋. 없으면 null
+//     listedWorktrees    저장소의 워크트리와 HEAD
+//     innerWorktree      안쪽에 있는 다른 워크트리. 없으면 null
 //     trackedChanges     git 이 추적하는 파일에 변경이 있는지. 읽지 못하면 있다고 본다
 //     verifyName         이름이 쓸 수 있는 꼴이면 null, 아니면 이유
 //     verifyPath         그 이름의 워크트리 경로
@@ -105,19 +108,63 @@ export function verifyRecordAt(repo: string, path: string): VerifyRecord | null 
   return verifyRecords(repo).find((record) => record.path === target) ?? null
 }
 
-// lost 는 움직인 HEAD 가 원격 추적 브랜치 어디에도 없다는 뜻이다. 지우면 그 커밋을 잃을 수 있다. HEAD 를 읽지 못하면 null 이다
-export type VerifyHead = { sha: string; moved: boolean; lost: boolean }
+// 검증 워크트리의 지금 HEAD. HEAD 나 그 기록(reflog)을 읽지 못하면 null 이고 부르는 쪽이 남긴다.
+//   moved    만든 커밋과 다르다
+//   since    HEAD 를 마지막으로 옮긴 시각(ms). reflog 는 초까지만 적어 그 초의 끝으로 본다. 만들 때도 한 줄이 남는다
+//   commits  reflog 에 나온 커밋. 겹치는 것은 뺀다
+export type VerifyHead = { sha: string; moved: boolean; since: number; commits: string[] }
 
 export function verifyHead(path: string, record: VerifyRecord): VerifyHead | null {
   const head = git(path, ["rev-parse", "HEAD"])
-  if (head.code !== 0) return null
+  const log = git(path, ["reflog", "show", "--format=%H %gd", "--date=unix", "HEAD"])
+  if (head.code !== 0 || log.code !== 0) return null
+  const entries = log.stdout.split("\n").filter(Boolean)
+  const parsed = entries.map((line) => /^([0-9a-f]{40,64}) HEAD@\{(\d+)\}$/.exec(line))
+  if (parsed.length === 0 || parsed.some((entry) => entry === null)) return null
   const sha = head.stdout.trim()
-  if (sha === record.sha) return { sha, moved: false, lost: false }
-  const remote = git(path, ["for-each-ref", "--contains", sha, "--format=%(refname)", "refs/remotes/"])
-  return { sha, moved: true, lost: remote.code !== 0 || remote.stdout.trim() === "" }
+  const moves = parsed.map((entry) => ({ sha: entry![1], at: Number(entry![2]) * 1000 + 999 }))
+  // 가장 최근 줄이 지금 HEAD 가 아니면 기록이 빠진 것이라 언제 옮겼는지 알 수 없다
+  if (moves[0].sha !== sha) return null
+  return { sha, moved: sha !== record.sha, since: Math.max(...moves.map((move) => move.at)), commits: [...new Set(moves.map((move) => move.sha))] }
 }
 
+// 지우면 잃을 수 있는 커밋. 없으면 null 이다. 조회에 실패한 커밋도 잃을 것으로 본다.
+//   움직인 HEAD 는 원격 추적 브랜치에 있어야 하고, reflog 의 나머지 커밋은 로컬 브랜치에 있어도 된다.
+//   spareOrigin 이면 만든 커밋은 보지 않는다. 워크트리에서 만든 커밋이 아니고, 머지 뒤 브랜치가 지워지면 어느 참조에도 없는 것이 보통이다
+export function lostCommit(path: string, record: VerifyRecord, head: VerifyHead, spareOrigin: boolean): string | null {
+  const referenced = (sha: string, ...refs: string[]): boolean => {
+    const found = git(path, ["for-each-ref", "--contains", sha, "--format=%(refname)", ...refs])
+    return found.code === 0 && found.stdout.trim() !== ""
+  }
+  if (head.moved && !referenced(head.sha, "refs/remotes/")) return head.sha
+  return head.commits.find((sha) => !(spareOrigin && sha === record.sha) && !referenced(sha, "refs/heads/", "refs/remotes/")) ?? null
+}
+
+// 저장소의 워크트리 목록. 읽지 못하면 null 이다. detached 는 브랜치 없이 커밋을 꺼낸 것이다
+export type ListedWorktree = { path: string; sha: string; detached: boolean }
+
+export function listedWorktrees(repo: string): ListedWorktree[] | null {
+  const listed = git(repo, ["worktree", "list", "--porcelain"])
+  if (listed.code !== 0) return null
+  return listed.stdout
+    .split("\n\n")
+    .map((block) => block.split("\n"))
+    .filter((lines) => lines[0].startsWith("worktree "))
+    .map((lines) => ({
+      path: realPath(lines[0].slice("worktree ".length)),
+      sha: lines.find((line) => line.startsWith("HEAD "))?.slice("HEAD ".length) ?? "",
+      detached: lines.includes("detached"),
+    }))
+}
+
+// path 안쪽에 있는 다른 워크트리. git 이 무시하는 폴더에 있으면 status 에 보이지 않고 함께 지워진다
+export function innerWorktree(listed: ListedWorktree[], path: string): string | null {
+  const outer = `${realPath(path)}/`
+  return listed.find((worktree) => worktree.path.startsWith(outer))?.path ?? null
+}
+
+// 서브모듈을 무시하는 설정이 있어도 그 변경을 본다
 export function trackedChanges(path: string): boolean {
-  const status = git(path, ["status", "--porcelain"])
+  const status = git(path, ["status", "--porcelain", "--ignore-submodules=none"])
   return status.code !== 0 || status.stdout.split("\n").some((line) => line !== "" && !line.startsWith("??"))
 }

@@ -11,6 +11,8 @@
 //         verify-add 의 기록이 없거나 기록의 경로가 다르면 `VERIFY-WORKTREE-UNRECORDED <경로>` 와 1 로 거부한다. worker 의 워크트리일 수 있다.
 //         HEAD 가 기록한 커밋에서 움직였고 그 커밋이 원격 추적 브랜치에 없으면 잃지 않게 `VERIFY-WORKTREE-MOVED <경로> <HEAD>` 와 1 로 거부한다.
 //         원격에 있으면 지운다. 다만 움직인 워크트리에 git 이 추적하는 파일의 변경이 있으면 같은 줄과 1 로 거부한다.
+//         HEAD 가 거쳐 간 커밋(HEAD reflog)이 어느 브랜치에도 없거나, HEAD 나 reflog 를 읽지 못해도 같은 줄과 1 이다.
+//         움직이지 않았으면 만든 커밋은 보지 않는다. 안에 다른 워크트리가 있으면 `VERIFY-WORKTREE-INNER <경로> <안쪽 경로>` 와 1 로 거부한다.
 //         출력: `VERIFY-WORKTREE-REMOVED <경로>`. 워크트리가 이미 없으면 등록을 prune 하고 기록을 지운 뒤 `VERIFY-WORKTREE-ABSENT <경로>` 다
 //
 // 종료 코드: 0 성공, 1 만들거나 지우지 못함, 2 사용법 오류
@@ -20,7 +22,19 @@ import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { real, realPath } from "../lib/fs.ts"
 import { git, mainCheckout, repoArgProblem } from "../lib/git.ts"
-import { dropVerifyRecord, readVerifyRecord, sessionId, trackedChanges, verifyHead, verifyName, verifyPath, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
+import {
+  dropVerifyRecord,
+  innerWorktree,
+  listedWorktrees,
+  lostCommit,
+  readVerifyRecord,
+  sessionId,
+  trackedChanges,
+  verifyHead,
+  verifyName,
+  verifyPath,
+  writeVerifyRecord,
+} from "../lib/cleanup/verify-records.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { next, VERIFY_ADD, VERIFY_REMOVE, WORKTREE_NEXT } from "../lib/help/tools.ts"
 
@@ -86,14 +100,24 @@ function remove(repo: string, name: string): number {
     return 1
   }
   const head = verifyHead(path, record)
-  if (!head || head.lost || (head.moved && trackedChanges(path))) {
+  const lost = head && lostCommit(path, record, head, !head.moved)
+  if (!head || lost || (head.moved && trackedChanges(path))) {
     console.log(`VERIFY-WORKTREE-MOVED ${path} ${head?.sha ?? ""}`)
     const why = !head
-      ? "HEAD 를 읽지 못했다"
-      : head.lost
-        ? `HEAD 가 만든 커밋 ${record.sha} 에서 원격에 없는 커밋으로 움직였다`
+      ? "HEAD 나 HEAD 를 옮긴 기록(reflog)을 읽지 못했다"
+      : lost
+        ? lost === head.sha
+          ? `HEAD 가 만든 커밋 ${record.sha} 에서 원격에 없는 커밋으로 움직였다`
+          : `HEAD 가 거쳐 간 커밋 ${lost} 이 어느 브랜치에도 없다`
         : `HEAD 가 만든 커밋 ${record.sha} 에서 움직였고 git 이 추적하는 파일에 변경이 있다`
     process.stderr.write(`verify-worktree: ${why}. 남길 것이 없으면 git worktree remove --force ${path} 로 직접 지운다\n`)
+    return 1
+  }
+  const listed = listedWorktrees(repo)
+  const inner = listed && innerWorktree(listed, path)
+  if (!listed || inner) {
+    console.log(`VERIFY-WORKTREE-INNER ${path} ${inner ?? ""}`)
+    process.stderr.write(`verify-worktree: ${inner ? `안에 다른 워크트리가 있다: ${inner}. 그것을 먼저 정리한다` : "워크트리 목록을 읽지 못했다"}\n`)
     return 1
   }
   const done = git(repo, ["worktree", "remove", "--force", path])

@@ -280,7 +280,7 @@ export const VERIFY_ADD: HelpDoc = {
 
 export const VERIFY_REMOVE: HelpDoc = {
   command: "orch worktree verify-remove",
-  purpose: "verify-add 가 만든 워크트리를 지운다. 기록이 없거나, HEAD 가 원격에 없는 커밋으로 움직였거나, 움직인 뒤 추적 파일을 고쳤으면 거부한다.",
+  purpose: "verify-add 가 만든 워크트리를 지운다. 기록이 없거나, 지우면 잃을 커밋이 있거나, HEAD 를 옮긴 뒤 추적 파일을 고쳤거나, 안에 다른 워크트리가 있으면 거부한다.",
   args: "--name <이름> [--repo DIR]",
   options: [["--name", "워크트리 이름"], REPO],
   exit: "0 지웠거나 이미 없다, 1 거부하거나 실패, 2 사용법 오류",
