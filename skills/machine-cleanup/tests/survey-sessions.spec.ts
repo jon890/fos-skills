@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, symlinkSync, utimesSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { Sandbox, write } from "./helpers.ts"
+import { Sandbox, withUnreadable, write } from "./helpers.ts"
 
 const DAY = 86400
 const PS_ARGS = ["pid=,ppid=,etime=,tty=,rss=,pcpu=,command="]
@@ -313,6 +313,14 @@ describe("워크트리가 사라진 대화 기록", () => {
       data.orphans.map((o) => o.path.split("/").at(-1)),
       ["quoted"],
     )
+  })
+
+  test("읽지 못한 하위 폴더가 있으면 후보에서 빼고 확인하지 못함으로 알린다", () => {
+    const { box, session, run } = setup()
+    const locked = join(session("a", join(box.root, "gone")), "sub")
+    write(join(locked, "b.jsonl"), "{}\n")
+    const out = withUnreadable(locked, run).stdout
+    assert.ok(out.endsWith(`)\n없음\n확인하지 못함 1개. 읽지 못한 경로가 있어 후보에서 뺐다:\n  ${locked}\n`), out)
   })
 
   test("폴더 안 가장 늦은 수정 시각과 전체 크기를 JSON 에 쓴다", () => {

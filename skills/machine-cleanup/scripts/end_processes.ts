@@ -7,14 +7,14 @@
 // 끝내기 직전에 프로세스마다 다시 확인하고, 하나라도 다르면 남기고 이유를 낸다.
 //   1. 그 PID 의 시작 시각과 명령이 조사 때와 같다(PID 가 다른 프로세스에 다시 쓰였으면 남긴다)
 //   2. 현재 세션이나 그 조상이 아니다
-//   3. --group 으로 골랐으면 에이전트 세션이 아니다. 세션은 --pid 로만 고른다
+//   3. --group 으로 골랐으면 에이전트 세션이 아니고, 자손에도 에이전트 세션이 없다. 그런 프로세스는 --pid 로만 고른다
 // 프로세스 목록을 읽지 못하면 끝내지 않는다. SIGKILL 은 쓰지 않는다.
 //
 // 종료 코드: 0 실패 없음, 1 실패, 확인하지 못함, 신호 뒤에도 남은 프로세스가 하나라도 있음, 2 입력 오류.
 
 import { readArgs, type Entry } from "./cli.ts"
 import { isMain, readInput, rjust, runText, sleep, write } from "./io.ts"
-import { ancestors, isAgent } from "./lib/session_survey.ts"
+import { agentDescendants, ancestors, isAgent } from "./lib/session_survey.ts"
 import { type Proc, readProcesses, type SurveyedProcess } from "./lib/processes.ts"
 import { loadJson } from "./pylike.ts"
 
@@ -60,6 +60,8 @@ export function endProblem(item: SurveyedProcess, now: Map<number, Proc>, byPid:
   const parents = new Map([...now.values()].map((p) => [p.pid, p.ppid]))
   if (item.pid <= 1 || item.pid === process.pid || ancestors(process.ppid, parents).has(item.pid)) return "현재 세션이나 그 조상이다"
   if (!byPid && isAgent(item.command)) return "에이전트 세션은 --pid 로만 고른다"
+  const below = byPid ? [] : agentDescendants(item.pid, [...now.values()])
+  if (below.length) return `자손에 에이전트 세션이 있다(PID ${below.join(", ")}). --pid 로만 고른다`
   return null
 }
 

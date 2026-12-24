@@ -614,7 +614,7 @@ function sessionsSection(): Json {
     return { dir, total, older_than_days: old }
   })
   const projects = claudeProjectsDir()
-  const orphans = mtimeOf(projects) !== null ? findOrphanSessions(projects) : []
+  const orphans = mtimeOf(projects) !== null ? findOrphanSessions(projects, (path) => write(2, `경고: 대화 기록을 읽지 못해 후보에서 뺀다: ${path}\n`)) : []
   // created 는 조사 시각(초)이다. delete_sessions.ts 가 이 시각으로 나이를 계산한다.
   return { agents, logs, log_age_days: 30, orphans: { base: projects, created: Date.now() / 1000, orphans } }
 }

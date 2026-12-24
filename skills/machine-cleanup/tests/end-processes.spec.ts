@@ -101,6 +101,60 @@ describe("프로세스 종료", () => {
     assert.deepEqual(s.killed, [])
   })
 
+  test("자손에 에이전트 세션이 있는 프로세스는 묶음에서 빠지고 이유를 보인다", () => {
+    const logins: P[] = helpers.map((h) => ({ ...h, command: "login -fp me" }))
+    const shell: P = { pid: 900_500, ppid: logins[0].pid, command: "-zsh" }
+    const s = setup([...logins, shell, { ...SESSION, ppid: shell.pid }])
+    const out = s.survey().stdout
+    assert.ok(
+      out.includes(
+        `묶음 1: PID ${logins
+          .slice(1)
+          .map((l) => l.pid)
+          .join(", ")}\n`,
+      ),
+      out,
+    )
+    assert.ok(out.includes(`[묶음에서 뺌] PID ${logins[0].pid}  자손에 에이전트 세션이 있다(PID ${SESSION.pid})`), out)
+    const done = s.end("--group", "1", "--apply")
+    assert.ok(done.stdout.includes(`자손에 에이전트 세션이 있다(PID ${SESSION.pid})`), done.stdout)
+    assert.deepEqual(
+      s.killed,
+      logins.slice(1).map((l) => ["-TERM", String(l.pid)]),
+    )
+  })
+
+  test("공백이 든 경로의 claude 와 node 로 돌린 codex 도 세션으로 보고 --group 으로 끝내지 않는다", () => {
+    for (const command of ["/Users/x/My Apps/bin/claude --resume", "node /opt/homebrew/bin/codex exec"]) {
+      const s = setup(helpers.map((h) => ({ ...h, command })))
+      s.survey()
+      const done = s.end("--group", "1", "--apply")
+      assert.ok(done.stdout.includes("에이전트 세션은 --pid 로만 고른다"), done.stdout)
+      assert.deepEqual(s.killed, [])
+    }
+  })
+
+  test("명령줄에 한글이 있어도 두 번 읽은 명령이 같고, 달라진 프로세스는 이유를 보이고 뺀다", () => {
+    const s = setup()
+    const command = "claude --resume 정리"
+    let second = command
+    // 실제 ps 처럼 글자 환경이 UTF-8 이 아니면 한글을 바꾸고, 날짜 환경이 C 가 아니면 lstart 를 다른 언어로 쓴다
+    s.box.builtin("ps", ({ args, env }) => {
+      const ctype = env.LC_ALL || env.LC_CTYPE || env.LANG || "C"
+      const time = env.LC_ALL || env.LC_TIME || env.LANG || "C"
+      const lstart = args.includes("pid=,ppid=,lstart=,command=")
+      const shown = (text: string) => (/UTF-8/i.test(ctype) ? text : text.replace(/[^ -~]/g, "?"))
+      return { stdout: lstart ? `900001 1 ${time === "C" ? START : "목 12월 24 06:21:49 2026"} ${shown(second)}\n` : `900001 1 01:00 ?? 10 0.0 ${shown(command)}\n` }
+    })
+    const env = s.box.env({ LANG: "ko_KR.UTF-8", LC_ALL: undefined })
+    const survey = () => s.box.run("survey_sessions", ["--process-json-out", s.json], { env })
+    assert.equal(survey().code, 0)
+    assert.deepEqual(JSON.parse(readFileSync(s.json, "utf8")).processes, [{ pid: 900_001, started: START, command, group: null }])
+    assert.ok(s.box.run("end_processes", [s.json, "--pid", "900001"], { env }).stdout.includes(`[종료 예정]  900001  ${command}`))
+    second = "postgres"
+    assert.ok(survey().stdout.includes(`[목록에서 뺌] PID 900001  조사하는 사이에 명령이 달라졌다  ${command}\n`))
+  })
+
   test("신호 뒤에도 남으면 1 이고, 고르지 않았거나 목록에 없는 값은 2 다", () => {
     const s = setup()
     s.survey()

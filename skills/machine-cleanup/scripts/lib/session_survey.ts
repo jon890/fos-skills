@@ -3,12 +3,36 @@
 // ps 와 lsof 출력 해석, 대화 기록 폴더 크기, 워크트리가 사라진 Claude 기록 찾기를 둔다.
 // 어느 기록 폴더를 볼지는 부르는 쪽이 정한다. 맥 전용 경로는 survey_sessions.ts 가 갖는다.
 
-import { closeSync, lstatSync, openSync, readdirSync, readSync } from "node:fs"
+import { closeSync, lstatSync, openSync, readdirSync, readSync, statSync } from "node:fs"
 import { readFirstLines } from "../io.ts"
 import { pyHead, pySplitLines, pyStrCompare } from "../kit/py.ts"
-import { basename, exists, expanduser, isDir, isSymlink, loadJson, mtimeSeconds, osJoin, parsePyFloat, parsePyInt, pyFixed, pyResolve, pyRound, pyTime, splitWhitespace, walk } from "../pylike.ts"
+import {
+  basename,
+  exists,
+  expanduser,
+  isDir,
+  isFile,
+  isSymlink,
+  loadJson,
+  mtimeSeconds,
+  osJoin,
+  parsePyFloat,
+  parsePyInt,
+  pyFixed,
+  pyResolve,
+  pyRound,
+  pyTime,
+  splitWhitespace,
+  walk,
+} from "../pylike.ts"
 
 const AGENT_NAMES = ["claude", "codex"]
+const AGENT_SCRIPT_RE = /(?:^|\/)(?:claude|codex)(?:\.[cm]?js)?$|\/@anthropic-ai\/claude-code\/[^ ]+$|\/@openai\/codex\/[^ ]+$/
+const JS_RUNTIME_RE = /^(?:node|nodejs|bun)\d*$/
+// 값을 다음 단어로 받는 node 옵션
+const RUNTIME_VALUE_OPTIONS = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions"])
+// 공백이 든 경로 하나로 이어 볼 단어 수
+const PATH_WORDS = 20
 export const HELPER_PREFIX_LEN = 150
 export const HELPER_MIN_COUNT = 10
 const CWD_SCAN_LINES = 50
@@ -69,10 +93,37 @@ export function ancestors(pid: number, parents: Map<number, number>): Set<number
   return chain
 }
 
-// 실행 파일 이름이 claude 또는 codex 인 프로세스인가
+// words[start] 부터 이은 경로가 test 에 맞으면 그 끝 위치, 아니면 -1.
+// ps 는 인자 사이와 경로 안의 공백을 구분해 주지 않는다. 더 짧은 경로가 실제 파일이면 거기서 끝난 것으로 보고, `-` 나 `/` 로 시작하는 단어는 다음 인자로 본다
+function pathEnd(words: string[], start: number, test: (path: string) => boolean): number {
+  let path = ""
+  let next = false
+  for (let i = start; i < Math.min(words.length, start + PATH_WORDS); i++) {
+    if (i > start && !words[start].includes("/")) return -1
+    if (i > start && /^[-/]/.test(words[i])) next = true
+    path = i === start ? words[i] : `${path} ${words[i]}`
+    const real = path.startsWith("/") && isFile(path)
+    if (test(path) && (!next || real)) return i
+    if (real) return -1
+  }
+  return -1
+}
+
+// 실행 파일이나 node, bun 이 돌리는 스크립트가 claude 또는 codex 인 프로세스인가. 알아보지 못하면 세션을 helper 로 보고 끝낼 수 있다
 export function isAgent(command: string): boolean {
-  const first = splitWhitespace(command, 1)[0]
-  return first !== undefined && AGENT_NAMES.includes(basename(first))
+  if (!/claude|codex/.test(command)) return false
+  const words = command.trim().split(" ")
+  if (pathEnd(words, 0, (p) => AGENT_NAMES.includes(basename(p))) >= 0) return true
+  let at = pathEnd(words, 0, (p) => JS_RUNTIME_RE.test(basename(p)))
+  if (at < 0) return false
+  for (at += 1; words[at]?.startsWith("-"); at++) if (RUNTIME_VALUE_OPTIONS.has(words[at])) at++
+  return at < words.length && pathEnd(words, at, (p) => AGENT_SCRIPT_RE.test(p)) >= 0
+}
+
+// pid 의 자손 가운데 에이전트 세션의 PID. 부모(터미널의 login 등)를 끝내면 그 아래 세션도 끝난다
+export function agentDescendants(pid: number, rows: { pid: number; ppid: number; command: string }[]): number[] {
+  const parents = new Map(rows.map((r) => [r.pid, r.ppid]))
+  return rows.filter((r) => r.pid !== pid && isAgent(r.command) && ancestors(r.pid, parents).has(pid)).map((r) => r.pid)
 }
 
 // 명령줄 앞 prefixLen 자가 같은 프로세스가 minCount 개 이상인 묶음을 RSS 순으로 돌려준다
@@ -229,27 +280,31 @@ function fileCwds(path: string): Set<string> {
 }
 
 // 폴더의 모든 기록(하위 폴더의 `.jsonl` 포함)에서 아직 있는 `cwd` 를 찾는다. 모두 사라졌으면 null 이다.
-// 여러 작업 폴더의 기록이 한 폴더에 섞일 수 있다. 읽지 못한 기록이 있으면 살아 있는지 알 수 없어 그 기록의 경로를 돌려준다
-export function liveCwd(folder: string): string | null {
+// 여러 작업 폴더의 기록이 한 폴더에 섞일 수 있다. 읽지 못한 기록이나 하위 폴더가 있으면 살아 있는지 알 수 없어 unreadable 로 그 경로를 돌려준다
+export function liveCwd(folder: string): { path: string; unreadable: boolean } | null {
   const seen = new Set<string>()
-  for (const step of walk(folder)) {
-    for (const name of step.filenames) {
-      if (!name.endsWith(".jsonl")) continue
-      const path = osJoin(step.current, name)
-      let cwds: Set<string>
-      try {
-        cwds = fileCwds(path)
-      } catch {
-        return path
+  const visit = (path: string, directory: boolean): { path: string; unreadable: boolean } | null => {
+    try {
+      if (directory) {
+        for (const entry of readdirSync(path, { withFileTypes: true })) {
+          if (!entry.isDirectory() && !entry.name.endsWith(".jsonl")) continue
+          const found = visit(osJoin(path, entry.name), entry.isDirectory())
+          if (found) return found
+        }
+        return null
       }
-      for (const cwd of cwds) {
+      for (const cwd of fileCwds(path)) {
         if (seen.has(cwd)) continue
-        if (exists(cwd)) return cwd
+        // 권한이 없어 볼 수 없는 경로는 던진다. 사라진 것으로 보지 않는다
+        if (statSync(cwd, { throwIfNoEntry: false })) return { path: cwd, unreadable: false }
         seen.add(cwd)
       }
+      return null
+    } catch {
+      return { path, unreadable: true }
     }
   }
-  return null
+  return visit(folder, true)
 }
 
 // 폴더 아래 전체 바이트와 파일의 가장 늦은 수정 시각을 돌려준다. 파일이 없으면 시각은 null
@@ -274,8 +329,9 @@ export function folderStats(folder: string): [number, number | null] {
 
 export type Orphan = { path: string; cwd: string; newest_mtime: number; size_bytes: number }
 
-// base 의 하위 폴더 가운데 기록 안의 cwd 경로가 하나도 남지 않은 것을 크기 큰 순서로 돌려준다
-export function findOrphanSessions(base: string): Orphan[] {
+// base 의 하위 폴더 가운데 기록 안의 cwd 경로가 하나도 남지 않은 것을 크기 큰 순서로 돌려준다.
+// 읽지 못한 기록이나 폴더가 있어 확인하지 못한 폴더는 빼고, 읽지 못한 경로를 onUnknown 으로 알린다
+export function findOrphanSessions(base: string, onUnknown: (path: string) => void = () => {}): Orphan[] {
   const out: Orphan[] = []
   let names: string[]
   try {
@@ -287,7 +343,10 @@ export function findOrphanSessions(base: string): Orphan[] {
     const folder = osJoin(base, name)
     if (isSymlink(folder) || !isDir(folder)) continue
     const cwd = readCwd(folder)
-    if (cwd === null || exists(cwd) || liveCwd(folder) !== null) continue
+    if (cwd === null || exists(cwd)) continue
+    const live = liveCwd(folder)
+    if (live?.unreadable) onUnknown(live.path)
+    if (live) continue
     const [size, newest] = folderStats(folder)
     if (newest === null) continue
     out.push({ path: folder, cwd, newest_mtime: newest, size_bytes: size })

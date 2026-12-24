@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { existsSync, mkdirSync, symlinkSync, utimesSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { Sandbox, write } from "./helpers.ts"
+import { Sandbox, withUnreadable, write } from "./helpers.ts"
 
 const DAY = 86400
 
@@ -119,6 +119,17 @@ describe("지우기 직전 재확인", () => {
     age(write(join(folder, "b.jsonl"), `${JSON.stringify({ cwd: base })}\n`), 20)
     const done = run([item(folder, gone)], ["--older-than-days", "14", "--apply"])
     assert.ok(done.stdout.includes("아직 쓰는 작업 폴더의 기록이 섞여 있다"), done.stdout)
+    assert.ok(existsSync(folder))
+  })
+
+  test("읽지 못한 하위 폴더가 있으면 남긴다", () => {
+    const { box, session, item, run } = setup()
+    const gone = join(box.root, "gone")
+    const folder = session("a", gone)
+    const locked = join(folder, "sub")
+    mkdirSync(locked)
+    const done = withUnreadable(locked, () => run([item(folder, gone)], ["--older-than-days", "14", "--apply"]))
+    assert.ok(done.stdout.includes(`읽지 못한 기록이 있어 확인하지 못함: ${locked}`), done.stdout)
     assert.ok(existsSync(folder))
   })
 

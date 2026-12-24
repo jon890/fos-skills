@@ -70,7 +70,8 @@ export function recheck(item: Json, base: string): string | null {
   if (cwd !== item.cwd) return `cwd 가 조사 때와 다르다: ${cwd}`
   if (exists(cwd)) return `cwd 가 다시 생겼다: ${cwd}`
   const live = liveCwd(path)
-  if (live !== null) return `아직 쓰는 작업 폴더의 기록이 섞여 있다: ${live}`
+  if (live?.unreadable) return `읽지 못한 기록이 있어 확인하지 못함: ${live.path}`
+  if (live) return `아직 쓰는 작업 폴더의 기록이 섞여 있다: ${live.path}`
   const [, newest] = folderStats(path)
   if (newest === null || Math.abs(newest - item.newest_mtime) > MTIME_TOLERANCE) return "조사 뒤 수정 시각이 바뀌었다(세션이 기록을 이었다)"
   return null
