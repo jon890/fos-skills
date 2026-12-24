@@ -9,6 +9,7 @@ import type { Section } from "../core/config.ts"
 import { distinctPaths, getAt, parsePath, rejectedProblems, setAt, touched, unsetAt, within } from "../core/config-edit.ts"
 import { isObject, jsonEqual } from "../core/json.ts"
 import { readConfigFile, updateConfig } from "../lib/config.ts"
+import { RETRY_MS } from "../lib/config-reference-stamp.ts"
 import { cloudRepo } from "../lib/cloud/gate.ts"
 import { loadMachineConfig, machineConfigPath } from "../lib/machine/machine-config.ts"
 import { MACHINE_SECTIONS, machineKnown, machineProblems } from "../core/machine-config.ts"
@@ -146,7 +147,7 @@ function refreshQuietly(reference: typeof import("../lib/setup/config-reference.
     const kept = reference.keptMessage(result.status, result.file)
     if (kept) warn(kept.replace(/^orch: /, ""))
   } catch (error) {
-    warn(`설정 참고 파일을 갱신하지 못했다: ${(error as Error).message}. 다음 orch 실행에서 다시 시도한다`)
+    warn(`설정 참고 파일을 갱신하지 못했다: ${(error as Error).message}. ${RETRY_MS / 60_000}분 뒤의 orch 실행에서 다시 시도한다`)
   }
 }
 

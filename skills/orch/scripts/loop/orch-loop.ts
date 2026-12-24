@@ -24,9 +24,9 @@
 //                    그다음 아래처럼 띄우고, LOOP-STARTED 뒤에 WORKER-MOVED, WORKER-NOT-MOVED, WORKER-OTHER-REPO, WORKER-MOVE-FAIL, WORKER-LIST-FAIL 줄을 낸다.
 //                    루프를 띄우거나 합류하기 전에 orch 가 기록한 낡은 워크트리 소켓을 현재 SSH_AUTH_SOCK 으로 갱신한다(lib/launch/ssh-agent.ts).
 //                    그다음 등록한다(lib/coordinator/loop.ts 의 registerRun). 살아 있는 루프가 없으면 자기 자신을 --foreground 로
-//                    분리해(detached, stdio ignore) 띄우고, 자식이 loop.json 에 자기 pid 를 쓸 때까지 10초까지 기다린다.
+//                    분리해(detached, stdio ignore) 띄우고, 자식이 loop.json 에 자기 pid 를 쓸 때까지 30초(ORCH_LOOP_START_WAIT_SEC)까지 기다린다.
 //                    하네스의 백그라운드 명령이 아니라 시간 한도에 묶이지 않는다.
-//                    LOOP-STARTED <pid> run=<Run id 또는 -> 와 0. 30초 안에 쓰지 않으면 자식을 끝내고 LOOP-START-FAIL <이유> 와 1.
+//                    LOOP-STARTED <pid> run=<Run id 또는 -> 와 0. 그 안에 쓰지 않으면 자식을 끝내고 LOOP-START-FAIL <이유> 와 1.
 //                    등록 잠금(lifecycle.ts 머리 주석의 「등록 잠금」)을 한도 안에 얻지 못하면 LOOP-RUNS-BUSY <잠금 경로> 와 1.
 //                    합류하려던 루프가 등록 직전에 끝나면 처음부터 한 번 더 보고, 두 번째도 그러면 LOOP-START-FAIL 과 1.
 //                    run 이 - 면(Run 없이 띄웠다) 뒤에 LOOP-NO-RUN 과 Run 을 만들고 묶는 다음 명령을 한 줄로 낸다. LOOP-RUNNING run=- 도 같다.
@@ -35,7 +35,7 @@
 //                    살아 있는 루프가 있으면 보통 합류한다. 그 Run 이 아직 등록되지 않았으면 등록하고 LOOP-JOINED <pid> run=<Run id> 와 0.
 //                    다만 그 루프의 묶인 Run(loop.json 의 bound_run)이 이 Run 과 다르거나 bound_run 이 없으면(옛 루프, 명의를 읽지 못한 루프)
 //                    등록하지 않고 LOOP-START-FENCED <Run> <묶인 Run 또는 unknown> loop 와 `안내: …` 한 줄, 5 다. 막 뜨는 루프는 loop.json 을
-//                    쓸 때까지 10초까지 기다려 판정한다
+//                    쓸 때까지 같은 한도로 기다려 판정한다
 //                    그 루프가 막 뜨는 중(loop.json 의 pid 가 아직 그 루프의 것이 아니다)이면 이미 등록된 Run 이어도 registered_at 을
 //                    새로 쓴다. 뜨는 루프가 앞 루프의 alive_at 이전 등록을 지울 때 이 Run 을 지우지 않게 하려는 것이다.
 //                    살아 있는 루프 없이 시작한 --start 가 이미 있던 등록을 새로 썼으면, 그사이 다른 세션이 띄운 루프를 만나도 합류로 보고
@@ -137,7 +137,7 @@
 //     15. worker 띄우기 대기 확인. steps/launch-queue.ts
 //     15-1. 질문 전달과 기다리는 기능 분배. steps/distribute.ts. 원격 인스턴스와 오가는 질문과 인계를 처리하고, 대기 목록 재시도가 띄우지 못하고 남긴 기능을 다른 인스턴스로 넘긴다. GitHub 에 닿지 않는 틱에도 질문 전달만은 한다
 //     16. 테스트 시간 기록. steps/test-times.ts. 설정 test_times.workflow 가 있을 때만 30분에 한 번 CI 기록을 모은다
-//     17. 한도 주기 기록. steps/limit-cycles.ts. 30분에 한 번 선택 계정의 한도를 읽어 state/limit-cycles.json 에 쌓는다
+//     17. 한도 주기 기록. steps/limit-cycles.ts. 30분에 한 번 선택 계정의 한도를 읽어 store/records/limit-cycles.json 에 쌓는다
 //
 // 연결 실패: gh 전송 실패나 실행 시간 초과 뒤에는 같은 틱의 gh 호출을 건너뛴다.
 //     보드·정리의 로컬 작업과 질문 확인은 계속한다. LOOP-GH-OFFLINE 을 한 줄 남기고 다음 틱에서 다시 시도한다.
@@ -155,7 +155,7 @@
 //     tick 이 결과를 차례로 합쳐 결과 줄을 낸다. 부모가 결과 줄을 loop.json 에 합치는 규칙은 lifecycle.ts 머리 주석의 「틱 자식」 이다.
 //
 // 알림 방식: 코디네이터가 할 일이 있는 kind 는 그 틱에 Run 메시지로 바로 보내고, WATCH-ERROR, LEGACY-NOTICE, STAGE-STALLED, LOOP-RESTARTED 는 loop.log 에 남긴 뒤
-//     state/notice-digest/<Run>.json 에 모아 pipeline.digest_sec(기본 1800)마다 DIGEST 하나로 보낸다. 같은 WATCH-ERROR 가 연속 세 번째 틱에 바로 보낸다.
+//     store/notices/notice-digest/<Run>.json 에 모아 pipeline.digest_sec(기본 1800)마다 DIGEST 하나로 보낸다. 같은 WATCH-ERROR 가 연속 세 번째 틱에 바로 보낸다.
 //     한 Run 에 여러 저장소의 루프가 있으면 lib/coordinator/run-notice.ts 가 머신 폴더의 run-notices/<Run>/<해시> 로 다른 루프가 보낸 같은 알림을 건너뛴다.
 //     어떤 kind 가 어느 쪽인지의 표는 lib/coordinator/notice-digest.ts 가, 알림마다 할 일은 lib/help/notices.ts 가 갖는다. 틱마다 Run 별로 flushDigest 를 부른다.
 //
@@ -168,11 +168,11 @@
 //
 // 종료 코드:
 //     0  성공. --start 가 띄웠다, --stop 이 멈췄거나 루프가 없다, --status 가 살아 있다, --once 와 --tick 이 끝났다
-//     1  --start 실패(LOOP-RUNS-BUSY 포함), --stop 시간 초과나 루프 프로세스인지 판정하지 못함이나 등록 잠금 대기 초과(LOOP-STOP-BUSY), --status 가 죽었다, 잡지 않은 예외
+//     1  --start 실패(LOOP-RUNS-BUSY, MAIN-UNKNOWN, TAKEOVER-BUSY, TAKEOVER-FAIL 포함), --stop 이 --run 도 --all 도 없어 멈추지 않음(LOOP-STOP-SHARED), --stop 시간 초과나 루프 프로세스인지 판정하지 못함이나 등록 잠금 대기 초과(LOOP-STOP-BUSY), --status 가 죽었다, 잡지 않은 예외
 //     2  사용법 오류와 설정 오류(ConfigError, ORCH_LOOP_ALIVE_SEC 가 양수가 아님)
 //     4  살아 있는 루프가 있다(LOOP-RUNNING)
-//     5  --start 가 명의 때문에 띄우지도 합류하지도 않았다(LOOP-START-FENCED, LOOP-START-UNBOUND), --stop 이 다른 Run 의 루프라 멈추지 않았다(LOOP-STOP-FOREIGN)
-//     6  --start 가 메인이 있어 등록하지 않았다(MAIN-EXISTS, TAKEOVER-CONFIRM)
+//     5  --start 가 명의 때문에 띄우지도 합류하지도 않았다(LOOP-START-FENCED, LOOP-START-UNBOUND, LOOP-START-OTHER-REPO, LOOP-START-OTHER-COORDINATOR), --stop 이 다른 Run 의 루프라 멈추지 않았다(LOOP-STOP-FOREIGN)
+//     6  --start 가 메인이 있어 등록하지 않았다(MAIN-EXISTS, TAKEOVER-CONFIRM), 앞 터미널의 코디네이터가 일하는 중이라 옮기지 않았다(LOOP-REPLACE-HELD)
 //     128 + 신호 번호  --foreground 나 --tick 이 신호를 받았다. --tick 의 부모가 사라지면 129(SIGHUP). --repo 폴더가 사라지면 143(SIGTERM)
 
 import { existsSync, realpathSync } from "node:fs"

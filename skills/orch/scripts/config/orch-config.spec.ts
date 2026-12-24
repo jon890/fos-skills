@@ -23,6 +23,7 @@ import { withProbe } from "../lib/distribution/multi-mac-policy.ts"
 import { withLocker } from "../lib/flock.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import { ConfigError, updateConfig } from "../lib/config.ts"
+import { RETRY_MS } from "../lib/config-reference-stamp.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { loadSchema } from "./orch-config.ts"
 
@@ -410,6 +411,15 @@ test("키 하나를 고르면 그 키의 타입과 조건까지 보이고 모르
   const paired = await run(["set", "contracts.paths", "x"])
   assert.equal(paired.status, 1)
   assert.match(paired.stderr, /둘 다 있거나.*\n다음: `orch config show --all contracts\.merge_command`/)
+})
+
+test("show --all 은 참고 파일을 쓰지 못하면 진입점이 다시 만들기까지 기다리는 시간을 그대로 알린다", async () => {
+  put({})
+  // 임시 파일 자리에 폴더가 있으면 쓰지 못한다
+  mkdirSync(join(repo, ".orch", `config.reference.jsonc.${process.pid}.tmp`, "막음"), { recursive: true })
+  const shown = await run(["show", "--all"])
+  assert.equal(shown.status, 0, shown.stderr)
+  assert.match(shown.stderr, new RegExp(`설정 참고 파일을 갱신하지 못했다: .*\\. ${RETRY_MS / 60_000}분 뒤의 orch 실행에서 다시 시도한다`))
 })
 
 test("거절 뒤의 다음: 은 모르는 절과 지운 키에도 다시 거절되지 않는 안내를 낸다", async () => {

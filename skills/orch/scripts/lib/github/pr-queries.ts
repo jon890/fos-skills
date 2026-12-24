@@ -1,4 +1,4 @@
-// 포트의 묶음 GraphQL 질의 글과 응답 읽기. 정리의 이름별 PR 묶음(lib/pr-lookup.ts)과 번호별 상태, 대시보드 제목(lib/dashboard-pr-titles.ts)에서 옮겨 왔다.
+// 포트의 묶음 GraphQL 질의 글과 응답 읽기. 정리의 이름별 PR 묶음(lib/pr/pr-lookup.ts)과 번호별 상태, 대시보드 제목(lib/usage/dashboard-pr-titles.ts)에서 옮겨 왔다.
 // 질의 글이 캐시 열쇠가 되므로 옮기기 전과 한 글자도 다르지 않게 둔다.
 
 import { isObject } from "../../core/json.ts"
