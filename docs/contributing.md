@@ -163,12 +163,30 @@ ORCH_SCRIPTS_DIR="$(git rev-parse --show-toplevel)/skills/orch/scripts" orch loo
 
 ## 저장소 구조
 
-폴더마다 어떤 파일을 두는지는 [코드 구조의 "디렉터리 배치"](code-architecture.md#디렉터리-배치)에 있어요.
+폴더마다 어떤 파일을 두는지, 새 파일을 어디에 둘지, 무엇을 import 할 수 있는지는 [코드 구조](code-architecture.md)에 있어요.
+그 문서에는 파일 하나의 역할을 적지 않아요. 역할은 파일의 머리 주석에 적어요. 표에 파일을 적으면 `scripts/repo-checks/package-rules-doc.spec.ts` 가 막아요.
 
 - Claude 의 Bash 호출을 막는 새 규칙은 `hooks.json` 에 따로 등록하지 않고 `skills/orch/hooks/lib/bash-rules.ts` 의 목록에 더해요. 따로 등록하면 명령마다 node 가 하나씩 더 떠서 `plugin-manifest.spec.ts` 가 막아요.
 - 스킬 전용 훅과 스크립트는 그 스킬 안에 둬요. Git 훅과 Claude 실행 훅을 같은 폴더에 모으지 않아요.
 - 스킬 이름과 호출 명령은 유지돼요. 플러그인은 갱신하면 새 배치를 받아요.
 - 옛 경로의 스킬 사본이나 호환 링크는 저장소에 남기지 않아요. 팀 내보내기는 팀의 `skills/<이름>/` 구조를 유지하고 상대 참조도 맞춰요.
+
+## 스크립트를 쓸 때
+
+언어, 의존, import 범위의 규칙은 [저장소 실행 규칙](code-architecture.md#저장소-실행-규칙)에 있어요. 쓰는 법은 아래를 따라요.
+
+- **문법**: Node 의 타입 제거가 지우는 문법만 써요. `enum`, `namespace`, 생성자 매개변수 속성은 쓰지 않아요. 상대 import 에는 `.ts` 를 적고, 타입만 가져오면 `import type` 을 써요.
+- **의존**: 새 npm 의존은 루트 `package.json` 에 정확한 버전으로 적고 `package-lock.json` 을 함께 커밋해요. `node_modules` 는 커밋하지 않아요. 의존을 쓰는 파일은 `scripts/repo-checks/runtime-policy.json` 의 `bare_imports` 에 더해요.
+- **Node 버전**: 최소 버전의 원본은 같은 파일의 `min_node` 예요. 진입 파일이 줄 머리에 적은 `const MIN_NODE = [a, b]` 를 저장소 검사가 이 값과 대조해요.
+- **주석**: 한국어로 쓰고, 함정에는 이유를 적어요. 사용법, 옵션, 종료 코드는 머리 주석이 갖고 문서에는 옮겨 적지 않아요. orch 명령은 `--help` 가 가져요.
+- **부르는 꼴**: 스킬 문서에서는 `node "$SKILL_DIR/scripts/<이름>.ts"` 로 불러요. orch 는 `orch <묶음> <동작>` 으로 부르고, orch 스크립트끼리는 진입점을 거치지 않고 파일 경로로 불러요.
+- **orch 의 오류 출력**: 조회 실패처럼 코디네이터가 알아야 하는 것은 표준 출력에 대문자로 시작하는 줄(`WATCH-ERROR`, `HOOK-FAIL`)로 내요. 하네스는 표준 오류를 알림으로 보내지 않아요.
+
+파일을 새로 만들거나 옮겼으면 아래 검사를 돌려요. 허용하지 않은 Python, 셸 파일과 JS 진입, 패키지 import 를 파일 이름과 함께 내요.
+
+```bash
+node scripts/repo-checks/runtime-policy.ts --pending
+```
 
 ## 공용 도구
 
@@ -231,6 +249,13 @@ node scripts/team-export/export-to-team.ts --team-changes
 node scripts/team-export/export-to-team.ts --apply
 ```
 
+복사할 때 아래를 팀 배치에 맞춰요.
+
+- 원본의 `skills/<이름>` 과 `export-only-skills/<이름>` 은 모두 팀의 `skills/<이름>` 으로 가요. 상대 참조도 함께 바꿔요.
+- 검토를 맡기는 스킬에는 `agents/` 의 본문을 `references/review-agents/<이름>.md` 로 넣어요. 팀 저장소에는 플러그인 루트의 `agents/` 가 없어요.
+- 팀의 `skills/<이름>` 이 상대 링크면 링크가 가리키는 본체를 읽고 써요.
+- 매니페스트 폴더(`.claude-plugin/`, `.codex-plugin/`)는 내보내지 않아요.
+
 이미 연 팀 PR을 갱신할 때는 해당 브랜치를 깨끗하게 체크아웃한 팀 워크트리에서 `--update-branch <브랜치>` 를 써요. 최신 팀 main을 합친 뒤 변경 이력 조각을 보존하며 내보내고, 충돌이 나면 그 자리에서 멈춰요.
 
 팀 PR에 스킬 변경, 팀의 변경 이력 조각, `upstream/team-skill-export.json` 을 함께 올려요.
@@ -270,6 +295,10 @@ node scripts/docs/render-board-shots.ts
 - `.codex-plugin/plugin.json` 의 `skills` 배열. Codex 에는 완료 보고와 기다리는 중 턴 종료를 검사하는 훅만 등록해요([ADR-007](adr/007-codex-manifest-without-hooks.md))
 - 루트 README 의 스킬 목록 표
 - 팀에도 내보낼 스킬이면 `scripts/team-export/export-to-team.ts` 의 `SHARED_SKILLS`
+
+매니페스트의 `skills` 와 `agents` 배열은 이름순으로 둬요. 검토 에이전트를 더하면 Claude 매니페스트의 `agents` 배열만 고쳐요. Codex 매니페스트에는 이 배열을 두지 않아요.
+`export-only-skills/korean-check` 는 `SKILL.md` 가 없는 검사기 폴더라 배열에 넣지 않아요([ADR-052](adr/052-korean-check-folder-without-skill.md)).
+배열을 고친 뒤 설치까지 확인하려면 `node scripts/repo-checks/test-plugin-install.ts` 를 돌려요.
 
 두 `skills` 배열 가운데 하나라도 빠뜨리면 `node scripts/run-tests.ts scripts/repo-checks` 가 실패해요.
 
@@ -311,7 +340,23 @@ node scripts/docs/render-board-shots.ts
 실행 절차는 `SKILL.md`, 스크립트 동작은 각 파일의 docstring 과 `--help` 가 소유해요. README 에 한 벌 더 두면 한쪽만 고쳐져요.
 테스트 실행 명령은 이 문서의 "테스트" 에 둬요.
 
-orch 명령의 사용법은 `skills/orch/scripts/lib/help/` 에 두고, 이어서 할 일은 출력의 `다음:` 줄이 알려요. 참조 문서에는 옮겨 적지 않아요.
+## orch 의 글을 둘 자리
+
+같은 내용을 두 곳에 두지 않게 자리마다 맡는 것을 나눠요. 경로는 `skills/orch/` 기준이에요.
+
+| 자리 | 두는 것 | 두지 않는 것 |
+| --- | --- | --- |
+| `SKILL.md` | 단계, 끝나는 조건, 사용자에게 물을 것, 하지 않을 것 | 옵션 설명, 스크립트 동작 |
+| `--help`(원본 `scripts/lib/help/`) | 용도 한 줄, 사용법, 옵션의 뜻과 기본값, 종료 코드, 묶음마다의 안내, 용어 | 내부 동작 |
+| 명령 출력 | 판정 줄과, 이어서 할 일이 있으면 `다음: <할 일>` | 사용법 전체 |
+| 스크립트 머리 주석 | 판정과 내부 동작. 도움말로 옮기지 않은 묶음은 사용법, 옵션, 종료 코드도 | 다른 스크립트의 동작, 도움말의 사본 |
+| `scripts/core/model-table.ts` | 모델의 행과 후보, 등급, 한도 대체, 단가의 값과 근거 | 모델을 고르는 규칙. `orch routing models --help` 가 가져요 |
+| `templates/hook.ts`, `templates/overlay.md`, `templates/repo-script.md` | 저장소가 복사해 채우는 양식과 안내 주석 | 핸들러의 입력 필드. `scripts/lib/coordinator/events.ts` 머리 주석이 가져요 |
+| `templates/spec-common.md` | 모든 worker 에게 같은 규칙의 유일한 원본. 저장소에 복사하지 않고 띄울 때 합쳐요. `{{...}}` 는 `worker.common` 설정으로 채우는 값에만 써요 | Run 마다 바뀌는 값, 허락. 허락은 지시서 머리의 `permissions` 가 가져요 |
+| `templates/independent-review.md` | 준비됨 전에 독립 리뷰를 돌리는 순서, 리뷰어에게 줄 글, PR 본문의 절 | 돌릴지와 재리뷰 기준. `templates/spec-common.md` 가 가져요 |
+| 저장소의 `.orch/specs/spec-common.md` | 그 저장소만의 규칙과, 이름을 적어 바꿔 쓴 공통 규칙 | 공통 규칙의 사본, 값 |
+| 저장소의 `.orch/overlay.md`, `.orch/config.json`, `.orch/hooks/` | 저장소 고유 값과 일 | 코어 규칙의 사본 |
+
 도움말은 명령마다 1,000자까지이고, `skills/orch` 의 참조 문서에도 글자 수 상한이 있어요(`skills/orch/tests/structure/` 의 `help-limits.spec.ts`, `docs-size.spec.ts`). 문서를 줄였으면 상한도 함께 내려요.
 
 ## 버전과 변경 이력
