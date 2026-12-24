@@ -176,15 +176,15 @@ test("클라우드에서만 시작하는 항목을 복구가 새 id 로 되돌�
   assert.deepEqual([started, replayed, waiting(), cloudRecords(world.repo).map((row) => `${row.id} ${row.state}`)], [1, [], [], ["a ended", "a-r1 running"]])
 })
 
-test("시작 확인이 안 된 세션이 있으면 항목을 남겨 두고, 확인되면 다음 틱에 시작한다", async () => {
+test("시작 확인이 안 된 세션이 둘이면 항목을 남겨 두고, 확인되면 다음 틱에 시작한다", async () => {
   const other = world.addRepo("other")
   world.machine({ cloud: { account: "cloud-account", max: 9 } })
-  editCloudRecords(other, (rows) => void rows.push(cloudRow("x", other, { state: "running", startSignal: true, launchedAt: world.now - 10 * 60_000 })))
+  for (const id of ["x", "y"]) editCloudRecords(other, (rows) => void rows.push(cloudRow(id, other, { state: "running", startSignal: true, launchedAt: world.now - 10 * 60_000 })))
   await withCloudLock(() => noteActive(other))
   await queue()
   await tick()
   assert.deepEqual([started, waiting()], [0, ["a"]])
-  assert.match(launchWaits(world.repo)[0].cloudBlocked ?? "", /시작을 확인하지 못한 클라우드 세션이 1개/)
+  assert.match(launchWaits(world.repo)[0].cloudBlocked ?? "", /시작을 확인하지 못한 클라우드 세션이 2개/)
   updateCloudRecord(other, "x", (row) => void (row.startSeenAt = world.now))
   await tick()
   assert.deepEqual([started, waiting(), record().startSignal], [1, [], true])

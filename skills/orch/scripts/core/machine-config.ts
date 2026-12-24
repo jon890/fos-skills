@@ -15,6 +15,7 @@
 //   machine.disk_free_gb  홈 폴더 여유 알림 기준(GB, 1024^3, 0 이상의 유한한 수, 기본 DEFAULT_DISK_FREE_GB). 0 이면 여유가 음수가 될 수 없어 알림이 나가지 않는다. 음수와 JSON false 는 거절한다
 //   cloud.account        클라우드 세션을 시작할 Orca 의 Claude 계정 id(기본 없음). 없으면 시작하지 않는다
 //   cloud.max            맥 전체에서 동시에 도는 클라우드 작업 수(양의 안전한 정수)
+//   cloud.waiting_max    첫 신호를 기다리는 클라우드 세션을 쌓아 둘 수(양의 안전한 정수, 기본 DEFAULT_CLOUD_WAITING_MAX)
 //   cloud.weekly_limit   이 주간 사용량(%)을 넘으면 시작하지 않는다(0~100 의 수)
 //   cloud.deadline_min   PR 이 없으면 알리는 기한(분, 양의 안전한 정수)
 //
@@ -31,8 +32,9 @@ export const DEFAULT_WORKER_MAX = 10
 // 사람이 없는 인스턴스의 worker 안전 상한 기본값(스펙 instance-distribution DECISION19)
 export const DEFAULT_UNATTENDED_WORKER_MAX = 3
 export const MACHINE_KEYS: readonly string[] = ["unattended", "session_keep_days", "disk_free_gb"]
-export const CLOUD_KEYS: readonly string[] = ["account", "max", "weekly_limit", "deadline_min"]
+export const CLOUD_KEYS: readonly string[] = ["account", "max", "waiting_max", "weekly_limit", "deadline_min"]
 export const DEFAULT_CLOUD_MAX = 2
+export const DEFAULT_CLOUD_WAITING_MAX = 12
 export const DEFAULT_CLOUD_WEEKLY_LIMIT = 80
 export const DEFAULT_CLOUD_DEADLINE_MIN = 60
 export const DEFAULT_SESSION_KEEP_DAYS = 14
