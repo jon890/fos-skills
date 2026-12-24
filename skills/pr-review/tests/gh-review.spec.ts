@@ -347,7 +347,7 @@ describe("gh-review-post", () => {
       const inline = s.write("i.md", `${REVIEW}${code}`)
       const passed = post(s, ["--batch", "o/r", "5", s.write("s.md", `${SUMMARY}${code}`), "낱말S", "--", `a.ts:1:${inline}`], dry)
       assert.equal(passed.code, 0, passed.stderr)
-      for (const text of ["`Foo`/review 다", "`설정` 을 @claude 가 본다"]) {
+      for (const text of ["`Foo`/review 다", "`설정` 을 @claude 가 본다", "1. 가\n   ```sh\n   x\n2. @claude 확인"]) {
         const args = ["--batch", "o/r", "5", s.write("s.md", SUMMARY), "낱말S", "--", `a.ts:1:${s.write("i.md", `${REVIEW}${text}\n`)}`]
         const blocked = post(s, args, dry)
         assert.equal(blocked.code, 1, text)
