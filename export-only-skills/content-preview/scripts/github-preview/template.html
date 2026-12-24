@@ -76,7 +76,9 @@
     var md = document.getElementById('src').textContent;
     if (window.marked) {
       marked.setOptions({ gfm: true, breaks: false });
-      document.getElementById('content').innerHTML = marked.parse(md);
+      // GitHub 은 이 태그들을 글자로 보인다(GFM tagfilter). 그대로 넣으면 뒤의 본문을 삼킨다
+      document.getElementById('content').innerHTML = marked.parse(md)
+        .replace(/<(?=\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?:[\s\/>]|$))/gi, '&lt;');
     } else {
       document.getElementById('content').textContent = md;
     }

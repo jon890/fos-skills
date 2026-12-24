@@ -3,7 +3,7 @@
 // 생성기가 실패했을 때 이전 미리보기가 남아 새 본문으로 오인되지 않게 한다.
 // 호출하는 쪽이 `rm -f` 로 미리 지우지 않아도 되도록 생성기가 직접 처리한다.
 
-import { renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { renameSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 
 function unlinkIfExists(path: string): void {
@@ -12,6 +12,14 @@ function unlinkIfExists(path: string): void {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
   }
+}
+
+// 출력 경로가 본문 파일과 같은지 본다. 같으면 clearOutput 이 본문을 지운다. 심볼릭 링크와 다르게 적은 경로도 같은 파일로 본다
+export function isSameFile(out: string, mdFile: string): boolean {
+  if (mdFile === "-") return false
+  const a = statSync(out, { throwIfNoEntry: false })
+  const b = statSync(mdFile, { throwIfNoEntry: false })
+  return a !== undefined && b !== undefined && a.dev === b.dev && a.ino === b.ino
 }
 
 // 시작할 때 이전 산출물을 지운다. 이후 어느 단계에서 실패해도 낡은 파일이 남지 않는다

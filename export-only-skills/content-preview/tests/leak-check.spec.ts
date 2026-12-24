@@ -1,14 +1,16 @@
 // content-preview 의 leak-check 테스트. 고침 지시 문구는 잡고 정상 문장은 통과시키는지 본다.
 
 import assert from "node:assert/strict"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { copyScripts, run, tempDir, write } from "./helpers.ts"
 
-function exec(body: string, t: { after(fn: () => void): void }) {
+function exec(body: string | Buffer, t: { after(fn: () => void): void }) {
   const root = tempDir("leak-check-", t)
   const scripts = copyScripts(root)
-  const file = write(join(root, "body.md"), body)
+  const file = write(join(root, "body.md"), "")
+  writeFileSync(file, body)
   return run([process.execPath, join(scripts, "leak-check.ts"), file], { cwd: root })
 }
 
@@ -68,6 +70,13 @@ describe("leak-check", () => {
 
   test("자모로 나뉜(NFD) 지시 문구도 잡는다", (t) => {
     assert.equal(exec("지금 본문 그대로\n".normalize("NFD"), t).code, 1)
+  })
+
+  test("UTF-8 이 아닌 본문은 통과가 아니라 읽지 못한 것(2)이다", (t) => {
+    // EUC-KR 로 저장한 「지금 본문 그대로」
+    const done = exec(Buffer.from("c1f6b1dd20babbb9ae20b1d7b4ebb7ce0a", "hex"), t)
+    assert.equal(done.code, 2)
+    assert.match(done.stderr, /body\.md: /)
   })
 
   test("인자가 없으면 2", (t) => {

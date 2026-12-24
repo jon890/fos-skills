@@ -2,7 +2,7 @@
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import assert from "node:assert/strict"
-import { chmodSync, mkdirSync, readdirSync, readFileSync } from "node:fs"
+import { chmodSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { escapeHtml } from "../scripts/preview_output.ts"
@@ -45,6 +45,23 @@ describe("preview_output", () => {
       const done = generate(command, ["--title", "example", "--md-file", join(dir, "missing.md")], { dir, stale: STALE })
       assert.notEqual(done.code, 0)
       assert.deepEqual(readdirSync(dir), [])
+    })
+
+    test(`${name}: 출력 경로가 본문 파일이면 본문을 지우지 않고 사용법 오류로 끝낸다`, () => {
+      const dir = tempDir("content-preview-")
+      const body = join(dir, "본문 초안.md")
+      writeFileSync(body, "지우면 안 되는 본문이다.\n")
+      const link = join(dir, "link.md")
+      symlinkSync(body, link)
+      for (const [md, out] of [
+        [body, body],
+        [link, body],
+      ]) {
+        const done = generate(command, ["--title", "example", "--md-file", md, "--out", out], { dir })
+        assert.equal(done.code, 2)
+        assert.match(done.stderr, /본문 파일과 같다/)
+        assert.equal(readFileSync(body, "utf8"), "지우면 안 되는 본문이다.\n")
+      }
     })
 
     test(`${name}: 산출물이 없던 자리에도 새로 쓴다`, () => {
