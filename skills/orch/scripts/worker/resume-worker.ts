@@ -59,7 +59,7 @@ import { dispatchRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator
 import { closeTerminal as closeOrcaTerminal } from "../lib/orca.ts"
 import { objectOr } from "../core/json.ts"
 import { randomUUID } from "node:crypto"
-import { existsSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
@@ -73,8 +73,11 @@ import type { Twin } from "../lib/launch/session-twins.ts"
 import { carriedNumber, moveAssignee } from "../lib/verification/register.ts"
 import { launchLimits } from "../lib/accounts/launch-limits.ts"
 import { recordAccountSwitch } from "../lib/usage/account-switches.ts"
-import { admitLaunch, REPLAY_FROM, REPLAY_ID, resumeRefusal, START_FENCED } from "../lib/launch/launch-queue.ts"
+import { admitLaunch, REPLAY_FROM, REPLAY_ID, replayHandedOver, resumeRefusal, START_FENCED } from "../lib/launch/launch-queue.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
+import { boardWorkerRows } from "../core/board-workers.ts"
+import { boardPath } from "../lib/board/board-file.ts"
+import { readBoard, specItemId } from "../lib/board/board.ts"
 import { relinkBoard } from "../lib/board/board-relink.ts"
 import { orca, orcaJson } from "../lib/orca.ts"
 import { emit, oneLine } from "../lib/output.ts"
@@ -304,11 +307,28 @@ function runningTwin(target: Target, session: string, fresh: string, again: stri
   )
 }
 
+// 대기 목록에 적을 보드 항목. 다른 인스턴스로 넘긴 기능의 요청을 항목으로 찾아 지우므로 등록할 때 적는다.
+// 이 dispatch 의 worker 줄이 한 항목에만 있으면 그 항목이고, 어느 항목에도 없으면 지시서의 항목 id 다. 둘 이상이거나 읽지 못하면 적지 않는다
+function waitItem(repo: string, dispatchId: string, spec: string | null): { item?: string } {
+  try {
+    const board = boardPath(repo)
+    const rows = existsSync(board) ? readBoard(board).filter((item) => boardWorkerRows(item).some((row) => row.dispatch === dispatchId)) : []
+    if (rows.length > 1) return {}
+    const item = rows[0]?.id ?? (spec && existsSync(spec) ? specItemId(repo, readFileSync(spec, "utf8")) : null)
+    return item ? { item: String(item) } : {}
+  } catch {
+    return {}
+  }
+}
+
 async function resume(dispatchId: string, runFlag: string | undefined, repo: string, timeoutMs: number, admission: { lease?: WorkerLease }, args: string[]): Promise<number> {
   const replayFrom = process.env[REPLAY_ID] ? process.env[REPLAY_FROM] : undefined
   const target = judge(dispatchId, runFlag, repo)
   const refusal = resumeRefusal(readLaunch(repo, dispatchId)?.spec ?? null)
   if (refusal) throw targetFail(refusal, `지시서의 cloud 줄을 지운 뒤 ${orchWord()} worker resume --dispatch ${shQuote(dispatchId)}`)
+  const recorded = readLaunch(repo, dispatchId)
+  const elsewhere = replayHandedOver(repo, recorded?.branch)
+  if (elsewhere) throw targetFail(elsewhere, `${orchWord()} board handoff --help`)
   if (target.agent === "codex") {
     const checked = checkLaunchSettings({ agent: target.agent, model: target.model, effort: target.effort })
     for (const warning of checked.warnings) emit(`RESUME-WARN ${warning}`)
@@ -320,7 +340,8 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   const capacity = await admitLaunch(repo, {
     command: "resume",
     resumeDispatch: dispatchId,
-    spec: readLaunch(repo, dispatchId)?.spec ?? null,
+    spec: recorded?.spec ?? null,
+    ...waitItem(repo, dispatchId, recorded?.spec ?? null),
     args,
     cwd: process.cwd(),
     run: target.run,

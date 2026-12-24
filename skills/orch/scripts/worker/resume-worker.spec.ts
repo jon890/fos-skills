@@ -32,7 +32,8 @@ import { linkedWorktree, repoGit, repoTop } from "../../tests/helpers/repo-git.t
 import { withGitExec } from "../../../../modules/kit/git-exec.ts"
 import { evalNodeBin } from "../../../../modules/testkit/inproc-bin.ts"
 import { main as resumeMain } from "./resume-worker.ts"
-import { REPLAY_FROM, REPLAY_ID, START_FENCED } from "../lib/launch/launch-queue.ts"
+import { writeRecord } from "../lib/distribution/handoff-records.ts"
+import { dropLaunchWaitsOfItem, REPLAY_FROM, REPLAY_ID, START_FENCED } from "../lib/launch/launch-queue.ts"
 
 // 확장자 없는 실행 파일은 타입 제거 대상이 아니라 타입 문법을 쓰지 않는다
 const FAKE_ORCA = `#!/usr/bin/env node
@@ -258,6 +259,68 @@ test("메모리가 모자라면 기존 dispatch 를 건드리지 않고 재개�
   assert.equal(waiting.command, "resume")
   assert.ok(waiting.args.includes("ctx_old"))
   assert.equal(waiting.worktree, worktree)
+})
+
+const boardRow = (dispatch: string) => ({ role: "impl", dispatch, worktree: "old", branch: "feat/old", pr: null, status: "lost", at: "2026-12-01T00:00:00Z", endedAt: "2026-12-01T01:00:00Z" })
+for (const [name, items, expected] of [
+  [
+    "그 dispatch 의 worker 줄이 있는 보드 항목을",
+    [
+      { id: "item-a", workers: [boardRow("ctx_old")] },
+      { id: "item-b", workers: [boardRow("ctx_else")] },
+    ],
+    "item-a",
+  ],
+  ["worker 줄이 없으면 지시서가 적은 보드 항목을", [{ id: "item-a" }, { id: "item-b" }], "item-b"],
+  [
+    "둘 이상의 항목에 걸리면 항목을 정하지 않고",
+    [
+      { id: "item-a", workers: [boardRow("ctx_old")] },
+      { id: "item-b", workers: [boardRow("ctx_old")] },
+    ],
+    undefined,
+  ],
+] as const) {
+  test(`이어 띄우기를 대기 목록에 둘 때 ${name} 적어, 그 기능을 넘기면 함께 빠진다`, async () => {
+    const spec = join(root, "old.md")
+    writeFileSync(spec, "# 일\n브랜치: `feat/old`\n보드 항목 id: `item-b`\n")
+    recordLaunch(repo, { dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, branch: "feat/old", run: "run_a", spec })
+    mkdirSync(join(repo, ".orch"), { recursive: true })
+    writeFileSync(join(repo, ".orch", "board.json"), JSON.stringify({ items: items.map((item) => ({ status: "doing", title: item.id, ...item })) }))
+    const r = await run(["--dispatch", "ctx_old"], { ORCH_CAPACITY_FORCE: "memory" })
+    assert.match(r.stdout, /^LAUNCH-QUEUED /m, r.stdout + r.stderr)
+    const file = join(repo, ".orch", "queue", "launch-wait.json")
+    assert.equal(JSON.parse(readFileSync(file, "utf8"))[0].item, expected)
+    if (expected) await withLocker(inOrder, () => dropLaunchWaitsOfItem(repo, expected))
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).length, expected ? 0 : 1)
+  })
+}
+
+test("항목을 적지 못한 이어 띄우기는 기다리는 사이 그 브랜치를 넘겼으면 다시 띄우기 직전에 멈춘다", async () => {
+  recordLaunch(repo, { dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, branch: "feat/old", run: "run_a", spec: "/specs/old.md" })
+  await run(["--dispatch", "ctx_old"], { ORCH_CAPACITY_FORCE: "memory" })
+  const [{ id, item }] = JSON.parse(readFileSync(join(repo, ".orch", "queue", "launch-wait.json"), "utf8"))
+  assert.equal(item, undefined)
+  writeRecord(repo, {
+    version: 1,
+    id: "ho-20261224000000-abcd",
+    role: "send",
+    state: "done",
+    issue: "",
+    item: "item-a",
+    peer: { id: "env-b", environment: "mac-b", coordinator: "term_b" },
+    branch: "feat/old",
+    commit: "",
+    summary: "",
+    messages: [],
+    verificationTargets: [{ branch: "feat/old", prs: [] }],
+    recordedAt: new Date(Date.now() + 1000).toISOString(),
+    updatedAt: "",
+  })
+  const r = await run(["--dispatch", "ctx_old"], { [REPLAY_ID]: id, [REPLAY_FROM]: "term_main" })
+  assert.equal(r.status, 3, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUME-FAIL target .*feat\/old.*ho-20261224000000-abcd.*다른 인스턴스\(mac-b\)에 넘겼다/m)
+  assert.deepEqual(writes(), [])
 })
 
 for (const [name, extra] of [

@@ -149,6 +149,14 @@ export const NOTICE_NEXT: NextRule[] = [
     /^LAUNCH-WAIT-FAILED [^\n]*\n잠깐의 문제로 \d+번 다시 시도했지만/,
     "본문의 마지막 이유가 풀렸는지 확인한다. 풀렸으면 본문에 이어 띄우는 명령이 있을 때 그 명령을, 없으면 `orch worker launch` 를 부른다",
   ],
+  [
+    /^LAUNCH-WAIT-FAILED [\s\S]*인계 (ho-\S+) 로 다른 인스턴스\([^)\n]*\)에 넘겼다/,
+    (m) => `그 인스턴스가 맡은 기능이라 여기서 다시 띄우지 않는다. 가져오려면 \`orch board handoff --pull ${m[1]}\` 로 요청한다`,
+  ],
+  [
+    /^LAUNCH-WAIT-FAILED [\s\S]*인계 ho-\S+ 로 다른 인스턴스\([^)\n]*\)에 넘기려고 표시했다/,
+    "넘기면 그 인스턴스가 이어 간다. 넘기지 않기로 했으면 `orch board handoff <항목> --prepare --cancel` 뒤 `orch worker launch` 를 부른다",
+  ],
   [/^LAUNCH-WAIT-FAILED /, "본문의 이유를 고친다. NEXT 줄이 있으면 그 명령을, 없으면 `orch worker launch` 를 부른다"],
   [/^HEAVY-SLOT-HELD /, "명령줄과 PID 로 어느 worker 의 검사인지 찾아 끝났는지 묻는다. 끊을지는 사용자에게 묻는다"],
   [/^LIMIT-CHECK (\S+?):?(?:\s|$)/, (m) => `풀린 것을 확인했을 때만 \`orch worker limit-clear ${m[1]}\``],
@@ -221,6 +229,7 @@ export const NOTICE_NEXT: NextRule[] = [
       `\`orch paths specs\` 폴더의 spec-handoff-${m[1]}.md 로 worker 를 띄운다. 지시서가 여럿이면 spec-handoff-${m[1]}-1.md 부터다. 없으면 이슈와 기준 브랜치의 스펙, 설계를 읽고 지시서를 써서 띄운다`,
   ],
   // 넘긴 쪽이 받는 줄은 본문이 할 일을 말한다
+  [/^HANDOFF-SKIP /, "본문의 이유를 보고 상대 등록이나 머신 정책을 고친다(`orch distribute --help`). 고치면 다음 틱에 다시 처리한다. 모르는 상대가 보낸 것이면 그대로 둔다"],
   [/^HANDOFF-RETURN-FAILED [\s\S]*가 되돌리지 못했다/, ""],
   [/^HANDOFF-RETURN-FAILED [\s\S]*비공개 낱말 목록이 없어/, "기다린다. 목록은 사람이 둔다"],
   [/^HANDOFF-RETURN-FAILED (\S+)[\s\S]*비공개 낱말 검사에 걸려/, (m) => `워크트리에서 걸린 자리의 글을 풀어 쓰고 \`orch board handoff ${m[1]} --return\`. 고칠 수 없으면 기다린다`],

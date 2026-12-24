@@ -3,7 +3,7 @@
 // 뜨지 못한 이유는 그 항목의 lastTry 에 남겨 맥 공용 차례 등록부(lib/machine/launch-turn.ts)와 30분 대기 알림이 쓴다.
 // 시작 전에 잠깐의 문제로 거절된 요청은 retry 에 다음 시각을 적고 남긴다(launch-retry.ts). 그때까지 맥의 차례와 맥 공용 차례에 들지 않아 뒤의 요청을 막지 않는다.
 //   기다리는 동안 같은 띄우기를 직접 다시 부르면 그 실행이 항목을 가져간다.
-// 분배(lib/distribution/distribute.ts)가 읽는 칸: item 은 띄우기가 찾은 보드 항목 id, stage 는 지시서의 첫 기능 단계다. 둘 다 없을 수 있다.
+// 분배(lib/distribution/distribute.ts)가 읽는 칸: item 은 띄우기와 이어 띄우기가 찾은 보드 항목 id, stage 는 지시서의 첫 기능 단계다. 둘 다 없을 수 있다.
 //   spec 경로는 지시서의 loop none(작은 고침)과 인계 메시지에 넣을 본문을 읽는 데 쓴다. 없을 수 있다.
 //   distributeNote 는 분배 단계가 넘기지 못한 이유(core/distribute.ts 머리 주석의 낱말로 시작)를 적어, 이유가 바뀔 때만 알리는 데 쓴다.
 // 클라우드 칸: cloud 는 클라우드 세션에서 시작해도 되는 요청, cloudPending 은 정리를 기다려 아직 그 확인을 거치지 않은 요청이다.
@@ -24,6 +24,7 @@ import { cloudEnabled, cloudOnlyProblem, MAC_FIX } from "../cloud/gate.ts"
 import { cloudRecords, freshId, sessionRefusal, unfinishedClouds } from "../cloud/records.ts"
 import { locked } from "../flock.ts"
 import { publishWaiting, type LastTry } from "../machine/launch-turn.ts"
+import { finished, readRecords, recordedAtOf } from "../distribution/handoff-records.ts"
 import { limitWaiting, retryWaiting } from "./launch-retry.ts"
 import type { LaunchRequest, LaunchWait } from "./launch-wait-row.ts"
 import { loopStatus } from "../coordinator/loop.ts"
@@ -545,4 +546,27 @@ export async function dropLaunchWaitsOfItem(repo: string, item: string): Promise
     }
     return dropped
   })
+}
+
+// 상주 루프가 다시 부른 요청(REPLAY_ID)이 기다리는 사이 그 브랜치의 기능을 다른 인스턴스에 넘겼으면 시작하지 않을 이유를 낸다.
+// 넘긴 기능의 항목은 dropLaunchWaitsOfItem 이 지우지만, 등록할 때 보드 항목을 하나로 정하지 못한 요청은 item 이 없어 남는다. 그 요청을 시작 직전에 막는다.
+// 끝나지 않은 인계는 언제나 막는다. 회신까지 끝난 인계는 요청을 등록한 뒤에 보낸 것만 막는다. 되돌아온 기능은 verificationTargets 가 없어 막지 않는다.
+// 브랜치 없이 넘긴 기능은 기록에 비교할 브랜치가 없어 막지 못한다. 추측해서 막지 않는다.
+// admitLaunch 와 deferLaunch 가 REPLAY_ID 를 지우므로 그 앞에서 부른다. 인계 기록을 읽지 못하면 막지 않는다
+export function replayHandedOver(repo: string, branch: string | null | undefined): string | null {
+  const id = process.env[REPLAY_ID]
+  if (!id || !branch) return null
+  try {
+    const row = launchWaits(repo).find((entry) => entry.id === id)
+    if (!row) return null
+    const record = readRecords(repo).find(
+      (r) =>
+        r.role === "send" &&
+        (finished(r) ? r.verificationTargets?.some((t) => t.branch === branch) && row.registeredAt < recordedAtOf(r) : r.branch === branch || r.verificationTargets?.some((t) => t.branch === branch)),
+    )
+    if (!record) return null
+    return `브랜치 ${branch} 의 기능을 인계 ${record.id} 로 다른 인스턴스(${record.peer.environment})에 ${record.state === "preparing" ? "넘기려고 표시했다" : "넘겼다"}. 여기서 시작하지 않는다`
+  } catch {
+    return null
+  }
 }
