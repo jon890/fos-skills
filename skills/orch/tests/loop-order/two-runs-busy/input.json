@@ -67,6 +67,13 @@
         "stdout": "{\"ok\":true,\"result\":{\"lines\":[]}}\n"
       },
       {
+        "args": [
+          "repo",
+          "list"
+        ],
+        "stdout": "{\"ok\":true,\"result\":{\"repos\":[]}}\n"
+      },
+      {
         "stdout": "{\"ok\":true,\"result\":{\"messages\":[],\"workers\":[],\"runs\":[],\"message\":{\"id\":\"notice\"},\"page\":{},\"scope\":{\"source\":\"all\"}}}\n"
       }
     ],

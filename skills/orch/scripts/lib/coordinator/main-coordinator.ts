@@ -149,6 +149,14 @@ function listedRepos(): { ok: true; repos: ListedRepo[] } | { ok: false; error: 
   return { ok: true, repos: got.data.repos as ListedRepo[] }
 }
 
+// Orca 에 등록된 git 저장소의 주 checkout 실경로. 폴더가 사라졌거나 작업 트리 루트가 아닌 것은 뺀다
+export function registeredCheckouts(): { ok: true; repos: string[] } | { ok: false; error: string } {
+  const listed = listedRepos()
+  if (!listed.ok) return listed
+  const paths = listed.repos.filter((row) => row?.kind === undefined || row.kind === "git").flatMap((row) => (typeof row?.path === "string" && row.path ? [repoRootCheckout(row.path)] : []))
+  return { ok: true, repos: uniqueCheckouts(paths.filter((path) => path !== null)) }
+}
+
 // ORCH_DIR 은 호출한 저장소 설정이다. 다른 저장소의 등록은 그 주 checkout 의 기본 루트에서 읽는다.
 export function otherLoopRepo(repo: string, run: string): string | null {
   const listed = listedRepos()

@@ -34,6 +34,10 @@ export type Args = {
   removeKept: Set<string>
   remoteBranches: boolean
   orphans: boolean
+  // 루프가 꺼진 다른 저장소를 그 저장소 밖의 루프가 정리한다. orphans 단계와 알림만 돈다
+  otherRepo: boolean
+  // --other-repo 의 알림을 받을 메인이 없을 때 받을 Run
+  noticeRun: string | null
   trash: string
   apply: boolean
   wait: number

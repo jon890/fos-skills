@@ -13,7 +13,8 @@ import { COMPARE_MAX_FILES } from "../../lib/cleanup/disposable.ts"
 import { followupsFile } from "../../lib/advance/followups.ts"
 import { allWorkers } from "../../lib/cleanup/ownership.ts"
 import { saveText } from "../../lib/fs.ts"
-import { collectOrphans, dedicatedFolder, type Target } from "./orphan-collect.ts"
+import { dedicatedFolder } from "../../lib/cleanup/orphan-repos.ts"
+import { collectOrphans, type Target } from "./orphan-collect.ts"
 
 let world: OrphanGit
 let docker: (args: string[]) => { code: number; stdout: string; stderr: string; timedOut: boolean }

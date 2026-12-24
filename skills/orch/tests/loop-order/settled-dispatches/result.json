@@ -108,6 +108,11 @@
         "--full"
       ],
       [
+        "repo",
+        "list",
+        "--json"
+      ],
+      [
         "orchestration",
         "send",
         "--to",

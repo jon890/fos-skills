@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { cloudMark } from "./prompt.ts"
-import { cloudPrOf, withoutSessionAddress } from "./track.ts"
+import { allOwnPrs, cloudPrOf, withoutSessionAddress } from "./track.ts"
 
 const SESSION = "https://claude.ai/code/session_fake01"
 const FOOTER = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
@@ -62,4 +63,20 @@ test("브랜치가 같아도 다른 작업의 표시가 한 줄로 있으면 고
   assert.equal(found(""), 3)
   assert.equal(found(`본문에 \`${cloudMark("b")}\` 를 넣는다`), 3)
   assert.equal(found(`본문\r\n${cloudMark("b")}\r\n끝`), undefined)
+})
+
+test("닫힌 PR 까지 든 목록은 상태 값으로 머지, 닫힘, 모름을 나누고 한 번만 조회한다", () => {
+  const row = (state: string) => ({ author: { login: "octo" }, url: "https://github.com/octo/app/pull/3", state })
+  world.github = memoryOf({ state: { user: "octo", prs: prsState(["OPEN", "MERGED", "CLOSED", "기타"].map((state, index) => ({ number: index + 1, ...row(state) }))) } })
+  const list = world.run(() => allOwnPrs(world.repo)) ?? []
+  assert.deepEqual(
+    list.toSorted((a, b) => a.number - b.number).map((one) => [one.open, one.merged]),
+    [
+      [true, null],
+      [false, true],
+      [false, false],
+      [false, null],
+    ],
+  )
+  assert.equal(world.github.calls.filter((call) => call.method === "pulls.list").length, 1)
 })

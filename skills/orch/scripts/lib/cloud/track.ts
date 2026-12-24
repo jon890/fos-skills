@@ -51,7 +51,8 @@ export function cloudPrOf<T extends Pr>(row: CloudRecord, prs: T[]): T | undefin
   return found
 }
 
-export type AnyPr = Pr & { open: boolean; url: string; rollup: unknown; head: string; base: string }
+// merged 는 머지했으면 true, 머지하지 않고 닫혔으면 false, 열렸거나 모르는 상태 값이면 null 이다
+export type AnyPr = Pr & { open: boolean; merged: boolean | null; url: string; rollup: unknown; head: string; base: string }
 
 // 닫힌 PR 까지 든 내 PR 목록. 기한이 지난 작업을 알리기 전과, 머지한 PR 의 후보가 있을 때만 읽는다. 읽지 못하면 null 이다.
 // cacheKey 를 주면 같은 열쇠의 응답만 다시 쓴다. 후보가 머지되기 전에 받은 목록을 읽지 않게 한다
@@ -80,6 +81,7 @@ export function allOwnPrs(repo: string, cacheKey?: string): AnyPr[] | null {
       createdAt: text(row.createdAt),
       url: text(row.url),
       open: row.state === "OPEN",
+      merged: row.state === "MERGED" ? true : row.state === "CLOSED" ? false : null,
       rollup: row.statusCheckRollup,
     }))
 }

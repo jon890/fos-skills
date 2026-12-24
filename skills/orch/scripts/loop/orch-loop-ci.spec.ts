@@ -62,6 +62,7 @@ if (argv[0] === 'terminal' && sub === 'read') reply({ terminal: { tail: (st.scre
 else if (sub === 'worker-list' && st.list_fails) { process.stdout.write(JSON.stringify({ ok: false, error: { code: 'runtime_unavailable', message: 'offline' } }) + '\\n'); process.exit(1) }
 else if (sub === 'worker-list') reply({ workers: (st.workers_by_run && run ? st.workers_by_run[run] : st.workers) || [], page: {} })
 else if (sub === 'check' || sub === 'inbox') reply({ messages: [] })
+else if (argv[0] === 'repo' && sub === 'list') reply({ repos: [] })
 else reply({})
 `
 

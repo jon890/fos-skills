@@ -24,7 +24,6 @@ import { mergeBundle, mergeRequestBundle, mergeSamePr, mergeSameRequest } from "
 import { sameItem, stepsOf, type Item } from "../../../../modules/work-board/ops.ts"
 import { readBoard } from "../../../../modules/work-board/store.ts"
 import { isPending } from "../core/approvals.ts"
-import { autoAdvanceOf } from "../core/auto-advance.ts"
 import { absorbedIds, detailText, prNumbers, reflectedPrs, type BoardDetail } from "../core/board.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
 import { candidates, declinedMerge, joinedStatus, keptDeclined, nextTidy, planBundle, type PrState, type TidyFacts, type TidyPlan } from "../core/board-tidy.ts"
@@ -38,12 +37,12 @@ import { loadFollowups } from "../lib/advance/followups.ts"
 import { readApprovals } from "../lib/board/approvals.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
 import { leftWork, mergePrSteps, waitsForItem } from "../lib/board/board-ops.ts"
-import { boardOwnership, defaultMilestones, hasEventTags, itemsOfRepo } from "../lib/board/board.ts"
+import { defaultMilestones, hasEventTags, itemsOfRepo } from "../lib/board/board.ts"
 import { unmatchedRecords } from "../lib/board/board-unmatched.ts"
-import { eventNumbers, prStages } from "../lib/board/milestones.ts"
+import { prStages } from "../lib/board/milestones.ts"
 import { readTidy, withTidyLock, writeTidy, type TidyGroup, type TidyProposal, type TidyState } from "../lib/board/tidy-state.ts"
 import { unfinishedClouds } from "../lib/cloud/records.ts"
-import { ConfigError, loadConfig } from "../lib/config.ts"
+import { ConfigError } from "../lib/config.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { readRequestStrict, unstartedSeed } from "../lib/coordinator/requests.ts"
 import { activeHandoff } from "../lib/distribution/handoff-records.ts"
@@ -51,9 +50,9 @@ import { boardHelp } from "../lib/help/board.ts"
 import { unattended } from "../lib/machine/machine-config.ts"
 import { nightDate } from "../lib/records/night-log.ts"
 import { isReviewItem, reviewOriginsByItem } from "../lib/review/review.ts"
-import { worktreePaths } from "../lib/worker/workers.ts"
 import { main as followMain } from "./board-follow.ts"
-import { humanStatus, main as syncMain, prSnapshot, workerAlive, worktreeNames } from "./board-sync.ts"
+import { activityRepo, itemActivity, prSnapshot, type PrSnapshot } from "./board-activity.ts"
+import { main as syncMain } from "./board-sync.ts"
 
 const USAGE = "사용법: orch board tidy [propose <파일> | pick <번호,...|none> | undo] [--repo <폴더>] [--board <파일>] [--run <Run>] [--not-main <이유>]"
 const OPTIONS = {
@@ -187,38 +186,25 @@ function waitsOf(steps: TidyFacts["steps"]): TidyFacts["waits"] {
 type World = { items: Item[]; facts: TidyFacts[]; status: (item: Item) => Item }
 
 // 보드를 한 번 읽고 판정에 쓸 사실을 모은다. 외부 조회는 PR 상태뿐이고 같은 실행에서 한 번만 한다
-function lookAt(repo: string, file: string, snapshots: Map<string, ReturnType<typeof prSnapshot>>): World {
+function lookAt(repo: string, file: string, snapshots: Map<string, PrSnapshot>): World {
   const { items } = readBoard(file)
-  const names = worktreeNames(repo)
-  const branches = new Set(worktreePaths(repo).keys())
-  const { foreignWorktrees } = boardOwnership(repo, items)
-  const gone = (worktree: string): boolean => names !== null && !names.has(worktree) && !foreignWorktrees.has(worktree)
-  const aliveOf = (item: Item): boolean => workerAlive(item, boardWorkerRows(item), {}, gone, branches, typeof item.branch === "string" ? item.branch : "")
+  const activity = activityRepo(repo, items)
   const snapshot = (pr: string) => {
     if (!snapshots.has(pr)) snapshots.set(pr, prSnapshot(pr, repo))
     return snapshots.get(pr)!
   }
-  const linked = (item: Item): string[] => {
-    const reflected = reflectedPrs(item)
-    return [...prNumbers(item.pr)].filter((pr) => !reflected.has(pr))
-  }
-  let autoAdvance: boolean | null = null
-  try {
-    autoAdvance = autoAdvanceOf(loadConfig(repo))
-  } catch (e) {
-    if (!(e instanceof ConfigError)) throw e
-  }
+  // 정리는 동기화가 끝난 뒤의 보드를 본다. 이미 반영한 PR 은 묻지 않는다(동기화와 다른 점은 board-activity.ts 머리 주석)
+  const activityOf = (item: Item) =>
+    itemActivity(activity, item, { branch: typeof item.branch === "string" ? item.branch : "", liveBranches: activity.checkedOut, skipPrs: reflectedPrs(item), snapshot })
   // 다른 저장소의 작업은 PR 번호가 같아도 이 저장소의 것이 아니라서 보지 않는다
-  const foreign = (item: Item): boolean => boardWorkerRows(item).some((row) => foreignWorktrees.has(row.worktree))
-  const targets = itemsOfRepo(repo, file, items).filter((item) => item.status !== "done" && !foreign(item))
+  const targets = itemsOfRepo(repo, file, items).filter((item) => item.status !== "done" && !boardWorkerRows(item).some(activity.foreign))
   // 오래 걸리는 PR 조회를 먼저 끝내고 로컬 기록을 읽는다. 그 뒤에 생긴 기록은 쓰기 직전에 다시 본다
-  for (const item of targets) linked(item).forEach(snapshot)
+  const seen = targets.map((item) => ({ item, ...activityOf(item) }))
   const held = heldReasons(repo, items)
-  const facts = targets.map((item): TidyFacts => {
+  const facts = seen.map(({ item, worker, prs: linked }): TidyFacts => {
     const { steps } = stepsOf(item)
     const request = requestOf(repo, item)
-    const prs = linked(item).map((pr) => ({ pr, state: snapshot(pr).state as PrState }))
-    const rows = boardWorkerRows(item)
+    const prs = linked.map(({ pr, state }) => ({ pr, state: state as PrState }))
     const link = linkOf(item, steps, prs)
     return {
       item,
@@ -228,8 +214,8 @@ function lookAt(repo: string, file: string, snapshots: Map<string, ReturnType<ty
       link,
       shared: link && link !== "unclear" ? (steps.find((step) => !step.done && ![link.merge, link.prStep].includes(step.number) && mergePrSteps([step], link.pr).length > 0)?.text ?? null) : null,
       waits: waitsOf(steps),
-      working: rows.some((row) => row.status === "working") || (rows.length === 0 && typeof item.worktree === "string" && item.worktree !== "" && !gone(item.worktree)),
-      alive: aliveOf(item) || (typeof item.worktree === "string" && item.worktree !== "" && !gone(item.worktree)),
+      working: worker.listed,
+      alive: worker.alive || worker.folder,
       left: leftWork(item, { closing: request?.closed ? request.own : [] }),
       loose: leftWork(item, { closing: steps.map((step) => step.number), prs: [] }),
       held: held(item),
@@ -237,12 +223,11 @@ function lookAt(repo: string, file: string, snapshots: Map<string, ReturnType<ty
       request,
     }
   })
-  // 동기화가 곧바로 상태를 바꾸면 되돌릴 수 없으므로 같은 판정(humanStatus)으로 상태를 정한다
+  // 동기화가 곧바로 상태를 바꾸면 되돌릴 수 없으므로 같은 판정으로 상태를 정한다
   const status = (item: Item): Item => {
-    if (item.status === "decide" || autoAdvance === null) return item
-    const open = linked(item).filter((pr) => snapshot(pr).state === "OPEN")
-    const draft = open.length > 0 && open.every((pr) => snapshot(pr).draft)
-    const next = humanStatus(String(item.status), stepsOf(item).steps, new Set(), eventNumbers(item), aliveOf(item), open.length > 0, autoAdvance, draft)
+    // 어차피 바꾸지 않을 항목은 PR 을 묻지 않는다
+    if (item.status === "decide" || activity.autoAdvance === null) return item
+    const { status: next } = activityOf(item)
     return next ? { ...item, status: next } : item
   }
   return { items, facts, status }
@@ -345,7 +330,7 @@ function tidy(repo: string, file: string, run: string | undefined, notMain: stri
     return 1
   }
 
-  const snapshots = new Map<string, ReturnType<typeof prSnapshot>>()
+  const snapshots = new Map<string, PrSnapshot>()
   // 쓰기 직전에 다른 명령이 항목을 고쳤으면 보드를 다시 읽는다. 계속 바뀌는 보드에서 끝나지 않는 일을 막는다
   let retries = 3
   for (;;) {
@@ -570,7 +555,7 @@ function pick(repo: string, file: string, answer: string): number {
     return 2
   }
   const chosen = state.proposals.filter((proposal) => numbers.includes(proposal.number))
-  const snapshots = new Map<string, ReturnType<typeof prSnapshot>>()
+  const snapshots = new Map<string, PrSnapshot>()
   let left: string[] = []
   let groups: TidyGroup[] = []
   for (let retries = 3; ; retries--) {

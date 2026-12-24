@@ -9,8 +9,9 @@ import { existsSync, rmSync } from "node:fs"
 import { setTimeout as sleep } from "node:timers/promises"
 import { describe, test } from "node:test"
 import { lockFile } from "../lib/coordinator/loop.ts"
+import { releaseLock } from "../lib/coordinator/loop-lock.ts"
 import { alive, config, loop, loopState, orca, orchFile, repo, sessions, useLoopHarness, world, write } from "../../tests/helpers/loop-harness.ts"
-import { releaseLock, withLockWait } from "./lifecycle.ts"
+import { withLockWait } from "./lifecycle.ts"
 
 useLoopHarness()
 

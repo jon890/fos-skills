@@ -11,7 +11,7 @@ import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, delimiter, dirname, join } from "node:path"
-import { afterEach, beforeEach, describe } from "node:test"
+import { afterEach, beforeEach, describe, mock } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { fileURLToPath } from "node:url"
 import { withGitExec } from "../../../../modules/kit/git-exec.ts"
@@ -66,6 +66,8 @@ let memoryGit: MemoryGit
 let ghCalls: string[]
 // 사용자의 git 설정이 status.showUntrackedFiles=no 인 것처럼 답한다. 메모리 가짜는 이 설정을 읽지 않는다
 let hideUntracked: boolean
+// 브랜치를 지우는 git push 를 git 이 거절할 때의 stderr. 빈 문자열이면 거절하지 않는다
+let rejectPush: (argv: string[]) => string
 
 // 테스트가 git 을 직접 부르는 자리. 메모리 가짜에 보낸다
 function git(...args: string[]): string {
@@ -86,7 +88,11 @@ const argv = process.argv.slice(2)
 // 이 테스트의 외부 명령. git 은 메모리 가짜, 가짜 폴더의 실행 파일과 ORCA, DOCKER 경로는 평가, gh 는 기록만 하고 97 로 끝낸다
 function route(argv: string[], opts: RunOptions = {}): RunResult {
   if (argv[0] === "git") {
-    const done = memoryGit.run(argv.slice(1), { cwd: opts.cwd })
+    const stderr = argv.includes("push") ? rejectPush(argv) : ""
+    if (stderr) return { code: 1, stdout: "", stderr, timedOut: false }
+    // 메모리 가짜는 받는 쪽의 실행 명령을 모른다. rejectPush 가 본다
+    const args = argv.slice(1).filter((arg) => !arg.startsWith("--receive-pack="))
+    const done = memoryGit.run(args, { cwd: opts.cwd, env: opts.env, input: opts.input })
     const hidden = hideUntracked && argv.includes("status") && !argv.some((arg) => /^(?:status\.showUntrackedFiles=(?:normal|all)|--untracked-files=(?:normal|all))$/.test(arg))
     return hidden ? { ...done, stdout: done.stdout.replace(/^\?\? .*\n/gm, "") } : done
   }
@@ -107,6 +113,7 @@ beforeEach(() => {
   memoryGit = new MemoryGit()
   ghCalls = []
   hideUntracked = false
+  rejectPush = () => ""
   env = {
     ...process.env,
     PATH: [bin, dirname(process.execPath), process.env.PATH ?? ""].join(delimiter),
@@ -205,7 +212,7 @@ function proc(pid: number, command: string, opts: { gone?: number; ppid?: number
 }
 
 // remove-worktree 의 main 을 이 테스트의 가짜와 GitHub 메모리 모델로 부른다
-async function removeWorktree(state: State, args: string[] = [], opts: { hookWait?: number; env?: NodeJS.ProcessEnv } = {}) {
+async function removeWorktree(state: State, args: string[] = [], opts: { hookWait?: number; env?: NodeJS.ProcessEnv; cwd?: string } = {}) {
   writeFileSync(stateFile, JSON.stringify({ slept: 0, ...state }))
   const memory = new MemoryGitHub({ prs: (state.prViews ?? {}) as Record<string, PrFacts> })
   if (state.prListFailure) memory.failNext("pulls.list", state.prListFailure)
@@ -214,7 +221,7 @@ async function removeWorktree(state: State, args: string[] = [], opts: { hookWai
   const done = await withRun(route, () =>
     withRunAsync(
       async (argv, o) => route(argv, o),
-      () => withGitExec(memoryGit.exec, () => withGitHub(memory, () => callMain(SCRIPT, [wt, ...args], { env: runEnv, cwd: tmp }))),
+      () => withGitExec(memoryGit.exec, () => withGitHub(memory, () => callMain(SCRIPT, [wt, ...args], { env: runEnv, cwd: opts.cwd ?? tmp }))),
     ),
   )
   assert.deepEqual(ghCalls, [], "포트를 거치지 않은 gh 호출")
@@ -374,6 +381,33 @@ describe("Orca 기본 셸", () => {
     has(r.out, "유휴 셸 터미널을 닫지 않는다: 이 워크트리에 끝난 worker dispatch 기록이 없다")
     assert.deepEqual(r.closed, [])
     assert.equal(existsSync(wt), true)
+  })
+
+  test("Orca 가 워크트리를 링크 경로로 등록했어도 끝난 worker 의 기록을 찾아 셸을 닫는다", async () => {
+    const link = join(tmp, "link")
+    symlinkSync(wt, link)
+    const [row] = done()
+    const workers = [{ ...row, resource: { ...row.resource, worktreeId: `repo-id::${link}` } }]
+    const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [{ ...shell(), worktreePath: link }], workers })
+    assert.equal(r.code, 0, r.out)
+    assert.deepEqual(r.closed, ["term_1"])
+    assert.equal(existsSync(wt), false)
+  })
+
+  test("다른 워크트리의 끝난 worker 기록으로는 셸을 닫지 않는다", async () => {
+    const other = join(tmp, "other")
+    const link = join(tmp, "link")
+    mkdirSync(other)
+    symlinkSync(other, link)
+    const [row] = done()
+    // 경로가 비었으면 지금 작업 폴더로 풀린다. 그 폴더가 지울 워크트리여도 기록으로 보지 않는다
+    for (const id of [`repo-id::${other}`, `repo-id::${link}`, `repo-id::${wt}-2`, `repo-id::${dirname(wt)}`, "repo-id::", "repo-id", wt]) {
+      const workers = [{ ...row, resource: { ...row.resource, worktreeId: id } }]
+      const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [shell()], workers }, [], { cwd: wt })
+      assert.equal(r.code, 1, `${id}\n${r.out}`)
+      has(r.out, "이 워크트리에 끝난 worker dispatch 기록이 없다")
+      assert.deepEqual(r.closed, [], id)
+    }
   })
 
   test("어차피 거부할 워크트리면 셸을 닫기 전에 거부한다", async () => {
@@ -720,6 +754,134 @@ describe("git status 가 보이지 않는 파일", () => {
   })
 })
 
+// git update-index 의 --skip-worktree(S), --assume-unchanged(h) 로 git status 에서 숨긴 파일
+describe("git status 에서 숨긴 추적 파일", () => {
+  let marks: Record<string, string>
+  let committed: Record<string, string>
+  // GIT_INDEX_FILE 로 받은 임시 색인에서 표시를 지운 파일
+  let shown: Set<string>
+  let failOn: string | null
+  // UTF-8 이 아닌 이름은 문자열로 적을 수 없어 이 이름을 `k` 와 바이트 0xff 로 본다
+  const NOT_UTF8 = "k\uFFFD"
+  const bytesOf = (file: string) => (file === NOT_UTF8 ? Buffer.from([0x6b, 0xff]) : Buffer.from(file))
+  // core.quotePath=true 일 때 git 이 이름을 적는 꼴
+  const quoted = (file: string) => {
+    const bytes = [...bytesOf(file)]
+    return bytes.every((byte) => byte < 0x80) ? file : `"${bytes.map((byte) => (byte < 0x80 ? String.fromCharCode(byte) : `\\${byte.toString(8)}`)).join("")}"`
+  }
+
+  // 메모리 가짜는 색인 파일과 숨김 표시를 모른다. 실제 git(2.43)이 내는 답을 덧씌운다
+  beforeEach(() => {
+    marks = {}
+    committed = { "a.txt": "1\n", "b.txt": "1\n" }
+    shown = new Set()
+    failOn = null
+    for (const [file, text] of Object.entries(committed)) writeFileSync(join(wt, file), text)
+    git("-C", wt, "add", "-A")
+    git("-C", wt, "commit", "-q", "-m", "파일")
+    git("-C", wt, "push", "-q", "origin", "feat")
+    writeFileSync(join(repo, ".git", "index"), "색인")
+    const real = memoryGit.run.bind(memoryGit)
+    memoryGit.run = (args, call = {}) => {
+      const answer = (code: number, stdout = "") => ({ code, stdout, stderr: code > 1 ? "fatal: 실패\n" : "", timedOut: false as const })
+      if (failOn && args.includes(failOn)) return answer(128)
+      if (args.includes("status")) {
+        const done = real(args, call)
+        const visible = done.stdout.split("\n").filter((line) => line && !(line.slice(3) in marks))
+        return { ...done, stdout: visible.map((line) => `${line}\n`).join("") }
+      }
+      // 실제 git 은 숨긴 파일이 달라졌거나 없어도 막지 않고 지운다
+      if (args.includes("worktree") && args.includes("remove") && Object.keys(marks).length) return real([...args.slice(0, -1), "--force", args.at(-1)!], call)
+      if (args.includes("ls-files") && args.includes("-v")) {
+        // -z 로 받으면 문자열로 읽는 사이에 UTF-8 이 아닌 이름이 바뀌어 그 파일의 수정을 놓친다
+        assert.ok(args.includes("--stage") && args.includes("core.quotePath=true") && !args.includes("-z"), args.join(" "))
+        const rows = Object.keys(committed).map((file) => `${marks[file] ?? "H"} 100644 ${"0".repeat(40)} 0\t${quoted(file)}\n`)
+        return answer(0, rows.join(""))
+      }
+      if (args.includes("update-index")) {
+        // 실제 색인을 바꾸면 사용자가 숨긴 표시가 사라진다. 사본만 고쳐야 한다
+        const index = call.env?.GIT_INDEX_FILE
+        assert.ok(index && index !== join(repo, ".git", "index") && readFileSync(index, "utf8") === "색인", `사본이 아닌 색인: ${index}`)
+        if (args.includes("--index-info")) {
+          for (const row of (call.input ?? "").split("\n").filter(Boolean)) {
+            assert.match(row, /^100644 0{40} 0\t/)
+            shown.add(row.split("\t")[1])
+          }
+          return answer(0)
+        }
+        assert.ok(args.includes("--really-refresh"), args.join(" "))
+        const differs = Object.keys(committed).filter((file) => {
+          if (marks[file] === "S" && !shown.has(quoted(file))) return false
+          return !existsSync(join(wt, file)) || readFileSync(join(wt, file), "utf8") !== committed[file]
+        })
+        return answer(differs.length ? 1 : 0, differs.map((file) => `${file}: needs update\n`).join(""))
+      }
+      return real(args, call)
+    }
+  })
+
+  for (const [mark, option] of [
+    ["S", "--skip-worktree"],
+    ["h", "--assume-unchanged"],
+  ]) {
+    test(`${option} 로 숨긴 파일을 고쳤으면 이름을 알리고 거부한다`, async () => {
+      marks["a.txt"] = mark
+      writeFileSync(join(wt, "a.txt"), "고친 내용\n")
+      const r = await removeWorktree({})
+      assert.equal(r.code, 1, r.out)
+      has(r.out, `거부: ${wt} 에 커밋 안 된 변경(git status 에 안 보이게 숨긴 파일): a.txt`)
+      has(r.out, "다음: `git update-index --no-skip-worktree <파일>`")
+      lacks(r.out, "b.txt")
+      assert.equal(readFileSync(join(wt, "a.txt"), "utf8"), "고친 내용\n")
+    })
+
+    test(`${option} 로 숨긴 파일의 내용이 색인과 같으면 지운다`, async () => {
+      marks["a.txt"] = mark
+      const r = await removeWorktree({})
+      assert.equal(r.code, 0, r.out)
+      assert.equal(existsSync(wt), false)
+    })
+  }
+
+  test("sparse checkout 으로 작업 폴더에 없는 파일은 수정으로 보지 않는다", async () => {
+    marks["a.txt"] = "S"
+    rmSync(join(wt, "a.txt"))
+    const r = await removeWorktree({})
+    assert.equal(r.code, 0, r.out)
+    assert.equal(existsSync(wt), false)
+  })
+
+  test("이름이 UTF-8 이 아닌 파일도 sparse checkout 으로 작업 폴더에 없으면 막지 않는다", async () => {
+    committed[NOT_UTF8] = "1\n"
+    marks[NOT_UTF8] = "S"
+    const r = await removeWorktree({})
+    assert.equal(r.code, 0, r.out)
+    assert.equal(existsSync(wt), false)
+  })
+
+  // UTF-8 이 아닌 이름의 파일은 메모리 가짜가 폴더를 훑지 못한다. git 이 이름을 적는 꼴이 같은 한글 이름으로 본다
+  test("이름에 ASCII 가 아닌 바이트가 있는 숨긴 파일도 고쳤으면 거부한다", async () => {
+    committed["한글 이름.txt"] = "1\n"
+    marks["한글 이름.txt"] = "S"
+    writeFileSync(join(wt, "한글 이름.txt"), "고친 내용\n")
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "커밋 안 된 변경(git status 에 안 보이게 숨긴 파일): 한글 이름.txt")
+    assert.equal(existsSync(wt), true)
+  })
+
+  test("숨긴 파일을 확인하지 못하면 거부한다", async () => {
+    marks["a.txt"] = "S"
+    for (const command of ["-v", "--index-info", "--really-refresh"]) {
+      failOn = command
+      const r = await removeWorktree({})
+      assert.equal(r.code, 1, r.out)
+      has(r.out, "커밋 안 된 변경이 있는지 확인하지 못했다")
+      assert.equal(existsSync(wt), true)
+    }
+  })
+})
+
 describe("터미널 소유 상태", () => {
   const owned = (state: string) => [{ agentTerminalHandle: "t", resource: { terminalHandle: "t", ownershipState: state } }]
 
@@ -776,6 +938,160 @@ describe("터미널 소유 상태", () => {
     has(r.out, "KEPT branch:feat PR 을 읽지 못했다")
     git("-C", repo, "rev-parse", "--verify", "refs/heads/feat")
   })
+})
+
+describe("확인한 뒤 브랜치에 생긴 커밋", () => {
+  const tipOf = (branch: string) => memoryGit.run(["-C", repo, "rev-parse", "--verify", "-q", `refs/heads/${branch}`]).stdout.trim()
+
+  // args 를 부르는 첫 git 호출이 끝난 바로 뒤에 다른 세션이 branch 에 커밋을 더한 것처럼 만든다. 더한 커밋을 낸다
+  function commitAfter(t: { mock: typeof mock }, branch: string, when: (args: string[]) => boolean): { sha: string } {
+    const real = memoryGit.run.bind(memoryGit)
+    const made = { sha: "" }
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => {
+      const done = real(args, call)
+      if (!made.sha && when(args)) {
+        const old = real(["-C", repo, "rev-parse", `refs/heads/${branch}`]).stdout.trim()
+        const tree = real(["-C", repo, "rev-parse", `${old}^{tree}`]).stdout.trim()
+        made.sha = real(["-C", repo, "commit-tree", tree, "-p", old, "-m", "늦게 생긴 커밋"]).stdout.trim()
+        assert.match(made.sha, /^[0-9a-f]{40}$/)
+        assert.equal(real(["-C", repo, "update-ref", `refs/heads/${branch}`, made.sha]).code, 0)
+      }
+      return done
+    })
+    return made
+  }
+
+  test("워크트리의 브랜치는 확인한 끝 커밋에 그대로 있을 때만 지운다", async (t) => {
+    const made = commitAfter(t, "feat", (args) => args.includes("worktree") && args.includes("remove"))
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, `removed ${wt}`)
+    has(r.out, "브랜치 남김 feat: 확인한 뒤 끝 커밋이 바뀌었다")
+    lacks(r.out, "deleted branch")
+    assert.equal(tipOf("feat"), made.sha)
+  })
+
+  test("원격에 없는 커밋을 조회한 직후에 생긴 커밋도 확인하지 않은 것으로 보고 브랜치를 남긴다", async (t) => {
+    // 끝 커밋을 조회 뒤에 읽으면 이 커밋을 확인한 것으로 잘못 알고 지운다
+    const made = commitAfter(t, "feat", (args) => args.includes("rev-list") && args.includes("HEAD") && args.includes("--remotes"))
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "브랜치 남김 feat: 확인한 뒤 끝 커밋이 바뀌었다")
+    lacks(r.out, "deleted branch")
+    assert.notEqual(made.sha, "")
+    assert.equal(tipOf("feat"), made.sha)
+  })
+
+  test("기다리는 사이에 워크트리가 다른 커밋으로 옮겨 갔으면 확인하지 않은 처음 브랜치를 남긴다", async (t) => {
+    git("-C", wt, "commit", "-q", "--allow-empty", "-m", "원격에 없는 커밋")
+    const local = tipOf("feat")
+    const real = memoryGit.run.bind(memoryGit)
+    let moved = false
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => {
+      const done = real(args, call)
+      if (!moved && args.includes("--show-current")) {
+        moved = true
+        git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+      }
+      return done
+    })
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "브랜치 남김 feat: 확인한 뒤 끝 커밋이 바뀌었다")
+    assert.equal(tipOf("feat"), local)
+  })
+
+  test("detached 워크트리를 만든 리뷰 브랜치도 확인한 끝 커밋에 그대로 있을 때만 지운다", async (t) => {
+    git("-C", wt, "branch", "-m", "review/pr-7")
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    const made = commitAfter(t, "review/pr-7", (args) => args.includes("rev-list") && args.includes("refs/heads/review/pr-7"))
+    const r = await removeWorktree({ prViews: { 7: { state: "MERGED", headRefOid: "x" } } }, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "브랜치 남김 review/pr-7: 확인한 뒤 끝 커밋이 바뀌었다")
+    assert.equal(tipOf("review/pr-7"), made.sha)
+  })
+
+  test("git 이 브랜치를 지우지 않으면 그 까닭과 함께 남긴다고 알린다", async (t) => {
+    const real = memoryGit.run.bind(memoryGit)
+    // 다른 워크트리가 그 브랜치에 있을 때 실제 git(2.43)이 내는 답이다
+    const stderr = `remote: error: refusing to update checked out branch: refs/heads/feat\nTo ${repo}\n ! [remote rejected] feat (branch is currently checked out)\nerror: failed to push some refs to '${repo}'\n`
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => (args.includes(":refs/heads/feat") ? { code: 1, stdout: "", stderr, timedOut: false as const } : real(args, call)))
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "브랜치 남김 feat: git 이 거절했다(branch is currently checked out)")
+    assert.notEqual(tipOf("feat"), "")
+  })
+})
+
+describe("브랜치를 지우는 push 와 사용자의 git 설정", () => {
+  // 사용자가 그렇게 설정했을 때 실제 git(2.43)이 내는 답. 인자가 있으면 설정을 덮어 거절하지 않는다
+  const received = (argv: string[]) => argv.find((arg) => arg.startsWith("--receive-pack=")) ?? ""
+  const settings: [string, (argv: string[]) => boolean, string][] = [
+    ["push.gpgSign=true", (argv) => argv.includes("push.gpgSign=false"), "fatal: the receiving end does not support --signed push\n"],
+    ["push.pushOption=ci.skip", (argv) => argv.includes("push.pushOption="), "fatal: the receiving end does not support push options\n"],
+    ["receive.denyDeletes=true", (argv) => received(argv).includes("-c receive.denyDeletes=false "), " ! [remote rejected] feat (deletion prohibited)\n"],
+    ["거절하는 pre-receive 훅", (argv) => received(argv).includes("-c core.hooksPath=/dev/null "), " ! [remote rejected] feat (pre-receive hook declined)\n"],
+  ]
+  for (const [name, overridden, stderr] of settings) {
+    test(`${name} 이 있어도 지운다`, async () => {
+      rejectPush = (argv) => (overridden(argv) ? "" : stderr)
+      const r = await removeWorktree({}, ["--delete-branch"])
+      assert.equal(r.code, 0, r.out)
+      has(r.out, "deleted branch feat")
+    })
+  }
+
+  test("체크아웃한 브랜치를 지우도록 설정했어도 다른 워크트리가 쓰는 브랜치는 남긴다", async () => {
+    // receive.denyCurrentBranch=ignore, receive.denyDeleteCurrent=ignore 여도 인자로 덮으면 git 이 거절한다
+    rejectPush = (argv) =>
+      ["receive.denyCurrentBranch=refuse", "receive.denyDeleteCurrent=refuse"].every((pair) => received(argv).includes(`-c ${pair} `))
+        ? " ! [remote rejected] feat (branch is currently checked out)\n"
+        : ""
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "브랜치 남김 feat: git 이 거절했다(branch is currently checked out)")
+  })
+
+  test("git 이 성공으로 끝났어도 브랜치가 남아 있으면 지웠다고 알리지 않는다", async (t) => {
+    // push.recurseSubmodules=only 면 실제 git 은 이 저장소의 브랜치를 건드리지 않고 0 으로 끝난다
+    const real = memoryGit.run.bind(memoryGit)
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => (args.includes(":refs/heads/feat") ? { code: 0, stdout: "", stderr: "", timedOut: false as const } : real(args, call)))
+    let pushed: string[] = []
+    rejectPush = (argv) => ((pushed = argv), "")
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "브랜치 남김 feat: git 이 지우지 않았다")
+    lacks(r.out, "deleted branch")
+    assert.ok(pushed.includes("push.recurseSubmodules=no"), pushed.join(" "))
+  })
+
+  test("git 폴더의 이름이 .git 이 아니어도 멈춘 rebase 가 함께 옮길 브랜치는 남긴다", async (t) => {
+    // <저장소>/.git 이 `gitdir: ./.bare` 한 줄짜리 파일인 배치다
+    const common = join(repo, ".bare")
+    const state = join(common, "worktrees", "other", "rebase-merge")
+    mkdirSync(state, { recursive: true })
+    writeFileSync(join(state, "update-refs"), `refs/heads/feat\n${"1".repeat(40)}\n${"0".repeat(40)}\n`)
+    const real = memoryGit.run.bind(memoryGit)
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) =>
+      args.includes("--git-common-dir") ? { code: 0, stdout: `${common}\n`, stderr: "", timedOut: false as const } : real(args, call),
+    )
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "브랜치 남김 feat: 진행 중인 rebase 가 함께 옮길 브랜치다")
+  })
+
+  for (const where of ["", "worktrees/other"]) {
+    test(`${where || "주 checkout"} 의 멈춘 rebase 가 함께 옮길 브랜치는 남긴다`, async () => {
+      const state = join(repo, ".git", where, "rebase-merge")
+      mkdirSync(state, { recursive: true })
+      // git rebase --update-refs 가 적는 꼴. 참조, 옛 값, 새 값이 한 줄씩이다
+      writeFileSync(join(state, "update-refs"), `refs/heads/feat\n${"1".repeat(40)}\n${"0".repeat(40)}\n`)
+      const r = await removeWorktree({}, ["--delete-branch"])
+      assert.equal(r.code, 0, r.out)
+      has(r.out, "브랜치 남김 feat: 진행 중인 rebase 가 함께 옮길 브랜치다")
+      assert.equal(memoryGit.run(["-C", repo, "rev-parse", "--verify", "-q", "refs/heads/feat"]).code, 0)
+    })
+  }
 })
 
 describe("detached 워크트리의 브랜치", () => {
