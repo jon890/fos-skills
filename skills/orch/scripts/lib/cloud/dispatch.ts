@@ -28,7 +28,7 @@ import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
 import { allLiveSpecPaths, liveSpecPaths, siblingSpecs } from "../spec/spec.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { boardItemOf, cloudBoardItem, cloudIssue, linkCloudIssue, takenItem } from "./board.ts"
-import { cloudEnabled, cloudSpecProblems, cloudVerdict, MAC_FIX, noteActive, roomLeft, withCloudLock, type CloudAccount, type Verdict } from "./gate.ts"
+import { cloudEnabled, cloudSpecProblems, cloudTarget, cloudVerdict, MAC_FIX, noteActive, roomLeft, withCloudLock, type CloudAccount, type Verdict } from "./gate.ts"
 import { macWork, remoteWork, type MacWork } from "./mac-work.ts"
 import { cloudPrompt } from "./prompt.ts"
 import { cloudRecords, editCloudRecords, ENABLE_FIX, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
@@ -147,6 +147,8 @@ const macReason = (work: NonNullable<MacWork>): string => ("found" in work ? wor
 // 시작 직전의 확인. 기다리는 동안 지시서, 맡음, 인계, 한도가 바뀔 수 있어 모두 다시 본다. 네트워크를 쓰는 확인은 뒤에 둔다
 async function ready(repo: string, row: LaunchWait, now: number, log: Say, readLive: () => Set<string> | null): Promise<Verdict<Ready>> {
   const no = (reason: string, fix?: string) => ({ ok: false as const, reason, ...(fix ? { fix } : {}) })
+  const target = cloudTarget(repo, row)
+  if (!target.ok) return target
   if (handlerFile("before-launch", repo)) return no("before-launch 핸들러가 있는 저장소는 맥에서만 띄운다. 핸들러가 볼 워크트리가 없다", MAC_FIX)
   let text: string
   try {
