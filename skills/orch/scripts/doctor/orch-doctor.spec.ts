@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict"
 import { render as renderFeedback } from "../lib/records/feedback.ts"
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { once } from "node:events"
 import { createServer } from "node:net"
@@ -29,13 +29,16 @@ import { withProbe, type Probe } from "../lib/distribution/multi-mac-policy.ts"
 import type { PrFacts } from "../lib/github/port.ts"
 import { spawnFailure, type RunOptions, type RunResult, type Runner } from "../lib/proc.ts"
 import { sshCommandFor } from "../lib/launch/ssh-agent.ts"
+import { main as installCli } from "./install-cli.ts"
 import { main, reportError } from "./orch-doctor.ts"
 import { splitNext } from "../lib/help/next.ts"
+import { shSplit } from "../lib/py.ts"
 
 const LAUNCHER = fileURLToPath(new URL("../../../../bin/orch", import.meta.url))
 // 안내 줄의 앞 낱말. beforeEach 가 표지 있는 실행기를 PATH 에 두므로 orch 다(lib/commands.ts 의 orchWord)
 const WORD = "orch"
 
+const TZ = process.env.TZ
 const GIT_ENV = {
   GIT_AUTHOR_NAME: "t",
   GIT_AUTHOR_EMAIL: "t@t",
@@ -61,6 +64,8 @@ if (argv[0] === 'repo' && argv[1] === 'list') {
   // FAKE_WORKERS 파일의 행을 낸다. 없으면 빈 목록이다
   const rows = process.env.FAKE_WORKERS ? JSON.parse(fs.readFileSync(process.env.FAKE_WORKERS, 'utf8')) : []
   print({ ok: true, result: { workers: rows, scope: { source: 'flag' }, page: { nextCursor: null } } })
+} else if (argv.includes('worker-show')) {
+  print({ ok: true, result: { dispatch: { completedAt: process.env.FAKE_COMPLETED_AT ?? null } } })
 } else if (argv[0] === 'terminal' && argv[1] === 'read') {
   // FAKE_SCREENS 파일의 handle 별 화면 줄을 낸다. 없는 handle 은 읽지 못한다
   const screens = process.env.FAKE_SCREENS ? JSON.parse(fs.readFileSync(process.env.FAKE_SCREENS, 'utf8')) : {}
@@ -112,6 +117,7 @@ const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => 
     const command = commands.get(Number(argv[argv.indexOf("-p") + 1]))
     return command === undefined ? { code: 1, stdout: "", stderr: "", timedOut: false } : { code: 0, stdout: `${command}\n`, stderr: "", timedOut: false }
   }
+  if (callEnv.FAKE_CUT && argv.includes("-axo")) throw new Error("doctor 를 끊는다")
   const trust = argv.findIndex((arg) => arg.endsWith("/lib/accounts/codex-hook-trust.ts"))
   if (trust >= 0) return hookTrustChild(argv.slice(trust + 1), opts, callEnv)
   // gh 는 이 기계에 있어도 없는 것으로 답한다. 포트를 거치는 GitHub 조회는 메모리 모델(GITHUB_MEMORY)이 답한다
@@ -835,6 +841,21 @@ describe("orch 명령 판정", () => {
     assert.match(offPath.stdout, new RegExp(`^CLI-NOT-ON-PATH ${dirname(copy)}\n  ~/\\.zshenv에 export PATH=`, "m"))
   })
 
+  test("~/.local/bin/orch 의 내용은 같고 실행 권한만 없으면 문제 없음으로 지나가지 않고 CLI-STALE 과 다시 까는 명령을 내고, 그 명령 뒤에는 사라진다", async () => {
+    const skill = pluginSkill()
+    const copy = join(tmp, "home", ".local", "bin", "orch")
+    chmodSync(copy, 0o644)
+    const args = ["--skip-version", "--skip-questions", "--skill-dir", skill]
+    const got = await doctor(args)
+    assert.equal(got.code, 0)
+    assert.match(got.stdout, new RegExp(`^CLI-STALE ${copy}\n  고칠 명령: \\S+ doctor install-cli$`, "m"))
+    assert.doesNotMatch(got.stdout, /CLI-NOT-ON-PATH/)
+    const fixed = await inProcess(() => installCli(["--target", copy]), { env, cwd: tmp, runner })
+    assert.equal(fixed.code, 0, fixed.stderr)
+    assert.match(fixed.stdout, /^CLI-UPDATED /m)
+    assert.doesNotMatch((await doctor(args)).stdout, /CLI-/)
+  })
+
   test("저장소 파일의 옛 꼴과 스크립트 직접 경로를 고칠 새 꼴과 함께 알린다", async () => {
     const repo = join(tmp, "repo")
     write(
@@ -1150,6 +1171,14 @@ describe("저장소 판정", () => {
     assert.match(r.stdout, /STALL-RETRY-HANDLER .*worker-stalled\.ts/)
   })
 
+  test("hooks 가 폴더가 아니어도 나머지 진단을 내고 그 경로를 알린다", async () => {
+    write(join(tmp, ".orch", "hooks"), "")
+    const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /^OK-SCRIPTS 0$/m)
+    assert.match(r.stdout, new RegExp(`^UNKNOWN-HOOK ${join(tmp, ".orch", "hooks")}\n  고칠 것: 읽지 못했다\\(ENOTDIR`, "m"))
+  })
+
   test("이벤트 이름이 아닌 핸들러 파일은 UNKNOWN-HOOK 이고 종료 코드 0 이다", async () => {
     write(join(tmp, ".orch", "hooks", "befor-merge.ts"), "")
     write(join(tmp, ".orch", "hooks", "before-merge.ts"), "")
@@ -1422,6 +1451,15 @@ describe("저장소 판정", () => {
       "admin-api": "modules/admin-api/docs/adr",
       "sensor-api": "modules/sensor-api/docs/adr",
     })
+  })
+
+  test("ADR 폴더 이름에 작은따옴표가 있어도 고칠 명령을 셸에 그대로 붙일 수 있다", async () => {
+    write(join(tmp, "it's", "docs", "adr", "001-a.md"), "# ADR\n")
+    const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
+    const command = /^  고칠 명령: (.* config set adr\.dirs .*)$/m.exec(r.stdout)?.[1]
+    assert.ok(command, r.stdout)
+    const words = shSplit(command)
+    assert.deepEqual(JSON.parse(words[words.indexOf("adr.dirs") + 1]), { "it's": "it's/docs/adr" })
   })
 
   test("모듈 폴더의 번호 붙은 ADR 만 있으면 그 폴더만 권하고, 색인 파일만 있으면 알리지 않는다", async () => {
@@ -1850,15 +1888,12 @@ describe("저장소 판정", () => {
     })
 
     test("알림을 내기 전에 doctor 가 끊기면 후보가 남아 다음 doctor 가 알린다", async () => {
-      // 개선 후보를 본 뒤의 단계가 이 파일을 폴더로 읽다 끝난다
-      const broken = join(tmp, ".orch", "hooks")
-      write(broken, "")
-      const cut = await run()
+      // 개선 후보를 본 뒤의 단계(번들 판정의 ps)에서 끝난다
+      const cut = await run([], { env: { FAKE_CUT: "1" } })
       assert.equal(cut.code, 1, cut.stdout)
-      assert.match(cut.stderr, /ENOTDIR/)
+      assert.match(cut.stderr, /doctor 를 끊는다/)
       assert.doesNotMatch(cut.stdout, /FEEDBACK-NOTICE/)
       assert.equal(existsSync(file), true)
-      rmSync(broken)
       assert.match((await run()).stdout, /^FEEDBACK-NOTICE 고친 문제: 기각\(해결됨\)$/m)
       assert.equal(existsSync(file), false)
       assert.equal(existsSync(trashed), true)
@@ -2217,12 +2252,32 @@ describe("남긴 끊긴 worker 와 주인 없이 남은 것의 판정", () => {
     projection: { stage: { detail } },
   })
   const pr = (path: string, state: string) => ({ state, headRefName: basename(path), headRefOid: git("-C", path, "rev-parse", "HEAD"), baseRefName: "main" })
-  async function held(rows: unknown[], prs: Record<string, PrFacts> = {}): Promise<string> {
+  async function held(rows: unknown[], prs: Record<string, PrFacts> = {}, extra: NodeJS.ProcessEnv = {}): Promise<string> {
     const file = join(tmp, "workers.json")
     write(file, JSON.stringify(rows))
-    const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill, "--repo", repo], { env: { FAKE_WORKERS: file, FAKE_PS: join(tmp, "none"), ...memoryEnv(prs).env } })
+    const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill, "--repo", repo], { env: { FAKE_WORKERS: file, FAKE_PS: join(tmp, "none"), ...memoryEnv(prs).env, ...extra } })
     return r.stdout + r.stderr
   }
+
+  test("반납 시각이 없어 worker-show 의 끝난 시각을 쓸 때 시간대가 없는 값은 UTC 로 읽는다", async () => {
+    const path = tree("shown")
+    const row = lost(path, "ctx_shown")
+    const { releaseCompletedAt: _, ...resource } = row.resource
+    const stamp = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z")
+    // 한국 시간대(UTC+9)에서 지역 시각으로 읽으면 20시간 전이 29시간 전이 된다
+    process.env.TZ = "Asia/Seoul"
+    try {
+      const recent = stamp(20)
+      const old = stamp(30)
+      const at = (value: string) => ({ FAKE_COMPLETED_AT: value.replace("T", " ").replace("Z", ""), TZ: "Asia/Seoul" })
+      assert.doesNotMatch(await held([{ ...row, resource }], {}, at(recent)), /KEPT-LOST/)
+      assert.match(await held([{ ...row, resource }], {}, at(old)), new RegExp(`^KEPT-LOST \\S+ ctx_shown ${old}$`, "m"))
+      assert.match(await held([{ ...row, resource }], {}, { FAKE_COMPLETED_AT: old, TZ: "Asia/Seoul" }), new RegExp(`^KEPT-LOST \\S+ ctx_shown ${old}$`, "m"))
+    } finally {
+      if (TZ === undefined) delete process.env.TZ
+      else process.env.TZ = TZ
+    }
+  })
 
   test("브랜치 없는 리뷰와 검증 워크트리도 KEPT-LOST 로 알린다", async () => {
     const path = join(tmp, "wts", "review-1")
