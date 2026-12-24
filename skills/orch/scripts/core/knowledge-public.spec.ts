@@ -177,7 +177,16 @@ test("사설 IPv6 접두로 시작하는 공개 도메인은 사내 주소가 �
 })
 
 test("본문에 주소 없이 적은 사설 IP 와 사내 도메인도 막고, 공개 IP 와 버전 글은 막지 않는다", () => {
-  for (const text of ["서버 172.16.3.4 에서 확인한다", "서버 172.31.0.1 이다", "169.254.169.254 로 묻는다", "100.64.0.1 이다", "nas.lan 에 둔다", "wiki.intra 를 본다", "host.localdomain 이다"])
+  for (const text of [
+    "서버 172.16.3.4 에서 확인한다",
+    "서버 172.31.0.1 이다",
+    "169.254.169.254 로 묻는다",
+    "100.64.0.1 이다",
+    "nas.lan 에 둔다",
+    "wiki.intra 를 본다",
+    "host.localdomain 이다",
+    "https://[fd00::1]/docs 를 연다",
+  ])
     assert.deepEqual(textProblems(text), ["사내 주소"], text)
   for (const text of ["서버 172.32.0.1 이다", "공개 DNS 8.8.8.8 이다", "버전 0.1.2.3 이다", "100.128.0.1 이다", "user.home 속성을 읽는다"]) assert.deepEqual(textProblems(text), [], text)
 })

@@ -237,7 +237,7 @@ export function privateHost(host: string): boolean {
   return h.includes(":") && (h === "::1" || /^f[cd]/.test(h) || h.startsWith("fe80"))
 }
 
-const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s)>\]]+/gi
+const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/(?:\[[^\s\]]*\][^\s)>\]]*|[^\s)>\]]+)/gi
 const CONFIG_VALUE = [/(?:^|[\s(`])[A-Za-z_][\w.-]*\s*=\s*\S/, /"[\w.-]+"\s*:\s*[^\s,}]/, /(?:^|\s)--[A-Za-z][\w-]*=\S/]
 const ACCOUNT = /(?:^|[\s(])@[A-Za-z0-9][\w-]*(?![\w/-]*\/)/
 
