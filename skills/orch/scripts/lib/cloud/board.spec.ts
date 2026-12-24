@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { afterEach, beforeEach } from "node:test"
-import { cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { boardPath } from "../board/board-file.ts"
 import { readBoard } from "../board/board.ts"
@@ -10,6 +10,7 @@ import { readIssues, writeIssues, type IssueRecord } from "../board/issues.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { prepareIssue } from "../board/issues.ts"
 import { boardItems, emptyBaseline, FOLDER, inIssues, issueFixture } from "../../../tests/helpers/issues-fixture.ts"
+import { editCloudRecords } from "./records.ts"
 import { cloudBoardItem, cloudIssue, linkCloudIssue } from "./board.ts"
 
 const ISSUE = "https://github.com/octo/app/issues/7"
@@ -77,18 +78,28 @@ test("새 항목을 적은 지시서는 브랜치가 같은 기존 항목이나 
 })
 
 test("새 항목을 적은 지시서도 이름이 같은 워크트리의 열린 항목이 있으면 맥의 보드 등록처럼 그 항목에 적는다", () => {
-  board({ id: "x", title: "이어 하는 일", status: "doing", progress: "0/1", worktree: "a", issue: ISSUE })
+  board({ id: "x", title: "이어 하는 일", status: "doing", progress: "0/1", worktree: "a", branch: "feat/a", issue: ISSUE })
   assert.equal(item("new: true", "x"), "x")
   assert.equal(rows().length, 1)
 })
 
-test("새 항목의 이름이 끝난 항목과 같으면 그 항목을 다시 열어 작업이 보드에 보인다", () => {
-  board({ id: "a", title: "끝난 일", status: "done", branch: "feat/old", pr: "3" })
+test("새 항목의 이름이 같은 브랜치로 끝난 항목과 같으면 그 항목을 다시 열어 작업이 보드에 보인다", () => {
+  board({ id: "a", title: "끝난 일", status: "done", branch: "feat/a", pr: "3" })
   assert.equal(item("new: true"), "a")
   assert.deepEqual(
     rows().map((row) => [row.status, row.branch, row.pr || "", String(row["merged-pr"])]),
     [["doing", "feat/a", "", "3"]],
   )
+})
+
+test("새 항목의 이름이 브랜치가 다른 항목과 겹치면 적지 않고 실패하지만, 같은 지시서로 돌아 브랜치가 바뀐 항목이면 이어서 적는다", () => {
+  board({ id: "a", title: "앞선 일", status: "doing", progress: "0/1", branch: "claude/feat-a" })
+  const before = rows()
+  assert.throws(() => item("new: true"), /이름이 이미 있는 보드 항목 a 와 겹친다/)
+  assert.deepEqual(rows(), before)
+  world.run(() => editCloudRecords(world.repo, (all) => void all.push(cloudRow("c", world.repo, { state: "ended", item: "a", specBranch: "feat/a" }))))
+  assert.equal(item("new: true"), "a")
+  assert.equal(rows().length, 1)
 })
 
 test("본문의 이슈는 보드에 연결된 것, 이슈 기록, 띄울 때 저장한 주소 차례로 고른다", () => {

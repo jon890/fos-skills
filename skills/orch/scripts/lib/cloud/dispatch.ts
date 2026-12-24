@@ -10,18 +10,18 @@ import { issueKey } from "../../core/issue-text.ts"
 import { lintSpecs, renderFinding, fixedRecommend } from "../../spec/spec-lint.ts"
 import { optionValue } from "../args.ts"
 import { boardPath } from "../board/board-file.ts"
-import { newBoardItemId, readBoard } from "../board/board.ts"
+import { readBoard } from "../board/board.ts"
 import { handlerFile } from "../coordinator/events.ts"
 import { handoffHold } from "../distribution/handoff-hold.ts"
 import { lockFile, readRecords } from "../distribution/handoff-records.ts"
 import { locked } from "../flock.ts"
 import { claimStartRefusal, issueStartRefusal } from "../launch/claim-start.ts"
-import { editLaunchWaits, launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
+import { editLaunchWaits, keepOffCloud, launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
 import { shortResource } from "../machine/machine-capacity.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
 import { liveSpecPaths, siblingSpecs } from "../spec/spec.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
-import { boardItemOf, cloudBoardItem, cloudIssue, linkCloudIssue } from "./board.ts"
+import { boardItemOf, cloudBoardItem, cloudIssue, linkCloudIssue, takenItem } from "./board.ts"
 import { cloudEnabled, cloudSpecProblems, cloudVerdict, noteActive, roomLeft, withCloudLock, type CloudAccount, type Verdict } from "./gate.ts"
 import { cloudPrompt } from "./prompt.ts"
 import { cloudRecords, cloudRefusal, editCloudRecords, failCloud, newCloudRecord, updateCloudRecord } from "./records.ts"
@@ -90,14 +90,9 @@ function onBoard(repo: string, row: LaunchWait): string | null {
 
 const nameOf = (row: LaunchWait): string => optionValue(row.args, "--name") ?? row.id
 
-// 새 항목을 적은 지시서의 이름이 다른 일의 보드 항목과 겹치면 그 항목의 이슈, 맡음, 인계와 섞인다. 브랜치가 같으면 앞서 시작하다 만 같은 일이다
 function nameTaken(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | null {
-  if (!meta.board.new || !existsSync(boardPath(repo))) return null
-  const id = newBoardItemId(repo, nameOf(row), nameOf(row))
-  const item = readBoard(boardPath(repo)).find((one) => one.id === id)
-  return item && item.branch !== meta.branch
-    ? `새 항목의 이름이 이미 있는 보드 항목 ${id} 와 겹친다. 클라우드에서 시작하려면 \`orch worker wait-drop ${row.id}\` 로 빼고 다른 --name 으로 띄운다`
-    : null
+  const taken = takenItem(repo, meta, nameOf(row))
+  return taken ? `새 항목의 이름이 이미 있는 보드 항목 ${taken} 와 겹친다. 클라우드에서 시작하려면 \`orch worker wait-drop ${row.id}\` 로 빼고 다른 --name 으로 띄운다` : null
 }
 
 function heldBy(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | null {
@@ -129,6 +124,9 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say): Prom
   if (spec.format !== "frontmatter" || !spec.meta.cloud) return no("지시서에 cloud 표시가 없거나 형식이 틀렸다")
   const { meta } = spec
   const hold = heldBy(repo, row, meta) ?? nameTaken(repo, row, meta)
+  // 인계를 시작한 뒤에 등록한 요청은 넘기는 쪽이 표시를 지우지 못했다. 인계가 끝나면 막을 근거가 없어지므로 여기서 지운다
+  const handing = hold ? handoffHold(repo, { item: row.item, branch: meta.branch }) : null
+  if (handing && readRecords(repo).some((one) => one.id === handing.handoff && one.role === "send")) await keepOffCloud(repo, { ids: row.item ? [row.item] : [], issue: null, branch: meta.branch })
   if (hold) return no(hold)
   // 같은 틱에서 앞 항목이 같은 브랜치로 시작했을 수 있다. 기록은 재시도 잠금을 쥔 이 단계만 만들어, 여기서 보면 자리를 잡을 때까지 그대로다
   const clouded = cloudRefusal(repo, row.spec!)
@@ -155,7 +153,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say): Prom
 // 인계 송신과 같은 잠금 안에서 인계를 다시 본다. 복사본을 받는 사이 들어온 인계를 놓치지 않고, 기록을 쓴 뒤의 인계는 board-handoff 가 거절한다
 async function reserve(repo: string, row: LaunchWait, input: Ready, now: number): Promise<Verdict> {
   return await locked(lockFile(repo), () => {
-    const hold = heldBy(repo, row, input.meta)
+    const hold = heldBy(repo, row, input.meta) ?? nameTaken(repo, row, input.meta)
     return hold ? { ok: false as const, reason: hold } : takeRoom(repo, row, input, now)
   })
 }
@@ -181,11 +179,12 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number): Pro
 async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Required<CloudDeps>): Promise<void> {
   const { now, log } = deps
   const name = nameOf(row)
-  let item = row.item ?? null
+  // 새 항목을 만들지 못했을 때 업무나 브랜치가 같은 다른 항목의 이슈를 본문에 넣지 않는다
+  let item = input.meta.board.new ? null : (row.item ?? null)
   let linked = false
   let itemPending = true
   try {
-    item = cloudBoardItem(repo, { meta: input.meta, text: input.text, branch: input.meta.branch!, known: item, name }, log)
+    item = cloudBoardItem(repo, { meta: input.meta, text: input.text, branch: input.meta.branch!, known: row.item ?? null, name }, log)
     itemPending = false
     linked = await linkCloudIssue(repo, item, row.cloud!.key, log)
   } catch (error) {

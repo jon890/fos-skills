@@ -234,6 +234,33 @@ test("이슈 준비가 새 항목의 이름을 저장한 요청도 이름만 같
   assert.match(launchWaits(world.repo)[0].cloudBlocked!, /bbbb 은 다른 맥에 넘겼다/)
 })
 
+test("인계를 보낸 뒤 같은 브랜치로 등록한 새 항목 요청은 인계가 끝나도 클라우드에서 시작하지 않는다", async () => {
+  const sent = { id: "ho-20261207000000-abcd", role: "send", state: "sent", item: "old", branch: "feat/a" } as unknown as Parameters<typeof writeRecord>[1]
+  board({ id: "old", title: "앞선 일", status: "doing", branch: "feat/a" })
+  writeRecord(world.repo, sent)
+  await queue(world.repo, wait("a", { item: "a", spec: withBoard("new: true"), cloud: { key: null, issue: ISSUE } }))
+  await tick()
+  writeRecord(world.repo, { ...sent, state: "done" })
+  board()
+  await tick()
+  assert.deepEqual([started.length, waiting()], [0, ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudReturned!, /다른 맥에 넘기기로/)
+})
+
+test("복사본을 받는 사이 이름이 같은 다른 항목이 생기면 시작하지 않는다", async () => {
+  board()
+  await queue(world.repo, wait("a", { spec: withBoard("new: true") }))
+  const answers = world.extra!
+  const clone = cloudClone("octo/app")
+  world.extra = (argv, opts) => {
+    if (argv[0] === "git" && (argv.includes(clone) || opts.cwd === clone)) board({ id: "a", title: "다른 일", status: "doing", branch: "feat/other" })
+    return answers(argv, opts)
+  }
+  await tick()
+  assert.deepEqual([started.length, states(), waiting()], [0, [], ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /겹친다/)
+})
+
 for (const [name, item, count] of [
   ["끝난 다른 일이면 그 항목을 바꾸지 않고 이유를 남긴다", { id: "a", status: "done", branch: "feat/old", issue: "https://github.com/octo/app/issues/3" }, 0],
   ["워크트리 이름만 같은 열린 일이면 그 항목을 바꾸지 않고 이유를 남긴다", { id: "x", status: "doing", branch: "feat/x", worktree: "a" }, 0],

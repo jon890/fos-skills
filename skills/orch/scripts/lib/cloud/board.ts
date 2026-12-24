@@ -10,7 +10,7 @@ import { itemById, prNumbers } from "../../core/board.ts"
 import { specSteps } from "../../core/milestones.ts"
 import { optionValue } from "../args.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
-import { updateCloudRecord, type CloudRecord } from "./records.ts"
+import { cloudRecords, updateCloudRecord, type CloudRecord } from "./records.ts"
 
 function write(repo: string, op: Parameters<typeof writeBoard>[1]): void {
   const done = writeBoard(boardPath(repo), op)
@@ -22,11 +22,24 @@ export function boardItemOf(repo: string, id: string | null): Record<string, unk
   return itemById(readBoard(boardPath(repo)), id) as Record<string, unknown> | undefined
 }
 
+// 새 항목을 적은 지시서의 이름과 겹치는 다른 일의 보드 항목 id. 겹친 항목에 적으면 그 항목의 이슈, 맡음, 인계와 섞인다.
+// 지시서와 브랜치가 같거나, 같은 브랜치의 지시서로 클라우드에서 돌았던 항목이면 같은 일이다. 뒤의 항목은 PR 을 찾으면서 브랜치가 실제 이름으로 바뀌었을 수 있다
+export function takenItem(repo: string, meta: SpecFrontmatter, name: string): string | null {
+  if (!meta.board.new || !existsSync(boardPath(repo))) return null
+  const id = newBoardItemId(repo, name, name)
+  const item = readBoard(boardPath(repo)).find((row) => row.id === id)
+  if (!item || item.branch === meta.branch || cloudRecords(repo).some((row) => row.item === id && row.specBranch === meta.branch)) return null
+  return String(id)
+}
+
 // 지시서의 보드 항목을 찾거나 만들고 브랜치를 적는다. 보드에 두지 않는 지시서이거나 보드가 없으면 null 이다.
 // known 은 대기 항목이 띄울 때 찾아 둔 항목 id, name 은 띄우기의 --name 이다. 인계와 맡음 확인은 새 항목 지시서에서도 known 을 본다
 export function cloudBoardItem(repo: string, input: { meta: SpecFrontmatter; text: string; branch: string; known: string | null; name: string }, log: (line: string) => void): string | null {
   const { meta, text, branch, known, name } = input
   if (meta.board.none || !existsSync(boardPath(repo))) return null
+  // 시작 전 확인 뒤에 같은 이름의 다른 항목이 생겼을 수 있다
+  const taken = takenItem(repo, meta, name)
+  if (taken) throw new Error(`새 항목의 이름이 이미 있는 보드 항목 ${taken} 와 겹친다`)
   const items = readBoard(boardPath(repo))
   // 새 항목을 적은 지시서는 맥의 보드 등록과 같은 규칙(같은 이름의 워크트리, 띄우기의 이름)으로 찾는다. known 은 업무나 브랜치가 같은 다른 일이고, 흡수된 옛 id 도 다른 일이다
   const fresh = meta.board.new === true
