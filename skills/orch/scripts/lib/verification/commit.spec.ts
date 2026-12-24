@@ -46,15 +46,16 @@ function world(t: TestContext) {
     },
     merge: (branch = "main") => git("merge", "-q", "--no-ff", "-m", `${branch} 을 합친다`, branch),
     // 내용을 정해 main 을 합친 커밋을 만든다. 충돌을 풀거나 손댄 병합처럼, 부모는 병합과 같고 내용만 다르다
-    mergeAs(files: Record<string, string>): void {
+    mergeAs(files: Record<string, string | null>): void {
       const [ours, theirs] = [git("rev-parse", "feat"), git("rev-parse", "main")]
       w.commit(files, "합친 내용")
       git("update-ref", "refs/heads/feat", git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-p", ours, "-p", theirs, "-m", "main 을 합친다"))
     },
-    judge(verified: string, base = "main") {
+    judge(verified: string, base = "main", broken = "") {
       const fetched: string[] = []
       const runner: Runner = (argv, opts = {}) => {
         assert.equal(argv[0], "git", "git 밖의 명령을 부르지 않는다")
+        if (broken && argv.includes(broken)) return { code: 1, stdout: "", stderr: "깨졌다\n", timedOut: false }
         return memory.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
       }
       const got = withRun(runner, () => judgeVerifiedCommit({ repo: dir, head: git("rev-parse", "feat"), base, verified }, (sha) => fetched.push(sha)))
@@ -79,6 +80,11 @@ function world(t: TestContext) {
 const CODE = /코드나 설정이 바뀌었거나 충돌을 푼 병합/
 const LOST = /이력에 없다/
 const OVERLAP = /기준 브랜치 main 가 PR 이 고친 파일을 바꿨다/
+const SKILL = "skills/x/guide.md"
+const MIXED = /기준 브랜치 main 와 합치면 검증하지 않은 내용이 되는 파일이 있다: skills\/x\/guide\.md\. /
+
+// 이름 변경으로 읽힐 만큼 긴 12줄 문서. 첫 줄과 끝 줄만 바꾼다
+const guide = (first = "줄 1", last = "줄 12"): string => [first, ...Array.from({ length: 10 }, (_, i) => `줄 ${i + 2}`), last].join("\n") + "\n"
 
 describe("검증한 뒤 붙은 커밋", () => {
   test("커밋이 그대로면 유효하고, 코드 커밋이 붙으면 다시 검증한다", (t) => {
@@ -146,6 +152,12 @@ describe("검증한 뒤 붙은 커밋", () => {
     clash.base({ "src/a.ts": "b\n2\n3\n" })
     clash.mergeAs({ "src/a.ts": "a와 b\n2\n3\n" })
     clash.stale(mine, CODE)
+
+    const documents = world(t)
+    const clashing = documents.commit({ "docs/guide.md": "PR 의 안내\n" })
+    documents.base({ "docs/guide.md": "기준 브랜치의 안내\n" })
+    documents.mergeAs({ "docs/guide.md": "둘을 합친 안내\n" })
+    documents.stale(clashing, CODE)
   })
 
   test("rebase 나 강제 push 로 검증한 커밋이 이력에서 빠지면 다시 검증하고, 되돌려 다시 들어오면 유효하다", (t) => {
@@ -195,12 +207,149 @@ describe("검증한 뒤 바뀐 기준 브랜치", () => {
     }
   })
 
-  test("검증한 뒤 붙은 문서 커밋의 파일도 PR 이 고친 파일로 센다", (t) => {
+  test("docs 아래의 문서와 그림만 겹치면 합쳤는지와 관계없이 유효하다", (t) => {
+    for (const file of ["docs/guide.md", "docs/img/a.png"]) {
+      for (const merged of [false, true]) {
+        const w = world(t)
+        w.base({ [file]: "1\n2\n3\n" })
+        w.merge()
+        const verified = w.commit({ "src/a.ts": "a\n2\n3\n", [file]: "PR\n2\n3\n" })
+        w.base({ [file]: "1\n2\n기준\n" })
+        if (merged) w.mergeAs({ [file]: "PR\n2\n기준\n" })
+        w.valid(verified)
+      }
+    }
+    const after = world(t)
+    after.base({ "docs/guide.md": guide() })
+    after.merge()
+    const verified = after.commit({ "src/a.ts": "a\n2\n3\n" })
+    after.commit({ "docs/guide.md": guide("PR 이 고친 줄") })
+    after.base({ "docs/guide.md": guide("줄 1", "기준 브랜치가 고친 줄") })
+    after.valid(verified)
+  })
+
+  // 병합은 이름 변경을 따라가, 옛 경로에 한 수정을 옮긴 파일에 넣는다
+  test("한쪽이 문서를 스킬로 옮기고 다른 쪽이 고쳤으면 다시 검증한다", (t) => {
+    const mine = world(t)
+    mine.base({ "docs/guide.md": guide() })
+    mine.merge()
+    const moved = mine.commit({ "docs/guide.md": null, [SKILL]: guide() })
+    mine.base({ "docs/guide.md": guide("고친 줄") })
+    mine.stale(moved, MIXED)
+
+    // 고친 커밋을 검증했는지, 검증한 뒤에 붙였는지와 관계없이 막는다
+    for (const after of [false, true]) {
+      const w = world(t)
+      w.base({ "docs/guide.md": guide() })
+      w.merge()
+      const code = w.commit({ "src/a.ts": "a\n2\n3\n" })
+      const edited = w.commit({ "docs/guide.md": guide("고친 줄") })
+      w.base({ "docs/guide.md": null, [SKILL]: guide() })
+      w.stale(after ? code : edited, MIXED)
+    }
+  })
+
+  test("옮긴 문서를 옛 경로에 다시 만들어도 스킬에 들어간 수정을 다시 검증한다", (t) => {
+    // 다른 내용으로 다시 만든 경우와 원래 내용 그대로 다시 만든 경우
+    for (const again of ["옮겼다\n", guide()]) {
+      for (const after of [false, true]) {
+        const w = world(t)
+        w.base({ "docs/guide.md": guide() })
+        w.merge()
+        const code = w.commit({ "src/a.ts": "a\n2\n3\n" })
+        const edited = w.commit({ "docs/guide.md": guide("고친 줄") })
+        const verified = after ? code : edited
+        w.base({ "docs/guide.md": null, [SKILL]: guide() })
+        w.mergeAs({ "docs/guide.md": null, [SKILL]: guide("고친 줄") })
+        w.stale(verified, MIXED)
+        w.base({ "docs/guide.md": again })
+        w.stale(verified, MIXED)
+        w.merge()
+        w.stale(verified, MIXED)
+        w.valid(w.git("rev-parse", "feat"))
+      }
+    }
+  })
+
+  test("검증한 뒤 기준 브랜치가 만든 문서를 PR 이 고치고 기준 브랜치가 스킬로 옮기면 다시 검증한다", (t) => {
     const w = world(t)
     const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
-    w.commit({ "docs/guide.md": "고친 안내\n" })
+    w.base({ "docs/new.md": guide() })
+    w.merge()
+    w.commit({ "docs/new.md": guide("고친 줄") })
     w.valid(verified)
-    w.base({ "docs/guide.md": "기준 브랜치의 안내\n" })
+    w.base({ "docs/new.md": null, [SKILL]: guide() })
+    w.stale(verified, MIXED)
+  })
+
+  test("문서를 docs 안에서 옮기거나 양쪽이 같은 문서를 만들면 유효하고, 충돌하면 다시 검증한다", (t) => {
+    const inside = world(t)
+    inside.base({ "docs/guide.md": guide() })
+    inside.merge()
+    const edited = inside.commit({ "docs/guide.md": guide("고친 줄") })
+    inside.base({ "docs/guide.md": null, "docs/moved.md": guide() })
+    inside.valid(edited)
+
+    for (const [text, ok] of [
+      ["새 문서\n", true],
+      ["다른 문서\n", false],
+    ] as const) {
+      const w = world(t)
+      const made = w.commit({ "docs/new.md": "새 문서\n" })
+      w.base({ "docs/new.md": text })
+      if (ok) w.valid(made)
+      else w.stale(made, /충돌하는 파일이 있다: docs\/new\.md\. .*최신 기준 브랜치를 합친다$/)
+    }
+
+    const removed = world(t)
+    const before = removed.commit({ "src/a.ts": "a\n2\n3\n" })
+    removed.commit({ "docs/guide.md": null })
+    removed.valid(before)
+    removed.base({ "docs/guide.md": "고친 안내\n" })
+    removed.stale(before, /충돌하는 파일이 있다: docs\/guide\.md\. /)
+  })
+
+  test("합친 결과를 만들지 못하면 통과로 보지 않는다", (t) => {
+    const w = world(t)
+    const got = w.judge(w.commit({ "src/a.ts": "a\n2\n3\n" }), "main", "merge-tree")
+    assert.ok(!got.ok && /git merge-tree 실패: 깨졌다/.test(got.error), JSON.stringify(got))
+  })
+
+  test("문서와 코드가 함께 겹치면 다시 검증하고 이유에는 막는 파일만 적는다", (t) => {
+    const w = world(t)
+    const verified = w.commit({ "src/a.ts": "a\n2\n3\n", "docs/guide.md": "PR 의 안내\n" })
+    w.base({ "src/a.ts": "1\n2\n바꿈\n", "docs/guide.md": "기준 브랜치의 안내\n" })
+    w.stale(verified, /바꿨다: src\/a\.ts\. /)
+  })
+
+  test("스킬의 Markdown 과 docs 아래의 설정이 겹치면 다시 검증한다", (t) => {
+    for (const file of ["skills/x/SKILL.md", "skills/x/docs/guide.md", "docs/site.json"]) {
+      const w = world(t)
+      const verified = w.commit({ [file]: "PR\n" })
+      w.base({ [file]: "기준 브랜치\n" })
+      w.stale(verified, OVERLAP)
+    }
+  })
+
+  test("겹쳐서 막으면 기준 브랜치를 합친 커밋으로 검증해야 풀린다고 알리고, 그렇게 검증하면 유효하다", (t) => {
+    const w = world(t)
+    const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
+    w.base({ "src/a.ts": "1\n2\n바꿈\n" })
+    w.stale(verified, /기준 브랜치를 합친 커밋으로 검증해야 풀리므로, 최신 기준 브랜치를 합친다$/)
+    w.mergeAs({ "src/a.ts": "a\n2\n바꿈\n" })
+    w.stale(verified, OVERLAP)
+    w.valid(w.git("rev-parse", "feat"))
+  })
+
+  test("검증한 뒤 지운 계획 폴더의 파일도 PR 이 고친 파일로 센다", (t) => {
+    const w = world(t)
+    const index = JSON.stringify({ name: "plan-x", phases: [{ file: "phase-01.md" }] })
+    w.base({ [`${PLAN}/index.json`]: index, [`${PLAN}/phase-01.md`]: "1\n" })
+    w.merge()
+    const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
+    w.commit({ [`${PLAN}/index.json`]: null, [`${PLAN}/phase-01.md`]: null })
+    w.valid(verified)
+    w.base({ [`${PLAN}/index.json`]: `${index}\n` })
     w.stale(verified, OVERLAP)
   })
 

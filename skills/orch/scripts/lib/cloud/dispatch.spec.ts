@@ -1,10 +1,11 @@
 // 시작하는 도중 다른 쪽이 기록을 바꿔도 두 번 시작하지 않는지 본다. 틱 전체의 순서와 중단 복구는 loop/steps/launch-queue-cloud.spec.ts 가 본다.
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
+import { linkedWorktree } from "../../../tests/helpers/repo-git.ts"
 import { retryLaunchWaits } from "../../loop/steps/launch-queue.ts"
 import { editLaunchWaits, launchWaits } from "../launch/launch-queue.ts"
 import { ensure } from "../paths.ts"
@@ -24,12 +25,14 @@ let started: number
 let replayed: string[]
 let during: () => Promise<void> | void
 let result: CloudStart
+let fetched: number
 
 beforeEach(() => {
   world = cloudWorld()
   process.env.ORCH_CAPACITY_FORCE = "memory"
   started = 0
   replayed = []
+  fetched = 0
   during = () => {}
   result = { kind: "started", url: URL }
   writeFileSync(join(world.repo, "spec-common.md"), `${ownMark()}\n\n# 공통\n\n- 작업 규칙을 지킨다.\n`)
@@ -37,7 +40,9 @@ beforeEach(() => {
   mkdirSync(join(clone, ".git"), { recursive: true })
   world.extra = (argv, opts) => {
     if (argv.includes("ls-files")) return answer("src/a/x.ts\0")
-    return argv[0] === "git" && (argv.includes(clone) || opts.cwd === clone) ? answer() : null
+    if (argv[0] !== "git" || !(argv.includes(clone) || opts.cwd === clone)) return null
+    fetched++
+    return answer()
   }
 })
 afterEach(() => world.close())
@@ -184,3 +189,54 @@ test("시작 확인이 안 된 세션이 있으면 항목을 남겨 두고, 확�
   await tick()
   assert.deepEqual([started, waiting(), record().startSignal], [1, [], true])
 })
+
+// 대상 저장소 확인이 없던 버전이 넣은 항목과 같은 꼴이다
+const queueFor = async (args: string[], cwd = world.repo, only = false) => {
+  await queue()
+  if (only) cloudSpec(world.repo, "a", { lines: ["cloud: only"] })
+  await editLaunchWaits(world.repo, (rows) => void Object.assign(rows[0], { args: [...rows[0].args, ...args], cwd, cloudFirst: true, ...(only ? { cloudOnly: true } : {}) }))
+}
+
+for (const [name, given] of [
+  ["--repo 가", (other: string) => [["--repo", other], undefined] as const],
+  ["--repo 없이 띄운 폴더가", (other: string) => [[], other] as const],
+] as const) {
+  test(`이미 기다리던 항목도 ${name} 다른 저장소면 세션을 만들지 않고 복사본도 갱신하지 않으며, 이유를 남기고 맥에서 띄운다`, async () => {
+    const [args, cwd] = given(world.addRepo("other"))
+    await queueFor([...args], cwd)
+    await tick()
+    assert.deepEqual([started, fetched, cloudRecords(world.repo), waiting()], [0, 0, [], ["a"]])
+    const [row] = launchWaits(world.repo)
+    assert.match(row.cloudBlocked!, /대상 저장소\(.*other\)가 대기 목록을 가진 저장소\(.*repo\)와 달라/)
+    assert.equal(row.cloudFirst, undefined)
+    process.env.ORCH_CAPACITY_FORCE = "open"
+    await tick()
+    assert.deepEqual([started, fetched, replayed, waiting()], [0, 0, ["a"], []])
+  })
+}
+
+test("클라우드에서만 시작하는 항목의 대상이 다른 저장소면 맥에서도 띄우지 않고 이유와 함께 거부로 끝낸다", async () => {
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  await queueFor(["--repo", world.addRepo("other")], world.repo, true)
+  const held = (ensure("queue", world.repo), acquireQueueLock(replayLock(world.repo))!)
+  await world.run(() => startCloudWaits(world.repo, held, { now: () => world.now, start }))
+  releaseQueueLock(replayLock(world.repo), held)
+  assert.deepEqual([started, fetched, cloudRecords(world.repo)], [0, 0, []])
+  const [row] = launchWaits(world.repo)
+  assert.equal(row.outcome?.kind, "LAUNCH-WAIT-FAILED")
+  assert.match(row.outcome!.text, /대상 저장소.*달라 맥에서만 띄운다.*`cloud` 줄을 지운다/)
+})
+
+for (const [name, make] of [
+  ["워크트리", (path: string) => linkedWorktree(world.repo, path)],
+  ["심볼릭 링크", (path: string) => symlinkSync(world.repo, path)],
+] as const) {
+  test(`같은 저장소를 ${name} 경로로 가리킨 항목은 클라우드에서 시작한다`, async () => {
+    const path = join(world.root, "alias")
+    make(path)
+    await queueFor(["--repo", path], path)
+    await tick()
+    assert.deepEqual([started, record()?.state, waiting()], [1, "running", []])
+    assert.ok(fetched > 0)
+  })
+}

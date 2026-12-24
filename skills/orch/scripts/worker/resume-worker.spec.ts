@@ -87,7 +87,7 @@ else if (has('worker-abandon')) {
   if (s.fail.showTwin) fail('show failed')
   say(val('--dispatch') === 'ctx_new' ? { dispatch: { id: 'ctx_new', status: 'running', runId: 'run_a' }, worker: { worktreeId: 'ws::' + s.worktree } } : { dispatch: { id: val('--dispatch'), followUpOf: s.followUpOf }, worker: {} })
 } else if (has('worker-show')) say({ dispatch: s.dispatch, worker: s.worker })
-else if (has('task-list')) say({ tasks: s.tasks })
+else if (has('task-list')) { if (s.fail.tasksAfterGo && go) fail('tasks failed'); say({ tasks: s.tasks }) }
 else if (has('dispatch-show')) say({ dispatch: { id: s.latest, status: s.dispatch.status } })
 else if (has('worker-start')) {
   if (s.fail.startFence) fail('코디네이터가 바뀌었다', 'consumer_fenced')
@@ -737,6 +737,45 @@ test("start-agent: 화면이 계속 working 이면 닫고 3, error 화면은 통
   assert.match(r.stdout, /^ {2}✳ Thinking/m)
   assert.ok(calls("terminal", "close").some((e) => e.args.includes("term_new")))
   assert.equal(calls("worker-start").length, 0)
+})
+
+const OTHER_ACCOUNT = [" This session belongs to another account", "", " ❯ 1. 가", "   2. 나"]
+
+for (const [taskStatus, retry] of [
+  ["ready", ""],
+  ["failed", " --retry-of ctx_old"],
+]) {
+  test(`start-agent: 다른 계정의 세션이라는 창이 뜨면 고르지 않고 바로 멈추고 launch 로 이어받게 한다(Task ${taskStatus})`, async () => {
+    recordLaunch(repo, { dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, run: "run_a", spec: "/specs/old.md" })
+    setState((s) => {
+      s.newScreen = OTHER_ACCOUNT
+      s.tasks[0].status = taskStatus
+    })
+    const started = Date.now()
+    const r = await run(["--dispatch", "ctx_old", "--timeout-ms", "60000"])
+    assert.ok(Date.now() - started < 20_000, "시한까지 기다리지 않는다")
+    assert.equal(r.status, 3, r.stdout + r.stderr)
+    assert.match(r.stdout, /^RESUME-FAIL start-agent .*다른 계정의 세션/m)
+    assert.match(r.stdout, /^ {3}This session belongs to another account/m)
+    const next = /^NEXT (.*)$/m.exec(r.stdout)?.[1] ?? ""
+    assert.match(next, new RegExp(` (?:orch|\\S+/orch\\.ts) worker launch --spec /specs/old\\.md --repo \\S+ --task task_a --run run_a${retry}$`))
+    assert.doesNotMatch(next, /worker resume --dispatch/)
+    assert.doesNotMatch(next, /--terminal/)
+    // 창에 아무것도 보내지 않고 새 터미널만 닫는다
+    assert.equal(calls("terminal", "send").length, 0)
+    assert.equal(calls("worker-start").length, 0)
+    assert.ok(calls("terminal", "close").some((e) => e.args.includes("term_new")))
+  })
+}
+
+test("start-agent: 다른 계정의 창에서 Task 상태를 읽지 못하면 --retry-of 를 붙이는 조건을 함께 적는다", async () => {
+  setState((s) => {
+    s.newScreen = OTHER_ACCOUNT
+    s.fail.tasksAfterGo = true
+  })
+  const r = await run(["--dispatch", "ctx_old", "--timeout-ms", "60000"])
+  assert.equal(r.status, 3, r.stdout + r.stderr)
+  assert.match(r.stdout, /^NEXT .*failed, blocked 면 --retry-of ctx_old 를 붙여 .*worker launch --spec .*--task task_a --run run_a$/m)
 })
 
 test("link 실패: 새 터미널을 남기고 launch 명령 하나를 낸다. 같은 명령은 잠금으로 거부한다", async () => {

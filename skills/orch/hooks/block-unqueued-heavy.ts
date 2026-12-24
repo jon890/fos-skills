@@ -25,6 +25,8 @@
 //     중괄호나 반복문 전체를 `|` 나 `&` 에 물린 것 안의 cd. 바깥 폴더를 바꾼 것으로 읽는다.
 // 무심코 부르는 것을 막는 장치이고 보안 경계가 아니다.
 //
+// 명령을 읽는 부분(Lexer, executed, layers)은 block-kill-by-name.ts 도 쓴다.
+//
 // 사전 확인(lib/bash-rules.ts)이 unqueuedHeavy 를 훅 프로세스에서 바로 부른다. 그래서 여기서는 git 을 띄우지 않고 파일만 읽고, 무거운 import 는 main 안에서 한다.
 
 import { existsSync, readFileSync } from "node:fs"
@@ -47,7 +49,7 @@ const REDIRECT = /(?:&>>?|<<<|<<-?|<>|<&|>&|>>|>\||<|>)/y
 class Unclosed extends Error {}
 
 // 셸 글을 단순 명령으로 나눈다. 따옴표가 닫히지 않아 셸도 돌리지 못할 글이면 null 이다
-class Lexer {
+export class Lexer {
   private at = 0
   private inBacktick = false
   private readonly heredocs: Heredoc[] = []
@@ -275,7 +277,7 @@ const replacesPath = ({ text }: Word) => text.startsWith("PATH=") && !/\$(?:PATH
 type Executed = { words: Word[]; safe: boolean }
 
 // 앞의 대입과 셸 키워드를 뺀다. 남은 첫 낱말 앞이 `orch slot heavy --` 를 끼울 자리이고, safe 는 그 자리에서 orch 를 찾을 수 있는가다
-function executed(all: Word[]): Executed {
+export function executed(all: Word[]): Executed {
   let words = all
   let safe = true
   while (words.length > 0) {
@@ -299,7 +301,7 @@ function executed(all: Word[]): Executed {
 }
 
 // 실행 도구를 한 겹씩 벗긴 명령들. 첫 칸이 적힌 그대로다. script 는 `sh -c` 의 글이다
-function layers(words: Word[]): { layers: Word[][]; script: string | null } {
+export function layers(words: Word[]): { layers: Word[][]; script: string | null } {
   const out: Word[][] = []
   let rest = words
   while (rest.length > 0) {

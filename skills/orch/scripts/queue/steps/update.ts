@@ -100,13 +100,13 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
     }
     if (!(o.upToDate || updateDocs)) return checks
     // 비교보다 먼저 읽는다. 그 사이 base 가 움직였으면 나중에 다른 값으로 보여 다시 판정한다
-    const baseAtCompare = o.upToDateWhen === "overlap" ? remoteBase(stepContext, state) : null
+    const baseAtCompare = remoteBase(stepContext, state)
     const behind = behindBy(state)
     if (!isDigits(behind)) stop(`${n} base 와 비교 실패`)
     if (behind === "0") {
       // 최신이라 판정은 거치지 않는다. 이 뒤(스레드 조회, mergeable 재시도, 머지 전 명령)에 base 가
       // 움직이면 readyToMerge 가 다시 판정하도록 지금 base 를 적어 둔다
-      if (o.upToDateWhen === "overlap") p.judgedBase = baseAtCompare
+      p.judgedBase = baseAtCompare
       return checks
     }
     // 문서 PR 갱신(updateDocs)은 겹침을 이미 확인한 뒤의 결정이라 판정을 거치지 않는다

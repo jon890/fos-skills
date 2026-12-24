@@ -16,6 +16,7 @@ import { followBase } from "../../lib/queue/follow-base.ts"
 import { isAbsolute, join } from "node:path"
 import { isLive } from "../../lib/worker/worker-state.ts"
 import { ownersOf, prefetchPrs } from "./prs.ts"
+import { realPath } from "../../lib/fs.ts"
 import { requireMigrated } from "../../lib/paths.ts"
 import { sweepRouting } from "../../lib/usage/routing-log.ts"
 import { workersAt } from "./terminals.ts"
@@ -53,7 +54,8 @@ export async function prepare(ctx: StepContext, state: StepState): Promise<StepR
     state.code = 2
   })
   if (args.apply && !scoped) await sweepRouting(repo)
-  const listed = worktrees(repo).filter(([worktree]) => !scoped || scoped.has(worktree))
+  // scoped 는 실제 이름이고 git 은 등록할 때 쓴 경로를 준다
+  const listed = worktrees(repo).filter(([worktree]) => !scoped || scoped.has(realPath(worktree)))
   // PR 을 찾을 브랜치(살아 있는 worker 의 워크트리를 뺀 것과 워크트리 없는 로컬 브랜치)의 이름을 한 번에 읽어 둔다(lib/pr/pr-lookup.ts)
   const locals = lines(git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/").out)
   const checkedOut = new Set([...listed.map(([, branch]) => branch), git(repo, "branch", "--show-current").out])

@@ -7,6 +7,7 @@ import { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { afterEach, beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
+import { PR_LIMIT } from "../../../../extensions/work-board/bin/github.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { withGitTop } from "../../../../modules/work-board/path.ts"
 import { real } from "../lib/fs.ts"
@@ -225,10 +226,17 @@ describe("세션 마무리 보고 묶음", () => {
   })
 
   test("열린 PR 이 보드 한도만큼 오면 한도까지만 보였다는 줄을 덧붙인다", async () => {
-    prs = Array.from({ length: 30 }, (_, i) => pr(i + 1, `PR ${i + 1}`))
+    prs = Array.from({ length: PR_LIMIT }, (_, i) => pr(i + 1, `PR ${i + 1}`))
     const got = await report()
-    assert.equal(got["열린 PR"].items.length, 31)
-    assert.match(got["열린 PR"].items[30], /한도 30개까지만 보였다/)
+    assert.equal(got["열린 PR"].items.length, PR_LIMIT + 1)
+    assert.ok(got["열린 PR"].items[PR_LIMIT].includes(`한도 ${PR_LIMIT}개까지만 보였다`))
+  })
+
+  test("열린 PR 이 보드 한도보다 하나 적으면 모두 보고하고 한도 안내를 붙이지 않는다", async () => {
+    prs = Array.from({ length: PR_LIMIT - 1 }, (_, i) => pr(i + 1, `PR ${i + 1}`))
+    const got = await report()
+    assert.equal(got["열린 PR"].items.length, PR_LIMIT - 1)
+    assert.ok(!got["열린 PR"].items.some((item) => item.includes("한도")))
   })
 })
 

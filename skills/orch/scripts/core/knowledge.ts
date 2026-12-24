@@ -114,15 +114,21 @@ export function factLine(fact: Fact): string {
   return `- ${fact.date} ${fact.fact.trim()}${SEPARATOR}출처: ${source}${SEPARATOR}적은 곳: ${fact.from}`
 }
 
+// 머리 한 줄. 칸을 읽는 정규식의 `.` 이 U+2028, U+2029 에서도 끊겨 이 문자를 빈칸으로 바꿔 쓴다.
+// 다른 저장소가 보낸 회신은 명령의 입력 검사를 거치지 않아 여기서 막는다
+function headLine(field: Field, value: string): string {
+  return `${field}: ${value.replace(/[\u2028\u2029]/g, " ")}`.trimEnd()
+}
+
 export function render(values: Partial<Record<Field, string>>, facts: readonly Fact[]): string {
-  const head = FIELDS.map((field) => `${field}: ${values[field] ?? ""}`.trimEnd())
+  const head = FIELDS.map((field) => headLine(field, values[field] ?? ""))
   return ["---", ...head, "---", ...facts.map(factLine), ""].join("\n")
 }
 
 // 칸 하나를 바꾼 줄들. 칸이 없으면 머리 끝에 더한다
 export function withField(lines: readonly string[], candidate: Candidate, field: Field, value: string): string[] {
   const out = [...lines]
-  const line = `${field}: ${value}`.trimEnd()
+  const line = headLine(field, value)
   const at = candidate.at[field]
   if (at === undefined) out.splice(candidate.end, 0, line)
   else out[at] = line

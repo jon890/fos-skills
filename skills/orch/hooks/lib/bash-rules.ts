@@ -114,6 +114,7 @@ export const BASH_RULES: readonly BashRule[] = [
   { file: "block-worktree-path.ts", needs: all(/worktree/, /add|move|\$/) },
   { file: "block-direct-merge.ts", needs: all(/gh/, /pr/, /merge/) },
   { file: "block-unqueued-heavy.ts", needs: needsUnqueuedHeavy },
+  { file: "block-kill-by-name.ts", needs: all(/pkill|killall/) },
 ]
 
 // 원문, 따옴표와 역슬래시를 뺀 글 두 벌을 이어 낸다. 줄 잇기는 규칙마다 공백으로 바꾸거나 지우므로 둘 다 둔다

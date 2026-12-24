@@ -47,7 +47,9 @@
 //      worker 나 사람이 push 한 커밋(로컬에서 base 를 합친 merge 포함)이 섞였으면 지금처럼 `검사 중 HEAD 가 바뀌었다` 로 보류한다.
 //      앞지르기 시도에서는 새 CI 를 기다리지 않고 제 차례에 다시 본다
 //   6. 처음 읽은 HEAD 로 --match-head-commit 머지하고 MERGED 를 확인한 뒤 원격을 fetch 하고 원격 브랜치를 지운다.
-//      fork PR, release/* 브랜치, --keep-branch 면 지우지 않는다. 그 브랜치를 base 로 둔 열린 PR 이 모두 내 PR 이면
+//      조회가 실패해 MERGED 인지 읽지 못하면 머지되지 않은 것으로 보지 않고 읽을 때까지 다시 확인하고, 5분마다 경과 시간을 알린다.
+//      원격 브랜치는 머지한 HEAD 그대로일 때만 지운다(--force-with-lease). 머지한 뒤 올라온 커밋이 있으면 남는다.
+//      fork PR, 정리 명령이 지키는 브랜치(release/*, develop 처럼 오래 쓰는 브랜치, 저장소의 기본 브랜치), --keep-branch 면 지우지 않는다. 그 브랜치를 base 로 둔 열린 PR 이 모두 내 PR 이면
 //      (작성자 목록은 lib/github/gh.ts 의 ownAuthors) 각각 `gh pr edit <n> --base <머지한 PR 의 base>` 로 옮긴 뒤 지운다.
 //      다른 사람의 PR 이 하나라도 있거나, 조회나 옮기기가 하나라도 실패하면 지우지 않는다
 //   7. after-merge 이벤트를 낸다. 실패하면 HOOK-FAIL 줄만 남기고 다음 PR 로 간다
@@ -65,10 +67,13 @@
 //   verify-merged  합친 사본 검사의 자리. 작업 디렉터리는 사본이다. 거부, 실패, 시간 초과는 검사 실패와 같은 STOP 이다.
 //                  hooks/verify-merged.ts 가 있으면 겹침 판정을 켠다
 //   after-merge    7 의 자리
-//   after-queue    큐가 끝난 자리. 실패와 시간 초과면 HOOK-FAIL 줄에 더해 `AFTER-MERGED-FAILED <종료 코드|timeout>` 이다
+//   after-queue    큐가 끝난 자리. 머지한 PR 의 base 마다 한 번 낸다. 실패와 시간 초과면 HOOK-FAIL 줄에 더해 `AFTER-MERGED-FAILED <종료 코드|timeout>` 이다
 //                  내기 전에 주 checkout 이 기준 브랜치에 있으면 origin 을 받아 fast-forward 해, 방금 머지한 스크립트로 돌게 한다(steps/finish.ts 의 syncBaseForHook).
 //                  맞추지 못하면(로컬에만 있는 커밋, 받을 파일과 겹치는 작업 중 변경, fetch 실패) 핸들러를 부르지 않고
 //                  `HOOK-FAIL after-queue base-stale` 과 `AFTER-MERGED-FAILED base-stale` 이다. 주 checkout 이 다른 브랜치면 맞추지 않고 지금처럼 부른다
+//                  머지한 뒤 돌리지 못하고 큐가 끝나면 state/queue-turn/after-queue.json(steps/pending.ts)에 남아 다음 큐가 제 끝에서 이어 한다.
+//                  핸들러가 도는 중에 끝났으면 두 번 돌지 않게 다음 큐가 경고만 내고 종료 코드 3 으로 끝난다.
+//                  쌓인 PR 처럼 base 브랜치도 이 큐가 머지해 없어졌으면, 그 브랜치를 머지한 base 의 묶음에 넣어 함께 넘긴다
 //   config.json 이 깨졌거나 삭제한 설정 키가 있거나, pipeline.authors 의 타입이나
 //   큐가 낼 이벤트의 hooks.timeouts 값이 틀리면 첫 머지 전에 사용법 오류로 끝난다.
 //   큐 도중에 설정 오류가 나면(핸들러 파일을 그 사이에 더했다 같은 것) 그 자리에서 멈추고 종료 코드 2 다.
@@ -92,7 +97,8 @@
 //   HEAD 와 base 이름이 같은 동안 다시 내지 않는다(steps/model.ts 의 commandsDone). 앞지르기에서 제 차례로 돌아온 PR 과 정리 전 재판정도 같다.
 //   그 사이 HEAD 가 바뀌었으면 큐나 GitHub 가 base 만 합친 것일 때만 이어 가고, 새 커밋이 섞였으면 STOP 으로 뺀다. 이 보류는 정리 전에 다시 판정하지 않는다.
 //   머지를 요청한 뒤면 상태부터 확인한다. MERGED 면 머지 뒤 처리로 가고, 거절된 요청이고 아직 OPEN 이면 처음부터 다시 판정한다. 확인 없이 다시 요청하지 않는다.
-//   한 PR 에서 3번 기다려도 거절되면 STOP 으로 뺀다. 그 뒤 한도 없이 끝난 판정이 나오기 전까지 다음 PR 은 기다리지 않고 뺀다.
+//   머지 요청이 받아들여졌으면 결과를 확인할 때까지 기다리고, 3번마다 경고를 낸다.
+//   그 밖에는 한 PR 에서 3번 기다려도 거절되면 STOP 으로 뺀다. 그 뒤 한도 없이 끝난 판정이 나오기 전까지 다음 PR 은 기다리지 않고 뺀다.
 //   기다리기 전에 뒤 PR 을 한 번 차례로 보고 아래 「앞지르기」 의 조건을 채운 PR 을 먼저 머지한다. --stop-on-hold 면 하지 않고, 최신화 방식은 가리지 않는다.
 //   PR, 체크, 충돌은 REST 로 읽으므로 GraphQL 한도가 바닥나도 뒤 PR 을 판정할 수 있다. 필요한 값을 읽지 못한 PR 은 머지하지 않는다.
 //   이때는 머지 전 명령(before-merge, `PR:명령`)이 있는 PR 을 머지하지 않는다. 머지 요청은 GraphQL 이라 거절될 수 있기 때문이다.
@@ -184,7 +190,7 @@
 //                         필수 체크(--required 나 저장소 규칙)에 든 이름은 허용할 수 없다
 //   --allow-fail-check NAME  --allow-fail 의 이름 하나를 쉼표로 나누지 않고 받는다. 여러 번 줄 수 있다
 //   --require-up-to-date  머지 전에 PR 이 base 최신을 품지 않으면 update-branch 로 base 를 merge 하고
-//                         필수 체크를 다시 기다린 뒤 머지한다. 기본은 끔. 필수 체크 목록이 있어야 켤 수 있다
+//                         필수 체크를 다시 기다린 뒤 머지한다. 확인한 base 커밋을 머지 직전에 대조해, 그 사이 base 가 움직였으면 다시 판정한다. 기본은 끔. 필수 체크 목록이 있어야 켤 수 있다
 //   --up-to-date-when W   --require-up-to-date 가 base 를 merge 하는 때. always(기본, 뒤처졌으면 늘) 또는 overlap.
 //                         overlap 은 PR 이 바꾼 단위와 PR 이 갈라진 뒤 base 에 들어온 변경의 단위가 겹치지 않으면
 //                         최신화와 CI 재대기 없이 머지한다. 판정은 PR 차례마다 하고 `<PR> 판정: 바로 머지` 나
@@ -231,7 +237,7 @@
 //                         (예: --sweep-arg --run --sweep-arg run_x --sweep-arg --specs-dir --sweep-arg .orch/specs)
 //   --no-sweep            머지 뒤 cleanup-sweep.ts --apply 를 부르지 않는다
 //
-// 모든 PR 이 머지되면 cleanup-sweep.ts --apply 로 머지된 worktree, 브랜치, 터미널, 지시서를 정리한다.
+// 큐가 끝나면 머지한 PR 과 이미 MERGED 인 PR 의 base 마다(이 큐가 머지해 없어진 브랜치는 빼고) cleanup-sweep.ts --apply 로 머지된 worktree, 브랜치, 터미널, 지시서를 정리한다.
 // 정리가 실패해도 머지 결과는 바뀌지 않으므로 경고만 찍고 종료 코드는 0 이다.
 // CLEANUP_SWEEP 환경 변수로 정리 스크립트 경로를, GH 로 gh 실행 파일을 바꾼다.
 // 정리 스크립트는 확장자로 인터프리터를 고른다(lib/proc.ts 의 scriptCommand). 겹침 판정은 overlap_units.ts 의 overlapVerdict 를 함수로 부른다.
@@ -303,6 +309,7 @@ import { closeJoins, JOIN_DIR_ENV } from "./steps/join.ts"
 import type { StepContext } from "./steps/model.ts"
 import { StepState, Usage } from "./steps/model.ts"
 import { parseArgs, runArg } from "./steps/options.ts"
+import { reportPending, resumePending } from "./steps/pending.ts"
 import { endTurn, turn } from "./steps/pr.ts"
 import { out } from "./steps/runtime.ts"
 import { selectQueue } from "./steps/select.ts"
@@ -312,6 +319,7 @@ const SCRIPT = fileURLToPath(import.meta.url)
 const stepContext: StepContext = { script: SCRIPT, here: dirname(SCRIPT), sleepScale: 1 }
 
 async function runQueue(stepContext: StepContext, state: StepState): Promise<number> {
+  await resumePending(stepContext, state)
   const selected = await selectQueue(stepContext, state)
   Object.assign(state, selected.changes)
   if (selected.kind === "config") return await stopOnConfig(stepContext, state, selected.error)
@@ -344,12 +352,15 @@ function onSignal(signal: NodeJS.Signals): void {
 }
 
 export function finishActiveQueue(signal: NodeJS.Signals, stop: typeof stopChildren, exit: (code: number) => void): Promise<void> {
+  // 핸들러가 신호로 끊기면 큐 본문이 아래 처리보다 먼저 끝난다. 본문도 신호를 받은 것을 알게 먼저 적는다
+  if (active) active.stopped = signal
   return finishSignal(
     signal,
     stop,
     () => {
       if (active) {
         closeJoins(active, `큐가 ${signal} 로 끝났다`)
+        reportPending(active)
         dropCopy(stepContext, active)
         endTurn(stepContext, active)
         unlockQueue(active)
@@ -457,6 +468,7 @@ async function claimedMain(argv: string[]): Promise<number> {
     return 2
   } finally {
     closeJoins(queue, "큐가 끝났다")
+    if (queue.stopped) reportPending(queue)
     dropCopy(stepContext, queue)
     endTurn(stepContext, queue)
     unlockQueue(queue)

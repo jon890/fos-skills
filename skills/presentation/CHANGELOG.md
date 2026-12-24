@@ -3,6 +3,11 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.3.11 (2026-12-24)
+
+- `</section>` 이나 노트의 `</template>` 이 빠져 뒤의 장이 사라진 덱을 검사에서 알려요.
+- 브라우저에서 멈추는 최상위 `return`, `await`, `import` 를 JS 문법 오류로 알려요.
+
 ## 0.3.10 (2026-12-23)
 
 - 덱 검사에서 금지어가 걸리면 권장 표현도 함께 알려요.

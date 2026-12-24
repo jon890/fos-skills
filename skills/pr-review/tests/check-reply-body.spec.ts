@@ -46,6 +46,11 @@ describe("check_reply_body", () => {
     assert.deepEqual([done.code, done.stdout], [0, ""])
   })
 
+  test("워크플로의 조건과 멘션은 대소문자를 가리지 않으므로 대소문자가 달라도 걸린다", (t) => {
+    const done = check(t, "@Claude 와 /Review 와 @Dependabot\n")
+    assert.equal(done.out, `F0:1: 재트리거 토큰 \`@Claude\`\nF0:1: 재트리거 토큰 \`/Review\`\nF0:1: 재트리거 토큰 \`@Dependabot\`\n${GUIDE}`)
+  })
+
   test("하이픈이나 마침표가 이어지면 걸린다", (t) => {
     const done = check(t, "/review-all @claude.\n")
     assert.equal(done.out, `F0:1: 재트리거 토큰 \`/review\`\nF0:1: 재트리거 토큰 \`@claude\`\n${GUIDE}`)
@@ -76,6 +81,19 @@ describe("check_reply_body", () => {
     const done = check(t, "앞 /review\n```text\n/review #1\n```\n  ```\n뒤 #2\n   ```\n뒤뒤 @claude\n")
     assert.equal(done.out, `F0:1: 재트리거 토큰 \`/review\`\nF0:8: 재트리거 토큰 \`@claude\`\n${GUIDE}`)
   })
+
+  for (const [name, body, found] of [
+    ["줄 맨 앞의 한 줄짜리 ``` 코드 스팬 뒤", "```a``` 로 바꿨다\n@claude 확인\n", "F0:2: 재트리거 토큰 `@claude`"],
+    ["목록 안에서 연 펜스를 닫은 뒤", "- ```sh\n  npm test\n  ```\n\n#12 확인\n", "F0:5: auto-link `#12`"],
+    ["목록 안에서 닫지 않은 펜스는 목록이 끝나면 닫힌 것이라 그 뒤", "- ```sh\n  npm test\n끝 #1\n```\ncode\n```\n#2\n", "F0:3: auto-link `#1`\nF0:7: auto-link `#2`"],
+    ["안쪽 목록에서 닫지 않은 펜스는 다음 항목에서 닫힌 것이라, 그 항목의 펜스를 닫은 뒤", "- a\n  - ```sh\n    x\n  - b\n\n    ```\n    c\n    ```\n\n끝 #12\n", "F0:10: auto-link `#12`"],
+    ["탭으로 들여쓴 목록 안의 펜스를 닫은 뒤", "-\t```sh\n\tnpm test\n\t```\n\n#12 확인\n", "F0:5: auto-link `#12`"],
+    ["백틱 네 개로 연 펜스 안에 세 개가 있고, 닫은 뒤", "````md\n```\n#1\n````\n/review 끝\n", "F0:5: 재트리거 토큰 `/review`"],
+  ]) {
+    test(`${name}의 글도 검사한다`, (t) => {
+      assert.equal(check(t, body).out, `${found}\n${GUIDE}`)
+    })
+  }
 
   test("닫히지 않은 펜스는 끝까지 검사하지 않는다", (t) => {
     const done = check(t, "```\n/review\n#12\n")

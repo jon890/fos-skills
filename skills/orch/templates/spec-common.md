@@ -119,7 +119,7 @@
 - 공유 DB 에 마이그레이션을 적용하지 않는다. <!-- orch-rule: shared-db-migration -->
 - {{REMOTE_ACCESS_RULE}} <!-- orch-rule: remote-access -->
 - 프로세스는 자기가 띄운 PID 로만 끈다. <!-- orch-rule: own-processes -->
-  - `pkill`, `killall` 은 다른 worker 의 호스트까지 꺼서 쓰지 않는다(워크트리 권한 설정이 막는다).
+  - `pkill`, `killall` 은 다른 worker 의 호스트까지 꺼서 쓰지 않는다(Claude Code 에서는 Bash 훅이 거절한다). 띄울 때 받은 PID 를 `kill <PID>` 로 끈다.
   - 스폰 프롬프트에 이 줄을 넣는다.
 
 ### 도구 사용

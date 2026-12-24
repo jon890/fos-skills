@@ -25,6 +25,8 @@
 - 플러그인 갱신: `p` 는 그 설치본의 scope 로 `claude plugin update fos-skills@fos-skills --scope <scope>` 를 돌린다(project·local scope 는 그 프로젝트 폴더에서). 성공하면 입력란에 `/reload-plugins` 를 채우고 Enter 로 새 설치본을 읽는다. 실패하면 toast 에 이유를 보이고 입력란은 그대로다. directory 소스 마켓플레이스의 폴더를 그대로 읽은 설치본(`known_marketplaces.json` 의 directory path 가 `$.plugin.root` 와 같고 어떻게 읽었든(`--plugin-dir` 포함) 같은 설치본이다. 등록되지 않은 다른 폴더만 작업 트리다)은 `claude plugin update` 가 받을 것이 없으므로, `p` 가 그 폴더에서 현재 브랜치가 main 인지, 추적 파일 변경이 없는지, `git fetch origin main` 뒤 fast-forward 할 수 있는지 보고 `git pull --ff-only origin main` 을 돌린다. 하나라도 어긋나면 받지 않고 toast 에 「main 이 아니라서」, 「고치는 중인 파일이 있어서」, 「fast-forward 할 수 없어서」 중 이유를 보인다. 받은 뒤 설치본을 다시 읽어 머리 줄이 새 version 을 보인다. 최신으로 확인됐거나 작업 트리면 `p` 가 없다
 - 단축키 상자: 「단축키」 제목의 테두리 상자 하나에 `s` 오늘 시작, `q` 정할 것 묻기, `n` 오늘 마무리, `e` 세션 끝내기, `a` PR 작성자 필터, `p` 플러그인 갱신(뒤처졌거나 확인하지 못했을 때) 버튼을 모은다. 버튼 폭의 합이 상자보다 넓으면 다음 줄로 넘어간다
 - 열린 PR: 줄마다 작성자를 「@login」 으로 흐리게 붙인다. `a` 는 전체에서 작성자 가나다순으로 돌아 다시 전체로 오며, 필터를 적용한 동안에는 상자 머리에 「작성자 @login」 과 필터 적용 뒤의 수를 보인다. 선택한 작성자의 PR 이 모두 닫히면 전체로 돌아간다. 필터 값은 세션 동안만 남는다
+  - 한 번에 100개까지 읽는다(`bin/github.ts` 의 `PR_LIMIT`). 목록이 한도만큼 오면 빠진 PR 이 있을 수 있어 상자 머리의 수와 상태 줄의 PR 수, CI 실패 수에 `+` 를 붙인다. 작성자로 필터링한 수도 전체 목록의 길이로 판정한다
+  - 30개까지만 그리고 나머지는 「나머지 PR n개」 단추로 접는다. 누르면 펼치고 다시 누르면 접는다
 - 머지 줄: 큐를 쓰는 저장소에서만 열린 PR 상자의 PR 마다 CI 줄 아래에 한 줄을 붙인다. 머지 큐를 위한 상자를 따로 두지 않고, 보드 항목 제목 옆에도 큐 순서를 붙이지 않는다
   - 직접 확인한 현재 PR의 작업 중 표시는 [보드 작업 중 표시 설계](../../../docs/features/board/board-working-indicator/design.md#머지-큐-차례)를 따른다
   - 큐를 쓰는 저장소: orch 설정의 `queue.auto_merge` 가 true 이거나, 코디네이터가 건 큐의 차례 기록(`store/merge/queue-turn/<pid>.json`)이 살아 있다. 아니면 큐에 관한 말을 하나도 보이지 않아 열린 PR 상자가 머지 큐를 더하기 전 모양이다

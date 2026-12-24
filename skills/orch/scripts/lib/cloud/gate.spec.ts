@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
-import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { basename, join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { accountList, CLOUD_ACCOUNT } from "../../../tests/fixtures/cloud-accounts.ts"
 import { cloudRow, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
+import { linkedWorktree } from "../../../tests/helpers/repo-git.ts"
 import { saveText } from "../fs.ts"
-import { cloudEnabled, cloudRepo, cloudVerdict, countActive, noteActive, roomLeft, syncActive, withCloudLock } from "./gate.ts"
+import { cloudEnabled, cloudRepo, cloudTarget, cloudVerdict, countActive, noteActive, roomLeft, syncActive, withCloudLock } from "./gate.ts"
 import { cloudFile, editCloudRecords, endCloud, updateCloudRecord } from "./records.ts"
 
 const OPUS = "claude-opus-5-6"
@@ -77,6 +78,50 @@ test("비공개여도 머신 정책의 owner 가 가진 저장소는 시작할 �
   policy()
   world.facts = { visibility: "private", private: true, owner: { login: "octo", type: "User" }, default_branch: "main" }
   assert.equal(world.run(() => cloudRepo(world.repo)).ok, true)
+})
+
+test("대상 저장소는 --repo 로, 없으면 띄운 폴더로 정하고 워크트리, 링크, 상대 경로는 같은 저장소로 본다", () => {
+  const other = world.addRepo("other")
+  const tree = join(world.root, "tree")
+  linkedWorktree(world.repo, tree)
+  const link = join(world.root, "link")
+  symlinkSync(world.repo, link)
+  mkdirSync(join(world.repo, "src"))
+  const target = (args: string[], cwd = other) => world.run(() => cloudTarget(world.repo, { args, cwd }))
+  for (const args of [["--repo", world.repo], [`--repo=${tree}`], ["--rep", link], ["--repo", "../repo"]]) assert.deepEqual(target(args), { ok: true }, args.join(" "))
+  for (const cwd of [world.repo, tree, link, join(world.repo, "src")]) assert.deepEqual(target([], cwd), { ok: true }, cwd)
+  for (const [args, cwd] of [
+    [["--repo", other], world.repo],
+    [["--repo", "../other"], world.repo],
+    [["--rep", other], world.repo],
+    [[], other],
+    // -- 뒤는 worker 에게 넘기는 인자다
+    [["--", "--repo", world.repo], other],
+  ] as const) {
+    const got = target([...args], cwd)
+    assert.ok(!got.ok)
+    assert.match(got.reason, /대기 목록을 가진 저장소.*달라 맥에서만/)
+    assert.match(got.fix!, /`cloud` 줄을 지운다/)
+  }
+})
+
+test("대상 저장소를 Orca 에 등록된 이름으로 준 요청도 확인하고, 확인하지 못하면 거절하되 기다리면 풀릴 수 있는 이유로 본다", () => {
+  const other = world.addRepo("other")
+  const target = (args: string[], cwd = world.repo) => world.run(() => cloudTarget(world.repo, { args, cwd }))
+  const unknown = (got: ReturnType<typeof target>) => {
+    assert.ok(!got.ok)
+    assert.match(got.reason, /대상 저장소를 확인하지 못했다/)
+    assert.equal(got.fix, undefined)
+  }
+  unknown(target(["--repo", "other"]))
+  unknown(target([], world.root))
+  unknown(target([], join(world.root, "gone")))
+  const repos = [{ path: other }, { path: world.repo, displayName: "app" }]
+  world.extra = (argv) => (basename(argv[0]) === "orca" && argv.includes("repo") ? { code: 0, stdout: JSON.stringify({ ok: true, result: { repos } }), stderr: "", timedOut: false } : null)
+  assert.deepEqual(target(["--repo", "app"]), { ok: true })
+  const got = target(["--repo", "other"])
+  assert.ok(!got.ok)
+  assert.match(got.reason, /달라 맥에서만/)
 })
 
 test("5시간 한도나 그 모델의 주간 한도를 다 쓰면 시작하지 않는다", () => {

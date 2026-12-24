@@ -19,6 +19,7 @@
 //   verifiedBranches 는 보내는 기록과 받은 기록에 있다. 검증 기록이 실제로 메시지에 든 브랜치이고, 자동 머지의 담당 판정(loop/pr-ownership.ts)이 대표 브랜치와 함께 읽는다.
 //   messageVersion 이 2 면 검증 기록을 넣어 보낸 인계다. sentAt 은 그 메시지를 마지막으로 보낸 시각이고 회신 없음 알림(noReplyDue)이 읽는다.
 // 잠금: 같은 폴더의 .lock 하나를 보내기와 --sync 가 함께 잡는다(lib/flock.ts). 보드 쓰기는 이 잠금 안에서 board.ts 를 부른다.
+//   .deliver.lock 은 맥의 답을 worker 에게 전하는 동안만 잡는다(lib/distribution/relay.ts 의 deliverAnswers).
 // 메시지: 제목 `[orch 인계] <번호>` 나 `[orch 인계 회신] <번호>`, 본문 첫 줄 `orch-handoff v1`, `키: 값` 줄, `---` 뒤 요약.
 //   독립 검증 기록이 있으면 verifications 칸에 base64url(JSON)로 넣고 첫 줄을 `orch-handoff v2` 로 쓴다. 옛 버전은 모르는 칸을 조용히 무시하지만 첫 줄이 다르면 메시지를 버리므로, 기록 없이 기능을 맡지 않는다.
 //   다른 맥 회신에는 원래 메시지를 가리키는 칸이 없어 인계 번호를 제목과 본문에 함께 넣는다.
@@ -175,6 +176,12 @@ const handoffFile = (repo: string, name: string): StateFile => stateFile(repo, "
 export function lockFile(repo: string): string {
   handoffDir(repo).write((dir) => void mkdirSync(dir, { recursive: true }))
   return handOverStatePath(repo, "handoffs", ".lock")
+}
+
+// 맥의 답을 worker 에게 전하는 동안 잡는 잠금. 보내는 데 오래 걸려 위 잠금과 나눈다. 이것을 쥔 채 위 잠금을 잡고, 거꾸로는 잡지 않는다
+export function deliverLockFile(repo: string): string {
+  handoffDir(repo).write((dir) => void mkdirSync(dir, { recursive: true }))
+  return handOverStatePath(repo, "handoffs", ".deliver.lock")
 }
 
 export function newHandoffId(now = new Date()): string {
