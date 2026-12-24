@@ -609,6 +609,15 @@ describe("지시서 검사", () => {
     assert.match(lint([spec("spec-c", "담당: `././src/ui/panel.ts`\n")], over).stdout, /소유: `src\/ui\/panel\.ts` 는 spec-ui 소유/)
   })
 
+  test("저장소 전체를 뜻하는 담당 `./` 도 겹침과 코디네이터 소유를 검사한다", () => {
+    for (const whole of ["./", ".", "././"]) {
+      const r = lint([spec("spec-all", `담당: \`${whole}\`\n`), spec("spec-b", "담당: `src/net/retry.ts`\n")], overlay("- 코디네이터 소유: `docs/adr/**`\n"))
+      assert.equal(r.code, 1, r.stdout)
+      assert.match(r.stdout, /겹침 경고: .*`src\/net\/retry\.ts`/)
+      assert.match(r.stdout, /코디네이터: .*`docs\/adr\/\*\*`/)
+    }
+  })
+
   test("소유 줄에 경로를 쉼표로 여러 개 적어도 주인은 통과하고 다른 지시서는 막는다", () => {
     for (const line of ["`src/net/**`, `src/ui/**` spec-net", "`src/net/**`, `src/ui/**`, spec-net", "spec-net `src/net/**`, `src/ui/**`"]) {
       const over = overlay(`- 소유: ${line}\n`)

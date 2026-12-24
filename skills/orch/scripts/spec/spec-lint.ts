@@ -42,9 +42,9 @@
 //                 추적하지 않는 새 파일을 모두 센다(lib/launch/worker-changes.ts). 리뷰와 검증 지시서의 워크트리는 세지 않는다. 선언이 겹치지 않아도 막는다.
 //                 폴더나 glob 만 겹치면 `겹침 경고` 로 알리고 통과한다. 아직 띄우지 않은 지시서끼리도 같다.
 //                 띄운 worker 의 워크트리를 읽지 못하면 선언이 겹치는 것만으로 막는다.
-//                 클라우드에서 도는 작업의 지시서(lib/cloud/records.ts)도 띄운 지시서로 본다. 워크트리가 없어 고친 파일은 받아 둔 origin/<작업 브랜치> 의
-//                 git 비교로, 그것이 없거나 비었으면 PR 의 파일 목록으로 읽는다. PR 이 열렸으면 고친 파일로만 막고, 그 전에는 아직 push 하지 않은 변경이
-//                 있을 수 있어 같은 구체 경로를 적은 것도 막는다. 둘 다 읽지 못하면 선언이 겹치는 것만으로 막는다.
+//                 클라우드에서 도는 작업의 지시서(lib/cloud/records.ts)도 띄운 지시서로 본다. 워크트리가 없어 push 하지 않은 변경은 볼 수 없다.
+//                 PR 이 열렸으면 PR 이 고친 파일을 읽어 맥 worker 와 같은 규칙으로 막는다. 받아 둔 origin/<작업 브랜치> 가 PR 의 head 와 같으면 git 비교로,
+//                 다르면 PR 의 파일 목록으로 읽는다. PR 이 없거나, 읽지 못했거나, 고친 파일이 0개면 선언이 겹치는 것만으로 막는다.
 //                 그 작업과 같은 브랜치를 이어받는 지시서와는 비교하지 않는다.
 //                 변경 조각 폴더(`*/changes`, 끝의 `/`, `/*`, `/**`)와 오버레이의 `추가 전용 폴더` 는 겹침으로 보지 않는다. 조각은 PR 마다 다른 파일이다.
 //                 같은 조각 파일 경로를 두 지시서가 적으면 지금처럼 겹침이다. 고친 파일 대조에서도 조각 파일은 담당에 그 경로를 적었을 때만 본다
@@ -480,9 +480,11 @@ function removePrefix(text: string, prefix: string): string {
   return text.startsWith(prefix) ? text.slice(prefix.length) : text
 }
 
-// 앞의 `./` 를 뗀 경로. 저장소 파일 목록에는 `./` 가 없어 그대로 두면 어느 파일과도 맞지 않는다. 저장소 전체를 뜻하는 `./` 하나는 그대로 둔다
+// 앞의 `./` 를 뗀 경로. 저장소 파일 목록에는 `./` 가 없어 그대로 두면 어느 파일과도 맞지 않는다. 저장소 전체를 뜻하는 `./` 와 `.` 는 모든 파일에 맞는 glob 으로 바꾼다
 function plainPath(path: string): string {
-  return path.trim().replace(/^(?:\.\/+)+(?=.)/, "")
+  const trimmed = path.trim()
+  const rest = trimmed.replace(/^(?:\.\/+)+/, "")
+  return trimmed !== "" && (rest === "" || rest === ".") ? "**" : rest
 }
 
 // `이름:` 으로 시작하는 줄이면 그 뒤 글. 목록 기호와 굵게는 무시한다. 아니면 null.
@@ -1342,30 +1344,37 @@ function cloudSpecs(root: string, specs: string[], errors: Draft[]): Map<string,
   }
 }
 
-// 클라우드 작업이 고친 파일. 받아 둔 원격 브랜치를 먼저 보고, 없거나 바뀐 것이 없으면 PR 의 파일 목록을 읽는다.
-// 읽지 못하면 null 이라 부르는 쪽이 선언한 경로로 막는다. PR 이 없는 빈 브랜치도 아직 고치기 전일 수 있어 null 이다
+// PR 이 열린 클라우드 작업이 고친 파일. 받아 둔 원격 브랜치가 PR 의 head 와 같을 때만 git 비교를 믿고, 다르면 PR 의 파일 목록을 읽는다.
+// 전체를 알 수 없으면 null 이라 부르는 쪽이 선언한 경로로 막는다. PR 이 없으면 원격 브랜치가 일부이거나 옛 작업의 것일 수 있고,
+// PR 의 파일이 0개면 아직 고치기 전일 수 있다
 function cloudChanges(root: string, cloud: Cloud, defaultBranch: string): string[] | null {
-  const range = `refs/remotes/origin/${defaultBranch.replace(/^origin\//, "")}...refs/remotes/origin/${cloud.branch}`
-  const compared = git(root, ["diff", "--name-only", "--no-renames", "-z", range, "--"])
-  const files = compared.code === 0 ? compared.stdout.split("\0").filter(Boolean) : []
-  if (files.length > 0) return files
-  return cloud.pr === null ? null : pullFiles(root, cloud.pr)
-}
-
-// PR 이 고친 파일. 이름을 바꾼 파일은 옛 이름도 넣는다. 조회가 실패하거나 GitHub 의 상한에서 잘렸으면 null 이다
-function pullFiles(root: string, number: number): string[] | null {
+  if (cloud.pr === null) return null
   try {
-    const viewed = github().pulls.view(number, "url", { cwd: root })
-    const target = viewed.ok && typeof viewed.value.url === "string" ? apiTarget(viewed.value.url) : null
-    const got = target && github().pulls.files(target, number, "all", { cwd: root })
-    if (!got?.ok || !Array.isArray(got.value) || got.value.length >= GITHUB_PR_FILES_MAX) return null
-    const rows = got.value as { filename?: unknown; previous_filename?: unknown }[]
-    if (!rows.every((row) => typeof row?.filename === "string")) return null
-    return rows.flatMap((row) => [row.filename, row.previous_filename].filter((name): name is string => typeof name === "string"))
+    const viewed = github().pulls.view(cloud.pr, "url,headRefOid", { cwd: root })
+    if (!viewed.ok) return null
+    const { url, headRefOid } = viewed.value
+    const branch = `refs/remotes/origin/${cloud.branch}`
+    const fetched = git(root, ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`])
+    if (fetched.code === 0 && fetched.stdout.trim() === headRefOid) {
+      const compared = git(root, ["diff", "--name-only", "--no-renames", "-z", `refs/remotes/origin/${defaultBranch.replace(/^origin\//, "")}...${branch}`, "--"])
+      const files = compared.code === 0 ? compared.stdout.split("\0").filter(Boolean) : []
+      if (files.length > 0) return files
+    }
+    const target = typeof url === "string" ? apiTarget(url) : null
+    return target && pullFiles(root, target, cloud.pr)
   } catch {
     // 호출 한도(GhRateLimit)는 던져진다. 검사를 멈추지 않고 읽지 못한 것으로 본다
     return null
   }
+}
+
+// PR 의 파일 목록. 이름을 바꾼 파일은 옛 이름도 넣는다. 조회가 실패하거나, 0개거나, GitHub 의 상한에서 잘렸으면 null 이다
+function pullFiles(root: string, target: { host: string; slug: string }, number: number): string[] | null {
+  const got = github().pulls.files(target, number, "all", { cwd: root })
+  if (!got.ok || !Array.isArray(got.value) || got.value.length === 0 || got.value.length >= GITHUB_PR_FILES_MAX) return null
+  const rows = got.value as { filename?: unknown; previous_filename?: unknown }[]
+  if (!rows.every((row) => typeof row?.filename === "string")) return null
+  return rows.flatMap((row) => [row.filename, row.previous_filename].filter((name): name is string => typeof name === "string"))
 }
 
 function lint(
@@ -1406,8 +1415,6 @@ function lint(
       const cloud = clouds.get(a.path) ?? clouds.get(b.path)
       if ([a, b].some((spec) => continues(spec, cloud))) continue
       const unread = fresh && [a, b].some((spec) => changes.get(spec.path) === null)
-      // PR 이 열린 클라우드 작업은 고친 파일이 다 드러나 있어, 읽었으면 선언한 경로로는 막지 않는다
-      const settled = !unread && typeof cloud?.pr === "number"
       for (const [ga, na] of a.owned) {
         for (const [gb] of b.owned) {
           // 조각 폴더는 PR 마다 다른 파일이라 폴더끼리, 폴더와 다른 경로를 겹침으로 보지 않는다.
@@ -1415,11 +1422,11 @@ function lint(
           if (changesDirClaim(ga, appendOnly) || changesDirClaim(gb, appendOnly)) continue
           if (!overlap(repo, ga, gb)) continue
           const file = singleFile(repo, ga)
-          const blocking = fresh && (unread || (!settled && file !== null && file === singleFile(repo, gb)))
+          const blocking = fresh && (unread || (file !== null && file === singleFile(repo, gb)))
           const why = !unread
             ? ""
             : cloud
-              ? ` (클라우드에서 도는 작업 ${cloud.id} 는 고친 파일을 읽지 못해 선언한 경로로 막는다)`
+              ? ` (클라우드에서 도는 작업 ${cloud.id} 는 고친 파일을 다 알 수 없어 선언한 경로로 막는다)`
               : " (띄운 worker 의 워크트리를 읽지 못해 고친 파일을 확인하지 못했다)"
           const findings = blocking ? errors : warnings
           findings.push(draft(a.name, na, blocking ? "겹침" : "겹침 경고", `\`${ga}\` 와 ${b.name} 의 \`${gb}\`${why}`))
