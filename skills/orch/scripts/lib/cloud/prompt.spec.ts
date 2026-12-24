@@ -85,3 +85,13 @@ test("GitHub 가 CRLF 로 준 본문에서도 effort 없는 모델을 읽는다"
   assert.deepEqual(actualOf("실행 모델: claude-opus-5-6\r\n끝"), { model: "claude-opus-5-6", effort: null })
   assert.deepEqual(actualOf("실행 모델: claude-opus-5-6[1m]  \r\n끝"), { model: "claude-opus-5-6[1m]", effort: null })
 })
+
+test("첫 모델 줄이 문장이면 뒤의 예시를 모델로 읽지 않는다", () => {
+  for (const first of ["실행 모델: 이 환경의 규칙 때문에 적지 않음", "실행 모델: 적지 않음(환경 규칙), effort: high"])
+    assert.equal(actualOf(`${first}\n\n예: \`실행 모델: claude-opus-5-6, effort: high\``), null, first)
+  assert.deepEqual(actualOf("`실행 모델:` 줄이에요.\n실행 모델: claude-opus-5-6, effort: high"), { model: "claude-opus-5-6", effort: "high" })
+})
+
+test("모델 값 뒤의 마침표는 모델에 넣지 않는다", () => {
+  for (const value of ["`claude-opus-5-6`.", "claude-opus-5-6."]) assert.deepEqual(actualOf(`실행 모델: ${value}`), { model: "claude-opus-5-6", effort: null }, value)
+})
