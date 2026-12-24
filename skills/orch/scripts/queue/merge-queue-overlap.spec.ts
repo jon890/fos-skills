@@ -961,9 +961,9 @@ describe("merge_queue 검사 중 들어온 기준 브랜치 합치기", () => {
 
       const bot = { login: "release-bot[bot]", type: "Bot" }
       const tick = await botTick(c, [
-        { sha: old, author: bot, parents: [{ sha: "0".repeat(40) }] },
-        { sha: fix, author: { login, type }, parents: [{ sha: old }] },
-        { sha: next, author: { login: "someone", type: "User" }, parents: [{ sha: fix }, { sha: c.git(["rev-parse", "main"]) }] },
+        { sha: old, author: bot, committer: bot, parents: [{ sha: "0".repeat(40) }] },
+        { sha: fix, author: { login, type }, committer: { login, type }, parents: [{ sha: old }] },
+        { sha: next, author: { login: "someone", type: "User" }, committer: { login: "web-flow", type: "User" }, parents: [{ sha: fix }, { sha: c.git(["rev-parse", "main"]) }] },
       ])
       assert.equal(tick.args !== null, merges, tick.out)
       if (!merges) {

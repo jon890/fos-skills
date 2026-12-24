@@ -20,11 +20,18 @@ export type BotPrEntry = {
   announced: boolean
 }
 
+export type BotPrUnread = {
+  // 보류했다고 알린 시각(ISO 8601 UTC). 아직 알리지 못했으면 null 이다
+  at: string | null
+  // 이 HEAD 의 커밋이 모두 그 봇의 것은 아니라는 이유. 있으면 커밋 목록을 다시 읽지 않는다. 목록을 읽지 못했으면 null 이고 다음 틱에 다시 읽는다
+  mixed: string | null
+}
+
 export type BotPrState = {
   // 열쇠는 `<PR>@<HEAD>` 다. 봇이 새 HEAD 를 push 하면 새 열쇠로 다시 본다
   entries: Record<string, BotPrEntry>
-  // 머지 큐가 읽지 않은 커밋으로 보류해 넣지 않는다고 알린 시각(ISO 8601 UTC). 열쇠는 entries 와 같다
-  unread: Record<string, string>
+  // 머지 큐가 읽지 않은 커밋으로 보류해 넣지 않은 PR. 열쇠는 entries 와 같다
+  unread: Record<string, BotPrUnread>
 }
 
 function isEntry(value: unknown): value is BotPrEntry {
@@ -38,11 +45,16 @@ function isEntry(value: unknown): value is BotPrEntry {
   )
 }
 
+function isUnread(value: unknown): value is BotPrUnread {
+  const text = (one: unknown) => one === null || typeof one === "string"
+  return isObject(value) && text(value.at) && text(value.mixed)
+}
+
 // 객체가 아니면 빈 기록이고, 형식이 틀린 항목은 뺀다
 export function parseBotPrs(value: unknown): BotPrState {
   const entries: Record<string, BotPrEntry> = {}
   if (isObject(value) && isObject(value.entries)) for (const [key, entry] of Object.entries(value.entries)) if (isEntry(entry)) entries[key] = entry
-  const unread: Record<string, string> = {}
-  if (isObject(value) && isObject(value.unread)) for (const [key, at] of Object.entries(value.unread)) if (typeof at === "string") unread[key] = at
+  const unread: Record<string, BotPrUnread> = {}
+  if (isObject(value) && isObject(value.unread)) for (const [key, entry] of Object.entries(value.unread)) if (isUnread(entry)) unread[key] = entry
   return { entries, unread }
 }

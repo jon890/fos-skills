@@ -14,8 +14,9 @@
 //        리뷰 설정이 없으면 머지 큐의 검사가 리뷰 조건을 건너뛰어 리뷰 없이 머지되기 때문이다. 자동 머지의 review-config 조건과 같다.
 //     3. 끝나지 않은 항목이 있거나 이 저장소의 다른 머지 큐가 돌면(lib/queue/queue-process.ts 의 repoQueues) 이 틱에는 넣지 않고 `BOT-PR-WAIT` 를 로그에 쓴다.
 //     3-1. 머지 큐가 읽지 않은 커밋으로 보류한 PR(state/unread-holds.json, lib/queue/unread-hold.ts)은 아래 하나일 때만 넣는다. 아니면 빼고 `BOT-PR-WAIT` 를 로그에 쓴다.
-//        HEAD 마다 한 번 BOT-PR-HELD(text `큐가 읽지 않은 커밋으로 보류했다. <이유>`)를 주 Run 에 쓰고 unread[<PR>@<HEAD>] 에 시각을 둔다.
-//          - 기준 브랜치에 없는 커밋이 모두 그 PR 을 연 봇의 것이다(lib/queue/bot-commits.ts). 작성자를 확인하지 못했으면 오류 이유로도 남긴다
+//        HEAD 마다 한 번 BOT-PR-HELD(text `큐가 읽지 않은 커밋으로 보류했다. <이유>`)를 주 Run 에 쓰고 unread[<PR>@<HEAD>] 의 at 에 시각을 둔다.
+//          - 기준 브랜치에 없는 커밋이 모두 그 PR 을 연 봇의 것이다(lib/queue/bot-commits.ts). 커밋 목록을 읽지 못했으면 오류 이유로도 남기고 다음 틱에 다시 읽는다.
+//            아니라는 결과는 그 항목의 mixed 에 두고, 같은 HEAD 의 커밋 목록은 다시 읽지 않는다
 //          - 지금 HEAD 를 확인한 리뷰가 있다. 자동 머지와 같은 조건 표의 review 로 본다. skip_authors 로 건너뛴 리뷰는 인정하지 않는다
 //        사람이 다시 건 큐가 시작하면 보류 기록이 지워져 보통 규칙으로 돌아간다.
 //     4. 넣을 PR 은 core/bot-prs.ts 의 dueBotPrs 가 고른 PR 가운데 기록에 없는 것이다. 모두 큐 하나로
@@ -41,7 +42,7 @@ import { stateFile } from "../../lib/state-layout.ts"
 import { launchDetached, scriptCommand } from "../../lib/proc.ts"
 import { repoQueues } from "../../lib/queue/queue-process.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
-import { parseBotPrs, type BotPrEntry, type BotPrState } from "./bot-prs.schema.ts"
+import { parseBotPrs, type BotPrEntry, type BotPrState, type BotPrUnread } from "./bot-prs.schema.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { ownedPrs } from "../pr-ownership.ts"
 import { reporter } from "./errors.ts"
@@ -110,19 +111,24 @@ function announce(ctx: StepContext, state: BotPrState, rows: Map<number, { row: 
   }
 }
 
-// 보류한 PR 을 아직 넣지 않을 이유(머리 주석의 3-1). 넣어도 되면 null 이다
-async function unreadReason(ctx: StepContext, holds: UnreadHolds, row: OtherPr, errors: Set<string>): Promise<string | null> {
+// 보류한 PR 을 아직 넣지 않을 이유(머리 주석의 3-1). 넣어도 되면 null 이다. 같은 HEAD 에서 바뀌지 않는 결과는 known 에 적는다
+async function unreadReason(ctx: StepContext, holds: UnreadHolds, row: OtherPr, known: BotPrUnread, errors: Set<string>): Promise<string | null> {
   if (!Object.hasOwn(holds, String(row.number))) return null
   try {
     const at = apiTarget(row.url)
     if (!at?.host) return "PR 의 URL 을 읽지 못했다"
     const target = { number: row.number, branch: row.branch, head: row.head, base: row.base, host: at.host, slug: at.slug }
-    const own = botCommitsOnly(ctx.repo, { ...target, author: row.author })
-    if (own.ok) return null
-    if (own.error) errors.add(`#${row.number} 의 ${own.reason}`)
+    let mixed = known.mixed
+    if (mixed === null) {
+      const own = botCommitsOnly(ctx.repo, { ...target, author: row.author })
+      if (own.ok) return null
+      mixed = own.reason
+      if (own.error) errors.add(`#${row.number} 의 ${mixed}`)
+      else known.mixed = mixed
+    }
     const unread = reviewableHeads(ctx.repo, holds, target)
     const reviewed = await checkReadiness({ ...target, repo: ctx.repo, draft: row.draft }, { scope: "light", auto: { attempted: false, unread }, only: ["review"], stopAtFirst: true })
-    return reviewed.reasons.length === 0 ? null : own.reason
+    return reviewed.reasons.length === 0 ? null : mixed
   } catch (e) {
     errors.add(`#${row.number} 의 보류를 풀 수 있는지 읽지 못했다: ${oneLine(e)}`)
     return `보류를 풀 수 있는지 읽지 못했다: ${oneLine(e)}`
@@ -173,15 +179,17 @@ async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState,
   const holds = readUnreadHolds(ctx.repo)
   const fresh: typeof waiting = []
   for (const d of waiting) {
-    const reason = await unreadReason(ctx, holds, d.row, errors)
+    const key = `${d.row.number}@${d.row.head}`
+    const known = state.unread[key] ?? { at: null, mixed: null }
+    const reason = await unreadReason(ctx, holds, d.row, known, errors)
     if (reason === null) {
       fresh.push(d)
       continue
     }
     const text = `큐가 읽지 않은 커밋으로 보류했다. ${reason}`
-    const key = `${d.row.number}@${d.row.head}`
-    if (Object.hasOwn(state.unread, key)) log(`BOT-PR-WAIT #${d.row.number} ${text}`)
-    else if (notify(ctx, "BOT-PR-HELD", d.row.number, text)) state.unread[key] = iso()
+    state.unread[key] = known
+    if (known.at !== null) log(`BOT-PR-WAIT #${d.row.number} ${text}`)
+    else if (notify(ctx, "BOT-PR-HELD", d.row.number, text)) known.at = iso()
   }
   if (fresh.length === 0) return
 

@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, test } from "node:test"
 import { withLocker } from "../lib/flock.ts"
 import { withDetached } from "../lib/proc.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
-import { prsState, withMemorySpec, writeMemorySpec } from "../../tests/fixtures/github-spec.ts"
+import { memoryCalls, prsState, withMemorySpec, writeMemorySpec } from "../../tests/fixtures/github-spec.ts"
 import type { MemorySpec } from "../../tests/fixtures/github-spec.ts"
 import { POLICY, REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
@@ -253,13 +253,21 @@ describe("봇 PR 을 머지 큐에 넣기", () => {
     assert.equal(queueCalls().length, 2, "이미 넣은 HEAD 를 다시 넣었다")
   })
 
-  // 머지 큐가 읽지 않은 커밋(HEAD_B)으로 보류한 PR 이다. authors 는 HEAD_A, HEAD_B 커밋에 GitHub 가 이은 계정이다
+  // 머지 큐가 읽지 않은 커밋(HEAD_B)으로 보류한 PR 이다. authors 와 committers 는 HEAD_A, HEAD_B 커밋에 GitHub 가 연결한 계정이다
   const BOT_USER = { login: "release-bot[bot]", type: "Bot" }
-  function heldPr(authors: [unknown, unknown], extra: Json = {}, failures: MemorySpec["failures"] = {}): void {
+  function heldPr(authors: [unknown, unknown], extra: Json = {}, failures: MemorySpec["failures"] = {}, committers: unknown[] = authors): void {
     write(orchFile("state", "unread-holds.json"), JSON.stringify({ 7: { checked: HEAD_A, head: HEAD_B, at: "2026-12-24T00:00:00Z" } }))
-    const commits = [HEAD_A, HEAD_B].map((sha, i) => ({ sha, author: authors[i], commit: { author: { name: "release-bot[bot]", email: "bot@example.com" } }, parents: [{ sha: "0".repeat(40) }] }))
+    const commits = [HEAD_A, HEAD_B].map((sha, i) => ({
+      sha,
+      author: authors[i],
+      committer: committers[i],
+      commit: { author: { name: "release-bot[bot]", email: "bot@example.com" } },
+      parents: [{ sha: "0".repeat(40) }],
+    }))
     github([pr(7, { headRefOid: HEAD_B, ...extra })], failures, { rest: { "repos/o/r/pulls/7/commits?per_page=100": [commits] } })
   }
+
+  const commitReads = () => memoryCalls(env.GITHUB_MEMORY_CALLS!).filter((call) => call.method === "repos.rest" && String(call.args[1]).includes("/pulls/7/commits")).length
 
   test("큐가 읽지 않은 커밋으로 보류한 봇 PR 은 새 커밋이 모두 그 봇의 것이면 다시 넣는다", async () => {
     heldPr([BOT_USER, BOT_USER])
@@ -270,7 +278,7 @@ describe("봇 PR 을 머지 큐에 넣기", () => {
   for (const [who, author, reason] of [
     ["다른 작성자의 커밋이 섞였으면", { login: "worker", type: "User" }, /다른 작성자\(worker\)의 커밋 bbbbbbbb 이 섞였다/],
     ["이름이 같은 사람 계정이면", { login: "release-bot", type: "User" }, /다른 작성자\(release-bot\)의 커밋/],
-    ["git 이름과 메일만 봇이고 GitHub 계정이 없으면", null, /커밋 작성자를 확인하지 못했다: 커밋 bbbbbbbb 에 이어진 GitHub 계정이 없다/],
+    ["git 이름과 메일만 봇이고 GitHub 계정이 없으면", null, /커밋 작성자를 확인하지 못했다: 커밋 bbbbbbbb 의 author 에 연결된 GitHub 계정이 없다/],
   ] as const) {
     test(`큐가 보류한 봇 PR 에 ${who} 넣지 않고 한 번 알린다`, async () => {
       heldPr([BOT_USER, author])
@@ -283,6 +291,32 @@ describe("봇 PR 을 머지 큐에 넣기", () => {
     })
   }
 
+  // 봇의 커밋을 고쳐 쓰면 author 는 봇으로 남고 committer 만 바뀐다. amend 는 끝 커밋만, rebase 는 모든 커밋을 다시 만든다
+  const WORKER = { login: "worker", type: "User" }
+  for (const [who, committers, reason] of [
+    ["worker 가 끝 커밋을 amend 했으면", [BOT_USER, WORKER], /봇의 커밋을 다른 계정\(worker\)이 고쳐 쓴 커밋 bbbbbbbb 이 섞였다/],
+    ["worker 가 모든 커밋을 rebase 했으면", [WORKER, WORKER], /봇의 커밋을 다른 계정\(worker\)이 고쳐 쓴 커밋 aaaaaaaa 이 섞였다/],
+    ["committer 에 연결된 계정이 없으면", [BOT_USER, null], /커밋 bbbbbbbb 의 committer 에 연결된 GitHub 계정이 없다/],
+  ] as const) {
+    test(`큐가 보류한 봇 PR 을 ${who} 넣지 않고 알린다. 같은 HEAD 의 커밋 목록은 한 번만 읽는다`, async () => {
+      heldPr([BOT_USER, BOT_USER], {}, {}, [...committers])
+      await once()
+      const output = await once()
+      assert.match(output, reason)
+      assert.deepEqual(queueCalls(), [])
+      const held = events("BOT-PR-HELD")
+      assert.equal(held.length, 1)
+      assert.match(String(held[0].text), reason)
+      assert.equal(commitReads(), 1, output)
+    })
+  }
+
+  test("GitHub 웹에서 만든 봇 커밋(committer 가 web-flow)은 그 봇의 것으로 본다", async () => {
+    heldPr([BOT_USER, BOT_USER], {}, {}, [BOT_USER, { login: "web-flow", type: "User" }])
+    const output = await once()
+    assert.equal(finished().at(-1), "7~", output)
+  })
+
   test("큐가 보류한 봇 PR 의 커밋 작성자 조회가 실패하면 넣지 않고 오류로도 알린다", async () => {
     heldPr([BOT_USER, BOT_USER], {}, { "repos.rest": Array(9).fill({ kind: "exit", code: 1, stderr: "HTTP 502" }) })
     const output = await once()
@@ -292,6 +326,10 @@ describe("봇 PR 을 머지 큐에 넣기", () => {
       events("WATCH-ERROR").some((row) => String(row.text).includes("#7 의 커밋 작성자를 확인하지 못했다")),
       output,
     )
+    // 조회 실패는 적어 두지 않는다. 다음 틱에 다시 읽어 봇의 커밋뿐이면 넣는다
+    heldPr([BOT_USER, BOT_USER])
+    const again = await once()
+    assert.equal(finished().at(-1), "7~", again)
   })
 
   test("큐가 보류한 봇 PR 은 건너뛴 리뷰로는 넣지 않고, 그 HEAD 의 리뷰 체크가 성공하면 넣는다", async () => {
