@@ -77,7 +77,9 @@ export function sameProcess(pid: number, origin: number): boolean {
   } catch {
     /* 확인하지 못했다 */
   }
-  if (started !== null && started > origin + START_SLACK_MS) return false
+  // 읽지 못한 것은 기억하지 않는다. 다음에 읽었을 때 다른 프로세스로 드러날 수 있다
+  if (started === null) return true
+  if (started > origin + START_SLACK_MS) return false
   confirmed.add(key)
   return true
 }

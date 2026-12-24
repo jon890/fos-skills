@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
-import { alive, cwdHolders, identity } from "./process.ts"
+import { alive, cwdHolders, identity, sameProcess, withPidTable } from "./process.ts"
 import { childEnv, withRun } from "./proc.ts"
 import type { Runner, RunResult } from "./proc.ts"
 
@@ -136,4 +136,14 @@ test("부르는 쪽의 TZ 가 달라도 같은 프로세스를 같은 값으로 
   // 옛 버전은 부르는 쪽의 TZ 를 그대로 물려주었다. 보통은 TZ 가 없어 맥의 시간대로 저장돼 있다
   const old = "시작 시각(맥의 시간대) node a.ts"
   assert.deepEqual([read(), read("UTC"), read("America/New_York")], [old, old, old])
+})
+
+test("ps 가 실패한 동안에는 같은 프로세스로 보되 기억하지 않아, 다음에 읽은 시작 시각으로 다시 쓰인 pid 를 알아본다", () => {
+  const started = Date.parse("Thu Dec 24 01:00:00 2026 UTC")
+  let fails = true
+  const answer: Runner = () => (fails ? { code: 1, stdout: "", stderr: "ps: 실패\n", timedOut: false } : { code: 0, stdout: "Thu Dec 24 01:00:00 2026\n", stderr: "", timedOut: false })
+  const ask = () => withPidTable({ signal: () => {} }, () => withRun(answer, () => sameProcess(4243, started - 3_600_000)))
+  assert.equal(ask(), true)
+  fails = false
+  assert.equal(ask(), false)
 })
