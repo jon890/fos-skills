@@ -35,7 +35,8 @@ import {
   verifiedCommit,
   verifySpecRegistered,
 } from "../../core/verification.ts"
-import type { Assignee, BranchRecord, VerificationEvent, VerificationHold } from "../../core/verification.ts"
+import type { BranchRecord, VerificationHold } from "../../core/verification.ts"
+import type { Assignee, VerificationEvent } from "../../core/verifications.schema.ts"
 import { findMain } from "../../lib/coordinator/main-coordinator.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { handedOver } from "../../lib/distribution/handoff-records.ts"
@@ -61,6 +62,7 @@ import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { iso, log, oneLine, ownerOf, rowsOf } from "./shared.ts"
 import type { OwnPr } from "./shared.ts"
+import { parseVerificationNotices, type VerificationNotices } from "./verification-notices.schema.ts"
 
 type Row = Record<string, unknown>
 type Events = readonly VerificationEvent[]
@@ -71,28 +73,16 @@ const STOP_WAIT_MS = 2_000
 
 // ---- 알림 기록 ----
 
-// sent 는 `<PR>@<HEAD>@<검증 번호>@<이유 종류>` 나 `<PR>@choice` 에서 보낸 시각으로 간다.
-// bare 는 앞 독립 검증을 이어 쓰는 PR 의 HEAD 에 체크가 하나도 없는 것을 처음 본 시각이다(`<PR>@<HEAD>`). CI 가 붙기 전에 재검증하라고 알리지 않으려는 것이다
-// merged 는 머지된 것을 GitHub 에서 확인한 앞 PR 이다. 머지 큐를 거치지 않고 머지한 PR 을 틱마다 다시 조회하지 않으려는 것이다
-type Notices = { sent: Record<string, string>; merged: number[]; bare?: Record<string, string> }
 // 체크가 없는 HEAD 를 재검증 대상으로 알리기 전에 CI 가 붙기를 기다리는 시간
 const BARE_WAIT_MS = 10 * 60_000
 
 const noticeFile = (repo: string): StateFile => stateFile(repo, "verification-notices.json")
 
 // 없거나 깨졌으면 빈 기록이다. 같은 알림이 한 번 더 갈 뿐이다
-function readNotices(repo: string): Notices {
-  const { sent, merged, bare } = objectOr(jsonOf(noticeFile(repo)))
-  const times = (value: unknown) => (isObject(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {})
-  return {
-    sent: times(sent),
-    ...(isObject(bare) ? { bare: times(bare) } : {}),
-    merged: Array.isArray(merged) ? merged.filter((pr) => Number.isInteger(pr)) : [],
-  }
-}
+const readNotices = (repo: string): VerificationNotices => parseVerificationNotices(jsonOf(noticeFile(repo)))
 
-// 바뀐 것이 없으면 쓰지 않는다. 검증을 쓰지 않는 저장소에는 파일이 생기지 않는다
-function writeNotices(repo: string, before: string, notices: Notices): string {
+// 바뀐 것이 없으면 쓰지 않는다. 보낸 알림이나 적을 것이 없는 저장소에는 파일이 생기지 않는다
+function writeNotices(repo: string, before: string, notices: VerificationNotices): string {
   const next = JSON.stringify(notices)
   if (next === before) return before
   saveText(noticeFile(repo), `${next}\n`)
@@ -176,7 +166,7 @@ function verifiedPull(spec: string | null | undefined, open: readonly Open[], pr
   return open.find((pr) => (number === null ? pr.branch === branch : pr.number === number)) ?? null
 }
 
-function supplement(ctx: StepContext, state: StepState, mine: readonly OwnPr[], open: readonly Open[], workers: Workers, notices: Notices, problems: Set<string>): Map<string, string> {
+function supplement(ctx: StepContext, state: StepState, mine: readonly OwnPr[], open: readonly Open[], workers: Workers, notices: VerificationNotices, problems: Set<string>): Map<string, string> {
   const { repo } = ctx
   const gaps = new Map<string, string>()
   const { records } = verificationRecords(repo)
@@ -356,7 +346,7 @@ async function holdOf(
   ctx: StepContext,
   pr: OwnPr,
   required: string[] | undefined,
-  notices: Notices,
+  notices: VerificationNotices,
   sent: (round: string | null, code: string) => boolean,
   problems: Set<string>,
 ): Promise<{ hold: VerificationHold; round: string | null } | null> {
@@ -399,7 +389,7 @@ async function holdOf(
   return { hold: { code: reason.code, text: reason.text, next: reason.next ?? "" }, round }
 }
 
-async function notifyHolds(ctx: StepContext, ciNames: StepState["ciNames"], mine: readonly OwnPr[], notices: Notices, save: () => void, problems: Set<string>): Promise<void> {
+async function notifyHolds(ctx: StepContext, ciNames: StepState["ciNames"], mine: readonly OwnPr[], notices: VerificationNotices, save: () => void, problems: Set<string>): Promise<void> {
   const numbers = new Set(mine.map((pr) => String(pr.number)))
   for (const key of Object.keys(notices.sent)) if (!numbers.has(key.slice(0, key.indexOf("@")))) delete notices.sent[key]
   const heads = new Set(mine.map((pr) => `${pr.number}@${pr.head}`))
@@ -415,7 +405,7 @@ async function notifyHolds(ctx: StepContext, ciNames: StepState["ciNames"], mine
 }
 
 // 보낸 뒤에만 키를 적는다. 실패하면 다음 틱이 다시 보낸다
-function announce(ctx: StepContext, kind: string, pr: number, text: string, key: string, notices: Notices, save: () => void): void {
+function announce(ctx: StepContext, kind: string, pr: number, text: string, key: string, notices: VerificationNotices, save: () => void): void {
   log(`${kind} ${text}`)
   try {
     sendNotice(kind, pr, text, ctx.primary, ctx.repo)
@@ -471,7 +461,7 @@ function queuedPrs(repo: string): Set<number> | null {
   return new Set(readTurns(repo, (pid) => queues.has(pid)).flatMap((turn) => turn.prs))
 }
 
-function notifyChoices(ctx: StepContext, state: StepState, mine: readonly OwnPr[], notices: Notices, save: () => void, problems: Set<string>): void {
+function notifyChoices(ctx: StepContext, state: StepState, mine: readonly OwnPr[], notices: VerificationNotices, save: () => void, problems: Set<string>): void {
   const { repo, autoMerge, lookup } = ctx
   // 리뷰 설정이 없는 저장소는 어떤 PR 도 스스로 걸지 않는다(조건 표의 review-config)
   if (!autoMerge.enabled || autoMerge.review === null) return

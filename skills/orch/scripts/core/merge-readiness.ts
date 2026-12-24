@@ -21,7 +21,7 @@ import { integrationCandidates, integrationNeeds, integrationProblems } from "./
 import type { IntegrationRule } from "./integration-evidence.ts"
 import { reviewCheckPassed, reviewSkipAccepted } from "./review-checks.ts"
 import { CHOICE_MISSING, hasChoice, VERIFICATION_COMMANDS, verificationHold, verifiedCommit } from "./verification.ts"
-import type { VerificationEvent } from "./verification.ts"
+import type { VerificationEvent } from "./verifications.schema.ts"
 import { prIssueProblems } from "./issue-text.ts"
 import { botReviewAssigned, timelineCommit } from "./review-timeline.ts"
 import type { TimelineItem } from "./review-timeline.ts"
