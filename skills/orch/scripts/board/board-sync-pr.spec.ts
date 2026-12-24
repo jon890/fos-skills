@@ -732,7 +732,9 @@ describe("board-sync 의 GitHub 조회 묶기", () => {
   async function sameAsBefore(items: Json[], prs: Record<string, PrFacts>, options: Options = {}) {
     const before = await syncWith(items, prs, { ...options, batch: false })
     const after = await syncWith(items, prs, options)
-    assert.deepEqual(after.board, before.board)
+    // 두 실행이 초 경계를 넘으면 기록 시각만 달라지므로 시각은 비교하지 않는다
+    const untimed = (value: unknown) => JSON.parse(JSON.stringify(value, (key, item) => (key === "at" ? null : item)))
+    assert.deepEqual(untimed(after.board), untimed(before.board))
     assert.equal(after.stdout, before.stdout)
     return after
   }

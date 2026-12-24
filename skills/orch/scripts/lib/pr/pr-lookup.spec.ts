@@ -22,6 +22,16 @@ test("없는 PR 번호가 섞여 묶음 조회가 실패로 끝나도 함께 온
   assert.deepEqual(got.calls, ["repos.info", "pulls.byNumbers"])
 })
 
+test("GH_REPO 가 있으면 다른 저장소를 묶어 읽지 않도록 저장소 주소를 묻지 않고 묶음 조회도 하지 않는다", (t) => {
+  const previous = process.env.GH_REPO
+  t.after(() => {
+    if (previous === undefined) delete process.env.GH_REPO
+    else process.env.GH_REPO = previous
+  })
+  process.env.GH_REPO = "github.example/other/repo"
+  assert.deepEqual(lookup("{}"), { states: [], calls: [] })
+})
+
 test("실패한 묶음 조회의 출력을 읽지 못하면 아무 상태도 담지 않고 다시 묻지 않는다", () => {
   for (const stdout of ["", "{", '{"message":"Bad gateway"}']) assert.deepEqual(lookup(stdout), { states: [], calls: ["repos.info", "pulls.byNumbers"] })
 })

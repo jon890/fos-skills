@@ -36,7 +36,7 @@ const UNCACHED_READS = new Set(["run download"])
 // 기본 TTL(초). 다른 도구가 바꾼 값은 이 시간이 지난 뒤 보인다. 머지 판정에 쓰는 조회는 이 캐시를 쓰지 않거나 짧게만 쓴다(lib/github/gh.ts).
 //   60      표시와 목록 조회(pr view, pr list, pr checks, run list, run view), REST GET, GraphQL query, 종료 PR 이 없는 기록 조회
 //   300     repo view, 브랜치 규칙 GET. 드물게 바뀐다
-//   86400   url 만 읽는 repo view. 저장소 주소는 바뀌지 않는다. origin 을 바꾸면 캐시 키가 달라진다. 공개 여부처럼 바뀔 수 있는 필드는 300 이다
+//   86400   url 만 읽는 repo view. gh 가 고르는 기준 저장소가 바뀌면 캐시 키가 달라진다(gh-call.ts 의 baseRemotes). 공개 여부처럼 바뀔 수 있는 필드는 300 이다
 //   86400   종료 PR 을 찾은 pr list --state merged, closed. 지난 결과는 바뀌지 않는다
 // 호출 수를 실측으로 비교할 때는 같은 PR, 같은 시간, 같은 동시 프로세스 조건을 쓴다. 재현하지 못하면 테스트에서 센 수임을 밝힌다.
 function defaultTtl(args: string[], result?: RunResult, prHistory = true): number {
@@ -78,7 +78,7 @@ function defaultTtl(args: string[], result?: RunResult, prHistory = true): numbe
 }
 
 // 저장소 주소만 읽는 repo view 인가. 필드가 하나라도 더 있으면 아니다
-function repoUrlOnly(args: string[]): boolean {
+export function repoUrlOnly(args: string[]): boolean {
   return args[0] === "repo" && args[1] === "view" && option(args, "--json") === "url"
 }
 

@@ -58,6 +58,8 @@ export class PrLookup {
 
   private repoTarget(): { host: string; owner: string; name: string } | null {
     if (this.target !== undefined) return this.target
+    // GH_REPO 가 있으면 pr view 와 pr list 는 그 저장소를 보고 repo view 는 무시한다. 다른 저장소를 묶어 읽지 않게 하나씩 읽는다
+    if (process.env.GH_REPO) return (this.target = null)
     const view = jsonResult<{ url?: unknown }>(github().repos.info(null, "url", { cwd: this.repo }))
     const found = view.ok && isObject(view.data) && typeof view.data.url === "string" ? apiTarget(view.data.url) : null
     const [owner, name] = found ? found.slug.split("/") : []
