@@ -273,11 +273,11 @@ describe("대기 하나", () => {
     const total = () => slept.reduce((a, b) => a + b, 0)
     return { c, state, stepContext, total }
   }
-  const quiet = async (t: TestContext, action: () => Promise<void>) => {
+  const quiet = async (t: TestContext, action: () => Promise<void>, memory = new MemoryGitHub()) => {
     // 테스트 결과 보고도 stdout 으로 나가므로 그대로 흘려보낸다
     const write = process.stdout.write
     t.mock.method(process.stdout, "write", (data: string | Uint8Array) => (testReport(data) ? write.call(process.stdout, data) : true))
-    await inRepo(() => withGitHub(new MemoryGitHub(), action))
+    await inRepo(() => withGitHub(memory, action))
   }
 
   test("알려 준 초기화 시각까지 자고, 모르면 60초부터 늘려 가며 잔다", async (t) => {
@@ -295,6 +295,55 @@ describe("대기 하나", () => {
       }
       await assert.rejects(waits.wait(refused, "조회"), LimitStop)
     })
+  })
+
+  // gh pr view 의 거절에는 헤더가 없다. gh api rate_limit 도 한도가 남았다고 답하면 lib/github 이 60초 뒤를 초기화 시각으로 적어 준다
+  const guessed = () => new GhRateLimit("github.com", "graphql", Date.now() + 60_000, false)
+  const start = Date.parse("2026-12-23T00:00:00Z")
+  const probes = (memory: MemoryGitHub) => memory.calls.filter(({ method }) => method === "checks.rateLimitHeaders").length
+
+  test("짐작한 시각까지 기다린 뒤에도 GraphQL 한도가 0 이면 횟수를 더 쓰지 않고 응답 헤더의 초기화 시각까지 이어 기다린다", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: start })
+    const w = world(t)
+    const reasons = new Set<string>()
+    const sleep = w.stepContext.slept!
+    w.stepContext.slept = (seconds) => {
+      sleep(seconds)
+      t.mock.timers.setTime(Date.now() + seconds * 1000)
+      for (const { reason } of w.state.waiting) reasons.add(reason)
+    }
+    const memory = new MemoryGitHub({ rateLimitHeaders: { graphql: { remaining: 0, limit: 5000, reset: (start + 40 * 60_000) / 1000 } } })
+    // 풀리는 시각이 지나면 한도가 다시 찬다
+    memory.onCall("checks.rateLimitHeaders", 2, (state) => void (state.rateLimitHeaders.graphql = { remaining: 5000, limit: 5000, reset: (start + 100 * 60_000) / 1000 }))
+    const waits = new LimitWaits(w.stepContext, w.state, "1")
+    await quiet(t, () => waits.wait(guessed(), "조회"), memory)
+    assert.equal(w.total(), 40 * 60 + 1)
+    assert.equal(waits.spend("조회"), 1, "대기 한 번으로 센다")
+    assert.equal(reasons.size, 2, "큐가 기다리다 끝나면 알릴 시각도 새로 안 시각으로 바꾼다")
+  })
+
+  test("이어 기다려도 처음부터 1시간을 넘기지 않는다", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: start })
+    const w = world(t)
+    const memory = new MemoryGitHub({ rateLimitHeaders: { graphql: { remaining: 0, limit: 5000, reset: (start + 90 * 60_000) / 1000 } } })
+    await quiet(t, () => new LimitWaits(w.stepContext, w.state, "1").wait(guessed(), "조회"), memory)
+    assert.equal(w.total(), 60 * 60)
+  })
+
+  test("짧은 시간에 몰린 요청의 한도(secondary)이거나, 한도가 남았거나, 헤더를 읽지 못하면 이어 기다리지 않는다", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: start })
+    const reset = (start + 40 * 60_000) / 1000
+    const empty = () => new MemoryGitHub({ rateLimitHeaders: { graphql: { remaining: 0, limit: 5000, reset } } })
+    for (const [error, memory, seconds, asked] of [
+      [new GhRateLimit("github.com", "graphql", undefined, true), empty(), 60, 0],
+      [guessed(), new MemoryGitHub({ rateLimitHeaders: { graphql: { remaining: 10, limit: 5000, reset } } }), 61, 1],
+      [guessed(), new MemoryGitHub(), 61, 1],
+      [guessed(), empty().failNext("checks.rateLimitHeaders", { kind: "offline" }), 61, 1],
+    ] as const) {
+      const w = world(t)
+      await quiet(t, () => new LimitWaits(w.stepContext, w.state, "1").wait(error, "조회"), memory)
+      assert.deepEqual([w.total(), probes(memory)], [seconds, asked])
+    }
   })
 
   test("머지를 요청한 뒤 기다리다 끝나면 그 PR 만 상태를 먼저 확인하라고 알리고, 뒤 PR 은 다시 걸라고 알린다", async (t) => {
