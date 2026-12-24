@@ -195,6 +195,15 @@ test("담당 범위를 읽지 못한 PR 이 있어도 다른 PR 은 알리고, �
   assert.equal(sent.length, 1)
 })
 
+test("담당 설정이 깨졌으면 PR 목록이 바뀌어도 오류 이유가 같다", async (t) => {
+  const { repo, tick } = setup(t)
+  writeFileSync(join(repo, ".orch", "peer-boundary.json"), "{")
+  const reasons = []
+  for (const rows of [[pr(1)], [pr(1), pr(2)], [pr(2)]]) reasons.push((await tick(rows)).errors?.["stuck-prs@r"])
+  assert.equal(typeof reasons[0], "string")
+  assert.deepEqual(new Set(reasons).size, 1, JSON.stringify(reasons))
+})
+
 test("멈춘 PR 이 없으면 상태 파일을 만들지 않는다", async (t) => {
   const { tick, sent, record } = setup(t)
   await tick([pr(1, { updatedAt: ago(5) })])

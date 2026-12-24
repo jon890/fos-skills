@@ -453,6 +453,15 @@ describe("알림 한 번", () => {
     assert.ok(events().some((e) => e.kind === "WATCH-ERROR" && String(e.text).startsWith("ci: #2 ")))
   })
 
+  test("담당 설정이 깨졌으면 실패한 PR 이 늘어도 ci 오류를 다시 알리지 않는다", async () => {
+    write(orchFile("peer-boundary.json"), "{")
+    for (const numbers of [[1], [1, 2]]) {
+      github(numbers.map((n) => pr(n, [check("test", "FAILURE")])))
+      await once()
+    }
+    assert.equal(events().filter((e) => e.kind === "WATCH-ERROR" && String(e.text).startsWith("ci: ")).length, 1)
+  })
+
   test("같은 HEAD 의 실패를 두 틱 연속 보면 ci-failed 와 CI-FAILED 는 한 번이다", async () => {
     github([pr(1, [check("test", "FAILURE")])])
     await once()

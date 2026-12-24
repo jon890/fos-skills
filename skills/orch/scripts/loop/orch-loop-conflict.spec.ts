@@ -421,6 +421,16 @@ describe("이어 쓰지 못함", () => {
     assert.ok(conflictErrors().some((e) => String(e.text).includes("#6 ")))
   })
 
+  test("담당 설정이 깨졌으면 충돌한 PR 이 늘어도 오류를 다시 알리지 않는다", async () => {
+    const odd = branch("odd", { "a.txt": "1\nodd\n3\n" })
+    setupConflict("running")
+    write(orchFile("peer-boundary.json"), "{")
+    await once()
+    prs([6, "odd", odd.head], [7, "feat", git(repo, "rev-parse", "origin/feat")])
+    await once()
+    assert.equal(conflictErrors().length, 1)
+  })
+
   test("현재 인스턴스에서 띄웠던 PR 은 워크트리가 없어도 충돌을 알린다", async () => {
     const worktree = setupConflict("running")
     git(repo, "worktree", "remove", "--force", worktree)

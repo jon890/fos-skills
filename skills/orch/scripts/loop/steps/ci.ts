@@ -58,6 +58,7 @@ import { queueDigest } from "../../lib/coordinator/notice-digest.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { LIVE_DISPATCH, worktreePaths } from "../../lib/worker/workers.ts"
 import type { Context, StepContext, StepResult, StepState } from "./context.ts"
+import { unreadReason } from "../pr-ownership.ts"
 import { reporter } from "./errors.ts"
 import { ciEntries, type CiEntry } from "../../core/loop.schema.ts"
 import { log, oneLine, ownerOf, primaryRun, relay } from "./shared.ts"
@@ -198,7 +199,7 @@ async function watchCi(
       if (before) ci[key] = before
       else delete ci[key]
       stale.add(pr.number)
-      errors.push(`#${pr.number} 의 담당 범위를 읽지 못했다: ${oneLine(e)}`)
+      errors.push(unreadReason(pr.number, e))
       continue
     }
     if (peer) {
@@ -290,7 +291,7 @@ async function watchCi(
       if (!sameState || before.cancelledOnly) await fireCi("ci-failed", ctx, pr, judged.checks, names.names, run)
     }
   }
-  return { ci, error: errors.length > 0 ? errors.join("; ") : null, stale, names: judgedNames }
+  return { ci, error: errors.length > 0 ? [...new Set(errors)].join("; ") : null, stale, names: judgedNames }
 }
 
 export async function checkCi(ctx: StepContext, state: StepState): Promise<StepResult> {
