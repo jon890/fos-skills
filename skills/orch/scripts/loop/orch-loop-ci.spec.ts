@@ -321,7 +321,7 @@ describe("한도 화면이나 선택 창에 있는 worker", () => {
     await once()
     await once()
     assert.deepEqual(sends(), [])
-    assert.deepEqual(failures(), ["test: 보내지 못했다(종료 코드 6)", "test: 취소만 있음"])
+    assert.deepEqual(failures(), ["test: 보내지 못했다(종료 코드 6)", "#1 test: 취소만 있음"])
   })
 
   test("선택 창이 닫힌 첫 틱에 실패를 한 번 보내고 CI-FAILED 는 되풀이하지 않는다", async () => {
@@ -840,16 +840,33 @@ describe("worker 에게 보내기", () => {
     const OLD = "2026-10-30T01:00:00Z"
     const NEW = "2026-10-30T02:00:00Z"
 
-    test("실패한 체크가 취소뿐이면 worker 에게 보내지 않고 CI-FAILED 에 취소만 있음을 적는다", async () => {
+    test("실패한 체크가 취소뿐이면 worker 에게도 메인에게도 바로 보내지 않고, 취소만 있음을 모아 보낼 알림에 한 번 쌓는다", async () => {
       worker(1, "running")
       github([pr(1, [attempt("CANCELLED", OLD)])])
       await once()
+      await once()
       assert.deepEqual(sends(), [])
       assert.deepEqual(
-        events().map((line) => [line.kind, line.text]),
-        [["CI-FAILED", "test: 취소만 있음"]],
+        events().map((line) => [line.kind, line.text, line.queued]),
+        [["CI-FAILED", "#1 test: 취소만 있음", true]],
       )
       assert.equal(received("ci-failed").length, 1)
+    })
+
+    test("취소만 있던 커밋에서 뒤에 다른 체크가 실패하면 그 실패를 worker 에게 보내고 메인에게 바로 알린다", async () => {
+      worker(1, "running")
+      github([pr(1, [attempt("CANCELLED", OLD), check("lint", null, "IN_PROGRESS")])])
+      await once()
+      github([pr(1, [attempt("CANCELLED", OLD), check("lint", "FAILURE")])])
+      await once()
+      await once()
+      assert.equal(sends().length, 1)
+      assert.match(sends()[0].body, /lint/)
+      assert.deepEqual(
+        events().flatMap((line) => (line.queued ? [] : [[line.kind, line.text]])),
+        [["CI-FAILED", "test, lint: 보냈다 d1"]],
+      )
+      assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: "failed" } })
     })
 
     test("취소와 실제 실패가 섞이면 worker 에게 보낸다", async () => {
@@ -858,6 +875,11 @@ describe("worker 에게 보내기", () => {
       await once()
       assert.equal(sends().length, 1)
       assert.match(sends()[0].body, /lint/)
+      assert.deepEqual(
+        events().map((line) => [line.kind, line.queued]),
+        [["CI-FAILED", undefined]],
+        "모으지 않고 바로 보낸다",
+      )
     })
 
     test("이전 실행이 취소이고 최신 실행이 진행 중이면 알림도 보내기도 없다", async () => {

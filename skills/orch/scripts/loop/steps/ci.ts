@@ -28,7 +28,9 @@
 //     클라우드 작업의 첫 CI 결과(cloud-prs.ts 가 낸 cloudFirst)는 통과든 실패든 클라우드 알림(cloud-notices.ts)이 한 번 알린다. 실패해도 worker 를 찾거나 CI-FAILED 를
 //     쓰지 않고 ci-failed 이벤트만 낸다. 그 뒤의 실패는 다른 PR 처럼 다룬다.
 //     실패한 체크가 모두 CANCELLED 면 코디네이터가 일부러 취소한 CI 일 수 있어 worker 에게 보내지 않는다. worker 결과는 `취소만 있음` 이고
-//     CI-FAILED 는 그 PR 의 worker 를 띄운 Run 에 쓴다. 리뷰 체크(queue.auto_review.review_checks)의 실패도 다른 체크처럼 worker 에게 보낸다.
+//     CI-FAILED 는 그 PR 의 worker 를 띄운 Run 에 쓴다. 깨워도 바로 할 일이 없어 이 알림만 DIGEST 로 모아 보낸다(lib/coordinator/notice-digest.ts 의 queueDigest).
+//     본문은 `#<PR> <체크 이름>: 취소만 있음` 이라 다시 돌지 않는 PR 을 코디네이터가 안다. 취소만 있는 HEAD 는 항목에 cancelledOnly 를 두고 다음 틱에 다시 판정한다.
+//     같은 HEAD 에서 뒤에 다른 체크가 실패하면 그 실패를 바로 알리고, 취소만 그대로면 다시 알리지 않는다. 리뷰 체크(queue.auto_review.review_checks)의 실패도 다른 체크처럼 worker 에게 보낸다.
 //     리뷰가 반영할 곳을 찾아 체크를 실패시킨 것이라 worker 가 고칠 일이다.
 //     리뷰 한도: 리뷰 체크(설정이 없으면 이름에 review 가 든 체크, core/merge-readiness.ts 의 reviewCheckName)가 리뷰 계정의 사용 한도로 실패했으면
 //     (lib/pr/merge-readiness.ts 의 readReviewQuotaDetail, 머지 전 검사와 같은 판정) 고칠 실패가 아니라 worker 에게 보내지 않는다.
@@ -52,6 +54,7 @@ import { outside } from "../../lib/github/outside.ts"
 import type { CiCheck, Names } from "../../lib/github/gh.ts"
 import { readReviewQuotaDetail } from "../../lib/pr/merge-readiness.ts"
 import { knownReviewOutage, recordReviewOutage } from "../../lib/review/review-outage.ts"
+import { queueDigest } from "../../lib/coordinator/notice-digest.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { LIVE_DISPATCH, worktreePaths } from "../../lib/worker/workers.ts"
 import type { Context, StepContext, StepResult, StepState } from "./context.ts"
@@ -184,7 +187,7 @@ async function watchCi(
       continue
     }
     const sameState = before?.head === entry.head && before.state === entry.state && !before.peerSkipped
-    if (sameState && (entry.state !== "failed" || (!before.holdOnly && !before.quotaOnly && !before.unsent))) continue
+    if (sameState && (entry.state !== "failed" || (!before.holdOnly && !before.quotaOnly && !before.cancelledOnly && !before.unsent))) continue
     if (entry.state === "passed") {
       log(`CI-PASSED #${pr.number} ${pr.head.slice(0, 8)}`)
       await fireCi("ci-passed", ctx, pr, judged.checks, names.names, runOfPr(ctx, pr, lookup))
@@ -198,9 +201,13 @@ async function watchCi(
       let told: Told
       let quota: { names: string[]; resets: string[] } = { names: [], resets: [] }
       let quotaOnly = false
+      // 취소만 있으면 코드 실패가 아니다. worker 에게 고치라고 보내지 않고 코디네이터에게만 모아 알린다
+      const cancelled = cancelledOnly(failed)
+      if (cancelled) {
+        entry.cancelledOnly = true
+        if (sameState && before.cancelledOnly) continue
+      }
       try {
-        // 취소만 있으면 코드 실패가 아니다. worker 에게 고치라고 보내지 않고 코디네이터에게만 알린다
-        const cancelled = cancelledOnly(failed)
         // 리뷰 계정 한도로 실패한 리뷰 체크는 고칠 실패가 아니다. 남은 실패만 worker 에게 보낸다(머리 주석의 「리뷰 한도」)
         quota = cancelled ? { names: [], resets: [] } : reviewQuotaOf(ctx, pr, failed)
         const quotaNames = quota.names
@@ -246,7 +253,8 @@ async function watchCi(
       }
       log(`CI-FAILED #${pr.number} ${text}`)
       try {
-        sendNotice("CI-FAILED", pr.number, text, run)
+        if (cancelled && run) queueDigest(ctx.repo, run, "CI-FAILED", `#${pr.number} ${text}`)
+        else sendNotice("CI-FAILED", pr.number, text, run)
         if (quotaOnly) recordReviewOutage(ctx.repo, quota.resets)
       } catch (e) {
         if (before) ci[key] = before
