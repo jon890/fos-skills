@@ -1,6 +1,8 @@
 // 저장소마다 띄우기 요청을 등록 순서대로 보존한다. 목록 쓰기와 루프 재시도는 서로 다른 잠금을 쓴다.
 // 다시 시도하는 요청(REPLAY_ID)은 앞에 결과 없는 항목이 모두 다른 실행에 선점됐을 때만 띄운다. 루프가 한 틱에 여러 건을 차례로 띄울 수 있게 하려는 것이다.
 // 뜨지 못한 이유는 그 항목의 lastTry 에 남겨 맥 공용 차례 등록부(lib/machine/launch-turn.ts)와 30분 대기 알림이 쓴다.
+// 시작 전에 잠깐의 문제로 거절된 요청은 retry 에 다음 시각을 적고 남긴다(launch-retry.ts). 그때까지 맥의 차례와 맥 공용 차례에 들지 않아 뒤의 요청을 막지 않는다.
+//   기다리는 동안 같은 띄우기를 직접 다시 부르면 그 실행이 항목을 가져간다.
 // 분배(lib/distribution/distribute.ts)가 읽는 칸: item 은 띄우기가 찾은 보드 항목 id, stage 는 지시서의 첫 기능 단계다. 둘 다 없을 수 있다.
 //   spec 경로는 지시서의 loop none(작은 고침)과 인계 메시지에 넣을 본문을 읽는 데 쓴다. 없을 수 있다.
 //   distributeNote 는 분배 단계가 넘기지 못한 이유(core/distribute.ts 머리 주석의 낱말로 시작)를 적어, 이유가 바뀔 때만 알리는 데 쓴다.
@@ -22,6 +24,7 @@ import { cloudEnabled, cloudOnlyProblem, MAC_FIX } from "../cloud/gate.ts"
 import { cloudRecords, freshId, sessionRefusal, unfinishedClouds } from "../cloud/records.ts"
 import { locked } from "../flock.ts"
 import { publishWaiting, type LastTry } from "../machine/launch-turn.ts"
+import { retryWaiting } from "./launch-retry.ts"
 import type { LaunchRequest, LaunchWait } from "./launch-wait-row.ts"
 import { loopStatus } from "../coordinator/loop.ts"
 import { reserveWorker, type WorkerLease } from "../machine/machine-capacity.ts"
@@ -109,20 +112,20 @@ function waitingReason(repo: string, reason: string): string {
   return loopStatus(repo, Date.now()).alive ? reason : `${reason}. 상주 루프가 꺼져 있으면 자동으로 다시 띄우지 못한다. orch loop status 로 확인하고 다시 시작한다`
 }
 
-// 맥의 차례를 기다리는 항목. 클라우드에서 아직 시작해 보지 않았거나 클라우드에서만 시작하는 항목은 아니다
-export const waitsForMac = (row: LaunchWait): boolean => !row.outcome && !row.cloudFirst && !row.cloudOnly
+// 맥의 차례를 기다리는 항목. 클라우드에서 아직 시작해 보지 않았거나, 클라우드에서만 시작하거나, 다시 시도할 시각이 되지 않은 항목은 아니다
+export const waitsForMac = (row: LaunchWait, now: number): boolean => !row.outcome && !row.cloudFirst && !row.cloudOnly && !retryWaiting(row, now)
 
 // 이 저장소에서 차례를 아직 못 받은 가장 이른 요청을 맥 공용 등록부에 적는다. 없으면 지운다
 export function publishLaunchTurn(repo: string, rows: LaunchWait[], now = Date.now()): void {
-  const waiting = rows.filter((row) => waitsForMac(row) && row.claimedAt === undefined)
+  const waiting = rows.filter((row) => waitsForMac(row, now) && row.claimedAt === undefined)
   const head = waiting.reduce<LaunchWait | null>((best, row) => (best === null || row.registeredAt < best.registeredAt ? row : best), null)
   publishWaiting(repo, head && { id: head.id, registeredAt: head.registeredAt, ...(head.lastTry ? { lastTry: head.lastTry } : {}) }, now)
 }
 
 // 다시 시도할 수 있는 항목. 앞에 결과 없는 항목이 모두 살아 있는 실행에 선점됐을 때만 그 뒤를 띄운다
-export function nextLaunchWait(rows: LaunchWait[]): LaunchWait | undefined {
+export function nextLaunchWait(rows: LaunchWait[], now = Date.now()): LaunchWait | undefined {
   for (const row of rows) {
-    if (!waitsForMac(row)) continue
+    if (!waitsForMac(row, now)) continue
     if (row.claimedAt === undefined) return row
     if (!launchClaimActive(row)) return undefined
   }
@@ -383,7 +386,7 @@ export async function admitLaunch(
   // admitted 는 맥의 자리를 잡은 뒤인가다
   const check = (rows: LaunchWait[], failure?: Pick<LastTry, "reason" | "cause" | "retryAt">, admitted = false) => {
     if (cloud) refuseCloud(repo, request)
-    const head = rows.find(waitsForMac)
+    const head = rows.find((row) => waitsForMac(row, Date.now()))
     if (replay) {
       const own = replayedRow(rows, replay, request)
       markCloud(own, request)
