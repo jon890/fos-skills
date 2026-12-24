@@ -316,6 +316,7 @@ import {
   CloudRefused,
   deferLaunch,
   dropHanded,
+  releaseHeld,
   type LaunchRequest,
   launchWaits,
   lowerWaitItem,
@@ -1575,12 +1576,14 @@ export async function main(argv: string[], runner?: Runner, asyncRunner: typeof 
     return await (runner ? withRun(runner, execute) : execute())
   } finally {
     admission.lease?.finish()
+    if (!admission.mayRun) await admission.giveTurn?.()
     await admission.lower?.()
   }
 }
 
 // lower 는 맥이 가져온 대기 항목의 보드를 되돌린다. worker 가 뜨면 지운다
-type Admission = { lease?: WorkerLease; lower?: () => Promise<void> }
+// giveTurn 은 살아 있는 터미널에 직접 맡기려던 지시서의 붙잡은 대기 항목에 차례를 준다. worker-start 가 시작했거나 시작했는지 모르면(mayRun) 부르지 않는다
+type Admission = { lease?: WorkerLease; lower?: () => Promise<void>; giveTurn?: () => Promise<void>; mayRun?: boolean }
 
 // 분배가 기다리는 기능을 알아보게 보드 항목과 첫 기능 단계를 함께 적는다. 읽지 못하면 적지 않는다.
 // 지시서에 항목 id 가 없으면 띄울 때의 보드 등록(registerBoard)과 같은 찾기로 기존 항목을 찾는다. 하나로 정해지지 않으면 적지 않는다.
@@ -2258,6 +2261,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     admission.lease = capacity.lease ?? undefined
     replayed = capacity.replayed
     handed = capacity.handed ?? []
+    admission.giveTurn = async () => {
+      for (const line of await releaseHeld(retryRepo, handed)) err(line)
+    }
     taken = capacity.taken
     // 다시 시도하는 실행의 항목은 대기 목록에 남아 있어, 목록에서 빠질 때 되돌린다
     if (taken && !replayed) admission.lower = () => lowerWaitItem(retryRepo, taken!)
@@ -2598,7 +2604,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       // 대기열 루프가 판정 줄 없이 끝난 실행에서 이 워크트리의 dispatch 를 조회하는 표지다(loop/steps/launch-queue.ts 의 「판정 줄 없는 끝」)
       err(`${START_CALL} ${worktree}`)
       startInvoked = true
-      let result = await call(["orchestration", "worker-start", ...args, "--json"], LONG_MS)
+      const startWorker = async (): Promise<RunResult> => {
+        admission.mayRun = true
+        const answer = await call(["orchestration", "worker-start", ...args, "--json"], LONG_MS)
+        admission.mayRun = !rejectedBeforeStart(answer, a.task || null)
+        return answer
+      }
+      let result = await startWorker()
       // 워크트리 선택이 거절된 경우만 같은 소유권으로 한 번 다시 시도한다.
       if (startErrorFields(result.stdout).code === "selector_not_found" && rejectedBeforeStart(result, a.task || null)) {
         err(`worker-start 가 selector_not_found 로 끝나 ${secondsText(wtPoll)}초 뒤 한 번 다시 부른다`)
@@ -2612,7 +2624,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
           await releaseUnstarted()
           throw error
         }
-        result = await call(["orchestration", "worker-start", ...args, "--json"], LONG_MS)
+        result = await startWorker()
       }
       if (rejectedBeforeStart(result, a.task || null)) {
         admission.lease?.cancel()

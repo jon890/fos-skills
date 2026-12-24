@@ -457,7 +457,7 @@ test("30분 대기 알림은 다시 시도하는 차례와 다음 시각을 막�
 })
 
 // 같은 지시서의 후속 지시가 갔는지 모르는 항목으로 만든다
-const hold = (at = 0) => editLaunchWaits(repo, (rows) => void (rows[at].held = { at: 1, reason: "후속 지시가 worker 에게 갔는지 몰라" }))
+const hold = (at = 0) => editLaunchWaits(repo, (rows) => void Object.assign(rows[at], { held: { at: 1, reason: "후속 지시가 worker 에게 갔는지 몰라" }, notifiedAt: 1 }))
 const heldNow = () => launchWaits(repo).map((row) => row.held !== undefined)
 
 test("붙잡은 항목은 루프가 띄우지 않고 뒤의 항목을 막지 않으며, 30분 알림은 이유와 확인할 명령만 보인다", async () => {
@@ -467,7 +467,7 @@ test("붙잡은 항목은 루프가 띄우지 않고 뒤의 항목을 막지 않
   process.env.ORCH_CAPACITY_FORCE = "open"
   const world = retryWorld({})
   await editLaunchWaits(repo, (rows) =>
-    Object.assign(rows[0], { registeredAt: world.now - WAIT_NOTICE_MS, prHold: "열린 PR 2개, 상한 2개", newWork: "pr", retry: { count: 1, at: world.now + 1, reason: LOST.reason } }),
+    Object.assign(rows[0], { registeredAt: world.now - WAIT_NOTICE_MS, notifiedAt: null, prHold: "열린 PR 2개, 상한 2개", newWork: "pr", retry: { count: 1, at: world.now + 1, reason: LOST.reason } }),
   )
   prLimit(2)
   await withGitHub(openPrs("feat/x", "feat/y"), () => world.tick())
@@ -497,11 +497,21 @@ for (const [name, again] of [
     const asked = await again()
     assert.ok("id" in asked && asked.id === first.id)
     assert.deepEqual(heldNow(), [false])
+    assert.equal(launchWaits(repo)[0].notifiedAt, null, "다시 오래 기다리면 30분 알림을 낸다")
     process.env.ORCH_CAPACITY_FORCE = "open"
     const world = retryWorld({})
     await world.tick()
     assert.deepEqual(world.calls, ["first"])
   })
+
+test("열린 PR 상한에 걸려 기다리게 된 붙잡은 항목도 30분 알림을 다시 낸다", async () => {
+  prLimit(1)
+  await withGitHub(openPrs(), () => admitLaunch(repo, newWork("first")))
+  await hold()
+  await withGitHub(openPrs("feat/x"), () => admitLaunch(repo, newWork("first")))
+  const [row] = launchWaits(repo)
+  assert.deepEqual([row.held, row.notifiedAt, row.prHold], [undefined, null, "열린 PR 1개, 상한 1개"])
+})
 
 test("맥에 자리가 있으면 사람이 다시 부른 띄우기가 붙잡은 항목을 가져가 바로 뜬다", async () => {
   await admitLaunch(repo, request("first"))

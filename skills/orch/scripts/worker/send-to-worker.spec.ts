@@ -1676,6 +1676,21 @@ describe("Orca 후속 일과 기록", () => {
     assert.match(r.stdout, /대기 항목 next 는 이미 띄우는 중이거나 띄운 뒤라 빼지 못했다/)
   })
 
+  for (const cloud of [true, false])
+    lockTest(`갔는지 몰라 붙잡은 뒤 같은 지시서를 다시 보내 전달을 확인하면 그 항목을 뺀다(클라우드 ${cloud ? "켬" : "끔"})`, async () => {
+      follow()
+      queued(cloud)
+      stalled = { action: "send" }
+      const first = await send("--spec", join(tmp, "next.md"))
+      assert.equal(first.code, 4, both(first))
+      assert.ok(rowsNow()[0].held)
+      stalled = null
+      const again = await send("--spec", join(tmp, "next.md"))
+      assert.equal(again.code, 0, both(again))
+      assert.deepEqual(waiting(), ["other"])
+      assert.match(again.stdout, /note: .*대기 항목 next 를 뺐다/)
+    })
+
   lockTest("클라우드를 끈 저장소는 후속 지시를 보내도 대기 항목과 출력이 전과 같다", async () => {
     follow()
     queued(false)

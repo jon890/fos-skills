@@ -164,6 +164,14 @@ export function heldText(repo: string, row: LaunchWait): string {
 // 루프가 다시 부르는 사이 붙잡힌 항목의 결과. 표시와 다른 칸을 그대로 둔다
 const stillHeld = (row: LaunchWait) => ({ id: row.id, reason: "후속 지시가 worker 에게 갔는지 몰라 붙잡은 항목이다. 코디네이터가 확인할 때까지 띄우지 않는다" })
 
+// 붙잡은 표시를 지워 다시 차례를 기다리게 한다. 붙잡을 때 알린 시각을 남기면 그 뒤로 오래 기다려도 30분 알림이 가지 않는다
+function freeHeld(row: LaunchWait): boolean {
+  if (!row.held) return false
+  delete row.held
+  row.notifiedAt = null
+  return true
+}
+
 // 맥의 차례를 기다리는 항목. 붙잡혔거나, 클라우드에서 아직 시작해 보지 않았거나, 클라우드에서만 시작하거나, 열린 PR 상한에 걸렸거나, 다시 시도할 시각이 되지 않은 항목은 아니다
 export const waitsForMac = (row: LaunchWait, now: number): boolean => !row.outcome && !row.cloudFirst && !row.cloudOnly && row.prHold === undefined && !row.held && !retryWaiting(row, now)
 
@@ -626,12 +634,23 @@ function refuseCloud(repo: string, request: Pick<LaunchRequest, "spec">): void {
 // 켰거나 도는 작업이 있는 저장소만 클라우드 기록과 표시를 본다
 const cloudInUse = (repo: string): boolean => unfinishedClouds(repo).length > 0 || cloudEnabled(repo)
 
+// 대기 목록을 읽지 못하면 뺄 항목이 없는 것으로 본다. 클라우드를 쓰지 않는 저장소의 전달을 목록 때문에 막지 않는다
+function heldIds(repo: string, spec: string): string[] {
+  try {
+    return launchWaits(repo).flatMap((row) => (row.held && row.command === "launch" && row.spec === spec && !row.outcome ? [row.id] : []))
+  } catch {
+    return []
+  }
+}
+
 // 지시서를 살아 있는 맥의 worker 에게 직접 맡기기 직전에 부른다. 클라우드에서 도는 지시서면 CloudRefused 를 던진다.
 // 기다리던 같은 지시서의 항목은 클라우드에서 시작하지 않게 한다. 그대로 두면 같은 일이 두 곳에서 돈다.
-// 그 항목들의 id 를 돌려준다. 부른 쪽은 전달을 확인한 뒤 dropHanded 로 뺀다. 클라우드를 쓰지 않는 저장소는 항목을 건드리지 않는다
+// 그 항목들의 id 를 돌려준다. 부른 쪽은 전달을 확인한 뒤 dropHanded 로 뺀다.
+// 클라우드를 쓰지 않는 저장소는 붙잡은 항목만 돌려준다. 이미 전달한 일을 띄우라고 계속 안내하지 않게 한다. 다른 항목은 건드리지 않는다
 export async function handToMac(repo: string, spec: string | null): Promise<string[]> {
   if (cloudOnlySpec(spec)) throw new CloudRefused(`클라우드에서만 시작하는 지시서(cloud: only)라 맥의 worker 에게 맡기지 않는다. ${MAC_FIX}`)
-  if (!spec || !cloudInUse(repo)) return []
+  if (!spec) return []
+  if (!cloudInUse(repo)) return heldIds(repo, spec)
   return editLaunchWaits(repo, (rows) => {
     refuseCloud(repo, { spec })
     const same = rows.filter((row) => row.spec === spec && !row.outcome)
@@ -656,7 +675,21 @@ export async function dropHanded(repo: string, ids: string[]): Promise<string[]>
       }),
     )
   } catch (error) {
-    return [`지시서를 직접 맡겼지만 대기 항목을 빼지 못했다(${(error as Error).message}). ${ids.map((id) => `orch worker wait-drop ${id}`).join(", ")} 로 뺀다`]
+    return [`지시서를 직접 맡겼지만 대기 항목을 빼지 못했다(${(error as Error).message}). ${ids.map((id) => `orch worker wait-drop ${id} --repo ${shQuote(repo)}`).join(", ")} 로 뺀다`]
+  }
+}
+
+// 직접 맡기려던 지시서가 시작하지 못한 것이 분명할 때 부른다. 붙잡은 항목에 차례를 준다. 실패해도 던지지 않고, 사람에게 보일 줄을 돌려준다
+export async function releaseHeld(repo: string, ids: string[]): Promise<string[]> {
+  if (ids.length === 0) return []
+  try {
+    return await editLaunchWaits(repo, (rows) =>
+      rows.flatMap((row) =>
+        ids.includes(row.id) && !row.outcome && row.claimedAt === undefined && freeHeld(row) ? [`지시서를 직접 맡기지 못해 붙잡은 대기 항목 ${row.id} 가 다시 차례를 기다린다`] : [],
+      ),
+    )
+  } catch (error) {
+    return [`경고: 붙잡은 대기 항목에 차례를 주지 못했다(${(error as Error).message}). \`orch worker wait-list --repo ${shQuote(repo)}\` 로 본다`]
   }
 }
 
@@ -687,7 +720,7 @@ async function queueCloudOnly(repo: string, request: LaunchRequest, meta: SpecFr
       rows.push(row)
     }
     if (replay && row.held) return stillHeld(row)
-    delete row.held
+    freeHeld(row)
     takeLimit(row, request)
     markOnly(repo, row, request)
     const hold = holdStart(repo, gate, rows, row)
@@ -736,7 +769,7 @@ export async function queueCloudFirst(repo: string, request: LaunchRequest & { c
       markCloud(same, request)
       same.cloudFirst = true
     }
-    if (same?.cloudFirst) delete same.held
+    if (same?.cloudFirst) freeHeld(same)
     if (same) return same.cloudFirst ? held(same) : null
     const row: LaunchWait = { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null, cloudFirst: true }
     rows.push(row)
@@ -790,7 +823,7 @@ export async function admitLaunch(
       return null
     }
     const row: LaunchWait = own ?? { ...request, id: randomUUID(), registeredAt: Date.now(), notifiedAt: null }
-    delete row.held
+    freeHeld(row)
     if (own) markCloud(own, request)
     else rows.push(row)
     if (limitWaiting(row)) delete row.retry
@@ -843,7 +876,7 @@ export async function admitLaunch(
       return null
     }
     // 바로 띄우지 못해 차례를 기다린다. 다시 부른 것이 확인을 마쳤다는 뜻이라 붙잡은 표시를 지운다
-    if (same) delete same.held
+    if (same) freeHeld(same)
     if (same?.cloudFirst) {
       // 클라우드에서 시작할 수 없어 부른 요청이다. 이제 맥의 차례를 기다린다
       markCloud(same, request)
@@ -885,7 +918,7 @@ export async function admitLaunch(
   try {
     const reused = !replay && (admitted.lease === null || admitted.replacing)
     if (reused || (!replay && !cloud && !gate && !existsSync(join(pathOf("queue", repo), "launch-wait.json")))) {
-      const handed = cloud ? await handToMac(repo, request.spec) : []
+      const handed = await handToMac(repo, request.spec)
       return { ...admitted, replayed: false, ...(handed.length ? { handed } : {}) }
     }
     const queued = await editLaunchWaits(repo, (rows) => check(rows, undefined, true))
@@ -919,7 +952,7 @@ export async function deferLaunch(repo: string, request: LaunchRequest, reason =
     const same = rows.find((row) => sameRequest(row, request))
     if (same) {
       if (same.claimedAt === undefined) {
-        delete same.held
+        freeHeld(same)
         mark(same)
         recordTry(same, failure)
       }
