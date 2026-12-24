@@ -285,7 +285,7 @@ export function requestText(record: RequestRecord): string {
 
 export type BoardOutcome = { repo: string; item: string; result: "written" | "skipped" | "failed"; error?: string }
 
-type RequestBoardItem = { title?: string; workers?: unknown; status?: string; lines?: { text: string; in: string }[] }
+type RequestBoardItem = { workers?: unknown; status?: string; lines?: { text: string; in: string }[] }
 
 function receiverBoardHead(record: RequestRecord): string {
   if (record.delivery_id === undefined) return `보낸 곳: ${repoName(record.from.repo)} ${runLabel(record)}`
@@ -294,11 +294,6 @@ function receiverBoardHead(record: RequestRecord): string {
 
 function hasDetail(item: RequestBoardItem, text: string): boolean {
   return item.lines?.some((line) => line.in === "details" && line.text === text) ?? false
-}
-
-// 일반 요청이 보드 항목을 만들고 기록을 고치기 전에 끊겼을 때 남은 항목인지. 머리 줄에는 저장소 이름만 있어 제목까지 같아야 이 요청의 것으로 본다
-function isLeftover(item: RequestBoardItem, head: string, title: string): boolean {
-  return item.title === title && hasDetail(item, head)
 }
 
 function latestHistoryLine(item: RequestBoardItem): string | undefined {
@@ -346,7 +341,6 @@ export function closeAnswered(repo: string, id: string, recover = false): PurePl
 function writeItem(repo: string, file: string, item: string, title: string, tag: Fields, head: string, line: string, closed: boolean, created: boolean, recover = false): BoardOutcome {
   if (!existsSync(file)) return { repo, item, result: "skipped" }
   let shownItem: RequestBoardItem = {}
-  let resumed = recover
   // send 때 보드가 없어 건너뛴 항목은 지금 만든다
   if (!created || recover) {
     const shown = boardItemObject(file, item)
@@ -357,13 +351,6 @@ function writeItem(repo: string, file: string, item: string, title: string, tag:
         if (!hasDetail(shownItem, head)) return { repo, item, result: "failed", error: "같은 번호의 다른 보드 항목이 있다" }
         created = false
       }
-    }
-  } else {
-    const shown = boardItemObject(file, item) as RequestBoardItem | null
-    if (shown !== null && isLeftover(shown, head, title)) {
-      shownItem = shown
-      resumed = true
-      created = false
     }
   }
   if (created) {
@@ -382,7 +369,7 @@ function writeItem(repo: string, file: string, item: string, title: string, tag:
     return done.code === 0 ? { repo, item, result: "written" } : failure(repo, item, done)
   }
   // 보드 쓰기 직후 요청 파일을 갱신하기 전에 끊겨도 같은 줄을 또 붙이지 않는다
-  if (!resumed || latestHistoryLine(shownItem) !== line) {
+  if (!recover || latestHistoryLine(shownItem) !== line) {
     const added = writeBoard(file, [{ kind: "detail-add", id: item, text: line }])
     if (added.code !== 0) return failure(repo, item, added)
   }
@@ -655,11 +642,10 @@ export function requestOfItem(repo: string, item: string): RequestRecord | null 
     listRequests(repo).find((record) => {
       if (record.board.to !== item) return false
       if (!record.board.pending?.includes("to")) return true
+      if (record.delivery_id === undefined) return false
       // 알림보다 먼저 만든 항목의 최신 이력 반영이 남아 있어도 이미 붙은 PR 의 마무리는 진행한다.
-      const shown = boardItemObject(realPath(boardPath(repo)), item) as RequestBoardItem | null
-      if (shown === null) return false
-      const head = receiverBoardHead(record)
-      return record.delivery_id === undefined ? isLeftover(shown, head, record.title) : hasDetail(shown, head)
+      const shown = boardItemObject(realPath(boardPath(repo)), item)
+      return shown !== null && hasDetail(shown as RequestBoardItem, receiverBoardHead(record))
     }) ?? null
   )
 }
