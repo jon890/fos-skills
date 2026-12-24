@@ -292,6 +292,29 @@ describe("워크트리가 사라진 대화 기록", () => {
     ])
   })
 
+  test("한 폴더에 섞인 기록의 cwd 가 하나라도 남아 있으면 후보가 아니다", () => {
+    const { box, projects, session, run } = setup()
+    const gone = join(box.root, "gone")
+    const live = join(box.root, "live")
+    mkdirSync(live)
+    const liveLine = `${JSON.stringify({ cwd: live })}\n`
+    // 다른 파일, 같은 파일의 50줄 뒤, 하위 폴더의 기록, 읽는 조각(4MiB) 경계에 걸린 값
+    write(join(session("other-file", gone), "b.jsonl"), liveLine)
+    write(join(projects, "same-file", "a.jsonl"), `${JSON.stringify({ cwd: gone })}\n${'{"type":"x"}\n'.repeat(80)}${liveLine}`)
+    write(join(session("nested", gone), "s1/subagents/c.jsonl"), liveLine)
+    const head = `${JSON.stringify({ cwd: gone })}\n`
+    write(join(projects, "boundary", "a.jsonl"), `${head}${"x".repeat((1 << 22) - head.length - 12)}\n${liveLine}`)
+    // 대화 안에 글자로 옮겨 적힌 cwd 는 작업 폴더가 아니다
+    write(join(session("quoted", gone), "b.jsonl"), `${JSON.stringify({ cwd: gone, text: JSON.stringify({ cwd: live }) })}\n`)
+    const file = join(box.root, "o.json")
+    run(["--json-out", file])
+    const data = JSON.parse(readFileSync(file, "utf8")) as { orphans: { path: string }[] }
+    assert.deepEqual(
+      data.orphans.map((o) => o.path.split("/").at(-1)),
+      ["quoted"],
+    )
+  })
+
   test("폴더 안 가장 늦은 수정 시각과 전체 크기를 JSON 에 쓴다", () => {
     const { box, projects, now, age, session, run } = setup()
     const folder = session("a", join(box.root, "gone"), 20, 100)
