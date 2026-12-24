@@ -78,6 +78,8 @@ describe("표", () => {
 
   test("들여 쓴 코드의 상자 그림은 표가 아니고, 목록 안의 표는 계속 본다", () => {
     assert.deepEqual(lines("# 가\n\n    | 지역 변수 |\n    | 반환 주소 | <- RSP\n\n끝\n"), [])
+    assert.deepEqual(lines("# 가\n\n    | 머리 |\n    |------|\n    | 몸 | <- RSP\n\n끝\n"), [])
+    assert.deepEqual(lines("- 목록\n이어진 글\n\n    | 가 | 나 |\n    | --- | --- |\n    | 하나 |\n"), ["t.md:6: 표 열 수 불일치 (헤더 2칸, 이 행 1칸)"])
     assert.deepEqual(lines("1.  목록\n\n    | 가 | 나 |\n    | --- | --- |\n    | 하나 |\n"), ["t.md:5: 표 열 수 불일치 (헤더 2칸, 이 행 1칸)"])
   })
 

@@ -33,6 +33,7 @@ const HEADING = new RegExp(`^ {0,3}(#+)${SPACE}+(.*)$`)
 const TABLE_SEP = new RegExp(`^${SPACE}*\\|${SPACE}*:?-+:?${SPACE}*(?:\\|${SPACE}*:?-+:?${SPACE}*)*\\|?${SPACE}*$`)
 const TABLE_ROW = new RegExp(`^${SPACE}*\\|`)
 const INDENTED = /^(?: {4}| {0,3}\t)/
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/
 // 머리말의 `키:` 줄
 const FRONTMATTER_KEY = /^[^\s#:][^:]*:(?:\s|$)/
 // 표의 열을 세기 전에 역슬래시 이스케이프를 지운다.
@@ -167,7 +168,19 @@ export function checkMarkdown(path: string, lines: string[]): string[] {
   const { outside, broken } = scanFences(lines)
   const bodyStart = frontmatterEnd(lines)
 
+  let inList = false
+  let inCode = false
+  let lastText = 0
   for (const [lineno, line] of outside) {
+    if (strip(line)) {
+      const afterBlank = lineno !== lastText + 1
+      if (LIST_ITEM.test(line)) inList = true
+      else if (afterBlank && /^\S/.test(line)) inList = false
+      // 빈 줄 뒤에서 네 칸 들여 쓴 줄은 목록 안이 아니면 표가 아니라 코드다
+      inCode = INDENTED.test(line) && !inList && (afterBlank || inCode)
+      lastText = lineno
+      if (inCode) continue
+    }
     if (!separated && TABLE_SEP.test(line)) {
       separated = true
       continue // 구분선은 열 수 비교 대상이 아니지만 표를 끊지도 않는다
@@ -175,7 +188,7 @@ export function checkMarkdown(path: string, lines: string[]): string[] {
     if (TABLE_ROW.test(line)) {
       const n = countCells(line)
       if (cols === null) cols = n
-      // 구분선 없이 네 칸 들여 쓴 줄은 표가 아니라 코드다
+      // 목록 안이라도 구분선 없이 네 칸 들여 쓴 줄은 표가 아니라 코드다
       else if (n !== cols && (separated || !INDENTED.test(line))) out.push(`${path}:${lineno}: 표 열 수 불일치 (헤더 ${cols}칸, 이 행 ${n}칸)`)
       continue
     }

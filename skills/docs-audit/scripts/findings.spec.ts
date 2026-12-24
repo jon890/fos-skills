@@ -33,18 +33,19 @@ test("심볼릭 링크를 거친 절대 경로도 저장소 안의 상대 경로
   )
 })
 
-test("저장소 밖 폴더를 가리키는 링크 아래의 파일은 링크를 거친 이름 하나로 남긴다", () => {
+test("저장소 밖 폴더를 가리키는 링크는 거친 이름으로, 안을 가리키는 링크는 실제 이름으로 남긴다", () => {
   const root = repo()
   const outside = `${root}-outside`
   mkdirSync(outside)
   roots.push(outside)
   writeFileSync(join(outside, "b.md"), "본문\n")
   symlinkSync(outside, join(root, "ext"))
-  assert.equal(record(root, `ext/b.md:1: 규칙\n${root}/ext/b.md:1: 규칙\n`, ...FULL).code, 0)
+  symlinkSync(root, join(root, "inner"))
+  assert.equal(record(root, `ext/b.md:1: 규칙\n${root}/ext/b.md:1: 규칙\ninner/a.md:1: 규칙\n`, ...FULL).code, 0)
   const rows = readFileSync(join(root, "f.jsonl"), "utf8").split("\n").filter(Boolean)
   assert.deepEqual(
     rows.map((row) => JSON.parse(row).file),
-    ["ext/b.md", "ext/b.md"],
+    ["ext/b.md", "ext/b.md", "a.md"],
   )
 })
 
