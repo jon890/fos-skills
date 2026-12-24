@@ -1,0 +1,469 @@
+// 메인이 함께 맡은 저장소의 클라우드 작업을 메인의 루프가 시작하고 추적하는 동작을 틱의 순서대로 본다.
+// 세션 시작은 가짜 함수, GitHub 는 메모리 모델, 메인 판정과 알림은 가짜 orca 가 답한다. 실제 세션을 시작하지 않는다.
+import assert from "node:assert/strict"
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { basename, join } from "node:path"
+import { afterEach, beforeEach } from "node:test"
+import { cloudRow, cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { memoryOf, type ListAnswer } from "../../../tests/fixtures/github-spec.ts"
+import { inProcess } from "../../../tests/helpers/in-process.ts"
+import { test } from "../../../tests/helpers/lock-test.ts"
+import { cloudLoop } from "../../lib/cloud/gate.ts"
+import { cloudMark } from "../../lib/cloud/prompt.ts"
+import { cloudRecords, editCloudRecords, type CloudRecord } from "../../lib/cloud/records.ts"
+import { cloudClone, type CloudStart, type StartInput } from "../../lib/cloud/start.ts"
+import { ghNetworkObservations, ghTickOffline, withGhTick } from "../../lib/github/gh-tick.ts"
+import type { LoopState } from "../../core/loop.schema.ts"
+import { registerRun } from "../../lib/coordinator/loop.ts"
+import { editLaunchWaits, launchWaits } from "../../lib/launch/launch-queue.ts"
+import { ownMark } from "../../lib/spec/common-document.ts"
+import type { RunResult } from "../../lib/proc.ts"
+import { main as statusCommand } from "../../status/orch-status.ts"
+import { main as cloudCommand } from "../../worker/cloud.ts"
+import { trackCoveredClouds } from "./cloud-covered.ts"
+import { context, initialState, stepContext, type StepContext } from "./context.ts"
+import { dropStaleErrors } from "./errors.ts"
+import { checkLaunchQueue } from "./launch-queue.ts"
+import { readOpenPrs } from "./prs.ts"
+
+const MINUTE = 60_000
+const URL = "https://claude.ai/code/session_fake01"
+const answer = (stdout = "", code = 0): RunResult => ({ code, stdout, stderr: code ? "거절" : "", timedOut: false })
+
+let world: CloudWorld
+let hub: string
+let started: StartInput[]
+let sent: { to: string; kind: string; pr: unknown; body: string }[]
+let lists: ListAnswer[]
+let fetches: string[]
+let orca: string[][]
+let previous: Record<string, string | null>
+// 메인이 있는 저장소와 그 Run
+let mains: Map<string, string>
+// 저장소의 origin 주소. 없으면 github.com 이다
+let origins: Map<string, string>
+
+const loopAlive = (repo: string, run: string) => {
+  const now = new Date().toISOString()
+  mkdirSync(join(repo, ".orch/state"), { recursive: true })
+  writeFileSync(join(repo, ".orch/state/loop.json"), JSON.stringify({ pid: process.pid, run, repo, tick_sec: 300, started_at: now, alive_at: now, last_tick: now, ticks: 1, errors: {}, runs: [run] }))
+}
+// 루프 프로세스만 죽는다. 터미널과 Run 등록은 남는다
+const loopDead = (repo: string) => {
+  const file = join(repo, ".orch/state/loop.json")
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), pid: 2 ** 30 }))
+}
+const addMain = (repo: string, run: string) => {
+  mains.set(repo, run)
+  loopAlive(repo, run)
+  world.run(() => registerRun(repo, run, null))
+}
+const cover = (repo: string, ...covered: string[]) => world.config({ cloud: { enabled: true }, pipeline: { main_repos: covered } }, repo)
+const addCovered = (name: string) => {
+  const repo = world.addRepo(name)
+  world.config({ cloud: { enabled: true }, queue: { required: ["test"] } }, repo)
+  writeFileSync(join(repo, "spec-common.md"), `${ownMark()}\n\n# 공통\n\n- 작업 규칙을 지킨다.\n`)
+  return repo
+}
+
+beforeEach(() => {
+  world = cloudWorld()
+  process.env.ORCH_CAPACITY_FORCE = "memory"
+  started = []
+  sent = []
+  lists = []
+  fetches = []
+  orca = []
+  previous = {}
+  mains = new Map()
+  origins = new Map()
+  hub = world.addRepo("hub")
+  world.config({ cloud: { enabled: true }, queue: { required: ["test"] } })
+  writeFileSync(join(world.repo, "spec-common.md"), `${ownMark()}\n\n# 공통\n\n- 작업 규칙을 지킨다.\n`)
+  cover(hub, world.repo)
+  addMain(hub, "run_hub")
+  const clone = cloudClone("octo/app")
+  mkdirSync(join(clone, ".git"), { recursive: true })
+  world.extra = (argv, opts) => {
+    if (argv.includes("ls-files")) return answer("src/a/x.ts\0src/b/y.ts\0")
+    if (argv[0] === "git" && (argv.includes(clone) || opts.cwd === clone)) return answer()
+    if (argv.includes("fetch")) {
+      fetches.push(`${opts.cwd} ${argv.join(" ")}`)
+      return answer()
+    }
+    if (argv.includes("log")) return answer()
+    if (argv.includes("get-url")) return answer(`${origins.get(argv[argv.indexOf("-C") + 1]) ?? origins.get(String(opts.cwd)) ?? "git@github.com:octo/app.git"}\n`)
+    if (basename(argv[0]) !== "orca") return null
+    const reply = (result: unknown) => answer(JSON.stringify({ ok: true, result }))
+    const command = argv.slice(1, 3).join(" ")
+    if (command === "account list" || argv[1] === "account") return null
+    orca.push(argv)
+    if (command === "repo list") return reply({ repos: [hub, world.repo, ...mains.keys()].map((path) => ({ path, kind: "git" })) })
+    if (command === "orchestration run-list") return reply({ runs: [...mains.values()].map((id) => ({ id, coordinator_handle: `term_${id}` })) })
+    if (command === "terminal list") return reply({ terminals: [...mains.values()].map((id) => ({ handle: `term_${id}`, agentIdentity: "claude", connected: true })) })
+    if (command !== "orchestration send") return null
+    const payload = JSON.parse(argv[argv.indexOf("--payload") + 1])
+    sent.push({ to: argv.join(" "), kind: payload.kind, pr: payload.pr ?? null, body: argv[argv.indexOf("--body") + 1] })
+    return reply({ message: { id: `m${sent.length}` } })
+  }
+})
+afterEach(() => world.close())
+
+const wait = (name: string, repo = world.repo, lines?: string[]) =>
+  editLaunchWaits(
+    repo,
+    (all) =>
+      void all.push(
+        waitRow(name, repo, {
+          spec: cloudSpec(repo, name, lines ? { lines } : {}),
+          args: ["--spec", `${name}.md`, "--name", name],
+          cloud: { key: null, issue: null },
+          cloudFirst: true,
+          ...(lines ? { cloudOnly: true } : {}),
+        }),
+      ),
+  )
+const seed = (repo: string, id: string, edit: Partial<CloudRecord> = {}) =>
+  editCloudRecords(
+    repo,
+    (rows) => void rows.push(cloudRow(id, repo, { state: "running", startedAt: Date.now() - MINUTE, launchedAt: Date.now() - MINUTE, url: URL, notified: { start: true }, ...edit })),
+  )
+const states = (repo: string) => cloudRecords(repo).map((row) => `${row.id} ${row.state}`)
+const breakRecords = (repo: string) => {
+  mkdirSync(join(repo, ".orch/state"), { recursive: true })
+  writeFileSync(join(repo, ".orch/state/cloud-sessions.json"), "{")
+}
+const waiting = (repo: string) => launchWaits(repo).map((row) => row.id)
+const check = (conclusion: string) => ({ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion, workflowName: "ci", startedAt: "2026-12-24T00:00:00Z" })
+const pr = (number: number, id: string, conclusion: string) => ({
+  number,
+  author: { login: "octo" },
+  url: `https://github.com/octo/app/pull/${number}`,
+  title: `PR ${number}`,
+  headRefName: `feat/${id}`,
+  headRefOid: "a".repeat(40),
+  isDraft: false,
+  baseRefName: "main",
+  statusCheckRollup: [check(conclusion)],
+  body: `본문\n\n${cloudMark(id)}`,
+  createdAt: new Date().toISOString(),
+  updatedAt: "",
+  state: "OPEN",
+})
+const open = (repo: string, ...rows: ReturnType<typeof pr>[]) => void lists.push({ query: {}, cwd: repo, rows: rows as never })
+
+const ctxOf = (repo: string, run: string): StepContext => ({ ...stepContext(context(repo, run, undefined), 1, "fast"), previous, loaded: {} as LoopState })
+const launch = (repo = hub, run = "run_hub", start: (input: StartInput) => CloudStart = () => ({ kind: "started", url: URL })) =>
+  world.run(() => checkLaunchQueue(ctxOf(repo, run), initialState(), { now: () => world.now, start: async (input) => (started.push(input), start(input)) }))
+const github = () => (world.github = memoryOf({ state: { user: "octo", requiredChecks: { main: ["test"] } }, lists }))
+const track = async (repo = hub, run = "run_hub") => {
+  github()
+  const { errors } = await world.run(() => trackCoveredClouds(ctxOf(repo, run), initialState()))
+  previous = { ...previous, ...errors }
+  return errors ?? {}
+}
+
+test("담당 저장소의 작업을 메인의 루프가 그 저장소에서 시작하고 기록도 거기 남긴다", async () => {
+  await wait("a")
+  await launch()
+  assert.deepEqual([started.map((input) => [input.id, input.repo]), states(world.repo), waiting(world.repo)], [[["a", world.repo]], ["a running"], []])
+  assert.deepEqual(cloudRecords(hub), [])
+})
+
+test("메인 루프가 ORCH_DIR 과 GH_REPO 를 써도 담당 저장소는 기본 자리에서 돌고 값을 되돌린다", async () => {
+  const other = join(world.root, "elsewhere")
+  mkdirSync(other)
+  writeFileSync(join(other, "config.json"), JSON.stringify({ pipeline: { main_repos: [world.repo] } }))
+  await wait("a")
+  process.env.GH_REPO = "octo/hub"
+  await launch()
+  assert.deepEqual([states(world.repo), process.env.GH_REPO], [["a running"], "octo/hub"])
+  // 묶음 알림은 메인 루프가 읽는 ORCH_DIR 에 쌓이고, 기록은 담당 저장소의 기본 자리에 남는다
+  process.env.ORCH_DIR = other
+  open(world.repo, pr(3, "a", "SUCCESS"))
+  await track()
+  const digests = readdirSync(other, { recursive: true, encoding: "utf8" }).filter((file) => file.includes("notice-digest") && file.endsWith("run_hub.json"))
+  assert.equal(digests.length, 1)
+  assert.match(readFileSync(join(other, digests[0]), "utf8"), /CLOUD-STARTED.*저장소 repo/)
+  assert.deepEqual([process.env.ORCH_DIR, process.env.GH_REPO], [other, "octo/hub"])
+})
+
+test("클라우드를 끈 담당 저장소의 작업은 시작하지 않는다", async () => {
+  world.config({})
+  await wait("a", world.repo, ["cloud: only"])
+  await launch()
+  assert.deepEqual([started.length, states(world.repo), sent.map((one) => one.kind)], [0, [], ["LAUNCH-WAIT-FAILED"]])
+  assert.match(sent[0].body, /^a .*\(저장소 repo\)\n거부: .*cloud\.enabled 가 꺼져 있다/)
+})
+
+test("자기 메인이 있는 저장소의 대기 항목과 세션은 건드리지 않는다", async () => {
+  addMain(world.repo, "run_own")
+  await wait("a")
+  seed(world.repo, "b")
+  open(world.repo, pr(3, "b", "SUCCESS"))
+  await launch()
+  await track()
+  assert.deepEqual([started.length, states(world.repo), waiting(world.repo), sent, world.github.calls.length], [0, ["b running"], ["a"], [], 0])
+})
+
+const addSecond = () => {
+  const second = world.addRepo("second")
+  cover(second, world.repo)
+  addMain(second, "run_second")
+  return second
+}
+
+test("루프가 모두 살아 있는 두 메인이 함께 맡은 저장소의 작업은 하나만 시작하고, 다른 메인은 클라우드 표시를 지우지 않는다", async () => {
+  const second = addSecond()
+  await wait("a")
+  await launch(second, "run_second")
+  assert.deepEqual([started.length, waiting(world.repo), launchWaits(world.repo)[0].cloudFirst], [0, ["a"], true])
+  await Promise.all([launch(second, "run_second"), launch()])
+  await launch()
+  assert.deepEqual([started.length, states(world.repo)], [1, ["a running"]])
+  open(world.repo, pr(3, "a", "SUCCESS"))
+  await track(second, "run_second")
+  assert.deepEqual([states(world.repo), world.github.calls.length], [["a running"], 0])
+  previous = {}
+  await track()
+  assert.deepEqual(states(world.repo), ["a pr-open"])
+})
+
+test("고른 메인의 루프만 죽으면 터미널과 Run 등록이 남아 있어도 살아 있는 다른 메인의 루프가 시작과 추적을 이어받는다", async () => {
+  const second = addSecond()
+  await wait("a")
+  await launch()
+  loopDead(hub)
+  await wait("b")
+  await launch(second, "run_second")
+  assert.deepEqual(
+    [started.map((input) => input.id), states(world.repo)],
+    [
+      ["a", "b"],
+      ["a running", "b running"],
+    ],
+  )
+  open(world.repo, pr(3, "a", "SUCCESS"))
+  await track(second, "run_second")
+  assert.deepEqual(states(world.repo), ["a pr-open", "b running"])
+  assert.ok(sent.some((one) => one.kind === "CLOUD-PR-CI" && one.to.includes("run_second")))
+  // 다시 살아난 루프가 맡으면 다른 루프는 손을 뗀다. 이미 시작한 작업은 다시 시작하지 않는다
+  loopAlive(hub, "run_hub")
+  await wait("c")
+  await launch(second, "run_second")
+  assert.deepEqual([started.length, waiting(world.repo)], [2, ["c"]])
+  await launch()
+  assert.deepEqual([started.length, waiting(world.repo)], [3, []])
+})
+
+test("PR 과 첫 CI 결과를 그 저장소의 목록에서 찾고, 번호가 같은 PR 이 있어도 섞지 않는다", async () => {
+  const other = addCovered("other")
+  cover(hub, world.repo, other)
+  seed(world.repo, "a")
+  seed(other, "b")
+  open(hub, pr(3, "a", "FAILURE"))
+  open(world.repo, pr(3, "a", "SUCCESS"))
+  open(other, pr(3, "b", "FAILURE"))
+  await track()
+  await track()
+  assert.deepEqual([states(world.repo), states(other)], [["a pr-open"], ["b pr-open"]])
+  assert.deepEqual(
+    sent.map(({ kind, pr: number }) => [kind, number]),
+    [
+      ["CLOUD-PR-CI", null],
+      ["CLOUD-PR-CI", null],
+    ],
+  )
+  assert.match(sent[0].body, /^a a 작업 \(저장소 repo\)\n[\s\S]*PR #3 CI 통과/)
+  assert.match(sent[1].body, /^b b 작업 \(저장소 other\)\n[\s\S]*PR #3 CI 실패/)
+  assert.ok(sent.every((one) => one.to.includes("run_hub")))
+  assert.ok(!fetches.some((line) => line.includes(hub)))
+})
+
+test("한 저장소의 기록이 깨지거나 PR 을 읽지 못해도 다른 저장소의 시작과 추적은 이어진다", async () => {
+  const broken = addCovered("broken")
+  const unread = addCovered("unread")
+  cover(hub, broken, unread, world.repo)
+  breakRecords(broken)
+  await wait("z", broken)
+  await wait("b")
+  const { errors } = await launch()
+  assert.match(String(errors?.launchQueue), /기록을 읽지 못했다/)
+  assert.deepEqual(states(world.repo), ["b running"])
+  seed(world.repo, "a")
+  seed(unread, "c")
+  lists.push({ query: {}, cwd: unread, failure: { kind: "exit", code: 1, stderr: "HTTP 502" } })
+  open(world.repo, pr(3, "a", "SUCCESS"))
+  const tracked = await track()
+  assert.ok(states(world.repo).includes("a pr-open"))
+  assert.match(String(tracked["cloud:broken@run_hub"]), /기록을 읽지 못했다/)
+  assert.match(String(tracked["cloud:unread@run_hub"]), /열린 PR 을 읽지 못했다/)
+  assert.equal(tracked["cloud:repo@run_hub"], undefined)
+  // 담당에서 빼면 지난 오류를 지운다
+  cover(hub, world.repo, unread)
+  assert.equal((await track())["cloud:broken@run_hub"], null)
+})
+
+test("클라우드 일이 없는 담당 저장소에서는 GitHub, git, Orca 를 부르지 않는다", async () => {
+  await editLaunchWaits(world.repo, (rows) => void rows.push(waitRow("plain", world.repo)))
+  seed(world.repo, "done", { state: "ended", endedAt: Date.now(), prOnBoard: true })
+  github()
+  await world.run(() => trackCoveredClouds(ctxOf(hub, "run_hub"), initialState()))
+  assert.deepEqual([orca, world.github.calls, fetches, sent], [[], [], [], []])
+})
+
+test("cloud.enabled 를 꺼도 담당 저장소에서 시작한 세션은 끝까지 추적한다", async () => {
+  world.config({ queue: { required: ["test"] } })
+  seed(world.repo, "a")
+  open(world.repo, pr(3, "a", "SUCCESS"))
+  await track()
+  assert.deepEqual([states(world.repo), sent.map((one) => one.kind)], [["a pr-open"], ["CLOUD-PR-CI"]])
+})
+
+test("맡은 메인의 루프가 살아 있으면 담당 저장소도 클라우드로 시작할 수 있고, 아니면 이유를 낸다", () => {
+  const verdict = () => world.run(() => cloudLoop(world.repo))
+  loopDead(hub)
+  const refused = verdict()
+  assert.match(refused.ok ? "" : refused.reason, /맡은 메인의 상주 루프도 돌지 않는다\(hub: /)
+  loopAlive(hub, "run_hub")
+  assert.deepEqual(verdict(), { ok: true })
+  world.config({ pipeline: {} }, hub)
+  const alone = verdict()
+  assert.match(alone.ok ? "" : alone.reason, /^이 저장소의 상주 루프가 돌지 않는다\([^)]*\)$/)
+})
+
+test("cloud-list 는 담당 저장소와 담당에서 뺀 저장소의 세션을 저장소 이름과 함께 내고, 읽지 못한 저장소가 있어도 나머지를 보인다", async () => {
+  const dropped = addCovered("dropped")
+  const broken = addCovered("broken")
+  cover(hub, broken, world.repo)
+  mains.set(dropped, "run_gone")
+  seed(hub, "h")
+  seed(world.repo, "a")
+  seed(dropped, "d", { state: "pr-open", pr: 7 })
+  seed(dropped, "e", { state: "ended", endedAt: Date.now() })
+  breakRecords(broken)
+  const list = (...args: string[]) => inProcess(() => world.run(() => cloudCommand(["list", "--repo", hub, ...args])))
+  const text = await list()
+  assert.equal(text.code, 1)
+  assert.match(text.stderr, /SKIP-CLOUD .*broken 클라우드 작업 기록을 읽지 못했다/)
+  const lines = text.stdout.trim().split("\n")
+  assert.deepEqual(
+    lines.map((line) => [line.split(" ")[1], /\[저장소 .*\]$/.exec(line)?.[0] ?? ""]),
+    [
+      ["h", ""],
+      ["a", "[저장소 repo]"],
+      ["d", "[저장소 dropped, 맡은 상주 루프 없음]"],
+    ],
+  )
+  const rows = JSON.parse((await list("--json")).stdout) as { id: string; repo: string }[]
+  assert.deepEqual(
+    rows.map((row) => [row.id, row.repo]),
+    [
+      ["h", hub],
+      ["a", world.repo],
+      ["d", dropped],
+    ],
+  )
+})
+
+test("맡을 루프가 하나도 없으면 cloud-list 가 그 사실을 보인다", async () => {
+  seed(world.repo, "a")
+  seed(world.repo, "e", { state: "ended", endedAt: Date.now() })
+  const list = (repo: string) => inProcess(() => world.run(() => cloudCommand(["list", "--repo", repo])))
+  const tags = (text: string) =>
+    text
+      .trim()
+      .split("\n")
+      .map((line) => /\[저장소 .*\]$/.exec(line)?.[0])
+  assert.deepEqual(tags((await list(hub)).stdout), ["[저장소 repo]", "[저장소 repo]"])
+  assert.equal((await list(world.repo)).stderr, "")
+  loopDead(hub)
+  assert.deepEqual(tags((await list(hub)).stdout), ["[저장소 repo, 맡은 상주 루프 없음]", "[저장소 repo]"])
+  assert.match((await list(world.repo)).stderr, /추적하는 상주 루프가 없다: .*맡은 메인의 상주 루프도 돌지 않는다\(hub: /)
+})
+
+// ---- GitHub 연결 실패 ----
+
+const OFFLINE = { kind: "offline" } as const
+// 한 틱 안에서 메인 저장소와 담당 저장소를 차례로 본다
+const inTick = (work: (ctx: StepContext) => Promise<void>) => {
+  github()
+  return world.run(() => withGhTick(() => work(ctxOf(hub, "run_hub"))))
+}
+
+test("담당 저장소의 연결 실패는 메인 저장소의 뒤 단계를 막지 않고 네트워크 기록에 남는다", async () => {
+  seed(world.repo, "a")
+  lists.push({ query: {}, cwd: world.repo, failure: OFFLINE })
+  open(hub, pr(9, "x", "SUCCESS"))
+  await inTick(async (ctx) => {
+    const { errors } = await trackCoveredClouds(ctx, initialState())
+    assert.equal(ghTickOffline(), false)
+    assert.ok(ghNetworkObservations().some((seen) => seen.failed && seen.host === "github.com"))
+    // 연결 실패는 오류 알림 대신 네트워크 알림 하나로 간다
+    assert.deepEqual([errors, sent], [{ "cloud:repo@run_hub": null }, []])
+    const { prs } = await readOpenPrs(ctx, initialState())
+    assert.deepEqual(prs?.ok && prs.mine.map((one) => one.number), [9])
+  })
+})
+
+test("대기열 단계가 담당 저장소에 하는 GitHub 호출의 연결 실패도 메인 저장소의 틱에 번지지 않는다", async () => {
+  await wait("a")
+  world.github = memoryOf({ state: { user: "octo" } })
+  world.github.failNext("repos.info", OFFLINE)
+  await world.run(() =>
+    withGhTick(async () => {
+      await checkLaunchQueue(ctxOf(hub, "run_hub"), initialState(), { now: () => world.now, start: async (input) => (started.push(input), { kind: "started", url: URL }) })
+      assert.equal(ghTickOffline(), false)
+      assert.ok(ghNetworkObservations().some((seen) => seen.failed))
+    }),
+  )
+  assert.deepEqual([started.length, waiting(world.repo)], [0, ["a"]])
+})
+
+test("메인 쪽 호스트가 실패해도 다른 호스트의 담당 저장소는 추적하고, 같은 호스트의 담당 저장소는 다시 부르지 않는다", async () => {
+  const other = addCovered("other")
+  cover(hub, world.repo, other)
+  origins.set(other, "git@ghe.example.com:octo/app.git")
+  seed(world.repo, "a")
+  seed(other, "b")
+  lists.push({ query: {}, cwd: hub, failure: OFFLINE })
+  open(world.repo, pr(3, "a", "SUCCESS"))
+  open(other, { ...pr(4, "b", "SUCCESS"), url: "https://ghe.example.com/octo/app/pull/4" })
+  await inTick(async (ctx) => {
+    const { prs } = await readOpenPrs(ctx, initialState())
+    assert.equal(prs?.ok, false)
+    await trackCoveredClouds(ctx, initialState())
+    assert.equal(ghTickOffline(), true)
+  })
+  assert.deepEqual([states(other), states(world.repo)], [["b pr-open"], ["a running"]])
+  assert.deepEqual(
+    sent.map((one) => one.kind),
+    ["CLOUD-PR-CI"],
+  )
+})
+
+test("주 Run 이 바뀌면 담당 저장소마다의 옛 오류 키를 지운다", () => {
+  const errors: Record<string, string | null> = { "cloud:repo@run_old": "읽지 못했다", "cloud:repo@run_hub": "읽지 못했다", "stalls@run_old": "읽지 못했다" }
+  dropStaleErrors(errors, ["run_hub", "run_old"], "run_hub")
+  assert.deepEqual(Object.keys(errors), ["cloud:repo@run_hub", "stalls@run_old"])
+})
+
+test("orch status 는 담당 저장소의 끝나지 않은 세션을 저장소 이름과 함께 내고, 읽지 못한 저장소가 있어도 나머지를 보인다", async () => {
+  const broken = addCovered("broken")
+  cover(hub, broken, world.repo)
+  seed(hub, "h")
+  seed(world.repo, "a")
+  seed(world.repo, "e", { state: "ended", endedAt: Date.now() })
+  breakRecords(broken)
+  const got = await inProcess(() => world.run(() => statusCommand(["--repo", hub])))
+  const lines = got.stdout.split("\n")
+  assert.equal(got.code, 1)
+  assert.deepEqual(
+    lines.filter((line) => line.startsWith("CLOUD ")).map((line) => [line.split(" ")[1], line.includes("[저장소 repo]")]),
+    [
+      ["h", false],
+      ["a", true],
+    ],
+  )
+  assert.ok(lines.some((line) => line.startsWith(`SKIP-CLOUD ${broken} `)))
+})

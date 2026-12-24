@@ -36,6 +36,9 @@ export async function withGhTickChild<T>(action: () => Promise<T>): Promise<T> {
 export type GhHostTicks = {
   // 그 호스트의 저장소를 보는 자식에게 넘길 환경 변수
   env(host: string): Record<string, string>
+  // 이 프로세스에서 그 호스트의 저장소를 볼 때 쓴다. action 이 도는 동안의 연결 실패는 그 호스트에만 표시하고 틱의 표시는 켜지도 보지도 않는다.
+  // 본 연결 결과는 끝나고 틱의 기록에 옮긴다. 그래서 네트워크 알림이 가고, 같은 틱의 다음 ghHostTicks 가 실패한 호스트를 안다
+  run<T>(host: string, action: () => Promise<T>): Promise<T>
   // 그 호스트에 이미 연결하지 못했는가
   offline(host: string): boolean
   close(): void
@@ -62,6 +65,23 @@ export function ghHostTicks(): GhHostTicks {
   }
   return {
     env: (host) => ({ [ENV]: markerOf(host) }),
+    run: async (host, action) => {
+      const tick = failureMarker()
+      const marker = markerOf(host)
+      try {
+        return await tickFailure.run(marker, action)
+      } finally {
+        const seen = `${marker}.jsonl`
+        if (tick !== undefined && existsSync(seen)) {
+          try {
+            appendFileSync(`${tick}.jsonl`, readFileSync(seen, "utf8"))
+          } catch {
+            /* 틱이 끝났다 */
+          }
+          rmSync(seen, { force: true })
+        }
+      }
+    },
     offline: (host) => existsSync(markerOf(host)),
     close: () => rmSync(root, { recursive: true, force: true }),
   }
