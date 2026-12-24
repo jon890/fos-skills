@@ -170,7 +170,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { markFinishStarted, markMergedAt } from "../lib/queue/finish-marks.ts"
-import { recordUnmatched } from "../lib/board/board-unmatched.ts"
+import { ignoredPrs, recordUnmatched } from "../lib/board/board-unmatched.ts"
 import { mergeStageHold } from "../core/merge-stage.ts"
 import { featureMergePlan, finalFeatureStageFinished, isFeatureItem } from "../core/feature-stages.ts"
 import { advanceProblem, changedFiles, featureAdvance, hasFeaturePr, mergedOnlyOp, rowChangeLines, settledOp, stageHoldLine, type FeatureAdvance } from "../lib/board/feature-advance.ts"
@@ -866,9 +866,9 @@ function boardRow(args: Args, repo: string, item: string): { row: Record<string,
   return { row, steps }
 }
 
-// 이 PR 밖에 남은 PR(pr 칸에 있고, merged-pr 에 없고, CLOSED 가 아니다)
+// 이 PR 밖에 남은 PR(pr 칸에 있고, merged-pr 에 없고, 항목에서 제외하지 않았고, CLOSED 가 아니다)
 function otherPrs(repo: string, row: Record<string, unknown>, pr: string): string[] {
-  const known = prNumbers(row["merged-pr"])
+  const known = new Set([...prNumbers(row["merged-pr"]), ...ignoredPrs(repo, { ...row, id: String(row.id) })])
   return [...prNumbers(row.pr)].filter((other) => other !== pr && !known.has(other) && prState(repo, other) !== "CLOSED")
 }
 
@@ -887,10 +887,10 @@ const featureEnded = (row: Record<string, unknown> & { id: string }, steps: Boar
 // 합친 기능 항목에 이 PR 을 반영한 뒤에도 남는 일(leftWork). 없으면 null 이고 닫아도 된다.
 // 다른 PR 의 상태는 board-sync 가 닫지 않는 연동 요청의 항목만 조회한다. 그 밖에는 남은 것으로 보고, 머지 없이 닫힌 PR 이면 다음 board-sync 가 닫는다
 function absorbedLeft(args: Args, repo: string, row: Record<string, unknown> & { id: string }, closing: number[], own: Own, managed: boolean): string | null {
-  const reflected = reflectedPrs(row)
+  const known = new Set([...reflectedPrs(row), ...ignoredPrs(repo, row)])
   return leftWork(row, {
     closing,
-    prs: managed ? otherPrs(repo, row, args.pr) : [...prNumbers(row.pr)].filter((pr) => pr !== args.pr && !reflected.has(pr)),
+    prs: managed ? otherPrs(repo, row, args.pr) : [...prNumbers(row.pr)].filter((pr) => pr !== args.pr && !known.has(pr)),
     working: boardWorkerRows(row).some((w) => w.status === "working" && holdsClose(w) && !endedRow(args, own)(w)),
   })
 }

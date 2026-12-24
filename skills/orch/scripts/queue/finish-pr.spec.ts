@@ -11,6 +11,7 @@ import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import { main as orch } from "../../bin/orch.ts"
 import { main, reportError } from "./finish-pr.ts"
+import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
 import { writeBoard } from "../lib/board/board-file.ts"
 import { registerRun } from "../lib/coordinator/loop.ts"
 import { closeAnswered } from "../lib/coordinator/requests.ts"
@@ -3375,6 +3376,22 @@ test("합친 기능 항목의 마무리는 작업 중인 리뷰와 검증 worker
     const r = await c.finish(["--complete", "--board", file])
     assert.equal(r.code, 0, both(r))
     assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done", `${role}: ${both(r)}`)
+  }
+})
+
+test("항목에서 제외한 PR 이 pr 칸에 남아 있어도 마무리는 남은 PR 로 보지 않고 닫는다", async (t) => {
+  for (const item of [{ ...closingItem("마무리, PR 줄 있음"), absorbed: ["b"] }, closingItem("마무리, stages 있음")]) {
+    const c = setup(t)
+    const file = join(c.tmp, "board.json")
+    writeFileSync(file, JSON.stringify({ items: [{ ...item, pr: "77, 78" }] }))
+    Object.assign(c.state, { prs: { 78: { state: "MERGED" } } })
+    withRun(
+      ([, ...args], opts) => c.memory.run(args, opts),
+      () => updateFollowState(c.repo, (state) => setRecord(state, "a", "78", { state: "ignored", mergedAt: "", stages: [], notified: null })),
+    )
+    const r = await c.finish(["--complete", "--board", file])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done", both(r))
   }
 })
 

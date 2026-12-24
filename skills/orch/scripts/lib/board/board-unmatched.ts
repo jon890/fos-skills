@@ -4,14 +4,16 @@
 //   다른 PR 의 꼬리표가 붙은 단계가 끝나도 이 PR 의 기록은 남는다.
 // 항목에서 제외한 PR(orch board ignore, 연결 기록의 ignored)은 기록하지 않는다. 남은 기록은 ignore 가 바로 지우고(clearUnmatched), 놓친 것은 pruneUnmatched 가 지운다.
 // PR 줄을 고를 근거가 없는 머지(unpicked, recordUnpicked)는 단계가 아니라 PR 줄로 푼다. 보드 맞추기가 여전히 근거가 없다고 볼 때만 남기고, orch board pr-row --move 가 바로 지운다.
+//   항목이 done 이 됐으면 한 번 알린 뒤에 지운다. 아직 알리지 않은 기록은 done 이어도 남긴다.
 //   제외 여부는 이 기록의 잠금 안에서 읽는다. ignore 는 연결 기록을 먼저 바꾸고 지우므로, 동시에 돌아도 제외한 PR 의 기록이 남지 않는다.
 //   연결 기록을 읽지 못하면 제외한 PR 이 없는 것으로 보고 기록을 남긴다.
 import { existsSync } from "node:fs"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { rowsOfPr } from "../../../../../modules/work-board/pr-rows.ts"
 import { LockTimeout } from "../../../../../modules/file-lock.ts"
-import { unmatchedMerge, unmatchedResolved as resolved } from "../../core/board.ts"
+import { prNumbers, unmatchedMerge, unmatchedResolved as resolved } from "../../core/board.ts"
 import { parseEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
-import type { BoardStep } from "../../core/board.ts"
+import type { BoardItem, BoardStep } from "../../core/board.ts"
 import { stepPrs } from "./board-ops.ts"
 import { savedText, withLongStateLock, withStateLock } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
@@ -61,13 +63,19 @@ export function unmatchedRecords(repo: string): BoardUnmatched["items"] {
   return access(repo, false, (data) => data.items) ?? {}
 }
 
-function followLinks(repo: string): FollowState["prs"] {
+export function followLinks(repo: string): FollowState["prs"] {
   try {
     return peekFollowState(repo).prs
   } catch (e) {
     console.error(`board-unmatched: 연결 기록을 읽지 못해 제외한 PR 을 확인하지 못했다: ${(e as Error).message.replace(/\s+/g, " ")}`)
     return {}
   }
+}
+// 이 항목에서 제외한 PR(orch board ignore). 보드 맞추기와 머지 마무리가 반영할 PR 과 남은 PR 에서 뺀다. links 는 followLinks 의 값이다.
+// 되돌린 PR(auto-undone)은 그 칸의 규칙을 따르고, 제외한 뒤에 사람이 PR 줄에 건 PR 은 그 항목의 PR 이라 넣지 않는다
+export function ignoredPrs(repo: string, item: BoardItem, links = followLinks(repo)): Set<string> {
+  const undone = prNumbers(item["auto-undone"])
+  return new Set(Object.keys(links[item.id] ?? {}).filter((pr) => isIgnored(links, item.id, pr) && !undone.has(pr) && rowsOfPr(item, "", Number(pr)).length === 0))
 }
 const isIgnored = (links: FollowState["prs"], id: string, pr: string): boolean => links[id]?.[pr]?.state === "ignored"
 
@@ -107,8 +115,8 @@ export function clearUnmatched(repo: string, id: string, pr: string): void {
 }
 
 // 목록은 잠금 밖에서 얻는다. 조회 실패한 항목(undefined)은 기록을 보존하고 없는 항목(null)은 지운다.
-// stillUnpicked 는 PR 줄을 고를 근거가 아직 없는지다. 그 기록은 단계가 모두 끝나도 이것으로만 지운다
-export function pruneUnmatched(repo: string, rows: Map<string, BoardStep[] | null | undefined>, stillUnpicked: (id: string, pr: string) => boolean = () => true): void {
+// stillUnpicked 는 PR 줄을 고를 근거가 아직 없는지다. 그 기록은 단계가 모두 끝나도 이것으로만 지운다. sent 는 그 기록을 이미 알렸는지다
+export function pruneUnmatched(repo: string, rows: Map<string, BoardStep[] | null | undefined>, stillUnpicked: (id: string, pr: string, sent: boolean) => boolean = () => true): void {
   if (!fileOf(repo).read(existsSync)) return
   access(repo, true, (data) => {
     const links = followLinks(repo)
@@ -117,7 +125,7 @@ export function pruneUnmatched(repo: string, rows: Map<string, BoardStep[] | nul
       const steps = rows.get(id)
       if (steps === undefined) continue
       for (const [pr, entry] of Object.entries(records)) {
-        if (steps === null || isIgnored(links, id, pr) || (entry.unpicked ? !stillUnpicked(id, pr) : unmatchedResolved(steps, pr))) delete records[pr]
+        if (steps === null || isIgnored(links, id, pr) || (entry.unpicked ? !stillUnpicked(id, pr, entry.notified !== null) : unmatchedResolved(steps, pr))) delete records[pr]
       }
       if (Object.keys(records).length === 0) delete data.items[id]
     }
