@@ -1,0 +1,25 @@
+{
+  "name": "orphan-other-repos",
+  "description": "루프가 꺼진 저장소의 주인 없는 워크트리와 브랜치를 판정하고 기록하고 알린다",
+  "pr_scope": "REQ8 가운데 판정, 지울 예정 기록, 남은 작업 알림을 완성한다. 아무것도 지우지 않는다.",
+  "deferred": [
+    {
+      "what": "루프 없는 저장소의 자동 삭제와 지운 뒤의 ORPHAN-REMOVED 알림, 삭제 기한 옵션",
+      "why": "스펙 DECISION6 이 자동 삭제를 마지막 PR 로 정했다",
+      "after": "이 PR 을 머지하고 3일 이상 지울 예정 기록을 확인한다"
+    }
+  ],
+  "status": "pending",
+  "created_at": "2026-12-24",
+  "spec": "docs/features/orch/orphan-cleanup/spec.md",
+  "design": "docs/features/orch/orphan-cleanup/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": ["REQ8"],
+  "total_phases": 3,
+  "current_phase": 1,
+  "phases": [
+    { "number": 1, "file": "phase-01.md", "execution_profile": "deep", "requirements": ["REQ8"] },
+    { "number": 2, "file": "phase-02.md", "execution_profile": "deep", "requirements": ["REQ8"] },
+    { "number": 3, "file": "phase-03.md", "execution_profile": "deep", "requirements": ["REQ8"] }
+  ]
+}
