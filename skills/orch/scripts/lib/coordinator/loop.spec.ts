@@ -187,6 +187,30 @@ describe("loopStatus", () => {
       assert.equal(isLoopProcess(1001, { repo, since: at - 3_600_000 }), false)
     }))
 
+  test("잠금보다 늦게 시작한 것으로 보여도 loop.json 의 pid 가 같고 alive_at 이 시작 뒤면 산 루프다. 다른 pid, 시작 전의 alive_at, 다른 저장소는 아니다", (t) =>
+    faked(() => {
+      const other = join(tmp, "other")
+      for (const dir of [other, repo]) mkdirSync(join(dir, ".git"), { recursive: true })
+      const started = "Sun Oct 25 10:00:00 2026"
+      const at = Date.parse(`${started} UTC`)
+      const row = (dir: string) => `${started} node /x/orch-loop.ts --repo ${dir} --foreground`
+      fakeProcesses(t, { 1001: row(repo), 1002: row(other) })
+      const judge = (pid: number, fields: Record<string, unknown>) => {
+        writeState(fields)
+        return isLoopProcess(pid, { repo, since: at - 3_600_000 })
+      }
+      const after = new Date(at + 1_000).toISOString()
+      assert.deepEqual(
+        [
+          judge(1001, { pid: 1001, alive_at: after }),
+          judge(1001, { pid: 1003, alive_at: after }),
+          judge(1001, { pid: 1001, alive_at: new Date(at - 1_000).toISOString() }),
+          judge(1002, { pid: 1002, alive_at: after }),
+        ],
+        [true, false, false, false],
+      )
+    }))
+
   test("앞 루프가 남긴 틱은 이 저장소의 --tick 만 고른다", () =>
     faked(() => {
       const other = join(tmp, "other")

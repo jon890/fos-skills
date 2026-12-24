@@ -268,7 +268,7 @@ export function loopRuns(place: Place): boolean {
   const { pid, since } = readState(place, (state) => ({ pid: holderOf(state.at("loop.lock")), since: modifiedAt(state.at("loop.lock")) }))
   // 쥔 쪽을 알 수 없으면 도는 것으로 본다
   if (pid === null || pid === "?") return pid !== null
-  return pid !== process.pid && isLoopProcess(pid, { repo: place.repo, since }) !== false
+  return pid !== process.pid && isLoopProcess(pid, { ...place, since }) !== false
 }
 
 export type RunMove = { to: Layout; trash: string; handedOver?: readonly string[] }
@@ -286,7 +286,7 @@ export function moveWhenIdle(place: Place, options: RunMove, look: () => Process
   const takes: [string, () => Lock | null][] = [
     ["다른 세션이 상주 루프를 넘겨받는 중이다", () => takePidLock(place, "takeover.lock", holderAlive)],
     ["다른 세션이 상주 루프에 Run 을 등록하는 중이다", () => takePidLock(place, "loop-runs.lock", holderAlive)],
-    ["상주 루프가 돈다", () => takePidLock(place, "loop.lock", (pid, since) => isLoopProcess(pid, { repo: place.repo, since }) !== false)],
+    ["상주 루프가 돈다", () => takePidLock(place, "loop.lock", (pid, since) => isLoopProcess(pid, { ...place, since }) !== false)],
     ["머지 큐가 돈다", () => takeQueueLock(place)],
   ]
   try {

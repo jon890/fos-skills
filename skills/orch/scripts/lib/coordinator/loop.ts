@@ -34,7 +34,8 @@
 //   of 로 저장소와 시각(잠금을 만든 시각이나 loop.json 의 started_at)을 주면 pid 를 다시 받은 다른 루프도 제외한다. 다른 저장소의 루프에
 //   종료 신호를 보내거나 그 루프 때문에 이 저장소의 잠금이 막히지 않게 하려는 것이다. 아래 둘은 false 다.
 //     명령줄의 --repo 가 다른 저장소다. --repo 가 없거나 상대경로이거나 없는 폴더이거나 git 이 저장소를 찾지 못하면 저장소를 알 수 없어 이 이유로 제외하지 않는다
-//     프로세스가 그 시각보다 START_SLACK_MS 넘게 늦게 시작했다
+//     프로세스가 그 시각보다 START_SLACK_MS 넘게 늦게 시작했다. 다만 loop.json 의 pid 가 같고 alive_at 이 프로세스의 시작보다 늦으면 그 프로세스가
+//       쓴 것이라 루프로 본다. 옛 버전은 자기 pid 의 옛 잠금을 이어받아도 시각을 새로 쓰지 않고, 시계가 앞으로 맞춰지면 시작 시각이 잠금보다 늦어진다
 //
 
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
@@ -180,11 +181,13 @@ export function isLoopProcess(pid: number, of?: LoopOwner): boolean | null {
   if (of === undefined) return true
   if (ofOtherRepo(command, of.repo)) return false
   const started = row && startMs(row[1])
-  return started === null || started <= of.since + START_SLACK_MS
+  if (started === null || started <= of.since + START_SLACK_MS) return true
+  const state = readLoop(of.repo, of.dir)
+  return Number(state?.pid) === pid && Date.parse(state?.alive_at ?? "") >= started
 }
 
-// 이 저장소의 루프인지 볼 때 비교할 값. since 는 그 루프가 이미 떠 있던 시각(epoch ms)이고, 모르면 NaN 이다
-export type LoopOwner = { repo: string; since: number }
+// 이 저장소의 루프인지 볼 때 비교할 값. since 는 그 루프가 이미 떠 있던 시각(epoch ms)이고, 모르면 NaN 이다. dir 은 ORCH_DIR 대신 쓸 값이다
+export type LoopOwner = { repo: string; since: number; dir?: string }
 
 // main 이 실제 주 checkout 인지. mainCheckout 은 git 이 저장소를 찾지 못하면(워크트리의 .git 만 지워졌거나 git 이 잠깐 실패했을 때) 받은 폴더를 그대로 낸다.
 // 주 checkout 의 .git 은 폴더이고 연결된 워크트리의 .git 은 파일이다

@@ -4,7 +4,8 @@
 // 그 끝을 어떻게 판정하는지(closedOutcome, spawnFailed)와 실행기가 결과를 어떻게 읽는지만 본다.
 
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { delimiter, join, sep } from "node:path"
 import { after, before, describe } from "node:test"
@@ -486,15 +487,34 @@ describe("잠금", () => {
     assert.deepEqual(readdirSync(dir), [], "처음 읽은 죽은 잠금이 지워지지 않았다")
   })
 
-  test("내용이 같아도 판정에 쓴 수정 시각과 다르면 같은 pid 의 새 주인이 쥔 잠금이라 되돌린다", () => {
+  test("내용이 같아도 판정에 쓴 수정 시각과 다르면 같은 pid 의 새 주인이 쥔 잠금이라, 떼어 내기 전이면 건드리지 않고 떼어 낸 뒤면 되돌린다", (t) => {
     const repo = makeRepo()
     const lock = lockFile(repo, "tick")
     mkdirSync(join(lock, ".."), { recursive: true })
     writeFileSync(lock, "424242")
     const now = statSync(lock).mtimeMs
-    assert.equal(reclaim(lock, "424242", now - 60_000), "wait")
-    assert.deepEqual([readFileSync(lock, "utf8"), statSync(lock).mtimeMs], ["424242", now])
-    assert.equal(reclaim(lock, "424242", now), "retry")
+    const rename = fs.renameSync
+    let before = () => {}
+    const mocked = t.mock.method(fs, "renameSync", (from: string, to: string) => {
+      before()
+      rename(from, to)
+    })
+    syncBuiltinESMExports()
+    try {
+      // 판정하는 사이 새 주인이 시각을 새로 썼다. 떼어 내지 않고 처음부터 판정하게 한다
+      assert.equal(reclaim(lock, "424242", now - 60_000), "retry")
+      assert.equal(mocked.mock.callCount(), 0, "새 주인의 잠금을 떼어 냈다")
+      // 마지막 확인과 떼어 내기 사이에 새 주인이 시각을 새로 썼다
+      const renewed = new Date(now + 60_000)
+      before = () => utimesSync(lock, renewed, renewed)
+      assert.equal(reclaim(lock, "424242", now), "wait")
+      assert.deepEqual([readFileSync(lock, "utf8"), statSync(lock).mtimeMs], ["424242", renewed.getTime()])
+      before = () => {}
+      assert.equal(reclaim(lock, "424242", renewed.getTime()), "retry")
+    } finally {
+      mocked.mock.restore()
+      syncBuiltinESMExports()
+    }
     assert.equal(existsSync(lock), false)
   })
 

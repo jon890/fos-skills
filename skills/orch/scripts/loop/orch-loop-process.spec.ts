@@ -307,6 +307,76 @@ describe("다시 쓰인 pid 의 잠금", () => {
     assert.match(done.stdout, /^LOOP-STARTED /m)
   })
 
+  // 가짜 ps 의 시작 시각보다 앞선 잠금과, 그 뒤에 갱신된 loop.json 을 둔다. 옛 버전이 자기 pid 의 옛 잠금을 이어받았거나 시계가 앞으로 맞춰진 때다
+  function freshLoopOldLock(pid: number): string {
+    loopIn(pid, repo)
+    write(orchFile("state", "loop.json"), JSON.stringify({ pid, run: "r", runs: ["r"], repo, started_at: BEFORE.toISOString(), alive_at: AFTER.toISOString() }))
+    return lockAt("loop.lock", pid, BEFORE)
+  }
+
+  test("잠금보다 늦게 시작한 것으로 보여도 loop.json 을 갱신하고 있는 루프의 잠금은 빼앗지 않는다", async () => {
+    const lock = freshLoopOldLock(910_001)
+    const done = await loop(["--run", "r", "--foreground", "--once"])
+    assert.equal(done.code, 4, done.stdout + done.stderr)
+    assert.equal(readFileSync(lock, "utf8"), "910001")
+  })
+
+  test("잠금보다 늦게 시작한 것으로 보여도 loop.json 을 갱신하고 있는 루프에는 --stop 이 TERM 을 보낸다", async () => {
+    freshLoopOldLock(910_001)
+    const done = await loop(["--stop", "--all", "--force"])
+    assert.doesNotMatch(done.stdout, /LOOP-NOT-RUNNING/)
+    assert.deepEqual(world.signals(910_001), ["SIGTERM"])
+  })
+
+  // 셋 이상이 함께 시작할 때 이 루프가 얻은 잠금을 둘째가 떼어 내고, 되돌리기 전에 셋째가 새로 만든 것이다
+  test("잠금을 얻은 뒤 첫 틱 전에 다른 루프가 잠금을 쥐었으면, 틱을 돌지 않고 그 잠금을 둔 채 4 로 끝난다", async () => {
+    loopIn(910_001, repo)
+    const lock = orchFile("state", "loop.lock")
+    const ps = world.ps.bind(world)
+    // 앞 루프의 틱을 찾는 목록 조회는 잠금을 얻은 뒤, 첫 틱 앞에 있다
+    world.ps = (args) => {
+      if (!args.includes("-p") && existsSync(lock)) write(lock, "910001")
+      return ps(args)
+    }
+    let ticks = 0
+    const done = await loop(["--run", "r", "--foreground", "--once"], {}, async () => {
+      ticks++
+      return { code: 0, stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors: {} })}\n`, stderr: "", timedOut: false }
+    })
+    assert.deepEqual([done.code, ticks, readFileSync(lock, "utf8")], [4, 0, "910001"], done.stdout + done.stderr)
+  })
+
+  test("도는 동안 잠금을 다른 루프에 잃으면 loop.json 을 덮지 않고, 다음 틱을 돌지 않고 4 로 끝난다", async () => {
+    config({ pipeline: { tick_sec: 1 } })
+    loopIn(910_001, repo)
+    const lock = orchFile("state", "loop.lock")
+    const theirs = { pid: 910_001, run: "r", runs: ["r"], repo, started_at: AFTER.toISOString(), alive_at: AFTER.toISOString() }
+    let ticks = 0
+    const done = await loop(["--run", "r", "--foreground"], {}, async () => {
+      // 고치기 전 코드에서는 끝나지 않으므로 셋째 틱에서 등록을 빼 끝낸다
+      if (++ticks > 2) rmSync(orchFile("state", "loop-runs"), { recursive: true, force: true })
+      write(lock, "910001")
+      write(orchFile("state", "loop.json"), JSON.stringify(theirs))
+      return { code: 0, stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors: {} })}\n`, stderr: "", timedOut: false }
+    })
+    assert.deepEqual([done.code, ticks, readFileSync(lock, "utf8")], [4, 1, "910001"], done.stdout + done.stderr)
+    assert.deepEqual(loopState(), theirs)
+  })
+
+  test("도는 동안 잠금 파일이 없어지면 다시 만들고 계속 돈다", async () => {
+    config({ pipeline: { tick_sec: 1 } })
+    const lock = orchFile("state", "loop.lock")
+    const held: string[] = []
+    const done = await loop(["--run", "r", "--foreground"], {}, async () => {
+      held.push(readFileSync(lock, "utf8"))
+      if (held.length === 2) rmSync(orchFile("state", "loop-runs"), { recursive: true, force: true })
+      else rmSync(lock)
+      return { code: 0, stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors: {} })}\n`, stderr: "", timedOut: false }
+    })
+    assert.equal(done.code, 0, done.stdout + done.stderr)
+    assert.deepEqual(held, [String(process.pid), String(process.pid)])
+  })
+
   test("--stop 은 loop.json 의 pid 를 다른 저장소의 루프가 받았으면 TERM 을 보내지 않는다", async () => {
     const other = otherRepo()
     loopIn(910_001, other)

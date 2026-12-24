@@ -11,6 +11,7 @@
 //     시작 시각을 안에 적으면 두 버전이 함께 도는 동안 루프가 둘이 된다. 쥔 쪽은 잠금을 만들기 전에 시작했으므로 파일의 수정 시각과 비교한다.
 //     옛 버전이 만든 잠금도 같은 방법으로 읽는다.
 //     살아 있는 루프가 쥐고 있으면 LOOP-RUNNING 과 4 다.
+//     루프는 틱마다 시작하기 전에 잠금이 아직 자기 것인지 다시 본다. 다른 루프가 쥐었으면 틱을 돌지 않고 같은 줄과 4 로 끝나고, 없어졌으면 다시 만든다.
 //     넘겨받기 모드의 새 루프는 옛 pid 가 자기 pid 로 바뀔 때까지 기다리고 자기 pid 면 잠금을 얻는다(ADR-032).
 //     --start 는 loopStatus 와 이 잠금을 함께 본다.
 //
@@ -1218,11 +1219,12 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     if (found.ok) for (const pid of found.pids) log(`WAITER-LEFT ${pid}: 옛 대기를 직접 종료한다: kill ${pid}`)
   }
   const lock = lockFile(ctx.repo)
-  const holder = await takeLock(lock, ctx.repo, handover?.from ?? null)
-  if (holder !== null) {
+  const lostTo = (holder: number): number => {
     log(`LOOP-RUNNING ${holder} run=${runOf(readLoop(ctx.repo), holder)}`)
     return 4
   }
+  const holder = await takeLock(lock, ctx.repo, handover?.from ?? null)
+  if (holder !== null) return lostTo(holder)
   process.on("exit", () => releaseLock(lock))
   // 플러그인 갱신으로 새 번들의 루프가 뜨면 진입점을 거치지 않는다. 이 번들의 기본값으로 설정 참고 파일을 맞춘다(실패해도 루프는 돈다)
   refreshInChild(ctx.repo, fileURLToPath(new URL("..", import.meta.url)))
@@ -1235,6 +1237,11 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   // 이 쓰기 전의 stderr(설정 오류로 2 로 끝나는 경우)는 부모가 handover.err 에서 읽는다. 그 뒤로는 캡처 파일에 쓰지 않는다.
   if (handover) releaseHandoverStderr()
   if (runs.length === 0 && !ctx.run) log("경고: Run id 가 없어 질문 확인을 건너뛴다. --run 이나 finish.run 으로 준다")
+  // 잠금을 다른 루프에 잃었으면 그 루프의 loop.json 을 덮지 않는다. 루프는 다음 틱 앞에서 끝난다
+  const save = () => {
+    const owner = lockPid(lock)
+    if (Number.isNaN(owner) || owner === process.pid) writeLoop(ctx.repo, state)
+  }
   let timer: ReturnType<typeof setInterval> | null = null
   const stopTimer = () => {
     if (timer !== null) clearInterval(timer)
@@ -1247,7 +1254,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       if (missingRepo(ctx.repo)) return
       state.alive_at = iso()
       try {
-        writeLoop(ctx.repo, state)
+        save()
       } catch (e) {
         log(`orch-loop: loop.json 에 alive_at 을 쓰지 못했다: ${oneLine(e)}`)
       }
@@ -1292,7 +1299,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         state.errors[key] = reason
         dropStaleErrors(state.errors, runs, state.run)
         if (missingRepo(ctx.repo)) return
-        writeLoop(ctx.repo, state)
+        save()
       })
       .catch((e) => log(`orch-loop: 느린 틱을 마무리하지 못했다: ${oneLine(e)}`))
       .finally(() => {
@@ -1303,6 +1310,12 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     if (!handover) await waitOldTicks(ctx.repo)
     for (let n = 1; ; n++) {
       if (missingRepo(ctx.repo)) return signalCode(stopping() ?? "SIGTERM")
+      // 루프 셋 이상이 함께 시작하면 얻은 잠금을 다른 루프가 회수하고 셋째가 새로 만들 수 있다(머리 주석의 「한 저장소에 하나」)
+      const owner = await takeLock(lock, ctx.repo)
+      if (owner !== null) {
+        if (slow) await exitScope().hooks.stopChildren("SIGTERM", TICK_STOP_GRACE_MS)
+        return lostTo(owner)
+      }
       runs = registeredRuns(ctx.repo).map((entry) => entry.run)
       if (hadRuns && runs.length === 0) {
         if (slow) await slow
@@ -1410,7 +1423,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       dropStaleErrors(state.errors, runs, state.run)
       if (missingRepo(ctx.repo)) return signalCode(stopping() ?? "SIGTERM")
       state.alive_at = iso()
-      writeLoop(ctx.repo, state)
+      save()
       if (once) return 0
       const next = decide({ ...update, now: Date.now(), busy: update.target ? busyReason(ctx.repo) : null, lastCode: done.code })
       if (next.kind === "wait" && next.reason !== update.waitReason) {
