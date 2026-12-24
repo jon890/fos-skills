@@ -308,6 +308,25 @@ for (const [name, send] of Object.entries(unsure)) {
   }
 }
 
+// nonce 가 같아도 다른 카드, 다른 버전, 다른 누름의 신호와 다른 곳에서 온 글은 이번 신호로 보지 않는다
+const payloadWith = (over: Record<string, unknown>) => JSON.stringify({ ...JSON.parse(String(signalOf().payload)), ...over })
+const notThisPress: Record<string, () => string> = {
+  "다른 버전의 신호만 있으면": () => envelope({ messages: [signalOf({ payload: payloadWith({ version: 2 }) }), signalOf({ subject: "APPROVED demo 2" })] }),
+  "다른 대기의 신호만 있으면": () => envelope({ messages: [signalOf({ payload: payloadWith({ id: "other" }) }), signalOf({ subject: "APPROVED other 1" })] }),
+  "다른 누름의 신호만 있으면": () => envelope({ messages: [signalOf({ payload: payloadWith({ action: "revise" }) }), signalOf({ subject: "REVISE demo 1" })] }),
+  "보드가 보내지 않은 글만 있으면": () => envelope({ messages: [signalOf({ payload: payloadWith({ source: "worker" }) }), signalOf({ payload: null })] }),
+  "메일함을 읽지 못하면": () => JSON.stringify({ ok: false, error: { code: "runtime_unavailable" } }),
+}
+for (const [name, inbox] of Object.entries(notThisPress)) {
+  test(`recordPress: 승인 전송이 시간 초과하고 ${name} 승인으로 남기지 않고 다시 연다`, async () => {
+    await withRepo("term_coord", [{ args: ["send"], code: 1, timedOut: true }, { args: ["inbox", "--full"], stdout: inbox }, { stdout: workers() }], async (f) => {
+      const out = await recordPress(f.root, { id: "demo", version: 1, action: "approve", note: null, origin: "person" })
+      assert.match(out.ok ? "" : out.reason, /신호를 보내지 못했어요/)
+      assert.deepEqual([f.read().entries[0].state, f.read().entries[0].press], ["open", null])
+    })
+  })
+}
+
 test("recordPress: Orca 가 거부한 승인은 메일함을 찾지 않고 되돌린다", async () => {
   await withRepo("term_coord", rulesFor({ stdout: refused }), async (f) => {
     const out = await recordPress(f.root, { id: "demo", version: 1, action: "approve", note: null, origin: "person" })
