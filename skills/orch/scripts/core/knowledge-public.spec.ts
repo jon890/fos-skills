@@ -11,6 +11,7 @@ import {
   docPath,
   isPublicDelivery,
   keyOfPath,
+  linkProblems,
   mergeDoc,
   parseDoc,
   parseEvidence,
@@ -95,7 +96,9 @@ test("가짜 민감값은 값 없이 사유만 남기고 막는다", () => {
     [{ context: ['review_model = "fake-model" 로 둔다'] }, "설정 값"],
     [{ evidence: ["https://fake:pw@example.com/docs"] }, "URL 인증 정보"],
     [{ evidence: ["http://example.com/docs"] }, "비공개 목적지"],
-    [{ evidence: ["https://localhost/docs"] }, "사내 주소"],
+    [{ evidence: ["https://localhost/docs"] }, "비공개 목적지"],
+    [{ evidence: ["https://127.0.0.1/docs"] }, "비공개 목적지"],
+    [{ evidence: ["https://wiki.lan/docs"] }, "사내 주소"],
     [{ evidence: ["https://example.com/docs?token=abc"] }, "비밀값 꼴(password)"],
     [{ evidence: [] }, "근거 없음"],
     [{ evidence: ["동료에게 들었다"] }, "근거 꼴"],
@@ -173,7 +176,7 @@ test("후보 결과는 보내는 쪽 회신 꼴의 넘김, 뺌, 미반영 줄로
 
 test("사설 IPv6 접두로 시작하는 공개 도메인은 사내 주소가 아니다", () => {
   for (const host of ["fcm.googleapis.com", "fd.io", "fe80.example.com"]) assert.equal(privateHost(host), false, host)
-  for (const host of ["[fd00::1]", "fc00::1", "[fe80::1]", "::1"]) assert.equal(privateHost(host), true, host)
+  for (const host of ["[fd00::1]", "fc00::1", "[fe80::1]", "[febf::1]"]) assert.equal(privateHost(host), true, host)
 })
 
 test("본문에 주소 없이 적은 사설 IP 와 사내 도메인도 막고, 공개 IP 와 버전 글은 막지 않는다", () => {
@@ -190,4 +193,115 @@ test("본문에 주소 없이 적은 사설 IP 와 사내 도메인도 막고, �
   ])
     assert.deepEqual(textProblems(text), ["사내 주소"], text)
   for (const text of ["서버 172.32.0.1 이다", "공개 DNS 8.8.8.8 이다", "버전 0.1.2.3 이다", "100.128.0.1 이다", "user.home 속성을 읽는다"]) assert.deepEqual(textProblems(text), [], text)
+})
+
+// 주소는 모두 지어낸 값이다. 같은 표를 본문, 링크, 코드 블록 자리에 넣어 세 자리가 같은 규칙을 쓰는지 본다
+const BLOCKED_HOSTS = [
+  "10.1.2.3",
+  "172.16.3.4",
+  "172.31.255.254",
+  "192.168.7.8",
+  "169.254.10.1",
+  "100.64.0.1",
+  "100.127.255.254",
+  "fc00::1",
+  "fd12:3456::1",
+  "fe80::1",
+  "febf::1",
+  "wiki.lan",
+  "WIKI.LAN",
+  "printer.local",
+  "api.internal",
+  "hr.intranet",
+  "git.corp",
+  "nas.home.arpa",
+]
+const ALLOWED_HOSTS = [
+  "127.0.0.1",
+  "localhost",
+  "0.0.0.0",
+  "::1",
+  "192.0.2.1",
+  "198.51.100.7",
+  "203.0.113.9",
+  "example.com",
+  "172.15.0.1",
+  "172.32.0.1",
+  "100.63.255.255",
+  "100.128.0.1",
+  "169.253.1.1",
+  "192.169.1.1",
+  "11.0.0.1",
+  "2001:db8::1",
+  "fec0::1",
+  "wiki.lan.example.com",
+]
+const inUrl = (host: string) => (host.includes(":") ? `[${host}]` : host)
+const PLACES: Array<[string, (host: string) => string[]]> = [
+  ["본문", (host) => textProblems(`서버 ${host} 에서 확인한다`)],
+  ["본문의 조사", (host) => textProblems(`${host}를 연다`)],
+  ["본문의 문장 끝", (host) => textProblems(`주소는 ${host}.`)],
+  ["본문의 이름표", (host) => textProblems(`주소:${host}: 설명`)],
+  ["본문 링크", (host) => textProblems(`https://${inUrl(host)}/docs 를 연다`)],
+  ["본문 링크의 포트와 조사", (host) => textProblems(`https://${inUrl(host)}:8443를 연다`)],
+  ["마크다운 링크", (host) => textProblems(`[안내](https://${inUrl(host)}/docs)를 연다`)],
+  ["근거 링크", (host) => linkProblems(`https://${inUrl(host)}/docs`).filter((p) => p !== "비공개 목적지")],
+  ["인라인 코드", (host) => textProblems(`\`${host}\` 를 쓴다`)],
+  ["인라인 코드의 링크", (host) => textProblems(`\`https://${inUrl(host)}:8443\` 를 쓴다`)],
+  [
+    "코드 블록",
+    (host) => {
+      const verdict = checkText(["```bash", `curl https://${inUrl(host)}:8443`, `ping ${host}`, "```"].join("\n"))
+      return verdict.verdict === "pass" ? [] : verdict.reasons
+    },
+  ],
+]
+
+for (const [place, problems] of PLACES) {
+  test(`${place} 자리에서 밖에서 접속할 수 없는 주소를 막고 나머지는 통과시킨다`, () => {
+    for (const host of BLOCKED_HOSTS) assert.deepEqual(problems(host), ["사내 주소"], host)
+    for (const host of ALLOWED_HOSTS) assert.deepEqual(problems(host), [], host)
+  })
+}
+
+test("버전 번호, 파일 이름, 속성 이름은 사내 주소로 보지 않는다", () => {
+  for (const text of [
+    "버전 10.1.2.3 을 쓴다",
+    "버전은 10.1.2.3 이다",
+    "version: 10.1.2.3",
+    "v10.1.2.3 을 쓴다",
+    "10.1.2.3 버전을 쓴다",
+    "1.10.1.2.3 을 쓴다",
+    "settings.local.json 을 고친다",
+    "`.claude/settings.local.json` 을 고친다",
+    "CLAUDE.local.md 를 읽는다",
+    "`.env.local` 을 만든다",
+    "~/.local/bin 에 둔다",
+    "user.home 속성을 읽는다",
+    "시각은 12:30:45 이다",
+    "http://localhost:3000 을 연다",
+    "`http://127.0.0.1:8080/health` 를 부른다",
+  ])
+    assert.deepEqual(textProblems(text), [], text)
+})
+
+test("표준 사설 대역 자체의 설명은 통과시키고 더 잘게 나눈 대역과 다른 꼴로 적은 주소는 막는다", () => {
+  for (const range of ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "fc00::/7", "fe80::/10"]) {
+    for (const text of [`${range} 는 사설 대역이다`, `\`${range}\`은 밖에서 접속할 수 없다`]) assert.deepEqual(textProblems(text), [], text)
+  }
+  for (const text of [
+    "10.20.0.0/16 을 쓴다",
+    "10.0.0.0/24 를 쓴다",
+    "10.0.0.0 을 쓴다",
+    "fd12:3456::/48 을 쓴다",
+    "10.0.0.0/8 안의 10.1.2.3 이다",
+    "10.1.2.3-10.1.2.9 를 쓴다",
+    "deploy@10.1.2.3 에 접속한다",
+    "`*.wiki.corp` 를 쓴다",
+    "fe80::1%en0 이다",
+    "::ffff:10.1.2.3 이다",
+  ])
+    assert.deepEqual(textProblems(text), ["사내 주소"], text)
+  // URL 은 같은 주소를 숫자 하나, 이름 끝의 점, IPv4 를 담은 IPv6 로도 받는다
+  for (const url of ["https://2886730500/", "https://wiki.lan./", "https://[::ffff:10.1.2.3]/", "https://wiki/", "https://nas.home/"]) assert.deepEqual(linkProblems(url), ["사내 주소"], url)
 })
