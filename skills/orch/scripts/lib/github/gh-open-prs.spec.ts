@@ -184,3 +184,54 @@ test("틱 안에서 캐시를 끈 열린 PR 조회 여럿은 틱 시작 뒤에 �
   assert.deepEqual(await invoke(fake, repo, env, heads, true), { ok: true, data: [{ number: 99 }] })
   assert.deepEqual(fake.calls, [openPrSnapshotArgs, openPrSnapshotArgs, merged, heads], "틱 안에서는 공유 목록을 한 번만 다시 받아야 한다")
 })
+
+// gh pr list 는 PR 마다 체크를 100개까지만 주고 gh pr view 는 모두 준다
+function checkServer(total: number, view?: (args: string[]) => string): Fake {
+  const checks = Array.from({ length: total }, (_, i) => ({ __typename: "CheckRun", name: `check-${i}`, status: "COMPLETED", conclusion: i === 100 ? "FAILURE" : "SUCCESS" }))
+  const facts = (number: number, count: number) => ({ ...row(number, `b${number}`, "main"), headRefOid: "old", statusCheckRollup: number === 2 ? checks.slice(0, count) : [] })
+  const pick = (value: Record<string, unknown>, args: string[]) => Object.fromEntries((args.at(-1) ?? "").split(",").map((field) => [field, value[field]]))
+  return {
+    calls: [],
+    answer: (args) =>
+      args[1] === "list" ? JSON.stringify([facts(2, 100), facts(1, 0)].map((one) => pick(one, args))) : (view?.(args) ?? JSON.stringify({ headRefOid: "new", statusCheckRollup: checks })),
+  }
+}
+const cacheEnv = (repo: string) => ({ ORCH_DIR: join(repo, ".orch"), ORCH_MACHINE_DIR: join(repo, "machine"), ORCH_GH_CACHE: "1", ORCH_GH_CACHE_TTL_SECONDS: undefined })
+const VIEW = ["pr", "view", "2", "--json", "statusCheckRollup,headRefOid"]
+type Row = { number: number; headRefOid?: string; statusCheckRollup: { conclusion: string }[] }
+
+test("열린 PR 목록의 체크가 100개에서 잘리면 그 PR 의 체크를 모두 다시 읽어 뒤쪽 실패를 놓치지 않는다", async (t) => {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "orch-open-prs-checks-")))
+  t.after(() => rmSync(repo, { force: true, recursive: true }))
+  const args = ["pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefOid,statusCheckRollup"]
+  // 공유 목록, 틱 안의 새 조회, 틱 밖의 새 조회(원래 인자)
+  for (const [name, fresh, inTick, list] of [
+    ["shared", false, false, openPrSnapshotArgs],
+    ["tick", true, true, openPrSnapshotArgs],
+    ["direct", true, false, args],
+  ] as const) {
+    const fake = checkServer(101)
+    const got = (await invoke(fake, repo, cacheEnv(join(repo, name)), [...args], fresh, inTick)) as { ok: boolean; data: Row[] }
+    assert.equal(got.ok, true, name)
+    assert.deepEqual(fake.calls, [list, VIEW], name)
+    // 다시 읽은 체크는 그 응답의 HEAD 것이다
+    assert.equal(got.data[0].headRefOid, "new", name)
+    assert.equal(got.data[0].statusCheckRollup.length, 101, name)
+    assert.equal(got.data[0].statusCheckRollup.at(-1)?.conclusion, "FAILURE", name)
+    assert.deepEqual(got.data[1], { number: 1, headRefOid: "old", statusCheckRollup: [] }, name)
+  }
+})
+
+test("잘리지 않은 체크와 체크를 묻지 않은 조회는 다시 읽지 않고, 다시 읽지 못하면 잘린 체크를 돌려주지 않는다", async (t) => {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "orch-open-prs-checks-")))
+  t.after(() => rmSync(repo, { force: true, recursive: true }))
+  const args = ["pr", "list", "--state", "open", "--json", "number,statusCheckRollup"]
+  const few = checkServer(99)
+  assert.equal(((await invoke(few, repo, cacheEnv(join(repo, "few")), args)) as { ok: boolean }).ok, true)
+  assert.deepEqual(few.calls, [openPrSnapshotArgs])
+  const unasked = checkServer(101)
+  assert.deepEqual(await invoke(unasked, repo, cacheEnv(join(repo, "unasked")), ["pr", "list", "--state", "open", "--json", "number"]), { ok: true, data: [{ number: 2 }, { number: 1 }] })
+  assert.deepEqual(unasked.calls, [openPrSnapshotArgs])
+  const broken = checkServer(101, () => "{}")
+  assert.equal(((await invoke(broken, repo, cacheEnv(join(repo, "broken")), args)) as { ok: boolean }).ok, false)
+})

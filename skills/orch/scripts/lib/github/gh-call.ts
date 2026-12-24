@@ -8,7 +8,7 @@ import { run } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
 import { budgetGh, readTtl, repoUrlOnly } from "./gh-budget.ts"
 import type { BudgetOptions } from "./gh-budget.ts"
-import { openPrSelection, openPrSnapshotArgs, openPrSnapshotUse, selectOpenPrs, validOpenPrSnapshot } from "./gh-open-prs.ts"
+import { completeOpenPrChecks, openPrSelection, openPrSnapshotArgs, openPrSnapshotUse, selectOpenPrs, validOpenPrSnapshot } from "./gh-open-prs.ts"
 import { ghTickOffline, ghTickStart, ghTransportFailed, recordGhNetworkResult } from "./gh-tick.ts"
 import { git, mainCheckout } from "../git.ts"
 import { accountKey, headerResetAt, headerResource, machineAccountKey, rateLimitApiReset, rateLimitOutput } from "./gh-rate-limit.ts"
@@ -115,20 +115,22 @@ export function remoteHost(origin: string): string | undefined {
 export function gh(args: string[], opts: GhOptions = {}): GhResult {
   traces.getStore()?.({ args: [...args], opts: { ...opts } })
   const selection = openPrSelection(args)
+  // 체크가 잘린 PR 은 하나씩 다시 읽는다. 목록과 같은 새로움으로 읽되 목록에 준 캐시 열쇠와 TTL 은 넘기지 않는다
+  const complete = (listed: GhResult, viewOpts: GhOptions): GhResult =>
+    selection?.fields.includes("statusCheckRollup") ? completeOpenPrChecks(listed, (args) => ghDirect(args, { ...viewOpts, cacheKey: undefined, ttlSeconds: undefined })) : listed
   const use = selection ? openPrSnapshotUse(args, opts, readTtl(args), opts.cache === false ? ghTickStart() : undefined) : null
   if (selection && use) {
+    const shared: GhOptions = { ...opts, cache: true, ...(use.kind === "tick" ? { freshSince: use.freshSince } : {}) }
     const snapshot = ghDirect(openPrSnapshotArgs, {
-      ...opts,
-      cache: true,
+      ...shared,
       cacheKey: "open-pr-snapshot",
       ttlSeconds: (result) => (validOpenPrSnapshot(result) ? readTtl(openPrSnapshotArgs) : 0),
-      ...(use.kind === "tick" ? { freshSince: use.freshSince } : {}),
     })
     if (snapshot.code !== 0) return snapshot
     const selected = selectOpenPrs(snapshot, selection)
-    if (selected) return selected
+    if (selected) return complete(selected, shared)
   }
-  return ghDirect(args, opts)
+  return complete(ghDirect(args, opts), opts)
 }
 
 // gh 가 기준 저장소를 고를 때 보는 원격 주소, `gh repo set-default` 의 값, 주소를 바꿔 쓰는 insteadOf 설정. upstream 을 더하거나 기준을 바꾸면 달라진다.
