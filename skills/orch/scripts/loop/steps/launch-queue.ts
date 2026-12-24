@@ -25,6 +25,9 @@
 //                  (lib/launch/launched.ts, lib/launch/launch-history.ts)을 따로 보아 빠진 것을 그 행으로 남긴다. 끊긴 원인은 모르므로 종료 코드와 신호를 함께 적는다.
 //                  dispatch 가 없거나 목록을 읽지 못하면, 거부 이유 줄이나 worker-start 실패 줄(START-FAIL)이 있을 때만 실패이고 없으면 LAUNCH-WAIT-UNKNOWN 이다.
 //                  표지가 없으면 worker-start 전에 멈춘 것이라 지금처럼 실패다. 보드 항목 연결은 하지 않는다.
+// 다시 시도        worker-start 를 부르기 전에 띄우기가 LAUNCH-RETRY 줄로 잠깐의 문제라고 알린 실패는 빼지 않고 다음 시각(retry)을 적는다(lib/launch/launch-retry.ts).
+//                  그때까지 이 항목을 건너뛰고 뒤의 항목을 띄운다. 다시 시도할 때마다 알리지 않고, 횟수를 다 쓰면 LAUNCH-WAIT-FAILED 로 한 번 알리고 뺀다.
+//                  cloudOnly 항목은 여기 들지 않고 클라우드 시작의 재시도 규칙을 따른다.
 // 실행 설정        LAUNCH-WAIT-STARTED 는 「실제 실행: agent= model= effort=」 줄을 함께 보낸다. 값을 확인하지 못하면 「모름」 이다.
 // 알림 방식        LAUNCH-WAIT-LONG 과 LAUNCH-WAIT-STARTED 는 DIGEST 로 모으고(lib/coordinator/notice-digest.ts), 실패와 결과 모름은 바로 보낸다.
 // 클라우드         중단된 클라우드 시작을 맥 재시도보다 먼저 복구하고, 표시한 항목도 맥 재시도보다 먼저 시작한다(lib/cloud/dispatch.ts). 정리를 기다려 미룬
@@ -61,6 +64,7 @@ import {
   waitsForMac,
   type LaunchWait,
 } from "../../lib/launch/launch-queue.ts"
+import { LAUNCH_RETRY, limitWaiting, nextRetry, readRetry, retryText, retryWaiting } from "../../lib/launch/launch-retry.ts"
 import { reconcileWaitingAssignments, recoverAssignment } from "../../lib/launch/work-assignment.ts"
 import { readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
 import { TURN_BUSY_MS } from "../../lib/machine/launch-turn.ts"
@@ -104,10 +108,21 @@ const PRIVATE_KEY = SECRET_PATTERNS.filter((row) => row.name === "private-key")
 
 // 비밀값 꼴이 든 줄을 가린 전체 출력. 꼴 찾기는 값의 범위를 알려 주지 않아 줄째 가린다.
 // 개인 키와, 줄을 이어야 걸리는 꼴(낱말과 값이 다른 줄)은 어디까지가 값인지 몰라 전체를 가린다
+// 대기열만 읽는 LAUNCH-RETRY 줄은 뺀다
 function maskedOutput(result: RunResult): string {
-  const output = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join("\n")
-  if (PRIVATE_KEY.some(({ pattern }) => pattern.test(output))) return SECRET_OUTPUT
-  const masked = output
+  return maskText(
+    [result.stdout.trim(), result.stderr.trim()]
+      .filter(Boolean)
+      .join("\n")
+      .split("\n")
+      .filter((line) => !line.startsWith(`${LAUNCH_RETRY} `))
+      .join("\n"),
+  )
+}
+
+function maskText(text: string): string {
+  if (PRIVATE_KEY.some(({ pattern }) => pattern.test(text))) return SECRET_OUTPUT
+  const masked = text
     .split("\n")
     .map((line) => (hasSecret(line) ? SECRET_LINE : line))
     .join("\n")
@@ -371,14 +386,20 @@ type Attempt = "started" | "failed" | "queued"
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 // 30분 알림의 둘째 줄. 같은 저장소의 앞 요청이 먼저면 그것을, 아니면 마지막으로 뜨지 못한 이유를 적는다
-function blocker(row: LaunchWait, rows: LaunchWait[]): string {
+function blocker(row: LaunchWait, rows: LaunchWait[], now: number): string {
   const cloud = row.cloudReturned ? `. 맥에서만 띄움: ${row.cloudReturned}` : row.cloudBlocked ? `. 클라우드에서도 시작하지 못함: ${row.cloudBlocked}` : ""
   if (row.cloudOnly) return `막는 것: 클라우드에서만 시작하는 작업이다. ${row.cloudBlocked ?? "상주 루프가 아직 클라우드에서 시작해 보지 않았다"}`
   if (row.cloudFirst) return "막는 것: 상주 루프가 아직 클라우드에서 시작해 보지 않았다"
-  const ahead = rows.find(waitsForMac)
+  // 한도 거절은 lastTry 에도 같은 이유를 적는다. 이유가 다르면 그 뒤에 다른 일로 막힌 것이라 한도가 막는 것이 아니다
+  const passed = limitWaiting(row) && row.lastTry !== undefined && row.lastTry.reason !== row.retry?.reason
+  const waiting = row.retry && !passed ? `막는 것: ${retryText(row.retry)}${cloud}` : null
+  if (waiting && retryWaiting(row, now)) return waiting
+  const ahead = rows.find((entry) => waitsForMac(entry, now))
   if (ahead && ahead.id !== row.id) {
     return `막는 것: 이 저장소에 먼저 등록한 요청 ${ahead.id}${ahead.lastTry ? `(마지막 이유: ${ahead.lastTry.reason})` : ""}${cloud}`
   }
+  // 다시 확인할 시각이 지났지만 아직 시도하지 않은 항목은 원래 초기화 시각을 보인다
+  if (waiting && limitWaiting(row)) return waiting
   return (row.lastTry ? `막는 것: ${row.lastTry.reason}` : "막는 것: 루프가 아직 이 요청을 시도하지 않았다") + cloud
 }
 
@@ -479,6 +500,30 @@ export async function retryLaunchWaits(
     const verdict = result.stdout.split("\n").find((line) => /^(?:LAUNCHED|RESUMED|LAUNCH-WAITING-PERSON|STALLED-START) /.test(line))
     let outcome = verdict ? { kind: "LAUNCH-WAIT-STARTED", text: `${verdict}\n${runSettings(repo, verdict.split(" ")[1], result.stdout)}${cloudReason(current)}` } : null
     const worktree = verdict ? null : startCallWorktree(result)
+    // 시작 호출까지 갔거나 시간 초과로 끊긴 실행은 떴을 수 있어 다시 시도하지 않는다
+    const retry = verdict || worktree || result.timedOut || current.cloudOnly ? null : readRetry(result.stderr)
+    if (retry) {
+      // 이유는 대기 기록과 알림에 남으므로 실패 출력처럼 비밀값을 가린다
+      retry.reason = maskText(retry.reason)
+      const at = clock()
+      const wait = nextRetry(current.retry, retry, at)
+      if (wait) {
+        await update(row.id, (entry) => {
+          delete entry.claimedAt
+          delete entry.claimedBy
+          delete entry.claimedIdentity
+          entry.retry = wait
+          entry.lastTry = { at, reason: retry.reason, cause: "other" }
+          if (retry.args && retry.worktree) {
+            entry.args = retry.args
+            entry.worktree = retry.worktree
+          }
+        })
+        log(`LAUNCH-WAIT-RETRY ${row.id} ${oneLine(retryText(wait))}`)
+        return "failed"
+      }
+      outcome = { kind: "LAUNCH-WAIT-FAILED", text: `잠깐의 문제로 ${current.retry?.count ?? 0}번 다시 시도했지만 시작하지 못했다. 마지막 이유: ${retry.reason}\n\n${failure()}` }
+    }
     const probed = worktree ? await probeStarted(repo, target, current, result, worktree, (deps.workers ?? workerRows)(target), failure) : null
     if (probed) {
       outcome = probed
@@ -530,9 +575,10 @@ export async function retryLaunchWaits(
     }
   }
   // 정리를 기다려 미룬 표시한 항목은 맥의 자리를 보기 전에 띄우기를 다시 거친다. 정리가 끝났으면 클라우드 표시를 얻고, 아니면 다시 미룬다
+  // 맥 계정의 한도는 클라우드 시작을 막지 않으므로 그 한도를 기다리는 항목은 틱마다 다시 본다
   const settlePending = async () => {
     if (!cloudEnabled(repo)) return
-    for (const row of launchWaits(repo).filter((entry) => entry.cloudPending && !entry.outcome && entry.claimedAt === undefined)) {
+    for (const row of launchWaits(repo).filter((entry) => entry.cloudPending && !entry.outcome && entry.claimedAt === undefined && (limitWaiting(entry) || !retryWaiting(entry, clock())))) {
       if (specLost(row)) {
         // 띄우기를 다시 부르면 지시서가 없다고 실패해 항목이 빠진다. 되살릴 때까지 남긴다
         const reason = onlyWait("지시서를 읽지 못했다")
@@ -574,7 +620,10 @@ export async function retryLaunchWaits(
           }
           continue
         }
-        const next = nextLaunchWait(rows.filter((row) => !interrupted.has(row.id)))
+        const next = nextLaunchWait(
+          rows.filter((row) => !interrupted.has(row.id)),
+          clock(),
+        )
         // 정리가 아직 끝나지 않은 항목은 같은 틱에 두 번 띄워 보지 않는다
         if (!next || (next.cloudPending && settled.has(next.id))) return
         if (!first && clock() >= deadline) return
@@ -647,7 +696,7 @@ export async function retryLaunchWaits(
         !row.cloudSpecLost &&
         row.claimedAt === undefined &&
         now - row.registeredAt >= WAIT_NOTICE_MS &&
-        notify("LAUNCH-WAIT-LONG", `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}\n${blocker(row, rows)}`, noticeTo(row))
+        notify("LAUNCH-WAIT-LONG", `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}\n${blocker(row, rows, now)}`, noticeTo(row))
       ) {
         await update(row.id, (entry) => {
           entry.notifiedAt = now
