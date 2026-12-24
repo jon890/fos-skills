@@ -291,7 +291,8 @@ export function route(argv: string[], opts: RunOptions = {}): RunResult {
   }
   if (argv[0] === 'git') {
     fx.gitCalls.push(['git', ...argv.slice(1)].join(' '))
-    return branchDeletePush(argv.slice(1)) ?? fx.git.run(argv.slice(1), { cwd: opts.cwd })
+    // 메모리 가짜는 열쇠마다 값이 하나라 --get-all 의 답이 --get 과 같다
+    return branchDeletePush(argv.slice(1)) ?? fx.git.run(argv.slice(1).map((arg) => (arg === '--get-all' ? '--get' : arg)), { cwd: opts.cwd })
   }
   if (argv[0] === 'sleep') return result(0)
   // 이름만 준 명령(lsof, ps)은 PATH 에서 찾되 가짜 폴더 것만 쓴다. 이 PC 의 실행 파일은 부르지 않는다
@@ -391,6 +392,8 @@ export function makeRepo(name: string): string {
   git('init', '-q', '--bare', '-b', 'main', origin)
   git('init', '-q', '-b', 'main', dir)
   git('-C', dir, 'remote', 'add', 'origin', origin)
+  // 실제 git 의 remote add 가 적는 값이다. 메모리 가짜는 적지 않는다
+  git('-C', dir, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
   git('-C', dir, 'commit', '-q', '--allow-empty', '-m', 'init')
   git('-C', dir, 'push', '-q', '-u', 'origin', 'main')
   return dir

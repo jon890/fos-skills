@@ -78,7 +78,8 @@ export function lines(text: string): string[] {
 export function run(argv: string[], opts: { cwd?: string; timeoutSec?: number } = {}): { code: number; out: string; err: string } {
   const seconds = opts.timeoutSec ?? RUN_TIMEOUT_SEC
   const done = runCommand(argv, { cwd: opts.cwd, timeoutMs: seconds * 1000 })
-  if (done.timedOut) return { code: 1, out: "", err: `${argv.join(" ")} 가 ${seconds}초 안에 끝나지 않았다` }
+  // 1 로 내면 merge-base --is-ancestor 의 "아님" 과 구별되지 않는다
+  if (done.timedOut) return { code: 124, out: "", err: `${argv.join(" ")} 가 ${seconds}초 안에 끝나지 않았다` }
   return { code: done.code, out: done.stdout.trim(), err: done.stderr.trim() }
 }
 
@@ -93,6 +94,27 @@ export function baseIsStale(repo: string, base: string): boolean {
 export function markBase(repo: string, base: string, fresh: boolean): void {
   if (fresh) staleBases.delete(baseKey(repo, base))
   else staleBases.add(baseKey(repo, base))
+}
+
+// 저장소마다 이번 실행의 전체 fetch 가 갱신한 원격 추적 ref. `/` 로 끝나면 그 아래 전부다. 적지 않은 저장소는 받지 않고 있는 것을 쓴다
+const ALL_REMOTES = "refs/remotes/"
+const fetchedRefs = new Map<string, string[]>()
+
+export function markRemotes(repo: string, refs: string[] | null): void {
+  if (refs) fetchedRefs.set(repo, refs)
+  else fetchedRefs.delete(repo)
+}
+
+// 커밋이 원격에 있다는 근거로 써도 되는 ref. 받지 못한 원격 브랜치는 이미 지워졌거나 다시 쓰였을 수 있어 뺀다. 기준만 따로 받았으면 기준은 든다
+export function trustedRefs(repo: string, base: string): string[] {
+  const refs = fetchedRefs.get(repo) ?? [ALL_REMOTES]
+  if (refs.includes(ALL_REMOTES)) return refs
+  const own = `${ALL_REMOTES}origin/${base}`
+  return [...refs.filter((ref) => ref !== own), ...(baseIsStale(repo, base) ? [] : [own])]
+}
+
+export function trustsAllRemotes(repo: string, base: string): boolean {
+  return trustedRefs(repo, base).includes(ALL_REMOTES)
 }
 
 // 커밋이 기준에 들어갔는지 묻는 명령. 받지 못한 기준으로 답하지 않게 git 이 실패로 돌려준다.

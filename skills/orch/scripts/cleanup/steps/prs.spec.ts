@@ -245,6 +245,121 @@ describe("기준 브랜치를 받지 못한 회차", () => {
   })
 })
 
+describe("원격 브랜치를 모두 받지 못한 회차의 detached 워크트리", () => {
+  const FETCH = "remote.origin.fetch"
+  function detachedAt(name: string, ref: string): string {
+    const path = `${fx.wts}/${name}`
+    git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, ref)
+    return path
+  }
+  // HEAD 는 원격 브랜치 feat-only 에만 있고, 원격에서는 그 브랜치가 지워졌다. 이 저장소는 아직 모른다
+  function onDeleted(): string {
+    const oid = pushCommit("feat-only", "origin/main")
+    git("-C", fx.repo, "fetch", "-q", "origin", "+refs/heads/feat-only:refs/remotes/origin/feat-only")
+    const elsewhere = `${fx.tmp}/elsewhere`
+    git("clone", "-q", git("-C", fx.repo, "remote", "get-url", "origin"), elsewhere)
+    git("-C", elsewhere, "push", "-q", "origin", "--delete", "feat-only")
+    return detachedAt("on-deleted", oid)
+  }
+
+  test("원격 main 이 다시 쓰였고 fetch 가 실패하면 옛 origin/main 에만 있는 커밋을 지우지 않는다", async () => {
+    const before = git("-C", fx.repo, "rev-parse", "origin/main")
+    const oid = pushCommit("main", "origin/main")
+    git("-C", fx.repo, "fetch", "-q", "origin", BASE_REF)
+    const elsewhere = `${fx.tmp}/elsewhere`
+    git("clone", "-q", git("-C", fx.repo, "remote", "get-url", "origin"), elsewhere)
+    git("-C", elsewhere, "push", "-q", "--force", "origin", `${before}:refs/heads/main`)
+    const path = detachedAt("on-main", oid)
+    failFetch(() => true)
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, `건너뜀 detached ${path}: 원격 브랜치를 모두 받지 못해`)
+  })
+
+  for (const [what, hit] of [
+    ["모두 실패하면", () => true],
+    ["기준만 성공하면", (args: string[]) => args.at(-1) !== BASE_REF],
+  ] as const) {
+    test(`fetch 가 ${what} 지워진 원격 브랜치에만 있는 커밋을 지우지 않는다`, async () => {
+      const path = onDeleted()
+      failFetch(hit)
+      exists(path, await runSweep(["--apply"]))
+    })
+  }
+
+  test("기준만 받았어도 HEAD 가 그 기준에 있으면 지운다", async () => {
+    const path = detachedAt("in-main", "origin/main")
+    failFetch((args) => args.at(-1) !== BASE_REF)
+    gone(path, await runSweep(["--apply"]))
+  })
+
+  test("다른 브랜치만 받는 클론에서는 전체 fetch 가 성공해도 기준을 따로 받아 판단한다", async () => {
+    const before = git("-C", fx.repo, "rev-parse", "origin/main")
+    const oid = pushCommit("main", "origin/main")
+    git("-C", fx.repo, "fetch", "-q", "origin", BASE_REF)
+    git("-C", fx.repo, "branch", "feat-narrow", oid)
+    git("-C", fx.repo, "config", "branch.feat-narrow.remote", "origin")
+    git("-C", fx.repo, "config", "branch.feat-narrow.merge", "refs/heads/feat-narrow")
+    const elsewhere = `${fx.tmp}/elsewhere`
+    git("clone", "-q", git("-C", fx.repo, "remote", "get-url", "origin"), elsewhere)
+    git("-C", elsewhere, "push", "-q", "--force", "origin", `${before}:refs/heads/main`)
+    git("-C", fx.repo, "config", FETCH, "+refs/heads/other:refs/remotes/origin/other")
+    // 메모리 가짜는 remote.origin.fetch 를 읽지 않는다. 전체 fetch 가 성공하지만 기준은 그대로인 것을 여기서 흉내 낸다
+    const run = fx.git.run
+    fx.git.run = (args, call) => (args.includes("--prune") ? { code: 0, stdout: "", stderr: "", timedOut: false } : run.call(fx.git, args, call))
+    const out = await runSweep(["--apply"])
+    assert.ok(branches().has("feat-narrow"), out)
+    assert.equal(git("-C", fx.repo, "rev-parse", "origin/main"), before)
+  })
+
+  test("모든 브랜치를 받는 설정이면 기준을 한 번 더 받지 않는다", async () => {
+    await runSweep(["--apply"])
+    assert.ok(!fx.gitCalls.some((call) => call.endsWith(BASE_REF)), fx.gitCalls.join("\n"))
+  })
+})
+
+describe("닫힌 PR 과 열린 PR 이 함께 있는 브랜치", () => {
+  // 원격 브랜치가 사라졌고 커밋은 모두 기준에 있다. 같은 이름의 PR 이 둘이다
+  const row = (number: number, state: string, headRefOid: string) => ({ number, state, headRefName: "me/both", headRefOid, baseRefName: "main", isCrossRepository: false })
+  function both(closed: string, open: { oid?: string; commits?: boolean }): { path: string; local: string } {
+    const path = freshGoneBranch("me/both")
+    const tip = git("-C", path, "rev-parse", "HEAD")
+    const oid = open.oid ?? tip
+    fx.ghRaw["me/both"] = JSON.stringify([row(5, "OPEN", oid), row(3, closed, tip)])
+    return { path, local: tip }
+  }
+
+  for (const closed of ["CLOSED", "MERGED"]) {
+    test(`열린 PR 의 head 를 받지 못하면 ${closed} PR 이 있어도 남긴다`, async () => {
+      const { path } = both(closed, { oid: "f".repeat(40) })
+      const out = await runSweep(["--apply"])
+      exists(path, out)
+      assert.ok(branches().has("me/both"), out)
+    })
+
+    test(`열린 PR 의 커밋 목록 조회가 실패하면 ${closed} PR 이 있어도 남긴다`, async () => {
+      const { path } = both(closed, { oid: pushCommit("ahead", "origin/main") })
+      const out = await runSweep(["--apply"])
+      exists(path, out)
+      has(out, "#5 이 이 브랜치의 것인지 확인하지 못했다")
+    })
+
+    test(`이 브랜치의 열린 PR 이면 ${closed} PR 이 있어도 남긴다`, async () => {
+      const { path } = both(closed, {})
+      const out = await runSweep(["--apply"])
+      exists(path, out)
+      has(out, "PR OPEN")
+    })
+  }
+
+  test("워크트리 없는 로컬 브랜치도 남긴다", async () => {
+    const { path } = both("CLOSED", { oid: "f".repeat(40) })
+    git("-C", fx.repo, "worktree", "remove", path)
+    const out = await runSweep(["--apply"])
+    assert.ok(branches().has("me/both"), out)
+  })
+})
+
 describe("PR 을 읽지 못한 브랜치", () => {
   // 원격 브랜치가 사라졌고 커밋은 모두 기준에 있어 PR 만이 남길 이유인 워크트리
   test("이름이 비슷한 열린 PR 의 head 를 받지 못하면 PR 이 없다고 보지 않는다", async () => {
