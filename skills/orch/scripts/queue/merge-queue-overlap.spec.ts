@@ -10,7 +10,12 @@ import { conflictGit } from "../../tests/helpers/conflict-git.ts"
 import { memoryLoopRepo, must } from "../../tests/helpers/loop-tick.ts"
 import { withPidTable } from "../lib/process.ts"
 import { readUnreadHolds } from "../lib/queue/unread-hold.ts"
-import { queueIn, shell } from "../../tests/helpers/queue-world.ts"
+import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
+import { withDetached } from "../lib/proc.ts"
+import { withGitHub } from "../lib/github/port.ts"
+import { runBotPrs } from "../loop/steps/bot-prs.ts"
+import type { StepContext, StepState } from "../loop/steps/context.ts"
+import { callIn, queueIn, shell } from "../../tests/helpers/queue-world.ts"
 import type { Done, HookFake } from "../../tests/helpers/queue-world.ts"
 import { finishActiveQueue } from "./merge_queue.ts"
 
@@ -65,6 +70,8 @@ function setup(t: TestContext) {
     tmp,
     repo,
     origin,
+    model,
+    env,
     git,
     state,
     writeState,
@@ -804,7 +811,6 @@ describe("merge_queue 검사 중 들어온 기준 브랜치 합치기", () => {
       const { at, ...hold } = readUnreadHolds(c.repo)["1"]
       assert.deepEqual(hold, { checked: old, head: pushed })
       assert.ok(Number.isFinite(Date.parse(at)))
-      delete c.hooks["before-merge"]
       const again = await c.runQueue([])
       assert.equal(again.code, 0, both(again))
       assert.deepEqual(readUnreadHolds(c.repo), {})
@@ -886,6 +892,92 @@ describe("merge_queue 검사 중 들어온 기준 브랜치 합치기", () => {
     has(r.stdout, `STOP 1 처음 확인한 뒤 HEAD 가 바뀌었다 checked=${old.slice(0, 8)} now=${next.slice(0, 8)}. 더해진 커밋 1개: ${next.slice(0, 7)} fix`)
     assert.equal(c.merged(), false)
   })
+
+  // 상주 루프의 봇 PR 단계를 한 틱 돌린다. 띄운 큐의 인자를 돌려준다
+  const BOT = "app/release-bot"
+  async function botTick(c: Ctx, commits: Json[]): Promise<{ args: string[] | null; out: string }> {
+    const row = c.state()["1"] as Json
+    const other = {
+      number: 1,
+      author: BOT,
+      branch: "feat",
+      base: "main",
+      head: row.headRefOid,
+      draft: false,
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "",
+      url: "https://git.example.com/owner/repo/pull/1",
+    }
+    const ctx = {
+      repo: c.repo,
+      primary: null,
+      botPrs: [{ author: "release-bot", head: /^feat$/, afterMin: 0 }],
+      autoMerge: { review: {} },
+      sweepArgs: [],
+      previous: {},
+      skipPeerPr: () => false,
+    } as unknown as StepContext
+    let args: string[] | null = null
+    const memory = new MemoryGitHub({ prs: { "1": row }, rest: { "repos/owner/repo/pulls/1/commits?per_page=100": [commits] } })
+    const launcher = async (argv: string[]) => {
+      args = argv
+      return { ok: true as const, pid: 900_000 }
+    }
+    const step = async () => {
+      await withGitHub(memory, () => withDetached(launcher, () => runBotPrs(ctx, { prs: { ok: true, mine: [], others: [other] } } as unknown as StepState)))
+      return 0
+    }
+    const failed = { code: 1, stdout: "", stderr: "", timedOut: false }
+    const done = await callIn(step, c.env, { git: (argv, opts) => ({ ...c.model.run(argv.slice(1), { ...opts, cwd: opts.cwd ?? c.repo }), timedOut: false }), orca: () => failed })
+    return { args, out: both(done) }
+  }
+
+  for (const [who, login, type, merges] of [
+    ["그 봇이 스스로 올린 커밋이면 다시 걸어 머지한다", "release-bot[bot]", "Bot", true],
+    ["worker 의 커밋이면 걸지 않는다", "worker", "User", false],
+  ] as const) {
+    test(`건너뛴 리뷰로 통과하는 봇 PR 을 큐가 보류한 다음 틱에 봇 PR 단계는, 새 커밋이 ${who}`, async (t) => {
+      const c = setup(t)
+      c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+      mkdirSync(join(c.repo, ".orch"), { recursive: true })
+      writeFileSync(join(c.repo, ".orch", "config.json"), JSON.stringify({ queue: { auto_review: { review_checks: ["review"], skip_authors: ["release-bot"] } } }))
+      const old = (c.state()["1"] as Json).headRefOid as string
+      patchPr(c, { author: { login: BOT, is_bot: true }, statusCheckRollup: [CI, { name: "review", status: "COMPLETED", conclusion: "SKIPPED" }] })
+      // 새 커밋 위에 GitHub 가 기준 브랜치를 합쳤다. 이 합치기의 작성자는 봇이 아니어도 된다
+      const fix = baseMerge(c, "fix")
+      c.git(["checkout", "-q", "feat"])
+      c.git(["merge", "-q", "main"])
+      const next = c.git(["rev-parse", "HEAD"])
+      c.git(["checkout", "-q", "main"])
+      hook(c, "before-merge", () => {
+        c.git(["push", "-q", "origin", `${next}:refs/heads/feat`])
+        patchPr(c, { headRefOid: next })
+        return { code: 0 }
+      })
+      const first = await c.runQueue([])
+      assert.equal(first.code, 1, both(first))
+      has(first.stdout, "STOP 1 검사 중 HEAD 가 바뀌었다")
+      assert.equal(readUnreadHolds(c.repo)["1"].head, next)
+
+      const bot = { login: "release-bot[bot]", type: "Bot" }
+      const tick = await botTick(c, [
+        { sha: old, author: bot, parents: [{ sha: "0".repeat(40) }] },
+        { sha: fix, author: { login, type }, parents: [{ sha: old }] },
+        { sha: next, author: { login: "someone", type: "User" }, parents: [{ sha: fix }, { sha: c.git(["rev-parse", "main"]) }] },
+      ])
+      assert.equal(tick.args !== null, merges, tick.out)
+      if (!merges) {
+        has(tick.out, "다른 작성자(worker)의 커밋")
+        assert.equal(readUnreadHolds(c.repo)["1"].head, next)
+        return
+      }
+      const given = tick.args as string[] | null
+      const at = given?.indexOf("--read-head") ?? -1
+      const again = await c.runQueue(given?.slice(at, at + 2) ?? [])
+      assert.equal(again.code, 0, both(again))
+      assert.equal(c.merged(), true)
+    })
+  }
 
   test("--read-head 로 준 HEAD 를 처음 확인한 것으로 써, 판정과 큐 시작 사이에 올라온 커밋을 머지하지 않는다", async (t) => {
     const c = setup(t)

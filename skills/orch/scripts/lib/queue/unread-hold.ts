@@ -1,4 +1,4 @@
-// 읽지 않은 커밋 때문에 머지 큐가 보류한 PR 의 기록이다. 머지 큐가 쓰고 상주 루프의 자동 머지가 읽는다.
+// 읽지 않은 커밋 때문에 머지 큐가 보류한 PR 의 기록이다. 머지 큐가 쓰고 상주 루프의 자동 머지와 봇 PR 단계가 읽는다. 큐를 걸 때 HEAD 를 읽지 못해 보류한 PR 도 적는다.
 //
 // 기록이 없으면 루프가 새 HEAD 를 처음 보는 것으로 판정하고, 앞 커밋의 봇 리뷰를 인정해(merge-readiness/spec.md 의 DECISION15) 읽지 않은 커밋을 다시 건다.
 // 형식은 unread-hold.schema.ts, 이유는 docs/features/merge/unread-commits/design.md 에 있다.
@@ -7,7 +7,8 @@
 //   보류        그 PR 의 항목을 쓴다(queue/steps/read-head.ts 의 recordUnread)
 //   다시 걸기   잠금을 얻은 큐가 제 PR 의 항목을 지운다(queue/steps/setup.ts). 사람이 건 큐는 새 커밋을 읽고 건 것이고, 루프가 건 큐는 아래 조건을 지난 것이다
 //   머지        항목을 지운다(queue/steps/merge.ts 의 processPr)
-// 읽는 때: 항목이 있는 PR 은 지금 HEAD 를 확인한 리뷰가 있어야 건다(core/merge-readiness.ts 의 review 조건)
+// 읽는 때: 항목이 있는 PR 은 지금 HEAD 를 확인한 리뷰가 있어야 건다(core/merge-readiness.ts 의 review 조건).
+//         봇 PR 단계(loop/steps/bot-prs.ts)도 같고, 봇이 스스로 올린 커밋뿐이면 리뷰 없이 건다(bot-commits.ts)
 
 import { jsonOf, saveText } from "../fs.ts"
 import { baseMergesOnly } from "../pr/feature-evidence.ts"
