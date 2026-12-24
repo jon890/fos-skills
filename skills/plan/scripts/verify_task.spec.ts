@@ -1,10 +1,10 @@
 // verify_task 가 틀린 계획을 통과시키거나 맞는 계획을 막던 입력을 본다.
 
 import assert from "node:assert/strict"
-import { symlinkSync } from "node:fs"
+import { realpathSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
-import { type Entry, type Extra, git, inspect, type Phase, Repo, tempDir, verify, writePlan } from "../tests/helpers.ts"
+import { type Entry, type Extra, git, inspect, type Phase, Repo, run, tempDir, VERIFY, verify, writePlan } from "../tests/helpers.ts"
 import { checkEstimatedSize, checkTestReferences, shellCommands } from "./verify_task.ts"
 
 const SOURCE = "src/a.ts"
@@ -307,4 +307,13 @@ test("staged: phase 를 심볼릭 링크를 거친 절대 경로로 줘도 계�
   const link = join(tempDir("verify-link-"), "repo")
   symlinkSync(repo.root, link)
   for (const root of [repo.root, link]) assert.deepEqual(verify(repo, ["--staged", `${root}/${dir}/phase-01.md`]).violations, PASSES, root)
+})
+
+test("staged: 하위 폴더에서 불러 phase 를 찾지 못하면 실행한 위치와 저장소 루트에서 부르라는 안내를 낸다", () => {
+  const repo = new Repo("verify-task-", true)
+  const phase = `${writePlan(repo, "plan1-x", [{ entries: [[SOURCE, "신규"]] }])}/phase-01.md`
+  repo.file(SOURCE, "export {}\n")
+  const done = run(VERIFY, { cwd: join(repo.root, "src"), args: ["--staged", phase] })
+  assert.equal(done.code, 2, done.stdout)
+  assert.ok(done.stderr.includes(`지금 실행한 위치는 ${realpathSync(join(repo.root, "src"))} 다. 저장소 루트에서 부른다`), done.stderr)
 })
