@@ -6,9 +6,13 @@ import { join } from "node:path"
 import { describe, test } from "node:test"
 import { main as orch } from "../../../bin/orch.ts"
 import { freshReference, throughEntry } from "../../../tests/helpers/entry-start.ts"
+import { ledgerSynced } from "./distribute.ts"
+import { readLedger } from "./handoff-ledger.ts"
 import { readRecords } from "./handoff-records.ts"
 import { ISSUE } from "../../../tests/helpers/claims-fixture.ts"
-import { A, B, MIN, T0, world, tick, waits, enqueue, items, box, ledger, kinds, syncB, handoff, reserve, status } from "../../../tests/helpers/distribute-tick-world.ts"
+import { onMac, A, B, MIN, T0, world, tick, waits, enqueue, items, box, ledger, kinds, syncB, handoff, reserve, status } from "../../../tests/helpers/distribute-tick-world.ts"
+
+const ok = (r: { status: number | null; stdout: string; stderr: string }) => assert.equal(r.status, 0, r.stdout + r.stderr)
 
 describe("회신이 없는 인계와 넘긴 수", () => {
   test("보낸 뒤 30분 동안 회신이 없으면 같은 인계를 한 번 다시 보내고, 다시 30분 뒤 한 번 알린다", async () => {
@@ -109,36 +113,56 @@ describe("회신이 없는 인계와 넘긴 수", () => {
     assert.match((await status(w.a)).stdout, /^DISTRIBUTE env-b 1\/2$/m)
   })
 
-  test("여러 번 넘기고 되돌아온 기능은 장부를 잃어도 지금 넘겨 둔 것으로 센다", async () => {
+  for (const [when, lostBeforeLast] of [
+    ["지금 인계 뒤에", false],
+    ["지금 인계 바로 전에", true],
+  ] as const)
+    test(`여러 번 넘기고 되돌아온 기능은 ${when} 장부를 잃어도 지금 넘겨 둔 것으로 센다`, async () => {
+      const w = world()
+      writeFileSync(join(w.a.repo, ".orch", "config.json"), "{}")
+      let minute = 0
+      const move = async (from: typeof w.a, item: string, to: string) => {
+        const done = await handoff(from, item, "--on", to, "--summary", "사람이 직접 넘긴다.")
+        assert.equal(done.status, 0, done.stdout + done.stderr)
+        await syncB(w)
+        await tick(w.a, ++minute)
+        await syncB(w)
+      }
+      await move(w.a, "feat-a", B.environment)
+      await move(w.b, "issue-7", A.environment)
+      await move(w.a, "issue-7", B.environment)
+      await move(w.b, "issue-7", A.environment)
+      const lose = () => rmSync(join(w.a.machine, "distribute"), { recursive: true })
+      if (lostBeforeLast) lose()
+      await move(w.a, "issue-7", B.environment)
+      assert.match((await status(w.a)).stdout, /^DISTRIBUTE env-b 1\/2$/m)
+      if (!lostBeforeLast) lose()
+      for (let i = 0; i < 3; i++) await tick(w.a, ++minute)
+      assert.match((await status(w.a)).stdout, /^DISTRIBUTE env-b 1\/2$/m)
+      const last = readRecords(w.a.repo)
+        .filter((r) => r.role === "send")
+        .sort((a, b) => Date.parse(a.recordedAt!) - Date.parse(b.recordedAt!))
+        .at(-1)!
+      assert.deepEqual(
+        ledger(w.a)
+          .filter((row) => !row.endedAt)
+          .map((row) => row.handoff),
+        [last.id],
+      )
+    })
+
+  test("되돌아온 인계만 남은 저장소는 장부를 잃으면 한 번만 맞춘다", async () => {
     const w = world()
     writeFileSync(join(w.a.repo, ".orch", "config.json"), "{}")
-    let minute = 0
-    const move = async (from: typeof w.a, item: string, to: string) => {
-      const done = await handoff(from, item, "--on", to, "--summary", "사람이 직접 넘긴다.")
-      assert.equal(done.status, 0, done.stdout + done.stderr)
-      await syncB(w)
-      await tick(w.a, ++minute)
-      await syncB(w)
-    }
-    await move(w.a, "feat-a", B.environment)
-    await move(w.b, "issue-7", A.environment)
-    await move(w.a, "issue-7", B.environment)
-    await move(w.b, "issue-7", A.environment)
-    await move(w.a, "issue-7", B.environment)
-    assert.match((await status(w.a)).stdout, /^DISTRIBUTE env-b 1\/2$/m)
+    ok(await handoff(w.a, "feat-a", "--on", B.environment, "--summary", "사람이 직접 넘긴다."))
+    await syncB(w)
+    await tick(w.a, 1)
+    ok(await handoff(w.b, "issue-7", "--on", A.environment, "--summary", "되돌려 보낸다."))
+    await tick(w.a, 2)
     rmSync(join(w.a.machine, "distribute"), { recursive: true })
-    for (let i = 0; i < 3; i++) await tick(w.a, ++minute)
-    assert.match((await status(w.a)).stdout, /^DISTRIBUTE env-b 1\/2$/m)
-    const last = readRecords(w.a.repo)
-      .filter((r) => r.role === "send")
-      .sort((a, b) => Date.parse(a.recordedAt!) - Date.parse(b.recordedAt!))
-      .at(-1)!
-    assert.deepEqual(
-      ledger(w.a)
-        .filter((row) => !row.endedAt)
-        .map((row) => [row.handoff, row.recordedAt]),
-      [[last.id, last.recordedAt]],
-    )
+    await tick(w.a, 3)
+    assert.deepEqual(ledger(w.a), [])
+    assert.equal(await onMac(w.a, () => ledgerSynced(w.a.repo, readLedger())), true, "맞춘 장부 번호가 남아 다음 틱이 다시 만들지 않는다")
   })
 
   test("처음 적은 시각이 없는 옛 보낸 기록의 기능도 되돌아오면 넘긴 수에서 뺀다", async () => {

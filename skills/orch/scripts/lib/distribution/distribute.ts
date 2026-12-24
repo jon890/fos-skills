@@ -27,6 +27,7 @@
 //   DISTRIBUTE-RESENT <항목> <인계 번호>, DISTRIBUTE-NO-REPLY <항목> <인계 번호> <글>,
 //   HANDOFF-RECEIVED/HANDOFF-DONE/HANDOFF-ADDRESS/HANDOFF-RETURN-FAILED(인계 명령의 줄 그대로), ADDRESS-NOTICE <글>(lib/distribution/address-notice.ts)
 
+import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, isAbsolute, join, relative, sep } from "node:path"
@@ -227,17 +228,19 @@ export function ledgerSynced(repo: string, ledger: Ledger): boolean {
 // 장부를 잃고 새로 만든 뒤 처음이면 이 저장소의 보낸 기록으로 줄을 다시 만든다. 이미 끝난 기능은 다음 끝내기 조회가 이슈 상태로 다시 끝낸다
 export function rebuildLedger(repo: string): void {
   const list = readRecords(repo)
-  // 넘긴 차례로 넣는다. 되돌아온 인계의 줄을 끝내지 않고 다음 인계를 넣으면 같은 줄에 옛 시각과 새 번호가 함께 남아, 지금 넘겨 둔 기능을 되돌아온 것으로 끝낸다
-  const sends = list.filter((r) => r.role === "send" && r.state !== "preparing" && r.issue).sort((a, b) => recordedAtOf(a) - recordedAtOf(b))
+  const sends = list.filter((r) => r.role === "send" && r.state !== "preparing" && r.issue)
+  // 되돌아온 인계만 있으면 넣을 줄이 없다. 맞춘 것을 메모에 남기려고 장부 번호는 만든다
+  if (sends.length > 0 && !readLedger().id) editLedger((ledger) => void (ledger.id ||= randomUUID()))
   const ledger = readLedger()
   const memo = readMemo(repo)
   const fresh = !ledger.id || memo.ledger !== ledger.id
   for (const record of sends) {
     // 끝나지 않은 인계는 늘 맞춘다. 회신까지 끝난 인계는 장부가 바뀌었을 때만 다시 넣는다
     if (record.state === "done" && !fresh) continue
-    if (!ledger.rows.some((row) => row.handoff === record.id))
-      recordSend({ instance: record.peer.id, repo: repoKey(repo), item: record.item, issue: record.issue, handoff: record.id, recordedAt: new Date(recordedAtOf(record)).toISOString() })
-    if (returnedAfter(list, record, recordedAtOf(record))) endByHandoff(record.id, "returned")
+    if (ledger.rows.some((row) => row.handoff === record.id)) continue
+    // 되돌아온 인계는 넣지 않는다. recordSend 가 같은 항목의 열린 줄을 이어 써서, 지금 넘겨 둔 인계의 줄에 앞 인계의 번호나 시각이 남는다
+    if (returnedAfter(list, record, recordedAtOf(record))) continue
+    recordSend({ instance: record.peer.id, repo: repoKey(repo), item: record.item, issue: record.issue, handoff: record.id, recordedAt: new Date(recordedAtOf(record)).toISOString() })
   }
   const id = readLedger().id
   if (id && memo.ledger !== id) writeMemo(repo, { ledger: id })
