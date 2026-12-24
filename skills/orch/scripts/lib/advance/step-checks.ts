@@ -69,6 +69,7 @@ export type StepChecksResult = { passed: string[]; failed: string[]; refused: st
 const OUTPUT_KEEP = 2000
 export const stepChecksFile = (repo: string): StateFile => stateFile(repo, "board-checks.json")
 const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").trim()
+
 function readRecords(file: StateFile): Record<string, CheckRecord> {
   const text = savedText(file)
   if (text === null) return {}

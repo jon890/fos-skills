@@ -51,7 +51,7 @@ export type Approval = {
   state: ApprovalState
   // 카드를 올린 Run. 버튼을 누르면 이 Run 으로 신호를 보낸다
   run: string
-  // 카드를 올린 터미널. command 카드의 버튼은 이 터미널에서 명령을 돌린다
+  // 카드를 올린 터미널. command 카드의 "명령 채우기" 버튼은 이 터미널의 창에만 나오고, 입력란에 명령을 채우기만 한다
   terminal: string | null
   // command 카드는 null
   preview: Preview | null

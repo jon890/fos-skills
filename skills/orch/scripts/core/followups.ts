@@ -2,7 +2,6 @@
 //
 // 항목 하나는 기능 PR 하나의 「후속 검증: 대기 | <글>」 이다. 마무리(queue/finish-pr.ts)가 PR 정리를 끝낸 뒤 이 목록으로 옮기고,
 // 상주 루프(loop/steps/followups.ts)가 배포를 확인하면 코디네이터에게 한 번 묶어 알리고, 코디네이터가 `orch followup done <PR>` 로 끝낸다.
-//
 import { DONE_KEEP_DAYS, type Followup, type FollowupDeploy } from "./followups.schema.ts"
 import { stepChecksOf } from "./step-check.ts"
 

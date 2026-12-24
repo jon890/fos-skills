@@ -26,7 +26,7 @@ import { boardPath, writeBoard } from "../board/board-file.ts"
 import { leftWork, waitsForItem } from "../board/board-ops.ts"
 import type { BoardOp, Fields } from "../../../../../modules/work-board/ops.ts"
 import { isIntactRequest, isRequest, type PrEvidence, type RequestHistory, type RequestRecord, type RequestResult, type ScopeNotice, type ScopeProposal } from "./request.schema.ts"
-import { parseClosedRequests } from "./request-closed.schema.ts"
+import { parseClosedRequests, type ClosedRequests } from "./request-closed.schema.ts"
 import { parseRequestSeq, type RequestSeq } from "./request-seq.schema.ts"
 import { realPath } from "../fs.ts"
 import { loadFollowups } from "../advance/followups.ts"
@@ -94,7 +94,7 @@ function allocateLocked(repo: string, last?: number): number {
 
 const archiveFile = (repo: string): StateFile => stateFile(repo, "requests", "closed.json")
 
-function readArchive(repo: string): Record<string, unknown> {
+function readArchive(repo: string): ClosedRequests {
   const raw = savedText(archiveFile(repo))
   if (raw === null) return {}
   const closed = parseClosedRequests(JSON.parse(raw))

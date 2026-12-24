@@ -52,7 +52,7 @@ export type IssueRecord = {
   finalPr: string | null
   // 보드에서 항목이 없다고 본 연속 틱 수. 2 까지만 센다. 두 틱 연속 없을 때만 삭제로 본다
   missing: number
-  // Project 에 넣은 결과. 설정이 없으면 none, 아직 넣어 보지 않았으면 null
+  // Project 에 넣은 결과. 설정이 없거나 이미 연결된 이슈를 받아들인 항목이면 none, 아직 넣어 보지 않았으면 null
   project: "added" | "failed" | "none" | null
   // 연결한 요청 번호
   request: number | null
@@ -60,10 +60,10 @@ export type IssueRecord = {
   linkedAt: string | null
   // 만들고도 보드에 연결되지 않은 이슈를 이미 알렸다
   orphanNotified?: boolean
-  // 옛 기록의 칸. 완료 닫기의 PR 목록 댓글을 이미 달았다. 읽을 때 closures 로 옮긴다
+  // 옛 기록의 칸. 완료 닫기의 PR 목록 댓글을 이미 달아, 닫기가 실패해 다시 할 때 또 달지 않으려고 적었다. 읽을 때 closures 로 옮긴다
   closeCommented?: boolean
   createdAt: string
-  // 마지막으로 쓴 시각
+  // 연결 단계가 기록을 저장한 시각. 루프가 마지막으로 본 상태(lastStatus, missing 등)만 고칠 때는 바꾸지 않는다
   updatedAt: string
 }
 
@@ -83,10 +83,11 @@ type Closure = {
 }
 
 export type IssuesData = {
-  // 저장소와 생성 범위별 기존 항목 id 목록. 이슈 설정을 켠 순간의 목록이고 이 항목에는 이슈를 만들지 않는다.
+  // 저장소와 생성 범위별 기존 항목 id 목록. 이슈 설정을 켠 순간의 목록이고 이 항목에는 이슈를 자동으로 만들지 않는다.
+  // 설정을 명령 밖에서 켰으면 처음 필요할 때의 목록이다. `orch board issue` 와 분배는 이 목록을 보지 않고 만든다.
   // 열쇠는 생성 범위가 feature 면 저장소 실경로, all 이면 `all:<저장소 실경로>` 다
   baseline: Record<string, string[]>
-  // 열쇠는 보드 항목 id 다. 등록 전에는 기능 열쇠(`feature:<저장소>#<폴더>`)나 지시서의 저장소와 원본 경로로 구분하고, id 를 알게 되면 옮긴다(linkPreparedIssue).
+  // 열쇠는 보드 항목 id 다. 등록 전에는 기능 열쇠(`feature:<저장소>#<폴더>`), 이슈 열쇠(`issue:<저장소>#<이슈 참조>`)나 지시서의 저장소와 원본 경로로 구분하고, id 를 알게 되면 옮긴다(linkPreparedIssue).
   // 이슈 번호가 같아도 서로 다른 지시서의 준비 기록을 덮어쓰지 않는다
   items: Record<string, IssueRecord>
   // 열쇠는 저장소 이름을 소문자로 맞춘 `<owner>/<repo>#<번호>` 다

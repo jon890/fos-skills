@@ -60,9 +60,9 @@
 | `store/board/board-unmatched.json` | 머지됐지만 보드 단계에 맞추지 못한 PR 을 항목마다 적고 알린 시각을 남긴다. | [`board-unmatched.schema.ts`](../skills/orch/scripts/lib/board/board-unmatched.schema.ts) |
 | `store/board/distribute.json` | 상주 루프의 분배 단계가 저장소마다 기억하는 마지막으로 알린 설정 문제와 맞춘 넘김 장부를 적는다. | [`distribute.schema.ts`](../skills/orch/scripts/lib/distribution/distribute.schema.ts) |
 | `store/board/fix-drafts.json` | `orch worker send --fix-pr` 가 수정이 끝날 때까지 Draft 로 바꿔 둔 PR 을 적는다. | [`fix-drafts.schema.ts`](../skills/orch/scripts/lib/board/fix-drafts.schema.ts) |
-| `store/board/followups.json` | 머지한 기능 PR 마다 배포 뒤에 할 일과 배포 확인, 알림, 끝남을 적는다. | [`followups.schema.ts`](../skills/orch/scripts/core/followups.schema.ts) |
+| `store/board/followups.json` | 옛 마무리가 옮긴 기능 PR 의 배포 뒤 할 일과 배포 확인, 알림, 끝남을 적는다. | [`followups.schema.ts`](../skills/orch/scripts/core/followups.schema.ts) |
 | `store/board/handoffs/<인계 번호>.json` | 맥 사이에 보내거나 받은 인계 하나의 상태와 상대, 브랜치, 다시 보내기와 가져오기 시각을 적는다. | [`handoff.schema.ts`](../skills/orch/scripts/lib/distribution/handoff.schema.ts) |
-| `store/board/handoffs/noticed.json` | 거절했지만 읽은 것으로 적지 않은 인계 메시지 가운데 이미 알린 것의 id 를 적는다. | [`handoff-noticed.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-noticed.schema.ts) |
+| `store/board/handoffs/noticed.json` | 거절했지만 읽은 것으로 적지 않은 인계, 질문 전달, 주소 변경 메시지 가운데 이미 알린 것의 id 를 적는다. | [`handoff-noticed.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-noticed.schema.ts) |
 | `store/board/handoffs/seen.json` | `orch board handoff --sync` 가 처리를 끝낸 인계 메시지와 질문 전달 메시지의 id 를 적는다. | [`handoff-seen.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-seen.schema.ts) |
 | `store/board/issues.json` | 보드 항목과 GitHub 이슈의 연결, 이슈를 닫은 기록, 이슈 기능을 켜기 전부터 있던 항목을 적는다. | [`issues.schema.ts`](../skills/orch/scripts/lib/board/issues.schema.ts) |
 | `store/board/relay/<질문 번호>.json` | 원격 인스턴스와 맥 사이에 전하는 질문 하나의 본문, 답, 송신 시각을 적는다. | [`relay.schema.ts`](../skills/orch/scripts/lib/distribution/relay.schema.ts) |

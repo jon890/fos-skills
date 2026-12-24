@@ -7,12 +7,13 @@ import { REQUEST_STATES, type RequestState } from "../../core/main-coordinator.t
 export const STORED = {
   path: "store/board/requests/R<n>.json",
   summary: "이 저장소가 다른 메인에게서 받은 요청 하나의 상태, 답 이력, 범위, 결과를 적는다.",
-  cleanup: "정기 정리가 끝난 지 `cleanup.state_days` 가 지난 요청을 `closed.json` 에 적은 뒤 휴지통으로 옮긴다. 보낼 것이 남았거나 받은 보드 항목이 끝나지 않은 요청은 남긴다.",
+  cleanup:
+    "정기 정리가 끝난 지 `cleanup.state_days` 가 지난 요청을 `closed.json` 에 적은 뒤 휴지통으로 옮긴다. 보낼 것이 남았거나 받은 보드 항목이 끝나지 않은 요청은 남긴다. 받는 메인에게 보내는 알림을 Orca 가 거절하면 만든 원본을 바로 지운다.",
 }
 
-// 답 하나. 상태가 바뀔 때마다 한 줄씩 쌓는다
+// 답 하나. 보냄과 답을 적을 때마다 한 줄씩 쌓는다. 같은 상태로 다시 답해도 쌓는다
 export type RequestHistory = {
-  // 바뀐 시각(ISO 8601 UTC)
+  // 적은 시각(ISO 8601 UTC)
   at: string
   state: RequestState
   reason: string | null
@@ -75,24 +76,24 @@ export type RequestRecord = {
   // 보낸 저장소, Run, 터미널. Run 없이 보낸 요청은 run 이 null 이다. 연동 요청은 호출에서 `--run` 을 생략하면 셸의 Run 과 관계없이 null 로 적는다.
   // run 이 null 이면 답과 범위 알림을 보낸 쪽 대기에 넣지 않는다
   from: { repo: string; run: string | null; terminal: string | null }
-  // 요청을 보낸 때의 받는 메인 Run
+  // 받는 메인의 Run. 보낸 때의 값이고, 연동 요청처럼 나중에 전달하면 전달을 마친 때의 메인으로 바꾼다
   to_run: string
   created_at: string
   updated_at: string
-  // 받음 답이 없다고 알린 시각(REQUEST-NO-ACK). 보내기가 성공한 뒤에만 적는다
+  // 받음 답이 없다고 알린 시각(REQUEST-NO-ACK). 보내기가 성공한 뒤에 적는다. 보낸 세션에 Run 이 없으면 알릴 곳이 없어 보내지 않고 적는다
   ack_notice_at: string | null
   // 받는 쪽과 보낸 쪽의 보드 항목 id. 새 id 는 `req-<받는 저장소 이름>-<n>` 이고, 두 저장소가 같은 보드를 쓰면 from 은 null 이다.
   // pending 은 아직 보드에 반영하지 못한 쪽이다. 옛 기록은 id 가 `req-<n>` 이고 pending 이 없을 수 있다
   board: { to: string; from: string | null; pending?: Array<"to" | "from"> }
   history: RequestHistory[]
-  // 연동 요청의 전송 ID. 받는 저장소, from.repo, from.run(null 포함), 이 값이 모두 같으면 같은 전송이고 기존 요청 번호를 돌려준다.
+  // 연동 요청의 전송 ID. 받는 저장소, from.repo, from.run(null 포함), 이 값이 모두 같으면 같은 전송이다. 제목과 본문까지 같으면 기존 요청 번호를 돌려주고, 다르면 거절한다.
   // `knowledge-public-` 으로 시작하는 공개 지식 요청은 보드 항목과 받는 메인 알림 없이 전달로 적는다. 받는 메인의 공개 처리가 후보마다 결과를 정한 뒤 한 번 답하고, `finish-pr` 은 이 요청을 닫지 않는다
   delivery_id?: string
   // 연동 요청이 받는 메인에게 전달됐는지. 기존 요청도 알림이 시간 초과되거나 영수증 id 가 없으면 delivery_id 없이 pending 을 남기고, 루프가 전달을 확인하면 이 칸을 지운다
   delivery_state?: "pending" | "delivered"
   // 공개 응답이 바뀌면 올린다. 없으면 1 로 읽는다
   response_version?: number
-  // 끝낸 결과. 옛 기록에는 없다
+  // 결과. 끝나기 전에도 PR 근거(pr_evidence)를 적을 때 그 근거로 고친다. 근거도 결과도 없는 기록과 옛 기록에는 없다
   result?: RequestResult
   pr_evidence?: PrEvidence[]
   // 지금 범위의 버전과 본문. 없으면 버전 1 이고 본문은 body 다

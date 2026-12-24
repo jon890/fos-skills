@@ -8,20 +8,20 @@ export const STORED = {
   cleanup: "보드에 없는 항목의 기록은 쓸 때 지운다.",
 }
 
-// pending(다음 틱에 반영), held(알리고 붙이지 않음), skipped(판정할 파일 없음), ignored(orch board ignore), linked(연결함)
+// pending(다음 틱에 반영), held(알리고 붙이지 않음), skipped(판정할 파일이나 새로 적용할 PR 나눔 표가 없음), ignored(orch board ignore), linked(연결함)
 export type LinkState = "pending" | "held" | "skipped" | "ignored" | "linked"
 
 export type LinkRecord = {
   state: LinkState
-  // PR 을 머지한 시각(ISO 8601 UTC)
+  // PR 을 머지한 시각(ISO 8601 UTC). 본 적 없는 PR 을 미리 무시한 기록은 빈 문자열이다
   mergedAt: string
   // 그 PR 의 머지 커밋. 설계 머지의 PR 나눔 표를 이 커밋에서 읽는다. 옛 기록에는 없다
   commit?: string
-  // 바꾼 파일로 정한 단계. 건너뛴 기록은 빈 목록이다
+  // 바꾼 파일로 정한 단계. 판정할 파일이 없어 건너뛴 기록은 빈 목록이다
   stages: string[]
   // held 일 때의 이유
   reason?: string
-  // 보드 명령이 거절했을 때 그 이유
+  // reason 이 refused 일 때의 자세한 이유. 보드 명령의 거절이나 형식이 틀린 PR 나눔 표다
   detail?: string
   // held 일 때 그 항목의 첫 미완료 기능 단계. 이 단계가 바뀌면 다시 pending 이 된다. 그런 단계가 없거나 후보 항목이 여럿이라 보류했으면 null
   stage?: string | null

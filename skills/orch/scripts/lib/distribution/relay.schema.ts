@@ -43,7 +43,7 @@ export type RelayRecord = {
   // 질문한 worker 의 dispatch 와 질문 메시지 id. 코디네이터가 스스로 묻는 질문(머지 보류, 범위 변경)은 없다
   worker?: { dispatch: string; message: string }
   state: RelayState
-  // 적용한 답과 그 해시
+  // 원격은 적용한 답, 맥은 마지막으로 보낸 답이나 되물음이다. answerHash 는 그 해시다
   answer?: string
   answerHash?: string
   // 답하거나 닫은 쪽. mac(맥), session(원격 세션), worker, pull(가져오기)
@@ -70,14 +70,14 @@ export type RelayRecord = {
   closedNoticedAt?: string
   // 닫은 쪽. 원격은 닫힘 알림에 적고, 맥은 그 알림이나 되돌아온 인계에서 읽는다
   closedBy?: ClosedBy
-  // 주소 변경으로 다시 보낼 차례(true). 다음 relayTick 이 보내고 지운다
+  // 다음 relayTick 이 바로 보낼 차례(true). 질문을 보내기 직전, 답이나 닫힘 알림의 송신 실패, 상대의 주소 변경 때 켜고 보내면 지운다
   resendDue?: boolean
   // 맥 쪽 승인 카드 id 와 카드를 올린 주 Run
   card?: string
   run?: string
-  // 원격 쪽이 바꾼 보드 단계. 그 항목의 첫 열린 질문만 적는다
+  // 원격 쪽이 바꾼 보드 단계. 그 항목의 첫 열린 질문만 적고, 그 질문이 먼저 닫히면 열린 다른 질문의 기록으로 옮긴다
   stepMark?: StepMark
-  // 원격 쪽에서 답을 worker 에게 전한 시각. 답이 있는데 이 칸이 없으면 틱마다 다시 전한다(relay.ts 의 deliverAnswers)
+  // 원격 쪽에서 답을 worker 에게 전한 시각. 맥의 답이 있는데 이 칸이 없으면 틱마다 다시 전한다(relay.ts 의 deliverAnswers). worker 가 끝났다고 알린 뒤에는 멈추고 코디네이터가 맡는다
   deliveredAt?: string
   // worker 에게 전하지 못했다고 알린 주 Run. 있으면 다시 알리지 않는다. worker 가 끝나기 전에 알렸으면 Run 뒤에 ` retrying` 을 붙이고, 끝났을 때 한 번 더 알린다
   noticedRun?: string
