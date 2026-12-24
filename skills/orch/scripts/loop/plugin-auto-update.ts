@@ -28,8 +28,8 @@ import { fileURLToPath } from "node:url"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { compareFosPluginVersions as comparePluginVersion } from "../../../../modules/kit/fos-plugin-version.ts"
 import { reclaim } from "../lib/coordinator/events.ts"
-import { alive } from "../lib/process.ts"
-import { run, runAsync, stopping } from "../lib/proc.ts"
+import { identity, sameIdentity } from "../lib/process.ts"
+import { runAsync, stopping } from "../lib/proc.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
 import { profilesRoot } from "../lib/accounts/claude-profile.ts"
 import { canonical, PLUGIN } from "../lib/install-record.ts"
@@ -217,17 +217,6 @@ function saveReport(dir: string, report: UpdateReport): void {
   writeFileAtomic(stateFile(dir), JSON.stringify(report) + "\n")
 }
 
-// pid 재사용을 구분하기 위해 ps 의 시작 시각과 명령줄을 함께 저장한다. 부르는 쪽의 TZ 는 물려주지 않는다(lib/process.ts 의 identity 와 같다)
-function identity(pid: number): string | null {
-  if (!alive(pid)) return null
-  const found = run([process.env.PS || "ps", "-p", String(pid), "-o", "lstart=", "-o", "command="], { env: { LC_ALL: "C", TZ: undefined } })
-  if (found.code !== 0 || !found.stdout.trim()) {
-    if (!alive(pid)) return null
-    throw new Error(`pid ${pid} 의 시작 시각과 명령줄을 읽지 못했다`)
-  }
-  return found.stdout.trim()
-}
-
 function lockContent(file: string): string | null {
   try {
     return readFileSync(file, "utf8")
@@ -256,7 +245,11 @@ export function acquireUpdateLock(file: string): string | null {
       } catch {
         /* 깨진 잠금은 회수한다 */
       }
-      if (Number.isInteger(holder.pid) && identity(Number(holder.pid)) === holder.identity) return null
+      if (Number.isInteger(holder.pid)) {
+        // 주인이 살아 있는데 식별 정보를 읽지 못하면 identity 가 던져 잠금을 회수하지 않는다
+        const now = identity(Number(holder.pid))
+        if (typeof holder.identity === "string" && sameIdentity(holder.identity, now)) return null
+      }
       if (reclaim(file, seen) === "retry") continue
       return null
     }
