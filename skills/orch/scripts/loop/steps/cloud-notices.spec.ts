@@ -176,6 +176,22 @@ test("CI 가 처음 통과하면 결과를 한 번만 알리고, 메인에게 �
   assert.match(sent[0].body, /PR #3 CI 통과\nhttps:\/\/github\.com\/octo\/app\/pull\/3[\s\S]*다음: .*머지 전 확인/)
 })
 
+test("Draft PR 의 첫 CI 결과는 Draft 라고 적고, 머지 대신 정할 것 절과 맥에서 이어받는 순서를 안내한다", async () => {
+  for (const result of ["SUCCESS", "FAILURE"]) {
+    seed()
+    prs = [pr(3, { isDraft: true, statusCheckRollup: [check(result)] })]
+    await run()
+    const { kind, body } = sent.at(-1)!
+    assert.equal(kind, "CLOUD-PR-CI")
+    assert.match(body, /PR #3 CI (?:통과|실패\(test\))\. Draft 다\n/)
+    assert.match(body, /다음: .*`정할 것` 절.*orch worker cloud-done --id a`.*--resume-remote/)
+    assert.doesNotMatch(body, /머지 전 확인/)
+    editCloudRecords(world.repo, (rows) => void rows.splice(0))
+    ci = undefined
+  }
+  assert.equal(sent.length, 2)
+})
+
 test("첫 CI 가 실패해도 알림은 하나이고, 새 커밋의 실패는 지금처럼 CI-FAILED 로 알린다", async () => {
   seed()
   prs = [pr(3, { statusCheckRollup: [check("FAILURE")] })]

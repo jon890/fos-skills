@@ -190,7 +190,8 @@ export const CLOUD_LIST: HelpDoc = {
 
 export const CLOUD_DONE: HelpDoc = {
   command: "orch worker cloud-done",
-  purpose: "PR 없이 멈춘 클라우드 작업을 끝난 것으로 적는다. 웹에서 세션이 멈춘 것을 확인한 뒤 부른다. 그래야 같은 지시서를 다시 띄울 수 있다. 세션은 끄지 않는다.",
+  purpose:
+    "PR 없이 멈췄거나 정할 것을 남긴 클라우드 작업을 끝난 것으로 적는다. 웹에서 세션이 멈춘 것을 확인한 뒤 부른다. 그래야 같은 지시서를 다시 띄울 수 있다. 세션은 끄지 않는다. 같은 브랜치를 맥에서 이어받으려면 끝낸 뒤 orch worker launch 에 --resume-remote 를 준다. cloud: only 면 먼저 지시서의 cloud 줄을 지운다.",
   args: "--id <id> [옵션]",
   options: [["--id", "cloud-list 가 낸 작업 id"], REPO, NOT_MAIN],
   exit: "0 끝냈다, 1 그 작업이 없거나 이미 끝났거나 시작을 처리하는 중이다",

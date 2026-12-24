@@ -42,7 +42,7 @@ import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
 import { allLiveSpecPaths, liveSpecPaths, siblingSpecs } from "../spec/spec.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { boardItemOf, boardMoved, cloudBoardItem, cloudIssue, linkCloudIssue, madeItem, noteWaitBoard, takenItem } from "./board.ts"
-import { cloudEnabled, cloudSpecProblems, cloudTarget, cloudVerdict, MAC_FIX, noteActive, roomLeft, withCloudLock, type CloudAccount, type Verdict } from "./gate.ts"
+import { cloudEnabled, cloudSpecProblems, cloudTarget, cloudVerdict, featureDocs, MAC_FIX, noteActive, roomLeft, withCloudLock, type CloudAccount, type FeatureDocs, type Verdict } from "./gate.ts"
 import { macWork, remoteWork, type MacWork } from "./mac-work.ts"
 import { cloudPrompt } from "./prompt.ts"
 import { cloudRecords, editCloudRecords, ENABLE_FIX, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
@@ -122,6 +122,7 @@ export async function recoverClouds(repo: string, now: number): Promise<void> {
 
 type Ready = {
   meta: SpecFrontmatter
+  docs: FeatureDocs | null
   title: string
   body: string
   text: string
@@ -213,6 +214,8 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   if (!verdict.ok) return verdict
   const [problem] = cloudSpecProblems(meta, verdict.base)
   if (problem) return no(problem.text, "지시서를 고친 뒤 다시 띄운다")
+  const known = featureDocs(repo, verdict.base, meta)
+  if (!known.ok) return known
   // 지시서를 띄운 뒤 코디네이터의 Run 이 바뀌었을 수 있어 모든 Run 을 본다
   let live: Set<string> | null = null
   const mac = macWork(repo, row.spec!, meta.branch!, () => (live = readLive()))
@@ -230,8 +233,12 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   if (remote) return no(macReason(remote))
   const clone = refreshClone(verdict.slug, verdict.base)
   if (!clone.ok) return clone
+  // 주 checkout 이 받아 둔 기준 브랜치는 오래됐을 수 있다. 세션이 시작할 커밋에서 문서를 다시 본다
+  const fresh = featureDocs(clone.dir, verdict.base, meta)
+  if (!fresh.ok) return fresh
   return {
     ok: true,
+    docs: fresh.docs,
     meta,
     title: spec.title ?? meta.branch!,
     body: spec.body,
@@ -300,7 +307,7 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
     log(`CLOUD-BOARD-FAIL ${row.id} ${(error as Error).message}`)
   }
   const issue = cloudIssue(repo, item, row.cloud!)
-  const prompt = cloudPrompt({ id: row.id, meta: input.meta, title: input.title, body: input.body, common: input.common, base: input.base, issue })
+  const prompt = cloudPrompt({ id: row.id, meta: input.meta, docs: input.docs, title: input.title, body: input.body, common: input.common, base: input.base, issue })
   const mine = updateStarting(repo, row.id, (record) => {
     record.item = item
     record.itemPending = itemPending
