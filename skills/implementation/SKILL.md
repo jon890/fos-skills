@@ -5,7 +5,7 @@ description: |
   "task 실행해줘", "phase 실행", "agent team 으로 빌드", "implementation" 요청에 쓴다.
   기능 계획의 독립 리뷰와 인수 검증은 verify 가 맡고, PR 과 머지는 이 스킬을 부른 쪽이 정한다. 스펙 없는 계획은 리뷰와 PR 까지 맡는다.
 metadata:
-  version: "0.11.5"
+  version: "0.12.0"
 ---
 # implementation
 
@@ -72,6 +72,12 @@ node "$PLAN_SKILL_DIR/scripts/verify_task.ts" --staged "$PHASE_FILE"
 ## 4. 누적 개발 검증
 
 누적 변경에 저장소의 개발 검증 명령을 실행하고, 실패는 여기서 고친다.
+[바뀐 사실과 맞출 문서](../spec/references/project-docs.md#바뀐-사실과-맞출-문서)를 대조해 빠진 문서를 고치고, 문서 검사를 통과시킨다. `PR 밖 위반:` 아래 줄은 고치지 않는다.
+
+```bash
+node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE"
+```
+
 push, 원격 접속이나 배포가 필요한 명령은 [verify 의 완료 기준](../verify/SKILL.md#완료-기준)으로 실행 시점과 기대값을 대조해 인계한다. 실행하지 않은 검증은 미실행으로 기록한다.
 
 ## 5. 인계

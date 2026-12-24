@@ -180,7 +180,7 @@ ORCH_SCRIPTS_DIR="$(git rev-parse --show-toplevel)/skills/orch/scripts" orch loo
 
 ## 스크립트를 쓸 때
 
-언어, 의존, import 범위의 규칙은 [저장소 실행 규칙](code-architecture.md#저장소-실행-규칙)에 있어요. 쓰는 법은 아래를 따라요.
+언어와 npm 의존의 규칙은 [저장소 실행 규칙](code-architecture.md#저장소-실행-규칙)에, import 범위는 [의존 방향](code-architecture.md#의존-방향)에 있어요. 쓰는 법은 아래를 따라요.
 
 - **문법**: Node 의 타입 제거가 지우는 문법만 써요. `enum`, `namespace`, 생성자 매개변수 속성은 쓰지 않아요. 상대 import 에는 `.ts` 를 적고, 타입만 가져오면 `import type` 을 써요.
 - **의존**: 새 npm 의존은 루트 `package.json` 에 정확한 버전으로 적고 `package-lock.json` 을 함께 커밋해요. `node_modules` 는 커밋하지 않아요. 의존을 쓰는 파일은 `scripts/repo-checks/runtime-policy.json` 의 `bare_imports` 에 더해요.

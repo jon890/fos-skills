@@ -7,7 +7,7 @@ description: |
   버그 수정, 오타, 정리와 삭제(사용자가 정할 결정이 여럿인 구조 개편은 예외), 허용 범위 안의 설정 값 조정, 측정, 문서만 바꾸는 일, 조회와 질문에는 쓰지 않는다.
   구조와 경계는 technical-design 이 맡는다. PR 순서와 단위는 이 스킬이 묻고, 정해진 PR 하나의 작업 분해는 plan 이 맡는다.
 metadata:
-  version: "0.9.3"
+  version: "0.10.0"
 ---
 
 # spec
@@ -55,7 +55,7 @@ metadata:
 ## 4. 모호함 0 판정
 
 [스펙 양식](templates/spec.md)에 [기능 문서 규칙](references/feature-docs.md)대로 요구사항, 인수 조건, 결정 표를 쓴다. 양식의 예시는 실제 사용자 결정이나 확인 날짜가 아니다.
-PRD 가 필요하고 저장소에 양식이 없을 때만 [제품 요구사항 양식](templates/product-requirements.md)을 쓴다.
+제품의 대상이나 범위, 이 저장소에서만 쓰는 말이 바뀌면 제품 문서와 용어집을 [공통 양식](references/project-docs.md)으로 함께 고친다.
 
 아래 검사를 통과시킨 뒤 [독립 검토자 검사](references/interview.md#독립-검토자-검사)를 한다. 생략하는 작은 스펙의 기준도 그 절에 있다. 에이전트 타입은 이 스킬을 제공한 플러그인 이름에 `:critic` 을 붙인 값이고, 없으면 [팀원 위임 계약](../implementation/references/team-spawn.md)의 대체 경로를 쓴다.
 돌리지 못한 검사나 검토는 미완료로 인계에 적는다.

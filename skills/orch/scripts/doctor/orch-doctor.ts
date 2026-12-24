@@ -423,6 +423,16 @@ function marketplaceClone(plugins: string, marketplace: string): string | null {
   }
 }
 
+// 상주 루프가 공통 지침 조각의 갱신 PR 을 여는 저장소인가. 설정을 거부하면 루프도 돌지 못해 거짓이다
+function fragmentPrs(repo: string): boolean {
+  try {
+    return readKeys(loadConfig(repo), "pipeline", ["fragment_prs"]).fragment_prs
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e
+    return false
+  }
+}
+
 // 머리 주석의 「설치본 판정」. 낡은 설치본을 상주 루프가 갱신할 예정이면 참이다
 function loopWillUpdate(skillDir: string, repo: string): boolean {
   // 루프(loop/lifecycle.ts 의 checkPluginUpdates)와 같은 읽기다. 설정을 거부하면 루프도 갱신하지 못한다
@@ -1687,7 +1697,7 @@ async function executeMain(argv: string[]): Promise<number> {
     ...checkStudy(repo),
     ...nightLogLines(repo, undefined, repoOption(repo)),
     ...checkCalls(repo),
-    ...fragmentDoctorLines(fragmentDir),
+    ...fragmentDoctorLines(fragmentDir, fragmentPrs(repo)),
   ]
   const hookDir = join(pathOf("hooks", repo))
   if (existsSync(hookDir)) {

@@ -8,7 +8,7 @@
 ```
 docs/adr/
   INDEX.md
-  ADR-20261007-cache-key-scheme.md
+  ADR-20261007-postgres-search.md
   ADR-20261009-queue-per-tenant.md
   superseded/
     ADR-20261001-shared-queue.md
@@ -17,24 +17,21 @@ docs/adr/
 - 파일 이름은 `ADR-YYYYMMDD-slug.md` 다. 날짜는 결정한 날이고 파일 안의 `Date` 와 같다.
 - 슬러그는 내용을 나타내는 짧은 소문자 영문, 숫자, 하이픈이다.
 - `superseded` 가 되면 [`adr-rules.md`](adr-rules.md) 의 이동 규약에 따라 옮기고 링크를 고친다. 파일 이름과 식별자는 유지한다.
-- 머리는 [ADR 양식](../templates/adr.md)에 `Date` 를 더한 것이다.
+- 머리는 [ADR 양식](../../spec/templates/project-docs/adr.md)에 `Date` 를 더한 것이다.
 
 ```markdown
-# ADR-20261007 / cache-key-scheme: 캐시 키에 테넌트 id 를 접두사로 둔다
+# ADR-20261009 / queue-per-tenant: 큐를 테넌트마다 나눈다
 
 - **status**: `accepted`
 - **decision-type**: `architecture`
-- **Date**: 2026-10-07
-- **현재 규칙의 원본**: `CacheKeys` 구현
-- **결정**: 모든 캐시 키를 `{tenantId}:{resource}:{id}` 로 만든다. 키 조립은 `CacheKeys` 한 곳에서만 한다.
-- **맥락**: 테넌트 둘이 같은 `resource:id` 를 쓰면 한쪽 캐시가 다른 쪽에 보였다.
-- **대안 기각**: 테넌트마다 캐시 인스턴스를 나누면 운영 비용이 테넌트 수에 비례해 기각한다.
-- **결과**:
-  - 얻는 것: 키 충돌이 구조로 막힌다.
-  - 감당할 것: 기존 키는 배포 때 한 번 비워진다.
+- **Date**: 2026-10-09
+- **결정**: 테넌트마다 큐를 따로 둔다.
+- **맥락**: 테넌트 하나가 작업을 몰아 넣으면 다른 테넌트의 작업이 몇 시간씩 밀렸다.
+- **대안 기각**: 큐 하나에 우선순위를 둔다. 테넌트가 늘 때마다 우선순위를 다시 정해야 한다.
+- **감당할 것**: 테넌트가 늘면 큐와 감시 대상도 함께 는다.
 ```
 
-식별자를 가리킬 때는 `ADR-20261007 / cache-key-scheme` 를 링크 글로 쓰고 그 ADR 파일로 링크를 건다.
+식별자를 가리킬 때는 `ADR-20261009 / queue-per-tenant` 를 링크 글로 쓰고 그 ADR 파일로 링크를 건다.
 
 ## INDEX.md
 
@@ -50,7 +47,7 @@ docs/adr/
 
 | ADR | 제목 | status |
 | --- | --- | --- |
-| [ADR-20261007 / cache-key-scheme](ADR-20261007-cache-key-scheme.md) | 캐시 키에 테넌트 id 를 접두사로 둔다 | accepted |
+| [ADR-20261007 / postgres-search](ADR-20261007-postgres-search.md) | 검색을 PostgreSQL 전문 검색으로 한다 | accepted |
 | [ADR-20261009 / queue-per-tenant](ADR-20261009-queue-per-tenant.md) | 큐를 테넌트마다 나눈다 | accepted |
 
 ## 대체됨

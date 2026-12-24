@@ -8,6 +8,7 @@
 //     pipeline.idle_min, pipeline.idle_exited(movement.ts 머리 주석의 「움직임 확인」. lib/advance/movement.ts 의 movementSettings 가 읽는다), finish.run, finish.specs_dir, queue.required,
 //     queue.auto_merge, queue.auto_review, queue.bot_prs(core/bot-prs.ts 의 botPrRules. bot-prs.ts 머리 주석의 「봇 PR」), pipeline.watch_authors(lib/github/gh.ts 의 watchAuthors. external-prs.ts 머리 주석), migrations.dirs, migrations.before, migrations.blocked_after_sec(lib/pr/auto-merge.ts 의 autoMergeConfig 가 읽는다.
 //     auto-merge.ts 머리 주석의 「자동 머지」), queue.sweep_args(자동 머지가 큐에 --sweep-arg 로 넘긴다),
+//     pipeline.fragment_prs(참거짓, 기본 false. fragment-pr.ts 머리 주석),
 //     pipeline.refresh_slots, pipeline.refresh_worker_paths 와 머지 큐의 최신화 키(lib/queue/refresh.ts 의 refreshSettings 가 읽는다. refresh.ts 머리 주석의 「최신화」).
 //     finish 절과 queue 절은 타입 구역(core/config-zone.ts 의 readKeys, rawSection)으로 읽는다.
 //     pipeline.enabled 는 읽지 않는다. 이 루프가 하는 일은 모두 그 값과 무관하게 돈다.
@@ -63,6 +64,8 @@ export type Context = {
   botPrs: BotPrRule[]
   // pipeline.watch_authors(lib/github/gh.ts 의 watchAuthors). 비었으면 외부 PR 감시(external-prs.ts)가 아무것도 하지 않는다
   watchAuthors: string[]
+  // pipeline.fragment_prs. false 면 공통 지침 조각의 갱신 PR 단계(fragment-pr.ts)가 아무것도 하지 않는다
+  fragmentPrs: boolean
 }
 
 export type TickResult = {
@@ -76,7 +79,7 @@ export type TickResult = {
 export function context(repo: string, run: string | undefined, specsDir: string | undefined): Context {
   const config = loadConfig(repo)
   // 값 꼴과 기본값은 키 정의 표가 정한다. 틀리면 타입 구역이 한 꼴의 ConfigError 를 던진다
-  const pipeline = readKeys(config, "pipeline", ["tick_sec", "slow_sec", "stall_ticks", "stall_error_retries", "digest_sec", "request_ack_sec"])
+  const pipeline = readKeys(config, "pipeline", ["tick_sec", "slow_sec", "stall_ticks", "stall_error_retries", "digest_sec", "request_ack_sec", "fragment_prs"])
   // 인자로 받은 값이 있으면 지금처럼 그 키의 설정 값을 보지 않는다. 빈 문자열은 없는 것이다
   const finishKeys: ("run" | "specs_dir")[] = []
   if (!run) finishKeys.push("run")
@@ -102,6 +105,7 @@ export function context(repo: string, run: string | undefined, specsDir: string 
     sweepArgs: queue.sweep_args,
     botPrs: botPrRules(config),
     watchAuthors: watchAuthors(config),
+    fragmentPrs: pipeline.fragment_prs,
   }
 }
 
