@@ -13,8 +13,10 @@ import { clearVerificationHold } from "../../lib/verification/holds.ts"
 import { withVerificationLock } from "../../lib/verification/store.ts"
 import { sameEvents, VERIFICATION_COMMANDS } from "../../core/verification.ts"
 import type { VerificationEvent } from "../../core/verification.ts"
-import { carriedNote, onlyNeedsBase } from "../../core/merge-readiness.ts"
+import { carriedCommit, carriedNote, onlyNeedsBase } from "../../core/merge-readiness.ts"
 import type { Reason } from "../../core/merge-readiness.ts"
+import { verificationCarryOverOf } from "../../core/queue-settings.ts"
+import { loadConfig } from "../../lib/config.ts"
 import type { ConditionKind } from "../../lib/pr/merge-readiness.ts"
 import { oneLine, short } from "../../lib/output.ts"
 import { makeParent, pathOf } from "../../lib/paths.ts"
@@ -270,7 +272,7 @@ async function judgeOnce(stepContext: StepContext, state: StepState, n: string, 
     state.pr = resume.asked.pr
     return resume.asked
   }
-  if ((await startPr(stepContext, state, n, snapshot)) === "merged") return null
+  if ((await startPr(stepContext, state, n, snapshot, resume.freshHead)) === "merged") return null
   state.p.followedHead = resume.freshHead
   state.p.followed = resume.followed
   // 마지막 판정과 머지 호출 사이에 기준 브랜치나 검증 기록이 바뀌면 다시 판정한다
@@ -386,14 +388,25 @@ async function confirmMerged(stepContext: StepContext, state: StepState, output:
   }
 }
 
-// PR 을 읽고 머지할 수 없는 PR 을 먼저 뺀다. 이미 MERGED 면 merged 다
-async function startPr(stepContext: StepContext, state: StepState, n: string, snapshot?: GatePr): Promise<"open" | "merged"> {
+// 한도를 기다리기 전에 기준 브랜치만 합친 HEAD 에서 PR 이 처음 겹쳤으면, 앞 독립 검증을 이어 쓰는 PR 인지 아직 적히지 않았다(state.carrying).
+// 체크가 없어도 되는 저장소는 그대로 판정하면 CI 가 붙기 전에 재검증으로 보류하므로, 이어 쓰는 PR 이면 이 HEAD 의 체크를 기다리게 적는다.
+// 이어 쓰는 설정을 끈 저장소는 묻지 않는다
+async function waitCarriedChecks(stepContext: StepContext, state: StepState): Promise<void> {
+  state.carryOver ??= verificationCarryOverOf(loadConfig(state.repoDir)) !== null
+  if (!state.carryOver || !state.allowNoChecks || state.carryHeads.has(state.p.ph)) return
+  const { snapshot } = await askReadiness(stepContext, state, { only: ["verification"], mergesBase: true })
+  if (carriedCommit(snapshot.facts)) state.carryHeads.add(state.p.ph)
+}
+
+// PR 을 읽고 머지할 수 없는 PR 을 먼저 뺀다. 이미 MERGED 면 merged 다. freshHead 는 한도를 기다리는 동안 따라간 HEAD 다
+async function startPr(stepContext: StepContext, state: StepState, n: string, snapshot?: GatePr, freshHead: string | null = null): Promise<"open" | "merged"> {
   if ((await loadPr(stepContext, state, n, snapshot)) === "merged") return "merged"
   const p = state.p
   // 넘긴 PR 은 상주 루프가 판정한 HEAD 일 때만 머지한다. 그 뒤 push 된 커밋은 판정을 거치지 않았다(steps/join.ts)
   if (state.expectHead !== null && p.ph !== state.expectHead) {
     throw new NotReady(`HEAD(${p.ph.slice(0, 8)}) 가 넘길 때 판정한 HEAD(${state.expectHead.slice(0, 8)}) 와 다르다`)
   }
+  if (freshHead === p.ph) await waitCarriedChecks(stepContext, state)
   await refuseMergeHold(stepContext, state, "start")
   return "open"
 }

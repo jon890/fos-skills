@@ -9,6 +9,7 @@ import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { assign, pass, putRecord, recordEvents, request } from "../../../tests/fixtures/verification-events.ts"
 import { joinFile, JOIN_DIR_ENV, readJoin, writeJoin } from "./join.ts"
+import { GITHUB_COMMITTER } from "./pr.ts"
 import { queueIn, shell } from "../../../tests/helpers/queue-world.ts"
 import type { Bins, Done, HookFake } from "../../../tests/helpers/queue-world.ts"
 
@@ -126,6 +127,12 @@ function world(t: TestContext, queue: Json = ON) {
     },
     merged: () => state()["1"].state === "MERGED",
     merges: () => recordEvents(join(repo, ".orch"), "feat").flatMap((event) => (event.type === "merge" ? [event] : [])),
+    // 합친 뒤 처음 HEAD 를 읽는 조회를 GitHub API 한도로 한 번 거절한다
+    limitAfterMerge(): void {
+      const now = state() as Record<string, unknown>
+      now.limits = [{ at: "pulls.view headRefOid", reset_at: Math.floor(Date.now() / 1000) * 1000 + 20 * 60_000 }]
+      writeFileSync(stateFile, JSON.stringify(now))
+    },
     run(over: Json, ...args: string[]): Promise<Done> {
       const pr = {
         state: "OPEN",
@@ -158,6 +165,8 @@ function world(t: TestContext, queue: Json = ON) {
             w.beforeMerge = null
             inject()
           }
+          // git 가짜는 커미터를 저장하지 않는다. update-branch 의 커밋을 GitHub 가 만든 것으로 답한다
+          if (argv.includes("--format=%ce")) return { code: 0, stdout: `${GITHUB_COMMITTER}\n`, stderr: "", timedOut: false }
           // PR 브랜치의 원격 끝은 GitHub 의 HEAD 다
           at(origin, "update-ref", "refs/heads/feat", String(w.head()))
           at(origin, "update-ref", "refs/heads/front", front)
@@ -241,6 +250,22 @@ describe("앞 독립 검증을 이어 쓰는 큐", () => {
       assert.deepEqual([r.code, w.merged(), w.head(), asked], [0, true, next, 2], both(r))
       assert.match(r.stdout, /VERIFICATION-CARRIED 1 /)
     }
+  })
+
+  test("합치는 사이 처음 겹친 PR 이 GitHub API 한도에 걸려도, 풀린 뒤 합친 HEAD 에 체크가 붙기를 기다려 이어 쓴다", async (t) => {
+    const w = world(t, { ...ON, allow_no_checks: true })
+    w.rewindBase()
+    let asked = 0
+    w.hook("before-merge", () => {
+      if (++asked > 1) return { code: 0 }
+      w.showFirst()
+      w.limitAfterMerge()
+      return { code: 11, stderr: "기준 브랜치를 합친다" }
+    })
+    const r = await w.run({ after_update_heads: [w.names.merged], after_update_left: 8 }, "1")
+    assert.match(r.stdout, /API-RESUME 1 /, both(r))
+    assert.deepEqual([r.code, w.merged(), w.head()], [0, true, w.names.merged], both(r))
+    assert.match(r.stdout, /VERIFICATION-CARRIED 1 /)
   })
 
   test("다시 검증하도록 정한 라벨은 처음부터 있어도, 합친 뒤에 붙어도 막는다", async (t) => {
