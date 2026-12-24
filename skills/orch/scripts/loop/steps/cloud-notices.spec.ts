@@ -1496,7 +1496,7 @@ test("멈췄다고 알리기 전에 닫힌 PR 까지 든 목록을 읽지 못하
   await nudged()
   prs = [pr(3, { state: "CLOSED", url: "깨진 주소" })]
   const state = await run("fast")
-  assert.match(String(state.errors["cloud-notices@run_a"]), /닫힌 PR 까지 든 목록을 읽지 못해/)
+  assert.match(String(state.errors["cloud-notices@run_a"]), /닫힌 PR 까지 든 목록을 읽지 못해 .*멈춘 것으로 보이는 작업: a$/)
   assert.deepEqual([kinds(), record().state], [[], "running"])
   prs = []
   await run("fast")
