@@ -141,6 +141,8 @@ let log: string
 let launch: string
 // 가짜 orca 가 받은 인자 배열. 보낸 본문을 원문 그대로 비교한다
 let received: string[][]
+// 이 orchestration 명령이 시간을 넘긴다. answered 면 끝나지 않았을 뿐 응답은 온전하다
+let stalled: { action: string; answered?: boolean } | null
 // 호출 동안 지금 환경 위에 덮는 값. 값이 undefined 인 키는 지운다
 let env: Record<string, string | undefined>
 
@@ -162,6 +164,7 @@ beforeEach(() => {
   hookFake = null
   direct = []
   received = []
+  stalled = null
   env = {
     HOME: tmp,
     ORCA: join(binDir, "orca"),
@@ -246,6 +249,10 @@ function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
     const args = argv.slice(1)
     const { refusal } = readOrcaArgs(args)
     if ((args[1] === "send" || args[1] === "reply") && refusal) return { code: 1, stdout: `${refusal}\n`, stderr: "", timedOut: false }
+    if (stalled && args[0] === "orchestration" && args[1] === stalled.action) {
+      const stdout = stalled.answered ? evalNodeBin(argv, { cwd: opts.cwd, env: opts.env }).stdout : ""
+      return { code: 124, stdout, stderr: "", timedOut: true }
+    }
     return evalNodeBin(argv, { cwd: opts.cwd, env: opts.env })
   }
   if (argv[1] === launch) {
@@ -384,6 +391,69 @@ test("함수로 부를 때 cwd 옵션의 폴더에서 상대 경로를 읽고 Or
   assert.match(logText(), /--body 본문 파일/)
   const cwds = new Set(readFileSync(join(tmp, "cwd.log"), "utf8").trim().split("\n"))
   assert.deepEqual([...cwds], [tmp])
+})
+
+describe("Orca 명령 하나의 시간 초과", () => {
+  const tried = (action: string) => received.filter((args) => args[0] === "orchestration" && args[1] === action).length
+
+  test("글을 넣는 명령이 시간을 넘기면 갔는지 모른다고 4 로 끝나고 다시 넣지 않는다", async () => {
+    for (const [action, args] of [
+      ["send", ["--body", "확인해 줘", "--no-reply"]],
+      ["reply", ["--body", "그렇게 한다", "--reply-to", "m_q"]],
+      // 후보가 둘이어도 다음 후보에 답하지 않는다
+      ["reply", ["--body", "그렇게 한다"]],
+      ["reply", ["--body", DECISION_ACK, "--reply-to", "m_q"]],
+    ] as const) {
+      state({ dispatches: worker("running"), inbox: [message("m_p", "dispatch:ctx_1", "question", 4), message("m_q", "dispatch:ctx_1", "question", 5)] })
+      stalled = { action }
+      received = []
+      const r = await send(...args)
+      assert.equal(r.code, 4, both(r))
+      assert.match(r.stdout, new RegExp(`^send-to-worker: orca orchestration ${action} 이 시간을 넘겨 글이 갔는지 모른다.*자동으로 다시 보내지 않는다`, "m"))
+      assert.equal(tried("send") + tried("reply"), 1)
+    }
+  })
+
+  lockTest("끝난 dispatch 에 후속 지시서를 넣다 시간을 넘기면 4 이고 새 worker 를 띄우지 않는다", async () => {
+    state({ dispatches: worker("completed"), terminals: [{ handle: "term_w" }], receipt: {} })
+    mkdirSync(join(tmp, "orch/queue"), { recursive: true })
+    writeFileSync(join(tmp, "orch/config.json"), JSON.stringify({ cloud: { enabled: true } }))
+    const row = { id: "next", command: "launch", spec: join(tmp, "next.md"), args: ["--spec", "next.md"], cwd: tmp, registeredAt: 1, notifiedAt: null }
+    writeFileSync(join(tmp, "orch/queue/launch-wait.json"), JSON.stringify([row]))
+    stalled = { action: "send" }
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 4, both(r))
+    assert.equal(tried("send"), 1)
+    assert.deepEqual(lines("launch"), [])
+    assert.match(r.stdout, /대기 항목 next 를 그대로 두어 .*orch worker wait-drop next/)
+  })
+
+  test("끝난 dispatch 의 작업 중인 화면에 짧은 글을 넣다 시간을 넘겨도 4 다", async () => {
+    state({ dispatches: worker("completed"), terminals: [{ handle: "term_w" }], screen: ["✻ Working… (12s · esc to interrupt)"] })
+    stalled = { action: "send" }
+    const r = await send("--body", "이어서 한다", "--no-reply")
+    assert.equal(r.code, 4, both(r))
+    assert.equal(tried("send"), 1)
+  })
+
+  test("시간을 넘겼어도 온전한 성공 응답을 받았으면 보낸 것이다", async () => {
+    state({ dispatches: worker("running") })
+    stalled = { action: "send", answered: true }
+    const r = await send("--body", "확인해 줘", "--no-reply")
+    assert.equal(r.code, 0, both(r))
+    assert.equal(tried("send"), 1)
+  })
+
+  test("글을 넣기 앞의 조회가 시간을 넘기면 보내지 않은 것이라 5 다", async () => {
+    for (const action of ["worker-show", "inbox"]) {
+      state({ dispatches: worker("running") })
+      stalled = { action }
+      received = []
+      const r = await send("--body", "확인해 줘")
+      assert.equal(r.code, 5, both(r))
+      assert.equal(tried("send") + tried("reply"), 0)
+    }
+  })
 })
 
 describe("한도 화면과 선택 창", () => {
