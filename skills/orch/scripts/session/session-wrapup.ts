@@ -15,7 +15,8 @@
 //     2. 남은 일 조회(session/remaining.ts): 정리 전에 worker, 머지 큐, 머지 뒤 마무리를 한 번 읽는다(설계 REQ1).
 //        이 결과는 정리에 넘기지 않는다. 정리는 자체 보호 규칙으로 지울 것을 정하고(설계 「실패와 일관성」), 루프 판정은 4 의 재확인으로 한다
 //     3. 정리: cleanup-sweep --repo <주 checkout> --kill-holders --apply [--run <Run>] 을 자식으로 부르고 출력 줄마다 `- ` 를 붙여 옮긴다.
-//        직접 부른 스크립트는 상세 출력이다. 0 이 아니면 이미 나온 줄을 두고 루프 종료를 시작하지 않는다
+//        직접 부른 스크립트는 상세 출력이다. 0 이 아니면 이미 나온 줄을 두고 루프 종료를 시작하지 않는다.
+//        부른 Run 이 메인이 아니라 쓰기 권한 검사가 정리를 시작 전에 거절한 것(NOT-MAIN)만 예외다. 정리를 건너뛰고 4 로 간다. 메인을 확인하지 못한 거절은 실패다
 //     4. 남은 일 재확인: 2 와 같은 조회를 정리가 끝난 뒤 다시 한다. 정리 도중 생기거나 끝난 일도 여기서 잡는다
 //     5. 루프: 이 Run 의 등록 파일이 깨졌거나 끌 루프를 함께 쓰는 등록 파일이 깨졌으면 FAILED, 등록이나 옛 루프가 없으면 ABSENT, Run 이 없는데 루프가 돌면 UNBOUND, 남은 일이 있고 --force 가 없으면 BUSY,
 //        아니면 loop/lifecycle.ts 의 stopRun 결과를 STOPPED, LEFT, ABSENT, FAILED 로 바꾼다
@@ -29,7 +30,8 @@
 //     남은 일              부른 Run 의 루프 종료를 막는 일. worker 는 `<Task 또는 dispatch> <워크트리> <사유>` 이고 사유는 `작업 중`, `답 대기`, `입력 대기`, `PR 열림(<브랜치>)` 이다.
 //                          큐는 `머지 큐 pid <pid> PR #<번호>`, 마무리는 `머지 뒤 마무리 pid <pid> PR #<번호>` 다. 소유 Run 을 확인하지 못한 큐와 마무리는 뒤에 `Run 을 확인하지 못했다` 가 붙는다
 //     오류, 끊김 worker    루프를 막지 않는 worker. 사유는 `오류로 멈춤`, `연결 끊김(<이유>)` 이다
-//     정리 결과            `orch cleanup sweep --apply` 상세 출력의 줄마다 `- ` 를 붙인 것. 정리가 실패하면 stderr 줄과 `확인 실패: 정리 명령이 종료 코드 <N> 로 끝났다` 가 더 붙는다
+//     정리 결과            `orch cleanup sweep --apply` 상세 출력의 줄마다 `- ` 를 붙인 것. 정리가 실패하면 stderr 줄과 `확인 실패: 정리 명령이 종료 코드 <N> 로 끝났다` 가 더 붙는다.
+//                          부른 Run 이 메인이 아니면 `건너뜀: <이유>` 한 줄이다
 //     루프 상태            항목 하나다. 첫 낱말이 판정이다
 //         STOPPED        이 Run 의 마지막 등록을 빼고 루프 프로세스가 끝났다. `pid=<pid>` 가 붙는다
 //         LEFT           이 Run 의 등록만 뺐다. 다른 Run 때문에 루프는 계속 돈다. `pid=<pid> runs=<남은 Run>` 이 붙는다
@@ -43,7 +45,8 @@
 // 종료 코드:
 //     0  STOPPED, LEFT, ABSENT
 //     1  조회, 정리, 종료, 보고 가운데 실패가 있다(루프 상태는 실제 상태나 FAILED <이유>). 다른 Run 의 조회 실패나 보고 묶음의 읽기 실패처럼
-//        루프 판정과 무관한 실패는 루프 상태를 실제 상태로 두고 종료 코드만 1 이다. 지식 점검 묶음과 오늘 끝낸 일 묶음의 읽기 실패는 세지 않는다
+//        루프 판정과 무관한 실패는 루프 상태를 실제 상태로 두고 종료 코드만 1 이다. 지식 점검 묶음과 오늘 끝낸 일 묶음의 읽기 실패는 세지 않는다.
+//        메인이 아닌 Run 이라 정리를 건너뛴 것도 실패가 아니다
 //     2  사용법 오류(stderr)
 //     3  BUSY. 부른 Run 의 남은 일 때문에 루프를 끄지 않았다
 //     4  UNBOUND. 루프가 도는데 세션이 Run 에 묶이지 않았다
@@ -89,6 +92,13 @@ async function realSweep(repo: string, run: string | null): Promise<SweepResult>
   } catch (e) {
     return { code: 1, stdout: "", stderr: (e as Error).message }
   }
+}
+
+// 부른 Run 이 메인이 아니라 정리가 아무것도 하기 전에 거절됐으면 메인 Run 이다(lib/coordinator/main-guard.ts 의 guardWrite). 아니면 null 이다.
+// 정리가 줄을 낸 뒤의 NOT-MAIN 은 도중에 멈춘 것이라 실패로 둔다
+function refusedByMain(swept: SweepResult): string | null {
+  if (swept.code !== 1 || swept.stdout.trim()) return null
+  return /^NOT-MAIN main=(\S+) /m.exec(swept.stderr)?.[1] ?? null
 }
 
 function openBranches(repo: string): OpenBranches {
@@ -236,8 +246,13 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
 
   // 3. 정리
   const swept = await (deps.sweep ?? realSweep)(repo, run)
-  const sweepLines = `${swept.stdout}${swept.code !== 0 ? swept.stderr : ""}`.split("\n").filter((line) => line.trim())
-  if (swept.code !== 0) sweepLines.push(`확인 실패: 정리 명령이 종료 코드 ${swept.code} 로 끝났다`)
+  const main = refusedByMain(swept)
+  const sweepFailed = swept.code !== 0 && main === null
+  const sweepLines =
+    main !== null
+      ? [`건너뜀: 이 세션의 Run 은 메인이 아니라 워크트리와 브랜치를 정리하지 않았다. 정리는 메인 ${main} 이 한다`]
+      : `${swept.stdout}${sweepFailed ? swept.stderr : ""}`.split("\n").filter((line) => line.trim())
+  if (sweepFailed) sweepLines.push(`확인 실패: 정리 명령이 종료 코드 ${swept.code} 로 끝났다`)
 
   // 4. 남은 일 재확인. 루프 판정은 이 결과로 한다
   const { own, stopped, ownFailed, others, otherFailed } = collectRemaining(repo, caller)
@@ -246,7 +261,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
   // 5. 루프
   let loop: Loop
   const lost = lostRegistrations(repo)
-  if (swept.code !== 0) loop = { line: `FAILED 정리가 실패해 루프 종료를 시작하지 않았다${runningLoop(repo)}`, code: 1 }
+  if (sweepFailed) loop = { line: `FAILED 정리가 실패해 루프 종료를 시작하지 않았다${runningLoop(repo)}`, code: 1 }
   else if (caller.kind === "unknown" || run === null) {
     const alive = runningLoop(repo)
     if (!alive) loop = { line: "ABSENT 끌 루프 없음", code: 0 }
@@ -277,7 +292,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
   for (const one of report) section(one.title, one.items)
   section("다른 Run의 남은 일", others)
   section(today.title, today.items)
-  if (loop.code === 1 || ownFailed !== null || otherFailed || swept.code !== 0 || reportFailed) return 1
+  if (loop.code === 1 || ownFailed !== null || otherFailed || sweepFailed || reportFailed) return 1
   return loop.code
 }
 

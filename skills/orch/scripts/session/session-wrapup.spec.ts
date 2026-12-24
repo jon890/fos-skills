@@ -13,8 +13,9 @@ import { real } from "../lib/fs.ts"
 import { withRun, type RunResult } from "../lib/proc.ts"
 import { addCandidate } from "../lib/records/knowledge.ts"
 import { main as knowledge } from "../knowledge/knowledge-candidates.ts"
-import { callCapturedAsync } from "../lib/coordinator/captured-call.ts"
+import { callCaptured, callCapturedAsync } from "../lib/coordinator/captured-call.ts"
 import { loopStatus } from "../lib/coordinator/loop.ts"
+import { guardWrite } from "../lib/coordinator/main-guard.ts"
 import type { RunStopResult } from "../loop/lifecycle.ts"
 import { main, type Deps, type SweepResult } from "./session-wrapup.ts"
 import { DONE_TODAY_TITLE, REPORT_TITLES, type ReportSection } from "./report.ts"
@@ -123,7 +124,7 @@ const emptyReport = (): ReportSection[] => REPORT_TITLES.map((title) => ({ title
 
 async function call(
   args: string[] = [],
-  opts: { sweep?: SweepResult; onSweep?: () => void; stop?: RunStopResult | "real"; report?: ReportSection[]; doneToday?: () => ReportSection } = {},
+  opts: { sweep?: SweepResult | (() => SweepResult); onSweep?: () => void; stop?: RunStopResult | "real"; report?: ReportSection[]; doneToday?: () => ReportSection } = {},
 ): Promise<Out> {
   const stopCalls: string[] = []
   const sweepCalls: (string | null)[] = []
@@ -131,6 +132,7 @@ async function call(
     sweep: async (_repo, run) => {
       sweepCalls.push(run)
       opts.onSweep?.()
+      if (typeof opts.sweep === "function") return opts.sweep()
       return opts.sweep ?? { code: 0, stdout: "REMOVED wt/merged PR #1 MERGED\nKEPT wt/open PR #2 OPEN\n", stderr: "" }
     },
     report: async () => opts.report ?? emptyReport(),
@@ -379,6 +381,49 @@ describe("남은 일 판정", () => {
   beforeEach(() => {
     register("r1")
     loopJson(["r1"])
+  })
+
+  // 정리 명령이 쓰기 전에 부르는 가드를 그대로 부른다. 가짜 Orca 에서 r1 이 살아 있는 메인이다
+  const guarded = () => callCaptured(() => guardWrite(repo, "cleanup sweep", undefined, { sweepRun: caller ?? undefined }).code, { timeoutMs: 5_000 })
+
+  test("메인이 아닌 Run 은 정리를 건너뛴 이유를 내고 자기 등록만 뺀 뒤 종료 코드 0 이다", async () => {
+    register("r1")
+    register("r2")
+    loopJson(["r1", "r2"])
+    caller = "r2"
+    const got = await call([], { sweep: guarded, stop: "real" })
+    assert.equal(got.sections["정리 결과"].length, 1, got.out)
+    assert.match(got.sections["정리 결과"][0], /^- 건너뜀: 이 세션의 Run 은 메인이 아니라 .*메인 r1/)
+    assert.match(got.sections["루프 상태"][0], /^- LEFT .* runs=r1$/)
+    assert.equal(got.code, 0)
+    assert.equal(existsSync(state("loop-runs", "r2.json")), false)
+    assert.equal(existsSync(state("loop-runs", "r1.json")), true)
+  })
+
+  test("메인이 아닌 Run 도 자기 남은 일이 있으면 BUSY 로 등록을 남긴다", async () => {
+    register("r1")
+    register("r2")
+    loopJson(["r1", "r2"])
+    caller = "r2"
+    rows.r2 = [worker("busy")]
+    const got = await call([], { sweep: guarded, stop: "real" })
+    assert.equal(got.code, 3, got.out)
+    assert.match(got.sections["루프 상태"][0], /^- BUSY/)
+    assert.equal(existsSync(state("loop-runs", "r2.json")), true)
+  })
+
+  test("메인을 확인하지 못해 정리가 거절되거나 정리 도중 다른 이유로 실패하면 전처럼 루프 종료를 시작하지 않는다", async () => {
+    register("r1")
+    loopJson(["r1"])
+    for (const sweep of [
+      { code: 1, stdout: "", stderr: "MAIN-UNKNOWN 연결 실패\n" },
+      { code: 1, stdout: "REMOVED wt/merged\n", stderr: "NOT-MAIN main=r1 caller=r2 repo=/r command=cleanup worktree\n" },
+    ]) {
+      const got = await call([], { sweep })
+      assert.equal(got.code, 1)
+      assert.match(got.sections["루프 상태"][0], /^- FAILED 정리가 실패해/)
+      assert.deepEqual(got.stopCalls, [])
+    }
   })
 
   test("r1 에 살아 있는 dispatch 가 있으면 worker 이름과 워크트리를 내고 BUSY, 종료 코드 3 이며 등록이 남는다", async () => {

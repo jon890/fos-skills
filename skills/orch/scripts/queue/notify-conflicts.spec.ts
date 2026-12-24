@@ -18,6 +18,9 @@ import { serve } from "../../tests/fixtures/notify-conflicts-run.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
 import { conflictGit } from "../../tests/helpers/conflict-git.ts"
+import { runBody } from "../../tests/fixtures/node-body.ts"
+import { registerRun } from "../lib/coordinator/loop.ts"
+import { RunDeadline } from "../lib/proc.ts"
 import type { Runner } from "../lib/proc.ts"
 
 // 상태 파일의 workers 를 worker-list 로 내는 가짜 orca. 확장자가 없어 타입 문법 없이 쓴다.
@@ -73,6 +76,10 @@ let runGit: Runner
 let hookCode: number
 let mergeCommand: string | undefined
 let mergeResult: ((cwd: string) => { code: number; stdout: string }) | undefined
+// 켜면 보내기의 메인 가드가 거절한다
+let refuseSend = false
+// 켜면 Orca 가 메시지를 받은 뒤 보내기의 시간 한도가 지난다
+let sendTimesOut = false
 
 function git(cwd: string, ...args: string[]): string {
   return must(memoryGit, args, cwd, env as Record<string, string>).trim()
@@ -130,9 +137,15 @@ function workers(...rows: { id: string; status: string; path: string }[]): void 
 async function notify(...args: string[]) {
   const done = await callIn(
     () => serve(["--repo", repo, "--base", "main", ...args]),
-    env,
+    refuseSend ? { ...env, ORCA_TERMINAL_HANDLE: "term_other" } : env,
     {
-      orca: FAKE_ORCA,
+      orca: (argv, opts) => {
+        // worker-show 는 보내기가 가드 바로 앞에서 부른다. 이때 메인을 등록하면 알림의 가드는 지나고 보내기의 가드만 거절한다
+        if (refuseSend && argv[2] === "worker-show") registerRun(repo, "run_main", null)
+        const done = runBody(FAKE_ORCA, argv, opts)
+        if (sendTimesOut && argv[2] === "send") throw new RunDeadline()
+        return done
+      },
       git: runGit,
       node: (argv) => {
         assert.ok(argv.includes(env.LAUNCH_WORKER!), argv.join(" "))
@@ -270,6 +283,8 @@ beforeEach(() => {
   runGit = conflictGit(memoryGit, join(tmp, "merge-index"))
   mergeCommand = undefined
   mergeResult = undefined
+  refuseSend = false
+  sendTimesOut = false
   hookCode = 0
 })
 
@@ -355,11 +370,38 @@ describe("살아 있는 dispatch", () => {
     assert.doesNotMatch(sent()[0].body, /renewed/)
   })
 
-  // 살아 있는 dispatch 에 보내는 send-to-worker 는 1 과 4 를 내지 않는다. 그 종료 코드를 받았을 때의 분류는 함수로 확인한다
-  test("살아 있는 dispatch 가 1 이나 4 를 내면 reply 는 남았으니 깨우지 못했다고 붙여 알린 것으로 친다", async () => {
-    assert.deepEqual(sentVerdict({ code: 1, stdout: "" }, true), { kind: "delivered", note: "(깨우지 못했다, 종료 코드 1)" })
-    assert.deepEqual(sentVerdict({ code: 4, stdout: "" }, true), { kind: "delivered", note: "(깨우지 못했다, 종료 코드 4)" })
+  test("클라우드 세션에 갔는지 모르는 4 는 알린 것으로 쳐 다시 보내지 않고, 갔는지 확인하지 못했다고 붙인다", () => {
+    assert.deepEqual(sentVerdict({ code: 4, stdout: "" }, true), { kind: "delivered", note: "(갔는지는 확인하지 못했다, 종료 코드 4)" })
     assert.deepEqual(sentVerdict({ code: 0, stdout: "" }, true), { kind: "delivered", note: "" })
+  })
+
+  test("메인 가드가 보내기 전에 거절하면(종료 코드 1) 기록하지 않아 두 번째 실행이 다시 보낸다", async () => {
+    setupConflict()
+    hook(0)
+    // 충돌 알림의 가드는 통과하고 보내기의 가드만 거절한다. 알림을 준비하는 사이 다른 세션이 메인이 된 경우다
+    refuseSend = true
+    const r = await notify()
+    assert.equal(r.code, 1, r.both)
+    assert.match(r.stdout, /ctx_live 에 보내지 못했다\(send-to-worker 종료 코드 1\)/)
+    assert.doesNotMatch(r.stdout, /에 알렸다/)
+    assert.deepEqual([sent(), hookInputs(), existsSync(stateFile())], [[], [], false])
+    refuseSend = false
+    rmSync(join(repo, ".orch/state/loop-runs"), { recursive: true })
+    assert.match((await notify()).stdout, /^ {2}ctx_live 에 알렸다$/m)
+    assert.equal(sent().length, 1)
+  })
+
+  test("보내다가 시간이 초과되면 알렸다고 하지 않고 사용자 판단을 청하며 다음 실행이 다시 보내지 않는다", async () => {
+    setupConflict()
+    hook(0)
+    sendTimesOut = true
+    const r = await notify()
+    assert.match(r.stdout, /^CONFLICT-STALLED 7 ctx_live 에 충돌 알림이 갔는지 모른다\(시간 초과\).*사용자 판단 필요/m, r.both)
+    assert.doesNotMatch(r.stdout, /에 알렸다/)
+    assert.equal(hookInputs()[0].action, "stalled")
+    sendTimesOut = false
+    assert.match((await notify()).stdout, /이미 알렸다\(ctx_live\)/)
+    assert.equal(sent().length, 1)
   })
 
   test("한도 화면이나 선택 창이라 보내지 않은 6 은 보내지 못한 것으로 쳐 기록하지 않는다", () => {
@@ -607,6 +649,13 @@ describe("끝난 dispatch", () => {
     assert.equal(hookInputs()[0].action, "stalled")
     await notify()
     assert.equal(sent().length, 1)
+  })
+
+  test("다시 띄우다가 시간이 초과되면 LAUNCHED 는 다시 띄운 것, STALLED-START 는 멈춘 것, 둘 다 없으면 갔는지 모르는 것이다", () => {
+    assert.deepEqual(sentVerdict({ code: 124, stdout: "LAUNCHED ctx_new /wt" }, false), { kind: "delivered", note: "(다시 띄운 뒤 종료 코드 124 로 끝났다)" })
+    const stalled = "STALLED-START ctx_new worktree_creating watch=90s"
+    assert.deepEqual(sentVerdict({ code: 124, stdout: stalled }, false), { kind: "stalled", line: stalled })
+    assert.deepEqual(sentVerdict({ code: 124, stdout: "" }, false), { kind: "unknown" })
   })
 
   // restart: 는 launch-worker 가 터미널 재사용을 거절한 뒤 터미널을 닫고 새로 띄우는 길이다. 그 결과 분류는 함수로 확인한다

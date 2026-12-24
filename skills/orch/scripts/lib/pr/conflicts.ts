@@ -171,9 +171,11 @@ export const SEND_MS = 3_900_000
 // 검증을 한 바퀴 더 돌기 때문이다. 공통 지시서 틀(templates/spec-common.md)의 마이그레이션 예약 절과 같은 내용이다
 export const RESERVE_AGAIN =
   "마이그레이션을 더한 PR 이면 합친 뒤 같은 모듈과 이름으로 `orch queue reserve --again --rename` 을 다시 부른다. 줄 끝이 `new <옛 번호>` 면 번호가 바뀐 것이니 파일 안과 참조의 번호도 새 번호로 고친다. `same` 이면 번호는 그대로다."
+// send-to-worker 의 한도(SEND_MS)를 넘긴 종료 코드. 메시지나 다시 띄우기가 갔을 수 있다
+const TIMED_OUT = 124
 // 본문에 이름을 적는 충돌 파일 수
 const SHOWN_FILES = 10
-// 끝난 dispatch 의 send-to-worker 1 에서 worker-start 가 성공했다는 표시(notify-conflicts.ts 머리 주석의 「끝난 dispatch 의 1」)
+// 끝난 dispatch 의 send-to-worker 1 과 124 에서 worker-start 가 성공했다는 표시(notify-conflicts.ts 머리 주석의 「끝난 dispatch 의 1」)
 const RELAUNCHED = /^LAUNCHED \S/m
 // 시작은 성공했지만 확인 시간이 넘은 경우도 자동 재전송하지 않는다. 살아 있는 worker 일 수 있다.
 const STALLED_START = /^STALLED-START \S+ \S+ .+/m
@@ -376,6 +378,11 @@ export async function resolveConflict(args: {
     out(`CONFLICT-STALLED ${number} ${reason}`)
     return { kind: "record", value: dispatch, action: "stalled", worker, reason }
   }
+  if (verdict.kind === "unknown") {
+    const reason = `${dispatch} 에 충돌 알림이 갔는지 모른다(시간 초과). 다시 보내지 않는다. 사용자 판단 필요`
+    out(`CONFLICT-STALLED ${number} ${reason}`)
+    return { kind: "record", value: dispatch, action: "stalled", worker, reason }
+  }
   if (verdict.kind === "failed") {
     out(`  ${dispatch} 에 보내지 못했다(send-to-worker 종료 코드 ${sent.code})`)
     err(`notify-conflicts: #${number} 를 ${dispatch} 에 보내지 못해 기록하지 않는다. 다음 실행이 다시 본다`)
@@ -385,7 +392,15 @@ export async function resolveConflict(args: {
   return { kind: "record", value: dispatch, action: live ? "notified" : "resumed", worker, reason: null }
 }
 
-export type SentVerdict = { kind: "usage" } | { kind: "blocked"; line: string } | { kind: "orphan" } | { kind: "stalled"; line: string } | { kind: "failed" } | { kind: "delivered"; note: string }
+// failed 는 보내기 전에 멈춘 것, unknown 은 시간이 초과돼 갔는지 모르는 것이다
+export type SentVerdict =
+  | { kind: "usage" }
+  | { kind: "blocked"; line: string }
+  | { kind: "orphan" }
+  | { kind: "stalled"; line: string }
+  | { kind: "failed" }
+  | { kind: "unknown" }
+  | { kind: "delivered"; note: string }
 
 // send-to-worker 의 종료 코드와 stdout 을 notify-conflicts.ts 머리 주석의 표대로 나눈다. live 는 살아 있는 dispatch 에 보낸 것이다
 export function sentVerdict(sent: { code: number; stdout: string }, live: boolean): SentVerdict {
@@ -393,11 +408,15 @@ export function sentVerdict(sent: { code: number; stdout: string }, live: boolea
   if (sent.code === 3) return { kind: "orphan" }
   // 끝난 worker 의 화면은 저절로 풀리지 않고 상주 루프의 멈춤 확인도 보지 않는다. 살아 있는 worker 는 다음 실행이 다시 보낸다
   if (sent.code === 6 && !live) return { kind: "blocked", line: /^send-to-worker: (.+)$/m.exec(sent.stdout)?.[1] ?? "worker 의 화면이 막혀 보내지 않았다" }
-  const stalled = sent.code === 1 ? STALLED_START.exec(sent.stdout)?.[0] : null
-  if (stalled) return { kind: "stalled", line: stalled }
-  const delivered = sent.code === 0 || sent.code === 4 || (sent.code === 1 && (live || RELAUNCHED.test(sent.stdout)))
-  if (!delivered) return { kind: "failed" }
-  return { kind: "delivered", note: sent.code === 0 ? "" : live || sent.code === 4 ? `(깨우지 못했다, 종료 코드 ${sent.code})` : "(다시 띄운 뒤 종료 코드 1 로 끝났다)" }
+  if (sent.code === 0) return { kind: "delivered", note: "" }
+  if (sent.code === 4) return { kind: "delivered", note: "(갔는지는 확인하지 못했다, 종료 코드 4)" }
+  // 살아 있는 dispatch 의 1 은 메인 가드의 거절처럼 보내기 전에 멈춘 것이다. 끝난 dispatch 는 다시 띄우다 멈춘 자리를 출력으로 가린다
+  if (!live && (sent.code === 1 || sent.code === TIMED_OUT)) {
+    const stalled = STALLED_START.exec(sent.stdout)?.[0]
+    if (stalled) return { kind: "stalled", line: stalled }
+    if (RELAUNCHED.test(sent.stdout)) return { kind: "delivered", note: `(다시 띄운 뒤 종료 코드 ${sent.code} 로 끝났다)` }
+  }
+  return { kind: sent.code === TIMED_OUT ? "unknown" : "failed" }
 }
 
 // resolveConflict 의 record 를 기록하고 pr-conflict 를 낸다(머리 주석의 「PR 하나의 처리」).
