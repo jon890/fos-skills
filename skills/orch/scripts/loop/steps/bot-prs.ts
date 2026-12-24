@@ -2,7 +2,7 @@
 //     봇이 여는 버전 PR 은 지시서 브랜치가 아니라 자동 머지(auto-merge.ts)가 보지 않는다. 넣는 주체가 없어 이틀 동안 변경 조각이 쌓인 적이 있다.
 //     설정이 비었거나 열린 PR 을 읽지 못한 틱은 아무것도 하지 않는다. queue.auto_merge 와는 따로 돈다.
 //     대상은 열린 PR 조회(prs.ts)의 others 다. 규칙 판정은 core/bot-prs.ts 가 소유한다. 상대 맥 설정이 있으면 이 맥이 맡은 PR 만 본다(skipPeerPr).
-//     기록은 state/bot-prs.json 이다(entries. 형식은 docs/data-schema.md). 없거나 깨졌으면 빈 기록이고, 옆 파일에 쓰고 rename 한다.
+//     기록은 state/bot-prs.json 이다(형식은 bot-prs.schema.ts). 없거나 깨졌으면 빈 기록이고, 옆 파일에 쓰고 rename 한다.
 //     1. 기록에서 이번 틱에 규칙에 맞는 열린 PR 의 `<PR>@<HEAD>` 가 아닌 항목을 지운다. 머지됐거나 닫혔거나 봇이 새 HEAD 를 push 한 것이다.
 //     2. 프로세스 목록(PS)을 읽는다. 끝나지 않은 항목(end 가 null)의 pid 명령줄에 `merge-with-finish.` 가 없으면 끝난 큐다.
 //        로그에 QUEUE-DUP 나 QUEUE-CLAIM-FAIL 줄이 있으면 다른 큐가 그 PR 을 맡았거나 실행권을 잡지 못한 것이라 항목을 지워 다음 틱에 다시 본다.
@@ -23,15 +23,15 @@
 
 import { closeSync, openSync, readFileSync } from "node:fs"
 import { dueBotPrs, heldReason, matchesRule } from "../../core/bot-prs.ts"
-import { isObject } from "../../core/json.ts"
 import { sweepArgs } from "../../lib/pr/auto-merge.ts"
 import { scriptPath } from "../../lib/commands.ts"
 import { makeParent } from "../../lib/paths.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
-import { stateFile, type StateFile } from "../../lib/state-layout.ts"
+import { stateFile } from "../../lib/state-layout.ts"
 import { launchDetached, scriptCommand } from "../../lib/proc.ts"
 import { repoQueues } from "../../lib/queue/queue-process.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import { parseBotPrs, type BotPrEntry, type BotPrState } from "./bot-prs.schema.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { processes } from "./queue-turns.ts"
@@ -39,30 +39,8 @@ import type { Proc } from "./queue-turns.ts"
 import { iso, log, oneLine } from "./shared.ts"
 import type { OtherPr } from "./shared.ts"
 
-type Entry = { pid: number; log: string; at: string; end: string | null; announced: boolean }
-
-type BotPrState = { entries: Record<string, Entry> }
-
 // 큐가 실행권을 잡지 못해 아무것도 걸지 않고 끝났을 때 로그에 남는 줄(lib/queue/pr-claim.ts 의 refusal)
 const NOT_ADMITTED = /^(QUEUE-DUP|QUEUE-CLAIM-FAIL)\b/m
-
-function isEntry(value: unknown): value is Entry {
-  return (
-    isObject(value) &&
-    Number.isInteger(value.pid) &&
-    typeof value.log === "string" &&
-    typeof value.at === "string" &&
-    (value.end === null || typeof value.end === "string") &&
-    typeof value.announced === "boolean"
-  )
-}
-
-function readRecord(file: StateFile): BotPrState {
-  const parsed = jsonOf(file)
-  const entries: Record<string, Entry> = {}
-  if (isObject(parsed) && isObject(parsed.entries)) for (const [key, entry] of Object.entries(parsed.entries)) if (isEntry(entry)) entries[key] = entry
-  return { entries }
-}
 
 // 주 Run 에 쓰고 같은 줄을 로그에 쓴다. 쓰지 못하면 false 다
 function notify(ctx: StepContext, kind: string, pr: number | null, text: string): boolean {
@@ -76,7 +54,7 @@ function notify(ctx: StepContext, kind: string, pr: number | null, text: string)
   }
 }
 
-function running(entry: Entry, list: Proc[]): boolean {
+function running(entry: BotPrEntry, list: Proc[]): boolean {
   return list.some((p) => p.pid === entry.pid && p.command.includes("merge-with-finish."))
 }
 
@@ -182,7 +160,7 @@ export async function runBotPrs(ctx: StepContext, state: StepState): Promise<Ste
   const { prs } = state
   if (!prs.ok || ctx.botPrs.length === 0) return { errors }
   const file = stateFile(ctx.repo, "bot-prs.json")
-  const record = readRecord(file)
+  const record = parseBotPrs(jsonOf(file))
   const found = new Set<string>()
   try {
     await botPrStep(ctx, prs.others ?? [], record, found)

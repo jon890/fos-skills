@@ -56,9 +56,7 @@
 //     끝 표시 줄은 화면에 내지 않고, 나머지 표준 오류와 표준 출력은 그대로 흘려보낸다. 다시 보낸 시도(quiet)는 시작 표시 전의 표준 오류를
 //     모아 두었다가 거절이면 버린다. 거절될 때마다 같은 안내가 되풀이되지 않게 한다
 // 기록(스펙 REQ17): 시도마다 <orch 루트>/state/remote-runs.jsonl 에 한 줄을 더한다. orch 루트는 ORCH_DIR 를 보지 않는 기본 자리다.
-//     { at, repo, worktree, host(별칭), hostname(`ssh -G` 의 hostname, 접속하지 않는다), command, result, code?, reason? }
-//     command 는 앞 COMMAND_KEEP 글자만 남긴다. 테스트 파일을 줄줄이 넘기는 검사는 한 줄이 20KB 였고, 전체를 읽는 코드는 없다.
-//     result 는 passed, failed(검사 결과), unavailable(원격이 안 됨), mismatch(보내기 직전 설정이 바뀜), stopped(신호로 멈춤)다.
+//     형식은 slot/remote-runs.schema.ts 가 정의한다.
 //
 // 호스트는 부르는 쪽이 저장소 설정에서 읽어 넘긴 별칭 하나뿐이다. 이 파일은 옵션이나 환경 변수로 호스트를 받지 않는다(스펙 REQ16).
 
@@ -74,6 +72,7 @@ import type { Remote } from "../core/remote.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { pathOf } from "../lib/paths.ts"
 import { stateFile } from "../lib/state-layout.ts"
+import type { RemoteRecord } from "./remote-runs.schema.ts"
 
 export const SSH_FAILED = 255
 export const SETUP_FAILED = 70
@@ -87,17 +86,6 @@ export const SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-
 
 // refused 는 원격 입구가 메모리 부족으로 시작 전에 거절한 것이다. 앞 검사가 끝나면 풀리므로 다시 보낼 수 있다
 export type RunResult = { kind: "result"; code: number } | { kind: "unavailable"; reason: string; refused?: true }
-export type RemoteRecord = {
-  at: string
-  repo: string
-  worktree: string
-  host: string
-  hostname: string
-  command: string
-  result: "passed" | "failed" | "unavailable" | "mismatch" | "stopped"
-  code?: number
-  reason?: string
-}
 
 // 셸 작은따옴표 인용
 export const shq = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`
@@ -528,6 +516,7 @@ export function record(repo: string, row: RemoteRecord): void {
   }
 }
 
+// 기록에 남기는 command 의 앞 글자 수(remote-runs.schema.ts)
 const COMMAND_KEEP = 500
 
 export function shortCommand(argv: string[]): string {

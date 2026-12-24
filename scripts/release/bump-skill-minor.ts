@@ -8,7 +8,7 @@ import { parseArgs } from "node:util"
 import { pyReadText } from "../../modules/kit/py.ts"
 import { checkChangelog } from "./check-skill-docs.ts"
 import { isMain } from "../../modules/kit/is-main.ts"
-import { CHANGES_DIR, currentVersion, nextVersion, prependSection, SKILL_VERSION_LINE, todaySeoul } from "./skill_changes.ts"
+import { CHANGES_DIR, currentVersion, matchesLog, nextVersion, prependSection, SKILL_VERSION_LINE, todaySeoul, trimChangelog } from "./skill_changes.ts"
 import { isDir, sourcePath } from "../lib/skill_paths.ts"
 
 const ROOT = join(import.meta.dirname, "..", "..")
@@ -25,7 +25,8 @@ export function planBump(root: string, name: string, options: BumpOptions): Bump
   const from = match[2]
   const to = nextVersion(from, "minor")
   const changelogText = pyReadText(join(dir, "CHANGELOG.md"))
-  if (currentVersion(changelogText) !== from) throw new Error(`${name}/CHANGELOG.md: 첫 버전이 metadata.version 과 다르다`)
+  const logged = currentVersion(changelogText)
+  if (!logged || !matchesLog(from, logged)) throw new Error(`${name}/CHANGELOG.md: 첫 버전이 metadata.version 과 맞지 않는다`)
   const notes = options.notes.map((note) => {
     const text = note.trim().replace(/^- /, "")
     return `- ${text.startsWith("호환성:") ? text : `호환성: ${text}`}`
@@ -34,10 +35,15 @@ export function planBump(root: string, name: string, options: BumpOptions): Bump
   if (notes.length === 0 || notes.some((note) => note.trim() === "- 호환성:")) {
     problems.push("--note 에서 무엇이 깨지는지 한 줄 이상 적는다")
   }
-  const changelog = prependSection(changelogText, to, options.date ?? todaySeoul(), notes.join("\n"))
+  const changelog = trimChangelog(prependSection(changelogText, to, options.date ?? todaySeoul(), notes.join("\n")))
 
   const changesDir = join(dir, CHANGES_DIR)
-  const pending = isDir(changesDir) ? readdirSync(changesDir).sort() : []
+  // patch 조각은 버전을 올리지 않으므로 알리지 않는다
+  const pending = isDir(changesDir)
+    ? readdirSync(changesDir)
+        .filter((file) => file.endsWith(".minor.md"))
+        .sort()
+    : []
   const skillMd = skillText.replace(SKILL_VERSION_LINE, (_all, before: string, _old: string, after: string) => before + to + after)
   for (const problem of checkChangelog(name, changelog, to)) problems.push(`${name}/CHANGELOG.md: ${problem}`)
   return { from, to, skillMd, changelog, pending, problems }

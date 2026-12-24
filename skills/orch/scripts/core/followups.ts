@@ -2,76 +2,10 @@
 //
 // 항목 하나는 기능 PR 하나의 「후속 검증: 대기 | <글>」 이다. 마무리(queue/finish-pr.ts)가 PR 정리를 끝낸 뒤 이 목록으로 옮기고,
 // 상주 루프(loop/steps/followups.ts)가 배포를 확인하면 코디네이터에게 한 번 묶어 알리고, 코디네이터가 `orch followup done <PR>` 로 끝낸다.
-//
-// 항목 칸:
-//     pr            PR 번호
-//     title         PR 제목. 알림과 보드 제목에 쓴다
-//     text          후속 검증 줄의 `대기 |` 뒤 글
-//     merge_commit  머지 커밋. 루프가 배포를 다시 확인할 때 쓴다
-//     deploy        success(배포 성공), none(배포 설정 없음, 머지 즉시 확인한 것으로 본다), failure, timeout
-//     added_at      목록에 옮긴 시각
-//     notified_at   코디네이터에게 알린 시각. 알린 항목은 다시 알리지 않는다
-//     done_at       코디네이터가 끝낸 시각
-//     note          끝낼 때 남긴 한 줄
-//     finish_args   처음 마무리에 준 옵션(옛 마무리가 남긴 값). `orch followup done` 이 그 보드에 쓰고 마무리를 다시 띄울 때 그대로 준다.
-//                   옛 항목에는 없어 빈 목록으로 읽는다
-//     board_item    배포 뒤 확인 단계를 붙인 보드 항목 ID. 없으면 별도 항목을 쓴다
-//     pid_file      처음 마무리의 pid 파일 절대 경로. `orch followup done` 이 도는 마무리를 이 파일로 알아보고 다시 띄울 때 쓴다.
-//                   마무리가 --finish-log-dir 로 다른 곳에 썼을 수 있다(PR 558 리뷰). 없으면 null 이고 <orch 루트>/queue/finish-<PR>.pid 를 쓴다
-//
-// 끝난 항목은 DONE_KEEP_DAYS(30일) 동안 남긴다. 그 안에 마무리를 다시 돌려도 후속 검증을 끝난 것으로 본다.
-
+import { DONE_KEEP_DAYS, type Followup, type FollowupDeploy } from "./followups.schema.ts"
 import { stepChecksOf } from "./step-check.ts"
 
-export type FollowupDeploy = "success" | "none" | "failure" | "timeout"
-export const FOLLOWUP_DEPLOYS: readonly FollowupDeploy[] = ["success", "none", "failure", "timeout"]
-export const DONE_KEEP_DAYS = 30
-
-export type Followup = {
-  pr: number
-  title: string
-  text: string
-  merge_commit: string
-  deploy: FollowupDeploy
-  added_at: string
-  notified_at: string | null
-  done_at: string | null
-  note: string | null
-  finish_args: string[]
-  pid_file: string | null
-  board_item?: string
-}
-
-const str = (value: unknown): string => (typeof value === "string" ? value : "")
-const optional = (value: unknown): string | null => (typeof value === "string" && value ? value : null)
-
-// 파일의 값을 항목 목록으로 읽는다. 형식이 틀린 항목은 버린다
-export function parseFollowups(data: unknown): Followup[] {
-  const items = data && typeof data === "object" && Array.isArray((data as { items?: unknown }).items) ? (data as { items: unknown[] }).items : []
-  return items.flatMap((raw) => {
-    if (!raw || typeof raw !== "object") return []
-    const row = raw as Record<string, unknown>
-    const pr = Number(row.pr)
-    if (!Number.isInteger(pr) || pr < 1 || !str(row.text)) return []
-    const deploy = FOLLOWUP_DEPLOYS.includes(row.deploy as FollowupDeploy) ? (row.deploy as FollowupDeploy) : "timeout"
-    return [
-      {
-        pr,
-        title: str(row.title),
-        text: str(row.text),
-        merge_commit: str(row.merge_commit),
-        deploy,
-        added_at: str(row.added_at),
-        notified_at: optional(row.notified_at),
-        done_at: optional(row.done_at),
-        note: optional(row.note),
-        finish_args: Array.isArray(row.finish_args) ? row.finish_args.filter((arg): arg is string => typeof arg === "string") : [],
-        pid_file: optional(row.pid_file),
-        ...(typeof row.board_item === "string" && row.board_item ? { board_item: row.board_item } : {}),
-      },
-    ]
-  })
-}
+export type { Followup } from "./followups.schema.ts"
 
 export type Upsert = { items: Followup[]; result: "added" | "updated" | "done" }
 

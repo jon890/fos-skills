@@ -13,6 +13,7 @@ import { DECISION_ID } from "../../../../plan/scripts/spec_history.ts"
 import type { Approval } from "../../core/approvals.ts"
 import { LINE_BREAK } from "../../core/text.ts"
 import { outsideFences } from "./common-rules.ts"
+import type { CardRecord } from "./spec-cards.schema.ts"
 
 export function isSpecPath(file: string): boolean {
   return basename(file) === "spec.md" && /(^|\/)docs\//.test(file)
@@ -76,8 +77,6 @@ export function workerSpecThen(question: string, file: string): string {
   return `worker 질문 ${question} 에 사용자 확인을 답해 ${file} 에 \`확인: YYYY-MM-DD\`(승인한 날) 줄을 적고 스펙 PR 을 올리게 한다. 그 뒤 다음 단계(technical-design 부터)를 띄운다`
 }
 
-// main 은 스펙이 속한 저장소의 main checkout 기준 절대경로다. 저장소가 다르면 상대경로가 같아도 다른 스펙이다
-export type CardRecord = Record<string, { sha: string; file: string; main: string }>
 // raise 가 false 면 새 카드를 올리지 않고 id 를 기록에 남긴다. drop 은 같은 스펙의 남는 열린 카드라 거둔다
 export type CardPlan = { id: string; raise: boolean; drop: string[] }
 export type CardTarget = { id: string; main: string; run: string; spec: Spec }

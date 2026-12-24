@@ -1,0 +1,25 @@
+// store/notices/merged-notified.json 의 형식. 읽고 쓰는 곳은 loop/steps/merged.ts 의 "머지 알림" 이다.
+import { objectOr } from "../../core/json.ts"
+
+export const STORED = {
+  path: "store/notices/merged-notified.json",
+  summary: "열린 PR 목록에서 사라진 내 PR 마다 worker 에게 머지를 알린 결과를 적어 같은 PR 을 다시 보지 않게 한다.",
+  cleanup: "명령이 지우지 않는다. 지우면 `WAITING` 으로 기다리던 PR 의 머지 알림을 잃는다.",
+}
+
+export type MergedNotified = {
+  // PR 번호마다 `<결과> <적은 시각(ISO 8601 UTC)>`. 마무리(finish-pr)가 돈 PR 은 마무리가 알리므로 적지 않는다. 결과는 아래와 같다.
+  //   MERGED <dispatch> 종료 코드 <n>    worker 에게 보냈다. 처음 보내다 실패한 것도 적어 틱마다 다시 보내지 않는다
+  //   MERGED 살아 있는 dispatch 없음     알릴 worker 가 없다
+  //   <GitHub 의 PR 상태>                머지되지 않고 닫혔다(CLOSED)
+  //   WAITING ...                        아직 끝내지 못했다. 이 머리로 시작하는 PR 만 다음 틱에 다시 본다. 뒤의 글은 아래 가운데 하나다
+  //     PR 조회, 워크트리 목록, worker 목록   그것을 읽지 못했다
+  //     <dispatch>                       worker 가 한도 화면이나 선택 창에 있어 보내지 않았다
+  //     <dispatch> 종료 코드 <n>         그렇게 기다리다 다시 보냈지만 전송 오류(5)나 시간 초과(124)가 났다
+  [pr: string]: string
+}
+
+// 객체가 아니면 빈 기록이다. 값은 확인하지 않으므로 읽는 쪽이 String 으로 바꿔 본다
+export function parseMergedNotified(value: unknown): MergedNotified {
+  return objectOr(value)
+}

@@ -4,8 +4,8 @@
 // 새 알림을 만들면 여기에 한 줄을 더한다(tests/structure/docs-contract.spec.ts 가 빠진 이름을 찾는다).
 import { followStageLine } from "../../core/feature-stages.ts"
 import { modelItemId } from "../../core/model-names.ts"
-import { REASONS } from "../../core/stuck-prs.ts"
-import type { StuckReason } from "../../core/stuck-prs.ts"
+import { REASONS } from "../../core/stuck-prs.schema.ts"
+import type { StuckReason } from "../../core/stuck-prs.schema.ts"
 import { unmatchedNext } from "./board.ts"
 import { nextAction } from "./next.ts"
 import type { NextRule } from "./next.ts"

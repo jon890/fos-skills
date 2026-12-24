@@ -127,7 +127,7 @@ Orca 조회에 실패하면 보내지 않고 `notified_at` 도 적지 않아 다
 | --- | --- |
 | `orphans.json`(`notices`) | 대상마다의 판정과 시각. 형식은 `skills/orch/scripts/lib/cleanup/orphans.schema.ts` 가 정의한다 |
 | `orphans.lock`(`notices`) | 루프와 수동 정리가 동시에 판정하지 않게 하는 잠금. 잡지 못하면 단계를 건너뛴다 |
-| `orphan-history.jsonl`(`records`) | 지운 것(경로, 브랜치, 끝 커밋 전체 해시, 이유, 버린 무시 파일 이름)과, 지울 예정이었다가 주인이 생기거나 바뀐 것 |
+| `orphan-history.jsonl`(`records`) | 지운 것과, 지울 예정이었다가 주인이 생기거나 바뀐 것. 형식은 `skills/orch/scripts/lib/cleanup/orphan-history.schema.ts` 가 정의한다 |
 | `orphan-removed.json`(`notices`) | 지웠지만 아직 메인에게 알리지 못한 것. 보내면 지운다 |
 
 남김 표시는 git 메타데이터에 있어 파일을 두지 않는다. 루프 없는 저장소의 기록도 위 파일들에 두고, 머신 폴더에는 차례(`orphan-repos.json`: 저장소마다 마지막으로 본 시각, 건너뛴 이유, 기한에 걸려 먼저 볼 표시)와 잠금(`orphan-repos.lock`)만 둔다.

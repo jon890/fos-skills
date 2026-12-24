@@ -1,35 +1,10 @@
-// 승인 대기의 저장 꼴과 상태 규칙. 시각과 외부 조회 결과는 호출자가 넘긴다.
-import { isObject } from "./json.ts"
+// 승인 대기의 상태 규칙. 저장 형식은 core/approvals.schema.ts 가 정의한다. 시각과 외부 조회 결과는 호출자가 넘긴다.
+import { KINDS, positive, text, type Approval, type ApprovalFile, type ApprovalKind, type Press, type Preview } from "./approvals.schema.ts"
 
-export type ApprovalKind = "post" | "spec" | "step" | "real" | "command"
-export type ApprovalState = "open" | "approved" | "used" | "revise" | "declined" | "cancelled" | "replaced"
-export type Press = { action: "approve" | "revise" | "decline"; terminal: string | null; origin: string; at: string; nonce: string }
-// Markdown 원문을 HTML 로 바꿔 보이는 카드는 path, sha256 이 HTML 이고 source 가 원문이다. 같은 내용인지는 원문으로 가른다
-export type Preview = { path: string; sha256: string; source?: { path: string; sha256: string } }
+export { emptyFile } from "./approvals.schema.ts"
+export type { Approval, ApprovalFile } from "./approvals.schema.ts"
+
 export const contentSha = (preview: Preview | null | undefined) => preview?.source?.sha256 ?? preview?.sha256
-export type Approval = {
-  id: string
-  version: number
-  kind: ApprovalKind
-  title: string
-  state: ApprovalState
-  run: string
-  terminal: string | null
-  preview: Preview | null
-  item: string | null
-  step: number | null
-  then: string | null
-  real: { target: string; change: string; rollback: string } | null
-  command: string | null
-  links: string[]
-  createdAt: string
-  closedAt: string | null
-  declineHandledAt?: string | null
-  press: Press | null
-  note: string | null
-  reason: string | null
-}
-export type ApprovalFile = { seq: number; entries: Approval[] }
 export type DeclinedApproval = Approval & { closedAt: string; press: NonNullable<Approval["press"]> }
 export type AddInput = Omit<Approval, "version" | "state" | "createdAt" | "closedAt" | "declineHandledAt" | "press" | "note" | "reason" | "links"> & {
   links?: string[]
@@ -39,8 +14,6 @@ export type AddInput = Omit<Approval, "version" | "state" | "createdAt" | "close
 }
 export type AddResult = { file: ApprovalFile; entry: Approval; replaced: boolean; kept: boolean } | { file: ApprovalFile; error: "kind" | "content"; openKind: ApprovalKind }
 export const KEEP_DAYS = 7
-const KINDS = ["post", "spec", "step", "real", "command"]
-const STATES = ["open", "approved", "used", "revise", "declined", "cancelled", "replaced"]
 const HANGUL = /[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7A3]/
 const COMMAND_TOKEN = /^[A-Za-z_./~][A-Za-z0-9_./~+-]*$/
 const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/
@@ -77,62 +50,6 @@ export function httpsLink(value: string): boolean {
     return false
   }
 }
-function linkList(value: unknown): string[] | null {
-  if (value === undefined) return []
-  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) return null
-  return value
-}
-const text = (v: unknown): v is string => typeof v === "string" && v.trim() !== ""
-const nullableText = (v: unknown) => v === null || typeof v === "string"
-const date = (v: unknown) => typeof v === "string" && Number.isFinite(Date.parse(v))
-const positive = (v: unknown) => Number.isSafeInteger(v) && Number(v) > 0
-export function emptyFile(): ApprovalFile {
-  return { seq: 0, entries: [] }
-}
-
-function isApproval(v: unknown): v is Approval {
-  if (!isObject(v)) return false
-  return (
-    text(v.id) &&
-    /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(v.id) &&
-    positive(v.version) &&
-    KINDS.includes(String(v.kind)) &&
-    STATES.includes(String(v.state)) &&
-    text(v.title) &&
-    text(v.run) &&
-    ["terminal", "item", "then", "command", "note", "reason"].every((k) => nullableText(v[k])) &&
-    (v.step === null || positive(v.step)) &&
-    date(v.createdAt) &&
-    (v.closedAt === null || date(v.closedAt)) &&
-    (v.declineHandledAt == null || date(v.declineHandledAt)) &&
-    (v.state !== "declined" || (v.kind === "post" && date(v.closedAt) && isObject(v.press) && v.press.action === "decline")) &&
-    (v.preview === null ||
-      (isObject(v.preview) &&
-        text(v.preview.path) &&
-        text(v.preview.sha256) &&
-        (v.preview.source === undefined || (isObject(v.preview.source) && text(v.preview.source.path) && text(v.preview.source.sha256))))) &&
-    (v.real === null || (isObject(v.real) && ["target", "change", "rollback"].every((k) => text((v.real as Record<string, unknown>)[k])))) &&
-    (v.press === null ||
-      (isObject(v.press) && ["approve", "revise", "decline"].includes(String(v.press.action)) && nullableText(v.press.terminal) && text(v.press.origin) && date(v.press.at) && text(v.press.nonce))) &&
-    linkList(v.links) !== null
-  )
-}
-
-export function parseFile(source: string): ApprovalFile {
-  if (!source.trim()) return emptyFile()
-  const v: unknown = JSON.parse(source)
-  if (!isObject(v) || !Number.isSafeInteger(v.seq) || Number(v.seq) < 0 || !Array.isArray(v.entries) || !v.entries.every(isApproval)) throw new Error("승인 파일 꼴이 틀리다")
-  const versions = new Set<number>()
-  const opens = new Set<string>()
-  for (const entry of v.entries) {
-    if (entry.version > Number(v.seq) || versions.has(entry.version) || (entry.state === "open" && opens.has(entry.id))) throw new Error("승인 파일 버전이나 열린 대기가 겹친다")
-    versions.add(entry.version)
-    if (entry.state === "open") opens.add(entry.id)
-  }
-  // 링크 칸이 없는 옛 파일은 빈 배열로 읽는다. 새 기록은 applyAdd 가 칸을 항상 남긴다.
-  return { seq: Number(v.seq), entries: (v.entries as Approval[]).map((entry) => ({ ...entry, links: entry.links ?? [] })) }
-}
-
 export function validateAdd(input: AddInput): { ok: true } | { ok: false; missing: string[] } | { ok: false; error: string } {
   if (text(input.kind) && !KINDS.includes(input.kind)) return { ok: false, error: "모르는 승인 종류다" }
   const missing: string[] = []

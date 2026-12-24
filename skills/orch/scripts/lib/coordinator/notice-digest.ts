@@ -15,12 +15,14 @@
 //   loop.log 에는 그 틱에 남고(호출자가 쓴다), Run 메시지는 state/notice-digest/<runKey>.json 에 쌓았다가 주기(pipeline.digest_sec, 기본 1800초)마다 DIGEST 하나로 보낸다.
 //   모을 것이 없으면 보내지 않는다. 마지막으로 보낸 시각(sent_at)은 처음 쌓은 시각으로 시작한다.
 //   같은 WATCH-ERROR 가 연속 세 번째 틱에(streaks) 그 틱에 바로 한 번 보낸다.
-// 파일: { sent_at: ISO, items: [{ kind, text, at }], streaks: { <키>: { reason, count, sent } } }. 보낸 뒤에만 items 를 비운다.
+// 파일의 형식은 notice-digest.schema.ts 와 network-outages.schema.ts 가 정한다.
 import { existsSync, readFileSync } from "node:fs"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { stateFile } from "../state-layout.ts"
 import { saveText, textOf, withStateLock } from "../fs.ts"
 import { runKey } from "./loop.ts"
+import { parseNetworkOutages, type NetworkOutage, type TickKind } from "./network-outages.schema.ts"
+import { parseNoticeDigest, type DigestItem, type ErrorStreak, type NoticeDigest } from "./notice-digest.schema.ts"
 import { noticeNext } from "../help/notices.ts"
 import { withNext } from "../help/next.ts"
 import { notifyRun } from "./notice-transport.ts"
@@ -53,9 +55,6 @@ export const DIGEST_KINDS: ReadonlySet<string> = new Set([
 export const RELOAD_HINT = "루프가 새 설치본으로 다시 떴다. 열린 세션은 유휴 시간에 알아서 업데이트된다"
 export const STREAK_LIMIT = 3
 
-type TickKind = "fast" | "slow" | "all"
-type Outage = { host: string; ticks: TickKind[] }
-
 // 한 호스트의 장애를 어느 단계에서 겪었는지 기억한다. 느린 단계의 실패는 빠른 단계의 성공만으로 지우지 않는다.
 // NETWORK-DOWN, NETWORK-UP 은 DIGEST 로 모은다.
 export function reportNetworkChanges(repo: string, run: string, tick: TickKind, observations: GhNetworkObservation[]): void {
@@ -64,10 +63,9 @@ export function reportNetworkChanges(repo: string, run: string, tick: TickKind, 
   const failures = new Set(observations.filter(({ failed }) => failed).map(({ host }) => host))
   if (!failures.size && !file.read(existsSync)) return
   withStateLock(file, (path, lock) => {
-    let active: Outage[] = []
+    let active: NetworkOutage[] = []
     try {
-      const data: unknown = JSON.parse(readFileSync(path, "utf8"))
-      if (Array.isArray(data)) active = data.filter((entry) => entry && typeof entry.host === "string" && Array.isArray(entry.ticks))
+      active = parseNetworkOutages(JSON.parse(readFileSync(path, "utf8")))
     } catch {
       /* 처음 기록하거나 파일이 깨졌다 */
     }
@@ -95,26 +93,20 @@ export function reportNetworkChanges(repo: string, run: string, tick: TickKind, 
   })
 }
 
-type Item = { kind: string; text: string; at: string }
-type Streak = { reason: string; count: number; sent: boolean }
-type Digest = { sent_at: string; items: Item[]; streaks: Record<string, Streak> }
-
 const fileOf = (repo: string, run: string) => stateFile(repo, "notice-digest", `${runKey(run)}.json`)
 
-function load(repo: string, run: string): Digest | null {
+function load(repo: string, run: string): NoticeDigest | null {
   const text = textOf(fileOf(repo, run))
   if (text === null) return null
   try {
-    const data = JSON.parse(text)
-    if (data && typeof data === "object" && Array.isArray(data.items))
-      return { sent_at: String(data.sent_at ?? ""), items: data.items, streaks: data.streaks && typeof data.streaks === "object" ? data.streaks : {} }
+    return parseNoticeDigest(JSON.parse(text))
   } catch {
-    /* 깨진 파일은 새로 쓴다 */
+    // 깨진 파일은 새로 쓴다
+    return null
   }
-  return null
 }
 
-function save(repo: string, run: string, data: Digest): void {
+function save(repo: string, run: string, data: NoticeDigest): void {
   saveText(fileOf(repo, run), JSON.stringify(data))
 }
 
@@ -136,7 +128,7 @@ export function watchStreak(repo: string, key: string, reason: string | null): b
     save(repo, "__streaks__", data)
     return false
   }
-  const next: Streak = current && current.reason === reason ? { ...current, count: current.count + 1 } : { reason, count: 1, sent: false }
+  const next: ErrorStreak = current && current.reason === reason ? { ...current, count: current.count + 1 } : { reason, count: 1, sent: false }
   data.streaks[key] = next
   save(repo, "__streaks__", data)
   // 보낸 것으로 확정하는 것은 markStreakSent 다. 전송이 실패하면 다음 틱도 true 를 낸다
@@ -152,12 +144,12 @@ export function markStreakSent(repo: string, key: string): void {
 }
 
 // 쌓인 것이 모두 LOOP-UPDATED 인가. 그러면 DIGEST 로 보내지 않고 들고 있는다
-export function onlyLoopUpdates(items: readonly Item[]): boolean {
+export function onlyLoopUpdates(items: readonly DigestItem[]): boolean {
   return items.length > 0 && items.every((item) => item.kind === "LOOP-UPDATED")
 }
 
 // LOOP-UPDATED 여러 건을 한 줄로 묶는다. 마지막 건의 시각과 본문을 보이고, 두 건 이상이면 건수를 붙인다. 없으면 null
-export function loopUpdateLine(items: readonly Item[]): string | null {
+export function loopUpdateLine(items: readonly DigestItem[]): string | null {
   const updates = items.filter((item) => item.kind === "LOOP-UPDATED")
   const last = updates.at(-1)
   if (!last) return null
@@ -166,9 +158,9 @@ export function loopUpdateLine(items: readonly Item[]): string | null {
 
 // DIGEST 본문. LOOP-UPDATED 는 들고 있던 것까지 한 줄로 묶어 첫 LOOP-UPDATED 자리에 둔다.
 // next 가 true 면 할 일이 있는 줄에 `다음:` 을 붙인다. 같은 할 일은 처음 나온 줄에만 붙인다
-export function digestBody(items: readonly Item[], next = false): string {
+export function digestBody(items: readonly DigestItem[], next = false): string {
   const told = new Set<string>()
-  const action = (item: Item): string | null => {
+  const action = (item: DigestItem): string | null => {
     const found = next ? noticeNext(item.kind, item.text) : null
     if (found === null || told.has(found)) return null
     told.add(found)

@@ -6,7 +6,8 @@
 
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { type Approval, type ApprovalFile, latest, parseFile } from "../../core/approvals.ts"
+import { parseFile, type Approval, type ApprovalFile } from "../../core/approvals.schema.ts"
+import { latest } from "../../core/approvals.ts"
 import { parseBundleKey } from "../../core/knowledge-bundle-key.ts"
 import { kindOf, parse } from "../../core/knowledge.ts"
 import { nightDate } from "./night-log.ts"

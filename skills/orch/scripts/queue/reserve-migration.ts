@@ -145,7 +145,8 @@ import type { RunOptions } from "../lib/proc.ts"
 import { rateLimitedAt, rateLimitedLine } from "../lib/github/gh-rate-limit.ts"
 import { completePullFiles } from "../lib/pr/pr-files.ts"
 import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, readReservations, ReserveRejected, writeReservations } from "../lib/pr/reservations.ts"
-import type { Reservation, ReservationStore, ReserveKind } from "../lib/pr/reservations.ts"
+import type { Reservation } from "../lib/pr/migration-reservations.schema.ts"
+import type { ReservationStore, ReserveKind } from "../lib/pr/reservations.ts"
 
 // 사용법 오류에도 결과 줄의 뜻과 실패 처리가 보이게 도움말을 함께 낸다. 공통 지시서의 번호 예약 항목이 여기에 기댄다
 const USAGE = `${renderHelp(RESERVE)}\n${usageLine(RESERVE_PRUNE)}`

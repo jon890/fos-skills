@@ -1,6 +1,6 @@
 // 멈춘 PR 알림: 열린 내 PR 가운데 한 시간 넘게 아무도 움직이지 않은 것을 이유별로 묶어 주 Run 에 STUCK-PRS 하나로 알린다.
 //     알리기만 한다. PR 을 Ready 로 바꾸거나, 검증을 띄우거나, 머지하지 않는다.
-//     판정, 이유의 순서, 알림 글, 되풀이 억제는 core/stuck-prs.ts 가 소유하고 이 단계는 값을 모아 넘긴다.
+//     이유의 순서는 core/stuck-prs.schema.ts 가, 판정, 알림 글, 되풀이 억제는 core/stuck-prs.ts 가 소유하고 이 단계는 값을 모아 넘긴다.
 //     GitHub 를 부르지 않는다. 이번 틱이 이미 읽은 PR 목록, CI 판정, 스레드 수, 충돌과 이 컴퓨터의 기록(검증, 보드, 머지 큐, 클라우드)만 쓴다.
 //     - 충돌은 충돌 처리(conflicts.ts)의 결과다. 그 단계가 실패했거나 기준 브랜치가 다르거나 그 사이 HEAD 가 바뀐 PR 은 모르는 것으로 본다
 //     - 큐에 든 PR 은 도는 머지 큐의 차례 기록과 자동 머지가 건 큐, 넘긴 PR, 살아 있는 프로세스가 머지 큐 실행권을 쥔 PR 이다.
@@ -16,7 +16,8 @@
 import { existsSync } from "node:fs"
 import { basename } from "node:path"
 import { isObject, objectOr } from "../../core/json.ts"
-import { ciRunning, judgeStuck, lastMove, planNotice, readStuckRecord, STUCK_MIN, STUCK_MS, stuckRecordText } from "../../core/stuck-prs.ts"
+import { readStuckRecord, stuckRecordText } from "../../core/stuck-prs.schema.ts"
+import { ciRunning, judgeStuck, lastMove, planNotice, STUCK_MIN, STUCK_MS } from "../../core/stuck-prs.ts"
 import type { StuckFacts } from "../../core/stuck-prs.ts"
 import { verificationState } from "../../core/verification.ts"
 import { judgeWorker, lastCommitMs, latestMtime, screenMarks, workerHold } from "../../lib/advance/movement.ts"

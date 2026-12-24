@@ -62,6 +62,7 @@ import { github } from "../github/port.ts"
 import { git, mainCheckout } from "../git.ts"
 import { dropReservation, editLedger, endByHandoff, openCounts, openRow, openRows, readLedger, recordSend, RESERVE_STALE_MS, type EndReason, type Ledger, type LedgerRow } from "./handoff-ledger.ts"
 import { activeHandoff, lockFile, noReplyDue, readNoticed, readRecord, readRecords, readSeen, recordedAtOf, SUMMARY_MAX, summaryProblem, writeRecord, type HandoffRecord } from "./handoff-records.ts"
+import { parseDistributeMemo, type DistributeMemo } from "./distribute.schema.ts"
 import { ensureIssueForDistribution, featureRepoOf, repoKey } from "../board/issues.ts"
 import { dropLaunchWaitsOfItem, editLaunchWaits, launchWaits } from "../launch/launch-queue.ts"
 import { distributeSettings } from "../machine/machine-config.ts"
@@ -91,17 +92,11 @@ const oneLine = (e: unknown) =>
 
 // ---- 저장소마다 기억하는 값 ----------------------------------------------------------------------------
 
-// <state>/distribute.json = { configNote?: 마지막으로 알린 설정 문제, ledger?: 줄을 다시 만든 장부의 id }
-type Memo = { configNote?: string; ledger?: string }
-
 const memoFile = (repo: string) => stateFile(repo, "distribute.json")
 
-function readMemo(repo: string): Memo {
-  const data = jsonOf(memoFile(repo)) as Memo | null
-  return data && typeof data === "object" ? data : {}
-}
+const readMemo = (repo: string): DistributeMemo => parseDistributeMemo(jsonOf(memoFile(repo)))
 
-function writeMemo(repo: string, patch: Memo): void {
+function writeMemo(repo: string, patch: DistributeMemo): void {
   saveText(memoFile(repo), JSON.stringify({ ...readMemo(repo), ...patch }) + "\n")
 }
 

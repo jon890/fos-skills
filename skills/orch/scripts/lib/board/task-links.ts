@@ -1,6 +1,5 @@
 // 열린 항목 중 task-ref 만 있는 항목의 업무 주소를 채운다. 실패 뒤 30분 간격, 틱 예산 60초, CLI 호출 15초.
-// reason 은 첫 실패 이유를 보존하고 at 만 마지막 시도 시각으로 갱신한다. 로그와 기록 모두 최초 원인을 남긴다.
-// state/task-links.json: { items: { [id]: { ref, at(ISO), reason } }, config?: string }. 깨진 기록은 비운다.
+// 기록의 형식은 lib/board/task-links.schema.ts 가 정의한다.
 // 성공 TASK-LINK <id> <번호>, 첫 실패 TASK-LINK-FAIL <id> <번호> <이유>, 설정 오류 TASK-LINK-CONFIG <이유>.
 import { boardPath, writeBoard } from "./board-file.ts"
 import { existsSync } from "node:fs"
@@ -8,9 +7,8 @@ import { taskAdapter, resolveTaskUrl } from "./task-adapters.ts"
 import { readBoard } from "./board.ts"
 import { jsonOf, saveText } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
+import { parseTaskLinks } from "./task-links.schema.ts"
 
-type Failure = { ref: string; at: string; reason: string }
-type RecordFile = { items: Record<string, Failure>; config?: string }
 const oneLine = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").trim()
 export async function fillTaskUrls(
   repo: string,
@@ -20,17 +18,7 @@ export async function fillTaskUrls(
   const board = boardPath(repo)
   if (!existsSync(board)) return result
   const file = stateFile(repo, "task-links.json")
-  let record: RecordFile = { items: {} }
-  const raw = jsonOf(file) as { items?: unknown; config?: unknown } | null
-  if (raw && raw.items && typeof raw.items === "object" && !Array.isArray(raw.items)) {
-    const items = Object.fromEntries(
-      Object.entries(raw.items).filter(([, v]) => {
-        const row = v as Failure | null
-        return row && typeof row.ref === "string" && typeof row.reason === "string" && typeof row.at === "string" && Number.isFinite(Date.parse(row.at))
-      }),
-    ) as Record<string, Failure>
-    record = { items, ...(typeof raw.config === "string" ? { config: raw.config } : {}) }
-  }
+  const record = parseTaskLinks(jsonOf(file))
   const save = () => {
     saveText(file, JSON.stringify(record))
   }
