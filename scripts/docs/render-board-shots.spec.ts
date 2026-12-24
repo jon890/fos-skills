@@ -105,6 +105,7 @@ test("문서 사진 자리에 좁은 창을 쓰려 하거나 claude, Chrome 이 
   for (const [argv, reason] of [
     [["--cols", "120"], /--out/],
     [["--cols", "20", "--out", "/tmp/x"], /100 이상/],
+    [["--out", "", "--claude", "/없는/claude"], /--out 에 폴더/],
     [["--claude", "/없는/claude"], /claude 실행 파일/],
     [["--claude", process.execPath, "--chrome", "/없는/chrome"], /Chrome/],
   ] as const) {

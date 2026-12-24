@@ -65,6 +65,7 @@ export async function main(argv: string[]): Promise<number> {
   }
   const cols = Number(values.cols ?? COLS)
   if (!Number.isInteger(cols) || cols < 100) return usageError("--cols 는 100 이상의 정수다. 더 좁으면 창이 대화 옆에 붙지 않는다")
+  if (values.out === "") return usageError("--out 에 폴더를 준다")
   if (values.cols !== undefined && !values.out) return usageError("--cols 는 --out 과 함께 준다")
   const claude =
     values.claude ??
