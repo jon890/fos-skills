@@ -124,7 +124,7 @@ const MEMORY_ON = /사용해|사용한다|사용하라|켜라고|켠다|켜\s*�
 const ENV_WORD = /환경\s*변수|환경변수/
 const LIST_ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s/
 // 환경 변수에 넣을 값으로 적은 글자. `0 으로`, `true 를`, `값은 1` 꼴이다
-const VALUE = /값은\s*`?([A-Za-z0-9_./:@~-]*[A-Za-z0-9])(?![A-Za-z0-9])(?!`?\s*[가이]\s)|([A-Za-z0-9_./:@~-]*[A-Za-z0-9])`?\s*(?:을|를|으로|로)(?![가-힣])/g
+const VALUE = /값은\s*[`"']?([A-Za-z0-9_./:@~-]*[A-Za-z0-9])(?![A-Za-z0-9])(?![`"']?\s*[가이]\s)|([A-Za-z0-9_./:@~-]*[A-Za-z0-9])[`"']?\s*(?:을|를|으로|로)(?![가-힣])/g
 // 설정 파일 이름과 그 안의 `env` 는 값이 아니다
 const NOT_VALUE = /^(?:env|settings|.*\.(?:json|toml|ya?ml|md|sh))$/i
 // 금지한 동작의 낱말. 한 문장에 다른 동작이 함께 있으면 금지 항목 하나로 막지 못한다
@@ -642,9 +642,18 @@ function blocksTarget(entry: string, target: string): boolean {
   return base !== "" && !base.includes("*") && (target === base || target.startsWith(`${base}${entryTool(entry) === "Bash" ? " " : "/"}`))
 }
 
+// 이름으로 적은 것이 금지의 목적어인가. 이름에 조사(`는`, `를`)가 붙거나 이름이 목록의 끝이어야 하고,
+// 뒤에 다른 목적어(`로그 원문은`)가 더 나오지 않아야 한다
+function isObject(sentence: string, targets: string[]): boolean {
+  const end = Math.max(...targets.map((target) => sentence.lastIndexOf(target) + target.length))
+  const tail = /^[/`]*(?:\s*$|\s*(?:[가-힣]{1,5})?(?:은|는|을|를)(\s.*)$)/s.exec(sentence.slice(end))
+  return tail !== null && !/[가-힣A-Za-z0-9](?:은|는|을|를)\s/.test(tail[1] ?? "")
+}
+
 // 금지 항목들이 문장 하나가 금지한 것을 모두 막을 때, 그 문장의 대상을 낸다
 function coveredTargets(text: string, denies: string[]): string[] {
-  for (const sentence of text.split(/(?<=[.!?])\s+(?!(?:[-*+]|\d+[.)])\s)/)) {
+  // 이름만 적은 항목은 앞 문장에 이어지는 대상이다
+  for (const sentence of text.split(/(?<=[.!?])\s+(?!(?:[-*+]|\d+[.)])\s+`[^`\n]+`\s*(?:\n|$))/)) {
     // `.env 말고는`, `.env 뿐 아니라` 는 적은 이름 밖의 것을 금지한다
     if (!PROHIBITION.test(sentence) || /말고|외에|제외|빼고|뿐/.test(sentence)) continue
     const tool = sentenceTool(sentence)
@@ -654,7 +663,7 @@ function coveredTargets(text: string, denies: string[]): string[] {
     // `.env 와 비밀 파일` 처럼 이름 없이 말로 적은 대상이 함께 있으면 막는지 알 수 없다
     const items = sentence.match(/^\s*(?:[-*+]|\d+[.)])\s/gm)?.length ?? 0
     const joined = Math.max(0, items - 1) + (sentence.match(/[,、]|[\p{L}\p{N}_`]\s?(?:와|과|나|이나|랑|이랑)\s|\s(?:및|또는)\s/gu)?.length ?? 0)
-    if (!targets.length || joined >= targets.length) continue
+    if (!targets.length || joined >= targets.length || !isObject(sentence, targets)) continue
     if (targets.every((target) => denies.some((entry) => entryTool(entry) === tool && blocksTarget(entry, target)))) return targets
   }
   return []

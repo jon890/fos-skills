@@ -38,6 +38,10 @@ describe("금지 항목이 문장의 일부만 막으면 지우라고 하지 않
     ["말로 적은 대상", "`.env` 와 고객 원본은 읽지 않는다.", ["Read(.env)"]],
     ["말로 적은 대상이 앞에 오는 문장", "로그 원문과 `.env` 는 읽지 않는다.", ["Read(.env)"]],
     ["말로 적은 항목이 있는 목록", "- 다음은 읽지 않는다\n  - `.env`\n  - 고객 원본", ["Read(.env)"]],
+    ["금지한 것이 아닌 이름이 든 문장", "설정은 `.env` 에 두고 로그 원문은 읽지 않는다.", ["Read(.env)"]],
+    ["이름을 예로만 든 문장", "로그 원문은 `.env` 처럼 읽지 않는다.", ["Read(.env)"]],
+    ["금지 문장 뒤의 설명 항목", "로그 원문은 읽지 않는다.\n- `.env` 는 예시 값을 담는다.", ["Read(.env)"]],
+    ["금지 문장 뒤의 짧은 설명 항목", "로그 원문은 읽지 않는다.\n- `config/production.yml` 은 예시다.", ["Read(config/production.yml)"]],
     ["예외를 두는 문장", "`.env` 말고는 읽지 않는다.", ["Read(.env)"]],
     ["말로 덧붙인 대상", "`.env` 뿐 아니라 고객 원본도 읽지 않는다.", ["Read(.env)"]],
     ["인자가 붙은 명령", "`git push` 를 실행하지 않는다.", ["Bash(git push)"]],
@@ -103,6 +107,7 @@ test("환경 변수의 값을 다른 변수의 값이나 다른 문장의 낱말
   assert.deepEqual(verdicts("환경 변수 `FOO_X` 를 1 로, `FOO` 를 0 으로 설정한다.\n", { env: { FOO_X: "1", FOO: "1" } }).sort(), ["1 보류", "1 제거"])
   assert.deepEqual(verdicts("환경 변수는 0 을 `AAA_X` 에, 1 을 `BBB_X` 에 넣는다.\n", both("1", "1")), ["1 보류", "1 보류"])
   assert.deepEqual(verdicts("환경 변수 `AAA_X` 와 `BBB_X` 를 0 으로 설정한다.\n", both("0", "0")), ["1 제거", "1 제거"])
+  assert.deepEqual(verdicts('환경 변수 `AAA_X` 를 "0" 으로 설정한다.\n', { env: { AAA_X: "1" } }), ["1 보류"])
   assert.deepEqual(verdicts("환경 변수 `AAA_X` 의 값은 true 다. 전역 설정에 둔다.\n", { env: { AAA_X: "false" } }), ["1 보류"])
   assert.deepEqual(verdicts("환경 변수 `AAA_X` 를 설정한다. 값은 `true` 다.\n", { env: { AAA_X: "false" } }), ["1 보류"])
   assert.deepEqual(verdicts("환경 변수 `AAA_X` 를 설정한다. 이 값은 `orch` 가 읽는다.\n", { env: { AAA_X: "1" } }), ["1 제거"])
