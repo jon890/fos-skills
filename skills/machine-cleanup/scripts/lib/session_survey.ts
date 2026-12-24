@@ -334,8 +334,9 @@ export function folderStats(folder: string): [number, number | null] {
 export type Orphan = { path: string; cwd: string; newest_mtime: number; size_bytes: number }
 
 // base 의 하위 폴더 가운데 기록 안의 cwd 경로가 하나도 남지 않은 것을 크기 큰 순서로 돌려준다.
-// 읽지 못한 기록이나 폴더가 있어 확인하지 못한 폴더는 빼고, 읽지 못한 경로를 onUnknown 으로 알린다
-export function findOrphanSessions(base: string, onUnknown: (path: string) => void = () => {}): Orphan[] {
+// 읽지 못한 기록이나 폴더가 있어 확인하지 못한 폴더는 빼고, 읽지 못한 경로를 onUnknown 으로 알린다.
+// newestBefore(초)를 주면 그 시각 이후에 바뀐 파일이 하나라도 있는 폴더는 기록을 열지 않고 뺀다. 폴더 자체가 아니라 안쪽 폴더까지 모든 파일의 수정 시각을 본다
+export function findOrphanSessions(base: string, onUnknown: (path: string) => void = () => {}, newestBefore?: number): Orphan[] {
   const out: Orphan[] = []
   let names: string[]
   try {
@@ -346,12 +347,14 @@ export function findOrphanSessions(base: string, onUnknown: (path: string) => vo
   for (const name of names) {
     const folder = osJoin(base, name)
     if (isSymlink(folder) || !isDir(folder)) continue
+    const early = newestBefore === undefined ? null : folderStats(folder)
+    if (early && newestBefore !== undefined && (early[1] === null || early[1] >= newestBefore)) continue
     const cwd = readCwd(folder)
     if (cwd === null || exists(cwd)) continue
     const live = liveCwd(folder)
     if (live?.unreadable) onUnknown(live.path)
     if (live) continue
-    const [size, newest] = folderStats(folder)
+    const [size, newest] = early ?? folderStats(folder)
     if (newest === null) continue
     out.push({ path: folder, cwd, newest_mtime: newest, size_bytes: size })
   }
