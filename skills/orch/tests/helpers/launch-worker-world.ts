@@ -146,6 +146,7 @@ if (is('orchestration', 'run-list')) out({ runs: state.capacity_runs || [] })
 if (state.main_guard && is('orchestration', 'run-current')) out({ run: { id: 'other' } })
 if (state.main_guard && is('orchestration', 'send')) out({ message: { id: 'notice' } })
 if (is('account', 'list')) {
+  if (state.account_list) out(state.account_list)
   const only = opt('--agent')
   const listed = {}
   for (const provider of only ? [only] : ['claude', 'codex']) {

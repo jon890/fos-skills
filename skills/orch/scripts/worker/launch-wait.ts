@@ -21,7 +21,13 @@ export async function main([command, ...args]: string[]): Promise<number> {
     if (values.json) console.log(JSON.stringify(rows))
     else
       for (const row of rows) {
-        const cloud = row.cloudReturned ? ` 맥에서만 띄움: ${row.cloudReturned}` : row.cloudBlocked ? ` 클라우드에서도 시작하지 못함: ${row.cloudBlocked}` : ""
+        const cloud = row.cloudFirst
+          ? " 클라우드에서 먼저 시작하려고 상주 루프를 기다림"
+          : row.cloudReturned
+            ? ` 맥에서만 띄움: ${row.cloudReturned}`
+            : row.cloudBlocked
+              ? ` 클라우드에서도 시작하지 못함: ${row.cloudBlocked}`
+              : ""
         console.log(`${row.id} ${new Date(row.registeredAt).toISOString()} ${row.command} ${row.spec ?? row.args.join(" ")}${cloud}`)
       }
     return 0

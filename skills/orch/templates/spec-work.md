@@ -39,7 +39,7 @@ permissions: ["push", "pr-create", "review-comment"]
 - merge: {verification: <이유>} 는 구현하지 않은 담당자가 독립 검증을 통과시키기 전까지 이 PR 을 머지하지 않게 한다. 띄울 때 등록되고, 검증은 templates/spec-verify.md 로 따로 맡긴다(orch verification --help).
 - follow_up: true 는 같은 브랜치에 뒤이을 PR 이 있다는 뜻이다. pr_base 는 PR 의 기준 브랜치다.
 - reserve: {requests: [{kind: sql, module: <모듈>, name: <영문 이름>}]} 는 마이그레이션(sql, java)과 번호 붙은 ADR(adr)의 번호를 띄울 때 잡는다. Flyway out-of-order 는 켜지 않는다.
-- cloud: true 는 맥에 자리가 없을 때 클라우드 세션에서 시작해도 된다는 뜻이다. 정할 것이 남지 않았고 PR 하나로 끝나며 푸시한 코드만으로 할 수 있는 작은 고침에만 쓴다. 비밀값, 집 안 네트워크, 실제 서버, macOS 전용 검사가 필요하면 쓰지 않는다. 저장소 설정 cloud.enabled 가 꺼져 있으면 무시한다.
+- cloud: true 는 맥에 자리가 있어도 클라우드 세션에서 먼저 시작한다는 뜻이다. 시작할 수 없으면 맥에서 띄운다. 정할 것이 남지 않았고 PR 하나로 끝나며 푸시한 코드만으로 할 수 있는 작은 고침에만 쓴다. 비밀값, 집 안 네트워크, 실제 서버, macOS 전용 검사가 필요하면 쓰지 않는다. 저장소 설정 cloud.enabled 가 꺼져 있으면 무시한다.
 - 있는 GitHub 이슈를 붙이려면 제목 아래에 이슈: <번호나 주소> 줄을 쓴다.
 본문
 - 공통 규칙과 저장소 고유 규칙은 띄울 때 합쳐 넘기므로 다시 적지 않는다(고유 규칙을 적는 법은 orch spec common-check --help). PR 본문과 계획, 임시 파일을 둘 자리도 시작 메시지가 알리므로 적지 않는다. 명령은 orch … 로 적고 설치본이나 체크아웃 경로를 박지 않는다.

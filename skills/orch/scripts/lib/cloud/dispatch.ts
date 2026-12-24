@@ -1,9 +1,9 @@
-// 대기 목록에 남은 표시한 작업을 클라우드 세션에서 시작하고, 시작하다 끊긴 작업을 복구한다. 상주 루프의 대기열 단계만 재시도 잠금 안에서 부른다.
+// 대기 목록의 표시한 작업을 클라우드 세션에서 시작하고, 시작하다 끊긴 작업을 복구한다. 상주 루프의 대기열 단계만 재시도 잠금 안에서 부른다.
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「실패와 일관성」.
 //
 // 순서  대기 목록 잠금 안에서 기록(starting)을 먼저 쓰고 항목을 뺀다. 실행 시각은 터미널을 열기 직전에 적는다.
 //       그 뒤에 끊기면 세션이 생겼을 수 있어 다시 시작하지 않는다.
-// 시작 전에 막히면 항목을 그대로 두고 이유를 cloudBlocked 에 적는다. 다음 틱에 다시 본다.
+// 시작 전에 막히면 항목을 그대로 두고 이유를 cloudBlocked 에 적는다. 같은 틱의 맥 재시도가 이어서 띄우고, 맥에도 자리가 없으면 다음 틱에 다시 본다.
 // 세션이 없는 것을 확인한 실패는 항목을 되돌리고 이유를 cloudReturned 에 적는다. 그 항목은 맥에서만 기다린다.
 import { existsSync, readFileSync } from "node:fs"
 import { issueKey } from "../../core/issue-text.ts"
@@ -16,8 +16,7 @@ import { handoffHold } from "../distribution/handoff-hold.ts"
 import { lockFile, readRecords } from "../distribution/handoff-records.ts"
 import { locked } from "../flock.ts"
 import { claimStartRefusal, issueStartRefusal } from "../launch/claim-start.ts"
-import { editLaunchWaits, keepOffCloud, launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
-import { shortResource } from "../machine/machine-capacity.ts"
+import { editLaunchWaits, keepOffCloud, launchWaits, releaseCloudFirst, type LaunchWait } from "../launch/launch-queue.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
 import { allLiveSpecPaths, liveSpecPaths, siblingSpecs } from "../spec/spec.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
@@ -41,7 +40,7 @@ async function returnRows(repo: string): Promise<void> {
   await editLaunchWaits(repo, (rows) => {
     for (const record of back) {
       if (rows.some((row) => row.id === record.id)) continue
-      const { cloud: _cloud, cloudPending: _pending, cloudBlocked: _blocked, ...row } = record.row
+      const { cloud: _cloud, cloudPending: _pending, cloudFirst: _first, cloudBlocked: _blocked, ...row } = record.row
       const at = rows.findIndex((other) => other.registeredAt > row.registeredAt)
       rows.splice(at < 0 ? rows.length : at, 0, { ...row, cloudReturned: record.failure ?? "이유를 읽지 못했다" })
     }
@@ -245,33 +244,41 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
 export type CloudDeps = {
   now?: () => number
   log?: Say
-  short?: typeof shortResource
   start?: (input: StartInput) => Promise<CloudStart>
 }
 
-// 맥의 메모리나 worker 상한이 모자랄 때, 표시한 항목을 등록 순서대로 시작한다. 맨 앞이 아니어도 본다
+// 표시한 항목을 등록 순서대로 시작한다. 맥의 자리는 보지 않고, 맨 앞이 아니어도 본다. 시작하지 못한 항목은 맥의 차례로 넘긴다
 export async function startCloudWaits(repo: string, given: CloudDeps = {}): Promise<void> {
-  const deps = { now: Date.now, log: () => {}, short: shortResource, start: startCloudSession, ...given }
+  const deps = { now: Date.now, log: () => {}, start: startCloudSession, ...given }
   const marked = (row: LaunchWait) => row.cloud && row.spec && row.command === "launch" && !row.outcome && row.claimedAt === undefined
   const rows = launchWaits(repo).filter(marked)
-  if (rows.length === 0 || !cloudEnabled(repo) || (await deps.short()) === null) return
+  if (rows.length === 0) return
+  if (!cloudEnabled(repo)) return releaseCloudFirst(repo)
   // 모든 Run 의 조회는 비싸 막힌 항목이 이어지는 동안은 다시 읽지 않는다. 세션 시작은 오래 걸려, 시작한 뒤에는 그 사이 뜬 worker 와의 파일 겹침을 보게 다시 읽는다. 복사본을 받는 사이의 겹침은 보지 않는다
   let live: { specs: Set<string> | null } | undefined
   const readLive = () => (live ??= { specs: allLiveSpecPaths() }).specs
   for (const row of rows.sort((a, b) => a.registeredAt - b.registeredAt)) {
     // 한 항목의 확인이 예외로 끝나도 뒤의 항목은 본다. 이유는 그 항목에 남긴다
     const input = await ready(repo, row, deps.now(), deps.log, readLive).catch((error: Error): Verdict<Ready> => ({ ok: false, reason: `확인하다 오류가 났다: ${error.message.split("\n")[0]}` }))
-    const taken = input.ok ? await reserve(repo, row, input, deps.now()) : input
+    const taken = input.ok
+      ? await reserve(repo, row, input, deps.now()).catch((error: Error): Verdict => {
+          // 기록을 이미 썼으면 맥으로 넘기지 않는다. 다음 틱의 복구가 정한다
+          if (cloudRecords(repo).some((record) => record.id === row.id && record.state === "starting")) throw error
+          return { ok: false, reason: `자리를 잡다 오류가 났다: ${error.message.split("\n")[0]}` }
+        })
+      : input
     if (input.ok && taken.ok) {
       await startOne(repo, row, input, deps)
       live = undefined
       continue
     }
     const { reason } = taken as { reason: string }
-    if (row.cloudBlocked === reason) continue
+    if (row.cloudBlocked === reason && !row.cloudFirst) continue
     await editLaunchWaits(repo, (all) => {
       const own = all.find((entry) => entry.id === row.id)
-      if (own?.cloud) own.cloudBlocked = reason
+      if (!own?.cloud) return
+      own.cloudBlocked = reason
+      delete own.cloudFirst
     })
   }
 }

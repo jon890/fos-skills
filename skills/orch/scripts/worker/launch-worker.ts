@@ -232,7 +232,7 @@ import { issuesConfig, launchIssueInput, linkPreparedIssue, prepareIssue, type P
 import { expandArgs } from "../lib/args.ts"
 import { readKeys } from "../core/config-zone.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
-import { fire } from "../lib/coordinator/events.ts"
+import { fire, handlerFile } from "../lib/coordinator/events.ts"
 import type { FireContext } from "../lib/coordinator/events.ts"
 import { atomicWrite, isFile, realPath } from "../lib/fs.ts"
 import { homeOf, profilesRoot, selectedReadiness } from "../lib/accounts/claude-profile.ts"
@@ -282,6 +282,7 @@ import type { Worker } from "../core/routing-candidates.ts"
 import { recordLimitCycles } from "../lib/usage/limit-cycles.ts"
 import { allocateRouting, type RoutingAllocation } from "../lib/usage/routing-allocation.ts"
 import { claimStartRefusal } from "../lib/launch/claim-start.ts"
+import { loopStatus } from "../lib/coordinator/loop.ts"
 import { cloudEnabled, cloudVerdict } from "../lib/cloud/gate.ts"
 import { macWork } from "../lib/cloud/mac-work.ts"
 import { cloudRefusal } from "../lib/cloud/records.ts"
@@ -291,6 +292,7 @@ import {
   deferLaunch,
   dropHanded,
   launchWaits,
+  queueCloudFirst,
   REPLAY_FROM,
   REPLAY_ID,
   REPLAY_RUN,
@@ -299,7 +301,7 @@ import {
   verificationNumber,
   type LaunchRequest,
 } from "../lib/launch/launch-queue.ts"
-import { findMain, resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
+import { resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
 import { releaseRelaunchesAt } from "../lib/launch/relaunch-hold.ts"
 import { chooseWithinLimits, exhaustedWindows, refusalLines } from "../core/model-limits.ts"
@@ -1581,14 +1583,20 @@ function cloudWish(a: Args, repo: string, remote: boolean): { ok: true; model: s
   return mac && "found" in mac ? { ok: false, reason: mac.found } : { ok: true, model: spec.meta.worker.model }
 }
 
-// 대기 줄에 덧붙이는 클라우드 판단. 실제 시작은 상주 루프만 한다
-function cloudNote(repo: string, id: string, model: string): string {
+// 지금 클라우드에서 먼저 시작할 수 없는 이유. 없으면 null 이다. 실제 시작은 이 저장소의 상주 루프만 하므로, 루프가 돌지 않으면 기다리게 하지 않는다
+function cloudBlock(repo: string, model: string): string | null {
+  const loop = loopStatus(repo, Date.now())
+  if (!loop.alive) return `이 저장소의 상주 루프가 돌지 않는다(${loop.reason})`
+  if (handlerFile("before-launch", repo)) return "before-launch 핸들러가 있는 저장소는 맥에서만 띄운다"
+  const verdict = cloudVerdict(repo, model)
+  return verdict.ok ? null : verdict.reason
+}
+
+// 맥의 대기 줄에 덧붙이는 클라우드 판단
+function cloudNote(repo: string, id: string, blocked: string | null): string {
   const row = launchWaits(repo).find((entry) => entry.id === id)
   if (!row?.cloud) return row?.cloudReturned ? `. 맥에서만 띄우는 요청이다: ${row.cloudReturned}` : ""
-  const verdict = cloudVerdict(repo, model)
-  // 담당 저장소의 대기 목록은 다른 메인의 루프가 다시 띄운다. 그 루프는 클라우드에서 시작하지 않는다
-  if (verdict.ok && findMain(repo).kind === "none") return ". 이 저장소를 맡은 메인이 없어 클라우드에서는 시작하지 않는다"
-  return verdict.ok ? ". 클라우드: 맥의 메모리나 worker 자리가 모자라면 상주 루프가 다음 틱에 시작한다" : `. 클라우드에서도 시작하지 않는다: ${verdict.reason}`
+  return blocked === null ? ". 클라우드: 상주 루프가 다음 틱에 맥보다 먼저 시작해 본다" : `. 클라우드에서도 시작하지 않는다: ${blocked}`
 }
 
 function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: string | null, run: string | null, registered: Registered, item?: string | null): LaunchRequest {
@@ -2039,23 +2047,32 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const wish = cloudWish(a, retryRepo, remoteSelector !== null)
   if (wish && !wish.ok) err(`경고: 지시서에 cloud 표시가 있지만 클라우드에서 시작하지 않는다. ${wish.reason}`)
   if (local) {
-    const replaying = Boolean(process.env[REPLAY_ID])
-    const request = {
-      ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered, preparedIssue.item),
-      ...(wish?.ok ? { cloud: { key: preparedIssue.key, issue: preparedIssue.issue } } : {}),
-    }
+    const replayId = process.env[REPLAY_ID]
+    // 루프가 다시 띄우는 항목은 이미 클라우드에서 시작해 봤다. 정리를 기다리느라 미룬 항목만 처음이다
+    const tryCloud = wish?.ok === true && (!replayId || launchWaits(retryRepo).some((row) => row.id === replayId && row.cloudPending))
+    const blocked = tryCloud ? cloudBlock(retryRepo, wish.model) : null
+    const base = launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered, preparedIssue.item)
+    const cloud = { key: preparedIssue.key, issue: preparedIssue.issue }
     let capacity: Awaited<ReturnType<typeof admitLaunch>>
     try {
-      capacity = await admitLaunch(retryRepo, request)
+      const first = tryCloud && blocked === null ? await queueCloudFirst(retryRepo, { ...base, cloud }) : null
+      if (first) {
+        out(
+          `LAUNCH-QUEUED ${first.id} 클라우드에서 먼저 시작한다. 상주 루프가 다음 틱에 시작하고 결과를 알린다. 시작하지 못하면 맥에서 띄운다. ` + "루프가 멈췄으면 같은 명령을 다시 불러 맥에서 띄운다",
+        )
+        return 0
+      }
+      capacity = await admitLaunch(retryRepo, { ...base, ...(wish?.ok ? { cloud, ...(blocked ? { cloudBlocked: blocked } : {}) } : {}) })
     } catch (e) {
       if (!(e instanceof CloudRefused)) throw e
       err(`거부: ${e.message}`)
       return 1
     }
     if ("id" in capacity) {
-      out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}${wish?.ok && !replaying ? cloudNote(retryRepo, capacity.id, wish.model) : ""}`)
+      out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}${tryCloud ? cloudNote(retryRepo, capacity.id, blocked) : ""}`)
       return 0
     }
+    if (blocked) err(`경고: 클라우드에서 먼저 시작하지 못해 맥에서 띄운다. ${blocked}`)
     admission.lease = capacity.lease ?? undefined
     replayed = capacity.replayed
     handed = capacity.handed ?? []
