@@ -110,7 +110,7 @@
 
 - 종료 코드 1(깨우지 못함)과 4(입력란에 글이 있어 깨우지 않음)는 더 나오지 않는다. 1 은 다시 띄우기 실패에만 남는다. 부르는 쪽(`lib/tell-worker.ts`, 루프, `finish-pr`)은 0, 1, 4 를 보낸 것으로 보므로 고치지 않는다.
 - 짧은 출력의 `RESUMED`, `RESTARTED` 는 다시 띄우기 경로에만 남고 `FOLLOW-UP` 이 더해진다.
-- `finish-pr.ts:158` 의 「send-to-worker 는 nudge-worker 를 5분까지 기다린다」 시간 한도는 줄여도 되지만 겉 동작이 아니므로 이번에 바꾸지 않는다.
+- `finish-pr.ts` 의 `SEND_TIMEOUT_MS` 에 적힌 「send-to-worker 는 nudge-worker 를 5분까지 기다린다」 시간 한도는 줄여도 되지만 겉 동작이 아니므로 이번에 바꾸지 않는다.
 
 ### 루프 알림 보내기(PR3)
 

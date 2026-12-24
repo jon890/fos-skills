@@ -14,12 +14,12 @@ orch 가 보드를 고칠 때 명령마다 board.ts 를 프로세스로 띄우�
 | 대상 | 사실 | 근거 |
 | --- | --- | --- |
 | 쓰기 호출 | orch 22개 파일이 board.ts 를 자식 프로세스로 띄워 쓴다. `BOARD_BIN` 덮어쓰기를 읽는 곳이 27곳이다 | `skills/orch/scripts/lib/board-file.ts`, `git grep BOARD_BIN` |
-| 부분 반영 | board-sync 는 항목마다 명령 여럿을 따로 돌려, 2번이 실패하면 1번만 반영된다. 설계 문서가 이를 받아들인 동작으로 적었다 | `board/board-sync.ts:1074-1083`, `docs/features/board/orch-board-cli/design.md:303` |
+| 부분 반영 | board-sync 는 항목마다 명령 여럿을 따로 돌려, 2번이 실패하면 1번만 반영된다. 설계 문서가 이를 받아들인 동작으로 적었다 | `board/board-sync.ts` 의 `main`, `docs/features/board/orch-board-cli/design.md` 의 "실패와 일관성" |
 | 오래된 쓰기 판정 | 거절을 stderr 의 한국어 문구로 알아본다 | `lib/board-file.ts` 의 `staleBoardWrite` |
-| 쓰기 핵심 | `apply` 는 메모리의 보드를 바꾸지만 stdout, stderr 에 직접 쓰고, 내보내지 않은 `Refused` 로 실패를 알린다. 파일 I/O 는 없다 | `extensions/work-board/bin/board.ts:252`, `:1134` |
-| import 안전 | 명령은 `import.meta.main` 안에서만 돈다 | `board.ts:1949` |
-| 읽기 두 벌 | orch 의 `readBoard` 는 단계 줄을 그대로 두고, board.ts 의 `normalizeItem` 은 `{text, done}` 으로 바꾼다 | `skills/orch/scripts/lib/board.ts:45-53`, `board.ts:274` |
-| CLI 사용자 | 코디네이터와 사람이 `board.ts mark`, `set`, `detail-edit` 을 직접 치고, 설치 테스트가 `--help` 를 본다. 보드 창은 읽기만 한다 | `extensions/work-board/hooks/register.js:1825`, `scripts/test-plugin-install.ts:254` |
+| 쓰기 핵심 | `apply` 는 메모리의 보드를 바꾸지만 stdout, stderr 에 직접 쓰고, 내보내지 않은 `Refused` 로 실패를 알린다. 파일 I/O 는 없다 | `modules/work-board/ops.ts` 의 `Refused`, `apply` |
+| import 안전 | 명령은 `import.meta.main` 안에서만 돈다 | `board.ts` 의 `import.meta.main` 블록 |
+| 읽기 두 벌 | orch 의 `readBoard` 는 단계 줄을 그대로 두고, board.ts 의 `normalizeItem` 은 `{text, done}` 으로 바꾼다 | `skills/orch/scripts/lib/board/board.ts` 의 `readBoard`, `modules/work-board/ops.ts` 의 `normalizeItem` |
+| CLI 사용자 | 코디네이터와 사람이 `board.ts mark`, `set`, `detail-edit` 을 직접 치고, 설치 테스트가 `--help` 를 본다. 보드 창은 읽기만 한다 | `extensions/work-board/hooks/register.js` 의 `DECIDE_PROMPT`, `scripts/repo-checks/test-plugin-install.ts` 의 `check` |
 | 테스트 비용 | `orch-loop-step-ready.spec.ts` 한 파일에서 board.ts 160번, board-sync 41번, board-follow 41번을 띄운다 | 2026-12-13 `NODE_OPTIONS=--import` 측정 |
 | 배포 | orch 와 work-board 는 같은 플러그인으로 같은 커밋에 묶여 나간다 | [ADR-006](../../../adr/006-work-board-in-plugin.md), [ADR-022](../../../adr/022-extension-directory-layout.md) |
 
