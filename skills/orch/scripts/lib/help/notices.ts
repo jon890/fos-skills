@@ -4,6 +4,8 @@
 // 새 알림을 만들면 여기에 한 줄을 더한다(tests/structure/docs-contract.spec.ts 가 빠진 이름을 찾는다).
 import { followStageLine } from "../../core/feature-stages.ts"
 import { modelItemId } from "../../core/model-names.ts"
+import { REASONS } from "../../core/stuck-prs.ts"
+import type { StuckReason } from "../../core/stuck-prs.ts"
 import { unmatchedNext } from "./board.ts"
 import { nextAction } from "./next.ts"
 import type { NextRule } from "./next.ts"
@@ -17,6 +19,17 @@ const ASK_ONLY = "새 사용자 결정이나 허락 밖의 real 쓰기와 배포
 const nextStage = (item: string) =>
   `기능 루프의 다음 단계다. 다시 묻지 않고 지시서의 board.id 에 ${item}, loop.stages 에 이 단계(구현이면 뒤에 verify, 마지막 구현이면 docs-consolidate 까지)를 적어 바로 띄운다. ${ASK_ONLY}`
 const REMOTE_SESSION = "사용자가 원격 인스턴스 세션을 열어 확인하게 한다"
+
+// 멈춘 PR 의 이유마다 할 일. 본문에 나온 이유의 것만 붙인다
+const STUCK_NEXT: [StuckReason[], string][] = [
+  [["conflict", "threads", "verification"], `${REASONS.conflict}, ${REASONS.threads}, ${REASONS.verification}: ${FOLLOW_UP}`],
+  [["draft"], `${REASONS.draft}: Draft 로 둘 이유가 남았는지 지시서와 PR 본문에서 본다. 필요한 독립 검증이 없으면 검증을 맡기고, 남은 이유가 없으면 Ready 로 바꾼다`],
+  [["queue"], `${REASONS.queue}: \`orch queue gate <PR>\` 로 남은 조건을 확인하고, 통과하면 \`orch queue merge <PR>\` 로 넣는다`],
+]
+const stuckNext = (text: string): string =>
+  STUCK_NEXT.filter(([reasons]) => reasons.some((reason) => text.includes(`- ${REASONS[reason]} `)))
+    .map(([, action]) => action)
+    .join(". ")
 
 // 붙일 글이 없는 알림. 읽고 넘어가거나 본문의 명령을 따른다
 const NOTHING = [
@@ -104,6 +117,7 @@ export const NOTICE_NEXT: NextRule[] = [
     /^AUTO-MERGE-LOCAL-WORK /,
     "worker 가 고치는 중이면 기다린다. 변경이 없어지면 루프가 다시 건다. 이 알림에서 PR 번호나 로컬 상태 값을 읽지 못해 넘기는 명령을 내지 못했다. 넘겨야 하면 `orch queue gate <PR>` 로 두 값을 확인한다",
   ],
+  [/^STUCK-PRS ([\s\S]*)/, (m) => stuckNext(m[1])],
   [/^MIGRATION-CLASH /, "그 PR 의 worker 에게 `orch queue reserve --again` 으로 번호를 다시 받게 한다"],
   [/^REVIEW-QUOTA /, "기다린다. 풀리면 루프가 다시 요청한다. 급하면 직접 리뷰한다"],
   [/^BOT-PR-HELD /, "이유와 로그를 보고 해결한다"],

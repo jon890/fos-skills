@@ -11,6 +11,8 @@ import { renderShape } from "../../lib/github/port.ts"
 import { recordVerificationHold } from "../../lib/verification/holds.ts"
 import type { VerificationEvent } from "../../core/verification.ts"
 import { withNext } from "../../lib/help/next.ts"
+import { stopping } from "../../lib/proc.ts"
+import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
 import { requiredChecks } from "./checks.ts"
 import type { Pr, StepContext } from "./model.ts"
 import { Conflict, HeadChanged, NotReady, Stop, WorkerFix } from "./model.ts"
@@ -203,19 +205,28 @@ export function noteRetryHold(state: StepState, n: string, head: string, why: st
   }
 }
 
+// 직접 건 큐가 넘긴 PR 의 멈춤을 보류로 끝내지 않고 그 큐가 제 차례에 다시 판정하게 할지. 아래 둘 가운데 하나면 그렇다
+//   이 HEAD 에 머지 전 명령을 내지 않았다. 이유가 제 차례 전에 풀릴 수 있다
+//   이 큐가 끝나는 중이거나 잠금을 잃었다. PR 이 아니라 이 큐의 사정이다
+export function judgedAgain(state: StepState): boolean {
+  if (!state.joinReturns) return false
+  const commanded = state.pr !== null && state.pr.commandHead !== null && state.pr.commandHead === state.pr.ph
+  return !commanded || (state.stopped ?? stopping()) !== null || (state.queueLock !== null && !ownsQueueLock(state.queueLock, state.queueLockToken))
+}
+
 // 모은 이유로 그 PR 을 멈춘다. 이유가 여럿이어도 STOP 줄 하나와 worker 에게 보내는 보류 이유 하나에 모두 담는다.
 // 충돌이 있으면 큐에서 빼는 충돌 처리로, worker 가 고칠 것(스레드, 통합 테스트 기록, 로컬 변경)이 있으면 worker 에게 알리는 보류로, 그 밖에는 알리지 않는 보류로 간다.
 // 체크 실패는 상주 루프의 CI 감시가 worker 에게 알리므로 체크만 걸렸을 때는 알리지 않는다
 // 독립 검증은 구현 worker 가 고칠 것이 아니다. Draft 처럼 GATE-HOLD 로 내고, 다른 이유와 함께 걸려도 worker 에게 보내는 이유에는 넣지 않는다
 // 리뷰 판정 대기와 보류는 일반 보류다. 리뷰 봇 재실행과 worker 수정 중 어느 쪽이 필요한지 알 수 없어 자동 알림을 보내지 않는다
 // 앞지르기 시도(quick)는 보류하지 않는다. 제 차례가 오기 전에 풀릴 수 있어 기록과 알림 없이 넘기고 제 차례에 다시 본다.
-// 넘겨받은 PR(steps/join.ts, expectHead 가 있다)은 이 큐에 제 차례가 없어 지금처럼 보류로 답한다.
+// 상주 루프가 넘긴 PR(steps/join.ts, expectHead 가 있다)은 이 큐에 제 차례가 없어 보류로 답한다. 직접 건 큐가 넘긴 PR 은 그 큐에 제 차례가 있어 보류하지 않는다(judgedAgain).
 // 이미 머지 전 명령을 낸 HEAD 도 보류한다(commandHead). 낼 명령이 없던 PR 은 보류하지 않는다. 제 차례에 다시 보면 before-merge 와 `PR:명령` 이 같은 HEAD 에서 두 번 돈다
 export function holdWith(state: StepState, reasons: GateReason[]): never {
   const n = state.p.n
-  if (state.mode === "quick" && state.expectHead === null && state.p.commandHead !== state.p.ph) {
+  if (state.mode === "quick" && (state.expectHead === null ? state.p.commandHead !== state.p.ph : judgedAgain(state))) {
     const why = reasons.map((r) => r.text).join("; ")
-    state.blocked.set(n, { head: state.p.ph, why, checks: false })
+    if (state.expectHead === null) state.blocked.set(n, { head: state.p.ph, why, checks: false })
     throw new NotReady(why)
   }
   for (const r of reasons) if (r.kind === "draft" || r.kind === "verification") out(withNext(`GATE-HOLD ${r.text}`, r.next ?? null))

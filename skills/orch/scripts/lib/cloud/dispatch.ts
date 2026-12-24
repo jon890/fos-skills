@@ -104,7 +104,18 @@ export async function recoverClouds(repo: string, now: number): Promise<void> {
 
 // ---- 시작 ----
 
-type Ready = { meta: SpecFrontmatter; title: string; body: string; text: string; common: string; dir: string; base: string; account: CloudAccount; settings: Parameters<typeof roomLeft>[0] }
+type Ready = {
+  meta: SpecFrontmatter
+  title: string
+  body: string
+  text: string
+  common: string
+  dir: string
+  base: string
+  account: CloudAccount
+  settings: Parameters<typeof roomLeft>[0]
+  limitsNote: string | null
+}
 
 // 맡은 쪽을 확인할 보드 항목. 항목 없이 이슈만 준비한 요청은 같은 이슈의 항목으로 본다.
 // 한 이슈를 여러 항목이 나눠 쓸 수 있어 작업을 적을 항목을 고르는 데는 쓰지 않는다
@@ -189,7 +200,19 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   if (remote) return no(macReason(remote))
   const clone = refreshClone(verdict.slug, verdict.base)
   if (!clone.ok) return clone
-  return { ok: true, meta, title: spec.title ?? meta.branch!, body: spec.body, text, common: common.text, dir: clone.dir, base: verdict.base, account: verdict.account, settings: verdict.settings }
+  return {
+    ok: true,
+    meta,
+    title: spec.title ?? meta.branch!,
+    body: spec.body,
+    text,
+    common: common.text,
+    dir: clone.dir,
+    base: verdict.base,
+    account: verdict.account,
+    settings: verdict.settings,
+    limitsNote: verdict.limitsNote,
+  }
 }
 
 // 자리를 잡는다. 머신 잠금 안에서 수를 세고, 대기 항목이 그대로일 때만 기록을 쓴 다음 항목을 뺀다.
@@ -267,7 +290,7 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
     prompt,
     onTerminal: (handle) => void updateCloudRecord(repo, row.id, (record) => void (record.terminal = handle)),
   })
-  log(`CLOUD-START ${row.id} ${done.kind}${done.kind === "started" ? "" : ` ${done.reason}`}`)
+  log(`CLOUD-START ${row.id} ${done.kind}${done.kind === "started" ? "" : ` ${done.reason}`}${input.limitsNote ? `. ${input.limitsNote}` : ""}`)
   const moved = updateStarting(repo, row.id, (record) => {
     if (done.kind === "none") failCloud(record, done.reason, now())
     else runCloud(record, done.kind === "started" ? { url: done.url } : { note: done.reason })

@@ -25,7 +25,7 @@ export const QUEUE_GUIDE = `준비됨을 받은 뒤 머지 전 확인
 export const MERGE: HelpDoc = {
   command: "orch queue merge",
   purpose:
-    "PR 을 순서대로 머지하고 PR 마다 머지 뒤 마무리(queue finish)를 함께 건다. 오래 걸리니 Bash 의 run_in_background 로 건다(& 와 nohup 은 쓰지 않는다). 머지할 순서대로 주고, 앞 PR 에 기대는 PR 은 --chain 으로 묶는다. 작은 PR 도 gh pr merge 대신 이것으로 머지한다. 명령줄에 없는 큐 옵션은 설정 queue 절에서 채운다. 빠진 PR 만 다시 걸어도 마무리는 겹쳐 돌지 않는다. API-WAIT 줄이 나오면 GitHub API 한도를 기다리는 중이니 끄거나 다시 걸지 않는다.",
+    "PR 을 순서대로 머지하고 PR 마다 머지 뒤 마무리(queue finish)를 함께 건다. 오래 걸리니 Bash 의 run_in_background 로 건다(& 와 nohup 은 쓰지 않는다). 머지할 순서대로 주고, 앞 PR 에 기대는 PR 은 --chain 으로 묶는다. 작은 PR 도 gh pr merge 대신 이것으로 머지한다. 명령줄에 없는 큐 옵션은 설정 queue 절에서 채운다. 빠진 PR 만 다시 걸어도 마무리는 겹쳐 돌지 않는다. PR 하나는 도는 큐가 먼저 머지할 수 있다(JOIN-MERGED). API-WAIT, JOIN-DECLINED, QUEUE-WAIT 는 기다리는 중이니 끄거나 다시 걸지 않는다.",
   args: "[옵션] PR[!|~][:머지 전 명령]...",
   options: [
     ["PR! PR~", "남은 일이 없다고 알 때만 !(마지막 PR), 뒤 작업이 남았으면 ~(중간 PR). 없으면 마무리가 판정한다"],

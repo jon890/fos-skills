@@ -102,6 +102,28 @@ test("메모리가 모자라면 표시한 항목을 등록 순서대로 시작�
   assert.match(started[0].prompt, /<!-- orch-cloud a -->/)
 })
 
+test("Orca 가 잊은 사용량을 기억한 값으로 판단했으면 시작 기록에 한 번 적고 알림으로는 보내지 않는다", async () => {
+  const lines: string[] = []
+  const log = (line: string) => void lines.push(line)
+  await queue(world.repo, wait("a"))
+  await tick(world.repo, { log })
+  const list = accountList(join(world.root, "account"), { now: world.now })
+  list.rateLimits.inactiveClaudeAccounts = []
+  world.accounts = list
+  await queue(world.repo, wait("b"))
+  await tick(world.repo, { log })
+  await tick(world.repo, { log })
+  assert.deepEqual(
+    lines.filter((line) => line.startsWith("CLOUD-START ")).map((line) => /읽은 값으로 판단했다/.test(line)),
+    [false, true],
+  )
+  assert.equal(lines.filter((line) => line.includes("읽은 값으로")).length, 1)
+  assert.deepEqual(
+    notices.filter((text) => text.includes("읽은 값으로")),
+    [],
+  )
+})
+
 // 맥에 자리가 있을 때의 맥 띄우기. 자리를 받으면 LAUNCHED 로 끝난다
 const macOpen = () => {
   process.env.ORCH_CAPACITY_FORCE = "open"

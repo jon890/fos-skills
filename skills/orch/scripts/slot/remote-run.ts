@@ -52,7 +52,9 @@
 // 결과(설계 DECISION11): 끝 표시가 있으면 그 코드가 검사 결과다(kind result). 맥에서 다시 돌리지 않는다(스펙 DECISION11).
 //     끝 표시가 없으면 원격이 안 된 것이다(kind unavailable). 이유는 접속 실패(ssh 255), 원격 준비 실패(70), 메모리가 모자란 원격 입구의 거절(75),
 //     도는 중 연결 끊김(시작 표시만 있음) 순이다. 255, 70, 75 는 시작 표시도 없을 때만 그렇게 읽는다.
-//     끝 표시 줄은 화면에 내지 않고, 나머지 표준 오류와 표준 출력은 그대로 흘려보낸다.
+//     75 로 읽은 거절에는 refused 가 붙는다. heavy-slot 이 이것만 간격을 두고 다시 보낸다. 거절도 워크트리를 묶어 보내기 시작한 뒤에 온다.
+//     끝 표시 줄은 화면에 내지 않고, 나머지 표준 오류와 표준 출력은 그대로 흘려보낸다. 다시 보낸 시도(quiet)는 시작 표시 전의 표준 오류를
+//     모아 두었다가 거절이면 버린다. 거절될 때마다 같은 안내가 되풀이되지 않게 한다
 // 기록(스펙 REQ17): 시도마다 <orch 루트>/state/remote-runs.jsonl 에 한 줄을 더한다. orch 루트는 ORCH_DIR 를 보지 않는 기본 자리다.
 //     { at, repo, worktree, host(별칭), hostname(`ssh -G` 의 hostname, 접속하지 않는다), command, result, code?, reason? }
 //     command 는 앞 COMMAND_KEEP 글자만 남긴다. 테스트 파일을 줄줄이 넘기는 검사는 한 줄이 20KB 였고, 전체를 읽는 코드는 없다.
@@ -83,7 +85,8 @@ export const GRADLE_STALE_DAYS = 14
 // 연결이 조용히 끊겨도(호스트 전원, 네트워크 변경) 1분 안에 255 로 끝나 맥으로 되돌아오게 한다(스펙 REQ13)
 export const SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "-T"]
 
-export type RunResult = { kind: "result"; code: number } | { kind: "unavailable"; reason: string }
+// refused 는 원격 입구가 메모리 부족으로 시작 전에 거절한 것이다. 앞 검사가 끝나면 풀리므로 다시 보낼 수 있다
+export type RunResult = { kind: "result"; code: number } | { kind: "unavailable"; reason: string; refused?: true }
 export type RemoteRecord = {
   at: string
   repo: string
@@ -418,7 +421,7 @@ export function judge(sshCode: number, started: boolean, exitCode: number | null
   if (sshCode === SSH_FAILED && !started) return { kind: "unavailable", reason: "접속하지 못했다(ssh 종료 코드 255)" }
   if (sshCode === SETUP_FAILED && !started)
     return { kind: "unavailable", reason: "원격 준비(임시 폴더, 전송, git 저장소, node 버전, 의존성 설치, JDK, Gradle 캐시, 브라우저)가 실패했다(종료 코드 70)" }
-  if (sshCode === MEMORY_REFUSED && !started) return { kind: "unavailable", reason: "원격 메모리가 모자라 받지 않았다" }
+  if (sshCode === MEMORY_REFUSED && !started) return { kind: "unavailable", reason: "원격 메모리가 모자라 받지 않았다", refused: true }
   if (started) return { kind: "unavailable", reason: `검사가 도는 중 연결이 끊겼다(ssh 종료 코드 ${sshCode})` }
   return { kind: "unavailable", reason: `검사를 시작하지 못했다(ssh 종료 코드 ${sshCode})` }
 }
@@ -538,7 +541,8 @@ export function recordBase(worktree: string, host: string, hostname: string | nu
 
 // ssh 의 표준 오류를 읽어 끝 표시(머리 주석의 원격 셸 7)를 찾는다. 표시 줄은 write 로 내지 않고, 나머지 줄은 그대로 낸다.
 // 검사가 줄바꿈 없이 끝낸 표준 오류 뒤에 표시가 붙을 수 있다. 줄 안의 표시를 찾고 앞부분은 그대로 낸다
-export function markerReader(nonce: string, write: (text: string) => void) {
+// onStart 는 시작 표시를 읽었을 때 부른다
+export function markerReader(nonce: string, write: (text: string) => void, onStart: () => void = () => {}) {
   const marker = `orch-remote: ${nonce} `
   let started = false
   let exitCode: number | null = null
@@ -548,8 +552,10 @@ export function markerReader(nonce: string, write: (text: string) => void) {
     if (at >= 0) {
       if (at > 0) write(`${line.slice(0, at)}\n`)
       const word = line.slice(at + marker.length).trim()
-      if (word === "start") started = true
-      else if (/^exit \d+$/.test(word)) exitCode = Number(word.slice("exit ".length))
+      if (word === "start") {
+        started = true
+        onStart()
+      } else if (/^exit \d+$/.test(word)) exitCode = Number(word.slice("exit ".length))
       return
     }
     write(`${line}\n`)
@@ -574,6 +580,22 @@ export function markerReader(nonce: string, write: (text: string) => void) {
   }
 }
 
+// 열 때까지 글을 모아 두는 출력. 열지 않으면 버린다
+export function heldOutput(write: (text: string) => void) {
+  let held: string[] | null = []
+  return {
+    write(text: string): void {
+      if (held) held.push(text)
+      else write(text)
+    },
+    open(): void {
+      const texts = held ?? []
+      held = null
+      for (const text of texts) write(text)
+    },
+  }
+}
+
 // 원격 셸 본문을 보내는 ssh 명령줄. 원격 입구가 이 명령에서 시작 표시 글을 찾으므로(머리 주석의 원격 셸 7) 본문을 읽을 수 있는 글 그대로 넘긴다
 export function sshArgv(host: string, script: string): string[] {
   return ["ssh", ...SSH_OPTIONS, host, `sh -c ${shq(script)}`]
@@ -582,6 +604,7 @@ export function sshArgv(host: string, script: string): string[] {
 // 원격에서 명령을 돌린다. onSpawn 으로 ssh 프로세스를 넘겨 부르는 쪽이 신호를 받으면 그룹을 끄게 한다.
 // guard 는 ssh 명령줄을 감싸는 지킴이(heavy-slot 의 GUARD)다. 지킴이는 fd 3 파이프가 닫히면(부른 쪽이 KILL 로 죽어도) ssh 그룹을 끈다
 // argv 는 remoteArgv 로 바꾼 명령줄이고 dir 는 그 하위 폴더다
+// quiet 면 거절된 시도의 표준 오류를 내지 않는다(머리 주석의 "결과")
 export function runRemote(
   worktree: string,
   remote: Remote,
@@ -589,6 +612,7 @@ export function runRemote(
   dir: string,
   onSpawn: (child: ChildProcess) => void,
   guard: (argv: string[]) => string[] = (inner) => inner,
+  quiet = false,
 ): Promise<RunResult> {
   let body: Buffer
   let files: string[]
@@ -617,7 +641,9 @@ export function runRemote(
     const [cmd, ...args] = guard(sshArgv(remote.host, script))
     const child = spawn(cmd, args, { stdio: ["pipe", "inherit", "pipe", "pipe"], detached: true })
     onSpawn(child)
-    const reader = markerReader(nonce, (text) => process.stderr.write(text))
+    const out = heldOutput((text) => process.stderr.write(text))
+    if (!quiet) out.open()
+    const reader = markerReader(nonce, out.write, out.open)
     child.stderr?.setEncoding("utf8")
     child.stderr?.on("data", (chunk: string) => reader.feed(chunk))
     // ssh 가 표준 입력을 다 읽기 전에 끝나면(접속 실패) EPIPE 가 온다. 종료 코드로 판단한다
@@ -626,7 +652,9 @@ export function runRemote(
     child.once("error", (e) => resolve({ kind: "unavailable", reason: `ssh 를 돌리지 못했다: ${e.message}` }))
     child.once("close", (code, signal) => {
       reader.end()
-      resolve(judge(code ?? (signal ? 128 : 1), reader.started(), reader.exitCode()))
+      const result = judge(code ?? (signal ? 128 : 1), reader.started(), reader.exitCode())
+      if (!("refused" in result)) out.open()
+      resolve(result)
     })
   })
 }

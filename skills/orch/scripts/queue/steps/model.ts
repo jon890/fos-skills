@@ -261,10 +261,12 @@ export class StepState {
   gateWait: GateWait = { ci: 0, idle: 0, settle: 0, review: 0 }
   // 넘김 폴더(steps/join.ts). merge-with-finish 가 ORCH_QUEUE_JOIN_DIR 로 준다. 비면 넘김을 보지 않는다
   joinDir = ""
-  // 이번 실행에서 결과를 적은 넘김의 PR 번호. 같은 넘김을 두 번 보지 않는다
-  joinSeen = new Set<number>()
+  // 이번 실행에서 결과를 적은 넘김(steps/join.ts 의 seenKey). 같은 넘김을 두 번 보지 않는다
+  joinSeen = new Set<string>()
   // 넘긴 PR 을 앞지르는 동안 상주 루프가 판정한 HEAD. 지금 HEAD 가 다르면 머지하지 않는다
   expectHead: string | null = null
+  // 앞지르는 넘긴 PR 이 직접 건 큐의 것이다. 여기서 머지하지 못해도 그 큐가 제 차례에 다시 판정한다(steps/gate.ts 의 judgedAgain)
+  joinReturns = false
 
   constructor(opts: Options) {
     this.o = opts

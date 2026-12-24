@@ -44,5 +44,11 @@
     큐는 차례 PR 의 CI 를 기다리는 동안에만 넘긴 PR 을 보고, 큐가 `--stop-on-hold` 이거나 `--up-to-date-when always` 로 최신화하면 받지 않는다. 앞질러 머지하면 차례 PR 이 다시 뒤처져 방금 돌린 CI 가 쓸모없어지기 때문이다.
     넘긴 PR 도 마무리(`finish-pr.ts`)를 걸고, 머지 직전 확인과 지금 HEAD 가 루프가 판정한 HEAD 와 같은지 확인을 거친다. 같은 PR 은 머지 큐 실행권과 루프의 `tried`, `joins` 기록으로 두 번 걸지 않는다.
   - 감당할 것: 큐가 순서대로 처리하는 중이거나 CI 를 기다리지 않으면 넘긴 PR 은 큐가 끝날 때까지 기다리고, 끝나면 루프가 새 큐로 건다. 넘김이 올 때마다 차례 PR 의 CI 대기를 다시 시작하므로 그 PR 의 `--check-timeout` 이 그만큼 늘어난다.
-  - 위치: 판정과 넘김 형식은 `skills/orch/scripts/queue/steps/join.ts`, 큐의 동작은 `queue/merge_queue.ts` 머리 주석의 "넘김", 루프의 동작은 `loop/steps/auto-merge.ts` 머리 주석의 "넘김" 이 소유한다.
+  - 바뀐 조건(2026-12-24 보탬, 직접 건 큐): 코디네이터가 `orch queue merge <PR>` 를 PR 마다 따로 거는 저장소에서는 넘기는 쪽이 없었다. 앞 PR 이 브랜치를 갱신하고 CI 를 기다리는 36분 동안 이미 통과한 뒤 PR 이 모두 막힌 일이 있었다.
+    그래서 직접 건 큐도 잠금을 기다리는 동안 도는 큐에 제 PR 을 넘긴다. 큐 잠금과 머지 조건은 그대로다. 받는 큐는 위와 같은 앞지르기 조건을 통과하고 HEAD 가 넘길 때와 같은 PR 만 먼저 머지한다.
+    받지 않았거나 그 큐가 끝나면 지금처럼 잠금을 잡아 제 큐로 처리한다. Draft 나 충돌처럼 제 차례 전에 풀릴 수 있는 이유와 받은 큐가 멈춘 것은 보류로 끝내지 않는다. 받은 큐가 머지 전 명령을 낸 뒤에 멈춘 PR 만 보류로 끝난다. 다른 큐가 먼저 잠금을 잡으면 그 큐에 다시 넘긴다. 사용자는 명령을 다시 부르지 않는다.
+    PR 이 하나이고, 두 큐의 Run 과 판정, 머지, 정리 설정이 같을 때만 넘긴다. 설정이 다르면 한쪽의 옵션이 조용히 버려지거나 도는 큐에만 허용한 예외가 넘긴 PR 에 걸리기 때문이다.
+    마이그레이션을 더하는 PR, 머지 전 명령(`PR:명령`), PR 이나 이 호출에만 허용한 예외(`--allow-local`, `--review-cap-ack`, `--declined-bot`, `--allow-fail`), `merge-with-finish.ts` 가 띄우지 않은 큐도 넘기지 않고 기다린다.
+  - 감당할 것(2026-12-24 보탬): 직접 건 큐는 도는 큐 하나에 한 번만 넘긴다. 체크가 끝난 지 60초가 지나지 않은 때처럼 곧 풀릴 이유로 거절돼도 그 큐가 끝날 때까지 기다린다. 넘긴 PR 의 after-queue 와 정리는 받은 큐가 끝에서 하므로, 그 실패는 받은 큐의 종료 코드에만 나온다.
+  - 위치: 직접 건 큐가 넘기는 쪽은 `skills/orch/scripts/queue/steps/handover.ts`, 판정과 넘김 형식은 `skills/orch/scripts/queue/steps/join.ts`, 큐의 동작은 `queue/merge_queue.ts` 머리 주석의 "넘김", 루프의 동작은 `loop/steps/auto-merge.ts` 머리 주석의 "넘김" 이 소유한다.
 - **적용 범위**: 판정과 설정은 `skills/orch/scripts/lib/refresh.ts`, 틱의 자리와 기록은 `skills/orch/scripts/loop/steps/refresh.ts` 머리 주석의 「최신화」, 차례 기록은 `skills/orch/scripts/lib/queue-turn.ts`, 설정 키와 상태 파일은 [`../data-schema.md`](../data-schema.md) 가 소유한다.
