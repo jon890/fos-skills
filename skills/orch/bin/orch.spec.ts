@@ -28,6 +28,8 @@ test("자기 자신을 감싼 명령으로 바꾸는 slot 명령에는 stdout �
   for (const argv of [["slot", "mem"], ["slot", "heavy"], ["slot", "docker"], ["mem-gate"], ["heavy-slot"]]) {
     assert.deepEqual(await nodeArgsOf(cwd, [...argv, "--", "seq", "1", "9"]), [], argv.join(" "))
   }
+  // 감싼 명령 없이 스크립트가 직접 쓰는 도움말은 읽는 쪽이 파이프를 닫아도 조용히 끝나게 그대로 둔다
+  for (const name of ["mem-gate", "heavy-slot"]) assert.equal(await nodeArgsOf(cwd, [name, "--help"]), undefined, name)
   assert.equal(await nodeArgsOf(cwd, ["test-times", "bench", "--", "true"]), undefined)
   assert.equal(await nodeArgsOf(cwd, ["status"]), undefined)
 })

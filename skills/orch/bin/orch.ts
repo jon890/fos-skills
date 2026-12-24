@@ -20,7 +20,7 @@
 // 그래서 이 파일 하나만 복사해 쓸 수 없다. 저장소에 복사해 둘 것은 플러그인 루트의 실행기 `bin/orch` 다.
 //
 // 자식 프로세스는 이 진입점의 작업 폴더를 그대로 물려받고, 표준 입출력과 종료 신호를 그대로 잇는다.
-// 읽는 쪽이 stdout 파이프를 닫아 EPIPE가 나면 출력을 멈추고 0으로 끝낸다.
+// 읽는 쪽이 stdout 파이프를 닫아 EPIPE가 나면 출력을 멈추고 0으로 끝낸다. 명령을 감싸는 slot 에는 이 처리를 넣지 않는다(SLOT_NODE_ARGS).
 // 신호(SIGINT, SIGTERM, SIGHUP)를 받으면 자식에게 전하고 자식이 끝나기를 기다린다. 스크립트 자식의 환경에서는 ORCH_ENTRY_HOP 을 지운다.
 // 새 꼴은 ../scripts/lib/coordinator/context.ts 가 빠진 문맥 인자(--repo, --run, --specs-dir, --loop-repo)를 채우고, 채운 출처를
 // 자식 환경 ORCH_CONTEXT(`run=run-current loop-repo=registered` 꼴)로 알린다. 스크립트는 lib/bundle.ts 의 orchContext() 로 읽는다.
@@ -366,7 +366,11 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
   }
   // 옛 꼴도 새 꼴과 같은 짧은 출력이다(스펙 DECISION11). 감싼 명령의 옛 이름은 slot 의 둘(heavy-slot, mem-gate)이고 그대로 넘긴다
   const wrapped = commands.COMMANDS.some((c) => c.passthrough && c.legacy?.name === bare)
-  if (wrapped) return start(file, rest, childEnv, SLOT_NODE_ARGS)
+  if (wrapped) {
+    // 도움말은 감싼 명령 없이 slot 스크립트가 직접 쓴다
+    const help = rest[0] === "--help" || rest[0] === "-h"
+    return help ? start(file, rest, childEnv) : start(file, rest, childEnv, SLOT_NODE_ARGS)
+  }
   const stripped = stripFull(rest)
   childEnv.ORCH_OUTPUT = stripped.full ? "full" : "short"
   return start(file, stripped.args, childEnv)
