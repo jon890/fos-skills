@@ -131,9 +131,33 @@ const MIGRATION_FILES_ERROR = "마이그레이션 검사에 필요한 전체 PR 
 const fail = (error: string, wait?: string): { ok: false; error: string; wait?: string } => (wait === undefined ? { ok: false, error } : { ok: false, error, wait })
 const nap = (read: ReadOptions, seconds: number): Promise<void> => (read.nap ?? ((s: number) => new Promise((resolve) => setTimeout(resolve, s * 1000))))(seconds)
 const chomp = (text: string): string => text.replace(/\n+$/, "")
-const git = (c: ReadContext, ...args: string[]): RunResult => run(["git", ...args], { cwd: c.target.repo, timeoutMs: NO_LIMIT_MS, ...(args[0] === "fetch" ? { env: sshEnv(c) } : {}) })
+const git = (c: ReadContext, ...args: string[]): RunResult => {
+  if (args[0] !== "fetch") return run(["git", ...args], { cwd: c.target.repo, timeoutMs: NO_LIMIT_MS })
+  const env = sshEnv(c)
+  return retryRefLock(() => run(["git", ...args], { cwd: c.target.repo, timeoutMs: NO_LIMIT_MS, env }))
+}
 const sshEnv = (c: ReadContext) => (c.read.gitCaller === undefined ? undefined : callerGitSshEnv(c.target.repo, c.read.gitCaller))
 const gitError = (done: RunResult) => oneLine(done.stderr) || `종료 코드 ${done.code}`
+
+// 다른 프로세스가 같은 ref 를 먼저 옮겼거나, 처음 만들었거나, 잠그고 있을 때의 git 문구다. 다시 받으면 풀린다.
+// 같은 `cannot lock ref` 라도 이름이 겹치는 ref(x 와 x/y)는 다시 해도 풀리지 않아 넣지 않는다
+const REF_LOCK_CONFLICT = /cannot lock ref '[^']+': (?:is at [0-9a-f]+ but expected [0-9a-f]+|reference already exists|Unable to create '[^\n]+\.lock': File exists)/
+// 다시 받기 전에 쉬는 시간(ms). 개수가 다시 받는 횟수다
+const REF_LOCK_WAITS_MS = [100, 200, 300]
+
+// fetch 가 ref 잠금 충돌로 실패했을 때만 다시 한다. 다른 실패는 바로, 끝까지 풀리지 않은 충돌은 마지막 결과를 그대로 돌려준다
+export function retryRefLock(fetch: () => RunResult): RunResult {
+  let done = fetch()
+  for (const ms of REF_LOCK_WAITS_MS) {
+    if (done.code === 0 || !REF_LOCK_CONFLICT.test(done.stderr)) break
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+    done = fetch()
+  }
+  return done
+}
+
+// 단일 브랜치 clone 이어도 origin/<base> 가 갱신되도록 대상 ref 를 적는다. 이름만 적으면 git 은 같은 이름의 태그를 먼저 받는다
+export const baseRefspec = (base: string): string => `+refs/heads/${base}:refs/remotes/origin/${base}`
 
 // 질문과 같은 Run, 스레드, 받는 쪽의 가장 최근 회신을 본다.
 export function declinedAnswer(records: Record<string, unknown>[], coordinator: string, url: string, decision: DeclinedBotDecision): string | null {
@@ -481,13 +505,12 @@ async function planCandidates(repo: string, files: PrFile[]): Promise<string[]> 
   )
 }
 
-// 단일 브랜치 clone 이어도 origin/BASE 가 갱신되도록 대상 ref 를 명시한다
 function fetchPrRefs(c: ReadContext): string | null {
   const { target } = c
-  const base = git(c, "fetch", "-q", "origin", `+refs/heads/${target.base}:refs/remotes/origin/${target.base}`)
+  const base = git(c, "fetch", "-q", "origin", baseRefspec(target.base))
   if (base.code !== 0) return gitError(base)
   if (git(c, "cat-file", "-e", `${target.head}^{commit}`).code !== 0) {
-    const head = git(c, "fetch", "-q", "origin", target.cross ? `refs/pull/${target.number}/head` : target.branch)
+    const head = git(c, "fetch", "-q", "origin", target.cross ? `refs/pull/${target.number}/head` : `refs/heads/${target.branch}`)
     if (head.code !== 0) return gitError(head)
   }
   return git(c, "cat-file", "-e", `${target.head}^{commit}`).code === 0 ? null : "HEAD 커밋을 찾지 못했다"
@@ -654,7 +677,8 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const candidates = await planCandidates(repo, files)
     if (candidates.length === 0) return { ok: true, value: [] }
     const ref = `refs/remotes/origin/${base}`
-    const fetched = repoGit(repo, ["fetch", "-q", "origin", `+refs/heads/${base}:${ref}`], { env: sshEnv(c) })
+    const env = sshEnv(c)
+    const fetched = retryRefLock(() => repoGit(repo, ["fetch", "-q", "origin", baseRefspec(base)], { env }))
     if (fetched.code !== 0) return fail(`계획 폴더 검사에 필요한 base 를 받지 못했다: ${gitError(fetched)}`)
     const listed = repoGit(repo, ["--literal-pathspecs", "ls-tree", "-z", "-d", "--full-tree", "--name-only", ref, "--", ...candidates])
     if (listed.code !== 0) return fail("base 의 계획 폴더를 읽지 못했다")
@@ -709,11 +733,12 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
   },
   baseMigrations(c) {
     const base = c.target.base
-    const fetched = git(c, "fetch", "--quiet", "origin", base)
+    const fetched = git(c, "fetch", "--quiet", "origin", baseRefspec(base))
     if (fetched.code !== 0) return fail(`마이그레이션 검사: origin/${base} fetch 실패: ${gitError(fetched)}`)
-    const listed = git(c, "ls-tree", "-r", "--name-only", `origin/${base}`, "--", ...new Set(Object.values(c.policy.migrationDirs).flat()))
+    // -z 가 없으면 한글 경로가 따옴표와 숫자로 나오고, --full-tree 가 없으면 하위 폴더에서 부를 때 목록이 빈다. 둘 다 번호를 놓친다
+    const listed = git(c, "ls-tree", "-r", "-z", "--full-tree", "--name-only", `refs/remotes/origin/${base}`, "--", ...new Set(Object.values(c.policy.migrationDirs).flat()))
     if (listed.code !== 0) return fail("base 마이그레이션 파일 조회 실패")
-    return { ok: true, value: listed.stdout.trim().split("\n") }
+    return { ok: true, value: listed.stdout.split("\0").filter(Boolean) }
   },
   // 공개 저장소면 PR 본문(이미 읽은 값), 일반 댓글, 리뷰 본문, 코드 줄 댓글을 본다. 댓글은 끝 페이지까지 캐시 없이 읽는다.
   // 공개 여부는 머신 폴더에 기억한다(lib/private-words.ts). 비공개면 보지 않고, 읽지 못하면 공개로 보고 본다

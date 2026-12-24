@@ -124,13 +124,13 @@ test("꺼 둔 저장소에서는 표시를 무시한다", () => {
 
 // 받아 둔 origin/feat/run 의 커밋과 git 비교에 답한다. files 가 null 이면 그 브랜치를 받지 않은 것이다
 const HEAD = "a".repeat(40)
-function compared(files: string[] | null, sha = HEAD) {
+function compared(files: string[] | null, sha = HEAD, base = "main") {
   const listed = world.extra!
   const answer = (stdout: string, code = 0) => ({ code, stdout, stderr: "", timedOut: false })
   world.extra = (argv, opts) => {
     if (argv.includes("refs/remotes/origin/feat/run^{commit}")) return files === null ? answer("", 1) : answer(`${sha}\n`)
     if (!argv.includes("diff")) return listed(argv, opts)
-    assert.ok(argv.includes("refs/remotes/origin/main...refs/remotes/origin/feat/run"), argv.join(" "))
+    assert.ok(argv.includes(`refs/remotes/origin/${base}...refs/remotes/origin/feat/run`), argv.join(" "))
     return files === null ? answer("", 128) : answer(files.map((file) => `${file}\0`).join(""))
   }
 }
@@ -178,6 +178,23 @@ test("PR 이 열린 클라우드 작업은 선언한 폴더가 아니라 실제�
     "선언이 겹치는 것은 경고로 남긴다",
   )
   assert.ok(!githubCalls().includes("pulls.files"), "받아 둔 브랜치가 PR 의 head 와 같으면 파일 목록을 조회하지 않는다")
+})
+
+test("통합 브랜치에서 시작한 클라우드 작업의 파일은 지금 PR 의 base, 없으면 지시한 base 와 비교한다", () => {
+  cloudRun(1)
+  pullRequest(1, [])
+  for (const [edit, base] of [
+    [{ base: "design/x" }, "design/x"],
+    [{ base: "design/x", prBase: "design/y" }, "design/y"],
+  ] as const) {
+    updateCloudRecord(world.repo, "run", (row) => void Object.assign(row, edit))
+    const listed = world.extra
+    // 기본 브랜치와 비교하면 통합 브랜치에 먼저 모인 src/gathered.ts 까지 나온다
+    compared(["src/run/a.ts"], HEAD, base)
+    assert.deepEqual(overlaps(lint(pathsSpec("gathered", "src/gathered.ts"))), [])
+    assert.match(overlaps(lint(pathsSpec("same", "src/run/a.ts")))[0]?.text ?? "", /클라우드 작업 run 에서 고친 `src\/run\/a\.ts`/)
+    world.extra = listed
+  }
 })
 
 test("PR 이 열렸어도 두 지시서가 똑같이 적은 파일은 막고, 고치지 않은 폴더만 겹치면 막지 않는다", () => {

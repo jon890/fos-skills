@@ -19,7 +19,7 @@ export const QUESTION_CLOSE: HelpDoc = {
   exit: "0 닫았다, 1 저장 실패, 2 사용법 오류",
 }
 
-// `orch question --help` 의 동작 목록 뒤에 붙는 글. 코디네이터가 사용자에게 묻기 직전에 본다. 블록의 검사 규칙은 docs/data-schema.md 「사용자 결정 질문 형식」
+// `orch question --help` 의 동작 목록 뒤에 붙는 글. 코디네이터가 사용자에게 묻기 직전에 본다. 블록의 형식과 검사 규칙은 core/decision-blocks.ts 의 머리 주석에 있다
 export const QUESTION_GUIDE = `사용자에게 묻기
   1. 이미 물어 답을 기다리는 결정은 다시 묻지 않는다. worker 가 전한 단추, 순서, 화면 문구는 코드나 화면으로 확인한 뒤 전한다.
   2. 배경이나 비교가 길면 report 스킬로 \`$(orch paths previews)/decision-<질문 id>.html\` 을 먼저 만든다. 선택지 비교와 권장 이유는 거기에 둔다.

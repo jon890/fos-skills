@@ -3,7 +3,9 @@
 //     CLOUD-PR-CI                         첫 CI 결과. 통과든 실패든 한 번이다. 결과를 알리기 전에 PR 이 열린 목록에서 사라졌고 머지됐는지 확인하지 못했으면 마지막으로 본 결과를 보내고 끝낸다
 //                                         열린 PR 이 Draft 면 Draft 라고 적는다. 구현 세션이 정할 것을 남기고 멈춘 PR 일 수 있어 할 일이 다르다(lib/help/notices.ts)
 //     CLOUD-PR-CLOSED                     결과를 알리기 전에 PR 이 머지되지 않고 닫혔다. CLOUD-PR-CI 대신 한 번 보내고 끝낸다
-//     (알리지 않는다)                     결과를 알리기 전에 PR 이 머지됐다. 할 일이 없어 loop.log 에 CLOUD-MERGED 한 줄만 남기고 끝낸다. 추적하던 PR 은 머지 이력(lib/cloud/merged.ts 의 prFate)으로, 닫힌 PR 까지 든 목록에서 찾은 PR 은 목록의 상태로 셋을 가린다
+//     (알리지 않는다)                     결과를 알리기 전에 PR 이 머지됐다. 할 일이 없어 loop.log 에 CLOUD-MERGED 한 줄만 남기고 끝낸다. 추적하던 PR 은 그 PR 의 base 의 머지 이력(lib/cloud/merged.ts 의 prFate)에 있으면 머지다.
+//                                         없으면 닫힌 PR 까지 든 목록을 틱에 한 번 읽어 머지 시각과 상태를 믿는다. 목록을 읽지 못하면 끝내지 않고 다음 틱에 다시 본다
+//     CLOUD-PR-BASE                       세션이 지시한 base(지시서의 pr_base)와 다른 base 로 PR 을 열었다. 처음 볼 때 한 번이다. 그 뒤에 코디네이터가 바꾼 base 는 알리지 않고 기록만 고친다
 //     CLOUD-CI-WAIT                       PR 을 찾은 지 CI_WAIT_MS 가 지났는데 첫 CI 가 계속 대기 중이다(워크플로 승인 대기, 필수 체크 누락, 체크 없음). 한 번이다.
 //                                         그 뒤 CI 가 끝나면 CLOUD-PR-CI 도 보낸다. 필수 체크 규칙을 읽지 못한 틱은 판단하지 않는다
 //     CLOUD-QUIET                         시작한 지 QUIET_MS 가 지났는데 원격에 지시서의 브랜치도 PR 도 없다. 한 번이고, 멈췄다고 단정하지 않는다.
@@ -15,12 +17,17 @@
 //     다시 시도(알리지 않는다)            startSignal 이 있는 작업은 시작한 지 10분 뒤에도 원격에 브랜치도 PR 도 없으면 세션에 글을 보낸다(lib/cloud/resend.ts).
 //                                         간격과 횟수는 lib/cloud/confirm.ts 가 정한다. 한 틱에 한 세션만 보내고, PR 목록이나 브랜치를 확인하지 못한 틱은 보내지 않는다.
 //                                         보내기 직전에 닫힌 PR 까지 든 목록을 새로 읽는다. 머지하지 않고 닫았거나 제목에 번호가 없이 머지한 PR 은 아래의 머지 근거에 없다
-//     CLOUD-IDLE                          시작을 확인한 작업의 원격 브랜치에 QUIET_MS 동안 새 커밋이 없고 PR 도 없다. 한 번이고, 멈췄다고 단정하지 않는다. 빠른 틱은 기준 브랜치와 함께 받고, 모든 단계를 도는 틱은 USED_UP_FETCH_MS 간격으로 받는다
+//     멈춘 세션(알리지 않는다)            시작을 확인했고 PR 이 없는 작업의 원격 브랜치에 STALL_MS(lib/cloud/confirm.ts) 동안 새 커밋이 없으면 이어서 하라는 글을 한 번 보낸다.
+//                                         한 틱에 한 세션이고, 브랜치를 확인하지 못한 틱은 보내지 않는다. 기한이 지난 작업에도 보낸다.
+//                                         빠른 틱은 기준 브랜치와 함께 받고, 모든 단계를 도는 틱은 USED_UP_FETCH_MS 간격으로 받는다. GitHub 는 더 부르지 않는다
+//     CLOUD-IDLE                          그 글을 보내고 NUDGE_WAIT_MS 가 지나도 새 커밋도 PR 도 없다. 한 커밋에서 한 번이고, 멈췄다고 단정하지 않는다. 새 커밋을 보면 처음부터 다시 본다.
+//                                         CLOUD-OVERDUE 와 겹치면 하나만 보낸다. 이미 알렸으면 기한 알림을 보내지 않고, 멈춘 채 기한이 지났으면 기한 알림에 함께 적는다
 //     문제를 세션에 보내기                열린 PR(Draft 포함)의 CI 실패, 충돌, 해결되지 않은 리뷰 스레드를 그 PR 을 연 세션에 보낸다(relay). 언제 다시 보낼지는 lib/cloud/confirm.ts 의 orderStep 이 정한다.
 //                                         한 틱에 한 세션에만 보낸다. 머지 큐가 맡았거나 이 맥의 워크트리가 이어받은 PR 에는 보내지 않는다. 둘 중 하나라도 확인하지 못하면 보내지 않는다.
 //                                         CI 는 sendCloudNotices 가, 충돌과 리뷰는 그 값을 읽은 뒤인 충돌 처리(conflicts.ts)와 담당 저장소 추적(cloud-covered.ts)이 relayOpenProblems 로 보낸다.
 //                                         보내지 못하면 CI-FAILED(첫 CI 는 CLOUD-PR-CI), CONFLICT-ORPHAN, CLOUD-FIX-STUCK 으로 이유를 알리고, 두 번 보낸 뒤에도 남으면 CLOUD-FIX-STUCK 을 한 번 보낸다
-//                                         보낸 횟수는 CI 통과, 충돌 없음, 보낸 스레드의 해결을 본 때만 지운다. 리뷰는 알린 뒤에도 간격을 두고 스레드를 읽어, 보낸 것이 모두 해결됐으면 새 지적을 처음부터 센다
+//                                         보낸 횟수는 CI 통과, 충돌 없음, 보낸 스레드의 해결을 본 때만 지운다. 리뷰는 알린 뒤에도 간격을 두고 스레드를 읽어, 보낸 것이 모두 해결됐으면 새 지적을 처음부터 센다.
+//                                         그 전에 새로 본 스레드는 세션에 보내지 않고 CLOUD-FIX-STUCK 으로 스레드마다 한 번 알린다(기록의 noted)
 //     CLOUD-REVIEW-ANSWERED               보낸 뒤 PR 작성자가 답글을 달고 해결하지 않은 스레드. 다시 보내지 않고 한 번 알린다
 //     PR 을 모르는 작업은 기한 전에도, 시작한 뒤 머지했고 열린 목록에서 본 적 없는 PR 이 이 컴퓨터의 근거(lib/cloud/merged.ts)에 있으면
 //                                         같은 목록을 한 번 읽어 틱 사이에 열리고 머지된 PR 을 바로 끝낸다. 대조한 번호는 다시 조회하지 않고,
@@ -32,11 +39,27 @@
 import { apiTarget, cancelledOnly, ciState, failedCheck, requiredNames } from "../../lib/github/gh.ts"
 import { allOwnPrs, cloudPrOf, type AnyPr } from "../../lib/cloud/track.ts"
 import { actualOf } from "../../lib/cloud/prompt.ts"
-import { gaveUp, MAX_ORDERS, nextCheckAt, ORDER_GAP_MS, orderStep, retriesUsed, retryDue, SETTLE_MS, unconfirmed, type CloudProblem, type ProblemKind } from "../../lib/cloud/confirm.ts"
+import {
+  gaveUp,
+  MAX_ORDERS,
+  nextCheckAt,
+  nudgeDue,
+  nudgeFailed,
+  ORDER_GAP_MS,
+  orderStep,
+  retriesUsed,
+  retryDue,
+  SETTLE_MS,
+  stalled,
+  unconfirmed,
+  working,
+  type CloudProblem,
+  type ProblemKind,
+} from "../../lib/cloud/confirm.ts"
 import { syncActive } from "../../lib/cloud/gate.ts"
 import { mergedSince, prFate, pushedBranches, type History } from "../../lib/cloud/merged.ts"
-import { cloudRecords, endCloud, foundPr, seePrs, updateCloudRecord, type CloudCi, type CloudRecord } from "../../lib/cloud/records.ts"
-import { INTERRUPTED, resend, sendOrder } from "../../lib/cloud/resend.ts"
+import { cloudRecords, endCloud, foundPr, movedHead, seePrs, unfinished, updateCloudRecord, type CloudCi, type CloudRecord } from "../../lib/cloud/records.ts"
+import { INTERRUPTED, nudge, resend, sendOrder } from "../../lib/cloud/resend.ts"
 import { ConfigError } from "../../lib/config.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { isObject } from "../../core/json.ts"
@@ -124,6 +147,31 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     log(`CLOUD-MERGED ${row.id} PR #${number} 머지를 확인해 알리지 않고 끝낸다`)
     return true
   }
+  // 추적하던 PR 이 열린 목록에서 사라진 까닭. fate 가 null 이면 목록에도 이력에도 근거가 없다. 지금 정할 수 없으면 null 이고 다음 틱에 다시 본다
+  const goneFate = (row: CloudRecord): { fate: "merged" | "closed" | null; url: string } | null => {
+    const seen = history && prFate(history, row.pr!, launched(row), baseOf(row))
+    if (seen === "merged") return { fate: seen, url: "" }
+    const list = closedList()
+    if (list === null) return null
+    const pr = list.find((one) => one.number === row.pr)
+    if (pr?.open) return null
+    return { fate: pr && pr.merged !== null ? (pr.merged ? "merged" : "closed") : seen, url: pr?.url ?? "" }
+  }
+  // PR 의 base 를 기록한다. 처음 본 base 가 지시한 것과 다르면 한 번 알린다. 알리지 못했으면 적지 않아 다음 틱에 다시 알린다
+  // 머지하지 않고 닫은 PR 은 base 를 고칠 일이 없어 적기만 한다. 알리지 못했으면 false 다
+  const noteBase = (row: CloudRecord, pr: { number: number; base: string; url: string; open?: boolean; merged?: boolean | null }): boolean => {
+    if (!pr.base || row.prBase === pr.base) return true
+    const over = pr.open === false
+    const wrong = !(over && !pr.merged) && row.prBase === undefined && row.base !== undefined && row.base !== pr.base && !row.notified.base
+    const next = over
+      ? `이미 ${pr.base} 에 머지됐다. 그 변경을 ${row.base} 로 옮길지, ${pr.base} 에서 되돌릴지 정한다`
+      : `머지하기 전에 PR 의 base 를 ${row.base} 로 바꾸고, 다른 브랜치의 커밋이 섞였는지 본다. base 를 바꿔도 계속 추적한다`
+    const text = `PR #${pr.number} 의 base 가 ${pr.base} 다. 지시한 base 는 ${row.base} 다\n${pr.url}\n${sessionText(row)}\n다음: ${next}`
+    if (wrong && !send(row, "base", "CLOUD-PR-BASE", text, pr.number)) return false
+    row.prBase = pr.base
+    updateCloudRecord(repo, row.id, (entry) => void (entry.prBase = pr.base))
+    return true
+  }
   const end = (row: CloudRecord) => void updateCloudRecord(repo, row.id, (entry) => endCloud(entry, "PR 이 닫혔거나 머지됐다", now))
 
   // 열린 목록에서 추적하는 PR
@@ -132,9 +180,12 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     const pr = state.prs.mine.find((one) => one.number === row.pr)
     if (!pr) {
       if (state.prs.full) return
-      if (row.notified.ci || closedNotice(row, row.pr, "", row.ci, history && prFate(history, row.pr, launched(row)))) end(row)
+      if (row.notified.ci) return end(row)
+      const gone = goneFate(row)
+      if (gone && closedNotice(row, row.pr, gone.url, row.ci, gone.fate)) end(row)
       return
     }
+    noteBase(row, pr)
     const entry = state.ci?.[String(pr.number)]
     if (!entry || entry.head !== pr.head) return
     if (entry.state === "passed" && !state.ciStale.has(pr.number)) solved(repo, row, "ci")
@@ -194,6 +245,8 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
   }
 
   const launched = (row: CloudRecord) => row.launchedAt ?? row.startedAt
+  // 머지를 찾을 브랜치. 모르면 기본 브랜치의 이력을 본다
+  const baseOf = (row: CloudRecord) => row.prBase ?? row.base
   // 머신 설정이 틀리면 기한만 보지 못한다. PR 이 열린 작업의 알림은 그대로 한다
   let deadline: number | undefined
   const due = (): number => {
@@ -249,31 +302,55 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     updateCloudRecord(repo, row.id, (entry) => void (entry.retry && (entry.retry.result = result)))
   }
 
-  // 시작을 확인한 뒤 PR 을 기다리는 작업. 브랜치에 새 커밋이 올라오는지 본다
-  const working = (row: CloudRecord) => row.state === "running" && row.startSeenAt !== undefined && !row.notified.idle && !row.notified.overdue
+  // 시작을 확인한 뒤 PR 을 기다리는 작업(working)의 브랜치에 새 커밋이 올라오는지 본다.
   // 모든 단계를 도는 틱에서 정리의 fetch 는 실패했는지 알 수 없어 믿지 않는다. 짧은 틱마다 받지 않게 간격을 둔다
   const idleDue = (row: CloudRecord) => working(row) && now - (row.branchCheckedAt ?? 0) >= USED_UP_FETCH_MS
+  // 이번 틱에 원격의 마지막 커밋을 읽은 작업. 읽지 못한 작업은 옛 커밋으로 멈췄다고 판단하지 않는다
+  const headRead = new Set<string>()
+  const canJudge = (row: CloudRecord) => state.prs.ok && !state.prs.full && headRead.has(row.id)
+  const stillMinutes = (row: CloudRecord) => Math.floor((now - row.branchHead!.at) / 60_000)
   const idle = (row: CloudRecord): void => {
-    if (!state.prs.ok || state.prs.full || !working(row) || !row.branchHead || !pushed?.has(row.branch) || now - row.branchHead.at < QUIET_MS) return
-    const minutes = Math.floor((now - row.branchHead.at) / 60_000)
+    if (row.notified.idle || !canJudge(row) || !nudgeFailed(row, now)) return
+    const waited = Math.floor((now - row.nudge!.at) / 60_000)
     send(
       row,
       "idle",
       "CLOUD-IDLE",
-      `원격 브랜치 ${row.branch} 에 ${minutes}분 동안 새 커밋이 없고 PR 도 없다. 아직 일하는 중일 수 있다\n${sessionText(row)}\n다음: 세션 화면을 열어 일이 이어지는지, 확인 창이나 질문에서 기다리는지 본다`,
+      `원격 브랜치 ${row.branch} 에 ${stillMinutes(row)}분 동안 새 커밋이 없고 PR 도 없다. ${waited}분 전에 이어서 하라는 글을 보냈지만 그대로다(${row.nudge!.result}). 아직 일하는 중일 수 있다\n${sessionText(row)}\n다음: 세션 화면을 열어 일이 이어지는지, 확인 창이나 질문에서 기다리는지 본다`,
     )
+  }
+  // 멈춘 것으로 의심하는 작업 하나에 이어서 하라는 글을 보낸다. 가장 오래 멈춘 작업부터 본다.
+  // 글이 PR 을 연 세션에는 아무것도 하지 말라고 하고 브랜치도 원격에 있어, 시작을 다시 시도할 때와 달리 닫힌 PR 까지 든 목록은 읽지 않는다
+  const nudgeStalled = (rows: CloudRecord[]): void => {
+    if (sentTicks.has(tickOf(ctx))) return
+    const [row] = rows.filter((one) => canJudge(one) && nudgeDue(one, now)).sort((a, b) => a.branchHead!.at - b.branchHead!.at)
+    if (!row) return
+    // 보내기 전에 적는다. 보내다 끊겨도 틱마다 되풀이하지 않는다
+    let claimed = false
+    updateCloudRecord(repo, row.id, (entry) => {
+      if (!nudgeDue(entry, now)) return
+      entry.nudge = { at: now, result: INTERRUPTED }
+      claimed = true
+    })
+    if (!claimed) return
+    sentTicks.add(tickOf(ctx))
+    const result = nudge(repo, row)
+    log(`CLOUD-NUDGE ${row.id} ${stillMinutes(row)}분 ${result}`)
+    updateCloudRecord(repo, row.id, (entry) => void (entry.nudge && (entry.nudge.result = result)))
   }
   const noteHeads = (rows: CloudRecord[]): void => {
     if (rows.length === 0) return
     const prefix = "refs/remotes/origin/"
     const done = git(repo, ["for-each-ref", "--format=%(refname) %(objectname)", ...rows.map((row) => `${prefix}${row.branch}`)])
-    if (done.code !== 0) return
+    if (done.code !== 0) return void failures.push(`작업 브랜치의 마지막 커밋을 읽지 못했다: ${oneLine(done.stderr) || `종료 코드 ${done.code}`}`)
     const heads = new Map(done.stdout.split("\n").map((line) => line.trim().split(" ") as [string, string]))
     for (const row of rows) {
       const sha = heads.get(`${prefix}${row.branch}`)
-      if (!sha || sha === row.branchHead?.sha) continue
-      row.branchHead = { sha, at: now }
-      updateCloudRecord(repo, row.id, (entry) => void (entry.branchHead = { sha, at: now }))
+      if (!sha) continue
+      headRead.add(row.id)
+      if (sha === row.branchHead?.sha) continue
+      movedHead(row, sha, now)
+      updateCloudRecord(repo, row.id, (entry) => movedHead(entry, sha, now))
     }
   }
 
@@ -288,6 +365,8 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
 
   // 작업 id 마다 머지한 PR 의 후보 번호
   const candidates = new Map<string, number[]>()
+  // 첫 CI 를 알리기 전에 열린 목록에서 사라진 PR 의 번호
+  let vanished: number[] = []
   // 열린 목록의 번호를 적고, 남은 머지 근거를 후보로 고른다
   const pickCandidates = (rows: CloudRecord[]): void => {
     if (!state.prs.ok) return
@@ -295,6 +374,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     // 첫 CI 를 알리기 전에 열린 목록에서 사라진 PR 의 작업. 머지됐는지 이 틱의 이력으로 가린다
     const mine = new Set(state.prs.mine.map((pr) => pr.number))
     const gone = state.prs.full ? [] : rows.filter((row) => row.state === "pr-open" && !row.notified.ci && row.pr !== null && !mine.has(row.pr))
+    vanished = gone.map((row) => row.pr!)
     if (waiting.length + gone.length === 0) return
     const open = [...state.prs.mine, ...(state.prs.others ?? [])].map((pr) => pr.number)
     const watched = waiting.filter((row) => unconfirmed(row) || maybeQuiet(row) || (!row.notified.overdue && late(row)))
@@ -302,7 +382,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     // 어차피 받는 틱에는 쉬는 작업의 브랜치도 함께 받는다
     const branches = fetch ? [...new Set([...watched, ...waiting.filter(working)].map((row) => row.branch))] : []
     if (fetch) for (const row of waiting.filter((one) => usedUp(one) || working(one))) updateCloudRecord(repo, row.id, (entry) => void (entry.branchCheckedAt = now))
-    history = mergedSince(repo, Math.min(...[...waiting, ...gone].map(launched)), { fetch, branches })
+    history = mergedSince(repo, Math.min(...[...waiting, ...gone].map(launched)), { fetch, branches, bases: [...waiting, ...gone].flatMap((row) => baseOf(row) ?? []) })
     const { merged, errors: unread, fetched } = history
     failures.push(...unread)
     if (branches.length && fetched) {
@@ -336,7 +416,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
   }
   const closedList = (): AnyPr[] | null => {
     if (all !== undefined) return all
-    const numbers = [...new Set([...candidates.values()].flat())].sort((a, b) => a - b)
+    const numbers = [...new Set([...candidates.values(), vanished].flat())].sort((a, b) => a - b)
     return readClosed(numbers.length ? `cloud-merged:${numbers.join(",")}` : undefined)
   }
   // 닫힌 PR 까지 든 목록에서 작업의 PR 을 찾는다. 없다고 확인했을 때만 false 다. 읽지 못한 것은 없는 것으로 보지 않는다
@@ -348,14 +428,20 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
       updateCloudRecord(repo, row.id, (entry) => seePrs(entry, candidates.get(row.id) ?? []))
       return false
     }
+    // 끝난 PR 은 다시 볼 일이 없어 PR 을 적기 전에 알린다. 알리지 못하면 다음에 다시 찾는다
+    if (!pr.open && !noteBase(row, pr)) return true
     const found = updateCloudRecord(repo, row.id, (entry) => {
+      if (!unfinished(entry)) return
       foundPr(entry, pr, now)
       entry.actual = actualOf(pr.body)
       if (!pr.open) entry.ci = closedCi(pr)
     })
+    // 목록을 읽는 사이 메인이 끝낸 작업(cloud-done)은 되살리지 않는다
+    if (!found || !unfinished(found)) return true
+    noteBase(found, pr)
     // 열린 PR 은 다음 틱의 CI 감시가 판정한 결과로 알린다
     const fate = pr.merged === null ? null : pr.merged ? "merged" : "closed"
-    if (found && !pr.open && closedNotice(found, pr.number, pr.url, found.ci, fate)) end(found)
+    if (!pr.open && closedNotice(found, pr.number, pr.url, found.ci, fate)) end(found)
     return true
   }
   // 기한 알림에 붙이는 원격 브랜치의 상태
@@ -366,10 +452,20 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     return `원격에 브랜치 ${row.branch} 도 없어 시작하지 못했을 수 있다${row.retry ? `. 다시 시도한 횟수 ${row.retry.count}, 마지막 시도: ${row.retry.result}` : ""}`
   }
   const overdue = (row: CloudRecord): void => {
-    updateCloudRecord(repo, row.id, (entry) => Object.assign(entry, { state: "overdue", closedCheckedAt: now }))
-    if (row.notified.overdue) return
+    // 같은 커밋에서 멈췄다고 이미 알렸으면 기한 알림은 같은 일을 되풀이한다
+    const told = row.notified.idle === true
+    const kept = updateCloudRecord(repo, row.id, (entry) => {
+      // 목록을 읽는 사이 메인이 끝낸 작업(cloud-done)을 도는 것으로 되돌리지 않는다
+      if (entry.state !== "running" && entry.state !== "overdue") return
+      Object.assign(entry, { state: "overdue", closedCheckedAt: now })
+      if (told) entry.notified.overdue = true
+    })
+    if (row.notified.overdue || told || kept?.state !== "overdue") return
     const minutes = Math.floor((now - launched(row)) / 60_000)
-    send(row, "overdue", "CLOUD-OVERDUE", `시작한 지 ${minutes}분이 지났는데 PR 이 없다. ${branchText(row)}\n${sessionText(row)}`)
+    const still = canJudge(row) && stalled(row, now)
+    const stillText = still ? `. 그 브랜치에 ${stillMinutes(row)}분 동안 새 커밋이 없다${row.nudge ? `. 이어서 하라는 글을 보낸 결과: ${row.nudge.result}` : ""}` : ""
+    const done = send(row, "overdue", "CLOUD-OVERDUE", `시작한 지 ${minutes}분이 지났는데 PR 이 없다. ${branchText(row)}${stillText}\n${sessionText(row)}`)
+    if (done && still) updateCloudRecord(repo, row.id, (entry) => void (entry.notified.idle = true))
   }
 
   try {
@@ -386,14 +482,14 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
       else if ((late(row) || candidates.has(row.id)) && fromClosed(row)) continue
       else {
         if (late(row)) overdue(row)
-        else {
-          quiet(row)
-          idle(row)
-        }
+        else quiet(row)
+        // 기한을 알리는 틱에는 멈춘 것도 그 알림에 함께 적는다
+        if (!late(row) || row.notified.overdue) idle(row)
         missing.push(row)
       }
     }
     retry(missing)
+    nudgeStalled(missing)
     await syncActive(repo)
   } catch (error) {
     failures.push(oneLine(error))
@@ -568,19 +664,28 @@ function relay(place: CloudPlace, given: CloudRecord, pr: OwnPr, problem: Proble
     if (left.length) skip("권한을 읽은 작성자의 스레드는 이미 보냈다", fix.unread?.why)
     return wait()
   }
+  // 한 번도 보내지 않았고 아직 알리지도 않은 스레드. 더 보내지 않기로 한 뒤에는 메인에게 알리지 않으면 묻힌다. 이미 보낸 스레드는 권한을 이번에 읽지 못했어도 뺀다
+  const isUnsent = (id: string) => !seen?.threads?.includes(id) && !seen?.noted?.includes(id)
+  const unread = unsure.filter(isUnsent)
+  const fresh = "text" in fix ? (fix.threads ?? []).filter(isUnsent) : []
+  const unsent = [...unread, ...fresh]
+  const unsentText = [
+    ...(unread.length ? [`작성자의 권한을 읽지 못해 보내지 못한 스레드:\n${listed(unread.map(link))}`] : []),
+    ...(fresh.length ? [`아직 보내지 않은 새 스레드:\n${listed(fresh.map(link))}`] : []),
+  ]
   if (step === "tell" && seen && ("text" in fix || unsure.length)) {
-    // 한 번도 보내지 않은 스레드와 이번에 권한을 읽지 못한 스레드도 적는다. 알린 뒤에는 보내지 않아 그대로 두면 묻힌다
-    const fresh = "text" in fix ? (fix.threads ?? []).filter((id) => !pending.includes(id)) : []
-    const more = [
-      ...(unsure.length ? [`작성자의 권한을 읽지 못해 보내지 못한 스레드:\n${listed(unsure.map(link))}`] : []),
-      ...(fresh.length ? [`아직 보내지 않은 새 스레드:\n${listed(fresh.map(link))}`] : []),
-    ]
-    const text = [`${name}: 세션에 ${MAX_ORDERS}번 보냈는데 풀리지 않아 더 보내지 않는다. 마지막 지시: ${new Date(seen.at).toISOString()} ${seen.result}`, ...more].join("\n")
+    const text = [`${name}: 세션에 ${MAX_ORDERS}번 보냈는데 풀리지 않아 더 보내지 않는다. 마지막 지시: ${new Date(seen.at).toISOString()} ${seen.result}`, ...unsentText].join("\n")
     if (notify?.("CLOUD-FIX-STUCK", pr, row, text)) {
-      setProblem(repo, row, kind, { told: true })
+      setProblem(repo, row, kind, { told: true, noted: unsent })
       skip("두 번 보낸 뒤에도 남아 메인에게 알렸다")
     }
     return wait()
+  }
+  // 더 보내지 않는다고 알린 뒤에 새로 본 스레드는 세션에 보내지 않고 한 번 알린다. 알리지 못했으면 적지 않아 다음 틱에 다시 알린다
+  if (step === "told" && seen && unsent.length) {
+    const text = [`${name}: 앞서 보낸 지적이 풀리지 않아 새 스레드도 세션에 보내지 않는다`, ...unsentText].join("\n")
+    if (!notify?.("CLOUD-FIX-STUCK", pr, row, text)) return wait()
+    setProblem(repo, row, kind, { noted: [...(seen.noted ?? []), ...unsent] })
   }
   // 판단하지 못한 스레드가 있으면 짧은 간격으로 다시 읽는다. 이미 알린 문제는 정한 간격으로만 읽는다
   if ("why" in fix) return skip(fix.why, step === "told" ? undefined : fix.unread?.why)

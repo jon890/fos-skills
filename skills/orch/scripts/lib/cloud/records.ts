@@ -19,7 +19,7 @@ import { withOwnerLock } from "../owner-lock.ts"
 import { launchBranch } from "../spec/spec.ts"
 import { cloudOnlySpec } from "../spec/spec-frontmatter.ts"
 import { stateFile, type StatePlace } from "../state-layout.ts"
-import { orderText, startText, type CloudOrder, type CloudProblem, type CloudRetry, type ProblemKind } from "./confirm.ts"
+import { orderText, startText, type CloudNudge, type CloudOrder, type CloudProblem, type CloudRetry, type ProblemKind } from "./confirm.ts"
 
 export type CloudState = "starting" | "running" | "overdue" | "pr-open" | "ended"
 const STATES: readonly string[] = ["starting", "running", "overdue", "pr-open", "ended"] satisfies CloudState[]
@@ -44,6 +44,10 @@ export type CloudRecord = {
   // 터미널을 열기 직전의 시각. null 이면 세션이 없다
   launchedAt: number | null
   prAt: number | null
+  // 지시서의 pr_base. 세션에 이 브랜치를 base 로 PR 을 열라고 시켰다. 지시서에 없으면 이 칸도 없다
+  base?: string
+  // 마지막으로 본 PR 의 base. 닫힌 뒤에는 이 브랜치의 이력에서 머지를 찾는다
+  prBase?: string
   endedAt: number | null
   terminal: string | null
   url: string | null
@@ -60,7 +64,7 @@ export type CloudRecord = {
   run: string | null
   ci: CloudCi | null
   // 보낸 알림. 보내지 못하면 적지 않는다
-  notified: { start?: true; ci?: true; ciWait?: true; quiet?: true; idle?: true; overdue?: true; failed?: true }
+  notified: { start?: true; ci?: true; ciWait?: true; quiet?: true; idle?: true; overdue?: true; failed?: true; base?: true }
   // 기한이 지난 뒤 닫힌 PR 까지 든 목록에서 PR 을 찾지 못한 마지막 시각
   closedCheckedAt?: number
   // PR 을 모르는 동안 이 작업의 것이 아니라고 본 PR 번호. 열린 목록에 있었거나 닫힌 PR 까지 든 목록과 대조했다. 머지돼도 다시 조회하지 않는다
@@ -74,6 +78,8 @@ export type CloudRecord = {
   branchCheckedAt?: number
   // 원격 작업 브랜치의 마지막 커밋과 그것을 처음 본 시각
   branchHead?: { sha: string; at: number }
+  // 그 커밋에서 멈춘 것으로 의심해 이어서 하라고 보낸 글. 새 커밋을 보면 notified.idle 과 함께 지운다
+  nudge?: CloudNudge
   // 세션을 시작한 Orca 계정의 id. 없으면 이 칸이 생기기 전의 기록이다. 메일 주소는 적지 않는다
   account?: string
   // 도는 세션에 마지막으로 보낸 지시. 본문은 적지 않는다
@@ -109,7 +115,15 @@ const sentOrder = (value: unknown) => isObject(value) && time(value.at) && text(
 const each = (check: (value: unknown) => boolean) => optional((all) => isObject(all) && Object.values(all).every(check))
 const texts = optional((all) => Array.isArray(all) && all.every(text))
 const problem = (value: unknown) =>
-  sentOrder(value) && isObject(value) && text(value.head) && time(value.count) && optional(time)(value.movedAt) && texts(value.threads) && texts(value.unread) && each(time)(value.sentAt)
+  sentOrder(value) &&
+  isObject(value) &&
+  text(value.head) &&
+  time(value.count) &&
+  optional(time)(value.movedAt) &&
+  texts(value.threads) &&
+  texts(value.unread) &&
+  texts(value.noted) &&
+  each(time)(value.sentAt)
 const pass = (value: unknown) => isObject(value) && text(value.head) && time(value.at) && text(value.mark) && text(value.why) && optional(text)(value.unread)
 
 function valid(row: unknown): row is CloudRecord {
@@ -130,7 +144,9 @@ function valid(row: unknown): row is CloudRecord {
     (row.retry === undefined || (isObject(row.retry) && time(row.retry.count) && time(row.retry.at) && text(row.retry.result))) &&
     (row.branchCheckedAt === undefined || time(row.branchCheckedAt)) &&
     optional((head) => isObject(head) && text(head.sha) && time(head.at))(row.branchHead) &&
+    optional((sent) => isObject(sent) && time(sent.at) && text(sent.result))(row.nudge) &&
     optional(text)(row.account) &&
+    [row.base, row.prBase].every(optional(text)) &&
     optional((order) => sentOrder(order) && isObject(order) && text(order.kind))(row.order) &&
     each(problem)(row.problems) &&
     each(pass)(row.passes) &&
@@ -228,7 +244,7 @@ export function cloudLine(row: CloudRecord, now = Date.now()): string {
 
 // ---- 상태 전이 ----
 
-export function newCloudRecord(row: LaunchWait, spec: { path: string; title: string; branch: string; model: string; effort: string | null }, now: number): CloudRecord {
+export function newCloudRecord(row: LaunchWait, spec: { path: string; title: string; branch: string; model: string; effort: string | null; base?: string | null }, now: number): CloudRecord {
   return {
     id: row.id,
     state: "starting",
@@ -241,6 +257,7 @@ export function newCloudRecord(row: LaunchWait, spec: { path: string; title: str
     startedAt: now,
     launchedAt: null,
     prAt: null,
+    ...(spec.base ? { base: spec.base } : {}),
     endedAt: null,
     terminal: null,
     url: null,
@@ -265,6 +282,13 @@ export function foundPr(row: CloudRecord, pr: { number: number; branch: string }
   row.pr = pr.number
   row.branch = pr.branch
   row.prAt = now
+}
+
+// 원격 작업 브랜치의 새 커밋을 적는다. 앞 커밋에서 멈췄다고 보낸 글과 알림은 지나간 일이라 지운다
+export function movedHead(row: CloudRecord, sha: string, now: number): void {
+  row.branchHead = { sha, at: now }
+  delete row.nudge
+  delete row.notified.idle
 }
 
 export function seePrs(row: CloudRecord, numbers: number[]): void {

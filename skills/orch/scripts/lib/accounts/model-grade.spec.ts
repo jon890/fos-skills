@@ -46,3 +46,9 @@ test("4등급 리뷰는 Opus 5.6 high 를 받고 더 낮은 effort, 옛 세대, 
   assert.equal(reviewsAt(TABLE, 4, { model: "claude-opus-5-5", effort: "high" }), false)
   assert.equal(reviewsAt(TABLE, 4, { model: "claude-sonnet-5-6", effort: "high" }), false)
 })
+
+test("띄우기 준비가 계열 이름으로 바꾼 Opus 도 세대를 최신으로 보고 4등급 리뷰를 맡긴다", () => {
+  assert.equal(reviewsAt(TABLE, 4, { model: "opus", effort: "high" }), true)
+  assert.equal(reviewsAt(TABLE, 4, { model: "opus", effort: "medium" }), false)
+  assert.equal(reviewsAt(TABLE, 4, { model: "sonnet", effort: "high" }), false)
+})

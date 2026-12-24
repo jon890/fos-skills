@@ -19,7 +19,7 @@ import { mainCheckout } from "../git.ts"
 import { orcaJson } from "../orca.ts"
 import { stateFile } from "../state-layout.ts"
 import { real, textOf } from "../fs.ts"
-import { launchNote, liveEvents, routingRecords, routingSettings } from "./routing-log.ts"
+import { dispatchWindow, launchNote, liveEvents, routingRecords, routingSettings, sumTokens } from "./routing-log.ts"
 import type { RoutingRecord } from "./routing-log.schema.ts"
 import { launchHistory } from "../launch/launch-history.ts"
 import type { LaunchHistory } from "../launch/launch-history.schema.ts"
@@ -35,7 +35,7 @@ import { workAssignments } from "../launch/work-assignment.ts"
 import type { WorkAssignment } from "../launch/work-assignments.schema.ts"
 import { MODEL_TABLE, type ModelTable } from "../../core/model-table.ts"
 import { modelRowIds, rowWorkers } from "../spec/selection.ts"
-import { SLACK_MS, sessionUsage, type SessionUsage } from "./session-tokens.ts"
+import { sessionUsage, type SessionUsage } from "./session-tokens.ts"
 import { createCoordinatorReader, type CoordinatorTurns, type Turn } from "./coordinator-tokens.ts"
 import type { SessionFileReader } from "./session-files.ts"
 import { canonicalModel, parseModel, sameCandidate, sameWorker } from "../../core/model-names.ts"
@@ -317,9 +317,7 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, re
     const read = readDispatches.get(row)
     if (read) return read
     const agent = row.effective?.agent ?? row.agent ?? null
-    const dispatchEnd = i + 1 < rows.length ? Date.parse(rows[i + 1].at) : now
-    const until = i + 1 < rows.length ? dispatchEnd - SLACK_MS : dispatchEnd
-    const window = { worktree: row.worktree, from: Date.parse(row.at) - SLACK_MS, until }
+    const window = dispatchWindow(row, rows, now)
     let usage: SessionUsage | null = null
     const skipped = agent && Date.now() >= deadline
     if (skipped) pending = true
@@ -346,7 +344,8 @@ function activeRecord(d: RepoData, a: Active, ctx: Context, deadline: number, re
     if (!skipped) readDispatches.set(row, dispatch)
     return dispatch
   })
-  const all = dispatches.every((x) => x.tokens) ? addTokens(dispatches.map((x) => x.tokens ?? null)).tokens : null
+  const read = dispatches.flatMap((x) => (x.tokens ? [x.tokens] : []))
+  const all = read.length === dispatches.length ? sumTokens(read) : null
   const record = {
     version: 1,
     recorded_at: new Date(now).toISOString(),
@@ -407,8 +406,16 @@ export function overviewJson(s: Snapshot, ctx: Context, repo: string, period: Pe
   const before = previous ? med(pickRecords(previous)) : null
   const tokens = addTokens(records.map((r) => recordTokens(r, s.factor)))
   const totalTokens = KEYS.reduce((a, k) => a + (tokens.tokens[k] ?? 0), 0)
-  const limits = s.cycles
-    .filter((c) => isAccountCycle(c) && Date.parse(c.resets_at) > ctx.now)
+  // 한도가 일찍 초기화되면 끝나지 않은 옛 주기가 새 주기와 함께 남는다. 계정의 한도마다 마지막에 읽은 주기만 지금 값이다
+  const newest = new Map<string, LimitCycle>()
+  for (const c of s.cycles) {
+    if (!isAccountCycle(c)) continue
+    const key = [c.provider, c.account, c.limit].join("\t")
+    const old = newest.get(key)
+    if (!old || c.last_at > old.last_at || (c.last_at === old.last_at && c.resets_at > old.resets_at)) newest.set(key, c)
+  }
+  const limits = [...newest.values()]
+    .filter((c) => Date.parse(c.resets_at) > ctx.now)
     .map((c) => ({ provider: c.provider, account: c.account, label: c.label, used_pct: c.max_used, resets_at: c.resets_at }))
     .sort((a, b) => a.provider.localeCompare(b.provider) || a.account.localeCompare(b.account))
   // 한도 기록이 있었던 제공자 가운데 지금 보일 한도가 없는 것. 화면의 한도 카드는 사용률 숫자가 있어야 그려 이름은 limits_note 에 적는다
@@ -745,6 +752,8 @@ function taskExecutions(record: RoutingRecord, s: Snapshot, ctx: Context, pendin
   })
 }
 
+// `GET /api/tasks/log?repo=<저장소>&key=<작업 카드의 키>` 의 응답. 처리 단계(steps)와 함께 최초 배정(allocation)과 시도별 배정 변경 사유(executions[].selection_changes)를 담아,
+// 최초 선택과 실제 모델과 비용을 한 상세에서 비교하게 한다. 진행 중이면 최초 배정 파일을, 끝났으면 종료 PR 에 복사한 값을 읽는다. 배정과 사유는 기록이 있을 때만 넣는다
 export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Context, deadline?: number) {
   const d = s.data.find((x) => x.repo.path === repo)
   if (!d) return null
@@ -791,7 +800,7 @@ export function taskLogJson(s: Snapshot, repo: string, key: string, ctx?: Contex
   }
   const active = s.readActiveRecords(deadline).find((a) => a.repo === repo && a.active.launch.dispatch === key)
   if (!active) return null
-  const events = inRepo(d.repo, () => liveEvents(active.active.rows))
+  const events = inRepo(d.repo, () => liveEvents(active.active.rows, undefined, d.repo.path))
   const steps = timeline({ ...active.record, closed_at: null, merged_at: null, events })
   return ctx
     ? {

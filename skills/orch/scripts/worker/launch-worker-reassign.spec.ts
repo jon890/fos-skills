@@ -1,4 +1,4 @@
-// 지시서의 worker 값을 고치고 다시 띄울 때 저장된 최초 배정과 지시서 중 무엇을 따르는지 가짜 orca 로 본다. Orca 에는 닿지 않는다.
+// 지시서의 worker 값을 고치고 다시 띄울 때 저장된 최초 배정과 지시서 중 무엇을 따르는지, 한도 대체가 순서와 등급을 지키는지 가짜 orca 로 본다. Orca 에는 닿지 않는다.
 
 import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -8,7 +8,9 @@ import { test as lockTest } from "../../tests/helpers/lock-test.ts"
 import { retryLaunchWaits } from "../loop/steps/launch-queue.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
 import { editLaunchWaits, launchWaits, REPLAY_ID } from "../lib/launch/launch-queue.ts"
-import { both, env, gitCommand, gitRepo, launch, lines, shown, spec, state, useLaunchWorld, withWorldGit, worktree } from "../../tests/helpers/launch-worker-world.ts"
+import { claudeProfile, codexUsage, CREATOR } from "../../tests/fixtures/usage-limits.ts"
+import { both, command, env, gitCommand, gitRepo, launch, lines, result, shown, spec, state, tmp, useLaunchWorld, withWorldGit, worktree } from "../../tests/helpers/launch-worker-world.ts"
+import { linkBin } from "../../../../modules/testkit/fake-bin.ts"
 
 useLaunchWorld()
 
@@ -209,5 +211,51 @@ describe("지시서를 고치고 다시 띄우기", () => {
     assert.deepEqual(launchWaits(worktree), [])
     assert.match(notices.join("\n"), /^LAUNCH-WAIT-STARTED [\s\S]*LAUNCHED ctx_next[\s\S]*agent=claude model=claude-opus-5-5 effort=medium/)
     assert.equal(JSON.parse(readFileSync(join(worktree, ".orch/state/work-assignments.json"), "utf8")).length, 1)
+  })
+})
+
+describe("한도 대체의 순서와 등급", () => {
+  const fable: Choice = { agent: "claude", model: "claude-fable-5-2", effort: "medium" }
+  // Codex 는 늘 소진이다. claude 는 전체 주간, fable 은 Fable 주간 창의 사용률이다
+  const spent = (used: { claude: number; fable: number; grok: number }) => {
+    env.ORCH_SYSTEM_CODEX_HOME = join(tmp, "codex-home")
+    codexUsage(env.ORCH_SYSTEM_CODEX_HOME, 100)
+    env.GROK_BIN = linkBin(tmp, "fake-grok", "")
+    const reset = new Date(Date.now() + 3_600_000).toISOString()
+    command("fake-grok", () => result(0, JSON.stringify({ status: "ok", period: "weekly", usedPercent: used.grok, resetsAt: reset })))
+    const claude = claudeProfile(env.ORCA_CLAUDE_PROFILES!, used.claude)
+    Object.assign(claude.rateLimits, { fableWeekly: { usedPercent: used.fable, resetsAt: Date.now() + 3_600_000 } })
+    state({ accounts: { codex: { activeAccountId: null, systemDefault: { providerAccountId: CREATOR } }, claude }, next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+  }
+
+  for (const grok of [10, 100])
+    test(`Astra 와 Fable 만 소진되고 Opus 가 남으면 Grok 도 낮은 Opus 도 쓰지 않고 알린다: Grok 사용률 ${grok}`, async () => {
+      prepare()
+      writeSpec(astra)
+      spent({ claude: 0, fable: 100, grok })
+      const r = await launch(firstArgs(), false)
+      assert.deepEqual(starts(), [], both(r))
+      assert.equal(r.code, 1, both(r))
+      assert.match(r.stdout, /^USAGE-LIMIT 한도: gpt-6\.3-astra 주간 100%, /m)
+      assert.match(r.stdout, /^USAGE-LIMIT 한도: fable fable 주간 100%, /m)
+      assert.match(r.stdout, /^USAGE-RESET /m)
+    })
+
+  test("Codex 와 Claude 가 모두 소진되면 Astra 를 Grok 으로 대체한다", async () => {
+    prepare()
+    writeSpec(astra)
+    spent({ claude: 100, fable: 100, grok: 10 })
+    const r = await launch(firstArgs(), false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(starts()[0], /--agent grok --model grok-4\.7 --effort high/)
+  })
+
+  test("한도 표가 그 모델에 직접 적은 대응은 등급이 낮아도 지금처럼 쓴다", async () => {
+    prepare()
+    writeSpec(fable, "후보 밖: 직접 지정.")
+    spent({ claude: 0, fable: 100, grok: 10 })
+    const r = await launch(firstArgs(), false)
+    assert.equal(r.code, 0, both(r))
+    assert.match(starts()[0], /--agent claude --model opus --effort medium/)
   })
 })

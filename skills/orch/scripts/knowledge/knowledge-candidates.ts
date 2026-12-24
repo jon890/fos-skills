@@ -1,6 +1,6 @@
 // 지식 후보(<orch 루트>/knowledge/<id>.md)를 적고, 고르고, 상태를 바꾼다.
 //
-// 파일 꼴과 판정은 core/knowledge.ts, 폴더와 잠금은 lib/records/knowledge.ts, 적는 기준은 lib/help/knowledge.ts 의 도움말이 소유한다.
+// 파일 꼴은 core/knowledge.schema.ts, 판정은 core/knowledge.ts, 폴더와 잠금은 lib/records/knowledge.ts, 적는 기준은 lib/help/knowledge.ts 의 도움말이 소유한다.
 // 근거는 docs/features/knowledge/knowledge-candidates/design.md 의 「명령」 이다. 묶음과 보내기, 회신 읽기도 lib/records/knowledge.ts 가 한다.
 //
 // 사용법:

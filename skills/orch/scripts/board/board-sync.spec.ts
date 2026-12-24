@@ -672,6 +672,39 @@ test("다른 저장소 줄의 PR 이 pr 칸에 남아 있으면 이 저장소 PR
   assert.equal((await tick([item({ pr: "", "merged-pr": "7, 9", details: [step("1. PR", true), step("2. 머지", true)] })])).status, "done")
 })
 
+test("다른 저장소 줄의 PR 번호를 적은 사건 단계와 글은 이 저장소의 같은 번호 PR 이 머지돼도 끝내거나 알리지 않는다", async () => {
+  const mine = repoWith(join(tmp, "mine"), ["d-mine"])
+  const theirs = repoWith(join(tmp, "theirs"), ["d-theirs"])
+  const details = [step("1. 저쪽 머지 (#9 merge)", false), step("2. 이쪽 머지 (#7 merge)", false)]
+  const plain = [step("1. 저쪽 #9 반영 확인", false), step("2. 이쪽 #7 반영 확인", false)]
+  const workers = [worker("impl", "mine", "d-mine", { pr: 7 }), worker("impl", "theirs", "d-theirs", { pr: 9 })]
+  writeFileSync(
+    board,
+    JSON.stringify({
+      items: [
+        { id: "tag", status: "doing", pr: "7, 9", details, workers },
+        { id: "text", status: "doing", details: plain, workers },
+      ],
+    }),
+  )
+  const tick = async (who: { repo: string; env: Record<string, string> }, state: Json) => {
+    writeFileSync(join(who.repo, "state.json"), JSON.stringify(state))
+    const r = await run(["--board", board, "--repo", who.repo, "--open-prs", "[]"], { env: who.env })
+    assert.equal(r.code, 0, r.stderr)
+    return r.stdout
+  }
+  const done = () => (load().tag.details as Json[]).map((one) => one.done)
+  // 이 저장소에도 우연히 머지된 #9 가 있다
+  const out = await tick({ ...mine, env: { ...mine.env, ORCH_OUTPUT: "short" } }, { "7": "MERGED", "9": "MERGED" })
+  assert.deepEqual(done(), [false, true])
+  assert.match(out, /BOARD text update-needed 2 PR #7\./)
+  assert.match(out, /BOARD tag event-skipped 1 PR #9 merge: 다른 저장소의 PR/)
+  assert.doesNotMatch(out, /text .*PR #9/)
+  // 그 PR 을 연 저장소의 동기화가 끝낸다
+  await tick(theirs, { "9": "MERGED" })
+  assert.deepEqual(done(), [true, true])
+})
+
 const prNumbersOf = (field: unknown): string[] => [...String(field ?? "").matchAll(/\d+/g)].map((m) => m[0])
 
 test("다른 저장소의 구현 줄만 있는 항목은 대표 브랜치로도 이 저장소 PR 을 잇지 않는다", async () => {

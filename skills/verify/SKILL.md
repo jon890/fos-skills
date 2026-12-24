@@ -73,6 +73,7 @@ PR 자동 리뷰에 맡겼으면 실행 검증과 문서 검토를 마친 뒤 `�
   node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" check --changed-since "$BASE"
   ```
 
+- 검사가 통과해도 이 PR 이 공통 문서에 더한 줄을 읽어, 구조 문서에 파일과 클래스의 역할이, 스키마 문서에 필드가 들어갔는지 대조한다. [검사가 찾지 못하는 모양](../spec/references/project-docs.md#검사)이 있고, 들어갔으면 미완료다.
 - 변경한 ADR 이 있으면 종류·현재 원본·구현의 의미와 대체 관계를 대조한다([결정 기록의 단계별 책임](../spec/references/document-ownership.md#결정-기록의-단계별-책임)). 타입이 없는 기존 ADR 은 오류가 아니다.
 
 ## 6. 반환 판정

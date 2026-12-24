@@ -134,6 +134,9 @@ function run(argv: string[]): number {
   }
 
   const normalized = normalizeArgs(cmd, args, backend)
+  // open 이 실패하면 PAGE=$(... open ...) 이 빈 글자가 된다. 그대로 넘기면 백엔드가 탭을 정하지 않은 호출로 읽어
+  // 사용자가 보던 탭이나 다른 작업의 탭을 조작할 수 있다
+  if (spec.args[0] === "<handle>" && !normalized[0].trim()) throw new UsageError(`핸들이 비어 있다. open 이 실패했는지 보고, open 이 낸 핸들을 넘긴다.\n사용법: ${usage(spec)}`)
   const result = backend.dispatch(cmd !== "jsfile" ? cmd : "js", normalized)
   if (result === null || result === undefined) return 0
   printResult(result)

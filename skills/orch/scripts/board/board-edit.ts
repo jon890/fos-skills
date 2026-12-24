@@ -35,7 +35,7 @@ import { normalizeRef } from "../core/task-adapters.ts"
 import { FEATURE_STAGE_FORM, featureStageOfLine, unreadFeatureStageLine } from "../core/feature-stages.ts"
 import { expandArgs } from "../lib/args.ts"
 import { GET_FIELDS, itemSteps, itemTitle, prNumbers, readBoard, taggedItemSteps } from "../lib/board/board.ts"
-import { mergePrSteps } from "../lib/board/board-ops.ts"
+import { mergePrSteps, stepPrs } from "../lib/board/board-ops.ts"
 import { STATUSES, type BoardOp, type Fields, type GetField } from "../../../../modules/work-board/ops.ts"
 import { sortBoardItems } from "../../../../modules/work-board/priority.ts"
 import { fieldOf, itemObject, itemView, readBoardOrEmpty, type Item } from "../../../../modules/work-board/store.ts"
@@ -221,30 +221,41 @@ function dismissLost(file: string, id: string, target: string): number {
     console.log(withNext(`BOARD-DISMISS-REFUSED ${id}: ${reason}`, DISMISS_NEXT))
     return 1
   }
-  let items: Record<string, unknown>[]
+  type LostRow = Parameters<typeof foldLostOps>[2]
+  // 접을 줄. 접을 수 없으면 거절 이유다
+  const pick = (items: Record<string, unknown>[]): string | { item: Record<string, unknown>; row: LostRow } => {
+    const item = items.find((row) => String(row.id) === id)
+    if (!item) return "항목이 없다"
+    const rows = boardWorkerRows(item).filter((row) => row.worktree === target || row.dispatch === target)
+    if (rows.length === 0) return `${target} 의 worker 줄이 없다`
+    if (rows.length > 1) return `${target} 에 맞는 worker 줄이 여럿이다. 워크트리 이름이나 dispatch 하나로 고른다`
+    const row = rows[0]
+    if (row.status !== "lost") return `${row.worktree} 줄은 끊김이 아니다(${row.status})`
+    // 보드 명령 worker-add 는 dispatch 없이 부르면 새 배정으로 보고 줄의 at 을 덮는다. 접힌 옛 줄이 최신 담당 줄로 보여 다른 worker 의 완료 보고를 가리므로 거절한다
+    if (!row.dispatch) return `${row.worktree} 줄에 dispatch 가 없어 배정 시각을 지키며 접을 수 없다`
+    if (endCountsAsReport(item, row)) return "접으면 보고나 리뷰 완료로 세어지는 줄이다(보고 받기 단계, 기능 단계 보고, 리뷰나 검증 줄). 단계나 항목을 먼저 고친다"
+    return { item, row: { ...row, dispatch: row.dispatch } }
+  }
+  let picked: ReturnType<typeof pick>
   try {
-    items = readBoard(file) as Record<string, unknown>[]
+    picked = pick(readBoard(file) as Record<string, unknown>[])
   } catch (e) {
     process.stderr.write(`보드를 읽지 못했다: ${file}: ${(e as Error).message}\n`)
     return 2
   }
-  const item = items.find((row) => String(row.id) === id)
-  if (!item) return refuse("항목이 없다")
-  const rows = boardWorkerRows(item).filter((row) => row.worktree === target || row.dispatch === target)
-  if (rows.length === 0) return refuse(`${target} 의 worker 줄이 없다`)
-  if (rows.length > 1) return refuse(`${target} 에 맞는 worker 줄이 여럿이다. 워크트리 이름이나 dispatch 하나로 고른다`)
-  const row = rows[0]
-  if (row.status !== "lost") return refuse(`${row.worktree} 줄은 끊김이 아니다(${row.status})`)
-  // 보드 명령 worker-add 는 dispatch 없이 부르면 새 배정으로 보고 줄의 at 을 덮는다. 접힌 옛 줄이 최신 담당 줄로 보여 다른 worker 의 완료 보고를 가리므로 거절한다
-  if (!row.dispatch) return refuse(`${row.worktree} 줄에 dispatch 가 없어 배정 시각을 지키며 접을 수 없다`)
-  if (endCountsAsReport(item, row)) return refuse("접으면 보고나 리뷰 완료로 세어지는 줄이다(보고 받기 단계, 기능 단계 보고, 리뷰나 검증 줄). 단계나 항목을 먼저 고친다")
-  // 세 동작은 따로 저장해 왔다. 둘째가 거절되면 첫째만 남던 것을 한 트랜잭션으로 묶어 전부 반영하거나 하나도 반영하지 않는다
-  const result = writeBoard(file, foldLostOps(id, item, { ...row, dispatch: row.dispatch }))
+  if (typeof picked === "string") return refuse(picked)
+  // 세 동작은 따로 저장해 왔다. 둘째가 거절되면 첫째만 남던 것을 한 트랜잭션으로 묶어 전부 반영하거나 하나도 반영하지 않는다.
+  // 읽은 뒤 같은 워크트리에 새 worker 가 붙었을 수 있어 잠금 안에서 받은 줄로 다시 정한다
+  const result = writeBoard(file, (fresh) => {
+    picked = pick(fresh.items)
+    return typeof picked === "string" ? [] : foldLostOps(id, picked.item, picked.row)
+  })
   if (result.code !== 0) {
     process.stderr.write(result.stderr)
     return result.code
   }
-  console.log(`BOARD-DISMISS ${id} ${row.worktree} ${row.dispatch}`)
+  if (typeof picked === "string") return refuse(picked)
+  console.log(`BOARD-DISMISS ${id} ${picked.row.worktree} ${picked.row.dispatch}`)
   return 0
 }
 
@@ -623,7 +634,7 @@ function noteAutoEnd(file: string, id: string, number: number): void {
   const merged = prNumbers(item["merged-pr"])
   // wait 단계는 조건 전체가 그 PR 머지라고 적은 것이 뜻한 것이라 알리지 않는다
   if (parseStepMark(step.text)?.mark === "wait") return
-  const ending = [...new Set([...step.text.matchAll(/#([1-9]\d*)(?!\d)/g)].map((found) => found[1]))].filter((pr) => !merged.has(pr) && mergePrSteps([step], pr).length > 0)
+  const ending = stepPrs(step).filter((pr) => !merged.has(pr) && mergePrSteps([step], pr).length > 0)
   if (ending.length === 0) return
   const prs = ending.map((pr) => `#${pr}`).join(", ")
   process.stderr.write(

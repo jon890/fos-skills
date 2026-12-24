@@ -8,6 +8,8 @@ import { answeringDispatches, boardActivity } from "../../../modules/work-board/
 import { hasPrRows, prRowsOf, rowMerged, rowPaneText, rowViews, rowsProgress } from "../../../modules/work-board/pr-rows.ts"
 import { compareFosPluginVersions } from "../../../modules/kit/fos-plugin-version.ts"
 import { boardFormatProblem } from "../../../modules/work-board/format.ts"
+import { prNumbers as prNumberTexts } from "../../../skills/orch/scripts/core/board-pr-stages.ts"
+import { actionsIds, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES } from "../../../skills/orch/scripts/core/checks.ts"
 import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from "./wait-reasons.js"
 import { requestDisplayName, requestView } from "./request-tag.js"
 import { PR_MS, createNetworkPoll } from "./network-poll.js"
@@ -22,12 +24,11 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //   1. 수동 항목: 저장소의 board.json. 경로는 orch 와 같은 규칙(bin/board-file.ts, 명시 값 없이 finish.board 다음 기본 위치)으로 정한다.
 //      그 명령이 실패하면 주 checkout 의 BOARD_FILE 을 읽는다. 옛 위치(LEGACY_BOARD_FILES)는 읽지 않고, 그 파일만 남았으면 옮길 자리를 알린다.
 //      갱신은 플러그인의 bin/board.ts 가 한다.
-//      형식: { updatedAt: ISO 문자열, items: [{ id, title, status, priority?, owner?, pr?, worktree?, next?: {text, done}[], details?: {text, done}[], stepAt? }] }
-//      stepAt 은 board.ts 가 그 항목의 status, details, next 를 마지막으로 바꾼 시각이다. worker 없이 남은 단계의 경과 시간을 이 값으로 잰다.
+//      형식은 modules/work-board/board.schema.ts 가 정한다. worker 없이 남은 단계의 경과 시간은 stepAt 으로 잰다.
 //      issue 칸이 있으면 업무 칩 뒤에 「[이슈 #N 맡은 쪽]」 칩을 그린다(claimChip). claim, handoff 칸은 orch board claim, handoff 가 쓴다.
 //      업무 칩은 표시 다음, 제목 앞에 있다. task-ref 는 글, task 는 링크이며 번호만 있으면 흐리게 보인다. 제목 안 번호는 바꾸지 않는다.
 //      worktree 는 그 항목을 맡은 worker 의 워크트리 이름이다. 창이 그 worker 상태를 항목 아래에 붙인다.
-//      workers 는 항목 아래 worker 줄 목록이다(docs/data-schema.md 「보드 항목의 worker 줄」). 창은 저장된 status 를 읽기만 하고 판정하지 않는다.
+//      workers 는 항목 아래 worker 줄 목록이다(modules/work-board/board.schema.ts 의 Worker). 창은 저장된 status 를 읽기만 하고 판정하지 않는다.
 //        작업 중(working) 줄은 한 줄씩 「⚙ 역할 워크트리  PR #N CI …  Orca 상태」 로 그린다(리뷰·검증 줄의 PR 은 줄의 pr, 곧 대상 PR).
 //        끊김(lost) 줄은 접힌 보기에서도 한 줄씩 빨간 「⚠ 끊김 역할 워크트리」 로, 끝남(done) 줄은 접힌 보기에서 「✓ 끝난 worker N」 한 줄로 묶는다. 그 줄은 단추라 누르면 끝남 줄만 그 아래에 펼친다.
 //        완료 항목은 작업 중 줄만 그린다. 작업 중 줄이 있으면 「worker 없음」 을 그리지 않는다.
@@ -131,14 +132,23 @@ function hostOf(url) {
   }
 }
 
-// 항목의 pr 칸(숫자 하나나 「492, 495」 문자열)에서 PR 번호를 모두 뽑는다
+// 항목의 pr 칸(숫자 하나나 「492, 495」 문자열)에서 PR 번호를 모두 뽑는다. orch 와 같은 규칙이라 「#49dfc2f9」, 「(v2)」 의 숫자는 번호가 아니다
 export function prNumbers(value) {
-  if (typeof value === "number") return [value]
-  return (
-    String(value || "")
-      .match(/\d+/g)
-      ?.map(Number) || []
-  )
+  return [...prNumberTexts(value)].map(Number)
+}
+
+// 항목의 PR 번호 n 이 다른 저장소의 것인가. 그 번호가 걸린 PR 줄의 저장소로 정하고, 걸린 줄이 없거나 저장소가 비었으면 feature-repo 칸으로 정한다. 둘 다 없으면 이 저장소의 것으로 본다
+export function foreignPr(item, n, root) {
+  if (!root) return false
+  const home = item["feature-repo"] || root
+  const linked = prRowsOf(item).flatMap((row) => row.prs.filter((pr) => pr.number === n))
+  return linked.length > 0 ? linked.every((pr) => (pr.repo || home) !== root) : home !== root
+}
+
+// 이 항목의 worker 줄과 요청문에서 찾아볼 열린 PR 목록. 다른 저장소의 것인 번호는 뺀다
+export function ownPrs(item, prs, root) {
+  if (!Array.isArray(prs)) return prs
+  return prs.filter((pr) => !foreignPr(item, pr.number, root))
 }
 
 // 번호와 주소를 제목과 분리한 업무 칩. 도구 이름은 저장소 설정에서 받고 없으면 주소 호스트로 정한다.
@@ -240,6 +250,7 @@ let approvalSelfBusy = false
 let approvalOrigin = "none" // 마지막 ui.press, ui.input 이벤트의 origin.kind. 나중에 확인할 기록이고 버튼을 막는 조건이 아니다
 let armed = null // real 대기의 「승인」 을 처음 누른 { key, until }
 let approvalForm = null // 글칸을 연 카드의 버전과 동작
+const unsentNotes = new Map() // 보내지 못한 글. 열쇠는 approvalKey(대기, 동작)이고 그 글칸을 다시 그릴 때 넣는다
 let approvalsRoot = "" // 승인 대기를 읽는 주 checkout
 let approvalSelfFull = false // released 까지 읽은 전체 조회가 한 번 성공했는지. 그 전에는 --live 로 넘어가지 않는다
 let approvalReaderSkips = 0 // 조회 준비가 실패한 동안 5초마다 다시 부르지 않고 열두 번에 한 번만 부른다
@@ -314,7 +325,7 @@ export function alertNoteText(m) {
 }
 
 // 계정 한도 문구. skills/orch/scripts/lib/worker/sessions.ts 의 LIMIT_LINE 과 같다
-const LIMIT_LINE = /usage limit reached|you['’]ve hit your\b.*\blimit|out of credits/iu
+const LIMIT_LINE = /usage limit reached|you['’]ve hit your\b.*\blimit|^\s*you hit your (?:weekly|daily|monthly|usage) limit\b|^\s*request a limit increase from your\b|out of credits/imu
 
 // 오류 알림의 요약. 분류어(계정 한도, 모델 용량 부족)나, 분류하지 못하면 오류 첫 줄이다(스펙 D14)
 export function errorSummary(m) {
@@ -501,11 +512,20 @@ export function nextAuthor(prs, current) {
   return names[names.indexOf(current) + 1] || ""
 }
 
+// 지금 실행의 검사. 같은 검사를 다시 돌렸으면 마지막 것만 남긴다(orch 의 currentChecks).
+// 창은 orch 와 달리 실행 목록을 읽지 않아, 취소된 옛 실행의 늦게 시작한 job 이 새 실행의 결과를 밀어낼 수 있다. run id 가 더 작은 실행에 밀린 결과는 도로 센다
+function latestChecks(rollup) {
+  const kept = currentChecks(rollup)
+  const runId = (row) => actionsIds(row.detailsUrl)?.run
+  const older = (a, b) => runId(a) < runId(b)
+  return Array.isArray(rollup) ? rollup.filter((row) => kept.includes(row) || (row && kept.some((one) => older(one, row) && !currentChecks([row, one]).includes(row)))) : kept
+}
+
 // gh pr list --json 의 결과를 PR 한 줄씩으로 바꾼다.
 export function parsePullRequests(stdout) {
   const rows = JSON.parse(stdout)
   return rows.map((pr) => {
-    const checks = Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : []
+    const checks = latestChecks(pr.statusCheckRollup)
     let pass = 0
     let fail = 0
     let pending = 0
@@ -513,7 +533,7 @@ export function parsePullRequests(stdout) {
     for (const check of checks) {
       const result = String(check.conclusion || check.state || "").toUpperCase()
       if (result === "SUCCESS" || result === "SKIPPED" || result === "NEUTRAL") pass += 1
-      else if (result === "FAILURE" || result === "ERROR" || result === "CANCELLED" || result === "TIMED_OUT") {
+      else if (FAILED_CONCLUSIONS.includes(result) || FAILED_STATES.includes(result)) {
         fail += 1
         failed.push(String(check.name || check.context || ""))
       } else pending += 1
@@ -533,10 +553,10 @@ export function parsePullRequests(stdout) {
   })
 }
 
-// 워크트리 이름이 브랜치 이름이거나 그 끝(<owner>/<워크트리>)인 PR 을 worker 에 붙인다.
+// 워크트리 이름이 브랜치 이름이거나 그 끝(<owner>/<워크트리>)인 PR 을 worker 에 붙인다. 이름이 똑같은 브랜치가 먼저다
 export function prFor(worker, prs) {
   if (!worker.worktree || !Array.isArray(prs)) return null
-  return prs.find((pr) => pr.branch === worker.worktree || pr.branch.endsWith("/" + worker.worktree)) || null
+  return prs.find((pr) => pr.branch === worker.worktree) || prs.find((pr) => pr.branch.endsWith("/" + worker.worktree)) || null
 }
 
 // 항목의 worktree 와 이름이 같은 worker 를 찾는다.
@@ -586,11 +606,13 @@ export function workerRowsFor(item, workers) {
 // PR 은 줄의 pr(리뷰·검증은 대상 PR)이 있으면 그 번호를 열린 PR 목록에서 찾고, 없으면 워크트리 이름으로 찾는다. 옛 줄(legacy)은 workerLine 과 같은 글이다
 export function workerRowLine(row, prs) {
   if (row.legacy) return workerLine(row.live, prs)
-  const number = row.pr === null || row.pr === undefined ? NaN : Number(String(row.pr).replace(/\D/g, ""))
-  const own = Number.isInteger(number) && number > 0 ? number : null
-  const found = own !== null && Array.isArray(prs) ? prs.find((pr) => pr.number === own) || null : null
-  const pr = own !== null ? found : prFor({ worktree: row.worktree }, prs)
-  const prText = own !== null ? "  PR #" + own + (found ? " " + checkSummary(found) : "") : pr ? "  PR #" + pr.number + " " + checkSummary(pr) : ""
+  const own = prNumbers(row.pr).filter((number) => number > 0)
+  const pr = own.length > 0 ? null : prFor({ worktree: row.worktree }, prs)
+  const ownText = (number) => {
+    const found = Array.isArray(prs) ? prs.find((one) => one.number === number) : undefined
+    return "  PR #" + number + (found ? " " + checkSummary(found) : "")
+  }
+  const prText = own.length > 0 ? own.map(ownText).join("") : pr ? "  PR #" + pr.number + " " + checkSummary(pr) : ""
   const state = row.live && row.live.state && row.live.state !== "ready" ? "  " + row.live.state : ""
   return (ROLE_LABELS[row.role] || row.role || "worker") + " " + row.worktree + prText + state
 }
@@ -925,14 +947,20 @@ export const CHECK_PROMPT = [
   "3. 확인한 상태, 진행한 것, 내가 정할 것만 짧게 보고해 줘.",
 ].join("\n")
 
+// 요청문의 worker 줄. known 이 false 면 worker 목록을 읽지 못한 것이라 없다고 적지 않는다
+function promptWorker(item, worker, prs, known) {
+  if (worker) return workerLine(worker, prs)
+  return (known ? "없음" : "확인하지 못함") + (item.worktree ? " (워크트리 " + item.worktree + ")" : "")
+}
+
 // 항목 하나의 상태 확인 요청문. 진행 중 항목의 제목 줄을 누르면 입력란에 채운다
-export function checkPrompt(item, worker, prs) {
+export function checkPrompt(item, worker, prs, known = true) {
   const steps = stepRows(item)
     .filter((row) => row.step && (row.state === "now" || row.state === "todo"))
     .map((row) => stepBody(row.text))
   const prRows = openPrRowTexts(item)
   const numbers = prNumbers(item.pr)
-  const who = worker ? workerLine(worker, prs) : item.worktree ? "없음 (워크트리 " + item.worktree + ")" : "없음"
+  const who = promptWorker(item, worker, prs, known)
   return [
     "보드 항목 " + item.id + " 의 지금 상태를 확인하고 다음 단계를 이어 가 줘. (" + (item.title || item.id) + ")",
     "- 끝나지 않은 단계: " + (steps.length ? steps.join(" / ") : prRows.length ? "없음(아래 PR 줄이 남았다)" : "없음"),
@@ -954,10 +982,10 @@ export const RESUME_PROMPT = [
 ].join("\n")
 
 // 대기 항목 하나의 재개 요청문. 대기 사유를 다시 확인하고 조사를 이어 가게 한다
-export function resumePrompt(item, worker, prs) {
+export function resumePrompt(item, worker, prs, known = true) {
   const reasons = waitReasons(item)
   const numbers = prNumbers(item.pr)
-  const who = worker ? workerLine(worker, prs) : item.worktree ? "없음 (워크트리 " + item.worktree + ")" : "없음"
+  const who = promptWorker(item, worker, prs, known)
   return [
     "보드 항목 " + item.id + " 의 대기 사유를 다시 확인하고 조사를 재개해 줘. (" + (item.title || item.id) + ")",
     "- 대기 사유: " + (reasons.length ? reasons.join(" / ") : "적혀 있지 않음"),
@@ -969,8 +997,8 @@ export function resumePrompt(item, worker, prs) {
 }
 
 // 제목 줄 클릭이 채우는 요청문. 대기 항목은 재개 요청문, 진행 중 항목은 상태 확인 요청문이다
-export function itemPrompt(item, worker, prs) {
-  return item.status === "wait" ? resumePrompt(item, worker, prs) : checkPrompt(item, worker, prs)
+export function itemPrompt(item, worker, prs, known = true) {
+  return item.status === "wait" ? resumePrompt(item, worker, prs, known) : checkPrompt(item, worker, prs, known)
 }
 
 // ---- 플러그인 버전 ----
@@ -1199,11 +1227,17 @@ export function pressToast(reason) {
 
 // ---- 읽기 ----
 
+// 실패한 명령의 오류 첫 줄. orch 가 앞에 붙이는 옛 설치본 안내(STALE-BUNDLE)는 실패한 이유가 아니라 건너뛴다
+function firstErrorLine(text) {
+  const lines = text.trim().split("\n")
+  return lines.find((line) => line && !line.startsWith("STALE-BUNDLE ")) || lines[0]
+}
+
 // 창의 명령은 모두 시작 폴더에서 돈다. 세션이 다른 저장소로 cd 해도 git, gh 조회가 그 저장소를 보지 않는다
-async function run($, argv, timeoutMs = COMMAND_TIMEOUT_MS) {
+async function run($, argv, timeoutMs = COMMAND_TIMEOUT_MS, env = undefined) {
   const cwd = await startFolder($)
-  const { exitCode, stdout, stderr, isStdoutTruncated } = await $.process.run(argv, cwd ? { timeoutMs, cwd } : { timeoutMs })
-  if (exitCode !== 0) throw new Error((stderr || stdout || "종료 코드 " + exitCode).trim().split("\n")[0])
+  const { exitCode, stdout, stderr, isStdoutTruncated } = await $.process.run(argv, { timeoutMs, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) })
+  if (exitCode !== 0) throw new Error(firstErrorLine(stderr || stdout || "종료 코드 " + exitCode))
   if (isStdoutTruncated) throw new Error("명령 출력이 4 MiB 한도에서 잘렸어요")
   return stdout
 }
@@ -1257,6 +1291,7 @@ export async function startFolder($) {
 // 시작 폴더가 워크트리여도 같은 board.json 을 읽도록, 주 checkout 의 root 를 찾는다
 let rootCwd = null
 let rootDir = ""
+let rootRetryAt = Infinity // git 조회가 실패했을 때 다시 찾을 시각. git 저장소가 아니거나 찾았으면 다시 찾지 않는다
 export function mainRoot(commonDir) {
   const dir = String(commonDir || "")
     .trim()
@@ -1265,13 +1300,16 @@ export function mainRoot(commonDir) {
 }
 async function boardRoot($) {
   const cwd = await startFolder($)
-  if (cwd !== rootCwd) {
+  if (cwd !== rootCwd || now >= rootRetryAt) {
+    if (cwd !== rootCwd) feedbackCount = 0
     rootCwd = cwd
-    feedbackCount = 0
+    rootRetryAt = Infinity
     try {
-      rootDir = mainRoot(await run($, ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]))
-    } catch {
+      rootDir = mainRoot(await run($, ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], COMMAND_TIMEOUT_MS, { LC_ALL: "C" }))
+    } catch (failure) {
       rootDir = ""
+      // 위에서 LC_ALL 을 C 로 정해 git 의 답이 영어다
+      if (!/not a git repository/i.test(String(failure.message || failure))) rootRetryAt = now + LIVE_MS
     }
   }
   return rootDir
@@ -1310,10 +1348,15 @@ async function loadFile($) {
     }
     if (base) candidates = [base + "/" + BOARD_FILE]
   }
+  let unreadable = ""
   for (const candidate of candidates) {
     if (await $.fs.exists(candidate)) {
       found = candidate
-      text = await $.fs.read(candidate)
+      try {
+        text = await $.fs.read(candidate)
+      } catch (failure) {
+        unreadable = String((failure && failure.message) || failure)
+      }
       break
     }
   }
@@ -1329,8 +1372,8 @@ async function loadFile($) {
       }
     }
   }
-  if (resolved.error) {
-    board = { items: [], error: resolved.error }
+  if (resolved.error || unreadable) {
+    board = { items: [], error: resolved.error || unreadable }
     boardPath = ""
     raw = ""
   } else if (!found) {
@@ -1344,6 +1387,8 @@ async function loadFile($) {
       board = JSON.parse(text)
       const problem = boardFormatProblem(board)
       if (problem) board = { items: [], error: problem }
+      // orch 의 보드 읽기처럼 객체가 아닌 항목은 뺀다. 하나가 깨져도 창과 /board 명령이 살아 있어야 한다
+      if (Array.isArray(board?.items)) board.items = board.items.filter((item) => item && typeof item === "object" && !Array.isArray(item))
     } catch (failure) {
       board = { items: [], error: String(failure && failure.message ? failure.message : failure) }
     }
@@ -1428,7 +1473,7 @@ async function loadLive($) {
           root,
           next.workers ? next.runId : "",
           asking,
-          mergingIds(next.workers || [], next.prs),
+          mergingIds(next.workers || [], live.prs),
           Boolean(next.errors.questions),
           openWorkers,
         )
@@ -1838,12 +1883,16 @@ async function pressApproval($, entry, action, note, origin) {
     const root = (await boardRoot($)) || (await startFolder($))
     await run($, approvalArgv($.plugin.root, root, entry, action, note, origin), PRESS_TIMEOUT_MS)
     approvals = { ...approvals, open: approvals.open.filter((e) => !sameApproval(e, entry)) }
+    if (approvalForm && sameApproval(approvalForm, entry)) approvalForm = null
+    unsentNotes.delete(approvalKey(entry, action))
     $.ui.toast(pressLabel[action] + " 보냈어요: " + entry.title)
   } catch (failure) {
+    // 보내는 동안 글칸을 그리지 않아 적은 글이 사라진다. 다시 보낼 수 있게 글칸에 도로 넣는다
+    if (note) unsentNotes.set(approvalKey(entry, action), note)
+    else unsentNotes.delete(approvalKey(entry, action))
     $.ui.toast(pressToast(String(failure.message || failure)))
   } finally {
     if (armed?.key === approvalKey(entry, "approve")) armed = null
-    if (approvalForm && sameApproval(approvalForm, entry) && approvalForm.action === "revise") approvalForm = null
     try {
       await loadApprovals($)
     } finally {
@@ -1927,7 +1976,7 @@ export const NIGHT_PROMPT = [
 ].join("\n")
 
 // 「세션 끝내기」 는 「오늘 마무리」 와 달리 일을 이어 가지 않고 이 세션의 루프를 끈다.
-// 출력 형식과 종료 코드는 docs/data-schema.md 의 「세션 마무리 출력」 이 소유한다. 강제 종료는 사용자가 고른 뒤에만 한다
+// 출력 형식과 종료 코드는 skills/orch/scripts/session/session-wrapup.ts 의 머리 주석이 정한다. 강제 종료는 사용자가 고른 뒤에만 한다
 export const WRAPUP_PROMPT = [
   "이 세션을 끝내자.",
   "1. 보드를 연 이 저장소에서 orch session wrapup 을 불러 줘. 처음에는 --force 를 붙이지 마.",
@@ -2094,7 +2143,7 @@ export function register(on) {
       const text = "[" + tag + (label ? " " + label : "") + "]"
       return href ? Link({ key, href, children: [Text({ ...look, children: [text] })] }) : Text({ key, ...look, children: [text] })
     }
-    const prLink = (n) => tagged("pr-" + n, "PR", repoUrl ? repoUrl + "/pull/" + n : "", "#" + n)
+    const prLink = (n, item = null) => tagged("pr-" + n, "PR", repoUrl && !(item && foreignPr(item, n, rootDir)) ? repoUrl + "/pull/" + n : "", "#" + n)
     const chipOf = (item, done) => {
       const chip = taskChip(item, taskTool)
       const claim = claimChip(item)
@@ -2269,7 +2318,7 @@ export function register(on) {
               key: "check-" + item.id,
               plain: true,
               onPress: () => {
-                fillPrompt($, itemPrompt(item, worker, live.prs))
+                fillPrompt($, itemPrompt(item, worker, ownPrs(item, live.prs, rootDir), live.workers !== null))
                 $.ui.invalidate("ui.render")
               },
               children: [Text({ key: "title", bold: true, wrap: "wrap", children: title })],
@@ -2296,26 +2345,28 @@ export function register(on) {
       // worker 줄. 머리 주석의 workers 설명이 규칙이다. 완료 항목은 작업 중 줄만 그린다(옛 항목의 줄 하나는 그리지 않는다)
       const allRows = workerRowsFor(item, live.workers)
       const working = allRows.filter((row) => row.status === "working" && !(done && row.legacy))
+      const itemPrs = ownPrs(item, live.prs, rootDir)
       const activity = boardActivity(
         done ? working : allRows,
         rows.map((row) => ({ ...row, number: parseStep(row.text)?.number })),
         activityInput,
-        done ? undefined : { item, activePrs: live.queue?.activePrs || [] },
+        done ? undefined : { item, activePrs: (live.queue?.activePrs || []).filter((n) => !foreignPr(item, n, rootDir)) },
         done ? [] : activityPrRows(item, rootDir),
       )
       const prLines = done ? [] : prRowLines(item).map((line) => prRowLine(item, line, line.id ? activity.rows.get(line.id) : undefined))
       // 제목 버튼의 요청문에는 대표 줄(작업 중 구현·후속 줄 가운데 worktree 칸과 같은 것)의 worker 하나를 넘긴다
       const lead = working.find((row) => (row.role === "impl" || row.role === "follow") && row.worktree === item.worktree)
-      const worker = (lead && lead.live) || workerFor(item, live.workers)
+      // 그 worker 가 없으면 일하고 있는 다른 줄(리뷰, 검증)의 worker 를 넘긴다
+      const worker = (lead && lead.live) || workerFor(item, live.workers) || working.find((row) => row.live)?.live || null
       const rowView = (name, row) => {
         // 옛 항목의 줄 하나는 지금처럼 키 w 로 그린다
         const key = row.legacy ? "w" : name
         if (row.status === "working") {
-          const label = Text({ key, color: "yellow", wrap: "wrap", children: [(row.legacy ? "⚙ worker " : "⚙ ") + workerRowLine(row, live.prs), ...(row.live ? noteTexts(row.live) : [])] })
+          const label = Text({ key, color: "yellow", wrap: "wrap", children: [(row.legacy ? "⚙ worker " : "⚙ ") + workerRowLine(row, itemPrs), ...(row.live ? noteTexts(row.live) : [])] })
           return indent(key, 2, workerActivityLine(item.id + "-" + key, label, activity.workers.get(row)))
         }
         if (row.status === "lost") return indent(key, 2, Text({ key, color: "red", wrap: "wrap", children: ["⚠ 끊김 " + (ROLE_LABELS[row.role] || row.role) + " " + row.worktree] }))
-        return indent(key, 2, Text({ key, dimColor: true, wrap: "wrap", children: ["✓ " + workerRowLine({ ...row, live: null }, live.prs)] }))
+        return indent(key, 2, Text({ key, dimColor: true, wrap: "wrap", children: ["✓ " + workerRowLine({ ...row, live: null }, itemPrs)] }))
       }
       // 끝난 worker 는 요약 한 줄이고 단추다. 펼치면 그 줄 아래에 끝난 줄만 그린다(작업 중과 끊김 줄은 그대로다)
       const ended = allRows.filter((row) => row.status === "done")
@@ -2348,7 +2399,7 @@ export function register(on) {
                     key: "meta",
                     dimColor: true,
                     wrap: "wrap",
-                    children: [...(item.owner ? [item.owner] : []), ...prNumbers(item.pr).flatMap((n, i) => [...(item.owner || i > 0 ? ["  ·  "] : []), prLink(n)])],
+                    children: [...(item.owner ? [item.owner] : []), ...prNumbers(item.pr).flatMap((n, i) => [...(item.owner || i > 0 ? ["  ·  "] : []), prLink(n, item)])],
                   }),
                 ),
               ]
@@ -2535,6 +2586,7 @@ export function register(on) {
                   2,
                   Input({
                     key: "approval-note:" + entry.id + ":" + entry.version,
+                    ...(unsentNotes.has(reviseKeyOf) ? { value: unsentNotes.get(reviseKeyOf) } : {}),
                     label: "고칠 내용",
                     placeholder: "무엇을 고칠지 적으세요",
                     submitLabel: "보내기",
@@ -2555,6 +2607,7 @@ export function register(on) {
                   2,
                   Input({
                     key: approvalKey(entry, "decline-note"),
+                    ...(unsentNotes.has(declineKey) ? { value: unsentNotes.get(declineKey) } : {}),
                     label: "이유 (선택)",
                     placeholder: "보내지 않는 이유를 적을 수 있어요",
                     submitLabel: "보내지 않음 확인",

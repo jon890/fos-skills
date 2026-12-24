@@ -65,6 +65,16 @@ test("브랜치가 같아도 다른 작업의 표시가 한 줄로 있으면 고
   assert.equal(found(`본문\r\n${cloudMark("b")}\r\n끝`), undefined)
 })
 
+test("다른 작업의 PR 이 본문에 이 작업의 표시를 인용해도 그 PR 을 고르지 않고, 자기 표시가 한 줄로 있는 PR 을 먼저 고른다", () => {
+  const row = cloudRow("a", world.repo)
+  const quoting = { ...pr(`앞 작업의 표시는 \`${cloudMark("a")}\` 다\n${cloudMark("b")}`), number: 4, branch: "claude/b" }
+  assert.equal(
+    world.run(() => cloudPrOf(row, [quoting])),
+    undefined,
+  )
+  assert.equal(world.run(() => cloudPrOf(row, [{ ...quoting, body: `\`${cloudMark("a")}\` 를 설명한다` }, pr(cloudMark("a"))]))?.number, 3)
+})
+
 test("닫힌 PR 까지 든 목록은 상태 값으로 머지, 닫힘, 모름을 나누고 한 번만 조회한다", () => {
   const row = (state: string) => ({ author: { login: "octo" }, url: "https://github.com/octo/app/pull/3", state })
   world.github = memoryOf({ state: { user: "octo", prs: prsState(["OPEN", "MERGED", "CLOSED", "기타"].map((state, index) => ({ number: index + 1, ...row(state) }))) } })

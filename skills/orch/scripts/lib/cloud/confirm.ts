@@ -5,6 +5,8 @@
 //       이 칸이 없는 옛 기록은 확인하지 않고 30분 알림만 한다.
 // 확인  원격에서 브랜치를 본 시각을 startSeenAt 에 적는다. PR 을 찾으면 상태가 바뀌어 기다리지 않는다.
 // 시도  시작하고 START_GRACE_MS 뒤부터 RETRY_GAP_MS 간격으로 MAX_RETRIES 번이다. 글을 보내는 일은 resend.ts, 언제 보낼지의 확인은 loop/steps/cloud-notices.ts 가 맡는다.
+// 멈춤  시작을 확인한 뒤 STALL_MS 동안 새 커밋도 PR 도 없으면 이어서 하라는 글을 한 번 보내고, NUDGE_WAIT_MS 가 더 지나도 그대로면 메인에게 알린다.
+//       두 시간의 근거는 같은 문서의 「시작한 뒤 멈춘 세션」에 있다.
 // 지시  PR 의 문제(CI 실패, 충돌, 리뷰)를 그 세션에 다시 보낼지도 여기서 정한다(orderStep). 설계: 같은 문서의 「도는 세션에 보내는 지시」.
 // 시각과 기록만 보는 순수 함수다. records.ts 가 이 파일을 불러오므로, 순환하지 않게 판단에 쓰는 칸만 여기 적는다.
 
@@ -38,6 +40,21 @@ export function startPhase(row: StartRow, now: number): "waiting" | "suspect" | 
   return age < SUSPECT_MAX_MS ? "suspect" : null
 }
 
+// ---- 시작한 뒤 멈춘 세션 ----
+
+export const STALL_MS = 30 * 60_000
+export const NUDGE_WAIT_MS = 20 * 60_000
+
+// 멈춘 것으로 의심해 보낸 글. 새 커밋을 보면 지운다
+export type CloudNudge = { at: number; result: string }
+type WorkRow = StartRow & { branchHead?: { sha: string; at: number }; nudge?: CloudNudge }
+
+// 시작을 확인했고 아직 PR 을 모르는 작업. 기한이 지난 작업도 든다
+export const working = (row: StartRow): boolean => row.startSeenAt !== undefined && (row.state === "running" || row.state === "overdue")
+export const stalled = (row: WorkRow, now: number): boolean => working(row) && row.branchHead !== undefined && now - row.branchHead.at >= STALL_MS
+export const nudgeDue = (row: WorkRow, now: number): boolean => stalled(row, now) && row.nudge === undefined
+export const nudgeFailed = (row: WorkRow, now: number): boolean => stalled(row, now) && row.nudge !== undefined && now - row.nudge.at >= NUDGE_WAIT_MS
+
 // ---- 도는 세션에 보내는 지시 ----
 
 // 같은 종류의 문제를 한 PR 에 보내는 횟수. 풀린 것을 보면 처음부터 센다
@@ -55,6 +72,7 @@ export type CloudOrder = { kind: OrderKind; at: number; outcome: OrderOutcome; r
 // head 는 보낼 때의 PR HEAD, movedAt 은 그 뒤 다른 HEAD 를 처음 본 시각, threads 는 보낸 리뷰 스레드다.
 // unread 는 작성자의 권한을 읽지 못해 이 지시에 넣지 못한 스레드다. 읽으면 횟수를 늘리지 않고 이어서 보낸다.
 // sentAt 은 스레드마다 마지막으로 보낸 시각이다. 없는 옛 기록은 at 을 쓴다.
+// noted 는 더 보내지 않기로 한 뒤 메인에게 알린, 세션에 보내지 않은 스레드다. 같은 스레드를 두 번 알리지 않는다.
 // reported 는 보내지 못한 이유를, told 는 더 보내지 않는다는 것을 메인에게 알렸다는 표시다
 export type CloudProblem = Omit<CloudOrder, "kind"> & {
   head: string
@@ -63,6 +81,7 @@ export type CloudProblem = Omit<CloudOrder, "kind"> & {
   threads?: string[]
   sentAt?: Record<string, number>
   unread?: string[]
+  noted?: string[]
   reported?: true
   told?: true
 }

@@ -119,7 +119,8 @@ export const MODEL_GRADES: readonly GradeRow[] = [
 
 // ---- 한도에 걸렸을 때의 대체 ---------------------------------------------------------------------------------------
 // 기본 순서는 Codex, Claude, Grok 이다. Grok 은 둘 다 한도일 때만 쓰는 마지막 대체다(사용자 결정 2026-12-22).
-// same 은 띄우기가 적힌 순서대로 보는 대체다. 등급이 낮은 모델도 들어 있어, 리뷰를 바꿔 띄울 때는 구현 모델보다 낮은 것을 뺀다.
+// same 은 띄우기가 적힌 순서대로 보는 대체다. Grok 은 어디에 적었든 나머지를 모두 본 뒤에 본다.
+// 등급이 낮은 모델도 들어 있어, 리뷰를 바꿔 띄울 때는 구현 모델보다 낮은 것을 뺀다. same 의 same 으로 이어 갈 때는 처음 모델보다 낮은 것을 뺀다.
 // lower 는 코디네이터가 직접 고를 때만 쓰는 한 단계 아래 모델이다. null 이면 한도가 풀릴 때까지 기다린다.
 // effort 가 null 인 from 은 그 모델의 다른 줄에 맞는 effort 가 없을 때 쓴다. effort 가 null 인 same 은 걸린 모델의 effort 를 따른다
 export type LimitRow = { from: Entry; same: readonly Entry[]; lower: Entry | null }

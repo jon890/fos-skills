@@ -46,12 +46,14 @@ export function cloudPrOf<T extends Pr>(row: CloudRecord, prs: T[]): T | undefin
   const after = Math.floor((row.launchedAt ?? row.startedAt) / 1000) * 1000
   // 브랜치가 같아도 다른 작업의 표시가 있으면 그 작업의 PR 이다
   const sameBranch = (pr: T) => pr.branch === row.branch && Date.parse(pr.createdAt ?? "") >= after && !ANY_MARK.test(pr.body)
-  const found = prs.find((pr) => pr.body.includes(mark)) ?? prs.find(sameBranch)
+  // 자기 표시가 한 줄로 있는 PR 이 먼저다. 줄 안에 든 표시는 다른 작업의 PR 이 인용한 것이 아닐 때만 받는다
+  const ownLine = (pr: T) => pr.body.split("\n").some((line) => line.trim() === mark)
+  const found = prs.find(ownLine) ?? prs.find((pr) => pr.body.includes(mark) && !ANY_MARK.test(pr.body)) ?? prs.find(sameBranch)
   if (found) hideSession(found)
   return found
 }
 
-// merged 는 머지했으면 true, 머지하지 않고 닫혔으면 false, 열렸거나 모르는 상태 값이면 null 이다
+// merged 는 머지 시각이 있거나 머지한 상태면 true, 머지하지 않고 닫혔으면 false, 열렸거나 모르는 상태 값이면 null 이다
 export type AnyPr = Pr & { open: boolean; merged: boolean | null; url: string; rollup: unknown; head: string; base: string }
 
 // 닫힌 PR 까지 든 내 PR 목록. 기한이 지난 작업을 알리기 전과, 머지한 PR 의 후보가 있을 때만 읽는다. 읽지 못하면 null 이다.
@@ -59,7 +61,7 @@ export type AnyPr = Pr & { open: boolean; merged: boolean | null; url: string; r
 export function allOwnPrs(repo: string, cacheKey?: string): AnyPr[] | null {
   const got = jsonResult<unknown>(
     github().pulls.list(
-      { state: "all", limit: 200, fields: "number,author,url,headRefName,headRefOid,baseRefName,body,createdAt,state,statusCheckRollup" },
+      { state: "all", limit: 200, fields: "number,author,url,headRefName,headRefOid,baseRefName,body,createdAt,state,mergedAt,statusCheckRollup" },
       { cwd: repo, ...(cacheKey ? { cacheKey } : {}) },
     ),
   )
@@ -81,7 +83,7 @@ export function allOwnPrs(repo: string, cacheKey?: string): AnyPr[] | null {
       createdAt: text(row.createdAt),
       url: text(row.url),
       open: row.state === "OPEN",
-      merged: row.state === "MERGED" ? true : row.state === "CLOSED" ? false : null,
+      merged: text(row.mergedAt) || row.state === "MERGED" ? true : row.state === "CLOSED" ? false : null,
       rollup: row.statusCheckRollup,
     }))
 }

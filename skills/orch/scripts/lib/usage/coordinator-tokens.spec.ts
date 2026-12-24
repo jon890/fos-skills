@@ -151,3 +151,42 @@ test("코디네이터 세션이 없으면 기록 없음이고 읽기 시간 상�
   assert.deepEqual(createCoordinatorReader().turns(checkout, T0, T0 + 3600_000), { reason: "기록 없음" })
   assert.deepEqual(createCoordinatorReader().turns(checkout, T0, T0 + 3600_000, Date.now() - 1), { reason: "읽는 중" })
 })
+
+test("Codex 누적값이 세션 도중 0 으로 돌아가도 그 뒤 턴을 센다", () => {
+  const day = join(dir, "home", ".codex", "sessions", "2026", "12", "10")
+  mkdirSync(day, { recursive: true })
+  const count = (min: number, input: number, cached: number, output: number) =>
+    JSON.stringify({ type: "event_msg", timestamp: at(min), payload: { info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } } } })
+  writeFileSync(
+    join(day, "rollout-a.jsonl"),
+    [
+      JSON.stringify({ type: "session_meta", payload: { cwd: checkout } }),
+      JSON.stringify({ type: "response_item", payload: { type: "function_call", arguments: '{"cmd":"orca orchestration check"}' } }),
+      count(1, 1000, 600, 100),
+      count(2, 0, 0, 0),
+      count(3, 50, 20, 5),
+      count(4, 150, 60, 15),
+    ].join("\n") + "\n",
+  )
+  const got = createCoordinatorReader().turns(checkout, T0, T0 + 3600_000)
+  assert.ok("turns" in got)
+  assert.deepEqual(
+    got.turns.map((turn) => [turn.tokens.input, turn.tokens.output, turn.tokens.cache_read]),
+    [
+      [400, 100, 600],
+      [30, 5, 20],
+      [60, 10, 40],
+    ],
+  )
+})
+
+test("Claude Code 가 지어낸 <synthetic> 응답은 모델의 턴으로 세지 않는다", () => {
+  const synthetic = assistant("s1", 2, 0).replace("claude-opus-5-5", "<synthetic>")
+  writeFileSync(join(claudeProject(), "coord.jsonl"), [assistant("m1", 1, 100, "orca orchestration check"), synthetic].join("\n") + "\n")
+  const got = createCoordinatorReader().turns(checkout, T0, T0 + 3600_000)
+  assert.ok("turns" in got)
+  assert.deepEqual(
+    got.turns.map((turn) => turn.model),
+    ["claude-opus-5-5"],
+  )
+})

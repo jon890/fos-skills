@@ -8,6 +8,7 @@ import { test } from "node:test"
 import { main as markBoard } from "../../../../extensions/work-board/bin/board.ts"
 import { main as entry } from "../../bin/orch.ts"
 import { repo, file, save, item, config, inEntry } from "../../tests/helpers/board-edit-world.ts"
+import { boardWriteSeam } from "../lib/board/board-file.ts"
 import { nightDate } from "../lib/records/night-log.ts"
 import { linkedWorktree } from "../../tests/helpers/repo-git.ts"
 
@@ -373,4 +374,24 @@ test("orch board pr-row --move --merged 는 머지 반영을 놓친 PR 을 빈 �
   assert.equal(saved.pr, 1134)
   assert.equal(saved["merged-pr"], "1114, 1109")
   assert.equal(saved["pr-rows"][1].status, "계획 전", "앞 줄이 머지돼 2번 줄의 기다림이 풀린다")
+})
+
+test("worker-dismiss 가 읽은 뒤 같은 워크트리에 새 worker 가 붙었으면 작업 중 줄을 끝남으로 바꾸지 않고 거절한다", async () => {
+  const row = { role: "impl", dispatch: "d-old", worktree: "w-a", branch: "feat/a", pr: null, status: "lost", at: "2026-11-23T10:00:00+09:00", endedAt: "2026-11-23T11:00:00+09:00" }
+  save([item({ worktree: "w-a", workers: [row] })])
+  const relaunched = { ...row, dispatch: "d-new", status: "working", at: "2026-11-23T12:00:00+09:00", endedAt: null }
+  boardWriteSeam.before = () => {
+    delete boardWriteSeam.before
+    save([item({ worktree: "w-a", workers: [relaunched] })])
+  }
+  let got
+  try {
+    got = await orch(["worker-dismiss", "x", "w-a"])
+  } finally {
+    delete boardWriteSeam.before
+  }
+  assert.equal(got.code, 1, JSON.stringify(got))
+  assert.match(got.out, /^BOARD-DISMISS-REFUSED x: w-a 줄은 끊김이 아니다\(working\)/)
+  const saved = JSON.parse(readFileSync(file, "utf8")).items[0]
+  assert.deepEqual([saved.workers, saved.worktree], [[relaunched], "w-a"])
 })

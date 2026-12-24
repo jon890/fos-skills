@@ -25,6 +25,8 @@ function world(t: TestContext) {
   const w = {
     dir,
     git,
+    // .gitattributes 에서 -diff 를 준 파일. 가짜는 이 속성을 다루지 않아 패치의 줄 자리에 실제 git 의 답을 넣는다
+    noDiff: "",
     // 값이 null 이면 지운다
     commit(files: Record<string, string | null>, message = "작업"): string {
       for (const [file, text] of Object.entries(files)) {
@@ -46,7 +48,7 @@ function world(t: TestContext) {
       git("checkout", "-q", "feat")
     },
     merge: (branch = "main") => git("merge", "-q", "--no-ff", "-m", `${branch} 을 합친다`, branch),
-    // 양쪽이 고친 파일도 합치는 깨끗한 병합. 가짜의 merge 는 그런 파일을 다루지 않아 merge-tree 가 낸 트리로 커밋한다
+    // 양쪽이 고친 파일도 합치는 깨끗한 병합. 판정이 보는 merge-tree 의 트리를 그대로 커밋한다
     mergeBoth(): void {
       const tree = git("merge-tree", "--write-tree", "--name-only", "--no-messages", "feat", "main")
       const merged = git("commit-tree", tree, "-p", git("rev-parse", "feat"), "-p", git("rev-parse", "main"), "-m", "main 을 합친다")
@@ -65,7 +67,9 @@ function world(t: TestContext) {
       const runner: Runner = (argv, opts = {}) => {
         assert.equal(argv[0], "git", "git 밖의 명령을 부르지 않는다")
         if (broken && argv.includes(broken)) return { code: 1, stdout: "", stderr: "깨졌다\n", timedOut: false }
-        return memory.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
+        const done = memory.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
+        if (!w.noDiff || !argv.includes("-U0") || !argv.includes(w.noDiff)) return done
+        return { ...done, stdout: done.stdout.replace(/^--- [^]*$/m, `Binary files a/${w.noDiff} and b/${w.noDiff} differ\n`) }
       }
       const got = withRun(runner, () => judgeVerifiedCommit({ repo: dir, head: git("rev-parse", "feat"), base, verified, carry }, (sha) => fetched.push(sha)))
       return { ...got, fetched }
@@ -586,14 +590,30 @@ describe("앞 통과를 이어 쓰는 설정", () => {
   })
 
   test("글로 비교할 수 없는 파일이 겹치면 다시 검증한다", (t) => {
-    for (const mark of ["\0", "\ufffd"]) {
+    // git 은 NUL 이 든 파일을 줄 단위로 합치지 않아 충돌로 낸다
+    for (const [mark, expected] of [
+      ["\0", /충돌하는 파일이 있다/],
+      ["\ufffd", DIFFERS],
+    ] as const) {
       const w = world(t)
       w.base({ "src/data": `1\n2\n3\n${mark}\n` })
       w.mergeBoth()
       const verified = w.commit({ "src/data": `${mark}a\n2\n3\n${mark}\n` })
       w.base({ "src/data": `1\n2\n3\n${mark}\n끝\n` })
-      w.refused(verified, DIFFERS)
+      w.refused(verified, expected)
     }
+  })
+
+  test("충돌 없이 합쳐져도 git 이 줄을 보여 주지 않는 파일(.gitattributes 의 -diff)이 겹치면 다시 검증한다", (t) => {
+    const w = world(t)
+    w.base({ "src/deps.lock": guide() })
+    w.mergeBoth()
+    const verified = w.commit({ "src/deps.lock": guide("고친 줄") })
+    w.base({ "src/deps.lock": guide("줄 1", "기준 끝 줄") })
+    w.carried(verified, ["src/deps.lock"], true)
+    // 두 패치가 모두 `Binary files` 한 줄이라 무엇이 바뀌었는지 비교할 수 없다
+    w.noDiff = "src/deps.lock"
+    w.refused(verified, DIFFERS)
   })
 
   test("줄을 비교하는 git 이 실패하면 통과로 보지 않는다", (t) => {

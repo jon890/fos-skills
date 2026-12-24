@@ -11,7 +11,7 @@
 //   board.ts worker-link <id> --worktree W --pr N   (그 줄의 pr 을 N 으로 하고 항목 pr 칸에 N 을 더한다. 한 잠금, 한 번 저장이라 둘 중 하나만 저장되지 않는다. 맞는 줄이 없으면 거절한다)
 //   --todo-steps 1=3,2=4 는 PR 없는 지시서의 「할 일」 번호와 그 단계 번호의 짝이다. worker_done 의 steps= 를 단계 번호로 옮길 때 쓴다. 주지 않으면 그대로 둔다.
 //   --stages 는 앞 PR 이 열린 채 새 브랜치로 붙은 후속 줄의 머지 단계 번호(merge=M, 옛 항목은 pr=N,merge=M)다. 같은 줄을 다시 쓸 때 주지 않으면 그대로 둔다.
-//   대표 칸은 가장 최근의 작업 중 구현·후속 줄이다. 리뷰·검증 줄은 대표가 되지 않는다. 줄 필드는 docs/data-schema.md 를 따른다.
+//   대표 칸은 가장 최근의 작업 중 구현·후속 줄이다. 리뷰·검증 줄은 대표가 되지 않는다. 줄 필드는 modules/work-board/board.schema.ts 의 Worker 가 정한다.
 //   board.ts set <id> [<status>] [--title T] [--owner O] [--pr P] [--next N] [--worktree W] [--branch B] [--task URL] [--task-ref REF] [--fill] [--if-task-ref REF] [--progress N/M] [--stages S] [--priority N|none] [--request-from R] [--request-to R] [--issue URL] [--claim 글] [--handoff 번호] [--detail D ...]
 //   (--issue 는 기능의 GitHub 이슈 주소, --claim 은 맡은 쪽 표시 글, --handoff 는 진행 중인 맥 사이 인계 번호다. orch board claim, handoff 가 쓴다)
 //   board.ts del <id> --if-handoff 번호 는 그 항목의 handoff 칸이 번호와 같을 때만 지운다
@@ -33,7 +33,7 @@
 //   board.ts steps <id>   (진행률을 세는 단계 줄을 JSON 목록 [{"number", "done", "text"}] 으로 낸다. 보드를 고치지 않는다)
 //     단계 밖의 줄이 있으면 stderr 에 mark 번호와 함께 낸다. stdout 의 JSON 은 orch 가 읽어 단계를 판정하므로 그 줄을 넣지 않는다
 //   board.ts mark <id> <n> [--undo]   (n 번 줄을 끝낸 것으로 표시한다. n 은 details 다음 next 순서로 1부터 센 줄 번호이고 번호 없는 줄도 센다. 빈 줄은 세지 않는다)
-//     step 과 mark 뒤에 decide 항목의 줄이 모두 끝났으면 그 항목을 done 으로 바꾼다. --undo 는 status 를 바꾸지 않는다
+//     step 과 mark 뒤에 decide 항목의 줄이 모두 끝났으면 그 항목을 done 으로 바꾼다. 머지되지 않은 PR 줄이 있으면 doing 으로 바꾼다. --undo 는 status 를 바꾸지 않는다
 //   board.ts del <id>
 //   board.ts clear-done <id> | clear-done --all [--except ID,ID]   (끝난 단계 줄을 지우고 남은 단계를 1번부터 다시 매긴다. 진행률은 0/<남은 수> 가 된다)
 //     stages 칸과 worker 줄의 stages 는 새 번호로 바꾸고, 지운 단계를 가리키던 짝은 뺀다. 짝이 모두 빠지면 칸을 지운다
@@ -94,7 +94,7 @@
 //   clear-done 은 단계 번호를 새 번호로 바꾸고 지운 단계의 정의는 뺀다. undo 가 check 반영을 되돌리면 다시 연 단계의 정의를 지운다.
 //   결과 JSON: {"check": {"id", "step", "run", "expect", "pr", "attachedAt", "body"}} 이나 {"check": {"id", "step", "cleared": true}}.
 //
-// PR 줄: 설계의 「PR 나눔」 표가 머지된 기능 항목은 pr-rows 칸에 PR 마다 줄 하나를 둔다. 규칙은 modules/work-board/pr-rows.ts 와
+// PR 줄: 설계의 「PR 나눔」 표가 머지된 기능 항목은 pr-rows 칸에 PR 마다 줄 하나를 둔다. 줄의 형식은 modules/work-board/board.schema.ts 의 PrRow 가, 규칙은 modules/work-board/pr-rows.ts 와
 //   docs/features/board/board-feature-pr-rows/design.md 가 소유한다. 줄이 생긴 항목은 구현 이후 자동 단계 줄(기능 implementation, verify, docs-consolidate)을
 //   steps 와 진행률에서 빼고 PR 줄을 진행률에 더한다(머지된 줄 수/전체 줄 수). clear-done 은 이런 항목을 건너뛴다.
 //   단 PR 줄이 모두 머지된 뒤 끝나지 않은 기능 verify, docs-consolidate 줄은 다시 세어, 마지막 PR 머지가 항목을 done 으로 만들지 않는다.
@@ -220,7 +220,7 @@ const HELP = `${USAGE}
   board.ts step-check <id> <번호> --run <명령> --expect <글> --pr <N>   (배포 뒤 확인을 단계에 붙인다. 같은 단계의 앞 정의를 바꾼다)
   board.ts step-check <id> <번호> --clear   (그 단계의 확인을 뗀다)
   쓰기 명령의 --auto <merge|link|check>:<PR> 는 그 반영을 항목의 auto-undo 에 기록하고, --auto-extend 는 1시간 안의 같은 반영에 더한다
-  대표 칸은 가장 최근의 작업 중 구현·후속 줄이다. 리뷰·검증 줄은 대표가 되지 않는다. 줄 필드는 docs/data-schema.md 를 따른다.
+  대표 칸은 가장 최근의 작업 중 구현·후속 줄이다. 리뷰·검증 줄은 대표가 되지 않는다. 줄 필드는 modules/work-board/board.schema.ts 의 Worker 가 정한다.
   board.ts step-edit <id> <번호> <글> [--event "PR 사건"]
   board.ts step-add <id> <글> [--event "PR 사건"]
   board.ts step-mark <id> <번호> <auto|ask|wait|plain> [<조건>]
@@ -252,7 +252,7 @@ const HELP = `${USAGE}
   board.ts steps <id>   (진행률을 세는 단계 줄을 JSON 목록 [{"number", "done", "text"}] 으로 낸다. 보드를 고치지 않는다)
     단계 밖의 줄이 있으면 stderr 에 mark 번호와 함께 낸다
   board.ts mark <id> <n> [--undo]   (n 번 줄을 끝낸 것으로 표시한다. n 은 details 다음 next 순서로 1부터 센 줄 번호이고 번호 없는 줄도 센다. 빈 줄은 세지 않는다)
-    step 과 mark 뒤에 decide 항목의 줄이 모두 끝났으면 그 항목을 done 으로 바꾼다. --undo 는 status 를 바꾸지 않는다
+    step 과 mark 뒤에 decide 항목의 줄이 모두 끝났으면 그 항목을 done 으로 바꾼다. 머지되지 않은 PR 줄이 있으면 doing 으로 바꾼다. --undo 는 status 를 바꾸지 않는다
   board.ts del <id> [--exact] | del-done <id> | del-done --all (엄격한 지우기는 결과와 사본을 남긴다)
   board.ts clear-done <id> | clear-done --all [--except ID,ID] (끝난 단계 줄을 지우고 남은 단계를 1번부터 다시 매긴다. stages 도 새 번호로 바꾸고 사본을 남긴다)
   board.ts list   (항목마다 진행률 「n/m (p%)」 를 붙이고, 그 아래에 details 와 next 의 줄을 mark 번호와 끝냄 표시 ✓ 와 함께 낸다)
@@ -455,11 +455,13 @@ function parse(argv: string[]): Args | "help" {
         ? 5
         : ["detail-edit", "step-edit", "get"].includes(positionals[0])
           ? 4
-          : ["item", "items", "del-done", "clear-done"].includes(positionals[0]) || (positionals[0] === "del" && values.exact)
+          : ["item", "items", "del", "del-done", "clear-done"].includes(positionals[0])
             ? 2
             : 3
   if (positionals.length > limit) throw new Error(`모르는 인자: ${positionals.slice(limit).join(" ")}`)
   const [cmd, id, status, text, condition] = positionals
+  // 스크립트의 빈 변수가 홈의 보드를 고치거나 지우지 않게 한다
+  if (values.file === "") throw new Error("--file 이 비었다")
   if (!COMMANDS.includes(cmd)) throw new Error(`cmd 는 ${COMMANDS.join(", ")} 중 하나다: ${cmd}`)
   if (values.priority !== undefined && cmd !== "set") throw new Error("--priority 는 set 에만 쓴다")
   if ((values.fill !== undefined || values["if-task-ref"] !== undefined) && cmd !== "set") throw new Error("--fill, --if-task-ref 는 set 에만 쓴다")
@@ -758,7 +760,7 @@ function read(a: Args, board: Board, io: BoardIo): number {
           index += 1
           const number = key === source ? parseStep(line)?.[0] : undefined
           const check = number === undefined ? undefined : checks.find((one) => one.step === number)
-          io.stdout(check ? lineText(index, line).replace(/\n$/, `${checkMark(check)}\n`) : lineText(index, line))
+          io.stdout(check ? lineText(index, line).replace(/\n$/, () => `${checkMark(check)}\n`) : lineText(index, line))
         }
       }
       // PR 줄은 mark 번호 없이 화면과 같은 글로 낸다. 머지된 줄이 둘 이상이면 한 줄로 묶는다

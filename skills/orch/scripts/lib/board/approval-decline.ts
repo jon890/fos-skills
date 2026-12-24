@@ -1,7 +1,7 @@
 // 카드를 올린 Run의 코디네이터가 거절을 확인하고 확인된 범위만 마무리한다.
 import { declineClosesItem, find, hasHandledDecline, itemFingerprint, uniqueStep, type BoardOp } from "../../../../../modules/work-board/ops.ts"
 import { readBoardOrEmpty } from "../../../../../modules/work-board/store.ts"
-import { isDeclined, KEEP_DAYS, latest, type Approval } from "../../core/approvals.ts"
+import { isDeclined, isPending, KEEP_DAYS, latest, type Approval } from "../../core/approvals.ts"
 import { callerRun, readRebindRun } from "../coordinator/main-guard.ts"
 import { readApprovals, readDeclineSignal, signalWorkers, updateApprovals } from "./approvals.ts"
 import { boardPath, writeBoard } from "./board-file.ts"
@@ -92,7 +92,8 @@ export async function checkDecline(repo: string, request: DeclineRequest) {
         closeItem: request.closeItem,
         retainMs: RETAIN_MS,
       }
-      const otherOpen = file.entries.some((card) => card.item === current.item && card.state === "open")
+      // 승인했지만 쓰지 않은 카드와 고치기로 한 카드도 남은 일이다. 같은 id 로 다시 올리면 옛 버전이 그 상태로 남으므로 최신 버전만 본다
+      const otherOpen = file.entries.some((card) => card.item === current.item && isPending(card) && latest(file, card.id) === card)
       const applied = writeBoard(board, (snapshot) => {
         const item = find(snapshot, op.id)
         if (item && !hasHandledDecline(item, op, now) && otherOpen && declineClosesItem(item, op)) {

@@ -563,13 +563,14 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
     assert.equal(closed.local(), undefined)
 
     const holder = new Queue(join(tmp, "machine", "heavy-slot"), 1, { pid: 900_999_205, alive: () => true, mode: "machine", slotMax: 4, lock: mem.lock })
-    const opened = launch(["--", "./check.sh"], { ...MACHINE, ORCH_CAPACITY_FORCE: "memory" }, { remote: answers(REFUSED, PASSED), deps: { remoteRetryMs: 100 } })
+    // 첫 거절 뒤 맥 자리를 여는 동안 재시도가 먼저 나가지 않게 간격을 넉넉히 둔다. 느린 CI 에서 100ms 안에 열지 못했다
+    const opened = launch(["--", "./check.sh"], { ...MACHINE, ORCH_CAPACITY_FORCE: "memory" }, { remote: answers(REFUSED, PASSED), deps: { remoteRetryMs: 1_000 } })
     const open = await during(opened, async () => {
       await until(() => /다시 시도한다/.test(opened.stderr()), "첫 거절")
       await holder.register(true, 1)
       process.env.ORCH_CAPACITY_FORCE = "open"
       assert.equal((await holder.claimMachine(true)).ok, true)
-      await new Promise((resolve) => setTimeout(resolve, 250))
+      await new Promise((resolve) => setTimeout(resolve, 1_200))
       assert.equal(opened.sent.length, 1, "맥이 열려 있으면 다시 보내지 않는다")
       await holder.cleanup()
     })
