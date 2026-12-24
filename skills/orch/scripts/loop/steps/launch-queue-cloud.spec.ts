@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
 import { accountList } from "../../../tests/fixtures/cloud-accounts.ts"
 import { claimMarker, ME } from "../../../tests/helpers/claims-data.ts"
 import { POLICY } from "../../../tests/fixtures/multi-mac.ts"
@@ -18,6 +19,7 @@ import { writeRecord } from "../../lib/distribution/handoff-records.ts"
 import { pathOf } from "../../lib/paths.ts"
 import { saveText } from "../../lib/fs.ts"
 import { admitLaunch, deferLaunch, editLaunchWaits, handToMac, keepOffCloud, launchWaits, queueCloudFirst, REPLAY_ID, type LaunchRequest, type LaunchWait } from "../../lib/launch/launch-queue.ts"
+import { recordLaunch } from "../../lib/launch/launched.ts"
 import { retryLine } from "../../lib/launch/launch-retry.ts"
 import { liveSpecPaths } from "../../lib/spec/spec.ts"
 import { ownMark } from "../../lib/spec/common-document.ts"
@@ -1337,4 +1339,81 @@ test("클라우드에서만 시작하는 지시서의 worker 를 이어 띄우�
     /맥에서 이어 띄우지 않는다.*`cloud` 줄을 지운다/,
   )
   assert.deepEqual(waiting(), [])
+})
+
+// ---- 열린 PR 상한 ----
+
+const prLimit = (limit: number, ...branches: string[]) => {
+  world.config({ cloud: { enabled: true }, pipeline: { max_open_prs: limit } })
+  open(...branches)
+}
+const open = (...branches: string[]) => {
+  world.github = memoryOf({
+    state: {
+      user: "octo",
+      prs: prsState(branches.map((branch, at) => ({ number: at + 1, author: { login: "octo" }, url: `https://github.com/octo/app/pull/${at + 1}`, headRefName: branch, state: "OPEN" }))),
+    },
+  })
+}
+
+test("상한에 걸린 클라우드 작업은 맥으로 넘기지 않고 기다리다가, PR 이 줄면 등록한 순서로 클라우드에서 시작한다", async () => {
+  prLimit(2, "feat/x", "feat/y")
+  await queue(world.repo, wait("a", { newWork: "pr", cloudFirst: true }), wait("b", { newWork: "pr", cloudFirst: true }))
+  await tick()
+  assert.deepEqual([started, replayed, waiting()], [[], [], ["a", "b"]])
+  assert.deepEqual(
+    launchWaits(world.repo).map((row) => [row.prHold, row.cloudFirst, row.cloudBlocked]),
+    [
+      ["열린 PR 2개, 상한 2개", true, undefined],
+      ["열린 PR 2개, 상한 2개", true, undefined],
+    ],
+  )
+  open("feat/x")
+  await tick()
+  assert.deepEqual([started.map((input) => input.id), replayed, waiting()], [["a"], [], ["b"]])
+  assert.equal(launchWaits(world.repo)[0].prHold, "열린 PR 1개, 시작했지만 PR 이 없는 작업 1개, 상한 2개")
+  open("feat/x", "feat/a")
+  await tick()
+  assert.deepEqual(
+    started.map((input) => input.id),
+    ["a"],
+    "a 가 PR 을 열어도 자리는 늘지 않는다",
+  )
+  open("feat/a")
+  await tick()
+  assert.deepEqual([started.map((input) => input.id), waiting()], [["a", "b"], []])
+})
+
+test("상한에 걸린 앞 작업이 있어도 이유를 적어 넘긴 작업과 새 작업이 아닌 항목은 클라우드에서 시작한다", async () => {
+  prLimit(1, "feat/x")
+  await queue(world.repo, wait("a", { newWork: "pr", cloudFirst: true }), wait("b", { newWork: "pr", openPrAck: "급한 수정", cloudFirst: true }), wait("c", { cloudFirst: true }))
+  await tick()
+  assert.deepEqual([started.map((input) => input.id), waiting()], [["b", "c"], ["a"]])
+})
+
+test("클라우드에서만 시작하는 작업도 상한에 걸리면 기다리고 PR 이 줄면 시작한다", async () => {
+  prLimit(1, "feat/x")
+  const spec = cloudSpec(world.repo, "a", { lines: ["cloud: only"] })
+  await queue(world.repo, wait("a", { spec, newWork: "pr", cloudOnly: true }))
+  await tick()
+  assert.deepEqual([started, waiting(), launchWaits(world.repo)[0].prHold], [[], ["a"], "열린 PR 1개, 상한 1개"])
+  open()
+  await tick()
+  assert.deepEqual([started.length, waiting()], [1, []])
+})
+
+test("클라우드가 자리를 잡으려는 사이 맥이 마지막 자리로 시작하면 클라우드에서는 시작하지 않는다", async () => {
+  prLimit(1)
+  await queue(world.repo, wait("a", { newWork: "pr", cloudFirst: true }))
+  const answers = world.extra!
+  let mac = 0
+  world.extra = (argv, opts) => {
+    // 복사본을 읽는 시점은 첫 확인과 자리 잡기 사이다
+    if (argv.includes("ls-files") && mac++ === 0) recordLaunch(world.repo, { dispatch: "ctx_mac", worktree: join(world.root, "b"), branch: "feat/b", spec: null })
+    return answers(argv, opts)
+  }
+  await tick()
+  assert.ok(mac > 0, "확인하는 사이에 맥이 시작했다")
+  assert.deepEqual([started, waiting()], [[], ["a"]])
+  assert.equal(launchWaits(world.repo)[0].prHold, "열린 PR 0개, 시작했지만 PR 이 없는 작업 1개, 상한 1개")
 })

@@ -4,7 +4,7 @@
 // 코디네이터가 띄운 터미널도 사람 터미널로 보고 워크트리를 남겼다. 띄운 쪽이 기록을 남기면 sweep 이 그 기록으로 구분한다.
 //
 // 위치: <orch 루트>/state/launched-workers/<dispatch>.json. dispatch 마다 파일 하나라 병렬로 띄워도 서로 덮지 않는다.
-// 내용: { dispatch, task, terminal, worktree, branch, run, spec, lint_ack, agent, model, effort, effective, experiment }. worktree 밖은 모르면 null 이거나 없다. spec 은 그 dispatch 에 준 지시서의 절대경로다.
+// 내용: { dispatch, task, terminal, worktree, branch, run, spec, lint_ack, opens_pr, open_pr_ack, agent, model, effort, effective, experiment }. worktree 밖은 모르면 null 이거나 없다. spec 은 그 dispatch 에 준 지시서의 절대경로다.
 // agent, model, effort 는 launch-worker 와 worker resume 이 공통으로 적는다. Orca 가 그 dispatch 의 실행 설정을 모르므로
 // 다음 resume 이 이 값으로 같은 에이전트를 다시 띄운다.
 // branch 는 워크트리와 지시서가 정리된 뒤에도 질문의 PR 종료를 확인할 때 쓴다. 옛 기록에는 없을 수 있다.
@@ -70,6 +70,10 @@ export type Launch = {
   not_main?: string | null
   // PR 준비 보고를 요구하지 않는 dispatch. --no-pr, 리뷰 행, 머지하지 않는 지시서에서 정한다.
   completion?: "none" | null
+  // PR 을 여는 작업인지. 열린 PR 상한이 시작한 작업을 셀 때 쓴다(lib/launch/launch-queue.ts 의 opensPr). 옛 기록에는 없다
+  opens_pr?: boolean
+  // 열린 PR 상한을 --open-pr-ack 으로 넘긴 이유
+  open_pr_ack?: string
   branch?: string | null
   // 띄울 때 준 --base. spec-lint 가 이 worker 가 고친 파일을 셀 때 쓴다. 주지 않았거나 옛 기록이면 없다
   base?: string
@@ -179,6 +183,8 @@ export function readLaunch(repo: string, dispatch: string): Launch | null {
       ...(typeof v.not_main === "string" ? { not_main: v.not_main } : {}),
       ...(typeof v.work_id === "string" ? { work_id: v.work_id } : {}),
       ...(typeof v.verification === "string" && v.verification ? { verification: v.verification } : {}),
+      ...(typeof v.opens_pr === "boolean" ? { opens_pr: v.opens_pr } : {}),
+      ...(typeof v.open_pr_ack === "string" && v.open_pr_ack ? { open_pr_ack: v.open_pr_ack } : {}),
       ...(typeof v.base === "string" && v.base ? { base: v.base } : {}),
       ...(typeof v.base_commit === "string" && v.base_commit ? { base_commit: v.base_commit } : {}),
       ...resumedOf(v.resumed),

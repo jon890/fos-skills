@@ -1131,6 +1131,7 @@ describe("띄우기", () => {
       assert.match(work_id, /^[a-f0-9-]{36}$/)
       assert.equal(launchHistory(worktree)[0].work_id, work_id)
       assert.deepEqual(saved, {
+        opens_pr: true,
         dispatch: "ctx_1",
         task: "task_1",
         terminal: "term_w",

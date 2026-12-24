@@ -15,6 +15,7 @@ import { notifyClouds } from "../loop/steps/cloud-notices.ts"
 import { findCloudPrs } from "../loop/steps/cloud-prs.ts"
 import { context, initialState, stepContext } from "../loop/steps/context.ts"
 import { checkLaunchQueue } from "../loop/steps/launch-queue.ts"
+import { main as waitCommand } from "./launch-wait.ts"
 import { readOpenPrs } from "../loop/steps/prs.ts"
 import type { CiEntry } from "../loop/steps/shared.ts"
 
@@ -128,4 +129,26 @@ test("요청한 Run 이 아직 등록돼 있으면 결과를 그 Run 에 알린�
 test("등록에서 빠진 Run 의 오래 기다린 요청도 지금 메인에 알린다", async () => {
   await queue(["run_new"], "run_new", { registeredAt: Date.now() - WAIT_NOTICE_MS - 1000, notifiedAt: null })
   assert.deepEqual(target(), [["LAUNCH-WAIT-LONG", "run_new"]])
+})
+
+test("상한에 걸려 오래 기다린 작업은 대기 목록과 30분 알림에서 열린 PR 수와 상한을 보인다", async (t) => {
+  world.config({ pipeline: { max_open_prs: 1 } })
+  world.github = memoryOf({ state: { user: "octo", prs: prsState([pr()]) } })
+  await world.run(async () => {
+    await editLaunchWaits(world.repo, (rows) => void rows.push(waitRow("w1", world.repo, { run: "run_a", newWork: "pr", registeredAt: Date.now() - WAIT_NOTICE_MS - 1000, notifiedAt: null })))
+    const ctx = stepContext(context(world.repo, "run_a", undefined), 1, "all")
+    const state = initialState()
+    const { errors: _errors, ...rest } = await readOpenPrs(ctx, state)
+    await checkLaunchQueue({ ...ctx, primary: "run_a" }, Object.assign(state, rest))
+  })
+  const items = JSON.parse(readFileSync(join(world.repo, ".orch/state/notice-digest", `${runKey("run_a")}.json`), "utf8")).items
+  assert.deepEqual(
+    items.map((item: { kind: string }) => item.kind),
+    ["LAUNCH-WAIT-LONG"],
+  )
+  assert.match(JSON.stringify(items[0]), /열린 PR 1개, 상한 1개\. 열린 PR 이 줄면 등록한 순서로 띄운다/)
+  const shown: string[] = []
+  t.mock.method(console, "log", (line: string) => void shown.push(line))
+  assert.equal(await world.run(() => waitCommand(["list", "--repo", world.repo])), 0)
+  assert.match(shown.join("\n"), /^w1 .*열린 PR 이 줄기를 기다림: 열린 PR 1개, 상한 1개$/m)
 })
