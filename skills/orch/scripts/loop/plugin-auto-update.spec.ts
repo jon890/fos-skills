@@ -348,12 +348,20 @@ test("자동 갱신 예정은 갱신 대상 설치본이고 루프가 확인 중
   f.add(f.home, "user", "1.0.0")
   f.add(f.profile, "project", "0.9.0", project)
   const bundle = (dir: string, version: string) => join(dir, "plugins", "cache", "fos-skills", "fos-skills", version)
-  const options = { home: f.home, profiles: f.profiles, stateDir: f.stateDir, now: 10 * UPDATE_MS }
-  const save = (fields: Record<string, unknown>) => writeFileSync(join(f.stateDir, "plugin-auto-update.json"), JSON.stringify({ version: "1.1.0", checkedAt: options.now, results: [], ...fields }))
+  let running = true
+  const options = { home: f.home, profiles: f.profiles, stateDir: f.stateDir, now: 10 * UPDATE_MS, isLoop: () => running }
+  const save = (fields: Record<string, unknown>) =>
+    writeFileSync(join(f.stateDir, "plugin-auto-update.json"), JSON.stringify({ version: "1.1.0", checkedAt: options.now, loopPid: 1, results: [], ...fields }))
 
   assert.equal(willSelfUpdate(bundle(f.home, "1.0.0"), false, options), false, "기록도 루프도 없으면 갱신되지 않는다")
   assert.equal(willSelfUpdate(bundle(f.home, "1.0.0"), true, options), true, "갱신 기록 전이라도 루프가 있으면 갱신한다")
   assert.equal(willSelfUpdate(join(f.root, "checkout"), true, options), false, "갱신 대상이 아닌 폴더는 갱신되지 않는다")
+
+  save({})
+  assert.equal(willSelfUpdate(bundle(f.home, "1.0.0"), false, options), true, "다른 저장소의 루프가 확인 중이면 갱신한다")
+  running = false
+  assert.equal(willSelfUpdate(bundle(f.home, "1.0.0"), false, options), false, "기록이 새것이어도 그 루프가 멈췄으면 갱신되지 않는다")
+  running = true
 
   save({ checkedAt: options.now - 2 * UPDATE_MS })
   assert.equal(willSelfUpdate(bundle(f.home, "1.0.0"), false, options), false, "확인이 끊긴 지 두 주기면 루프가 없는 것이다")
@@ -380,6 +388,7 @@ test("main 버전 읽기가 잇따라 실패한 횟수를 기록하고 읽으면
   const options = { home: f.home, profiles: f.profiles, stateDir: f.stateDir, repository: "https://github.com/jon890/fos-skills", exec }
   await assert.rejects(updatePlugins({ ...options, now: UPDATE_MS }))
   assert.equal(readUpdateReport(f.stateDir)?.mainFailures, 1)
+  assert.equal(readUpdateReport(f.stateDir)?.loopPid, process.pid, "기록을 쓴 루프를 남긴다")
   await assert.rejects(updatePlugins({ ...options, now: 2 * UPDATE_MS }))
   assert.equal(readUpdateReport(f.stateDir)?.mainFailures, 2)
   offline = false

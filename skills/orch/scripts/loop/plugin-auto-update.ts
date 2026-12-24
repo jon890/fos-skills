@@ -16,8 +16,9 @@
 //     결과는 report.prune 에 남겨 updateSummary 가 갱신 결과 줄 옆에 한 줄로 보인다. 판정이나 삭제가 실패해도 results 는 바꾸지 않는다.
 // 갱신 예정(willSelfUpdate): orch doctor 가 낡은 설치본을 사용자에게 알릴지 정할 때 쓴다. 아래를 모두 채워야 참이다.
 //     설치본이 갱신 대상(updateTargets)에 있다. 다른 플러그인과 대상 밖 설정 폴더의 설치본은 아니다.
-//     갱신이 돌고 있다. 결과 기록의 checkedAt 이 확인 주기의 두 배 안이거나, 부르는 쪽 저장소에 갱신을 켠 상주 루프가 있다.
-//         결과 기록은 머신 공용이라 다른 저장소의 루프가 갱신해도 참이다.
+//     갱신이 돌고 있다. 부르는 쪽 저장소에 갱신을 켠 상주 루프가 있거나, 결과 기록의 checkedAt 이 확인 주기의 두 배 안이고
+//         그 기록을 쓴 루프(loopPid)가 아직 살아 있다. 결과 기록은 머신 공용이라 다른 저장소의 루프가 갱신해도 참이다.
+//         루프를 모두 멈추면 기록이 새것이어도 거짓이다.
 //     마지막 확인에서 그 설치본의 갱신이 실패하지 않았고, main 버전 읽기가 두 번 잇따라 실패하지 않았다(mainFailures).
 import { randomUUID } from "node:crypto"
 import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, statSync, unlinkSync, writeSync } from "node:fs"
@@ -40,7 +41,16 @@ const MARKETPLACE = PLUGIN.split("@")[1]
 type Entry = { scope?: unknown; projectPath?: unknown; installPath?: unknown; version?: unknown }
 export type UpdateResult = { configDir: string; scope: string; projectPath?: string; oldVersion: string; result: "success" | "failed" | "skipped"; reason?: string }
 export type PruneReport = PruneSummary | { error: string }
-export type UpdateReport = { version: string; checkedAt: number; results: UpdateResult[]; failureNotified?: string; notifyFailure?: boolean; prune?: PruneReport; mainFailures?: number }
+export type UpdateReport = {
+  version: string
+  checkedAt: number
+  results: UpdateResult[]
+  failureNotified?: string
+  notifyFailure?: boolean
+  prune?: PruneReport
+  mainFailures?: number
+  loopPid?: number
+}
 type Exec = (argv: string[], options?: RunOptions) => Promise<RunResult>
 // 갱신한 설정 폴더들의 plugins 폴더를 받아 옛 버전 폴더를 지운다. retiredFile 은 버전이 설치 기록에서 빠진 시각을 남기는 파일이고,
 // installedBefore 는 갱신 직전 설치 기록이 가리키던 폴더다. 쓰는 버전을 확인하지 못하면 던진다
@@ -150,8 +160,19 @@ const projectOf = (entry: Entry): string | undefined => (typeof entry.projectPat
 
 const defaultHome = (): string => process.env.ORCH_PLUGIN_UPDATE_HOME ?? join(homedir(), ".claude")
 
+// pid 가 살아 있는 상주 루프 프로세스인지. pid 가 다른 프로세스에 다시 쓰인 것은 명령줄로 거른다. 읽지 못하면 아니라고 본다
+function loopRunning(pid: number): boolean {
+  try {
+    return identity(pid)?.includes("orch-loop") ?? false
+  } catch {
+    return false
+  }
+}
+
+type Judge = Pick<Options, "home" | "profiles" | "stateDir" | "now"> & { isLoop?: (pid: number) => boolean }
+
 // 머리 주석의 「갱신 예정」. loopHere 는 부르는 쪽 저장소에 갱신을 켠 상주 루프가 있는지다
-export function willSelfUpdate(bundle: string, loopHere: boolean, options: Pick<Options, "home" | "profiles" | "stateDir" | "now"> = {}): boolean {
+export function willSelfUpdate(bundle: string, loopHere: boolean, options: Judge = {}): boolean {
   const target = canonical(bundle)
   const mine = updateTargets(options.home ?? defaultHome(), options.profiles ?? profilesRoot()).filter(({ entry }) => canonical(entry.installPath) === target)
   if (mine.length === 0) return false
@@ -161,7 +182,10 @@ export function willSelfUpdate(bundle: string, loopHere: boolean, options: Pick<
   const failed = report.results.some(
     (row) => row.result === "failed" && mine.some(({ configDir, entry }) => row.configDir === configDir && row.scope === entry.scope && row.projectPath === projectOf(entry)),
   )
-  return !failed && (loopHere || (options.now ?? Date.now()) - report.checkedAt < 2 * UPDATE_MS)
+  if (failed) return false
+  if (loopHere) return true
+  const fresh = (options.now ?? Date.now()) - report.checkedAt < 2 * UPDATE_MS
+  return fresh && report.loopPid !== undefined && (options.isLoop ?? loopRunning)(report.loopPid)
 }
 
 function installedVersion(entry: Entry): string {
@@ -303,7 +327,7 @@ export async function updatePlugins(options: Options = {}): Promise<UpdateReport
       version = await mainVersion(repository, exec)
     } catch (e) {
       const mainFailures = (previous?.mainFailures ?? 0) + 1
-      saveReport(stateDir, { version: previous?.version ?? "", checkedAt: now, results: previous?.results ?? [], failureNotified: previous?.failureNotified, mainFailures })
+      saveReport(stateDir, { version: previous?.version ?? "", checkedAt: now, results: previous?.results ?? [], failureNotified: previous?.failureNotified, mainFailures, loopPid: process.pid })
       throw e
     }
     const results: UpdateResult[] = []
@@ -363,6 +387,7 @@ export async function updatePlugins(options: Options = {}): Promise<UpdateReport
     const report: UpdateReport = {
       version,
       checkedAt: now,
+      loopPid: process.pid,
       results,
       failureNotified: notifyFailure ? version : previous?.failureNotified,
       ...(notifyFailure ? { notifyFailure: true } : {}),

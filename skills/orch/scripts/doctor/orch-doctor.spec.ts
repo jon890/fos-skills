@@ -476,7 +476,14 @@ describe("설치본 판정", () => {
   }
 
   function updateReport(stateDir: string, fields: Record<string, unknown> = {}): void {
-    write(join(stateDir, "plugin-auto-update.json"), JSON.stringify({ version: "3.23.0", checkedAt: Date.now(), results: [], ...fields }))
+    write(join(stateDir, "plugin-auto-update.json"), JSON.stringify({ version: "3.23.0", checkedAt: Date.now(), loopPid: process.pid, results: [], ...fields }))
+  }
+
+  // 갱신 기록을 쓴 pid 의 명령줄. ps 가 이 줄을 낸다
+  function writerCommand(command: string): NodeJS.ProcessEnv {
+    const file = join(tmp, "writer-ps.txt")
+    write(file, `Thu Dec 24 09:00:00 2026 ${command}\n`)
+    return { FAKE_PS: file }
   }
 
   function residentLoop(): void {
@@ -499,10 +506,16 @@ describe("설치본 판정", () => {
     assert.match(r.stdout, /^ {2}claude plugin update fos-skills@fos-skills$/m)
   }
 
-  test("상주 루프가 방금 갱신을 확인한 fos-skills 설치본이 낡으면 갱신 명령 없이 통과한다", async () => {
+  test("다른 저장소의 상주 루프가 방금 갱신을 확인한 fos-skills 설치본이 낡으면 갱신 명령 없이 통과한다", async () => {
     const f = staleFosSkills()
     updateReport(f.stateDir)
-    assertAutoUpdate(await stale(f.env))
+    assertAutoUpdate(await stale({ ...f.env, ...writerCommand("node /x/orch-loop.ts --foreground --repo /r") }))
+  })
+
+  test("갱신 확인 기록이 새것이어도 그 루프가 멈췄으면 갱신 명령을 사용자에게 보인다", async () => {
+    const f = staleFosSkills()
+    updateReport(f.stateDir)
+    assertTellUser(await stale({ ...f.env, ...writerCommand("/bin/zsh") }))
   })
 
   test("갱신 기록이 아직 없어도 이 저장소의 상주 루프가 살아 있으면 갱신 명령 없이 통과한다", async () => {
@@ -515,7 +528,7 @@ describe("설치본 판정", () => {
     const f = staleFosSkills()
     assertTellUser(await stale(f.env))
     updateReport(f.stateDir, { checkedAt: Date.now() - 2 * 60 * 60 * 1000 })
-    assertTellUser(await stale(f.env))
+    assertTellUser(await stale({ ...f.env, ...writerCommand("node /x/orch-loop.ts --foreground --repo /r") }))
   })
 
   test("plugin.auto_update 를 끈 저장소는 루프가 살아 있어도 갱신 명령을 사용자에게 보인다", async () => {
