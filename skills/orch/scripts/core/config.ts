@@ -100,7 +100,7 @@ export const HOOK_EVENT_NAMES: readonly string[] = [
 ]
 
 // cleanup 절의 아는 키. 키 정의 표(core/config-keys.ts)에서 만든다. 키를 더할 때는 그 표를 고친다.
-// handoff-cleanup.ts 의 OPTIONS 에서 옵션 이름의 하이픈을 밑줄로 바꾸고 config, help, not-main 을 뺀 것에 sweep 전용 키(SWEEP_RETENTION_KEYS)를 더한 것과 같다
+// handoff-cleanup.ts 의 OPTIONS 에서 옵션 이름의 하이픈을 밑줄로 바꾸고 config, help, not-main 을 뺀 것에 sweep 전용 키(SWEEP_RETENTION_KEYS 와 orphan)를 더한 것과 같다
 export { SWEEP_RETENTION_DAYS }
 export const SWEEP_RETENTION_KEYS = Object.keys(SWEEP_RETENTION_DAYS)
 export const CLEANUP_KEYS: readonly string[] = Object.keys(CLEANUP)

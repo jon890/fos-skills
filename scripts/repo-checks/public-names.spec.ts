@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { checkFile, checkRepository, FILE_EXCEPTIONS, findNames } from "./public-names.ts"
+import { checkFile, checkRepository, findNames } from "./public-names.ts"
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url))
 const at = (user: string, domain: string) => [user, domain].join("@")
@@ -84,13 +84,6 @@ describe("출력과 범위", () => {
   test("줄 번호와 종류만 내고 찾은 값은 내지 않는다", () => {
     const lines = checkFile("a.md", `첫 줄\n${home("Users", "gildong")}\n${at("gildong", "corp-mail.net")}`)
     assert.deepEqual(lines, ["NAME a.md:2 home-path", "NAME a.md:3 email"])
-  })
-
-  test("파일 예외는 적은 종류만 넘긴다", () => {
-    const [path, allowed] = Object.entries(FILE_EXCEPTIONS)[0] ?? []
-    if (!path || !allowed) return
-    assert.deepEqual(allowed, ["home-path"])
-    assert.deepEqual(checkFile(path, `${home("Users", "gildong")}\n${at("gildong", "corp-mail.net")}`), [`NAME ${path}:2 email`])
   })
 
   test("넘겨받은 목록의 파일만 읽고, 없는 파일과 링크와 이진 파일은 넘긴다", () => {

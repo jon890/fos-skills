@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+// 정리에서 남길 워크트리를 이유와 함께 표시한다. 표시는 git worktree lock 이라 git 도 삭제를 거부한다.
+// 다른 도구가 건 lock 도 표시로 본다. 표시한 워크트리는 루프 정리, cleanup worktree, cleanup discard 가 모두 남긴다.
+//
+// 사용법:
+//     keep-worktree.ts <경로> --reason <이유>   표시한다
+//     keep-worktree.ts --release <경로>         표시를 푼다
+//     keep-worktree.ts                          표시 목록
+//
+// 종료 코드: 0 했다, 1 못 했거나 NOT-MAIN 거절, 2 사용법 오류
+
+import { existsSync, realpathSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
+import { expandArgs } from "../lib/args.ts"
+import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { realPath } from "../lib/fs.ts"
+import { git, mainCheckout } from "../lib/git.ts"
+import { KEEP } from "../lib/help/cleanup.ts"
+import { renderHelp, usageError } from "../lib/help/format.ts"
+import { keepMarkReason, lockedWorktrees, worktrees } from "./steps/shared.ts"
+
+const OPTIONS = {
+  ...MAIN_GUARD_OPTIONS,
+  repo: { type: "string" },
+  reason: { type: "string" },
+  release: { type: "string" },
+  help: { type: "boolean", short: "h" },
+} as const
+
+const out = (line: string) => process.stdout.write(`${line}\n`)
+const err = (line: string) => process.stderr.write(`${line}\n`)
+
+export function main(argv: string[]): number {
+  let parsed
+  try {
+    parsed = parseArgs({ args: expandArgs(argv, OPTIONS), options: OPTIONS, allowPositionals: true })
+  } catch (e) {
+    err(usageError(KEEP, `keep-worktree: ${(e as Error).message}`))
+    return 2
+  }
+  const { values, positionals } = parsed
+  if (values.help) {
+    out(renderHelp(KEEP))
+    return 0
+  }
+  const release = values.release !== undefined
+  const given = release ? values.release! : positionals[0]
+  const reason = values.reason?.trim()
+  const misused =
+    positionals.length > 1 || (release && (positionals.length > 0 || reason !== undefined)) || (!release && given === undefined && reason !== undefined) || (!release && given !== undefined && !reason)
+  if (misused) {
+    err(usageError(KEEP, "keep-worktree: 표시는 경로와 --reason, 풀기는 --release <경로> 다"))
+    return 2
+  }
+  const target = given === undefined ? null : realPath(given)
+  // 폴더가 사라진 표시도 풀 수 있게, 경로에서 저장소를 찾지 못하면 --repo 나 작업 폴더를 본다
+  const from = target && existsSync(target) ? target : (values.repo ?? process.cwd())
+  const repo = mainCheckout(from)
+  const marks = lockedWorktrees(repo)
+  if (!marks) {
+    err(`keep-worktree: git worktree 목록을 읽지 못했다: ${repo}`)
+    return 1
+  }
+  if (target === null) {
+    if (!marks.size) out("남김 표시한 워크트리가 없다")
+    for (const [path, why] of marks) out(`${path}  ${why || "(이유 없음)"}`)
+    return 0
+  }
+  if (!worktrees(repo).some(([path]) => realPath(path) === target)) {
+    err(`keep-worktree: 이 저장소의 워크트리가 아니거나 주 checkout 이다: ${target}`)
+    return 1
+  }
+  const guard = guardWrite(repo, "cleanup keep", values["not-main"], { worktree: target })
+  if (guard.code !== 0) return guard.code
+  const marked = marks.get(target)
+  if (release && marked === undefined) {
+    err(`keep-worktree: 남김 표시가 없다: ${target}`)
+    return 1
+  }
+  if (!release && marked !== undefined) {
+    err(`keep-worktree: 이미 ${keepMarkReason(marked)} 이다. 이유를 바꾸려면 --release 뒤 다시 표시한다: ${target}`)
+    return 1
+  }
+  const done = git(repo, release ? ["worktree", "unlock", target] : ["worktree", "lock", "--reason", reason!, target])
+  if (done.code !== 0) {
+    err(`keep-worktree: ${done.stderr.trim()}`)
+    return 1
+  }
+  out(release ? `남김 표시를 풀었다 ${target}` : `남김 표시했다 ${target}: ${reason}`)
+  return 0
+}
+
+if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
+  process.exitCode = main(process.argv.slice(2))
+}

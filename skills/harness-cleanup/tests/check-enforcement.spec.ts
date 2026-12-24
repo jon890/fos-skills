@@ -6,6 +6,8 @@ import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
+import { main } from "../scripts/check_enforcement.ts"
+import { withSeams } from "../scripts/io.ts"
 import { Repo, type ShellCall, type ShellResult } from "./helpers.ts"
 
 // 검사 명령을 받는 가짜 /bin/sh. 부른 꼴을 확인하고, 그때의 probe 내용으로 결과를 정한다
@@ -35,6 +37,24 @@ describe("gitignore 모드", () => {
     const done = r.run("check_enforcement", [r.root, "gitignore", "open.txt"])
     assert.equal(done.code, 1)
     assert.equal(done.stdout, "대상: open.txt\n막히지 않는다 (git check-ignore 히트 없음)\n판정: gitignore 가 강제하지 않는다. 문장 지침을 남기거나 gitignore 를 고친다.\n")
+  })
+
+  test("예외 규칙이 무시를 푼 경로는 막히지 않는다고 보고 1", () => {
+    // 메모리 git 은 `!` 규칙을 다루지 않는다. 실제 git 이 `*.log` 와 `!keep.log` 에서 종료 코드 0 과 함께 내는 출력을 넣는다
+    let stdout = ""
+    const reply = Buffer.from(".gitignore:2:!keep.log\tkeep.log\n")
+    const code = withSeams(
+      {
+        write: (_fd, text) => {
+          stdout += text
+        },
+        spawn: () => ({ pid: 0, output: [], stdout: reply, stderr: Buffer.alloc(0), status: 0, signal: null }),
+      },
+      () => main([new Repo("hc-enf-").root, "gitignore", "keep.log"]),
+    )
+    assert.equal(code, 1, stdout)
+    assert.ok(stdout.includes("막히지 않는다 — 예외 규칙이 무시를 푼다: .gitignore:2:!keep.log"), stdout)
+    assert.ok(!stdout.includes("지울 수 있다"), stdout)
   })
 
   test("경로를 안 주면 사용법 오류 2", () => {
@@ -92,6 +112,23 @@ describe("lint 와 grep 모드", () => {
     assert.equal(body[28], "40")
     assert.equal(body[29], "ERR")
   })
+
+  for (const [code, why] of [
+    [127, "찾지 못하면"],
+    [126, "실행할 수 없으면"],
+  ] as const) {
+    test(`검사 명령을 ${why} 막는다고 보지 않고 2`, () => {
+      const r = new Repo("hc-enf-", true)
+      const cmd = "no-such-linter src"
+      for (const mode of ["lint", "grep"]) {
+        const done = r.run("check_enforcement", [r.root, mode, "p.txt", "x", cmd], { shell: sh(r, cmd, "p.txt", () => ({ code, stderr: "sh: no-such-linter\n" })).shell })
+        assert.equal(done.code, 2, done.stdout)
+        assert.ok(done.stdout.includes("판정: 검사 명령을 실행하지 못했다."), done.stdout)
+        assert.ok(!done.stdout.includes("지울 수 있다"), done.stdout)
+        assert.ok(!existsSync(join(r.root, "p.txt")))
+      }
+    })
+  }
 
   test("이미 있는 probe 경로는 거부하고 2", () => {
     const r = new Repo("hc-enf-", true)
@@ -163,6 +200,20 @@ describe("tools 모드", () => {
         .join(","),
       "  우회 가능: Task",
     )
+  })
+
+  test("우회 도구가 없어도 Write 나 Edit 가 남으면 막지 못한다", () => {
+    const r = new Repo("hc-enf-")
+    r.file("a.md", agent("tools: Read, Grep, Edit\n"))
+    r.file("b.md", agent("disallowedTools: Bash, Agent, Task, NotebookEdit\n"))
+    r.file("c.md", agent("disallowedTools: Bash, Agent, Task, NotebookEdit, Write, Edit, MultiEdit\n"))
+    const a = r.run("check_enforcement", [r.root, "tools", "a.md"])
+    assert.equal(a.code, 1, a.stdout)
+    assert.ok(a.stdout.includes("  수정 가능: Edit\n---\n판정: 파일을 고치는 도구가 남아 있어"), a.stdout)
+    const b = r.run("check_enforcement", [r.root, "tools", "b.md"])
+    assert.equal(b.code, 1, b.stdout)
+    assert.ok(b.stdout.includes("  수정 가능: Write\n  수정 가능: Edit\n"), b.stdout)
+    assert.equal(r.run("check_enforcement", [r.root, "tools", "c.md"]).code, 0)
   })
 
   test("한글 낱말에 붙은 도구 이름은 같은 낱말로 본다", () => {

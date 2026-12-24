@@ -84,6 +84,12 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^(?:지시서를|PR 본문을) (?:지울 것|휴지통으로 옮길 것) (\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^지시서 첨부를 휴지통으로 옮길 것 (\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^기준 브랜치를 fast-forward 할 것 (\S+)/, (m) => `WOULD-UPDATE base:${m[1]}`],
+  // 주인 없이 남은 것(--orphans). 지우지 않으므로 REMOVED 로 세지 않는다
+  [/^주인 없음 (지울 대상|지울 예정) (.*)/, (m) => `ORPHAN-${m[1] === "지울 대상" ? "DELETABLE" : "PLANNED"} ${m[2]}`],
+  [/^주인 없음 알림 대상 (.*)/, (m) => `ORPHAN-NOTIFY ${m[1]}`],
+  [/^주인 없음 남김 (.*)/, (m) => `ORPHAN-HOLD ${m[1]}`],
+  [/^주인 없음 합계 (.*)/, (m) => `ORPHAN-SUM ${m[1]}`],
+  [/^주인 없음 건너뜀: (.*)/, (m) => `ORPHAN-SKIP ${m[1]}`],
 ]
 
 export function sweepLine(line: string, ctx: SweepContext): string | null {

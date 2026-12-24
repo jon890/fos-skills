@@ -12,7 +12,7 @@
 | REQ3 | 루프의 CI 감시와 봇 리뷰 요청이 Draft PR 도 대상으로 삼는다. Draft 에서 끝나지 않은 리뷰는 머지 전 검사가 보류로 알린다. CI 워크플로는 바꾸지 않는다 |
 | REQ4 | 지시서 프론트매터에 `merge.draft`(보류 이유), `merge.ready_when`(풀 조건), 허락 `pr-ready` 를 더한다. 셋이 모두 있는 worker 만 Ready 로 바꾼다 |
 | REQ5 | 루프 최신화(`loop/steps/refresh.ts`)는 이미 Draft 를 건너뛴다. 옛 판독기를 지울 때 본문 보류 줄 확인만 지운다 |
-| REQ6 | 옛 판독기를 지우는 PR 을 머지하기 전에 fos-assistant 에 요청을 보내고, 계속 보류할 PR 의 Draft 전환을 확인한다 |
+| REQ6 | 옛 판독기를 지우는 PR 을 머지하기 전에 개인 저장소 B 에 요청을 보내고, 계속 보류할 PR 의 Draft 전환을 확인한다 |
 | REQ7 | `queue.hold_check` 를 읽지 않는 폐기 키로 바꾸고, 남아 있으면 `orch doctor` 가 지우라고 알린다 |
 
 ## 지금 구조
@@ -91,7 +91,7 @@ worker 는 지금 보류와 같이 `orch worker report --ready <PR> --verificati
 ```yaml
 permissions: [push, pr-create, pr-ready]
 merge:
-  draft: "fos-assistant 배포 뒤 머지한다"
+  draft: "다른 저장소 배포 뒤 머지한다"
   ready_when: "verify worker 의 통과 보고와 배포 완료 댓글"
 ```
 
@@ -143,7 +143,7 @@ Ready 로 바뀌어도 CI 는 다시 돌지 않는다. 두 저장소의 CI 는 `
   - 1번부터 3번까지는 옛 판독기를 지우지 않는다. 3번 PR 의 `specHold` 는 새 칸도 보류로 읽고, 2번 PR 은 이미 걸린 옛 보드 줄도 지금처럼 끝낸다. 그래서 그 사이에 보류가 풀리는 시점이 없다.
   - 본문 보류 줄이 있는 Ready PR 은 4번 PR 전까지 최신화되지 않는다. 전환 전에 HEAD 가 바뀌어 리뷰를 다시 받는 일을 막는다.
 - 전환 순서(REQ6):
-  1. 코디네이터가 orch 를 쓰는 저장소(코디네이터 설정의 저장소 목록)의 열린 PR 본문, 지시서, 보드에서 끝나지 않은 `머지 보류:` 줄을 다시 조회한다. 스펙 단계 조사(2026-12-16)는 fos-skills 와 fos-assistant 만 대상이었고 fos-assistant 의 7개 PR 이 나왔다.
+  1. 코디네이터가 orch 를 쓰는 저장소(코디네이터 설정의 저장소 목록)의 열린 PR 본문, 지시서, 보드에서 끝나지 않은 `머지 보류:` 줄을 다시 조회한다. 스펙 단계 조사(2026-12-16)는 fos-skills 와 개인 저장소 B 만 대상이었고 개인 저장소 B 의 7개 PR 이 나왔다.
   2. 대상이 있는 저장소의 메인 세션에 `orch request send` 로 대상 PR 번호와 새 흐름(Draft 가 보류, Ready 전환 권한)을 보낸다. 그 저장소의 `ci-passed`, `ci-failed` 핸들러가 Ready PR 만 온다고 가정하는지도 함께 확인하게 한다.
   3. 회신을 받으면 계속 보류할 PR 이 모두 Draft 인지, 나머지는 보류 줄을 지웠는지 다시 조회한다. 남은 Ready PR 에 옛 줄이 있으면 4번 PR 을 머지하지 않는다.
   4. 끝나지 않은 수정 요청 보드 줄(`머지 보류: 수정 요청 ...`)이 있으면 그 PR 을 Draft 로 바꾸고 줄을 끝낸다. 2번 PR 이 머지된 뒤의 새 수정 요청은 처음부터 Draft 를 쓴다.

@@ -9,6 +9,7 @@ import type { WorkerRow } from "../lib/cleanup/ownership.ts"
 import { cleanupBranches } from "./steps/branches.ts"
 import { cleanupDocker } from "./steps/docker.ts"
 import { cleanupFeedback } from "./steps/feedback.ts"
+import { cleanupOrphans } from "./steps/orphans.ts"
 import { cleanupRemoteBranches } from "./steps/remote-branches.ts"
 import { cleanupReviews } from "./steps/reviews.ts"
 import { cleanupSpecs } from "./steps/specs.ts"
@@ -65,6 +66,8 @@ async function sweepRepo(repo: string, args: Args, workers: WorkerRow[], termina
   Object.assign(state, await cleanupSpecs(ctx, state))
   markStage("remote-branches")
   Object.assign(state, await cleanupRemoteBranches(ctx, state))
+  markStage("orphans")
+  Object.assign(state, await cleanupOrphans(ctx, state))
   markStage("state")
   Object.assign(state, await cleanupState(ctx, state))
   markStage("feedback")

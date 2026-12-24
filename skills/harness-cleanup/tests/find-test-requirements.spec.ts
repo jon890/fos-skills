@@ -151,6 +151,17 @@ describe("단계 구분과 후보 파일", () => {
     assert.ok(!done.stdout.includes("낱말만 겹침"))
   })
 
+  test("스크립트 옆의 spec 파일도 테스트로 읽고 같은 스킬의 문서를 읽으면 후보로 낸다", () => {
+    const r = plain()
+    r.file("skills/a/SKILL.md", "## 표본 제목\n")
+    r.file("skills/a/scripts/run.spec.ts", `assert.ok(readFileSync(join(SKILL, "SKILL.md"), "utf8").includes("## 표본 제목"))\n`)
+    r.file("skills/a/scripts/run.ts", `readFileSync("SKILL.md") // ## 표본 제목\n`)
+    const done = find(r, "## 표본 제목", "--document", "skills/a/SKILL.md")
+    assert.ok(done.stdout.includes("테스트가 요구: skills/a/scripts/run.spec.ts:1"), done.stdout)
+    assert.ok(done.stdout.includes("단언 확인: skills/a/scripts/run.spec.ts\n"), done.stdout)
+    assert.ok(!done.stdout.includes("run.ts:"), done.stdout)
+  })
+
   test("인자를 그대로 담은 줄은 요구다", () => {
     const r = plain()
     r.file("tests/t.md", "본문\n## 확인\n")

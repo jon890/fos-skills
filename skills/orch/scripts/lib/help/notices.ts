@@ -143,6 +143,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^CLOUD-PR-CI /, "실패를 읽는다. 고칠 일이면 새 지시서에 같은 브랜치를 적고 `orch worker launch --resume-remote` 로 맥에서 이어받는다"],
   [/^CLOUD-OVERDUE (\S+)/, (m) => `세션 주소를 열어 진행을 본다. 자동으로 다시 시작하지 않는다. 끝난 작업이면 \`orch worker cloud-done --id ${m[1]}\` 로 끝내고, 필요하면 다시 띄운다`],
   // 띄우기 대기와 컴퓨터
+  [/^LAUNCH-WAIT-SPEC /, "본문의 지시서를 되살리거나 고친다. 다음 틱에 다시 본다. 하지 않을 작업이면 `orch worker wait-drop <id>` 로 뺀다"],
   [/^LAUNCH-WAIT-FAILED /, "본문의 이유를 고친다. NEXT 줄이 있으면 그 명령을, 없으면 `orch worker launch` 를 부른다"],
   [/^HEAVY-SLOT-HELD /, "명령줄과 PID 로 어느 worker 의 검사인지 찾아 끝났는지 묻는다. 끊을지는 사용자에게 묻는다"],
   [/^LIMIT-CHECK (\S+?):?(?:\s|$)/, (m) => `풀린 것을 확인했을 때만 \`orch worker limit-clear ${m[1]}\``],
@@ -158,6 +159,10 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^HOOK-FAIL .*\btimeout\b/, "tick 핸들러를 줄이거나 `orch config set hooks.timeouts.tick <초> --json` 으로 시간 제한을 늘린다"],
   [/^HOOK-FAIL .*\block\b/, "앞 실행이 아직 끝나지 않았다. 다음 틱에 다시 돈다. 이어지면 앞 실행이 멈췄는지 본다"],
   [/^HOOK-FAIL /, "loop.log 의 `[hook tick]` 줄에서 예외를 찾아 저장소의 tick 핸들러를 고친다"],
+  [
+    /^ORPHAN-KEPT /,
+    "본문의 이어 가기 명령으로 이어 간다. 버리는 것은 `orch cleanup discard` 로 사라질 것을 보고 사용자에게 확인받은 뒤에만 `--confirm` 을 붙인다. 남길 것은 `orch cleanup keep <경로> --reason <이유>` 로 표시한다",
+  ],
   [/^LEGACY-NOTICE /, "옛 루프가 전하지 못한 알림이다. 아직 유효한 것만 처리한다"],
   // 기록과 모델
   [/^NIGHT-LOG /, "`orch night morning`"],

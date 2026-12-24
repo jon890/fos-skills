@@ -20,18 +20,19 @@ worker 터미널 닫기
 
 export const SWEEP: HelpDoc = {
   command: "orch cleanup sweep",
-  purpose: "끝난 워크트리, 브랜치(원격 포함), 터미널, 지시서, from-workers, Docker 자원, 개선 후보, 옛 파일을 정리한다. 기본 dry-run.",
-  args: "[--apply] [--repo DIR]... [--run RUN] [--base BRANCH] [--specs-dir DIR] [--kill-holders] [--close-own-taken-over] [--remove-kept DIR]... [--remote-branches] [--agent-glob GLOB] [--trash DIR] [--wait SEC] [--poll-interval SEC] [--not-main 이유]",
+  purpose: "끝난 워크트리, 브랜치, 터미널, 지시서, from-workers, Docker, 개선 후보, 옛 파일을 정리한다. 기본 dry-run.",
+  args: "[--apply] [--repo DIR]... [--run RUN] [--base BRANCH] [--specs-dir DIR] [--kill-holders] [--close-own-taken-over] [--remove-kept DIR]... [--remote-branches] [--orphans] [--agent-glob GLOB] [--trash DIR] [--wait SEC] [--poll-interval SEC] [--not-main 이유]",
   options: [
     ["--apply", "실제로 정리한다"],
     ["--repo", "주 checkout(기본 작업 폴더)"],
     ["--run", "worker 를 찾을 Run(기본 코디네이터 Run). 없으면 release 생략"],
     ["--base", "기준 브랜치(기본 origin/HEAD, main)"],
     ["--specs-dir", "지시서 폴더. 없으면 둔다"],
-    ["--kill-holders", "워크트리를 쥔 남은 프로세스를 끈다"],
+    ["--kill-holders", "남은 프로세스를 끈다"],
     ["--close-own-taken-over", "--run 필요. 넘겨받은 내 worker 터미널을 모두 닫는다. 먼저 확인받는다"],
-    ["--remove-kept", "끊긴 worker 를 다시 안 띄울 워크트리만. 다른 대상도 정리한다"],
+    ["--remove-kept", "다시 안 띄울 끊긴 worker 의 워크트리"],
     ["--remote-branches", "로컬 브랜치 없는 내 PR 의 원격도 지운다"],
+    ["--orphans", "주인 없는 것을 기록한다"],
     ["--agent-glob", "하위 에이전트 워크트리 이름(기본 agent-*)"],
     ["--trash", "휴지통(기본 ~/.Trash/orch-cleanup-<날짜>)"],
     ["--wait", "프로세스가 빠지기를 기다리는 초(기본 5)"],
@@ -53,6 +54,22 @@ export const WORKTREE: HelpDoc = {
     NOT_MAIN,
   ],
   exit: "0 지웠다, 1 거부하거나 남겼다, 2 인자 오류",
+}
+
+export const KEEP: HelpDoc = {
+  command: "orch cleanup keep",
+  purpose: "정리에서 남길 워크트리를 이유와 함께 표시한다(git worktree lock). 경로 없이 부르면 표시 목록을 낸다.",
+  args: "[<워크트리> --reason 이유] [--release 워크트리] [--repo DIR] [--not-main 이유]",
+  options: [["--reason", "남기는 이유. 표시할 때 필요하다"], ["--release", "그 워크트리의 표시를 푼다"], ["--repo", "주 checkout(기본 작업 폴더). 목록을 볼 때 쓴다"], NOT_MAIN],
+  exit: "0 했다, 1 못 했거나 NOT-MAIN 거절, 2 사용법 오류",
+}
+
+export const DISCARD: HelpDoc = {
+  command: "orch cleanup discard",
+  purpose: "남은 작업이 있는 워크트리나 브랜치를 버린다. 사라질 것을 먼저 보이고 --confirm 을 줄 때만 지운다. stash 는 남긴다.",
+  args: "<워크트리|브랜치> [--confirm 지문] [--repo DIR] [--base BR] [--not-main 이유]",
+  options: [["--confirm", "미리 보기가 낸 지문. 그 뒤 바뀌었으면 거부한다"], ["--repo", "주 checkout(기본: 대상이나 작업 폴더)"], ["--base", "기준 브랜치(기본 origin/HEAD)"], NOT_MAIN],
+  exit: "0 미리 보였거나 지웠다, 1 거부했거나 못 지웠다, 2 사용법 오류",
 }
 
 export const HANDOFF: HelpDoc = {

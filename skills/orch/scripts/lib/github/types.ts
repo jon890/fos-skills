@@ -36,7 +36,7 @@ export type PrTextKind = "comments" | "reviews" | "lineComments"
 export type PrText = { id: string; body: string }
 export type RateLimits = Record<string, { remaining?: number; limit?: number; reset?: number }>
 // 옛 호출부가 gh() 에 그대로 넘기던 옵션. 준 칸만, 준 값 그대로 넘긴다(false 와 true 도 그대로다)
-export type CallRead = Pick<GhOptions, "cwd" | "cache" | "timeoutMs" | "killSignal" | "repoFromCwd" | "prHistory" | "refresh" | "host" | "cacheKey" | "ttlSeconds">
+export type CallRead = Pick<GhOptions, "cwd" | "cache" | "timeoutMs" | "killSignal" | "repoFromCwd" | "prHistory" | "refresh" | "host" | "cacheKey" | "ttlSeconds" | "lookup">
 // pr view 를 옛 옵션 그대로 부른다. shape 가 있으면 --jq 꼴, repo 가 있으면 --repo 를 붙인다(repoFirst 면 --json 앞에)
 export type PrViewRead = CallRead & { shape?: PrShape; repo?: string; repoFirst?: true }
 // pr list 의 조건. order 는 옛 호출부의 인자 차례다. 낱말 목록이면 그 차례로 붙이고 값이 없는 낱말은 건너뛴다.
@@ -56,6 +56,8 @@ export type PrListQuery = {
 }
 // 묶음 조회(GraphQL 별칭)의 PR 행. gh pr list --json 과 같은 꼴이다
 export type PrRow = Record<string, unknown> & { number: number; state: string }
+// 묶음 조회의 옵션. lookup 은 호출 기록에 남길 조회 이름이다
+export type BatchRead = { cwd: string } & Pick<GhOptions, "lookup">
 // PR 번호 묶음 조회의 한 노드. 응답에 없으면 그 번호는 담지 않는다
 export type PrNode = Record<string, unknown>
 // 대시보드 제목 조회의 열쇠. 숫자는 PR 번호, 글은 열린 PR 의 head 브랜치다
@@ -113,9 +115,10 @@ export interface GitHub {
     // PR 의 일반 댓글(issues/<n>/comments)을 단다
     comment(ref: RepoRef, n: number | string, body: string, read: { cwd: string }): Got<string>
     // head 이름마다 그 이름을 head 로 둔 PR(만든 시각 역순 5개). 응답에 없는 이름은 담지 않는다(정리의 묶음 조회)
-    byHeads(ref: RepoRef, heads: readonly string[], read: { cwd: string }): Got<Map<string, PrRow[]>>
-    // PR 번호마다 state(withHead 면 headRefName 도). 캐시를 건너뛰고 새로 읽는다
-    byNumbers(ref: RepoRef, numbers: readonly number[], withHead: boolean, read: { cwd: string }): Got<Map<number, PrNode>>
+    byHeads(ref: RepoRef, heads: readonly string[], read: BatchRead): Got<Map<string, PrRow[]>>
+    // PR 번호마다 state(withHead 면 headRefName 도). 캐시를 건너뛰고 새로 읽는다.
+    // read.draft 면 isDraft 도 읽고 pr view 처럼 공유 캐시를 쓴다(보드 맞추기의 상태 조회)
+    byNumbers(ref: RepoRef, numbers: readonly number[], withHead: boolean, read: BatchRead & { draft?: true }): Got<Map<number, PrNode>>
     // 브랜치마다 닫힌 PR(pr-queries.ts 의 closedQuery) 응답 JSON 그대로. 별칭 h<i> 가 i 번째 브랜치다. 캐시 없이 30초 안에 읽는다(처리 기록 훑기)
     closedByHeads(ref: RepoRef, heads: readonly string[], read: { cwd: string }): Got<unknown>
     // PR 의 댓글마다 [작성자, 쓴 시각, 주소] 의 tsv 줄. 출력 글 그대로다
