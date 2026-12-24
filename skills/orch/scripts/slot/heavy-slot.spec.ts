@@ -1580,34 +1580,52 @@ describe("낮은 등급과 부른 쪽 감시", () => {
     assert.deepEqual(launchArgv(["make"], "darwin", "/usr/sbin/taskpolicy", "/usr/bin/nice"), ["/usr/sbin/taskpolicy", ...QOS_ARGS, "make"], "macOS 는 지금처럼 taskpolicy 다")
   })
 
-  test("findWatched 는 가장 가까운 에이전트 조상, 없으면 orch 진입점의 부모를 고른다", () => {
+  test("findWatched 는 가장 가까운 에이전트 조상만, 없으면 orch 진입점과 그것을 부른 프로세스를 고른다", () => {
     const rows = (agent: string) => [
       { pid: 10, ppid: 9, command: "node heavy-slot.ts -- make" },
       { pid: 9, ppid: 8, command: "node /x/skills/orch/bin/orch.ts slot heavy -- make" },
       { pid: 8, ppid: 7, command: "/bin/zsh -c orch slot heavy -- make" },
       { pid: 7, ppid: 1, command: agent },
     ]
-    assert.deepEqual(findWatched(rows("claude --plugin-dir x"), 10), { pid: 7, label: "claude" })
-    assert.deepEqual(findWatched(rows("/usr/local/bin/codex exec"), 10), { pid: 7, label: "codex" })
-    assert.deepEqual(findWatched(rows("node /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js"), 10), { pid: 7, label: "claude" })
-    assert.deepEqual(findWatched(rows("node --max-old-space-size=4096 /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js"), 10), { pid: 7, label: "claude" })
-    assert.deepEqual(findWatched(rows("/sbin/launchd-child"), 10), { pid: 8, label: "orch 를 부른 프로세스" })
-    assert.equal(findWatched([{ pid: 10, ppid: 1, command: "node heavy-slot.ts" }], 10), null)
+    assert.deepEqual(findWatched(rows("claude --plugin-dir x"), 10), [{ pid: 7, label: "claude" }])
+    assert.deepEqual(findWatched(rows("/usr/local/bin/codex exec"), 10), [{ pid: 7, label: "codex" }])
+    assert.deepEqual(findWatched(rows("node /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js"), 10), [{ pid: 7, label: "claude" }])
+    assert.deepEqual(findWatched(rows("node --max-old-space-size=4096 /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js"), 10), [{ pid: 7, label: "claude" }])
+    assert.deepEqual(findWatched(rows("/sbin/launchd-child"), 10), [
+      { pid: 9, label: "orch 진입점" },
+      { pid: 8, label: "orch 를 부른 프로세스" },
+    ])
+    assert.deepEqual(findWatched([{ pid: 10, ppid: 1, command: "node heavy-slot.ts" }], 10), [])
   })
 
-  test("에이전트 없이 orch 명령으로 부르면 실행기(bin/orch)와 진입점을 지나 그것을 부른 셸을 감시한다", () => {
-    // 실행기는 진입점이 끝날 때까지 산다. 실행기를 감시하면 셸이 사라져도 검사가 끝나지 않는다
-    const rows = (launcher: string, shell: number) => [
-      { pid: 10, ppid: 9, command: "/opt/node/bin/node /x/skills/orch/scripts/slot/heavy-slot.ts -- make" },
-      { pid: 9, ppid: 8, command: "/opt/node/bin/node --disable-warning=ExperimentalWarning /x/skills/orch/bin/orch.ts slot heavy -- make" },
-      { pid: 8, ppid: shell, command: launcher },
-      { pid: 7, ppid: 1, command: "/bin/zsh -c /x/bin/orch slot heavy -- make" },
-    ]
-    const caller = { pid: 7, label: "orch 를 부른 프로세스" }
-    assert.deepEqual(findWatched(rows("node /x/bin/orch slot heavy -- make", 7), 10), caller)
-    assert.deepEqual(findWatched(rows("node /home/me/.local/bin/orch slot heavy -- make", 7), 10), caller)
-    assert.deepEqual(findWatched(rows("node /old/skills/orch/bin/orch.ts slot heavy -- make", 7), 10), caller, "다른 번들의 진입점으로 한 번 더 넘긴 경우")
-    assert.equal(findWatched(rows("node /x/bin/orch slot heavy -- make", 1), 10), null)
+  test("에이전트 없이 orch 명령으로 부르면 진입점, 실행기(bin/orch), 그것을 부른 프로세스를 모두 감시한다", () => {
+    const watched = (launcher: string, shell = 7) =>
+      findWatched(
+        [
+          { pid: 10, ppid: 9, command: "/opt/node/bin/node /x/skills/orch/scripts/slot/heavy-slot.ts -- make" },
+          { pid: 9, ppid: 8, command: "/opt/node/bin/node --disable-warning=ExperimentalWarning /x/skills/orch/bin/orch.ts slot heavy -- make" },
+          { pid: 8, ppid: shell, command: launcher },
+          { pid: 7, ppid: 6, command: "/bin/zsh -c /x/bin/orch slot heavy -- make" },
+          { pid: 6, ppid: 1, command: "/sbin/terminal" },
+        ],
+        10,
+      ).map(({ pid }) => pid)
+    for (const launcher of [
+      "node /x/bin/orch slot heavy -- make",
+      "node /home/me/.local/bin/orch slot heavy -- make",
+      "node /old/skills/orch/bin/orch.ts slot heavy -- make",
+      // ps 는 인자를 공백으로 이어 낸다. 폴더 이름에 공백이 있어도 실행기로 본다
+      "node /home/me/Application Support/plugins/bin/orch slot heavy -- make",
+      "/opt/My Tools/bin/node --no-warnings /home/me/Application Support/plugins/bin/orch slot heavy -- make",
+      "node /x/bin/orch",
+    ]) {
+      assert.deepEqual(watched(launcher), [9, 8, 7], launcher)
+    }
+    assert.deepEqual(watched("node /x/bin/orch slot heavy -- make", 1), [9, 8])
+    // 셸이나, 실행기 경로를 인자로 받은 다른 스크립트는 실행기가 아니라 부른 프로세스다. 그 위는 보지 않는다
+    for (const caller of ["/bin/zsh -c /x/bin/orch slot heavy -- make", "node /w/run.js /x/bin/orch slot heavy", "node /x/bin/orch-other a"]) {
+      assert.deepEqual(watched(caller), [9, 8], caller)
+    }
   })
 
   test("명령은 새 세션의 지킴이 아래에서 fd 3 파이프를 쥐고 띄워, heavy-slot 이 KILL 로 죽어도 지킴이가 명령을 끝낼 수 있게 한다", async () => {
@@ -1660,6 +1678,41 @@ describe("낮은 등급과 부른 쪽 감시", () => {
     assert.deepEqual(run.sent, [`SIGTERM ${command.pid}`])
     assert.deepEqual(entries(), [])
   })
+
+  // 띄운 자식만 KILL 로 끝냈을 때의 프로세스 모양이다. 명령이 하나인 `bash -c "orch ..."` 는 bash 가 실행기로 바뀌어 셸이 남지 않는다
+  for (const [shape, caller, dead] of [
+    ['bash -c "orch slot heavy -- make" 의 실행기', "/usr/bin/some-parent", 900_007_002],
+    ["직접 띄운 orch slot heavy -- make 의 실행기", "node parent.js", 900_007_002],
+    ['bash -c "orch slot heavy -- make; true" 의 셸', "bash -c orch slot heavy -- make; true", 900_007_003],
+    ["진입점", "bash -c orch slot heavy -- make; true", 900_007_001],
+  ] as const) {
+    test(`${shape} 이 죽으면 명령을 끝내고 자리를 돌려준다`, async () => {
+      let killed = false
+      const run = launch(["--exclusive", "--", "true"], {
+        env: slotEnv({ HEAVY_POLL: "0.02" }),
+        ps: () =>
+          ok(
+            [
+              `${process.pid} 900007001 node /x/skills/orch/scripts/slot/heavy-slot.ts`,
+              "900007001 900007002 node /x/skills/orch/bin/orch.ts slot heavy -- make",
+              "900007002 900007003 node /x/bin/orch slot heavy -- make",
+              `900007003 1 ${caller}`,
+            ].join("\n"),
+          ),
+        decide: (call) => (isGate(call) ? 0 : "hold"),
+        deps: { alive: (pid) => !(killed && pid === dead) },
+      })
+      const command = await running(run)
+      killed = true
+      // 끝나지 않는 코드에서 테스트가 멈추지 않게 한다
+      const stop = setTimeout(() => command.child.finish(0), 1_000)
+      const done = await run.done
+      clearTimeout(stop)
+      assert.equal(done.code, 129, done.stderr)
+      assert.match(done.stderr, new RegExp(`\\(orch .* ${dead}\\)이 사라져 끝낸다`))
+      assert.deepEqual(entries(), [])
+    })
+  }
 })
 
 describe("진입점", () => {
