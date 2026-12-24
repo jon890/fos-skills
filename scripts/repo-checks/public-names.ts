@@ -26,14 +26,16 @@ export type Finding = { line: number; kind: string }
 
 const SKIP_DIRS = new Set([".git", "node_modules", ".orch", ".omc", "__pycache__"])
 
-// 파일 단위 예외. 파일을 고치면 줄을 지운다. 이미 고친 파일이 남아 있어도 실패하지 않는다
+// 파일 단위 예외. 다른 작업이 고치고 있어 여기서 함께 고치지 못하는 파일만 둔다. 파일을 고치면 줄을 지운다.
+// 두 작업이 어느 순서로 머지돼도 깨지지 않게, 이미 고친 파일이 남아 있어도 실패하지 않는다
 export const FILE_EXCEPTIONS: Readonly<Record<string, readonly string[]>> = {
   "docs/features/repo/node-runtime/spec.md": ["home-path"],
 }
 
 // 문서와 테스트가 지어낸 홈 폴더 이름. runner 는 GitHub Actions 의 계정, projects 는 /home 자체를 홈으로 쓰는 테스트의 폴더다
 const PLACEHOLDER_HOMES = new Set(["me", "a", "u", "x", "user", "someone", "nobody", "sender", "example-user", "nonexistent-orch-lint", "runner", "projects"])
-const HOME_PATH = /(?<![\w.~*<>{}$-])\/(?:Users|home)\/([A-Za-z0-9][\w.-]*)/g
+// 줄바꿈과 탭 표기(\n, \r, \t) 바로 뒤도 경로의 시작으로 본다. 이름 끝의 마침표는 문장 부호라 뺀다
+const HOME_PATH = /(?:(?<![\w.~*<>{}$-])|(?<=\\[nrt]))\/(?:Users|home)\/([A-Za-z0-9](?:[\w.-]*[\w-])?)/g
 
 // password 꼴은 평범한 설정 예시에도 걸려 쓰지 않는다. email 과 private-key 는 아래에서 따로 판정한다
 // 줄바꿈 표기(\n) 바로 뒤의 @ 와 주소 안의 계정 칸(https://계정:값@호스트)은 메일 주소가 아니다

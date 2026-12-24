@@ -45,7 +45,7 @@ describe("걸리는 표본", () => {
 
   test("예시 이름이 아닌 macOS 와 Linux 의 홈 폴더 경로를 찾는다", () => {
     for (const path of [home("Users", "gildong"), home("home", "gildong")]) {
-      for (const text of [path, `\`${path}\``, `[글](${path})`, `"${path}"`]) assert.deepEqual(kinds(text), ["home-path"], text)
+      for (const text of [path, `\`${path}\``, `[글](${path})`, `"${path}"`, `첫 줄\\n${path}`, `칸\\t${path}`]) assert.deepEqual(kinds(text), ["home-path"], text)
     }
   })
 })
@@ -75,7 +75,8 @@ describe("걸리지 않는 표본", () => {
   })
 
   test("예시 홈 폴더와 다른 경로 안의 home 폴더는 통과한다", () => {
-    for (const text of ["/Users/me/projects/a", "/home/me/a", "/Users/<계정>/a", "/home/$USER/a", "~/a", "/var/lib/home/plugins", "app/home/README.md"]) assert.deepEqual(kinds(text), [], text)
+    for (const text of ["/Users/me/projects/a", "/home/me/a", "홈은 /Users/me. 다음", "/home/user.", "/Users/<계정>/a", "/home/$USER/a", "~/a", "/var/lib/home/plugins", "app/home/README.md"])
+      assert.deepEqual(kinds(text), [], text)
   })
 })
 
