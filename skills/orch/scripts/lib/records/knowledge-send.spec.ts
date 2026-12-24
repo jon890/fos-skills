@@ -442,6 +442,41 @@ describe("보내기", () => {
     assert.deepEqual((await send(deps().deps)).lines, ["KNOWLEDGE-ALREADY-SENT R12"])
   })
 
+  test("앞 묶음이 전송 실패로 재시도를 기다리면 이미 승인받은 다음 날 묶음으로 같은 후보를 또 보내지 않는다", async () => {
+    const both = add("배포 절차")
+    bundle()
+    const later = add("휴가 신청")
+    bundle(undefined, new Date("2026-12-13T01:00:00Z"))
+    assert.equal((await send(deps({ number: null, error: "수신 불가" }).deps)).code, 1)
+
+    const second = deps({ number: 13 })
+    assert.deepEqual(await send(second.deps, { card: "knowledge-2026-12-13" }), { code: 0, lines: ["KNOWLEDGE-SENT R13 1"] })
+    const body = readFileSync(second.calls.delivers[0].bodyFile, "utf8")
+    assert.ok(body.includes(`### ${later}`))
+    assert.ok(!body.includes(`### ${both}`), "재시도할 묶음의 후보는 뺀다")
+    assert.equal(status(both), "후보")
+
+    const first = deps({ number: 12 })
+    assert.equal((await send(first.deps)).code, 0)
+    assert.ok(readFileSync(first.calls.delivers[0].bodyFile, "utf8").includes(`### ${both}`))
+    assert.match(status(both), /^보냄: R12 /)
+  })
+
+  test("보낼 후보가 모두 재시도를 기다리는 앞 묶음에 있으면 승인을 쓰지 않고 멈춘다", async () => {
+    const id = add("배포 절차")
+    bundle()
+    bundle(undefined, new Date("2026-12-13T01:00:00Z"))
+    assert.equal((await send(deps({ number: null, error: "수신 불가" }).deps)).code, 1)
+    const before = readKnowledgeState(repo)
+    const second = deps({ number: 13 })
+    const { code, lines } = await send(second.deps, { card: "knowledge-2026-12-13" })
+    assert.equal(code, 1)
+    assert.match(lines[0], /^KNOWLEDGE-SEND-FAIL /)
+    assert.deepEqual([second.calls.checks, second.calls.delivers.length], [0, 0])
+    assert.deepEqual(readKnowledgeState(repo), before)
+    assert.equal(status(id), "후보")
+  })
+
   test("요청 번호가 남은 알림 거절은 보냄으로 바꾸고 회신을 기다린다", async () => {
     const a = add("배포 절차")
     bundle()
