@@ -23,7 +23,7 @@ import { FOLDER_DAYS, PREVIEW_GRACE_MS, previewCandidates } from "../lib/cleanup
 import { BODY_COPY_MAX_BYTES, checkSelfWorkerRetrying, previewSha, updateApprovals } from "../lib/board/approvals.ts"
 import type { SelfCheck } from "../lib/board/approvals.ts"
 import { sha256 } from "../core/knowledge-public.ts"
-import type { KnowledgeState } from "../lib/records/knowledge-due.ts"
+import type { KnowledgeState } from "../lib/records/knowledge-state.schema.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { main as approval } from "./board-approval.ts"
 import { boardWriteSeam } from "../lib/board/board-file.ts"

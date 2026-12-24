@@ -1,5 +1,5 @@
 // 요청 닫기와 세션 마무리가 쓰는 지식 후보 읽기. 후보 폴더와 보드를 읽어 core/knowledge-harvest.ts 의 순수 함수에 넘긴다.
-// from-workers/knowledge/ 지식 파일의 옮김 기록(state/knowledge-harvest.json)과 압축 기록(state/compact/<세션 id>.json)도 읽고 쓴다.
+// from-workers/knowledge/ 지식 파일의 옮김 기록(knowledge-harvest.schema.ts)과 압축 기록(compact-mark.schema.ts)도 읽고 쓴다.
 // 옮김 기록 쓰기는 후보와 같은 knowledge/.lock 잠금 안에서 한다(lib/records/knowledge.ts 의 underLock 과 같은 경로).
 // 날짜 변환(이 머신의 달력 날짜, 한국 시간 06시 경계)은 여기서 하고 core 에는 날짜 문자열만 넘긴다.
 // 요청 모듈이 이 파일을 부르므로 lib/records/knowledge.ts, request/, lib/coordinator/requests.ts, lib/cleanup/ 을 import 하지 않는다(설계 「책임과 경계」).
@@ -9,23 +9,14 @@ import { lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } 
 import { join, relative, resolve, sep } from "node:path"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
-import {
-  chosenLine,
-  emptyHarvestRecord,
-  type HarvestLine,
-  type HarvestRecord,
-  parseHarvestRecord,
-  todayCandidates,
-  unmovedFiles,
-  validSessionId,
-  workerCandidateLines,
-  type WorkerSpan,
-} from "../../core/knowledge-harvest.ts"
+import { chosenLine, type HarvestLine, todayCandidates, unmovedFiles, validSessionId, workerCandidateLines, type WorkerSpan } from "../../core/knowledge-harvest.ts"
 import { boardItemObject } from "../board/board.ts"
 import { boardPath } from "../board/board-file.ts"
 import { jsonOf, realPath, saveText, savedText } from "../fs.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { ensure, NAMES, orchDir } from "../paths.ts"
+import { type CompactMark, parseCompactMark } from "./compact-mark.schema.ts"
+import { emptyHarvestRecord, type HarvestRecord, parseHarvestRecord } from "./knowledge-harvest.schema.ts"
 import { knowledgeDir, scan } from "./knowledge-read.ts"
 import { nightDate } from "./night-log.ts"
 import { localDate } from "./study.ts"
@@ -114,7 +105,7 @@ export function listKnowledgeFiles(root: string): KnowledgeFile[] {
 // 옮김 기록. 파일이 없으면 빈 기록이고 깨졌으면 던진다
 export function readHarvestRecord(root: string): HarvestRecord {
   const text = savedText(harvestRecordFile(root))
-  return text === null ? emptyHarvestRecord() : parseHarvestRecord(text)
+  return text === null ? emptyHarvestRecord() : parseHarvestRecord(JSON.parse(text))
 }
 
 // 옮기지 않은 지식 파일의 절대경로. 기록을 읽지 못하면 던진다
@@ -184,9 +175,7 @@ export function markKnowledgeMoved(repo: string, file: string, opts: { ids: read
 }
 
 // ---- 압축 기록 -----------------------------------------------------------------------------------------------
-// 압축 직전 훅이 <orch 루트>/state/compact/<세션 id>.json 에 대화 기록 위치와 크기를 남기고, 압축 직후 훅이 읽는다
-
-export type CompactMark = { version: 1; session_id: string; transcript_path: string; trigger: string | null; size: number | null; at: string }
+// 압축 직전 훅이 대화 기록 위치와 크기를 남기고, 압축 직후 훅이 읽는다. 형식은 compact-mark.schema.ts 가 정의한다
 
 const COMPACT_KEEP_MS = 7 * 86_400_000
 
@@ -218,15 +207,5 @@ export function writeCompactMark(repo: string, input: { sessionId: string; trans
 // 같은 세션의 기록. 없거나 꼴이 다르면 null 이다
 export function readCompactMark(repo: string, sessionId: string): CompactMark | null {
   const file = compactMarkFile(repo, sessionId)
-  if (file === null) return null
-  const data = jsonOf(file) as Partial<CompactMark> | null
-  if (data?.session_id !== sessionId || typeof data.transcript_path !== "string") return null
-  return {
-    version: 1,
-    session_id: sessionId,
-    transcript_path: data.transcript_path,
-    trigger: typeof data.trigger === "string" ? data.trigger : null,
-    size: typeof data.size === "number" ? data.size : null,
-    at: String(data.at ?? ""),
-  }
+  return file === null ? null : parseCompactMark(jsonOf(file), sessionId)
 }

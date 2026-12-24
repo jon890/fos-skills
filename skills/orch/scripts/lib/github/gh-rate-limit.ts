@@ -1,5 +1,5 @@
 // GitHub API 한도 초과를 이 머신의 orch 프로세스끼리 나눠 아는 표시(머신 폴더의 github/rate-limit.json)다. 한도는 계정마다 하나라 저장소를 나누지 않는다.
-// 저장소의 state/gh/rate-limit.json 에도 같은 표시를 적고 둘 다 읽는다. 저장소 파일만 아는 옛 버전과 함께 돌 수 있어서다.
+// 저장소의 gh 상태 폴더에도 같은 표시를 적고 둘 다 읽는다. 저장소 파일만 아는 옛 버전과 함께 돌 수 있어서다. 형식은 gh-rate-limit.schema.ts 가 정의한다.
 // 한 호출이 한도 초과로 실패하면 인증 주체(account), 호스트, 자원(graphql, core, search)마다 초기화 시각을 적는다.
 // 인증 주체는 인증 환경 변수의 해시(accountKey)라 토큰 원문을 적지 않는다. 다른 계정으로 바꾸면 그 계정은 표시에 걸리지 않는다. 그 시각까지 같은 호스트와 자원의 gh 호출은
 // 실행하지 않고 `RATE-LIMITED <초기화 시각>` 으로 바로 실패한다. 한도가 바닥난 뒤에도 루프, 머지 큐, 예약이 계속 불러 한도가 풀리자마자
@@ -25,6 +25,7 @@ import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import type { RunResult } from "../proc.ts"
 import { isObject } from "../../core/json.ts"
+import { parseMarks, type RateLimitMark } from "./gh-rate-limit.schema.ts"
 
 export const UNKNOWN_RESET_MS = 60_000
 export const MAX_MARK_MS = 3_600_000
@@ -34,9 +35,6 @@ export const RATE_LIMITED = "RATE-LIMITED"
 export function machineGhDir(): string {
   return join(process.env.ORCH_MACHINE_DIR || join(homedir(), ".cache", "orch"), "github")
 }
-
-// machineAccount 는 저장소 파일에만 있다. 옛 버전이 적은 표시에는 없고, 옛 버전은 이 칸을 보지 않는다
-export type RateLimitMark = { account: string; machineAccount?: string; host: string; resource: string; until: number; at: number }
 
 // 인증 주체 식별자. gh 가 쓰는 인증 환경 변수의 해시 앞 16자다. 모두 비면 기본 로그인(gh auth)의 같은 값이다.
 // 저장소의 표시 파일이 쓴다. 옛 버전과 같은 값이어야 서로의 표시를 알아본다
@@ -146,12 +144,7 @@ const FILE = "rate-limit.json"
 
 export function readMarks(root: string): RateLimitMark[] {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(join(root, FILE), "utf8"))
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter(
-      (mark): mark is RateLimitMark =>
-        isObject(mark) && typeof mark.account === "string" && typeof mark.host === "string" && typeof mark.resource === "string" && Number.isFinite(mark.until) && Number.isFinite(mark.at),
-    )
+    return parseMarks(JSON.parse(readFileSync(join(root, FILE), "utf8")))
   } catch {
     return []
   }
