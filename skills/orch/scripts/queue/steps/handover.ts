@@ -203,6 +203,7 @@ export class Handover {
       if (!head) return this.refuse("PR 의 HEAD 를 읽지 못했다")
       // 잠금 주인이 바뀌어 다시 넘기는 사이 올라온 커밋을 도는 큐가 머지하지 않게 한다. 제 큐가 차례에 새 커밋을 확인한다
       const read = state.readHeads.get(n)
+      if (state.unreadableHeads.has(n)) return this.refuse("큐를 걸 때 HEAD 를 읽지 못했다")
       if (read !== undefined && read !== head) return this.refuse(`처음 확인한 HEAD(${read.slice(0, 8)}) 가 ${head.slice(0, 8)} 로 바뀌었다`)
       state.readHeads.set(n, head)
       if (withGhRateLimitErrors(() => addsMigration(state))) return this.refuse("마이그레이션을 더하는 PR 이다")

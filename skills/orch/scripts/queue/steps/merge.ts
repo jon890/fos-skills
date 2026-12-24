@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { ConfigError } from "../../lib/config.ts"
 import { fire } from "../../lib/coordinator/events.ts"
 import { clearHookUpdateLimit } from "../../lib/queue/hook-update-limit.ts"
+import { clearUnreadHolds } from "../../lib/queue/unread-hold.ts"
 import { apiTarget, GhRateLimit, isOwnPr, ownAuthors, withGhRateLimitErrors } from "../../lib/github/gh.ts"
 import { github } from "../../lib/github/port.ts"
 import { lateCommits, lateText } from "../../lib/cloud/late-commits.ts"
@@ -34,9 +35,9 @@ import { longLivedReason } from "../../cleanup/steps/prs.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
 import { blockUntilMoved, docsOnly, fetchOrigin, overlapFiles, overlapsDeferred, prFiles } from "./overlap.ts"
 import { dropPending, notePending, rebasePending } from "./pending.ts"
-import { eventContext, field, gatePr, githubBaseMerge, prEnv, prInput, turn } from "./pr.ts"
+import { eventContext, field, followedBaseMerge, gatePr, prEnv, prInput, turn } from "./pr.ts"
 import type { GatePr } from "./pr.ts"
-import { checkReadHead, refuseUnread, unreadCommits } from "./read-head.ts"
+import { checkReadHead, noteHandedUnread, refuseUnread, unreadCommits } from "./read-head.ts"
 import { restBasedOn } from "./rest.ts"
 import type { Seen } from "./rest.ts"
 import { DEFAULT_MAX_WAIT, waitReview } from "./review.ts"
@@ -69,6 +70,11 @@ export async function processPr(stepContext: StepContext, state: StepState, item
     clearHookUpdateLimit(state.repoDir, Number(n))
   } catch (e) {
     out(`경고: ${n} 합치기 요청 한도 기록을 지우지 못했다: ${(e as Error)?.message ?? String(e)}`)
+  }
+  try {
+    clearUnreadHolds(state.repoDir, [Number(n)])
+  } catch (e) {
+    out(`경고: ${n} 읽지 않은 커밋의 보류 기록을 지우지 못했다: ${(e as Error)?.message ?? String(e)}`)
   }
   try {
     clearVerificationHold(state.repoDir, Number(n))
@@ -252,13 +258,13 @@ async function whileLimited(stepContext: StepContext, state: StepState, n: strin
   state.mode = mode
 }
 
-// 한도를 기다린 뒤 PR 을 다시 읽는다. 기다리는 사이 HEAD 가 바뀌었으면, 큐나 GitHub 가 기준 브랜치를 합친 것일 때만 이어서 판정한다.
+// 한도를 기다린 뒤 PR 을 다시 읽는다. 기다리는 사이 HEAD 가 바뀌었으면, 기준 브랜치만 합친 것일 때만 이어서 판정한다.
 // 그 밖의 새 커밋은 이 큐에 걸 때 본 것이 아니라 뺀다. 정리 전 재판정에도 넣지 않는다
 async function rereadPr(stepContext: StepContext, state: StepState, seen: Pr, resume: Resume): Promise<GatePr> {
   state.pr = seen
   const now = await gatePr(stepContext, state, seen.n)
   if (now.state !== "OPEN" || now.headRefOid === seen.ph) return now
-  const ours = now.headRefOid === seen.pushedHead || (resume.followed < REJUDGE_LIMIT && githubBaseMerge(state, now))
+  const ours = now.headRefOid === seen.pushedHead || (resume.followed < REJUDGE_LIMIT && followedBaseMerge(state, now))
   if (!ours) throw unreadCommits(state, "GitHub API 한도가 풀리기를 기다리는 동안", seen.ph, now)
   resume.freshHead = now.headRefOid
   state.followHead(seen.n, now.headRefOid)
@@ -405,6 +411,7 @@ async function startPr(stepContext: StepContext, state: StepState, n: string, sn
   const p = state.p
   // 넘긴 PR 은 상주 루프가 판정한 HEAD 일 때만 머지한다. 그 뒤 push 된 커밋은 판정을 거치지 않았다(steps/join.ts)
   if (state.expectHead !== null && p.ph !== state.expectHead) {
+    noteHandedUnread(state, state.expectHead)
     throw new NotReady(`HEAD(${p.ph.slice(0, 8)}) 가 넘길 때 판정한 HEAD(${state.expectHead.slice(0, 8)}) 와 다르다`)
   }
   checkReadHead(state)
@@ -519,7 +526,7 @@ function recordAck(state: StepState, note: string, what: string): void {
 }
 
 // 머지 직전까지의 확인을 끝낸다. 바로 머지로 판정한 뒤 base 가 움직였으면 다시 판정한다.
-// 검사 중 HEAD 가 GitHub 의 기준 브랜치 합치기로만 바뀌었으면 떨어뜨리지 않고 새 HEAD 로 처음부터 다시 본다(followBaseMerge)
+// 검사 중 HEAD 가 기준 브랜치 합치기로만 바뀌었으면 떨어뜨리지 않고 새 HEAD 로 처음부터 다시 본다(followBaseMerge)
 export async function readyToMerge(stepContext: StepContext, state: StepState, prCommand: string | null): Promise<string[]> {
   for (;;) {
     try {
@@ -531,17 +538,17 @@ export async function readyToMerge(stepContext: StepContext, state: StepState, p
   }
 }
 
-// 검사 중 HEAD 가 바뀌었다. 새 커밋이 모두 GitHub 가 만든 기준 브랜치 합치기(머지 큐나 상주 루프 최신화의 update-branch,
+// 검사 중 HEAD 가 바뀌었다. 새 커밋이 모두 기준 브랜치만 합친 것(머지 큐나 상주 루프 최신화의 update-branch,
 // 다른 맥의 루프 포함)면 새 HEAD 를 검사 대상으로 삼고 돌아온다. 새 CI 가 붙기를 기다리고 before-merge 도 새 HEAD 에서 다시 낸다.
-// worker 나 사람의 push 가 섞였으면 UnreadCommits 로 보류하고 다시 판정하지 않는다. 앞 커밋으로 되돌렸거나 REJUDGE_LIMIT 번 넘게 이어 갔으면 HeadChanged 로 보류해 정리 전에 한 번 더 본다.
+// 합치기 말고 다른 커밋이 섞였거나 합치며 내용을 바꿨으면 UnreadCommits 로 보류하고 다시 판정하지 않는다. 앞 커밋으로 되돌렸거나 REJUDGE_LIMIT 번 넘게 이어 갔으면 HeadChanged 로 보류해 정리 전에 한 번 더 본다.
 // 앞지르기 시도(quick)는 새 CI 를 기다리지 않으므로 아직 준비되지 않은 것으로 보고 제 차례에 다시 본다
 async function followBaseMerge(stepContext: StepContext, state: StepState, error: HeadChanged): Promise<void> {
   const p = state.p
   const current = await gatePr(stepContext, state, p.n)
   if (current.state !== "OPEN" || current.headRefOid === p.ph) throw error
   if (refuseUnread(state, "검사 중", p.ph, current) !== "base" || p.followed >= REJUDGE_LIMIT) throw error
-  if (state.mode === "quick") throw new NotReady(`GitHub 가 기준 브랜치를 합친 새 HEAD(${current.headRefOid.slice(0, 8)}) 의 체크를 기다려야 한다`)
-  log(`${p.n} GitHub 가 기준 브랜치를 합친 HEAD ${current.headRefOid.slice(0, 8)} 에서 검사를 이어 간다(검사하던 HEAD ${p.ph.slice(0, 8)})`)
+  if (state.mode === "quick") throw new NotReady(`기준 브랜치만 합친 새 HEAD(${current.headRefOid.slice(0, 8)}) 의 체크를 기다려야 한다`)
+  log(`${p.n} 기준 브랜치만 합친 HEAD ${current.headRefOid.slice(0, 8)} 에서 검사를 이어 간다(검사하던 HEAD ${p.ph.slice(0, 8)})`)
   p.ph = current.headRefOid
   p.followedHead = current.headRefOid
   state.followHead(p.n, current.headRefOid)

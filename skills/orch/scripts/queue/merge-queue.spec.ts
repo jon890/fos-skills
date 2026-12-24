@@ -676,6 +676,29 @@ describe("merge_queue 기본 흐름", () => {
     has(r.stdout, "STOP 1 실패한 체크 1 개")
   })
 
+  test("큐를 걸 때 git 으로 HEAD 를 읽지 못하면 다시 읽고, 그래도 실패하면 PR 조회로 적는다. 둘 다 실패하면 이유를 내고 보류한다", async (t) => {
+    const c = setup(t)
+    c.env.MERGE_QUEUE_GH_RETRY_SECONDS = "0"
+    // 한 번만 실패하면 다시 읽어 적는다
+    let r = await c.runQueue({ "1": pr(), _pull_refs_fail: 1 }, ["1"])
+    assert.equal(r.code, 0, both(r))
+    r = await c.runQueue({ "1": pr(), _pull_refs_fail: 2 }, ["1"])
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, "1 MERGED")
+    // PR 조회도 재시도 횟수만큼 실패한다
+    r = await c.runQueue({ "1": pr(), _pull_refs_fail: 2, _view_fails: 3 }, ["1"])
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, "STOP 1 큐를 걸 때 HEAD 를 읽지 못했다(git ls-remote 종료 코드 128, PR 조회 실패). 그 뒤 올라온 커밋을 가려낼 수 없어 머지하지 않는다")
+    lacks(r.stdout, "1 MERGED")
+  })
+
+  test("--read-head 는 PR번호:40자리 SHA 만 받는다", async (t) => {
+    const c = setup(t)
+    const r = await c.runQueue({ "1": pr() }, ["--read-head", "1:abc", "1"])
+    assert.equal(r.code, 2, both(r))
+    has(r.stderr, "--read-head 는 PR번호:40자리 커밋 SHA 형식이다")
+  })
+
   test("PR 조회가 실패하면 MERGE_QUEUE_GH_RETRIES 번까지 다시 부른다", async (t) => {
     const c = setup(t)
     c.env.MERGE_QUEUE_GH_RETRIES = "3"

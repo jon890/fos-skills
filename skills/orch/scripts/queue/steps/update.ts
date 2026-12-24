@@ -187,7 +187,7 @@ export async function mergeBaseOnce(stepContext: StepContext, state: StepState, 
     if (next && next !== p.ph) break
   }
   if (!next || next === p.ph) stop(`${n} update-branch 뒤 HEAD 가 바뀌지 않았다`)
-  checkQueueMerge(state, pushed && p.pushedHead ? p.pushedHead : p.ph, next, pushed)
+  checkQueueMerge(state, pushed && p.pushedHead ? p.pushedHead : p.ph, next)
   p.ph = next
   // 한도를 기다린 뒤 처음부터 다시 판정해도 이 HEAD 의 CI 가 붙기를 기다린다
   p.followedHead = next
