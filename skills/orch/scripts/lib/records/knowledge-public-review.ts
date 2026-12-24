@@ -7,9 +7,10 @@
 //   3. 확인   자동 규칙에 걸린 후보만 값 없는 사유로 닫는다. 사람 확인(orch knowledge public --confirm)이 없으면 카드를 만들지 않는다
 //   4. 카드   원고를 content-preview 로 그려 post 카드를 올린다. 카드 버전, 미리보기 해시, 원고 해시를 묶는다
 //   5. 승인   승인 소비 전에 예정 게시 버전과 해시를 적고 카드를 쓴다. 재시작하면 소비 기록과 미리보기 해시로 같은 작업만 잇는다
+//             카드가 원고와 어긋나면 원고 버전마다 한 번 새 카드를 올린다. 거절하거나 취소한 카드는 이유와 할 일만 한 번 남긴다
 // 원격 호출(git, GitHub, 카드)은 잠금 밖에서 하고, 결과는 처리 기록 잠금 안에서 rev 를 대조해 쓴다.
 
-import { splitNext } from "../help/next.ts"
+import { splitNext, withNext } from "../help/next.ts"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { latest, stateReason } from "../../core/approvals.ts"
@@ -74,11 +75,16 @@ export type ReviewPorts = {
   preview: (input: { md: string; html: string; title: string }) => string | null
   addCard: (input: { id: string; title: string; preview: string; then: string }) => Promise<{ version: number } | { error: string }>
   card: (id: string) => Approval | null
+  // 다른 카드로 바뀐 옛 버전까지 읽는다
+  cardAt: (id: string, version: number) => Approval | null
+  // 열린 카드를 거둔다. 거두지 못했으면 이유다
+  cancel: (id: string, reason: string) => Promise<string | null>
   consume: (id: string, version: number) => Promise<{ ok: true } | { ok: false; reason: string }>
   answer: (number: number, action: "accept" | "reject" | "hold", reason: string) => { ok: boolean; line?: string }
 }
 
-export type TickContext = { repo: string; main: string; today: string; now: string; ports?: Partial<ReviewPorts> }
+// log 는 줄을 바로 로그에 쓴다. 한 번만 알리는 줄은 쓴 뒤에 알렸다고 적으므로, 끊기면 잃지 않고 한 번 더 나온다
+export type TickContext = { repo: string; main: string; today: string; now: string; ports?: Partial<ReviewPorts>; log?: (line: string) => void }
 
 export const shortId = (key: string) => sha256(key).slice(0, 8)
 export const cardId = (key: string) => `knowledge-public-${shortId(key)}`
@@ -275,6 +281,43 @@ export function previewMarkdown(draft: Draft): string {
   return lines.join("\n")
 }
 
+// 원고 버전마다 새 카드를 올렸는지와, 할 일을 이미 알린 카드(`<카드 버전> <이유>`). 원고에 함께 저장해 새 버전이 되면 사라진다.
+// answered 는 새 카드를 올리기 전에 사용자가 답한 카드의 버전, retract 는 그 답 뒤에 올라와 거둬야 할 카드의 버전이다.
+// 옛 기록에는 없다. 없으면 올린 적도 알린 적도 없는 것이다
+type CardNotes = { reissued?: boolean; told?: string; answered?: number; retract?: number }
+const notesOf = (draft: Draft): Draft & CardNotes => draft
+
+// 원고와 어긋나 새로 올릴 카드인지. 미리보기 해시를 비워 두어, 새 카드를 올리기 전에 옛 카드가 승인돼도 원고와 맞지 않는다
+const isVoid = (card: Draft["card"]): boolean => card?.previewSha === ""
+
+// 사용자가 거절하거나 고쳐 달라고 했거나 거둔 카드. 이 답을 새 카드로 덮지 않는다
+const isAnswered = (card: Approval | null): boolean => ["보내지 않음", "취소됨", "고쳐 달라"].includes(stateReason(card) ?? "")
+
+// 원고가 따를 카드. 새로 올릴 차례인 카드는 사용자가 답한 옛 버전을 최신 카드보다 먼저 본다.
+// 닫힌 카드는 7일 뒤 지워진다. 답했다고 적어 둔 카드가 지워졌으면 null 이다
+function currentCard(ports: ReviewPorts, draft: Draft & { card: NonNullable<Draft["card"]> }, watch?: number): Approval | null {
+  const { id, version } = draft.card
+  if (!isVoid(draft.card)) return ports.card(id)
+  const answered = notesOf(draft).answered
+  const seen = ports.cardAt(id, watch ?? answered ?? version)
+  return isAnswered(seen) || (answered !== undefined && !seen) ? seen : ports.card(id)
+}
+
+const flat = (text: string) => text.replace(/\s+/g, " ").trim()
+
+// 새 카드를 올리지 않는 묶음에서 사람이 할 일. 원고를 고치면 새 버전이 되어 확인 뒤 새 카드가 올라온다
+function cardChoices(bundle: StoredBundle, draft: Draft): string {
+  const command = `orch knowledge public --bundle ${shortId(bundle.key)}`
+  const each = (values: string[]) => (values.length > 1 ? ` (${values.join(", ")} 가운데 하나)` : "")
+  const paths = draft.files.map((f) => f.path)
+  const ids = changedCandidates(draft)
+  const edit = `${command} --edit ${paths[0]} --file <본문 파일>${each(paths)} 로 원고를 고친다`
+  // 게시를 시작한 묶음에서는 후보를 뺄 수 없다(confirmDraft)
+  const started = bundle.publish !== null && (bundle.publish.state !== "reserved" || bundle.publish.pr !== null)
+  const exclude = started ? "" : `. 후보를 빼려면 ${command} --exclude ${ids[0]} --reason "<이유>"${each(ids)}`
+  return `${edit}${exclude}. 새 원고를 확인하면 새 카드가 올라온다`
+}
+
 // ── 기본 포트 ──
 
 function defaultPorts(repo: string, main: string): ReviewPorts {
@@ -293,6 +336,11 @@ function defaultPorts(repo: string, main: string): ReviewPorts {
       return m ? { version: Number(m[1]) } : { error: (done.stdout + done.stderr).trim().split("\n").pop() || `종료 코드 ${done.code}` }
     },
     card: (id) => latest(readApprovals(repo), id),
+    cardAt: (id, version) => readApprovals(repo).entries.find((e) => e.id === id && e.version === version) ?? null,
+    cancel: async (id, reason) => {
+      const done = await boardApproval(["cancel", id, "--reason", reason, "--repo", repo], { timeoutMs: 120_000 })
+      return done.code === 0 ? null : (done.stdout + done.stderr).trim().split("\n").pop() || `종료 코드 ${done.code}`
+    },
     consume: async (id, version) => {
       const done = await boardApproval(["check", id, "--version", String(version), "--repo", repo], { timeoutMs: 120_000 })
       if (done.code === 0 && /APPROVAL-OK/.test(done.stdout)) return { ok: true }
@@ -400,59 +448,145 @@ export function draftAll(ctx: TickContext, base: PublicRead, lines: string[]): v
   })
 }
 
-// 확인과 카드 단계. 사람 확인을 마친 원고만 카드로 올린다
-export async function cardAll(ctx: TickContext, ports: ReviewPorts, lines: string[]): Promise<void> {
-  const store = readStore(ctx.repo)
-  for (const bundle of Object.values(store.bundles)) {
-    const draft = bundle.draft
-    // 해시가 비었으면 후보를 빼거나 본문을 고쳐 원고를 다시 만들 차례다
-    if (!draft || !draft.files.length || draft.card || draft.hash === "") continue
-    // 승인을 쓰기 전이거나, 열린 PR 의 내용이 바뀌어 새 승인이 필요할 때만 카드를 올린다
-    const pub = bundle.publish
-    if (pub && !(pub.hash !== draft.hash && ["pushed", "open"].includes(pub.state))) continue
-    const verdicts = draft.files.map((f) => {
-      const file = checkDocFile(f.text, f.path)
-      if (file.verdict === "blocked") return file
-      return checkPublic({ ...strictDoc(f.text)!, path: f.path }, draft.review)
-    })
-    const blocked = verdicts.find((v) => v.verdict === "blocked")
-    if (blocked && blocked.verdict === "blocked") {
-      lines.push(`KNOWLEDGE-PUBLIC-HOLD ${shortId(bundle.key)} 공개 검사: ${blocked.reasons.join(", ")}`)
-      continue
-    }
-    if (verdicts.some((v) => v.verdict === "unknown")) continue
-    const dir = join(pathOf("previews", ctx.repo), cardId(bundle.key))
-    mkdirSync(dir, { recursive: true })
-    const md = join(dir, `draft-v${draft.version}.md`)
-    const html = join(dir, `draft-v${draft.version}.html`)
-    writeFileSync(md, previewMarkdown(draft))
-    const failed = ports.preview({ md, html, title: draft.title })
-    if (failed) {
-      lines.push(`KNOWLEDGE-PUBLIC-WAIT ${shortId(bundle.key)} ${failed}`)
-      continue
-    }
-    const sha = previewSha(html)
-    if (!sha) {
-      lines.push(`KNOWLEDGE-PUBLIC-WAIT ${shortId(bundle.key)} 미리보기 파일이 없다`)
-      continue
-    }
-    const added = await ports.addCard({ id: cardId(bundle.key), title: `공개 지식 게시 ${shortId(bundle.key)} v${draft.version}`, preview: html, then: "승인한 공개 문서를 PR 하나로 올린다" })
-    if ("error" in added) {
-      lines.push(`KNOWLEDGE-PUBLIC-WAIT ${shortId(bundle.key)} 카드를 올리지 못했다: ${added.error}`)
-      continue
-    }
-    const saved = updateStore(ctx.repo, (s) => {
-      const b = s.bundles[bundle.key]
-      if (!b?.draft || b.draft.hash !== draft.hash || b.draft.card) return false
-      b.draft.card = { id: cardId(bundle.key), version: added.version, previewSha: sha }
-      b.rev += 1
-      return true
-    })
-    if (saved) lines.push(`KNOWLEDGE-PUBLIC-CARD ${cardId(bundle.key)} v${added.version} 원고 v${draft.version}`)
+// 한 묶음의 예외가 다른 묶음의 처리와 로그를 막지 않게 한다
+async function guarded(key: string, lines: string[], work: () => void | Promise<void>): Promise<void> {
+  try {
+    await work()
+  } catch (e) {
+    lines.push(`KNOWLEDGE-PUBLIC-WAIT ${shortId(key)} 처리하다 오류가 났다: ${flat((e as Error).message)}`)
   }
 }
 
-export type ApprovalStep = { action: "wait"; why: string } | { action: "go"; version: number; hash: string } | { action: "revise"; note: string }
+// 새 카드를 올리기 전이나 올리는 동안 사용자가 옛 카드에 답했는지. 답했으면 그 답을 적어 두고, 뒤에 올라온 카드를 거둔다.
+// 거두지 못해도 카드 기록을 새 카드로 바꾸지 않으므로 그 카드의 승인은 게시에 쓰이지 않는다. 다음 회차에 다시 거둔다
+async function keepAnswer(ctx: TickContext, ports: ReviewPorts, key: string, draft: Draft, lines: string[], raised: { watch?: number; added?: number } = {}): Promise<boolean> {
+  if (!draft.card || !isVoid(draft.card)) return false
+  const notes = notesOf(draft)
+  const card = currentCard(ports, { ...draft, card: draft.card }, raised.watch)
+  if (!isAnswered(card) && !(card === null && notes.answered !== undefined)) return false
+  const id = draft.card.id
+  let extra = raised.added ?? notes.retract
+  if (card && (notes.answered === undefined || raised.added !== undefined)) {
+    // 카드를 올린 직후 끊긴 회차가 남긴 새 카드도 거둔다
+    const newest = ports.card(id)
+    if (newest && newest.version > card.version) extra ??= newest.version
+    note(ctx, key, draft, { answered: card.version, retract: extra })
+  }
+  if (extra === undefined) return true
+  const newest = ports.card(id)
+  const open = newest?.version === extra && stateReason(newest) === "아직 누르지 않음"
+  const failed = open ? await ports.cancel(id, "앞 카드에 이미 답했다") : null
+  if (failed) lines.push(`KNOWLEDGE-PUBLIC-WAIT ${shortId(key)} 앞 카드에 답한 뒤 올라온 카드 v${extra} 를 거두지 못했다: ${flat(failed)}. 그 카드의 승인은 쓰지 않는다`)
+  else note(ctx, key, draft, { retract: undefined })
+  return true
+}
+
+// 읽은 뒤 원고와 카드가 그대로일 때만 카드 기록을 고친다
+function note(ctx: TickContext, key: string, draft: Draft, change: CardNotes): void {
+  updateStore(ctx.repo, (s) => {
+    const b = s.bundles[key]
+    if (!b || !sameCard(b.draft, draft)) return
+    Object.assign(notesOf(b.draft), change)
+    b.rev += 1
+  })
+}
+
+// 확인과 카드 단계. 사람 확인을 마친 원고만 카드로 올린다
+export async function cardAll(ctx: TickContext, ports: ReviewPorts, lines: string[]): Promise<void> {
+  for (const bundle of Object.values(readStore(ctx.repo).bundles)) await guarded(bundle.key, lines, () => cardOne(ctx, ports, bundle, lines))
+}
+
+async function cardOne(ctx: TickContext, ports: ReviewPorts, bundle: StoredBundle, lines: string[]): Promise<void> {
+  const draft = bundle.draft
+  // 해시가 비었으면 후보를 빼거나 본문을 고쳐 원고를 다시 만들 차례다
+  if (!draft || !draft.files.length || (draft.card && !isVoid(draft.card)) || draft.hash === "") return
+  // 새 카드를 올리기 전에 사용자가 옛 카드에 답했다. 답은 승인 단계가 다룬다
+  if (await keepAnswer(ctx, ports, bundle.key, draft, lines)) return
+  // 승인을 쓰기 전이거나, 열린 PR 의 내용이 바뀌어 새 승인이 필요할 때만 카드를 올린다
+  const pub = bundle.publish
+  if (pub && !(pub.hash !== draft.hash && ["pushed", "open"].includes(pub.state))) return
+  const verdicts = draft.files.map((f) => {
+    const file = checkDocFile(f.text, f.path)
+    if (file.verdict === "blocked") return file
+    return checkPublic({ ...strictDoc(f.text)!, path: f.path }, draft.review)
+  })
+  const blocked = verdicts.find((v) => v.verdict === "blocked")
+  if (blocked && blocked.verdict === "blocked") {
+    lines.push(`KNOWLEDGE-PUBLIC-HOLD ${shortId(bundle.key)} 공개 검사: ${blocked.reasons.join(", ")}`)
+    return
+  }
+  if (verdicts.some((v) => v.verdict === "unknown")) return
+  const dir = join(pathOf("previews", ctx.repo), cardId(bundle.key))
+  mkdirSync(dir, { recursive: true })
+  const md = join(dir, `draft-v${draft.version}.md`)
+  const html = join(dir, `draft-v${draft.version}.html`)
+  writeFileSync(md, previewMarkdown(draft))
+  const failed = ports.preview({ md, html, title: draft.title })
+  if (failed) {
+    lines.push(`KNOWLEDGE-PUBLIC-WAIT ${shortId(bundle.key)} ${failed}`)
+    return
+  }
+  const sha = previewSha(html)
+  if (!sha) {
+    lines.push(`KNOWLEDGE-PUBLIC-WAIT ${shortId(bundle.key)} 미리보기 파일이 없다`)
+    return
+  }
+  // 미리보기를 만드는 동안 답했을 수 있다
+  if (await keepAnswer(ctx, ports, bundle.key, draft, lines)) return
+  const before = draft.card ? ports.card(draft.card.id)?.version : undefined
+  const added = await ports.addCard({ id: cardId(bundle.key), title: `공개 지식 게시 ${shortId(bundle.key)} v${draft.version}`, preview: html, then: "승인한 공개 문서를 PR 하나로 올린다" })
+  if ("error" in added) {
+    lines.push(`KNOWLEDGE-PUBLIC-WAIT ${shortId(bundle.key)} 카드를 올리지 못했다: ${added.error}`)
+    return
+  }
+  // 카드를 올리는 동안 답했으면 방금 올린 카드를 거둔다. 새 카드가 올라온 뒤에는 옛 카드에 답할 수 없어 여기서 한 번만 더 본다
+  if (await keepAnswer(ctx, ports, bundle.key, draft, lines, { watch: before, added: added.version })) return
+  const saved = updateStore(ctx.repo, (s) => {
+    const b = s.bundles[bundle.key]
+    if (!b?.draft || b.draft.hash !== draft.hash || (b.draft.card && !isVoid(b.draft.card))) return false
+    b.draft.card = { id: cardId(bundle.key), version: added.version, previewSha: sha }
+    b.rev += 1
+    return true
+  })
+  if (saved) lines.push(`KNOWLEDGE-PUBLIC-CARD ${cardId(bundle.key)} v${added.version} 원고 v${draft.version}`)
+}
+
+// line 은 로그에 한 번만 남길 줄이다. 줄을 쓴 뒤에 logged 를 불러야 다음 회차에 되풀이하지 않는다
+export type ApprovalStep = { action: "wait"; why: string; line?: string; logged?: () => void } | { action: "go"; version: number; hash: string } | { action: "revise"; note: string }
+
+// 카드가 원고와 어긋났다. 원고 버전마다 한 번만 새 카드를 올리게 하고, 새 카드도 어긋나면 할 일을 한 번 알린다
+function mismatched(ctx: TickContext, key: string, draft: Draft, card: Approval, what: string): ApprovalStep {
+  if (isVoid(draft.card)) return { action: "wait", why: "새 카드를 올리기를 기다린다" }
+  if (notesOf(draft).reissued) return tellOnce(ctx, key, draft, card, `${what}. 이 원고의 카드는 이미 한 번 새로 올렸다`)
+  const voided = updateStore(ctx.repo, (s) => {
+    const b = s.bundles[key]
+    if (!b || !sameCard(b.draft, draft)) return false
+    // 사용자가 지금 보는 카드의 버전을 적어, 새 카드가 올라온 뒤에도 그 카드의 답을 찾는다
+    b.draft.card = { ...b.draft.card, version: card.version, previewSha: "" }
+    notesOf(b.draft).reissued = true
+    // 옛 카드로 적어 둔 예정 게시를 되돌린다. 남기면 새 카드를 올리지 못한다
+    if (b.publish?.state === "reserved") releasePublish(b)
+    b.rev += 1
+    return true
+  })
+  if (!voided) return { action: "wait", why: "원고가 바뀌었다" }
+  const why = `${what}. 새 카드를 올린다`
+  return { action: "wait", why, line: `KNOWLEDGE-PUBLIC-WAIT ${shortId(key)} ${why}` }
+}
+
+// 새 카드를 올리지 않는 이유와 할 일. 같은 카드의 같은 이유는 한 번만 알린다
+function tellOnce(ctx: TickContext, key: string, draft: Draft, card: Approval, why: string): ApprovalStep {
+  const mark = `${card.version} ${isAnswered(card) ? card.state : "mismatch"}`
+  const b = readStore(ctx.repo).bundles[key]
+  if (!b || !sameCard(b.draft, draft) || notesOf(b.draft).told === mark) return { action: "wait", why }
+  const line = withNext(`KNOWLEDGE-PUBLIC-CLOSED ${card.id} v${card.version} ${why}. 새 카드를 올리지 않는다`, cardChoices(b, b.draft))
+  return { action: "wait", why, line, logged: () => note(ctx, key, draft, { told: mark }) }
+}
+
+// 저장된 원고와 카드가 읽었을 때 그대로인지
+function sameCard(now: Draft | null, read: Draft): now is Draft & { card: NonNullable<Draft["card"]> } {
+  return !!now?.card && now.hash === read.hash && now.version === read.version && now.card.version === read.card?.version && now.card.previewSha === read.card.previewSha
+}
 
 // 승인 단계. 승인 소비 전에 예정 게시 버전과 해시를 적는다. 재시작하면 이미 쓴 카드의 버전과 미리보기 해시를 다시 대조해 같은 작업만 잇는다
 export async function approveOne(ctx: TickContext, ports: ReviewPorts, key: string): Promise<ApprovalStep> {
@@ -463,19 +597,25 @@ export async function approveOne(ctx: TickContext, ports: ReviewPorts, key: stri
   if (draft.hash === "") return { action: "wait", why: "원고를 다시 만드는 중이다. 새 승인을 기다린다" }
   const renew = bundle.publish && ["pushed", "open"].includes(bundle.publish.state) && bundle.publish.hash !== draft.hash
   if (bundle.publish && bundle.publish.state !== "reserved" && !renew) return { action: "wait", why: "이미 승인을 썼다" }
-  const card = ports.card(draft.card.id)
+  const card = currentCard(ports, { ...draft, card: draft.card })
   if (!card) return { action: "wait", why: "카드 기록이 없다" }
-  if (card.version !== draft.card.version) return { action: "wait", why: "카드 버전이 원고와 다르다. 새 승인을 기다린다" }
-  if (card.preview?.sha256 !== draft.card.previewSha || previewSha(card.preview.path) !== draft.card.previewSha) return { action: "wait", why: "미리보기가 바뀌었다. 새 승인을 기다린다" }
   const pressed = stateReason(card)
+  // 거절, 취소, 고쳐 달라는 답을 어긋남보다 먼저 본다. 닫힌 카드의 미리보기는 정리가 옮겨 어긋난 것처럼 보인다
   if (pressed === "고쳐 달라") return { action: "revise", note: card.note ?? "" }
+  if (isAnswered(card)) {
+    const reason = flat([card.note, card.reason].filter(Boolean).join(", "))
+    return tellOnce(ctx, key, draft, card, `${pressed === "보내지 않음" ? "거절됨" : "취소됨"}: ${reason || "이유 없음"}`)
+  }
+  if (card.version !== draft.card.version) return mismatched(ctx, key, draft, card, "카드 버전이 원고와 다르다")
+  if (card.preview?.sha256 !== draft.card.previewSha || previewSha(card.preview.path) !== draft.card.previewSha) return mismatched(ctx, key, draft, card, "미리보기가 바뀌었다")
   if (card.state === "used" && bundle.publish?.state === "reserved" && bundle.publish.version === draft.version && bundle.publish.hash === draft.hash) {
     return markApproved(ctx, key, draft)
   }
   if (pressed !== null) return { action: "wait", why: `카드가 ${card.state} 상태다` }
   const reserved = updateStore(ctx.repo, (s) => {
     const b = s.bundles[key]
-    if (!b?.draft || b.draft.hash !== draft.hash || b.draft.version !== draft.version) return "changed" as const
+    // 읽은 뒤에 카드가 바뀌었으면 옛 카드의 승인을 쓰지 않는다
+    if (!b || !sameCard(b.draft, draft)) return "changed" as const
     if (b.publish?.state !== "reserved" && publishing(s, key, draft.files)) return "busy" as const
     b.publish ??= {
       version: draft.version,
@@ -566,9 +706,26 @@ function activeBundles(store: PublicStore): StoredBundle[] {
 // 받는 메인의 루프가 틱마다 부른다. 공개 요청이 없고 처리 기록도 비었으면 아무것도 부르지 않는다
 export async function publicTick(ctx: TickContext): Promise<TickResult> {
   const lines: string[] = []
+  let written = 0
+  const flush = () => {
+    for (const line of lines.slice(written)) {
+      written += 1
+      ctx.log?.(line)
+    }
+  }
+  try {
+    await tickSteps(ctx, lines, flush)
+  } finally {
+    // 뒤 단계가 예외로 끝나도 앞에서 만든 줄은 남긴다
+    flush()
+  }
+  return { lines }
+}
+
+async function tickSteps(ctx: TickContext, lines: string[], flush: () => void): Promise<void> {
   const records = listRequests(ctx.repo).filter((r) => isPublicRequest(r) && r.repo === ctx.repo)
   let store = readStore(ctx.repo)
-  if (!records.length && !Object.keys(store.requests).length) return { lines }
+  if (!records.length && !Object.keys(store.requests).length) return
   const ports = portsOf(ctx)
   receiveAll(ctx, ports, records, lines)
   store = readStore(ctx.repo)
@@ -576,23 +733,29 @@ export async function publicTick(ctx: TickContext): Promise<TickResult> {
     const place = publishPlace(ctx.repo)
     // 열린 PR 의 결과를 원고 대조보다 먼저 읽는다. 머지된 내용이 기본 브랜치에 들어간 뒤 원고 단계가 그 후보를 이미 반영으로 닫지 않게 한다
     if (!("error" in place)) {
-      for (const bundle of activeBundles(store)) if (bundle.publish?.pr != null) lines.push(...collectPr(place, bundle.key).lines)
+      for (const bundle of activeBundles(store)) if (bundle.publish?.pr != null) await guarded(bundle.key, lines, () => void lines.push(...collectPr(place, bundle.key).lines))
     }
     draftAll(ctx, ports.base(), lines)
     await cardAll(ctx, ports, lines)
     for (const bundle of activeBundles(readStore(ctx.repo))) {
-      if (bundle.draft?.card) {
-        const step = await approveOne(ctx, ports, bundle.key)
-        if (step.action === "revise") lines.push(`KNOWLEDGE-PUBLIC-REVISE ${bundle.draft.card.id} ${step.note.replace(/\s+/g, " ").trim()}`.trim())
-      }
-      if ("error" in place) {
-        lines.push(`KNOWLEDGE-PUBLIC-WAIT ${place.error}`)
-        continue
-      }
-      lines.push(...publishOne(place, bundle.key).lines)
-      lines.push(...collectPr(place, bundle.key).lines)
+      await guarded(bundle.key, lines, async () => {
+        if (bundle.draft?.card) {
+          const step = await approveOne(ctx, ports, bundle.key)
+          if (step.action === "revise") lines.push(`KNOWLEDGE-PUBLIC-REVISE ${bundle.draft.card.id} ${flat(step.note)}`.trim())
+          if (step.action === "wait" && step.line) {
+            lines.push(step.line)
+            flush()
+            step.logged?.()
+          }
+        }
+        if ("error" in place) {
+          lines.push(`KNOWLEDGE-PUBLIC-WAIT ${place.error}`)
+          return
+        }
+        lines.push(...publishOne(place, bundle.key).lines)
+        lines.push(...collectPr(place, bundle.key).lines)
+      })
     }
   }
   lines.push(...replyAll(ctx.repo, ctx.main, ctx.now).lines)
-  return { lines }
 }

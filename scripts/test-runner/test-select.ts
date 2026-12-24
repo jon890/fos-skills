@@ -98,6 +98,8 @@ const STRUCTURAL_CHECKS = [
   { path: /^skills\/orch\/scripts\/lib\/guard\/[^/.]+$/, tests: ["skills/orch/scripts/lib/guard/guard.spec.ts"] },
   // 상태 폴더 경로를 직접 만드는 코드를 찾는 검사.
   { path: /^(?:skills\/orch|extensions|modules|scripts)\/.+\.(?:ts|js|mjs)$/, tests: ["skills/orch/scripts/lib/state-layout.spec.ts"] },
+  // 테스트 파일마다 import 를 따라가 홈을 바꾸는 도우미에 닿는지 보는 검사. 어느 테스트도 이 검사를 가리키지 않는다.
+  { path: /^(?:skills|extensions|modules|scripts)\/.+\.ts$/, tests: ["skills/orch/tests/helpers/session-home.spec.ts"] },
   // 훅 폴더의 파일이 모두 등록됐는지 보는 검사. 새 훅은 어느 테스트도 가리키지 않는다.
   { path: /^skills\/orch\/hooks\/[^/]+\.ts$/, tests: ["skills/orch/hooks/bash-gate.spec.ts", "skills/orch/hooks/coordinator-hooks.spec.ts"] },
   { path: /^skills\/machine-cleanup\/.+\.md$/, tests: ["skills/machine-cleanup/tests/rm-guard.spec.ts", "skills/machine-cleanup/tests/delete-commands-doc.spec.ts"] },

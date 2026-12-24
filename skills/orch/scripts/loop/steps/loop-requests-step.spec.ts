@@ -11,6 +11,7 @@ import type { RunOptions, RunResult } from "../../lib/proc.ts"
 import { fakePs } from "../../../tests/helpers/fake-ps.ts"
 import { repoGit, repoTop } from "../../../tests/helpers/repo-git.ts"
 import { notifyUnacked } from "./requests.ts"
+import { setLogFile } from "./shared.ts"
 import type { StepContext, StepState } from "./context.ts"
 import { answerRequest, changeRequestScope, finishDeliveryRequest, readRequestStrict, recordRequestPr, startRequestFinish } from "../../lib/coordinator/requests.ts"
 
@@ -438,5 +439,23 @@ test(
     assert.equal(sends().length, 1)
     assert.match(sends()[0][sends()[0].indexOf("--payload") + 1], /REQUEST-NO-ACK/)
     assert.match(String(errors.requests), /R1/)
+  }),
+)
+
+test(
+  "공개 지식 처리의 줄은 할 일을 붙여 로그에 한 번 쓴다",
+  world(async () => {
+    record({ created_at: new Date().toISOString(), state: "held", delivery_id: "knowledge-public-2026-12-16-1", delivery_state: "delivered", response_version: 1 })
+    setLogFile(join(repo, ".orch/state/loop.log"))
+    try {
+      await notifyUnacked(ctx(), state)
+    } finally {
+      setLogFile(null)
+    }
+    const lines = readFileSync(join(repo, ".orch/state/loop.log"), "utf8")
+      .split("\n")
+      .filter((line) => line.includes("KNOWLEDGE-PUBLIC"))
+    assert.equal(lines.length, 1)
+    assert.match(lines[0], /KNOWLEDGE-PUBLIC-HOLD R1 .* 다음: /)
   }),
 )

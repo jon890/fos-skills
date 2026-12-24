@@ -5,17 +5,17 @@
 //     메인이 살아 있어도 --take-over --confirmed "<사용자 답>" 을 줬을 때(스펙 REQ3).
 //     --confirmed 는 코디네이터가 사용자에게 물어 받은 답이다. 스크립트는 채팅 답을 확인할 수 없다. 보드 승인의 채팅 승인과 같은 한계이며,
 //     그 답을 앞 메인에게 가는 MAIN-TAKEN 알림 본문에 남겨 앞 메인이 본다.
-// 잠금: 판정부터 새 루프가 뜰 때까지 state/takeover.lock 을 쥔다(holdTakeover). 두 세션이 함께 넘겨받지 않게 한다.
+// 잠금: 판정부터 새 루프가 뜰 때까지 store/loop/takeover.lock 을 쥔다(holdTakeover). 두 세션이 함께 넘겨받지 않게 한다.
 //     잠금 안에서 메인을 다시 판정하므로, 기다린 쪽은 먼저 넘겨받은 Run 을 메인으로 보고 MAIN-EXISTS 로 끝난다. 60초 안에 얻지 못하면 TAKEOVER-BUSY.
 // 차례(lifecycle.ts 의 takeOver):
 //     1. 도는 루프 프로세스를 멈춘다. 멈추지 못하면 등록을 건드리지 않고 TAKEOVER-FAIL stop 이다
-//     2. 지울 Run 등록(앞 메인과 살아 있지 않은 Run)을 지우고 state/takeover.json 의 옮길 Run 목록에 더한다
-//     3. 지금 흐름으로 새 루프를 띄운다. 실패하면 TAKEOVER-FAIL start 다. 이 Run 은 이미 등록됐으므로 다시 --start 하면 메인으로 이어 간다
-//     4. 새 loop.json 의 bound_run 이 이 Run(또는 묶이지 않음)일 때만 worker 를 옮긴다(moveWorkers). 아니면 TAKEOVER-RACE <bound_run> 이다
-//     5. MAIN-TAKEN <새 Run> from=<지운 Run 목록 또는 -> 을 내고, 명시적 넘겨받기면 앞 메인 Run 에 MAIN-TAKEN 알림을 보낸다
-//     6. 끝나지 않은 요청마다 REQUEST-OPEN <번호> <상태> <제목> 을 낸다
+//     2. 이 Run 을 등록한 뒤 지울 Run 등록(앞 메인과 살아 있지 않은 Run)을 지우고 store/loop/takeover.json 의 옮길 Run 목록에 더한다
+//     3. MAIN-TAKEN <새 Run> from=<지운 Run 목록 또는 -> 을 내고, 명시적 넘겨받기면 앞 메인 Run 에 MAIN-TAKEN 알림을 보낸다
+//     4. 끝나지 않은 요청마다 REQUEST-OPEN <번호> <상태> <제목> 을 낸다
+//     5. 지금 흐름으로 새 루프를 띄운다. 실패하면 TAKEOVER-FAIL start 다. 이 Run 은 이미 등록됐으므로 다시 --start 하면 메인으로 이어 간다
+//     6. 새 loop.json 의 bound_run 이 이 Run(또는 묶이지 않음)일 때만 worker 를 옮긴다(moveWorkers). 아니면 TAKEOVER-RACE <bound_run> 이다
 //     루프 자동 재시작(self-update.ts. 옛 루프가 잠금을 넘긴다)과 달리 옛 루프를 먼저 멈춘다. 새 루프는 넘겨받는 터미널의 명의로 떠야 해서 옛 루프가 자식으로 띄울 수 없다.
-// 다시 옮기기: 메인이 이 Run 일 때 --take-over 를 주면 state/takeover.json 의 Run 들에서 옮기지 못한 worker 를 다시 옮긴다.
+// 다시 옮기기: 메인이 이 Run 일 때 다시 --start 하면 store/loop/takeover.json 의 Run 들에서 옮기지 못한 worker 를 다시 옮긴다.
 //     작업 중이라 남은 worker 는 일이 끝나 화면이 쉬면 이것으로 옮긴다.
 //
 // worker 옮기기(moveWorkers): 옮길 Run 마다 worker-list --run 을 읽어 살아 있는 dispatch 를 본다.
