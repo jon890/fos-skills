@@ -104,6 +104,49 @@ function setup() {
   return { root, repo, git, write, index, commit, run, check, planBranch, gh, hook }
 }
 
+describe("구현 변경", () => {
+  test("코드를 docs 로 옮긴 커밋도 구현 변경이다", () => {
+    const s = setup()
+    s.planBranch()
+    mkdirSync(join(s.repo, "docs"))
+    s.git("mv", "src/app.ts", "docs/app.ts")
+    s.commit("move")
+    s.git("push", "-q", "origin", "plan001-x")
+    const done = s.check()
+    assert.deepEqual([done.code, done.stdout], [1, "plan001-x: 사용자 결정이 필요하다.\n  - 브랜치에 이미 구현 변경이 있다: src/app.ts\n"])
+  })
+
+  test("원격에 계획서만 있어도 아직 올리지 않은 로컬 구현 커밋을 본다", () => {
+    const s = setup()
+    s.planBranch()
+    s.write("src/new.ts", "x\n")
+    s.commit("impl")
+    const done = s.check()
+    assert.deepEqual([done.code, done.stdout], [1, "plan001-x: 사용자 결정이 필요하다.\n  - 브랜치에 이미 구현 변경이 있다: src/new.ts\n"])
+    assert.equal(s.check("--branch", "plan001-x", "--resume").code, 0)
+  })
+
+  test("이름이 origin/main 인 로컬 브랜치를 기준으로 삼지 않는다", () => {
+    const s = setup()
+    s.planBranch()
+    s.write("src/new.ts", "x\n")
+    s.commit("impl")
+    s.git("push", "-q", "origin", "plan001-x")
+    s.git("branch", "origin/main")
+    const done = s.check()
+    assert.deepEqual([done.code, done.stdout], [1, "plan001-x: 사용자 결정이 필요하다.\n  - 브랜치에 이미 구현 변경이 있다: src/new.ts\n"])
+  })
+
+  test("로컬과 원격에 같은 구현 변경이 있으면 한 번만 적는다", () => {
+    const s = setup()
+    s.planBranch()
+    s.write("src/new.ts", "x\n")
+    s.commit("impl")
+    s.git("push", "-q", "origin", "plan001-x")
+    assert.deepEqual(JSON.parse(s.check("--json").stdout).branch.impl_files, ["src/new.ts"])
+  })
+})
+
 describe("gh 의 답", () => {
   // CLICOLOR_FORCE=1 이면 gh 는 JSON 에 색을 넣는다
   for (const [name, stdout] of [
@@ -151,5 +194,17 @@ describe("index.json 의 내용", () => {
     const done = s.run("plan001-x", "--repo", s.repo, "--base", "main")
     assert.equal(done.code, 2, done.stdout)
     assert.match(done.stderr, /plan001-x 의 index\.json 을 읽지 못했다: /)
+  })
+})
+
+describe("기준 브랜치에 머지됐는지", () => {
+  test("git 이 브랜치 목록에 색을 넣어도 머지된 계획을 재개하지 않는다", () => {
+    const s = setup()
+    s.planBranch()
+    s.git("push", "-q", "origin", "plan001-x:main")
+    // color.ui=always 일 때 git 2.43 의 `branch --remotes` 출력이다
+    s.hook.git = (args) => (args[0] === "branch" ? { status: 0, stdout: "  \x1b[31morigin/main\x1b[m\n" } : null)
+    const done = s.check("--branch", "plan001-x", "--resume")
+    assert.deepEqual([done.code, done.stdout], [1, "plan001-x: 사용자 결정이 필요하다.\n  - 이미 기준 브랜치에 머지된 계획은 재개하지 않는다\n"])
   })
 })

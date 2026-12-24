@@ -218,15 +218,21 @@ export function branchFacts(repo: string, branch: string, base: string, planPref
     run(["git", "fetch", "--quiet", "origin", `refs/heads/${branch}`], repo)
     head = "FETCH_HEAD"
   }
+  // `origin/<기준>` 으로 줄이면 이름이 같은 로컬 브랜치나 태그가 먼저 잡힌다.
+  const baseRef = `refs/remotes/origin/${base}`
   // 기본 설정에서 git 은 한글 경로를 따옴표와 8진 escape 로 감싼다. 그러면 `.md` 로 끝나는지 판정하지 못한다.
-  const changed = run(["git", "-c", "core.quotePath=false", "diff", "--name-only", `origin/${base}...${head}`], repo)
-  const impl = lines(changed).filter((f) => f && !planPrefixes.some((p) => f.startsWith(p)) && !PLANNING_SUFFIXES.some((s) => f.endsWith(s)))
+  // 이름 바꿈으로 묶으면 새 경로만 나와서, 코드를 docs/ 로 옮긴 변경이 문서로 보인다.
+  const changed = (ref: string) => lines(run(["git", "-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", `${baseRef}...${ref}`], repo))
+  const files = new Set(changed(head))
+  // 계획만 push 하고 구현은 로컬에만 커밋했을 수 있다.
+  if (exists && tryRun(["git", "rev-parse", "--verify", "--quiet", remoteRef], repo) !== null) for (const file of changed(remoteRef)) files.add(file)
+  const impl = [...files].filter((f) => f && !planPrefixes.some((p) => f.startsWith(p)) && !PLANNING_SUFFIXES.some((s) => f.endsWith(s)))
   facts.impl_files = impl
   facts.has_impl_commits = impl.length > 0
   if (!exists) return facts
 
-  const merged = run(["git", "branch", "--remotes", "--contains", "FETCH_HEAD"], repo)
-  facts.merged_into_base = lines(merged).some((line) => [`origin/${base}`, `origin/HEAD -> origin/${base}`].includes(strip(line)))
+  // git branch 는 color.ui=always 면 이름에 색을 넣어 대조가 어긋난다. for-each-ref 는 이 설정을 따르지 않는다.
+  facts.merged_into_base = lines(run(["git", "for-each-ref", "--contains", "FETCH_HEAD", "--format=%(refname)", baseRef], repo)).includes(baseRef)
   return facts
 }
 
