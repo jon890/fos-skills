@@ -36,6 +36,7 @@ const LAUNCHER = fileURLToPath(new URL("../../../../bin/orch", import.meta.url))
 // 안내 줄의 앞 낱말. beforeEach 가 표지 있는 실행기를 PATH 에 두므로 orch 다(lib/commands.ts 의 orchWord)
 const WORD = "orch"
 
+const TZ = process.env.TZ
 const GIT_ENV = {
   GIT_AUTHOR_NAME: "t",
   GIT_AUTHOR_EMAIL: "t@t",
@@ -61,6 +62,8 @@ if (argv[0] === 'repo' && argv[1] === 'list') {
   // FAKE_WORKERS 파일의 행을 낸다. 없으면 빈 목록이다
   const rows = process.env.FAKE_WORKERS ? JSON.parse(fs.readFileSync(process.env.FAKE_WORKERS, 'utf8')) : []
   print({ ok: true, result: { workers: rows, scope: { source: 'flag' }, page: { nextCursor: null } } })
+} else if (argv.includes('worker-show')) {
+  print({ ok: true, result: { dispatch: { completedAt: process.env.FAKE_COMPLETED_AT ?? null } } })
 } else if (argv[0] === 'terminal' && argv[1] === 'read') {
   // FAKE_SCREENS 파일의 handle 별 화면 줄을 낸다. 없는 handle 은 읽지 못한다
   const screens = process.env.FAKE_SCREENS ? JSON.parse(fs.readFileSync(process.env.FAKE_SCREENS, 'utf8')) : {}
@@ -2217,12 +2220,32 @@ describe("남긴 끊긴 worker 와 주인 없이 남은 것의 판정", () => {
     projection: { stage: { detail } },
   })
   const pr = (path: string, state: string) => ({ state, headRefName: basename(path), headRefOid: git("-C", path, "rev-parse", "HEAD"), baseRefName: "main" })
-  async function held(rows: unknown[], prs: Record<string, PrFacts> = {}): Promise<string> {
+  async function held(rows: unknown[], prs: Record<string, PrFacts> = {}, extra: NodeJS.ProcessEnv = {}): Promise<string> {
     const file = join(tmp, "workers.json")
     write(file, JSON.stringify(rows))
-    const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill, "--repo", repo], { env: { FAKE_WORKERS: file, FAKE_PS: join(tmp, "none"), ...memoryEnv(prs).env } })
+    const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill, "--repo", repo], { env: { FAKE_WORKERS: file, FAKE_PS: join(tmp, "none"), ...memoryEnv(prs).env, ...extra } })
     return r.stdout + r.stderr
   }
+
+  test("반납 시각이 없어 worker-show 의 끝난 시각을 쓸 때 시간대가 없는 값은 UTC 로 읽는다", async () => {
+    const path = tree("shown")
+    const row = lost(path, "ctx_shown")
+    const { releaseCompletedAt: _, ...resource } = row.resource
+    const stamp = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z")
+    // 한국 시간대(UTC+9)에서 지역 시각으로 읽으면 20시간 전이 29시간 전이 된다
+    process.env.TZ = "Asia/Seoul"
+    try {
+      const recent = stamp(20)
+      const old = stamp(30)
+      const at = (value: string) => ({ FAKE_COMPLETED_AT: value.replace("T", " ").replace("Z", ""), TZ: "Asia/Seoul" })
+      assert.doesNotMatch(await held([{ ...row, resource }], {}, at(recent)), /KEPT-LOST/)
+      assert.match(await held([{ ...row, resource }], {}, at(old)), new RegExp(`^KEPT-LOST \\S+ ctx_shown ${old}$`, "m"))
+      assert.match(await held([{ ...row, resource }], {}, { FAKE_COMPLETED_AT: old, TZ: "Asia/Seoul" }), new RegExp(`^KEPT-LOST \\S+ ctx_shown ${old}$`, "m"))
+    } finally {
+      if (TZ === undefined) delete process.env.TZ
+      else process.env.TZ = TZ
+    }
+  })
 
   test("브랜치 없는 리뷰와 검증 워크트리도 KEPT-LOST 로 알린다", async () => {
     const path = join(tmp, "wts", "review-1")

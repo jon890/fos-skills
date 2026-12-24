@@ -1361,8 +1361,8 @@ function lostAt(held: Held): number | null {
   const since = heldSince(held.row)
   if (since !== null) return since
   const shown = orcaJson<{ dispatch?: { completedAt?: unknown } }>(["orchestration", "worker-show", "--dispatch", held.dispatch], { timeoutMs: WORKERS_TIMEOUT_MS })
-  const at = shown.ok && typeof shown.data?.dispatch?.completedAt === "string" ? Date.parse(shown.data.dispatch.completedAt) : Number.NaN
-  return Number.isFinite(at) ? at : null
+  // heldSince 와 같은 규칙으로 읽는다. 시간대가 없는 값을 Date.parse 로 바로 읽으면 지역 시각이 된다
+  return shown.ok ? heldSince({ resource: { releaseCompletedAt: shown.data?.dispatch?.completedAt } }) : null
 }
 
 // [경로, 브랜치] 목록. 브랜치가 없으면 빈 문자열이다. 읽지 못하면 판정하지 않는다
