@@ -49,10 +49,9 @@ export function parseNameStatus(stdout: string): Change[] | null {
   return out
 }
 
-// 기준에서 합친 트리로 바뀌는 공개 경로가 있는지. 목록을 읽지 못하면 있다고 보고, 뒤의 같은 조회가 unknown 으로 끝낸다
-function landedPublic(cwd: string, base: string, merged: ReturnType<typeof git>): boolean {
-  if (merged.code !== 0) return false
-  const landed = git(cwd, ["diff", "--name-only", "-z", "--no-renames", base, merged.stdout.split("\n")[0].trim()])
+// 두 커밋(또는 트리)의 차이에 공개 경로가 있는지. 목록을 읽지 못하면 있다고 보고, 뒤의 조회가 unknown 으로 끝낸다
+function publicChanged(cwd: string, revs: string[]): boolean {
+  const landed = git(cwd, ["diff", "--name-only", "-z", "--no-renames", ...revs])
   return landed.code !== 0 || landed.stdout.split("\0").some((p) => p !== "" && underPublic(p))
 }
 
@@ -63,17 +62,19 @@ export function checkPublicMerge(cwd: string, base: string, head: string): Publi
   const changes = parseNameStatus(diff.stdout)
   if (!changes) return { verdict: "unknown", ...at, reason: "변경 목록 꼴을 읽지 못했다" }
   const touched = changes.filter((c) => (c.from !== null && underPublic(c.from)) || (c.to !== null && underPublic(c.to)))
+  // PR 이 공개 경로를 건드리지 않아도, 기준 브랜치가 그 파일을 공개 경로로 옮겼으면 고침이 공개 문서에 합쳐진다.
+  // 기준 브랜치도 갈라진 뒤 공개 경로를 바꾸지 않았으면 그럴 수 없으므로 합치기를 계산하지 않는다
+  if (!touched.length && !publicChanged(cwd, [`${head}...${base}`])) return { verdict: "none", ...at }
   const reasons: string[] = []
   for (const c of touched) if (!["A", "M", "D", "R", "C"].includes(c.status)) reasons.push(`${c.to ?? c.from} 변경 종류 ${c.status}`)
   // 지운 문서와 공개 경로 밖으로 옮긴 문서는 공개 내용을 늘리지 않는다. 더하거나 고친 문서만 합친 내용으로 본다
   const written = touched.map((c) => c.to).filter((p): p is string => p !== null && underPublic(p))
   const merged = git(cwd, ["merge-tree", "--write-tree", base, head])
-  // PR 이 공개 경로를 건드리지 않아도, 기준 브랜치가 그 파일을 공개 경로로 옮겼으면 고침이 공개 문서에 합쳐진다.
-  // 합치지 못하는 PR 은 여기서 막지 않고 기존 머지 경로가 판정한다
-  if (!touched.length && !landedPublic(cwd, base, merged)) return { verdict: "none", ...at }
   // 충돌하면 종료 코드 1 과 함께 첫 줄에 트리를 낸다. 다른 실패는 트리 없이 끝난다
   const tree = merged.stdout.split("\n")[0].trim()
   const hasTree = /^[0-9a-f]{40,64}$/.test(tree)
+  // 공개 경로를 건드리지 않은 PR 의 충돌은 여기서 막지 않고 기존 머지 경로가 판정한다. 계산 실패는 아래에서 unknown 이다
+  if (!touched.length && hasTree && !merged.timedOut && (merged.code === 1 || (merged.code === 0 && !publicChanged(cwd, [base, tree])))) return { verdict: "none", ...at }
   if (merged.code === 1 && hasTree) return { verdict: "unknown", ...at, reason: "최신 기준 브랜치와 합치면 충돌한다" }
   if (merged.code !== 0 || merged.timedOut || !hasTree) return { verdict: "unknown", ...at, reason: `합친 트리를 계산하지 못했다: ${oneLine(merged.stderr) || `종료 코드 ${merged.code}`}` }
   // 기준 브랜치가 문서 이름을 바꿨으면 PR 의 고침이 새 이름에 합쳐진다. 기준에서 합친 트리로 바뀌는 공개 경로도 본다

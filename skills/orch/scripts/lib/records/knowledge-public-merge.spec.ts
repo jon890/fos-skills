@@ -169,3 +169,22 @@ test("공개 경로와 상관없는 PR 은 합치면 충돌해도 none 이다", 
   const head = fake.commit({ "README.md": fake.doc("c") }, [root], "docs: c")
   assert.equal(checkPublicMerge("/r", base, head).verdict, "none")
 })
+
+for (const [name, answer] of [
+  ["시간 초과", { code: 124, stdout: "", stderr: "", timedOut: true }],
+  ["오류", { code: 128, stdout: "", stderr: "fatal: fake", timedOut: false }],
+] as const) {
+  test(`공개 경로로 옮겨진 문서를 고치는 PR 은 합치기 계산이 ${name}로 끝나면 none 이 아니라 unknown 이다`, () => {
+    const root = fake.commit({ "docs/draft.md": good("Codex 리뷰"), "README.md": fake.doc("a") })
+    const base = fake.commit({ [A]: good("Codex 리뷰"), "README.md": fake.doc("a") }, [root], "docs: 공개로 옮김")
+    const check = (from: string) =>
+      withRun(
+        (argv, opts) => (argv.includes("merge-tree") ? answer : fake.runner(argv, opts)),
+        () => checkPublicMerge("/r", from, fake.commit({ "docs/draft.md": good("Codex 리뷰", "고친 사실이다"), "README.md": fake.doc("a") }, [root], "docs: 고침")),
+      )
+    assert.equal(check(base).verdict, "unknown")
+    // 기준 브랜치가 공개 경로를 바꾸지 않았으면 합친 결과의 공개 문서도 그대로다. 합치기를 계산하지 못해도 막지 않는다
+    const other = fake.commit({ "docs/draft.md": good("Codex 리뷰"), "README.md": fake.doc("b") }, [root], "docs: b")
+    assert.equal(check(other).verdict, "none")
+  })
+}
