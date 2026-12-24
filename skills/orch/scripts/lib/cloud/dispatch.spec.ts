@@ -110,6 +110,18 @@ test("터미널을 연 뒤 복구가 running 으로 넘겼으면 상태는 두�
   assert.deepEqual([started, record().state, record().url, record().note, record().failure, waiting()], [1, "running", URL, null, null, []])
 })
 
+test("터미널을 연 뒤 복구가 running 으로 넘겼어도 세션이 없는 것을 확인하면 대기 목록에 되돌려 맥에서 띄운다", async () => {
+  await queue()
+  during = () => recoverClouds(world.repo, world.now)
+  result = { kind: "none", reason: "폴더를 신뢰하지 않았다" }
+  await tick()
+  assert.deepEqual([started, record().state, record().failure, record().returning, waiting()], [1, "ended", "폴더를 신뢰하지 않았다", false, ["a"]])
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  await tick()
+  await tick()
+  assert.deepEqual([started, replayed, waiting()], [1, ["a"], []])
+})
+
 test("터미널을 연 뒤 사람이 끝낸 작업은 세션이 없다는 결과가 와도 되돌리지 않는다", async () => {
   await queue()
   during = () => void updateCloudRecord(world.repo, "a", (row) => endCloud(row, "메인이 끝냈다", world.now))

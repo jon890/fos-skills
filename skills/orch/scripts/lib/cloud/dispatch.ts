@@ -239,15 +239,17 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
     if (done.kind === "none") failCloud(record, done.reason, now())
     else runCloud(record, done.kind === "started" ? { url: done.url } : { note: done.reason })
   })
-  if (moved) {
-    if (done.kind === "none") await returnRows(repo)
-    return
+  // 터미널을 연 뒤 다른 쪽이 상태를 넘겼다. 복구는 세션이 생겼는지 모르고 running 으로 두므로, 세션이 없는 것을 확인했으면 여기서 되돌린다.
+  // 사람이 끝낸 작업은 상태를 두고, 여기서만 아는 주소만 남긴다
+  if (!moved) {
+    updateCloudRecord(repo, row.id, (record) => {
+      if (done.kind === "started") record.url = done.url
+      if (record.state !== "running") return
+      if (done.kind === "none") failCloud(record, done.reason, now())
+      else record.note = done.kind === "started" ? null : done.reason
+    })
   }
-  // 터미널을 연 뒤 다른 쪽이 상태를 넘겼다. 상태는 두고, 여기서만 아는 결과를 남긴다
-  updateCloudRecord(repo, row.id, (record) => {
-    if (done.kind === "started") record.url = done.url
-    if (record.state === "running") record.note = done.kind === "started" ? null : done.reason
-  })
+  if (done.kind === "none") await returnRows(repo)
 }
 
 export type CloudDeps = {
