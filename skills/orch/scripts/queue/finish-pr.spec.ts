@@ -2588,6 +2588,34 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     has(r.stdout, "notify: worker 끝남: ctx_w (failed)")
   })
 
+  test("fork PR 의 브랜치 이름이 이 컴퓨터의 worker 브랜치와 같아도 그 worker 를 알리거나 멈추지 않고 워크트리, 지시서, 보드 항목을 남긴다", async (t) => {
+    const c = setup(t)
+    stuck(c, "done")
+    const file = join(c.tmp, "board.json")
+    writeFileSync(file, JSON.stringify({ items: [{ id: "mine", status: "doing", branch: "feat/x", worktree: "wt", details: ["1. 구현"] }] }))
+    const board = readFileSync(file, "utf8")
+    const args = ["--run", "run_1", "--complete", "--worker-done-timeout", "0.001", "--specs-dir", c.specs, "--board", file]
+    const r = await c.finish(
+      args,
+      {},
+      "77",
+      withPrFacts(() => ({ isCrossRepository: true })),
+    )
+    assert.equal(r.code, 0, both(r))
+    const calls = c.calls()
+    assert.deepEqual(starting(calls, SEND), [])
+    lacks(calls.join("\n"), "worker-stop")
+    assert.deepEqual(starting(calls, "sweep "), [])
+    assert.equal(existsSync(c.wt), true)
+    assert.equal(c.branchExists(), true)
+    assert.equal(existsSync(join(c.specs, "spec-x.md")), true)
+    assert.equal(readFileSync(file, "utf8"), board)
+    has(r.stdout, "fork PR")
+    // 새 조회 없이 머지를 기다리는 조회에 칸을 더했다
+    has(starting(calls, "gh pr view 77").join("\n"), "isCrossRepository")
+    assert.equal(lastLine(r), "FINISH-DONE")
+  })
+
   test("머지를 알린 뒤 시간이 지나도 작업 중인 worker 는 멈추지 않고 남았다고 알린다", async (t) => {
     const c = setup(t)
     stuck(c, "working")

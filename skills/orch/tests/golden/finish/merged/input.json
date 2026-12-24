@@ -21,7 +21,7 @@
           "pr",
           "view",
           "--json",
-          "state,mergeCommit,headRefName,title,number,headRefOid,author,isDraft,url,baseRefName,body"
+          "state,mergeCommit,headRefName,title,number,headRefOid,author,isDraft,url,baseRefName,body,isCrossRepository"
         ],
         "stdout": "{\"state\":\"MERGED\",\"mergeCommit\":{\"oid\":\"dddddddddddddddddddddddddddddddddddddddd\"},\"headRefName\":\"feat\",\"title\":\"example\",\"number\":1,\"headRefOid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"author\":{\"login\":\"me\"},\"isDraft\":false,\"url\":\"https://github.example/o/r/pull/1\",\"baseRefName\":\"main\",\"body\":\"\"}\n"
       },
