@@ -1,2 +1,0 @@
-- `orch cleanup sweep` 과 `orch cleanup discard` 도 확인한 뒤 브랜치에 새로 생긴 커밋을 함께 지우지 않고 브랜치를 남겨요. 로컬 브랜치를 남기면 그 원격 브랜치도 지우지 않아요.
-- `orch doctor --help` 가 `--dry-run` 이면 처리한 개선 후보를 옮기지 않는다고 알려요.
