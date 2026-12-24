@@ -45,3 +45,11 @@ export function expandArgs(argv: string[], options: Options, join: readonly stri
   }
   return out
 }
+
+// `--` 앞에서 마지막으로 준 옵션의 값. 저장해 둔 명령 인자에서 칸 하나만 읽을 때 쓴다
+export function optionValue(args: string[], name: string): string | null {
+  const end = args.includes("--") ? args.indexOf("--") : args.length
+  const at = args.slice(0, end).findLastIndex((word) => word === name || word.startsWith(`${name}=`))
+  if (at < 0) return null
+  return args[at] === name ? (args[at + 1] ?? null) : args[at].slice(name.length + 1)
+}

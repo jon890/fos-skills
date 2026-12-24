@@ -19,10 +19,14 @@
 //                  표지가 없으면 worker-start 전에 멈춘 것이라 지금처럼 실패다. 보드 항목 연결은 하지 않는다.
 // 실행 설정        LAUNCH-WAIT-STARTED 는 「실제 실행: agent= model= effort=」 줄을 함께 보낸다. 값을 확인하지 못하면 「모름」 이다.
 // 알림 방식        LAUNCH-WAIT-LONG 과 LAUNCH-WAIT-STARTED 는 DIGEST 로 모으고(lib/coordinator/notice-digest.ts), 실패와 결과 모름은 바로 보낸다.
+// 클라우드         중단된 클라우드 시작을 맥 재시도보다 먼저 복구하고, 맥 재시도 뒤에 표시한 항목을 시작한다(lib/cloud/dispatch.ts). 정리를 기다려 미룬
+//                  표시한 항목(cloudPending)은 맥이 막혀 있어도 다시 띄워 본다. 자기 메인이 없는 담당 저장소의 항목은 복구만 하고 시작하지 않는다.
 import { constants } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { readFileSync } from "node:fs"
+import { needsRecovery, recoverClouds, startCloudWaits, type CloudDeps } from "../../lib/cloud/dispatch.ts"
+import { cloudEnabled } from "../../lib/cloud/gate.ts"
 import { launchSkipsPr } from "../../lib/spec/completion.ts"
 import { git } from "../../lib/git.ts"
 import { handoffHold } from "../../lib/distribution/handoff-hold.ts"
@@ -303,11 +307,12 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 // 30분 알림의 둘째 줄. 같은 저장소의 앞 요청이 먼저면 그것을, 아니면 마지막으로 뜨지 못한 이유를 적는다
 function blocker(row: LaunchWait, rows: LaunchWait[]): string {
+  const cloud = row.cloudReturned ? `. 맥에서만 띄움: ${row.cloudReturned}` : row.cloudBlocked ? `. 클라우드에서도 시작하지 못함: ${row.cloudBlocked}` : ""
   const ahead = rows.find((entry) => !entry.outcome)
   if (ahead && ahead.id !== row.id) {
-    return `막는 것: 이 저장소에 먼저 등록한 요청 ${ahead.id}${ahead.lastTry ? `(마지막 이유: ${ahead.lastTry.reason})` : ""}`
+    return `막는 것: 이 저장소에 먼저 등록한 요청 ${ahead.id}${ahead.lastTry ? `(마지막 이유: ${ahead.lastTry.reason})` : ""}${cloud}`
   }
-  return row.lastTry ? `막는 것: ${row.lastTry.reason}` : "막는 것: 루프가 아직 이 요청을 시도하지 않았다"
+  return (row.lastTry ? `막는 것: ${row.lastTry.reason}` : "막는 것: 루프가 아직 이 요청을 시도하지 않았다") + cloud
 }
 
 export async function retryLaunchWaits(
@@ -322,6 +327,8 @@ export async function retryLaunchWaits(
     now?: () => number
     sleep?: (ms: number) => Promise<void>
     workers?: (run: string) => Rows
+    // false 면 클라우드 세션을 시작하지 않는다
+    cloud?: CloudDeps | false
   } = {},
 ): Promise<void> {
   try {
@@ -333,7 +340,7 @@ export async function retryLaunchWaits(
   const waits = launchWaits(repo)
   // 틱마다 등록부의 시각을 갱신해 이 루프가 살아 있음을 알린다. 비었으면 지운다
   publishLaunchTurn(repo, waits, clock())
-  if (waits.length === 0) return
+  if (waits.length === 0 && !needsRecovery(repo)) return
   const lock = join(pathOf("queue", repo), "launch-wait-replay.lock")
   const held = acquireQueueLock(lock)
   if (!held) return
@@ -423,6 +430,22 @@ export async function retryLaunchWaits(
       await Promise.race([task, pause(CLAIM_POLL_MS)])
     }
   }
+  const tried = new Set<string>()
+  const targetOf = (row: LaunchWait): { target: string; from: string | undefined } => {
+    const target = requestedRun(repo, row, run)
+    return { target, from: deps.coordinator ? deps.coordinator(target) : deps.replay ? "" : coordinatorFor(target) }
+  }
+  // 정리를 기다려 미룬 표시한 항목은 맥에 자리가 없어도 띄우기를 다시 거친다. 정리가 끝났으면 클라우드 표시를 얻고, 아니면 다시 미룬다
+  const settlePending = async () => {
+    if (!cloudEnabled(repo)) return
+    for (const row of launchWaits(repo).filter((entry) => entry.cloudPending && !entry.outcome && entry.claimedAt === undefined && !tried.has(entry.id))) {
+      const { target, from } = targetOf(row)
+      if (from === undefined) continue
+      const running = new Map<string, Promise<Attempt>>()
+      await launch(row, target, from, running)
+      await Promise.all(running.values())
+    }
+  }
   const retry = async () => {
     // 이번 틱에 띄워 결과를 기다리는 실행. 항목 id 로 찾는다
     const running = new Map<string, Promise<Attempt>>()
@@ -468,8 +491,7 @@ export async function retryLaunchWaits(
           await settle(next, { kind: "LAUNCH-WAIT-HANDOFF", text: `${hold.item} 은 인계 준비 중이라(${hold.handoff}) 다시 띄우지 않았다. 인계를 거둔 뒤 다시 띄운다` })
           continue
         }
-        const target = requestedRun(repo, next, run)
-        const from = deps.coordinator ? deps.coordinator(target) : deps.replay ? "" : coordinatorFor(target)
+        const { target, from } = targetOf(next)
         if (from === undefined) {
           const capacity = await (deps.capacity ?? reserveWorker)({
             probe: true,
@@ -490,6 +512,7 @@ export async function retryLaunchWaits(
           })
           continue
         }
+        tried.add(next.id)
         const attempt = await launch(next, target, from, running)
         if (attempt === "queued") {
           const lastTry = launchWaits(repo).find((row) => row.id === next.id)?.lastTry
@@ -505,6 +528,7 @@ export async function retryLaunchWaits(
     }
   }
   try {
+    await recoverClouds(repo, now)
     const rows = launchWaits(repo)
     for (const row of rows) {
       if (row.outcome) {
@@ -521,6 +545,10 @@ export async function retryLaunchWaits(
       }
     }
     await retry()
+    if (deps.cloud !== false) {
+      await settlePending()
+      await startCloudWaits(repo, { now: clock, log, ...deps.cloud })
+    }
     if (failures.length) throw new Error(failures.join(" | "))
   } finally {
     releaseQueueLock(lock, held)
@@ -538,6 +566,7 @@ async function retryCoveredLaunchWaits(repo: string, run: string, digest: { repo
   try {
     if (findMain(repo).kind !== "none") return
     await retryLaunchWaits(repo, run, {
+      cloud: false,
       notify: (target, kind, text, pr, options) => {
         if (!DIGEST_KINDS.has(kind)) return deliverNotice(target, kind, text, pr, options)
         // 담당 저장소의 기본 경로로 재시도하되, 묶음 알림은 메인 루프가 읽는 곳에 기록한다.

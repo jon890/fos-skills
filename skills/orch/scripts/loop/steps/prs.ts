@@ -13,8 +13,10 @@ import type { OtherPr, OwnPr, Prs } from "./shared.ts"
 // 열린 PR 공유 목록(lib/github/gh-open-prs.ts)의 필드 안에 있어야 루프 조회가 공유 목록을 나눠 쓴다
 export const PR_FIELDS = "number,author,url,title,headRefName,headRefOid,isDraft,baseRefName,statusCheckRollup,body,createdAt,updatedAt"
 
+const LIST_LIMIT = 200
+
 export function openPrs(repo: string, foreignConfig?: Config): Prs {
-  const got = jsonResult<unknown>(github().pulls.list({ state: "open", limit: 200, fields: PR_FIELDS }, { cwd: repo, repoFromCwd: foreignConfig !== undefined }))
+  const got = jsonResult<unknown>(github().pulls.list({ state: "open", limit: LIST_LIMIT, fields: PR_FIELDS }, { cwd: repo, repoFromCwd: foreignConfig !== undefined }))
   if (!got.ok) return got
   if (!Array.isArray(got.data)) return { ok: false, error: "gh pr list 의 출력이 목록이 아니다" }
   const authors = new Map<string, string[]>()
@@ -60,9 +62,10 @@ export function openPrs(repo: string, foreignConfig?: Config): Prs {
       host,
       slug: target.slug,
       rollup: pr.statusCheckRollup,
+      createdAt: text(pr.createdAt),
     })
   }
-  return { ok: true, mine, others }
+  return { ok: true, mine, others, full: got.data.length >= LIST_LIMIT }
 }
 
 // 내 열린 PR 번호. 읽지 못했으면 null 이다

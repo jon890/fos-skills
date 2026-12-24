@@ -19,7 +19,11 @@ export async function main([command, ...args]: string[]): Promise<number> {
   if (command === "list") {
     const rows = launchWaits(repo)
     if (values.json) console.log(JSON.stringify(rows))
-    else for (const row of rows) console.log(`${row.id} ${new Date(row.registeredAt).toISOString()} ${row.command} ${row.spec ?? row.args.join(" ")}`)
+    else
+      for (const row of rows) {
+        const cloud = row.cloudReturned ? ` 맥에서만 띄움: ${row.cloudReturned}` : row.cloudBlocked ? ` 클라우드에서도 시작하지 못함: ${row.cloudBlocked}` : ""
+        console.log(`${row.id} ${new Date(row.registeredAt).toISOString()} ${row.command} ${row.spec ?? row.args.join(" ")}${cloud}`)
+      }
     return 0
   }
   if (command !== "drop" || !values.id) throw new Error(usageLine(WAIT_DROP))

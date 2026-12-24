@@ -822,6 +822,29 @@ test("큐를 쓰는 저장소에서 열린 PR 아래에 머지 줄을 붙이고,
   await ui.unmount()
 })
 
+test("클라우드에서 도는 작업을 시작 시각, 세션 주소와 함께 보인다", async ($, on) => {
+  const url = "https://claude.ai/code/session_TEST"
+  const sessions = [{ id: "a", title: "오타 고치기", state: "running", startedAt: "2026-12-24T01:02:00.000Z", url, pr: null }]
+  await start($, on, (argv) =>
+    String(argv[2]).endsWith("/work-board/bin/cloud-sessions.ts") ? { exitCode: 0, stdout: JSON.stringify({ sessions, error: null }), stderr: "" } : { exitCode: 1, stdout: "", stderr: "없음" },
+  )
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  let found
+  for (let i = 0; i < 50 && !found; i++) found = await ui.find({ type: "Box", key: "live-clouds" })
+  expect(textOf(found as Drawn)).toMatch(/클라우드 작업  1[^]*오타 고치기  ·  작업 중  ·  \d\d:\d\d 시작/)
+  expect((await ui.find({ type: "Link", text: "↗ " + url }))?.props.href).toBe(url)
+  await ui.unmount()
+})
+
+test("클라우드에서 도는 작업이 없으면 상자를 그리지 않는다", async ($, on) => {
+  await start($, on, (argv) =>
+    String(argv[2]).endsWith("/work-board/bin/cloud-sessions.ts") ? { exitCode: 0, stdout: JSON.stringify({ sessions: [], error: null }), stderr: "" } : { exitCode: 1, stdout: "", stderr: "없음" },
+  )
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  expect(await ui.find({ type: "Box", key: "live-clouds" })).toBeFalsy()
+  await ui.unmount()
+})
+
 for (const [name, queue] of [
   ["큐를 쓰지 않는 저장소", JSON.stringify({ enabled: false, running: false, prs: {}, error: null })],
   ["머지 줄 출력을 읽지 못했을 때", null],

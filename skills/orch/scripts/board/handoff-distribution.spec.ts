@@ -4,9 +4,12 @@ import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
+import { cloudRow, cloudSpec, waitRow } from "../../tests/helpers/cloud-world.ts"
+import { editCloudRecords, endCloud } from "../lib/cloud/records.ts"
+import { editLaunchWaits, launchWaits } from "../lib/launch/launch-queue.ts"
 import { readRecords } from "../lib/distribution/handoff-records.ts"
 import { ISSUE } from "../../tests/helpers/claims-data.ts"
-import { A, B, SUMMARY, type World, world, handoff, send, syncB, syncA, items, issue, box, ok } from "../../tests/helpers/handoff-world.ts"
+import { asMac, A, B, SUMMARY, type World, world, handoff, send, syncB, syncA, items, issue, box, ok } from "../../tests/helpers/handoff-world.ts"
 
 describe("분배에 쓰는 인계 확장", () => {
   const ledger = (w: World, mac: "mac-a" | "mac-b" = "mac-a") => {
@@ -41,6 +44,49 @@ describe("분배에 쓰는 인계 확장", () => {
     writeFileSync(w.a.board, JSON.stringify({ items: [{ id: "feat-a", title: "두 맥 인계", status: "wait", issue: ISSUE }] }))
     ok(await send(w))
     assert.match(box(w)[0].body, /^branch: -$/m)
+  })
+
+  test("클라우드에서 끝나지 않은 작업이 있는 항목은 보내기와 준비 표시를 모두 거절하고, 끝나면 보낸다", async () => {
+    const w = world()
+    await asMac(w, w.a, () => editCloudRecords(w.a.repo, (rows) => void rows.push(cloudRow("c", w.a.repo, { state: "running", item: "feat-a" }))))
+    for (const done of [await send(w), await handoff(w.a, "feat-a", "--on", B.environment, "--prepare")]) {
+      assert.equal(done.status, 1)
+      assert.match(String(done.stdout), /클라우드에서 끝나지 않은 작업\(c, running\).*cloud-done --id c/)
+    }
+    assert.equal(box(w).length, 0)
+    assert.deepEqual(readRecords(w.a.repo), [])
+    const byIssue = waitRow("c", w.a.repo, { cloud: { key: null, issue: ISSUE } })
+    await asMac(w, w.a, () => editCloudRecords(w.a.repo, (rows) => void Object.assign(rows[0], { item: null, row: byIssue })))
+    assert.match(String((await send(w)).stdout), /클라우드에서 끝나지 않은 작업\(c, running\)/, "보드에 두지 않은 작업은 이슈로 찾는다")
+    const branch = String(items(w.a)[0].branch)
+    assert.match(branch, /^feat\//)
+    await asMac(w, w.a, () => editCloudRecords(w.a.repo, (rows) => void Object.assign(rows[0], { item: "new-item", row: waitRow("c", w.a.repo), specBranch: branch })))
+    assert.match(String((await send(w)).stdout), /클라우드에서 끝나지 않은 작업\(c, running\)/, "다른 항목에 적은 작업은 브랜치로 찾는다")
+    await asMac(w, w.a, () => editCloudRecords(w.a.repo, (rows) => endCloud(rows[0], "메인이 끝냈다", 1)))
+    ok(await send(w))
+  })
+
+  test("넘긴 기능의 대기 항목은 옛 id, 이슈, 브랜치로만 이어져 있어도 클라우드에서 시작하지 않게 되고, 거절된 인계는 바꾸지 않는다", async () => {
+    const w = world()
+    const [feature] = items(w.a)
+    writeFileSync(w.a.board, JSON.stringify({ items: [{ ...feature, absorbed: ["old"] }] }))
+    const sameBranch = cloudSpec(w.a.repo, "branch", { lines: ["cloud: true", `branch: ${feature.branch}`] })
+    const cloud = (issue: string | null) => ({ cloud: { key: null, issue } })
+    const rows = [
+      waitRow("own", w.a.repo, { item: "feat-a", ...cloud(null) }),
+      waitRow("merged", w.a.repo, { item: "old", ...cloud(null) }),
+      waitRow("issue", w.a.repo, cloud(ISSUE.replace("jon890", "Jon890"))),
+      waitRow("branch", w.a.repo, { item: "new-item", spec: sameBranch, ...cloud(null) }),
+      waitRow("other", w.a.repo, { item: "x", ...cloud(null) }),
+    ]
+    await asMac(w, w.a, () => editLaunchWaits(w.a.repo, (all) => void all.push(...rows)))
+    const marked = () => asMac(w, w.a, () => launchWaits(w.a.repo).flatMap((row) => (row.cloud ? [row.id] : [])))
+    assert.equal((await handoff(w.a, "feat-a", "--on", B.environment)).status, 1, "요약이 없어 거절된다")
+    assert.deepEqual(await marked(), ["own", "merged", "issue", "branch", "other"])
+    ok(await send(w))
+    assert.deepEqual(await marked(), ["other"])
+    const [own] = await asMac(w, w.a, () => launchWaits(w.a.repo))
+    assert.match(own.cloudReturned ?? "", /다른 맥에 넘기기로/)
   })
 
   test("인계 준비 표시는 댓글과 메시지 없이 기록만 남기고, 요약을 붙인 같은 명령이 같은 번호로 이어 보낸다", async () => {

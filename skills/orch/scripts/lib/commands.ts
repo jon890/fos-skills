@@ -224,6 +224,9 @@ const ROWS: Row[] = [
   // Run 은 옛 dispatch 의 runId 를 쓴다. 문맥이 지금 Run 을 채우면 다른 Run 의 worker 를 엉뚱한 Run 으로 잇는다
   { group: "worker", verb: "resume", script: "worker/resume-worker.ts", context: ["repo"], usage: "orch worker resume --dispatch <id>" },
   { group: "worker", verb: "wait-list", script: "worker/launch-wait.ts", prepend: ["list"], context: ["repo"], usage: "orch worker wait-list [--json]" },
+  { group: "worker", verb: "cloud-list", script: "worker/cloud.ts", prepend: ["list"], context: ["repo"], usage: "orch worker cloud-list [--json]" },
+  { group: "worker", verb: "cloud-done", script: "worker/cloud.ts", prepend: ["done"], context: ["repo"], usage: "orch worker cloud-done --id <id>" },
+  { group: "worker", verb: "cloud-setup", script: "worker/cloud.ts", prepend: ["setup"], context: ["repo"], usage: "orch worker cloud-setup" },
   {
     group: "worker",
     verb: "wait-drop",

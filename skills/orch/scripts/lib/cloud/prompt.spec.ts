@@ -1,0 +1,76 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { afterEach, beforeEach } from "node:test"
+import { cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { test } from "../../../tests/helpers/lock-test.ts"
+import { commonTemplate } from "../spec/common-document.ts"
+import { RULE_NAMES, topItems } from "../spec/common-rules.ts"
+import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
+import { actualOf, CLOUD_RULES, cloudMark, cloudPrompt, cloudRules } from "./prompt.ts"
+
+let world: CloudWorld
+beforeEach(() => {
+  world = cloudWorld()
+})
+afterEach(() => world.close())
+
+const ISSUE = "https://github.com/octo/app/issues/5"
+function prompt(lines: string[] = [], { issue = null as string | null, common = commonTemplate(), body = "" } = {}): string {
+  const document = readSpecFrontmatter(readFileSync(cloudSpec(world.repo, "a", { lines: ["cloud: true", ...lines], body }), "utf8"))
+  assert.ok(document.format === "frontmatter")
+  return cloudPrompt({ id: "id-1", meta: document.meta, title: document.title ?? "", body: document.body, common, base: "main", issue })
+}
+
+test("모든 공통 규칙 이름에 보낼지 뺄지 바꿀지가 정해져 있다", () => {
+  assert.deepEqual(Object.keys(CLOUD_RULES).sort(), [...RULE_NAMES].sort())
+})
+
+test("틀에서 남긴 규칙은 orch 명령과 코디네이터를 시키지 않는다", () => {
+  const kept = topItems(cloudRules(commonTemplate())).map((item) => item.lines[0])
+  assert.ok(kept.length > 10)
+  for (const line of kept) if (!line.includes("감싸라는 안내는 따르지 않고")) assert.doesNotMatch(line, /`(?:orch|orca) |worker_done|코디네이터/, line)
+})
+
+test("이름 없는 저장소 규칙과 표에 없는 이름은 그대로 보내고, 뺀 규칙의 하위 줄과 빈 제목은 남기지 않는다", () => {
+  const common = [
+    "## 규칙",
+    "- 진행 보드를 고치지 않는다. <!-- orch-rule: no-board-edit -->",
+    "  - 하위 줄",
+    "## 이 저장소의 규칙",
+    "- 주석은 한국어로 쓴다.",
+    "- 새 규칙이다. <!-- orch-rule: not-in-table -->",
+    "- **PR 생성은 지시서가 허락한 경우에만 한다.** <!-- orch-rule: pr-permission -->",
+    "  - 허락이 없으면 보고한다.",
+    "  - 제목은 한국어로 쓴다.",
+  ].join("\n")
+  assert.equal(cloudRules(common), ["## 이 저장소의 규칙", "- 주석은 한국어로 쓴다.", "- 새 규칙이다.", "- PR 은 하나만 연다.", "  - 제목은 한국어로 쓴다."].join("\n"))
+})
+
+test("본문에 브랜치, 고칠 경로, 표시, 이슈가 들어가고 프론트매터는 들어가지 않는다", () => {
+  const text = prompt([], { issue: ISSUE })
+  for (const part of ["`feat/a` 브랜치", "`src/a/`", cloudMark("id-1"), `이슈: ${ISSUE}.`, "- 한 줄을 고친다."]) assert.ok(text.includes(part), part)
+  assert.doesNotMatch(text, /^---$|^kind:|loop:|permissions/m)
+  assert.equal(text.match(/^# /gm)?.length, 1)
+})
+
+test("묻지 않기, 머지하지 않기, CI 고치기, 주소와 경로를 적지 않기를 늘 지시한다", () => {
+  const text = prompt()
+  for (const part of [/질문하지 않는다/, /가장 작은 변경/, /머지하지 않고/, /CI 결과를 보고/, /세션의 주소/, /`gh api`/, /실행 모델:/]) assert.match(text, part)
+  assert.doesNotMatch(text, /이슈: http/)
+})
+
+test("Draft 이유를 적은 지시서는 PR 을 Draft 로 열게 한다", () => {
+  assert.match(prompt(["merge: { draft: 배포 뒤에 연다 }"]), /Draft 로 연다\. 이유: 배포 뒤에 연다/)
+  assert.doesNotMatch(prompt(), /Draft 로 연다\. 이유/)
+})
+
+test("본문의 백틱과 달러 기호를 바꾸지 않는다", () => {
+  const body = "\n`echo $HOME $(id)` 와 $1 을 그대로 둔다\n"
+  assert.ok(prompt([], { body }).includes(body.trim()))
+})
+
+test("PR 본문에서 실제 모델과 effort 를 읽고, 없거나 모르면 모름으로 본다", () => {
+  assert.deepEqual(actualOf("설명\n실행 모델: claude-opus-5-6, effort: medium\n끝"), { model: "claude-opus-5-6", effort: "medium" })
+  assert.deepEqual(actualOf("- 실행 모델: `claude-opus-5-6`, effort: 모름"), { model: "claude-opus-5-6", effort: null })
+  for (const body of ["", "실행 모델: 모름, effort: 모름", "실행 모델: <모델 id>, effort: <effort>"]) assert.equal(actualOf(body), null)
+})

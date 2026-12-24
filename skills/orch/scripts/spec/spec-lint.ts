@@ -41,6 +41,8 @@
 //                 추적하지 않는 새 파일을 모두 센다(lib/launch/worker-changes.ts). 리뷰와 검증 지시서의 워크트리는 세지 않는다. 선언이 겹치지 않아도 막는다.
 //                 폴더나 glob 만 겹치면 `겹침 경고` 로 알리고 통과한다. 아직 띄우지 않은 지시서끼리도 같다.
 //                 띄운 worker 의 워크트리를 읽지 못하면 선언이 겹치는 것만으로 막는다.
+//                 클라우드에서 도는 작업의 지시서(lib/cloud/records.ts)도 띄운 지시서로 보고 선언이 겹치는 것만으로 막는다.
+//                 워크트리가 없어 고친 파일을 볼 수 없다. 그 작업과 같은 브랜치를 이어받는 지시서와는 비교하지 않는다.
 //                 변경 조각 폴더(`*/changes`, 끝의 `/`, `/*`, `/**`)와 오버레이의 `추가 전용 폴더` 는 겹침으로 보지 않는다. 조각은 PR 마다 다른 파일이다.
 //                 같은 조각 파일 경로를 두 지시서가 적으면 지금처럼 겹침이다. 고친 파일 대조에서도 조각 파일은 담당에 그 경로를 적었을 때만 본다
 //     코디네이터  담당 경로가 코디네이터 소유 경로와 겹친다
@@ -181,6 +183,9 @@
 //                 --active 로 받지 않았고 이 지시서로 띄운 기록(lib/launch/launched.ts, 지금 파일이 생긴 뒤의 lib/launch/launch-history.ts 행)도 없으면 오류다.
 //                 기록을 읽지 못하면 막지 않고 경고한다.
 //                 오류는 `orch spec migrate` 를 안내하고, launch-worker 의 --lint-ack 으로 넘기지 못한다(docs/features/orch/spec-frontmatter/spec.md 의 REQ5)
+//     클라우드    저장소의 cloud.enabled 가 켜졌고 지시서에 `cloud: true` 가 있는데 클라우드 세션에 맡길 수 없는 지시서다(lib/cloud/gate.ts 의 cloudSpecProblems).
+//                 본문의 `~/`, `/Users/`, `.orch/` 경로는 경고다. 설정이 꺼져 있으면 표시를 보지 않는다.
+//                 도는 클라우드 작업의 기록을 읽지 못해도 이 종류의 오류다
 //     오버레이    (--check-overlay) 오버레이의 백틱 값과 config.json 의 문자열 값에서 읽은 상대 경로가 origin/<base> 에 없다.
 //                 명령(`bash scripts/verify.sh --fast`)이면 낱말마다 본다. `/` 가 든 확장자 있는 낱말만 경로로 본다.
 //                 파일 이름만 적은 것(스킬 스크립트일 수 있다), 절대경로, `~`, `$`, glob, `<...>` 가 든 값,
@@ -223,6 +228,8 @@ import { allLaunches } from "../lib/launch/launched.ts"
 import { besideWarnings } from "../lib/launch/worker-spec-copy.ts"
 import { launchedChanges } from "../lib/launch/worker-changes.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
+import { cloudEnabled, cloudSpecProblems } from "../lib/cloud/gate.ts"
+import { CloudRecordsError, unfinishedClouds } from "../lib/cloud/records.ts"
 import { defaultBase, git } from "../lib/git.ts"
 import { orchDir, pathOf, requireMigrated } from "../lib/paths.ts"
 import { readMoves } from "../lib/cleanup/legacy-handoff.ts"
@@ -1307,6 +1314,20 @@ function readsPr(spec: Spec): boolean {
   return reviewPrOf(spec.name, spec.text) !== null || verifySpecOf(spec.text)
 }
 
+// 클라우드에서 도는 작업의 지시서와 브랜치. 워크트리가 없어 이미 띄운 지시서로 넣고 선언한 경로만 견준다.
+// 검사할 지시서 자신은 뺀다. 같은 지시서를 다시 띄우는 일은 띄우기가 거부한다
+function cloudSpecs(root: string, specs: string[], errors: Draft[]): Map<string, { id: string; branch: string }> {
+  try {
+    const targets = new Set(specs.map(realPath))
+    const rows = unfinishedClouds(root).filter((row) => isFile(row.spec) && !targets.has(realPath(row.spec)))
+    return new Map(rows.map((row) => [normalize(row.spec), { id: row.id, branch: row.branch }]))
+  } catch (e) {
+    if (!(e instanceof CloudRecordsError)) throw e
+    errors.push({ kind: "클라우드", file: null, line: null, text: `도는 클라우드 작업과 겹치는지 볼 수 없다. ${e.message}` })
+    return new Map()
+  }
+}
+
 function lint(
   repo: Repo,
   specs: string[],
@@ -1321,13 +1342,15 @@ function lint(
   const errors: Draft[] = []
   const warnings: Draft[] = []
   // 같은 지시서를 두 번 넘기면 한 번만 본다. 자기 자신과 겹친다고 하지 않게 한다
-  const launched = new Set(active.map((s) => normalize(s)))
   const targets = new Set(specs.map((s) => normalize(s)))
-  const parsed = [...new Map([...specs, ...active].map((s) => [normalize(s), s])).values()].map(readSpec)
+  const clouds = cloudSpecs(repo.root, specs, errors)
+  const launched = new Set([...active, ...clouds.keys()].map((s) => normalize(s)))
+  const parsed = [...new Map([...specs, ...active, ...clouds.keys()].map((s) => [normalize(s), s])).values()].map(readSpec)
   let required: boolean | undefined
+  let cloudOn: boolean | undefined
 
   // 새로 띄우는 지시서가 아닌, 이미 띄운 지시서만 고친 파일을 읽는다
-  const running = (spec: Spec) => launched.has(spec.path) && !targets.has(spec.path) && !readsPr(spec)
+  const running = (spec: Spec) => launched.has(spec.path) && !targets.has(spec.path) && !clouds.has(spec.path) && !readsPr(spec)
   const changes = new Map(
     parsed.filter(running).map((spec) => [spec.path, launchedChanges(repo.root, spec.path, spec.document.format === "frontmatter" ? spec.document.meta.pr_base : undefined, defaultBranch)]),
   )
@@ -1336,7 +1359,10 @@ function lint(
     for (const b of parsed.slice(i + 1)) {
       const a = parsed[i]
       const fresh = targets.has(a.path) || targets.has(b.path)
-      const unread = fresh && [a, b].some((spec) => changes.get(spec.path) === null)
+      const cloud = clouds.get(a.path) ?? clouds.get(b.path)
+      // 클라우드 작업의 브랜치를 맥에서 이어받는 지시서는 같은 파일을 고치는 것이 정상이다
+      if (cloud && [a, b].some((spec) => !clouds.has(spec.path) && branchesOf(spec.text).includes(cloud.branch))) continue
+      const unread = fresh && (cloud !== undefined || [a, b].some((spec) => changes.get(spec.path) === null))
       for (const [ga, na] of a.owned) {
         for (const [gb] of b.owned) {
           // 조각 폴더는 PR 마다 다른 파일이라 폴더끼리, 폴더와 다른 경로를 겹침으로 보지 않는다.
@@ -1345,7 +1371,11 @@ function lint(
           if (!overlap(repo, ga, gb)) continue
           const file = singleFile(repo, ga)
           const blocking = fresh && (unread || (file !== null && file === singleFile(repo, gb)))
-          const why = unread ? " (띄운 worker 의 워크트리를 읽지 못해 고친 파일을 확인하지 못했다)" : ""
+          const why = !unread
+            ? ""
+            : cloud
+              ? ` (클라우드에서 도는 작업 ${cloud.id} 는 고친 파일을 볼 수 없어 선언한 경로로 막는다)`
+              : " (띄운 worker 의 워크트리를 읽지 못해 고친 파일을 확인하지 못했다)"
           const findings = blocking ? errors : warnings
           findings.push(draft(a.name, na, blocking ? "겹침" : "겹침 경고", `\`${ga}\` 와 ${b.name} 의 \`${gb}\`${why}`))
         }
@@ -1383,6 +1413,16 @@ function lint(
           draft(spec.name, 1, "전환", `저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 지시서는 YAML 프론트매터를 쓴다. \`orch spec migrate ${spec.path}\` 로 미리 본 뒤 --write 로 바꾼다`),
         )
       } else warnings.push(draft(spec.name, 1, "전환", `줄 형식 지시서는 계속 읽는다. 새 지시서는 YAML 프론트매터를 쓴다`))
+    }
+    if (document.format === "frontmatter" && document.meta.cloud && targets.has(spec.path) && !launched.has(spec.path)) {
+      cloudOn ??= cloudEnabled(repo.root)
+      if (cloudOn) {
+        errors.push(...cloudSpecProblems(document.meta, defaultBranch).map(({ path, text }) => draft(spec.name, document.line(path), "클라우드", text)))
+        spec.lines.forEach((line, index) => {
+          const local = /(?:^|[\s`'"(])((?:~\/|\/Users\/|\.orch\/)[^\s`'")]*)/.exec(line)
+          if (local) warnings.push(draft(spec.name, index + 1, "클라우드", `\`${local[1]}\` 는 클라우드 세션에 없는 경로다. 필요한 내용을 지시서에 옮긴다`))
+        })
+      }
     }
     const pathFindings = specOutputPaths(document).map(({ line, message }) => draft(spec.name, line, "작업 경로", message))
     if (document.format === "frontmatter" && targets.has(spec.path)) errors.push(...pathFindings)
@@ -1599,7 +1639,7 @@ export function lintSpecs(options: LintOptions): Finding[] {
 }
 
 // stderr 요약에서 따로 세는 경고 종류와 순서. 여기 없고 아래 FORMAT_KINDS 도 아닌 경고는 「경로 경고」 로 센다
-const COUNTED_KINDS = ["겹침 경고", "제목", "공통", "보드", "완료", "임시", "본문", "공통 참조", "Grok", "폴더", "새 명령", "추천", "머지 보류", "계획 경로", "시작 전 실측"]
+const COUNTED_KINDS = ["겹침 경고", "제목", "공통", "보드", "완료", "임시", "본문", "공통 참조", "Grok", "폴더", "새 명령", "추천", "머지 보류", "계획 경로", "시작 전 실측", "클라우드"]
 // 요약에 세지 않는 형식 경고
 const FORMAT_KINDS = new Set(["전환", "프론트매터", "작업 경로"])
 

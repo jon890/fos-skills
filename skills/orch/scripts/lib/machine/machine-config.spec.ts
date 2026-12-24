@@ -13,7 +13,7 @@ import { withInprocReference } from "../../../tests/helpers/reference-inproc.ts"
 import { repoGit } from "../../../tests/helpers/repo-git.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
 import { machineProblems } from "../../core/machine-config.ts"
-import { diskFreeGb, distributeSettings, loadMachineConfig, sessionKeepDays, unattended, workerMax } from "./machine-config.ts"
+import { cloudSettings, diskFreeGb, distributeSettings, loadMachineConfig, sessionKeepDays, unattended, workerMax } from "./machine-config.ts"
 
 let dir: string, repo: string, file: string, env: Record<string, string | undefined>
 beforeEach(() => {
@@ -125,7 +125,7 @@ test("loadMachineConfig 는 없는 파일을 빈 설정으로, 틀린 값을 오
   mkdirSync(join(dir, "conf"), { recursive: true })
   writeFileSync(file, JSON.stringify({ capacity: { slot_max: -1 } }))
   assert.throws(() => loadMachineConfig(file), /capacity\.slot_max: 양의 정수여야 한다/)
-  assert.deepEqual(machineProblems({ other: {} }), ["other: 모르는 절이다. capacity, distribute, machine 중 하나다"])
+  assert.deepEqual(machineProblems({ other: {} }), ["other: 모르는 절이다. capacity, distribute, machine, cloud 중 하나다"])
 })
 
 test("머신 설정의 distribute 절이 틀려도 worker 상한은 그대로 읽고, 분배 설정을 읽는 쪽만 오류를 받는다", (t) => {
@@ -247,4 +247,26 @@ test("--machine set 은 machine.unattended 를 참, 거짓으로 받고 다른 �
   const bad = await run(["set", "machine.unattended", "maybe", "--machine"])
   assert.equal(bad.status, 1)
   assert.match(bad.stderr, /machine\.unattended: true 나 false 여야 한다/)
+})
+
+test("클라우드 절은 계정이 없으면 비워 두고 상한은 기본값을 쓴다", async () => {
+  const read = () => {
+    let got: ReturnType<typeof cloudSettings> | undefined
+    return inProcess(() => ((got = cloudSettings()), 0), { env }).then(() => got)
+  }
+  assert.deepEqual(await read(), { account: null, max: 2, weeklyLimit: 80, deadlineMin: 60 })
+  for (const args of [
+    ["cloud.account", "acc-1"],
+    ["cloud.max", "3"],
+    ["cloud.weekly_limit", "0"],
+    ["cloud.deadline_min", "90"],
+  ])
+    assert.equal((await run(["set", "--machine", ...args])).status, 0, args[0])
+  assert.deepEqual(await read(), { account: "acc-1", max: 3, weeklyLimit: 0, deadlineMin: 90 })
+})
+
+test("클라우드 절의 틀린 값과 모르는 키를 거절한다", () => {
+  assert.deepEqual(machineProblems({ cloud: { account: "acc-1", max: 1, weekly_limit: 100, deadline_min: 1 } }), [])
+  for (const cloud of [{ account: "a b" }, { account: 1 }, { max: 0 }, { max: 1.5 }, { weekly_limit: 101 }, { weekly_limit: "80" }, { deadline_min: 0 }, { unknown: 1 }])
+    assert.equal(machineProblems({ cloud }).length, 1, JSON.stringify(cloud))
 })

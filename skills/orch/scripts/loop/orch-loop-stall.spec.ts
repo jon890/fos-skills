@@ -21,6 +21,8 @@ import type { HookExec } from "../lib/coordinator/events.ts"
 import type { RunResult } from "../lib/proc.ts"
 import { CLAUDE_LIMIT_QUOTED, CODEX_APPROVAL, CODEX_LIMIT_REQUEST, CODEX_RECOVERED } from "../../tests/fixtures/worker-screens.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
+import { cloudRow } from "../../tests/helpers/cloud-world.ts"
+import { test as lockTest } from "../../tests/helpers/lock-test.ts"
 import { noticeHead } from "../../tests/helpers/notice-head.ts"
 
 const SCRIPT = fileURLToPath(new URL("./orch-loop.ts", import.meta.url))
@@ -1154,6 +1156,26 @@ describe("움직임 확인", () => {
     write(queue, "[]")
     await tick()
     assert.equal(JSON.parse(readFileSync(file, "utf8")).idleItems.queued.fired, false)
+  })
+
+  lockTest("클라우드에서 30분 넘게 도는 작업의 항목은 멈춤으로 알리지 않고, 끝난 뒤부터 다시 잰다", async () => {
+    const file = orchFile("state", "movement.json")
+    const item = { id: "cloudy", status: "doing", details: [{ text: "1. [auto] 수정", done: false }] }
+    write(orchFile("board.json"), JSON.stringify({ items: [item] }))
+    write(file, JSON.stringify({ idleItems: { cloudy: { since: Date.now() - 31 * MIN, fired: false } } }))
+    const records = orchFile("state", "cloud-sessions.json")
+    const row = cloudRow("c", repo, { state: "running", item: item.id, startedAt: Date.now() - 31 * MIN, launchedAt: Date.now() - 31 * MIN, notified: { start: true } })
+    write(records, JSON.stringify([row]))
+    orca({ workers_by_run: { A: [] } })
+    await tick()
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).idleItems, undefined)
+    assert.deepEqual(
+      sentRunEvents("A").filter((event) => event.kind === "IDLE-ITEM"),
+      [],
+    )
+    write(records, JSON.stringify([{ ...row, state: "ended", endedAt: Date.now() }]))
+    await tick()
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).idleItems.cloudy.fired, false)
   })
 
   for (const remoteBoard of [false, true]) {

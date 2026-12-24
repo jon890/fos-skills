@@ -21,6 +21,7 @@ import { withGitExec } from "../../../../modules/kit/git-exec.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { inProcessTick } from "../../tests/helpers/loop-inproc.ts"
 import { memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts"
+import { cloudRow } from "../../tests/helpers/cloud-world.ts"
 import { runBody } from "../../tests/fixtures/node-body.ts"
 import type { TickOptions } from "../../tests/helpers/loop-tick.ts"
 import type { TickRunner } from "./lifecycle.ts"
@@ -236,6 +237,18 @@ function screen(text: string, extra: { status?: string; list_fails?: boolean } =
   const workers = state.workers.map((row) => ({ ...row, agentTerminalHandle: "tA", ...(extra.status ? { dispatchStatus: extra.status } : {}) }))
   writeFileSync(file, JSON.stringify({ workers, screen: text, list_fails: extra.list_fails === true }))
 }
+
+test("클라우드 PR 의 첫 CI 실패는 실제 틱에서 CI-FAILED 없이 CLOUD-PR-CI 하나로 알린다", async () => {
+  const row = cloudRow("c", repo, { state: "running", branch: "feat-1", startedAt: Date.now() - 60_000, launchedAt: Date.now() - 60_000, notified: { start: true } })
+  write(orchFile("state", "cloud-sessions.json"), JSON.stringify([row]))
+  github([pr(1, [check("test", "FAILURE")], { body: "<!-- orch-cloud c -->", createdAt: new Date().toISOString() })])
+  await once()
+  await once()
+  assert.deepEqual(
+    events().flatMap((event) => (["CI-FAILED", "CLOUD-PR-CI"].includes(String(event.kind)) ? [event.kind] : [])),
+    ["CLOUD-PR-CI"],
+  )
+})
 
 describe("한도 화면이나 선택 창에 있는 worker", () => {
   test("CI 실패를 보내지 못하면 CI-FAILED 는 한 번만 알리고, 창이 닫힌 틱에 실패를 한 번 보낸다", async () => {

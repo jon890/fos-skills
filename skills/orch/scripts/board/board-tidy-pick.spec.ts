@@ -6,6 +6,8 @@ import { join } from "node:path"
 import { beforeEach, test } from "node:test"
 import { lineProblem } from "../../../../extensions/work-board/hooks/line-rules.js"
 import { git, gitRepo, run, states, step, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
+import { cloudRow } from "../../tests/helpers/cloud-world.ts"
+import { editCloudRecords } from "../lib/cloud/records.ts"
 import { boardWriteSeam } from "../lib/board/board-file.ts"
 import { main as tidyMain } from "./board-tidy.ts"
 
@@ -184,6 +186,7 @@ test("둘째 묶음의 저장이 거절되면 첫 묶음도 쓰지 않아 보드
 // 제안을 보인 뒤 고르기 전에 항목이 바뀐 경우. b 를 바꾼다
 for (const [name, happen, reason] of [
   ["worker 가 붙으면", () => change("b", working), /"나"\(b\): worker 가 작업 중이다/],
+  ["클라우드에서 시작하면", () => editCloudRecords(tmp, (rows) => void rows.push(cloudRow("w", tmp, { state: "running", item: "b" }))), /"나"\(b\): 클라우드에서 작업 중이다/],
   ["항목이 끝나면", () => change("b", { status: "done" }), /"나"\(b\): 이미 끝났다/],
   ["항목이 없어지면", () => save(...items().filter((item) => item.id !== "b")), /b: 보드에 없다/],
   ["다른 PR 이 연결되면", () => change("b", { pr: 6, status: "doing" }), /끝나지 않은 PR 이 둘 이상이다/],

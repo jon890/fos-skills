@@ -22,6 +22,7 @@ import { launchesAt, allLaunches } from "../../lib/launch/launched.ts"
 import { launchWaits } from "../../lib/launch/launch-queue.ts"
 import { readText, truthy } from "./shared.ts"
 import { readdirSync, statSync } from "node:fs"
+import { unfinishedClouds } from "../../lib/cloud/records.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { readKeys } from "../../core/config-zone.ts"
 import { loadFollowups } from "../../lib/advance/followups.ts"
@@ -30,8 +31,10 @@ import { mainCheckout } from "../../lib/git.ts"
 import { unsuccessfulEnd } from "../../lib/worker/worker-state.ts"
 import { allWorkers, runWorkers, workerWorktree, type WorkerRow } from "../../lib/cleanup/ownership.ts"
 
+// 띄우기를 기다리거나 클라우드에서 끝나지 않은 작업의 지시서. 클라우드 작업에는 dispatch 가 없어 살아 있는 지시서 목록에 나오지 않는다
 export function queuedSpecPaths(repo: string): string[] {
-  return launchWaits(repo).flatMap((row) => (row.spec && !row.outcome ? [realPath(resolve(row.cwd, row.spec))] : []))
+  const waiting = launchWaits(repo).flatMap((row) => (row.spec && !row.outcome ? [realPath(resolve(row.cwd, row.spec))] : []))
+  return [...waiting, ...unfinishedClouds(repo).map((row) => realPath(row.spec))]
 }
 
 // 진행 중이거나 띄우기를 기다리는 모든 Run 의 지시서. 하나라도 읽지 못하면 null 이다

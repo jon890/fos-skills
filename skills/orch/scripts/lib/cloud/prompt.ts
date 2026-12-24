@@ -1,0 +1,168 @@
+// 클라우드 세션에 보낼 본문을 만든다. 고정 지시, 고른 공통 규칙, 지시서 본문을 이 순서로 붙인다.
+// 설계: docs/features/orch/cloud-session-launch/design.md 의 「보낼 본문」.
+//
+// 공통 규칙은 이름마다 그대로 보낼지, 뺄지, 다른 문장으로 바꿀지를 CLOUD_RULES 가 정한다. RULE_NAMES 와 이름이 다르면 테스트가 실패한다.
+// 이름 없는 저장소 규칙과 표에 없는 이름은 그대로 보낸다.
+import { issueLine } from "../../core/issue-text.ts"
+import { withoutEmptyHeadings } from "../spec/common-document.ts"
+import { splitRuleLines, topItems } from "../spec/common-rules.ts"
+import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
+
+// to 는 항목 전체를 바꾸는 문장이다. rest 가 있으면 하위 줄 가운데 맥의 명령과 코디네이터를 말하지 않는 줄은 남긴다
+export type CloudRule = "keep" | "drop" | { to: string; rest?: true }
+export const CLOUD_RULES: Readonly<Record<string, CloudRule>> = {
+  "assigned-worktree": "drop",
+  "branch-push": "keep",
+  "read-first": "keep",
+  dependencies: "keep",
+  "no-early-base-merge": { to: "기준 브랜치는 충돌이 났을 때만 합친다." },
+  "no-board-edit": "drop",
+  "spec-scope": { to: "지시서 범위 밖의 파일은 고치지 않는다." },
+  "commit-format": "keep",
+  "commit-attribution": "keep",
+  "git-safety": "keep",
+  "docs-with-code": "keep",
+  migration: { to: "번호가 붙는 마이그레이션이나 ADR 이 필요하면 만들지 않고, 필요한 이유를 PR 본문에 적는다." },
+  verify: "keep",
+  "heavy-queue": { to: "`orch slot` 으로 감싸라는 안내는 따르지 않고 검사 명령을 그대로 실행한다." },
+  "wait-for-checks": "keep",
+  "integration-evidence": {
+    to: "통합 테스트를 실행했으면 PR 본문에 `통합 테스트 통과: <모듈> | <명령> | <40자리 커밋>` 줄을 적는다. 실행해야 하는데 하지 못했으면 이유를 적는다.",
+  },
+  "pr-permission": { to: "PR 은 하나만 연다.", rest: true },
+  "draft-ready": "drop",
+  "pr-attribution": "keep",
+  "trusted-review-bot": "drop",
+  "review-workflow": "drop",
+  "independent-review": "drop",
+  "review-once": "drop",
+  "own-until-merged": "drop",
+  "base-conflict": { to: "기준 브랜치와 충돌하면 충돌 구간마다 양쪽을 합친다. 한쪽 파일만 고르지 않는다.", rest: true },
+  "status-only": "drop",
+  "status-not-escalation": "drop",
+  "coordinator-commands": { to: "서버에 원격으로 접속하지 않는다." },
+  "no-delegated-delete": "keep",
+  "permission-denied": { to: "권한 거부로 막히면 우회하지 않고, 하지 못한 일을 PR 본문에 적는다." },
+  "no-config-edit": "drop",
+  secrets: "keep",
+  "shared-db-migration": "keep",
+  "remote-access": "keep",
+  "own-processes": "keep",
+  "file-edit-tool": "keep",
+  "no-timeout-command": "drop",
+  "subagent-no-orca": "drop",
+  "browser-space": "drop",
+  "docker-labels": "keep",
+  "docker-build-slot": "drop",
+  "tool-output": "drop",
+  "handoff-path": "drop",
+  "run-to-completion": "drop",
+  "technical-decisions": { to: "기술 판단은 묻지 않고 권장안으로 진행한다. 고른 안과 이유를 PR 본문의 결정 절에 적는다." },
+  "no-reconfirm": "drop",
+  "ask-only": { to: "화면이나 외부 API 계약 변경, 기록된 결정을 뒤집는 일, 지시서 범위를 넘는 변경, 데이터 삭제가 필요하면 하지 않고 PR 본문에 적는다." },
+  "worker-ask": "drop",
+  "provider-limit-fallback": "drop",
+  "launch-effective-pr-body": "drop",
+  "finish-verify": "keep",
+  "finish-push": "drop",
+  "pr-body-path": "drop",
+  "post-blocked": "drop",
+  "ready-status": "drop",
+  "finish-own": "drop",
+  "done-after-merged": "drop",
+  "remaining-prs": "drop",
+  "wait-in-turn": "drop",
+  "worker-done-once": "drop",
+  "feature-loop": "drop",
+  "spec-interview": "drop",
+  "implementation-no-pr": "drop",
+  "skill-confirm-steps": "drop",
+  "feature-stage-section": "drop",
+  "board-item": "drop",
+  "loop-with-spec": "drop",
+  "loop-none": { to: "스펙과 계획 없이 바로 구현한다. PR 본문에 확인한 방법과 결과를 적는다." },
+  "feature-evidence": "drop",
+  "implementation-only": "drop",
+  "design-docs": "keep",
+  "plan-per-pr": "drop",
+  "design-pr-no-plan": "drop",
+  "next-plan-path": "drop",
+  "resumable-plan": "drop",
+  "plan-overlay": "drop",
+  "phase-naming": "drop",
+  "review-in-worker": "drop",
+  "subagent-parallel-only": "drop",
+  "subagent-unnamed": "drop",
+  "feedback-add": "drop",
+  "skill-feedback": "drop",
+  "no-skill-edit": "drop",
+  "study-candidates": "drop",
+  "knowledge-candidates": "drop",
+}
+
+const MARK = /\s*<!--\s*orch-rule:[^>]*-->/g
+const LOCAL = /\b(?:orch|orca)\b|`gh pr|코디네이터|허락|워크트리/
+
+export function cloudRules(common: string): string {
+  const lines = splitRuleLines(common)
+  const items = new Map(topItems(common).map((item) => [item.head, item]))
+  const kept: string[] = []
+  for (let index = 0; index < lines.length; index++) {
+    const item = items.get(index)
+    if (!item) {
+      kept.push(lines[index])
+      continue
+    }
+    const rule = (item.name && Object.hasOwn(CLOUD_RULES, item.name) ? CLOUD_RULES[item.name] : null) ?? "keep"
+    if (rule === "keep") kept.push(...item.lines)
+    else if (rule !== "drop") kept.push(`- ${rule.to}`, ...(rule.rest ? item.lines.slice(1).filter((line) => !LOCAL.test(line)) : []))
+    index = item.end - 1
+  }
+  const text = kept.map((line) => line.replace(MARK, ""))
+  return withoutEmptyHeadings(text.filter((line, index) => line.trim() !== "" || (index > 0 && text[index - 1].trim() !== "")))
+    .join("\n")
+    .trim()
+}
+
+export const cloudMark = (id: string): string => `<!-- orch-cloud ${id} -->`
+const ACTUAL = /실행 모델:\s*`?([^\s,`]+)`?(?:\s*,\s*effort:\s*`?([^\s,`.]+)`?)?/
+
+// 세션이 PR 본문에 적은 실제 모델과 effort. 적지 않았거나 모른다고 적었으면 null 이다
+export function actualOf(body: string): { model: string; effort: string | null } | null {
+  const found = ACTUAL.exec(body)
+  if (!found || found[1] === "모름" || found[1].startsWith("<")) return null
+  const effort = found[2]
+  return { model: found[1], effort: !effort || effort === "모름" || effort.startsWith("<") ? null : effort }
+}
+
+export type PromptInput = { id: string; meta: SpecFrontmatter; title: string; body: string; common: string; base: string; issue: string | null }
+
+export function cloudPrompt({ id, meta, title, body, common, base, issue }: PromptInput): string {
+  const draft = meta.merge?.draft
+  const fixed = [
+    "끝까지 혼자 진행한다. 답할 사람이 없으므로 질문하지 않는다. 판단이 필요하면 지시를 만족하는 가장 작은 변경을 고르고 이유를 PR 본문에 적는다.",
+    `저장소의 기본 브랜치 \`${base}\` 최신에서 \`${meta.branch}\` 브랜치를 만들고 이름을 바꾸지 않는다.`,
+    `아래 경로만 고친다: ${(meta.paths ?? []).map((path) => `\`${path}\``).join(", ")}`,
+    `PR 하나를 \`${base}\` 를 base 로 연다. \`gh pr\` 명령은 막혀 있으므로 내장 GitHub 도구나 \`gh api\` 를 쓴다.`,
+    ...(draft ? [`PR 은 Draft 로 연다. 이유: ${draft}`] : []),
+    ...(issue ? [issueLine(issue)] : []),
+    `PR 본문에 \`${cloudMark(id)}\` 를 글자 그대로 한 줄로 넣고, 본문을 고칠 때도 지우지 않는다.`,
+    "PR 본문에 이 세션이 실제로 쓴 모델과 effort 를 `실행 모델: <모델 id>, effort: <effort>` 한 줄로 적는다. 알 수 없는 값은 `모름` 으로 적고 짐작하지 않는다.",
+    "PR 을 연 뒤 CI 결과를 보고, 실패하면 원인을 고쳐 같은 브랜치에 push 한다.",
+    "PR 을 머지하지 않고 자동 머지도 켜지 않는다.",
+    "커밋, PR 제목, PR 본문에 이 세션의 주소와 사용자 컴퓨터의 경로(`/Users/`, `~/`)를 적지 않는다.",
+    "이 환경에는 `orch`, `orca` 명령과 사용자 컴퓨터의 파일이 없다. 그것을 쓰라는 규칙은 건너뛰고, 건너뛴 규칙을 PR 본문에 적는다.",
+  ]
+  return `# ${title}
+
+사람이 지켜보지 않는 클라우드 세션의 작업이다. 이 절의 지시가 뒤의 저장소 규칙과 작업 지시보다 앞선다.
+
+${fixed.map((line) => `- ${line}`).join("\n")}
+
+${cloudRules(common)}
+
+## 작업 지시
+
+${body.replace(/^\s*#\s[^\n]*\n/, "").trim()}
+`
+}

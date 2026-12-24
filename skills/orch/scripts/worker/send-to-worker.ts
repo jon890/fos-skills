@@ -36,7 +36,7 @@
 // 다른 orch 스크립트는 프로세스를 띄우지 않고 sendToWorker 를 부른다(아래 「함수로 부르기」). CLI 입구(orch worker send)는 그대로다.
 // 짧은 출력은 REPLIED, SENT, DELIVERED, FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>,
 // RESUMED, RESTARTED, ENDED, NOTE, FAIL 이다. 복구 자식에는 짧은 출력 신호를 넘긴다.
-// 종료 코드: 0 전달됨, 1 다시 띄우기 실패, 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 5 Orca/영수증 오류, 6 한도 화면이나 선택 창이라 보내지 않음.
+// 종료 코드: 0 전달됨, 1 띄우기나 보내기 준비의 실패, 클라우드에서 도는 지시서의 거절(기록을 읽지 못한 때도 같다), 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 5 Orca/영수증 오류, 6 한도 화면이나 선택 창이라 보내지 않음.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { orcaJson, orcaJsonOrThrow, closeTerminal } from "../lib/orca.ts"
@@ -46,7 +46,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { real } from "../lib/fs.ts"
+import { real, realPath } from "../lib/fs.ts"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { context } from "../lib/spec/completion.ts"
@@ -71,6 +71,7 @@ import type { WorkerRef } from "../lib/verification/register.ts"
 import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
 import { holdFollowUp } from "../lib/launch/resume-lock.ts"
 import type { Effective } from "../lib/launch/launched.ts"
+import { CloudRefused, handToMac } from "../lib/launch/launch-queue.ts"
 import { assignedWorkId } from "../lib/launch/work-assignment.ts"
 import { recordHistory } from "../lib/launch/launch-history.ts"
 import { artifactBoardId, registerBoard, specItemId } from "../lib/board/board.ts"
@@ -909,7 +910,8 @@ async function send(argv: string[]): Promise<number> {
     if (a.spec && spec) {
       if (body) out("note: 끝난 dispatch 에는 --body 가 가지 않는다. 후속 지시는 --spec 지시서에 적어야 한다")
       // 워크트리가 없어졌으면 그 경로 아래에 잠금을 만들 수 없다. 부른 쪽의 저장소에서 잡는다
-      const hold = holdFollowUp(mainCheckout(existsSync(described.worktree) ? described.worktree : current().cwd), a.dispatch)
+      const repo = mainCheckout(existsSync(described.worktree) ? described.worktree : current().cwd)
+      const hold = holdFollowUp(repo, a.dispatch)
       if (!hold.ok) {
         out(`send-to-worker: ${hold.reason}. 같은 세션이 두 터미널에서 돌지 않게 보내지 않았다. 다음: ${hold.next}`)
         return 5
@@ -919,6 +921,12 @@ async function send(argv: string[]): Promise<number> {
         if (newer) {
           out(`send-to-worker: ${a.dispatch} 의 Task 를 ${newer} 가 이어받아 일하고 있다. 같은 세션이 두 터미널에서 돌지 않게 보내지 않았다. --dispatch ${newer} 로 보낸다`)
           return 5
+        }
+        try {
+          await handToMac(repo, realPath(a.spec))
+        } catch (e) {
+          err(e instanceof CloudRefused ? `거부: ${e.message}` : `send-to-worker: 클라우드에서 도는 작업인지 확인하지 못해 보내지 않았다: ${(e as Error).message}`)
+          return 1
         }
         let receipt: Json | null = null
         let verification: FollowUpVerification | null

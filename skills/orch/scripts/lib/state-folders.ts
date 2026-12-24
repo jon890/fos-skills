@@ -32,6 +32,7 @@ export const STATE_FOLDERS = {
     "stall-retries.json",
     "verify-worktrees",
     "dispatch-links.jsonl",
+    "cloud-sessions.json",
   ],
   merge: [
     "merge-queue.lock",

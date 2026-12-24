@@ -154,6 +154,7 @@ const SHARED: Record<string, Record<string, string[]>> = {
     "verification cancel": ["branch", "cause", "reason", "repo"],
   },
   "worker/launch-wait.ts": { "worker wait-list": ["json", "repo"], "worker wait-drop": ["repo", "not-main"] },
+  "worker/cloud.ts": { "worker cloud-list": ["json", "repo"], "worker cloud-done": ["id", "repo", "not-main"], "worker cloud-setup": ["repo", "not-main"] },
   "worker/pause-worker.ts": { "worker pause": ["dispatch", "reason", "not-main"], "worker unpause": ["dispatch", "not-main"] },
   "worker/make-worktree.ts": { "worker worktree": ["spec", "name", "base", "resume-remote", "repo", "not-main"], "worker check": ["spec"] },
   "worktree/verify-worktree.ts": { "worktree verify-add": ["name", "sha", "repo"], "worktree verify-remove": ["name", "repo"] },
