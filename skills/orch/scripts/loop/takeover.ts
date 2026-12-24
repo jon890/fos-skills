@@ -22,6 +22,7 @@
 //     워크트리가 이 저장소의 git 워크트리(주 checkout 은 뺀다)가 아니면 옮기지 않고 WORKER-OTHER-REPO <터미널 또는 -> <dispatch> <워크트리> 를 낸다.
 //     아래를 모두 확인한 뒤에만 worker-abandon 과 worker-start --terminal 을 부른다. 하나라도 아니면 옮기지 않고
 //     WORKER-NOT-MOVED <터미널 또는 -> <dispatch> <이유> 다.
+//       워크트리의 브랜치를 안다(이유: 워크트리의 브랜치를 모른다. rebase 중이거나 detached 다)
 //       터미널이 열려 있고 에이전트가 있다(이유: 터미널 없음)
 //       화면이 idle, error, interrupted 다(이유: 작업 중. 작업 중인 dispatch 를 끊으면 그 턴의 보고가 사라진다)
 //       현재 또는 같은 브랜치·워크트리의 이전 띄우기 기록에 지시서 파일이 있다(이유: 지시서 모름)
@@ -31,6 +32,7 @@
 //     성공하면 앞 기록을 복사해 새 dispatch 로 띄우기 기록을 남기고 앞 기록은 지운다. 보드의 그 worker 줄은 lib/board/board-relink.ts 로 새 dispatch 로 바꾼다
 //     (끊긴 worker 로 보지 않게 한다). WORKER-MOVED <터미널> <앞 dispatch> <새 dispatch> 다.
 //     옮길 Run 의 worker 목록을 읽지 못하면 WORKER-LIST-FAIL <Run> <이유> 다.
+//     git 워크트리 목록을 읽지 못하면 WORKER-LIST-FAIL worktrees <이유> 를 내고, 살아 있는 worker 가 있는 Run 을 옮기지 않고 남긴다.
 //     옮기지 못한 worker 와 조회에 실패한 Run 은 takeover.json 에 남긴다. 새 메인은 마지막 보고를 읽기 전용으로 확인한다.
 
 // 코디네이터 활동(coordinatorActivity): 루프를 같은 Run 의 다른 터미널로 옮기기 전에 앞 코디네이터가 일하는 중인지 본다(lifecycle.ts 의 restartForHandle).
@@ -54,6 +56,7 @@ import { isObject, objectOr } from "../core/json.ts"
 import { LIVE_DISPATCH } from "../core/workers.ts"
 import { classify, screenLines, screenTail } from "../core/screen.ts"
 import { envMs } from "../lib/env.ts"
+import { git } from "../lib/git.ts"
 import { context } from "../core/completion.ts"
 import { senderOf, subjectOf } from "../core/message-fields.ts"
 import { isQuietStop } from "../core/stop-reports.ts"
@@ -70,7 +73,7 @@ import { openRequests } from "../lib/coordinator/requests.ts"
 import { notifyRun } from "../lib/coordinator/run-notice.ts"
 import { handover } from "../lib/worker/sessions.ts"
 import type { Session } from "../lib/worker/sessions.ts"
-import { worktreePaths, workerRows } from "../lib/worker/workers.ts"
+import { workerRows } from "../lib/worker/workers.ts"
 import { log, oneLine } from "./steps/shared.ts"
 import { parsePending, type Pending, type PendingWorker } from "./takeover.schema.ts"
 import { parseTakeoverNotice, type TakeoverNotice } from "./takeover-notice.schema.ts"
@@ -116,6 +119,21 @@ function rowWorktree(row: Json): string {
   return at >= 0 ? resolve(id.slice(at + 2)) : ""
 }
 
+// 이 저장소의 {워크트리 경로: 브랜치}. 주 checkout 은 뺀다. 브랜치 줄이 없는 워크트리(rebase 중이거나 detached)는 null 로 두고,
+// 목록을 읽지 못하면 이유를 돌려준다. 둘을 「이 저장소의 워크트리가 아니다」 와 섞으면 그 worker 를 다시 찾지 않는다
+function repoWorktrees(repo: string): Map<string, string | null> | { error: string } {
+  const done = git(repo, ["worktree", "list", "--porcelain"])
+  if (done.code !== 0) return { error: oneLine(done.stderr).slice(0, 200) || `git worktree list 종료 코드 ${done.code}` }
+  const found = new Map<string, string | null>()
+  let path = ""
+  for (const line of done.stdout.split("\n")) {
+    if (line.startsWith("worktree ")) found.set((path = resolve(line.slice("worktree ".length))), null)
+    else if (line.startsWith("branch refs/heads/") && path) found.set(path, line.slice("branch refs/heads/".length))
+  }
+  found.delete(resolve(repo))
+  return found
+}
+
 const MOVABLE = new Set(["idle", "error", "interrupted"])
 
 function receiptValue(stdout: string, keys: string[]): string {
@@ -138,8 +156,7 @@ export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { 
   const remaining = new Set<string>()
   const workers: Record<string, PendingWorker[]> = {}
   if (fromRuns.length === 0) return { lines, remaining: [], workers }
-  const branches = new Map([...worktreePaths(repo)].map(([branch, directory]) => [resolve(directory), branch]))
-  branches.delete(resolve(repo))
+  const branches = repoWorktrees(repo)
   const terminals = terminalFacts()
   if (typeof terminals === "string") return { lines: [`WORKER-LIST-FAIL terminals ${oneLine(terminals).slice(0, 200)}`], remaining: fromRuns.filter((r) => r !== toRun), workers }
   let canAttach: boolean | null = null
@@ -156,10 +173,18 @@ export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { 
     for (const row of listed.rows) {
       const dispatch = typeof row.dispatchId === "string" ? row.dispatchId : ""
       if (!dispatch || !LIVE_DISPATCH.has(String(row.dispatchStatus))) continue
+      if ("error" in branches) {
+        const line = `WORKER-LIST-FAIL worktrees ${branches.error}`
+        if (!lines.includes(line)) lines.push(line)
+        remaining.add(from)
+        // worker 목록을 읽지 못한 Run 처럼 앞서 적은 추적 대상을 그대로 둔다
+        delete workers[from]
+        break
+      }
       const worktree = rowWorktree(row)
       const handles = [...rowHandles(row)].filter((h): h is string => typeof h === "string")
       const branch = branches.get(worktree)
-      if (!branch) {
+      if (branch === undefined) {
         lines.push(`WORKER-OTHER-REPO ${handles[0] ?? "-"} ${dispatch} ${worktree || "-"}`)
         continue
       }
@@ -171,6 +196,10 @@ export function moveWorkers(repo: string, fromRuns: string[], toRun: string): { 
       const handle = handles.find((h) => !!terminals.get(h)?.agent && !!terminals.get(h)?.connected)
       if (!handle) {
         notMoved("-", "터미널 없음")
+        continue
+      }
+      if (branch === null) {
+        notMoved(handle, "워크트리의 브랜치를 모른다(rebase 중이거나 detached)")
         continue
       }
       const screen = orcaJson<Json>(["terminal", "read", "--terminal", handle, "--screen", "--limit", "40"])
@@ -305,8 +334,8 @@ export function oldWorkerReports(repo: string): { lines: string[]; errors: strin
   const lines: string[] = []
   const errors: string[] = []
   if (!pending.from.length) return { lines, errors }
-  const worktrees = new Set([...worktreePaths(repo).values()].map((path) => resolve(path)))
-  worktrees.delete(resolve(repo))
+  const listing = repoWorktrees(repo)
+  let unknown = false
   for (const run of pending.from) {
     const workers = new Map((pending.workers?.[run] ?? []).map((worker) => [worker.dispatch, worker.worktree]))
     const listed = workerRows(run)
@@ -322,7 +351,9 @@ export function oldWorkerReports(repo: string): { lines: string[]; errors: strin
           senders.set(handle, previous === undefined || previous === dispatch ? dispatch : null)
         }
         const worktree = rowWorktree(row)
-        if (LIVE_DISPATCH.has(String(row.dispatchStatus)) && worktrees.has(worktree)) workers.set(dispatch, worktree)
+        if (!LIVE_DISPATCH.has(String(row.dispatchStatus)) || workers.has(dispatch)) continue
+        if ("error" in listing) unknown = true
+        else if (listing.has(worktree)) workers.set(dispatch, worktree)
       }
     if (!workers.size) continue
     const { reports, error } = lastReports(run, workers, senders)
@@ -333,6 +364,8 @@ export function oldWorkerReports(repo: string): { lines: string[]; errors: strin
       lines.push(`OLD-RUN-WORKER run=${run} dispatch=${dispatch} worktree=${JSON.stringify(worktree)} 마지막 보고=${oneLine(summary).slice(0, 320)}`)
     }
   }
+  // 추적 기록에 없는 살아 있는 worker 가 이 저장소의 것인지 가르지 못했다
+  if ("error" in listing && unknown) errors.push(`OLD-RUN-READ-FAIL worktrees ${listing.error}`)
   return { lines: lines.sort(), errors }
 }
 
