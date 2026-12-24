@@ -103,13 +103,11 @@ PR2(메인이 아닌 세션의 쓰기 명령 거절과 우회 옵션)는 아래 
 
 위치는 받는 저장소의 `<orch 루트>/state/requests/` 다.
 
-| 파일 | 내용 |
-| --- | --- |
-| `seq.json` | `{"next": <다음 번호>}`. `seq.json.lock` 안에서 번호를 읽고 올린다. 연동 전송은 기존 식별자를 확인하고 새 원본을 만드는 일까지 이 잠금 안에서 한다 |
-| `R<n>.json` | 요청 하나. 생성 뒤에는 `R<n>.json.lock` 안에서 다시 읽고 바꾼다. 자동 완료와 메인의 실패 답이 겹쳐도 하나만 받는다 |
+각 파일의 형식과 지우는 때는 schema 파일이 정의한다. 요청은 [`request.schema.ts`](../../../../skills/orch/scripts/lib/coordinator/request.schema.ts), 번호는 [`request-seq.schema.ts`](../../../../skills/orch/scripts/lib/coordinator/request-seq.schema.ts), 보관본은 [`request-closed.schema.ts`](../../../../skills/orch/scripts/lib/coordinator/request-closed.schema.ts), 마무리 실행권은 [`request-closing.schema.ts`](../../../../skills/orch/scripts/lib/coordinator/request-closing.schema.ts) 다.
 
-`R<n>.json` 칸의 원본은 [`docs/data-schema.md`](../../../data-schema.md) 의 「orch 루트에 더하는 파일」 이다.
-`done`, `failed` 로 닫을 때 고정한 지식 후보 절은 `knowledge`(`lines`, `at`) 칸과 결과 요약 끝에 남는다.
+- `seq.json.lock` 안에서 번호를 읽고 올린다. 연동 전송은 기존 식별자를 확인하고 새 원본을 만드는 일까지 이 잠금 안에서 한다.
+- `R<n>.json` 은 생성 뒤에 `R<n>.json.lock` 안에서 다시 읽고 바꾼다. 자동 완료와 메인의 실패 답이 겹쳐도 하나만 받는다.
+
 쓰기는 옆 파일에 쓰고 rename 한다(기존 `lib/loop.ts` 의 `replace` 와 같은 방식).
 
 상태 전이(`nextRequestState`):
