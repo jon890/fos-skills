@@ -1,12 +1,15 @@
 import assert from "node:assert/strict"
-import { beforeEach, afterEach } from "node:test"
+import { beforeEach, afterEach, type TestContext } from "node:test"
+import fs, { existsSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { test } from "../../../tests/helpers/command-test.ts"
 import { join } from "node:path"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { fakeCommandRules, type FakeBin } from "../../../tests/fixtures/fake-bin.ts"
 import { deliverNotice, sendNotice, setNoticeOwner } from "./run-notice.ts"
 import { splitNext } from "../help/next.ts"
-import { digestBody, flushDigest, queueDigest, heldLoopUpdates, markStreakSent, RELOAD_HINT, reportNetworkChanges, watchStreak } from "./notice-digest.ts"
+import { withRun } from "../proc.ts"
+import { digestBody, dropLoopUpdates, flushDigest, queueDigest, heldLoopUpdates, markStreakSent, RELOAD_HINT, reportNetworkChanges, watchStreak } from "./notice-digest.ts"
 let repo: string, bin: FakeBin
 const saved = { ...process.env }
 beforeEach((t) => {
@@ -85,6 +88,15 @@ test("한 Run 에 등록된 다른 저장소의 루프가 보낸 같은 알림�
   sendNotice("DECISION-PENDING", null, "같은 결정", "R")
   sendNotice("DECISION-PENDING", null, "다른 결정", "R")
   assert.equal(kinds().length, 3, "같은 저장소의 되풀이 억제는 호출한 쪽이 맡고 다른 본문은 보낸다")
+})
+test("한 Run 에 등록된 두 저장소의 PR 알림은 본문이 같아도 각각 보낸다", (t) => {
+  process.env.ORCH_MACHINE_DIR = join(repo, "machine")
+  t.after(() => setNoticeOwner(null))
+  setNoticeOwner("/repo/a")
+  sendNotice("CONFLICT-ORPHAN", 12, "워크트리 없음. 새 worker 는 띄우지 않는다", "R")
+  setNoticeOwner("/repo/b")
+  sendNotice("CONFLICT-ORPHAN", 34, "워크트리 없음. 새 worker 는 띄우지 않는다", "R")
+  assert.equal(kinds().length, 2, "다른 저장소의 PR 은 다른 일이다")
 })
 test("연속 오류의 바로 보내기가 실패하면 다음 틱도 다시 시도하고 성공을 확정한 뒤에는 멈춘다", () => {
   const fires = () => watchStreak(repo, "q@R", "offline")
@@ -207,4 +219,70 @@ test("repo 없이 부르는 바로 보내는 알림도 상주 루프의 저장�
   sendNotice("CI-FAILED", 7, "CI 실패", "R")
   assert.match(bodies().at(-1)!, /LOOP-UPDATED 1\.0\.0 → 2\.0\.0$/, "CI 실패처럼 repo 를 넘기지 않는 호출자에서도 갱신 안내가 붙어야 한다")
   assert.equal(heldLoopUpdates(repo, "R"), null)
+})
+
+test("DIGEST 를 보내는 동안 다른 틱이 쌓은 알림은 지우지 않고 다음에 보낸다", () => {
+  sendNotice("STAGE-STALLED", null, "먼저 쌓은 알림", "R", repo)
+  const later = Date.now() + 5000
+  const sent = withRun(
+    (argv) => {
+      if (argv.includes("send")) queueDigest(repo, "R", "BOARD-AUTO", "보내는 동안 쌓은 알림")
+      const git = argv[0] === "git"
+      return { code: git ? 128 : 0, stdout: git ? "" : JSON.stringify({ ok: true, result: { message: { id: "n" } } }), stderr: "", timedOut: false }
+    },
+    () => flushDigest(repo, "R", 1, later),
+  )
+  assert.equal(sent, true)
+  assert.equal(flushDigest(repo, "R", 1, later + 5000), true)
+  assert.match(bodies().at(-1)!, /^1건\n.*BOARD-AUTO 보내는 동안 쌓은 알림/)
+})
+
+// 파일을 바꾸는 순간에 다른 틱의 쓰기 other 를 끼운다. 잠금이 있으면 다른 틱은 기다리므로 바꾼 뒤에 쓴다
+function withOtherTick(t: TestContext, name: string, other: () => void, work: () => void): void {
+  const rename = fs.renameSync
+  let left = 1
+  const mocked = t.mock.method(fs, "renameSync", (from: string, to: string) => {
+    if (left > 0 && to.endsWith(name) && !existsSync(`${to}.lock`)) {
+      left -= 1
+      other()
+    }
+    rename(from, to)
+  })
+  syncBuiltinESMExports()
+  try {
+    work()
+  } finally {
+    mocked.mock.restore()
+    syncBuiltinESMExports()
+  }
+  if (left > 0) other()
+}
+
+test("두 틱이 함께 쌓거나 지워도 서로의 알림을 덮지 않는다", (t) => {
+  const queued = (text: string) => () => queueDigest(repo, "R", "BOARD-AUTO", text)
+  withOtherTick(t, "R.json", queued("나"), queued("가"))
+  queueDigest(repo, "R", "LOOP-UPDATED", "보인 갱신")
+  withOtherTick(t, "R.json", queued("다"), () => dropLoopUpdates(repo, "R", 1))
+  assert.equal(flushDigest(repo, "R", 1, Date.now() + 5000), true)
+  for (const text of ["가", "나", "다"]) assert.match(bodies().at(-1)!, new RegExp(`BOARD-AUTO ${text}`))
+  assert.doesNotMatch(bodies().at(-1)!, /보인 갱신/)
+})
+
+test("두 틱이 함께 연속 오류를 세어도 서로의 횟수를 덮지 않는다", (t) => {
+  for (const key of ["a@R", "b@R"]) for (let i = 0; i < 2; i++) watchStreak(repo, key, "offline")
+  let other = false
+  withOtherTick(
+    t,
+    "__streaks__.json",
+    () => (other = watchStreak(repo, "b@R", "offline")),
+    () => watchStreak(repo, "a@R", "offline"),
+  )
+  assert.equal(other, true)
+  withOtherTick(
+    t,
+    "__streaks__.json",
+    () => markStreakSent(repo, "b@R"),
+    () => markStreakSent(repo, "a@R"),
+  )
+  assert.deepEqual([watchStreak(repo, "a@R", "offline"), watchStreak(repo, "b@R", "offline")], [false, false], "보냈다는 표시를 덮으면 같은 오류를 또 보낸다")
 })
