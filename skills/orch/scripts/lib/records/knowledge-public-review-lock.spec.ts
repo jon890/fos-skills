@@ -2,16 +2,16 @@
 // 카드 올리기, 거두기, 승인 쓰기와 거절 마무리(decline-check)는 실제 명령의 함수를 부른다. Orca 와 저장소 위치를 묻는 git 만 가짜가 답한다. 프로세스를 띄우지 않는다.
 import "../../../tests/helpers/session-env.ts"
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { afterEach, beforeEach, test as nodeTest } from "node:test"
 import { withGitExec } from "../../../../../modules/kit/git-exec.ts"
 import { repoRunner } from "../../../tests/helpers/repo-git.ts"
 import { boardApproval } from "../../board/board-approval.ts"
 import { type Approval, applyAdd, applyCancel, applyPress, latest } from "../../core/approvals.ts"
 import { candidatesHash, type PayloadCandidate, sha256 } from "../../core/knowledge-public.ts"
-import { readApprovals, updateApprovals } from "../board/approvals.ts"
+import { approvalsFile, readApprovals, updateApprovals } from "../board/approvals.ts"
 import { type RunOptions, type RunResult, withRun, withRunAsync } from "../proc.ts"
 import { cardId, confirmDraft, draftAll, portsOf, publicTick, type ReviewPorts, shortId } from "./knowledge-public-review.ts"
 import { readStore, registerRequest, updateStore } from "./knowledge-public-store.ts"
@@ -208,6 +208,157 @@ test("새로 올릴 차례에 카드 기록이 지워졌으면 답을 알 수 �
   updateApprovals(repo, (file) => ({ file: { ...file, entries: [] }, result: null }))
   assert.deepEqual(await t.tick(), [])
   assert.deepEqual(t.cards(), [])
+})
+
+// 승인 파일을 깨뜨리고 그 글을 돌려준다
+function breakApprovals(cut = 10): { file: string; text: string; good: string } {
+  const file = String(approvalsFile(repo))
+  const good = readFileSync(file, "utf8")
+  const text = good.slice(0, -cut)
+  writeFileSync(file, text)
+  return { file, text, good }
+}
+const BROKEN = /^KNOWLEDGE-PUBLIC-WAIT 승인 파일이 깨져 사용자의 답을 읽을 수 없다: (\S+) \((.+)\)\. 읽을 수 있을 때까지 .*다음: 파일 경로와 이유를 사용자에게 알린다\. 고칠지는 사용자가 정하고/
+// 파일을 그대로 두고 까닭, 경로, 할 일을 한 번만 알린다
+async function waitsOnce(t: ReturnType<typeof world>, { file, text }: { file: string; text: string }) {
+  const log = [...(await t.tick()), ...(await t.tick()), ...(await t.tick())]
+  assert.equal(log.length, 1, log.join("\n"))
+  const [, path, reason] = BROKEN.exec(log[0]) ?? []
+  assert.equal(path, file)
+  assert.throws(() => readApprovals(repo), new Error(`${file}: ${reason}`))
+  assert.equal(readFileSync(file, "utf8"), text)
+  assert.deepEqual(
+    readdirSync(dirname(file)).filter((name) => name.includes(".broken-")),
+    [],
+  )
+}
+
+test("첫 카드를 올린 직후 끊긴 사이 거절한 답은 승인 파일이 깨져도 잃지 않고, 고치면 그 답을 따른다", async () => {
+  const t = world()
+  await t.tick({ addCard: t.cut() })
+  t.press("decline")
+  const broken = breakApprovals()
+  await waitsOnce(t, broken)
+  writeFileSync(broken.file, broken.good)
+  assert.match((await t.tick()).join("\n"), /KNOWLEDGE-PUBLIC-CLOSED \S+ v1 거절됨: 공개하지 않는다/)
+  assert.deepEqual(t.states(), ["declined"])
+  await waitsOnce(t, breakApprovals())
+})
+
+test("다른 세션이 승인받은 카드가 든 승인 파일이 깨지면 첫 카드를 올리지 않아 그 승인을 잃지 않는다", async () => {
+  const t = world()
+  updateApprovals(repo, (file, now) => {
+    const preview = join(sandbox, "other.html")
+    writeFileSync(preview, "<html></html>")
+    const added = applyAdd(
+      file,
+      {
+        id: "other",
+        kind: "post",
+        title: "다른 게시",
+        run: "run_other",
+        terminal: null,
+        preview: { path: preview, sha256: sha256("<html></html>") },
+        item: null,
+        step: null,
+        then: null,
+        real: null,
+        command: null,
+        links: [],
+      },
+      now,
+    )
+    const pressed = applyPress(added.file, { id: "other", version: 1, action: "approve", terminal: null, origin: "person", nonce: "n1", note: "" }, now)
+    assert.ok("file" in pressed)
+    return { file: pressed.file, result: null }
+  })
+  const broken = breakApprovals()
+  await waitsOnce(t, broken)
+  writeFileSync(broken.file, broken.good)
+  assert.match((await t.tick()).join("\n"), /^KNOWLEDGE-PUBLIC-CARD /m)
+  assert.equal(latest(readApprovals(repo), "other")?.state, "approved")
+})
+
+test("이미 올린 카드가 있을 때도 승인 파일이 깨지면 이유를 한 번 알리고 기다린다", async () => {
+  const t = world()
+  await t.tick()
+  await waitsOnce(t, breakApprovals())
+})
+
+test("새로 올릴 차례인 카드도 승인 파일이 깨지면 이유를 한 번 알리고 기다린다", async () => {
+  await waitsOnce(await voided(), breakApprovals())
+})
+
+test("미리보기를 만드는 사이 승인 파일이 깨지면 카드를 올리지 않는다", async () => {
+  const t = world()
+  const file = String(approvalsFile(repo))
+  mkdirSync(dirname(file), { recursive: true })
+  const preview: ReviewPorts["preview"] = ({ html }) => (writeFileSync(html, "<html></html>"), writeFileSync(file, "{"), null)
+  const log = await t.tick({ preview })
+  assert.equal(log.length, 1, log.join("\n"))
+  assert.match(log[0], /^KNOWLEDGE-PUBLIC-WAIT \S+ 카드를 올리지 못했다: /)
+  await waitsOnce(t, { file, text: "{" })
+})
+
+test("카드를 올리는 명령이 도는 사이 승인 파일이 깨져도 파일을 옮기지 않고 다음 회차가 이유를 알린다", async () => {
+  const t = await voided()
+  let broken: ReturnType<typeof breakApprovals> | undefined
+  const log = await t.tick({ addCard: (input) => ((broken = breakApprovals()), t.add(input)) })
+  // 같은 회차의 승인 단계도 그 파일을 읽지 못해 오류를 낸다
+  assert.match(log[0], /카드를 올리지 못했다: /)
+  assert.doesNotMatch(log.join("\n"), /KNOWLEDGE-PUBLIC-CARD/)
+  await waitsOnce(t, broken!)
+})
+
+test("승인 파일이 깨진 이유가 바뀌면 바뀐 이유를 다시 한 번 알린다", async () => {
+  const t = world()
+  await t.tick()
+  t.press("approve")
+  const file = String(approvalsFile(repo))
+  const good = readFileSync(file, "utf8")
+  const cutAt = good.indexOf('"press"')
+  assert.ok(cutAt > 0)
+  const text = good.slice(0, cutAt)
+  writeFileSync(file, text)
+  await waitsOnce(t, { file, text })
+  // 괄호만 닫아 JSON 은 맞지만 카드의 칸이 빠졌다
+  const closed = `${text.trimEnd().replace(/,$/, "")}}]}`
+  assert.doesNotThrow(() => JSON.parse(closed))
+  writeFileSync(file, closed)
+  await waitsOnce(t, { file, text: closed })
+  writeFileSync(file, good)
+  await t.tick()
+  assert.equal(t.bundle().publish?.state, "ready")
+  assert.equal(readStore(repo).brokenApprovalsTold, undefined)
+})
+
+test("승인 파일이 멀쩡한데 카드를 읽지 못했으면 첫 카드도 올리지 않는다", async () => {
+  const t = world()
+  const fail = () => {
+    throw new Error("상태 폴더를 옮기는 중이다")
+  }
+  assert.match((await t.tick({ card: fail, cards: fail })).join("\n"), /처리하다 오류가 났다: 상태 폴더를 옮기는 중이다/)
+  assert.deepEqual(t.states(), [])
+})
+
+test("올린 카드의 기록이 지워졌으면 이유와 할 일을 한 번 남기고 새 카드를 올리지 않는다", async () => {
+  const t = world()
+  await t.tick()
+  updateApprovals(repo, (file) => ({ file: { ...file, entries: [] }, result: null }))
+  const log = await t.tick()
+  assert.equal(log.length, 1, log.join("\n"))
+  assert.match(log[0], /^KNOWLEDGE-PUBLIC-CLOSED \S+ v1 카드 기록이 없다\. .*다음: orch knowledge public --bundle \S+ --edit \S+ --file <본문 파일>.*--exclude a /)
+  assert.deepEqual(await t.tick(), [])
+  assert.deepEqual(t.cards(), [])
+})
+
+test("거절 이유를 알린 카드가 기한이 지나 지워져도 다시 알리지 않는다", async () => {
+  const t = world()
+  await t.tick()
+  t.press("decline")
+  assert.match((await t.tick()).join("\n"), /KNOWLEDGE-PUBLIC-CLOSED \S+ v1 거절됨/)
+  updateApprovals(repo, (file) => ({ file: { ...file, entries: [] }, result: null }))
+  assert.deepEqual(await t.tick(), [])
 })
 
 // 씨앗이 같으면 순서도 같다(mulberry32)

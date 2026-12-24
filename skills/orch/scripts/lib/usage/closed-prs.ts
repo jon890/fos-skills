@@ -14,6 +14,7 @@
 
 import { isObject } from "../../core/json.ts"
 import { apiTarget, GhRateLimit } from "../github/gh.ts"
+import { limitText } from "../github/gh-budget.ts"
 import { failureText, github } from "../github/port.ts"
 import type { GhFailure } from "../github/types.ts"
 import { CLOSED_FIELDS, CLOSED_PAGE, closedQuery } from "../github/pr-queries.ts"
@@ -44,9 +45,9 @@ export function rateLimited(error: unknown): boolean {
   return error instanceof GhRateLimit || (typeof error === "string" && LIMIT_TEXT.test(error))
 }
 
-// gh 실패를 던질 오류로 바꾼다. 한도인지는 명령의 출력만 보고 정한다
+// gh 실패를 던질 오류로 바꾼다. 한도인지는 stderr 와 GitHub 의 오류 응답만 보고 정한다(limitText)
 export function ghError(failure: GhFailure): Error {
-  return rateLimited(`${failure.stderr}\n${failure.stdout}`) ? new GhRateLimit("", "", undefined, false) : new Error(failureText(failure))
+  return rateLimited(limitText(failure)) ? new GhRateLimit("", "", undefined, false) : new Error(failureText(failure))
 }
 
 export { closedQuery }

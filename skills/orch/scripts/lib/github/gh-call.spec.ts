@@ -1,0 +1,69 @@
+// 실패한 gh 호출을 한도로 읽는 판정을 가짜 gh 로 본다. 머지 전 검사는 이 판정으로 기다릴지 정한다
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { fail, ghRestWorld } from "../../../tests/helpers/gh-rest-world.ts"
+import { gh, GhRateLimit, throwOnGhRateLimit, withGhRateLimitErrors, withGhRetryableErrors } from "./gh.ts"
+
+const COMMENTS = JSON.stringify([{ id: 1, body: "GitHub 이 API rate limit exceeded, secondary rate limit, HTTP 429, RATE_LIMITED 를 냈다" }])
+const errorBody = (message: string) => JSON.stringify({ message, documentation_url: "https://docs.github.com/rest", status: "403" })
+const headers = (body: string) => `HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Resource: core\r\n\r\n${body}`
+const PRIMARY = "gh: API rate limit exceeded for user ID 1. (HTTP 403)\n"
+const SECONDARY = "gh: You have exceeded a secondary rate limit. (HTTP 403)\n"
+
+const LIMITS = [
+  ["1차 한도", fail(PRIMARY, COMMENTS), false],
+  ["2차 한도", fail(SECONDARY, COMMENTS), true],
+  ["오류 응답에만 적힌 1차 한도", fail("", headers(errorBody("API rate limit exceeded for user ID 1."))), false],
+  ["오류 응답에만 적힌 2차 한도", fail("", errorBody("You have exceeded a secondary rate limit.")), true],
+  ["GraphQL 의 RATE_LIMITED", fail("", JSON.stringify({ data: null, errors: [{ type: "RATE_LIMITED", message: "limit" }] })), false],
+  ["GraphQL 의 stderr 한도", fail("GraphQL: API rate limit already exceeded for user ID 1.\n"), false],
+] as const
+
+for (const [mode, within] of [
+  ["머지 전 검사", withGhRetryableErrors],
+  ["한도만 던지는 조회", withGhRateLimitErrors],
+] as const) {
+  test(`${mode}: 502 로 끝난 조회의 댓글 글은 한도로 읽지 않고 실패를 그대로 돌려준다`, () => {
+    within(() => {
+      for (const stdout of [COMMENTS, headers(COMMENTS)]) assert.doesNotThrow(() => throwOnGhRateLimit(fail("gh: Bad Gateway (HTTP 502)\n", stdout), "github.com", "core"))
+    })
+  })
+  for (const [name, result, secondary] of LIMITS) {
+    test(`${mode}: ${name}는 한도로 던진다`, () => {
+      assert.throws(
+        () => within(() => throwOnGhRateLimit(result, "github.com", "core")),
+        (error: unknown) => error instanceof GhRateLimit && error.secondary === secondary && error.resource === "core",
+      )
+    })
+  }
+}
+
+// 캐시를 끄면 공유 표시를 거치지 않고, 켜면 표시가 먼저 판정한다
+for (const cache of ["0", "1"]) {
+  const read = (world: ReturnType<typeof ghRestWorld>) => world.run(() => withGhRateLimitErrors(() => gh(["api", "repos/o/r/issues/7/comments", "--paginate"], { cwd: world.repo, cache: false })))
+
+  test(`gh 호출(ORCH_GH_CACHE=${cache})이 502 로 끝나면 댓글에 한도 문구가 있어도 결과를 돌려주고 다음 호출을 막지 않는다`, (t) => {
+    const world = ghRestWorld(t, { ORCH_GH_CACHE: cache })
+    world.restFailure = fail("gh: Bad Gateway (HTTP 502)\n", COMMENTS)
+    for (let i = 0; i < 2; i++) assert.equal(read(world).stdout, COMMENTS)
+    assert.equal(world.count("rest"), 2)
+  })
+
+  test(`gh 호출(ORCH_GH_CACHE=${cache})이 1차 한도로 끝나면 댓글의 2차 한도 문구와 상관없이 1차로 던진다`, (t) => {
+    const world = ghRestWorld(t, { ORCH_GH_CACHE: cache })
+    world.restFailure = fail(PRIMARY, COMMENTS)
+    assert.throws(
+      () => read(world),
+      (error: unknown) => error instanceof GhRateLimit && !error.secondary,
+    )
+  })
+
+  test(`gh 호출(ORCH_GH_CACHE=${cache})이 2차 한도로 끝나면 2차로 던진다`, (t) => {
+    const world = ghRestWorld(t, { ORCH_GH_CACHE: cache })
+    world.restFailure = fail(SECONDARY, COMMENTS)
+    assert.throws(
+      () => read(world),
+      (error: unknown) => error instanceof GhRateLimit && error.secondary,
+    )
+  })
+}

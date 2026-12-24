@@ -152,7 +152,9 @@ async function call(
   }
   let out = ""
   const write = process.stdout.write.bind(process.stdout)
-  process.stdout.write = ((chunk: string) => {
+  // 타이머를 기다리는 사이 테스트 실행기가 쓰는 Buffer 는 그대로 넘긴다
+  process.stdout.write = ((chunk: string | Uint8Array) => {
+    if (typeof chunk !== "string") return write(chunk)
     out += chunk
     return true
   }) as typeof process.stdout.write
@@ -402,6 +404,17 @@ describe("세션 마무리의 루프 종료", () => {
     const again = await withPidTable(table, () => call([], { stop: "real" }))
     assert.deepEqual([again.code, again.sections["루프 상태"]], [0, ["- ABSENT 끌 루프 없음"]])
     assert.deepEqual(signals, ["SIGTERM"])
+  })
+
+  test("끝나지 못한 종료를 이어 갈 때 등록 잠금을 얻지 못하면 등록을 되살려 두지 않는다", async () => {
+    loopJson(["r1"])
+    // pid 1 은 늘 살아 있어 회수되지 않는다
+    write(state("loop-runs.lock"), "1")
+    process.env.ORCH_LOOP_RUNS_LOCK_WAIT_SEC = "0.05"
+    const got = await call([], { stop: "real" })
+    assert.equal(got.code, 1, got.out)
+    assert.match(got.sections["루프 상태"][0], /^- FAILED 등록 잠금을 얻지 못해 등록도 루프도 건드리지 않았다/)
+    assert.equal(existsSync(state("loop-runs", "r1.json")), false)
   })
 
   test("이 Run 을 맡지 않던 루프나 Run 없이 띄운 루프는 등록이 비어 있어도 끄지 않는다", async () => {

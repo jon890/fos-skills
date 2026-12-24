@@ -15,6 +15,7 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { latest, stateReason } from "../../core/approvals.ts"
 import type { Approval } from "../../core/approvals.ts"
+import { parseFile } from "../../core/approvals.schema.ts"
 import { normTopic } from "../../core/topic.ts"
 import {
   type CandidateResult,
@@ -38,13 +39,13 @@ import {
   sha256,
   topicKey,
 } from "../../core/knowledge-public.ts"
-import { isAnswered, readApprovals, previewSha } from "../board/approvals.ts"
+import { approvalsFile, isAnswered, readApprovals, previewSha } from "../board/approvals.ts"
 import { findPreviewGenerators } from "../board/preview-generators.ts"
 import { answerRequest, isPublicRequest, listRequests, type RequestRecord } from "../coordinator/requests.ts"
 import { isClosed } from "../../core/main-coordinator.ts"
 import { mainCheckout } from "../git.ts"
 import { pathOf } from "../paths.ts"
-import { real } from "../fs.ts"
+import { real, savedText } from "../fs.ts"
 import { run } from "../proc.ts"
 import { boardApproval } from "../../board/board-approval.ts"
 import { readKnowledgeState } from "./knowledge-due.ts"
@@ -341,7 +342,8 @@ function defaultPorts(repo: string, main: string): ReviewPorts {
     },
     addCard: async ({ id, title, preview, then, ifLatest }) => {
       const only = ifLatest === undefined ? [] : ["--version", String(ifLatest)]
-      const done = await boardApproval(["add", id, "--kind", "post", "--title", title, "--preview", preview, "--run", main, "--then", then, "--replace", ...only, "--repo", repo], {
+      // 회차가 승인 파일을 확인한 뒤에 깨졌으면 옮기지 않고 실패한다. 다음 회차가 이유를 알린다(waitBroken)
+      const done = await boardApproval(["add", id, "--keep-broken", "--kind", "post", "--title", title, "--preview", preview, "--run", main, "--then", then, "--replace", ...only, "--repo", repo], {
         timeoutMs: 120_000,
       })
       const m = /APPROVAL-ADD \S+ post (\d+)/.exec(done.stdout)
@@ -467,6 +469,53 @@ async function guarded(key: string, lines: string[], work: () => void | Promise<
   } catch (e) {
     lines.push(`KNOWLEDGE-PUBLIC-WAIT ${shortId(key)} 처리하다 오류가 났다: ${flat((e as Error).message)}`)
   }
+}
+
+// 승인 파일이 깨졌으면 읽기 오류의 이유다. 멀쩡하거나 없으면 null 이다. 권한 오류처럼 읽지 못한 것은 그대로 던진다
+function approvalsError(repo: string): string | null {
+  const text = savedText(approvalsFile(repo))
+  if (text === null) return null
+  try {
+    parseFile(text)
+    return null
+  } catch (e) {
+    return flat((e as Error).message)
+  }
+}
+
+function noteBroken(repo: string, reason: string | undefined): void {
+  if (readStore(repo).brokenApprovalsTold === reason) return
+  updateStore(repo, (store) => {
+    if (reason === undefined) delete store.brokenApprovalsTold
+    else store.brokenApprovalsTold = reason
+  })
+}
+
+// 승인 파일이 깨졌으면 참이고, 이유마다 한 번 알린다. 이번 회차는 카드를 올리지도 승인을 쓰지도 않는다.
+// 승인 기록은 코디네이터가 직접 고치지 않으므로 사용자에게 넘긴다.
+// 읽지 못한 파일은 묶음마다의 처리가 오류로 알린다
+function waitBroken(ctx: TickContext, lines: string[], flush: () => void): boolean {
+  let reason: string | null
+  try {
+    reason = approvalsError(ctx.repo)
+  } catch {
+    return false
+  }
+  if (reason === null) {
+    noteBroken(ctx.repo, undefined)
+    return false
+  }
+  if (readStore(ctx.repo).brokenApprovalsTold === reason) return true
+  lines.push(
+    withNext(
+      `KNOWLEDGE-PUBLIC-WAIT 승인 파일이 깨져 사용자의 답을 읽을 수 없다: ${approvalsFile(ctx.repo)} (${reason}). 읽을 수 있을 때까지 카드를 올리지 않고 승인도 쓰지 않는다`,
+      "파일 경로와 이유를 사용자에게 알린다. 고칠지는 사용자가 정하고, 승인 파일을 직접 고치지 않는다. 그 전에 orch board approval add 를 부르면 파일을 옮기고 새로 시작해 든 답과 승인을 잃는다",
+    ),
+  )
+  // 줄을 쓴 뒤에 적는다. 그 사이 끊기면 한 번 더 나온다
+  flush()
+  noteBroken(ctx.repo, reason)
+  return true
 }
 
 // 원고의 첫 카드를 올린 직후 끊겨 원고에 적지 못한 카드가 있으면 새로 올릴 카드로 적는다. 그래야 그 카드의 답을 찾는다.
@@ -598,9 +647,20 @@ function mismatched(ctx: TickContext, key: string, draft: Draft, card: Approval,
   return { action: "wait", why, line: `KNOWLEDGE-PUBLIC-WAIT ${shortId(key)} ${why}` }
 }
 
+// 카드를 올렸는데 승인 파일에 그 기록이 없다. 답을 알 수 없어 새 카드를 올리지 않으므로, 할 일을 알리지 않으면 이 묶음은 까닭 없이 멈춘 것으로 보인다.
+// 닫힌 카드는 7일 뒤 지워진다. 그 전에 할 일을 알렸으면 되풀이하지 않는다. 새로 올릴 차례(isVoid)인 카드는 아직 알리지 않는다
+function missing(ctx: TickContext, key: string, draft: Draft, card: NonNullable<Draft["card"]>): ApprovalStep {
+  const why = "카드 기록이 없다"
+  if (isVoid(card) || notesOf(draft).told !== undefined) return { action: "wait", why }
+  return tellMark(ctx, key, draft, card, `${why}. 사용자의 답을 알 수 없다`, `${card.version} missing`)
+}
+
 // 새 카드를 올리지 않는 이유와 할 일. 같은 카드의 같은 이유는 한 번만 알린다
 function tellOnce(ctx: TickContext, key: string, draft: Draft, card: Approval, why: string): ApprovalStep {
-  const mark = `${card.version} ${isAnswered(card) ? card.state : "mismatch"}`
+  return tellMark(ctx, key, draft, card, why, `${card.version} ${isAnswered(card) ? card.state : "mismatch"}`)
+}
+
+function tellMark(ctx: TickContext, key: string, draft: Draft, card: { id: string; version: number }, why: string, mark: string): ApprovalStep {
   const b = readStore(ctx.repo).bundles[key]
   if (!b || !sameCard(b.draft, draft) || notesOf(b.draft).told === mark) return { action: "wait", why }
   const line = withNext(`KNOWLEDGE-PUBLIC-CLOSED ${card.id} v${card.version} ${why}. 새 카드를 올리지 않는다`, cardChoices(b, b.draft))
@@ -622,7 +682,7 @@ export async function approveOne(ctx: TickContext, ports: ReviewPorts, key: stri
   const renew = bundle.publish && ["pushed", "open"].includes(bundle.publish.state) && bundle.publish.hash !== draft.hash
   if (bundle.publish && bundle.publish.state !== "reserved" && !renew) return { action: "wait", why: "이미 승인을 썼다" }
   const card = currentCard(ports, { ...draft, card: draft.card })
-  if (!card) return { action: "wait", why: "카드 기록이 없다" }
+  if (!card) return missing(ctx, key, draft, draft.card)
   const pressed = stateReason(card)
   // 거절, 취소, 고쳐 달라는 답을 어긋남보다 먼저 본다. 닫힌 카드의 미리보기는 정리가 옮겨 어긋난 것처럼 보인다
   if (pressed === "고쳐 달라") return { action: "revise", note: card.note ?? "" }
@@ -760,10 +820,11 @@ async function tickSteps(ctx: TickContext, lines: string[], flush: () => void): 
       for (const bundle of activeBundles(store)) if (bundle.publish?.pr != null) await guarded(bundle.key, lines, () => void lines.push(...collectPr(place, bundle.key).lines))
     }
     draftAll(ctx, ports.base(), lines)
-    await cardAll(ctx, ports, lines)
+    const broken = waitBroken(ctx, lines, flush)
+    if (!broken) await cardAll(ctx, ports, lines)
     for (const bundle of activeBundles(readStore(ctx.repo))) {
       await guarded(bundle.key, lines, async () => {
-        if (bundle.draft?.card) {
+        if (!broken && bundle.draft?.card) {
           const step = await approveOne(ctx, ports, bundle.key)
           if (step.action === "revise") lines.push(`KNOWLEDGE-PUBLIC-REVISE ${bundle.draft.card.id} ${flat(step.note)}`.trim())
           if (step.action === "wait" && step.line) {

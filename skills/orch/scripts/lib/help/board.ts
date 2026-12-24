@@ -177,6 +177,7 @@ const APPROVAL_ADD_OPTIONS: [string, string][] = [
   ["--command", "command 종류 필수"],
   ["--then, --link", "승인 뒤 할 일, https 링크(여러 번)"],
   ["--keep-open", "열린 대기를 그대로 둔다"],
+  ["--keep-broken", "승인 파일이 깨졌으면 옮기지 않고 실패한다"],
   ["--replace, --replace-kind", "제목이나 미리보기가, 종류가 다른 열린 대기를 바꾼다"],
   ["--version", "최신 카드가 이 버전이고 거절, 취소, 고쳐 달라는 답이 없을 때만 올린다"],
   ["--run", "Run(기본 지금 Run)"],

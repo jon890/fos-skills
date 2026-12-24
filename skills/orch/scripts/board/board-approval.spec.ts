@@ -977,6 +977,19 @@ test("check 호출자가 worker 이면 다른 세션의 승인을 소모하지 �
     f.clean()
   }
 })
+test("--keep-broken 을 준 add 는 깨진 파일을 옮기지 않고 1 로 끝난다", async () => {
+  const f = fixture()
+  try {
+    assert.equal((await f.add("demo", "post", ["--keep-broken"])).code, 0)
+    writeFileSync(f.file, "{")
+    const refused = await f.add("demo", "post", ["--keep-broken"])
+    assert.equal(refused.code, 1)
+    assert.doesNotMatch(refused.err, /옮겼다/)
+    assert.equal(readFileSync(f.file, "utf8"), "{")
+  } finally {
+    f.clean()
+  }
+})
 test("깨진 파일은 add 만 옮겨 보존하고 쓰기 때 끝난 지 7일 넘은 기록만 정리한다", async () => {
   const f = fixture()
   try {

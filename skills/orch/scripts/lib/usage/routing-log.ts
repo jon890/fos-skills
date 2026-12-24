@@ -787,7 +787,8 @@ export async function recordRouting(repo: string, pr: number, outcome: Outcome):
 export const FINISH_HOLD_MS = 3600_000
 
 // 마무리가 아직 기록할 수 있는 PR 인지. 실행권이 있는 마무리는 끝날 때까지 두고, 실행권 없이 직접 돌린 마무리는 시작 표시의 수정 시각과 머지 시각으로 본다.
-// 표시만 보고 늘 건너뛰면 한도에 걸려 줄을 쓰지 못한 마무리의 PR 이 영영 빠진다
+// 표시만 보고 늘 건너뛰면 한도에 걸려 줄을 쓰지 못한 마무리의 PR 은 정기 정리가 그 표시를 옮길 때까지 기록되지 않는다.
+// 정리는 cleanup.state_days 가 지나고 PR 이 닫혔고 워크트리와 실행권이 남지 않은 표시만 옮긴다(cleanup/steps/state.ts 의 finishCandidates)
 function finishHolds(repo: string, pr: Json, now: number): boolean {
   const started = stateFile(repo, "finish-started", String(pr.number)).read((file) => statSync(file, { throwIfNoEntry: false })?.mtimeMs)
   if (started === undefined) return false
