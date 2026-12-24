@@ -297,8 +297,8 @@ function requestedRun(repo: string, row: LaunchWait, primary: string): string {
 }
 
 // 알림을 받을 Run. 기다리는 동안 다른 Run 이 메인을 넘겨받아 등록에서 빠졌으면 옛 Run 에는 읽을 코디네이터가 없어 지금 메인으로 보낸다.
-// runs 는 이 루프에 등록된 Run 이다. cloud-notices.ts 의 send 와 같은 규칙이다. 띄우기의 명의(targetOf)는 바꾸지 않는다
-export function noticeRun(run: string | null, runs: readonly { run: string | null }[], primary: string): string {
+// runs 는 이 루프에 등록된 Run 이다. 클라우드 작업 알림(cloud-notices.ts)도 이 함수를 쓴다. 띄우기의 명의(targetOf)는 바꾸지 않는다
+export function noticeRun<P extends string | null>(run: string | null, runs: readonly { run: string | null }[], primary: P): string | P {
   return run !== null && runs.some((entry) => entry.run === run) ? run : primary
 }
 
