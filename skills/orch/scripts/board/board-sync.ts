@@ -318,7 +318,7 @@ export const CLOSE_RULES = {
   workerSteps: ["prWork", "step"],
   // 기능 단계의 보고와 머지
   feature: ["featureStage"],
-  // 이미 반영한 머지의 배포 성공
+  // 이미 반영한 머지의 배포 성공. 이 저장소의 열린 PR 이 남았으면 배포를 보지 않아 이 갈래에 오지 않는다
   deployed: ["doneAfter"],
   // 이미 반영한 머지. 배포를 기다리지 않는다
   reflected: ["openPr", "foreignPr", "note", "worker", "doneAfter", "reopened"],
@@ -912,7 +912,10 @@ export function main(argv: string[]): number {
         const tag = parseEventTag(step.text)!
         if (tag.event === "release") continue
         // 다른 저장소의 PR 은 그 저장소의 동기화가 끝낸다. 이 저장소의 같은 번호는 다른 PR 이다
-        if (foreignPrs.has(tag.pr)) continue
+        if (foreignPrs.has(tag.pr)) {
+          brief(`BOARD ${id} event-skipped ${step.number} PR #${tag.pr} ${tag.event}: 다른 저장소의 PR`)
+          continue
+        }
         if (tag.event === "merge" && prNumbers(item["auto-undone"]).has(tag.pr)) {
           brief(`BOARD ${id} event-skipped ${step.number} PR #${tag.pr} merge: 되돌린 PR`)
           continue
@@ -1001,14 +1004,19 @@ export function main(argv: string[]): number {
       const states = new Map(numbers.map((one) => [one, stateFor(one)] as const))
       const reflectedNow = reflectedPrs(item)
       const pending = numbers.filter((one) => !reflectedNow.has(one) && states.get(one) === "MERGED")
-      // 반영할 PR: 머지됐고 아직 반영하지 않은 가장 작은 번호, 없으면 이미 반영한 마지막 PR(배포 대기), 없으면 첫 PR
+      // 반영할 PR: 머지됐고 아직 반영하지 않은 가장 작은 번호, 없으면 이미 반영한 마지막 PR(배포 대기), 없으면 첫 PR.
+      // 반영한 PR 이 여럿이면 merged-pr 칸에 마지막으로 적힌 것이다. 번호가 작은 앞 PR 의 배포로 닫지 않는다
       // PR 줄이 있는 항목에서 어느 줄에도 걸리지 않은 머지 PR 은 반영할 PR 로 고르지 않는다. 걸린 PR 이 뒤에 있으면 그 머지가 매 틱 밀린다
       const unlinkedMerged = hasPrRows(item) ? pending.filter((one) => !hasFeaturePr(item, one)) : []
       const reflectable = pending.filter((one) => !unlinkedMerged.includes(one))
       // 그 밖의 항목은 머지 없이 닫힌 PR 을 건너뛴 첫 PR 을 본다. 닫힌 PR 이 앞에 있어도 뒤 PR 의 상태를 놓치지 않는다
       const num =
         numbers.length > 0
-          ? (reflectable[0] ?? pending[0] ?? numbers.find((one) => reflectedNow.has(one) && states.get(one) === "MERGED") ?? numbers[0])
+          ? (reflectable[0] ??
+            pending[0] ??
+            [...prNumbers(item["merged-pr"])].reverse().find((one) => numbers.includes(one) && states.get(one) === "MERGED") ??
+            numbers.find((one) => reflectedNow.has(one) && states.get(one) === "MERGED") ??
+            numbers[0])
           : (ownNumbers.find((one) => stateFor(one) !== "CLOSED") ?? ownNumbers[0] ?? "")
       const state = numbers.length > 0 ? (states.get(num) ?? null) : stateFor(num)
       const unreadable = numbers.some((one) => states.get(one) === null)

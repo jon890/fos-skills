@@ -399,9 +399,12 @@ describe("board-sync 동시에 열린 PR", () => {
   test("배포를 기다리는 동안 이은 후속 PR 이 열려 있으면 앞 PR 의 배포가 성공해도 남은 단계를 끝내지 않고 항목을 닫지 않는다", async () => {
     gitRepo()
     const sha = git(tmp, "rev-parse", "HEAD")
-    config({ board: { done_after: "deploy" }, finish: { deploy_workflow: "deploy.yml", deploy_branch: "main" } })
+    git(tmp, "commit", "--allow-empty", "-q", "-m", "later")
+    const later = git(tmp, "rev-parse", "HEAD")
+    config({ board: { done_after: "deploy" }, finish: { deploy_workflow: "deploy.yml", deploy_branch: "main", task_pattern: "^\\[(PROJ-[0-9]+)\\]" } })
     const five = [step("1. PR", true), step("2. 머지", true), step("3. 배포", false), step("4. PR (wb)", true), step("5. 머지 (wb)", false)]
-    const deployed = { "7": "MERGED", "merge:7": sha, runs: [{ headSha: sha, status: "completed", conclusion: "success" }] }
+    const info = (headRefName: string) => ({ title: "[PROJ-1] 작업", headRefName })
+    const deployed = { "7": "MERGED", "info:7": info("feat/a"), "info:9": info("feat/b"), "merge:7": sha, runs: [{ headSha: sha, status: "completed", conclusion: "success" }] }
     for (const [stages, details] of [
       ["pr=4,merge=5", five],
       [undefined, five.slice(0, 3)],
@@ -416,11 +419,16 @@ describe("board-sync 동시에 열린 PR", () => {
         details.map((d) => d.done),
         String(stages),
       )
-      // 후속 PR 이 머지되면 닫는다
-      setStates({ ...deployed, "9": "MERGED", "merge:9": sha })
-      writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
-      for (let tick = 0; tick < 2; tick++) assert.equal((await run(["--board", board, "--repo", tmp])).code, 0)
-      assert.equal(load().a.status, "done", String(stages))
+      // 후속 PR 이 머지돼도 그 배포가 성공하기 전에는 앞 PR 의 배포로 닫지 않는다
+      const merged = { ...deployed, "9": "MERGED", "merge:9": later }
+      const ticks = async (state: Json) => {
+        setStates(state)
+        writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
+        for (let tick = 0; tick < 3; tick++) assert.equal((await run(["--board", board, "--repo", tmp])).code, 0)
+        return load().a.status
+      }
+      assert.equal(await ticks(merged), "doing", String(stages))
+      assert.equal(await ticks({ ...merged, runs: [{ headSha: later, status: "completed", conclusion: "success" }] }), "done", String(stages))
     }
   })
 
