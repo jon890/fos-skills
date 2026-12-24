@@ -104,12 +104,11 @@ function sharedMerge({ item, prs, link, shared }: TidyFacts): string | null {
 }
 
 // 제외 기록은 남길 항목의 것만 남는다. 그대로 합치면 없어질 항목의 정당한 PR 이 남길 항목의 기록에 가려지거나,
-// 없어질 항목에서 제외한 PR 이 되살아난다. 남길 항목도 제외한 PR 은 합친 뒤에도 제외로 남으므로 막지 않는다.
-// 그 밖에는 항목에 번호가 없어도 관계없다고 보지 않는다. 지시서가 없어진 id 를 가리키는 PR 은 absorbed 칸을 따라 합친 항목에 반영된다
+// 없어질 항목에서 제외한 PR 이 되살아난다. 남길 항목도 제외한 PR 이어도 막는다. 연결 확인이 없어진 항목의 기록을 지우고,
+// 되돌리기는 항목만 되살리기 때문이다. 항목에 번호가 없어도 관계없다고 보지 않는다. 지시서가 없어진 id 를 가리키는 PR 은 absorbed 칸을 따라 합친 항목에 반영된다
 function ignoreClash(keep: TidyFacts, drops: TidyFacts[], name = (item: Item) => item.id): string | null {
   for (const drop of drops) {
-    const lost = drop.ignored.filter((pr) => !keep.ignored.includes(pr))
-    if (lost.length > 0) return `${name(drop.item)} 에서 제외한 PR #${lost.join(", #")} 의 기록을 옮기지 못한다`
+    if (drop.ignored.length > 0) return `${name(drop.item)} 에서 제외한 PR #${drop.ignored.join(", #")} 의 기록을 옮기지 못한다`
     const hidden = drop.prs.find(({ pr }) => keep.ignored.includes(pr))
     if (hidden) return `${name(keep.item)} 에서 제외한 PR #${hidden.pr} 가 ${name(drop.item)} 에 연결돼 있다`
   }

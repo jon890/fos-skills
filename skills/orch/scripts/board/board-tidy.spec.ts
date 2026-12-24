@@ -12,6 +12,7 @@ import { applyAdd, type AddInput } from "../core/approvals.ts"
 import { updateApprovals } from "../lib/board/approvals.ts"
 import { nightDate } from "../lib/records/night-log.ts"
 import { boardWriteSeam } from "../lib/board/board-file.ts"
+import { main as followMain } from "./board-follow.ts"
 import { main as tidyMain } from "./board-tidy.ts"
 
 let file: string
@@ -138,19 +139,30 @@ test("제외 기록 때문에 합치지 않은 안내는 한 번만 내고, 이�
   assert.match(await tidy(), /b 에서 제외한 PR #7, #8 의 기록을 옮기지 못한다/)
 })
 
-test("두 항목이 함께 제외한 PR 은 합치기를 막지 않고, 합친 뒤 머지돼도 되살아나지 않는다", async () => {
+// 합치면 연결 확인이 보드에서 빠진 항목의 제외 기록을 지우고, 되돌리기는 항목만 되살린다. 기록을 함께 되살리지 않는 한 이 합치기를 열지 않는다
+test("두 항목이 함께 제외한 PR 이 있어도 합치지 않아, 연결 확인과 되돌리기 뒤에 머지돼도 제외가 유지된다", async () => {
   states["5"] = "OPEN"
   states["7"] = "OPEN"
+  // 연결 확인은 origin 을 받아야 기록을 정리하는 데까지 간다
+  git(tmp, "init", "-q", "--bare", "-b", "main", "origin.git")
+  git(tmp, "remote", "add", "origin", join(tmp, "origin.git"))
+  git(tmp, "push", "-q", "origin", "HEAD:main")
   save(onPr("a"), onPr("b", { pr: "5, 7" }))
   exclude("a", "7")
   exclude("b", "7")
-  assert.match(await tidy(), /BOARD-TIDY 2 -> 1/)
+  const text = await tidy()
+  const follow = await run(["--repo", tmp, "--board", file], { command: followMain })
+  assert.match(follow.stdout, /BOARD-FOLLOW-DONE/)
+  assert.doesNotMatch(follow.stdout, /BOARD-FOLLOW-SKIP/)
+  await undo()
   states["7"] = "MERGED"
   writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
   for (let tick = 0; tick < 3; tick++) await syncOnce()
-  const [left] = items()
-  assert.equal(left.status, "doing")
-  assert.doesNotMatch(String(left["merged-pr"] ?? ""), /7/)
+  const b = byId("b")!
+  assert.equal(b["merged-pr"], undefined)
+  assert.equal(b.status, "doing")
+  assert.deepEqual(b.details, [step("1. PR #5 머지", false)])
+  assert.match(text, /합치지 않았다: b 에서 제외한 PR #7 의 기록을 옮기지 못한다/)
 })
 
 test("단계를 모두 끝낸 항목은 제외한 PR 이 pr 칸에 남아 있어도 닫는다", async () => {

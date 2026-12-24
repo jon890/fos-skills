@@ -111,6 +111,17 @@ test("제외한 PR 의 기록이 합친 항목에 잘못 걸리는 묶음은 이
   assert.equal(byId("b").status, "done")
 })
 
+test("묶음의 두 항목이 함께 제외한 PR 이 있어도 합치지 않는다", async () => {
+  save(todo("a", "카드 문구"), todo("b", "카드 실패 처리"))
+  exclude("a", "5")
+  exclude("b", "5")
+  await ok([])
+  const kept = await propose(["로그인 카드", ["a", "b"]])
+  assert.equal(kept.code, 1)
+  assert.match(kept.stdout, /\(b\) 에서 제외한 PR #5 의 기록을 옮기지 못한다/)
+  assert.deepEqual(ids(), ["a", "b"])
+})
+
 test("남을 항목이 제외한 PR 이 묶음의 다른 항목과 관계없으면 합치고, 합친 뒤에도 그 PR 의 머지를 반영하지 않는다", async () => {
   states["5"] = "OPEN"
   states["6"] = "OPEN"
