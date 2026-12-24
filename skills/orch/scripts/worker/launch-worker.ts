@@ -230,6 +230,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { artifactBoardId, boardQuery, newBoardItemId, readBoard, registerBoard, specItemId } from "../lib/board/board.ts"
 import { findBoardItem, isNextStageMismatch } from "../core/board-find.ts"
+import { ignoredPrs } from "../lib/board/board-unmatched.ts"
 import { specLine } from "../spec/spec-line.ts"
 import { fixedRecommend, lintSpecs, renderFinding, UsageError as LintUsageError, type Finding, type LintOptions } from "../spec/spec-lint.ts"
 import { prNumbers } from "../core/board-pr-stages.ts"
@@ -776,6 +777,7 @@ function runSpecLint(options: LintOptions, lint: SpecLint): LintRun {
 // 기준: 항목의 pr, merged-pr, worker 줄의 pr, PR 줄(pr-rows)의 prs 번호 가운데
 // 하나라도 <주 checkout>/.orch/queue/finish-<번호>.pid 가 살아 있으면 참이다(lib/process.ts 의 pidFileAlive).
 // finish-pr 는 기능 단계 줄을 고친 뒤(10단계 featureAdvance)에야 프로세스가 끝나므로, pid 가 살아있는 동안 다음 단계는 아직 앞 단계를 가리킨다.
+// 항목에서 제외한 PR(orch board ignore)은 뺀다. 그 PR 의 정리는 이 항목을 고치지 않아 기다려도 단계가 바뀌지 않는다. 연결 기록을 읽지 못하면 빼지 않는다.
 // 커스텀 --pid-file 은 보지 않는다(board-sync 와 같다). 보드를 못 읽거나 항목이 없거나 번호가 없으면 거짓이다.
 export function itemFinishRunning(repo: string, specPath: string, worktree: string): boolean {
   try {
@@ -794,6 +796,7 @@ export function itemFinishRunning(repo: string, specPath: string, worktree: stri
     for (const row of prRowsOf(item)) {
       for (const pr of row.prs) if (Number.isInteger(pr.number) && pr.number > 0) numbers.add(String(pr.number))
     }
+    for (const number of ignoredPrs(repo, { ...item, id: String(item.id) })) numbers.delete(number)
     const queue = pathOf("queue", repo)
     for (const number of numbers) if (pidFileAlive(join(queue, `finish-${number}.pid`))) return true
     return false

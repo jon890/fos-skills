@@ -6,7 +6,7 @@ import { test } from "node:test"
 import { fakeRun } from "../../../../../modules/testkit/fake-run.ts"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
-import { checkReadiness, defaultThreadsCmd, quotaStillActive, retryRefLock } from "./merge-readiness.ts"
+import { checkReadiness, defaultThreadsCmd, quotaStillActive, readReadinessBoard, retryRefLock } from "./merge-readiness.ts"
 import type { PrTarget } from "./merge-readiness.ts"
 import { withGitHub } from "../github/port.ts"
 import { ghPort, withGhCall } from "../github/gh-port.ts"
@@ -489,6 +489,30 @@ test("이슈 기록이 없으면 연결 시각이 없어 링크가 빠진 본문
   const got = await readiness(github({ createdAt: "2026-12-06T00:00:00Z", body: "본문" }), gitOnly(), () => checkReadiness(target(repo), { scope: "light", only: ["issue"] }))
   assert.equal(got.reasons.length, 1)
   assert.match(got.reasons[0].text, /이슈 링크가 없다/)
+})
+
+const ignoreRecord = (item: string, pr: string) => JSON.stringify({ prs: { [item]: { [pr]: { state: "ignored", mergedAt: "", stages: [], notified: null } } } })
+type Known = NonNullable<Parameters<typeof checkReadiness>[2]>["known"]
+const issueOf = (repo: string, known?: Known) =>
+  readiness(github({ createdAt: "2026-12-08T00:00:00Z", body: "본문" }), gitOnly(), () => checkReadiness(target(repo), { scope: "light", only: ["issue"] }, { known }))
+
+test("항목이 제외한 PR 은 그 항목의 이슈 링크가 없어도 통과하고, 다른 PR 을 제외했으면 막는다", async (t) => {
+  const repo = issueRepo(t, "2026-12-07T00:00:00Z")
+  const follow = join(repo, ".orch", "state", "board-follow.json")
+  // 자동 머지는 보드를 읽어 known 으로 넘긴다
+  const given: Known = { boardItems: () => readReadinessBoard(repo) }
+  for (const known of [undefined, given]) {
+    writeFileSync(follow, ignoreRecord("feat-a", "8"))
+    assert.match((await issueOf(repo, known)).reasons.map((r) => r.text).join("\n"), /이슈 링크가 없다/)
+    writeFileSync(follow, ignoreRecord("feat-a", "7"))
+    assert.deepEqual((await issueOf(repo, known)).reasons, [])
+  }
+})
+
+test("연결 기록이 깨져 제외했는지 모르면 이슈 링크가 없는 본문을 막는다", async (t) => {
+  const repo = issueRepo(t, "2026-12-07T00:00:00Z")
+  writeFileSync(join(repo, ".orch", "state", "board-follow.json"), "{")
+  assert.match((await issueOf(repo)).reasons.map((r) => r.text).join("\n"), /이슈 링크가 없다/)
 })
 
 // 독립 검증 기록 읽기. 커밋 판정의 규칙은 lib/verification/commit.spec.ts 가 본다

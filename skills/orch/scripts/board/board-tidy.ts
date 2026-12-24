@@ -299,6 +299,9 @@ const joined = (group: TidyGroup): string =>
     .map(({ item }) => titled(item))
     .join(", ")} 를 합쳤다`
 
+// 앞 정리에서 이미 알린 한 번만 알릴 줄의 앞머리. 다음 날에도 견주려고 notices 에 남기고 결과에는 내지 않는다
+const TOLD = "[알림] "
+
 function report(state: TidyState): void {
   out(`BOARD-TIDY ${state.before} -> ${state.after}`)
   for (const line of state.synced) out(`  동기화: ${line}`)
@@ -307,7 +310,7 @@ function report(state: TidyState): void {
     if (group.kind === "close") out(`  닫음: ${titled(group.after)}. ${group.reason}${undone}`)
     else out(`  합침: ${joined(group)}. ${group.reason}${undone}`)
   }
-  for (const line of state.notices) out(`  확인: ${line}`)
+  for (const line of state.notices) if (!line.startsWith(TOLD)) out(`  확인: ${line}`)
   if (state.groups.some((group) => group.state === "done")) out("  되돌리기: orch board tidy undo")
 }
 
@@ -323,8 +326,9 @@ function tidy(repo: string, file: string, run: string | undefined, notMain: stri
     suggest(repo, state, () => lookAt(repo, file, new Map()), false)
     return 0
   }
+  // notices 는 정리를 마칠 때 바꾼다. 앞 정리가 알린 줄과 견준다
   if (state.date !== today)
-    state = { ...state, date: today, finished: false, before: unfinished(start), after: 0, synced: [], notices: [], groups: [], answered: false, declined: keptDeclined(start, state.declined) }
+    state = { ...state, date: today, finished: false, before: unfinished(start), after: 0, synced: [], groups: [], answered: false, declined: keptDeclined(start, state.declined) }
   else settle(state, start)
   writeTidy(repo, state)
 
@@ -353,11 +357,13 @@ function tidy(repo: string, file: string, run: string | undefined, notMain: stri
       if (plan.kind !== "close") return declinedMerge(world.items, [plan.keep, plan.drop], state.declined)
       return state.reopened[plan.id] === fingerprint(world.items.find((item) => item.id === plan.id)!)
     }
-    const { plan, notices } = nextTidy(world.facts, skip)
+    const { plan, notices, once } = nextTidy(world.facts, skip)
     if (!plan) {
       const ids = new Set(world.items.map((item) => item.id))
       state.reopened = Object.fromEntries(Object.entries(state.reopened).filter(([id]) => ids.has(id)))
-      state.notices = [...(followed === 0 ? [] : ["다른 세션이 연 PR 의 연결을 확인하지 못했다. orch board follow 로 다시 본다"]), ...notices]
+      const told = new Set(state.notices.map((line) => (line.startsWith(TOLD) ? line.slice(TOLD.length) : line)))
+      const lines = notices.map((line) => (once.includes(line) && told.has(line) ? `${TOLD}${line}` : line))
+      state.notices = [...(followed === 0 ? [] : ["다른 세션이 연 PR 의 연결을 확인하지 못했다. orch board follow 로 다시 본다"]), ...lines]
       state.after = unfinished(world.items)
       state.finished = true
       writeTidy(repo, state)

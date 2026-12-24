@@ -827,6 +827,22 @@ describe("같은 항목의 정리가 도는 동안 단계가 맞지 않으면 �
     mark("289", alive)
     assert.equal(itemFinishRunning(proj, specPath, ""), true)
 
+    // 항목에서 제외한 PR 의 정리는 기다리지 않는다. 연결 기록이 깨져 모르면 기다린다
+    clear()
+    const follow = join(proj, ".orch/state/board-follow.json")
+    mkdirSync(dirname(follow), { recursive: true })
+    writeFileSync(follow, JSON.stringify({ prs: { "feature-a": { 289: { state: "ignored", mergedAt: "", stages: [], notified: null } } } }))
+    writeItem({ id: "feature-a", pr: "#289, #290" })
+    mark("289", alive)
+    assert.equal(itemFinishRunning(proj, specPath, ""), false)
+    mark("290", alive)
+    assert.equal(itemFinishRunning(proj, specPath, ""), true)
+    clear()
+    mark("289", alive)
+    writeFileSync(follow, "{")
+    assert.equal(itemFinishRunning(proj, specPath, ""), true)
+    rmSync(follow)
+
     clear()
     writeItem({ id: "other", pr: "#289" })
     mark("289", alive)

@@ -43,7 +43,7 @@ export type TidyState = {
   after: number
   // 정리에 앞선 동기화가 바꾼 항목. 결과에 보인 글이다
   synced: string[]
-  // 알리기만 한 것. 결과에 보인 글이다
+  // 알리기만 한 것. 결과에 보인 글이다. 한 번만 알릴 것을 앞 정리에서 이미 알렸으면 앞에 `[알림] ` 을 붙여 남기고 결과에는 내지 않는다
   notices: string[]
   groups: TidyGroup[]
   // 답을 기다리는 제안
