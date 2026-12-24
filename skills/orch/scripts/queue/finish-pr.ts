@@ -94,6 +94,7 @@
 //     마지막 PR 은 pr 칸에 남겨 board-release.ts 가 찾게 한다. 중간 PR 은 pr 칸을 비우고 merged-pr 에 쌓는다
 //     머지를 반영하는 보드 명령에는 --auto merge:<PR> 를 붙여 orch board undo 로 되돌릴 수 있게 한다(PR 잇기는 붙이지 않는다).
 //     그 항목의 auto-undone 에 이 PR 이 있으면(되돌린 PR) 항목을 고치지 않는다
+//     그 항목이 이 PR 을 제외했으면(orch board ignore) 항목을 고르지 않는다. 요청 기록의 PR 주소로 찾은 항목도 같고, 그 요청을 완료로 보내지 않는다
 //
 //     업무 완료는 hooks/after-deploy.ts 가 이벤트의 last_of_task 와 deploy 를 보고 처리한다.
 //
@@ -805,10 +806,19 @@ function pickBoardItem(args: Args, repo: string, branch: string, worktree: strin
   return { id: ids[0], by: found.by, ...(row === undefined ? {} : { row }) }
 }
 
+// PR 주소로 찾은 요청. 그 요청의 항목이 이 PR 을 제외했으면 없는 것으로 본다. 그대로 두면 제외한 항목을 닫고 요청 완료까지 보낸다
+function requestOnItem(args: Args, repo: string, request: ReturnType<typeof requestOfPr>): ReturnType<typeof requestOfPr> {
+  if (!request || excludedItems(args, repo, [request.board.to]).length === 0) return request
+  log(`보드 ${request.board.to} 에서 제외한 PR 이라 요청 ${request.id} 을 고치지 않는다: PR ${args.pr}`)
+  return null
+}
+
 // ids 가운데 이 PR 을 제외한 항목
 function excludedItems(args: Args, repo: string, ids: string[]): string[] {
+  const file = boardPath(repo, args.board)
+  if (!existsSync(file)) return []
   const links = followLinks(repo)
-  return readBoard(boardPath(repo, args.board))
+  return readBoard(file)
     .filter((item) => ids.includes(item.id) && ignoredPrs(repo, item, links).has(args.pr))
     .map((item) => item.id)
 }
@@ -1055,7 +1065,7 @@ async function finish(args: Args, repo: string): Promise<number> {
   const url = typeof merged.pr.url === "string" ? merged.pr.url : null
   const root = mainCheckout(repo)
   const matched = args.boardId ? { id: givenItem(args, repo, args.boardId), by: "id" as const } : pickBoardItem(args, repo, localBranch, worktree ? basename(worktree) : null)
-  const found = matched ? requestOfItem(root, matched.id) : url ? requestOfPr(root, url) : null
+  const found = matched ? requestOfItem(root, matched.id) : url ? requestOnItem(args, repo, requestOfPr(root, url)) : null
   // 공개 지식 요청은 PR 마무리가 닫지 않는다. 게시 모듈(lib/records/knowledge-public-publish.ts)이 머지 증거를 적고 후보마다 결과가 정해진 뒤 한 번 답한다
   if (found && isPublicRequest(found)) log(`REQUEST-PUBLIC ${found.id} 공개 지식 처리가 후보별 결과로 답한다`)
   const request = found && !isPublicRequest(found) ? found : null

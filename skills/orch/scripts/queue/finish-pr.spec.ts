@@ -1113,6 +1113,30 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.ok(!starting(c.calls(), "orca orchestration send").some((line) => line.includes("--to run:run_from")), c.calls().join("\n"))
   })
 
+  test("요청 기록의 PR 주소로 찾은 항목이 그 PR 을 제외했으면 항목을 닫지 않고 요청 완료도 보내지 않는다", async (t) => {
+    const c = setup(t)
+    const record = requestScene(c)
+    const saved = () => JSON.parse(readFileSync(record, "utf8"))
+    const evidence = { url: "https://git.example.com/owner/repo/pull/77", merge_commit: c.merge, deployment: "not_required", deploy_commit: null }
+    writeFileSync(record, JSON.stringify({ ...saved(), delivery_id: "approved", delivery_state: "delivered", response_version: 1, pr_evidence: [evidence] }))
+    const before = saved()
+    const file = join(c.tmp, "board.json")
+    const row = { id: "r1", number: 1, name: "로그인", requirements: [], after: [], status: "열림", prs: [{ number: 77 }] }
+    const item = { id: "req-1", status: "doing", title: "로그인", pr: "77", feature: "docs/features/a", "feature-repo": c.repo, details: ["✓ 1. 기능 technical-design"], "pr-rows": [row] }
+    writeFileSync(file, JSON.stringify({ items: [item] }))
+    withRun(
+      ([, ...args], opts) => c.memory.run(args, opts),
+      () => updateFollowState(c.repo, (state) => setRecord(state, "req-1", "77", { state: "ignored", mergedAt: "", stages: [], notified: null })),
+    )
+    const r = await c.finish([...COMPLETE, "--board", file])
+    assert.equal(r.code, 0, both(r))
+    has(both(r), "보드 req-1 에서 제외한 PR 이라 요청 R1 을 고치지 않는다: PR 77")
+    lacks(both(r), "보드 req-1 done")
+    lacks(r.stdout, "REQUEST-DONE")
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).items, [item])
+    assert.deepEqual(saved(), before)
+  })
+
   test("연동 요청은 중간 PR부터 근거를 보존하고 마지막 PR 배포와 범위 적용 뒤 완료한다", async (t) => {
     const c = setup(t)
     const record = requestScene(c)
