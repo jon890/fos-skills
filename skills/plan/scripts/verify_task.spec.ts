@@ -18,6 +18,12 @@ function violations(command: string, source = SOURCE, spec = TEST, extra: Extra 
   return inspect(`### 1. \`${source}\` 와 \`${spec}\` 을 고친다`, command, entries, extra).violations
 }
 
+function edited(text: string, from: RegExp, to: string): string {
+  const next = text.replace(from, () => to)
+  assert.notEqual(next, text, String(from))
+  return next
+}
+
 const matching = (lines: string[], word: string) => lines.filter((line) => line.includes(word))
 
 test("하위 명령 test 는 테스트 경로가 아니다", () => {
@@ -41,6 +47,7 @@ test("리다이렉션은 명령의 인자가 아니다", () => {
     ["echo", "a > b", "c2"],
   ])
   assert.deepEqual(commands("diff <(sort a) b"), [["diff", "<"], ["sort", "a"], ["b"]])
+  assert.deepEqual(commands("cat <in>out x"), [["cat", "x"]])
 })
 
 test("부정한 검사 명령만으로는 완료할 수 없다", () => {
@@ -155,6 +162,11 @@ test("검증에 적은 한글 테스트 경로를 잘라 읽지 않는다", () =
   const out: string[] = []
   checkTestReferences("p", "node --test tests/취소.spec.ts", [], repo.root, out)
   assert.deepEqual(out, [])
+  // 한글이 붙어 이어진 경로는 나눠서 찾는다
+  repo.file("tests/b.spec.ts")
+  commit(repo)
+  checkTestReferences("p", "tests/b.spec.ts와tests/b.spec.ts, 새테스트tests/b.spec.ts", [], repo.root, out)
+  assert.deepEqual(out, [])
   checkTestReferences("p", "node --test tests/없음.spec.ts", [], repo.root, out)
   assert.deepEqual(out, ["p — 검증에 적은 테스트 파일이 git 추적 파일이나 신규 계획에 없다: tests/없음.spec.ts"])
 })
@@ -184,4 +196,69 @@ test("각주 정의는 링크가 아니다", () => {
   const done = violations("pnpm test", SOURCE, TEST, { text: (t) => t.replace("## 검증", "값을 바꾼다[^1].\n\n[^1]: 기존 동작은 유지한다.\n[참고]: 없는.md\n\n## 검증") })
   assert.equal(done.length, 1, done.join("\n"))
   assert.match(done[0], /링크 대상 파일이 없다: 없는\.md/)
+})
+
+test("다른 폴더의 테스트만 돌리는 하위 명령은 막는다", () => {
+  const cases = [
+    ["go test ./other/...", "pkg/a_test.go"],
+    ["go test ./pkg", "pkg/sub/a_test.go"],
+    ["go test", "pkg/a_test.go"],
+    ["cd web && go test ./...", "api/a_test.go"],
+    ["npx playwright test e2e/login", "e2e/cancel.spec.ts"],
+    ["deno test src/other", "src/auth/a.test.ts"],
+    ["bun run test src/other", "src/auth/a.spec.ts"],
+    ["bun test --bail test/b.spec.ts", TEST],
+  ]
+  for (const [command, spec] of cases) assert.equal(matching(violations(command, SOURCE, spec), `실행하지 않는다: ${spec}`).length, 1, command)
+})
+
+test("그 폴더의 테스트를 돌리는 하위 명령은 통과한다", () => {
+  const cases = [
+    ["go test -v -run TestCancel ./pkg/...", "pkg/sub/a_test.go"],
+    ["go test ./pkg", "pkg/a_test.go"],
+    ["cd backend && go test ./test/...", "backend/test/a_test.go"],
+    ["deno test ./test/", "test/a.test.ts"],
+    ["cd web && deno test test/", "web/test/a.test.ts"],
+    ["dotnet test ./test/App.Tests", "test/App.Tests/FooTests.cs"],
+    ["dotnet test test/App.Tests/App.Tests.csproj --filter Foo", "test/App.Tests/FooTests.cs"],
+    ["npx playwright test --config test/playwright.config.ts", "test/a.spec.ts"],
+    ["npx playwright test -c e2e/playwright.config.ts --project chromium", "e2e/a.spec.ts"],
+    ["cargo test --manifest-path test/Cargo.toml cancel", "test/a_test.rs"],
+    ["bun run test src/auth", "src/auth/a.spec.ts"],
+  ]
+  for (const [command, spec] of cases) assert.deepEqual(violations(command, SOURCE, spec), PASSES, command)
+})
+
+test("채우지 않은 자리표시자를 리다이렉션으로 지우지 않는다", () => {
+  for (const command of ["pnpm test <파일>", "npm test -- <path>", "bun test <spec>"]) assert.notDeepEqual(violations(command), PASSES, command)
+})
+
+test("주석은 근거 문서 문단을 끊지 않는다", () => {
+  const docs = (body: string) => violations("pnpm test", SOURCE, TEST, { files: { "docs/flow.md": "" }, text: (t) => edited(t, /\*\*근거 문서\*\*.*/, body) })
+  assert.deepEqual(docs("**근거 문서**:\n<!-- 흐름\n\n문서 -->\n- `docs/flow.md`"), PASSES)
+  assert.equal(matching(docs("**근거 문서**: `docs/flow.md`\n<!-- 덤 -->\n`docs/none.md`"), "없는 경로를 가리킨다: docs/none.md").length, 1)
+})
+
+test("주석 줄 끝의 역슬래시는 다음 줄을 잇지 않는다", () => {
+  assert.equal(matching(violations("pnpm test\n# 뒤는 참고 \\\npnpm test || true"), "테스트 실패를 무시하는 명령").length, 1)
+  assert.deepEqual(violations("# 참고 \\\npnpm test"), PASSES)
+})
+
+test("BOM 이 있는 phase 도 첫 절을 읽는다", () => {
+  assert.deepEqual(violations("pnpm test", SOURCE, TEST, { text: (t) => `\uFEFF${t.slice(t.indexOf("## "))}` }), PASSES)
+})
+
+test("원격 검증 표와 인수 검증 계획도 주석 안의 글을 읽지 않는다", () => {
+  const table = "| 선행 조건 | 시점 | 실행 위치 | 명령 | 기대값 |\n| --- | --- | --- | --- | --- |\n| 배포 app | PR 뒤 | 저장소 | `scripts/check.sh` | 통과 |\n"
+  const remote = (text: string) => {
+    const repo = planRepo("plan1-x", { command: "pnpm test" })
+    repo.file("tasks/plan1-x/remote-verification.md", text)
+    return matching(verify(repo, ["plan1-x"]).violations, "remote-verification.md")
+  }
+  assert.equal(matching(remote(`<!--\n${table}-->\n`), "원격 검증 표가 없다").length, 1)
+  assert.deepEqual(remote(`<!--\n| 예시 |\n| --- |\n-->\n${table}`), [])
+  const repo = planRepo("plan1-x", { command: "pnpm test" }, { created_at: "2026-12-01", pr_scope: "하나", deferred: [], verification_plan: "verification-plan.md" })
+  repo.file("tasks/plan1-x/verification-plan.md", "## 인수 검증 계획\n<!-- tests/old.spec.ts -->\n")
+  commit(repo)
+  assert.deepEqual(matching(verify(repo, ["plan1-x"]).violations, "tests/old.spec.ts"), [])
 })

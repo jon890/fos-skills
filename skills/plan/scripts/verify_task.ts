@@ -89,7 +89,7 @@ import {
   unquote,
   urlsplitPath,
 } from "./pylike.ts"
-import { withoutComments } from "./visible_text.ts"
+import { withoutCommentLines, withoutComments } from "./visible_text.ts"
 import { pyInt, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip, normalizeNewlines } from "./kit/py.ts"
 
 // task 생성 시 phase 파일에 필요한 필수 절을 검사한다
@@ -407,9 +407,11 @@ function withoutRedirects(line: string): string {
     return end + 1
   }
   while (i < line.length) {
-    const found = /^(?:&>>?|(?:>>|>\||>&|<&|<>|>|<)(?![<(]))/.exec(line.slice(i))
-    if (!found || (line[i] === "<" && line[i - 1] === "<")) {
-      const end = next(i)
+    const found = /^(?:&>>?|(?:>>|>\||>&|<&|<>|>|<)(?![<(]))[ \t]*(?=[^\s;&|()<>])/.exec(line.slice(i))
+    // `<파일>` 처럼 채우지 않은 자리표시자는 리다이렉션이 아니다. 지우면 셸에서 실행되지 않는 명령이 통과한다
+    const placeholder = /^<[^\s<>;&|()]+>(?=[\s;&|)]|$)/.exec(line.slice(i))
+    if (placeholder || !found || (line[i] === "<" && line[i - 1] === "<")) {
+      const end = placeholder ? i + placeholder[0].length : next(i)
       out += line.slice(i, end)
       i = end
       continue
@@ -417,7 +419,6 @@ function withoutRedirects(line: string): string {
     // 앞에 붙은 파일 번호(`2>`)는 낱말 처음에 있을 때만 리다이렉션의 일부다
     out = out.replace(/(^|[\s;&|()])[0-9]+$/, "$1")
     i += found[0].length
-    while (line[i] === " " || line[i] === "\t") i++
     while (i < line.length && !/[\s;&|()<>]/.test(line[i])) i = next(i)
     out += " "
   }
@@ -426,12 +427,21 @@ function withoutRedirects(line: string): string {
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z_0-9]*=/
 
+// 줄 끝의 역슬래시로 이은 줄을 합친다. 셸은 주석 줄을 다음 줄과 잇지 않는다
+function logicalLines(body: string): string[] {
+  const joined = body.split("\n").reduce((text, line) => {
+    const last = text.slice(text.lastIndexOf("\n") + 1)
+    return last.endsWith("\\") && !/^\s*#/.test(last) ? `${text.slice(0, -1)} ${line}` : `${text}\n${line}`
+  })
+  return pySplitLines(joined)
+}
+
 // 프로그램 위치를 읽는다. 논리 줄 번호도 낸다. echo/grep 에 적힌 테스트 이름은 실행이 아니다
 export function shellCommands(text: string): { line: number; command: Command }[] {
   const out: { line: number; command: Command }[] = []
   for (const { start, language, body } of codeBlocks(text)) {
     if (!SHELL.has(language)) continue
-    pySplitLines(body.replaceAll("\\\n", " ")).forEach((line, index) => {
+    logicalLines(body).forEach((line, index) => {
       const offset = index + 1
       let tokens: string[]
       try {
@@ -777,7 +787,7 @@ export function recursiveDirectoryRunner(commandIn: Command, entries: Entry[] = 
   const program = pathName(command[0])
   const args = command.slice(1)
   if (skipsExecution(args)) return false
-  if (program === "bun") return positional("bun", args)[0] === "test"
+  if (program === "bun") return ["test", "run"].includes(positional("bun", args)[0])
   if (repoTestRunnerArgs(command) !== null) return true
   const registered = repoRunner(command, entries, repo)
   // 등록 접두가 기본 실행기면 그 실행기가 디렉터리를 재귀로 실행할 때만 참이다. node --test 는 아니다
@@ -798,7 +808,6 @@ const BUN_TEST_VALUE_OPTIONS = new Set([
   "--coverage-dir",
   "--coverage-reporter",
   "--seed",
-  "--bail",
   "--max-concurrency",
 ])
 // git grep 에서 값을 따로 받는 옵션이다. 패턴과 경로를 찾을 때 건너뛴다
@@ -836,22 +845,67 @@ export function directoryArgs(commandIn: Command, entries: Entry[] = [], repo = 
   if (runnerArgs !== null) return runnerArgs
   const configuredRunner = repoRunner(command, entries, repo)
   if (configuredRunner && !builtinRunner(configuredRunner.prefix)) return configuredRunner.args
-  return testPathArgs(command)
+  return testSubcommandPaths(command, "") ?? testPathArgs(command)
 }
 
-// 하위 명령이 `test` 인 실행기다. 그 낱말은 테스트 폴더 이름과 같지만 경로가 아니다
-const TEST_SUBCOMMAND = new Set(["go", "cargo", "deno", "dotnet", "playwright"])
+// 하위 명령이 `test` 인 실행기와, 그 실행기에서 값을 따로 받는 옵션이다. `test` 는 테스트 폴더 이름과 같지만 경로가 아니고,
+// 옵션과 값을 뺀 나머지가 실행할 폴더나 파일이다. cargo 의 인자는 경로가 아니라 테스트 이름이라 따로 본다
+const TEST_SUBCOMMAND = new Map<string, Set<string>>([
+  [
+    "go",
+    new Set(
+      "-run -skip -bench -benchtime -count -timeout -tags -cpu -parallel -p -o -C -exec -covermode -coverpkg -coverprofile -fuzz -fuzztime -mod -modfile -ldflags -gcflags -shuffle -vet".split(" "),
+    ),
+  ],
+  ["deno", new Set("-c --config --import-map --filter --reporter --junit-path --lock --cert --location --seed --ext".split(" "))],
+  [
+    "dotnet",
+    new Set(
+      "--filter -f --framework -c --configuration -l --logger -o --output -s --settings -r --runtime -v --verbosity --results-directory --collect -e --environment -a --test-adapter-path -d --diag".split(
+        " ",
+      ),
+    ),
+  ],
+  [
+    "playwright",
+    new Set("-c --config -g --grep --grep-invert --project --reporter -j --workers --retries --timeout --global-timeout --repeat-each --shard --output --max-failures --trace --tsconfig".split(" ")),
+  ],
+])
 
-// 테스트 경로로 읽을 인자다. go 의 `./pkg/...` 는 그 폴더 아래 전체라 폴더 경로로 낸다
-function testPathArgs(commandIn: Command): string[] {
+// 하위 명령 `test` 가 실행할 경로를 저장소 루트 기준으로 낸다. 그런 명령이 아니면 null, 전체를 실행하면 빈 목록이다
+function testSubcommandPaths(commandIn: Command, cwd: string): string[] | null {
   const command = unwrap(commandIn)
   const program = command.length ? pathName(command[0]) : ""
-  let args = command
-  if (program === "bun") args = directoryArgs(command)
-  else if (TEST_SUBCOMMAND.has(program) && command[1] === "test") args = command.slice(2)
-  else if (program === "make" || program === "gmake") args = command.filter((arg) => arg !== "test")
-  if (program === "go") args = args.map((arg) => arg.replace(/^\.\//, "").replace(/\/\.\.\.$/, ""))
-  return args.filter((arg) => isTest(arg))
+  if (command[1] !== "test") return null
+  if (program === "cargo") return cwd ? [cwd] : []
+  const valueOptions = TEST_SUBCOMMAND.get(program)
+  if (!valueOptions) return null
+  let args: string[] = []
+  let skip = false
+  for (const arg of command.slice(2)) {
+    if (skip) skip = false
+    else if (valueOptions.has(arg)) skip = true
+    else if (!arg.startsWith("-")) args.push(arg)
+  }
+  // 솔루션 파일이 담은 프로젝트는 여기서 알 수 없다. 프로젝트 파일은 그 폴더를 실행한다
+  if (program === "dotnet") args = args.filter((arg) => !/\.(?:slnx?|dll)$/.test(arg)).map((arg) => (/\.[a-z]+proj$/.test(arg) ? posixJoin(arg, "..") : arg))
+  if (!args.length) args = ["."]
+  return args
+    .map((arg) => {
+      // go 는 `/...` 를 붙일 때만 아래 폴더까지 실행한다
+      const recursive = program !== "go" || arg.endsWith("...")
+      const path = posixNormpath(posixJoin(cwd, program === "go" ? arg.replace(/\/?\.\.\.$/, "") : arg))
+      return recursive ? path : posixNormpath(posixJoin(path, "*"))
+    })
+    .filter((path) => path !== ".")
+}
+
+// 테스트 경로로 읽을 인자다. bun 과 make 에서 하위 명령이나 목표 이름인 `test` 는 뺀다
+function testPathArgs(command: Command): string[] {
+  const unwrapped = unwrap(command)
+  const program = unwrapped.length ? pathName(unwrapped[0]) : ""
+  if (program === "make" || program === "gmake") return unwrapped.filter((arg) => /[/.]/.test(arg) && isTest(arg))
+  return (program === "bun" || DIRECTORY_PACKAGE_MANAGERS.has(program) ? directoryArgs(command) : command).filter((arg) => isTest(arg))
 }
 
 // `node scripts/run-tests.ts <파일·폴더...>` 의 인자다. 그 명령이 아니면 null 이다. 인자가 없으면 저장소 전체라 빈 목록이다
@@ -1048,7 +1102,7 @@ function tableRows(text: string): [number, string[]][] {
 // 시점 열이 없는 옛 형식은 모두 PR 뒤로 읽고 경고만 한다. 진행 중인 계획을 막지 않는다.
 // PR 전 항목이 읽기 전용인지는 명령의 뜻이라 판정하지 않는다. 작성자가 확인한다
 function checkRemoteVerification(path: string, out: string[], warnings: string[]): void {
-  const rows = tableRows(readTextFile(path))
+  const rows = tableRows(withoutComments(readTextFile(path)))
   if (rows.length === 0) {
     out.push(`${path} — 원격 검증 표가 없다`)
     return
@@ -1489,15 +1543,23 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
 // 인수 검증 표와 검증 명령에 적은 구체적인 테스트 파일을 추적 파일 및 신규 계획과 대조한다.
 export function checkTestReferences(path: string, text: string, entries: Entry[], repo: string, out: string[]): void {
   // `verify-task*.spec.ts` 같은 glob 을 통째로 잡아야 아래 glob 제외가 걸린다. `[ab]` 는 닫는 괄호까지 있을 때만 glob 으로 본다
-  const refs = (text.match(/(?:[\p{L}\p{N}_.@/*?-]|\[[^\]\s]*\])+\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb)(?![A-Za-z0-9_])/gu) ?? []).filter(isTest)
+  const PATH = /(?:[\p{L}\p{N}_.@/*?-]|\[[^\]\s]*\])+\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb)(?![A-Za-z0-9_])/gu
+  const ASCII_PATH = /(?:[A-Za-z0-9_.@/*?-]|\[[^\]\s]*\])+\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb)(?![A-Za-z0-9_])/g
+  const refs = (text.match(PATH) ?? []).filter(isTest)
   if (!refs.length) return
   const listed = capture(["git", "-C", repo, "ls-files", "-z"])
   if (listed.code !== 0) return
   const tracked = new Set(listed.stdout.split("\0"))
   const planned = entries.filter(([, action]) => action === "신규").map(([rel]) => rel)
+  const known = (ref: string): boolean => {
+    const rel = ref.replace(/^\.\//, "")
+    return !isTest(rel) || isGlob(rel) || [...tracked].some((p) => p === rel || p.endsWith(`/${rel}`)) || planned.some((p) => (isGlob(p) ? matches(rel, p) : p === rel || p.endsWith(`/${rel}`)))
+  }
   for (const ref of new Set(refs)) {
     const rel = ref.replace(/^\.\//, "")
-    if (!isTest(rel) || isGlob(rel) || [...tracked].some((p) => p === rel || p.endsWith(`/${rel}`)) || planned.some((p) => (isGlob(p) ? matches(rel, p) : p === rel || p.endsWith(`/${rel}`)))) continue
+    // `a.spec.ts와b.spec.ts` 처럼 한글이 붙은 글은 한글을 뺀 경로로도 찾는다
+    const parts = ref.match(ASCII_PATH) ?? []
+    if (known(ref) || (parts.length > 0 && parts.every(known))) continue
     out.push(`${path} — 검증에 적은 테스트 파일이 git 추적 파일이나 신규 계획에 없다: ${rel}`)
   }
 }
@@ -1811,7 +1873,7 @@ export function testException(text: string): string | null {
 
 export function checkPhasePrompt(
   path: string,
-  text: string,
+  rawText: string,
   out: string[],
   entries: Entry[] = [],
   repo: string = process.cwd(),
@@ -1819,7 +1881,10 @@ export function checkPhasePrompt(
   isLastPhase = true,
   deferredSlowE2e: Set<string> = new Set(),
 ): void {
-  const context = section(text, "컨텍스트") || text
+  const text = withoutComments(rawText)
+  // 문단은 빈 줄에서 끝난다. 주석만 든 줄을 빈 줄로 남기면 그 자리에서 끊긴다
+  const evidenceText = withoutCommentLines(rawText)
+  const context = section(evidenceText, "컨텍스트") || evidenceText
   const evidence = pyre(/\*\*근거 문서\*\*\s*:([\s\S]*?)(?=\n\s*\n|$)/).exec(context)
   const docs = evidence ? [...evidence[1].matchAll(DOC_PATH)].map((m) => m[1]) : []
   if (!evidence || docs.length === 0) out.push(`${path} — 근거 문서에 docs/ 경로가 없다`)
@@ -1862,7 +1927,7 @@ export function checkPhasePrompt(
     if (!SHELL.has(language)) continue
     warnings.push(...exitCodeMasking(path, body))
     const pipefail = pyre(/set\s+-[A-Za-z]*o\s+pipefail/).test(body)
-    for (const line of pySplitLines(body.replaceAll("\\\n", " "))) {
+    for (const line of logicalLines(body)) {
       if (pyre(/\|\|\s*(?:true|:|exit\s+0)(?:\s|;|$)/).test(line) && runs(line.split("||")[0])) out.push(`${path} — 테스트 실패를 무시하는 명령: ${pyStrip(line)}`)
       const pipes = line.split(/(?<!\|)\|(?!\|)/)
       if (!pipefail && pipes.length > 1 && pyre(/^\s*tee(?![\p{L}\p{N}_])/u).test(pipes.at(-1)!) && runs(pipes[0])) {
@@ -1904,8 +1969,7 @@ export function checkPhasePrompt(
       pythonTargets.push(...pythonPaths)
       continue
     }
-    const unwrapped = unwrap(command)
-    targeted.push(...(unwrapped.length && DIRECTORY_PACKAGE_MANAGERS.has(pathName(unwrapped[0])) ? directoryArgs(command).filter((arg) => isTest(arg)) : testPathArgs(command)))
+    targeted.push(...(testSubcommandPaths(command, cwd) ?? testPathArgs(command)))
   }
   // 디렉터리 인자는 `cd <dir> &&` 를 반영한 저장소 루트 기준 경로로도 대조한다
   const directories: string[] = []
@@ -2452,7 +2516,8 @@ export function main(argv: string[]): number {
       const deferredSlowE2e = new Set<string>()
       let policyPlanned = false
       for (const path of phases) {
-        const text = withoutComments(readTextFile(path))
+        const rawText = readTextFile(path).replace(/^\uFEFF/, "")
+        const text = withoutComments(rawText)
         const body = fences(text).filter(({ kind }) => kind === "text")
         for (const marker of REQUIRED_SECTIONS)
           if (!body.some(({ line }) => (marker.startsWith("#") ? line.startsWith(marker) : line.includes(marker)))) out.push(`${path} — 필수 섹션 누락: ${marker}`)
@@ -2473,7 +2538,7 @@ export function main(argv: string[]): number {
         checkCodeSed(path, text, out)
         checkRelativeLinks(path, text, repo, out)
         checkHumanVerification(path, text, out)
-        checkPhasePrompt(path, text, out, entries, repo, warnings, path === phases.at(-1), deferredSlowE2e)
+        checkPhasePrompt(path, rawText, out, entries, repo, warnings, path === phases.at(-1), deferredSlowE2e)
         phaseEntries.push([path, section(text, "작업 항목"), entries])
       }
       const testSink = isRecord(index) && typeof index.created_at === "string" && pyStrCompare(index.created_at, PR_SCOPE_FROM) >= 0 ? out : warnings
@@ -2484,7 +2549,8 @@ export function main(argv: string[]): number {
       }
       if (isRecord(index) && typeof index.verification_plan === "string") {
         const verification = pjoin(planDir, index.verification_plan)
-        if (isFile(verification) && !phases.includes(verification)) checkTestReferences(verification, section(readTextFile(verification), "인수 검증 계획"), testEntries, repo, testSink)
+        if (isFile(verification) && !phases.includes(verification))
+          checkTestReferences(verification, section(withoutComments(readTextFile(verification)), "인수 검증 계획"), testEntries, repo, testSink)
       }
       const planRel = `${tasksDir.replace(/\/+$/, "")}/${plan}`
       const [fileLimit, lengthLimit, lineLimit, coreGlobs, classLimit] = repoLimits(repo, planRel, warnings)
