@@ -132,6 +132,7 @@ import {
   writeLoop,
 } from "../lib/coordinator/loop.ts"
 import { ciEntries, errorEntries, restartEntries, stallEntries, type LoopState } from "../core/loop.schema.ts"
+import { namesIn } from "../lib/fs.ts"
 import { markStreakSent, watchStreak } from "../lib/coordinator/notice-digest.ts"
 import { orcaJson } from "../lib/orca.ts"
 import { ghBudgetSlowdown } from "../lib/github/gh.ts"
@@ -817,17 +818,27 @@ export type RunStopResult =
 
 type ProcessStop = Extract<RunStopResult, { kind: "stopped" | "left" | "not-running" | "unknown-process" | "timeout" }>
 
-// Run 하나를 빼고, 남은 Run 이 없을 때만 루프를 멈춘다. 소유 Run 대조(foreign)는 늘 한다. 줄을 찍지 않는다
+// 앞선 종료가 이 Run 의 등록만 빼고 끝나지 못했는가. 종료는 등록을 뺀 뒤 신호를 보내므로, 시간 초과면 등록 없이 이 Run 을 맡던 루프만 남는다.
+// 등록 파일이 하나라도 있으면(읽지 못하는 것도) 다른 Run 이 쓰는 루프일 수 있어 아니라고 본다
+export function stopUnfinished(repo: string, run: string): boolean {
+  const state = readLoop(repo)
+  if (!Array.isArray(state?.runs) || !state.runs.includes(run)) return false
+  return !namesIn(stateFile(repo, "loop-runs")).some((name) => name.endsWith(".json")) && isStateLoop(repo, state) !== false
+}
+
+// Run 하나를 빼고, 남은 Run 이 없을 때만 루프를 멈춘다. 소유 Run 대조(foreign)는 늘 한다. 줄을 찍지 않는다.
+// 앞선 종료가 등록만 빼고 끝나지 못했으면(stopUnfinished) 등록을 되살리지 않고 이어서 끈다
 export function stopRun(repo: string, run: string): Promise<RunStopResult> {
-  return runStop(repo, run, true)
+  return runStop(repo, run, true, true)
 }
 
 function loopPid(state: LoopState | null): number | null {
   return state?.pid ?? null
 }
 
-// checkOwner 가 false 면(--stop --force) 소유 Run 대조만 건너뛰고 나머지 판정은 stopRun 과 같다
-async function runStop(repo: string, run: string, checkOwner: boolean): Promise<RunStopResult> {
+// checkOwner 가 false 면(--stop --force) 소유 Run 대조만 건너뛰고 나머지 판정은 같다.
+// resume 이면 끝나지 못한 종료를 이어서 한다. --stop --run 은 이어서 끄지 않고 등록이 없으면 전처럼 LOOP-NOT-REGISTERED 다
+async function runStop(repo: string, run: string, checkOwner: boolean, resume = false): Promise<RunStopResult> {
   const state = readLoop(repo)
   if (legacyLoop(state) && state?.run && state.run !== run && isStateLoop(repo, state) !== false) {
     // 옛 루프는 다른 Run 의 것이다. 그 세션의 루프를 끊지 않는다
@@ -839,8 +850,10 @@ async function runStop(repo: string, run: string, checkOwner: boolean): Promise<
   const caller = checkOwner ? foreignCaller([run]) : null
   if (owned && caller !== null) return { kind: "foreign", pid: loopPid(state), runs: [run], caller }
   const held = await holdRuns(repo, async (): Promise<RunStopResult> => {
-    if (caller !== null && isRegistered(repo, run)) return { kind: "foreign", pid: loopPid(readLoop(repo)), runs: [run], caller }
-    const removed = unregisterRun(repo, run)
+    // 잠금 안에서 판정해야 그사이 합류한 Run 의 루프를 끄지 않는다
+    const unfinished = resume && stopUnfinished(repo, run)
+    if (caller !== null && (unfinished || isRegistered(repo, run))) return { kind: "foreign", pid: loopPid(readLoop(repo)), runs: [run], caller }
+    const removed = unregisterRun(repo, run) || unfinished
     const left = registeredRuns(repo)
     // 등록돼 있지 않던 Run 은 루프를 멈추지 않는다. Run 없이 띄운 루프는 --run 없는 --stop 으로 멈춘다
     if (!removed && !legacyLoop(state)) return { kind: "not-registered", run, legacy: null }
