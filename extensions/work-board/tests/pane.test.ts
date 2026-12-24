@@ -251,8 +251,8 @@ test("끝낸 단계와 남은 단계는 누른 목록만 펼쳐 적힌 순서대
 
 test("열린 PR 에 작성자를 붙이고, a 로 한 작성자의 PR 만 거른다", async ($, on) => {
   const list = JSON.stringify([
-    { number: 7, title: "하나", headRefName: "x", author: { login: "bifos" }, statusCheckRollup: [] },
-    { number: 8, title: "둘", headRefName: "y", author: { login: "kim" }, statusCheckRollup: [] },
+    { number: 7, title: "하나", headRefName: "x", author: { login: "octocat" }, statusCheckRollup: [] },
+    { number: 8, title: "둘", headRefName: "y", author: { login: "teammate" }, statusCheckRollup: [] },
   ])
   await start($, on, (argv) =>
     String(argv[2]).endsWith("/github.ts") && argv[3] === "prs"
@@ -264,7 +264,7 @@ test("열린 PR 에 작성자를 붙이고, a 로 한 작성자의 PR 만 거른
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
   let pr7
   for (let i = 0; i < 50 && !pr7; i++) pr7 = await ui.find({ type: "Box", key: "pr-7" })
-  expect(textOf(pr7 as Drawn)).toContain("@bifos")
+  expect(textOf(pr7 as Drawn)).toContain("@octocat")
   let linkedPr
   for (let i = 0; i < 50 && !linkedPr; i++) linkedPr = await ui.find({ type: "Link", text: "[PR #7]" })
   expect(linkedPr?.props.href).toBe("https://github.com/o/r/pull/7")
@@ -272,7 +272,7 @@ test("열린 PR 에 작성자를 붙이고, a 로 한 작성자의 PR 만 거른
   await ui.press({ key: "pr-author" })
   expect(await ui.find({ type: "Box", key: "pr-7" })).toBeTruthy()
   expect(await ui.find({ type: "Box", key: "pr-8" })).toBeFalsy()
-  expect(await ui.find({ type: "Text", text: /작성자 @bifos/ })).toBeTruthy()
+  expect(await ui.find({ type: "Text", text: /작성자 @octocat/ })).toBeTruthy()
   await ui.press({ key: "pr-author" })
   expect(await ui.find({ type: "Box", key: "pr-7" })).toBeFalsy()
   expect(await ui.find({ type: "Box", key: "pr-8" })).toBeTruthy()
@@ -719,8 +719,8 @@ test("요청 항목은 제목 앞에 보낸 저장소를 색 있게 그리고 �
     undefined,
     JSON.stringify({
       items: [
-        { id: "req-fos-skills-46", title: "보드 단계 정리", status: "doing", "request-from": "ai-analysis", next: "1. PR 머지 (#670)" },
-        { id: "req-fos-skills-43", title: "요청 R43: 등록 승인 방식 정정 (AiSdtSkill)", status: "doing", next: "1. 구현" },
+        { id: "req-fos-skills-46", title: "보드 단계 정리", status: "doing", "request-from": "private-repo", next: "1. PR 머지 (#670)" },
+        { id: "req-fos-skills-43", title: "요청 R43: 등록 승인 방식 정정 (PrivateSkill)", status: "doing", next: "1. 구현" },
         { id: "req-other-7", title: "보낸 일", status: "wait", "request-to": "other" },
         { id: "req-fos-skills-8", title: "같은 저장소 일", status: "wait" },
         { id: "plain", title: "기능 단위 보드 항목", status: "doing", next: "1. 구현" },
@@ -732,8 +732,8 @@ test("요청 항목은 제목 앞에 보낸 저장소를 색 있게 그리고 �
     ["req-fos-skills-46", "req-fos-skills-43", "plain", "req-other-7", "req-fos-skills-8"].map(async (id) => textOf((await ui.find({ type: "Button", key: "check-" + id })) as Drawn)),
   )
   expect(titles).toEqual([
-    "[ai-analysis 요청] REQ46 「보드 단계 정리」",
-    "[AiSdtSkill 요청] REQ43 「등록 승인 방식 정정」",
+    "[private-repo 요청] REQ46 「보드 단계 정리」",
+    "[PrivateSkill 요청] REQ43 「등록 승인 방식 정정」",
     "기능 단위 보드 항목",
     "[other 에 보낸 요청] REQ7 「보낸 일」",
     "REQ8 「같은 저장소 일」",
@@ -741,7 +741,7 @@ test("요청 항목은 제목 앞에 보낸 저장소를 색 있게 그리고 �
   // 제목 버튼 안 Text 의 첫 조각이 저장소 표시, 끝 조각이 요청 이름이다
   const parts = (((await ui.find({ type: "Button", key: "check-req-fos-skills-46" })) as Drawn).children[0] as Drawn).children as Drawn[]
   const [tag, name] = [parts[0], parts.at(-1)!]
-  expect(textOf(tag)).toBe("[ai-analysis 요청]")
+  expect(textOf(tag)).toBe("[private-repo 요청]")
   expect(tag.props.color).toBe("cyan")
   expect(textOf(name)).toBe("REQ46 「보드 단계 정리」")
   await ui.unmount()
@@ -772,10 +772,10 @@ test("번호만 있는 흐린 칩, 주소만 있는 링크와 결정·완료 줄
 
 test("큐를 쓰는 저장소에서 열린 PR 아래에 머지 줄을 붙이고, 머지 큐 상자와 항목 줄의 큐 표시는 없다", async ($, on) => {
   const list = JSON.stringify([
-    { number: 7, title: "대기", headRefName: "x", author: { login: "bifos" }, statusCheckRollup: [] },
-    { number: 8, title: "두 번째", headRefName: "y", author: { login: "bifos" }, statusCheckRollup: [] },
-    { number: 9, title: "차례", headRefName: "z", author: { login: "bifos" }, statusCheckRollup: [] },
-    { number: 6, title: "기록 없음", headRefName: "w", author: { login: "bifos" }, statusCheckRollup: [] },
+    { number: 7, title: "대기", headRefName: "x", author: { login: "octocat" }, statusCheckRollup: [] },
+    { number: 8, title: "두 번째", headRefName: "y", author: { login: "octocat" }, statusCheckRollup: [] },
+    { number: 9, title: "차례", headRefName: "z", author: { login: "octocat" }, statusCheckRollup: [] },
+    { number: 6, title: "기록 없음", headRefName: "w", author: { login: "octocat" }, statusCheckRollup: [] },
   ])
   const queue = JSON.stringify({
     enabled: true,
@@ -850,7 +850,7 @@ for (const [name, queue] of [
   ["머지 줄 출력을 읽지 못했을 때", null],
 ]) {
   test(name + "는 열린 PR 상자에 큐에 관한 말이 없다", async ($, on) => {
-    const list = JSON.stringify([{ number: 7, title: "하나", headRefName: "x", author: { login: "bifos" }, statusCheckRollup: [] }])
+    const list = JSON.stringify([{ number: 7, title: "하나", headRefName: "x", author: { login: "octocat" }, statusCheckRollup: [] }])
     await start($, on, (argv) => {
       if (String(argv[2]).endsWith("/github.ts") && argv[3] === "prs") return { exitCode: 0, stdout: list, stderr: "" }
       if (queue && argv[0] === "node" && String(argv[2]).endsWith("/work-board/bin/merge-queue.ts")) return { exitCode: 0, stdout: queue, stderr: "" }

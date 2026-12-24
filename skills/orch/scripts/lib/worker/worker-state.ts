@@ -217,6 +217,17 @@ export function heldDispatch(rows: Row[], options: { merged?: boolean } = {}): H
   return null
 }
 
+// 각 Run 의 가장 최근 행 가운데 남길 것을 모두 낸다. 주인 없는 워크트리 판정은 첫 하나만으로 끊김을 정하지 않는다
+export function heldDispatches(rows: Row[]): Held[] {
+  const seen = new Set<unknown>()
+  return rows.flatMap((row) => {
+    if (seen.has(row.runId)) return []
+    seen.add(row.runId)
+    const held = heldRow(row)
+    return held ? [held] : []
+  })
+}
+
 const UNSUCCESSFUL_DISPATCH = new Set(["failed", "canceled"])
 
 // 머리 주석의 unsuccessfulEnd. 각 Run 의 가장 최근 행 가운데 성공으로 끝나지 않은 첫 행의 dispatch 와 이유다. 없으면 null 이다.

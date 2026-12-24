@@ -9,7 +9,7 @@
 다른 저장소나 같은 저장소의 다른 세션은 그 메인에게 요청을 보내고, 메인의 하위 worker 를 직접 띄우거나 지시하지 않는다.
 메인끼리는 요청 번호가 붙은 요청과 완료 알림으로 주고받는다.
 
-- 배경: 2026-11-17 PR 517 의 worker 는 ai-analysis 의 메인(`run_2e612cc5f0ca`)이 fos-skills 에 직접 띄운 것이었다. fos-skills 에는 따로 메인(`run_96936710a9fc`)이 있었다.
+- 배경: 2026-11-17 PR 517 의 worker 는 사내 저장소 A 의 메인(`run_<A>`)이 fos-skills 에 직접 띄운 것이었다. fos-skills 에는 따로 메인(`run_<B>`)이 있었다.
   fos-skills 쪽에는 이 PR 을 맡은 코디네이터가 없어, 다른 세션이 띄우기 기록에서 Run 을 찾아 `--run` 을 붙여 머지했다. 정리 때 fos-skills 루프는 남의 Run 상태 파일을 「Run 을 알 수 없다」 로 남겼다.
 - 같은 날 fos-skills 루프는 터미널이 이미 없는 옛 메인 Run 에 묶여 있어서, 새 세션이 `orch loop start` 를 하면 `LOOP-START-FENCED` 로 막혔다. 코디네이터가 `orch loop stop --run <옛 Run>` 으로 옛 Run 을 직접 빼야 했다.
 - `send-to-worker.ts` 는 다른 Run 의 worker 에게 보낼 때 보내는 쪽 표시(`--from`)를 빼서 Orca 의 Run 경계 검사(`dispatch_run_mismatch`)를 피해 간다(머리 주석 14~16줄).

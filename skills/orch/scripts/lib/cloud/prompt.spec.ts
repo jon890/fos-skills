@@ -60,6 +60,10 @@ test("묻지 않기, 머지하지 않기, CI 고치기, 주소와 경로를 적�
   assert.doesNotMatch(text, /이슈: http/)
 })
 
+test("삭제 명령의 승인을 기다리며 멈추지 않도록 rm 을 쓰지 말고 임시 파일을 두라고 지시한다", () => {
+  assert.match(prompt(), /`rm` 이 든 명령을 쓰지 않는다.*임시 폴더와 임시 워크트리는 그대로 둔다/)
+})
+
 test("Draft 이유를 적은 지시서는 PR 을 Draft 로 열게 한다", () => {
   assert.match(prompt(["merge: { draft: 배포 뒤에 연다 }"]), /Draft 로 연다\. 이유: 배포 뒤에 연다/)
   assert.doesNotMatch(prompt(), /Draft 로 연다\. 이유/)

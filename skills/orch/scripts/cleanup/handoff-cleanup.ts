@@ -139,11 +139,11 @@ export const OPTIONS = {
 } as const
 
 // 설정 절의 키(키 정의 표에서 만든 core/config.ts 의 CLEANUP_KEYS)는 옵션 이름의 하이픈을 밑줄로 바꾸고 config, help, not-main 을 뺀 것에
-// sweep 전용 키를 더한 것이다. 옵션 표는 키 정의 표에서 만들지 않는다. 두 벌의 키가 어긋나면 시작할 때 던진다(순서는 보지 않는다)
+// sweep 전용 키(일수와 orphan)를 더한 것이다. 옵션 표는 키 정의 표에서 만들지 않는다. 두 벌의 키가 어긋나면 시작할 때 던진다(순서는 보지 않는다)
 const OPTION_KEYS: readonly string[] = Object.keys(OPTIONS)
   .filter((name) => name !== "config" && name !== "help" && name !== "not-main")
   .map((name) => name.replaceAll("-", "_"))
-if ([...OPTION_KEYS, ...SWEEP_RETENTION_KEYS].sort().join() !== [...CLEANUP_KEYS].sort().join()) throw new Error("CLEANUP_KEYS 가 OPTIONS 와 다르다")
+if ([...OPTION_KEYS, ...SWEEP_RETENTION_KEYS, "orphan"].sort().join() !== [...CLEANUP_KEYS].sort().join()) throw new Error("CLEANUP_KEYS 가 OPTIONS 와 다르다")
 
 class Usage extends Error {}
 

@@ -1,5 +1,6 @@
 // 정리(틱 4): Run 마다 cleanup-sweep --repo <repo> --kill-holders [--remote-branches] --apply [--run <run>] [--specs-dir <그 Run 의 dir>].
-//     --remote-branches 는 저장소 공유 일이라 주 Run 의 차례에서만 준다.
+//     --remote-branches 와 --orphans 는 저장소 공유 일이라 주 Run 의 차례에서만 준다.
+//     --orphans 뒤에는 기록을 읽어 주인 없이 남은 것을 ORPHAN-KEPT 로 알린다(lib/cleanup/orphan-notice.ts).
 //     정리 출력의 `FINISH-MISSING #<PR> <글>` 줄(cleanup/steps/worktrees.ts 의 「마무리 빠짐」)은 그 Run 에 Orca 메시지로 FINISH-MISSING(pr 그 PR,
 //     text `<글>. 마무리를 뒤늦게 돌리려면 orch queue finish <PR> --repo <repo> [--run <Run>]`)으로 옮긴다.
 //     다른 Run 의 워크트리면 담당 Run 을 모른다고 알리고 명령에서 --run 을 뺀다. 같은 PR 은
@@ -21,6 +22,7 @@ import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { isObject } from "../../core/json.ts"
 import { pruneFixDrafts } from "../../lib/board/fix-hold.ts"
+import { sendOrphanNotice } from "../../lib/cleanup/orphan-notice.ts"
 import { orchWord, scriptPath } from "../../lib/commands.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
@@ -141,7 +143,7 @@ export async function sweepRuns(ctx: StepContext, state: StepState): Promise<Ste
     for (const [i, { run, specsDir }] of runs.entries()) {
       try {
         const sweep = process.env.CLEANUP_SWEEP || scriptPath("cleanup-sweep")
-        const args = ["--repo", ctx.repo, "--kill-holders", ...(i === 0 ? ["--remote-branches"] : []), "--apply"]
+        const args = ["--repo", ctx.repo, "--kill-holders", ...(i === 0 ? ["--remote-branches", "--orphans"] : []), "--apply"]
         if (run) args.push("--run", run)
         if (run) {
           const workers = rowsOf(run, ctx.lookup)
@@ -161,6 +163,7 @@ export async function sweepRuns(ctx: StepContext, state: StepState): Promise<Ste
         relay(done)
         relayFinishMissing(ctx.repo, done.stdout, run)
         relayApprovalExpired(ctx.repo, done.stdout)
+        if (i === 0) await sendOrphanNotice(ctx.repo, run).catch((e) => log(`orch-loop: 주인 없는 워크트리를 알리지 못했다: ${oneLine(e)}`))
         const sleptKey = run ? `cleanup-slept@${run}` : "cleanup-slept"
         const verdict = sweepVerdict(done, Date.now() - wallStart, monoMs, stageOf(cacheDir), typeof ctx.previous[sleptKey] === "string")
         if (verdict.kind === "slept") {

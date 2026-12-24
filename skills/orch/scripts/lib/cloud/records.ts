@@ -62,6 +62,8 @@ export type CloudRecord = {
   notified: { start?: true; ci?: true; overdue?: true; failed?: true }
   // 기한이 지난 뒤 닫힌 PR 까지 든 목록에서 PR 을 찾지 못한 마지막 시각
   closedCheckedAt?: number
+  // PR 을 모르는 동안 이 작업의 것이 아니라고 본 PR 번호. 열린 목록에 있었거나 닫힌 PR 까지 든 목록과 대조했다. 머지돼도 다시 조회하지 않는다
+  seenPrs?: number[]
   // 세션이 없어 항목을 되돌린 이유
   failure: string | null
   // 끝난 이유
@@ -92,6 +94,7 @@ function valid(row: unknown): row is CloudRecord {
     maybe(isObject)(row.ci) &&
     isObject(row.notified) &&
     (row.closedCheckedAt === undefined || time(row.closedCheckedAt)) &&
+    (row.seenPrs === undefined || (Array.isArray(row.seenPrs) && row.seenPrs.every(time))) &&
     isObject(row.row) &&
     row.row.id === row.id &&
     typeof row.returning === "boolean" &&
@@ -213,6 +216,11 @@ export function foundPr(row: CloudRecord, pr: { number: number; branch: string }
   row.pr = pr.number
   row.branch = pr.branch
   row.prAt = now
+}
+
+export function seePrs(row: CloudRecord, numbers: number[]): void {
+  const added = numbers.filter((number) => !row.seenPrs?.includes(number))
+  if (added.length) row.seenPrs = [...(row.seenPrs ?? []), ...new Set(added)]
 }
 
 export function endCloud(row: CloudRecord, note: string, now: number): void {

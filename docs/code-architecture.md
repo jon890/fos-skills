@@ -85,6 +85,7 @@
 | `scripts/run-tests.ts` | 저장소의 검증 명령. 사용법과 종료 코드는 머리 주석이 소유한다 | 사람, worker, CI |
 | `scripts/repo-checks/runtime-policy.ts` | 남은 Python, 셸 파일과 허용 진입을 정책 파일과 대조한다. 출력 줄과 종료 코드는 머리 주석이 소유한다 | `scripts/repo-checks/runtime-policy.spec.ts`, CI, worker |
 | `scripts/repo-checks/runtime-policy.json` | TypeScript 이행 상태의 원본 | `scripts/repo-checks/runtime-policy.ts` |
+| `scripts/repo-checks/public-names.ts` | 예시가 아닌 메일 주소, 토큰 모양, 실제 홈 폴더 경로를 형식으로 찾는다. 허용 기준과 종료 코드는 머리 주석이 소유한다 | `scripts/repo-checks/public-names.spec.ts`, CI, worker |
 | `scripts/repo-checks/plugin-manifest.spec.ts` | 스킬 원본 디렉터리와 `skills` 배열이 일치하는지, `version` 이 X.Y.Z 이고 마켓플레이스와 Codex 매니페스트에는 없는지 확인한다 | 사람, 구현 검증 |
 | `scripts/repo-checks/test-plugin-install.ts` | 격리된 `CLAUDE_CONFIG_DIR` 에 설치해 스킬 인식과 캐시 안의 경로 참조를 확인한다 | 사람, 구현 검증 |
 | `scripts/team-export/export-to-team.ts` | 공용 스킬을 팀 저장소로 내보낸다. 검토 에이전트 본문은 그 에이전트를 부르는 스킬의 `references/review-agents/<이름>.md` 로 함께 넣는다. 플러그인 설치는 저장소 루트 `agents/` 를 읽고, 팀 사본은 스킬 안의 사본을 읽는다. 플러그인 배포와 무관하게 그대로 동작한다. 인자는 스크립트 머리 주석이 소유한다 | 사람, `githooks/post-commit` |

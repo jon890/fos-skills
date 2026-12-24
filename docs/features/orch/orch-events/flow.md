@@ -127,6 +127,7 @@ flowchart TD
   - `queue.allow_no_checks` 를 켜고 필수 체크 이름이 없는 저장소에서는 체크가 하나도 없는 HEAD 도 통과로 본다.
 - `ci-failed`: 그 PR 의 살아 있는 worker 에게 알리고 Run 에 `CI-FAILED` 를 보낸다.
   - 취소만 있거나 리뷰 계정의 사용 한도 때문에 실패했으면 worker 에게 보내지 않는다.
+  - 취소만 있는 실패의 `CI-FAILED` 는 바로 보내지 않고 `DIGEST` 로 모아 보낸다.
   - 핸들러는 runner 장애일 때 CI 를 다시 돌릴 수 있다.
 - `pr-conflict`: PR 번호, PR HEAD, 충돌 파일이 같으면 한 번만 낸다.
   - 그 PR 을 만든 worker 에게 base 를 합치라고 보낸다. dispatch 가 끝났으면 남은 터미널에 후속 지시서로 이어 쓴다.

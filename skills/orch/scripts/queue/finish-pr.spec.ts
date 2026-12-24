@@ -750,6 +750,12 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     return {
       save,
       load,
+      // 이 항목에는 받는 쪽 머리 줄이 없어, 요청을 닫으면 보드 반영이 pending 으로 남고 다음 마무리가 연동 요청으로 보지 않는다.
+      // 반영이 끝난 상태로 만들어야 다시 실행한 마무리도 연동 요청의 경로를 탄다
+      settle: () => {
+        const saved = JSON.parse(readFileSync(record, "utf8"))
+        writeFileSync(record, JSON.stringify({ ...saved, board: { ...saved.board, pending: [] } }))
+      },
       finish: (args = COMPLETE, env = {}, pr = "77") => c.finish([...args, "--board", file], env, pr),
       states: () => [load().status, JSON.parse(readFileSync(record, "utf8")).state],
       lasts: () => inputs(event).map((input) => input.last_of_task),
@@ -824,6 +830,95 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
         both(again),
       )
     })
+  }
+
+  // 같은 업무의 다른 PR #80 이 열려 있는 상황. 첫 마무리부터 업무의 마지막 PR 이 아니다
+  const openSibling = (c: Ctx) => {
+    c.state.open = [
+      { number: 77, title: "[PROJ-123] 로그인 고침" },
+      { number: 80, title: "[PROJ-123] 뒷부분" },
+    ]
+  }
+  const JUDGE = ["--task-pattern", PATTERN]
+
+  for (const path of ["마무리, PR 줄 있음", "마무리, 기능 단계"] as const) {
+    for (const [name, shape] of [
+      ["합친", {}],
+      ["합치지 않은", { absorbed: undefined }],
+    ] as const) {
+      test(`같은 업무의 다른 PR 이 열려 있으면 연동 요청의 ${name} 기능 항목은 닫되 업무의 마지막 PR 로 알리지 않고 지시서를 남긴다: ${path}`, async (t) => {
+        const c = setup(t)
+        const it = requestItem(c, path, shape)
+        openSibling(c)
+        writeFileSync(join(c.specs, "spec-x.md"), "# x\n업무: PROJ-123\n브랜치: `feat/x`\n")
+        const r = await it.finish([...JUDGE, "--specs-dir", c.specs, "--spec-task-pattern", SPEC_PATTERN])
+        assert.deepEqual([it.states(), it.lasts()], [["done", "done"], [false]], both(r))
+        has(r.stdout, "마지막 PR 판정: 중간(업무 PROJ-123, 남은 PR #80")
+        assert.equal(existsSync(join(c.specs, "spec-x.md")), true)
+        // 이미 닫은 항목의 마무리를 다시 실행해도 같다
+        it.settle()
+        const again = await it.finish(JUDGE)
+        assert.deepEqual(it.lasts(), [false, false], both(again))
+      })
+    }
+
+    test(`다른 PR 이 없는 연동 요청의 기능 항목은 닫고 업무의 마지막 PR 로 알린다: ${path}`, async (t) => {
+      const c = setup(t)
+      const it = requestItem(c, path, { absorbed: undefined })
+      c.state.open = [{ number: 77, title: "[PROJ-123] 로그인 고침" }]
+      const r = await it.finish(JUDGE)
+      assert.deepEqual([it.states(), it.lasts()], [["done", "done"], [true]], both(r))
+    })
+
+    // 판정을 건너뛰거나 하지 못한 경우는 항목을 닫는 조건이 last_of_task 를 정한다. --intermediate 도 이번에 반영해 닫거나 이미 닫은 항목이면 참이다
+    for (const [name, args, listFails] of [
+      ["--complete", ["--complete", ...JUDGE], false],
+      ["--intermediate", ["--intermediate", ...JUDGE], false],
+      ["판정 규칙이 없는 PR", [], false],
+      ["열린 PR 을 읽지 못한 PR", JUDGE, true],
+    ] as const) {
+      test(`${name} 은 다른 PR 이 열려 있어도 연동 요청의 기능 항목을 닫으면 last_of_task 가 참이다: ${path}`, async (t) => {
+        const c = setup(t)
+        const it = requestItem(c, path, {})
+        openSibling(c)
+        c.state.listFails = listFails
+        const r = await it.finish([...args])
+        assert.deepEqual([it.states(), it.lasts()], [["done", "done"], [true]], both(r))
+        it.settle()
+        const again = await it.finish([...args])
+        assert.deepEqual(it.lasts(), [true, true], both(again))
+      })
+    }
+
+    test(`--intermediate 로 다시 실행해 닫는 연동 요청의 항목은 업무의 마지막 PR 로 알리지 않는다: ${path}`, async (t) => {
+      const it = requestItem(setup(t), path, { next: [line("비용 확인")] })
+      await it.finish(["--intermediate"])
+      it.save({ ...it.load(), next: [] })
+      const r = await it.finish(["--intermediate"])
+      assert.deepEqual(
+        [it.states(), it.lasts()],
+        [
+          ["done", "done"],
+          [false, false],
+        ],
+        both(r),
+      )
+    })
+  }
+
+  for (const path of ["마무리, stages 있음", "마무리, stages 없음"] as const) {
+    for (const [name, shape] of [
+      ["합친", {}],
+      ["합치지 않은", { absorbed: undefined }],
+    ] as const) {
+      test(`같은 업무의 다른 PR 이 열려 있으면 연동 요청의 기능이 아닌 ${name} 항목은 열어 두고 업무의 마지막 PR 로 알리지 않는다: ${path}`, async (t) => {
+        const c = setup(t)
+        const it = requestItem(c, path, shape)
+        openSibling(c)
+        const r = await it.finish(JUDGE)
+        assert.deepEqual([it.states(), it.lasts()], [["doing", "accepted"], [false]], both(r))
+      })
+    }
   }
 
   test("연동 요청에 연결된 합친 기능 항목에 다른 PR 의 단계가 마지막으로 끝나면 다시 실행할 명령을 알리고, 다시 실행하면 닫는다", async (t) => {
