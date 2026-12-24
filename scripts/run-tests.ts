@@ -97,7 +97,7 @@
 // 종료 코드
 //   0  모두 통과했다 (--background 는 띄우는 데 성공했다). --changed 가 고른 것이 없으면 「CI 에 맡긴다」 줄과 함께 0 이다
 //   1  실패한 것이 있다. 시작 검사에서 변경 이력 조각 형식이 틀렸다
-//   2  실행하지 못했다. 인자 오류, 대상 없음, 인자 없이 git 저장소 밖, 결과 폴더 없음, 실행기가 끝 줄 없이 멈췄다,
+//   2  실행하지 못했다. 인자 오류, 대상 없음(준 인자 가운데 하나라도 테스트 파일을 찾지 못한 경우 포함), 인자 없이 git 저장소 밖, 결과 폴더 없음, 실행기가 끝 줄 없이 멈췄다,
 //      SIGINT·SIGTERM 으로 중단됐다, 하나도 돌지 않았다,
 //      의존 설치가 package-lock.json 과 다르다(표준 출력에 `결과: 테스트를 돌지 않았다` 줄을 낸다. 저장소 루트에서 npm ci --ignore-scripts),
 //      --changed 의 기준을 찾지 못했다, 대기열을 거쳐야 하는데 orch 가 없다
@@ -593,16 +593,15 @@ async function run(opts: Options, cwd: string, launch: typeof spawn, preset?: Ta
   let targets: Targets
   if (preset) targets = preset
   else if (opts.tscOnly) targets = { node: [], tsc: true }
-  else if (opts.withTsc || opts.withPlugin) {
-    // 대기열로 다시 띄운 실행은 고른 목록을 받는다. 기다리는 사이 사라진 파일을 조용히 빼고 통과로 끝내지 않는다
-    const missing = opts.patterns.filter((p) => !/[*?[]/.test(p) && !existsSync(resolve(cwd, p)))
+  else if (opts.withTsc || opts.withPlugin || opts.patterns.length) {
+    // 이름이 틀렸거나 대기열을 기다리는 사이 사라진 파일을 조용히 빼고 나머지만으로 통과로 끝내지 않는다
+    const missing = opts.patterns.filter((p) => !expand([p], cwd).node.length)
     if (missing.length) {
-      console.error(`고른 테스트 파일이 없다: ${missing.join(" ")}. --changed 로 다시 고른다`)
+      console.error(`고른 테스트 파일이 없다: ${missing.join(" ")}. 경로를 확인하거나 --changed 로 다시 고른다`)
       return 2
     }
     targets = { node: expand(opts.patterns, cwd).node, tsc: opts.withTsc, plugin: opts.withPlugin }
-  } else if (opts.patterns.length) targets = expand(opts.patterns, cwd)
-  else {
+  } else {
     const found = discover(cwd)
     if (!found) {
       console.error(`git 저장소가 아니다: ${cwd}. 인자 없이 부르면 git 의 파일 목록에서 묶음을 찾는다`)
