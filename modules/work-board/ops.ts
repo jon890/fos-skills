@@ -779,9 +779,14 @@ function mergedPrs(item: Item): Set<string> {
   return prNumbers(item["merged-pr"])
 }
 
+// pr 칸을 다시 쓸 때 남길 번호. prNumbers 가 번호로 보지 않는 「492번」, 「PR492」 도 읽는다. 다시 쓰면서 사람이 적은 PR 을 지우지 않기 위해서다
+function keptPrs(value: unknown): string[] {
+  return [...new Set([...String(value ?? "").matchAll(/(?<![A-Za-z0-9_])(?:PR)?(\d+)(?![A-Za-z0-9_])/gi)].map((match) => match[1]))]
+}
+
 // 머지한 PR 을 pr 칸에서 빼고 merged-pr 에 더한다
 function movePrToMerged(item: Item, pr: string): void {
-  const remaining = [...prNumbers(item.pr)].filter((number) => number !== pr)
+  const remaining = keptPrs(item.pr).filter((number) => number !== pr)
   if (remaining.length) item.pr = prValue(remaining.join(", "))
   else delete item.pr
   item["merged-pr"] = prValue([...mergedPrs(item), pr].join(", "))
@@ -826,7 +831,11 @@ export function stepKey(item: Item): string {
 function closeDecided(item: Item): void {
   if (Array.isArray(item.absorbed) && item.absorbed.length > 0) return
   const lines = allLines(item)
-  if (item.status === "decide" && lines.length > 0 && lines.every((line) => line.done)) item.status = prRowsOf(item).every(rowMerged) ? "done" : "doing"
+  if (item.status === "decide" && lines.length > 0 && lines.every((line) => line.done)) {
+    item.status = prRowsOf(item).every(rowMerged) ? "done" : "doing"
+    // decide 의 progress 는 고를 안을 적은 글이나 PR 줄을 세지 않은 값이다
+    if (item.status === "doing") delete item.progress
+  }
 }
 
 // datetime.now().astimezone().isoformat(timespec='seconds') 의 꼴(2026-10-24T15:00:00+09:00)
@@ -1390,7 +1399,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     const moved = Object.keys(after).filter((key) => !sameValue(now[key], after[key]))
     if (moved.length) throw new Refused(`반영 뒤 바뀐 것이 있어 되돌리지 않는다: ${moved.map(autoLabel).join(", ")}`)
     const pr = String(record.pr)
-    const current = [...prNumbers(item.pr)]
+    const current = keptPrs(item.pr)
     const before = flat(record.before)
     const closed = item.status === "done" && rowsItemDone(item, openStepCount(item))
     restoreAuto(item, before)
@@ -1399,7 +1408,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     if (record.kind === "merge" || record.kind === "link") {
       item["auto-undone"] = [...new Set([...undonePrs(item), pr])]
       // 반영 전의 PR 에 그 뒤로 이은 PR 을 더하고 되돌리는 PR 만 뺀다
-      const remaining = [...new Set([...prNumbers(item.pr), ...current])].filter((number) => number !== pr)
+      const remaining = [...new Set([...keptPrs(item.pr), ...current])].filter((number) => number !== pr)
       if (remaining.length) item.pr = prValue(remaining.join(", "))
       else delete item.pr
     }
@@ -1479,7 +1488,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       if (a.status === "done") delete item.worktree
     }
     if (pr) {
-      const remaining = [...prNumbers(item.pr)].filter((number) => number !== pr)
+      const remaining = keptPrs(item.pr).filter((number) => number !== pr)
       if (remaining.length) item.pr = prValue(remaining.join(", "))
       else delete item.pr
       item["merged-pr"] = prValue([...merged, pr].join(", "))
@@ -1631,7 +1640,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     const row = rows.find((one) => one !== null && typeof one === "object" && one.worktree === a.fields.worktree)
     if (!row) throw new Refused(`worker 줄이 없다: ${id} ${a.fields.worktree}`)
     const number = (a.fields.pr as string).match(/\d+/)![0]
-    const list = [...new Set([...prNumbers(item.pr), number])].join(", ")
+    const list = [...new Set([...keptPrs(item.pr), number])].join(", ")
     const next = prValue(number)
     const nextItem = prValue(list)
     // 배정된 PR 줄에도 실제 PR 을 더한다. 워커를 끝내거나 바꿔도 줄의 PR 은 남는다

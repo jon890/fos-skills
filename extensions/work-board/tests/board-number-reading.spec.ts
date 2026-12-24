@@ -3,7 +3,7 @@
 // 실행: node --test extensions/work-board/tests/board-number-reading.spec.ts
 import assert from "node:assert/strict"
 import { test, type TestContext } from "node:test"
-import { branchRowNumber, handLineRow, hiddenStageLine } from "../../../modules/work-board/pr-rows.ts"
+import { handLineRow, hiddenStageLine } from "../../../modules/work-board/pr-rows.ts"
 import { mergeBundle, mergeSamePr } from "../../../modules/work-board/merge-items.ts"
 import { parseStep, stepsOf, type Item } from "../../../modules/work-board/ops.ts"
 import { runIn } from "./board-main-run.ts"
@@ -40,12 +40,6 @@ test("메시지 id 가 든 단계 글에는 그 앞자리 번호의 사건 꼬�
   assert.match(runIn(file, ["step-add", "a", "#49를 머지"]).stderr, /--on "49 merge"/)
 })
 
-test("브랜치 이름의 -prN 뒤에 글자가 이어지면 줄 번호가 아니다", () => {
-  assert.equal(branchRowNumber("feat/login-pr2b"), undefined)
-  assert.equal(branchRowNumber("feat/login-pr49dfc2"), undefined)
-  assert.equal(branchRowNumber("feat/login-pr2-fix"), 2)
-})
-
 test("PR 칸의 버전 숫자는 worker 연결과 머지 뒤에 PR 로 남지 않는다", (t) => {
   const workers = [{ worktree: "w", role: "impl", status: "working", pr: null }]
   const linked = board(t, { id: "a", status: "doing", pr: "#492 (v2)", workers, details: [step("1. 구현")] })
@@ -59,6 +53,24 @@ test("PR 칸의 버전 숫자는 worker 연결과 머지 뒤에 PR 로 남지 �
   const later = board(t, { id: "a", status: "doing", pr: 2, "merged-pr": "#492 (v2)", "pr-rows": [row("r1", 1, [{ repo: "", number: 2 }]), row("r2", 2)] })
   ok(later, { kind: "pr-row-merge", id: "a", pr: "2" })
   assert.deepEqual([itemOf(later, "a")!["merged-pr"], rowsOf(later)[0].prs[0].merged], ["492, 2", true])
+})
+
+test("글자가 붙은 PR 칸도 PR 을 잇거나 머지할 때 그 번호를 잃지 않는다", (t) => {
+  const workers = [{ worktree: "w", role: "impl", status: "working", pr: null }]
+  for (const pr of ["492번", "#492를", "PR492"]) {
+    const linked = board(t, { id: "a", status: "doing", pr, workers, details: [step("1. 구현")] })
+    ok(linked, { kind: "worker-link", id: "a", worktree: "w", pr: "500" })
+    assert.equal(itemOf(linked, "a")!.pr, "492, 500", pr)
+    const merged = board(t, { id: "a", status: "doing", pr: `${pr}, 500`, details: [step("1. 기능 spec")], "pr-rows": [row("r1", 1, [{ repo: "", number: 500 }]), row("r2", 2)] })
+    ok(merged, { kind: "pr-row-merge", id: "a", pr: "500" })
+    assert.equal(itemOf(merged, "a")!.pr, 492, pr)
+  }
+})
+
+test("PR 이 여럿인 worker 를 배정할 때 머지를 반영하지 않은 PR 이 하나면 그 PR 을 줄에 건다", (t) => {
+  const file = board(t, { id: "a", status: "doing", "merged-pr": 492, workers: [{ worktree: "w", role: "impl", status: "working", pr: "492, 495" }], "pr-rows": [row("r1", 1)] })
+  ok(file, { kind: "pr-row", id: "a", number: 1, assign: "w" })
+  assert.deepEqual(rowsOf(file)[0].prs, [{ repo: "", number: 495 }])
 })
 
 test("PR 이 여럿인 worker 를 PR 줄에 배정해도 번호를 이어 붙인 PR 이 걸리지 않는다", (t) => {
@@ -94,9 +106,10 @@ test("설명을 괄호로 붙인 구현 이후 단계 줄도 PR 줄이 있으면
 })
 
 test("머지되지 않은 PR 줄이 남은 결정 항목은 마지막 줄을 끝내도 done 이 아니라 doing 이다", (t) => {
-  const file = board(t, { id: "a", status: "decide", pr: 13, details: [step("1. 정할 것")], "pr-rows": [row("r1", 1, [{ repo: "", number: 13 }])] })
+  const file = board(t, { id: "a", status: "decide", progress: "1/1", pr: 13, details: [step("1. 정할 것")], "pr-rows": [row("r1", 1, [{ repo: "", number: 13 }])] })
   assert.equal(runIn(file, ["step", "a", "1"]).code, 0)
   assert.equal(itemOf(file, "a")!.status, "doing")
+  assert.match(runIn(file, ["list"]).stdout, /1\/2 \(50%\)/)
   ok(file, { kind: "pr-row-merge", id: "a", pr: "13" })
   assert.equal(itemOf(file, "a")!.status, "done")
 })

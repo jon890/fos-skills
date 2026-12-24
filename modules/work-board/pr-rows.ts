@@ -274,21 +274,22 @@ export function setWorkerRow(worker: WorkerRow, move: RowMove): void {
   const { row } = move
   const old = worker["pr-row"]
   const own = [...prNumbers(worker.pr)]
+  const open = own.filter((number) => !(move.via === "assign" && move.merged.includes(number)))
   const drop =
     move.via === "stage"
       ? !move.givenPr && (old !== row.id || move.changedBranch)
       : move.via === "worker"
         ? !move.givenPr && (move.changedBranch || (old !== undefined && old !== row.id))
-        : own.length > 0 && own.every((number) => move.merged.includes(number))
+        : own.length > 0 && open.length === 0
   if (drop) worker.pr = null
   worker["pr-row"] = row.id
   delete worker["pr-row-lost"]
   // 기능 단계 연결과 보고 표시가 남으면 이 줄의 PR 머지를 끝난 단계의 PR 이나 PR 없는 보고로 읽어 줄이 끝나지 않는다
   delete worker["feature-steps"]
   delete worker["feature-report"]
-  // worker-add 는 PR 칸이 번호 하나일 때만 건다. pr-row --assign 은 설명이 붙은 칸(`#492 (v2)`)도 읽고, 번호가 여럿이면 어느 PR 이 이 줄의 것인지 몰라 걸지 않는다
-  const link = move.via === "stage" ? typeof worker.pr === "number" : move.via === "worker" ? move.byNumber && typeof worker.pr === "number" : own.length === 1 && !drop
-  if (link) addRowPr(row, move.repo, move.via === "assign" ? Number(own[0]) : (worker.pr as number))
+  // worker-add 는 PR 칸이 번호 하나일 때만 건다. pr-row --assign 은 설명이 붙은 칸(`#492 (v2)`)도 읽고, 머지를 반영하지 않은 번호가 여럿이면 어느 PR 이 이 줄의 것인지 몰라 걸지 않는다
+  const link = move.via === "stage" ? typeof worker.pr === "number" : move.via === "worker" ? move.byNumber && typeof worker.pr === "number" : open.length === 1
+  if (link) addRowPr(row, move.repo, move.via === "assign" ? Number(open[0]) : (worker.pr as number))
 }
 
 // 그 PR 의 머지를 줄에 적는다. 걸린 줄이 없으면 빈 목록이다
@@ -328,9 +329,9 @@ export function laterStage(stage: string): boolean {
   return /^기능 (?:implementation|verify|docs-consolidate)(?:\s|$)/.test(stage)
 }
 
-// 브랜치 이름 끝 쪽의 `-prN` 번호. 뒤에 글자가 이어진 `-pr2b` 나 커밋 해시는 번호가 아니다. 없으면 undefined
+// 브랜치 이름 끝 쪽의 `-prN` 번호. 없으면 undefined
 export function branchRowNumber(branch: string | null | undefined): number | undefined {
-  const found = [...String(branch ?? "").matchAll(/-pr(\d+)(?![A-Za-z0-9])/gi)].at(-1)
+  const found = [...String(branch ?? "").matchAll(/-pr(\d+)(?!\d)/gi)].at(-1)
   const number = found ? Number(found[1]) : 0
   return number > 0 ? number : undefined
 }
