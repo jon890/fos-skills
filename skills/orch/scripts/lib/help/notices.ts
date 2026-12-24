@@ -4,8 +4,8 @@
 // 새 알림을 만들면 여기에 한 줄을 더한다(tests/structure/docs-contract.spec.ts 가 빠진 이름을 찾는다).
 import { followStageLine } from "../../core/feature-stages.ts"
 import { modelItemId } from "../../core/model-names.ts"
-import { REASONS } from "../../core/stuck-prs.ts"
-import type { StuckReason } from "../../core/stuck-prs.ts"
+import { REASONS } from "../../core/stuck-prs.schema.ts"
+import type { StuckReason } from "../../core/stuck-prs.schema.ts"
 import { unmatchedNext } from "./board.ts"
 import { nextAction } from "./next.ts"
 import type { NextRule } from "./next.ts"
@@ -154,6 +154,11 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^BOARD-UNMATCHED /, "`orch board show <항목>` 으로 이 머지가 끝낸 단계를 찾아 맞춘다. 이 알림에서 항목이나 PR 번호를 읽지 못해 관계없는 PR 을 빼는 명령은 내지 못했다"],
   // 클라우드 작업
   [/^CLOUD-PR-CI [\s\S]*?이미 닫혔거나 머지됐다/, "PR 이 머지됐는지 닫혔는지 본다. 머지됐으면 할 일이 없고, 닫혔으면 다시 맡길지 정한다"],
+  [
+    /^CLOUD-PR-CI (\S+)[^\n]*\nPR #\d+ [^\n]*\. Draft 다\n/,
+    (m) =>
+      `PR 본문의 \`정할 것\` 절을 읽고 사용자에게 확인해 정한다. 이어받으려면 웹에서 세션을 멈추고 \`orch worker cloud-done --id ${m[1]}\` 로 끝낸 뒤, 정한 것을 적은 지시서로 \`orch worker launch --resume-remote\` 를 부른다. \`cloud: only\` 면 그 줄을 먼저 지운다. 절이 없으면 Draft 로 둔 이유와 CI 결과를 본다`,
+  ],
   [/^CLOUD-PR-CI [\s\S]*?CI 통과/, "머지는 다른 PR 과 같은 조건으로 한다. PR 을 읽고 `orch queue --help` 의 머지 전 확인을 한다. 클라우드 세션은 머지하지 않는다"],
   [/^CLOUD-PR-CI /, "실패를 읽는다. 고칠 일이면 새 지시서에 같은 브랜치를 적고 `orch worker launch --resume-remote` 로 맥에서 이어받는다"],
   [/^CLOUD-PR-CLOSED /, "PR 에서 닫은 이유를 보고 다시 맡길지 정한다"],

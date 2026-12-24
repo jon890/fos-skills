@@ -225,7 +225,7 @@ before-merge 핸들러는 종료 코드 11 로 base 를 다시 합쳐 달라고 
 - **루프가 죽었거나 멈췄다.** doctor 와 status 가 `LOOP-DEAD` 를 보인다. 코디네이터가 루프를 다시 시작한다.
   - 다음 틱이 상태를 다시 확인하고, 멈췄던 시간은 `LOOP-RESTARTED` 로 알린다.
   - 살아 있는지 보는 기준은 `skills/orch/scripts/lib/coordinator/loop.ts` 머리 주석에 있다.
-- **같은 저장소에 루프를 둘 띄운다.** 루프는 저장소마다 하나이고 메인 코디네이터의 Run 이 맡는다([ADR-035](../../../adr/035-orch-main-coordinator.md)).
+- **같은 저장소에 루프를 둘 띄운다.** 루프는 저장소마다 하나이고 메인 코디네이터의 Run 이 맡는다([이유](../orch-main-coordinator/design.md#결정)).
   - 메인이 있으면 다른 Run 은 등록하지 않는다. `orch request send` 로 요청을 보낸다.
   - 메인이 없으면 Run 에 묶인 세션의 `orch loop start` 가 넘겨받는다.
   - 두 세션이 거의 동시에 시작하면 잠금을 먼저 쥔 쪽이 돌고, 진 쪽은 그 루프에 합류한다.

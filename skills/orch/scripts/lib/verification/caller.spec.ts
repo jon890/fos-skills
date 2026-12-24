@@ -7,7 +7,7 @@ import type { TestContext } from "node:test"
 import { BRANCH, staffed, verificationWorld } from "../../../tests/helpers/verification-world.ts"
 import type { VerificationWorld } from "../../../tests/helpers/verification-world.ts"
 import { recordHistory } from "../launch/launch-history.ts"
-import type { LaunchHistory } from "../launch/launch-history.ts"
+import type { LaunchHistory } from "../launch/launch-history.schema.ts"
 import { readAssignee, readCaller } from "./caller.ts"
 
 const read = (w: VerificationWorld, terminal: string | null, cwd?: string) => w.as(terminal, () => readCaller(w.repo, BRANCH), cwd)

@@ -1,4 +1,4 @@
-// 저장소의 메인 코디네이터를 Orca 에서 읽어 정한다. 판정은 core/main-coordinator.ts 의 judgeMain 이 소유한다(ADR-035).
+// 저장소의 메인 코디네이터를 Orca 에서 읽어 정한다. 판정은 core/main-coordinator.ts 의 judgeMain 이 소유한다. 이렇게 정한 이유는 docs/features/orch/orch-main-coordinator/design.md 의 「결정」 에 있다.
 //
 // findMain(repo):
 //     등록이 없으면 조회하지 않고 none 이다.

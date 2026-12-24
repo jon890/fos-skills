@@ -17,7 +17,7 @@
 
 `orch session wrapup [--repo DIR] [--force]`의 진입은 [명령 표](../../../../skills/orch/scripts/lib/commands.ts)가 맡고, 새 `scripts/session/session-wrapup.ts`가 순서와 결과를 맡는다. 주 checkout을 기준으로 조회하고 부른 세션의 Run은 [callerRun](../../../../skills/orch/scripts/lib/coordinator/main-guard.ts)으로 확인한다. 대상 Run을 바꾸는 인자는 받지 않는다. 미등록, 조회 실패를 `finish.run`으로 채우면 예전 세션에 영향을 줄 수 있다.
 
-루프 등록 해제와 프로세스 종료의 소유자는 [lifecycle](../../../../skills/orch/scripts/loop/lifecycle.ts)다. Run을 지정한 기존 `stop`의 결과를 타입으로 반환하도록 내부 경계를 분리하고 기존 명령에서 같은 출력, 종료 코드로 변환한다. 마무리는 그 결과를 직접 받는다. 명시적인 Run에 기존 소유권 검사, 남은 등록 재확인, 구형 루프의 Run 대조, 프로세스 확인을 적용한다. 기존 루프의 `--force`는 호출자와 소유 Run을 대조하는 검사를 건너뛰므로 마무리의 강제 옵션과 연결하지 않는다. Run 없는 종료 분기와 전체 종료 분기도 사용하지 않는다. 다른 Run이 남으면 그 등록과 루프 프로세스는 계속 살아 있다. [Run 등록 규칙](../../../adr/035-orch-main-coordinator.md)
+루프 등록 해제와 프로세스 종료의 소유자는 [lifecycle](../../../../skills/orch/scripts/loop/lifecycle.ts)다. Run을 지정한 기존 `stop`의 결과를 타입으로 반환하도록 내부 경계를 분리하고 기존 명령에서 같은 출력, 종료 코드로 변환한다. 마무리는 그 결과를 직접 받는다. 명시적인 Run에 기존 소유권 검사, 남은 등록 재확인, 구형 루프의 Run 대조, 프로세스 확인을 적용한다. 기존 루프의 `--force`는 호출자와 소유 Run을 대조하는 검사를 건너뛰므로 마무리의 강제 옵션과 연결하지 않는다. Run 없는 종료 분기와 전체 종료 분기도 사용하지 않는다. 다른 Run이 남으면 그 등록과 루프 프로세스는 계속 살아 있다. [Run 등록 규칙](../orch-main-coordinator/design.md)
 
 정리는 `orch cleanup sweep --repo DIR --kill-holders --apply`를 호출하고, 현재 Run을 확인한 경우 `--run`을 명시한다. [정리 명령](../../../../skills/orch/scripts/cleanup/steps/cli.ts)의 쓰기 권한 검사와 [워크트리 보호 판정](../../../../skills/orch/scripts/cleanup/steps/worktrees.ts)을 그대로 통과한다. `--full`과 같은 상세 모드로 받은 출력으로 정리 묶음을 채운다. 기존 짧은 출력의 변환은 일부 삭제 이유를 생략한다. 원본 출력을 옮기고 별도의 삭제 판정이나 결과 줄 분석기를 두지 않는다. 열린 worker를 보호할 조회가 실패했을 때의 정리 동작도 정리 모듈이 소유한다.
 
@@ -59,7 +59,7 @@ stdout은 UTF-8 줄 묶음이다. 제목은 `[남은 일]`, `[오류, 끊김 wor
 | 1 | 실제 루프 상태 또는 `FAILED <이유>` | 조회, 정리, 종료 실패가 있다. 부분 실행이면 이미 일어난 결과를 함께 낸다 |
 | 2 | 사용법 오류는 stderr에 표시 | 실행하기 전 인자나 설정이 유효하지 않다 |
 
-구현 PR에서 [데이터 형식](../../../data-schema.md)에 종료 코드, 제목, 항목 문법, 루프 상태, 큐 차례 기록의 선택 필드와 이전 버전 읽기 규칙을 적는다. 기존 `status`, `cleanup sweep`, `loop stop` 출력은 각 명령이 계속 소유한다.
+구현 PR에서 [데이터 형식](../../../data-schema.md)에 종료 코드, 제목, 항목 문법, 루프 상태를 적는다. 큐 차례 기록의 선택 필드와 이전 버전 읽기 규칙은 `skills/orch/scripts/lib/queue/queue-turn.schema.ts` 가 정의한다. 기존 `status`, `cleanup sweep`, `loop stop` 출력은 각 명령이 계속 소유한다.
 
 [보드 단축키 상자](../../../../extensions/work-board/hooks/register.js)에서 기존 `fillPrompt`를 호출하는 `세션 끝내기` 단추를 `오늘 마무리` 옆에 둔다. 요청문은 보드를 연 저장소에서 기본 명령을 부른 뒤 출력에 따라 대화로 한 번 보고하게 한다. 종료 결과가 `BUSY`이면 기다렸다 다시 부를지, 강제로 끌지 묻는다. 사용자가 강제 종료를 고른 뒤에만 `--force`를 붙인다. 명령 자체는 사용자에게 질문하거나 보드의 작업 단계, 승인 카드를 고치지 않는다.
 

@@ -14,13 +14,8 @@ import { requestBotReview, quotaPaused, quotaResetKnown, QUOTA_DEFAULT_PAUSE_MS 
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
+import { parseObservations, type Observation, type Observations } from "./review-requests.schema.ts"
 import { log, oneLine, type OwnPr } from "./shared.ts"
-
-// since 는 HEAD 를 처음 본 시각이거나 마지막으로 확인한 시각이다. next 가 있으면 since 대신 그 시각부터 다시 읽는다.
-// last 는 마지막 확인 결과의 종류다. receipt 면 같은 HEAD 동안 다시 읽지 않고, requested 면 다음 간격을 늘린다
-// quota 는 last 가 quota 일 때 한도 댓글의 시각과 해제 시각이고, quotaNotified 는 코디네이터에게 이미 알렸다는 표시다.
-// quotaNotified 는 HEAD 가 바뀌어도 이어 가고, 정상 영수증을 본 때 지운다
-export type Observation = { head: string; since: number; next?: number; last?: "receipt" | "requested" | "quota"; quota?: { at: string; reset: string | null }; quotaNotified?: true }
 
 // 해제 시각을 읽을 수 있을 때 한도 중 다시 확인하는 간격
 export const QUOTA_POLL_MS = 30 * 60_000
@@ -61,8 +56,8 @@ export function nextRecheck(record: Observation, kind: "receipt" | "requested" |
   return { head: record.head, since: now, next: now + Math.max(delay, Math.min(gap * 2, RECHECK_MAX_MS)), last: "requested", ...keepNotified(record) }
 }
 
-function readObservations(file: StateFile): Record<string, Observation> {
-  return JSON.parse(savedText(file) ?? "{}")
+function readObservations(file: StateFile): Observations {
+  return parseObservations(JSON.parse(savedText(file) ?? "{}"))
 }
 
 // 이번 틱의 CI 감시가 그 HEAD 의 필수 체크를 읽었으면 true(끝남)나 false(아직)다. 읽지 못하면 null 이라 지금처럼 기다린다.

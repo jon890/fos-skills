@@ -2,7 +2,7 @@
 // main 에 들어온 변경으로 스킬 버전과 플러그인 version 을 올리고 스킬 CHANGELOG 를 줄인다.
 //
 // 사용: node scripts/release/bump-plugin-version.ts --base <push 전 커밋> --head <push 뒤 커밋> [--date YYYY-MM-DD]
-// `.github/workflows/plugin-version.yml` 이 main push 마다 부른다. 규칙의 근거는 docs/adr/038-pre-release-versions.md 다.
+// `.github/workflows/plugin-version.yml` 이 main push 마다 부른다. 규칙의 근거는 docs/adr/019-plugin-version-auto-bump.md 다.
 // 저장소는 이 파일의 상위 폴더다. 긴 옵션은 고유 접두로 줄여 쓸 수 있고 `--이름=값` 도 받는다.
 //
 // 옵션

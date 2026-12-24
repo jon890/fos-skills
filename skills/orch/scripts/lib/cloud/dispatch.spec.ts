@@ -15,7 +15,7 @@ import { ownMark } from "../spec/common-document.ts"
 import { noteActive, withCloudLock } from "./gate.ts"
 import { recoverClouds, replayLock, startCloudWaits } from "./dispatch.ts"
 import { cloudRecords, editCloudRecords, endCloud, runCloud, updateCloudRecord } from "./records.ts"
-import { cloudClone, type CloudStart } from "./start.ts"
+import { cloudClone, type CloudStart, type StartInput } from "./start.ts"
 
 const answer = (stdout = "", code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
 const URL = "https://claude.ai/code/session_fake01"
@@ -240,3 +240,59 @@ for (const [name, make] of [
     assert.ok(fetched > 0)
   })
 }
+
+// 기준 브랜치의 기능 문서. known 은 주 checkout 이 받아 둔 것이고 fresh 는 복사본이 새로 받은 것이다
+const FEATURE = "docs/features/pay"
+const DOCS = { [`${FEATURE}/spec.md`]: "# 결제\n\n확인: 2026-12-24\n", [`${FEATURE}/design.md`]: "# 설계\n" }
+async function queueStage(known: Record<string, string>, fresh: Record<string, string>, only = false) {
+  const answers = world.extra!
+  const clone = cloudClone("octo/app")
+  world.extra = (argv, opts) => {
+    if (argv.includes("origin/main^{commit}")) return answer("c0\n")
+    const last = argv.at(-1)!
+    if (!last.startsWith("origin/main:")) return answers(argv, opts)
+    const text = (argv.includes(clone) ? fresh : known)[last.slice("origin/main:".length)]
+    if (text === undefined) return answer("", 128)
+    return answer(argv.includes("cat-file") ? "blob\n" : text)
+  }
+  const spec = cloudSpec(world.repo, "a", {
+    lines: [`cloud: ${only ? "only" : "true"}`, `loop: { spec: ${FEATURE}/spec.md, stages: implementation 2/3 }`, "permissions: [ push, pr-create, review-comment ]"],
+  })
+  const row = waitRow("a", world.repo, { spec, args: ["--spec", "a.md", "--name", "a"], cloud: { key: null, issue: null }, ...(only ? { cloudOnly: true as const } : {}) })
+  await editLaunchWaits(world.repo, (rows) => void rows.push(row))
+}
+const dispatchOnce = async (run: (input: StartInput) => Promise<CloudStart>) => {
+  const held = (ensure("queue", world.repo), acquireQueueLock(replayLock(world.repo))!)
+  await world.run(() => startCloudWaits(world.repo, held, { now: () => world.now, start: run }))
+  releaseQueueLock(replayLock(world.repo), held)
+}
+
+test("구현 단계 지시서는 문서가 그대로면 두 문서의 경로와 단계를 담은 본문으로 시작한다", async () => {
+  await queueStage(DOCS, DOCS)
+  let prompt = ""
+  await dispatchOnce((input) => {
+    prompt = input.prompt
+    return start()
+  })
+  assert.deepEqual([started, record()?.state, waiting()], [1, "running", []], launchWaits(world.repo)[0]?.cloudBlocked)
+  for (const part of ["`docs/features/pay/spec.md`", "`docs/features/pay/design.md`", "`implementation 2/3`"]) assert.ok(prompt.includes(part), part)
+})
+
+for (const [name, known, fresh] of [
+  ["주 checkout 이 받은 기준 브랜치에서", {}, {}],
+  ["새로 받은 기준 브랜치에서만", DOCS, { [`${FEATURE}/spec.md`]: DOCS[`${FEATURE}/spec.md`] }],
+] as const) {
+  test(`기다리는 사이 구현 지시서의 문서가 ${name} 사라졌으면 세션을 만들지 않고 이유를 남긴다`, async () => {
+    await queueStage(known, fresh)
+    await dispatchOnce(start)
+    assert.deepEqual([started, cloudRecords(world.repo), waiting()], [0, [], ["a"]])
+    assert.match(launchWaits(world.repo)[0].cloudBlocked!, /origin\/main 에 없/)
+  })
+}
+
+test("클라우드에서만 시작하는 구현 지시서의 문서가 사라지면 계속 기다리지 않고 고칠 방법과 함께 끝낸다", async () => {
+  await queueStage(DOCS, {}, true)
+  await dispatchOnce(start)
+  assert.equal(started, 0)
+  assert.match(launchWaits(world.repo)[0].outcome?.text ?? "", /거부: .*스펙 .* origin\/main 에 없다\. 스펙을 main 에 머지/)
+})

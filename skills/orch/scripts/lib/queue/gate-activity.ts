@@ -3,8 +3,7 @@ import { createHash } from "node:crypto"
 import { saveText, textOf } from "../fs.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { identity } from "../process.ts"
-
-type GateActivity = { pid: number; identity: string; terminal: string; pr: string }
+import { parseGateActivity, type GateActivity } from "./gate-activity.schema.ts"
 
 function activityFile(repo: string, name: string): StateFile {
   return stateFile(repo, "gate-activity", name)
@@ -51,8 +50,8 @@ export function readGateActivity(repo: string, processIdentity = identity): stri
     const text = textOf(activityFile(repo, file))
     if (text === null) continue
     try {
-      const row = JSON.parse(text) as GateActivity
-      if (!Number.isSafeInteger(row.pid) || row.pid < 1 || file !== `${row.pid}.json` || !/^term_[a-z0-9_-]+$/i.test(row.terminal) || !/^[1-9]\d*$/.test(row.pr)) continue
+      const row = parseGateActivity(JSON.parse(text))
+      if (!row || file !== `${row.pid}.json`) continue
       const current = processIdentity(row.pid)
       if (current && fingerprint(current) === row.identity) terminals.add(row.terminal)
     } catch {

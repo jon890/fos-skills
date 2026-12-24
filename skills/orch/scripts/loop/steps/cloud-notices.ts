@@ -1,6 +1,7 @@
 // 클라우드 작업 알림: 기록에 보낸 표시가 없는 것만 보낸다. 보내지 못했거나 보내다 끊겼으면 다음 틱이 다시 보낸다.
 //     CLOUD-STARTED, CLOUD-START-FAILED   시작과 시작 실패. DIGEST 로 모은다
 //     CLOUD-PR-CI                         첫 CI 결과. 통과든 실패든 한 번이다. 결과를 알리기 전에 PR 이 열린 목록에서 사라졌고 머지됐는지 확인하지 못했으면 마지막으로 본 결과를 보내고 끝낸다
+//                                         열린 PR 이 Draft 면 Draft 라고 적는다. 구현 세션이 정할 것을 남기고 멈춘 PR 일 수 있어 할 일이 다르다(lib/help/notices.ts)
 //     CLOUD-PR-CLOSED                     결과를 알리기 전에 PR 이 머지되지 않고 닫혔다. CLOUD-PR-CI 대신 한 번 보내고 끝낸다
 //     (알리지 않는다)                     결과를 알리기 전에 PR 이 머지됐다. 할 일이 없어 loop.log 에 CLOUD-MERGED 한 줄만 남기고 끝낸다. 추적하던 PR 은 머지 이력(lib/cloud/merged.ts 의 prFate)으로, 닫힌 PR 까지 든 목록에서 찾은 PR 은 목록의 상태로 셋을 가린다
 //     CLOUD-CI-WAIT                       PR 을 찾은 지 CI_WAIT_MS 가 지났는데 첫 CI 가 계속 대기 중이다(워크플로 승인 대기, 필수 체크 누락, 체크 없음). 한 번이다.
@@ -84,11 +85,11 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     updateCloudRecord(repo, row.id, (entry) => void (entry.notified[name] = true))
     return true
   }
-  const ciNotice = (row: CloudRecord, number: number, url: string, ci: CloudCi | null, pr: "open" | "closed" | "unknown") => {
+  const ciNotice = (row: CloudRecord, number: number, url: string, ci: CloudCi | null, pr: "open" | "draft" | "closed" | "unknown") => {
     const actual = row.actual ? modelText(row.actual.model, row.actual.effort) : "모름"
     const text = (what: string) => `PR #${number} ${ciText(ci)}${what}\n${url}\n요청한 모델: ${modelText(row.model, row.effort)}, 실제 모델: ${actual}`
     if (pr === "closed") return send(row, "ci", "CLOUD-PR-CLOSED", text(". 머지하지 않고 닫혔다"), number)
-    return send(row, "ci", "CLOUD-PR-CI", text(pr === "unknown" ? ". PR 은 이미 닫혔거나 머지됐다" : ""), number)
+    return send(row, "ci", "CLOUD-PR-CI", text(pr === "unknown" ? ". PR 은 이미 닫혔거나 머지됐다" : pr === "draft" ? ". Draft 다" : ""), number)
   }
   // 이번 틱에 읽은 머지 이력. 읽을 일이 없었으면 null 이다
   let history: History | null = null
@@ -114,7 +115,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     const checks = entry.state === "failed" ? ciState(pr.rollup, state.ciNames?.get(pr.number) ?? [], pr.head, ctx.allowNoChecks).checks.filter(failedCheck) : []
     const ci: CloudCi = { state: entry.state, checks: checks.map((check) => check.name) }
     if (JSON.stringify(ci) !== JSON.stringify(row.ci)) updateCloudRecord(repo, row.id, (own) => void (own.ci = ci))
-    if (ci.state !== "pending") ciNotice(row, pr.number, pr.url, ci, "open")
+    if (ci.state !== "pending") ciNotice(row, pr.number, pr.url, ci, pr.draft ? "draft" : "open")
     else if (!row.notified.ciWait && !state.ciStale.has(pr.number)) ciWait(row, pr)
   }
   const ciWait = (row: CloudRecord, pr: OwnPr): void => {

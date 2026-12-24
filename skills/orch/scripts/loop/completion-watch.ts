@@ -38,7 +38,8 @@ import { stateFile } from "../lib/state-layout.ts"
 import { isRegistered, loopStatus, runKey } from "../lib/coordinator/loop.ts"
 import { reviewPrOfDispatch } from "../lib/review/review.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
-import { launchHistory, type LaunchHistory } from "../lib/launch/launch-history.ts"
+import { launchHistory } from "../lib/launch/launch-history.ts"
+import type { LaunchHistory } from "../lib/launch/launch-history.schema.ts"
 import { git, mainCheckout } from "../lib/git.ts"
 import { fire } from "../lib/coordinator/events.ts"
 import { notifyRun } from "../lib/coordinator/run-notice.ts"
@@ -47,9 +48,9 @@ import { pauseReason } from "../lib/worker/pause.ts"
 import { handoffHold } from "../lib/distribution/handoff-hold.ts"
 import { dispatchRepo } from "../lib/coordinator/main-guard.ts"
 import { assignsMergeToHuman, branchesOf } from "../lib/spec/spec.ts"
+import { parseDoneSeen, type DoneSeen } from "./done-seen.schema.ts"
 
 type Json = Record<string, any>
-type Seen = { ids: string[]; last: string; suspects: string[]; events: string[]; returned?: string[]; returnNotes?: Record<string, string> }
 const PR_FIELDS = "number,title,headRefName,headRefOid,author,isDraft,url,state"
 function messages(args: string[]): Json[] {
   const got = orcaJson<Json>(["orchestration", ...args])
@@ -130,7 +131,7 @@ export function launchRecordedAt(repo: string, dispatch: string): string | null 
 
 export async function watchCompletions(repo: string, run: string, base: string, completed?: Json[]): Promise<void> {
   const file = stateFile(repo, "done-seen", `${runKey(run)}.json`)
-  const before: Seen | null = file.read((path) => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null))
+  const before = file.read((path) => (existsSync(path) ? parseDoneSeen(JSON.parse(readFileSync(path, "utf8"))) : null))
   let done = completed ?? completionMessages(run)
   const oldest = (rows: Json[]) => rows.map(time).filter(Boolean).sort()[0] ?? ""
   if (done.length >= 100 && before && oldest(done) > before.last) {
@@ -140,9 +141,7 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     done = [...new Map([...mine, ...done].map((m) => [String(m.id), m])).values()]
   }
   done.sort((a, b) => time(a).localeCompare(time(b)))
-  const seen: Seen = before ?? { ids: [], last: new Date().toISOString(), suspects: [], events: [] }
-  seen.suspects ??= []
-  seen.events ??= []
+  const seen: DoneSeen = before ?? { ids: [], last: new Date().toISOString(), suspects: [], events: [] }
   const save = () => {
     file.write((path) => {
       makeParent(path, repo)

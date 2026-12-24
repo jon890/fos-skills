@@ -139,37 +139,13 @@
 
 ### 이슈 기록
 
-`<orch 루트>/state/issues.json` 에 `baseline` 과 `items` 를 유지하고, 이슈별 닫기 기록 `closures` 를 더한다.
+`<orch 루트>/state/issues.json` 에 `baseline` 과 `items` 를 유지하고, 이슈별 닫기 기록 `closures` 를 더한다. 칸의 뜻은 [`issues.schema.ts`](../../../../skills/orch/scripts/lib/board/issues.schema.ts) 가 정의한다.
 
-- `baseline`: 저장소 실경로에서 기능 항목 id 목록으로 간다. 그 저장소의 설정을 켠 순간의 목록이다. `orch config set` 이 `issues.enabled` 를 참으로 바꿀 때 쓰고, 거짓으로 바꾸거나 지울 때 그 저장소의 값을 지운다. 설정 명령에는 키별 저장 뒤 동작이 아직 없다. `orch config set` 과 `unset` 이 설정을 저장한 뒤 바뀐 키가 `issues.enabled` 면 `lib/issues.ts` 를 부르는 분기를 더한다. 키 검사 표(`core/config-schema.ts`)는 값만 다루는 core 층이라 여기에 두지 않는다.
-- `items`: 보드 항목별 연결과 마지막 상태를 둔다. 열쇠는 보드 항목 id 다. 항목 id 가 없는 새 업무 참조 준비는 기존 기능 열쇠 또는 지시서의 저장소와 원본 경로로 구분한다. 이슈 번호가 같아도 서로 다른 지시서의 준비 기록을 덮어쓰지 않는다. `linkPreparedIssue` 가 보드 등록 뒤 실제 id 열쇠로 옮긴다.
-- `closures`: GitHub 저장소 이름을 소문자로 맞춘 뒤 이슈 번호를 붙인 값(`owner/repo#42`)으로 닫기 상태, 닫는 이유, 완료 댓글 표지와 댓글 id, 마지막 보류 이유를 저장한다. 연결 항목 목록은 `items` 와 현재 보드에서 그때마다 찾는다.
-
-| 칸 | 값 |
-| --- | --- |
-| `item` | 보드 항목 id. 띄우기에서 id 를 정하지 못했으면 `registerBoard` 뒤에 채운다 |
-| `feature` | 기능 폴더와 저장소 실경로 |
-| `issue` | 이슈 주소. 만들기 전에는 null |
-| `token` | 만들 때 본문 표지에 넣은 값 |
-| `state` | `creating`, `prepared`, `linked`, `skipped`, `handed-off`. 과거의 `closed` 는 이관할 때 읽는다 |
-| `source` | `task` 는 업무 참조로 연결한 항목이다. `explicit` 은 명시 연결, 생성, 기존 이슈 칸의 채택이다. 보드 이슈 칸을 쓰기 전에 출처를 저장해 중간 실패 뒤에도 같은 출처로 연결을 마친다 |
-| `taskRef` | 다시 확인할 지시서의 이슈 후보. 연결이나 우선하는 명시 연결이 확인되면 지운다 |
-| `repo` | 기능 폴더가 없는 항목도 설정과 이슈 범위를 다시 확인할 수 있도록 연결 당시 저장소 실경로를 적는다 |
-| `reason` | `skipped` 의 이유 글과 종류(`temporary`, `permanent`). 같은 이유는 다시 알리지 않는다 |
-| `lastStatus` | 마지막으로 본 항목 상태 |
-| `mergedPrs` | 마지막으로 본 `merged-pr` 칸 |
-| `finalPr` | 마지막으로 본 `feature-final-pr` 칸 |
-| `missing` | 보드에서 항목이 없다고 본 연속 틱 수 |
-| `project` | `added`, `failed`, `none` |
-| `request` | 연결한 요청 번호 또는 null |
-| `linkedAt` | 보드 칸을 적은 시각 |
-| `updatedAt` | ISO 시각 |
-
+- `baseline` 은 `orch config set` 이 `issues.enabled` 를 참으로 바꿀 때 쓰고, 거짓으로 바꾸거나 지울 때 그 저장소의 값을 지운다. 설정 명령에는 키별 저장 뒤 동작이 아직 없다. `orch config set` 과 `unset` 이 설정을 저장한 뒤 바뀐 키가 `issues.enabled` 면 `lib/issues.ts` 를 부르는 분기를 더한다. 키 검사 표(`core/config-schema.ts`)는 값만 다루는 core 층이라 여기에 두지 않는다.
 - 건너뜀의 종류: 공개 여부 조회 실패, 스펙 읽기 실패, 맡음 확인의 GitHub 오류는 `temporary` 라 다음 틱에 다시 판단한다. 설정 꺼짐, 비공개 타인 소유, 낱말 검사 걸림, 목표 절 없음, 낱말 목록 없음은 `permanent` 라 루프가 다시 시도하지 않는다. 다만 스펙 파일의 커밋이 바뀌면(낱말을 고친 경우) 다시 판단한다. 알림은 이유가 바뀔 때만 한다.
 - 보드에 `issue` 칸이 있는데 기록이 없는 항목(인계로 받은 항목, 사람이 `board.ts set --issue` 로 적은 항목)은 루프가 기록을 더한다. 이슈 저장소가 그 항목의 기능 폴더 저장소와 같고 "만들 수 있는 저장소" 조건을 채울 때만 `linked` 로 둔다. 아니면 `skipped` 로 두고 한 번 알려, 닫기와 댓글의 대상에서 뺀다.
 - 받은 인계는 루프를 기다리지 않는다. 받는 맥의 `orch board handoff --sync` 가 맡음 댓글을 단 뒤 같은 규칙으로 기록을 더한다. 넘겨받은 기능이 끝나면 이 맥의 닫기 규칙이 이슈를 닫고, 보낸 맥은 닫힌 이슈를 보고 넘김 장부에서 그 기능을 뺀다([인스턴스 분배 설계](../instance-distribution/design.md)).
 - 분배 진입점 `ensureIssueForDistribution` 은 상주 루프가 기능을 다른 인스턴스로 넘기기 전에 부른다. `issues.enabled` 와 켜기 전 항목(`baseline`) 제외를 보지 않고, 제목은 보드 항목 제목을 쓰며, 스펙이나 목표 절이 없으면 본문 없이 만든다. 공개 여부와 소유자 확인, 비공개 낱말 검사, 맡음 댓글, 보드 `issue` 칸과 이슈 기록은 `ensureIssue` 와 같다. 두 진입점의 차이는 [인스턴스 분배 설계의 "이슈 자동 만들기"](../instance-distribution/design.md#이슈-자동-만들기pr2) 표가 소유한다.
-- 형식은 `lib/issues.ts` 머리 주석이 소유하고, [설정 스키마의 orch 루트 파일 표](../../../data-schema.md#orch-루트에-더하는-파일)에 한 줄을 더한다.
 
 ### 닫기
 
@@ -226,7 +202,8 @@
 
 | 문서 | 고칠 것 |
 | --- | --- |
-| [설정 스키마](../../../data-schema.md) | `issues` 절, `state/issues.json`, 요청 기록의 `issue` 칸 |
+| [설정 스키마](../../../data-schema.md) | `issues` 절 |
+| [이슈 기록 형식](../../../../skills/orch/scripts/lib/board/issues.schema.ts), [요청 기록 형식](../../../../skills/orch/scripts/lib/coordinator/request.schema.ts) | `state/issues.json`, 요청 기록의 `issue` 칸 |
 | `orch board issue --help`, `orch config show --all issues` | 이슈를 만드는 때, 붙이기, 닫기 |
 | `orch config show --all issues.link_from_task` | 업무 참조 연결의 출처가 받는 쪽 기록에도 남는 규칙 |
 | [요청 응답](../../../data-schema.md#요청-응답) | 요청 조회와 답의 이슈 줄 |

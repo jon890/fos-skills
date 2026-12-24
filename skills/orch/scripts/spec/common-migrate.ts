@@ -337,6 +337,7 @@ export function applyMigration(repo: string, confirm: string, opts: { file?: str
       const plan = planMigration(main, opts)
       if (plan.fingerprint !== confirm || realpathSync(plan.file) !== lockedFile) return { plan, backup: null, stale: true }
       if (plan.state !== "copy" || plan.blocked.length) return { plan, backup: null, stale: false }
+      // 이름과 내용은 common-rules.schema.ts 가 정의한다
       const saved = stateFile(main, "common-rules", `${new Date().toISOString().replace(/[:.]/g, "-")}-spec-common.md`)
       saved.write((path) => {
         mkdirSync(dirname(path), { recursive: true })

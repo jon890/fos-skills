@@ -1,23 +1,10 @@
 // 맥 사이 인계의 로컬 기록과 메시지 꼴. 설계: docs/features/orch/multi-mac/design.md 「인터페이스와 데이터」, 「실패와 일관성」.
 // 흐름은 board/board-handoff.ts 가 맡고, 이 파일은 기록의 읽기와 쓰기, 메시지 본문, 요약 검사를 갖는다.
 //
-// 기록: <orch 루트>/state/handoffs/<인계 번호>.json. 한 맥에서 보낸 인계와 받은 인계를 role 로 나눈다.
-//   보내는 쪽 state: preparing(인계 준비 표시. 이슈 댓글과 메시지를 보내지 않았다) → recorded(기록만 남김, 넘김 댓글이나 전송이 끝나지 않았다)
-//                    → sent(전송함) → done(원본을 내렸거나 내리지 않기로 했다). preparing 은 `--prepare` 로만 만들고 `--prepare --cancel` 로만 지운다
-//   받는 쪽 state:   registered(보드에 올림) → claimed(맡음 댓글을 달았다) → replied(회신을 보냈다. 작업을 시작할 수 있다)
-//   messages 는 이 인계로 처리한 Orca 메시지 id 다. 같은 메시지를 두 번 처리하지 않는다.
-//   recordedAt 은 기록을 처음 만든 시각이다(없는 옛 기록은 updatedAt 으로 읽는다). 준비 표시에서 이어 간 기록은 송신을 시작한 시각이다.
-//   auto 는 상주 루프가 넘긴 인계다. 루프는 auto 인 기록만 다시 보내고(retriedAt), 그래도 회신이 없으면 한 번 알린다(noticedAt).
-//   branch 와 commit 이 빈 문자열이면 브랜치 없는 인계다. 메시지에는 `-` 로 적는다.
-//   returned 는 받은 기록에만 있다. 이 맥이 넘겼던 이슈가 되돌아왔다는 뜻이다(docs/features/orch/instance-distribution/design.md).
-//   specs 는 자동 인계가 보내는 지시서 본문이다. 메시지 헤더 specs 칸에 base64url(JSON 문자열 배열)로 넣고, 요약의 --- 뒤에는 넣지 않는다.
-//   pull* 칸은 가져오기(board handoff --pull, docs/features/orch/instance-distribution/design.md 의 "가져오기")의 시각과 실패 이유다. 아래 HandoffRecord 주석을 본다.
+// 기록: 상태 폴더 handoffs/ 의 <인계 번호>.json. 형식과 칸의 뜻은 handoff.schema.ts 가, seen.json 과 noticed.json 은 handoff-seen.schema.ts 와 handoff-noticed.schema.ts 가 정의한다.
+// 메시지 칸: specs 는 자동 인계가 보내는 지시서 본문이다. 메시지 헤더 specs 칸에 base64url(JSON 문자열 배열)로 넣고, 요약의 --- 뒤에는 넣지 않는다.
 //   pr_rows 는 보내는 쪽 PR 줄의 번호, PR 번호, 머지 여부다. 메시지 헤더 pr_rows 칸에 base64url(JSON)로 넣고, 저장소 경로는 넣지 않는다.
 //   칸이 없는 옛 메시지는 그대로 읽는다. 칸이 있는데 형식이 아니면 메시지를 버린다. 빈 배열은 칸을 생략한다.
-//   verificationTargets 는 보내는 기록에만 있다. 넘기는 기능에서 아는 브랜치 전부와 그 PR 번호다. 메시지를 만들기 전에 저장하고, 저장한 뒤로 이 맥은 그 브랜치의 PR 을 자동 머지하지 않고(loop/pr-ownership.ts) 검증을 새로 적지 않는다
-//   (lib/verification/store.ts). 기능이 되돌아와 이 맥이 다시 맡으면 지운다.
-//   verifiedBranches 는 보내는 기록과 받은 기록에 있다. 검증 기록이 실제로 메시지에 든 브랜치이고, 자동 머지의 담당 판정(loop/pr-ownership.ts)이 대표 브랜치와 함께 읽는다.
-//   messageVersion 이 2 면 검증 기록을 넣어 보낸 인계다. sentAt 은 그 메시지를 마지막으로 보낸 시각이고 회신 없음 알림(noReplyDue)이 읽는다.
 // 잠금: 같은 폴더의 .lock 하나를 보내기와 --sync 가 함께 잡는다(lib/flock.ts). 보드 쓰기는 이 잠금 안에서 board.ts 를 부른다.
 //   .deliver.lock 은 맥의 답을 worker 에게 전하는 동안만 잡는다(lib/distribution/relay.ts 의 deliverAnswers).
 // 메시지: 제목 `[orch 인계] <번호>` 나 `[orch 인계 회신] <번호>`, 본문 첫 줄 `orch-handoff v1`, `키: 값` 줄, `---` 뒤 요약.
@@ -40,47 +27,11 @@ import type { BranchRecord } from "../../core/verification.ts"
 import { saveText, savedText } from "../fs.ts"
 import { handOverStatePath, stateFile, type StateFile } from "../state-layout.ts"
 import { matchedEntry, readPrivateWords } from "../private-words.ts"
+import { parseHandoff, type HandoffRecord, type Peer, type ReturnReason } from "./handoff.schema.ts"
+import { parseHandoffNoticed, type HandoffNoticed } from "./handoff-noticed.schema.ts"
+import { parseHandoffSeen, type HandoffSeen } from "./handoff-seen.schema.ts"
 
-export type Peer = { id: string; environment: string; coordinator: string }
-export type SendState = "preparing" | "recorded" | "sent" | "done"
-export type ReceiveState = "registered" | "claimed" | "replied"
-export type HandoffRecord = {
-  version: 1
-  id: string
-  role: "send" | "receive"
-  state: SendState | ReceiveState
-  issue: string
-  issueSource?: "task"
-  item: string
-  peer: Peer
-  branch: string
-  commit: string
-  summary: string
-  messages: string[]
-  note?: string
-  recordedAt?: string
-  retriedAt?: string
-  noticedAt?: string
-  auto?: boolean
-  returned?: boolean
-  // 가져오기(PR4). 보낸 기록: pullRequestedAt(맥이 요청한 시각), pullRetriedAt, pullNoticedAt, pullSettledAt(되돌아온 인계나 되돌림 실패를 받은 시각).
-  // 받은 기록: pullRequestedAt(요청을 받은 시각), pullDoneAt(되돌림 송신을 마친 시각), pullFailedReason(마지막으로 알린 되돌림 실패 이유)
-  pullRequestedAt?: string
-  pullRetriedAt?: string
-  pullNoticedAt?: string
-  pullSettledAt?: string
-  pullDoneAt?: string
-  pullFailedReason?: ReturnReason
-  // 자동 인계가 함께 보낸 지시서 본문. 다시 보낼 때 메시지 헤더에 넣는다. 없으면 칸을 생략한다
-  specs?: string[]
-  verificationTargets?: VerificationTarget[]
-  verifiedBranches?: string[]
-  messageVersion?: 2
-  sentAt?: string
-  updatedAt: string
-}
-// 독립 검증 기록을 함께 넘기는 브랜치. prs 는 보드의 PR 줄에서 온 번호다
-export type VerificationTarget = { branch: string; prs: number[] }
+export type { HandoffRecord, Peer, ReturnReason } from "./handoff.schema.ts"
 
 export const NO_BRANCH = "-"
 
@@ -196,14 +147,14 @@ export function readRecords(repo: string): HandoffRecord[] {
     if (!existsSync(dir)) return []
     return readdirSync(dir)
       .filter((name) => ID.test(name.replace(/\.json$/, "")) && name.endsWith(".json"))
-      .map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")) as HandoffRecord)
+      .map((name) => parseHandoff(JSON.parse(readFileSync(join(dir, name), "utf8"))))
   })
 }
 
 export function readRecord(repo: string, id: string): HandoffRecord | null {
   if (!ID.test(id)) return null
   const text = savedText(handoffFile(repo, `${id}.json`))
-  return text === null ? null : (JSON.parse(text) as HandoffRecord)
+  return text === null ? null : parseHandoff(JSON.parse(text))
 }
 
 export function writeRecord(repo: string, record: HandoffRecord): void {
@@ -214,22 +165,20 @@ export function writeRecord(repo: string, record: HandoffRecord): void {
   saveText(handoffFile(repo, `${record.id}.json`), JSON.stringify(record, null, 1) + "\n")
 }
 
-// 이 메시지 id 들을 이미 처리했다(인계와 맞지 않아 건너뛴 메시지도 다시 알리지 않으려고 둔다)
 export function readSeen(repo: string): Set<string> {
-  return new Set(JSON.parse(savedText(handoffFile(repo, "seen.json")) ?? "[]") as string[])
+  return parseHandoffSeen(JSON.parse(savedText(handoffFile(repo, "seen.json")) ?? "[]"))
 }
 
 export function writeSeen(repo: string, seen: Set<string>): void {
-  saveText(handoffFile(repo, "seen.json"), JSON.stringify([...seen].slice(-1000)) + "\n")
+  saveText(handoffFile(repo, "seen.json"), JSON.stringify([...seen].slice(-1000) satisfies HandoffSeen) + "\n")
 }
 
-// 거절했지만 읽은 것으로 적지 않은 메시지 가운데 이미 알린 것. seen.json 과 나눠 두어 옛 seen.json 을 그대로 읽는다
 export function readNoticed(repo: string): Set<string> {
-  return new Set(JSON.parse(savedText(handoffFile(repo, "noticed.json")) ?? "[]") as string[])
+  return parseHandoffNoticed(JSON.parse(savedText(handoffFile(repo, "noticed.json")) ?? "[]"))
 }
 
 export function writeNoticed(repo: string, noticed: Set<string>): void {
-  saveText(handoffFile(repo, "noticed.json"), JSON.stringify([...noticed].slice(-1000)) + "\n")
+  saveText(handoffFile(repo, "noticed.json"), JSON.stringify([...noticed].slice(-1000) satisfies HandoffNoticed) + "\n")
 }
 
 export const finished = (record: HandoffRecord): boolean => (record.role === "send" ? record.state === "done" : record.state === "replied")
@@ -390,11 +339,10 @@ export const RETURN_REASONS = {
   commit: "진행 중 커밋을 만들지 못했다",
   push: "진행 중 커밋을 push 하지 못했다",
   verification: "독립 검증 기록을 함께 보낼 수 없다",
-} as const
+} as const satisfies Record<ReturnReason, string>
 // 인계와 질문 전달 명령이 다루는 저장소 문맥. peer 는 지금 다루는 상대이고, devices 는 환경과 장치로 알아보는 상대(머신 정책 match: "environment")의 id 와 장치 이름이다
 export type Env = { repo: string; board: string; peers: Peer[]; peer: Peer; selfId: string; devices: Map<string, string[]> }
 
-export type ReturnReason = keyof typeof RETURN_REASONS
 export type ReturnFailedMessage = { id: string; from: string; to: string; reason: ReturnReason }
 
 export function formatReturnFailed(m: ReturnFailedMessage): { subject: string; body: string } {

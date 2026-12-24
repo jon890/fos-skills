@@ -3,6 +3,7 @@ import { readKeys } from "./config-zone.ts"
 import type { Config } from "./config.ts"
 import { judge } from "./overlap.ts"
 import type { JudgeOptions, SharedGroup } from "./overlap.ts"
+import type { RefreshRecord } from "./refresh.schema.ts"
 
 export type RefreshSettings = {
   slots: number
@@ -77,14 +78,6 @@ export function aheadInQueue(number: number, files: ForkFiles, queue: readonly n
     if (theirs === null || judge(files.pr, theirs, settings.judge).update) return other
   }
   return null
-}
-
-// 기록 형식과 파일 읽기·쓰기는 lib/queue/refresh.ts 머리 주석의 「기록」 을 따른다.
-export type RefreshRecord = { base: string; from: string; at: string; action: "update" | "worker"; value: string }
-export function isRecord(value: unknown): value is RefreshRecord {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
-  const row = value as Record<string, unknown>
-  return typeof row.base === "string" && typeof row.from === "string" && typeof row.at === "string" && (row.action === "update" || row.action === "worker") && typeof row.value === "string"
 }
 
 // 루프가 건 최신화 가운데 CI 가 아직 도는 것으로 셀 기록인지. head 는 그 PR 의 지금 HEAD, ci 는 이번 틱의 CI 상태다.
