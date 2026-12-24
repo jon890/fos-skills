@@ -1037,6 +1037,18 @@ describe("머지 알림", () => {
       assert.match(sends()[0].body, /^PR #1 이 MERGED 됐다/)
     })
 
+  test("머지를 알린 PR 이 묵은 열린 목록에 한 번 다시 나와도 머지 알림을 두 번 보내지 않는다", async () => {
+    worker(1, "running")
+    const open = [pr(1, [check("test", "SUCCESS")])]
+    for (let i = 0; i < 2; i++) {
+      github(open)
+      await once()
+      merged(1)
+      await once()
+    }
+    assert.equal(sends().length, 1)
+  })
+
   test("CI 를 읽다 GitHub 연결이 끊긴 틱에 머지된 PR 의 알림은 다음 틱에 한 번 보낸다", async () => {
     worker(1, "running")
     const left = pr(2, [check("test", "SUCCESS")])
