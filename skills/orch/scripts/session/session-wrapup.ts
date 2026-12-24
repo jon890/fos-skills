@@ -236,6 +236,13 @@ function collectRemaining(repo: string, caller: Caller): Remaining {
     others.push(`확인 실패: 띄우기 기록을 읽지 못했다: ${stateFile(repo, "launched-workers", name)}`)
   }
 
+  // 깨진 등록 파일로만 알 수 있는 Run 도 위에서 찾지 못한다. 이 Run 의 등록 파일은 루프 판정이 알린다
+  for (const name of lostRegistrations(repo)) {
+    if (run && name === `${runKey(run)}.json`) continue
+    otherFailed = true
+    others.push(`확인 실패: Run 등록 파일을 읽지 못했다: ${stateFile(repo, "loop-runs", name)}`)
+  }
+
   if (ownFailed !== null && !own.some((line) => line.startsWith("확인 실패"))) own.push(`확인 실패: ${ownFailed}`)
   return { own, stopped, ownFailed, others, otherFailed }
 }

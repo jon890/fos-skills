@@ -592,6 +592,17 @@ describe("남은 일 판정", () => {
     assert.deepEqual(got.stopCalls, [])
   })
 
+  test("이 Run 이 루프를 갖지 않아도 다른 Run 의 등록 파일이 깨졌으면 다른 Run 의 남은 일이 없다고 내지 않고 1 이다", async () => {
+    withRun(fake, () => unregisterRun(repo, "r1"))
+    loopJson([])
+    write(state("loop-runs", "r2.json"), "{")
+    rows.r2 = [worker("d2")]
+    const got = await call()
+    assert.equal(got.code, 1, got.out)
+    assert.match(got.sections["다른 Run의 남은 일"].join("\n"), /확인 실패: Run 등록 파일을 읽지 못했다: .*r2\.json/)
+    assert.match(got.sections["루프 상태"][0], /^- ABSENT/)
+  })
+
   test("같은 작업을 이어 띄웠으면 앞 기록의 열린 PR 브랜치가 아니라 지금 dispatch 의 브랜치로만 판정한다", async () => {
     rows.r1 = [worker("d2", "completed", { taskId: "task_x" }), worker("d1", "completed", { taskId: "task_x" })]
     launch("d1", "r1", "feat/old")
