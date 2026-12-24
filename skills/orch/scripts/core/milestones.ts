@@ -207,7 +207,7 @@ export function prMergeEditLines(item: BoardItem | Record<string, unknown>, prs:
     if (!stages || stages.pr !== undefined || stages.merge === undefined) continue
     const number = stages.merge
     const line = details.map((d) => detailText(d).replace(/^\s*(?:✓|\[[xX ]\]|▶|◇)\s*/, "")).find((text) => new RegExp(`^${number}[.)]?\\s`).test(text))
-    if (!line || new RegExp(`#${pr}(?![0-9A-Za-z_])`).test(line) || /#\d+(?![0-9A-Za-z_])/.test(line.replace(/^\d+[.)]?\s+/, ""))) continue
+    if (!line || new RegExp(`#${pr}(?![0-9A-Za-z])`).test(line) || /#\d+(?![0-9A-Za-z])/.test(line.replace(/^\d+[.)]?\s+/, ""))) continue
     const next = /(?<![A-Za-z])PR(?![A-Za-z])/.test(line) ? line.replace(/(?<![A-Za-z])PR(?![A-Za-z])/, `PR #${pr}`) : `${line} #${pr}`
     edits.push({ number, text: next })
   }

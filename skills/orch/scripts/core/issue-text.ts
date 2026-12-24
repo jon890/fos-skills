@@ -167,8 +167,8 @@ export function prIssueProblems(body: string, issueUrl: string, opts: { exempt: 
   if (!issue) return []
   const refs = [
     `${escape(`https://github.com/${issue.repo}/issues/${issue.number}`)}(?![\\d/])`,
-    `(?<![\\w/])${escape(issue.repo)}#${issue.number}(?![0-9A-Za-z_])`,
-    `(?<![\\w/#])#${issue.number}(?![0-9A-Za-z_])`,
+    `(?<![\\w/])${escape(issue.repo)}#${issue.number}(?![0-9A-Za-z])`,
+    `(?<![\\w/#])#${issue.number}(?![0-9A-Za-z])`,
   ]
   const ref = `(?:${refs.join("|")})`
   const problems: string[] = []

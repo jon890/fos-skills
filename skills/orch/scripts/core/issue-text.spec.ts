@@ -127,5 +127,7 @@ test("목표 문장 안의 소수점과 제품 이름의 마침표 앞 글자를
 test("색 값처럼 이슈 번호로 시작하는 16진 글은 이슈 링크로 보지 않는다", () => {
   assert.equal(prIssueProblems("버튼 색을 #7a7a7a 로 바꾼다", ISSUE, { exempt: false }).length, 1)
   assert.deepEqual(prIssueProblems("fix #7a7a7a contrast\n\n이슈: #7", ISSUE, { exempt: false }), [])
+  assert.deepEqual(prIssueProblems("_관련 이슈: #7_", ISSUE, { exempt: false }), [], "밑줄로 강조한 번호")
+  assert.equal(prIssueProblems("이슈: #7\n\n_This PR closes #7_", ISSUE, { exempt: false }).length, 1)
   assert.deepEqual(prIssueProblems("#7을 다룬다", ISSUE, { exempt: false }), [])
 })

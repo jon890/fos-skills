@@ -253,7 +253,10 @@ test("계획 폴더를 옮긴 것은 구현 근거가 아니고, 옮기지 않�
 })
 
 test("계획 폴더의 이름만 바꾼 것은 구현 근거가 아니다", () => {
-  const plan = (name: string, body = "# 1단계\n") => ({ [`${F}/tasks/${name}/index.json`]: "{}\n", [`${F}/tasks/${name}/phase-01.md`]: body })
+  const plan = (name: string, body = `# 1단계\n\n${F}/tasks/${name}/ 를 읽는다\n`) => ({
+    [`${F}/tasks/${name}/index.json`]: `{\n  "name": "${name}",\n  "total_phases": 1\n}\n`,
+    [`${F}/tasks/${name}/phase-01.md`]: body,
+  })
   assert.deepEqual(movedStages(plan("001-link"), plan("link")), [])
   // 한 계획을 끝내 지우고 내용이 다른 새 계획을 만든 PR 은 구현 PR 이다
   assert.deepEqual(movedStages({ [`${F}/tasks/link/phase-01.md`]: "# 1단계\n" }, { [`${F}/tasks/next/phase-01.md`]: "# 다른 일\n" }), ["implementation"])

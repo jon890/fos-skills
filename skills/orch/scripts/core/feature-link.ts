@@ -64,11 +64,19 @@ export function markPathOnly(files: FileChange[], folders: string[], read: (side
   const docKind = (path: string) => STAGE_DOC.exec(path)?.[1].replace("technical-", "") ?? null
   const folderName = (path: string) => path.split("/").at(-2)
   const same = (from: string, to: string) => withoutPaths(read("old", from)) === withoutPaths(read("new", to))
-  // 계획 폴더의 이름만 바꾸면 `/tasks/` 뒤가 달라진다. 같은 기능 폴더에 이름과 내용이 같은 계획 파일을 더했으면 옮긴 것이다
+  // 계획 폴더의 이름만 바꾸면 `/tasks/` 뒤가 달라진다. 같은 기능 폴더에 이름과 내용이 같은 계획 파일을 더했으면 옮긴 것이다.
+  // 폴더 이름과 같아야 하는 index.json 의 name 과, 글에 적힌 계획 폴더 경로는 이름을 빼고 비교한다
+  const planText = (side: "old" | "new", path: string) => {
+    const plan = PLAN_FILE.exec(path)?.[2] ?? ""
+    return withoutPaths(read(side, path).replaceAll(`"name": "${plan}"`, "").replaceAll(`tasks/${plan}`, "tasks/"))
+  }
   const renamedPlan = (from: string): boolean => {
     const folder = PLAN_FILE.exec(from)?.[1]
     const name = from.split("/").at(-1)
-    return folder !== undefined && files.some(({ status, path }) => status.startsWith("A") && PLAN_FILE.exec(path)?.[1] === folder && path.split("/").at(-1) === name && same(from, path))
+    return (
+      folder !== undefined &&
+      files.some(({ status, path }) => status.startsWith("A") && PLAN_FILE.exec(path)?.[1] === folder && path.split("/").at(-1) === name && planText("old", from) === planText("new", path))
+    )
   }
   const pathOnly = ({ status, path }: FileChange): boolean => {
     if (!inFolder(path)) return false
