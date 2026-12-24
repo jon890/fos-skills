@@ -933,15 +933,43 @@ test("머지 큐가 부른 기록은 한도에 걸려도 그 칸만 비우고 �
   )
 })
 
-test("훑기는 묶어 읽은 닫힌 PR 을 쓰고 PR 마다 브랜치의 목록을 다시 묻지 않는다", async (t) => {
+test("한 브랜치에서 끝난 PR 이 여럿이어도 훑기는 그 브랜치의 목록을 한 번만 묻는다", async (t) => {
   const now = Date.parse("2026-11-06T03:00:00Z")
   t.mock.method(Date, "now", () => now)
-  twoPrs()
+  f.config()
+  f.history(launch({ dispatch: "ctx_b", at: "2026-11-06T02:05:00Z" }))
+  const later = { number: 8, url: "https://github.com/test/repo/pull/8", createdAt: "2026-11-06T02:10:00Z", mergedAt: "2026-11-06T02:30:00Z" }
+  f.state.siblings = [{ ...PR }, { ...PR, ...later }]
+  f.save()
   await sweepRouting(f.dir, now)
-  assert.equal(f.rows().length, 2)
-  const methods = f.calls().map(([method]) => method)
-  assert.equal(methods.filter((method) => method === "pulls.closedByHeads").length, 1)
-  assert.equal(methods.filter((method) => method === "pulls.list").length, 0)
+  assert.deepEqual(
+    f.rows().map((row) => [row.pr, row.dispatches.map((one) => one.dispatch)]),
+    [
+      [8, ["ctx_b"]],
+      [7, ["ctx_a"]],
+    ],
+  )
+  assert.equal(f.calls().filter(([method]) => method === "pulls.list").length, 1)
+})
+
+test("같은 브랜치의 앞 PR 이 열려 있으면 뒤 PR 을 적지 않아 dispatch 하나를 두 번 세지 않는다", async (t) => {
+  const now = Date.parse("2026-11-06T01:50:00Z")
+  t.mock.method(Date, "now", () => now)
+  const first = { ...PR, state: "OPEN", mergedAt: null as string | null }
+  const second = { ...PR, number: 8, url: "https://github.com/test/repo/pull/8", state: "CLOSED", createdAt: "2026-11-06T01:20:00Z", mergedAt: null, closedAt: "2026-11-06T01:40:00Z" }
+  Object.assign(f.state.pr, first)
+  f.state.siblings = [first, second]
+  f.save()
+  await sweepRouting(f.dir, now)
+  assert.deepEqual(f.rows(), [])
+  for (const one of [f.state.pr, first]) Object.assign(one, { state: "MERGED", mergedAt: PR.mergedAt })
+  f.save()
+  await recordRouting(f.dir, 7, "merged")
+  await sweepRouting(f.dir, now)
+  assert.deepEqual(
+    f.rows().map((row) => [row.pr, row.dispatches.map((one) => one.dispatch)]),
+    [[7, ["ctx_a"]]],
+  )
 })
 
 test("계정 전환 기록은 앞 쓰기가 줄 중간에서 끊겼어도 다음 줄을 잃지 않는다", () => {

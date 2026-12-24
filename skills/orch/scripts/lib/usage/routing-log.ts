@@ -599,8 +599,18 @@ export function continuedFrom<T extends { dispatch: string; retry_of?: string | 
   return owner
 }
 
-// 훑기가 부를 때만 준다. siblings 는 closed-prs.ts 가 이미 읽은 그 브랜치의 닫힌 PR 이라 PR 마다 목록을 다시 묻지 않는다
-type Sweep = { siblings: Json[] }
+// 훑기가 부를 때만 준다. 이번 훑기에서 읽은 브랜치마다의 PR 목록이다. 한 브랜치에서 끝난 PR 이 여럿이어도 한 번만 묻는다
+type Sweep = Map<string, Json[]>
+
+// 브랜치의 PR 을 열린 것까지 모두 읽는다. closed-prs.ts 의 목록에는 열린 앞 PR 이 없어, 그것으로 가리면 dispatch 하나가 두 PR 에 적힌다
+function branchPrs(repo: string, branch: string, sweep?: Sweep): Json[] {
+  const known = sweep?.get(branch)
+  if (known) return known
+  const prs = must<Json[]>(github().pulls.list({ state: "all", head: branch, limit: 1000, fields: FIELDS, order: ["head", "state", "limit", "json"] }, readOf(repo)))
+  if (!Array.isArray(prs) || prs.length >= 1000) throw new Error("PR 브랜치 조회 한도 도달")
+  sweep?.set(branch, prs)
+  return prs
+}
 
 async function collect(repo: string, pr: number, outcome: Outcome, sweep?: Sweep): Promise<void> {
   // GitHub 를 읽다 실패하면 그 값만 null 이다. 훑기에서는 한도 오류를 그대로 던져 줄을 적지 않는다
@@ -619,9 +629,7 @@ async function collect(repo: string, pr: number, outcome: Outcome, sweep?: Sweep
   const target = apiTarget(info.url)
   if (!target) throw new Error("PR URL 형식 오류")
   if (routingRecords(repo).some((row) => row.pr === pr && row.repo.toLowerCase() === target.slug.toLowerCase() && (row.outcome === outcome || row.outcome === "merged"))) return
-  const siblings = sweep?.siblings ?? must<Json[]>(github().pulls.list({ state: "all", head: info.headRefName, limit: 1000, fields: FIELDS, order: ["head", "state", "limit", "json"] }, readOf(repo)))
-  if (!Array.isArray(siblings) || siblings.length >= 1000) throw new Error("PR 브랜치 조회 한도 도달")
-  const rows = dispatchesFor(info, siblings, history)
+  const rows = dispatchesFor(info, branchPrs(repo, info.headRefName, sweep), history)
   if (!rows.length) return
   const review = fetched(() => reviews(repo, target, pr))
   const first = review?.first_reviews[0] ?? null
@@ -823,6 +831,7 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
     if (!branches.size) return
     const closed = closedPrs(repo, branches, now)
     if (closed.limited) return stop(branches.size)
+    const listed: Sweep = new Map()
     let left = branches.size
     for (const branch of branches.keys()) {
       left--
@@ -841,7 +850,7 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
           if (!dispatchesFor(pr, prs, allHistory).length) continue
           // 이미 이 결과로 적은 PR 은 collect 가 PR 을 조회한 뒤에야 빠진다. 같은 브랜치의 새 실행 이력이 남아 있으면 훑기마다 되풀이된다
           if (recorded(records, pr)) continue
-          const error = await tryRecord(repo, pr.number, pr.state === "MERGED" ? "merged" : "closed", { siblings: prs })
+          const error = await tryRecord(repo, pr.number, pr.state === "MERGED" ? "merged" : "closed", listed)
           if (error && rateLimited(error)) return stop(left + 1)
           if (error) process.stderr.write(`ROUTING-LOG-FAIL ${pr.number} ${oneLine(error)}\n`)
         }
