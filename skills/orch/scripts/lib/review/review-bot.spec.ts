@@ -468,6 +468,8 @@ const BLOCKING_MARKS = [
   "- 🔴 **P1**: 주요 흐름이 실패하는 결함",
   "```\n닫지 않은 코드 블록\n🔴 **P1** 제목",
   "🔴 **P1** 읽은 결과가 0",
+  "🔴 **P1** 10건",
+  "````\n🔴 **P1** 짧은 줄로는 닫히지 않는 코드 블록\n```",
 ]
 const PASSING_MARKS = [
   "🟡 **P3** 제목",
@@ -478,6 +480,9 @@ const PASSING_MARKS = [
   "`🔴 **P1**` 은 막는 등급이다",
   "지난 🔴 **P1** 은 고쳤다",
   "- 🔴 **P1** 0건",
+  "🔴 **P1** (0건)",
+  "🔴 **P1** - 0건",
+  "🔴 **P1** 0 건",
   "🔴 **P1**: 없음",
   "| 🔴 P1 치명 | 0 |",
   "> 🔴 **P1** 앞 지적",
@@ -488,7 +493,7 @@ const PASSING_MARKS = [
   "- ```md\n  🔴 **P1** 예시\n  ```",
   "> ```\n> 🔴 **P1** 앞 지적의 예시\n> ```",
 ]
-// 새 지적이 없다는 지금 HEAD 영수증이 지난 지적을 요약하거나 등급을 설명한 글
+// 새 지적이 없다는 영수증이 지난 지적을 요약하거나 등급을 설명한 글
 const CLEAN_SUMMARIES = [
   "- 🔴 **P1** 제목: 반영됨",
   "🔴 **P0**, 🔴 **P1**, 🟠 **P2** 지적은 없습니다",
@@ -515,7 +520,7 @@ test("이슈 댓글과 리뷰 본문에서 막는 등급 표시와 지적이 아
   }
 })
 
-test("새 지적이 없다는 지금 HEAD 영수증의 등급 표시는 지적으로 세지 않고 배지는 센다", () => {
+test("새 지적이 없다는 영수증의 등급 표시는 지적으로 세지 않고 배지는 센다", () => {
   for (const text of CLEAN_SUMMARIES) {
     const body = `${receipt(HEAD).body}\n\n${text}`
     assert.ok(judge(markedComment(body)).ok, `이슈 댓글 ${text}`)
@@ -527,8 +532,58 @@ test("새 지적이 없다는 지금 HEAD 영수증의 등급 표시는 지적�
   assert.equal(judge(markedComment(`${receipt(HEAD).body}\n\n![P1 Badge] 제목`)).ok, false)
   // 인용한 문장만 있으면 새 지적이 없다는 영수증이 아니다
   assert.equal(judge(markedComment(`${receipt(HEAD, REVIEWED_AT, FOUND_TEXT).body}\n> Didn't find any major issues\n\n🔴 **P1** 제목`)).ok, false)
-  // 앞 커밋의 영수증은 지금 HEAD 영수증이 아니라 표시를 센다
-  assert.equal(judge(markedComment(`${receipt(OLD).body}\n\n🔴 **P1** 제목`)).ok, false)
+  // 영수증 뒤에 커밋이 더해져도 요약을 지적으로 세지 않는다
+  for (const text of CLEAN_SUMMARIES) {
+    const body = `${receipt(OLD).body}\n\n${text}`
+    assert.ok(judge(markedComment(body)).ok, `앞 커밋의 이슈 댓글 ${text}`)
+    assert.ok(judge(markedReview(body, OLD)).ok, `앞 커밋의 리뷰 본문 ${text}`)
+  }
+  assert.equal(judge(markedComment(`${receipt(OLD).body}\n\n![P1 Badge] 제목`)).ok, false)
+})
+
+const SUMMARY = "Didn't find any major issues.\n\n- 🔴 **P1** 제목: 반영됨"
+
+test("P1 을 고친 커밋의 깨끗한 영수증이 지난 지적을 요약해도 기준 브랜치를 합친 뒤 그 영수증을 인정한다", () => {
+  const commits = ["1", "2", "3"].map((digit) => digit.repeat(40))
+  const data: BotReviewData = {
+    reviews: markedReview(`${receipt(commits[0], FOUND_AT, FOUND_TEXT).body}\n\n🔴 **P1** 제목`, commits[0]).reviews!,
+    comments: [receipt(commits[1], REREVIEWED_AT, SUMMARY)],
+    reviewThreads: [],
+    commits,
+  }
+  const got = judgeTrustedBotReviews(commits[2], data, trustedBots!)
+  assert.ok(got.ok && got.receipts[0].earlier === true, JSON.stringify(got))
+  assert.equal(rereviewNotNeeded(data, trustedBots!), true)
+})
+
+test("깨끗한 영수증이 지난 지적을 거듭 요약해도 리뷰 회차 상한에 막히지 않는다", () => {
+  const commits = ["1", "2", "3", "4", "5", "6"].map((digit) => digit.repeat(40))
+  const at = (index: number) => `2026-01-01T00:0${index}:00Z`
+  const first = receipt(commits[0], at(0), FOUND_TEXT)
+  const data: BotReviewData = {
+    reviews: [],
+    comments: [{ ...first, body: `${first.body}\n\n🔴 **P1** 제목` }, ...commits.slice(1).map((commit, index) => receipt(commit, at(index + 1), SUMMARY))],
+    reviewThreads: [],
+    commits,
+  }
+  const got = judgeTrustedBotReviews(commits[5], data, trustedBots!)
+  assert.ok(got.ok, JSON.stringify(got))
+})
+
+test("긴 본문의 등급도 되짚지 않고 읽는다", () => {
+  const head = receipt(HEAD, REVIEWED_AT, FOUND_TEXT).body
+  // 되짚는 정규식은 이 크기에서 4초에서 14초가 걸렸다. 느린 기계에서도 넘지 않게 넉넉히 잡는다
+  for (const [name, text] of Object.entries({
+    "등급 뒤 공백": `🔴 **P1**${" ".repeat(60_000)}제목`,
+    "닫지 않은 코드 블록": `${"```ts\n".repeat(10_000)}🔴 **P1** 제목`,
+    "길이가 줄어드는 코드 블록": `${Array.from({ length: 300 }, (_, index) => `${"`".repeat(303 - index)}ts`).join("\n")}\n🔴 **P1** 제목`,
+    "닫지 않은 태그": `🔴 **P1** ${"<a".repeat(30_000)}`,
+    "줄 머리의 공백": `${" ".repeat(60_000)}제목\n🔴 **P1** 제목`,
+  })) {
+    const started = performance.now()
+    assert.equal(judge(markedComment(`${head}\n${text}`)).ok, false, name)
+    assert.ok(performance.now() - started < 1500, `${name} ${Math.round(performance.now() - started)}ms`)
+  }
 })
 
 test("해결한 줄 댓글은 가장 높은 등급으로 보고, 등급을 읽지 못하면 막는다", () => {

@@ -224,14 +224,40 @@ const BADGES = /!\[P(\d) Badge\]/g
 // 등급 표시는 줄 머리에서만 읽는다. 앞에는 목록 기호와 번호, 체크박스, 제목, 표의 칸, HTML 태그만 올 수 있다.
 // 이모지 뒤의 변형 선택자, 이모지까지 감싼 굵은 글씨, 굵지 않은 글씨, 등급 뒤에 붙은 낱말(🔴 **P1 치명**)도 읽는다.
 // 문장 가운데나 인라인 코드 안의 표시는 등급을 가리키는 글이라 읽지 않는다
-const MARK = /^(?:[ \t|#*+_-]|\d+[.)][ \t]|\[[ xX]\]|<\/?[a-z][^>]*>)*(?:🔴|🟠|🟡|🔵|⚪)\uFE0F?[ \t]*(?:[*_`[]|<[a-z][^>]*>)*P(\d)(?![\dA-Za-z])(.*)$/u
+const MARK = /^(?:[ \t|#*+_-]|\d+[.)][ \t]|\[[ xX]\]|<\/?[a-z][^>]*>)*(?:🔴|🟠|🟡|🔵|⚪)\uFE0F?[ \t]*(?:[*_`[]|<[a-z][^>]*>)*P(\d)(?![\dA-Za-z])/u
 
-// 표시 뒤가 개수 0 뿐인 줄(🔴 **P1** 0건, 표의 | 🔴 P1 치명 | 0 |)은 지적이 아니다. 다른 글이 있으면 지적인지 가를 수 없어 지적으로 본다
-const NONE = /^[\s*_`\]]*(?:긴급|치명|높음|보통|낮음|참고)?(?:[\s*_`\]:|]|<\/[a-z]+>)*(?:0(?:건|개)?|없음)[\s*_`|.]*$/u
+// 표시 뒤가 개수 0 뿐인 줄(🔴 **P1** 0건, 🔴 **P1** (0 건), 표의 | 🔴 P1 치명 | 0 |)은 지적이 아니다. 다른 글이 있으면 지적인지 가를 수 없어 지적으로 본다.
+// 태그와 꾸밈 기호, 공백을 지운 뒤 비교한다. 정규식 하나로 읽으면 긴 공백에서 되짚느라 느려진다
+function countsZero(rest: string): boolean {
+  const text = rest.replace(/<\/?[a-z][^<>]*>/g, "").replace(/[\s*_`\]:|.()-]/g, "")
+  return /^(?:긴급|치명|높음|보통|낮음|참고)?(?:0(?:건|개)?|없음)$/u.test(text)
+}
 
-// 인용한 줄과 닫힌 코드 블록을 뺀 글. 앞 지적의 인용이나 예시를 새 지적으로 세지 않는다. 닫지 않은 코드 블록은 어디까지인지 몰라 빼지 않는다
-function ownText(body: string): string {
-  return body.replace(/^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?>.*$/gm, "").replace(/^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}|~{3,})[^`\n]*\n(?:[\s\S]*?\n)??[ \t]*\1[`~]*[ \t]*$/gm, "")
+const FENCE_OPEN = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}|~{3,})[^`]*$/
+const FENCE_CLOSE = /^[ \t]*(`{3,}|~{3,})[ \t]*$/
+const QUOTED = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?>/
+
+// 인용한 줄과 닫힌 코드 블록을 뺀 줄. 앞 지적의 인용이나 예시를 새 지적으로 세지 않는다. 닫지 않은 코드 블록은 어디까지인지 몰라 빼지 않는다
+function ownLines(body: string): string[] {
+  const lines = body.split(/\r\n?|\n/).filter((line) => !QUOTED.test(line))
+  const closers = lines.map((line) => FENCE_CLOSE.exec(line)?.[1] ?? "")
+  // 그 줄부터 끝까지에서 가장 긴 닫는 줄의 길이. 닫는 줄이 없는 여는 줄마다 끝까지 찾지 않게 한다
+  const longest = { "`": Array<number>(lines.length + 1).fill(0), "~": Array<number>(lines.length + 1).fill(0) }
+  for (let at = lines.length - 1; at >= 0; at--) {
+    for (const mark of ["`", "~"] as const) longest[mark][at] = Math.max(longest[mark][at + 1], closers[at].startsWith(mark) ? closers[at].length : 0)
+  }
+  const own: string[] = []
+  for (let at = 0; at < lines.length; at++) {
+    const fence = FENCE_OPEN.exec(lines[at])?.[1]
+    const mark = fence?.startsWith("~") ? "~" : "`"
+    if (fence === undefined || longest[mark][at + 1] < fence.length) {
+      own.push(lines[at])
+      continue
+    }
+    at++
+    while (!(closers[at].startsWith(mark) && closers[at].length >= fence.length)) at++
+  }
+  return own
 }
 
 const badgeGrades = (text: string) => Array.from(text.matchAll(BADGES), (match) => Number(match[1]))
@@ -239,17 +265,15 @@ const badgeGrades = (text: string) => Array.from(text.matchAll(BADGES), (match) 
 // 줄 하나의 등급 표시. 없으면 undefined 다
 function markGrade(line: string): number | undefined {
   const found = MARK.exec(line)
-  return found && !NONE.test(found[2]) ? Number(found[1]) : undefined
+  return found && !countsZero(line.slice(found[0].length)) ? Number(found[1]) : undefined
 }
 
 // 본문의 모든 등급 번호. 한 줄에 같은 등급의 배지와 표시가 함께 있으면 한 번만 센다
 function findingGrades(body: string): number[] {
-  const marks = ownText(body)
-    .split(/\r?\n/)
-    .flatMap((line) => {
-      const grade = markGrade(line)
-      return grade === undefined || badgeGrades(line).includes(grade) ? [] : [grade]
-    })
+  const marks = ownLines(body).flatMap((line) => {
+    const grade = markGrade(line)
+    return grade === undefined || badgeGrades(line).includes(grade) ? [] : [grade]
+  })
   return [...badgeGrades(body), ...marks]
 }
 
@@ -261,9 +285,7 @@ function threadGrade(body: string | undefined): number | undefined {
   if (grades.length === 0) return undefined
   const highest = Math.min(...grades)
   if (highest <= 2 || badgeGrades(text).length > 0) return highest
-  const first = ownText(text)
-    .split(/\r?\n/)
-    .find((line) => line.trim() !== "" && !/^\s*<!--.*-->\s*$/.test(line))
+  const first = ownLines(text).find((line) => line.trim() !== "" && !/^\s*<!--.*-->\s*$/.test(line))
   return first !== undefined && markGrade(first) !== undefined ? highest : undefined
 }
 
@@ -274,16 +296,14 @@ function blockingThread(body: string | undefined): boolean {
 }
 
 // 리뷰 본문과 이슈 댓글 본문에 P0·P1·P2 등급이 하나라도 있는가.
-// 새 지적이 없다는 지금 HEAD 영수증(clean)의 표시는 지난 지적의 요약이나 등급 설명이라 세지 않고 배지만 본다
+// 새 지적이 없다는 영수증(clean)의 표시는 지난 지적의 요약이나 등급 설명이라 세지 않고 배지만 본다
 function blockingBody(body: string, clean: boolean): boolean {
   return (clean ? badgeGrades(body) : findingGrades(body)).some((level) => level <= 2)
 }
 
-// 새 지적이 없다는 지금 HEAD 영수증인가. HEAD 는 PR 커밋 목록의 마지막 커밋이고, 목록을 모르면 아니라고 본다
-function cleanHeadReceipt(data: BotReviewData, body: string, bot: TrustedReviewBot): boolean {
-  const commit = receiptCommit(body, bot)
-  const head = data.commits?.at(-1)?.toLowerCase()
-  return commit !== null && head !== undefined && head.startsWith(commit) && ownText(body).includes(NO_NEW_FINDINGS)
+// 새 지적이 없다는 영수증인가. 영수증의 커밋이 지금 HEAD 인지는 보지 않는다. 뒤에 커밋이 더해져도 요약이 지적으로 바뀌지 않는다
+function cleanReceipt(body: string, bot: TrustedReviewBot): boolean {
+  return receiptCommit(body, bot) !== null && ownLines(body).some((line) => line.includes(NO_NEW_FINDINGS))
 }
 
 // 스레드와 첫 댓글은 같은 지적이다. 여러 지적을 담을 수 있는 리뷰 본문과 총평은
@@ -383,15 +403,11 @@ function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
     // 본문이 비었고 모든 댓글을 확인했으면 이미 판정한 줄 지적과 부모 리뷰를 두 번 세지 않는다.
     const clear = review.id ? clearCommentsByReview.get(review.id) : undefined
     const duplicate = review.body.trim() === "" && clear?.settled && clear.count === review.comments?.totalCount
-    if (
-      review.state === "CHANGES_REQUESTED" ||
-      (review.state === "COMMENTED" && !matchesReview && !duplicate) ||
-      blockingBody(review.body, matchesReview === true && cleanHeadReceipt(data, review.body, bot))
-    )
+    if (review.state === "CHANGES_REQUESTED" || (review.state === "COMMENTED" && !matchesReview && !duplicate) || blockingBody(review.body, matchesReview === true && cleanReceipt(review.body, bot)))
       blocking.push({ at: reviewOid })
   }
   for (const comment of data.comments) {
-    if (fromBot(comment.author, bot) && blockingBody(comment.body, cleanHeadReceipt(data, comment.body, bot)) && !declined?.has(comment.id ?? "")) {
+    if (fromBot(comment.author, bot) && blockingBody(comment.body, cleanReceipt(comment.body, bot)) && !declined?.has(comment.id ?? "")) {
       const at = commentCommit(comment.body, bot)
       blocking.push({ at, ...(at === undefined ? { unmarked: true as const, posted: commentInstant(comment) } : {}) })
     }
@@ -645,7 +661,7 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 // | --- | --- | --- |
 // | 줄 댓글 스레드(봇이 연 것) | 가장 높은 등급이 P0·P1·P2 이거나 등급을 읽지 못함. 미해결이면 곧바로 기다린다 | 댓글의 originalCommit. 고친 커밋은 사람이 단 마지막 답글의 리뷰 커밋 |
 // | 리뷰 state | CHANGES_REQUESTED, 또는 영수증이 리뷰 커밋과 맞지 않는 COMMENTED(등급을 모른다) | 리뷰의 commit |
-// | 리뷰 본문 | P0·P1·P2 등급. 새 지적이 없다는 지금 HEAD 영수증이면 배지만 | 리뷰의 commit |
+// | 리뷰 본문 | P0·P1·P2 등급. 새 지적이 없다는 영수증이면 배지만 | 리뷰의 commit |
 // | 이슈 댓글 본문 | 리뷰 본문과 같다 | 그 댓글의 영수증 커밋. 없으면 본문 링크의 커밋이 하나일 때 그 커밋. 없거나 여럿이면 모른다 |
 //
 //   - 영수증은 봇의 이슈 댓글이나 리뷰에 든 receipt_marker 와 리뷰한 커밋이다. 리뷰 영수증은 GitHub 가 기록한 리뷰 커밋과 맞아야 한다.
