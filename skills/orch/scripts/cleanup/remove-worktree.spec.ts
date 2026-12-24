@@ -812,6 +812,16 @@ describe("git status 에서 숨긴 추적 파일", () => {
     assert.equal(existsSync(wt), false)
   })
 
+  test("숨긴 파일의 이름이 UTF-8 이 아니면 수정을 확인하지 못한 것으로 보고 거부한다", async () => {
+    // git 출력을 문자열로 읽으면 UTF-8 이 아닌 바이트가 U+FFFD 로 바뀌어 그 이름의 파일을 찾지 못한다
+    committed["k\uFFFD"] = "1\n"
+    marks["k\uFFFD"] = "S"
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "커밋 안 된 변경이 있는지 확인하지 못했다(이름이 UTF-8 이 아닌 숨긴 파일이 있다: k\uFFFD)")
+    assert.equal(existsSync(wt), true)
+  })
+
   test("숨긴 파일을 확인하지 못하면 거부한다", async () => {
     marks["a.txt"] = "S"
     for (const command of ["-v", "--index-info", "--really-refresh"]) {

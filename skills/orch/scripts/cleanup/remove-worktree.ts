@@ -245,15 +245,18 @@ function hiddenChanges(target: string): string[] {
   const hidden = read(["ls-files", "-v", "--stage", "-z"])
     .stdout.split("\0")
     .filter((row) => /^[a-zS] /.test(row))
-    // sparse checkout 은 작업 폴더에 두지 않은 파일을 skip-worktree 로 표시한다
-    .filter((row) => !/^s /i.test(row) || lstatSync(join(target, row.slice(row.indexOf("\t") + 1)), { throwIfNoEntry: false }))
-  if (!hidden.length) return []
+  // 출력을 문자열로 읽어 UTF-8 이 아닌 이름은 U+FFFD 로 바뀐다. 그 이름으로는 파일을 찾지 못해 없는 파일로 보인다
+  const unreadable = hidden.find((row) => row.includes("\uFFFD"))
+  if (unreadable) throw new Error(`이름이 UTF-8 이 아닌 숨긴 파일이 있다: ${unreadable.slice(unreadable.indexOf("\t") + 1)}`)
+  // sparse checkout 은 작업 폴더에 두지 않은 파일을 skip-worktree 로 표시한다
+  const present = hidden.filter((row) => !/^s /i.test(row) || lstatSync(join(target, row.slice(row.indexOf("\t") + 1)), { throwIfNoEntry: false }))
+  if (!present.length) return []
   const dir = mkdtempSync(join(tmpdir(), "orch-hidden-"))
   try {
     const copy = join(dir, "index")
     copyFileSync(index, copy)
     // 같은 내용으로 다시 넣으면 표시가 지워진다
-    read(["update-index", "-z", "--index-info"], { index: copy, input: hidden.map((row) => `${row.slice(2)}\0`).join("") })
+    read(["update-index", "-z", "--index-info"], { index: copy, input: present.map((row) => `${row.slice(2)}\0`).join("") })
     // 다른 파일이 있으면 1 로 끝나고 `<경로>: needs update` 를 낸다
     const done = read(["update-index", "--really-refresh"], { index: copy }, [0, 1])
     const changed = [...done.stdout.matchAll(/^(.*): needs update$/gm)].map((m) => m[1])
