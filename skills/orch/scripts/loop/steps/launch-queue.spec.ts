@@ -605,6 +605,30 @@ test("실패 알림의 비밀값 꼴은 자르기 전에 가린다", () => {
   }
 })
 
+test("오류 줄이 길어도 출력 끝의 NEXT 와 이어 띄우기 명령이 알림에 남는다", () => {
+  const next = "NEXT orch worker launch --task task_a --run run_a -- --terminal term_new"
+  const text = failureText({ code: 1, stdout: `RESUME-FAIL link 실패했다: ${"x".repeat(6000)}\n${next}`, stderr: "", timedOut: false }, "전체 출력: /s/output.log")
+  assert.match(text, /^RESUME-FAIL link /)
+  assert.ok(text.includes(next), text.slice(-200))
+  assert.ok(text.endsWith("\n\n전체 출력: /s/output.log"))
+  assert.ok(text.length <= 4000, String(text.length))
+})
+
+test("이메일 꼴은 그 부분만 가려 같은 줄의 실패 원인을 남긴다", () => {
+  const masked = (stdout: string) => failureText({ code: 1, stdout, stderr: "", timedOut: false })
+  const ssh = masked("리뷰 PR head 를 받지 못했다(#12): git@github.com: Permission denied (publickey).")
+  assert.match(ssh, /받지 못했다\(#12\): .*Permission denied \(publickey\)/)
+  assert.ok(!ssh.includes("@"), ssh)
+  const receipt = masked('START-FAIL {"ok":false,"error":{"code":"fixture_stop"},"account":"person@example.com"}')
+  assert.match(receipt, /^START-FAIL .*fixture_stop/)
+  assert.ok(!receipt.includes("person@"), receipt)
+  // 주소에 든 암호와, 이름이 붙은 비밀값은 이메일처럼 보여도 줄째 가린다
+  for (const line of ["fatal: https://user:hun/ter2@example.com/x.git", "password: hunter2@example.com", `person@example.com ghp_${"a1B2".repeat(8)}`]) {
+    const text = masked(line)
+    assert.ok(!/hun|ter2|ghp_|fatal/.test(text), text)
+  }
+})
+
 // 알림에 적은 경로의 파일
 const outputFile = (notice: string) => /^전체 출력: (\S+)$/m.exec(notice)?.[1] ?? ""
 
