@@ -4,12 +4,14 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join, resolve, relative, sep } from "node:path"
 import { github, jsonResult } from "../github/port.ts"
+import { readLaunch } from "../launch/launched.ts"
 import { orcaJson } from "../orca.ts"
 import { allWorkers, rowHandles } from "../cleanup/ownership.ts"
 import type { WorkerRow } from "../cleanup/ownership.ts"
 import { pathOf } from "../paths.ts"
 import { orchWord } from "../commands.ts"
 import { shQuote } from "../py.ts"
+import { objectOr } from "../../core/json.ts"
 import { choicePrompt, classify, LINE_BREAK, screenLines, screenTail } from "../../core/screen.ts"
 import type { Screen, ScreenState } from "../../core/screen.ts"
 import { branchesOf } from "../spec/spec.ts"
@@ -59,7 +61,8 @@ export async function discoverSessions(repo: string): Promise<Session[]> {
 
 // 다시 띄울 worker. limited 는 살아 있는 dispatch 인데 화면이 사용 한도 안내에서 멈춘 것, restart 는 Task 가 ready 인데
 // 마지막 dispatch 가 failed 이고 그 터미널이 열려 있지 않은 것(재부팅으로 터미널과 루프가 사라진 경우)이다.
-// commands 는 부를 명령 한 줄(`orch worker resume --dispatch <id>`)이다. 같은 워크트리에서 앞 세션을 resume 해 같은 Task 에 잇는다
+// commands 는 부를 명령 한 줄이다. limited 는 `orch worker relaunch`, restart 는 앞 세션을 이어 같은 Task 에 잇는 `orch worker resume` 이다.
+// resume 이 받지 않는 restart(구조화 worker, claude 와 codex 밖의 에이전트)는 같은 Task 에 새로 띄우는 `orch worker launch` 이고 note 가 이유와 먼저 할 일이다
 export type Stuck = {
   kind: "limited" | "restart"
   terminal: string | null
@@ -71,6 +74,7 @@ export type Stuck = {
   agent: string | null
   model: string | null
   commands: string[]
+  note?: string
 }
 
 // 화면 끝에서 이만큼의 줄만 본다. 한도 안내 뒤에 사람이 이어 가게 해 작업 중이면 working 판정이 먼저 막는다
@@ -147,6 +151,30 @@ function resumeCommand(dispatch: string): string {
   return `${orchWord()} worker resume --dispatch ${shQuote(dispatch)}`
 }
 
+// 끊긴 worker 를 다시 띄우는 명령. resume 이 거절하는 worker(worker/resume-worker.ts 의 judge)면 새로 띄우는 명령과 이유다.
+// worker 를 읽지 못하면 resume 을 낸다. resume 이 이유와 다음 명령을 낸다
+function restartCommands(repo: string, stuck: Pick<Stuck, "dispatch" | "task" | "run" | "branch" | "agent">): Pick<Stuck, "commands" | "note"> {
+  const resume = { commands: [resumeCommand(stuck.dispatch)] }
+  const shown = orcaJson<unknown>(["orchestration", "worker-show", "--dispatch", stuck.dispatch])
+  if (!shown.ok) return resume
+  const data = objectOr(shown.data)
+  const worker = objectOr(data.worker)
+  const options = objectOr(worker.startOptions)
+  const launch = objectOr(options.launch)
+  const recorded = readLaunch(repo, stuck.dispatch)
+  const handle = worker.agentTerminalHandle || objectOr(data.dispatch).assigneeHandle || objectOr(data.terminal).handle || ""
+  const agent = recorded?.agent || objectOr(launch.effective).agent || objectOr(launch.requested).agent || options.agent || stuck.agent
+  const why = isStructured(String(handle), options) ? "구조화 worker" : agent && agent !== "claude" && agent !== "codex" ? `에이전트 ${agent}` : null
+  if (!why) return resume
+  const specs = matchingSpecs(pathOf("specs", repo), stuck.branch)
+  const spec = recorded?.spec ?? (specs.length === 1 ? specs[0] : "<지시서 경로>")
+  const command = [orchWord(), "worker", "launch", "--spec", shQuote(spec), "--repo", shQuote(repo), "--task", shQuote(stuck.task), ...(stuck.run ? ["--run", shQuote(stuck.run)] : [])]
+  return {
+    note: `resume 은 이 worker 를 받지 않는다(${why}). ${orchWord()} worker --help 의 "끊긴 worker 다시 띄우기" 대로 지시서에 "재개" 절을 쓴 뒤 아래 명령을 부른다`,
+    commands: [command.join(" ")],
+  }
+}
+
 // 한도 worker 는 relaunch 로 다음 제공자에 넘긴다(사용자 결정 2026-12-18). 대체 모델은 launch 가 한도 표에서 고른다
 function limitedCommand(dispatch: string): string {
   return `${orchWord()} worker relaunch --dispatch ${shQuote(dispatch)}`
@@ -185,7 +213,7 @@ function limitedWorkers(workers: WorkerRow[], paths: Map<string, string>, termin
 }
 
 // Task 가 ready 인데 마지막 dispatch 가 failed 이고 그 터미널이 열려 있지 않은 것. 터미널이 열려 있으면 resume 한 세션과 겹치므로 내지 않는다
-function restartable(workers: WorkerRow[], paths: Map<string, string>, terminals: Json[]): Stuck[] {
+function restartable(repo: string, workers: WorkerRow[], paths: Map<string, string>, terminals: Json[]): Stuck[] {
   const open = openTerminals(terminals)
   const live = new Set(workers.filter((row) => LIVE_DISPATCH.has(String(row.dispatchStatus))).map((row) => row.taskId))
   const failed = new Map<string, WorkerRow>()
@@ -210,8 +238,8 @@ function restartable(workers: WorkerRow[], paths: Map<string, string>, terminals
     const latestRow = workers.find((r) => r.dispatchId === dispatch.id) ?? row
     if ([...rowHandles(latestRow)].some((handle) => open.has(handle))) continue
     const worktree = rowWorktree(latestRow) || rowWorktree(row)
-    const who = provider(latestRow)
-    found.push({ kind: "restart", terminal: null, dispatch: dispatch.id, task, run, worktree, branch: paths.get(worktree) ?? "", ...who, commands: [resumeCommand(dispatch.id)] })
+    const stuck = { dispatch: dispatch.id, task, run, worktree, branch: paths.get(worktree) ?? "", ...provider(latestRow) }
+    found.push({ kind: "restart", terminal: null, ...stuck, ...restartCommands(repo, stuck) })
   }
   return found
 }
@@ -252,7 +280,7 @@ export async function discoverAll(repo: string, recover = true): Promise<{ sessi
     })
   }
   if (!recover) return { sessions, limited: [], restartable: [] }
-  return { sessions, limited: limitedWorkers(workers, paths, terminals), restartable: restartable(workers, paths, terminals) }
+  return { sessions, limited: limitedWorkers(workers, paths, terminals), restartable: restartable(repo, workers, paths, terminals) }
 }
 
 export function handover(session: Session, spec: string | null): string {

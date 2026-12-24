@@ -1,9 +1,18 @@
 // lib/worker/sessions.ts 의 사용 한도 화면 판정(limitedScreen)을 화면 고정본으로 본다. 파일과 프로세스에는 닿지 않는다.
+// 다시 띄울 worker(discoverAll 의 restartable)의 명령은 임시 저장소와 가짜 Orca 로 본다. 화면과 터미널의 발견은 worker/adopt-sessions.spec.ts 가 본다.
 
 import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, join } from "node:path"
 import { describe, test } from "node:test"
 import { CLAUDE_LIMIT_QUOTED, CLAUDE_RECOVERED, CODEX_LIMIT_QUOTED, CODEX_LIMIT_REQUEST, CODEX_RECOVERED } from "../../../tests/fixtures/worker-screens.ts"
-import { limitedScreen } from "./sessions.ts"
+import { memoryOf } from "../../../tests/fixtures/github-spec.ts"
+import { inProcess } from "../../../tests/helpers/in-process.ts"
+import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
+import { withGitHub } from "../github/port.ts"
+import { discoverAll, limitedScreen } from "./sessions.ts"
+import type { Stuck } from "./sessions.ts"
 
 const CODEX_INPUT = "› Ask Codex to do anything\n  ? for shortcuts"
 const CLAUDE_INPUT = "───────────────\n❯\n───────────────\n  ⏵⏵ auto mode on"
@@ -45,6 +54,86 @@ describe("사용 한도 화면", () => {
   for (const [label, screen] of passed) {
     test(`한도로 보지 않는다: ${label}`, () => {
       assert.equal(limitedScreen(screen.split("\n")), false)
+    })
+  }
+})
+
+describe("다시 띄울 worker 의 명령", () => {
+  // Task 가 ready 이고 마지막 dispatch ctx_f 가 failed 인 저장소에서 찾은 것. shown 은 worker-show 의 worker 칸이고 null 이면 조회가 실패한다
+  async function restart(t: { after(fn: () => void): void }, agent: string, shown: Record<string, unknown> | null, specs = ["feat.md"]): Promise<{ found: Stuck[]; repo: string }> {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "sessions-restart-")))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const repo = join(root, "repo")
+    const worktree = join(repo, "worktrees", "repo", "old")
+    mkdirSync(join(repo, ".git"), { recursive: true })
+    linkedWorktree(repo, worktree)
+    mkdirSync(join(repo, ".orch", "specs"), { recursive: true })
+    for (const name of specs) writeFileSync(join(repo, ".orch", "specs", name), "브랜치: `feat/old`\n")
+    const row = {
+      agentTerminalHandle: "term_gone",
+      dispatchStatus: "failed",
+      dispatchId: "ctx_f",
+      taskId: "task_r",
+      runId: "run_a",
+      resource: { worktreeId: `ws::${worktree}` },
+      projection: { provider: { id: agent, model: "m" } },
+    }
+    // run-list 에 답하지 않으면 worker-list 한 번으로 모든 Run 을 읽는다
+    const answers: Record<string, unknown> = {
+      list: { terminals: [] },
+      "worker-list": { scope: { source: "all" }, workers: [row] },
+      "task-list": { tasks: [{ id: "task_r", status: "ready" }] },
+      "dispatch-show": { dispatch: { id: "ctx_f", status: "failed" } },
+      ...(shown ? { "worker-show": { dispatch: { id: "ctx_f", status: "failed" }, worker: shown } } : {}),
+    }
+    const out = (code: number, stdout: string) => ({ code, stdout, stderr: "", timedOut: false })
+    let found: Stuck[] = []
+    const done = await inProcess(
+      () =>
+        withGitHub(memoryOf({ state: { prs: {} } }), async () => {
+          found = (await discoverAll(repo)).restartable
+          return 0
+        }),
+      {
+        runner: (argv, opts, refuse) => {
+          if (basename(argv[0]) === "orca")
+            return argv[2] in answers ? out(0, JSON.stringify({ ok: true, result: answers[argv[2]] })) : out(1, JSON.stringify({ ok: false, error: { code: "failed", message: argv[2] } }))
+          if (!argv.join(" ").endsWith("worktree list --porcelain")) return repoGit(refuse)(argv, opts)
+          return out(0, [`worktree ${repo}`, "branch refs/heads/main", "", `worktree ${worktree}`, "branch refs/heads/feat/old", "", ""].join("\n"))
+        },
+        env: { ORCA: "orca", ORCH_DIR: undefined, ORCH_GH_CACHE: "0" },
+      },
+    )
+    assert.equal(done.code, 0, done.stderr)
+    return { found, repo }
+  }
+
+  for (const [label, agent, shown, why] of [
+    ["claude, codex 가 아닌 worker", "grok", { agentTerminalHandle: "term_gone", startOptions: { launch: { effective: { agent: "grok" } } } }, "에이전트 grok"],
+    ["구조화 worker", "claude", { agentTerminalHandle: "structworker_1", startOptions: { mode: { mode: "structured" }, agent: "claude" } }, "구조화 worker"],
+  ] as const) {
+    test(`resume 이 받지 않는 ${label}는 처음부터 같은 Task 에 새로 띄우는 명령과 이유를 낸다`, async (t) => {
+      const { found, repo } = await restart(t, agent, shown)
+      assert.equal(found.length, 1)
+      assert.equal(found[0].commands.length, 1)
+      assert.ok(found[0].commands[0].endsWith(` worker launch --spec ${join(repo, ".orch", "specs", "feat.md")} --repo ${repo} --task task_r --run run_a`), found[0].commands[0])
+      assert.match(found[0].note ?? "", new RegExp(`resume 은 이 worker 를 받지 않는다\\(${why}\\).*"재개" 절`))
+    })
+  }
+
+  test("지시서를 하나로 정하지 못하면 자리만 남긴다", async (t) => {
+    const { found } = await restart(t, "grok", { agentTerminalHandle: "term_gone", startOptions: { agent: "grok" } }, ["a.md", "b.md"])
+    assert.match(found[0].commands[0], / --spec '<지시서 경로>' /)
+  })
+
+  for (const [label, shown] of [
+    ["claude, codex worker", { agentTerminalHandle: "term_gone", startOptions: { agent: "codex" } }],
+    ["worker-show 를 읽지 못한 worker", null],
+  ] as const) {
+    test(`${label}에는 resume 명령을 낸다`, async (t) => {
+      const { found } = await restart(t, "codex", shown)
+      assert.match(found[0].commands[0], / worker resume --dispatch ctx_f$/)
+      assert.equal(found[0].note, undefined)
     })
   }
 })

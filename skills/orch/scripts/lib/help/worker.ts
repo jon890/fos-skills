@@ -17,11 +17,11 @@ const WATCH: [string, string] = ["--watch", "시작을 지켜볼 초"]
 
 // `orch worker --help` 의 동작 목록 뒤에 붙는 글. 명령 여럿을 이어서 쓰는 순서다
 export const WORKER_GUIDE = `띄운 결과
-  LAUNCH-EFFECTIVE 가 실제 모델이다. candidateOverride 는 한도 등으로 바꾼 이유, generation 은 새 세대나 계정이 받는 세대로 바꾼 기록이다. service tier 가 priority 면 사용량이 는다.
+  LAUNCH-EFFECTIVE 가 실제 모델이다. candidateOverride 는 한도 등으로 바꾼 이유, generation 은 세대를 바꾼 기록이다. service tier 가 priority 면 사용량이 는다.
 끊긴 worker 다시 띄우기
   1. 끊겼으면 resume, 한도로 멈췄으면 relaunch 가 먼저다. relaunch 전에도 2, 3 을 하고, 4 와 5 는 relaunch 가 대신한다.
   2. 워크트리의 git log 와 git status 로 남은 커밋과 변경을 본다. 변경은 버리지 않는다.
-  3. 지시서에 「재개」 절을 더한다. 끝난 커밋, 남은 변경, 다음 할 일, 앞 worker 의 회신과 사용자 결정을 옮겨 적는다. 새 worker 는 앞 대화를 모른다. 임시 폴더를 가리키지 않는다.
+  3. 지시서에 「재개」 절을 더한다. 끝난 커밋, 남은 변경, 다음 할 일, 앞 worker 의 회신, 사용자 결정, 답 없는 질문의 번호를 옮겨 적는다. 새 worker 는 앞 대화를 모른다. 임시 폴더를 가리키지 않는다.
   4. \`orca orchestration task-list --run <Run> --json\` 의 Task 상태로 고른다. launch 에는 --spec 을 함께 주고, 커밋 안 된 변경을 이어받으면 --dirty-ack <이유> 도 준다.
      ready: launch --task <Task>
      failed, blocked: launch --task <Task> --retry-of <마지막 dispatch>
@@ -132,7 +132,7 @@ export const ASK: HelpDoc = {
 export const ADOPT: HelpDoc = {
   command: "orch worker adopt",
   purpose:
-    "이전 세션에서 떨어진 worker 터미널을 찾는다. 목록을 검토한 뒤 이어받을 것만 --apply 한다. LIMITED(한도로 멈춤)와 RESTART(재부팅으로 끊김)는 아래 줄의 명령을 부른다. 사용자가 이미 계정을 바꿨으면 LIMITED 도 orch worker resume 으로 이어 간다.",
+    "이전 세션에서 떨어진 worker 터미널을 찾는다. 목록을 검토한 뒤 이어받을 것만 --apply 한다. LIMITED(한도로 멈춤)와 RESTART(재부팅으로 끊김)는 아래 줄의 명령을 부른다. RESTART 의 명령이 launch 면 resume 이 받지 않는 worker 다. 먼저 지시서에 「재개」 절을 쓴다(orch worker --help). 사용자가 이미 계정을 바꿨으면 LIMITED 도 orch worker resume 으로 이어 간다. claude, codex 만 된다.",
   args: "[--apply <터미널> [--spec <지시서>]] [옵션]",
   options: [
     ["--apply", "이 Run 에 연결할 터미널. 원래 허락 범위와 막힌 결정을 먼저 본다"],
