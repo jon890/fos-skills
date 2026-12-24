@@ -11,6 +11,9 @@
 // 이 도우미는 부를 함수를 받고 자식 실행을 막는다. 테스트가 main 앞뒤로 GitHub 메모리 모델 같은 감싸기를 직접 둘 때 쓴다.
 // 호출은 하나씩 돈다. 앞 호출이 끝나기 전에 부르면 끝날 때까지 기다린다. 환경과 출력을 프로세스 전체에서 바꾸기 때문이다.
 
+// 이 파일을 불러오면 실행한 셸의 Orca, orch 변수를 지운다(clearSessionEnv). 실행기(scripts/run-tests.ts 의 testEnv)를 거치지 않고
+// Orca 터미널에서 `node --test <파일>` 로 돌려도 CI 와 같은 결과가 나온다. 이 값이 필요한 테스트는 스스로 넣는다.
+//
 // lib/proc 를 거치지 않는 실행도 막는다.
 //   git 을 직접 띄우는 가벼운 모듈(modules/kit/git-exec.ts 의 gitExec, 보드 위치를 찾는 gitTop)은 테스트가 withGitExec 로 따로 주지 않았으면
 //   run 과 같은 runner 로 보낸다. argv 는 ['git', ...인자] 이고, 답하지 않으면 거절로 spawned 에 남는다
@@ -39,6 +42,15 @@ export type InProcessOptions = {
   // node --test 는 테스트 결과를 자식의 stdout 으로 보내므로, 오래 가로채면 그동안의 결과 보고가 사라진다
   passOutput?: boolean
 }
+
+// scripts/run-tests.ts 의 SESSION_ENV 와 같은 목록이다. 실행기를 통째로 불러오지 않으려고 따로 두고, in-process.spec.ts 가 두 결과를 대조한다
+const SESSION_ENV = /^(ORCA|ORCA_.*|ORCH_.*|HEAVY_LOCAL)$/
+export function clearSessionEnv(env: NodeJS.ProcessEnv): void {
+  for (const key of Object.keys(env)) if (SESSION_ENV.test(key)) delete env[key]
+  env.ORCH_DASHBOARD_REPOS = ""
+}
+// 정적 import 는 테스트 본문보다 먼저 돌므로 테스트가 스스로 넣은 값은 지우지 않는다
+clearSessionEnv(process.env)
 
 const exited = Symbol("in-process-exit")
 let queue: Promise<unknown> = Promise.resolve()
