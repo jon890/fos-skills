@@ -480,6 +480,76 @@ describe("gh-review-post", () => {
     assert.equal(done.stderr, "경고: 인라인 1건을 등록했지만 줄에 붙은 것은 0건입니다. 줄이 diff 에 없을 수 있습니다.\n")
   })
 
+  describe("--reviewed-commit", () => {
+    const REVIEWED = "a".repeat(40)
+    const PUSHED = "b".repeat(40)
+    const headRule = (sha: string): Rule => ({ match: ["repos/o/r/pulls/5 ", ".head.sha"], stdout: `${sha}\n` })
+    const modes = (s: ReturnType<typeof setup>) => {
+      const body = s.write("body.md", REVIEW)
+      const summary = s.write("summary.md", SUMMARY)
+      return [
+        ["o/r", "5", "a/b.ts", "12", body, "낱말A"],
+        ["--summary", "o/r", "5", summary, "낱말S"],
+        ["--batch", "o/r", "5", summary, "낱말S", "--", `a/b.ts:12:${body}`],
+      ]
+    }
+
+    test("리뷰하는 동안 새 커밋이 올라왔으면 등록하지 않고 1", (t) => {
+      const s = setup(t)
+      s.setRules([headRule(PUSHED), { match: ["reviews", "POST"], stdout: posted() }, { match: ["--paginate", "--jq"], stdout: verifyLine }])
+      for (const args of modes(s)) {
+        for (const env of [{}, { DRY_RUN: "1" }]) {
+          const done = post(s, ["--human-reviewed", "--reviewed-commit", REVIEWED, ...args], env)
+          assert.equal(done.code, 1, done.stdout)
+          assert.match(done.stderr, new RegExp(`${REVIEWED}[^]*${PUSHED}[^]*등록하지 않았습니다`))
+        }
+      }
+      assert.ok(s.calls().every((call) => call.input === null))
+    })
+
+    test("head 가 그대로면 리뷰한 커밋에 묶어 등록한다", (t) => {
+      const s = setup(t)
+      s.setRules([headRule(REVIEWED), { match: ["reviews", "POST"], stdout: posted() }, { match: ["--paginate", "--jq"], stdout: verifyLine }])
+      for (const args of modes(s)) {
+        const done = post(s, ["--reviewed-commit", REVIEWED.toUpperCase(), "--human-reviewed", ...args])
+        assert.equal(done.code, 0, done.stderr)
+      }
+      const payloads = s.calls().flatMap((call) => (call.input === null ? [] : [JSON.parse(call.input)]))
+      assert.deepEqual(
+        payloads.map((payload) => payload.commit_id),
+        [REVIEWED, REVIEWED, REVIEWED],
+      )
+    })
+
+    test("head 를 읽지 못하면 등록하지 않는다", (t) => {
+      const s = setup(t)
+      for (const [rule, code] of [
+        [{ ...headRule(""), code: 4 }, 4],
+        [headRule(""), 1],
+      ] as const) {
+        s.setRules([rule])
+        assert.equal(post(s, ["--reviewed-commit", REVIEWED, ...modes(s)[0]]).code, code)
+      }
+      assert.ok(s.calls().every((call) => call.input === null))
+    })
+
+    test("SHA 가 40자리가 아니거나 답글과 수정 모드에 주면 조회 전에 1", (t) => {
+      const s = setup(t)
+      const body = s.write("body.md", REVIEW)
+      for (const args of [
+        ["--reviewed-commit", "abc1234", "o/r", "5", "a/b.ts", "12", body, "낱말A"],
+        ["--reviewed-commit"],
+        ["--reviewed-commit", REVIEWED, "--reply", "o/r", "5", "9", body, "낱말A"],
+        ["--reviewed-commit", REVIEWED, "--edit", "o/r", "5", "9", body, "낱말A"],
+      ]) {
+        const done = post(s, args)
+        assert.equal(done.code, 1, args.join(" "))
+        assert.match(done.stderr, /--reviewed-commit/)
+      }
+      assert.deepEqual(s.calls(), [])
+    })
+  })
+
   test("요약 등록", (t) => {
     const s = setup(t)
     s.setRules([{ match: ["reviews", "POST"], stdout: posted() }])
