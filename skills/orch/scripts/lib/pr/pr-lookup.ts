@@ -64,11 +64,13 @@ export class PrLookup {
     return this.target
   }
 
-  // GH_REPO 가 있으면 pr view 와 pr list 는 그 저장소를 보고 repo view 는 무시한다. 묶음도 같은 저장소를 읽는다. 꼴은 [호스트/]주인/이름이나 주소다
+  // GH_REPO 가 있으면 pr view 와 pr list 는 그 저장소를 보고 repo view 는 무시한다. 묶음도 같은 저장소를 읽는다.
+  // gh 와 같은 저장소로 읽는 것이 확실한 `호스트/주인/이름` 과, GH_HOST 가 있는 `주인/이름` 만 묶는다. GH_HOST 가 없으면 gh 는 로그인한 호스트를 고르고,
+  // 주소나 `www.` 가 붙은 값은 gh 가 다듬어 읽는다. 그런 값은 null 이고 하나씩 읽는다
   private givenRepo(): { host: string; slug: string } | null {
-    const given = process.env.GH_REPO
-    if (!given) return null
-    return apiTarget(given.split("/").length === 2 ? `${process.env.GH_HOST || "github.com"}/${given}` : given)
+    const given = process.env.GH_REPO ?? ""
+    const full = given.split("/").length === 2 && process.env.GH_HOST ? `${process.env.GH_HOST}/${given}` : given
+    return /^(?!www\.)[\w.-]+\/[\w.-]+\/[\w.-]+$/i.test(full) && !/\.git$/i.test(full) ? apiTarget(full) : null
   }
 
   private viewedRepo(): { host: string; slug: string } | null {

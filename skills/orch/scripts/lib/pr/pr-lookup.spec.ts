@@ -38,9 +38,12 @@ test("GH_REPO 가 있으면 기준 저장소를 묻지 않고 GH_REPO 의 저장
     return { states: [...states], calls: memory.calls.map(({ method, args }) => [method, args[0]]) }
   }
   const read = (host: string, slug: string) => ({ states: [[41, "MERGED"]], calls: [["pulls.byNumbers", { host, slug }]] })
-  assert.deepEqual(targets("other/repo"), read("github.com", "other/repo"))
   assert.deepEqual(targets("github.example/other/repo"), read("github.example", "other/repo"))
-  assert.deepEqual(targets("repo"), { states: [], calls: [] }, "읽지 못하는 꼴이면 기준 저장소로 바꿔 읽지 않는다")
+  // gh 가 어느 저장소로 읽을지 확실하지 않으면 묶지 않고, 기준 저장소로 바꿔 읽지도 않는다
+  const unsure = ["other/repo", "repo", "www.github.com/other/repo", "https://github.com/other/repo", "git@github.com:other/repo.git", "github.com/other/repo.git", "github.com:443/other/repo"]
+  for (const given of unsure) assert.deepEqual(targets(given), { states: [], calls: [] }, given)
+  process.env.GH_HOST = "ghe.example"
+  assert.deepEqual(targets("other/repo"), read("ghe.example", "other/repo"))
 })
 
 test("실패한 묶음 조회의 출력을 읽지 못하면 아무 상태도 담지 않고 다시 묻지 않는다", () => {
