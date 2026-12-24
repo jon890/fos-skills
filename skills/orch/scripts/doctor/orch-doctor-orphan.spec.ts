@@ -20,10 +20,10 @@ beforeEach(() => {
   fx.answers.set(join(fx.bin, "docker"), () => ({ code: 0, stdout: "", stderr: "", timedOut: false }))
 })
 
-// worker 가 없는 가짜 orca 로 부른다
-function lines(now = Date.now()): string {
+// 주어진 worker 만 내는 가짜 orca 로 부른다
+function lines(now = Date.now(), workers: unknown[] = []): string {
   const file = join(fx.tmp, "doctor-orca")
-  writeFileSync(file, "#!/usr/bin/env node\nconsole.log(JSON.stringify({ ok: true, result: { workers: [], page: { nextCursor: null } } }))\n")
+  writeFileSync(file, "#!/usr/bin/env node\nconsole.log(" + JSON.stringify(JSON.stringify({ ok: true, result: { workers, page: { nextCursor: null } } })) + ")\n")
   chmodSync(file, 0o755)
   const old = process.env.ORCA
   process.env.ORCA = file
@@ -82,5 +82,22 @@ describe("doctor 의 ORPHAN-KEPT", () => {
     const text = lines()
     has(text, "ORPHAN-KEPT 확인 불가")
     has(text, broken)
+  })
+
+  test("남김 표시한 끊긴 worker 는 지우라고 안내하지 않는다", async () => {
+    const path = worktree("lost-held")
+    const lost = [
+      {
+        dispatchId: "ctx_lost",
+        dispatchStatus: "failed",
+        workerState: "abandoned",
+        runId: "run_x",
+        resource: { worktreeId: `x::${path}`, ownershipState: "released", releaseState: "released", releaseCompletedAt: "2026-11-20 07:07:47" },
+        projection: { stage: { detail: "terminal_missing" } },
+      },
+    ]
+    has(lines(Date.now(), lost), `KEPT-LOST ${path} ctx_lost`)
+    world.locks.set(path, "보관")
+    lacks(lines(Date.now(), lost), "KEPT-LOST")
   })
 })

@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { withCleanupGitHub } from "../../../tests/fixtures/cleanup-github.ts"
@@ -257,6 +257,16 @@ describe("주인 없는 대상의 수집", () => {
     assert.equal(await kind("branch-merged"), "delete", await reasons("branch-merged"))
     assert.equal(await kind("branch-ahead"), "notify", await reasons("branch-ahead"))
     assert.equal((await of("branch-ahead")).ahead, 1)
+  })
+
+  test("rebase 중인 브랜치는 지울 대상이 아니다", async () => {
+    const path = merged("rebasing")
+    git("-C", path, "checkout", "-q", "--detach")
+    const head = git("-C", path, "rev-parse", "--path-format=absolute", "--git-path", "rebase-merge/head-name")
+    mkdirSync(dirname(head), { recursive: true })
+    writeFileSync(head, "refs/heads/rebasing\n")
+    assert.equal(await kind("rebasing"), "keep", await reasons("rebasing"))
+    assert.match(await reasons("rebasing"), /rebase 중/)
   })
 
   test("기준과 release 브랜치, 열린 PR 의 base 는 대상이 아니다", async () => {
