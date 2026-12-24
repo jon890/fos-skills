@@ -1193,12 +1193,14 @@ const verificationCarryOver: Form<VerificationCarryOver | null> = (raw) => {
   if (paths === null) return fail("비지 않은 glob 문자열이나 그 목록이어야 한다", "reverify_paths")
   // 저장소 최상위에서 시작하지 않는 경로는 어떤 파일과도 맞지 않아 지키려던 경로를 조용히 놓친다
   if (paths.some((glob) => /^(?:\/|\.\.?\/)/.test(glob))) return fail("저장소 최상위 기준 경로여야 한다. 앞의 /, ./, ../ 를 뗀다", "reverify_paths")
+  if (paths.some((glob) => glob !== glob.trim() || glob.startsWith("!") || /\/\/|[{}]/.test(glob)))
+    return fail("앞뒤 공백, 앞의 !, 이어진 //, 중괄호는 쓸 수 없다. 쓸 수 있는 glob 은 **, *, ? 이고 여러 경로는 목록으로 나눠 적는다", "reverify_paths")
   const labels = raw.reverify_labels === undefined ? [] : listOf(raw.reverify_labels)
   if (labels === null) return fail("비지 않은 라벨 이름이나 그 목록이어야 한다", "reverify_labels")
   if (!raw.enabled) return ok(null)
   if (paths.length === 0) return fail("켤 때는 다시 검증할 로그인, 결제, 권한 경로를 적어야 한다", "reverify_paths")
   // 폴더 이름만 적어도 그 아래 파일이 모두 맞는다
-  return ok({ paths: paths.map((glob) => new RegExp(`^${globPart(glob.replace(/\/+$/, ""))}(?:/.*)?$`)), labels: labels.map((label) => label.toLowerCase()) })
+  return ok({ paths: paths.map((glob) => new RegExp(`^${globPart(glob.replace(/\/+$/, ""))}(?:/.*)?$`, "s")), labels: labels.map((label) => label.toLowerCase()) })
 }
 
 const REFRESH = "refresh"

@@ -34,6 +34,11 @@ for (const [name, value, at] of [
   ["빈 경로", { enabled: true, reverify_paths: [""] }, "reverify_paths"],
   ["/ 로 시작하는 경로", { enabled: true, reverify_paths: ["/src/auth/**"] }, "reverify_paths"],
   ["./ 로 시작하는 경로", { enabled: true, reverify_paths: "./src/auth/**" }, "reverify_paths"],
+  ["공백만 있는 경로", { enabled: true, reverify_paths: "   " }, "reverify_paths"],
+  ["앞에 공백이 든 경로", { enabled: true, reverify_paths: ["a/**", " src/auth"] }, "reverify_paths"],
+  ["중괄호로 묶은 경로", { enabled: true, reverify_paths: "src/{auth,pay}/**" }, "reverify_paths"],
+  ["! 로 시작하는 경로", { enabled: true, reverify_paths: "!src/auth" }, "reverify_paths"],
+  ["// 가 든 경로", { enabled: true, reverify_paths: "src//auth" }, "reverify_paths"],
   ["빈 라벨 목록", { enabled: true, reverify_paths: "a/**", reverify_labels: [] }, "reverify_labels"],
   ["모르는 하위 키", { enabled: true, reverify_paths: "a/**", paths: "b/**" }, "verification_carry_over.paths"],
 ] as const) {
@@ -49,6 +54,7 @@ test("경로는 문자열 하나나 목록으로 적고 라벨은 대소문자�
   assert.equal(matches("src/auth/**", "src/auth/login.ts"), true)
   assert.equal(matches(["src/pay/**", "**/permission*.ts"], "app/core/permissions.ts"), true)
   assert.equal(matches(["src/pay/**"], "src/payment.ts"), false)
+  assert.equal(matches("src/auth/**", "src/auth/줄\n바꿈.ts"), true)
   assert.deepEqual(read({ enabled: true, reverify_paths: "a/**", reverify_labels: "Security" })!.labels, ["security"])
 })
 

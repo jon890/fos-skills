@@ -255,6 +255,7 @@ work-board 의 `ciPassed` 는 이번에 바꾸지 않는다(스펙 DECISION9).
 | `queue.allow_no_checks` | bool | false | true 면 지금 HEAD 에 CI 체크가 하나도 없는 PR 을 체크 통과로 본다. CI 가 없는 저장소가 켠다(REQ4) |
 | `queue.block_skipped_required` | bool | false | true 면 필수 체크가 SKIPPED 로 끝났을 때 막는다. 경로에 따라 필수 체크를 건너뛰게 짠 저장소가 갑자기 막히지 않게 기본은 통과다(요청 141) |
 | `queue.required_rules` | `{ when: { label?, paths? }, require }` 목록 | 없음 | `when` 이 맞으면 `require` 의 체크를 필수로 더한다. `label` 은 PR 에 그 라벨이 있다, `paths` 는 바뀐 파일 가운데 glob 에 맞는 것이 하나라도 있다는 뜻이다. 둘 다 적으면 둘 다 맞아야 한다. `paths` 와 `require` 는 문자열이나 그 목록이다. glob 문법은 `queue.integration_tests` 의 `paths` 와 같고 `<모듈>` 은 쓰지 않는다(요청 141) |
+| `queue.verification_carry_over` | `{ enabled, reverify_paths, reverify_labels? }` | 없음 | 켜면 기준 브랜치가 PR 과 같은 파일을 바꿔도 정한 조건을 모두 만족할 때 앞 독립 검증의 통과를 이어 쓴다. 조건은 [독립 검증 설계](../verify-before-merge/design.md#앞-통과를-이어-쓰는-판정)가 갖는다 |
 
 머지 전 검사, 머지 큐, 루프가 모두 설정 파일에서 직접 읽는다. 명령줄 옵션은 만들지 않는다.
 `QUEUE_GATE_KEYS` 는 "머지 전 검사만 읽는 키" 라 여기 넣지 않고, `core/config.ts` 에 세 호출부가 함께 읽는 키 목록을 따로 둔다.
