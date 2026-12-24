@@ -112,12 +112,17 @@ export function remoteHost(origin: string): string | undefined {
   return origin.match(/^\w+:\/\/(?:[^@/]+@)?([^/:]+)/)?.[1] ?? origin.match(/^(?:[^@/:]+@)?([^/:]+):[^/]/)?.[1]
 }
 
+// 다른 조회도 이어서 실패할 까닭(연결 실패, 한도)으로 끝난 결과인가
+function allCallsFail(result: GhResult): boolean {
+  return result.skipped === true || result.rateLimitedUntil !== undefined || ghTransportFailed(result) || rateLimitOutput(`${result.stderr}\n${result.stdout}`) !== null
+}
+
 export function gh(args: string[], opts: GhOptions = {}): GhResult {
   traces.getStore()?.({ args: [...args], opts: { ...opts } })
   const selection = openPrSelection(args)
-  // 체크가 잘린 PR 은 하나씩 다시 읽는다. 목록과 같은 새로움으로 읽되 목록에 준 캐시 열쇠와 TTL 은 넘기지 않는다
+  // 체크가 잘린 PR 은 하나씩 다시 읽는다. 목록에 준 캐시 열쇠와 TTL 은 넘기지 않고 저마다의 캐시를 쓴다
   const complete = (listed: GhResult, viewOpts: GhOptions): GhResult =>
-    selection?.fields.includes("statusCheckRollup") ? completeOpenPrChecks(listed, (args) => ghDirect(args, { ...viewOpts, cacheKey: undefined, ttlSeconds: undefined })) : listed
+    selection?.fields.includes("statusCheckRollup") ? completeOpenPrChecks(listed, (args) => ghDirect(args, { ...viewOpts, cacheKey: undefined, ttlSeconds: undefined }), allCallsFail) : listed
   const use = selection ? openPrSnapshotUse(args, opts, readTtl(args), opts.cache === false ? ghTickStart() : undefined) : null
   if (selection && use) {
     const shared: GhOptions = { ...opts, cache: true, ...(use.kind === "tick" ? { freshSince: use.freshSince } : {}) }

@@ -71,9 +71,13 @@ export function validOpenPrSnapshot(result: RunResult): boolean {
 // gh pr list 는 PR 마다 체크를 이 수까지만 준다. gh pr view 는 끝까지 넘겨 모두 준다(gh 2.89 에서 확인)
 const LISTED_CHECKS = 100
 
-// 체크가 잘렸을 수 있는 행만 pr view 로 다시 읽어 바꾼다. 하나라도 읽지 못하면 잘린 목록 대신 그 실패를 돌려준다.
+// 다시 읽지 못한 PR 의 체크 끝에 두는 행. 빠진 체크를 모르므로 통과로 판정하지 않게 한다. 받은 체크의 실패는 그대로 보인다
+const UNREAD_CHECKS = { __typename: "CheckRun", name: "다시 읽지 못한 체크", status: "IN_PROGRESS", conclusion: "" }
+
+// 체크가 잘렸을 수 있는 행만 pr view 로 다시 읽어 바꾼다. 한 PR 을 읽지 못해도 다른 PR 은 그대로 판정하게 그 행만 진행 중으로 둔다.
+// 이어질 조회도 실패할 결과(stop)면 목록 대신 그 실패를 돌려준다.
 // 다시 읽는 사이 push 되었을 수 있어 headRefOid 도 체크와 같은 응답의 값으로 바꾼다
-export function completeOpenPrChecks<T extends RunResult>(listed: T, view: (args: string[]) => T): T {
+export function completeOpenPrChecks<T extends RunResult>(listed: T, view: (args: string[]) => T, stop: (result: T) => boolean): T {
   if (listed.code !== 0) return listed
   let rows: unknown
   try {
@@ -86,11 +90,10 @@ export function completeOpenPrChecks<T extends RunResult>(listed: T, view: (args
   for (const row of rows) {
     if (!isObject(row) || !Array.isArray(row.statusCheckRollup) || row.statusCheckRollup.length < LISTED_CHECKS) continue
     const viewed = view(["pr", "view", String(row.number), "--json", "statusCheckRollup,headRefOid"])
-    if (viewed.code !== 0) return viewed
-    const facts = viewedChecks(viewed.stdout)
-    if (!facts) return { ...viewed, code: 1, stderr: `PR ${String(row.number)} 의 체크 목록을 다시 읽지 못했다` }
-    row.statusCheckRollup = facts.checks
-    if ("headRefOid" in row) row.headRefOid = facts.head
+    if (viewed.code !== 0 && stop(viewed)) return viewed
+    const facts = viewed.code === 0 ? viewedChecks(viewed.stdout) : null
+    row.statusCheckRollup = facts ? facts.checks : [...row.statusCheckRollup, UNREAD_CHECKS]
+    if (facts && "headRefOid" in row) row.headRefOid = facts.head
     changed = true
   }
   return changed ? { ...listed, stdout: JSON.stringify(rows) + "\n" } : listed

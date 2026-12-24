@@ -11,7 +11,7 @@ import { inProcess } from "../../../tests/helpers/in-process.ts"
 import { openPrSelection, openPrSnapshotArgs, openPrSnapshotUse } from "./gh-open-prs.ts"
 import { entryUsable } from "./gh-budget.ts"
 import { withGhTick } from "./gh-tick.ts"
-import { ghJson } from "./gh.ts"
+import { ciState, ghJson } from "./gh.ts"
 import { PR_FIELDS as LOOP_PR_FIELDS } from "../../loop/steps/prs.ts"
 import type { RunOptions, RunResult, Runner } from "../proc.ts"
 
@@ -24,7 +24,7 @@ const row = (number: number, headRefName: string, baseRefName: string) => ({
 })
 
 // gh 가짜. 받은 인자(gh 뒤)로 출력을 정한다. git 은 mem 이 있으면 그 가짜가, 없으면 저장소 밖으로 답한다
-type Fake = { calls: string[][]; answer: (args: string[]) => string; mem?: MemoryGit }
+type Fake = { calls: string[][]; answer: (args: string[]) => string; mem?: MemoryGit; viewError?: string }
 function runnerOf(fake: Fake) {
   return (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
     if (argv[0] === "git") {
@@ -33,6 +33,7 @@ function runnerOf(fake: Fake) {
     }
     if (argv[0] !== "gh") return refuse(argv, opts)
     fake.calls.push(argv.slice(1))
+    if (fake.viewError && argv[2] === "view") return { code: 1, stdout: "", stderr: fake.viewError, timedOut: false }
     return { code: 0, stdout: fake.answer(argv.slice(1)), stderr: "", timedOut: false }
   }
 }
@@ -222,7 +223,7 @@ test("열린 PR 목록의 체크가 100개에서 잘리면 그 PR 의 체크를 
   }
 })
 
-test("잘리지 않은 체크와 체크를 묻지 않은 조회는 다시 읽지 않고, 다시 읽지 못하면 잘린 체크를 돌려주지 않는다", async (t) => {
+test("잘리지 않은 체크와 체크를 묻지 않은 조회는 다시 읽지 않는다", async (t) => {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), "orch-open-prs-checks-")))
   t.after(() => rmSync(repo, { force: true, recursive: true }))
   const args = ["pr", "list", "--state", "open", "--json", "number,statusCheckRollup"]
@@ -232,6 +233,23 @@ test("잘리지 않은 체크와 체크를 묻지 않은 조회는 다시 읽지
   const unasked = checkServer(101)
   assert.deepEqual(await invoke(unasked, repo, cacheEnv(join(repo, "unasked")), ["pr", "list", "--state", "open", "--json", "number"]), { ok: true, data: [{ number: 2 }, { number: 1 }] })
   assert.deepEqual(unasked.calls, [openPrSnapshotArgs])
-  const broken = checkServer(101, () => "{}")
-  assert.equal(((await invoke(broken, repo, cacheEnv(join(repo, "broken")), args)) as { ok: boolean }).ok, false)
+})
+
+test("체크를 다시 읽지 못한 PR 만 진행 중으로 두고, 연결 실패나 한도면 목록 조회도 실패로 돌려준다", async (t) => {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), "orch-open-prs-checks-")))
+  t.after(() => rmSync(repo, { force: true, recursive: true }))
+  const args = ["pr", "list", "--state", "open", "--json", "number,headRefOid,statusCheckRollup"]
+  const read = async (name: string, fake: Fake) => (await invoke(fake, repo, cacheEnv(join(repo, name)), args)) as { ok: boolean; data: Row[] }
+  for (const [name, fake] of [
+    ["broken", checkServer(101, () => "{}")],
+    ["http", { ...checkServer(101), viewError: "HTTP 502: Bad Gateway (https://api.github.com/graphql)\n" }],
+  ] as const) {
+    const got = await read(name, fake)
+    assert.equal(got.ok, true, name)
+    assert.equal(got.data[0].headRefOid, "old", name)
+    assert.equal(ciState(got.data[0].statusCheckRollup, []).state, "pending", name)
+    assert.deepEqual(got.data[1], { number: 1, headRefOid: "old", statusCheckRollup: [] }, name)
+  }
+  assert.equal((await read("offline", { ...checkServer(101), viewError: "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n" })).ok, false)
+  assert.equal((await read("limit", { ...checkServer(101), viewError: "HTTP 403: API rate limit exceeded\n" })).ok, false)
 })
