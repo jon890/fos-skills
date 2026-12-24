@@ -5,8 +5,9 @@
 import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { describe, test } from "node:test"
-import { formatRelay } from "../core/relay.ts"
+import { bodyHash, formatRelay } from "../core/relay.ts"
 import { formatAddress, formatMessage, formatReturnFailed, readNoticed, readRecords, readSeen, writeRecord, type HandoffRecord } from "../lib/distribution/handoff-records.ts"
+import { readRelays } from "../lib/distribution/relay-records.ts"
 import { claimMarker, issuesState, ISSUE, KEY } from "../../tests/helpers/claims-data.ts"
 import { A, B, asMac, byEnvironment, handoff, ok, peerConfig, world, type World } from "../../tests/helpers/handoff-world.ts"
 
@@ -137,6 +138,18 @@ describe("확인을 마친 뒤 갈래마다 보는 조건", () => {
       then: "끝냄",
     },
     {
+      name: "인계 요청: 이 맥이 보낸 인계면 끝낸다",
+      mail: formatMessage({ kind: "request", id: ID, issue: ISSUE, branch: "", commit: "", ...route, summary: "요약" }),
+      why: `인계 ${ID} 는 이 맥이 보낸 인계다`,
+      then: "끝냄",
+    },
+    {
+      name: "인계 요청: 이슈 주소가 틀리면 끝낸다",
+      mail: formatMessage({ kind: "request", id: "ho-20261224000000-wxyz", issue: "이슈-7", branch: "", commit: "", ...route, summary: "요약" }),
+      why: "이슈 주소가 틀렸다: 이슈-7",
+      then: "끝냄",
+    },
+    {
       name: "인계 요청: 받는 맥이 이 맥이 아니면 보류한다",
       mail: formatMessage({ kind: "request", id: "ho-20261224000000-wxyz", issue: ISSUE, branch: "", commit: "", from: B.id, to: "env-z", summary: "요약" }),
       why: "받는 맥(env-z)이 이 맥(env-a)이 아니다",
@@ -172,6 +185,12 @@ describe("확인을 마친 뒤 갈래마다 보는 조건", () => {
     assert.equal(lines[1], "HANDOFF-SYNC 2")
     assert.equal(peerConfig(w.a).peer?.coordinator, B.coordinator, "주소는 그대로다")
     assert.deepEqual((await marks(w)).seen, ["msg_1", "msg_2"])
+  })
+
+  test("주소 변경: 보류한 적이 없으면 그 상대가 옛 터미널에서 보낸 메시지가 뒤에 있어도 주소를 바꾼다", async () => {
+    const w = await sentWorld()
+    deliver(w, KINDS["주소 변경"], KINDS["되돌림 실패"])
+    assert.equal((await sync(w))[0], "HANDOFF-ADDRESS env-b term_bbbb term_b_new")
   })
 
   test("주소 변경: 보류한 뒤 그 상대의 다른 메시지가 없으면 설정을 고친 다음 주소를 바꾼다", async () => {
@@ -213,6 +232,14 @@ describe("받은편지함을 도는 순서와 처리 도중의 오류", () => {
     assert.deepEqual(await sync(w, "--relay-only"), ["HANDOFF-SKIP msg_4 질문 전달 메시지의 꼴이 틀렸다", "HANDOFF-SYNC 1"])
     assert.deepEqual(await marks(w), { seen: ["msg_4"], noticed: [] })
     assert.equal((await sync(w)).at(-1), "HANDOFF-SYNC 3")
+  })
+
+  test("--relay-only 로 받은 질문은 GitHub 에서 이슈 제목을 읽지 않는다", async () => {
+    const w = await sentWorld()
+    const body = "결정: 캐시 만료 시간"
+    deliver(w, formatRelay({ type: "question", id: QUESTION, rev: 1, handoff: ID, issue: ISSUE, ...route, kind: "decision", hash: bodyHash(body), body }))
+    assert.deepEqual(await sync(w, "--relay-only"), [`RELAY-QUESTION ${QUESTION} mac-b ${ISSUE}`, "HANDOFF-SYNC 1"])
+    assert.equal(await asMac(w, w.a, () => readRelays(w.a.repo)[0].title), "이슈 #7")
   })
 
   test("이번에 받은 인계를 맡지 못했으면 메시지 없이 이어 가는 단계에서 같은 인계를 또 처리하지 않는다", async () => {
