@@ -107,7 +107,7 @@ export function withField(candidate: Candidate, field: Field, value: string): st
 
 export type Scan = {
   candidates: Candidate[]
-  // 머리를 읽지 못한 `.md`
+  // 파일이나 머리를 읽지 못한 `.md`
   broken: string[]
   // 옛 표 파일. 없으면 null
   legacy: string | null
@@ -134,7 +134,15 @@ export function scan(dir: string): Scan {
       out.legacy = file
       continue
     }
-    const found = parse(readFileSync(file, "utf8"), file, name.slice(0, -3))
+    let text: string
+    try {
+      text = readFileSync(file, "utf8")
+    } catch {
+      // 파일 하나를 읽지 못해도 나머지 후보는 읽는다
+      out.broken.push(file)
+      continue
+    }
+    const found = parse(text, file, name.slice(0, -3))
     if (found && found.values["주제"]) out.candidates.push(found)
     else out.broken.push(file)
   }
