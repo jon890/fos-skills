@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { basename } from "node:path"
-import { afterEach, beforeEach } from "node:test"
+import { afterEach, beforeEach, mock } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
@@ -662,7 +662,7 @@ test("시작한 지 10분이 지나도 브랜치도 PR 도 없으면 클라우�
   assert.equal(resent.length, 1, "간격이 지나기 전에는 다시 보내지 않는다")
   const [{ argv, opts }] = resent
   assert.deepEqual([argv[1], argv.slice(3)], ["-p", ["--cloud", "session_fake01"]])
-  assert.match(argv[2], /아직 일을 시작하지 않았으면[\s\S]*이미 하고 있거나 끝냈으면 하던 대로 계속하고/)
+  assert.match(argv[2], /^PR 을 이미 열었거나 일을 끝냈으면 아무것도 하지 않는다[\s\S]*아직 일을 시작하지 않았으면[\s\S]*일하는 중이면 하던 대로 계속하고/)
   assert.deepEqual([opts.cwd, opts.env?.CLAUDE_CONFIG_DIR?.startsWith(world.root)], [cloudClone("octo/app"), true])
   assert.ok("ANTHROPIC_API_KEY" in opts.env! && opts.env.ANTHROPIC_API_KEY === undefined, "별도 인증을 넘기지 않는다")
   assert.ok(opts.timeoutMs! <= 30_000 && opts.killSignal === "SIGKILL", "틱을 붙잡지 않는다")
@@ -790,6 +790,10 @@ test("기한 알림은 원격 브랜치가 있는지, 없는지, 확인하지 �
   assert.match(await body(), /원격에 브랜치 feat\/a 가 있다/)
   pushed = null
   assert.match(await body(), /있는지 이번 틱에 확인하지 못했다/)
+  edit((row) => void (row.startSeenAt = Date.now() - 50 * MINUTE))
+  assert.match(await body(), /확인하지 못했다\. 앞서 한 번 올라온 것은 확인했다/)
+  pushed = []
+  assert.match(await body(), /원격에 브랜치 feat\/a 가 한 번 올라왔지만 지금은 없다/)
 })
 
 test("기한이 지난 뒤에도 남은 시도를 하고, 기한 알림에 시도한 횟수를 적는다", async () => {
@@ -797,4 +801,92 @@ test("기한이 지난 뒤에도 남은 시도를 하고, 기한 알림에 시�
   await run()
   assert.match(sent[0].body, /다시 시도한 횟수 1, 마지막 시도: 글을 보냈다/)
   assert.deepEqual([kinds(), resent.length, record().state, record().retry?.count], [["CLOUD-OVERDUE"], 1, "overdue", 2])
+})
+
+test("옛 원격 ref 가 남았는데 fetch 가 실패한 틱은 시작했다고 적지 않고, 받은 다음 틱에 글을 보낸다", async () => {
+  seedSignal(1)
+  pushed = ["feat/a"]
+  remote = null
+  await run()
+  assert.deepEqual([record().startSeenAt, fetches.length], [undefined, 1], "정리가 도는 틱도 직접 받는다")
+  edit((row) => void (row.launchedAt = Date.now() - 61 * MINUTE))
+  await run()
+  assert.match(sent.at(-1)!.body, /있는지 이번 틱에 확인하지 못했다/)
+  assert.deepEqual([record().startSeenAt, resent.length], [undefined, 0])
+  remote = []
+  pushed = []
+  await run()
+  assert.equal(resent.length, 1)
+})
+
+test("3번을 다 쓴 작업도 옛 작업도 fetch 가 실패한 틱에는 브랜치가 없다고 알리지 않는다", async () => {
+  seedSignal(45, { retry: { count: 3, at: Date.now() - 11 * MINUTE, result: "글을 보냈다" } })
+  editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("b", world.repo, { state: "running", launchedAt: Date.now() - 45 * MINUTE, notified: { start: true } })))
+  const quiet = () => kinds().filter((kind) => kind === "CLOUD-QUIET").length
+  remote = null
+  await run()
+  assert.equal(quiet(), 0)
+  remote = []
+  await run()
+  assert.equal(quiet(), 2)
+})
+
+test("루프가 멈춘 사이 PR 이 닫혔거나 번호 없이 머지됐으면 글을 보내지 않고 그 PR 로 끝낸다", async () => {
+  for (const state of ["CLOSED", "MERGED"]) {
+    editCloudRecords(world.repo, (rows) => void rows.splice(0))
+    seedSignal(20)
+    prs = [pr(3, { state, statusCheckRollup: [check("SUCCESS")] })]
+    await run()
+    assert.deepEqual([resent.length, record().state, record().pr, record().retry], [0, "ended", 3, undefined], state)
+  }
+})
+
+test("닫힌 PR 까지 든 목록을 읽지 못하면 글을 보내지 않고, 시도로 세지 않는다", async () => {
+  seedSignal(20)
+  prs = [pr(3, { state: "CLOSED", url: "깨진 주소" })]
+  const state = await run()
+  assert.match(String(state.errors["cloud-notices@run_a"]), /닫힌 PR 까지 든 목록을 읽지 못해/)
+  assert.deepEqual([resent.length, record().state, record().retry], [0, "running", undefined])
+  prs = []
+  await run()
+  assert.equal(resent.length, 1)
+})
+
+test("오래 기다린 작업의 PR 이 닫혀 있으면 같은 틱에 다음 작업에 보낸다", async () => {
+  seedSignal(30)
+  editCloudRecords(
+    world.repo,
+    (rows) =>
+      void rows.push(cloudRow("b", world.repo, { state: "running", startSignal: true, launchedAt: Date.now() - 20 * MINUTE, url: "https://claude.ai/code/session_b", notified: { start: true } })),
+  )
+  prs = [pr(3, { state: "CLOSED", statusCheckRollup: [check("SUCCESS")] })]
+  await run()
+  assert.deepEqual([record().state, resent.map(({ argv }) => argv.at(-1))], ["ended", ["session_b"]])
+})
+
+test("명령의 오류에 든 세션 id 와 메일 주소를 가려 적는다", async () => {
+  seedSignal(20)
+  resendReply = { code: 1, stdout: "", stderr: "Error: session_fake01 is not owned by someone@example.com", timedOut: false }
+  await run()
+  assert.equal(record().retry!.result, "보내지 못했다(종료 코드 1): Error: <세션 id> is not owned by <메일 주소>")
+})
+
+test("계정을 확인한 시간을 빼고 남은 시간만 명령에 준다", async () => {
+  seedSignal(20)
+  const now = Date.now
+  const answers = world.extra!
+  let clock: { mock: { restore(): void } } | undefined
+  world.extra = (argv, opts) => {
+    if (basename(argv[0]) === "orca" && argv[1] === "account") {
+      assert.ok(argv.includes("--agent") && opts.timeoutMs! <= 10_000, "한도까지 읽지 않는다")
+      clock = mock.method(Date, "now", () => now() + 10_000)
+    }
+    return answers(argv, opts)
+  }
+  try {
+    await run()
+  } finally {
+    clock?.mock.restore()
+  }
+  assert.ok(clock && resent[0].opts.timeoutMs! <= 20_000)
 })

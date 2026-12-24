@@ -4,14 +4,14 @@
 //     CLOUD-CI-WAIT                       PR 을 찾은 지 CI_WAIT_MS 가 지났는데 첫 CI 가 계속 대기 중이다(워크플로 승인 대기, 필수 체크 누락, 체크 없음). 한 번이다.
 //                                         그 뒤 CI 가 끝나면 CLOUD-PR-CI 도 보낸다. 필수 체크 규칙을 읽지 못한 틱은 판단하지 않는다
 //     CLOUD-QUIET                         시작한 지 QUIET_MS 가 지났는데 원격에 지시서의 브랜치도 PR 도 없다. 한 번이고, 멈췄다고 단정하지 않는다.
-//                                         브랜치는 이 컴퓨터가 받아 둔 ref 로 본다. 빠른 틱은 아래의 기준 브랜치 fetch 한 번에 브랜치를 함께 받고,
-//                                         정리를 도는 틱은 정리가 받은 것을 쓴다. PR 목록이나 fetch, ref 를 읽지 못한 틱은 알리지 않고 다음 틱이 다시 본다
+//                                         브랜치를 볼 작업이 있으면 어느 틱이든 기준 브랜치와 함께 직접 fetch 한다. 정리의 fetch 는 실패했는지 알 수 없어,
+//                                         그 ref 를 믿으면 지워진 브랜치를 시작한 것으로 적는다. PR 목록이나 fetch, ref 를 읽지 못한 틱은 알리지 않고 다음 틱이 다시 본다
 //                                         첫 지시로 브랜치를 먼저 push 하게 한 작업(기록의 startSignal)은 30분을 보지 않는다. 아래의 다시 시도를 다 쓴 뒤에도 브랜치가 없을 때 보낸다
 //     CLOUD-OVERDUE                       기한(머신 설정 cloud.deadline_min) 안에 PR 이 없다. 보내기 전에 닫힌 PR 까지 든 목록을 한 번 읽어 틱 사이에 열리고 머지된 PR 을 찾는다.
 //                                         그때만 GitHub 를 더 부른다
 //     다시 시도(알리지 않는다)            startSignal 이 있는 작업은 시작한 지 10분 뒤에도 원격에 브랜치도 PR 도 없으면 세션에 글을 보낸다(lib/cloud/resend.ts).
 //                                         간격과 횟수는 lib/cloud/confirm.ts 가 정한다. 한 틱에 한 세션만 보내고, PR 목록이나 브랜치를 확인하지 못한 틱은 보내지 않는다.
-//                                         보낼 때가 된 작업이 있으면 정리를 도는 틱도 직접 fetch 한다. 정리의 fetch 가 실패했는지 알 수 없기 때문이다
+//                                         보내기 직전에 닫힌 PR 까지 든 목록을 새로 읽는다. 머지하지 않고 닫았거나 제목에 번호가 없이 머지한 PR 은 아래의 머지 근거에 없다
 //     PR 을 모르는 작업은 기한 전에도, 시작한 뒤 머지했고 열린 목록에서 본 적 없는 PR 이 이 컴퓨터의 근거(lib/cloud/merged.ts)에 있으면
 //                                         같은 목록을 한 번 읽어 틱 사이에 열리고 머지된 PR 을 바로 끝낸다. 대조한 번호는 다시 조회하지 않고,
 //                                         목록을 읽지 못하면 적지 않아 다음 틱이 다시 본다. 후보가 없으면 GitHub 를 더 부르지 않는다.
@@ -136,7 +136,7 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
 
   // 브랜치도 PR 도 없는지 볼 때가 된 작업
   const maybeQuiet = (row: CloudRecord) => row.state === "running" && !row.notified.quiet && !row.notified.overdue && (row.startSignal ? gaveUp(row, now) : now - launched(row) >= QUIET_MS)
-  // 원격에 있는 작업 브랜치. 이번 틱에 확인하지 못했으면 null 이다
+  // 원격에 있는 작업 브랜치. 이 단계가 이번 틱에 직접 fetch 해 확인하지 못했으면 null 이다
   let pushed: Set<string> | null = null
   const quiet = (row: CloudRecord): void => {
     // 가득 찬 열린 목록에는 이 작업의 PR 이 빠졌을 수 있다
@@ -153,7 +153,11 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
     if (!state.prs.ok || state.prs.full || pushed === null) return
     const there = pushed
     // 한 틱에 하나만 보내므로 가장 오래 기다린 작업부터 본다
-    const [row] = rows.filter((one) => retryDue(one, now) && !there.has(one.branch)).sort((a, b) => nextCheckAt(a)! - nextCheckAt(b)!)
+    const due = rows.filter((one) => retryDue(one, now) && !there.has(one.branch)).sort((a, b) => nextCheckAt(a)! - nextCheckAt(b)!)
+    if (due.length === 0) return
+    // 루프가 멈춘 사이 닫힌 PR 이 있으면 보내지 않는다. 끝난 세션이 지워진 브랜치를 다시 push 할 수 있다. 시도마다 열쇠를 달리해 앞서 받은 목록을 쓰지 않는다
+    if (readClosed(`cloud-retry:${due[0].id}:${due[0].retry?.count ?? 0}`) === null) return
+    const row = due.find((one) => !fromClosed(one))
     if (!row) return
     // 보내기 전에 적는다. 보내다 끊겨도 틱마다 되풀이하지 않는다
     let claimed = false
@@ -163,12 +167,7 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
       claimed = true
     })
     if (!claimed || !noted?.retry) return
-    let result: string
-    try {
-      result = resend(repo, row)
-    } catch (error) {
-      result = `보내지 못했다: ${oneLine(error)}`
-    }
+    const result = resend(repo, row)
     log(`CLOUD-RETRY ${row.id} ${noted.retry.count} ${result}`)
     updateCloudRecord(repo, row.id, (entry) => void (entry.retry && (entry.retry.result = result)))
   }
@@ -182,7 +181,7 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
     if (waiting.length === 0) return
     const open = [...state.prs.mine, ...(state.prs.others ?? [])].map((pr) => pr.number)
     const branches = [...new Set(waiting.filter((row) => unconfirmed(row) || maybeQuiet(row) || (!row.notified.overdue && late(row))).map((row) => row.branch))]
-    const fetch = ctx.kind === "fast" || waiting.some((row) => retryDue(row, now))
+    const fetch = ctx.kind === "fast" || branches.length > 0
     const { merged, errors: unread, fetched } = mergedSince(repo, Math.min(...waiting.map(launched)), { fetch, branches })
     failures.push(...unread)
     if (branches.length && fetched) {
@@ -208,12 +207,15 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
   }
 
   let all: AnyPr[] | null | undefined
+  const readClosed = (cacheKey?: string): AnyPr[] | null => {
+    all = allOwnPrs(repo, cacheKey)
+    if (all === null) failures.push("닫힌 PR 까지 든 목록을 읽지 못해 작업의 PR 을 확인하지 못했다")
+    return all
+  }
   const closedList = (): AnyPr[] | null => {
     if (all !== undefined) return all
     const numbers = [...new Set([...candidates.values()].flat())].sort((a, b) => a - b)
-    all = allOwnPrs(repo, numbers.length ? `cloud-merged:${numbers.join(",")}` : undefined)
-    if (all === null) failures.push("닫힌 PR 까지 든 목록을 읽지 못해 작업의 PR 을 확인하지 못했다")
-    return all
+    return readClosed(numbers.length ? `cloud-merged:${numbers.join(",")}` : undefined)
   }
   // 닫힌 PR 까지 든 목록에서 작업의 PR 을 찾는다. 없다고 확인했을 때만 false 다. 읽지 못한 것은 없는 것으로 보지 않는다
   const fromClosed = (row: CloudRecord): boolean => {
@@ -235,8 +237,9 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
   }
   // 기한 알림에 붙이는 원격 브랜치의 상태
   const branchText = (row: CloudRecord): string => {
-    if (pushed?.has(row.branch) || row.startSeenAt !== undefined) return `원격에 브랜치 ${row.branch} 가 있다`
-    if (pushed === null) return `원격에 브랜치 ${row.branch} 가 있는지 이번 틱에 확인하지 못했다`
+    if (pushed === null) return `원격에 브랜치 ${row.branch} 가 있는지 이번 틱에 확인하지 못했다${row.startSeenAt === undefined ? "" : ". 앞서 한 번 올라온 것은 확인했다"}`
+    if (pushed.has(row.branch)) return `원격에 브랜치 ${row.branch} 가 있다`
+    if (row.startSeenAt !== undefined) return `원격에 브랜치 ${row.branch} 가 한 번 올라왔지만 지금은 없다`
     return `원격에 브랜치 ${row.branch} 도 없어 시작하지 못했을 수 있다${row.retry ? `. 다시 시도한 횟수 ${row.retry.count}, 마지막 시도: ${row.retry.result}` : ""}`
   }
   const overdue = (row: CloudRecord): void => {

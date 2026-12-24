@@ -67,11 +67,11 @@ function accountIn(settings: CloudSettings, list: unknown): Verdict<{ account: C
   return account ? { ok: true, account } : { ok: false, reason: "머신 설정 cloud.account 의 Claude 계정을 Orca 에서 찾지 못했다", ...(isObject(list) ? { fix: ACCOUNT_FIX } : {}) }
 }
 
-// 정해 둔 계정만 찾는다. 한도는 보지 않는다
+// 정해 둔 계정만 찾는다. 한도는 보지 않으므로 Claude 계정만 읽는다. 한도까지 읽으면 Orca 가 25초까지 걸릴 수 있다
 export function cloudAccount(): Verdict<{ account: CloudAccount }> {
   try {
     const settings = cloudSettings()
-    return accountIn(settings, settings.account ? readAccountList() : null)
+    return accountIn(settings, settings.account ? readAccountList("claude") : null)
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error
     return { ok: false, reason: error.message, fix: "머신 설정을 고친다" }
