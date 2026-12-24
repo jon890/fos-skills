@@ -26,7 +26,7 @@
 //     그 dispatch 에 본문만 보낸다(send-to-worker --no-reply --body). 작업 중(working)이거나 백그라운드 작업을 기다리면 지금처럼 건너뛴다.
 //     끝난 dispatch 는 PR 이 없어도 --spec --note 로 후속 Task 를 연다.
 //     이 길로 보낸 횟수는 브랜치와 단계(PR 없음, PR 번호)마다 <orch 루트>/state/continue-stops.json 에 센다. STOP_LIMIT 번이면 더 보내지 않는다.
-//     전송이 성공한 뒤에만 센다. PR 이 열리면 단계가 바뀌어 처음부터 센다.
+//     세는 규칙과 형식은 continue-stops.schema.ts 가 정의한다.
 //
 // PR 을 열기 전에 온 완료 보고 되돌리기(early 옵션. 상주 루프가 근거 없는 worker_done 에 켠다):
 //     worker 가 PR 을 열기 전에 worker_done 을 보내면 dispatch 가 completed 로 닫혀 코디네이터가 다시 띄워야 했다
@@ -44,10 +44,11 @@ import { stateFile, type StateFile } from "../state-layout.ts"
 import { failureText, github } from "../github/port.ts"
 import { launchHistory } from "../launch/launch-history.ts"
 import { readLaunch } from "../launch/launched.ts"
-import type { Launch } from "../launch/launched.ts"
+import type { Launch } from "../launch/launched-workers.schema.ts"
 import { orcaJson } from "../orca.ts"
 import { reviewPrOfSpec } from "../review/review.ts"
 import { branchesOf } from "../spec/spec.ts"
+import { parseContinueStops, type ContinueStops } from "./continue-stops.schema.ts"
 import { LIVE_DISPATCH } from "./workers.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
 
@@ -197,16 +198,14 @@ function dispatchStatus(dispatch: string): { ok: true; status: string; turnEnded
   return { ok: true, status, turnEnded: stage.activity === "done" && !stage.backgroundWait }
 }
 
-type Stops = Record<string, number>
 const stopsFile = (repo: string): StateFile => stateFile(repo, "continue-stops.json")
 const stopKey = (target: Target): string => `${target.branch}#${target.pr ? `pr${target.pr.number}` : "nopr"}`
 
-function readStops(repo: string): Stops {
+function readStops(repo: string): ContinueStops {
   const raw = textOf(stopsFile(repo))
   if (raw === null) return {}
   try {
-    const data: unknown = JSON.parse(raw)
-    return isObject(data) ? (data as Stops) : {}
+    return parseContinueStops(JSON.parse(raw))
   } catch {
     // 깨진 기록은 처음부터 센다
     return {}

@@ -9,6 +9,7 @@ import { mainCheckout } from "../git.ts"
 import { readLoop, registeredRuns } from "./loop.ts"
 import { run as execute } from "../proc.ts"
 import { sameIdentity } from "../process.ts"
+import { parseNotMain } from "./not-main.schema.ts"
 
 export const LOOP_CALLER_ENV = "ORCH_LOOP_CALLER"
 
@@ -106,9 +107,8 @@ export function inheritOverride(repo: string, command: string, reason: unknown):
     // 부모가 적은 뒤 상태가 옮겨졌을 수 있어 경로 대신 이름으로 찾는다. 이름을 넘기지 않던 버전의 부모면 절대경로의 마지막 이름이다
     const name = typeof marker.name === "string" ? marker.name : typeof marker.file === "string" ? basename(marker.file) : ""
     if (!/^\w[\w.-]*\.json$/.test(name)) return null
-    const row = JSON.parse(receiptFile(repo, name).read((file) => readFileSync(file, "utf8")))
-    if (row.repo !== mainCheckout(repo) || row.notified !== true || typeof row.main_run !== "string" || typeof row.caller_run !== "string" || typeof row.reason !== "string" || !row.reason.trim())
-      return null
+    const row = parseNotMain(JSON.parse(receiptFile(repo, name).read((file) => readFileSync(file, "utf8"))))
+    if (!row || row.repo !== mainCheckout(repo)) return null
     if (overrideHash(marker.token) !== row.receipt_hash) return null
     if (reason !== undefined && reason !== row.reason) return null
     shareOverride(repo, name, marker.token, command)

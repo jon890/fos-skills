@@ -16,7 +16,7 @@ import { cancelTask, chooseCommands, endOf, findTwins, forwardSpec, revivedBy } 
 import { resumeRunning } from "../../lib/launch/resume-lock.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { dropUndelivered, forgetLaunch, readLaunch, recordLaunch, saveUndelivered } from "../../lib/launch/launched.ts"
-import type { Launch, Undelivered } from "../../lib/launch/launched.ts"
+import type { Launch, Undelivered } from "../../lib/launch/launched-workers.schema.ts"
 import { relinkBoard } from "../../lib/board/board-relink.ts"
 import { orcaJson } from "../../lib/orca.ts"
 import { moveAssignee } from "../../lib/verification/register.ts"

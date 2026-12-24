@@ -71,7 +71,7 @@ import { assignRegistered, carriedNumber, moveAssignee, registerSpec } from "../
 import type { WorkerRef } from "../lib/verification/register.ts"
 import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
 import { holdFollowUp } from "../lib/launch/resume-lock.ts"
-import type { Effective } from "../lib/launch/launched.ts"
+import type { Effective } from "../lib/launch/launched-workers.schema.ts"
 import { CloudRefused, dropHanded, handToMac } from "../lib/launch/launch-queue.ts"
 import { assignedWorkId } from "../lib/launch/work-assignment.ts"
 import { recordHistory } from "../lib/launch/launch-history.ts"

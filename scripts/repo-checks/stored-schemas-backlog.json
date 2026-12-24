@@ -2,16 +2,7 @@
   "loop": [
   ],
   "workers": [
-    "cloud-sessions.json",
-    "continue-stops.json",
-    "dispatch-links.jsonl",
-    "launched-workers",
-    "relaunch-hold",
-    "relaunch-lock",
-    "resume",
-    "stall-retries.json",
-    "verify-worktrees",
-    "work-assignments.json"
+    "cloud-sessions.json"
   ],
   "merge": [
     "adr-reservations.json",
@@ -71,15 +62,6 @@
     "task-links.json"
   ],
   "notes": [
-    "board-tidy-hook",
-    "compact",
-    "feedback-board-cache.json",
-    "from-workers-moved",
-    "from-workers-moves.json",
-    "knowledge-harvest.json",
-    "knowledge.json",
-    "night-log-hook",
-    "night-log.json"
   ],
   "records": [
     "account-switches.jsonl",
@@ -99,6 +81,5 @@
     "test-times.jsonl"
   ],
   "gh": [
-    "gh"
   ]
 }

@@ -4,7 +4,7 @@
 // cleanup 의 「PR 없이 끝난 워크트리」(cleanup/steps/worktrees.ts)가 워크트리와 지시서를 지울 수 있다(2026-11-19 실측).
 // 새 dispatch 가 뜨면 살아 있는 dispatch 가 워크트리를 지키므로 표시를 지운다. 띄우지 못하면 표시를 남겨 다시 부를 때까지 지킨다.
 //
-// 위치: <orch 루트>/state/relaunch-hold/<옛 dispatch>.json. 내용: { dispatch, worktree(실경로), spec, at(ISO 시각) }.
+// 위치: <orch 루트>/state/relaunch-hold/<옛 dispatch>.json. 형식은 relaunch-hold.schema.ts 가 정의한다.
 // 표시는 HOLD_MS(24시간) 동안만 듣는다. 다시 띄우기를 포기하고 잊어도 정리가 영영 막히지 않게 하려는 것이다.
 //
 // 내보내는 것:
@@ -15,7 +15,7 @@
 //     lockRelaunch     dispatch 하나에 relaunch 실행 하나만 돌게 하는 잠금(<orch 루트>/state/relaunch-lock/<dispatch>.lock).
 //                      잡으면 null, 다른 실행이 살아 있으면 그 pid 다. 잡기와 pid 가 죽은 잠금의 회수는 lib/owner-lock.ts 의 rename 규칙을 쓴다.
 //                      여러 실행이 같은 죽은 잠금을 함께 읽어도 하나만 회수하고, 늦은 실행은 새 주인의 잠금을 지우지 않는다.
-//                      옛 버전이 만든 잠금은 폴더가 아니라 pid 만 적은 파일이다. 그 pid 가 살아 있으면 똑같이 거부한다
+//                      잠금의 형식은 relaunch-lock.schema.ts 가 정의한다
 //     unlockRelaunch   잠금을 놓는다. 이 프로세스가 잡은 잠금일 때만 놓는다
 
 import { randomUUID } from "node:crypto"
@@ -26,8 +26,7 @@ import { namesIn, realPath, textOf } from "../fs.ts"
 import { LEFTOVER, LEFTOVER_MS, peek, reclaimDead, release, tryTake } from "../owner-lock.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { alive } from "../process.ts"
-
-export type RelaunchHold = { dispatch: string; worktree: string; spec: string | null; at: string }
+import { parseRelaunchHold, type RelaunchHold } from "./relaunch-hold.schema.ts"
 
 const DIR = "relaunch-hold"
 export const HOLD_MS = 24 * 60 * 60 * 1000
@@ -66,19 +65,17 @@ export function relaunchHoldAt(repo: string, worktree: string, now = Date.now())
     if (!name.endsWith(".json")) continue
     const text = textOf(stateFile(repo, DIR, name))
     if (text === null) continue
-    let data: unknown
+    let hold: RelaunchHold | null
     try {
-      data = JSON.parse(text)
+      hold = parseRelaunchHold(JSON.parse(text))
     } catch {
       continue
     }
-    if (typeof data !== "object" || data === null) continue
-    const v = data as Record<string, unknown>
-    if (typeof v.dispatch !== "string" || typeof v.worktree !== "string" || typeof v.at !== "string") continue
-    const at = Date.parse(v.at)
+    if (!hold) continue
+    const at = Date.parse(hold.at)
     if (!Number.isFinite(at) || now - at > HOLD_MS) continue
-    if (v.worktree !== target && v.worktree !== worktree) continue
-    return { dispatch: v.dispatch, worktree: v.worktree, spec: typeof v.spec === "string" ? v.spec : null, at: v.at }
+    if (hold.worktree !== target && hold.worktree !== worktree) continue
+    return hold
   }
   return null
 }
