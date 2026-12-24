@@ -1158,6 +1158,22 @@ describe("움직임 확인", () => {
     assert.equal(JSON.parse(readFileSync(file, "utf8")).idleItems.queued.fired, false)
   })
 
+  test("후속 지시가 갔는지 몰라 붙잡은 요청만 있는 항목은 멈춘 항목으로 알린다", async () => {
+    const file = orchFile("state", "movement.json")
+    const item = { id: "queued", status: "doing", details: [{ text: "1. [auto] 수정", done: false }] }
+    write(orchFile("board.json"), JSON.stringify({ items: [item] }))
+    write(file, JSON.stringify({ idleItems: { queued: { since: Date.now() - 31 * MIN, fired: false } } }))
+    const now = Date.now()
+    write(
+      orchFile("queue", "launch-wait.json"),
+      JSON.stringify([{ id: "q", item: item.id, command: "launch", spec: null, args: [], cwd: repo, registeredAt: now, notifiedAt: now, held: { at: now, reason: "모른다" } }]),
+    )
+    orca({ workers_by_run: { A: [] } })
+    await tick()
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).idleItems?.queued.fired, true)
+    assert.equal(sentRunEvents("A").filter((row) => row.kind === "IDLE-ITEM").length, 1)
+  })
+
   lockTest("클라우드에서 30분 넘게 도는 작업의 항목은 멈춤으로 알리지 않고, 끝난 뒤부터 다시 잰다", async () => {
     const file = orchFile("state", "movement.json")
     const item = { id: "cloudy", status: "doing", details: [{ text: "1. [auto] 수정", done: false }] }
