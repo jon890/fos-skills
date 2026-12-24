@@ -31,6 +31,10 @@
 //   pid 가 살아 있는데 ps 가 0 이 아닌 코드로 끝나거나 실행되지 않으면 판정할 수 없어 null 이다. 부르는 쪽은 null 을 루프 프로세스로
 //   다룬다(잠금을 회수하지 않고, recheck 를 붙인다). 루프가 아니라고 잘못 보면 살아 있는 루프의 잠금을 빼앗아 루프가 둘이 된다.
 //   ps 가 실패한 사이 pid 가 죽었으면 false 다.
+//   of 로 저장소와 시각(잠금을 만든 시각이나 loop.json 의 started_at)을 주면 pid 를 다시 받은 다른 루프도 제외한다. 다른 저장소의 루프에
+//   종료 신호를 보내거나 그 루프 때문에 이 저장소의 잠금이 막히지 않게 하려는 것이다. 아래 둘은 false 다.
+//     명령줄의 --repo 가 다른 저장소다. --repo 가 없거나 상대경로이거나 없는 폴더면 저장소를 알 수 없어 이 이유로 제외하지 않는다
+//     프로세스가 그 시각보다 START_SLACK_MS 넘게 늦게 시작했다
 //
 
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
@@ -42,7 +46,10 @@ import { makeParent } from "../paths.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { envMs } from "../env.ts"
 import { run } from "../proc.ts"
-import { alive } from "../process.ts"
+import { alive, PS_ENV, startMs } from "../process.ts"
+import { mainCheckout } from "../git.ts"
+import { START_SLACK_MS } from "../owner-lock.ts"
+import { repoArgOf } from "../queue/queue-process.ts"
 import { judgeLoop } from "../../core/loop.ts"
 
 export const DEFAULT_ALIVE_SEC = 30
@@ -162,11 +169,41 @@ export function writeLoop(repo: string, state: LoopState): void {
 }
 
 // 머리 주석의 「루프 프로세스」
-export function isLoopProcess(pid: number): boolean | null {
+export function isLoopProcess(pid: number, of?: LoopOwner): boolean | null {
   if (!alive(pid)) return false
-  const done = run(["ps", "-o", "command=", "-p", String(pid)], { env: { LC_ALL: "C" } })
+  const timed = of !== undefined && Number.isFinite(of.since)
+  const done = run(["ps", ...(timed ? ["-o", "lstart="] : []), "-o", "command=", "-p", String(pid)], { env: PS_ENV })
   if (done.code !== 0) return alive(pid) ? null : false
-  return done.stdout.includes("orch-loop")
+  const row = timed ? /^\s*(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d{4})\s+(.*)/.exec(done.stdout) : null
+  const command = row?.[2] ?? done.stdout.trim()
+  if (!command.includes("orch-loop")) return false
+  if (of === undefined) return true
+  if (ofOtherRepo(command, of.repo)) return false
+  const started = row && startMs(row[1])
+  return started === null || started <= of.since + START_SLACK_MS
+}
+
+// 이 저장소의 루프인지 볼 때 비교할 값. since 는 그 루프가 이미 떠 있던 시각(epoch ms)이고, 모르면 NaN 이다
+export type LoopOwner = { repo: string; since: number }
+
+// 명령줄의 --repo 가 다른 저장소의 것인지. 저장소를 알 수 없으면 false 다
+function ofOtherRepo(command: string, repo: string): boolean {
+  // 부모가 띄운 루프와 틱은 주 checkout 경로를 그대로 받는다. git 을 부르지 않고 먼저 비교한다
+  if (`${command} `.includes(` --repo ${repo} `)) return false
+  const named = repoArgOf(command)
+  return named !== null && named !== mainCheckout(repo)
+}
+
+// 명령줄 목록에서 이 저장소의 틱 자식(--tick)을 고른다. 부모가 KILL 로 죽은 뒤 남은 틱을 새 루프가 찾는 데 쓴다. 저장소를 알 수 없는 틱은 뺀다
+export function tickPids(list: { pid: number; command: string }[], repo: string): number[] {
+  return list
+    .filter(({ command }) => command.includes("orch-loop") && / --tick( |$)/.test(command) && (`${command} `.includes(` --repo ${repo} `) || repoArgOf(command) === mainCheckout(repo)))
+    .map(({ pid }) => pid)
+}
+
+// loop.json 에 적힌 루프가 이 저장소의 살아 있는 루프인지
+export function isStateLoop(repo: string, state: LoopState | null): boolean | null {
+  return isLoopProcess(Number(state?.pid), { repo, since: Date.parse(state?.started_at ?? "") })
 }
 
 // 머리 주석의 「생존」. 다시 판정하기 전에 기다릴 ms
@@ -179,7 +216,7 @@ export function loopStatus(repo: string, now: number, rootOverride?: string): Lo
   const pid = Number(state?.pid)
   const live = state !== null && alive(pid)
   const result = judgeLoop(state, now, live)
-  return !result.alive && result.recheck ? judgeLoop(state, now, live, isLoopProcess(pid)) : result
+  return !result.alive && result.recheck ? judgeLoop(state, now, live, isStateLoop(state?.repo || repo, state)) : result
 }
 
 export { DEFAULT_TICK_SEC, MIN_DEAD_SEC, runKey } from "../../core/loop.ts"

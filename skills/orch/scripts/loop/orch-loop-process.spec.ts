@@ -4,11 +4,13 @@
 // 여러 Run 의 --start 와 --stop 경합은 orch-loop-process-race.spec.ts 에 있다.
 
 import assert from "node:assert/strict"
-import { existsSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, rmSync, utimesSync } from "node:fs"
+import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { describe, test } from "node:test"
 import { STOP_GRACE_MS } from "../lib/proc.ts"
-import { config, loop, orchFile, repo, useLoopHarness } from "../../tests/helpers/loop-harness.ts"
+import { holdLockSeen, loopLockSeen, replaceLock } from "../../tests/fixtures/old-loop-lock.ts"
+import { alive as aliveRuns, argsOf, board, config, legacyRun, logText, loop, loopState, orca, orchFile, repo, script, tmp, useLoopHarness, world, write } from "../../tests/helpers/loop-harness.ts"
 import { parentGone, shutDown, TICK_STOP_GRACE_MS, watchParent, withExit } from "./lifecycle.ts"
 import type { ExitHooks, TickRunner } from "./lifecycle.ts"
 
@@ -103,7 +105,7 @@ describe("부모 KILL", () => {
     r.release()
     let ppid = 100
     await withExit(r.hooks, async () => {
-      const stop = watchParent({ ppid: () => ppid, isAlive: () => true, everyMs: 5 })
+      const { stop } = watchParent({ ppid: () => ppid, isAlive: () => true, everyMs: 5 })
       try {
         await sleep(40)
         assert.deepEqual(r.calls, [], "부모가 살아 있는데 끝냈다")
@@ -114,6 +116,174 @@ describe("부모 KILL", () => {
       }
     })
     assert.deepEqual(r.calls, [`stop SIGHUP ${STOP_GRACE_MS}`, "exit 129"])
+  })
+})
+
+describe("단계 사이의 부모 확인", () => {
+  test("동기 명령이 이어져 타이머가 돌지 못해도 단계 사이에 부모가 사라진 것을 보고 다음 단계를 막는다", async () => {
+    const r = recorder()
+    r.release()
+    let ppid = 100
+    await withExit(r.hooks, async () => {
+      // 간격을 길게 두어 타이머는 돌지 않는다
+      const guard = watchParent({ ppid: () => ppid, isAlive: () => true, everyMs: 60_000 })
+      assert.equal(await guard.pause(), true)
+      ppid = 1
+      assert.equal(await guard.pause(), false)
+      assert.equal(await r.exit, 129)
+      assert.equal(await guard.pause(), false)
+    })
+    assert.deepEqual(r.calls, [`stop SIGHUP ${STOP_GRACE_MS}`, "exit 129"])
+  })
+
+  test("보드 동기화 중에 부모가 KILL 로 죽으면 틱은 정리를 시작하지 않고 결과 줄 없이 129 로 끝난다", async () => {
+    board()
+    const r = recorder()
+    r.release()
+    const killParent = script("kill-parent", () => {
+      world.entries.set(process.ppid, { command: "node orch-loop.ts --foreground", alive: false, signals: [] })
+      return {}
+    })
+    const done = await withExit(r.hooks, () => loop(["--run", "r", "--tick", "--tick-number", "1"], { BOARD_SYNC: killParent }))
+    assert.equal(done.code, 129, done.stdout + done.stderr)
+    assert.equal(argsOf("sweep").length, 0, "부모가 죽은 뒤 정리를 시작했다")
+    assert.doesNotMatch(done.stdout, /"tick_at"/)
+    assert.deepEqual(r.calls, [`stop SIGHUP ${STOP_GRACE_MS}`, "exit 129"])
+  })
+})
+
+describe("앞 루프가 남긴 틱", () => {
+  const oldTick = (pid: number, of: string) => world.entries.set(pid, { command: `node /old/orch-loop.ts --repo ${of} --run r --tick --tick-number 3 --fast`, alive: true, signals: [] })
+  // 첫 틱이 시작할 때 pid 가 살아 있었는지
+  async function firstTick(pid: number, extra: NodeJS.ProcessEnv = {}): Promise<boolean[]> {
+    const seen: boolean[] = []
+    const tick: TickRunner = async () => {
+      seen.push(world.isAlive(pid))
+      return { code: 0, stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors: {} })}\n`, stderr: "", timedOut: false }
+    }
+    const done = await loop(["--run", "r", "--foreground", "--once"], extra, tick)
+    assert.equal(done.code, 0, done.stdout + done.stderr)
+    return seen
+  }
+
+  test("부모가 KILL 로 죽고 남은 이 저장소의 틱이 끝난 뒤에 첫 틱을 돈다", async () => {
+    oldTick(910_001, repo)
+    setTimeout(() => world.kill(910_001), 250)
+    assert.deepEqual(await firstTick(910_001), [false])
+  })
+
+  test("한도 안에 끝나지 않으면 LOOP-OLD-TICK 을 남기고 첫 틱을 돌며, 그 틱에 신호를 보내지 않는다", async () => {
+    oldTick(910_001, repo)
+    assert.deepEqual(await firstTick(910_001, { ORCH_LOOP_OLD_TICK_WAIT_SEC: "0.2" }), [true])
+    assert.match(logText(), /^LOOP-OLD-TICK 910001 /m)
+    assert.deepEqual(world.signals(910_001), [])
+  })
+
+  test("다른 저장소의 틱은 기다리지 않는다", async () => {
+    const other = join(tmp, "other")
+    mkdirSync(other)
+    oldTick(910_001, other)
+    assert.deepEqual(await firstTick(910_001), [true])
+    assert.doesNotMatch(logText(), /끝나기를 기다린다/)
+  })
+})
+
+describe("다시 쓰인 pid 의 잠금", () => {
+  // 가짜 ps 의 시작 시각은 2026-12-14 다. 그 전에 만든 잠금의 주인은 이 프로세스가 아니다
+  const BEFORE = new Date("2026-12-01T00:00:00Z")
+  const AFTER = new Date("2026-12-15T00:00:00Z")
+  const loopIn = (pid: number, of: string) => world.entries.set(pid, { command: `node /x/orch-loop.ts --repo ${of} --foreground`, alive: true, signals: [] })
+  function lockAt(name: string, pid: number, at: Date): string {
+    const file = orchFile("state", name)
+    write(file, String(pid))
+    utimesSync(file, at, at)
+    return file
+  }
+
+  test("loop.lock 의 pid 를 다른 저장소의 루프가 받았으면 회수하고 돌며, 그 루프를 건드리지 않는다", async () => {
+    const other = join(tmp, "other")
+    mkdirSync(other)
+    loopIn(910_001, other)
+    lockAt("loop.lock", 910_001, AFTER)
+    const done = await loop(["--run", "r", "--foreground", "--once"])
+    assert.equal(done.code, 0, done.stdout + done.stderr)
+    assert.deepEqual([world.isAlive(910_001), world.signals(910_001)], [true, []])
+  })
+
+  test("loop.lock 보다 늦게 시작한 프로세스가 그 pid 를 받았으면 회수하고, 먼저 시작한 루프면 LOOP-RUNNING 과 4 다", async () => {
+    loopIn(910_001, repo)
+    lockAt("loop.lock", 910_001, AFTER)
+    assert.equal((await loop(["--run", "r", "--foreground", "--once"])).code, 4)
+    lockAt("loop.lock", 910_001, BEFORE)
+    assert.equal((await loop(["--run", "r", "--foreground", "--once"])).code, 0)
+  })
+
+  test("등록 잠금의 pid 를 다른 프로세스가 받았으면 기다리지 않고 회수해 루프를 띄운다", async () => {
+    const other = world.otherProcess()
+    lockAt("loop-runs.lock", other, BEFORE)
+    const done = await loop(["--run", "r", "--start"], { ORCH_LOOP_RUNS_LOCK_WAIT_SEC: "0.3" })
+    assert.equal(done.code, 0, done.stdout + done.stderr)
+    assert.match(done.stdout, /^LOOP-STARTED /m)
+  })
+
+  test("--stop 은 loop.json 의 pid 를 다른 저장소의 루프가 받았으면 TERM 을 보내지 않는다", async () => {
+    const other = join(tmp, "other")
+    mkdirSync(other)
+    loopIn(910_001, other)
+    write(orchFile("state", "loop.json"), JSON.stringify({ pid: 910_001, run: "r", runs: ["r"], repo, started_at: AFTER.toISOString(), alive_at: BEFORE.toISOString() }))
+    lockAt("loop.lock", 910_001, AFTER)
+    const done = await loop(["--stop", "--all", "--force"])
+    assert.equal(done.code, 0, done.stdout + done.stderr)
+    assert.match(done.stdout, /^LOOP-NOT-RUNNING$/m)
+    assert.deepEqual(world.signals(910_001), [])
+  })
+})
+
+describe("옛 버전의 루프와 교대", () => {
+  const isLoop = (pid: number) => world.isAlive(pid)
+
+  test("옛 루프가 잠금을 넘기면 새 루프가 그대로 쥐고 돌며, 도는 동안 옛 버전도 그 잠금을 살아 있는 것으로 읽는다", async () => {
+    // 옛 루프가 살아 있는 채 loop.lock 을 새 루프(이 프로세스)의 pid 로 바꿔 두었다
+    const old = world.loopProcess()
+    const lock = orchFile("state", "loop.lock")
+    write(lock, String(old))
+    replaceLock(lock, process.pid)
+    legacyRun("r")
+    const seen: unknown[] = []
+    const tick: TickRunner = async () => {
+      seen.push(loopLockSeen(lock, isLoop))
+      return { code: 0, stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors: {} })}\n`, stderr: "", timedOut: false }
+    }
+    const done = await loop(["--run", "r", "--foreground", "--once"], { ORCH_LOOP_HANDOVER: JSON.stringify({ from: old, had_runs: true }) }, tick)
+    assert.equal(done.code, 0, done.stdout + done.stderr)
+    assert.deepEqual(seen, [{ holder: process.pid }])
+    assert.equal(loopState()?.pid, process.pid)
+    assert.equal(existsSync(lock), false, "새 루프가 끝나며 자기 잠금을 풀지 않았다")
+  })
+
+  test("옛 루프가 돌고 있으면 새 버전의 --start 는 합류하고, 새 버전이 쥔 등록 잠금 앞에서 옛 버전은 기다린다", async () => {
+    const old = world.loopProcess()
+    write(orchFile("state", "loop.lock"), String(old))
+    const now = new Date().toISOString()
+    write(orchFile("state", "loop.json"), JSON.stringify({ pid: old, run: "r", runs: ["r"], bound_run: null, repo, tick_sec: 300, started_at: now, alive_at: now }))
+    legacyRun("r")
+    orca({ ...aliveRuns("r"), bound: "r" })
+    const joined = await loop(["--run", "r", "--start"])
+    assert.equal(joined.code, 4, joined.stdout + joined.stderr)
+    assert.match(joined.stdout, new RegExp(`^LOOP-RUNNING ${old} `, "m"))
+    // 멈추는 동안 새 버전이 등록 잠금을 쥔다. 옛 루프가 TERM 을 받는 순간 옛 버전의 판정을 본다
+    const seen: string[] = []
+    const entry = world.entries.get(old)!
+    entry.signals = new Proxy(entry.signals, {
+      set(target, key, value) {
+        if (value === "SIGTERM") seen.push(holdLockSeen(orchFile("state", "loop-runs.lock"), (pid) => world.isAlive(pid)))
+        return Reflect.set(target, key, value)
+      },
+    })
+    const stopped = await loop(["--run", "r", "--stop", "--force"])
+    assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr)
+    assert.match(stopped.stdout, new RegExp(`^LOOP-STOPPED ${old}$`, "m"))
+    assert.deepEqual(seen, ["wait"])
   })
 })
 
