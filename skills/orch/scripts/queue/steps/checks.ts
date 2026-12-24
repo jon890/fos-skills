@@ -258,9 +258,9 @@ function nearDone(state: StepState, checks: { pending: number; missing: readonly
 const REST_DONE = ["success", "neutral", "skipped"]
 
 // 기다리던 체크가 모두 통과로 끝났는지 REST 로 본다. 다시 읽을 때를 정하는 데만 쓰고 머지 판정에는 쓰지 않는다.
-// 직전 롤업에서 이미 끝난 체크의 결과는 다시 보지 않는다. 허용한 실패나 한도로 실패한 리뷰 체크가 남아 있어도 끝난 것을 알아채게 한다.
+// 직전 롤업에서 이미 끝난 체크와 실패를 허용한 체크(allowed)는 끝났는지만 본다. 롤업 판정이 실패로 세지 않는 체크 때문에 끝난 것을 놓치지 않게 한다.
 // 기다리던 체크나 새로 붙은 체크가 실패했거나 다 읽지 못하면 거짓이고, 부르는 쪽은 보통 간격의 롤업 조회에서 판정한다
-function restDone(state: StepState, checks: { checks: readonly { name: string; status: string | null }[]; missing: readonly string[] }): boolean {
+function restDone(state: StepState, checks: { checks: readonly { name: string; status: string | null }[]; missing: readonly string[] }, allowed: readonly string[]): boolean {
   const p = state.p
   const ref = { host: p.apiHost, slug: `${p.owner}/${p.repo}` }
   const read = { cwd: state.o.repo, cache: false as const }
@@ -277,7 +277,7 @@ function restDone(state: StepState, checks: { checks: readonly { name: string; s
       const name = String(run.name)
       if (!latest.has(name) || Number(run.id) > Number(latest.get(name)?.id)) latest.set(name, run)
     }
-    const finished = new Set(checks.checks.map((check) => check.name).filter((name) => !awaited.includes(name)))
+    const finished = new Set([...allowed, ...checks.checks.map((check) => check.name).filter((name) => !awaited.includes(name))])
     for (const [name, run] of latest) if (!finished.has(name) && !REST_DONE.includes(String(run.conclusion))) return false
     const left = awaited.filter((name) => !latest.has(name))
     if (left.length === 0) return true
@@ -422,7 +422,7 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
         await nap(stepContext, part)
         slept += part
         // 간격을 다 잤으면 롤업을 읽을 차례다. 대기 한도 안에서 다시 보기까지 마칠 수 있을 때만 앞당긴다
-        if (slept >= seconds || waited + slept + SETTLED_SEC > limit || !restDone(state, checks)) continue
+        if (slept >= seconds || waited + slept + SETTLED_SEC > limit || !restDone(state, checks, allowedOf(state, checks))) continue
         await nap(stepContext, SETTLED_SEC)
         seconds = slept + SETTLED_SEC
         settledByRest = true

@@ -18,12 +18,12 @@ import { parseArgs } from "./steps/options.ts"
 const HEAD = "a".repeat(40)
 const git = repoGit((argv) => assert.fail(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`))
 
-// finish 는 체크마다 끝나는 시각(초)이다. late 는 그 시각(초)에 새로 붙어 도는 체크다.
+// finish 는 체크마다 끝나는 시각(초)이고 fails 는 그때 실패로 끝나는 체크다. late 는 그 시각(초)에 새로 붙어 도는 체크다.
 // end 는 대기가 끝난 시각, graphql 은 롤업을 실제로 읽은 시각(60초 공유 캐시를 흉내 낸다), rest 는 REST 호출 수다
 async function poll(
   t: TestContext,
   finish: Record<string, number>,
-  options: { args?: string[]; required?: string[]; wait?: number; rest?: (now: number) => unknown; failed?: string[]; late?: Record<string, number> } = {},
+  options: { args?: string[]; required?: string[]; wait?: number; rest?: (now: number) => unknown; failed?: string[]; fails?: string[]; late?: Record<string, number> } = {},
 ): Promise<{ end: number; graphql: number[]; rest: number }> {
   const saved = process.env.ORCH_GH_CACHE
   process.env.ORCH_GH_CACHE = "0"
@@ -36,7 +36,9 @@ async function poll(
   const slept: number[] = []
   const now = () => slept.reduce((a, b) => a + b, 0)
   const rollup = () => [
-    ...Object.entries(finish).map(([name, at]) => (now() >= at ? { name, status: "COMPLETED", conclusion: "SUCCESS" } : { name, status: "IN_PROGRESS", conclusion: "" })),
+    ...Object.entries(finish).map(([name, at]) =>
+      now() >= at ? { name, status: "COMPLETED", conclusion: options.fails?.includes(name) ? "FAILURE" : "SUCCESS" } : { name, status: "IN_PROGRESS", conclusion: "" },
+    ),
     ...(options.failed ?? []).map((name) => ({ name, status: "COMPLETED", conclusion: "FAILURE" })),
     ...Object.entries(options.late ?? {}).flatMap(([name, at]) =>
       now() >= at ? [{ name, status: now() >= at + 100 ? "COMPLETED" : "IN_PROGRESS", conclusion: now() >= at + 100 ? "SUCCESS" : "" }] : [],
@@ -133,6 +135,11 @@ test("이미 끝난 체크의 허용한 실패나 새 실행에 밀린 옛 취�
     ],
   })
   const { end, graphql } = await poll(t, { a: 100 }, { args: ["--allow-fail", "optional"], failed: ["optional"], rest })
+  assert.deepEqual({ end, graphql }, { end: 160, graphql: [0, 60, 160] })
+})
+
+test("기다리던 체크가 허용한 실패로 끝나도 끝난 것을 REST 로 알아챈다", async (t) => {
+  const { end, graphql } = await poll(t, { a: 90, optional: 100 }, { args: ["--allow-fail", "optional"], fails: ["optional"] })
   assert.deepEqual({ end, graphql }, { end: 160, graphql: [0, 60, 160] })
 })
 
