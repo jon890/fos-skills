@@ -102,3 +102,25 @@ test("등록된 폴더를 --plugin-dir 로 읽어도 directory 이고, 변경이
   assert.deepEqual(host.fills, [])
   assert.match(host.toasts.at(-1) || "", /고치는 중인 파일/)
 })
+
+// 폴더를 받았지만 HEAD 가 그대로인 경우. 확인하는 사이 다른 곳에서 이미 받았거나 처음부터 최신이다
+test("directory 설치본을 받았는데 커밋이 그대로면 받은 것이 없다고 알리고 /reload-plugins 를 채우지 않는다", async () => {
+  for (const [head, filled] of [
+    ["old", false],
+    ["new", true],
+  ] as const) {
+    const host = fakeHost(DIR, CLEAN)
+    const run = host.$.process.run
+    host.$.process.run = async (argv: string[]) => (argv.slice(3).join(" ") === "rev-parse HEAD" ? { exitCode: 0, stdout: head + "\n", stderr: "" } : run(argv))
+    const $ = {
+      ...host.$,
+      fs: { read: async (path: string) => (path.endsWith("known_marketplaces.json") ? JSON.stringify({ m: { source: { source: "directory", path: DIR } } }) : manifest("1.5.0")) },
+    }
+    const answer = $.process.run
+    $.process = { run: async (argv: string[]) => (argv[0] === "sh" ? { exitCode: 0, stdout: "/home/me/.claude", stderr: "" } : answer(argv)) }
+    await updatePlugin($, { kind: "directory", version: "1.5.0", dir: DIR, commit: "old" } as never)
+    assert.equal(host.pulled(), true)
+    assert.deepEqual(host.fills, filled ? ["/reload-plugins"] : [], head)
+    assert.match(host.toasts.at(-1) || "", filled ? /갱신했어요/ : /새로 받은 버전이 없어요/)
+  }
+})

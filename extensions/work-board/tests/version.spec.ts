@@ -127,6 +127,8 @@ test("둘 다 version 이 있으면 version 으로, 아니면 커밋으로 최�
   const install = { kind: "cache", version: "1.4.0", commit: OLD }
   assert.equal(versionState(install, { commit: NEW, version: "1.4.0" }), "latest")
   assert.equal(versionState(install, { commit: NEW, version: "1.5.0" }), "behind")
+  // 머지 직후 폴더 설치본처럼 설치본이 더 높으면 받을 것이 없다
+  assert.equal(versionState({ ...install, version: "1.10.0" }, { commit: NEW, version: "1.9.0" }), "latest")
   assert.equal(versionState({ ...install, version: "" }, { commit: OLD, version: "1.5.0" }), "latest")
   assert.equal(versionState({ ...install, version: "" }, { commit: NEW, version: "" }), "behind")
   assert.equal(versionState(install, { error: "시간 초과" }), "unknown")

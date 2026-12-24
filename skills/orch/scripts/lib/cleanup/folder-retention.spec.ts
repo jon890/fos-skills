@@ -299,3 +299,21 @@ test(".keep 은 끝의 / 와 한글 자모의 정규형이 달라도 그 이름�
     ["other"],
   )
 })
+
+test("보내지 않음으로 끝난 카드도 닫힌 카드라 30분이 지나면 미리보기를 지키지 않는다", () => {
+  const just = file("item-just/body.md", 0)
+  const old = file("item-old/body.md", 0)
+  const entries = [card("item-just", "declined", just, { closedMin: 10 }), card("item-old", "declined", old, { closedMin: 120 })]
+  const r = previewCandidates(dir, entries, new Map(), new Set(), host)
+  assert.deepEqual(rels(r), ["item-old:approval-closed"])
+  assert.deepEqual(r.expired, [])
+})
+
+test("다시 올린 카드의 앞 기록은 만료 목록에 넣지 않고 그 미리보기도 지키지 않는다", () => {
+  const first = file("item-first/body.md", 0)
+  const second = file("item-second/body.md", 0)
+  const entries = [card("item-again", "revise", first, { pressedDays: 4 }), { ...card("item-again", "open", second), version: 2 }]
+  const r = previewCandidates(dir, entries, new Map(), new Set(), host)
+  assert.deepEqual(r.expired, [])
+  assert.deepEqual(rels(r), ["item-first:approval-closed"])
+})

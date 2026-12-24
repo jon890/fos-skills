@@ -1064,12 +1064,12 @@ export function rawManifestUrl(repository, commit) {
   return match && commit ? "https://raw.githubusercontent.com/" + match[1] + "/" + match[2] + "/" + commit + "/.claude-plugin/plugin.json" : ""
 }
 
-// 최신 여부. 둘 다 version 이 있으면 version 으로, 아니면 커밋으로 비교한다.
+// 최신 여부. 둘 다 version 이 있으면 version 으로, 아니면 커밋으로 비교한다. 설치본의 version 이 더 높으면 받을 것이 없으므로 최신이다.
 // version 을 올리지 않은 커밋은 update 가 받지 않으므로 커밋만 다를 때 뒤처졌다고 하지 않는다(docs/features/board/board-plugin-version/spec.md)
 export function versionState(install, latest) {
   if (!install) return "unknown"
   if (!latest || latest.error || !latest.commit) return "unknown"
-  if (install.version && latest.version) return install.version === latest.version ? "latest" : "behind"
+  if (install.version && latest.version) return install.version === latest.version || comparePluginVersions(install.version, latest.version) > 0 ? "latest" : "behind"
   if (!install.commit) return "unknown"
   return install.commit === latest.commit ? "latest" : "behind"
 }
@@ -1728,7 +1728,20 @@ async function checkDirectory($, dir) {
   if (ancestor.exitCode !== 0) throw refuse("fast-forward 할 수 없어서 받지 않았어요")
 }
 
-// p: 이 세션이 읽은 설치본의 scope 로 갱신하고, 성공하면 입력란에 /reload-plugins 를 채운다. 실패하면 toast 에 이유를 보이고 입력란은 그대로다
+// 갱신 명령이 성공한 뒤 이 세션이 읽은 것보다 새 설치본이 있는지. 마켓플레이스 사본이 낡았으면 claude plugin update 는 받은 것 없이 0 으로 끝난다.
+// 확인하지 못하면 받은 것으로 본다. directory 설치본은 loadInstall 로 다시 읽은 뒤에 부른다
+async function receivedUpdate($, install) {
+  if (install.kind === "directory") return !install.commit || !plugin.install?.commit || plugin.install.commit !== install.commit
+  if (comparePluginVersions(install.version, install.version) === null) return true
+  try {
+    return Boolean(await readNewerCacheVersion($, install, configDirOf($.plugin.root)))
+  } catch {
+    return true
+  }
+}
+
+// p: 이 세션이 읽은 설치본의 scope 로 갱신하고, 새 설치본이 있으면 입력란에 /reload-plugins 를 채운다.
+// 받은 것이 없거나 실패하면 toast 에 알리고 입력란은 그대로다
 export async function updatePlugin($, install = plugin.install) {
   const command = updateCommand(install)
   if (!command || updating) return
@@ -1739,9 +1752,13 @@ export async function updatePlugin($, install = plugin.install) {
     if (install.kind === "directory") await checkDirectory($, install.dir)
     const { exitCode, stdout, stderr } = await $.process.run(command.argv, { timeoutMs: UPDATE_TIMEOUT_MS, ...(command.cwd ? { cwd: command.cwd } : {}) })
     if (exitCode !== 0) throw new Error((stderr || stdout || "종료 코드 " + exitCode).trim().split("\n").pop())
-    void $.prompt.fill({ text: "/reload-plugins" })
-    $.ui.toast("갱신했어요. Enter 를 누르면 /reload-plugins 로 새 설치본을 읽어요")
     if (install.kind === "directory") await loadInstall($)
+    if (await receivedUpdate($, install)) {
+      void $.prompt.fill({ text: "/reload-plugins" })
+      $.ui.toast("갱신했어요. Enter 를 누르면 /reload-plugins 로 새 설치본을 읽어요")
+    } else {
+      $.ui.toast("새로 받은 버전이 없어요" + (install.kind === "cache" ? ". 마켓플레이스 사본이 낡았으면 claude plugin marketplace update 뒤에 다시 눌러 주세요" : ""))
+    }
   } catch (failure) {
     $.ui.toast(failure && failure.refusal ? String(failure.message) : "플러그인 갱신 실패: " + String(failure.message || failure))
   } finally {
@@ -2215,7 +2232,6 @@ export function register(on) {
 
     // 요약 줄을 누르는 단추. 접힌 글은 요약 글 그대로고 펼친 글은 뒤에 「 접기」 를 붙인다
     // 수 하나(「끝낸 단계 2개」)가 두 줄로 갈리지 않도록 그 안의 띄어쓰기는 줄바꿈하지 않는 공백(U+00A0)으로 쓴다
-    // 넘기기(x) 모드에서는 누르지 않은 것과 같다
     const shownFolds = new Set() // 이번 그림에서 단추로 그린 「<항목 id>:<종류>」
     const nbsp = (text) => text.replace(/ /g, "\u00a0")
     // text 의 띄어쓰기는 부르는 쪽이 정한다. glue 는 「접기」 앞에 둘 공백이다

@@ -33,7 +33,7 @@ test("실패와 모양이 다른 호출은 목록을 바꾸지 않는다", () =>
   assert.deepEqual(updateSchedules([], remove, { result: { id: "other" } }, at), [])
 })
 
-test("한 번만 도는 예약과 만료된 반복 예약은 사라진다", () => {
+test("한 번만 도는 예약과 마지막 실행이 지난 반복 예약은 사라진다", () => {
   const once = updateSchedules([], { ...create, recurring: false }, { result: { ...answer.result, recurring: false } }, at)
   assert.equal(visibleSchedules(once, at + 299999).length, 1)
   assert.deepEqual(visibleSchedules(once, at + 300000), [])
@@ -202,4 +202,25 @@ test("반복 예약의 만료는 도구가 준 수명을 따르고, 0 이면 만
 test("프롬프트가 빈 대괄호로 시작하면 첫 줄을 제목으로 쓴다", () => {
   assert.equal(promptTitle("[ ] 배포 확인"), "[ ] 배포 확인")
   assert.equal(promptTitle("[야간 점검] 본문"), "야간 점검")
+})
+
+test("반복 예약은 수명이 지난 뒤 마지막으로 한 번 돌 때까지 보이고, 그 실행이 지나면 사라진다", () => {
+  // 매일 09:00 을 11월 1일 10:00 에 만들면 수명은 8일 10:00 까지이고 9일 09:00 이 마지막 실행이다
+  const made = new Date(2026, 10, 1, 10, 0).getTime()
+  const day = (date: number, hour: number) => new Date(2026, 10, date, hour, 0).getTime()
+  for (const offset of [0, 120000]) {
+    const daily = updateSchedules([], { ...create, cron: "0 9 * * *" }, { result: { ...answer.result, nextFireAt: day(2, 9) + offset } }, made)
+    const last = day(9, 9) + offset
+    assert.equal(visibleSchedules(daily, day(8, 9) + offset)[0]?.next, last)
+    assert.equal(visibleSchedules(daily, day(8, 11))[0]?.next, last)
+    assert.deepEqual(visibleSchedules(daily, last), [])
+    // 도구 이벤트에서 다음 실행을 옮겨 적은 뒤에도 같다
+    assert.deepEqual(visibleSchedules(visibleSchedules(daily, day(8, 11)), last), [])
+  }
+  // 첫 실행이 수명 뒤면 그 한 번이 마지막이다
+  const first = day(25, 9)
+  const monthly = updateSchedules([], { ...create, cron: "0 9 25 * *" }, { result: { ...answer.result, nextFireAt: first } }, day(2, 10))
+  assert.equal(visibleSchedules(monthly, day(2, 10))[0]?.next, first)
+  assert.equal(visibleSchedules(monthly, day(20, 10))[0]?.next, first)
+  assert.deepEqual(visibleSchedules(monthly, first), [])
 })
