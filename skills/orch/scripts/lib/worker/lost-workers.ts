@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs"
 import { orcaJson } from "../orca.ts"
 import { workerRows } from "./workers.ts"
 import { judge, readScreens, screenHandles } from "./worker-state.ts"
+import { lostOfRun, parseWaitImportantLost, type WaitImportantLost } from "./wait-important-lost.schema.ts"
 import { makeParent } from "../paths.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { fire } from "../coordinator/events.ts"
@@ -28,18 +29,18 @@ function latestDispatch(taskId: unknown): Json {
   return objectOr(orcaResult(["dispatch-show", "--task", String(taskId)])?.dispatch)
 }
 
-function loadState(file: StateFile): Json {
+function loadState(file: StateFile): WaitImportantLost {
   return file.read((path) => {
     try {
-      return objectOr(JSON.parse(readFileSync(path, "utf8")))
+      return parseWaitImportantLost(JSON.parse(readFileSync(path, "utf8")))
     } catch {
       return {}
     }
   })
 }
 
-function loadReported(file: StateFile, runId: string): Json {
-  return objectOr(loadState(file)[runId])
+function loadReported(file: StateFile, runId: string): Record<string, string> {
+  return lostOfRun(loadState(file), runId)
 }
 
 function saveReported(file: StateFile, runId: string, kinds: Record<string, string>, repo: string, touch = false): boolean {
@@ -48,7 +49,7 @@ function saveReported(file: StateFile, runId: string, kinds: Record<string, stri
     return file.write((path) => {
       const data = loadState(file)
       const now = new Date().toISOString().replace(/\.\d{3}Z$/, "Z")
-      const entry = objectOr(data[runId])
+      const entry = lostOfRun(data, runId)
       data[runId] = entry
       for (const [dispatch, kind] of Object.entries(kinds)) {
         if (kind === "handled" || !Object.hasOwn(entry, dispatch)) entry[dispatch] = `${kind} ${now}`

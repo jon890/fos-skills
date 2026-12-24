@@ -72,6 +72,7 @@ import { handover } from "../lib/worker/sessions.ts"
 import type { Session } from "../lib/worker/sessions.ts"
 import { worktreePaths, workerRows } from "../lib/worker/workers.ts"
 import { log, oneLine } from "./steps/shared.ts"
+import { parseTakeoverNotice, type TakeoverNotice } from "./takeover-notice.schema.ts"
 
 type Json = Record<string, unknown>
 
@@ -355,8 +356,8 @@ export function notifyOldWorkers(repo: string, run: string): string[] {
   const { lines, errors } = oldWorkerReports(repo)
   const file = stateFile(repo, "takeover-notice.json")
   const text = lines.length ? [...lines, ...errors].join("\n") : ""
-  const current = { run, hash: text ? createHash("sha256").update(text).digest("hex") : null }
-  const before = objectOr(readRecord(file))
+  const current: TakeoverNotice = { run, hash: text ? createHash("sha256").update(text).digest("hex") : null }
+  const before = parseTakeoverNotice(readRecord(file))
   if (current.run === before.run && current.hash === before.hash) return errors
   if (text) {
     const sent = notifyRun(run, "OLD-RUN-WORKER", `옛 Run 에 남은 worker\n${text}`, null, { repo, subject: "OLD-RUN-WORKER 옛 Run 에 남은 worker" })

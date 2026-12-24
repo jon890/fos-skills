@@ -14,6 +14,7 @@ import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { REMIND_AFTER_SEC } from "./questions.ts"
 import { oneLine } from "./shared.ts"
+import { parseUnanswered, type Unanswered } from "./unanswered.schema.ts"
 
 export function overdueTechnicalQuestions(pending: Message[], now = Date.now()): Message[] {
   return pending.filter((m) => !isUserDecision(m) && now - Date.parse(String(m.created_at ?? m.createdAt ?? "")) >= REMIND_AFTER_SEC * 1000)
@@ -26,7 +27,7 @@ async function watchUnanswered(repo: string, run: string, pending: ReturnType<ty
   const ids = overdue.map((m) => String(m.id)).sort()
   const file = stateFile(repo, "unanswered", `${runKey(run)}.json`)
   const hash = createHash("sha256").update(JSON.stringify(ids)).digest("hex")
-  if ((jsonOf(file) as { hash?: unknown } | null)?.hash === hash) return
+  if (parseUnanswered(jsonOf(file))?.hash === hash) return
   // 다른 맥 질문은 답해도 이쪽에서 알 수 없어 닫는 명령을 함께 적는다(core/questions.ts 의 closeHint)
   const close = (list: string[]) => list.map((id) => `orch question close ${id} --reason <이유>`).join("; ")
   const hints = overdue
@@ -42,7 +43,8 @@ async function watchUnanswered(repo: string, run: string, pending: ReturnType<ty
   const body = ids.join(", ") + (hints.length ? `\n다른 맥 질문은 답한 뒤 닫는다: ${close(hints)}` : "") + (gone.length ? `\n질문 터미널이 사라진 질문은 답할 곳이 없으면 닫는다: ${close(gone)}` : "")
   // 제목은 지금처럼 질문 id 묶음만 담는다
   if (ids.length) sendNotice("UNANSWERED", null, body, run, null, false, { subject: `UNANSWERED ${ids.join(", ").slice(0, 80)}` })
-  saveText(file, JSON.stringify({ hash, ids }))
+  const record: Unanswered = { hash, ids }
+  saveText(file, JSON.stringify(record))
 }
 
 export async function checkUnanswered(ctx: StepContext, state: StepState): Promise<StepResult> {

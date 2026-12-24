@@ -5,14 +5,8 @@
 //
 // 실패는 예외 대신 { ok: false, error } 로 낸다. 부르는 쪽이 조회 실패(종료 코드 2)나 보류로 바꾼다.
 //
-// 알린 기록: <orch 루트>/state/notify-conflicts.json. 옛 notify-conflicts.py 와 같은 파일이다. 키는 notifiedKey 의
-//   `<PR>@<PR HEAD SHA>#<충돌 파일 지문>` 이다. 지문은 정렬한 충돌 파일 목록을 줄바꿈으로 이은 SHA-256 의 앞 12자리다.
-//   값은 notified 와 resumed 면 dispatch id, orphan 이면 `orphan` 이다. worker 가 push 해 HEAD 가 바뀌거나 충돌 파일이 달라지면
-//   키가 달라져 다시 알린다. base 만 움직이고 HEAD 와 충돌 파일이 같으면 다시 알리지 않는다. worker 가 아직 풀고 있는 같은 충돌이라서다.
-//   옛 키(`<PR>@<base SHA>`)는 새 키와 맞지 않아, 올린 뒤 처음 보는 충돌은 PR 마다 한 번 다시 알린다.
-//   파일이 없거나 깨졌으면 빈 기록이다. 쓰기는 부모 폴더를 만들고 git 이 무시하게 한 뒤 한다.
-//   notify-conflicts 와 루프가 같은 파일을 쓰므로, 머지 큐 뒤의 notify-conflicts 와 틱이 차례로 실행될 때 같은 충돌을 두 번 보내지 않는다.
-//   둘이 겹쳐 돌면 둘 다 기록을 읽은 뒤 보내므로 두 번 보낼 수 있다. 기록 파일에는 잠금이 없다.
+// 알린 기록: <orch 루트>/state/notify-conflicts.json. 형식과 다시 알리는 조건은 notify-conflicts.schema.ts 가 정한다.
+//   파일이 없거나 깨졌으면 빈 기록이다.
 //
 // PR 하나의 처리: 부르는 쪽이 기록을 보고, 브랜치의 워크트리와 worker 행을 찾은 뒤(lib/worker/workers.ts) 두 함수를 이 순서로 부른다.
 //   resolveConflict   먼저 계약 머리 자동 합치기(lib/pr/contract-merge.ts)를 본다. config.json 의 contracts 절이 있고, 같은 저장소 PR 이고,
@@ -48,6 +42,7 @@ import { contractSettings, mergeContracts, onlyContracts } from "./contract-merg
 import type { ContractMerge } from "./contract-merge.ts"
 import { conflicts, git } from "../git.ts"
 import { localWorkHold } from "./local-work.ts"
+import { parseNotifyConflicts, type NotifyConflicts } from "./notify-conflicts.schema.ts"
 import { oneLine } from "../output.ts"
 import type { RunOptions } from "../proc.ts"
 import { splitNext } from "../help/next.ts"
@@ -145,9 +140,8 @@ export function conflictSpecFiles(repo: string, pr: number): string[] {
 
 export const notifiedFile = (repo: string): StateFile => stateFile(repo, "notify-conflicts.json")
 
-export function loadNotified(file: StateFile): Record<string, string> {
-  const data = jsonOf(file)
-  return typeof data === "object" && data !== null && !Array.isArray(data) ? (data as Record<string, string>) : {}
+export function loadNotified(file: StateFile): NotifyConflicts {
+  return parseNotifyConflicts(jsonOf(file))
 }
 
 // 기록에 key 를 더해 파일 전체를 다시 쓴다. 옛 명령과 같이 키를 정렬하고 두 칸 들여 쓴다.

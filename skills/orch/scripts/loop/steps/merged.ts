@@ -18,6 +18,7 @@ import { jsonOf, saveText } from "../../lib/fs.ts"
 import { LIVE_DISPATCH, worktreePaths } from "../../lib/worker/workers.ts"
 import type { Context, StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
+import { parseMergedNotified } from "./merged-notified.schema.ts"
 import { ciEntries, iso, log, oneLine, ownerOf, relay } from "./shared.ts"
 import type { CiEntry, Lookup, OwnPr } from "./shared.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
@@ -29,8 +30,7 @@ const WAITING = "WAITING"
 async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, CiEntry>, lookup: Lookup): Promise<string | null> {
   const open = new Set(mine.map((pr) => String(pr.number)))
   const file = stateFile(ctx.repo, "merged-notified.json")
-  const saved = jsonOf(file)
-  const seen: Record<string, unknown> = isObject(saved) ? saved : {}
+  const seen = parseMergedNotified(jsonOf(file))
   const waits = (n: string) => String(seen[n] ?? "").startsWith(WAITING)
   const gone = [...new Set([...Object.keys(previous), ...Object.keys(seen).filter(waits)])].filter((n) => !open.has(n) && !finishStarted(ctx.repo, n))
   if (gone.length === 0 || !lookup.runs.some((entry) => entry.run)) return null

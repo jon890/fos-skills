@@ -1,8 +1,10 @@
 // 멈춘 PR 판정(core/stuck-prs.ts)의 이유 고르기, 빼는 경우, 되풀이 억제와 알림 글을 본다.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { ciRunning, judgeStuck, lastMove, planNotice, readStuckRecord, STUCK_MS, stuckRecordText, stuckText } from "./stuck-prs.ts"
-import type { StuckFacts, StuckReason, StuckRecord, StuckVerdict } from "./stuck-prs.ts"
+import { readStuckRecord, stuckRecordText } from "./stuck-prs.schema.ts"
+import type { StuckReason, StuckRecord } from "./stuck-prs.schema.ts"
+import { ciRunning, judgeStuck, lastMove, planNotice, STUCK_MS, stuckText } from "./stuck-prs.ts"
+import type { StuckFacts, StuckVerdict } from "./stuck-prs.ts"
 
 const HEAD = "a".repeat(40)
 const OLD = "b".repeat(40)
