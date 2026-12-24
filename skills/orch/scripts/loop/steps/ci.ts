@@ -248,7 +248,7 @@ async function watchCi(
       // 알려진 리뷰 장애(lib/review/review-outage.ts)로만 실패했으면 다시 알리지 않는다. 이벤트는 지금처럼 낸다. 다시 보내기를 그만두는 틱은 앞 알림과 결과가 달라 알린다
       if (quotaOnly && !resend && knownReviewOutage(ctx.repo, quota.resets)) {
         log(`CI-QUOTA #${pr.number} ${text}: 알려진 리뷰 한도라 다시 알리지 않는다`)
-        if (!sameState) await fireCi("ci-failed", ctx, pr, judged.checks, names.names, run)
+        if (!sameState || before.cancelledOnly) await fireCi("ci-failed", ctx, pr, judged.checks, names.names, run)
         continue
       }
       log(`CI-FAILED #${pr.number} ${text}`)

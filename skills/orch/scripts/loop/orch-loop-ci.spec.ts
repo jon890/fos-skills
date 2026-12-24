@@ -572,6 +572,21 @@ describe("리뷰 계정 한도", () => {
     assert.equal((JSON.parse(readFileSync(orchFile("state", "review-outage.json"), "utf8")) as Json).key, "6am")
   })
 
+  test("취소만 있던 커밋에서 뒤에 알려진 리뷰 한도로 실패해도 ci-failed 이벤트를 낸다", async () => {
+    github([pr(1, [reviewCheck(114)])], undefined, 0, runs(summary(114, QUOTA)))
+    await once()
+    github([pr(2, [check("test", "CANCELLED")])])
+    await once()
+    github([pr(2, [reviewCheck(115)])], undefined, 0, runs(summary(115, QUOTA)))
+    await once()
+    assert.equal(received("ci-failed").length, 3)
+    assert.deepEqual(
+      events().flatMap((line) => (line.kind === "CI-FAILED" ? [line.text] : [])),
+      ["claude-review: 리뷰 계정 한도로 실패했다(초기화 6am). 고칠 실패가 아니다", "#2 test: 취소만 있음"],
+      "알려진 한도는 다시 알리지 않는다",
+    )
+  })
+
   test("초기화 시각이 다르거나 기록이 오래되면 새 리뷰 장애로 다시 알린다", async () => {
     github([pr(1, [reviewCheck(121)])], undefined, 0, runs(summary(121, QUOTA)))
     await once()
