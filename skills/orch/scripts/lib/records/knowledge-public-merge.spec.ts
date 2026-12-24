@@ -113,3 +113,91 @@ test("변경 목록이나 합친 트리를 계산하지 못하면 검사 불가�
   assert.equal(got.verdict, "unknown")
   assert.match(mergeProblem(got)!, /합친 트리를 계산하지 못했다/)
 })
+
+test("기준 브랜치가 이름을 바꾼 문서에 합쳐지는 내용도 검사한다", () => {
+  const root = fake.commit({ [A]: good("Codex 리뷰") })
+  const base = fake.commit({ [B]: good("Codex 리뷰") }, [root], "docs: 이름 변경")
+  const leak = good("Codex 리뷰", "담당은 fake.person@example.com 이다")
+  const head = fake.commit({ [A]: leak }, [root], "docs: 고침")
+  // 진짜 git 은 이름 변경을 따라 PR 의 고침을 새 이름에 합친다. 가짜 git 은 이름 변경을 모르므로 합친 트리를 직접 준다
+  const tree = fake.commit({ [B]: leak })
+  const got = withRun(
+    (argv, opts) => (argv.includes("merge-tree") ? { code: 0, stdout: `${tree}\n`, stderr: "", timedOut: false } : fake.runner(argv, opts)),
+    () => checkPublicMerge("/r", base, head),
+  )
+  assert.equal(got.verdict, "blocked")
+  assert.match(mergeProblem(got)!, new RegExp(B))
+  assert.doesNotMatch(mergeProblem(got)!, /fake\.person/)
+})
+
+test("이름이 규칙에 맞지 않는 공개 파일을 지우거나 고쳐 부르는 PR 은 통과한다", () => {
+  const bad = "docs/knowledge/public/Review Doc.md"
+  const base = fake.commit({ [bad]: good("Codex 리뷰") })
+  assert.equal(checkPublicMerge("/r", base, fake.commit({}, [base], "docs: 지움")).verdict, "pass")
+  const got = checkPublicMerge("/r", base, fake.commit({ [A]: good("Codex 리뷰") }, [base], "docs: 이름 고침"))
+  assert.equal(got.verdict, "pass")
+  assert.deepEqual(got.verdict === "pass" && got.paths, [A])
+})
+
+test("기준 브랜치가 공개 경로로 옮긴 문서를 옛 경로에서 고치는 PR 도 검사한다", () => {
+  const root = fake.commit({ "docs/draft.md": good("Codex 리뷰") })
+  const base = fake.commit({ [A]: good("Codex 리뷰") }, [root], "docs: 공개로 옮김")
+  const leak = good("Codex 리뷰", "담당은 fake.person@example.com 이다")
+  const head = fake.commit({ "docs/draft.md": leak }, [root], "docs: 고침")
+  // 진짜 git 은 이름 변경을 따라 새 경로에 합친다
+  const tree = fake.commit({ [A]: leak })
+  const got = withRun(
+    (argv, opts) => (argv.includes("merge-tree") ? { code: 0, stdout: `${tree}\n`, stderr: "", timedOut: false } : fake.runner(argv, opts)),
+    () => checkPublicMerge("/r", base, head),
+  )
+  assert.equal(got.verdict, "blocked")
+})
+
+test("공개 경로 밖 PR 도 합친 트리의 목록을 읽지 못하면 none 으로 넘기지 않는다", () => {
+  const base = fake.commit({ "README.md": fake.doc("a") })
+  const head = fake.commit({ "README.md": fake.doc("b") }, [base], "docs: b")
+  const got = withRun(
+    (argv, opts) => (argv.includes("--no-renames") ? { code: 128, stdout: "", stderr: "fatal: fake", timedOut: false } : fake.runner(argv, opts)),
+    () => checkPublicMerge("/r", base, head),
+  )
+  assert.equal(got.verdict, "unknown")
+})
+
+test("공개 경로와 상관없는 PR 은 합치면 충돌해도 none 이다", () => {
+  const root = fake.commit({ "README.md": fake.doc("a") })
+  const base = fake.commit({ "README.md": fake.doc("b") }, [root], "docs: b")
+  const head = fake.commit({ "README.md": fake.doc("c") }, [root], "docs: c")
+  assert.equal(checkPublicMerge("/r", base, head).verdict, "none")
+})
+
+for (const [name, answer] of [
+  ["시간 초과", { code: 124, stdout: "", stderr: "", timedOut: true }],
+  ["오류", { code: 128, stdout: "", stderr: "fatal: fake", timedOut: false }],
+] as const) {
+  test(`공개 경로로 옮겨진 문서를 고치는 PR 은 합치기 계산이 ${name}로 끝나면 none 이 아니라 unknown 이다`, () => {
+    const root = fake.commit({ "docs/draft.md": good("Codex 리뷰"), "README.md": fake.doc("a") })
+    const base = fake.commit({ [A]: good("Codex 리뷰"), "README.md": fake.doc("a") }, [root], "docs: 공개로 옮김")
+    const check = (from: string) =>
+      withRun(
+        (argv, opts) => (argv.includes("merge-tree") ? answer : fake.runner(argv, opts)),
+        () => checkPublicMerge("/r", from, fake.commit({ "docs/draft.md": good("Codex 리뷰", "고친 사실이다"), "README.md": fake.doc("a") }, [root], "docs: 고침")),
+      )
+    assert.equal(check(base).verdict, "unknown")
+    // 기준 브랜치가 공개 경로를 바꾸지 않았으면 합친 결과의 공개 문서도 그대로다. 합치기를 계산하지 못해도 막지 않는다
+    const other = fake.commit({ "docs/draft.md": good("Codex 리뷰"), "README.md": fake.doc("b") }, [root], "docs: b")
+    assert.equal(check(other).verdict, "none")
+  })
+}
+
+test("공개 경로를 건드리지 않은 PR 도 충돌한 합친 트리에 새 공개 문서가 생기면 none 으로 넘기지 않는다", () => {
+  const root = fake.commit({ "docs/draft/review.md": good("Codex 리뷰") })
+  const base = fake.commit({ [A]: good("Codex 리뷰") }, [root], "docs: 폴더째 공개로 옮김")
+  const head = fake.commit({ "docs/draft/review.md": good("Codex 리뷰"), "docs/draft/new.md": good("새 문서") }, [root], "docs: 더함")
+  // 진짜 git 은 옛 폴더에 더한 문서를 새 폴더로 옮겨 놓고 충돌로 알린다
+  const tree = fake.commit({ [A]: good("Codex 리뷰"), "docs/knowledge/public/new.md": good("새 문서") })
+  const got = withRun(
+    (argv, opts) => (argv.includes("merge-tree") ? { code: 1, stdout: `${tree}\n`, stderr: "", timedOut: false } : fake.runner(argv, opts)),
+    () => checkPublicMerge("/r", base, head),
+  )
+  assert.equal(got.verdict, "unknown")
+})

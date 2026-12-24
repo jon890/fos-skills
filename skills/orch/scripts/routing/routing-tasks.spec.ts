@@ -2,7 +2,7 @@
 // 프로세스를 띄우지 않는다. routing-tasks.ts 의 main 을 in-process.ts 의 inProcess 로 부른다. git 은 거절되어 임시 폴더가 저장소 밖으로 읽힌다.
 // 진입점(bin/orch.ts)이 `orch routing tasks` 를 이 스크립트로 푸는지 함수로 본다.
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
@@ -105,6 +105,29 @@ test("단가표에 없는 모델과 토큰 기록이 없는 작업은 각각 비
 
 test("잘못된 날짜는 사용법 오류다", async () => {
   assert.equal((await cli(["--repo", repo([], null), "--since", "2026-13-01"])).status, 2)
+})
+
+test("빈 --since 는 날짜 조건을 빼지 않고 사용법 오류다", async () => {
+  const result = await cli(["--repo", repo([record(1)], null), "--since", ""])
+  assert.deepEqual([result.status, result.stdout], [2, ""])
+})
+
+test("PR 을 연 모델은 비용과 같이 세션에서 읽은 실제 모델이다", async () => {
+  const switched = record(1, {}, { models: ["claude-sonnet-5-5"] })
+  const result = await cli(["--repo", repo([switched], null)])
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, / model=claude-sonnet-5-5 /)
+})
+
+test("기록이 없는 저장소는 조용히 넘기지 않고 알리며, orch 를 쓰지 않는 폴더에 작업 폴더를 만들지 않는다", async () => {
+  const plain = join(dir, "orch 없는 저장소")
+  mkdirSync(plain)
+  for (const path of [plain, join(dir, "없음")]) {
+    const result = await cli(["--repo", path])
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stderr, /^ROUTING-LOG-WARN .*기록 없음$/m)
+  }
+  assert.equal(existsSync(join(plain, ".orch")), false)
 })
 
 test("진입점이 orch routing tasks 를 이 스크립트에 같은 인자로 넘긴다", async () => {

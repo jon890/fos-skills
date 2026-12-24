@@ -21,6 +21,7 @@ import { homedir } from "node:os"
 import { join, posix } from "node:path"
 import { pyDecode, pyPathCompare, pySplitLines } from "../../modules/kit/py.ts"
 import { isDir, SKILL_ROOTS } from "../lib/skill_paths.ts"
+import { lineKinds } from "../../modules/kit/code-fence.ts"
 import { isMain } from "../../modules/kit/is-main.ts"
 import { ancestor, changes, commit, entries, equal, excluded, EXPORT_RECORD, ExportError, fileContent, git, gitResult, MAIN, readBlobs, teamReader, type Snapshot } from "./team-skill-content.ts"
 import { forbiddenPatterns, textViolations } from "./neutral-wording.ts"
@@ -73,14 +74,45 @@ function relpath(target: string, start: string): string {
   return posix.relative(start, target) || "."
 }
 
-// 문서의 링크 주소만 옮긴다. 코드와 명령 예시의 경로는 실행 의미를 갖는다
+// 문서의 링크 주소만 옮긴다. 코드와 명령 예시의 경로는 실행 의미를 갖는다.
+// more 는 주소가 이 글자 묶음 밖의 이름(한글, %, 괄호)으로 이어지는 자리다. 그때는 폴더 끝의 / 를 남긴다.
 const LINK_OR_CODE = new RegExp(
-  "(?<ticks>`+)(?!`)[\\s\\S]*?(?<!`)\\k<ticks>(?!`)" + "|(?<leader>\\]\\([ \\t]*<?|(?<![^\\n])[ \\t]{0,3}\\[[^\\]\\n]+\\]:[ \\t]*<?)" + "(?<destination>(?:\\.{1,2}/)+(?:[A-Za-z0-9_.*-]+/?)+)",
+  "\\\\[\\\\`]|(?<!(?<!\\\\)`)(?<ticks>`+)(?!`)[\\s\\S]*?(?<!`)\\k<ticks>(?!`)" +
+    "|(?<leader>\\]\\([ \\t]*<?|(?<![^\\n])[ \\t]{0,3}\\[[^\\]\\n]+\\]:[ \\t]*<?)" +
+    "(?<destination>(?:\\.{1,2}/)+(?:[A-Za-z0-9_.*-]+/?)+)(?:(?<more>(?<=/)(?=[^\\s)>#?]))|)",
   "g",
 )
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+const LIST_MARK = /^(?:[-*+]|\d{1,9}[.)])[ \t]{1,4}(?=[^ \t])/
+const HEADING_OR_RULE = /^(?:#{1,6}(?:\s|$)|(?:[-*_=][ \t]*){3,}\s*$)/
+
+// 코드 블록 밖의 줄을 종류로 나눈다. code 는 들여쓰기 코드, start 는 앞 줄과 다른 문단이 시작하는 줄(빈 줄, 문단의 첫 줄, 목록 항목, 제목, 표의 행)이다.
+// 문단에 이어지는 줄과 목록 항목의 본문은 네 칸을 넘게 들여 써도 코드가 아니다.
+function proseKinds(lines: string[], fences: ReturnType<typeof lineKinds>): ("code" | "start" | "text")[] {
+  const items: number[] = []
+  let paragraph = false
+  return lines.map((line, at) => {
+    let body = line.trimStart()
+    if (!body) {
+      paragraph = false
+      return "start"
+    }
+    let column = 0
+    for (const ch of line.slice(0, line.length - body.length)) column += ch === "\t" ? 4 - (column % 4) : 1
+    if (fences[at] === "code" || fences[at] === "close") return "code"
+    const rule = HEADING_OR_RULE.test(body)
+    const starts = rule || LIST_MARK.test(body)
+    if (!paragraph || starts) while (items.length && column < items.at(-1)!) items.pop()
+    if (column >= (items.at(-1) ?? 0) + 4) return paragraph ? "text" : "code"
+    for (let mark = rule ? null : LIST_MARK.exec(body); mark; mark = LIST_MARK.exec(body)) {
+      column += mark[0].length
+      body = body.slice(mark[0].length)
+      items.push(column)
+    }
+    const first = !paragraph
+    paragraph = !rule && fences[at] === "text"
+    return first || starts || body.startsWith("|") ? "start" : "text"
+  })
 }
 
 function rendered(pairs: Pair[], sourceFile: string, rel: string, raw: Buffer): Buffer {
@@ -89,12 +121,12 @@ function rendered(pairs: Pair[], sourceFile: string, rel: string, raw: Buffer): 
   // 원본의 스킬 배치를 팀의 skills/에 맞춘다.
   const [prefix, dst] = pairs.find(([before]) => sourceFile.startsWith(`${before}/`))!
   const targetFile = dst + sourceFile.slice(prefix.length)
-  const relocate = (value: string) => {
+  const relocate = (value: string, more: boolean) => {
     const resolved = normpath(posix.join(posix.dirname(sourceFile), value))
     for (const [before, after] of pairs) {
       if (resolved === before || resolved.startsWith(`${before}/`)) {
         const target = after + resolved.slice(before.length)
-        const result = relpath(target, posix.dirname(targetFile))
+        const result = relpath(target, posix.dirname(targetFile)) + (more ? "/" : "")
         return value.startsWith("./") && !result.startsWith(".") ? `./${result}` : result
       }
     }
@@ -102,26 +134,23 @@ function rendered(pairs: Pair[], sourceFile: string, rel: string, raw: Buffer): 
   }
   const rewriteProse = (prose: string) =>
     prose.replace(LINK_OR_CODE, (all, ...args) => {
-      const groups = args.at(-1) as { leader?: string; destination?: string }
-      return groups.destination ? groups.leader + relocate(groups.destination) : all
+      const groups = args.at(-1) as { leader?: string; destination?: string; more?: string }
+      return groups.destination ? groups.leader + relocate(groups.destination, groups.more !== undefined) : all
     })
 
   const result: string[] = []
   const prose: string[] = []
-  let fence: string | null = null
-  for (const line of pySplitLines(text, true)) {
-    const marker = /^[ \t]*(`{3,}|~{3,})/.exec(line)
-    if (fence !== null) {
-      result.push(line)
-      if (new RegExp(`^[ \\t]*${escapeRegExp(fence[0])}{${fence.length},}[ \\t]*(?:\\r?\\n)?$`).test(line)) fence = null
-    } else if (marker || line.startsWith("    ") || line.startsWith("\t")) {
+  const lines = pySplitLines(text, true)
+  const fences = lineKinds(lines)
+  const kinds = proseKinds(lines, fences)
+  for (const [at, line] of lines.entries()) {
+    const code = fences[at] !== "text" || kinds[at] === "code"
+    if (code || kinds[at] === "start") {
       result.push(rewriteProse(prose.join("")))
       prose.length = 0
-      result.push(line)
-      if (marker) fence = marker[1]
-    } else {
-      prose.push(line)
     }
+    if (code) result.push(line)
+    else prose.push(line)
   }
   result.push(rewriteProse(prose.join("")))
   return Buffer.from(result.join(""), "utf8")

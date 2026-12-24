@@ -19,6 +19,7 @@ import {
   type CandidateResult,
   checkAutomatic,
   checkDocFile,
+  checkText,
   type Line,
   checkPublic,
   docPath,
@@ -60,6 +61,7 @@ import {
   type PublicStore,
   readStore,
   registerRequest,
+  releasePublish,
   type StoredBundle,
   type TopicPlan,
   updateStore,
@@ -147,16 +149,23 @@ export function contribution(c: PayloadCandidate): Contribution {
 
 // 후보의 주제 키. 기존 쪽 고침은 고칠 쪽 경로, 그 밖은 같은 주제의 기존 문서 키나 새 키다
 export function keyFor(c: PayloadCandidate, files: readonly PublicFile[]): string {
+  // 고칠 쪽이 지워졌거나 이름이 바뀌었으면 주제로 찾는다
   const fixed = keyOfPath(c.fix.trim())
-  if (fixed) return fixed
+  if (fixed && files.some((f) => f.key === fixed)) return fixed
   const same = files.find((f) => f.doc && normTopic(f.doc.topic) === normTopic(c.topic))
   return same?.key ?? topicKey(c.topic)
 }
 
 export type DraftBuild = { draft: Omit<Draft, "version" | "review" | "card">; closed: Array<{ id: string; result: CandidateResult }> }
 
-// 묶음의 열린 후보로 원고를 만든다. others 는 다른 묶음의 열린 공개 PR 이 바꾸는 경로와 그 PR 주소다
-export function buildDraft(open: readonly PayloadCandidate[], base: { commit: string; files: readonly PublicFile[] }, others: ReadonlyMap<string, string>): DraftBuild {
+// 묶음의 열린 후보로 원고를 만든다. others 는 다른 묶음의 열린 공개 PR 이 바꾸는 경로와 그 PR 주소다.
+// overrides 는 확인 담당자가 고친 본문이다. 그 경로의 원문 줄은 고친 본문으로 카드 단계가 본다
+export function buildDraft(
+  open: readonly PayloadCandidate[],
+  base: { commit: string; files: readonly PublicFile[] },
+  others: ReadonlyMap<string, string>,
+  overrides: Record<string, string> = {},
+): DraftBuild {
   const closed: DraftBuild["closed"] = []
   const groups = new Map<string, { topic: string; members: Array<{ c: PayloadCandidate; part: Contribution }> }>()
   for (const c of open) {
@@ -169,12 +178,17 @@ export function buildDraft(open: readonly PayloadCandidate[], base: { commit: st
       closed.push({ id: c.id, result: { status: "excluded", note: "다시 확인한 근거가 없다. 공개 화면에서 다시 확인한 날짜와 방법을 새 사실로 보낸다" } })
       continue
     }
-    const own = checkAutomatic({ topic: c.topic, context: part.context.map((l) => l.text), evidence: part.evidence.map((l) => l.text) })
-    if (own.verdict === "blocked") {
-      closed.push({ id: c.id, result: { status: "excluded", note: `공개 검사: ${own.reasons.join(", ")}` } })
+    const key = keyFor(c, base.files)
+    // 카드 단계는 문서의 원문 줄도 본다(checkDocFile). 여기서 함께 보지 않으면 후보 하나가 묶음 전체를 끝없이 붙잡는다
+    const own = [
+      checkAutomatic({ topic: c.topic, context: part.context.map((l) => l.text), evidence: part.evidence.map((l) => l.text) }),
+      ...(overrides[docPath(key)] === undefined ? [checkText(renderDoc(mergeDoc(null, c.topic, part.context, part.evidence)))] : []),
+    ]
+    const reasons = [...new Set(own.flatMap((v) => (v.verdict === "blocked" ? v.reasons : [])))]
+    if (reasons.length) {
+      closed.push({ id: c.id, result: { status: "excluded", note: `공개 검사: ${reasons.join(", ")}` } })
       continue
     }
-    const key = keyFor(c, base.files)
     const group = groups.get(key) ?? { topic: base.files.find((f) => f.key === key)?.doc?.topic ?? c.topic, members: [] }
     group.members.push({ c, part })
     groups.set(key, group)
@@ -239,6 +253,12 @@ export function openPrPaths(store: PublicStore, except: string): Map<string, str
     for (const f of b.draft.files) out.set(f.path, b.publish.url ?? `${b.publish.branch} 브랜치`)
   }
   return out
+}
+
+// 다른 묶음의 끝나지 않은 게시(예정 게시 포함)가 같은 경로를 바꾸는지. 같은 문서를 고치는 PR 이 둘 열리지 않게 승인 단계가 본다
+function publishing(store: PublicStore, except: string, files: Draft["files"]): boolean {
+  const paths = new Set(files.map((f) => f.path))
+  return Object.values(store.bundles).some((b) => b.key !== except && b.publish !== null && !["merged", "closed"].includes(b.publish.state) && !!b.draft?.files.some((f) => paths.has(f.path)))
 }
 
 // ── 4. 카드 ──
@@ -343,17 +363,23 @@ export function draftAll(ctx: TickContext, base: PublicRead, lines: string[]): v
   }
   updateStore(ctx.repo, (store) => {
     for (const bundle of Object.values(store.bundles)) {
-      if (bundle.publish && ["reserved", "ready"].includes(bundle.publish.state)) continue
+      if (bundle.publish && ["reserved", "ready"].includes(bundle.publish.state)) {
+        if (bundle.draft?.hash !== "") continue
+        // 옛 버전이 다른 묶음의 머지 뒤 원고 해시를 비운 기록이다. 그대로 두면 게시와 새 원고가 서로를 기다린다
+        releasePublish(bundle)
+      }
       const open = openCandidates(store, bundle)
       if (!open.length) continue
       const others = openPrPaths(store, bundle.key)
-      const built = withOverrides(buildDraft(open, base, others), bundle.overrides ?? {})
+      const built = withOverrides(buildDraft(open, base, others, bundle.overrides), bundle.overrides ?? {})
+      // 열린 PR 이 게시한 후보는 PR 결과(collectPr)로 닫는다. 기준 브랜치가 바뀌어 검사에 걸려도 PR 은 열려 있고,
+      // PR 상태를 읽지 못한 회차에 머지된 내용을 이미 반영으로 닫지 않는다
+      const inPr = new Set(bundle.publish && ["pushed", "open"].includes(bundle.publish.state) ? (bundle.publish.candidates ?? []) : [])
       for (const c of built.closed) {
+        if (inPr.has(c.id)) continue
         closeCandidate(store, bundle, c.id, c.result)
         lines.push(`KNOWLEDGE-PUBLIC-EXCLUDED ${shortId(bundle.key)} ${c.id} ${c.result.note}`)
       }
-      // 열린 PR 이 게시한 후보는 PR 결과(collectPr)로 닫는다. PR 상태를 읽지 못한 회차에 머지된 내용을 이미 반영으로 닫지 않는다
-      const inPr = new Set(bundle.publish && ["pushed", "open"].includes(bundle.publish.state) ? (bundle.publish.candidates ?? []) : [])
       for (const t of built.draft.topics) {
         if (t.action !== "existing") continue
         for (const id of t.candidates) if (!inPr.has(id)) closeCandidate(store, bundle, id, { status: "existing", note: t.note })
@@ -379,7 +405,8 @@ export async function cardAll(ctx: TickContext, ports: ReviewPorts, lines: strin
   const store = readStore(ctx.repo)
   for (const bundle of Object.values(store.bundles)) {
     const draft = bundle.draft
-    if (!draft || !draft.files.length || draft.card) continue
+    // 해시가 비었으면 후보를 빼거나 본문을 고쳐 원고를 다시 만들 차례다
+    if (!draft || !draft.files.length || draft.card || draft.hash === "") continue
     // 승인을 쓰기 전이거나, 열린 PR 의 내용이 바뀌어 새 승인이 필요할 때만 카드를 올린다
     const pub = bundle.publish
     if (pub && !(pub.hash !== draft.hash && ["pushed", "open"].includes(pub.state))) continue
@@ -432,6 +459,8 @@ export async function approveOne(ctx: TickContext, ports: ReviewPorts, key: stri
   const bundle = readStore(ctx.repo).bundles[key]
   const draft = bundle?.draft
   if (!bundle || !draft?.card) return { action: "wait", why: "카드가 없다" }
+  // 후보를 빼거나 본문을 고친 뒤 원고를 아직 다시 만들지 않았다. 지금 카드는 고치기 전 원고의 승인이다
+  if (draft.hash === "") return { action: "wait", why: "원고를 다시 만드는 중이다. 새 승인을 기다린다" }
   const renew = bundle.publish && ["pushed", "open"].includes(bundle.publish.state) && bundle.publish.hash !== draft.hash
   if (bundle.publish && bundle.publish.state !== "reserved" && !renew) return { action: "wait", why: "이미 승인을 썼다" }
   const card = ports.card(draft.card.id)
@@ -446,7 +475,8 @@ export async function approveOne(ctx: TickContext, ports: ReviewPorts, key: stri
   if (pressed !== null) return { action: "wait", why: `카드가 ${card.state} 상태다` }
   const reserved = updateStore(ctx.repo, (s) => {
     const b = s.bundles[key]
-    if (!b?.draft || b.draft.hash !== draft.hash || b.draft.version !== draft.version) return false
+    if (!b?.draft || b.draft.hash !== draft.hash || b.draft.version !== draft.version) return "changed" as const
+    if (b.publish?.state !== "reserved" && publishing(s, key, draft.files)) return "busy" as const
     b.publish ??= {
       version: draft.version,
       hash: draft.hash,
@@ -467,9 +497,10 @@ export async function approveOne(ctx: TickContext, ports: ReviewPorts, key: stri
       else b.publish.next = changedCandidates(draft)
     }
     b.rev += 1
-    return true
+    return "reserved" as const
   })
-  if (!reserved) return { action: "wait", why: "원고가 바뀌었다" }
+  if (reserved === "busy") return { action: "wait", why: "다른 묶음이 같은 문서를 게시하는 중이다" }
+  if (reserved === "changed") return { action: "wait", why: "원고가 바뀌었다" }
   const used = await ports.consume(draft.card.id, draft.card.version)
   if (!used.ok) return { action: "wait", why: `승인을 쓰지 못했다: ${used.reason}` }
   return markApproved(ctx, key, draft)
@@ -500,14 +531,16 @@ export function confirmDraft(repo: string, short: string, input: ConfirmInput, n
       if (strictDoc(input.text) === null) return { ok: false, reason: "고친 본문이 공개 문서 꼴이 아니다. 머리의 주제와 마지막 확인, 작업 맥락과 근거 절의 목록만 둔다" }
       bundle.overrides = { ...bundle.overrides, [input.edit]: input.text }
       bundle.draft.hash = ""
-      if (bundle.publish?.state === "reserved") bundle.publish = null
+      if (bundle.publish?.state === "reserved") releasePublish(bundle)
       bundle.rev += 1
       return { ok: true, line: `KNOWLEDGE-PUBLIC-EDITED ${short} ${input.edit}` }
     }
     if ("exclude" in input) {
       if (!bundle.candidates.some((c) => c.id === input.exclude)) return { ok: false, reason: `묶음에 후보 ${input.exclude} 가 없다` }
-      if (bundle.publish && bundle.publish.state !== "reserved") return { ok: false, reason: "이미 게시를 시작한 묶음이다. 열린 PR 에서 고친다" }
+      if (bundle.publish && (bundle.publish.state !== "reserved" || bundle.publish.pr !== null)) return { ok: false, reason: "이미 게시를 시작한 묶음이다. 열린 PR 에서 고친다" }
       closeCandidate(store, bundle, input.exclude, { status: "excluded", note: input.reason })
+      // 고친 본문에는 뺀 후보의 내용이 들어 있을 수 있다. 그 문서는 남은 후보로 다시 만든다
+      for (const t of bundle.draft?.topics ?? []) if (t.candidates.includes(input.exclude)) delete bundle.overrides?.[t.path]
       // 남은 후보로 원고를 다시 만들게 한다. 승인 소비 전의 예정 게시도 지운다
       if (bundle.draft) bundle.draft.hash = ""
       if (bundle.publish?.state === "reserved") bundle.publish = null

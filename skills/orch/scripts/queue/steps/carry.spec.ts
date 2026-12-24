@@ -230,6 +230,9 @@ describe("앞 독립 검증을 이어 쓰는 큐", () => {
     const r = await none.run({ after_update: [] }, "1")
     assert.equal(r.code, 1, both(r))
     assert.match(r.stdout, /^STOP 1 .*CI 체크가/m, both(r))
+    // 이미 켠 설정을 켜라고 하면 다음 할 일을 알 수 없다
+    assert.doesNotMatch(r.stdout, /allow_no_checks 를 켠다/, both(r))
+    assert.match(r.stdout, /^STOP 1 .*앞 검증을 이어 쓰려면 .*CI 를 돌린 뒤 다시 걸거나 `orch verification request 1 --reason <이유>` 로 다시 검증받는다$/m, both(r))
     assert.equal(none.merged(), false)
   })
 

@@ -58,7 +58,7 @@ function setup(t: TestContext) {
   for (const key of ["ORCH_DIR", "ORCH_OUTPUT", "ORCH_QUEUE_CLAIM_TOKEN", "PS", "GIT"]) delete env[key]
   writeFileSync(env.FINISH_PR!, "")
   const processes = new Map<number, FinishProcess | "live" | "EPERM">([[process.pid, "live"]])
-  let nextPid = 2_000_000
+  let nextPid = 902_000_000
   const lines = (prefix: string) =>
     existsSync(logFile)
       ? readFileSync(logFile, "utf8")
@@ -166,7 +166,7 @@ function setup(t: TestContext) {
       rmSync(logs, { recursive: true, force: true })
       queueCalls.length = 0
     },
-    hold(pr: number, note = "", pid = 123456) {
+    hold(pr: number, note = "", pid = 900_123_456) {
       const owner = writeClaim("queue", pr, pid, note)
       processes.set(pid, "live")
       return owner
@@ -488,7 +488,7 @@ describe("merge-with-finish 마무리", () => {
   test("죽은 pid 가 든 pid 파일은 새 마무리를 막지 않는다", async (t) => {
     const c = setup(t)
     mkdirSync(c.logs)
-    writeFileSync(join(c.logs, "finish-449.pid"), "999999")
+    writeFileSync(join(c.logs, "finish-449.pid"), "99999999")
     await c.wrap(["449"])
     assert.equal(c.lines("finish ").length, 1)
   })
@@ -496,9 +496,9 @@ describe("merge-with-finish 마무리", () => {
   test("강제로 끝난 마무리의 pid 를 다른 프로세스가 받았으면 새 마무리를 띄운다", async (t) => {
     const c = setup(t)
     mkdirSync(c.logs)
-    c.processes.set(4242, "live")
-    writeFileSync(join(c.logs, "finish-449.pid"), "4242")
-    c.writeClaim("finish", 449, 4242, "finish", "Sun Dec 13 00:00:00 2026 node finish-pr.ts 449")
+    c.processes.set(900_004_242, "live")
+    writeFileSync(join(c.logs, "finish-449.pid"), "900004242")
+    c.writeClaim("finish", 449, 900_004_242, "finish", "Sun Dec 13 00:00:00 2026 node finish-pr.ts 449")
     const r = await c.wrap(["449"])
     assert.equal(r.code, 0, both(r))
     lacks(r.stdout, "이미 돌고 있다")
@@ -508,10 +508,10 @@ describe("merge-with-finish 마무리", () => {
   test("시간대가 다른 셸에서 다시 걸어도 옛 형식의 실행권을 쥔 살아 있는 마무리를 알아보고 겹쳐 띄우지 않는다", async (t) => {
     const c = setup(t)
     mkdirSync(c.logs)
-    c.processes.set(4242, "live")
-    writeFileSync(join(c.logs, "finish-449.pid"), "4242")
+    c.processes.set(900_004_242, "live")
+    writeFileSync(join(c.logs, "finish-449.pid"), "900004242")
     // 서울 시간대의 셸이 적은 값이다. 지금 ps 는 같은 시각을 UTC 로 답한다
-    c.writeClaim("finish", 449, 4242, "finish", psLine(4242).replace("00:00:00", "09:00:00"))
+    c.writeClaim("finish", 449, 900_004_242, "finish", psLine(900_004_242).replace("00:00:00", "09:00:00"))
     const r = await c.wrap(["449"])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, "이미 돌고 있다")
@@ -521,8 +521,8 @@ describe("merge-with-finish 마무리", () => {
   test("실행권 없이 남은 pid 파일의 pid 를 다른 프로세스가 받았으면 새 마무리를 띄운다", async (t) => {
     const c = setup(t)
     mkdirSync(c.logs)
-    c.processes.set(4242, "live")
-    writeFileSync(join(c.logs, "finish-449.pid"), "4242")
+    c.processes.set(900_004_242, "live")
+    writeFileSync(join(c.logs, "finish-449.pid"), "900004242")
     const r = await c.wrap(["449"])
     assert.equal(r.code, 0, both(r))
     assert.equal(c.lines("finish ").length, 1)
@@ -530,9 +530,9 @@ describe("merge-with-finish 마무리", () => {
 
   test("마무리를 쥔 프로세스의 시작 시각을 읽지 못하면 겹쳐 띄우지 않는다", async (t) => {
     const c = setup(t)
-    c.processes.set(4242, "live")
-    c.writeClaim("finish", 449, 4242)
-    const r = await c.wrap(["449"], { FAIL_PID: "4242" })
+    c.processes.set(900_004_242, "live")
+    c.writeClaim("finish", 449, 900_004_242)
+    const r = await c.wrap(["449"], { FAIL_PID: "900004242" })
     assert.equal(r.code, 0, both(r))
     has(r.stdout, "이미 돌고 있다")
     assert.deepEqual(c.lines("finish "), [])
@@ -1232,7 +1232,7 @@ describe("같은 PR 의 머지 큐 중복 막기", () => {
 
 describe("merge-with-finish 넘김", () => {
   const HEAD = "c".repeat(40)
-  const pid = 123456
+  const pid = 900_123_456
   function host(c: Ctx): string {
     c.processes.set(pid, "live")
     const dir = join(c.tmp, ".orch", "state", "queue-join", String(pid))

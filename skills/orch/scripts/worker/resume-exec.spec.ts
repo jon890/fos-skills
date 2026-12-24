@@ -50,18 +50,21 @@ function claudeHome(): string {
   return home
 }
 
-function codexHome(): string {
+function codexHome(instructions?: string): string {
   const home = join(root, "codex")
   const now = new Date()
   const day = join(home, "sessions", String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0"))
   mkdirSync(day, { recursive: true })
-  writeFileSync(join(day, "rollout-a.jsonl"), `${JSON.stringify({ type: "session_meta", payload: { id: "thread-9", cwd: worktree } })}\n{"text":"ctx_target"}\n`)
+  writeFileSync(
+    join(day, "rollout-a.jsonl"),
+    `${JSON.stringify({ type: "session_meta", payload: { id: "thread-9", cwd: worktree, ...(instructions ? { base_instructions: { text: instructions } } : {}) } })}\n{"text":"ctx_target"}\n`,
+  )
   return home
 }
 
 // 실행기를 부르고, 출발 신호를 기다리는 자리에서 found.json 이 있으면 onFound 를 한 번 부른다. 끝나면 종료 코드를 낸다.
 // 기다리는 자리는 실제로 쉬지 않고 바로 돌아온다. 시한을 넘기는 경우만 조금 쉬어 시계가 가게 한다
-async function exec(env: Record<string, string | undefined>, onFound?: () => void): Promise<{ code: number; stderr: string }> {
+async function exec(env: Record<string, string | undefined>, onFound?: () => void, args = [dir]): Promise<{ code: number; stderr: string }> {
   const wait = async () => {
     if (onFound && existsSync(join(dir, "found.json"))) {
       const fire = onFound
@@ -70,7 +73,7 @@ async function exec(env: Record<string, string | undefined>, onFound?: () => voi
     }
     await new Promise((done) => setTimeout(done, 10))
   }
-  const r = await inProcess(() => main([dir], wait), { env })
+  const r = await inProcess(() => main(args, wait), { env })
   assert.deepEqual(r.spawned, [])
   return { code: r.code, stderr: r.stderr }
 }
@@ -105,6 +108,25 @@ test("Codex 세션을 찾고 go 뒤에 codex resume 줄을 쓴다. ORCA_* 가 �
   assert.equal(missing.code, 3)
   assert.equal(found().ok, false)
   assert.ok(!existsSync(join(dir, "launch.sh")))
+})
+
+test("Codex 기록의 첫 줄이 64KB 보다 길어도 세션을 찾는다", async () => {
+  request("codex")
+  const r = await exec(cleanEnv({ CODEX_HOME: codexHome("지침 ".repeat(20_000)), ...orcaEnv() }), () => writeFileSync(join(dir, "go"), "n1"))
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(found().session, "thread-9")
+})
+
+test("늦게 뜬 앞 실행의 터미널은 다음 실행의 요청을 읽어도 출발하지 않고 결과도 쓰지 않는다", async () => {
+  request("claude")
+  const env = cleanEnv({ CLAUDE_CONFIG_DIR: claudeHome(), ORCA_CLAUDE_AGENT_VIEW_PLUGIN_DIR: view })
+  writeFileSync(join(dir, "go"), "n1")
+  const orphan = await exec(env, undefined, [dir, "--nonce=n0"])
+  assert.equal(orphan.code, 4, orphan.stderr)
+  assert.deepEqual([existsSync(join(dir, "found.json")), existsSync(join(dir, "launch.sh"))], [false, false])
+  const own = await exec(env, undefined, [dir, "--nonce=n1"])
+  assert.equal(own.code, 0, own.stderr)
+  assert.ok(existsSync(join(dir, "launch.sh")))
 })
 
 test("request.json 을 읽지 못하면 2 이고 이유를 found.json 에 남긴다", async () => {

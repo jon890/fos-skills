@@ -207,3 +207,27 @@ describe("다른 계정의 세션이라는 선택 창", () => {
     })
   }
 })
+
+test("Claude 의 도는 줄은 한 낱말이 아니어도 작업 중이고, 끝난 줄과 답변 글은 작업 중이 아니다", () => {
+  const screen = (line: string) => readScreen(["⏺ 검사를 다시 돌린다.", line, "───", "❯ ", "───"]).state
+  for (const text of [
+    "Flambéing…",
+    "Dilly-dallying…",
+    "Beboppin'… (3s · ↓ 1k tokens)",
+    "Fixing parser tests… (1m 2s · ↓ 9k tokens)",
+    "파서 테스트 고치는 중… (4s)",
+    "Lollygagging… (3m 0s)",
+    "Waiting for 2 agents… (4s · ↓ 1k tokens)",
+  ])
+    for (const mark of ["·", "✢", "✳", "✶", "✻", "✽"]) assert.equal(screen(`${mark} ${text}`), "working", `${mark} ${text}`)
+  assert.equal(screen("● Thinking… (3s · ↓ 1k tokens)"), "working", "도는 기호 대신 고정된 점으로 그린 작업 줄")
+  for (const line of [
+    "✻ Cooked for 3s · done 오후 11:19",
+    "✻ Baked for 41m 26s · 1 shell still running",
+    "✻ Cooked for 41m 26s · 1 shell still runn…",
+    "※ recap: 고치는 중… 이라고 적었다",
+    "⏺ Loading… 문구를 고쳤다.",
+    "● Loading… 문구를 고쳤다.",
+  ])
+    assert.equal(screen(line), "idle", line)
+})

@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path"
 import { COMMON_VALUES } from "../../core/config-keys.ts"
 import type { CommonValueName, CommonValues } from "../../core/config-keys.ts"
 import { readKeys } from "../../core/config-zone.ts"
+import { lineKinds } from "../../../../../modules/kit/code-fence.ts"
 import { bundleRoot } from "../bundle.ts"
 import { ConfigError, loadConfig } from "../config.ts"
 import type { Config } from "../config.ts"
@@ -160,6 +161,13 @@ export function compose(input: { template: string; own: string | null; values: S
       .filter((item) => item.name !== null && names.has(item.name))
       .map((item) => [item.name!, item]),
   )
+  // 바꿔 쓴 항목은 틀의 가운데에 들어간다. 거기서 닫지 않은 코드 블록은 뒤의 공통 규칙을 모두 예시로 만든다
+  const kinds = lineKinds(splitRuleLines(own))
+  const unclosed = kinds.at(-1) === "open" || kinds.at(-1) === "code" ? kinds.lastIndexOf("open") : -1
+  if ([...overrides.values()].some((item) => unclosed >= item.head && unclosed < item.end)) {
+    const message = "바꿔 쓴 항목의 코드 블록이 닫히지 않아 뒤의 공통 규칙이 모두 예시가 된다. 여는 줄과 같은 글자로 같은 길이 이상인 줄을 넣어 닫는다"
+    return { text: "", missing: [], warnings, errors: [row({ no: unclosed + 1, message })] }
+  }
   const merged: string[] = []
   for (let index = 0; index < templateLines.length; index++) {
     const item = templateItems.find((candidate) => candidate.head === index)
@@ -172,7 +180,7 @@ export function compose(input: { template: string; own: string | null; values: S
     if (mine) {
       // 목록 번호와 기호는 틀의 자리를 따른다
       const marker = /^(?:[-*+]|\d+[.)])\s+/
-      merged.push(mine.lines[0].replace(marker, marker.exec(item.lines[0])![0]).replace(/(<!--\s*orch-rule:\s*[\w-]+)[^>]*-->/, "$1 -->"), ...mine.lines.slice(1))
+      merged.push(mine.lines[0].replace(marker, marker.exec(item.lines[0])![0]).replace(/(<!--\s*orch-rule:\s*[\w-]+).*?-->/, "$1 -->"), ...mine.lines.slice(1))
     } else if (applies(item.name!)) merged.push(...item.lines)
     index = item.end - 1
   }
@@ -187,8 +195,9 @@ export function compose(input: { template: string; own: string | null; values: S
     for (const slot of slots) if (input.values[slot] === null) missing.set(slot, missingValue(slot, input.repo))
     return slots.some((slot) => typeof input.values[slot] !== "string") ? [] : [fillLine(line, input.values)]
   })
+  const shown = lineKinds(filled)
   const text = `${filled
-    .filter((line, index) => line.trim() !== "" || (index > 0 && filled[index - 1].trim() !== ""))
+    .filter((line, index) => shown[index] === "code" || line.trim() !== "" || (index > 0 && filled[index - 1].trim() !== ""))
     .join("\n")
     .trim()}\n`
   return { text, missing: [...missing.values()], warnings, errors: [] }

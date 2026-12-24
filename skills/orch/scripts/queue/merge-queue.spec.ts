@@ -1326,6 +1326,29 @@ describe("merge_queue --up-to-date-when overlap", () => {
     has(r.stdout, "1 판정: 갱신 필요(단위 겹침: -a+-b)")
   })
 
+  // git 은 한글 경로를 따옴표로 감싸 바이트마다 8진수로 낸다(core.quotePath). modules/api/주문.ts 의 실제 출력이다
+  const KOREAN = '"modules/api/\\354\\243\\274\\353\\254\\270.ts"'
+
+  test("한글 경로만 바꾼 PR 도 같은 단위가 겹치면 갱신한다", async (t) => {
+    for (const [mine, theirs] of [
+      [KOREAN, "modules/api/B.java"],
+      ["modules/api/A.java", KOREAN],
+    ]) {
+      const r = await overlapQueue(setup(t), { _diff_files: { abc: [mine], "origin/main": [theirs] } })
+      assert.equal(r.code, 0, both(r))
+      has(r.stdout, "1 판정: 갱신 필요(단위 겹침: api)")
+    }
+  })
+
+  test("차례 PR 과 같은 단위의 한글 경로를 바꾼 뒤 PR 은 앞질러 머지하지 않는다", async (t) => {
+    const c = setup(t)
+    const first = pr({ statusCheckRollup: [check("backend")], after_update: [check("backend")] })
+    const second = pr({ headRefName: "b", headRefOid: "new", statusCheckRollup: settled() })
+    const files = { abc: ["modules/api/A.java"], new: [KOREAN], "origin/main": ["modules/api/B.java"] }
+    const r = await c.runQueue({ "1": first, "2": second, _behind: 2, _diff_files: files }, [...UP_TO_DATE_OVERLAP, "1", "2"])
+    has(r.stdout, "2 앞지르지 않는다: #1 과 겹친다(단위 겹침: api)")
+  })
+
   test("단위가 겹치면 갱신하고 새 HEAD 로 머지한다", async (t) => {
     const c = setup(t)
     const r = await overlapQueue(c, OVERLAPS)

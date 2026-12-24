@@ -137,10 +137,10 @@ function finishedWorkerWithHolders(name: string, state = "succeeded"): string {
   fx.workers = [{ dispatchId: "ctx_k", workerState: state, agentTerminalHandle: "term_gone", resource: { worktreeId: `x::${path}`, releaseState: "released" } }]
   mkdirSync(join(path, "sub"))
   fx.processes = [
-    { pid: 701, ppid: 1, cwd: path, command: "claude --resume" },
-    { pid: 702, ppid: 1, cwd: join(path, "sub"), command: "-/bin/zsh -l", ignores: ["TERM"] },
-    { pid: 703, ppid: 1, cwd: path, command: "node plugin.js" },
-    { pid: 709, ppid: 1, cwd: `${path}-other`, command: "-/bin/zsh -l" },
+    { pid: 900_000_701, ppid: 1, cwd: path, command: "claude --resume" },
+    { pid: 900_000_702, ppid: 1, cwd: join(path, "sub"), command: "-/bin/zsh -l", ignores: ["TERM"] },
+    { pid: 900_000_703, ppid: 1, cwd: path, command: "node plugin.js" },
+    { pid: 900_000_709, ppid: 1, cwd: `${path}-other`, command: "-/bin/zsh -l" },
   ]
   return path
 }
@@ -163,8 +163,8 @@ describe("worker 가 끝난 뒤에도 경로를 쥔 프로세스 (--kill-holders
     gone(path, out)
     assert.ok(!branches().has("feat-k1"))
     // TERM 을 무시한 로그인 셸에만 HUP 을 보낸다. 이름이 비슷한 다른 경로의 셸은 건드리지 않는다
-    assert.deepEqual(killCalls(), ["kill -TERM 701 702 703", "kill -HUP 702"])
-    assert.deepEqual(remainingPids(), new Set([709]))
+    assert.deepEqual(killCalls(), ["kill -TERM 900000701 900000702 900000703", "kill -HUP 900000702"])
+    assert.deepEqual(remainingPids(), new Set([900_000_709]))
   })
 
   test("TERM 과 HUP 을 무시하면 KILL 까지 보낸다", async () => {
@@ -172,7 +172,7 @@ describe("worker 가 끝난 뒤에도 경로를 쥔 프로세스 (--kill-holders
     fx.processes[0].ignores = ["TERM", "HUP"]
     const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
     gone(path, out)
-    assert.deepEqual(killCalls(), ["kill -TERM 701 702 703", "kill -HUP 701 702", "kill -KILL 701"])
+    assert.deepEqual(killCalls(), ["kill -TERM 900000701 900000702 900000703", "kill -HUP 900000701 900000702", "kill -KILL 900000701"])
   })
 
   test("터미널이 많아 기본 목록에서 잘려도 그 경로의 터미널을 찾아 닫고, 셸을 바로 끄지 않는다", async () => {
@@ -185,8 +185,8 @@ describe("worker 가 끝난 뒤에도 경로를 쥔 프로세스 (--kill-holders
       { handle: "term_z", worktreePath: path, agentIdentity: "claude" },
     ]
     fx.processes = [
-      { pid: 800, ppid: 1, cwd: "/", command: "/Applications/Orca.app/Contents/MacOS/Orca" },
-      { pid: 803, ppid: 800, cwd: path, command: "-/bin/zsh -l", terminal: "term_z" },
+      { pid: 900_000_800, ppid: 1, cwd: "/", command: "/Applications/Orca.app/Contents/MacOS/Orca" },
+      { pid: 900_000_803, ppid: 900_000_800, cwd: path, command: "-/bin/zsh -l", terminal: "term_z" },
     ]
     // --limit 을 주지 않으면 첫 하나만 내는 Orca
     fx.answers.set(join(fx.bin, "orca"), ((args: string[]) => {
@@ -210,12 +210,12 @@ describe("worker 가 끝난 뒤에도 경로를 쥔 프로세스 (--kill-holders
 
   test("다른 폴더의 창을 품은 tmux 서버는 끄지 않고, 창이 모두 그 경로에 있으면 끈다", async () => {
     const path = finishedWorkerWithHolders("feat-k10")
-    const server = { pid: 900, ppid: 1, cwd: path, command: "tmux new -s work" }
-    const mine = { pid: 901, ppid: 900, cwd: path, command: "-zsh" }
-    fx.processes = [server, mine, { pid: 902, ppid: 900, cwd: "/other-repo", command: "-zsh" }, { pid: 903, ppid: 902, cwd: "/other-repo", command: "claude" }]
+    const server = { pid: 900_000_900, ppid: 1, cwd: path, command: "tmux new -s work" }
+    const mine = { pid: 900_000_901, ppid: 900_000_900, cwd: path, command: "-zsh" }
+    fx.processes = [server, mine, { pid: 900_000_902, ppid: 900_000_900, cwd: "/other-repo", command: "-zsh" }, { pid: 900_000_903, ppid: 900_000_902, cwd: "/other-repo", command: "claude" }]
     const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
     exists(path, out)
-    assert.ok(remainingPids().has(900) && remainingPids().has(903), out)
+    assert.ok(remainingPids().has(900_000_900) && remainingPids().has(900_000_903), out)
     fx.processes = [server, mine]
     const again = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
     gone(path, again)
@@ -226,24 +226,24 @@ describe("worker 가 끝난 뒤에도 경로를 쥔 프로세스 (--kill-holders
     const helper = "/Applications/Orca.app/Contents/Frameworks/Orca Helper.app/Contents/MacOS/Orca Helper"
     fx.processes = [
       // Orca 터미널: Orca Helper → login → 로그인 셸 → claude
-      { pid: 800, ppid: 1, cwd: "/", command: "/Applications/Orca.app/Contents/MacOS/Orca" },
-      { pid: 801, ppid: 800, cwd: "/", command: helper },
-      { pid: 802, ppid: 801, cwd: "/", command: "/usr/bin/login -fpl user /bin/zsh" },
-      { pid: 803, ppid: 802, cwd: path, command: "-/bin/zsh -l" },
-      { pid: 804, ppid: 803, cwd: path, command: "claude" },
+      { pid: 900_000_800, ppid: 1, cwd: "/", command: "/Applications/Orca.app/Contents/MacOS/Orca" },
+      { pid: 900_000_801, ppid: 900_000_800, cwd: "/", command: helper },
+      { pid: 900_000_802, ppid: 900_000_801, cwd: "/", command: "/usr/bin/login -fpl user /bin/zsh" },
+      { pid: 900_000_803, ppid: 900_000_802, cwd: path, command: "-/bin/zsh -l" },
+      { pid: 900_000_804, ppid: 900_000_803, cwd: path, command: "claude" },
       // iTerm 에서 그 폴더로 들어간 사용자 셸과, 편집기가 띄운 language server
-      { pid: 810, ppid: 1, cwd: "/", command: "/Applications/iTerm.app/Contents/MacOS/iTerm2" },
-      { pid: 811, ppid: 810, cwd: "/", command: "/usr/bin/login -fpl user /bin/zsh" },
-      { pid: 812, ppid: 811, cwd: path, command: "-/bin/zsh -l" },
-      { pid: 820, ppid: 1, cwd: "/", command: "/Applications/Code.app/Contents/MacOS/Code" },
-      { pid: 821, ppid: 820, cwd: path, command: "node tsserver.js" },
+      { pid: 900_000_810, ppid: 1, cwd: "/", command: "/Applications/iTerm.app/Contents/MacOS/iTerm2" },
+      { pid: 900_000_811, ppid: 900_000_810, cwd: "/", command: "/usr/bin/login -fpl user /bin/zsh" },
+      { pid: 900_000_812, ppid: 900_000_811, cwd: path, command: "-/bin/zsh -l" },
+      { pid: 900_000_820, ppid: 1, cwd: "/", command: "/Applications/Code.app/Contents/MacOS/Code" },
+      { pid: 900_000_821, ppid: 900_000_820, cwd: path, command: "node tsserver.js" },
     ]
     const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
     exists(path, out)
-    assert.deepEqual(killCalls(), ["kill -TERM 803 804"])
+    assert.deepEqual(killCalls(), ["kill -TERM 900000803 900000804"])
     has(out, "Orca 밖에서 띄웠거나")
     const left = remainingPids()
-    assert.ok(left.has(812) && left.has(821), `812 와 821 이 남아야 한다: ${[...left].join(", ")}`)
+    assert.ok(left.has(900_000_812) && left.has(900_000_821), `900000812 와 900000821 이 남아야 한다: ${[...left].join(", ")}`)
   })
 
   test("이 명령 자신과 안쪽 워크트리를 쓰는 프로세스는 끄지 않는다", async () => {
@@ -257,15 +257,15 @@ describe("worker 가 끝난 뒤에도 경로를 쥔 프로세스 (--kill-holders
     fx.workers = [{ dispatchId: "ctx_k", workerState: "succeeded", agentTerminalHandle: "term_gone", resource: { worktreeId: `x::${path}`, releaseState: "released" } }]
     fx.processes = [
       { pid: "SWEEP", ppid: 1, cwd: path, command: "node cleanup-sweep.ts" },
-      { pid: 851, ppid: 1, cwd: join(path, "nested"), command: "claude" },
-      { pid: 852, ppid: 1, cwd: path, command: "node plugin.js" },
-      { pid: 853, ppid: 1, cwd: path, command: "tmux new -s nested" },
-      { pid: 854, ppid: 853, cwd: join(path, "nested"), command: "-zsh" },
+      { pid: 900_000_851, ppid: 1, cwd: join(path, "nested"), command: "claude" },
+      { pid: 900_000_852, ppid: 1, cwd: path, command: "node plugin.js" },
+      { pid: 900_000_853, ppid: 1, cwd: path, command: "tmux new -s nested" },
+      { pid: 900_000_854, ppid: 900_000_853, cwd: join(path, "nested"), command: "-zsh" },
     ]
     const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
     exists(path, out)
-    assert.deepEqual(killCalls(), ["kill -TERM 852"], "안쪽 워크트리의 창을 품은 tmux 서버도 끄지 않는다")
-    assert.ok(remainingPids().has(851))
+    assert.deepEqual(killCalls(), ["kill -TERM 900000852"], "안쪽 워크트리의 창을 품은 tmux 서버도 끄지 않는다")
+    assert.ok(remainingPids().has(900_000_851))
     has(out, "다음 실행에서 다시 시도")
   })
 

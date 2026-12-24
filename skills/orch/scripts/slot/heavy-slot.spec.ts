@@ -309,14 +309,14 @@ describe("Queue", () => {
   // pid 는 모두 살아 있다고 답한다
   async function claimBehind(body: string, wroteAt: string, startedAt: string, command: RunResult = ok("vim notes.md\n")): Promise<boolean> {
     mkdirSync(slots, { recursive: true })
-    const file = join(slots, "4242.json")
+    const file = join(slots, "900004242.json")
     writeFileSync(file, body)
     utimesSync(file, new Date(wroteAt), new Date(wroteAt))
     const lstart = new Date(startedAt).toUTCString().replace(/^(\w+), (\d+) (\w+) (\d+) (\S+) GMT$/, "$1 $3 $2 $5 $4")
     return await withPidTable({ signal: () => {} }, () =>
       withRun(
         (argv) => {
-          if (argv[0] !== "ps" || !argv.includes("4242")) return { ...ok(), code: 1 }
+          if (argv[0] !== "ps" || !argv.includes("900004242")) return { ...ok(), code: 1 }
           return argv.includes("command=") ? command : ok(`${lstart}\n`)
         },
         async () => {
@@ -329,11 +329,11 @@ describe("Queue", () => {
       ),
     )
   }
-  const HELD = JSON.stringify({ pid: 4242, ticket: 1, held: true, exclusive: false, slots: 1 })
+  const HELD = JSON.stringify({ pid: 900_004_242, ticket: 1, held: true, exclusive: false, slots: 1 })
 
   test("자리를 쥔 채 죽은 검사의 pid 를 다른 프로세스가 다시 쓰면 그 등록을 회수한다", async () => {
     assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z"), true)
-    assert.equal(existsSync(join(slots, "4242.json")), false)
+    assert.equal(existsSync(join(slots, "900004242.json")), false)
   })
 
   test("pid 를 다시 쓴 프로세스의 경로에 slot 이 들어 있어도 대기열 명령이 아니면 회수한다", async () => {
@@ -346,7 +346,7 @@ describe("Queue", () => {
 
   test("등록을 쓰기 전에 시작한 프로세스는 오래 자리를 쥐어도 회수하지 않는다", async () => {
     assert.equal(await claimBehind(HELD, "2026-12-01T03:00:00Z", "2026-12-01T00:00:00Z"), false)
-    assert.equal(existsSync(join(slots, "4242.json")), true)
+    assert.equal(existsSync(join(slots, "900004242.json")), true)
   })
 
   // 시계가 바뀌면 산 검사의 시작 시각도 등록을 쓴 시각보다 늦게 나온다(Linux 는 앞으로, macOS 는 뒤로 갈 때)
@@ -357,7 +357,7 @@ describe("Queue", () => {
   ] as const) {
     test(`시작 시각이 등록보다 늦게 나와도 그 pid 의 명령줄이 ${name} 산 검사로 보고 남긴다`, async () => {
       assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z", command), false)
-      assert.equal(existsSync(join(slots, "4242.json")), true)
+      assert.equal(existsSync(join(slots, "900004242.json")), true)
     })
   }
 
@@ -367,9 +367,9 @@ describe("Queue", () => {
       ["Z b) S", false],
       ["Z", true],
     ] as const) {
-      rows([4242, 1, true, true])
-      mkdirSync(join(proc, "4242"), { recursive: true })
-      writeFileSync(join(proc, "4242", "stat"), `4242 (node) x) ${state} 1 4242 4242 0\n`)
+      rows([900_004_242, 1, true, true])
+      mkdirSync(join(proc, "900004242"), { recursive: true })
+      writeFileSync(join(proc, "900004242", "stat"), `900004242 (node) x) ${state} 1 900004242 900004242 0\n`)
       const got = await withPidTable({ signal: () => {} }, () =>
         withRun(
           () => ({ ...ok(), code: 1 }),
@@ -410,7 +410,7 @@ describe("Queue", () => {
 
   test("명령의 따옴표가 등록을 깨거나 기다리는 등록을 숨기지 않고, 명령은 인자를 그대로 받는다", async () => {
     // 앞에 기다리는 exclusive 등록. alive 가 늘 참이라 회수되지 않는다
-    const other = 999_001
+    const other = 900_999_001
     rows([other, 1, false, true])
     const quoted = [`a'b`, 'c"d', `'; echo injected; '`, '"$(touch x)"', '\\"']
     const command = [NODE, "-e", "process.exit(0)", ...quoted]
@@ -499,7 +499,7 @@ describe("설정", () => {
     for (const { count, settings, env, args } of cases) {
       config(tmp, settings)
       // 다른 자리 수로 쓰는 대기열이면 등록하지 못하고 실패한다. 이미 있는 등록의 자리 수와 같아야 통과한다
-      const existing = new Queue(slots, count, { pid: 999_002, alive: () => true, lock: mem.lock })
+      const existing = new Queue(slots, count, { pid: 900_999_002, alive: () => true, lock: mem.lock })
       await existing.register(false)
       try {
         const result = await slot([...args, "--", "true"], { env: slotEnv(env) })
@@ -582,7 +582,7 @@ describe("설정", () => {
 
 describe("명령 수명", () => {
   test("Gradle 의 JAVA_HOME 이 잘못되면 자리가 찼어도 기다리지 않고 실패한다", async () => {
-    const holder = new Queue(slots, 1, { pid: 999_003, alive: () => true, lock: mem.lock })
+    const holder = new Queue(slots, 1, { pid: 900_999_003, alive: () => true, lock: mem.lock })
     await holder.register(false)
     assert.equal(await holder.claim(), true)
     try {
@@ -594,7 +594,7 @@ describe("명령 수명", () => {
         r.started.calls.filter((argv) => basename(argv[0]) === "java"),
         [["./missing-jdk/bin/java", "-version"]],
       )
-      assert.deepEqual(entries(), ["999003.json"])
+      assert.deepEqual(entries(), ["900999003.json"])
       assert.deepEqual(r.started.spawned, [])
     } finally {
       await holder.cleanup()
@@ -746,7 +746,7 @@ describe("wait_idle", () => {
     let busy = true
     const run = launch(["--", "true"], {
       env: slotEnv({ HEAVY_POLL: "0.02" }),
-      ps: () => (busy ? table([process.pid, 1, "node heavy-slot.ts"], [4242, 1, `docker build ${MARK}`]) : table([process.pid, 1, "node heavy-slot.ts"])),
+      ps: () => (busy ? table([process.pid, 1, "node heavy-slot.ts"], [900_004_242, 1, `docker build ${MARK}`]) : table([process.pid, 1, "node heavy-slot.ts"])),
     })
     await until(() => run.stderr().includes("waiting for idle"), "wait_idle 대기")
     assert.equal(entries().length, 1)
@@ -766,7 +766,7 @@ describe("wait_idle", () => {
     let busy = true
     const run = launch(["--long", "--", "true"], {
       env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "memory", HEAVY_POLL: "0.02" }),
-      ps: () => (busy ? table([process.pid, 1, "node heavy-slot.ts"], [4242, 1, `docker build ${MARK}`]) : table([process.pid, 1, "node heavy-slot.ts"])),
+      ps: () => (busy ? table([process.pid, 1, "node heavy-slot.ts"], [900_004_242, 1, `docker build ${MARK}`]) : table([process.pid, 1, "node heavy-slot.ts"])),
     })
     const row = () => JSON.parse(readFileSync(join(machineSlots(), `${process.pid}.json`), "utf8")) as { idle?: boolean; lane: string }
     await until(() => run.stderr().includes("waiting for idle"), "wait_idle 대기")
@@ -820,10 +820,10 @@ describe("wait_idle", () => {
 
   test("등록되지 않은 프로세스는 조상이 같아도 기다린다", async () => {
     config(tmp, { wait_idle: [MARK] })
-    // 맞는 프로세스(6001)가 이 heavy-slot 과 같은 부모(6000)를 가져도 자기의 조상이나 자손이 아니면 기다린다
+    // 맞는 프로세스(900006001)가 이 heavy-slot 과 같은 부모(900006000)를 가져도 자기의 조상이나 자손이 아니면 기다린다
     const r = await slot(["--", NODE, "-e", ""], {
       env: slotEnv({ HEAVY_POLL: "0.02", HEAVY_IDLE_WAIT: "0.05" }),
-      ps: () => table([6000, 1, "zsh"], [process.pid, 6000, "node heavy-slot.ts"], [6001, 6000, `docker build ${MARK}`]),
+      ps: () => table([900_006_000, 1, "zsh"], [process.pid, 900_006_000, "node heavy-slot.ts"], [900_006_001, 900_006_000, `docker build ${MARK}`]),
     })
     assert.equal(r.code, 124, r.stdout + r.stderr)
   })
@@ -833,7 +833,7 @@ describe("wait_idle", () => {
     // 초 자리는 원문(` 0.10`)이 아니라 읽은 값이다
     const r = await slot(["--", NODE, "-e", ""], {
       env: slotEnv({ HEAVY_POLL: "0.02", HEAVY_IDLE_WAIT: " 0.10" }),
-      ps: () => table([process.pid, 1, "node heavy-slot.ts"], [4242, 1, `docker build ${MARK}`]),
+      ps: () => table([process.pid, 1, "node heavy-slot.ts"], [900_004_242, 1, `docker build ${MARK}`]),
     })
     assert.equal(r.code, 124, r.stdout + r.stderr)
     assert.match(r.stdout, new RegExp(`^heavy-slot: wait_idle 대기가 0.1초를 넘었다: docker build ${MARK}\\. 다음: 그 프로세스가 끝난 뒤`, "m"))
@@ -876,7 +876,7 @@ describe("기본 대기열 폴더", () => {
   test("같은 워크트리의 하위 폴더에서는 기다리고 다른 워크트리에서는 자리를 잡는다", async () => {
     const subdir = join(child, "subdir")
     mkdirSync(subdir)
-    const holder = new Queue(slots, 3, { pid: 999_004, alive: () => true, worktree: realpathSync(child), lock: mem.lock })
+    const holder = new Queue(slots, 3, { pid: 900_999_004, alive: () => true, worktree: realpathSync(child), lock: mem.lock })
     await holder.register(false)
     assert.equal(await holder.claim(), true)
     const env = slotEnv({ HEAVY_SLOTS: "3", HEAVY_POLL: "0.02" })
@@ -1327,7 +1327,7 @@ describe("문서만 바꾼 검사", () => {
   ] as Array<[string, string[] | undefined, boolean]>)
     test(`${name} 서고, 도는 exclusive 가 끝나기 전에는 어느 쪽도 시작하지 않는다`, async () => {
       const other = (pid: number) => new Queue(machineSlots(), 0, { pid, alive: () => true, mode: "machine", worktree: join(tmp, `other-${pid}`), slotMax: 4, raiseMs: 0, lock: mem.lock })
-      const [holder, waiter] = [other(999_021), other(999_022)]
+      const [holder, waiter] = [other(900_999_021), other(900_999_022)]
       await holder.register(true)
       assert.equal((await holder.claimMachine(true)).ok, true)
       await waiter.register(true)
@@ -1338,7 +1338,7 @@ describe("문서만 바꾼 검사", () => {
       assert.deepEqual(run.spawned, [], "도는 exclusive 와 겹쳐 돌지 않는다")
       assert.equal(run.stderr().includes("바뀐 파일이 모두 Markdown 이라"), first)
       const ticket = (pid: number): number => JSON.parse(readFileSync(join(machineSlots(), `${pid}.json`), "utf8")).ticket
-      assert.equal(ticket(process.pid) < ticket(999_022), first)
+      assert.equal(ticket(process.pid) < ticket(900_999_022), first)
       await holder.cleanup()
       if (first) assert.equal((await run.done).code, 0, "먼저 온 exclusive 가 아직 기다려도 돈다")
       else {
@@ -1351,7 +1351,7 @@ describe("문서만 바꾼 검사", () => {
     })
 
   test("30분 넘게 기다린 검사는 앞지르지 않는다", async () => {
-    const waiter = new Queue(machineSlots(), 0, { pid: 999_023, alive: () => true, mode: "machine", worktree: join(tmp, "old"), slotMax: 4, raiseMs: 0, lock: mem.lock })
+    const waiter = new Queue(machineSlots(), 0, { pid: 900_999_023, alive: () => true, mode: "machine", worktree: join(tmp, "old"), slotMax: 4, raiseMs: 0, lock: mem.lock })
     await waiter.register(true, (Date.now() - 31 * 60_000) * 1e6)
     const repo = join(tmp, "docs-repo")
     mkdirSync(join(repo, ".git"), { recursive: true })
@@ -1402,7 +1402,7 @@ describe("맥 상태 방식의 실행", () => {
   })
 
   test("CPU 로 닫혀 차례를 기다리는 동안 간격마다 앞 개수와 이유를 다시 알린다", async () => {
-    const holder = new Queue(machineSlots(), 0, { pid: 999_007, alive: () => true, mode: "machine", weight: 1, worktree: gitRepo("cpu-a"), lock: mem.lock })
+    const holder = new Queue(machineSlots(), 0, { pid: 900_999_007, alive: () => true, mode: "machine", weight: 1, worktree: gitRepo("cpu-a"), lock: mem.lock })
     await holder.register(false)
     assert.equal((await holder.claimMachine(true)).ok, true)
     const run = launch(["--", "true"], {
@@ -1434,7 +1434,7 @@ describe("맥 상태 방식의 실행", () => {
 
   test("안전 상한이 찬 맥 공용 대기열에서는 다른 저장소의 검사도 자리 한도라고 알리며 기다리고, 반납되면 돈다", async () => {
     machineConfig({ slot_max: 1 })
-    const holder = new Queue(machineSlots(), 0, { pid: 999_005, alive: () => true, mode: "machine", weight: 1, slotMax: 1, worktree: gitRepo("a"), lock: mem.lock })
+    const holder = new Queue(machineSlots(), 0, { pid: 900_999_005, alive: () => true, mode: "machine", weight: 1, slotMax: 1, worktree: gitRepo("a"), lock: mem.lock })
     await holder.register(false)
     assert.equal((await holder.claimMachine(true)).ok, true)
     const run = launch(["--", "true"], {
@@ -1453,10 +1453,10 @@ describe("맥 상태 방식의 실행", () => {
   test("기준보다 오래 자리를 쥔 검사가 있으면 진행 줄마다 그 PID, 경과 시간, 작업 공간을 한 줄로 알리고, 기준 안이면 알리지 않는다", async () => {
     machineConfig({ slot_max: 1 })
     const place = gitRepo("long")
-    const holder = new Queue(machineSlots(), 0, { pid: 999_006, alive: () => true, mode: "machine", weight: 1, slotMax: 1, worktree: place, lock: mem.lock })
+    const holder = new Queue(machineSlots(), 0, { pid: 900_999_006, alive: () => true, mode: "machine", weight: 1, slotMax: 1, worktree: place, lock: mem.lock })
     await holder.register(false)
     assert.equal((await holder.claimMachine(true)).ok, true)
-    const file = join(machineSlots(), "999006.json")
+    const file = join(machineSlots(), "900999006.json")
     const waitWith = async (heldMinutes: number) => {
       writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), held_at: Date.now() - heldMinutes * 60_000 }))
       const run = launch(["--", "true"], {
@@ -1469,13 +1469,13 @@ describe("맥 상태 방식의 실행", () => {
       return (await run.done).stderr
     }
     const long = await waitWith(95)
-    assert.ok(long.includes(`heavy-slot: 오래 쥔 검사: pid 999006, 95분째, 작업 공간 ${place}\n`), long)
+    assert.ok(long.includes(`heavy-slot: 오래 쥔 검사: pid 900999006, 95분째, 작업 공간 ${place}\n`), long)
     assert.doesNotMatch(await waitWith(10), /오래 쥔 검사/)
     await holder.cleanup()
   })
 
   test("CPU 로 닫혔으면 넘기기 시간 뒤 돌고, 메모리로 닫혔으면 넘기지 않는다", async () => {
-    const holder = new Queue(machineSlots(), 0, { pid: 999_008, alive: () => true, mode: "machine", weight: 1, worktree: gitRepo("cpu-b"), lock: mem.lock })
+    const holder = new Queue(machineSlots(), 0, { pid: 900_999_008, alive: () => true, mode: "machine", weight: 1, worktree: gitRepo("cpu-b"), lock: mem.lock })
     await holder.register(false)
     assert.equal((await holder.claimMachine(true)).ok, true)
     const cpu = await slot(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "cpu", HEAVY_POLL: "0.02", HEAVY_STATE_WAIT: "0.1", HEAVY_RAISE_SEC: "0" }) })
@@ -1578,19 +1578,19 @@ describe("낮은 등급과 부른 쪽 감시", () => {
   })
 
   test("부른 에이전트가 사라지면 명령을 끝내고 129 로 끝난다", async () => {
-    // 이 heavy-slot 의 부모가 명령줄 첫 낱말이 claude 인 에이전트(7777)다
+    // 이 heavy-slot 의 부모가 명령줄 첫 낱말이 claude 인 에이전트(900007777)다
     let agentAlive = true
     const run = launch(["--exclusive", "--", "true"], {
       env: slotEnv({ HEAVY_POLL: "0.02" }),
-      ps: () => ok(`${process.pid} 7777 node heavy-slot.ts\n7777 1 claude --plugin-dir x\n`),
+      ps: () => ok(`${process.pid} 900007777 node heavy-slot.ts\n900007777 1 claude --plugin-dir x\n`),
       decide: (call) => (isGate(call) ? 0 : "hold"),
-      deps: { alive: (pid) => (pid === 7777 ? agentAlive : true) },
+      deps: { alive: (pid) => (pid === 900_007_777 ? agentAlive : true) },
     })
     const command = await running(run)
     agentAlive = false
     const done = await run.done
     assert.equal(done.code, 129, done.stderr)
-    assert.match(done.stderr, /heavy-slot: 부른 쪽\(claude 7777\)이 사라져 끝낸다/)
+    assert.match(done.stderr, /heavy-slot: 부른 쪽\(claude 900007777\)이 사라져 끝낸다/)
     assert.deepEqual(run.sent, [`SIGTERM ${command.pid}`])
     assert.deepEqual(entries(), [])
   })

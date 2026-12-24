@@ -117,8 +117,9 @@ export function main(paths: string[], root: string = process.cwd(), run: typeof 
     if (listed.error || listed.status !== 0) throw new Error(`인덱스의 파일 목록을 읽지 못했다: ${listed.error?.message ?? listed.stderr.trim()}`)
     return listed.stdout.split("\0").filter(Boolean)
   }
-  // 작업 트리와 인덱스를 견줘 새로 더한 것으로 나오는 파일은 `git add -N` 만 한 것이다
-  const intent = new Set(names(["diff", "--name-only", "--diff-filter=A", "-z"]))
+  // 작업 트리와 인덱스를 견줘 새로 더한 것으로 나오는 파일은 `git add -N` 만 한 것이다.
+  // 옛 파일을 지웠으면 git 이 이름 변경으로 묶으므로 --no-renames 로 푼다
+  const intent = new Set(names(["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z"]))
   const files = names(["ls-files", "-z"]).filter((file) => !intent.has(file))
   if (!files.includes(COMMAND_TABLE) || git(["diff", "--quiet", "--", COMMAND_TABLE]).status !== 0) {
     process.stderr.write(`명령 표에 스테이징하지 않은 변경이 있다: ${COMMAND_TABLE}\n`)

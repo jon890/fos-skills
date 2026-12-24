@@ -1,6 +1,7 @@
 // PR 변경 파일과 base 변경의 겹침 확인.
 
 import { isDoc, judge, parseSharedGroup, verdictText } from "../../core/overlap.ts"
+import { unquoteGit } from "../../cleanup/steps/shared.ts"
 import { overlapVerdict } from "../overlap_units.ts"
 import type { BlockedUntil, StepContext } from "./model.ts"
 import type { StepState } from "./model.ts"
@@ -20,7 +21,12 @@ export function fetchPrRefs(stepContext: StepContext, state: StepState): boolean
 export function names(stepContext: StepContext, state: StepState, ...args: string[]): string[] | null {
   // 겹침·문서 전용·합친 사본 검사는 이동 전 경로도 변경 목록에 포함해야 한다
   const done = git("diff", "--name-only", "--no-renames", ...args)
-  return done.code !== 0 ? null : done.stdout.split("\n").filter((x) => x)
+  if (done.code !== 0) return null
+  // 한글 경로는 따옴표로 감싸 나와(core.quotePath) 그대로 대조하면 단위와 문서 glob 에 맞지 않는다
+  return done.stdout
+    .split("\n")
+    .filter((x) => x)
+    .map(unquoteGit)
 }
 
 // PR 이 바꾼 파일 가운데 PR 이 갈라진 뒤 base 에서도 바뀐 파일. 판정하지 못하면 null
