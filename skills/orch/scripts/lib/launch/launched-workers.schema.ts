@@ -99,8 +99,8 @@ export type Launch = {
   effective?: Effective | null
   // 지시서가 가리킨 실험 이름
   experiment?: string | null
-  // 띄울 때 고른 계정 id(model-measurement 설계의 계정 기록 절). 시스템 기본은 system-default, null 은 모름. 옛 기록에 없다.
-  // parseLaunch 가 돌려주지 않아 읽은 기록에는 없다
+  // 띄울 때 고른 계정 id(model-measurement 설계의 계정 기록 절). 시스템 기본은 system-default 다. 모르면 칸을 두지 않고, 옛 기록에도 없다.
+  // 저장된 값이 null, 빈 글자, 글이 아닌 값이어도 모름이다. parseLaunch 는 모름을 null 로 채우지 않고 칸을 뺀다
   account?: string | null
   // 검증 지시서를 띄우며 검증을 등록한 번호. 이어하기와 메인 교체도 그대로 넘긴다. 번호 없이 띄운 옛 기록을 이어 띄우면 앞 dispatch 를 적는다
   verification?: string
@@ -171,6 +171,7 @@ export function parseLaunch(value: unknown, dispatch: string): Launch | null {
     ...(invalidStamp || v.invalid_main_guard === true ? { invalid_main_guard: true as const } : stamp ? { main_guard: stamp } : {}),
     ...(typeof v.not_main === "string" ? { not_main: v.not_main } : {}),
     ...(typeof v.work_id === "string" ? { work_id: v.work_id } : {}),
+    ...(typeof v.account === "string" && v.account ? { account: v.account } : {}),
     ...(typeof v.verification === "string" && v.verification ? { verification: v.verification } : {}),
     ...(typeof v.opens_pr === "boolean" ? { opens_pr: v.opens_pr } : {}),
     ...(typeof v.open_pr_ack === "string" && v.open_pr_ack ? { open_pr_ack: v.open_pr_ack } : {}),
