@@ -242,6 +242,12 @@ async function judgeOnce(stepContext: StepContext, state: StepState, n: string, 
       continue
     }
     const events = await refuseMergeHold(stepContext, state)
+    // 마지막 대조와 여기 사이의 조회 동안에도 base 가 움직일 수 있어 머지 바로 앞에서 다시 본다
+    if (state.p.judgedBase && remoteBase(stepContext, state) !== state.p.judgedBase) {
+      if (judged >= REJUDGE_LIMIT) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 base(${state.p.base}) 가 계속 움직인다`)
+      log(`${n} 머지 직전에 base(${state.p.base}) 가 움직였다. 새로 들어온 변경으로 다시 판정한다`)
+      continue
+    }
     turn(stepContext, state, TURN_PHASES.merge)
     const output = mergeLocked(state, events)
     if (output) {
@@ -438,6 +444,7 @@ async function followBaseMerge(stepContext: StepContext, state: StepState, error
 }
 
 async function readyOnce(stepContext: StepContext, state: StepState, prCommand: string | null): Promise<string[]> {
+  let moved = 0
   const o = state.o
   const p = state.p
   const n = p.n
@@ -519,6 +526,8 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
       if (p.ph !== rh) stop(`${n} head 불일치 pr=${p.ph.slice(0, 8)} remote=${rh.slice(0, 8)}`)
     }
     if (!p.judgedBase || remoteBase(stepContext, state) === p.judgedBase) return latest.notes.filter((note) => note.startsWith("BOT-FINDING-DECLINED "))
+    moved += 1
+    if (moved > REJUDGE_LIMIT) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 base(${p.base}) 가 계속 움직인다`)
     log(`${n} 판정한 뒤 base(${p.base}) 가 움직였다. 새로 들어온 변경으로 다시 판정한다`)
   }
 }

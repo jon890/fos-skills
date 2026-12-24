@@ -177,7 +177,7 @@
 //                         필수 체크(--required 나 저장소 규칙)에 든 이름은 허용할 수 없다
 //   --allow-fail-check NAME  --allow-fail 의 이름 하나를 쉼표로 나누지 않고 받는다. 여러 번 줄 수 있다
 //   --require-up-to-date  머지 전에 PR 이 base 최신을 품지 않으면 update-branch 로 base 를 merge 하고
-//                         필수 체크를 다시 기다린 뒤 머지한다. 기본은 끔. 필수 체크 목록이 있어야 켤 수 있다
+//                         필수 체크를 다시 기다린 뒤 머지한다. 확인한 base 커밋을 머지 직전에 대조해, 그 사이 base 가 움직였으면 다시 판정한다. 기본은 끔. 필수 체크 목록이 있어야 켤 수 있다
 //   --up-to-date-when W   --require-up-to-date 가 base 를 merge 하는 때. always(기본, 뒤처졌으면 늘) 또는 overlap.
 //                         overlap 은 PR 이 바꾼 단위와 PR 이 갈라진 뒤 base 에 들어온 변경의 단위가 겹치지 않으면
 //                         최신화와 CI 재대기 없이 머지한다. 판정은 PR 차례마다 하고 `<PR> 판정: 바로 머지` 나

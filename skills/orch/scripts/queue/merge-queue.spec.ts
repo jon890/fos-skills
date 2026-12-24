@@ -2313,6 +2313,9 @@ function watchedQueue(c: Ctx, state: Json, args: string[], watch: (method: strin
   return callIn(run, c.env, c.bins, { hooks: c.hooks })
 }
 
+const mergeState = (c: Ctx, fields: Json) => c.writeState({ ...c.state(), ...fields })
+const isLastRead = (method: string, args: unknown[]) => method === "pulls.view" && args[1] === "isDraft,baseRefName"
+
 describe("merge_queue 머지 결과 확인", () => {
   // 머지 호출 뒤의 PR 조회를 fails 번 실패시킨다
   const failViews = (fails: number) => {
@@ -2347,5 +2350,49 @@ describe("merge_queue 머지 결과 확인", () => {
     const r = await watchedQueue(c, { "1": pr({ merge_delay: 20 }) }, ["1"], failViews(3))
     assert.equal(r.code, 1, both(r))
     has(r.stdout, "STOP 1 머지 실패")
+  })
+})
+
+describe("merge_queue 확인한 base 대조", () => {
+  const ALWAYS = ["--required", "backend", "--require-up-to-date", "1"]
+  const checked = () => pr({ statusCheckRollup: [check("backend")], after_update: [check("backend")] })
+
+  test("always 도 최신인지 확인한 뒤 base 가 움직이면 갱신하고 새 HEAD 로 머지한다", async (t) => {
+    const c = setup(t)
+    hook(c, "before-merge", stateHook(c, { _base_head: "moved", _behind: 3 }))
+    const r = await c.runQueue({ "1": checked(), _behind: 0 }, ALWAYS)
+    has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"new"}')
+    lacks(c.log(), '"matchHead":"abc"')
+    has(r.stdout, "1 판정한 뒤 base(main) 가 움직였다")
+  })
+
+  for (const [when, extra] of [
+    ["always", []],
+    ["overlap", ["--up-to-date-when", "overlap"]],
+  ] as const) {
+    test(`${when} 에서 마지막 조회 동안 base 가 움직여도 머지 직전에 알아채 다시 판정한다`, async (t) => {
+      const c = setup(t)
+      let moved = false
+      const r = await watchedQueue(c, { "1": checked(), _behind: 0, ...OVERLAPS_AFTER_MOVE }, [...extra, ...ALWAYS], (method, args) => {
+        if (moved || !isLastRead(method, args)) return
+        moved = true
+        mergeState(c, { _base_head: "moved", _behind: 1 })
+      })
+      assert.equal(r.code, 0, both(r))
+      has(r.stdout, "1 머지 직전에 base(main) 가 움직였다")
+      has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"new"}')
+      lacks(c.log(), '"matchHead":"abc"')
+    })
+  }
+
+  test("base 가 머지 직전마다 움직이면 머지하지 않고 멈춘다", async (t) => {
+    const c = setup(t)
+    let moves = 0
+    const r = await watchedQueue(c, { "1": checked(), _behind: 0 }, ALWAYS, (method, args) => {
+      if (isLastRead(method, args)) mergeState(c, { _base_head: `base${++moves}` })
+    })
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, "STOP 1 다시 판정을 5번 했는데도 base(main) 가 계속 움직인다")
+    lacks(c.log(), "pulls.merge")
   })
 })
