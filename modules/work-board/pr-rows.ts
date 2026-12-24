@@ -9,6 +9,7 @@
 //   progress  코디네이터가 적은 진행 문구와 적을 때의 자동 상태. wait-note 는 코디네이터가 적은 기다림이다
 //   open      마지막으로 성공한 조회에서 읽은 열린 PR 의 상태와 기다림. 머지 없이 닫힌 PR 만 남았으면 상태는 빈 글이다. decision 은 담당 워커의 결정 질문이 열려 있는지다
 //   prs       실제 PR 목록. 키는 저장소(주 checkout 경로, 모르면 빈 글)와 번호이고 머지를 확인하면 merged 를 둔다
+import { prNumbers } from "../../skills/orch/scripts/core/board-pr-stages.ts"
 
 export type RowPr = { repo: string; number: number; merged?: boolean }
 export type PrRow = {
@@ -272,23 +273,25 @@ export function setWorkerRow(worker: WorkerRow, move: RowMove): void {
   }
   const { row } = move
   const old = worker["pr-row"]
-  const own = Number(String(worker.pr ?? "").replace(/\D/g, ""))
-  const ownPr = Number.isInteger(own) && own > 0
+  const own = [...prNumbers(worker.pr)]
+  const open = own.filter((number) => !(move.via === "assign" && move.merged.includes(number)))
   const drop =
     move.via === "stage"
       ? !move.givenPr && (old !== row.id || move.changedBranch)
       : move.via === "worker"
         ? !move.givenPr && (move.changedBranch || (old !== undefined && old !== row.id))
-        : ownPr && move.merged.includes(String(own))
+        : own.length > 0 && open.length === 0
   if (drop) worker.pr = null
   worker["pr-row"] = row.id
   delete worker["pr-row-lost"]
   // 기능 단계 연결과 보고 표시가 남으면 이 줄의 PR 머지를 끝난 단계의 PR 이나 PR 없는 보고로 읽어 줄이 끝나지 않는다
   delete worker["feature-steps"]
   delete worker["feature-report"]
-  // worker-add 는 PR 칸이 번호 하나일 때만, pr-row --assign 은 PR 칸의 숫자를 모아 읽는다
-  const link = move.via === "stage" ? typeof worker.pr === "number" : move.via === "worker" ? move.byNumber && typeof worker.pr === "number" : ownPr && !drop
-  if (link) addRowPr(row, move.repo, move.via === "assign" ? own : (worker.pr as number))
+  // worker-add 는 PR 칸이 번호 하나일 때만 건다. pr-row --assign 은 설명이 붙은 칸(`#492 (v2)`)도 읽고, 머지를 반영하지 않은 번호가 여럿이면 어느 PR 이 이 줄의 것인지 몰라 걸지 않는다
+  const link = move.via === "stage" ? typeof worker.pr === "number" : move.via === "worker" ? move.byNumber && typeof worker.pr === "number" : open.length === 1
+  // 머지를 반영한 번호를 빼고 하나만 남긴다. 여럿이면 나중에 그 PR 을 옮기거나 뗄 때 이 worker 의 배정이 따라가지 않는다
+  if (link && move.via === "assign" && own.length > 1) worker.pr = Number(open[0])
+  if (link) addRowPr(row, move.repo, move.via === "assign" ? Number(open[0]) : (worker.pr as number))
 }
 
 // 그 PR 의 머지를 줄에 적는다. 걸린 줄이 없으면 빈 목록이다
@@ -317,7 +320,8 @@ const FINAL_STAGE = /^\s*\d+[.)]?\s+(?:\[(?:auto|ask)\]\s+)?기능 (?:verify|doc
 // PR 줄이 모두 머지된 뒤의 기능 전체 verify, docs-consolidate 는 끝나지 않았으면(done 이 false) 숨기지 않는다.
 // 숨기면 마지막 PR 머지 때 항목이 done 이 되고 남은 기능 검증 단계가 보드에서 사라진다. done 을 주지 않으면 예전처럼 숨긴다
 export function hiddenStageLine(item: Item, text: string, done?: boolean): boolean {
-  const head = text.split(":", 1)[0]
+  // 설명은 `: 설명` 이나 붙여 쓴 괄호로 시작한다(feature-stages.ts 의 STAGE_TAIL 과 같다)
+  const head = text.split(/[:(（]/, 1)[0]
   if (!hasPrRows(item) || !HIDDEN_STAGE.test(head)) return false
   return !(done === false && FINAL_STAGE.test(head) && prRowsOf(item).every(rowMerged))
 }
@@ -421,12 +425,13 @@ export function rowsItemDone(item: Item, openSteps: number): boolean {
 
 const PROGRESS_WORDS = /머지|병합|열림|열렸|열었|리뷰|통과|실패|반영|(?<![A-Za-z])(?:CI|merged?|opened?|review(?:ed)?|push(?:ed)?)(?![A-Za-z])/i
 
+// 번호 뒤에 영문자나 숫자가 이어지면(메시지 id `#49dfc2f9`) PR 번호가 아니다. 한글 조사(`#49를`)는 받는다
 // REQ9. PR 줄 밖의 일반 줄이 PR 줄의 `PRn`, 이름, 걸린 `#번호` 를 진행 낱말과 함께 쓰면 그 줄을 돌려준다
 export function handLineRow(item: Item, text: string): PrRow | null {
   const rows = prRowsOf(item)
   if (rows.length === 0 || !PROGRESS_WORDS.test(text)) return null
-  const numbers = new Set([...text.matchAll(/(?<![A-Za-z0-9])PR\s?(\d+)(?!\d)/gi)].map((match) => Number(match[1])))
-  const prs = new Set([...text.matchAll(/#(\d+)(?!\d)/g)].map((match) => Number(match[1])))
+  const numbers = new Set([...text.matchAll(/(?<![A-Za-z0-9])PR\s?(\d+)(?![A-Za-z0-9])/gi)].map((match) => Number(match[1])))
+  const prs = new Set([...text.matchAll(/#(\d+)(?![A-Za-z0-9])/g)].map((match) => Number(match[1])))
   return rows.find((row) => (row.number !== null && numbers.has(row.number)) || (row.name.trim() !== "" && text.includes(row.name)) || row.prs.some((pr) => prs.has(pr.number))) ?? null
 }
 

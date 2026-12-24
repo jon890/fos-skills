@@ -9,7 +9,7 @@ import { test, type TestContext } from "node:test"
 import { gh } from "../../../skills/orch/scripts/lib/github/gh.ts"
 import { withRun, type RunResult } from "../../../skills/orch/scripts/lib/proc.ts"
 import { main, PR_ARGS, PR_LIMIT } from "../bin/github.ts"
-import { PR_LIMIT as BOARD_PR_LIMIT, parsePullRequests, statusLine } from "../hooks/register.js"
+import { PR_LIMIT as BOARD_PR_LIMIT, ciPassed, mergeVerdict, parsePullRequests, prFor, prNumbers, statusLine, workerRowLine } from "../hooks/register.js"
 import { withEnv } from "./tool-io.ts"
 
 type Rule = { code?: number; stdout?: string; stderr?: string }
@@ -215,4 +215,59 @@ test("목록이 한도보다 하나라도 적으면 + 를 붙이지 않는다", 
 
 test("창이 잘림을 판정하는 한도는 조회 한도와 같다", () => {
   assert.equal(BOARD_PR_LIMIT, PR_LIMIT)
+})
+
+const checkRun = (conclusion: string, startedAt = "2026-11-20T00:00:00Z") => ({ __typename: "CheckRun", name: "test", workflowName: "CI", status: "COMPLETED", conclusion, startedAt })
+const parsed = (...checks: object[]) => parsePullRequests(JSON.stringify([{ number: 1, title: "t", headRefName: "b", mergeStateStatus: "CLEAN", statusCheckRollup: checks }]))[0]
+
+test("같은 검사를 다시 돌려 통과했으면 앞선 실패와 취소를 세지 않는다", () => {
+  for (const old of ["FAILURE", "CANCELLED"]) {
+    const pr = parsed(checkRun(old), checkRun("SUCCESS", "2026-11-20T00:10:00Z"))
+    assert.deepEqual([pr.pass, pr.fail, pr.pending, pr.failed], [1, 0, 0, []])
+    assert.equal(ciPassed(pr), true)
+    assert.equal(mergeVerdict(pr).label, "머지 가능")
+  }
+  assert.equal(parsed(checkRun("SUCCESS"), checkRun("FAILURE", "2026-11-20T00:10:00Z")).fail, 1)
+})
+
+test("취소된 옛 실행의 늦은 성공이 새 실행의 실패를 가리지 않는다", () => {
+  const row = (run: number, name: string, conclusion: string, at: string) => ({
+    ...checkRun(conclusion, `2026-11-20T00:${at}Z`),
+    name,
+    detailsUrl: `https://github.com/o/r/actions/runs/${run}/job/${run}1`,
+  })
+  const pr = parsed(row(1, "build", "CANCELLED", "00:00"), row(1, "gate", "SUCCESS", "02:00"), row(2, "build", "SUCCESS", "00:30"), row(2, "gate", "FAILURE", "01:30"))
+  assert.deepEqual(pr.failed, ["gate"])
+  assert.equal(ciPassed(pr), false)
+  // 같은 실행을 다시 돌렸거나 새 실행이 늦게 시작했으면 마지막 것만 센다
+  for (const next of [1, 2]) assert.equal(parsed(row(1, "gate", "FAILURE", "00:00"), row(next, "gate", "SUCCESS", "01:00")).fail, 0)
+})
+
+test("시작 실패, 사람 조치 필요, 오래됨으로 끝난 검사는 검사 중이 아니라 실패다", () => {
+  for (const conclusion of ["STARTUP_FAILURE", "ACTION_REQUIRED", "STALE"]) {
+    const pr = parsed(checkRun(conclusion))
+    assert.deepEqual([pr.fail, pr.pending, pr.failed], [1, 0, ["test"]], conclusion)
+  }
+})
+
+test("pr 칸에서 번호 뒤에 글자가 이어진 메시지 id 와 버전 숫자는 PR 번호가 아니다", () => {
+  assert.deepEqual(prNumbers("#492 (v2)"), [492])
+  assert.deepEqual(prNumbers("#49dfc2f9"), [])
+  assert.deepEqual(prNumbers("492, 495"), [492, 495])
+  assert.deepEqual(prNumbers(12), [12])
+  assert.deepEqual(prNumbers(undefined), [])
+})
+
+test("PR 이 여럿인 worker 줄은 번호를 이어 붙이지 않고 하나씩 적는다", () => {
+  const row = { role: "review", worktree: "wr", status: "working", pr: "492, 495", live: null }
+  assert.equal(workerRowLine(row, [{ number: 495, branch: "b", pass: 2, fail: 0, pending: 0 }]), "리뷰 wr  PR #492  PR #495 CI 2/2")
+})
+
+test("워크트리 이름과 똑같은 브랜치의 PR 을 끝만 같은 브랜치보다 먼저 고른다", () => {
+  const prs = [
+    { number: 1, branch: "alice/fix-login" },
+    { number: 2, branch: "fix-login" },
+  ]
+  assert.equal(prFor({ worktree: "fix-login" }, prs)?.number, 2)
+  assert.equal(prFor({ worktree: "fix-login" }, prs.slice(0, 1))?.number, 1)
 })

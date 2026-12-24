@@ -1,6 +1,6 @@
 // CronCreate/CronDelete 결과로만 갱신하는 세션 전용 예약 목록.
 /** @typedef {import('../../../types/index.d.ts').BoardSchedule} BoardSchedule */
-const WEEK = 7 * 24 * 60 * 60 * 1000
+const WEEK = 7 * 24 * 60 * 60 * 1000 // 도구가 수명(maxAgeMs)을 주지 않을 때 쓰는 반복 예약의 기본 수명
 const MINUTE = 60 * 1000
 
 function field(source, min, max, sunday = false) {
@@ -72,6 +72,8 @@ export function updateSchedules(current, call, result, at) {
   if (next === null) return rows
   const offset = firstCron === null ? 0 : next - firstCron
   const recurring = data.recurring === true || (data.recurring === undefined && call.recurring !== false)
+  // maxAgeMs 0 은 만료가 없다는 뜻이다
+  const life = Number.isFinite(data.maxAgeMs) ? data.maxAgeMs : WEEK
   /** @type {BoardSchedule} */
   const row = {
     id: data.id,
@@ -81,7 +83,7 @@ export function updateSchedules(current, call, result, at) {
     recurring,
     next,
     offset,
-    expires: recurring ? at + WEEK : null,
+    expires: recurring && life > 0 ? at + life : null,
   }
   return [...rows.filter((item) => item.id !== row.id), row]
 }
@@ -116,11 +118,11 @@ export function whenText(at, now) {
   return (days === 0 ? "오늘 " : days === 1 ? "내일 " : pad(date.getMonth() + 1) + "/" + pad(date.getDate()) + " ") + clock(date)
 }
 
-// 프롬프트 첫 줄의 첫 [...] 안 글이 제목이다. 없으면 첫 줄을 짧게 자른다
+// 프롬프트 첫 줄의 첫 [...] 안 글이 제목이다. 없거나 비었으면 첫 줄을 짧게 자른다
 export function promptTitle(prompt, max = 40) {
   const first = String(prompt).trim().split(/\r?\n/)[0].trim()
   const tag = first.match(/\[([^\]]+)\]/)
-  const title = tag ? tag[1].trim() : first
+  const title = tag?.[1].trim() || first
   return title.length > max ? title.slice(0, max - 1) + "…" : title
 }
 
