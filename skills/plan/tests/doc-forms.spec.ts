@@ -162,6 +162,26 @@ describe("새 문서는 양식을 지키면 통과하고 어기면 막는다", (
     ["흐름 문서에 상세 설계 절이 없다", "docs/flow.md", FLOW.replace("## 상세 설계", "## 기타") + mark("flow"), "FORM_SECTION", /상세 설계 → /],
     ["용어집에 용어가 없다", "GLOSSARY.md", "# 용어집\n\n나중에 쓴다.\n" + mark("glossary"), "FORM_TERM", /:1: /],
     ["ADR 에 기각한 대안이 없다", "docs/adr/001-queue.md", ADR.replace(/- \*\*대안 기각[\s\S]*않다\.\n/, ""), "FORM_ADR", /대안 기각 → /],
+    ["스키마 목차의 링크를 백틱으로 감쌌다", "docs/data-schema.md", SCHEMA("| 주문 | `[Order](../src/Order.java)` |") + mark("data-schema"), "FORM_DEFINITION", /주문 → /],
+    [
+      "구분 줄이 하이픈 하나인 필드 표",
+      "docs/data-schema.md",
+      SCHEMA("| 주문 | [Order](../src/Order.java) |") + "\n### 주문\n\n| 필드 | 뜻 |\n| - | - |\n| id | 번호 |\n" + mark("data-schema"),
+      "FORM_FIELD",
+      /필드 표/,
+    ],
+    ...[
+      '```mermaid\nerDiagram\n  ORDER["주문 표"] {\n    int id\n  }\n```',
+      "```mermaid\nerDiagram\n  주문 {\n    int id\n  }\n```",
+      "```java\npublic final class A {\n```",
+      "```ts\nexport default interface A {\n```",
+    ].map((block): [string, string, string, string, RegExp] => [
+      `스키마 문서에 형식을 적은 코드: ${block.split("\n").at(-4)?.trim() || block.split("\n")[1]}`,
+      "docs/data-schema.md",
+      SCHEMA("| 주문 | [Order](../src/Order.java) |").replace("## 저장", `${block}\n\n## 저장`) + mark("data-schema"),
+      "FORM_FIELD",
+      /:7: /,
+    ]),
     ["표시가 없다", "docs/prd.md", PRD, "FORM_MARKER", /문서 양식: prd/],
     ["새 문서가 남은 절을 적었다", "docs/code-architecture.md", STRUCTURE.replace("| `src/` |", "| `a.ts` |") + mark("code-architecture", "디렉터리 배치"), "FORM_REMAINING", /더할 수 없다/],
   ]
@@ -223,6 +243,22 @@ describe("막지 않아야 하는 변경", () => {
   test("파일이 파일을 부르는 순서를 그린 그림은 통과한다", () => {
     const text = STRUCTURE.replace("안쪽만 import 한다.", "```\npage.tsx  서버\n  └─ *Client.tsx  화면\n       └─ components/ui/\n```")
     const r = added({ "docs/code-architecture.md": text + mark("code-architecture") })
+    assert.equal(r.code, 0, r.all)
+  })
+
+  test("구분 줄이 하이픈 하나인 스키마 목차는 통과한다", () => {
+    const text = SCHEMA("| 주문 | [Order](../src/Order.java) |").replace("| --- | --- |", "| - | - |")
+    assert.equal(added({ "docs/data-schema.md": text + mark("data-schema") }).code, 0)
+  })
+
+  test("하위 목록 앞에 빈 줄을 둔 ADR 은 통과한다", () => {
+    const r = added({ "docs/adr/001-queue.md": ADR.replace("- **대안 기각**:\n", "- **대안 기각**:\n\n") })
+    assert.equal(r.code, 0, r.all)
+  })
+
+  test("주석 안의 코드 블록은 보지 않는다", () => {
+    const text = SCHEMA("| 주문 | [Order](../src/Order.java) |").replace("## 저장", "<!--\n```sql\nCREATE TABLE a (id INT);\n```\n-->\n\n## 저장")
+    const r = added({ "docs/data-schema.md": text + mark("data-schema") })
     assert.equal(r.code, 0, r.all)
   })
 
@@ -294,6 +330,16 @@ describe("남은 절은 줄어들기만 한다", () => {
     const before = doc(two).replace(/<!--[\s\S]*-->/, "")
     assert.equal(from(doc(two, "옛 목록"), before).code, 0)
     assert.match(from(doc(two, "옛 목록", "디렉터리 배치").replace("| `src/` |", "| `src/a.ts` |"), before).out.join("\n"), /디렉터리 배치 → 남은 절을 새로/)
+  })
+
+  test("처음 옮길 때 절의 이름과 자리를 바꿔도 옛 줄 그대로면 목록에 둘 수 있다", () => {
+    const before = doc(two)
+      .replace(/<!--[\s\S]*-->/, "")
+      .replace("## 옛 목록", "## 디렉터리 책임")
+    const moved = doc(two, "이름 규칙 > 옛 목록").replace("## 옛 목록", "### 옛 목록")
+    assert.equal(from(moved, before).code, 0)
+    assert.match(from(moved.replace("| `b.ts` |", "| `c.ts` |"), before).out.join("\n"), /옛 목록 → 남은 절을 새로/)
+    assert.match(from(moved.replace("설명.", "설명. 옮기면서 더 적는다."), before).out.join("\n"), /글자 수가 .* 늘었다/)
   })
 
   test("다른 PR 이 옮긴 문서에 먼저 넣은 위반은 PR 밖 위반으로 알린다", () => {

@@ -64,7 +64,7 @@ const KIND_BY_NAME: Record<string, Kind> = {
 const EXCLUDED_DIRS = new Set(["tests", "test", "__tests__", "fixtures", "testdata", "examples", "templates", "node_modules", ".claude", ".agents", ".codex"])
 const HEAD_KEY = "(머리말)"
 const HEADING = /^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/
-const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/
 const MARKER = /^ {0,3}<!--\s*문서 양식:\s*([^\s>]+)([\s\S]*?)-->/gm
 
 // ---------- 문서 읽기 ----------
@@ -113,7 +113,9 @@ function parseDoc(path: string, source: string): Doc {
   let lang = ""
   let inCode = false
   shown.forEach((line, i) => {
-    const code = hidden[i]
+    // 주석 안의 코드 블록도 화면에 보이지 않는 글이다
+    const commented = line.trim() === "" && raw[i].trim() !== ""
+    const code = hidden[i] && !commented
     const fence = /^\s*(?:[-*+]\s+)?(?:`{3,}|~{3,})\s*([\w-]*)/.exec(raw[i])
     if (code && !inCode) lang = fence ? fence[1].toLowerCase() : ""
     inCode = code
@@ -128,7 +130,7 @@ function parseDoc(path: string, source: string): Doc {
       return
     }
     if (heading) return
-    sections.at(-1)!.lines.push({ at: i + 1, text: line, raw: raw[i], code, lang })
+    sections.at(-1)!.lines.push({ at: i + 1, text: line, raw: commented ? "" : raw[i], code, lang })
   })
   return { path, sections, markers: markersOf(text, hidden) }
 }
@@ -213,10 +215,14 @@ function structureViolations(section: Section): [number, string, string][] {
 
 const FIELD_HEAD = /^(?:필드|컬럼|칼럼|칸|속성|field|column|property)(?:\s*(?:이름|명|name))?$|^(?:nullable|자료형|데이터 타입|data type)$/i
 const JSON_LANGS = new Set(["json", "jsonc", "json5"])
-const TYPE_CODE = /^\s*(?:export\s+|public\s+|data\s+|abstract\s+)*(?:type|interface|class|enum|record|struct|model|message)\s+[A-Za-z_]\w*[^;]*[{(=]/im
+const TYPE_CODE =
+  /^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:export|default|declare|public|private|protected|internal|abstract|final|static|sealed|non-sealed|open|data|readonly|partial|const)\s+)*(?:type|interface|class|enum|record|struct|model|message)\s+[A-Za-z_]\w*[^;]*[{(=]/im
 const TABLE_CODE = /\bcreate\s+table\b/i
-const ER_FIELDS = /^\s*[\w"-]+\s*\{\s*$/m
+const ER_FIELDS = /^\s*[^\s{}[]+(?:\[[^\]]*\])?\s*\{\s*$/m
 const NOT_DEFINITION = /\.(?:md|mdx|markdown|txt|pdf|html?|png|jpe?g|gif|svg|webp)$/i
+
+// 백틱 안의 링크는 화면에서 링크가 아니다
+const withoutSpans = (text: string) => text.replace(/(`+)(?:(?!\1)[\s\S])*?\1/g, "")
 
 function isDefinition(target: string, doc: string, isDir: (path: string) => boolean): boolean {
   if (/^https?:\/\//i.test(target)) {
@@ -234,7 +240,7 @@ function isDefinition(target: string, doc: string, isDir: (path: string) => bool
 function schemaViolations(section: Section, doc: string, inIndex: boolean, isDir: (path: string) => boolean): [number, string, string][] {
   const out: [number, string, string][] = []
   const fieldFix = "필드와 형식은 코드의 정의를 원본으로 두고 목차에서 링크한다"
-  const linked = (lines: Line[]) => linksOf(lines.map((line) => line.text)).some((link) => isDefinition(link.target, doc, isDir))
+  const linked = (lines: Line[]) => linksOf(lines.map((line) => withoutSpans(line.text))).some((link) => isDefinition(link.target, doc, isDir))
   const rows = rowsOf(section.lines)
   const tables = new Map<string[], Row[]>()
   for (const row of rows) tables.set(row.head, [...(tables.get(row.head) ?? []), row])
@@ -295,7 +301,7 @@ function formViolations(doc: Doc, kind: Kind, isDir: (path: string) => boolean):
     if (kind !== "data-schema") continue
     if (section.title === "저장 형식 목차" && section.level <= 3) index = section
     else if (index && section.level <= index.level) index = null
-    if (index) linkedRows += linksOf(section.lines.map((line) => (line.code ? "" : line.text))).filter((link) => isDefinition(link.target, doc.path, isDir)).length
+    if (index) linkedRows += linksOf(section.lines.map((line) => (line.code ? "" : withoutSpans(line.text)))).filter((link) => isDefinition(link.target, doc.path, isDir)).length
     for (const [line, code, message] of schemaViolations(section, doc.path, index !== null, isDir)) add(section.key, line, code, message)
   }
   if (kind === "data-schema") {
@@ -313,7 +319,7 @@ export function adrViolations(path: string, text: string): FormViolation[] {
       const item = /^\s*[-*+]\s+(?:\*\*)?([^*:]+?)(?:\*\*)?\s*:/.exec(line.text)
       return item?.[1] === name
     })
-    const filled = at >= 0 && (/:\s*\S/.test(lines[at].text.replace(/^[^:]*/, "").replace(/\*\*/g, "")) || /^\s+\S/.test(lines[at + 1]?.text ?? ""))
+    const filled = at >= 0 && (/:\s*\S/.test(lines[at].text.replace(/^[^:]*/, "").replace(/\*\*/g, "")) || /^\s+\S/.test(lines.slice(at + 1).find((line) => line.text.trim() !== "")?.text ?? ""))
     return filled ? [] : [{ path, line: at < 0 ? 1 : lines[at].at, code: "FORM_ADR", message: `${name} → 새 ADR 에는 \`- **${name}**:\` 항목을 적는다` }]
   })
 }
@@ -321,14 +327,30 @@ export function adrViolations(path: string, text: string): FormViolation[] {
 // ---------- 남은 절의 비교 ----------
 
 // 공백, 표의 구분 줄, 링크 주소와 경로의 폴더 부분은 세지 않는다. 파일을 옮겨 링크만 고친 일을 내용이 늘어난 것으로 보지 않는다
-function sizeOf(lines: Line[]): number {
-  return lines
-    .map((line) => (line.code ? line.raw : line.text))
-    .filter((line) => !TABLE_RULE.test(line))
-    .join("\n")
+const contentOf = (line: Line) =>
+  (line.code ? line.raw : line.text)
     .replace(/\]\([^)\n]*\)/g, "]")
     .replace(/(?:[\w.@<>*-]+\/)+/g, "")
-    .replace(/\s+/g, "").length
+    .replace(/\s+/g, "")
+
+function sizeOf(lines: Line[]): number {
+  return lines.filter((line) => !TABLE_RULE.test(line.code ? line.raw : line.text)).reduce((sum, line) => sum + contentOf(line).length, 0)
+}
+
+// 처음 옮길 때 남은 절이 옛 내용 그대로인지 본다. 절 이름과 자리는 양식에 맞춰 바뀌므로 줄로 찾는다.
+// 표, 목록, 코드의 줄이 모두 기준 문서에 있으면 그 줄이 있던 절들의 글자 수 합을, 하나라도 없으면 null 을 낸다
+function movedFrom(sections: Section[], old: Doc): number | null {
+  const places = new Map<string, Set<string>>()
+  for (const section of old.sections) for (const line of section.lines) places.set(contentOf(line), (places.get(contentOf(line)) ?? new Set()).add(section.key))
+  const from = new Set(sections.map((section) => section.key))
+  for (const line of sections.flatMap((section) => section.lines)) {
+    const shaped = line.code ? !/^\s*(?:`{3}|~{3})/.test(line.raw) : (hasCellSeparator(line.text) && !TABLE_RULE.test(line.text)) || /^\s*[-*+]\s/.test(line.text)
+    if (!shaped || contentOf(line) === "") continue
+    const found = places.get(contentOf(line))
+    if (!found) return null
+    for (const key of found) from.add(key)
+  }
+  return sizeOf(old.sections.filter((section) => from.has(section.key)).flatMap((section) => section.lines))
 }
 
 type Measure = { size: number; count: number }
@@ -390,15 +412,16 @@ export function compareDoc(path: string, text: string, base: { path: string; tex
       out.push(violation(path, line, "FORM_REMAINING", `${key} → 다 고쳤다. 남은 절 목록에서 지운다`))
       continue
     }
-    const allowed = oldMarker ? listedBefore.has(key) : (was?.count ?? 0) > 0
-    if (!allowed || !was) {
+    const own = doc.sections.filter((section) => section.key === key)
+    const limit = oldMarker ? (listedBefore.has(key) && was ? was.size : null) : old && movedFrom(own, old)
+    if (limit === null) {
       out.push(violation(path, line, "FORM_REMAINING", `${key} → 남은 절을 새로 더할 수 없다. 그 절의 위반을 고친다`))
       listed.delete(key)
       continue
     }
-    const at = doc.sections.find((section) => section.key === key)!.at
-    if (size.count > was.count) out.push(violation(path, at, "FORM_REMAINING", `${key} → 위반이 ${was.count}건에서 ${size.count}건으로 늘었다. 더한 내용을 원본으로 옮긴다`))
-    else if (size.size > was.size) out.push(violation(path, at, "FORM_REMAINING", `${key} → 글자 수가 ${was.size}자에서 ${size.size}자로 늘었다. 남은 절에는 내용을 더하지 않는다`))
+    const at = own[0].at
+    if (oldMarker && size.count > was!.count) out.push(violation(path, at, "FORM_REMAINING", `${key} → 위반이 ${was!.count}건에서 ${size.count}건으로 늘었다. 더한 내용을 원본으로 옮긴다`))
+    else if (size.size > limit) out.push(violation(path, at, "FORM_REMAINING", `${key} → 글자 수가 ${limit}자에서 ${size.size}자로 늘었다. 남은 절에는 내용을 더하지 않는다`))
   }
 
   // 옮긴 문서에 다른 PR 이 먼저 넣은 위반은 이 PR 의 몫이 아니다. 기준의 목록에 있던 절은 여기에 들지 않는다
