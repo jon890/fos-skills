@@ -1,7 +1,7 @@
 // 원격 기본 브랜치의 고정 커밋에서 공개 문서를 읽는 길(lib/records/knowledge-public-read.ts)을 본다(스펙 REQ4, REQ10).
 // git 은 lib/proc.ts 의 withRun 으로 넣은 가짜가 답한다. 프로세스를 띄우지 않는다.
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
@@ -21,6 +21,7 @@ let dir: string
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "kp-read-"))
   mkdirSync(join(dir, "cache.git"))
+  writeFileSync(join(dir, "cache.git", "HEAD"), "ref: refs/heads/main\n")
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -86,4 +87,19 @@ test("원격 조회 실패는 무결과와 나눠 실패로 돌려준다", () =>
 test("받은 뒤에도 고정 커밋이 없으면 다른 커밋을 쓰지 않고 실패로 돌려준다", () => {
   const read = withRun(fakeGit({ head: TOPIC }, []), () => readPublicDocs({ remote: "/remote.git", gitDir: join(dir, "cache.git") }))
   assert.deepEqual(read, { ok: false, error: "고정한 커밋을 받지 못했다" })
+})
+
+test("받을 저장소를 만들다 끊겨 빈 폴더만 남으면 다시 만든다", () => {
+  const gitDir = join(dir, "cut.git")
+  mkdirSync(gitDir)
+  const answer = fakeGit({}, [])
+  let made = false
+  const runner = (argv: string[]): RunResult => {
+    if (argv[1] === "init") {
+      made = true
+      return ok()
+    }
+    return made || argv[1] === "ls-remote" ? answer(argv) : fail(`fatal: not a git repository: '${gitDir}'`)
+  }
+  assert.equal(withRun(runner, () => readPublicDocs({ remote: "/remote.git", gitDir })).ok, true)
 })

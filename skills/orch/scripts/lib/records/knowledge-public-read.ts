@@ -47,7 +47,8 @@ export function remoteHead(remote: string, cwd?: string): { branch: string; comm
 
 // 고정 커밋을 gitDir 에 받는다. 이미 있으면 받지 않는다
 export function fetchCommit(gitDir: string, remote: string, branch: string, commit: string): string | null {
-  if (!existsSync(gitDir)) {
+  // 만들다 끊기면 빈 폴더만 남는다. 폴더가 아니라 HEAD 로 만들었는지 본다
+  if (!existsSync(join(gitDir, "HEAD"))) {
     mkdirSync(gitDir, { recursive: true })
     const init = run(["git", "init", "--bare", "-q", gitDir], { timeoutMs: 30_000 })
     if (init.code !== 0) return `받을 저장소를 만들지 못했다: ${oneLine(init.stderr)}`
