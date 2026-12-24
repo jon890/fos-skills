@@ -7,7 +7,7 @@ import { createHash } from "node:crypto"
 import { existsSync, lstatSync, readdirSync } from "node:fs"
 import { basename, join } from "node:path"
 import { peekFollowups } from "../../lib/advance/followups.ts"
-import { classifyIgnored, REBUILDABLE_DIRS, REBUILDABLE_FILE } from "../../lib/cleanup/disposable.ts"
+import { classifyIgnored, ignoresFolder, REBUILDABLE_DIRS, REBUILDABLE_FILE } from "../../lib/cleanup/disposable.ts"
 import { defaultRunner, finishedReclaims, orphanContainers, reclaimCandidates, sharedProjects } from "../../lib/cleanup/docker.ts"
 import { holderRows, idleShellVerdict, loginShell } from "../../lib/cleanup/idle-shells.ts"
 import { block, CHECKS, judge, PASS, unknown, type Check, type CheckName, type Checks, type Verdict } from "../../lib/cleanup/orphan-judge.ts"
@@ -141,7 +141,7 @@ function stamp(path: string, rel: string, rebuildable: ReadonlySet<string>, mark
   }
   if (!stat.isDirectory()) return inner && REBUILDABLE_FILE.test(basename(rel)) ? undefined : mark(`${rel}:${stat.size}:${stat.mtimeMs}`)
   const dir = rel.replace(/\/$/, "")
-  const isIgnored = () => git(path, "check-ignore", "-q", dir).code === 0
+  const isIgnored = () => ignoresFolder(path, dir) === true
   if (inner && rebuildable.has(basename(dir)) && (ignored || isIgnored())) return
   const below = inner ? ignored : isIgnored()
   mark(`${dir}/`)
@@ -386,12 +386,13 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
 function submoduleCheck(path: string, staged: { code: number; stdout: string }): Check {
   const dir = git(path, "rev-parse", "--absolute-git-dir")
   if (dir.code !== 0 || staged.code !== 0) return unknown("서브모듈을 확인하지 못했다")
+  const byHand = "안의 커밋과 파일을 직접 확인해 옮긴 뒤 git worktree remove --force 로 지운다"
   const links = staged.stdout.split("\0").filter((row) => row.startsWith("160000 "))
   const populated = links.map((row) => row.slice(row.indexOf("\t") + 1)).filter((rel) => existsSync(join(path, rel, ".git")))
-  if (populated.length) return block(`초기화한 서브모듈이 있다: ${populated.join(", ")}`)
+  if (populated.length) return block(`초기화한 서브모듈이 있다: ${populated.join(", ")}. ${byHand}`)
   // deinit 하거나 지운 서브모듈의 저장소는 이 워크트리의 git 폴더에 남는다
   const modules = join(dir.out, "modules")
-  return existsSync(modules) && readdirSync(modules).length ? block("워크트리의 git 폴더에 서브모듈 저장소가 남아 있다") : PASS
+  return existsSync(modules) && readdirSync(modules).length ? block(`워크트리의 git 폴더에 서브모듈 저장소가 남아 있다. ${byHand}`) : PASS
 }
 
 // 이미 확인한 값(특히 남은 작업)은 덮지 않고, 아직 못 읽은 확인에 실패를 넣는다. 모두 읽었으면 통과 하나를 바꾼다

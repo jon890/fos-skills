@@ -51,6 +51,29 @@ function sameSettings(mine: string, theirs: string): boolean {
   }
 }
 
+// 안의 .gitignore 에 `*` 만 두어 스스로를 무시하는 폴더인지(pytest, ruff, mypy 캐시와 uv 의 .venv). 되살리는 `!` 줄이 있으면 아니다
+function ignoresItself(dir: string): boolean {
+  let text: string
+  try {
+    text = readFileSync(join(dir, ".gitignore"), "utf8")
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === "ENOENT" || code === "ENOTDIR") return false
+    throw error
+  }
+  const rules = text.split("\n").map((line) => line.trim())
+  return rules.includes("*") && !rules.some((line) => line.startsWith("!"))
+}
+
+// git 이 폴더를 통째로 무시하는지. 읽지 못하면 null 이다.
+// 끝에 / 를 붙여 물으면 `build/*` 처럼 안의 파일만 무시하는 규칙에도 0 이 나와 붙이지 않는다.
+// 스스로를 무시하는 폴더는 그렇게 물으면 1 이라 안의 .gitignore 를 직접 본다
+export function ignoresFolder(worktree: string, dir: string): boolean | null {
+  const done = git(worktree, ["check-ignore", "-q", dir])
+  if (done.code !== 0 && done.code !== 1) return null
+  return done.code === 0 || ignoresItself(join(worktree, dir))
+}
+
 export function classifyIgnored({ worktree, main, rebuildable = [] }: { worktree: string; main: string; rebuildable?: readonly string[] }): Ignored {
   const listed = git(worktree, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])
   if (listed.code !== 0) return { ok: false, reason: `무시 파일 목록을 읽지 못했다: ${listed.stderr.trim().split("\n")[0] || `종료 코드 ${listed.code}`}` }
@@ -67,10 +90,9 @@ export function classifyIgnored({ worktree, main, rebuildable = [] }: { worktree
     if (!names.has(basename(dir))) return false
     let known = ignoredDirs.get(dir)
     if (known === undefined) {
-      // 끝에 / 를 붙여 물으면 `build/*` 처럼 안의 파일만 무시하는 규칙에도 0 이 나온다
-      const done = git(worktree, ["check-ignore", "-q", dir])
-      if (done.code !== 0 && done.code !== 1) throw new Unreadable(`무시 규칙을 확인하지 못했다: ${dir}`)
-      known = done.code === 0
+      const answer = ignoresFolder(worktree, dir)
+      if (answer === null) throw new Unreadable(`무시 규칙을 확인하지 못했다: ${dir}`)
+      known = answer
       ignoredDirs.set(dir, known)
     }
     return known

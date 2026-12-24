@@ -154,6 +154,17 @@ describe("orch cleanup discard", () => {
     exists(path, done.out)
   })
 
+  test("미리 본 뒤 index 만 바뀌면 지우지 않는다", async () => {
+    const path = leftover("index-only")
+    const { out } = await discard(path)
+    const [tracked] = git("-C", path, "ls-files").split("\n")
+    world.staged.set(path, { [tracked]: "1".repeat(40) })
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 1, done.out)
+    has(done.out, "미리 본 뒤 내용이 바뀌었다")
+    exists(path, done.out)
+  })
+
   test("초기화한 서브모듈이 있는 워크트리는 버리지 않는다", async () => {
     const path = leftover("with-sub")
     mkdirSync(join(path, "sub"), { recursive: true })

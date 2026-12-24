@@ -18,6 +18,8 @@ export type OrphanGit = {
   tagged: Set<string>
   // 워크트리 실경로에서 색인에 있는 서브모듈(gitlink) 경로
   gitlinks: Map<string, string[]>
+  // 워크트리 실경로에서 색인의 해시를 바꿔 둔 경로. 없으면 0 으로 채운 값이다
+  staged: Map<string, Record<string, string>>
 }
 
 type Result = { code: number; stdout: string; stderr: string }
@@ -33,7 +35,7 @@ const quoted = (text: string): string => {
 const failed = (code: number, stderr: string) => ({ code, stdout: "", stderr, timedOut: false })
 
 export function orphanGit(fake: MemoryGit): OrphanGit {
-  const state: OrphanGit = { locks: new Map(), stashes: [], marks: new Map(), tagged: new Set(), gitlinks: new Map() }
+  const state: OrphanGit = { locks: new Map(), stashes: [], marks: new Map(), tagged: new Set(), gitlinks: new Map(), staged: new Map() }
   const base = fake.run.bind(fake)
 
   const run = (args: string[], call: Parameters<MemoryGit["run"]>[1] = {}): Result => {
@@ -84,11 +86,12 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
     }
 
     if (command === "ls-files" && rest.includes("--ignored") && rest.includes("--directory")) return ignoredList(cwd)
-    // 가짜는 색인의 해시를 내지 않는다. 경로와 서브모듈 표시만 쓴다
+    // 가짜는 색인의 해시를 내지 않는다. 테스트가 바꾼 값과 경로, 서브모듈 표시를 쓴다
     if (command === "ls-files" && verb === "--stage") {
       const top = base(["rev-parse", "--show-toplevel"], { cwd }).stdout.trim()
       const files = base(["ls-files"], { cwd }).stdout.split("\n").filter(Boolean)
-      const rows = [...files.map((path) => `100644 ${"0".repeat(40)} 0\t${path}`), ...(state.gitlinks.get(real(top)) ?? []).map((path) => `160000 ${"0".repeat(40)} 0\t${path}`)]
+      const hashes = state.staged.get(real(top)) ?? {}
+      const rows = [...files.map((path) => `100644 ${hashes[path] ?? "0".repeat(40)} 0\t${path}`), ...(state.gitlinks.get(real(top)) ?? []).map((path) => `160000 ${"0".repeat(40)} 0\t${path}`)]
       return ok(rows.map((row) => `${row}\0`).join(""))
     }
     if (command === "ls-files" && verb === "-v") {

@@ -349,7 +349,8 @@ describe("주인 없는 대상의 수집", () => {
     writeFileSync(join(path, "sub", ".git"), "gitdir: elsewhere\n")
     world.gitlinks.set(path, ["sub"])
     const target = await of("submodule")
-    assert.deepEqual(target.checks.submodules, { state: "block", reason: "초기화한 서브모듈이 있다: sub" })
+    assert.equal(target.checks.submodules?.state, "block")
+    assert.match(await reasons("submodule"), /초기화한 서브모듈이 있다: sub\. .*직접 확인해/)
     assert.notEqual(target.verdict.kind, "delete")
   })
 

@@ -90,6 +90,16 @@ describe("무시 파일 분류", () => {
     assert.deepEqual(keep(), ["build/.env", "out/.env"])
   })
 
+  test("안의 .gitignore 로 스스로를 무시하는 캐시 폴더는 버리고, 되살리는 줄이 있으면 남긴다", () => {
+    // 가짜 git 은 안의 .gitignore 를 읽지 않는다. 루트에 안만 무시하는 규칙을 두면 `/` 없는 물음에 실제 git 처럼 1 을 낸다
+    writeFileSync(join(main, ".git", "info", "exclude"), ".ruff_cache/*\n.venv/*\n", { flag: "a" })
+    write(tree, ".ruff_cache/.gitignore", "# Automatically created by ruff.\n*\n")
+    write(tree, ".ruff_cache/a", "x")
+    write(tree, ".venv/.gitignore", "*\n!keep\n")
+    write(tree, ".venv/keep", "x")
+    assert.deepEqual(keep(), [".venv/.gitignore", ".venv/keep"])
+  })
+
   test("주 checkout 의 폴더가 워크트리를 가리키는 링크면 그 파일을 남긴다", () => {
     write(main, ".git/info/exclude", "cfg\n")
     write(tree, "cfg/secret", "x")
