@@ -115,6 +115,7 @@ const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => 
     const command = commands.get(Number(argv[argv.indexOf("-p") + 1]))
     return command === undefined ? { code: 1, stdout: "", stderr: "", timedOut: false } : { code: 0, stdout: `${command}\n`, stderr: "", timedOut: false }
   }
+  if (callEnv.FAKE_CUT && argv.includes("-axo")) throw new Error("doctor 를 끊는다")
   const trust = argv.findIndex((arg) => arg.endsWith("/lib/accounts/codex-hook-trust.ts"))
   if (trust >= 0) return hookTrustChild(argv.slice(trust + 1), opts, callEnv)
   // gh 는 이 기계에 있어도 없는 것으로 답한다. 포트를 거치는 GitHub 조회는 메모리 모델(GITHUB_MEMORY)이 답한다
@@ -1153,6 +1154,14 @@ describe("저장소 판정", () => {
     assert.match(r.stdout, /STALL-RETRY-HANDLER .*worker-stalled\.ts/)
   })
 
+  test("hooks 가 폴더가 아니어도 나머지 진단을 내고 그 경로를 알린다", async () => {
+    write(join(tmp, ".orch", "hooks"), "")
+    const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /^OK-SCRIPTS 0$/m)
+    assert.match(r.stdout, new RegExp(`^UNKNOWN-HOOK ${join(tmp, ".orch", "hooks")}\n  고칠 것: 읽지 못했다\\(ENOTDIR`, "m"))
+  })
+
   test("이벤트 이름이 아닌 핸들러 파일은 UNKNOWN-HOOK 이고 종료 코드 0 이다", async () => {
     write(join(tmp, ".orch", "hooks", "befor-merge.ts"), "")
     write(join(tmp, ".orch", "hooks", "before-merge.ts"), "")
@@ -1853,15 +1862,12 @@ describe("저장소 판정", () => {
     })
 
     test("알림을 내기 전에 doctor 가 끊기면 후보가 남아 다음 doctor 가 알린다", async () => {
-      // 개선 후보를 본 뒤의 단계가 이 파일을 폴더로 읽다 끝난다
-      const broken = join(tmp, ".orch", "hooks")
-      write(broken, "")
-      const cut = await run()
+      // 개선 후보를 본 뒤의 단계(번들 판정의 ps)에서 끝난다
+      const cut = await run([], { env: { FAKE_CUT: "1" } })
       assert.equal(cut.code, 1, cut.stdout)
-      assert.match(cut.stderr, /ENOTDIR/)
+      assert.match(cut.stderr, /doctor 를 끊는다/)
       assert.doesNotMatch(cut.stdout, /FEEDBACK-NOTICE/)
       assert.equal(existsSync(file), true)
-      rmSync(broken)
       assert.match((await run()).stdout, /^FEEDBACK-NOTICE 고친 문제: 기각\(해결됨\)$/m)
       assert.equal(existsSync(file), false)
       assert.equal(existsSync(trashed), true)

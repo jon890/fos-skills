@@ -231,7 +231,7 @@
 //     SKIP-VERSION <이유>                        비교하지 않았다
 //     MISSING <문서>:<줄> <경로>                 문서가 부르는 스크립트가 없다
 //     OK-SCRIPTS <개수>                          문서가 부르는 스크립트가 모두 있다
-//     UNKNOWN-HOOK <파일>                        이벤트 이름이 아닌 핸들러 파일
+//     UNKNOWN-HOOK <파일>                        이벤트 이름이 아닌 핸들러 파일. 읽지 못한 핸들러 폴더나 파일이면 다음 줄에 이유가 온다
 //     INVALID-CONFIG <경로> <이유>                설정 파일의 문제 하나. 깨진 JSON(경로 config.json), 모르는 절·키, 틀린 값, 짝 규칙 위반, 삭제한 옛 설정 칸(이유에 고칠 명령이 든다). 머신 설정(~/.config/orch/config.json)의 문제도 같은 꼴이다. 경로 자리에 그 파일 경로를 쓴다(예: 닫힘 CPU 기준이 열림 이상)
 //     INTEGRATION-MODULE-NOT-FOUND <설정 경로> <모듈>  해당 규칙의 paths 에 맞는 추적 파일이 없는 모듈이다. 종료 코드에는 영향이 없다
 //     CLI-DEPS-MISSING <이유>                    설정 검사표가 쓰는 의존(zod)을 불러오지 못했다. 설정 검사만 건너뛴다. 플러그인을 다시 설치하거나 플러그인 폴더에서 npm ci 를 돈다. 종료 코드에는 영향이 없다
@@ -1672,6 +1672,31 @@ function newFormMissing(doc: string, rows: string[], skillDir: string, seen: Set
   return lines
 }
 
+// 옛 일을 하는 저장소 핸들러. 읽지 못한 폴더와 파일도 알린다. 하나를 읽지 못해도 나머지 진단은 낸다
+function retiredHandlers(hookDir: string): string[] {
+  if (!existsSync(hookDir)) return []
+  const lines: string[] = []
+  const read = <T>(path: string, work: () => T): T | null => {
+    try {
+      return work()
+    } catch (e) {
+      lines.push(`UNKNOWN-HOOK ${path}`, `  고칠 것: 읽지 못했다(${(e as Error).message}). 저장소 핸들러를 부를 수 없으니 폴더와 파일을 읽을 수 있게 고친다`)
+      return null
+    }
+  }
+  for (const name of read(hookDir, () => readdirSync(hookDir)) ?? []) {
+    const file = join(hookDir, name)
+    if (!isFile(file)) continue
+    const text = read(file, () => readFileSync(file, "utf8"))
+    if (text === null) continue
+    if (/(?:worker[\s'",]+nudge|nudge-worker)/.test(text)) lines.push(`NUDGE-HANDLER ${file}: orch worker send 로 바꾼다`)
+    // 옛 문서의 예시 핸들러는 코어 기본(pipeline.stall_error_retries)과 같은 일만 한다
+    if (name.startsWith("worker-stalled.") && text.includes("stall-retries.json"))
+      lines.push(`STALL-RETRY-HANDLER ${file}: 코어 기본과 같은 일만 하면 지워도 된다(pipeline.stall_error_retries). 달리 하는 일이 있으면 둔다`)
+  }
+  return lines
+}
+
 export function main(argv: string[], runner?: Runner): Promise<number> {
   return runner ? withRun(runner, () => executeMain(argv)) : executeMain(argv)
 }
@@ -1740,18 +1765,7 @@ async function executeMain(argv: string[]): Promise<number> {
     ...checkCalls(repo),
     ...fragmentDoctorLines(fragmentDir, fragmentPrs(repo)),
   ]
-  const hookDir = join(pathOf("hooks", repo))
-  if (existsSync(hookDir)) {
-    for (const name of readdirSync(hookDir)) {
-      const file = join(hookDir, name)
-      if (!isFile(file)) continue
-      const text = readFileSync(file, "utf8")
-      if (/(?:worker[\s'",]+nudge|nudge-worker)/.test(text)) repoLines.push(`NUDGE-HANDLER ${file}: orch worker send 로 바꾼다`)
-      // 옛 문서의 예시 핸들러는 코어 기본(pipeline.stall_error_retries)과 같은 일만 한다
-      if (name.startsWith("worker-stalled.") && text.includes("stall-retries.json"))
-        repoLines.push(`STALL-RETRY-HANDLER ${file}: 코어 기본과 같은 일만 하면 지워도 된다(pipeline.stall_error_retries). 달리 하는 일이 있으면 둔다`)
-    }
-  }
+  repoLines.push(...retiredHandlers(pathOf("hooks", repo)))
   if (runId) for (const pid of waiterPids(runId)) repoLines.push(`WAITER-LEFT ${pid}: 옛 대기를 직접 종료한다: kill ${pid}`)
   const questions = values["skip-questions"] ? { lines: [], code: 0, pending: [] } : checkQuestions(runId, repo)
   let loop = runId ? loopStatus(repo, Date.now()) : null
