@@ -29,7 +29,7 @@ import { combineCycles, isAccountCycle, readLimitCycles } from "./limit-cycles.t
 import type { LimitCycle } from "./limit-cycles.schema.ts"
 import { parseLimitStops } from "../../loop/steps/limit-stops.schema.ts"
 import { parseLocalChecks, type LocalCheck } from "../../slot/local-checks.schema.ts"
-import { readCodexFactor } from "./codex-token-factor.ts"
+import { factorForReading, readCodexFactor } from "./codex-token-factor.ts"
 import { modelPrices } from "./model-prices.ts"
 import { workAssignments } from "../launch/work-assignment.ts"
 import type { WorkAssignment } from "../launch/work-assignments.schema.ts"
@@ -283,7 +283,7 @@ function remember<T>(memo: Context["memo"], key: string, ttl: number, fn: () => 
 export function snapshot(ctx: Context, data = listRepos(ctx.home, ctx).map(loadRepo)) {
   const repos = data.map((d) => d.repo)
   const cycles = Object.values(combineCycles(data.map((d) => d.cycles)))
-  const factor = data.find((d) => d.factor !== null)?.factor ?? null
+  const factor = factorForReading(data.map((d) => d.factor))
   const readDispatches = new Map<LaunchHistory, RoutingRecord["dispatches"][number]>()
   const readActive = (deadline: number) => data.flatMap((d) => d.active.map((a) => activeRecord(d, a, ctx, deadline, readDispatches)))
   let activeRecords: ReturnType<typeof readActive> | undefined
@@ -458,7 +458,7 @@ export function recommendationSnapshot(ctx: RecommendationContext) {
   return {
     records: data.flatMap((d) => d.records),
     assignments: data.flatMap((d) => d.assignments),
-    factor: data.find((d) => d.factor !== null)?.factor ?? null,
+    factor: factorForReading(data.map((d) => d.factor)),
   }
 }
 

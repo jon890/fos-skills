@@ -72,7 +72,7 @@ type RecordLike = {
 }
 export const isLegacyReader = (record: RecordLike): boolean => record.tokens_reader == null
 
-// 머리 주석의 「옛 Codex 기록 보정」. factor 가 없으면(잰 적 없음) 1 로 본다
+// 머리 주석의 「옛 Codex 기록 보정」. factor 는 부르는 쪽이 남긴 값이나 그때 잰 값으로 준다(lib/usage/codex-token-factor.ts). null 이면 나누지 않는다
 export function recordTokens(record: RecordLike, factor: number | null): Tokens | null {
   const tokens = record.tokens
   if (!tokens) return null

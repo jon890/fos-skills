@@ -2,6 +2,7 @@
 // 고치기 전 판독은 Codex 홈마다 같은 날짜 폴더를 다시 봐서, sessions 가 같은 실제 폴더인 홈 수만큼 같은 rollout 을 더했다.
 // 처음 부를 때 그 홈 수의 최댓값을 재어 codex-token-factor.json 에 남기고, 그 뒤로는 읽기만 한다. 형식은 codex-token-factor.schema.ts 가 정의한다.
 // 파일을 쓰지 못하면 잰 값을 그대로 돌려준다.
+// 읽기만 하는 화면과 추천은 factorForReading 을 쓴다. 남긴 값이 없으면 그때 재고 파일은 쓰지 않아, 명령을 부르기 전에도 같은 값으로 보정한다.
 import { existsSync, realpathSync } from "node:fs"
 import { join } from "node:path"
 import { jsonOf, saveText } from "../fs.ts"
@@ -42,3 +43,6 @@ export function codexTokenFactor(repo: string, now = new Date()): number {
   }
   return readCodexFactor(repo)?.factor ?? factor
 }
+
+// saved 는 저장소마다 readCodexFactor 로 읽은 값이다. 홈 수는 머신의 값이라 남긴 저장소가 하나라도 있으면 그 값을 쓴다
+export const factorForReading = (saved: Array<number | null>): number => saved.find((factor) => factor !== null) ?? measureCodexFactor()
