@@ -295,6 +295,18 @@ describe("checkImports", () => {
     assert.deepEqual(checkImports([], [{ path: "fixture.ts", text: comment }]), ["IMPORT fixture.ts:1 zod"])
   })
 
+  test("이름 뒤의 주석에 따옴표, 백틱, 세미콜론이 있어도 여러 줄 문을 읽는다", () => {
+    for (const comment of ["// don't", '// "b" 는 뺀다', "// `b` 는 뺀다", "// b; c", "/* `b`; c */", "/* a */ /* it's */"]) {
+      for (const head of ["import", "export"]) {
+        const text = `${head} {\n  a, ${comment}\n  c,\n} from "zod"\n`
+        assert.deepEqual(checkImports([], [{ path: "fixture.ts", text }]), ["IMPORT fixture.ts:1 zod"], text)
+      }
+    }
+    assert.deepEqual(checkImports([], [{ path: "fixture.ts", text: 'import {\n  a, // from "ignored"\n} from "./a.ts"\n' }]), [])
+    const open = 'import {\n  a, /* 설명\n  * 이어짐\n  */\n  b,\n} from "zod"\n'
+    assert.deepEqual(checkImports([], [{ path: "fixture.ts", text: open }]), ["IMPORT fixture.ts:1 zod"])
+  })
+
   test("부수 효과 import는 줄바꿈을 포함한 공백을 허용한다", () => {
     const text = "import\n'zod'"
     assert.deepEqual(checkImports([], [{ path: "fixture.ts", text }]), ["IMPORT fixture.ts:1 zod"])

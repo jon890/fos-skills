@@ -53,9 +53,9 @@ function backlogProblems(states: readonly string[], defined: readonly string[], 
   ]
 }
 
-// 실행할 때 불러오는 모듈 이름. `import type` 은 실행할 때 사라져 세지 않는다
+// 실행할 때 불러오는 모듈 이름. `import type` 은 실행할 때 사라져 세지 않는다. 이름 뒤의 // 주석은 통째로 넘겨 그 안의 따옴표에서 끊기지 않는다
 function runtimeImports(text: string): string[] {
-  return [...text.matchAll(/^(?:import|export)\s+(?!type\b)(?:[^"'`;]*?\bfrom\s+)?["']([^"']+)["']/gm)].map((m) => m[1])
+  return [...text.matchAll(/^(?:import|export)\s+(?!type\b)(?:(?:\/\/[^\n]*\n|\/(?!\/)|[^"'`;/])*?\bfrom\s+)?["']([^"']+)["']/gm)].map((m) => m[1])
 }
 
 const FILE_IO = /^(?:node:)?fs(?:\/promises)?$|\/(?:fs|state-layout)\.ts$/
@@ -220,5 +220,10 @@ describe("검사가 잡는 것", () => {
       importProblems("a/good.schema.ts", (path) => files[path]),
       [],
     )
+  })
+
+  test("이름 뒤의 주석에 따옴표나 백틱이 있어도 import 를 잡는다", () => {
+    for (const comment of ["// `x` 만 쓴다", "// don't", "// a; b"])
+      assert.equal(importProblems("a/bad.schema.ts", () => `import {\n  readFileSync, ${comment}\n} from "node:fs"\n`).length, 1, comment)
   })
 })

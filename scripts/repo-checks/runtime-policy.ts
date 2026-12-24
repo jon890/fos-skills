@@ -227,7 +227,12 @@ export function checkPackages(files: FileText[]): string[] {
 
 const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"])
 // 정적 문은 줄 머리에서 시작하며 여러 줄에 걸칠 수 있다. 호출은 문자열 인자 하나인 꼴만 본다.
-const STATIC_IMPORTS = [/^[ \t]*(?:import\b|export\b\s*(?:type\s+)?(?=[{*]))(?:(?!^[ \t]*(?:import|export)\b)[^;'"`])*?\bfrom\s*(['"])([^'"\r\n]+)\1/gm, /^[ \t]*import\s*(['"])([^'"\r\n]+)\1/gm]
+// 이름 뒤의 // 주석과 한 줄 안에서 닫는 /* */ 주석은 통째로 넘긴다. 주석 안의 따옴표에서 문이 끊겨 import 를 놓치지 않게 한다.
+// 주석을 여는 / 를 보통 글자로도 읽으면 되짚는 경우가 주석마다 두 배로 늘어, 읽는 방법을 하나로 둔다.
+const STATIC_IMPORTS = [
+  /^[ \t]*(?:import\b|export\b\s*(?:type\s+)?(?=[{*]))(?:(?!^[ \t]*(?:import|export)\b)(?:\/\/[^\n]*\n|\/\*(?:(?!\*\/)[^\n])*\*\/|\/(?!\/|\*(?:(?!\*\/)[^\n])*\*\/)|[^;'"`/]))*?\bfrom\s*(['"])([^'"\r\n]+)\1/gm,
+  /^[ \t]*import\s*(['"])([^'"\r\n]+)\1/gm,
+]
 const CALL_IMPORTS = [/\bimport\s*\(\s*(['"])([^'"\r\n]+)\1\s*\)/g, /\brequire\s*\(\s*(['"])([^'"\r\n]+)\1\s*\)/g]
 const SAMPLE_MARKER = "// runtime-policy: sample"
 
