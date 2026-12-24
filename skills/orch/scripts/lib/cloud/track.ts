@@ -51,7 +51,7 @@ export function cloudPrOf<T extends Pr>(row: CloudRecord, prs: T[]): T | undefin
   return found
 }
 
-// merged 는 머지했으면 true, 머지하지 않고 닫혔으면 false, 열렸거나 모르는 상태 값이면 null 이다
+// merged 는 머지 시각이 있거나 머지한 상태면 true, 머지하지 않고 닫혔으면 false, 열렸거나 모르는 상태 값이면 null 이다
 export type AnyPr = Pr & { open: boolean; merged: boolean | null; url: string; rollup: unknown; head: string; base: string }
 
 // 닫힌 PR 까지 든 내 PR 목록. 기한이 지난 작업을 알리기 전과, 머지한 PR 의 후보가 있을 때만 읽는다. 읽지 못하면 null 이다.
@@ -59,7 +59,7 @@ export type AnyPr = Pr & { open: boolean; merged: boolean | null; url: string; r
 export function allOwnPrs(repo: string, cacheKey?: string): AnyPr[] | null {
   const got = jsonResult<unknown>(
     github().pulls.list(
-      { state: "all", limit: 200, fields: "number,author,url,headRefName,headRefOid,baseRefName,body,createdAt,state,statusCheckRollup" },
+      { state: "all", limit: 200, fields: "number,author,url,headRefName,headRefOid,baseRefName,body,createdAt,state,mergedAt,statusCheckRollup" },
       { cwd: repo, ...(cacheKey ? { cacheKey } : {}) },
     ),
   )
@@ -81,7 +81,7 @@ export function allOwnPrs(repo: string, cacheKey?: string): AnyPr[] | null {
       createdAt: text(row.createdAt),
       url: text(row.url),
       open: row.state === "OPEN",
-      merged: row.state === "MERGED" ? true : row.state === "CLOSED" ? false : null,
+      merged: text(row.mergedAt) || row.state === "MERGED" ? true : row.state === "CLOSED" ? false : null,
       rollup: row.statusCheckRollup,
     }))
 }
