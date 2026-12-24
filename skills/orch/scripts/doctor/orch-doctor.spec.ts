@@ -259,6 +259,46 @@ test("doctor 는 지금 쓰는 옛 보드만 이전하라고 알린다", async (
   assert.ok((await doctor(args)).stdout.includes(`OLD-BOARD ${old}:`))
 })
 
+const oldBoardLine = async () => {
+  const { stdout } = await doctor(["--skip-version", "--skip-questions", "--repo", tmp])
+  return stdout.split("\n").find((line) => line.startsWith("OLD-BOARD ")) ?? ""
+}
+
+test("finish.board 가 옛 경로인데 보드가 이미 새 자리에 있으면 설정 값만 고치라고 한다", async () => {
+  git("init", "-q", tmp)
+  const fresh = join(tmp, ".orch/board.json")
+  write(fresh, '{"items":[]}')
+  write(join(tmp, ".orch/config.json"), JSON.stringify({ finish: { board: ".omc/board.json" } }))
+  const line = await oldBoardLine()
+  assert.ok(line.includes(`config set finish.board ${fresh}`), line)
+  assert.doesNotMatch(line, /직접 옮기/)
+})
+
+test("finish.board 가 옛 경로이고 보드가 두 자리에 다 있으면 덮어쓰지 말고 비교하라고 한다", async () => {
+  git("init", "-q", tmp)
+  write(join(tmp, ".omc/board.json"), '{"items":[]}')
+  write(join(tmp, ".orch/board.json"), '{"items":[]}')
+  write(join(tmp, ".orch/config.json"), JSON.stringify({ finish: { board: ".omc/board.json" } }))
+  const line = await oldBoardLine()
+  assert.match(line, /덮어쓰지 말고 두 파일을 비교/)
+  assert.doesNotMatch(line, /직접 옮기/)
+})
+
+test("finish.board 가 옛 경로이고 옛 자리에만 보드가 있으면 옮기라고 한다", async () => {
+  git("init", "-q", tmp)
+  write(join(tmp, ".omc/board.json"), '{"items":[]}')
+  write(join(tmp, ".orch/config.json"), JSON.stringify({ finish: { board: ".omc/board.json" } }))
+  assert.ok((await oldBoardLine()).includes(`${join(tmp, ".orch/board.json")} 로 직접 옮기고`))
+})
+
+test("finish.board 가 옛 경로인데 보드가 어느 자리에도 없으면 옮기라고 하지 않는다", async () => {
+  git("init", "-q", tmp)
+  write(join(tmp, ".orch/config.json"), JSON.stringify({ finish: { board: ".omc/board.json" } }))
+  const line = await oldBoardLine()
+  assert.match(line, /config set finish\.board/)
+  assert.doesNotMatch(line, /직접 옮기/)
+})
+
 test("doctor 는 설정이 가리키는 보드 파일이 없으면 알린다", async () => {
   git("init", "-q", tmp)
   const args = ["--skip-version", "--skip-questions", "--repo", tmp]

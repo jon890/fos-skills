@@ -78,6 +78,8 @@
 //     그 키가 이미 있으면 -2 부터 비는 번호를 붙여, 다른 폴더가 먼저 받은 키를 덮어쓰지 않는다.
 //     설정이 깨져 읽지 못하면 내지 않는다(INVALID-CONFIG 가 알린다).
 //     색인 생성이나 번호 붙은 ADR 은 병렬 PR 의 번호 충돌 가능성을 드러내며, 경고라 종료 코드를 바꾸지 않는다.
+//     OLD-BOARD <옛 경로> 는 finish.board 가 옛 위치의 보드를 적었거나, 설정 없이 옛 위치에만 보드가 남았을 때 낸다. 새 자리에 보드가 없으면 옮기라고,
+//     새 자리에만 있으면 설정 값만 고치라고, 두 자리에 다 있으면 덮어쓰지 말고 비교하라고 안내한다. 경고라 종료 코드를 바꾸지 않는다.
 //     MISSING-BOARD <절>.board <경로> 는 finish.board 나 cleanup.board 가 적은 보드 파일이 없을 때 낸다. 마무리와 정리가 빈 보드로 판정하므로
 //     알린다(옛 .omc/board.json 을 그대로 둔 설정이 있었다, 2026-12-03). 경고라 종료 코드를 바꾸지 않는다.
 //     BOARD-FEATURE-MISSING <항목> <경로> 는 done 이 아닌 항목의 feature 폴더가 없을 때 낸다. 기능 id 는 경로의 마지막 폴더 이름이다.
@@ -636,9 +638,7 @@ async function checkRepo(repo: string, schema: Schema | null, read: ReturnType<t
       const configured = setting ? resolveBoardSetting(repo, setting) : null
       const board = configured ? (legacyBoardRoot(configured) ? configured : null) : legacyBoardIn(boardRoot(repo))
       if (board) {
-        lines.push(
-          `OLD-BOARD ${board}: 보드를 쓰는 세션을 멈춘 뒤 ${join(legacyBoardRoot(board) ?? mainCheckout(repo), BOARD_FILE)} 로 직접 옮기고, finish.board 가 옛 경로를 적었으면 그 값을 새 경로로 바꾼다`,
-        )
+        lines.push(`OLD-BOARD ${board}: ${oldBoardAction(repo, board)}`)
       }
     }
     lines.push(...missingBoardFiles(repo, config))
@@ -659,6 +659,21 @@ async function checkRepo(repo: string, schema: Schema | null, read: ReturnType<t
     }
   }
   return lines
+}
+
+// 머리 주석의 OLD-BOARD 줄이 시키는 일. 옛 파일과 새 파일 가운데 무엇이 있는지에 따라 다르다.
+// 새 파일이 있는데 옮기라고 하면 옛 파일로 새 보드를 덮어쓸 수 있다
+function oldBoardAction(repo: string, old: string): string {
+  const fresh = join(legacyBoardRoot(old) ?? mainCheckout(repo), BOARD_FILE)
+  const setting = `${orchWord()} config set finish.board ${shQuote(fresh)}${repoOption(repo)}`
+  if (!existsSync(old)) {
+    const state = existsSync(fresh) ? `보드는 이미 ${fresh} 에 있다` : "이 자리에 보드 파일이 없어 옮길 것이 없다"
+    return `${state}. 옛 경로를 적은 finish.board 값만 고친다: ${setting}`
+  }
+  if (existsSync(fresh)) {
+    return `${fresh} 에도 보드가 있다. 보드를 쓰는 세션을 멈추고, 덮어쓰지 말고 두 파일을 비교해 빠진 항목을 ${fresh} 에 합친다. 그다음 finish.board 값을 고친다: ${setting}`
+  }
+  return `보드를 쓰는 세션을 멈춘 뒤 ${fresh} 로 직접 옮기고, finish.board 가 옛 경로를 적었으면 그 값을 새 경로로 바꾼다`
 }
 
 // 머리 주석의 REMOTE-ALIAS-MISSING 과 REMOTE-READY(스펙 docs/features/orch/machine-load/spec.md REQ14, REQ17).
