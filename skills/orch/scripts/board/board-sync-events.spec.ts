@@ -396,6 +396,34 @@ describe("board-sync 동시에 열린 PR", () => {
     )
   })
 
+  test("배포를 기다리는 동안 이은 후속 PR 이 열려 있으면 앞 PR 의 배포가 성공해도 남은 단계를 끝내지 않고 항목을 닫지 않는다", async () => {
+    gitRepo()
+    const sha = git(tmp, "rev-parse", "HEAD")
+    config({ board: { done_after: "deploy" }, finish: { deploy_workflow: "deploy.yml", deploy_branch: "main" } })
+    const five = [step("1. PR", true), step("2. 머지", true), step("3. 배포", false), step("4. PR (wb)", true), step("5. 머지 (wb)", false)]
+    const deployed = { "7": "MERGED", "merge:7": sha, runs: [{ headSha: sha, status: "completed", conclusion: "success" }] }
+    for (const [stages, details] of [
+      ["pr=4,merge=5", five],
+      [undefined, five.slice(0, 3)],
+    ] as const) {
+      setStates({ ...deployed, "9": "OPEN" })
+      const r = await sync([item({ stages: "pr=1,merge=2,deploy=3", "merged-pr": 7, details, workers: rows({ stages }) })])
+      assert.equal(r.code, 0, r.result.stderr)
+      assert.equal(r.board.a.status, "doing", String(stages))
+      assert.equal(r.board.a.pr, "7, 9", String(stages))
+      assert.deepEqual(
+        (r.board.a.details as Json[]).map((d) => d.done),
+        details.map((d) => d.done),
+        String(stages),
+      )
+      // 후속 PR 이 머지되면 닫는다
+      setStates({ ...deployed, "9": "MERGED", "merge:9": sha })
+      writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
+      for (let tick = 0; tick < 2; tick++) assert.equal((await run(["--board", board, "--repo", tmp])).code, 0)
+      assert.equal(load().a.status, "done", String(stages))
+    }
+  })
+
   test("done_after 기본(merge)이면 마지막 PR 머지 때 done 이고 배포 단계는 남는다", async () => {
     const five = [step("1. PR", true), step("2. 머지", false), step("3. 배포", false), step("4. PR (wb)", true), step("5. 머지 (wb)", true)]
     config({ finish: { task_pattern: "^\\[(PROJ-[0-9]+)\\]" } })

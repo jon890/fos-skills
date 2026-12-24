@@ -145,7 +145,7 @@ const BRANCHES: Branch[] = [
       { left: "배포 뒤 일반 단계", closes: false, more: [step("3. 확인", false)] },
       { left: "남은 일 줄", closes: true, more: [NOTE] },
       { left: "작업 중 worker", closes: true, item: alive },
-      { left: "다른 열린 PR", closes: true, item: { pr: "5, 6" }, states: { "6": "OPEN" } },
+      { left: "다른 열린 PR", closes: false, item: { pr: "5, 6" }, states: { "6": "OPEN" } },
       foreign,
     ],
   },

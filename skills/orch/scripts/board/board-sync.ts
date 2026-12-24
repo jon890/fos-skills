@@ -1080,7 +1080,8 @@ export function main(argv: string[]): number {
           // 이미 반영한 PR 이다. 배포가 남았으면 배포만 보고, 아니면 단계가 모두 끝났을 때만 항목을 닫는다.
           // 머지 틱에 시각 wait 를 먼저 닫아도 advanceSteps 는 원본 단계를 보므로, 그 틱에는 항목을 닫지 않고 다음 틱에 닫는다.
           const releaseWait = (step: BoardStep) => mergeWaitStep(step, num)
-          if (deployPending() && q.deploymentFor(num, deploy as { workflow: string; branch: string }) === "success") {
+          // 배포를 기다리는 동안 이은 후속 PR 이 열려 있으면 아직 마지막 PR 이 아니다. 배포 단계는 마지막으로 머지된 PR 의 배포로 끝낸다
+          if (deployPending() && openNumbers.length === 0 && q.deploymentFor(num, deploy as { workflow: string; branch: string }) === "success") {
             const got = advanceOps(id, steps, own, "deploy", { last: foreignPending.length === 0, doneAfter, kinds, releaseWait })
             after.push(...aroundClose(got).steps)
             bases.push({ by: "deployed", left: { doneAfter: !got.done } })
