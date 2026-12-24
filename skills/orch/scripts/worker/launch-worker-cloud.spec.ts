@@ -64,6 +64,15 @@ test("맥에 자리가 있어도 표시한 작업은 맥에서 띄우지 않고,
   assert.deepEqual([macStarts(), waits().length], [0, 1], "같은 명령을 다시 불러도 항목은 하나다")
 })
 
+test("Orca 가 잊은 사용량을 기억한 값으로 판단했으면 띄우기 출력에 읽은 시각을 적는다", async () => {
+  cloudOpen()
+  assert.doesNotMatch((await start()).stdout, /읽은 값으로 판단했다/)
+  const list = accountList(join(tmp, "account"), { now: Date.now() })
+  list.rateLimits.inactiveClaudeAccounts = []
+  state({ account_list: list })
+  assert.match((await start()).stdout, /클라우드에서 먼저 시작한다.*\(KST\)에 읽은 값으로 판단했다/)
+})
+
 test("클라우드 사용량이 기준을 넘었으면 맥에서 바로 시작하고 이유를 알린다", async () => {
   cloudOpen(95)
   const done = await start()
@@ -130,6 +139,25 @@ test("클라우드에서 되돌아온 요청을 다시 띄우면 클라우드에
   const again = await start()
   assert.match(again.stdout, /맥에서만 띄우는 요청이다: 폴더 신뢰를 확인하지 않았다/)
   assert.doesNotMatch(again.stdout, /다음 틱에 시작한다/)
+})
+
+test("클라우드에서 되돌아온 요청의 출력에는 쓰지 않은 클라우드 판단의 읽은 시각을 붙이지 않는다", async () => {
+  cloudOpen()
+  await start()
+  await withWorldGit(() =>
+    editLaunchWaits(tmp, (rows) => {
+      delete rows[0].cloud
+      delete rows[0].cloudFirst
+      rows[0].cloudReturned = "폴더 신뢰를 확인하지 않았다"
+    }),
+  )
+  env.ORCH_CAPACITY_FORCE = "memory"
+  const list = accountList(join(tmp, "account"), { now: Date.now() })
+  list.rateLimits.inactiveClaudeAccounts = []
+  state({ account_list: list })
+  const again = await start()
+  assert.match(again.stdout, /맥에서만 띄우는 요청이다/)
+  assert.doesNotMatch(again.stdout, /읽은 값으로 판단했다/)
 })
 
 test("클라우드에서 되돌아온 요청을 루프가 다시 띄우면, 같은 지시서의 worker 가 있어도 새 확인에 막히지 않고 맥에서 시작한다", async () => {

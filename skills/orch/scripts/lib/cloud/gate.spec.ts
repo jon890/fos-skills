@@ -162,6 +162,96 @@ test("한도를 읽지 못하거나 하루보다 오래됐으면 시작하지 �
   assert.match(reason(), /찾지 못했다/)
 })
 
+// Orca 가 다시 켜져 쉬는 계정의 값을 잊은 응답
+const forgotten = () => {
+  const list = accountList(join(world.root, "account"), { now: world.now })
+  list.rateLimits.inactiveClaudeAccounts = []
+  world.accounts = list
+  return list
+}
+const HOUR = 3_600_000
+const MENU = /사용량 메뉴를 한 번 열면 다시 읽는다/
+
+test("Orca 가 다시 켜져 계정의 값을 잊으면 마지막에 읽은 값으로 시작하고 읽은 시각을 알린다", () => {
+  const fresh = verdict()
+  assert.ok(fresh.ok)
+  assert.equal(fresh.limitsNote, null, "Orca 가 준 값으로 판단하면 알리지 않는다")
+  forgotten()
+  const got = verdict()
+  assert.ok(got.ok)
+  assert.match(got.limitsNote!, /2027-01-15 17:00\(KST\)에 읽은 값/)
+})
+
+test("기억한 값이 기준을 넘었거나 한도를 다 썼으면 읽은 시각과 함께 거절한다", () => {
+  limits({ weekly: 81 })
+  reason()
+  forgotten()
+  assert.match(reason(), /81% 가 기준 80% 를 넘었다\. .*\(KST\)에 읽은 값/)
+  limits({ session: 100, updatedAt: world.now + 1 })
+  world.now += 1
+  reason()
+  forgotten()
+  assert.match(reason(), /5시간 한도를 다 썼다\. .*\(KST\)에 읽은 값/)
+})
+
+test("기억한 값이 없거나 하루가 지났으면 거절하고 다시 읽게 할 방법을 알린다", () => {
+  forgotten()
+  assert.match(reason(), /사용량을 읽지 못했다/)
+  assert.match(reason(), MENU)
+  limits({ resetsAt: world.now + 48 * HOUR })
+  assert.equal(reason(), "")
+  forgotten()
+  world.now += 24 * HOUR
+  assert.equal(reason(), "", "꼭 하루까지는 쓴다")
+  world.now += 1
+  assert.match(reason(), MENU)
+})
+
+test("별도 인증 환경 변수 때문에 막혔으면 사용량 메뉴를 열라고 안내하지 않는다", () => {
+  assert.equal(reason(), "")
+  forgotten()
+  process.env.ANTHROPIC_API_KEY = "fake"
+  assert.match(reason(), /별도 인증 환경 변수/)
+  assert.doesNotMatch(reason(), MENU)
+})
+
+test("클라우드용 계정을 바꾸면 앞 계정에서 기억한 값을 쓰지 않는다", () => {
+  assert.equal(reason(), "")
+  const list = forgotten()
+  list.claude.accounts.push({ id: "other-account", home: join(world.root, "other"), authMethod: "subscription-oauth" })
+  world.machine({ cloud: { account: "other-account" } })
+  assert.match(reason(), MENU)
+})
+
+test("기억한 주간 창의 초기화 시각이 지났으면 지난 주기의 사용률로 막지 않는다", () => {
+  limits({ weekly: 100, session: 100, resetsAt: world.now + HOUR })
+  assert.match(reason(), /한도를 다 썼다/)
+  forgotten()
+  assert.match(reason(), /한도를 다 썼다/)
+  world.now += 2 * HOUR
+  assert.equal(reason(), "")
+})
+
+test("Orca 가 한도를 넘은 새 값이나 읽기 실패를 주면 기억한 값으로 통과시키지 않는다", () => {
+  assert.equal(reason(), "")
+  limits({ weekly: 100 })
+  assert.match(reason(), /주간 한도를 다 썼다$/)
+  limits({ weekly: 10, updatedAt: world.now + 1 })
+  world.now += 1
+  assert.equal(reason(), "")
+  limits({ status: "error" })
+  assert.match(reason(), /읽지 못한 상태다/)
+  // 활성 계정을 읽다 실패하면 값을 준 계정 없이 읽으려던 계정만 남는다
+  const list = forgotten()
+  Object.assign(list.rateLimits.claude, { status: "error", usageMetadata: { attemptedAccount: { accountId: CLOUD_ACCOUNT, runtime: "host", wslDistro: null } } })
+  assert.match(reason(), /사용량을 읽지 못했다/)
+  // 목록에는 있고 값만 빈 계정도 Orca 가 아는 계정이다
+  Object.assign(forgotten().rateLimits, { inactiveClaudeAccounts: [{ accountId: CLOUD_ACCOUNT, rateLimits: null }] })
+  assert.match(reason(), /사용량을 읽지 못했다/)
+  Object.assign(forgotten(), { rateLimits: null })
+  assert.match(reason(), /사용량을 읽지 못했다/)
+})
+
 test("맥의 모든 저장소에서 도는 작업을 함께 세고 상한이면 시작하지 않는다", async () => {
   const other = world.addRepo("other")
   add(world.repo, cloudRow("a", world.repo, { state: "running" }), cloudRow("old", world.repo, { state: "ended" }))
