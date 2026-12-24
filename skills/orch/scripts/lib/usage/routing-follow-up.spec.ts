@@ -234,3 +234,14 @@ test("앞 확인이 성공한 기록은 커밋 조회가 시간 초과돼도 지
   const follow_up = { state: "observing" as const, checked_at: new Date(now - 3_600_000).toISOString(), prs: [8] }
   withGitHub(gh, () => assert.deepEqual(observeFollowUps("/tmp", [{ ...original, follow_up }], now), []))
 })
+
+test("통합 PR 에 원 PR 자신의 커밋이 들어 있어도 재수정으로 세지 않고, 그 커밋을 되돌리거나 고친 것만 센다", () => {
+  const candidate = { pr: 9, merged: cutoff, title: "release: 1.2.0", body: "" }
+  const own = { ...original, pr_title: "fix: 로그인 오류" }
+  assert.equal(followsUp(own, target, candidate, ["fix: 로그인 오류 (#7)\n\n* fix: 토큰 만료 (#7)"]), false)
+  assert.equal(followsUp(own, target, candidate, ["Merge pull request #7 from u/fix-login\n\nfix: 로그인 오류"]), false)
+  assert.equal(followsUp(own, target, candidate, ['Revert "fix: 로그인 오류 (#7)"']), true)
+  assert.equal(followsUp(own, target, candidate, ['Revert "Merge pull request #7 from u/fix-login"']), true)
+  assert.equal(followsUp(own, target, candidate, ["fix: 로그인 뒤 빈 화면 (#7)"]), true)
+  assert.equal(followsUp(own, target, candidate, ["Merge pull request #70 from u/fix-regression-of\n\nfix regression of #7"]), true)
+})
