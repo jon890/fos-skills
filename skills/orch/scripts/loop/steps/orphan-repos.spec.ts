@@ -252,6 +252,19 @@ describe("실패한 저장소", () => {
     for (const kept of ["주인 없음 합계 지울대상=0 알림대상=1", "주인 없음 알림: 1개", "주인 없음 알림 실패: 응답이 없다"]) assert.ok(log().includes(kept), kept)
   })
 
+  test("보는 중에 루프가 종료 신호를 받으면 남은 저장소는 본 것으로 적지 않는다", async () => {
+    target("a")
+    target("b")
+    let signal: NodeJS.Signals | null = null
+    child = () => {
+      signal = "SIGTERM"
+      return { code: 143 }
+    }
+    await inStep(() => sweepOtherRepos({ repo: fx.repo, primary: "run_loop", slowSec: 300 } as StepContext, {} as StepState, () => signal))
+    assert.equal(seen().length, 1)
+    assert.deepEqual(Object.keys(await turns()), seen())
+  })
+
   test("본 시각은 띄우기 전에 적어 도중에 죽어도 같은 저장소가 다시 맨 앞에 오지 않는다", async () => {
     const a = target("a")
     let during: string | undefined

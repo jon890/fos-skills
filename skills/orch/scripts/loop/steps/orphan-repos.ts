@@ -14,7 +14,7 @@ import { scriptPath } from "../../lib/commands.ts"
 import { git } from "../../lib/git.ts"
 import { remoteHost } from "../../lib/github/gh-call.ts"
 import { ghHostTicks } from "../../lib/github/gh-tick.ts"
-import { runAsync, scriptCommand } from "../../lib/proc.ts"
+import { runAsync, scriptCommand, stopping } from "../../lib/proc.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { iso, lines, log, oneLine, SWEEP_TIMEOUT_MS } from "./shared.ts"
 
@@ -26,17 +26,17 @@ const START_LIMIT_SHARED_MS = 30_000
 // 자식 출력에서 loop.log 에 남길 줄. 대상마다의 줄은 그 저장소의 기록에 있다
 const KEPT_LINE = /^주인 없음 (?:합계|건너뜀:|알림:|알림 실패:)/
 
-export async function sweepOtherRepos(ctx: StepContext, _state: StepState): Promise<StepResult> {
+export async function sweepOtherRepos(ctx: StepContext, _state: StepState, ending: typeof stopping = stopping): Promise<StepResult> {
   if (process.env.ORCH_DIR) return {}
   try {
-    await withReposLock(() => sweepDue(ctx))
+    await withReposLock(() => sweepDue(ctx, ending))
   } catch (e) {
     log(`orch-loop: 다른 저장소의 주인 없는 워크트리를 보지 못했다: ${oneLine(e)}`)
   }
   return {}
 }
 
-async function sweepDue(ctx: StepContext): Promise<void> {
+async function sweepDue(ctx: StepContext, ending: typeof stopping): Promise<void> {
   const listed = otherRepos(ctx.repo)
   if (!listed.ok) return log(`orch-loop: 저장소 목록을 읽지 못해 다른 저장소를 보지 않는다: ${oneLine(listed.error)}`)
   const before = loadTurns()
@@ -49,7 +49,8 @@ async function sweepDue(ctx: StepContext): Promise<void> {
   const cacheDir = mkdtempSync(join(tmpdir(), "orch-sweep-"))
   try {
     for (const repo of dueRepos(listed.repos, turns, start)) {
-      if (Date.now() - start >= limit) break
+      // 종료 신호를 받은 뒤에는 자식이 뜨지 않는다. 보지 않은 저장소에 시각을 적지 않아 다음 루프가 이어 본다
+      if (ending() || Date.now() - start >= limit) break
       const host = remoteHost(git(repo, ["remote", "get-url", "origin"]).stdout.trim()) ?? "github.com"
       // 본 것이 아니므로 시각을 적지 않는다. 연결되면 다음 틱에 바로 본다
       if (hosts.offline(host)) {
