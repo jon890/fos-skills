@@ -1083,6 +1083,7 @@ const pass = (minutes: number) =>
     for (const one of Object.values(row.problems ?? {})) {
       one.at -= minutes * MINUTE
       if (one.movedAt !== undefined) one.movedAt -= minutes * MINUTE
+      for (const id of Object.keys(one.sentAt ?? {})) one.sentAt![id] -= minutes * MINUTE
     }
     for (const one of Object.values(row.passes ?? {})) one.at -= minutes * MINUTE
   })
@@ -1333,7 +1334,7 @@ test("기준 브랜치의 실패나 취소만 있는 틱이 끼어도 보낸 횟
   assert.deepEqual([resent.length, kinds()], [2, ["CLOUD-FIX-STUCK"]])
 })
 
-test("리뷰 작성자의 권한을 읽지 못하면 믿지 않는 것으로 보지 않고, 횟수를 남긴 채 다음 틱에 다시 읽는다", async () => {
+test("리뷰 작성자의 권한을 읽지 못하면 믿지 않는 것으로 보지 않고, 횟수를 남긴 채 10분 뒤에 다시 읽는다", async () => {
   opened()
   prs = [pr(3)]
   reviews(thread("one", OWNER))
@@ -1343,8 +1344,12 @@ test("리뷰 작성자의 권한을 읽지 못하면 믿지 않는 것으로 보
   github = { ...readable, permissions: {} }
   const state = await relayRun()
   assert.match(String(Object.values(state.errors).join()), /리뷰 작성자 권한을 읽지 못했다: octo/)
-  assert.deepEqual([record().problems?.review?.count, record().passes?.review], [1, undefined])
+  assert.deepEqual([record().problems?.review?.count, resent.length], [1, 1])
+  // 10분 안에는 다시 읽지 않고, 오류가 풀린 것으로 보이지 않게 같은 이유를 낸다
+  assert.deepEqual((await relayRun()).errors, state.errors)
+  assert.equal(world.github.calls.filter((call) => call.method === "pulls.reviews").length, 0)
   github = readable
+  pass(11)
   await relayRun()
   assert.deepEqual([resent.length, record().problems?.review?.count], [2, 2])
 })
@@ -1518,7 +1523,7 @@ test("워크트리 목록을 읽지 못하는 동안 리뷰와 충돌은 보내�
 const MEMBER = { __typename: "User", login: "member" }
 const readable = (...logins: string[]) => void (github.permissions = Object.fromEntries(logins.map((login) => [login, "write"])))
 
-test("권한을 읽은 작성자의 지적부터 보내고, 읽지 못한 것은 읽은 다음 틱에 횟수를 늘리지 않고 이어서 보낸다", async () => {
+test("권한을 읽은 작성자의 지적부터 보내고, 읽지 못한 것은 10분 뒤에 다시 읽어 횟수를 늘리지 않고 이어서 보낸다", async () => {
   opened()
   prs = [pr(3)]
   reviews(thread("one", OWNER), thread("two", MEMBER))
@@ -1531,6 +1536,9 @@ test("권한을 읽은 작성자의 지적부터 보내고, 읽지 못한 것은
   await relayRun()
   assert.equal(resent.length, 1, "아직 읽지 못하면 앞의 것도 다시 보내지 않는다")
   readable("octo", "member")
+  await relayRun()
+  assert.equal(resent.length, 1, "10분 안에는 다시 읽지 않는다")
+  pass(11)
   await relayRun()
   assert.equal(resent.length, 2)
   assert.match(orders()[1], /discussion_r2/)
@@ -1545,7 +1553,8 @@ test("권한을 읽은 작성자의 지적부터 보내고, 읽지 못한 것은
   assert.equal(record().problems?.review?.count, 2)
   pass(61)
   await relayRun()
-  assert.deepEqual([resent.length, kinds()], [3, ["CLOUD-FIX-STUCK"]])
+  // 권한을 읽지 못한 이유는 이어진 세 번째 틱에 따로 알렸다
+  assert.deepEqual([resent.length, kinds()], [3, ["WATCH-ERROR", "CLOUD-FIX-STUCK"]])
 })
 
 test("읽지 못하던 작성자가 믿지 않는 사람이거나 스레드가 해결됐으면 더 보내지 않고 다시 읽지도 않는다", async () => {
@@ -1562,6 +1571,7 @@ test("읽지 못하던 작성자가 믿지 않는 사람이거나 스레드가 �
     await relayRun()
     reviews(thread("one", OWNER), thread("two", MEMBER, resolved))
     github.permissions = { octo: "admin", member: permission }
+    pass(11)
     await relayRun()
     assert.deepEqual([resent.length, record().problems?.review?.count, record().problems?.review?.threads, record().problems?.review?.unread], [1, 1, ["one"], []])
     await relayRun()
@@ -1581,6 +1591,7 @@ test("이미 보낸 스레드의 작성자를 다음 지시 때 읽지 못해도
   assert.doesNotMatch(orders()[1], /discussion_r1/)
   assert.deepEqual([record().problems?.review?.count, record().problems?.review?.threads, record().problems?.review?.unread], [2, ["one", "two"], ["one"]])
   readable("octo", "member")
+  pass(11)
   await relayRun()
   assert.deepEqual([resent.length, record().problems?.review?.count, record().problems?.review?.threads], [3, 2, ["one", "two"]])
   assert.doesNotMatch(orders()[2], /discussion_r2/)
@@ -1588,3 +1599,144 @@ test("이미 보낸 스레드의 작성자를 다음 지시 때 읽지 못해도
   await relayRun()
   assert.deepEqual([resent.length, kinds()], [3, ["CLOUD-FIX-STUCK"]])
 })
+
+// 스레드의 답글. minutes 는 몇 분 전에 달렸는지다
+const answers = (...rows: [number, number][]) => {
+  const rest = github.rest as Record<string, object[][]>
+  rest[COMMENTS] = [
+    [
+      ...rest[COMMENTS][0].map((one, at) => ({ ...one, id: at + 1 })),
+      ...rows.map(([root, minutes]) => ({ node_id: `reply${root}`, id: 90 + root, in_reply_to_id: root, user: { login: "octo" }, created_at: new Date(Date.now() - minutes * MINUTE).toISOString() })),
+    ],
+  ]
+}
+const links = (text: string) => [...text.matchAll(/discussion_r(\d)/g)].map((one) => Number(one[1]))
+const about = (kind: string) => sent.filter((one) => one.kind === kind).map((one) => links(one.body))
+
+test("밀린 스레드를 이어서 보내도 앞 스레드에 먼저 달린 답글을 놓치지 않는다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER), thread("two", MEMBER))
+  readable("octo")
+  await relayRun()
+  pass(11)
+  readable("octo", "member")
+  answers([1, 5])
+  await relayRun()
+  assert.deepEqual([orders().map(links), about("CLOUD-REVIEW-ANSWERED")], [[[1], [2]], [[1]]])
+  pass(61)
+  answers([1, 66])
+  await relayRun()
+  pass(61)
+  answers([1, 127])
+  await relayRun()
+  assert.deepEqual(
+    [orders().map(links), kinds()],
+    [
+      [[1], [2], [2]],
+      ["CLOUD-REVIEW-ANSWERED", "CLOUD-FIX-STUCK"],
+    ],
+  )
+})
+
+test("이미 보낸 스레드는 지적한 사람의 권한을 다음 지시 때 읽지 못해도 답글을 보고 다시 보내지 않는다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER), thread("two", MEMBER))
+  readable("octo", "member")
+  await relayRun()
+  pass(61)
+  readable("member")
+  answers([1, 30])
+  await relayRun()
+  readable("octo", "member")
+  pass(11)
+  answers([1, 41])
+  await relayRun()
+  assert.deepEqual([orders().map(links), kinds(), about("CLOUD-REVIEW-ANSWERED")], [[[1, 2], [2]], ["CLOUD-REVIEW-ANSWERED"], [[1]]])
+})
+
+test("스레드마다의 시각이 없는 옛 기록은 마지막에 보낸 시각으로 답글을 가린다", async () => {
+  for (const [minutes, answered] of [
+    [59, true],
+    [70, false],
+  ] as const) {
+    editCloudRecords(world.repo, (rows) => void rows.splice(0))
+    opened()
+    prs = [pr(3)]
+    sent.length = 0
+    reviews(thread("one", OWNER))
+    await relayRun()
+    pass(61)
+    updateCloudRecord(world.repo, "a", (row) => void delete row.problems!.review!.sentAt)
+    answers([1, minutes])
+    await relayRun()
+    assert.deepEqual(kinds(), answered ? ["CLOUD-REVIEW-ANSWERED"] : [])
+  }
+})
+
+test("CLOUD-FIX-STUCK 에는 권한을 읽지 못해 보내지 못한 스레드와 아직 보내지 않은 새 스레드도 적는다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER), thread("two", MEMBER))
+  readable("octo")
+  await relayRun()
+  pass(61)
+  await relayRun()
+  reviews(thread("one", OWNER), thread("two", MEMBER), thread("three", OWNER))
+  readable("octo")
+  pass(61)
+  await relayRun()
+  assert.deepEqual(orders().map(links), [[1], [1]])
+  const [stuck, ...others] = sent.filter((one) => one.kind === "CLOUD-FIX-STUCK")
+  assert.equal(others.length, 0)
+  assert.match(stuck.body, /권한을 읽지 못해 보내지 못한 스레드:\n- \S+discussion_r2 [\s\S]*아직 보내지 않은 새 스레드:\n- \S+discussion_r3 /)
+  assert.doesNotMatch(stuck.body, /본문비밀/)
+})
+
+// 권한: always 늘 읽음, late 처음에만 못 읽음, flaky 처음에는 읽고 두 번째 지시 때까지 못 읽음, never 늘 못 읽음
+const ACCESS = { always: () => true, late: (at: number) => at > 0, flaky: (at: number) => at === 0 || at > 77, never: () => false }
+type Access = keyof typeof ACCESS
+type Fate = "none" | "reply" | "resolved"
+for (const first of Object.keys(ACCESS) as Access[])
+  for (const second of Object.keys(ACCESS) as Access[])
+    test(`두 스레드의 권한이 ${first}, ${second} 일 때 답글과 해결을 섞어도 두 번 가거나 묻히는 지적이 없다`, async () => {
+      for (const one of ["none", "reply", "resolved"] as Fate[])
+        for (const two of ["none", "reply", "resolved"] as Fate[]) {
+          editCloudRecords(world.repo, (rows) => void rows.splice(0))
+          resent.length = 0
+          sent.length = 0
+          opened()
+          prs = [pr(3)]
+          const access = [first, second]
+          const fates = [one, two]
+          const logins = ["octo", "member"]
+          // 스레드마다 보낸 시각
+          const times: number[][] = [[], []]
+          // 첫 지시 3분 뒤에 답글이 달리거나 해결된다
+          for (let at = 0; at <= 242; at += 11) {
+            if (at > 0) pass(11)
+            const done = (index: number) => at > 0 && fates[index] === "resolved"
+            reviews(thread("one", OWNER, done(0)), thread("two", MEMBER, done(1)))
+            readable(...logins.filter((_, index) => ACCESS[access[index]](at)))
+            answers(...fates.flatMap((fate, index): [number, number][] => (at > 0 && fate === "reply" ? [[index + 1, at - 3]] : [])))
+            const before = resent.length
+            await relayRun()
+            for (const text of orders().slice(before)) for (const id of links(text)) times[id - 1].push(at)
+          }
+          const label = `${one}, ${two}: ${JSON.stringify(times)} ${JSON.stringify(sent.map((row) => [row.kind, links(row.body)]))}`
+          const told = about("CLOUD-FIX-STUCK")
+          assert.ok(told.length <= 1, label)
+          for (const index of [0, 1]) {
+            const [mine, fate, can] = [times[index], fates[index], access[index]]
+            const early = can === "always" || can === "flaky"
+            assert.ok(mine.length <= 2 && (mine.length < 2 || mine[1] - mine[0] >= 55), label)
+            const replied = about("CLOUD-REVIEW-ANSWERED").filter((ids) => ids.includes(index + 1)).length
+            // 보낸 뒤에 답한 것만 답으로 본다. 보내기 전의 답글은 지시에 대한 답이 아니다
+            assert.equal(replied, fate === "reply" && early ? 1 : 0, label)
+            if (fate === "resolved" || (fate === "reply" && early)) assert.equal(mine.length, early ? 1 : 0, label)
+            else if (can === "never") assert.ok(mine.length === 0 && told.every((ids) => ids.includes(index + 1)), label)
+            else assert.ok(mine.length >= 1 && told.length === 1, label)
+          }
+        }
+    })

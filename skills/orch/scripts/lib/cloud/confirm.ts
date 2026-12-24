@@ -54,8 +54,18 @@ export type OrderOutcome = "sent" | "failed" | "unknown"
 export type CloudOrder = { kind: OrderKind; at: number; outcome: OrderOutcome; result: string }
 // head 는 보낼 때의 PR HEAD, movedAt 은 그 뒤 다른 HEAD 를 처음 본 시각, threads 는 보낸 리뷰 스레드다.
 // unread 는 작성자의 권한을 읽지 못해 이 지시에 넣지 못한 스레드다. 읽으면 횟수를 늘리지 않고 이어서 보낸다.
+// sentAt 은 스레드마다 마지막으로 보낸 시각이다. 없는 옛 기록은 at 을 쓴다.
 // reported 는 보내지 못한 이유를, told 는 더 보내지 않는다는 것을 메인에게 알렸다는 표시다
-export type CloudProblem = Omit<CloudOrder, "kind"> & { head: string; count: number; movedAt?: number; threads?: string[]; unread?: string[]; reported?: true; told?: true }
+export type CloudProblem = Omit<CloudOrder, "kind"> & {
+  head: string
+  count: number
+  movedAt?: number
+  threads?: string[]
+  sentAt?: Record<string, number>
+  unread?: string[]
+  reported?: true
+  told?: true
+}
 
 // 남아 있는 문제를 지금 어떻게 할지. send 는 세션에 보내기, tell 은 그만 보내고 메인에게 알리기, told 는 이미 알린 것이다. settleMs 는 새 HEAD 를 본 뒤 기다릴 시간이다
 export function orderStep(seen: CloudProblem | undefined, head: string, now: number, settleMs = 0): "send" | "tell" | "told" | "wait" {

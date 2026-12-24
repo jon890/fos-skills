@@ -80,8 +80,9 @@ export type CloudRecord = {
   order?: CloudOrder
   // 종류마다 세션에 보낸 PR 의 문제. 풀린 것을 보면 지운다
   problems?: Partial<Record<ProblemKind, CloudProblem>>
-  // 문제는 있지만 세션이 고칠 것이 없다고 본 HEAD 와 시각, 그때 본 값(mark). 같은 값을 틱마다 다시 조회하지 않는다
-  passes?: Partial<Record<ProblemKind, { head: string; at: number; mark: string; why: string }>>
+  // 문제는 있지만 세션이 고칠 것이 없다고 본 HEAD 와 시각, 그때 본 값(mark). 같은 값을 틱마다 다시 조회하지 않는다.
+  // unread 는 리뷰 작성자의 권한을 읽지 못한 이유다. 있으면 더 짧은 간격으로 다시 조회한다
+  passes?: Partial<Record<ProblemKind, { head: string; at: number; mark: string; why: string; unread?: string }>>
   // 보낸 뒤 PR 작성자가 답글을 단 리뷰 스레드. 메인에게 알렸고 다시 보내지 않는다
   answered?: string[]
   // 담당 저장소에서 PR 의 충돌과 리뷰를 마지막으로 본 시각
@@ -105,10 +106,11 @@ const maybe = (check: (value: unknown) => boolean) => (value: unknown) => value 
 const time = (value: unknown) => typeof value === "number" && Number.isFinite(value)
 const optional = (check: (value: unknown) => boolean) => (value: unknown) => value === undefined || check(value)
 const sentOrder = (value: unknown) => isObject(value) && time(value.at) && text(value.outcome) && text(value.result)
-const texts = optional((all) => Array.isArray(all) && all.every(text))
-const problem = (value: unknown) => sentOrder(value) && isObject(value) && text(value.head) && time(value.count) && optional(time)(value.movedAt) && texts(value.threads) && texts(value.unread)
-const pass = (value: unknown) => isObject(value) && text(value.head) && time(value.at) && text(value.mark) && text(value.why)
 const each = (check: (value: unknown) => boolean) => optional((all) => isObject(all) && Object.values(all).every(check))
+const texts = optional((all) => Array.isArray(all) && all.every(text))
+const problem = (value: unknown) =>
+  sentOrder(value) && isObject(value) && text(value.head) && time(value.count) && optional(time)(value.movedAt) && texts(value.threads) && texts(value.unread) && each(time)(value.sentAt)
+const pass = (value: unknown) => isObject(value) && text(value.head) && time(value.at) && text(value.mark) && text(value.why) && optional(text)(value.unread)
 
 function valid(row: unknown): row is CloudRecord {
   return (
