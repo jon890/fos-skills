@@ -259,10 +259,12 @@ describe("worker 가 끝난 뒤에도 경로를 쥔 프로세스 (--kill-holders
       { pid: "SWEEP", ppid: 1, cwd: path, command: "node cleanup-sweep.ts" },
       { pid: 851, ppid: 1, cwd: join(path, "nested"), command: "claude" },
       { pid: 852, ppid: 1, cwd: path, command: "node plugin.js" },
+      { pid: 853, ppid: 1, cwd: path, command: "tmux new -s nested" },
+      { pid: 854, ppid: 853, cwd: join(path, "nested"), command: "-zsh" },
     ]
     const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
     exists(path, out)
-    assert.deepEqual(killCalls(), ["kill -TERM 852"])
+    assert.deepEqual(killCalls(), ["kill -TERM 852"], "안쪽 워크트리의 창을 품은 tmux 서버도 끄지 않는다")
     assert.ok(remainingPids().has(851))
     has(out, "다음 실행에서 다시 시도")
   })
