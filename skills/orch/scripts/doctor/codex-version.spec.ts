@@ -96,3 +96,12 @@ test("CODEX_HOME 의 packages 가 링크가 아니거나 없으면 보통 갱신
   assert.equal(updateCommand({ CODEX_HOME: home }), "codex update")
   assert.equal(updateCommand({}), "codex update")
 })
+
+test("PATH 앞쪽에 codex 라는 폴더가 있어도 뒤의 실행 파일을 찾는다", () => {
+  delete process.env.CODEX_BIN
+  mkdirSync(join(tmp, "a", "codex"), { recursive: true })
+  mkdirSync(join(tmp, "b"))
+  writeFileSync(join(tmp, "b", "codex"), "", { mode: 0o755 })
+  assert.equal(findCodex({ PATH: `${join(tmp, "a")}:${join(tmp, "b")}` }), join(tmp, "b", "codex"))
+  assert.equal(findCodex({ CODEX_BIN: join(tmp, "a", "codex") }), null)
+})

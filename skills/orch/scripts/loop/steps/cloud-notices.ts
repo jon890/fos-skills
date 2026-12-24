@@ -24,6 +24,7 @@ import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { cloudSettings } from "../../lib/machine/machine-config.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
+import { noticeRun } from "./launch-queue.ts"
 import { log, oneLine, type OwnPr } from "./shared.ts"
 
 // 기한을 알린 작업의 닫힌 PR 을 다시 보는 간격
@@ -46,7 +47,7 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
   const failures: string[] = []
   const now = Date.now()
   const send = (row: CloudRecord, name: Sent, kind: string, text: string, pr: number | null = null): boolean => {
-    const run = row.run !== null && ctx.runs.some((entry) => entry.run === row.run) ? row.run : ctx.primary
+    const run = noticeRun(row.run, ctx.runs, ctx.primary)
     try {
       sendNotice(kind, pr, `${row.id} ${row.title}\n${text}`, run, repo)
     } catch (error) {

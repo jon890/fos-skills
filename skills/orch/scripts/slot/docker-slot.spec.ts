@@ -74,6 +74,21 @@ describe("docker-gate: 빌드를 시작하기 전에 공유 Docker VM 의 여유
     assert.match(r.stderr, /여유를 읽지 못했다.*Cannot connect to the Docker daemon/)
   })
 
+  test("Docker 가 응답하지 않고 TERM 도 무시하면 KILL 로 끝내, 하나뿐인 빌드 자리를 계속 쥐지 않는다", async () => {
+    const limits: [number | undefined, string | undefined][] = []
+    const got = await inProcess(() => dockerGate(JSON.stringify({ minDiskGb: 20, minMemGb: 2, waitSec: 60, globals: [] })), {
+      runner: (argv, opts, refuse) => {
+        if (argv[0] === "ps") return ok("")
+        if (argv[0] !== "docker") return refuse(argv)
+        limits.push([opts.timeoutMs, opts.killSignal])
+        return { code: 124, stdout: "", stderr: "", timedOut: true }
+      },
+    })
+    assert.notEqual(got.code, 0)
+    // run 은 동기라 시간을 넘긴 자식이 TERM 을 무시하면 돌아오지 않는다(lib/proc.ts 머리 주석)
+    assert.deepEqual(limits, [[120_000, "SIGKILL"]])
+  })
+
   test("대기열을 거치지 않은 다른 빌드가 돌면 끝날 때까지 기다리고, 그 명령줄은 출력하지 않는다", async () => {
     const r = await gate({ ps: ["  77 /usr/local/bin/docker build --build-arg TOKEN=secret .\n", ""] })
     assert.deepEqual([r.code, r.sleeps], [0, 1], r.stderr)

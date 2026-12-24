@@ -73,8 +73,9 @@ function* importedGuides(guide: string, root: string): Generator<string> {
   }
   let fence = ""
   for (const line of text.split("\n")) {
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1]
-    if (marker && !fence) {
+    const [, marker, info = ""] = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/) ?? []
+    // 백틱 블록의 언어 이름 자리에는 백틱이 없다. 한 줄짜리 ```코드``` 는 블록이 아니다
+    if (marker && !fence && !(marker[0] === "`" && info.includes("`"))) {
       fence = marker
       continue
     }

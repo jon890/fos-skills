@@ -18,7 +18,11 @@
 //        띄우기 전에 마무리 스크립트 파일이 있는지 보고, 띄운 프로세스가 시작된 것을 확인한 뒤에 `마무리 시작` 줄을 낸다.
 //        스크립트가 없거나 띄우지 못하면(인터프리터가 없다 같은 것) 이유를 stderr 에 내고 머지 큐를 걸지 않고 1 로 끝난다.
 //        마무리 없이 머지하면 머지 뒤 정리와 업무 완료가 빠지기 때문이다. 앞 PR 의 마무리는 이미 떠 있으면 그대로 돈다
-//        그 PR 의 마무리가 이미 돌고 있으면(<로그 폴더>/finish-<PR>.pid 의 프로세스가 살아 있으면) 새로 시작하지 않는다.
+//        그 PR 의 마무리가 이미 돌고 있으면(마무리 실행권을 쥔 프로세스의 시작 시각과 명령줄이 실행권에 적힌 것과 같으면) 새로 시작하지 않는다.
+//        pid 파일은 보지 않는다. 강제로 끝난 마무리의 pid 를 다른 프로세스가 받으면 도는 것으로 읽혀 마무리가 빠진다.
+//        시작 시각을 읽지 못하면(ps 실패) 돌고 있는 것으로 본다.
+//        돌던 마무리가 아직 머지를 기다리면 다시 돌기 표시(lib/queue/finish-claim.ts)를 남겨 머지 대기 기한을 지금부터 다시 재게 한다.
+//        기한이 지나 끝나던 마무리도 그 표시를 보고 한 번 더 기다린다. 머지를 이미 확인한 마무리에는 남기지 않는다. 남기면 끝난 뒤 한 번 더 돈다
 //        이 확인은 알리려는 것이고, 겹침은 마무리가 스스로 막는다(lib/queue/finish-claim.ts). 확인과 띄우기 사이에 다른 마무리가 시작했으면 띄운 마무리가 FINISH-RUNNING 으로 끝난다
 //        신호를 보낼 권한이 없는 pid(EPERM)도 살아 있는 것으로 본다(lib/process.ts 의 alive).
 //        머지 큐가 STOP 으로 멈춘 뒤 남은 PR 만 다시 걸어도 마무리가 겹치지 않는다
@@ -115,11 +119,13 @@ import { isFile, real } from "../lib/fs.ts"
 import { repoArgProblem } from "../lib/git.ts"
 import { makeParent, pathOf, requireMigrated } from "../lib/paths.ts"
 import { allowLocalProblem } from "../lib/pr/local-work.ts"
+import { askRerun, finishRunning, takeRerun } from "../lib/queue/finish-claim.ts"
 import { claimPrs, newToken, refusal, releaseClaim } from "../lib/queue/pr-claim.ts"
 import type { Claim } from "../lib/queue/pr-claim.ts"
 import { NO_LIMIT_MS, runInherit, scriptCommand, signalCode, stopChildren } from "../lib/proc.ts"
-import { alive, pidFileAlive, signal as sendSignal } from "../lib/process.ts"
+import { alive, signal as sendSignal } from "../lib/process.ts"
 import { queueDefaults } from "../lib/queue/queue-defaults.ts"
+import { stateFile } from "../lib/state-layout.ts"
 import { QUEUE_VALUE_OPTIONS } from "../core/queue-options.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { withNext } from "../lib/help/next.ts"
@@ -351,15 +357,28 @@ function launch(cmd: string[], fd: number): Promise<ChildProcess | string> {
   })
 }
 
+// 도는 마무리가 머지 대기 기한을 다시 재게 한다(머리 주석의 1). 머지를 확인한 마무리에는 표시를 남기지 않는다.
+// 마무리는 머지 시각을 적은 뒤 표시를 가져간다. 그래서 표시를 쓴 뒤 한 번 더 보고, 그 사이 적혔으면 도로 지운다
+function extendFinish(repo: string, pr: string): void {
+  const merged = () => stateFile(repo, "merged-at", pr).read(existsSync)
+  if (merged()) return
+  askRerun(repo, pr)
+  if (merged()) takeRerun(repo, pr)
+}
+
 // 마무리를 걸었거나 이미 돌고 있으면 true. 띄우지 못하면 이유를 stderr 에 내고 false 다
 async function startFinish(wrapper: Wrapper, pr: PrArg, started: StartedFinish[]): Promise<boolean> {
   const repo = real(wrapper.repo)
   const logDir = wrapper.logDir ?? pathOf("queue", repo)
   makeParent(join(logDir, "x"), repo)
   const pidFile = join(logDir, `finish-${pr.number}.pid`)
-  if (pidFileAlive(pidFile)) {
-    out(`마무리는 이미 돌고 있다: PR ${pr.number} (${pidFile})`)
-    return true
+  if (finishRunning(repo, pr.number)) {
+    extendFinish(repo, pr.number)
+    // 표시를 보기 전에 끝난 마무리면 아래에서 새로 띄운다. 새 마무리는 시작하면서 표시를 지운다
+    if (finishRunning(repo, pr.number)) {
+      out(`마무리는 이미 돌고 있다: PR ${pr.number} (${pidFile})`)
+      return true
+    }
   }
   const script = process.env.FINISH_PR || scriptPath("finish-pr")
   // 인터프리터는 없는 스크립트도 띄운 뒤 실패로 끝나, 띄우기 결과만으로는 알 수 없다

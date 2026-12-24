@@ -310,6 +310,18 @@ describe("run-tests", () => {
     assert.match(gone.err, /고른 테스트 파일이 없다: t\/gone\.spec\.mjs/)
   })
 
+  test("준 인자 가운데 하나라도 테스트를 찾지 못하면 나머지만 돌고 통과로 끝내지 않는다", async () => {
+    const root = tempDir()
+    write(root, "t/a.spec.mjs", PASS)
+    mkdirSync(join(root, "empty"))
+    for (const missing of ["t/typo.spec.mjs", "none/*.spec.mjs", "empty"]) {
+      const done = await runner(root, ["t/a.spec.mjs", missing])
+      assert.equal(done.code, 2, `${missing}: ${done.out}${done.err}`)
+      assert.ok(done.err.includes(`고른 테스트 파일이 없다: ${missing}`), done.err)
+      assert.doesNotMatch(done.out, /^결과: /m)
+    }
+  })
+
   test("--tsc-only 는 테스트 파일이 없어도 돌고 파일 인자와 함께 주면 2 다", async () => {
     const root = tempDir()
     const ok = await runner(root, ["--tsc-only"], { FOS_TSC_DIR: fakeTsc(0) })

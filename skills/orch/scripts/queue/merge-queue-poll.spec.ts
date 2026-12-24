@@ -74,6 +74,8 @@ async function poll(
   }
   const state = new StepState(parseArgs(["--repo", repo, ...(options.args ?? []), "1"]))
   state.repoDir = repo
+  // 체크를 REST 로 읽지 못해 GraphQL 로 읽는 경로를 본다. REST 경로는 merge-queue-rest.spec.ts 가 본다
+  state.restRepo = null
   state.requiredChecks = options.required ?? []
   state.pr = { n: "1", ph: HEAD, base: "main", branch: "feat", apiHost: "github.com", owner: "o", repo: "r", beforeHead: null, hookMergedHead: null } as Pr
   if (options.wait !== undefined) state.o.wait = true

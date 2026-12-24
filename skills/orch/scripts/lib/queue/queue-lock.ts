@@ -3,7 +3,7 @@ import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } fr
 import { randomUUID } from "node:crypto"
 import { reclaim } from "../coordinator/events.ts"
 import { asStateFile, type StateFile } from "../fs.ts"
-import { identity } from "../process.ts"
+import { identity, sameIdentity } from "../process.ts"
 import { isQueueCommand } from "./queue-process.ts"
 
 function content(file: string): string | null {
@@ -36,7 +36,7 @@ export function queueLockLive(seen: string, ageMs: () => number | null, identity
     return false
   }
   if (!saved || !Number.isInteger(saved.pid) || Number(saved.pid) < 1 || typeof saved.identity !== "string") return false
-  return identityOf(Number(saved.pid)) === saved.identity
+  return sameIdentity(saved.identity, identityOf(Number(saved.pid)))
 }
 
 function ageOf(file: string): number | null {

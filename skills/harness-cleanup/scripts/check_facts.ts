@@ -14,8 +14,8 @@ import { pyHead, pyInt, pySplitLines, pyStrCompare, pyStrip } from "../../../mod
 import { isRelativeTo, pyPath, pyResolve, pyre, relativeTo } from "./pylike.ts"
 import { iterTargets, resolveScope, takeScope, ValueError } from "./target_files.ts"
 
-// "N개 명령", "N개 파일", "16개" 처럼 개수를 박은 표기
-const COUNT = pyre(/(\p{Nd}+)\s*개(?:\s*(명령|파일|패턴|항목|축|단계|행))?/gu)
+// "N개 명령", "N개 파일", "16개" 처럼 개수를 박은 표기. `3개월` 은 기간이다
+const COUNT = pyre(/(\p{Nd}+)\s*개(?!월)(?:\s*(명령|파일|패턴|항목|축|단계|행))?/gu)
 // 고유어 수사로 쓴 개수. 관형사형(두·세·네)과 수사형(둘·셋·넷)이 다르고, 열은 '열다', '열' 과 겹쳐 단위가 붙을 때만 본다.
 const NATIVE_UNIT = "개|가지|항목|단계|축|행|명령|파일|패턴|줄|곳|종류|절|문장|칸|표|문서|스킬|검사|판정|조건|" + "역할|층|부분|갈래|군데|사례|옵션|스크립트|플래그"
 const NATIVE_DETERMINER = pyre(new RegExp(`(?<![가-힣])(?:두|세|네|다섯|여섯|일곱|여덟|아홉|열)\\s*(?:${NATIVE_UNIT})(?![가-힣]*째)`, "gu"))

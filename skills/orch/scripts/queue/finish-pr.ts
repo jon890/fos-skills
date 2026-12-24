@@ -7,6 +7,9 @@
 //     finish-pr.ts PR [--complete | --intermediate] [--repo DIR] [--config FILE] [옵션...]
 //
 //     1. PR 이 MERGED 가 될 때까지 기다린다(--merge-timeout). 머지 없이 닫히면 FINISH-FAIL 이다
+//        기다리는 동안 다시 돌기 표시가 들어오면(merge-with-finish 가 같은 PR 을 다시 걸었다) 표시를 지우고 기한을 그때부터 다시 잰다(--pid-file 일 때만)
+//        fork PR(isCrossRepository)이면 단계 2 의 알림, 단계 4 의 워크트리와 브랜치 정리, 단계 7 의 브랜치 지시서 옮기기를 건너뛰고
+//        보드 항목도 브랜치로 찾지 않는다. 단계 6 의 판정도 브랜치 이름을 보지 않고 제목과 보드의 업무 번호로만 한다. 브랜치 이름이 같은 이 컴퓨터의 worker 는 이 PR 과 상관없다
 //        머지된 것을 gh 로 직접 확인한 뒤에야 정리한다. 머지 직후 `cleanup-sweep.ts` 는 GitHub 상태가 아직
 //        반영되지 않아 「살아 있는 터미널」 로 건너뛰고 워크트리를 남긴 적이 있다
 //     2. 그 PR 브랜치의 워크트리에 살아 있는 dispatch(lib/worker/workers.ts 의 workerFor, LIVE_DISPATCH)가 있으면
@@ -142,7 +145,8 @@
 //     --worker-done-timeout MIN  머지 확인 뒤 worker 의 dispatch 가 끝나기를 기다리는 한도(분). 기본 10. 0 이면 알리기만 하고 멈추지 않는다
 //     --pid-file FILE       같은 PR 의 마무리가 둘 도는 것을 막는다. 이 PR 의 마무리 실행권(lib/queue/finish-claim.ts)을 잡은 뒤 pid 를 쓰고 끝나면 지운다.
 //                           다른 마무리가 쥐고 있으면 `FINISH-RUNNING <PR> pid <pid>` 를 내고 0 으로, 쥔 쪽을 확인하지 못하면 1 로 끝난다
-//                           끝날 때 다시 돌기 표시(state/finish-rerun/<PR>, 도는 중에 `orch followup done` 이 남긴다)가 있으면 지우고 한 번 더 돈다
+//                           끝날 때 다시 돌기 표시(state/finish-rerun/<PR>, 도는 중에 `orch followup done` 이나 merge-with-finish 가 남긴다)가 있으면 지우고 한 번 더 돈다
+//                           머지를 확인하기 전에 들어온 표시는 지금 실행이 대신하므로 지우기만 한다
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts)
 //
 // CLEANUP_SWEEP 환경 변수로 정리 스크립트 경로를, GH 와 GIT 로 실행 파일을, ORCA 로 orca 를 바꾼다.
@@ -205,7 +209,7 @@ import { loadFollowups } from "../lib/advance/followups.ts"
 import { cleanupPrHandoff } from "../lib/pr/pr-handoff.ts"
 import { run, runAsync, scriptCommand, withRun } from "../lib/proc.ts"
 import type { Runner } from "../lib/proc.ts"
-import { beginFinish, rerunOrRelease, retakeForRerun } from "../lib/queue/finish-claim.ts"
+import { beginFinish, rerunOrRelease, retakeForRerun, takeRerun } from "../lib/queue/finish-claim.ts"
 import { releaseClaim } from "../lib/queue/pr-claim.ts"
 import type { Claim } from "../lib/queue/pr-claim.ts"
 import { pyStr, shQuote } from "../lib/py.ts"
@@ -230,7 +234,7 @@ const RUN_TIMEOUT_MS = 300_000
 const SWEEP_TIMEOUT_MS = 600_000
 // send-to-worker 는 nudge-worker 를 5분까지 기다린다
 const SEND_TIMEOUT_MS = 600_000
-const PR_FIELDS = "state,mergeCommit,headRefName,title,number,headRefOid,author,isDraft,url,baseRefName,body"
+const PR_FIELDS = "state,mergeCommit,headRefName,title,number,headRefOid,author,isDraft,url,baseRefName,body,isCrossRepository"
 
 const OPTIONS = { ...FINISH_OPTIONS, ...MAIN_GUARD_OPTIONS } as const
 
@@ -260,7 +264,7 @@ type Args = {
   pidFile: string | null
 }
 
-type Merged = { merge: string; branch: string; title: string; pr: Record<string, unknown>; base: string; body: string }
+type Merged = { merge: string; branch: string; title: string; pr: Record<string, unknown>; base: string; body: string; fork: boolean }
 type Deploy = "none" | "success" | "failure" | "timeout"
 
 class Usage extends Error {}
@@ -428,8 +432,13 @@ function parse(argv: string[]): Args | null {
 
 // PR 이 MERGED 면 그 정보. 닫혔거나 시간이 지나면 null 이다. 조회에 실패하면 다음 확인까지 기다린다
 async function waitMerged(args: Args, repo: string): Promise<Merged | null> {
-  const deadline = Date.now() + args.mergeTimeout * 60_000
+  let deadline = Date.now() + args.mergeTimeout * 60_000
   for (;;) {
+    // 표시는 PR 을 조회하기 전에 가져간다. 조회한 뒤에 가져가면 머지된 PR 의 마무리가 표시 때문에 한 번 더 돌 수 있다
+    if (args.pidFile && takeRerun(repo, args.pr)) {
+      deadline = Date.now() + args.mergeTimeout * 60_000
+      log(`PR ${args.pr} 를 다시 걸어 머지 대기 기한을 다시 잰다`)
+    }
     const done = github().pulls.viewJson(args.pr, PR_FIELDS, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
     let data: Record<string, unknown> | null = null
     if (done.ok) {
@@ -451,7 +460,7 @@ async function waitMerged(args: Args, repo: string): Promise<Merged | null> {
         draft: data.isDraft === true,
         url: text("url") || null,
       }
-      return { merge, branch: text("headRefName"), title: text("title"), pr, base: text("baseRefName"), body: text("body") }
+      return { merge, branch: text("headRefName"), title: text("title"), pr, base: text("baseRefName"), body: text("body"), fork: data.isCrossRepository === true }
     }
     if (state === "CLOSED") {
       log(`PR ${args.pr} 가 머지 없이 닫혔다`)
@@ -679,9 +688,15 @@ function judgeLast(args: Args, repo: string, merged: Merged, taskRef: string | n
   if (args.complete) return { last: true, known: true, retry: false, reason: "--complete 로 지정", prs: [], specs: [], number: null }
   if (args.intermediate) return { last: false, known: true, retry: false, reason: "--intermediate 로 지정", prs: [], specs: [], number: null }
   const rules = { taskPattern: args.taskPattern, specTaskPattern: args.specTaskPattern, specsDir: args.specsDir ? specsDirOf(args, repo) : null }
-  const verdict = judgeLastPr(repo, { number: args.pr, title: merged.title, branch: merged.branch, head: typeof merged.pr.head === "string" ? merged.pr.head : undefined, taskRef }, rules, {
-    fresh: true,
-  })
+  // fork PR 의 브랜치 이름은 이 저장소의 브랜치와 상관없다. 넘기면 이름이 같은 로컬 브랜치의 커밋이나 지시서를 이 PR 의 것으로 본다
+  const verdict = judgeLastPr(
+    repo,
+    { number: args.pr, title: merged.title, branch: merged.fork ? "" : merged.branch, head: typeof merged.pr.head === "string" ? merged.pr.head : undefined, taskRef },
+    rules,
+    {
+      fresh: true,
+    },
+  )
   return { last: verdict.last === true, known: verdict.last !== null, retry: verdict.retry, reason: verdict.reason, prs: verdict.prs, specs: verdict.specs, number: verdict.number }
 }
 
@@ -1007,12 +1022,17 @@ async function finish(args: Args, repo: string): Promise<number> {
   } catch (error) {
     log(`머지 시각을 남기지 못했다: ${(error as Error).message}`)
   }
+  // 머지 조회와 머지 시각 기록 사이에 들어온 표시. 남은 단계가 모두 뒤에 있어 지금 실행이 대신한다
+  if (args.pidFile) takeRerun(repo, args.pr)
+  // 이 컴퓨터의 워크트리, 지시서, 보드 항목을 찾을 브랜치. fork PR 이면 없다(머리 주석의 1)
+  const localBranch = merged.fork ? "" : branch
+  if (merged.fork) log("fork PR 이라 브랜치 이름으로 찾는 worker 알림, 워크트리 정리, 지시서 정리를 건너뛴다")
 
   // 보드 항목을 워크트리 이름으로도 찾는다. 정리가 워크트리를 지우므로 그 전에 읽는다
-  const worktree = branch ? worktreePath(repo, branch) : null
+  const worktree = localBranch ? worktreePath(repo, localBranch) : null
   const url = typeof merged.pr.url === "string" ? merged.pr.url : null
   const root = mainCheckout(repo)
-  const matched = args.boardId ? { id: givenItem(args, repo, args.boardId), by: "id" as const } : pickBoardItem(args, repo, branch, worktree ? basename(worktree) : null)
+  const matched = args.boardId ? { id: givenItem(args, repo, args.boardId), by: "id" as const } : pickBoardItem(args, repo, localBranch, worktree ? basename(worktree) : null)
   const found = matched ? requestOfItem(root, matched.id) : url ? requestOfPr(root, url) : null
   // 공개 지식 요청은 PR 마무리가 닫지 않는다. 게시 모듈(lib/records/knowledge-public-publish.ts)이 머지 증거를 적고 후보마다 결과가 정해진 뒤 한 번 답한다
   if (found && isPublicRequest(found)) log(`REQUEST-PUBLIC ${found.id} 공개 지식 처리가 후보별 결과로 답한다`)
@@ -1024,12 +1044,12 @@ async function finish(args: Args, repo: string): Promise<number> {
   if (request && evidence) recordRequestPr(request, { ...evidence, deployment: args.deployWorkflow ? "unknown" : "not_required", deploy_commit: null })
   const ended = worktree ? await tellMerged(args, worktree, merge) : null
   await recordRouting(repo, Number(args.pr), "merged")
-  const feature = featureBranch(repo, branch, args.specsDir ?? undefined)
+  const feature = !merged.fork && featureBranch(repo, branch, args.specsDir ?? undefined)
   const problems: string[] = []
   let handoffProblem = false
   // 워크트리는 배포를 기다리기 전에 지운다. 배포 브랜치에 연달아 머지하면 배포 확인이 길어져 머지된 워크트리가 한 시간 넘게 남았다(2026-11-04).
   // 기능 PR 도 같다. 끊긴 worker 의 워크트리면 cleanup-sweep 이 남기고, 여기서는 「정리 남음」 만 알린다(사용자 결정 2026-11-20)
-  const cleanup = await cleanupWorker(args, repo, branch)
+  const cleanup: Cleanup = merged.fork ? { clean: true, kept: null } : await cleanupWorker(args, repo, branch)
   const workerClean = cleanup.clean
   if (!workerClean) {
     log(
@@ -1125,7 +1145,9 @@ async function finish(args: Args, repo: string): Promise<number> {
   if (candidate && isFeatureItem(candidate) && !undone) {
     const unlinked =
       item &&
-      boardWorkerRows(candidate).find((row) => (row["feature-steps"] || row["pr-row"]) && !row["feature-report"] && !row.pr && (("row" in item && row.worktree === item.row) || row.branch === branch))
+      boardWorkerRows(candidate).find(
+        (row) => (row["feature-steps"] || row["pr-row"]) && !row["feature-report"] && !row.pr && (("row" in item && row.worktree === item.row) || (localBranch && row.branch === localBranch)),
+      )
     if (unlinked && !hasFeaturePr(candidate, args.pr) && !linkRowPr(args, repo, candidate.id, unlinked.worktree)) {
       return fail(`보드 ${candidate.id} 에 PR ${args.pr} 를 잇지 못했다`)
     }
@@ -1171,6 +1193,7 @@ async function finish(args: Args, repo: string): Promise<number> {
   const cleanupSpecs = (final: boolean): void => {
     deleteConflictSpecs(args, repo)
     if (!args.specsDir) return
+    if (merged.fork) return
     if (final) deleteBranchSpecs(args, repo, branch)
     else log("지시서 유지: 업무의 마지막 PR 이 아니다")
   }

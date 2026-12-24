@@ -56,6 +56,15 @@ describe("gh_host", () => {
     })
   }
 
+  test("https origin 은 SSH config 가 같은 이름을 다른 호스트로 돌려도 주소의 호스트를 쓴다", (t) => {
+    const s = setup(t, { origin: "https://ghe.example.com/o/r.git" })
+    s.ssh.setRules([{ stdout: "hostname ssh.ghe.example.com\n" }])
+    for (const args of [[], ["o", "r"]]) {
+      const done = s.exec(COMMAND, args)
+      assert.deepEqual([done.code, done.stdout], [0, "ghe.example.com\n"])
+    }
+  })
+
   test("origin 이 없으면 1 과 안내", (t) => {
     const s = setup(t, { origin: null })
     const done = s.exec(COMMAND, [])

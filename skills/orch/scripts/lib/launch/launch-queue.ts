@@ -28,7 +28,7 @@ import { reserveWorker, type WorkerLease } from "../machine/machine-capacity.ts"
 import { ensure, pathOf } from "../paths.ts"
 import { branchesOf } from "../spec/spec.ts"
 import { cloudOnlySpec, specMeta, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
-import { identity } from "../process.ts"
+import { identity, sameIdentity } from "../process.ts"
 
 export const REPLAY_ID = "ORCH_LAUNCH_WAIT_ID"
 export const REPLAY_RUN = "ORCH_LAUNCH_WAIT_RUN"
@@ -102,7 +102,7 @@ export function verificationNumber(repo: string, spec: string): string {
 }
 
 export function launchClaimActive(row: LaunchWait): boolean {
-  return row.claimedBy !== undefined && row.claimedIdentity !== undefined && identity(row.claimedBy) === row.claimedIdentity
+  return row.claimedBy !== undefined && row.claimedIdentity !== undefined && sameIdentity(row.claimedIdentity, identity(row.claimedBy))
 }
 
 function waitingReason(repo: string, reason: string): string {

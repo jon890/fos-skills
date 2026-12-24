@@ -5,7 +5,7 @@
 // verify_task.ts 와 run_doc_checks.ts 가 모듈로 불러 쓴다. 단독 실행 명령은 없다.
 
 import { escapeRegExp, PyRegExp, pyRepr } from "./pylike.ts"
-import { isExpected, readTextFile, ValueError } from "./io.ts"
+import { bodyText, isExpected, readTextFile, ValueError } from "./io.ts"
 import { resolveTargets, searchOrder, subprojects } from "./overlay_paths.ts"
 import { pyInt, pyStrip } from "./kit/py.ts"
 
@@ -16,10 +16,14 @@ export function targets(root: string, paths: string[]): (string | null)[] {
   return found.length > 0 ? found : [null]
 }
 
-// `| <name> | <값> |` 행의 값 칸이다. 표가 어느 절에 있든 행 이름으로 찾는다
+// 칸 하나의 조각: 인라인 코드, 이스케이프한 글자, 짝이 없는 백틱, 그 밖의 글자. 인라인 코드 안의 `|` 는 칸을 나누지 않는다
+const CELL = "(?:`[^`\\n]*`|\\\\[^\\n]|`(?![^`\\n]*`)|[^`|\\\\\\n])"
+
+// `| <name> | <값> |` 행의 값 칸이다. 표가 어느 절에 있든 행 이름으로 찾는다. 주석과 코드 블록 안의 행은 설정이 아니다.
+// 셋째 칸부터는 값이 아니고, 칸 안의 `\|` 는 `|` 로 읽는다
 export function cell(text: string, name: string): string | null {
-  const found = new PyRegExp(`(?<![^\\n])\\|\\s*${escapeRegExp(name)}\\s*\\|\\s*(.*?)\\s*\\|\\s*(?![^\\n])`).exec(text)
-  return found ? found[1] : null
+  const found = new PyRegExp(`(?<![^\\n])\\|\\s*${escapeRegExp(name)}\\s*\\|(${CELL}*)\\|(?:.*\\|)?\\s*(?![^\\n])`).exec(bodyText(text))
+  return found ? pyStrip(found[1]).replaceAll("\\|", "|") : null
 }
 
 // [값 칸, 찾은 파일의 루트 기준 경로] 를 낸다. 없으면 [null, null] 이다.

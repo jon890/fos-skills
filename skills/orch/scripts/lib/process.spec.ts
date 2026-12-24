@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
-import { alive, cwdHolders, identity, sameProcess, withPidTable } from "./process.ts"
+import { alive, cwdHolders, identity, sameIdentity, sameProcess, withPidTable } from "./process.ts"
 import { childEnv, withRun } from "./proc.ts"
 import type { Runner, RunResult } from "./proc.ts"
 
@@ -43,6 +43,41 @@ describe("alive", () => {
     // process.kill(0, 0) 은 자기 프로세스 그룹에 보내져 늘 성공한다. 그 성공에 기대지 않는지 본다.
     t.mock.method(process, "kill", () => true)
     for (const pid of [0, -1, 1.5, Number.NaN]) assert.equal(alive(pid), false, `pid ${pid} 가 살아 있다고 나왔다`)
+  })
+})
+
+describe("프로세스 식별", () => {
+  test("저장 형식을 바꾸지 않는다. 옛 버전은 글자가 같아야 살아 있다고 본다", () => {
+    const seen: unknown[] = []
+    const line = "Mon Dec 14 09:00:00 2026 node finish-pr.ts 77"
+    const saved = withRun(
+      (argv, opts) => {
+        seen.push([argv.slice(1), opts?.env])
+        return result({ stdout: `${line}\n` })
+      },
+      () => identity(process.pid),
+    )
+    assert.equal(saved, line)
+    // TZ 를 지워 시스템 시간대로 읽는다. UTC 같은 고정 시간대를 넣으면 옛 버전이 저장하는 값과 글자가 달라진다
+    assert.deepEqual(seen, [[["-p", String(process.pid), "-o", "lstart=", "-o", "command="], { LC_ALL: "C", TZ: undefined }]])
+  })
+
+  test("가장 먼 두 시간대로 적힌 값끼리도 같은 프로세스로 본다", () => {
+    // 로스앤젤레스와 서울은 17시간, 가장 먼 두 시간대(UTC-12 와 UTC+14)는 26시간 차이다
+    assert.equal(sameIdentity("Mon Dec 14 09:00:00 2026 node finish-pr.ts 77", "Sun Dec 13 16:00:00 2026 node finish-pr.ts 77"), true)
+    assert.equal(sameIdentity("Sun Dec 13 12:00:00 2026 node finish-pr.ts 77", "Mon Dec 14 14:00:00 2026 node finish-pr.ts 77"), true)
+  })
+
+  const now = "Mon Dec 14 00:00:00 2026 node finish-pr.ts 77"
+  test("다른 시간대로 적힌 옛 값은 같은 프로세스로 본다", () => {
+    for (const saved of [now, "Mon Dec 14 09:00:00 2026 node finish-pr.ts 77", "Sun Dec 13 16:00:00 2026 node finish-pr.ts 77", "Mon Dec 14 05:45:00 2026 node finish-pr.ts 77"])
+      assert.equal(sameIdentity(saved, now), true, saved)
+  })
+
+  test("명령줄이 다르거나, 시간대 차이로 볼 수 없는 시각이거나, 프로세스가 없으면 다른 프로세스다", () => {
+    for (const saved of ["Mon Dec 14 09:00:00 2026 node other.ts", "Mon Dec 14 09:00:01 2026 node finish-pr.ts 77", "Sat Dec 12 00:00:00 2026 node finish-pr.ts 77", "앞 실행"])
+      assert.equal(sameIdentity(saved, now), false, saved)
+    assert.equal(sameIdentity(now, null), false)
   })
 })
 
