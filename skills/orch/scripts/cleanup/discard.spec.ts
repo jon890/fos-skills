@@ -162,6 +162,33 @@ describe("orch cleanup discard", () => {
     )
   })
 
+  test("얕은 클론이라 이름이 비슷한 열린 PR 과의 관계를 모르면 지우지 않고 이력을 받으라고 알린다", async () => {
+    const path = leftover("me/late-pr")
+    const { out } = await discard(path)
+    fx.lateOpen = ["late-pr"]
+    fx.prs["late-pr"] = ["OPEN", git("-C", worktree("elsewhere"), "rev-parse", "HEAD")]
+    // 앞의 확인에는 PR 이 없고 삭제 직전 조회에만 보인다
+    fx.ghRaw["late-pr"] = "[]"
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.includes("--is-shallow-repository") ? { code: 0, stdout: "true\n", stderr: "", timedOut: false } : run(args, call))
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 1, done.out)
+    has(done.out, "열린 PR #2(late-pr) 과 커밋 관계를 확인하지 못했다")
+    has(done.out, "git fetch --unshallow")
+    exists(path, done.out)
+  })
+
+  test("머지된 PR 의 head 를 받지 못해도 사라질 커밋을 보이고 확인을 받아 지운다", async () => {
+    const path = worktree("lost-head", { push: false })
+    fx.prs["lost-head"] = ["MERGED", "f".repeat(40)]
+    const { code, out } = await discard(path)
+    assert.equal(code, 0, out)
+    has(out, "기준에 없는 커밋 1개")
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 0, done.out)
+    gone(path, done.out)
+  })
+
   for (const [what, part] of [
     ["기준에 없는 커밋", "log"],
     ["커밋 안 된 파일", "status"],

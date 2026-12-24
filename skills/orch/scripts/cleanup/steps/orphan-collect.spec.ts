@@ -123,21 +123,52 @@ describe("주인 없는 대상의 수집", () => {
     assert.notEqual(target.verdict.kind, "delete")
   })
 
-  test("이름만 비슷한 머지된 PR 의 head 를 받지 못하면 그 PR 의 후속 검증과 커밋을 모름으로 둔다", async () => {
+  test("이름만 비슷한 머지된 PR 의 head 를 받지 못하면 남은 작업으로 알리고 그 PR 의 후속 검증은 모름으로 둔다", async () => {
     worktree("me/merged-variant", { push: false })
     fx.prs["merged-variant"] = ["MERGED", "f".repeat(40)]
     const before = await of("me/merged-variant")
     assert.equal(before.checks.followup?.state, "pass")
-    assert.equal(before.checks.commits?.state, "unknown", before.verdict.reasons.join(" / "))
+    assert.equal(before.checks.commits?.state, "block", before.verdict.reasons.join(" / "))
+    assert.equal(before.verdict.kind, "notify", before.verdict.reasons.join(" / "))
     assert.match(before.verdict.reasons.join(" / "), /PR #1 의 head 를 받지 못했다/)
     saveText(followupsFile(fx.repo), JSON.stringify({ items: [{ pr: 1, text: "배포 확인" }] }))
     assert.equal((await of("me/merged-variant")).checks.followup?.state, "unknown")
   })
 
-  test("이름이 같은 머지된 PR 의 head 를 받지 못하면 남은 커밋으로 단정하지 않는다", async () => {
+  test("이름이 같은 머지된 PR 의 head 를 받지 못하면 그 사정을 덧붙여 남은 작업으로 알린다", async () => {
     worktree("same-name", { push: false })
     fx.prs["same-name"] = ["MERGED", "f".repeat(40)]
-    assert.equal((await of("same-name")).checks.commits?.state, "unknown")
+    const target = await of("same-name")
+    assert.equal(target.verdict.kind, "notify")
+    assert.match(target.verdict.reasons.join(" / "), /base 에 없는 커밋이 있다\(머지된 PR #1 의 head 를 받지 못했다\)/)
+  })
+
+  test("얕은 클론에서는 조상이 아니라는 답을 믿지 않아 이름이 비슷한 열린 PR 을 모름으로 둔다", async () => {
+    worktree("me/shallow", { push: false })
+    fx.prs.shallow = ["OPEN", git("-C", worktree("elsewhere"), "rev-parse", "HEAD")]
+    assert.equal((await of("me/shallow")).checks.openPr?.state, "pass")
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.includes("--is-shallow-repository") ? answer(0, "true\n") : run(args, call))
+    assert.equal((await of("me/shallow")).checks.openPr?.state, "unknown")
+  })
+
+  for (const [what, failed] of [
+    ["출력 한도를 넘으면", answer(1, "", "ENOBUFS: 출력이 한도 1 바이트를 넘어 자식을 끝냈다")],
+    ["시간을 넘기면", { ...answer(124), timedOut: true }],
+  ] as const) {
+    test(`조상 확인이 ${what} 이름이 비슷한 열린 PR 을 모름으로 둔다`, async () => {
+      worktree("me/cut", { push: false })
+      fx.prs.cut = ["OPEN", git("-C", worktree("elsewhere"), "rev-parse", "HEAD")]
+      const run = fx.git.run.bind(fx.git)
+      fx.git.run = (args, call) => (args.includes("--is-ancestor") ? failed : run(args, call))
+      assert.equal((await of("me/cut")).checks.openPr?.state, "unknown")
+    })
+  }
+
+  test("받지 못한 머지된 PR 이 있어도 커밋이 모두 기준에 있으면 지울 대상이다", async () => {
+    worktree("all-in", { commits: 0, push: false })
+    fx.prs["all-in"] = ["MERGED", "f".repeat(40)]
+    assert.equal(await kind("all-in"), "delete", await reasons("all-in"))
   })
 
   test("닫힌 PR 의 head 를 받지 못해도 후속 검증이 없고 커밋이 모두 기준에 있으면 정리를 막지 않는다", async () => {

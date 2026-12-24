@@ -61,7 +61,15 @@ export class CleanupGitHub extends MemoryGitHub {
     return { ...view, ...(commits ? { commits: commits.map((oid) => ({ oid })) } : {}) }
   }
 
+  // 실제 gh 처럼 물은 칸(fields)만 준다. 부르는 쪽이 읽는 칸을 묻지 않았으면 테스트에서도 없다
   protected override listRows(query: PrListQuery): PrFacts[] | number | undefined {
+    const rows = this.allRows(query)
+    if (!Array.isArray(rows) || !query.fields) return rows
+    const asked = new Set(query.fields.split(','))
+    return rows.map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => asked.has(key))) as PrFacts)
+  }
+
+  private allRows(query: PrListQuery): PrFacts[] | number | undefined {
     if (query.head !== undefined) {
       const head = query.head
       if (query.state === 'open' && this.st.late_file) writeFileSync(this.st.late_file, 'late')

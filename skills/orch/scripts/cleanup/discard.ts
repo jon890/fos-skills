@@ -31,7 +31,7 @@ import { cwdHolders } from "../lib/process.ts"
 import { shQuote } from "../lib/py.ts"
 import { LIVE_DISPATCH } from "../lib/worker/workers.ts"
 import { collectOrphans, countsAsOwn, hiddenFiles, ownCandidates, statusEntries, unread, type Target } from "./steps/orphan-collect.ts"
-import { forgetLookups, lookupOf } from "./steps/prs.ts"
+import { forgetLookups, hasCommit, lookupOf } from "./steps/prs.ts"
 import { worktrees, type Pr } from "./steps/shared.ts"
 import { releaseDispatches } from "./steps/terminals.ts"
 
@@ -201,8 +201,10 @@ function freshOpenPr(repo: string, base: string, target: Target): void {
     if (open.some(({ belongs }) => belongs === "own")) throw new Refused(`열린 PR 이 있다: ${name}`)
     const unsure = open.find(({ belongs }) => belongs === "unknown")?.pr
     if (unsure) {
-      const next = `\`git fetch origin refs/pull/${unsure.number}/head\` 가 되는지 확인하고 같은 명령을 다시 실행한다`
-      throw new Refused(withNext(`열린 ${unread(unsure).replace(/^(PR #\d+)/, `$1(${name})`)}. 이 브랜치의 것인지 몰라 지우지 않는다`, next))
+      const fetch = hasCommit(repo, String(unsure.headRefOid ?? ""))
+        ? "얕은 클론이면 `git fetch --unshallow` 로 이력을 받고"
+        : `\`git fetch origin refs/pull/${unsure.number}/head\` 가 되는지 확인하고`
+      throw new Refused(withNext(`열린 ${unread(repo, unsure).replace(/^(PR #\d+)/, `$1(${name})`)}. 이 브랜치의 것인지 몰라 지우지 않는다`, `${fetch} 같은 명령을 다시 실행한다`))
     }
   }
 }

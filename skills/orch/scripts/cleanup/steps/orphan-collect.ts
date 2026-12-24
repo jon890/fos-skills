@@ -323,7 +323,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
         const due = waiting.value.find((f) => numbers.has(f.pr) && !f.done_at)
         // 이 브랜치의 것인지 모르는 PR 의 후속 검증도 끝나지 않았으면 없는 것으로 세지 않는다
         const unsure = prs.unsure.find((pr) => waiting.value.some((f) => f.pr === Number(pr.number) && !f.done_at))
-        checks.followup = due ? block(`PR #${due.pr} 의 후속 검증 대기`) : unsure ? unknown(`후속 검증 대기인 ${unread(unsure)}`) : PASS
+        checks.followup = due ? block(`PR #${due.pr} 의 후속 검증 대기`) : unsure ? unknown(`후속 검증 대기인 ${unread(repo, unsure)}`) : PASS
       }
       if (checks.openPr.state === "block" || checks.followup.state === "block") {
         settle()
@@ -473,8 +473,9 @@ export function countsAsOwn(repo: string, tip: string, pr: Pr, exact: boolean): 
   return related.includes(true) ? "own" : related.includes(null) ? "unknown" : "other"
 }
 
-// head 를 받지 못한 PR 의 이유. 다음 회차가 다시 받는다
-export function unread(pr: Pr): string {
+// 이 브랜치의 것인지 모르는 PR 의 이유. 다음 회차가 다시 본다
+export function unread(repo: string, pr: Pr): string {
+  if (hasCommit(repo, String(pr.headRefOid ?? ""))) return `PR #${pr.number} 과 커밋 관계를 확인하지 못했다`
   return `PR #${pr.number} 의 head 를 받지 못했다`
 }
 
@@ -500,7 +501,7 @@ function openPrCheck(repo: string, base: string, branch: string, tip: string, ba
   }
   const open = prs.find((pr) => pr.state === "OPEN")
   const maybe = unsure.find((pr) => pr.state === "OPEN")
-  const check = open ? block(`열린 PR #${open.number}`) : failed ? unknown("PR 조회 실패") : maybe ? unknown(`열린 ${unread(maybe)}`) : PASS
+  const check = open ? block(`열린 PR #${open.number}`) : failed ? unknown("PR 조회 실패") : maybe ? unknown(`열린 ${unread(repo, maybe)}`) : PASS
   return { check, prs, unsure, failed }
 }
 
@@ -533,10 +534,9 @@ function commitsCheck(repo: string, base: string, branch: string, tip: string, {
   if (all.out === plain.out && !plus) return PASS
   if (failed) return unknown("PR 조회 실패")
   if (merged.some((pr) => !truthy(pr.baseRefName))) return unknown("머지된 PR 의 base 를 읽지 못했다")
-  // 받지 못한 head 가 이 커밋을 담고 있을 수 있어 남은 작업으로 단정하지 않는다
+  // 받지 못한 head 가 이 커밋을 담고 있을 수 있다. 사람이 보고 버릴 수 있게 남은 작업으로 알리고 그 사정을 덧붙인다
   const lost = [...prs, ...unsure].find((pr) => pr.state === "MERGED" && !hasCommit(repo, String(pr.headRefOid ?? "")))
-  if (lost) return unknown(`머지된 ${unread(lost)}`)
-  return block("base 에 없는 커밋이 있다")
+  return block(`base 에 없는 커밋이 있다${lost ? `(머지된 ${unread(repo, lost)})` : ""}`)
 }
 
 async function terminalCheck(
