@@ -19,6 +19,7 @@ import { withOwnerLock } from "../owner-lock.ts"
 import { launchBranch } from "../spec/spec.ts"
 import { cloudOnlySpec } from "../spec/spec-frontmatter.ts"
 import { stateFile, type StatePlace } from "../state-layout.ts"
+import { startText, type CloudRetry } from "./confirm.ts"
 
 export type CloudState = "starting" | "running" | "overdue" | "pr-open" | "ended"
 const STATES: readonly string[] = ["starting", "running", "overdue", "pr-open", "ended"] satisfies CloudState[]
@@ -64,6 +65,11 @@ export type CloudRecord = {
   closedCheckedAt?: number
   // PR 을 모르는 동안 이 작업의 것이 아니라고 본 PR 번호. 열린 목록에 있었거나 닫힌 PR 까지 든 목록과 대조했다. 머지돼도 다시 조회하지 않는다
   seenPrs?: number[]
+  // 시작 확인(confirm.ts). 첫 지시로 브랜치를 먼저 push 하게 한 시작에만 startSignal 이 있고, 없으면 옛 기록이라 확인하지 않는다.
+  // startSeenAt 은 원격에서 그 브랜치를 처음 본 시각, retry 는 다시 시도한 횟수와 마지막 시각, 결과다
+  startSignal?: true
+  startSeenAt?: number
+  retry?: CloudRetry
   // 세션이 없어 항목을 되돌린 이유
   failure: string | null
   // 끝난 이유
@@ -95,6 +101,9 @@ function valid(row: unknown): row is CloudRecord {
     isObject(row.notified) &&
     (row.closedCheckedAt === undefined || time(row.closedCheckedAt)) &&
     (row.seenPrs === undefined || (Array.isArray(row.seenPrs) && row.seenPrs.every(time))) &&
+    (row.startSignal === undefined || row.startSignal === true) &&
+    (row.startSeenAt === undefined || time(row.startSeenAt)) &&
+    (row.retry === undefined || (isObject(row.retry) && time(row.retry.count) && time(row.retry.at) && text(row.retry.result))) &&
     isObject(row.row) &&
     row.row.id === row.id &&
     typeof row.returning === "boolean" &&
@@ -171,9 +180,10 @@ export const unfinished = (row: CloudRecord): boolean => row.state !== "ended" |
 export const unfinishedClouds = (place: StatePlace): CloudRecord[] => cloudRecords(place).filter(unfinished)
 
 // 상태 명령과 목록 명령이 함께 쓰는 한 줄. 읽는 쪽이 칸을 나눌 수 있게 빈 칸은 `-` 로 둔다
-export function cloudLine(row: CloudRecord): string {
+export function cloudLine(row: CloudRecord, now = Date.now()): string {
   const actual = row.actual ? `${row.actual.model}/${row.actual.effort ?? "모름"}` : "모름"
-  const cells = [`시작 ${new Date(row.startedAt).toISOString()}`, `주소 ${row.url ?? "모름"}`, `PR ${row.pr === null ? "-" : `#${row.pr}`}`, `실제 모델 ${actual}`]
+  const waiting = startText(row, now)
+  const cells = [...(waiting ? [waiting] : []), `시작 ${new Date(row.startedAt).toISOString()}`, `주소 ${row.url ?? "모름"}`, `PR ${row.pr === null ? "-" : `#${row.pr}`}`, `실제 모델 ${actual}`]
   return `CLOUD ${row.id} ${row.state} ${cells.join(" ")} ${row.title}${row.note ? ` (${row.note})` : ""}`
 }
 

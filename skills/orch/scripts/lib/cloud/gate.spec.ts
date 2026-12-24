@@ -154,3 +154,50 @@ test("루프는 셀 기록이 있으면 자기 줄을 다시 적고, 없으면 �
   await syncActive(world.repo)
   assert.equal(lines(), 0)
 })
+
+const MINUTE = 60_000
+// minutes 분 전에 시작해 신호를 기다리는 세션
+const signal = (id: string, repo: string, minutes: number, edit: Parameters<typeof cloudRow>[2] = {}) =>
+  cloudRow(id, repo, { state: "running", startSignal: true, launchedAt: world.now - minutes * MINUTE, ...edit })
+const wide = () => world.machine({ cloud: { account: CLOUD_ACCOUNT, max: 9 } })
+
+test("다른 저장소에 시작을 확인하지 못한 세션이 있으면 새 시작을 미루고, 시작했거나 끝나면 풀린다", async () => {
+  wide()
+  const other = world.addRepo("other")
+  add(world.repo, cloudRow("ok", world.repo, { state: "running", startSignal: true, startSeenAt: 1, launchedAt: 1 }))
+  add(other, signal("b", other, 10), signal("c", other, 10))
+  await withCloudLock(() => {
+    noteActive(world.repo)
+    noteActive(other)
+  })
+  assert.match(reason(), /시작을 확인하지 못한 클라우드 세션이 2개 있다\. 그동안의 상한은 시작을 확인한 1개다/)
+  updateCloudRecord(other, "b", (row) => void (row.startSeenAt = world.now))
+  assert.match(reason(), /1개 있다.*2개다/)
+  updateCloudRecord(other, "c", (row) => endCloud(row, "끝", 1))
+  assert.equal(reason(), "")
+})
+
+test("시도를 다 쓴 세션, 옛 기록, 루프가 멈춰 오래 남은 세션은 새 시작을 막지 않는다", async () => {
+  wide()
+  add(
+    world.repo,
+    signal("used", world.repo, 60, { retry: { count: 3, at: world.now, result: "글을 보냈다" } }),
+    cloudRow("old", world.repo, { state: "running", launchedAt: world.now - 60 * MINUTE }),
+    signal("stale", world.repo, 180),
+  )
+  await withCloudLock(() => noteActive(world.repo))
+  assert.equal(reason(), "")
+  add(world.repo, signal("trying", world.repo, 60, { retry: { count: 2, at: world.now, result: "글을 보냈다" } }))
+  assert.match(reason(), /1개 있다/)
+})
+
+test("첫 신호를 기다리는 세션은 의심하지 않지만, 4개가 쌓이면 다음 시작을 미룬다", async () => {
+  wide()
+  add(world.repo, signal("a", world.repo, 9), signal("b", world.repo, 1), cloudRow("c", world.repo))
+  await withCloudLock(() => noteActive(world.repo))
+  assert.equal(reason(), "")
+  add(world.repo, signal("d", world.repo, 0))
+  assert.match(reason(), /시작 확인을 기다리는 클라우드 세션이 4개다/)
+  updateCloudRecord(world.repo, "a", (row) => void (row.startSeenAt = world.now))
+  assert.equal(reason(), "")
+})

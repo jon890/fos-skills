@@ -124,3 +124,20 @@ test("기록이 깨졌으면 목록은 빈 목록 대신 오류를 낸다", () =
   edit((rows) => void ((rows[0] as { state: string }).state = "이상한 값"))
   assert.throws(() => world.run(() => main(["list", "--repo", world.repo])), /형식이 틀렸다/)
 })
+
+test("목록은 시작을 확인하지 못한 작업에 시도 횟수와 다음 시각이나 마지막 결과를 보인다", async () => {
+  const at = Date.parse("2026-01-01T00:00:00Z")
+  const base = { state: "running", startSignal: true, launchedAt: at } as const
+  put(
+    cloudRow("first", world.repo, base),
+    cloudRow("again", world.repo, { ...base, retry: { count: 2, at, result: "글을 보냈다" } }),
+    cloudRow("used", world.repo, { ...base, retry: { count: 3, at, result: "글을 보냈다" } }),
+    cloudRow("seen", world.repo, { ...base, startSeenAt: at }),
+    cloudRow("fresh", world.repo, { ...base, launchedAt: Date.now() }),
+  )
+  const lines = (await call("list")).stdout.trim().split("\n")
+  assert.match(lines[0], /^CLOUD first running 시작 확인 안 됨\(시도 0\/3, 다음 2026-01-01T00:10:00\.000Z\) 시작 /)
+  assert.match(lines[1], /^CLOUD again running 시작 확인 안 됨\(시도 2\/3, 다음 2026-01-01T00:10:00\.000Z\) /)
+  assert.match(lines[2], /^CLOUD used running 시작 확인 안 됨\(시도 3\/3, 마지막 결과: 글을 보냈다\) /)
+  for (const line of lines.slice(3)) assert.match(line, /^CLOUD (?:seen|fresh) running 시작 2027/)
+})

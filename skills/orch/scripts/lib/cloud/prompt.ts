@@ -144,10 +144,10 @@ export type PromptInput = { id: string; meta: SpecFrontmatter; title: string; bo
 export function cloudPrompt({ id, meta, title, body, common, base, issue }: PromptInput): string {
   const draft = meta.merge?.draft
   const fixed = [
+    `다른 일을 하기 전에 먼저 저장소의 기본 브랜치 \`${base}\` 최신에서 \`${meta.branch}\` 브랜치를 만들고 \`git push -u origin ${meta.branch}\` 로 그대로 push 한다. 원격의 이 브랜치로 세션이 시작했는지 확인한다. 빈 커밋은 만들지 않고, 브랜치 이름을 바꾸지 않는다.`,
     "끝까지 혼자 진행한다. 이 세션에는 답할 사람이 없다. 질문하고 멈추지 않는다. 판단이 필요하면 지시를 만족하는 가장 작은 변경을 고르고 이유를 PR 본문에 적는다.",
     "담당 경로 밖을 고쳐야 끝나는 일이면 담당 안에서 할 수 있는 데까지 하고 PR 을 연다. 남은 일과 필요한 파일을 PR 본문에 적는다.",
     "도구 출력 파일은 `sed`, `cat` 같은 셸 명령 대신 Read 도구로 읽는다. 확인 창이 뜨는 명령은 되풀이하지 않고 다른 방법을 쓴다.",
-    `저장소의 기본 브랜치 \`${base}\` 최신에서 \`${meta.branch}\` 브랜치를 만들고 이름을 바꾸지 않는다.`,
     `아래 경로만 고친다: ${(meta.paths ?? []).map((path) => `\`${path}\``).join(", ")}`,
     `PR 하나를 \`${base}\` 를 base 로 연다. \`gh pr\` 명령은 막혀 있으므로 내장 GitHub 도구나 \`gh api\` 를 쓴다.`,
     ...(draft ? [`PR 은 Draft 로 연다. 이유: ${draft}`] : []),
