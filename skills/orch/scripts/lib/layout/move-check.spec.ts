@@ -7,7 +7,7 @@ import { dirname, join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { fakePs } from "../../../tests/helpers/fake-ps.ts"
 import { repoRunner } from "../../../tests/helpers/repo-git.ts"
-import { withRun, type RunResult } from "../proc.ts"
+import { childEnv, withRun, type RunResult } from "../proc.ts"
 import { identity } from "../process.ts"
 import { loopRuns, moveWhenIdle, olderThan, oldSessions, processTable, whyNotMove, type Process } from "./move-check.ts"
 import { withMoveProbe } from "../state-move.ts"
@@ -114,6 +114,18 @@ test("두 배치를 모르는 플러그인 폴더로 도는 프로세스가 있�
   deferred(/옛 플러그인으로 도는 프로세스가 있다\(pid 30\)/, move([proc(30, "node /p/fos-skills/0.676.1/skills/orch/scripts/loop/orch-loop.ts")]))
   deferred(/프로세스 목록을 읽지 못했다/, move(null))
   moved(move([proc(30, "node /p/fos-skills/0.677.0/skills/orch/scripts/loop/orch-loop.ts")]))
+})
+
+test("COLUMNS 를 내보낸 셸에서 불러도 옛 플러그인으로 도는 프로세스의 명령줄을 자르지 않고 읽는다", () => {
+  process.env.COLUMNS = "80"
+  const line = `  102     1 Thu Dec 24 00:00:00 2026 node ${"/long".repeat(20)}/fos-skills/0.600.0/skills/orch/scripts/loop/orch-loop.ts`
+  // ps 는 받은 환경의 COLUMNS 너비로 줄을 자른다(procps 4.0.4 실측)
+  const table = withRun((_argv, opts) => {
+    const columns = childEnv(opts?.env)?.COLUMNS
+    const rows = [`  ${process.pid}     1 Thu Dec 24 00:00:00 2026 node`, line]
+    return { code: 0, stdout: `${rows.map((row) => (columns ? row.slice(0, Number(columns)) : row)).join("\n")}\n`, stderr: "", timedOut: false }
+  }, processTable)
+  assert.match(why(table) ?? "", /옛 플러그인으로 도는 프로세스가 있다\(pid 102\)/)
 })
 
 test("프로세스 목록은 ps 의 한 줄에서 pid, 부모, 시작 시각, 명령줄을 읽고, 자기 프로세스가 없으면 읽지 못한 것으로 본다", () => {

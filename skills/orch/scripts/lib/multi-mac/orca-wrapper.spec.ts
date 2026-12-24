@@ -35,6 +35,12 @@ describe("orca 래퍼 판정", () => {
     assert.deepEqual(decide(["orchestration", "send", "--on", "peer-mac", "--to", "term_peer", "--body", "hello"]), { bin: join(bin, "orca") })
   })
 
+  test("PATH 앞쪽에 이름이 orca 인 폴더가 있어도 그 뒤의 진짜 orca 로 넘긴다", () => {
+    const folder = join(fx.root, "folder")
+    mkdirSync(join(folder, "orca"), { recursive: true })
+    assert.deepEqual(decide(["terminal", "list"], { PATH: `${GUARD}:${folder}:${bin}` }), { bin: join(bin, "orca") })
+  })
+
   test("상대 맥 조회와 판별하지 못한 에이전트의 호출은 진짜 orca 로 넘기지 않고 126 으로 끝낸다", () => {
     for (const [args, extra] of [
       [["terminal", "list", "--environment", "peer-mac"], {}],
