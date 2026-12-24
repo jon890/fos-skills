@@ -162,6 +162,22 @@ describe("gh-review-list", () => {
     assert.equal(s.run(COMMANDS.list, ["o/r", "7", "--thread"]).code, 1)
   })
 
+  test("탈퇴한 계정의 댓글은 알 수 없는 작성자로 내고 나머지를 계속 읽으며, 내 댓글로 세지 않는다", (t) => {
+    const s = setup(t)
+    const ghost = { id: 4, user: null, path: "b.ts", line: 2, body: "떠난 사람" }
+    s.setRules([
+      { match: ["api", "user", "--jq", ".login"], stdout: "bob\n" },
+      { match: ["--slurp"], stdout: JSON.stringify([[ghost, ...rows]]) },
+    ])
+    const done = s.run(COMMANDS.list, ["o/r", "7"])
+    assert.equal(done.code, 0, done.stderr)
+    assert.match(done.stdout, /^댓글 4건\n/)
+    assert.match(done.stdout, /루트 4  알 수 없는 작성자 +b\.ts:2\n {5}떠난 사람\n루트 1  alice/)
+    const mine = s.run(COMMANDS.list, ["o/r", "7", "--mine"])
+    assert.match(mine.stdout, /^댓글 2건\n/)
+    assert.ok(!mine.stdout.includes("떠난 사람"))
+  })
+
   test("gh 가 실패하면 0 이 아니게 끝난다", (t) => {
     const s = setup(t)
     s.setRules([{ match: ["--slurp"], code: 1 }])
