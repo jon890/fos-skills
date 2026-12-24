@@ -1,5 +1,9 @@
 # CHANGELOG: orch
 
+## 0.206.5 (2026-12-24)
+
+- 연동 요청의 PR 은 업무의 마지막 PR 이 아니라고 판정하면 항목을 닫아도 `after-deploy` 의 `last_of_task` 를 거짓으로 보내고 지시서를 남겨요.
+
 ## 0.206.4 (2026-12-24)
 
 - 설정 도움말과 README 가 CI 설정과 마이그레이션을 `queue.shared_paths` 대신 `queue.shared_groups` 에 적으라고 안내해요. CI 설정만 바꾼 PR 이 전체 CI 를 다시 돌지 않게 해요.
