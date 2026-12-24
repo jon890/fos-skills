@@ -782,6 +782,74 @@ export const CASES: Case[] = [
     },
   },
   {
+    name: "이름 변경을 찾는 옵션과 설정은 실제 git 과 같은 것이 이기고, 복사를 찾는 설정은 지원하지 않는다",
+    run: (p) => {
+      p.repo("a", { "old.txt": LONG })
+      p.move("a/old.txt", "a/new.txt")
+      p.git("a", "add", "-A")
+      for (const flags of [
+        ["--no-renames", "-M"],
+        ["-M", "--no-renames"],
+        ["--no-renames", "--find-renames"],
+      ])
+        p.git("a", "diff", "--cached", "--name-status", ...flags)
+      for (const value of ["false", "true", ""]) {
+        p.git("a", "-c", `diff.renames=${value}`, "diff", "--cached", "--name-status")
+        p.git("a", "-c", `diff.renames=${value}`, "status", "--porcelain")
+      }
+      p.git("a", "-c", "diff.renames=false", "diff", "--cached", "--name-status", "-M")
+      p.git("a", "-c", "status.renames=true", "-c", "diff.renames=false", "status", "--porcelain")
+      p.git("a", "-c", "status.renames=false", "-c", "diff.renames=copies", "status", "--porcelain")
+      p.git("a", "-c", "diff.renames=copies", "diff", "--cached", "--name-status", "--no-renames")
+      p.git("a", "commit", "-q", "-m", "옮긴다")
+      p.git("a", "-c", "diff.renames=copies", "log", "--format=%s")
+      p.refuse("a", "-c", "diff.renames=copies", "diff", "--name-status", "HEAD~1", "HEAD")
+      p.refuse("a", "-c", "diff.renames=copy", "log", "--format=%s", "--name-status")
+      p.refuse("a", "-c", "status.renames=copies", "status", "--porcelain")
+    },
+  },
+  {
+    name: "패치의 꼴을 바꾸는 diff 설정과 속성은 지원하지 않고, 답이 그대로인 명령은 실제 git 과 같다",
+    run: (p) => {
+      p.repo("a", { "x.lock": "1\n2\n", "sub/y.txt": "1\n2\n" })
+      p.writeAll("a", { "x.lock": "1\n3\n", "sub/y.txt": "1\n3\n" })
+      p.commit("a", "바꾼다")
+      const patch = ["diff", "-U0", "HEAD~1", "HEAD"]
+      const log = ["log", "-1", "-p", "-U0", "--format=%s"]
+      const prefix = ["--src-prefix=a/", "--dst-prefix=b/"]
+      for (const key of ["diff.noprefix", "diff.mnemonicPrefix"]) {
+        p.git("a", "-c", `${key}=true`, "diff", "--name-only", "HEAD~1", "HEAD")
+        p.git("a", "-c", `${key}=true`, ...patch, ...prefix)
+        p.git("a", "-c", `${key}=true`, ...log, ...prefix)
+        p.git("a", "-c", `${key}=false`, ...patch)
+        p.refuse("a", "-c", `${key}=true`, ...patch)
+        p.refuse("a", "-c", `${key}=true`, ...log)
+      }
+      p.refuse("a", "-c", "diff.interHunkContext=3", ...patch)
+      // 작업 폴더의 .gitattributes 는 커밋하지 않아도 읽힌다
+      p.write("a/.gitattributes", "# *.lock -diff\n*.lock text\n")
+      p.git("a", ...patch)
+      for (const rule of ["*.lock -diff", "*.lock binary"]) {
+        p.write("a/.gitattributes", `${rule}\n`)
+        p.git("a", "diff", "--name-status", "HEAD~1", "HEAD")
+        p.git("a", ...patch, "--text")
+        p.git("a", ...log, "--text")
+        p.refuse("a", ...patch)
+        p.refuse("a", ...log)
+      }
+      p.write("a/.gitattributes", "*.lock diff=python\n")
+      p.refuse("a", ...patch, "--text")
+      p.unlink("a/.gitattributes")
+      p.write("a/sub/.gitattributes", "*.txt -diff\n")
+      p.git("a", ...patch, "--", "x.lock")
+      p.refuse("a", ...patch)
+      // 작업 폴더에서 지웠어도 색인에 있으면 읽힌다
+      p.git("a", "add", "-A")
+      p.unlink("a/sub/.gitattributes")
+      p.refuse("a", ...patch)
+    },
+  },
+  {
     name: "되풀이되는 줄이 있는 변경은 실제 git 과 같은 자리에 내고, 자리를 정할 수 없으면 지원하지 않는다",
     run: (p) => {
       const doc = (...parts: string[]) => parts.map((part) => `## ${part}\n\n본문 ${part}\n`).join("\n")

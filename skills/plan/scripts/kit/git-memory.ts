@@ -929,6 +929,55 @@ export class MemoryGit {
     return /^(?:false|off|no|0)$/i.test(this.setting(repo, tree, key) ?? "")
   }
 
+  // 설정이 이름 변경을 찾게 하는가. 값이 있는 첫 열쇠를 따른다. 복사까지 찾는 copies 는 다루지 않는다
+  private renameSetting(repo: Repo, tree: Worktree | null, keys: string[], all: string[]): boolean {
+    const value = keys.map((key) => this.setting(repo, tree, key)).find((one) => one !== undefined)
+    if (value === undefined || /^(?:true|on|yes|1)$/i.test(value)) return true
+    return /^(?:false|off|no|0)?$/i.test(value) ? false : unsupported(all)
+  }
+
+  // 다루지 않는 diff.* 설정이 있으면 거절한다. 접두어 설정은 패치에만 걸리고, 접두어를 옵션으로 정하면 실제 git 도 읽지 않는다.
+  // diff.renames 는 renameSetting 이 본다
+  private checkDiffSettings(repo: Repo, tree: Worktree | null, flags: string[], patch: boolean, all: string[]): void {
+    const fixed = !patch || (flags.includes("--src-prefix=a/") && flags.includes("--dst-prefix=b/"))
+    for (const key of new Set([...this.overrides.keys(), ...(tree?.config?.keys() ?? []), ...repo.config.keys()])) {
+      if (!key.startsWith("diff.") || key === "diff.renames" || this.setting(repo, tree, key) === undefined) continue
+      if ((key === "diff.noprefix" || key === "diff.mnemonicprefix") && (fixed || this.isOff(repo, tree, key))) continue
+      unsupported(all)
+    }
+  }
+
+  // 패치의 꼴을 바꾸는 diff 속성(-diff, diff=java, binary)이 바뀐 파일의 위 폴더에 있으면 거절한다. 규칙이 그 파일에 맞는지는 따지지 않는다.
+  // --text 를 주면 -diff 와 binary 는 힘이 없다. 작업 폴더에 없는 .gitattributes 는 색인에서, 작업 폴더가 없는 저장소는 HEAD 에서 읽는다
+  private checkDiffAttributes(repo: Repo, tree: Worktree | null, list: Change[], asText: boolean, all: string[]): void {
+    if (list.length === 0) return
+    const stored = tree ? tree.index : this.treeOf(this.headSha(repo, tree))
+    const shared = this.setting(repo, tree, "core.attributesfile")
+    const entries = [readEntry(join(repo.common, "info", "attributes")), shared ? readEntry(resolve(tree?.dir ?? repo.dir, shared)) : undefined]
+    const folders = new Set([""])
+    for (const path of list.flatMap((change) => [change.path, change.from ?? change.path])) {
+      for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) folders.add(path.slice(0, at + 1))
+    }
+    for (const folder of folders) {
+      const file = `${folder}.gitattributes`
+      entries.push((tree && readEntry(join(tree.dir, file))) ?? stored[file])
+    }
+    const touches = asText ? /^diff=/ : /^(?:-?diff|diff=.*|binary)$/
+    const rows = entries.flatMap((entry) => (entry && entry.mode !== "120000" ? entry.text.split("\n") : []))
+    if (
+      rows.some(
+        (row) =>
+          !row.trimStart().startsWith("#") &&
+          row
+            .trim()
+            .split(/\s+/)
+            .slice(1)
+            .some((word) => touches.test(word)),
+      )
+    )
+      unsupported(all)
+  }
+
   // 이 저장소의 경로 표기. core.quotePath 를 끄면 ASCII 밖 글자를 그대로 둔다
   private quoter(repo: Repo, tree: Worktree | null): (path: string) => string {
     const raw = this.isOff(repo, tree, "core.quotepath")
@@ -1032,8 +1081,7 @@ export class MemoryGit {
   // ---- status, diff ----
 
   // 추적하는 파일의 상태 줄. x 는 커밋과 색인, y 는 색인과 작업 파일의 차이고 from 은 이름을 바꾼 파일의 옛 경로다
-  private statusRows(repo: Repo, tree: Worktree): Array<{ code: string; path: string; from?: string }> {
-    const renames = !this.isOff(repo, tree, "status.renames") && !this.isOff(repo, tree, "diff.renames")
+  private statusRows(repo: Repo, tree: Worktree, renames: boolean): Array<{ code: string; path: string; from?: string }> {
     const staged = new Map(changes(this.treeOf(this.headSha(repo, tree)), tree.index, renames).map((change) => [change.path, change]))
     const work = new Map(changes(tree.index, this.workFiles(tree)).map((change) => [change.path, change.kind]))
     return [...new Set([...staged.keys(), ...work.keys()])].sort(byteOrder).map((path) => ({ code: `${staged.get(path)?.kind ?? " "}${work.get(path) ?? " "}`, path, from: staged.get(path)?.from }))
@@ -1054,7 +1102,7 @@ export class MemoryGit {
   }
 
   private dirty(repo: Repo, tree: Worktree): boolean {
-    return this.statusRows(repo, tree).length > 0 || this.untrackedRows(repo, tree, false).length > 0
+    return this.statusRows(repo, tree, false).length > 0 || this.untrackedRows(repo, tree, false).length > 0
   }
 
   // --porcelain [-z] [--untracked-files=all|normal|no]. 추적하는 파일의 줄이 먼저, 추적하지 않는 줄이 뒤다.
@@ -1069,7 +1117,8 @@ export class MemoryGit {
     // 이 꼴은 공백이 든 경로도 따옴표로 감싼다
     const quote = this.quoter(repo, tree)
     const show = (path: string) => (quote(path) === path && path.includes(" ") ? `"${path}"` : quote(path))
-    const rows = this.statusRows(repo, tree).map(({ code, path, from }) => {
+    const renames = this.renameSetting(repo, tree, ["status.renames", "diff.renames"], all)
+    const rows = this.statusRows(repo, tree, renames).map(({ code, path, from }) => {
       if (zero) return `${code} ${path}\0${from === undefined ? "" : `${from}\0`}`
       return `${code} ${from === undefined ? "" : `${show(from)} -> `}${show(path)}\n`
     })
@@ -1128,7 +1177,7 @@ export class MemoryGit {
 
   // 견주는 두 쪽: --cached 는 커밋(기본 HEAD)과 색인, 커밋 하나는 그 커밋과 작업 파일, 커밋 둘(<a> <b>, <a>..<b>)은 두 커밋,
   // <a>...<b> 는 두 커밋의 merge-base 와 <b> 다. merge-tree 와 write-tree 가 낸 트리 id 도 받는다. `--` 뒤 경로는 cwd 기준이다.
-  // 이름 변경은 실제 git 처럼 --no-renames 가 없으면 찾는다. 옵션 없는 diff(색인과 작업 파일)와 -U0 이 아닌 패치는 다루지 않는다
+  // 이름 변경은 실제 git 처럼 --no-renames 가 없으면 찾고, -M 과 함께 주면 뒤의 것을 따른다. 옵션 없는 diff(색인과 작업 파일)와 -U0 이 아닌 패치는 다루지 않는다
   cmdDiff(args: string[], cwd: string, all: string[]): GitResult {
     const passive = ["--text", "--no-textconv", "--no-color", "--no-ext-diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-M", "--find-renames"]
     const forms = ["--name-only", "--name-status", "-U0", "--quiet"]
@@ -1156,9 +1205,12 @@ export class MemoryGit {
     const inScope = this.pathspec(tree, cwd, dash < 0 ? [] : args.slice(dash + 1), all)
     const from = pickTree(revs.length ? treeAt(revs[0]) : this.treeOf(this.headSha(repo, tree)), inScope)
     const to = pickTree(cached ? work!.index : work ? this.workFiles(work) : treeAt(revs[1]), inScope)
-    const renames = !flags.includes("--no-renames") && (flags.includes("-M") || flags.includes("--find-renames") || !this.isOff(repo, tree, "diff.renames"))
+    this.checkDiffSettings(repo, tree, flags, form[0] === "-U0", all)
+    const asked = flags.findLast((a) => a === "--no-renames" || a === "-M" || a === "--find-renames")
+    const renames = asked ? asked !== "--no-renames" : this.renameSetting(repo, tree, ["diff.renames"], all)
     const list = changes(from, to, renames).filter(wanted)
     if (form[0] === "--quiet") return list.length ? fail(1, "") : ok()
+    if (form[0] === "-U0") this.checkDiffAttributes(repo, tree, list, flags.includes("--text"), all)
     const quote = this.quoter(repo, tree)
     return ok(form[0] === "-U0" ? this.patch(from, to, list, flags.includes("--text"), quote) : this.nameLines(list, form[0] === "--name-status", zero, quote))
   }
@@ -1257,7 +1309,9 @@ export class MemoryGit {
     if (reverse) found.splice(limit)
     if (reverse) found.reverse()
     merges ??= firstParent ? "first" : null
-    const renames = !options.includes("--no-renames") && !this.isOff(repo, tree, "diff.renames")
+    // 파일 목록도 --diff-filter 도 없으면 변경을 견주지 않아 diff 설정이 답을 바꾸지 않는다
+    if (form || filtered) this.checkDiffSettings(repo, tree, options, form === "-p", all)
+    const renames = Boolean(form || filtered) && !options.includes("--no-renames") && this.renameSetting(repo, tree, ["diff.renames"], all)
     const quote = this.quoter(repo, tree)
     const end = zero ? "\0" : "\n"
     let out = ""
@@ -1286,6 +1340,7 @@ export class MemoryGit {
       const joined = parents.length > 1 && merges === "combined"
       if (!form || (list.length === 0 && !joined)) continue
       if (format) out += joined ? end : "\n"
+      if (form === "-p") this.checkDiffAttributes(repo, tree, list, options.includes("--text"), all)
       out += form === "-p" ? this.patch(before, now, list, options.includes("--text"), quote) : this.nameLines(list, form === "--name-status", zero, quote)
     }
     return ok(out)
