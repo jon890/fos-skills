@@ -562,13 +562,17 @@ describe("앞 통과를 이어 쓰는 설정", () => {
   })
 
   test("글로 비교할 수 없는 파일이 겹치면 다시 검증한다", (t) => {
-    for (const mark of ["\0", "\ufffd"]) {
+    // git 은 NUL 이 든 파일을 줄 단위로 합치지 않아 충돌로 낸다
+    for (const [mark, expected] of [
+      ["\0", /충돌하는 파일이 있다/],
+      ["\ufffd", DIFFERS],
+    ] as const) {
       const w = world(t)
       w.base({ "src/data": `1\n2\n3\n${mark}\n` })
       w.mergeBoth()
       const verified = w.commit({ "src/data": `${mark}a\n2\n3\n${mark}\n` })
       w.base({ "src/data": `1\n2\n3\n${mark}\n끝\n` })
-      w.refused(verified, DIFFERS)
+      w.refused(verified, expected)
     }
   })
 
