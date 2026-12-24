@@ -165,7 +165,7 @@ async function cleanBranch(stepContext: StepContext, state: StepState, post: Pos
   const byHand = () => {
     out(`경고: ${p.n} 직접 1. 이 브랜치를 base 로 둔 열린 PR 을 본다: \`gh pr list ${repoFlag(p)} --state open --base ${quoted(p.branch)} --json number,author,url\``)
     out(`경고: ${p.n} 직접 2. 모두 내 PR 이면 base 를 옮긴다: \`gh pr edit <번호> ${repoFlag(p)} --base ${quoted(p.base)}\`. 다른 사람의 PR 이 있으면 브랜치를 남긴다`)
-    out(`경고: ${p.n} 직접 3. 원격 브랜치를 지운다: \`git push ${quoted(lease(p))} origin --delete ${quoted(p.branch)}\``)
+    out(`경고: ${p.n} 직접 3. 원격 브랜치를 지운다: \`git push ${quoted(lease(p))} origin --delete ${quoted(`refs/heads/${p.branch}`)}\``)
   }
   const done = await afterMergeThroughLimits(
     state,
@@ -769,6 +769,7 @@ export function ownPr(stepContext: StepContext, state: StepState, pr: GhPr): boo
 // 머지한 PR 의 원격 브랜치를 지운다. 그 브랜치를 base 로 둔 열린 PR 이 모두 내 PR 이면 먼저 머지한 PR 의 base 로 옮긴다.
 // 지우면 그 브랜치를 base 로 둔 열린 PR 이 닫히므로, 다른 사람의 PR 이 있거나 조회나 옮기기가 실패하면 남긴다.
 // 정리 명령이 지키는 브랜치(cleanup/steps/prs.ts 의 longLivedReason)는 남긴다. retargeted 에는 base 를 옮긴 PR 을 더한다.
+// 이름만 적으면 브랜치가 이미 지워졌을 때 이름이 같은 원격 태그를 지우므로 refs/heads/ 로 지운다.
 // 머지한 뒤 올라온 커밋을 지우지 않게 머지한 HEAD 그대로일 때만 지운다. waited 는 한도를 기다린 뒤인지다
 export function deleteBranch(stepContext: StepContext, state: StepState, retargeted: number[] = [], waited = false): { retargeted: number[]; deleted: boolean } {
   const p = state.p
@@ -798,7 +799,7 @@ export function deleteBranch(stepContext: StepContext, state: StepState, retarge
     if (left === null || left.length > 0) return kept("다른 열린 PR 의 base 이거나 조회 실패라 남긴다")
   }
   if (stopping()) return kept(`${stopping()} 를 받아 끝내는 중이라 남긴다`)
-  const deleted = git("push", "-q", lease(p), "origin", "--delete", p.branch).code === 0
+  const deleted = git("push", "-q", lease(p), "origin", "--delete", `refs/heads/${p.branch}`).code === 0
   if (deleted) log(`${p.n} 원격 브랜치 삭제 ${p.branch}`)
   else if (waited) out(`경고: ${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 기다리는 동안 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
   else log(`${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 머지한 뒤 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)

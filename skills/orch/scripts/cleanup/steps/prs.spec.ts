@@ -1,8 +1,10 @@
-// 정리가 오래 쓰는 브랜치를 남기는지와, 끝점을 확인한 뒤 push 된 원격 브랜치를 남기는지 본다.
+// 정리가 오래 쓰는 브랜치와, 끝점을 확인한 뒤 push 된 원격 브랜치와, 이름이 같은 원격 태그를 남기는지 본다.
 // 가짜 실행 파일, 상태와 공통 도우미는 tests/fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from "node:assert/strict"
 import { beforeEach, describe, test } from "node:test"
+import { CLEANUP_GUIDE, CLEANUP_NEXT } from "../../lib/help/cleanup.ts"
+import { nextAction } from "../../lib/help/next.ts"
 import { branches, fx, git, has, lacks, remoteBranches, runSweep } from "../../../tests/fixtures/cleanup-sweep.ts"
 
 const LONG_LIVED = ["master", "develop", "dev", "staging", "production", "alpha", "beta", "release/1.0"]
@@ -91,7 +93,7 @@ test("끝점을 확인한 뒤 새 커밋이 push 되면 원격 브랜치를 남�
   let late = ""
   fx.git.run = (args, call) => {
     // 정리가 끝점을 확인하고 삭제를 부르기 직전에 다른 사람이 push 한 상황이다
-    if (!late && args.includes("push") && args.includes("--delete") && args.includes("feat-race")) {
+    if (!late && args.includes("push") && args.includes("--delete") && args.includes("refs/heads/feat-race")) {
       late = "pushing"
       late = pushCommit("feat-race", oid)
     }
@@ -102,4 +104,53 @@ test("끝점을 확인한 뒤 새 커밋이 push 되면 원격 브랜치를 남�
   has(git("-C", fx.repo, "ls-remote", "--heads", "origin", "refs/heads/feat-race"), late)
   has(out, "원격 브랜치 남김 feat-race: 확인한 뒤 원격 끝점이 바뀌었다")
   lacks(out, "원격 브랜치 삭제")
+})
+
+// 메모리 git 은 --delete 에 이름만 주면 브랜치로 읽는다. 실제 git 처럼 원격의 브랜치와 태그에서 찾게 한다.
+// 둘 다 있으면 거절하고, 태그만 있으면 태그를 지운다(git 2.43 의 임시 저장소에서 확인했다)
+function deleteLikeGit(name: string, gone: boolean): void {
+  const run = fx.git.run.bind(fx.git)
+  fx.git.run = (args, call) => {
+    if (!args.includes("push") || !args.includes("--delete")) return run(args, call)
+    if (gone) run(["-C", fx.repo, "push", "-q", "origin", `:refs/heads/${name}`], call)
+    if (args.at(-1) !== name) return run(args, call)
+    const found = remoteRefs(name)
+    if (found.length !== 1) return { code: 1, stdout: "", stderr: `error: dst refspec ${name} matches more than one\n`, timedOut: false }
+    return run(["-C", fx.repo, "push", "-q", "origin", `:${found[0]}`], call)
+  }
+}
+
+function remoteRefs(name: string): string[] {
+  return git("-C", fx.repo, "ls-remote", "origin", `refs/heads/${name}`, `refs/tags/${name}`)
+    .split("\n")
+    .filter(Boolean)
+    .map((row) => row.split("\t")[1])
+}
+
+describe("이름이 같은 원격 태그", () => {
+  beforeEach(() => {
+    fx.ghUser = "me"
+  })
+
+  for (const [where, local, args] of [
+    ["로컬 브랜치 정리", true, ["--apply"]],
+    ["--remote-branches", false, ["--remote-branches", "--apply"]],
+  ] as const) {
+    for (const gone of [false, true]) {
+      test(`${where} 가 태그를 남긴다: ${gone ? "지우기 직전에 브랜치가 없어졌다" : "브랜치가 남아 있다"}`, async () => {
+        const oid = mergedBranch("feat-tag", local)
+        git("-C", fx.repo, "push", "-q", "origin", `${oid}:refs/tags/feat-tag`)
+        deleteLikeGit("feat-tag", gone)
+        const out = await runSweep([...args])
+        assert.deepEqual(remoteRefs("feat-tag"), ["refs/tags/feat-tag"], out)
+        has(out, gone ? "원격 브랜치 삭제 실패 feat-tag" : "원격 브랜치 삭제 feat-tag")
+      })
+    }
+  }
+
+  test("직접 지우라는 안내도 브랜치만 지우는 명령이다", () => {
+    const command = "git push origin --delete refs/heads/<브랜치>"
+    has(CLEANUP_GUIDE, command)
+    has(nextAction("원격 브랜치 삭제 실패 feat-tag: 오류", CLEANUP_NEXT) ?? "", command)
+  })
 })

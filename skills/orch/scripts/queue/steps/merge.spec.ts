@@ -252,3 +252,38 @@ test("겹침 검사를 켜지 않은 큐는 기준 브랜치를 원격에서 읽
   assert.deepEqual(r.merged, ["2"], r.text)
   assert.equal(r.baseReads, 0)
 })
+
+// 메모리 git 은 --delete 에 이름만 주면 브랜치로 읽는다. 실제 git 처럼 원격의 브랜치와 태그에서 찾게 한다.
+// 둘 다 있으면 거절하고, 태그만 있으면 태그를 지운다(git 2.43 의 임시 저장소에서 확인했다)
+function deleteLikeGit(git: Git, args: string[]): RunResult | undefined {
+  const name = args.at(-1) ?? ""
+  if (!args.includes("--delete") || name.startsWith("refs/")) return undefined
+  const found = git("ls-remote", "origin", `refs/heads/${name}`, `refs/tags/${name}`).split("\n").filter(Boolean)
+  if (found.length > 1) return { code: 1, stdout: "", stderr: `error: dst refspec ${name} matches more than one\n`, timedOut: false }
+  if (found.length === 1) git("push", "-q", "origin", `:${found[0].split("\t")[1]}`)
+  return { code: found.length === 1 ? 0 : 1, stdout: "", stderr: "", timedOut: false }
+}
+
+for (const gone of [false, true]) {
+  test(`이름이 같은 태그가 있으면 머지한 뒤 태그를 남긴다: ${gone ? "GitHub 가 브랜치를 이미 지웠다" : "브랜치가 남아 있다"}`, async (t) => {
+    const r = await mergeTwo(
+      t,
+      ["2"],
+      (git) => {
+        git("push", "-q", "origin", "main:refs/tags/feat-2")
+        return {
+          answer: (args) => {
+            if (!args.includes("--delete")) return undefined
+            if (gone) git("push", "-q", "origin", ":refs/heads/feat-2")
+            return deleteLikeGit(git, args)
+          },
+        }
+      },
+      false,
+    )
+    assert.deepEqual(r.merged, ["2"], r.text)
+    assert.ok(r.remote.includes("refs/tags/feat-2"), r.text)
+    assert.ok(!r.remote.includes("refs/heads/feat-2"), r.text)
+    assert.match(r.stdout, gone ? /원격 브랜치 feat-2 를 지우지 못했다/ : /원격 브랜치 삭제 feat-2/)
+  })
+}

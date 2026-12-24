@@ -326,8 +326,8 @@ export function deleteRemote(repo: string, plan: RemotePlan, heads: ReadonlySet<
       continue
     }
     if (apply) {
-      // 확인한 끝점일 때만 지운다. 그사이 push 된 커밋이 있으면 거부된다
-      const done = git(repo, "push", "-q", `--force-with-lease=refs/heads/${name}:${tip}`, "origin", "--delete", name)
+      // 확인한 끝점일 때만 지운다. 그사이 push 된 커밋이 있으면 거부된다. 이름만 적으면 이름이 같은 원격 태그를 지울 수 있다
+      const done = git(repo, "push", "-q", `--force-with-lease=refs/heads/${name}:${tip}`, "origin", "--delete", `refs/heads/${name}`)
       // 실패 줄로 내면 도움말이 조건 없는 삭제를 권하므로(lib/help/cleanup.ts) 남김 줄로 낸다
       if (done.code !== 0 && done.err.includes("stale info")) log(`  원격 브랜치 남김 ${name}: 확인한 뒤 원격 끝점이 바뀌었다`)
       else log(done.code === 0 ? `  원격 브랜치 삭제 ${name}` : `  원격 브랜치 삭제 실패 ${name}: ${done.err}`)
