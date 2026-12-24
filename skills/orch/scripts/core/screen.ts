@@ -69,7 +69,7 @@ const LIMIT_REQUEST = /^\s*Request a limit increase\b/u
 const OTHER_ACCOUNT = /\bThis session belongs to another account\b/u
 const OPTION = /^\s*([❯›]\s*)?(\d+)\.\s+\S/u
 const YES_NO = /\((?:y|n)\)\s*$/u
-const WORKING = /esc to interrupt|^\s*• Working \(|^[·✢✳✶✻✽*]\s+(?!\S+ for \d)\S[^…]*…\s*(?:\(|$)|^●\s+\S[^…]*…\s*\(\d+[hms]\b|^[^\s⏺●•]\s+[A-Z][a-z]+…/u
+const WORKING = /esc to interrupt|^\s*• Working \(|^[·✢✳✶✻✽*]\s+(?!\S+ for \d+[dhms]\b)\S[^…]*…\s*(?:\(|$)|^●\s+\S[^…]*…\s*\(\d+[hms]\b|^[^\s⏺●•]\s+[A-Z][a-z]+…/u
 const CLAUDE_INPUT = /^\s*❯(?:\s(.*))?$/u
 const CODEX_INPUT = /^\s*›(?:\s(.*))?$/u
 // Codex 는 빈 입력란에 안내 문구를 흐리게 보여 준다. 화면 문자열로는 입력한 글과 구분되지 않아 알려진 문구만 빈 것으로 본다

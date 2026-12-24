@@ -63,19 +63,24 @@ const LINE_END = /\r\n|\n|\r/
 const HTML_LINE = /^\s{0,3}</
 const LONG_HTML = /<(?:pre|script|style|textarea|\?|![^-])/i
 
-// 문단의 첫 줄에서 head 바로 뒤의 글이 그 줄 안에서 닫히는 인라인 코드 안인가. 태그나 역슬래시가 섞여 확실하지 않으면 아니라고 본다
-function insideInlineCode(head: string, tail: string): boolean {
-  if (head.includes("\\")) return false
-  let rest = head
-  while (true) {
-    const open = /`+/.exec(rest)
-    if ((open ? rest.slice(0, open.index) : rest).includes("<") || !open) return false
-    const same = new RegExp(`(?<!\`)${open[0]}(?!\`)`)
-    const after = rest.slice(open.index + open[0].length)
-    const close = same.exec(after)
-    if (!close) return same.test(tail)
-    rest = after.slice(close.index + close[0].length)
+// GFM 의 빈 줄에는 스페이스와 탭만 있다. 다른 공백은 글이다
+const BLANK = /^[ \t]*$/
+
+// 문단의 첫 줄에서 그 줄 안에서 닫히는 인라인 코드의 자리. 태그, 역슬래시, 닫지 않은 백틱 뒤는 확실하지 않아 내지 않는다
+function inlineCode(line: string): [number, number][] {
+  const limit = line.includes("\\") ? line.indexOf("\\") : line.length
+  const runs = [...line.matchAll(/`+/g)]
+  const spans: [number, number][] = []
+  let end = 0
+  for (let i = 0; i < runs.length; i++) {
+    const open = runs[i]
+    const close = runs.findIndex((run, at) => at > i && run[0].length === open[0].length)
+    if (close < 0 || open.index >= limit || line.slice(end, open.index).includes("<")) break
+    spans.push([open.index, Math.min(runs[close].index, limit)])
+    end = runs[close].index + open[0].length
+    i = close
   }
+  return spans
 }
 
 // 코드 블록과 HTML 주석 밖의 줄. 확실한 코드 안의 `<!--` 는 주석을 열지 않는다.
@@ -87,12 +92,12 @@ function plainLines(body: string): string[] {
   let trusted = true
   let html = false
   const plain = lines.map((line, i) => {
-    const first = i === 0 || lines[i - 1].trim() === ""
+    const first = i === 0 || BLANK.test(lines[i - 1])
     const text = kinds[i] === "text"
     if (first) html = false
     if (text && HTML_LINE.test(line)) html = true
-    if ((text && LONG_HTML.test(line)) || (["open", "close"].includes(kinds[i]) && (comment || html || !/^[`~]/.test(line)))) trusted = false
-    const plainStart = first && !comment
+    if ((text && LONG_HTML.test(line)) || (["open", "close"].includes(kinds[i]) && (comment || html || !(kinds[i] === "open" ? /^[`~]/ : /^[`~]+[ \t]*$/).test(line)))) trusted = false
+    const spans = trusted && first && !comment && text && line.includes("<!--") ? inlineCode(line) : []
     let out = ""
     let at = 0
     while (true) {
@@ -105,7 +110,7 @@ function plainLines(body: string): string[] {
       const start = line.indexOf("<!--", at)
       if (start < 0) return out + line.slice(at)
       const next = start + 4
-      if (trusted && (!text || (plainStart && insideInlineCode(line.slice(0, start), line.slice(next))))) out += line.slice(at, next)
+      if (trusted && (!text || spans.some(([from, to]) => from < start && start < to))) out += line.slice(at, next)
       else {
         out += line.slice(at, start)
         comment = true
