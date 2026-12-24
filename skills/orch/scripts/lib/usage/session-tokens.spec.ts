@@ -126,3 +126,43 @@ test("등록표에 없는 제공자는 읽지 않고 다른 제공자의 판독�
   assert.equal(sessionTokens("gemini", window), null)
   assert.equal(sessionTokens("constructor", window), null)
 })
+
+const total = (at: string, input: number, cached: number, output: number) => ({
+  type: "event_msg",
+  timestamp: at,
+  payload: { type: "token_count", info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } } },
+})
+
+test("Codex 누적값이 세션 도중 0 으로 돌아가도 앞뒤 토큰을 모두 센다", () => {
+  const day = join(dir, "home", ".codex", "sessions", "2026/12/11")
+  mkdirSync(day, { recursive: true })
+  writeFileSync(
+    join(day, "rollout-a.jsonl"),
+    lines([
+      { type: "session_meta", payload: { cwd: worktree, timestamp: "2026-12-11T01:01:00Z" } },
+      total("2026-12-11T01:10:00Z", 1000, 600, 100),
+      total("2026-12-11T01:20:00Z", 0, 0, 0),
+      total("2026-12-11T01:30:00Z", 50, 20, 5),
+      total("2026-12-11T01:40:00Z", 150, 60, 15),
+    ]),
+  )
+  assert.deepEqual(sessionTokens("codex", window), { input: 490, output: 115, cache_read: 660, cache_write: 0 })
+})
+
+test("기간의 끝 다음 날짜 폴더에 적힌 Codex rollout 도 읽는다", () => {
+  // 로컬 날짜 폴더(UTC+9)다. 기간의 끝은 12-11T15:30Z 라 로컬로는 12-12 다
+  const day = join(dir, "home", ".codex", "sessions", "2026/12/12")
+  mkdirSync(day, { recursive: true })
+  writeFileSync(join(day, "rollout-a.jsonl"), lines([{ type: "session_meta", payload: { cwd: worktree, timestamp: "2026-12-11T15:10:00Z" } }, total("2026-12-11T15:20:00Z", 5000, 0, 500)]))
+  const got = sessionTokens("codex", { worktree, from: Date.parse("2026-12-10T16:00:00Z"), until: Date.parse("2026-12-11T15:30:00Z") })
+  assert.deepEqual(got, { input: 5000, output: 500, cache_read: 0, cache_write: 0 })
+})
+
+test("한 응답의 스트리밍 줄이 기간 경계에 걸쳐도 이어진 두 기간 가운데 한쪽에서만 센다", () => {
+  writeFileSync(
+    join(claudeProject(), "s1.jsonl"),
+    lines([assistant("m1", "2026-12-11T01:59:59Z", { ...u, output_tokens: 1 }), assistant("m1", "2026-12-11T02:00:01Z", u), assistant("m2", "2026-12-11T02:30:00Z", u)]),
+  )
+  assert.deepEqual(sessionTokens("claude", window), { input: 1, output: 10, cache_read: 100, cache_write: 5 })
+  assert.deepEqual(sessionTokens("claude", { worktree, from: window.until, until: Date.parse("2026-12-11T03:00:00Z") }), { input: 1, output: 10, cache_read: 100, cache_write: 5 })
+})

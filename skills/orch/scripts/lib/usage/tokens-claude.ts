@@ -2,6 +2,7 @@
 // <홈>/projects/<워크트리 이름>/<세션>/subagents/agent-*.jsonl 에서 기간 안의 assistant 응답 usage 를 더한다(model-measurement 스펙 DECISION6).
 // 홈은 CLAUDE_CONFIG_DIR, ~/.claude, Orca 프로필의 home 이다. 프로필의 projects 가 ~/.claude/projects 를 가리키는 링크라 같은 파일이
 // 여러 경로로 보인다. 파일은 실제 경로로 한 번만 읽고, 응답은 message.id 로 한 번만 센다(스트리밍으로 같은 id 가 여러 줄 남는다).
+// 사용량은 마지막 줄, 시각은 첫 줄의 것이다. 줄마다 시각을 보면 기간 경계에 걸친 응답을 이어진 두 기간에서 모두 센다.
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
@@ -52,7 +53,7 @@ export function claudeSessionFiles(dir: string): string[] {
 
 type SessionTurn = { id: string; at: number; model: string | null; tokens: Tokens }
 function parseTurns(text: string): SessionTurn[] {
-  const turns: SessionTurn[] = []
+  const turns = new Map<string, SessionTurn>()
   for (const line of text.split("\n")) {
     if (!line.includes('"usage"')) continue
     let row: any
@@ -64,15 +65,15 @@ function parseTurns(text: string): SessionTurn[] {
     const at = Date.parse(row?.timestamp)
     const usage = row?.message?.usage
     if (row?.type !== "assistant" || !usage || typeof row.message.id !== "string" || !Number.isFinite(at)) continue
-    turns.push({
+    turns.set(row.message.id, {
       id: row.message.id,
-      at,
+      at: turns.get(row.message.id)?.at ?? at,
       // `<synthetic>` 은 Claude Code 가 지어낸 응답이라 모델이 아니다
       model: typeof row.message.model === "string" && row.message.model !== "<synthetic>" ? row.message.model : null,
       tokens: { input: num(usage.input_tokens), output: num(usage.output_tokens), cache_read: num(usage.cache_read_input_tokens), cache_write: num(usage.cache_creation_input_tokens) },
     })
   }
-  return turns
+  return [...turns.values()]
 }
 
 export function claudeUsage(w: Window, readFile: SessionFileReader = readSessionFile): SessionUsage | null {
