@@ -140,6 +140,18 @@ describe("multi-mac-policy 셸 명령 판정", () => {
       `case x in a) true;; b) ${remote};; esac`,
       `f() { ${remote}; }; f`,
       `function f { ${remote}; }; f`,
+      `case x in "a") ${remote};; esac`,
+      `case $1 in\n  'a b=c') ${remote};;\nesac`,
+      `case x in (a) ${remote};; esac`,
+      `case x in a)${remote};; esac`,
+      "case x in a)ORCA_ENVIRONMENT=peer-mac;; esac",
+      `case "$x y" in a | b ) ${remote};; esac`,
+      `case x in a) f() { ${remote}; };; esac`,
+      `f.g() { ${remote}; }; f.g`,
+      `case x in $1) ${remote};; esac`,
+      `case x in a) true;; $1) ${remote};; esac`,
+      "case x in a) true;; $1) ssh user@100.64.0.9 ls;; esac",
+      "$1) 'a) ' orca terminal list --on peer-mac",
       "(true; ORCA_ENVIRONMENT=peer-mac) && true",
     ]) {
       assert.equal(allowed(command), false, command)
@@ -147,6 +159,8 @@ describe("multi-mac-policy 셸 명령 판정", () => {
     for (const command of [
       "command -v orca",
       "command -v ssh",
+      'command -v curl "$X"',
+      "command -V ssh peer-mac",
       "time -p ls",
       "timeout 60 grep -rn 'orca terminal list --on' .",
       "timeout 10 bash -c 'orca terminal list'",

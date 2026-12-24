@@ -459,6 +459,8 @@ const GUARDED_VARS: ReadonlySet<string> = new Set([
   "CLAUDE_CODE_SESSION_ID",
 ])
 const REMOTE_MARK = /--(?:on|environment|host|pairing-code)\b|ORCA_ENVIRONMENT/
+// 함수 정의(`f() {`)와 case 갈래(`case x in a)`, `(a)`, `a)`)의 머리. 따옴표 안을 가린 글에서 찾는다. 따옴표 밖에 = 가 있으면 대입일 수 있어 갈래로 보지 않는다
+const BLOCK_HEAD = /^(?:\s*(?:function\s+[^\s(){}]+\s*(?:\(\s*\))?\s*[{(]|[^\s(){}=]+\s*\(\s*\)\s*[{(]|(?:case\s+\S+\s+in\s+)?\(?[^\s()=]+\s*\)))+/
 const ASSIGN = /^([A-Za-z_]\w*)=(.*)$/s
 // NAME=값 의 이름과 = 가 따옴표 밖에 있으면 대입이다. 값의 따옴표(NAME="값")는 상관없고, 'NAME=값' 은 글자 인자다
 const isAssign = (w: Word) => !w.quoted || w.text.indexOf("=") < (w.plain ?? 0)
@@ -789,9 +791,12 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
       .map((c, k) => (masked[start + k] === " " ? " " : c))
       .join("")
     const visible = blankMaskedRedirectTargets(slice, piece)
-    // 함수 정의(`f() {`)와 case 의 갈래(`case x in a)`, `a)`) 머리도 뗀다. 대입이 든 낱말은 갈래로 보지 않는다
-    const headless = visible.replace(/^\s*(?:function\s+[\w-]+\s*(?:\(\s*\))?|[\w-]+\s*\(\s*\))\s*[{(]/, "").replace(/^\s*(?:case\s+\S+\s+in\s+)?[^\s()$`'"=]+\)\s/, "")
-    const raw = headless.replace(/^[\s({]+/, "").replace(/[)}\s]+$/, "")
+    // 첫 낱말에 변수가 있고 원격 지정 글자가 있으면 머리를 떼지 않는다. 실행 파일 자리가 변수인 원격 호출로 보아 아래에서 막는다
+    const dynamicHead = /^[\s({]*\S*\$/.test(visible) && REMOTE_MARK.test(visible)
+    const raw = visible
+      .slice(dynamicHead ? 0 : (BLOCK_HEAD.exec(masked.slice(start, end))?.[0].length ?? 0))
+      .replace(/^[\s({]+/, "")
+      .replace(/[)}\s]+$/, "")
     const words = shellWords(raw)
     const env: Record<string, Word> = {}
     let head = 0
@@ -824,8 +829,9 @@ export function shellFindings(command: string, depth = 0): ShellFinding[] {
     }
     // 실행 위치의 낱말(조각 머리, 또는 env, timeout 같은 실행기 뒤)은 따옴표로 감싸도 실행 파일이다.
     // 그 밖 자리의 따옴표 낱말(커밋 메시지의 'orca' 같은)은 인자라서 보지 않는다
-    // time -p, exec -a 처럼 PREFIXES 로 먼저 뗀 실행기는 옵션이 조각 머리에 남는다
-    const runner = RUNNERS.has(basename(first.text)) || (first.text.startsWith("-") && head > 0 && RUNNERS.has(words[head - 1].text))
+    // time -p, exec -a 처럼 PREFIXES 로 먼저 뗀 실행기는 옵션이 조각 머리에 남는다. command -v 와 -V 는 실행하지 않고 찾기만 한다
+    const before = first.text.startsWith("-") && head > 0 ? words[head - 1].text : ""
+    const runner = RUNNERS.has(basename(first.text)) || (RUNNERS.has(before) && !(before === "command" && /^-\w*[vV]/.test(first.text)))
     const shell = words.find((w, i) => (i === head && SHELLS.has(basename(w.text))) || (i > head && runner && RUN_SHELLS.has(basename(w.text))))
     // printf, echo 같은 일반 명령의 인자로 든 orca 는 실행되지 않으므로 보지 않는다
     const at = words.findIndex((w, i) => i >= head && basename(w.text) === "orca" && (i === head || runner))
