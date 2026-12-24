@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { ghRestWorld, restPull } from "../../../tests/helpers/gh-rest-world.ts"
-import { conditionalPath, ETAG_KEEP_MS, ETAG_MAX_BYTES, ETAG_MAX_ENTRIES, etagKey, readEtag, splitHeaders, writeEtag } from "./gh-etag.ts"
+import { conditionalPath, ETAG_KEEP_MS, ETAG_MAX_BYTES, ETAG_MAX_ENTRIES, ETAG_MAX_TOTAL_BYTES, etagKey, readEtag, splitHeaders, writeEtag } from "./gh-etag.ts"
 import { gh } from "./gh.ts"
 
 const PATH = "repos/o/r/pulls/7"
@@ -116,6 +116,32 @@ test("기록은 크기, 개수, 보관 기간의 상한을 지킨다", (t) => {
   const names = readdirSync(join(root, "cache"))
   assert.equal(names.length, ETAG_MAX_ENTRIES)
   assert.ok(names.includes("etag-new.json") && !names.includes(`etag-${ETAG_MAX_ENTRIES - 1}.json`))
+})
+
+test("PR 100개가 든 목록도 기록해 두 번째는 304 로 읽는다", (t) => {
+  const world = ghRestWorld(t)
+  const path = "repos/o/r/pulls?state=open&per_page=100"
+  const rows = Array.from({ length: 100 }, (_, i) => restPull(i + 1, { body: "본문".repeat(6000) }))
+  world.rest.set(path, rows)
+  const call = ["api", "--hostname", "github.com", path]
+  fresh(world, call)
+  assert.equal(JSON.parse(fresh(world, call).stdout).length, 100)
+  assert.deepEqual([world.count("rest"), world.count("notModified")], [1, 1])
+})
+
+test("큰 기록이 쌓이면 모두 더한 크기의 상한까지만 남기고 오래된 것부터 지운다", (t) => {
+  const root = tempDir("gh-etag-", t)
+  const now = Date.now()
+  const each = ETAG_MAX_BYTES - 1
+  const fits = Math.floor(ETAG_MAX_TOTAL_BYTES / ETAG_MAX_BYTES)
+  for (let i = 0; i < fits + 2; i++) {
+    writeEtag(root, String(i), { etag: '"x"', body: "x".repeat(each) }, now)
+    const file = join(root, "cache", `etag-${i}.json`)
+    utimesSync(file, now / 1000 - 1000 + i, now / 1000 - 1000 + i)
+  }
+  const kept = readdirSync(join(root, "cache"))
+  assert.ok(kept.length <= fits && kept.length >= fits - 1, String(kept))
+  assert.ok(kept.includes(`etag-${fits + 1}.json`) && !kept.includes("etag-0.json"))
 })
 
 test("머리말을 뗀 본문은 빈 줄이 든 글도 그대로다", () => {

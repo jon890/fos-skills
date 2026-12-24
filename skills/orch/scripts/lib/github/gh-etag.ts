@@ -12,8 +12,10 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import type { RunResult } from "../proc.ts"
 import { type Entry, parseEntry } from "./gh-cache.schema.ts"
 
-// 기록 하나의 크기, 개수, 보관 기간의 상한. 넘는 응답은 적지 않고, 개수를 넘으면 오래전에 받은 것부터 지운다
-export const ETAG_MAX_BYTES = 512 * 1024
+// 기록 하나의 크기, 모두 더한 크기, 개수, 보관 기간의 상한. 하나의 상한을 넘는 응답은 적지 않고, 나머지를 넘으면 오래전에 받은 것부터 지운다.
+// 열린 PR 목록은 PR 하나에 19KB 쯤이라(2026-12-25 실측: 20개에 380KB) 한 쪽 100개면 2MB 쯤이다. 본문이 긴 저장소도 들어가게 넉넉히 둔다
+export const ETAG_MAX_BYTES = 8 * 1024 * 1024
+export const ETAG_MAX_TOTAL_BYTES = 32 * 1024 * 1024
 export const ETAG_MAX_ENTRIES = 200
 export const ETAG_KEEP_MS = 24 * 3600_000
 
@@ -54,18 +56,27 @@ export function writeEtag(root: string, key: string, { etag, body }: EtagRecord,
     const entry: Entry = { expires: now + ETAG_KEEP_MS, fetched: now, generation: "", scopes: {}, etag, result: { code: 0, stdout: body, stderr: "", timedOut: false } }
     mkdirSync(join(root, "cache"), { recursive: true, mode: 0o700 })
     writeFileAtomic(fileOf(root, key), JSON.stringify(entry), { mode: 0o600 })
-    prune(join(root, "cache"), now)
+    pruneEtags(join(root, "cache"), now)
   } catch {
     /* 기록을 못 적으면 다음에 조건 없이 묻는다. */
   }
 }
 
-function prune(dir: string, now: number): void {
+export const isEtagFile = (name: string): boolean => name.startsWith(PREFIX) && name.endsWith(".json")
+
+export function pruneEtags(dir: string, now = Date.now()): void {
   const files = readdirSync(dir)
-    .filter((name) => name.startsWith(PREFIX) && name.endsWith(".json"))
-    .map((name) => ({ path: join(dir, name), at: statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
+    .filter(isEtagFile)
+    .map((name) => {
+      const stat = statSync(join(dir, name), { throwIfNoEntry: false })
+      return { path: join(dir, name), at: stat?.mtimeMs ?? 0, size: stat?.size ?? 0 }
+    })
     .toSorted((a, b) => b.at - a.at)
-  for (const [i, file] of files.entries()) if (i >= ETAG_MAX_ENTRIES || file.at <= now - ETAG_KEEP_MS) rmSync(file.path, { force: true })
+  let total = 0
+  for (const [i, file] of files.entries()) {
+    total += file.size
+    if (i >= ETAG_MAX_ENTRIES || total > ETAG_MAX_TOTAL_BYTES || file.at <= now - ETAG_KEEP_MS) rmSync(file.path, { force: true })
+  }
 }
 
 // `gh api -i` 출력을 머리말과 본문으로 나눈다. 상태 줄이 없으면 머리말 없이 본문만 온 것이다
