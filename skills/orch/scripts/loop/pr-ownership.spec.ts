@@ -1,13 +1,15 @@
 // 상대 인스턴스를 등록한 저장소에서 클라우드 작업의 PR 을 누구의 것으로 보는지 확인한다. 틱에서의 동작은 orch-loop-cloud-peer.spec.ts 가 본다.
 import assert from "node:assert/strict"
-import { writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
-import { cloudRow, cloudWorld, type CloudWorld } from "../../tests/helpers/cloud-world.ts"
+import { ISSUE } from "../../tests/helpers/claims-data.ts"
+import { cloudRow, cloudWorld, waitRow, type CloudWorld } from "../../tests/helpers/cloud-world.ts"
+import { asMac, giveBack, handedOver, items, ok, send, syncA, syncB, world as handoffWorld, type Mac, type World } from "../../tests/helpers/handoff-world.ts"
 import { test } from "../../tests/helpers/lock-test.ts"
-import { cloudFile, editCloudRecords, failCloud, type CloudRecord } from "../lib/cloud/records.ts"
-import { writeRecord, type HandoffRecord } from "../lib/distribution/handoff-records.ts"
+import { cloudFile, editCloudRecords, failCloud, foundPr, type CloudRecord } from "../lib/cloud/records.ts"
+import { readRecords, writeRecord, type HandoffRecord } from "../lib/distribution/handoff-records.ts"
 import { saveText } from "../lib/fs.ts"
 import { ownedPrs, peerPrFilter } from "./pr-ownership.ts"
 
@@ -39,13 +41,14 @@ const handoff = (edit: Partial<HandoffRecord>) =>
     }),
   )
 
-test("PR 을 아직 찾지 못한 클라우드 작업의 브랜치를 맡는다", () => {
+test("PR 번호가 없는 클라우드 작업은 브랜치 이름이 같아도 맡지 않고, 번호가 적히면 맡는다", () => {
   for (const state of ["starting", "running", "overdue"] as const) {
     world.run(() => editCloudRecords(world.repo, (rows) => void rows.splice(0)))
     add({ state })
-    assert.equal(owns(7, "feat/a"), true, state)
-    assert.equal(owns(7, "feat/b"), false, state)
+    assert.equal(owns(7, "feat/a"), false, state)
   }
+  world.run(() => editCloudRecords(world.repo, (rows) => foundPr(rows[0], { number: 7, branch: "feat/a" }, 1)))
+  assert.equal(owns(7, "feat/a"), true)
 })
 
 test("PR 번호가 있으면 브랜치 이름이 달라도 맡고, 메인이 끝낸 뒤에도 그 PR 은 맡는다", () => {
@@ -87,6 +90,54 @@ test("다른 인스턴스에 넘긴 작업의 PR 은 클라우드 기록이 있�
   assert.equal(owns(7, "claude/x"), false)
   handoff({ id: "ho-20261209000000-in", role: "receive", state: "replied", recordedAt: "2100-01-01T00:00:00.000Z" })
   assert.equal(owns(7, "claude/x"), true)
+})
+
+// 항목 feat-a(브랜치 feat/x, PR 5)의 기능에 딸렸지만 보드에는 없는 클라우드 PR 7. 기능과 이어진 근거만 다르다
+const linked = (repo: string): Array<[string, Partial<CloudRecord>]> => [
+  ["항목", { item: "feat-a" }],
+  ["흡수한 옛 id", { item: "old" }],
+  ["이슈", { item: null, row: waitRow("c", repo, { cloud: { key: null, issue: ISSUE.replace("jon890", "Jon890") } }) }],
+]
+const addCloud = (w: World, link: Partial<CloudRecord>) =>
+  asMac(w, w.a, () => {
+    writeFileSync(join(w.a.repo, ".orch", "config.json"), "{}")
+    editCloudRecords(w.a.repo, (rows) => void rows.splice(0, rows.length, cloudRow("c", w.a.repo, { state: "ended", endedAt: 1, specBranch: "feat/second", branch: "claude/x", pr: 7, ...link })))
+  })
+const macOwns = (w: World, mac: Mac) => asMac(w, mac, () => !peerPrFilter(mac.repo)(7, "claude/x"))
+
+test("기능을 넘기면 보드에 없던 클라우드 PR 도 항목, 흡수한 옛 id, 이슈로 알아보고 맡지 않는다", async () => {
+  for (const at of [0, 1, 2]) {
+    const w = handoffWorld()
+    const [name, link] = linked(w.a.repo)[at]
+    writeFileSync(w.a.board, JSON.stringify({ items: items(w.a).map((item) => ({ ...item, pr: 5, absorbed: ["old"] })) }))
+    const pull = { headRefName: "claude/x", state: "OPEN", closedAt: null, isCrossRepository: false }
+    writeFileSync(w.gh, JSON.stringify({ ...JSON.parse(readFileSync(w.gh, "utf8")), pulls: { "7": pull } }))
+    await addCloud(w, link)
+    assert.equal(await macOwns(w, w.a), true, name)
+    const sent = await send(w)
+    ok(sent)
+    assert.match(String(sent.stdout), /^HANDOFF-UNOWNED \S+ PR 7 은 /m, `${name}: 아무도 자동으로 맡지 않는 PR 로 알린다`)
+    assert.equal(await macOwns(w, w.a), false, `${name}: 회신 전`)
+    ok(await syncB(w))
+    ok(await syncA(w))
+    assert.deepEqual([readRecords(w.a.repo)[0].state, items(w.a).length], ["done", 0])
+    assert.equal(await macOwns(w, w.a), false, `${name}: 회신 뒤`)
+  }
+})
+
+test("넘긴 기록에 클라우드 PR 의 브랜치가 없어도 항목과 이슈로 알아보고, 기능이 되돌아오면 다시 맡는다", async () => {
+  const w = await handedOver()
+  const [item, , issue] = linked(w.a.repo)
+  for (const [name, link] of [item, issue]) {
+    await addCloud(w, link)
+    assert.equal(await macOwns(w, w.a), false, name)
+  }
+  ok(await giveBack(w))
+  ok(await syncA(w))
+  for (const [name, link] of [item, issue]) {
+    await addCloud(w, link)
+    assert.equal(await macOwns(w, w.a), true, name)
+  }
 })
 
 test("클라우드 작업 기록을 읽지 못하면 상대의 것으로 보지 않고 담당 범위를 읽지 못한 실패로 낸다", () => {

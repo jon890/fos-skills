@@ -10,6 +10,7 @@
 // 읽지 못한 기록은 빈 목록으로 보지 않고 CloudRecordsError 를 던진다. 빈 목록으로 보면 도는 작업을 다시 시작한다.
 import { existsSync, readFileSync } from "node:fs"
 import { readKeys } from "../../core/config-zone.ts"
+import { issueKey } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
 import { ConfigError, loadConfig } from "../config.ts"
 import { savedText, saveText, real } from "../fs.ts"
@@ -226,6 +227,13 @@ export const counted = (row: CloudRecord): boolean => COUNTED.has(row.state)
 // 세션이 없어 끝낸 작업도 대기 목록에 되돌리기 전까지는 끝나지 않았다. 그 사이에 다시 띄우면 되돌린 항목과 겹친다
 export const unfinished = (row: CloudRecord): boolean => row.state !== "ended" || row.returning
 export const unfinishedClouds = (place: StatePlace): CloudRecord[] => cloudRecords(place).filter(unfinished)
+
+// 이 기능에 딸린 작업인지. 인계를 막는 판정(board/board-handoff.ts)과 PR 의 담당 판정(loop/pr-ownership.ts)이 함께 쓴다.
+// 보드에 두지 않는 작업은 기록에 항목이 없어 이슈로도 보고, 새 항목을 적은 작업은 다른 항목과 브랜치가 같을 수 있어 브랜치로도 본다
+export function ofFeature(row: CloudRecord, feature: { ids: unknown[]; issue: unknown; branch: unknown }): boolean {
+  const key = issueKey(feature.issue)
+  return (row.item !== null && feature.ids.includes(row.item)) || (!!feature.branch && row.specBranch === feature.branch) || (key !== null && issueKey(row.row.cloud?.issue) === key)
+}
 
 // 상태 명령과 목록 명령이 함께 쓰는 한 줄. 읽는 쪽이 칸을 나눌 수 있게 빈 칸은 `-` 로 둔다
 export function cloudLine(row: CloudRecord, now = Date.now()): string {

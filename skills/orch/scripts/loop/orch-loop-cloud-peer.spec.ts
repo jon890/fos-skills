@@ -12,9 +12,11 @@ import { REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { cloudRow } from "../../tests/helpers/cloud-world.ts"
 import { conflictGit } from "../../tests/helpers/conflict-git.ts"
+import { memoryLock } from "../../tests/helpers/heavy-slot-world.ts"
 import { memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts"
 import { noticeHead } from "../../tests/helpers/notice-head.ts"
 import type { CloudRecord } from "../lib/cloud/records.ts"
+import { withLocker } from "../lib/flock.ts"
 import type { RunResult, Runner } from "../lib/proc.ts"
 
 const HOUR = 60 * 60_000
@@ -97,7 +99,7 @@ const check = (conclusion: string) => ({
   completedAt: "2026-12-01T00:10:00Z",
 })
 
-function openPr(head: string, conclusion = "SUCCESS"): void {
+function openPr(head: string, conclusion = "SUCCESS", edit: { headRefName?: string; body?: string; createdAt?: string } = {}): void {
   const row = {
     number: 7,
     title: "PR 7",
@@ -112,6 +114,7 @@ function openPr(head: string, conclusion = "SUCCESS"): void {
     createdAt: "2026-12-01T00:00:00Z",
     updatedAt: "2026-12-01T00:10:00Z",
     statusCheckRollup: [check(conclusion)],
+    ...edit,
   }
   writeMemorySpec(env.GITHUB_MEMORY!, { state: { user: "me", prs: prsState([row]), requiredChecks: { main: ["test"] } }, lists: [{ query: {}, rows: [row] }] })
 }
@@ -150,22 +153,24 @@ function orca(args: string[]): RunResult {
 
 // 틱 하나를 돌고 로그를 돌려준다
 async function tick(): Promise<string> {
-  const done = await tickCall(memoryGit, ["--repo", repo, "--run", "r", "--foreground", "--once"], {
-    env,
-    cwd: tmp,
-    orca,
-    hook: async () => answer(),
-    // 시작용 복사본을 찾는 origin 주소만 GitHub 주소로 답한다
-    gitRunner: (argv, opts) => (argv.includes("get-url") ? answer("git@github.com:o/r.git\n") : runGit(argv, opts)),
-    extra: (argv) => {
-      if (basename(argv[0]) === "claude") {
-        orders.push(argv[argv.indexOf("-p") + 1])
-        return answer("Sent to cloud session.")
-      }
-      // 계약 파일 합치기 명령은 풀지 못한다
-      if (argv[0] === "bash" || argv[0] === env.CODEX_BIN) return answer("", 1)
-    },
-  })
+  const once = () =>
+    tickCall(memoryGit, ["--repo", repo, "--run", "r", "--foreground", "--once"], {
+      env,
+      cwd: tmp,
+      orca,
+      hook: async () => answer(),
+      // 시작용 복사본을 찾는 origin 주소만 GitHub 주소로 답한다
+      gitRunner: (argv, opts) => (argv.includes("get-url") ? answer("git@github.com:o/r.git\n") : runGit(argv, opts)),
+      extra: (argv) => {
+        if (basename(argv[0]) === "claude") {
+          orders.push(argv[argv.indexOf("-p") + 1])
+          return answer("Sent to cloud session.")
+        }
+        // 계약 파일 합치기 명령은 풀지 못한다
+        if (argv[0] === "bash" || argv[0] === env.CODEX_BIN) return answer("", 1)
+      },
+    })
+  const done = await withLocker(memoryLock().lock, once)
   assert.equal(done.code, 0, done.stdout + done.stderr)
   assert.deepEqual(done.spawned, [], done.stdout + done.stderr)
   return done.stdout
@@ -217,6 +222,26 @@ test("클라우드 PR 의 CI 가 실패하면 상대의 PR 로 적지 않고 세
   assert.equal(orders.length, 1)
   assert.match(orders[0], /CI 가 커밋 \S+ 에서 실패했다/)
   assert.deepEqual(sent("CI-FAILED"), [])
+})
+
+test("PR 을 찾지 못한 작업과 브랜치 이름만 같은 PR 은 상대의 것으로 두고, 이 작업의 표시가 있으면 같은 틱에 맡는다", async () => {
+  const head = pushed("feat/a", "cloud\n")
+  const cases = [
+    ["다른 작업의 표시", { body: "<!-- orch-cloud peer-task-1 -->", createdAt: new Date().toISOString() }],
+    ["시작 전에 만든 PR", {}],
+  ] as const
+  for (const state of ["running", "overdue"] as const)
+    for (const [name, edit] of cases) {
+      record({ state, pr: null, prAt: null, branch: "feat/a" })
+      openPr(head, "FAILURE", { headRefName: "feat/a", ...edit })
+      assert.match(await tick(), /PEER-PR-SKIP #7 feat\/a/, `${state} ${name}`)
+    }
+  assert.deepEqual([sent("CI-FAILED"), sent("STUCK-PRS"), orders], [[], [], []])
+  record({ state: "overdue", pr: null, prAt: null, branch: "feat/a" })
+  openPr(head, "SUCCESS", { headRefName: "feat/a", body: "<!-- orch-cloud a -->" })
+  const log = await tick()
+  assert.match(log, /CLOUD-PR a #7/)
+  assert.doesNotMatch(log, /PEER-PR-SKIP/)
 })
 
 test("클라우드 작업 기록을 읽지 못하면 상대의 PR 로 보지 않고 오류로 낸다", async () => {

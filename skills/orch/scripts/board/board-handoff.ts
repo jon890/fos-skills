@@ -80,7 +80,7 @@
 import { readFileSync, writeFileSync } from "node:fs"
 import { isAbsolute, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
-import { unfinishedClouds } from "../lib/cloud/records.ts"
+import { cloudRecords, ofFeature, unfinishedClouds } from "../lib/cloud/records.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
 import { boardHelp } from "../lib/help/board.ts"
 import { readBoard, seedDefaultSteps } from "../lib/board/board.ts"
@@ -293,6 +293,9 @@ function verificationTargets(env: Env, item: Record<string, unknown>, specs: rea
   for (const pr of pulls) if (isHere(pr)) elsewhere.delete(pr.number)
   for (const row of boardWorkerRows(item)) if (row.pr === null || !elsewhere.has(row.pr)) add(row.branch)
   for (const branch of waitingBranches(env, item)) add(branch)
+  // 클라우드 세션이 연 PR 은 보드에 없을 수 있다. 항목이 흡수한 옛 id 는 회신 뒤 항목과 함께 지워져, 보낼 때 브랜치를 적어 둔다
+  const feature = featureOf(item)
+  for (const row of cloudRecords(env.repo)) if (row.pr !== null && ofFeature(row, feature)) add(row.branch, row.pr)
   for (const text of specs) {
     const read = launchBranch(text)
     if ("branch" in read) add(read.branch)
@@ -425,14 +428,12 @@ async function dropHandedWaits(repo: string): Promise<void> {
   })
 }
 
+const featureOf = (item: Record<string, unknown>) => ({ ids: [item.id, ...absorbedIds(item)], issue: item.issue, branch: item.branch })
+
 // 클라우드에서 도는 작업은 worker 줄이 없다. 넘기면 받은 맥이 같은 일을 다시 시작한다
 function refuseCloud(repo: string, item: Record<string, unknown>): void {
-  const ids = [item.id, ...absorbedIds(item)]
-  const key = issueKey(item.issue)
-  // 보드에 두지 않는 작업은 기록에 항목이 없어 이슈로도 보고, 새 항목을 적은 작업은 다른 항목과 브랜치가 같을 수 있어 브랜치로도 본다
-  const row = unfinishedClouds(repo).find(
-    (entry) => (entry.item !== null && ids.includes(entry.item)) || (!!item.branch && entry.specBranch === item.branch) || (key !== null && issueKey(entry.row.cloud?.issue) === key),
-  )
+  const feature = featureOf(item)
+  const row = unfinishedClouds(repo).find((entry) => ofFeature(entry, feature))
   if (row) throw new Refused(`${item.id} 에 클라우드에서 끝나지 않은 작업(${row.id}, ${row.state})이 있다. PR 이 끝나거나 \`orch worker cloud-done --id ${row.id}\` 로 끝낸 뒤 넘긴다`)
 }
 

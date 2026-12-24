@@ -1,9 +1,10 @@
 // 상대 인스턴스를 등록한 저장소에서 이 인스턴스가 띄웠거나 맡은 브랜치의 PR 만 충돌 알림과 자동 머지 대상으로 고른다. 건너뛴 PR 은 loop.log 의 PEER-PR-SKIP 으로 본다.
-// 이 인스턴스가 띄운 클라우드 작업의 PR 도 맡는다. PR 을 찾은 기록은 PR 번호로만 알아보고, 아직 찾지 못한 끝나지 않은 기록은 브랜치로 알아본다.
-// 끝난 기록의 브랜치로는 알아보지 않는다. 상대가 같은 이름의 브랜치를 새로 쓸 수 있다.
-import { cloudRecords } from "../lib/cloud/records.ts"
+// 이 인스턴스가 띄운 클라우드 작업의 PR 도 맡는다. 기록에 적힌 PR 번호로만 알아보고 브랜치 이름으로는 알아보지 않는다. 상대가 같은 이름의 브랜치를 쓸 수 있다.
+// 번호는 앞서 도는 클라우드 PR 찾기(steps/cloud-prs.ts)가 lib/cloud/track.ts 의 cloudPrOf 로 이 작업의 PR 인지 가려 적는다. 번호가 없으면 그 PR 이 아니라고 봤거나 아직 보지 못한 것이다.
+import { issueKey } from "../core/issue-text.ts"
+import { cloudRecords, ofFeature } from "../lib/cloud/records.ts"
 import { parseIssueUrl, readClaims } from "../lib/distribution/claims.ts"
-import { readRecords, recordedAtOf } from "../lib/distribution/handoff-records.ts"
+import { readRecords, recordedAtOf, type HandoffRecord } from "../lib/distribution/handoff-records.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
 import { allLaunches } from "../lib/launch/launched.ts"
 import { readReadinessBoard } from "../lib/pr/merge-readiness.ts"
@@ -22,25 +23,28 @@ function localBranches(repo: string): (pr: number, branch: string) => boolean {
 
   const launches = new Set([...allLaunches(repo), ...launchHistory(repo)].map((launch) => launch.branch))
   const clouds = cloudRecords(repo)
-  const handoffs = new Map(
-    readRecords(repo)
-      .sort((a, b) => recordedAtOf(a) - recordedAtOf(b))
+  // 가장 최근 기록이 앞이다
+  const records = readRecords(repo)
+    .sort((a, b) => recordedAtOf(b) - recordedAtOf(a))
+    .map((record) => ({
+      record,
       // 기능 하나는 한 맥이 맡으므로, 넘긴 기능에서 알던 브랜치는 모두 받은 맥의 것이다. 되돌아오면 목록을 지워 다시 이 맥의 것이 된다.
       // 받은 기록과 목록이 없는 옛 기록은 대표 브랜치와 검증 기록을 함께 넘긴 브랜치만 안다
-      .flatMap((record) =>
-        [...new Set([record.branch, ...(record.verificationTargets ?? []).map((target) => target.branch), ...(record.verifiedBranches ?? [])])]
-          .filter(Boolean)
-          .map((branch) => [branch, record] as const),
-      ),
-  )
+      branches: new Set([record.branch, ...(record.verificationTargets ?? []).map((target) => target.branch), ...(record.verifiedBranches ?? [])].filter(Boolean)),
+    }))
+  // 되돌아온 기능은 받은 기록의 항목 id 가 보낸 기록과 다르다. 같은 이슈의 인계는 한 기능으로 본다
+  const itemsOf = (record: HandoffRecord) =>
+    records.flatMap(({ record: other }) => (other === record || (issueKey(record.issue) !== null && issueKey(other.issue) === issueKey(record.issue)) ? [other.item] : []))
   const policy = loadMachinePolicy()
   const self = policy.ok ? policy.value.self : undefined
   let board: ReturnType<typeof readReadinessBoard> | undefined
 
   return (pr, branch) => {
-    const cloud = clouds.find((row) => (row.pr === null ? row.state !== "ended" && row.branch === branch : row.pr === pr))
-    // 인계는 이전 띄우기 기록보다 우선한다. 클라우드 세션은 지시서와 다른 이름의 브랜치로 PR 을 열 수 있어 지시서의 브랜치를 넘긴 기록도 본다
-    const handoff = handoffs.get(branch) ?? (cloud && handoffs.get(cloud.specBranch))
+    const cloud = clouds.find((row) => row.pr === pr)
+    // 인계는 이전 띄우기 기록보다 우선한다. 클라우드 PR 은 보드에 없어 인계 기록의 브랜치에서 빠질 수 있으므로, 그 작업의 기능을 넘긴 기록도 본다
+    const handoff = records.find(
+      ({ record, branches }) => branches.has(branch) || (cloud && (branches.has(cloud.specBranch) || ofFeature(cloud, { ids: itemsOf(record), issue: record.issue, branch: record.branch }))),
+    )?.record
     if (handoff) return handoff.role === "receive" && (handoff.state === "claimed" || handoff.state === "replied")
     if (cloud || launches.has(branch)) return true
     if (!self) return false
