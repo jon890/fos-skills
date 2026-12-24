@@ -5,7 +5,7 @@ export const STORED = {
   path: "store/board/board-unmatched.json",
   summary: "머지됐지만 보드 단계에 맞추지 못한 PR 을 항목마다 적고 알린 시각을 남긴다.",
   cleanup:
-    "보드 동기화가 항목이 없거나, 남은 단계가 없거나, 그 PR 의 꼬리표가 붙은 단계가 끝났거나, 항목에서 제외한 PR(`board-follow.json` 의 `ignored`)임을 확인하면 지운다. `orch board ignore` 는 그 항목과 PR 의 기록을 바로 지운다. 조회에 실패한 항목은 남긴다.",
+    "보드 동기화가 항목이 없거나, 남은 단계가 없거나, 그 PR 의 꼬리표가 붙은 단계가 끝났거나, 항목에서 제외한 PR(`board-follow.json` 의 `ignored`)임을 확인하면 지운다. `orch board ignore` 는 그 항목과 PR 의 기록을 바로 지운다. PR 줄을 고를 근거가 없는 머지(`unpicked`)는 단계 대신 PR 줄에 걸렸는지로 정하고, 항목이 done 이면 한 번 알린 뒤에 지운다. 조회에 실패한 항목은 남긴다.",
 }
 
 export type UnmatchedEntry = {

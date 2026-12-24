@@ -20,6 +20,7 @@ import { isObject } from "../../core/json.ts"
 import { withNext } from "../help/next.ts"
 import { autoAdvanceOf } from "../../core/auto-advance.ts"
 import { ConfigError, loadConfig } from "../config.ts"
+import { ignoredPrs } from "./board-unmatched.ts"
 import { designNewer, designTable } from "./design-table.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { mainCheckout } from "../git.ts"
@@ -149,7 +150,9 @@ export function featureAdvance(
     const status = rowsStatus(item, steps, resolved.done)
     return { ...resolved, add: null, status, lastStage: status === "done", op: { ...head, status, ...tail } }
   }
-  const hold = implementationHold(item, steps, source, laterPr)
+  // 항목에서 제외한 PR 이 걸린 다른 줄은 그 단계를 붙잡지 않는다. 붙잡는지 정할 때만 머지된 것과 같게 본다
+  const settled = [...prNumbers(item["merged-pr"]), ...ignoredPrs(repo, item)].join(", ")
+  const hold = implementationHold({ ...item, "merged-pr": settled }, steps, source, laterPr)
   if (hold) {
     const done = resolved.done.filter((number) => !hold.steps.includes(number))
     return { ...resolved, done, add: null, status: "doing", lastStage: false, op: { ...head, done: done.join(","), status: "doing", ...tail } }

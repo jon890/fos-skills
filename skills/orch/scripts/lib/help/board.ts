@@ -126,7 +126,7 @@ export const PR_ROW: HelpDoc = {
 export const IGNORE: HelpDoc = {
   command: "orch board ignore",
   purpose:
-    "다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않게 하고 알림과 사건 목록에서 뺀다. 이미 merged-pr 칸에 붙은 PR 이면 그 칸에서도 뺀다. 그 PR 의 못 맞춘 머지 기록(BOARD-UNMATCHED)도 지우고 다시 남기지 않는다. 단계 표시는 그대로다.",
+    "다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않게 하고 알림과 사건 목록에서 뺀다. 이미 merged-pr 칸에 붙은 PR 이면 그 칸에서도 뺀다. 그 PR 의 못 맞춘 머지 기록(BOARD-UNMATCHED)도 지우고 다시 남기지 않는다. 단계 표시는 그대로다. 제외한 PR 은 항목의 완료를 막지 않고, 머지나 배포가 단계(사건 꼬리표 포함)를 끝내지 않는다. 풀려면 그 PR 을 직접 건다. PR 줄이면 `orch board pr-row <항목> <번호> --move <PR>`, 단계면 step text 나 add-step 의 --on 이다. worker 가 그 PR 을 다시 맡은 것만으로는 풀리지 않는다.",
   args: "<항목> <PR> [옵션]",
   options: COMMON,
   exit: EXIT,

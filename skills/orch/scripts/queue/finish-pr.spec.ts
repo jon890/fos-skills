@@ -11,6 +11,7 @@ import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import { main as orch } from "../../bin/orch.ts"
 import { main, reportError } from "./finish-pr.ts"
+import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
 import { writeBoard } from "../lib/board/board-file.ts"
 import { registerRun } from "../lib/coordinator/loop.ts"
 import { closeAnswered } from "../lib/coordinator/requests.ts"
@@ -117,6 +118,8 @@ type Ctx = {
   later: string
   init: string
   hooks: Record<string, HookFake>
+  // 마무리와 정리가 부르는 git. 테스트가 run 을 감싸 실패를 만든다
+  memory: MemoryGit
   git: (...args: string[]) => string
   tidyBoard: (file: string) => Promise<Done>
   syncBoard: (file: string) => Promise<Done>
@@ -187,6 +190,7 @@ function setup(t: TestContext): Ctx {
     later,
     init,
     hooks,
+    memory,
     git,
     tidyBoard: (file) => world.tidyBoard(["--board", file, "--repo", repo], env),
     syncBoard: (file) => world.syncBoard(["--board", file, "--repo", repo], env),
@@ -1109,6 +1113,102 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.ok(!starting(c.calls(), "orca orchestration send").some((line) => line.includes("--to run:run_from")), c.calls().join("\n"))
   })
 
+  test("요청 기록의 PR 주소로 찾은 항목이 그 PR 을 제외했으면 항목을 닫지 않고 요청 완료도 보내지 않는다", async (t) => {
+    const c = setup(t)
+    const record = requestScene(c)
+    const saved = () => JSON.parse(readFileSync(record, "utf8"))
+    const evidence = { url: "https://git.example.com/owner/repo/pull/77", merge_commit: c.merge, deployment: "not_required", deploy_commit: null }
+    writeFileSync(record, JSON.stringify({ ...saved(), delivery_id: "approved", delivery_state: "delivered", response_version: 1, pr_evidence: [evidence] }))
+    const before = saved()
+    const file = join(c.tmp, "board.json")
+    const row = { id: "r1", number: 1, name: "로그인", requirements: [], after: [], status: "열림", prs: [{ number: 77 }] }
+    const item = { id: "req-1", status: "doing", title: "로그인", pr: "77", feature: "docs/features/a", "feature-repo": c.repo, details: ["✓ 1. 기능 technical-design"], "pr-rows": [row] }
+    writeFileSync(file, JSON.stringify({ items: [item] }))
+    withRun(
+      ([, ...args], opts) => c.memory.run(args, opts),
+      () => updateFollowState(c.repo, (state) => setRecord(state, "req-1", "77", { state: "ignored", mergedAt: "", stages: [], notified: null })),
+    )
+    const r = await c.finish([...COMPLETE, "--board", file])
+    assert.equal(r.code, 0, both(r))
+    has(both(r), "보드 req-1 에서 제외한 PR 이라 요청 R1 을 고치지 않는다: PR 77")
+    lacks(both(r), "보드 req-1 done")
+    lacks(r.stdout, "REQUEST-DONE")
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).items, [item])
+    assert.deepEqual(saved(), before)
+  })
+
+  // 연동 요청 R1 의 항목에 PR 77 이 걸려 있고, 요청 기록에는 앞서 머지된 PR 78 의 근거가 있다
+  async function finishWithEarlierPr(t: TestContext, how: { excluded: string[]; undone?: string; deployment?: string; followup?: boolean; args?: string[] }) {
+    const c = setup(t)
+    const record = requestScene(c)
+    const saved = () => JSON.parse(readFileSync(record, "utf8"))
+    const deployment = how.deployment ?? "not_required"
+    const evidence = [{ url: "https://git.example.com/owner/repo/pull/78", merge_commit: "b".repeat(40), deployment, deploy_commit: null }]
+    writeFileSync(
+      record,
+      JSON.stringify({
+        ...saved(),
+        delivery_id: "approved",
+        delivery_state: "delivered",
+        response_version: 1,
+        pr_evidence: evidence,
+        result: { merged_prs: [evidence[0].url], deployment, summary: null },
+      }),
+    )
+    const file = join(c.tmp, "board.json")
+    writeFileSync(
+      file,
+      JSON.stringify({ items: [{ id: "req-1", status: "doing", title: "요청 R1: 로그인", pr: "77", details: ["1. PR #77"], ...(how.undone ? { "auto-undone": [how.undone] } : {}) }] }),
+    )
+    writeFileSync(join(c.repo, ".orch", "config.json"), JSON.stringify({ finish: { board: file } }))
+    if (how.followup)
+      writeFileSync(
+        join(c.repo, ".orch", "state", "followups.json"),
+        JSON.stringify({
+          items: [{ pr: 78, title: "t", text: "배포 후 smoke", merge_commit: null, deploy: "none", added_at: "2026-11-20T00:00:00.000Z", notified_at: null, done_at: null, note: null }],
+        }),
+      )
+    withRun(
+      ([, ...args], opts) => c.memory.run(args, opts),
+      () => updateFollowState(c.repo, (state) => how.excluded.forEach((pr) => setRecord(state, "req-1", pr, { state: "ignored", mergedAt: "", stages: [], notified: null }))),
+    )
+    const r = await c.finish(["--complete", "--board", file, ...(how.args ?? [])])
+    return { r, request: saved(), item: JSON.parse(readFileSync(file, "utf8")).items[0] as Json }
+  }
+
+  test("항목에서 제외한 PR 의 확인되지 않은 배포는 다른 PR 의 마무리와 요청 완료를 막지 않고, 제외하지 않은 PR 과 되돌린 PR 은 막는다", async (t) => {
+    const done = await finishWithEarlierPr(t, { excluded: ["78"], deployment: "unknown" })
+    assert.equal(done.r.code, 0, both(done.r))
+    has(done.r.stdout, "REQUEST-DONE R1")
+    assert.deepEqual([done.item.status, done.request.state, done.request.result.merged_prs], ["done", "done", ["https://git.example.com/owner/repo/pull/77"]])
+    // 근거 자체는 남긴다. 제외를 풀면 다시 센다
+    assert.equal(done.request.pr_evidence.length, 2)
+    for (const how of [{ excluded: [] }, { excluded: ["78"], undone: "78" }]) {
+      const held = await finishWithEarlierPr(t, { ...how, deployment: "unknown" })
+      assert.notEqual(held.r.code, 0, both(held.r))
+      has(both(held.r), "REQUEST-RESULT-UNCONFIRMED R1")
+      assert.deepEqual([held.item.status, held.request.state], ["doing", "accepted"])
+    }
+  })
+
+  test("항목에서 제외한 PR 의 배포 뒤 할 일은 다른 PR 의 마무리와 요청 완료를 막지 않고, 제외하지 않은 PR 의 할 일은 막는다", async (t) => {
+    const done = await finishWithEarlierPr(t, { excluded: ["78"], followup: true })
+    assert.equal(done.r.code, 0, both(done.r))
+    has(done.r.stdout, "REQUEST-DONE R1")
+    assert.deepEqual([done.item.status, done.request.state], ["done", "done"])
+    const held = await finishWithEarlierPr(t, { excluded: [], followup: true })
+    assert.notEqual(held.r.code, 0, both(held.r))
+    has(both(held.r), "PR 78 의 배포 뒤 할 일이 남았다")
+    assert.deepEqual([held.item.status, held.request.state], ["doing", "accepted"])
+  })
+
+  test("--board-id 로 항목을 직접 준 마무리는 그 항목이 제외한 PR 이어도 자기 머지를 요청 완료의 근거로 쓴다", async (t) => {
+    const got = await finishWithEarlierPr(t, { excluded: ["77", "78"], args: ["--board-id", "req-1"] })
+    assert.equal(got.r.code, 0, both(got.r))
+    has(got.r.stdout, "REQUEST-DONE R1")
+    assert.deepEqual(got.request.result.merged_prs, ["https://git.example.com/owner/repo/pull/77"])
+  })
+
   test("연동 요청은 중간 PR부터 근거를 보존하고 마지막 PR 배포와 범위 적용 뒤 완료한다", async (t) => {
     const c = setup(t)
     const record = requestScene(c)
@@ -1936,34 +2036,43 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     ...extra,
   })
 
-  // 루프가 다른 Run 에 묶여 보드 줄이 working 으로 남은 리뷰 worker 다. Orca 의 dispatch 상태는 따로 정한다
-  const staleReview = (c: Ctx, dispatches: Record<string, string> | undefined) => {
+  // 루프가 다른 Run 에 묶여 보드 줄이 working 으로 남은 worker 다. Orca 의 dispatch 상태는 따로 정한다
+  const staleWorker = (c: Ctx, dispatches: Record<string, string> | undefined, role = "follow") => {
     if (dispatches) c.state.orca = { dispatches }
-    return board(c, [unjudged({ workers: [workerRow("review", { dispatch: "ctx_review", worktree: "wr", branch: "feat/r", pr: 77 })] })])
+    return board(c, [unjudged({ workers: [workerRow(role, { dispatch: "ctx_other", worktree: "wr", branch: "feat/r", pr: 77 })] })])
   }
 
-  test("판정하지 못한 PR 이어도 다른 Run 의 끝난 리뷰 worker 줄이 working 으로 남았을 뿐이면 닫는다", async (t) => {
-    for (const status of ["completed", "failed", "canceled"]) {
+  test("판정하지 못한 PR 이어도 작업 중인 리뷰와 검증 worker 는 세지 않고 닫는다", async (t) => {
+    for (const role of ["review", "verify"]) {
       const c = setup(t)
-      const bin = staleReview(c, { ctx_review: status })
-      const r = await c.finish([...bin])
-      assert.equal(r.code, 0, `${status}: ${both(r)}`)
-      assert.equal(starting(c.calls(), "board set m done").length, 1, `${status}: ${c.calls().join("\n")}`)
-      has(starting(c.calls(), "orca ").join("\n"), "worker-show --dispatch ctx_review")
+      const r = await c.finish([...staleWorker(c, { ctx_other: "running" }, role)])
+      assert.equal(r.code, 0, `${role}: ${both(r)}`)
+      assert.equal(starting(c.calls(), "board set m done").length, 1, `${role}: ${c.calls().join("\n")}`)
     }
   })
 
-  test("판정하지 못한 PR 이면 살아 있는 worker 줄이나 조회에 실패한 줄이 있을 때 닫지 않는다", async (t) => {
+  test("판정하지 못한 PR 이어도 다른 Run 의 끝난 후속 worker 줄이 working 으로 남았을 뿐이면 닫는다", async (t) => {
+    for (const status of ["completed", "failed", "canceled"]) {
+      const c = setup(t)
+      const bin = staleWorker(c, { ctx_other: status })
+      const r = await c.finish([...bin])
+      assert.equal(r.code, 0, `${status}: ${both(r)}`)
+      assert.equal(starting(c.calls(), "board set m done").length, 1, `${status}: ${c.calls().join("\n")}`)
+      has(starting(c.calls(), "orca ").join("\n"), "worker-show --dispatch ctx_other")
+    }
+  })
+
+  test("판정하지 못한 PR 이면 살아 있는 후속 worker 줄이나 조회에 실패한 줄이 있을 때 닫지 않는다", async (t) => {
     const cases: [string, Record<string, string> | undefined][] = [
-      ["살아 있는 worker", { ctx_review: "running" }],
+      ["살아 있는 worker", { ctx_other: "running" }],
       ["조회 실패", undefined],
-      ["빈 상태", { ctx_review: "" }],
-      ["알 수 없는 상태", { ctx_review: "unknown" }],
-      ["abandoned", { ctx_review: "abandoned" }],
+      ["빈 상태", { ctx_other: "" }],
+      ["알 수 없는 상태", { ctx_other: "unknown" }],
+      ["abandoned", { ctx_other: "abandoned" }],
     ]
     for (const [name, dispatches] of cases) {
       const c = setup(t)
-      const bin = staleReview(c, dispatches)
+      const bin = staleWorker(c, dispatches)
       const r = await c.finish([...bin])
       assert.equal(r.code, 0, `${name}: ${both(r)}`)
       assert.equal(starting(c.calls(), "board set m done").length, 0, `${name}: ${c.calls().join("\n")}`)
@@ -2013,7 +2122,8 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
   test("마일스톤 항목은 판정하지 못한 PR 이면 열린 PR, 다른 작업 중 worker, 남은 일 줄이 있을 때 done 으로 바꾸지 않는다", async (t) => {
     const cases: [string, Json][] = [
       ["열린 PR", unjudged({ pr: "77, 78" })],
-      ["작업 중 worker 가", unjudged({ workers: [workerRow("review")] })],
+      ["작업 중 구현 worker 가", unjudged({ workers: [workerRow("impl")] })],
+      ["작업 중 후속 worker 가", unjudged({ workers: [workerRow("follow")] })],
       ["남은 일 줄이", unjudged({ details: [{ text: "1. PR", done: false }, { text: "2. 머지", done: false }, "남은 일: PR #78"] })],
     ]
     for (const [name, item] of cases) {
@@ -3349,6 +3459,81 @@ test("합친 기능 항목의 마무리는 종료를 확인한 worker 의 줄을
     assert.equal(r.code, 0, both(r))
     has(both(r), confirmed ? "보드 a done" : "보드 a doing(합친 항목에 worker 가 작업 중이다)")
     assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, confirmed ? "done" : "doing")
+  }
+})
+
+test("합친 기능 항목의 마무리는 작업 중인 리뷰와 검증 worker 를 세지 않고 닫는다", async (t) => {
+  for (const role of ["review", "verify"]) {
+    const c = setup(t)
+    const file = join(c.tmp, "board.json")
+    const item = closingItem("마무리, PR 줄 있음")
+    const live = { role, worktree: "live", branch: "live", dispatch: "d_live", pr: 77, status: "working", at: "2026-12-24" }
+    writeFileSync(file, JSON.stringify({ items: [{ ...item, absorbed: ["b"], workers: [...(item.workers as Json[]), live] }] }))
+    const r = await c.finish(["--complete", "--board", file])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done", `${role}: ${both(r)}`)
+  }
+})
+
+test("항목에서 제외한 PR 이 pr 칸에 남아 있어도 마무리는 남은 PR 로 보지 않고 닫는다", async (t) => {
+  for (const item of [{ ...closingItem("마무리, PR 줄 있음"), absorbed: ["b"] }, closingItem("마무리, stages 있음")]) {
+    const c = setup(t)
+    const file = join(c.tmp, "board.json")
+    writeFileSync(file, JSON.stringify({ items: [{ ...item, pr: "77, 78" }] }))
+    Object.assign(c.state, { prs: { 78: { state: "MERGED" } } })
+    withRun(
+      ([, ...args], opts) => c.memory.run(args, opts),
+      () => updateFollowState(c.repo, (state) => setRecord(state, "a", "78", { state: "ignored", mergedAt: "", stages: [], notified: null })),
+    )
+    const r = await c.finish(["--complete", "--board", file])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done", both(r))
+  }
+})
+
+test("항목에서 제외한 PR 의 마무리는 그 항목을 고치지 않고, 같은 PR 이 걸린 다른 항목에는 반영한다", async (t) => {
+  for (const item of [closingItem("마무리, PR 줄 있음"), closingItem("마무리, stages 있음")]) {
+    const c = setup(t)
+    const file = join(c.tmp, "board.json")
+    const board = () => JSON.parse(readFileSync(file, "utf8")).items as Json[]
+    withRun(
+      ([, ...args], opts) => c.memory.run(args, opts),
+      () => updateFollowState(c.repo, (state) => setRecord(state, "a", "77", { state: "ignored", mergedAt: "", stages: [], notified: null })),
+    )
+    writeFileSync(file, JSON.stringify({ items: [item] }))
+    const alone = await c.finish(["--complete", "--board", file])
+    assert.equal(alone.code, 0, both(alone))
+    has(both(alone), "보드 a 에서 제외한 PR 이라 그 항목을 고치지 않는다: PR 77")
+    assert.deepEqual(board(), [item])
+    writeFileSync(file, JSON.stringify({ items: [item, { ...item, id: "b" }] }))
+    const shared = await c.finish(["--complete", "--board", file])
+    assert.equal(shared.code, 0, both(shared))
+    assert.deepEqual(
+      board().map((one) => one.status),
+      ["doing", "done"],
+      both(shared),
+    )
+  }
+})
+
+test("정리와 배포 확인의 fetch 가 ref 잠금 충돌이면 다시 받은 뒤에 이어 가고, 다른 실패는 다시 받지 않는다", async (t) => {
+  const lost = `error: cannot lock ref 'refs/remotes/origin/main': is at ${"1".repeat(40)} but expected ${"2".repeat(40)}`
+  for (const [stderr, tries] of [
+    [lost, 3],
+    ["fatal: unable to access", 1],
+  ] as const) {
+    const c = setup(t)
+    const real = c.memory.run.bind(c.memory)
+    const fetches: Record<string, number> = { cleanup: 0, deploy: 0 }
+    c.memory.run = (args, call) => {
+      const kind = args[0] !== "fetch" ? null : args.includes("--prune") ? "cleanup" : args.at(-1) === "main" ? "deploy" : null
+      // 앞의 두 번만 실패한다
+      return kind && ++fetches[kind] <= 2 ? { code: 1, stdout: "", stderr, timedOut: false } : real(args, call)
+    }
+    const r = await c.finish([...COMPLETE, ...DEPLOY])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(starting(c.calls(), "sweep ").length, 1)
+    assert.deepEqual(fetches, { cleanup: tries, deploy: tries }, both(r))
   }
 })
 

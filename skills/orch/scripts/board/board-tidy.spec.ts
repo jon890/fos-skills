@@ -5,6 +5,9 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path"
 import { beforeEach, test } from "node:test"
 import { git, gitRepo, run, states, step, tmp, worker, type Json } from "../../tests/helpers/board-sync-world.ts"
+import { repoRunner } from "../../tests/helpers/repo-git.ts"
+import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
+import { withRun } from "../lib/proc.ts"
 import { applyAdd, type AddInput } from "../core/approvals.ts"
 import { updateApprovals } from "../lib/board/approvals.ts"
 import { nightDate } from "../lib/records/night-log.ts"
@@ -54,6 +57,9 @@ const onPr = (id: string, rest: Json = {}): Json => ({
   ...rest,
 })
 
+const exclude = (id: string, ...prs: string[]) =>
+  withRun(repoRunner, () => updateFollowState(tmp, (state) => prs.forEach((pr) => setRecord(state, id, pr, { state: "ignored", mergedAt: "", stages: [], notified: null }))))
+
 function addCard(item: string): void {
   const card = { id: `step-${item}-1`, kind: "step", title: "확인", run: "R", terminal: null, preview: null, item, step: 1, then: null, real: null, command: null, links: [] }
   updateApprovals(tmp, (current, now) => ({ file: applyAdd(current, card as unknown as AddInput, now).file, result: null }))
@@ -82,6 +88,45 @@ test("합친 뒤 PR 이 머지되면 board-sync 가 옮겨 온 머지 단계까�
   await syncOnce()
   assert.ok((byId("a")!.details as { text: string; done: boolean }[]).filter((line) => /^\d/.test(line.text)).every((line) => line.done))
   await syncOnce()
+  assert.equal(byId("a")!.status, "done")
+})
+
+test("한쪽이 그 PR 을 제외했으면 같은 PR 이어도 합치지 않고, 머지는 제외하지 않은 항목에만 반영된다", async () => {
+  for (const [out, own] of [
+    ["a", "b"],
+    ["b", "a"],
+  ]) {
+    states["5"] = "OPEN"
+    save(onPr("a"), onPr("b"))
+    exclude(out, "5")
+    assert.doesNotMatch(await tidy(), /합침|합치지 않았다|같은 일일 수 있음/)
+    assert.deepEqual(
+      items().map((item) => item.id),
+      ["a", "b"],
+    )
+    writeFileSync(join(tmp, "state.json"), JSON.stringify({ 5: "MERGED" }))
+    for (let tick = 0; tick < 3; tick++) await syncOnce()
+    assert.equal(byId(own)!.status, "done", `${out} 가 제외`)
+    assert.equal(byId(out)!.status, "doing", `${out} 가 제외`)
+    // 다음 차례를 위해 기록을 비운다
+    withRun(repoRunner, () => updateFollowState(tmp, (state) => void (state.prs = {})))
+    nextDay()
+  }
+})
+
+test("같은 PR 의 두 항목이어도 없어질 항목에 제외한 다른 PR 이 있으면 합치지 않고 알린다", async () => {
+  states["5"] = "OPEN"
+  save(onPr("a"), onPr("b"))
+  exclude("b", "7")
+  assert.match(await tidy(), /합치지 않았다: b 에서 제외한 PR #7 의 기록을 옮기지 못한다/)
+  assert.equal(items().length, 2)
+})
+
+test("단계를 모두 끝낸 항목은 제외한 PR 이 pr 칸에 남아 있어도 닫는다", async () => {
+  states["5"] = "OPEN"
+  exclude("a", "5")
+  save(onPr("a", { stages: undefined, details: [step("1. 문서", true)] }))
+  await tidy()
   assert.equal(byId("a")!.status, "done")
 })
 
@@ -202,6 +247,19 @@ for (const [name, change] of [
     save({ id: "z", title: "일", status: "wait", details: [step("1. 확인", true)], ...change })
     await tidy()
     assert.notEqual(byId("z")!.status, "done")
+  })
+}
+
+for (const role of ["review", "verify"]) {
+  test(`작업 중인 ${role} worker 만 있으면 단계를 모두 끝낸 항목은 닫고, 같은 PR 의 두 항목은 합치지 않는다`, async () => {
+    states["5"] = "OPEN"
+    liveWorktree()
+    const workers = [worker(role, "wt", "d1", { branch: "wt", pr: 5 })]
+    save({ id: "z", title: "일", status: "wait", details: [step("1. 확인", true)], workers }, onPr("a"), onPr("b", { workers }))
+    const text = await tidy()
+    assert.equal(byId("z")!.status, "done", text)
+    assert.ok(byId("a") && byId("b"))
+    assert.match(text, /합치지 않았다: worker 가 작업 중이다/)
   })
 }
 

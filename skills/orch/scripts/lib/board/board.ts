@@ -28,6 +28,7 @@ import { rawSection } from "../../core/config-zone.ts"
 import { rulesFrom } from "../pr/last-pr.ts"
 import { loadConfig } from "../config.ts"
 import { boardOwner, boardPath, writeBoard } from "./board-file.ts"
+import { ignoredPrs } from "./board-unmatched.ts"
 import { findBoardItem, hasTask, type BoardQuery } from "../../core/board-find.ts"
 import { boardIdOf, boardNewOf, boardNoneOf, branchesOf, featureFolderOf, featureSpecOf, featureStageLine, featureStagesOf, prRowOf, workerRoleOf, interimOf } from "../spec/spec.ts"
 import { readSpecFrontmatter, specDiagnostics } from "../spec/spec-frontmatter.ts"
@@ -835,12 +836,13 @@ export function prTaskRef(repo: string, title: string): string | null {
 }
 
 // pr 칸이 빈 항목을 브랜치로 찾아 그 PR 번호로 채운다. 채운 항목 id 를 내고, 찾지 못했거나 pr 칸에 이미 든 항목이거나
-// 둘 이상이면 null 이다. 보드 명령이 실패하면 Error 다
+// 둘 이상이면 null 이다. 그 PR 을 제외한 항목(orch board ignore)도 채우지 않고 null 이다. 보드 명령이 실패하면 Error 다
 // ref 를 주면 업무 번호도 빈 칸일 때만 함께 채운다. repo 는 그 PR 의 저장소다
 export function linkBoardPr(repo: string, file: string, number: string, branch: string, ref?: string | null): string | null {
   const found = findBoardItems(file, number, branch, null, repo)
   if (!found || found.by !== "branch" || found.ids.length !== 1) return null
   const id = found.ids[0]
+  if (ignoredPrs(repo, { id }).has(number)) return null
   const worktree = found.rows?.[id]
   // worker 줄로 찾았으면 줄의 pr 과 항목 pr 칸을 worker-link 하나로 함께 쓴다. 업무 번호 채우기도 같은 트랜잭션이라 둘 중 하나만 저장되지 않는다
   const ops: BoardOp[] =
