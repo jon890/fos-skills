@@ -22,7 +22,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { isObject } from "../../core/json.ts"
-import { parseVerification, VERIFICATION_VERSION } from "../../core/verification.ts"
+import { parseVerification, VERIFICATION_VERSION } from "../../core/verifications.schema.ts"
 import type { BranchRecord } from "../../core/verification.ts"
 import { saveText, savedText } from "../fs.ts"
 import { handOverStatePath, stateFile, type StateFile } from "../state-layout.ts"

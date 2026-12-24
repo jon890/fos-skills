@@ -77,6 +77,23 @@ test("--machine 은 범위를 벗어난 값과 모르는 키를 거절하고 파
   }
 })
 
+test("--machine unset 은 저장소 설정처럼 모르는 키와 절도 지운다", async () => {
+  mkdirSync(join(dir, "conf"), { recursive: true })
+  writeFileSync(file, JSON.stringify({ capacity: { slot_max: 2, nope: 1 }, heavy: {} }))
+  const unset = await run(["unset", "capacity.nope", "heavy", "--machine"])
+  assert.equal(unset.status, 0, unset.stderr)
+  assert.match(unset.stdout, /^CONFIG-UNSET capacity\.nope \(이전: 1\)$/m)
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { capacity: { slot_max: 2 } })
+
+  // 다른 문제가 남아 있어도 하나씩 지울 수 있다. set 은 틀린 값이 남으면 거절한다
+  writeFileSync(file, JSON.stringify({ capacity: { nope: 1 }, heavy: {} }))
+  assert.equal((await run(["set", "capacity.slot_max", "2", "--machine"])).status, 1)
+  const one = await run(["unset", "capacity.nope", "--machine"])
+  assert.equal(one.status, 0, one.stderr)
+  assert.match(one.stderr, /heavy: 모르는 절이다/)
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { heavy: {} })
+})
+
 test("--machine set 은 범위 안의 capacity.min_mem 을 파일에 적는다", async () => {
   const set = await run(["set", "capacity.min_mem", "20", "--machine"])
   assert.equal(set.status, 0, set.stderr)

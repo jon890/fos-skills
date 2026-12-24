@@ -2,7 +2,7 @@
 // 설정 값과 훅 명령의 전체 경로는 출력에 남기면 안 된다. 그 머신에만 있는 경로이거나 비밀일 수 있다.
 
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { chmodSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { Repo, SCRIPTS_DIR } from "./helpers.ts"
@@ -249,14 +249,11 @@ describe("훅", () => {
   })
 
   test("commit-msg 훅이 있으면 그 파일을 근거로 문장을 지우라고 한다", () => {
-    const { done } = run({ "rules.md": "커밋 메시지의 금지어는 검사로 막는다.\n", "settings.json": EMPTY, "githooks/commit-msg": "#!/bin/sh\n" }, [
-      "--rules",
-      "rules.md",
-      "--settings",
-      "settings.json",
-      "--git-hooks",
-      "githooks",
-    ])
+    const repo = new Repo("hc-axis-")
+    repo.file("rules.md", "커밋 메시지의 금지어는 검사로 막는다.\n")
+    repo.file("settings.json", EMPTY)
+    chmodSync(repo.file("githooks/commit-msg", "#!/bin/sh\n"), 0o755)
+    const done = repo.run("find_axis_candidates", ["--rules", "rules.md", "--settings", "settings.json", "--git-hooks", "githooks"])
     assert.match(done.stdout, /판정: 제거\n안: 문장을 지운다\. git 훅이 있다\n근거: githooks\/commit-msg:1 훅 commit-msg/)
   })
 

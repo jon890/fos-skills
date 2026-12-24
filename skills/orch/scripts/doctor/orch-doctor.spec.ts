@@ -1124,10 +1124,10 @@ describe("저장소 판정", () => {
   test("옛 nudge 핸들러와 남은 대기 pid 를 알려 자동 종료하지 않는다", async () => {
     write(join(tmp, ".orch", "hooks", "worker-stalled.ts"), "const args = ['worker', 'nudge']")
     const ps = join(tmp, "ps.txt")
-    write(ps, "123 node /old/wait-important.ts --run r\n")
+    write(ps, "900000123 node /old/wait-important.ts --run r\n")
     const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill, "--run", "r"], { env: { FAKE_PS: ps } })
     assert.match(r.stdout, /NUDGE-HANDLER .*worker-stalled.ts/)
-    assert.match(r.stdout, /WAITER-LEFT 123/)
+    assert.match(r.stdout, /WAITER-LEFT 900000123/)
   })
 
   test("한 단계에 오래 머문 머지 큐를 QUEUE-STUCK 과 멈추는 명령으로 알리고 종료 코드를 바꾸지 않는다", async () => {
@@ -1996,13 +1996,13 @@ describe("session-resume", () => {
     writeFileSync(
       psFile,
       [
-        "  111 node --disable-warning=ExperimentalWarning /x/orch/scripts/wait-important.ts --run r --ack d1",
-        "  222 /bin/zsh -c node --disable-warning=ExperimentalWarning /x/orch/scripts/wait-important.ts --run r",
-        "  333 node --disable-warning=ExperimentalWarning /x/orch/scripts/wait-important.ts --run r2",
-        "  444 node --disable-warning=ExperimentalWarning /x/orch/scripts/watch-questions.ts --run r",
-        "  555 orca orchestration check --run r --wait",
-        "  666 /usr/bin/env node /tmp/wait-important-bin-x/orca orchestration check --run r --wait --json",
-        "  777 /bin/bash -c node --disable-warning=ExperimentalWarning /x/orch/scripts/watch-questions.ts --run r",
+        "  900000111 node --disable-warning=ExperimentalWarning /x/orch/scripts/wait-important.ts --run r --ack d1",
+        "  900000222 /bin/zsh -c node --disable-warning=ExperimentalWarning /x/orch/scripts/wait-important.ts --run r",
+        "  900000333 node --disable-warning=ExperimentalWarning /x/orch/scripts/wait-important.ts --run r2",
+        "  900000444 node --disable-warning=ExperimentalWarning /x/orch/scripts/watch-questions.ts --run r",
+        "  900000555 orca orchestration check --run r --wait",
+        "  900000666 /usr/bin/env node /tmp/wait-important-bin-x/orca orchestration check --run r --wait --json",
+        "  900000777 /bin/bash -c node --disable-warning=ExperimentalWarning /x/orch/scripts/watch-questions.ts --run r",
         "",
       ].join("\n"),
     )
@@ -2028,8 +2028,8 @@ describe("session-resume", () => {
     assert.equal(input.run, "r")
     assert.equal(input.repo, tmp)
     assert.equal(input.base, "")
-    // 대기(111)와 질문 감시(444)만 센다. 다른 Run(333), 셸(222, 777), 자식 await check(555, 666)는 뺀다
-    assert.deepEqual(input.waiters, [111, 444])
+    // 대기(900000111)와 질문 감시(900000444)만 센다. 다른 Run(900000333), 셸(900000222, 900000777), 자식 await check(900000555, 900000666)는 뺀다
+    assert.deepEqual(input.waiters, [900_000_111, 900_000_444])
     assert.deepEqual(input.unanswered, ["q1"])
     assert.equal(input.loop_alive, false)
   })

@@ -15,10 +15,12 @@ import { main as orch } from "../../bin/orch.ts"
 import { startScript, throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { withInprocReference } from "../../tests/helpers/reference-inproc.ts"
+import { memoryLock } from "../../tests/helpers/heavy-slot-world.ts"
 import { linkedWorktree, repoGit } from "../../tests/helpers/repo-git.ts"
 import { PUBLIC_REPO } from "../../tests/helpers/cloud-world.ts"
 import { memoryOf } from "../../tests/fixtures/github-spec.ts"
 import { withProbe } from "../lib/distribution/multi-mac-policy.ts"
+import { withLocker } from "../lib/flock.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import { ConfigError, updateConfig } from "../lib/config.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
@@ -260,6 +262,43 @@ test("worktree 와 --repo 는 주 checkout 을 쓰고 ORCH_DIR 도 따른다", a
   const orchDir = join(dir, "custom")
   await ok(["set", "routing.review_author", "custom"], { ORCH_DIR: orchDir })
   assert.equal(JSON.parse(readFileSync(join(orchDir, "config.json"), "utf8")).routing.review_author, "custom")
+})
+
+test("--repo 가 없는 폴더나 owner/name 이면 사용법 오류로 멈추고 새 폴더에 설정을 만들지 않는다", async () => {
+  mkdirSync(join(repo, ".git"))
+  const missing = join(dir, "missing")
+  for (const [given, reason] of [
+    ["octo/app", /octo\/app 는 GitHub 의 owner\/name 모양이다/],
+    [missing, /--repo 가 디렉터리가 아니다/],
+  ] as const)
+    for (const args of [["set", "queue.method", "squash"], ["unset", "queue.method"], ["get", "queue.method"], ["show"]]) await refused([...args, "--repo", given], reason, 2)
+  assert.deepEqual([existsSync(join(repo, "octo")), existsSync(missing)], [false, false])
+})
+
+test("이슈를 켠 뒤 기존 항목 목록을 남기지 못하면 저장한 값은 두고 경고하며 재시작 안내까지 낸다", async () => {
+  mkdirSync(join(repo, ".git"))
+  put({})
+  writeFileSync(join(repo, ".orch/board.json"), "{ broken")
+  const done = await withLocker(memoryLock().lock, () => ok(["set", "issues.enabled", "true", "--json"]))
+  assert.match(done.stdout, /CONFIG-SET issues\.enabled true/)
+  assert.match(done.stderr, /기존 기능 항목을 남기지 못했다/)
+  assert.deepEqual(get(), { issues: { enabled: true } })
+})
+
+test("이슈를 다시 켤 때 보드를 읽지 못하면 예전에 켰을 때의 기존 항목 목록을 남기지 않는다", async () => {
+  mkdirSync(join(repo, ".git"))
+  put({})
+  const board = join(repo, ".orch/board.json")
+  const enable = () => withLocker(memoryLock().lock, () => ok(["set", "issues.enabled", "true", "--json"]))
+  const baseline = () => JSON.parse(readFileSync(join(repo, ".orch/state/issues.json"), "utf8")).baseline
+  writeFileSync(board, '{"items":[]}')
+  await enable()
+  assert.equal(Object.keys(baseline()).length, 1)
+  // 손으로 껐다. 옛 목록이 남으면 그 뒤에 생긴 기능 항목의 이슈를 한꺼번에 만든다
+  put({})
+  writeFileSync(board, "{ broken")
+  await enable()
+  assert.deepEqual(baseline(), {})
 })
 
 test("동시 set 은 두 값을 모두 남긴다", async () => {

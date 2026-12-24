@@ -13,7 +13,7 @@
 //     failed 로 바뀌었으면 그 PR 의 worker 에게 보내고 Run 에 Orca 메시지로 CI-FAILED 를 쓴 뒤 ci-failed 를 낸다(입력은 lib/coordinator/events.ts 머리 주석의
 //     「이벤트별 필드」). 같은 HEAD 에서 다시 돌린 체크가 통과로 바뀌면 ci-passed 를 낸다. 새 HEAD 는 새로 판정한다.
 //     처음 본 PR(이전 값이 없는 PR)은 지금 상태를 한 번 알린다. 루프를 처음 띄운 때 이미 실패해 있던 PR 도 알리려는 의도다.
-//     결과의 ci 는 이번 틱에 본 내 열린 PR 의 값이라 닫힌 PR 의 항목은 빠진다. base 규칙을 읽지 못해
+//     결과의 ci 는 이번 틱에 본 내 열린 PR 의 값이라 닫힌 PR 의 항목은 빠진다. base 규칙이나 담당 범위를 읽지 못해
 //     이번 틱에 판정하지 않은 PR 은 이전 값을 그대로 옮긴다. 지우면 다음 틱에 같은 HEAD 의 실패를 다시 알린다.
 //     규칙을 읽지 못한 base 는 errors.ci 로 `WATCH-ERROR ci: …` 를 쓴다(errors.ts 머리 주석의 「오류 줄 억제」).
 //     이번 틱에 판정한 PR 의 필수 체크 이름은 ciNames 로 넘긴다. 자동 머지는 이 기록(ci)이 아니라 그 틱의 롤업과 이 이름으로 체크를 판단한다.
@@ -27,6 +27,8 @@
 //     보내면 unsent 를 지운다. worker 가 끝났거나 보낼 실패가 없어져(취소만 남음, base 도 실패, 리뷰 한도) 그만두면 새 결과를 CI-FAILED 로 한 번 더 쓴다.
 //     클라우드 작업의 첫 CI 결과(cloud-prs.ts 가 낸 cloudFirst)는 통과든 실패든 클라우드 알림(cloud-notices.ts)이 한 번 알린다. 실패해도 worker 를 찾거나 CI-FAILED 를
 //     쓰지 않고 ci-failed 이벤트만 낸다. 그 뒤의 실패는 다른 PR 처럼 다룬다. 첫 결과가 취소나 리뷰 한도뿐이면 아래의 cancelledOnly, quotaOnly 를 두어 같은 HEAD 의 뒤이은 실패를 알린다.
+//     클라우드 작업이 연 PR 의 그 뒤 실패도 worker 대신 클라우드 알림 단계가 그 PR 을 연 세션에 보낸다(cloudOpen). 여기서는 로그와 ci-failed 이벤트만 낸다. 보내지 못하면 그 단계가 CI-FAILED 를 쓴다.
+//     이 맥의 워크트리가 그 브랜치를 이어받았으면 다른 PR 처럼 worker 에게 보낸다.
 //     실패한 체크가 모두 CANCELLED 면 코디네이터가 일부러 취소한 CI 일 수 있어 worker 에게 보내지 않는다. worker 결과는 `취소만 있음` 이고
 //     CI-FAILED 는 그 PR 의 worker 를 띄운 Run 에 쓴다. 깨워도 바로 할 일이 없어 이 알림만 DIGEST 로 모아 보낸다(lib/coordinator/notice-digest.ts 의 queueDigest).
 //     본문은 `#<PR> <체크 이름>: 취소만 있음` 이라 다시 돌지 않는 PR 을 코디네이터가 안다. 취소만 있는 HEAD 는 항목에 cancelledOnly 를 두고 다음 틱에 다시 판정한다.
@@ -55,9 +57,11 @@ import type { CiCheck, Names } from "../../lib/github/gh.ts"
 import { readReviewQuotaDetail } from "../../lib/pr/merge-readiness.ts"
 import { knownReviewOutage, recordReviewOutage } from "../../lib/review/review-outage.ts"
 import { queueDigest } from "../../lib/coordinator/notice-digest.ts"
+import { cloudRecords } from "../../lib/cloud/records.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
-import { LIVE_DISPATCH, worktreePaths } from "../../lib/worker/workers.ts"
+import { branchWorktree, LIVE_DISPATCH, worktreePaths } from "../../lib/worker/workers.ts"
 import type { Context, StepContext, StepResult, StepState } from "./context.ts"
+import { unreadReason } from "../pr-ownership.ts"
 import { reporter } from "./errors.ts"
 import { ciEntries, type CiEntry } from "../../core/loop.schema.ts"
 import { log, oneLine, ownerOf, primaryRun, relay } from "./shared.ts"
@@ -73,7 +77,7 @@ const CANCELLED_ONLY = "취소만 있음"
 
 // 실패한 체크 가운데 리뷰 계정의 사용 한도로 실패한 리뷰 체크의 이름과 읽은 초기화 시각(머리 주석의 「리뷰 한도」).
 // 읽지 못하면 한도로 보지 않는다. 고칠 실패로 알리는 쪽이 실패를 숨기는 쪽보다 낫다
-function reviewQuotaOf(ctx: Context, pr: OwnPr, failed: CiCheck[]): { names: string[]; resets: string[] } {
+export function reviewQuotaOf(ctx: Pick<Context, "repo" | "autoMerge">, pr: OwnPr, failed: CiCheck[]): { names: string[]; resets: string[] } {
   const configured = ctx.autoMerge.review?.checks ?? []
   const rows = failed.filter((check) => reviewCheckName(check.name, configured)).map((check) => ({ name: check.name, status: check.status, conclusion: check.conclusion, detailsUrl: check.url }))
   if (rows.length === 0) return { names: [], resets: [] }
@@ -150,8 +154,17 @@ function firstFailureKind(ctx: StepContext, pr: OwnPr, failed: CiCheck[]): "canc
   return failed.every((check) => names.includes(check.name)) ? "quotaOnly" : null
 }
 
+// 클라우드 작업이 연 PR. 기록을 읽지 못하면 비운다. 그 오류는 클라우드 PR 찾기가 알린다
+export function cloudOpen(repo: string): Set<number> {
+  try {
+    return new Set(cloudRecords(repo).flatMap((row) => (row.state === "pr-open" && row.pr !== null ? [row.pr] : [])))
+  } catch {
+    return new Set()
+  }
+}
+
 // CI 감시(머리 주석의 「CI 감시」). ci 는 결과 줄에 담을 값, error 는 errors.ci 에 둘 이유다
-// stale 은 규칙을 읽지 못해 이전 판정을 옮긴 PR 이다. 자동 머지가 걸지 않게 한다. names 는 판정한 PR 의 필수 체크 이름이다
+// stale 은 규칙이나 담당 범위를 읽지 못해 이전 판정을 옮긴 PR 이다. 자동 머지가 걸지 않게 한다. names 는 판정한 PR 의 필수 체크 이름이다
 async function watchCi(
   ctx: StepContext,
   mine: OwnPr[],
@@ -164,6 +177,7 @@ async function watchCi(
   const judgedNames = new Map<number, string[]>()
   const rules = new Map<string, Names>()
   const errors: string[] = []
+  const clouds = cloudOpen(ctx.repo)
   for (const pr of mine) {
     const key = String(pr.number)
     const before = previous[key]
@@ -190,7 +204,18 @@ async function watchCi(
     const required = requiredCiState(pr.rollup, names.names, pr.head, ctx.allowNoChecks, runs)
     const entry: CiEntry = { head: pr.head, state: judged.state, ...(required === judged.state ? {} : { required }) }
     ci[key] = entry
-    if (entry.state === "failed" && ctx.skipPeerPr(pr.number, pr.branch)) {
+    let peer = false
+    try {
+      peer = entry.state === "failed" && ctx.skipPeerPr(pr.number, pr.branch)
+    } catch (e) {
+      // 담당 범위를 읽지 못한 PR 만 이전 판정을 옮긴다. 틱의 판정을 통째로 버리면 앞에서 알린 PR 의 실패를 다음 틱이 다시 알린다
+      if (before) ci[key] = before
+      else delete ci[key]
+      stale.add(pr.number)
+      errors.push(unreadReason(pr.number, e))
+      continue
+    }
+    if (peer) {
       entry.peerSkipped = true
       continue
     }
@@ -236,13 +261,24 @@ async function watchCi(
             log(`orch-loop: base CI 를 확인하지 못했다: ${oneLine(e)}`)
           }
         }
+        const cloud = !cancelled && fixable.length > 0 && !baseFailed && clouds.has(pr.number)
+        const tree = cloud ? branchWorktree(ctx.repo, pr.branch) : null
+        // 맥이 이어받았는지 모르면 아래에서 메인에게만 알린다. 다음 틱에 클라우드 알림이 다시 본다
+        const unsure = tree?.ok === false
+        if (tree?.ok && !tree.found) {
+          log(`CI-FAILED #${pr.number} 클라우드 작업의 PR 이라 그 세션에 보낸다`)
+          await fireCi("ci-failed", ctx, pr, judged.checks, names.names, primaryRun(lookup))
+          continue
+        }
         told = cancelled
           ? { text: CANCELLED_ONLY, run: runOfPr(ctx, pr, lookup), delivery: "stopped" }
           : fixable.length === 0
             ? { text: quotaOnlyText(quota.resets), run: runOfPr(ctx, pr, lookup), delivery: "stopped" }
             : baseFailed
               ? { text: `${pr.base} 도 실패`, run: runOfPr(ctx, pr, lookup), delivery: "stopped" }
-              : await tellWorker(ctx, pr, fixable, lookup, quota)
+              : unsure
+                ? { text: "워크트리 목록을 읽지 못해 클라우드 세션에 아직 보내지 않았다. 다음 틱에 다시 본다", run: null, delivery: "unknown" }
+                : await tellWorker(ctx, pr, fixable, lookup, quota)
         if (fixable.length > 0 && quotaNames.length > 0) told.text += `; 리뷰 계정 한도: ${quotaNames.join(", ")}(${resetText(quota.resets)})`
       } catch (e) {
         told = { text: `보내지 못했다(${oneLine(e)})`, run: null, delivery: "unknown" }
@@ -279,7 +315,7 @@ async function watchCi(
       if (!sameState || before.cancelledOnly) await fireCi("ci-failed", ctx, pr, judged.checks, names.names, run)
     }
   }
-  return { ci, error: errors.length > 0 ? errors.join("; ") : null, stale, names: judgedNames }
+  return { ci, error: errors.length > 0 ? [...new Set(errors)].join("; ") : null, stale, names: judgedNames }
 }
 
 export async function checkCi(ctx: StepContext, state: StepState): Promise<StepResult> {

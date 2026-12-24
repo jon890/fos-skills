@@ -3,7 +3,7 @@
 // hook 의 main 을 이 프로세스에서 부르고 stdin 대신 입력 글을 넘긴다. 워크트리와 git 프로세스는 만들지 않는다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { after, describe, test } from "node:test"
@@ -96,6 +96,155 @@ describe("block-worktree-path", () => {
     const repo = makeRepo(true)
     const parent = dirname(slot(repo))
     assert.equal(await outcome({ cwd: repo, tool_input: { command: `D=${parent}; git worktree add $D/probe` } }, repo), null)
+  })
+
+  test("괄호, 제어문, 대입 뒤의 worktree add 도 자리 밖이면 거부한다", async () => {
+    const repo = makeRepo(true)
+    const run = (command: string) => outcome({ cwd: repo, tool_input: { command } }, repo)
+    for (const lead of ["(@)", "( @ )", "{ @; }", "! @", "if ! @; then echo no; fi", "for n in 1; do @; done", "out=$(@)", "time @", "A=$(pwd) @", "A=$(pwd)/z @"]) {
+      assert.equal(denied(await run(lead.replace("@", () => "git worktree add ../x"))), true, lead)
+      assert.equal(await run(lead.replace("@", () => `git worktree add ${slot(repo)}`)), null, lead)
+    }
+    assert.equal(denied(await run("/usr/bin/git worktree add ../x")), true)
+    assert.equal(await run('echo "(git worktree add ../x)"'), null)
+  })
+
+  test("괄호 안의 cd 는 괄호 안에서만 따라가고, 인자의 명령 치환은 폴더를 되돌리지 않는다", async () => {
+    const repo = makeRepo(true)
+    const plain = makeRepo(false)
+    const run = (command: string, cwd: string) => outcome({ cwd, tool_input: { command } }, repo)
+    assert.equal(denied(await run(`(cd ${repo} && git worktree add ../x)`, plain)), true)
+    assert.equal(denied(await run(`cd -- ${repo} && git worktree add ../x`, plain)), true)
+    assert.equal(denied(await run(`cd -P ${repo} && git worktree add ../x`, plain)), true)
+    assert.equal(await run(`(cd ${repo} && ls); git worktree add ../x`, plain), null)
+    assert.equal(denied(await run(`(cd ${plain} && ls); git worktree add ../x`, repo)), true)
+    assert.equal(await run(`cd ${plain}; echo $(ls | head -1); git worktree add ../x`, repo), null)
+  })
+
+  test("실행되지 않았거나 파이프 안에서만 돈 cd 는 원래 폴더로도 판정한다", async () => {
+    const repo = makeRepo(true)
+    const plain = makeRepo(false)
+    for (const lead of [
+      `if [ -d sub ]; then cd ${plain}; fi`,
+      "if [ -d sub ]; then cd sub; fi",
+      "for d in a b; do cd $d && ls; done",
+      `ls | while read d; do cd ${plain}; done`,
+      `{ cd ${plain} | cat; }`,
+      `cd ${plain} | cat`,
+      "if [ -d sub ]; then\n  cd sub\nfi",
+      "for d in a; do\n  cd $d\ndone",
+    ])
+      assert.equal(denied(await outcome({ cwd: repo, tool_input: { command: `${lead}; git worktree add ../x` } }, repo)), true, lead)
+    // then 은 조건의 cd 가 성공해야 돈다. else 와 fi 뒤는 원래 폴더일 수 있다
+    const inCondition = (command: string) => outcome({ cwd: repo, tool_input: { command } }, repo)
+    assert.equal(await inCondition(`if cd ${plain}; then git worktree add ../x; fi`), null)
+    assert.equal(await inCondition(`if cd ${plain} && ls; then git worktree add ../x; fi`), null)
+    assert.equal(denied(await inCondition(`if cd ${plain}; then ls; else git worktree add ../x; fi`)), true)
+    assert.equal(denied(await inCondition(`if cd ${plain}; then ls; fi; git worktree add ../x`)), true)
+    assert.equal(denied(await outcome({ cwd: plain, tool_input: { command: `if cd ${repo}; then git worktree add ../x; fi` } }, repo)), true)
+  })
+
+  test("여러 줄로 쓴 조건문과 묶음도 한 줄로 쓴 것과 같게 판정한다", async () => {
+    const repo = makeRepo(true)
+    const other = makeRepo(true)
+    const plain = makeRepo(false)
+    const run = (command: string) => outcome({ cwd: repo, tool_input: { command } }, repo)
+    for (const text of [
+      `if cd ${plain}; then ls; else git worktree add ../x; fi`,
+      `if [ -d s ]; then cd ${plain}; else git worktree add ../x; fi`,
+      `if [ -d s ]; then cd ${plain}; fi; git worktree add ../x`,
+      `if [ -d s ]; then f() { cd ${plain}; }; cd ${plain}; fi; git worktree add ../x`,
+      `[ -d s ] && { cd ${plain}; ls; }; git worktree add ../x`,
+      `for d in a; do cd ${plain}; done; git worktree add ../x`,
+      `{ cd ${other}; git worktree add ../x; }`,
+    ])
+      for (const command of [text, text.replaceAll("; ", "\n"), text.replace(/; /g, "\n").replace(/\b(then|else|do) |(\{) /g, "$1$2\n")]) assert.equal(denied(await run(command)), true, command)
+    for (const command of [
+      `case $x in a) cd ${plain};; esac; git worktree add ../x`,
+      `case $x in\n  a) cd ${plain} ;;\n  b) git worktree add ../x ;;\nesac`,
+      // 옮길 폴더가 있는지 모르면 옮기지 못했을 수 있다
+      "while read -r d; do cd $d; git worktree add ../x; done",
+      "for d in no-such; do cd $d; git worktree add ../x; done",
+    ])
+      assert.equal(denied(await run(command)), true, command)
+    // 묶음 안에서는 옮긴 폴더만 본다
+    for (const text of [
+      `{ cd ${other} && git worktree add ${slot(other)}; }`,
+      `if [ -d s ]; then cd ${other} && git worktree add ${slot(other)}; fi`,
+      `if [ -d s ]; then cd ${plain}; git worktree add ../x; fi`,
+      `for d in a; do cd ${other} && git worktree add ${slot(other)}; done`,
+    ])
+      for (const command of [text, text.replace(/; /g, "\n").replace(/\b(then|do) |(\{) /g, "$1$2\n")]) assert.equal(await run(command), null, command)
+  })
+
+  test("늘 도는 묶음과 끝내는 갈래는 옮긴 폴더만 남기고, 돌지 않을 수 있으면 원래 폴더도 본다", async () => {
+    const repo = makeRepo(true)
+    const other = makeRepo(true)
+    const plain = makeRepo(false)
+    const run = (command: string) => outcome({ cwd: repo, tool_input: { command } }, repo)
+    const add = `git worktree add ${slot(other)}`
+    for (const command of [
+      `{\n  cd ${other}\n  git fetch\n} >/dev/null\n${add}`,
+      `{ cd ${other}; } && ${add}`,
+      `if [ -d s ]; then\n  cd ${other}\nelse\n  exit 1\nfi\n${add}`,
+      `if [ -d s ]; then echo no; exit 1; else cd ${other}; fi; ${add}`,
+      `if [ -d s ]; then cd ${other}; elif [ -d t ]; then cd ${other}; else exit 1; fi; ${add}`,
+      `case $x in\n  a)\n    cd ${other}\n    ;;\n  *)\n    exit 1\n    ;;\nesac\n${add}`,
+    ])
+      assert.equal(await run(command), null, command)
+    for (const command of [
+      `[ -d s ] &&\n{\n  cd ${plain}\n}\ngit worktree add ../x`,
+      `{ cd ${plain}; } | cat; git worktree add ../x`,
+      `ls | { cd ${plain}; }; git worktree add ../x`,
+      `{ cd ${plain}; } &\ngit worktree add ../x`,
+      `{ exit 1; } | cat; git worktree add ../x`,
+      `go()\n{\n  exit 1\n}\ngit worktree add ../x`,
+      `go() { cd ${plain}; }\ngit worktree add ../x`,
+      "if [ -d s ]; then exit 1; fi; git worktree add ../x",
+      "if [ -d s ]; then ls; else [ -d t ] || exit 1; fi; git worktree add ../x",
+      "if [ -d s ]; then (exit 1); else exit 1; fi; git worktree add ../x",
+      `case $x in\n  (a) cd ${plain} ;;\n  (b) git worktree add ../x ;;\nesac`,
+      `case $x in (a) cd ${plain};; (b) git worktree add ../x;; esac`,
+      "case $x in (a) git worktree add ../x;; esac",
+      `case $x in a) (cd ${plain}; ls); git worktree add ../x;; esac`,
+      `(case $x in a) cd ${plain};; esac; git worktree add ../x)`,
+      `case $x in a) case $y in b) ls;; esac; (cd ${plain}); git worktree add ../x;; esac`,
+      `cd ${plain}; case $x in a) cd ${repo}; case $y in b) ls;; esac; (ls); git worktree add ../x;; esac`,
+    ])
+      assert.equal(denied(await run(command)), true, command)
+  })
+
+  test("for 로 여러 저장소를 돌면 값마다 옮긴 폴더에서만 판정한다", async () => {
+    const [a, b] = [makeRepo(true), makeRepo(true)]
+    const names = `${basename(a)} ${basename(b)}`
+    const run = (command: string) => outcome({ cwd: a, tool_input: { command } }, a)
+    const root = dirname(a)
+    for (const [open, close] of [
+      ["; do ", "; done"],
+      ["\ndo\n  ", "\ndone"],
+    ]) {
+      assert.equal(await run(`for r in ${names}${open}cd ${root}/$r && git worktree add worktrees/$r/x${close}`), null)
+      assert.equal(await run(`for r in ${names}${open}(cd ${root}/$r && git worktree add worktrees/$r/x)${close}`), null)
+      assert.equal(denied(await run(`for r in ${names}${open}cd ${root}/$r && git worktree add worktrees/${basename(a)}/x${close}`)), true)
+    }
+  })
+
+  test("시프트와 EOF) 로 끝나는 heredoc 뒤의 git worktree 도 자리 밖이면 거부한다", async () => {
+    const repo = makeRepo(true)
+    for (const lead of ["echo $((1<<2))", "echo ${a[1<<1]}", "x=$(cat <<EOF\n본문\nEOF)", "[[ 1 -eq 1<<2 ]]"])
+      assert.equal(denied(await outcome({ cwd: repo, tool_input: { command: `${lead}\ngit worktree add ../x` } }, repo)), true, lead)
+  })
+
+  test("심볼릭 링크로 들어간 저장소에서도 허용 자리는 통과하고 자리 밖은 거부한다", async () => {
+    const repo = makeRepo(true)
+    const links = realpathSync(mkdtempSync(join(tmpdir(), "hook-link-")))
+    trash.push(links)
+    const link = join(links, "link")
+    symlinkSync(repo, link)
+    const target = `worktrees/${basename(repo)}/probe`
+    assert.equal(await outcome({ cwd: link, tool_input: { command: `git worktree add ${target}` } }, repo), null)
+    assert.equal(await outcome({ cwd: link, tool_input: { command: `git worktree add ${join(link, target)}` } }, repo), null)
+    for (const outside of ["worktrees/other/probe", "../x"]) assert.equal(denied(await outcome({ cwd: link, tool_input: { command: `git worktree add ${outside}` } }, repo)), true, outside)
   })
 
   test("move 의 둘째 경로만 자리와 비교한다", async () => {
@@ -262,6 +411,39 @@ describe("block-worktree-path", () => {
     const output = await outcome({ cwd: repo, tool_input: { command: `git worktree add $NO_SUCH_WT_PATH; git worktree add ${slot(repo)}` } }, repo)
     assert.equal(denied(output), true)
     assert.match(output?.hookSpecificOutput.permissionDecisionReason ?? "", /\$NO_SUCH_WT_PATH/)
+  })
+
+  test("for 의 낱말을 알면 값마다 자리를 보고, 하나라도 밖이거나 값을 모르면 거부한다", async () => {
+    const repo = makeRepo(true)
+    const parent = dirname(slot(repo))
+    // 환경 변수 n 이 있어도 반복문의 n 으로 읽지 않는다
+    const run = (command: string) => outcome({ cwd: repo, tool_input: { command } }, repo, { n: "a" })
+    for (const command of [
+      `for n in a b; do git worktree add ${parent}/$n; done`,
+      `for n in a b; do git worktree add "worktrees/${basename(repo)}/$n" -b "$n"; done`,
+      `for n in a b\ndo\n  git worktree add ${parent}/$n\ndone`,
+      `for n in a b; do P=${parent}/$n; git worktree add $P; done`,
+      `for n in a b; do for m in c d; do git worktree add ${parent}/$n-$m; done; done`,
+      `D=${parent}; for p in "$D/a" "$D/b"; do git worktree add "$p"; done`,
+      `for n in a b; do echo $n; done; for n in c d; do git worktree add ${parent}/$n; done`,
+    ])
+      assert.equal(await run(command), null, command)
+    for (const command of [
+      `for n in a ../../../x; do git worktree add ${parent}/$n; done`,
+      `for n in ../../../x a; do git worktree add ${parent}/$n; done`,
+      "for n in a b; do git worktree add ../$n; done",
+      `for n in a ../../../x; do P=${parent}/$n; git worktree add $P; done`,
+      `for n in $(ls); do git worktree add ${parent}/$n; done`,
+      `for n in a $UNKNOWN_NAMES; do git worktree add ${parent}/$n; done`,
+      `for n in *; do git worktree add ${parent}/$n; done`,
+      `for n; do git worktree add ${parent}/$n; done`,
+      `while read -r name; do git worktree add ${parent}/$name; done < names`,
+      // 모르는 값을 다른 변수에 옮겨도, 앞에서 같은 이름을 정했어도 모르는 값이다
+      `for n in $(ls); do P=${parent}/$n; git worktree add $P; done`,
+      `while read -r name; do P=${parent}/$name; git worktree add $P; done < names`,
+      `name=a; while IFS= read -r name; do git worktree add ${parent}/$name; done < names`,
+    ])
+      assert.equal(denied(await run(command)), true, command)
   })
 
   test(".orch 가 없으면 자리 밖 git worktree add 를 허용한다", async () => {

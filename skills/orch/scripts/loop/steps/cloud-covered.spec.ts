@@ -91,6 +91,7 @@ beforeEach(() => {
       fetches.push(`${opts.cwd} ${argv.join(" ")}`)
       return answer()
     }
+    if (argv.includes("worktree") && argv.includes("list")) return answer(`worktree /w/main\nHEAD ${"9".repeat(40)}\ndetached\n\n`)
     if (argv.includes("log")) return answer()
     if (argv.includes("get-url")) return answer(`${origins.get(argv[argv.indexOf("-C") + 1]) ?? origins.get(String(opts.cwd)) ?? "git@github.com:octo/app.git"}\n`)
     if (basename(argv[0]) !== "orca") return null
@@ -277,6 +278,8 @@ test("PR 과 첫 CI 결과를 그 저장소의 목록에서 찾고, 번호가 �
   assert.match(sent[0].body, /^a a 작업 \(저장소 repo\)\n[\s\S]*PR #3 CI 통과/)
   assert.match(sent[1].body, /^b b 작업 \(저장소 other\)\n[\s\S]*PR #3 CI 실패/)
   assert.ok(sent.every((one) => one.to.includes("run_hub")))
+  // worker send 는 --repo 를 받지 않는다. 다른 명령의 안내와 나눠 적는다
+  for (const one of sent) assert.match(one.body, /명령에는 --repo \S+ 를 붙인다\. orch worker send 에는 붙이지 않고 메인 저장소에서 부른다/)
   assert.ok(!fetches.some((line) => line.includes(hub)))
 })
 
@@ -466,4 +469,15 @@ test("orch status 는 담당 저장소의 끝나지 않은 세션을 저장소 �
     ],
   )
   assert.ok(lines.some((line) => line.startsWith(`SKIP-CLOUD ${broken} `)))
+})
+
+test("담당 저장소의 워크트리 목록을 읽지 못하면 틱마다 같은 이유를 남겨 한 번만 알리고, 읽은 틱에 지운다", async () => {
+  seed(world.repo, "a", { state: "pr-open", pr: 3, notified: { start: true, ci: true } })
+  open(world.repo, pr(3, "a", "SUCCESS"))
+  const answers = world.extra!
+  world.extra = (argv, opts) => (argv.includes("worktree") && argv.includes("list") ? { code: 128, stdout: "", stderr: "fatal", timedOut: false } : answers(argv, opts))
+  const reason = "워크트리 목록을 읽지 못해 #3 의 충돌과 리뷰를 세션에 보내지 않는다: fatal"
+  assert.deepEqual([(await track())["cloud:repo@run_hub"], (await track())["cloud:repo@run_hub"]], [reason, reason])
+  world.extra = answers
+  assert.equal((await track())["cloud:repo@run_hub"], null)
 })

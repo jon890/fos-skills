@@ -70,7 +70,10 @@ describe("제목과 제외 규칙", () => {
     assertPassed("---  \ntriggers: 트리아지\n---\t\n본문이다.\n")
     assertCaught("본문이다.\n---\n트리아지\n---\n", "트리아지")
   })
-  test("BOM 이 앞에 오면 frontmatter 로 읽지 않는다", () => assertCaught("\ufeff---\ntriggers: 트리아지\n---\n", "트리아지"))
+  test("BOM 이 앞에 와도 frontmatter 로 읽고 그 뒤 본문은 검사한다", () => {
+    assertPassed("\ufeff---\ntriggers: 트리아지\n---\n")
+    assertCaught("\ufeff---\nx: y\n---\n장애를 트리아지한다.\n", "a.md:4:")
+  })
   test("들여쓴 코드 블록도 건너뛴다", () => assertPassed("- 목록\n\n  ```\n  트리아지\n  ```\n"))
   test("코드 블록이 끝난 뒤와 한 줄 안에서 닫힌 세 백틱 뒤의 본문은 검사한다", () => {
     for (const before of [

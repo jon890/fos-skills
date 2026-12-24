@@ -98,6 +98,15 @@ export function capture(argv: string[], opts: { cwd?: string; env?: NodeJS.Proce
   return { code: returncode(done), stdout: normalizeNewlines(strict.decode(done.stdout)), stderr: normalizeNewlines(strict.decode(done.stderr)), missing: false }
 }
 
+export function isExecutable(path: string): boolean {
+  try {
+    accessSync(path, fsConstants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
 const DEFAULT_PATH = "/usr/bin:/bin"
 
 // shutil.which. PATH 가 비어 있으면 못 찾고, 없으면 기본 경로를 쓴다

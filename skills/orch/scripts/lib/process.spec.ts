@@ -193,7 +193,7 @@ test("ps 가 실패한 동안에는 같은 프로세스로 보되 기억하지 �
   const started = Date.parse("Thu Dec 24 01:00:00 2026 UTC")
   let fails = true
   const answer: Runner = () => (fails ? { code: 1, stdout: "", stderr: "ps: 실패\n", timedOut: false } : { code: 0, stdout: "Thu Dec 24 01:00:00 2026\n", stderr: "", timedOut: false })
-  const ask = () => withPidTable({ signal: () => {} }, () => withRun(answer, () => sameProcess(4243, started - 3_600_000)))
+  const ask = () => withPidTable({ signal: () => {} }, () => withRun(answer, () => sameProcess(900_004_243, started - 3_600_000)))
   assert.equal(ask(), true)
   fails = false
   assert.equal(ask(), false)

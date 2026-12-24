@@ -8,16 +8,17 @@
 // 첫 리뷰는 출처마다 칸이 따로다(`첫 리뷰 <출처>`). 칸 값은 지적 등급별 평균과 표본 수다.
 // 종료 코드: 0 성공(손상 줄 경고 포함), 1 파일 읽기 실패, 2 사용법 오류.
 import { parseArgs } from "node:util"
-import { statSync } from "node:fs"
+import { existsSync, statSync } from "node:fs"
 import { expandArgs } from "../lib/args.ts"
 import { routingLogFile, routingRecords } from "../lib/usage/routing-log.ts"
 import type { RoutingRecord } from "../lib/usage/routing-log.schema.ts"
 import { mixedCount, reportable, reportRows, type ReportRow } from "../lib/usage/routing-report.ts"
 import { modelPrices } from "../lib/usage/model-prices.ts"
-import { codexTokenFactor } from "../lib/usage/codex-token-factor.ts"
+import { codexTokenFactor, measureCodexFactor } from "../lib/usage/codex-token-factor.ts"
 import { fullAsked } from "../lib/output.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { real } from "../lib/fs.ts"
+import { orchDir } from "../lib/paths.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { ROUTING_REPORT } from "../lib/help/routing.ts"
 
@@ -99,7 +100,7 @@ function report(argv: string[]): number {
     args = parseArgs({ args: expandArgs(argv, options), options }).values
     if (args.json && (args.full || fullAsked())) throw new Error("--json 과 --full 은 함께 쓸 수 없다")
     if (args["by-size"] && args.compare) throw new Error("--by-size 와 --compare 는 함께 쓸 수 없다")
-    if (args.since && (!/^\d{4}-\d{2}-\d{2}$/.test(args.since) || !Number.isFinite(Date.parse(args.since)) || new Date(args.since).toISOString().slice(0, 10) !== args.since))
+    if (args.since !== undefined && (!/^\d{4}-\d{2}-\d{2}$/.test(args.since) || !Number.isFinite(Date.parse(args.since)) || new Date(args.since).toISOString().slice(0, 10) !== args.since))
       throw new Error("--since 는 YYYY-MM-DD 날짜다")
   } catch (e) {
     process.stderr.write(`${USAGE}\n${(e as Error).message}\n다음: orch routing report --help 로 옵션을 확인한다\n`)
@@ -129,7 +130,10 @@ function report(argv: string[]): number {
       if (!previous || (previous.outcome !== "merged" && record.outcome === "merged")) records.set(key, record)
     }
   }
-  const rows = reportRows([...records.values()], modelPrices(), { bySize: args["by-size"] || args.compare, codexFactor: codexTokenFactor([...repos][0]) })
+  // 읽기 명령이라 orch 를 쓰지 않는 폴더에 잰 값을 남기며 작업 폴더를 만들지 않는다
+  const [first] = repos
+  const codexFactor = existsSync(orchDir(first)) ? codexTokenFactor(first) : measureCodexFactor()
+  const rows = reportRows([...records.values()], modelPrices(), { bySize: args["by-size"] || args.compare, codexFactor })
   const full = args.full || fullAsked()
   const mixed = mixedCount([...records.values()])
   // --json 은 행 배열이라 건수는 stderr 로만 낸다

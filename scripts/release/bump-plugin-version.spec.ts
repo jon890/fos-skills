@@ -355,4 +355,19 @@ describe("bump-plugin-version 의 옵션과 종료 코드", () => {
     // 조각 적용은 version 검사보다 먼저 돈다
     assert.ok(!existsSync(join(r.root, "skills/orch/changes/a.minor.md")))
   })
+
+  for (const [name, manifest] of [
+    ["X.Y.Z 가 아닌 값으로 바꾸면", MANIFEST.replace("0.21.0", "0.22")],
+    ["지우면", MANIFEST.replace('  "version": "0.21.0",\n', "")],
+    ["읽을 수 없게 plugin.json 을 깨면", MANIFEST.slice(0, -3)],
+  ]) {
+    test(`이번 변경이 version 을 ${name} 건너뛰지 않고 1 이다`, (t) => {
+      const r = repo(t)
+      write(r.root, ".claude-plugin/plugin.json", manifest)
+      const done = run(r, commit(r, "chore: 틀린 version"))
+      assert.equal(done.code, 1, done.stdout)
+      assert.equal(done.stdout, "")
+      assert.match(done.stderr, /version 이 X\.Y\.Z 가 아니에요/)
+    })
+  }
 })

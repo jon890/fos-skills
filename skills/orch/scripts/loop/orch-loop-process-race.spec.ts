@@ -33,7 +33,7 @@ describe("여러 Run 의 --start", () => {
   function deadLoop(): void {
     config({ pipeline: { tick_sec: 3600 } })
     orca(alive("A", "B"))
-    write(orchFile("state", "loop.json"), JSON.stringify({ pid: 999999, run: "A", runs: ["A", "B"], alive_at: new Date(Date.now() - 600_000).toISOString() }))
+    write(orchFile("state", "loop.json"), JSON.stringify({ pid: 99_999_999, run: "A", runs: ["A", "B"], alive_at: new Date(Date.now() - 600_000).toISOString() }))
     register("A", "2026-01-01T00:00:00Z")
     register("B", "2026-01-02T00:00:00Z")
   }

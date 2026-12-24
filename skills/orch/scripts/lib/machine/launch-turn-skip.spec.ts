@@ -1,7 +1,7 @@
 // 받은 요청 97~99. 맥 공용 띄우기 차례에서 뜨지 못하는 요청이 다른 저장소를 막지 않는지, 대기 이유가 막는 요청을 적는지,
 // 맥이 열려 있으면 루프가 한 틱에 여러 건을 띄우는지를 임시 폴더와 주입한 시각으로 확인한다. 실제 맥 설정과 ~/.cache/orch 를 건드리지 않는다.
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
@@ -11,6 +11,8 @@ import { earlierWaiter, publishWaiting, TURN_BUSY_MS, TURN_IDLE_MS } from "./lau
 import type { Waiting } from "./launch-turn.schema.ts"
 import { reserveWorker } from "./machine-capacity.ts"
 import { identity } from "../process.ts"
+import { currentRunner, withRun } from "../proc.ts"
+import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 import { acquireQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
 import { retryLaunchWaits } from "../../loop/steps/launch-queue.ts"
 
@@ -73,6 +75,33 @@ test("루프가 살아 있어도 앞 요청을 10분 넘게 시도하지 않으�
 test("오래 전에 등록했어도 최근에 시도한 앞 요청은 차례를 지킨다", () => {
   publishWaiting("/repo/a", { id: "a1", registeredAt: now - 3 * TURN_IDLE_MS, lastTry: { at: now - 1000, reason: "메모리 여유를 기다린다(free 10%, 기준 35%)", cause: "closed" } }, now)
   assert.equal(earlierWaiter({ repo: "/repo/b", registeredAt: now }, now)?.id, "a1")
+})
+
+test("워크트리나 링크 경로로 기다리는 요청은 루프가 주 checkout 으로 적은 자기 자신에게 양보하지 않는다", () =>
+  withRun(repoGit(currentRunner()), () => {
+    mkdirSync(join(repo, ".git"))
+    const worktree = join(repo, ".worktree")
+    linkedWorktree(repo, worktree)
+    const link = join(root, "zlink")
+    symlinkSync(repo, link)
+    const head = { id: "mine", registeredAt: now - 1000 }
+    for (const given of [worktree, link]) {
+      publishWaiting(given, head, now)
+      publishWaiting(repo, head, now)
+      assert.equal(waitingFiles().length, 1, `${given} 와 주 checkout 이 한 저장소의 차례 둘로 남았다`)
+      assert.equal(earlierWaiter({ repo: given, registeredAt: head.registeredAt }, now), null)
+      publishWaiting(given, null)
+      assert.deepEqual(waitingFiles(), [])
+    }
+  }))
+
+test("시계를 되돌려 앞날로 남은 다른 저장소의 차례는 지금 시각과 멀면 막지 않는다", () => {
+  const ahead = now + 5 * 60 * 60_000
+  publishWaiting("/repo/a", { id: "a1", registeredAt: now - 1000, lastTry: { at: ahead, reason: "맥 전체 worker 상한 3/3", cause: "max" } }, ahead)
+  assert.equal(earlierWaiter({ repo: "/repo/b", registeredAt: now }, now), null)
+  // 적은 시각은 맞고 시도 시각만 앞날이어도 같다
+  publishWaiting("/repo/a", { id: "a1", registeredAt: now - 1000, lastTry: { at: ahead, reason: "맥 전체 worker 상한 3/3", cause: "max" } }, now)
+  assert.equal(earlierWaiter({ repo: "/repo/b", registeredAt: now }, now), null)
 })
 
 test("양보 이유에 막는 요청의 저장소, id, 마지막 이유를 적는다", async () => {

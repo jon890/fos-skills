@@ -177,6 +177,8 @@ export function dropCopy(stepContext: StepContext, state: StepState): void {
 
 // 배율(MERGE_QUEUE_SLEEP_SCALE)이 0 이어도 잠금을 다시 보기까지 쉬는 시간
 const LOCK_POLL_MIN_MS = 20
+// 잠금 주인이나 프로세스 목록을 이어서 읽지 못해도 다시 보는 횟수. 한 번의 ps 실패로 기다리던 PR 을 버리지 않는다
+const LOCK_CHECK_RETRIES = 5
 
 // 주 checkout 의 state 경로는 워크트리끼리 공유한다. wx 잠금이 동시에 시작한 큐도 한 실행만 통과시킨다.
 // 기다리는 동안 도는 큐에 PR 을 넘긴다(steps/handover.ts). 그 큐가 PR 을 끝냈으면 잠금 없이 그 결과를 내고, 잠금을 잡았으면 null 이다
@@ -185,6 +187,12 @@ export async function lockQueue(stepContext: StepContext, state: StepState): Pro
   introduceQueue(stepContext, state)
   const handover = new Handover(stepContext, state)
   let announced = false
+  let failures = 0
+  const rest = () => new Promise((resolve) => setTimeout(resolve, Math.max(LOCK_POLL_MIN_MS, 1000 * stepContext.sleepScale)))
+  const checkFailed = async (why: string): Promise<void> => {
+    if (++failures > LOCK_CHECK_RETRIES) throw new Usage(`QUEUE-CHECK-FAILED ${why}`)
+    await rest()
+  }
   for (;;) {
     const signal = stopping()
     if (signal) throw new Usage(`QUEUE-WAIT ${signal} 를 받아 큐 대기를 끝냈다`)
@@ -192,14 +200,19 @@ export async function lockQueue(stepContext: StepContext, state: StepState): Pro
     try {
       token = acquireQueueLock(lock)
     } catch (error) {
-      throw new Usage(`QUEUE-CHECK-FAILED 큐 잠금을 확인하지 못했다: ${(error as Error).message}`)
+      await checkFailed(`큐 잠금을 확인하지 못했다: ${(error as Error).message}`)
+      continue
     }
     if (token) {
       state.queueLock = lock
       state.queueLockToken = token
       // 잠금 도입 전에 시작한 큐도 차례 기록과 명령줄로 확인한다. 래퍼인 부모 프로세스는 차례 기록이 없어 제외된다.
       const list = processes()
-      if (!list) throw new Usage("QUEUE-CHECK-FAILED 프로세스 목록을 읽지 못해 다른 머지 큐가 있는지 확인할 수 없다")
+      if (!list) {
+        unlockQueue(state)
+        await checkFailed("프로세스 목록을 읽지 못해 다른 머지 큐가 있는지 확인할 수 없다")
+        continue
+      }
       const running = readTurns(state.repoDir, (pid) => pid !== process.pid && list.some((p) => p.pid === pid && isQueueCommand(p.command)))
       if (running.length === 0) {
         const late = handover.last()
@@ -210,13 +223,14 @@ export async function lockQueue(stepContext: StepContext, state: StepState): Pro
       state.queueLock = null
       state.queueLockToken = ""
     }
+    failures = 0
     if (!announced) {
       log("QUEUE-WAIT 같은 저장소의 머지 큐가 끝나기를 기다린다")
       announced = true
     }
     const joined = await handover.step()
     if (joined) return joined
-    await new Promise((resolve) => setTimeout(resolve, Math.max(LOCK_POLL_MIN_MS, 1000 * stepContext.sleepScale)))
+    await rest()
   }
 }
 

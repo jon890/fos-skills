@@ -7,8 +7,9 @@
 
 import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
+import { homedir } from "node:os"
 import { resolve } from "node:path"
-import { directRun, QUOTED, mask, pieces, stripHeredocs } from "./shell-text.ts"
+import { commandStart, directRun, literalHeredocs, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
 function broken(message: string): boolean {
   const subject = message.split(/\r?\n/, 1)[0].trimStart()
@@ -24,20 +25,21 @@ function broken(message: string): boolean {
   )
 }
 
-// 동적인 값은 제목 첫 줄의 글자 \n\n 만 읽는다. 단일 인용의 $ 와 역슬래시는 그대로다.
+// 동적인 값은 제목 첫 줄의 글자 \n\n 만 읽는다. 단일 인용의 $ 와 역슬래시는 그대로다. $'...' 의 \n 은 셸이 실제 줄바꿈으로 바꾼다.
 function words(text: string): (string | null)[] {
-  return (text.match(/(?:[^\s()"'\\]|\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*')+/g) ?? []).map((raw) => {
+  return (text.match(/(?:\$'(?:\\[\s\S]|[^'\\])*'|[^\s()"'\\]|\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*')+/g) ?? []).map((raw) => {
     let value = ""
     let dynamic = false
-    for (const part of raw.matchAll(/'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|\\([\s\S])|([^'"\\]+)/g)) {
+    for (const part of raw.matchAll(/'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|\\([\s\S])|\$'((?:\\[\s\S]|[^'\\])*)'|((?:[^'"\\$]|\$(?!'))+)/g)) {
       if (part[1] !== undefined) value += part[1]
+      else if (part[4] !== undefined) value += part[4].replace(/\\([nt\\'"])/g, (_, ch) => (ch === "n" ? "\n" : ch === "t" ? "\t" : ch))
       else if (part[2] !== undefined) {
         if (/(?<!\\)[$`]/.test(part[2])) dynamic = true
         value += part[2].replace(/\\([$`"\\\n])/g, (_, ch) => (ch === "\n" ? "" : ch))
       } else if (part[3] !== undefined) value += part[3]
       else {
-        if (/[$`]/.test(part[4])) dynamic = true
-        value += part[4]
+        if (/[$`]/.test(part[5])) dynamic = true
+        value += part[5]
       }
     }
     if (dynamic && !value.split(/\r?\n/, 1)[0].includes("\\n\\n")) return null
@@ -112,37 +114,35 @@ function unpushedBroken(cwd: string, prefix: string[], sources: string[]): boole
 
 function messageText(command: string): { text: string; literals: Map<string, string> } {
   const literals = new Map<string, string>()
-  const quoteStarts = new Set([...command.matchAll(QUOTED)].filter((match) => match[0][0] === '"').map((match) => match.index))
   // -m 값 하나가 따옴표 구분자의 cat heredoc 이면 셸 확장 없이 메시지를 알 수 있다.
-  const knownHeredocs = command.replace(
-    /"\$\([ \t]*cat[ \t]+<<[ \t]*(['"])([^'"\r\n]+)\1[ \t]*\r?\n([\s\S]*?)^\2\r?\n[ \t]*\)"/gm,
-    (all, _quote: string, delimiter: string, body: string, index: number) => {
-      if (!quoteStarts.has(index) || body.split(/\r?\n/).includes(delimiter)) return all
-      const marker = `\0heredoc${literals.size}\0`
-      literals.set(marker, body.replace(/\n+$/, ""))
-      return marker
-    },
-  )
-  // 리터럴 메시지 안의 << 만 잠시 가린다. $(cat <<EOF ...) 는 기존 도우미가 처리한다.
-  // NUL 은 실제 셸 인자에 쓸 수 없어 임시 표지로 쓰고, 도우미를 지난 뒤 원문으로 돌린다.
-  const protectedText = knownHeredocs.replace(QUOTED, (quoted) => {
-    if (quoted[0] === '"' && /(?<!\\)[$`]/.test(quoted)) return quoted
-    return quoted.replaceAll("<<", "\0\0")
+  // NUL 은 실제 셸 인자에 쓸 수 없어 임시 표지로 쓴다.
+  const known = literalHeredocs(command, (body) => {
+    const marker = `\0heredoc${literals.size}\0`
+    literals.set(marker, body)
+    return marker
   })
-  return { text: stripHeredocs(protectedText).replaceAll("\0\0", "<<"), literals }
+  return { text: stripHeredocs(known), literals }
 }
 
 function rejection(command: string, initialCwd: string): string | null {
   const { text, literals } = messageText(command)
   const masked = mask(text)
   let cwd: string | null = initialCwd
-  for (const { start, end } of pieces(masked)) {
-    const args = words(text.slice(start, start + masked.slice(start, end).trimEnd().length))
+  for (const piece of pieces(masked)) {
+    // 값이 변수인 대입(`X="$Y" git`)이나 `x=$(git` 도 지나야 그 뒤의 git 을 본다
+    const start = commandStart(masked, piece)
+    const args = words(text.slice(start, start + masked.slice(start, piece.end).trimEnd().length))
     // 환경 변수, command/env, 셸 제어문 앞부분만 벗긴다. echo 의 git 문구는 명령이 아니다.
     while (args.length && (/^[A-Za-z_]\w*=/.test(args[0] ?? "") || ["command", "env", "exec", "if", "then", "else", "!", "time"].includes(args[0] ?? ""))) args.shift()
     if (args[0] === "cd" || args[0] === "pushd") {
       const target = args[1] === "--" ? args[2] : args[1]
-      cwd = cwd && target && !target.startsWith("-") ? resolve(cwd, target) : null
+      cwd =
+        cwd && target && !target.startsWith("-")
+          ? resolve(
+              cwd,
+              target.replace(/^~(?=\/|$)/, () => homedir()),
+            )
+          : null
       continue
     }
     if (!/(?:^|\/)git$/.test(args.shift() ?? "")) continue
@@ -161,7 +161,7 @@ function rejection(command: string, initialCwd: string): string | null {
         }
         prefix.push(flag, value)
       } else if (/^(?:--git-dir|--work-tree)=/.test(flag)) prefix.push(flag)
-      else {
+      else if (!/^(?:--no-pager|--paginate|-[pP]|--no-optional-locks)$/.test(flag)) {
         gitCwd = null
         break
       }

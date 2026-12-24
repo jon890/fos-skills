@@ -15,7 +15,7 @@
 // 진입점 bash-gate.ts 가 이 파일을 node 로 띄운다. 판정 범위를 넓히면 lib/bash-rules.ts 의 사전 확인도 함께 넓힌다.
 
 import { COMMANDS } from "../scripts/lib/commands.ts"
-import { directRun, hookCommand, QUOTED, stripHeredocs } from "./shell-text.ts"
+import { directRun, hookCommand, QUOTED, stripComments, stripHeredocs } from "./shell-text.ts"
 
 // wait-important 는 안에서 check --wait 를 부르므로 같은 규칙으로 막는다
 const CHECK_WAIT = /\borchestration\s+check\b.*\s--wait\b|\bwait-important\b/
@@ -35,8 +35,8 @@ const REASON =
   "그 명령은 Bash 도구의 run_in_background 로 `&` 없이 돌린다. orch 코디네이터는 따로 기다리지 않는다. orch loop start 뒤 턴을 끝내면 Orca 가 깨운다."
 
 function backgroundedWait(command: string): boolean {
-  // heredoc 본문은 명령이 아니라 입력이라 보지 않는다
-  for (const line of stripHeredocs(command.replaceAll("\\\n", " ")).split(LINE_BREAK)) {
+  // heredoc 본문은 명령이 아니라 입력이고 주석은 실행되지 않아 보지 않는다. 작은따옴표 안에 남은 역슬래시 줄바꿈은 줄을 나누지 않게 지운다
+  for (const line of stripComments(stripHeredocs(command)).replaceAll("\\\n", " ").split(LINE_BREAK)) {
     if (!CHECK_WAIT.test(line) && !NEW_WAIT.test(line)) continue
     // 따옴표 안의 `&` 는 인자라 백그라운드 실행이 아니다
     const bare = line.replace(QUOTED, "''")

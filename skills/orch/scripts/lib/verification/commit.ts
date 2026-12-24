@@ -6,7 +6,8 @@
 //   2. V 뒤의 커밋이 충돌 없는 base 병합이거나, 문서와 계획 폴더 삭제만 담았다
 //   3. V 와 B 의 공통 조상 M 이 하나다. 여럿이면 판정하지 못한 것이다
 //   4. M 부터 B 까지 바뀐 파일이 PR 이 고친 파일과 겹치지 않는다. 2번에서 허용하는 docs/ 아래의 문서와 그림은 겹쳐도 된다
-//   5. B 와 H 를 합친 결과에서 문서가 아닌 파일은 모두 B 나 V 가운데 한쪽과 내용이 같다. 2번의 계획 폴더 삭제는 뺀다
+//   5. B 와 H 를 합친 결과에서 문서가 아닌 파일은 모두 B 나 V 가운데 한쪽과 내용이 같다. 2번의 계획 폴더 삭제는 뺀다.
+//      M 부터 V 까지 PR 이 고친 파일은 V 와 같아야 한다. B 와 같으면 PR 의 변경이 사라진 것이다
 // 5번은 병합이 이름 변경을 따라가는 것을 막는다. 한쪽이 문서를 스킬 폴더로 옮기면 다른 쪽이 옛 경로에 한 수정이 스킬 지침에 들어간다.
 // 이력의 모양을 따지지 않고 실제로 머지될 결과를 본다.
 // PR 이 고친 파일은 M 부터 V 까지의 변경에 V 뒤 PR 커밋의 변경을 합친 것이다. H 의 diff 로 구하면 base 에 같은 변경이 먼저 들어왔을 때
@@ -102,18 +103,24 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   // 없는 커밋을 받아도 1 로 끝난다. 트리 id 가 없으면 충돌이 아니라 실패다
   if (merged.code > 1 || !/^[0-9a-f]{40,64}$/.test(tree)) throw new GitFailed(`git merge-tree 실패: ${oneLine(merged.stderr) || `종료 코드 ${merged.code}`}`)
   if (merged.code === 1) return stale("와 충돌하는 파일이 있다", conflicted)
+  const code = (files: string[]): string[] => files.filter((file) => !DOCUMENT.test(file) && !removed.has(file))
   const unverified = new Set(changed(repo, verified, tree))
-  const mixed = changed(repo, ref, tree).filter((file) => unverified.has(file) && !DOCUMENT.test(file) && !removed.has(file))
-  if (overlap.length === 0 && mixed.length === 0) return null
-  const again = (refused = ""): string => (overlap.length > 0 ? stale("가 PR 이 고친 파일을 바꿨다", overlap, refused) : stale("와 합치면 검증하지 않은 내용이 되는 파일이 있다", mixed, refused))
+  const own = new Set(code(changed(repo, bases[0], verified)))
+  const landed = new Set(code(changed(repo, ref, tree)))
+  const mixed = [...landed].filter((file) => unverified.has(file))
+  // 결과가 B 와 같고 V 와 다른 PR 파일. base 에 먼저 들어온 변경을 합친 뒤 base 가 되돌리면 4번에도 mixed 에도 나오지 않는다
+  const vanished = [...own].filter((file) => unverified.has(file) && !landed.has(file))
+  if (overlap.length === 0 && mixed.length === 0 && vanished.length === 0) return null
+  const again = (refused = ""): string => {
+    if (overlap.length > 0) return stale("가 PR 이 고친 파일을 바꿨다", overlap, refused)
+    return mixed.length > 0 ? stale("와 합치면 검증하지 않은 내용이 되는 파일이 있다", mixed, refused) : stale("와 합치면 PR 의 변경이 사라지는 파일이 있다", vanished, refused)
+  }
   if (!carry) return again()
 
   const refuse = (why: string, files: string[]): string => again(`앞 통과를 이어 쓰지 못한다. ${why}: ${listed(files)}. `)
   const guarded = [...mine].filter((file) => carry.paths.some((path) => path.test(file)))
   if (guarded.length > 0) return refuse("다시 검증하도록 정한 경로를 고쳤다", guarded)
   const blocked = [...new Set([...overlap, ...mixed])]
-  const own = new Set(changed(repo, bases[0], verified).filter((file) => !DOCUMENT.test(file) && !removed.has(file)))
-  const landed = new Set(changed(repo, ref, tree).filter((file) => !DOCUMENT.test(file) && !removed.has(file)))
   const moved = [...own].filter((file) => !landed.has(file)).concat([...landed].filter((file) => !own.has(file)))
   if (moved.length > 0) return refuse("합친 결과에서 PR 이 바꾸는 파일이 검증한 때와 다르다", moved)
   const differs = blocked.filter((file) => own.has(file) && !sameChange(patchOf(repo, bases[0], verified, file), patchOf(repo, ref, tree, file)))

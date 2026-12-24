@@ -38,6 +38,12 @@ for (const [name, value, at] of [
   ["앞에 공백이 든 경로", { enabled: true, reverify_paths: ["a/**", " src/auth"] }, "reverify_paths"],
   ["중괄호로 묶은 경로", { enabled: true, reverify_paths: "src/{auth,pay}/**" }, "reverify_paths"],
   ["! 로 시작하는 경로", { enabled: true, reverify_paths: "!src/auth" }, "reverify_paths"],
+  ["저장소 자체를 뜻하는 . 경로", { enabled: true, reverify_paths: "." }, "reverify_paths"],
+  ["상위 폴더인 .. 경로", { enabled: true, reverify_paths: ["a/**", ".."] }, "reverify_paths"],
+  ["가운데에 . 폴더가 든 경로", { enabled: true, reverify_paths: "src/./auth/**" }, "reverify_paths"],
+  ["가운데에 .. 폴더가 든 경로", { enabled: true, reverify_paths: "src/../auth/**" }, "reverify_paths"],
+  [". 폴더로 끝나는 경로", { enabled: true, reverify_paths: "src/auth/." }, "reverify_paths"],
+  ["백슬래시로 폴더를 나눈 경로", { enabled: true, reverify_paths: "src\\auth\\**" }, "reverify_paths"],
   ["// 가 든 경로", { enabled: true, reverify_paths: "src//auth" }, "reverify_paths"],
   ["빈 라벨 목록", { enabled: true, reverify_paths: "a/**", reverify_labels: [] }, "reverify_labels"],
   ["모르는 하위 키", { enabled: true, reverify_paths: "a/**", paths: "b/**" }, "verification_carry_over.paths"],
@@ -55,6 +61,7 @@ test("경로는 문자열 하나나 목록으로 적고 라벨은 대소문자�
   assert.equal(matches(["src/pay/**", "**/permission*.ts"], "app/core/permissions.ts"), true)
   assert.equal(matches(["src/pay/**"], "src/payment.ts"), false)
   assert.equal(matches("src/auth/**", "src/auth/줄\n바꿈.ts"), true)
+  assert.equal(matches([".github/**", "src/..config/**"], ".github/workflows/ci.yml"), true)
   assert.deepEqual(read({ enabled: true, reverify_paths: "a/**", reverify_labels: "Security" })!.labels, ["security"])
 })
 

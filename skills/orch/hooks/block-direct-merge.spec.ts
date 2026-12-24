@@ -76,6 +76,13 @@ describe("block-direct-merge", () => {
       assert.equal((await verdict(command, repo)).decision, "deny", command)
   })
 
+  test("주석의 아포스트로피와 heredoc 이 아닌 << 뒤의 직접 머지도 거부한다", async (t) => {
+    const repo = makeRepo(t)
+    for (const command of ["# don't wait\ngh pr merge 12\necho 'ok'", "echo 'a << b'\ngh pr merge 12", "cat <<'EOF'\n본문 \\\nEOF\ngh pr merge 12"])
+      assert.equal((await verdict(command, repo)).decision, "deny", command)
+    assert.equal((await verdict("cat <<'EOF-1'\ngh pr merge 12\nEOF-1", repo)).decision, "pass")
+  })
+
   test("머지 큐, 조회, 머지하지 않는 옵션, 글 속의 문구는 통과한다", async (t) => {
     const repo = makeRepo(t)
     for (const command of [

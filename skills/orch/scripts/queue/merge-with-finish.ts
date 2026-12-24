@@ -96,9 +96,23 @@
 // --finish-config 없이 orch 작업 폴더를 옮기기 전인 저장소에서 부르면 옮기는 명령을 알리고 머지 큐를 걸지 않는다(종료 코드 2).
 // 옛 설정을 읽지 않으므로 그대로 걸면 머지 전 명령(DB 백업 같은 것)과 필수 체크가 경고 없이 빠진다.
 //
-// 종료 코드: merge_queue.ts 의 종료 코드. 2 는 사용법 오류(설정 파일 오류나 삭제한 옵션 포함)이거나
-//           옮기기 전이라는 뜻이기도 하다. 1 은 마무리를 띄우지 못했거나 실행권을 확인하지 못해(QUEUE-CLAIM-FAIL) 머지 큐를 걸지 않았다는 뜻이기도 하다.
-//           4 는 같은 PR 을 다른 머지 큐가 이미 맡았다(QUEUE-DUP)
+// --help, -h: 인자 어디에 있든 도움말만 내고 0 으로 끝난다. 실행권, 마무리, 머지 큐를 걸지 않는다. 옵션의 값 자리(`--run --help`)도 같다.
+// 값으로 읽으면 옵션의 뜻을 물은 호출이 그 값으로 머지를 시작한다. 마무리나 정리에 넘길 `--help` 는 `--finish-arg=--help` 처럼 붙여 쓴다.
+//
+// 종료 코드: merge_queue.ts 의 규칙을 그대로 쓴다. 머지하지 못한 PR 이 하나라도 있으면 0 이 아니다.
+//     | 코드 | 끝난 까닭 |
+//     | 0    | 모두 머지했거나 이미 MERGED 였다. 도는 큐에 넘긴 PR 을 그 큐가 머지했다(JOIN-MERGED). 도움말 |
+//     | 1    | 보류(STOP, QUEUE-HELD), 충돌, 묶음으로 뺀 PR 이 있다. 도는 큐가 넘긴 PR 을 머지하지 못했다(JOIN-HELD, --join 의 JOIN-DECLINED) |
+//     | 1    | 마무리를 띄우지 못했거나 실행권을 확인하지 못해(QUEUE-CLAIM-FAIL) 머지 큐를 걸지 않았다 |
+//     | 1    | 결과를 정하기 전에 프로세스가 끝났다. stdout 을 읽는 쪽이 닫힌 경우(lib/stdout-pipe.ts 는 0 으로 끝낸다)도 든다(endWith) |
+//     | 2    | 사용법 오류(설정 파일 오류나 삭제한 옵션 포함)이거나 orch 작업 폴더를 옮기기 전이다 |
+//     | 3    | 모두 머지했지만 after-merge 나 after-queue 가 실패했다 |
+//     | 4    | 같은 PR 을 다른 머지 큐가 이미 맡아 아무것도 걸지 않았다(QUEUE-DUP) |
+//     | 129, 130, 143 | SIGHUP, SIGINT, SIGTERM 으로 끊겼다. 자식 큐에는 늘 SIGTERM 이 가지만 이 명령이 받은 신호로 낸다(queueCode) |
+//     - 직접 건 큐가 넘긴 PR 을 도는 큐가 받지 않으면(JOIN-DECLINED) 끝나지 않고 잠금을 기다렸다가 제 큐로 처리한 결과로 끝난다.
+//     - 신호를 받고도 큐가 끝까지 돌았으면 그 큐의 코드다.
+//     - 띄운 마무리가 머지 뒤에 실패한 것은 이 코드에 들지 않는다. 마무리는 이 명령보다 오래 돌기 때문이다. finish-<PR>.out 의 끝 줄(FINISH-FAIL)로 본다.
+//     - `| tail` 처럼 이으면 셸은 뒤 명령의 코드를 낸다. 코드를 읽을 때는 잇지 않거나 pipefail 을 켠다.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { AsyncLocalStorage } from "node:async_hooks"
@@ -139,6 +153,7 @@ import { DECLINED_BOT_OPTION, runArg } from "./steps/options.ts"
 
 const SCRIPT = fileURLToPath(import.meta.url)
 const USAGE_NEXT = "`orch queue merge --help` 로 옵션을 확인한다"
+const HELP_FLAGS: readonly string[] = ["--help", "-h"]
 const PR_SPEC = /^(\d+)([!~]?)(:.*)?$/s
 
 class Usage extends Error {}
@@ -419,6 +434,8 @@ async function stopFinishes(started: StartedFinish[]): Promise<void> {
   await Promise.all(
     started.map(async ({ child }) => {
       const pid = child.pid!
+      // 띄울 때 unref 했다. 다시 ref 하지 않으면 끝나기를 기다리는 동안 이벤트 루프가 비어 종료 코드 없이(0) 끝난다
+      child.ref()
       if (child.exitCode === null && child.signalCode === null) {
         const ended = new Promise<void>((resolve) => child.once("exit", () => resolve()))
         const signal = (name: NodeJS.Signals) => {
@@ -446,8 +463,13 @@ function queueCommand(script: string, args: string[]): string[] {
   return ["bash", script, ...args]
 }
 
-// 받은 신호. --join 의 대기가 보고 끝낸다
+// 받은 신호. --join 의 대기가 보고 끝내고, 끊긴 큐의 종료 코드를 정한다
 let signalled: NodeJS.Signals | null = null
+
+// 머지 큐의 종료 코드로 이 명령의 종료 코드를 정한다. 자식 큐가 신호로 끊겼으면(128 초과) 이 명령이 받은 신호의 코드다
+export function queueCode(code: number, signal: NodeJS.Signals | null): number {
+  return signal && code > 128 ? signalCode(signal) : code
+}
 
 // --join(머리 주석). 도는 큐에 넘김을 쓰고 큐가 결과를 적을 때까지 기다린다
 async function joinQueue(wrapper: Wrapper, pr: PrArg): Promise<number> {
@@ -491,7 +513,8 @@ async function joinQueue(wrapper: Wrapper, pr: PrArg): Promise<number> {
 
 // 테스트는 withLaunch 로 머지 큐 실행과 마무리 띄우기를 바꿔 같은 프로세스에서 부른다
 export async function main(argv: string[]): Promise<number> {
-  if (argv[0] === "--help" || argv[0] === "-h") {
+  // 머리 주석의 「--help, -h」. 머지는 되돌릴 수 없어 다른 인자를 읽기 전에 어디에 있든 본다
+  if (argv.some((arg) => HELP_FLAGS.includes(arg))) {
     out(renderHelp(MERGE))
     return 0
   }
@@ -583,7 +606,7 @@ export async function main(argv: string[]): Promise<number> {
       env: { ...shortEnv(), MERGE_QUEUE_ACCEPTED_FILE: accepted, ORCH_QUEUE_CLAIM_TOKEN: token, ...(joins ? { [JOIN_DIR_ENV]: joins } : {}) },
     })
     keepFinishes = done.code !== 2 || existsSync(accepted)
-    return done.code
+    return queueCode(done.code, signalled)
   } finally {
     try {
       if (!keepFinishes) await stopFinishes(started)
@@ -610,18 +633,29 @@ function onSignal(signal: NodeJS.Signals): void {
 export function forwardQueueSignal(signal: NodeJS.Signals, stop = stopChildren): Promise<void> {
   return stop(signal, QUEUE_STOP_GRACE_MS)
 }
+
+type Ending = { exitCode?: number | string | null; on(event: "exit", listener: (code: number) => void): unknown }
+
+// 결과(work)를 종료 코드로 둔다. 결과를 정하기 전에 프로세스가 0 으로 끝나면 1 로 바꾼다. 읽는 쪽이 stdout 을 닫아
+// 진입점의 lib/stdout-pipe.ts 가 process.exit(0) 을 부르거나 이벤트 루프가 비면, 머지하지 않고도 성공으로 보이기 때문이다
+export async function endWith(proc: Ending, work: Promise<number>): Promise<void> {
+  let ended: number | null = null
+  proc.on("exit", (code) => {
+    proc.exitCode = ended === null ? code || 1 : ended || code
+  })
+  try {
+    ended = await work
+  } catch (e) {
+    process.stderr.write(`${(e as Error)?.stack ?? String(e)}\n`)
+    ended = 1
+  }
+  proc.exitCode = ended
+}
+
 if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === SCRIPT)) {
   process.on("SIGTERM", onSignal)
   process.on("SIGINT", onSignal)
   process.on("SIGHUP", onSignal)
 
-  main(process.argv.slice(2)).then(
-    (code) => {
-      process.exitCode = code
-    },
-    (e) => {
-      process.stderr.write(`${(e as Error)?.stack ?? String(e)}\n`)
-      process.exitCode = 1
-    },
-  )
+  void endWith(process, main(process.argv.slice(2)))
 }

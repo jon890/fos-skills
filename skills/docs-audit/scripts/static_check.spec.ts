@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, describe, test } from "node:test"
 import { markRepo, run } from "../tests/inproc.ts"
+import { parseLine } from "./findings.ts"
 import { main, mdFiles } from "./static_check.ts"
 import { useIo } from "./text.ts"
 
@@ -181,4 +182,28 @@ test("검사가 도중에 던지면 위반(1)이 아니라 실행 실패(2)다",
     useIo(previous)
   }
   assert.equal(stderr, "실행 오류: git 을 띄우지 못했다\n")
+})
+
+test("UTF-8 이 아닌 문서는 경고 줄을 내고, 깨지지 않은 줄의 위반은 계속 본다", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "static-check-")))
+  roots.push(root)
+  markRepo(root)
+  const warning = (path: string) => `${path}: WARN NOT_UTF8 UTF-8 이 아니어서 제대로 읽지 못했다. UTF-8 로 바꾼 뒤 다시 검사한다`
+  // CP949 로 적은 `# 가`
+  writeFileSync(join(root, "cp949.md"), Buffer.from([0x23, 0x20, 0xb0, 0xa1, 0x0a]))
+  writeFileSync(join(root, "utf16.md"), Buffer.from("\uFEFF# 가\n\n#### 넷\n", "utf16le"))
+  // 원래 U+FFFD 를 적은 문서와 BOM 이 있는 문서는 바르게 읽은 것이다
+  writeFileSync(join(root, "ok.md"), "\uFEFF# 가 \uFFFD\n")
+  const direct = run("static_check.ts", [], { cwd: root })
+  assert.deepEqual([direct.code, direct.stdout.split("\n").filter(Boolean)], [0, [warning("cp949.md"), warning("utf16.md")]])
+  const table = run("run_static_check.ts", [], { cwd: root })
+  assert.equal(table.code, 0)
+  assert.ok(table.stdout.includes("| 통과 (경고 2줄) |"), table.stdout)
+  // 다음 단계인 findings.ts 가 경고로 읽는다
+  assert.deepEqual(parseLine(warning("cp949.md")), { file: "cp949.md", line: null, rule: "NOT_UTF8", severity: "warn", message: warning("cp949.md").slice("cp949.md: WARN ".length) })
+
+  writeFileSync(join(root, "cp949.md"), Buffer.concat([Buffer.from([0x23, 0x20, 0xb0, 0xa1, 0x0a]), Buffer.from("\n#### 넷\n")]))
+  const broken = run("static_check.ts", [], { cwd: root })
+  assert.equal(broken.code, 1)
+  assert.deepEqual(broken.stdout.split("\n").filter(Boolean), [`cp949.md:3: ${SKIPPED}`, warning("cp949.md"), warning("utf16.md")])
 })

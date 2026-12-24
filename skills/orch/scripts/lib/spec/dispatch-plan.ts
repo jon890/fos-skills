@@ -88,6 +88,21 @@ export function dispatchReferences(body: string, offset: number): { plans: Map<s
 // 표 머리와 구분 행이 아닌데 첫 칸의 백틱 경로가 하나가 아니면 unread 에 넣는다
 const TABLE_RULE = /^\s*\|[\s:|-]*-[\s:|-]*$/
 
+// 한 백틱에 적은 경로들(`a.ts, b.ts`, `a.ts -> b.ts`). 하나로 읽으면 첫 경로만 담당과 대조된다. 중괄호 묶음(`{a,b}.ts`)의 쉼표는 경로의 일부다
+function cellPaths(value: string): string[] {
+  let depth = 0
+  const marked = value.replace(/[{}]|,|->|→/g, (mark) => {
+    if (mark === "{") depth += 1
+    else if (mark === "}") depth -= 1
+    else if (depth <= 0) return "\n"
+    return mark
+  })
+  return marked
+    .split("\n")
+    .map((path) => removePrefix(path.trim(), "./"))
+    .filter(Boolean)
+}
+
 export function changeRows(doc: string): { paths: string[]; unread: string[] } {
   const paths: string[] = []
   const unread: string[] = []
@@ -97,7 +112,7 @@ export function changeRows(doc: string): { paths: string[]; unread: string[] } {
   for (const [index, row] of rows.entries()) {
     if (!row.trimStart().startsWith("|") || TABLE_RULE.test(row) || TABLE_RULE.test(rows[index + 1] ?? "")) continue
     const found = [...(cellsOf(row)[0] ?? "").matchAll(TICK)]
-    if (found.length === 1) paths.push(removePrefix(found[0][1], "./"))
+    if (found.length === 1) paths.push(...cellPaths(found[0][1]))
     else unread.push(row.trim())
   }
   return { paths, unread }
