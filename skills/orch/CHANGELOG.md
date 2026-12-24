@@ -1,5 +1,10 @@
 # CHANGELOG: orch
 
+## 0.206.4 (2026-12-24)
+
+- 설정 도움말과 README 가 CI 설정과 마이그레이션을 `queue.shared_paths` 대신 `queue.shared_groups` 에 적으라고 안내해요. CI 설정만 바꾼 PR 이 전체 CI 를 다시 돌지 않게 해요.
+- 한쪽만 바꿔도 깨질 수 있는 경로와 base 에 push CI 가 없는 저장소는 그대로 `queue.shared_paths` 를 써요.
+
 ## 0.206.3 (2026-12-24)
 
 - 클라우드 PR 본문의 모델 이름 뒤에 말이 이어지면 문장으로 보고 실제 모델을 모름으로 보여요.
