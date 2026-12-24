@@ -377,21 +377,21 @@ test("status 는 옛 Run 에 남은 worker 의 마지막 보고를 읽기만 한
   assert.equal(result.code, 0, result.stderr)
   assert.ok(result.lines.includes(`OLD-RUN-WORKER run=r_old dispatch=d_old worktree=${JSON.stringify(path)} 마지막 보고=status 준비됨 #42`), result.stdout)
   assert.deepEqual(snapshot(), before)
+})
 
-  test("클라우드에서 끝나지 않은 작업의 시작 시각과 세션 주소를 보이고, 끝난 작업은 보이지 않는다", async () => {
-    scene()
-    const before = await status()
-    const put = (...rows: CloudRecord[]) => write(".orch/state/cloud-sessions.json", rows)
-    put(cloudRow("a", repo, { state: "running", url: "https://claude.ai/code/session_TEST" }), cloudRow("b", repo, { state: "ended" }))
-    const got = await status()
-    assert.deepEqual(
-      got.lines.filter((line) => line.startsWith("CLOUD")),
-      ["CLOUD a running 시작 2027-01-15T08:00:00.000Z 주소 https://claude.ai/code/session_TEST PR - 실제 모델 모름 a 작업"],
-    )
-    assert.equal(before.lines.filter((line) => line.includes("CLOUD")).length, 0, "기록이 없으면 줄도 없다")
-    write(".orch/state/cloud-sessions.json", "[{")
-    const broken = await status()
-    assert.equal(broken.code, 1)
-    assert.ok(broken.lines.some((line) => line.startsWith("SKIP-CLOUD ")))
-  })
+test("클라우드에서 끝나지 않은 작업의 시작 시각과 세션 주소를 보이고, 끝난 작업은 보이지 않는다", async () => {
+  scene()
+  const before = await status()
+  const put = (...rows: CloudRecord[]) => write(".orch/state/cloud-sessions.json", rows)
+  put(cloudRow("a", repo, { state: "running", url: "https://claude.ai/code/session_TEST" }), cloudRow("b", repo, { state: "ended" }))
+  const got = await status()
+  assert.deepEqual(
+    got.lines.filter((line) => line.startsWith("CLOUD")),
+    ["CLOUD a running 시작 2027-01-15T08:00:00.000Z 주소 https://claude.ai/code/session_TEST PR - 실제 모델 모름 a 작업"],
+  )
+  assert.equal(before.lines.filter((line) => line.includes("CLOUD")).length, 0, "기록이 없으면 줄도 없다")
+  write(".orch/state/cloud-sessions.json", "[{")
+  const broken = await status()
+  assert.equal(broken.code, 1)
+  assert.ok(broken.lines.some((line) => line.startsWith("SKIP-CLOUD ")))
 })

@@ -135,6 +135,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^BOARD-UNMATCHED (\S+) PR #(\d+)/, (m) => unmatchedNext(m[1], m[2])],
   [/^BOARD-UNMATCHED /, "`orch board show <항목>` 으로 이 머지가 끝낸 단계를 찾아 맞춘다. 이 알림에서 항목이나 PR 번호를 읽지 못해 관계없는 PR 을 빼는 명령은 내지 못했다"],
   // 클라우드 작업
+  [/^CLOUD-PR-CI [\s\S]*?이미 닫혔거나 머지됐다/, "PR 이 머지됐는지 닫혔는지 본다. 머지됐으면 할 일이 없고, 닫혔으면 다시 맡길지 정한다"],
   [/^CLOUD-PR-CI [\s\S]*?CI 통과/, "머지는 다른 PR 과 같은 조건으로 한다. PR 을 읽고 `orch queue --help` 의 머지 전 확인을 한다. 클라우드 세션은 머지하지 않는다"],
   [/^CLOUD-PR-CI /, "실패를 읽는다. 고칠 일이면 새 지시서에 같은 브랜치를 적고 `orch worker launch --resume-remote` 로 맥에서 이어받는다"],
   [/^CLOUD-OVERDUE (\S+)/, (m) => `세션 주소를 열어 진행을 본다. 자동으로 다시 시작하지 않는다. 끝난 작업이면 \`orch worker cloud-done --id ${m[1]}\` 로 끝내고, 필요하면 다시 띄운다`],

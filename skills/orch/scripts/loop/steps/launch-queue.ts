@@ -307,11 +307,11 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 // 30분 알림의 둘째 줄. 같은 저장소의 앞 요청이 먼저면 그것을, 아니면 마지막으로 뜨지 못한 이유를 적는다
 function blocker(row: LaunchWait, rows: LaunchWait[]): string {
+  const cloud = row.cloudReturned ? `. 클라우드에서 되돌아옴: ${row.cloudReturned}` : row.cloudBlocked ? `. 클라우드에서도 시작하지 못함: ${row.cloudBlocked}` : ""
   const ahead = rows.find((entry) => !entry.outcome)
   if (ahead && ahead.id !== row.id) {
-    return `막는 것: 이 저장소에 먼저 등록한 요청 ${ahead.id}${ahead.lastTry ? `(마지막 이유: ${ahead.lastTry.reason})` : ""}`
+    return `막는 것: 이 저장소에 먼저 등록한 요청 ${ahead.id}${ahead.lastTry ? `(마지막 이유: ${ahead.lastTry.reason})` : ""}${cloud}`
   }
-  const cloud = row.cloudReturned ? `. 클라우드에서 되돌아옴: ${row.cloudReturned}` : row.cloudBlocked ? `. 클라우드에서도 시작하지 못함: ${row.cloudBlocked}` : ""
   return (row.lastTry ? `막는 것: ${row.lastTry.reason}` : "막는 것: 루프가 아직 이 요청을 시도하지 않았다") + cloud
 }
 

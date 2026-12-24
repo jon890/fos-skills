@@ -8,6 +8,8 @@ import { boardPath } from "../board/board-file.ts"
 import { readBoard } from "../board/board.ts"
 import { readIssues, writeIssues, type IssueRecord } from "../board/issues.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
+import { prepareIssue } from "../board/issues.ts"
+import { boardItems, emptyBaseline, FOLDER, inIssues, issueFixture } from "../../../tests/helpers/issues-fixture.ts"
 import { cloudBoardItem, cloudIssue, linkCloudIssue } from "./board.ts"
 
 const ISSUE = "https://github.com/octo/app/issues/7"
@@ -64,6 +66,14 @@ test("준비한 이슈를 항목으로 옮기고, 머신 정책이 없어 보드
   const lines: string[] = []
   await world.run(() => linkCloudIssue(world.repo, "feat-a", "key-a", (line) => lines.push(line)))
   assert.deepEqual(Object.keys(readIssues(world.repo).items), ["feat-a"], lines.join())
+})
+
+test("띄울 때 준비한 이슈를 보드 항목에 연결하면 더 할 일이 없다고 본다", async () => {
+  const f = issueFixture()
+  emptyBaseline(f)
+  const prepared = await inIssues(f, () => prepareIssue(f.repo, { item: "feat-a", featureRepo: f.repo, folder: FOLDER, ref: null }))
+  assert.equal(await inIssues(f, () => linkCloudIssue(f.repo, "feat-a", prepared.key, () => {})), true)
+  assert.equal(boardItems(f)[0].issue, prepared.issue)
 })
 
 test("연결할 이슈나 항목이 없으면 할 일이 없다고 본다", async () => {

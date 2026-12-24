@@ -192,6 +192,32 @@ test("기다리는 동안 다른 맥에 넘기기로 한 기능은 시작하지 
   assert.match(launchWaits(world.repo)[0].cloudBlocked!, /인계/)
 })
 
+test("복사본을 받는 사이 다른 맥에 넘기기로 한 기능은 시작하지 않는다", async () => {
+  board({ id: "feat-a", title: "a", status: "doing" })
+  await queue(world.repo, wait("a", { item: "feat-a" }))
+  const answers = world.extra!
+  const clone = cloudClone("octo/app")
+  let handed = false
+  world.extra = (argv, opts) => {
+    if (!handed && argv[0] === "git" && (argv.includes(clone) || opts.cwd === clone)) {
+      handed = true
+      writeRecord(world.repo, { id: "ho-20261207000000-abcd", item: "feat-a", state: "preparing" } as Parameters<typeof writeRecord>[1])
+    }
+    return answers(argv, opts)
+  }
+  await tick()
+  assert.deepEqual([handed, started.length, states(), waiting()], [true, 0, [], ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /인계/)
+})
+
+test("같은 브랜치를 적은 두 지시서는 앞의 것만 시작하고, 뒤의 것은 이유를 남기고 기다린다", async () => {
+  const other = cloudSpec(world.repo, "b", { lines: ["cloud: true", "branch: feat/a"] })
+  await queue(world.repo, wait("a"), wait("b", { spec: other, registeredAt: 1_799_999_000_001 }))
+  await tick()
+  assert.deepEqual([started.length, states(), waiting()], [1, ["a running"], ["b"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /같은 브랜치 feat\/a/)
+})
+
 test("꺼 둔 저장소와 자기 메인이 없는 담당 저장소의 항목은 시작하지 않는다", async () => {
   await queue(world.repo, wait("a"))
   await tick(world.repo, false)

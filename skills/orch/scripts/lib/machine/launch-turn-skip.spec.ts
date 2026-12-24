@@ -362,6 +362,7 @@ test("30분 대기 알림은 막는 것을 적는다", async () => {
   assert.ok("id" in a && "id" in b)
   await editLaunchWaits(repo, (rows) => {
     for (const row of rows) row.registeredAt = now - WAIT_NOTICE_MS
+    rows[1].cloudBlocked = "클라우드 동시 수 2/2"
   })
   const notices: string[] = []
   await retryLaunchWaits(repo, "run_a", {
@@ -372,6 +373,7 @@ test("30분 대기 알림은 막는 것을 적는다", async () => {
     },
   })
   assert.equal(notices.length, 2)
+  assert.match(notices[1], /클라우드에서도 시작하지 못함: 클라우드 동시 수 2\/2/, "맨 앞이 아닌 요청도 클라우드 이유를 보인다")
   assert.match(notices[0], new RegExp(`^LAUNCH-WAIT-LONG worker 띄우기 대기 30분 ${a.id} .*\\n막는 것: 메모리 여유`))
   assert.match(notices[1], new RegExp(`\\n막는 것: 이 저장소에 먼저 등록한 요청 ${a.id}\\(마지막 이유: 메모리 여유`))
 })

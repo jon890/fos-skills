@@ -9,11 +9,15 @@ import { allOwnPrs, cloudPrOf, type AnyPr } from "../../lib/cloud/track.ts"
 import { actualOf } from "../../lib/cloud/prompt.ts"
 import { syncActive } from "../../lib/cloud/gate.ts"
 import { cloudRecords, endCloud, foundPr, updateCloudRecord, type CloudCi, type CloudRecord } from "../../lib/cloud/records.ts"
+import { ConfigError } from "../../lib/config.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { cloudSettings } from "../../lib/machine/machine-config.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { log, oneLine } from "./shared.ts"
+
+// 기한을 알린 작업의 닫힌 PR 을 다시 보는 간격
+const RECHECK_MS = 60 * 60_000
 
 type Sent = keyof CloudRecord["notified"]
 
@@ -93,7 +97,8 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
       if (found && !pr.open && ciNotice(found, pr.number, pr.url, found.ci, true)) end(found)
       return
     }
-    if (row.state !== "overdue") updateCloudRecord(repo, row.id, (entry) => void (entry.state = "overdue"))
+    updateCloudRecord(repo, row.id, (entry) => Object.assign(entry, { state: "overdue", closedCheckedAt: now }))
+    if (row.notified.overdue) return
     const minutes = Math.floor((now - (row.launchedAt ?? row.startedAt)) / 60_000)
     send(
       row,
@@ -106,13 +111,27 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
   try {
     const rows = cloudRecords(repo)
     if (rows.length === 0 && !ctx.previous[`cloud-notices@${ctx.primary}`]) return {}
-    const due = () => cloudSettings().deadlineMin * 60_000
+    // 머신 설정이 틀리면 기한만 보지 못한다. PR 이 열린 작업의 알림은 그대로 한다
+    let deadline: number | undefined
+    const due = (): number => {
+      if (deadline !== undefined) return deadline
+      try {
+        deadline = cloudSettings().deadlineMin * 60_000
+      } catch (error) {
+        if (!(error instanceof ConfigError)) throw error
+        failures.push(`기한을 읽지 못했다: ${oneLine(error)}`)
+        deadline = Infinity
+      }
+      return deadline
+    }
+    // 기한을 알린 뒤에는 한 시간마다 닫힌 PR 까지 다시 본다. 루프가 멈춘 사이 열리고 닫힌 PR 은 열린 목록에 없다
+    const late = (row: CloudRecord) => (row.notified.overdue ? now - (row.closedCheckedAt ?? 0) >= RECHECK_MS : now - (row.launchedAt ?? row.startedAt) >= due())
     for (const row of rows) {
       if (row.failure !== null && !row.notified.failed) send(row, "failed", "CLOUD-START-FAILED", `클라우드에서 시작하지 못해 맥의 대기 목록으로 되돌렸다: ${row.failure}`)
       if (row.state === "ended" || row.state === "starting") continue
       if (!row.notified.start) send(row, "start", "CLOUD-STARTED", `${modelText(row.model, row.effort)} 로 시작했다. ${row.url ? `세션: ${row.url}` : `세션 주소 모름(${row.note ?? "이유 모름"})`}`)
       if (row.state === "pr-open") tracked(row)
-      else if (state.prs.ok && !row.notified.overdue && now - (row.launchedAt ?? row.startedAt) >= due()) overdue(row)
+      else if (state.prs.ok && late(row)) overdue(row)
     }
     if (rows.length > 0) await syncActive(repo)
   } catch (error) {

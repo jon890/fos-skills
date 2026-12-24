@@ -10,6 +10,8 @@ import { lintSpecs, renderFinding, fixedRecommend } from "../../spec/spec-lint.t
 import { optionValue } from "../args.ts"
 import { handlerFile } from "../coordinator/events.ts"
 import { handoffHold } from "../distribution/handoff-hold.ts"
+import { lockFile } from "../distribution/handoff-records.ts"
+import { locked } from "../flock.ts"
 import { claimStartRefusal } from "../launch/claim-start.ts"
 import { editLaunchWaits, launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
 import { shortResource } from "../machine/machine-capacity.ts"
@@ -19,7 +21,7 @@ import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmat
 import { cloudBoardItem, cloudIssue, linkCloudIssue } from "./board.ts"
 import { cloudEnabled, cloudSpecProblems, cloudVerdict, noteActive, roomLeft, withCloudLock, type CloudAccount, type Verdict } from "./gate.ts"
 import { cloudPrompt } from "./prompt.ts"
-import { cloudRecords, editCloudRecords, failCloud, newCloudRecord, updateCloudRecord } from "./records.ts"
+import { cloudRecords, cloudRefusal, editCloudRecords, failCloud, newCloudRecord, updateCloudRecord } from "./records.ts"
 import { refreshClone, startCloudSession, type CloudStart, type StartInput } from "./start.ts"
 
 type Say = (line: string) => void
@@ -73,6 +75,11 @@ export async function recoverClouds(repo: string, now: number): Promise<void> {
 
 type Ready = { meta: SpecFrontmatter; title: string; body: string; text: string; common: string; dir: string; base: string; account: CloudAccount; settings: Parameters<typeof roomLeft>[0] }
 
+function heldBy(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | null {
+  const hold = handoffHold(repo, { item: row.item, branch: meta.branch })
+  return hold && `${hold.item} 은 인계 준비 중이다(${hold.handoff})`
+}
+
 // 시작 직전의 확인. 기다리는 동안 지시서, 맡음, 인계, 한도가 바뀔 수 있어 모두 다시 본다. 네트워크를 쓰는 확인은 뒤에 둔다
 async function ready(repo: string, row: LaunchWait, now: number, log: Say): Promise<Verdict<Ready>> {
   const no = (reason: string) => ({ ok: false as const, reason })
@@ -86,8 +93,11 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say): Prom
   const spec = readSpecFrontmatter(text)
   if (spec.format !== "frontmatter" || !spec.meta.cloud) return no("지시서에 cloud 표시가 없거나 형식이 틀렸다")
   const { meta } = spec
-  const hold = handoffHold(repo, { item: row.item, branch: meta.branch })
-  if (hold) return no(`${hold.item} 은 인계 준비 중이다(${hold.handoff})`)
+  const hold = heldBy(repo, row, meta)
+  if (hold) return no(hold)
+  // 같은 틱에서 앞 항목이 같은 브랜치로 시작했을 수 있다. 기록은 재시도 잠금을 쥔 이 단계만 만들어, 여기서 보면 자리를 잡을 때까지 그대로다
+  const clouded = cloudRefusal(repo, row.spec!)
+  if (clouded) return no(clouded)
   const verdict = cloudVerdict(repo, meta.worker.model, now)
   if (!verdict.ok) return verdict
   const [problem] = cloudSpecProblems(meta, verdict.base)
@@ -105,8 +115,16 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say): Prom
   return { ok: true, meta, title: spec.title ?? meta.branch!, body: spec.body, text, common: common.text, dir: clone.dir, base: verdict.base, account: verdict.account, settings: verdict.settings }
 }
 
-// 자리를 잡는다. 머신 잠금 안에서 수를 세고, 대기 항목이 그대로일 때만 기록을 쓴 다음 항목을 뺀다
-function reserve(repo: string, row: LaunchWait, input: Ready, now: number): Promise<Verdict> {
+// 자리를 잡는다. 머신 잠금 안에서 수를 세고, 대기 항목이 그대로일 때만 기록을 쓴 다음 항목을 뺀다.
+// 인계 송신과 같은 잠금 안에서 인계를 다시 본다. 복사본을 받는 사이 들어온 인계를 놓치지 않고, 기록을 쓴 뒤의 인계는 board-handoff 가 거절한다
+async function reserve(repo: string, row: LaunchWait, input: Ready, now: number): Promise<Verdict> {
+  return await locked(lockFile(repo), () => {
+    const hold = heldBy(repo, row, input.meta)
+    return hold ? { ok: false as const, reason: hold } : takeRoom(repo, row, input, now)
+  })
+}
+
+function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number): Promise<Verdict> {
   return withCloudLock(async () => {
     const room = roomLeft(input.settings)
     if (!room.ok) return room

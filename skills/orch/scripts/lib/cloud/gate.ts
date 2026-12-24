@@ -3,7 +3,7 @@
 //
 // 맥 전체 수  머신 폴더 cloud/active/ 에 클라우드 작업이 있는 orch 루트를 한 파일씩 적고, 그 루트의 기록을 읽어 센다.
 //             저장소 경로로 다시 구하면 ORCH_DIR 이 자기 기록을 가리켜 다른 저장소의 작업을 놓친다.
-//             적고 지우는 일은 cloud/launch.lock 안에서만 한다. 머신 폴더를 지우면 루프가 다시 적을 때까지 그 저장소를 세지 못한다.
+//             적는 일과 루프가 맞추는 일은 cloud/launch.lock 안에서 한다. 루트가 없어진 줄은 세는 쪽이 잠금 없이도 지운다. 머신 폴더를 지우면 루프가 다시 적을 때까지 그 저장소를 세지 못한다.
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
@@ -81,7 +81,7 @@ export function cloudAccount(): Verdict<{ account: CloudAccount }> {
   }
 }
 
-// 정해 둔 계정의 한도. 5시간 한도와 그 모델의 주간 한도를 다 썼거나, 전체 주간 사용량이 기준을 넘었거나, 읽지 못하면 거절한다
+// 정해 둔 계정의 한도. 5시간 한도와 그 모델의 주간 한도를 다 썼거나, 전체나 그 모델의 주간 사용량이 기준을 넘었거나, 읽지 못하면 거절한다
 export function cloudLimits(settings: CloudSettings, model: string, now: number, data: unknown = undefined): Verdict<{ account: CloudAccount }> {
   const list = data === undefined ? readAccountList() : data
   const found = accountIn(settings, list)
@@ -107,12 +107,13 @@ export function withCloudLock<T>(work: () => T): Promise<Awaited<T>> {
   return locked(join(cloudDir(), "launch.lock"), work) as Promise<Awaited<T>>
 }
 
-// 아래 둘은 withCloudLock 안에서 부른다
+// withCloudLock 안에서 부른다
 export function noteActive(repo: string): void {
   const root = orchDir(repo)
   writeFileAtomic(lineOf(root), JSON.stringify({ root }), { mode: 0o600 })
 }
 
+// 시작할 때는 withCloudLock 안에서 센다. 미리 보는 판단은 잠그지 않고 센다
 export function countActive(): Verdict<{ count: number }> {
   let count = 0
   for (const name of readdirSync(activeDir()).filter((entry) => entry.endsWith(".json"))) {

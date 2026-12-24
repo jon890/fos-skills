@@ -304,7 +304,8 @@ function growWait(sec: number): string {
 export async function shortResource(deps: Pick<NonNullable<Parameters<typeof reserveWorker>[0]>, "observe" | "workers" | "terminals" | "now"> = {}): Promise<"memory" | "workers" | null> {
   const observed = await (deps.observe ?? observe)()
   if (observed.memFreePct < memLimit()) return "memory"
-  const got = await reserveWorker({ ...deps, observe: async () => observed, probe: true })
+  // CPU 이유는 상한을 세기 전에 끝난다. worker 가 가득 찬 맥은 CPU 도 바쁘기 쉬워 상한을 가리므로 CPU 를 빼고 센다
+  const got = await reserveWorker({ ...deps, observe: async () => ({ ...observed, cpuIdlePct: 100 }), probe: true })
   return "reason" in got && got.cause === "max" ? "workers" : null
 }
 

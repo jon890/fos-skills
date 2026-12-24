@@ -56,6 +56,8 @@ export type CloudRecord = {
   ci: CloudCi | null
   // 보낸 알림. 보내지 못하면 적지 않는다
   notified: { start?: true; ci?: true; overdue?: true; failed?: true }
+  // 기한이 지난 뒤 닫힌 PR 까지 든 목록에서 PR 을 찾지 못한 마지막 시각
+  closedCheckedAt?: number
   // 세션이 없어 항목을 되돌린 이유
   failure: string | null
   // 끝난 이유
@@ -85,6 +87,7 @@ function valid(row: unknown): row is CloudRecord {
     maybe(isObject)(row.actual) &&
     maybe(isObject)(row.ci) &&
     isObject(row.notified) &&
+    (row.closedCheckedAt === undefined || time(row.closedCheckedAt)) &&
     isObject(row.row) &&
     row.row.id === row.id &&
     typeof row.returning === "boolean" &&

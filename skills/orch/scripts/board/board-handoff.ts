@@ -387,14 +387,14 @@ function saveVerifications(env: Env, m: HandoffMessage, messageId: string): bool
 
 export type SendResult = { code: 0 | 1; id: string | null }
 
-// 인계를 보낸다. 기록을 남기기 전의 거절은 Refused 로 던지고, 기록을 남긴 뒤의 실패는 HANDOFF-REFUSED 줄과 code 1, 인계 번호로 돌려준다.
-// 부르는 쪽은 저장소 인계 잠금(lockFile) 안에서 부른다. auto 는 상주 루프가 넘긴 인계라는 표시다(새 기록에만 적는다)
 // 클라우드에서 도는 작업은 worker 줄이 없다. 넘기면 받은 맥이 같은 일을 다시 시작한다
 function refuseCloud(repo: string, itemId: string): void {
   const row = unfinishedClouds(repo).find((entry) => entry.item === itemId)
   if (row) throw new Refused(`${itemId} 에 클라우드에서 끝나지 않은 작업(${row.id}, ${row.state})이 있다. PR 이 끝나거나 \`orch worker cloud-done --id ${row.id}\` 로 끝낸 뒤 넘긴다`)
 }
 
+// 인계를 보낸다. 기록을 남기기 전의 거절은 Refused 로 던지고, 기록을 남긴 뒤의 실패는 HANDOFF-REFUSED 줄과 code 1, 인계 번호로 돌려준다.
+// 부르는 쪽은 저장소 인계 잠금(lockFile) 안에서 부른다. auto 는 상주 루프가 넘긴 인계라는 표시다(새 기록에만 적는다)
 export function sendHandoff(env: Env, itemId: string, on: string, summary: string | undefined, opts: { auto?: boolean; specs?: string[] } = {}): SendResult {
   const peer = peerOn(env, on)
   env = { ...env, peer }

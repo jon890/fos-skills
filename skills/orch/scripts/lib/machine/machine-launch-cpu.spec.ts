@@ -184,6 +184,16 @@ test("모자란 자원은 메모리와 worker 상한만 내고, CPU 와 띄우�
   assert.equal(await short(measured(50, 10), async () => []), "memory")
   assert.equal(await short(measured(50, 50), full), "workers")
   assert.equal(await short(measured(50, 50), async () => []), null)
+  write({ worker_max: 1, slot_max: 1, launch_cpu: 20 })
+  assert.equal(await short(measured(10, 50), full), "workers", "CPU 가 바빠도 상한을 가리지 않는다")
+  assert.equal(await short(measured(10, 50), async () => []), null, "CPU 만 모자라다")
+  write({ worker_max: 3, slot_max: 1 })
+  const first = await reserve([row("one")])
+  assert.ok("lease" in first && first.lease)
+  first.lease.starting()
+  first.lease.identify("two")
+  first.lease.finish()
+  assert.equal(await short(measured(50, 50), async () => [row("one"), row("two")]), null, "띄우기 간격만 남았다")
   assert.equal(
     await short(measured(50, 50), async () => {
       throw new LookupError("Orca 목록을 읽지 못했다")

@@ -192,6 +192,33 @@ test("기한이 지난 뒤 열린 PR 도 찾아 첫 CI 결과를 알린다", asy
   assert.deepEqual([kinds(), record().state], [["CLOUD-PR-CI"], "pr-open"])
 })
 
+test("기한을 알린 뒤 틱 사이에 열리고 머지된 PR 도 한 시간마다 찾아 결과를 알리고 끝낸다", async () => {
+  seed({ state: "overdue", launchedAt: Date.now() - 180 * MINUTE, notified: { start: true, overdue: true }, closedCheckedAt: Date.now() - 59 * MINUTE })
+  prs = [pr(3, { state: "MERGED", statusCheckRollup: [check("SUCCESS")] })]
+  await run()
+  assert.deepEqual([kinds(), lists()], [[], 1], "한 시간이 지나기 전에는 조회하지 않는다")
+  const old = () => updateCloudRecord(world.repo, "a", (row) => void (row.closedCheckedAt = Date.now() - 61 * MINUTE))
+  old()
+  const merged = prs
+  prs = []
+  await run()
+  assert.deepEqual([kinds(), lists()], [[], 2], "PR 이 없어도 기한을 다시 알리지 않는다")
+  prs = merged
+  old()
+  await run()
+  assert.deepEqual([kinds(), record().state, record().pr], [["CLOUD-PR-CI"], "ended", 3])
+})
+
+test("머신 설정이 틀려도 PR 이 열린 작업의 첫 CI 결과는 알리고, 기한을 보지 못한 것은 오류로 알린다", async () => {
+  seed({ id: "z", branch: "feat/z", spec: `${world.repo}/z.md`, launchedAt: Date.now() - 90 * MINUTE, row: cloudRow("z", world.repo).row })
+  editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("a", world.repo, { state: "running", launchedAt: Date.now() - MINUTE, notified: { start: true } })))
+  world.machine({ cloud: { max: "둘" } })
+  prs = [pr(3, { statusCheckRollup: [check("SUCCESS")] })]
+  const state = await run()
+  assert.deepEqual(kinds(), ["CLOUD-PR-CI"])
+  assert.match(String(state.errors["cloud-notices@run_a"]), /기한을 읽지 못했다/)
+})
+
 test("틱 사이에 열리고 머지된 PR 은 기한 알림 대신 결과를 알리고 끝낸다", async () => {
   seed({ launchedAt: Date.now() - 61 * MINUTE })
   prs = [pr(3, { state: "MERGED", statusCheckRollup: [check("SUCCESS")] })]
