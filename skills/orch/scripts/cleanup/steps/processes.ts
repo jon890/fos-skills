@@ -142,7 +142,7 @@ export function describe(pids: string[], host: Host): string {
 }
 
 // 조상에 Orca, `login`, 같은 경로를 쥔 프로세스 말고 다른 프로세스가 있으면 true. 조상을 못 읽어도 true 다.
-function startedOutsideOrca(pid: string, rows: Map<string, [string, string]>, holders: Map<string, string>): boolean {
+export function startedOutsideOrca(pid: string, rows: Map<string, [string, string]>, holders: Map<string, string>): boolean {
   const seen = new Set<string>()
   let current = pid
   for (;;) {

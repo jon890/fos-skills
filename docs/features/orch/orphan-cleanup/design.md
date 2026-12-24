@@ -94,6 +94,7 @@ Orca 조회에 실패하면 보내지 않고 `notified_at` 도 적지 않아 다
 | 쓰는 프로세스가 없다. 있다면 Orca 가 띄운 자식 없는 로그인 셸뿐이고 그 수가 터미널 수와 같다. Orca 밖에서 띄운 것이 하나라도 있으면(`startedOutsideOrca`) 사용 중이다 | `lsof`, `ps` 실패 | 셸을 닫은 뒤 다시 | 사용 중 |
 | 컨테이너가 없다. `dockerWorktreeBlocker` 에 더해, 멈춘 컨테이너에 볼륨이 붙어 있어도 막는다(끝난 dispatch 의 `orch.dispatch` 라벨은 뺀다). `remove-worktree.ts` 의 뒷정리가 볼륨까지 지우기 때문이다 | Docker 조회 실패 | 새로 조회 | 사용 중 |
 | 안에 다른 워크트리가 없다 | 명령 실패 | 다시 조회 | 사용 중 |
+| 서브모듈 폴더가 비어 있고 워크트리의 git 폴더에 `modules` 가 비어 있다. 서브모듈 폴더의 파일과 커밋은 밖의 `status` 에 나오지 않고 `git worktree remove --force` 는 git 의 거절을 넘는다 | 명령 실패 | 다시 조회 | 사용 중 |
 | 커밋 안 된 변경이 없다. `git --no-optional-locks status --porcelain --untracked-files=all --ignore-submodules=none` 이 비고, `ls-files -v` 에 `assume-unchanged`, `skip-worktree` 파일이 없다 | 명령 실패 | 다시 실행 | 남은 작업 |
 | 커밋이 모두 기준에 있다(아래 "들어간 커밋") | `fetch` 나 PR 조회 실패 | 끝 커밋이 판정 때와 같은지 | 남은 작업 |
 | stash 가 없다. 제목이 `WIP on <브랜치>:` 나 `On <브랜치>:` 인 것 | 명령 실패 | 다시 조회 | 남은 작업 |
@@ -112,9 +113,10 @@ Orca 조회에 실패하면 보내지 않고 `notified_at` 도 적지 않아 다
 
 **무시 파일**은 `git ls-files --others --ignored --exclude-standard --directory` 의 항목마다 본다.
 
-- 다시 만들 수 있는 것: 폴더 자체가 `git check-ignore` 에 걸리는 `node_modules`, `.venv`, `.gradle`, `build`, `dist`, `out`, `target`, `.next`, `coverage`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache` 와 파일 `.DS_Store`, `*.pyc`, `*.tsbuildinfo`. 설정 `cleanup.orphan.rebuildable` 로 이름을 더한다. 안의 파일이 모두 무시돼 `ls-files` 가 접었을 뿐인 폴더는 이름으로 버리지 않는다.
+- 다시 만들 수 있는 것: 폴더 자체가 `git check-ignore` 에 걸리는(끝에 `/` 를 붙이지 않고 묻는다. 붙이면 `build/*` 같은 안만 무시하는 규칙에도 걸린다) `node_modules`, `.venv`, `.gradle`, `build`, `dist`, `out`, `target`, `.next`, `coverage`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache` 와 파일 `.DS_Store`, `*.pyc`, `*.tsbuildinfo`. 설정 `cleanup.orphan.rebuildable` 로 이름을 더한다. 안의 파일이 모두 무시돼 `ls-files` 가 접었을 뿐인 폴더는 이름으로 버리지 않는다. 안의 `.gitignore` 가 `*` 이고 `!` 줄이 없는 폴더(도구 캐시)도 무시하는 것으로 보되, 어느 쪽이든 추적 파일이 있는 폴더는 버리지 않는다.
 - orch 가 만든 것: `.orch/worker-specs/` 의 `spec-common.md` 와 12자리 해시 폴더. `.claude/settings.local.json` 은 모든 값이 주 checkout 의 것이나 `worker/worktree-deny.ts` 가 더하는 규칙일 때다.
-- worker 산출물: `.orch/scratch/` 는 버리지 않는다. worker 가 남긴 출력이라 아래 비교를 따른다.
+- worker 산출물: `.orch/scratch/` 는 버리지 않는다. worker 가 남긴 출력이라 아래 비교를 따르고, 그 아래에는 이름으로 버리는 규칙을 쓰지 않는다.
+- 이름으로 통째로 버리는 폴더는 `discard` 미리 보기에 한 줄로 낸다. 상위 폴더가 무시된 `data/build/` 같은 폴더도 이름으로 버리므로, 자동 삭제를 만들기 전에 이 범위를 정한다.
 - 그 밖: 주 checkout 의 같은 상대 경로와 바이트가 같아야 한다. 폴더는 안을 재귀로 보고, 1000개나 50MB 를 넘으면 남긴다.
 
 ### 기록
@@ -132,7 +134,7 @@ Orca 조회에 실패하면 보내지 않고 `notified_at` 도 적지 않아 다
 
 - **유예**는 `first_seen` 부터 벽시계 24시간이다(스펙 DECISION3). `모름` 이 아닌 앞 확인과의 간격이 1시간(정리 주기의 3배가 더 길면 그 값)을 넘으면 루프가 멈췄던 것으로 보고 `resumed_at` 을 적어, 그때부터 1시간이 지나기 전에는 지우지 않는다. `first_seen` 은 그대로다. 두 값(멈춤으로 보는 간격, 더 지켜보는 시간)은 `orphan-record.ts` 의 상수 하나를 함께 쓴다.
 - **주인이 확인되면** 항목을 지워 `first_seen` 과 `notified_at` 이 함께 사라진다. 다시 주인이 없어지면 새로 세고 한 번 더 알린다.
-- **지문이 바뀌면** `first_seen` 만 새로 잡는다. 지문은 끝 커밋, `status` 출력, 변경 파일과 남길 무시 파일의 크기와 수정 시각, stash 해시다. 다시 만들 수 있는 것은 넣지 않는다.
+- **지문이 바뀌면** `first_seen` 만 새로 잡는다. 지문은 끝 커밋, `status` 출력, 색인(`ls-files --stage`), 변경 파일과 남길 무시 파일의 크기와 수정 시각, stash 해시다. 다시 만들 수 있는 것은 넣지 않는다.
 - **알림 대상이 아닌 `모름` 이면** 항목을 그대로 두고 이유만 바꾼다. 조회 실패로 다시 알리지 않는다. 알림 대상이면 `first_seen` 과 지문을 평소대로 적는다.
 - **알림**은 위 2 의 알림 대상이고 유예가 지났고 `notified_at` 이 없는 것을 모아 주 Run 에 `ORPHAN-KEPT` 하나로 바로 보낸다. 보내기에 성공했을 때만 `notified_at` 을 적는다. Run 이 없으면 적지 않는다. 도입할 때 쌓인 것은 같은 틱에 유예가 끝나 한 알림이 된다.
 - **알림 항목**은 경로나 브랜치, 앞선 커밋 수, 커밋 안 된 파일 수, 마지막 커밋 시각, 남길 무시 파일 이름(내용 없음), 이어 가는 명령, 버리는 명령이다. 이어 가는 명령은 끊긴 dispatch 가 있으면 `orch worker resume`, 없으면 `orch worker launch --worktree`, 브랜치면 `git worktree add` 다.
@@ -140,7 +142,7 @@ Orca 조회에 실패하면 보내지 않고 `notified_at` 도 적지 않아 다
 ### 명령
 
 - `orch cleanup keep <경로> --reason <이유>`, `--release <경로>`, 인자 없이 목록. 다른 도구가 건 lock 도 표시로 본다.
-- `orch cleanup discard <경로|브랜치>` 는 사라질 커밋, 변경 파일, 남길 무시 파일 이름을 보이고 `--confirm <지문>` 이 붙은 명령을 낸다. 미리 보기에는 `status` 에 안 보이는 `assume-unchanged`, `skip-worktree` 파일도 낸다. 주 checkout, 기준, `release/*`, 열린 PR 의 base 는 거부하고, `guardWrite` 와 `sessionBase` 를 거친다. `--confirm` 실행은 지문이 같고 주인, 표시, 사용 중, `모름` 이 하나도 없을 때만 `git worktree remove --force` 와 `git branch -D` 를 한다. stash 는 지우지 않는다.
+- `orch cleanup discard <경로|브랜치>` 는 사라질 커밋, 변경 파일, 남길 무시 파일 이름을 보이고 `--confirm <지문>` 이 붙은 명령을 낸다. 미리 보기에는 `status` 에 안 보이는 `assume-unchanged`, `skip-worktree` 파일도 낸다. 주 checkout, 기준, `release/*`, 열린 PR 의 base 는 거부하고, `guardWrite` 와 `sessionBase` 를 거친다. `--confirm` 실행은 지문이 같고 주인, 표시, 사용 중, `모름` 이 하나도 없을 때만 `git worktree remove --force` 와 `git branch -D` 를 한다. 삭제 직전의 열린 PR 조회를 먼저 하고, 상태를 다시 읽는 확인을 지우기 바로 앞에 둔다. stash 는 지우지 않는다.
 
 ## 실패와 일관성
 

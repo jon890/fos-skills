@@ -3,6 +3,7 @@ import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
 import { isObject } from "../../core/json.ts"
 import { readFileSync } from "node:fs"
 import { run as runCommand } from "../../lib/proc.ts"
+import { realPath } from "../../lib/fs.ts"
 
 export const RUN_TIMEOUT_SEC = 120
 
@@ -32,6 +33,7 @@ export type Args = {
   // --remove-kept 로 준 워크트리 실경로. 끊긴 worker 와 후속 검증 대기의 남김을 넘어선다(worktrees.ts 파일 맨 위 설명의 「남기는 워크트리」)
   removeKept: Set<string>
   remoteBranches: boolean
+  orphans: boolean
   trash: string
   apply: boolean
   wait: number
@@ -98,6 +100,37 @@ export function worktrees(repo: string): [string, string][] {
   return items.slice(1)
 }
 
+const ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 }
+
+// git 이 따옴표로 감싼 값(core.quotePath)을 되돌린다. 한글 lock 이유는 바이트마다 8진수로 온다
+export function unquoteGit(text: string): string {
+  if (text.length < 2 || !text.startsWith('"') || !text.endsWith('"')) return text
+  const bytes: number[] = []
+  for (const [part, octal, letter] of text.slice(1, -1).matchAll(/\\([0-7]{3})|\\(.)|[^\\]+/g)) {
+    if (octal) bytes.push(parseInt(octal, 8))
+    else if (letter) bytes.push(ESCAPES[letter] ?? letter.charCodeAt(0))
+    else bytes.push(...Buffer.from(part))
+  }
+  return Buffer.from(bytes).toString("utf8")
+}
+
+// 남김 표시(git worktree lock). 워크트리 실경로에서 이유다. 다른 도구가 건 lock 도 표시로 본다. 읽지 못하면 null 이다
+export function lockedWorktrees(repo: string): Map<string, string> | null {
+  const listed = git(repo, "worktree", "list", "--porcelain")
+  if (listed.code !== 0) return null
+  const locks = new Map<string, string>()
+  let path = ""
+  for (const line of lines(listed.out)) {
+    if (line.startsWith("worktree ")) path = realPath(line.slice("worktree ".length))
+    else if (line === "locked" || line.startsWith("locked ")) locks.set(path, unquoteGit(line.slice("locked ".length)))
+  }
+  return locks
+}
+
+export function keepMarkReason(reason: string): string {
+  return reason ? `남김 표시 (${reason})` : "남김 표시"
+}
+
 export function dirty(path: string): boolean {
   const done = git(path, "status", "--porcelain")
   return done.code !== 0 || done.out !== ""
@@ -122,4 +155,4 @@ export function err(line: string): void {
 // 「내 PR」 의 작성자 목록. 읽지 못했으면 null 이다
 export type Owners = () => string[] | null
 
-export type Sweep = { repo: string; args: Args; workers: WorkerRow[]; specsDir: string | null; log: Log; report: Report; owners: Owners }
+export type Sweep = { repo: string; args: Args; workers: WorkerRow[]; specsDir: string | null; log: Log; report: Report; owners: Owners; marks: Map<string, string> | null }

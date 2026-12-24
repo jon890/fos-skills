@@ -250,7 +250,7 @@
 //     `gh pr merge` 로 바로 머지해 배포 확인, 업무 완료, 보드 done 이 빠진 PR 을 코디네이터가 알게 하려는 것이다.
 //     worker 터미널과 dispatch 는 여기서 닫고 반납하므로, 마무리를 뒤늦게 돌려도 정리는 다시 할 일이 없다
 import type { Args, Json, Log, Pr, Report, Sweep, Terminal } from "./shared.ts"
-import { BY_NO_PR, BY_PR, RUN_TIMEOUT_SEC, dirty, git, readText, resourceOf, run, truthy, under, worktrees } from "./shared.ts"
+import { BY_NO_PR, BY_PR, RUN_TIMEOUT_SEC, dirty, git, keepMarkReason, lockedWorktrees, readText, resourceOf, run, truthy, under, worktrees } from "./shared.ts"
 import { HolderLookupError, REAL_HOST, describe, holderPids, holdersOf, onlyIdleShells, sessionEndHooks, stopHolders, waitFree } from "./processes.ts"
 import { unsaved } from "../remove-worktree.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
@@ -673,6 +673,10 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   }
   const base = sessionBase(path)
   if (base) return keep(base, `남김 ${path}: ${base}`)
+  // 남김 표시는 다른 판정과 --remove-kept 보다 앞선다. 표시한 워크트리는 터미널도 닫지 않는다
+  if (s.marks === null) return keep("남김 표시 확인 실패", `남김 ${path}: 남김 표시 확인 실패`)
+  const mark = s.marks.get(realPath(path))
+  if (mark !== undefined) return keep(keepMarkReason(mark), `남김 ${path}: ${keepMarkReason(mark)}`)
   const mine = workersAt(workers, path, terminals)
   // 머리 주석의 「기록한 검증 워크트리」 와 「옛 검증 워크트리」. 하위 에이전트가 만들어 worker 행이 없으므로 Run 범위 판정 앞에서 본다
   if (!branch) {
@@ -1007,7 +1011,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
 
 export async function cleanupWorktrees(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { repo, args, workers, terminals, log } = ctx
-  const s: Sweep = { repo, args, workers, log, ...state }
+  const s: Sweep = { repo, args, workers, log, ...state, marks: lockedWorktrees(repo) }
   for (const [path, branch] of state.listed) {
     try {
       await sweepWorktree(s, path, branch, terminals)

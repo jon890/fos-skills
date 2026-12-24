@@ -91,7 +91,7 @@ export function dockerBin(): string {
   return process.env.DOCKER || "docker"
 }
 
-const defaultRunner: Runner = (args) => run([dockerBin(), ...args], { timeoutMs: TIMEOUT_MS })
+export const defaultRunner: Runner = (args) => run([dockerBin(), ...args], { timeoutMs: TIMEOUT_MS })
 
 function labelMatches(labels: Record<string, string>, label: string): boolean {
   const at = label.indexOf("=")
@@ -352,6 +352,39 @@ export function dockerWorktreeBlocker(
   } catch (e) {
     if (!(e instanceof DockerUnavailable)) throw e
     return `Docker ${e.message}`
+  }
+}
+
+const daemonDown = (runner: Runner): boolean => {
+  const done = runner(["ps", "-q"])
+  return done.code !== 0 && daemonStopped(done.stderr || done.stdout)
+}
+
+// 주인 없는 워크트리의 자동 삭제 전용 확인이다. dockerWorktreeBlocker 에 더해 둘을 본다.
+//   - 멈춘 컨테이너라도 볼륨이 붙어 있으면 막는다. remove-worktree.ts 의 뒷정리가 볼륨까지 지운다
+//   - compose 파일이 있는데 데몬에 연결할 수 없으면 컨테이너가 없다고 보지 않는다
+export function orphanContainers(
+  worktree: string,
+  compose: boolean,
+  own: Reclaim[] = [],
+  runner: Runner = defaultRunner,
+  opts: { sharedProjects?: string[] } = {},
+): { state: "pass" } | { state: "block" | "unknown"; reason: string } {
+  const held = dockerWorktreeBlocker(worktree, () => {}, own, runner, opts)
+  if (held) return { state: held.endsWith(" 가 경로를 쓴다") ? "block" : "unknown", reason: held }
+  try {
+    if (compose && daemonDown(runner)) return { state: "unknown", reason: "compose 파일이 있는데 Docker 데몬에 연결할 수 없다" }
+    const containers = readContainers(runner, () => {}) ?? []
+    const reclaimed = new Set(labeledContainers(containers, own).map((v) => v.container.id))
+    const stopped = containers.find((container) => {
+      if (container.running || !container.volumes.length || reclaimed.has(container.id)) return false
+      const composeDir = container.labels[WORKING_DIR]
+      return (composeDir && under(realPath(composeDir), worktree)) || container.mounts.some((source) => under(realPath(source), worktree))
+    })
+    return stopped ? { state: "block", reason: `멈춘 Docker 컨테이너 ${stopped.name} 에 볼륨이 붙어 있다` } : { state: "pass" }
+  } catch (e) {
+    if (!(e instanceof DockerUnavailable)) throw e
+    return { state: "unknown", reason: `Docker ${e.message}` }
   }
 }
 
