@@ -361,6 +361,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     folder_days: numberLike("cleanup.folder_days", "nonnegative"),
     data_days: numberLike("cleanup.data_days", "nonnegative"),
     apply: null,
+    orphan: null,
   }),
   worker: fromKeys("worker", WORKER, {
     common: null,

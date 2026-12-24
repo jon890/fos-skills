@@ -1,0 +1,128 @@
+import assert from "node:assert/strict"
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { beforeEach, describe, test } from "node:test"
+import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
+import { tempDir } from "../../../../../modules/testkit/temp.ts"
+import { orphanGit } from "../../../tests/fixtures/orphan-git.ts"
+import { withRun } from "../proc.ts"
+import { classifyIgnored, COMPARE_MAX_FILES, type Ignored } from "./disposable.ts"
+
+let root = ""
+let main = ""
+let tree = ""
+let git: MemoryGit
+let broken = false
+
+function write(base: string, rel: string, text: string): void {
+  mkdirSync(dirname(join(base, rel)), { recursive: true })
+  writeFileSync(join(base, rel), text)
+}
+
+function run(rebuildable: string[] = []): Ignored {
+  return withRun(
+    (argv) => {
+      if (broken && argv.includes("--ignored")) return { code: 128, stdout: "", stderr: "fatal: index file corrupt", timedOut: false }
+      return { ...git.run(argv.slice(1)), timedOut: false }
+    },
+    () => classifyIgnored({ worktree: tree, main, rebuildable }),
+  )
+}
+
+const keep = (rebuildable: string[] = []): string[] => {
+  const done = run(rebuildable)
+  assert.ok(done.ok, done.ok ? "" : done.reason)
+  return done.keep
+}
+
+describe("무시 파일 분류", () => {
+  beforeEach(() => {
+    broken = false
+    root = realpathSync(tempDir("disposable-"))
+    main = join(root, "repo")
+    tree = join(root, "tree")
+    git = new MemoryGit()
+    orphanGit(git)
+    mkdirSync(main, { recursive: true })
+    for (const args of [
+      ["init", "-b", "main"],
+      ["config", "user.email", "t@example.com"],
+      ["config", "user.name", "t"],
+    ])
+      git.run(args, { cwd: main })
+    write(main, ".gitignore", ".env*\nnode_modules/\ndist/\n*.env\n.claude/\n.orch/\n.turbo/\nlocal/\n*.log\n")
+    git.run(["add", "."], { cwd: main })
+    git.run(["commit", "-qm", "init"], { cwd: main })
+    git.run(["worktree", "add", "-b", "feat/a", tree], { cwd: main })
+  })
+
+  test("다시 만들 수 있는 산출물 폴더와 파일은 남기지 않는다", () => {
+    write(tree, "node_modules/a/index.js", "x")
+    write(tree, "dist/out.js", "x")
+    write(tree, ".DS_Store", "x")
+    write(tree, ".gitignore", ".env*\nnode_modules/\ndist/\n.DS_Store\n*.pyc\n")
+    write(tree, "cache.pyc", "x")
+    assert.deepEqual(keep(), [])
+  })
+
+  test("주 checkout 과 내용이 같은 .env 는 버리고, 고친 .env.local 은 남긴다", () => {
+    write(main, ".env", "A=1")
+    write(tree, ".env", "A=1")
+    write(main, ".env.local", "B=1")
+    write(tree, ".env.local", "B=2")
+    write(tree, ".env.new", "C=1")
+    assert.deepEqual(keep(), [".env.local", ".env.new"])
+  })
+
+  test("이름이 build 여도 폴더 자체를 무시하지 않으면 안의 파일을 비교해 남긴다", () => {
+    write(tree, "build/secret.env", "A=1")
+    assert.deepEqual(keep(), ["build/secret.env"])
+  })
+
+  test("설정에 더한 산출물 이름은 무시하는 폴더일 때 버린다", () => {
+    write(tree, ".turbo/cache", "x")
+    assert.deepEqual(keep(), [".turbo/cache"])
+    assert.deepEqual(keep([".turbo"]), [])
+  })
+
+  test("orch 가 쓴 지시서는 버리고 .orch/scratch 는 비교해 남긴다", () => {
+    write(tree, ".orch/worker-specs/spec-common.md", "x")
+    write(tree, ".orch/worker-specs/0123456789ab/spec.md", "x")
+    write(tree, ".orch/scratch/note.md", "x")
+    assert.deepEqual(keep(), [".orch/scratch/note.md"])
+  })
+
+  test("worker 를 띄울 때 더한 권한 규칙과 주 checkout 의 값만 든 설정 파일은 버린다", () => {
+    write(main, ".claude/settings.local.json", JSON.stringify({ permissions: { allow: ["Bash(ls:*)"] }, model: "a" }))
+    write(tree, ".claude/settings.local.json", JSON.stringify({ permissions: { allow: ["Bash(ls:*)", "Bash(orch pr reply:*)"], deny: ["Bash(pkill:*)"] }, model: "a" }))
+    assert.deepEqual(keep(), [])
+  })
+
+  test("주 checkout 에 없는 권한 규칙이 든 설정 파일은 남긴다", () => {
+    write(tree, ".claude/settings.local.json", JSON.stringify({ permissions: { allow: ["Bash(rm:*)"] } }))
+    assert.deepEqual(keep(), [".claude/settings.local.json"])
+  })
+
+  test("주 checkout 의 같은 파일을 가리키는 링크는 버리고 다른 곳을 가리키면 남긴다", () => {
+    write(main, ".env", "A=1")
+    write(root, "elsewhere.env", "A=2")
+    symlinkSync(join(main, ".env"), join(tree, ".env"))
+    symlinkSync(join(root, "elsewhere.env"), join(tree, "other.env"))
+    assert.deepEqual(keep(), ["other.env"])
+  })
+
+  test("비교할 파일이 상한을 넘으면 그 폴더를 남긴다", () => {
+    for (let i = 0; i <= COMPARE_MAX_FILES + 1; i++) {
+      write(main, `local/${i}.log`, "x")
+      write(tree, `local/${i}.log`, "x")
+    }
+    assert.ok(keep().length > 0)
+  })
+
+  test("무시 파일 목록을 읽지 못하면 버릴 수 있다고 보지 않는다", () => {
+    broken = true
+    const done = run()
+    assert.equal(done.ok, false)
+    assert.match(done.ok ? "" : done.reason, /무시 파일 목록을 읽지 못했다/)
+  })
+})

@@ -161,6 +161,7 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     folder_days: days,
     data_days: days,
     apply: flag,
+    orphan: { good: [null, {}, { rebuildable: [] }, { rebuildable: ['.turbo'] }], bad: ['x', [], { rebuildable: 'x' }, { rebuildable: [1] }, { no_such: [] }] },
   },
   worker: {
     common: {

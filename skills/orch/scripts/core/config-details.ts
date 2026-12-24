@@ -71,6 +71,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "cleanup.specs_days": DAYS,
   "cleanup.folder_days": DAYS,
   "cleanup.apply": BOOL,
+  "cleanup.orphan": '객체. 예: {"rebuildable": [".turbo"]}. 폴더는 git 이 그 폴더 자체를 무시할 때만 버린다',
 
   "heavy.exclusive": `${REGEXP_LIST}. exclusive, normal, light 차례로 맞춰 본다. 예: ["local-ci", "playwright"]`,
   "heavy.normal": REGEXP_LIST,

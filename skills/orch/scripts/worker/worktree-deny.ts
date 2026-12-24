@@ -38,7 +38,9 @@ const DENY = ["Bash(pkill:*)", "Bash(killall:*)", "Bash(gh pr merge:*)"]
 const ALLOW = ["Bash(orch pr reply:*)"]
 // 이미 만들어진 워크트리 설정에 남은 낡은 규칙. 이름 준 공간의 reset 까지 막는다
 const STALE = ["Bash(browser-driver reset:*)"]
-const REL = ".claude/settings.local.json"
+export const SETTINGS_REL = ".claude/settings.local.json"
+// 이 명령이 설정 파일에 더하는(더했던) 규칙. 워크트리 정리가 주 checkout 에 없어도 버려도 되는 값으로 본다
+export const WORKTREE_RULES: Record<string, readonly string[]> = { "permissions.deny": [...DENY, ...STALE], "permissions.allow": ALLOW }
 
 export function main(raw: string[]): number {
   // 옵션이 --help 하나라 접두가 겹칠 일이 없다
@@ -56,11 +58,11 @@ export function main(raw: string[]): number {
 
 // 워크트리 wt 에 deny 규칙을 더한다. 종료 코드는 CLI 와 같고, 이유 한 줄은 err 로 낸다. make-worktree 가 같은 프로세스에서 부른다
 export function addDenyRules(wt: string, err: (line: string) => void): number {
-  if (git(wt, ["ls-files", "--error-unmatch", REL]).code === 0) {
-    err(`worktree-deny: ${REL} 를 git 이 추적해 쓰지 않는다. deny 규칙은 저장소 설정에 둔다`)
+  if (git(wt, ["ls-files", "--error-unmatch", SETTINGS_REL]).code === 0) {
+    err(`worktree-deny: ${SETTINGS_REL} 를 git 이 추적해 쓰지 않는다. deny 규칙은 저장소 설정에 둔다`)
     return 1
   }
-  const file = join(wt, REL)
+  const file = join(wt, SETTINGS_REL)
   let settings: unknown = {}
   if (isFile(file)) {
     try {
@@ -98,14 +100,14 @@ export function addDenyRules(wt: string, err: (line: string) => void): number {
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, `${JSON.stringify(settings, null, 2)}\n`, "utf8")
   }
-  if (git(wt, ["check-ignore", "-q", REL]).code !== 0) {
+  if (git(wt, ["check-ignore", "-q", SETTINGS_REL]).code !== 0) {
     const common = git(wt, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout.trim()
     // git 밖이면 무시할 곳이 없다. 빈 값으로 상대경로 info/exclude 를 만들면 작업 디렉터리에 엉뚱한 파일이 생긴다
     if (!common) return 0
     const exclude = join(common, "info", "exclude")
     mkdirSync(dirname(exclude), { recursive: true })
     const text = existsSync(exclude) ? readFileSync(exclude, "utf8") : ""
-    appendFileSync(exclude, `${!text || text.endsWith("\n") ? "" : "\n"}/${REL}\n`, "utf8")
+    appendFileSync(exclude, `${!text || text.endsWith("\n") ? "" : "\n"}/${SETTINGS_REL}\n`, "utf8")
   }
   return 0
 }

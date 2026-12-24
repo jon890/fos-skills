@@ -868,6 +868,12 @@ export const FINISH = {
   worker_done_timeout: valued(finiteNumberLike, 10, "머지 뒤 worker 의 dispatch 가 끝나기를 기다리는 한도(분). 0 이면 알리기만 한다", SAME_AS_ABSENT),
 } as const satisfies SectionKeys
 
+// 주인 없는 워크트리 판정의 설정(cleanup/steps/orphan-collect.ts). 하위 키는 rebuildable 하나다
+const orphanSettings: Form<{ rebuildable?: string[] }> = (raw) =>
+  isObject(raw) && Object.keys(raw).every((key) => key === "rebuildable") && (raw.rebuildable === undefined || stringList(raw.rebuildable).ok)
+    ? ok({ ...(raw as { rebuildable?: string[] }) })
+    : fail("rebuildable 문자열 목록만 담은 객체여야 한다")
+
 // ---- cleanup 절 -----------------------------------------------------------------------------------------------
 // 읽는 곳: cleanup/handoff-cleanup.ts 의 cleanupSettings(명령줄 값이 있는 키는 지금처럼 설정 값을 보지 않는다),
 // cleanup/steps/state.ts 의 sweepRetention(queue_days, state_days, gh_log_days, handoff_days, folder_days), cleanup/steps/specs.ts 의 cleanupSpecs(specs_days).
@@ -922,6 +928,7 @@ export const CLEANUP = {
   // 읽는 곳이 handoff-cleanup 하나라 그 기준(음수도 받는다)이 공통 꼴이다
   data_days: valued(finiteNumberLike, 1, "데이터 파일의 기준 일수", SAME_AS_ABSENT),
   apply: valued(bool, false, "true 면 미리보기 없이 정리를 적용한다"),
+  orphan: optional(orphanSettings, "이름을 더하지 않는다", "주인 없는 워크트리 판정 설정. rebuildable 에 지워도 다시 만들 수 있는 산출물 이름을 더한다", SAME_AS_ABSENT),
 } as const satisfies SectionKeys
 
 // ---- queue 절 -------------------------------------------------------------------------------------------------
