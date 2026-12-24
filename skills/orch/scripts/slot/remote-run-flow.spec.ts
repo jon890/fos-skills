@@ -13,7 +13,7 @@ import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { main as heavySlot, Queue } from "./heavy-slot.ts"
 import type { SlotDeps } from "./heavy-slot.ts"
-import { gradleHash, judge, markerReader, remoteArgv, remoteScript } from "./remote-run.ts"
+import { gradleHash, judge, markerReader, remoteArgv, remoteScript, shq } from "./remote-run.ts"
 import type { RunResult as RemoteResult } from "./remote-run.ts"
 import { remoteSettings, remoteTarget } from "../core/remote.ts"
 import type { Remote } from "../core/remote.ts"
@@ -547,6 +547,16 @@ describe("원격 셸과 결과 해석", () => {
     assert.match(body, /export HEAVY_SLOT_HELD=remote/)
     assert.ok(body.indexOf("orch-remote: %s start") < body.indexOf("'./check.sh' </dev/null &"))
     assert.ok(body.indexOf("'./check.sh' </dev/null &") < body.indexOf("orch-remote: %s exit"))
+  })
+})
+
+// 원격 인스턴스의 SSH 입구가 받은 명령에서 이 글을 찾아 무거운 검사인지 정한다. 상수를 가져와 비교하지 않고 글을 직접 적는다.
+// 실패하면 글을 되돌리거나, 입구가 찾는 글을 먼저 함께 바꾼다
+describe("원격 입구와의 약속", () => {
+  test("ssh 로 보내는 명령에 시작 표시 글이 그대로 들어 있다(바뀌면 원격의 메모리 부족 거절이 조용히 꺼진다)", () => {
+    // runRemote 가 ssh 에 넘기는 꼴이다. 인용한 뒤에도 글이 남아야 한다
+    const command = `sh -c ${shq(remoteScript(["./check.sh"], "n0nce", { lockHash: null }))}`
+    assert.ok(command.includes("orch-remote: %s start"))
   })
 })
 
