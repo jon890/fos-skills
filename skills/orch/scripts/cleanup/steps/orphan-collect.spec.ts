@@ -7,12 +7,13 @@ import { dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { withCleanupGitHub } from "../../../tests/fixtures/cleanup-github.ts"
-import { fx, git, idleShell, inWorld, save, squashMerge, worktree, type Row } from "../../../tests/fixtures/cleanup-sweep.ts"
+import { fx, git, idleShell, inWorld, save, route, squashMerge, worktree, type Row } from "../../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit, type OrphanGit } from "../../../tests/fixtures/orphan-git.ts"
 import { tagFirst } from "../../../tests/helpers/tag-first-git.ts"
 import { COMPARE_MAX_FILES } from "../../lib/cleanup/disposable.ts"
 import { followupsFile } from "../../lib/advance/followups.ts"
 import { allWorkers } from "../../lib/cleanup/ownership.ts"
+import { withRun } from "../../lib/proc.ts"
 import { saveText } from "../../lib/fs.ts"
 import { dedicatedFolder } from "../../lib/cleanup/orphan-repos.ts"
 import { collectOrphans, type Target } from "./orphan-collect.ts"
@@ -30,14 +31,14 @@ beforeEach(() => {
   fx.answers.set(join(fx.bin, "docker"), (args) => docker(args))
 })
 
-async function collect(only?: { branch: string }): Promise<Target[]> {
+async function collect(only?: { branch: string }, runner = route): Promise<Target[]> {
   save()
   const before = { ...process.env }
   Object.assign(process.env, fx.env)
   delete process.env.ORCA_TERMINAL_HANDLE
   delete process.env.ORCH_DIR
   try {
-    const done = await inWorld(() => withCleanupGitHub(fx.env, () => collectOrphans({ repo: fx.repo, base: "main", allWorkers: () => allWorkers(), only })))
+    const done = await inWorld(() => withRun(runner, () => withCleanupGitHub(fx.env, () => collectOrphans({ repo: fx.repo, base: "main", allWorkers: () => allWorkers(), only }))))
     assert.ok(done.ok, done.ok ? "" : done.reason)
     return done.targets
   } finally {
@@ -120,6 +121,59 @@ describe("주인 없는 대상의 수집", () => {
     const target = await of("me/variant")
     assert.equal(target.checks.openPr?.state, "unknown", target.verdict.reasons.join(" / "))
     assert.notEqual(target.verdict.kind, "delete")
+  })
+
+  test("이름만 비슷한 머지된 PR 의 head 를 받지 못하면 그 PR 의 후속 검증과 커밋을 모름으로 둔다", async () => {
+    worktree("me/merged-variant", { push: false })
+    fx.prs["merged-variant"] = ["MERGED", "f".repeat(40)]
+    const before = await of("me/merged-variant")
+    assert.equal(before.checks.followup?.state, "pass")
+    assert.equal(before.checks.commits?.state, "unknown", before.verdict.reasons.join(" / "))
+    assert.match(before.verdict.reasons.join(" / "), /PR #1 의 head 를 받지 못했다/)
+    saveText(followupsFile(fx.repo), JSON.stringify({ items: [{ pr: 1, text: "배포 확인" }] }))
+    assert.equal((await of("me/merged-variant")).checks.followup?.state, "unknown")
+  })
+
+  test("이름이 같은 머지된 PR 의 head 를 받지 못하면 남은 커밋으로 단정하지 않는다", async () => {
+    worktree("same-name", { push: false })
+    fx.prs["same-name"] = ["MERGED", "f".repeat(40)]
+    assert.equal((await of("same-name")).checks.commits?.state, "unknown")
+  })
+
+  test("닫힌 PR 의 head 를 받지 못해도 후속 검증이 없고 커밋이 모두 기준에 있으면 정리를 막지 않는다", async () => {
+    worktree("me/closed-variant", { commits: 0, push: false })
+    fx.prs["closed-variant"] = ["CLOSED", "f".repeat(40)]
+    assert.equal(await kind("me/closed-variant"), "delete", await reasons("me/closed-variant"))
+  })
+
+  test("브랜치의 끝 커밋을 읽지 못하면 지울 대상이 아니다", async () => {
+    worktree("no-tip", { commits: 0, push: false })
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.at(-1) === "refs/heads/no-tip^{commit}" ? { code: 128, stdout: "", stderr: "fatal: unable to read\n", timedOut: false } : run(args, call))
+    assert.equal(await kind("no-tip"), "keep", await reasons("no-tip"))
+  })
+
+  test("추적 파일 목록을 읽지 못하면 compose 파일이 없다고 보지 않는다", async () => {
+    const path = worktree("no-list")
+    mkdirSync(join(path, "deploy"))
+    commit(path, "deploy/compose.yaml")
+    git("-C", path, "push", "-q")
+    squashMerge("no-list", path)
+    docker = () => answer(1, "", "Cannot connect to the Docker daemon at unix:///nonexistent/docker.sock. Is the docker daemon running?")
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.at(-1) === "ls-files" ? { code: 128, stdout: "", stderr: "fatal: unable to read\n", timedOut: false } : run(args, call))
+    assert.equal(await kind("no-list"), "keep", await reasons("no-list"))
+  })
+
+  test("기준 브랜치는 다른 git 명령과 같은 120초까지 받는다", async () => {
+    merged("slow-fetch")
+    const limits: unknown[] = []
+    const spy: typeof route = (argv, opts) => {
+      if (argv.includes("fetch")) limits.push(opts?.timeoutMs)
+      return route(argv, opts)
+    }
+    await collect(undefined, spy)
+    assert.deepEqual(limits, [120_000])
   })
 
   test("squash 머지 뒤 커밋이 더 있으면 남은 작업으로 알린다", async () => {
