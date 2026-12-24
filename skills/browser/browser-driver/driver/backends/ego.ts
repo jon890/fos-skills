@@ -200,13 +200,14 @@ export class EgoBackend extends Backend {
       tail = pyStrip(result.slice(end + END_MARKER.length + 1))
       result = result.slice(0, end)
     }
-    // 알림은 반환값 뒤에 줄바꿈 없이 붙는다. 구분하지 않으면 grep -v 로 알림을 빼는 호출이
+    // 끝 표식이 있으면 두 표식 사이는 모두 반환값이다. 페이지의 글에 알림 표식이 들어 있어도 자르지 않는다.
+    // 끝 표식이 없으면 알림은 반환값 뒤에 줄바꿈 없이 붙는다. 구분하지 않으면 grep -v 로 알림을 빼는 호출이
     // 결과까지 잃는다. 반환값 앞에 붙은 알림도 함께 stderr 로 보낸다.
     const notices: string[] = []
-    for (const part of [head, result]) {
+    for (const part of end >= 0 ? [head] : [head, result]) {
       if (part.includes(NOTICE)) notices.push(pyStrip(part.slice(part.indexOf(NOTICE))))
     }
-    if (result.includes(NOTICE)) result = result.slice(0, result.indexOf(NOTICE))
+    if (end < 0 && result.includes(NOTICE)) result = result.slice(0, result.indexOf(NOTICE))
     if (tail) notices.push(tail)
     if (notices.length) eprint(notices.join("\n"))
     return result

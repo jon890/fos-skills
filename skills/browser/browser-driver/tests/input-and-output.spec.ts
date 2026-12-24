@@ -107,6 +107,15 @@ describe("출력 분리", () => {
     assert.deepEqual([snap.code, snap.stdout], [0, `버튼${fakeEnd}본문\n`], snap.stderr)
   })
 
+  test("페이지의 글에 업데이트 알림 표식이 있어도 값을 자르지 않는다", (t) => {
+    const text = `앞\n${NOTICE} 를 설명하는 문서\n뒤`
+    const after = `${NOTICE} 업데이트가 있다\n`
+    const snap = ego(t, egoOutEnd(text, after)).box.run(["snap", "9:p2"])
+    assert.deepEqual([snap.code, snap.stdout, snap.stderr], [0, `${text}\n`, after])
+    const js = ego(t, egoOutEnd(JSON.stringify(text), after)).box.run(["js", "9:p2", "document.body.innerText"])
+    assert.deepEqual([js.code, js.stdout, js.stderr], [0, `${text}\n`, after])
+  })
+
   test("표식의 무작위 값은 실행마다 새로 만든다", (t) => {
     const { box, script } = ego(t, "")
     box.run(["url", "9:p2"], { BROWSER_EGO_MARK_NONCE: "" })
