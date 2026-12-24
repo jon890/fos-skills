@@ -2,12 +2,12 @@
 // 걸려야 하는 표본은 이 파일이 스스로 걸리지 않게 조각을 이어 만든다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { checkFile, checkRepository, FILE_EXCEPTIONS, findNames, listFiles } from "./public-names.ts"
+import { checkFile, checkRepository, FILE_EXCEPTIONS, findNames } from "./public-names.ts"
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url))
 const at = (user: string, domain: string) => [user, domain].join("@")
@@ -93,18 +93,26 @@ describe("출력과 범위", () => {
     assert.deepEqual(checkFile(path, `${home("Users", "gildong")}\n${at("gildong", "corp-mail.net")}`), [`NAME ${path}:2 email`])
   })
 
-  test("의존 폴더, 작업 폴더, 다른 워크트리는 훑지 않는다", () => {
+  test("넘겨받은 목록의 파일만 읽고, 없는 파일과 링크와 이진 파일은 넘긴다", () => {
     const root = mkdtempSync(join(tmpdir(), "public-names-"))
     try {
-      for (const dir of ["docs", "node_modules/x", ".orch", "worktrees/other"]) mkdirSync(join(root, dir), { recursive: true })
-      for (const file of ["docs/a.md", "node_modules/x/a.md", ".orch/a.md", "worktrees/other/.git", "worktrees/other/a.md", ".git"]) writeFileSync(join(root, file), "")
-      assert.deepEqual(listFiles(root), ["docs/a.md"])
+      const bad = home("Users", "gildong")
+      mkdirSync(join(root, ".claude-plugin"))
+      writeFileSync(join(root, ".claude-plugin/plugin.json"), "{}")
+      for (const name of ["listed.md", "ignored.md"]) writeFileSync(join(root, name), bad)
+      writeFileSync(join(root, "image.bin"), `\0${bad}`)
+      symlinkSync("listed.md", join(root, "link.md"))
+      assert.deepEqual(checkRepository(root, ["listed.md", "listed.md", "image.bin", "link.md", "deleted.md", ""]), ["NAME listed.md:1 home-path"])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
   })
 })
 
-test("저장소 전체에 공개하지 않을 형식이 없다", () => {
-  assert.deepEqual(checkRepository(ROOT), [])
+test("저장소 전체에 공개하지 않을 형식이 없다", (t) => {
+  const inventory = process.env.RUN_TESTS_PUBLIC_FILES
+  if (!inventory) return t.skip("저장소 파일 목록은 scripts/run-tests.ts 가 넘긴다")
+  const files = readFileSync(inventory, "utf8").split("\0")
+  assert.ok(files.includes("scripts/repo-checks/public-names.ts"), "검사할 저장소 파일 목록이 없다")
+  assert.deepEqual(checkRepository(ROOT, files), [])
 })

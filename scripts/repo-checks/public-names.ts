@@ -5,7 +5,7 @@
 //
 // 사용: node scripts/repo-checks/public-names.ts
 //
-// 대상: 저장소의 글 파일. 파일 시스템에서 찾고 git 을 부르지 않는다. SKIP_DIRS 와 `.git` 이 든 하위 폴더(다른 워크트리)는 건너뛴다.
+// 대상: git 이 추적하거나, 추적하지 않았어도 무시하지 않는 글 파일. 테스트에는 scripts/run-tests.ts 가 목록을 넘긴다.
 //
 // 찾는 것과 허용하는 것:
 //   email       메일 주소. 예시 도메인(example 이 든 도메인, .test, .invalid), git@ 원격 주소, noreply@ 는 허용한다.
@@ -14,17 +14,16 @@
 //   home-path   /Users/<이름>, /home/<이름>. 예시 이름(PLACEHOLDER_HOMES)은 허용한다
 //
 // 출력: `NAME <경로>:<줄> <종류>`. 찾은 값은 로그에 남지 않게 출력하지 않는다.
-// 종료 코드: 0 없다, 1 있다
+// 종료 코드: 0 없다, 1 있다, 2 git 파일 목록을 읽지 못했다
 
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { lstatSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isMain } from "../../modules/kit/is-main.ts"
 import { SECRET_PATTERNS } from "../../skills/orch/scripts/core/knowledge-secrets.ts"
 
 export type Finding = { line: number; kind: string }
-
-const SKIP_DIRS = new Set([".git", "node_modules", ".orch", ".omc", "__pycache__"])
 
 // 파일 단위 예외. 다른 작업이 고치고 있어 여기서 함께 고치지 못하는 파일만 둔다. 파일을 고치면 줄을 지운다.
 // 두 작업이 어느 순서로 머지돼도 깨지지 않게, 이미 고친 파일이 남아 있어도 실패하지 않는다
@@ -83,28 +82,25 @@ export function checkFile(path: string, text: string, owner = ""): string[] {
     .map(({ line, kind }) => `NAME ${path}:${line} ${kind}`)
 }
 
-export function listFiles(root: string, dir = ""): string[] {
-  const out: string[] = []
-  for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
-    if (SKIP_DIRS.has(entry.name)) continue
-    const path = dir ? `${dir}/${entry.name}` : entry.name
-    if (entry.isFile()) out.push(path)
-    else if (entry.isDirectory() && !existsSync(join(root, path, ".git"))) out.push(...listFiles(root, path))
-  }
-  return out.sort()
-}
-
-export function checkRepository(root: string): string[] {
+export function checkRepository(root: string, files: string[]): string[] {
   const manifest = JSON.parse(readFileSync(join(root, ".claude-plugin/plugin.json"), "utf8")) as { repository?: string }
   const owner = /github\.com\/([^/]+)\//.exec(manifest.repository ?? "")?.[1] ?? ""
-  return listFiles(root).flatMap((path) => {
+  // 지웠지만 아직 커밋하지 않은 파일과 심볼릭 링크는 뺀다
+  const paths = [...new Set(files)].filter((path) => path && lstatSync(join(root, path), { throwIfNoEntry: false })?.isFile())
+  return paths.flatMap((path) => {
     const text = readFileSync(join(root, path), "utf8")
     return text.includes("\0") ? [] : checkFile(path, text, owner)
   })
 }
 
 function main(): number {
-  const lines = checkRepository(fileURLToPath(new URL("../..", import.meta.url)))
+  const root = fileURLToPath(new URL("../..", import.meta.url))
+  const listed = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+  if (listed.error || listed.status !== 0) {
+    process.stderr.write("git ls-files 가 실패했다\n")
+    return 2
+  }
+  const lines = checkRepository(root, listed.stdout.split("\0"))
   if (lines.length === 0) {
     process.stdout.write("OK\n")
     return 0
