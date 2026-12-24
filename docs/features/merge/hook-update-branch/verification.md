@@ -26,4 +26,4 @@
 
 ## 남은 확인
 
-실제 GitHub 저장소에서의 확인은 fos-assistant 가 before-merge 핸들러를 11 을 내게 고친 뒤 그쪽 머지 로그에 `HOOK-UPDATE` 와 `MERGED` 가 이어 나오는지로 본다. 이 저장소의 PR 범위 밖이다.
+실제 GitHub 저장소에서의 확인은 개인 저장소 B 가 before-merge 핸들러를 11 을 내게 고친 뒤 그쪽 머지 로그에 `HOOK-UPDATE` 와 `MERGED` 가 이어 나오는지로 본다. 이 저장소의 PR 범위 밖이다.
