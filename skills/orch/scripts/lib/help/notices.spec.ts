@@ -185,3 +185,12 @@ test("모르는 알림 이름은 규칙이 없다고 답한다", () => {
 test("머지하지 않고 닫힌 클라우드 PR 은 CI 결과와 상관없이 다시 맡길지 정하게 한다", () => {
   for (const ci of ["CI 통과", "CI 실패(test)"]) assert.equal(noticeNext("CLOUD-PR-CLOSED", `a 작업\nPR #3 ${ci}. 머지하지 않고 닫혔다`), "PR 에서 닫은 이유를 보고 다시 맡길지 정한다")
 })
+
+test("멈춘 PR 알림은 본문에 나온 이유의 할 일만 붙인다", () => {
+  const draft = noticeNext("STUCK-PRS", "열린 PR 1개가 60분 넘게 멈춰 있다\n- Draft 인데 CI 통과 1개: #3 90분(검증 기록 없음)") ?? ""
+  assert.match(draft, /Ready 로 바꾼다/)
+  assert.doesNotMatch(draft, /orch queue gate|orch worker send/)
+  const both = noticeNext("STUCK-PRS", "열린 PR 2개가 60분 넘게 멈춰 있다\n- 충돌 1개: #5 61분\n- Ready 인데 머지 큐에 없음 1개: #6 61분") ?? ""
+  assert.match(both, /orch worker send[\s\S]*orch queue gate <PR>/)
+  assert.doesNotMatch(both, /Ready 로 바꾼다/)
+})
