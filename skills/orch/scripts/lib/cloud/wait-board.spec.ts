@@ -1,20 +1,24 @@
 // 클라우드에서 시작하기를 기다리는 작업의 보드 항목을 본다. 등록, 시작, 맥에서 대신 뜨기, 취소를 한 프로세스에서 임시 보드로 돈다.
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
-import { cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { cloudRow, cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { retryLaunchWaits } from "../../loop/steps/launch-queue.ts"
 import { main as waitCommand } from "../../worker/launch-wait.ts"
 import { boardPath, boardWriteSeam } from "../board/board-file.ts"
 import { readBoard, registerBoard } from "../board/board.ts"
 import { readIssues, writeIssues, type IssueRecord } from "../board/issues.ts"
-import { admitLaunch, dropLaunchWait, editLaunchWaits, launchWaits, lowerWaitItem, queueCloudFirst, raiseCloudWaits, type LaunchWait } from "../launch/launch-queue.ts"
+import { admitLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLaunchWaits, launchWaits, lowerWaitItem, queueCloudFirst, raiseCloudWaits, type LaunchWait } from "../launch/launch-queue.ts"
+import { handingOver } from "../../board/board-handoff.ts"
+import { lockFile, writeRecord } from "../distribution/handoff-records.ts"
+import { locked, withLocker, type Locker } from "../flock.ts"
 import type { RunResult } from "../proc.ts"
 import { ownMark } from "../spec/common-document.ts"
-import { connectWaitItem, releaseWaitIssue } from "./board.ts"
-import { cloudRecords } from "./records.ts"
+import { connectWaitItem } from "./board.ts"
+import { needsRecovery, recoverClouds } from "./dispatch.ts"
+import { cloudRecords, editCloudRecords } from "./records.ts"
 import { cloudClone, type CloudStart } from "./start.ts"
 
 const answer = (stdout = "", code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
@@ -24,12 +28,14 @@ const cloud = { key: null, issue: null }
 
 let world: CloudWorld
 let result: CloudStart
+let start: () => CloudStart
 let lines: string[]
 
 beforeEach(() => {
   world = cloudWorld()
   process.env.ORCH_CAPACITY_FORCE = "memory"
   result = STARTED
+  start = () => result
   lines = []
   writeFileSync(join(world.repo, "spec-common.md"), `${ownMark()}\n\n# 공통\n\n- 작업 규칙을 지킨다.\n`)
   const clone = cloudClone("octo/app")
@@ -47,6 +53,8 @@ afterEach(() => {
 type Row = Record<string, unknown> & { details?: { text: string }[]; workers?: Record<string, unknown>[] }
 const board = (...items: Record<string, unknown>[]) => world.run(() => writeFileSync(boardPath(world.repo), JSON.stringify({ items })))
 const rows = () => world.run(() => readBoard(boardPath(world.repo))) as Row[]
+// 단계가 바뀐 시각은 보드가 스스로 적는 칸이라 뺀다
+const settled = () => rows().map(({ stepAt: _stepAt, ...row }) => row)
 const seen = () => rows().map((row) => [row.id, row.status, row.branch])
 const request = (line = "new: true") => ({
   command: "launch" as const,
@@ -70,7 +78,7 @@ const tick = () =>
       coordinator: () => "term",
       notify: () => ({ ok: true, id: "sent" }),
       replay: async (row) => answer(`LAUNCH-QUEUED ${row.id} 메모리`),
-      cloud: { start: async () => result },
+      cloud: { start: async () => start() },
     }),
   )
 const drop = (id: string) => world.run(() => dropLaunchWait(world.repo, id))
@@ -212,15 +220,193 @@ test("이름이 다른 일의 항목과 겹치면 그 항목을 건드리지 않
   assert.deepEqual(rows(), before)
 })
 
+// 항목을 만들고 준비한 이슈를 연결한 상태. 이슈 기록은 항목 id 로 옮겨 linked 다
+async function linkedWait(key = "준비한 이름", handedItem?: string): Promise<string> {
+  board()
+  const id = await register()
+  await editLaunchWaits(world.repo, (all) => {
+    all[0].waitBoard!.saved = { key, issue: ISSUE }
+    if (handedItem) all[0].item = handedItem
+  })
+  board({ ...rows()[0], issue: ISSUE, claim: { by: "me" } })
+  writeIssues(world.repo, { baseline: {}, closures: {}, items: { a: { item: "a", issue: ISSUE, state: "linked", missing: 1, linkedAt: "2026-12-24T00:00:00.000Z" } as IssueRecord } })
+  return id
+}
+
 test("취소한 작업의 이슈는 닫히지 않게 띄우기가 준비한 상태로 돌아간다", async () => {
-  const record = { item: "a", issue: ISSUE, state: "linked", missing: 1, linkedAt: "2026-12-24T00:00:00.000Z" } as IssueRecord
-  writeIssues(world.repo, { baseline: {}, closures: {}, items: { a: record } })
-  await releaseWaitIssue(world.repo, { item: "a", status: "wait", saved: { key: "준비한 이름", issue: ISSUE } })
+  await drop(await linkedWait())
   const { items } = readIssues(world.repo)
-  assert.deepEqual([Object.keys(items), items["준비한 이름"].state, items["준비한 이름"].missing], [["준비한 이름"], "prepared", 0])
-  writeIssues(world.repo, { baseline: {}, closures: {}, items: { a: record } })
-  await releaseWaitIssue(world.repo, { item: "a", status: "wait", saved: { key: null, issue: "https://github.com/octo/app/issues/8" } })
-  assert.equal(readIssues(world.repo).items.a.state, "linked", "다른 이슈는 바꾸지 않는다")
+  assert.deepEqual([rows(), Object.keys(items), items["준비한 이름"].state, items["준비한 이름"].item, items["준비한 이름"].missing], [[], ["준비한 이름"], "prepared", null, 0])
+})
+
+// 실제 잠금 파일을 만들어 쥐는 잠금. 운영체제의 flock 처럼 같은 프로세스에서도 다시 들어갈 수 없고, 멈추는 대신 오류로 알린다
+const strictLock: Locker = async (file, fn) => {
+  const held = `${file}.held`
+  try {
+    closeSync(openSync(held, "wx"))
+  } catch {
+    throw new Error(`쥔 잠금을 다시 기다린다: ${file}`)
+  }
+  try {
+    return await fn()
+  } finally {
+    unlinkSync(held)
+  }
+}
+const handoff = (state: string) =>
+  writeRecord(world.repo, { id: "ho-20261224000000-abcd", role: "send", state, item: "a", branch: "feat/a", issue: ISSUE, recordedAt: new Date().toISOString() } as Parameters<typeof writeRecord>[1])
+
+test("인계 잠금을 쥔 채 대기 항목을 지워도 이슈 잠금을 기다리지 않고, 넘긴 항목과 이슈는 인계에 맡긴다", async () => {
+  await linkedWait("a", "a")
+  await withLocker(strictLock, () =>
+    world.run(async () => {
+      const env = { repo: world.repo, board: boardPath(world.repo) } as Parameters<typeof handingOver>[0]
+      await locked(lockFile(world.repo), () =>
+        handingOver(
+          env,
+          "a",
+          () => (handoff("sent"), true),
+          (sent) => sent,
+        ),
+      )
+      assert.deepEqual([launchWaits(world.repo), needsRecovery(world.repo)], [[], true])
+      await recoverClouds(world.repo, world.now)
+      assert.equal(needsRecovery(world.repo), false)
+    }),
+  )
+  assert.deepEqual([rows()[0].issue, readIssues(world.repo).items.a.state], [ISSUE, "linked"])
+})
+
+test("인계 기록 없이 잠금 안에서 빠진 항목은 이슈와 함께 남았다가 다음 확인에서 되돌아간다", async () => {
+  await linkedWait("a", "a")
+  await withLocker(strictLock, () =>
+    world.run(async () => {
+      await locked(lockFile(world.repo), () => dropLaunchWaitsOfItem(world.repo, "a"))
+      // 항목을 먼저 지우면 이슈 동기화가 연결된 이슈를 닫는다
+      assert.deepEqual([rows().length, readIssues(world.repo).items.a.state], [1, "linked"])
+      await recoverClouds(world.repo, world.now)
+    }),
+  )
+  assert.deepEqual([rows(), readIssues(world.repo).items.a.state], [[], "prepared"])
+})
+
+test("보드에 쓰지 못해 되돌리지 못한 항목은 다음 확인에서 다시 한다", async () => {
+  board()
+  const id = await register()
+  boardWriteSeam.before = () => ({ ok: false, refusal: { kind: "busy", message: "파일 잠금을 얻지 못했다" }, warnings: [] })
+  await drop(id)
+  assert.deepEqual([rows().length, launchWaits(world.repo)], [1, []])
+  delete boardWriteSeam.before
+  await tick()
+  assert.deepEqual(rows(), [])
+})
+
+test("단계 없이 기다리던 기존 항목도 시작하면 단계를 갖춘 도는 일이 되고, 세션 없이 끝난 뒤 취소하면 처음 모습이다", async () => {
+  board({ id: "feat-a", title: "기다리던 일", status: "wait" })
+  const before = rows()
+  const id = await register("id: feat-a")
+  let during: Row[] = []
+  start = () => ((during = rows()), { kind: "none", reason: "폴더를 신뢰하지 않았다" })
+  await tick()
+  assert.equal(during[0].status, "doing")
+  assert.ok(during[0].details!.length > 0)
+  await drop(id)
+  assert.deepEqual(settled(), before)
+})
+
+test("루프가 줄을 읽은 뒤 띄우기가 보드에 올려도 그 항목으로 시작한다", async () => {
+  board()
+  const queued = await world.run(() => queueCloudFirst(world.repo, request()))
+  boardWriteSeam.before = () => ({ ok: false, refusal: { kind: "busy", message: "파일 잠금을 얻지 못했다" }, warnings: [] })
+  const answers = world.extra!
+  let raised: Promise<void> | undefined
+  // 복사본을 받을 때는 루프가 이미 줄을 읽었다
+  world.extra = (argv, opts) => {
+    if (!raised && argv[0] === "git" && argv.includes(cloudClone("octo/app"))) {
+      delete boardWriteSeam.before
+      raised = raise(queued!.id)
+    }
+    return answers(argv, opts)
+  }
+  await tick()
+  await raised
+  assert.ok(raised)
+  assert.deepEqual([seen(), cloudRecords(world.repo)[0].item], [[["a", "doing", "feat/a"]], "a"])
+})
+
+test("기다리는 사이 사람이 도는 일로 바꾼 항목은 세션 없이 끝나도 그대로다", async () => {
+  board()
+  await register()
+  board({ ...rows()[0], status: "doing" })
+  start = () => ({ kind: "none", reason: "폴더를 신뢰하지 않았다" })
+  await tick()
+  assert.equal(rows()[0].status, "doing")
+})
+
+test("같은 항목을 쓰는 다른 작업이 클라우드에서 돌면 wait 로 돌리지 않고, 그 작업이 끝난 뒤 돌린다", async () => {
+  board({ id: "feat-a", title: "나눠 하는 일", status: "wait" })
+  await register("id: feat-a")
+  start = () => {
+    editCloudRecords(world.repo, (all) => void all.push(cloudRow("other", world.repo, { state: "running", item: "feat-a", launchedAt: world.now })))
+    return { kind: "none", reason: "폴더를 신뢰하지 않았다" }
+  }
+  await tick()
+  assert.equal(rows()[0].status, "doing")
+  editCloudRecords(world.repo, (all) => void (all.find((one) => one.id === "other")!.state = "ended"))
+  await tick()
+  assert.equal(rows()[0].status, "wait")
+})
+
+test("wait 로 돌리는 쓰기에 실패하면 다음 확인에서 다시 한다", async () => {
+  board()
+  await register()
+  start = () => {
+    boardWriteSeam.before = () => ({ ok: false, refusal: { kind: "busy", message: "파일 잠금을 얻지 못했다" }, warnings: [] })
+    return { kind: "none", reason: "폴더를 신뢰하지 않았다" }
+  }
+  await tick()
+  assert.equal(rows()[0].status, "doing")
+  delete boardWriteSeam.before
+  await tick()
+  assert.deepEqual([rows()[0].status, rows()[0].details], ["wait", undefined])
+})
+
+test("기다리는 동안 지시서의 브랜치를 고치면 시작할 때 항목의 브랜치도 바뀌고, 세션 없이 끝난 뒤 취소하면 남지 않는다", async () => {
+  for (const line of ["new: true", "id: feat-a"]) {
+    board(...(line === "new: true" ? [] : [{ id: "feat-a", title: "기다리던 일", status: "wait" }]))
+    const before = rows()
+    const id = await register(line)
+    cloudSpec(world.repo, "a", { lines: ["cloud: true", `board: { ${line} }`, "branch: feat/new"] })
+    let during: unknown
+    start = () => ((during = rows()[0].branch), { kind: "none", reason: "폴더를 신뢰하지 않았다" })
+    await tick()
+    assert.equal(during, "feat/new")
+    await drop(id)
+    assert.deepEqual(settled(), before)
+  }
+})
+
+test("기다리는 동안 지시서의 board 를 고치면 만든 항목을 되돌리고 새로 지정한 항목을 쓴다", async () => {
+  board()
+  await register()
+  board(...rows(), { id: "feat-b", title: "원래 있던 일", status: "wait" })
+  request("id: feat-b")
+  await tick()
+  assert.deepEqual(seen(), [["feat-b", "doing", "feat/a"]])
+})
+
+test("보드에 두지 않거나 이름이 겹친 항목만 기다리면 대기 목록 잠금을 잡지 않는다", async () => {
+  board({ id: "a", title: "다른 일", status: "doing", progress: "0/1", branch: "feat/other" })
+  for (const line of ["none: 작은 변경", "new: true"]) {
+    const queued = await world.run(() => queueCloudFirst(world.repo, request(line)))
+    const taken: string[] = []
+    await withLocker(
+      async (file, fn) => (taken.push(file), fn()),
+      () => raise(),
+    )
+    assert.deepEqual(taken, [])
+    await drop(queued!.id)
+  }
 })
 
 test("이슈를 연결한 항목도 취소하면 지우고, 사람이 다른 이슈를 붙였으면 둔다", async () => {

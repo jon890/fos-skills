@@ -301,7 +301,7 @@ import { recordLimitCycles } from "../lib/usage/limit-cycles.ts"
 import { allocateRouting, type RoutingAllocation } from "../lib/usage/routing-allocation.ts"
 import { claimStartRefusal } from "../lib/launch/claim-start.ts"
 import { loopStatus, readLoop, registeredRuns } from "../lib/coordinator/loop.ts"
-import { connectWaitItem, type WaitBoard } from "../lib/cloud/board.ts"
+import { boardMoved, connectWaitItem, type WaitBoard } from "../lib/cloud/board.ts"
 import { cloudEnabled, cloudTarget, cloudVerdict, MAC_FIX } from "../lib/cloud/gate.ts"
 import { macWork } from "../lib/cloud/mac-work.ts"
 import { cloudRefusal, sessionRefusal } from "../lib/cloud/records.ts"
@@ -2832,7 +2832,10 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       err(`launch-worker: 띄운 단계 기록을 남기지 못했다: ${(e as Error).message}`)
     }
     try {
-      if (taken) connectWaitItem(repo, taken, { text, worktree: basename(worktree), branch: launchFields.branch || "", dispatch })
+      const spec = readSpecFrontmatter(text)
+      // 기다리는 사이 지시서의 board 를 고쳤으면 그 항목을 되돌리고 아래 보드 등록이 다시 찾는다
+      if (taken && spec.format === "frontmatter" && boardMoved(taken, spec.meta)) await lowerWaitItem(retryRepo, taken)
+      else if (taken) connectWaitItem(repo, taken, { text, worktree: basename(worktree), branch: launchFields.branch || "", dispatch })
     } catch (e) {
       err(`launch-worker: 기다리던 보드 항목에 worker 를 잇지 못했다: ${(e as Error).message}`)
     }

@@ -1392,6 +1392,20 @@ describe("클라우드에서 시작하기를 기다리는 작업의 보드 항�
     )
   })
 
+  lockTest("기다리는 사이 지시서의 board 를 고쳤으면 맥에서 뜬 worker 는 새로 지정한 항목에 붙고, 만들어 둔 항목은 없어진다", async () => {
+    env[REPLAY_ID] = await wait()
+    cloudSpec(tmp, "spec", { lines: ["branch: feat/a", "cloud: true", "board: { id: feat-b }"] })
+    writeFileSync(join(tmp, ".orch/board.json"), JSON.stringify({ items: [...items(), { id: "feat-b", title: "원래 있던 일", status: "wait" }] }))
+    env.ORCH_CAPACITY_FORCE = "open"
+    const done = await start()
+    delete env[REPLAY_ID]
+    assert.match(done.stdout, /^LAUNCHED /m, both(done))
+    assert.deepEqual(
+      items().map((item) => [item.id, (item.workers as unknown[]).length]),
+      [["feat-b", 1]],
+    )
+  })
+
   lockTest("같은 명령을 다시 불러 맥이 가져갔지만 워크트리를 만들지 못하면 대기 항목과 보드 항목이 함께 없어진다", async () => {
     await wait()
     await withWorldGit(() => editLaunchWaits(tmp, (rows) => void (rows[0].cloudFirst = true)))
