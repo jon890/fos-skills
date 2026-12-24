@@ -113,6 +113,13 @@ describe("migrateSpec", () => {
     assert.match(body, /1\. 도구를 만든다\./)
   })
 
+  test("코드 블록 안의 담당 예시는 담당 경로로 옮기지 않고 본문에 남긴다", () => {
+    const migrated = migrateSpec(WORK.replace("브랜치: `example/in-code`", "담당: `example/in-code.ts`"), { permissions: [] })
+    assert.deepEqual(migrated.problems, [])
+    assert.deepEqual(migrated.meta.paths, ["skills/orch/scripts/spec/**", "docs/x.md"])
+    assert.match(migrated.text!, /^담당: `example\/in-code\.ts`$/m)
+  })
+
   test("허락을 주지 않으면 원문에서 추정한 동작을 쓰고 원문과 추정을 함께 알린다", () => {
     const migrated = migrateSpec(WORK)
     assert.deepEqual(migrated.meta.permissions, ["push", "pr-create"])
