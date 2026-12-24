@@ -37,8 +37,11 @@ const segments = (line: string): string[] =>
 export function findLeaks(body: string): Hit[] {
   const hits: Hit[] = []
   let fence: { ch: string; len: number } | null = null
-  body.split("\n").forEach((raw, i) => {
-    const m = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(raw)
+  // 문구는 완성형(NFC)이라 자모로 나뉜(NFD) 본문도 맞춰 읽는다. 펜스 판정이 CRLF 의 \r 에 걸리지 않게 줄 끝에서 뗀다
+  const lines = body.normalize("NFC").split(/\r?\n/)
+  lines.forEach((raw, i) => {
+    // 백틱 펜스의 뒷글에는 백틱이 올 수 없다. 한 줄에서 닫힌 세 백틱은 인라인 코드다
+    const m = /^\s{0,3}(`{3,}(?!.*`)|~{3,})(.*)$/.exec(raw)
     if (fence) {
       // 같은 종류에 길이가 같거나 길고 뒤에 공백뿐인 줄만 닫는다
       if (m && m[1][0] === fence.ch && m[1].length >= fence.len && m[2].trim() === "") fence = null
