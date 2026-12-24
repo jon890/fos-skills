@@ -1,5 +1,5 @@
 // 밤사이 기록을 쓰고(add), 검사하고(check), 아침에 처리한다(morning).
-// 설계: docs/features/orch/orch-folder-roles/design.md 「밤사이 기록 꼴」, 「아침 처리와 진행 표시」. 날짜 경계, 꼴, 진행 표시는 lib/records/night-log.ts 가 소유한다.
+// 설계: docs/features/orch/orch-folder-roles/design.md 「밤사이 기록 꼴」, 「아침 처리와 진행 표시」. 꼴은 lib/records/night-record.schema.ts, 날짜 경계와 진행 표시는 lib/records/night-log.ts 가 소유한다.
 // 할 일은 출력 줄의 `다음:`(lib/help/records.ts)이 알린다.
 //
 // 사용법:

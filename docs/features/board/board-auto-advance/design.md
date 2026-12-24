@@ -208,17 +208,13 @@ flowchart TD
 
 자동 진행으로 worker 를 띄우면 저장소의 `store/records/step-launches.jsonl` 에 한 줄을 덧붙인다. 띄우는 두 명령(`orch worker launch`, 후속 지시서를 보내는 `orch worker send`)이 적는다.
 
-```json
-{"at": "2026-11-10T07:00:00.000Z", "item": "trait-memory", "number": 4, "step": "4. [auto] PR4 회차 추이 API (계획: …)", "dispatch": "ctx_…", "branch": "feat/x-pr4"}
-```
+칸은 [`step-launches.schema.ts`](../../../../skills/orch/scripts/lib/advance/step-launches.schema.ts) 가 정의한다.
 
 - **적는 조건**: 지시서 프론트매터의 `board.id` 와 `board.step` 이 그 항목의 첫 미완료 `[auto]` 단계와 같을 때만이다. 코디네이터가 따로 적지 않는다.
 - **왜 두 값을 요구하나**: 같은 항목의 다른 후속 작업이 자동 단계를 소비하지 않게 한다. `board.step` 만 있고 `board.id` 가 없으면 worker 를 띄우기 전에 거절한다. 둘 다 없는 일반 작업을 자동 진행으로 짐작하지 않는다.
 - **보드 쓰기와 따로 적는다**: 항목을 연결하는 쓰기가 잠금을 못 잡아 실패해도 기록은 남는다. 이 기록을 잃으면 "한 번만" 과 멈춤 알림을 함께 잃는다.
 - **진행 중 판정에도 쓴다**: 보드 연결이 실패해 worktree 와 branch 칸이 비어 있어도, 적힌 dispatch 나 브랜치로 진행 중인지 안다.
 - **덧붙이기만 한다**: 한 줄이 짧아 겹쳐 써도 줄이 섞이지 않는다. `orch board clear-done` 이 단계 번호를 바꾸면 새 글로 한 줄을 더 적는다.
-
-형식은 [데이터 스키마](../../../data-schema.md)에 있다.
 
 ## 띄운 단계의 줄을 끝내는 법
 
@@ -267,7 +263,7 @@ flowchart TD
 
 ### 알림 기록
 
-머신 폴더의 `step-ready.json` 에 보드마다 둔다. 항목마다 마지막으로 알린 단계 글(꼬리표를 뗀 글), 표시, 시각을 적는다.
+머신 폴더의 `step-ready.json` 에 보드마다 둔다. 칸은 [`step-ready.schema.ts`](../../../../skills/orch/scripts/lib/advance/step-ready.schema.ts) 가 정의한다.
 
 - **기록을 남기는 동안**: 첫 미완료 단계의 글이 기록과 같은 동안이다. worker 가 떠서 후보에서 빠져도 지우지 않는다. 지우면 worker 가 끝난 뒤 같은 단계를 다시 알린다. 글이 바뀌거나 항목이 끝나면 지운다.
 - **보드마다 하나인 이유**: 처음에는 저장소마다 두었다. 여러 저장소의 루프가 `finish.board` 로 같은 보드를 보면 같은 알림이 루프 수만큼 갔다. 2026-11-26 에 보드별 기록으로 옮겼다.
@@ -284,7 +280,7 @@ flowchart TD
 - 이 단계를 마지막으로 알린 시각이 한도 알림 뒤 30분이 되기 전이다. 30분이 지난 뒤 처음 알린 단계를 다음 틱에 또 알리지 않기 위해서다.
 - 그 한도 알림으로 이미 다시 알린 적이 없다.
 
-지금은 한도에 걸린 worker 를 `orch worker relaunch` 로 다음 제공자에 넘긴다(사용자 결정 2026-12-18). 그래도 이 재알림은 남아 있어, 한도 때문에 놓친 단계를 다시 깨운다. 한도 확인 알림과 기록의 형식은 [데이터 스키마](../../../data-schema.md)의 `worker-limited.json` 행에 있다.
+지금은 한도에 걸린 worker 를 `orch worker relaunch` 로 다음 제공자에 넘긴다(사용자 결정 2026-12-18). 그래도 이 재알림은 남아 있어, 한도 때문에 놓친 단계를 다시 깨운다. 한도 확인 알림과 기록의 형식은 [`worker-limited.schema.ts`](../../../../skills/orch/scripts/lib/worker/worker-limited.schema.ts) 가 정의한다.
 
 ### `[ask]` 단계를 묻는 법
 

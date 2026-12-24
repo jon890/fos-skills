@@ -1,5 +1,5 @@
 // store/board/requests/R<n>.json 의 형식. 읽고 쓰는 곳은 lib/coordinator/requests.ts 다. 상태 전이는 core/main-coordinator.ts 가 정한다.
-// 설계: docs/features/orch/orch-main-coordinator/design.md 「요청 기록」. 조회 응답의 형식은 docs/data-schema.md 「요청 응답」 이다.
+// 설계: docs/features/orch/orch-main-coordinator/design.md 「요청 기록」. 조회 응답의 형식은 lib/coordinator/requests.ts 의 RequestResponse 다.
 // 요청 기록은 받는 저장소에만 있고 보낸 저장소에는 보드 항목만 있다(docs/features/orch/orch-main-coordinator/design.md 의 결정 표).
 // 생성 뒤에는 `orch request` 명령, `finish-pr` 의 자동 완료, 루프의 알림과 보드 복구가 R<n>.json.lock 안에서 다시 읽고 쓴다.
 import { REQUEST_STATES, type RequestState } from "../../core/main-coordinator.ts"

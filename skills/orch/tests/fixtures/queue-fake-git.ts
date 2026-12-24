@@ -26,7 +26,8 @@ fs.appendFileSync(process.env.FAKE_LOG, 'git ' + args.join(' ') + '\\n')
 if (args[0] === 'ls-tree') {
   const state = JSON.parse(fs.readFileSync(process.env.FAKE_STATE, 'utf8'))
   if (state._tree_fails) process.exit(1)
-  if (state._tree_paths?.length) fs.writeSync(1, state._tree_paths.join('\\n') + '\\n')
+  const end = args.includes('-z') ? '\\0' : '\\n'
+  if (state._tree_paths?.length) fs.writeSync(1, state._tree_paths.join(end) + end)
   process.exit(0)
 }
 if (args[0] === '-C' && args[2] === '--literal-pathspecs' && args[3] === 'ls-tree') {

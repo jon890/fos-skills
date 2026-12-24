@@ -161,13 +161,7 @@ PR 줄이 있는 항목은 구현 단계 줄이 숨겨져 있어, 다른 세션�
 
 자동 반영은 보드에 쓰면서 항목의 `auto-undo` 칸에 되돌릴 기록을 남긴다. 반영의 종류(`merge`, `link`, `check`), PR 번호, 처음 반영한 시각, 바뀐 줄과 칸의 앞뒤 값이다.
 
-```json
-"auto-undo": {
-  "kind": "merge", "pr": "1277", "at": "<시각>",
-  "before": { "lines": { "3": { "text": "...", "done": false }, "4": null }, "fields": { "pr": "1277", "merged-pr": null } },
-  "after":  { "lines": { "3": { "text": "...", "done": true }, "4": { "text": "4. [auto] 기능 implementation 1/1 (앞 사건: #1277 merge)", "done": false } }, "fields": { "pr": null, "merged-pr": "1277" } }
-}
-```
+칸은 [`board.schema.ts`](../../../../modules/work-board/board.schema.ts) 의 `AutoRecord` 가 정의한다.
 
 실제로 바꾼 줄과 칸만 남긴다. 줄은 단계 번호로, 단계가 아닌 줄(`남은 일:`)은 한 덩어리로 비교한다. PR 줄, 그 순서, worker 의 배정도 기록에 든다.
 
@@ -207,17 +201,13 @@ PR 줄이 있는 항목은 구현 단계 줄이 숨겨져 있어, 다른 세션�
 
 보드 맞추기와 연결이 끝난 뒤, 루프가 되돌리기 기록에서 `BOARD-AUTO` 알림을 만들어 항목마다 한 번 보낸다. 끝낸 단계와 더한 단계, 되돌릴 명령이 든다. 마무리가 루프 밖에서 쓴 반영도 다음 틱에 같은 알림이 나간다.
 
-이 알림은 코디네이터를 바로 깨우지 않고 모아 보내는 묶음에 든다(기본 30분 간격). 확인 통과도 여기에 든다. 이미 알린 기록은 [머신 폴더](../../../data-schema.md#머신-폴더에-두는-파일)의 `board-auto-notified.json` 에 적는다.
+이 알림은 코디네이터를 바로 깨우지 않고 모아 보내는 묶음에 든다(기본 30분 간격). 확인 통과도 여기에 든다. 이미 알린 기록은 머신 폴더의 `board-auto-notified.json` 에 적고, 형식은 [`board-auto-notified.schema.ts`](../../../../skills/orch/scripts/lib/board/board-auto-notified.schema.ts) 가 정의한다.
 
 ### 배포 뒤 확인
 
-`orch board check <항목> <번호> --command <명령> --expect <글> --pr <N>` 으로 붙인다. 같은 단계에 다시 붙이면 앞의 것을 바꾸고, `--clear` 로 뗀다. 항목의 `checks` 칸에 이렇게 남는다.
+`orch board check <항목> <번호> --command <명령> --expect <글> --pr <N>` 으로 붙인다. 같은 단계에 다시 붙이면 앞의 것을 바꾸고, `--clear` 로 뗀다. 항목의 `checks` 칸에 남고, 칸은 [`board.schema.ts`](../../../../modules/work-board/board.schema.ts) 의 `StepCheck` 가 정의한다.
 
-```json
-"checks": [{ "step": 5, "run": "gh release view v1.2.0", "expect": "v1.2.0", "pr": "1283", "attachedAt": "<시각>", "body": "배포 확인" }]
-```
-
-`body` 는 붙일 때의 단계 글이다. 단계 글이 달라졌으면 루프가 돌리지 않는다. 끝난 단계와 사건 단계에는 붙이지 못한다. 사건 단계는 사건이 먼저 끝내 확인이 돌지 못한다.
+붙인 뒤 단계 글이 달라졌으면 루프가 돌리지 않는다. 끝난 단계와 사건 단계에는 붙이지 못한다. 사건 단계는 사건이 먼저 끝내 확인이 돌지 못한다.
 
 `orch board show` 와 `orch board list --full` 에 붙인 확인이 보이고, 보드 창에는 `확인 대기` 가 보인다.
 

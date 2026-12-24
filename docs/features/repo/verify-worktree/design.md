@@ -33,11 +33,7 @@
 
 ## 인터페이스와 데이터
 
-생성 기록은 워크트리마다 파일 하나다. orch 가 저장소마다 상태를 두는 폴더(기본 `.orch`) 아래 `store/workers/verify-worktrees/<이름>.json` 에 둔다. 상태 파일을 아직 `state/` 에 두는 저장소는 `state/verify-worktrees/` 다. 칸의 뜻은 [`verify-worktrees.schema.ts`](../../../../skills/orch/scripts/lib/cleanup/verify-worktrees.schema.ts) 가 갖는다.
-
-`shared` 칸에는 다른 검증 워크트리나 브랜치 없는 워크트리와 겹친 적이 있는 커밋을 적는다("겹친 검증 워크트리"). 이 칸이 없는 옛 기록은 겹친 적이 없는 것으로 읽는다.
-
-이름은 영문, 숫자, `.`, `_`, `-` 로만 쓰고 `.` 으로 시작하지 않는다. 파일 이름과 폴더 이름이 되기 때문이다.
+생성 기록은 워크트리마다 파일 하나다. orch 가 저장소마다 상태를 두는 폴더(기본 `.orch`) 아래 `store/workers/verify-worktrees/<이름>.json` 에 둔다. 상태 파일을 아직 `state/` 에 두는 저장소는 `state/verify-worktrees/` 다. 칸, 이름 규칙, 옛 기록을 읽는 방법은 [`verify-worktrees.schema.ts`](../../../../skills/orch/scripts/lib/cleanup/verify-worktrees.schema.ts) 가 갖는다.
 
 ## 정리 순서
 
