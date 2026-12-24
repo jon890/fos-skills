@@ -3,12 +3,16 @@
 //     CLOUD-PR-CI                         첫 CI 결과. 통과든 실패든 한 번이다. 결과를 알리기 전에 PR 이 닫혔으면 마지막으로 본 결과를 보내고 끝낸다
 //     CLOUD-OVERDUE                       기한(머신 설정 cloud.deadline_min) 안에 PR 이 없다. 보내기 전에 닫힌 PR 까지 든 목록을 한 번 읽어 틱 사이에 열리고 머지된 PR 을 찾는다.
 //                                         그때만 GitHub 를 더 부른다
+//     PR 을 모르는 작업은 기한 전에도, 시작한 뒤 머지했고 열린 목록에서 본 적 없는 PR 이 이 컴퓨터의 근거(lib/cloud/merged.ts)에 있으면
+//                                         같은 목록을 한 번 읽어 틱 사이에 열리고 머지된 PR 을 바로 끝낸다. 대조한 번호는 다시 조회하지 않고,
+//                                         목록을 읽지 못하면 적지 않아 다음 틱이 다시 본다. 후보가 없으면 GitHub 를 더 부르지 않는다
 //     추적하던 PR 이 가득 차지 않은 열린 목록에서 사라지면 끝난 것으로 본다. 목록을 읽지 못한 틱은 판단하지 않는다.
 import { apiTarget, ciState, failedCheck, requiredNames } from "../../lib/github/gh.ts"
 import { allOwnPrs, cloudPrOf, type AnyPr } from "../../lib/cloud/track.ts"
 import { actualOf } from "../../lib/cloud/prompt.ts"
 import { syncActive } from "../../lib/cloud/gate.ts"
-import { cloudRecords, endCloud, foundPr, updateCloudRecord, type CloudCi, type CloudRecord } from "../../lib/cloud/records.ts"
+import { mergedSince } from "../../lib/cloud/merged.ts"
+import { cloudRecords, endCloud, foundPr, seePrs, updateCloudRecord, type CloudCi, type CloudRecord } from "../../lib/cloud/records.ts"
 import { ConfigError } from "../../lib/config.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { cloudSettings } from "../../lib/machine/machine-config.ts"
@@ -79,24 +83,55 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
     return { state: judged.state, checks: judged.checks.filter(failedCheck).map((check) => check.name) }
   }
 
+  // 작업 id 마다 머지한 PR 의 후보 번호
+  const candidates = new Map<string, number[]>()
+  // 열린 목록의 번호를 적고, 남은 머지 근거를 후보로 고른다
+  const pickCandidates = (rows: CloudRecord[]): void => {
+    if (!state.prs.ok) return
+    const waiting = rows.filter((row) => row.state === "running" || row.state === "overdue")
+    if (waiting.length === 0) return
+    const open = [...state.prs.mine, ...(state.prs.others ?? [])].map((pr) => pr.number)
+    const launched = (row: CloudRecord) => row.launchedAt ?? row.startedAt
+    const { merged, errors: unread } = mergedSince(repo, Math.min(...waiting.map(launched)))
+    failures.push(...unread)
+    const taken = new Set([...open, ...rows.map((row) => row.pr)])
+    for (const row of waiting) {
+      const seen = updateCloudRecord(repo, row.id, (entry) => seePrs(entry, open))?.seenPrs ?? []
+      // GitHub 의 시각은 초 단위다
+      const after = Math.floor(launched(row) / 1000) * 1000
+      const numbers = merged.filter((one) => one.at >= after && !taken.has(one.number) && !seen.includes(one.number)).map((one) => one.number)
+      if (numbers.length) candidates.set(row.id, [...new Set(numbers)])
+    }
+  }
+
   let all: AnyPr[] | null | undefined
+  const closedList = (): AnyPr[] | null => {
+    if (all !== undefined) return all
+    const numbers = [...new Set([...candidates.values()].flat())].sort((a, b) => a - b)
+    all = allOwnPrs(repo, numbers.length ? `cloud-merged:${numbers.join(",")}` : undefined)
+    if (all === null) failures.push("닫힌 PR 까지 든 목록을 읽지 못해 작업의 PR 을 확인하지 못했다")
+    return all
+  }
+  // 닫힌 PR 까지 든 목록에서 작업의 PR 을 찾는다. 없다고 확인했을 때만 false 다. 읽지 못한 것은 없는 것으로 보지 않는다
+  const fromClosed = (row: CloudRecord): boolean => {
+    const list = closedList()
+    if (list === null) return true
+    const pr = cloudPrOf(row, list)
+    if (!pr) {
+      updateCloudRecord(repo, row.id, (entry) => seePrs(entry, candidates.get(row.id) ?? []))
+      return false
+    }
+    const found = updateCloudRecord(repo, row.id, (entry) => {
+      foundPr(entry, pr, now)
+      entry.actual = actualOf(pr.body)
+      if (!pr.open) entry.ci = closedCi(pr)
+    })
+    // 열린 PR 은 다음 틱의 CI 감시가 판정한 결과로 알린다
+    if (found && !pr.open && ciNotice(found, pr.number, pr.url, found.ci, true)) end(found)
+    return true
+  }
   const overdue = (row: CloudRecord): void => {
-    if (all === undefined) {
-      all = allOwnPrs(repo)
-      if (all === null) failures.push("닫힌 PR 까지 든 목록을 읽지 못해 기한 지난 작업을 알리지 못했다")
-    }
-    if (all === null) return
-    const pr = cloudPrOf(row, all)
-    if (pr) {
-      const found = updateCloudRecord(repo, row.id, (entry) => {
-        foundPr(entry, pr, now)
-        entry.actual = actualOf(pr.body)
-        if (!pr.open) entry.ci = closedCi(pr)
-      })
-      // 열린 PR 은 다음 틱의 CI 감시가 판정한 결과로 알린다
-      if (found && !pr.open && ciNotice(found, pr.number, pr.url, found.ci, true)) end(found)
-      return
-    }
+    if (fromClosed(row)) return
     updateCloudRecord(repo, row.id, (entry) => Object.assign(entry, { state: "overdue", closedCheckedAt: now }))
     if (row.notified.overdue) return
     const minutes = Math.floor((now - (row.launchedAt ?? row.startedAt)) / 60_000)
@@ -126,12 +161,15 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
     }
     // 기한을 알린 뒤에는 한 시간마다 닫힌 PR 까지 다시 본다. 루프가 멈춘 사이 열리고 닫힌 PR 은 열린 목록에 없다
     const late = (row: CloudRecord) => (row.notified.overdue ? now - (row.closedCheckedAt ?? 0) >= RECHECK_MS : now - (row.launchedAt ?? row.startedAt) >= due())
+    pickCandidates(rows)
     for (const row of rows) {
       if (row.failure !== null && !row.notified.failed) send(row, "failed", "CLOUD-START-FAILED", `클라우드에서 시작하지 못해 맥의 대기 목록으로 되돌렸다: ${row.failure}`)
       if (row.state === "ended" || row.state === "starting") continue
       if (!row.notified.start) send(row, "start", "CLOUD-STARTED", `${modelText(row.model, row.effort)} 로 시작했다. ${row.url ? `세션: ${row.url}` : `세션 주소 모름(${row.note ?? "이유 모름"})`}`)
       if (row.state === "pr-open") tracked(row)
-      else if (state.prs.ok && late(row)) overdue(row)
+      else if (!state.prs.ok) continue
+      else if (late(row)) overdue(row)
+      else if (candidates.has(row.id)) fromClosed(row)
     }
     if (rows.length > 0) await syncActive(repo)
   } catch (error) {

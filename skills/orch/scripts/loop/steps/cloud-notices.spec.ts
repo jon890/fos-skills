@@ -7,8 +7,9 @@ import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { boardPath } from "../../lib/board/board-file.ts"
 import { readBoard } from "../../lib/board/board.ts"
-import { cloudFile, cloudRecords, editCloudRecords, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
+import { cloudFile, cloudRecords, counted, editCloudRecords, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
 import { cloudMark } from "../../lib/cloud/prompt.ts"
+import { markMergedAt } from "../../lib/queue/finish-marks.ts"
 import { saveText } from "../../lib/fs.ts"
 import type { LoopState } from "../../lib/coordinator/loop.ts"
 import { checkCi } from "./ci.ts"
@@ -27,6 +28,9 @@ let refuseSend: boolean
 let prs: Record<string, unknown>[]
 let ci: Record<string, CiEntry> | undefined
 let tick: number
+// 받아 둔 기준 브랜치의 커밋(`<초>\0<제목>`)과 그것을 읽은 git 인자. null 이면 읽지 못한다
+let commits: string[] | null
+let logs: string[][]
 
 beforeEach(() => {
   world = cloudWorld()
@@ -35,7 +39,13 @@ beforeEach(() => {
   ci = undefined
   tick = 0
   refuseSend = false
+  commits = []
+  logs = []
   world.extra = (argv) => {
+    if (argv.includes("log")) {
+      logs.push(argv)
+      return { code: commits ? 0 : 128, stdout: (commits ?? []).map((line) => `${line}\n`).join(""), stderr: commits ? "" : "fatal: bad revision", timedOut: false }
+    }
     if (argv[0] !== "orca" || argv[1] !== "orchestration" || argv[2] !== "send") return null
     const reply = (value: unknown, code = 0) => ({ code, stdout: JSON.stringify(value), stderr: "", timedOut: false })
     if (refuseSend) return reply({ ok: false, error: { message: "거절" } }, 1)
@@ -75,6 +85,8 @@ const seed = (edit: Partial<CloudRecord> = {}) =>
     (rows) => void rows.push(cloudRow("a", world.repo, { state: "running", startedAt: Date.now() - MINUTE, launchedAt: Date.now() - MINUTE, url: SESSION, notified: { start: true }, ...edit })),
   )
 const record = () => cloudRecords(world.repo)[0]
+const mergeCommit = (number: number, at = Date.now() - MINUTE) => `${Math.floor(at / 1000)}\u0000Merge pull request #${number} from octo/claude/a`
+const merged = (number: number, edit: Record<string, unknown> = {}) => pr(number, { state: "MERGED", headRefName: "claude/a", statusCheckRollup: [check("SUCCESS")], ...edit })
 const kinds = () => sent.map((one) => one.kind)
 const lists = () => world.github.calls.filter((call) => call.method === "pulls.list").length
 
@@ -339,4 +351,134 @@ test("기록을 읽지 못하면 오류로 알리고 CI 감시는 지금처럼 �
     kinds().filter((kind) => kind === "CI-FAILED"),
     ["CI-FAILED"],
   )
+})
+
+test("기한 전에 틱 사이에서 열리고 머지된 PR 은 다음 틱에 끝내고 동시 수에서 뺀다", async () => {
+  seed({ launchedAt: Date.now() - 10 * MINUTE })
+  await run()
+  assert.deepEqual([record().state, cloudRecords(world.repo).filter(counted).length, lists()], ["running", 1, 1])
+  prs = [merged(3, { body: `실행 모델: claude-opus-5-6, effort: high\n${cloudMark("a")}` })]
+  commits = [mergeCommit(3)]
+  await run()
+  assert.deepEqual([record().state, record().pr, record().branch, cloudRecords(world.repo).filter(counted).length], ["ended", 3, "claude/a", 0])
+  assert.deepEqual(record().actual, { model: "claude-opus-5-6", effort: "high" })
+  assert.deepEqual([kinds(), lists()], [["CLOUD-PR-CI"], 2])
+  assert.match(sent[0].body, /CI 통과\. PR 은 이미 닫혔거나 머지됐다[\s\S]*실제 모델: claude-opus-5-6 high/)
+  await run()
+  assert.deepEqual([kinds(), lists()], [["CLOUD-PR-CI"], 1])
+})
+
+test("끝나지 않은 작업이 없으면 머지 근거를 읽지 않고 GitHub 를 더 부르지 않는다", async () => {
+  seed({ state: "ended", endedAt: Date.now(), notified: { start: true, ci: true }, prOnBoard: true })
+  commits = [mergeCommit(3)]
+  await run()
+  assert.deepEqual([logs.length, lists()], [0, 1])
+})
+
+test("작업이 돌아도 후보가 없으면 GitHub 를 더 부르지 않는다", async () => {
+  seed({ launchedAt: Date.now() - 10 * MINUTE })
+  editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("b", world.repo, { state: "ended", pr: 4, endedAt: Date.now(), notified: { start: true, ci: true }, prOnBoard: true })))
+  // 시작 전에 머지한 것, 다른 작업이 이미 맡은 것, 번호가 없는 것
+  commits = [mergeCommit(2, Date.now() - 11 * MINUTE), mergeCommit(4), `${Math.floor(Date.now() / 1000)}\u0000chore: 버전을 올린다 (#5 뒤)`]
+  await run()
+  assert.deepEqual([lists(), record().state], [1, "running"])
+  assert.ok(logs[0].includes("--first-parent") && logs[0].includes("refs/remotes/origin/main"))
+})
+
+test("열린 목록에서 본 PR 이 뒤에 머지돼도 다시 조회하지 않는다", async () => {
+  seed({ launchedAt: Date.now() - 10 * MINUTE })
+  prs = [pr(9, { headRefName: "feat/z", body: "" })]
+  await run()
+  assert.deepEqual(record().seenPrs, [9])
+  prs = []
+  commits = [mergeCommit(9)]
+  await run()
+  await run()
+  assert.deepEqual([lists(), record().state], [1, "running"])
+})
+
+test("스쿼시 머지 커밋의 번호로도 찾는다", async () => {
+  seed({ launchedAt: Date.now() - 10 * MINUTE })
+  prs = [merged(3)]
+  commits = [`${Math.floor(Date.now() / 1000)}\u0000fix(app): 한 줄을 고친다 (#3)`]
+  await run()
+  assert.deepEqual([kinds(), record().state, record().pr], [["CLOUD-PR-CI"], "ended", 3])
+})
+
+test("커밋에 번호가 없어도 머지 큐의 마무리가 남긴 표시로 찾는다", async () => {
+  seed({ launchedAt: Date.now() - 10 * MINUTE })
+  world.run(() => markMergedAt(world.repo, 3))
+  prs = [merged(3)]
+  await run()
+  assert.deepEqual([kinds(), record().state, record().pr], [["CLOUD-PR-CI"], "ended", 3])
+})
+
+test("틱 사이에 머지한 PR 은 보드에 번호와 실제 브랜치를 적는다", async () => {
+  world.run(() => writeFileSync(boardPath(world.repo), JSON.stringify({ items: [{ id: "one", title: "a", status: "doing", progress: "0/1", branch: "feat/a" }] })))
+  seed({ item: "one", launchedAt: Date.now() - 10 * MINUTE })
+  prs = [merged(3)]
+  commits = [mergeCommit(3)]
+  await run()
+  await run()
+  const [row] = world.run(() => readBoard(boardPath(world.repo)))
+  assert.deepEqual([row.pr, row.branch, record().prOnBoard], [3, "claude/a", true])
+})
+
+test("틱 사이에 머지한 PR 의 알림을 보내지 못하면 동시 수에서는 빼고 다음 틱에 한 번 보낸 뒤 끝낸다", async () => {
+  seed({ launchedAt: Date.now() - 10 * MINUTE })
+  prs = [merged(3)]
+  commits = [mergeCommit(3)]
+  refuseSend = true
+  await run()
+  assert.deepEqual([record().state, cloudRecords(world.repo).filter(counted).length], ["pr-open", 0])
+  refuseSend = false
+  prs = []
+  await run()
+  await run()
+  assert.deepEqual([kinds(), record().state], [["CLOUD-PR-CI"], "ended"])
+  assert.match(sent[0].body, /CI 통과\. PR 은 이미 닫혔거나 머지됐다/)
+})
+
+test("머지 없이 닫힌 PR 은 머지 근거가 없어 기한까지 두고, 다른 머지로 목록을 읽게 되면 닫힌 것으로 끝낸다", async () => {
+  seed({ launchedAt: Date.now() - 10 * MINUTE })
+  const closed = pr(3, { state: "CLOSED", statusCheckRollup: [check("FAILURE")] })
+  prs = [closed]
+  await run()
+  assert.deepEqual([kinds(), lists(), record().state], [[], 1, "running"])
+  prs = [closed, merged(8, { body: "", headRefName: "feat/z" })]
+  commits = [mergeCommit(8)]
+  await run()
+  assert.deepEqual([kinds(), record().state, record().pr], [["CLOUD-PR-CI"], "ended", 3])
+  assert.match(sent[0].body, /CI 실패\(test\)\. PR 은 이미 닫혔거나 머지됐다/)
+})
+
+test("브랜치가 같아도 다른 작업의 표시가 있는 PR 은 연결하지 않고, 대조한 번호는 다시 조회하지 않는다", async () => {
+  seed({ launchedAt: Date.now() - 10 * MINUTE })
+  prs = [merged(3, { headRefName: "feat/a", body: cloudMark("other") })]
+  commits = [mergeCommit(3)]
+  await run()
+  assert.deepEqual([kinds(), lists(), record().state, record().pr, record().seenPrs], [[], 2, "running", null, [3]])
+  await run()
+  assert.equal(lists(), 1)
+})
+
+test("머지 후보가 있어도 목록을 읽지 못하면 끝내지 않고 다음 틱에 다시 본다", async () => {
+  seed({ launchedAt: Date.now() - 10 * MINUTE })
+  prs = [merged(3, { url: "깨진 주소" })]
+  commits = [mergeCommit(3)]
+  const state = await run()
+  assert.match(String(state.errors["cloud-notices@run_a"]), /닫힌 PR 까지 든 목록을 읽지 못해/)
+  assert.deepEqual([kinds(), record().state, record().seenPrs], [[], "running", undefined])
+  prs = [merged(3)]
+  await run()
+  assert.deepEqual([kinds(), record().state], [["CLOUD-PR-CI"], "ended"])
+})
+
+test("받아 둔 기준 브랜치를 읽지 못하면 오류로 알리고 끝난 것으로 보지 않는다", async () => {
+  seed({ launchedAt: Date.now() - 10 * MINUTE })
+  prs = [merged(3)]
+  commits = null
+  const state = await run()
+  assert.match(String(state.errors["cloud-notices@run_a"]), /받아 둔 origin\/main 를 읽지 못했다/)
+  assert.deepEqual([kinds(), lists(), record().state], [[], 1, "running"])
 })
