@@ -1411,10 +1411,11 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       if (!rowsItemDone(item, openStepCount(item))) {
         // 반영 뒤 줄을 고쳐 끝난 항목은 상태가 기록에 없다. 줄이나 단계가 다시 열렸으면 doing 이다
         if (!("status" in before)) item.status = "doing"
-      } else if (absorbedIds(item).length === 0) {
-        // 줄을 고쳐 이 반영이 없었어도 끝났을 항목이 됐으면 다시 열지 않는다
+      } else if (absorbedIds(item).length === 0 && (!("status" in before) || "feature-final-pr" in before)) {
+        // 줄 머지로 끝난 뒤 줄을 고쳐 이 반영이 없었어도 끝났을 항목이 됐으면 다시 열지 않는다.
+        // 줄 머지는 마지막 PR 도 함께 적는다. 상태만 바꿔 닫은 반영은 기록대로 돌린다
         item.status = "done"
-        delete item.worktree
+        if ("worktree" in before) delete item.worktree
       }
     }
     if (record.kind === "merge" || record.kind === "link") {

@@ -297,3 +297,17 @@ test("머지가 지운 마지막 PR 을 다른 PR 이 새로 적었으면 되돌
   const refused = transact(file, () => [undo])
   assert.match(refused.ok ? "되돌렸다" : refused.refusal.message, /feature-final-pr 칸/)
 })
+
+test("줄이 모두 머지된 항목을 되돌릴 때 기록에 없는 워크트리와 상태만 바꾼 반영을 지킨다", () => {
+  seed({ pr: 70, "merged-pr": "60, 77", "pr-rows": [row(1, merged(77)), row(2)] })
+  ok({ kind: "set", id: "a", fields: { pr: "70, 88" }, auto: { kind: "link", pr: "88", extend: false } })
+  ok(move(2, "60"))
+  ok({ kind: "worker-add", id: "a", role: "follow", fields: { worktree: "w2" } })
+  ok(undo)
+  assert.deepEqual(state(), ["done", 60, "w2", ["77m", "60m"]])
+
+  seed({ "merged-pr": "70, 77", "pr-rows": [row(1, merged(77)), row(2, merged(70))] })
+  ok({ kind: "set", id: "a", status: "done", fields: { worktree: "" }, auto: merge70 })
+  ok(undo)
+  assert.deepEqual(state(), ["doing", undefined, "w", ["77m", "70m"]])
+})
