@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 
-import { lostReason, notifiedKey, sentVerdict } from "../lib/pr/conflicts.ts"
+import { concludeConflict, lostReason, notifiedFile, notifiedKey, resolveConflict, sentVerdict } from "../lib/pr/conflicts.ts"
 import { withoutFollowUpTurn } from "../core/follow-up-turn.ts"
 import { readSpecFrontmatter } from "../lib/spec/spec-frontmatter.ts"
 import { selectionVerdict } from "../lib/spec/selection.ts"
@@ -136,9 +136,11 @@ function workers(...rows: { id: string; status: string; path: string }[]): void 
   writeFileSync(join(tmp, "state.json"), JSON.stringify({ workers: list }))
 }
 
-async function notify(...args: string[]) {
+const notify = (...args: string[]) => inWorld(() => serve(["--repo", repo, "--base", "main", ...args]))
+
+async function inWorld(action: () => Promise<number>) {
   const done = await callIn(
-    () => serve(["--repo", repo, "--base", "main", ...args]),
+    action,
     refuseSend ? { ...env, ORCA_TERMINAL_HANDLE: "term_other" } : env,
     {
       orca: (argv, opts) => {
@@ -449,17 +451,52 @@ describe("살아 있는 dispatch", () => {
     hook(0)
     sendHangs = true
     const r = await notify()
-    assert.match(r.stdout, /^CONFLICT-STALLED 7 ctx_live 에 충돌 알림이 갔는지 모른다\(보내기 응답을 읽지 못함, 종료 코드 5\)/m, r.both)
+    assert.match(r.stdout, /^CONFLICT-STALLED 7 ctx_live 에 충돌 알림이 갔는지 모른다\(종료 코드 4\)/m, r.both)
     assert.equal(hookInputs()[0].action, "stalled")
     sendHangs = false
     assert.match((await notify()).stdout, /이미 알렸다\(ctx_live\)/)
     assert.equal(sent().length, 1)
   })
 
+  test("갔는지 모른다는 결과를 기록하기 전에 멈추면(루프가 알림을 보내지 못함) 다음 처리는 worker 에게 다시 보내지 않고 같은 결과만 다시 낸다", async () => {
+    const path = setupConflict()
+    const pr = {
+      number: 7,
+      title: "PR 7",
+      headRefName: "feat",
+      headRefOid: git(path, "rev-parse", "HEAD"),
+      isCrossRepository: false,
+      isDraft: false,
+      author: { login: "me" },
+      url: "https://ghe.example.com/owner/repo/pull/7",
+    }
+    const files = ["a.txt"]
+    const reasons: (string | null)[] = []
+    const resolve = (conclude: boolean) =>
+      inWorld(async () => {
+        const row = { dispatchId: "ctx_live", dispatchStatus: "dispatched" }
+        const outcome = await resolveConflict({ repo, base: "main", baseSha: baseSha(), pr, files, found: { path, row }, run: null, dryRun: false, out: () => {} })
+        assert.ok(outcome.kind === "record" && outcome.action === "stalled", JSON.stringify(outcome))
+        reasons.push(outcome.reason)
+        if (conclude) await concludeConflict(notifiedFile(repo), { repo, base: "main", run: null }, pr, files, baseSha(), outcome)
+        return 0
+      })
+    sendHangs = true
+    const first = await resolve(false)
+    assert.equal(first.code, 0, first.both)
+    sendHangs = false
+    const second = await resolve(true)
+    assert.equal(second.code, 0, second.both)
+    assert.equal(sent().length, 1)
+    assert.match(reasons[0] ?? "", /갔는지 모른다/)
+    assert.equal(reasons[1], reasons[0])
+    assert.deepEqual(JSON.parse(readFileSync(stateFile(), "utf8")), { [featKey()]: "ctx_live" })
+  })
+
   test("보내기가 Orca 오류 코드로 거절됐거나 보내기 전의 조회가 실패한 5 는 갔는지 모르는 것이 아니다", () => {
     const failed = (command: string, detail: string) => lostReason({ code: 5, stdout: `note: 앞줄\nsend-to-worker: orca orchestration ${command} 실패: ${detail}\n` })
     for (const detail of ["runtime_unavailable: offline", "send_failed", "dispatch_run_mismatch: 다른 Run 이다 stderr 글"]) assert.equal(failed("send", detail), null, detail)
-    for (const detail of ["", "error: socket hang up", "agent_session_operation_unknown: Orca 응답 끊김"]) assert.equal(failed("send", detail), "보내기 응답을 읽지 못함, 종료 코드 5", detail)
+    for (const detail of ["", "error: socket hang up", "orca orchestration send 의 출력이 JSON 이 아니다: boom"]) assert.equal(failed("send", detail), "보내기 응답을 읽지 못함, 종료 코드 5", detail)
     assert.equal(failed("worker-show", ""), null)
     assert.equal(lostReason({ code: 5, stdout: "send-to-worker: d1 의 Task 를 d2 가 이어받아 일하고 있다\n" }), null)
   })
@@ -713,7 +750,7 @@ describe("끝난 dispatch", () => {
     hook(0)
     sendHangs = true
     const r = await notify()
-    assert.match(r.stdout, /^CONFLICT-STALLED 7 ctx_old 에 충돌 알림이 갔는지 모른다\(보내기 응답을 읽지 못함, 종료 코드 5\)/m, r.both)
+    assert.match(r.stdout, /^CONFLICT-STALLED 7 ctx_old 에 충돌 알림이 갔는지 모른다\(종료 코드 4\)/m, r.both)
     assert.equal(hookInputs()[0].action, "stalled")
     sendHangs = false
     await notify()
