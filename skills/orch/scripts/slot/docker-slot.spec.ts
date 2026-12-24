@@ -22,12 +22,19 @@ const room = (diskGb: number, memGb: number) =>
   )
 
 // rooms 와 ps 는 차례로 낼 답이다. 마지막 값은 계속 낸다
-async function gate({ rooms = [room(30, 8)], ps = [""], settings = {} }: { rooms?: RunResult[]; ps?: string[]; settings?: Partial<GateSettings> } = {}) {
+// onRun 은 명령을 부를 때마다 그 이름으로 부른다
+async function gate({
+  rooms = [room(30, 8)],
+  ps = [""],
+  settings = {},
+  onRun = () => {},
+}: { rooms?: RunResult[]; ps?: string[]; settings?: Partial<GateSettings>; onRun?: (name: string) => void } = {}) {
   const probes: string[][] = []
   let sleeps = 0
   const next = <T>(queue: T[]): T => (queue.length > 1 ? (queue.shift() as T) : queue[0])
   const result = await inProcess(() => dockerGate(JSON.stringify({ minDiskGb: 20, minMemGb: 2, waitSec: 60, globals: [], ...settings })), {
     runner: (argv, _opts, refuse) => {
+      onRun(argv[0])
       if (argv[0] === "ps") return ok(next(ps))
       if (argv[0] === "docker") {
         probes.push(argv)
@@ -60,6 +67,16 @@ describe("docker-gate: 빌드를 시작하기 전에 공유 Docker VM 의 여유
     const r = await gate({ rooms: [room(30, 3)], settings: { minMemGb: 6 } })
     assert.deepEqual([r.code, r.sleeps], [124, 2], r.stderr)
     assert.match(r.stderr, /빌드하지 않는다.*메모리 여유 3\.0GB\(필요: 디스크 20GB, 메모리 6GB\)/)
+  })
+
+  test("Docker 가 느려 여유를 재는 데 오래 걸리면 그 시간도 기다린 시간에 넣어 --wait 안에 끝난다", async (t) => {
+    let clock = 0
+    t.mock.method(performance, "now", () => clock)
+    const slow = room(5, 8)
+    const rooms = Array.from({ length: 200 }, () => slow)
+    const r = await gate({ rooms, settings: { waitSec: 600 }, onRun: (name) => (clock += name === "docker" ? 100_000 : name === "sleep" ? 30_000 : 0) })
+    assert.equal(r.code, 124, r.stderr)
+    assert.ok(clock <= 900_000, `600초를 넘겨 ${clock / 1000}초를 기다렸다`)
   })
 
   test("디스크가 가득 차 확인용 컨테이너도 만들지 못하면 여유 0 으로 보고 기다린다", async () => {
