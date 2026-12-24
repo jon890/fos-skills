@@ -705,14 +705,14 @@ test("죽은 실행의 낡은 잠금은 회수해 새 터미널을 하나 연다
     s.tasks[0].status = "ready"
     s.terminals = []
   })
-  // 끝난 프로세스의 pid 를 가진 낡은 잠금. pid 4242 는 없는 프로세스로 답한다
+  // 끝난 프로세스의 pid 를 가진 낡은 잠금. pid 900004242 는 없는 프로세스로 답한다
   const kill = process.kill.bind(process)
   t.mock.method(process, "kill", (pid: number, signal?: NodeJS.Signals | number) => {
-    if (pid === 4242) throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" })
+    if (pid === 900_004_242) throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" })
     return kill(pid, signal)
   })
   mkdirSync(reqDir, { recursive: true })
-  writeFileSync(join(reqDir, "lock"), JSON.stringify({ pid: 4242, startedAt: "2026-01-01T00:00:00Z", terminal: null }))
+  writeFileSync(join(reqDir, "lock"), JSON.stringify({ pid: 900_004_242, startedAt: "2026-01-01T00:00:00Z", terminal: null }))
   const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.equal(calls("terminal", "create").length, 1)
@@ -736,12 +736,12 @@ test("살아 있는 실행이 잡은 잠금은 회수하지 않는다. 동시에
 
 test("낡은 잠금을 정리하던 실행이 살아 있으면 회수하지 않는다", async () => {
   mkdirSync(reqDir, { recursive: true })
-  writeFileSync(join(reqDir, "lock"), JSON.stringify({ pid: 999999, terminal: null }))
+  writeFileSync(join(reqDir, "lock"), JSON.stringify({ pid: 99_999_999, terminal: null }))
   writeFileSync(join(reqDir, "reclaim"), JSON.stringify({ pid: process.pid }))
   const r = await run()
   assert.equal(r.status, 3)
   assert.match(r.stdout, /^RESUME-FAIL target 다른 실행이 낡은 잠금을 정리하고 있다/m)
-  assert.equal(JSON.parse(readFileSync(join(reqDir, "lock"), "utf8")).pid, 999999)
+  assert.equal(JSON.parse(readFileSync(join(reqDir, "lock"), "utf8")).pid, 99_999_999)
   assert.equal(calls("terminal", "create").length, 0)
 })
 

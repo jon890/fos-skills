@@ -739,7 +739,7 @@ describe("띄우기 전 확인", () => {
     assert.match(r.stdout, new RegExp(`^RELAUNCH-REFUSED 같은 dispatch 를 다시 띄우는 다른 실행\\(pid ${process.pid}\\)`, "m"))
     assert.deepEqual(touched(orcaCalls()), [])
     // 죽은 pid 의 잠금은 치우고 띄운다
-    writeFileSync(join(repo, ".orch/state/relaunch-lock/ctx_old.lock"), "999999\n")
+    writeFileSync(join(repo, ".orch/state/relaunch-lock/ctx_old.lock"), "99999999\n")
     assert.equal((await relaunch()).code, 0)
     assert.ok(!existsSync(join(repo, ".orch/state/relaunch-lock/ctx_old.lock")))
   })
