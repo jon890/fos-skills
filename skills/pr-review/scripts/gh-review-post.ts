@@ -10,6 +10,7 @@
 //     낱말은 요약과 인라인 본문을 합친 것에서 찾으므로 인라인에만 있는 낱말도 통과한다.
 //   수정 모드: gh-review-post.ts --edit <owner/repo> <PR번호> <댓글id> <본문.md> <핵심낱말>...
 //     이미 등록한 인라인 리뷰의 본문을 바꾼다. 검증은 인라인 리뷰와 같다.
+//     그 PR 의 댓글이고 내가 쓴 것일 때만 바꾼다. 확인하지 못하면 바꾸지 않는다.
 //
 // 인라인 리뷰의 첫 줄은 `🟠 **P2 높음**` 처럼 색 원과 등급이어야 한다. 표기는 references/grades.md 가 소유한다.
 // 요약의 첫 줄은 `## 코드 리뷰` 로 시작해야 한다.
@@ -62,7 +63,7 @@ function reviewLimitNotice(repo: string, pr: string): boolean {
 const AI_NOTICE = "🤖 이 리뷰는 AI 가 작성했습니다."
 const HUMAN_NOTICE = "🤖 이 리뷰는 AI 가 작성했고, 등록 전에 사람이 확인했습니다."
 // 옛 셸의 grep -E `\b` 는 UTF-8 로케일에서 한글도 낱말 글자로 본다. 그래서 `@claude가` 는 토큰 뒤에 낱말이 이어진 것이다
-const BOT_TOKEN = /(^|[^`])(\/review|@claude|@github-actions|@dependabot)(?![\p{L}\p{N}_])/u
+const BOT_TOKEN = /(^|[^`])(\/review|@claude|@github-actions|@dependabot)(?![\p{L}\p{N}_])/iu
 const RSTRIP = new RegExp(`${PY_SPACE}+$`)
 const INT = new RegExp(`^${PY_SPACE}*([+-]?)(\\p{Nd}+)${PY_SPACE}*$`, "u")
 
@@ -166,6 +167,16 @@ function validateInlineLocations(host: string, repo: string, pr: string, locatio
   }
 }
 
+// 고칠 댓글이 이 PR 에 내가 쓴 것인지 본다.
+// GitHub 의 수정 주소에는 PR 번호가 없고, 쓰기 권한이 있으면 다른 사람의 댓글도 고쳐지므로 여기서 막는다.
+function validateEditTarget(host: string, repo: string, pr: string, commentId: string): void {
+  const id = gh(host, ["api", `repos/${repo}/pulls/comments/${commentId}`, "--jq", ".node_id"])
+  const query = "query($id:ID!) { node(id:$id) { ... on PullRequestReviewComment { viewerDidAuthor pullRequest { number } } } }"
+  const node = JSON.parse(gh(host, ["api", "graphql", "-f", `query=${query}`, "-f", `id=${id}`])).data?.node
+  if (node?.pullRequest?.number !== Number(pr)) die(`PR #${pr} 의 댓글인지 확인하지 못했습니다: 댓글 ${commentId}. 고치지 않았습니다.`)
+  if (node.viewerDidAuthor !== true) die(`내가 쓴 댓글인지 확인하지 못했습니다: 댓글 ${commentId}. 고치지 않았습니다.`)
+}
+
 export function run(argv: string[], env: NodeJS.ProcessEnv = process.env): void {
   const args = [...argv]
   let mode: Mode = "review"
@@ -263,6 +274,7 @@ export function run(argv: string[], env: NodeJS.ProcessEnv = process.env): void 
     const locations = mode === "review" ? [{ path: filePath, line: parseLine(line) }] : parsedInlines
     validateInlineLocations(host, repo, pr, locations)
   }
+  if (mode === "edit") validateEditTarget(host, repo, pr, commentId)
 
   write(1, `호스트  : ${host}\n`)
   write(1, `대상    : ${repo} PR #${pr}\n`)

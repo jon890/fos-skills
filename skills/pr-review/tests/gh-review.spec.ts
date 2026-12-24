@@ -34,8 +34,17 @@ function setup(t: TestContext, opts: { origin?: string | null } = {}) {
   const root = tempDir("pr-review-", t)
   let rules: Rule[] = []
   const setRules = (next: Rule[]) => {
-    rules = [...next, { match: ["/files?per_page=100"], stdout: JSON.stringify([["a/b.ts", "c.ts", "a.ts", "b:c.ts"].map((filename) => ({ filename, patch: "@@ -1,20 +1,20 @@\n context" }))]) }]
+    rules = [
+      ...next,
+      ...mine,
+      { match: ["/files?per_page=100"], stdout: JSON.stringify([["a/b.ts", "c.ts", "a.ts", "b:c.ts"].map((filename) => ({ filename, patch: "@@ -1,20 +1,20 @@\n context" }))]) },
+    ]
   }
+  // 댓글 9 는 PR 5 에 내가 쓴 것이다. 앞에 규칙을 두면 바뀐다
+  const mine: Rule[] = [
+    { match: ["pulls/comments/9", ".node_id"], stdout: "NODE9\n" },
+    { match: ["graphql", "id=NODE9"], stdout: JSON.stringify({ data: { node: { viewerDidAuthor: true, pullRequest: { number: 5 } } } }) },
+  ]
   setRules([])
   const ghCalls: Call[] = []
   const repo = join(root, "repo")
@@ -217,7 +226,9 @@ describe("gh-review-post", () => {
     assert.equal(post(s, ["--summary", "o/r", "5", summary, "낱말S"], dry).stdout, `${top}위치    : 리뷰 요약\n첫 줄   : ## 코드 리뷰\n검증    : 통과\nDRY_RUN=1 이므로 등록하지 않고 종료합니다.\n`)
     const batch = post(s, ["--batch", "o/r", "5", summary, "낱말S", "--", `a/b.ts:3:${body}`, `c.ts:4:${body}`], dry)
     assert.equal(batch.stdout, `${top}위치    : 리뷰 요약과 인라인 2건\n첫 줄   : ## 코드 리뷰\n검증    : 통과\nDRY_RUN=1 이므로 등록하지 않고 종료합니다.\n`)
-    assert.ok(s.calls().every((call) => call.argv.includes("--slurp")))
+    // 조회만 한다. 쓰는 호출은 메서드(-X)나 payload(--input)를 준다
+    assert.ok(s.calls().length > 0)
+    assert.ok(s.calls().every((call) => !call.argv.includes("-X") && !call.argv.includes("--input")))
   })
 
   for (const mode of ["review", "batch"]) {
@@ -306,6 +317,7 @@ describe("gh-review-post", () => {
       ["본문에 낱말이 없음", (s) => ["o/r", "5", "a.ts", "1", s.write("b.md", REVIEW), "없는낱말"], /본문에 '없는낱말' 가 없습니다/],
       ["빈 본문 파일", (s) => ["o/r", "5", "a.ts", "1", s.write("b.md", ""), "글"], /본문 파일이 비어 있습니다/],
       ["봇 재트리거 토큰", (s) => ["o/r", "5", "a.ts", "1", s.write("b.md", `${REVIEW}@claude 봐줘\n`), "낱말A"], /봇 재트리거 토큰/],
+      ["대소문자가 다른 봇 재트리거 토큰", (s) => ["o/r", "5", "a.ts", "1", s.write("b.md", `${REVIEW}@Claude 봐줘\n`), "낱말A"], /봇 재트리거 토큰/],
       ["요약 첫 줄", (s) => ["--summary", "o/r", "5", s.write("b.md", REVIEW), "낱말A"], /요약 첫 줄이 '## 코드 리뷰' 로 시작하지 않습니다/],
       ["묶음에 인라인 없음", (s) => ["--batch", "o/r", "5", s.write("b.md", SUMMARY), "낱말S"], /묶음 모드는 '--' 뒤에/],
       ["묶음 줄 번호", (s) => ["--batch", "o/r", "5", s.write("b.md", SUMMARY), "낱말S", "--", `a.ts:x:${s.write("i.md", REVIEW)}`], /줄 번호를 읽지 못했습니다/],
@@ -499,6 +511,24 @@ describe("gh-review-post", () => {
     assert.ok(done.stdout.endsWith("수정 완료: 댓글 9  a.ts  첫 줄: 🟠 **P2 높음**\n"))
     assert.equal(s.calls().find((call) => call.input !== null)!.input, `{"body": "🟠 **P2 높음**\\n본문 낱말A\\n\\n<sub>${NOTICE}</sub>"}\n`)
   })
+
+  for (const [name, node, message] of [
+    ["다른 PR 의 댓글", { viewerDidAuthor: true, pullRequest: { number: 6 } }, /PR #5 의 댓글인지 확인하지 못했습니다/],
+    ["다른 사람의 댓글", { viewerDidAuthor: false, pullRequest: { number: 5 } }, /내가 쓴 댓글인지 확인하지 못했습니다/],
+    ["작성자를 알 수 없는 댓글", { pullRequest: { number: 5 } }, /내가 쓴 댓글인지 확인하지 못했습니다/],
+    ["찾을 수 없는 댓글", null, /PR #5 의 댓글인지 확인하지 못했습니다/],
+  ] as const) {
+    test(`수정 모드는 ${name}이면 고치지 않고 1`, (t) => {
+      const s = setup(t)
+      s.setRules([{ match: ["graphql", "id=NODE9"], stdout: JSON.stringify({ data: { node } }) }])
+      for (const env of [{}, { DRY_RUN: "1" }]) {
+        const done = post(s, ["--edit", "o/r", "5", "9", s.write("b.md", REVIEW), "낱말A"], env)
+        assert.equal(done.code, 1, done.stdout)
+        assert.match(done.stderr, message)
+      }
+      assert.ok(!s.calls().some((call) => call.argv.includes("PATCH")))
+    })
+  }
 
   test("답글 등록은 본문 파일을 -F 로 보낸다", (t) => {
     const s = setup(t)

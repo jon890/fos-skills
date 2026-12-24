@@ -202,6 +202,15 @@ describe("임시 폴더의 조각", () => {
     assert.equal(read("skills/orch/CHANGELOG.md"), CHANGELOG)
   })
 
+  test("따옴표 없는 version 도 조각으로 올리고 따옴표 없는 꼴을 지킨다", () => {
+    write("skills/orch/SKILL.md", SKILL_MD.replace('"5.15.0"', "5.15.0"))
+    write("skills/orch/changes/a.minor.md", "- 하나\n")
+
+    assert.deepEqual(apply(), { applied: [["orch", "5.16.0"]], warnings: [] })
+    assert.equal(read("skills/orch/SKILL.md"), SKILL_MD.replace('"5.15.0"', "5.16.0"))
+    assert.ok(!existsSync(join(root, "skills/orch/changes")))
+  })
+
   test("머지 커밋에서 두 조각을 받은 순서대로 버전을 올린다", () => {
     const first = "skills/orch/changes/zzz.minor.md"
     const second = "skills/orch/changes/aaa.patch.md"

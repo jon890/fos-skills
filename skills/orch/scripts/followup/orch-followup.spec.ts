@@ -1,7 +1,7 @@
 // orch-followup.ts(orch followup list, done)를 임시 저장소와 가짜 마무리로 본다. Orca 와 GitHub 에는 닿지 않는다.
 // 프로세스를 띄우지 않는다. main 을 in-process.ts 의 inProcess 로 부르고, 저장소 위치를 묻는 git 은 repo-git.ts 의 가짜가 답한다.
 // 마무리(finish-pr)를 분리 실행으로 띄우는 것은 lib/proc.ts 의 withDetached 로 바꿔 넣어 받은 명령줄만 적는다(launches).
-// 새 세션으로 떨어져 도는 것은 운영체제가 맡는다. 도는 마무리는 pid 파일의 pid 에 process.kill(pid, 0) 을 가짜로 답해 정한다.
+// 새 세션으로 떨어져 도는 것은 운영체제가 맡는다. 도는 마무리는 실행권에 적힌 pid 에 process.kill(pid, 0) 과 ps 를 가짜로 답해 정한다.
 // 보드 기본 위치를 찾는 git(modules/work-board/path.ts)은 withGitTop 으로 같은 저장소를 답해 사용자의 홈 보드를 쓰지 않게 한다.
 // 진입점(bin/orch.ts)이 `orch followup list`, `orch followup done` 을 이 스크립트로 푸는지 함수로 본다.
 import assert from "node:assert/strict"
@@ -12,6 +12,7 @@ import { test } from "node:test"
 import type { TestContext } from "node:test"
 import { main as orch } from "../../bin/orch.ts"
 import { freshReference, throughEntry } from "../../tests/helpers/entry-start.ts"
+import { fakePs } from "../../tests/helpers/fake-ps.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { repoRunner, repoTop } from "../../tests/helpers/repo-git.ts"
 import { withGitTop } from "../../../../modules/work-board/path.ts"
@@ -73,7 +74,7 @@ function setup(t: TestContext): Ctx {
                 () => main([...args, "--repo", repo]),
               ),
           ),
-        { env, cwd: tmp, runner: repoRunner },
+        { env, cwd: tmp, runner: (argv, opts, refuse) => fakePs((a, o) => repoRunner(a, o ?? {}, refuse))(argv, opts) },
       )
       return { code: done.code, stdout: done.stdout, stderr: done.stderr }
     },
@@ -86,6 +87,13 @@ function finishArgs(c: Ctx): string[] {
     assert.deepEqual(argv.slice(0, 2), ["python3", c.finish])
     return `finish ${argv.slice(2).join(" ")}`
   })
+}
+
+// 그 PR 의 마무리 실행권. identity 를 주지 않으면 fakePs 가 답하는 그 pid 의 값이다
+function claim(c: Ctx, pid: number, identity = `Mon Dec 14 00:00:00 2026 node test-process-${pid}`): void {
+  const dir = join(c.repo, ".orch", "state", "pr-claims", "finish-787")
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, "owner"), JSON.stringify({ pid, identity, token: "t", at: HOUR_AGO, note: "finish" }))
 }
 
 const saved = (c: Ctx) => JSON.parse(readFileSync(join(c.repo, ".orch", "state", "followups.json"), "utf8")).items
@@ -116,12 +124,24 @@ test("같은 PR 의 마무리가 돌고 있으면 띄우지 않고 다시 돌기
   const pidFile = join(c.repo, ".orch", "queue", "finish-787.pid")
   mkdirSync(join(c.repo, ".orch", "queue"), { recursive: true })
   writeFileSync(pidFile, String(RUNNING))
+  claim(c, RUNNING)
   const r = await c.run(["done", "787", "--not-main", "테스트"])
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /^FINISH-RUNNING 787 /m)
   // 도는 마무리가 끝날 때 이 표시를 보고 한 번 더 돈다(finish-pr.spec.ts)
   assert.equal(existsSync(join(c.repo, ".orch", "state", "finish-rerun", "787")), true)
   assert.deepEqual(c.launches, [])
+})
+
+test("강제로 끝난 마무리의 pid 를 다른 프로세스가 받았으면 마무리를 다시 띄운다", async (t) => {
+  const c = setup(t)
+  mkdirSync(join(c.repo, ".orch", "queue"), { recursive: true })
+  writeFileSync(join(c.repo, ".orch", "queue", "finish-787.pid"), String(RUNNING))
+  claim(c, RUNNING, "Sun Dec 13 00:00:00 2026 node finish-pr.ts 787")
+  const r = await c.run(["done", "787", "--not-main", "테스트"])
+  assert.equal(r.code, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /^FINISH-STARTED 787 /m)
+  assert.equal(c.launches.length, 1)
 })
 
 test("처음 마무리가 다른 pid 파일을 썼으면 그 파일로 도는 마무리를 알아보고, 죽었으면 그 옆에 로그를 쓴다", async (t) => {
@@ -132,14 +152,16 @@ test("처음 마무리가 다른 pid 파일을 썼으면 그 파일로 도는 �
   const file = join(c.repo, ".orch", "state", "followups.json")
   writeFileSync(file, JSON.stringify({ items: saved(c).map((one: { pr: number }) => (one.pr === 787 ? { ...one, pid_file: pidFile } : one)) }))
   writeFileSync(pidFile, String(RUNNING))
+  claim(c, RUNNING)
   const running = await c.run(["done", "787", "--no-finish", "--not-main", "테스트"])
   assert.equal(running.code, 0, running.stdout + running.stderr)
   // 끝난 항목을 다시 끝내도 마무리는 다시 띄울 수 있다. 도는 마무리를 알아봐야 둘이 함께 돌지 않는다
   const again = await c.run(["done", "787", "--not-main", "테스트"])
   assert.match(again.stdout, new RegExp(`^FINISH-RUNNING 787 ${pidFile}$`, "m"))
   assert.deepEqual(c.launches, [])
-  // 도는 마무리가 끝났다. pid 파일의 pid 가 더는 살아 있지 않다
+  // 도는 마무리가 강제로 끝났다. 실행권에 적힌 pid 가 더는 살아 있지 않다
   writeFileSync(pidFile, "4243")
+  claim(c, 4243)
   const started = await c.run(["done", "787", "--not-main", "테스트"])
   assert.match(started.stdout, new RegExp(`^FINISH-STARTED 787 ${join(logDir, "finish-787.out")}$`, "m"))
   assert.match(finishArgs(c).join("\n"), new RegExp(`--pid-file ${pidFile} `))

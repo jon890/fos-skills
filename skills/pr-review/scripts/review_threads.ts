@@ -21,7 +21,7 @@
 //
 // 종료 코드:
 //   0  성공
-//   1  GitHub 호출 실패. `--count` 는 스레드가 한 번에 조회하는 수를 넘어도 1 이다
+//   1  GitHub 호출 실패. `--count` 는 스레드를 끝 페이지까지 읽지 못해도 1 이다
 //   2  사용법 오류. map 이 틀리거나 스레드가 없거나 다른 PR 의 것이면 아무것도 달지 않고 2 다.
 //      인자나 map 이 틀려 멈추면 stderr 첫 줄에 스크립트 이름과, 읽을 수 있으면 플러그인 버전을 낸다.
 //      이어서 그 명령이 받는 꼴과 바로 고쳐 부를 수 있는 예시를 낸다. map 꼴이 틀리면 JSON 과 TSV 예시를 둘 다 낸다.
@@ -78,11 +78,12 @@ const PAGE_SIZE = 100
 const COMMENT_PAGE_SIZE = 50
 
 const LIST_QUERY = `
-    query($owner:String!, $repo:String!, $num:Int!) {
+    query($owner:String!, $repo:String!, $num:Int!, $after:String) {
       repository(owner:$owner, name:$repo) {
         pullRequest(number:$num) {
-          reviewThreads(first:${PAGE_SIZE}) {
+          reviewThreads(first:${PAGE_SIZE}, after:$after) {
             totalCount
+            pageInfo { hasNextPage endCursor }
             nodes { id isResolved isOutdated path line originalLine
                     comments(first:${COMMENT_PAGE_SIZE}){ totalCount nodes{ author{login __typename} viewerDidAuthor body } } }
           }
@@ -91,12 +92,13 @@ const LIST_QUERY = `
     }`
 
 const CARRIED_QUERY = `
-    query($owner:String!, $repo:String!, $num:Int!) {
+    query($owner:String!, $repo:String!, $num:Int!, $after:String) {
       repository(owner:$owner, name:$repo) {
         pullRequest(number:$num) {
-          reviewThreads(first:${PAGE_SIZE}) {
+          reviewThreads(first:${PAGE_SIZE}, after:$after) {
             totalCount
-            nodes { id isResolved path line
+            pageInfo { hasNextPage endCursor }
+            nodes { id isResolved path line originalLine
                     comments(first:${COMMENT_PAGE_SIZE}){ totalCount nodes{ author{login __typename} viewerDidAuthor body url } } }
           }
         }
@@ -300,26 +302,44 @@ function failure(err: string, out: string): void {
   write(2, `${pyStrip(err) || pyStrip(out)}\n`)
 }
 
-function cmdList(host: string, owner: string, repo: string, num: string, onlyUnresolved: boolean, countOnly = false): number {
-  const [code, out, err] = gh(["api", "graphql", "-f", `query=${LIST_QUERY}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`, "-F", `num=${num}`], { GH_HOST: host })
-  if (code !== 0) {
-    failure(err, out)
-    return 1
+// 스레드를 끝 페이지까지 모은다. 조회가 실패하면 이유를 stderr 에 쓰고 null 이다.
+// 다음 페이지의 커서가 없거나 되풀이되면 거기서 멈춘다. 부르는 쪽이 total 과 견줘 모자란 것을 알린다
+function fetchThreads(host: string, query: string, owner: string, repo: string, num: string): { total: number; nodes: Json[] } | null {
+  const nodes: Json[] = []
+  const seen = new Set<string>()
+  let after: string | undefined
+  while (true) {
+    const page = after === undefined ? [] : ["-f", `after=${after}`]
+    const [code, out, err] = gh(["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`, "-F", `num=${num}`, ...page], { GH_HOST: host })
+    if (code !== 0) {
+      failure(err, out)
+      return null
+    }
+    const threads = JSON.parse(out).data.repository.pullRequest.reviewThreads
+    nodes.push(...threads.nodes)
+    const next = threads.pageInfo?.hasNextPage ? threads.pageInfo.endCursor : undefined
+    if (!next || seen.has(next)) return { total: threads.totalCount, nodes }
+    seen.add(next)
+    after = next
   }
+}
 
-  const threads = JSON.parse(out).data.repository.pullRequest.reviewThreads
-  const total = threads.totalCount
+function cmdList(host: string, owner: string, repo: string, num: string, onlyUnresolved: boolean, countOnly = false): number {
+  const threads = fetchThreads(host, LIST_QUERY, owner, repo, num)
+  if (!threads) return 1
+  const { total } = threads
+  const read = threads.nodes.length
   if (countOnly) {
-    if (total > PAGE_SIZE) {
+    if (total > read) {
       // 잘린 조회의 수는 머지 판단에 쓸 수 없다. 0 으로 보일 수도 있어 실패로 낸다
-      write(2, `스레드 ${total}건 중 ${PAGE_SIZE}건만 조회해 수를 세지 못했다\n`)
+      write(2, `스레드 ${total}건 중 ${read}건만 조회해 수를 세지 못했다\n`)
       return 1
     }
     const nodes = threads.nodes.filter((n: Json) => !(onlyUnresolved && n.isResolved))
     write(1, `${nodes.length}\n`)
     return 0
   }
-  if (total > PAGE_SIZE) emit(`경고: 스레드 ${total}건 중 ${PAGE_SIZE}건만 조회했다`)
+  if (total > read) emit(`경고: 스레드 ${total}건 중 ${read}건만 조회했다`)
 
   for (const node of threads.nodes) {
     if (onlyUnresolved && node.isResolved) continue
@@ -373,13 +393,9 @@ function cmdShow(host: string, threadId: string): number {
 
 // 이전 PR 의 스레드 중 첫 댓글 뒤의 회신에 marker 가 든 것을 낸다. resolve 된 것도 낸다
 function cmdCarried(host: string, owner: string, repo: string, num: string, marker: string): number {
-  const [code, out, err] = gh(["api", "graphql", "-f", `query=${CARRIED_QUERY}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`, "-F", `num=${num}`], { GH_HOST: host })
-  if (code !== 0) {
-    failure(err, out)
-    return 1
-  }
-  const threads = JSON.parse(out).data.repository.pullRequest.reviewThreads
-  if (threads.totalCount > PAGE_SIZE) emit(`경고: 스레드 ${threads.totalCount}건 중 ${PAGE_SIZE}건만 조회했다`)
+  const threads = fetchThreads(host, CARRIED_QUERY, owner, repo, num)
+  if (!threads) return 1
+  if (threads.total > threads.nodes.length) emit(`경고: 스레드 ${threads.total}건 중 ${threads.nodes.length}건만 조회했다`)
   for (const node of threads.nodes) {
     const comments: Json[] = node.comments.nodes
     const hits = comments.slice(1).filter((c) => (c.body || "").includes(marker))
@@ -390,7 +406,7 @@ function cmdCarried(host: string, owner: string, repo: string, num: string, mark
       id: node.id,
       resolved: node.isResolved,
       path: node.path,
-      line: node.line,
+      line: threadLine(node),
       author: first.author?.login ?? null,
       bot: onlyBots(node.comments),
       head: pyHead(first.body || "", HEAD_LEN),
@@ -417,13 +433,16 @@ export function isHighSeverity(body: string): boolean {
   return /(?<![A-Za-z0-9])P[0-2](?![0-9])/.test(firstLine)
 }
 
+// 같은 봇의 이름을 REST 는 `name[bot]`, GraphQL 은 `name` 으로 낸다. `collect_review.ts` 가 낸 이름을 그대로 줘도 맞게 한다
+const loginKey = (login: string) => login.toLowerCase().replace(/\[bot\]$/, "")
+
 // 리뷰어를 주지 않으면 PR 작성자가 아닌 마지막 리뷰의 작성자를 쓴다.
 // 같은 커밋에 남긴 리뷰 여러 개는 라운드 하나다. 재리뷰는 새 커밋에서 다시 받은 리뷰이기 때문이다.
 export function decideRounds(reviews: RoundReview[], threads: RoundThread[], opts: { reviewer?: string; prAuthor?: string | null; limit?: number } = {}): RoundDecision {
   const limit = opts.limit ?? DEFAULT_ROUND_LIMIT
   const ordered = [...reviews].sort((a, b) => (a.submittedAt ?? "").localeCompare(b.submittedAt ?? ""))
   const reviewer = opts.reviewer ?? ordered.filter((r) => r.author && r.author !== opts.prAuthor).at(-1)?.author ?? null
-  const mine = ordered.filter((r) => r.author !== null && r.author === reviewer)
+  const mine = ordered.filter((r) => r.author !== null && reviewer !== null && loginKey(r.author) === loginKey(reviewer))
   const commits: string[] = []
   for (const review of mine) {
     const key = review.commit ?? review.id
