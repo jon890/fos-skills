@@ -364,6 +364,87 @@ describe("block-git-after-cd", () => {
       assert.equal(await decide(HOOK, command), "deny", command)
   })
 
+  test("하나뿐인 cd 뒤에 && 로 이은 제어문은 묶음처럼 통째로 건너뛰므로 안의 연결을 세지 않는다", async () => {
+    for (const command of [
+      "cd /r && for f in a b; do npm test; git add $f; done && git push",
+      "cd /r && for f in a b\ndo\n  git add $f\ndone && git push",
+      "cd /r && ls | while read f; do echo done; done && git push",
+      "cd /r && for f in a; do if b; then c; else d; fi; done | cat && git push",
+      "cd /r && if a; then b; elif c; then d; fi && git push",
+      "cd /r && case $x in a) b;; *) c;; esac && git push",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+    for (const command of [
+      "cd /r && for f in a b; do c; done; git push",
+      "cd /r; for f in a b; do c; done && git push",
+      "cd /r | while read f; do c; done && git push",
+      "a || cd /r && for f in a; do b; done && git push",
+      "for d in a b; do cd $d; ls; done && git push",
+      "cd /r && if cd /s; then ls; else git push; fi",
+      "cd /r && for f in a; do case $f in a) cd /s; git push;; esac; done",
+      // 명령 자리가 아닌 낱말은 제어문이 아니다
+      "cd /r && echo for ; ls; echo done && git push",
+      "cd /r && for f in a; do b; done; echo done && git push",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+  })
+
+  test("묶음 안의 cd 를 막은 exit 는 묶음을 건너뛰게 한 바깥 cd 의 실패를 막지 못한다", async () => {
+    for (const command of [
+      "cd /r && { cd s || exit 1; }; git push",
+      "cd /r && { ls; cd s || exit 1; ls; }\ngit push",
+      "cd /r && { { cd s || exit 1; }; }; git push",
+      "cd /r && { cd s || exit 1; cd t || exit 1; }; git push",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+    for (const command of [
+      "cd /r && { cd s || exit 1; } && git push",
+      "cd /r && { cd s || exit 1; ls; git push; }",
+      "cd /r || exit 1; { cd s || exit 1; }; git push",
+      "cd /r && { cd s || exit 1; }; cd /t && git push",
+      "cd /r && { cd s || exit 1; }; cd /t || exit 1; git push",
+      "for d in a b; do cd $d || exit 1; git push; done",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+  })
+
+  test("if 의 조건에 둔 cd 가 실패하면 fi 뒤의 git 쓰기가 원래 폴더에서 도므로 거부한다", async () => {
+    for (const command of [
+      "if cd /r; then ls; fi; git push",
+      "if cd /r\nthen\n  ls\nfi\ngit push",
+      "if cd /r && ls; then cd s || exit 1; fi; git push",
+      "if cd /r; then ls; else echo no; fi; git push",
+      "if cd /r; then ls; fi && git push",
+      "set -e\nif cd /r; then ls; fi\ngit push",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+    for (const command of [
+      "if cd /r; then ls; git push; fi",
+      "if cd /r; then git push; fi; if cd /s; then ls; git push; fi",
+      "if cd /r; then ls; else exit 1; fi; git push",
+      "if ! cd /r; then exit 1; fi; git push",
+      "if cd /r; then ls; fi; cd /s && git push",
+      "if cd /r; then ls; fi; git -C /s push",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+  })
+
+  test("멈추기 전에 git 쓰기를 하는 || 묶음은 거부한다", async () => {
+    for (const command of ["cd /r || { git push; exit 1; }", "cd /r && a || { git commit -m x; exit 1; }", "cd /r || { x=$(git push); exit 1; }"])
+      assert.equal(await decide(HOOK, command), "deny", command)
+    for (const command of [
+      "cd /r || exit 1; git commit -m x || { git reset; exit 1; }",
+      "cd /r && { git merge x || { git reset --merge; exit 1; }; git push; }",
+      "cd /r || { git status; exit 1; }; git push",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+  })
+
+  test("백틱은 $( ) 처럼 하위 셸로 읽어 안의 exit 를 바깥 셸의 것으로 보지 않는다", async () => {
+    for (const command of ["cd /r || { echo `a; exit 1`; }; git push", "cd /r; echo `git push`"]) assert.equal(await decide(HOOK, command), "deny", command)
+    for (const command of ["cd `a; b` && git push", "cd /r || { echo `a`; exit 1; }; git push", "echo \\`; cd /r && git push; echo \\`"]) assert.equal(await decide(HOOK, command), "pass", command)
+  })
+
   test("파이프나 & 에 물린 묶음은 하위 셸이라 안과 밖을 따로 판단한다", async () => {
     for (const command of [
       "{ cd /r && npm test; } 2>&1 | tail -5; git push",

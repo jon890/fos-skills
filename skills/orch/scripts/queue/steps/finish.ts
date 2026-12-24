@@ -8,6 +8,7 @@ import { fire } from "../../lib/coordinator/events.ts"
 import { followBase } from "../../lib/queue/follow-base.ts"
 import type { GitRun } from "../../lib/queue/follow-base.ts"
 import { git, mainCheckout } from "../../lib/git.ts"
+import { retryRefLock } from "../../lib/pr/merge-readiness.ts"
 import { oneLine, shortEnv } from "../../lib/output.ts"
 import { NO_LIMIT_MS, runInherit, scriptCommand, stopping } from "../../lib/proc.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
@@ -100,8 +101,12 @@ export function syncBaseForHook(run: GitRun, base: string): { run: boolean; line
     run: false,
     line: `after-queue 를 돌리지 않는다: ${why}. 주 checkout 의 ${base} 브랜치를 origin/${base} 에 맞춘 뒤 머지 뒤 명령을 직접 다시 돌린다`,
   })
-  const fetched = run(["fetch", "-q", "origin", base])
-  if (fetched.code !== 0) return stale(`origin/${base} 브랜치를 받아 오지 못했다(${oneLine(fetched.err) || `git 종료 코드 ${fetched.code}`})`)
+  // 다른 프로세스가 같은 ref 를 함께 받다가 난 잠금 충돌이면 다시 받는다
+  const fetched = retryRefLock(() => {
+    const { code, out, err } = run(["fetch", "-q", "origin", base])
+    return { code, stdout: out, stderr: err, timedOut: false }
+  })
+  if (fetched.code !== 0) return stale(`origin/${base} 브랜치를 받아 오지 못했다(${oneLine(fetched.stderr) || `git 종료 코드 ${fetched.code}`})`)
   const got = followBase(run, base, true)
   switch (got.kind) {
     case "current":
