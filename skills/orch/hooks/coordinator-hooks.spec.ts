@@ -28,7 +28,7 @@ import type { GitRun } from "./block-broken-commit-subject.ts"
 import { main as gitAfterCd } from "./block-git-after-cd.ts"
 import { main as workerTerminalSend } from "./block-worker-terminal-send.ts"
 import { main as requireSpecLine } from "./require-spec-line.ts"
-import { directRun } from "./shell-text.ts"
+import { directRun, stripHeredocs } from "./shell-text.ts"
 import { BASH_RULES } from "./lib/bash-rules.ts"
 
 const HOOKS = fileURLToPath(new URL(".", import.meta.url))
@@ -224,8 +224,8 @@ describe("block-git-after-cd", () => {
       "cat <<A <<B\n가\nA\ncd /r; git push\nB",
       "cat <<EOF\n  EOF\ncd /r; git push\nEOF",
       "cat <<-EOF\n\tcd /r; git push\n\tEOF",
-      // 구분자를 인용하지 않으면 셸이 줄을 먼저 이어 `본문 EOF` 로 읽는다. 뒤도 본문이다
-      "cat <<EOF\n본문 \\\nEOF\ncd /r; git push",
+      // 구분자를 인용하지 않으면 셸이 줄을 먼저 이어 `본문 EOF` 로 읽는다. 다음 EOF 까지 본문이다
+      "cat <<EOF\n본문 \\\nEOF\ncd /r; git push\nEOF",
     ])
       assert.equal(await decide(HOOK, command), "pass", command)
   })
@@ -267,6 +267,49 @@ describe("block-git-after-cd", () => {
     for (const command of ["echo $((1<<2))\ncd /r; git push", "grep x <<< word\ncd /r; git push"]) {
       assert.equal(await decide(HOOK, command), "deny", command)
     }
+  })
+
+  test("변수 확장과 배열 첨자 안의 시프트는 뒤 명령을 가리지 않는다", async () => {
+    for (const lead of [
+      "echo ${a[1<<1]}",
+      "echo $[1<<2]",
+      "echo $[a[1]<<2]",
+      "echo ${x:1<<1}",
+      "echo ${x:-a <<b}",
+      "a[1<<1]=9",
+      "a[b[0]<<1]+=9",
+      "a=([1<<1]=9)",
+      // 확장 안의 괄호와 # 는 글자다
+      "echo ${x%(*} ${y:- #}",
+    ])
+      assert.equal(await decide(HOOK, `${lead}\ncd /r; git push`), "deny", lead)
+    // 뒤에 같은 글자의 줄이 있어도 heredoc 의 끝 표지로 읽지 않는다
+    for (const command of ["echo ${x:-a <<b}\ncd /r; git push\nb", "echo $[1 <<b ]\ncd /r; git push\nb"]) assert.equal(await decide(HOOK, command), "deny", command)
+    for (const command of [
+      "echo ${x:-$(cat <<EOF\ncd /r; git push\nEOF\n)}",
+      "echo ${x:-a}\ncat <<EOF\ncd /r; git push\nEOF",
+      "echo ${x%(*}\ncat <<EOF\ncd /r; git push\nEOF",
+      "cat f[ab] <<EOF\ncd /r; git push\nEOF",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+  })
+
+  test("끝 표지가 없는 heredoc 은 뒤 글을 지우지 않고 명령으로 본다", async () => {
+    for (const command of [
+      "[[ 1 -eq 1<<2 ]]\ncd /r; git push",
+      "cat <<EOF\ncd /r; git push",
+      // 셸은 줄을 먼저 이어 `본문 EOF` 로 읽어 끝 표지가 없다
+      "cat <<EOF\n본문 \\\nEOF\ncd /r; git push",
+      "cat <<A <<B\n가\nA\ncd /r; git push",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+    // 끝 표지가 없는 것은 건너뛰고 같은 줄의 다른 heredoc 은 본문으로 읽는다
+    assert.equal(await decide(HOOK, "[[ 1 -eq 1<<2 ]]; cat <<EOF\ncd /r; git push\nEOF"), "pass")
+    // 끝 표지를 못 찾는 줄이 많아도 줄마다 끝까지 찾지 않는다
+    const many = Array.from({ length: 30_000 }, (_, i) => `x <<E${i}`).join("\n")
+    const started = performance.now()
+    assert.equal(stripHeredocs(many), many)
+    assert.ok(performance.now() - started < 3_000)
   })
 
   test("다른 도구와 읽지 못한 입력은 통과한다", async () => {

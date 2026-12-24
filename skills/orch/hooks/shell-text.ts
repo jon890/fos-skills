@@ -3,7 +3,8 @@
 // 커밋 메시지, heredoc 본문, 주석에 든 `cd x;`, `git push`, `--wait ... &` 는 실행되는 명령이 아니다.
 // 그런 글자로 거부하면 정상 호출이 막힌다(2026-10-21 heredoc 본문의 `check --wait` 와 `&` 로 거부된 일이 있었다).
 //
-//     stripHeredocs  heredoc 본문과 끝 표지 줄을 지운다. 여는 줄은 남긴다. 따옴표, 주석, 산술식 안의 `<<` 는 heredoc 이 아니고, `"$( )"` 안은 heredoc 이다
+//     stripHeredocs  heredoc 본문과 끝 표지 줄을 지운다. 여는 줄은 남긴다. 따옴표, 주석, 산술식, `${ }`, 배열 첨자 안의 `<<` 는 heredoc 이 아니고, `"$( )"` 안은 heredoc 이다.
+//                    끝 표지가 없으면 heredoc 으로 잘못 읽었을 수 있어 뒤 글을 지우지 않는다
 //     liveHeredocBodies 구분자를 인용하지 않은 heredoc 의 본문들. 셸이 그 안의 `$( )` 와 백틱을 실행한다
 //     literalHeredocs 따옴표 구분자의 `"$(cat <<'EOF' ...)"` 를 replace 가 본문으로 만든 글로 바꾼다. 셸 확장 없이 값을 알 수 있는 꼴이다
 //     stripComments  주석을 지운다. 따옴표 안의 `#` 는 그대로 둔다
@@ -51,8 +52,9 @@ function heredocMark(command: string, at: number): { mark: Heredoc; next: number
 // at 에서 시작하는 본문을 끝 표지까지 읽는다. close 는 이 heredoc 을 감싼 `$( )` 나 백틱을 닫는 글자다.
 // 구분자를 인용하지 않았으면(live) 셸은 줄 끝의 역슬래시를 먼저 이어 붙인 줄을 표지와 견준다.
 // `$( )` 와 백틱 안에서는 `EOF)` 처럼 표지 뒤에 닫는 글자가 있는 줄도 끝이고, 표지 뒤의 글은 명령이다
-export function heredocBody(command: string, at: number, { end, tabs, live }: Heredoc, close: string | null): { body: string; next: number } {
+export function heredocBody(command: string, at: number, { end, tabs, live }: Heredoc, close: string | null): { body: string; next: number; closed: boolean } {
   const body: string[] = []
+  let closed = false
   while (at < command.length) {
     const joined: string[] = []
     let stop: number
@@ -66,14 +68,16 @@ export function heredocBody(command: string, at: number, { end, tabs, live }: He
       if (!continued) break
     }
     const line = tabs ? joined.join("").replace(/^\t+/, "") : joined.join("")
-    if (line === end) break
+    closed = line === end
+    if (closed) break
     if (close !== null && line.startsWith(end) && line.includes(close, end.length)) {
       at = stop - (line.length - end.length)
+      closed = true
       break
     }
     body.push(line)
   }
-  return { body: body.join("\n"), next: at }
+  return { body: body.join("\n"), next: at, closed }
 }
 
 // `((` 로 연 산술식이 끝난 다음 자리. `))` 로 닫히지 않으면(겹친 하위 셸) null, 끝까지 닫히지 않으면 undefined 다
@@ -89,6 +93,17 @@ function arithmeticEnd(command: string, at: number): number | null | undefined {
     else if (command[i] === ")" && --depth === 0) return command[i - 1] === ")" ? i + 1 : null
   }
   return undefined
+}
+
+// `[` 가 `a[1<<1]=9` 나 `a=([1<<1]=9)` 의 첨자를 여는가. 셸은 대입의 첨자 안에서만 `<<` 를 연산자로 읽지 않는다
+function opensSubscript(command: string, at: number): boolean {
+  if (!/(?:^|[\s;&|()])(?:[A-Za-z_]\w*)?$/.test(command.slice(Math.max(0, at - 200), at))) return false
+  let depth = 0
+  for (let i = at; i < Math.min(command.length, at + 1_000) && command[i] !== "\n"; i++) {
+    if (command[i] === "[") depth++
+    else if (command[i] === "]" && --depth === 0) return /^\+?=/.test(command.slice(i + 1, i + 3))
+  }
+  return false
 }
 
 const BODY = "본문"
@@ -110,11 +125,13 @@ function readHeredocs(command: string, inBody = false): { text: string; live: st
   const live: string[] = []
   let out = ""
   let at = 0
-  // 열려 있는 `"`, `(`, 백틱을 닫을 글자. 맨 끝이 `"` 일 때만 글자이고 그 밖은 명령이다
+  // 열려 있는 `"`, `(`, 백틱, `${`, `$[`, 배열 첨자를 닫을 글자. 맨 끝이 `"` 면 글자이고, `}` 나 `]` 면 따옴표와 치환만 읽는 값이고, 그 밖은 명령이다
   const open: string[] = inBody ? [BODY] : []
   let pending: Heredoc[] = []
   // 닫히지 않은 괄호가 많으면 그때마다 끝까지 찾지 않는다
   let unclosed = 0
+  // 끝 표지를 찾지 못한 heredoc. 같은 것을 다시 찾지 않고, 많으면 더 찾지 않는다
+  const missing = new Set<string>()
   const take = (to: number) => {
     out += command.slice(at, to)
     at = to
@@ -123,6 +140,7 @@ function readHeredocs(command: string, inBody = false): { text: string; live: st
     const char = command[at]
     const close = open.at(-1)
     const quoted = close === '"' || close === BODY
+    const value = close === "}" || close === "]"
     if (char === "\\") {
       if (command[at + 1] === "\n") {
         out += " "
@@ -132,7 +150,11 @@ function readHeredocs(command: string, inBody = false): { text: string; live: st
     }
     if (char === close) open.pop()
     else if (char === "`") open.push("`")
-    else if (command.startsWith("$(", at) || (char === "(" && !quoted)) {
+    else if (!quoted && (command.startsWith("${", at) || command.startsWith("$[", at))) {
+      open.push(command[at + 1] === "{" ? "}" : "]")
+      take(at + 2)
+      continue
+    } else if (command.startsWith("$(", at) || (char === "(" && !quoted && !value)) {
       const from = char === "$" ? at + 1 : at
       const end = unclosed < MAX_UNCLOSED && command.startsWith("((", from) ? arithmeticEnd(command, from) : null
       if (end) {
@@ -151,7 +173,11 @@ function readHeredocs(command: string, inBody = false): { text: string; live: st
         while (end < command.length && command[end] !== "'") end += ansi && command[end] === "\\" ? 2 : 1
         take(end + 1)
         continue
-      } else if (char === "#" && (at === 0 || /[\s;&|()]/.test(command[at - 1]))) {
+      } else if (value) {
+        // 첨자 안에 겹친 `[` 만 센다. `${ }` 안의 괄호, `#`, `<<` 는 글자다
+        if (char === "[" && close === "]") open.push("]")
+      } else if (char === "[" && opensSubscript(command, at)) open.push("]")
+      else if (char === "#" && (at === 0 || /[\s;&|()]/.test(command[at - 1]))) {
         const end = command.indexOf("\n", at)
         take(end < 0 ? command.length : end)
         continue
@@ -165,11 +191,15 @@ function readHeredocs(command: string, inBody = false): { text: string; live: st
         continue
       } else if (char === "\n" && pending.length > 0) {
         take(at + 1)
-        const outer = open.findLast((mark) => mark !== '"' && mark !== BODY) ?? null
+        const outer = open.findLast((mark) => mark === ")" || mark === "`") ?? null
         for (const mark of pending) {
-          const { body, next } = heredocBody(command, at, mark, outer)
-          if (mark.live) live.push(body)
-          at = next
+          const key = JSON.stringify([mark, outer])
+          if (missing.has(key) || missing.size >= MAX_UNCLOSED) continue
+          const { body, next, closed } = heredocBody(command, at, mark, outer)
+          // 끝 표지가 없으면 셸은 끝까지 본문으로 읽지만, 여기서 시프트를 잘못 읽었을 수도 있다. 본문으로도 명령으로도 보게 둔다
+          if (mark.live && (closed || (missing.size === 0 && !inBody))) live.push(body)
+          if (closed) at = next
+          else missing.add(key)
         }
         pending = []
         continue
