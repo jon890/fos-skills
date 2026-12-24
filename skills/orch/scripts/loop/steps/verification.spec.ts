@@ -1,6 +1,7 @@
 // 루프의 독립 검증 단계(verification.ts)를 임시 저장소와 가짜 Orca, 메모리 GitHub 로 본다. 자동 머지와 함께 도는 틱은 orch-loop-auto-merge.spec.ts 가 본다.
 import assert from "node:assert/strict"
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import fs, { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
@@ -174,8 +175,17 @@ describe("보충: 지시서 칸", () => {
     const invalid = await w.tick()
     assert.equal(invalid.gaps?.size, 0)
     assert.match(String(invalid.error), /지시서 형식이 틀려/)
-    // 폴더에 있는 지시서 하나를 읽을 권한이 없다
-    chmodSync(join(w.repo, "specs/spec-a.md"), 0)
+    // 폴더에 있는 지시서 하나를 읽을 권한이 없다. root 는 권한과 상관없이 읽으므로 그 파일의 읽기만 EACCES 로 던진다
+    const read = fs.readFileSync
+    const mocked = t.mock.method(fs, "readFileSync", ((path: fs.PathOrFileDescriptor, options?: BufferEncoding) => {
+      if (String(path).endsWith(join("specs", "spec-a.md"))) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+      return read(path, options)
+    }) as typeof fs.readFileSync)
+    syncBuiltinESMExports()
+    t.after(() => {
+      mocked.mock.restore()
+      syncBuiltinESMExports()
+    })
     const unread = await w.tick()
     assert.equal(unread.gaps, null)
     assert.match(String(unread.error), /이번 틱은 자동 머지를 하지 않는다/)

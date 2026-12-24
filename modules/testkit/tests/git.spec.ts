@@ -25,23 +25,39 @@ describe("git 도우미", () => {
 
   it("gitEnv 아래 commit 과 push 받는 쪽 모두 자동 정리를 백그라운드로 돌리지 않는다", () => {
     const root = tempDir()
-    const { dir } = copyRepo(join(root, "r"))
+    const { dir, origin } = copyRepo(join(root, "r"))
+    // 두 저장소에 자동 정리가 할 일을 만든다. pack 이 둘이 되면 repack 을 돌린다. strategy 는 새 git 도 gc 를 고르게 한다
+    for (const repo of [dir, origin]) {
+      git(repo, ["config", "gc.autoPackLimit", "1"])
+      git(repo, ["config", "maintenance.strategy", "gc"])
+      git(repo, ["repack", "-q"])
+    }
+    git(origin, ["config", "receive.unpackLimit", "1"])
+    git(dir, ["commit", "-q", "--allow-empty", "-m", "a"])
+    git(dir, ["repack", "-q"])
     const trace = join(root, "trace.json")
-    const env = { ...gitEnv(), GIT_TRACE2_EVENT: trace }
+    const env: NodeJS.ProcessEnv = { ...gitEnv(), GIT_TRACE2_EVENT: trace }
+    // git 훅이나 alias 에서 띄우면 물려받는다. 남으면 아래에서 맨 위 git 의 sid 를 가리지 못한다
+    delete env.GIT_TRACE2_PARENT_SID
     git(dir, ["commit", "-q", "--allow-empty", "-m", "x"], env)
     git(dir, ["push", "-q", "origin", "main"], env)
-    // 자동 정리 명령 줄만 모은다. 로컬 push 는 receive-pack 의 환경에서 GIT_CONFIG_COUNT 를 지워 그 방식으로는 받는 쪽에 닿지 않았다
-    const runs = readFileSync(trace, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as { event: string; argv?: string[] })
-      .filter((e) => e.event === "start" && e.argv?.includes("maintenance"))
-      .map((e) => e.argv!.slice(1).join(" "))
-    assert.ok(runs.length >= 2, runs.join("\n"))
-    assert.ok(
-      runs.every((r) => r.includes("--no-detach")),
-      runs.join("\n"),
-    )
+    // 로컬 push 는 receive-pack 의 환경에서 GIT_CONFIG_COUNT 를 지워 그 방식으로는 받는 쪽에 닿지 않았다
+    // 백그라운드로 가는 정리는 앞 프로세스가 먼저 끝나고 남은 쪽이 repack 을 띄운다. git 버전마다 넘기는 옵션이 달라 이 순서를 본다
+    const commands = new Map<string, string>()
+    const exited = new Set<string>()
+    const repacked = new Set<string>()
+    for (const line of readFileSync(trace, "utf8").split("\n").filter(Boolean)) {
+      const e = JSON.parse(line) as { event: string; sid: string; argv?: string[] }
+      // sid 는 부모부터 자신까지를 `/` 로 잇는다
+      const chain = e.sid.split("/")
+      if (e.event === "start" && chain.length === 1) commands.set(e.sid, e.argv![1])
+      if (e.event === "exit") exited.add(e.sid)
+      if (e.event !== "child_start" || e.argv?.[1] !== "repack") continue
+      const gone = chain.map((_, i) => chain.slice(0, i + 1).join("/")).filter((sid) => exited.has(sid))
+      assert.deepEqual(gone, [], `repack 보다 먼저 끝난 프로세스가 있다: ${line}`)
+      repacked.add(commands.get(chain[0])!)
+    }
+    assert.deepEqual([...repacked], ["commit", "push"])
   })
 
   it("호출자가 넘긴 GIT_CONFIG_COUNT 설정을 그대로 둔다", () => {
