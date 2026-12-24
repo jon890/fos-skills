@@ -66,6 +66,9 @@ export function resolveSpace(): string | null {
   return name
 }
 
+// 명령의 대기 시간(ms). 0 이하는 기본값으로 본다. ego 프로세스는 여기에 5초를 더한 뒤 강제로 끝난다
+const waitMs = (timeout: bigint): number => Number(timeout > 0n ? timeout : READY_TIMEOUT_DEFAULT)
+
 // 쓸 프로필과 그것을 정한 자리를 함께 돌려준다.
 //
 // `(프로필, 출처)` 둘을 낸다. 넷을 이 순서로 본다.
@@ -163,7 +166,7 @@ export class EgoBackend extends Backend {
     let out: string
     try {
       // 내부 API 가 응답하지 않아도 실행한 ego 만 제한 시간에 종료한다.
-      const timeoutMs = Math.min(Number(waitTimeout > 0n ? waitTimeout : READY_TIMEOUT_DEFAULT) + 5000, Number.MAX_SAFE_INTEGER)
+      const timeoutMs = Math.min(waitMs(waitTimeout) + 5000, Number.MAX_SAFE_INTEGER)
       out = run([this.binary, "nodejs"], { stdinText: script, checkExit: true, timeoutMs })
     } catch (error) {
       if (!(error instanceof DriverError)) throw error
@@ -394,6 +397,7 @@ export class EgoBackend extends Backend {
       // 주소를 옮기는 중인 것이라, 쓰면 두 호출이 같은 핸들을 받아 서로의 화면을 바꾼다.
       const [want, source] = resolveProfile()
       const body =
+        "const began = Date.now();\n" +
         this.spaceJs(want, true) +
         `const blank = ${jd(BLANK_URLS)};\n` +
         // p.url() 은 page.evaluate 를 거치므로 멈춘 page 에서 15초 뒤 던지고,
@@ -408,18 +412,26 @@ export class EgoBackend extends Backend {
         "} catch (e) { page = null; }\n" +
         "const added = !page;\n" +
         "if (!page) page = await task.newPage();\n" +
+        "let timer;\n" +
         "try {\n" +
+        // goto 와 로드 대기를 합치면 프로세스의 제한 시간을 넘길 수 있다. 강제로 끝나면 아래 정리가 돌지 않으므로 2초 먼저 그만둔다.
+        `  const limit = ${Math.min(waitMs(timeout) + 3000, 2 ** 31 - 1)};\n` +
+        "  const late = new Promise((_, reject) => {\n" +
+        "    timer = setTimeout(() => reject(new Error('open 이 ' + limit + 'ms 안에 끝나지 않았다')), Math.max(0, limit - (Date.now() - began)));\n" +
+        "  });\n" +
+        "  await Promise.race([late, (async () => {\n" +
         `  await page.goto(${jd(url)});\n` +
         `  await page.waitForLoadState('load', { timeout: ${timeout} });\n` +
+        "  })()]);\n" +
         // 실패하면 부르는 쪽이 핸들을 받지 못하므로 여기서 만든 page 는 여기서 닫는다.
-        // 새 공간의 p1 은 닫지 않는다. 에이전트 page 를 다 닫으면 공간의 소유가 사용자로 넘어간다 (실측).
+        // 새 공간의 p1 은 닫지 않고 close 를 권하지도 않는다. 에이전트 page 를 다 닫으면 공간의 소유가 사용자로 넘어간다 (실측).
         "} catch (e) {\n" +
         "  let left = !added;\n" +
         "  if (added) try { await page.close(); } catch (_) { left = true; }\n" +
         "  if (!left) throw e;\n" +
         "  throw new Error(((e && e.stack) || e) + '\\n열다 만 page 가 남았다: ' + task.spaceId + ':' + page.label\n" +
-        "    + '. close 로 닫거나, 이름 준 공간이면 reset 을 부른다');\n" +
-        "}\n" +
+        `    + (added ? '. close 로 닫는다' : ${jd(resolveSpace() === null ? ". 이 핸들에 nav 로 다시 연다" : ". 이 핸들에 nav 로 다시 열거나 reset 으로 공간을 닫는다")}));\n` +
+        "} finally { clearTimeout(timer); }\n" +
         "__out(task.spaceId + ':' + page.label + '\\t' + prof.id + '\\t' + prof.name\n" +
         "  + '\\t' + spaceName);\n"
       const stripped = pyStrip(this.run(body, timeout))
