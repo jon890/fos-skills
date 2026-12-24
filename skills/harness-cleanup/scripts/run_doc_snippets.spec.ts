@@ -35,3 +35,24 @@ test("목록 표시 바로 뒤에서 여는 블록도 블록이다", () => {
   const text = "- ```bash\n  echo ONE\n  ```\n\n```bash\necho TWO\n```\n"
   assert.deepEqual(snippets(text).bodies, ["  echo ONE\n", "echo TWO\n"])
 })
+
+test("인용 안의 블록은 인용 표시를 떼고 돌린다", () => {
+  // 표시를 남기면 `> ./build.sh` 가 리다이렉트로 읽혀 build.sh 를 빈 파일로 덮는다
+  const quoted = "머리말\n\n> ```bash\n> ./build.sh\n>   echo IN\n>\n> echo END\n> ```\n"
+  assert.deepEqual(snippets(quoted, "머리말").bodies, ["./build.sh\n  echo IN\n\necho END\n"])
+  assert.ok(snippets("> ```bash\n> git push\n> ```\n", "--list").stdout.includes("|  git push  [위험: git push]"))
+  assert.deepEqual(snippets("> > ```bash\n> > echo TWO\n> > ```\n").bodies, ["echo TWO\n"])
+})
+
+test("인용이 끝나면 그 안의 블록도 끝난다", () => {
+  assert.deepEqual(snippets("> ```bash\n> echo IN\n\n본문\n\n```bash\necho OUT\n```\n").bodies, ["echo IN\n", "echo OUT\n"])
+})
+
+test("인용 밖에서 연 블록은 안에 적은 `> ``` ` 로 닫히지 않는다", () => {
+  const body = "cat <<X\n> ```\nX\necho END\n"
+  assert.deepEqual(snippets(`\`\`\`bash\n${body}\`\`\`\n`).bodies, [body])
+})
+
+test("언어 이름 뒤에 공백이 있는 블록도 센다", () => {
+  assert.deepEqual(snippets("```bash \necho ONE\n```\n\n```sh\t\necho TWO\n```\n").bodies, ["echo ONE\n", "echo TWO\n"])
+})

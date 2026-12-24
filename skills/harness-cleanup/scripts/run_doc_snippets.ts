@@ -64,8 +64,9 @@ const RULE = "─".repeat(37)
 const SHELLS = ["bash", "zsh"]
 
 // 여는 줄은 목록 표시나 인용 표시 뒤에도 올 수 있다. 백틱 블록의 언어 이름 자리에는 백틱이 없다
-const OPEN = /^(?:\s|>|[-*+]\s|\d+[.)]\s)*(`{3,}|~{3,})(.*)$/u
-const CLOSE = /^[\s>]*(`{3,}|~{3,})\s*$/u
+const OPEN = /^((?:\s|>|[-*+]\s|\d+[.)]\s)*)(`{3,}|~{3,})(.*)$/u
+const CLOSE = /^\s*(`{3,}|~{3,})\s*$/u
+const QUOTE_MARK = /^\s*> ?/u
 
 // 저장소나 외부에 닿는 명령. `--list` 가 이 패턴이 든 블록에 위험 표시를 붙인다.
 // Python 의 \b 는 한글도 글자로 보므로 앞뒤 lookaround 로 옮겼다
@@ -84,26 +85,42 @@ const RISKY = [
 // start 는 여는 줄이 시작하는 자리
 type Block = { start: number; body: string }
 
+// 여는 줄이 든 인용의 깊이만큼 인용 표시를 뗀다. 표시가 하나도 없으면 인용이 끝난 줄이라 null 이다.
+// 표시를 남기면 `> ./build.sh` 가 리다이렉트로 실행되어 build.sh 를 빈 파일로 덮는다
+function unquote(line: string, depth: number): string | null {
+  if (depth && !QUOTE_MARK.test(line)) return null
+  let rest = line
+  for (let i = 0; i < depth; i++) rest = rest.replace(QUOTE_MARK, "")
+  return rest
+}
+
 // 파일에 있는 bash 블록 전부. 닫는 줄은 여는 줄과 같은 글자로 그 길이 이상이다.
 // 그래서 더 긴 바깥 블록 안에 예시로 적은 블록은 블록이 아니다
 function bashBlocks(text: string): Block[] {
   const found: Block[] = []
-  let open: { mark: string; bash: boolean; start: number; body: string[] } | null = null
+  let open: { mark: string; bash: boolean; start: number; depth: number; body: string[] } | null = null
+  const close = () => {
+    if (open?.bash) found.push({ start: open.start, body: open.body.map((x) => `${x}\n`).join("") })
+    open = null
+  }
   let start = 0
   for (const line of text.split("\n")) {
     const at = start
     start += line.length + 1
     if (open) {
-      const mark = CLOSE.exec(line)?.[1]
-      if (mark?.startsWith(open.mark)) {
-        if (open.bash) found.push({ start: open.start, body: open.body.map((x) => `${x}\n`).join("") })
-        open = null
-      } else open.body.push(line)
-      continue
+      const inner = unquote(line, open.depth)
+      if (inner !== null) {
+        if (CLOSE.exec(inner)?.[1].startsWith(open.mark)) close()
+        else open.body.push(inner)
+        continue
+      }
+      // 인용이 끝나면 블록도 끝난다. 이 줄은 블록 밖의 줄로 다시 본다
+      close()
     }
-    const [, mark, info] = OPEN.exec(line) ?? []
+    const [, prefix, mark, info] = OPEN.exec(line) ?? []
     if (mark === undefined || (mark[0] === "`" && info.includes("`"))) continue
-    open = { mark, bash: mark[0] === "`" && (info === "bash" || info === "sh"), start: at, body: [] }
+    const lang = pyStrip(info)
+    open = { mark, bash: mark[0] === "`" && (lang === "bash" || lang === "sh"), start: at, depth: prefix.split(">").length - 1, body: [] }
   }
   return found
 }
