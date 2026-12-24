@@ -145,8 +145,16 @@ describe("target_files", () => {
     assert.ok(!isTarget(`${root}/docs/README.md`, root, true))
   })
 
-  test("경로 위쪽의 .claude 도 오버레이 판정에 든다", () => {
-    assert.ok(isTarget("/home/u/.claude/x/plan-overlay.md", "/home/u/.claude/x"))
+  test("루트 폴더의 이름과 그 아래만 보고, 루트의 위쪽 경로는 판정에 쓰지 않는다", () => {
+    for (const [file, above, itself] of [
+      ["templates/plan-overlay.md", "/home/u/.claude/worktrees/x", "/home/u/.claude"],
+      ["templates/overlay.md", "/home/u/.orch/x", "/home/u/.orch"],
+      ["agents/a.toml", "/home/u/.codex/agents/x", "/home/u/.codex"],
+      ["rules/a.md", "/home/u/.claude/rules/x", "/home/u/.claude"],
+    ]) {
+      assert.ok(!isTarget(`${above}/${file}`, above), above)
+      assert.ok(isTarget(`${itself}/${file}`, itself), itself)
+    }
   })
 
   test("takeScope 는 위치 인자의 자리를 바꾸지 않고 --scope 를 뗀다", () => {

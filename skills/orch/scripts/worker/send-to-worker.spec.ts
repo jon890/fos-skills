@@ -24,10 +24,11 @@ import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { withGitExec } from "../../../../modules/kit/git-exec.ts"
 import { withHookExec } from "../lib/coordinator/events.ts"
 import type { HookExec } from "../lib/coordinator/events.ts"
-import { editCloudRecords } from "../lib/cloud/records.ts"
+import { cloudLine, cloudRecords, editCloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
+import { cloudClone } from "../lib/cloud/start.ts"
 import { editLaunchWaits, launchWaits } from "../lib/launch/launch-queue.ts"
 import { test as lockTest } from "../../tests/helpers/lock-test.ts"
-import { cloudRow, waitRow } from "../../tests/helpers/cloud-world.ts"
+import { cloudRow, cloudWorld, waitRow, type CloudWorld } from "../../tests/helpers/cloud-world.ts"
 import { DECISION_ACK } from "../core/decisions.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
 import { CLAUDE_LIMIT_QUOTED, CLAUDE_RECOVERED, CODEX_APPROVAL, CODEX_LIMIT_QUOTED, CODEX_LIMIT_REQUEST, CODEX_RECOVERED } from "../../tests/fixtures/worker-screens.ts"
@@ -1887,6 +1888,96 @@ describe("다른 Run 의 dispatch", () => {
     const r = await send("--body", "x", "--no-reply")
     assert.equal(r.code, 5, both(r))
     assert.match(r.stdout, /^send-to-worker: orca orchestration send 실패: dispatch_run_mismatch: Dispatch ctx_1 belongs to Run run_x, not run_y\.$/m)
+  })
+})
+
+// 클라우드 작업의 id 를 주면 Orca 를 부르지 않고 그 세션에 보낸다. claude 는 가짜가 답한다
+describe("클라우드 작업에 보내기", () => {
+  let world: CloudWorld
+  let told: { argv: string[]; opts: RunOptions }[]
+  let reply: RunResult
+  beforeEach(() => {
+    world = cloudWorld()
+    told = []
+    reply = { code: 0, stdout: "sent", stderr: "", timedOut: false }
+    world.extra = (argv, opts) => {
+      if (argv[0] !== "claude") return null
+      // 보내기 전에 적었는지 본다. 보내다 끊기면 이 기록이 남는다
+      assert.equal(row().order?.outcome, "unknown")
+      told.push({ argv, opts })
+      return reply
+    }
+    world.run(() => mkdirSync(cloudClone("octo/app"), { recursive: true }))
+  })
+  afterEach(() => world.close())
+  const put = (edit: Partial<CloudRecord> = {}, repo = world.repo) =>
+    world.run(() => editCloudRecords(repo, (rows) => void rows.push(cloudRow("a", repo, { state: "running", url: "https://claude.ai/code/session_fake01", ...edit }))))
+  const row = () => cloudRecords(world.repo)[0]
+  const cloud = (...args: string[]) => inProcess(() => world.run(() => cliMain(["--dispatch", "a", "--not-main", "테스트", ...args])), { cwd: world.repo })
+
+  lockTest("추가 지시라는 말을 앞에 붙여 그 세션에 보내고, 목록에는 본문 없이 종류와 시각과 결과만 남긴다", async () => {
+    put()
+    const r = await cloud("--body", "본문비밀을 고친다")
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, /^CLOUD-SENT a /)
+    assert.equal(told.length, 1)
+    const { argv } = told[0]
+    assert.deepEqual([argv[0], argv[1], argv.slice(3)], ["claude", "-p", ["--cloud", "session_fake01"]])
+    assert.match(argv[2], /^메인이 보내는 추가 지시다\. 하던 일을 멈추지 말고 이어 가면서[^\n]*브랜치와 PR 을 새로 만들지 않는다\.\n\n본문비밀을 고친다$/)
+    assert.match(cloudLine(row()), / 마지막 지시 메인 \S+Z 보냄 /)
+    assert.doesNotMatch(JSON.stringify(row()), /본문비밀/)
+    assert.deepEqual(
+      world.refused.filter((args) => args.includes("orchestration") && args.includes("send")),
+      [],
+    )
+  })
+
+  lockTest("본문 파일도 보내고, 보내지 못함은 1, 갔는지 모름은 4 로 나누며 다시 보내지 않는다", async () => {
+    put()
+    const file = join(world.root, "body.md")
+    writeFileSync(file, "파일의 지시")
+    reply = { code: 1, stdout: "", stderr: "Error: session session_fake01 is archived", timedOut: false }
+    const refused = await cloud("--body-file", file)
+    assert.equal(refused.code, 1, both(refused))
+    assert.match(refused.stdout, /^CLOUD-FAILED a .*종료 코드 1.*archived/)
+    assert.doesNotMatch(refused.stdout, /session_fake01/)
+    assert.match(told[0].argv[2], /파일의 지시$/)
+    reply = { code: 124, stdout: "", stderr: "", timedOut: true }
+    const unknown = await cloud("--body", "x")
+    assert.equal(unknown.code, 4, both(unknown))
+    assert.match(unknown.stdout, /^CLOUD-UNKNOWN a .*자동으로 다시 보내지 않는다/)
+    assert.equal(told.length, 2)
+    assert.match(cloudLine(row()), / 마지막 지시 메인 \S+Z 갔는지 모름\(/)
+  })
+
+  lockTest("담당 저장소의 작업은 메인 저장소에서 --repo 없이 부르면 찾아 보내고, --repo 는 사용법 오류다", async () => {
+    const hub = world.addRepo("hub")
+    world.config({ pipeline: { main_repos: [world.repo] } }, hub)
+    const id = "11111111-2222-4333-8444-555555555555"
+    const base = cloudRow(id, world.repo, { state: "running", url: "https://claude.ai/code/session_fake01" })
+    world.run(() => editCloudRecords(world.repo, (rows) => void rows.push(base)))
+    const from = (...args: string[]) => inProcess(() => world.run(() => cliMain(["--dispatch", id, "--body", "x", "--not-main", "테스트", ...args])), { cwd: hub })
+    const wrong = await from("--repo", world.repo)
+    assert.equal(wrong.code, 2, both(wrong))
+    assert.deepEqual(told, [])
+    const r = await from()
+    assert.equal(r.code, 0, both(r))
+    assert.equal(told.length, 1)
+  })
+
+  lockTest("끝난 작업, 시작하는 중인 작업, 맞지 않는 옵션, 빈 글은 보내지 않고 이유를 한 줄로 낸다", async () => {
+    put({ state: "ended", endedAt: 2 })
+    const ended = await cloud("--body", "x")
+    assert.equal(ended.code, 3, both(ended))
+    assert.match(ended.stdout, /^CLOUD-ENDED a [^\n]*\n$/)
+    world.run(() => editCloudRecords(world.repo, (rows) => void (rows[0].state = "starting")))
+    assert.equal((await cloud("--body", "x")).code, 1)
+    world.run(() => editCloudRecords(world.repo, (rows) => void (rows[0].state = "running")))
+    const wrong = await cloud("--body", "x", "--no-reply")
+    assert.equal(wrong.code, 2, both(wrong))
+    assert.match(wrong.stderr, /^send-to-worker: 클라우드 작업에는 --no-reply 를 쓰지 않는다[^\n]*\n$/)
+    assert.equal((await cloud("--body", " ")).code, 2)
+    assert.deepEqual(told, [])
   })
 })
 

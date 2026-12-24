@@ -27,6 +27,8 @@ export type GhCall = {
   durationMs: number
   // 캐시로 답했으면 참이다
   cacheHit: boolean
+  // 조건부 요청에 GitHub 가 304(바뀌지 않음)로 답해 앞 본문을 돌려준 호출에만 true 다. 기본 한도를 쓰지 않는다
+  notModified?: true
   // 부른 단계(`loop readOpenPrs`, `queue merge`, `queue reserve`, `queue gate` 등). 이름 규칙은 lib/github/gh-caller.ts 가 정한다
   caller: string
   // 한도 초과 공유 표시(gh-rate-limit.schema.ts) 때문에 실행하지 않은 호출에만 true 다
