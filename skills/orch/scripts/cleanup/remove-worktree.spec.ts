@@ -212,7 +212,7 @@ function proc(pid: number, command: string, opts: { gone?: number; ppid?: number
 }
 
 // remove-worktree 의 main 을 이 테스트의 가짜와 GitHub 메모리 모델로 부른다
-async function removeWorktree(state: State, args: string[] = [], opts: { hookWait?: number; env?: NodeJS.ProcessEnv } = {}) {
+async function removeWorktree(state: State, args: string[] = [], opts: { hookWait?: number; env?: NodeJS.ProcessEnv; cwd?: string } = {}) {
   writeFileSync(stateFile, JSON.stringify({ slept: 0, ...state }))
   const memory = new MemoryGitHub({ prs: (state.prViews ?? {}) as Record<string, PrFacts> })
   if (state.prListFailure) memory.failNext("pulls.list", state.prListFailure)
@@ -221,7 +221,7 @@ async function removeWorktree(state: State, args: string[] = [], opts: { hookWai
   const done = await withRun(route, () =>
     withRunAsync(
       async (argv, o) => route(argv, o),
-      () => withGitExec(memoryGit.exec, () => withGitHub(memory, () => callMain(SCRIPT, [wt, ...args], { env: runEnv, cwd: tmp }))),
+      () => withGitExec(memoryGit.exec, () => withGitHub(memory, () => callMain(SCRIPT, [wt, ...args], { env: runEnv, cwd: opts.cwd ?? tmp }))),
     ),
   )
   assert.deepEqual(ghCalls, [], "포트를 거치지 않은 gh 호출")
@@ -381,6 +381,33 @@ describe("Orca 기본 셸", () => {
     has(r.out, "유휴 셸 터미널을 닫지 않는다: 이 워크트리에 끝난 worker dispatch 기록이 없다")
     assert.deepEqual(r.closed, [])
     assert.equal(existsSync(wt), true)
+  })
+
+  test("Orca 가 워크트리를 링크 경로로 등록했어도 끝난 worker 의 기록을 찾아 셸을 닫는다", async () => {
+    const link = join(tmp, "link")
+    symlinkSync(wt, link)
+    const [row] = done()
+    const workers = [{ ...row, resource: { ...row.resource, worktreeId: `repo-id::${link}` } }]
+    const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [{ ...shell(), worktreePath: link }], workers })
+    assert.equal(r.code, 0, r.out)
+    assert.deepEqual(r.closed, ["term_1"])
+    assert.equal(existsSync(wt), false)
+  })
+
+  test("다른 워크트리의 끝난 worker 기록으로는 셸을 닫지 않는다", async () => {
+    const other = join(tmp, "other")
+    const link = join(tmp, "link")
+    mkdirSync(other)
+    symlinkSync(other, link)
+    const [row] = done()
+    // 경로가 비었으면 지금 작업 폴더로 풀린다. 그 폴더가 지울 워크트리여도 기록으로 보지 않는다
+    for (const id of [`repo-id::${other}`, `repo-id::${link}`, `repo-id::${wt}-2`, `repo-id::${dirname(wt)}`, "repo-id::", "repo-id", wt]) {
+      const workers = [{ ...row, resource: { ...row.resource, worktreeId: id } }]
+      const r = await removeWorktree({ procs: [proc(42, "-zsh", { terminal: "term_1" })], terminals: [shell()], workers }, [], { cwd: wt })
+      assert.equal(r.code, 1, `${id}\n${r.out}`)
+      has(r.out, "이 워크트리에 끝난 worker dispatch 기록이 없다")
+      assert.deepEqual(r.closed, [], id)
+    }
   })
 
   test("어차피 거부할 워크트리면 셸을 닫기 전에 거부한다", async () => {

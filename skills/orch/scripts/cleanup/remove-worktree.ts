@@ -49,7 +49,7 @@ import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts
 import { copyFileSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { fileURLToPath } from "node:url"
-import { dirname, join, resolve } from "node:path"
+import { dirname, isAbsolute, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { orchWord } from "../lib/commands.ts"
@@ -99,10 +99,14 @@ function given(value: unknown): boolean {
   return value !== undefined && value !== null && value !== ""
 }
 
-// worker 행의 resource.worktreeId(`<저장소 id>::<경로>`). 없으면 빈 문자열이다
-function worktreeOf(row: Record<string, unknown>): string {
+// worker 행의 resource.worktreeId(`<저장소 id>::<경로>`)에 적힌 경로의 실경로. 없으면 null 이다.
+// 절대 경로가 아니면 지금 작업 폴더를 기준으로 풀려 다른 워크트리와 같아질 수 있어 없는 것으로 본다
+function worktreeOf(row: Record<string, unknown>): string | null {
   const resource = row.resource
-  return typeof resource === "object" && resource !== null ? String((resource as Record<string, unknown>).worktreeId ?? "") : ""
+  const id = typeof resource === "object" && resource !== null ? String((resource as Record<string, unknown>).worktreeId ?? "") : ""
+  const at = id.indexOf("::")
+  const path = at < 0 ? "" : id.slice(at + 2)
+  return isAbsolute(path) ? realPath(path) : null
 }
 
 // 짧은 출력(진입점의 orch cleanup worktree)의 줄 규칙. cleanup-sweep 은 이 스크립트를 경로로 불러 지금 줄을 읽는다
@@ -363,7 +367,7 @@ async function closeIdleShells(target: string, main: string, pids: string[], mer
   try {
     const rows = await allWorkers()
     claimed = new Set(rows.filter((row) => LIVE_DISPATCH.has(String(row.dispatchStatus))).flatMap((row) => [...rowHandles(row)]))
-    finished = rows.some((row) => given(row.dispatchId) && !LIVE_DISPATCH.has(String(row.dispatchStatus)) && worktreeOf(row).endsWith(`::${target}`))
+    finished = rows.some((row) => given(row.dispatchId) && !LIVE_DISPATCH.has(String(row.dispatchStatus)) && worktreeOf(row) === target)
   } catch (e) {
     if (!(e instanceof LookupError)) throw e
     out("유휴 셸 터미널을 닫지 않는다: worker 목록 조회 실패")
