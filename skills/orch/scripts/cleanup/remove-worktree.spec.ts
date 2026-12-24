@@ -66,6 +66,8 @@ let memoryGit: MemoryGit
 let ghCalls: string[]
 // 사용자의 git 설정이 status.showUntrackedFiles=no 인 것처럼 답한다. 메모리 가짜는 이 설정을 읽지 않는다
 let hideUntracked: boolean
+// 브랜치를 지우는 git push 를 git 이 거절할 때의 stderr. 빈 문자열이면 거절하지 않는다
+let rejectPush: (argv: string[]) => string
 
 // 테스트가 git 을 직접 부르는 자리. 메모리 가짜에 보낸다
 function git(...args: string[]): string {
@@ -86,7 +88,11 @@ const argv = process.argv.slice(2)
 // 이 테스트의 외부 명령. git 은 메모리 가짜, 가짜 폴더의 실행 파일과 ORCA, DOCKER 경로는 평가, gh 는 기록만 하고 97 로 끝낸다
 function route(argv: string[], opts: RunOptions = {}): RunResult {
   if (argv[0] === "git") {
-    const done = memoryGit.run(argv.slice(1), { cwd: opts.cwd, env: opts.env, input: opts.input })
+    const stderr = argv.includes("push") ? rejectPush(argv) : ""
+    if (stderr) return { code: 1, stdout: "", stderr, timedOut: false }
+    // 메모리 가짜는 받는 쪽의 실행 명령을 모른다. rejectPush 가 본다
+    const args = argv.slice(1).filter((arg) => !arg.startsWith("--receive-pack="))
+    const done = memoryGit.run(args, { cwd: opts.cwd, env: opts.env, input: opts.input })
     const hidden = hideUntracked && argv.includes("status") && !argv.some((arg) => /^(?:status\.showUntrackedFiles=(?:normal|all)|--untracked-files=(?:normal|all))$/.test(arg))
     return hidden ? { ...done, stdout: done.stdout.replace(/^\?\? .*\n/gm, "") } : done
   }
@@ -107,6 +113,7 @@ beforeEach(() => {
   memoryGit = new MemoryGit()
   ghCalls = []
   hideUntracked = false
+  rejectPush = () => ""
   env = {
     ...process.env,
     PATH: [bin, dirname(process.execPath), process.env.PATH ?? ""].join(delimiter),
@@ -962,6 +969,49 @@ describe("확인한 뒤 브랜치에 생긴 커밋", () => {
     has(r.out, "브랜치 남김 feat: git 이 거절했다(branch is currently checked out)")
     assert.notEqual(tipOf("feat"), "")
   })
+})
+
+describe("브랜치를 지우는 push 와 사용자의 git 설정", () => {
+  // 사용자가 그렇게 설정했을 때 실제 git(2.43)이 내는 답. 인자가 있으면 설정을 덮어 거절하지 않는다
+  const received = (argv: string[]) => argv.find((arg) => arg.startsWith("--receive-pack=")) ?? ""
+  const settings: [string, (argv: string[]) => boolean, string][] = [
+    ["push.gpgSign=true", (argv) => argv.includes("push.gpgSign=false"), "fatal: the receiving end does not support --signed push\n"],
+    ["push.pushOption=ci.skip", (argv) => argv.includes("push.pushOption="), "fatal: the receiving end does not support push options\n"],
+    ["receive.denyDeletes=true", (argv) => received(argv).includes("-c receive.denyDeletes=false "), " ! [remote rejected] feat (deletion prohibited)\n"],
+    ["거절하는 pre-receive 훅", (argv) => received(argv).includes("-c core.hooksPath=/dev/null "), " ! [remote rejected] feat (pre-receive hook declined)\n"],
+  ]
+  for (const [name, overridden, stderr] of settings) {
+    test(`${name} 이 있어도 지운다`, async () => {
+      rejectPush = (argv) => (overridden(argv) ? "" : stderr)
+      const r = await removeWorktree({}, ["--delete-branch"])
+      assert.equal(r.code, 0, r.out)
+      has(r.out, "deleted branch feat")
+    })
+  }
+
+  test("체크아웃한 브랜치를 지우도록 설정했어도 다른 워크트리가 쓰는 브랜치는 남긴다", async () => {
+    // receive.denyCurrentBranch=ignore, receive.denyDeleteCurrent=ignore 여도 인자로 덮으면 git 이 거절한다
+    rejectPush = (argv) =>
+      ["receive.denyCurrentBranch=refuse", "receive.denyDeleteCurrent=refuse"].every((pair) => received(argv).includes(`-c ${pair} `))
+        ? " ! [remote rejected] feat (branch is currently checked out)\n"
+        : ""
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "브랜치 남김 feat: git 이 거절했다(branch is currently checked out)")
+  })
+
+  for (const where of ["", "worktrees/other"]) {
+    test(`${where || "주 checkout"} 의 멈춘 rebase 가 함께 옮길 브랜치는 남긴다`, async () => {
+      const state = join(repo, ".git", where, "rebase-merge")
+      mkdirSync(state, { recursive: true })
+      // git rebase --update-refs 가 적는 꼴. 참조, 옛 값, 새 값이 한 줄씩이다
+      writeFileSync(join(state, "update-refs"), `refs/heads/feat\n${"1".repeat(40)}\n${"0".repeat(40)}\n`)
+      const r = await removeWorktree({}, ["--delete-branch"])
+      assert.equal(r.code, 0, r.out)
+      has(r.out, "브랜치 남김 feat: 진행 중인 rebase 가 함께 옮길 브랜치다")
+      assert.equal(memoryGit.run(["-C", repo, "rev-parse", "--verify", "-q", "refs/heads/feat"]).code, 0)
+    })
+  }
 })
 
 describe("detached 워크트리의 브랜치", () => {

@@ -411,13 +411,37 @@ function originKept(repo: string, origin: string, mergedHead: string, verifySpec
   return unique.length ? `원격에 없는 커밋 ${unique.length} 개` : null
 }
 
+// 이 저장소의 워크트리에서 멈춘 `git rebase --update-refs` 가 함께 옮길 브랜치인지. 지우면 그 rebase 를 이어 갈 수 없다.
+// `git branch -D` 는 이것을 보고 거절하지만 push 를 받는 쪽은 보지 않는다. 읽지 못하면 던진다
+function heldByRebase(repo: string, ref: string): boolean {
+  const common = join(repo, ".git")
+  const trees = join(common, "worktrees")
+  const states = [common, ...(existsSync(trees) ? readdirSync(trees).map((name) => join(trees, name)) : [])].map((dir) => join(dir, "rebase-merge", "update-refs"))
+  return states.some((state) => existsSync(state) && readFileSync(state, "utf8").split("\n").includes(ref))
+}
+
+// 브랜치를 지우는 push 가 사용자의 설정과 훅에 따라 달라지지 않게 한다. `git branch -D` 는 아래를 보지 않는다.
+// 받는 쪽은 -c 를 물려받지 않아 실행 명령에 따로 준다. 다른 워크트리가 체크아웃한 브랜치는 어느 설정에서나 거절하게 한다
+const NO_HOOKS = "core.hooksPath=/dev/null"
+const PUSH_CONFIG = [NO_HOOKS, "push.gpgSign=false", "push.pushOption="]
+const RECEIVE_CONFIG = [NO_HOOKS, "receive.denyDeletes=false", "receive.denyCurrentBranch=refuse", "receive.denyDeleteCurrent=refuse", "receive.autogc=false"]
+const RECEIVE_PACK = `git ${RECEIVE_CONFIG.map((pair) => `-c ${pair}`).join(" ")} receive-pack`
+
 // 브랜치가 확인한 끝 커밋(checked)에 그대로 있을 때만 지우고 결과를 낸다. 이미 없는 브랜치면 아무 줄도 내지 않는다.
 // 이 저장소 자신에게 보내는 push 로 지운다. --force-with-lease 가 옛 값을 확인하며 지워 비교와 삭제 사이에 생긴 커밋도 잃지 않는다.
 // `git branch -D` 는 옛 값을 확인하지 않고, `git update-ref -d` 는 다른 워크트리가 쓰거나 rebase 하는 브랜치도 지운다. 이 push 는 그런 브랜치를 거절한다.
-// 저장소의 pre-push 훅은 원격에 보내는 일이 아니라 부르지 않는다
 function deleteBranch(repo: string, branch: string, checked: string): void {
   const ref = `refs/heads/${branch}`
-  const done = git(repo, ["-c", "core.hooksPath=/dev/null", "push", `--force-with-lease=${ref}:${checked}`, repo, `:${ref}`])
+  try {
+    if (heldByRebase(repo, ref)) {
+      out(`브랜치 남김 ${branch}: 진행 중인 rebase 가 함께 옮길 브랜치다`)
+      return
+    }
+  } catch (e) {
+    out(`브랜치 남김 ${branch}: 진행 중인 rebase 를 확인하지 못했다(${(e as Error).message})`)
+    return
+  }
+  const done = git(repo, [...PUSH_CONFIG.flatMap((pair) => ["-c", pair]), "push", `--receive-pack=${RECEIVE_PACK}`, `--force-with-lease=${ref}:${checked}`, repo, `:${ref}`])
   if (done.code === 0) {
     // `git branch -D` 처럼 추적 설정도 지운다. 없으면 실패하고 할 일이 없다
     git(repo, ["config", "--remove-section", `branch.${branch}`])
