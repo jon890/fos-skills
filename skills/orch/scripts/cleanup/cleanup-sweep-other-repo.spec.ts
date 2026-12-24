@@ -15,7 +15,7 @@ import { loopFile } from "../lib/coordinator/loop.ts"
 import { saveText } from "../lib/fs.ts"
 import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
 
-const LOOP = 4100
+const LOOP = 900_004_100
 let table: ProcessTable
 let orca: OrcaRuns
 
@@ -146,7 +146,7 @@ describe("--other-repo 의 거절과 멈춤", () => {
   })
 
   test("대상의 루프가 켜져 있으면 거절한다", async () => {
-    loopIn(fx.repo, 4300)
+    loopIn(fx.repo, 900_004_300)
     has(await refused(), "루프가 돈다")
   })
 
@@ -158,7 +158,7 @@ describe("--other-repo 의 거절과 멈춤", () => {
     // 알림을 보낼 곳을 찾는 조회 사이에 루프가 켜진다
     const answer = fx.answers.get(join(fx.bin, "orca"))!
     fx.answers.set(join(fx.bin, "orca"), (args, env) => {
-      if (args[1] === "run-list" && !table.rows.has(4300)) loopIn(fx.repo, 4300)
+      if (args[1] === "run-list" && !table.rows.has(900_004_300)) loopIn(fx.repo, 900_004_300)
       return answer(args, env)
     })
     has(await sweep(), "주인 없음 알림 실패: 루프가 돈다")

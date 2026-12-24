@@ -295,7 +295,7 @@ describe("세션 마무리의 루프 종료", () => {
 
   test("stopRun 이 실제로 등록을 빼면 뒤이은 루프 상태 조회는 이 Run 의 루프가 없다고 낸다", async () => {
     register("r1")
-    write(state("loop.json"), { pid: 999999, run: "r1", runs: ["r1"], repo, tick_sec: 3600, alive_at: "2026-01-01T00:00:00Z" })
+    write(state("loop.json"), { pid: 99_999_999, run: "r1", runs: ["r1"], repo, tick_sec: 3600, alive_at: "2026-01-01T00:00:00Z" })
     const got = await call([], { stop: "real" })
     assert.equal(got.code, 0)
     assert.match(got.sections["루프 상태"][0], /^- ABSENT 끌 루프 없음/)

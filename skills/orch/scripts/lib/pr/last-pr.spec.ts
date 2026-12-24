@@ -14,6 +14,7 @@ import { withGitHub } from "../github/port.ts"
 import type { PrFacts } from "../github/types.ts"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
+import { inProcess } from "../../../tests/helpers/in-process.ts"
 
 const ENV = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" }
 let memory = new MemoryGit()
@@ -227,4 +228,54 @@ test("제목에 업무 번호가 없어도 브랜치 이름으로 마지막 PR �
   const sibling = judge(repo, { number: "2198", title: "(SHIP) 첫 번째", branch: "feature/AI-프로젝트/587-first" }, rules, open)
   assert.equal(sibling.last, false)
   assert.deepEqual(sibling.prs, ["#2199"])
+})
+
+test("포크에서 온 같은 이름 브랜치의 머지된 PR 은 지시서를 끝낸 PR 로 보지 않는다", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "last-pr-"))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  memory = new MemoryGit()
+  const specDir = join(repo, ".orch", "specs")
+  mkdirSync(specDir, { recursive: true })
+  writeFileSync(join(specDir, "spec-next.md"), "업무: PROJ-1\n브랜치: `fix/login`\n")
+  const rules = { taskPattern: /(PROJ-\d+)/, specTaskPattern: /(PROJ-\d+)/, specsDir: specDir }
+  const merged = (isCrossRepository: boolean) => ({ state: "MERGED", title: "로그인 고침", headRefName: "fix/login", isCrossRepository })
+  const last = (prs: Record<string, PrFacts>) => judge(repo, { number: "10", title: "PROJ-1 변경", branch: "work" }, rules, prs)
+  const fork = last({ 12: merged(true) })
+  assert.equal(fork.last, false)
+  assert.deepEqual(fork.specs, ["spec-next.md"])
+  assert.equal(last({ 12: merged(true), 11: merged(false) }).last, true)
+})
+
+test("포크 PR 만 있던 브랜치에 지시서의 PR 이 머지되면 한 시간 뒤 판정에서 끝난 것으로 본다", async (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "last-pr-"))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  memory = new MemoryGit()
+  const specDir = join(repo, ".orch", "specs")
+  mkdirSync(specDir, { recursive: true })
+  writeFileSync(join(specDir, "spec-next.md"), "업무: PROJ-1\n브랜치: `fix/login`\n")
+  const rules = { taskPattern: /(PROJ-\d+)/, specTaskPattern: /(PROJ-\d+)/, specsDir: specDir }
+  let merged = [{ number: 12, isCrossRepository: true }]
+  const at = async (now: number) => {
+    let last: boolean | null = null
+    const runner = (argv: string[], opts: RunOptions): RunResult => {
+      if (argv[0] === "git") return memory.run(argv.slice(1), { cwd: opts.cwd })
+      if (argv[0] !== "gh") throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
+      return { code: 0, stdout: JSON.stringify(argv.includes("merged") ? merged : []), stderr: "", timedOut: false }
+    }
+    const judged = () => {
+      last = judgeLastPr(repo, { number: "10", title: "PROJ-1 변경", branch: "work" }, rules).last
+      return 0
+    }
+    const done = await inProcess(judged, {
+      runner,
+      now,
+      env: { GH: "gh", ORCH_DIR: join(repo, ".orch"), ORCH_MACHINE_DIR: join(repo, "machine"), ORCH_GH_CACHE: "1", ORCH_GH_CACHE_TTL_SECONDS: undefined },
+    })
+    assert.equal(done.code, 0, done.stderr)
+    return last
+  }
+  const start = Date.parse("2026-01-01T00:00:00Z")
+  assert.equal(await at(start), false)
+  merged = [{ number: 13, isCrossRepository: false }, ...merged]
+  assert.equal(await at(start + 3_600_000), true)
 })
