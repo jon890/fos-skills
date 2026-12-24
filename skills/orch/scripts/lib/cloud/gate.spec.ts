@@ -170,7 +170,7 @@ const forgotten = () => {
   return list
 }
 const HOUR = 3_600_000
-const MENU = /사용량 메뉴를 한 번 열면 다시 읽는다/
+const MENU = /사용량 메뉴를 열고, 컴퓨터가 이 맥이 아니면 이 맥을 고른 뒤, Claude 줄을 펼친다/
 
 test("Orca 가 다시 켜져 계정의 값을 잊으면 마지막에 읽은 값으로 시작하고 읽은 시각을 알린다", () => {
   const fresh = verdict()
