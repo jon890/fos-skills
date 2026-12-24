@@ -377,6 +377,15 @@ describe("호스트별 자리와 보내기 직전 확인", () => {
     )
   })
 
+  test("옵션이 섞인 셸 호출도 처음과 같은 방법으로 다시 판정해, 설정이 그대로면 원격으로 보낸다", async () => {
+    setConfig({ remote: { host: "homeserver", commands: ["^\\./check\\.sh"] }, heavy: { require_slot: ["check"] } })
+    const got = await slot(["--", "bash", "-euo", "pipefail", "-c", "./check.sh"])
+    assert.equal(got.code, 0, got.stderr)
+    assert.doesNotMatch(got.stderr, /설정의 remote 가 바뀌었다/)
+    assert.equal(got.started.sent.length, 1)
+    assert.equal(got.started.local(), undefined)
+  })
+
   test("ssh 는 지킴이 아래에서 돌고, 도는 중 신호를 받으면 ssh 그룹을 끄고 stopped 로 기록한다", async () => {
     setConfig({ remote: REMOTE })
     const run = launch(["--", "./check.sh"], {}, { remote: () => "hold" })

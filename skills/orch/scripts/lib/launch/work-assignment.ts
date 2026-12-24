@@ -10,6 +10,7 @@ import { changeFiles, ownedPaths, planDirectory, planReferences } from "../spec/
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { autoStepNumberOf, boardIdOf, prRowOf, selectionsOf } from "../spec/spec.ts"
 import { git } from "../git.ts"
+import { identity } from "../process.ts"
 import { launchHistory, recordHistory, type DocumentVersion, type HistoricalDocument, type LaunchHistory } from "./launch-history.ts"
 import { launchesAt, readLaunch } from "./launched.ts"
 import type { RoutingAllocation } from "../usage/routing-allocation.ts"
@@ -156,7 +157,18 @@ export type WorkAssignment = {
   dispatches: string[]
   failed_dispatches?: string[]
   last_settled_at?: string
-  pending?: { token: string; worktree: string; at: string; prior_dispatches: string[]; task: string | null; receipt?: LaunchHistory }
+  pending?: PendingStart
+}
+// owner 는 이 표시를 적은 띄우기 프로세스다. remote 는 원격에서 시작해 이 컴퓨터의 Orca 로는 확인하지 못하는 시작이다. 옛 표시에는 둘 다 없다
+type PendingStart = {
+  token: string
+  worktree: string
+  at: string
+  prior_dispatches: string[]
+  task: string | null
+  receipt?: LaunchHistory
+  owner?: { pid: number; identity: string | null }
+  remote?: true
 }
 
 export function workAssignments(repo: string): WorkAssignment[] {
@@ -196,18 +208,40 @@ export function assignedWorkId(repo: string, dispatch: string | null, task: stri
   return readLaunch(repo, dispatch)?.work_id ?? launchHistory(repo).find((row) => row.dispatch === dispatch)?.work_id
 }
 
-type Request = { spec: string; text: string; worktree: string; branch: string; task: string | null; previous: string | null; at: string; boardItem?: string | null }
+type Request = {
+  spec: string
+  text: string
+  worktree: string
+  branch: string
+  task: string | null
+  previous: string | null
+  at: string
+  boardItem?: string | null
+  remote?: boolean
+}
 export type AssignmentClaim = { work_id: string; token: string; allocation?: RoutingAllocation }
-export async function claimAssignment(repo: string, request: Request, allocate?: (input: InputSize) => RoutingAllocation): Promise<AssignmentClaim | "pending" | undefined> {
-  const { text, branch, at, task, previous } = request
+
+function requestedWork(repo: string, request: Request) {
+  const { text, branch, task, previous } = request
   const spec = relative(realPath(repo), realPath(request.spec))
   const item = boardIdOf(text)?.id ?? request.boardItem
   const board = item ? { item, step: autoStepNumberOf(text), pr_row: prRowOf(text) } : null
   const same = (row: WorkAssignment) => row.branch === branch && row.spec === spec && JSON.stringify(row.board) === JSON.stringify(board)
   const continuation = !!(task || previous)
+  const find = (rows: WorkAssignment[]) => {
+    if (!continuation) return rows.find(same)
+    const priorKey = assignedWorkId(repo, previous, task)
+    return rows.find((entry) => entry.work_id === priorKey)
+  }
+  return { spec, board, continuation, find }
+}
+
+export async function claimAssignment(repo: string, request: Request, allocate?: (input: InputSize) => RoutingAllocation): Promise<AssignmentClaim | "pending" | undefined> {
+  const { text, branch, at, task } = request
+  const { spec, board, continuation, find } = requestedWork(repo, request)
+  const owner = { pid: process.pid, identity: ownIdentity() }
   return update(repo, (rows) => {
-    const priorKey = continuation ? assignedWorkId(repo, previous, task) : undefined
-    const row = continuation ? rows.find((entry) => entry.work_id === priorKey) : rows.find(same)
+    const row = find(rows)
     if (row?.pending || (!continuation && (row?.first_started_at || row?.dispatches.some((id) => !row.failed_dispatches?.includes(id))))) return "pending"
     const history = launchHistory(repo)
     const priorLaunches = launchesAt(repo, request.worktree)
@@ -239,9 +273,65 @@ export async function claimAssignment(repo: string, request: Request, allocate?:
       worktree: realPath(request.worktree),
       at,
       task,
+      owner,
+      ...(request.remote ? { remote: true as const } : {}),
       prior_dispatches: [...new Set([...priorLaunches, ...history.filter((row) => realPath(row.worktree) === realPath(request.worktree))].map((row) => row.dispatch))],
     }
     return { work_id: target.work_id, token, ...(target.allocation ? { allocation: target.allocation } : {}) }
+  })
+}
+
+// 시작을 확인하지 못한 표시를 풀 수 있는 나이. 자리를 얻은 뒤의 준비(30분)와 worker-start 두 번(20분)이 끝나고도 남는 시간이다.
+// 그보다 이르면 부르는 쪽이 죽었어도 Orca 가 아직 dispatch 를 만드는 중일 수 있다
+export const STALE_START_MS = 60 * 60_000
+
+// 같은 작업의 시작을 막는 이유. released 면 표시를 풀었으니 다시 배정할 수 있다
+export type PendingCheck = { released: true } | { released: false; reason: string }
+export type StartProbe = (pending: Pick<PendingStart, "worktree" | "prior_dispatches">) => Promise<{ clear: true } | { clear: false; reason: string }>
+
+function ownIdentity(): string | null {
+  try {
+    return identity(process.pid)
+  } catch {
+    return null
+  }
+}
+
+// 표시를 적은 띄우기가 아직 살아 있을 수 있는지. 프로세스를 확인하지 못하면 살아 있는 것으로 본다
+function ownerMayLive(owner: PendingStart["owner"]): boolean {
+  if (!owner) return false
+  try {
+    const now = identity(owner.pid)
+    return now !== null && (owner.identity === null || now === owner.identity)
+  } catch {
+    return true
+  }
+}
+
+// worker-start 가 시간 초과나 JSON 없는 오류로 끝나거나 띄우기가 도중에 죽어, dispatch 번호 없이 남은 표시를 푼다.
+// 오래됐고, 적은 띄우기가 살아 있지 않고, probe 가 그 시작의 dispatch 가 없다고 확인했을 때만 푼다. 번호가 있는 표시는 reconcileWaitingAssignments 가 정리한다.
+// probe 는 잠금 밖에서 부르고, 푸는 순간 같은 표시인지 token 으로 다시 본다. 동시에 확인한 둘째 요청은 새 표시를 건드리지 못한다
+export async function releaseStalePending(repo: string, request: Request, probe: StartProbe, now = Date.now()): Promise<PendingCheck> {
+  const { find } = requestedWork(repo, request)
+  const row = find(workAssignments(repo))
+  const pending = row?.pending
+  if (!row || !pending) return { released: false, reason: "이미 시작한 작업이다. Orca 실행과 이력을 먼저 확인한다" }
+  const since = `${pending.at} 에 부른 시작이 확인 중이다`
+  if (pending.receipt) return { released: false, reason: `${since}. dispatch ${pending.receipt.dispatch} 의 결과를 상주 루프가 정리할 때까지 기다린다` }
+  if (pending.remote || request.remote) return { released: false, reason: `${since}. 원격 인스턴스의 시작이라 이 컴퓨터에서 확인하지 못한다. 그곳의 Orca 실행을 먼저 확인한다` }
+  const until = Date.parse(pending.at) + STALE_START_MS
+  if (!(now >= until)) {
+    const when = Number.isNaN(until) ? "" : ` ${new Date(until).toISOString()} 뒤에 같은 명령을 다시 부르면 그 시작의 worker 가 있는지 확인하고 푼다.`
+    return { released: false, reason: `${since}.${when} Orca 실행과 이력을 먼저 확인한다` }
+  }
+  if (ownerMayLive(pending.owner)) return { released: false, reason: `${since}. 그 띄우기(pid ${pending.owner?.pid})가 아직 돈다` }
+  const found = await probe(pending)
+  if (!found.clear) return { released: false, reason: `${since}. ${found.reason}` }
+  return update(repo, (rows) => {
+    const current = rows.find((entry) => entry.work_id === row.work_id)
+    if (current?.pending?.token !== pending.token || current.pending.receipt) return { released: false, reason: "확인하는 사이 다른 띄우기가 이 작업을 시작했다" }
+    delete current.pending
+    return { released: true }
   })
 }
 

@@ -19,6 +19,7 @@
 //
 // 묶음마다 읽기에 실패하면 그 묶음만 `확인 실패: <이유>` 한 줄이고 failed 가 true 다. 보드 파일을 읽지 못하면 보드 대기와 외부 대기가 함께 실패한다.
 // 예외: 지식 점검 묶음은 읽기에 실패해도 failed 를 세우지 않는다. 건수 줄 자리에 `확인 실패: <이유>` 를 두고 안내 두 줄은 그대로 낸다.
+// 후보 파일 하나만 읽지 못하면 읽은 후보 뒤에 그 파일의 `확인 실패:` 줄을 더하고, 읽은 후보가 없으면 그 줄이 건수 줄을 대신한다.
 // 지식 점검은 보고 전 대화 점검을 돕는 안내라, 이 묶음 때문에 세션 마무리의 종료 코드가 바뀌지 않게 하려는 것이다.
 //
 // 오늘 끝낸 일(doneTodaySection)은 REPORT_TITLES 에 넣지 않는다. session-wrapup.ts 가 [다른 Run의 남은 일] 뒤에 찍는다.
@@ -52,6 +53,7 @@ import { feedbackRepos, pendingFeedback, type FeedbackRepo } from "../lib/record
 import { nightDate } from "../lib/records/night-log.ts"
 import { KNOWLEDGE_CRITERIA, SOURCE_EXAMPLE, UNMOVED_PREFIX } from "../core/knowledge-harvest.ts"
 import { todayKnowledge, unmovedKnowledgeFilesOf } from "../lib/records/knowledge-harvest.ts"
+import { knowledgeDir, scan } from "../lib/records/knowledge-read.ts"
 
 export type ReportSection = { title: string; items: string[]; failed: boolean }
 // 테스트가 Orca 저장소 목록, 지금 시각, 오늘 지식 후보 읽기, 옮기지 않은 지식 파일 읽기를 바꿔 끼운다.
@@ -149,7 +151,12 @@ function knowledgeSection(repo: string, deps: ReportDeps): ReportSection {
   let head: string[]
   try {
     const found = (deps.knowledge ?? todayKnowledge)(repo, deps.now ?? new Date())
-    head = found.length === 0 ? ["오늘 적힌 지식 후보 없음"] : [`오늘 적힌 지식 후보 ${found.length}건`, ...found.map((one) => `${one.topic} [${one.status}] (${one.id})`)]
+    const dir = knowledgeDir(repo)
+    // scan 은 읽지 못한 폴더를 빈 폴더로 본다
+    if (existsSync(dir)) readdirSync(dir)
+    const broken = scan(dir).broken.map((file) => `확인 실패: 지식 후보 파일을 읽지 못했다: ${file}`)
+    head = found.length > 0 ? [`오늘 적힌 지식 후보 ${found.length}건`, ...found.map((one) => `${one.topic} [${one.status}] (${one.id})`)] : broken.length > 0 ? [] : ["오늘 적힌 지식 후보 없음"]
+    head.push(...broken)
   } catch (error) {
     head = [`확인 실패: ${message(error)}`]
   }

@@ -21,7 +21,7 @@ import { LEFTOVER, LEFTOVER_MS, peek, reclaimDead, tryTake } from "../owner-lock
 import type { Seen } from "../owner-lock.ts"
 import { asStateFile, type StateFile } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
-import { alive, identity } from "../process.ts"
+import { alive, identity, sameIdentity } from "../process.ts"
 
 export type ClaimKind = "queue" | "finish"
 export type Holder = { pid: number; at: string; note: string }
@@ -79,11 +79,11 @@ function liveness(owner: Owner | null, probe: HolderProbe = REAL_PROBE): "live" 
   } catch (e) {
     return { unknown: (e as Error).message }
   }
-  return now === owner.identity ? "live" : "dead"
+  return sameIdentity(owner.identity, now) ? "live" : "dead"
 }
 
 // owner 파일 내용으로 쥔 쪽이 살아 있는지 정한다. takeClaim 이 회수할지 정하는 판단과 같다.
-//   live     pid 가 살아 있고 시작 시각과 명령줄이 owner 의 identity 와 같다
+//   live     pid 가 살아 있고 시작 시각과 명령줄이 owner 의 identity 와 같다(lib/process.ts 의 sameIdentity)
 //   dead     owner 가 깨졌거나, pid 가 죽었거나, pid 가 다른 프로세스에 다시 쓰였다
 //   unknown  pid 는 살아 있는데 시작 시각과 명령줄을 읽지 못했다(ps 실패)
 export function holderLiveness(ownerText: string, probe: HolderProbe = REAL_PROBE): "live" | "dead" | { unknown: string } {

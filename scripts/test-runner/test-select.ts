@@ -64,6 +64,15 @@ const STRUCTURAL_CHECKS = [
   { path: /./, tests: ["scripts/repo-checks/public-names.spec.ts"] },
   { path: { test: (file: string) => TEST_FILE.test(file) || TEST_HELPER_FILE.test(file) }, tests: ["scripts/test-runner/check-no-process-tests.spec.ts"] },
   { path: /^skills\/[^/]+\/scripts\/.+\.ts$/, tests: ["scripts/repo-checks/runtime-policy.spec.ts"] },
+  // 실행 정책은 어디에 새로 만든 Python, 셸, JS 파일이든 막고, 스킬 밖 TypeScript 의 import 도 본다.
+  { path: /\.(?:py|sh|bash|zsh|js|mjs|cjs)$|^(?:scripts|githooks|modules|extensions|export-only-skills|\.claude)\/.+\.ts$/, tests: ["scripts/repo-checks/runtime-policy.spec.ts"] },
+  // 스킬과 구성 요소의 README, CHANGELOG, 버전, 변경 이력 조각의 형식을 모두 훑는 검사.
+  {
+    path: /^(?:skills|export-only-skills|extensions)\/[^/]+\/(?:SKILL\.md|CHANGELOG\.md|(?:[^/]+\/)?README\.md|changes\/.+)$/,
+    tests: ["scripts/release/check-skill-docs.spec.ts"],
+  },
+  // 스킬 폴더 목록과 매니페스트를 대조하는 검사. 스킬을 더하거나 지우면 깨질 수 있다.
+  { path: /^(?:skills|export-only-skills)\/[^/]+\/SKILL\.md$/, tests: ["scripts/repo-checks/plugin-manifest.spec.ts"] },
   { path: /^skills\/orch\/scripts\/core\/.+\.ts$/, tests: ["skills/orch/tests/structure/core-boundary.spec.ts"] },
   // scripts/ 폴더 전체를 훑는 검사. 어느 파일이 바뀌어도 깨질 수 있다.
   {
@@ -145,6 +154,8 @@ const DOC_FILE = /\.md$/
 // 설치돼 다른 저장소에서 도는 코드가 든 폴더
 const SHIPPED_DIRS = /^(?:skills|export-only-skills|extensions|modules)\//
 const HAS_EXT = /\.[A-Za-z0-9]+$/
+// 모듈을 새로 불러오려고 붙인 쿼리. `./register.js?test=` 는 ./register.js 를 쓴다
+const MODULE_QUERY = /(\.(?:ts|mts|js|mjs|cjs))\?.*$/
 
 export type Ref = { text: string; kind: "literal" | "joined" | "prefix" }
 
@@ -372,7 +383,7 @@ export function buildGraph(code: string[], read: (file: string) => string, known
     // 배포하는 제품 모듈이 루트 기준으로 적은 문서 이름은 그 모듈이 도는 저장소의 파일이다.
     const foreignDocs = !loose && SHIPPED_DIRS.test(file)
     for (const ref of extractRefs(read(file))) {
-      const text = ref.text
+      const text = ref.text.replace(MODULE_QUERY, "$1")
       if (!text || text.length > 300 || text.startsWith("/") || text.includes("://") || text.includes("\n") || onlyDots(text)) continue
       if (ref.kind === "literal" && !text.includes("/") && !HAS_EXT.test(text)) continue
       const fromHere = posix.normalize(posix.join(here, text))
@@ -492,14 +503,14 @@ export function select(input: SelectInput): Selection {
     if (!all.some((file) => check.path.test(file))) continue
     for (const test of check.tests) if (available.has(test)) direct.add(test)
   }
-  const fallback = (reason: string): Selection => ({
+  const fallback = (reason: string, pluginTests: boolean): Selection => ({
     full: true,
     reason,
     changed: all.length,
     tests,
     directTests: [...direct].sort(),
     tsc: true,
-    plugin,
+    plugin: pluginTests,
   })
   try {
     const code = known.filter((file) => CODE_FILE.test(file))
@@ -513,12 +524,12 @@ export function select(input: SelectInput): Selection {
         for (const user of users) if (available.has(user)) direct.add(user)
       }
     }
-    if (runtime.length) return fallback(`실행 설정이 바뀌었다(${runtime.join(", ")})`)
-    const picked = new Set([...reach(graph, all, available), ...direct])
     const hooks = plugin || all.some((file) => HOOKS_JSON.test(file)) || reach(graph, all, new Set(hookModules(known, read))).length > 0
+    if (runtime.length) return fallback(`실행 설정이 바뀌었다(${runtime.join(", ")})`, hooks)
+    const picked = new Set([...reach(graph, all, available), ...direct])
     return { full: false, changed: all.length, tests: [...picked].sort(), directTests: [...direct].sort(), tsc, plugin: hooks }
   } catch (error) {
-    return fallback(`영향 계산이 실패했다(${(error as Error).message})`)
+    return fallback(`영향 계산이 실패했다(${(error as Error).message})`, plugin)
   }
 }
 

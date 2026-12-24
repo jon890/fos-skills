@@ -154,11 +154,12 @@ export function remoteScript(argv: string[], nonce: string, opts: ScriptOptions)
       '  t="$c.tmp.$$"',
       '  rm -rf "$t"',
       `  mkdir -p "$t" && cp package.json package-lock.json "$t"/ && (cd "$t" && npm ci --ignore-scripts --no-audit --no-fund >&2) && mkdir -p "$t/node_modules" || { rm -rf "$t"; echo "heavy-slot: 원격 의존성 설치가 실패했다" >&2; exit ${SETUP_FAILED}; }`,
-      // mkdir 은 원자적이라 동시에 처음 설치한 둘 가운데 하나만 캐시를 채운다. 진 쪽은 자기 설치를 버린다
-      '  mkdir -p "$(dirname "$c")" && mkdir "$c" 2>/dev/null && mv "$t/node_modules" "$c/node_modules"',
+      // rename 은 원자적이고 비지 않은 폴더를 덮지 않아, 동시에 처음 설치한 둘 가운데 하나만 캐시를 채운다. 진 쪽은 자기 설치를 버린다.
+      // node_modules 없이 남은 캐시 폴더(채우기 직전에 끊김)도 다시 채운다. mv 는 이미 있는 폴더의 안으로 옮겨 쓰지 않는다
+      '  mkdir -p "$c" && node -e "fs.renameSync(process.argv[1], process.argv[2])" "$t/node_modules" "$c/node_modules" 2>/dev/null',
       '  rm -rf "$t"',
       "fi",
-      `[ -d "$c/node_modules" ] || exit ${SETUP_FAILED}`,
+      `[ -d "$c/node_modules" ] || ${fail("원격 의존성 캐시를 채우지 못했다")}`,
       `ln -s "$c/node_modules" node_modules || exit ${SETUP_FAILED}`,
     )
   }

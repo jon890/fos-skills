@@ -53,7 +53,7 @@ import { describeWaiter, earlierWaiter, type WaitCause } from "./launch-turn.ts"
 import { growIntervalSec, launchCpu, workerMax } from "./machine-config.ts"
 import { readMemory } from "./memory.ts"
 import { allWorkers, LookupError, rowHandles, type WorkerRow } from "../cleanup/ownership.ts"
-import { identity } from "../process.ts"
+import { identity, sameIdentity } from "../process.ts"
 import { acquireQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
 import { isLive } from "../worker/worker-state.ts"
 import { terminalFacts } from "../coordinator/main-coordinator.ts"
@@ -362,7 +362,7 @@ export async function reserveWorker(
         continue
       }
       const visible = (start.dispatch !== null && listed.has(start.dispatch)) || (start.terminal && terminals.has(start.terminal))
-      const running = typeof start.identity === "string" && identity(start.pid) === start.identity
+      const running = typeof start.identity === "string" && sameIdentity(start.identity, identity(start.pid))
       let pendingStart = running || now - Math.max(start.startedAt ?? 0, start.at) < WORKER_START_MS
       if (!visible && start.terminal) {
         terminalList ??= (deps.terminals ?? terminalFacts)(3_000)

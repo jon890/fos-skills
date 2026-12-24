@@ -35,7 +35,7 @@ export function activeProfile(dataDir: string): string | null {
   const index = readJson(join(dataDir, "orca-profile-index.json")) as { activeProfileId?: unknown } | null
   if (typeof index?.activeProfileId === "string" && index.activeProfileId) return index.activeProfileId
   try {
-    const dirs = readdirSync(join(dataDir, "profiles")).filter((name) => statSync(join(dataDir, "profiles", name)).isDirectory())
+    const dirs = readdirSync(join(dataDir, "profiles")).filter((name) => statSync(join(dataDir, "profiles", name), { throwIfNoEntry: false })?.isDirectory())
     return dirs.length === 1 ? dirs[0] : null
   } catch {
     return null
