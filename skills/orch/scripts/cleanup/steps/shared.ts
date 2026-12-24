@@ -167,5 +167,5 @@ export type Sweep = {
   report: Report
   owners: Owners
   marks: Map<string, string> | null
-  overlaps: VerifyOverlaps | null
+  overlaps?: VerifyOverlaps | null
 }

@@ -262,7 +262,7 @@
 //     `정리` 줄 다음에 `FINISH-MISSING #<PR> <브랜치>: …` 한 줄을 낸다. 치우기는 그대로 한다. 상주 루프가 이 줄을 알림 파일에 옮긴다.
 //     `gh pr merge` 로 바로 머지해 배포 확인, 업무 완료, 보드 done 이 빠진 PR 을 코디네이터가 알게 하려는 것이다.
 //     worker 터미널과 dispatch 는 여기서 닫고 반납하므로, 마무리를 뒤늦게 돌려도 정리는 다시 할 일이 없다
-import type { Args, Json, Log, Pr, Report, Sweep, Terminal } from "./shared.ts"
+import type { Args, Json, Log, Pr, Report, Sweep, Terminal, VerifyOverlaps } from "./shared.ts"
 import { BY_NO_PR, BY_PR, RUN_TIMEOUT_SEC, dirty, git, keepMarkReason, lockedWorktrees, readText, resourceOf, run, truthy, under, worktrees } from "./shared.ts"
 import { HolderLookupError, REAL_HOST, describe, holderPids, holdersOf, onlyIdleShells, sessionEndHooks, stopHolders, waitFree } from "./processes.ts"
 import { unsaved } from "../remove-worktree.ts"
@@ -526,9 +526,15 @@ function legacyVerify(repo: string, path: string, mine: WorkerRow[]): boolean {
   return basename(path).startsWith("verify-") && under(realPath(path), realPath(repo)) && mine.length === 0 && launchesAt(repo, path).length === 0
 }
 
-// 워크트리가 사라진 검증 워크트리 기록을 지운다(머리 주석의 「기록한 검증 워크트리」)
+// HEAD 가 겹친 검증 워크트리를 찾고 --apply 면 생성 기록에 적는다. 워크트리 목록을 읽지 못하면 null 이다
+function verifyOverlaps(repo: string, args: Args): VerifyOverlaps | null {
+  const listed = verifyRecords(repo).length ? listedWorktrees(repo) : []
+  return listed && noteOverlaps(repo, listed, args.apply)
+}
+
+// 워크트리가 사라진 검증 워크트리 기록을 지운다. 겹친 사실을 적지 못하면 다음 정리가 알 수 있게 남긴다(머리 주석의 「기록한 검증 워크트리」)
 function dropVanishedVerify(repo: string, args: Args, log: Log): void {
-  if (args.guardWorktrees?.get(repo)) return
+  if (args.guardWorktrees?.get(repo) || !verifyOverlaps(repo, args)?.saved) return
   const live = new Set(worktrees(repo).map(([path]) => realPath(path)))
   for (const record of verifyRecords(repo)) {
     if (live.has(record.path) || existsSync(record.path)) continue
@@ -1071,11 +1077,10 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
 }
 
 export async function cleanupWorktrees(ctx: StepContext, state: StepState): Promise<StepResult> {
-  const { repo, args, workers, terminals, log } = ctx
   // 검증 워크트리를 하나라도 지우기 전에 겹친 것을 적는다. 지운 뒤에는 겹쳤다는 것을 알 수 없다
-  const verifyListed = verifyRecords(repo).length ? listedWorktrees(repo) : []
-  const overlaps = verifyListed && noteOverlaps(repo, verifyListed, args.apply)
-  const s: Sweep = { repo, args, workers, log, ...state, marks: lockedWorktrees(repo), overlaps }
+  state.overlaps = verifyOverlaps(ctx.repo, ctx.args)
+  const { repo, args, workers, terminals, log } = ctx
+  const s: Sweep = { repo, args, workers, log, ...state, marks: lockedWorktrees(repo) }
   for (const [path, branch] of state.listed) {
     try {
       await sweepWorktree(s, path, branch, terminals)
@@ -1086,7 +1091,7 @@ export async function cleanupWorktrees(ctx: StepContext, state: StepState): Prom
       s.report.skipped.push({ path, reason: e.message })
     }
   }
-  if (overlaps?.saved) dropVanishedVerify(repo, args, log)
+  dropVanishedVerify(repo, args, log)
   await sweepResidue(s, terminals)
   const remaining = new Set(worktrees(repo).map(([, branch]) => branch))
   remaining.add(git(repo, "branch", "--show-current").out)
