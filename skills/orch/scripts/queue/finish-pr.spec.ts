@@ -1936,34 +1936,43 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     ...extra,
   })
 
-  // 루프가 다른 Run 에 묶여 보드 줄이 working 으로 남은 리뷰 worker 다. Orca 의 dispatch 상태는 따로 정한다
-  const staleReview = (c: Ctx, dispatches: Record<string, string> | undefined) => {
+  // 루프가 다른 Run 에 묶여 보드 줄이 working 으로 남은 worker 다. Orca 의 dispatch 상태는 따로 정한다
+  const staleWorker = (c: Ctx, dispatches: Record<string, string> | undefined, role = "follow") => {
     if (dispatches) c.state.orca = { dispatches }
-    return board(c, [unjudged({ workers: [workerRow("review", { dispatch: "ctx_review", worktree: "wr", branch: "feat/r", pr: 77 })] })])
+    return board(c, [unjudged({ workers: [workerRow(role, { dispatch: "ctx_other", worktree: "wr", branch: "feat/r", pr: 77 })] })])
   }
 
-  test("판정하지 못한 PR 이어도 다른 Run 의 끝난 리뷰 worker 줄이 working 으로 남았을 뿐이면 닫는다", async (t) => {
-    for (const status of ["completed", "failed", "canceled"]) {
+  test("판정하지 못한 PR 이어도 작업 중인 리뷰와 검증 worker 는 세지 않고 닫는다", async (t) => {
+    for (const role of ["review", "verify"]) {
       const c = setup(t)
-      const bin = staleReview(c, { ctx_review: status })
-      const r = await c.finish([...bin])
-      assert.equal(r.code, 0, `${status}: ${both(r)}`)
-      assert.equal(starting(c.calls(), "board set m done").length, 1, `${status}: ${c.calls().join("\n")}`)
-      has(starting(c.calls(), "orca ").join("\n"), "worker-show --dispatch ctx_review")
+      const r = await c.finish([...staleWorker(c, { ctx_other: "running" }, role)])
+      assert.equal(r.code, 0, `${role}: ${both(r)}`)
+      assert.equal(starting(c.calls(), "board set m done").length, 1, `${role}: ${c.calls().join("\n")}`)
     }
   })
 
-  test("판정하지 못한 PR 이면 살아 있는 worker 줄이나 조회에 실패한 줄이 있을 때 닫지 않는다", async (t) => {
+  test("판정하지 못한 PR 이어도 다른 Run 의 끝난 후속 worker 줄이 working 으로 남았을 뿐이면 닫는다", async (t) => {
+    for (const status of ["completed", "failed", "canceled"]) {
+      const c = setup(t)
+      const bin = staleWorker(c, { ctx_other: status })
+      const r = await c.finish([...bin])
+      assert.equal(r.code, 0, `${status}: ${both(r)}`)
+      assert.equal(starting(c.calls(), "board set m done").length, 1, `${status}: ${c.calls().join("\n")}`)
+      has(starting(c.calls(), "orca ").join("\n"), "worker-show --dispatch ctx_other")
+    }
+  })
+
+  test("판정하지 못한 PR 이면 살아 있는 후속 worker 줄이나 조회에 실패한 줄이 있을 때 닫지 않는다", async (t) => {
     const cases: [string, Record<string, string> | undefined][] = [
-      ["살아 있는 worker", { ctx_review: "running" }],
+      ["살아 있는 worker", { ctx_other: "running" }],
       ["조회 실패", undefined],
-      ["빈 상태", { ctx_review: "" }],
-      ["알 수 없는 상태", { ctx_review: "unknown" }],
-      ["abandoned", { ctx_review: "abandoned" }],
+      ["빈 상태", { ctx_other: "" }],
+      ["알 수 없는 상태", { ctx_other: "unknown" }],
+      ["abandoned", { ctx_other: "abandoned" }],
     ]
     for (const [name, dispatches] of cases) {
       const c = setup(t)
-      const bin = staleReview(c, dispatches)
+      const bin = staleWorker(c, dispatches)
       const r = await c.finish([...bin])
       assert.equal(r.code, 0, `${name}: ${both(r)}`)
       assert.equal(starting(c.calls(), "board set m done").length, 0, `${name}: ${c.calls().join("\n")}`)
@@ -2013,7 +2022,8 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
   test("마일스톤 항목은 판정하지 못한 PR 이면 열린 PR, 다른 작업 중 worker, 남은 일 줄이 있을 때 done 으로 바꾸지 않는다", async (t) => {
     const cases: [string, Json][] = [
       ["열린 PR", unjudged({ pr: "77, 78" })],
-      ["작업 중 worker 가", unjudged({ workers: [workerRow("review")] })],
+      ["작업 중 구현 worker 가", unjudged({ workers: [workerRow("impl")] })],
+      ["작업 중 후속 worker 가", unjudged({ workers: [workerRow("follow")] })],
       ["남은 일 줄이", unjudged({ details: [{ text: "1. PR", done: false }, { text: "2. 머지", done: false }, "남은 일: PR #78"] })],
     ]
     for (const [name, item] of cases) {
@@ -3349,6 +3359,19 @@ test("합친 기능 항목의 마무리는 종료를 확인한 worker 의 줄을
     assert.equal(r.code, 0, both(r))
     has(both(r), confirmed ? "보드 a done" : "보드 a doing(합친 항목에 worker 가 작업 중이다)")
     assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, confirmed ? "done" : "doing")
+  }
+})
+
+test("합친 기능 항목의 마무리는 작업 중인 리뷰와 검증 worker 를 세지 않고 닫는다", async (t) => {
+  for (const role of ["review", "verify"]) {
+    const c = setup(t)
+    const file = join(c.tmp, "board.json")
+    const item = closingItem("마무리, PR 줄 있음")
+    const live = { role, worktree: "live", branch: "live", dispatch: "d_live", pr: 77, status: "working", at: "2026-12-24" }
+    writeFileSync(file, JSON.stringify({ items: [{ ...item, absorbed: ["b"], workers: [...(item.workers as Json[]), live] }] }))
+    const r = await c.finish(["--complete", "--board", file])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done", `${role}: ${both(r)}`)
   }
 })
 

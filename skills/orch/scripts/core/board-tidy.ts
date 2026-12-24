@@ -19,9 +19,11 @@ export type TidyFacts = {
   shared: string | null
   // 열린 [wait] 단계와 그 조건에 적힌 낱말. first 는 첫 열린 단계인지다
   waits: { first: boolean; words: string[] }[]
-  // 작업 중인 worker 줄이 있다(줄이 없는 옛 항목은 워크트리가 남아 있다)
+  // 작업 중인 worker 줄이 있다(줄이 없는 옛 항목은 워크트리가 남아 있다). 역할을 가리지 않고 합치기를 막는다
   working: boolean
-  // 작업 중이거나, 항목의 워크트리나 브랜치 워크트리가 남아 있다
+  // 위와 같지만 구현과 후속 worker 만 센다. 닫기를 붙잡는다(lib/pr/last-pr.ts 의 holdsClose)
+  holding: boolean
+  // holding 이거나, 항목의 워크트리나 브랜치 워크트리가 남아 있다
   alive: boolean
   // 닫지 못하게 하는 남은 일(lib/board/board-ops.ts 의 leftWork). 답이 끝난 요청을 기다리던 단계는 뺀다
   left: string | null
@@ -114,7 +116,7 @@ function closeReason(facts: TidyFacts): { close: string } | { notice: string } |
   const { item, request } = facts
   const answered = request?.side === "from" && request.closed === true
   if (!answered && (facts.steps.length === 0 || openSteps(facts).length > 0 || facts.alive || facts.held || (request && !request.closed))) return null
-  if (facts.working || facts.prs.length > 0) return null
+  if (facts.holding || facts.prs.length > 0) return null
   const left = facts.held ?? facts.left
   if (left) return { notice: `${item.id}: ${answered ? "보낸 요청은 끝났지만" : "단계를 모두 끝냈지만"} 닫지 않았다. ${left}` }
   return { close: answered ? "보낸 요청의 답이 끝났다" : "단계를 모두 끝냈다" }

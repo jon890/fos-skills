@@ -71,7 +71,7 @@
 //     판정하지 못하면 중간 PR 로 본다. 업무를 일찍 완료하는 것이 늦게 완료하는 것보다 되돌리기 어렵다.
 //     단 보드 항목은 판정하지 못했어도(gh 조회 실패는 제외) lib/pr/last-pr.ts 의 closeUnjudged 조건을 모두 만족하면 마지막 PR 로 닫는다.
 //     board-sync.ts 와 같은 조건이다. 업무 번호 규칙이 없는 저장소의 PR 하나짜리 일이 머지 뒤에도 doing 으로 남지 않게 한다.
-//     tellMerged 가 종료를 확인한 dispatch 의 구현·후속 줄만 작업 중으로 세지 않는다(그 줄의 pr 이 비었거나 이 PR 이다).
+//     작업 중인 구현·후속 worker 만 센다. 그 가운데 tellMerged 가 종료를 확인한 dispatch 의 줄은 뺀다(그 줄의 pr 이 비었거나 이 PR 이다).
 //     옛 단계 항목의 어느 단계도(끝난 단계 포함) PR 번호를 적지 않았고 표시([auto], [ask], [wait]) 없는 단계 하나만 남았으면 그 단계를 이 PR 의 단계로 본다.
 //     항목을 닫을 때만 그 단계를 끝낸다. 남은 단계가 둘 이상이면 고르지 않고 지금처럼 둔다
 //     연동 요청의 항목은 last_of_task 와 지시서 정리를 항목을 닫을 수 있는지로 정하되, 마지막 PR 이 아니라고 판정했으면 거짓이다.
@@ -190,7 +190,7 @@ import { conflictSpecFiles } from "../lib/pr/conflicts.ts"
 import { deployVerdict, parseRuns } from "../core/deploy.ts"
 import { boardSettings, eventKinds, prStages, stagesOf } from "../lib/board/milestones.ts"
 import type { StageKind, Stages } from "../lib/board/milestones.ts"
-import { closeUnjudged, dispatchFinished, hasActiveWorker, judgeLastPr, numberPattern, specFiles } from "../lib/pr/last-pr.ts"
+import { closeUnjudged, dispatchFinished, hasActiveWorker, holdsClose, judgeLastPr, numberPattern, specFiles } from "../lib/pr/last-pr.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
 import { eventTimeoutSec, fire, handlerFile } from "../lib/coordinator/events.ts"
 import { renderHelp } from "../lib/help/format.ts"
@@ -871,9 +871,10 @@ function otherPrs(repo: string, row: Record<string, unknown>, pr: string): strin
   return [...prNumbers(row.pr)].filter((other) => other !== pr && !known.has(other) && prState(repo, other) !== "CLOSED")
 }
 
+// 닫기는 구현·후속 worker 만 붙잡는다(lib/pr/last-pr.ts 의 holdsClose). 작업 중인 리뷰와 검증은 세지 않는다.
 // 마무리가 종료를 실제로 확인한 dispatch(own.ended, tellMerged 의 결과)의 구현·후속 줄만 작업 중으로 세지 않는다. 그 줄의 pr 이 비었거나 이 PR 이어야 한다.
 // 보드 줄은 루프가 worker_done 을 반영해야 done 이 되는데, 루프가 다른 Run 에 묶여 있으면 끝난 worker 의 줄이 working 으로 남는다.
-// 알리지 못했거나 종료 대기 시간이 지났거나 --run 이 없으면 확인하지 못한 것이라 모든 줄을 작업 중으로 센다
+// 알리지 못했거나 종료 대기 시간이 지났거나 --run 이 없으면 확인하지 못한 것이라 작업 중인 구현·후속 줄을 모두 센다
 const endedRow =
   (args: Args, own: Own) =>
   (w: ReturnType<typeof boardWorkerRows>[number]): boolean =>
@@ -889,7 +890,7 @@ function absorbedLeft(args: Args, repo: string, row: Record<string, unknown> & {
   return leftWork(row, {
     closing,
     prs: managed ? otherPrs(repo, row, args.pr) : [...prNumbers(row.pr)].filter((pr) => pr !== args.pr && !reflected.has(pr)),
-    working: boardWorkerRows(row).some((w) => w.status === "working" && !endedRow(args, own)(w)),
+    working: boardWorkerRows(row).some((w) => w.status === "working" && holdsClose(w) && !endedRow(args, own)(w)),
   })
 }
 
@@ -902,7 +903,7 @@ function closeUnjudgedItem(args: Args, verdict: Verdict, row: Record<string, unk
     {
       rulesUnreadable: false,
       openPrs: remaining.length,
-      activeWorker: hasActiveWorker(boardWorkerRows(row), mine),
+      activeWorker: hasActiveWorker(boardWorkerRows(row).filter(holdsClose), mine),
       remainingNote: details.some((d) => detailText(d).startsWith(NOTE)),
       reachedDone,
       allStepsDone,

@@ -12,6 +12,7 @@ const facts = (item: TidyFacts["item"]): TidyFacts => ({
   shared: null,
   waits: [],
   working: false,
+  holding: false,
   alive: false,
   left: null,
   loose: null,

@@ -205,6 +205,19 @@ for (const [name, change] of [
   })
 }
 
+for (const role of ["review", "verify"]) {
+  test(`작업 중인 ${role} worker 만 있으면 단계를 모두 끝낸 항목은 닫고, 같은 PR 의 두 항목은 합치지 않는다`, async () => {
+    states["5"] = "OPEN"
+    liveWorktree()
+    const workers = [worker(role, "wt", "d1", { branch: "wt", pr: 5 })]
+    save({ id: "z", title: "일", status: "wait", details: [step("1. 확인", true)], workers }, onPr("a"), onPr("b", { workers }))
+    const text = await tidy()
+    assert.equal(byId("z")!.status, "done", text)
+    assert.ok(byId("a") && byId("b"))
+    assert.match(text, /합치지 않았다: worker 가 작업 중이다/)
+  })
+}
+
 test("머지하지 않고 닫힌 PR 과 조회하지 못한 PR 의 항목은 바꾸지 않고 알린다", async () => {
   states["5"] = "CLOSED"
   save(onPr("a"), onPr("b"), onPr("c", { pr: 6, details: [step("1. PR #6 머지", false)] }), onPr("d", { pr: 6, details: [step("1. PR #6 머지", false)] }))

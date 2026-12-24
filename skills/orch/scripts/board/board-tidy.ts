@@ -49,10 +49,11 @@ import { readRequestStrict, unstartedSeed } from "../lib/coordinator/requests.ts
 import { activeHandoff } from "../lib/distribution/handoff-records.ts"
 import { boardHelp } from "../lib/help/board.ts"
 import { unattended } from "../lib/machine/machine-config.ts"
+import { holdsClose } from "../lib/pr/last-pr.ts"
 import { nightDate } from "../lib/records/night-log.ts"
 import { isReviewItem, reviewOriginsByItem } from "../lib/review/review.ts"
 import { main as followMain } from "./board-follow.ts"
-import { activityRepo, itemActivity, prSnapshot, type PrSnapshot } from "./board-activity.ts"
+import { activityRepo, itemActivity, prSnapshot, workerActivity, type PrSnapshot } from "./board-activity.ts"
 import { main as syncMain } from "./board-sync.ts"
 
 const USAGE = "사용법: orch board tidy [propose <파일> | pick <번호,...|none> | undo] [--repo <폴더>] [--board <파일>] [--run <Run>] [--not-main <이유>]"
@@ -206,6 +207,7 @@ function lookAt(repo: string, file: string, snapshots: Map<string, PrSnapshot>):
     const request = requestOf(repo, item)
     const prs = linked.map(({ pr, state }) => ({ pr, state: state as PrState }))
     const link = linkOf(item, steps, prs)
+    const closing = workerActivity(activity, item, { counts: holdsClose })
     return {
       item,
       steps,
@@ -215,7 +217,8 @@ function lookAt(repo: string, file: string, snapshots: Map<string, PrSnapshot>):
       shared: link && link !== "unclear" ? (steps.find((step) => !step.done && ![link.merge, link.prStep].includes(step.number) && mergePrSteps([step], link.pr).length > 0)?.text ?? null) : null,
       waits: waitsOf(steps),
       working: worker.listed,
-      alive: worker.alive || worker.folder,
+      holding: closing.listed,
+      alive: closing.alive || closing.folder,
       left: leftWork(item, { closing: request?.closed ? request.own : [] }),
       loose: leftWork(item, { closing: steps.map((step) => step.number), prs: [] }),
       held: held(item),
