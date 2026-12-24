@@ -129,6 +129,10 @@ export function launchRecordedAt(repo: string, dispatch: string): string | null 
   return at === undefined ? null : new Date(at).toISOString()
 }
 
+// 보고가 적은 번호의 PR 이 이 저장소에 없다. 다시 물어도 그 보고만 실패한다
+class PrGone extends Error {}
+const PR_GONE = /Could not resolve to a PullRequest/
+
 export async function watchCompletions(repo: string, run: string, base: string, completed?: Json[]): Promise<void> {
   const file = stateFile(repo, "done-seen", `${runKey(run)}.json`)
   const before = file.read((path) => (existsSync(path) ? parseDoneSeen(JSON.parse(readFileSync(path, "utf8"))) : null))
@@ -211,7 +215,14 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     return { data, verified: { status: "ready", ...ready } }
   }
 
-  for (const message of classified) {
+  const failures: string[] = []
+  // 100행 밖으로 밀린 보고를 last 로 찾으므로, 실패한 보고가 있으면 last 를 그 뒤로 옮기지 않는다
+  const passed = (message: Json) => {
+    seen.ids.push(String(message.id))
+    if (!failures.length && time(message) > seen.last) seen.last = time(message)
+    save()
+  }
+  const watchOne = async (message: Json) => {
     const [task, dispatchValue] = context(message)
     const dispatch = String(dispatchValue ?? "")
     const id = String(message.id)
@@ -219,10 +230,8 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     let verified = message.completionVerification as Json | undefined
     const shown = !launch && dispatch && verified?.status === "suspicious" ? orcaJson<Json>(["orchestration", "worker-show", "--dispatch", dispatch]) : null
     if (shown && foreignDispatch(repo, run, dispatch, shown)) {
-      seen.ids.push(id)
-      if (time(message) > seen.last) seen.last = time(message)
-      save()
-      continue
+      passed(message)
+      return
     }
     if (launch?.completion !== "none" && (verified?.status === "ready" || verified?.status === "suspicious")) {
       let pr: Json | null = null
@@ -235,12 +244,10 @@ export async function watchCompletions(repo: string, run: string, base: string, 
         // 이 저장소가 띄우지 않은 dispatch(기록 없음)의 PR 번호는 다른 저장소의 것일 수 있다. 여러 저장소의 루프가 한 Run 에 있으면
         // 남의 PR 번호로 조회가 실패하므로, 그 dispatch 는 건너뛰고 띄운 저장소의 루프가 맡는다
         if (!got.ok && !launch) {
-          seen.ids.push(id)
-          if (time(message) > seen.last) seen.last = time(message)
-          save()
-          continue
+          passed(message)
+          return
         }
-        if (!got.ok) throw new Error(got.error)
+        if (!got.ok) throw PR_GONE.test(got.error) ? new PrGone(got.error) : new Error(got.error)
         v = got.data
       }
       if (v) {
@@ -322,8 +329,17 @@ export async function watchCompletions(repo: string, run: string, base: string, 
         seen.suspects.push(dispatch)
       }
     }
-    seen.ids.push(id)
-    if (time(message) > seen.last) seen.last = time(message)
-    save()
+    passed(message)
   }
+
+  // 보고의 PR 이 없어 실패하면 뒤 보고는 이어서 본다. 실패한 보고는 seen 에 넣지 않아 다음 틱이 다시 본다.
+  // 그 밖의 실패(연결 끊김, 한도, 전송 실패)는 뒤 보고도 함께 실패해 잘못 끝낸 것으로 적을 수 있어 여기서 멈춘다
+  for (const message of classified)
+    try {
+      await watchOne(message)
+    } catch (e) {
+      failures.push((e as Error).message)
+      if (!(e instanceof PrGone)) break
+    }
+  if (failures.length) throw new Error([...new Set(failures)].join("; "))
 }

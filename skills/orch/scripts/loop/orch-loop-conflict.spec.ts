@@ -11,7 +11,7 @@ import { loopStatus } from "../lib/coordinator/loop.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
 import { prsState, withMemorySpec, writeMemorySpec } from "../../tests/fixtures/github-spec.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
-import { REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
+import { POLICY, REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts"
 import { conflictGit } from "../../tests/helpers/conflict-git.ts"
@@ -22,6 +22,8 @@ import { main as notifyConflicts } from "../queue/notify-conflicts.ts"
 import type { TickRunner } from "./lifecycle.ts"
 import type { RunResult, Runner } from "../lib/proc.ts"
 import { withoutFollowUpTurn } from "../core/follow-up-turn.ts"
+import { withLocker } from "../lib/flock.ts"
+import { memoryLock } from "../../tests/helpers/heavy-slot-world.ts"
 import { CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
 import { noticeHead } from "../../tests/helpers/notice-head.ts"
 
@@ -398,6 +400,35 @@ describe("이어 쓰지 못함", () => {
     assert.deepEqual(events(), [])
     assert.deepEqual(hookInputs(), [])
     assert.deepEqual(record(), {})
+  })
+
+  test("담당 범위를 읽지 못한 PR 이 있어도 뒤 PR 의 충돌은 worker 에게 알린다", async () => {
+    const odd = branch("odd", { "a.txt": "1\nodd\n3\n" })
+    const feat = setupConflict("running")
+    prs([6, "odd", odd.head], [7, "feat", git(repo, "rev-parse", "origin/feat")])
+    write(orchFile("peer-boundary.json"), JSON.stringify(REPO_CONFIG))
+    const policy = join(tmp, "machine-policy.json")
+    write(policy, JSON.stringify({ ...POLICY, self: { id: "local", name: "local-mac" } }))
+    env.ORCH_MULTI_MAC_POLICY = policy
+    write(orchFile("state", "launched-workers", "d1.json"), JSON.stringify({ dispatch: "d1", worktree: feat, branch: "feat", agent: "claude", model: "claude-opus-5-5", effort: "medium" }))
+    // odd 는 이 인스턴스가 띄운 기록이 없어 연결된 이슈로 담당을 확인하는데, 그 이슈가 지워졌다
+    write(orchFile("board.json"), JSON.stringify({ items: [{ id: "x", status: "doing", branch: "odd", issue: "https://github.com/o/r/issues/15" }] }))
+    const memory = JSON.parse(readFileSync(env.GITHUB_MEMORY!, "utf8")) as Json
+    writeMemorySpec(env.GITHUB_MEMORY!, { ...memory, failures: { "issues.comments": Array(9).fill({ kind: "exit", code: 1, stderr: "HTTP 410: This issue was deleted" }) } })
+    // 정책에 self 가 있으면 인계 단계가 파일 잠금을 잡는다. 테스트는 프로세스를 띄우지 않으므로 이 프로세스의 잠금으로 바꾼다
+    await withLocker(memoryLock().lock, once)
+    assert.equal(sends().length, 1)
+    assert.ok(conflictErrors().some((e) => String(e.text).includes("#6 ")))
+  })
+
+  test("담당 설정이 깨졌으면 충돌한 PR 이 늘어도 오류를 다시 알리지 않는다", async () => {
+    const odd = branch("odd", { "a.txt": "1\nodd\n3\n" })
+    setupConflict("running")
+    write(orchFile("peer-boundary.json"), "{")
+    await once()
+    prs([6, "odd", odd.head], [7, "feat", git(repo, "rev-parse", "origin/feat")])
+    await once()
+    assert.equal(conflictErrors().length, 1)
   })
 
   test("현재 인스턴스에서 띄웠던 PR 은 워크트리가 없어도 충돌을 알린다", async () => {

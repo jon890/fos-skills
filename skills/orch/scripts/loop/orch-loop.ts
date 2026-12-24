@@ -330,7 +330,8 @@ async function tick(config: Context, n: number, kind: TickKind, parent: ParentGu
         collect(state, await step("checkCi", () => checkCi(ctx, state)))
         collect(state, await step("notifyClouds", () => notifyClouds(ctx, state)))
         collect(state, await step("trackCoveredClouds", () => trackCoveredClouds(ctx, state)))
-        if (!ghTickOffline()) collect(state, await step("notifyMerged", () => notifyMerged(ctx, state)))
+        // 연결이 끊긴 틱에도 부른다. 앞 틱의 ci 에서 빠진 PR 을 WAITING 으로 적어 두지 않으면 다음 틱은 그 PR 을 모른다
+        collect(state, await step("notifyMerged", () => notifyMerged(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("requestMissingBotReviews", () => requestMissingBotReviews(ctx, state)))
         collect(state, await step("settleResumeTwins", () => settleResumeTwins(ctx, state)))
         collect(state, await step("checkStalls", () => checkStalls(ctx, state)))

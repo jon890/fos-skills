@@ -5,7 +5,10 @@ import { launchHistory } from "../lib/launch/launch-history.ts"
 import { allLaunches } from "../lib/launch/launched.ts"
 import { readReadinessBoard } from "../lib/pr/merge-readiness.ts"
 import { loadMachinePolicy, loadRepoConfig, repoConfigPath } from "../lib/distribution/multi-mac-policy.ts"
-import { log } from "./steps/shared.ts"
+import { log, oneLine } from "./steps/shared.ts"
+
+// PR 과 상관없이 담당 범위를 정하지 못한 실패다(저장소 설정, 띄우기와 인계 기록, 보드 읽기)
+class ScopeUnread extends Error {}
 
 function localBranches(repo: string): (branch: string) => boolean {
   const config = loadRepoConfig(repoConfigPath(repo))
@@ -37,8 +40,13 @@ function localBranches(repo: string): (branch: string) => boolean {
     if (launches.has(branch)) return true
     if (!self) return false
 
-    board ??= readReadinessBoard(repo)
-    if (!board.ok) throw new Error(board.error)
+    try {
+      board ??= readReadinessBoard(repo)
+    } catch (e) {
+      // 보드 위치를 정하는 설정이 틀렸다
+      throw new ScopeUnread(oneLine(e))
+    }
+    if (!board.ok) throw new ScopeUnread(board.error)
     for (const item of board.value) {
       if (item.branch !== branch) continue
       const issue = parseIssueUrl(item.issue)
@@ -50,13 +58,38 @@ function localBranches(repo: string): (branch: string) => boolean {
   }
 }
 
+// skipPeerPr 이 던진 실패의 이유. PR 과 상관없는 실패에는 번호를 붙이지 않는다. 붙이면 PR 목록이 바뀔 때마다 새 이유로 보고 다시 알린다
+export function unreadReason(pr: number, e: unknown): string {
+  return e instanceof ScopeUnread ? `담당 범위를 읽지 못했다: ${e.message}` : `#${pr} 의 담당 범위를 읽지 못했다: ${oneLine(e)}`
+}
+
+// 이 인스턴스가 맡는 PR 만 고른다. 담당 범위를 읽지 못한 PR 은 unread 로 따로 낸다. 그 PR 하나 때문에 단계 전체를 멈추지 않되,
+// 부르는 쪽은 unread 의 기록을 지우지 않는다. 지우면 다시 읽었을 때 같은 일을 또 한다
+export function ownedPrs<T extends { number: number; branch: string }>(prs: T[], skip: (pr: number, branch: string) => boolean): { owned: T[]; unread: T[]; errors: string[] } {
+  const owned: T[] = []
+  const unread: T[] = []
+  const errors = new Set<string>()
+  for (const pr of prs)
+    try {
+      if (!skip(pr.number, pr.branch)) owned.push(pr)
+    } catch (e) {
+      unread.push(pr)
+      errors.add(unreadReason(pr.number, e))
+    }
+  return { owned, unread, errors: [...errors] }
+}
+
 // CI 감시와 자동 머지, 충돌 단계가 이번 틱의 판정과 로그를 공유한다.
 export function peerPrFilter(repo: string): (pr: number, branch: string) => boolean {
   let isLocal: ReturnType<typeof localBranches> | undefined
   const byBranch = new Map<string, boolean>()
   const logged = new Set<number>()
   return (pr, branch) => {
-    isLocal ??= localBranches(repo)
+    try {
+      isLocal ??= localBranches(repo)
+    } catch (e) {
+      throw new ScopeUnread(oneLine(e))
+    }
     if (!byBranch.has(branch)) byBranch.set(branch, isLocal(branch))
     if (byBranch.get(branch)) return false
     if (!logged.has(pr)) {

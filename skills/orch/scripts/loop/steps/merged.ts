@@ -3,7 +3,7 @@
 //     `PR #<N> 이 MERGED 됐다(머지 커밋 <SHA>). … 머지 뒤 할 일이 없으면 worker_done 을 보내고 끝낸다` 를 보낸다(core/merge-notice.ts). 로그에 `MERGED-NOTIFY #<N> <dispatch> 종료 코드 <n>` 을 쓴다.
 //     머지 알림을 받지 못한 worker 의 dispatch 가 열린 채 남아 정리가 그 워크트리를 「살아 있는 worker」 로 건너뛰었다(2026-11-02 #945, #288).
 //     마무리(finish-pr)가 돈 PR(lib/queue/finish-marks.ts)은 마무리가 같은 알림을 보내므로 보지 않는다. 판정한 PR 은 결과와 함께
-//     state/merged-notified.json 에 적어 다시 보지 않는다. 처음 보내다 실패한 것도 적는다.
+//     state/merged-notified.json 에 적어 다시 보지 않는다. 처음 보내다 실패한 것도 적는다. 머지 없이 닫혔다가 다시 열린 PR 의 기록은 지워 다시 본다.
 //     worker 가 한도 화면이나 선택 창에 있어 보내지 않았으면(종료 코드 6) `WAITING` 으로 적고, 보내거나 dispatch 가 끝날 때까지 틱마다 다시 본다. 다시 보내다 전송 오류(5)나 시간 초과(124)가 나도 `WAITING` 을 둔다.
 //     닫힌 PR 은 다음 틱의 ci 에 없으므로, PR 이나 worker 목록을 읽지 못했거나 워크트리 목록이 비었으면(git 이 실패한 것일 수 있다) `WAITING` 으로 적어 다음 틱에 다시 보고
 //     errors 의 merged@<주 Run> 에 이유를 둔다(errors.ts 머리 주석의 「오류 줄 억제」)
@@ -33,6 +33,11 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
   const file = stateFile(ctx.repo, "merged-notified.json")
   const seen = parseMergedNotified(jsonOf(file))
   const waits = (n: string) => String(seen[n] ?? "").startsWith(WAITING)
+  // 다시 열린 PR 은 닫혔을 때의 판정을 지운다. 남겨 두면 뒤에 머지돼도 이미 본 PR 로 건너뛴다.
+  // 머지된 PR 은 다시 열 수 없으므로, 열린 목록에 보여도 묵은 목록이다. 그 기록을 지우면 머지를 두 번 알린다
+  const reopened = [...open].filter((n) => Object.hasOwn(seen, n) && !waits(n) && !String(seen[n]).startsWith("MERGED"))
+  for (const n of reopened) delete seen[n]
+  if (reopened.length > 0) saveText(file, `${JSON.stringify(seen)}\n`)
   const gone = [...new Set([...Object.keys(previous), ...Object.keys(seen).filter(waits)])].filter((n) => !open.has(n) && !finishStarted(ctx.repo, n))
   if (gone.length === 0 || !lookup.runs.some((entry) => entry.run)) return null
   const errors: string[] = []

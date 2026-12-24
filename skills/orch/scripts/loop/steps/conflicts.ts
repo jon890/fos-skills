@@ -28,6 +28,7 @@ import { defaultBase } from "../../lib/git.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { branchWorktree, worktreePaths } from "../../lib/worker/workers.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
+import { unreadReason } from "../pr-ownership.ts"
 import { reporter } from "./errors.ts"
 import { log, oneLine, ownerOf, primaryRun } from "./shared.ts"
 import type { Lookup, OwnPr } from "./shared.ts"
@@ -53,7 +54,13 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
   const errors = new Set<string>()
   const clouds = cloudOpen(ctx.repo)
   for (const { pr, files } of mine) {
-    if (ctx.skipPeerPr(pr.number, pr.headRefName)) continue
+    try {
+      if (ctx.skipPeerPr(pr.number, pr.headRefName)) continue
+    } catch (e) {
+      // 담당 범위를 읽지 못한 PR 만 다음 틱으로 미루고 뒤 PR 은 이어서 본다
+      errors.add(unreadReason(pr.number, e))
+      continue
+    }
     if (Object.hasOwn(state, notifiedKey(pr.number, pr.headRefOid, files))) continue
     log(`#${pr.number} CONFLICTING ${pr.headRefName}: ${files.join(" ")}`)
     lookup.paths ??= worktreePaths(ctx.repo)
