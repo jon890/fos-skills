@@ -21,7 +21,14 @@ const LINE = "2. [wait: 사건 dev-eval] 평가 끝"
 const refuse: Runner = (argv) => {
   throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
 }
-const answerGit = repoGit(refuse)
+// orca 는 저장소 목록만 답한다. listed 가 null 이면 조회에 실패한다
+let listed: string[] | null = []
+const answerGit = repoGit((argv, opts) => {
+  if (argv[0] !== "orca-fake") return refuse(argv, opts)
+  assert.deepEqual(argv.slice(1, 3), ["repo", "list"])
+  if (listed === null) return { code: 1, stdout: "", stderr: "offline", timedOut: false }
+  return { code: 0, stdout: JSON.stringify({ ok: true, result: { repos: listed.map((path) => ({ path, kind: "git" })) } }), stderr: "", timedOut: false }
+})
 // 가짜 사건 명령의 설정 글. `fake <종류> [종료 코드] [stderr]` 꼴이고 종류는 exit, timeout, overflow 다
 type Fake = number | { code: number; stderr: string } | "timeout" | "overflow"
 const fakeCommand = (fake: Fake) => (typeof fake === "number" ? `fake exit ${fake}` : typeof fake === "object" ? `fake exit ${fake.code} ${fake.stderr}` : `fake ${fake}`)
@@ -46,7 +53,8 @@ function setup(t: TestContext) {
   mkdirSync(join(repo, ".git"))
   const board = join(repo, "board.json")
   const saved = { ...process.env }
-  Object.assign(process.env, { ORCH_DIR: join(repo, ".orch"), ORCH_MACHINE_DIR: join(root, "machine") })
+  Object.assign(process.env, { ORCH_DIR: join(repo, ".orch"), ORCH_MACHINE_DIR: join(root, "machine"), ORCA: "orca-fake" })
+  listed = [repo]
   t.after(() => {
     for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
     Object.assign(process.env, saved)
@@ -201,12 +209,90 @@ test("다른 저장소가 띄운 항목의 줄은 돌리지 않고 이 저장소
   const c = setup(t)
   c.put([c.item({ workers: [{ role: "impl", worktree: "w", dispatch: "other", status: "working" }] })])
   writeFileSync(join(c.repo, ".orch/state/launch-history.jsonl"), JSON.stringify({ dispatch: "mine", at: "2026-11-27T00:00:00Z", worktree: "m" }) + "\n")
+  const other = second(c)
+  launched(other.repo, "other")
   await c.check()
   assert.equal(c.calls(), 0)
   assert.deepEqual(c.sent, [])
   c.put([c.item({ workers: [{ role: "impl", worktree: "m", dispatch: "mine", status: "working" }] })])
   await c.check()
   assert.equal(c.calls(), 1)
+})
+
+// 같은 보드를 쓰는 저장소 하나를 더한다. as 는 그 저장소의 루프처럼 ORCH_DIR 을 바꿔 부른다
+function second(c: ReturnType<typeof setup>) {
+  const repo = join(c.root, "second")
+  mkdirSync(join(repo, ".orch/state"), { recursive: true })
+  mkdirSync(join(repo, ".git"))
+  writeFileSync(join(repo, ".orch/config.json"), JSON.stringify({ finish: { board: c.board }, board: { wait_events: { "dev-eval": { command: c.command(1) } } } }))
+  listed = [c.repo, repo]
+  const ran: string[] = []
+  const check = async () => {
+    const before = process.env.ORCH_DIR
+    process.env.ORCH_DIR = join(repo, ".orch")
+    try {
+      await c.checkWaitEvents(repo, { deadline: null, log: () => {}, group: fakeGroup(ran), notify: (kind, text) => void c.sent.push(`${kind} ${text}`) })
+    } finally {
+      process.env.ORCH_DIR = before
+    }
+  }
+  return { repo, ran, check }
+}
+const launched = (repo: string, ...dispatches: string[]) =>
+  writeFileSync(join(repo, ".orch/state/launch-history.jsonl"), dispatches.map((dispatch) => JSON.stringify({ dispatch, at: "2026-11-27T00:00:00Z", worktree: `/w/${dispatch}` }) + "\n").join(""))
+const rowsOf = (...dispatches: string[]) => ({ workers: dispatches.map((dispatch) => ({ role: "impl", worktree: `w-${dispatch}`, dispatch, status: "done" })) })
+
+test("두 저장소가 띄운 항목의 사건 명령은 보드에서 첫 dispatch 줄을 띄운 저장소만 돌린다", async (t) => {
+  const c = setup(t)
+  const other = second(c)
+  launched(c.repo, "d-first")
+  launched(other.repo, "d-second")
+  for (const [order, here, there] of [
+    [["d-first", "d-second"], 1, 0],
+    [["d-second", "d-first"], 0, 1],
+  ] as const) {
+    c.put([c.item({ workers: [{ role: "impl", worktree: "hand", status: "done" }, ...rowsOf(...order).workers] })])
+    const before = [c.calls(), other.ran.length]
+    await c.check()
+    await other.check()
+    assert.deepEqual([c.calls() - before[0], other.ran.length - before[1]], [here, there], order.join(", "))
+  }
+  assert.deepEqual(c.sent, [])
+})
+
+test("어느 저장소 이력에도 없는 dispatch 의 사건은 돌리지 않고 보드 파일이 든 저장소가 한 번만 알린다", async (t) => {
+  const c = setup(t)
+  const other = second(c)
+  launched(other.repo, "d-second")
+  c.put([c.item(rowsOf("gone", "d-second"))])
+  await other.check()
+  assert.deepEqual(c.sent, [], "보드를 함께 쓰기만 하는 저장소는 알리지 않는다")
+  await c.check()
+  await c.check()
+  await other.check()
+  assert.equal(c.sent.length, 1)
+  assert.match(c.sent[0], /^WAIT-EVENT-ERROR a 2 dev-eval: 확인할 저장소를 모른다/)
+  assert.deepEqual([c.calls(), other.ran.length], [0, 0])
+  assert.equal(c.rows()[0].details[1].done, false)
+})
+
+test("다른 저장소의 띄우기 기록이나 바뀐 기록에 있거나 저장소 목록을 읽지 못하면 모르는 dispatch 로 알리지 않는다", async (t) => {
+  const c = setup(t)
+  const other = second(c)
+  c.put([c.item(rowsOf("linked"))])
+  writeFileSync(join(other.repo, ".orch/state/dispatch-links.jsonl"), JSON.stringify({ at: "2026-11-27T00:00:00Z", before: "old", after: "linked" }) + "\n")
+  await c.check()
+  mkdirSync(join(other.repo, ".orch/state/launched-workers"))
+  writeFileSync(join(other.repo, ".orch/state/launched-workers/recorded.json"), "{}")
+  c.put([c.item(rowsOf("recorded"))])
+  await c.check()
+  listed = null
+  c.put([c.item(rowsOf("gone"))])
+  await c.check()
+  assert.deepEqual(c.sent, [])
+  listed = [c.repo, other.repo]
+  await c.check()
+  assert.equal(c.sent.length, 1)
 })
 
 test("보드가 저장소 밖이고 띄운 저장소도 없으면 확인할 저장소 없음으로 한 번 알린다", async (t) => {
