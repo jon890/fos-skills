@@ -176,5 +176,19 @@ describe("코드 안의 주석 표시", () => {
     assert.deepEqual(reasons(["## 검증", "닫지 않은 백틱 ` 뒤 <!--", record("core"), "-->"].join("\n")), missing)
     assert.deepEqual(reasons(["## 검증", "\\`<!--", record("core"), "`-->"].join("\n")), missing)
     assert.deepEqual(reasons(["## 검증", "```", record("core"), "```"].join("\n")), missing)
+    // GitHub 가 코드로 보지 않는 백틱 뒤의 주석
+    for (const lines of [
+      ["코드 `여러 줄", "코드` 뒤 <!-- `x`"],
+      ["    ```", "<!--", "    ```"],
+      ["- ```", "<!--", "```"],
+      ["  ```", "```", "<!--"],
+      ["<details><summary>`<!--` x</summary>"],
+      ["<div>", "```", "<!--", "```"],
+      ["<pre>", "", "`<!--`"],
+      ['글 <a title="`"> <!-- `'],
+      ["글 <!-- x", "```", "-->", "```", "<!--", "```"],
+      ["<!--", "", "--> `<!--`"],
+    ])
+      assert.deepEqual(reasons(["## 검증", "", ...lines, record("core"), "-->"].join("\n")), missing, lines.join(" / "))
   })
 })

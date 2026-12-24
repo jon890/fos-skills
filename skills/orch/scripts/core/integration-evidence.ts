@@ -59,34 +59,61 @@ export function integrationNeeds(files: readonly string[], rules: readonly Integ
 
 const LINE_END = /\r\n|\n|\r/
 
-// before 와 after 사이의 글이 코드 블록이나 그 줄에서 닫히는 인라인 코드 안인가. 그 안의 `<!--` 는 주석을 열지 않는다
-function insideCode(before: string, after: string): boolean {
-  const lines = before.split(LINE_END)
-  const start = lines.pop() ?? ""
-  if (lineKinds([...lines, "x"]).at(-1) !== "text") return true
-  const rest = after.split(LINE_END, 1)[0]
-  let at = 0
+// 앞에 붙은 줄이 HTML 이면 GitHub 가 그 줄의 백틱을 코드로 보지 않는다. 빈 줄로 끝나지 않는 태그도 있다
+const HTML_LINE = /^\s{0,3}</
+const LONG_HTML = /<(?:pre|script|style|textarea|\?|![^-])/i
+
+// 문단의 첫 줄에서 head 바로 뒤의 글이 그 줄 안에서 닫히는 인라인 코드 안인가. 태그나 역슬래시가 섞여 확실하지 않으면 아니라고 본다
+function insideInlineCode(head: string, tail: string): boolean {
+  if (head.includes("\\")) return false
+  let rest = head
   while (true) {
-    const open = /(?<!\\)`+/.exec(start.slice(at))
-    if (!open) return false
-    const from = at + open.index + open[0].length
+    const open = /`+/.exec(rest)
+    if ((open ? rest.slice(0, open.index) : rest).includes("<") || !open) return false
     const same = new RegExp(`(?<!\`)${open[0]}(?!\`)`)
-    const close = same.exec(start.slice(from))
-    if (!close) return same.test(rest)
-    at = from + close.index + close[0].length
+    const after = rest.slice(open.index + open[0].length)
+    const close = same.exec(after)
+    if (!close) return same.test(tail)
+    rest = after.slice(close.index + close[0].length)
   }
 }
 
-// 코드 블록과 HTML 주석 밖의 줄
+// 코드 블록과 HTML 주석 밖의 줄. 확실한 코드 안의 `<!--` 는 주석을 열지 않는다.
+// 숨은 기록을 인정하지 않도록, 첫 칸에서 여닫는 코드 블록과 문단 첫 줄의 인라인 코드만 코드로 보고 나머지 `<!--` 는 모두 주석으로 지운다
 function plainLines(body: string): string[] {
-  let text = body
-  for (let at = text.indexOf("<!--"); at >= 0; at = text.indexOf("<!--", at + 1)) {
-    if (insideCode(text.slice(0, at), text.slice(at))) continue
-    const close = text.indexOf("-->", at)
-    const end = close < 0 ? text.length : close + 3
-    text = text.slice(0, at) + text.slice(at, end).replace(/[^\r\n]/g, "") + text.slice(end)
-  }
-  return withoutCode(text.split(LINE_END))
+  const lines = body.split(LINE_END)
+  const kinds = lineKinds(lines)
+  let comment = false
+  let trusted = true
+  let html = false
+  const plain = lines.map((line, i) => {
+    const first = i === 0 || lines[i - 1].trim() === ""
+    const text = kinds[i] === "text"
+    if (first) html = false
+    if (text && HTML_LINE.test(line)) html = true
+    if ((text && LONG_HTML.test(line)) || (["open", "close"].includes(kinds[i]) && (comment || html || !/^[`~]/.test(line)))) trusted = false
+    const plainStart = first && !comment
+    let out = ""
+    let at = 0
+    while (true) {
+      if (comment) {
+        const end = line.indexOf("-->", at)
+        if (end < 0) return out
+        comment = false
+        at = end + 3
+      }
+      const start = line.indexOf("<!--", at)
+      if (start < 0) return out + line.slice(at)
+      const next = start + 4
+      if (trusted && (!text || (plainStart && insideInlineCode(line.slice(0, start), line.slice(next))))) out += line.slice(at, next)
+      else {
+        out += line.slice(at, start)
+        comment = true
+      }
+      at = next
+    }
+  })
+  return withoutCode(plain)
 }
 
 // 각 줄이 「검증」 절에 속하는지 표시한다. 같은 제목이 여럿이면 모두 인정한다

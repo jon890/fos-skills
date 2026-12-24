@@ -21,7 +21,8 @@ function field(row: Record<string, unknown>, key: string): string | null {
 const started = (row: Record<string, unknown>) => {
   const text = field(row, "startedAt") ?? ""
   const at = Date.parse(text)
-  return Number.isNaN(at) || text.startsWith("0001-") ? Infinity : at
+  const unstarted = text.startsWith("0001-") && field(row, "status") !== "COMPLETED"
+  return Number.isNaN(at) || unstarted ? Infinity : at
 }
 
 const skipped = (row: Record<string, unknown>) => field(row, "conclusion") === "SKIPPED"

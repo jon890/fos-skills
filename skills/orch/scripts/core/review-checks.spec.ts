@@ -52,4 +52,7 @@ test("영 시각으로 온 대기 중 재실행도 옛 success 보다 늦은 것
   assert.equal(reviewCheckPassed(rollup, "claude-review"), false)
   assert.equal(reviewRunning(rollup, "claude-review"), true)
   assert.equal(reviewCheckPassed([rollup[1], rollup[0]], "claude-review"), false)
+  // 끝난 실행의 영 시각은 뒤에 실패한 실행을 가리지 않는다
+  const failed = run({ status: "COMPLETED", conclusion: "FAILURE", startedAt: "2026-11-24T02:00:00Z" })
+  assert.equal(reviewCheckPassed([failed, { ...rollup[0], startedAt: "0001-01-01T00:00:00Z" }], "claude-review"), false)
 })
