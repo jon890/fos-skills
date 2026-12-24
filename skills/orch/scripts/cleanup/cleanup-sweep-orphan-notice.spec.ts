@@ -10,7 +10,7 @@ import { branches, exists, fx, git, has, inWorld, lacks, runSweep, squashMerge, 
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { orphanItem, sendOrphanNotice } from "../lib/cleanup/orphan-notice.ts"
 import { GRACE_MS, loadEntries, saveEntries } from "../lib/cleanup/orphan-record.ts"
-import { dedicatedFolder } from "./steps/orphan-collect.ts"
+import { dedicatedFolder } from "../lib/cleanup/orphan-repos.ts"
 
 beforeEach(() => {
   orphanGit(fx.git)
@@ -136,9 +136,11 @@ describe("주인 없는 워크트리의 기록과 알림", () => {
     assert.equal(sent.length, 2)
   })
 
-  test("폴더가 지워진 워크트리는 prune 을 먼저 하는 명령을 안내한다", () => {
+  test("폴더가 지워진 워크트리는 다른 등록을 건드리지 않고 그 등록 하나만 지우는 명령을 안내한다", () => {
     const item = orphanItem(fx.repo, join(fx.repo, "no-such-folder"), { verdict: "notify", reasons: ["전용 폴더 밖"], path: join(fx.repo, "no-such-folder"), branch: "lost-folder" })
-    has(item, "worktree prune && ")
+    // 알린 뒤 등록이 이미 지워졌어도 이어 가기와 버리기의 뒤 명령이 돌아야 한다
+    assert.equal(item.split(`{ git -C ${fx.repo} worktree remove ${join(fx.repo, "no-such-folder")} || true; } && `).length, 3)
+    lacks(item, "prune")
     has(item, "cleanup discard lost-folder")
     lacks(item, "worker launch")
   })

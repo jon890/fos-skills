@@ -1,0 +1,94 @@
+// 다른 저장소의 주인 없는 것(틱 4-0): 루프가 꺼진 저장소마다 cleanup-sweep --repo <저장소> --other-repo --orphans --apply [--notice-run <주 Run>] 를 띄운다.
+//     설계는 docs/features/orch/orphan-cleanup/design.md 의 "루프 없는 저장소" 다. 자식은 판정하고 기록하고 알리기만 한다.
+//     머신 잠금을 쥔 루프 하나만 돈다. 못 잡으면 이 틱은 건너뛴다(lib/cleanup/orphan-repos.ts).
+//     저장소마다 30분에 한 번, 오래 못 본 순서로 본다. 본 시각은 자식을 띄우기 전에 적어 늘 실패하는 저장소가 다른 저장소를 막지 않게 한다.
+//     시작한 지 2분(느린 틱을 따로 돌지 않으면 30초)이 지나면 새 저장소를 시작하지 않는다. 남은 저장소는 다음 틱에 먼저 본다.
+//     이 루프가 ORCH_DIR 를 쓰면 다른 저장소의 기록이 어디 있는지 알 수 없어 돌지 않는다.
+//     건너뛴 이유와 실패는 loop.log 와 orphan-repos.json 에만 남긴다. 이 루프의 코디네이터가 고칠 일이 아니라 알리지 않는다.
+
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { dueRepos, loadTurns, otherRepos, saveTurns, skipReason, withReposLock } from "../../lib/cleanup/orphan-repos.ts"
+import { scriptPath } from "../../lib/commands.ts"
+import { git } from "../../lib/git.ts"
+import { remoteHost } from "../../lib/github/gh-call.ts"
+import { ghHostTicks } from "../../lib/github/gh-tick.ts"
+import { runAsync, scriptCommand, stopping } from "../../lib/proc.ts"
+import type { StepContext, StepResult, StepState } from "./context.ts"
+import { iso, lines, log, oneLine, SWEEP_TIMEOUT_MS } from "./shared.ts"
+
+// 새 저장소를 시작할 수 있는 시간
+const START_LIMIT_MS = 120_000
+// 모든 단계가 한 틱에 도는 루프에서는 CI 감시와 자동 머지를 덜 늦춘다
+const START_LIMIT_SHARED_MS = 30_000
+
+// 자식 출력에서 loop.log 에 남길 줄. 대상마다의 줄은 그 저장소의 기록에 있다
+const KEPT_LINE = /^주인 없음 (?:합계|건너뜀:|알림:|알림 실패:)/
+
+export async function sweepOtherRepos(ctx: StepContext, _state: StepState, ending: typeof stopping = stopping): Promise<StepResult> {
+  if (process.env.ORCH_DIR) return {}
+  try {
+    await withReposLock(() => sweepDue(ctx, ending))
+  } catch (e) {
+    log(`orch-loop: 다른 저장소의 주인 없는 워크트리를 보지 못했다: ${oneLine(e)}`)
+  }
+  return {}
+}
+
+async function sweepDue(ctx: StepContext, ending: typeof stopping): Promise<void> {
+  const listed = otherRepos(ctx.repo)
+  if (!listed.ok) return log(`orch-loop: 저장소 목록을 읽지 못해 다른 저장소를 보지 않는다: ${oneLine(listed.error)}`)
+  const before = loadTurns()
+  // Orca 에서 빠진 저장소의 기록은 지운다
+  const turns = Object.fromEntries(listed.repos.flatMap((repo) => (before[repo] ? [[repo, before[repo]]] : [])))
+  const start = Date.now()
+  const limit = ctx.slowSec === null ? START_LIMIT_SHARED_MS : START_LIMIT_MS
+  const hosts = ghHostTicks()
+  // 모든 Run 의 worker 목록을 자식끼리 나눠 쓴다
+  const cacheDir = mkdtempSync(join(tmpdir(), "orch-sweep-"))
+  try {
+    for (const repo of dueRepos(listed.repos, turns, start)) {
+      // 종료 신호를 받은 뒤에는 자식이 뜨지 않는다. 보지 않은 저장소에 시각을 적지 않아 다음 루프가 이어 본다
+      if (ending() || Date.now() - start >= limit) break
+      const host = remoteHost(git(repo, ["remote", "get-url", "origin"]).stdout.trim()) ?? "github.com"
+      // 본 것이 아니므로 시각을 적지 않는다. 연결되면 다음 틱에 바로 본다
+      if (hosts.offline(host)) {
+        log(`orch-loop: ${repo} 건너뜀: ${host} 에 연결하지 못했다`)
+        continue
+      }
+      const turn: (typeof turns)[string] = { checked_at: iso() }
+      turns[repo] = turn
+      saveTurns(turns)
+      const skipped = await sweepOne(ctx, repo, { ORCH_SWEEP_CACHE: cacheDir, ...hosts.env(host) })
+      if (skipped === null) continue
+      log(`orch-loop: ${repo} 건너뜀: ${skipped}`)
+      turn.skipped = skipped
+      saveTurns(turns)
+    }
+  } finally {
+    hosts.close()
+    rmSync(cacheDir, { recursive: true, force: true })
+  }
+}
+
+// 저장소 하나를 본다. 보지 못했으면 그 이유다
+async function sweepOne(ctx: StepContext, repo: string, env: Record<string, string>): Promise<string | null> {
+  try {
+    const skip = skipReason(repo)
+    if (skip) return skip
+    const args = ["--repo", repo, "--other-repo", "--orphans", "--apply", ...(ctx.primary ? ["--notice-run", ctx.primary] : [])]
+    const done = await runAsync(scriptCommand(process.env.CLEANUP_SWEEP || scriptPath("cleanup-sweep"), args), {
+      cwd: ctx.repo,
+      timeoutMs: SWEEP_TIMEOUT_MS,
+      env: { ...env, ORCH_DIR: undefined, GH_REPO: undefined, GIT_DIR: undefined, GIT_WORK_TREE: undefined },
+    })
+    const kept = lines(done.stdout).filter((line) => KEPT_LINE.test(line))
+    for (const line of kept) log(`orch-loop: ${repo} ${line}`)
+    if (done.timedOut) return "시간 초과"
+    if (done.code !== 0) return `종료 코드 ${done.code}: ${oneLine(lines(done.stderr)[0] ?? "")}`
+    return kept.find((line) => line.startsWith("주인 없음 건너뜀: "))?.slice("주인 없음 건너뜀: ".length) ?? null
+  } catch (e) {
+    return oneLine(e)
+  }
+}

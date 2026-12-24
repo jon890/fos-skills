@@ -20,7 +20,7 @@ import { acquireQueueLock, releaseQueueLock } from "../../scripts/lib/queue/queu
 import { budgetGh } from "../../scripts/lib/github/gh-budget.ts"
 import { withRun } from "../../scripts/lib/proc.ts"
 import { limitStateWait, releaseLeftLocks, restReleasing, stateFile, type StateName } from "../../scripts/lib/state-layout.ts"
-import { releaseLock as releaseLoopLock } from "../../scripts/loop/lifecycle.ts"
+import { releaseLock as releaseLoopLock } from "../../scripts/lib/coordinator/loop-lock.ts"
 import { log, setLogFile } from "../../scripts/loop/steps/shared.ts"
 import { record } from "../../scripts/slot/remote-run.ts"
 import { nightNotice } from "../../hooks/night-log-morning.ts"

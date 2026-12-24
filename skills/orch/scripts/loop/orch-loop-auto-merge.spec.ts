@@ -1356,7 +1356,7 @@ describe("독립 검증", () => {
     assert.deepEqual(
       // 터미널 목록은 앞서 돈 테스트에 따라 부르지 않기도 해서 뺀다
       orcaCalls.map((args) => args.slice(0, 2).join(" ")).filter((name) => name !== "terminal list"),
-      ["orchestration run-current", "orchestration worker-list", ...Array(3).fill("orchestration check"), "orchestration send"],
+      ["orchestration run-current", "orchestration worker-list", ...Array(3).fill("orchestration check"), "repo list", "orchestration send"],
     )
     assert.equal(threadCalls.length, 1)
   })
