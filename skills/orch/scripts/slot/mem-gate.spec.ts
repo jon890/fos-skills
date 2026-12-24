@@ -134,6 +134,24 @@ describe("mem-gate", () => {
     assert.ok(sleeps < 100, `2초 한도를 넘겨 ${sleeps}번 다시 봤다`)
   })
 
+  test("POLL=0 이고 메모리를 재는 시간이 거의 없어도, sleep 을 부르는 데 걸린 시간을 세어 MAX_WAIT 에 끝난다", async (t) => {
+    let clock = 0
+    t.mock.method(performance, "now", () => clock)
+    let sleeps = 0
+    const r = await inProcess(() => memGate([], { exec: () => 0, say: () => {} }), {
+      env: { ...Object.fromEntries(KEYS.map((key) => [key, undefined])), ORCH_MACHINE_CONFIG: join(tmp, "machine.json"), ORCH_MEMORY_PLATFORM: "darwin", POLL: "0", MAX_WAIT: "2" },
+      runner: (argv, _opts, refuse) => {
+        if (argv[0] === "memory_pressure") return ok("System-wide memory free percentage: 5%\n")
+        if (argv[0] === "sysctl") return ok("used = 0.00M\n")
+        // 끝나지 않는 코드에서 테스트가 멈추지 않게 한다
+        if (argv[0] !== "sleep" || ++sleeps >= 1000) return refuse(argv)
+        clock += 250
+        return ok("")
+      },
+    })
+    assert.deepEqual([r.code, sleeps], [1, 8], r.stderr)
+  })
+
   test("쉬는 동안 컴퓨터가 잠들었다 깨도 잠든 시간은 세지 않아 MAX_WAIT 만큼 기다린다", async (t) => {
     let clock = 0
     t.mock.method(performance, "now", () => clock)

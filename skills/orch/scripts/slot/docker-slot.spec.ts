@@ -79,6 +79,13 @@ describe("docker-gate: 빌드를 시작하기 전에 공유 Docker VM 의 여유
     assert.ok(clock <= 900_000, `600초를 넘겨 ${clock / 1000}초를 기다렸다`)
   })
 
+  test("컴퓨터가 바빠 sleep 이 늦게 끝나면 실제로 쉰 시간을 세어 --wait 안에 끝난다", async (t) => {
+    let clock = 0
+    t.mock.method(performance, "now", () => clock)
+    const r = await gate({ rooms: [room(5, 8)], settings: { waitSec: 120 }, onRun: (name) => (clock += name === "sleep" ? 60_000 : 0) })
+    assert.deepEqual([r.code, r.sleeps], [124, 2], r.stderr)
+  })
+
   test("쉬거나 여유를 재는 동안 컴퓨터가 잠들었다 깨도 잠든 시간은 세지 않아 --wait 만큼 기다린다", async (t) => {
     let clock = 0
     t.mock.method(performance, "now", () => clock)
