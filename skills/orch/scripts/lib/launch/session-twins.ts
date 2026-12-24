@@ -24,6 +24,8 @@ import { sendToWorker } from "../../worker/send-to-worker.ts"
 
 type Json = Record<string, unknown>
 const SEND_TIMEOUT_MS = 45_000
+// worker-stop 이 끝나지 않은 worker 의 상태
+const STOPPING_WORKER = new Set(["stopping", "stop_unknown"])
 
 export type Twin = { terminal: string; dispatch: string | null; task: string | null; followUpOf: string | null; ownership: string | null; pinned: boolean; state: ScreenState }
 export type TwinCheck = { kind: "none" } | { kind: "found"; twins: Twin[] } | { kind: "unknown"; reason: string; terminals: string[]; lookup: boolean }
@@ -141,11 +143,13 @@ export function revivedBy(twin: Twin, from: string): twin is Twin & { dispatch: 
 //     live     아직 살아 있다
 //     ours     worker-stop 이나 worker-abandon 으로 끝났다
 //     settled  스스로 끝났다(성공이나 실패). Task 결과가 이미 있으므로 바꾸지 않는다
-export function endOf(dispatch: string): { end: "live" | "ours" | "settled" } | { error: string } {
+//     unknown  멈추는 중이거나 멈춘 결과를 모른다. Orca 는 이 동안 dispatch 를 dispatched 로 두고, 나중에 stopped 나 다시 일하는 상태로 바꾼다
+export function endOf(dispatch: string): { end: "live" | "ours" | "settled" | "unknown" } | { error: string } {
   const shown = orcaJson<Json>(["orchestration", "worker-show", "--dispatch", dispatch])
   if (!shown.ok) return { error: shown.error }
   const states = [text(objectOr(shown.data.worker).state), text(objectOr(shown.data.dispatch).status)]
   if (states.some((state) => state === "stopped" || state === "abandoned")) return { end: "ours" }
+  if (STOPPING_WORKER.has(states[0])) return { end: "unknown" }
   return { end: LIVE_DISPATCH.has(states[1]) ? "live" : "settled" }
 }
 

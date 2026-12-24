@@ -5,6 +5,7 @@
 // 자리: <orch 루트>/state/resume/<dispatch>/lock. 내용은 { pid, startedAt, terminal } 이고 요청 폴더 형식은 lib/launch/resume.ts 가 갖는다.
 // 이미 있으면 그 pid 가 살아 있거나 그 terminal 이 열려 있을 때 거부한다. 둘 다 아니면 옛 폴더를 비우고 새로 잡는다.
 // 낡은 잠금의 회수는 reclaim 파일을 잡은 실행 하나만 하고, 잡은 뒤 잠금을 다시 읽어 판정한다.
+// 지우기 직전에는 판정한 그 잠금인지 다시 본다. 판정하는 사이 앞 실행이 놓고 다른 실행이 새로 잡았을 수 있다. 그 실행은 reclaim 을 보지 않는다.
 // 두 실행이 같은 낡은 잠금을 읽고 차례로 지우면 뒤 실행이 앞 실행의 새 잠금까지 지워 같은 세션을 둘이 띄운다(PR #359 리뷰).
 // 잠금은 내용을 다 쓴 임시 파일을 link 로 옮겨 만들고 rename 으로만 바꾼다. 내용이 빈 잠금이 보이면 다른 실행이 죽은 잠금으로 보고 함께 잡는다.
 // 옛 버전은 빈 파일을 만든 뒤 내용을 쓴다. 방금 만든 읽지 못할 잠금은 쓰는 중으로 보고 거부한다.
@@ -67,13 +68,37 @@ function tryLock(dir: string, name: string): boolean {
   }
 }
 
-function readJson(file: string): Json {
+function parsed(raw: string): Json {
   try {
-    return objectOr(JSON.parse(readFileSync(file, "utf8")))
+    return objectOr(JSON.parse(raw))
   } catch {
     // 깨진 파일은 pid 와 터미널이 없는 것으로 본다
     return {}
   }
+}
+
+function readJson(file: string): Json {
+  try {
+    return parsed(readFileSync(file, "utf8"))
+  } catch {
+    return {}
+  }
+}
+
+// 잠금 파일 하나를 알아볼 값과 내용. 시각을 보고 읽는 사이에 없어진 것도 없는 것이다
+type Seen = { ino: number; mtimeMs: number; raw: string }
+
+function lockSeen(file: string): Seen | null {
+  const made = statSync(file, { throwIfNoEntry: false })
+  if (!made) return null
+  let raw = ""
+  try {
+    raw = readFileSync(file, "utf8")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+    // 읽지 못하는 잠금은 내용이 깨진 것으로 본다
+  }
+  return { ino: made.ino, mtimeMs: made.mtimeMs, raw }
 }
 
 export function takeResumeLock(dir: string): LockRefusal | null {
@@ -89,10 +114,10 @@ export function takeResumeLock(dir: string): LockRefusal | null {
   try {
     // 회수 권한을 잡은 뒤의 잠금이 판정 대상이다. 그사이 다른 실행이 새로 잡았을 수 있다
     const lost: LockRefusal = { reason: "다른 실행이 먼저 잠금을 잡았다", next: "그 실행이 끝난 뒤 같은 명령", code: 3 }
-    const made = statSync(file, { throwIfNoEntry: false })
+    const made = lockSeen(file)
     // 그사이 앞 실행이 놓았다. 폴더를 비우면 새로 잡은 실행의 잠금까지 지운다
     if (!made) return tryLock(dir, LOCK) ? null : lost
-    const held = readJson(file)
+    const held = parsed(made.raw)
     if (held.pid === undefined && Date.now() - made.mtimeMs < FRESH_MS) return { ...lost, reason: "다른 실행이 방금 잠금을 만들고 있다" }
     const terminal = text(held.terminal)
     let open: Set<string>
@@ -108,6 +133,9 @@ export function takeResumeLock(dir: string): LockRefusal | null {
         code: 3,
       }
     }
+    const now = lockSeen(file)
+    if (!now) return tryLock(dir, LOCK) ? null : lost
+    if (now.ino !== made.ino || now.mtimeMs !== made.mtimeMs || now.raw !== made.raw) return lost
     // 잠금을 마지막에 지운다. 먼저 지우면 새로 잡은 실행이 쓴 요청 파일까지 지울 수 있다
     for (const name of readdirSync(dir)) if (name !== RECLAIM && name !== LOCK) rmSync(join(dir, name), { recursive: true, force: true })
     rmSync(file, { force: true })

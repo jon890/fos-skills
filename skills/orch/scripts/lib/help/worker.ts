@@ -70,11 +70,11 @@ export const SEND: HelpDoc = {
     ["--take-over", "--fix-pr 의 요청을 다른 worker 에게 넘긴다"],
     ["--hold", "기다릴 조건. 다음 메시지까지 재촉하지 않는다. 오래 멈추려면 orch worker pause"],
     ["--note, --origin", "--spec 에 붙일 말, returned 나 stopped"],
-    ["--agent, --model, --effort", "새로 띄우게 될 때의 조합"],
+    ["--agent, --model, --effort", "새로 띄울 때의 조합"],
     RUN,
     NOT_MAIN,
   ],
-  exit: "0 전달했다, 1 거절이나 띄우기 실패, 2 사용법이나 지시서 오류, 3 끝난 worker 라 보내지 못했다, 5 Orca 오류, 6 worker 가 한도 화면이나 선택 창에 있어 보내지 않았다",
+  exit: "0 전달했다, 1 거절이나 띄우기 실패, 2 사용법, 지시서 오류, 3 끝난 worker, 5 Orca 오류, 이어 띄우는 중이거나 다른 dispatch 가 이어받음, 6 한도 화면이나 선택 창",
 }
 
 export const SCREEN: HelpDoc = {

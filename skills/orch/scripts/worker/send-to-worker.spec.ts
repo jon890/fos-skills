@@ -1155,15 +1155,17 @@ describe("Orca 후속 일과 기록", () => {
       writeFileSync(join(tmp, "spec-common.md"), `${ownMark()}\n\n# 공통\n`)
     })
 
-    lockTest("클라우드 시작을 기다리던 지시서를 맥의 worker 에게 보내면 대기 항목의 표시를 지워 두 곳에서 돌지 않는다", async () => {
+    lockTest("클라우드 시작을 기다리던 지시서를 맥의 worker 에게 보내면 그 대기 항목만 빼 두 곳에서 돌지 않는다", async () => {
       const cloud = { key: null, issue: null }
       await inRepo(() => editLaunchWaits(main(), (rows) => void rows.push(waitRow("w", main(), { spec: spec(), cloud }), waitRow("other", main(), { cloud }))))
       const r = await send("--spec", spec())
       assert.equal(r.code, 0, both(r))
-      const [own, other] = inRepo(() => launchWaits(main()))
-      assert.equal(own.cloud, undefined)
-      assert.match(own.cloudReturned!, /맥의 worker 에게 직접 맡겼다/)
-      assert.ok(other.cloud, "다른 지시서의 표시는 그대로다")
+      const left = inRepo(() => launchWaits(main()))
+      assert.deepEqual(
+        left.map((row) => row.id),
+        ["other"],
+      )
+      assert.ok(left[0].cloud, "다른 지시서의 표시는 그대로다")
     })
 
     lockTest("클라우드에서 이미 도는 지시서는 보내지도 다시 띄우지도 않고 거절한다", async () => {
@@ -1375,6 +1377,60 @@ describe("Orca 후속 일과 기록", () => {
       assert.doesNotMatch(r.stdout, /^FAIL /m)
       assert.deepEqual(lines("launch"), [])
     }
+  })
+
+  // 보낸 지시서(next.md)와 다른 지시서가 맥이나 클라우드의 자리를 기다리는 저장소
+  const waitFile = () => join(tmp, "orch/queue/launch-wait.json")
+  const waiting = () => (JSON.parse(readFileSync(waitFile(), "utf8")) as Json[]).map((row) => row.id)
+  function queued(cloud: boolean, extra: Json = {}): void {
+    mkdirSync(dirname(waitFile()), { recursive: true })
+    writeFileSync(join(tmp, "orch/config.json"), JSON.stringify({ cloud: { enabled: cloud } }))
+    const row = (id: string) => ({ id, command: "launch", spec: join(tmp, `${id}.md`), args: ["--spec", `${id}.md`], cwd: tmp, registeredAt: 1, notifiedAt: null })
+    writeFileSync(waitFile(), JSON.stringify([{ ...row("next"), ...extra }, row("other")]))
+  }
+
+  for (const [name, receipt] of [
+    ["새 Task 로", undefined],
+    ["열려 있는 터미널에", { delivery: "delivered", message: { id: "msg_live" } }],
+  ] as const)
+    lockTest(`기다리던 지시서를 --spec 으로 ${name} 전달하면 그 대기 항목만 뺀다`, async () => {
+      follow("follow_up", receipt ? { receipt } : {})
+      queued(true)
+      const r = await send("--spec", join(tmp, "next.md"))
+      assert.equal(r.code, 0, both(r))
+      assert.deepEqual(waiting(), ["other"])
+      assert.match(r.stdout, /note: .*대기 항목 next 를 뺐다/)
+    })
+
+  for (const [name, extra, code] of [
+    ["전송 결과를 모르면", { send_ambiguous: true }, 5],
+    ["거절돼 다시 띄우지 못하면", { send_rejected: true }, 1],
+    ["영수증이 불완전하면", { receipt: { delivery: "unknown" } }, 5],
+  ] as const)
+    lockTest(`기다리던 지시서를 --spec 으로 보냈지만 ${name} 대기 항목을 그대로 둔다`, async () => {
+      follow("follow_up", { ...extra, ...("send_rejected" in extra ? { receipt: undefined } : {}) })
+      env.FAKE_EXIT = "1"
+      queued(true)
+      const r = await send("--spec", join(tmp, "next.md"))
+      assert.equal(r.code, code, both(r))
+      assert.deepEqual(waiting(), ["next", "other"])
+    })
+
+  lockTest("지금 띄우는 중인 대기 항목은 빼지 않고 두 번 뜨지 않았는지 보라고 알린다", async () => {
+    follow()
+    queued(true, { claimedAt: 1, claimedBy: 1, claimedIdentity: "x" })
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(waiting(), ["next", "other"])
+    assert.match(r.stdout, /대기 항목 next 는 이미 띄우는 중이거나 띄운 뒤라 빼지 못했다/)
+  })
+
+  lockTest("클라우드를 끈 저장소는 후속 지시를 보내도 대기 항목과 출력이 전과 같다", async () => {
+    follow()
+    queued(false)
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.stdout.trim(), "FOLLOW-UP ctx_1 ctx_new task_new")
+    assert.deepEqual(waiting(), ["next", "other"])
   })
 
   // 끝난 dispatch 에 보내면 Orca 가 그 세션을 새 터미널에서 다시 연다. 이어 띄운 worker 와 겹치면 한 세션이 두 터미널에서 돈다

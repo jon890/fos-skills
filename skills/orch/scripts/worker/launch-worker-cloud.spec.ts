@@ -3,9 +3,9 @@ import assert from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { beforeEach } from "node:test"
-import { cloudRow, cloudSpec } from "../../tests/helpers/cloud-world.ts"
+import { cloudRow, cloudSpec, waitRow } from "../../tests/helpers/cloud-world.ts"
 import { test } from "../../tests/helpers/lock-test.ts"
-import { both, env, hook, launch, lines, spec, state, tmp, useLaunchWorld, withWorldGit } from "../../tests/helpers/launch-worker-world.ts"
+import { both, env, hook, launch, lines, spec, state, tmp, useLaunchWorld, withWorldGit, worktree, shown } from "../../tests/helpers/launch-worker-world.ts"
 import { editCloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
 import { editLaunchWaits, launchWaits, REPLAY_ID, type LaunchWait } from "../lib/launch/launch-queue.ts"
 
@@ -131,3 +131,40 @@ test("같은 브랜치는 PR 이 열리기 전에만 거절하고, 끝난 작업
   withWorldGit(() => editCloudRecords(tmp, (rows) => void Object.assign(rows[0], { state: "ended", spec })))
   assert.match(both(await start()), /^LAUNCH-QUEUED /m)
 })
+
+for (const [name, on, fails, kept] of [
+  ["시작했으면 대기 항목을 빼 같은 작업이 한 번 더 뜨지 않는다", true, false, ["other"]],
+  ["시작하지 못했으면 대기 항목을 그대로 둔다", true, true, ["own", "other"]],
+  ["시작해도 클라우드를 끈 저장소의 대기 항목은 전처럼 둔다", false, false, ["own", "other"]],
+] as const) {
+  test(`기다리던 지시서를 --terminal 로 살아 있는 터미널에 직접 맡겨 ${name}`, async () => {
+    // 이 가짜 환경의 워크트리는 자기 저장소라 대기 목록과 설정도 그 안에 있다
+    const left = () => withWorldGit(() => launchWaits(worktree)).map((row) => row.id)
+    mkdirSync(join(worktree, ".orch"), { recursive: true })
+    writeFileSync(join(worktree, ".orch/config.json"), JSON.stringify({ cloud: { enabled: on } }))
+    await withWorldGit(() => editLaunchWaits(worktree, (rows) => void rows.push(waitRow("own", worktree, { spec }), waitRow("other", worktree))))
+    env.ORCH_CAPACITY_FORCE = "open"
+    // 살아 있는 worker 의 터미널이라 자리를 새로 기다리지 않고 바로 맡긴다
+    const live = {
+      dispatchId: "ctx_live",
+      taskId: "t0",
+      dispatchStatus: "dispatched",
+      workerState: "ready",
+      agentTerminalHandle: "term_old",
+      resource: { worktreeId: `w::${worktree}`, ownershipState: "owned" },
+    }
+    state({
+      next_ids: ["ctx_1"],
+      capacity_runs: [{ id: "run_a" }],
+      workers: [live],
+      terminals: [{ handle: "term_old", worktreePath: worktree }],
+      dispatches: { ctx_1: shown("input_accepted") },
+      start_fails: fails,
+    })
+    const done = await launch(["--worktree", worktree, "--", "--terminal", "term_old"], false)
+    assert.equal(done.code, fails ? 1 : 0, both(done))
+    assert.equal(lines("orca orchestration worker-start").length, 1, both(done))
+    assert.deepEqual(left(), kept, both(done))
+    assert.equal(/대기 항목 own 를 뺐다/.test(done.stderr), kept.length === 1, both(done))
+  })
+}

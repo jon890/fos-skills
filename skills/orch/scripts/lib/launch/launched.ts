@@ -100,8 +100,9 @@ export type Launch = {
 }
 
 // 같은 세션을 돌아 끝낸 후속 dispatch 하나. ending 은 끝내기와 뒤처리를 아직 확인하지 못했다는 표시다.
-// close 는 worker-stop 으로 터미널까지 닫는 것(상주 루프), keep 은 worker-abandon 으로 dispatch 만 끝내고 터미널을 이어 쓰는 것(worker resume)이다
-export type Undelivered = { dispatch: string; task: string | null; terminal: string | null; spec: string | null; ending?: "close" | "keep" }
+// close 는 worker-stop 으로 터미널까지 닫는 것(상주 루프), keep 은 worker-abandon 으로 dispatch 만 끝내고 터미널을 이어 쓰는 것(worker resume)이다.
+// since 는 끝났는지 모르는 상태를 처음 본 시각, notified 는 그 상태가 오래가 메인에 알렸다는 표시다
+export type Undelivered = { dispatch: string; task: string | null; terminal: string | null; spec: string | null; ending?: "close" | "keep"; since?: string; notified?: true }
 
 const DIR = "launched-workers"
 
@@ -141,12 +142,14 @@ function undeliveredOf(value: unknown): Pick<Launch, "undelivered"> {
   const text = (x: unknown) => (typeof x === "string" && x ? x : null)
   const left = (Array.isArray(value) ? value : [])
     .filter((entry) => text(entry?.dispatch))
-    .map(({ dispatch, task, terminal, spec, ending }): Undelivered => ({
+    .map(({ dispatch, task, terminal, spec, ending, since, notified }): Undelivered => ({
       dispatch,
       task: text(task),
       terminal: text(terminal),
       spec: text(spec),
       ...(ending === "close" || ending === "keep" ? { ending } : {}),
+      ...(typeof since === "string" ? { since } : {}),
+      ...(notified === true ? { notified } : {}),
     }))
   return left.length ? { undelivered: left } : {}
 }

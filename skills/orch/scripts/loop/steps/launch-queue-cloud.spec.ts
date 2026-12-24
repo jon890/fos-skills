@@ -153,6 +153,19 @@ for (const [name, change, reason] of [
   })
 }
 
+test("다른 Run 의 worker 가 맥에서 같은 지시서를 돌고 있으면 클라우드에서 시작하지 않는다", async () => {
+  await queue(world.repo, wait("a", { run: "run_a" }))
+  const answers = world.extra!
+  // 요청의 Run 에는 살아 있는 worker 가 없고, 모든 Run 을 물을 때만 나온다
+  world.extra = (argv, opts) => {
+    if (argv.includes("worker-list") || argv.includes("task-list")) world.live = argv.includes("--run") ? [] : [join(world.repo, "a.md")]
+    return answers(argv, opts)
+  }
+  await tick()
+  assert.deepEqual([started.length, states(), waiting()], [0, [], ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /같은 지시서의 worker 가 맥에서 돌고 있다/)
+})
+
 for (const [name, change] of [
   ["worker", () => void (world.live = [join(world.repo, "a.md")])],
   ["로컬 브랜치", () => void (world.localBranches = ["feat/a"])],
@@ -544,7 +557,7 @@ test("기다리던 지시서를 살아 있는 터미널에 직접 맡기면 그 
   await queue(world.repo, wait("a"), wait("b", { registeredAt: 1_799_999_000_001 }))
   const reuse = async () => ({ lease: null })
   const given = await world.run(() => admitLaunch(world.repo, { ...request("a"), reuseTerminal: "term-1" }, reuse))
-  assert.deepEqual(given, { lease: null, replayed: false })
+  assert.deepEqual(given, { lease: null, replayed: false, handed: ["a"] })
   await tick()
   assert.deepEqual([states(), waiting()], [["b running"], ["a"]])
   assert.match(launchWaits(world.repo)[0].cloudReturned!, /직접 맡겼다/)

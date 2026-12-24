@@ -12,7 +12,7 @@ import type { Launch } from "../../lib/launch/launched.ts"
 import type { RunOptions, RunResult, Runner } from "../../lib/proc.ts"
 import { initialState } from "./context.ts"
 import type { StepContext } from "./context.ts"
-import { settleResumeTwins, WATCH_MS } from "./resume-twins.ts"
+import { ENDING_WAIT_MS, settleResumeTwins, WATCH_MS } from "./resume-twins.ts"
 
 type Json = Record<string, any>
 const ok = (result: unknown): RunResult => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false })
@@ -53,6 +53,8 @@ function world(t: TestContext) {
     twinResource: {} as Json,
     // worker-stop 바로 뒤에 루프가 죽은 것을 흉내 낸다
     dieAfterStop: false,
+    // worker-stop 을 받은 순간의 상태 변화
+    onStop: () => {},
     kept: (over: Partial<Launch["resumed"]> = {}): Launch => ({
       dispatch: "ctx_kept",
       task: "task_ctx_kept",
@@ -104,6 +106,7 @@ function world(t: TestContext) {
     const val = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : "")
     const name = args[0] === "orchestration" ? args[1] : `${args[0]} ${args[1]}`
     w.calls.push(`${name} ${val("--dispatch") || val("--id") || val("--terminal")}`.trim())
+    if (name === "worker-stop") w.onStop()
     if (w.fail.includes(name)) return failed(`${name} 실패`)
     const found = w.rows.find((r) => r.dispatchId === val("--dispatch"))
     if (name === "terminal list") return ok({ terminals: w.terminals })
@@ -264,6 +267,115 @@ test("Orca 가 닫았다고 답하지 않으면 Task 를 취소하지 않고 지
   assert.doesNotMatch(w.output, /RESUME-TWIN-CLOSED/)
   assert.equal(w.notices().length, 1)
   assert.match(w.notices()[0].body, /닫지 못했다.*\/specs\/next\.md/)
+})
+
+// worker-stop 도중에 루프가 죽어 worker 가 그 상태로 남았고 터미널은 이미 닫혔다. Orca 는 이 동안 dispatch 상태를 dispatched 로 둔다
+function halfStopped(w: World, workerState: string): void {
+  w.rows[1].workerState = workerState
+  w.terminals = w.terminals.filter((one) => one.handle !== "term_twin")
+  w.ps = w.ps.filter((line) => !line.includes("term_twin"))
+}
+const ending = (w: World): Launch => ({ ...w.kept(), undelivered: [{ dispatch: "ctx_twin", task: "task_ctx_twin", terminal: "term_twin", spec: "/specs/next.md", ending: "close" }] })
+// 처음 모르는 상태로 본 시각을 한도보다 앞으로 옮긴다
+const longAgo = (w: World) => {
+  const now = readLaunch(w.repo, "ctx_kept")!
+  recordLaunch(w.repo, { ...now, undelivered: now.undelivered!.map((entry) => ({ ...entry, since: new Date(Date.now() - ENDING_WAIT_MS - 1000).toISOString() })) })
+}
+
+for (const state of ["stopping", "stop_unknown"]) {
+  test(`멈추다 끊긴 worker 가 ${state} 면 지시를 지우지 않고 기다렸다가, 끝난 것이 확인되면 전한다`, async (t) => {
+    const w = world(t)
+    halfStopped(w, state)
+    await w.tick(() => {
+      recordLaunch(w.repo, ending(w))
+      recordLaunch(w.repo, twinLaunch(w))
+    })
+    await w.tick()
+    assert.deepEqual([w.changes(), w.sent], [[], []], w.output)
+    assert.equal((await w.read("ctx_kept"))!.undelivered?.[0].spec, "/specs/next.md")
+    Object.assign(w.rows[1], { dispatchStatus: "failed", workerState: "stopped" })
+    await w.tick()
+    assert.deepEqual(w.changes(), ["task-update task_ctx_twin"], w.output)
+    assert.equal(w.toWorker().length, 1)
+    assert.match(w.toWorker()[0].body, /\/specs\/next\.md/)
+    assert.equal((await w.read("ctx_kept"))!.undelivered, undefined)
+  })
+
+  test(`${state} 가 한도를 넘게 그대로면 메인에 한 번만 알리고, 지시는 계속 남겨 둔다`, async (t) => {
+    const w = world(t)
+    halfStopped(w, state)
+    await w.tick(() => recordLaunch(w.repo, ending(w)))
+    assert.deepEqual(w.sent, [])
+    await w.tick(() => longAgo(w))
+    await w.tick()
+    assert.equal(w.notices().length, 1, w.output)
+    assert.match(w.notices()[0].body, /끝났는지 확인하지 못했다.*\/specs\/next\.md/)
+    assert.equal((await w.read("ctx_kept"))!.undelivered!.length, 1)
+  })
+}
+
+test("멈추는 중에는 다시 멈추거나 알리지 않고, 다시 일하는 상태로 돌아오면 남긴 지시를 지운다", async (t) => {
+  const w = world(t)
+  w.rows[1].workerState = "stopping"
+  await w.tick(() => recordLaunch(w.repo, ending(w)))
+  assert.deepEqual([w.changes(), w.sent], [[], []])
+  halfStopped(w, "ready")
+  await w.tick()
+  assert.deepEqual(w.sent, [])
+  assert.equal((await w.read("ctx_kept"))!.undelivered, undefined)
+})
+
+test("멈춤 명령이 결과를 모른다고 끝나면 지시를 남기고 다음 틱에 다시 확인한다", async (t) => {
+  const w = world(t)
+  w.fail.push("worker-stop")
+  w.onStop = () => halfStopped(w, "stop_unknown")
+  await w.tick(() => {
+    recordLaunch(w.repo, w.kept())
+    recordLaunch(w.repo, twinLaunch(w))
+  })
+  assert.deepEqual(w.sent, [])
+  assert.equal((await w.read("ctx_kept"))!.undelivered?.[0].spec, "/specs/next.md")
+  Object.assign(w.rows[1], { dispatchStatus: "failed", workerState: "stopped" })
+  await w.tick()
+  assert.equal(w.toWorker().length, 1, w.output)
+})
+
+for (const [name, lost] of [
+  ["worker 는 멈췄으면", false],
+  ["상태도 읽지 못하면", true],
+] as const)
+  test(`멈춤 명령이 실패로 답했지만 ${name} 지시를 남겼다가, 다음 틱에 정리하고 전한다`, async (t) => {
+    const w = world(t)
+    w.fail.push("worker-stop")
+    w.onStop = () => {
+      halfStopped(w, "stopped")
+      w.rows[1].dispatchStatus = "failed"
+      if (lost) w.fail.push("worker-show")
+    }
+    await w.tick(() => {
+      recordLaunch(w.repo, w.kept())
+      recordLaunch(w.repo, twinLaunch(w))
+    })
+    if (lost) await w.tick()
+    assert.deepEqual(w.sent, [], w.output)
+    w.fail.length = 0
+    await w.tick()
+    assert.deepEqual(w.changes(), ["task-update task_ctx_twin"], w.output)
+    assert.equal(w.toWorker().length, 1, w.output)
+    assert.deepEqual(w.notices(), [])
+    assert.equal(await w.read("ctx_twin"), null)
+  })
+
+test("끝내던 worker 의 상태를 한도를 넘게 읽지 못하면 메인에 한 번만 알린다", async (t) => {
+  const w = world(t)
+  halfStopped(w, "stopped")
+  w.fail.push("worker-show")
+  await w.tick(() => recordLaunch(w.repo, ending(w)))
+  assert.deepEqual(w.sent, [])
+  await w.tick(() => longAgo(w))
+  await w.tick()
+  assert.equal(w.notices().length, 1, w.output)
+  assert.equal((await w.read("ctx_kept"))!.undelivered!.length, 1)
 })
 
 // 이어 띄우기가 후속 dispatch(ctx_twin)를 끝낸 뒤 죽어 옛 dispatch(ctx_old)의 기록에 지시가 남은 상태다
