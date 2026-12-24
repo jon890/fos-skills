@@ -6,6 +6,7 @@
 //   - PR 나눔 표보다 먼저 띄운 구현 worker 의 PR(계획 단계 worker 안에서 연 첫 PR)은 그 단계의 PR 나눔 번호 줄에 걸고 머지로 반영한다(stageRowMerge)
 //   - PR 줄이 없는 항목의 마지막 구현 단계는 같은 단계의 다른 worker 줄이 머지 전이거나 뒤 PR 이 남았으면(laterPr) 닫지 않고 머지만 적는다
 //     (core/feature-stages.ts 의 implementationHold). 구현 PR 이 여럿인 기능에서 첫 PR 머지가 verify 로 넘기지 않게 한다
+//   - 걸린 단계가 이미 끝났거나 어긋난 PR(core/merge-stage.ts 의 mergeStageHold)은 머지만 적는다. 두 경로가 changedFiles, stageHoldLine, mergedOnlyOp 를 함께 쓴다
 // 계약은 docs/features/board/board-feature-pr-rows/design.md 의 「머지 반영」 이 소유한다
 
 import type { BoardOp } from "../../../../../modules/work-board/ops.ts"
@@ -13,6 +14,9 @@ import { addRowPr, applyTable, branchRowNumber, hasPrRows, hiddenStageLine, merg
 import { featureMergePlan, featureStageOfLine, implementationHold, isFeatureItem } from "../../core/feature-stages.ts"
 import { prNumbers, type BoardItem, type BoardStep } from "../../core/board.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
+import type { ChangedFile, MergeStageHold } from "../../core/merge-stage.ts"
+import { isObject } from "../../core/json.ts"
+import { withNext } from "../help/next.ts"
 import { autoAdvanceOf } from "../../core/auto-advance.ts"
 import { ConfigError, loadConfig } from "../config.ts"
 import { designNewer, designTable } from "./design-table.ts"
@@ -44,6 +48,26 @@ export function followAuto(repo: string): boolean {
 }
 
 export const advanceProblem = (plan: FeatureAdvance | AdvanceProblem | null): plan is AdvanceProblem => plan !== null && "problem" in plan
+
+// PR 이 바꾼 파일(mergeStageHold 의 입력). 읽지 못하면 null 이고 막지 않는다
+export function changedFiles(repo: string, pr: string): ChangedFile[] | null {
+  const got = jsonResult<{ files?: unknown }>(github().pulls.viewJson(pr, "files", { cwd: repo, lookup: "pr-files" }))
+  return got.ok && Array.isArray(got.data?.files) ? got.data.files.filter((file): file is ChangedFile => isObject(file) && typeof file.path === "string") : null
+}
+
+// 단계를 끝내지 않고 머지만 기록할 때 코디네이터가 볼 줄
+export function stageHoldLine(id: string, pr: string, hold: MergeStageHold): string {
+  const where = hold.steps.join(",")
+  if (hold.kind === "closed")
+    return withNext(`BOARD ${id} merge-not-advanced PR #${pr} 걸린 단계 ${where} 가 이미 끝나 다음 단계로 넘기지 않는다`, `orch board show ${id} 로 다음 단계를 확인하고 빠졌으면 add-step 한다`)
+  return `BOARD-SYNC-SKIP ${id} stage-mismatch: PR #${pr} 은 기능 spec 을 새로 만든 PR 인데 worker 줄이 단계 ${where}(${hold.owned.join(",") || "-"})를 가리킨다. 그 단계를 끝내지 않고 머지만 기록한다. 이 PR 로 끝난 단계면 orch board step ${id} <번호> done 으로 끝낸다`
+}
+
+// 단계는 그대로 두고 PR 을 pr 칸에서 merged-pr 로 옮긴다. 다음 틱에 다시 판정하지 않게 한다
+export function mergedOnlyOp(item: BoardItem, pr: string): BoardOp {
+  const remaining = [...prNumbers(item.pr)].filter((one) => one !== pr).join(", ")
+  return { kind: "set", id: item.id, fields: { pr: remaining, "merged-pr": [...new Set([...prNumbers(item["merged-pr"]), pr])].join(", ") } }
+}
 
 // 이 반영으로 끝나는 항목을 닫을지(finish)를 부른 쪽의 판정대로 담은 동작. 닫지 않으면 단계와 줄은 끝내고 항목은 doing 으로 둔다.
 // 닫지 않아도 마지막 단계의 기록(final)은 남긴다. 다음 board-sync 가 이 기록으로 기능이 끝난 것을 알고 닫는다.

@@ -76,7 +76,7 @@ export const DEL: HelpDoc = {
   command: "orch board del",
   purpose: "done 항목을 지운다. 묻지 않으므로 먼저 `orch board list --status done` 으로 본다. 지우기 전 파일은 <보드>.bak 에 한 세대 남는다.",
   args: "<항목> [--force] | --done [옵션]",
-  options: [["--force", "done 이 아니어도 지운다. 진행 중이면 동기화가 다시 만들 수 있다"], ["--done", "끝난 항목 전부"], ...COMMON],
+  options: [["--force", "done 이 아니어도 지운다. 진행 중이면 머지 뒤 마무리(finish-pr)가 다시 만들 수 있다"], ["--done", "끝난 항목 전부"], ...COMMON],
   exit: EXIT,
 }
 

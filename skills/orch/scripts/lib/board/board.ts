@@ -13,7 +13,7 @@ import { taskAdapter } from "./task-adapters.ts"
 import { INTERIM, absorbedIds, itemById, prNumbers, NOTE, detailText, detailLines, WORKER_REPORT_STEP } from "../../core/board.ts"
 import { withoutCode } from "../../../../../modules/kit/code-fence.ts"
 import { linesRev } from "../../../../../modules/work-board/item.ts"
-import { hasPrRows, prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
+import { hasPrRows, pickRow, prRowsOf, rowLabel, rowMerged } from "../../../../../modules/work-board/pr-rows.ts"
 import { find, normalizeItem, stepsOf, type BoardOp, type Fields, type Item } from "../../../../../modules/work-board/ops.ts"
 import { itemObject, readBoard as readStoreBoard } from "../../../../../modules/work-board/store.ts"
 import type { BoardItem, BoardDetail, BoardStep } from "../../core/board.ts"
@@ -71,14 +71,22 @@ export function specItemId(repo: string, text: string): string | null {
   }
 }
 
-// 새 항목 지시서를 시작하기 전에 registerBoard 에서 쓸 id 를 구한다.
-export function newBoardItemId(repo: string, worktree: string, name = ""): string | null {
+// 새 항목 지시서를 시작하기 전에 registerBoard 에서 쓸 id 를 구한다. review 는 리뷰나 검증 지시서인가다
+export function newBoardItemId(repo: string, worktree: string, name = "", review = false): string | null {
   const fallback = name || basename(worktree) || null
   try {
-    return newestWorktreeItem(readBoard(boardPath(repo)), basename(worktree))?.id ?? fallback
+    const items = readBoard(boardPath(repo))
+    return newestWorktreeItem(items, basename(worktree))?.id ?? (review && fallback ? freeItemId(items, fallback) : fallback)
   } catch {
     return fallback
   }
+}
+
+// 보드에 없는 새 id. 이미 있는 이름(다른 항목에 합쳐진 id 포함)이면 뒤에 -r2, -r3 을 붙인다
+function freeItemId(items: BoardItem[], wanted: string): string {
+  let id = wanted
+  for (let n = 2; itemById(items, id); n++) id = `${wanted}-r${n}`
+  return id
 }
 
 export function artifactBoardId(repo: string, text: string, worktree: string, name = ""): string | null {
@@ -86,7 +94,8 @@ export function artifactBoardId(repo: string, text: string, worktree: string, na
   if (document.format !== "frontmatter" || document.meta.board.none) return null
   const { id, new: fresh } = document.meta.board
   if (id) return specItemId(repo, text)
-  if (fresh) return newBoardItemId(repo, worktree, name)
+  const review = workerRoleOf(text) !== null || document.meta.pr !== undefined
+  if (fresh) return newBoardItemId(repo, worktree, name, review)
   try {
     const file = boardPath(repo)
     const items = readBoard(file).filter((item) => item.status !== "decide")
@@ -288,8 +297,27 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
       /* 결과 JSON 이 없는 명령이다 */
     }
   }
+  // 지시서의 `PR 줄:` 번호(board.pr_row)
+  const prRow = prRowOf(text)
+  // 지시서의 PR 줄에 이 worker 를 걸 수 없는 이유. 걸 수 있거나 번호가 없으면 null 이다. 머지된 줄은 그 PR 을 다시 보는 리뷰와 검증만 붙는다.
+  // spec-lint 가 띄우기 전에 같은 것을 막으므로, 그 뒤에 보드가 바뀐 경우다
+  function prRowProblem(item: BoardItem, role: WorkerRole, rowPr: string): string | null {
+    if (prRow === null) return null
+    if (!hasPrRows(item)) return "항목에 PR 줄이 없다"
+    const pr = Number(rowPr || reviewPr) || undefined
+    const picked = pickRow(item as Item, { number: prRow, pr })
+    if (picked === null || typeof picked === "string") return picked
+    return rowMerged(picked) && role !== "review" && role !== "verify" ? `PR 줄 ${rowLabel(picked) || picked.name} 은 이미 머지됐다` : null
+  }
+  function noteUnpicked(id: string, reason: string): void {
+    process.stderr.write(`BOARD-PR-ROW-UNPICKED 지시서의 PR 줄 ${prRow} 에 붙이지 못했다: ${reason}. 맞는 줄이 있으면 orch board pr-row ${id} <번호> --assign ${wt} 로 붙인다\n`)
+  }
   // rowPr 은 이 worker 가 이어서 다루는 PR 이다. 그 PR 이 걸린 PR 줄의 배정을 유지한다
-  function add(item: BoardItem | undefined, id: string, role: WorkerRole, stages = "", todo = "", rowPr = ""): boolean {
+  // stages 는 보드에 단계를 더할 수 있어(followStages) PR 줄을 걸 수 있는지 먼저 본 뒤에 부른다
+  function add(item: BoardItem | undefined, id: string, role: WorkerRole, stagesFor: () => string = () => "", todo = "", rowPr = ""): boolean {
+    const rowProblem = item ? prRowProblem(item, role, rowPr) : null
+    if (rowProblem) noteUnpicked(id, rowProblem)
+    const stages = stagesFor()
     const op: BoardOp = {
       kind: "worker-add",
       id,
@@ -300,7 +328,14 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
       ...(item ? keepArgs(item) : {}),
       ...(rowPr && hasPrRows(item) ? { rowPr } : {}),
     }
-    const done = writeBoard(file, [op])
+    const rowGiven = prRow !== null && hasPrRows(item) && rowProblem === null
+    let done = writeBoard(file, [rowGiven ? { ...op, prRow: String(prRow) } : op])
+    // 확인한 뒤 줄이 사라졌다. worker 는 이미 떴으므로 줄 없이라도 붙인다
+    if (rowGiven && !done.result.ok && done.result.refusal.kind === "invalid") {
+      const reason = done.result.refusal.message
+      done = writeBoard(file, [op])
+      if (done.code === 0) noteUnpicked(id, reason)
+    }
     if (done.code === 0) {
       noteRow(done.stdout)
       return true
@@ -335,7 +370,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     }
     const kept = lines(found[0].details).filter((d) => !plain(d).startsWith(INTERIM))
     const r = result(found[0], found[0].id, "follow")
-    const added = add(found[0], found[0].id, r.role, "", "", interim.pr ?? "")
+    const added = add(found[0], found[0].id, r.role, undefined, "", interim.pr ?? "")
     write(
       [
         {
@@ -368,13 +403,15 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     return "item" in found ? found.item : undefined
   }
   const same = explicit || reviewRole ? undefined : freshOnly ? newestWorktreeItem(open, wt) : findSame()
-  const id = explicit || (same?.id as string | undefined) || name || basename(worktree)
+  const wanted = explicit || (same?.id as string | undefined) || name || basename(worktree)
+  // 여기까지 온 리뷰와 검증은 붙일 대상을 찾지 못했다. 이름만 같은 다른 항목을 고치지 않게 새 id 로 만든다
+  const id = reviewRole ? freeItemId(items, wanted) : wanted
+  if (reviewRole && remembered.value?.item !== id) remembered.value = undefined
   const title = specTitle(text, { items, explicit, task, id })
   const item = items.find((row) => row.id === id)
   const r = result(item, id, reviewRole ?? (item ? "follow" : "impl"))
   const reportOnly = noPrInstruction(text)
   const featureStages = !reviewRole && featureSpecOf(text) !== null ? featureStagesOf(text) : null
-  const prRow = prRowOf(text)
   // 차수를 생략한 implementation 은 파서가 1/1 로 채운다. PR 줄이 둘 이상이면 그 1 은 줄을 고를 근거가 아니라 차수 없이 넘긴다.
   // 채운 값을 넘기면 동시에 띄운 구현 worker 가 모두 1번 줄에 붙는다. 줄이 하나면 1/1 이 그 줄이라 그대로 둔다
   const partUnknown = prRowsOf(item).length > 1 && !/(?:^|\s)implementation\s+\d+\/\d/.test(featureStageLine(text)?.text ?? "")
@@ -387,7 +424,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     if (seeded) write([{ kind: "set", id, fields: { stages: "" }, detail: detailLines(withoutSeed) }], item)
     const root = mainCheckout(repo)
     const feature = featureFolderOf(text, root)
-    // 업무 칸은 fill 없이 넘긴다(worker-add 는 fill 을 받지 않는다)
+    // 업무 칸은 worker-add 가 번호와 주소가 모두 빌 때만 채운다(set 의 fill 과 같다)
     write([
       {
         kind: "worker-add",
@@ -435,7 +472,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
   // PR 없는 일의 「할 일」 번호 → 보드 단계 번호(worker 줄의 todo-steps). worker_done 의 steps= 를 이 짝으로 옮긴다.
   // 새 단계를 만들지 않는 기존 항목에 붙으면 짝이 없다(빈 문자열)
   const todoMap = (start: number): string => (reportOnly ? [...todoNumbered(text).keys()].map((n, i) => `${n}=${start + i}`).join(",") : "")
-  const added = item && !reviewRole ? add(item, id, r.role, !reopen && r.role === "follow" ? followStages(item) : "", reopen || requestStart ? todoMap(reopenStart) : "") : false
+  const added = item && !reviewRole ? add(item, id, r.role, () => (!reopen && r.role === "follow" ? followStages(item) : ""), reopen || requestStart ? todoMap(reopenStart) : "") : false
   const representative: Fields = added ? {} : { worktree: wt, ...branchFields }
   if (item && reopen) {
     const { fields, detail } = reopened(item, milestones())
@@ -483,7 +520,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
       fill: taskFill,
     },
   ])
-  add(undefined, id, r.role, "", todoMap(1))
+  add(undefined, id, r.role, undefined, todoMap(1))
   return r
   // 앞 PR 이 열려 있는 마일스톤 항목에 새 브랜치의 후속 줄이 붙을 때 더할 PR·머지 단계. 더한 번호를 `pr=N,merge=M` 로 돌려준다.
   // 앞 PR 이 아직 이어지지 않았거나 이미 머지됐으면, 같은 워크트리 재시도나 같은 브랜치이면, 단계 항목이 아니면 더하지 않는다(빈 문자열).
@@ -605,7 +642,7 @@ export function taskOf(text: string, pattern: RegExp | null = null): SpecTask | 
 
 export { hasTask }
 
-// 지시서의 업무 연결 줄과 그 번호를 어댑터로 맞춘 task-ref. 설정을 읽지 못하면 번호를 그대로 쓰지 않고 ref 를 null 로 둔다
+// 지시서의 업무 연결 줄과 그 번호를 어댑터로 맞춘 task-ref. 설정을 읽지 못하면 맞추지 않은 번호를 그대로 ref 로 두고 stderr 에 알린다. 업무 줄이 없을 때만 ref 가 null 이다
 export function taskRefOf(repo: string, text: string): { task: SpecTask | null; adapter: TaskAdapter | null; ref: string | null } {
   const task = taskOf(text, boardSettings(repo).taskLine)
   let adapter: TaskAdapter | null = null

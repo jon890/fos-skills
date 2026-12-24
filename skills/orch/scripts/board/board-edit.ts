@@ -325,6 +325,8 @@ export async function main(argv: string[]): Promise<number> {
   else if (verb === "del" && args.length === 1 && values.done && !values.force) call = { op: { kind: "del-done", all: true } }
   else if (verb === "get" && GET_FIELDS.includes(third as (typeof GET_FIELDS)[number]) && ((third === "step" && args.length === 4 && /^\d+$/.test(action)) || (third !== "step" && args.length === 3)))
     call = { read: "get", id, field: third as GetField, number: third === "step" ? Number(action) : undefined }
+  else if (verb === "get" && third !== undefined && !(GET_FIELDS as readonly string[]).includes(third))
+    return usage(`모르는 칸이다: ${third}. 받는 칸: ${GET_FIELDS.filter((field) => field !== "step").join(" ")}, step <번호>`)
   else if (verb === "list" && args.length === 1) call = { read: "items", statuses: values.status }
   else if (verb === "set" && [2, 3].includes(args.length) && values.on === undefined && (third !== undefined || hasFieldEdit)) {
     if (values.reason !== undefined && third !== "done") return usage("--reason 은 상태를 done 으로 바꿀 때만 쓴다")
@@ -492,7 +494,7 @@ export async function main(argv: string[]): Promise<number> {
       waits = []
     }
     if (waits.length > 0 && values.reason === undefined) {
-      process.stderr.write(`끝나지 않은 wait 단계가 남아 done 으로 바꾸지 않는다: ${waits.map((step) => `${step.number}. ${step.text}`).join(", ")}. 넘기려면 --reason "<이유>"\n`)
+      process.stderr.write(`끝나지 않은 wait 단계가 남아 done 으로 바꾸지 않는다: ${waits.map((step) => step.text).join(", ")}. 넘기려면 --reason "<이유>"\n`)
       return 1
     }
     if (values.reason !== undefined) call.op.fields = { ...call.op.fields, "done-reason": values.reason.trim() }
