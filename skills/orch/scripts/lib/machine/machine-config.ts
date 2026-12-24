@@ -17,6 +17,7 @@ import {
   capacityPairProblem,
   DEFAULT_CLOUD_DEADLINE_MIN,
   DEFAULT_CLOUD_MAX,
+  DEFAULT_CLOUD_WAITING_MAX,
   DEFAULT_CLOUD_WEEKLY_LIMIT,
   DEFAULT_DISK_FREE_GB,
   DEFAULT_GROW_INTERVAL_SEC,
@@ -66,12 +67,13 @@ export function distributeSettings(): MachineDistribute {
 }
 
 // 클라우드 세션의 계정과 상한. 계정이 없으면 시작하지 않는다. 절이 틀리면 ConfigError 를 던진다
-export type CloudSettings = { account: string | null; max: number; weeklyLimit: number; deadlineMin: number }
+export type CloudSettings = { account: string | null; max: number; waitingMax: number; weeklyLimit: number; deadlineMin: number }
 export function cloudSettings(): CloudSettings {
   const values = loadMachineSection("cloud") ?? {}
   return {
     account: values.account ?? null,
     max: values.max ?? DEFAULT_CLOUD_MAX,
+    waitingMax: values.waiting_max ?? DEFAULT_CLOUD_WAITING_MAX,
     weeklyLimit: values.weekly_limit ?? DEFAULT_CLOUD_WEEKLY_LIMIT,
     deadlineMin: values.deadline_min ?? DEFAULT_CLOUD_DEADLINE_MIN,
   }

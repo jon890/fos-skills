@@ -15,8 +15,9 @@ export const DEFAULT_WORKER_MAX = 10
 // 사람이 없는 인스턴스의 worker 안전 상한 기본값(스펙 instance-distribution DECISION19)
 export const DEFAULT_UNATTENDED_WORKER_MAX = 3
 export const MACHINE_KEYS: readonly string[] = ["unattended", "session_keep_days", "disk_free_gb"]
-export const CLOUD_KEYS: readonly string[] = ["account", "max", "weekly_limit", "deadline_min"]
+export const CLOUD_KEYS: readonly string[] = ["account", "max", "waiting_max", "weekly_limit", "deadline_min"]
 export const DEFAULT_CLOUD_MAX = 2
+export const DEFAULT_CLOUD_WAITING_MAX = 12
 export const DEFAULT_CLOUD_WEEKLY_LIMIT = 80
 export const DEFAULT_CLOUD_DEADLINE_MIN = 60
 export const DEFAULT_SESSION_KEEP_DAYS = 14
