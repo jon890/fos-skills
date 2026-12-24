@@ -5,9 +5,11 @@
 //       그 뒤에 끊기면 세션이 생겼을 수 있어 다시 시작하지 않는다.
 // 시작 전에 막히면 항목을 그대로 두고 이유를 cloudBlocked 에 적는다. 다음 틱에 다시 본다.
 // 세션이 없는 것을 확인한 실패는 항목을 되돌리고 이유를 cloudReturned 에 적는다. 그 항목은 맥에서만 기다린다.
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { lintSpecs, renderFinding, fixedRecommend } from "../../spec/spec-lint.ts"
 import { optionValue } from "../args.ts"
+import { boardPath } from "../board/board-file.ts"
+import { readBoard } from "../board/board.ts"
 import { handlerFile } from "../coordinator/events.ts"
 import { handoffHold } from "../distribution/handoff-hold.ts"
 import { lockFile, readRecords } from "../distribution/handoff-records.ts"
@@ -75,6 +77,15 @@ export async function recoverClouds(repo: string, now: number): Promise<void> {
 
 type Ready = { meta: SpecFrontmatter; title: string; body: string; text: string; common: string; dir: string; base: string; account: CloudAccount; settings: Parameters<typeof roomLeft>[0] }
 
+// 이 요청의 보드 항목. 항목 없이 이슈만 준비한 요청은 그 뒤에 생긴 같은 이슈의 항목으로 본다
+function onBoard(repo: string, row: LaunchWait): string | null {
+  const own = boardItemOf(repo, row.item ?? null)
+  if (own) return String(own.id)
+  const issue = row.cloud?.issue
+  if (!issue || !existsSync(boardPath(repo))) return null
+  return (readBoard(boardPath(repo)).find((item) => item.issue === issue)?.id as string | undefined) ?? null
+}
+
 function heldBy(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | null {
   const hold = handoffHold(repo, { item: row.item, branch: meta.branch })
   if (hold) return `${hold.item} 은 인계 준비 중이다(${hold.handoff})`
@@ -82,8 +93,9 @@ function heldBy(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | 
   // 이 맥에서 넘긴 기능은 넘길 때 클라우드 표시를 지운다(keepOffCloud). 여기서는 상대가 가져간 기능처럼 그 명령을 거치지 않은 것을 본다.
   // 되돌아온 기능은 새 id 의 항목으로 오므로 넘긴 기록의 옛 id 로 찾지 않는다
   try {
-    if (!row.item || boardItemOf(repo, row.item)) return null
-    const given = readRecords(repo).find((one) => one.role === "send" && one.state === "done" && (one.item === row.item || one.issue === row.cloud?.issue || one.branch === meta.branch))
+    if (onBoard(repo, row)) return null
+    const issue = row.cloud?.issue
+    const given = readRecords(repo).find((one) => one.role === "send" && one.state === "done" && (one.item === row.item || one.issue === issue || one.branch === meta.branch))
     return given ? `${given.item} 은 다른 맥에 넘겼다(${given.id}). 맥에서도 띄우지 않으려면 \`orch worker wait-drop ${row.id}\` 로 뺀다` : null
   } catch (error) {
     return `인계 기록이나 보드를 읽지 못했다: ${(error as Error).message}`
@@ -116,7 +128,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say): Prom
   const acked = optionValue(row.args, "--lint-ack") !== null
   const found = lintSpecs({ repo, specs: [row.spec!], active, base: verdict.base, recommend: fixedRecommend(null) }).find((one) => one.blocking && (!acked || one.kind === "클라우드"))
   if (found) return no(`지시서 검사가 막았다: ${renderFinding(found)}`)
-  const claim = await claimStartRefusal(repo, row.item ?? meta.board.id, { out: log, err: log })
+  const claim = await claimStartRefusal(repo, onBoard(repo, row) ?? row.item ?? meta.board.id, { out: log, err: log })
   if (claim) return no(claim)
   const common = readCommonDocument(repo, { file: commonRefOf(row.spec!, repo) })
   if (common.errors.length) return no(`공통 지시서: ${common.errors[0]}`)

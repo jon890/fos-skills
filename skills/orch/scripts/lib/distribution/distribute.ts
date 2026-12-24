@@ -30,7 +30,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, isAbsolute, join, relative, sep } from "node:path"
-import { captured, handoffCommit, handoffEnv, Refused, runRelayFollowups, sendHandoff, syncHandoffs, type Env } from "../../board/board-handoff.ts"
+import { captured, handingOver, handoffCommit, handoffEnv, Refused, runRelayFollowups, sendHandoff, syncHandoffs, type Env } from "../../board/board-handoff.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import {
   candidates,
@@ -584,7 +584,9 @@ async function handOver(env: Env, plan: Extract<Plan, { state: "on" }>, waiting:
     const head = summaryHead(Math.floor((now - waiting.registeredAt) / 60_000), stage)
     const full = summaryText(head, spec ? specGoal(spec) : null, SUMMARY_MAX)
     const summary = summaryProblem(full) ? head : full
-    const sent = await locked(lockFile(repo), () => captured(() => sendHandoff(env, id, instance.id, summary, { auto: true, ...(texts.length > 0 ? { specs: texts } : {}) })))
+    const sent = await locked(lockFile(repo), () =>
+      handingOver(env, id, () => captured(() => sendHandoff(env, id, instance.id, summary, { auto: true, ...(texts.length > 0 ? { specs: texts } : {}) }))),
+    )
     for (const line of sent.lines) log(line)
     recorded = sent.value.id !== null
     const failed = sent.lines.find((line) => line.startsWith("HANDOFF-REFUSED "))

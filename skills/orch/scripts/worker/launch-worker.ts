@@ -1579,7 +1579,7 @@ function cloudWish(a: Args, repo: string, remote: boolean): { ok: true; model: s
 // 대기 줄에 덧붙이는 클라우드 판단. 실제 시작은 상주 루프만 한다
 function cloudNote(repo: string, id: string, model: string): string {
   const row = launchWaits(repo).find((entry) => entry.id === id)
-  if (!row?.cloud) return row?.cloudReturned ? `. 클라우드에서 되돌아온 요청이라 맥에서만 띄운다: ${row.cloudReturned}` : ""
+  if (!row?.cloud) return row?.cloudReturned ? `. 맥에서만 띄우는 요청이다: ${row.cloudReturned}` : ""
   const verdict = cloudVerdict(repo, model)
   // 담당 저장소의 대기 목록은 다른 메인의 루프가 다시 띄운다. 그 루프는 클라우드에서 시작하지 않는다
   if (verdict.ok && findMain(repo).kind === "none") return ". 이 저장소를 맡은 메인이 없어 클라우드에서는 시작하지 않는다"

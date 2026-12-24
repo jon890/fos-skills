@@ -389,6 +389,17 @@ function saveVerifications(env: Env, m: HandoffMessage, messageId: string): bool
 
 export type SendResult = { code: 0 | 1; id: string | null }
 
+// 넘기거나 준비하는 일을 부르고, 그 기능의 대기 항목을 클라우드에서 시작하지 않게 한다. 인계 잠금 안에서 부르며, 인계를 보내는 자리는 모두 이것을 거친다.
+// 항목은 먼저 읽는다. 보내다 실패해도 기록이 남았으면 다시 보내므로 넘긴 것으로 본다
+export async function handingOver<T>(env: Env, itemId: string, act: () => T): Promise<T> {
+  const given = findItem(env, itemId)
+  try {
+    return act()
+  } finally {
+    if (given && activeHandoff(env.repo, itemId, given.issue)) await keepOffCloud(env.repo, { ids: [itemId, ...absorbedIds(given)], issue: given.issue })
+  }
+}
+
 // 클라우드에서 도는 작업은 worker 줄이 없다. 넘기면 받은 맥이 같은 일을 다시 시작한다
 function refuseCloud(repo: string, item: Record<string, unknown>): void {
   const ids = [item.id, ...absorbedIds(item)]
@@ -1257,7 +1268,7 @@ export async function runRelayFollowups(env: Env, runId: string, opts: { relayOn
   for (const record of readRecords(env.repo)) {
     if (record.role !== "receive" || !record.pullRequestedAt || record.pullDoneAt) continue
     if (record.pullFailedReason === "private-words" || record.pullFailedReason === "no-word-list") continue
-    const done = await locked(lockFile(env.repo), () =>
+    const back = () =>
       captured(() => {
         // 잠금 밖에서 읽은 목록이라, 겹친 다른 --sync 가 이미 마쳤는지 잠금 안에서 다시 본다
         const fresh = readRecord(env.repo, record.id)
@@ -1268,8 +1279,8 @@ export async function runRelayFollowups(env: Env, runId: string, opts: { relayOn
           if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
           say(`HANDOFF-WAIT ${record.item} 가져오기 요청의 되돌림을 하지 못했다: ${e.message}`)
         }
-      }),
-    )
+      })
+    const done = await locked(lockFile(env.repo), () => handingOver(env, record.item, back))
     for (const line of done.lines) out(line)
   }
 }
@@ -1351,15 +1362,7 @@ export async function main(argv: string[]): Promise<number> {
       }
       return sending ? sendHandoff(env, positionals[0], values.on!, values.summary).code : syncHandoffs(env, values.run!, { relayOnly })
     }
-    const code = await locked(lockFile(repo), async () => {
-      const given = positionals.length === 1 ? findItem(env, positionals[0]) : undefined
-      try {
-        return await act()
-      } finally {
-        // 보내다 실패해도 기록이 남았으면 다시 보내므로 넘긴 것으로 본다
-        if (given && activeHandoff(repo, String(given.id), given.issue)) await keepOffCloud(repo, { ids: [String(given.id), ...absorbedIds(given)], issue: given.issue })
-      }
-    })
+    const code = await locked(lockFile(repo), () => (positionals.length === 1 ? handingOver(env, positionals[0], act) : act()))
     if (syncing) await runRelayFollowups(env, values.run!, { relayOnly })
     return code
   } catch (e) {

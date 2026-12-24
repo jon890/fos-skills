@@ -44,7 +44,7 @@ test("클라우드에서 되돌아온 요청을 다시 띄우면 클라우드에
     }),
   )
   const again = await start()
-  assert.match(again.stdout, /되돌아온 요청이라 맥에서만 띄운다: 폴더 신뢰를 확인하지 않았다/)
+  assert.match(again.stdout, /맥에서만 띄우는 요청이다: 폴더 신뢰를 확인하지 않았다/)
   assert.doesNotMatch(again.stdout, /다음 틱에 시작한다/)
 })
 
