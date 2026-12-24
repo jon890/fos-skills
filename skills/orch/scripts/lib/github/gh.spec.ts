@@ -6,7 +6,7 @@ import { after, before, describe } from "node:test"
 import { fakeCommand, test } from "../../../tests/helpers/command-test.ts"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { ConfigError } from "../config.ts"
-import { apiTarget, cancelledOnly, checkSnapshot, ciState, gh, ghBin, ghJson, isOwnPr, ownAuthors, requiredNames, updateBranch } from "./gh.ts"
+import { apiTarget, cancelledOnly, checkSnapshot, ciState, gh, ghBin, ghJson, ghRepoFacts, isOwnPr, ownAuthors, requiredNames, updateBranch } from "./gh.ts"
 import { fakeCommandRules } from "../../../tests/fixtures/fake-bin.ts"
 import type { FakeBin } from "../../../tests/fixtures/fake-bin.ts"
 import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
@@ -76,6 +76,33 @@ describe("gh", () => {
     assert.deepEqual(ghJson(["pr", "list"], { cwd: dir }), { ok: true, data: [{ number: 7 }] })
     assert.equal(ghJson(["broken"], { cwd: dir }).ok, false)
   })
+})
+
+test("저장소 조회의 시간 초과는 공유 캐시에 남지 않아 다시 부르면 GitHub 를 새로 읽고, 성공한 답만 다음 호출이 다시 쓴다", (t) => {
+  const repo = mkdtempSync(join(dir, "facts-"))
+  const before = { GH: process.env.GH, ORCH_DIR: process.env.ORCH_DIR, ORCH_GH_CACHE: process.env.ORCH_GH_CACHE }
+  t.after(() => {
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  process.env.GH = "facts-gh"
+  process.env.ORCH_DIR = join(repo, ".orch")
+  process.env.ORCH_GH_CACHE = "1"
+  let reads = 0
+  fakeCommand("facts-gh", (args) => {
+    if (args[1] !== "repos/o/r") return { code: 1, stdout: "", stderr: "", timedOut: false }
+    reads += 1
+    return reads === 1
+      ? { code: 124, stdout: "", stderr: "", timedOut: true }
+      : { code: 0, stdout: '{"visibility":"public","owner":{"login":"o","type":"User"},"default_branch":"main"}', stderr: "", timedOut: false }
+  })
+  assert.deepEqual(ghRepoFacts(repo, "o/r"), { visibility: "unknown", owner: null, ownerType: null, defaultBranch: null, failure: "timeout" })
+  const found = { visibility: "public", owner: "o", ownerType: "User", defaultBranch: "main" }
+  assert.deepEqual(ghRepoFacts(repo, "o/r"), found)
+  assert.deepEqual(ghRepoFacts(repo, "o/r"), found)
+  assert.equal(reads, 2)
 })
 
 describe("apiTarget", () => {

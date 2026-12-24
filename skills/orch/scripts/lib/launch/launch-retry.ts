@@ -8,6 +8,7 @@
 import { isObject } from "../../core/json.ts"
 import { rateLimitedAt, rateLimitOutput, UNKNOWN_RESET_MS } from "../github/gh-rate-limit.ts"
 import { ghTransportError } from "../github/gh-tick.ts"
+import type { GhFailure } from "../github/port.ts"
 import type { RunResult } from "../proc.ts"
 import type { RetryWait } from "./launch-wait-row.ts"
 
@@ -45,6 +46,11 @@ export function transientOf(text: string, now = Date.now()): LaunchRetry | null 
 export function gitTransient(result: RunResult): LaunchRetry | null {
   if (result.code === 0) return null
   return transientOf(result.stderr) ?? (result.timedOut ? { cause: "network", reason: "git 원격이 제한 시간 안에 답하지 않았다" } : null)
+}
+
+// 실패한 gh 호출을 적은 글의 판정. failure 는 그 호출의 실패 종류다. 시간 초과는 글에 원인이 없어도 잠깐의 문제다
+export function ghTransient(text: string, failure?: GhFailure["kind"]): LaunchRetry | null {
+  return transientOf(text) ?? (failure === "timeout" ? { cause: "network", reason: text.trim().slice(0, REASON_MAX) } : null)
 }
 
 export const retryLine = (retry: LaunchRetry): string => `${LAUNCH_RETRY} ${JSON.stringify(retry)}`

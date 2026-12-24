@@ -18,6 +18,7 @@ import { apiHostname, GhRateLimit, remoteHost } from "./gh-call.ts"
 import type { BudgetResources, Slowdown } from "./gh-rate-limit.ts"
 import { BUDGET_RESOURCES, HEADER_SHARE, leastRemaining, machineAccountKey, machineGhDir, readBudget, recordBudget, resourcesSlowdown } from "./gh-rate-limit.ts"
 import { failureText, github } from "./port.ts"
+import type { GhFailure } from "./port.ts"
 import type { HeadRun } from "../../core/checks.ts"
 import { parseHeadRuns } from "../../core/checks.ts"
 import type { Visibility } from "../private-words.ts"
@@ -106,12 +107,14 @@ export function ghRepoVisibility(cwd: string): Visibility {
   return got.ok ? parseVisibility((got.value as { visibility?: unknown } | null)?.visibility) : "unknown"
 }
 
-// 저장소의 공개 여부, 소유자, 기본 브랜치를 `gh api repos/<slug>` 한 번으로 읽는다. 공유 캐시를 쓴다. 읽지 못하면 visibility 가 unknown 이다.
+// 저장소의 공개 여부, 소유자, 기본 브랜치를 `gh api repos/<slug>` 한 번으로 읽는다. 공유 캐시를 쓴다. 읽지 못하면 visibility 가 unknown 이고, 호출이 실패했으면 failure 에 실패 종류가 있다.
 // 기능 이슈를 만들 수 있는 저장소인지 정할 때 쓴다(lib/board/issues.ts)
-export type RepoFacts = { visibility: Visibility; owner: string | null; ownerType: string | null; defaultBranch: string | null }
+export type RepoFacts = { visibility: Visibility; owner: string | null; ownerType: string | null; defaultBranch: string | null; failure?: GhFailure["kind"] }
 export function ghRepoFacts(cwd: string, slug: string): RepoFacts {
   const got = github().repos.info({ host: "", slug }, "api", { cwd })
-  if (!got.ok || !got.value || typeof got.value !== "object") return { visibility: "unknown", owner: null, ownerType: null, defaultBranch: null }
+  const unknown: RepoFacts = { visibility: "unknown", owner: null, ownerType: null, defaultBranch: null }
+  if (!got.ok) return { ...unknown, failure: got.failure.kind }
+  if (!got.value || typeof got.value !== "object") return unknown
   const data = got.value as { visibility?: unknown; private?: unknown; owner?: { login?: unknown; type?: unknown }; default_branch?: unknown }
   const word = typeof data.visibility === "string" ? data.visibility.toUpperCase() : null
   const visibility: Visibility = word ? parseVisibility(word) : typeof data.private === "boolean" ? (data.private ? "private" : "public") : "unknown"
