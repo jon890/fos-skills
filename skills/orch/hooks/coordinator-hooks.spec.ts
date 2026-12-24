@@ -312,6 +312,53 @@ describe("block-git-after-cd", () => {
     assert.ok(performance.now() - started < 3_000)
   })
 
+  test("묶음 뒤의 git 쓰기는 닫는 중괄호 뒤의 연결자로 판단한다", async () => {
+    for (const command of [
+      "{ cd /r && npm test; } && git push",
+      "{ cd /r && git add -A && git commit -m x; } && git push",
+      "{\n  cd /r && npm test\n} && git push",
+      "{\n  cd /r && npm test;\n  # 끝\n} && git push",
+      "{ { cd /r && ls; }; } && git push",
+      "{ cd /r; } && git push",
+      "{ cd /r && ls; } > log 2>&1 && git push",
+      "{ cd /r && ls; } || exit 1\ngit push",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+    for (const command of [
+      "{ cd /r; git push; }",
+      "{ cd /r; ls; } && git push",
+      "{ cd /r && ls; }; git push",
+      "{ cd /r && ls; }\ngit push",
+      "{ cd /r && ls; } || git push",
+      "{ cd /r && ls; } && ls; git push",
+      "{ cd /r || true; } && git push",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+  })
+
+  test("파이프나 & 에 물린 묶음은 하위 셸이라 안과 밖을 따로 판단한다", async () => {
+    for (const command of [
+      "{ cd /r && npm test; } 2>&1 | tail -5; git push",
+      "{ cd /r && npm test; } | tail -5\ngit push",
+      "{ cd /r; npm test; } |& tail -5 && git push",
+      "ls | { cd /r; cat; }; git push",
+      "{ cd /r && npm test; } & git push",
+      "{ cd /r && echo ${x:-a}; } | cat; git push",
+      "{ { cd /r; ls; } | cat; }; git push",
+      "set -e\n{ cd /r; git push; } | tee log",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+    for (const command of [
+      "{ cd /r; git push; } | tee log",
+      "ls | { cd /r; git push; }",
+      "cd /r; { git push; } 2>&1 | tail -5",
+      "cd /r; { ls && git push; } | cat",
+      "{ cd /r && ls; } || git push | cat",
+      "set -e\nset +e\n{ cd /r; git push; } | tee log",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+  })
+
   test("다른 도구와 읽지 못한 입력은 통과한다", async () => {
     assert.equal(await decide(HOOK, "cd x; git push", {}, "Read"), "pass")
     const r = await runHook(HOOK, "not json")
