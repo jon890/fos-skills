@@ -80,6 +80,13 @@ test("git 저장소가 아닌 폴더에서는 저장소를 다시 찾지 않는�
   assert.equal(pane.state.calls.filter((argv) => argv[0] === "git").length, 1)
 })
 
+test("저장소를 찾는 git 조회는 사용자의 언어와 상관없이 영어 답을 받는다", async () => {
+  const pane = await paneHarness({ files: {} })
+  await pane.start()
+  const index = pane.state.calls.findIndex((argv) => argv[0] === "git")
+  assert.equal(pane.state.inits[index]?.env?.LC_ALL, "C")
+})
+
 const OTHER = {
   id: "x",
   title: "다른 저장소 항목",
@@ -90,18 +97,24 @@ const OTHER = {
   workers: [{ dispatch: "d1", role: "impl", worktree: "fix-login", status: "working", pr: 12, at: "2026-11-20T00:00:00Z" }],
 }
 
+const prRows = (repo: string) => [{ id: "r1", number: 1, name: "첫 PR", requirements: [], after: [], status: "리뷰 중", prs: [{ repo, number: 12 }] }]
+
 test("다른 저장소의 항목에는 이 저장소의 같은 번호 PR 링크, CI, 작업 중 표시를 붙이지 않는다", async () => {
   const run = liveRun({ workers: [workerRow("d1", "fix-login")], prs: [pr(12, "fix-login", "FAILURE")], activePrs: [12] })
   for (const [item, own] of [
     [{ ...OTHER, "feature-repo": "/other" }, false],
     [{ ...OTHER, "feature-repo": "/repo" }, true],
-    [{ ...OTHER, "pr-rows": [{ id: "r1", number: 1, name: "첫 PR", requirements: [], after: [], status: "리뷰 중", prs: [{ repo: "/other", number: 12 }] }] }, false],
+    // PR 줄에 적힌 저장소가 feature-repo 보다 먼저다
+    [{ ...OTHER, "feature-repo": "/other", "pr-rows": prRows("/repo") }, true],
+    [{ ...OTHER, "feature-repo": "/repo", "pr-rows": prRows("/other") }, false],
+    [{ ...OTHER, "feature-repo": "/other", "pr-rows": prRows("") }, false],
+    [{ ...OTHER, "pr-rows": prRows("/other") }, false],
   ] as const) {
     const pane = await paneHarness({ files: { [BOARD]: board(item) }, run })
     await pane.start()
     await pane.tick(LIVE_MS)
     const tree = byKey(await pane.render(), "item-x")
-    const label = JSON.stringify(item["feature-repo" as never] ?? "pr-rows")
+    const label = JSON.stringify([item["feature-repo" as never], item["pr-rows" as never]])
     assert.equal(Boolean(byKey(tree, "pr-12")?.props.href), own, label)
     assert.match(textOf(byKey(tree, "pr-12")), /\[PR #12\]/)
     assert.equal(/CI/.test(textOf(tree)), own, label)
@@ -137,6 +150,30 @@ test("「고쳐 달라」 를 보내지 못하면 글칸과 적은 글이 남는
     await pane.flush()
     assert.equal(byKey(await pane.render(), input)?.props.value, "길게 적은 설명", button)
   }
+})
+
+test("보내는 동안 다른 카드의 글칸을 열어도 보내지 못한 글이 남는다", async () => {
+  const entry = { id: "p", version: 3, kind: "post", title: "댓글", state: "open", run: "run_1", terminal: "t", createdAt: "2026-11-20T00:30:00Z" }
+  let fail = () => {}
+  const failed = new Promise<void>((resolve) => (fail = resolve))
+  const pane = await paneHarness({
+    files: { [BOARD]: board(), "/repo/approvals.json": JSON.stringify({ entries: [entry, { ...entry, id: "q" }] }) },
+    run: async (argv) => {
+      if (!argv.includes("press")) return null
+      await failed
+      return { exitCode: 1, stderr: "신호를 보내지 못했어요\n" }
+    },
+  })
+  await pane.start()
+  byKey(await pane.render(), "approval:p:3:revise")!.props.onPress()
+  byKey(await pane.render(), "approval-note:p:3")!.props.onSubmit("길게 적은 설명", {})
+  await pane.flush()
+  byKey(await pane.render(), "approval:q:3:revise")!.props.onPress()
+  fail()
+  await pane.flush()
+  assert.equal(byKey(await pane.render(), "approval-note:q:3")?.props.value, undefined)
+  byKey(await pane.render(), "approval:p:3:revise")!.props.onPress()
+  assert.equal(byKey(await pane.render(), "approval-note:p:3")?.props.value, "길게 적은 설명")
 })
 
 test("제목을 누른 요청문은 일하는 리뷰 worker 를 적고, worker 목록을 읽지 못했으면 없다고 적지 않는다", async () => {

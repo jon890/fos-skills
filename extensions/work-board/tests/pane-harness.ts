@@ -10,7 +10,16 @@ export async function paneHarness({ files = {}, run }: Options = {}) {
   const { register } = await import("../hooks/register.js?pane=" + ++loaded)
   const hooks = new Map<string, Function>()
   const timers: { ms: number; fn: Function }[] = []
-  const state = { at: Date.parse("2026-11-20T01:00:00Z"), files, run, toasts: [] as string[], filled: [] as string[], commands: [] as string[], calls: [] as string[][] }
+  const state = {
+    at: Date.parse("2026-11-20T01:00:00Z"),
+    files,
+    run,
+    toasts: [] as string[],
+    filled: [] as string[],
+    commands: [] as string[],
+    calls: [] as string[][],
+    inits: [] as (Record<string, any> | undefined)[],
+  }
   register((event: string, filter: any, handler?: Function) => {
     hooks.set(event, handler || filter)
   })
@@ -44,8 +53,9 @@ export async function paneHarness({ files = {}, run }: Options = {}) {
       resolve: () => Object.fromEntries(["Box", "Text", "Button", "Link", "Input"].map((type) => [type, element(type)])),
     },
     process: {
-      run: async (argv: string[]) => {
+      run: async (argv: string[], init?: Record<string, any>) => {
         state.calls.push(argv)
+        state.inits.push(init)
         const found = await state.run?.(argv)
         if (found) return { exitCode: 0, stdout: "", stderr: "", ...found }
         const script = argv.find((arg) => arg.endsWith(".ts")) || ""

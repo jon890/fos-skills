@@ -9,7 +9,7 @@ import { hasPrRows, prRowsOf, rowMerged, rowPaneText, rowViews, rowsProgress } f
 import { compareFosPluginVersions } from "../../../modules/kit/fos-plugin-version.ts"
 import { boardFormatProblem } from "../../../modules/work-board/format.ts"
 import { prNumbers as prNumberTexts } from "../../../skills/orch/scripts/core/board-pr-stages.ts"
-import { currentChecks, FAILED_CONCLUSIONS, FAILED_STATES } from "../../../skills/orch/scripts/core/checks.ts"
+import { actionsIds, currentChecks, FAILED_CONCLUSIONS, FAILED_STATES } from "../../../skills/orch/scripts/core/checks.ts"
 import { normalizeLines, openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReasons } from "./wait-reasons.js"
 import { requestDisplayName, requestView } from "./request-tag.js"
 import { PR_MS, createNetworkPoll } from "./network-poll.js"
@@ -138,18 +138,17 @@ export function prNumbers(value) {
   return [...prNumberTexts(value)].map(Number)
 }
 
-// 항목의 PR 번호 n 이 다른 저장소의 것인가. feature-repo 칸이 다른 저장소이거나, PR 줄에 다른 저장소의 PR 로만 걸린 번호다. 저장소를 적지 않은 항목은 이 저장소의 것으로 본다
+// 항목의 PR 번호 n 이 다른 저장소의 것인가. 그 번호가 걸린 PR 줄의 저장소로 정하고, 걸린 줄이 없거나 저장소가 비었으면 feature-repo 칸으로 정한다. 둘 다 없으면 이 저장소의 것으로 본다
 export function foreignPr(item, n, root) {
   if (!root) return false
-  if (item["feature-repo"]) return item["feature-repo"] !== root
+  const home = item["feature-repo"] || root
   const linked = prRowsOf(item).flatMap((row) => row.prs.filter((pr) => pr.number === n))
-  return linked.length > 0 && linked.every((pr) => pr.repo && pr.repo !== root)
+  return linked.length > 0 ? linked.every((pr) => (pr.repo || home) !== root) : home !== root
 }
 
-// 이 항목의 worker 줄과 요청문에서 찾아볼 열린 PR 목록. 다른 저장소의 항목이면 같은 번호와 브랜치가 다른 PR 이라 null 이다
+// 이 항목의 worker 줄과 요청문에서 찾아볼 열린 PR 목록. 다른 저장소의 것인 번호는 뺀다
 export function ownPrs(item, prs, root) {
   if (!Array.isArray(prs)) return prs
-  if (root && item["feature-repo"] && item["feature-repo"] !== root) return null
   return prs.filter((pr) => !foreignPr(item, pr.number, root))
 }
 
@@ -252,6 +251,7 @@ let approvalSelfBusy = false
 let approvalOrigin = "none" // 마지막 ui.press, ui.input 이벤트의 origin.kind. 나중에 확인할 기록이고 버튼을 막는 조건이 아니다
 let armed = null // real 대기의 「승인」 을 처음 누른 { key, until }
 let approvalForm = null // 글칸을 연 카드의 버전과 동작
+const unsentNotes = new Map() // 보내지 못한 글. 열쇠는 approvalKey(대기, 동작)이고 그 글칸을 다시 그릴 때 넣는다
 let approvalsRoot = "" // 승인 대기를 읽는 주 checkout
 let approvalSelfFull = false // released 까지 읽은 전체 조회가 한 번 성공했는지. 그 전에는 --live 로 넘어가지 않는다
 let approvalReaderSkips = 0 // 조회 준비가 실패한 동안 5초마다 다시 부르지 않고 열두 번에 한 번만 부른다
@@ -513,12 +513,20 @@ export function nextAuthor(prs, current) {
   return names[names.indexOf(current) + 1] || ""
 }
 
+// 지금 실행의 검사. 같은 검사를 다시 돌렸으면 마지막 것만 남긴다(orch 의 currentChecks).
+// 창은 orch 와 달리 실행 목록을 읽지 않아, 취소된 옛 실행의 늦게 시작한 job 이 새 실행의 결과를 밀어낼 수 있다. run id 가 더 작은 실행에 밀린 결과는 도로 센다
+function latestChecks(rollup) {
+  const kept = currentChecks(rollup)
+  const runId = (row) => actionsIds(row.detailsUrl)?.run
+  const older = (a, b) => runId(a) < runId(b)
+  return Array.isArray(rollup) ? rollup.filter((row) => kept.includes(row) || (row && kept.some((one) => older(one, row) && !currentChecks([row, one]).includes(row)))) : kept
+}
+
 // gh pr list --json 의 결과를 PR 한 줄씩으로 바꾼다.
 export function parsePullRequests(stdout) {
   const rows = JSON.parse(stdout)
   return rows.map((pr) => {
-    // 같은 검사를 다시 돌렸으면 마지막 실행만 센다(orch 와 같은 판정)
-    const checks = currentChecks(pr.statusCheckRollup)
+    const checks = latestChecks(pr.statusCheckRollup)
     let pass = 0
     let fail = 0
     let pending = 0
@@ -1227,9 +1235,9 @@ function firstErrorLine(text) {
 }
 
 // 창의 명령은 모두 시작 폴더에서 돈다. 세션이 다른 저장소로 cd 해도 git, gh 조회가 그 저장소를 보지 않는다
-async function run($, argv, timeoutMs = COMMAND_TIMEOUT_MS) {
+async function run($, argv, timeoutMs = COMMAND_TIMEOUT_MS, env = undefined) {
   const cwd = await startFolder($)
-  const { exitCode, stdout, stderr, isStdoutTruncated } = await $.process.run(argv, cwd ? { timeoutMs, cwd } : { timeoutMs })
+  const { exitCode, stdout, stderr, isStdoutTruncated } = await $.process.run(argv, { timeoutMs, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) })
   if (exitCode !== 0) throw new Error(firstErrorLine(stderr || stdout || "종료 코드 " + exitCode))
   if (isStdoutTruncated) throw new Error("명령 출력이 4 MiB 한도에서 잘렸어요")
   return stdout
@@ -1298,9 +1306,10 @@ async function boardRoot($) {
     rootCwd = cwd
     rootRetryAt = Infinity
     try {
-      rootDir = mainRoot(await run($, ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]))
+      rootDir = mainRoot(await run($, ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], COMMAND_TIMEOUT_MS, { LC_ALL: "C" }))
     } catch (failure) {
       rootDir = ""
+      // 위에서 LC_ALL 을 C 로 정해 git 의 답이 영어다
       if (!/not a git repository/i.test(String(failure.message || failure))) rootRetryAt = now + LIVE_MS
     }
   }
@@ -1876,10 +1885,12 @@ async function pressApproval($, entry, action, note, origin) {
     await run($, approvalArgv($.plugin.root, root, entry, action, note, origin), PRESS_TIMEOUT_MS)
     approvals = { ...approvals, open: approvals.open.filter((e) => !sameApproval(e, entry)) }
     if (approvalForm && sameApproval(approvalForm, entry)) approvalForm = null
+    unsentNotes.delete(approvalKey(entry, action))
     $.ui.toast(pressLabel[action] + " 보냈어요: " + entry.title)
   } catch (failure) {
     // 보내는 동안 글칸을 그리지 않아 적은 글이 사라진다. 다시 보낼 수 있게 글칸에 도로 넣는다
-    if (note && approvalForm && sameApproval(approvalForm, entry) && approvalForm.action === action) approvalForm = { ...approvalForm, note }
+    if (note) unsentNotes.set(approvalKey(entry, action), note)
+    else unsentNotes.delete(approvalKey(entry, action))
     $.ui.toast(pressToast(String(failure.message || failure)))
   } finally {
     if (armed?.key === approvalKey(entry, "approve")) armed = null
@@ -2576,7 +2587,7 @@ export function register(on) {
                   2,
                   Input({
                     key: "approval-note:" + entry.id + ":" + entry.version,
-                    ...(approvalForm.note ? { value: approvalForm.note } : {}),
+                    ...(unsentNotes.has(reviseKeyOf) ? { value: unsentNotes.get(reviseKeyOf) } : {}),
                     label: "고칠 내용",
                     placeholder: "무엇을 고칠지 적으세요",
                     submitLabel: "보내기",
@@ -2597,7 +2608,7 @@ export function register(on) {
                   2,
                   Input({
                     key: approvalKey(entry, "decline-note"),
-                    ...(approvalForm.note ? { value: approvalForm.note } : {}),
+                    ...(unsentNotes.has(declineKey) ? { value: unsentNotes.get(declineKey) } : {}),
                     label: "이유 (선택)",
                     placeholder: "보내지 않는 이유를 적을 수 있어요",
                     submitLabel: "보내지 않음 확인",

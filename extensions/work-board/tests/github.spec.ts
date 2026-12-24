@@ -230,6 +230,19 @@ test("같은 검사를 다시 돌려 통과했으면 앞선 실패와 취소를 
   assert.equal(parsed(checkRun("SUCCESS"), checkRun("FAILURE", "2026-11-20T00:10:00Z")).fail, 1)
 })
 
+test("취소된 옛 실행의 늦은 성공이 새 실행의 실패를 가리지 않는다", () => {
+  const row = (run: number, name: string, conclusion: string, at: string) => ({
+    ...checkRun(conclusion, `2026-11-20T00:${at}Z`),
+    name,
+    detailsUrl: `https://github.com/o/r/actions/runs/${run}/job/${run}1`,
+  })
+  const pr = parsed(row(1, "build", "CANCELLED", "00:00"), row(1, "gate", "SUCCESS", "02:00"), row(2, "build", "SUCCESS", "00:30"), row(2, "gate", "FAILURE", "01:30"))
+  assert.deepEqual(pr.failed, ["gate"])
+  assert.equal(ciPassed(pr), false)
+  // 같은 실행을 다시 돌렸거나 새 실행이 늦게 시작했으면 마지막 것만 센다
+  for (const next of [1, 2]) assert.equal(parsed(row(1, "gate", "FAILURE", "00:00"), row(next, "gate", "SUCCESS", "01:00")).fail, 0)
+})
+
 test("시작 실패, 사람 조치 필요, 오래됨으로 끝난 검사는 검사 중이 아니라 실패다", () => {
   for (const conclusion of ["STARTUP_FAILURE", "ACTION_REQUIRED", "STALE"]) {
     const pr = parsed(checkRun(conclusion))
