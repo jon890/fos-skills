@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // 고치기 전(기준 커밋)과 뒤(지금 작업 폴더)를 같은 조건에서 번갈아 돌려 시간, CPU 시간, 부하, 통과 수를 표로 낸다.
-// test-speed 3단계(고치기)의 전후 측정에 쓴다. 내보내는 스킬의 스크립트라 Node 내장 모듈만 쓴다.
+// 느린 테스트를 가볍게 할 때의 전후 측정에 쓴다(`orch test-times bench`). 저장소의 테스트 도구와 orch 설정에 관계없이 돈다.
+// 스펙: docs/features/repo/test-speed/spec.md 의 REQ5, REQ6.
 //
-// 사용: node bench.ts [--base REF] [--runs N] [--repo DIR] [--keep] [--no-slot] -- <명령...>
+// 사용: orch test-times bench [--base REF] [--runs N] [--repo DIR] [--keep] [--no-slot] -- <명령...>
 //   --base     고치기 전 기준 커밋. 기본 origin/main
 //   --runs     쪽마다 돌릴 횟수. 기본 3. before, after, before, after ... 순서로 번갈아 돈다
 //   --repo     고친 뒤 쪽 저장소. 기본은 지금 폴더의 git 최상위
@@ -34,7 +35,7 @@
 //
 // 출력: 진행은 표준 오류, 결과는 표준 출력에 Markdown 표와
 //   쪽마다 `<쪽>: 가장 작은 값 Xs, 가운데 값 Ys, CPU 가장 작은 값 Xs, CPU 가운데 값 Ys` 줄(잴 수 없으면 `CPU -`),
-//   마지막에 `로그: <폴더>` 줄이다. 실행마다 명령의 표준 출력과 오류를 그 폴더의 `<순서>-<쪽>.log` 에 남기고 지우지 않는다.
+//   그 뒤에 `로그: <폴더>` 줄이고, 마지막 줄은 동작을 바꾸지 않고 줄인 확인을 PR 에 적으라는 `다음:` 안내다. 실행마다 명령의 표준 출력과 오류를 그 폴더의 `<순서>-<쪽>.log` 에 남기고 지우지 않는다.
 //   check-subcommand-tests 처럼 출력 내용(ZERO 줄)을 전후로 비교해야 하는 명령은 이 로그를 diff 한다.
 // 종료 코드: 0 모든 실행이 0 으로 끝났다, 1 실패한 실행이 있다, 2 사용법 오류나 기준 복사본을 만들지 못했다
 
@@ -43,7 +44,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { loadavg, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { isMain } from "../../../modules/kit/is-main.ts"
+import { isMain } from "../../../../modules/kit/is-main.ts"
 
 export type Side = "before" | "after"
 export type RunResult = { index: number; side: Side; seconds: number; cpu: number | null; load: number; passed: number | null; code: number; ran?: number; skipped?: number }
@@ -51,7 +52,8 @@ export type Measured = Pick<RunResult, "seconds" | "cpu" | "code"> & { output: s
 export type Options = { base: string; runs: number; repo: string | null; keep: boolean; slot: boolean; command: string[] }
 
 const ARGV_ENV = "TEST_SPEED_BENCH_ARGV"
-const USAGE = "사용: node bench.ts [--base REF] [--runs N] [--repo DIR] [--keep] [--no-slot] -- <명령...>"
+const USAGE = "사용: orch test-times bench [--base REF] [--runs N] [--repo DIR] [--keep] [--no-slot] -- <명령...>"
+const GUIDE = "다음: 동작을 바꾸지 않고, 빼거나 줄인 확인 항목을 PR 본문에 적는다(없으면 없다고 적는다)"
 
 export function parseArgs(argv: string[]): Options | string {
   const opts: Options = { base: "origin/main", runs: 3, repo: null, keep: false, slot: true, command: [] }
@@ -343,7 +345,7 @@ export async function main(given: string[], deps: MainDeps = {}): Promise<number
     return wrap([...argv.slice(0, at), "--base", resolved.sha, ...argv.slice(at)])
   }
   const { lines, code } = await measure(opts, (line) => stderr(`bench: ${line}\n`))
-  if (lines.length > 0) stdout(`${lines.join("\n")}\n`)
+  if (lines.length > 0) stdout(`${[...lines, GUIDE].join("\n")}\n`)
   return code
 }
 
