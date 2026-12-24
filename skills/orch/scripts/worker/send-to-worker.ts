@@ -3,6 +3,7 @@
 // --reply-to 생략 시 미답변 질문·막힘이 하나면 ID 와 답장 명령을 경고한다. Orca 자동 알림은 이 경고에서 뺀다.
 // answer_conflict/dispatch_inactive 는 닫은 질문으로 기록한다. consumer_fenced 는 --from 없이 재시도한다.
 // stable_pane_required 는 plain reply, question 의 status answer 차례로 시도한다.
+// --dispatch 가 클라우드 작업의 id(orch worker cloud-list)면 Orca 를 부르지 않고 그 세션에 추가 지시로 보낸다(sendCloud). --body, --body-file, --not-main 만 받는다.
 // 끝난 dispatch 의 질문에 답만 달면 0 이다. --spec 이 있으면 허락/worker 선택을 검사한 한 줄 지시를 send 한다.
 // follow_up/reopened 영수증은 새 Task/dispatch 와 새 worker-show 의 터미널로 띄우기 기록을 남긴다.
 // 실행 설정은 새 dispatch 의 실제 값, 앞 기록 순으로 물려받고 보드와 worker-launched 이벤트도 갱신한다.
@@ -37,9 +38,10 @@
 // 다른 orch 스크립트는 프로세스를 띄우지 않고 sendToWorker 를 부른다(아래 「함수로 부르기」). CLI 입구(orch worker send)는 그대로다.
 // 짧은 출력은 REPLIED, SENT, DELIVERED, FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>,
 // RESUMED, RESTARTED, ENDED, NOTE, FAIL 이다. 복구 자식에는 짧은 출력 신호를 넘긴다.
-// 종료 코드: 0 전달됨, 1 띄우기나 보내기 준비의 실패, 클라우드에서 도는 지시서의 거절(기록을 읽지 못한 때도 같다), 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 5 Orca/영수증 오류나 이어 띄우는 중이거나 다른 dispatch 가 이어받아 보내지 않음, 6 한도 화면이나 선택 창이라 보내지 않음.
+// 종료 코드: 0 전달됨, 1 띄우기나 보내기 준비의 실패, 클라우드에서 도는 지시서의 거절(기록을 읽지 못한 때도 같다), 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 4 클라우드 세션에 갔는지 모름(자동으로 다시 보내지 않는다), 5 Orca/영수증 오류나 이어 띄우는 중이거나 다른 dispatch 가 이어받아 보내지 않음, 6 한도 화면이나 선택 창이라 보내지 않음.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
+import { orchContext } from "../lib/bundle.ts"
 import { orcaJson, orcaJsonOrThrow, closeTerminal } from "../lib/orca.ts"
 import { objectOr } from "../core/json.ts"
 import { randomUUID } from "node:crypto"
@@ -74,6 +76,9 @@ import { holdFollowUp } from "../lib/launch/resume-lock.ts"
 import type { Effective } from "../lib/launch/launched-workers.schema.ts"
 import { CloudRefused, dropHanded, handToMac } from "../lib/launch/launch-queue.ts"
 import { assignedWorkId } from "../lib/launch/work-assignment.ts"
+import { coveredClouds } from "../lib/cloud/gate.ts"
+import { cloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
+import { sendOrder } from "../lib/cloud/resend.ts"
 import { launchHistory, recordHistory } from "../lib/launch/launch-history.ts"
 import { artifactBoardId, registerBoard, specItemId } from "../lib/board/board.ts"
 import { launchBoardNotice } from "../lib/board/board-window.ts"
@@ -143,6 +148,7 @@ const SHORT_RULES: Rule[] = [
   [/^restart: (\S+) 을 닫고/, (m) => `RESTARTED ${m[1]}`],
   [/^ended: (\S+) 가 끝났(고|다)\(([^)]*)\)/, (m) => endedLine(m[1], m[3], m[2] === "고")],
   [/^(?:closed|retry|fallback|skipped|warning|note): (.*)/, (m) => `NOTE ${oneLine(m[1])}`],
+  [/^(CLOUD-(?:SENT|FAILED|UNKNOWN|ENDED) .*)/, (m) => m[1]],
   [/^send-to-worker: (.*)/, (m) => `FAIL ${oneLine(m[1])}`],
 ]
 
@@ -752,7 +758,7 @@ function parse(argv: string[]): Args | "help" | null {
   }
   let values
   try {
-    // `--body "-x"` 처럼 값이 - 로 시작해도 값으로 받는다
+    // `--body "-x"` 처럼 값이 - 로 시작해도 값으로 받는다.
     values = parseArgs({ args: expandArgs(argv, options, names), options }).values as Record<string, string | boolean | undefined>
   } catch (e) {
     err(usageError(SEND, `send-to-worker: ${(e as Error).message}`))
@@ -817,6 +823,57 @@ export async function main(argv: string[]): Promise<number> {
   return calls.run(cli, () => send(argv))
 }
 
+// 클라우드 작업의 id 면 그 기록과 저장소. 이 저장소의 기록을 먼저 보고, 없으면 메인이 함께 맡은 저장소에서 찾는다. dispatch 는 찾지 않는다
+function cloudWork(a: Args): { repo: string; row: CloudRecord } | null {
+  if (a.dispatch.startsWith("ctx_")) return null
+  try {
+    const repo = mainCheckout(current().cwd)
+    const own = cloudRecords(repo).find((row) => row.id === a.dispatch)
+    if (own) return { repo, row: own }
+    // 대기 항목의 id 는 UUID 다. 다른 꼴이면 담당 저장소를 읽지 않는다
+    if (!/^[0-9a-f]{8}-[0-9a-f-]{27}/.test(a.dispatch)) return null
+    for (const place of coveredClouds(repo)) {
+      const row = place.rows.find((one) => one.id === a.dispatch)
+      if (row) return { repo: place.repo, row }
+    }
+  } catch (error) {
+    err(`warning: 클라우드 작업 기록에서 ${a.dispatch} 를 찾지 못했다: ${oneLine((error as Error).message)}`)
+  }
+  return null
+}
+
+function sendCloud(a: Args, { repo, row }: { repo: string; row: CloudRecord }, body: string): number {
+  const allowed = new Set(["dispatch", "body", "bodyFile", "notMain"])
+  // 진입점이 채운 --run 은 사람이 준 것이 아니다
+  if (orchContext().run !== undefined) allowed.add("run")
+  const wrong = Object.entries(a).flatMap(([name, value]) =>
+    value === undefined || value === false || allowed.has(name) ? [] : [`--${name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`],
+  )
+  if (wrong.length) {
+    err(`send-to-worker: 클라우드 작업에는 ${wrong.join(", ")} 를 쓰지 않는다. --body 나 --body-file 로 보낸다`)
+    return 2
+  }
+  if (!body.trim()) {
+    err("send-to-worker: 보낼 글이 비었다")
+    return 2
+  }
+  const guard = guardWrite(repo, "worker send", a.notMain)
+  if (guard.code !== 0) return guard.code
+  if (row.state === "ended") {
+    out(`CLOUD-ENDED ${row.id} 끝난 작업이라 보내지 않았다(${row.note ?? "이유 모름"}). 새 일이면 지시서를 써서 orch worker launch 로 띄운다`)
+    return 3
+  }
+  if (row.state === "starting") {
+    out(`CLOUD-FAILED ${row.id} 시작하는 중이라 보내지 않았다. 상주 루프의 다음 틱 뒤에 다시 부른다`)
+    return 1
+  }
+  const { outcome, result } = sendOrder(repo, row, "main", body)
+  if (outcome === "sent") out(`CLOUD-SENT ${row.id} 세션에 보냈다. 답은 오지 않는다. 결과는 PR 과 세션 화면에서 본다`)
+  else if (outcome === "failed") out(`CLOUD-FAILED ${row.id} ${result}`)
+  else out(`CLOUD-UNKNOWN ${row.id} ${result}. 자동으로 다시 보내지 않는다. 세션 화면에서 글이 갔는지 본다`)
+  return { sent: 0, failed: 1, unknown: 4 }[outcome]
+}
+
 async function send(argv: string[]): Promise<number> {
   const a = parse(argv)
   if (a === null) return 2
@@ -841,6 +898,8 @@ async function send(argv: string[]): Promise<number> {
       return 2
     }
   }
+  const cloud = cloudWork(a)
+  if (cloud) return sendCloud(a, cloud, body)
 
   let described: Described
   let run: string

@@ -16,9 +16,9 @@ export function reflectedPrs(item: Record<string, unknown>): Set<string> {
   return new Set([...prNumbers(item["merged-pr"]), ...prNumbers(item["auto-undone"])])
 }
 
-// 근거 괄호 밖에 그 PR 번호(#N)가 적힌 단계. includeDone 은 참조 판정에서도 같은 규칙을 쓰게 한다.
+// 근거 괄호 밖에 그 PR 번호(#N)가 적힌 단계. 뒤에 영문자가 이어지면 16진 id 나 색 값(#49dfc2)이라 번호로 보지 않는다. includeDone 은 참조 판정에서도 같은 규칙을 쓰게 한다.
 export function prSteps(steps: BoardStep[], pr: string, includeDone = false): number[] {
-  const pattern = new RegExp(`#${pr}(?!\\d)`)
+  const pattern = new RegExp(`#${pr}(?![0-9A-Za-z])`)
   return steps.filter((step) => (includeDone || !step.done) && pattern.test(withoutEvidence(step.text))).map((step) => step.number)
 }
 

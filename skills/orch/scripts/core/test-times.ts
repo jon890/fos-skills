@@ -92,8 +92,10 @@ function unescapeXml(text: string): string {
 
 export function parseJunit(xml: string): Shard {
   const shard: Shard = { files: {}, failed: [], totalSec: 0, complete: true, part: null }
+  // 출력(system-out)의 CDATA 안에 적힌 태그 꼴 글을 결과로 읽지 않는다
+  const plain = xml.replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, "")
   const suite = /<testsuite\b([^>]*?)(\/>|>([\s\S]*?)<\/testsuite>)/g
-  for (const m of xml.matchAll(suite)) {
+  for (const m of plain.matchAll(suite)) {
     const attrs = m[1]
     const raw = attr(attrs, "file") ?? attr(attrs, "name")
     if (!raw) continue

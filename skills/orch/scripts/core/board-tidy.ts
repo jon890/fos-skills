@@ -149,6 +149,8 @@ export function nextTidy(all: TidyFacts[], skip: (plan: TidyPlan) => boolean): {
         unclearTask([keep.item, drop.item]) ??
         sharedMerge(keep) ??
         sharedMerge(drop) ??
+        // 이슈가 있는 항목을 앞에 두므로(keepFirst), 없어질 항목에 이슈가 있으면 둘 다 있는 것이다
+        (filled(drop.item.issue) ? "이슈가 연결된 항목이 둘 이상이다" : null) ??
         (filled(drop.item.checks) ? "없어질 항목에 배포 뒤 확인이 있다" : null)
       add("same-pr", keep, drop, `PR #${a.end!.pr} 의 머지만 남았다`, block)
     }

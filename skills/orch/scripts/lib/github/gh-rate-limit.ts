@@ -4,8 +4,10 @@
 // 인증 주체는 인증 환경 변수의 해시(accountKey)라 토큰 원문을 적지 않는다. 다른 계정으로 바꾸면 그 계정은 표시에 걸리지 않는다. 그 시각까지 같은 호스트와 자원의 gh 호출은
 // 실행하지 않고 `RATE-LIMITED <초기화 시각>` 으로 바로 실패한다. 한도가 바닥난 뒤에도 루프, 머지 큐, 예약이 계속 불러 한도가 풀리자마자
 // 다시 바닥나는 일을 막고, 부른 쪽에 다시 시도할 시각을 주려는 것이다. 캐시 적중은 그대로 돌려준다.
-// 초기화 시각은 오류의 헤더(retry-after, x-ratelimit-reset), 없으면 `gh api rate_limit`(한도를 쓰지 않는다)에서 읽는다.
-// 둘 다 없으면 UNKNOWN_RESET_MS 뒤로 적는다. 어느 경우든 MAX_MARK_MS 를 넘겨 적지 않는다. GraphQL 과 REST 한도는 한 시간 단위다.
+// 초기화 시각은 오류의 헤더(retry-after, x-ratelimit-reset), 없으면 `gh api rate_limit`(한도를 쓰지 않는다), 그것이 남았다고 답하면 실제 조회의 헤더(probedReset)에서 읽는다.
+// 한 계정의 응답이 초기화 시각이 다른 두 구간에서 올 때가 있다(2026-12-24 실측: 같은 때 여섯 번 물어 다섯 번은 5,002 사용, 한 번은 343 사용).
+// 그래서 남은 한도가 많다는 응답으로 이미 적은 표시를 지우거나 앞당기지 않는다(mergeMarks).
+// 모두 없으면 UNKNOWN_RESET_MS 뒤로 적는다. 어느 경우든 MAX_MARK_MS 를 넘겨 적지 않는다. GraphQL 과 REST 한도는 한 시간 단위다.
 // `ORCH_GH_CACHE=0` 이면 캐시와 함께 이 표시도 쓰지 않는다. 테스트가 가짜 한도 오류로 실제 저장소에 표시를 남기지 않게 하려는 것이다.
 // 판정은 순수 함수이고 파일 읽기와 쓰기만 readMarks, recordMark 가 한다. 쓰는 곳은 lib/github/gh-budget.ts 의 budgetGh 다.
 //
@@ -97,6 +99,24 @@ export function rateLimitApiReset(stdout: string, resource: string, now: number)
   }
 }
 
+// 자원의 남은 한도를 응답 헤더로 알려 주는 실제 조회(`gh api --hostname <호스트>` 뒤의 인자). 한도를 1 쓴다
+export const HEADER_PROBES: Readonly<Record<string, readonly string[]>> = {
+  core: ["-i", "user"],
+  graphql: ["-i", "graphql", "-f", "query=query{viewer{login}}"],
+}
+// 한 계정의 응답이 서로 다른 구간에서 올 때가 있어(머리 주석) 남은 것이 많다는 답 하나로 그만두지 않고 한 번 더 묻는다
+const RESET_PROBES = 2
+
+// 거절된 자원의 초기화 시각(ms)을 실제 조회의 헤더에서 읽는다. 남은 한도가 0 이라는 응답만 믿는다. 없으면 undefined 다
+export function probedReset(resource: string, probe: (...args: string[]) => string, now = Date.now()): number | undefined {
+  const args = HEADER_PROBES[resource]
+  for (let i = 0; args && i < RESET_PROBES; i++) {
+    const found = headerResetAt(probe(...args), now)
+    if (found !== undefined) return found
+  }
+  return undefined
+}
+
 // 표시에 적을 시각. 모르면 UNKNOWN_RESET_MS 뒤, 너무 멀면 MAX_MARK_MS 뒤로 줄인다
 export function markUntil(resetAt: number | undefined, now: number): number {
   if (resetAt === undefined || !Number.isFinite(resetAt) || resetAt <= now) return now + UNKNOWN_RESET_MS
@@ -113,9 +133,11 @@ export function activeMark(marks: readonly RateLimitMark[], account: string, hos
   return marks.find((mark) => mark.account === account && mark.host === key && mark.resource === resource && mark.until > now) ?? null
 }
 
-// 지난 표시를 빼고 같은 인증 주체, 호스트, 자원의 표시를 새 것으로 바꾼다
+// 지난 표시를 빼고 같은 인증 주체, 호스트, 자원의 표시를 하나로 합친다. 아직 남은 표시가 더 늦으면 그 시각을 지킨다.
+// 초기화 시각을 모르는 거절이 적는 짧은 표시가 앞서 읽은 초기화 시각을 앞당기지 않게 한다
 export function mergeMarks(marks: readonly RateLimitMark[], mark: RateLimitMark, now: number): RateLimitMark[] {
-  const next = { ...mark, host: mark.host.toLowerCase() }
+  const until = Math.max(mark.until, activeMark(marks, mark.account, mark.host, mark.resource, now)?.until ?? 0)
+  const next = { ...mark, host: mark.host.toLowerCase(), until }
   return [...marks.filter((old) => old.until > now && !(old.account === next.account && old.host === next.host && old.resource === next.resource)), next]
 }
 

@@ -8,10 +8,10 @@
 // 사용법: node leak-check.ts <파일.md> [<파일.md>...]
 //   0  통과
 //   1  고침 지시 문구 발견. 걸린 줄을 `파일:줄: 내용` 으로 낸다
-//   2  인자가 없거나 파일을 읽지 못함
+//   2  인자가 없거나 파일을 읽지 못함(UTF-8 이 아닌 파일 포함)
 
-import { readFileSync } from "node:fs"
 import { isMain, write } from "./io.ts"
+import { pyReadText } from "./kit/py.ts"
 
 // 문구를 늘릴 때는 걸리면 안 되는 정상 문장도 테스트에 함께 더한다.
 // 표의 칸이나 한 줄 전체가 지시 문구일 때만 잡는다. 문장 속에 섞인 같은 낱말은 정상 설명이라 건드리지 않는다
@@ -72,7 +72,7 @@ export function main(argv: string[]): number {
   for (const file of argv) {
     let body: string
     try {
-      body = readFileSync(file, "utf8")
+      body = pyReadText(file)
     } catch (error) {
       write(2, `${file}: ${(error as Error).message}\n`)
       return 2
