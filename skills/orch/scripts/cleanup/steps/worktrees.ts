@@ -328,7 +328,7 @@ import {
   verifyRecordAt,
   verifyRecords,
 } from "../../lib/cleanup/verify-records.ts"
-import type { VerifyRecord } from "../../lib/cleanup/verify-records.ts"
+import type { VerifyRecord } from "../../lib/cleanup/verify-worktrees.schema.ts"
 import { verificationRecords } from "../../lib/verification/store.ts"
 import { verificationState } from "../../core/verification.ts"
 import type { VerificationEvent } from "../../core/verification.ts"

@@ -11,7 +11,7 @@
 //   MAIN-CALLER-UNKNOWN 은 실제 호출 Run 을 읽지 못한 경우다. 모두 코드 1 이다.
 // mainDoctorLines(repo): NON-MAIN-RUN, FOREIGN-WORKER 로 남은 소유를 알린다. SKIP-MAIN/WORKERS 는 조회 실패다.
 //   코디네이터가 비었거나 죽은 Run 의 복구 명령을 더한다. SessionStart 는 별도로 worker 와 터미널 명의를 확인해 자동으로 묶을 수 있다.
-//   doctor 의 기존 종료 코드는 바꾸지 않는다. 정확한 기록 필드는 lib/launch/launched.ts 와 docs/data-schema.md 가 소유한다.
+//   doctor 의 기존 종료 코드는 바꾸지 않는다. 정확한 기록 필드는 lib/launch/launched-workers.schema.ts 와 not-main.schema.ts 가 정의한다.
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { basename, dirname, isAbsolute, sep } from "node:path"
@@ -19,7 +19,7 @@ import { envMs } from "../env.ts"
 import { mainCheckout } from "../git.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { allLaunches, readLaunch } from "../launch/launched.ts"
-import type { Launch, MainGuardStamp } from "../launch/launched.ts"
+import type { Launch, MainGuardStamp } from "../launch/launched-workers.schema.ts"
 import { vacantCoordinator } from "../../core/main-coordinator.ts"
 import { findMain, runCoordinators, terminalFacts } from "./main-coordinator.ts"
 import { readLoop, registeredRuns } from "./loop.ts"
@@ -32,6 +32,7 @@ import { shQuote } from "../py.ts"
 import { senderRejectedText } from "../terminal-rebind.ts"
 import { notifyRun } from "./run-notice.ts"
 import { inheritOverride, loopCaller, newOverrideToken, overrideHash, receiptFile, shareOverride } from "./main-guard-context.ts"
+import type { NotMain } from "./not-main.schema.ts"
 
 export const MAIN_GUARD_OPTIONS = { "not-main": { type: "string" } } as const
 export type Caller = { kind: "caller"; run: string | null } | { kind: "unknown"; error: string }
@@ -176,7 +177,7 @@ export function guardWrite(repoArg: string, command: string, reason: unknown, ta
   if (reason === undefined) return { code: 0, stamp }
   const text = String(reason).trim()
   const token = newOverrideToken()
-  const record = { receipt_hash: overrideHash(token), repo, caller_run: caller.run, main_run: stamp.main, command, reason: text, at: new Date().toISOString(), notified: false }
+  const record: NotMain = { receipt_hash: overrideHash(token), repo, caller_run: caller.run, main_run: stamp.main, command, reason: text, at: new Date().toISOString(), notified: false }
   const name = `${randomUUID()}.json`
   const file = receiptFile(repo, name)
   try {

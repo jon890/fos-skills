@@ -1,14 +1,14 @@
-// `orch worker resume` 의 세션 찾기, 실행 줄 만들기, 요청 폴더 형식을 한 벌로 둔다.
+// `orch worker resume` 의 세션 찾기, 실행 줄 만들기, 요청 폴더 읽고 쓰기를 한 벌로 둔다.
 // 코디네이터 쪽 명령(worker/resume-worker.ts)과 새 터미널에서 도는 실행기(worker/resume-exec.ts)가 함께 쓴다.
-// 실행기가 새 터미널에서 가볍게 뜨도록 다른 orch lib 를 import 하지 않고 바깥 명령(orca, git, gh)을 부르지 않는다.
+// 실행기가 새 터미널에서 가볍게 뜨도록 옆의 schema 파일 말고는 다른 orch lib 를 import 하지 않고 바깥 명령(orca, git, gh)을 부르지 않는다.
 // 계약은 docs/features/routing/usage-limit/design.md 의 「책임과 경계」 다.
 //
 // 요청 폴더 <orch 루트>/state/resume/<옛 dispatch>/:
-//     lock         코디네이터가 O_EXCL 로 만든다. { pid, startedAt, terminal }. terminal 은 새 터미널을 연 뒤 채운다
-//     request.json 코디네이터가 쓴다. ResumeRequest
-//     found.json   실행기가 쓴다. Found
-//     go           코디네이터가 옛 dispatch 정리를 마친 뒤 쓰는 파일. 내용은 request.json 의 nonce 다. 실행기의 출발 신호다
-//     launch.sh    실행기가 go 를 본 뒤 쓴다. `exec …` 한 줄. 셸이 source 해 에이전트가 된다
+//     lock         코디네이터가 만들고 새 터미널을 연 뒤 그 터미널을 적는다. 형식은 resume-lock.schema.ts
+//     request.json 코디네이터가 쓴다. 형식은 resume-request.schema.ts
+//     found.json   실행기가 쓴다. 형식은 resume-found.schema.ts
+//     go           코디네이터가 옛 dispatch 정리를 마친 뒤 쓰는 출발 신호. 형식은 resume-go.schema.ts
+//     launch.sh    실행기가 go 를 본 뒤 쓴다. 형식은 resume-launch.schema.ts
 //
 // 세션 기록:
 //     Claude  <CLAUDE_CONFIG_DIR>/projects/<워크트리 실경로의 영숫자 밖 글자를 - 로 바꾼 이름>/<세션 id>.jsonl
@@ -20,12 +20,8 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, r
 import { createRequire } from "node:module"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-
-export type Agent = "claude" | "codex"
-// nonce 는 실행마다 새로 만든다. go 파일 내용이 같은 nonce 일 때만 실행기가 출발한다.
-// 앞 실행의 고아 실행기가 같은 폴더의 새 go 를 보고 함께 출발하지 않게 하려는 것이다
-export type ResumeRequest = { dispatch: string; worktree: string; agent: Agent; model: string; effort: string | null; pluginDir: string | null; goDeadline: number; nonce: string }
-export type Found = { ok: true; session: string; home: string; terminal: string | null } | { ok: false; reason: string }
+import { parseFound, type Found } from "./resume-found.schema.ts"
+import { parseResumeRequest, type ResumeRequest } from "./resume-request.schema.ts"
 
 export const REQUEST = "request.json"
 export const FOUND = "found.json"
@@ -221,18 +217,7 @@ export function shellLine(argv: string[]): string {
 }
 
 export function readRequest(dir: string): ResumeRequest {
-  const data = JSON.parse(readFileSync(join(dir, REQUEST), "utf8")) as ResumeRequest
-  if (
-    typeof data?.dispatch !== "string" ||
-    typeof data.worktree !== "string" ||
-    (data.agent !== "claude" && data.agent !== "codex") ||
-    typeof data.model !== "string" ||
-    typeof data.goDeadline !== "number" ||
-    typeof data.nonce !== "string" ||
-    !data.nonce
-  )
-    throw new Error(`${REQUEST} 형식이 잘못됐다`)
-  return data
+  return parseResumeRequest(JSON.parse(readFileSync(join(dir, REQUEST), "utf8")))
 }
 
 export function writeRequest(dir: string, req: ResumeRequest): void {
@@ -245,8 +230,7 @@ export function writeFound(dir: string, found: Found): void {
 
 export function readFound(dir: string): Found | null {
   try {
-    const data = JSON.parse(readFileSync(join(dir, FOUND), "utf8")) as Found
-    return typeof data?.ok === "boolean" ? data : null
+    return parseFound(JSON.parse(readFileSync(join(dir, FOUND), "utf8")))
   } catch {
     return null
   }

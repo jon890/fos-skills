@@ -1,6 +1,7 @@
 // 정리가 지우는 launched-workers 와 별개로, 선택 근거와 실험 배정에 쓰는 영구 이력이다.
 import { appendFileSync, closeSync, fstatSync, openSync, readSync } from "node:fs"
-import { latestTaskLaunch, readLaunch, type Launch } from "./launched.ts"
+import { latestTaskLaunch, readLaunch } from "./launched.ts"
+import type { Launch } from "./launched-workers.schema.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { savedText } from "../fs.ts"
 

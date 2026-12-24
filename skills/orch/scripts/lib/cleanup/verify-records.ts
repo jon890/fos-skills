@@ -5,9 +5,7 @@
 //
 // 워크트리 자리: <주 checkout>/worktrees/<주 checkout 폴더 이름>/verify-<이름>. 워크트리에서 불러도 주 checkout 기준이다.
 // 이름이 이미 `verify-` 로 시작하면 접두사를 다시 붙이지 않는다(`--name verify-x` 가 verify-verify-x 가 되지 않게).
-// 기록 자리: <orch 루트>/state/verify-worktrees/<이름>.json. 내용: { name, path(실경로), sha, at(ISO 시각), session, shared }.
-// shared 는 HEAD 가 다른 검증 워크트리와 겹친 적이 있는 커밋이다. 상대가 먼저 지워져도 그 커밋의 검증 결과가 누구 것인지 모른다는 사실을 남긴다. 없으면 빈 목록이다.
-// session 은 만든 쪽 세션이다. CLAUDE_CODE_SESSION_ID, ORCA_TERMINAL_HANDLE 가운데 먼저 있는 값이고 없으면 null 이다.
+// 기록 자리: <orch 루트>/state/verify-worktrees/<이름>.json. 형식은 verify-worktrees.schema.ts 가 정의한다.
 // 이름은 [A-Za-z0-9._-] 로만 쓰고 `.` 으로 시작하지 않는다. 파일 이름과 폴더 이름이 되기 때문이다.
 //
 // 내보내는 것:
@@ -33,8 +31,7 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { namesIn, realPath, textOf } from "../fs.ts"
 import { git, mainCheckout } from "../git.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
-
-export type VerifyRecord = { name: string; path: string; sha: string; at: string; session: string | null; shared?: string[] }
+import { parseVerifyRecord, type VerifyRecord } from "./verify-worktrees.schema.ts"
 
 const DIR = "verify-worktrees"
 export const VERIFY_TTL_MS = 6 * 60 * 60 * 1000
@@ -66,27 +63,12 @@ export function writeVerifyRecord(repo: string, record: VerifyRecord): void {
   })
 }
 
-function parse(text: string): VerifyRecord | null {
-  let data: unknown
-  try {
-    data = JSON.parse(text)
-  } catch {
-    return null
-  }
-  if (typeof data !== "object" || data === null) return null
-  const r = data as Record<string, unknown>
-  if (typeof r.name !== "string" || typeof r.path !== "string" || typeof r.sha !== "string" || typeof r.at !== "string") return null
-  const shared = r.shared ?? []
-  if (!Array.isArray(shared) || !shared.every((sha) => typeof sha === "string")) return null
-  return { name: r.name, path: r.path, sha: r.sha, at: r.at, session: typeof r.session === "string" ? r.session : null, shared }
-}
-
 export function readVerifyRecord(repo: string, name: string): VerifyRecord | null {
   if (verifyName(name)) return null
   const raw = textOf(fileOf(repo, name))
   if (raw === null) return null
   try {
-    return parse(raw)
+    return parseVerifyRecord(JSON.parse(raw))
   } catch {
     return null
   }

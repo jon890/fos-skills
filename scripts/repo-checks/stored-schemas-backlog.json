@@ -2,16 +2,7 @@
   "loop": [
   ],
   "workers": [
-    "cloud-sessions.json",
-    "continue-stops.json",
-    "dispatch-links.jsonl",
-    "launched-workers",
-    "relaunch-hold",
-    "relaunch-lock",
-    "resume",
-    "stall-retries.json",
-    "verify-worktrees",
-    "work-assignments.json"
+    "cloud-sessions.json"
   ],
   "merge": [
     "adr-reservations.json",
