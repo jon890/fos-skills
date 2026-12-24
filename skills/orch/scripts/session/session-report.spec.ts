@@ -3,7 +3,7 @@
 // 묶음 순서와 루프 상태 줄과의 관계는 session-wrapup.spec.ts 가 본다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, utimesSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { afterEach, beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
@@ -282,6 +282,20 @@ describe("세션 마무리의 지식 점검 묶음", () => {
       },
     })
     assert.deepEqual(got["지식 점검"], { items: ["확인 실패: 후보 폴더를 읽지 못했다", ...KNOWLEDGE_TAIL], failed: false })
+  })
+
+  test("읽지 못한 후보 파일이나 폴더가 있으면 후보 없음으로 내지 않고 확인 실패 줄을 낸다", async () => {
+    const dir = pathOf("knowledge", repo)
+    const now = new Date("2026-12-14T12:00:00+09:00")
+    write(join(dir, "k1.md"), "형식이 아닌 글")
+    const broken = (await report({ now }))["지식 점검"]
+    assert.deepEqual(broken, { items: [`확인 실패: 지식 후보 파일을 읽지 못했다: ${join(dir, "k1.md")}`, ...KNOWLEDGE_TAIL], failed: false })
+    knowledge("2026-12-14-aaaaaaaa", "배포 창", "보류", [{ date: "2026-12-14", from: "코디네이터" }])
+    const mixed = (await report({ now }))["지식 점검"].items
+    assert.deepEqual(mixed.slice(0, 3), ["오늘 적힌 지식 후보 1건", "배포 창 [보류] (2026-12-14-aaaaaaaa)", `확인 실패: 지식 후보 파일을 읽지 못했다: ${join(dir, "k1.md")}`])
+    rmSync(dir, { recursive: true })
+    write(dir, "")
+    assert.match((await report({ now }))["지식 점검"].items[0], /^확인 실패: .*ENOTDIR/)
   })
 
   test("from-workers/knowledge 에 옮기지 않은 파일이 있으면 후보 줄 뒤, 출처 꼴 예 앞에 그 절대경로 줄이 나온다", async () => {

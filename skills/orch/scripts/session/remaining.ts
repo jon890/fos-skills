@@ -8,6 +8,7 @@
 //     작업 중  그 밖의 살아 있는 dispatch(LIVE_DISPATCH). 가장 늦은 메시지가 worker 의 질문이면 사유는 답 대기, 입력 대기 멈춤 보고면 입력 대기다
 //     PR 열림  살아 있지 않은 dispatch 인데 그 띄우기 기록(lib/launch/launched.ts)의 브랜치가 이 저장소의 열린 PR 의 head 다
 //     메시지 기록은 살아 있는 dispatch 가 있을 때만 읽고, 열린 PR 은 살아 있지 않은 dispatch 에 브랜치 기록이 있을 때만 읽는다.
+//     살아 있지 않은 dispatch 의 띄우기 기록이 깨졌으면 PR 을 확인할 수 없어 조회 실패다. 기록이 없으면 넘어간다.
 //     끝난 옛 dispatch 는 resource 가 null 이라 projection.workspace.id 로 워크트리를 읽는다. 목록 형식 검사는 lib/worker/workers.ts 의 brokenRow 다.
 // 프로세스(processWork): ps 의 명령줄로 이 저장소의 머지 큐(lib/queue/queue-process.ts 의 repoQueues)와 머지 뒤 마무리(finish-pr.ts)를 찾는다.
 //     큐의 Run 은 자동 머지 기록(state/auto-merge.json 의 queue, joins 의 pid), 차례 기록(lib/queue/queue-turn.ts 의 run),
@@ -21,7 +22,7 @@ import { isQuestionCandidate } from "../core/questions.ts"
 import { autoAlertKind, stopReason, stoppedNote } from "../core/stop-reports.ts"
 import { LIVE_DISPATCH } from "../core/workers.ts"
 import { worktreeOf } from "../core/movement.ts"
-import { readLaunch } from "../lib/launch/launched.ts"
+import { launchUnreadable, readLaunch } from "../lib/launch/launched.ts"
 import { orcaJson } from "../lib/orca.ts"
 import { jsonOf } from "../lib/fs.ts"
 import { stateFile } from "../lib/state-layout.ts"
@@ -137,7 +138,11 @@ export function runWork(repo: string, run: string, openBranches: OpenBranches): 
       continue
     }
     const branch = readLaunch(repo, dispatch)?.branch
-    if (!branch) continue
+    if (!branch) {
+      // 기록이 깨졌으면 맡은 PR 이 열려 있는지 알 수 없다
+      if (launchUnreadable(repo, dispatch)) return { ok: false, error: `띄우기 기록을 읽지 못했다: ${stateFile(repo, "launched-workers", `${dispatch}.json`)}` }
+      continue
+    }
     if (open === null) {
       const got = openBranches()
       if (!got.ok) return { ok: false, error: `열린 PR 을 읽지 못했다: ${oneLine(got.error)}` }
