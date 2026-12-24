@@ -184,7 +184,7 @@ claimTest("쥔 쪽이 살아 있는지 읽지 못하면 회수하지 않고 unkn
 // 리뷰의 순서: 이전 잠금을 넘겨받다가 종료돼, 남은 잠금과 넘겨받기 표시가 다음 호출에서 회수되지 않았다
 claimTest("회수하던 프로세스가 도중에 죽어 묘비만 남아도 다음 호출이 잡는다", (t) => {
   const file = join(dir(t), "pr-claims", "queue-1")
-  plant(file, { pid: 999999, identity: "x", token: "dead", at: "", note: "" })
+  plant(file, { pid: 99_999_999, identity: "x", token: "dead", at: "", note: "" })
   assert.equal(reclaimDead(file, peek(file)!), true)
   assert.equal(existsSync(file), false)
   assert.equal(takeClaim(file).kind, "taken")
@@ -193,7 +193,7 @@ claimTest("회수하던 프로세스가 도중에 죽어 묘비만 남아도 다
 // 리뷰의 순서: A 와 B 가 같은 죽은 잠금을 읽고, B 가 회수해 일하는 동안 A 가 회수를 이어 가고, C 가 잡으려 한다
 claimTest("같은 죽은 실행권을 늦게 회수하는 쪽은 새 주인의 실행권을 옮기지 못하고, 세 번째 호출도 잡지 못한다", (t) => {
   const file = join(dir(t), "pr-claims", "queue-1")
-  plant(file, { pid: 999999, identity: "x", token: "dead", at: "", note: "" })
+  plant(file, { pid: 99_999_999, identity: "x", token: "dead", at: "", note: "" })
   const seenByA = peek(file)!
   const b = takeClaim(file, { note: "b", token: "b" })
   assert.equal(b.kind, "taken")
@@ -243,7 +243,7 @@ claimTest("sweepClaims 가 읽은 실행권이 그 사이 놓이고 새로 잡�
 
 claimTest("한 시간 넘게 남은 묘비는 지우고 죽은 실행권은 묘비로 옮긴다. 살아 있는 실행권과 새 묘비는 둔다", (t) => {
   const base = dir(t)
-  plant(join(base, "queue-9"), { pid: 999999, identity: "x", token: "dead", at: "", note: "" })
+  plant(join(base, "queue-9"), { pid: 99_999_999, identity: "x", token: "dead", at: "", note: "" })
   plant(join(base, "queue-8.dead-abc"), "tomb")
   assert.equal(takeClaim(join(base, "queue-1")).kind, "taken")
   assert.deepEqual(readdirSync(base).sort(), ["queue-1", "queue-8.dead-abc", "queue-9"])

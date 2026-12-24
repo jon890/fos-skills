@@ -24,10 +24,10 @@ import type { FakeOrca } from "../../tests/helpers/loop-inproc.ts"
 import { fakePs } from "../../tests/helpers/fake-ps.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
 
-// 운영체제가 쓰지 않는 pid(macOS 의 최대값 99998 보다 크다). 끝내기 신호는 ESRCH 로 돌아온다
-const HEIR_PID = 4_000_001
+// 운영체제가 쓰지 않는 pid(Linux 의 최대값 4194304 보다 크다). 끝내기 신호는 ESRCH 로 돌아온다
+const HEIR_PID = 904_000_001
 // 잠금을 가로챈 다른 루프. 아래 withOtherLoop 안에서만 살아 있는 것으로 답한다
-const OTHER_PID = 4_000_002
+const OTHER_PID = 904_000_002
 
 let tmp: string
 let repo: string

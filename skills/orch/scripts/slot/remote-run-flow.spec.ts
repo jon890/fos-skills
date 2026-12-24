@@ -361,7 +361,7 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
 
   // 맥 대기열(고정 자리 수 방식, 자리 1개)의 자리를 다른 검사가 쥐고 있다
   async function macBusy(): Promise<Queue> {
-    const holder = new Queue(join(tmp, "slots"), 1, { pid: 999_200, alive: () => true, lock: mem.lock })
+    const holder = new Queue(join(tmp, "slots"), 1, { pid: 900_999_200, alive: () => true, lock: mem.lock })
     await holder.register(false, 1)
     assert.equal(await holder.claim(), true)
     return holder
@@ -408,7 +408,7 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
 
   test("맥 상태 방식에서도 앞 검사 뒤에 서 있는 동안 원격을 다시 시도해 원격에서만 돈다", async () => {
     setConfig({ remote: REMOTE })
-    const holder = new Queue(join(tmp, "machine", "heavy-slot"), 1, { pid: 999_201, alive: () => true, mode: "machine", slotMax: 4, lock: mem.lock })
+    const holder = new Queue(join(tmp, "machine", "heavy-slot"), 1, { pid: 900_999_201, alive: () => true, mode: "machine", slotMax: 4, lock: mem.lock })
     await holder.register(true, 1)
     assert.equal((await holder.claimMachine(true)).ok, true)
     const run = launch(["--", "./check.sh"], { ...MACHINE, ORCH_CAPACITY_FORCE: "open" }, { remote: answers(REFUSED, REFUSED, PASSED), deps: FAST })
@@ -439,7 +439,7 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
       await until(() => run.sent.length === 2, "원격 재시도", 2_000)
       assert.equal(entry(join(tmp, "slots")), false, "보내는 동안 맥 대기열에서 빠진다")
       await holder.cleanup()
-      const later = new Queue(join(tmp, "slots"), 1, { pid: 999_202, alive: () => true, lock: mem.lock })
+      const later = new Queue(join(tmp, "slots"), 1, { pid: 900_999_202, alive: () => true, lock: mem.lock })
       await later.register(false)
       assert.equal(await later.claim(), true)
       await later.cleanup()
@@ -453,7 +453,7 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
     setConfig({ remote: REMOTE })
     const holder = await macBusy()
     const run = launch(["--", "./check.sh"], FIXED, { remote: answers(REFUSED, "hold"), deps: { remoteRetryMs: 200 } })
-    const later = new Queue(join(tmp, "slots"), 1, { pid: 999_203, alive: () => true, lock: mem.lock })
+    const later = new Queue(join(tmp, "slots"), 1, { pid: 900_999_203, alive: () => true, lock: mem.lock })
     const done = await during(run, async () => {
       await until(() => run.sent.length === 2, "원격 재시도", 2_000)
       await later.register(false)
@@ -471,7 +471,7 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
   test("원격 자리가 차 있으면 보내지 않고 기다리다가, 맥 자리가 나면 맥에서 돌고 원격 대기열에 등록을 남기지 않는다", async () => {
     setConfig({ remote: { ...REMOTE, slots: 1 } })
     const holder = await macBusy()
-    const other = new Queue(hostQueue(), 1, { pid: 999_204, alive: () => true, mode: "remote", lock: mem.lock })
+    const other = new Queue(hostQueue(), 1, { pid: 900_999_204, alive: () => true, mode: "remote", lock: mem.lock })
     let sends = 0
     const run = launch(["--", "./check.sh"], FIXED, { remote: () => (sends++, REFUSED), deps: { remoteRetryMs: 100 } })
     const done = await during(run, async () => {
@@ -562,7 +562,7 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
     assert.equal(done.code, 0, done.stderr)
     assert.equal(closed.local(), undefined)
 
-    const holder = new Queue(join(tmp, "machine", "heavy-slot"), 1, { pid: 999_205, alive: () => true, mode: "machine", slotMax: 4, lock: mem.lock })
+    const holder = new Queue(join(tmp, "machine", "heavy-slot"), 1, { pid: 900_999_205, alive: () => true, mode: "machine", slotMax: 4, lock: mem.lock })
     const opened = launch(["--", "./check.sh"], { ...MACHINE, ORCH_CAPACITY_FORCE: "memory" }, { remote: answers(REFUSED, PASSED), deps: { remoteRetryMs: 100 } })
     const open = await during(opened, async () => {
       await until(() => /다시 시도한다/.test(opened.stderr()), "첫 거절")
@@ -626,7 +626,7 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
 
   test("거듭 거절돼도 안내는 한 번만 내고, 진행 줄에 재시도한 횟수를 붙인다", async () => {
     setConfig({ remote: REMOTE })
-    const holder = new Queue(join(tmp, "machine", "heavy-slot"), 1, { pid: 999_206, alive: () => true, mode: "machine", slotMax: 4, lock: mem.lock })
+    const holder = new Queue(join(tmp, "machine", "heavy-slot"), 1, { pid: 900_999_206, alive: () => true, mode: "machine", slotMax: 4, lock: mem.lock })
     await holder.register(true, 1)
     assert.equal((await holder.claimMachine(true)).ok, true)
     const run = launch(["--", "./check.sh"], { ...MACHINE, ORCH_CAPACITY_FORCE: "open", HEAVY_PROGRESS_SEC: "0.05" }, { remote: REFUSED, deps: FAST })
@@ -674,7 +674,7 @@ describe("호스트별 자리와 보내기 직전 확인", () => {
     setConfig({ remote: { ...REMOTE, slots: 1 } })
     // 같은 호스트의 자리를 다른 검사가 쥐고 있다. 자리는 별칭이 아니라 ssh -G 의 hostname 으로 센다
     const hostQueue = join(tmp, "machine", "remote-slot", "fake-homeserver.example")
-    const holder = new Queue(hostQueue, 1, { pid: 999_100, alive: () => true, mode: "remote", lock: mem.lock })
+    const holder = new Queue(hostQueue, 1, { pid: 900_999_100, alive: () => true, mode: "remote", lock: mem.lock })
     await holder.register(false)
     assert.equal(await holder.claim(), true)
     const second = launch(["--", "./check.sh"])
@@ -737,7 +737,7 @@ describe("호스트별 자리와 보내기 직전 확인", () => {
     setConfig({ remote: { ...REMOTE, slots: 3 } })
     const hostQueue = join(tmp, "machine", "remote-slot", "fake-homeserver.example")
     // 다른 저장소의 검사가 remote.slots 2 로 자리 하나를 쥐고 있다
-    const other = new Queue(hostQueue, 2, { pid: 999_101, alive: () => true, mode: "remote", lock: mem.lock })
+    const other = new Queue(hostQueue, 2, { pid: 900_999_101, alive: () => true, mode: "remote", lock: mem.lock })
     await other.register(false)
     assert.equal(await other.claim(), true)
     const got = await slot(["--", "./check.sh"])

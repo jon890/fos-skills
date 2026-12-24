@@ -35,7 +35,7 @@ test("잡고 일한 뒤 내 잠금만 지운다", (t) => {
 
 test("쥔 프로세스가 살아 있으면 수정 시각이 오래돼도 넘겨받지 않는다", (t) => {
   // 살아 있는 주인 pid 다. 이 pid 에 보내는 생존 확인(신호 0)만 성공시키고 나머지는 실제 process.kill 로 보낸다
-  const live = 424242
+  const live = 900_424_242
   const real = process.kill.bind(process)
   const kill = t.mock.method(process, "kill", (pid: number, signal?: string | number) => (pid === live ? true : real(pid, signal)))
   const lock = join(dir(t), "a.lock")
@@ -54,7 +54,7 @@ test("쥔 프로세스가 살아 있으면 수정 시각이 오래돼도 넘겨�
 
 test("쥔 프로세스가 죽었거나 깨졌거나 옛 파일 잠금이면 회수한다", (t) => {
   const base = dir(t)
-  plant(join(base, "dead.lock"), "999999 dead-token")
+  plant(join(base, "dead.lock"), "99999999 dead-token")
   mkdirSync(join(base, "broken.lock"))
   writeFileSync(join(base, "legacy.lock"), "12345-abcdef")
   for (const name of ["dead.lock", "broken.lock", "legacy.lock"]) {
@@ -70,7 +70,7 @@ test("쥔 프로세스가 죽었거나 깨졌거나 옛 파일 잠금이면 회�
 // 리뷰의 순서: A 와 B 가 같은 죽은 잠금을 읽고, B 가 먼저 회수해 일하는 동안 A 가 회수를 이어 가고, C 가 잡으려 한다
 test("같은 죽은 잠금을 늦게 회수하는 쪽은 새 주인의 잠금을 옮기지 못하고, 세 번째 호출도 들어오지 못한다", (t) => {
   const lock = join(dir(t), "a.lock")
-  plant(lock, "999999 dead-token")
+  plant(lock, "99999999 dead-token")
   const seenByA = peek(lock)!
   const inside = withOwnerLock(
     lock,
@@ -96,7 +96,7 @@ test("같은 죽은 잠금을 늦게 회수하는 쪽은 새 주인의 잠금을
 
 test("한 시간 넘게 남은 죽은 잠금도 묘비는 회수한 시각부터 세어, 늦은 회수가 새 주인의 잠금을 옮기지 못한다", (t) => {
   const lock = join(dir(t), "a.lock")
-  plant(lock, "999999 dead-token")
+  plant(lock, "99999999 dead-token")
   const old = new Date(Date.now() - 61 * 60 * 1000)
   utimesSync(lock, old, old)
   const seenByA = peek(lock)!
@@ -158,7 +158,7 @@ test("쥔 프로세스가 죽고 그 pid 를 다른 프로세스가 다시 받�
 test("쥔 프로세스가 잠금을 만들기 전부터 돌고 있으면 오래된 잠금도 넘겨받지 않고, 기다리는 동안 ps 를 한 번만 부른다", (t) => {
   const lock = join(dir(t), "a.lock")
   const origin = Date.now() - 3 * HOUR
-  plant(lock, `424303 ${origin}-token`)
+  plant(lock, `900424303 ${origin}-token`)
   const old = new Date(Date.now() - 2 * HOUR)
   utimesSync(lock, old, old)
   const { asked } = started(origin, () => assert.throws(() => withOwnerLock(lock, () => "ran", { waitMs: 60, pollMs: 5 }), OwnerLockBusy))

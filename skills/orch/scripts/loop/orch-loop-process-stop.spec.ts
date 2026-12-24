@@ -279,7 +279,7 @@ describe("--start, --status, --stop", () => {
 
   test("죽은 루프 뒤 명의 확인에서 막힌 --start 는 등록을 그대로 두고, 다음 Run 의 시작을 막지 않는다", async () => {
     config({ pipeline: { tick_sec: 3600 } })
-    write(orchFile("state", "loop.json"), JSON.stringify({ pid: 999999, run: "A", runs: ["A"], alive_at: new Date(Date.now() - 600_000).toISOString() }))
+    write(orchFile("state", "loop.json"), JSON.stringify({ pid: 99_999_999, run: "A", runs: ["A"], alive_at: new Date(Date.now() - 600_000).toISOString() }))
     const fileA = orchFile("state", "loop-runs", "A.json")
     const original = JSON.stringify({ run: "A", specs_dir: null, registered_at: "2026-01-01T00:00:00Z", coordinator_terminal: "t_A" })
     write(fileA, original)
@@ -315,13 +315,13 @@ describe("--start, --status, --stop", () => {
   test("등록 잠금에 죽은 pid 가 적혀 있으면 시작과 종료 모두 회수하고 진행한다", async () => {
     config({ pipeline: { tick_sec: 3600 } })
     const lock = orchFile("state", "loop-runs.lock")
-    write(lock, "999999")
+    write(lock, "99999999")
     const started = await loop(["--run", "r1", "--start"])
     assert.equal(started.code, 0, started.stdout + started.stderr)
     const pid = Number(/^LOOP-STARTED (\d+)/m.exec(started.stdout)?.[1])
     assert.ok(pid > 0, started.stdout)
     assert.equal(existsSync(lock), false)
-    write(lock, "999999")
+    write(lock, "99999999")
     const stopped = await loop(["--run", "r1", "--stop"], { FAKE_ORCA_CALLER: "r1" })
     assert.equal(stopped.code, 0, stopped.stdout + stopped.stderr)
     assert.match(stopped.stdout, new RegExp(`^LOOP-STOPPED ${pid}$`, "m"))

@@ -16,7 +16,7 @@ function fakeHost(holders: string[][]) {
       seen.holderChecks += 1
       return new Map(pids.map((pid) => [pid, "/unused"]))
     },
-    psRows: () => new Map([["123", ["1", "claude"]]]),
+    psRows: () => new Map([["900000123", ["1", "claude"]]]),
     sleep: async (seconds) => {
       seen.sleeps.push(seconds)
     },
@@ -29,15 +29,15 @@ function fakeHost(holders: string[][]) {
 
 describe("waitFree", () => {
   test("기본 간격은 대기 전체를 1초씩 쉬고 마지막에 한 번 더 본다", async () => {
-    const { host, seen } = fakeHost([["123"]])
-    assert.deepEqual(await waitFree("/unused", 3, undefined, host), ["123"])
+    const { host, seen } = fakeHost([["900000123"]])
+    assert.deepEqual(await waitFree("/unused", 3, undefined, host), ["900000123"])
     assert.deepEqual(seen.sleeps, [1, 1, 1])
     assert.equal(seen.holderChecks, 4)
   })
 
   test("소수 대기는 마지막의 짧은 간격까지 쉰다", async () => {
-    const { host, seen } = fakeHost([["123"]])
-    assert.deepEqual(await waitFree("/unused", 0.025, 0.01, host), ["123"])
+    const { host, seen } = fakeHost([["900000123"]])
+    assert.deepEqual(await waitFree("/unused", 0.025, 0.01, host), ["900000123"])
     assert.equal(seen.sleeps.length, 3, `쉰 시간: ${seen.sleeps.join(", ")}`)
     const total = seen.sleeps.reduce((sum, s) => sum + s, 0)
     assert.ok(Math.abs(total - 0.025) < 1e-9, `쉰 시간의 합이 0.025 가 아니다: ${total}`)
@@ -45,15 +45,15 @@ describe("waitFree", () => {
   })
 
   test("쥔 프로세스가 빠지면 바로 그친다", async () => {
-    const { host, seen } = fakeHost([["123"], []])
+    const { host, seen } = fakeHost([["900000123"], []])
     assert.deepEqual(await waitFree("/unused", 5, 0.01, host), [])
     assert.deepEqual(seen.sleeps, [0.01])
     assert.equal(seen.holderChecks, 2)
   })
 
   test("대기가 0 이면 쉬지 않고 한 번만 본다", async () => {
-    const { host, seen } = fakeHost([["123"]])
-    assert.deepEqual(await waitFree("/unused", 0, undefined, host), ["123"])
+    const { host, seen } = fakeHost([["900000123"]])
+    assert.deepEqual(await waitFree("/unused", 0, undefined, host), ["900000123"])
     assert.equal(seen.holderChecks, 1)
     assert.deepEqual(seen.sleeps, [])
   })
@@ -62,13 +62,13 @@ describe("waitFree", () => {
 describe("stopHolders", () => {
   for (const interval of [1, 0.01]) {
     test(`신호 뒤 대기는 최소 한 간격이다: 간격 ${interval}`, async () => {
-      // 고르기(123), 대기 첫 확인(123), 한 간격 뒤 확인(없음), 다시 고르기(없음), 마지막 확인(없음)
-      const { host, seen } = fakeHost([["123"], ["123"], []])
+      // 고르기(900000123), 대기 첫 확인(900000123), 한 간격 뒤 확인(없음), 다시 고르기(없음), 마지막 확인(없음)
+      const { host, seen } = fakeHost([["900000123"], ["900000123"], []])
       const lines: string[] = []
       assert.deepEqual(await stopHolders("/unused", [], 0, (line) => lines.push(line), interval, host), [])
-      assert.deepEqual(seen.kills, [["TERM", ["123"]]])
+      assert.deepEqual(seen.kills, [["TERM", ["900000123"]]])
       assert.deepEqual(seen.sleeps, [interval])
-      assert.deepEqual(lines, ["  TERM 를 보낸다: 123 claude"])
+      assert.deepEqual(lines, ["  TERM 를 보낸다: 900000123 claude"])
     })
   }
 })

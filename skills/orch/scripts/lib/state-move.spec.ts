@@ -471,9 +471,9 @@ test("pid 의 시작 시각이 표시보다 확실히 늦을 때만 다른 프�
     withRun(
       () => ps,
       () => {
-        assert.equal(sameProcess(4242, started + 400), true)
-        assert.equal(sameProcess(4242, started - 59_000), true)
-        assert.equal(sameProcess(4242, started - 3_600_000), false)
+        assert.equal(sameProcess(900_004_242, started + 400), true)
+        assert.equal(sameProcess(900_004_242, started - 59_000), true)
+        assert.equal(sameProcess(900_004_242, started - 3_600_000), false)
       },
     ),
   )

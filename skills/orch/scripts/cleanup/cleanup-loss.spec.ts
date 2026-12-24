@@ -70,9 +70,9 @@ describe("안에 다른 워크트리가 있는 머지된 워크트리", () => {
   test("--kill-holders 로 바깥의 프로세스를 끈 뒤에도 남긴다", async () => {
     const { outer, note } = outerWithInner("feat-outer")
     fx.workers = [{ dispatchId: "ctx_outer", workerState: "succeeded", agentTerminalHandle: "term_gone", resource: { worktreeId: `x::${outer}`, releaseState: "released" } }]
-    fx.processes = [{ pid: 852, ppid: 1, cwd: outer, command: "node plugin.js" }]
+    fx.processes = [{ pid: 900_000_852, ppid: 1, cwd: outer, command: "node plugin.js" }]
     const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
-    has(calls(), "kill -TERM 852")
+    has(calls(), "kill -TERM 900000852")
     has(out, `건너뜀 ${outer}: 안에 다른 워크트리가 있다`)
     exists(note, out)
   })
@@ -82,14 +82,14 @@ describe("안에 다른 워크트리가 있는 머지된 워크트리", () => {
     listedInOtherCase(join(outer, ".claude/worktrees/agent-1"))
     fx.workers = [{ dispatchId: "ctx_o", workerState: "succeeded", agentTerminalHandle: "term_gone", resource: { worktreeId: `x::${outer}`, releaseState: "released" } }]
     fx.processes = [
-      { pid: 851, ppid: 1, cwd: join(outer, ".claude/worktrees/agent-1"), command: "claude" },
-      { pid: 852, ppid: 1, cwd: outer, command: "node plugin.js" },
+      { pid: 900_000_851, ppid: 1, cwd: join(outer, ".claude/worktrees/agent-1"), command: "claude" },
+      { pid: 900_000_852, ppid: 1, cwd: outer, command: "node plugin.js" },
     ]
     const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
     const kills = calls()
       .split("\n")
       .filter((line) => line.startsWith("kill "))
-    assert.deepEqual(kills, ["kill -TERM 852"], out)
+    assert.deepEqual(kills, ["kill -TERM 900000852"], out)
     exists(note, out)
   })
 

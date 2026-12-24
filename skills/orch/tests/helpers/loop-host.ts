@@ -1,7 +1,7 @@
 // 상주 루프의 시작과 멈춤을 프로세스 없이 보는 가짜 프로세스 표다(테스트에서 프로세스를 띄우지 않는다, 사용자 결정 2026-12-14).
 // host(action) 안에서 lib/process.ts 의 alive 와 signal, lifecycle.ts 의 --foreground 자식 띄우기가 이 표로 간다. ps 는 loop-harness.ts 의 runner 가 ps() 로 보낸다.
 //
-// 표의 pid 는 900000 부터 준다. 표에 없는 pid 는 실제 생존을 본다. ps 는 이 테스트 프로세스(process.pid)만 명령줄에 orch-loop 가 든 루프로 답한다.
+// 표의 pid 는 운영체제가 주지 않는 900000000 부터 준다. 이 테스트 프로세스가 같은 번호를 받지 않게 하려는 것이다. 표에 없는 pid 는 실제 생존을 본다. ps 는 이 테스트 프로세스(process.pid)만 명령줄에 orch-loop 가 든 루프로 답한다.
 //   loopProcess   명령줄에 orch-loop 가 든 살아 있는 프로세스. 루프 프로세스로 보인다(옛 fakeLoop)
 //   otherProcess  명령줄에 orch-loop 가 없는 살아 있는 프로세스(옛 otherProcess)
 //   failPs        ps 가 1 로 끝난다. 루프 프로세스인지 판정할 수 없는 경우다(옛 failingPs)
@@ -28,7 +28,7 @@ export class LoopWorld {
   // --start 가 띄운 자식의 pid 와 받은 환경
   readonly spawnedEnv: { pid: number; env: NodeJS.ProcessEnv }[] = []
   failPs = false
-  private next = 900_000
+  private next = 900_000_000
   private gate: Promise<void> | null = null
   private open: (() => void) | null = null
 
