@@ -70,9 +70,11 @@ export function dispatchRepo(repo: string, dispatch: string, shown?: ReturnType<
   const worker = got.data?.worker
   const id = worker?.worktreeId ?? worker?.startOptions?.resolvedWorktreeId ?? worker?.startOptions?.worktree ?? ""
   const raw = id.includes("::") ? id.slice(id.indexOf("::") + 2) : id.replace(/^path:/, "")
-  if (isAbsolute(raw)) return mainCheckout(raw)
+  if (isAbsolute(raw) && existsSync(raw)) return mainCheckout(raw)
   const recorded = readLaunch(repo, dispatch)
-  return recorded && got.data?.dispatch?.id === dispatch && got.data.dispatch.runId === recorded.run ? mainCheckout(recorded.worktree) : null
+  if (!recorded || got.data?.dispatch?.id !== dispatch || got.data.dispatch.runId !== recorded.run) return null
+  // 지워진 워크트리에 git 을 부르면 저장소 대신 그 폴더가 나와 메인이 없는 곳으로 읽힌다. 그때는 기록을 가진 저장소다
+  return mainCheckout(existsSync(recorded.worktree) ? recorded.worktree : repo)
 }
 
 // --run 은 대상 Run 이다. 호출자의 신원은 실제 run-current 로 읽는다.
