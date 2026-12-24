@@ -1,23 +1,33 @@
 # 세션, 브랜치, 워크트리 정리
 
 `survey_sessions.ts` 와 `survey_git.ts` 의 결과를 실행할 때 읽는다.
-`$REPO` 는 저장소 경로, `$WT` 는 워크트리 경로, `$BR`, `$BR2` 는 브랜치 이름(`$REPO2` 는 그 브랜치의 저장소 경로), `$SURVEY` 는 조사 JSON 을 저장한 파일, `$PIDS` 는 사용자가 지정한 PID 다.
+`$REPO` 는 저장소 경로, `$WT` 는 워크트리 경로, `$BR`, `$BR2` 는 브랜치 이름(`$REPO2` 는 그 브랜치의 저장소 경로), `$SURVEY` 는 조사 JSON 을 저장한 파일, `$PROCS` 는 `survey_sessions.ts --process-json-out` 파일이다.
 
 ## 에이전트 세션
 
 **기본으로 직접 종료하지 않는다.** PID, 실행 시간, cwd 표를 보여 주고 사용자가 닫게 한다.
 
-- 사용자가 PID 를 지정해 승인하면 `kill -TERM` 만 쓴다.
-- 현재 세션과 그 조상은 절대 대상에 넣지 않는다. `survey_sessions.ts` 가 "현재" 로 표시한 PID 다.
+- 사용자가 PID 를 지정해 승인하면 아래 "프로세스 종료" 로 끝낸다.
 - 그 세션의 cwd 워크트리에 미커밋 변경이 있으면 종료 전에 같이 알린다.
 
 ```bash
 git -C "$WT" status --short | wc -l
-kill -TERM $PIDS
 ```
 
-반복 helper 묶음은 부모 앱이 다시 띄우는 것이면 승인 뒤 `pkill -f` 로 종료해도 된다.
+반복 helper 묶음은 부모 앱이 다시 띄우는 것이면 승인 뒤 종료해도 된다. 조사 출력의 `묶음 N` 번호와 PID 를 승인 질문에 적는다.
 무엇이 다시 띄우는지(예: IntelliJ 의 tailwind 플러그인이 `oxide-helper.js` 를 다시 띄운다) 한 줄로 적어 사용자에게 보인다.
+
+### 프로세스 종료
+
+`end_processes.ts` 로만 끝낸다. 이름이나 명령줄 일부로 찾아 끝내는 명령은 그 글자가 든 에이전트 세션까지 끝낸다.
+`$PID` 는 승인한 세션, `$GROUP` 은 승인한 helper 묶음 번호다. 여럿이면 옵션을 거듭 준다.
+
+```bash
+node "$SKILL_DIR/scripts/end_processes.ts" "$PROCS" --pid "$PID"             # dry-run
+node "$SKILL_DIR/scripts/end_processes.ts" "$PROCS" --pid "$PID" --apply
+node "$SKILL_DIR/scripts/end_processes.ts" "$PROCS" --group "$GROUP"             # dry-run
+node "$SKILL_DIR/scripts/end_processes.ts" "$PROCS" --group "$GROUP" --apply
+```
 
 대화 기록을 지우는 절차는 `targets.md` 의 「대화 기록 명령」 과 「워크트리가 사라진 대화 기록 명령」 에 있다.
 
@@ -37,10 +47,17 @@ orca terminal list --json
 - `orca` 가 응답하지 않아 목록을 읽지 못해도 건너뛴다. 확인하지 못한 워크트리는 지우지 않는다.
 - 붙은 터미널이 없고 PR 이 머지된 워크트리만 아래로 지운다.
 
+지우기 전에 git 이 무시하는 파일을 본다. `git worktree remove` 는 `.env` 처럼 무시된 파일을 말없이 지운다. 다시 만들 수 없는 설정 파일이 있으면 지우지 않고 이름을 사용자에게 알린다.
+
+```bash
+git -C "$WT" status --short --ignored
+```
+
 Orca 관리 워크트리는 Orca 명령으로 지우고 기록을 정리한다. 그 밖은 git 으로 지운다.
 
 ```bash
 orca worktree rm --worktree "path:$WT"
+git -C "$REPO" worktree prune -n -v
 git -C "$REPO" worktree prune
 ```
 
@@ -50,6 +67,7 @@ git -C "$REPO" worktree remove "$WT"
 
 - `--force` 는 쓰지 않는다. 미커밋 변경이 있으면 거절되는 것이 맞다.
 - "기록만 남음"(prunable)은 디렉터리가 이미 없는 기록이므로 `git -C "$REPO" worktree prune` 만 돌린다.
+- `worktree prune` 은 저장소의 기록을 모두 지운다. `-n -v` 출력이 승인한 워크트리뿐일 때만 돌린다.
 - "PR 확인 필요"는 upstream 이 사라졌지만 머지 판정이 안 된 것이다. squash 머지일 수 있으므로 아래 「PR 확인 필요 브랜치 점검」 으로 확인한 뒤에만 제거한다.
 - 워크트리에 체크아웃된 브랜치는 브랜치 후보에서 빠진다. 워크트리를 지운 뒤 아래 「워크트리를 지운 뒤 남는 브랜치」 로 이어서 처리한다.
 

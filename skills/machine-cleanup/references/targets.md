@@ -68,15 +68,31 @@ node "$SKILL_DIR/scripts/delete_trash.ts" "$TRASH" --apply
 
 ## 도구 캐시 명령
 
+승인 질문에 도구마다 이름과 `survey_system.ts` 가 보인 크기를 적고, 승인한 도구의 명령만 돌린다.
+
 | 대상 | 등급 | 명령 |
 | --- | --- | --- |
 | npm | 안전 | `npm cache clean --force` |
-| Homebrew | 안전 | `brew cleanup --prune=all` |
-| uv | 안전 | `uv cache clean` |
+| Homebrew | 안전 | 아래 `brew cleanup`. `-n` 출력의 목록을 승인받은 뒤 `-n` 없이 돌린다 |
+| uv | 안전 | 아래 `uv cache clean`. 실행 중인 `uv`, `uvx` 가 있으면 건너뛴다 |
 | pip | 안전 | `pip3 cache purge` |
 | pnpm | 안전 | `pnpm store prune` |
 | Docker 빌드 캐시 | 안전 | `docker_cleanup.ts builder-prune` (승인한 런타임마다. 아래 「Docker」 참고) |
 | bun | 안전 | `pgrep -fl 'bun install'` 로 설치 중인 bun 이 없는지 본 뒤 `rm -rf "${HOME:?}/.bun/install/cache"` |
+
+```bash
+HOMEBREW_NO_AUTOREMOVE=1 brew cleanup -n --prune=all
+HOMEBREW_NO_AUTOREMOVE=1 brew cleanup --prune=all
+```
+
+`HOMEBREW_NO_AUTOREMOVE=1` 을 빼면 `brew cleanup` 이 쓰지 않는다고 본 formula 까지 제거한다.
+
+```bash
+pgrep -fl '(^|/)uvx? |/uv/archive-v0/'
+UV_LOCK_TIMEOUT=10 uv cache clean
+```
+
+첫 명령이 한 줄이라도 내면 둘째 명령을 돌리지 않고 보고에 적는다. `uvx` 프로그램은 캐시 안의 환경에서 돈다. uv 는 0.8.19 부터 캐시를 잠가 기다리지만 옛 버전과 `--force` 는 쓰는 중인 환경을 지운다. `--force` 는 쓰지 않는다.
 
 **`npm cache clean --force` 는 `~/.npm/_cacache` 만 비운다.** `~/.npm/_npx` 는 그대로라 종료 코드 0 이어도 확보량이 0 일 수 있다. 확보량은 `~/.npm` 합계가 아니라 `_cacache` 크기로 약속한다.
 
@@ -148,7 +164,8 @@ node "$SKILL_DIR/scripts/delete_volumes.ts" "$VOLUMES" --apply --kind other   # 
 
 - 오래됐거나 같은 이미지의 이전 버전, `<none>` 태그는 안전에 가깝다. 최근 하루 안에 만든 로컬 테스트 이미지는 확인 필요다.
 - 승인 질문에 이미지 확보량을 적을 때는 "최대" 로 적고 약속하지 않는다. 남는 이미지와 레이어를 공유하면 실제 확보량이 훨씬 작다.
-- 분류(대개 `미사용`)를 통째로 승인받았으면 이미지 조사 파일과 분류를 넘긴다. 조사 출력의 `rmi=` 값을 옮겨 적지 않는다. 분류 가운데 일부만 승인받았을 때만 그 이미지의 `rmi=` 값을 `$REF` 로 넘긴다.
+- 분류(대개 `미사용`)를 통째로 승인받았으면 `--class` 로 넘긴다. 일부만 승인받았을 때만 조사 출력의 `rmi=` 값을 `$REF` 로 넘긴다.
+- 조사 뒤 태그가 다른 이미지로 옮겨 가 `[건너뜀]` 이 나오면 보고에 적는다. 지우려면 다시 조사해 승인받는다.
 - 확인용으로 받은 이미지(`alpine` 등)는 끝나고 지운다.
 
 `$IMAGES` 는 `survey_docker.ts` 가 그 런타임에 낸 `이미지 조사 파일:` 경로다. 옵션은 위치 인자 앞에 둔다.
@@ -157,7 +174,8 @@ node "$SKILL_DIR/scripts/delete_volumes.ts" "$VOLUMES" --apply --kind other   # 
 node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --images-json "$IMAGES" --class 미사용 "$RUNTIMES" rmi            # dry-run
 node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --apply --images-json "$IMAGES" --class 미사용 "$RUNTIMES" rmi
 node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --apply --images-json "$IMAGES" --class 미사용 --class '확인 필요(최근 생성)' "$RUNTIMES" rmi   # 두 분류를 한 번에
-node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --apply "$RUNTIMES" rmi "$REF"           # 일부만 승인받았을 때
+node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --apply --images-json "$IMAGES" "$RUNTIMES" rmi "$REF"           # 일부만 승인받았을 때
+node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" "$RUNTIMES" builder-prune           # dry-run
 node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --apply "$RUNTIMES" builder-prune
 ```
 
@@ -167,14 +185,17 @@ node "$SKILL_DIR/scripts/docker_cleanup.ts" --runtime "$RUNTIME" --apply "$RUNTI
 
 `survey_gradle.ts` 가 "삭제 후보" 로 낸 버전만 `~/.gradle/wrapper/dists`, `~/.gradle/caches`, `~/.gradle/daemon` 에서 지운다. 안전 등급이다.
 사용자가 승인한 뒤 출력 끝의 「승인 뒤 돌릴 명령」 줄을 그대로 돌린다. glob 반복문으로 바꿔 쓰지 않는다. 사용자가 승인한 목록과 실행 명령이 같아야 한다.
+종료 코드 1 이면 실행 중 데몬을 확인하지 못한 것이다. Gradle 은 정리하지 않고 보고에 적는다.
 
 ## 프로젝트 산출물
 
 더 이상 쓰지 않는 프로젝트(`(deprecated)` 같은 표시)의 `node_modules`, `build`, `.gradle`, `.next` 는 소스를 남기고 지운다. 확인 필요 등급이고, 프로젝트 단위로 사용자에게 묻는다.
-`$PROJECT` 는 사용자가 고른 프로젝트 경로다.
+`$PROJECT` 는 사용자가 고른 프로젝트 경로, `$ARTIFACTS` 는 조사 파일이다. 조사가 `[후보]` 로 낸 목록을 승인받는다. 일부만 승인받았으면 `--path` 로 그 경로만 넘긴다.
 
 ```bash
-find "$PROJECT" -type d \( -name node_modules -o -name build -o -name .gradle -o -name .next \) -prune -exec rm -rf {} +
+node "$SKILL_DIR/scripts/survey_artifacts.ts" --json-out "$ARTIFACTS" "$PROJECT"
+node "$SKILL_DIR/scripts/delete_artifacts.ts" "$ARTIFACTS"             # dry-run
+node "$SKILL_DIR/scripts/delete_artifacts.ts" "$ARTIFACTS" --apply
 ```
 
 ## 대화 기록과 계정
@@ -185,17 +206,17 @@ find "$PROJECT" -type d \( -name node_modules -o -name build -o -name .gradle -o
 | 워크트리가 사라진 Claude 기록 폴더(`~/.claude/projects` 하위) | 확인 필요 | 안의 `cwd` 경로가 이미 없는 폴더다. 명령은 아래 「워크트리가 사라진 대화 기록 명령」. `harness-cleanup` 의 사용 기록 감사(`session_log.ts`)가 이 기록을 입력으로 읽으므로 지우면 감사 자료가 준다 |
 | `orca/codex-accounts/*` 디렉터리 자체 | 유지 | 로그인 정보가 들어 있어 지우지 않는다. 그 안의 `home/sessions` 만 정리 대상이다 |
 | `.orca-worktree-trash` | 유지 | Orca 가 관리한다 |
-| 반복 helper 프로세스 | 확인 필요 | 절차는 `git-and-sessions.md`. 명령은 아래 「반복 helper 명령」 |
+| 반복 helper 프로세스 | 확인 필요 | 절차와 명령은 `git-and-sessions.md` 의 "프로세스 종료" |
 
 ## 대화 기록 명령
 
-`$LOG_DIR` 은 `survey_sessions.ts` 가 보인 디렉터리이고, `$DAYS` 는 사용자가 정한 기준 일수다.
-지우기 전에 같은 `find` 를 `-delete` 없이 돌려 개수를 사용자에게 보인다.
+`$LOG_DIR` 은 `survey_sessions.ts` 가 보인 디렉터리, `$DAYS` 는 사용자가 정한 기준 일수, `$LOGS` 는 지울 목록을 둘 파일이다.
+첫 두 명령으로 목록을 만들어 개수를 보이고, 승인 뒤 셋째 명령으로 그 목록만 지운다. 목록을 만든 뒤 이어 쓴 기록은 남는다.
 
 ```bash
-find "$LOG_DIR" -type f -mtime +"$DAYS" | wc -l
-find "$LOG_DIR" -type f -mtime +"$DAYS" -delete
-find "$LOG_DIR" -type d -empty -delete
+find "$LOG_DIR" -type f -mtime +"$DAYS" -print0 > "$LOGS"
+tr -cd '\0' < "$LOGS" | wc -c
+xargs -0 sh -c 'for f; do find "$f" -type f -mtime +"$0" -delete; done' "$DAYS" < "$LOGS"
 ```
 
 ## 워크트리가 사라진 대화 기록 명령
@@ -226,13 +247,4 @@ fos-skills 의 옛 버전 폴더는 orch 상주 루프의 자동 갱신이 따�
 ```bash
 node "$SKILL_DIR/scripts/delete_plugin_cache.ts" "$PLUGINS"             # dry-run
 node "$SKILL_DIR/scripts/delete_plugin_cache.ts" "$PLUGINS" --apply
-```
-
-## 반복 helper 명령
-
-`$PATTERN` 은 `survey_sessions.ts` 가 보인 명령줄의 일부다. 종료 뒤 남은 개수가 0 인지 확인한다.
-
-```bash
-pkill -f "$PATTERN"
-pgrep -f "$PATTERN" | wc -l
 ```
