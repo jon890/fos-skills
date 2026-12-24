@@ -6,6 +6,7 @@
 // 시작 전에 막히면 항목을 그대로 두고 이유를 cloudBlocked 에 적는다. 다음 틱에 다시 본다.
 // 세션이 없는 것을 확인한 실패는 항목을 되돌리고 이유를 cloudReturned 에 적는다. 그 항목은 맥에서만 기다린다.
 import { existsSync, readFileSync } from "node:fs"
+import { issueKey } from "../../core/issue-text.ts"
 import { lintSpecs, renderFinding, fixedRecommend } from "../../spec/spec-lint.ts"
 import { optionValue } from "../args.ts"
 import { boardPath } from "../board/board-file.ts"
@@ -14,7 +15,7 @@ import { handlerFile } from "../coordinator/events.ts"
 import { handoffHold } from "../distribution/handoff-hold.ts"
 import { lockFile, readRecords } from "../distribution/handoff-records.ts"
 import { locked } from "../flock.ts"
-import { claimStartRefusal } from "../launch/claim-start.ts"
+import { claimStartRefusal, issueStartRefusal } from "../launch/claim-start.ts"
 import { editLaunchWaits, launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
 import { shortResource } from "../machine/machine-capacity.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
@@ -81,21 +82,18 @@ type Ready = { meta: SpecFrontmatter; title: string; body: string; text: string;
 function onBoard(repo: string, row: LaunchWait): string | null {
   const own = boardItemOf(repo, row.item ?? null)
   if (own) return String(own.id)
-  const issue = row.cloud?.issue
-  if (!issue || !existsSync(boardPath(repo))) return null
-  return (readBoard(boardPath(repo)).find((item) => item.issue === issue)?.id as string | undefined) ?? null
+  const key = issueKey(row.cloud?.issue)
+  if (key === null || !existsSync(boardPath(repo))) return null
+  return (readBoard(boardPath(repo)).find((item) => issueKey(item.issue) === key)?.id as string | undefined) ?? null
 }
 
 function heldBy(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | null {
   const hold = handoffHold(repo, { item: row.item, branch: meta.branch })
   if (hold) return `${hold.item} 은 인계 준비 중이다(${hold.handoff})`
-  // 인계가 끝나면 보드 항목이 지워져 맡음 확인이 볼 이슈가 없다. 띄우려는 항목이 보드에 있으면 뒤의 맡음 확인이 맡은 쪽을 본다.
-  // 이 맥에서 넘긴 기능은 넘길 때 클라우드 표시를 지운다(keepOffCloud). 여기서는 상대가 가져간 기능처럼 그 명령을 거치지 않은 것을 본다.
-  // 되돌아온 기능은 새 id 의 항목으로 오므로 넘긴 기록의 옛 id 로 찾지 않는다
+  // 인계가 끝나면 보드 항목이 지워져 맡음 확인이 볼 이슈가 없다. 이슈를 아는 요청은 ready 가 이슈에서 맡은 쪽을 보므로, 모르는 요청만 넘긴 기록으로 본다
   try {
-    if (onBoard(repo, row)) return null
-    const issue = row.cloud?.issue
-    const given = readRecords(repo).find((one) => one.role === "send" && one.state === "done" && (one.item === row.item || one.issue === issue || one.branch === meta.branch))
+    if (!row.item || row.cloud?.issue || onBoard(repo, row)) return null
+    const given = readRecords(repo).find((one) => one.role === "send" && one.state === "done" && one.item === row.item)
     return given ? `${given.item} 은 다른 맥에 넘겼다(${given.id}). 맥에서도 띄우지 않으려면 \`orch worker wait-drop ${row.id}\` 로 뺀다` : null
   } catch (error) {
     return `인계 기록이나 보드를 읽지 못했다: ${(error as Error).message}`
@@ -128,7 +126,8 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say): Prom
   const acked = optionValue(row.args, "--lint-ack") !== null
   const found = lintSpecs({ repo, specs: [row.spec!], active, base: verdict.base, recommend: fixedRecommend(null) }).find((one) => one.blocking && (!acked || one.kind === "클라우드"))
   if (found) return no(`지시서 검사가 막았다: ${renderFinding(found)}`)
-  const claim = await claimStartRefusal(repo, onBoard(repo, row) ?? row.item ?? meta.board.id, { out: log, err: log })
+  const own = onBoard(repo, row)
+  const claim = !own && row.cloud?.issue ? await issueStartRefusal(repo, row.cloud.issue) : await claimStartRefusal(repo, own ?? row.item ?? meta.board.id, { out: log, err: log })
   if (claim) return no(claim)
   const common = readCommonDocument(repo, { file: commonRefOf(row.spec!, repo) })
   if (common.errors.length) return no(`공통 지시서: ${common.errors[0]}`)
@@ -171,7 +170,7 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
   let linked = false
   let itemPending = true
   try {
-    item = cloudBoardItem(repo, { meta: input.meta, text: input.text, branch: input.meta.branch!, known: item, name }, log)
+    item = cloudBoardItem(repo, { meta: input.meta, text: input.text, branch: input.meta.branch!, known: onBoard(repo, row) ?? item, name }, log)
     itemPending = false
     linked = await linkCloudIssue(repo, item, row.cloud!.key, log)
   } catch (error) {

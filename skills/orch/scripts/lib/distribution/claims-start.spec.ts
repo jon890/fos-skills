@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { after, describe, test } from "node:test"
 import { claimBody } from "./claims.ts"
 import { writeRecord } from "./handoff-records.ts"
-import { claimStartRefusal as startRefusal } from "../launch/claim-start.ts"
+import { claimStartRefusal as startRefusal, issueStartRefusal } from "../launch/claim-start.ts"
 import { claimFixture, claimMarker, inClaim, ISSUE, ME, PEER } from "../../../tests/helpers/claims-fixture.ts"
 
 const claimStartRefusal = (repo: string, id: string) => startRefusal(repo, id, { out: (line) => void process.stdout.write(`${line}\n`), err: (line) => void process.stderr.write(`${line}\n`) })
@@ -125,5 +125,31 @@ describe("worker 시작 전 맡음 확인", () => {
       })
       assert.match((await claimStartRefusal(e.repo, "feat-a")) ?? "", /인계\(ho-20261206000000-abcd\)가 끝나지 않아/)
     })
+  })
+})
+
+describe("보드 항목 없이 이슈만 있는 요청의 맡음 확인", () => {
+  const given = { id: "ho-20261207000000-abcd", role: "send", state: "done", item: "feat-a", issue: ISSUE } as Parameters<typeof writeRecord>[1]
+  const held = async (mac: typeof ME | null, record: typeof given | null, issue = ISSUE) => {
+    const e = claimFixture(mac ? [claimMarker("jon890", mac)] : [], {}, null)
+    roots.push(e.root)
+    return inClaim(e, () => {
+      if (record) writeRecord(e.repo, record)
+      return issueStartRefusal(e.repo, issue)
+    })
+  }
+
+  test("다른 맥이 맡고 있으면 막고, 넘겼다가 이 맥이 다시 맡았거나 아무도 맡지 않았으면 시작한다", async () => {
+    assert.match((await held(PEER, given)) ?? "", /맡지 않았다\(맡음: jon890 \/ 회사 맥\)/)
+    assert.equal(await held(ME, given), null)
+    assert.equal(await held(null, given), null)
+  })
+
+  test("그 이슈의 인계가 끝나지 않았으면 주소의 대소문자가 달라도 막는다", async () => {
+    assert.match((await held(ME, { ...given, state: "sent" }, ISSUE.replace("jon890", "Jon890"))) ?? "", /인계\(ho-20261207000000-abcd\)가 끝나지 않아/)
+  })
+
+  test("인계를 쓴 적이 없는 저장소는 이슈를 읽지 않고 시작한다", async () => {
+    assert.equal(await held(PEER, null), null)
   })
 })

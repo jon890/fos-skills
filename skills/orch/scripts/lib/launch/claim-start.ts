@@ -1,8 +1,9 @@
 import { itemById } from "../../core/board-details.ts"
+import { issueKey } from "../../core/issue-text.ts"
 import { boardPath, staleBoardSetting } from "../board/board-file.ts"
 import { readBoard } from "../board/board.ts"
 import { startCheck, syncClaim } from "../distribution/claims.ts"
-import { activeHandoff, lockFile } from "../distribution/handoff-records.ts"
+import { activeHandoff, finished, lockFile, readRecords } from "../distribution/handoff-records.ts"
 import { locked } from "../flock.ts"
 
 // 지시서의 보드 항목이 이슈를 연결했으면 맡음을 판정하고 보드의 맡은 쪽 표시를 이슈에 맞춘다. 시작을 막을 이유가 있으면 그 글, 없으면 null.
@@ -50,5 +51,18 @@ export async function claimStartRefusal(repo: string, id: string | undefined, sa
       }
     }
     return verdict.ok ? null : verdict.reason
+  })
+}
+
+// 보드 항목 없이 이슈만 있는 요청의 확인. 준비할 때 맡았어도 기다리는 동안 그 이슈를 다른 맥에 넘겼을 수 있다. 맡은 쪽이 바뀌었으면 그 이유다.
+// 넘긴 기록이 옛것일 수 있어 기록으로 정하지 않고 이슈에서 지금 맡은 쪽을 읽는다. 인계를 쓴 적이 없는 저장소는 GitHub 를 부르지 않는다
+export async function issueStartRefusal(repo: string, issue: string): Promise<string | null> {
+  if (readRecords(repo).length === 0) return null
+  return locked(lockFile(repo), () => {
+    const key = issueKey(issue)
+    const active = readRecords(repo).find((record) => !finished(record) && issueKey(record.issue) === key)
+    const verdict = startCheck(repo, { id: "이 작업", issue }, active?.id ?? null)
+    if (verdict.ok || (verdict.state && !verdict.state.holder && !verdict.state.pending)) return null
+    return verdict.reason
   })
 }

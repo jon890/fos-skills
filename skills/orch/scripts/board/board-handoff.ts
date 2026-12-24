@@ -403,7 +403,9 @@ export async function handingOver<T>(env: Env, itemId: string, act: () => T): Pr
 // 클라우드에서 도는 작업은 worker 줄이 없다. 넘기면 받은 맥이 같은 일을 다시 시작한다
 function refuseCloud(repo: string, item: Record<string, unknown>): void {
   const ids = [item.id, ...absorbedIds(item)]
-  const row = unfinishedClouds(repo).find((entry) => entry.item !== null && ids.includes(entry.item))
+  const key = issueKey(item.issue)
+  // 보드에 두지 않는 작업은 기록에 항목이 없어 이슈로도 본다
+  const row = unfinishedClouds(repo).find((entry) => (entry.item !== null && ids.includes(entry.item)) || (key !== null && issueKey(entry.row.cloud?.issue) === key))
   if (row) throw new Refused(`${item.id} 에 클라우드에서 끝나지 않은 작업(${row.id}, ${row.state})이 있다. PR 이 끝나거나 \`orch worker cloud-done --id ${row.id}\` 로 끝낸 뒤 넘긴다`)
 }
 

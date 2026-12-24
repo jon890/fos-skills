@@ -55,6 +55,9 @@ describe("분배에 쓰는 인계 확장", () => {
     }
     assert.equal(box(w).length, 0)
     assert.deepEqual(readRecords(w.a.repo), [])
+    const byIssue = waitRow("c", w.a.repo, { cloud: { key: null, issue: ISSUE } })
+    await asMac(w, w.a, () => editCloudRecords(w.a.repo, (rows) => void Object.assign(rows[0], { item: null, row: byIssue })))
+    assert.match(String((await send(w)).stdout), /클라우드에서 끝나지 않은 작업\(c, running\)/, "보드에 두지 않은 작업은 이슈로 찾는다")
     await asMac(w, w.a, () => editCloudRecords(w.a.repo, (rows) => endCloud(rows[0], "메인이 끝냈다", 1)))
     ok(await send(w))
   })
@@ -67,7 +70,7 @@ describe("분배에 쓰는 인계 확장", () => {
     const rows = [
       waitRow("own", w.a.repo, { item: "feat-a", ...cloud(null) }),
       waitRow("merged", w.a.repo, { item: "old", ...cloud(null) }),
-      waitRow("issue", w.a.repo, cloud(ISSUE)),
+      waitRow("issue", w.a.repo, cloud(ISSUE.replace("jon890", "Jon890"))),
       waitRow("other", w.a.repo, { item: "x", ...cloud(null) }),
     ]
     await asMac(w, w.a, () => editLaunchWaits(w.a.repo, (all) => void all.push(...rows)))

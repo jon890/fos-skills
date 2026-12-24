@@ -363,7 +363,7 @@ async function retrySends(env: Env, now: number, notices: Notice[], log: (line: 
   }
   for (const seen of readRecords(env.repo)) {
     if (!due(seen)) continue
-    await locked(lockFile(env.repo), () => {
+    await locked(lockFile(env.repo), async () => {
       const record = readRecord(env.repo, seen.id)
       const action = record ? due(record) : null
       if (!record || !action) return
@@ -380,7 +380,7 @@ async function retrySends(env: Env, now: number, notices: Notice[], log: (line: 
       record.retriedAt = stamp
       writeRecord(env.repo, record)
       try {
-        const sent = captured(() => sendHandoff(env, record.item, record.peer.id, undefined, { auto: true }))
+        const sent = await handingOver(env, record.item, () => captured(() => sendHandoff(env, record.item, record.peer.id, undefined, { auto: true })))
         for (const line of sent.lines) log(line)
         const failed = sent.lines.find((line) => line.startsWith("HANDOFF-REFUSED "))
         notices.push({

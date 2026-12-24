@@ -206,14 +206,14 @@ test("다른 맥이 받아 가 보드에서 지워진 기능은 시작하지 않
   assert.deepEqual([started.length, waiting()], [1, []])
 })
 
-test("보드 항목 없이 이슈만 준비한 작업도 그 이슈를 다른 맥이 받아 갔으면 시작하지 않는다", async () => {
+test("인계를 쓴 저장소에서 보드 항목 없이 이슈만 준비한 작업은 이슈의 맡은 쪽을 확인하지 못하면 시작하지 않는다", async () => {
   const issue = "https://github.com/octo/app/issues/7"
   writeRecord(world.repo, { id: "ho-20261207000000-abcd", role: "send", state: "done", item: "feat-a", branch: "", issue } as Parameters<typeof writeRecord>[1])
   board()
   await queue(world.repo, wait("a", { cloud: { key: null, issue } }))
   await tick()
   assert.deepEqual([started.length, waiting()], [0, ["a"]])
-  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /다른 맥에 넘겼다/)
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /맡음을 확인하지 못해/)
 })
 
 test("복사본을 받는 사이 다른 맥에 넘기기로 한 기능은 시작하지 않는다", async () => {
