@@ -1,5 +1,5 @@
 // 머지 직전에 PR 브랜치를 받다가 다른 프로세스와 ref 잠금이 부딪히거나 이름이 같은 태그가 있어도 큐가 PR 을 빼지 않는지,
-// 앞 PR 이 먼저 머지돼 같은 파일이 바뀌면 겹침 검사가 뒤 PR 을 막는지 본다.
+// 앞 PR 이 먼저 머지돼 같은 파일이 바뀌면 겹침 검사가 뒤 PR 을 막는지, 머지한 뒤 이름이 같은 원격 태그를 남기고 브랜치만 지우는지 본다.
 // GitHub 는 메모리 모델, git 은 가짜가 답한다. 프로세스를 띄우지 않는다.
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -10,6 +10,7 @@ import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { FAKE_GIT } from "../../../tests/fixtures/queue-fake-git.ts"
 import { memoryLoopRepo, must } from "../../../tests/helpers/loop-tick.ts"
+import type { RunResult } from "../../lib/proc.ts"
 import { queueIn, shell } from "../../../tests/helpers/queue-world.ts"
 import type { HookFake } from "../../../tests/helpers/queue-world.ts"
 
@@ -85,13 +86,16 @@ const LINES = "1\n2\n3\n4\n5\n"
 
 // main 에서 함께 갈라져 a.txt 를 바꾼 PR 1 과 2 를 --require-up-to-date 없이 차례로 거는 큐. git 은 메모리 모델이 실제 커밋으로 답한다.
 // GitHub 의 머지는 PR 1 의 after-merge 자리에서 origin/main 을 PR 1 의 커밋으로 옮겨 흉내 낸다. 두 PR 은 a.txt 의 서로 다른 끝을 바꿔 충돌하지 않는다.
-// 메모리 git 은 한 파일 안의 변경을 합치지 못해, 사본에서 합치는 명령은 성공했다고만 답한다
-async function mergeTwo(t: TestContext, args: string[], hooks: Record<string, HookFake> = {}) {
+// 메모리 git 은 한 파일 안의 변경을 합치지 못해, 사본에서 합치는 명령은 성공했다고만 답한다.
+// setUp 은 큐가 돌기 전에 저장소를 바꾸고 핸들러와 가짜를 정한다. answer 가 값을 돌려준 git 호출은 메모리 모델로 가지 않는다
+type Git = (...call: string[]) => string
+type World = { hooks?: Record<string, HookFake>; answer?: (args: string[], run: () => RunResult) => RunResult | undefined }
+async function mergeTwo(t: TestContext, args: string[], setUp: (git: Git) => World = () => ({}), keepBranch = true) {
   const dir = tempDir("queue-two-", t)
   const repo = join(dir, "repo")
   const model = new MemoryGit()
   memoryLoopRepo(model, repo, { "a.txt": LINES })
-  const git = (...call: string[]) => must(model, call, repo).trim()
+  const git: Git = (...call) => must(model, call, repo).trim()
   const prs: Record<string, unknown> = {}
   for (const n of [1, 2]) {
     git("checkout", "-q", "-b", `feat-${n}`, "main")
@@ -112,6 +116,13 @@ async function mergeTwo(t: TestContext, args: string[], hooks: Record<string, Ho
     }
   }
   git("checkout", "-q", "main")
+  // PR 과 겹치지 않는 변경이 기준 브랜치에 들어올 때 쓴다
+  git("checkout", "-q", "-b", "other", "main")
+  writeFileSync(join(repo, "b.txt"), "other\n")
+  git("add", "-A")
+  git("commit", "-q", "-m", "other")
+  git("checkout", "-q", "main")
+  const { hooks = {}, answer } = setUp(git)
   const stateFile = join(dir, "state.json")
   const log = join(dir, "calls.txt")
   writeFileSync(stateFile, JSON.stringify(prs))
@@ -128,18 +139,31 @@ async function mergeTwo(t: TestContext, args: string[], hooks: Record<string, Ho
   const env: NodeJS.ProcessEnv = { ...process.env, FAKE_STATE: stateFile, FAKE_LOG: log, TMPDIR: dir, MERGE_QUEUE_FAKE_GIT: "", MERGE_QUEUE_SLEEP_SCALE: "0", ORCH_GH_CACHE: "0" }
   delete env.ORCH_DIR
   delete env.GH
+  let baseReads = 0
   const done = await queueIn(
-    ["--repo", repo, "--threads-cmd", "echo 0", "--no-sweep", "--keep-branch", ...args, "1", "2"],
+    ["--repo", repo, "--threads-cmd", "echo 0", "--no-sweep", ...(keepBranch ? ["--keep-branch"] : []), ...args],
     env,
-    { git: (argv, opts) => (argv.includes("merge") && argv.includes("--no-edit") ? { code: 0, stdout: "", stderr: "", timedOut: false } : model.run(argv.slice(1), opts)), bash: shell() },
+    {
+      git: (argv, opts) => {
+        const call = argv.slice(1)
+        baseReads += Number(call[0] === "ls-remote" && call.at(-1) === "refs/heads/main")
+        if (call.includes("merge") && call.includes("--no-edit")) return { code: 0, stdout: "", stderr: "", timedOut: false }
+        const run = () => model.run(call, opts)
+        return answer?.(call, run) ?? run()
+      },
+      bash: shell(),
+    },
     { hooks: all },
   )
   const merged = [...readFileSync(log, "utf8").matchAll(/^pulls\.merge (\d+) /gm)].map((found) => found[1])
-  return { ...done, merged, text: done.stdout + done.stderr }
+  const remote = git("ls-remote", "origin")
+    .split("\n")
+    .map((row) => row.split("\t")[1])
+  return { ...done, merged, baseReads, remote, text: done.stdout + done.stderr }
 }
 
 test("--require-up-to-date 가 없어도 --stop-on-overlap 이면 앞 PR 이 먼저 머지돼 같은 파일이 바뀐 뒤 PR 을 막는다", async (t) => {
-  const r = await mergeTwo(t, ["--stop-on-overlap"])
+  const r = await mergeTwo(t, ["--stop-on-overlap", "1", "2"])
   assert.equal(r.code, 1, r.text)
   assert.deepEqual(r.merged, ["1"], r.text)
   assert.match(r.stdout, /^STOP 2 겹침: a\.txt/m)
@@ -147,14 +171,84 @@ test("--require-up-to-date 가 없어도 --stop-on-overlap 이면 앞 PR 이 먼
 
 test("--require-up-to-date 가 없어도 verify-merged 핸들러가 있으면 앞 PR 의 변경과 합친 사본에서 뒤 PR 을 검사한다", async (t) => {
   const seen: { pr: string; overlap: string[] }[] = []
-  const r = await mergeTwo(t, [], {
-    "verify-merged.ts": (input) => {
-      const { pr, overlap_files } = JSON.parse(input)
-      seen.push({ pr: String(pr.number), overlap: overlap_files })
-      return { code: 1 }
+  const r = await mergeTwo(t, ["1", "2"], () => ({
+    hooks: {
+      "verify-merged.ts": (input) => {
+        const { pr, overlap_files } = JSON.parse(input)
+        seen.push({ pr: String(pr.number), overlap: overlap_files })
+        return { code: 1 }
+      },
     },
-  })
+  }))
   assert.deepEqual(seen, [{ pr: "2", overlap: ["a.txt"] }], r.text)
   assert.equal(r.code, 1, r.text)
   assert.deepEqual(r.merged, ["1"], r.text)
+})
+
+const MOVED = /판정한 뒤 base\(main\) 가 움직였다\. 새로 들어온 변경으로 다시 판정한다/g
+
+// PR 2 의 겹침을 판정한 뒤 before-merge 가 도는 동안 branch 를 기준 브랜치에 올린다. 부른 횟수를 calls 에 센다
+const moveBase =
+  (git: Git, branch: string, calls: string[]): HookFake =>
+  (input) => {
+    calls.push(String(JSON.parse(input).pr.number))
+    git("push", "-q", "origin", `${branch}:main`)
+    return { code: 0 }
+  }
+
+test("겹침을 판정한 뒤 기준 브랜치에 같은 파일의 변경이 들어오면 다시 판정해 막는다", async (t) => {
+  const calls: string[] = []
+  const r = await mergeTwo(t, ["--stop-on-overlap", "2"], (git) => ({ hooks: { "before-merge.ts": moveBase(git, "feat-1", calls) } }))
+  assert.equal(r.code, 1, r.text)
+  assert.deepEqual(calls, ["2"])
+  assert.deepEqual(r.merged, [], r.text)
+  assert.match(r.stdout, /^STOP 2 겹침: a\.txt/m)
+})
+
+test("겹침을 판정한 뒤 기준 브랜치에 같은 파일의 변경이 들어오면 verify-merged 를 내고 실패하면 막는다", async (t) => {
+  const seen: string[][] = []
+  const r = await mergeTwo(t, ["2"], (git) => ({
+    hooks: {
+      "before-merge.ts": moveBase(git, "feat-1", []),
+      "verify-merged.ts": (input) => {
+        seen.push(JSON.parse(input).overlap_files)
+        return { code: 1 }
+      },
+    },
+  }))
+  assert.deepEqual(seen, [["a.txt"]], r.text)
+  assert.equal(r.code, 1, r.text)
+  assert.deepEqual(r.merged, [], r.text)
+})
+
+test("겹침을 판정한 뒤 겹치지 않는 변경이 들어오면 새 기준 브랜치로 한 번만 다시 판정하고 머지한다", async (t) => {
+  const calls: string[] = []
+  const r = await mergeTwo(t, ["--stop-on-overlap", "2"], (git) => ({ hooks: { "before-merge.ts": moveBase(git, "other", calls) } }))
+  assert.equal(r.code, 0, r.text)
+  assert.deepEqual(r.merged, ["2"], r.text)
+  assert.equal(r.stdout.match(MOVED)?.length, 1, r.text)
+  assert.deepEqual(calls, ["2"])
+})
+
+test("--require-up-to-date 와 함께 켜면 최신화 판정과 겹침 판정 사이에 기준 브랜치가 움직인 것도 다시 판정한다", async (t) => {
+  let moved = false
+  const r = await mergeTwo(t, ["--required", "CI", "--require-up-to-date", "--stop-on-overlap", "2"], (git) => ({
+    answer: (args, run) => {
+      if (moved || args[0] !== "ls-remote" || args.at(-1) !== "refs/heads/main") return undefined
+      // 최신화 판정이 처음 읽은 바로 뒤에 움직인다
+      moved = true
+      const before = run()
+      git("push", "-q", "origin", "other:main")
+      return before
+    },
+  }))
+  assert.equal(r.code, 0, r.text)
+  assert.deepEqual(r.merged, ["2"], r.text)
+  assert.equal(r.stdout.match(MOVED)?.length, 1, r.text)
+})
+
+test("겹침 검사를 켜지 않은 큐는 기준 브랜치를 원격에서 읽지 않는다", async (t) => {
+  const r = await mergeTwo(t, ["2"])
+  assert.deepEqual(r.merged, ["2"], r.text)
+  assert.equal(r.baseReads, 0)
 })

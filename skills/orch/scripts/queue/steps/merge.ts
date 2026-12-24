@@ -611,6 +611,9 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
 
     p.ov = []
     if (o.overlap) {
+      // 판정보다 먼저 base 를 적어, 그 뒤에 base 가 움직이면 아래와 머지 바로 앞의 대조가 다시 판정한다. 다시 판정할 때는 bringUpToDate 가 비운다.
+      // 최신화 판정이 적은 값은 덮어쓰지 않는다. 덮어쓰면 두 판정 사이에 base 가 움직인 것을 놓친다
+      p.judgedBase ??= remoteBase(stepContext, state)
       const ov = overlapFiles(stepContext, state)
       if (ov === null) stop(`${n} 겹침 판정 실패(PR HEAD 나 base 를 받지 못했다)`)
       p.ov = ov
