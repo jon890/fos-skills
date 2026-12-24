@@ -84,14 +84,17 @@ function relink(repo: string, row: CloudRecord, pr: OwnPr, by: PrBasis): void {
     log(`CLOUD-PR-WAIT ${row.id} 보드를 읽지 못해 PR 을 #${pr.number} 으로 바꾸지 않는다: ${oneLine(error)}`)
     return
   }
+  let moved = false
   updateCloudRecord(repo, row.id, (entry) => {
     // 그 사이 메인이 끝냈거나 다른 틱이 끝낸 기록은 다음 틱에 지금 상태로 다시 본다
     if (entry.pr !== row.pr || entry.state !== row.state || entry.note !== row.note || surePr(entry)) return
     movePr(entry, pr, Date.now(), by, revive)
     entry.actual = actualOf(pr.body)
     log(`CLOUD-PR-MOVED ${row.id} #${row.pr} -> #${pr.number}`)
+    moved = true
   })
-  hideSession(by, pr)
+  // 바꾸지 못했는데 주소를 지우면 다음 틱에 이 PR 을 고를 근거가 없다
+  if (moved) hideSession(by, pr)
 }
 
 // 항목의 PR 칸에 그 번호가 있는지
