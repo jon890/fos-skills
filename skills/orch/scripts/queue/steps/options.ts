@@ -123,13 +123,15 @@ export function parseArgs(argv: string[], command: "merge" | "gate" = "merge"): 
   }
   return validate(o)
 }
-// 정리 인자의 Run(`--run X` 또는 `--run=X`). 없으면 undefined 다. 실행권 메모와 차례 기록(steps/pr.ts 의 turn)이 같은 값을 쓴다
-export function sweepRun(sweepArgs: readonly string[]): string | undefined {
-  for (let i = 0; i < sweepArgs.length; i++) {
-    if (sweepArgs[i] === "--run") return sweepArgs[i + 1] || undefined
-    if (sweepArgs[i].startsWith("--run=")) return sweepArgs[i].slice("--run=".length) || undefined
+// 인자 목록의 Run(`--run X` 또는 `--run=X`). 여럿이면 받는 명령(cleanup-sweep, finish-pr 의 parseArgs)처럼 마지막 값이다. 없거나 비었으면 undefined 다.
+// 정리 인자와 마무리 인자의 Run 은 모두 이 함수로 읽는다. 따로 읽으면 한 꼴을 놓쳐 알림과 정리가 다른 Run 으로 간다
+export function runArg(args: readonly string[]): string | undefined {
+  let run: string | undefined
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--run") run = args[++i]
+    else if (args[i].startsWith("--run=")) run = args[i].slice("--run=".length)
   }
-  return undefined
+  return run || undefined
 }
 
 export function validate(o: Options): Options {

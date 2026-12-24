@@ -14,6 +14,7 @@ import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { tellBranchWorker } from "../../lib/pr/tell-worker.ts"
 import type { StepContext, StepResult } from "./model.ts"
 import type { StepState } from "./model.ts"
+import { runArg } from "./options.ts"
 import { failLabel, failed, log, out } from "./runtime.ts"
 
 // 머지 뒤 이벤트 결과와 최종 상태 조각을 진입 파일에 넘긴다.
@@ -125,9 +126,7 @@ export async function stopOnConfig(stepContext: StepContext, state: StepState, e
 
 // 충돌로 뺀 PR 을 상주 루프의 알림 파일에 쓴다. 쓰지 못해도 큐는 이어 간다
 export function notifyConflict(stepContext: StepContext, state: StepState, n: string, reason: string): void {
-  const sweep = state.o.sweepArgs
-  const at = sweep.indexOf("--run")
-  const run = at >= 0 && at + 1 < sweep.length ? sweep[at + 1] : null
+  const run = runArg(state.o.sweepArgs) ?? null
   try {
     sendNotice("QUEUE-CONFLICT", Number(n), reason, run)
   } catch (e) {
@@ -138,9 +137,7 @@ export function notifyConflict(stepContext: StepContext, state: StepState, n: st
 // 보류한 PR 의 살아 있는 worker 에게 이유를 보낸다(머리 주석의 「보류」). Run 을 모르거나 worker 가 없으면 로그만 남긴다.
 // worker 가 있는데 보내지 못했으면 보류 이유에 붙일 글을 낸다. 상주 루프가 그 이유를 QUEUE-DROPPED 로 코디네이터에게 보내므로 대신 전할 수 있다
 export async function tellHeld(stepContext: StepContext, state: StepState, n: string, why: string): Promise<string> {
-  const sweep = state.o.sweepArgs
-  const at = sweep.indexOf("--run")
-  const run = at >= 0 && at + 1 < sweep.length ? sweep[at + 1] : null
+  const run = runArg(state.o.sweepArgs)
   const branch = state.pr?.branch ?? ""
   if (!run || !branch) {
     log(`${n} worker 에게 알리지 않는다(${run ? "브랜치 모름" : "Run 모름"})`)
