@@ -306,6 +306,19 @@ describe("원격 실행 결과", () => {
     assert.equal(got.started.sent[0].remote.node, "1", "설정의 remote.node 를 원격 실행에 넘긴다")
   })
 
+  test("원격이 메모리가 모자라 거절한 검사는 이유를 기록하고 맥에서 이어 돈다", async () => {
+    setConfig({ remote: REMOTE })
+    const got = await slot(["--", "./check.sh"], {}, { remote: judge(75, false, null) })
+    assert.equal(got.code, 0, got.stderr)
+    assert.equal(guardedCommand(got.started.local() as Spawned).at(-1), "./check.sh")
+    assert.match(got.stderr, /원격 homeserver 가 안 돼 맥에서 돈다: 원격 메모리가 모자라 받지 않았다/)
+    assert.deepEqual(
+      records().map((row) => [row.result, row.reason]),
+      [["unavailable", "원격 메모리가 모자라 받지 않았다"]],
+    )
+    assert.equal(got.started.sent.length, 1, "거절된 검사는 다시 원격으로 보내지 않는다")
+  })
+
   test("when 이 busy 면 맥이 열렸을 때 맥에서, 닫혔을 때 원격에서 돈다", async () => {
     setConfig({ remote: { ...REMOTE, when: "busy" } })
     const machine = { HEAVY_SLOT_DIR: "" }
@@ -499,6 +512,19 @@ describe("원격 셸과 결과 해석", () => {
     assert.equal(judge(255, false, null).kind, "unavailable")
     assert.equal(judge(70, false, null).kind, "unavailable")
     assert.match((judge(1, true, null) as { reason: string }).reason, /도는 중 연결이 끊겼다/)
+  })
+
+  test("시작 전에 75 로 끝나면 원격 메모리가 모자라 거절한 것으로 본다", () => {
+    assert.deepEqual(judge(75, false, null), { kind: "unavailable", reason: "원격 메모리가 모자라 받지 않았다" })
+    assert.deepEqual(judge(74, false, null), { kind: "unavailable", reason: "검사를 시작하지 못했다(ssh 종료 코드 74)" }, "다른 코드의 이유는 그대로다")
+  })
+
+  test("검사가 시작된 뒤 끝 표시 없이 75 로 끝나면 거절이 아니라 도는 중 끊긴 것으로 본다", () => {
+    assert.deepEqual(judge(75, true, null), { kind: "unavailable", reason: "검사가 도는 중 연결이 끊겼다(ssh 종료 코드 75)" })
+  })
+
+  test("검사 자신이 75 로 끝나면 75 를 검사 결과로 본다", () => {
+    assert.deepEqual(judge(75, true, 75), { kind: "result", code: 75 })
   })
 
   test("끝 표시 줄은 화면에 내지 않고 나머지 표준 오류는 그대로 내며, 난수가 다른 흉내 표시는 검사 출력으로 본다", () => {

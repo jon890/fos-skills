@@ -50,7 +50,8 @@
 //        스스로 새 세션으로 옮긴 프로세스에는 닿지 않는다
 //     1~6 의 실패는 종료 코드 70 이다. 이유는 표준 오류에 `heavy-slot: ` 으로 시작하는 줄로 낸다.
 // 결과(설계 DECISION11): 끝 표시가 있으면 그 코드가 검사 결과다(kind result). 맥에서 다시 돌리지 않는다(스펙 DECISION11).
-//     끝 표시가 없으면 원격이 안 된 것이다(kind unavailable). 이유는 접속 실패(ssh 255), 원격 준비 실패(70), 도는 중 연결 끊김(시작 표시만 있음) 순이다.
+//     끝 표시가 없으면 원격이 안 된 것이다(kind unavailable). 이유는 접속 실패(ssh 255), 원격 준비 실패(70), 메모리가 모자란 원격 입구의 거절(75),
+//     도는 중 연결 끊김(시작 표시만 있음) 순이다. 255, 70, 75 는 시작 표시도 없을 때만 그렇게 읽는다.
 //     끝 표시 줄은 화면에 내지 않고, 나머지 표준 오류와 표준 출력은 그대로 흘려보낸다.
 // 기록(스펙 REQ17): 시도마다 <orch 루트>/state/remote-runs.jsonl 에 한 줄을 더한다. orch 루트는 ORCH_DIR 를 보지 않는 기본 자리다.
 //     { at, repo, worktree, host(별칭), hostname(`ssh -G` 의 hostname, 접속하지 않는다), command, result, code?, reason? }
@@ -74,6 +75,8 @@ import { stateFile } from "../lib/state-layout.ts"
 
 export const SSH_FAILED = 255
 export const SETUP_FAILED = 70
+// 원격 입구가 메모리 여유가 모자라 검사를 시작하지 않고 거절한 코드(머리 주석의 원격 셸 7)
+export const MEMORY_REFUSED = 75
 const STALE_MINUTES = 24 * 60
 // Gradle 해시 캐시를 지우는 기준(설계 DECISION1). find -mtime 의 일 수다
 export const GRADLE_STALE_DAYS = 14
@@ -414,6 +417,7 @@ export function judge(sshCode: number, started: boolean, exitCode: number | null
   if (sshCode === SSH_FAILED && !started) return { kind: "unavailable", reason: "접속하지 못했다(ssh 종료 코드 255)" }
   if (sshCode === SETUP_FAILED && !started)
     return { kind: "unavailable", reason: "원격 준비(임시 폴더, 전송, git 저장소, node 버전, 의존성 설치, JDK, Gradle 캐시, 브라우저)가 실패했다(종료 코드 70)" }
+  if (sshCode === MEMORY_REFUSED && !started) return { kind: "unavailable", reason: "원격 메모리가 모자라 받지 않았다" }
   if (started) return { kind: "unavailable", reason: `검사가 도는 중 연결이 끊겼다(ssh 종료 코드 ${sshCode})` }
   return { kind: "unavailable", reason: `검사를 시작하지 못했다(ssh 종료 코드 ${sshCode})` }
 }
