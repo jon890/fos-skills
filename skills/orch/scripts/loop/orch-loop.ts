@@ -107,6 +107,7 @@
 //     5. CI 감시. steps/ci.ts
 //     5-1. 머지 알림. steps/merged.ts
 //     5-3. 믿는 봇의 리뷰 요청. steps/review-request.ts
+//     5-4. 이어 띄운 worker 의 같은 세션 확인. steps/resume-twins.ts. 닫은 worker 를 멈춤으로 알리지 않게 멈춤 확인 앞에 둔다
 //     6. 멈춤 확인. steps/stalls.ts
 //     6-1. 움직임 확인. steps/movement.ts
 //     6-2a. 배포 뒤 확인. steps/step-checks.ts. 통과로 끝난 단계의 다음 단계 알림이 같은 틱에 나가게 다음 단계 알림 바로 앞에 둔다
@@ -208,6 +209,7 @@ import { relayQueueTurns } from "./steps/queue-turns.ts"
 import { refreshPrs } from "./steps/refresh.ts"
 import { requestMissingBotReviews } from "./steps/review-request.ts"
 import { checkReports } from "./steps/reports.ts"
+import { settleResumeTwins } from "./steps/resume-twins.ts"
 import { iso, log, oneLine } from "./steps/shared.ts"
 import { notifyStepReady } from "./steps/step-ready.ts"
 import { syncPrRows } from "./steps/pr-rows.ts"
@@ -306,6 +308,7 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
         collect(state, await step("checkCi", () => checkCi(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("notifyMerged", () => notifyMerged(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("requestMissingBotReviews", () => requestMissingBotReviews(ctx, state)))
+        collect(state, await step("settleResumeTwins", () => settleResumeTwins(ctx, state)))
         collect(state, await step("checkStalls", () => checkStalls(ctx, state)))
         collect(state, await step("checkMovement", () => checkMovement(ctx, state)))
         collect(state, await step("runStepChecks", () => runStepChecks(ctx, state)))
