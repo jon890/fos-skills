@@ -135,6 +135,7 @@
 //     아래가 모두 참이면 `git worktree remove --force` 로 지우고 기록도 지운다(스펙 docs/features/repo/verify-worktree/spec.md 의 DECISION1).
 //       - 기록의 at 에서 VERIFY_TTL_MS(6시간)가 지났다
 //       - 그 경로나 하위 폴더를 작업 디렉터리로 쓰는 프로세스가 없다
+//       - HEAD 가 기록한 커밋 그대로다. 옮겨졌으면 거기서 만든 커밋을 잃을 수 있어 `orch worktree verify-remove` 처럼 남긴다
 //     같은 경로에 이 정리가 읽은 worker 행이나 띄우기 기록이 있으면 낡은 기록으로 보고 보통 판정을 따른다.
 //     커밋 안 된 변경과 무시된 설정 파일은 막지 않는다. 검증은 의존성 설치와 빌드 산출물을 남기는 것이 보통이고 코드를 고치지 않는다.
 //     출력은 `검증 워크트리를 지울 것 <경로> (기록 <이름>)`, `검증 워크트리 삭제 …`, `남김 검증 워크트리 <경로> (기록 <이름>): <이유>` 다.
@@ -445,6 +446,9 @@ function sweepRecordedVerify(repo: string, path: string, record: VerifyRecord, a
   if (Date.now() - at < VERIFY_TTL_MS) return keep(`만든 지 6시간이 지나지 않았다(${record.at})`)
   const pids = holderPids(path, REAL_HOST)
   if (pids.length) return keep(`그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`)
+  const head = git(path, "rev-parse", "HEAD")
+  if (head.code !== 0) return keep("HEAD 를 읽지 못했다")
+  if (head.out !== record.sha) return keep(`HEAD 가 만든 커밋 ${record.sha} 에서 ${head.out} 로 움직였다`)
   if (!args.apply) {
     log(`검증 워크트리를 지울 것 ${path} (${tag})`)
     return
