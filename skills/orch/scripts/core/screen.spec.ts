@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { CODEX_APPROVAL, CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
-import { backgroundWork, choicePrompt, readScreen, stallHash } from "./screen.ts"
+import { backgroundWork, choicePrompt, otherAccountPrompt, readScreen, stallHash } from "./screen.ts"
 
 function claudeScreen(status: string): string[] {
   return `⏺ 검사를 다시 돌린다.
@@ -176,6 +176,34 @@ describe("선택 창", () => {
   for (const [label, screen] of ignored) {
     test(`선택 창이 아니다: ${label}`, () => {
       assert.equal(choicePrompt(screen.split("\n")), null)
+    })
+  }
+})
+
+describe("다른 계정의 세션이라는 선택 창", () => {
+  const PHRASE = "This session belongs to another account"
+  // 확인한 문구는 PHRASE 하나다. 선택지 글은 자리만 채운 가짜다
+  const PROMPT = ` ${PHRASE}\n\n ❯ 1. 가\n   2. 나`
+  const CLAUDE_INPUT = "───────────────\n❯\n───────────────\n  ⏵⏵ auto mode on"
+  for (const [label, screen] of [
+    ["화면에 창만 있다", PROMPT],
+    ["다시 그린 앞 대화 아래에 떴다", `❯ 계속\n⏺ 고쳤다.\n✻ Cooked for 3s\n${PROMPT}`],
+    ["좁은 화면에서 문구가 두 줄로 나뉘었다", PROMPT.replace("another account", "another\n account")],
+    ["선택지에 번호가 없다", ` ${PHRASE}\n ❯ 가\n   나`],
+  ]) {
+    test(`알아본다: ${label}`, () => {
+      assert.equal(otherAccountPrompt(screen.split("\n")), true)
+    })
+  }
+  for (const [label, screen] of [
+    ["답변 본문이 문구를 인용했다", `⏺ 화면에 이렇게 떴다.\n  ${PHRASE}\n${CLAUDE_INPUT}`],
+    ["창이 지나가고 작업 중이다", `${PROMPT}\n⏺ 이어 간다.\n✳ Thinking… (4s · esc to interrupt)`],
+    ["입력란에 쓰다 만 글이다", "⏺ 끝났다.\n───────────────\n❯ 이어서 고쳐"],
+    ["다른 선택 창이다", "  You hit your weekly limit\n  ❯ 1. Upgrade tier\n    2. Buy more credits"],
+    ["빈 화면이다", ""],
+  ]) {
+    test(`아니다: ${label}`, () => {
+      assert.equal(otherAccountPrompt(screen.split("\n")), false)
     })
   }
 })
