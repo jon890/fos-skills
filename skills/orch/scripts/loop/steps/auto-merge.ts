@@ -66,7 +66,8 @@
 //        통과한 PR 은 ready[<PR>] 에 {head, at} 를 둔다. 같은 HEAD 면 at 을 그대로 둔다. at 이 큐 순서의 준비 시각이다
 //     4. 마이그레이션: 준비된 PR 이 더한 파일(lib/pr/reservations.ts 의 addedPaths. changeType 이 ADDED, RENAMED, COPIED 이거나 없는 행)에
 //        migrationOf 가 있으면, 마이그레이션 번호 예약(lib/pr/reservations.ts 의 readReservations. 잠금 없이 읽는다)과
-//        PR 의 base 마다 git fetch --quiet origin <base> 와 모듈 폴더마다 git ls-tree -r --name-only origin/<base> 로 base 의 최고 번호를,
+//        PR 의 base 마다 git fetch(ref 잠금 충돌이면 lib/pr/merge-readiness.ts 의 retryRefLock 이 다시 한다)와
+//        모듈 폴더마다 git ls-tree -r --name-only refs/remotes/origin/<base> 로 base 의 최고 번호를(따옴표로 감싼 한글 경로는 되돌려 읽는다),
 //        gh pr list --state open --limit 200 --json number,headRefName,baseRefName,files 로 같은 base 의 열린 PR 의 번호와
 //        브랜치마다의 열린 PR 번호를 읽는다. 한 PR 의 files 가 100개 이상이면 3 과 같은 다시 읽기를 한다.
 //        다시 읽은 목록이 3000개에서 잘리면 git diff 로 전체를 읽는다. 구하지 못하면 잘린 목록으로 걸지 않는다.
@@ -124,7 +125,8 @@ import { readVerificationHolds, releasedForRetry } from "../../lib/verification/
 import type { VerificationHolds } from "../../lib/verification/verification-holds.schema.ts"
 import type { HookUpdateLimits } from "../../lib/queue/hook-update-limit.schema.ts"
 import { git } from "../../lib/git.ts"
-import { checkReadiness, defaultThreadsCmd, readReadinessBoard } from "../../lib/pr/merge-readiness.ts"
+import { unquoteGit } from "../../cleanup/steps/shared.ts"
+import { baseRefspec, checkReadiness, defaultThreadsCmd, readReadinessBoard, retryRefLock } from "../../lib/pr/merge-readiness.ts"
 import type { PrTarget } from "../../lib/pr/merge-readiness.ts"
 import { specTargets } from "../../lib/pr/spec-targets.ts"
 import { makeParent } from "../../lib/paths.ts"
@@ -386,8 +388,8 @@ async function judgeTarget(
 
 // base 마다의 최고 번호와 같은 base 의 열린 PR 의 번호, 예약, 브랜치마다의 열린 PR 번호(머리 주석의 「자동 머지」 4).
 // 예약과 openByBranch 는 base 에 묶이지 않아 모든 base 에 같은 값을 쓴다
-function migrationContext(
-  ctx: Context,
+export function migrationContext(
+  ctx: Pick<Context, "repo" | "autoMerge">,
   bases: string[],
 ):
   | {
@@ -416,13 +418,13 @@ function migrationContext(
   }
   const baseMax = new Map<string, Map<string, Migration>>()
   for (const base of bases) {
-    const fetched = git(ctx.repo, ["fetch", "--quiet", "origin", base])
+    const fetched = retryRefLock(() => git(ctx.repo, ["fetch", "--quiet", "origin", baseRefspec(base)]))
     if (fetched.code !== 0) return { ok: false, error: `origin ${base} 를 받지 못했다(종료 코드 ${fetched.code}): ${oneLine(fetched.stderr.trim())}` }
     const paths: string[] = []
     for (const dir of new Set(Object.values(dirs).flat())) {
-      const listed = git(ctx.repo, ["ls-tree", "-r", "--name-only", `origin/${base}`, "--", dir])
+      const listed = git(ctx.repo, ["ls-tree", "-r", "--name-only", `refs/remotes/origin/${base}`, "--", dir])
       if (listed.code !== 0) return { ok: false, error: `origin/${base} 의 ${dir} 를 읽지 못했다(종료 코드 ${listed.code}): ${oneLine(listed.stderr.trim())}` }
-      paths.push(...lines(listed.stdout))
+      paths.push(...lines(listed.stdout).map(unquoteGit))
     }
     baseMax.set(base, maxByModule(paths, dirs))
   }

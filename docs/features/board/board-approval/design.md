@@ -120,47 +120,7 @@ orch 상태 폴더의 `store/board/approvals.json` 이다. 상태 폴더를 새 
 
 ### 저장 꼴
 
-```json
-{
-  "seq": 12,
-  "entries": [
-    {
-      "id": "post-361-done",
-      "version": 12,
-      "kind": "post",
-      "title": "361 마무리 댓글 등록",
-      "state": "open",
-      "run": "run_67445446b89f",
-      "terminal": "term_b02d94c2-...",
-      "preview": { "path": "/abs/.orch/previews/post-361-done/0a1b2c3d4e5f/361-done.html", "sha256": "…" },
-      "item": null, "step": null, "then": "업무 361 에 댓글 등록",
-      "real": null, "command": null,
-      "links": ["https://github.com/owner/repo/pull/12"],
-      "createdAt": "2026-11-10T03:00:00.000Z",
-      "closedAt": null,
-      "press": null,
-      "note": null,
-      "reason": null
-    }
-  ]
-}
-```
-
-| 칸 | 뜻 |
-| --- | --- |
-| `seq` | 마지막으로 매긴 버전. `add` 마다 1 늘린다. 기록을 지워도 줄지 않아 버전이 겹치지 않는다 |
-| `state` | `open`(열림), `approved`(승인, 아직 안 씀), `used`(사용함), `revise`(고쳐 달라), `declined`(보내지 않음), `cancelled`(취소), `replaced`(바뀜) |
-| `preview` | `{ path, sha256 }`. `command` 는 `null` 이다. 아래 설명을 따른다 |
-| `real` | `real` 종류만 `{ target, change, rollback }` |
-| `command` | `command` 종류만 채운다 |
-| `links` | 게시 대상 주소 목록. https 만 받는다. 칸이 없는 옛 기록은 빈 목록으로 읽는다 |
-| `press` | 창이 쓰는 누름 기록. `{ action, terminal, origin, at, nonce }`. 동작은 `approve`, `revise`, `decline` 이다 |
-| `closedAt` | 닫힌 시각. 버튼으로 닫힌 것은 누른 시각, `used` 는 `check` 가 통과한 시각이다. 7일 보관의 기준이다 |
-| `declineHandledAt` | 코디네이터가 거절을 마무리한 시각. 옛 기록과 처리하지 않은 기록에는 없다 |
-| `note` | 고칠 내용이나 거절 이유. 거절 이유가 비었으면 `null` 이다 |
-| `reason` | `cancel --reason` 의 값. 정리 작업이 닫은 기록은 `expired` 다 |
-
-형식의 원본은 [`core/approvals.schema.ts`](../../../../skills/orch/scripts/core/approvals.schema.ts)다.
+칸은 [`core/approvals.schema.ts`](../../../../skills/orch/scripts/core/approvals.schema.ts) 가 정의한다.
 
 **미리보기는 복사해 둔다.** 세션 임시 폴더는 재부팅하면 비워져, 며칠 열린 대기의 미리보기가 사라질 수 있다. `previews/` 폴더 밖의 파일은 `<previews>/<id>/<해시 12자리>/` 에 복사하고 그 경로를 적는다. 같은 폴더의 `*.md` 본문도 함께 복사한다.
 

@@ -66,7 +66,7 @@
 - 기준 저장소: Claude 를 띄운 폴더(시작 폴더)의 저장소다. 처음 한 번 `$.session.root()` 로 정해 세션 상태 `fos-skills/board-start` 에 두고, 창 코드를 다시 로드하거나 `/clear`, 압축 뒤에도 그 값을 쓴다. 명령의 `cd` 로는 바뀌지 않고, 옮겨 갔다는 표시도 하지 않는다. 시작 폴더가 워크트리면 주 checkout, git 밖이면 그 폴더다. 창이 부르는 명령(git, gh 조회, orch 스크립트)은 모두 시작 폴더에서 돈다. `root()` 가 없는 host 는 작업 폴더를 쓴다. 근거는 [스펙](../../../docs/features/board/board-session-root/spec.md)이다. `orch board` 같은 명령줄 도구는 지금처럼 부른 폴더나 `--repo` 기준이다
 - 창은 `bin/board-file.ts`에 주 checkout을 넘겨 `finish.board` 또는 기본 경로를 받는다. Git 밖에서는 세션을 시작한 폴더를 넘기며 기본 경로의 기준은 홈이다. 명령이 실패하면 기본 경로(`modules/work-board/locations.ts`의 `BOARD_FILE`)를 읽는다. 옛 경로의 파일은 읽지 않고, 보드가 없을 때 옮길 자리만 알린다. 주 checkout 을 찾는 git 조회가 실패하면 45초 뒤 다시 찾는다. git 저장소가 아니라는 답이면 다시 찾지 않는다.
 업무 칩은 제목 윗줄, 표시 다음에 `[<도구 이름> <번호>]`(번호가 없으면 `[<도구 이름>]`)로 보인다. 주소가 있으면 링크, 없으면 흐린 글자다. 이름은 orch 설정 `board.task` 의 어댑터가 정한다. 설정이 없으면 주소 호스트가 두레이면 「두레이」, 그 밖은 「업무」이며 주소도 없으면 「업무」다. 제목은 칩 다음 줄에 두 칸 들여 쓴다(칩이 없는 항목은 표시와 제목이 한 줄). 제목 안 `#342` 는 링크로 그리지 않는다. `orch board set <id> --task <주소> --task-ref <번호>` 로 넣는다. PR 번호는 열린 PR 목록과 펼친 보기의 담당·PR 줄에서 저장소 주소의 `[PR #877]` 링크로 그린다. 링크는 밑줄과 색(업무는 청록, PR 은 자주)으로 구분한다. worker 줄의 PR 번호도 「PR #877」 로 적는다. 터미널에서는 OSC 8 링크로 열리고, 지원하지 않는 터미널은 주소를 흐리게 붙인다.
-- 항목: 제목, 담당·PR, 업무 주소(task), 업무 번호(task-ref), 하위 항목(details), 다음 할 일(next), 워크트리(worktree), worker 줄 목록(workers). orch 가 쓰는 필드로 브랜치(branch), 처리한 머지 PR(merged-pr), 사건과 단계 번호의 짝(stages)이 있다. 창은 이 셋을 그리지 않는다. worker 줄의 필드는 `docs/data-schema.md` 의 「보드 항목의 worker 줄」 이 소유한다
+- 항목: 제목, 담당·PR, 업무 주소(task), 업무 번호(task-ref), 하위 항목(details), 다음 할 일(next), 워크트리(worktree), worker 줄 목록(workers). orch 가 쓰는 필드로 브랜치(branch), 처리한 머지 PR(merged-pr), 사건과 단계 번호의 짝(stages)이 있다. 창은 이 셋을 그리지 않는다. worker 줄의 필드는 `modules/work-board/board.schema.ts` 의 `Worker` 가 정한다
 - Orca 조회(`worker-list`, `check`, `inbox`, `run-current`)는 `--full` 을 붙여 전체 기록으로 읽는다. Orca 1.4.246 부터 `--full` 없이 부르면 줄인 보기라 `dispatchStatus`, `resource`, `from_handle`, `thread_id` 가 빠져 워커 상태와 결정 필요가 비어 보였다
 - 워커: 창은 orch 의 공개 조회 함수를 부른다. 그 함수가 `orca orchestration worker-list` 의 모든 페이지를 읽고, 다음 주기부터는 첫 페이지와 바뀔 수 있는 옛 worker 만 다시 읽는다(조건은 `skills/orch/scripts/lib/worker/worker-pages.ts` 머리 주석이 소유한다). 옛 모양(`dispatchStatus`, `agentTerminalHandle`, `resource.worktreeId`)과 structured 모드 모양(`outcome`, `state`, `terminal`, `workspace`)을 모두 읽고, `outcome` 이 `succeeded`·`failed` 이거나 `state` 가 `abandoned` 인 것은 끝난 것으로 뺀다. worker 줄마다 dispatch 가 같은 워커, 없으면 워크트리 이름이 같은 워커의 상태를 붙인다. workers 칸이 없는 옛 항목은 항목의 worktree 와 같은 이름의 워커 하나를 붙인다. 이 저장소에서 돌지만 어느 항목에도 없는 워커는 「항목에 없는 워커」 로 모은다. done 이 아닌 항목의 worktree 와 모든 항목(done 포함)의 작업 중 줄이 붙잡은 워커는 「항목에 없는 워커」 가 아니다
 - worker 줄 그리기: 항목 아래에 작업 중 worker 를 역할(구현, 후속, 리뷰, 검증), 워크트리, PR·CI, Orca 상태로 한 줄씩 그린다. 리뷰·검증 줄의 PR 은 줄의 pr(대상 PR)이다. 끝난 worker 는 「✓ 끝난 worker N」 한 줄(단추)로 묶고, 그 줄을 누르면 줄 아래에 끝난 worker 줄만 펼친 보기와 같은 모양으로 그린다(작업 중과 끊김 줄 자리는 그대로이고, 접는 단추 줄은 남는다). worker_done 없이 끝난 worker(끊김)는 접힌 보기에서도 빨간 줄로 한 줄씩 그린다. 완료 항목은 작업 중 줄만 그린다(완료 칸은 펼쳐야 보인다). 작업 중 줄이 있으면 「worker 없음」 을 그리지 않는다. 창은 저장된 `status` 를 읽기만 하고 줄이 끝났는지 판정하지 않는다. 판정은 orch 의 보드 맞추기가 한다. 그리는 순수 함수는 `register.js` 의 `workerRowsFor`, `workerRowLine`, `unmappedWorkers` 다
@@ -164,9 +164,9 @@ Claude Code 2.1.329의 `plugin-authoring/types/claude-code.d.ts`에서
 
 ## 저장 형식
 
-`next` 와 `details` 는 줄마다 `text` 와 불리언 `done` 을 가진 객체의 목록이다. 번호 없는 참고 줄도 같은 형식으로 저장하지만 진행률에는 세지 않는다.
+보드 파일의 칸은 `modules/work-board/board.schema.ts` 가 정한다. 여기에는 읽고 쓸 때의 동작을 적는다.
 
-`stepAt` 은 `board.ts` 가 그 항목의 `status`, `details`, `next` 를 마지막으로 바꾼 시각이다. 꼴은 `updatedAt` 과 같다. 새 항목도 남기고, 제목만 바꾸거나 같은 줄을 다시 쓰면 그대로다. 창이 worker 없이 남은 단계의 경과 시간을 이 값으로 잰다.
+`next` 와 `details` 는 줄마다 `text` 와 불리언 `done` 을 가진 객체의 목록이다. 번호 없는 참고 줄도 같은 형식으로 저장하지만 진행률에는 세지 않는다.
 
 ```json
 {
@@ -181,7 +181,7 @@ Claude Code 2.1.329의 `plugin-authoring/types/claude-code.d.ts`에서
 }
 ```
 
-기능 항목의 `pr-rows` 는 PR 줄 목록이다. `set` 으로 쓰지 못하고 `pr-rows-apply`, `pr-row`, `pr-row-sync`, `pr-row-merge` 와 `feature-advance --pr-rows` 가 쓴다. PR 줄이 있는 항목은 구현 이후 자동 단계 줄(`기능 implementation`, `기능 verify`, `기능 docs-consolidate`)을 `list`, `steps`, 진행률과 창에서 빼고, 진행률에 PR 줄을 머지된 수와 전체 수로 더한다. 단 PR 줄이 모두 머지된 뒤 끝나지 않은 `기능 verify`, `기능 docs-consolidate` 줄은 다시 보이고 세어, 마지막 PR 머지가 항목을 done 으로 만들지 않는다. 창은 PR 줄을 스펙과 설계 단계 줄 아래에 그리고 머지된 줄이 둘 이상이면 한 줄로 묶는다. 줄에 배정된 worker 와 머지 큐의 현재 PR 은 그 줄의 활동으로 보인다. 큐가 관여하거나 일하는 worker 가 하나로 정해지지 않으면 그 줄에 터미널 이동 단추를 붙이지 않는다. 형식과 명령은 `bin/board.ts` 머리 주석의 "PR 줄" 이, 글과 묶기 규칙은 `modules/work-board/pr-rows.ts` 가 소유한다.
+기능 항목의 `pr-rows` 는 PR 줄 목록이다. `set` 으로 쓰지 못하고 `pr-rows-apply`, `pr-row`, `pr-row-sync`, `pr-row-merge` 와 `feature-advance --pr-rows` 가 쓴다. PR 줄이 있는 항목은 구현 이후 자동 단계 줄(`기능 implementation`, `기능 verify`, `기능 docs-consolidate`)을 `list`, `steps`, 진행률과 창에서 빼고, 진행률에 PR 줄을 머지된 수와 전체 수로 더한다. 단 PR 줄이 모두 머지된 뒤 끝나지 않은 `기능 verify`, `기능 docs-consolidate` 줄은 다시 보이고 세어, 마지막 PR 머지가 항목을 done 으로 만들지 않는다. 창은 PR 줄을 스펙과 설계 단계 줄 아래에 그리고 머지된 줄이 둘 이상이면 한 줄로 묶는다. 줄에 배정된 worker 와 머지 큐의 현재 PR 은 그 줄의 활동으로 보인다. 큐가 관여하거나 일하는 worker 가 하나로 정해지지 않으면 그 줄에 터미널 이동 단추를 붙이지 않는다. 형식은 `modules/work-board/board.schema.ts` 의 `PrRow` 가, 명령은 `bin/board.ts` 머리 주석의 "PR 줄" 이, 글과 묶기 규칙은 `modules/work-board/pr-rows.ts` 가 소유한다.
 
 `pr-row --assign` 은 worker 의 `pr` 에 머지를 반영하지 않은 번호가 하나일 때만 그 PR 을 줄에 걸고, 머지를 반영한 번호는 worker 의 `pr` 에서 뺀다. 여럿이면 어느 PR 이 그 줄의 것인지 몰라 배정만 하고, PR 은 `--move` 로 건다.
 

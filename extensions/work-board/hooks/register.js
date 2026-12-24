@@ -24,12 +24,11 @@ export { openPrRowTexts, parseStep, stepBody, stepProgress, stepRows, waitReason
 //   1. 수동 항목: 저장소의 board.json. 경로는 orch 와 같은 규칙(bin/board-file.ts, 명시 값 없이 finish.board 다음 기본 위치)으로 정한다.
 //      그 명령이 실패하면 주 checkout 의 BOARD_FILE 을 읽는다. 옛 위치(LEGACY_BOARD_FILES)는 읽지 않고, 그 파일만 남았으면 옮길 자리를 알린다.
 //      갱신은 플러그인의 bin/board.ts 가 한다.
-//      형식: { updatedAt: ISO 문자열, items: [{ id, title, status, priority?, owner?, pr?, worktree?, next?: {text, done}[], details?: {text, done}[], stepAt? }] }
-//      stepAt 은 board.ts 가 그 항목의 status, details, next 를 마지막으로 바꾼 시각이다. worker 없이 남은 단계의 경과 시간을 이 값으로 잰다.
+//      형식은 modules/work-board/board.schema.ts 가 정한다. worker 없이 남은 단계의 경과 시간은 stepAt 으로 잰다.
 //      issue 칸이 있으면 업무 칩 뒤에 「[이슈 #N 맡은 쪽]」 칩을 그린다(claimChip). claim, handoff 칸은 orch board claim, handoff 가 쓴다.
 //      업무 칩은 표시 다음, 제목 앞에 있다. task-ref 는 글, task 는 링크이며 번호만 있으면 흐리게 보인다. 제목 안 번호는 바꾸지 않는다.
 //      worktree 는 그 항목을 맡은 worker 의 워크트리 이름이다. 창이 그 worker 상태를 항목 아래에 붙인다.
-//      workers 는 항목 아래 worker 줄 목록이다(docs/data-schema.md 「보드 항목의 worker 줄」). 창은 저장된 status 를 읽기만 하고 판정하지 않는다.
+//      workers 는 항목 아래 worker 줄 목록이다(modules/work-board/board.schema.ts 의 Worker). 창은 저장된 status 를 읽기만 하고 판정하지 않는다.
 //        작업 중(working) 줄은 한 줄씩 「⚙ 역할 워크트리  PR #N CI …  Orca 상태」 로 그린다(리뷰·검증 줄의 PR 은 줄의 pr, 곧 대상 PR).
 //        끊김(lost) 줄은 접힌 보기에서도 한 줄씩 빨간 「⚠ 끊김 역할 워크트리」 로, 끝남(done) 줄은 접힌 보기에서 「✓ 끝난 worker N」 한 줄로 묶는다. 그 줄은 단추라 누르면 끝남 줄만 그 아래에 펼친다.
 //        완료 항목은 작업 중 줄만 그린다. 작업 중 줄이 있으면 「worker 없음」 을 그리지 않는다.
@@ -1994,7 +1993,7 @@ export const NIGHT_PROMPT = [
 ].join("\n")
 
 // 「세션 끝내기」 는 「오늘 마무리」 와 달리 일을 이어 가지 않고 이 세션의 루프를 끈다.
-// 출력 형식과 종료 코드는 docs/data-schema.md 의 「세션 마무리 출력」 이 소유한다. 강제 종료는 사용자가 고른 뒤에만 한다
+// 출력 형식과 종료 코드는 skills/orch/scripts/session/session-wrapup.ts 의 머리 주석이 정한다. 강제 종료는 사용자가 고른 뒤에만 한다
 export const WRAPUP_PROMPT = [
   "이 세션을 끝내자.",
   "1. 보드를 연 이 저장소에서 orch session wrapup 을 불러 줘. 처음에는 --force 를 붙이지 마.",

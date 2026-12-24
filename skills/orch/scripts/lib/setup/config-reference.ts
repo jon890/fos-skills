@@ -1,5 +1,4 @@
 // 설정 참고 파일(<orch 루트>/config.reference.jsonc)을 만들고 바꾼다. 설정 검사표(core/config-schema.ts)의 활성 키만 쓴다.
-// 저장소의 실제 값은 쓰지 않는다. 기본값이 값이면 그 값을, 없음이나 계산되는 기본값이면 키를 주석으로 둔다.
 //
 // 갱신(refreshReference) 차례. 설정 파일 잠금(config.json.lock) 안에서 한다
 //   1. orch 루트가 없으면 create 일 때만 만든다(ensure 가 .git/info/exclude 에 루트를 더한다). 아니면 no-root 로 끝낸다
@@ -7,7 +6,7 @@
 //   3. 표지의 지문이 지금 번들과 같으면 쓰지 않는다(unchanged)
 //   4. 임시 파일을 다 쓴 뒤 이름을 바꿔 교체한다(written). 실패하면 이전 파일이 그대로 남고 호출한 쪽이 이유를 알린다
 //   보존과 실패는 지문과 함께 state/config-reference.json 에 남겨 진입점이 같은 지문으로 생성기를 거듭 띄우지 않게 한다
-// 지문과 표지는 lib/config-reference-stamp.ts 가 정한다. 그 모듈은 zod 없이 진입점에서 돈다.
+// 파일의 형식은 lib/config-reference-file.schema.ts 가, 지문은 lib/config-reference-stamp.ts 가 정한다. 두 모듈은 zod 없이 진입점에서 돈다.
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { CONFIG_DETAILS } from "../../core/config-details.ts"
 import { existsSync, renameSync } from "node:fs"
@@ -58,21 +57,6 @@ export function renderReference(stamp: { stamp: string; version: string }): stri
   })
   lines.push("}", "")
   return lines.join("\n")
-}
-
-// JSONC 의 줄 주석을 지우고 JSON 으로 읽는다. 문자열 안의 // 는 남긴다. 테스트와 init 이 쓴다
-export function parseReference(text: string): unknown {
-  const stripped = text.split("\n").map((line) => {
-    let quoted = false
-    for (let i = 0; i < line.length; i++) {
-      const c = line[i]
-      if (c === "\\" && quoted) i++
-      else if (c === '"') quoted = !quoted
-      else if (!quoted && c === "/" && line[i + 1] === "/") return line.slice(0, i)
-    }
-    return line
-  })
-  return JSON.parse(stripped.join("\n"))
 }
 
 function tracked(repo: string, file: string): boolean {
