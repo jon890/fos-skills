@@ -5,7 +5,7 @@
 //   보드를 다른 저장소와 나눠 쓸 때 이 저장소가 띄우지 않은 항목은 그 저장소가 맡아 뺀다.
 //   요청 항목과 마무리(finish-pr)가 도는 PR 은 마무리가 배포 뒤 항목을 고치므로 머지와 배포 사건으로 세지 않는다.
 // 사건:
-//   merge   열린 단계가 가리키는 PR 이 머지됐는데 `merged-pr` 에 없다. 가리키는 단계는 글의 PR 번호(prSteps), 사건 꼬리표 `(#N pr|merge)`,
+//   merge   열린 단계가 가리키는 PR 이 머지됐는데 `merged-pr` 에 없다. 가리키는 단계는 글의 PR 번호(stepPrs), 사건 꼬리표 `(#N pr|merge)`,
 //           마일스톤 `pr`/`merge` 단계(prStages), worker 줄의 `feature-steps` 다. `[deploy]`, `[release]` 단계와 그 꼬리표는 머지 단계가 아니다
 //   report  성공한(outcome succeeded) worker_done 을 받은 dispatch 의 줄이 working 으로 남았거나, PR 없는 줄(feature-report pending, 또는 PR 없이 `보고 받기` 단계)의
 //           단계가 열렸다. PR 있는 일의 단계는 머지가 끝내므로 머지 전 보고는 세지 않는다(스펙 DECISION16)
@@ -20,7 +20,7 @@ import { stepSource } from "../../../../../modules/work-board/item.ts"
 import { hiddenStageLine, prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
 import { parseStep } from "../../../../../extensions/work-board/hooks/register.js"
 import { parseEventTag, stageTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
-import { prNumbers, prSteps, isWorkerReportStep, type BoardItem, type BoardStep } from "../../core/board.ts"
+import { prNumbers, isWorkerReportStep, type BoardItem, type BoardStep } from "../../core/board.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { deployedValue, boardItemId, followupStepPr } from "../../core/followups.ts"
 import { parseFollowups, type Followup } from "../../core/followups.schema.ts"
@@ -30,6 +30,7 @@ import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-m
 import { context, doneSteps, payload } from "../../core/completion.ts"
 import type { Json } from "../../core/lost-workers.ts"
 import { boardOwnership, readBoard } from "./board.ts"
+import { stepPrs } from "./board-ops.ts"
 import { boardPath } from "./board-file.ts"
 import { boardRepo } from "../coordinator/main-guard.ts"
 import { pathOf } from "../paths.ts"
@@ -147,7 +148,7 @@ export function collectEvents(src: EventSources): BoardEvent[] {
       if (tag && (tag.event === "pr" || tag.event === "merge")) add(tag.pr, step.number)
       // 글의 번호는 board-sync 의 갱신 필요 알림과 같은 줄만 센다. 진행 표시, 사건 꼬리표, 사건 단계가 붙은 줄의 번호는 설명이다
       if (tag || stageTag(step.text) !== null || eventSteps.has(step.number) || parseStepMark(step.text)?.mark) continue
-      for (const match of step.text.matchAll(/#([1-9]\d*)/g)) if (prSteps([step], match[1]).length) add(match[1], step.number)
+      for (const pr of stepPrs(step)) add(pr, step.number)
     }
     for (const pr of candidates) {
       const stages = prStages(item, pr)

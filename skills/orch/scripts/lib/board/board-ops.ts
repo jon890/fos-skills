@@ -4,8 +4,9 @@
 import { linesRev, prRowsRev } from "../../../../../modules/work-board/item.ts"
 import { find, type AutoFlag, type BoardOp } from "../../../../../modules/work-board/ops.ts"
 import type { PurePlan } from "../../../../../modules/work-board/store.ts"
-import { detailLines, detailText, prNumbers, prSteps, withNote, type BoardDetail, type BoardItem, type BoardStep } from "../../core/board.ts"
+import { detailLines, detailText, prNumbers, withNote, type BoardDetail, type BoardItem, type BoardStep } from "../../core/board.ts"
 import type { WorkerRow } from "../../core/board-workers.ts"
+import { withoutEvidence } from "../../core/evidence.ts"
 import { advanceSteps, mergedList, prMergeEditLines } from "../../core/milestones.ts"
 import type { StageKind, Stages } from "../../core/board-pr-stages.ts"
 import type { LinkPlan } from "../../core/feature-link.ts"
@@ -25,15 +26,20 @@ export function waitsForItem(text: string, id: string): boolean {
   return mark?.mark === "wait" && (mark.condition ?? "").split(/[^\w.-]+/).includes(id)
 }
 
+// 단계 글이 가리키는 PR 번호(#N). 근거 괄호 안의 번호는 뺀다.
+// 뒤에 영문자나 숫자가 이어지면 `#49dfc2f9` 같은 다른 id 라 번호로 보지 않는다. `#49를` 처럼 한글이 붙은 것은 번호다
+export function stepPrs(step: BoardStep): string[] {
+  return [...new Set([...withoutEvidence(step.text).matchAll(/#([1-9]\d*)(?![A-Za-z0-9])/g)].map((found) => found[1]))]
+}
+
 // 일반 단계는 근거 괄호 밖의 번호를 본다. wait 단계는 조건 전체가 그 PR 머지를 가리켜야 한다.
 // 줄 끝 사건 꼬리표는 호출자가 별도로 처리한다.
 export function mergePrSteps(steps: BoardStep[], pr: string): number[] {
-  const numbered = new Set(prSteps(steps, pr))
   return steps
     .filter((step) => {
       if (step.done) return false
       const mark = parseStepMark(step.text)
-      if (mark?.mark !== "wait") return numbered.has(step.number)
+      if (mark?.mark !== "wait") return stepPrs(step).includes(pr)
       return mergeWaitStep(step, pr)
     })
     .map((step) => step.number)

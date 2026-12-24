@@ -158,6 +158,7 @@ import {
   opArgs,
   prMergeOps,
   rewriteFirst,
+  stepPrs,
   withAutoOps,
 } from "../lib/board/board-ops.ts"
 import type { BoardSettings } from "../lib/board/milestones.ts"
@@ -176,7 +177,6 @@ import { find, normalizeItem, type BoardOp, type Fields, type Item } from "../..
 import { createHash } from "node:crypto"
 import { pathOf } from "../lib/paths.ts"
 import { waitTimeMs } from "../core/step-ready.ts"
-import { withoutEvidence } from "../core/evidence.ts"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { stageTag, parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { emit, short } from "../lib/output.ts"
@@ -385,11 +385,6 @@ function judge(repo: string, num: string, rules: LastPrRules | null, taskRef: un
   const branch = typeof got.data.headRefName === "string" ? got.data.headRefName : ""
   const head = typeof got.data.headRefOid === "string" ? got.data.headRefOid : undefined
   return judgeLastPr(repo, { number: num, title, branch, head, taskRef: typeof taskRef === "string" && taskRef ? taskRef : null }, rules)
-}
-
-// 단계 글이 가리키는 PR 번호(#N). 근거 괄호 안의 번호는 뺀다
-function stepPrs(step: BoardStep): string[] {
-  return [...new Set([...withoutEvidence(step.text).matchAll(/#([1-9]\d*)(?!\d)/g)].map((m) => m[1]))]
 }
 
 // 다른 저장소 줄에만 연결된 PR 번호. 이 저장소에서 조회하지 않는다

@@ -35,7 +35,7 @@ import { normalizeRef } from "../core/task-adapters.ts"
 import { FEATURE_STAGE_FORM, featureStageOfLine, unreadFeatureStageLine } from "../core/feature-stages.ts"
 import { expandArgs } from "../lib/args.ts"
 import { GET_FIELDS, itemSteps, itemTitle, prNumbers, readBoard, taggedItemSteps } from "../lib/board/board.ts"
-import { mergePrSteps } from "../lib/board/board-ops.ts"
+import { mergePrSteps, stepPrs } from "../lib/board/board-ops.ts"
 import { STATUSES, type BoardOp, type Fields, type GetField } from "../../../../modules/work-board/ops.ts"
 import { sortBoardItems } from "../../../../modules/work-board/priority.ts"
 import { fieldOf, itemObject, itemView, readBoardOrEmpty, type Item } from "../../../../modules/work-board/store.ts"
@@ -623,7 +623,7 @@ function noteAutoEnd(file: string, id: string, number: number): void {
   const merged = prNumbers(item["merged-pr"])
   // wait 단계는 조건 전체가 그 PR 머지라고 적은 것이 뜻한 것이라 알리지 않는다
   if (parseStepMark(step.text)?.mark === "wait") return
-  const ending = [...new Set([...step.text.matchAll(/#([1-9]\d*)(?!\d)/g)].map((found) => found[1]))].filter((pr) => !merged.has(pr) && mergePrSteps([step], pr).length > 0)
+  const ending = stepPrs(step).filter((pr) => !merged.has(pr) && mergePrSteps([step], pr).length > 0)
   if (ending.length === 0) return
   const prs = ending.map((pr) => `#${pr}`).join(", ")
   process.stderr.write(

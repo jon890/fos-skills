@@ -71,6 +71,15 @@ describe("머지 사건", () => {
     )
   })
 
+  test("단계 글의 16진 id 앞부분을 PR 번호로 읽지 않는다", () => {
+    const src = sources([{ id: "hex", status: "doing", details: ["1. 인계 #10dfc2f9 확인", "2. #11을 머지"] }])
+    assert.deepEqual(
+      collectEvents(src).map((e) => [e.pr, e.fix]),
+      [["11", "orch board step hex 2 done"]],
+    )
+    assert.deepEqual(src.asked, [["11"]])
+  })
+
   test("반영을 마쳤거나 머지 전이거나 설명에만 번호가 있는 단계, 닫힌 항목, 다른 저장소 항목은 내지 않는다", () => {
     const src = sources([
       { id: "reflected", status: "doing", "merged-pr": "10", details: ["1. PR #10 머지 뒤 정리"] },

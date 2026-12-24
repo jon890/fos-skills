@@ -469,3 +469,16 @@ test("지운 목표 집계 옵션은 사용법 오류로 거절한다", async ()
     assert.equal(result.code, 2)
   }
 })
+
+test("단계 글의 16진 id 앞부분이 머지된 PR 번호와 같아도 그 단계를 끝내지 않고 못 맞춘 머지로 알린다", async () => {
+  states["49"] = "MERGED"
+  const details = [step("1. 인계 #49dfc2f9 확인", false)]
+  const r = await sync([
+    { id: "a", status: "doing", pr: "49", details },
+    { id: "b", status: "doing", details },
+  ])
+  assert.equal(r.code, 0, r.result.stderr)
+  assert.deepEqual([r.board.a.status, r.board.a.details, r.board.a["merged-pr"]], ["doing", details, 49])
+  assert.doesNotMatch(r.result.stdout, /갱신 필요/)
+  assert.match(r.result.stdout, /BOARD-UNMATCHED a PR #49/)
+})

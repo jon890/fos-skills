@@ -11,6 +11,7 @@ import { LockTimeout } from "../../../../../modules/file-lock.ts"
 import { unmatchedMerge, unmatchedResolved as resolved } from "../../core/board.ts"
 import { parseEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
 import type { BoardStep } from "../../core/board.ts"
+import { stepPrs } from "./board-ops.ts"
 import { savedText, withLongStateLock, withStateLock } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
 import type { FollowState } from "./board-follow.schema.ts"
@@ -65,7 +66,9 @@ const isIgnored = (links: FollowState["prs"], id: string, pr: string): boolean =
 
 // 보드 쓰기가 성공한 뒤에만 호출한다. 기존 notified 는 덮지 않는다.
 export function recordUnmatched(repo: string, item: Record<string, unknown>, steps: BoardStep[], pr: string): string | null {
-  if (!unmatchedMerge(item, steps, pr, eventReferences(steps))) return null
+  // unmatchedMerge 는 `#49dfc2f9` 같은 id 도 PR 49 로 읽는다. PR 번호로 읽지 않는 줄(stepPrs)은 글을 비워 넘긴다
+  const read = steps.map((step) => (stepPrs(step).includes(pr) ? step : { ...step, text: "" }))
+  if (!unmatchedMerge(item, read, pr, eventReferences(steps))) return null
   const saved = access(repo, true, (data) => {
     const id = String(item.id)
     if (isIgnored(followLinks(repo), id, pr)) return false
