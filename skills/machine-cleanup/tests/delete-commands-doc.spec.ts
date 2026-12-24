@@ -39,6 +39,12 @@ describe("문서의 삭제 명령", () => {
     assert.match(targets, /^```bash\nUV_LOCK_TIMEOUT=10 uv cache clean\n```$/m)
   })
 
+  test("워크트리를 지우는 명령보다 check_worktree 가 먼저 나온다", () => {
+    const check = commands.findIndex((c) => c.includes("check_worktree.ts"))
+    const removes = commands.flatMap((c, i) => (/worktree (?:rm|remove)/.test(c) ? [i] : []))
+    assert.ok(check >= 0 && removes.length > 0 && removes.every((i) => check < i))
+  })
+
   test("worktree prune 은 -n 으로 먼저 보인다", () => {
     const prune = commands.filter((c) => c.includes("worktree prune"))
     assert.ok(prune[0].endsWith("prune -n -v"))

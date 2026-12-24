@@ -39,7 +39,7 @@ import { parseArgs } from "node:util"
 import { gitRun, isMain, runText, write } from "./io.ts"
 import { backupGrade, HERMES_DAYS, hermesCandidates, keptCount } from "./hs_classify.ts"
 import { type BackupRule, backupRules, expandHome, hermesDbs, procCwds, readHermesDb, readLinked, readText, ruleFor } from "./hs_survey.ts"
-import { ignoredSettings, parseWorktrees } from "./lib/git_survey.ts"
+import { parseWorktrees, worktreeLoss } from "./lib/git_survey.ts"
 
 type Json = Record<string, any>
 
@@ -316,7 +316,7 @@ function worktrees(survey: Json[], paths: string[], apply: boolean): number {
     // 항목마다 지우기 직전에 다시 본다. 앞 워크트리를 지우는 동안 이 경로에서 프로세스가 시작됐을 수 있다
     const head = gitRun(path, ["rev-parse", "HEAD"])
     const status = gitRun(path, ["status", "--porcelain"])
-    const settings = ignoredSettings(path)
+    const loss = worktreeLoss(path)
     // git 조회가 끝난 뒤 프로세스를 본다. 지우기 직전 마지막 확인이 프로세스가 되어 git 조회 중 시작한 작업도 잡는다
     const { cwds, unreadable } = procCwds(process.getuid?.() ?? -1)
     const dirty = status.stdout.split("\n").filter(Boolean).length
@@ -331,11 +331,7 @@ function worktrees(survey: Json[], paths: string[], apply: boolean): number {
             ? "끝 커밋이 조사 때와 다르다"
             : dirty
               ? `미커밋 변경 ${dirty}개`
-              : settings === null
-                ? "git 이 무시하는 파일을 확인하지 못함"
-                : settings.length
-                  ? `git 이 무시하는 설정 파일이 있다(${settings.join(", ")}). 옮기거나 지운 뒤 다시 돌린다`
-                  : null
+              : loss
     if (reason) {
       write(1, `남김 ${path}: ${reason}\n`)
       continue

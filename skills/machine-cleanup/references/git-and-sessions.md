@@ -47,10 +47,10 @@ orca terminal list --json
 - `orca` 가 응답하지 않아 목록을 읽지 못해도 건너뛴다. 확인하지 못한 워크트리는 지우지 않는다.
 - 붙은 터미널이 없고 PR 이 머지된 워크트리만 아래로 지운다.
 
-지우기 전에 git 이 무시하는 파일을 본다. `git worktree remove` 는 `.env` 처럼 무시된 파일을 말없이 지운다. 다시 만들 수 없는 설정 파일이 있으면 지우지 않고 이름을 사용자에게 알린다.
+지우기 직전에 아래를 돌린다. `git worktree remove` 는 git 이 무시하는 `.env` 와 안쪽의 다른 git 저장소까지 말없이 지운다. `남김` 이 나오면 지우지 않고 그 경로와 이유를 사용자에게 알린다.
 
 ```bash
-git -C "$WT" status --short --ignored
+node "$SKILL_DIR/scripts/check_worktree.ts" "$WT"
 ```
 
 Orca 관리 워크트리는 Orca 명령으로 지우고 기록을 정리한다. 그 밖은 git 으로 지운다.

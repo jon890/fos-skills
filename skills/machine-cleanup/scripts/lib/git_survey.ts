@@ -5,6 +5,7 @@
 
 import { gitRun, runText, write } from "../io.ts"
 import { pyHead, pySplitLines, pyStrCompare, pyStrip } from "../kit/py.ts"
+import { nestedGitProblem } from "./nested_git.ts"
 import { expanduser, isDir, loadJson, osJoin, parsePyInt, pyResolve, pyTime, walk } from "../pylike.ts"
 
 export const DEFAULT_GH_TIMEOUT = 20
@@ -33,7 +34,7 @@ const ENV_RE = /^\.env|\.env$/i
 const SETTINGS_DIR_RE = /^(?:\.?secrets?|\.?credentials?|\.envs|\.env\..+|\.aws|\.kube|\.ssh|\.gnupg)$/i
 // 사람이 채운 값이 들어 다시 만들 수 없는 설정 파일로 보이는 이름
 const SETTINGS_RE =
-  /^(?:\.dev\.vars.*|\.npmrc|\.netrc|\.pypirc|\.pgpass|.+\.local|(?:.*[._-])?(?:config|settings|application|local|auth|service[-_]?account)(?:[._-].*)?\.(?:jsonc?|ya?ml|toml|properties|ini|conf|cfg|xml|py|md|[cm]?[jt]s)|(?:.*[._-])?(?:credentials?|secrets?|kube-?config)(?:[._-].*)?|.+\.(?:pem|key|p12|pfx|jks|keystore|tfvars|tfstate)|id_(?:rsa|ed25519|ecdsa))$/i
+  /^(?:\.dev\.vars.*|\.npmrc|\.netrc|\.pypirc|\.pgpass|\.?htpasswd|\.?tokens?(?:\.txt)?|.*firebase[-_]adminsdk.*\.json|.+\.local|(?:.*[._-])?(?:config|settings|application|local|auth|tokens?|service[-_]?account)(?:[._-].*)?\.(?:jsonc?|ya?ml|toml|properties|ini|conf|cfg|xml|py|md|[cm]?[jt]s)|(?:.*[._-])?(?:credentials?|secrets?|kube-?config)(?:[._-].*)?|.+\.(?:pem|key|p12|pfx|jks|keystore|tfvars|tfstate)|id_(?:rsa|ed25519|ecdsa))$/i
 
 export function isSettingsPath(path: string): boolean {
   const parts = path.split("/").filter(Boolean)
@@ -48,6 +49,14 @@ export function isSettingsPath(path: string): boolean {
 export function ignoredSettings(worktree: string): string[] | null {
   const done = gitRun(worktree, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], { timeoutSec: 120 })
   return done.code === 0 ? done.stdout.split("\0").filter((p) => p && isSettingsPath(p)) : null
+}
+
+// 워크트리를 지우면 되살릴 수 없는 것이 함께 지워지는 이유. 없으면 null
+export function worktreeLoss(worktree: string): string | null {
+  const settings = ignoredSettings(worktree)
+  if (settings === null) return "git 이 무시하는 파일을 확인하지 못함"
+  if (settings.length) return `git 이 무시하는 설정 파일이 있다(${settings.join(", ")}). 옮기거나 지운 뒤 다시 돌린다`
+  return nestedGitProblem(worktree, { ownGit: true })
 }
 
 export type Worktree = { path: string; branch: string | null; head: string | null; prunable: boolean; detached: boolean }

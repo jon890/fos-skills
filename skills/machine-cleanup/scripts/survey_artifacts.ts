@@ -19,6 +19,7 @@ import { readdirSync, writeFileSync } from "node:fs"
 import { readArgs, type Entry } from "./cli.ts"
 import { gitRun, isMain, rjust, write } from "./io.ts"
 import { pyStrCompare } from "./kit/py.ts"
+import { nestedGitProblem } from "./lib/nested_git.ts"
 import { basename, dirname, dumpJson, expanduser, isDir, isSymlink, osErrorMessage, osJoin, pyResolve } from "./pylike.ts"
 import { duKb, entryId, humanKb } from "./survey_system.ts"
 
@@ -52,27 +53,23 @@ const SOURCE_RE = /(?<!\.d)\.(?:java|kts?|scala|groovy|go|rs|py|rb|swift|mm?|c|c
 // 도구가 만든 소스가 드는 폴더. 안의 소스 파일은 표시하지 않는다
 const GENERATED_DIRS = new Set(["node_modules", "generated"])
 
-// 폴더 안을 끝까지 훑는다. 링크는 따라가지 않는다. why 는 지우면 안 되는 이유, source 는 처음 찾은 소스 파일이다
+// why 는 지우면 안 되는 이유, source 는 처음 찾은 소스 파일이다
 function scanInside(top: string): { why: string | null; source: string | null } {
   let source: string | null = null
-  const visit = (dir: string, generated: boolean): string | null => {
-    let entries
-    try {
-      entries = readdirSync(dir, { withFileTypes: true })
-    } catch {
-      return `하위 폴더를 읽지 못함: ${dir}`
-    }
-    for (const entry of entries) {
-      const path = osJoin(dir, entry.name)
-      if (entry.name.toLowerCase() === ".git") return `다른 git 저장소가 들어 있다: ${path}`
-      if (entry.isDirectory()) {
-        const why = visit(path, generated || GENERATED_DIRS.has(entry.name))
-        if (why) return why
-      } else if (source === null && !generated && SOURCE_RE.test(entry.name)) source = path
-    }
-    return null
-  }
-  return { why: visit(top, GENERATED_DIRS.has(basename(top))), source }
+  const base = dirname(top)
+  const why = nestedGitProblem(top, {
+    onFile: (dir, name) => {
+      if (source !== null || !SOURCE_RE.test(name)) return
+      if (
+        !dir
+          .slice(base.length)
+          .split("/")
+          .some((p) => GENERATED_DIRS.has(p))
+      )
+        source = osJoin(dir, name)
+    },
+  })
+  return { why, source }
 }
 
 // 산출물 폴더로 지워도 되는지 본다. 되면 why 가 null, 아니면 이유 문장이다. 지우는 쪽도 직전에 같은 판정을 다시 한다
