@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { type FeedbackBoardCache, type FeedbackBoardEntry, parseFeedbackBoardCache } from "./feedback-board-cache.schema.ts"
 import { acceptedPr, duplicateOf, isCore, parse, scan, type Candidate } from "./feedback.ts"
 import { remoteHost } from "../github/gh.ts"
 import { github, jsonResult } from "../github/port.ts"
@@ -30,9 +31,12 @@ function canonical(path: string): string {
 
 // collect/notify의 마지막 분류만 기록한다. 후보 파일과 메시지는 건드리지 않는다.
 function saveBoardCache(collected: FeedbackCollected): void {
-  const entries = collected.rows.filter((row) => row.group === "보낼 알림").map((row) => ({ repo: canonical(row.repo.path), slug: row.candidate.slug, status: row.candidate.values.상태 }))
+  const entries: FeedbackBoardEntry[] = collected.rows
+    .filter((row) => row.group === "보낼 알림")
+    .map((row) => ({ repo: canonical(row.repo.path), slug: row.candidate.slug, status: row.candidate.values.상태 }))
   try {
-    saveText(cacheFile(collected.core), JSON.stringify({ at: Date.now(), entries }))
+    const cache: FeedbackBoardCache = { at: Date.now(), entries }
+    saveText(cacheFile(collected.core), JSON.stringify(cache))
   } catch {
     /* 캐시 오류는 collect의 후보 조회를 막지 않는다 */
   }
@@ -44,10 +48,10 @@ export function localFeedbackCount(repoPath: string, repos: FeedbackRepo[] = fee
   if (!core) throw new Error("Orca 저장소 목록에 fos-skills가 없다")
   const current = canonical(repoPath)
   const coreBoard = current === canonical(core.path)
-  let entries: Array<{ repo: string; slug: string; status: string }> = []
+  let entries: FeedbackBoardEntry[] = []
   // 저장본이 없으면 PR 판정이 필요한 알림을 세지 않는다
-  const cache = jsonOf(cacheFile(core)) as { at?: unknown; entries?: unknown } | null
-  if (typeof cache?.at === "number" && time - cache.at >= 0 && time - cache.at <= BOARD_CACHE_MS && Array.isArray(cache.entries)) entries = cache.entries
+  const cache = parseFeedbackBoardCache(jsonOf(cacheFile(core)))
+  if (cache && time - cache.at >= 0 && time - cache.at <= BOARD_CACHE_MS) entries = cache.entries
   const sendable = new Set(entries.map((row) => `${row.repo}\t${row.slug}\t${row.status}`))
   let count = 0
   for (const repo of coreBoard ? repos : repos.filter((row) => canonical(row.path) === current)) {

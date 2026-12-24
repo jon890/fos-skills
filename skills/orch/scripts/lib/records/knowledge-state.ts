@@ -7,7 +7,7 @@ import { sha256 } from "../../core/knowledge-public.ts"
 import { saveText } from "../fs.ts"
 import { ensure, pathOf } from "../paths.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
-import type { BundleSnapshot, KnowledgeState } from "./knowledge-due.ts"
+import type { BundleSnapshot, KnowledgeState } from "./knowledge-state.schema.ts"
 
 export function save(file: string, text: string): void {
   writeFileAtomic(file, text)

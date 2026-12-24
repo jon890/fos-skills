@@ -50,7 +50,8 @@ import {
   withMemo,
 } from "../../core/knowledge.ts"
 import { previewSha, readApprovals, updateApprovals } from "../board/approvals.ts"
-import { type BundleBinding, type KnowledgeDay, type KnowledgeState, readKnowledgeState, reservedCandidates, started, usedBundleBinding } from "./knowledge-due.ts"
+import { readKnowledgeState, reservedCandidates, started, usedBundleBinding } from "./knowledge-due.ts"
+import type { BundleBinding, KnowledgeDay, KnowledgeState } from "./knowledge-state.schema.ts"
 import { findReceivingMain, resolveReceiver, type MainResult } from "../coordinator/main-coordinator.ts"
 import { clearOpenedMain, ensureMain, type OpenMainClock, type OpenMainOptions } from "../coordinator/open-main.ts"
 import { nightDate } from "./night-log.ts"
@@ -237,7 +238,7 @@ function recordRepeatedDrop(repo: string, dir: string, note: string): string | u
 
 // ── 아침 묶음, 보낸 결과 읽기, 보내기(설계 「묶음 단계와 진행 표시」, 「보내기」, 「보낸 결과 읽기」) ──
 //
-// 진행 표시: <orch 루트>/state/knowledge.json 이다. 꼴은 lib/records/knowledge-due.ts 의 KnowledgeState 이고 후보와 같은 잠금 안에서 읽고 쓴다.
+// 진행 표시(knowledge.json)의 형식은 knowledge-state.schema.ts 가 정의하고, 후보와 같은 잠금 안에서 읽고 쓴다.
 // 오래 걸리는 일(겹침 검색, 요청 보내기, 회신 조회, 카드 확인)은 잠금 밖에서 하고, 결과를 쓸 때 잠금 안에서 후보 상태를 다시 읽는다.
 // 겹침 검색은 맥락 문서 저장소 주 checkout 에서 `<knowledge.search> <주제>` 를 부르고 `<층>/<파일>\t<날짜 또는 ->` 줄을 읽는다(core 의 parseSearchTsv).
 

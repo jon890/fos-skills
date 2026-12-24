@@ -4,6 +4,7 @@ import { statSync } from "node:fs"
 import { optionValue } from "../lib/args.ts"
 import { savedText } from "../lib/fs.ts"
 import { ghLogFile } from "../lib/github/gh-budget.ts"
+import { parseGhCall } from "../lib/github/gh-log.schema.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { GH_USAGE } from "../lib/help/doctor.ts"
 
@@ -43,9 +44,10 @@ function report(repo: string): number {
     const lines = (text ?? "").split("\n")
     for (const line of lines) {
       try {
-        const row = JSON.parse(line)
+        const row = parseGhCall(JSON.parse(line))
+        if (!row) continue
         const time = Date.parse(row.time)
-        if (!Number.isFinite(time) || time < now - day || time > now || typeof row.cacheHit !== "boolean") continue
+        if (time < now - day || time > now) continue
         // 한도 초과 표시로 실행하지 않은 호출(rateLimited)은 GitHub 에 가지 않아 세지 않는다
         if (row.rateLimited === true) continue
         const count = row.cacheHit ? "hits" : "calls"

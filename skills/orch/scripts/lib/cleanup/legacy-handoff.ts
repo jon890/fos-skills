@@ -7,7 +7,7 @@
 //     - judge 가 null 이면(PR 상태를 읽지 못했다) 휴지통으로 보내지 않고 모두 새 자리로 옮긴다. 아무것도 잃지 않고, 새 자리의 정리가 다음에 판정한다.
 //     - 새 자리에 같은 이름이 있으면 확장자 앞에 번호를 넣는다(body.md -> body.2.md). keepPreview 가 옆의 *.md 본문을 그대로 알아보게 하려는 것이다.
 //     - 미리 보기(apply 거짓)는 줄만 낸다. 옮긴 뒤 빈 폴더를 지우고, 옛 폴더가 비면 그 폴더도 지운다. 옮기지 못한 파일이 있으면 옛 폴더는 남는다.
-//     - 옛 폴더를 모두 옮겨 지운 뒤 state/from-workers-moved 빈 표지를 만든다. 표지가 있는데 옛 폴더가 다시 생겼으면 경고 줄을 먼저 낸다.
+//     - 옛 폴더를 모두 옮겨 지운 뒤 빈 표지(from-workers-moved.schema.ts)를 만든다. 표지가 있는데 옛 폴더가 다시 생겼으면 경고 줄을 먼저 낸다.
 // 줄(긴 꼴. 짧은 줄은 cleanup/steps/output.ts 와 handoff-cleanup.ts 의 규칙이 바꾼다):
 //     옛 handoff 를 옮길 것 <옛 경로> -> <새 경로>                       짧은 줄 WOULD-MOVE <옛> <새>
 //     옛 handoff 옮김 <옛 경로> -> <새 경로>                             짧은 줄 MOVED <옛> <새>
@@ -15,23 +15,20 @@
 //     옛 handoff 휴지통으로 옮김 <옛 경로> -> <휴지통 경로>: <이유>       짧은 줄 REMOVED <옛>
 //     옛 handoff 를 남긴다 <옛 경로>: <이유>                              짧은 줄 KEPT <옛> <이유>
 //     경고: 옛 handoff/ 가 다시 생겼다. 옮긴다                           짧은 줄 LEGACY-HANDOFF-REAPPEARED
-// 대응 기록 <orch>/state/from-workers-moves.json: { migratedAt, moves: [{ from, to, at, trashed? }] }. from, to 는 절대경로이고 파일마다 한 줄이다.
-//     휴지통으로 간 파일은 to 가 휴지통 경로이고 trashed 가 참이다. 쓰기는 이 파일 옆 .lock 을 잡고(modules/file-lock.ts) 한다.
+// 대응 기록의 형식은 from-workers-moves.schema.ts 가 정의한다. 쓰기는 그 파일 옆 .lock 을 잡고(modules/file-lock.ts) 한다.
 //     pruneMoves 가 to 가 없어진 항목을 지우고, moves 가 비면 파일을 지운다. 두 정리가 --apply 일 때 끝에 부른다.
 // 거절(legacyHandoffRefusal): 받은 경로가 옛 폴더 안이면 대응을 찾아 새 경로를 알리는 문구를 돌려준다. 부르는 명령이 stderr 에 내고 2 로 끝난다.
 
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import type { RetentionCandidate } from "./folder-retention.ts"
+import { type Move, type Moves, parseMoves } from "./from-workers-moves.schema.ts"
 import { jsonOf, saveText, withStateLock } from "../fs.ts"
 import { NAMES, orchDir, pathOf } from "../paths.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 
 export const LEGACY_DIR = "handoff"
 export const REAPPEARED = "경고: 옛 handoff/ 가 다시 생겼다. 옮긴다"
-
-export type Move = { from: string; to: string; at: string; trashed?: boolean }
-export type Moves = { migratedAt: string; moves: Move[] }
 
 export function legacyDir(repo: string): string {
   return join(orchDir(repo), LEGACY_DIR)
@@ -55,10 +52,7 @@ function within(path: string, dir: string): boolean {
 }
 
 export function readMoves(repo: string): Moves | null {
-  const data = jsonOf(movesFile(repo)) as Partial<Moves> | null
-  if (data === null) return null
-  const moves = Array.isArray(data.moves) ? data.moves.filter((m): m is Move => typeof m?.from === "string" && typeof m?.to === "string") : []
-  return { migratedAt: typeof data.migratedAt === "string" ? data.migratedAt : "", moves }
+  return parseMoves(jsonOf(movesFile(repo)))
 }
 
 function writeMoves(repo: string, data: Moves): void {
