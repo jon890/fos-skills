@@ -2,7 +2,7 @@
 
 이 저장소는 데이터베이스를 쓰지 않는다. 이 문서는 orch 가 저장소와 주고받는 파일 계약을 모은다.
 `.orch/` 폴더 구조는 `orch paths --help` 가, 설정 키는 `orch config show --all` 이, 명령의 동작은 `orch` 의 도움말이 설명한다.
-이벤트 핸들러와 실행 환경을 이렇게 정한 이유는 [ADR-009](adr/009-orch-event-handlers.md)와 [ADR-040](adr/040-orch-typescript-runtime.md)에 있다.
+이벤트 핸들러와 실행 환경을 이렇게 정한 이유는 [ADR-009](adr/009-orch-event-handlers.md)와 [ADR-025](adr/025-script-runtime-typescript.md)에 있다.
 
 ## 관리 원칙
 
@@ -28,7 +28,18 @@
 
 ### `loop/` 상주 루프와 코디네이터 터미널
 
-아직 옮긴 형식이 없다.
+| 경로 | 담는 것 | 형식 |
+| --- | --- | --- |
+| `store/loop/config-reference.json` | 설정 참고 파일의 생성기가 파일을 쓰지 않고 끝난 번들을 적어 명령마다 생성기를 다시 띄우지 않게 한다. | [`config-reference.schema.ts`](../skills/orch/scripts/lib/config-reference.schema.ts) |
+| `store/loop/handover.err` | 번들이 바뀌어 새 루프에 넘겨줄 때 새 루프가 시작하며 낸 stderr 를 받는다. | [`handover-err.schema.ts`](../skills/orch/scripts/loop/handover-err.schema.ts) |
+| `store/loop/hooks.jsonl` | 이벤트 핸들러의 실행 결과를 한 줄씩 적는다. | [`hooks-log.schema.ts`](../skills/orch/scripts/lib/coordinator/hooks-log.schema.ts) |
+| `store/loop/hooks/<이벤트>.lock` | 같은 이벤트의 핸들러가 한 번에 하나만 돌게 하는 잠금이다. | [`hooks-lock.schema.ts`](../skills/orch/scripts/lib/coordinator/hooks-lock.schema.ts) |
+| `store/loop/loop-runs/<Run>.json` | 상주 루프에 등록된 Run 하나를 적는다. | [`loop-runs.schema.ts`](../skills/orch/scripts/core/loop-runs.schema.ts) |
+| `store/loop/loop.json` | 저장소의 상주 루프 하나가 맡은 Run, 살아 있는 표시, 마지막 틱의 결과를 적는다. | [`loop.schema.ts`](../skills/orch/scripts/core/loop.schema.ts) |
+| `store/loop/loop.log` | 상주 루프의 출력을 모두 적는다. | [`loop-log.schema.ts`](../skills/orch/scripts/loop/steps/loop-log.schema.ts) |
+| `store/loop/main-open.json` | 승인받아 열고 아직 메인이 되지 않은 터미널을 적는다. | [`main-open.schema.ts`](../skills/orch/scripts/lib/coordinator/main-open.schema.ts) |
+| `store/loop/movement.json` | 상주 루프의 움직임 확인이 worker 화면이 마지막으로 바뀐 시각과 이미 알린 멈춤을 적는다. | [`movement.schema.ts`](../skills/orch/scripts/core/movement.schema.ts) |
+| `store/loop/takeover.json` | 메인을 넘겨받을 때 아직 옮기지 못한 worker 가 있는 Run 을 적어 `--take-over` 로 다시 옮기게 한다. | [`takeover.schema.ts`](../skills/orch/scripts/loop/takeover.schema.ts) |
 
 ### `workers/` worker 띄우기와 이어 띄우기
 
@@ -85,7 +96,7 @@
 | 이벤트당 파일 | 하나다. 한 이벤트에 여러 일을 하려면 그 파일이 모듈을 import 해 순서를 정한다 |
 | 실행 | `node --disable-warning=ExperimentalWarning <파일>`. 작업 디렉터리는 주 checkout 이다. `verify-merged` 만 합친 사본이다. 옛 셸 명령 칸은 `ORCH_CHECKOUT` 에서 돈다(`verify-merged` 는 사본) |
 | 입력 | stdin 의 JSON 객체 하나 |
-| 환경 | `ORCH_EVENT`, `ORCH_REPO`, `ORCH_DIR`, `ORCH_CHECKOUT`. `ORCH_CHECKOUT` 은 이벤트를 낸 명령이 `--repo` 로 받은 경로의 실경로이고, 연결된 워크트리면 그 워크트리다. 옮기는 명령이 만든 핸들러가 옛 명령을 이 경로에서 부른다. `PATH` 앞에 가드 shim 폴더를 두고 `ORCA`, `GH` 도 그 shim 을 가리킨다. `ORCH_REAL_ORCA`, `ORCH_REAL_GH` 는 가드 shim 이 부를 진짜 실행 파일의 절대경로이고, 찾지 못하면 넘기지 않는다. worker 지시는 `orch worker send` 로 보내고 Orca 가 깨운다. `ORCH_BIN` 은 orch 진입점(`skills/orch/bin/orch.ts`)의 절대경로로, 핸들러는 `node "$ORCH_BIN" worker send …` 처럼 새 꼴로 부른다. `ORCH_SCRIPTS` 는 orch `scripts` 폴더의 절대경로다. 다른 저장소 핸들러가 쓰는 계약이라 계속 넘기지만 스크립트는 그 아래 묶음 폴더(`worker/nudge-worker.ts` 꼴)에 있다. 코어 명령은 `ORCH_BIN` 으로 부른다. 가드는 보안 경계가 아니다([ADR-013](adr/013-orch-worker-stalled.md)) |
+| 환경 | `ORCH_EVENT`, `ORCH_REPO`, `ORCH_DIR`, `ORCH_CHECKOUT`. `ORCH_CHECKOUT` 은 이벤트를 낸 명령이 `--repo` 로 받은 경로의 실경로이고, 연결된 워크트리면 그 워크트리다. 옮기는 명령이 만든 핸들러가 옛 명령을 이 경로에서 부른다. `PATH` 앞에 가드 shim 폴더를 두고 `ORCA`, `GH` 도 그 shim 을 가리킨다. `ORCH_REAL_ORCA`, `ORCH_REAL_GH` 는 가드 shim 이 부를 진짜 실행 파일의 절대경로이고, 찾지 못하면 넘기지 않는다. worker 지시는 `orch worker send` 로 보내고 Orca 가 깨운다. `ORCH_BIN` 은 orch 진입점(`skills/orch/bin/orch.ts`)의 절대경로로, 핸들러는 `node "$ORCH_BIN" worker send …` 처럼 새 꼴로 부른다. `ORCH_SCRIPTS` 는 orch `scripts` 폴더의 절대경로다. 다른 저장소 핸들러가 쓰는 계약이라 계속 넘기지만 스크립트는 그 아래 묶음 폴더(`worker/nudge-worker.ts` 꼴)에 있다. 코어 명령은 `ORCH_BIN` 으로 부른다. 가드는 보안 경계가 아니다([멈춘 worker](features/orch/orch-events/flow.md#멈춘-worker)) |
 | 출력 | stdout 과 stderr 를 코어 출력에 `[hook <이벤트>] ` 를 붙여 옮긴다. 거부 이유는 stdout 의 마지막 빈 줄 아닌 줄이고, 없으면 `(이유 없음)` 이다 |
 | 시간 제한 | 기본 120초. `before-merge`, `verify-merged`, `after-queue`, `after-deploy` 는 1800초. `config.json` 의 `hooks.timeouts.<이벤트>` 로 바꾼다. 넘으면 TERM, 10초 뒤 KILL 이다. 핸들러가 끝난 뒤 출력 파이프를 쥔 프로세스가 남으면 2초 뒤 그룹에 TERM, 다시 2초 뒤 KILL 이고, 판정은 핸들러의 종료 코드로 한다. 핸들러보다 오래 돌 일은 stdout 과 stderr 를 넘기지 않고 띄운다 |
 | 동시 실행 | 같은 저장소의 같은 이벤트는 `<orch 루트>/store/loop/hooks/<이벤트>.lock` 을 잡고 하나씩 돈다. 잠금 파일은 배타 생성(`wx`)으로 만들고 pid 를 적는다. 다른 실행이 쥐고 있으면 0.5초 간격으로 다시 보며 그 이벤트의 시간 제한에 15초를 더한 만큼 기다린다. 쥔 쪽은 시간 제한과 KILL 유예 10초 안에 끝나기 때문이다. 넘으면 실패로 보고 `HOOK-FAIL <이벤트> lock` 이다. 같은 이벤트가 셋 이상 겹쳐 앞의 실행들이 시간 제한 가까이 돌면 뒤 실행이 이 실패로 끝나는 것은 의도한 동작이다. 죽은 pid 의 잠금은 고유 이름으로 옮긴 뒤 내용을 대조해 회수한다. 보장 범위와 남긴 경합은 `lib/coordinator/events.ts` 머리 주석의 "잠금" 이 소유한다 |
@@ -261,7 +272,7 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 
 ## 보드 항목의 worker 줄
 
-항목의 `workers`는 worker 줄 목록이다. 필드가 없는 옛 항목은 대표 칸(`worktree`, `branch`)으로 읽는다. 선택 이유는 [ADR-033](adr/033-board-item-worker-rows.md)에 있다.
+항목의 `workers`는 worker 줄 목록이다. 필드가 없는 옛 항목은 대표 칸(`worktree`, `branch`)으로 읽는다. 선택 이유는 [항목 하나에 worker 여럿 설계](features/board/board-item-workers/design.md#결정)에 있다.
 
 | 칸 | 값 |
 | --- | --- |
@@ -342,7 +353,6 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `store/gh/logs/<UTC 날짜>.jsonl` | orch 가 감싼 gh 호출 기록. 한 줄에 `{time, command, endpoint?, lookup?, durationMs, cacheHit, caller, rateLimited?}` 하나다. `endpoint` 는 REST 호출의 종류, `lookup` 은 무엇을 물었는지 구분하는 정해진 이름이다. `caller` 는 부른 단계(`loop readOpenPrs`, `queue merge`, `queue reserve`, `queue gate` 등)이고, `rateLimited` 는 한도 초과 공유 표시 때문에 실행하지 않은 호출에만 `true` 다. 인자와 응답은 남기지 않는다. 형식은 `skills/orch/scripts/lib/github/gh-budget.ts`, 이름 규칙은 `lib/github/gh-caller.ts` 가 소유하고, 읽는 법은 `orch doctor gh-usage --help` 에 있다 | 정리 작업이 `cleanup.gh_log_days` 가 지난 날짜 파일을 옮긴다 |
 | `store/gh/rate-limit.json` | 이 저장소의 호출이 받은 GitHub API 한도 초과 표시. 형식은 머신 폴더의 `github/rate-limit.json` 과 같고, `account` 는 인증 환경 변수만의 해시, `machineAccount?` 는 머신 폴더의 `account` 와 같은 값이다. 이 파일만 읽는 옛 버전과 함께 돌 때 쓰려고 같은 표시를 여기에도 적고, 읽을 때는 둘 다 본다 | 새 표시를 적을 때 지난 항목을 뺀다. 지워도 된다 |
 | `store/merge/review-requests.json` | 상주 루프의 봇 리뷰 재확인 기록. `{ <PR 번호>: { head, since, next?, last? } }` 이고 `since`, `next` 는 ms 시각이다. `since` 는 HEAD 를 처음 본 시각이나 마지막으로 확인한 시각, `next` 는 다음에 읽을 시각이다. `last` 는 마지막 확인 결과로 `receipt`(지금 HEAD 의 봇 영수증이 있어 같은 HEAD 동안 다시 읽지 않는다)나 `requested`(이미 요청해 간격을 늘려 다시 읽는다)다. 둘 다 없으면 `since` 에서 `queue.auto_review.request_after_sec` 가 지나면 읽는다. 형식과 판정은 `skills/orch/scripts/loop/steps/review-request.ts` 의 `nextRecheck` 가 소유한다. 같은 이름 옆 `.lock` 을 잡고 임시 파일을 쓴 뒤 이름을 바꾼다 | 열린 내 PR 목록에 없는 번호를 루프가 지운다. HEAD 가 바뀌면 그 PR 의 기록을 새로 쓴다 |
-| `store/loop/main-open.json` | 승인받아 열고 아직 메인이 되지 않은 터미널. `terminal` 은 터미널 핸들이며 여는 중이거나 결과를 모르면 null 이다. `agent` 는 Claude 또는 Codex 이며 기본 모델은 `model: null` 로 적는다. `opened_at` 은 열기 직전 ISO 8601 UTC 시각, `agent_seen` 은 그 터미널에서 에이전트를 확인한 적이 있는지다. `main-open.lock` 안에서 옆 파일에 쓴 뒤 이름을 바꾼다. [받는 메인 열기 설계](features/orch/no-main-open/design.md#연-세션-기록)가 규칙을 정한다 | 그 터미널로 루프를 시작하거나, 보내는 쪽이 그 터미널을 메인으로 확인하면 지운다. 핸들이 null 인 기록은 보내는 쪽이 살아 있는 메인을 찾으면 지운다. 없어진 터미널은 새 세션을 열 때 교체한다 |
 | `store/board/approvals.json` | 승인 대기와 이력. [승인 설계의 저장 꼴](features/board/board-approval/design.md#저장-꼴)을 따른다. `finish.board` 가 다른 루트의 보드를 가리키는 저장소는 그 루트의 파일이다. `declined`는 거절 이력이다. 미리보기 정리가 `cleanup.folder_days`를 지난 `approved`, `revise`를 닫으면 `cancelled`와 `reason: expired`를 쓰고 `closedAt`은 유지한다 | 쓰기마다 끝난 지 7일이 지난 기록을 지운다. 열린 기록과 마지막 버전 번호는 남긴다 |
 | `store/board/spec-cards.json` | 스펙 승인 카드 훅이 올린 카드의 기록. `{ <카드 id>: { sha, file, main } }` 이고 `sha` 는 올린 때의 스펙 내용 해시, `file` 은 스펙 절대경로, `main` 은 스펙이 속한 저장소의 main checkout 기준 절대경로다. 같은 내용을 다시 올리지 않는 데와, 스펙에 확인 줄이 생긴 열린 카드를 거두는 데 쓴다. 형식과 조건은 `skills/orch/scripts/lib/spec/spec-card-raise.ts` 머리 주석이 소유한다 | 명령이 지우지 않는다. 지우면 승인 파일에 남지 않은 판의 카드가 다시 올라올 수 있다 |
 | `store/notes/from-workers-moves.json` | 옛 `handoff/` 를 옮긴 대응. `{ migratedAt, moves: [{ from, to, at, trashed? }] }` 이고 `from`, `to` 는 절대경로, 파일마다 한 줄이다. 휴지통으로 간 파일은 `to` 가 휴지통 경로이고 `trashed` 가 참이다. 옛 경로를 받은 명령이 새 경로를 알리는 데 쓴다. 형식은 `skills/orch/scripts/lib/cleanup/legacy-handoff.ts` 가 소유한다. 같은 이름 옆 `.lock` 을 잡고 임시 파일을 쓴 뒤 이름을 바꾼다 | `--apply` 정리가 끝에 `to` 가 없어진 항목을 지우고, 비면 파일을 지운다 |
@@ -380,8 +390,6 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `store/board/board-unmatched.json` | 못 맞춘 머지 기록. `{"items":{"<항목 id>":{"<PR 번호>":{"at":"<ISO 시각>","notified":null}}}}`. 성공한 알림 뒤 `notified` 에 ISO 시각을 쓴다. 읽기와 갱신을 파일 옆 잠금으로 보호한다. 전송은 별도 `board-unmatched.json.notify.lock` 으로 직렬화해 기록 쓰기를 막지 않는다. 같은 항목, PR 을 다시 기록해도 전송 시각은 보존한다 | 보드 동기화가 항목 없음, 남은 단계 없음, 해당 PR 의 끝난 줄 끝 꼬리표, 항목에서 제외한 PR(`board-follow.json` 의 `ignored`)을 확인하면 지운다. `orch board ignore` 는 그 항목과 PR 의 기록을 바로 지운다. 조회 실패는 보존한다 |
 | `store/board/board-follow.json` | 다른 세션 PR 연결 기록. `cursor` 는 마지막으로 본 커밋 또는 null, `since` 는 항목 id 에서 루프가 처음 본 시각, `prs` 는 항목 id 와 PR 번호에서 기록으로 간다. 기록은 `state`(`pending`, `held`, `skipped`, `ignored`, `linked`), `mergedAt`, `stages`, `notified` 를 두고, 보류는 `reason` 과 `stage`, 거절은 `detail` 을 더 둔다. 파일 옆 잠금 안에서 읽고 rename 으로 쓴다. 형식은 `skills/orch/scripts/lib/board/board-follow-state.ts` 머리 주석이 소유한다 | 보드에 없는 항목의 기록은 쓸 때 지운다 |
 | `store/board/board-checks.json` | 배포 뒤 확인의 실행 상태. 최상위는 `checks` 객체이고 열쇠는 `<보드 실경로>#<항목>#<attachedAt>` 이다. 단계 번호는 열쇠에 없다. 값은 `deployedAt`, `lastRunAt`, `lastCode`, `lastOutput`, `refused`, `notified`, `stopped`, `passed`, `followup`(`pending`, `done`, 또는 null)이다. 형식은 `skills/orch/scripts/lib/advance/step-checks.ts` 머리 주석이 소유한다 | 보드에 없는 정의의 기록은 쓸 때 지운다 |
-| `store/loop/loop.log` | 상주 루프의 출력 | 1MB 를 넘으면 `loop.log.1` 로 돌리고 하나만 남긴다 |
-| `store/loop/movement.json` | 상주 루프의 움직임 확인 기록. `screens`(dispatch 에서 `{"hash", "changedAt"}` 로. 화면 끝 줄의 hash 와 그 hash 를 처음 본 시각(ms)), `workers`(dispatch 에서 알린 `{"run", "reason", "movedAt"}` 로. idle 은 `nudged`, `fired` 참거짓을 더 둔다. 없으면 이미 알린 옛 기록이다), `stages`(보드 항목 id 에서 `{"step", "since", "fired"}` 로), `idleItems`(보드 항목 id 에서 `{"since", "fired"}` 로) | 틱 자식이 옆 파일에 쓴 뒤 rename 한다. 열린 dispatch 가 아닌 화면 기록과 지금 멈추지 않은 알림 기록은 그 틱에 지운다. `stalled-workers` 와 work-board 의 `bin/worker-marks.ts` 는 `screens` 만 읽는다. 형식은 `lib/advance/movement.ts` 머리 주석이 소유한다 |
 | `store/board/requests/seq.json` | 다음 요청 번호(`next`) | 파일 옆 잠금에서 번호를 할당한다. 연동 전송은 같은 잠금에서 기존 식별자를 확인하고 원본을 만든다 |
 | `store/board/requests/R<n>.json` | 이 저장소가 받은 요청 하나. `id`, `number`, `repo`(받는 저장소), `title`, `body`, `state`(sent, accepted, held, rejected, done, failed), `reason`, `from`(`repo`, `run`, `terminal`. Run 없이 보낸 요청은 `run` 이 null 이다. 연동 요청은 호출에서 `--run` 을 생략하면 셸의 Run과 관계없이 null로 기록한다), `to_run`, `created_at`, `updated_at`, `ack_notice_at`, `board`(`to`, `from` 보드 항목 id. 새 id 는 `req-<받는 저장소 이름>-<n>`, 같은 보드면 `from` 은 null, `pending` 은 아직 보드에 반영하지 못한 쪽. 옛 기록은 `req-<n>` 과 생략된 `pending` 을 허용한다), `history`(`at`, `state`, `reason`, `run`), `pending_done`(보내지 못한 자동 완료 또는 null). 연동 요청은 `delivery_id`, `delivery_state`(pending, delivered), `pending_replies`(아직 보내지 못한 답 이력)를 기록한다. 받는 저장소, `from.repo`, `from.run`(null 포함), `delivery_id`로 같은 전송을 찾는다. `from.run`이 null이면 송신 쪽 알림을 대기에 넣지 않는다. 기존 요청도 알림이 시간 초과되거나 영수증 id가 없으면 `delivery_id` 없이 `delivery_state`를 pending으로 남긴다. 루프가 전달을 확인하면 그 칸을 지운다. 전송 ID 가 `knowledge-public-` 으로 시작하는 공개 지식 요청은 보드 항목과 받는 메인 알림 없이 전달로 적고, 받는 메인의 공개 처리가 후보마다 결과를 정한 뒤 `result.summary` 에 `<후보 id>\t<넘김 \| 뺌 \| 미반영>\t<PR 주소나 이유>` 줄로 한 번 답한다. `finish-pr` 은 이 요청을 닫지 않는다. `response_version`은 공개 응답이 바뀌면 올리며, 생략된 버전은 1로 읽는다. `issue` 는 그 요청으로 올린 기능 항목의 GitHub 이슈 주소이고 요청 조회와 응답이 보인다([기능 이슈 추적](features/orch/issue-tracking/design.md#요청-연결)). `knowledge` 는 done, failed 로 닫을 때 고정한 지식 후보 절의 `lines`(문자열 목록)와 `at`(고정한 시각)이고, 같은 절이 `result.summary` 끝에 붙는다([지식 거두기](features/knowledge/knowledge-harvest/design.md)) | `orch request` 명령, `finish-pr`의 자동 완료, 루프의 알림과 보드 복구가 `R<n>.json.lock` 파일 잠금 안에서 다시 읽고 쓴다. 보낸 저장소에는 기록이 없고 보드 항목만 있다([ADR-035](adr/035-orch-main-coordinator.md)) |
 | 요청 결과와 범위 | 같은 요청 파일의 `result`에는 `merged_prs`, `deployment`, `summary`를 둔다. `pr_evidence`는 PR별 `url`, `merge_commit`, `deployment`, `deploy_commit`과 실패하거나 시간이 지나면 `deploy_verdict`를 갖는다. 범위는 `scope_version`, `scope_body`, `scope_proposals`, `applied_scope_version`으로 기록하며 `pending_scope_notices`는 알림을 다시 보낼 쪽이다 | 옛 파일은 결과 없이 최초 범위로 읽는다. 범위와 결과의 조회 형식은 [요청 응답](#요청-응답)을 따른다 |
@@ -477,10 +485,6 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 
 루프 알림은 Orca 의 Run 메일함이 소유한다. `source: orch-loop`, `kind`, `pr` payload 로 구분한다. 종류는 알림을 내는 `skills/orch/scripts/loop/steps/` 의 단계 파일과 `loop/lifecycle.ts`, `loop/model-watch.ts` 가, 전송 실패 처리는 `lib/coordinator/notice-transport.ts` 가 소유한다.
 완료 보고의 본 id, 마지막 시각, 의심 dispatch, 이벤트 기록은 `store/notices/done-seen/<Run>.json`, 미답변 질문 묶음은 `store/notices/unanswered/<Run>.json` 에 둔다. PR 없는 작업은 띄우기 기록의 `completion: "none"` 으로 구분한다.
-
-loop.json 의 restart_notices 는 보내지 못한 재시작 알림을 Run 에서 이전 alive_at 으로 연결한다. 성공한 알림은 목록에서 뺀다. 앞 루프에서 등록을 뺀 Run 은 전송 실패도 한 번 시도한 뒤 목록에서 뺀다. 지금 등록된 Run 의 실패는 다음 틱이 재시도한다.
-
-`loop.json` 의 `ci` 는 PR 번호마다 검사 상태를 기록한다. 옛 상태에 `holdOnly: true` 가 남아 있으면 같은 HEAD 의 실패를 한 번 다시 알리고 표지를 없앤다.
 
 ## 사용자 설정 파일
 

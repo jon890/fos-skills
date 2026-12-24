@@ -17,7 +17,6 @@
 //     잡지 않은 예외와 거부된 promise 는 스택을 로그에 남기고 1 로 끝난다.
 
 import { appendFileSync, renameSync, statSync } from "node:fs"
-import { isObject } from "../../core/json.ts"
 import { asStateFile, type StateFile } from "../../lib/fs.ts"
 import { emit } from "../../lib/output.ts"
 import type { RunResult } from "../../lib/proc.ts"
@@ -27,24 +26,6 @@ const LOG_LIMIT = 1_048_576
 
 // finish-pr 이 정리 명령에 주는 시간 제한과 같다
 export const SWEEP_TIMEOUT_MS = 600_000
-
-// required 는 필수 체크만으로 정한 상태다(lib/github/gh.ts 의 requiredCiState). state 와 다를 때만 있고 최신화가 쓴다
-// 옛 상태의 holdOnly 는 같은 HEAD 의 실패를 한 번 다시 알리는 데만 쓴다. peerSkipped 는 다른 인스턴스 담당, quotaOnly 는 리뷰 계정 한도 실패만 있을 때,
-// unsent 는 worker 가 한도 화면이나 선택 창에 있어 실패를 보내지 못했을 때, cancelledOnly 는 실패한 체크가 모두 취소일 때 둔다
-export type CiEntry = {
-  head: string
-  state: "passed" | "failed" | "pending"
-  required?: "passed" | "failed" | "pending"
-  holdOnly?: true
-  peerSkipped?: true
-  quotaOnly?: true
-  unsent?: true
-  cancelledOnly?: true
-}
-
-export type StallState = "error" | "idle"
-
-export type Stall = { run: string; terminal: string; state: StallState | "limited"; hash: string; errors: number; since: string; ticks: number; fired: boolean; limitedNotified?: boolean }
 
 // 틱 자식은 stdout 에만 쓴다(머리 주석의 「로그」)
 let logFile: StateFile | null = null
@@ -106,28 +87,6 @@ export type OtherPr = { number: number; author: string; branch: string; head: st
 // full 은 조회 한도까지 찬 목록이다. 없는 PR 을 닫혔다고 보지 않는다. at 은 목록을 읽은 시각(ms)이다
 export type Prs = { ok: true; mine: OwnPr[]; others?: OtherPr[]; full?: boolean; at?: number } | { ok: false; error: string }
 
-// loop.json 의 ci 에서 형식이 맞는 항목만 남긴다
-export function ciEntries(value: unknown): Record<string, CiEntry> {
-  const entries: Record<string, CiEntry> = {}
-  if (!isObject(value)) return entries
-  for (const [number, entry] of Object.entries(value)) {
-    if (isObject(entry) && typeof entry.head === "string" && (entry.state === "passed" || entry.state === "failed" || entry.state === "pending")) {
-      const required = entry.required === "passed" || entry.required === "failed" || entry.required === "pending" ? { required: entry.required as CiEntry["state"] } : {}
-      entries[number] = {
-        head: entry.head,
-        state: entry.state,
-        ...required,
-        ...(entry.state === "failed" && entry.holdOnly === true ? { holdOnly: true } : {}),
-        ...(entry.state === "failed" && entry.peerSkipped === true ? { peerSkipped: true } : {}),
-        ...(entry.state === "failed" && entry.quotaOnly === true ? { quotaOnly: true } : {}),
-        ...(entry.state === "failed" && entry.unsent === true ? { unsent: true } : {}),
-        ...(entry.state === "failed" && entry.cancelledOnly === true ? { cancelledOnly: true } : {}),
-      }
-    }
-  }
-  return entries
-}
-
 // 이번 틱이 맡는 Run. 앞이 주 Run 이다. 등록된 Run 이 없으면 --run(또는 finish.run) 하나이거나, 그것도 없으면 Run 없는 한 칸이다
 export type TickRun = { run: string | null; specsDir: string | null }
 
@@ -163,31 +122,6 @@ export function primaryRun(lookup: Lookup): string | null {
 
 // 미답변 질문을 보낸 worker 의 dispatch 와 터미널. null 은 그 Run 의 질문을 읽지 못한 것이다
 export type Waiting = { dispatches: Set<string>; terminals: Set<string> } | null
-
-// loop.json 의 stalls 에서 형식이 맞는 항목만 남긴다
-export function stallEntries(value: unknown): Record<string, Stall> {
-  const entries: Record<string, Stall> = {}
-  if (!isObject(value)) return entries
-  for (const [dispatch, e] of Object.entries(value)) {
-    if (!isObject(e) || (e.state !== "error" && e.state !== "idle" && e.state !== "limited")) continue
-    if (typeof e.run !== "string" || typeof e.terminal !== "string" || typeof e.hash !== "string" || typeof e.since !== "string") continue
-    if (typeof e.ticks !== "number" || !Number.isInteger(e.ticks) || e.ticks < 0 || typeof e.fired !== "boolean") continue
-    // errors 가 없는 항목은 오류 줄 수를 모른다. 0 으로 두어 다음 hash 변화에서 다시 센다
-    const errors = typeof e.errors === "number" && Number.isInteger(e.errors) && e.errors >= 0 ? e.errors : 0
-    entries[dispatch] = {
-      run: e.run,
-      terminal: e.terminal,
-      state: e.state,
-      hash: e.hash,
-      errors,
-      since: e.since,
-      ticks: e.ticks,
-      fired: e.fired,
-      ...(e.limitedNotified === true ? { limitedNotified: true } : {}),
-    }
-  }
-  return entries
-}
 
 export function rowsOf(run: string, lookup: Lookup): ReturnType<typeof workerRows> {
   let rows = lookup.rows.get(run)

@@ -15,4 +15,4 @@
   - 얻는 것: 등록과 머지가 같은 파일 잠금을 써서, 등록에 성공했다고 답한 뒤 그 검증 없이 머지되는 일이 없다. 기록이 없는 PR 은 파일이 없다는 것만 확인하므로 GitHub 호출이 늘지 않는다.
   - 감당할 것: 기록은 한 머신에만 있다. 기능을 다른 머신에 넘길 때는 인계 메시지에 기록을 넣어야 한다. 기록을 읽지 못하면 머지를 막으므로, 깨진 파일은 사람이 고쳐야 한다. GitHub 화면에서 직접 머지하는 것은 막지 못한다.
 - **확인 방법**: `skills/orch/scripts/queue/merge-queue-verification.spec.ts` 가 판정 뒤에 등록한 검증이 머지를 막는지, 기록이 없는 PR 이 지금처럼 머지되는지 본다. `skills/orch/scripts/lib/verification/store.spec.ts` 가 깨진 기록을 빈 기록으로 바꾸지 않는지 본다.
-- **관련**: [ADR-037](037-orch-merge-readiness.md)의 조건 표에 조건 하나로 들어간다. [ADR-028](028-orch-core-layer.md)에 따라 상태 계산은 core, 파일과 git 은 lib 가 맡는다.
+- **관련**: [머지 판단](../features/merge/merge-readiness/technical-design.md#장기-결정)의 조건 표에 조건 하나로 들어간다. [ADR-028](028-orch-core-layer.md)에 따라 상태 계산은 core, 파일과 git 은 lib 가 맡는다.

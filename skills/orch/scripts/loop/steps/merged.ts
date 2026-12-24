@@ -18,8 +18,9 @@ import { jsonOf, saveText } from "../../lib/fs.ts"
 import { LIVE_DISPATCH, worktreePaths } from "../../lib/worker/workers.ts"
 import type { Context, StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
-import { ciEntries, iso, log, oneLine, ownerOf, relay } from "./shared.ts"
-import type { CiEntry, Lookup, OwnPr } from "./shared.ts"
+import { ciEntries, type CiEntry } from "../../core/loop.schema.ts"
+import { iso, log, oneLine, ownerOf, relay } from "./shared.ts"
+import type { Lookup, OwnPr } from "./shared.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
 
 // 보내지 못해 다음 틱에 다시 볼 PR 의 기록 머리

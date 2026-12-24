@@ -56,7 +56,7 @@ flowchart TD
     class P view
 ```
 
-- **업무 도구를 아는 코드는 orch 의 어댑터 두 파일뿐이다.** 번호를 맞추고 주소를 만드는 판정은 `core/task-adapters.ts`, 설정 파일 읽기와 `dooray` CLI 호출은 `lib/task-adapters.ts` 가 맡는다(값 판정과 외부 실행의 층 규칙, [ADR-028](../../../adr/028-orch-core-layer.md)). 경계를 고른 이유는 [ADR-031](../../../adr/031-board-task-adapter.md) 이 소유한다.
+- **업무 도구를 아는 코드는 orch 의 어댑터 두 파일뿐이다.** 번호를 맞추고 주소를 만드는 판정은 `core/task-adapters.ts`, 설정 파일 읽기와 `dooray` CLI 호출은 `lib/task-adapters.ts` 가 맡는다(값 판정과 외부 실행의 층 규칙, [ADR-028](../../../adr/028-orch-core-layer.md)). 경계를 고른 이유는 [DECISION2](#결정)에 있다.
 - **보드 명령은 도구를 모른다.** `board.ts` 는 두 칸을 받은 그대로 저장하고, 주소가 `http`·`https` 인지와 칸이 비었는지만 본다. 쓰기는 지금처럼 보드 잠금 안에서 한다([ADR-029](../../../adr/029-board-write-lock.md)).
 - **창은 설정을 읽지 않는다.** 도구 이름을 `bin/task-tool.ts` 로 받는다. 설정과 파일을 읽는 작업은 각각의 명령이 맡고 창은 명령 출력에서 결과를 받는다.
 - **번호를 읽는 규칙은 지금 자리에 둔다(스펙 DECISION16).** 지시서는 `board.task_line`(`lib/board.ts` 의 `taskOf`), PR 제목은 `finish.task_pattern` 이 읽는다. 어댑터는 읽은 번호를 맞추고 주소로 바꾸기만 한다.
@@ -228,7 +228,7 @@ orch board set <항목> [<상태>] [--task <주소>] [--task-ref <번호>]
 | ID | 결정 | 답 | 누가 | 근거 |
 | --- | --- | --- | --- | --- |
 | DECISION1 | 어댑터 설정의 자리 | `board` 절의 `task` 객체. 새 최상위 절을 만들지 않는다 | 작성자 | 보드 항목 링크만 쓰는 설정이다. 키 판정을 한 core 함수가 소유해 `viaConfig` 꼴로 검사표에 넣을 수 있다 |
-| DECISION2 | 업무 도구 코드의 자리 | orch 의 `core/task-adapters.ts`(판정)와 `lib/task-adapters.ts`(설정 읽기, CLI). 보드 명령과 창은 도구를 모른다 | 작성자 | [ADR-031](../../../adr/031-board-task-adapter.md) |
+| DECISION2 | 업무 도구 코드의 자리 | orch 의 `core/task-adapters.ts`(판정)와 `lib/task-adapters.ts`(설정 읽기, CLI). 보드 명령과 창은 도구를 모른다 | 작성자 | 두레이 주소는 번호만으로 만들 수 없어 `dooray` CLI 로 postId 를 얻어야 하고, 사내 주소 앞부분은 공개 저장소의 코드에 둘 수 없다. 보드는 orch 없이도 쓰는 확장이다. 기각: 보드 명령이 번호를 주소로 바꾸기(orch 설정과 업무 도구 CLI 를 알아야 하고, 쓰기 잠금 안에서 외부 호출을 기다린다), 띄울 때 주소 만들기(업무 도구가 막히면 띄우기가 늦어진다. 스펙 DECISION5). 새 도구는 core 표의 줄 하나와 lib 의 주소 만들기 하나로 붙는다. 주소는 다음 틱에 채워 띄운 직후에는 칩이 흐린 글자다 |
 | DECISION3 | 자동 경로의 덮어쓰기 막기 | `board.ts set` 의 `--fill`(업무 칸이 모두 빌 때만)과 `--if-task-ref`. 판정은 보드 잠금 안에서 한다 | 작성자 | 부르는 쪽이 미리 읽고 판정하면 잠금 밖이라 코디네이터의 쓰기와 겹친다. 칸마다 따로 채우면 이미 있는 주소와 다른 업무의 번호가 짝지어진다(스펙 DECISION11) |
 | DECISION4 | 창이 도구 이름을 얻는 길 | 새 명령 `bin/task-tool.ts` 를 저장소가 바뀔 때 한 번 부른다 | 작성자 | 창은 설정 파일 위치(orch 루트) 규칙을 계산하지 않는다. 항목마다 이름을 저장하면 설정을 바꿔도 옛 이름이 남는다 |
 | DECISION5 | PR 제목에서 읽은 번호의 허용 글자 | 문자·숫자와 `._/-`(유니코드). `extractTaskNumber` 는 쓰지 않는다 | 작성자 | 그 함수는 영문만 받아 한글 프로젝트 코드를 버린다. 마지막 PR 판정의 동작은 이 기능 범위 밖이라 바꾸지 않는다 |
@@ -236,8 +236,8 @@ orch board set <항목> [<상태>] [--task <주소>] [--task-ref <번호>]
 | DECISION7 | 루프 단계의 자리와 상한 | 틱 3(보드 맞추기와 결정 알림) 바로 뒤. 틱마다 업무 도구 호출 시간 60초, 호출마다 15초 | 작성자 | 같은 틱에 PR 연결로 들어간 번호를 바로 연결한다. 건수 상한은 기존 항목에 번호를 한꺼번에 넣을 때 여러 틱이 걸려 스펙 REQ6 「다음 틱 뒤」 와 어긋난다. 시간 예산은 `dooray` 가 멈출 때만 걸린다 |
 | DECISION8 | 머리 줄의 누르는 자리 | 표시를 버튼 밖으로 꺼내고 버튼에는 제목만 둔다. 칩이 없는 항목도 같다 | 작성자 | 칩을 제목 앞, 버튼 밖에 두라는 스펙 DECISION23 을 지키려면 표시와 제목 사이에 칩이 와야 한다. 표시를 눌러 요청문을 채우던 동작만 없어지고 제목 누르기는 그대로다 |
 | DECISION9 | `dooray` 의 기본 프로젝트와 `url-template` 의 이름 | `project` 는 필수, `name` 은 선택(기본 「업무」) | 작성자 | `/` 없는 번호를 맞출 기준이 늘 있어야 한다. 이름이 없으면 설정 없는 저장소와 같은 「업무」 로 보인다(스펙 DECISION15) |
-| DECISION10 | ADR | [ADR-031](../../../adr/031-board-task-adapter.md) 을 남긴다 | 작성자 | 다른 도구(Jira, Notion) 어댑터가 따를 경계이고, 보드 명령에 도구 지식을 넣는 대안을 기각한 이유가 코드에 남지 않는다 |
+| DECISION10 | 이유를 남기는 자리 | 이 표의 DECISION2 | 작성자 | 다른 도구(Jira, Notion) 어댑터가 따를 경계이고, 보드 명령에 도구 지식을 넣는 대안을 기각한 이유가 코드에 남지 않는다. 처음에는 ADR 로 남겼다가 2026-12-24 에 이 표로 옮겼다 |
 
 | 결정 | 종류 | ADR 또는 필요 없음의 이유 | 현재 규칙의 원본 |
 | --- | --- | --- | --- |
-| 스펙 DECISION7, 이 설계 DECISION2 | architecture | [ADR-031](../../../adr/031-board-task-adapter.md) | 이 설계 「책임과 경계」, `skills/orch/scripts/core/task-adapters.ts` |
+| 스펙 DECISION7, 이 설계 DECISION2 | architecture | 필요 없음. 업무 링크 기능 하나의 경계이고 이유는 위 표가 갖는다 | 이 설계 「책임과 경계」, `skills/orch/scripts/core/task-adapters.ts` |

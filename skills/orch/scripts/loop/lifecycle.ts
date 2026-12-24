@@ -12,7 +12,7 @@
 //     옛 버전이 만든 잠금도 같은 방법으로 읽는다.
 //     살아 있는 루프가 쥐고 있으면 LOOP-RUNNING 과 4 다.
 //     루프는 틱마다 시작하기 전에 잠금이 아직 자기 것인지 다시 본다. 다른 루프가 쥐었으면 틱을 돌지 않고 같은 줄과 4 로 끝나고, 없어졌으면 다시 만든다.
-//     넘겨받기 모드의 새 루프는 옛 pid 가 자기 pid 로 바뀔 때까지 기다리고 자기 pid 면 잠금을 얻는다(ADR-032).
+//     넘겨받기 모드의 새 루프는 옛 pid 가 자기 pid 로 바뀔 때까지 기다리고 자기 pid 면 잠금을 얻는다(docs/features/orch/loop-self-update/design.md 의 DECISION1).
 //     --start 는 loopStatus 와 이 잠금을 함께 본다.
 //
 // 등록 잠금: state/loop-runs.lock 은 마지막 Run 을 빼고 TERM 을 보내는 사이에 다른 세션의 --start 가 꺼질 루프에 합류하는 틈을 막는다.
@@ -99,7 +99,7 @@
 //     상태 폴더를 다시 만들지 않는다. 생존 타이머, 다음 틱을 띄우기 전, 틱이 돌아온 직후에 본다.
 //     틱 자식은 틱을 시작할 때 폴더가 없으면 같은 줄을 내고 단계를 돌지 않는다. 도는 중인 틱은 부모가 끝낸다.
 //
-// loop.json: bundle_version, pid, run(주 Run), runs(등록된 Run 목록), repo, tick_sec, started_at, alive_at, last_tick, ticks, errors, ci, stalls. 시각은 ISO 8601 UTC 다. 부모만 쓴다.
+// loop.json: 부모만 쓴다. 칸은 core/loop.schema.ts 가 정한다.
 //     시작할 때 앞 loop.json 의 errors, ci, stalls 를 이어받는다. 다시 띄운 루프가 같은 실패를 다시 알리지 않게 한다.
 
 import { AsyncLocalStorage } from "node:async_hooks"
@@ -131,7 +131,7 @@ import {
   unregisterRun,
   writeLoop,
 } from "../lib/coordinator/loop.ts"
-import type { LoopState } from "../lib/coordinator/loop.ts"
+import { ciEntries, errorEntries, restartEntries, stallEntries, type LoopState } from "../core/loop.schema.ts"
 import { markStreakSent, watchStreak } from "../lib/coordinator/notice-digest.ts"
 import { orcaJson } from "../lib/orca.ts"
 import { ghBudgetSlowdown } from "../lib/github/gh.ts"
@@ -165,7 +165,7 @@ import { readKeys } from "../core/config-zone.ts"
 import { loadConfig } from "../lib/config.ts"
 import type { Context, TickResult } from "./steps/context.ts"
 import { dropStaleErrors } from "./steps/errors.ts"
-import { ciEntries, iso, lines, log as writeLog, oneLine, setLogFile, stallEntries } from "./steps/shared.ts"
+import { iso, lines, log as writeLog, oneLine, setLogFile } from "./steps/shared.ts"
 import { LOOP_NEXT } from "../lib/help/loop.ts"
 import { next } from "../lib/help/tools.ts"
 import { worktreeSshAgentLines } from "../lib/launch/ssh-agent.ts"
@@ -1034,11 +1034,7 @@ function openState(ctx: Context, handover: { from: number; had_runs: boolean } |
   // 그 뒤의 등록은 살아 있는 세션이 동시에 --start 한 것이라 남긴다. 앞 loop.json 이 없으면 지우지 않는다(머리 주석의 「Run」)
   const before = readLoop(ctx.repo)
   const cutoff = typeof before?.alive_at === "string" ? Date.parse(before.alive_at) : Number.NaN
-  const restartNotices: Record<string, string> = {}
-  if (isObject(before?.restart_notices))
-    for (const [run, since] of Object.entries(before.restart_notices)) {
-      if (typeof since === "string") restartNotices[run] = since
-    }
+  const restartNotices = restartEntries(before?.restart_notices)
   if (Number.isFinite(cutoff) && Date.now() - cutoff > Math.max(3 * (before?.tick_sec ?? 300), 120) * 1000) {
     for (const entry of registeredRuns(ctx.repo)) {
       restartNotices[entry.run] ??= before!.alive_at
@@ -1056,7 +1052,7 @@ function openState(ctx: Context, handover: { from: number; had_runs: boolean } |
   if (!handover && ctx.run) registerRun(ctx.repo, ctx.run, ctx.specsDir)
   const runs = registeredRuns(ctx.repo).map((entry) => entry.run)
   const previous = readLoop(ctx.repo)
-  const errors = previous && typeof previous.errors === "object" && previous.errors !== null && !Array.isArray(previous.errors) ? previous.errors : {}
+  const errors = errorEntries(previous?.errors)
   const ci = ciEntries(previous?.ci)
   const stalls = stallEntries(previous?.stalls)
   // 뒤의 --start 가 합류를 판정할 수 있게 이 프로세스가 묶인 Run 을 적는다. 읽지 못하면 적지 않는다(머리 주석의 「명의」)
@@ -1143,7 +1139,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   refreshInChild(ctx.repo, fileURLToPath(new URL("..", import.meta.url)))
   const state = openState(ctx, handover, process.pid)
   // 다시 시작 알림은 보내면 loop.json 의 기록에서도 지운다. 같은 객체다
-  const restartNotices = (state.restart_notices ??= {}) as Record<string, string>
+  const restartNotices = (state.restart_notices ??= {})
   let runs = state.runs ?? []
   // 등록된 Run 이 있던 루프는 마지막 Run 이 빠지면 끝난다. 처음부터 Run 이 없던 루프는 --stop 까지 돈다(머리 주석의 「Run」)
   let hadRuns = handover?.had_runs || runs.length > 0

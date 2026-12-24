@@ -12,6 +12,7 @@ import { stateFile, type StateFile } from "../state-layout.ts"
 import { RunDeadline, runDeadlineLeft, withRunDeadline } from "../proc.ts"
 import { shQuote } from "../py.ts"
 import { registeredRuns } from "./loop.ts"
+import { agentOf, isoTime, parseOpenRecord, type Agent, type OpenRecord } from "./main-open.schema.ts"
 import { findReceivingMain, runCoordinators, terminalFacts, type ReceivingMain } from "./main-coordinator.ts"
 
 export const OPEN_MAIN_OPTIONS = {
@@ -22,8 +23,6 @@ export const OPEN_MAIN_OPTIONS = {
 } as const
 
 export type OpenMainOptions = Partial<Record<keyof typeof OPEN_MAIN_OPTIONS, string>>
-type Agent = "claude" | "codex"
-type OpenRecord = { terminal: string | null; agent: Agent; model: string | null; opened_at: string; agent_seen: boolean }
 export type FoundMain = { main: Extract<ReceivingMain["main"], { kind: "main" }>; via: string | null }
 type Stop = { code?: 1 | 2; lines: string[]; noMain?: true; other?: true }
 type Choice = FoundMain | Stop | { record: OpenRecord & { terminal: string } }
@@ -56,10 +55,6 @@ const START_PROMPT = [
   "이어받은 worker 와 열린 요청을 처리한다. 할 일이 없으면 턴을 끝내고 다음 요청을 기다린다.",
 ].join("\n")
 
-function agentOf(value: unknown): Agent | null {
-  return value === "claude" || value === "codex" ? value : null
-}
-
 export function openMainUsage(options: OpenMainOptions, allowed: boolean): string | null {
   const given = (Object.keys(OPEN_MAIN_OPTIONS) as (keyof OpenMainOptions)[]).filter((key) => options[key] !== undefined)
   if (!given.length) return null
@@ -71,10 +66,6 @@ export function openMainUsage(options: OpenMainOptions, allowed: boolean): strin
   return null
 }
 
-function isoTime(value: unknown): value is string {
-  return typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value
-}
-
 const recordFile = (repo: string): StateFile => stateFile(repo, "main-open.json")
 const openLock = (repo: string): StateFile => stateFile(repo, "main-open.lock")
 
@@ -83,24 +74,16 @@ function readRecord(file: StateFile): OpenRecord | null {
 }
 
 function parseRecord(file: string): OpenRecord | null {
-  let v: OpenRecord
+  let value: unknown
   try {
-    v = JSON.parse(readFileSync(file, "utf8")) as OpenRecord
+    value = JSON.parse(readFileSync(file, "utf8"))
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null
     throw new BadRecord(file)
   }
-  if (
-    !v ||
-    (v.terminal !== null && (typeof v.terminal !== "string" || !v.terminal.trim())) ||
-    !agentOf(v.agent) ||
-    (v.model !== null && (typeof v.model !== "string" || !v.model.trim())) ||
-    !isoTime(v.opened_at) ||
-    typeof v.agent_seen !== "boolean" ||
-    (v.terminal === null && v.agent_seen)
-  )
-    throw new BadRecord(file)
-  return v
+  const record = parseOpenRecord(value)
+  if (!record) throw new BadRecord(file)
+  return record
 }
 
 class BadRecord extends Error {}

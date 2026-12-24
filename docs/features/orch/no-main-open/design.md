@@ -87,12 +87,7 @@ orca agent launch --agent <에이전트> [--model <모델>] --worktree path:<받
 받는 저장소의 `<orch 루트>/state/main-open.json` 하나다. 요청 기록과 같은 루트를 쓴다.
 뜻은 "승인받아 열었고 아직 메인이 되지 않은 세션" 이다.
 
-| 칸 | 값 |
-| --- | --- |
-| `terminal` | 연 터미널의 핸들. 여는 중이거나 열렸는지 모르면 null |
-| `agent`, `model` | 열 때 고른 값. 기본 모델이면 `model` 은 null |
-| `opened_at` | 여는 명령을 부르기 직전 시각(ISO 8601 UTC) |
-| `agent_seen` | 그 터미널에서 에이전트를 한 번이라도 확인했는지. 기다리는 쪽이 처음 확인한 때 참으로 적는다 |
+칸은 `skills/orch/scripts/lib/coordinator/main-open.schema.ts` 가 정한다.
 
 - **살아 있음**: 터미널 목록에 핸들이 있고 연결돼 있으며, `agent_seen` 이 참이면 지금도 에이전트가 있어야 한다. 에이전트가 끝나 셸만 남은 탭은 없어진 세션으로 본다. 아직 에이전트를 확인하지 못한 탭은 시작 중이거나 신뢰 확인, 로그인에서 멈춘 것일 수 있어 살아 있다고 본다.
 - 에이전트를 확인한 적이 없고 연 지 5분이 지나지 않았으면 목록에 아직 나타나지 않은 핸들도 시작 중으로 본다.
@@ -104,7 +99,7 @@ orca agent launch --agent <에이전트> [--model <모델>] --worktree path:<받
 - `loop start` 가 지워야, 5분이 지난 뒤 메인이 됐다가 "세션 끝내기" 를 한 세션을 다음 전송이 다시 기다리지 않는다(스펙 DECISION12).
 - 파일이 깨졌으면 기록이 없는 것으로 보지 않는다. `MAIN-OPEN-UNKNOWN` 과 파일 경로를 내고 열지 않는다.
 
-쓰기는 옆 파일에 쓰고 rename 한다. 기록을 쓰고 지우는 일은 모두 `main-open.lock` 안에서 한다. `loop start` 는 이 잠금을 5초만 기다린다. 얻지 못하면 경고만 남기고 종료 코드는 바꾸지 않는다. 그때는 메인을 찾은 보내는 쪽이 지운다. 칸의 설명은 구현 PR 이 [데이터 문서](../../../data-schema.md)에 더한다.
+쓰기는 옆 파일에 쓰고 rename 한다. 기록을 쓰고 지우는 일은 모두 `main-open.lock` 안에서 한다. `loop start` 는 이 잠금을 5초만 기다린다. 얻지 못하면 경고만 남기고 종료 코드는 바꾸지 않는다. 그때는 메인을 찾은 보내는 쪽이 지운다.
 
 ### 출력과 종료 코드
 
@@ -180,7 +175,7 @@ orca agent launch --agent <에이전트> [--model <모델>] --worktree path:<받
 | [지식 후보 설계](../../knowledge/knowledge-candidates/design.md) | REQ10 줄, `send` 출력, 메인 확인과 승인 확인의 순서 |
 | `orch request send` 의 `MAIN-OPEN-*` 줄과 [SKILL.md](../../../../skills/orch/SKILL.md) | `REQUEST-NO-MAIN` 뒤에 할 일. 질문에 넣을 것, 백그라운드 실행, 사람이 없을 때 열지 않는 규칙(스펙 DECISION8), worker 가 할 일 |
 | `orch knowledge --help` | `KNOWLEDGE-NO-MAIN` 의 할 일 |
-| [데이터 문서](../../../data-schema.md) | `state/main-open.json` |
+| `skills/orch/scripts/lib/coordinator/main-open.schema.ts` | `state/main-open.json` 의 칸 |
 | 고친 스크립트의 파일 맨 위 설명 | 옵션, 줄, 종료 코드 |
 
 ## 검증 전략

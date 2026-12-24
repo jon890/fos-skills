@@ -8,7 +8,8 @@ import { cloudRow, cloudWorld, waitRow, type CloudWorld } from "../../tests/help
 import { test } from "../../tests/helpers/lock-test.ts"
 import { cloudMark } from "../lib/cloud/prompt.ts"
 import { cloudRecords, editCloudRecords } from "../lib/cloud/records.ts"
-import { runKey, type LoopState } from "../lib/coordinator/loop.ts"
+import type { CiEntry, LoopState } from "../core/loop.schema.ts"
+import { runKey } from "../lib/coordinator/loop.ts"
 import { editLaunchWaits, launchWaits, WAIT_NOTICE_MS, type LaunchWait } from "../lib/launch/launch-queue.ts"
 import { checkCi } from "../loop/steps/ci.ts"
 import { notifyClouds } from "../loop/steps/cloud-notices.ts"
@@ -17,7 +18,6 @@ import { context, initialState, stepContext } from "../loop/steps/context.ts"
 import { checkLaunchQueue } from "../loop/steps/launch-queue.ts"
 import { main as waitCommand } from "./launch-wait.ts"
 import { readOpenPrs } from "../loop/steps/prs.ts"
-import type { CiEntry } from "../loop/steps/shared.ts"
 
 let world: CloudWorld
 let sent: { kind: string; body: string }[]

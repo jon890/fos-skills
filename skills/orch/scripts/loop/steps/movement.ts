@@ -1,6 +1,6 @@
 // 움직임 확인: 화면 상태가 아니라 무엇이 바뀌었는지로 오래 움직이지 않은 worker 와, worker 없이 멈춘 보드 단계를 찾는다.
-//     Orca 의 structured worker 는 화면이 대화 기록 꼴이라 멈춤 확인이 입력란을 찾지 못한다(늘 unknown). 판정과 기록 형식은 lib/advance/movement.ts
-//     머리 주석이 소유하고, 이 단계는 읽기, 기록, 알리기만 한다. 코디네이터가 지금 상태를 직접 볼 때는 stalled-workers.ts 가 같은 판정을 낸다.
+//     Orca 의 structured worker 는 화면이 대화 기록 꼴이라 멈춤 확인이 입력란을 찾지 못한다(늘 unknown). 판정은 lib/advance/movement.ts
+//     머리 주석이, 기록 형식은 core/movement.schema.ts 가 정하고, 이 단계는 읽기, 기록, 알리기만 한다. 코디네이터가 지금 상태를 직접 볼 때는 stalled-workers.ts 가 같은 판정을 낸다.
 //     pipeline.idle_min 이 0 이고 pipeline.idle_exited 가 false 면 돌지 않는다.
 //     화면: 멈춤 확인이 이번 틱에 읽은 화면 끝 줄의 hash 를 state/movement.json 의 screens[<dispatch>] 에 바뀐 시각과 함께 둔다. 화면을 다시 읽지 않는다.
 //     같은 화면의 백그라운드 작업 표시(core/screen.ts 의 backgroundWork)도 background 로 둔다. 판정은 그 표시가 있으면 멈춤으로 보지 않는다(lib/advance/movement.ts).
@@ -27,20 +27,8 @@ import { loadConfig } from "../../lib/config.ts"
 import { real } from "../../lib/fs.ts"
 import { ciState, requiredNames } from "../../lib/github/gh.ts"
 import { mainCheckout } from "../../lib/git.ts"
-import {
-  collectBoardMovement,
-  collectWorkers,
-  idleItemNotices,
-  idleNotices,
-  livenessOf,
-  markScreen,
-  readMovementFile,
-  readRecords,
-  stageNotices,
-  tailHash,
-  workerHold,
-} from "../../lib/advance/movement.ts"
-import type { IdleRecord, ScreenMark } from "../../lib/advance/movement.ts"
+import { collectBoardMovement, collectWorkers, idleItemNotices, idleNotices, livenessOf, markScreen, readMovementFile, stageNotices, tailHash, workerHold } from "../../lib/advance/movement.ts"
+import { parseMovement, type IdleRecord, type Movement, type ScreenMark } from "../../core/movement.schema.ts"
 import { makeParent, orchDir, pathOf } from "../../lib/paths.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { run as runCommand } from "../../lib/proc.ts"
@@ -54,7 +42,8 @@ import type { Context, StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { openPrs } from "./prs.ts"
 import { log, oneLine, rowsOf } from "./shared.ts"
-import type { CiEntry, Lookup, OwnPr, Prs, Waiting } from "./shared.ts"
+import type { CiEntry } from "../../core/loop.schema.ts"
+import type { Lookup, OwnPr, Prs, Waiting } from "./shared.ts"
 
 const ORCH_BIN = fileURLToPath(new URL("../../../bin/orch.ts", import.meta.url))
 const IDLE_NUDGE = "지시서의 다음 단계를 이어서 하고, 막혔으면 orch worker ask 로 묻는다"
@@ -123,7 +112,7 @@ function watchMovement(
   const settings = ctx.movement
   if (settings.idleMin === 0 && !settings.exited) return null
   const file = stateFile(ctx.repo, "movement.json")
-  const previous = readRecords(readMovementFile(ctx.repo))
+  const previous = parseMovement(readMovementFile(ctx.repo))
   const now = Date.now()
   const screens: Record<string, ScreenMark> = { ...previous.screens }
   for (const [dispatch, tail] of tails) screens[dispatch] = markScreen(previous.screens[dispatch], tailHash(tail), now, backgroundWork(tail))
@@ -243,7 +232,7 @@ function watchMovement(
     }
   }
   try {
-    const records = { screens, workers: idle.records, stages, ...(Object.keys(idleItems).length ? { idleItems } : {}) }
+    const records: Movement = { screens, workers: idle.records, stages, ...(Object.keys(idleItems).length ? { idleItems } : {}) }
     file.write((path) => {
       makeParent(path, ctx.repo)
       writeFileAtomic(path, `${JSON.stringify(records)}\n`)

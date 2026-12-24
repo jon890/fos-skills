@@ -104,9 +104,7 @@
 //   같은 죽은 잠금을 세 실행이 몇 밀리초 안에 함께 회수해야 생기는 경합이라 그대로 둔다.
 //   같은 잠금을 acquireLock, ownsLock, releaseLock 으로 내보낸다. reserve-migration.ts 가 lib/pr/reservations.ts 의 예약 잠금(lockFile)에 이것을 쓴다.
 //
-// 기록: <orch 루트>/state/hooks.jsonl 에 결과마다 한 줄(time, event, handler, exit, result, duration_ms, reason).
-//   none 은 적지 않는다. 더하기 전에 1MB 를 넘으면 hooks.jsonl.1 로 옮긴다.
-//   duration_ms 는 잠금 대기를 포함해 fire 가 걸린 시간이다.
+// 기록: <orch 루트>/state/hooks.jsonl 에 결과마다 한 줄. 형식과 옮기는 때는 hooks-log.schema.ts 가 정한다.
 //   기록을 쓰지 못하면 예외를 내지 않고 stderr 에 경고 한 줄을 낸다. 결과와 HOOK-* 줄은 그대로 낸다.
 //   기록은 사후 확인용이라, 그 실패로 핸들러의 거부나 실패가 부르는 명령에 전해지지 않으면 안 되기 때문이다.
 //
@@ -132,6 +130,7 @@ import { asStateFile, stateFile, type StateFile } from "../state-layout.ts"
 import { killGraceMs } from "../env.ts"
 import { groupAlive, killGroup, signalCode, stoppedReason, stopping, trackChild } from "../proc.ts"
 import { alive } from "../process.ts"
+import type { HookLogLine } from "./hooks-log.schema.ts"
 
 // updatable: 종료 코드 11 을 base 합치기 요청(update)으로 읽는지. 다른 이벤트로 넓힐 때 이 칸만 바꾼다
 type EventSpec = { rejectable: boolean; timeoutSec: number; updatable: boolean }
@@ -167,7 +166,7 @@ export const EVENTS: Readonly<Record<string, EventSpec>> = Object.freeze({
   "session-resume": spec(false),
 })
 
-export type FireResult = { result: "none" | "pass" | "reject" | "update" | "fail" | "timeout"; code: number | null; reason: string; durationMs: number }
+export type FireResult = { result: "none" | HookLogLine["result"]; code: number | null; reason: string; durationMs: number }
 export type FireContext = {
   repo: string
   base: string
@@ -381,8 +380,8 @@ export function releaseLock(lock: string | StateFile): void {
 
 // 기록 ------------------------------------------------------------------
 
-function record(root: string, entry: { event: string; handler: string; exit: number | null; result: FireResult["result"]; durationMs: number; reason: string }): void {
-  const line = {
+function record(root: string, entry: { event: string; handler: string; exit: number | null; result: HookLogLine["result"]; durationMs: number; reason: string }): void {
+  const line: HookLogLine = {
     time: new Date().toISOString(),
     event: entry.event,
     handler: entry.handler,
@@ -589,7 +588,7 @@ export async function fire(event: string, input: Record<string, unknown>, ctx: F
   const handler = file
   const argv = [process.execPath, "--disable-warning=ExperimentalWarning", file]
   const started = Date.now()
-  const finish = (result: FireResult["result"], code: number | null, reason: string): FireResult => {
+  const finish = (result: HookLogLine["result"], code: number | null, reason: string): FireResult => {
     const durationMs = Date.now() - started
     record(root, { event, handler, exit: code, result, durationMs, reason })
     if (result === "reject") out(`HOOK-REJECT ${event} ${reason}`)

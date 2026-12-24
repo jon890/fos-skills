@@ -15,7 +15,7 @@
 //     기록은 limit-clear 나 24시간 만료로 풀린다. 그 dispatch 의 사용 한도 경보가 알린 resetsAt 가운데 가장 늦은 시각이 지나도 다시 센다.
 //     경보에 답하면 답이 worker 를 깨우고, 한도에 다시 걸린 worker 가 새 경보를 내 같은 답이 되풀이됐다(2026-12-01, 한 dispatch 에서 23건).
 //     뺀 경보는 snapshot 의 limited 로 내고, 상주 루프가 로그에 LIMIT-SKIP 으로 한 번 남긴다.
-// 답 판정: 질문의 스레드에 worker 쪽으로 간 메시지(받는 쪽이 있고 Run 이 아닌 것)가 있으면 답한 것이다(ADR-015).
+// 답 판정: 질문의 스레드에 worker 쪽으로 간 메시지(받는 쪽이 있고 Run 이 아닌 것)가 있으면 답한 것이다(docs/features/board/board-decision-box/spec.md 의 「결정 필요 수를 세는 기준」).
 // 코디네이터 Run 이 보낸 Orca 자동 안내 세 본문은 예외다. 본문은 core/questions.ts 가 갖는다.
 // 아래 「닫은 질문」 에 적힌 질문도 미답변에서 뺀다.
 // 권한 요청 escalation 은 approve, deny 로 답해 스레드 답이 없다. 같은 approvalId 의 결과 status 가 있으면 뺀다(core/questions.ts 의 settledApprovals).
