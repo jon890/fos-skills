@@ -98,6 +98,22 @@ describe("두 맥 경계 설치 점검", () => {
     assert.match(registered("block-direct-merge.ts") ?? "", /block-cross-mac\.ts 가 없다/)
   })
 
+  test("hooks.json 이 비었거나 깨졌으면 점검을 멈추지 않고 읽지 못했다고 알린다", () => {
+    const file = join(fx.root, "broken-hooks.json")
+    for (const text of ["", '{"hooks": {']) {
+      writeFileSync(file, text)
+      assert.match(hooksRegistered(file) ?? "", /^hooks\.json 을 읽지 못했다: /)
+    }
+  })
+
+  test("설치 점검은 PATH 앞쪽에 이름이 orca 인 폴더나 실행할 수 없는 파일이 있어도 그 뒤의 래퍼를 본다", () => {
+    const [folder, plain] = [join(fx.root, "folder"), join(fx.root, "plain")]
+    mkdirSync(join(folder, "orca"), { recursive: true })
+    mkdirSync(plain)
+    writeFileSync(join(plain, "orca"), "", { mode: 0o644 })
+    assert.match(check(`${folder}:${plain}:${pathValue}`).text, /^OK PATH 의 orca/m)
+  })
+
   test("설치 점검은 래퍼가 PATH 에 없으면 FAIL 이다", () => {
     const done = check(`${join(fx.root, "bin")}:/usr/bin`)
     assert.equal(done.code, 1)

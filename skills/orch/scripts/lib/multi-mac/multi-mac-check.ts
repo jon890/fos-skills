@@ -11,13 +11,14 @@
 //   3. 훅이 보지 못하는 하위 프로세스의 호출을 래퍼가 막는다. 아래가 126 이다
 //      node -e "process.exit(require('child_process').spawnSync('orca',['terminal','list','--on','<상대>'],{stdio:'inherit'}).status)"; echo $?
 
-import { readFileSync, realpathSync } from "node:fs"
+import { accessSync, constants, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isMain } from "../../../../../modules/kit/is-main.ts"
 import { BASH_RULES } from "../../../hooks/lib/bash-rules.ts"
 import { CONFIG_FILE, judgeOrca, judgeShell, loadMachinePolicy, loadRepoConfig, machinePolicyFile, orcaCall, repoConfigFile, repoIdentity, type ConfigFile } from "../distribution/multi-mac-policy.ts"
+import { isFile } from "../fs.ts"
 import { agentOf, realOrca } from "./orca-wrapper.ts"
 import { readListedWords } from "../private-words.ts"
 import { canonical, selectBundle } from "../install-record.ts"
@@ -62,8 +63,12 @@ const words = (...xs: string[]) => xs.map((text) => ({ text, dynamic: false }))
 
 function firstOrca(pathValue: string): string | null {
   for (const dir of pathValue.split(":")) {
+    const candidate = join(dir, "orca")
+    // 셸은 폴더와 실행 권한이 없는 파일을 넘어간다
+    if (!isFile(candidate)) continue
     try {
-      return realpathSync(join(dir, "orca"))
+      accessSync(candidate, constants.X_OK)
+      return realpathSync(candidate)
     } catch {
       // 다음 폴더
     }
@@ -72,13 +77,12 @@ function firstOrca(pathValue: string): string | null {
 }
 
 export function hooksRegistered(file = HOOKS_JSON, rules: readonly { file: string }[] = BASH_RULES): string | null {
-  let text: string
+  let data: { hooks?: Record<string, Array<{ matcher?: string; hooks?: Array<{ command?: string }> }>> }
   try {
-    text = readFileSync(file, "utf8")
+    data = JSON.parse(readFileSync(file, "utf8"))
   } catch (e) {
     return `hooks.json 을 읽지 못했다: ${(e as Error).message}`
   }
-  const data = JSON.parse(text) as { hooks?: Record<string, Array<{ matcher?: string; hooks?: Array<{ command?: string }> }>> }
   const has = (event: string, file: string, matcher?: string) =>
     (data.hooks?.[event] ?? []).some((g) => (matcher === undefined || g.matcher === matcher) && (g.hooks ?? []).some((h) => h.command?.includes(file)))
   // 0.630.0 까지의 hooks.json 은 규칙을 직접 등록했다. 그 뒤로는 진입점이 규칙 목록에서 골라 부른다
