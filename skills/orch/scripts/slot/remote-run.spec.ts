@@ -186,8 +186,8 @@ test("remote.deps 가 없거나 비었으면 원격 셸 본문은 기록한 본�
   // 본문을 일부러 바꿨을 때만 새로 만든다. 지금 값은 node_modules 없이 남은 의존성 캐시 폴더를 다시 채우게 바꾼 본문이다
   const before = [
     [{ lockHash: null }, "0a41b46462df0b9d2ddb34b17c6b153e9c6bd0730d93fa387cc21ca923348af4"],
-    [{ lockHash: "f00", node: "22" }, "631e0fdf5cb7f37e63db961b44de0c1b32c86c0e1b059a37f7c21cbb29930cb8"],
-    [{ lockHash: "f00", node: "22", jdk: "21", browsers: ["chromium"], gradleHash: "h1", dir: "sub" }, "1a9df2c5d51e96f1a3afff33063712aa27e38aa82ddfef7b0e5910df6a48daa5"],
+    [{ lockHash: "f00", node: "22" }, "cab2ed5a3d5e8944ce522730e8475f3941f103e5cbf155e5085606fd1ed84e56"],
+    [{ lockHash: "f00", node: "22", jdk: "21", browsers: ["chromium"], gradleHash: "h1", dir: "sub" }, "05293900677a4c1523141125a6c0d380bffe7178d78c9964e920aacabc986de0"],
   ] as const
   for (const [opts, sha] of before) {
     for (const deps of [undefined, []]) {

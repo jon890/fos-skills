@@ -159,7 +159,7 @@ export function remoteScript(argv: string[], nonce: string, opts: ScriptOptions)
       '  mkdir -p "$c" && node -e "fs.renameSync(process.argv[1], process.argv[2])" "$t/node_modules" "$c/node_modules" 2>/dev/null',
       '  rm -rf "$t"',
       "fi",
-      `[ -d "$c/node_modules" ] || exit ${SETUP_FAILED}`,
+      `[ -d "$c/node_modules" ] || ${fail("원격 의존성 캐시를 채우지 못했다")}`,
       `ln -s "$c/node_modules" node_modules || exit ${SETUP_FAILED}`,
     )
   }
