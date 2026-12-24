@@ -398,7 +398,11 @@ export function linksOf(lines: string[]): Link[] {
   lines.forEach((line, i) => {
     const def = REFERENCE_DEF.exec(line)
     if (def) links.push({ line: i + 1, text: null, target: def[2].replace(/^<|>$/g, "") })
-    for (const l of inlineLinks(line)) links.push({ line: i + 1, text: l.text, target: l.target })
+    // 이미지를 감싼 링크([![글](그림)](대상))와 글에 대괄호가 든 링크는 바깥 대상도 본다. inlineLinks 는 그 대상을 빠뜨린다
+    for (const [start, end] of [...bracketEnds(line)].sort((a, b) => a[0] - b[0])) {
+      const destination = line[end + 1] === "(" ? inlineDestination(line, end + 2) : undefined
+      if (destination?.target) links.push({ line: i + 1, text: line.slice(start + 1, end), target: destination.target })
+    }
   })
   return links
 }

@@ -207,6 +207,16 @@ describe("docs-audit 문서 구조 검사", () => {
     assert.deepEqual(run(root, "check", "--docs-audit"), baseline)
   })
 
+  test("이미지를 감싼 링크와 글에 대괄호가 든 링크의 깨진 대상을 찾는다", () => {
+    const root = repo({
+      "README.md": "# 문서\n\n[![가이드](badge.svg)](missing-a.md)\n\n[배열 a[0] 설명](missing-b.md) [![가이드](badge.svg)](guide.md)\n",
+      "badge.svg": "<svg/>",
+      "guide.md": "# 가이드\n",
+    })
+    const found = run(root, "check")
+    assert.deepEqual([found.code, found.out], [1, ["README.md:3: BROKEN_LINK missing-a.md", "README.md:5: BROKEN_LINK missing-b.md"]])
+  })
+
   test("Git 무시 경로와 제외 폴더의 문서는 발견과 링크 출처에서 모두 뺀다", () => {
     const root = repo({
       "README.md": "# 문서\n",
