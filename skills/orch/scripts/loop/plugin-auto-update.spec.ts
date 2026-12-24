@@ -4,7 +4,7 @@ import { pruneWithoutSessions } from "../../tests/helpers/plugin-prune.ts"
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { acquireUpdateLock, comparePluginVersion, configDirs, distinctConfigDirs, readUpdateReport, updatePlugins as update, UPDATE_MS } from "./plugin-auto-update.ts"
+import { acquireUpdateLock, comparePluginVersion, configDirs, distinctConfigDirs, readUpdateReport, updatePlugins as update, UPDATE_MS, willSelfUpdate } from "./plugin-auto-update.ts"
 
 const updatePlugins = (options: Parameters<typeof update>[0]) => update({ ...options, prune: pruneWithoutSessions })
 
@@ -339,4 +339,50 @@ test("마켓플레이스가 로컬 폴더면 실패 이유에 그 폴더와 vers
   const report = await updatePlugins({ home: f.home, profiles: f.profiles, stateDir: f.stateDir, repository: "https://github.com/jon890/fos-skills", exec, now: 1000 })
   assert.equal(report?.results[0].result, "failed")
   assert.equal(report?.results[0].reason, `설치 기록의 version 1.1.0 이 main 1.2.0 보다 낮다(${f.home}). 마켓플레이스가 로컬 폴더 ${checkout}(version 1.1.0)라 그 checkout 을 main 으로 받아야 한다`)
+})
+
+test("자동 갱신 예정은 갱신 대상 설치본이고 루프가 확인 중이며 그 설치본의 마지막 갱신이 실패하지 않았을 때다", (t) => {
+  const f = fixture(t)
+  const project = join(f.root, "project")
+  mkdirSync(project)
+  f.add(f.home, "user", "1.0.0")
+  f.add(f.profile, "project", "0.9.0", project)
+  const bundle = (dir: string, version: string) => join(dir, "plugins", "cache", "fos-skills", "fos-skills", version)
+  const options = { home: f.home, profiles: f.profiles, stateDir: f.stateDir, now: 10 * UPDATE_MS }
+  const save = (fields: Record<string, unknown>) => writeFileSync(join(f.stateDir, "plugin-auto-update.json"), JSON.stringify({ version: "1.1.0", checkedAt: options.now, results: [], ...fields }))
+
+  assert.equal(willSelfUpdate(bundle(f.home, "1.0.0"), false, options), false, "기록도 루프도 없으면 갱신되지 않는다")
+  assert.equal(willSelfUpdate(bundle(f.home, "1.0.0"), true, options), true, "갱신 기록 전이라도 루프가 있으면 갱신한다")
+  assert.equal(willSelfUpdate(join(f.root, "checkout"), true, options), false, "갱신 대상이 아닌 폴더는 갱신되지 않는다")
+
+  save({ checkedAt: options.now - 2 * UPDATE_MS })
+  assert.equal(willSelfUpdate(bundle(f.home, "1.0.0"), false, options), false, "확인이 끊긴 지 두 주기면 루프가 없는 것이다")
+  assert.equal(willSelfUpdate(bundle(f.home, "1.0.0"), true, options), true, "잠에서 깬 직후처럼 기록만 오래된 것은 루프가 갱신한다")
+
+  save({ results: [{ configDir: f.profile, scope: "project", projectPath: project, oldVersion: "0.9.0", result: "failed" }] })
+  assert.equal(willSelfUpdate(bundle(f.profile, "0.9.0"), true, options), false, "갱신이 실패한 설치본은 저절로 풀리지 않는다")
+  assert.equal(willSelfUpdate(bundle(f.home, "1.0.0"), false, options), true, "다른 설치본의 실패는 이 설치본에 영향이 없다")
+
+  save({ mainFailures: 1 })
+  assert.equal(willSelfUpdate(bundle(f.home, "1.0.0"), false, options), true, "main 버전 읽기 한 번 실패는 다음 확인에서 다시 시도한다")
+  save({ mainFailures: 2 })
+  assert.equal(willSelfUpdate(bundle(f.home, "1.0.0"), true, options), false, "잇따라 실패하면 갱신되지 않는다")
+})
+
+test("main 버전 읽기가 잇따라 실패한 횟수를 기록하고 읽으면 지운다", async (t) => {
+  const f = fixture(t)
+  f.add(f.home, "user", "1.2.0")
+  let offline = true
+  const exec = async (argv: string[]) => {
+    if (argv[0] === "git") return { code: offline ? 1 : 0, stdout: offline ? "" : `${SHA}\trefs/heads/main\n`, stderr: "", timedOut: false }
+    return { code: 0, stdout: '{"version":"1.2.0"}', stderr: "", timedOut: false }
+  }
+  const options = { home: f.home, profiles: f.profiles, stateDir: f.stateDir, repository: "https://github.com/jon890/fos-skills", exec }
+  await assert.rejects(updatePlugins({ ...options, now: UPDATE_MS }))
+  assert.equal(readUpdateReport(f.stateDir)?.mainFailures, 1)
+  await assert.rejects(updatePlugins({ ...options, now: 2 * UPDATE_MS }))
+  assert.equal(readUpdateReport(f.stateDir)?.mainFailures, 2)
+  offline = false
+  await updatePlugins({ ...options, now: 3 * UPDATE_MS })
+  assert.equal(readUpdateReport(f.stateDir)?.mainFailures, undefined)
 })
