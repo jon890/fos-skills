@@ -230,6 +230,15 @@ function shownNames(names: string[]): string {
   return names.slice(0, CONFIGS_SHOWN).join(", ") + (names.length > CONFIGS_SHOWN ? ` 외 ${names.length - CONFIGS_SHOWN}개` : "")
 }
 
+// git 이 core.quotePath=true 로 낸 이름을 바이트로 되돌린다. ASCII 가 아닌 바이트와 제어 문자가 든 이름은 따옴표 안에 `\355` 처럼 적힌다.
+// 문자열로 바로 읽으면 UTF-8 이 아닌 이름의 바이트가 바뀌어 그 파일을 찾지 못한다
+function pathBytes(shown: string): Buffer {
+  if (!shown.startsWith('"')) return Buffer.from(shown)
+  const escapes: Record<string, string> = { a: "\x07", b: "\b", t: "\t", n: "\n", v: "\v", f: "\f", r: "\r" }
+  const text = shown.slice(1, -1).replace(/\\([0-7]{3}|.)/g, (_, code: string) => (code.length === 3 ? String.fromCharCode(parseInt(code, 8)) : (escapes[code] ?? code)))
+  return Buffer.from(text, "latin1")
+}
+
 // 머리 주석의 「숨긴 파일」 가운데 내용이 색인과 다른 것의 경로. 확인하지 못하면 던진다. git status 가 깨끗한 워크트리에서만 맞다.
 // 색인의 사본에서 숨김 표시를 지우고 git 에게 비교를 맡긴다. 줄바꿈 변환, 실행 권한, 링크를 git status 와 같게 보려는 것이다.
 // 사용자의 색인은 바꾸지 않는다. 색인 파일이 없으면 추적하는 파일이 없어 숨긴 파일도 없다
@@ -242,21 +251,18 @@ function hiddenChanges(target: string): string[] {
   const index = read(["rev-parse", "--path-format=absolute", "--git-path", "index"]).stdout.replace(/\n$/, "")
   if (!existsSync(index)) return []
   // `<표시> <모드> <해시> <단계>\t<경로>`. 표시가 소문자면 assume-unchanged, S 나 s 면 skip-worktree 다
-  const hidden = read(["ls-files", "-v", "--stage", "-z"])
-    .stdout.split("\0")
+  const hidden = read(["-c", "core.quotePath=true", "ls-files", "-v", "--stage"])
+    .stdout.split("\n")
     .filter((row) => /^[a-zS] /.test(row))
-  // 출력을 문자열로 읽어 UTF-8 이 아닌 이름은 U+FFFD 로 바뀐다. 그 이름으로는 파일을 찾지 못해 없는 파일로 보인다
-  const unreadable = hidden.find((row) => row.includes("\uFFFD"))
-  if (unreadable) throw new Error(`이름이 UTF-8 이 아닌 숨긴 파일이 있다: ${unreadable.slice(unreadable.indexOf("\t") + 1)}`)
-  // sparse checkout 은 작업 폴더에 두지 않은 파일을 skip-worktree 로 표시한다
-  const present = hidden.filter((row) => !/^s /i.test(row) || lstatSync(join(target, row.slice(row.indexOf("\t") + 1)), { throwIfNoEntry: false }))
-  if (!present.length) return []
+    // sparse checkout 은 작업 폴더에 두지 않은 파일을 skip-worktree 로 표시한다
+    .filter((row) => !/^s /i.test(row) || lstatSync(Buffer.concat([Buffer.from(`${target}/`), pathBytes(row.slice(row.indexOf("\t") + 1))]), { throwIfNoEntry: false }))
+  if (!hidden.length) return []
   const dir = mkdtempSync(join(tmpdir(), "orch-hidden-"))
   try {
     const copy = join(dir, "index")
     copyFileSync(index, copy)
     // 같은 내용으로 다시 넣으면 표시가 지워진다
-    read(["update-index", "-z", "--index-info"], { index: copy, input: present.map((row) => `${row.slice(2)}\0`).join("") })
+    read(["update-index", "--index-info"], { index: copy, input: hidden.map((row) => `${row.slice(2)}\n`).join("") })
     // 다른 파일이 있으면 1 로 끝나고 `<경로>: needs update` 를 낸다
     const done = read(["update-index", "--really-refresh"], { index: copy }, [0, 1])
     const changed = [...done.stdout.matchAll(/^(.*): needs update$/gm)].map((m) => m[1])
@@ -414,7 +420,9 @@ function originKept(repo: string, origin: string, mergedHead: string, verifySpec
 // 이 저장소의 워크트리에서 멈춘 `git rebase --update-refs` 가 함께 옮길 브랜치인지. 지우면 그 rebase 를 이어 갈 수 없다.
 // `git branch -D` 는 이것을 보고 거절하지만 push 를 받는 쪽은 보지 않는다. 읽지 못하면 던진다
 function heldByRebase(repo: string, ref: string): boolean {
-  const common = join(repo, ".git")
+  const found = git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+  if (found.code !== 0) throw new Error(found.stderr.trim())
+  const common = found.stdout.trim()
   const trees = join(common, "worktrees")
   const states = [common, ...(existsSync(trees) ? readdirSync(trees).map((name) => join(trees, name)) : [])].map((dir) => join(dir, "rebase-merge", "update-refs"))
   return states.some((state) => existsSync(state) && readFileSync(state, "utf8").split("\n").includes(ref))
@@ -423,7 +431,7 @@ function heldByRebase(repo: string, ref: string): boolean {
 // 브랜치를 지우는 push 가 사용자의 설정과 훅에 따라 달라지지 않게 한다. `git branch -D` 는 아래를 보지 않는다.
 // 받는 쪽은 -c 를 물려받지 않아 실행 명령에 따로 준다. 다른 워크트리가 체크아웃한 브랜치는 어느 설정에서나 거절하게 한다
 const NO_HOOKS = "core.hooksPath=/dev/null"
-const PUSH_CONFIG = [NO_HOOKS, "push.gpgSign=false", "push.pushOption="]
+const PUSH_CONFIG = [NO_HOOKS, "push.gpgSign=false", "push.pushOption=", "push.recurseSubmodules=no"]
 const RECEIVE_CONFIG = [NO_HOOKS, "receive.denyDeletes=false", "receive.denyCurrentBranch=refuse", "receive.denyDeleteCurrent=refuse", "receive.autogc=false"]
 const RECEIVE_PACK = `git ${RECEIVE_CONFIG.map((pair) => `-c ${pair}`).join(" ")} receive-pack`
 
@@ -442,16 +450,17 @@ function deleteBranch(repo: string, branch: string, checked: string): void {
     return
   }
   const done = git(repo, [...PUSH_CONFIG.flatMap((pair) => ["-c", pair]), "push", `--receive-pack=${RECEIVE_PACK}`, `--force-with-lease=${ref}:${checked}`, repo, `:${ref}`])
-  if (done.code === 0) {
+  const tip = git(repo, ["rev-parse", "--verify", "-q", ref])
+  if (tip.code !== 0) {
+    if (done.code !== 0) return
     // `git branch -D` 처럼 추적 설정도 지운다. 없으면 실패하고 할 일이 없다
     git(repo, ["config", "--remove-section", `branch.${branch}`])
     out(`deleted branch ${branch}`)
     return
   }
-  const tip = git(repo, ["rev-parse", "--verify", "-q", ref])
-  if (tip.code !== 0) return
   const why = /\[(?:remote )?rejected\].*\((.*)\)/.exec(done.stderr)?.[1] ?? done.stderr.trim().split("\n")[0]
-  out(`브랜치 남김 ${branch}: ${tip.stdout.trim() === checked ? `git 이 거절했다(${why})` : "확인한 뒤 끝 커밋이 바뀌었다"}`)
+  const refused = done.code === 0 ? "git 이 지우지 않았다" : `git 이 거절했다(${why})`
+  out(`브랜치 남김 ${branch}: ${tip.stdout.trim() === checked ? refused : "확인한 뒤 끝 커밋이 바뀌었다"}`)
 }
 
 export const OPTIONS = {

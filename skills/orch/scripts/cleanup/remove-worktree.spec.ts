@@ -734,6 +734,14 @@ describe("git status 에서 숨긴 추적 파일", () => {
   // GIT_INDEX_FILE 로 받은 임시 색인에서 표시를 지운 파일
   let shown: Set<string>
   let failOn: string | null
+  // UTF-8 이 아닌 이름은 문자열로 적을 수 없어 이 이름을 `k` 와 바이트 0xff 로 본다
+  const NOT_UTF8 = "k\uFFFD"
+  const bytesOf = (file: string) => (file === NOT_UTF8 ? Buffer.from([0x6b, 0xff]) : Buffer.from(file))
+  // core.quotePath=true 일 때 git 이 이름을 적는 꼴
+  const quoted = (file: string) => {
+    const bytes = [...bytesOf(file)]
+    return bytes.every((byte) => byte < 0x80) ? file : `"${bytes.map((byte) => (byte < 0x80 ? String.fromCharCode(byte) : `\\${byte.toString(8)}`)).join("")}"`
+  }
 
   // 메모리 가짜는 색인 파일과 숨김 표시를 모른다. 실제 git(2.43)이 내는 답을 덧씌운다
   beforeEach(() => {
@@ -758,20 +766,17 @@ describe("git status 에서 숨긴 추적 파일", () => {
       // 실제 git 은 숨긴 파일이 달라졌거나 없어도 막지 않고 지운다
       if (args.includes("worktree") && args.includes("remove") && Object.keys(marks).length) return real([...args.slice(0, -1), "--force", args.at(-1)!], call)
       if (args.includes("ls-files") && args.includes("-v")) {
-        assert.ok(args.includes("--stage") && args.includes("-z"), args.join(" "))
-        return answer(
-          0,
-          Object.keys(committed)
-            .map((file) => `${marks[file] ?? "H"} 100644 ${"0".repeat(40)} 0\t${file}\0`)
-            .join(""),
-        )
+        // -z 로 받으면 문자열로 읽는 사이에 UTF-8 이 아닌 이름이 바뀌어 그 파일의 수정을 놓친다
+        assert.ok(args.includes("--stage") && args.includes("core.quotePath=true") && !args.includes("-z"), args.join(" "))
+        const rows = Object.keys(committed).map((file) => `${marks[file] ?? "H"} 100644 ${"0".repeat(40)} 0\t${quoted(file)}\n`)
+        return answer(0, rows.join(""))
       }
       if (args.includes("update-index")) {
         // 실제 색인을 바꾸면 사용자가 숨긴 표시가 사라진다. 사본만 고쳐야 한다
         const index = call.env?.GIT_INDEX_FILE
         assert.ok(index && index !== join(repo, ".git", "index") && readFileSync(index, "utf8") === "색인", `사본이 아닌 색인: ${index}`)
         if (args.includes("--index-info")) {
-          for (const row of (call.input ?? "").split("\0").filter(Boolean)) {
+          for (const row of (call.input ?? "").split("\n").filter(Boolean)) {
             assert.match(row, /^100644 0{40} 0\t/)
             shown.add(row.split("\t")[1])
           }
@@ -779,7 +784,7 @@ describe("git status 에서 숨긴 추적 파일", () => {
         }
         assert.ok(args.includes("--really-refresh"), args.join(" "))
         const differs = Object.keys(committed).filter((file) => {
-          if (marks[file] === "S" && !shown.has(file)) return false
+          if (marks[file] === "S" && !shown.has(quoted(file))) return false
           return !existsSync(join(wt, file)) || readFileSync(join(wt, file), "utf8") !== committed[file]
         })
         return answer(differs.length ? 1 : 0, differs.map((file) => `${file}: needs update\n`).join(""))
@@ -819,13 +824,22 @@ describe("git status 에서 숨긴 추적 파일", () => {
     assert.equal(existsSync(wt), false)
   })
 
-  test("숨긴 파일의 이름이 UTF-8 이 아니면 수정을 확인하지 못한 것으로 보고 거부한다", async () => {
-    // git 출력을 문자열로 읽으면 UTF-8 이 아닌 바이트가 U+FFFD 로 바뀌어 그 이름의 파일을 찾지 못한다
-    committed["k\uFFFD"] = "1\n"
-    marks["k\uFFFD"] = "S"
+  test("이름이 UTF-8 이 아닌 파일도 sparse checkout 으로 작업 폴더에 없으면 막지 않는다", async () => {
+    committed[NOT_UTF8] = "1\n"
+    marks[NOT_UTF8] = "S"
+    const r = await removeWorktree({})
+    assert.equal(r.code, 0, r.out)
+    assert.equal(existsSync(wt), false)
+  })
+
+  // UTF-8 이 아닌 이름의 파일은 메모리 가짜가 폴더를 훑지 못한다. git 이 이름을 적는 꼴이 같은 한글 이름으로 본다
+  test("이름에 ASCII 가 아닌 바이트가 있는 숨긴 파일도 고쳤으면 거부한다", async () => {
+    committed["한글 이름.txt"] = "1\n"
+    marks["한글 이름.txt"] = "S"
+    writeFileSync(join(wt, "한글 이름.txt"), "고친 내용\n")
     const r = await removeWorktree({})
     assert.equal(r.code, 1, r.out)
-    has(r.out, "커밋 안 된 변경이 있는지 확인하지 못했다(이름이 UTF-8 이 아닌 숨긴 파일이 있다: k\uFFFD)")
+    has(r.out, "커밋 안 된 변경(git status 에 안 보이게 숨긴 파일): 한글 이름.txt")
     assert.equal(existsSync(wt), true)
   })
 
@@ -998,6 +1012,34 @@ describe("브랜치를 지우는 push 와 사용자의 git 설정", () => {
     const r = await removeWorktree({}, ["--delete-branch"])
     assert.equal(r.code, 0, r.out)
     has(r.out, "브랜치 남김 feat: git 이 거절했다(branch is currently checked out)")
+  })
+
+  test("git 이 성공으로 끝났어도 브랜치가 남아 있으면 지웠다고 알리지 않는다", async (t) => {
+    // push.recurseSubmodules=only 면 실제 git 은 이 저장소의 브랜치를 건드리지 않고 0 으로 끝난다
+    const real = memoryGit.run.bind(memoryGit)
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => (args.includes(":refs/heads/feat") ? { code: 0, stdout: "", stderr: "", timedOut: false as const } : real(args, call)))
+    let pushed: string[] = []
+    rejectPush = (argv) => ((pushed = argv), "")
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "브랜치 남김 feat: git 이 지우지 않았다")
+    lacks(r.out, "deleted branch")
+    assert.ok(pushed.includes("push.recurseSubmodules=no"), pushed.join(" "))
+  })
+
+  test("git 폴더의 이름이 .git 이 아니어도 멈춘 rebase 가 함께 옮길 브랜치는 남긴다", async (t) => {
+    // <저장소>/.git 이 `gitdir: ./.bare` 한 줄짜리 파일인 배치다
+    const common = join(repo, ".bare")
+    const state = join(common, "worktrees", "other", "rebase-merge")
+    mkdirSync(state, { recursive: true })
+    writeFileSync(join(state, "update-refs"), `refs/heads/feat\n${"1".repeat(40)}\n${"0".repeat(40)}\n`)
+    const real = memoryGit.run.bind(memoryGit)
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) =>
+      args.includes("--git-common-dir") ? { code: 0, stdout: `${common}\n`, stderr: "", timedOut: false as const } : real(args, call),
+    )
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "브랜치 남김 feat: 진행 중인 rebase 가 함께 옮길 브랜치다")
   })
 
   for (const where of ["", "worktrees/other"]) {
