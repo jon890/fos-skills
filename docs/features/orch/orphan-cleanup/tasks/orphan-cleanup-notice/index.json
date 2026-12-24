@@ -1,0 +1,69 @@
+{
+  "name": "orphan-cleanup-notice",
+  "description": "주인 없는 워크트리와 브랜치를 판정해 알리고 지울 예정을 기록한다",
+  "pr_scope": "판정, 무시 파일 분류, 기록, 묶음 알림, orch cleanup keep 과 discard, orch doctor 목록을 만든다. 자동 삭제는 하지 않는다.",
+  "deferred": [
+    {
+      "what": "지울 예정 대상을 유예 뒤 자동 삭제하고 즉시 삭제 범위를 좁힌다(REQ1, REQ5, REQ6)",
+      "why": "판정이 틀리면 작업이 지워지므로 기록만 먼저 쌓아 확인한다(설계 DECISION6)",
+      "after": "이 PR 의 판정과 지울 예정 기록이 머지되고 3일 이상 확인한 뒤"
+    }
+  ],
+  "status": "pending",
+  "created_at": "2026-12-24",
+  "spec": "docs/features/orch/orphan-cleanup/spec.md",
+  "design": "docs/features/orch/orphan-cleanup/design.md",
+  "verification_plan": "verification-plan.md",
+  "requirements": [
+    "REQ2",
+    "REQ3",
+    "REQ4",
+    "REQ7"
+  ],
+  "total_phases": 5,
+  "current_phase": 1,
+  "phases": [
+    {
+      "number": 1,
+      "file": "phase-01.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ2"
+      ]
+    },
+    {
+      "number": 2,
+      "file": "phase-02.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ7"
+      ]
+    },
+    {
+      "number": 3,
+      "file": "phase-03.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ3"
+      ]
+    },
+    {
+      "number": 4,
+      "file": "phase-04.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ3",
+        "REQ4"
+      ]
+    },
+    {
+      "number": 5,
+      "file": "phase-05.md",
+      "execution_profile": "standard",
+      "requirements": [
+        "REQ4",
+        "REQ7"
+      ]
+    }
+  ]
+}
