@@ -170,7 +170,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { markFinishStarted, markMergedAt } from "../lib/queue/finish-marks.ts"
-import { ignoredPrs, recordUnmatched } from "../lib/board/board-unmatched.ts"
+import { followLinks, ignoredPrs, recordUnmatched } from "../lib/board/board-unmatched.ts"
 import { mergeStageHold } from "../core/merge-stage.ts"
 import { featureMergePlan, finalFeatureStageFinished, isFeatureItem } from "../core/feature-stages.ts"
 import { advanceProblem, changedFiles, featureAdvance, hasFeaturePr, mergedOnlyOp, rowChangeLines, settledOp, stageHoldLine, type FeatureAdvance } from "../lib/board/feature-advance.ts"
@@ -784,7 +784,8 @@ function givenItem(args: Args, repo: string, id: string): string {
   }
 }
 
-// 머리 주석의 「보드 항목」 에서 찾은 항목. 없거나 둘 이상이면 null 이고, 어느 쪽인지 알린다
+// 머리 주석의 「보드 항목」 에서 찾은 항목. 없거나 둘 이상이면 null 이고, 어느 쪽인지 알린다.
+// 그 PR 을 제외한 항목(orch board ignore)은 그 머지로 끝낼 것이 없어 뺀다
 function pickBoardItem(args: Args, repo: string, branch: string, worktree: string | null): { id: string; by: "pr" | "branch"; row?: string } | null {
   const found = findBoardItems(boardPath(repo, args.board), args.pr, branch, worktree, repo)
   if (found === null) {
@@ -792,12 +793,24 @@ function pickBoardItem(args: Args, repo: string, branch: string, worktree: strin
     if (line) log(line)
     return null
   }
-  if (found.ids.length > 1) {
-    log(`보드 항목이 둘 이상이라 건너뛴다: PR ${args.pr} -> ${found.ids.join(", ")}`)
+  const excluded = excludedItems(args, repo, found.ids)
+  if (excluded.length > 0) log(`보드 ${excluded.join(", ")} 에서 제외한 PR 이라 그 항목을 고치지 않는다: PR ${args.pr}`)
+  const ids = found.ids.filter((id) => !excluded.includes(id))
+  if (ids.length === 0) return null
+  if (ids.length > 1) {
+    log(`보드 항목이 둘 이상이라 건너뛴다: PR ${args.pr} -> ${ids.join(", ")}`)
     return null
   }
-  const row = found.rows?.[found.ids[0]]
-  return { id: found.ids[0], by: found.by, ...(row === undefined ? {} : { row }) }
+  const row = found.rows?.[ids[0]]
+  return { id: ids[0], by: found.by, ...(row === undefined ? {} : { row }) }
+}
+
+// ids 가운데 이 PR 을 제외한 항목
+function excludedItems(args: Args, repo: string, ids: string[]): string[] {
+  const links = followLinks(repo)
+  return readBoard(boardPath(repo, args.board))
+    .filter((item) => ids.includes(item.id) && ignoredPrs(repo, item, links).has(args.pr))
+    .map((item) => item.id)
 }
 
 // 동작 묶음을 보드 저장소에 한 번에 쓴다. auto 면 머지 반영으로 기록한다(되돌리기 표시 merge:<PR>).

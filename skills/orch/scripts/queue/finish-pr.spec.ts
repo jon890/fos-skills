@@ -3395,6 +3395,31 @@ test("항목에서 제외한 PR 이 pr 칸에 남아 있어도 마무리는 남�
   }
 })
 
+test("항목에서 제외한 PR 의 마무리는 그 항목을 고치지 않고, 같은 PR 이 걸린 다른 항목에는 반영한다", async (t) => {
+  for (const item of [closingItem("마무리, PR 줄 있음"), closingItem("마무리, stages 있음")]) {
+    const c = setup(t)
+    const file = join(c.tmp, "board.json")
+    const board = () => JSON.parse(readFileSync(file, "utf8")).items as Json[]
+    withRun(
+      ([, ...args], opts) => c.memory.run(args, opts),
+      () => updateFollowState(c.repo, (state) => setRecord(state, "a", "77", { state: "ignored", mergedAt: "", stages: [], notified: null })),
+    )
+    writeFileSync(file, JSON.stringify({ items: [item] }))
+    const alone = await c.finish(["--complete", "--board", file])
+    assert.equal(alone.code, 0, both(alone))
+    has(both(alone), "보드 a 에서 제외한 PR 이라 그 항목을 고치지 않는다: PR 77")
+    assert.deepEqual(board(), [item])
+    writeFileSync(file, JSON.stringify({ items: [item, { ...item, id: "b" }] }))
+    const shared = await c.finish(["--complete", "--board", file])
+    assert.equal(shared.code, 0, both(shared))
+    assert.deepEqual(
+      board().map((one) => one.status),
+      ["doing", "done"],
+      both(shared),
+    )
+  }
+})
+
 test("정리와 배포 확인의 fetch 가 ref 잠금 충돌이면 다시 받은 뒤에 이어 가고, 다른 실패는 다시 받지 않는다", async (t) => {
   const lost = `error: cannot lock ref 'refs/remotes/origin/main': is at ${"1".repeat(40)} but expected ${"2".repeat(40)}`
   for (const [stderr, tries] of [

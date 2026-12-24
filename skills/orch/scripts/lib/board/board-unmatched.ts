@@ -9,7 +9,6 @@
 //   연결 기록을 읽지 못하면 제외한 PR 이 없는 것으로 보고 기록을 남긴다.
 import { existsSync } from "node:fs"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { rowsOfPr } from "../../../../../modules/work-board/pr-rows.ts"
 import { LockTimeout } from "../../../../../modules/file-lock.ts"
 import { prNumbers, unmatchedMerge, unmatchedResolved as resolved } from "../../core/board.ts"
 import { parseEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
@@ -18,7 +17,7 @@ import { stepPrs } from "./board-ops.ts"
 import { savedText, withLongStateLock, withStateLock } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
 import type { FollowState } from "./board-follow.schema.ts"
-import { peekFollowState } from "./board-follow-state.ts"
+import { peekFollowState, updateFollowState } from "./board-follow-state.ts"
 import { parseBoardUnmatched, type BoardUnmatched, type UnmatchedEntry } from "./board-unmatched.schema.ts"
 import { notifyRun } from "../coordinator/run-notice.ts"
 import { unmatchedNext } from "../help/board.ts"
@@ -72,10 +71,16 @@ export function followLinks(repo: string): FollowState["prs"] {
   }
 }
 // 이 항목에서 제외한 PR(orch board ignore). 보드 맞추기와 머지 마무리가 반영할 PR 과 남은 PR 에서 뺀다. links 는 followLinks 의 값이다.
-// 되돌린 PR(auto-undone)은 그 칸의 규칙을 따르고, 제외한 뒤에 사람이 PR 줄에 건 PR 은 그 항목의 PR 이라 넣지 않는다
+// 되돌린 PR(auto-undone)은 그 칸의 규칙을 따르므로 넣지 않는다. PR 줄에 걸린 PR 도 넣는다. worker 줄이 자동으로 다시 맡아 걸린 것일 수 있다.
+// 제외는 사람이 PR 줄에 거는 명령(orch board pr-row)이 기록을 지워 푼다(releaseIgnored)
 export function ignoredPrs(repo: string, item: BoardItem, links = followLinks(repo)): Set<string> {
   const undone = prNumbers(item["auto-undone"])
-  return new Set(Object.keys(links[item.id] ?? {}).filter((pr) => isIgnored(links, item.id, pr) && !undone.has(pr) && rowsOfPr(item, "", Number(pr)).length === 0))
+  return new Set(Object.keys(links[item.id] ?? {}).filter((pr) => isIgnored(links, item.id, pr) && !undone.has(pr)))
+}
+// 제외를 푼다. 풀었으면 참이다. 기록을 지우므로 그 뒤로는 처음 보는 PR 과 같게 다룬다. 기록을 읽거나 쓰지 못하면 던진다
+export function releaseIgnored(repo: string, id: string, pr: string): boolean {
+  if (!isIgnored(peekFollowState(repo).prs, id, pr)) return false
+  return updateFollowState(repo, (state) => isIgnored(state.prs, id, pr) && delete state.prs[id][pr])
 }
 const isIgnored = (links: FollowState["prs"], id: string, pr: string): boolean => links[id]?.[pr]?.state === "ignored"
 

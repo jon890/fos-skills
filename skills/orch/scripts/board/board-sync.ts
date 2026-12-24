@@ -922,7 +922,7 @@ export function main(argv: string[]): number {
         const prs = [...prNumbers(item.pr)]
         const reflected = reflectedPrs(item)
         const related = new Set(references.map((step) => step.pr))
-        const candidate = (pr: string): boolean => !foreignPrs.has(pr) && !reflected.has(pr) && !related.has(pr)
+        const candidate = (pr: string): boolean => !foreignPrs.has(pr) && !reflected.has(pr) && !related.has(pr) && !ignored.has(pr)
         const pending = prs.filter(candidate)
         const followUps = pending.filter((pr) => stateFor(pr) === "MERGED")
         if (pending.length === 0 && baseBranch) {

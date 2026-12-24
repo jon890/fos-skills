@@ -9,6 +9,7 @@ import { main as markBoard } from "../../../../extensions/work-board/bin/board.t
 import { main as entry } from "../../bin/orch.ts"
 import { repo, file, save, item, config, inEntry } from "../../tests/helpers/board-edit-world.ts"
 import { boardWriteSeam } from "../lib/board/board-file.ts"
+import { peekFollowState } from "../lib/board/board-follow-state.ts"
 import { recordUnpicked, unmatchedRecords } from "../lib/board/board-unmatched.ts"
 import { nightDate } from "../lib/records/night-log.ts"
 import { linkedWorktree } from "../../tests/helpers/repo-git.ts"
@@ -381,6 +382,28 @@ test("orch board pr-row --move --merged 는 머지 반영을 놓친 PR 을 빈 �
   let left: unknown = null
   await inEntry(async () => ((left = unmatchedRecords(repo)), 0))
   assert.deepEqual(left, {})
+})
+
+test("제외한 PR 은 사람이 PR 줄에 걸면 제외가 풀리고, 다른 고침으로는 풀리지 않는다", async () => {
+  const row = (id: string, number: number, name: string, prs: unknown[] = []) => ({ id, number, name, requirements: [], after: [], status: "계획 전", prs })
+  const workers = [{ role: "impl", worktree: "w1", status: "working", dispatch: "d1", pr: 33 }]
+  save([item({ pr: "31, 32, 33", workers, "pr-rows": [row("r1", 1, "저장", [{ repo: "", number: 32 }]), row("r2", 2, "화면")] })])
+  const ignored = async (): Promise<string[]> => {
+    let prs: string[] = []
+    await inEntry(async () => ((prs = Object.keys(peekFollowState(repo).prs.x ?? {})), 0))
+    return prs
+  }
+  for (const pr of ["31", "32", "33"]) await ok(["ignore", "x", pr], `BOARD-IGNORE x PR #${pr}`)
+  await ok(["pr-row", "x", "1", "--progress", "구현 중"], "BOARD-PR-ROW x PR1 저장 #32 · 구현 중")
+  assert.deepEqual(await ignored(), ["31", "32", "33"])
+  await ok(["pr-row", "x", "2", "--move", "31"], "BOARD-PR-ROW x moved #31 PR2 화면 #31 · 계획 전. PR #31 의 제외를 풀었다")
+  assert.deepEqual(await ignored(), ["32", "33"])
+  // 이미 그 줄에 걸린 PR 을 같은 줄에 다시 걸어도 풀린다. 제외하지 않은 PR 이면 전처럼 거절한다
+  await ok(["pr-row", "x", "1", "--move", "32"], "BOARD-PR-ROW x moved #32 PR1 저장 #32 · 구현 중. PR #32 의 제외를 풀었다")
+  await refused(["pr-row", "x", "1", "--move", "32"], /이미 이 줄에만 걸려 있다/)
+  assert.deepEqual(await ignored(), ["33"])
+  assert.match((await orch(["pr-row", "x", "2", "--assign", "w1"])).out, /PR #33 의 제외를 풀었다/)
+  assert.deepEqual(await ignored(), [])
 })
 
 test("worker-dismiss 가 읽은 뒤 같은 워크트리에 새 worker 가 붙었으면 작업 중 줄을 끝남으로 바꾸지 않고 거절한다", async () => {

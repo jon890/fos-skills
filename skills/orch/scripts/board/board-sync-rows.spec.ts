@@ -582,7 +582,7 @@ test("줄이 모두 머지됐고 pr 칸에 근거 없는 PR 만 남은 항목은
   assert.deepEqual(unmatchedRecords(tmp), {})
 })
 
-test("제외한 PR 은 브랜치로 다시 잇지 않고 다른 PR 의 머지를 막지 않지만, 사람이 PR 줄에 건 PR 은 제외했어도 반영한다", async () => {
+test("제외한 PR 은 브랜치로 다시 붙이지 않고 다른 PR 의 머지를 막지 않으며, worker 줄이 다시 맡아 PR 줄에 걸려도 머지를 반영하지 않는다", async () => {
   states["5"] = "OPEN"
   states["6"] = "MERGED"
   exclude("5")
@@ -597,12 +597,28 @@ test("제외한 PR 은 브랜치로 다시 잇지 않고 다른 PR 의 머지를
 
   states["102"] = "MERGED"
   exclude("102")
-  const rows = await sync([lastRowItem({ pr: "102" })])
+  const again = { ...worker("impl", "w2", "d2", { branch: "feat/b", pr: 102, status: "done" }), "pr-row": "r2" }
+  const rows = await sync([lastRowItem({ pr: "102", workers: [again] })])
   assert.deepEqual(
     rowsOf(rows.board.a).map((row) => row.status),
-    ["머지됨", "머지됨"],
+    ["머지됨", "열림"],
     rows.result.stdout,
   )
+  assert.equal(rows.board.a["merged-pr"], "100")
+})
+
+test("머지 꼬리표가 모두 끝난 항목에도 제외한 PR 은 pr 칸이나 브랜치로 다시 붙지 않는다", async () => {
+  exclude("5")
+  const item = { id: "a", status: "doing", branch: "feat/a", "merged-pr": "6", details: [step("1. x (#6 merge)", true), step("2. 문서", false)] }
+  states["5"] = "MERGED"
+  const listed = await sync([{ ...item, pr: "5" }])
+  assert.equal(listed.code, 0, listed.result.stderr)
+  assert.equal(String(listed.board.a["merged-pr"]), "6")
+  await sync([item])
+  writeFileSync(join(tmp, "state.json"), JSON.stringify({ list: [{ number: 5, headRefName: "feat/a", state: "MERGED" }] }))
+  const found = await run(["--board", board, "--repo", tmp, "--open-prs", "[]"])
+  assert.equal(found.code, 0, found.stderr)
+  assert.equal(String(load().a["merged-pr"]), "6")
 })
 
 test("마지막 PR 줄의 PR 이 머지되면 항목이 done 이 된다", async () => {
