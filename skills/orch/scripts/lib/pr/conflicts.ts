@@ -182,6 +182,9 @@ const STALLED_START = /^STALLED-START \S+ \S+ .+/m
 // send-to-worker 의 5 가운데 Orca 가 보내기를 받아들였지만 영수증이 모자란 두 줄이다. 메시지 id 가 없거나(살아 있는 dispatch) 후속 Task 를 확인하지 못했다(끝난 dispatch).
 // 5 의 나머지(Orca 의 거절, 다른 dispatch 가 이어받음)와 종료 코드로는 가리지 못해 문구로 가린다
 const NO_RECEIPT = /^(?:send-to-worker: 새 메시지 id 를 받지 못해|note: 전송은 성공했지만 후속 Task 영수증을 확인하지 못했다)/m
+// send-to-worker 의 5 가운데 보내기 명령의 응답을 읽지 못한 것이다. Orca 명령 하나의 한도(60초, lib/proc.ts)를 넘기면 이유가 비어 이 꼴이 된다. 메시지는 이미 갔을 수 있다.
+// Orca 의 거절은 이유가 `runtime_unavailable: …` 처럼 밑줄이 든 오류 코드로 시작한다. `error: …` 같은 일반 글은 코드로 보지 않는다. 결과를 모른다는 코드(`…_unknown`)는 거절이 아니다
+const SEND_UNREAD = /^send-to-worker: orca orchestration send 실패:(?! (?![a-z0-9_]*_unknown\b)[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?:[: ]|$))/m
 
 export type Worker = { task: unknown; dispatch: string; terminal: unknown; worktree: string; spec: string | null }
 export type WorkerRow = Record<string, unknown>
@@ -395,11 +398,14 @@ export async function resolveConflict(args: {
   return { kind: "record", value: dispatch, action: live ? "notified" : "resumed", worker, reason: null }
 }
 
-// 보내기가 끝났지만 갔는지 모르는 까닭. 갔거나 가지 않은 것이 분명하면 null 이다. 다시 띄운 표시(LAUNCHED, STALLED-START)와 클라우드의 4 는 보지 않는다.
+// 보내기가 끝났지만 갔는지 모르는 까닭. 갔거나 가지 않은 것이 분명하면 null 이다. 다시 띄운 표시(LAUNCHED, STALLED-START)는 보지 않는다.
 // 이미 갔을 수 있어 부르는 쪽은 자동으로 다시 보내지 않는다. 상주 루프의 최신화(loop/steps/refresh.ts)도 쓴다
 export function lostReason(sent: { code: number; stdout: string }): string | null {
   if (sent.code === TIMED_OUT) return "시간 초과"
-  return sent.code === 5 && NO_RECEIPT.test(sent.stdout) ? "영수증 확인 실패, 종료 코드 5" : null
+  if (sent.code === 4) return "종료 코드 4"
+  if (sent.code !== 5) return null
+  if (NO_RECEIPT.test(sent.stdout)) return "영수증 확인 실패, 종료 코드 5"
+  return SEND_UNREAD.test(sent.stdout) ? "보내기 응답을 읽지 못함, 종료 코드 5" : null
 }
 
 // failed 는 보내지 못한 것, unknown 은 갔는지 모르는 것(lostReason)이다
@@ -419,7 +425,6 @@ export function sentVerdict(sent: { code: number; stdout: string }, live: boolea
   // 끝난 worker 의 화면은 저절로 풀리지 않고 상주 루프의 멈춤 확인도 보지 않는다. 살아 있는 worker 는 다음 실행이 다시 보낸다
   if (sent.code === 6 && !live) return { kind: "blocked", line: /^send-to-worker: (.+)$/m.exec(sent.stdout)?.[1] ?? "worker 의 화면이 막혀 보내지 않았다" }
   if (sent.code === 0) return { kind: "delivered", note: "" }
-  if (sent.code === 4) return { kind: "delivered", note: "(갔는지는 확인하지 못했다, 종료 코드 4)" }
   // 살아 있는 dispatch 의 1 은 메인 가드의 거절처럼 보내기 전에 멈춘 것이다. 끝난 dispatch 는 다시 띄우다 멈춘 자리를 출력으로 가린다
   if (!live && (sent.code === 1 || sent.code === TIMED_OUT)) {
     const stalled = STALLED_START.exec(sent.stdout)?.[0]
