@@ -89,3 +89,17 @@ test("받은 뒤 재설계로 PR 줄이 바뀌었으면 같은 인계가 다시 
     else assert.match(out, told)
   }
 })
+
+test("재설계로 자리가 바뀐 줄에 이미 걸린 PR 이 머지돼 다시 오면 그 줄을 머지로 적는다", async () => {
+  const { w, rows, resend } = await received()
+  const apply = (names: string[], design: string, links?: string) => {
+    const table = names.map((name, i) => ({ name, number: i + 1, requirements: ["REQ1"], predecessors: [] }))
+    const applied = writeBoard(w.b.board, [{ kind: "pr-rows-apply", id: "issue-7", prRows: JSON.stringify(table), design, ...(links ? { links } : {}) }])
+    assert.equal(applied.code, 0, applied.stderr)
+  }
+  apply(["앞", "뒤"], "e".repeat(40), JSON.stringify([{ number: 1, pr: 101, merged: false }]))
+  apply(["새로 나눈 일", "앞", "뒤"], "f".repeat(40))
+  assert.deepEqual(rows(), [[1], [2, "101 false"], [3]])
+  assert.doesNotMatch(await resend(), /적지 않았다/)
+  assert.deepEqual(rows(), [[1], [2, "101 true"], [3]])
+})

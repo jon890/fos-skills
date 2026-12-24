@@ -867,6 +867,8 @@ function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[],
     const label = receivedStageLabel(readFileSync(plan.target.file, "utf8"))
     if (label) addReceivedStage(env, record.item, label)
   }
+  // 적을 줄을 정하지 못한 PR 이다. 지시서가 여럿이어도 한 번만 알린다
+  const unplaced = new Set<number>()
   for (const plan of plans) {
     const { target, located, docs, table } = plan
     if (sha && table?.kind === "valid") {
@@ -876,11 +878,16 @@ function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[],
       const applied = before?.["pr-rows-design"]
       const keep = again && typeof applied === "string" && applied !== "" && !designNewer(env.repo, applied, sha)
       const now = keep && Array.isArray(before?.["pr-rows"]) ? (before["pr-rows"] as Array<{ number?: unknown; name?: unknown }>) : []
-      const sameRow = (link: HandoffPrLink) => table.rows.some((old) => old.number === link.number && now.some((row) => row.number === old.number && String(row.name).trim() === old.name.trim()))
-      const placed = keep ? links?.filter(sameRow) : links
-      // 이미 어느 줄에 걸린 PR 은 그 줄의 머지 반영이 맡는다
-      const left = keep ? (links ?? []).filter((link) => !sameRow(link) && rowsOfPr(before ?? {}, "", link.pr).length === 0) : []
-      if (left.length > 0) say(`HANDOFF-PR-ROWS ${record.item} 재설계로 줄이 바뀌어 PR ${left.map((link) => `#${link.pr}`).join(", ")} 을 적지 않았다. 맞는 줄에 직접 적는다`)
+      const placed = !keep
+        ? links
+        : links?.flatMap((link) => {
+            // 이미 걸린 PR 은 번호를 볼 필요 없이 그 줄에 적는다
+            const held = rowsOfPr(before!, "", link.pr).flatMap((row) => row.number ?? [])
+            if (held.length > 0) return held.map((number) => ({ ...link, number }))
+            if (table.rows.some((old) => old.number === link.number && now.some((row) => row.number === old.number && String(row.name).trim() === old.name.trim()))) return [link]
+            unplaced.add(link.pr)
+            return []
+          })
       const wrote = boardCall(env, {
         kind: "pr-rows-apply",
         id: record.item,
@@ -917,6 +924,7 @@ function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[],
               : `표에 PR 줄 ${target.row} 이 없다`
     say(`HANDOFF-PR-ROWS ${record.item} ${why}. 지시서에서 PR 줄 ${target.row} 을 뺐다`)
   }
+  if (unplaced.size > 0) say(`HANDOFF-PR-ROWS ${record.item} 재설계로 줄이 바뀌어 PR ${[...unplaced].map((pr) => `#${pr}`).join(", ")} 을 적지 않았다. 맞는 줄에 직접 적는다`)
 }
 
 function receiveRequest(env: Env, m: HandoffMessage, messageId: string): Outcome {
