@@ -387,6 +387,9 @@ export function localAckLine(pr: string | number, allowed: LocalAllowance): stri
 
 const CARRIED = "독립 검증 이어 씀"
 
+// 겹친 변경이 아직 HEAD 에 없을 때 재검증 안내 앞에 붙이는 글. 합치지 않고 검증하면 공통 조상이 그대로라 같은 이유로 다시 막힌다
+export const MERGE_BASE_FIRST = "같은 커밋을 다시 검증해도 풀리지 않는다. 기준 브랜치를 합친 커밋으로 검증해야 풀리므로, 최신 기준 브랜치를 합친다"
+
 function carriedText(commit: CarriedCommit): string {
   const files = `${commit.files.slice(0, 3).join(", ")}${commit.files.length > 3 ? ` 외 ${commit.files.length - 3}개` : ""}`
   return `기준 브랜치 ${commit.base} 가 PR 이 고친 파일을 바꿨지만 PR 이 더하고 뺀 줄은 검증한 때와 같다(${files})`
@@ -497,13 +500,14 @@ export const CONDITIONS: readonly Condition[] = [
       const again = (why: string) => hold("verification-stale", `다시 독립 검증해야 한다. ${why}`, `\`${VERIFICATION_COMMANDS.request(target)}\``)
       if (typeof commit.value === "string") return again(commit.value)
       const why = carriedText(commit.value)
+      const first = commit.value.needsBase ? `. ${MERGE_BASE_FIRST}` : ""
       const { checks, labels } = ctx.facts
       if (labels && !labels.ok) return hold("verification-lookup", `독립 검증을 이어 쓸지 정할 라벨을 읽지 못했다: ${labels.error}`)
       const marked = (value(ctx, "labels") ?? []).filter((label) => ctx.policy.carryOver?.labels.includes(label.toLowerCase()))
-      if (marked.length > 0) return again(`${why}. 다시 검증하도록 정한 라벨이 있어 앞 통과를 이어 쓰지 못한다: ${marked.join(", ")}`)
+      if (marked.length > 0) return again(`${why}. 다시 검증하도록 정한 라벨이 있어 앞 통과를 이어 쓰지 못한다: ${marked.join(", ")}${first}`)
       if (!checks?.ok) return hold("verification-lookup", `독립 검증을 이어 쓸지 정할 체크를 읽지 못했다: ${checks?.error ?? "값이 없다"}`)
       const ci = carriedCi(ctx, checks.value)
-      if (ci !== null) return again(`${why}. 앞 통과를 이어 쓰려면 기준 브랜치를 합친 커밋의 CI 가 통과해야 하는데 ${ci}`)
+      if (ci !== null) return again(`${why}. 앞 통과를 이어 쓰려면 기준 브랜치를 합친 커밋의 CI 가 통과해야 하는데 ${ci}${first}`)
       if (!commit.value.needsBase) return { notes: [`${CARRIED}: ${why}`] }
       const update = `${why}. 기준 브랜치를 합친 커밋의 CI 가 통과하면 앞 독립 검증을 이어 쓴다`
       return ctx.ask.mergesBase || ctx.ask.auto ? { notes: [update] } : hold("verification-update", update, `\`orch queue merge ${target}\` 로 큐가 기준 브랜치를 합치고 CI 를 기다린다`)

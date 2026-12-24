@@ -19,6 +19,7 @@
 //   막던 파일의 내용이 H 와 R 에서 같다. 다르면 겹친 변경이 H 의 CI 에 들지 않아 기준 브랜치를 먼저 합쳐야 한다(needsBase)
 
 import type { VerificationCarryOver } from "../../core/config-keys.ts"
+import { MERGE_BASE_FIRST } from "../../core/merge-readiness.ts"
 import type { CarriedCommit, Fact } from "../../core/merge-readiness.ts"
 import { baseMergesOnly, planIndexFolder } from "../pr/feature-evidence.ts"
 import { git } from "../git.ts"
@@ -90,8 +91,7 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   const bases = lines(read(repo, "merge-base", "--all", verified, ref))
   if (bases.length !== 1) throw new GitFailed(`검증한 커밋과 ${base} 의 공통 조상이 ${bases.length}개다`)
   // 부르는 쪽이 이 글 뒤에 검증을 요청하는 명령을 붙인다. 합치지 않고 요청하면 풀리지 않아 순서를 여기서 알린다
-  const stale = (why: string, files: string[], refused = ""): string =>
-    `기준 브랜치 ${base} ${why}: ${listed(files)}. ${refused}같은 커밋을 다시 검증해도 풀리지 않는다. 기준 브랜치를 합친 커밋으로 검증해야 풀리므로, 최신 기준 브랜치를 합친다`
+  const stale = (why: string, files: string[], refused = ""): string => `기준 브랜치 ${base} ${why}: ${listed(files)}. ${refused}${MERGE_BASE_FIRST}`
   const mine = new Set(changed(repo, bases[0], verified))
   for (const commit of lines(read(repo, "rev-list", "--no-merges", head, "--not", verified, ref))) for (const file of changed(repo, `${commit}^`, commit)) mine.add(file)
   const overlap = changed(repo, bases[0], ref).filter((file) => mine.has(file) && !DOCUMENT.test(file))

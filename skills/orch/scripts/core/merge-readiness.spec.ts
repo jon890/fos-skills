@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { blocksMerge, blocksReady, botQuotaLogins, carriedNote, CONDITIONS, judgeReadiness, matchBoardItems, reviewQuotaHit, reviewQuotaReset } from "./merge-readiness.ts"
+import { blocksMerge, blocksReady, botQuotaLogins, carriedNote, CONDITIONS, judgeReadiness, matchBoardItems, MERGE_BASE_FIRST, reviewQuotaHit, reviewQuotaReset } from "./merge-readiness.ts"
 import { waitText } from "../../../../extensions/work-board/hooks/register.js"
 import { assign, cancel, choice, fail, pass as verified, request, stopped } from "../../tests/fixtures/verification-events.ts"
 import type { FactValues, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from "./merge-readiness.ts"
@@ -720,6 +720,18 @@ test("조건 4: 다시 검증하도록 정한 라벨이 있으면 대소문자�
   assert.equal(marked.code, "verification-stale")
   assert.match(marked.text, /다시 검증하도록 정한 라벨이 있어 앞 통과를 이어 쓰지 못한다: Security$/)
   assert.deepEqual(codes(carriedWith({ labels: { ok: true, value: ["docs"], head: HEAD } })), [])
+})
+
+test("라벨이나 CI 로 이어 쓰지 못할 때, 기준 브랜치를 아직 합치지 않았으면 합친 커밋으로 검증해야 풀린다고 알린다", () => {
+  const blocked: FactValues[] = [{ labels: { ok: true, value: ["security"], head: HEAD } }, { checks: { ok: true, value: [{ ...pass, conclusion: "SKIPPED" }], head: HEAD } }]
+  for (const over of blocked) {
+    for (const needsBase of [true, false]) {
+      const [held] = judgeReadiness(carriedWith(over, needsBase), CARRY, full).reasons
+      assert.equal(held.code, "verification-stale")
+      // 이미 합친 HEAD 는 그대로 검증하면 풀린다
+      assert.equal(held.text.endsWith(MERGE_BASE_FIRST), needsBase, held.text)
+    }
+  }
 })
 
 test("이어 쓸지 정할 라벨이나 체크를 읽지 못하면 통과로 보지 않고 검증 이유로 막는다", () => {
