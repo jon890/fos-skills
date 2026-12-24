@@ -164,6 +164,17 @@ export async function settledSec(stepContext: StepContext, state: StepState): Pr
   return latest && Number.isFinite(at) ? (Date.now() - at) / 1000 : -1
 }
 
+// 차례 PR 이 첫 체크를 기다려야 하면 그 대기를 한 번 미뤄 준비된 뒤 PR 을 앞지르게 한다(merge_queue.ts 머리 주석의 「앞지르기」).
+// PR 마다 한 번이다. 돌아온 뒤 다시 미루면 대기 한도(--check-timeout)를 매번 처음부터 다시 센다.
+// before-merge 를 이미 낸 HEAD 를 미루지 않는 까닭과 파일을 읽지 못했을 때는 아래 deferForJoins 와 같다
+function deferFirstWait(stepContext: StepContext, state: StepState): void {
+  const p = state.p
+  if (state.mode !== "defer" || state.firstDeferred.has(p.n) || p.beforeHead !== null || p.hookMergedHead === p.ph) return
+  state.firstDeferred.add(p.n)
+  const files = prFiles(stepContext, state)
+  if (files !== null) throw new Deferred(p.n, files, "first")
+}
+
 // 차례 PR 의 체크를 기다리는 동안 넘김(steps/join.ts)이 왔으면 대기를 미뤄 넘긴 PR 을 앞지르게 한다(merge_queue.ts 머리 주석의 「넘김」).
 // before-merge 를 이미 낸 HEAD 와 before-merge 의 합치기 요청으로 합친 HEAD 의 대기는 미루지 않는다. 다시 들어올 때 before-merge 가 한 번 더 나기 때문이다.
 // 바꾼 파일을 읽지 못하면 미루지 않는다
@@ -172,7 +183,7 @@ function deferForJoins(stepContext: StepContext, state: StepState): void {
   if (state.mode === "quick" || !joinable(state) || p.beforeHead !== null || p.hookMergedHead === p.ph) return
   if (pendingJoins(state).length === 0) return
   const files = prFiles(stepContext, state)
-  if (files !== null) throw new Deferred(p.n, files, true)
+  if (files !== null) throw new Deferred(p.n, files, "join")
 }
 
 // 실패 줄. 문구는 core/checks.ts 의 failedChecksText 가 정한다
@@ -231,6 +242,18 @@ function rerunCancelled(state: StepState, checks: Judged | null): boolean {
 // 기다리는 동안 몇 분째 무엇을 기다리는지 알리는 `CHECK-WAIT` 줄의 간격(초). 짧은 출력에도 남는다(runtime.ts 의 SHORT_RULES)
 export const WAIT_NOTE_SEC = 60
 
+// 남은 체크가 NEAR_DONE_CHECKS 개 이하면 머지 큐가 다시 보는 간격(초). CI 가 끝난 것을 늦게 알아채지 않게 한다.
+// 한도가 낮으면 다른 대기처럼 slowedPoll 이 늘린다
+export const NEAR_DONE_SEC = 20
+export const NEAR_DONE_CHECKS = 2
+
+// 남은 체크(진행 중과 아직 나타나지 않은 필수 체크)가 몇 개뿐인가.
+// 진행 중인 체크가 없으면 나타날 체크를 기다리는 것이라 보통 간격을 쓴다.
+// 머지 전 검사의 --wait 는 worker 마다 함께 돌아 조회가 크게 늘므로 보통 간격을 쓴다
+function nearDone(state: StepState, checks: { pending: number; missing: readonly string[] }): boolean {
+  return !state.o.wait && checks.pending > 0 && checks.pending + checks.missing.length <= NEAR_DONE_CHECKS
+}
+
 // 체크가 하나도 없을 때 머지 큐가 기다리지 않고 멈추는 이유. 머지 전 검사(--wait 없이)의 `PR 에 CI 체크가 하나도 없다` 와 같은 판정이다
 const NO_CHECKS = "PR 에 CI 체크가 하나도 없다."
 const NO_CHECKS_HINT = " CI 가 없는 저장소면 queue.allow_no_checks 를 켠다"
@@ -264,7 +287,8 @@ function waitNote(n: string, waited: number, pending: number, missing: readonly 
 // 머지 큐가 차례 PR 을 처음 볼 때만 켠다. 마지막 재판정(HEAD 가 바뀐 PR 을 다시 본다)과 머지 전 검사 --wait 는 막 push 한 HEAD 일 수 있어 CI 가 붙기를 기다린다.
 // 큐 설정의 update-branch 뒤는 필수 체크 이름이 있어야 하는 옵션(--require-up-to-date, --update-docs-on-overlap)에서만 생겨 이 판정에 들지 않는다.
 // before-merge 의 합치기 요청으로 합친 HEAD 는 필수 체크 이름이 없어도 생겨, 부르는 쪽(update.ts 의 bringUpToDate)이 끈다
-export async function waitChecks(stepContext: StepContext, state: StepState, opts: { noChecksStop?: boolean } = {}): Promise<void> {
+// firstWait: 차례 PR 의 첫 체크 대기다. 앞지르기를 허용한 큐면 이 대기를 한 번 미룬다(deferFirstWait)
+export async function waitChecks(stepContext: StepContext, state: StepState, opts: { noChecksStop?: boolean; firstWait?: boolean } = {}): Promise<void> {
   const n = state.p.n
   if (state.mode === "quick") {
     // 앞지르기는 기다리지 않는다. 지금 모두 통과했고 끝난 지 SETTLED_SEC 가 지났을 때만 이어 간다
@@ -284,8 +308,13 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
   // 진행 중인 체크가 없는데 첫 체크나 필수 체크가 나타나기를 기다린 초
   let idle = checkpoint?.idle ?? 0
   let attempt = 0
+  // 보통 간격으로 잔 횟수. 간격은 이것으로 늘린다. 짧은 간격으로 본 횟수는 세지 않는다
+  let slowPolls = 0
+  let near = false
   let notes = Math.floor(waited / WAIT_NOTE_SEC)
   for (;;) {
+    // 진행 중인 체크 결과는 60초 동안 캐시된다(lib/github/gh-port.ts 의 rollupTtl). 짧은 간격으로 볼 때는 캐시를 새로 채운 뒤 판정한다
+    if (near) await checkRows(stepContext, state, true)
     let judged = await queueChecks(stepContext, state, stepContext.waitLeft?.() === 0 || waited >= limit || (missingLimit > 0 && idle >= missingLimit))
     let f = judged?.failed.length
     if (f !== 0) {
@@ -328,14 +357,19 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
       )
     }
     if (stepContext.waitLeft?.() === 0) throw new CheckPending(progress)
+    if (opts.firstWait) deferFirstWait(stepContext, state)
     deferForJoins(stepContext, state)
     if (Math.floor(waited / WAIT_NOTE_SEC) > notes) {
       notes = Math.floor(waited / WAIT_NOTE_SEC)
       log(progress)
     }
-    const expectedLeft = pending !== 0 ? await expectedCiLeft(stepContext, state) : null
+    near = nearDone(state, checks)
+    const expectedLeft = pending !== 0 && !near ? await expectedCiLeft(stepContext, state) : null
+    const usual = queuePollSeconds(slowPolls, Number(state.o.pollMinSec), Number(state.o.pollMaxSec), expectedLeft)
+    if (!near) slowPolls += 1
+    attempt += 1
     const seconds = Math.min(
-      slowedPoll(stepContext, state.repoDir, queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec), expectedLeft)),
+      slowedPoll(stepContext, state.repoDir, near ? Math.min(NEAR_DONE_SEC, usual) : usual),
       Math.max(0, limit - waited),
       pending === 0 && missingLimit > 0 ? Math.max(0, missingLimit - idle) : Infinity,
       stepContext.waitLeft?.() ?? Infinity,

@@ -6,7 +6,7 @@ import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { notifyConflict, tellHeld } from "./finish.ts"
 import { joinable, pendingJoins, refuseJoin, settleJoin } from "./join.ts"
 import { processPr } from "./merge.ts"
-import type { Attempt, Mode, SelectionResult, StepContext, StepResult } from "./model.ts"
+import type { Attempt, DeferWhy, Mode, SelectionResult, StepContext, StepResult } from "./model.ts"
 import { Conflict, Deferred, HeadChanged, NotReady, Stop, WorkerFix } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { noteRetryHold } from "./gate.ts"
@@ -73,7 +73,7 @@ export async function attempt(stepContext: StepContext, state: StepState, item: 
   }
 }
 
-// 그 차례 PR 의 update-branch 뒤 대기를 미뤄도 되는가(머리 주석의 「앞지르기」). 뒤에 앞지를 후보가 있어야 한다
+// 그 차례 PR 의 체크 대기를 미뤄도 되는가(머리 주석의 「앞지르기」). 뒤에 앞지를 후보가 있어야 한다
 export function canDefer(stepContext: StepContext, state: StepState, i: number, handled: Set<number>): boolean {
   const o = state.o
   if (!(o.upToDate && o.upToDateWhen === "overlap" && o.continueOnHold)) return false
@@ -84,18 +84,20 @@ export function inChain(stepContext: StepContext, state: StepState, n: string): 
   return state.o.chains.some((chain) => chain.includes(n))
 }
 
+const DEFER_NOTES: Record<DeferWhy, string> = {
+  updated: "이 update-branch 뒤 체크를 기다리는 동안 겹치지 않고 준비된 뒤 PR 을",
+  first: "이 첫 체크를 기다리는 동안 겹치지 않고 준비된 뒤 PR 을",
+  join: "의 체크를 기다리는 동안 넘겨받은 PR 가운데 겹치지 않고 준비된 것을",
+}
+
 // 미룬 차례 PR 뒤의 PR 가운데 기다리지 않고 머지할 수 있는 것을 머지한다(머리 주석의 「앞지르기」). 설정 오류면 그 결과를 낸다
 export async function overtake(stepContext: StepContext, state: StepState, i: number, deferred: Deferred, handled: Set<number>): Promise<StepResult<Attempt> | null> {
   const o = state.o
-  log(
-    deferred.join
-      ? `${deferred.n} 의 체크를 기다리는 동안 넘겨받은 PR 가운데 겹치지 않고 준비된 것을 먼저 머지한다`
-      : `${deferred.n} 이 update-branch 뒤 체크를 기다리는 동안 겹치지 않고 준비된 뒤 PR 을 먼저 머지한다`,
-  )
+  log(`${deferred.n} ${DEFER_NOTES[deferred.why]} 먼저 머지한다`)
   state.against = { n: deferred.n, files: deferred.files }
   try {
-    // 넘김이 깨운 미룸이면 큐의 뒤 PR 은 보지 않는다. 그 PR 들의 앞지르기는 update-branch 뒤에만 한다
-    if (!deferred.join)
+    // 넘김이 깨운 미룸이면 큐의 뒤 PR 은 보지 않는다. 그 PR 들의 앞지르기는 첫 체크 대기와 update-branch 뒤에만 한다
+    if (deferred.why !== "join")
       for (const [j, item] of o.items.entries()) {
         if (j <= i || handled.has(j)) continue
         const m = item.split(":")[0]
@@ -208,14 +210,16 @@ export async function selectQueue(stepContext: StepContext, state: StepState): P
     let result = await attempt(stepContext, state, item, mode)
     Object.assign(state, result.changes)
     // 돌아온 차례 PR 의 대기도 새 넘김이 오면 다시 미룬다. 미룰 때마다 넘김 하나 이상에 결과를 적으므로 끝난다.
-    // update-branch 뒤의 미룸에서 돌아오면 다시 미루지 않는다. 넘김이 깨운 미룸은 그 전의 방식을 그대로 쓴다
+    // update-branch 뒤의 미룸에서 돌아오면 다시 미루지 않는다. 첫 체크 대기의 미룸에서 돌아오면 앞지를 PR 이 남았을 때 update-branch 뒤에 한 번 더 미룬다.
+    // 넘김이 깨운 미룸은 그 전의 방식을 그대로 쓴다
     while (result.kind === "deferred") {
-      if (!result.deferred.join) mode = "normal"
+      const { why } = result.deferred
       const stopped = await overtake(stepContext, state, i, result.deferred, handled)
       if (stopped) {
         result = stopped
         break
       }
+      if (why === "updated" || (why === "first" && !canDefer(stepContext, state, i, handled))) mode = "normal"
       state.remaining = left(stepContext, state, i, handled)
       log(`${n} 차례로 돌아와 체크를 기다린다`)
       result = await attempt(stepContext, state, item, mode)

@@ -60,17 +60,20 @@ export class WorkerFix extends Stop {
   }
 }
 
-// 차례 PR 이 update-branch 뒤 체크를 기다려야 한다. 머리 주석의 「앞지르기」 대로 그 대기를 미룬다. Stop 이 아니다
-// join 이면 update-branch 뒤가 아니라 체크를 기다리는 동안 넘김(steps/join.ts)이 와서 미뤘다. 그때는 넘긴 PR 만 앞지른다
+// 차례 PR 의 체크 대기를 미룬 까닭. updated 는 update-branch 뒤의 대기, first 는 차례를 처음 볼 때의 대기,
+// join 은 체크를 기다리는 동안 넘김(steps/join.ts)이 온 것이다. join 이면 넘긴 PR 만 앞지른다
+export type DeferWhy = "updated" | "first" | "join"
+
+// 차례 PR 이 체크를 기다려야 한다. 머리 주석의 「앞지르기」 대로 그 대기를 미룬다. Stop 이 아니다
 export class Deferred extends Error {
   n: string
   files: string[]
-  join: boolean
-  constructor(n: string, files: string[], join = false) {
+  why: DeferWhy
+  constructor(n: string, files: string[], why: DeferWhy = "updated") {
     super(`${n} 앞지르기`)
     this.n = n
     this.files = files
-    this.join = join
+    this.why = why
   }
 }
 
@@ -208,8 +211,10 @@ export class StepState {
   waiting: { pr: number; reason: string }[] = []
   // 한도를 끝까지 기다려도 풀리지 않아 PR 을 뺐다. 다음 PR 도 같은 한도에 걸리면 기다리지 않고 뺀다. 판정 하나가 한도 없이 끝나면 푼다
   limitGaveUp = false
-  // processPr 의 방식. defer 는 update-branch 뒤 대기를 미루고, quick 은 기다리지 않고 바로 머지할 수 있을 때만 머지한다
+  // processPr 의 방식. defer 는 첫 체크 대기와 update-branch 뒤 대기를 미루고, quick 은 기다리지 않고 바로 머지할 수 있을 때만 머지한다
   mode: Mode = "normal"
+  // 첫 체크 대기를 이미 한 번 미룬 차례 PR. 돌아온 뒤에는 그 대기를 다시 미루지 않는다(steps/checks.ts 의 deferFirstWait)
+  firstDeferred = new Set<string>()
   // 독립 검증이나 로컬 변경 때문에 뺀 PR 번호와 그 이유 이름. 이 PR 뒤에서 건너뛴 묶음의 PR 도 보류 기록에 적는다(steps/select.ts)
   retryHeld = new Map<string, string>()
   // 앞지르기 중이면 미룬 차례 PR 이 바꾼 파일. quick 의 PR 이 이것과 겹치면 앞지르지 않는다
