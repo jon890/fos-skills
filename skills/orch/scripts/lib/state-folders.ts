@@ -55,6 +55,7 @@ export const STATE_FOLDERS = {
     "review-outage.json",
     "refresh.json",
     "hook-update-limit.json",
+    "unread-holds.json",
     "verifications",
     "verification-holds.json",
     "migration-reservations.json",

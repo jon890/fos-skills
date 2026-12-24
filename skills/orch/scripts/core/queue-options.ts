@@ -28,6 +28,7 @@ export const QUEUE_VALUE_OPTIONS: readonly string[] = [
   "--copy-dir",
   "--sweep-arg",
   "--last-of-task",
+  "--read-head",
   "--chain",
   "--poll-min-sec",
   "--poll-max-sec",

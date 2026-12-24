@@ -19,9 +19,11 @@ import { Handover, introduceQueue } from "./handover.ts"
 import type { JoinEntry } from "./queue-join.schema.ts"
 import { LimitWaits } from "./limit.ts"
 import { orderQueueMigrations } from "./migrations.ts"
+import { clearUnreadHolds } from "../../lib/queue/unread-hold.ts"
 import type { QueueEvent, StepContext, StepResult } from "./model.ts"
 import { COPY_NAME, DOCS_ONLY_NOTE, QUEUE_EVENTS, Stop, Usage } from "./model.ts"
 import type { StepState } from "./model.ts"
+import { lookupHeads, noteQueuedHeads } from "./read-head.ts"
 import { git, isDigits, isDir, log } from "./runtime.ts"
 
 export async function setup(stepContext: StepContext, state: StepState): Promise<StepResult<{ kind: "ready" } | { kind: "joined"; entry: JoinEntry } | { kind: "error"; error: Usage | ConfigError }>> {
@@ -31,14 +33,29 @@ export async function setup(stepContext: StepContext, state: StepState): Promise
   }
   try {
     setupImpl(stepContext, state)
+    const unread = noteQueuedHeads(state)
+    if (unread) await lookupHeads(stepContext, state, unread)
     const joined = await lockQueue(stepContext, state)
     if (joined) return { kind: "joined", entry: joined, changes: changes() }
+    forgetUnread(state)
     await orderMigrations(stepContext, state)
     return { kind: "ready", changes: changes() }
   } catch (error) {
     unlockQueue(state)
     if (!(error instanceof Usage || error instanceof ConfigError)) throw error
     return { kind: "error", error, changes: changes() }
+  }
+}
+
+// 이 큐를 건 쪽이 새 커밋을 확인했으므로 앞 보류를 지운다(lib/queue/unread-hold.ts). 잠금을 얻은 뒤라 쓰는 쪽은 이 큐 하나다
+function forgetUnread(state: StepState): void {
+  try {
+    clearUnreadHolds(
+      state.repoDir,
+      state.o.items.map((item) => Number(item.split(":")[0])),
+    )
+  } catch (e) {
+    log(`읽지 않은 커밋의 보류 기록을 지우지 못했다: ${(e as Error)?.message ?? String(e)}`)
   }
 }
 

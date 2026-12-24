@@ -167,6 +167,16 @@ test("다른 큐가 맡았거나 루프가 다시 판정하는 자동 머지는 
     assert.match(next, /직접 다시 걸지 않는다/, end)
     assert.doesNotMatch(next, /orch queue merge/, end)
   }
+  // 넘긴 PR 이 새 커밋 때문에 보류됐으면 루프는 그 HEAD 의 리뷰 없이 다시 걸지 않는다
+  for (const end of [
+    "JOIN-HELD 7 7 검사 중 HEAD 가 바뀌었다 checked=aaaaaaaa now=bbbbbbbb. 더해진 커밋 1개: bbbbbbb fix. 새 커밋을 읽고 `orch queue merge 7` 로 다시 건다",
+    "JOIN-DECLINED 7 HEAD(bbbbbbbb) 가 넘길 때 판정한 HEAD(aaaaaaaa) 와 다르다. 읽지 않은 커밋이 있다",
+  ]) {
+    const next = noticeNext("AUTO-MERGE-END", `#7 ${end} log=/tmp/queue.log`) ?? ""
+    assert.match(next, /새 커밋을 읽고 `orch queue merge 7` 로 다시 건다/, end)
+    assert.doesNotMatch(next, /직접 다시 걸지 않는다/, end)
+  }
+  assert.match(noticeNext("BOT-PR-HELD", "#7 큐가 읽지 않은 커밋으로 보류했다. 이유") ?? "", /새 커밋을 읽고 `orch queue merge 7`/)
   assert.match(noticeNext("AUTO-MERGE-END", "#7 QUEUE-HELD 7 log=/tmp/queue.log") ?? "", /orch queue merge/)
 })
 

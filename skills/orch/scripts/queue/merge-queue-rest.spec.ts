@@ -257,6 +257,8 @@ class World extends MemoryGitHub {
       const ref = args.at(-1)!
       return out(`${ref.endsWith("origin/main") ? main() : (byRef(ref)?.head ?? "")}\n`)
     }
+    const pulls = args.filter((ref) => ref.startsWith("refs/pull/"))
+    if (args[0] === "ls-remote" && pulls.length > 0) return out(pulls.map((ref) => `${this.rows.get(ref.split("/")[2])?.head}\t${ref}\n`).join(""))
     if (args[0] === "ls-remote") return out(`${main()}\trefs/heads/main\n`)
     if (args[0] === "merge-base") return out(`${byRef(args[2])?.head ?? "none"}\n`)
     if (args[0] === "diff" && args.includes("--name-only")) {
