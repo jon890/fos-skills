@@ -1322,7 +1322,7 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
     lines.push(
       `ORPHAN-KEPT ${entry.path ?? key} ${entry.first_seen}`,
       `  고칠 명령: ${orchWord()} cleanup discard ${shQuote(name)} --repo ${shQuote(repo)}`,
-      `  안내: ${waited ? entry.reasons.join(", ") : "지워도 되는 상태라 지울 예정이다"}. 위 명령은 사라질 것만 보인다${entry.path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(entry.path)} --reason <이유>` : ""}`,
+      `  안내: ${entry.verdict === "delete" ? "지워도 되는 상태라 지울 예정이다" : entry.reasons.join(", ")}. 위 명령은 사라질 것만 보인다${entry.path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(entry.path)} --reason <이유>` : ""}`,
     )
   }
   return lines

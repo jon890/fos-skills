@@ -128,7 +128,7 @@ describe("주인 없는 대상의 수집", () => {
     fx.allWorkers = [row(path, "ctx_lost")]
     const target = await of("lost")
     assert.equal(target.verdict.kind, "delete", target.verdict.reasons.join(" / "))
-    assert.equal(target.lost, "ctx_lost")
+    assert.deepEqual(target.lost, ["ctx_lost"])
   })
 
   test("남김 표시한 워크트리는 알리지 않는다", async () => {
@@ -267,6 +267,19 @@ describe("주인 없는 대상의 수집", () => {
     writeFileSync(head, "refs/heads/rebasing\n")
     assert.equal(await kind("rebasing"), "keep", await reasons("rebasing"))
     assert.match(await reasons("rebasing"), /rebase 중/)
+  })
+
+  test("upstream 이 기준 브랜치여도 기준에서 올린 열린 PR 은 그 브랜치의 주인이 아니다", async () => {
+    const path = merged("from-main")
+    git("-C", path, "config", "branch.from-main.merge", "refs/heads/main")
+    fx.prs.main = ["OPEN", git("-C", fx.repo, "rev-parse", "main"), false, "release/next"]
+    assert.notEqual(await kind("from-main"), "owned", await reasons("from-main"))
+  })
+
+  test("끊긴 dispatch 가 여럿이면 모두 기억한다", async () => {
+    const path = merged("two-lost")
+    fx.allWorkers = [row(path, "ctx_one"), row(path, "ctx_two", { runId: "run_b" })]
+    assert.deepEqual((await of("two-lost")).lost.sort(), ["ctx_one", "ctx_two"])
   })
 
   test("기준과 release 브랜치, 열린 PR 의 base 는 대상이 아니다", async () => {

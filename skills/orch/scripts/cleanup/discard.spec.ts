@@ -1,12 +1,13 @@
 // orch cleanup discard. 사라질 것을 먼저 보이고, 미리 본 상태 그대로일 때만 지운다. 임시 저장소에서만 지운다.
 
 import assert from "node:assert/strict"
-import { readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { branches, callIn, exists, calls, fx, git, gone, has, hook, idleShell, inWorld, lacks, runSweep, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
+import { COMPARE_MAX_FILES } from "../lib/cleanup/disposable.ts"
 import { loadEntries } from "../lib/cleanup/orphan-record.ts"
 import { stateFile } from "../lib/state-layout.ts"
 import { dedicatedFolder } from "./steps/orphan-collect.ts"
@@ -122,6 +123,63 @@ describe("orch cleanup discard", () => {
     const done = await discard("branch-only", "--confirm", fingerprint(out))
     assert.equal(done.code, 0, done.out)
     assert.ok(!branches().has("branch-only"))
+  })
+
+  // 미리 본 뒤 change 를 하면 그 지문으로는 지우지 않는다
+  async function refusedAfter(path: string, change: () => void): Promise<void> {
+    const { out } = await discard(path)
+    change()
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 1, done.out)
+    has(done.out, "내용이 바뀌었다")
+    exists(path, done.out)
+  }
+
+  // 커밋한 파일이 있는 워크트리
+  function tracked(name: string, file: string): string {
+    const path = worktree(name)
+    writeFileSync(join(path, file), "a")
+    git("-C", path, "add", "-A")
+    git("-C", path, "commit", "-q", "-m", file)
+    return path
+  }
+
+  test("이미 고친 추적 파일을 미리 본 뒤 또 고치면 지우지 않는다", async () => {
+    const path = tracked("edited", "doc.txt")
+    writeFileSync(join(path, "doc.txt"), "bb")
+    await refusedAfter(path, () => writeFileSync(join(path, "doc.txt"), "cccc"))
+  })
+
+  test("status 에 안 보이게 표시한 한글 이름 파일이 미리 본 뒤 바뀌면 지우지 않는다", async () => {
+    const path = tracked("hidden", "문서.txt")
+    world.marks.set(path, { "문서.txt": "h" })
+    await refusedAfter(path, () => writeFileSync(join(path, "문서.txt"), "바뀐 내용"))
+  })
+
+  test("비교 상한을 넘어 폴더째 남긴 무시 파일이 미리 본 뒤 바뀌면 지우지 않는다", async () => {
+    const path = worktree("big")
+    writeFileSync(join(fx.repo, ".git", "info", "exclude"), "data/\n")
+    mkdirSync(join(path, "data", "inner"), { recursive: true })
+    for (let i = 0; i <= COMPARE_MAX_FILES; i++) writeFileSync(join(path, "data", "inner", `${i}`), "a")
+    await refusedAfter(path, () => writeFileSync(join(path, "data", "inner", "7"), "bb"))
+  })
+
+  test("기록 파일이 깨졌으면 지우기 전에 거부한다", async () => {
+    const path = leftover("broken-record")
+    const { out } = await discard(path)
+    inWorld(() => stateFile(fx.repo, "orphans.json").write((file) => (mkdirSync(dirname(file), { recursive: true }), writeFileSync(file, "{"))))
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 1, done.out)
+    has(done.out, "기록을 읽지 못한다")
+    exists(path, done.out)
+  })
+
+  test("폴더가 지워진 워크트리의 브랜치는 스택 없이 거부한다", async () => {
+    const path = worktree("removed-folder")
+    rmSync(path, { recursive: true, force: true })
+    const { code, out } = await discard("removed-folder")
+    assert.equal(code, 1, out)
+    has(out, "거부: 워크트리 폴더가 없다")
   })
 
   // 2시간 전에 마지막 출력이 있은 빈 셸 터미널

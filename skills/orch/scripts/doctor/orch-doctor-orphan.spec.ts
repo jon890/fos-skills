@@ -72,6 +72,17 @@ describe("doctor 의 ORPHAN-KEPT", () => {
     has(lines(), "지울 예정")
   })
 
+  test("지울 예정이던 것을 확인하지 못하게 되면 지워도 된다고 하지 않고 그 이유를 낸다", async () => {
+    await leftover("unsure")
+    inWorld(() => {
+      const all = loadEntries(fx.repo)
+      for (const entry of Object.values(all)) Object.assign(entry, { verdict: "keep", reasons: ["터미널 목록 조회 실패"], would_delete_at: new Date().toISOString() })
+      saveEntries(fx.repo, all)
+    })
+    has(lines(), "터미널 목록 조회 실패")
+    lacks(lines(), "지워도 되는 상태")
+  })
+
   test("깨진 후속 검증 파일이 남으면 그 파일 경로를 알린다", () => {
     const broken = inWorld(() =>
       followupsFile(fx.repo).write((path) => {

@@ -4,7 +4,7 @@
 // 조회에 실패한 확인은 모름이다. 주인이나 표시가 확인되면 그 대상의 나머지 확인은 하지 않는다.
 
 import { createHash } from "node:crypto"
-import { lstatSync, readdirSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync } from "node:fs"
 import { basename, join } from "node:path"
 import { peekFollowups } from "../../lib/advance/followups.ts"
 import { classifyIgnored } from "../../lib/cleanup/disposable.ts"
@@ -18,12 +18,13 @@ import { launchWaits, type LaunchWait } from "../../lib/launch/launch-queue.ts"
 import { allLaunches, type Launch } from "../../lib/launch/launched.ts"
 import { relaunchHoldAt } from "../../lib/launch/relaunch-hold.ts"
 import { cwdAll } from "../../lib/process.ts"
+import { git as gitExact } from "../../lib/git.ts"
 import { run } from "../../lib/proc.ts"
 import { branchesOf } from "../../lib/spec/spec.ts"
 import { heldDispatches, isLive } from "../../lib/worker/worker-state.ts"
 import { startedOutsideOrca } from "./processes.ts"
 import { lookupOf, prCandidates, prList } from "./prs.ts"
-import { git, lines, readText, truthy, type Json, type Pr, type Terminal } from "./shared.ts"
+import { git, lines, readText, truthy, unquoteGit, type Json, type Pr, type Terminal } from "./shared.ts"
 import { externalLaunched, launchedOwn } from "./terminals.ts"
 
 // 이 시간 안에 출력이 있던 터미널은 사용 중이다
@@ -42,8 +43,8 @@ export type Target = {
   dirtyCount: number | null
   lastCommitAt: string | null
   keptIgnored: string[]
-  // 끊긴 dispatch. 이어 갈 때 쓴다
-  lost: string | null
+  // 끊긴 dispatch. 이어 가거나 반납할 때 쓴다
+  lost: string[]
   fingerprint: string
 }
 
@@ -74,7 +75,7 @@ function listWorktrees(repo: string): Listed[] | null {
     if (!last) continue
     if (line.startsWith("branch refs/heads/")) last.branch = line.slice("branch refs/heads/".length)
     else if (line.startsWith("HEAD ")) last.head = line.slice("HEAD ".length)
-    else if (line === "locked" || line.startsWith("locked ")) last.locked = line.slice("locked ".length)
+    else if (line === "locked" || line.startsWith("locked ")) last.locked = unquoteGit(line.slice("locked ".length))
   }
   return items
 }
@@ -123,13 +124,27 @@ function hasCompose(path: string): boolean {
   return names.some((name) => COMPOSE.test(name))
 }
 
-function stamp(path: string, rel: string): string {
-  try {
-    const stat = lstatSync(join(path, rel))
-    return `${rel}:${stat.size}:${stat.mtimeMs}`
-  } catch {
-    return `${rel}:없음`
-  }
+// 지문에 넣는 파일의 크기와 수정 시각. 폴더 항목은 안의 파일마다 넣는다. 읽지 못하면 던져 그 대상이 모름이 된다
+function stamp(path: string, rel: string): string[] {
+  const full = join(path, rel)
+  const stat = lstatSync(full, { throwIfNoEntry: false })
+  if (!stat) return [`${rel}:없음`]
+  if (!stat.isDirectory()) return [`${rel}:${stat.size}:${stat.mtimeMs}`]
+  const dir = rel.replace(/\/$/, "")
+  return [
+    `${dir}/`,
+    ...readdirSync(full)
+      .sort()
+      .flatMap((name) => stamp(path, `${dir}/${name}`)),
+  ]
+}
+
+// `ls-files -v -z` 에서 assume-unchanged(소문자)와 skip-worktree(S) 로 표시한 파일
+export function hiddenFiles(out: string): string[] {
+  return out
+    .split("\0")
+    .filter((line) => /^[a-zS] /.test(line))
+    .map((line) => line.slice(2))
 }
 
 // `status --porcelain -z` 의 경로. 이름 바꿈(R, C)은 옛 경로가 다음 항목이다
@@ -216,7 +231,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       dirtyCount: null,
       lastCommitAt: null,
       keptIgnored: [],
-      lost: null,
+      lost: [],
       fingerprint: "",
     }
     targets.push(target)
@@ -224,108 +239,121 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       target.verdict = judge(checks, { outside })
     }
 
-    checks.mark = candidate.locked === null ? PASS : block(candidate.locked ? `남김 표시 (${candidate.locked})` : "남김 표시")
+    // 한 대상을 읽다 난 오류가 다른 대상의 판정을 막지 않는다. 그 대상은 모름이다
+    try {
+      checks.mark = candidate.locked === null ? PASS : block(candidate.locked ? `남김 표시 (${candidate.locked})` : "남김 표시")
 
-    const here: Terminal[] = !path || !terminals.ok ? [] : terminals.value.filter((t) => typeof t.worktreePath === "string" && inside(realPath(t.worktreePath), path))
-    const records = launches()
-    const recorded = records.ok ? records.value.filter((l) => (path ? realPath(l.worktree) === path : l.branch === branch)) : []
-    const dispatches = new Set(recorded.map((l) => l.dispatch))
-    let mine: WorkerRow[] = []
-    if (!workers.ok) checks.liveWorker = unknown(workers.reason)
-    else if (!records.ok) checks.liveWorker = unknown(records.reason)
-    else {
-      const handles = new Set<unknown>(here.map((t) => t.handle))
-      const matched = attemptSync(() =>
-        workers.value.filter((row) => {
-          if (dispatches.has(String(row.dispatchId ?? ""))) return true
-          if ([...rowHandles(row)].some((handle) => handles.has(handle))) return true
-          const at = workerWorktree(row)
-          return path !== null && at !== null && inside(at, path)
-        }),
-      )
-      if (!matched.ok) checks.liveWorker = unknown(matched.reason)
+      const here: Terminal[] = !path || !terminals.ok ? [] : terminals.value.filter((t) => typeof t.worktreePath === "string" && inside(realPath(t.worktreePath), path))
+      const records = launches()
+      const recorded = records.ok ? records.value.filter((l) => (path ? realPath(l.worktree) === path : l.branch === branch)) : []
+      const dispatches = new Set(recorded.map((l) => l.dispatch))
+      let mine: WorkerRow[] = []
+      if (!workers.ok) checks.liveWorker = unknown(workers.reason)
+      else if (!records.ok) checks.liveWorker = unknown(records.reason)
       else {
-        mine = matched.value
-        const live = mine.filter(isLive)
-        checks.liveWorker = live.length ? block(`살아 있는 dispatch (${live.map((row) => String(row.dispatchId ?? "?")).join(", ")})`) : PASS
+        const handles = new Set<unknown>(here.map((t) => t.handle))
+        const matched = attemptSync(() =>
+          workers.value.filter((row) => {
+            if (dispatches.has(String(row.dispatchId ?? ""))) return true
+            if ([...rowHandles(row)].some((handle) => handles.has(handle))) return true
+            const at = workerWorktree(row)
+            return path !== null && at !== null && inside(at, path)
+          }),
+        )
+        if (!matched.ok) checks.liveWorker = unknown(matched.reason)
+        else {
+          mine = matched.value
+          const live = mine.filter(isLive)
+          checks.liveWorker = live.length ? block(`살아 있는 dispatch (${live.map((row) => String(row.dispatchId ?? "?")).join(", ")})`) : PASS
+        }
       }
-    }
 
-    const held = heldDispatches(mine)
-    const unsure = held.find((h) => h.kind === "unknown")
-    checks.disconnect = unsure ? block(`끊김을 확인하지 못한 dispatch ${unsure.dispatch} (${unsure.detail})`) : PASS
-    target.lost = held.find((h) => h.kind === "lost")?.dispatch ?? null
+      const held = heldDispatches(mine)
+      const unsure = held.find((h) => h.kind === "unknown")
+      checks.disconnect = unsure ? block(`끊김을 확인하지 못한 dispatch ${unsure.dispatch} (${unsure.detail})`) : PASS
+      target.lost = held.filter((h) => h.kind === "lost").map((h) => h.dispatch)
 
-    checks.launchWait = launchWaitCheck(repo, path, branch, waits, now)
-    checks.agentTerminal = !path ? PASS : !terminals.ok ? unknown(terminals.reason) : here.some((t) => truthy(t.agentIdentity)) ? block("에이전트 터미널이 있다") : PASS
+      checks.launchWait = launchWaitCheck(repo, path, branch, waits, now)
+      checks.agentTerminal = !path ? PASS : !terminals.ok ? unknown(terminals.reason) : here.some((t) => truthy(t.agentIdentity)) ? block("에이전트 터미널이 있다") : PASS
 
-    // 여기까지에서 주인이나 표시가 확인되면 더 읽지 않는다
-    if (Object.values(checks).some((check) => check?.state === "block")) {
-      settle()
-      continue
-    }
+      // 여기까지에서 주인이나 표시가 확인되면 더 읽지 않는다
+      if (Object.values(checks).some((check) => check?.state === "block")) {
+        settle()
+        continue
+      }
 
-    const prs = openPrCheck(repo, branch, tip, bases === null)
-    checks.openPr = prs.check
-    const waiting = followups()
-    if (!waiting.ok) checks.followup = unknown(waiting.reason)
-    else {
-      const numbers = new Set(prs.prs.map((pr) => Number(pr.number)))
-      const due = waiting.value.find((f) => numbers.has(f.pr) && !f.done_at)
-      checks.followup = due ? block(`PR #${due.pr} 의 후속 검증 대기`) : PASS
-    }
-    if (checks.openPr.state === "block" || checks.followup.state === "block") {
-      settle()
-      continue
-    }
-
-    checks.stash = stashCheck(stashes, branch)
-    checks.commits = commitsCheck(repo, base, branch, tip, prs.prs, prs.failed, fetched)
-    const ahead = git(repo, "rev-list", "--count", `origin/${base}..refs/heads/${branch}`)
-    target.ahead = ahead.code === 0 ? Number(ahead.out) : null
-    const at = git(repo, "log", "-1", "--format=%ct", tip)
-    target.lastCommitAt = at.code === 0 && Number(at.out) ? new Date(Number(at.out) * 1000).toISOString() : null
-
-    const marks: string[] = [tip]
-    if (!path) {
-      checks.terminals = checks.processes = checks.containers = checks.changes = checks.ignored = PASS
-      checks.nested = rebasing.has(branch) ? block("이 브랜치를 rebase 중인 워크트리가 있다") : PASS
-    } else {
-      // 커밋 안 된 변경
-      const status = git(path, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none")
-      const flagged = git(path, "ls-files", "-v")
-      const entries = status.code === 0 ? statusEntries(status.out) : []
-      const hidden = flagged.code === 0 ? lines(flagged.out).filter((line) => /^[a-zS] /.test(line)) : []
-      target.dirtyCount = status.code === 0 ? entries.length : null
-      checks.changes =
-        status.code !== 0 || flagged.code !== 0
-          ? unknown("커밋 안 된 변경을 확인하지 못했다")
-          : entries.length
-            ? block(`커밋 안 된 변경 ${entries.length}개`)
-            : hidden.length
-              ? block(`status 에 안 보이게 표시한 파일 ${hidden.length}개`)
-              : PASS
-
-      const settings = config()
-      const ignored = settings.ok ? classifyIgnored({ worktree: path, main: main.path, rebuildable: rebuildableOf(settings.value) }) : ({ ok: false, reason: settings.reason } as const)
-      target.keptIgnored = ignored.ok ? ignored.keep : []
-      checks.ignored = !ignored.ok ? unknown(ignored.reason) : ignored.keep.length ? block(`남길 무시 파일 ${ignored.keep.length}개`) : PASS
-      marks.push(status.out, ...entries.map((e) => stamp(path, e.path)), ...hidden.map((line) => stamp(path, line.slice(2))), ...target.keptIgnored.map((rel) => stamp(path, rel)))
-
-      // 사용 중
-      checks.nested = worktrees.some((tree) => tree.path !== path && inside(tree.path, path)) ? block("안에 다른 워크트리가 있다") : PASS
-      checks.terminals = await terminalCheck(repo, path, mine, here, terminals, holders, allWorkers, now)
-      checks.processes = processCheck(path, here, holders, processes)
-      if (!workers.ok || !settings.ok) checks.containers = unknown(!workers.ok ? workers.reason : (settings as { reason: string }).reason)
+      const prs = openPrCheck(repo, base, branch, tip, bases === null)
+      checks.openPr = prs.check
+      const waiting = followups()
+      if (!waiting.ok) checks.followup = unknown(waiting.reason)
       else {
-        const own = finishedReclaims(reclaimCandidates(repo, { worktree: path }), workers.value, () => true)
-        checks.containers = orphanContainers(path, hasCompose(path), own, docker, { sharedProjects: sharedProjects(settings.value) })
+        const numbers = new Set(prs.prs.map((pr) => Number(pr.number)))
+        const due = waiting.value.find((f) => numbers.has(f.pr) && !f.done_at)
+        checks.followup = due ? block(`PR #${due.pr} 의 후속 검증 대기`) : PASS
       }
+      if (checks.openPr.state === "block" || checks.followup.state === "block") {
+        settle()
+        continue
+      }
+
+      if (path && !existsSync(path)) {
+        checks.changes = unknown("워크트리 폴더가 없다")
+        settle()
+        continue
+      }
+
+      checks.stash = stashCheck(stashes, branch)
+      checks.commits = commitsCheck(repo, base, branch, tip, prs.prs, prs.failed, fetched)
+      const ahead = git(repo, "rev-list", "--count", `origin/${base}..refs/heads/${branch}`)
+      target.ahead = ahead.code === 0 ? Number(ahead.out) : null
+      const at = git(repo, "log", "-1", "--format=%ct", tip)
+      target.lastCommitAt = at.code === 0 && Number(at.out) ? new Date(Number(at.out) * 1000).toISOString() : null
+
+      const marks: string[] = [tip]
+      if (!path) {
+        checks.terminals = checks.processes = checks.containers = checks.changes = checks.ignored = PASS
+        checks.nested = rebasing.has(branch) ? block("이 브랜치를 rebase 중인 워크트리가 있다") : PASS
+      } else {
+        // 커밋 안 된 변경
+        // 첫 항목의 앞 공백이 잘리면 경로가 어긋나므로 trim 하지 않는 git 으로 읽는다
+        const status = gitExact(path, ["--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none"])
+        const flagged = gitExact(path, ["ls-files", "-v", "-z"])
+        const entries = status.code === 0 ? statusEntries(status.stdout) : []
+        const hidden = flagged.code === 0 ? hiddenFiles(flagged.stdout) : []
+        target.dirtyCount = status.code === 0 ? entries.length : null
+        checks.changes =
+          status.code !== 0 || flagged.code !== 0
+            ? unknown("커밋 안 된 변경을 확인하지 못했다")
+            : entries.length
+              ? block(`커밋 안 된 변경 ${entries.length}개`)
+              : hidden.length
+                ? block(`status 에 안 보이게 표시한 파일 ${hidden.length}개`)
+                : PASS
+
+        const settings = config()
+        const ignored = settings.ok ? classifyIgnored({ worktree: path, main: main.path, rebuildable: rebuildableOf(settings.value) }) : ({ ok: false, reason: settings.reason } as const)
+        target.keptIgnored = ignored.ok ? ignored.keep : []
+        checks.ignored = !ignored.ok ? unknown(ignored.reason) : ignored.keep.length ? block(`남길 무시 파일 ${ignored.keep.length}개`) : PASS
+        marks.push(status.stdout, ...[...entries.map((e) => e.path), ...hidden, ...target.keptIgnored].flatMap((rel) => stamp(path, rel)))
+
+        // 사용 중
+        checks.nested = worktrees.some((tree) => tree.path !== path && inside(tree.path, path)) ? block("안에 다른 워크트리가 있다") : PASS
+        checks.terminals = await terminalCheck(repo, path, mine, here, terminals, holders, allWorkers, now)
+        checks.processes = processCheck(path, here, holders, processes)
+        if (!workers.ok || !settings.ok) checks.containers = unknown(!workers.ok ? workers.reason : (settings as { reason: string }).reason)
+        else {
+          const own = finishedReclaims(reclaimCandidates(repo, { worktree: path }), workers.value, () => true)
+          checks.containers = orphanContainers(path, hasCompose(path), own, docker, { sharedProjects: sharedProjects(settings.value) })
+        }
+      }
+      const mineStash = stashes()
+      if (mineStash.ok) marks.push(...mineStash.value.filter((title) => stashOf(title, branch)))
+      target.fingerprint = createHash("sha256").update(JSON.stringify(marks)).digest("hex").slice(0, 16)
+      settle()
+    } catch (e) {
+      checks.changes = unknown(`확인하지 못했다 (${(e as Error).message.split("\n")[0]})`)
+      settle()
     }
-    const mineStash = stashes()
-    if (mineStash.ok) marks.push(...mineStash.value.filter((title) => stashOf(title, branch)))
-    target.fingerprint = createHash("sha256").update(JSON.stringify(marks)).digest("hex").slice(0, 16)
-    settle()
   }
   return { ok: true, targets }
 }
@@ -360,11 +388,13 @@ function launchWaitCheck(repo: string, path: string | null, branch: string, wait
 }
 
 // 그 브랜치의 PR 을 찾는다. upstream, branch.<b>.merge, 로컬 이름은 커밋이 달라도 세고, 이름 변형은 끝 커밋이 조상 관계일 때만 센다
-function openPrCheck(repo: string, branch: string, tip: string, basesUnknown: boolean): { check: Check; prs: Pr[]; failed: boolean } {
+function openPrCheck(repo: string, base: string, branch: string, tip: string, basesUnknown: boolean): { check: Check; prs: Pr[]; failed: boolean } {
   const prs: Pr[] = []
   let failed = basesUnknown
   const ancestor = (a: string, b: string) => git(repo, "merge-base", "--is-ancestor", a, b).code === 0
   for (const [name, exact] of prCandidates(repo, branch)) {
+    // upstream 이 기준이나 release 브랜치인 작업 브랜치는 그 이름의 PR 이 자기 것이 아니다
+    if (name !== branch && (name === base || name.startsWith("release/"))) continue
     const listed = prList(repo, name)
     if (!listed.ok) {
       failed = true
@@ -403,7 +433,7 @@ function commitsCheck(repo: string, base: string, branch: string, tip: string, p
   // 머지 커밋의 내용은 cherry 가 보지 않는다
   const all = git(repo, "rev-list", "--count", range)
   const plain = git(repo, "rev-list", "--count", "--no-merges", range)
-  const cherry = git(repo, "cherry", `origin/${base}`, branch)
+  const cherry = git(repo, "cherry", `origin/${base}`, `refs/heads/${branch}`)
   if (all.code !== 0 || plain.code !== 0 || cherry.code !== 0) return unknown("base 에 없는 커밋을 확인하지 못했다")
   const plus = lines(cherry.out).filter((line) => line.startsWith("+")).length
   if (all.out === plain.out && !plus) return PASS

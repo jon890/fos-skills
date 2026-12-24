@@ -9,7 +9,7 @@ const MINUTE = 60_000
 const verdict = (kind: Verdict["kind"], unknown = false): Verdict => ({ kind, unknown, reasons: kind === "delete" ? [] : [kind] })
 
 function target(kind: Verdict["kind"] = "delete", over: Partial<Judged> = {}, unknown = false): Judged {
-  return { key: "/w/a", path: "/w/a", branch: "a", tip: "abc", ahead: 0, dirty: 0, lastCommitAt: null, kept: [], lost: null, fingerprint: "f1", verdict: verdict(kind, unknown), ...over }
+  return { key: "/w/a", path: "/w/a", branch: "a", tip: "abc", ahead: 0, dirty: 0, lastCommitAt: null, kept: [], lost: [], fingerprint: "f1", verdict: verdict(kind, unknown), ...over }
 }
 
 // 30분 간격으로 from 부터 to 까지 확인한다

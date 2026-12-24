@@ -17,7 +17,7 @@ export const GRACE_MS = 24 * 60 * 60 * 1000
 // 확인 간격이 이보다 길면 루프가 멈췄던 것으로 보고, 다시 돈 뒤 이 시간이 지나기 전에는 지울 예정으로 적지 않는다
 export const STALL_MS = 60 * 60 * 1000
 
-export type Info = { path: string | null; branch: string; tip: string; ahead: number | null; dirty: number | null; lastCommitAt: string | null; kept: string[]; lost: string | null }
+export type Info = { path: string | null; branch: string; tip: string; ahead: number | null; dirty: number | null; lastCommitAt: string | null; kept: string[]; lost: string[] }
 
 // 판정할 대상 하나. cleanup/steps/orphan-collect.ts 의 Target 에서 뽑는다
 export type Judged = Info & { key: string; verdict: Verdict; fingerprint: string }

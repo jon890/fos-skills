@@ -18,6 +18,7 @@ import { CHECKS, type CheckName } from "../lib/cleanup/orphan-judge.ts"
 import { appendHistory, loadEntries, saveEntries, withOrphanLock } from "../lib/cleanup/orphan-record.ts"
 import { allWorkers, LookupError, rowHandles, sessionBase } from "../lib/cleanup/ownership.ts"
 import { fire } from "../lib/coordinator/events.ts"
+import { github } from "../lib/github/port.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { realPath } from "../lib/fs.ts"
 import { defaultBase, git as gitIn, mainCheckout } from "../lib/git.ts"
@@ -27,8 +28,8 @@ import { NO_LIMIT_MS, run } from "../lib/proc.ts"
 import { cwdHolders } from "../lib/process.ts"
 import { shQuote } from "../lib/py.ts"
 import { LIVE_DISPATCH } from "../lib/worker/workers.ts"
-import { collectOrphans, statusEntries, type Target } from "./steps/orphan-collect.ts"
-import { forgetLookups, lookupOf } from "./steps/prs.ts"
+import { collectOrphans, hiddenFiles, statusEntries, type Target } from "./steps/orphan-collect.ts"
+import { forgetLookups, lookupOf, prCandidates } from "./steps/prs.ts"
 import { worktrees } from "./steps/shared.ts"
 import { releaseDispatches } from "./steps/terminals.ts"
 
@@ -40,8 +41,6 @@ const OPTIONS = {
   help: { type: "boolean", short: "h" },
 } as const
 
-// 미리 보기에서 한 종류에 이름을 적는 수
-const SHOWN = 50
 // 빈 셸을 닫은 뒤 그 셸이 끝나기를 기다리는 시간(초)
 const IDLE_GRACE = 10
 
@@ -94,25 +93,27 @@ async function inspect(repo: string, base: string, where: Where): Promise<Target
   const target = collected.targets[0]
   if (!target) throw new Refused("대상을 찾지 못했다")
   if (target.verdict.kind === "owned" || target.verdict.kind === "marked") throw new Refused(target.verdict.reasons.join(", "))
-  const stopped = (Object.keys(CHECKS) as CheckName[]).flatMap((name) => {
+  const names = Object.keys(CHECKS) as CheckName[]
+  const stopped = names.flatMap((name) => {
     const check = target.checks[name]
-    if (!check) return [`확인하지 않았다(${name})`]
-    if (check.state === "unknown") return [check.reason]
+    if (check?.state === "unknown") return [check.reason]
     // 남은 작업(work)은 사람이 버리겠다고 한 것이라 막지 않는다
-    return check.state === "block" && CHECKS[name] !== "work" ? [check.reason] : []
+    return check?.state === "block" && CHECKS[name] !== "work" ? [check.reason] : []
   })
+  const missing = names.filter((name) => !target.checks[name])
   if (stopped.length) throw new Refused([...new Set(stopped)].join(", "))
+  if (missing.length) throw new Refused(`확인하지 않은 것이 있다: ${missing.join(", ")}`)
   return target
 }
 
 function listed(title: string, items: string[]): void {
   if (!items.length) return
   out(`${title} ${items.length}개:`)
-  for (const item of items.slice(0, SHOWN)) out(`  ${item}`)
-  if (items.length > SHOWN) out(`  밖 ${items.length - SHOWN}개`)
+  // 이름을 보지 못한 것이 지워지지 않게 모두 낸다
+  for (const item of items) out(`  ${item}`)
 }
 
-function preview(repo: string, base: string, target: Target): void {
+function preview(repo: string, base: string, target: Target, given: string): void {
   out(`버릴 대상: ${target.path ? `${target.path} (브랜치 ${target.branch})` : `브랜치 ${target.branch}`}, 끝 커밋 ${target.tip.slice(0, 12)}`)
   listed("기준에 없는 커밋", rows(git(repo, "log", "--format=%h %s", `origin/${base}..refs/heads/${target.branch}`).stdout))
   if (target.path) {
@@ -121,16 +122,11 @@ function preview(repo: string, base: string, target: Target): void {
       "커밋 안 된 파일",
       statusEntries(status.stdout).map((entry) => entry.line),
     )
-    listed(
-      "status 에 안 보이게 표시한 파일",
-      rows(git(target.path, "ls-files", "-v").stdout)
-        .filter((line) => /^[a-zS] /.test(line))
-        .map((line) => line.slice(2)),
-    )
+    listed("status 에 안 보이게 표시한 파일", hiddenFiles(git(target.path, "ls-files", "-v", "-z").stdout))
     listed("함께 지워지는 남길 무시 파일", target.keptIgnored)
   }
   out("stash 는 지우지 않는다")
-  out(`버리려면: ${orchWord()} cleanup discard ${shQuote(target.path ?? target.branch)} --repo ${shQuote(repo)} --confirm ${target.fingerprint}`)
+  out(`버리려면: ${orchWord()} cleanup discard ${shQuote(target.path ?? target.branch)} --repo ${shQuote(repo)} --confirm ${target.fingerprint}${given}`)
 }
 
 function pause(): void {
@@ -173,7 +169,51 @@ function unchanged(target: Target, confirm: string): Target {
   return target
 }
 
+// 삭제 직전에는 캐시 없이 열린 PR 을 다시 본다. 읽지 못해도 남긴다
+function freshOpenPr(repo: string, base: string, branch: string): void {
+  for (const [name, exact] of prCandidates(repo, branch)) {
+    if (!exact || (name !== branch && (name === base || name.startsWith("release/")))) continue
+    const found = github().pulls.list({ state: "open", head: name, fields: "headRefName,state", limit: 5 }, { cwd: repo, cache: false, refresh: true, repoFromCwd: true })
+    if (!found.ok || !Array.isArray(found.value)) throw new Refused("열린 PR 을 다시 읽지 못했다")
+    if (found.value.some((pr) => (pr as { state?: unknown }).state === "OPEN")) throw new Refused(`열린 PR 이 있다: ${name}`)
+  }
+}
+
+// 지운 뒤에 기록을 쓰지 못하는 일이 없게 먼저 읽어 본다
+function readableRecord(repo: string): void {
+  try {
+    loadEntries(repo)
+  } catch (e) {
+    throw new Refused(`주인 없는 대상 기록을 읽지 못한다: ${(e as Error).message.split("\n")[0]}`)
+  }
+}
+
+function record(repo: string, target: Target, deleted: boolean): void {
+  try {
+    appendHistory(repo, [
+      {
+        at: new Date().toISOString(),
+        event: "discarded",
+        key: target.key,
+        branch: target.branch,
+        tip: target.tip,
+        reason: [...target.verdict.reasons, ...(deleted ? [] : ["브랜치 남김"])].join(", "),
+        path: target.path,
+        ignored: target.keptIgnored,
+      },
+    ])
+    const entries = loadEntries(repo)
+    delete entries[target.key]
+    if (deleted) delete entries[`branch:${target.branch}`]
+    saveEntries(repo, entries)
+  } catch (e) {
+    // 지우기는 끝났다. 남은 뒷일(이벤트, dispatch 반납)은 이어 간다
+    err(`cleanup discard: 기록을 쓰지 못했다 (끝 커밋 ${target.tip}): ${(e as Error).message}`)
+  }
+}
+
 async function remove(repo: string, base: string, where: Where, confirm: string): Promise<number> {
+  readableRecord(repo)
   const again = async () => unchanged(await inspect(repo, base, where), confirm)
   let target = await again()
   const path = target.path
@@ -183,31 +223,17 @@ async function remove(repo: string, base: string, where: Where, confirm: string)
     await again()
     await closeShells(path)
     target = await again()
+    freshOpenPr(repo, base, target.branch)
     // --force 한 번은 남김 표시(lock)한 워크트리를 지우지 않는다
     const removed = git(repo, "worktree", "remove", "--force", path)
     if (removed.code !== 0) throw new Refused(removed.stderr.trim().split("\n")[0])
     out(`removed ${path}`)
-  }
+  } else freshOpenPr(repo, base, target.branch)
   const tip = git(repo, "rev-parse", "--verify", "-q", `refs/heads/${target.branch}`).stdout.trim()
   const deleted = tip === target.tip && git(repo, "branch", "-D", target.branch).code === 0
   out(deleted ? `deleted branch ${target.branch} (${target.tip})` : `브랜치 남김 ${target.branch}: 끝 커밋이 바뀌었거나 git 이 거부했다`)
 
-  appendHistory(repo, [
-    {
-      at: new Date().toISOString(),
-      event: "discarded",
-      key: target.key,
-      branch: target.branch,
-      tip: target.tip,
-      reason: [...target.verdict.reasons, ...(deleted ? [] : ["브랜치 남김"])].join(", "),
-      path,
-      ignored: target.keptIgnored,
-    },
-  ])
-  const entries = loadEntries(repo)
-  delete entries[target.key]
-  if (deleted) delete entries[`branch:${target.branch}`]
-  saveEntries(repo, entries)
+  record(repo, target, deleted)
 
   if (path) {
     try {
@@ -216,17 +242,17 @@ async function remove(repo: string, base: string, where: Where, confirm: string)
       err(`cleanup discard: after-cleanup 을 내지 못했다: ${(e as Error).message}`)
     }
   }
-  if (target.lost) {
+  if (target.lost.length) {
     try {
       releaseDispatches(
-        (await allWorkers()).filter((row) => String(row.dispatchId) === target.lost),
+        (await allWorkers()).filter((row) => target.lost.includes(String(row.dispatchId))),
         true,
         out,
         "",
       )
     } catch (e) {
       if (!(e instanceof LookupError)) throw e
-      err(`cleanup discard: dispatch ${target.lost} 를 반납하지 못했다: ${e.message}`)
+      err(`cleanup discard: dispatch ${target.lost.join(", ")} 를 반납하지 못했다: ${e.message}`)
     }
   }
   return deleted ? 0 : 1
@@ -260,7 +286,9 @@ export async function main(argv: string[]): Promise<number> {
     if (session) throw new Refused(session)
     const base = values.base || (defaultBase(repo) ?? "main")
     if (values.confirm === undefined) {
-      preview(repo, base, await inspect(repo, base, where))
+      // 준 옵션을 안내하는 명령에도 그대로 붙인다
+      const given = [values.base ? ` --base ${shQuote(values.base)}` : "", values["not-main"] ? ` --not-main ${shQuote(values["not-main"])}` : ""].join("")
+      preview(repo, base, await inspect(repo, base, where), given)
       return 0
     }
     const done = await withOrphanLock(repo, () => remove(repo, base, where, values.confirm!))

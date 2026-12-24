@@ -19,8 +19,9 @@ export function orphanItem(repo: string, key: string, entry: Entry): string {
     `마지막 커밋 ${entry.lastCommitAt ?? "알 수 없음"}`,
     ...(kept.length ? [`남길 무시 파일 ${kept.slice(0, NAMES_SHOWN).join(", ")}${kept.length > NAMES_SHOWN ? ` 밖 ${kept.length - NAMES_SHOWN}개` : ""}`] : []),
   ]
-  const resume = entry.lost
-    ? `${orchWord()} worker resume --dispatch ${entry.lost}`
+  const lost = entry.lost?.[0]
+  const resume = lost
+    ? `${orchWord()} worker resume --dispatch ${lost}`
     : entry.path
       ? `${orchWord()} worker launch --worktree ${shQuote(entry.path)} <지시서>`
       : `git -C ${shQuote(repo)} worktree add <폴더> ${shQuote(branch)}`
