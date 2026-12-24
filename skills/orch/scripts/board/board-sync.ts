@@ -802,7 +802,9 @@ export function main(argv: string[]): number {
     const featureReporter = workerRows.find((row) => row.dispatch && row["feature-report"] === "pending" && (row.status === "done" || workerEnds[row.dispatch] === "done"))
     if (reviewDone) {
       const steps = itemSteps(item)
-      const waits = steps.filter((one) => !one.done && parseStepMark(one.text)?.mark === "wait")
+      // 대상 PR 이 머지됐으면 그 머지만 기다리던 단계도 끝낸다
+      const merged = review && stateFor(review[1]) === "MERGED" ? review[1] : null
+      const waits = steps.filter((one) => !one.done && parseStepMark(one.text)?.mark === "wait" && !(merged && mergeWaitStep(one, merged)))
       after.push(...steps.filter((one) => !one.done && !waits.includes(one)).map((one) => stepOp(id, one.number)))
       if (waits.length === 0) {
         after.push(closeOp(id))
