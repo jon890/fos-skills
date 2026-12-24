@@ -68,7 +68,8 @@ export function olderThan(version: string | null, than: string): boolean {
 export function processTable(): Process[] | null {
   let done
   try {
-    done = run([process.env.PS || "ps", "-Ao", "pid=,ppid=,lstart=,command="], { env: PS_ENV, timeoutMs: 10_000, maxBuffer: 64 * 1024 * 1024 })
+    // COLUMNS 를 내보낸 셸에서는 ps 가 그 너비로 명령줄을 자른다. 그러면 옛 버전으로 도는 프로세스를 놓치고 옮긴다
+    done = run([process.env.PS || "ps", "-Ao", "pid=,ppid=,lstart=,command="], { env: { ...PS_ENV, COLUMNS: undefined }, timeoutMs: 10_000, maxBuffer: 64 * 1024 * 1024 })
   } catch {
     return null
   }
