@@ -87,7 +87,7 @@
 //     루프에 합류해도 메인이 계속 빈다. 진입점은 run-current 가 비면 --run 을 finish.run(옛 Run 일 수 있다)으로 채운다.
 //
 // 스스로 다시 뜨기: 틱 출력 전에 설치본을 보고 처음 바뀌었을 때 LOOP-STALE 을 쓴다.
-//     그 뒤 STALE-BUNDLE 줄은 옮기지 않고, 이 저장소의 마무리·머지 큐를 최대 60분 기다린다. 설정 오류는 기다리지 않는다.
+//     그 뒤 빠른 틱과 느린 틱의 STALE-BUNDLE 줄은 옮기지 않고, 이 저장소의 마무리·머지 큐를 최대 60분 기다린다. 설정 오류는 기다리지 않는다.
 //     생존 타이머를 멈추고 새 루프를 넘겨받기 모드로 띄운 뒤 잠금을 넘긴다. 새 loop.json 확인 뒤 옛 루프가 끝난다.
 //     넘겨받는 루프는 Run 등록을 지우거나 다시 만들지 않는다. 실패하면 잠금을 되찾고 옛 루프가 계속 돈다.
 //     등록된 Run 마다 LOOP-UPDATED 는 DIGEST 로 모으고 LOOP-UPDATE-FAIL 은 바로 한 번 보낸다. 전송 실패는 로그에만 남긴다.
@@ -1012,7 +1012,7 @@ function resultLine(out: string[]): TickResult | null {
 }
 
 // 틱 자식의 출력에서 결과 줄을 꺼내고 나머지를 로그로 옮긴다
-function tickResult(done: RunResult, staleLogged = false): { result: TickResult | null; reason: string | null } {
+function tickResult(done: RunResult, staleLogged: boolean): { result: TickResult | null; reason: string | null } {
   const out = lines(done.stdout)
   const result = resultLine(out)
   if (result) out.pop()
@@ -1023,6 +1023,12 @@ function tickResult(done: RunResult, staleLogged = false): { result: TickResult 
   if (done.code !== 0) return { result, reason: `종료 코드 ${done.code}${detail}` }
   if (!result) return { result: null, reason: `결과 줄 없음${detail}` }
   return { result, reason: null }
+}
+
+// 루프가 볼 다른 설치본. 테스트는 withInstalled 로 정한다. 체크아웃에서 도는 테스트는 늘 설치본이 없다고 나온다
+const installedScope = new AsyncLocalStorage<() => string | null>()
+export function withInstalled<T>(installed: () => string | null, action: () => T): T {
+  return installedScope.run(installed, action)
 }
 
 // 틱 자식 하나를 돌리고 결과를 받는다. 실제 루프는 늘 entrypoint 를 새 프로세스로 띄운다.
@@ -1121,6 +1127,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
   delete process.env[HANDOVER_ENV]
   const update = newSelfUpdate()
   const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")
+  const installed = installedScope.getStore() ?? (() => currentBundle(ownBundle(), configDir))
   exitScope().graceMs = TICK_STOP_GRACE_MS
   const file = stateFile(ctx.repo, "loop.log")
   setLogFile(file)
@@ -1194,7 +1201,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     runTick([...passArgs(ctx), "--tick", "--tick-number", String(n), "--slow"], { cwd: ctx.repo, timeoutMs: slowTickLimitMs(ctx.slowSec as number), group: true })
       .then((done) => {
         if (lost || missingRepo(ctx.repo)) return
-        const parsed = tickResult(done)
+        const parsed = tickResult(done, update.target !== null)
         const { result } = parsed
         const reason = done.timedOut ? `${Math.round(slowTickLimitMs(ctx.slowSec as number) / 1000)}초를 넘겨 끊었다` : parsed.reason
         if (result) for (const [source, value] of Object.entries(result.errors ?? {})) state.errors[source] = value ?? null
@@ -1322,7 +1329,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         } catch (e) {
           log(`ROUTING-POLICY-FAIL ${oneLine(e)}`)
         }
-        const changed = observe(update, currentBundle(ownBundle(), configDir), Date.now(), ownBundle())
+        const changed = observe(update, installed(), Date.now(), ownBundle())
         if (changed) log(changed)
       }
       const { reason } = tickResult(done, update.target !== null)
