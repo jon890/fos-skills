@@ -53,8 +53,20 @@ function history(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
   return repoGit(refuse)(argv, opts)
 }
 
-async function release(items: Json[], args: string[], env: Record<string, string | undefined> = {}): Promise<{ code: number | null; board: Record<string, Json>; result: Result }> {
+// during 은 첫 GitHub 조회 때 한 번 부른다. 조회하는 사이 다른 명령이 보드를 고친 경우를 재현한다
+async function release(
+  items: Json[],
+  args: string[],
+  env: Record<string, string | undefined> = {},
+  during?: () => void,
+): Promise<{ code: number | null; board: Record<string, Json>; result: Result }> {
   const memory = new MemoryGitHub({ prs: states })
+  let left = during
+  memory.onEveryCall(() => {
+    const change = left
+    left = undefined
+    change?.()
+  })
   writeFileSync(board, JSON.stringify({ items }))
   const done = await inProcess(() => withGitHub(memory, () => boardRelease(["--board", board, "--repo", tmp, ...args])), {
     cwd: tmp,
@@ -283,6 +295,22 @@ describe("손으로 쓴 release 단계", () => {
       r.board.g.details,
       details.map((d, i) => ({ ...d, done: i === 0 })),
     )
+  })
+  test("조회하는 사이 clear-done 이 번호를 다시 매기면 아무 단계도 끝내지 않고 다시 실행을 알린다", async () => {
+    states["100"] = { state: "MERGED", mergeCommit: { oid: commits.release } }
+    states["7"] = { state: "MERGED", mergeCommit: { oid: commits.feature } }
+    const before = [step("1. 구현", true), step("2. 반영 (#7 release)", false), step("3. 사람이 확인", false)]
+    const cleared = [step("1. 반영 (#7 release)", false), step("2. 사람이 확인", false)]
+    const args = ["--release", "100"]
+    const r = await release([{ id: "g", status: "doing", details: before }], args, { ORCH_OUTPUT: "short" }, () =>
+      writeFileSync(board, JSON.stringify({ items: [{ id: "g", status: "doing", details: cleared }] })),
+    )
+    assert.deepEqual(r.board.g.details, cleared)
+    assert.equal(r.code, 1)
+    assert.match(r.result.stdout, /BOARD g stale/)
+    const again = await release([{ id: "g", status: "doing", details: cleared }], args)
+    assert.equal(again.code, 0, again.result.stderr)
+    assert.deepEqual(again.board.g.details, [step("1. 반영 (#7 release)", true), step("2. 사람이 확인", false)])
   })
   test("dry-run 은 보드를 바꾸지 않는다", async () => {
     const r = await release([{ id: "g", status: "doing", details }], ["--pr", "7", "--dry-run"])
