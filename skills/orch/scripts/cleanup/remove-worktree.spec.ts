@@ -610,6 +610,7 @@ describe("git status 가 보이지 않는 파일", () => {
     assert.equal(r.code, 1, r.out)
     has(r.out, "설정 파일(git 이 무시한다): .env, web/app.local.yml.")
     lacks(r.out, "SECRET")
+    lacks(r.out, "워크트리 안의 원본")
     assert.equal(existsSync(join(wt, ".env")), true)
   })
 
@@ -673,9 +674,22 @@ describe("git status 가 보이지 않는 파일", () => {
       const r = await removeWorktree({})
       assert.equal(r.code, 1, r.out)
       has(r.out, `설정 파일(git 이 무시한다): ${file}.`)
+      // 같은 내용으로 보여 워크트리 쪽을 지우면 원본이 사라진다
+      has(r.out, "워크트리 안의 원본은 지우지 말고")
       assert.equal(readFileSync(join(repo, file), "utf8"), "SECRET=1\n")
     })
   }
+
+  test("워크트리의 설정 파일이 링크여도 주 checkout 이 그 링크를 거쳐 워크트리 안에서 끝나면 지우지 않는다", async () => {
+    put(wt, "secrets.env.d/values")
+    writeFileSync(join(repo, ".git", "info", "exclude"), ".env\nsecrets.env.d/\n")
+    symlinkSync("secrets.env.d/values", join(wt, ".env"))
+    symlinkSync(join(wt, ".env"), join(repo, ".env"))
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "설정 파일(git 이 무시한다): .env.")
+    assert.equal(readFileSync(join(repo, ".env"), "utf8"), "SECRET=1\n")
+  })
 
   test("워크트리를 다른 이름의 경로로 받아도 주 checkout 의 링크가 그 안을 가리키는 것을 안다", () => {
     put(wt, ".env")
