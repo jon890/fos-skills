@@ -10,8 +10,8 @@ import { lockFile, loopFile } from "../coordinator/loop.ts"
 import { saveText } from "../fs.ts"
 import { loopPresent, otherRepoProblem, reposLock, skipReason } from "./orphan-repos.ts"
 
-const LOOP = 4100
-const OTHER = 4200
+const LOOP = 900_004_100
+const OTHER = 900_004_200
 let table: ProcessTable
 
 beforeEach(() => {
