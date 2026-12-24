@@ -76,6 +76,28 @@ test("가짜 렌더러로 성공한 블록만 바꾸고 재실행해도 유지�
   assert.equal(readFileSync(file, "utf8"), html)
 })
 
+test("원문에 이스케이프하지 않은 태그가 있어 못 읽은 블록은 줄 번호와 이유를 알리고 1 이다", (t) => {
+  const dir = tempDir("render-mermaid-", t)
+  const file = join(dir, "report.html")
+  const chrome = join(dir, "chrome")
+  writeFileSync(chrome, "", { mode: 0o755 })
+  const broken = code("flowchart LR\nA[앞<br/>뒤] --&gt; B")
+
+  writeFileSync(file, wrap(broken))
+  const alone = run(file, chrome)
+  assert.equal(alone.code, 1)
+  assert.match(alone.stderr, /report\.html:1: .*&lt;/)
+  assert.equal(readFileSync(file, "utf8"), wrap(broken))
+
+  writeFileSync(file, wrap(`${code("flowchart LR\nA --&gt; B")}\n${broken}`))
+  const mixed = run(file, chrome)
+  assert.equal(mixed.code, 1)
+  assert.match(mixed.stderr, /report\.html:3: /)
+  const html = readFileSync(file, "utf8")
+  assert.ok(html.includes("<svg"))
+  assert.ok(html.includes(broken))
+})
+
 test("Chrome 이 없으면 원문을 그대로 두고 이유를 알린다", (t) => {
   const dir = tempDir("render-mermaid-", t)
   const file = join(dir, "report.html")
