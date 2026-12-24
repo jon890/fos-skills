@@ -483,12 +483,18 @@ test("구간 안에서 띄운 자식이 상태를 쓰려고 기다려도 옮기�
   fill()
   mark(process.ppid, 1_000)
   const seen: string[] = []
+  // 표시에 적힌 시각에 시작해 아직 사는 프로세스다
+  const ps = { code: 0, stdout: "Thu Jan 1 00:00:01 1970\n", stderr: "", timedOut: false }
   withMoveProbe(
     () => {
       // 자식은 진행 기록이 있는 동안 구간을 열지 못한다
       if (existsSync(at("store-gate/move.json"))) seen.push("대기")
     },
-    () => deferred(move(), /끝나지 않았다/),
+    () =>
+      withRun(
+        () => ps,
+        () => deferred(move(), /끝나지 않았다/),
+      ),
   )
   assert.deepEqual(seen, ["대기"])
   assert.equal(
