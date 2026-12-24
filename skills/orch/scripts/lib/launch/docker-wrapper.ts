@@ -16,7 +16,7 @@
 // 그 밖의 하위 명령과 모르는 전역 옵션이 있는 명령은 바꾸지 않는다. 잘못된 라벨이 회수 대상이 되는 것보다 라벨을 빠뜨리는 쪽이 안전하다.
 //
 // 생성 인덱스(lib/cleanup/docker-index.ts): 바꾼 명령은 실행 전후로 이 dispatch 라벨이 붙은 자원 목록을 읽고,
-// 종료 코드가 0 일 때만 새로 생긴 ID 를 더한다. run, create 는 orch.created, 그 밖은 orch.dispatch 라벨로 찾는다.
+// 새로 생긴 ID 를 더한다. 실패한 명령도 그 전에 만든 것이 남으므로(빌드 뒤 실패한 `compose up --build` 의 이미지) 새로 생긴 것이 있으면 적는다. run, create 는 orch.created, 그 밖은 orch.dispatch 라벨로 찾는다.
 // compose 는 컨테이너, 이미지, 볼륨을 모두 본다. 목록을 읽지 못하거나 인덱스를 쓰지 못하면 stderr 에 `docker 래퍼: ...` 한 줄만 내고
 // docker 의 종료 코드를 그대로 돌려준다. 표준 출력은 바꾸지 않는다.
 //
@@ -263,7 +263,6 @@ export async function main(argv: string[], given: Partial<WrapperDeps> = {}): Pr
     before = null
   }
   const code = await deps.exec(real, labelled, env)
-  if (code !== 0) return code
   try {
     const after = snapshot(docker, command.kind, owner.dispatch)
     if (!before || !after) {
@@ -271,7 +270,8 @@ export async function main(argv: string[], given: Partial<WrapperDeps> = {}): Pr
       deps.record(creator, {})
       return code
     }
-    deps.record(creator, added(before, after))
+    const fresh = added(before, after)
+    if (code === 0 || Object.values(fresh).some((ids) => ids.length)) deps.record(creator, fresh)
   } catch (e) {
     deps.warn(`생성 인덱스를 쓰지 못했다: ${(e as Error)?.message ?? String(e)}`)
   }

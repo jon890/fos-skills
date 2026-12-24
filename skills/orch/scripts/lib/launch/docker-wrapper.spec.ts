@@ -233,8 +233,19 @@ describe("main", () => {
     }
   })
 
-  test("docker 가 실패하면 그 종료 코드를 돌려주고 인덱스에 적지 않는다", async () => {
-    const f = fakes({ code: 125, create: { containers: ["half"] } })
+  test("docker 가 실패해도 그 사이 생긴 자원을 인덱스에 적고 종료 코드는 그대로 돌려준다", async () => {
+    // 빌드는 끝나고 컨테이너를 띄우다 실패했다. 이미지는 인덱스에 있어야 회수된다
+    const f = fakes({ code: 1, create: { images: ["built"], volumes: ["pg"] } })
+    assert.equal(await main(["/d", "compose", "up", "--build"], f.deps), 1)
+    assert.deepEqual(
+      f.recorded.map((r) => r.add),
+      [{ containers: [], images: ["built"], volumes: ["pg"] }],
+    )
+    assert.deepEqual(f.warnings, [])
+  })
+
+  test("docker 가 실패하고 새로 생긴 자원이 없으면 인덱스에 적지 않는다", async () => {
+    const f = fakes({ code: 125 })
     assert.equal(await main(["/d", "run", "img"], f.deps), 125)
     assert.deepEqual(f.recorded, [])
   })
