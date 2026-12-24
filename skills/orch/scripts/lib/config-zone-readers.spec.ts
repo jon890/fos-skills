@@ -95,6 +95,7 @@ test("표의 value 기본값은 실제 읽는 함수가 쓰는 값과 같다", (
     idle_exited: true,
     refresh_slots: 0,
     max_open_prs: openPrLimit({}),
+    fragment_prs: context(repoWith({}), undefined, undefined).fragmentPrs,
   }
   for (const [key, def] of Object.entries(PIPELINE)) {
     if (def.default.kind !== "value" || key === "main_repos") continue

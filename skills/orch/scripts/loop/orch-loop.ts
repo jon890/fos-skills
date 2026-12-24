@@ -124,6 +124,7 @@
 //     8-1. 큐 기록. steps/queue-turns.ts
 //     9. 충돌 처리. steps/conflicts.ts. 끝난 dispatch 에 이어 쓰면 65분까지 걸려 마지막에 둔다. 밀리는 것은 다음 틱뿐이다
 //     9-1. 최신화. steps/refresh.ts. 충돌 처리가 받은 base 와 PR HEAD 를 쓰므로 그 뒤에 둔다
+//     9-1a. 공통 지침 조각의 갱신 PR. steps/fragment-pr.ts. pipeline.fragment_prs 가 true 일 때만 낡은 사본을 맞추는 PR 을 열거나 갱신한다. push 와 PR 쓰기가 앞 단계를 늦추지 않게 PR 단계 뒤에 둔다
 //     9-2. 멈춘 PR 알림. steps/stuck-prs.ts. 앞 단계들이 읽은 CI, 스레드, 검증, 큐와 충돌을 모아 보므로 그 뒤에 둔다
 //     10. 자리 보유 확인. steps/heavy-slot.ts
 //     10-1. 디스크 알림. steps/disk-notice.ts
@@ -216,6 +217,7 @@ import { openNumbers, readOpenPrs } from "./steps/prs.ts"
 import { checkQuestions, loadCompletions } from "./steps/questions.ts"
 import { relayQueueTurns } from "./steps/queue-turns.ts"
 import { refreshPrs } from "./steps/refresh.ts"
+import { syncFragmentPrs } from "./steps/fragment-pr.ts"
 import { requestMissingBotReviews } from "./steps/review-request.ts"
 import { checkReports } from "./steps/reports.ts"
 import { settleResumeTwins } from "./steps/resume-twins.ts"
@@ -342,6 +344,7 @@ async function tick(config: Context, n: number, kind: TickKind, parent: ParentGu
         collect(state, await step("relayQueueTurns", () => relayQueueTurns(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("settleConflicts", () => settleConflicts(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("refreshPrs", () => refreshPrs(ctx, state)))
+        if (!ghTickOffline()) collect(state, await step("syncFragmentPrs", () => syncFragmentPrs(ctx, state)))
         collect(state, await step("notifyStuckPrs", () => notifyStuckPrs(ctx, state)))
         collect(state, await step("checkHeavySlot", () => checkHeavySlot(ctx, state)))
         collect(state, await step("notifyDiskLowStep", () => notifyDiskLowStep(ctx, state)))

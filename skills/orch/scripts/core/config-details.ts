@@ -127,6 +127,7 @@ export const CONFIG_DETAILS: Readonly<Record<string, string>> = {
   "pipeline.refresh_slots":
     "타입: 0 이상의 정수. 루프가 건 최신화 가운데 CI 가 도는 PR 수의 상한이다. CI runner 수보다 작게 둔다. worker 의 push 와 머지 큐도 같은 runner 를 쓰므로 5대면 2~3 을 권하고, PR 하나가 job 여럿을 함께 돌리면 더 줄인다. queue.require_up_to_date 가 false 면 돌지 않고, 최신화 여부는 queue 의 up_to_date_when, shared_paths, shared_groups, unit_groups, docs_glob 으로 정한다",
   "pipeline.max_open_prs": `타입: 0 이상의 정수. 시작했지만 아직 PR 을 열지 않은 작업도 센다. 줄면 상주 루프가 등록한 순서로 띄운다. 있는 브랜치나 PR 을 이어 고치는 띄우기와 리뷰, 검증은 기다리지 않는다. 한 번만 넘기려면 orch worker launch 에 --open-pr-ack "<이유>" 를 준다. 열린 PR 을 읽지 못하면 막지 않는다. ${NEW_BUNDLE}`,
+  "pipeline.fragment_prs": `${BOOL}. 메인이 머지까지 맡은 저장소에서만 켠다. 팀이 함께 쓰는 저장소는 끄고 orch doctor 의 알림을 본다. 직접 고친 사본은 바꾸지 않는다. ${NEW_BUNDLE}`,
   "pipeline.refresh_worker_paths": "타입: Python 정규식 문자열이나 목록. refresh_slots 가 0 이면 읽지 않는다. 계약 버전 파일처럼 글자 충돌이 없어도 worker 가 판단해야 하는 파일을 적는다",
 
   "plugin.auto_update": `${BOOL}. false 여도 다른 저장소의 루프에는 영향이 없다. 갱신에 성공하면 쓰지 않는 옛 버전 폴더를 지운다`,
