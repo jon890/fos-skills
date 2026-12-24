@@ -142,3 +142,20 @@ test("잠금의 시각을 보고 내용을 읽는 사이 앞 실행이 놓고 �
   )
   refusedByOther(dir, await withOrca(() => takeResumeLock(dir)))
 })
+
+test("앞 실행의 pid 를 다른 프로세스가 다시 받았으면 옛 꼴과 새 꼴 잠금을 모두 회수하고, 앞 실행이 그대로면 거부한다", async (t) => {
+  // 살아 있는 이 프로세스의 pid 로 본다. 이 프로세스보다 한참 전에 시작한 주인은 pid 를 물려준 앞 프로세스다
+  const before = performance.timeOrigin - 3_600_000
+  const at = (ms: number) => new Date(ms).toISOString()
+  const reused = [
+    { pid: process.pid, startedAt: at(before), terminal: null },
+    { pid: process.pid, origin: before - 1_000, startedAt: at(before), terminal: null },
+  ]
+  for (const lock of reused) {
+    const { dir } = stale(t, JSON.stringify(lock))
+    assert.equal(await withOrca(() => takeResumeLock(dir)), null, JSON.stringify(lock))
+    assert.equal(JSON.parse(readFileSync(join(dir, "lock"), "utf8")).origin, Math.round(performance.timeOrigin))
+  }
+  const { dir } = stale(t, JSON.stringify({ pid: process.pid, origin: Math.round(performance.timeOrigin), startedAt: at(before), terminal: null }))
+  assert.match((await withOrca(() => takeResumeLock(dir)))!.reason, /앞 실행이 진행 중/)
+})

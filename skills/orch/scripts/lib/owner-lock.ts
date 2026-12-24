@@ -1,7 +1,8 @@
 // 쥔 프로세스의 생존으로 판정하는 잠금. 쥔 프로세스가 살아 있으면 오래돼도 넘겨받지 않는다.
 // work-board 의 withFileLock 은 수정 시각이 30초를 넘으면 살아 있는 쓰기의 잠금도 넘겨받아, 오래 걸리는 쓰기(보드 명령)가 겹쳤다(PR 558 리뷰).
 //
-// 잠금은 디렉터리 하나다. 안의 owner 파일에 `<pid> <무작위 토큰>` 을 둔다. 잠금의 모든 바뀜은 디렉터리 rename 하나로만 한다.
+// 잠금은 디렉터리 하나다. 안의 owner 파일에 `<pid> <프로세스 시작 시각(epoch ms)>-<무작위 토큰>` 을 둔다. 옛 버전은 시작 시각 없이 `<pid> <무작위 토큰>` 을 쓰고,
+// 두 꼴을 서로 읽는다. pid 가 살아 있어도 그 프로세스가 잠금의 주인보다 늦게 시작했으면 pid 를 다시 받은 다른 프로세스라 죽은 잠금이다(holderAlive). 잠금의 모든 바뀜은 디렉터리 rename 하나로만 한다.
 //   잡기: owner 를 쓴 임시 디렉터리(<잠금>.new-<토큰>)를 잠금 이름으로 rename 한다. 잠금이 있으면 비어 있지 않아 rename 이 실패한다.
 //     그래서 내용이 빈 잠금이 보이는 순간이 없다
 //   회수: owner 의 pid 가 죽었거나 owner 가 깨졌으면 잠금을 그 잠금만의 묘비 이름(<잠금>.dead-<owner 와 inode 의 해시>)으로 rename 한다.
@@ -18,7 +19,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { asStateFile, type StateFile } from "./fs.ts"
-import { alive } from "./process.ts"
+import { alive, sameProcess } from "./process.ts"
 
 export class OwnerLockBusy extends Error {}
 
@@ -69,9 +70,27 @@ export function peek(lock: string, afterStat?: () => void): Seen | null {
   }
 }
 
-function held(seen: Seen): boolean {
-  const found = /^(\d+) \S+$/.exec(seen.owner.trim())
-  return found !== null && alive(Number(found[1]))
+// 시작 시각을 비교할 때 두는 여유. ps 의 시각은 초 단위고 맥이 시계를 맞추면 어긋날 수 있다(lib/process.ts 의 sameProcess 와 같은 값)
+export const START_SLACK_MS = 60_000
+
+// 잠금에 적힌 pid 가 아직 그 잠금의 주인인지. 잠금을 만든 시각(lockedAt, epoch ms)이나 적어 둔 주인의 시작 시각(origin)보다 늦게 시작한
+// 프로세스는 pid 를 다시 받은 다른 프로세스다. 시각을 모르거나 ps 로 확인하지 못하면 주인으로 본다. 잘못 회수하면 잠금을 둘이 쥔다.
+// 만든 지 START_SLACK_MS 가 안 된 잠금은 ps 를 부르지 않는다. 짧게 겹친 잠금마다 프로세스를 더 띄우지 않게 한다
+export function holderAlive(pid: number, lockedAt: number, origin = lockedAt): boolean {
+  if (!alive(pid)) return false
+  if (!(Date.now() - lockedAt >= START_SLACK_MS)) return true
+  return pid === process.pid ? performance.timeOrigin <= origin + START_SLACK_MS : sameProcess(pid, origin)
+}
+
+// 파일이나 폴더의 수정 시각(epoch ms). 없으면 NaN
+export function modifiedAt(path: string): number {
+  return statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? Number.NaN
+}
+
+function held(lock: string, seen: Seen): boolean {
+  const found = /^(\d+) (?:(\d{13})-)?\S+$/.exec(seen.owner.trim())
+  if (found === null) return false
+  return holderAlive(Number(found[1]), modifiedAt(lock), found[2] === undefined ? undefined : Number(found[2]))
 }
 
 // 머리 주석의 「회수」. 본 죽은 잠금을 내가 옮겼으면 true
@@ -148,7 +167,7 @@ function sweepLeftovers(lock: string): void {
 export function withOwnerLock<T>(lock: string | StateFile, work: () => T, opts: { waitMs?: number; pollMs?: number } = {}): T {
   const file = asStateFile(lock)
   const { waitMs = 5000, pollMs = 50 } = opts
-  const token = `${process.pid} ${randomUUID()}`
+  const token = `${process.pid} ${Math.round(performance.timeOrigin)}-${randomUUID()}`
   const started = Date.now()
   const pause = new Int32Array(new SharedArrayBuffer(4))
   // 잡았으면 null, 다시 해 볼 만하면 "retry", 다른 쪽이 쥐었으면 그 잠금이다
@@ -159,7 +178,7 @@ export function withOwnerLock<T>(lock: string | StateFile, work: () => T, opts: 
       return null
     }
     const seen = peek(path)
-    return seen === null || (!held(seen) && reclaimDead(path, seen)) ? "retry" : seen
+    return seen === null || (!held(path, seen) && reclaimDead(path, seen)) ? "retry" : seen
   }
   for (;;) {
     const seen = file.write(attempt)
