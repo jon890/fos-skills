@@ -17,7 +17,9 @@
 //                  읽지 못한 채 남은 항목은 LAUNCH-WAIT-SPEC 으로 한 번만 알리고(cloudSpecLost), 다시 읽힌 뒤 또 잃으면 다시 알린다. 그동안 30분 알림은 보내지 않는다.
 // 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것(이 저장소의 앞 요청이나 마지막으로 뜨지 못한 이유)을 적는다.
 // 실패 알림        LAUNCH-WAIT-FAILED 는 거부 이유 줄(`거부: `, `REFUSED `, `...-REFUSED `)을 맨 앞에 두고 출력 끝을 그 뒤에 붙인다.
-//                  경고 줄로 끝나는 출력의 끝만 보이면 원인이 묻힌다.
+//                  거부 이유 줄이 없으면 오류 줄(ERROR_LINE)을 맨 앞에 둔다. 경고 줄로 끝나는 출력의 끝만 보이면 원인이 묻힌다.
+//                  전체 출력은 <상태 폴더>/resume/launch-fail-<대기 id>/output.log 에 남기고 알림 끝에 그 경로를 적는다. 비밀값 꼴은 알림과 파일 모두에서 가린다.
+//                  resume/ 아래에 두는 것은 끝난 dispatch 의 폴더를 지우는 정리(cleanup/steps/finished-state.ts, cleanup.state_days)가 잠금 없는 이 폴더도 함께 지우기 때문이다.
 // 판정 줄 없는 끝  실행이 LAUNCHED 같은 판정 줄 없이 끝났어도 worker-start 를 부르기 직전의 표지(START_CALL)가 있으면 이미 떴을 수 있다.
 //                  표지의 워크트리에 살아 있는 dispatch 가 Run 의 worker 목록에 있으면 LAUNCH-WAIT-STARTED 로 알리고, 띄운 기록과 영구 이력
 //                  (lib/launch/launched.ts, lib/launch/launch-history.ts)을 따로 보아 빠진 것을 그 행으로 남긴다. 끊긴 원인은 모르므로 종료 코드와 신호를 함께 적는다.
@@ -28,8 +30,11 @@
 // 클라우드         중단된 클라우드 시작을 맥 재시도보다 먼저 복구하고, 표시한 항목도 맥 재시도보다 먼저 시작한다(lib/cloud/dispatch.ts). 정리를 기다려 미룬
 //                  표시한 항목(cloudPending)은 맥이 막혀 있어도 다시 띄워 본다. 자기 메인이 없는 담당 저장소의 항목은 복구만 하고 시작하지 않는다.
 import { constants } from "node:os"
+import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
-import { readFileSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { findSecret } from "../../core/knowledge-secrets.ts"
 import { needsRecovery, recoverClouds, replayLock, startCloudWaits, type CloudDeps } from "../../lib/cloud/dispatch.ts"
 import { cloudEnabled } from "../../lib/cloud/gate.ts"
 import { unfinishedClouds } from "../../lib/cloud/records.ts"
@@ -69,6 +74,7 @@ import { DIGEST_KINDS } from "../../lib/coordinator/notice-digest.ts"
 import { coveredRepos, findMain, runCoordinators } from "../../lib/coordinator/main-coordinator.ts"
 import { deliverNotice, notifyRun } from "../../lib/coordinator/run-notice.ts"
 import { shQuote } from "../../lib/py.ts"
+import { stateFile } from "../../lib/state-layout.ts"
 import { replacementHandle, senderRejectedText } from "../../lib/terminal-rebind.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { log, oneLine } from "./shared.ts"
@@ -87,18 +93,54 @@ const CLAIM_POLL_MS = 500
 const FAILURE_TEXT_MAX = 4000
 const REASON_LINE = /^(?:거부: |REFUSED |[A-Z]+(?:-[A-Z]+)*-REFUSED )/
 
-// 띄우기 실패 알림 본문. 거부 이유 줄을 맨 앞에 둔다
-export function failureText(result: RunResult): string {
+// 거부 이유 줄이 없을 때 앞에 둘 줄. 이미 떴는지 정하는 판정(probeStarted)에는 쓰지 않는다
+const ERROR_LINE = /error:|"code"\s*:|^\s*code\s*:|^(?:START-FAIL|RESUME-FAIL)(?:\s|$)/i
+const SECRET_LINE = "(비밀값이 감지되어 이 줄을 가렸다)"
+const SECRET_OUTPUT = "(비밀값이 감지되어 출력을 가렸다)"
+
+// 비밀값 꼴이 든 줄을 가린 전체 출력. 꼴 찾기는 값의 범위를 알려 주지 않아 줄째 가린다.
+// 개인 키와, 줄을 이어야 걸리는 꼴(낱말과 값이 다른 줄)은 어디까지가 값인지 몰라 전체를 가린다
+function maskedOutput(result: RunResult): string {
   const output = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join("\n")
+  let hidden = false
+  const lines = output.split("\n").map((line) => {
+    const found = findSecret(line)
+    hidden ||= found === "private-key"
+    return found ? SECRET_LINE : line
+  })
+  const masked = lines.join("\n")
+  return hidden || findSecret(masked) ? SECRET_OUTPUT : masked
+}
+
+// 띄우기 실패 알림 본문. 거부 이유 줄이나 오류 줄을 맨 앞에, saved(전체 출력의 자리를 적은 줄)를 맨 끝에 둔다
+export function failureText(result: RunResult, saved = ""): string {
+  const output = maskedOutput(result)
   if (!output) return `종료 코드 ${result.code}`
-  const reasons = output
-    .split("\n")
-    .filter((line) => REASON_LINE.test(line))
-    .join("\n")
-    .slice(0, FAILURE_TEXT_MAX)
-  if (!reasons) return output.slice(-FAILURE_TEXT_MAX)
-  const room = FAILURE_TEXT_MAX - reasons.length - 2
-  return room > 0 ? `${reasons}\n\n${output.slice(-room)}` : reasons
+  const end = saved ? `\n\n${saved}` : ""
+  const max = FAILURE_TEXT_MAX - end.length
+  const lines = output.split("\n")
+  const refused = lines.filter((line) => REASON_LINE.test(line))
+  const reasons = (refused.length ? refused : lines.filter((line) => ERROR_LINE.test(line))).join("\n").slice(0, max)
+  if (!reasons) return output.slice(-max) + end
+  if (reasons === output) return output + end
+  const room = max - reasons.length - 2
+  return (room > 0 ? `${reasons}\n\n${output.slice(-room)}` : reasons) + end
+}
+
+// 실패한 실행의 전체 출력을 남기고 알림에 적을 줄을 낸다. 남기지 못해도 알림은 보낸다
+function saveOutput(repo: string, id: string, result: RunResult): string {
+  const output = maskedOutput(result)
+  if (!output) return ""
+  const file = stateFile(repo, "resume", `launch-fail-${id}`, "output.log")
+  try {
+    file.write((path) => {
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileAtomic(path, `${output}\n`, { mode: 0o600 })
+    })
+    return `전체 출력: ${String(file)}`
+  } catch (error) {
+    return `전체 출력을 파일로 남기지 못했다: ${oneLine((error as Error).message)}`
+  }
 }
 
 // 종료 코드를 사람이 읽는 말로 적는다. 128 보다 크면 셸 규칙(128 + 신호 번호)대로 신호 이름을 함께 적는다(lib/proc.ts 의 signalCode)
@@ -128,9 +170,8 @@ type Json = Record<string, unknown>
 const text = (value: unknown): string | null => (typeof value === "string" && value ? value : null)
 
 // 판정 줄 없이 끝났지만 worker-start 까지 간 실행의 결과를 worker 목록으로 정한다(머리 주석의 「판정 줄 없는 끝」)
-async function probeStarted(repo: string, run: string, row: LaunchWait, result: RunResult, worktree: string, rows: Rows): Promise<{ kind: string; text: string } | null> {
+async function probeStarted(repo: string, run: string, row: LaunchWait, result: RunResult, worktree: string, rows: Rows, failure: () => string): Promise<{ kind: string; text: string } | null> {
   const exit = exitText(result)
-  const reasons = failureText(result)
   // worker-start 가 실패를 답한 실행(START-FAIL)은 끊긴 것이 아니다. 거부 줄과 같이 dispatch 가 없으면 실패다
   const refused = `${result.stdout}\n${result.stderr}`.split("\n").some((line) => REASON_LINE.test(line) || line.startsWith("START-FAIL "))
   if (!rows.ok) {
@@ -138,7 +179,7 @@ async function probeStarted(repo: string, run: string, row: LaunchWait, result: 
       ? null
       : {
           kind: "LAUNCH-WAIT-UNKNOWN",
-          text: `실행이 판정 줄 없이 끝났다(${exit}). worker 목록을 읽지 못해(${rows.error}) ${worktree} 에 떴는지 모른다. worker 목록에서 시작 여부를 확인한다.\n\n${reasons}`,
+          text: `실행이 판정 줄 없이 끝났다(${exit}). worker 목록을 읽지 못해(${rows.error}) ${worktree} 에 떴는지 모른다. worker 목록에서 시작 여부를 확인한다.\n\n${failure()}`,
         }
   }
   const found = workerFor(rows.rows, worktree)
@@ -147,7 +188,7 @@ async function probeStarted(repo: string, run: string, row: LaunchWait, result: 
       ? null
       : {
           kind: "LAUNCH-WAIT-UNKNOWN",
-          text: `실행이 판정 줄 없이 끝났다(${exit}). ${worktree} 에 살아 있는 dispatch 가 아직 없다. 늦게 뜰 수 있으니 worker 목록에서 확인한 뒤 다시 띄운다.\n\n${reasons}`,
+          text: `실행이 판정 줄 없이 끝났다(${exit}). ${worktree} 에 살아 있는 dispatch 가 아직 없다. 늦게 뜰 수 있으니 worker 목록에서 확인한 뒤 다시 띄운다.\n\n${failure()}`,
         }
   }
   const dispatch = text(found.dispatchId) as string
@@ -413,6 +454,7 @@ export async function retryLaunchWaits(
     if (result.code === 0 && result.stdout.split("\n").some((line) => line.startsWith(`LAUNCH-QUEUED ${row.id} `))) return "queued"
     const current = launchWaits(repo).find((entry) => entry.id === row.id)
     if (!current || launchClaimActive(current)) return "started"
+    const failure = () => failureText(result, saveOutput(repo, row.id, result))
     if (result.stderr.split("\n").includes(START_FENCED)) {
       const retryHint = row.command === "resume" ? "출력의 NEXT 명령을 쓴다." : `남은 워크트리가 있으면 출력의 이어 띄우기 명령을 쓴다.\n${manualCommand(row, target)}`
       const rebind = [
@@ -423,22 +465,19 @@ export async function retryLaunchWaits(
       ].join("\n")
       await settle(row, {
         kind: "LAUNCH-WAIT-READY",
-        text: `${rebind}\n\n${failureText(result)}`,
+        text: `${rebind}\n\n${failure()}`,
       })
       return "failed"
     }
     const verdict = result.stdout.split("\n").find((line) => /^(?:LAUNCHED|RESUMED|LAUNCH-WAITING-PERSON|STALLED-START) /.test(line))
-    let outcome = {
-      kind: verdict ? "LAUNCH-WAIT-STARTED" : "LAUNCH-WAIT-FAILED",
-      text: verdict ? `${verdict}\n${runSettings(repo, verdict.split(" ")[1], result.stdout)}${cloudReason(current)}` : failureText(result),
-    }
+    let outcome = verdict ? { kind: "LAUNCH-WAIT-STARTED", text: `${verdict}\n${runSettings(repo, verdict.split(" ")[1], result.stdout)}${cloudReason(current)}` } : null
     const worktree = verdict ? null : startCallWorktree(result)
-    const probed = worktree ? await probeStarted(repo, target, current, result, worktree, (deps.workers ?? workerRows)(target)) : null
+    const probed = worktree ? await probeStarted(repo, target, current, result, worktree, (deps.workers ?? workerRows)(target), failure) : null
     if (probed) {
       outcome = probed
       log(`${probed.kind} ${row.id} ${worktree} ${exitText(result)}`)
     } else if (!verdict && result.timedOut && current.claimedAt !== undefined) outcome = unknownOutcome
-    await settle(row, outcome)
+    await settle(row, outcome ?? { kind: "LAUNCH-WAIT-FAILED", text: failure() })
     return verdict || probed || current.claimedAt !== undefined ? "started" : "failed"
   }
   // 띄운 실행이 자리를 받을 때까지(선점하거나 끝날 때까지) 기다린다
