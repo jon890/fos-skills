@@ -279,7 +279,8 @@ export function main(argv: string[]): number {
     text += "\n# 마찰 점수 상위 호출. 점수는 표본을 고르는 데만 쓴다\n"
     text += "session\ttimestamp\tskill\tfriction\n"
     for (const r of [...records].sort((x, y) => y.friction - x.friction).slice(0, samples)) {
-      text += `${shortId(r.session)}\t${pyHead(r.ts, 19)}\t${r.skill}\t${r.friction}\n`
+      // render_session 은 파일 이름으로 찾는다. 갈라 나온 세션의 기록에는 앞 세션의 id 가 적혀 있어 그 id 를 내면 다른 파일이 열린다
+      text += `${shortId(sessionId(r.file))}\t${pyHead(r.ts, 19)}\t${r.skill}\t${r.friction}\n`
     }
   }
   write(1, text)
