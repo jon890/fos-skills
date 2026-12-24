@@ -104,10 +104,12 @@ function sharedMerge({ item, prs, link, shared }: TidyFacts): string | null {
 }
 
 // 제외 기록은 남길 항목의 것만 남는다. 그대로 합치면 없어질 항목의 정당한 PR 이 남길 항목의 기록에 가려지거나,
-// 없어질 항목에서 제외한 PR 이 되살아난다
+// 없어질 항목에서 제외한 PR 이 되살아난다. 남길 항목도 제외한 PR 은 합친 뒤에도 제외로 남으므로 막지 않는다.
+// 그 밖에는 항목에 번호가 없어도 관계없다고 보지 않는다. 지시서가 없어진 id 를 가리키는 PR 은 absorbed 칸을 따라 합친 항목에 반영된다
 function ignoreClash(keep: TidyFacts, drops: TidyFacts[], name = (item: Item) => item.id): string | null {
   for (const drop of drops) {
-    if (drop.ignored.length > 0) return `${name(drop.item)} 에서 제외한 PR #${drop.ignored.join(", #")} 의 기록을 옮기지 못한다`
+    const lost = drop.ignored.filter((pr) => !keep.ignored.includes(pr))
+    if (lost.length > 0) return `${name(drop.item)} 에서 제외한 PR #${lost.join(", #")} 의 기록을 옮기지 못한다`
     const hidden = drop.prs.find(({ pr }) => keep.ignored.includes(pr))
     if (hidden) return `${name(keep.item)} 에서 제외한 PR #${hidden.pr} 가 ${name(drop.item)} 에 연결돼 있다`
   }
@@ -136,9 +138,10 @@ function closeReason(facts: TidyFacts): { close: string } | { notice: string } |
 }
 
 // 다음에 할 정리 하나와, 고치지 않고 알리기만 할 것. 하나를 쓰고 나면 부르는 쪽이 보드를 다시 읽어 다시 부른다.
-// skip 은 되돌린 정리처럼 다시 하지 않을 것을 거른다
-export function nextTidy(all: TidyFacts[], skip: (plan: TidyPlan) => boolean): { plan: TidyPlan | null; notices: string[] } {
+// skip 은 되돌린 정리처럼 다시 하지 않을 것을 거른다. once 는 notices 가운데 한 번만 알릴 것이다. 제외 기록 때문에 합치지 않은 것은 제외를 풀 때까지 그대로다
+export function nextTidy(all: TidyFacts[], skip: (plan: TidyPlan) => boolean): { plan: TidyPlan | null; notices: string[]; once: string[] } {
   const notices: string[] = []
+  const once: string[] = []
   const plans: TidyPlan[] = []
   const rows = all.filter((facts) => facts.item.status !== "done")
   for (const facts of rows) {
@@ -150,8 +153,14 @@ export function nextTidy(all: TidyFacts[], skip: (plan: TidyPlan) => boolean): {
   }
   const add = (kind: "same-pr" | "same-request", keep: TidyFacts, drop: TidyFacts, reason: string, block: string | null) => {
     const plan: TidyPlan = { kind, keep: keep.item.id, drop: drop.item.id, reason }
-    if (!block) plans.push(plan)
-    else if (!skip(plan)) notices.push(`${keep.item.id}, ${drop.item.id}: ${reason}. 합치지 않았다: ${block}`)
+    const clash = block ? null : ignoreClash(keep, [drop])
+    const why = block ?? clash
+    if (!why) plans.push(plan)
+    else if (!skip(plan)) {
+      const line = `${keep.item.id}, ${drop.item.id}: ${reason}. 합치지 않았다: ${why}`
+      notices.push(line)
+      if (clash) once.push(line)
+    }
   }
   for (const [index, a] of rows.entries()) {
     for (const b of rows.slice(index + 1)) {
@@ -164,7 +173,6 @@ export function nextTidy(all: TidyFacts[], skip: (plan: TidyPlan) => boolean): {
         unclearTask([keep.item, drop.item]) ??
         sharedMerge(keep) ??
         sharedMerge(drop) ??
-        ignoreClash(keep, [drop]) ??
         // 이슈가 있는 항목을 앞에 두므로(keepFirst), 없어질 항목에 이슈가 있으면 둘 다 있는 것이다
         (filled(drop.item.issue) ? "이슈가 연결된 항목이 둘 이상이다" : null) ??
         (filled(drop.item.checks) ? "없어질 항목에 배포 뒤 확인이 있다" : null)
@@ -184,12 +192,11 @@ export function nextTidy(all: TidyFacts[], skip: (plan: TidyPlan) => boolean): {
         (filled(other.item.issue) ? "기다리는 항목에 이슈가 연결됐다" : null) ??
         conflict(request.item, other.item, ["task-ref", "task", "owner"]) ??
         unclearTask([request.item, other.item]) ??
-        sharedMerge(other) ??
-        ignoreClash(request, [other])
+        sharedMerge(other)
       add("same-request", request, other, `${request.item.id} 의 답을 기다린다`, block)
     }
   }
-  return { plan: plans.find((plan) => !skip(plan)) ?? null, notices: [...new Set(notices)] }
+  return { plan: plans.find((plan) => !skip(plan)) ?? null, notices: [...new Set(notices)], once }
 }
 
 // 묶음의 첫 항목이 남는다. request 면 요청 항목이 남고 같은 요청의 규칙으로 옮긴다

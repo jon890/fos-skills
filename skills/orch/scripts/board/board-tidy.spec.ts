@@ -122,6 +122,37 @@ test("같은 PR 의 두 항목이어도 없어질 항목에 제외한 다른 PR 
   assert.equal(items().length, 2)
 })
 
+test("제외 기록 때문에 합치지 않은 안내는 한 번만 내고, 이유가 바뀌면 다시 낸다", async () => {
+  states["5"] = "OPEN"
+  save(onPr("a"), onPr("b"))
+  exclude("b", "7")
+  assert.match(await tidy(), /b 에서 제외한 PR #7 의 기록을 옮기지 못한다/)
+  assert.match(await tidy(), /PR #7 의 기록/, "같은 날 다시 부르면 그날 결과를 그대로 낸다")
+  for (let day = 0; day < 2; day++) {
+    nextDay()
+    assert.doesNotMatch(await tidy(), /합치지 않았다/)
+    assert.equal(items().length, 2)
+  }
+  exclude("b", "8")
+  nextDay()
+  assert.match(await tidy(), /b 에서 제외한 PR #7, #8 의 기록을 옮기지 못한다/)
+})
+
+test("두 항목이 함께 제외한 PR 은 합치기를 막지 않고, 합친 뒤 머지돼도 되살아나지 않는다", async () => {
+  states["5"] = "OPEN"
+  states["7"] = "OPEN"
+  save(onPr("a"), onPr("b", { pr: "5, 7" }))
+  exclude("a", "7")
+  exclude("b", "7")
+  assert.match(await tidy(), /BOARD-TIDY 2 -> 1/)
+  states["7"] = "MERGED"
+  writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
+  for (let tick = 0; tick < 3; tick++) await syncOnce()
+  const [left] = items()
+  assert.equal(left.status, "doing")
+  assert.doesNotMatch(String(left["merged-pr"] ?? ""), /7/)
+})
+
 test("단계를 모두 끝낸 항목은 제외한 PR 이 pr 칸에 남아 있어도 닫는다", async () => {
   states["5"] = "OPEN"
   exclude("a", "5")
