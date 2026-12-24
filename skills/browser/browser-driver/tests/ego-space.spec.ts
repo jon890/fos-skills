@@ -157,6 +157,32 @@ describe("pages 와 reset", () => {
     }
   })
 
+  test("이름 뒤에 다른 글이 붙은 남의 공간은 쓰거나 닫지 않는다", (t) => {
+    // 드라이버가 붙이는 번호는 ` #2` 부터다. 그 꼴이 아니면 다른 작업이 지은 이름이다
+    for (const other of ["작업 #1523 로그 확인", "작업 #2 후속", "작업 #1", "작업 #"]) {
+      const spaces = [space(other, { id: 5 })]
+      const reset = exec(t, ["reset"], { BROWSER_EGO_SPACE: "작업" }, spaces).done
+      assert.deepEqual([reset.code, reset.stdout], [0, ""], other)
+      assert.ok(reset.stderr.endsWith("reset 대상 공간: (공간 없음)\n"), reset.stderr)
+      assert.equal(exec(t, ["pages"], { BROWSER_EGO_SPACE: "작업" }, spaces).done.stdout, "", other)
+      assert.equal(exec(t, ["open", "https://example.com"], { BROWSER_EGO_SPACE: "작업" }, spaces).done.stdout, "99:p1\n", other)
+    }
+  })
+
+  test("이름이 정확히 같은 공간을 번호 붙은 공간보다 먼저 고른다", (t) => {
+    const spaces = [space("작업 #12", { id: 5 }), space("작업", { id: 6 })]
+    assert.equal(exec(t, ["reset"], { BROWSER_EGO_SPACE: "작업" }, spaces).done.stdout, "6:p1\tabout:blank\n")
+  })
+
+  test("공간 이름 변수에 기본 공간의 이름을 줘도 reset 을 거절한다", (t) => {
+    for (const name of ["browser-driver/Default", "browser-driver/Default #2"]) {
+      const { done, fake } = exec(t, ["reset"], { BROWSER_EGO_SPACE: name }, [space(name, { id: 5 })])
+      assert.deepEqual([done.code, done.stdout], [2, ""], name)
+      assert.match(done.stderr, /^기본 공간에서는 reset 하지 않는다\./)
+      assert.equal(fake.calls().length, 0)
+    }
+  })
+
   test("reset 은 공간을 닫고 닫은 탭을 알린다", (t) => {
     const { done } = exec(t, ["reset"], { BROWSER_EGO_SPACE: "작업" }, [space("작업", { id: 3 })])
     assert.equal(done.stdout, "3:p1\tabout:blank\n")
