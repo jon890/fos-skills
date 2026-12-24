@@ -1,7 +1,7 @@
 // server_target.ts 가 접속한 서버의 설정을 찾고, 틀리거나 모르면 막는지 본다(스펙 REQ1, REQ3, REQ4, REQ5).
 
 import assert from "node:assert/strict"
-import { rmSync } from "node:fs"
+import { rmSync, writeFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import { overlayMarkdown, sampleConfig } from "./hs-helpers.ts"
 import { write } from "./helpers.ts"
@@ -12,8 +12,8 @@ import { jsonBlock, pointers } from "../scripts/server_target.ts"
 describe("설정 줄 읽기", () => {
   test("서버마다 한 줄씩 두고, 전부터 쓰던 「<이름> 오버레이」 줄도 읽는다(REQ5)", () => {
     const text = "# 맥\n- 앱 A 는 빼기\nmy-infra 오버레이: ~/infra/.claude/cleanup.md\n서버 설정: `/x/y.md`\n- 서버 설정: /x/y.md\n오버레이: 설명일 뿐이다\n"
-    assert.deepEqual(pointers(text, "/Users/me"), { paths: ["/Users/me/infra/.claude/cleanup.md", "/x/y.md"], bad: [] })
-    assert.deepEqual(pointers('서버 설정: `/a.md` (웹 서버)\n**서버 설정**: "/b.md"\n서버 설정 파일: /c d.md', "/h"), { paths: ["/a.md", "/b.md", "/c d.md"], bad: [] })
+    assert.deepEqual(pointers(text, "/Users/me"), { paths: ["/Users/me/infra/.claude/cleanup.md", "/x/y.md"], bad: [], maybe: [] })
+    assert.deepEqual(pointers('서버 설정: `/a.md` (웹 서버)\n**서버 설정**: "/b.md"\n서버 설정 파일: /c d.md', "/h"), { paths: ["/a.md", "/b.md", "/c d.md"], bad: [], maybe: [] })
     for (const line of [
       "1. 서버 설정: /P/c.md",
       "> 서버 설정: /P/c.md",
@@ -24,13 +24,13 @@ describe("설정 줄 읽기", () => {
       "**web 오버레이**: /P/c.md",
       "1. web 오버레이: /P/c.md",
     ])
-      assert.deepEqual(pointers(line, "/h"), { paths: ["/P/c.md"], bad: [] }, line)
-    assert.deepEqual(pointers("이 오버레이: 팀/개인 규칙을 덮는다\n## 서버 설정\n서버 설정은 따로 둔다", "/h"), { paths: [], bad: [] })
+      assert.deepEqual(pointers(line, "/h"), { paths: ["/P/c.md"], bad: [], maybe: [] }, line)
+    assert.deepEqual(pointers("이 오버레이: 팀/개인 규칙을 덮는다\n## 서버 설정\n서버 설정은 따로 둔다", "/h"), { paths: [], bad: [], maybe: [] })
   })
 
   test("설정 줄인데 절대 경로를 읽지 못하면 그 줄을 따로 낸다(REQ3)", () => {
-    const lines = ["서버 설정: infra/web.md", "서버 설정: [web](/P/cfg.md)", "- 서버 설정: $HOME/web.md", "서버 설정:", "my-infra 오버레이: infra/web.md", "| 서버 설정 | `/P/c.md` |"]
-    assert.deepEqual(pointers(lines.join("\n"), "/h"), { paths: [], bad: lines })
+    const lines = ["서버 설정: infra/web.md", "서버 설정: [web](/P/cfg.md)", "- 서버 설정: $HOME/web.md", "서버 설정:", "my-infra 오버레이: infra/web.md"]
+    assert.deepEqual(pointers(lines.join("\n"), "/h"), { paths: [], bad: lines, maybe: [] })
   })
 
   test("JSON 블록이 없으면 형식 오류다", () => {
@@ -113,7 +113,7 @@ describe("server_target 명령", () => {
 
   test("설정 줄의 경로를 읽지 못하거나, 같은 항목이 두 번 있거나, 별칭 항목이 틀렸으면 설정 없는 서버로 넘기지 않는다(REQ3)", async () => {
     const cases: [(f: Flow) => void, RegExp][] = [
-      [(f) => f.overlay("서버 설정: infra/web.md"), /설정 줄에서 절대 경로를 읽지 못했다\(서버 설정: infra\/web\.md\)/],
+      [(f) => f.overlay("서버 설정: infra/web.md"), /설정 줄에서 절대 경로를 읽지 못했거나 그 파일이 없다\(서버 설정: infra\/web\.md\)/],
       [(f) => f.configs('```json\n{ "host": "web", "owned_images": [{ "pattern": "a", "owner": "b" }], "owned_images": [] }\n```\n'), /같은 항목이 두 번 있다: owned_images/],
       [(f) => f.configs({ host: "other", alias: ["web"] }), /alias: 모르는 항목이다.*이 서버의 설정인지 확인하지 못했다/],
       [(f) => f.configs({ host: "other", aliases: "web" }), /aliases: .*목록이어야 한다/],
@@ -126,6 +126,26 @@ describe("server_target 명령", () => {
       assert.equal(r.code, 3, String(reason))
       assert.match(r.stderr, reason)
     }
+  })
+
+  test("설정 줄의 꼴이 아니어도 개인 오버레이에 적힌 설정 파일을 찾고, 설명 문장은 막지 않는다(REQ3)", async () => {
+    const config = '```json\n{ "host": "web" }\n```\n'
+    for (const text of ["## 서버 설정\n- web: `FILE`", "| web 오버레이 | `FILE` |", "web 오버레이 파일: FILE", "서버 설정: `/P/other.md`, `FILE`", "서버 설정은 `FILE` 에 있다"]) {
+      const f = new Flow()
+      f.known.set("other.example.com", KEY_B)
+      const file = f.file("web.md")
+      writeFileSync(file, config)
+      f.overlay(text.replace("FILE", file).replace("/P/other.md", file))
+      assert.equal((await f.target()).code, 0, text)
+      assert.equal(f.json("target.json").state, "ok", text)
+    }
+    const prose = new Flow()
+    prose.overlay("홈서버 설정: 도커 이미지는 빼기\n웹 서버 설정: nginx, tomcat\n오버레이: docker/npm 은 정리하지 않는다\n오버레이: CI/CD 는 뺀다\n참고: `/없는/파일.md`")
+    assert.equal((await prose.target()).code, 0)
+    assert.equal(prose.json("target.json").state, "none")
+    const gone = new Flow()
+    gone.overlay("서버 설정은 `/없는/web.md` 에 있다")
+    assert.equal((await gone.target()).code, 3)
   })
 
   test("known_hosts 의 키로 같은 서버인 것을 알고, 서버의 키 파일과 어긋나면 모름으로 막는다(REQ3)", async () => {

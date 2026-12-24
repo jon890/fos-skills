@@ -18,7 +18,7 @@
 //   4. 넘긴 항목이 모두 승인 파일에 있다. GIT 과 ORPHANS 는 hs_classify.ts 가 쓴 그대로다
 //
 // 모든 --apply 는 그 서버의 공통 잠금을 잡고 돈다. 정리 두 개가 겹치지 않는다. 설정에 lock 이 있으면 images, backup, worktrees, branches 는
-// 그 잠금도 잡아 배포와 겹치지 않는다. 조사 때 그 파일이 없었으면 만들지 않으려고 공통 잠금만 잡는다. 잠금을 얻지 못하거나 서버에 flock 이 없으면 지우지 않는다.
+// 그 잠금도 잡아 배포와 겹치지 않는다. 그 파일이 없으면 만들지 않고 공통 잠금만 잡는다. 잠금을 얻지 못하거나 서버에 flock 이 없으면 지우지 않는다.
 //
 // images  항목마다 지우기 직전에 태그가 조사 때의 이미지를 그대로 가리키는지, 컨테이너가 쓰는지, 그사이 새로 받았는지 다시 본다.
 //         다르거나 확인하지 못하면 남긴다. `docker image rm` 만 쓰고 강제 옵션과 `prune -a` 는 쓰지 않는다.
@@ -362,7 +362,7 @@ export async function main(argv: string[]): Promise<number> {
     if (digest(text) !== wanted) return refuse("--survey 가 hs_classify.ts 가 쓴 파일과 다르다")
   }
   const apply = Boolean(values.apply)
-  const lock: Lock | undefined = apply ? { path: OPS.has(kind) && !clearance.lock_missing ? target.config?.lock : undefined } : undefined
+  const lock: Lock | undefined = apply ? { path: OPS.has(kind) ? target.config?.lock : undefined } : undefined
   const inSession = kind === "images" || kind === "trash" || kind === "cache"
   try {
     // 서버로 스크립트를 보내는 종류는 그 스크립트가 잠금을 잡는다

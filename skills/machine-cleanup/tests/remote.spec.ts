@@ -52,10 +52,11 @@ function fakeSsh({ args, env, input }: BuiltinCall): BuiltinReply {
   const shell = stamp ? sentBody.slice(sentBody.indexOf("\n") + 1) : sentBody
   const last = words(shell.split("\n").at(-1)!)
   let lock: Lock | undefined
-  while (last[0] === "flock") {
-    lock = last[2] === String(LOCK_FAILED) ? { path: last[5] } : {}
+  if (last[0] === "flock") {
+    lock = {}
     last.splice(0, 6)
   }
+  if (last[0] === "sh") lock = { path: last.splice(0, 5)[4] }
   if (lock) assert.deepEqual(last.splice(0, 2), ["env", "MACHINE_CLEANUP_LOCK_HELD=1"])
   assert.equal(last[0], "node")
   const script = last[1].replace(/^scripts\//, "")
@@ -97,7 +98,7 @@ describe("remote 내부 함수", () => {
 
   test("잠금이 있으면 실행 전체를 flock 으로 감싸고 홈 경로는 서버에서 푼다", () => {
     const body = remoteScript("hs_delete.ts", ["backup", "a'b"], { path: "~/ops.lock" })
-    assert.match(body, /flock -E 76 -w 300 '\/' flock -E 75 -w 300 "\$HOME"\/'ops\.lock' env MACHINE_CLEANUP_LOCK_HELD=1 node 'scripts\/hs_delete\.ts' 'backup' 'a'\\''b'/)
+    assert.match(body, /flock -E 76 -w 300 '\/' sh -c .* flock -E 75 .* mc "\$HOME"\/'ops\.lock' env MACHINE_CLEANUP_LOCK_HELD=1 node 'scripts\/hs_delete\.ts' 'backup' 'a'\\''b'/)
     assert.match(body, /trap 'rm -rf "\$d"' EXIT/)
   })
 })

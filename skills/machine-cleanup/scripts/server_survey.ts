@@ -483,7 +483,9 @@ export async function survey(target: Target, digest: string, opts: { args: strin
     if (s.tools.has("docker")) data.docker = await section(() => s.docker(data.now))
     else if (config?.configured_images || config?.owned_images) data.docker = { error: "docker 명령이 없다. 설정에는 이미지 항목이 있다" }
     else skip("Docker", "docker 명령이 없다")
-    if (data.docker?.pulls_unknown) skip("이미지를 받은 기록", "docker events 를 읽지 못해 방금 받은 이미지가 후보에 있을 수 있다. 삭제할 때 다시 읽고, 그때도 읽지 못하면 남긴다")
+    // configured_images 와 배포 잠금이 모두 있는 서버는 받은 시각을 보지 않는다
+    if (data.docker?.pulls_unknown && !(config?.configured_images && config.lock && !data.lock_missing))
+      skip("이미지를 받은 기록", "docker events 를 읽지 못해 방금 받은 이미지가 후보에 있을 수 있다. 삭제할 때 다시 읽고, 그때도 읽지 못하면 남긴다")
     data.paths = await section(() => s.paths())
     if (config?.owned_paths) data.real_paths = await s.realPaths()
     data.trash = await section(() => s.trash())

@@ -71,7 +71,6 @@ export function okClearance(root: string, items: string[] = []): string {
     target_digest: "",
     identity: "",
     blocked: [],
-    lock_missing: false,
     images: [],
     image_grace_sec: 0,
     trash: [],

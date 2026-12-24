@@ -74,7 +74,12 @@ export function expandVars(value: string, env: Record<string, string>): string |
   return failed ? null : out
 }
 
-const absent = (error: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")
+// 정말 없는지. 권한이 없거나 중간에 끊긴 링크가 있으면 없는 것이 아니라 읽지 못한 것이다
+function absent(error: unknown, path: string): boolean {
+  if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return false
+  for (let at = path; at.includes("/"); at = at.slice(0, at.lastIndexOf("/"))) if (at && mtimeOf(at) !== null) return existsSync(at)
+  return true
+}
 
 // checkout 기준 상대 glob(`*` 는 경로 한 마디)을 파일 목록으로 푼다. 링크는 가리키는 파일로 본다.
 // 없는 것이 아니라 읽지 못한 폴더나 파일, 끊긴 링크는 problems 에 넣는다
@@ -98,7 +103,7 @@ export function globFiles(root: string, pattern: string, problems: string[]): st
       try {
         names = readdirSync(base)
       } catch (error) {
-        if (!absent(error)) problems.push(`${base} 를 읽지 못했다`)
+        if (!absent(error, base)) problems.push(`${base} 를 읽지 못했다`)
         continue
       }
       for (const name of names.sort()) if (re.test(name)) next.push(`${base}/${name}`)
@@ -109,7 +114,7 @@ export function globFiles(root: string, pattern: string, problems: string[]): st
         try {
           return statSync(f).isFile()
         } catch (error) {
-          if (!absent(error) || mtimeOf(f) !== null) problems.push(`${f} 를 읽지 못했다`)
+          if (!absent(error, f)) problems.push(`${f} 를 읽지 못했다`)
           return false
         }
       })
@@ -181,7 +186,7 @@ export function configuredImages(checkout: string, spec: Json): ConfiguredImages
     try {
       env = envFile(readFileSync(envPath, "utf8"))
     } catch (error) {
-      if (!absent(error)) problems.push(`${envPath} 를 읽지 못했다`)
+      if (!absent(error, envPath)) problems.push(`${envPath} 를 읽지 못했다`)
     }
     for (const m of text.matchAll(/^\s*image:\s*["']?([^\s"'#]+)/gm)) add(expandVars(m[1], env) || m[1])
   }

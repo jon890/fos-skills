@@ -31,7 +31,7 @@
 import { readFileSync, writeFileSync } from "node:fs"
 import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
-import { fromRemoteRegistry, RECENT_SEC } from "./lib/image_refs.ts"
+import { canonical, fromRemoteRegistry, RECENT_SEC } from "./lib/image_refs.ts"
 import { pathOwner, plainPath } from "./lib/owned_paths.ts"
 import { type Json, OPTIONAL_ITEMS } from "./lib/server_config.ts"
 import { type Blocked, type Clearance, digest, loadTarget, type Target } from "./lib/server_state.ts"
@@ -289,6 +289,16 @@ export function blockedOf(survey: Json, target: Pick<Target, "state" | "problems
 // 설정의 잠금으로 배포와 겹치지 않는지. 잠금 파일이 없으면 경로가 틀렸을 수 있다
 const locksDeploy = (survey: Json, cfg: Json): boolean => Boolean(cfg.lock) && !survey.lock_missing
 
+// 이름을 풀지 못한 설정 가운데 이 이미지일 수 있는 것. 변수 앞에 적힌 글자가 이미지 이름의 앞부분과 같으면 그럴 수 있다.
+// 이름을 통째로 변수로 적은 것은 어느 이미지나 될 수 있다. content_tags 를 적은 서버는 그 이름을 content_tags 가 정한다
+function unresolvedFor(image: Json, unresolved: string[], contentTags: boolean): string[] {
+  const names = [...(image.tags ?? []), ...(image.repos ?? []).map((r: string) => `${r}:`)].map(canonical)
+  return unresolved.filter((ref) => {
+    const head = canonical(ref.slice(0, ref.indexOf("$")))
+    return head ? names.some((n) => n.startsWith(head)) : !contentTags
+  })
+}
+
 // 이미지 하나의 등급. 설정의 소유 규칙이 먼저고, 설정이 가리키는 이미지를 아는 서버는 그 규칙, 모르는 서버는 공통 규칙이다
 function gradeImage(image: Json, survey: Json, cfg: Json, own: string[]): Grade & { owner?: string; single?: boolean } {
   const owned = cfg.owned_images ?? []
@@ -299,7 +309,7 @@ function gradeImage(image: Json, survey: Json, cfg: Json, own: string[]): Grade 
   if (grade.grade === "유지") return grade
   // 배포 잠금을 모르는 서버에서는 배포가 막 받은 이미지를 남긴다
   if (!locksDeploy(survey, cfg) && isRecent(image, survey.now)) return RECENT
-  const unresolved: string[] = survey.docker.unresolved_refs ?? []
+  const unresolved = unresolvedFor(image, survey.docker.unresolved_refs ?? [], Boolean(cfg.configured_images.content_tags?.length))
   if (unresolved.length) return { ...grade, reason: `${grade.reason}. 설정에서 이름을 풀지 못한 이미지가 있어(${unresolved.join(", ")}) 그것인지 확인한다`, single: true }
   return canPullAgain(image, containerd, own) ? grade : { ...grade, single: true }
 }
@@ -394,7 +404,6 @@ export function clearanceOf(survey: Json, target: Pick<Target, "identity" | "con
   const list = <T>(items: T[]): T[] => (open ? items : [])
   return {
     ...base,
-    lock_missing: Boolean(survey.lock_missing),
     images: list(imageItems(c.images).map(([, item]) => item)),
     image_grace_sec: cfg.configured_images && locksDeploy(survey, cfg) ? 0 : RECENT_SEC,
     trash: list(c.trash.filter((t: Json) => !t.keep).map((t: Json) => ({ name: t.name, moved: t.moved }))),

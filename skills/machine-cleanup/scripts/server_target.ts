@@ -40,10 +40,13 @@ const USAGE = "usage: server_target.ts (--host NAME | --local) [--overlay FILE] 
 // 줄 앞에 번호, 인용 기호, 서버 이름이 있어도 설정 줄로 읽는다
 const SETTING = /서버\s*설정(?:\s*파일)?[*_`]*\s*[:：][*_]*\s*(.*)$/
 const OLD_SETTING = /오버레이[*_`]*\s*[:：][*_]*\s*(.+)$/
-// 콜론 없이 표나 문장에 적은 설정 파일
-const LOOSE = /서버\s*설정.*(?:^|[\s"'`(|])(?:\/|~\/)\S*\.md\b/
-// 파일 이름이나 경로로 보이는 값. `팀/개인 규칙` 같은 설명은 아니다
-const PATHISH = /\.md\b|^[^\s가-힣]*\/[^\s가-힣]*(?:\s|$)/
+// 줄이 "서버 설정" 으로 시작하면 설명 문장이 아니라 설정 줄이다
+const STRICT = /^\s*(?:[-*+]\s+)?[*_`]*서버\s*설정/
+const NAMED = /서버\s*설정|오버레이/
+// 경로로 보이는 값. `docker/npm 은 뺀다` 같은 설명은 아니다
+const PATHISH = /^["'`[(<]*(?:\/|~\/|\.{1,2}\/|\$)|\.md\b|^[\w.-]+(?:\/[\w.-]+)+$/
+// 줄 안의 절대 경로로 적은 Markdown 파일
+const MD_PATH = /(?:^|[\s"'`(|:：<[])((?:\/(?!\/)|~\/)[^\s"'`)|<>\]]+\.md)\b/g
 
 // 줄의 값에서 경로를 읽는다. 백틱이나 따옴표로 감쌌으면 그 안, 아니면 줄 끝까지다
 const pathIn = (value: string): string | null => {
@@ -53,22 +56,42 @@ const pathIn = (value: string): string | null => {
 
 // 개인 오버레이 본문에서 설정 파일 경로를 모두 찾는다. `~/` 는 이 컴퓨터의 홈으로 푼다.
 // 설정 줄인데 절대 경로를 읽지 못한 줄은 bad 다. 말없이 넘기면 설정이 있는 서버를 설정 없는 서버로 다룬다.
-// 전부터 쓰던 "오버레이" 줄은 설명 문장일 수 있어, 경로나 파일 이름처럼 보일 때만 bad 로 본다
-export function pointers(text: string, home: string): { paths: string[]; bad: string[] } {
+// "서버 설정" 으로 시작하지 않는 줄은 설명 문장일 수 있어, 값이 경로처럼 보일 때만 bad 로 본다.
+// 그 밖에 적힌 Markdown 파일은 maybe 다. 설정인지는 파일을 읽어야 안다. named 는 설정을 말하는 줄에 있다는 뜻이다
+export type Pointers = { paths: string[]; bad: string[]; maybe: { path: string; line: string; named: boolean }[] }
+export function pointers(text: string, home: string): Pointers {
+  const full = (path: string): string => (path.startsWith("~/") ? `${home}/${path.slice(2)}` : path)
   const paths = new Set<string>()
   const bad: string[] = []
+  const maybe: Pointers["maybe"] = []
   for (const line of text.split("\n")) {
-    const setting = SETTING.exec(line)
-    const value = (setting ?? OLD_SETTING.exec(line))?.[1]
-    if (value === undefined) {
-      if (LOOSE.test(line)) bad.push(line.trim())
+    const value = (SETTING.exec(line) ?? OLD_SETTING.exec(line))?.[1]
+    const path = value === undefined ? null : pathIn(value)
+    if (path) paths.add(full(path))
+    else if (value !== undefined && (STRICT.test(line) || PATHISH.test(value))) {
+      bad.push(line.trim())
       continue
     }
-    const path = pathIn(value)
-    if (path) paths.add(path.startsWith("~/") ? `${home}/${path.slice(2)}` : path)
-    else if (setting || PATHISH.test(value)) bad.push(line.trim())
+    // 감싸지 않은 값은 줄 끝까지가 한 경로다. 그 안의 경로를 또 읽지 않는다
+    if (path && value!.trim() === path) continue
+    for (const m of line.matchAll(MD_PATH)) maybe.push({ path: full(m[1]), line: line.trim(), named: NAMED.test(line) })
   }
-  return { paths: [...paths], bad }
+  return { paths: [...paths], bad, maybe: maybe.filter((m) => !paths.has(m.path)) }
+}
+
+// 설정 줄의 꼴이 아니어도 본문에 적힌 설정 파일은 등록된 것으로 본다. 말없이 넘기면 그 서버가 설정 없는 서버가 된다
+function withMaybe({ paths, bad, maybe }: Pointers): { paths: string[]; bad: string[] } {
+  const found = new Set(paths)
+  const unread = new Set(bad)
+  for (const { path, line, named } of maybe) {
+    try {
+      const text = readFileSync(path, "utf8")
+      if (/^```json/m.test(text) && /"host"\s*:/.test(text)) found.add(path)
+    } catch {
+      if (named) unread.add(line)
+    }
+  }
+  return { paths: [...found], bad: [...unread] }
 }
 
 // 첫 ```json 블록을 읽는다
@@ -98,7 +121,7 @@ const problemOf = (value: Json): string => {
   }
 }
 
-const badLine = (line: string): Entry => ({ path: "개인 오버레이", names: null, error: `설정 줄에서 절대 경로를 읽지 못했다(${line})` })
+const badLine = (line: string): Entry => ({ path: "개인 오버레이", names: null, error: `설정 줄에서 절대 경로를 읽지 못했거나 그 파일이 없다(${line})` })
 
 function readEntry(path: string): Entry {
   try {
@@ -119,7 +142,7 @@ export function registered(home: string): Registered {
   if (!found) return { paths: [], bad: [] }
   if ("error" in found) return { error: `개인 오버레이 자리를 확인하지 못했다: ${found.path} (${found.error})` }
   if ("moveTo" in found) return { error: moveHint(found) }
-  return pointers(readFileSync(found.path, "utf8"), home)
+  return withMaybe(pointers(readFileSync(found.path, "utf8"), home))
 }
 
 // 등록된 설정의 목록과 내용의 해시. 읽지 못한 파일도 그 사실이 들어간다

@@ -151,6 +151,11 @@ describe("hs_survey 명령", () => {
     rmSync(join(h.box.root, "shared.yaml"))
     assert.match(only().error, /services\/b\/compose\.yaml 를 읽지 못했다/)
     rmSync(join(h.cfg.checkout, "services/b"), { recursive: true })
+    for (const gone of ["services/web/.env", "services/gone"]) {
+      symlinkSync(join(h.box.root, "없는 곳"), join(h.cfg.checkout, gone))
+      assert.match(only().error, /를 읽지 못했다/, gone)
+      rmSync(join(h.cfg.checkout, gone))
+    }
     write(join(h.cfg.checkout, "services/web/settings.json"), "{ image: }")
     assert.match(only().error, /settings\.json 의 JSON 을 읽지 못했다/)
     rmSync(join(h.cfg.checkout, "services/web/compose.yaml"))

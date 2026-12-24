@@ -35,10 +35,17 @@ export const shq = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`
 // `~/` 로 시작하면 대상 컴퓨터의 $HOME 아래로 푼다
 export const shPath = (path: string): string => (path.startsWith("~/") ? `"$HOME"/${shq(path.slice(2))}` : shq(path))
 
+// 없는 잠금 파일을 flock 에 넘기면 빈 파일이 생겨, 틀린 경로도 다음 조사부터 배포 잠금으로 보인다. 공통 잠금을 얻은 뒤 있는지 본다.
+// 폴더를 볼 권한이 없으면 있는지 알 수 없으므로 flock 에 맡겨 실패하게 한다
+const IF_LOCKABLE = '{ [ -e "$l" ] || ! [ -x "${l%/*}/" ]; }'
+
 // 명령 앞에 붙일 잠금. 순서를 늘 공통 잠금, 설정 잠금으로 두어 서로 기다리지 않게 한다
 export function lockPrefix(lock: Lock): string {
-  const flock = (code: number, path: string) => `flock -E ${code} -w ${LOCK_WAIT_SEC} ${shPath(path)}`
-  return [flock(COMMON_LOCK_FAILED, COMMON_LOCK), ...(lock.path ? [flock(LOCK_FAILED, lock.path)] : [])].join(" ")
+  const flock = (code: number, path: string) => `flock -E ${code} -w ${LOCK_WAIT_SEC} ${path}`
+  return [
+    flock(COMMON_LOCK_FAILED, shPath(COMMON_LOCK)),
+    ...(lock.path ? [`sh -c ${shq(`l=$1; shift; ${IF_LOCKABLE} && exec ${flock(LOCK_FAILED, '"$l"')} "$@"; exec "$@"`)} mc ${shPath(lock.path)}`] : []),
+  ].join(" ")
 }
 
 export const lockFailure = (code: number, lock: Lock): string | null =>

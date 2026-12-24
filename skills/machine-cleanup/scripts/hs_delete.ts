@@ -118,13 +118,20 @@ function backup(cfg: Json, labels: string[], apply: boolean, keep: number | null
       continue
     }
     if (plan.keep === null && changed.size) {
-      write(1, `남김 ${label}: 조사 뒤 생기거나 바뀐 항목이 있다(${[...changed].join(", ")}). 다시 조사한다\n`)
+      const unread = [...changed].filter(([, why]) => why === UNREAD)
+      write(
+        1,
+        unread.length
+          ? `남김 ${label}: ${UNREAD}(${unread.map(([name]) => name).join(", ")})\n`
+          : `남김 ${label}: 조사 뒤 생기거나 바뀐 항목이 있다(${[...changed.keys()].join(", ")}). 다시 조사한다\n`,
+      )
       continue
     }
     if (plan.keep !== null) write(1, `남김 ${label}: 최신 ${plan.keep}개, 지울 것 ${targets.length}개\n`)
     for (const target of targets) {
-      if (changed.has(target.slice(dir.length + 1))) {
-        write(1, `남김 ${target}: 조사 뒤 생기거나 바뀌었다\n`)
+      const why = changed.get(target.slice(dir.length + 1))
+      if (why) {
+        write(1, `남김 ${target}: ${why}\n`)
         continue
       }
       if (!apply) {
@@ -143,16 +150,19 @@ function backup(cfg: Json, labels: string[], apply: boolean, keep: number | null
   return bad ? 1 : 0
 }
 
-// 조사 때 없었거나 안쪽까지 달라진 항목의 이름. 폴더를 읽지 못하면 null
-function changedEntries(dir: string, surveyed: [string, string | null][]): Set<string> | null {
+const UNREAD = "권한이 없어 안쪽을 읽지 못한 항목이 있어 바뀌었는지 확인하지 못했다"
+
+// 조사 때 없었거나 안쪽까지 달라진 항목의 이름과 이유. 폴더를 읽지 못하면 null
+function changedEntries(dir: string, surveyed: [string, string | null][]): Map<string, string> | null {
   const before = new Map(surveyed)
+  const changed = new Map<string, string>()
   try {
-    return new Set(
-      readdirSync(dir).filter((name) => {
-        const mark = treeMark(`${dir}/${name}`)
-        return mark === null || before.get(name) !== mark
-      }),
-    )
+    for (const name of readdirSync(dir)) {
+      const mark = treeMark(`${dir}/${name}`)
+      if (mark === null) changed.set(name, UNREAD)
+      else if (before.get(name) !== mark) changed.set(name, "조사 뒤 생기거나 바뀌었다")
+    }
+    return changed
   } catch {
     return null
   }

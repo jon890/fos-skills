@@ -94,6 +94,10 @@ describe("셸 인용과 잠금 순서", () => {
 
   test("공통 잠금을 먼저, 설정의 잠금을 나중에 잡는다", () => {
     assert.equal(lockPrefix({}), "flock -E 76 -w 300 '/'")
-    assert.equal(lockPrefix({ path: "~/ops.lock" }), `flock -E 76 -w 300 '/' flock -E 75 -w 300 "$HOME"/'ops.lock'`)
+    assert.match(
+      lockPrefix({ path: "~/ops.lock" }),
+      /^flock -E 76 -w 300 '\/' sh -c '.*\[ -e "\$l" \].* exec flock -E 75 -w 300 "\$l" "\$@"; exec "\$@"' mc "\$HOME"\/'ops\.lock'$/,
+      "파일이 있을 때만 잠근다",
+    )
   })
 })

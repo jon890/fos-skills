@@ -306,7 +306,17 @@ describe("일부만 적은 서버", () => {
       ["pulled:1", "묶음"],
       ["localhost:5000/x:1", "하나씩"],
     ])
-    assert.ok((await picks(["ghcr.io/x/a:${TAG}"])).every(([, how]) => how === "하나씩"))
+    assert.ok(
+      (await picks(["${IMAGE:?없음}"])).every(([, how]) => how === "하나씩"),
+      "통째로 변수면 어느 이미지일지 모른다",
+    )
+    assert.deepEqual(
+      (await picks(["docker.io/library/nginx:${TAG}"])).map(([, how]) => how),
+      ["하나씩", "묶음", "묶음", "하나씩"],
+      "이름을 알면 그 이미지만 하나씩 고른다",
+    )
+    f.configs({ host: "web", checkout: "/srv/app", lock: "/srv/ops.lock", configured_images: { compose: ["compose.yaml"], content_tags: [{ name: "a", files: ["f"], length: 12 }] } })
+    assert.equal((await picks(["${IMAGE:?없음}"]))[0][1], "묶음", "content_tags 가 그 이름을 정한다")
     f.server.files.delete("/srv/ops.lock")
     assert.deepEqual(
       (await picks([])).map(([name]) => name),
@@ -314,7 +324,6 @@ describe("일부만 적은 서버", () => {
       "잠금 파일이 없으면 방금 받은 이미지를 남긴다",
     )
     assert.equal(f.json("clearance.json").image_grace_sec, 86400)
-    assert.equal(f.json("clearance.json").lock_missing, true)
   })
 
   test("서버의 조사 스크립트가 실패하면 모든 삭제를 막는다(REQ3)", async () => {
