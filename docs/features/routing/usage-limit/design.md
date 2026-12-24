@@ -14,7 +14,7 @@
 | REQ6 | 루프가 화면과 구조화 worker 의 오류를 판정한다 |
 | REQ7 | 걸린 제공자를 띄우기에 넘기고, 사전 검사를 통과한 뒤에만 옛 dispatch 를 정리한다 |
 | REQ8 | 띄우기가 리뷰 워크트리의 Git 메타데이터에 표식을 쓰고, 리뷰 등록 명령이 읽는다 |
-| REQ9 | 새 터미널의 실행기가 세션을 찾아 열고, 코디네이터 쪽 명령이 Task 에 연결한다 |
+| REQ9 | 새 터미널의 실행기가 세션을 찾아 열고, 코디네이터 쪽 명령이 Task 에 연결한다. 같은 세션을 도는 터미널은 출발 전과 연결 뒤에 찾는다 |
 | REQ10 | worker 목록을 읽는 코드가 멈춘 까닭을 구분한다 |
 
 ## 책임과 경계
@@ -27,6 +27,9 @@
 | [stalls.ts](../../../../skills/orch/scripts/loop/steps/stalls.ts), [worker-limited.ts](../../../../skills/orch/scripts/lib/worker/worker-limited.ts) | 실행 중 한도를 감지하고 확인 알림의 시각을 둔다 |
 | [relaunch-worker.ts](../../../../skills/orch/scripts/worker/relaunch-worker.ts) | 다른 조합으로 같은 Task 를 다시 띄운다. 새 worker 는 앞 대화를 모르므로 재개 절은 코디네이터가 쓴다 |
 | [resume-worker.ts](../../../../skills/orch/scripts/worker/resume-worker.ts), [resume-exec.ts](../../../../skills/orch/scripts/worker/resume-exec.ts), [resume.ts](../../../../skills/orch/scripts/lib/launch/resume.ts) | 앞의 둘은 코디네이터 쪽 명령과 새 터미널 쪽 실행기다. `resume.ts` 는 둘이 함께 쓰는 세션 찾기와 요청 폴더 형식을 갖고, 바깥 명령을 부르지 않는다 |
+| [resume-lock.ts](../../../../skills/orch/scripts/lib/launch/resume-lock.ts) | 끝난 dispatch 의 세션을 다시 여는 일을 한 번에 하나로 제한한다. 이어 띄우기와 후속 지시가 함께 쓴다 |
+| [session-twins.ts](../../../../skills/orch/scripts/lib/launch/session-twins.ts) | 같은 세션을 도는 다른 터미널을 찾는다. 닫거나 연결하지는 않는다 |
+| [resume-twins.ts](../../../../skills/orch/scripts/loop/steps/resume-twins.ts) | 상주 루프에서, 이어 띄운 뒤 늦게 되살아난 터미널을 닫거나 알린다 |
 
 relaunch 와 resume 의 차례, 출력 줄, 단계마다의 실패와 다음 명령은 각 파일의 머리 주석이 원본이다.
 한도는 새로 띄울 때마다 본다. resume 과 `--terminal` 은 모델을 바꿀 수 없어 보지 않는다.
@@ -56,6 +59,25 @@ relaunch 와 resume 의 차례, 출력 줄, 단계마다의 실패와 다음 명
 출발 신호는 옛 터미널을 닫은 뒤에 쓴다. 실행마다 다른 값을 담아 앞 실행의 신호로 출발하지 않게 하고, 시한이 지나면 실행기가 끝난다.
 실행기는 실행 줄만 쓰고 끝나며 셸이 `exec` 로 에이전트가 된다.
 
+### 한 세션에 터미널 하나
+
+끝난 dispatch 에 후속 지시를 보내면 Orca 가 같은 세션을 새 터미널에서 다시 열고 새 Task 를 만든다.
+상주 루프의 충돌 알림이 끊긴 worker 에 이 후속 지시를 보내는 동안 이어 띄우기가 돌아, 한 대화가 두 터미널에서 돌았다(2026-12-24 실측, 두 건).
+새 Task 라서 "같은 Task 의 마지막 dispatch" 검사로는 찾지 못한다.
+
+- **보내기 전.** 후속 지시는 이어 띄우기, 다시 띄우기와 같은 잠금을 쥐고 보낸다. 잠금을 못 얻거나 그 Task 를 이어받은 dispatch 가 살아 있으면 보내지 않는다. 충돌 알림은 다음 틱에 지금 worker 에게 간다.
+- **출발 전.** 프로세스의 실행 줄에서 세션 id 를, 환경에서 터미널을 읽어 대조한다. Orca 의 터미널 목록에는 세션 id 가 없다. 환경 문자열은 출력하거나 남기지 않는다.
+- **연결 뒤.** 상주 루프가 이어 띄운 지 30분 안인 worker 만 본다. 같은 워크트리에 다른 터미널이 없으면 프로세스를 조회하지 않는다.
+
+| 찾은 터미널 | 출발 전 | 연결 뒤 |
+| --- | --- | --- |
+| 옛 dispatch 의 후속이고 Orca 가 연 것, 화면이 쉬는 중 | 후속 dispatch 와 Task 를 끝내고 그 터미널을 원래 Task 에 연결한다 | 닫고, 받았던 지시서를 남은 worker 에게 보낸다 |
+| 위와 같지만 작업 중 | 띄우지 않고 알린다 | 위와 같다 |
+| 사용자가 연 것일 수 있거나 확인하지 못함 | 띄우지 않고 알린다 | 닫지 않고 한 번만 알린다 |
+
+닫는 조건은 세션 id 와 워크트리가 모두 같을 때뿐이다. 닫은 쪽의 Task 는 취소하고 보드 줄과 검증 담당자는 남은 dispatch 로 옮긴다.
+Claude 와 Codex 가 같은 코드를 쓴다. 환경을 읽는 `ps -E` 는 macOS 의 옵션이라, 다른 운영체제에서는 확인하지 못한 것으로 보고 닫지 않는다.
+
 ## 실패와 일관성
 
 - 풀리는 시각이 지난 창은 소진의 근거로 쓰지 않는다. 소진이 확정된 창이 하나 있으면 다른 창을 읽지 못해도 결과가 같다.
@@ -77,3 +99,5 @@ relaunch 와 resume 의 차례, 출력 줄, 단계마다의 실패와 다음 명
 | DECISION1 | 오래된 한도 값 | 100% 로 읽은 값은 풀리는 시각까지 쓴다 | 작성자 | 풀리기 전에 100% 였다는 사실만 필요하다 |
 | DECISION2 | 다시 여는 세션의 설정 | 옛 dispatch 가 실제로 쓴 모델과 effort | 작성자 | 같은 worker 를 이어 쓰는 일이다 |
 | DECISION3 | 이어 띄우기의 Run | 옛 dispatch 의 Run 을 쓴다 | 작성자 | 다른 Run 의 worker 를 지금 Run 에 연결하지 않게 한다 |
+| DECISION4 | 같은 세션을 이미 도는 터미널이 작업 중일 때 | 출발 전이면 띄우지 않고 알린다 | 작성자 | 작업 중인 dispatch 를 끊으면 그 턴의 보고가 사라진다 |
+| DECISION5 | 연결 뒤에 살피는 시간 | 30분 | 작성자 | 실측에서 두 터미널은 3분 안에 겹쳤다. 틱마다 드는 조회를 줄인다 |

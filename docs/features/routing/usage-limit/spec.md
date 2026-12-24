@@ -29,7 +29,7 @@
 | REQ6 | 실행 중 걸린 한도를 알린다 | 루프가 멈춤마다 `WORKER-LIMITED` 를 한 번, 풀릴 때까지 한 시간마다 `LIMIT-CHECK` 를 보낸다. worker 에 입력하지 않는다 |
 | REQ7 | 걸린 제공자를 건너뛰고 다시 띄운다 | `orch worker relaunch` 는 이 Run 에서 걸린 제공자를 모두 건너뛴다. 띄울 수 없으면 옛 worker 를 그대로 둔다 |
 | REQ8 | 같은 제공자의 리뷰를 표시한다 | 한도 대체로 구현과 리뷰의 제공자가 같아지면 리뷰 요약에 `같은 제공자 리뷰(한도)` 가 붙는다 |
-| REQ9 | 멈춘 worker 의 대화를 이어 띄운다 | `orch worker resume` 이 같은 워크트리에서 앞 세션을 열고 같은 Task 에 연결한다. 재부팅으로 끊긴 worker 도 같다 |
+| REQ9 | 멈춘 worker 의 대화를 이어 띄운다 | `orch worker resume` 이 같은 워크트리에서 앞 세션을 열고 같은 Task 에 연결한다. 재부팅으로 끊긴 worker 도 같다. 같은 대화는 터미널 하나에서만 돈다. 이미 도는 터미널이 있으면 그것을 연결하거나 띄우지 않고 알린다 |
 | REQ10 | 멈춘 worker 에 맞는 명령을 알린다 | `orch worker adopt` 가 한도에 걸린 worker 에는 relaunch, 재부팅으로 끊긴 worker 에는 resume 을 낸다 |
 
 ## 결정
