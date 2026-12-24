@@ -7,6 +7,7 @@
 // 부르는 쪽이 준 작업의 브랜치도 같은 fetch 로 받아, 원격에 있는지를 pushedBranches 가 받아 둔 ref 에서 읽는다.
 // 번호만 낸다. 어느 작업의 PR 인지는 부르는 쪽이 닫힌 PR 까지 든 목록에서 표시로 가린다.
 // rebase 머지는 제목에 번호가 없어 마무리를 거치지 않으면 후보가 되지 않는다. 기한의 확인이 맡는다.
+// 닫힌 PR 이 머지됐는지도 같은 근거로 가린다(prFate). 번호 없는 커밋이 섞였으면 머지하지 않았다고 단정하지 않는다.
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { defaultBase, git } from "../git.ts"
@@ -14,6 +15,9 @@ import { stateFile } from "../state-layout.ts"
 
 // at 은 머지한 시각(ms, 초 단위)이다
 export type Merged = { number: number; at: number }
+// unnumbered 는 기준 브랜치의 커밋 가운데 제목에 PR 번호가 없는 것의 시각이다. 기준 브랜치를 읽지 못했으면 null 이다.
+// fetched 가 false 면 청한 fetch 가 실패해 받아 둔 ref 가 옛것일 수 있다. fresh 는 이번에 청한 fetch 가 성공했다는 뜻이다
+export type History = { merged: Merged[]; unnumbered: number[] | null; errors: string[]; fetched: boolean; fresh: boolean }
 
 const SUBJECT = /^Merge pull request #(\d+) |\(#(\d+)\)$/
 const seconds = (ms: number) => Math.floor(ms / 1000) * 1000
@@ -29,14 +33,19 @@ function fetchBase(repo: string, base: string, branches: string[]): void {
   if (done.code !== 0) throw new Error(`origin/${base} 를 받지 못했다: ${done.stderr.trim().split("\n")[0] || `종료 코드 ${done.code}`}`)
 }
 
-function fromBase(repo: string, base: string, since: number): Merged[] {
+function fromBase(repo: string, base: string, since: number): { merged: Merged[]; unnumbered: number[] } {
   const done = git(repo, ["log", "--first-parent", `--since=@${since / 1000}`, "--format=%ct%x00%s", `refs/remotes/origin/${base}`, "--"])
   if (done.code !== 0) throw new Error(`받아 둔 origin/${base} 를 읽지 못했다: ${done.stderr.trim().split("\n")[0] || `종료 코드 ${done.code}`}`)
-  return done.stdout.split("\n").flatMap((line) => {
+  const merged: Merged[] = []
+  const unnumbered: number[] = []
+  for (const line of done.stdout.split("\n").filter(Boolean)) {
     const [time, subject = ""] = line.split("\0")
+    const at = Number(time) * 1000
     const found = SUBJECT.exec(subject)
-    return found ? [{ number: Number(found[1] ?? found[2]), at: Number(time) * 1000 }] : []
-  })
+    if (found) merged.push({ number: Number(found[1] ?? found[2]), at })
+    else unnumbered.push(at)
+  }
+  return { merged, unnumbered }
 }
 
 function fromFinish(repo: string): Merged[] {
@@ -58,8 +67,8 @@ export function pushedBranches(repo: string, names: string[]): Set<string> {
 }
 
 // since 뒤에 머지한 PR. 근거 하나를 읽지 못해도 다른 근거의 것은 낸다. 받지 못했거나 읽지 못한 이유는 errors 에 담는다.
-// branches 는 fetch 할 때 함께 받을 브랜치다. fetched 가 false 면 청한 fetch 가 실패해 받아 둔 ref 가 옛것일 수 있다
-export function mergedSince(repo: string, since: number, { fetch, branches = [] }: { fetch: boolean; branches?: string[] }): { merged: Merged[]; errors: string[]; fetched: boolean } {
+// branches 는 fetch 할 때 함께 받을 브랜치다
+export function mergedSince(repo: string, since: number, { fetch, branches = [] }: { fetch: boolean; branches?: string[] }): History {
   const from = seconds(since)
   const errors: string[] = []
   const attempt = <T>(action: () => T, failed: T): T => {
@@ -72,7 +81,16 @@ export function mergedSince(repo: string, since: number, { fetch, branches = [] 
   }
   const base = defaultBase(repo) ?? "main"
   const fetched = !fetch || attempt(() => (fetchBase(repo, base, branches), true), false)
-  const merged = [() => fromBase(repo, base, from), () => fromFinish(repo)].flatMap((read) => attempt<Merged[]>(read, []))
+  const onBase = attempt(() => fromBase(repo, base, from), null)
+  const merged = [...(onBase?.merged ?? []), ...attempt(() => fromFinish(repo), [])]
   // 시각을 읽지 못한 표시(NaN)는 여기서 빠진다
-  return { merged: merged.filter((one) => one.at >= from), errors, fetched }
+  return { merged: merged.filter((one) => one.at >= from), unnumbered: onBase?.unnumbered ?? null, errors, fetched, fresh: fetch && fetched }
+}
+
+// 열린 목록에 없는 PR 이 since 뒤에 머지됐는지. 확인하지 못했으면 null 이다.
+// 머지하지 않았다는 답은 이번에 받은 기준 브랜치에 그 번호도, 그 PR 의 rebase 머지일 수 있는 번호 없는 커밋도 없을 때만 낸다
+export function prFate({ merged, unnumbered, fresh }: History, number: number, since: number): "merged" | "closed" | null {
+  const from = seconds(since)
+  if (merged.some((one) => one.number === number && one.at >= from)) return "merged"
+  return fresh && unnumbered !== null && !unnumbered.some((at) => at >= from) ? "closed" : null
 }
