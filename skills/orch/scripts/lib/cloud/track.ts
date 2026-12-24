@@ -46,7 +46,9 @@ export function cloudPrOf<T extends Pr>(row: CloudRecord, prs: T[]): T | undefin
   const after = Math.floor((row.launchedAt ?? row.startedAt) / 1000) * 1000
   // 브랜치가 같아도 다른 작업의 표시가 있으면 그 작업의 PR 이다
   const sameBranch = (pr: T) => pr.branch === row.branch && Date.parse(pr.createdAt ?? "") >= after && !ANY_MARK.test(pr.body)
-  const found = prs.find((pr) => pr.body.includes(mark)) ?? prs.find(sameBranch)
+  // 자기 표시가 한 줄로 있는 PR 이 먼저다. 줄 안에 든 표시는 다른 작업의 PR 이 인용한 것이 아닐 때만 받는다
+  const ownLine = (pr: T) => pr.body.split("\n").some((line) => line.trim() === mark)
+  const found = prs.find(ownLine) ?? prs.find((pr) => pr.body.includes(mark) && !ANY_MARK.test(pr.body)) ?? prs.find(sameBranch)
   if (found) hideSession(found)
   return found
 }

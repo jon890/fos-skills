@@ -1,7 +1,7 @@
 // 실제 orca, claude, git 을 부르지 않는다. 명령마다 정해 둔 답을 준다.
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
@@ -78,6 +78,15 @@ test("모델, effort, 이름, 본문을 작업 파일로 넘기고 터미널 명
   assert.doesNotMatch(calls[0].join(" "), /\/account|본문/)
   await start({ effort: "기본" })
   assert.ok(!job?.args.includes("--effort"))
+})
+
+test("작업 파일을 쓰지 못하면 터미널을 열지 않고 세션이 없다고 본다", async () => {
+  mkdirSync(dirname(dirname(jobFile("a"))), { recursive: true })
+  writeFileSync(dirname(jobFile("a")), "폴더 자리를 차지한 파일")
+  const done = await start()
+  assert.equal(done.kind, "none")
+  assert.match((done as { reason: string }).reason, /작업 파일을 쓰지 못했다/)
+  assert.deepEqual(calls, [])
 })
 
 test("Orca 가 터미널 생성을 거절하면 세션이 없다고 보고 작업 파일을 지운다", async () => {

@@ -19,7 +19,7 @@ import { withOwnerLock } from "../owner-lock.ts"
 import { launchBranch } from "../spec/spec.ts"
 import { cloudOnlySpec } from "../spec/spec-frontmatter.ts"
 import { stateFile, type StatePlace } from "../state-layout.ts"
-import { orderText, startText, type CloudOrder, type CloudProblem, type CloudRetry, type ProblemKind } from "./confirm.ts"
+import { orderText, startText, type CloudNudge, type CloudOrder, type CloudProblem, type CloudRetry, type ProblemKind } from "./confirm.ts"
 
 export type CloudState = "starting" | "running" | "overdue" | "pr-open" | "ended"
 const STATES: readonly string[] = ["starting", "running", "overdue", "pr-open", "ended"] satisfies CloudState[]
@@ -78,6 +78,8 @@ export type CloudRecord = {
   branchCheckedAt?: number
   // 원격 작업 브랜치의 마지막 커밋과 그것을 처음 본 시각
   branchHead?: { sha: string; at: number }
+  // 그 커밋에서 멈춘 것으로 의심해 이어서 하라고 보낸 글. 새 커밋을 보면 notified.idle 과 함께 지운다
+  nudge?: CloudNudge
   // 세션을 시작한 Orca 계정의 id. 없으면 이 칸이 생기기 전의 기록이다. 메일 주소는 적지 않는다
   account?: string
   // 도는 세션에 마지막으로 보낸 지시. 본문은 적지 않는다
@@ -142,6 +144,7 @@ function valid(row: unknown): row is CloudRecord {
     (row.retry === undefined || (isObject(row.retry) && time(row.retry.count) && time(row.retry.at) && text(row.retry.result))) &&
     (row.branchCheckedAt === undefined || time(row.branchCheckedAt)) &&
     optional((head) => isObject(head) && text(head.sha) && time(head.at))(row.branchHead) &&
+    optional((sent) => isObject(sent) && time(sent.at) && text(sent.result))(row.nudge) &&
     optional(text)(row.account) &&
     [row.base, row.prBase].every(optional(text)) &&
     optional((order) => sentOrder(order) && isObject(order) && text(order.kind))(row.order) &&
@@ -279,6 +282,13 @@ export function foundPr(row: CloudRecord, pr: { number: number; branch: string }
   row.pr = pr.number
   row.branch = pr.branch
   row.prAt = now
+}
+
+// 원격 작업 브랜치의 새 커밋을 적는다. 앞 커밋에서 멈췄다고 보낸 글과 알림은 지나간 일이라 지운다
+export function movedHead(row: CloudRecord, sha: string, now: number): void {
+  row.branchHead = { sha, at: now }
+  delete row.nudge
+  delete row.notified.idle
 }
 
 export function seePrs(row: CloudRecord, numbers: number[]): void {

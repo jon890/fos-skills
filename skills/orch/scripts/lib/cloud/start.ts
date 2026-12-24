@@ -2,6 +2,7 @@
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「시작 명령」, 「실패와 일관성」.
 //
 // 세션이 없다고 보는 것(none)은 세션이 생길 수 없었던 것을 확인한 때뿐이다. 나머지는 모두 모름(unknown)이고 호출자는 도는 것으로 본다.
+//   작업 파일      쓰지 못했다. 터미널을 열기 전이다
 //   Orca 의 거절   작업 파일을 지울 수 있었을 때만이다. 터미널 안의 스크립트(worker/cloud-run.ts)는 파일 이름을 바꿔 가져간 뒤 claude 를 부르므로,
 //                  지울 수 있었으면 그 스크립트가 나중에 돌아도 claude 를 부르지 못한다
 //   신뢰 확인      claude 가 폴더 신뢰를 묻고 멈췄다. 대신 누르지 않는다. 터미널이 닫힌 것을 확인한 뒤에 그렇게 본다
@@ -113,8 +114,12 @@ export async function startCloudSession(input: StartInput, wait: { ms?: number; 
   const pause = wait.sleep ?? sleep
   const effort = input.effort && input.effort !== "기본" ? ["--effort", input.effort] : []
   const job: CloudJob = { cwd: input.dir, configDir: input.account.configDir, args: ["--model", input.model, ...effort, "--name", `orch-${input.id}`, "--cloud", input.prompt] }
-  mkdirSync(dirname(jobFile(input.id)), { recursive: true, mode: 0o700 })
-  writeFileAtomic(jobFile(input.id), JSON.stringify(job), { mode: 0o600 })
+  try {
+    mkdirSync(dirname(jobFile(input.id)), { recursive: true, mode: 0o700 })
+    writeFileAtomic(jobFile(input.id), JSON.stringify(job), { mode: 0o600 })
+  } catch (error) {
+    return { kind: "none", reason: `작업 파일을 쓰지 못했다: ${firstLine((error as Error).message)}` }
+  }
 
   const command = [process.execPath, RUN_SCRIPT, jobFile(input.id)].map(shQuote).join(" ")
   const created = orcaJson<{ terminal?: { handle?: unknown }; handle?: unknown }>(["terminal", "create", "--worktree", `path:${input.repo}`, "--title", "orch-cloud", "--command", command], {

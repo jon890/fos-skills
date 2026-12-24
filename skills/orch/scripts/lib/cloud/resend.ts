@@ -1,5 +1,5 @@
-// 도는 클라우드 세션에 글을 보낸다. 시작하지 못한 것으로 의심하는 세션을 깨우는 글과, 메인과 루프의 추가 지시가 함께 쓴다. 새 세션은 만들지 않는다.
-// 설계: docs/features/orch/cloud-session-launch/design.md 의 「시작 확인과 다시 시도」, 「도는 세션에 보내는 지시」.
+// 도는 클라우드 세션에 글을 보낸다. 시작하지 못했거나 도중에 멈춘 것으로 의심하는 세션을 깨우는 글과, 메인과 루프의 추가 지시가 함께 쓴다. 새 세션은 만들지 않는다.
+// 설계: docs/features/orch/cloud-session-launch/design.md 의 「시작 확인과 다시 시도」, 「시작한 뒤 멈춘 세션」, 「도는 세션에 보내는 지시」.
 //
 // `claude -p "<글>" --cloud <세션 id>` 는 글을 세션의 대기열에 넣고 답을 기다리지 않고 끝난다. 터미널이 필요 없어 루프가 바로 부른다.
 // 계정 조회와 합쳐 SEND_MS 를 넘기면 강제로 끝낸다. 그때는 글이 갔는지 모르므로, 두 번 받아도 해가 없는 글만 보낸다.
@@ -29,6 +29,14 @@ export const resendText = (branch: string): string =>
     `아직 PR 을 열지 않고 일하는 중이면 하던 대로 계속하고, 이 글 때문에 다시 시작하거나 브랜치와 PR 을 더 만들지 않는다. 이때만, 원격에 \`${branch}\` 브랜치가 없으면 먼저 push 한다.`,
   ].join("\n")
 
+export const nudgeText = (branch: string): string =>
+  [
+    "PR 을 이미 열었거나 일을 끝냈으면 아무것도 하지 않는다. 지워진 브랜치를 다시 push 하지도 않는다.",
+    `사람이 지켜보지 않는 자동 확인이다. 원격의 \`${branch}\` 에 한동안 새 커밋이 없어 보낸다. 답을 기다리는 사람은 없다.`,
+    "승인이나 답을 기다리며 멈췄으면 기다리지 말고, 확인 창이 뜨지 않는 다른 방법으로 처음 지시를 이어서 한다.",
+    "일하는 중이면 하던 대로 계속하고, 이 글 때문에 다시 시작하거나 브랜치와 PR 을 더 만들지 않는다.",
+  ].join("\n")
+
 const ORDER_HEAD = "메인이 보내는 추가 지시다. 하던 일을 멈추지 말고 이어 가면서 함께 처리한다. 브랜치와 PR 을 새로 만들지 않는다."
 
 // 결과는 로그, 기록, 알림에 남는다. 명령의 오류에 든 세션 id 와 메일 주소를 가린다. 자르다 만 주소가 남지 않게 가린 뒤에 자른다
@@ -40,6 +48,9 @@ const hidden = (text: string): string =>
 
 // 시작하지 못한 것으로 의심하는 세션을 깨우고 결과를 한 줄로 돌려준다. 보내지 못한 이유도 결과다
 export const resend = (repo: string, row: CloudRecord): string => sendText(repo, row, resendText(row.branch)).result
+
+// 시작한 뒤 멈춘 것으로 의심하는 세션에 이어서 하라고 보낸다. 결과는 resend 와 같다
+export const nudge = (repo: string, row: CloudRecord): string => sendText(repo, row, nudgeText(row.branch)).result
 
 // 추가 지시를 보낸다. 보내기 전에 기록하고 결과를 뒤에 채운다. 기록에는 본문을 남기지 않는다
 export function sendOrder(repo: string, row: CloudRecord, kind: OrderKind, text: string): SendResult {
