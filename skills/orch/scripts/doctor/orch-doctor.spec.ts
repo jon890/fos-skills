@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict"
 import { render as renderFeedback } from "../lib/records/feedback.ts"
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { once } from "node:events"
 import { createServer } from "node:net"
@@ -29,6 +29,7 @@ import { withProbe, type Probe } from "../lib/distribution/multi-mac-policy.ts"
 import type { PrFacts } from "../lib/github/port.ts"
 import { spawnFailure, type RunOptions, type RunResult, type Runner } from "../lib/proc.ts"
 import { sshCommandFor } from "../lib/launch/ssh-agent.ts"
+import { main as installCli } from "./install-cli.ts"
 import { main, reportError } from "./orch-doctor.ts"
 import { splitNext } from "../lib/help/next.ts"
 
@@ -837,6 +838,21 @@ describe("orch 명령 판정", () => {
     })
     assert.equal(offPath.code, 0)
     assert.match(offPath.stdout, new RegExp(`^CLI-NOT-ON-PATH ${dirname(copy)}\n  ~/\\.zshenv에 export PATH=`, "m"))
+  })
+
+  test("~/.local/bin/orch 의 내용은 같고 실행 권한만 없으면 문제 없음으로 지나가지 않고 CLI-STALE 과 다시 까는 명령을 내고, 그 명령 뒤에는 사라진다", async () => {
+    const skill = pluginSkill()
+    const copy = join(tmp, "home", ".local", "bin", "orch")
+    chmodSync(copy, 0o644)
+    const args = ["--skip-version", "--skip-questions", "--skill-dir", skill]
+    const got = await doctor(args)
+    assert.equal(got.code, 0)
+    assert.match(got.stdout, new RegExp(`^CLI-STALE ${copy}\n  고칠 명령: \\S+ doctor install-cli$`, "m"))
+    assert.doesNotMatch(got.stdout, /CLI-NOT-ON-PATH/)
+    const fixed = await inProcess(() => installCli(["--target", copy]), { env, cwd: tmp, runner })
+    assert.equal(fixed.code, 0, fixed.stderr)
+    assert.match(fixed.stdout, /^CLI-UPDATED /m)
+    assert.doesNotMatch((await doctor(args)).stdout, /CLI-/)
   })
 
   test("저장소 파일의 옛 꼴과 스크립트 직접 경로를 고칠 새 꼴과 함께 알린다", async () => {

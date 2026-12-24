@@ -131,7 +131,7 @@
 // orch 명령 판정(늘 본다):
 //     Claude 세션의 Bash 는 플러그인 bin/ 이 PATH 에 있어 사람 셸(Codex 포함)의 PATH 를 볼 수 없다. 그래서 ~/.local/bin/orch 사본을 본다.
 //     스킬 번들의 플러그인 루트에 실행기 bin/orch 가 없으면(이 기능 이전 배치) 판정하지 않는다.
-//     사본이 없거나 표지(fos-skills orch launcher)가 없으면 CLI-MISSING, 내용이 지금 실행기와 다르면 CLI-STALE 이고 다음 줄에 고칠 명령이 온다.
+//     사본이 없거나 표지(fos-skills orch launcher)가 없으면 CLI-MISSING, 내용이 지금 실행기와 다르거나 실행 권한이 없으면 CLI-STALE 이고 다음 줄에 고칠 명령이 온다.
 //     사용자 셸을 로그인 셸로 PATH 없이 열어 얻은 PATH(`orch worker launch` 가 보는 것과 같다. lib/launch/worker-path.ts)에서 첫 orch 가 실행기가 아니거나 node 가 없으면
 //     CLI-NOT-ON-PATH 와 셸 설정 안내다. ~/.zshrc 에만 둔 PATH 는 읽지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //
@@ -293,7 +293,7 @@ import { callerRun, mainDoctorLines } from "../lib/coordinator/main-guard.ts"
 import { BOARD_FILE, boardRoot, defaultBoardPath, legacyBoardIn } from "../../../../modules/work-board/path.ts"
 import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
 import { legacyBoardRoot, resolveBoardSetting } from "../lib/board/board-file.ts"
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs"
+import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs"
 import { bundleRoot, installLayout, staleBundle, staleLoopBundles } from "../lib/coordinator/loop-bundle.ts"
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
@@ -1453,6 +1453,15 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
   return lines
 }
 
+function executable(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
 // 머리 주석의 「orch 명령 판정」. Claude 세션의 Bash 는 플러그인 bin/ 이 PATH 에 있어 사람 셸의 PATH 를 볼 수 없다.
 // 그래서 ~/.local/bin/orch 사본이 있는지, 지금 실행기와 같은지, 플러그인 bin/ 을 뺀 PATH 에 그 폴더가 있는지를 본다
 function checkCli(skillDir: string): string[] {
@@ -1468,7 +1477,7 @@ function checkCli(skillDir: string): string[] {
   }
   if (!body.slice(0, 400).includes(LAUNCHER_MARK)) return [`CLI-MISSING ${file}`, fix]
   const lines: string[] = []
-  if (body !== readFileSync(launcher, "utf8")) lines.push(`CLI-STALE ${file}`, fix)
+  if (body !== readFileSync(launcher, "utf8") || !executable(file)) lines.push(`CLI-STALE ${file}`, fix)
   // launch 가 worker 를 띄우기 전에 보는 것과 같은 판정이다(lib/launch/worker-path.ts). 프로세스의 PATH 는 플러그인 bin/ 이 들어 있어 보지 않는다
   const worker = checkWorkerOrch()
   if (!worker.ok) lines.push(`CLI-NOT-ON-PATH ${dirname(file)}`, ...worker.fix.map((line) => `  ${line}`))
