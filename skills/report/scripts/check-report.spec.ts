@@ -56,6 +56,7 @@ describe("브라우저가 뒤 내용을 삼키는 태그", () => {
   test("닫지 않은 주석이 다음 주석까지 삼키면 잡는다", () => {
     assert.ok(found("<!-- 첫 절\n<p>사라진다</p>\n<!-- 둘째 절 -->\n<p>뒤</p>").includes("4 tag"))
     assert.deepEqual(found("<!-- 첫 절 -->\n<!-- 둘째 절 -->\n<p>뒤</p>"), [])
+    assert.deepEqual(found("<!-- 주석은 <!-- 로 연다 -->\n<p>뒤</p>"), [])
   })
 
   test("주석 안에만 <html 이 있으면 <html> 요소가 없는 파일이다", () => {
@@ -72,10 +73,10 @@ describe("밖의 자원", () => {
   })
 
   test("url= 을 빼거나 띄어 쓴 meta refresh 도 다른 주소로 넘긴다", () => {
-    for (const content of ["0; https://example.com", "0;url = https://example.com", "0 https://example.com"]) {
+    for (const content of ["0; https://example.com", "0;url = https://example.com", "0 https://example.com", "0; 2026-report.html"]) {
       assert.deepEqual(found("<p>본문</p>", `<meta http-equiv="refresh" content="${content}">`), ["2 external"], content)
     }
-    assert.deepEqual(found("<p>본문</p>", '<meta http-equiv="refresh" content="300">'), [])
+    for (const content of ["300", " 300 ", "300;", "300 ;", "0.5"]) assert.deepEqual(found("<p>본문</p>", `<meta http-equiv="refresh" content="${content}">`), [], content)
   })
 
   test("같은 속성을 두 번 쓰면 브라우저처럼 앞의 값을 본다", () => {

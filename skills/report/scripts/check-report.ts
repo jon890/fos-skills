@@ -9,13 +9,15 @@
 //   node "$SKILL_DIR/scripts/check-report.ts" --korean <파일.html> 보이는 글을 korean-check 의 check.ts 로 검사한다
 //
 // korean-check 의 검사기는 .md 만 받고, HTML 을 그대로 넘기면 태그로 시작하는 줄을 건너뛰어 금지어를 놓친다.
-// 그래서 --korean 은 보이는 글을 임시 .md 로 써서 넘긴다. 줄 머리의 <, |, # 는 \ 를 붙여
-// 표 행이나 제목으로 읽혀 검사에서 빠지지 않게 한다.
+// 그래서 --korean 은 보이는 글을 임시 .md 로 써서 넘긴다. 줄 머리의 <, |, #, ```, ---, [이름]: 은 \ 를 붙여
+// 표 행이나 제목으로 읽혀 검사에서 빠지지 않게 하고, ~ 에도 붙여 취소선으로 읽히지 않게 한다.
+// 그래서 --korean 이 알리는 열은 붙인 \ 만큼 --text 출력보다 밀린다.
 // korean-check 는 KOREAN_CHECK 환경 변수, 이 스킬의 형제 디렉터리, ~/.claude/skills/korean-check 순서로 찾는다.
 // 플러그인 설치본은 저장소 전체를 복사하므로 형제 디렉터리에 있다.
 //
 // 검사 항목 (위반 줄 형식: <파일>:<줄>: <종류>: <설명>)
 //   tag       닫히지 않은 태그, 짝이 맞지 않는 끝 태그, <html> 이 없는 파일. 끝 태그를 생략할 수 있는 요소도 닫아야 한다
+//             따옴표가 어긋난 속성, 닫지 않은 주석, <script/> 처럼 뒤 내용을 삼키는 표기도 막는다
 //   external  밖에서 불러오는 script, CSS, 글꼴, 이미지 같은 자원. data: 와 # 는 허용한다.
 //             개인 오버레이에 적은 HTTPS 주소는 HTML 스타일시트 링크에서만 허용한다.
 //             CSS 주석 안의 url() 은 보지 않는다. 상대 경로도 다른 파일에 기대므로 막는다. 본문의 <a href="https://..."> 는 허용한다
@@ -31,7 +33,7 @@
 //   태그를 열고 닫고, script·style(과 title·textarea)의 안쪽은 끝 태그까지 글로 보고, 글과 속성 값의 문자 참조를 푼다.
 //   이름 문자 참조는 entities.ts 의 HTML5 표(2231개)로 푼다.
 //
-// 종료 코드: 0 통과, 1 위반, 2 검사기가 돌지 못함 (인자가 틀렸거나 파일이 없음, --korean 에서 korean-check 를 못 찾음)
+// 종료 코드: 0 통과, 1 위반, 2 검사기가 돌지 못함 (인자가 틀렸거나 파일이 없거나 UTF-8 로 읽지 못함, --korean 에서 korean-check 를 못 찾음)
 
 import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
@@ -240,7 +242,7 @@ export function parseHtml(text: string, handlers: Handlers): void {
   let i = 0
   let raw: string | null = null
   let rawKind: "raw" | "rcdata" = "raw"
-  // 자체 닫힘은 SVG 와 MathML 안에서만 닫는다. HTML 요소에서는 여는 태그와 같다
+  // 안쪽을 글로 읽는 요소(script, title 등)의 자체 닫힘은 SVG 와 MathML 안에서만 닫는다. HTML 에서는 여는 태그와 같다
   let foreign = 0
   while (i < n) {
     if (raw !== null) {
@@ -303,7 +305,9 @@ export function parseHtml(text: string, handlers: Handlers): void {
       // 닫는 꼴은 `-->` 와 `--!>` 다. 뒤에 그런 꼴이 없을 때만 `<!-->`, `<!--->` 가 빈 주석으로 닫힌다
       const close = /--!?>/.exec(text.slice(i + 4))
       if (close) {
-        if (text.slice(i + 4, i + 4 + close.index).includes("<!--")) handlers.swallow?.("주석이 닫히지 않고 다음 주석까지 이어진다", lineAt(i))
+        const inside = text.slice(i + 4, i + 4 + close.index)
+        // 안에 `<!--` 글자만 적은 주석은 제대로 닫힌 것이다. 그 앞에 태그가 있어야 내용을 삼킨 것이다
+        if (/<\/?[a-zA-Z][^>]*>/.test(inside.slice(0, Math.max(0, inside.lastIndexOf("<!--"))))) handlers.swallow?.("주석이 닫히지 않고 다음 주석까지 이어진다", lineAt(i))
         i = i + 4 + close.index + close[0].length
       } else if (text[i + 4] === ">") i += 5
       else if (text.startsWith("->", i + 4)) i += 6
@@ -408,7 +412,7 @@ class Checker {
     if (inSvg && tag !== "a") names = [...new Set([...names, "href", "xlink:href"])]
     if (tag === "input" && (a.get("type") ?? "").toLowerCase() === "image") names = ["src"]
     // `초; url=주소` 의 `url=` 은 생략할 수 있다. 초 뒤에 글이 있으면 주소다
-    if (tag === "meta" && (a.get("http-equiv") ?? "").toLowerCase() === "refresh" && /^[\s\d.]*[\s;,]*[^\s;,\d.]/.test(a.get("content") ?? "")) {
+    if (tag === "meta" && (a.get("http-equiv") ?? "").toLowerCase() === "refresh" && /^[\d.]*(?:[^\s;,\d.]|[\s;,]+[^\s;,])/.test((a.get("content") ?? "").trim())) {
       this.add("external", "<meta http-equiv=refresh> 가 다른 주소로 넘긴다", line)
     }
     for (const name of names) {
