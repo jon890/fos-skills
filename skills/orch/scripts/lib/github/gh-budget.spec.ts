@@ -673,3 +673,63 @@ test("호출 기록은 조회 이름만 남기고 인자, 브랜치 이름, 응�
   )
   assert.doesNotMatch(text, /secret/)
 })
+
+test("git 저장소가 아닌 폴더에는 .orch 를 만들지 않고 명령 결과를 그대로 낸다", (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "gh-no-repo-"))
+  const repo = mkdtempSync(join(tmpdir(), "gh-repo-"))
+  const saved = { ORCH_DIR: process.env.ORCH_DIR, ORCH_GH_CACHE: process.env.ORCH_GH_CACHE }
+  t.after(() => {
+    for (const dir of [folder, repo]) rmSync(dir, { recursive: true, force: true })
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  process.env.ORCH_GH_CACHE = "1"
+  const both = (dir: string) => {
+    for (const args of [
+      ["pr", "list", "--json", "number"],
+      ["pr", "merge", "7"],
+    ])
+      assert.deepEqual(
+        budgetGh(args, dir, "same", () => ({ code: 3, stdout: "out", stderr: "err", timedOut: false })),
+        { code: 3, stdout: "out", stderr: "err", timedOut: false },
+      )
+  }
+  // 상대경로 ORCH_DIR 도 그 폴더 안에 생긴다
+  for (const orchDir of [undefined, "work/.orch"]) {
+    if (orchDir === undefined) delete process.env.ORCH_DIR
+    else process.env.ORCH_DIR = orchDir
+    both(folder)
+    assert.deepEqual(readdirSync(folder), [])
+  }
+  delete process.env.ORCH_DIR
+  // 저장소이거나 이미 orch 루트가 있는 폴더에는 지금처럼 적는다
+  mkdirSync(join(repo, ".git"))
+  mkdirSync(join(folder, ".orch"))
+  for (const dir of [repo, folder]) {
+    both(dir)
+    assert.equal(existsSync(join(dir, ".orch/state/gh/logs")), true, dir)
+  }
+})
+
+test("호출 기록을 쓸 수 없어도 명령 결과를 그대로 낸다", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "gh-unwritable-"))
+  const saved = { ORCH_DIR: process.env.ORCH_DIR, ORCH_GH_CACHE: process.env.ORCH_GH_CACHE }
+  t.after(() => {
+    rmSync(repo, { recursive: true, force: true })
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  process.env.ORCH_GH_CACHE = "1"
+  // 폴더 자리에 파일이 있어 아무것도 쓸 수 없다
+  process.env.ORCH_DIR = join(repo, "file")
+  writeFileSync(join(repo, "file"), "")
+  for (const args of [
+    ["pr", "list", "--json", "number"],
+    ["pr", "merge", "7"],
+  ])
+    assert.equal(budgetGh(args, repo, "same", () => ({ code: 0, stdout: "out", stderr: "", timedOut: false })).stdout, "out")
+})
