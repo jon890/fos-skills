@@ -6,7 +6,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe } from "node:test"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
-import { linkBoardPr, prTaskRef, findBoardItems, interimOf, noteLine, prNumbers, seedDefaultSteps } from "./board.ts"
+import { linkBoardPr, prTaskRef, findBoardItems, interimOf, noteLine, prNumbers, registerBoard, seedDefaultSteps } from "./board.ts"
+import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
+import { withGitHub } from "../github/port.ts"
 import { boardWriteSeam } from "./board-file.ts"
 import { intermediateOps, opArgs, rewriteFirst } from "./board-ops.ts"
 import type { BoardOp } from "../../../../../modules/work-board/ops.ts"
@@ -253,4 +255,78 @@ test("기본 단계를 넣기 직전에 다른 명령이 단계를 더했으면 
   })
   // 단계가 아닌 줄만 늘었으면 그 줄을 남기고 기본 단계를 넣는다
   assert.deepEqual(seeded({ details: ["인계 받음(원격): 요약", "뒤에 더한 설명"] }).details, ["인계 받음(원격): 요약", "뒤에 더한 설명", "1. PR 머지"])
+})
+
+describe("registerBoard", () => {
+  const quiet = <T>(work: () => T): T => {
+    const write = process.stderr.write
+    process.stderr.write = (() => true) as typeof process.stderr.write
+    try {
+      return work()
+    } finally {
+      process.stderr.write = write
+    }
+  }
+  // 저장소 하나에 보드와 지시서를 두고 워크트리 new 에 띄운다. GitHub 조회는 모두 실패한다
+  function launch(items: unknown[], text: string, before?: (file: string) => void) {
+    const repo = mkdtempSync(join(tmp, "register-"))
+    mkdirSync(join(repo, ".git"), { recursive: true })
+    mkdirSync(join(repo, ".orch"))
+    const file = join(repo, ".orch/board.json")
+    const spec = join(repo, "spec.md")
+    writeFileSync(file, JSON.stringify({ items }))
+    writeFileSync(spec, `# 테스트\n${text}`)
+    let first = true
+    if (before)
+      boardWriteSeam.before = () => {
+        if (first) before(file)
+        first = false
+        return undefined
+      }
+    const saved = process.env.ORCH_DIR
+    delete process.env.ORCH_DIR
+    try {
+      const got = quiet(() => withGitHub(new MemoryGitHub(), () => registerBoard(repo, spec, join(repo, "new"), "new", "review/new", "d1")))
+      return { got, items: JSON.parse(readFileSync(file, "utf8")).items as Record<string, any>[] }
+    } finally {
+      if (saved !== undefined) process.env.ORCH_DIR = saved
+      delete boardWriteSeam.before
+    }
+  }
+  const other = { id: "new", title: "이름만 같은 일", status: "doing", worktree: "impl-wt", branch: "feat/impl", details: [{ text: "1. 구현", done: false }] }
+
+  test("대상을 못 찾은 리뷰와 검증은 이름이 같은 기존 항목을 고치지 않고 새 항목을 만든다", () => {
+    for (const [text, role] of [
+      ["리뷰 PR: #99", "review"],
+      ["worker 역할: 검증", "verify"],
+    ])
+      for (const status of ["doing", "done", "decide"]) {
+        const existing = { ...other, status }
+        const made = launch([existing, { ...other, id: "new-r2" }], text)
+        assert.deepEqual(made.items[0], existing)
+        assert.equal(made.items.length, 3)
+        assert.equal(made.items[2].id, "new-r3")
+        assert.equal(made.items[2].workers[0].role, role)
+        assert.deepEqual(made.got, { item: "new-r3", role, attached: false })
+      }
+  })
+
+  test("새 리뷰 항목을 쓰기 직전에 같은 id 가 생기면 다음 이름으로 만들고 그 id 를 돌려준다", () => {
+    const made = launch([], "리뷰 PR: #99", (file) => writeFileSync(file, JSON.stringify({ items: [other] })))
+    assert.deepEqual(made.items[0], other)
+    assert.equal(made.items[1].id, "new-r2")
+    assert.equal(made.got?.item, "new-r2")
+  })
+
+  const rows = [1, 2].map((number) => ({ id: `r${number}`, number, name: `줄${number}`, requirements: [], after: [], status: "계획 전", prs: [] }))
+  const feature = { id: "a", status: "doing", feature: "docs/features/a", details: [{ text: "1. 기능 technical-design", done: true }], workers: [], "pr-rows": rows }
+
+  test("기능 단계가 없는 지시서의 PR 줄 번호도 그 줄에 배정하고, 없는 번호면 보드를 고치지 않고 알린다", () => {
+    const made = launch([feature], "보드 항목 id: a\nPR 줄: 2")
+    assert.deepEqual(made.got?.prRow, { number: 2, name: "줄2" })
+    assert.equal(made.items[0].workers[0]["pr-row"], "r2")
+    const reviewed = launch([feature], "보드 항목 id: a\nPR 줄: 2\n리뷰 PR: #99")
+    assert.equal(reviewed.items[0].workers[0]["pr-row"], "r2")
+    assert.throws(() => launch([feature], "보드 항목 id: a\nPR 줄: 9"), /PR 줄 9 가 없다/)
+  })
 })

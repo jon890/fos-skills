@@ -6,7 +6,7 @@
 //   applyOp 는 거절해도 받은 메모리 보드를 되돌리지 않는다. 거절된 보드는 부른 쪽(저장소)이 버린다.
 //   거절 종류(RefusalKind)는 호출부가 갈래를 나누는 닫힌 목록이다. message 는 사람에게 보이는 글일 뿐 계약이 아니다.
 //   경고는 생긴 차례대로 warnings 에 담는다. 경고 뒤 거절하는 동작은 거절 결과에도 그때까지의 경고를 담는다.
-//   지문(guard)은 지금 board.ts 와 같은 자리에서 검사한다. 앞당기면 머지된 PR 이나 없는 항목의 결과가 바뀐다(설계 DECISION7).
+//   지문(guard)은 CLI 만 채우고 각 동작 안에서 검사한다. 계획 함수로 앞당기면 머지된 PR 이나 없는 항목의 결과가 바뀐다(설계 DECISION7).
 //   --pr-rows, --links, --facts 는 글이면 그 자리에서 JSON 으로 해석하고, 해석한 값이면 꼴만 본다.
 
 import { createHash } from "node:crypto"
@@ -763,14 +763,15 @@ function settleStatus(item: Item, settle: Settle = absorbedIds(item).length > 0 
   } else item.status = "doing"
 }
 
-// 일반 줄에 PR 줄의 진행을 적었으면 PR 줄의 진행 문구로 적는 명령을 알린다(REQ9). 줄은 그대로 저장한다
+// 일반 줄에 PR 줄의 진행을 적었으면 PR 줄의 진행 문구로 적는 명령을 알린다(REQ9). 줄은 그대로 저장한다.
+// 머지된 줄은 pr-row 가 진행 문구를 거절하므로 명령 없이 이유만 알린다
 function warnHandLine(item: Item, id: string, text: string, warn: Warn): boolean {
   const row = handLineRow(item, text.replace(LEAD_MARK, ""))
   if (!row) return false
   const target = row.number === null ? `--row-id ${row.id}` : String(row.number)
   warn(
     "hand-line",
-    `${id} 의 일반 줄에 PR 줄(${[rowLabel(row), row.name].filter(Boolean).join(" ")})의 진행을 적었다. 진행은 PR 줄의 진행 문구에 적는다: orch board pr-row ${id} ${target} --progress "<문구>"`,
+    `${id} 의 일반 줄에 PR 줄(${[rowLabel(row), row.name].filter(Boolean).join(" ")})의 진행을 적었다. ${rowMerged(row) ? "이미 머지된 PR 줄이라 진행을 더 적지 않아도 된다" : `진행은 PR 줄의 진행 문구에 적는다: orch board pr-row ${id} ${target} --progress "<문구>"`}`,
   )
   return true
 }
@@ -1469,7 +1470,7 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     if (a.report && (!reporter || reporter.status !== "done")) throw new Refused(`완료 보고를 받은 worker 줄이 없다: ${id}`)
     const merged = mergedPrs(item)
     if ((pr && (merged.has(pr) || undonePrs(item).includes(pr))) || reporter?.["feature-report"] === "done") return false
-    // CLI 는 --if-rev 를 반드시 받는다. orch 는 잠금 안에서 다시 계산하므로 지문 없이 부른다(설계 DECISION7)
+    // CLI 는 --if-rev 를 반드시 받는다. orch 는 계획 함수가 잠금 안에서 다시 계산하거나 줄을 비교하므로 지문 없이 부른다(설계 DECISION7)
     if (a.ifRev !== undefined && linesRev(item) !== a.ifRev) throw new Refused(`읽은 뒤 ${id} 의 줄이 바뀌어 저장하지 않았다. 다시 읽어 판정한다`, "stale")
     if (a.ifPrRev !== undefined && prRowsRev(item) !== a.ifPrRev) throw new Refused(`읽은 뒤 ${id} 의 PR 줄이 바뀌어 저장하지 않았다. 다시 읽어 판정한다`, "stale")
     const [source, lines] = stepSource(item)
@@ -1705,12 +1706,14 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     if (a.cmd === "worker-add") {
       if (!("workers" in item) && a.keepCurrent && typeof item.worktree === "string" && item.worktree.trim()) {
         const working = Boolean(item.worktree && a.keepDispatch)
+        // 줄의 pr 은 번호 하나다. 항목에 PR 이 여럿이면 어느 것이 이 worker 의 것인지 몰라 비운다. 항목의 pr 칸은 그대로다
+        const prs = keptPrs(item.pr)
         rows.push({
           role: a.keepCurrent,
           dispatch: a.keepDispatch ?? null,
           worktree: String(item.worktree ?? ""),
           branch: typeof item.branch === "string" ? item.branch : null,
-          pr: item.pr ?? null,
+          pr: prs.length === 1 ? prValue(prs[0]) : null,
           status: working ? "working" : "done",
           at: stamp,
           endedAt: working ? null : stamp,
@@ -1735,9 +1738,8 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
           item.feature = a.fields.feature
           item["feature-repo"] = a.fields["feature-repo"]
         }
-        for (const key of ["task", "task-ref"] as const) {
-          if (!item[key] && a.fields[key]) item[key] = a.fields[key]
-        }
+        // 업무 번호와 주소는 둘 다 비었을 때만 채운다(set 의 fill 과 같다). 따로 채우면 서로 다른 업무를 가리킬 수 있다
+        if (!item.task && !item["task-ref"]) for (const key of ["task", "task-ref"] as const) if (a.fields[key]) item[key] = a.fields[key]
         // PR 줄이 있는 항목의 구현 이후 단계는 단계 줄을 만들지 않고 PR 줄에 배정한다.
         // 단 PR 줄이 모두 머지된 뒤의 기능 전체 verify, docs-consolidate 는 PR 줄 없이 단계 줄을 이어받는다(board-feature-pr-rows 스펙 DECISION10)
         const afterRows = hasPrRows(item) && prRowsOf(item).every(rowMerged) && a.featureStages.every((stage) => /^기능 (?:verify|docs-consolidate)(?:\s|$)/.test(stage))
@@ -1866,7 +1868,9 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
       row.status = "working"
       row.endedAt = null
       item.workers = rows
-      if (work(row)) {
+      // 대표 칸은 가장 늦게 맡긴 작업 중 구현·후속 줄이다. 끊긴 옛 줄을 되살릴 때는 더 늦은 줄이 있으면 대표를 두고, 새로 맡길 때는 이 줄이 가장 늦다
+      const newer = sameLostDispatch && rows.some((one) => one !== row && work(one) && one.status === "working" && one.at.localeCompare(row.at) > 0)
+      if (work(row) && !newer) {
         const sameRepresentative = item.worktree === row.worktree
         item.worktree = row.worktree
         if (row.branch !== null) item.branch = row.branch

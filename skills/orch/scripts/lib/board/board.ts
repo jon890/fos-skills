@@ -71,14 +71,22 @@ export function specItemId(repo: string, text: string): string | null {
   }
 }
 
-// 새 항목 지시서를 시작하기 전에 registerBoard 에서 쓸 id 를 구한다.
-export function newBoardItemId(repo: string, worktree: string, name = ""): string | null {
+// 새 항목 지시서를 시작하기 전에 registerBoard 에서 쓸 id 를 구한다. review 는 리뷰나 검증 지시서인가다
+export function newBoardItemId(repo: string, worktree: string, name = "", review = false): string | null {
   const fallback = name || basename(worktree) || null
   try {
-    return newestWorktreeItem(readBoard(boardPath(repo)), basename(worktree))?.id ?? fallback
+    const items = readBoard(boardPath(repo))
+    return newestWorktreeItem(items, basename(worktree))?.id ?? (review && fallback ? freeItemId(items, fallback) : fallback)
   } catch {
     return fallback
   }
+}
+
+// 보드에 없는 새 id. 이미 있는 이름(다른 항목에 합쳐진 id 포함)이면 뒤에 -r2, -r3 을 붙인다
+function freeItemId(items: BoardItem[], wanted: string): string {
+  let id = wanted
+  for (let n = 2; itemById(items, id); n++) id = `${wanted}-r${n}`
+  return id
 }
 
 export function artifactBoardId(repo: string, text: string, worktree: string, name = ""): string | null {
@@ -86,7 +94,8 @@ export function artifactBoardId(repo: string, text: string, worktree: string, na
   if (document.format !== "frontmatter" || document.meta.board.none) return null
   const { id, new: fresh } = document.meta.board
   if (id) return specItemId(repo, text)
-  if (fresh) return newBoardItemId(repo, worktree, name)
+  const review = workerRoleOf(text) !== null || document.meta.pr !== undefined
+  if (fresh) return newBoardItemId(repo, worktree, name, review)
   try {
     const file = boardPath(repo)
     const items = readBoard(file).filter((item) => item.status !== "decide")
@@ -288,6 +297,8 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
       /* 결과 JSON 이 없는 명령이다 */
     }
   }
+  // 지시서의 `PR 줄:` 번호(board.pr_row)
+  const prRow = prRowOf(text)
   // rowPr 은 이 worker 가 이어서 다루는 PR 이다. 그 PR 이 걸린 PR 줄의 배정을 유지한다
   function add(item: BoardItem | undefined, id: string, role: WorkerRole, stages = "", todo = "", rowPr = ""): boolean {
     const op: BoardOp = {
@@ -299,12 +310,15 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
       ...(todo ? { todoSteps: todo } : {}),
       ...(item ? keepArgs(item) : {}),
       ...(rowPr && hasPrRows(item) ? { rowPr } : {}),
+      ...(prRow !== null && hasPrRows(item) ? { prRow: String(prRow) } : {}),
     }
     const done = writeBoard(file, [op])
     if (done.code === 0) {
       noteRow(done.stdout)
       return true
     }
+    // 지시서가 고른 PR 줄에 배정할 수 없으면 다른 자리에 붙이지 않는다. 기능 단계 지시서와 같다
+    if ("prRow" in op && !done.result.ok && done.result.refusal.kind === "invalid") throw new Error(done.stderr.trim())
     process.stderr.write(`보드: worker 줄을 쓰지 못했다: ${done.stderr.trim() || done.code}\n`)
     if (remembered.value) remembered.value.attached = false
     return false
@@ -368,13 +382,15 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     return "item" in found ? found.item : undefined
   }
   const same = explicit || reviewRole ? undefined : freshOnly ? newestWorktreeItem(open, wt) : findSame()
-  const id = explicit || (same?.id as string | undefined) || name || basename(worktree)
+  const wanted = explicit || (same?.id as string | undefined) || name || basename(worktree)
+  // 여기까지 온 리뷰와 검증은 붙일 대상을 찾지 못했다. 이름만 같은 다른 항목을 고치지 않게 새 id 로 만든다
+  const id = reviewRole ? freeItemId(items, wanted) : wanted
+  if (reviewRole && remembered.value?.item !== id) remembered.value = undefined
   const title = specTitle(text, { items, explicit, task, id })
   const item = items.find((row) => row.id === id)
   const r = result(item, id, reviewRole ?? (item ? "follow" : "impl"))
   const reportOnly = noPrInstruction(text)
   const featureStages = !reviewRole && featureSpecOf(text) !== null ? featureStagesOf(text) : null
-  const prRow = prRowOf(text)
   // 차수를 생략한 implementation 은 파서가 1/1 로 채운다. PR 줄이 둘 이상이면 그 1 은 줄을 고를 근거가 아니라 차수 없이 넘긴다.
   // 채운 값을 넘기면 동시에 띄운 구현 worker 가 모두 1번 줄에 붙는다. 줄이 하나면 1/1 이 그 줄이라 그대로 둔다
   const partUnknown = prRowsOf(item).length > 1 && !/(?:^|\s)implementation\s+\d+\/\d/.test(featureStageLine(text)?.text ?? "")
@@ -387,7 +403,7 @@ function registerBoardOnce(repo: string, spec: string, worktree: string, name: s
     if (seeded) write([{ kind: "set", id, fields: { stages: "" }, detail: detailLines(withoutSeed) }], item)
     const root = mainCheckout(repo)
     const feature = featureFolderOf(text, root)
-    // 업무 칸은 fill 없이 넘긴다(worker-add 는 fill 을 받지 않는다)
+    // 업무 칸은 worker-add 가 번호와 주소가 모두 빌 때만 채운다(set 의 fill 과 같다)
     write([
       {
         kind: "worker-add",
@@ -605,7 +621,7 @@ export function taskOf(text: string, pattern: RegExp | null = null): SpecTask | 
 
 export { hasTask }
 
-// 지시서의 업무 연결 줄과 그 번호를 어댑터로 맞춘 task-ref. 설정을 읽지 못하면 번호를 그대로 쓰지 않고 ref 를 null 로 둔다
+// 지시서의 업무 연결 줄과 그 번호를 어댑터로 맞춘 task-ref. 설정을 읽지 못하면 맞추지 않은 번호를 그대로 ref 로 두고 stderr 에 알린다. 업무 줄이 없을 때만 ref 가 null 이다
 export function taskRefOf(repo: string, text: string): { task: SpecTask | null; adapter: TaskAdapter | null; ref: string | null } {
   const task = taskOf(text, boardSettings(repo).taskLine)
   let adapter: TaskAdapter | null = null
