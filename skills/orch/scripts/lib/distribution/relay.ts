@@ -569,8 +569,10 @@ function closedBeforeQuestion(env: Env, m: ClosedMessage, peer: Peer): RelayReco
 // 원격 쪽이 가져오기 요청을 받았다. 열린 질문을 닫아 알리고 되돌림은 잠금 밖에서 한다. 되돌림을 마친 뒤 온 요청은 무시한다
 function receivePull(env: Env, m: PullMessage, peer: Peer, messageId: string): Outcome {
   const received = readRecord(env.repo, m.id)
-  // 기록이 없으면 인계 요청이 아직 처리되지 않았을 수 있다(GitHub 에 닿지 않는 틱, 다음 --sync 로 미룬 요청). 끝내면 인계를 받은 뒤 되돌리지 않는다
-  if (!received || received.role !== "receive" || received.peer.id !== peer.id) return skip(messageId, `이 인스턴스가 그 상대에게서 받은 인계 ${m.id} 의 기록이 없다`, received?.role !== "send")
+  // 기록이 없으면 인계 요청이 아직 처리되지 않았을 수 있다(GitHub 에 닿지 않는 틱, 다음 --sync 로 미룬 요청). 끝내면 인계를 받은 뒤 되돌리지 않는다.
+  // 인계를 받으면 저절로 풀리므로, 상대 등록을 고치라고 알리는 HANDOFF-SKIP 대신 기록에만 남는 HANDOFF-WAIT 를 한 번 낸다
+  if (!received) return { outcome: "held", lines: [`HANDOFF-WAIT ${m.id} 가져오기 요청이 왔지만 그 인계를 아직 받지 않았다. 인계를 받은 뒤 이어 간다`] }
+  if (received.role !== "receive" || received.peer.id !== peer.id) return skip(messageId, `이 인스턴스가 그 상대에게서 받은 인계 ${m.id} 의 기록이 없다`, received.role !== "send")
   if (received.pullDoneAt) return { outcome: "done", lines: [] }
   received.pullRequestedAt ??= iso()
   writeRecord(env.repo, received)

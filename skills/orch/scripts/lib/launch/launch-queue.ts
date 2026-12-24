@@ -551,6 +551,7 @@ export async function dropLaunchWaitsOfItem(repo: string, item: string): Promise
 // 상주 루프가 다시 부른 요청(REPLAY_ID)이 기다리는 사이 그 브랜치의 기능을 다른 인스턴스에 넘겼으면 시작하지 않을 이유를 낸다.
 // 넘긴 기능의 항목은 dropLaunchWaitsOfItem 이 지우지만, 등록할 때 보드 항목을 하나로 정하지 못한 요청은 item 이 없어 남는다. 그 요청을 시작 직전에 막는다.
 // 끝나지 않은 인계는 언제나 막는다. 회신까지 끝난 인계는 요청을 등록한 뒤에 보낸 것만 막는다. 되돌아온 기능은 verificationTargets 가 없어 막지 않는다.
+// 브랜치 없이 넘긴 기능은 기록에 비교할 브랜치가 없어 막지 못한다. 추측해서 막지 않는다.
 // admitLaunch 와 deferLaunch 가 REPLAY_ID 를 지우므로 그 앞에서 부른다. 인계 기록을 읽지 못하면 막지 않는다
 export function replayHandedOver(repo: string, branch: string | null | undefined): string | null {
   const id = process.env[REPLAY_ID]
