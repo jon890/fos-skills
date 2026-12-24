@@ -73,8 +73,8 @@ export function checkPublicMerge(cwd: string, base: string, head: string): Publi
   // 충돌하면 종료 코드 1 과 함께 첫 줄에 트리를 낸다. 다른 실패는 트리 없이 끝난다
   const tree = merged.stdout.split("\n")[0].trim()
   const hasTree = /^[0-9a-f]{40,64}$/.test(tree)
-  // 공개 경로를 건드리지 않은 PR 의 충돌은 여기서 막지 않고 기존 머지 경로가 판정한다. 계산 실패는 아래에서 unknown 이다
-  if (!touched.length && hasTree && !merged.timedOut && (merged.code === 1 || (merged.code === 0 && !publicChanged(cwd, [base, tree])))) return { verdict: "none", ...at }
+  // 공개 경로를 건드리지 않은 PR 은 합친 트리에서도 공개 경로가 그대로면 충돌하더라도 기존 머지 경로가 판정한다. 계산 실패는 아래에서 unknown 이다
+  if (!touched.length && hasTree && !merged.timedOut && (merged.code === 0 || merged.code === 1) && !publicChanged(cwd, [base, tree])) return { verdict: "none", ...at }
   if (merged.code === 1 && hasTree) return { verdict: "unknown", ...at, reason: "최신 기준 브랜치와 합치면 충돌한다" }
   if (merged.code !== 0 || merged.timedOut || !hasTree) return { verdict: "unknown", ...at, reason: `합친 트리를 계산하지 못했다: ${oneLine(merged.stderr) || `종료 코드 ${merged.code}`}` }
   // 기준 브랜치가 문서 이름을 바꿨으면 PR 의 고침이 새 이름에 합쳐진다. 기준에서 합친 트리로 바뀌는 공개 경로도 본다

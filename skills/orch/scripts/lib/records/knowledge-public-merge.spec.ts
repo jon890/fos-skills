@@ -188,3 +188,16 @@ for (const [name, answer] of [
     assert.equal(check(other).verdict, "none")
   })
 }
+
+test("공개 경로를 건드리지 않은 PR 도 충돌한 합친 트리에 새 공개 문서가 생기면 none 으로 넘기지 않는다", () => {
+  const root = fake.commit({ "docs/draft/review.md": good("Codex 리뷰") })
+  const base = fake.commit({ [A]: good("Codex 리뷰") }, [root], "docs: 폴더째 공개로 옮김")
+  const head = fake.commit({ "docs/draft/review.md": good("Codex 리뷰"), "docs/draft/new.md": good("새 문서") }, [root], "docs: 더함")
+  // 진짜 git 은 옛 폴더에 더한 문서를 새 폴더로 옮겨 놓고 충돌로 알린다
+  const tree = fake.commit({ [A]: good("Codex 리뷰"), "docs/knowledge/public/new.md": good("새 문서") })
+  const got = withRun(
+    (argv, opts) => (argv.includes("merge-tree") ? { code: 1, stdout: `${tree}\n`, stderr: "", timedOut: false } : fake.runner(argv, opts)),
+    () => checkPublicMerge("/r", base, head),
+  )
+  assert.equal(got.verdict, "unknown")
+})
