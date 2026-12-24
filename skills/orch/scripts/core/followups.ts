@@ -65,13 +65,16 @@ function boardLines(value: unknown): { text: string; done: boolean }[] {
   })
 }
 
-// 배포 뒤 확인이 붙은 열린 미러 줄의 `<보드 항목>#<PR>`(followupKey). 보드 항목은 board.json 의 값 그대로 받는다
-export function checkedFollowups(items: Record<string, unknown>[]): Set<string> {
+// 배포 뒤 확인이 붙은 열린 미러 줄의 `<보드 항목>#<PR>`(followupKey). 보드 항목은 board.json 의 값 그대로 받는다.
+// ignored 는 그 항목에서 제외한 PR 이다. 제외한 PR 을 기다리는 확인은 루프가 돌리지 않으므로 세지 않는다
+export function checkedFollowups(items: Record<string, unknown>[], ignored: (item: Record<string, unknown>) => ReadonlySet<string> = () => new Set()): Set<string> {
   const prs = new Set<string>()
   for (const item of items) {
     if (item.status === "done") continue
-    const checks = new Set(stepChecksOf(item).map((one) => one.step))
-    if (!checks.size) continue
+    const defs = stepChecksOf(item)
+    if (!defs.length) continue
+    const skip = ignored(item)
+    const checks = new Set(defs.filter((one) => !skip.has(one.pr)).map((one) => one.step))
     // core 는 보드 모듈을 읽지 않아 details 와 next 를 모두 본다. 번호와 미러 글이 함께 맞아야 하므로 다른 줄을 잘못 잡지 않는다
     for (const line of [item.details, item.next].flatMap(boardLines)) {
       const number = /^\s*(\d+)[.)]?\s/.exec(line.text)?.[1]
