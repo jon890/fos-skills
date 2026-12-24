@@ -47,7 +47,9 @@ export function commands(root: string, skill: string, paths: string[]): [string,
   const skills = skill === "spec" ? [skill] : [skill, "spec"]
   const found: [string, string][] = []
   const seen = new Set<string>()
-  for (const sub of targets(root, paths)) {
+  // 경로마다 따로 정한다. 루트 문서가 섞인 목록을 한 번에 넘기면 대상을 정하지 못해 하위 프로젝트의 명령을 빠뜨린다
+  const subs = paths.length > 0 ? new Set(paths.flatMap((path) => targets(root, [path]))) : targets(root, [])
+  for (const sub of subs) {
     const [value, source] = lookup(root, skills, NAME, sub)
     if (value === null) continue
     for (const command of codes(value)) {
