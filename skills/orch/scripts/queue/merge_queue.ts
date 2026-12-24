@@ -80,7 +80,7 @@
 //   기본 모드에서는 미해결 스레드와 검사 중 HEAD 변경으로 뺀 PR 만 정리 전에 한 번 다시 판정한다. before-merge 의 합치기 요청 한도 보류는 다시 판정하지 않는다.
 //   재판정의 CI 대기 합계는 PR 마다 최대 5분(--check-timeout 이 더 짧으면 그 값)이고, 실패한 체크 등 다른 보류는 다시 보지 않는다.
 //   worker 가 고쳐야 하는 보류(통합 테스트 기록 누락, 미해결 리뷰 스레드, 합친 사본 검사 실패. 이유가 여럿이면 모두 한 번에)는 그 PR 브랜치의 살아 있는 worker 에게
-//   PR 을 머지 큐에서 뺀 이유와 준비 보고 방법을 보낸다(lib/pr/tell-worker.ts). Run 은 --sweep-arg 로 준 --run 이고,
+//   PR 을 머지 큐에서 뺀 이유와 준비 보고 방법을 보낸다(lib/pr/tell-worker.ts). Run 은 --sweep-arg 로 준 --run(`--run=값` 도 같고 여럿이면 마지막 값)이고,
 //   Run 이나 worker 가 없으면 `<PR> worker 에게 알리지 않…` 줄만 찍는다. 체크 실패와 충돌은 보내지 않는다. 상주 루프의 CI 감시와
 //   충돌 처리가 그 worker 에게 이미 보낸다. worker 가 있는데 보내지 못했으면(한도 화면이나 선택 창, 전송 실패) 큐가 다시 보내지 않고
 //   held 의 이유 끝에 `<dispatch> 에 보내지 못했다(…). 이 이유를 worker 에게 대신 전한다` 를 붙인다. 상주 루프가 그 이유를 QUEUE-DROPPED 로 코디네이터에게 보낸다
@@ -135,7 +135,7 @@
 //
 // 충돌: update-branch 가 충돌로 실패하거나 mergeable 이 CONFLICTING 인 PR 은 `CONFLICT <PR> <이유>` 를 찍고 큐에서 뺀다.
 //   --stop-on-hold 여도 다음 PR 로 간다. 충돌한 PR 하나 때문에 머지할 수 있는 뒤 PR 이 함께 멈추지 않게 하기 위해서다.
-//   정리 인자의 --run 으로 지정한 Run 에 QUEUE-CONFLICT 메시지를 보낸다. Run 이 없으면 로그에만 남긴다.
+//   정리 인자의 --run(`--run=값` 도 같다)으로 지정한 Run 에 QUEUE-CONFLICT 메시지를 보낸다. Run 이 없으면 로그에만 남긴다.
 //   그 PR 의 worker 에게 base 를 합치라고 보내는 일은 상주 루프의 충돌 처리와 notify-conflicts.ts 가 한다(pr-conflict).
 //   충돌로 뺀 PR 은 큐 끝에 `QUEUE-CONFLICT 번호...` 로 다시 모으고 `QUEUE-HELD` 에도 든다. 종료 코드는 1 이다.
 //   update-branch 의 다른 실패(검사한 HEAD 와 다르다 같은 것)는 지금처럼 멈춘다
@@ -291,7 +291,7 @@ import { afterQueue, stopOnConfig, sweep } from "./steps/finish.ts"
 import { closeJoins, JOIN_DIR_ENV } from "./steps/join.ts"
 import type { StepContext } from "./steps/model.ts"
 import { StepState, Usage } from "./steps/model.ts"
-import { parseArgs, sweepRun } from "./steps/options.ts"
+import { parseArgs, runArg } from "./steps/options.ts"
 import { endTurn, turn } from "./steps/pr.ts"
 import { out } from "./steps/runtime.ts"
 import { selectQueue } from "./steps/select.ts"
@@ -404,7 +404,7 @@ async function claimedMain(argv: string[]): Promise<number> {
     // 머리 주석의 「PR 실행권」. 자식 명령이 물려받지 않게 환경에서 지운다
     const inherit = process.env.ORCH_QUEUE_CLAIM_TOKEN
     delete process.env.ORCH_QUEUE_CLAIM_TOKEN
-    const run = sweepRun(opts.sweepArgs)
+    const run = runArg(opts.sweepArgs)
     const claimed = claimPrs(
       opts.repo,
       "queue",

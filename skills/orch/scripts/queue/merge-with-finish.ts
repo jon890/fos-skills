@@ -45,7 +45,7 @@
 //     --finish-arg ARG        finish-pr.ts 에 더 넘길 인자. 하나씩 준다. 값이 `--` 로 시작하면 `--finish-arg=--run` 처럼 쓴다
 //     --run RUN_ID            worker 를 찾을 Orca Run. finish-pr.ts 에 `--run` 을 넘기고, 머지 큐의 정리 단계에도
 //                             `--sweep-arg --run --sweep-arg RUN_ID` 를 넘겨 다른 Run 의 worker 터미널을 건너뛰게 한다.
-//                             `--finish-arg=--run` 으로만 준 값도 정리 단계에 넘긴다. 셋 다 없으면 설정 파일의 finish.run 을 정리 단계에 넘긴다
+//                             `--finish-arg=--run` 으로만 준 값도 정리 단계에 넘긴다. 마무리 인자와 정리 인자의 Run 은 `--run=값` 꼴도 같게 읽는다. 셋 다 없으면 설정 파일의 finish.run 을 정리 단계에 넘긴다
 //                             (마무리는 finish.run 을 스스로 읽는다). 이때 마무리 인자에도 `--run <finish.run>` 을 넘겨 프로세스
 //                             명령줄만 보고 Run 을 알게 한다. 정리 인자로만 준 Run 은 마무리 인자에 넘기지 않는다
 //                             (마무리가 쓰는 Run 이 바뀌기 때문이다). 그것도 없으면 경고 한 줄을 내고, 정리 인자의
@@ -128,7 +128,7 @@ import { emit, shortEnv } from "../lib/output.ts"
 import type { Rule } from "../lib/output.ts"
 import { scriptPath } from "../lib/commands.ts"
 import { joinDir, joinFile, JOIN_DIR_ENV, readJoin, writeJoin } from "./steps/join.ts"
-import { DECLINED_BOT_OPTION } from "./steps/options.ts"
+import { DECLINED_BOT_OPTION, runArg } from "./steps/options.ts"
 
 const SCRIPT = fileURLToPath(import.meta.url)
 const USAGE_NEXT = "`orch queue merge --help` 로 옵션을 확인한다"
@@ -178,6 +178,13 @@ function pairValue(args: string[], name: string): string | null {
   return values.size === 1 ? [...values][0] : null
 }
 
+// 인자 목록의 Run. 없으면 null 이다. `--run 값` 꼴끼리 값이 다르면 Usage 다.
+// `--run=값` 이 섞이면 받는 명령처럼 마지막 값이다(상주 루프의 자동 머지는 queue.sweep_args 의 `--run=값` 뒤에 `--run <큐의 Run>` 을 덧붙인다)
+function argsRun(args: string[]): string | null {
+  pairValue(args, "--run")
+  return runArg(args) ?? null
+}
+
 // Run 을 알아야 하는 정리 옵션. Run 없이 넘기면 cleanup-sweep 이 사용법 오류로 끝난다
 const RUN_ONLY_SWEEP_ARGS: readonly string[] = ["--close-own-taken-over"]
 
@@ -186,7 +193,7 @@ const RUN_ONLY_SWEEP_ARGS: readonly string[] = ["--close-own-taken-over"]
 function scopeSweep(wrapper: Wrapper, queue: string[], configRun: string | null): string[] {
   if (queue.includes("--no-sweep")) return queue
   const sweepRun = sweepArgRun(queue)
-  const runs = new Set([wrapper.run, pairValue(wrapper.finishArg, "--run"), sweepRun].filter((v): v is string => Boolean(v)))
+  const runs = new Set([wrapper.run, argsRun(wrapper.finishArg), sweepRun].filter((v): v is string => Boolean(v)))
   if (runs.size > 1) throw new Usage(`--run 의 값이 서로 다르다: ${[...runs].sort().join(", ")}`)
   const run = runs.size === 1 ? [...runs][0] : configRun
   if (!run) {
@@ -212,7 +219,7 @@ function scopeSweep(wrapper: Wrapper, queue: string[], configRun: string | null)
 function sweepArgRun(queue: string[]): string | null {
   const sweep: string[] = []
   for (let i = 0; i < queue.length - 1; i++) if (queue[i] === "--sweep-arg") sweep.push(queue[i + 1])
-  return pairValue(sweep, "--run")
+  return argsRun(sweep)
 }
 
 // 마무리 인자에 더할 Run. 명령줄 --run 이 먼저고, 마무리 인자와 정리 인자에 Run 이 없을 때만 설정의 finish.run 을 쓴다.
@@ -521,7 +528,7 @@ export async function main(argv: string[]): Promise<number> {
   }
   // 머리 주석의 0. 마무리를 띄우기 전에 잡는다. 실행권 없이 띄운 마무리를 거절 뒤에 끝내면 진행 중인 쪽의 마무리를 끝낼 수 있다
   const token = newToken()
-  const run = wrapper.run ?? pairValue(wrapper.finishArg, "--run")
+  const run = wrapper.run ?? argsRun(wrapper.finishArg)
   const claimed = claimPrs(
     wrapper.repo,
     "queue",

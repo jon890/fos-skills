@@ -267,7 +267,7 @@ export function reasonText(reason: Reason, s: TestTimesSettings): string {
 
 export const BOARD_ITEM_ID = "test-speed-slow"
 export const BOARD_TITLE = "느린 테스트 줄이기"
-export const BOARD_FIRST_LINE = "test-speed 스킬로 원인을 분류하고 줄인다"
+export const BOARD_FIRST_LINE = "동작을 바꾸지 않고 줄인다. 전후 시간은 `orch test-times bench` 로 재고, 빼거나 줄인 확인은 PR 에 적는다"
 
 // 보드 항목의 하위 줄(설계 「보드 항목과 알림」)
 export function boardLines(j: Judgement, s: TestTimesSettings): string[] {

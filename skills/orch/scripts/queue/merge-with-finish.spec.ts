@@ -761,6 +761,37 @@ describe("merge-with-finish --run", () => {
     lacks(c.finishes()["449"], "run_cfg")
   })
 
+  test("--finish-arg=--run=값 꼴로만 준 Run 도 정리 단계에 간다", async (t) => {
+    const c = setup(t)
+    c.writeConfig({ finish: { run: "run_cfg" } })
+    const r = await c.wrap(["--repo", c.tmp, "--finish-arg=--run=run_cli", "449"])
+    assert.equal(r.code, 0, both(r))
+    const [line] = c.lines("queue")
+    has(line, "--sweep-arg --run --sweep-arg run_cli")
+    lacks(line, "run_cfg")
+    lacks(c.finishes()["449"], "run_cfg")
+  })
+
+  test("정리 인자의 --run=값 도 Run 으로 읽어, finish.run 을 앞에 붙이거나 Run 이 필요한 정리 옵션을 빼지 않는다", async (t) => {
+    const c = setup(t)
+    for (const config of [{ finish: { run: "run_cfg" } }, {}]) {
+      c.reset()
+      c.writeConfig(config)
+      const r = await c.wrap(["--repo", c.tmp, "--no-finish", "--sweep-arg", "--run=run_sweep", "--sweep-arg", "--close-own-taken-over", "449"])
+      assert.equal(r.code, 0, both(r))
+      assert.deepEqual(c.lines("queue"), [`queue --repo ${c.tmp} --sweep-arg --run=run_sweep --sweep-arg --close-own-taken-over 449`])
+      lacks(r.stderr, "경고:")
+    }
+  })
+
+  // 상주 루프의 자동 머지는 queue.sweep_args 의 --run=값 을 바꾸지 않고 뒤에 --run <큐의 Run> 을 덧붙인다
+  test("정리 인자의 --run=옛값 뒤에 --run 값이 있으면 cleanup-sweep 처럼 마지막 값이라 --run 과 다르지 않다", async (t) => {
+    const c = setup(t)
+    const r = await c.wrap(["--run", "run_q", "--repo", c.tmp, "--no-finish", "--sweep-arg", "--run=run_old", "--sweep-arg", "--run", "--sweep-arg", "run_q", "449"])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(count(c.lines("queue")[0], "--sweep-arg --run "), 1)
+  })
+
   // 정리 인자의 Run 을 마무리에 넘기면 마무리가 스스로 읽는 finish.run 과 다른 Run 을 쓰게 되는 동작 변경이다
   test("정리 인자로만 준 Run 은 finish.run 이 있어도 마무리 명령줄에 넘기지 않는다", async (t) => {
     const c = setup(t)
@@ -805,6 +836,8 @@ describe("merge-with-finish --run", () => {
       ["--run", "a", "--finish-arg=--run", "--finish-arg", "b", "449"],
       ["--run", "a", "--sweep-arg", "--run", "--sweep-arg", "b", "449"],
       ["--finish-arg=--run", "--finish-arg", "a", "--sweep-arg", "--run", "--sweep-arg", "b", "449"],
+      ["--run", "a", "--finish-arg=--run=b", "449"],
+      ["--run", "a", "--sweep-arg", "--run=b", "449"],
     ]) {
       const r = await c.wrap(["--repo", c.tmp, ...argv])
       assert.equal(r.code, 2, `${argv.join(" ")}: ${both(r)}`)

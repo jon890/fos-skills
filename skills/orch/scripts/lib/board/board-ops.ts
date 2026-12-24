@@ -2,10 +2,10 @@
 // 보드 저장소의 동작 타입과 단계 표시 파서를 쓰는 코드는 여기 둔다.
 // 설계: docs/features/board/board-store/design.md 「orch 호출부가 바뀌는 꼴」.
 import { linesRev, prRowsRev } from "../../../../../modules/work-board/item.ts"
-import { find, hasOpenNext, stepsOf, type AutoFlag, type BoardOp, type Item } from "../../../../../modules/work-board/ops.ts"
+import { find, type AutoFlag, type BoardOp } from "../../../../../modules/work-board/ops.ts"
 import type { PurePlan } from "../../../../../modules/work-board/store.ts"
-import { NOTE, detailLines, detailText, prNumbers, prSteps, reflectedPrs, withNote, type BoardDetail, type BoardItem, type BoardStep } from "../../core/board.ts"
-import { boardWorkerRows, type WorkerRow } from "../../core/board-workers.ts"
+import { detailLines, detailText, prNumbers, prSteps, withNote, type BoardDetail, type BoardItem, type BoardStep } from "../../core/board.ts"
+import type { WorkerRow } from "../../core/board-workers.ts"
 import { advanceSteps, mergedList, prMergeEditLines } from "../../core/milestones.ts"
 import type { StageKind, Stages } from "../../core/board-pr-stages.ts"
 import type { LinkPlan } from "../../core/feature-link.ts"
@@ -91,19 +91,8 @@ export function sameLinesPlan(id: string, rev: string, ops: BoardOp[], prRev?: s
   }
 }
 
-// 항목에 남은 일. 없으면 null 이고 닫아도 된다. 합친 항목(absorbed 칸)을 닫는 모든 경로와 아침 정리가 이것 하나로 정한다.
-// 이번에 끝낼 단계는 closing 으로 뺀다. prs 는 남은 PR, working 은 작업 중 worker 가 있는지다. 주지 않으면 항목의 칸만 보고 정한다
-export function leftWork(item: Item, opts: { closing?: Iterable<number>; prs?: string[]; working?: boolean } = {}): string | null {
-  const closing = new Set(opts.closing)
-  const { steps, outside } = stepsOf(item)
-  const reflected = reflectedPrs(item)
-  if (item.status === "decide") return "정할 것이 남았다"
-  if (steps.some((step) => !step.done && !closing.has(step.number))) return "끝나지 않은 단계가 있다"
-  if (outside.some(({ line }) => line.text.startsWith(NOTE))) return "남은 일 줄이 있다"
-  if (hasOpenNext(item)) return "번호 단계 밖의 다음 할 일이 있다"
-  if ((opts.prs ?? [...prNumbers(item.pr)].filter((pr) => !reflected.has(pr))).length > 0) return "반영하지 않은 PR 이 있다"
-  return (opts.working ?? boardWorkerRows(item).some((row) => row.status === "working")) ? "worker 가 작업 중이다" : null
-}
+// 항목에 남은 일. PR 줄의 머지로 닫는 보드 저장소도 같은 함수를 쓰도록 저장소에 둔다
+export { leftWork } from "../../../../../modules/work-board/ops.ts"
 
 // 사건 하나로 끝낼 동작(core/milestones.ts 의 advanceSteps). done 이면 단계를 끝낸 뒤 done 으로 바꾸고 worktree 칸을 비운다
 export function advanceOps(id: string, steps: BoardStep[], stages: Stages, reached: StageKind, opts: Parameters<typeof advanceSteps>[3]): { ops: BoardOp[]; done: boolean } {
@@ -286,6 +275,7 @@ export function opArgs(op: BoardOp): string[] {
       flag("design", op.design)
       flag("pr-row", op.prRow)
       flag("repo", op.repo)
+      flag("settle", op.settle)
       break
     case "pr-rows-apply":
       flag("pr-rows", op.prRows)
@@ -297,6 +287,7 @@ export function opArgs(op: BoardOp): string[] {
       flag("pr", op.pr)
       flag("repo", op.repo)
       flag("pr-row", op.row)
+      flag("settle", op.settle)
       break
     case "pr-row-sync":
       flag("facts", op.facts)

@@ -18,7 +18,7 @@ export const QUEUE_GUIDE = `준비됨을 받은 뒤 머지 전 확인
   머지를 보류할 PR 은 Draft 로 둔다. 큐는 Draft 를 뺀다. Ready 로 바꾸고 다시 건다.
 머지 뒤
   큐가 끝나면 \`orch queue conflicts\` 를 부른다. 충돌과 합친 사본 검사(.orch/hooks/verify-merged.ts, 없으면 검사하지 않는다) 실패는 그 PR 을 만든 worker 가 base 를 merge 해 푼다.
-  FINISH-FAIL 이면 \`orch paths queue\` 폴더의 finish-<PR>.out 에서 이유를 보고 사용자에게 알린다. 정리는 \`orch cleanup --help\`.
+  FINISH-FAIL, REQUEST-OPEN 이면 \`orch paths queue\` 의 finish-<PR>.out 을 보고 사용자에게 알린다. 정리는 \`orch cleanup --help\`.
   앞 PR 이 머지되지 않고 닫혔으면 뒤 PR 을 띄우지 않고 사용자에게 알린다.
 `
 

@@ -7,8 +7,8 @@
 Mac 재부팅이나 Orca 재시작으로 끊긴 worker 의 워크트리와 지시서를 정리 도구가 지우지 않는다.
 코디네이터가 재시작 뒤 `orch worker resume` 으로 그 worker 를 이어 갈 수 있다.
 
-2026-11-20 16:06 에 ai-analysis 에서 재부팅으로 worker 11개가 끊겼다(Orca `stopReason=lost`, dispatch failed).
-그 가운데 정해진 시각까지 일부러 쉬던 worker 넷의 워크트리와 지시서 둘을, 16:5x 머지 뒤 자동 정리가 지웠다(요청 R6).
+2026-11-20 오후에 사내 저장소 A 에서 재부팅으로 worker 11개가 끊겼다(Orca `stopReason=lost`, dispatch failed).
+그 가운데 정해진 시각까지 일부러 쉬던 worker 넷의 워크트리와 지시서 둘을, 한 시간 안에 이어진 머지 뒤 자동 정리가 지웠다(요청 R6).
 지금 정리 도구는 failed 로 닫힌 dispatch 를 끝난 것으로 본다(사용자 결정 2026-10-30). 재부팅으로 끊긴 것도 failed 로 닫혀 같이 지워진다.
 
 ## 범위

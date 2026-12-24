@@ -12,7 +12,7 @@ import type { QueueTurn } from "../../lib/queue/queue-turn.ts"
 import type { StepContext } from "./model.ts"
 import { HeadChanged } from "./model.ts"
 import type { StepState } from "./model.ts"
-import { sweepRun } from "./options.ts"
+import { runArg } from "./options.ts"
 import { chomp, nap, stop } from "./runtime.ts"
 
 // PR 하나의 필드. 호출이 실패하면 ghRetries 번까지 다시 부르고, 그래도 실패하면 빈 문자열이다
@@ -112,7 +112,7 @@ export function turn(stepContext: StepContext, state: StepState, phase: string, 
   if (!state.repoDir) return
   try {
     const turn: QueueTurn = { pid: process.pid, prs: state.remaining, pr, phase, since: new Date().toISOString(), held: state.heldReasons, verification: 1 }
-    const run = sweepRun(state.o.sweepArgs)
+    const run = runArg(state.o.sweepArgs)
     if (run) turn.run = run
     if (state.waiting.length > 0) turn.waiting = state.waiting
     if (state.turnPath) writeTurnAt(state.turnPath, turn)

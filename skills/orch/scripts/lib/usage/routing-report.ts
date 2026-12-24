@@ -2,12 +2,13 @@
 // PR 을 연 dispatch 는 기록의 opened_pr 다. 이어 맡은 dispatch(origin returned, stopped)가 준비를 알린 PR 은 수집이 이어 맡기 전 dispatch 에 둔다.
 // 모델 이름은 core/model-names.ts 의 canonicalModel 로 맞춘다.
 // 단가: core/model-table.ts 의 단가표(lib/usage/model-prices.ts)를 읽고 core/task-cost.ts 가 계산한다. 표에 없는 모델의 비용은 빈 값이다.
+//     비용이 빈 PR 은 중앙값에서 빼고 estimated_cost_missing 에 core/task-cost.ts 의 이유별 건수로 남긴다.
 //     옛 Codex 기록의 토큰은 core/task-cost.ts 의 recordTokens 로 보정해 읽는다(model-measurement 스펙 DECISION6).
 // 일의 크기 구간(size)은 수집이 정한다(lib/usage/routing-log.ts 머리 주석의 「일의 크기」). 옛 기록은 null 이다.
 // 첫 리뷰는 출처(first_review_source)마다 따로 센다. 척도가 달라 한 칸에 섞지 않는다. 출처가 없는 옛 기록은 UNKNOWN_SOURCE 다.
 import { canonicalModel, usedModel } from "../../core/model-names.ts"
 import { mixedRecord } from "../../core/routing-candidates.ts"
-import { recordCost, recordTokens, type Prices } from "../../core/task-cost.ts"
+import { NO_PRICE, NO_TOKENS, recordCost, recordTokens, type Missing, type Prices } from "../../core/task-cost.ts"
 import type { RoutingRecord, SizeBucket } from "./routing-log.ts"
 
 export type { Prices } from "../../core/task-cost.ts"
@@ -29,6 +30,7 @@ export type ReportRow = {
   stopped_mean: number | null
   output_tokens_median: number | null
   estimated_cost_usd_median: number | null
+  estimated_cost_missing: Partial<Record<Missing["reason"], number>>
   first_dispatch_samples: number
   retried_pr_ratio: number | null
 }
@@ -62,8 +64,10 @@ function identity(dispatch: RoutingRecord["dispatches"][number], task_row: strin
 const bucketOf = (record: RoutingRecord): SizeBucket | null => (record.size && ["small", "medium", "large"].includes(record.size.bucket) ? record.size.bucket : null)
 
 // dispatch 마다 그 모델 단가로 더한다. dispatch 별 토큰이 없는 옛 기록만 PR 을 연 모델 단가를 쓴다(core/task-cost.ts 의 recordCost)
-function cost(record: RoutingRecord, prices: Prices, factor: number | null): number | null {
-  return recordCost(record, factor, prices).value
+function costSummary(records: RoutingRecord[], prices: Prices, factor: number | null): Pick<ReportRow, "estimated_cost_usd_median" | "estimated_cost_missing"> {
+  const costs = records.map((r) => recordCost(r, factor, prices))
+  const missing = [NO_PRICE, NO_TOKENS].map((reason) => [reason, costs.filter((c) => "reason" in c && c.reason === reason).length] as const)
+  return { estimated_cost_usd_median: median(costs.map((c) => c.value)), estimated_cost_missing: Object.fromEntries(missing.filter(([, count]) => count)) }
 }
 
 // 출처별 첫 리뷰. first_reviews 가 있으면 출처마다, 옛 기록은 first_review 하나를 그 출처(없으면 UNKNOWN_SOURCE)로 본다
@@ -122,7 +126,7 @@ export function reportRows(records: RoutingRecord[], prices: Prices, options: { 
       returned_mean: mean(g.records.map((r) => r.returned)),
       stopped_mean: mean(g.records.map((r) => r.stopped)),
       output_tokens_median: median(g.records.map((r) => recordTokens(r, options.codexFactor ?? null)?.output)),
-      estimated_cost_usd_median: median(g.records.map((r) => cost(r, prices, options.codexFactor ?? null))),
+      ...costSummary(g.records, prices, options.codexFactor ?? null),
       first_dispatch_samples: g.first,
       retried_pr_ratio: g.first ? g.retried / g.first : null,
     }))

@@ -20,6 +20,7 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../../core/json.ts"
 import { alive } from "../../lib/process.ts"
 import type { StepState } from "./model.ts"
+import { runArg } from "./options.ts"
 
 export type JoinStatus = "pending" | "merged" | "declined" | "held"
 
@@ -78,11 +79,9 @@ export function joinable(state: StepState): boolean {
   return state.joinDir !== "" && o.continueOnHold && (!o.upToDate || o.upToDateWhen === "overlap") && !state.rechecking
 }
 
-// 이 큐의 Run(정리 인자의 --run). 없으면 빈 문자열이다
+// 이 큐의 Run(정리 인자의 --run 또는 --run=). 없으면 빈 문자열이다
 export function queueRun(state: StepState): string {
-  const args = state.o.sweepArgs
-  const at = args.lastIndexOf("--run")
-  return at >= 0 && at + 1 < args.length ? args[at + 1] : ""
+  return runArg(state.o.sweepArgs) ?? ""
 }
 
 // 아직 보지 않은 기다리는 넘김. 번호 순서다

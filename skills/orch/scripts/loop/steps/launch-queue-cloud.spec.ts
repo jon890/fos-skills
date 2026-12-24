@@ -1,7 +1,7 @@
 // 대기열에서 클라우드 세션을 시작하고 중단에서 복구하는 동작을 한 프로세스에서 본다. 세션 시작은 가짜 함수로 답한다.
 // 「끊김」 은 그 지점의 쓰기나 호출이 예외로 끝나게 만들어 흉내 낸다. 뒤의 코드가 돌지 않아 프로세스가 죽은 것과 같은 상태가 남는다.
 import assert from "node:assert/strict"
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
@@ -15,9 +15,9 @@ import { issuesFile, writeIssues, type IssueRecord } from "../../lib/board/issue
 import { cloudRecords, editCloudRecords, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
 import { cloudClone, type CloudStart, type StartInput } from "../../lib/cloud/start.ts"
 import { writeRecord } from "../../lib/distribution/handoff-records.ts"
-import { ensure, pathOf } from "../../lib/paths.ts"
+import { pathOf } from "../../lib/paths.ts"
 import { saveText } from "../../lib/fs.ts"
-import { admitLaunch, deferLaunch, editLaunchWaits, launchWaits, REPLAY_ID, type LaunchRequest, type LaunchWait } from "../../lib/launch/launch-queue.ts"
+import { admitLaunch, deferLaunch, editLaunchWaits, launchWaits, queueCloudFirst, REPLAY_ID, type LaunchRequest, type LaunchWait } from "../../lib/launch/launch-queue.ts"
 import { liveSpecPaths } from "../../lib/spec/spec.ts"
 import { ownMark } from "../../lib/spec/common-document.ts"
 import type { RunResult } from "../../lib/proc.ts"
@@ -33,7 +33,6 @@ let started: StartInput[]
 let replayed: string[]
 let notices: string[]
 let result: (input: StartInput) => CloudStart
-let short: "memory" | "workers" | null
 let replay: (row: LaunchWait) => Promise<RunResult>
 
 function prepare(repo: string): void {
@@ -47,7 +46,6 @@ beforeEach(() => {
   replayed = []
   notices = []
   result = () => STARTED
-  short = "memory"
   replay = async (row) => answer(`LAUNCH-QUEUED ${row.id} 메모리`)
   prepare(world.repo)
   const clone = cloudClone("octo/app")
@@ -58,10 +56,7 @@ beforeEach(() => {
     return null
   }
 })
-afterEach(() => {
-  chmodSync(ensure("queue", world.repo), 0o700)
-  world.close()
-})
+afterEach(() => world.close())
 
 const queue = (repo: string, ...rows: LaunchWait[]) => editLaunchWaits(repo, (all) => void all.push(...rows))
 const wait = (name: string, extra: Partial<LaunchWait> = {}, repo = world.repo) =>
@@ -80,7 +75,7 @@ const tick = (repo = world.repo, cloud: false | object = {}) =>
         replayed.push(row.id)
         return replay(row)
       },
-      cloud: cloud === false ? false : { short: async () => short, start: async (input: StartInput) => (started.push(input), result(input)), ...cloud },
+      cloud: cloud === false ? false : { start: async (input: StartInput) => (started.push(input), result(input)), ...cloud },
     }),
   )
 const states = (repo = world.repo) => cloudRecords(repo).map((row) => `${row.id} ${row.state}`)
@@ -102,14 +97,150 @@ test("메모리가 모자라면 표시한 항목을 등록 순서대로 시작�
   assert.match(started[0].prompt, /<!-- orch-cloud a -->/)
 })
 
-test("worker 상한에 찼을 때도 시작하고, 띄우기 간격이나 Orca 조회 실패로 기다릴 때는 시작하지 않는다", async () => {
-  await queue(world.repo, wait("a"))
-  short = null
+// 맥에 자리가 있을 때의 맥 띄우기. 자리를 받으면 LAUNCHED 로 끝난다
+const macOpen = () => {
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  replay = async () => answer("LAUNCHED ctx_1 term /tmp/wt")
+}
+
+// 다른 저장소의 작업이 클라우드의 자리를 모두 쓰고 있다
+const cloudFull = () => {
+  world.machine({ cloud: { account: "cloud-account", max: 1 } })
+  const other = world.addRepo("busy")
+  editCloudRecords(other, (rows) => void rows.push(cloudRow("x", other, { state: "running", launchedAt: 1 })))
+  const dir = join(world.root, "machine/cloud/active")
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, "busy.json"), JSON.stringify({ root: join(other, ".orch") }))
+}
+
+test("맥에 자리가 있어도 표시한 작업은 클라우드에서 한 번만 시작하고 맥에서는 뜨지 않는다", async () => {
+  macOpen()
+  await queue(world.repo, wait("a", { cloudFirst: true }), waitRow("plain", world.repo))
   await tick()
-  assert.deepEqual([started.length, waiting()], [0, ["a"]])
-  short = "workers"
   await tick()
-  assert.deepEqual([started.length, waiting()], [1, []])
+  assert.deepEqual([started.map((input) => input.id), replayed, states(), waiting()], [["a"], ["plain"], ["a running"], []])
+})
+
+for (const [name, change, reason] of [
+  ["동시 수가 찼으면", () => cloudFull(), /1\/1/],
+  ["사용량이 기준을 넘었으면", () => void (world.accounts = accountList(join(world.root, "account"), { now: world.now, weekly: 95 })), /95%/],
+  ["사용량을 읽지 못하면", () => void (world.accounts = null), /찾지 못했다|읽지 못했다/],
+  ["세션을 만들지 못했으면", () => void (result = () => ({ kind: "none", reason: "폴더를 신뢰하지 않았다" })), /신뢰하지 않았다/],
+  ["지시서가 조건에 맞지 않으면", () => void cloudSpec(world.repo, "a", { lines: ["cloud: true", "permissions: [ push ]"] }), /pr-create/],
+  ["저장소가 조건에 맞지 않으면", () => void (world.facts = null), /쓸 수 없다/],
+] as const) {
+  test(`${name} 같은 틱에 맥에서 한 번 시작하고, 알림에 이유를 적는다`, async () => {
+    macOpen()
+    await queue(world.repo, wait("a", { cloudFirst: true }))
+    change()
+    await tick()
+    assert.deepEqual([replayed, waiting()], [["a"], []])
+    const tries = started.length
+    await tick()
+    assert.deepEqual([replayed, started.length], [["a"], tries])
+    const [notice] = notices.filter((line) => line.startsWith("LAUNCH-WAIT-STARTED"))
+    assert.match(notice, /클라우드에서 시작하지 못해 맥에서 띄웠다/)
+    assert.match(notice, reason)
+  })
+}
+
+test("클라우드에도 맥에도 자리가 없으면 이유를 남기고 기다리다, 맥의 자리가 나면 한 번만 뜬다", async () => {
+  cloudFull()
+  await queue(world.repo, wait("a", { cloudFirst: true }))
+  await tick()
+  const [row] = launchWaits(world.repo)
+  assert.deepEqual([row.cloudFirst, waiting(), replayed], [undefined, ["a"], []])
+  assert.match(row.cloudBlocked!, /1\/1/)
+  macOpen()
+  await tick()
+  await tick()
+  assert.deepEqual([started.length, replayed, waiting()], [0, ["a"], []])
+})
+
+test("맥이 띄우는 동안 새로 들어온 표시한 항목은 그 틱에 맥에서 뜨지 않고 다음 틱에 클라우드에서 시작한다", async () => {
+  macOpen()
+  replay = async () => {
+    await queue(world.repo, wait("a", { cloudFirst: true }))
+    return answer("LAUNCHED ctx_1 term /tmp/wt")
+  }
+  await queue(world.repo, waitRow("plain", world.repo))
+  await tick()
+  assert.deepEqual([replayed, started.length, waiting()], [["plain"], 0, ["a"]])
+  await tick()
+  assert.deepEqual([replayed, started.length, waiting()], [["plain"], 1, []])
+})
+
+test("시작 결과를 모른 채 끊긴 작업은 맥에 자리가 있어도 맥에서 띄우지 않고, 다른 작업의 맥 재시도는 그대로 한다", async () => {
+  macOpen()
+  await queue(world.repo, wait("a", { cloudFirst: true }), waitRow("plain", world.repo))
+  result = () => {
+    throw new Error("죽음")
+  }
+  await assert.rejects(tick(), /죽음/)
+  await tick()
+  assert.deepEqual([replayed, started.length, states(), waiting()], [["plain"], 1, ["a running"], []])
+})
+
+test("담당 저장소의 루프가 돌리거나 클라우드를 끄면 클라우드를 기다리던 항목이 맥에서 뜬다", async () => {
+  macOpen()
+  await queue(world.repo, wait("a", { cloudFirst: true }))
+  await tick(world.repo, false)
+  world.config({})
+  await queue(world.repo, wait("b", { cloudFirst: true }))
+  await tick()
+  assert.deepEqual([replayed, started.length, waiting()], [["a", "b"], 0, []])
+})
+
+test("클라우드를 기다리는 항목은 표시 없는 띄우기를 막지 않고, 같은 지시서를 맥에 띄우면 항목을 가져가 루프가 시작하지 않는다", async () => {
+  await queue(world.repo, wait("a", { cloudFirst: true }))
+  const room = async () => ({ lease: { finish() {} } }) as never
+  const full = async () => ({ reason: "메모리", cause: "closed" }) as never
+  assert.ok("lease" in (await world.run(() => admitLaunch(world.repo, request("plain"), room))))
+  assert.deepEqual(waiting(), ["a"])
+  const queued = await world.run(() => admitLaunch(world.repo, { ...request("a"), cloud: saved }, full))
+  assert.deepEqual(["id" in queued && queued.id, launchWaits(world.repo)[0].cloudFirst], ["a", undefined], "맥에도 자리가 없으면 맥의 차례를 기다린다")
+  await editLaunchWaits(world.repo, (rows) => void (rows[0].cloudFirst = true))
+  assert.ok("lease" in (await world.run(() => admitLaunch(world.repo, request("a"), room))))
+  await tick()
+  assert.deepEqual([waiting(), started.length, replayed], [[], 0, []])
+})
+
+for (const [name, left] of [
+  ["되돌아온 이유가 있으면", { cloudReturned: "폴더를 신뢰하지 않았다" }],
+  ["클라우드 표시만 지워졌으면", {}],
+] as const) {
+  test(`옛 버전 루프가 cloudFirst 를 남긴 항목에 ${name} 맥에서 한 번 뜬다`, async () => {
+    macOpen()
+    await queue(world.repo, wait("a", { cloud: undefined, cloudFirst: true, ...left }))
+    await tick()
+    await tick()
+    assert.deepEqual([replayed, started.length, waiting()], [["a"], 0, []])
+  })
+
+  test(`옛 버전 루프가 cloudFirst 를 남긴 항목에 ${name} 같은 띄우기를 다시 불러도 맥의 차례를 기다려 한 번만 뜬다`, async () => {
+    await queue(world.repo, wait("a", { cloud: undefined, cloudFirst: true, ...left }))
+    assert.equal(await world.run(() => queueCloudFirst(world.repo, { ...request("a"), cloud: saved })), null)
+    const room = async () => ({ lease: { finish() {} } }) as never
+    const again = await world.run(() => admitLaunch(world.repo, { ...request("a"), cloud: saved }, room))
+    assert.deepEqual(["id" in again && again.id, waiting()], ["a", ["a"]])
+    macOpen()
+    await tick()
+    await tick()
+    assert.deepEqual([replayed.length + started.length, waiting()], [1, []])
+  })
+}
+
+test("루프가 확인하는 사이 띄우기 명령이 항목을 가져가면 클라우드에서 시작하지 않는다", async () => {
+  await queue(world.repo, wait("a", { cloudFirst: true }))
+  const answers = world.extra!
+  const clone = cloudClone("octo/app")
+  world.extra = (argv, opts) => {
+    // 복사본을 받는 동안 다른 프로세스가 항목을 뺀 상태를 만든다
+    if (argv[0] === "git" && (argv.includes(clone) || opts.cwd === clone)) writeFileSync(join(pathOf("queue", world.repo), "launch-wait.json"), "[]")
+    return answers(argv, opts)
+  }
+  await tick()
+  assert.deepEqual([started.length, states(), waiting(), replayed], [0, [], [], []])
 })
 
 test("동시 수에 찼으면 항목과 이유를 남기고, 자리가 나면 다음 틱에 시작한다", async () => {
@@ -243,7 +374,6 @@ test("시작에 실패해 맥으로 되돌아온 작업은 브랜치나 worker �
   await queue(world.repo, wait("a"))
   await tick()
   Object.assign(world, { live: [join(world.repo, "a.md")], localBranches: ["feat/a"], remoteBranches: ["feat/a"] })
-  short = null
   process.env.ORCH_CAPACITY_FORCE = "open"
   await tick()
   assert.deepEqual([started.length, replayed], [1, ["a"]])
@@ -449,16 +579,20 @@ test("두 저장소가 함께 시작해도 맥 전체 동시 수를 넘지 않�
 
 // ---- 중단된 지점마다 ----
 
-const lockQueue = () => chmodSync(pathOf("queue", world.repo), 0o500)
-// 죽은 프로세스의 재시도 잠금은 다음 틱이 거둔다. 여기서는 같은 프로세스가 살아 있어 손으로 치운다
-const unlockQueue = () => {
-  chmodSync(pathOf("queue", world.repo), 0o700)
-  rmSync(join(pathOf("queue", world.repo), "launch-wait-replay.lock"), { recursive: true, force: true })
-}
+// 대기 목록의 원자적 쓰기가 쓰는 임시 파일 자리를 폴더로 막아 그 쓰기만 실패시킨다. 권한으로 막으면 root 에서는 써진다
+const queueBlocker = () => `${join(pathOf("queue", world.repo), "launch-wait.json")}.${process.pid}.tmp`
+const lockQueue = () => mkdirSync(queueBlocker(), { recursive: true })
+const unlockQueue = () => rmSync(queueBlocker(), { recursive: true })
 
 test("기록을 쓰고 대기 항목을 빼기 전에 끊기면, 세션이 없으므로 항목 하나만 맥의 대기 목록에 남는다", async () => {
   await queue(world.repo, wait("a"))
-  await assert.rejects(tick(world.repo, { short: async () => (lockQueue(), "memory") }), /EACCES/)
+  const answers = world.extra!
+  const clone = cloudClone("octo/app")
+  world.extra = (argv, opts) => {
+    if (argv[0] === "git" && (argv.includes(clone) || opts.cwd === clone) && !started.length && !cloudRecords(world.repo).length) lockQueue()
+    return answers(argv, opts)
+  }
+  await assert.rejects(tick(), /EISDIR.*launch-wait\.json/)
   unlockQueue()
   assert.deepEqual([states(), waiting()], [["a starting"], ["a"]])
   await tick()
@@ -466,6 +600,34 @@ test("기록을 쓰고 대기 항목을 빼기 전에 끊기면, 세션이 없�
   const [row] = launchWaits(world.repo)
   assert.deepEqual([row.cloud, row.registeredAt], [undefined, 1_799_999_000_000])
   assert.match(row.cloudReturned!, /멈췄다/)
+})
+
+test("기록을 쓰고 끊긴 항목은 앞 틱에 클라우드에서 막혔던 것이어도 같은 틱의 맥 재시도가 띄우지 않는다", async () => {
+  macOpen()
+  await queue(world.repo, wait("a", { cloudBlocked: "클라우드 동시 수 1/1" }), waitRow("plain", world.repo))
+  result = () => {
+    // 기록과 항목이 함께 남은 상태로 끊긴다
+    writeFileSync(join(pathOf("queue", world.repo), "launch-wait.json"), JSON.stringify([wait("a", { cloudBlocked: "클라우드 동시 수 1/1" }), waitRow("plain", world.repo)]))
+    throw new Error("끊김")
+  }
+  await assert.rejects(tick(), /끊김/)
+  assert.deepEqual([replayed, waiting()], [["plain"], ["a"]])
+  assert.deepEqual(
+    notices.filter((line) => line.startsWith("LAUNCH-WAIT-FAILED")),
+    [],
+  )
+  await tick()
+  assert.deepEqual([replayed, states(), waiting()], [["plain"], ["a running"], []])
+})
+
+test("기록과 함께 남은 앞 항목은 뒤 항목이 맥의 자리를 받는 것을 막지 않는다", async () => {
+  const plain = { ...request("plain"), args: ["--spec", "plain.md"] }
+  await queue(world.repo, wait("a", { cloudBlocked: "클라우드 동시 수 1/1" }), waitRow("plain", world.repo))
+  editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("a", world.repo)))
+  process.env[REPLAY_ID] = "plain"
+  const admitted = await world.run(() => admitLaunch(world.repo, plain, async () => ({ lease: { finish() {} } }) as never))
+  assert.deepEqual(["lease" in admitted, waiting()], [true, ["a", "plain"]])
+  assert.notEqual(launchWaits(world.repo)[1].claimedAt, undefined)
 })
 
 test("도는 작업의 대기 항목이 남아 있으면 그 항목만 뺀다", async () => {
@@ -487,7 +649,7 @@ test("터미널을 열기 전에 끊기면 항목을 원래 등록 시각의 자
 test("되돌리려고 기록을 끝낸 뒤 항목을 넣기 전에 끊기면, 다음 틱이 한 번만 넣는다", async () => {
   await queue(world.repo, wait("a"))
   result = () => (lockQueue(), { kind: "none", reason: "Orca 가 터미널을 열지 못했다" })
-  await assert.rejects(tick(), /EACCES/)
+  await assert.rejects(tick(), /EISDIR.*launch-wait\.json/)
   unlockQueue()
   assert.deepEqual([states(), waiting(), cloudRecords(world.repo)[0].returning], [["a ended"], [], true])
   await assert.rejects(

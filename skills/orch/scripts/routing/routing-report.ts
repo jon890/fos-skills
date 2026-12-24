@@ -1,5 +1,7 @@
 // 읽기 전용 routing 집계. --since는 PR 종료일(UTC)부터 포함한다.
-// 비용은 PR 전체 토큰에 PR을 연 모델의 단가표(core/model-table.ts) 단가를 적용한 추정이다. 표에 없는 모델은 빈 값이다.
+// 비용은 dispatch 마다 그 모델의 단가표(core/model-table.ts) 단가로 더한 추정이다(core/task-cost.ts 의 recordCost). 표에 없는 모델의 비용은 계산하지 않는다.
+//     --full 의 비용 칸은 계산한 값이 없으면 이유와 건수(`단가 없음 2건`), 일부만 계산했으면 `<중앙값> (토큰 기록 없음 1건 제외)` 다. 표본이 없는 행만 빈 칸이다.
+//     그 밖의 출력은 estimated_cost_usd_median 을 그대로 두고 estimated_cost_missing 에 이유별 건수를 낸다(ROUTING-COMPARE 줄에는 없다).
 // 옛 Codex 기록의 토큰은 첫 --repo 의 홈 중복 수(lib/usage/codex-token-factor.ts)로 나눠 읽는다.
 // --by-size 는 크기 구간(작음, 중간, 큼, 옛 기록은 미기록)도 묶음에 넣는다.
 // --compare 는 지침 행과 크기 구간마다 모델들을 한 줄에 나란히 둔다. 칸마다 값은 「모델」 칸의 순서대로 ` / ` 로 잇는다.
@@ -34,6 +36,13 @@ function show(v: unknown): string {
 const SIZES: Record<string, string> = { small: "작음", medium: "중간", large: "큼" }
 const sizeName = (size: string | null): string => (size ? (SIZES[size] ?? size) : "미기록")
 type Cell = (row: ReportRow) => unknown
+function costCell({ estimated_cost_usd_median: cost, estimated_cost_missing }: ReportRow): unknown {
+  const missing = Object.entries(estimated_cost_missing)
+    .map(([reason, count]) => `${reason} ${count}건`)
+    .join(", ")
+  if (!missing) return cost
+  return cost === null ? missing : `${show(cost)} (${missing} 제외)`
+}
 const before: Array<[string, Cell]> = [
   ["agent", (r) => r.agent],
   ["모델", (r) => r.model],
@@ -49,7 +58,7 @@ const metrics: Array<[string, Cell]> = [
   ["되돌림 평균", (r) => r.returned_mean],
   ["보고 없이 멈춤 평균", (r) => r.stopped_mean],
   ["출력 토큰 중앙", (r) => r.output_tokens_median],
-  ["비용 추정 중앙($)", (r) => r.estimated_cost_usd_median],
+  ["비용 추정 중앙($)", costCell],
   ["첫 dispatch 표본 수", (r) => r.first_dispatch_samples],
   ["다시 띄운 PR 비율", (r) => r.retried_pr_ratio],
 ]

@@ -3,6 +3,7 @@
 // 플러그인 스킬은 체크아웃이 아니라 설치 캐시의 복사본이 실행된다. 캐시가 옛 커밋이면
 // 문서가 부르는 스크립트(`spec-line.ts` 같은 것)가 없어 그 단계를 건너뛰게 된다.
 // 갱신 명령을 보여 주는 것까지만 하고 갱신은 하지 않는다. 다른 세션이 같은 캐시를 쓰고 있을 수 있다.
+// 상주 루프가 갱신할 설치본이면 명령도 보이지 않는다(아래 「설치본 판정」).
 //
 // Node 버전은 여기서 보지 않는다. 타입 제거를 지원하지 않는 낮은 node 는 이 파일을 읽지 못하고 ERR_UNKNOWN_FILE_EXTENSION 으로 죽는다.
 // 그래서 SKILL.md 가 부르는 `orch doctor` 의 실행기(플러그인 루트 bin/orch, CommonJS)가 먼저 버전을 보고 낮으면 NODE-TOO-OLD 를 낸다.
@@ -29,6 +30,9 @@
 //     설치 경로가 이 꼴이 아니거나 버전 폴더의 설치 기록을 찾지 못하면 비교하지 않는다.
 //     (`--plugin-dir` 로 체크아웃을 실은 경우도 비교하지 않는다.)
 //     원본을 읽지 못하면(오프라인) 비교하지 않고 SKIP-VERSION 을 낸다. 스킬을 여는 일을 막지 않는다.
+//     낡은 설치본을 상주 루프가 갱신할 예정이면(loop/plugin-auto-update.ts 의 「갱신 예정」) STALE 줄 끝에 `자동갱신` 을 붙이고,
+//     갱신 명령 줄을 내지 않으며 종료 코드를 바꾸지 않는다. 사람이 할 일이 없는 것을 실패로 내면 코디네이터가 사용자에게 알린다.
+//     자동 갱신 대상이 아닌 플러그인, 갱신을 켠 상주 루프가 없는 때, 갱신이 실패한 때는 갱신 명령을 내고 종료 코드 1 이다.
 //
 // 스크립트 판정:
 //     SKILL.md 와 그 아래 .md 에서 `$SKILL_DIR/scripts/<이름>` 과 상대 링크 `](scripts/<이름>)`, `](../scripts/<이름>)` 를 읽는다.
@@ -214,6 +218,7 @@
 //     SSH-SOCKET-UPDATED <워크트리> <새 경로>, SSH-SOCKET-UPDATE-FAIL <워크트리> <이유>   --apply 또는 loop start 의 갱신 결과
 //     OK-VERSION <sha>                           설치본이 원본과 같거나 그 스킬이 바뀌지 않았다
 //     STALE <설치 sha> <원본 sha>                설치본이 낡았다. 다음 줄에 갱신 명령이 온다
+//     STALE <설치 sha> <원본 sha> 자동갱신        설치본이 낡았지만 상주 루프가 갱신한다. 갱신 명령이 오지 않고 종료 코드를 바꾸지 않는다
 //     SKIP-VERSION <이유>                        비교하지 않았다
 //     MISSING <문서>:<줄> <경로>                 문서가 부르는 스크립트가 없다
 //     OK-SCRIPTS <개수>                          문서가 부르는 스크립트가 모두 있다
@@ -267,8 +272,8 @@
 // 짧은 출력(진입점의 orch doctor, lib/output.ts): 판정 줄과 그 뒤 들여 쓴 고칠 줄(고칠 명령, 새 꼴, 명령)만 낸다. `  안내:` 줄은 --full 이다.
 //
 // 종료 코드:
-//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, LEGACY-REVIEW-KEY, REVIEW-CI-UNSET, DRAFT-CI-RETIRED, RETIRED-TEXT, HANDOFF-RETIRED, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, FEEDBACK-HELD, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, NIGHT-LOG, NIGHT-BROKEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
-//     1  STALE, MISSING, UNANSWERED 나 INVALID-CONFIG 가 있다
+//     0  STALE(`자동갱신` 은 있을 수 있다), MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, LEGACY-REVIEW-KEY, REVIEW-CI-UNSET, DRAFT-CI-RETIRED, RETIRED-TEXT, HANDOFF-RETIRED, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, FEEDBACK-HELD, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, NIGHT-LOG, NIGHT-BROKEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
+//     1  `자동갱신` 이 아닌 STALE, MISSING, UNANSWERED 나 INVALID-CONFIG 가 있다
 //     2  사용법 오류
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
@@ -321,6 +326,7 @@ import { ageSeconds, closedReason, snapshot } from "../lib/coordinator/questions
 import { waiterPids as findWaiters } from "../lib/coordinator/waiters.ts"
 import { missingRowKeys, workerRows, worktreePaths } from "../lib/worker/workers.ts"
 import { orcaJson } from "../lib/orca.ts"
+import { willSelfUpdate } from "../loop/plugin-auto-update.ts"
 import { senderOf } from "../core/message-fields.ts"
 import { remoteSender } from "../lib/distribution/handoff-records.ts"
 import { environmentPeers, loadMachinePolicy, loadRepoConfig, machinePolicyPath, repoConfigPath, repoIdentity } from "../lib/distribution/multi-mac-policy.ts"
@@ -401,7 +407,20 @@ function marketplaceClone(plugins: string, marketplace: string): string | null {
   }
 }
 
-function checkVersion(skillDir: string, remote: string | undefined, branch: string, configDir: string): Checked {
+// 머리 주석의 「설치본 판정」. 낡은 설치본을 상주 루프가 갱신할 예정이면 참이다
+function loopWillUpdate(skillDir: string, repo: string): boolean {
+  const config = readConfigFile(repo).value
+  const auto = isObject(config) && isObject(config.plugin) ? config.plugin.auto_update : undefined
+  let loopHere = false
+  if (auto === undefined || auto === true) {
+    // alive_at 이 오래돼도 루프 프로세스가 살아 있으면(recheck) 잠에서 깬 것이라 다음 틱에 갱신한다
+    const loop = loopStatus(repo, Date.now())
+    loopHere = loop.alive || loop.recheck === true
+  }
+  return willSelfUpdate(bundleRoot(skillDir), loopHere)
+}
+
+function checkVersion(skillDir: string, remote: string | undefined, branch: string, configDir: string, selfUpdates: () => boolean): Checked {
   const layout = installLayout(skillDir, true)
   if (!layout) return { lines: [`SKIP-VERSION 설치 캐시가 아니다: ${skillDir}`], code: 0 }
   const [plugins, marketplace, plugin, folder] = layout
@@ -445,8 +464,10 @@ function checkVersion(skillDir: string, remote: string | undefined, branch: stri
       if (upstream.code === 0 && upstream.out === current) return { lines: [`OK-VERSION ${installed}`], code: 0 }
     }
   }
+  const stale = `STALE ${installed} ${latest.slice(0, 12)}`
+  if (selfUpdates()) return { lines: [`${stale} 자동갱신`], code: 0 }
   return {
-    lines: [`STALE ${installed} ${latest.slice(0, 12)}`, `  claude plugin marketplace update ${marketplace}`, `  claude plugin update ${plugin}@${marketplace}`],
+    lines: [stale, `  claude plugin marketplace update ${marketplace}`, `  claude plugin update ${plugin}@${marketplace}`],
     code: 1,
   }
 }
@@ -1542,7 +1563,7 @@ async function executeMain(argv: string[]): Promise<number> {
   const runId = values.run ?? null
 
   const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")
-  const version = values["skip-version"] ? { lines: [], code: 0 } : checkVersion(skillDir, values.remote, values.branch as string, configDir)
+  const version = values["skip-version"] ? { lines: [], code: 0 } : checkVersion(skillDir, values.remote, values.branch as string, configDir, () => loopWillUpdate(skillDir, repo))
   const scripts = checkScripts(skillDir)
   const { lines: installLines } = checkInstallPaths(configDir)
   const { schema, problem: schemaProblem } = await loadSchema()

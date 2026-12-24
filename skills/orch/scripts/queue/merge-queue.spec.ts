@@ -512,7 +512,7 @@ describe("merge_queue 기본 흐름", () => {
   })
 
   // PR 브랜치의 워크트리에 살아 있는 worker 를 두고 스레드 보류로 큐를 멈춘다. 차례 기록에 남은 보류 이유와 worker 에게 보낸 글을 낸다
-  async function holdWithWorker(c: Ctx, screen: string, sendFail = false): Promise<{ stdout: string; reason: string; sent: number }> {
+  async function holdWithWorker(c: Ctx, screen: string, sendFail = false, runArgs = ["--run", "run_x"]): Promise<{ stdout: string; reason: string; sent: number }> {
     const path = join(c.tmp, "wt")
     const send = sendOrcaRun({ dispatches: { ctx_w: { status: "running", run: "run_x", worktree: path, handle: "term_w", sendFail } } })
     const { orca } = c.bins
@@ -522,7 +522,7 @@ describe("merge_queue 기본 흐름", () => {
         return result(JSON.stringify({ ok: true, result: { workers: [{ dispatchId: "ctx_w", dispatchStatus: "running", resource: { worktreeId: `repo::${path}` } }], page: {} } }))
       return send.runner(orca as Exclude<Bins[string], string>)(argv, opts)
     }
-    const r = await c.runQueue({ "1": pr(), _worktrees: { feat: path } }, ["--stop-on-hold", "--sweep-arg", "--run", "--sweep-arg", "run_x", "1"], "2")
+    const r = await c.runQueue({ "1": pr(), _worktrees: { feat: path } }, ["--stop-on-hold", ...runArgs.flatMap((arg) => ["--sweep-arg", arg]), "1"], "2")
     assert.equal(r.code, 1, both(r))
     const dir = join(realpathSync(c.tmp), ".orch", "state", "queue-turn")
     const turn = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0]), "utf8")) as { held: { reason: string }[] }
@@ -535,6 +535,17 @@ describe("merge_queue 기본 흐름", () => {
     has(held.stdout, "1 ctx_w 에 보류 이유를 보냈다")
     lacks(held.reason, "보내지 못했다")
   })
+
+  for (const [label, runArgs] of [
+    ["--run=값 꼴의 정리 인자", ["--run=run_x"]],
+    ["--run=값 뒤에 --run 값을 덧붙인 정리 인자(cleanup-sweep 처럼 마지막 값)", ["--run=run_old", "--run", "run_x"]],
+  ] as const) {
+    test(`${label}에서도 보류 이유를 그 Run 의 worker 에게 보낸다`, async (t) => {
+      const held = await holdWithWorker(setup(t), "› Ask Codex to do anything", false, [...runArgs])
+      assert.equal(held.sent, 1, held.stdout)
+      has(held.stdout, "1 ctx_w 에 보류 이유를 보냈다")
+    })
+  }
 
   for (const [label, screen, sendFail, code] of [
     ["worker 가 한도 화면이나 선택 창에 있어", CODEX_LIMIT_REQUEST, false, 6],
@@ -1610,38 +1621,44 @@ describe("merge_queue 보류", () => {
     has(readFileSync(c.sweepLog, "utf8"), "--base main --apply")
   })
 
-  test("update-branch 가 충돌로 실패한 PR 은 --continue-on-hold 없이도 빼고 뒤 PR 을 머지한다", async (t) => {
-    const c = setup(t)
-    const conflict = "gh: merge conflict between base and head (HTTP 422)"
-    const state = {
-      "1": pr({ statusCheckRollup: [check("backend")], update_fails: conflict }),
-      "2": pr({ headRefName: "b", statusCheckRollup: [check("backend")], after_update: [check("backend")] }),
-      _behind: 1,
-    }
-    const r = await c.runQueue(state, ["--required", "backend", "--require-up-to-date", "--sweep-arg", "--run", "--sweep-arg", "run_q", "1", "2"])
-    assert.equal(r.code, 1, both(r))
-    has(r.stdout, "CONFLICT 1 update-branch 가 충돌로 실패했다")
-    has(r.stdout, "1 충돌. 큐에서 빼고 다음 PR 로 간다")
-    lacks(r.stdout, "STOP 1")
-    lacks(c.log(), "pulls.merge 1 ")
-    has(c.log(), 'pulls.merge 2 {"method":"merge"')
-    has(r.stdout, "QUEUE-CONFLICT 1\nQUEUE-HELD 1\n")
-    const events = readFileSync(join(c.tmp, "notices.jsonl"), "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => {
-        const args = JSON.parse(line)
-        assert.equal(args[args.indexOf("--to") + 1], "run:run_q")
-        return { ...JSON.parse(args[args.indexOf("--payload") + 1]), text: args[args.indexOf("--body") + 1] }
-      })
-    assert.deepEqual(
-      events.map((e) => [e.kind, e.pr, e.text.split(". 다음: ")[0]]),
-      [["QUEUE-CONFLICT", 1, "1 update-branch 가 충돌로 실패했다"]],
-    )
-    assert.match(events[0].text, /다음: .*orch worker send/)
-    // 머지한 PR 이 있으니 정리는 돈다
-    assert.equal(existsSync(c.sweepLog), true)
-  })
+  for (const [form, runArgs] of [
+    ["--run 값", ["--run", "run_q"]],
+    ["--run=값", ["--run=run_q"]],
+    ["--run=옛값 뒤의 --run 값", ["--run=run_old", "--run", "run_q"]],
+  ] as const) {
+    test(`update-branch 가 충돌로 실패한 PR 은 --continue-on-hold 없이도 빼고 뒤 PR 을 머지하고, 정리 인자가 ${form} 꼴이면 충돌 알림이 run_q 로 간다`, async (t) => {
+      const c = setup(t)
+      const conflict = "gh: merge conflict between base and head (HTTP 422)"
+      const state = {
+        "1": pr({ statusCheckRollup: [check("backend")], update_fails: conflict }),
+        "2": pr({ headRefName: "b", statusCheckRollup: [check("backend")], after_update: [check("backend")] }),
+        _behind: 1,
+      }
+      const r = await c.runQueue(state, ["--required", "backend", "--require-up-to-date", ...runArgs.flatMap((arg) => ["--sweep-arg", arg]), "1", "2"])
+      assert.equal(r.code, 1, both(r))
+      has(r.stdout, "CONFLICT 1 update-branch 가 충돌로 실패했다")
+      has(r.stdout, "1 충돌. 큐에서 빼고 다음 PR 로 간다")
+      lacks(r.stdout, "STOP 1")
+      lacks(c.log(), "pulls.merge 1 ")
+      has(c.log(), 'pulls.merge 2 {"method":"merge"')
+      has(r.stdout, "QUEUE-CONFLICT 1\nQUEUE-HELD 1\n")
+      const events = readFileSync(join(c.tmp, "notices.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => {
+          const args = JSON.parse(line)
+          assert.equal(args[args.indexOf("--to") + 1], "run:run_q")
+          return { ...JSON.parse(args[args.indexOf("--payload") + 1]), text: args[args.indexOf("--body") + 1] }
+        })
+      assert.deepEqual(
+        events.map((e) => [e.kind, e.pr, e.text.split(". 다음: ")[0]]),
+        [["QUEUE-CONFLICT", 1, "1 update-branch 가 충돌로 실패했다"]],
+      )
+      assert.match(events[0].text, /다음: .*orch worker send/)
+      // 머지한 PR 이 있으니 정리는 돈다
+      assert.equal(existsSync(c.sweepLog), true)
+    })
+  }
 
   test("mergeable 이 CONFLICTING 인 PR 도 충돌로 빼고 뒤 PR 을 머지한다", async (t) => {
     const c = setup(t)

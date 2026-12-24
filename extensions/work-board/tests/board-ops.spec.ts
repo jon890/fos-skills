@@ -179,3 +179,77 @@ test("PR 번호나 명령 없이 넘긴 step-check 동작은 예외 대신 inval
     assert.equal(!result.ok && result.refusal.kind, "invalid", JSON.stringify(op))
   }
 })
+
+// PR 줄 둘이 모두 머지되면 닫히는 항목. 줄 하나는 이미 머지됐다
+const rowsItem = (rest: Record<string, unknown> = {}) => ({
+  id: "a",
+  status: "doing",
+  worktree: "w",
+  feature: "docs/features/a",
+  pr: 5,
+  details: [{ text: "1. 기능 technical-design", done: true }],
+  "pr-rows": [
+    { id: "r1", number: 1, name: "저장", requirements: "REQ1", after: "", prs: [{ repo: "/r", number: 4, merged: true }], status: "머지됨" },
+    { id: "r2", number: 2, name: "화면", requirements: "REQ2", after: "", prs: [{ repo: "/r", number: 5 }], status: "열림" },
+  ],
+  ...rest,
+})
+const lastRow = { kind: "pr-row-merge", id: "a", pr: "5", repo: "/r" } as const
+
+test("마지막 PR 줄이 머지돼도 합친 항목에 남은 일이 있으면 닫지 않고 워크트리 칸을 지킨다", () => {
+  for (const [name, left] of [
+    ["번호 없는 할 일", { next: ["비용 확인"] }],
+    ["남은 일 줄", { details: [{ text: "1. 기능 technical-design", done: true }, "남은 일: PR #9"] }],
+    ["다른 PR", { pr: "5, 6" }],
+    ["작업 중 worker", { workers: [{ worktree: "x", role: "follow", status: "working", pr: null }] }],
+  ] as const) {
+    const b = board(rowsItem({ absorbed: ["b"], ...left }))
+    assert.equal(applyOp(lastRow, b).ok, true, name)
+    assert.deepEqual([b.items[0].status, b.items[0].worktree, b.items[0]["merged-pr"], b.items[0]["feature-final-pr"]], ["doing", "w", 5, 5], name)
+  }
+})
+
+test("마지막 PR 줄이 머지되면 남은 일이 없는 합친 항목과, 남은 일이 있어도 합치지 않은 항목은 닫는다", () => {
+  for (const item of [rowsItem({ absorbed: ["b"] }), rowsItem(), rowsItem({ next: ["비용 확인"], pr: "5, 6" })]) {
+    const b = board(item)
+    assert.equal(applyOp(lastRow, b).ok, true)
+    assert.deepEqual([b.items[0].status, b.items[0].worktree, b.items[0]["feature-final-pr"]], ["done", undefined, 5])
+  }
+})
+
+test("마지막 PR 을 손으로 머지로 옮겨도 남은 일이 있는 합친 항목은 닫지 않는다", () => {
+  const rows = rowsItem()["pr-rows"].map((row) => (row.id === "r2" ? { ...row, prs: [] } : row))
+  for (const [next, status] of [
+    [["비용 확인"], "doing"],
+    [[], "done"],
+  ] as const) {
+    const b = board(rowsItem({ absorbed: ["b"], next, "pr-rows": structuredClone(rows) }))
+    const result = applyOp({ kind: "pr-row", id: "a", number: 2, move: "5", merged: true, repo: "/r" }, b)
+    assert.equal(result.ok, true, JSON.stringify(result))
+    assert.equal(b.items[0].status, status)
+  }
+})
+
+test("닫을지를 부른 쪽이 정했으면 그대로 따르되, 머지되지 않은 줄이 있으면 닫지 않는다", () => {
+  const held = board(rowsItem())
+  applyOp({ ...lastRow, settle: "doing" }, held)
+  assert.equal(held.items[0].status, "doing")
+  // 다른 PR 이 머지 없이 닫힌 것을 부른 쪽이 조회했다
+  const closed = board(rowsItem({ absorbed: ["b"], pr: "5, 6" }))
+  applyOp({ ...lastRow, settle: "done" }, closed)
+  assert.equal(closed.items[0].status, "done")
+  const item = rowsItem()
+  item["pr-rows"][0].prs = []
+  const early = board(item)
+  applyOp({ ...lastRow, settle: "done" }, early)
+  assert.equal(early.items[0].status, "doing")
+})
+
+test("고를 안을 적어 둔 decide 항목은 PR 줄이 머지돼도 그 글을 지키고, 다른 항목은 낡은 진행률을 지운다", () => {
+  const b = board(rowsItem({ status: "decide", progress: "A안과 B안" }))
+  applyOp(lastRow, b)
+  assert.deepEqual([b.items[0].status, b.items[0].progress], ["decide", "A안과 B안"])
+  const doing = board(rowsItem({ progress: "1/2" }))
+  applyOp(lastRow, doing)
+  assert.equal(doing.items[0].progress, undefined)
+})
