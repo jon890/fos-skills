@@ -8,7 +8,7 @@ export const STORED = {
 }
 
 export type ClosedEntry = {
-  // 이 시각(ms)이 지나면 다시 읽는다. 실행 뒤 열린 PR 이 끝났으면 하루, 아니면(닫힌 PR 이 없을 때 포함) 30분 뒤다.
+  // 이 시각(ms)이 지나면 다시 읽는다. 실행 뒤 열린 PR 이 끝났거나 띄운 지 30일이 지난 실행이면 하루, 아니면(닫힌 PR 이 없을 때 포함) 30분 뒤다.
   // ORCH_GH_CACHE_TTL_SECONDS 가 있으면 그 초 뒤다. ORCH_GH_CACHE=0 이거나 그 값이 0 이면 이 파일을 쓰지 않는다
   expires: number
   // 그 브랜치의 닫힌 PR(머지된 것 포함). 칸은 lib/github/pr-queries.ts 의 CLOSED_FIELDS 다

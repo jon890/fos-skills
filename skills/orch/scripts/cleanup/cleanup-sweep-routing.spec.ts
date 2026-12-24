@@ -96,10 +96,13 @@ test("캐시 시간을 0 으로 주면 남아 있던 훑기 캐시를 읽지 않
   assert.ok(sweepCalls(f.calls()).length > calls, "캐시를 끈 설정에서는 다시 조회한다")
 })
 
-test("오래된 이력과 이미 기록한 이력은 종료 PR을 다시 찾지 않는다", async () => {
+test("오래전에 띄워 방금 끝난 PR도 기록하고 이미 기록한 이력은 종료 PR을 다시 찾지 않는다", async () => {
   f.history(launch({ at: "2026-09-01T00:00:00Z" }))
   await sweepRouting(f.dir, NOW)
-  assert.deepEqual(f.rows(), [])
+  assert.deepEqual(
+    f.rows().map((row) => [row.pr, row.outcome]),
+    [[7, "merged"]],
+  )
   f.history(launch({ dispatch: "ctx_new" }))
   await sweepRouting(f.dir, NOW)
   await sweepRouting(f.dir, NOW)

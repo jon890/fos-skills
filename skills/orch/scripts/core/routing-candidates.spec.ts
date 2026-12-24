@@ -42,6 +42,19 @@ test("머지까지 시간은 사용자 대기를 빼고 답 없는 질문이 있
   assert.deepEqual(mergeMinutes(old), { value: 100 })
 })
 
+test("사용자 대기를 적은 칸이 하나도 없거나 읽지 못한 옛 기록은 대기를 0 으로 보지 않고 시간 집계에서 뺀다", () => {
+  const missing = { value: null, reason: "기록 없음" }
+  const absent = pr(qualify("small"))
+  delete absent.minutes_waiting_user_to_end
+  const unread: CandidateRecord = { ...absent, pr: absent.pr + 1000, minutes_waiting_user: null }
+  assert.deepEqual(mergeMinutes(absent), missing)
+  assert.deepEqual(mergeMinutes(unread), missing)
+  const known = pr({ ...qualify("small"), minutes_waiting_user_to_end: 30 })
+  const [candidate] = collect([absent, unread, known]).candidates
+  assert.deepEqual(candidate.by_size.small.merge_minutes_median, { value: 90, observed: 1, missing: 2, reasons: { "기록 없음": 2 } })
+  assert.equal(candidate.by_size.small.cost_per_pr.observed, 3)
+})
+
 test("심각 지적은 표 리뷰면 P1 과 P2, 배지면 P0 과 P1 을 센다", () => {
   assert.equal(severeOf({ P1: 1, P2: 2, P3: 5, P4: 0, P5: 0 }), 3)
   assert.equal(severeOf({ P0: 1, P1: 1, P2: 4, P3: 0 }), 2)

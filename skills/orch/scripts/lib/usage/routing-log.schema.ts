@@ -107,8 +107,8 @@ export type RoutingRecord = {
   // 확인한 최초 배정의 id 와 그 배정에서 복사한 배정 결과. 추첨하지 않은 까닭(kind: default)도 들어간다(store/workers/work-assignments.json)
   work_id?: string
   allocation?: RoutingAllocation
-  // 맡기기 전 크기. 순위에는 size 가 아니라 이 칸만 쓴다. 이 칸이 없는 옛 기록은 최초 dispatch 에 연결된 문서 버전이나 같은 규칙의 초기 집계가 있을 때
-  // 읽는 단계에서 복원한다(lib/usage/routing-log.ts 의 routingInputSize)
+  // 맡기기 전 크기. 순위에는 size 가 아니라 이 칸만 쓴다. 최초 배정에 크기가 없으면 PR 이 끝나 이 줄을 쓸 때 최초 dispatch 에 연결된
+  // 문서 버전이나 같은 규칙의 초기 집계로 복원한다(lib/launch/work-assignment.ts 의 restoreFirstInput). 이 칸이 없는 옛 기록은 읽을 때 복원하지 않고 크기를 모르는 것으로 둔다
   input_size?: InputSize
   // 확인된 같은 작업의 시작이 두 번 이상이면 참. 계보가 불완전하면 null 이다
   redispatched?: boolean | null

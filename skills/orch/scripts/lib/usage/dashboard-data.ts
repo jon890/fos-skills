@@ -11,6 +11,8 @@
 // 손상 줄: 실측 기록의 형식 오류 줄은 건너뛰고 저장소마다 corrupt 수로 낸다.
 // 로컬 테스트 기록은 작업 브랜치가 같고 시각이 첫 dispatch 와 끝 사이인 줄을 그 작업 몫으로 더한다.
 // 한도 멈춤 뒤 이어 받음: limit-stops 의 dispatch 가 작업에 있고 그 뒤 다른 후보 dispatch 가 있으면, 그 앞 dispatch 들의 비용이 더 든 비용이다.
+// 모델 카드의 평균 비용: 그 모델이 쓴 비용의 합(다른 모델이 연 PR 의 몫 포함)을 그 모델이 연 PR 가운데 제 비용을 아는 수로 나눈다(스펙 DECISION5).
+//     카드 안 작업 줄의 비용은 PR 전체 비용이다.
 // 추천은 등록 저장소의 최초 배정과 종료 기록을 같은 시각으로 묶어 읽는다.
 // 작업 줄의 reason: dispatch 가 띄울 때의 1등(recommended)과 다른 후보로 떴으면 그 dispatch 의 이유(지시서 worker.reason)를 보인다(스펙 REQ5).
 import { existsSync, readFileSync, statSync } from "node:fs"
@@ -29,7 +31,7 @@ import { combineCycles, isAccountCycle, readLimitCycles } from "./limit-cycles.t
 import type { LimitCycle } from "./limit-cycles.schema.ts"
 import { parseLimitStops } from "../../loop/steps/limit-stops.schema.ts"
 import { parseLocalChecks, type LocalCheck } from "../../slot/local-checks.schema.ts"
-import { readCodexFactor } from "./codex-token-factor.ts"
+import { factorForReading, readCodexFactor } from "./codex-token-factor.ts"
 import { modelPrices } from "./model-prices.ts"
 import { workAssignments } from "../launch/work-assignment.ts"
 import type { WorkAssignment } from "../launch/work-assignments.schema.ts"
@@ -50,6 +52,7 @@ import {
   openerOf,
   severeOf,
   totalExecutionCost,
+  workerCosts,
   workerOf,
   WINDOW_MS,
   type CohortCandidate,
@@ -283,7 +286,7 @@ function remember<T>(memo: Context["memo"], key: string, ttl: number, fn: () => 
 export function snapshot(ctx: Context, data = listRepos(ctx.home, ctx).map(loadRepo)) {
   const repos = data.map((d) => d.repo)
   const cycles = Object.values(combineCycles(data.map((d) => d.cycles)))
-  const factor = data.find((d) => d.factor !== null)?.factor ?? null
+  const factor = factorForReading(data.map((d) => d.factor))
   const readDispatches = new Map<LaunchHistory, RoutingRecord["dispatches"][number]>()
   const readActive = (deadline: number) => data.flatMap((d) => d.active.map((a) => activeRecord(d, a, ctx, deadline, readDispatches)))
   let activeRecords: ReturnType<typeof readActive> | undefined
@@ -458,7 +461,7 @@ export function recommendationSnapshot(ctx: RecommendationContext) {
   return {
     records: data.flatMap((d) => d.records),
     assignments: data.flatMap((d) => d.assignments),
-    factor: data.find((d) => d.factor !== null)?.factor ?? null,
+    factor: factorForReading(data.map((d) => d.factor)),
   }
 }
 
@@ -671,6 +674,8 @@ export function taskCardsJson(s: Snapshot, ctx: Context, repo: string, period: P
     }
     return group
   }
+  // 토큰을 쓴 모델마다의 비용. 다른 모델이 연 PR 에서 쓴 몫도 그 모델에 더한다
+  const ownCosts = new Map<string, { total: number; opened: Value[] }>()
   const byRow = new Map<string | null, RoutingRecord[]>()
   // 모델이 섞인 PR 은 모델 카드의 비교에서 뺀다
   let excludedMixed = 0
@@ -690,6 +695,13 @@ export function taskCardsJson(s: Snapshot, ctx: Context, repo: string, period: P
       row: kind,
       ended_at: new Date(endOf(r)).toISOString(),
     })
+    for (const share of workerCosts(r, opts)) {
+      const key = workerKey(share.worker)
+      const own = ownCosts.get(key) ?? { total: 0, opened: [] }
+      own.total += share.cost.value ?? 0
+      if (share.opened) own.opened.push(share.cost)
+      ownCosts.set(key, own)
+    }
     const batch = byRow.get(kind) ?? []
     // 같은 이름의 별도 저장소에 같은 PR 번호가 있을 수 있다.
     batch.push({ ...r, repo: d.repo.path })
@@ -719,16 +731,17 @@ export function taskCardsJson(s: Snapshot, ctx: Context, repo: string, period: P
     }
   }
   const cards = [...groups].map(([key, group]) => {
-    const costs = sumValues(group.tasks.map(({ cost }) => cost))
-    const costObserved = group.tasks.length - costs.missing
+    const own = ownCosts.get(key) ?? { total: 0, opened: [] }
+    const opened = sumValues(own.opened)
+    const costObserved = own.opened.length - opened.missing
     return {
       ...group,
       key,
       name: shortWorkerName(group.worker, currentModels),
       done_count: group.tasks.length,
       cost_observed: costObserved,
-      cost_missing: costs.missing,
-      average_cost: costs.value === null ? missing(costs.reason!) : { value: costs.value / costObserved },
+      cost_missing: opened.missing,
+      average_cost: opened.value === null ? missing(opened.reason!) : { value: own.total / costObserved },
       insufficient: costObserved < MIN_PRS,
     }
   })

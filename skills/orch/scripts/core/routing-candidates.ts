@@ -55,16 +55,14 @@ export const openerOf = (r: CandidateRecord): Dispatch | undefined => r.dispatch
 // 작업 도중 모델이 바뀐 실행이 있는 PR. 모델 비교 집계에서 뺀다
 export const mixedRecord = (r: { dispatches: Array<{ models?: string[] | null }> }): boolean => r.dispatches.some(mixedModels)
 
-// 첫 실행부터 머지까지의 시간에서 사용자 대기를 뺀다.
+// 첫 실행부터 머지까지의 시간에서 사용자 대기를 뺀다. 끝까지의 대기 칸이 없는 옛 기록은 준비까지의 대기를 뺀다.
+// 두 칸이 모두 없거나 읽지 못한 값이면 대기를 0 으로 보지 않고 시간도 모르는 것으로 둔다.
 export function mergeMinutes(r: CandidateRecord): Value {
   const first = Math.min(...r.dispatches.map((d) => ms(d.at)))
   const end = endOf(r)
   if (!Number.isFinite(first) || !Number.isFinite(end)) return { value: null, reason: NO_RECORD }
-  let wait = 0
-  if (Object.hasOwn(r, "minutes_waiting_user_to_end")) {
-    if (r.minutes_waiting_user_to_end == null) return { value: null, reason: NO_RECORD }
-    wait = r.minutes_waiting_user_to_end
-  } else if (typeof r.minutes_waiting_user === "number") wait = r.minutes_waiting_user
+  const wait = Object.hasOwn(r, "minutes_waiting_user_to_end") ? r.minutes_waiting_user_to_end : r.minutes_waiting_user
+  if (wait == null) return { value: null, reason: NO_RECORD }
   return { value: Math.max(0, (end - first) / 60_000 - wait) }
 }
 
@@ -218,6 +216,29 @@ function costsOf(pr: CandidateRecord, opener: Dispatch, opts: Pick<Opts, "prices
   return parts
 }
 
+// PR 하나의 비용을 토큰을 쓴 후보마다 나눈다(스펙 DECISION5). 순위와 화면의 모델 카드가 함께 쓴다. opened 는 PR 을 연 후보의 몫이다
+export function workerCosts(
+  pr: CandidateRecord,
+  opts: Pick<Opts, "prices" | "factor">,
+  bind: (worker: Worker) => Worker = (worker) => worker,
+): Array<{ worker: Worker; opened: boolean; cost: Value }> {
+  const opener = openerOf(pr)
+  if (!opener) return []
+  const openedBy = bind(workerOf(opener))
+  const shares: Array<{ worker: Worker; costs: Value[] }> = [{ worker: openedBy, costs: [] }]
+  for (const { dispatch, cost } of costsOf(pr, opener, opts)) {
+    const worker = bind(workerOf(dispatch))
+    const share = shares.find((entry) => sameCandidate(entry.worker, worker))
+    if (share) share.costs.push(cost)
+    else shares.push({ worker, costs: [cost] })
+  }
+  return shares.map(({ worker, costs }) => ({
+    worker,
+    opened: worker === openedBy,
+    cost: costs.find((part) => part.value === null) ?? { value: sum(costs.map((part) => part.value ?? 0)) },
+  }))
+}
+
 export function collectRoutingCohorts(
   records: CandidateRecord[],
   assignments: Assignment[],
@@ -272,20 +293,7 @@ export function collectCandidateObservations(
   for (const worker of eligible) entryFor(bind(worker), true)
   for (const pr of prs.values()) {
     if (!include(pr) || mixedRecord(pr)) continue
-    const opener = openerOf(pr)
-    if (!opener) continue
-    const openedBy = entryFor(bind(workerOf(opener)))
-    const byWorker = new Map<typeof openedBy, Value[]>()
-    for (const { dispatch, cost } of costsOf(pr, opener, opts)) {
-      const entry = entryFor(bind(workerOf(dispatch)))
-      const costs = byWorker.get(entry) ?? []
-      costs.push(cost)
-      byWorker.set(entry, costs)
-    }
-    for (const [entry, costs] of byWorker) {
-      const cost = costs.find((part) => part.value === null) ?? { value: sum(costs.map((part) => part.value ?? 0)) }
-      entry.observations.push({ pr, opened: entry === openedBy, cost })
-    }
+    for (const { worker, opened, cost } of workerCosts(pr, opts, bind)) entryFor(worker).observations.push({ pr, opened, cost })
   }
 
   return workers.map(({ worker, eligible, observations }) => {
