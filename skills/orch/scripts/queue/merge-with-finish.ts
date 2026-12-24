@@ -104,7 +104,7 @@
 //     | 0    | 모두 머지했거나 이미 MERGED 였다. 도는 큐에 넘긴 PR 을 그 큐가 머지했다(JOIN-MERGED). 도움말 |
 //     | 1    | 보류(STOP, QUEUE-HELD), 충돌, 묶음으로 뺀 PR 이 있다. 도는 큐가 넘긴 PR 을 머지하지 못했다(JOIN-HELD, --join 의 JOIN-DECLINED) |
 //     | 1    | 마무리를 띄우지 못했거나 실행권을 확인하지 못해(QUEUE-CLAIM-FAIL) 머지 큐를 걸지 않았다 |
-//     | 1    | 결과를 정하기 전에 프로세스가 끝났다. stdout 을 읽는 쪽이 닫힌 경우(lib/stdout-pipe.ts 는 0 으로 끝낸다)도 든다(endWith) |
+//     | 1    | 결과를 정하기 전에 프로세스가 끝났다(endWith) |
 //     | 2    | 사용법 오류(설정 파일 오류나 삭제한 옵션 포함)이거나 orch 작업 폴더를 옮기기 전이다 |
 //     | 3    | 모두 머지했지만 after-merge 나 after-queue 가 실패했다 |
 //     | 4    | 같은 PR 을 다른 머지 큐가 이미 맡아 아무것도 걸지 않았다(QUEUE-DUP) |
@@ -112,6 +112,7 @@
 //     - 직접 건 큐가 넘긴 PR 을 도는 큐가 받지 않으면(JOIN-DECLINED) 끝나지 않고 잠금을 기다렸다가 제 큐로 처리한 결과로 끝난다.
 //     - 신호를 받고도 큐가 끝까지 돌았으면 그 큐의 코드다.
 //     - 띄운 마무리가 머지 뒤에 실패한 것은 이 코드에 들지 않는다. 마무리는 이 명령보다 오래 돌기 때문이다. finish-<PR>.out 의 끝 줄(FINISH-FAIL)로 본다.
+//     - 출력을 읽는 쪽이 먼저 닫혀도(`| head -1`) 남은 출력만 버리고 큐를 끝까지 돌려 그 결과로 끝난다(merge_queue.ts 의 outliveReaders).
 //     - `| tail` 처럼 이으면 셸은 뒤 명령의 코드를 낸다. 코드를 읽을 때는 잇지 않거나 pipefail 을 켠다.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
@@ -148,6 +149,7 @@ import { addNext, MERGE, MERGE_NEXT } from "../lib/help/queue.ts"
 import { emit, shortEnv } from "../lib/output.ts"
 import type { Rule } from "../lib/output.ts"
 import { scriptPath } from "../lib/commands.ts"
+import { outliveReaders } from "./merge_queue.ts"
 import { joinDir, joinFile, JOIN_DIR_ENV, readJoin, writeJoin } from "./steps/join.ts"
 import { DECLINED_BOT_OPTION, runArg } from "./steps/options.ts"
 
@@ -636,8 +638,8 @@ export function forwardQueueSignal(signal: NodeJS.Signals, stop = stopChildren):
 
 type Ending = { exitCode?: number | string | null; on(event: "exit", listener: (code: number) => void): unknown }
 
-// 결과(work)를 종료 코드로 둔다. 결과를 정하기 전에 프로세스가 0 으로 끝나면 1 로 바꾼다. 읽는 쪽이 stdout 을 닫아
-// 진입점의 lib/stdout-pipe.ts 가 process.exit(0) 을 부르거나 이벤트 루프가 비면, 머지하지 않고도 성공으로 보이기 때문이다
+// 결과(work)를 종료 코드로 둔다. 결과를 정하기 전에 프로세스가 0 으로 끝나면 1 로 바꾼다.
+// 이벤트 루프가 비어 끝나면 머지하지 않고도 성공으로 보이기 때문이다
 export async function endWith(proc: Ending, work: Promise<number>): Promise<void> {
   let ended: number | null = null
   proc.on("exit", (code) => {
@@ -656,6 +658,7 @@ if (import.meta.main || (process.argv[1] && existsSync(process.argv[1]) && realp
   process.on("SIGTERM", onSignal)
   process.on("SIGINT", onSignal)
   process.on("SIGHUP", onSignal)
+  outliveReaders()
 
   void endWith(process, main(process.argv.slice(2)))
 }

@@ -266,6 +266,8 @@
 // 머지 직전의 체크, HEAD, Draft 는 늘 새로 읽는다. GraphQL 의 PR 조회(gh pr view)가 실패하면 MERGE_QUEUE_GH_RETRIES 번(기본 3)까지 MERGE_QUEUE_GH_RETRY_SECONDS 초(기본 10)
 // 간격으로 다시 부른다. 일시 실패로 CI 를 통과한 PR 이 「체크 조회 실패」 로 보류되지 않게 하기 위해서다.
 //
+// 닫힌 출력: `| head -1` 처럼 읽는 쪽이 먼저 닫혀도 남은 출력만 버리고 큐를 끝까지 돌려 원래 종료 코드를 낸다(outliveReaders).
+//
 // 신호: SIGTERM 이나 SIGINT 를 받으면 진행 중인 자식(`PR:명령`, --threads-cmd, 정리, 이벤트의 핸들러)에 TERM 을 보내고,
 // 2초 뒤에도 살아 있으면 KILL 을 보낸다. 핸들러는 프로세스 그룹 전체에 보낸다(lib/proc.ts 의 stopChildren).
 // 그 뒤 사본을 지우고 128 + 신호 번호로 끝난다. 그 사이에는 새 자식을 띄우지 않고, 머지와 base 합치기, base 옮기기,
@@ -310,7 +312,7 @@
 // MERGE_QUEUE_SLEEP_SCALE 는 모든 대기 시간에 곱할 배율이다(기본 1). tests 가 0 으로 둔다.
 
 import { guardWrite } from "../lib/coordinator/main-guard.ts"
-import { existsSync, realpathSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, openSync, realpathSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import { ConfigError } from "../lib/config.ts"
@@ -503,7 +505,39 @@ export function directRun(entry: string | undefined, flag: boolean | undefined):
   return Boolean(flag || (entry && existsSync(entry) && realpathSync(entry) === fileURLToPath(import.meta.url)))
 }
 
+type Output = { on(event: "error", listener: (error: NodeJS.ErrnoException) => void): unknown; removeAllListeners(event: "error"): unknown }
+
+// 닫힌 파이프의 fd 를 /dev/null 로 바꾼다. 그대로 두면 출력을 물려받는 자식(`PR:명령`, 정리)이 SIGPIPE 나 EPIPE 로 죽어 PR 을 잘못 보류한다.
+// Node 에는 dup2 가 없다. 닫은 직후 여는 파일이 가장 작은 빈 번호를 받는 것을 쓴다
+function toNull(fd: number): void {
+  closeSync(fd)
+  openSync("/dev/null", "w")
+}
+
+// 읽는 쪽이 stdout 이나 stderr 를 먼저 닫아도 이 프로세스를 끝내지 않는다. 진입점만 부른다(merge-with-finish.ts 도 쓴다).
+// orch 진입점이 --import 로 넣은 lib/stdout-pipe.ts 는 EPIPE 에 process.exit(0) 을 불러 남은 PR 과 finally 를 건너뛰므로 그 처리기를 뗀다
+export function outliveReaders(
+  outputs: [Output, number][] = [
+    [process.stdout, 1],
+    [process.stderr, 2],
+  ],
+  discard: (fd: number) => void = toNull,
+): void {
+  for (const [stream, fd] of outputs) {
+    let discarded = false
+    stream.removeAllListeners("error")
+    stream.on("error", (error) => {
+      if (error.code !== "EPIPE") throw error
+      // 밀린 쓰기마다 오류가 온다. 두 번 바꾸지 않는다
+      if (discarded) return
+      discarded = true
+      discard(fd)
+    })
+  }
+}
+
 if (directRun(process.argv[1], import.meta.main)) {
+  outliveReaders()
   process.on("SIGTERM", onSignal)
   process.on("SIGINT", onSignal)
   main(process.argv.slice(2)).then(
