@@ -3,7 +3,8 @@
 
 import { plainFile } from "../fs.ts"
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, mock } from "node:test"
@@ -137,6 +138,29 @@ test("관측 뒤 재조회한 failed dispatch·completed Task·닫힌 질문은 
   for (const q of qs) dismissQuestion(String(q.id), "dispatch_inactive")
   assert.deepEqual(snapshot("r", { rows: { ok: true, rows } }).pending, [])
   assert.ok(!calls().some((args) => args[0] === "inbox" || args[0] === "task-list"))
+})
+
+test("두 명령이 함께 질문을 닫아도 서로의 기록을 덮지 않는다", (t) => {
+  const rename = fs.renameSync
+  const other = () => dismissQuestion("q_other", "answer_conflict")
+  let waiting = true
+  // 파일을 바꾸는 순간에 다른 명령의 쓰기를 끼운다. 잠금이 있으면 다른 명령은 기다리므로 바꾼 뒤에 쓴다
+  const mocked = t.mock.method(fs, "renameSync", (from: string, to: string) => {
+    if (waiting && to.endsWith("questions-dismissed.json") && !existsSync(`${to}.lock`)) {
+      waiting = false
+      other()
+    }
+    rename(from, to)
+  })
+  syncBuiltinESMExports()
+  try {
+    dismissQuestion("q_mine", "dispatch_inactive")
+  } finally {
+    mocked.mock.restore()
+    syncBuiltinESMExports()
+  }
+  if (waiting) other()
+  assert.deepEqual(readDismissed(), { q_mine: "dispatch_inactive", q_other: "answer_conflict" })
 })
 
 test("해제된 dispatch 와 끝난 Task 는 답변 메일함을 읽기 전에 뺀다", () => {

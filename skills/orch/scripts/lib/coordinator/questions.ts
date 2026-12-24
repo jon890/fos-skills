@@ -32,6 +32,7 @@
 //
 // 오류는 모두 Error 로 던진다. 부르는 쪽이 조회 실패로 다룬다.
 
+import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { objectOr } from "../../core/json.ts"
 import { isDecisionAck, isUserDecision } from "../../core/decisions.ts"
@@ -504,9 +505,12 @@ export function readDismissed(): DismissedQuestions {
 
 export function dismissQuestion(id: string, reason: string): void {
   const file = dismissedFile()
-  const all: DismissedQuestions = { ...readDismissed(), [id]: reason }
   mkdirSync(dirname(file), { recursive: true })
-  writeFileAtomic(file, `${JSON.stringify(all)}\n`)
+  // 저장소마다 도는 명령이 함께 쓰는 머신 파일이다. 잠금 안에서 다시 읽어 다른 질문의 기록을 덮지 않는다
+  withFileLock(file, () => {
+    const all: DismissedQuestions = { ...readDismissed(), [id]: reason }
+    writeFileAtomic(file, `${JSON.stringify(all)}\n`)
+  })
 }
 
 // 닫은 질문을 뺀 미답변 질문
