@@ -3,7 +3,7 @@
 //
 // 찾는 법: Orca 의 terminal list 에는 세션 id 가 없다. 자기 사용자의 프로세스에서 실행 줄이 `claude … --resume <세션>` 이나 `codex resume <세션>` 인 것을 고르고,
 //     그 환경의 ORCA_TERMINAL_HANDLE 로 터미널을 안다. 환경 문자열은 대조에만 쓰고 출력하거나 남기지 않는다.
-//     터미널의 dispatch 는 worker-list 행에서, 그 dispatch 가 어느 dispatch 의 후속인지(followUpOf)와 터미널 소유(ownershipState)는 worker-show 에서 읽는다.
+//     터미널의 dispatch 는 worker-list 행에서, 그 dispatch 가 어느 dispatch 의 후속인지(followUpOf)와 터미널 소유(ownershipState, retainedReason)는 worker-show 에서 읽는다.
 //     끝난 dispatch 에 후속 지시를 보내면 Orca 가 같은 세션을 새 터미널에서 다시 열고 새 Task 를 만든다. 그 dispatch 의 followUpOf 가 옛 dispatch 다.
 // 결과:
 //     none      같은 세션을 도는 다른 터미널이 없다
@@ -25,7 +25,7 @@ import { sendToWorker } from "../../worker/send-to-worker.ts"
 type Json = Record<string, unknown>
 const SEND_TIMEOUT_MS = 45_000
 
-export type Twin = { terminal: string; dispatch: string | null; task: string | null; followUpOf: string | null; ownership: string | null; state: ScreenState }
+export type Twin = { terminal: string; dispatch: string | null; task: string | null; followUpOf: string | null; ownership: string | null; pinned: boolean; state: ScreenState }
 export type TwinCheck = { kind: "none" } | { kind: "found"; twins: Twin[] } | { kind: "unknown"; reason: string; terminals: string[]; lookup: boolean }
 
 export type TwinQuery = {
@@ -107,7 +107,9 @@ export function findTwins(query: TwinQuery): TwinCheck {
     const followUpOf = text(objectOr(shown.data.dispatch).followUpOf) || null
     const terminal = text(row.agentTerminalHandle) || text(objectOr(shown.data.worker).agentTerminalHandle)
     if (followUpOf === from) followUps.push(terminal)
-    if (terminal) twins.set(terminal, { terminal, dispatch, task: text(row.taskId) || null, followUpOf, ownership: text(objectOr(row.resource).ownershipState) || null, state: "unknown" })
+    const resource = { ...objectOr(row.resource), ...objectOr(shown.data.terminalResource) }
+    const pinned = resource.retainedReason === "user_requested"
+    if (terminal) twins.set(terminal, { terminal, dispatch, task: text(row.taskId) || null, followUpOf, ownership: text(resource.ownershipState) || null, pinned, state: "unknown" })
   }
 
   const running = sessionTerminals(session)
@@ -125,13 +127,26 @@ export function findTwins(query: TwinQuery): TwinCheck {
   if (query.onlyBeside && !mine.some((handle) => running.has(handle))) return unknown("이어 띄운 터미널이 이 세션을 도는지 확인하지 못했다", others)
   return {
     kind: "found",
-    twins: others.map((terminal) => ({ ...(twins.get(terminal) ?? { terminal, dispatch: null, task: null, followUpOf: null, ownership: null }), state: screenState(terminal) })),
+    twins: others.map((terminal) => ({ ...(twins.get(terminal) ?? { terminal, dispatch: null, task: null, followUpOf: null, ownership: null, pinned: false }), state: screenState(terminal) })),
   }
 }
 
-// Orca 가 옛 dispatch 의 후속으로 되살려 스스로 갖고 있는 터미널인가. 아니면 사용자가 연 터미널일 수 있어 닫거나 옮기지 않는다
+// Orca 가 옛 dispatch 의 후속으로 되살려 스스로 갖고 있는 터미널인가. 아니면 사용자가 연 터미널일 수 있어 닫거나 옮기지 않는다.
+// 사용자가 열어 두기로 한 터미널(pinned)도 소유는 owned 라 따로 뺀다
 export function revivedBy(twin: Twin, from: string): twin is Twin & { dispatch: string; task: string } {
-  return !!twin.dispatch && !!twin.task && twin.followUpOf === from && twin.ownership === "owned"
+  return !!twin.dispatch && !!twin.task && twin.followUpOf === from && twin.ownership === "owned" && !twin.pinned
+}
+
+// 끝내라는 명령을 보낸 뒤 그 dispatch 가 지금 어떤가.
+//     live     아직 살아 있다
+//     ours     worker-stop 이나 worker-abandon 으로 끝났다
+//     settled  스스로 끝났다(성공이나 실패). Task 결과가 이미 있으므로 바꾸지 않는다
+export function endOf(dispatch: string): { end: "live" | "ours" | "settled" } | { error: string } {
+  const shown = orcaJson<Json>(["orchestration", "worker-show", "--dispatch", dispatch])
+  if (!shown.ok) return { error: shown.error }
+  const states = [text(objectOr(shown.data.worker).state), text(objectOr(shown.data.dispatch).status)]
+  if (states.some((state) => state === "stopped" || state === "abandoned")) return { end: "ours" }
+  return { end: LIVE_DISPATCH.has(states[1]) ? "live" : "settled" }
 }
 
 // 닫거나 옮긴 후속 dispatch 의 Task 를 취소로 끝낸다. 남기면 보드와 worker 수에 두 번 나온다. 실패하면 이유다

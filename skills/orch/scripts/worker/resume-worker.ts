@@ -9,7 +9,8 @@
 //     3. 새 터미널의 실행기가 자기 계정 환경에서 찾은 세션(found.json)을 기다린다(시한의 3할)
 //     4. 같은 세션이 이미 다른 터미널에서 도는지 본다(lib/launch/session-twins.ts). limited 면 5 뒤에 한 번 더 본다
 //        Orca 가 이 dispatch 의 후속으로 되살린 터미널이고 화면이 쉬면 그 dispatch 와 Task 를 끝내고, 새 터미널을 닫고, 그 터미널을 8 에서 잇는다(6, 7 은 건너뛴다).
-//        작업 중이거나 사용자가 연 것일 수 있거나 확인하지 못하면 새 터미널만 닫고 find 단계로 멈춘다
+//        그 dispatch 가 받은 지시는 끝내기 전에 옛 dispatch 의 기록(undelivered)에 적고, 9 에서 전했거나 알린 뒤 지운다. 중간에 죽으면 다음 실행이 새 기록으로 옮기고 상주 루프가 전한다
+//        작업 중이거나, 사용자가 열었거나 열어 두기로 한 것일 수 있거나, 확인하지 못하면 새 터미널만 닫고 find 단계로 멈춘다
 //     5. limited 면 옛 dispatch 를 abandon 하고 옛 터미널을 닫는다
 //     6. 이번 실행의 nonce 를 담은 go 를 쓴다. 이때부터 셸이 exec 로 에이전트가 되어 세션에 붙는다. 옛 터미널을 닫은 뒤라 한 세션에 두 프로세스가 붙지 않는다
 //     7. 새 터미널의 agentIdentity 가 요청 에이전트이고 화면이 idle, error, interrupted 가 될 때까지 기다린다
@@ -63,8 +64,8 @@ import { expandArgs } from "../lib/args.ts"
 import { orchWord } from "../lib/commands.ts"
 import { real } from "../lib/fs.ts"
 import { mainCheckout } from "../lib/git.ts"
-import { forgetLaunch, readLaunch, recordLaunch } from "../lib/launch/launched.ts"
-import { openHandles, setLockTerminal, takeResumeLock } from "../lib/launch/resume-lock.ts"
+import { dropUndelivered, forgetLaunch, readLaunch, recordLaunch, saveUndelivered } from "../lib/launch/launched.ts"
+import { dropResumeLock, openHandles, setLockTerminal, takeResumeLock } from "../lib/launch/resume-lock.ts"
 import { cancelTask, chooseCommands, findTwins, forwardSpec, revivedBy } from "../lib/launch/session-twins.ts"
 import type { Twin } from "../lib/launch/session-twins.ts"
 import { carriedNumber, moveAssignee } from "../lib/verification/register.ts"
@@ -79,7 +80,7 @@ import { handOverStatePath, writeState } from "../lib/state-layout.ts"
 import { run } from "../lib/proc.ts"
 import { checkLaunchSettings } from "../lib/accounts/model-check.ts"
 import { shQuote } from "../lib/py.ts"
-import { FOUND, GO, LOCK, readFound, writeRequest } from "../lib/launch/resume.ts"
+import { FOUND, GO, readFound, writeRequest } from "../lib/launch/resume.ts"
 import type { Agent } from "../lib/launch/resume.ts"
 import { classify, screenLines, screenTail } from "../core/screen.ts"
 import { checkWorkerOrch, installedLauncherDir } from "../lib/launch/worker-path.ts"
@@ -309,11 +310,11 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     worktree: target.worktree,
     ...(target.kind === "limited" && target.oldTerminal ? { replaceTerminal: target.oldTerminal } : {}),
   }).catch((error: unknown) => {
-    rmSync(join(dir, LOCK), { force: true })
+    dropResumeLock(dir)
     throw error
   })
   if ("id" in capacity) {
-    rmSync(join(dir, LOCK), { force: true })
+    dropResumeLock(dir)
     emit(launchNext(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`))
     return 0
   }
@@ -348,6 +349,9 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   // 이을 터미널. 새 터미널이거나, 같은 세션을 이미 돌던 터미널이다
   let terminal = fresh
   let attached: ReturnType<typeof runningTwin> = null
+  // 이을 터미널의 후속 dispatch 를 이 실행이 끝냈는가. 그사이 스스로 끝났으면 받은 지시와 Task 결과를 그대로 둔다
+  let ended = false
+  let handed: string | null = null
   try {
     // 3. 새 터미널의 실행기가 찾은 세션
     const found = await waitFound(dir, started + Math.floor(timeoutMs * 0.3))
@@ -369,10 +373,27 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
       runningTwin(target, session, fresh, again)
     }
     if (attached) {
+      // 끝낸 후속 dispatch 가 받은 지시서. 충돌 알림은 보낸 것으로 기록돼 다시 오지 않으므로, 끝내기 전에 적어 중간에 죽어도 남긴다
+      handed = readLaunch(repo, attached.dispatch)?.spec ?? null
+      const old = readLaunch(repo, dispatchId) ?? {
+        dispatch: dispatchId,
+        task: target.task,
+        terminal: target.oldTerminal,
+        worktree: target.worktree,
+        run: target.run,
+        agent: target.agent,
+        model: target.model,
+        effort: target.effort,
+      }
+      saveUndelivered(repo, old, { dispatch: attached.dispatch, task: attached.task, terminal: attached.terminal, spec: handed, ending: "keep" })
       const abandoned = orcaJson<Json>(["orchestration", "worker-abandon", "--dispatch", attached.dispatch])
+      // 응답을 받지 못했어도 끝났을 수 있다. 적은 것은 상주 루프가 확인하고 지우거나 전한다
       if (!abandoned.ok) throw new Fail("cleanup", `같은 세션을 도는 후속 dispatch ${attached.dispatch} 를 abandon 하지 못했다: ${abandoned.error}`, again)
-      const kept = cancelTask(attached.task)
-      if (kept) emit(`RESUME-WARN ${kept}`)
+      ended = abandoned.data.alreadySettled !== true
+      if (ended) {
+        const kept = cancelTask(attached.task)
+        if (kept) emit(`RESUME-WARN ${kept}`)
+      } else dropUndelivered(repo, dispatchId, attached.dispatch)
       admission.lease?.starting()
     } else {
       // 6. 출발 신호
@@ -395,13 +416,12 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     closeNewTerminal(fresh)
     throw asStage(stage, error, again)
   }
-  // 끝낸 후속 dispatch 가 받은 지시서. 충돌 알림은 보낸 것으로 기록돼 다시 오지 않으므로, 이은 worker 에게 전하거나 경로를 알린다
-  const handed = attached ? (readLaunch(repo, attached.dispatch)?.spec ?? null) : null
   const warnUnsent = (why: string, to: string) => {
-    if (attached)
-      emit(
-        `RESUME-WARN 후속 dispatch ${attached.dispatch} 가 받은 지시를 전하지 못했다(${why}). 지시서 ${handed ?? "모름"} 를 확인해 ${orchWord()} worker send --dispatch ${to} --no-reply --body "<지시서 경로와 할 일>" 로 보낸다`,
-      )
+    if (!attached || !ended) return
+    emit(
+      `RESUME-WARN 후속 dispatch ${attached.dispatch} 가 받은 지시를 전하지 못했다(${why}). 지시서 ${handed ?? "모름"} 를 확인해 ${orchWord()} worker send --dispatch ${to} --no-reply --body "<지시서 경로와 할 일>" 로 보낸다`,
+    )
+    dropUndelivered(repo, dispatchId, attached.dispatch)
   }
   if (attached) {
     closeNewTerminal(fresh)
@@ -489,10 +509,10 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
       emit(`RESUME-WARN 계정 바뀜을 기록하지 못했다: ${(error as Error).message}`)
     }
     // 실행 설정을 옮겨 적어 이 dispatch 가 다시 멈췄을 때도 resume 할 수 있게 한다
+    // 앞 worker 에게 전하지 못한 지시(undelivered)도 함께 옮긴다. 상주 루프가 새 dispatch 에 전한다
     const previous = readLaunch(repo, dispatchId)
-    const waiting = previous?.resumed?.pending
     recordLaunch(repo, {
-      ...readLaunch(repo, dispatchId),
+      ...previous,
       ...carriedNumber(readLaunch(repo, dispatchId)),
       ...(readLaunch(repo, dispatchId)?.completion === "none" ? { completion: "none" as const } : {}),
       dispatch: newDispatch,
@@ -506,10 +526,9 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
       model: target.model,
       effort: target.effort,
       ...(account ? { account } : {}),
-      // 앞 worker 에게 전하지 못한 지시가 있으면 옮긴다. 상주 루프가 새 dispatch 에 다시 보낸다
-      resumed: { from: dispatchId, session, at: new Date().toISOString(), ...(waiting ? { pending: waiting } : {}) },
+      resumed: { from: dispatchId, session, at: new Date().toISOString() },
     })
-    if (previous?.resumed && waiting) recordLaunch(repo, { ...previous, resumed: { ...previous.resumed, pending: undefined } })
+    if (previous?.undelivered) recordLaunch(repo, { ...previous, undelivered: undefined })
   } catch (error) {
     emit(`RESUME-WARN launched-workers 기록을 쓰지 못했다: ${(error as Error).message}`)
   }
@@ -522,7 +541,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   // 보드 줄이 옛 dispatch 에 남으면 옛 것이 failed 로 닫힐 때 새 dispatch 가 성공해도 끊김으로 남는다
   const board = relinkBoard(repo, target.worktree, branch, dispatchId, newDispatch)
   if (board) emit(`RESUME-WARN ${board}`)
-  if (attached) {
+  if (attached && ended) {
     // 후속 dispatch 가 맡던 검증과 보드 줄도 원래 Task 의 dispatch 로 옮긴다
     try {
       moveAssignee(repo, attached.dispatch, { dispatch: newDispatch, terminal })
@@ -534,9 +553,10 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     const unsent = await forwardSpec(repo, target.run, newDispatch, attached.dispatch, handed)
     if (unsent) warnUnsent(unsent, newDispatch)
     forgetLaunch(repo, attached.dispatch)
+    for (const holder of [dispatchId, newDispatch]) dropUndelivered(repo, holder, attached.dispatch)
   }
   emit(`RESUMED ${newDispatch} ${terminal} ${session}`)
-  rmSync(dir, { recursive: true, force: true })
+  dropResumeLock(dir, true)
   return 0
 }
 

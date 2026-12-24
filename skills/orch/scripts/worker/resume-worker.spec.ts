@@ -74,6 +74,7 @@ else if (has('terminal', 'read')) {
   save(); say({ closed: h })
 } else if (has('worker-abandon') && val('--dispatch') !== s.dispatch.id) {
   if (s.fail.abandonTwin) fail('abandon failed')
+  if (s.twinSettled) { say({ state: 'succeeded', alreadySettled: true }); process.exit(0) }
   s.twins = s.twins.filter((w) => w.dispatchId !== val('--dispatch')); save(); say({})
 } else if (has('task-update')) say({})
 else if (has('orchestration', 'send')) { if (s.fail.send) fail('send failed'); say({ message: { id: 'msg_1' } }) }
@@ -121,6 +122,9 @@ function fakePs(argv: string[]): RunResult | null {
 // 같은 세션을 도는 프로세스 줄과 ps 실패. 사례가 정하고 beforeEach 가 비운다
 let psLines: string[] = []
 let psFails = false
+// 이 말이 든 orca 명령부터 모든 명령이 예외를 던진다. 실행이 그 자리에서 죽은 것을 흉내 낸다
+let dieAt = ""
+let dead = false
 let root: string, repo: string, worktree: string, stateFile: string, logFile: string, reqDir: string, view: string
 // codex debug models 의 답. 실행 파일 이름마다 다르다. 모델 목록은 한 프로세스에서 실행 파일마다 한 번만 읽혀(캐시) 사례마다 새 이름을 쓴다
 const codexModels = new Map<string, { stdout: string; code: number }>()
@@ -157,6 +161,8 @@ function setState(patch: (s: State) => void): void {
 beforeEach(() => {
   psLines = []
   psFails = false
+  dieAt = ""
+  dead = false
   root = realpathSync(mkdtempSync(join(tmpdir(), "resume-worker-")))
   repo = join(root, "repo")
   mkdirSync(join(repo, ".git"), { recursive: true })
@@ -181,6 +187,8 @@ function gitRunner(argv: string[], opts: RunOptions, refuse: Runner): RunResult 
 }
 
 function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
+  dead = dieAt !== "" && (dead || argv.includes(dieAt))
+  if (dead) throw new Error("실행이 죽었다")
   if (argv[0] === ORCA) return evalNodeBin(argv, { cwd: opts.cwd, env: opts.env })
   // 자리 기록이 주인을 확인하는 ps -p <pid> -o lstart= 는 tests/helpers/fake-ps.ts 가 답한다
   if (argv[0] === "ps") return fakePs(argv) ?? identityPs(refuse)(argv, opts)
@@ -798,6 +806,15 @@ function revived(patch: (s: State) => void = () => {}, line = "claude --model m 
   recordLaunch(repo, { dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, branch: "feat/old", run: "run_a", spec: "/specs/old.md" })
   recordLaunch(repo, { dispatch: "ctx_twin", task: "task_twin", terminal: "term_twin", worktree, branch: "feat/old", run: "run_a", spec: "/specs/next.md" })
 }
+// 같은 dispatch 를 다시 이어 띄울 때의 상태. 되살아났던 터미널은 닫혔다. 띄우기 기록은 바꾸지 않는다
+function revivedAgain(): void {
+  setState((s) => {
+    s.dispatch.status = "failed"
+    s.tasks[0].status = "ready"
+    s.terminals = []
+  })
+  psLines = []
+}
 const closed = () => calls("terminal", "close").map((e) => e.args[e.args.indexOf("--terminal") + 1])
 
 for (const agent of ["claude", "codex"])
@@ -865,11 +882,46 @@ test("앞 worker 에게 전하지 못한 지시는 이어 띄운 dispatch 의 �
     s.terminals = []
   })
   psLines = []
-  const pending = [{ dispatch: "ctx_x", spec: "/specs/x.md" }]
-  recordLaunch(repo, { ...readLaunch(repo, "ctx_old")!, resumed: { from: "ctx_0", session: "sess-1", at: "2026-12-24T00:00:00Z", pending } })
+  const undelivered = [{ dispatch: "ctx_x", task: "task_x", terminal: "term_x", spec: "/specs/x.md" }]
+  recordLaunch(repo, { ...readLaunch(repo, "ctx_old")!, undelivered })
   assert.equal((await run()).status, 0)
-  assert.deepEqual(readLaunch(repo, "ctx_new")!.resumed!.pending, pending)
-  assert.equal(readLaunch(repo, "ctx_old")!.resumed!.pending, undefined)
+  assert.deepEqual(readLaunch(repo, "ctx_new")!.undelivered, undelivered)
+  assert.equal(readLaunch(repo, "ctx_old")!.undelivered, undefined)
+})
+
+for (const recorded of [true, false])
+  test(`후속 dispatch 를 끝낸 뒤 지시를 전하기 전에 죽어도 지시서 경로가 남아 다음 실행이 새 dispatch 로 옮긴다(옛 기록 ${recorded ? "있음" : "없음"})`, async () => {
+    revived()
+    if (!recorded) rmSync(join(repo, ".orch", "state", "launched-workers", "ctx_old.json"))
+    // 후속을 끝낸 뒤의 명령부터 모두 예외로 끝난다. 죽은 실행처럼 뒤처리를 하지 못한다
+    dieAt = "task-update"
+    await run()
+    dieAt = ""
+    const left = [{ dispatch: "ctx_twin", task: "task_twin", terminal: "term_twin", spec: "/specs/next.md", ending: "keep" as const }]
+    assert.deepEqual(readLaunch(repo, "ctx_old")!.undelivered, left)
+    // 사용자가 남은 터미널을 닫고 다시 부른다
+    rmSync(reqDir, { recursive: true, force: true })
+    revivedAgain()
+    const r = await run()
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.deepEqual(readLaunch(repo, "ctx_new")!.undelivered, left)
+    assert.equal(readLaunch(repo, "ctx_old")!.undelivered, undefined)
+  })
+
+test("지시를 전하고 나면 전할 지시를 어느 기록에도 남기지 않는다", async () => {
+  revived()
+  assert.equal((await run()).status, 0)
+  for (const dispatch of ["ctx_old", "ctx_new"]) assert.equal(readLaunch(repo, dispatch)!.undelivered, undefined)
+})
+
+test("후속 dispatch 가 그사이 스스로 끝났으면 그 터미널을 잇되 Task 결과를 바꾸거나 지시를 다시 전하지 않는다", async () => {
+  revived((s) => (s.twinSettled = true))
+  const r = await run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUMED ctx_new term_twin sess-1$/m)
+  assert.deepEqual([...calls("task-update"), ...calls("orchestration", "send")], [])
+  assert.equal(readLaunch(repo, "ctx_twin")!.spec, "/specs/next.md")
+  for (const dispatch of ["ctx_old", "ctx_new"]) assert.equal(readLaunch(repo, dispatch)!.undelivered, undefined)
 })
 
 test("이어 띄우면 상주 루프가 볼 옛 dispatch 와 세션을 기록에 남긴다", async () => {
@@ -888,6 +940,7 @@ test("이어 띄우면 상주 루프가 볼 옛 dispatch 와 세션을 기록에
 const refusals: [string, () => void, RegExp][] = [
   ["후속 터미널이 작업 중이면", () => revived((s) => (s.screens.term_twin = ["✻ Working… (12s · esc to interrupt)"])), /이미 다른 터미널에서 돈다: term_twin/],
   ["사용자가 연 터미널일 수 있으면(소유가 owned 가 아님)", () => revived((s) => (s.twins[0].resource.ownershipState = "external")), /이미 다른 터미널에서 돈다: term_twin/],
+  ["사용자가 열어 두기로 한 터미널이면", () => revived((s) => (s.twins[0].resource.retainedReason = "user_requested")), /이미 다른 터미널에서 돈다: term_twin/],
   ["이 dispatch 의 후속이 아니면", () => revived((s) => (s.followUpOf = null)), /이미 다른 터미널에서 돈다: term_twin/],
   ["dispatch 없는 터미널이면", () => revived((s) => (s.twins = [])), /이미 다른 터미널에서 돈다: term_twin/],
   ["다른 워크트리의 터미널이 같은 세션을 돌면", () => revived((s) => ((s.twins = []), (s.terminals[0].worktreePath = "/elsewhere"))), /이 워크트리의 터미널이 아니거나/],

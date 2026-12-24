@@ -19,6 +19,8 @@
 //     readLaunch     기록을 읽는다. 없거나 형식이 다르면 null
 //     launchUnreadable  기록 파일은 있는데 읽지 못하면 true
 //     forgetLaunch   기록을 지운다. 없어도 통과한다
+//     saveUndelivered   끝낼 후속 dispatch 가 받은 지시를 기록에 적는다. 같은 dispatch 의 앞 항목은 바꾼다
+//     dropUndelivered   전했거나 알린 지시를 기록에서 지운다. 기록이 없어도 통과한다
 //     launchesAt     그 워크트리를 가리키는 기록 전부. 폴더가 없으면 빈 목록
 //     latestTaskLaunch  같은 Task 의 가장 최근 기록. 영구 이력 도입 전 ready Task 의 호환에 쓴다
 //     allLaunches    저장소의 기록 전부. 최신순
@@ -92,9 +94,14 @@ export type Launch = {
   verification?: string
   // `orch worker resume` 이 이어 띄운 dispatch. from 은 옛 dispatch, session 은 이어 연 세션, at 은 연결한 시각이다.
   // 상주 루프가 얼마 동안 같은 세션의 다른 터미널을 찾는 데 쓴다(loop/steps/resume-twins.ts). notified 는 이미 알린 문제의 이름들이다.
-  // pending 은 닫은 터미널이 받았지만 아직 이 worker 에게 전하지 못한 후속 지시다
-  resumed?: { from: string; session: string; at: string; notified?: string[]; pending?: { dispatch: string; spec: string | null }[] }
+  resumed?: { from: string; session: string; at: string; notified?: string[] }
+  // 끝낸 후속 dispatch 가 받았지만 아직 전하지 못한 지시. 끝내기 전에 적고, 전했거나 알린 뒤 지운다
+  undelivered?: Undelivered[]
 }
+
+// 같은 세션을 돌아 끝낸 후속 dispatch 하나. ending 은 끝내기와 뒤처리를 아직 확인하지 못했다는 표시다.
+// close 는 worker-stop 으로 터미널까지 닫는 것(상주 루프), keep 은 worker-abandon 으로 dispatch 만 끝내고 터미널을 이어 쓰는 것(worker resume)이다
+export type Undelivered = { dispatch: string; task: string | null; terminal: string | null; spec: string | null; ending?: "close" | "keep" }
 
 const DIR = "launched-workers"
 
@@ -124,13 +131,24 @@ export function recordLaunch(repo: string, launch: Launch): void {
 
 function resumedOf(value: unknown): Pick<Launch, "resumed"> {
   if (typeof value !== "object" || value === null) return {}
-  const { from, session, at, notified, pending } = value as Record<string, unknown>
+  const { from, session, at, notified } = value as Record<string, unknown>
   if (typeof from !== "string" || typeof session !== "string" || typeof at !== "string") return {}
   const told = Array.isArray(notified) ? notified.filter((name): name is string => typeof name === "string") : []
-  const left = (Array.isArray(pending) ? pending : [])
-    .filter((entry) => typeof entry?.dispatch === "string")
-    .map((entry) => ({ dispatch: entry.dispatch as string, spec: typeof entry.spec === "string" ? entry.spec : null }))
-  return { resumed: { from, session, at, ...(told.length ? { notified: told } : {}), ...(left.length ? { pending: left } : {}) } }
+  return { resumed: { from, session, at, ...(told.length ? { notified: told } : {}) } }
+}
+
+function undeliveredOf(value: unknown): Pick<Launch, "undelivered"> {
+  const text = (x: unknown) => (typeof x === "string" && x ? x : null)
+  const left = (Array.isArray(value) ? value : [])
+    .filter((entry) => text(entry?.dispatch))
+    .map(({ dispatch, task, terminal, spec, ending }): Undelivered => ({
+      dispatch,
+      task: text(task),
+      terminal: text(terminal),
+      spec: text(spec),
+      ...(ending === "close" || ending === "keep" ? { ending } : {}),
+    }))
+  return left.length ? { undelivered: left } : {}
 }
 
 export function readLaunch(repo: string, dispatch: string): Launch | null {
@@ -161,6 +179,7 @@ export function readLaunch(repo: string, dispatch: string): Launch | null {
       ...(typeof v.base === "string" && v.base ? { base: v.base } : {}),
       ...(typeof v.base_commit === "string" && v.base_commit ? { base_commit: v.base_commit } : {}),
       ...resumedOf(v.resumed),
+      ...undeliveredOf(v.undelivered),
     }
     const raw = typeof v.effective === "object" && v.effective !== null ? (v.effective as Effective) : null
     const override = raw?.candidateOverride
@@ -238,6 +257,17 @@ export function launchUnreadable(repo: string, dispatch: string): boolean {
 export function forgetLaunch(repo: string, dispatch: string): void {
   const file = fileOf(repo, dispatch)
   file?.read((path) => rmSync(path, { force: true }))
+}
+
+export function saveUndelivered(repo: string, launch: Launch, entry: Undelivered): Launch {
+  const saved = { ...launch, undelivered: [...(launch.undelivered ?? []).filter((other) => other.dispatch !== entry.dispatch), entry] }
+  recordLaunch(repo, saved)
+  return saved
+}
+
+export function dropUndelivered(repo: string, dispatch: string, ended: string): void {
+  const launch = readLaunch(repo, dispatch)
+  if (launch?.undelivered?.some((entry) => entry.dispatch === ended)) recordLaunch(repo, { ...launch, undelivered: launch.undelivered.filter((entry) => entry.dispatch !== ended) })
 }
 
 export function launchesAt(repo: string, worktree: string): Launch[] {
