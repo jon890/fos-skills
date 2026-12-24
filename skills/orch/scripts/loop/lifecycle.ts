@@ -1277,10 +1277,12 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
     slowFactor = slowdown.factor
     return elapsedMs >= period * slowdown.factor
   }
+  // 잠금을 잃어 끝내는 중이다. 이 루프가 끊은 느린 틱을 실패로 알리지 않는다
+  let lost = false
   const runSlow = (n: number): Promise<void> =>
     runTick([...passArgs(ctx), "--tick", "--tick-number", String(n), "--slow"], { cwd: ctx.repo, timeoutMs: slowTickLimitMs(ctx.slowSec as number), group: true })
       .then((done) => {
-        if (missingRepo(ctx.repo)) return
+        if (lost || missingRepo(ctx.repo)) return
         const parsed = tickResult(done)
         const { result } = parsed
         const reason = done.timedOut ? `${Math.round(slowTickLimitMs(ctx.slowSec as number) / 1000)}초를 넘겨 끊었다` : parsed.reason
@@ -1313,6 +1315,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       // 루프 셋 이상이 함께 시작하면 얻은 잠금을 다른 루프가 회수하고 셋째가 새로 만들 수 있다(머리 주석의 「한 저장소에 하나」)
       const owner = await takeLock(lock, ctx.repo)
       if (owner !== null) {
+        lost = true
         if (slow) await exitScope().hooks.stopChildren("SIGTERM", TICK_STOP_GRACE_MS)
         return lostTo(owner)
       }
