@@ -63,6 +63,7 @@ function setup(t: TestContext) {
   const calls = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").split("\n") : [])
   return {
     dir,
+    env,
     pr,
     hook,
     inputs,
@@ -152,6 +153,30 @@ describe("원격 브랜치 삭제 앞의 조회가 한도에 걸린다", () => {
   })
 })
 
+describe("출력에 남기는 안내", () => {
+  test("짧은 출력에도 직접 할 명령과 돌지 않는 핸들러가 남는다", async (t) => {
+    const c = setup(t)
+    c.env.ORCH_OUTPUT = "short"
+    c.write({ 1: c.pr(), limits: times(LIMIT_WAITS + 1, { at: "pulls.list", secondary: true }) })
+    const r = await c.run(["1"])
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    const commands = [/^WARN 1 직접 1\. .*`gh pr list /gm, /^WARN 1 직접 2\. .*`gh pr edit /gm, /^WARN 1 직접 3\. .*`git push /gm]
+    // 처음 기다리기 전과 포기한 뒤에 한 번씩 낸다
+    for (const command of commands) assert.equal(r.stdout.match(command)?.length, 2, r.stdout)
+    assert.match(r.stdout, /^WARN 1 그 전에 큐가 끝나면 after-merge 핸들러도 돌지 않는다\. 머지 커밋은 `gh pr view 1 /m)
+  })
+
+  test("앞 단계가 대기를 다 쓰면 다음 조회는 이어 한다고 알리지 않는다", async (t) => {
+    const c = setup(t)
+    c.write({ 1: c.pr(), limits: [...times(LIMIT_WAITS, { at: "pulls.list", secondary: true }), { at: "pulls.view mergeCommit", secondary: true }] })
+    const r = await c.run(["1"])
+    assertMerged(r)
+    assert.equal(c.inputs[0].remote_branch_deleted, true)
+    assert.equal(c.inputs[0].merge_commit, null)
+    assert.doesNotMatch(r.stdout, /한도가 풀리면 after-merge 를 낸다/)
+  })
+})
+
 describe("머지 커밋 조회가 한도에 걸린다", () => {
   test("풀린 뒤 읽은 머지 커밋을 after-merge 에 넘긴다", async (t) => {
     const c = setup(t)
@@ -202,7 +227,9 @@ describe("머지 커밋 조회가 한도에 걸린다", () => {
     t.mock.method(process.stdout, "write", (data: string | Uint8Array) => (testReport(data) ? write.call(process.stdout, data) : true))
     const git = repoGit((argv) => assert.fail(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`))
     const hooks = async () => ({ ...(await c.hook("{}", {}, c.dir)), stdout: "", stderr: "" })
-    await withRun(git, () => withGitHub(github, () => withHookExec(hooks, () => afterMerge(stepContext, state, { retargeted: [], deleted: true }, new LimitWaits(stepContext, state, "1", true)))))
+    await withRun(git, () =>
+      withGitHub(github, () => withHookExec(hooks, () => afterMerge(stepContext, state, { retargeted: [], deleted: true }, { limits: new LimitWaits(stepContext, state, "1", true), waited: 0 }))),
+    )
     assert.deepEqual(waiting, [2])
     assert.deepEqual(state.remaining, [1, 2])
   })
