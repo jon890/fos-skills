@@ -277,49 +277,49 @@ describe("자식의 파이프", () => {
     return Object.assign(new EventEmitter(), { stdin, stdout, stderr, stdio: [stdin, stdout, stderr] })
   }
 
-  test("입력을 기다리는 명령도 빈 표준 입력을 받아 끝난다", async () => {
-    const fake = child()
-    const { start } = fakeStart([{ error: true }])
-    let first = true
-    const run = cpuRunner((file, args, options) => {
-      if (first) {
-        first = false
-        return start(file, args, options)
-      }
-      // cat 처럼 표준 입력이 비어 있거나 닫혀야 끝난다
-      const close = () => fake.emit("close", 0, null)
-      if (Array.isArray(options.stdio) && options.stdio[0] === "ignore") setImmediate(close)
-      else fake.stdin.on("finish", close)
-      return fake as unknown as ChildProcess
-    })
-    const late = new Promise<"멈춤">((done) => setTimeout(() => done("멈춤"), 500))
-    const got = await Promise.race([run(["cat"], "/"), late])
-    assert.notEqual(got, "멈춤")
-  })
+  // 첫 실행(perl 확인)은 정한 결과로 끝내고, 그 뒤 실행에는 받은 옵션으로 만든 자식을 준다
+  function runner(probe: Ending, make: (options: SpawnOptions) => EventEmitter) {
+    const { calls, start } = fakeStart([probe])
+    return cpuRunner((file, args, options) => (calls.length === 0 ? start(file, args, options) : (make(options) as unknown as ChildProcess)))
+  }
 
-  test("글자 가운데에서 나뉘어 온 한글 출력을 깨뜨리지 않고 읽는다", async () => {
-    const { start } = fakeStart([{ error: true }])
-    let first = true
-    const run = cpuRunner((file, args, options) => {
-      if (first) {
-        first = false
-        return start(file, args, options)
-      }
-      const fake = child()
-      const bytes = Buffer.from("결과: 통과 12, 실패 0")
-      setImmediate(() => {
-        fake.stdout.write(bytes.subarray(0, 1))
-        setImmediate(() => {
-          fake.stdout.end(bytes.subarray(1))
-          fake.stdout.on("end", () => fake.emit("close", 0, null))
-        })
+  for (const [name, probe] of [
+    ["CPU 시간을 잴 때", { report: "0 0.01" }],
+    ["CPU 시간을 재지 못할 때", { error: true }],
+  ] as [string, Ending][]) {
+    test(`${name} 입력을 기다리는 명령도 빈 표준 입력을 받아 끝난다`, async () => {
+      const run = runner(probe, (options) => {
+        const fake = child()
+        // cat 처럼 표준 입력이 비어 있거나 닫혀야 끝난다
+        const close = () => fake.emit("close", 0, null)
+        if (Array.isArray(options.stdio) && options.stdio[0] === "ignore") setImmediate(close)
+        else fake.stdin.on("finish", close)
+        return fake
       })
-      return fake as unknown as ChildProcess
+      const late = new Promise<"멈춤">((done) => setTimeout(() => done("멈춤"), 500))
+      assert.notEqual(await Promise.race([run(["cat"], "/"), late]), "멈춤")
     })
-    const { output } = await run(["node"], "/")
-    assert.equal(output, "결과: 통과 12, 실패 0")
-    assert.equal(passCount(output), 12)
-  })
+  }
+
+  for (const name of ["stdout", "stderr"] as const) {
+    test(`글자 가운데에서 나뉘어 온 ${name} 의 한글을 깨뜨리지 않고 읽는다`, async () => {
+      const run = runner({ error: true }, () => {
+        const fake = child()
+        const bytes = Buffer.from("결과: 통과 12, 실패 0")
+        setImmediate(() => {
+          fake[name].write(bytes.subarray(0, 1))
+          setImmediate(() => {
+            fake[name].end(bytes.subarray(1))
+            fake[name].on("end", () => fake.emit("close", 0, null))
+          })
+        })
+        return fake
+      })
+      const { output } = await run(["node"], "/")
+      assert.equal(output, "결과: 통과 12, 실패 0")
+      assert.equal(passCount(output), 12)
+    })
+  }
 })
 
 async function invoke(args: string[], options: Parameters<typeof main>[1] = {}) {
