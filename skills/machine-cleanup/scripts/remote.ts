@@ -15,21 +15,24 @@
 // --json-out 이 있으면 스크립트의 표준 출력을 이 컴퓨터의 그 파일에 쓰고 화면에는 내지 않는다. 표준 오류는 그대로 보인다.
 //
 // 종료 코드: 스크립트의 종료 코드를 그대로 돌려준다. 다만
-//   255  접속 실패. 스크립트는 돌지 않았다
+//   255  접속하지 못했거나 도중에 끊겼다. 스크립트가 어디까지 돌았는지 모른다
+//   78   조사한 서버나 사용자가 아닌 곳에 접속했다
 //   76   다른 정리가 돌고 있어 300초 안에 잠금을 얻지 못했다
 //   75   설정의 잠금을 300초 안에 얻지 못했다
 //   70   서버의 임시 폴더를 만들거나 풀지 못했다
 //   2    사용법 오류
-// 75, 76, 70 일 때도 스크립트는 돌지 않았다. 서버 스크립트는 이 코드를 쓰지 않는다.
+// 78, 75, 76, 70 일 때 스크립트는 돌지 않았다. 서버 스크립트는 이 코드를 쓰지 않는다.
 
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, relative, resolve } from "node:path"
 import { isMain, spawnProcess, write } from "./io.ts"
 import { loadTarget } from "./lib/server_state.ts"
+import { STAMP } from "./lib/server_probe.ts"
 import { type Lock, lockFailure, lockPrefix, shq, SSH_FAILED, SSH_OPTIONS, type Where } from "./lib/session.ts"
 
 export const SETUP_FAILED = 70
+export const WRONG_SERVER = 78
 
 const SKILL_DIR = resolve(import.meta.dirname, "..")
 const USAGE = "usage: remote.ts --target TARGET [--input FILE]... [--json-out FILE] SCRIPT [ARG...]\n"
@@ -57,13 +60,15 @@ export function importClosure(entry: string, root = SKILL_DIR): string[] {
 }
 
 // 서버에서 돌 셸 본문
-export function remoteScript(script: string, args: string[], lock?: Lock): string {
+// stamp 를 주면 이 연결이 조사한 서버와 사용자인지 먼저 본다. 한 이름이 여러 서버로 접속될 수 있다
+export function remoteScript(script: string, args: string[], lock?: Lock, stamp?: string): string {
+  const guard = stamp === undefined ? [] : [`[ "$(${STAMP})" = ${shq(stamp)} ] || exit ${WRONG_SERVER}`]
   const run = ["node", shq(`scripts/${script}`), ...args.map(shq)].join(" ")
   const wrapped = lock ? `${lockPrefix(lock)} env MACHINE_CLEANUP_LOCK_HELD=1 ${run}` : run
-  return [`d=$(mktemp -d) || exit ${SETUP_FAILED}`, `trap 'rm -rf "$d"' EXIT`, `tar -xf - -C "$d" || exit ${SETUP_FAILED}`, `cd "$d" || exit ${SETUP_FAILED}`, wrapped].join("\n")
+  return [...guard, `d=$(mktemp -d) || exit ${SETUP_FAILED}`, `trap 'rm -rf "$d"' EXIT`, `tar -xf - -C "$d" || exit ${SETUP_FAILED}`, `cd "$d" || exit ${SETUP_FAILED}`, wrapped].join("\n")
 }
 
-export type Sent = { where: Where; lock?: Lock; inputs?: string[]; script: string; args: string[]; capture?: boolean }
+export type Sent = { where: Where & { stamp?: string }; lock?: Lock; inputs?: string[]; script: string; args: string[]; capture?: boolean }
 
 // 스크립트를 보내 돌린다. capture 면 표준 출력을 돌려주고, 아니면 화면에 낸다. 보내기 전의 실패는 종료 코드 2 다
 export function sendScript(sent: Sent): { code: number; stdout: Buffer } {
@@ -101,14 +106,15 @@ export function sendScript(sent: Sent): { code: number; stdout: Buffer } {
     // ustar 는 확장 머리(xattr 등)를 담지 않아 GNU tar 가 경고하지 않는다. COPYFILE_DISABLE 는 macOS 의 ._ 파일을 막는다
     const tar = spawnProcess("tar", ["--format", "ustar", "-cf", "-", "-C", stage, "."], { env: { ...process.env, COPYFILE_DISABLE: "1" }, maxBuffer: 256 * 1024 * 1024 })
     if (tar.status !== 0) return fail(2, `tar 로 묶지 못했다: ${tar.stderr?.toString() ?? tar.error}`)
-    const body = remoteScript(sent.script, args, sent.lock)
+    const body = remoteScript(sent.script, args, sent.lock, sent.where.stamp)
     const { host } = sent.where
     const [command, argv] = host === null ? ["sh", ["-c", body]] : ["ssh", [...SSH_OPTIONS, host, `sh -c ${shq(body)}`]]
     const done = spawnProcess(command as string, argv as string[], { input: tar.stdout, stdio: ["pipe", sent.capture ? "pipe" : "inherit", "inherit"], maxBuffer: 512 * 1024 * 1024 })
     // ssh 가 표준 입력을 읽기 전에 끝나면(접속 실패) EPIPE 가 함께 온다. 종료 코드가 있으면 그것으로 판단한다
     if (done.error && done.status === null) return fail(SSH_FAILED, `${command} 를 돌리지 못했다: ${done.error.message}`)
     const code = done.status ?? 1
-    if (code === SSH_FAILED && host !== null) return fail(code, `접속하지 못함(ssh ${host}, 종료 코드 255). 스크립트는 돌지 않았다`)
+    if (code === SSH_FAILED && host !== null) return fail(code, `접속하지 못했거나 도중에 끊겼다(ssh ${host}, 종료 코드 255). 스크립트가 어디까지 돌았는지 모른다`)
+    if (code === WRONG_SERVER) return fail(code, "조사한 서버나 사용자가 아닌 곳에 접속했다. 스크립트는 돌지 않았다")
     const locked = sent.lock ? lockFailure(code, sent.lock) : null
     if (locked) return fail(code, `${locked}. 스크립트는 돌지 않았고 아무것도 지우지 않았다`)
     if (code === SETUP_FAILED) write(2, "서버의 임시 폴더를 만들거나 풀지 못했다\n")
@@ -158,15 +164,15 @@ export function main(argv: string[]): number {
     write(2, `${USAGE}SCRIPT 는 scripts 폴더의 .ts 파일 이름이다. 지우는 스크립트는 server_delete.ts 로 부른다: ${script}\n`)
     return 2
   }
-  let host: string | null
+  let where: Where & { stamp: string }
   try {
-    host = loadTarget(values.target).target.host
+    where = loadTarget(values.target).target
   } catch (error) {
     write(2, `대상 파일을 읽지 못했다: ${(error as Error).message}\n`)
     return 2
   }
   const out = values["json-out"]
-  const done = sendScript({ where: { host }, inputs: values.input, script, args, capture: out !== undefined })
+  const done = sendScript({ where, inputs: values.input, script, args, capture: out !== undefined })
   if (out !== undefined && done.code !== SSH_FAILED) writeFileSync(out, done.stdout)
   return done.code
 }

@@ -7,13 +7,19 @@ import { overlayMarkdown, sampleConfig } from "./hs-helpers.ts"
 import { write } from "./helpers.ts"
 import { FakeServer, Flow, KEY_A, KEY_B } from "./server-helpers.ts"
 import { compareKeys, parseKeys } from "../scripts/lib/same_server.ts"
-import { jsonBlock, pointerPaths } from "../scripts/server_target.ts"
+import { jsonBlock, pointers } from "../scripts/server_target.ts"
 
 describe("설정 줄 읽기", () => {
   test("서버마다 한 줄씩 두고, 전부터 쓰던 「<이름> 오버레이」 줄도 읽는다(REQ5)", () => {
     const text = "# 맥\n- 앱 A 는 빼기\nmy-infra 오버레이: ~/infra/.claude/cleanup.md\n서버 설정: `/x/y.md`\n- 서버 설정: /x/y.md\n오버레이: 설명일 뿐이다\n"
-    assert.deepEqual(pointerPaths(text, "/Users/me"), ["/Users/me/infra/.claude/cleanup.md", "/x/y.md"])
-    assert.deepEqual(pointerPaths("없음", "/h"), [])
+    assert.deepEqual(pointers(text, "/Users/me"), { paths: ["/Users/me/infra/.claude/cleanup.md", "/x/y.md"], bad: [] })
+    assert.deepEqual(pointers('서버 설정: `/a.md` (웹 서버)\n**서버 설정**: "/b.md"\n서버 설정 파일: /c d.md', "/h"), { paths: ["/a.md", "/b.md", "/c d.md"], bad: [] })
+    assert.deepEqual(pointers("없음", "/h"), { paths: [], bad: [] })
+  })
+
+  test("설정 줄인데 절대 경로를 읽지 못하면 그 줄을 따로 낸다(REQ3)", () => {
+    const lines = ["서버 설정: infra/web.md", "서버 설정: [web](/P/cfg.md)", "- 서버 설정: $HOME/web.md", "서버 설정:", "my-infra 오버레이: infra/web.md"]
+    assert.deepEqual(pointers(lines.join("\n"), "/h"), { paths: [], bad: lines })
   })
 
   test("JSON 블록이 없으면 형식 오류다", () => {
@@ -94,10 +100,60 @@ describe("server_target 명령", () => {
     }
   })
 
+  test("설정 줄의 경로를 읽지 못하거나, 같은 항목이 두 번 있거나, 별칭 항목이 틀렸으면 설정 없는 서버로 넘기지 않는다(REQ3)", async () => {
+    const cases: [(f: Flow) => void, RegExp][] = [
+      [(f) => f.overlay("서버 설정: infra/web.md"), /설정 줄에서 절대 경로를 읽지 못했다\(서버 설정: infra\/web\.md\)/],
+      [(f) => f.configs('```json\n{ "host": "web", "owned_images": [{ "pattern": "a", "owner": "b" }], "owned_images": [] }\n```\n'), /같은 항목이 두 번 있다: owned_images/],
+      [(f) => f.configs({ host: "other", alias: ["web"] }), /alias: 모르는 항목이다.*이 서버의 설정인지 확인하지 못했다/],
+      [(f) => f.configs({ host: "other", aliases: "web" }), /aliases: .*목록이어야 한다/],
+    ]
+    for (const [setup, reason] of cases) {
+      const f = new Flow()
+      f.known.set("other.example.com", KEY_B)
+      setup(f)
+      const r = await f.target()
+      assert.equal(r.code, 3, String(reason))
+      assert.match(r.stderr, reason)
+    }
+  })
+
+  test("known_hosts 의 키로 같은 서버인 것을 알고, 서버의 키 파일과 어긋나면 모름으로 막는다(REQ3)", async () => {
+    const f = new Flow()
+    f.configs({ host: "web" })
+    f.known.set("web.example.com", KEY_B)
+    f.known.set("192.0.2.10", KEY_B)
+    assert.equal((await f.target("--host", "web-ip")).code, 0)
+    assert.equal(f.json("target.json").state, "ok")
+    f.known.set("web.example.com", `ssh-ed25519 ${"C".repeat(60)}`)
+    assert.equal((await f.target("--host", "web-ip")).code, 3)
+  })
+
+  test("경유지만 다른 같은 사설 주소는 같은 서버로도 다른 서버로도 보지 않는다(REQ3)", async () => {
+    const f = new Flow()
+    f.configs({ host: "site-a" })
+    f.known.set("10.0.0.5", KEY_A)
+    assert.equal((await f.target("--host", "site-b")).code, 3)
+  })
+
+  test("이 컴퓨터가 대상일 때 호스트 이름만 같고 키가 다르거나, 설정의 사용자가 다르면 막는다(REQ4)", async () => {
+    const f = new Flow()
+    f.configs({ host: "web-1" })
+    f.known.set("web-1", KEY_B)
+    assert.equal((await f.target("--local")).code, 3)
+    const user = new Flow()
+    user.configs({ host: "localhost" })
+    user.server.user = "root"
+    const r = await user.target("--local")
+    assert.equal(r.code, 3)
+    assert.match(r.stderr, /설정의 사용자\(example-user\)와 지금 사용자\(root\)가 다르다/)
+  })
+
   test("다른 서버의 설정이 깨져 있어도 이 서버의 설정을 찾았으면 쓴다", async () => {
     const f = new Flow()
     f.configs({ host: "web" }, "깨진 파일")
-    assert.equal((await f.target()).code, 0)
+    const r = await f.target()
+    assert.equal(r.code, 0)
+    assert.match(r.stdout, /읽지 못한 설정이 있다/)
   })
 
   test("--overlay 로 준 설정이 다른 서버의 것이면 막는다", async () => {

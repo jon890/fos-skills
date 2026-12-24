@@ -12,6 +12,7 @@
 // 설정은 개인 오버레이(overlay_path.ts 가 고르는 파일)의 아래 꼴 줄이 가리키는 파일이다. 서버마다 한 줄씩 둔다.
 //   서버 설정: <설정 파일의 절대 경로>
 //   <이름> 오버레이: <설정 파일의 절대 경로>      전부터 쓰던 꼴이다. 같은 뜻으로 읽는다
+// 설정 줄에서 절대 경로를 읽지 못하면 설정을 찾지 못한 것으로 본다(state 는 error 다).
 // 설정 파일 안의 첫 ```json 코드 블록이 값이다. 항목은 lib/server_config.ts 가 검사한다.
 // 어느 서버의 설정인지는 값의 `host` 와 `aliases` 로 정한다(lib/same_server.ts). --overlay 를 주면 그 파일만 본다.
 //
@@ -29,62 +30,94 @@ import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 import { findOverlay, moveHint } from "./overlay_path.ts"
 import { endpointOf, parseKeys, sameServer, type Reached } from "./lib/same_server.ts"
-import { ConfigError, isHostName, isObj, validate, type Json } from "./lib/server_config.ts"
+import { ConfigError, duplicateKey, isHostName, isObj, namesReadable, validate, type Json } from "./lib/server_config.ts"
 import { probe, type Probe } from "./lib/server_probe.ts"
 import { digest, type Target } from "./lib/server_state.ts"
 import { openSession, SessionError } from "./lib/session.ts"
 
 const USAGE = "usage: server_target.ts (--host NAME | --local) [--overlay FILE] --json-out FILE\n       server_target.ts --list\n"
 
-const POINTER = /(?:서버\s*설정|오버레이)\s*[:：]\s*`?([^`\n]*?)`?\s*$/
+// 목록 기호와 굵은 글씨가 앞에 있어도 설정 줄로 읽는다
+const SETTING = /^\s*(?:[-*+]\s+)?[*_`]*서버\s*설정(?:\s*파일)?[*_`]*\s*[:：][*_]*\s*(.*)$/
+const OLD_SETTING = /^\s*(?:[-*+]\s+)?\S+\s+오버레이\s*[:：]\s*(.+)$/
 
-// 개인 오버레이 본문에서 설정 파일 경로를 모두 찾는다. `~/` 는 이 컴퓨터의 홈으로 푼다. 경로 꼴이 아닌 줄은 설정 줄이 아니다
-export function pointerPaths(text: string, home: string): string[] {
-  const out: string[] = []
+// 줄의 값에서 경로를 읽는다. 백틱이나 따옴표로 감쌌으면 그 안, 아니면 줄 끝까지다
+const pathIn = (value: string): string | null => {
+  const path = (/^(["'`])(.+?)\1/.exec(value)?.[2] ?? value).trim()
+  return /^(?:\/|~\/)/.test(path) ? path : null
+}
+
+// 개인 오버레이 본문에서 설정 파일 경로를 모두 찾는다. `~/` 는 이 컴퓨터의 홈으로 푼다.
+// 설정 줄인데 절대 경로를 읽지 못한 줄은 bad 다. 말없이 넘기면 설정이 있는 서버를 설정 없는 서버로 다룬다.
+// 전부터 쓰던 「오버레이」 줄은 설명 문장일 수 있어, 경로나 파일 이름처럼 보일 때만 bad 로 본다
+export function pointers(text: string, home: string): { paths: string[]; bad: string[] } {
+  const paths = new Set<string>()
+  const bad: string[] = []
   for (const line of text.split("\n")) {
-    const value = POINTER.exec(line)?.[1]
-    if (value && /^(?:\/|~\/)/.test(value)) out.push(value.startsWith("~/") ? `${home}/${value.slice(2)}` : value)
+    const setting = SETTING.exec(line)
+    const value = (setting ?? OLD_SETTING.exec(line))?.[1]
+    if (value === undefined) continue
+    const path = pathIn(value)
+    if (path) paths.add(path.startsWith("~/") ? `${home}/${path.slice(2)}` : path)
+    else if (setting || /\/|\.md\b/.test(value)) bad.push(line.trim())
   }
-  return [...new Set(out)]
+  return { paths: [...paths], bad }
 }
 
 // 첫 ```json 블록을 읽는다
 export function jsonBlock(text: string): unknown {
   const m = /^```json[ \t]*\r?\n([\s\S]*?)^```/m.exec(text)
   if (!m) throw new ConfigError("```json 코드 블록이 없다")
+  let value: unknown
   try {
-    return JSON.parse(m[1])
+    value = JSON.parse(m[1])
   } catch (error) {
     throw new ConfigError(`JSON 을 읽지 못했다: ${(error as Error).message}`)
   }
+  const twice = duplicateKey(m[1])
+  if (twice !== null) throw new ConfigError(`같은 항목이 두 번 있다: ${twice}`)
+  return value
 }
 
-// 설정 파일 하나. names 가 없으면 어느 서버의 설정인지 모른다
-type Entry = { path: string; names: string[] | null; value?: unknown; error?: string }
+// 설정 파일 하나. names 가 없으면 어느 서버의 설정인지 모른다. 이름을 읽는 항목이 틀렸으면 namesError 가 있다
+type Entry = { path: string; names: string[] | null; value?: unknown; error?: string; namesError?: string }
+
+const problemOf = (value: Json): string => {
+  try {
+    validate(value)
+    return ""
+  } catch (error) {
+    return (error as Error).message.split("\n").join(" / ")
+  }
+}
+
+const badLine = (line: string): Entry => ({ path: "개인 오버레이", names: null, error: `설정 줄에서 절대 경로를 읽지 못했다(${line})` })
 
 function readEntry(path: string): Entry {
   try {
     const value = jsonBlock(readFileSync(path, "utf8"))
     if (!isObj(value) || !isHostName(value.host)) return { path, names: null, error: "host 가 없거나 ssh 접속 이름이 아니다" }
     const aliases: unknown[] = Array.isArray(value.aliases) ? value.aliases : []
-    return { path, names: [value.host, ...aliases.filter(isHostName)], value }
+    const entry: Entry = { path, names: [value.host, ...aliases.filter(isHostName)], value }
+    return namesReadable(value) ? entry : { ...entry, namesError: problemOf(value) }
   } catch (error) {
     return { path, names: null, error: error instanceof ConfigError ? error.message : `파일을 읽지 못했다(${(error as NodeJS.ErrnoException).code ?? error})` }
   }
 }
 
 // 등록된 설정 파일. 개인 오버레이 자리를 확인하지 못하면 이유를 돌려준다
-export function registered(home: string): { paths: string[] } | { error: string } {
+type Registered = { paths: string[]; bad: string[] } | { error: string }
+export function registered(home: string): Registered {
   const found = findOverlay(home)
-  if (!found) return { paths: [] }
+  if (!found) return { paths: [], bad: [] }
   if ("error" in found) return { error: `개인 오버레이 자리를 확인하지 못했다: ${found.path} (${found.error})` }
   if ("moveTo" in found) return { error: moveHint(found) }
-  return { paths: pointerPaths(readFileSync(found.path, "utf8"), home) }
+  return pointers(readFileSync(found.path, "utf8"), home)
 }
 
 // 등록된 설정의 목록과 내용의 해시. 읽지 못한 파일도 그 사실이 들어간다
 export function sourcesDigest(home: string, overlay: string | null): string {
-  const list = overlay ? { paths: [overlay] } : registered(home)
+  const list: Registered = overlay ? { paths: [overlay], bad: [] } : registered(home)
   if ("error" in list) return digest(list.error)
   const read = (path: string): string => {
     try {
@@ -93,20 +126,24 @@ export function sourcesDigest(home: string, overlay: string | null): string {
       return String((error as NodeJS.ErrnoException).code ?? error)
     }
   }
-  return digest(JSON.stringify(list.paths.map((path) => [path, read(path)])))
+  return digest(JSON.stringify([list.bad, list.paths.map((path) => [path, read(path)])]))
 }
 
 export type Resolved = { state: Target["state"]; problems: string[]; path: string | null; config: Json | null; notes: string[] }
 
 // 접속한 컴퓨터의 설정을 고른다
 export function resolveConfig(entries: Entry[], reached: Reached): Resolved {
-  const answers = entries.map((e) => ({ ...e, answer: e.names ? sameServer(reached, e.names) : ("unknown" as const) }))
+  const answers = entries.map((e) => {
+    const answer = e.names ? sameServer(reached, e.names) : "unknown"
+    return { ...e, answer: e.namesError !== undefined && answer === "different" ? "unknown" : answer }
+  })
   const mine = answers.filter((e) => e.answer === "same")
   const problem = (problems: string[], path: string | null = null): Resolved => ({ state: "error", problems, path, config: null, notes: [] })
   if (mine.length > 1) return problem([`이 서버를 가리키는 설정이 여럿이다: ${mine.map((e) => e.path).join(", ")}. 하나만 남긴다`])
   if (mine.length === 1) {
     try {
-      return { state: "ok", problems: [], path: mine[0].path, config: validate(mine[0].value), notes: [] }
+      const unread = answers.filter((e) => !e.names).map((e) => `읽지 못한 설정이 있다. 이 서버의 설정은 찾았으므로 계속한다. ${e.path}: ${e.error}`)
+      return { state: "ok", problems: [], path: mine[0].path, config: validate(mine[0].value), notes: unread }
     } catch (error) {
       if (!(error instanceof ConfigError)) throw error
       return problem(
@@ -119,9 +156,11 @@ export function resolveConfig(entries: Entry[], reached: Reached): Resolved {
   if (unsure.length)
     return problem(
       unsure.map((e) =>
-        e.names
-          ? `${e.path}: 이 서버의 설정인지 확인하지 못했다. 이 서버의 설정이면 aliases 에 지금 접속한 이름을 적는다. 다른 서버의 설정이면 그 서버(${e.names[0]})에 한 번 접속해 known_hosts 에 키를 남긴다`
-          : `${e.path}: ${e.error}. 어느 서버의 설정인지 모른다`,
+        e.namesError
+          ? `${e.path}: ${e.namesError}. 이 서버의 설정인지 확인하지 못했다`
+          : e.names
+            ? `${e.path}: 이 서버의 설정인지 확인하지 못했다. 이 서버의 설정이면 aliases 에 지금 접속한 이름을 적는다. 다른 서버의 설정이면 그 서버(${e.names[0]})에 한 번 접속해 known_hosts 에 키를 남긴다`
+            : `${e.path}: ${e.error}. 어느 서버의 설정인지 모른다`,
       ),
     )
   return {
@@ -169,13 +208,14 @@ export async function main(argv: string[]): Promise<number> {
   const home = process.env.HOME || homedir()
   // 해시를 먼저 구한다. 읽는 사이에 설정이 바뀌면 삭제할 때 다른 것으로 드러난다
   const sources = sourcesDigest(home, values.overlay ?? null)
-  const list = values.overlay ? { paths: [values.overlay] } : registered(home)
+  const list: Registered = values.overlay ? { paths: [values.overlay], bad: [] } : registered(home)
+  const entries = "error" in list ? [] : [...list.paths.map(readEntry), ...list.bad.map(badLine)]
   if (values.list) {
     if ("error" in list) {
       write(2, `${list.error}\n`)
       return 3
     }
-    for (const e of list.paths.map(readEntry)) write(1, `${e.names ? e.names.join(",") : "?"}\t${e.path}${e.error ? `\t${e.error}` : ""}\n`)
+    for (const e of entries) write(1, `${e.names ? e.names.join(",") : "?"}\t${e.path}${e.error ? `\t${e.error}` : ""}\n`)
     return 0
   }
   if ((values.host === undefined) === !values.local || !values["json-out"]) {
@@ -202,11 +242,13 @@ export async function main(argv: string[]): Promise<number> {
       return 4
     }
     resolved =
-      "error" in list
-        ? { state: "error", problems: [list.error], path: null, config: null, notes: [] }
-        : resolveConfig(list.paths.map(readEntry), { host, hostname: seen.hostname, keys: parseKeys(seen.hostKeys) })
+      "error" in list ? { state: "error", problems: [list.error], path: null, config: null, notes: [] } : resolveConfig(entries, { host, hostname: seen.hostname, keys: parseKeys(seen.hostKeys) })
     if (values.overlay && resolved.state === "none") resolved = { ...resolved, state: "error", problems: [`${values.overlay} 는 다른 서버의 설정이다`] }
     const configured = resolved.config?.host as string | undefined
+    // 설정의 `~/` 는 설정에 적은 사용자의 홈이다. 이 컴퓨터가 대상이면 사용자를 바꿀 수 없어 막는다
+    const owner = host === null && configured !== undefined ? endpointOf(configured)?.user : undefined
+    if (owner && owner !== seen.user)
+      resolved = { ...resolved, state: "error", config: null, problems: [`${resolved.path}: 설정의 사용자(${owner})와 지금 사용자(${seen.user})가 다르다. ${owner} 로 로그인해 돌린다`] }
     if (host !== null && configured !== undefined && configured !== host && endpointOf(host)?.user !== endpointOf(configured)?.user) {
       const again = await reach(configured)
       if (!again || again.identity !== seen.identity) resolved = { ...resolved, state: "error", config: null, problems: [`${resolved.path}: 설정의 host 로 접속하면 다른 서버가 나온다`] }
@@ -226,6 +268,8 @@ export async function main(argv: string[]): Promise<number> {
     host,
     label: host ?? (seen.hostname || "이 컴퓨터"),
     identity: seen.identity,
+    stamp: seen.stamp,
+    names: [seen.hostname, host === null ? "" : (endpointOf(host)?.host ?? "")].filter(Boolean).map((n) => n.toLowerCase()),
     home: seen.home,
     uid: seen.uid,
     node,

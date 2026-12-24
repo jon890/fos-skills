@@ -54,7 +54,8 @@ describe("서버 설정 검사", () => {
   })
 
   test("시스템 폴더와 홈 폴더 자체는 백업 루트로 받지 않는다", () => {
-    for (const root of ["/", "~/", "~", "/home", "/etc/", "/var/lib", "/var/lib/docker", "/srv", "/root", "//srv"]) assert.match(errorOf({ host: "h", backup: { root } }), /backup\.root/, root)
+    for (const root of ["/", "~/", "~", "/home", "/etc/", "/var/lib", "/var/lib/docker", "/srv", "/root", "//srv", "/var//lib", "/./etc", "/home/me", "/var/lib/docker/volumes"])
+      assert.match(errorOf({ host: "h", backup: { root } }), /backup\.root/, root)
     for (const root of ["/srv/backup", "~/backup", "/home/me/backup"]) assert.equal(errorOf({ host: "h", backup: { root } }), "", root)
   })
 

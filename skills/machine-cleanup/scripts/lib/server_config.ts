@@ -10,7 +10,7 @@ export const isObj = (v: unknown): v is Json => typeof v === "object" && v !== n
 const isStr = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0
 const isStrList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isStr)
 // `..` 이 든 경로는 문서에 적힌 자리와 실제 자리가 달라 읽는 사람이 확인하지 못한다
-const isPath = (v: unknown): v is string => isStr(v) && /^(?:\/|~\/)[^/]/.test(v) && !v.split("/").includes("..") && !/[\n\0]/.test(v)
+const isPath = (v: unknown): v is string => isStr(v) && /^(?:\/|~\/)[^/]/.test(v) && !/\/\/|[\n\0]/.test(v) && !v.split("/").some((part) => part === ".." || part === ".")
 const isRelative = (v: unknown): v is string => isStr(v) && !v.startsWith("/") && !v.startsWith("~") && !v.split("/").includes("..")
 
 // ssh 에 그대로 넘기는 접속 이름. `-` 로 시작하면 ssh 가 옵션으로 읽는다
@@ -20,11 +20,12 @@ type Check = { required?: boolean; ok: (v: any) => boolean; what: string }
 export type Fields = Record<string, Check>
 
 const STR = "비지 않은 문자열이어야 한다"
-const PATH = "`/` 나 `~/` 로 시작하는 경로여야 한다(`..` 은 쓰지 않는다)"
+const PATH = "`/` 나 `~/` 로 시작하는 경로여야 한다(`.`, `..`, `//` 은 쓰지 않는다)"
 
 // 통째로 백업 폴더일 수 없는 자리. 바로 아래 폴더를 하나씩 지우므로 여기를 적으면 시스템이나 사용자 폴더가 후보가 된다
 const NOT_BACKUP_ROOT =
-  /^\/(?:|bin|boot|dev|etc|home|lib|lib64|media|mnt|opt|proc|root|run|sbin|snap|srv|sys|tmp|usr|var|usr\/(?:bin|lib|local|sbin|share|src)|var\/(?:cache|lib|log|spool|tmp|www)|var\/lib\/docker)\/*$/
+  /^\/(?:|bin|boot|dev|etc|home(?:\/[^/]+)?|lib|lib64|media|mnt|opt|proc|root|run|sbin|snap|srv|sys|tmp|usr|var|usr\/(?:bin|lib|local|sbin|share|src)|var\/(?:cache|lib|log|spool|tmp|www)|var\/lib\/(?:docker|containerd|containers|kubelet|snapd)(?:\/.*)?)\/*$/
+export const isSystemFolder = (path: string): boolean => NOT_BACKUP_ROOT.test(path)
 
 export const OWNED_IMAGE: Fields = {
   pattern: { required: true, ok: isStr, what: STR },
@@ -46,7 +47,7 @@ export const REPO: Fields = {
   build_worktrees: { ok: isStrList, what: "문자열 목록이어야 한다" },
 }
 export const BACKUP: Fields = {
-  root: { required: true, ok: (v) => isPath(v) && !NOT_BACKUP_ROOT.test(v), what: `${PATH}. 시스템 폴더와 홈 폴더 자체는 쓸 수 없다` },
+  root: { required: true, ok: (v) => isPath(v) && !isSystemFolder(v), what: `${PATH}. 시스템 폴더와 홈 폴더 자체는 쓸 수 없다` },
   rules: { ok: (v) => isPath(v) || isRelative(v), what: "문서 경로여야 한다. 상대 경로는 checkout 기준이다" },
   section: { ok: isStr, what: STR },
 }
@@ -115,6 +116,26 @@ export function validate(value: unknown): Json {
   if (isObj(value.hermes)) checkFields(value.hermes, HERMES, "hermes", errors)
   if (errors.length) throw new ConfigError(errors.join("\n"))
   return value
+}
+
+// 어느 서버의 설정인지 읽는 데 쓰는 항목이 틀렸는지 본다. 틀리면 "다른 서버의 설정" 이라는 판단을 믿을 수 없다
+export const namesReadable = (value: Json): boolean => Object.keys(value).every((key) => Object.hasOwn(TOP, key)) && (value.aliases === undefined || TOP.aliases.ok(value.aliases))
+
+// JSON 의 같은 객체에 두 번 적힌 항목 이름. JSON.parse 는 앞의 것을 말없이 버린다. text 는 JSON.parse 를 통과한 것이다
+export function duplicateKey(text: string): string | null {
+  const open: (Set<string> | null)[] = []
+  for (const m of text.matchAll(/"((?:[^"\\]|\\.)*)"(\s*:)?|[{}[\]]/g)) {
+    if (m[0] === "{") open.push(new Set())
+    else if (m[0] === "[") open.push(null)
+    else if (m[0] === "}" || m[0] === "]") open.pop()
+    else if (m[2]) {
+      const key = JSON.parse(`"${m[1]}"`) as string
+      const seen = open.at(-1)
+      if (seen?.has(key)) return key
+      seen?.add(key)
+    }
+  }
+  return null
 }
 
 // 적으면 더 정리할 수 있는 항목과 하는 일. 조사 보고가 적지 않은 것을 한 번 알린다

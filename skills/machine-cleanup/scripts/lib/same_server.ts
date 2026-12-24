@@ -1,8 +1,9 @@
 // 두 접속 이름이 같은 서버를 가리키는지 본다. 별칭 대신 IP 로 접속해도 설정을 찾기 위해서다.
 //
 // 1. 이름이 같거나 `ssh -G` 가 푼 주소, 포트, 경유지가 같으면 같은 서버다.
-// 2. 아니면 접속한 서버의 호스트 공개 키와 이 컴퓨터의 known_hosts 에 있는 상대 이름의 키를 비교한다.
-// 3. 비교할 키가 없으면 "모름" 이다. "다름" 으로 넘기면 설정이 지키는 것이 정리 후보가 된다.
+// 2. 아니면 접속한 서버의 호스트 키를 이 컴퓨터의 known_hosts 에 있는 상대 이름의 키와 비교한다. 접속한 서버의 키는 두 곳에서 얻는다.
+//    서버의 공개 키 파일과, 접속한 이름으로 known_hosts 에 있는 키다. 둘이 서로 다르면 어느 쪽도 믿지 않는다.
+// 3. 비교할 키가 없거나 근거가 어긋나면 "모름" 이다. "다름" 으로 넘기면 설정이 지키는 것이 정리 후보가 된다.
 
 import { homedir } from "node:os"
 import { runText } from "../io.ts"
@@ -53,8 +54,11 @@ export function parseKeys(text: string): Map<string, Set<string>> {
   return keys
 }
 
+// known_hosts 에서 찾는 이름
+const knownName = (e: Endpoint): string => e.keyAlias ?? (e.port === "22" ? e.host : `[${e.host}]:${e.port}`)
+
 function knownKeys(e: Endpoint): Map<string, Set<string>> {
-  const name = e.keyAlias ?? (e.port === "22" ? e.host : `[${e.host}]:${e.port}`)
+  const name = knownName(e)
   return parseKeys(e.knownHosts.map((file) => runText(["ssh-keygen", "-F", name, "-f", file], { timeoutSec: 20, closeStdin: true }).stdout).join("\n"))
 }
 
@@ -76,13 +80,27 @@ function compareName(reached: Reached, name: string): Answer {
   if (reached.host === name) return "same"
   const theirs = endpointOf(name)
   if (!theirs) return "unknown"
+  const known = knownKeys(theirs)
+  const byFile = compareKeys(reached.keys, known)
   if (reached.host === null) {
-    if (theirs.port === "22" && theirs.via === "|" && (LOCAL_NAMES.has(theirs.host) || theirs.host === reached.hostname.toLowerCase())) return "same"
-  } else {
-    const ours = endpointOf(reached.host)
-    if (ours && ours.host === theirs.host && ours.port === theirs.port && ours.via === theirs.via) return "same"
+    const direct = theirs.port === "22" && theirs.via === "|"
+    if (direct && LOCAL_NAMES.has(theirs.host)) return "same"
+    // 호스트 이름은 여러 서버가 같을 수 있다. 키가 다르면 믿지 않는다
+    if (direct && theirs.host === reached.hostname.toLowerCase()) return byFile === "different" ? "unknown" : "same"
+    return byFile
   }
-  return compareKeys(reached.keys, knownKeys(theirs))
+  const ours = endpointOf(reached.host)
+  if (!ours) return byFile
+  if (ours.host === theirs.host && ours.port === theirs.port) {
+    if (ours.via === theirs.via) return "same"
+    // 경유지만 다르면 서로 다른 망의 같은 사설 주소일 수 있다. known_hosts 도 한 이름으로 섞여 있어 가리지 못한다
+    if (knownName(ours) === knownName(theirs)) return "unknown"
+  }
+  const oursKnown = knownKeys(ours)
+  const byKnown = compareKeys(oursKnown, known)
+  if (byFile === "same" || byKnown === "same") return "same"
+  if (compareKeys(reached.keys, oursKnown) === "different") return "unknown"
+  return byFile === "different" || byKnown === "different" ? "different" : "unknown"
 }
 
 // 이름 하나라도 같으면 같은 서버다. 호스트 키가 하나라도 다르다고 확인됐으면 다른 서버다

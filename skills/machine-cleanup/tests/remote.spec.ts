@@ -45,7 +45,11 @@ function words(line: string): string[] {
 function fakeSsh({ args, env, input }: BuiltinCall): BuiltinReply {
   if (env.FAKE_SSH_CODE) return { code: Number(env.FAKE_SSH_CODE), stderr: "ssh: connect to host example-host port 22: Connection refused\n" }
   const body = args.at(-1)!.replace(/^sh -c /, "")
-  const shell = unquote(body)
+  const sentBody = unquote(body)
+  // 어느 서버인지 보는 줄은 셸이 있어야 돌아, 꼴만 확인하고 뺀다
+  const stamp = / = '([^']+)' \] \|\| exit 78\n/.exec(sentBody)?.[1]
+  if (stamp && env.FAKE_WRONG_SERVER) return { code: 78 }
+  const shell = stamp ? sentBody.slice(sentBody.indexOf("\n") + 1) : sentBody
   const last = words(shell.split("\n").at(-1)!)
   let lock: Lock | undefined
   while (last[0] === "flock") {
@@ -55,7 +59,7 @@ function fakeSsh({ args, env, input }: BuiltinCall): BuiltinReply {
   if (lock) assert.deepEqual(last.splice(0, 2), ["env", "MACHINE_CLEANUP_LOCK_HELD=1"])
   assert.equal(last[0], "node")
   const script = last[1].replace(/^scripts\//, "")
-  assert.equal(shell, remoteScript(script, last.slice(2), lock), "받은 셸 본문이 remoteScript 의 꼴이다")
+  assert.equal(sentBody, remoteScript(script, last.slice(2), lock, stamp), "받은 셸 본문이 remoteScript 의 꼴이다")
   if (lock && env.FAKE_FLOCK_BUSY === "1") return { code: LOCK_FAILED }
   const dir = tempDir("hsr-remote-")
   try {
@@ -113,7 +117,7 @@ function send(b: Sandbox, sent: Parameters<typeof sendScript>[0], env: Record<st
 
 describe("remote 명령", () => {
   const target = (b: Sandbox, host: string | null = "example-host") =>
-    write(join(b.root, "target.json"), JSON.stringify({ host, label: "h", identity: "i", state: "none", config: null, problems: [], config_path: null }))
+    write(join(b.root, "target.json"), JSON.stringify({ host, label: "h", identity: "i", stamp: "s", state: "none", config: null, problems: [], config_path: null }))
 
   test("입력 파일을 사본 경로로 바꿔 보내고 표준 출력을 파일로 받는다", () => {
     const b = box()
@@ -159,8 +163,16 @@ describe("remote 명령", () => {
     const { file, sent } = deletion(b, {})
     const r = send(b, sent, { FAKE_SSH_CODE: "255" })
     assert.equal(r.value.code, 255)
-    assert.match(r.stderr, /접속하지 못함\(ssh example-host/)
+    assert.match(r.stderr, /접속하지 못했거나 도중에 끊겼다\(ssh example-host.*모른다/)
     assert.ok(existsSync(file))
+  })
+
+  test("보낸 스크립트는 조사한 서버인지 같은 연결에서 먼저 보고, 다르면 돌지 않는다", () => {
+    assert.match(remoteScript("hs_survey.ts", [], undefined, "1 2"), /^\[ "\$\(\{ uname -n; id -u; .*\| cksum\)" = '1 2' \] \|\| exit 78\nd=/)
+    const b = box()
+    const r = b.run("remote", ["--target", target(b), "hs_survey.ts"], { env: b.env({ FAKE_WRONG_SERVER: "1" }) })
+    assert.equal(r.code, 78)
+    assert.match(r.stderr, /조사한 서버나 사용자가 아닌 곳에 접속했다/)
   })
 
   test("스크립트 이름이 아니거나 지우는 스크립트면 사용법 오류다", () => {

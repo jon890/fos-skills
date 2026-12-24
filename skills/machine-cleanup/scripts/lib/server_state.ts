@@ -14,6 +14,10 @@ export type Target = {
   label: string
   // 같은 컴퓨터인지 삭제 직전에 다시 비교하는 값
   identity: string
+  // 서버로 보내는 스크립트가 같은 연결에서 셸로 비교하는 값
+  stamp: string
+  // 이 서버의 호스트 이름과 주소. 자기 레지스트리에서 받은 이미지를 가려낸다
+  names: string[]
   home: string
   uid: number
   // 서버의 Node 버전. 없으면 null
@@ -40,6 +44,8 @@ const isTarget = (v: any): v is Target =>
   (v.host === null || typeof v.host === "string") &&
   typeof v.identity === "string" &&
   v.identity !== "" &&
+  typeof v.stamp === "string" &&
+  v.stamp !== "" &&
   ["none", "ok", "error"].includes(v.state) &&
   (v.state === "ok") === (v.config !== null)
 
@@ -64,7 +70,8 @@ export type Clearance = {
   image_grace_sec: number
   trash: { name: string; moved: string }[]
   caches: string[]
-  backups: string[]
+  // 조사 때 본 항목의 이름과 수정 시각. 그 뒤에 생기거나 바뀐 백업은 지우지 않는다
+  backups: { label: string; entries: [string, number | null][] }[]
   worktrees: string[]
   // `profile:세션`
   hermes: string[]

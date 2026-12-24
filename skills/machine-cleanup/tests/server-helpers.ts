@@ -26,6 +26,7 @@ export class FakeServer {
   os = "Linux"
   hostname = "web-1"
   uid = 1000
+  user = "example-user"
   home = "/home/example-user"
   machineId = "m-1"
   hostKeys = `${KEY_A} root@web-1\n`
@@ -40,6 +41,7 @@ export class FakeServer {
   dockerInfo: Json = { ServerVersion: "27", DriverStatus: [] }
   dockerHost = "unix:///var/run/docker.sock"
   events: Json[] = []
+  snaps = "Name Version Rev Tracking Publisher Notes\n"
   // 접속하지 못하거나 잠금을 얻지 못할 때의 종료 코드
   refuse: number | null = null
   lockRefuse: number | null = null
@@ -109,7 +111,7 @@ export class FakeServer {
     if (cmd === "timeout" || cmd === "nice") return this.answer(cmd === "timeout" ? a.slice(1) : a.slice(2))
     if (cmd === "export") return {}
     if (cmd === "uname") return { stdout: a[0] === "-s" ? this.os : this.hostname }
-    if (cmd === "id") return { stdout: `${this.uid}\n` }
+    if (cmd === "id") return { stdout: `${a[0] === "-un" ? this.user : this.uid}\n` }
     if (cmd === "date") return { stdout: a[0] === "+%s" ? `${NOW}\n` : `${NOW} ${this.zone}\n` }
     if (cmd === "node") return this.node ? { stdout: `${this.node}\n` } : { code: 127 }
     if (cmd === "flock") return { code: this.tools.has("flock") ? 0 : 1 }
@@ -124,6 +126,7 @@ export class FakeServer {
       const picked = [...names].filter((n) => (a.includes("-type") ? n.includes("/") : true)).map((n) => n.split("/")[0])
       return { stdout: [...new Set(picked)].map((n) => `${a[0]}/${n}\0`).join("") }
     }
+    if (cmd === "snap") return { stdout: this.snaps }
     if (cmd === "journalctl") return { stdout: "Archived and active journals take up 1.2G in the file system.\n" }
     if (cmd === "rm") {
       for (const f of this.files.keys()) if (f === last || f.startsWith(`${last}/`)) this.files.delete(f)
@@ -135,6 +138,7 @@ export class FakeServer {
   }
 
   private shell(script: string, last: string): Reply {
+    if (script.includes("cksum")) return { stdout: `${this.machineId}-${this.uid}\n` }
     if (script.includes('"$HOME"')) return { stdout: this.home }
     if (script.includes("ssh_host_")) return { stdout: this.hostKeys }
     if (script.startsWith("command -v")) return { code: this.tools.has(last) ? 0 : 1 }
@@ -167,7 +171,9 @@ export class FakeServer {
     const find = (ref: string) => this.images.find((i) => i.id === ref || i.tags.includes(ref))
     if (key === "image inspect" && a[2] === "--format") {
       const i = find(a.at(-1)!)
-      return i ? { stdout: `${JSON.stringify(i.id)} ${JSON.stringify(i.created ?? OLD)} ${JSON.stringify(i.lastTag ?? NO_TIME)} ${JSON.stringify(i.tags)}\n` } : { code: 1, stderr: "No such image" }
+      return i
+        ? { stdout: `${JSON.stringify(i.id)} ${JSON.stringify(i.created ?? OLD)} ${JSON.stringify(i.lastTag ?? NO_TIME)} ${JSON.stringify(i.tags)} ${JSON.stringify(i.digests ?? [])}\n` }
+        : { code: 1, stderr: "No such image" }
     }
     if (key === "image inspect")
       return {
@@ -188,11 +194,13 @@ export class FakeServer {
 // ---------- 이 컴퓨터 쪽 ----------
 
 // 접속 이름마다 `ssh -G` 가 푸는 주소와 사용자
-const ADDRESS: Record<string, [string, string]> = {
+const ADDRESS: Record<string, [string, string, string?]> = {
   web: ["web.example.com", "example-user"],
   "web-ip": ["192.0.2.10", "example-user"],
   "root-web": ["web.example.com", "root"],
   other: ["other.example.com", "example-user"],
+  "site-a": ["10.0.0.5", "example-user", "gate-a"],
+  "site-b": ["10.0.0.5", "example-user", "gate-b"],
 }
 
 // 임시 홈과 가짜 서버 하나. 개인 오버레이와 설정 파일, known_hosts 를 이 홈에 쓴다
@@ -207,8 +215,8 @@ export class Flow {
   constructor() {
     this.box.builtin("ssh", ({ args }) => {
       if (args[0] === "-G") {
-        const [host, user] = ADDRESS[args[1]] ?? [args[1], "example-user"]
-        return { stdout: `user ${user}\nhostname ${host}\nport 22\nuserknownhostsfile ~/.ssh/known_hosts\n` }
+        const [host, user, jump] = ADDRESS[args[1]] ?? [args[1], "example-user"]
+        return { stdout: `user ${user}\nhostname ${host}\nport 22\n${jump ? `proxyjump ${jump}\n` : ""}userknownhostsfile ~/.ssh/known_hosts\n` }
       }
       if (!this.script) throw new Error("서버로 스크립트를 보내지 않는 테스트다")
       this.sent.push(args.at(-1)!)
