@@ -32,7 +32,7 @@
 | REQ10 | `check` 가 Orca 조회를 잠금 밖에서 끝내고, 잠금 안에서 다시 대조한 뒤 `used` 로 닫는다 |
 | REQ11 | 쓸 때마다 잠금 안에서 끝난 지 7일이 지난 기록을 지운다 |
 | REQ12 | 알림에 붙는 안내가 `add --keep-open` 명령을 알려 준다. 열린 대기가 있으면 잠금 안에서 그대로 두고 `kept` 를 낸다 |
-| REQ13 | 이 문서의 "막는 것과 막지 못하는 것" 이 범위를 정한다 |
+| REQ13 | 범위는 스펙이 정하고 이 문서의 "막는 것과 막지 못하는 것" 이 자세히 풀어 쓴다 |
 
 코디네이터가 따르는 규칙은 `orch board approval --help` 와, 알림마다 붙는 "다음" 안내(`lib/help/notices.ts`)에 있다.
 
@@ -196,7 +196,7 @@ stateDiagram-v2
 
 - 같은 id 의 `add` 가 열린 대기를 바꾸는 조건은 [스펙](spec.md#대기를-올리고-거두기)이 정한다.
 - `cancel` 은 열린 대기만 닫는다. 승인됐지만 아직 쓰지 않은 대기에 부르면 "열린 대기가 없다" 로 거절한다.
-- 정리 기한은 누른 뒤 아무도 처리하지 않은 대기에만 있다. 미리보기가 없는 카드는 닫지 않는다.
+- 정리 기한은 `approved` 와 `revise` 에만 있다. [스펙](spec.md#대기를-올리고-거두기)의 REQ11 예외다.
 
 ### 창이 부르는 명령
 
@@ -252,7 +252,7 @@ node bin/approvals.ts press <id> <버전> approve|revise|decline [--note=<글>] 
 - 성공하면 id 와 버전이 같은 행을 바로 뺀다. 실패하면 이유를 보인다. 두 경우 모두 목록을 다시 읽는다.
 - 미리보기 버튼은 `open` 을, 없으면 `xdg-open` 을 부른다. 처음에는 `file://` 링크를 주려 했지만, 링크가 로컬 파일을 여는지가 터미널마다 달라 버튼으로 정했다(스펙 DECISION27).
 
-창은 누름을 일으킨 쪽을 `press.origin` 에 남긴다. 사람이 누른 버튼은 `engine` 이다. 버튼 이벤트에 `origin` 칸이 없어(2026-11-10 실측에서 모두 `none` 이었다) 호출을 일으킨 쪽의 이름을 대신 남긴다.
+창은 누름을 일으킨 쪽을 `press.origin` 에 남긴다. 버튼 이벤트에는 누가 눌렀는지 적는 `origin` 칸이 없다(2026-11-10 실측에서 모두 `none` 이었다). 그래서 이 창의 코드를 부른 쪽의 이름을 대신 남긴다. 사람이 버튼을 누르면 Claude Code 가 부르므로 `engine` 이 남고, 다른 플러그인이 부르면 그 플러그인의 이름이 남는다.
 
 이 값은 나중에 확인할 기록일 뿐이고 버튼을 막는 조건이 아니다. 모델은 창의 버튼을 누를 수 없고 플러그인 코드만 누름을 만든다. 출처를 믿을 수 있는지 모르는 채 조건으로 걸면 모든 버튼이 멈출 수 있다.
 
@@ -292,12 +292,12 @@ Orca 밖 창에서 누르면 `press.terminal` 이 `null` 이다. 보낸 쪽도 �
 
 | 방법 | 읽는 터미널 상태 | 쓰는 곳 |
 | --- | --- | --- |
-| 훅용 | 작업 중(active)과 남은 터미널(reclaimable, release_unknown, release_pending, retained) | `block-worker-terminal-send.ts` |
-| 승인용 | 위에 released 를 더한다 | `add`, `cancel`, `check`, `self`, `press` |
+| 훅용 | 작업 중인 터미널(active)과, 일은 끝났지만 아직 Orca 가 거두지 않은 터미널(reclaimable, release_unknown, release_pending, retained) | `block-worker-terminal-send.ts` |
+| 승인용 | 위에 이미 거둔 터미널(released)을 더한다 | `add`, `cancel`, `check`, `self`, `press` |
 
 승인용은 끝난 worker 의 터미널도 찾아야 한다(스펙 DECISION21). 그래서 훅이 쓰는 빠른 판정(`agentIdentity`)과 "worker 아님" 기억을 쓰지 않는다. 기억을 쓰면 released 조회를 건너뛴다.
 
-released 행은 많다(실측 2243행, 45쪽). 이미 끝난 Run 의 결과는 세션 동안 바뀌지 않으므로 캐시(`worker-run-cache.ts`)를 함께 쓴다.
+released 행은 많다(실측 2243행, 45쪽). 그래서 끝난 Run 의 결과를 컴퓨터에 저장해 두고(`worker-run-cache.ts`), 그 뒤 새 dispatch 가 생기지 않았을 때만 쓴다.
 
 승인용의 시간 한도는 33.267초다. 2026-11-10 에 실제 Run 에서 11,089ms, 10,019ms, 9,270ms 가 걸렸고, 가장 큰 값의 3배로 정했다. 한도를 넘으면 판정하지 못한 것으로 보고 거절한다.
 
@@ -323,6 +323,7 @@ released 행은 많다(실측 2243행, 45쪽). 이미 끝난 Run 의 결과는 �
 | REQ4 | 명령 표와 소스 | 승인 동작이 명령 표에 없는지, 승인 상태를 쓰는 길이 하나인지, 훅이 거부하는지 본다 |
 | REQ5~REQ9 | `register.js` 와 실제 창 | 그리기 함수의 테스트와, 사람이 보는 확인(두 번 누르기, 글칸, worker 창, 다른 세션 창) |
 | REQ10 | `check` 와 가짜 `orca` | 메시지와 worker 목록을 꾸며 거절 이유마다, 그리고 통과 뒤 "이미 사용함" 을 본다 |
+| REQ13 | 승인 도움말 | "worker 가 쓴 APPROVED 는 승인이 아니다" 와 "직접 고치지 않는다" 가 있는지 본다 |
 | REQ12 | 알림 안내와 루프 코드 | 안내가 `--keep-open` 을 붙인 명령을 내는지, 루프 단계 코드가 승인 파일을 쓰지 않는지 본다 |
 
 실제 Orca 에서 확인한 결과는 [`core/message-fields.ts`](../../../../skills/orch/scripts/core/message-fields.ts) 머리 주석에 있다. 보낸 쪽이 어떻게 정해지는지와 조회 명령 둘의 범위와 시간이다.
