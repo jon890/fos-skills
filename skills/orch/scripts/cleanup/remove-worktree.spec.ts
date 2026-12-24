@@ -64,7 +64,7 @@ let env: NodeJS.ProcessEnv
 let memoryGit: MemoryGit
 // 포트를 거치지 않고 gh 실행 파일을 부른 호출
 let ghCalls: string[]
-// 사용자의 git 설정이 status.showUntrackedFiles=no 인 것처럼 답한다. 메모리 가짜는 이 설정을 읽지 않는다
+// 사용자의 git 설정이 status.showUntrackedFiles=no 인 것처럼 답한다. 메모리 가짜는 저장소 설정과 -c 만 읽고 사용자 설정은 모른다
 let hideUntracked: boolean
 // 브랜치를 지우는 git push 를 git 이 거절할 때의 stderr. 빈 문자열이면 거절하지 않는다
 let rejectPush: (argv: string[]) => string
@@ -767,10 +767,9 @@ describe("git status 가 보이지 않는 파일", () => {
   })
 
   test("추적하는 *.local.* 파일은 막지 않는다", async () => {
-    // 메모리 가짜는 무시 규칙에 걸린 추적 파일을 지워진 것으로 본다. 규칙 없이 추적 여부만 본다
-    writeFileSync(join(repo, ".git", "info", "exclude"), "")
+    // 무시 규칙에 맞는 파일은 -f 를 줘야 추적한다. 추적한 뒤에는 규칙에 맞아도 무시하는 파일이 아니다
     put(wt, "config/app.local.json", "{}")
-    git("-C", wt, "add", "config/app.local.json")
+    git("-C", wt, "add", "-f", "config/app.local.json")
     git("-C", wt, "commit", "-q", "-m", "설정")
     git("-C", wt, "push", "-q", "origin", "feat")
     const r = await removeWorktree({})
