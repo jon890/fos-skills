@@ -37,6 +37,11 @@ describe("runCommand", () => {
     assert.equal(r.stdout, "undefined")
   })
 
+  it("1MB 를 넘는 출력도 끊지 않고 모두 받는다", () => {
+    const r = runCommand(node("process.stdout.write('x'.repeat(2 * 1024 * 1024))"))
+    assert.deepEqual([r.code, r.signal, r.stdout.length], [0, null, 2 * 1024 * 1024])
+  })
+
   it("nodeScript 는 현재 node 로 스크립트를 부른다", () => {
     assert.deepEqual(nodeScript("a.ts", ["x"]), [process.execPath, "a.ts", "x"])
   })

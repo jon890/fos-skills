@@ -23,12 +23,12 @@ const NODE_OPTIONS_LINE = /^\s*delete\s+[\w.]+\.NODE_OPTIONS\s*;?\s*$/m
 const PRELOAD = `import cp from 'node:child_process'
 import { appendFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
+import { promisify } from 'node:util'
 
 const log = process.env.TESTKIT_MEASURE_LOG
 let inside = false
 for (const name of ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'exec', 'execSync']) {
-  const original = cp[name]
-  cp[name] = function (...args) {
+  const counted = (original) => function (...args) {
     // exec 가 안에서 execFile 을 부르는 것처럼 한 호출이 다른 호출을 거치면 한 번만 센다
     if (inside) return original.apply(this, args)
     inside = true
@@ -39,6 +39,10 @@ for (const name of ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'exec', 'e
       inside = false
     }
   }
+  const real = cp[name]
+  cp[name] = counted(real)
+  // promisify(execFile) 이 { stdout, stderr } 를 돌려주게 하는 값이다
+  if (real[promisify.custom]) cp[name][promisify.custom] = counted(real[promisify.custom])
 }
 syncBuiltinESMExports()
 `
