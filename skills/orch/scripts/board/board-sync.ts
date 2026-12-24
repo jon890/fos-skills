@@ -72,7 +72,7 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //     - config.json 의 board 절이 틀리면 stderr 에 한 줄 남기고 마일스톤 항목의 머지 반영을 건너뛴다
 //
 // 수동 사건 단계: 줄 끝의 (#PR번호 pr|merge|deploy|release) 를 board.ts 와 같은 파서로 읽는다.
-//     꼬리표가 있는 항목은 사건별 단계만 끝내고 항목 상태와 꼬리표 없는 줄은 그대로 둔다.
+//     꼬리표가 있는 항목은 사건별 단계만 끝내고 항목 상태와 꼬리표 없는 줄은 그대로 둔다. 항목에서 제외한 PR 의 꼬리표는 건너뛴다.
 //     release 는 board-release.ts 에 맡긴다.
 //
 // 갱신 필요: 끝나지 않은 단계의 글에 이미 머지된 PR 번호(#N)가 있고 이 틱이 그 단계를 끝내지 않으면, 항목 id, 단계 번호, PR 번호를 알린다.
@@ -418,8 +418,8 @@ function foreignPrsOf(rows: WorkerRow[], foreign: (row: WorkerRow) => boolean): 
 }
 
 // 끝나지 않았는데 머지된 PR 번호(#N)를 가리키는 단계. 이 틱의 명령이 끝낼 단계, stages 가 가리키는 사건 단계,
-// 사건 꼬리표나 자동 진행 표시가 있는 단계는 따로 끝나므로 뺀다. 다른 저장소의 PR(foreign)은 이 저장소에서 조회하지 않는다
-function staleSteps(item: Record<string, unknown>, id: string, commands: BoardOp[], stateFor: (pr: unknown) => string | null, foreign: Set<string>): { number: number; pr: string; text: string }[] {
+// 사건 꼬리표나 자동 진행 표시가 있는 단계는 따로 끝나므로 뺀다. 다른 저장소의 PR 과 항목에서 제외한 PR(skip)은 조회하지 않는다
+function staleSteps(item: Record<string, unknown>, id: string, commands: BoardOp[], stateFor: (pr: unknown) => string | null, skip: Set<string>): { number: number; pr: string; text: string }[] {
   if (!/#\d/.test(JSON.stringify([item.details, item.next]))) return []
   const steps = itemSteps(item)
   const scheduled = new Set(stepNumbers(commands, id))
@@ -429,7 +429,7 @@ function staleSteps(item: Record<string, unknown>, id: string, commands: BoardOp
   for (const step of steps) {
     if (step.done || scheduled.has(step.number) || events.has(step.number)) continue
     if (stageTag(step.text) !== null || parseEventTag(step.text) || parseStepMark(step.text)?.mark) continue
-    const pr = stepPrs(step).find((num) => known.has(num) || (!foreign.has(num) && stateFor(num) === "MERGED"))
+    const pr = stepPrs(step).find((num) => known.has(num) || (!skip.has(num) && stateFor(num) === "MERGED"))
     if (pr) found.push({ number: step.number, pr, text: step.text })
   }
   return found
@@ -827,6 +827,7 @@ export function main(argv: string[]): number {
     const reviewOnly = isReviewItem(item, reviewOrigins)
     const target = reviewOnly ? (rowsReviewPr(item) ?? reviewPrOfItem(id, reviewItems)) : null
     const review = target === null ? null : [id, String(target)]
+    const reviewMerged = (): boolean => review !== null && !ignored.has(review[1]) && stateFor(review[1]) === "MERGED"
     const endedNow = cmds.some((op) => op.kind === "worker-end")
     const endedAfterChange = typeof item.stepAt === "string" && workerRows.some((row) => typeof row.endedAt === "string" && Date.parse(row.endedAt) > Date.parse(String(item.stepAt)))
     const rowsDone = reviewOnly && workerRows.length > 0 && (endedNow || endedAfterChange) && !workerNow().working
@@ -835,13 +836,12 @@ export function main(argv: string[]): number {
     }
     const reviewDone =
       !SKIP_STATUS.has(String(item.status)) &&
-      (rowsDone ||
-        (review && ((!Array.isArray(item.workers) && (completedItems.includes(id) || (/^review-pr-\d+$/.test(id) && completedReviews.includes(target!)))) || stateFor(review[1]) === "MERGED")))
+      (rowsDone || (review && ((!Array.isArray(item.workers) && (completedItems.includes(id) || (/^review-pr-\d+$/.test(id) && completedReviews.includes(target!)))) || reviewMerged())))
     const featureReporter = workerRows.find((row) => row.dispatch && row["feature-report"] === "pending" && (row.status === "done" || workerEnds[row.dispatch] === "done"))
     if (reviewDone) {
       const steps = itemSteps(item)
       // 대상 PR 이 머지됐으면 그 머지만 기다리던 단계도 끝낸다
-      const merged = review && stateFor(review[1]) === "MERGED" ? review[1] : null
+      const merged = review && reviewMerged() ? review[1] : null
       const waits = steps.filter((one) => !one.done && parseStepMark(one.text)?.mark === "wait" && !(merged && mergeWaitStep(one, merged)))
       after.push(...steps.filter((one) => !one.done && !waits.includes(one)).map((one) => stepOp(id, one.number)))
       bases.push({ by: "review", left: { wait: waits.length > 0 } })
@@ -917,7 +917,8 @@ export function main(argv: string[]): number {
       bases.push({ by: "workerSteps", left: { prWork: !noPr, step: steps.length === 0 || steps.some((step) => !step.done && !scheduled.has(step.number) && !closing.includes(step)) } })
     }
     if (!closable() && !reviewDone && !review && !reportStep && !featureReporter && tagged.length > 0) {
-      const references = eventReferences(tagged)
+      // 제외한 PR 의 끝나지 않은 꼬리표는 후속 PR 의 반영을 붙잡지 않는다
+      const references = eventReferences(tagged).filter((one) => one.done || !ignored.has(one.pr))
       if (!feature && !requestItems.has(id) && mergeTagsComplete(references)) {
         const prs = [...prNumbers(item.pr)]
         const reflected = reflectedPrs(item)
@@ -944,6 +945,10 @@ export function main(argv: string[]): number {
         // 다른 저장소의 PR 은 그 저장소의 동기화가 끝낸다. 이 저장소의 같은 번호는 다른 PR 이다
         if (foreignPrs.has(tag.pr)) {
           brief(`BOARD ${id} event-skipped ${step.number} PR #${tag.pr} ${tag.event}: 다른 저장소의 PR`)
+          continue
+        }
+        if (ignored.has(tag.pr)) {
+          brief(`BOARD ${id} event-skipped ${step.number} PR #${tag.pr} ${tag.event}: 제외한 PR`)
           continue
         }
         if (tag.event === "merge" && prNumbers(item["auto-undone"]).has(tag.pr)) {
@@ -1263,7 +1268,7 @@ export function main(argv: string[]): number {
     }
     let staleNotice: Decision["notice"] = null
     if (!hold && !closable() && !review && item.status !== "done") {
-      const stale = staleSteps(item, id, [...cmds, ...after], stateFor, foreignPrs)
+      const stale = staleSteps(item, id, [...cmds, ...after], stateFor, new Set([...foreignPrs, ...ignored]))
       // 같은 항목·단계·PR·글은 한 번만 알린다. 해결돼 목록에서 빠지면 기록도 지워 다시 생기면 알린다
       const seen = notified[id] ?? {}
       const next: Record<string, string> = {}

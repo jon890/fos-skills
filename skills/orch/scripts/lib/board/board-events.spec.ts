@@ -93,6 +93,28 @@ describe("머지 사건", () => {
     assert.deepEqual(src.asked, [["99"]])
   })
 
+  test("항목에서 제외한 PR 은 단계, PR 줄, 배포, 배포 뒤 할 일 어느 사건으로도 내지 않고, 다른 항목과 다른 PR 의 사건은 낸다", () => {
+    const row = { id: "r1", number: 1, name: "화면", requirements: [], after: [], status: "열림", prs: [{ number: 10 }] }
+    const staged = { stages: "merge=1,deploy=2", details: ["✓ 1. [merge] PR 머지", "2. [deploy] 배포"] }
+    const items = [
+      { id: "row", status: "doing", feature: "docs/features/a", pr: "10", details: ["✓ 1. 기능 technical-design"], "pr-rows": [row] },
+      { id: "text", status: "doing", details: ["1. PR #10 머지", "2. PR #11 머지"] },
+      { id: "tag", status: "doing", details: ["1. 화면 (#10 merge)", "2. 배포 (#10 deploy)"] },
+      // 제외한 10 은 배포를 기다릴 PR 이 아니다. 마지막으로 반영한 20 의 배포로 본다
+      { id: "wait", status: "doing", pr: "10, 20", "merged-pr": "20", ...staged },
+      { id: "after", status: "doing", details: ["1. [wait] 배포 뒤 확인 (PR 10) · 버전 확인"] },
+    ] as unknown as BoardItem[]
+    const over = { deployed: () => true, followups: () => [followup({ pr: 10, board_item: "after" })] }
+    const got = (links: Partial<EventSources>) =>
+      collectEvents(sources(items, { ...over, ...links }))
+        .map((e) => `${e.item} ${e.text}`)
+        .sort()
+    assert.deepEqual(got({}), ["after PR #10 배포 뒤 확인", "row PR #10 머지(PR 줄)", "tag PR #10 머지", "tag PR #10 배포", "text PR #10 머지", "text PR #11 머지", "wait PR #10 배포"])
+    const record = { state: "ignored", mergedAt: "", stages: [], notified: null } as never
+    assert.deepEqual(got({ links: () => Object.fromEntries(items.map((item) => [item.id, { 10: record }])) }), ["text PR #11 머지", "wait PR #20 배포"])
+    assert.ok(got({ links: () => ({ row: { 10: record } }) }).includes("tag PR #10 머지"))
+  })
+
   test("다른 세션 PR 연결 기록의 대기와 보류만 머지 사건으로 내고 넘김, 무시, 연결, 되돌림은 뺀다", () => {
     const record = (state: string, mergedAt: string) => ({ state, mergedAt, stages: ["technical-design"], notified: null }) as never
     const src = sources(

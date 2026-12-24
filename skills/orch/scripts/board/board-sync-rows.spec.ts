@@ -540,7 +540,7 @@ const lastRowItem = (extra: Json = {}): Json => {
     ...extra,
   }
 }
-const exclude = (pr: string) => withRun(repoRunner, () => updateFollowState(tmp, (state) => setRecord(state, "a", pr, { state: "ignored", mergedAt: "", stages: [], notified: null })))
+const exclude = (pr: string, id = "a") => withRun(repoRunner, () => updateFollowState(tmp, (state) => setRecord(state, id, pr, { state: "ignored", mergedAt: "", stages: [], notified: null })))
 
 test("근거 없는 PR 과 마지막 줄의 PR 이 같은 틱에 머지돼 항목이 done 이 돼도 근거 없는 PR 을 한 번 알린 뒤 기록을 지운다", async () => {
   states["101"] = "MERGED"
@@ -619,6 +619,43 @@ test("머지 꼬리표가 모두 끝난 항목에도 제외한 PR 은 pr 칸이�
   const found = await run(["--board", board, "--repo", tmp, "--open-prs", "[]"])
   assert.equal(found.code, 0, found.stderr)
   assert.equal(String(load().a["merged-pr"]), "6")
+})
+
+test("제외한 PR 의 꼬리표가 붙은 단계는 그 PR 의 사건으로 끝내지 않고, 다른 PR 의 꼬리표와 반영은 막지 않는다", async () => {
+  states["5"] = "MERGED"
+  states["6"] = "MERGED"
+  exclude("5")
+  const details = [step("1. 화면 반영 (#5 merge)", false), step("2. 화면 PR (#5 pr)", false), step("3. API 반영 (#6 merge)", false)]
+  const got = await sync([{ id: "a", status: "doing", pr: "5, 6", details }])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.deepEqual(
+    (got.board.a.details as Json[]).map((one) => one.done),
+    [false, false, true],
+    got.result.stdout,
+  )
+  // 끝나지 않은 제외한 PR 의 꼬리표가 남아도, 나머지 머지 꼬리표가 끝났으면 후속 PR 을 반영한다
+  const next = await sync([got.board.a].map((item) => ({ ...item, pr: "5, 6" })))
+  assert.equal(next.code, 0, next.result.stderr)
+  states["7"] = "MERGED"
+  const follow = await sync([{ ...next.board.a, pr: "5, 7" }])
+  assert.match(String(follow.board.a["merged-pr"]), /\b7\b/)
+  assert.doesNotMatch(String(follow.board.a["merged-pr"]), /\b5\b/)
+})
+
+test("제외한 PR 번호가 적힌 단계는 그 PR 이 머지돼도 갱신 필요로 알리지 않는다", async () => {
+  states["5"] = "MERGED"
+  const item = { id: "a", status: "doing", details: [step("1. PR #5 결과 확인", false)] }
+  assert.match((await sync([item])).result.stdout, /갱신 필요: 1 번 단계가 머지된 PR #5/)
+  exclude("5")
+  assert.doesNotMatch((await sync([{ ...item, details: [step("1. PR #5 결과 다시 확인", false)] }])).result.stdout, /갱신 필요/)
+})
+
+test("리뷰 대상 PR 을 제외한 리뷰 항목은 그 PR 이 머지돼도 닫지 않는다", async () => {
+  states["5"] = "MERGED"
+  const item = { id: "review-pr-5", status: "doing", details: [step("1. 리뷰", false)] }
+  assert.equal((await sync([item])).board["review-pr-5"].status, "done")
+  exclude("5", "review-pr-5")
+  assert.equal((await sync([item])).board["review-pr-5"].status, "doing")
 })
 
 test("마지막 PR 줄의 PR 이 머지되면 항목이 done 이 된다", async () => {
