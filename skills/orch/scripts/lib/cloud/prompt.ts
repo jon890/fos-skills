@@ -150,7 +150,7 @@ export function cloudPrompt({ id, meta, title, body, common, base, issue }: Prom
     ...(draft ? [`PR 은 Draft 로 연다. 이유: ${draft}`] : []),
     ...(issue ? [issueLine(issue)] : []),
     `PR 본문에 \`${cloudMark(id)}\` 를 글자 그대로 한 줄로 넣고, 본문을 고칠 때도 지우지 않는다.`,
-    "PR 본문에 이 세션이 실제로 쓴 모델과 effort 를 `실행 모델: <모델 id>, effort: <effort>` 한 줄로 적는다. 알 수 없는 값은 `모름` 으로 적고 짐작하지 않는다.",
+    "PR 본문에 이 세션이 실제로 쓴 모델과 effort 를 `실행 모델: <모델 id>, effort: <effort>` 한 줄로 적는다. 알 수 없는 값은 `모름` 으로 적고 짐작하지 않는다. 환경의 규칙이 PR 본문에 모델 id 를 적지 못하게 하면 그 규칙을 따르고 모델을 `모름` 으로 적는다.",
     "PR 을 연 뒤 CI 결과를 보고, 실패하면 원인을 고쳐 같은 브랜치에 push 한다.",
     "PR 을 머지하지 않고 자동 머지도 켜지 않는다.",
     "커밋, PR 제목, PR 본문에 이 세션의 주소와 사용자 컴퓨터의 경로(`/Users/`, `~/`)를 적지 않는다.",

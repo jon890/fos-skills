@@ -55,7 +55,8 @@ test("본문에 브랜치, 고칠 경로, 표시, 이슈가 들어가고 프론�
 
 test("묻지 않기, 머지하지 않기, CI 고치기, 주소와 경로를 적지 않기를 늘 지시한다", () => {
   const text = prompt()
-  for (const part of [/질문하지 않는다/, /가장 작은 변경/, /머지하지 않고/, /CI 결과를 보고/, /세션의 주소/, /`gh api`/, /실행 모델:/]) assert.match(text, part)
+  for (const part of [/질문하지 않는다/, /가장 작은 변경/, /머지하지 않고/, /CI 결과를 보고/, /세션의 주소/, /`gh api`/, /실행 모델:/, /환경의 규칙이 .*모델 id .*그 규칙을 따르고.*`모름`/])
+    assert.match(text, part)
   assert.doesNotMatch(text, /이슈: http/)
 })
 
