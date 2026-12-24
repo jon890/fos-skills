@@ -17,7 +17,7 @@ export type LaunchRetry = { cause: "network" | "busy" | "limit"; reason: string;
 
 const REASON_MAX = 300
 const NETWORK =
-  /Could not resolve host|Temporary failure in name resolution|Name or service not known|nodename nor servname|Connection refused|(?:Connection|Operation) timed out|Connection reset by peer|Network is unreachable|No route to host|Failed to connect to|Couldn't connect to server/i
+  /Could not resolve host|Temporary failure in name resolution|Name or service not known|nodename nor servname|Connection refused|(?:Connection|Operation) timed out|Connection (?:closed|reset) by |SSL_ERROR_SYSCALL|Network is unreachable|No route to host|Failed to connect to|Couldn't connect to server/i
 const SERVER_ERROR = /\bHTTP(?:\/[\d.]+)?\s+5\d\d\b|returned error: 5\d\d\b/i
 const TOO_MANY = /returned error: 429\b/i
 
