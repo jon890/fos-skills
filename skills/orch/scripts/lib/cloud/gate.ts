@@ -1,4 +1,4 @@
-// 클라우드 세션에서 시작해도 되는지 판단한다. 켜짐, 저장소 허용, 계정 한도, 맥 전체 동시 수를 본다.
+// 클라우드 세션에서 시작해도 되는지 판단한다. 켜짐, 저장소 허용, 계정 한도, 맥 전체 동시 수, 앞서 시작한 세션의 시작 확인을 본다.
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「설정」, 「기록과 상태」.
 //
 // 맥 전체 수  머신 폴더 cloud/active/ 에 클라우드 작업이 있는 orch 루트를 한 파일씩 적고, 그 루트의 기록을 읽어 센다.
@@ -26,7 +26,8 @@ import { machineDir } from "../machine/machine.ts"
 import { cloudSettings, type CloudSettings } from "../machine/machine-config.ts"
 import { orchDir } from "../paths.ts"
 import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
-import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX } from "./records.ts"
+import { startPhase, unconfirmed } from "./confirm.ts"
+import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX, type CloudRecord } from "./records.ts"
 
 export { cloudEnabled } from "./records.ts"
 
@@ -88,11 +89,11 @@ function accountIn(settings: CloudSettings, list: unknown): Verdict<{ account: C
   return account ? { ok: true, account } : { ok: false, reason: "머신 설정 cloud.account 의 Claude 계정을 Orca 에서 찾지 못했다", ...(isObject(list) ? { fix: ACCOUNT_FIX } : {}) }
 }
 
-// 정해 둔 계정만 찾는다. 한도는 보지 않는다
+// 정해 둔 계정만 찾는다. 한도는 보지 않으므로 Claude 계정만 읽는다. 한도까지 읽으면 Orca 가 25초까지 걸릴 수 있다
 export function cloudAccount(): Verdict<{ account: CloudAccount }> {
   try {
     const settings = cloudSettings()
-    return accountIn(settings, settings.account ? readAccountList() : null)
+    return accountIn(settings, settings.account ? readAccountList("claude") : null)
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error
     return { ok: false, reason: error.message, fix: "머신 설정을 고친다" }
@@ -132,9 +133,9 @@ export function noteActive(repo: string): void {
   writeFileAtomic(lineOf(root), JSON.stringify({ root }), { mode: 0o600 })
 }
 
-// 시작할 때는 withCloudLock 안에서 센다. 미리 보는 판단은 잠그지 않고 센다
-export function countActive(): Verdict<{ count: number }> {
-  let count = 0
+// 맥 전체에서 동시 수에 세는 기록. 시작할 때는 withCloudLock 안에서 읽는다. 미리 보는 판단은 잠그지 않고 읽는다
+function activeRecords(): Verdict<{ rows: CloudRecord[] }> {
+  const rows: CloudRecord[] = []
   for (const name of readdirSync(activeDir()).filter((entry) => entry.endsWith(".json"))) {
     const file = join(activeDir(), name)
     let root: unknown
@@ -149,18 +150,35 @@ export function countActive(): Verdict<{ count: number }> {
       continue
     }
     try {
-      count += cloudRecords({ root }).filter(counted).length
+      rows.push(...cloudRecords({ root }).filter(counted))
     } catch (error) {
       return { ok: false, reason: `다른 저장소의 클라우드 작업을 셀 수 없다(${root}): ${(error as Error).message}` }
     }
   }
-  return { ok: true, count }
+  return { ok: true, rows }
 }
 
-export function roomLeft(settings: CloudSettings): Verdict {
-  const active = countActive()
+export function countActive(): Verdict<{ count: number }> {
+  const active = activeRecords()
+  return active.ok ? { ok: true, count: active.rows.length } : active
+}
+
+// 첫 신호를 기다리는 세션을 이만큼까지만 쌓는다. 잇달아 시작한 세션이 실제 한도에 걸려 함께 멈추지 않게 한다
+const WAITING_MAX = 4
+
+// 자리가 있는지. 실제 한도는 공개된 값이 없고 cloud.max 보다 낮을 수 있다. 시작하지 못한 것으로 의심하는 세션이 있으면 시작을 확인한 수를 상한으로 본다.
+// 의심하는 세션도 동시 수에 들어 그동안은 늘 상한을 넘는다. 모두 시작했거나 끝났거나 시도를 다 쓰면 cloud.max 로 돌아간다
+export function roomLeft(settings: CloudSettings, now = Date.now()): Verdict {
+  const active = activeRecords()
   if (!active.ok) return active
-  return active.count >= settings.max ? { ok: false, reason: `클라우드 동시 수 ${active.count}/${settings.max}` } : { ok: true }
+  const { rows } = active
+  if (rows.length >= settings.max) return { ok: false, reason: `클라우드 동시 수 ${rows.length}/${settings.max}` }
+  const inPhase = (phase: "waiting" | "suspect") => rows.filter((row) => startPhase(row, now) === phase).length
+  const suspects = inPhase("suspect")
+  const confirmed = rows.filter((row) => row.state !== "starting" && !unconfirmed(row)).length
+  if (suspects > 0) return { ok: false, reason: `시작을 확인하지 못한 클라우드 세션이 ${suspects}개 있다. 그동안의 상한은 시작을 확인한 ${confirmed}개다` }
+  const waiting = inPhase("waiting")
+  return waiting >= WAITING_MAX ? { ok: false, reason: `시작 확인을 기다리는 클라우드 세션이 ${waiting}개다. ${WAITING_MAX}개보다 적어지면 시작한다` } : { ok: true }
 }
 
 // 이 저장소의 줄을 기록에 맞춘다. 맞으면 잠그지 않는다
@@ -191,7 +209,7 @@ export function cloudVerdict(repo: string, model: string, now = Date.now()): Ver
   const limits = cloudLimits(settings, model, now)
   if (!limits.ok) return limits
   if (existsSync(activeDir())) {
-    const room = roomLeft(settings)
+    const room = roomLeft(settings, now)
     if (!room.ok) return room
   }
   // GitHub 를 부르는 확인은 마지막에 둔다. 자리나 한도가 없는 동안 틱마다 부르지 않게 하려는 것이다

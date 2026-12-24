@@ -180,7 +180,8 @@ export const WAIT_LIST: HelpDoc = {
 
 export const CLOUD_LIST: HelpDoc = {
   command: "orch worker cloud-list",
-  purpose: "클라우드 세션에서 도는 작업과 끝난 작업의 시작 시각, 세션 주소, PR 을 낸다. 세션 주소는 커밋과 PR 에 적지 않는다.",
+  purpose:
+    "클라우드 세션에서 도는 작업과 끝난 작업의 시작 시각, 세션 주소, PR 을 낸다. 10분이 지나도 원격에 브랜치가 없는 작업에는 `시작 확인 안 됨` 과 글을 다시 보낸 횟수, 다음 시각을 붙인다. 세션 주소는 커밋과 PR 에 적지 않는다.",
   args: "[--json] [--repo DIR]",
   options: [["--json", "JSON 으로 낸다"], REPO],
   exit: "0 성공, 1 기록 읽기 실패",

@@ -114,3 +114,10 @@ test("첫 모델 줄이 문장이면 뒤의 예시를 모델로 읽지 않는다
 test("CRLF 본문과 값 뒤의 마침표가 있어도 모델을 읽는다", () => {
   for (const value of ["claude-opus-5-6\r\n끝", "`claude-opus-5-6`.", "claude-opus-5-6."]) assert.deepEqual(actualOf(`실행 모델: ${value}`), { model: "claude-opus-5-6", effort: null }, value)
 })
+
+test("다른 일보다 먼저 브랜치를 만들어 빈 커밋 없이 push 하라고 맨 앞에서 지시한다", () => {
+  const first = prompt()
+    .split("\n")
+    .find((line) => line.startsWith("- "))
+  assert.match(first ?? "", /^- 다른 일을 하기 전에 먼저 .*`main` 최신에서 `feat\/a` 브랜치를 만들고 `git push -u origin feat\/a` 로 그대로 push 한다.*빈 커밋은 만들지 않고/)
+})

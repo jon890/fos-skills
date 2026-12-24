@@ -12,6 +12,7 @@ import { ensure } from "../paths.ts"
 import type { RunResult } from "../proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
 import { ownMark } from "../spec/common-document.ts"
+import { noteActive, withCloudLock } from "./gate.ts"
 import { recoverClouds, replayLock, startCloudWaits } from "./dispatch.ts"
 import { cloudRecords, editCloudRecords, endCloud, runCloud, updateCloudRecord } from "./records.ts"
 import { cloudClone, type CloudStart } from "./start.ts"
@@ -173,6 +174,20 @@ test("클라우드에서만 시작하는 항목을 복구가 새 id 로 되돌�
   await tick()
   await tick()
   assert.deepEqual([started, replayed, waiting(), cloudRecords(world.repo).map((row) => `${row.id} ${row.state}`)], [1, [], [], ["a ended", "a-r1 running"]])
+})
+
+test("시작 확인이 안 된 세션이 있으면 항목을 남겨 두고, 확인되면 다음 틱에 시작한다", async () => {
+  const other = world.addRepo("other")
+  world.machine({ cloud: { account: "cloud-account", max: 9 } })
+  editCloudRecords(other, (rows) => void rows.push(cloudRow("x", other, { state: "running", startSignal: true, launchedAt: world.now - 10 * 60_000 })))
+  await withCloudLock(() => noteActive(other))
+  await queue()
+  await tick()
+  assert.deepEqual([started, waiting()], [0, ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked ?? "", /시작을 확인하지 못한 클라우드 세션이 1개/)
+  updateCloudRecord(other, "x", (row) => void (row.startSeenAt = world.now))
+  await tick()
+  assert.deepEqual([started, waiting(), record().startSignal], [1, [], true])
 })
 
 // 대상 저장소 확인이 없던 버전이 넣은 항목과 같은 꼴이다
