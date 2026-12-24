@@ -1,7 +1,8 @@
-// 틱 사이에 열리고 머지된 PR 은 열린 PR 목록에 한 번도 나오지 않는다. 그 후보를 이 컴퓨터가 이미 가진 근거에서 고른다. GitHub 를 부르지 않고 fetch 하지도 않는다.
+// 틱 사이에 열리고 머지된 PR 은 열린 PR 목록에 한 번도 나오지 않는다. 그 후보를 이 컴퓨터의 근거에서 고른다. GitHub API 를 부르지 않는다.
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「PR 찾기와 알림」.
 //
-// 근거  받아 둔 origin/<기준> 의 first-parent 커밋 제목(`Merge pull request #N …`, 끝의 `(#N)`). 루프의 정리와 보드 단계가 fetch 한다
+// 근거  받아 둔 origin/<기준> 의 first-parent 커밋 제목(`Merge pull request #N …`, 끝의 `(#N)`). 루프의 정리와 보드 단계가 fetch 한다.
+//       그 둘을 돌지 않는 빠른 틱(orch-loop.ts 머리 주석의 「느린 단계」)은 부르는 쪽이 fetch 를 청해 여기서 git 으로 받는다
 //       머지 큐의 마무리가 남긴 state/merged-at/<N> (lib/queue/finish-marks.ts)
 // 번호만 낸다. 어느 작업의 PR 인지는 부르는 쪽이 닫힌 PR 까지 든 목록에서 표시로 가린다.
 // rebase 머지는 제목에 번호가 없어 마무리를 거치지 않으면 후보가 되지 않는다. 기한의 확인이 맡는다.
@@ -16,8 +17,15 @@ export type Merged = { number: number; at: number }
 const SUBJECT = /^Merge pull request #(\d+) |\(#(\d+)\)$/
 const seconds = (ms: number) => Math.floor(ms / 1000) * 1000
 
-function fromBase(repo: string, since: number): Merged[] {
-  const base = defaultBase(repo) ?? "main"
+// ssh 나 인증이 답하지 않아도 틱이 오래 멈추지 않게 한다
+const FETCH_MS = 60_000
+
+function fetchBase(repo: string, base: string): void {
+  const done = git(repo, ["fetch", "--quiet", "origin", `+refs/heads/${base}:refs/remotes/origin/${base}`], { timeoutMs: FETCH_MS })
+  if (done.code !== 0) throw new Error(`origin/${base} 를 받지 못했다: ${done.stderr.trim().split("\n")[0] || `종료 코드 ${done.code}`}`)
+}
+
+function fromBase(repo: string, base: string, since: number): Merged[] {
   const done = git(repo, ["log", "--first-parent", `--since=@${since / 1000}`, "--format=%ct%x00%s", `refs/remotes/origin/${base}`, "--"])
   if (done.code !== 0) throw new Error(`받아 둔 origin/${base} 를 읽지 못했다: ${done.stderr.trim().split("\n")[0] || `종료 코드 ${done.code}`}`)
   return done.stdout.split("\n").flatMap((line) => {
@@ -36,18 +44,21 @@ function fromFinish(repo: string): Merged[] {
   })
 }
 
-// since 뒤에 머지한 PR. 근거 하나를 읽지 못해도 다른 근거의 것은 낸다. 읽지 못한 이유는 errors 에 담는다
-export function mergedSince(repo: string, since: number): { merged: Merged[]; errors: string[] } {
+// since 뒤에 머지한 PR. 근거 하나를 읽지 못해도 다른 근거의 것은 낸다. 받지 못했거나 읽지 못한 이유는 errors 에 담는다
+export function mergedSince(repo: string, since: number, { fetch }: { fetch: boolean }): { merged: Merged[]; errors: string[] } {
   const from = seconds(since)
   const errors: string[] = []
-  const merged = [() => fromBase(repo, from), () => fromFinish(repo)].flatMap((read) => {
+  const attempt = <T>(action: () => T, failed: T): T => {
     try {
-      return read()
+      return action()
     } catch (error) {
       errors.push((error as Error).message)
-      return []
+      return failed
     }
-  })
+  }
+  const base = defaultBase(repo) ?? "main"
+  if (fetch) attempt(() => fetchBase(repo, base), undefined)
+  const merged = [() => fromBase(repo, base, from), () => fromFinish(repo)].flatMap((read) => attempt<Merged[]>(read, []))
   // 시각을 읽지 못한 표시(NaN)는 여기서 빠진다
   return { merged: merged.filter((one) => one.at >= from), errors }
 }

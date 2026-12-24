@@ -5,7 +5,8 @@
 //                                         그때만 GitHub 를 더 부른다
 //     PR 을 모르는 작업은 기한 전에도, 시작한 뒤 머지했고 열린 목록에서 본 적 없는 PR 이 이 컴퓨터의 근거(lib/cloud/merged.ts)에 있으면
 //                                         같은 목록을 한 번 읽어 틱 사이에 열리고 머지된 PR 을 바로 끝낸다. 대조한 번호는 다시 조회하지 않고,
-//                                         목록을 읽지 못하면 적지 않아 다음 틱이 다시 본다. 후보가 없으면 GitHub 를 더 부르지 않는다
+//                                         목록을 읽지 못하면 적지 않아 다음 틱이 다시 본다. 후보가 없으면 GitHub 를 더 부르지 않는다.
+//                                         정리를 돌지 않는 빠른 틱은 기다리는 작업이 있을 때만 기준 브랜치를 fetch 한다
 //     추적하던 PR 이 가득 차지 않은 열린 목록에서 사라지면 끝난 것으로 본다. 목록을 읽지 못한 틱은 판단하지 않는다.
 import { apiTarget, ciState, failedCheck, requiredNames } from "../../lib/github/gh.ts"
 import { allOwnPrs, cloudPrOf, type AnyPr } from "../../lib/cloud/track.ts"
@@ -92,7 +93,7 @@ export async function notifyClouds(ctx: StepContext, state: StepState): Promise<
     if (waiting.length === 0) return
     const open = [...state.prs.mine, ...(state.prs.others ?? [])].map((pr) => pr.number)
     const launched = (row: CloudRecord) => row.launchedAt ?? row.startedAt
-    const { merged, errors: unread } = mergedSince(repo, Math.min(...waiting.map(launched)))
+    const { merged, errors: unread } = mergedSince(repo, Math.min(...waiting.map(launched)), { fetch: ctx.kind === "fast" })
     failures.push(...unread)
     const taken = new Set([...open, ...rows.map((row) => row.pr)])
     for (const row of waiting) {

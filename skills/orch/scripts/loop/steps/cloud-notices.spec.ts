@@ -12,6 +12,7 @@ import { cloudMark } from "../../lib/cloud/prompt.ts"
 import { markMergedAt } from "../../lib/queue/finish-marks.ts"
 import { saveText } from "../../lib/fs.ts"
 import type { LoopState } from "../../lib/coordinator/loop.ts"
+import type { TickKind } from "../orch-loop.ts"
 import { checkCi } from "./ci.ts"
 import { notifyClouds } from "./cloud-notices.ts"
 import { findCloudPrs } from "./cloud-prs.ts"
@@ -31,6 +32,9 @@ let tick: number
 // 받아 둔 기준 브랜치의 커밋(`<초>\0<제목>`)과 그것을 읽은 git 인자. null 이면 읽지 못한다
 let commits: string[] | null
 let logs: string[][]
+let fetches: string[][]
+// fetch 하면 받는 커밋. null 이면 fetch 가 실패한다
+let remote: string[] | null
 
 beforeEach(() => {
   world = cloudWorld()
@@ -41,7 +45,14 @@ beforeEach(() => {
   refuseSend = false
   commits = []
   logs = []
+  fetches = []
+  remote = []
   world.extra = (argv) => {
+    if (argv.includes("fetch")) {
+      fetches.push(argv)
+      commits = [...(commits ?? []), ...(remote ?? [])]
+      return { code: remote ? 0 : 128, stdout: "", stderr: remote ? "" : "fatal: unable to access", timedOut: false }
+    }
     if (argv.includes("log")) {
       logs.push(argv)
       return { code: commits ? 0 : 128, stdout: (commits ?? []).map((line) => `${line}\n`).join(""), stderr: commits ? "" : "fatal: bad revision", timedOut: false }
@@ -90,10 +101,10 @@ const merged = (number: number, edit: Record<string, unknown> = {}) => pr(number
 const kinds = () => sent.map((one) => one.kind)
 const lists = () => world.github.calls.filter((call) => call.method === "pulls.list").length
 
-async function run(): Promise<StepState> {
+async function run(kind: TickKind = "all"): Promise<StepState> {
   world.github = memoryOf({ state: { user: "octo", prs: prsState(prs), requiredChecks: { main: ["test"] } } })
   return world.run(async () => {
-    const ctx = { ...stepContext(context(world.repo, "run_a", undefined), ++tick), loaded: { ci } as unknown as LoopState }
+    const ctx = { ...stepContext(context(world.repo, "run_a", undefined), ++tick, kind), loaded: { ci } as unknown as LoopState }
     const state = initialState()
     for (const step of [readOpenPrs, findCloudPrs, checkCi, notifyClouds]) {
       const { errors, ...rest } = await step(ctx, state)
@@ -480,5 +491,27 @@ test("받아 둔 기준 브랜치를 읽지 못하면 오류로 알리고 끝난
   commits = null
   const state = await run()
   assert.match(String(state.errors["cloud-notices@run_a"]), /받아 둔 origin\/main 를 읽지 못했다/)
+  assert.deepEqual([kinds(), lists(), record().state], [[], 1, "running"])
+})
+
+test("정리가 돌지 않는 빠른 틱은 PR 을 모르는 작업이 있을 때만 기준 브랜치를 받아 머지를 찾는다", async () => {
+  prs = [merged(3)]
+  remote = [mergeCommit(3)]
+  await run("fast")
+  assert.equal(fetches.length, 0, "작업이 없으면 받지 않는다")
+  seed({ launchedAt: Date.now() - 10 * MINUTE })
+  await run()
+  assert.deepEqual([fetches.length, record().state], [0, "running"], "모든 단계를 도는 틱은 정리가 이미 받았다")
+  await run("fast")
+  assert.deepEqual([fetches.length, kinds(), record().state], [1, ["CLOUD-PR-CI"], "ended"])
+  assert.ok(fetches[0].includes("+refs/heads/main:refs/remotes/origin/main"))
+})
+
+test("빠른 틱의 fetch 가 실패하면 알리고 끝난 것으로 보지 않는다", async () => {
+  seed({ launchedAt: Date.now() - 10 * MINUTE })
+  prs = [merged(3)]
+  remote = null
+  const state = await run("fast")
+  assert.match(String(state.errors["cloud-notices@run_a"]), /origin\/main 를 받지 못했다/)
   assert.deepEqual([kinds(), lists(), record().state], [[], 1, "running"])
 })
