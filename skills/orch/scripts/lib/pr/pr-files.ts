@@ -11,7 +11,7 @@ import { git } from "../git.ts"
 import { apiTarget } from "../github/gh.ts"
 import { failureText, github } from "../github/port.ts"
 import { NO_LIMIT_MS } from "../proc.ts"
-import type { RunOptions } from "../proc.ts"
+import type { RunOptions, RunResult } from "../proc.ts"
 import { pullRequestFiles } from "./reservations.ts"
 
 export const PR_FILES_CAP = 100
@@ -68,20 +68,38 @@ export type DiffRef = {
   cross?: boolean
 }
 
+// merge-readiness.ts 의 retryRefLock 과 같은 재시도다. 그 파일이 이 파일을 import 해서, 여기서 불러오면 순환이 된다.
+// 두 벌이 같은 문구에 같은 횟수로 다시 받는지는 pr-files.spec.ts 가 본다
+const REF_LOCK_CONFLICT = /cannot lock ref '[^']+': (?:is at [0-9a-f]+ but expected [0-9a-f]+|reference already exists|Unable to create '[^\n]+\.lock': File exists)/
+const REF_LOCK_WAITS_MS = [100, 200, 300]
+
+export function retryRefLock(fetch: () => RunResult): RunResult {
+  let done = fetch()
+  for (const ms of REF_LOCK_WAITS_MS) {
+    if (done.code === 0 || !REF_LOCK_CONFLICT.test(done.stderr)) break
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+    done = fetch()
+  }
+  return done
+}
+
 // PR head 를 받은 뒤 origin/<base>...<head> 의 전체 목록. 명령이 실패하거나, 한 줄이라도 깨지거나, 상한보다 짧으면 null.
+// 브랜치는 refs/heads/ 로 받는다. 이름만 적으면 git 이 같은 이름의 태그를 먼저 받는다. ref 잠금 충돌이면 다시 받는다(retryRefLock).
 // 짧은 diff 는 ref 가 달라 변경이 빠진 것이다. 그 목록으로 통과시키면 3000개 너머의 파일을 놓친다.
 export function readDiffNameStatus(ref: DiffRef, env?: RunOptions["env"]): NameStatusFile[] | null {
-  const run = (...args: string[]) => git(ref.repo, args, { timeoutMs: NO_LIMIT_MS, ...(args[0] === "fetch" && env ? { env } : {}) })
-  if (run("fetch", "-q", "origin", `+refs/heads/${ref.base}:refs/remotes/origin/${ref.base}`).code !== 0) return null
+  const run = (...args: string[]) => git(ref.repo, args, { timeoutMs: NO_LIMIT_MS })
+  const fetched = (what: string): boolean => retryRefLock(() => git(ref.repo, ["fetch", "-q", "origin", what], { timeoutMs: NO_LIMIT_MS, ...(env ? { env } : {}) })).code === 0
+  if (!fetched(`+refs/heads/${ref.base}:refs/remotes/origin/${ref.base}`)) return null
   const hasHead = (): boolean => run("cat-file", "-e", `${ref.head}^{commit}`).code === 0
   if (!hasHead()) {
     const pull = `refs/pull/${ref.number}/head`
+    const branch = `refs/heads/${ref.branch}`
     if (ref.cross === true) {
-      if (run("fetch", "-q", "origin", pull).code !== 0) return null
+      if (!fetched(pull)) return null
     } else if (ref.cross === false) {
-      if (run("fetch", "-q", "origin", ref.branch).code !== 0) return null
-    } else if (run("fetch", "-q", "origin", ref.branch).code !== 0 || !hasHead()) {
-      if (run("fetch", "-q", "origin", pull).code !== 0) return null
+      if (!fetched(branch)) return null
+    } else if (!fetched(branch) || !hasHead()) {
+      if (!fetched(pull)) return null
     }
   }
   if (!hasHead()) return null

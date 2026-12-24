@@ -6,6 +6,8 @@
 //   RESTART          Task 가 ready 인데 마지막 dispatch 가 failed 이고 그 터미널이 열려 있지 않다(재부팅)
 //   줄 아래 들여 쓴 줄의 명령을 부른다. RESTART 는 같은 워크트리에서 앞 세션을 이어 가는 `orch worker resume --dispatch <id>` 이고,
 //   resume 이 거절하는 구조화 worker 와 claude, codex 밖의 에이전트면 그 까닭과 먼저 할 일 한 줄(--json 은 note 칸) 뒤에 새 worker 를 띄우는 `orch worker launch --task <Task>` 다.
+//   그 Task 의 띄우기 이력이 없으면 --task 가 거절되므로 같은 워크트리에 새 Task 로 띄우는 `orch worker launch --worktree <워크트리>` 다.
+//   워크트리 폴더가 없으면 되살리는 `git worktree add -f` 를 앞줄에 낸다. 명령은 lib/worker/sessions.ts 가 정한다.
 //   LIMITED 는 다음 제공자로 다시 띄우는 `orch worker relaunch --dispatch <id>` 다. 사용자가 이미 계정을 바꿨으면 LIMITED 에도 resume 을 쓸 수 있다(claude, codex 만).
 //   --json 은 limited, restartable 목록으로 낸다
 // apply 는 모든 Run 과 현재 화면을 다시 읽고 worker-start --terminal --worktree 로 새 Task/dispatch 를 만든다.
@@ -22,39 +24,11 @@ import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { mainCheckout } from "../lib/git.ts"
-import { orca, orcaJson } from "../lib/orca.ts"
+import { orca } from "../lib/orca.ts"
 import { emit, short } from "../lib/output.ts"
-import { discoverAll, discoverSessions, handover, isStructured, matchingSpecs, type Stuck } from "../lib/worker/sessions.ts"
-import { objectOr } from "../core/json.ts"
-import { orchWord } from "../lib/commands.ts"
-import { readLaunch } from "../lib/launch/launched.ts"
-import { pathOf } from "../lib/paths.ts"
-import { shQuote } from "../lib/py.ts"
+import { discoverAll, discoverSessions, handover } from "../lib/worker/sessions.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import { ADOPT } from "../lib/help/worker.ts"
-
-// resume 이 거절하는 worker(resume-worker.ts 의 judge)면 실제로 되는 명령으로 바꾼다. worker 를 읽지 못하면 그대로 둔다. resume 이 이유와 다음 명령을 낸다
-function restartGuide(stuck: Stuck, repo: string): Stuck & { note?: string } {
-  const shown = orcaJson<unknown>(["orchestration", "worker-show", "--dispatch", stuck.dispatch])
-  if (!shown.ok) return stuck
-  const data = objectOr(shown.data)
-  const worker = objectOr(data.worker)
-  const options = objectOr(worker.startOptions)
-  const launch = objectOr(options.launch)
-  const recorded = readLaunch(repo, stuck.dispatch)
-  const handle = worker.agentTerminalHandle || objectOr(data.dispatch).assigneeHandle || objectOr(data.terminal).handle || ""
-  const agent = recorded?.agent || objectOr(launch.effective).agent || objectOr(launch.requested).agent || options.agent || stuck.agent
-  const why = isStructured(String(handle), options) ? "구조화 worker" : agent && agent !== "claude" && agent !== "codex" ? `에이전트 ${agent}` : null
-  if (!why) return stuck
-  const specs = matchingSpecs(pathOf("specs", repo), stuck.branch)
-  const spec = recorded?.spec ?? (specs.length === 1 ? specs[0] : "<지시서 경로>")
-  const command = [orchWord(), "worker", "launch", "--spec", shQuote(spec), "--repo", shQuote(repo), "--task", shQuote(stuck.task), ...(stuck.run ? ["--run", shQuote(stuck.run)] : [])]
-  return {
-    ...stuck,
-    note: `resume 은 이 worker 를 받지 않는다(${why}). ${orchWord()} worker --help 의 "끊긴 worker 다시 띄우기" 대로 지시서에 "재개" 절을 쓴 뒤 아래 명령을 부른다`,
-    commands: [command.join(" ")],
-  }
-}
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const options = {
@@ -88,8 +62,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   }
   try {
     if (!values.apply) {
-      const { sessions, limited, restartable: stopped } = await discoverAll(repo)
-      const restartable = stopped.map((stuck) => restartGuide(stuck, repo))
+      const { sessions, limited, restartable } = await discoverAll(repo)
       if (values.json) console.log(JSON.stringify({ repo, sessions, limited, restartable }))
       else {
         if (!sessions.length) emit("NO-SESSIONS 살아 있는 dispatch 에서 떨어진 터미널이 없다")
@@ -106,7 +79,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
           emit(
             [
               `${head} dispatch=${stuck.dispatch} task=${stuck.task} run=${stuck.run ?? "-"} branch=${stuck.branch}`,
-              ...("note" in stuck && stuck.note ? [`  ${stuck.note}`] : []),
+              ...(stuck.note ? [`  ${stuck.note}`] : []),
               ...stuck.commands.map((c) => `  ${c}`),
             ].join("\n"),
             [],

@@ -578,7 +578,7 @@ export function checkScripts(skillDir: string, hasCommand: (path: string) => boo
   return { lines, code: lines.some((line) => line.startsWith("MISSING")) ? 1 : 0 }
 }
 
-// 설정 검사표(core/config-schema.ts)를 불러온다. zod 를 쓰는 유일한 모듈이라 의존 설치가 실패한 머신에서는 못 불러온다.
+// 설정 검사표(core/config-schema.ts)를 불러온다. zod 를 쓰므로 의존 설치가 실패한 머신에서는 못 불러온다.
 // 그때도 나머지 doctor 검사는 돌아야 하므로 정적으로 import 하지 않고 이유를 돌려준다.
 // ORCH_CONFIG_SCHEMA 는 테스트 전용이다. 검사표 모듈 대신 그 경로의 파일을 불러와 불러오기 실패를 흉내 낸다.
 type Schema = typeof import("../core/config-schema.ts")

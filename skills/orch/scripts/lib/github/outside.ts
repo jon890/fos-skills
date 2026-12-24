@@ -1,5 +1,5 @@
-// 포트 밖에서 GitHub 를 직접 부르는 함수. 배포 조회와 base workflow 조회처럼 포트 메서드로 두지 않는 호출을 여기 모은다(설계의 "포트 밖 직접 호출").
-// 테스트는 withOutside 로 대신할 함수를 준다. 이름은 그 호출부를 옮기는 PR 이 더한다.
+// 포트 밖에서 GitHub 를 직접 부르는 함수. 배포 조회, base workflow 조회, Project 에 이슈 넣기처럼 포트 메서드로 두지 않는 호출을 여기 모은다(설계의 "포트 밖 직접 호출").
+// 테스트는 withOutside 로 대신할 함수를 준다.
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { gh, ghJson } from "./gh-call.ts"
@@ -10,7 +10,7 @@ import type { CiCheck } from "../../core/checks.ts"
 export type Outside = {
   // 배포 workflow 의 최근 실행(머지 뒤 마무리 queue/finish-pr.ts, 보드 동기화, 후속 일). 출력은 gh 의 JSON 글 그대로다. timeoutMs 는 준 때만 넘긴다
   deployRuns(q: { branch: string; workflow: string }, read: { cwd: string; timeoutMs?: number }): RunResult
-  // 상주 루프 체크 알림의 base workflow 실패 조회(loop/steps/ci.ts)
+  // 상주 루프의 base workflow 실패 조회(체크 알림 loop/steps/ci.ts, 클라우드 PR loop/steps/cloud-notices.ts)
   baseWorkflowFailed: typeof baseWorkflowFailed
   // 이슈를 GitHub Project 에 넣는다(lib/board/issues.ts). 출력은 gh 결과 그대로다
   projectItemAdd(project: { owner: string; number: string }, url: string, read: { cwd: string }): RunResult
@@ -36,7 +36,7 @@ export function outside(): Outside {
   return { ...real, ...stubs.getStore() }
 }
 
-// base 의 최신 완료된 push 실행이 최근에 실패했는지 본다. lib/gh-budget.ts 의 REST GET 공유 캐시를 쓴다.
+// base 의 최신 완료된 push 실행이 최근에 실패했는지 본다. lib/github/gh-budget.ts 의 REST GET 공유 캐시를 쓴다.
 // 모든 실패 체크가 같은 workflow 의 base 실패로 설명될 때만 worker 전달을 막는다. 6시간이 지난 실패나 시각이 없는 응답은 제외한다.
 export const BASE_FAILURE_MAX_AGE_MS = 6 * 60 * 60 * 1000
 

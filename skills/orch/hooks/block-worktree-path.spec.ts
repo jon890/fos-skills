@@ -553,6 +553,38 @@ describe("block-worktree-path", () => {
     assert.equal(JSON.parse(cdOnCommit.stdout).hookSpecificOutput.permissionDecision, "deny")
   })
 
+  test("인자에 든 명령 치환 안의 worktree 도 그 자리의 폴더에서 판정한다", async () => {
+    const repo = makeRepo(true)
+    const judged = async (command: string) => denied(await outcome({ cwd: repo, tool_input: { command } }, repo))
+    for (const command of [
+      "echo $(git worktree add ../x)",
+      'echo "만든 곳: $(git fetch; git worktree add ../x)"',
+      'printf %s "$(git worktree add "../x")"',
+      "echo `git worktree add ../x`",
+      'echo "`git worktree add ../x`"',
+      "echo $(true && echo $(git worktree add ../x))",
+      "D=../x; echo $(git worktree add $D)",
+      "for d in a b; do echo $(git worktree add ../$d); done",
+      'if [ -n "$(git worktree add ../x)" ]; then ls; fi',
+      "export P=$(git worktree add ../x)",
+      "cd /tmp $(git worktree add ../x)",
+    ])
+      assert.equal(await judged(command), true, command)
+    for (const command of [
+      `echo $(git worktree add ${slot(repo)})`,
+      `echo "$(git worktree add ${slot(repo)})"`,
+      "echo $(git worktree list)",
+      "echo '$(git worktree add ../x)'",
+      'echo "\\$(git worktree add ../x)"',
+      "echo $(echo git worktree add ../x)",
+      "cat <<'EOF'\n$(git worktree add ../x)\nEOF",
+      // 치환 안의 cd 와 대입은 바깥을 바꾸지 않는다
+      `echo "$(cd /)"; git worktree add worktrees/${basename(repo)}/probe`,
+      `D=${slot(repo)}; echo "$(D=../x; git worktree list)"; git worktree add $D`,
+    ])
+      assert.equal(await judged(command), false, command)
+  })
+
   test("Bash 규칙 목록에 이 파일이 있다", () => {
     assert.ok(BASH_RULES.some((rule) => rule.file === "block-worktree-path.ts"))
   })

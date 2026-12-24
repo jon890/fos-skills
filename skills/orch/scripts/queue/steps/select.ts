@@ -9,7 +9,8 @@ import { joinable, pendingJoins, refuseJoin, settleJoin } from "./join.ts"
 import { processPr } from "./merge.ts"
 import { restPaths } from "./rest.ts"
 import type { Attempt, DeferWhy, Mode, SelectionResult, StepContext, StepResult } from "./model.ts"
-import { Conflict, Deferred, HeadChanged, NotReady, Stop, WorkerFix } from "./model.ts"
+import { Conflict, Deferred, HeadChanged, NotReady, Stop, UnreadCommits, WorkerFix } from "./model.ts"
+import { recordUnread } from "./read-head.ts"
 import type { StepState } from "./model.ts"
 import { judgedAgain, noteRetryHold } from "./gate.ts"
 import { field, turn } from "./pr.ts"
@@ -46,6 +47,7 @@ export async function attempt(stepContext: StepContext, state: StepState, item: 
     await processPr(stepContext, state, item)
     return { kind: "merged", changes: {} }
   } catch (e) {
+    if (e instanceof UnreadCommits) recordUnread(state, n, e)
     // 설정 오류는 그 PR 의 보류가 아니라 사용법 오류다. 보류를 이어 가는 기본에서도 큐를 멈춘다
     if (e instanceof ConfigError) return { kind: "config", error: e, changes: {} }
     if (e instanceof Deferred) return { kind: "deferred", deferred: e, changes: {} }

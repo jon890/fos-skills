@@ -1,7 +1,7 @@
 // 루프와 명령이 Run 메일함에 보내는 알림의 할 일. 본문 끝에 `다음: <할 일>` 로 붙어 코디네이터가 문서를 찾지 않고 이어 간다.
 // 붙이는 자리는 lib/coordinator/notice-transport.ts(바로 보내는 알림)와 notice-digest.ts(모아 보내는 줄)다. 제목과 중복 억제 해시는 붙이기 전 글로 만든다.
 // 규칙은 `<알림 이름> <본문>` 에 맞춘다. 할 일이 없거나 본문이 이미 할 일을 말하는 알림은 빈 글로 둔다.
-// 새 알림을 만들면 여기에 한 줄을 더한다(tests/structure/docs-contract.spec.ts 가 빠진 이름을 찾는다).
+// 새 알림을 만들면 여기에 한 줄을 더한다(tests/structure/docs-contract.spec.ts 와 이 폴더의 notices.spec.ts 가 빠진 이름을 찾는다).
 import { followStageLine } from "../../core/feature-stages.ts"
 import { modelItemId } from "../../core/model-names.ts"
 import { REASONS } from "../../core/stuck-prs.schema.ts"
@@ -43,6 +43,10 @@ const NOTHING = [
   "BOARD-PR-ROW-KEPT",
   "BOARD-PR-ROW-UNASSIGNED",
   "BOT-PR-QUEUED",
+  "CLOUD-CI-WAIT",
+  "CLOUD-IDLE",
+  "CLOUD-PR-BASE",
+  "CLOUD-QUIET",
   "CLOUD-STARTED",
   "CLOUD-START-FAILED",
   "DIGEST",
@@ -93,7 +97,7 @@ export const NOTICE_NEXT: NextRule[] = [
   ],
   [/^RESUME-TWIN [\s\S]*전하지 못했다/, '남은 worker 에게 `orch worker send --dispatch <id> --no-reply --body "<지시서 경로와 할 일>"` 로 전한다'],
   [/^RESUME-TWIN /, "두 터미널의 화면을 보고 원래 Task 에 이은 쪽을 남긴다. 다른 쪽이 사용자가 연 터미널일 수 있으면 닫기 전에 사용자에게 묻는다"],
-  [/^OLD-RUN-WORKER /, "마지막 보고를 읽는다. 그 worker 의 턴이 끝났으면 `orch loop start --take-over` 로 옮긴다"],
+  [/^OLD-RUN-WORKER /, "마지막 보고를 읽는다. 그 worker 의 턴이 끝났으면 이 메인 세션에서 `orch loop start` 를 다시 불러 옮긴다"],
   // PR 과 CI
   [/^CI-FAILED [\s\S]*: 보냈다 /, ""],
   [/^(?:CI-FAILED|CONFLICT-ORPHAN) [\s\S]*클라우드 세션에 보내지 못했다/, TAKE_CLOUD],
@@ -104,10 +108,15 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^CONFLICT-STALLED /, "화면을 확인하고 다시 띄울지 사용자에게 묻는다"],
   [/^CONFLICT-ORPHAN /, `PR 을 만든 worker 를 찾아 충돌을 풀게 한다. ${FOLLOW_UP}`],
   [/^QUEUE-CONFLICT /, `PR 을 만든 worker 가 충돌을 풀게 한다. ${FOLLOW_UP}`],
+  [/^QUEUE-DROPPED #(\d+)[\s\S]* 에 갔는지 모른다\(/, (m) => `worker 가 이유를 받았는지 모른다. worker 화면을 확인하고 받지 않았을 때만 전한다. 해결되면 \`orch queue merge ${m[1]}\` 로 다시 넣는다`],
   [/^QUEUE-DROPPED #(\d+)[\s\S]* 에 보내지 못했다\(/, (m) => `worker 가 이유를 받지 못했다. 이유를 대신 전하고, 해결되면 \`orch queue merge ${m[1]}\` 로 다시 넣는다`],
   [/^QUEUE-DROPPED #(\d+)/, (m) => `이유를 해결하고 \`orch queue merge ${m[1]}\` 로 다시 넣는다`],
   [/^QUEUE-STUCK /, "프로세스가 정말 멈췄는지 확인한 뒤 위 `멈추기:` 명령을 부른다"],
   [/^AUTO-MERGE-END [\s\S]*(?:QUEUE-DONE|JOIN-MERGED)/, "그 보드 항목의 다음 단계를 본다"],
+  [
+    /^AUTO-MERGE-END [\s\S]*JOIN-(?:HELD|DECLINED) (\d+) [\s\S]*(?:새 커밋을 읽고|읽지 않은 커밋이 있다)/,
+    (m) => `새 커밋을 읽고 \`orch queue merge ${m[1]}\` 로 다시 건다. 그 HEAD 의 리뷰가 생기면 루프가 다시 건다`,
+  ],
   [/^AUTO-MERGE-END [\s\S]*(?:QUEUE-DUP|QUEUE-CLAIM-FAIL|JOIN-DECLINED|JOIN-HELD)/, "다른 큐가 맡았거나 루프가 다시 판정한다. 직접 다시 걸지 않는다. 되풀이되면 로그에서 이유를 찾는다"],
   [/^AUTO-MERGE-END /, "로그에서 이유를 찾아 해결하고 `orch queue merge <PR>` 로 다시 건다"],
   [/^AUTO-MERGE-NO-REVIEW /, "기다린다. 리뷰가 생기면 루프가 다시 한다. 계속 없으면 `orch config get queue.auto_review` 를 확인한다"],
@@ -123,6 +132,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^STUCK-PRS ([\s\S]*)/, (m) => stuckNext(m[1])],
   [/^MIGRATION-CLASH /, "그 PR 의 worker 에게 `orch queue reserve --again` 으로 번호를 다시 받게 한다"],
   [/^REVIEW-QUOTA /, "기다린다. 풀리면 루프가 다시 요청한다. 급하면 직접 리뷰한다"],
+  [/^BOT-PR-HELD #(\d+) 큐가 읽지 않은 커밋으로 보류했다/, (m) => `새 커밋을 읽고 \`orch queue merge ${m[1]}\` 로 다시 건다. 그 HEAD 의 리뷰가 생기면 루프가 다시 건다`],
   [/^BOT-PR-HELD /, "이유와 로그를 보고 해결한다"],
   [/^FRAGMENT-PR /, "바뀐 내용을 읽고 다른 PR 과 같은 조건으로 머지한다. 받지 않으려면 PR 을 닫는다. 원본이 다시 바뀌기 전에는 열리지 않는다"],
   [/^EXTERNAL-PR-(?:PUSHED|REPLY) /, "PR 을 읽고 리뷰나 답을 할지 정한다. 머지와 정리는 하지 않는다"],

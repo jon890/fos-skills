@@ -8,6 +8,7 @@
 //              `review/pr-<N>` 과 그 뒤에 `-<꼬리>` 가 붙은 것(`review/pr-1123-3` 처럼 같은 PR 을 다시 리뷰한 것)
 //     지시서   `spec-review-pr-<N>.md` 와 `spec-review-pr-<N>-<꼬리>.md`, 그리고 본문에 `리뷰 PR: #<N>` 줄이 있는 지시서
 //     줄 머리의 `리뷰 PR: #N` 은 목록 기호와 굵은 글씨를 브랜치 줄(lib/spec/spec.ts 의 BRANCH_LINE)처럼 받는다. `#` 는 없어도 된다
+//     코드 블록 안의 `리뷰 PR:` 과 `검증 대상:` 줄은 예시라 읽지 않는다
 //
 // 리뷰가 끝났는지(reviewKeepReason): PR 이 MERGED 나 CLOSED 이고, 모든 Run 의 살아 있는 dispatch 지시서(lib/spec/spec.ts 의 allLiveSpecPaths)
 //     가운데 같은 번호의 리뷰 지시서가 없어야 끝난 것이다. PR 을 읽지 못하거나 지시서 목록을 읽지 못하면 끝나지 않은 것으로 본다.
@@ -35,6 +36,7 @@ import { git } from "../git.ts"
 import { launchesAt, readLaunch } from "../launch/launched.ts"
 import { launchHistory } from "../launch/launch-history.ts"
 import { allLiveSpecPaths, boardIdOf, workerRoleOf, LINE_BREAK } from "../spec/spec.ts"
+import { outsideFences } from "../spec/common-rules.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { boardWorkerRows, hasWorkRows } from "../../core/board-workers.ts"
 import { prNumbers } from "../../core/board.ts"
@@ -63,12 +65,12 @@ export function reviewPrOfSpecName(name: string): number | null {
   return m ? number(m[1]) : null
 }
 
-// 지시서 본문의 첫 `리뷰 PR:` 줄의 번호. 없으면 null
+// 지시서 본문의 코드 블록 밖 첫 `리뷰 PR:` 줄의 번호. 없으면 null
 export function reviewPrOfSpec(text: string): number | null {
   const spec = readSpecFrontmatter(text)
   if (spec.format === "invalid") return null
   if (spec.format === "frontmatter") return ["review", "verify"].includes(spec.meta.kind) ? (spec.meta.pr ?? null) : null
-  for (const line of text.split(LINE_BREAK)) {
+  for (const line of outsideFences(text.split(LINE_BREAK))) {
     const m = REVIEW_LINE.exec(line)
     if (m) return number(m[1])
   }
@@ -95,7 +97,8 @@ export function verifyTargetOfSpec(text: string): { branch: string; head: string
     if (!value || value[1].startsWith("-")) throw new Error("프론트매터의 target 에 검증할 브랜치와 필요한 커밋 SHA 를 적는다")
     return { branch: value[1], head: value[2] ?? null }
   }
-  for (const line of text.split(/^##\s/m)[0].split(LINE_BREAK)) {
+  for (const line of outsideFences(text.split(LINE_BREAK))) {
+    if (/^##\s/.test(line)) break
     const m = VERIFY_TARGET.exec(line)
     if (!m) continue
     const value = TARGET_VALUE.exec(m[1])

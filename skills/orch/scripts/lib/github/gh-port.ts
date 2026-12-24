@@ -1,7 +1,7 @@
 // GitHub 포트의 gh 구현. 메서드마다 옮기기 전 호출부와 같은 인자와 옵션으로 gh() 를 한 번 부르고 응답을 사실로 읽는다.
-// 인자와 옵션은 ghArgv 의 순수 함수가 만든다. 옛 값은 고정 입력 기록(tests/golden/gate)의 ghCalls 가 원본이다.
+// 인자와 옵션은 ghArgv 의 순수 함수가 만든다. 옛 값은 고정 입력 기록(tests/golden)의 ghCalls 가 원본이다.
 // 캐시, 틱 건너뛰기, 연결 실패와 한도는 gh() 가 처리한다. 여기서는 결과를 실패 종류로 나누고 출력을 해석한다.
-// 이 파일은 port.ts 에서 타입만 가져온다. port.ts 가 기본 포트로 이 파일을 import 해서다.
+// 타입은 types.ts 에서 가져온다. port.ts 가 기본 포트로 이 파일을 import 하므로 여기서 port.ts 를 import 하지 않는다.
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { execFile } from "node:child_process"
@@ -51,7 +51,7 @@ function ghCall(args: string[], opts: GhOptions): GhResult {
   return (calls.getStore() ?? gh)(args, opts)
 }
 
-// 대시보드의 비동기 읽기. gh() 의 캐시와 틱을 거치지 않고 실행 파일을 바로 부른다(옛 lib/dashboard-pr-titles.ts 와 같다).
+// 대시보드의 비동기 읽기. gh() 의 캐시와 틱을 거치지 않고 실행 파일을 바로 부른다(lib/usage/dashboard-pr-titles.ts 가 쓴다).
 // 실패해도 stdout 만 본다. 테스트는 withGhExecAsync 로 이 자리를 바꾼다
 export type ExecAsyncOptions = { cwd: string; env: NodeJS.ProcessEnv; timeout: number; killSignal: NodeJS.Signals }
 export type GhExecAsync = (file: string, args: string[], opts: ExecAsyncOptions) => Promise<string>

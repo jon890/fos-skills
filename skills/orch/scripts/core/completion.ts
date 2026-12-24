@@ -62,7 +62,8 @@ export type ClassifyOptions = { isReview?: (dispatch: string) => boolean; isNoPr
 // 허락 줄 밖에서는 독립된 `커밋·PR 없음` 줄만 'no-pr' 근거다. 완료 기준의 표현과 배경, 코드 블록, 인용은 근거로 쓰지 않는다.
 export type PrDecision = "pr" | "no-pr" | "unknown"
 
-const PERMISSION_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?허락\s*:/
+// 굵은 글씨의 끝이 콜론 앞이든 뒤든 같은 줄로 본다(`**허락:**`, `**허락**:`). lib/spec/spec.ts 의 PERMISSION 과 같은 범위다
+const PERMISSION_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?허락(?:\*\*)?\s*:/
 const NO_PR_LINE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?(?:\*\*)?커밋\s*[·ㆍ・]\s*PR\s*없음[.]?(?:\*\*)?\s*$/i
 // 「PR 을 열지 않는다」, 「PR 은 열지 않는다」, 「PR 없음」. 앞의 `커밋·` 은 받는다
 const NO_PR_PHRASE = /(?<![A-Za-z])PR\s*(?:(?:은|을|는|를)?\s*열지\s*않|없음|없이)/gi

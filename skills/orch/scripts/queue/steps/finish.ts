@@ -168,7 +168,8 @@ export function notifyConflict(stepContext: StepContext, state: StepState, n: st
 }
 
 // 보류한 PR 의 살아 있는 worker 에게 이유를 보낸다(머리 주석의 「보류」). Run 을 모르거나 worker 가 없으면 로그만 남긴다.
-// worker 가 있는데 보내지 못했으면 보류 이유에 붙일 글을 낸다. 상주 루프가 그 이유를 QUEUE-DROPPED 로 코디네이터에게 보내므로 대신 전할 수 있다
+// worker 가 있는데 보내지 못했으면 보류 이유에 붙일 글을 낸다. 상주 루프가 그 이유를 QUEUE-DROPPED 로 코디네이터에게 보내므로 대신 전할 수 있다.
+// 시간 초과로 갔는지 모르면 화면을 먼저 확인하라고 붙인다. 바로 대신 전하면 같은 지시가 두 번 갈 수 있다
 export async function tellHeld(stepContext: StepContext, state: StepState, n: string, why: string): Promise<string> {
   const run = runArg(state.o.sweepArgs)
   const branch = state.pr?.branch ?? ""
@@ -178,6 +179,10 @@ export async function tellHeld(stepContext: StepContext, state: StepState, n: st
   }
   const body = `PR #${n} 을 머지 큐에서 뺐다: ${why}. 고쳐 push 한 뒤 머지 전 검사가 통과하면 ${readyCommand(n)} 로 알린다.`
   const told = await tellBranchWorker(state.repoDir, branch, run, body)
+  if ("unknown" in told) {
+    log(`${n} 보류 이유가 ${told.skipped}`)
+    return `. ${told.skipped}. worker 화면을 확인한 뒤 필요할 때만 전한다`
+  }
   log(`${n} ${"sent" in told ? `${told.sent} 에 보류 이유를 보냈다` : `worker 에게 알리지 않았다: ${told.skipped}`}`)
   return "undelivered" in told ? `. ${told.skipped}. 이 이유를 worker 에게 대신 전한다` : ""
 }

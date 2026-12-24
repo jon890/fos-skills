@@ -34,6 +34,7 @@
 // 선택으로 먹힐 수 있다. 활성 dispatch 와 끝난 dispatch 의 --spec 에 적용한다. 구조화 worker 와 화면을 읽지 못한 worker 에는 그대로 보낸다.
 // 부르는 쪽은 6 을 보내지 못한 것으로 본다. 상주 루프의 CI 실패, 머지, 충돌 알림은 다음 틱에, 머지 마무리는 정한 시간 안에 다시 보낸다.
 // 머지 큐의 보류 이유는 다시 보내지 않고 QUEUE-DROPPED 로 코디네이터에게 대신 전하라고 알린다(queue/steps/finish.ts 의 tellHeld).
+// 시간 초과(timedOut)는 예외다. 이미 갔을 수 있어 worker 화면을 확인한 뒤 필요할 때만 전하라고 알린다.
 // ORCA, LAUNCH_WORKER 환경 변수로 실행 파일을 바꾼다. --full 조회는 lib/orca.ts 가 붙인다.
 // 다른 orch 스크립트는 프로세스를 띄우지 않고 sendToWorker 를 부른다(아래 「함수로 부르기」). CLI 입구(orch worker send)는 그대로다.
 // 짧은 출력은 REPLIED, SENT, DELIVERED, FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>,

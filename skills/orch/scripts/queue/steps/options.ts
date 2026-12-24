@@ -9,6 +9,7 @@ import { isDigits, splitNames } from "./runtime.ts"
 
 export const DECLINED_BOT_OPTION = "--declined-bot"
 const ALLOW_LOCAL_VALUE = /^([1-9][0-9]*):([0-9a-f]{12}):(.*)$/s
+const READ_HEAD_VALUE = /^([1-9][0-9]*):([0-9a-f]{40})$/
 const DECLINED_BOT_VALUE = /^([1-9][0-9]*):([A-Za-z0-9_+=/-]+):(run_[A-Za-z0-9]+):(msg_[A-Za-z0-9]+)$/
 
 export function parseArgs(argv: string[], command: "merge" | "gate" = "merge"): Options {
@@ -42,6 +43,7 @@ export function parseArgs(argv: string[], command: "merge" | "gate" = "merge"): 
     ciExpectedSec: "",
     copyDir: "",
     lastOfTask: [],
+    readHeads: [],
     chains: [],
     items: [],
   }
@@ -104,7 +106,11 @@ export function parseArgs(argv: string[], command: "merge" | "gate" = "merge"): 
       else if (arg === "--copy-dir") o.copyDir = value
       else if (arg === "--sweep-arg") o.sweepArgs.push(value)
       else if (arg === "--last-of-task") o.lastOfTask.push(value)
-      else if (arg === "--chain") o.chains.push(value.split(","))
+      else if (arg === "--read-head") {
+        const matched = READ_HEAD_VALUE.exec(value)
+        if (!matched) throw new Usage("--read-head 는 PR번호:40자리 커밋 SHA 형식이다")
+        o.readHeads.push({ pr: matched[1], head: matched[2] })
+      } else if (arg === "--chain") o.chains.push(value.split(","))
       else if (arg === "--poll-min-sec") o.pollMinSec = value
       else if (arg === "--poll-max-sec") o.pollMaxSec = value
       else if (arg === "--ci-expected-sec") o.ciExpectedSec = value

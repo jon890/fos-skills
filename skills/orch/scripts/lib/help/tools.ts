@@ -374,7 +374,7 @@ export const STATUS_NEXT: NextRule[] = [
   [/^MAIN-UNKNOWN /, "Orca 가 켜져 있는지 확인하고 다시 부른다"],
   [/^MAIN-NONE stale=-$/, "이 세션이 메인을 맡을 것이면 `orch loop start` 를 부른다"],
   [/^MAIN-NONE /, "이 세션이 메인을 맡을 것이면 MAIN-REBIND 줄의 명령을 부른다"],
-  [/^OLD-RUN-WORKER run=(\S+) /, (m) => `보고 전문은 \`orca orchestration inbox --terminal run:${m[1]} --full\`. worker 가 쉬면 \`orch loop start --take-over\` 로 옮긴다`],
+  [/^OLD-RUN-WORKER run=(\S+) /, (m) => `보고 전문은 \`orca orchestration inbox --terminal run:${m[1]} --full\`. worker 가 쉬면 메인 세션에서 \`orch loop start\` 를 다시 불러 옮긴다`],
   [/^REQUESTS open=[1-9]/, "`orch request list --open` 으로 본다"],
   [/^SKIP-(?:WORKERS|STAGES) /, "Orca 가 켜져 있는지 확인하고 다시 부른다"],
   [/^SKIP-(?:BOARD|FOLLOWUPS) /, "이유가 가리키는 파일을 고친다"],

@@ -593,17 +593,23 @@ describe("merge_queue 기본 흐름", () => {
     assert.equal(count(c.log(), "pulls.merge 1 "), 1)
   })
 
-  test("HEAD 변경은 새 HEAD 의 CI 를 기다려 다시 판정한다", async (t) => {
+  test("검사 중 새 커밋이 더해지면 정리 전에도 다시 판정하지 않는다", async (t) => {
     const c = setup(t)
     const change = c.command("새 HEAD 에서 체크 시작", () => {
       if ((c.state()["1"] as Json).headRefOid === "abc") {
         changePr(c, { headRefOid: "new", appear: { left: 12, checks: [check("ci")] }, statusCheckRollup: [] })
       }
     })
-    const r = await c.runQueue({ "1": pr({ statusCheckRollup: [check("ci")] }), _remote_head: "new" }, ["--required-check", "ci", `1:${change}`])
-    assert.equal(r.code, 0, both(r))
-    has(r.stdout, "1 MERGED")
-    has(c.log(), '"matchHead":"new"')
+    const r = await c.runQueue({ "1": pr({ statusCheckRollup: [check("ci")] }), _remote_head: "new", _log_rows: ["new1234 고침", "new1233 다음: 실패한 체크"] }, [
+      "--required-check",
+      "ci",
+      `1:${change}`,
+    ])
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, "STOP 1 검사 중 HEAD 가 바뀌었다 checked=abc now=new. 더해진 커밋 2개: new1234 고침, new1233 다음:실패한 체크. 새 커밋을 읽고 `orch queue merge 1` 로 다시 건다\n")
+    has(r.stdout, "QUEUE-HELD 1")
+    lacks(r.stdout, "보류 사유를 다시 판정한다")
+    lacks(c.log(), "pulls.merge")
   })
 
   test("해소되지 않은 스레드는 한 번만 재판정하고 계속 도는 새 CI 는 한도에서 보류한다", async (t) => {
@@ -668,6 +674,32 @@ describe("merge_queue 기본 흐름", () => {
     const r = await c.runQueue({ "1": pr({ statusCheckRollup: FAILED }) }, ["1"])
     assert.equal(r.code, 1, both(r))
     has(r.stdout, "STOP 1 실패한 체크 1 개")
+  })
+
+  test("큐를 걸 때 git 으로 HEAD 를 읽지 못하면 다시 읽고, 그래도 실패하면 PR 조회로 적는다. 둘 다 실패하면 이유를 내고 보류한다", async (t) => {
+    const c = setup(t)
+    c.env.MERGE_QUEUE_GH_RETRY_SECONDS = "0"
+    // 한 번만 실패하면 다시 읽어 적는다
+    let r = await c.runQueue({ "1": pr(), _pull_refs_fail: 1 }, ["1"])
+    assert.equal(r.code, 0, both(r))
+    r = await c.runQueue({ "1": pr(), _pull_refs_fail: 2 }, ["1"])
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, "1 MERGED")
+    // PR 조회도 재시도 횟수만큼 실패한다
+    r = await c.runQueue({ "1": pr(), _pull_refs_fail: 2, _view_fails: 3 }, ["1"])
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, "STOP 1 큐를 걸 때 HEAD 를 읽지 못했다(git ls-remote 종료 코드 128, PR 조회 실패). 그 뒤 올라온 커밋을 가려낼 수 없어 머지하지 않는다")
+    lacks(r.stdout, "1 MERGED")
+    // 상주 루프가 앞 커밋의 리뷰로 다시 걸지 않게 적는다
+    const hold = JSON.parse(readFileSync(join(c.tmp, ".orch", "state", "unread-holds.json"), "utf8")) as Record<string, Json>
+    assert.deepEqual([hold["1"].checked, hold["1"].head], ["", "abc"])
+  })
+
+  test("--read-head 는 PR번호:40자리 SHA 만 받는다", async (t) => {
+    const c = setup(t)
+    const r = await c.runQueue({ "1": pr() }, ["--read-head", "1:abc", "1"])
+    assert.equal(r.code, 2, both(r))
+    has(r.stderr, "--read-head 는 PR번호:40자리 커밋 SHA 형식이다")
   })
 
   test("PR 조회가 실패하면 MERGE_QUEUE_GH_RETRIES 번까지 다시 부른다", async (t) => {

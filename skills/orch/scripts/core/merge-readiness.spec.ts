@@ -353,8 +353,12 @@ test("조건 표의 대기 문구는 고정 목록과 같고 work-board 의 WAIT
   // 체크 조회 실패의 wait 는 루프가 값에 붙여 넘긴다(설계 「조건 표」)
   for (const wait of ["CI 없음", "CI 규칙을 읽지 못했다"]) assert.notEqual(waitText(wait), wait)
   // 정규식이 없어 창에 그대로 보이는 문구
-  const shown = waits([[snap({ threads: { ok: true, value: "0", head: OTHER } })], [snap({ verification: { ok: true, value: null } })]])
-  assert.deepEqual(shown, ["HEAD 가 바뀌었다", "독립 검증이 필요한지 아직 고르지 않았다"])
+  const shown = waits([
+    [snap({ threads: { ok: true, value: "0", head: OTHER } })],
+    [snap({ verification: { ok: true, value: null } })],
+    [snap({ reviewRollup: { ok: true, value: [] }, inheritedReviewQuota: { ok: true, value: [] } }), { ...loop, auto: { attempted: false, unread: [HEAD] } }, { ...loopPolicy, review }],
+  ])
+  assert.deepEqual(shown, ["HEAD 가 바뀌었다", "독립 검증이 필요한지 아직 고르지 않았다", `큐가 읽지 않은 커밋으로 보류했다. HEAD ${HEAD.slice(0, 8)} 의 리뷰나 사람이 다시 걸기를 기다린다`])
   for (const wait of shown) assert.equal(waitText(wait), wait)
 })
 

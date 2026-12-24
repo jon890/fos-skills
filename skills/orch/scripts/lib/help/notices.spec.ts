@@ -1,10 +1,14 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { modelItemId } from "../../core/model-names.ts"
 import { RETURN_REASONS } from "../distribution/handoff-records.ts"
 import { LOOP_NEXT } from "./loop.ts"
 import { nextAction, splitNext } from "./next.ts"
 import { hasNotice, noticeBody, noticeNext } from "./notices.ts"
+import { STATUS_NEXT } from "./tools.ts"
 
 test("한 줄 알림은 원래 글 뒤에 할 일을 붙이고 떼면 원래 글이 나온다", () => {
   const body = noticeBody("WORKER-STALLED", "ctx_1 45분 움직임 없음")
@@ -146,6 +150,9 @@ test("한도 화면이나 선택 창 때문에 보내지 못한 알림은 루프
   assert.doesNotMatch(ci, /orch worker send/)
   assert.match(noticeNext("QUEUE-DROPPED", "#7 충돌. ctx_w 에 보내지 못했다(send-to-worker 종료 코드 6). 이 이유를 worker 에게 대신 전한다") ?? "", /이유를 대신 전하고/)
   assert.doesNotMatch(noticeNext("QUEUE-DROPPED", "#7 충돌") ?? "", /대신 전하고/)
+  const unknown = noticeNext("QUEUE-DROPPED", "#7 충돌. ctx_w 에 갔는지 모른다(시간 초과). worker 화면을 확인한 뒤 필요할 때만 전한다") ?? ""
+  assert.match(unknown, /화면을 확인하고 받지 않았을 때만 전한다.*orch queue merge 7/)
+  assert.doesNotMatch(unknown, /대신 전하고/)
 })
 
 test("새 모델 알림은 이름에 점이 있어도 보드에 만든 항목 id 를 가리킨다", () => {
@@ -160,6 +167,16 @@ test("다른 큐가 맡았거나 루프가 다시 판정하는 자동 머지는 
     assert.match(next, /직접 다시 걸지 않는다/, end)
     assert.doesNotMatch(next, /orch queue merge/, end)
   }
+  // 넘긴 PR 이 새 커밋 때문에 보류됐으면 루프는 그 HEAD 의 리뷰 없이 다시 걸지 않는다
+  for (const end of [
+    "JOIN-HELD 7 7 검사 중 HEAD 가 바뀌었다 checked=aaaaaaaa now=bbbbbbbb. 더해진 커밋 1개: bbbbbbb fix. 새 커밋을 읽고 `orch queue merge 7` 로 다시 건다",
+    "JOIN-DECLINED 7 HEAD(bbbbbbbb) 가 넘길 때 판정한 HEAD(aaaaaaaa) 와 다르다. 읽지 않은 커밋이 있다",
+  ]) {
+    const next = noticeNext("AUTO-MERGE-END", `#7 ${end} log=/tmp/queue.log`) ?? ""
+    assert.match(next, /새 커밋을 읽고 `orch queue merge 7` 로 다시 건다/, end)
+    assert.doesNotMatch(next, /직접 다시 걸지 않는다/, end)
+  }
+  assert.match(noticeNext("BOT-PR-HELD", "#7 큐가 읽지 않은 커밋으로 보류했다. 이유") ?? "", /새 커밋을 읽고 `orch queue merge 7`/)
   assert.match(noticeNext("AUTO-MERGE-END", "#7 QUEUE-HELD 7 log=/tmp/queue.log") ?? "", /orch queue merge/)
 })
 
@@ -181,6 +198,39 @@ test("루프 합류가 막히면 터미널이 다른 때와 도는 루프가 다
 test("모르는 알림 이름은 규칙이 없다고 답한다", () => {
   assert.equal(hasNotice("CI-FAILED"), true)
   assert.equal(hasNotice("NO-SUCH-NOTICE"), false)
+})
+
+// 알림을 보내는 함수는 파일마다 send, notify 처럼 감싸 부르고 인자를 여러 줄로 적기도 한다. 이름 앞에는 변수나 짧은 글자가 셋까지 온다.
+// tests/structure/docs-contract.spec.ts 는 sendNotice 같은 공용 함수만 찾아 감싼 호출의 이름을 놓친다
+test("감싼 함수로 보내는 알림도 이름마다 할 일 규칙이 있다", () => {
+  const scripts = fileURLToPath(new URL("../..", import.meta.url))
+  const kinds = new Set<string>()
+  for (const file of readdirSync(scripts, { recursive: true, encoding: "utf8" })) {
+    if (!file.endsWith(".ts") || file.endsWith(".spec.ts")) continue
+    const text = readFileSync(join(scripts, file), "utf8")
+    for (const found of text.matchAll(/\b(?:send|deliver|notify)\w*\((?:\s*(?:[\w.!]+|"[\w-]+"),){0,3}\s*"([A-Z]+(?:-[A-Z]+)+)"/g)) kinds.add(found[1])
+  }
+  for (const kind of ["CLOUD-PR-BASE", "CLOUD-IDLE", "EXTERNAL-PR-REPLY", "WORKER-LOST"]) assert.ok(kinds.has(kind), `${kind} 를 보내는 호출을 찾지 못했다. 찾는 규칙을 고친다`)
+  assert.deepEqual(
+    [...kinds].filter((kind) => !hasNotice(kind)),
+    [],
+  )
+})
+
+test("본문이 할 일을 말하는 클라우드 알림에는 할 일을 다시 붙이지 않는다", () => {
+  for (const kind of ["CLOUD-PR-BASE", "CLOUD-CI-WAIT", "CLOUD-QUIET", "CLOUD-IDLE"]) {
+    assert.equal(hasNotice(kind), true, kind)
+    const text = "a 작업\n본문\n다음: 세션 화면을 본다"
+    assert.equal(noticeBody(kind, text), text)
+  }
+})
+
+test("앞 Run 에 남은 worker 는 넘겨받기 옵션 없이 다시 옮기라고 안내한다", () => {
+  const texts = [noticeNext("OLD-RUN-WORKER", "옛 Run 에 남은 worker"), nextAction("WORKER-NOT-MOVED term_1 ctx_1 작업 중", LOOP_NEXT), nextAction("OLD-RUN-WORKER run=r1 dispatch=d1", STATUS_NEXT)]
+  for (const next of texts) {
+    assert.match(next ?? "", /`orch loop start`/)
+    assert.doesNotMatch(next ?? "", /--take-over/)
+  }
 })
 
 test("클라우드 PR 의 제목에 Draft 가 들어도 상태 줄이 Draft 일 때만 정할 것 절을 안내한다", () => {

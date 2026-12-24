@@ -26,6 +26,7 @@ import { Conflict, Deferred, HOOK_UPDATE_LIMIT, NotReady, REJUDGE_LIMIT } from "
 import type { StepState } from "./model.ts"
 import { blockUntilMoved, docsOnly, fetchPrRefs, needsUpdate, overlapFiles, prFiles } from "./overlap.ts"
 import { field, turn } from "./pr.ts"
+import { checkQueueMerge } from "./read-head.ts"
 import { chomp, git, isDigits, log, nap, out, refuseWhenStopping, stop } from "./runtime.ts"
 
 // base 가 HEAD 보다 앞선 커밋 수(compare 의 behind_by). 조회하지 못하면 빈 글이라 호출부가 비교 실패로 멈춘다
@@ -165,7 +166,8 @@ export async function mergeBaseOnce(stepContext: StepContext, state: StepState, 
     const asked = requestBaseMerge(state.repoDir, p.branch)
     stop(asked === "unknown" ? `${n} 공개 지식 브랜치의 게시 기록이 없어 기준 브랜치를 합치지 않는다` : `${n} 공개 지식 PR 은 게시 모듈이 기준 브랜치를 합친 뒤 다시 머지한다`)
   }
-  if (!(await contractMerged(stepContext, state))) {
+  const pushed = await contractMerged(stepContext, state)
+  if (!pushed) {
     await refuseLocalWork(stepContext, state)
     const updated = updateBranch(`${p.owner}/${p.repo}`, { number: Number(n), isDraft: false }, "merge-turn", {
       host: p.apiHost,
@@ -185,6 +187,7 @@ export async function mergeBaseOnce(stepContext: StepContext, state: StepState, 
     if (next && next !== p.ph) break
   }
   if (!next || next === p.ph) stop(`${n} update-branch 뒤 HEAD 가 바뀌지 않았다`)
+  checkQueueMerge(state, pushed && p.pushedHead ? p.pushedHead : p.ph, next)
   p.ph = next
   // 한도를 기다린 뒤 처음부터 다시 판정해도 이 HEAD 의 CI 가 붙기를 기다린다
   p.followedHead = next
