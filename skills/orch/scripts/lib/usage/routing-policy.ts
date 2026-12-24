@@ -2,25 +2,7 @@
 // 계약은 docs/features/routing/model-measurement/design.md 의 「배정 비율」과 「기본 후보」다.
 // 순위 식은 core/routing-score.ts 가 소유한다. 이 파일은 순위 결과를 다시 해석하지 않는다.
 //
-// 스냅샷: 머신 폴더의 routing-policy.json. git 에 두지 않는다.
-//     recalculated_at   성공한 재계산 시각(ms). 목록이나 단가, 모델 표, 순위 스냅샷을 읽지 못하면 파일을 쓰지 않아 시각이 그대로다.
-//     account_id         목록을 읽은 Codex 계정 id. 시스템 기본은 null.
-//     catalog            허용 후보 {agent, model, effort}. effort 가 없으면 null.
-//     rows               모델 표 행마다 하나.
-//     id                 모델 표 행 id.
-//     calculated_at      그 행을 계산한 시각(ms). 순위를 읽지 못한 행은 이전 시각을 유지한다.
-//     held_reason        그 행의 순위를 읽지 못한 이유. 계산에 성공하면 null.
-//     size_weights       순위 입력의 크기 비중.
-//     period             순위 입력의 기간.
-//     candidates         agent, model, effort, ratio, rank, verdict, issues, weighted_cost, by_size, 전체 및 작업 구간의 실측.
-//     distribution       ready 또는 withheld. 비율을 만들지 않으면 withheld 이고 ratio 는 null.
-//     default_candidate  현재 기본 후보.
-//     previous_default   직전에 바꾼 기본 후보. 한 번도 바꾸지 않았으면 null.
-//     changed_at         기본 후보를 바꾼 시각(ms).
-//     change_reason      기본 후보를 바꾼 이유.
-//     history            {from, to, at, reason}. 바꿀 때만 뒤에 더한다.
-//     policy_version     행 id, calculated_at, 후보 키와 비율과 순위, 기본 후보를 SHA-256 한 hex. 유지한 행은 이전 해시다.
-// 쓰기는 routing-policy.json.lock 을 잡은 뒤 파일을 다시 읽고, 임시 파일에 쓴 다음 rename 한다.
+// 스냅샷: 머신 폴더의 routing-policy.json. 형식과 필드의 뜻은 routing-policy.schema.ts 가 정한다.
 // 재계산 시각부터 24시간이 지나기 전에는 단가, Codex 목록, 시작 기록, 순위 스냅샷을 읽지 않는다.
 // 그 시각이 지나면 Codex 목록 캐시와 계정 홈 캐시를 비운 뒤 목록을 다시 읽는다.
 // 시작 이력은 추천 스냅샷과 같이 저장소마다 ORCH_DIR 을 가른다. 홈이 아닌 저장소는 그 값을 지운 뒤 읽는다.
@@ -39,7 +21,7 @@ import { MODEL_TABLE, type ModelTable } from "../../core/model-table.ts"
 import { selectedCodexAccount } from "../accounts/worker-account.ts"
 import { launchHistory } from "../launch/launch-history.ts"
 import { readRoutingSnapshot, routingSnapshotPath } from "./routing-snapshot.ts"
-import type { PolicyCandidate, DefaultChange, StoredCandidate, StoredRow, Snapshot } from "./routing-snapshot.ts"
+import type { PolicyCandidate, DefaultChange, StoredCandidate, StoredRow, Snapshot } from "./routing-policy.schema.ts"
 import { assignRatios, compareCandidate, type RatioRow } from "./routing-allocation.ts"
 import { modelRowIds, rowWorkers } from "../spec/selection.ts"
 import { listRepos, recommendationSnapshot, withRepoEnv } from "./dashboard-data.ts"
@@ -48,7 +30,6 @@ import { WATCH_MS } from "../../loop/model-watch.ts"
 import { log, oneLine } from "../../loop/steps/shared.ts"
 
 export { readRoutingSnapshot as readRoutingPolicy } from "./routing-snapshot.ts"
-export type { PolicyCandidate, DefaultChange, StoredCandidate, StoredRow, Snapshot } from "./routing-snapshot.ts"
 export { assignRatios, type RankedShare, type RatioRow } from "./routing-allocation.ts"
 
 const SOLE_FIRST_REASON = "품질 기준을 통과한 단독 1위"

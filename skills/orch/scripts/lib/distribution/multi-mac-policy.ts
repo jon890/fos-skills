@@ -8,7 +8,7 @@
 //              상대 하나만 적던 옛 꼴(`peer`)은 한 개짜리 목록으로 읽는다. 머신 정책의 repos 는 같은 저장소의 규칙을 상대마다 한 줄씩 둔다
 //   두 파일 모두 옛 이름 multi-mac.json 을 이전 기간 동안 함께 읽는다. 새 이름이 있으면 새 이름만 읽고, 없을 때만 옛 이름을 읽는다(pickConfigFile).
 //   옛 이름을 읽었거나 두 이름이 함께 있으면 설치 점검(multi-mac/multi-mac-check.ts)이 FAIL 로 옮기거나 지우라고 알린다.
-//   스키마는 docs/data-schema.md 「사용자 설정 파일」 과 「orch 루트에 더하는 파일」 이 소유한다.
+//   형식과 키의 뜻은 machine-policy.schema.ts 와 repo-peers.schema.ts 가 정한다.
 //
 // 교차 맥 호출: orca 인자에 local 이 아닌 --on, --environment, --host environment:<값>, --pairing-code 가 있거나
 // 환경 변수 ORCA_ENVIRONMENT 가 local 이 아닌 값이다. 그 밖의 orca 호출은 판정하지 않고 통과한다.
@@ -37,23 +37,17 @@ import { userInfo } from "node:os"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { mask as maskText, pieces, stripHeredocs } from "../../../hooks/shell-text.ts"
+import { isObject } from "../../core/json.ts"
 import { orchDir } from "../paths.ts"
 import { matchedEntry, parseVisibility, readPrivateWords, repoVisibility, type Visibility } from "../private-words.ts"
+import { machinePolicyProblems, type MachinePolicy } from "./machine-policy.schema.ts"
+import { normalizeRepoConfig, repoConfigProblems, type RepoConfig, type RepoPeer, type StoredRepoConfig } from "./repo-peers.schema.ts"
 
 export const VERIFIED_AGENTS: readonly string[] = ["claude"]
 export const SEND_OPTIONS: ReadonlySet<string> = new Set(["--on", "--to", "--from", "--subject", "--body", "--type", "--priority", "--json", "--full"])
 const FLAG_ONLY: ReadonlySet<string> = new Set(["--json", "--full"])
 const REMOTE_OPTIONS: ReadonlySet<string> = new Set(["--on", "--environment", "--pairing-code"])
 
-// devices 는 Orca 가 그 상대에서 온 메시지의 보낸 쪽 뒤에 붙이는 장치 이름이다. `match: "environment"` 규칙의 상대에만 필요하다
-export type Peer = { id: string; names: string[]; addresses: string[]; devices?: string[] }
-// coordinators(터미널 주소로 대조)나 match: "environment"(환경과 장치로 대조) 가운데 하나를 둔다
-export type RepoRule = { repo: string; peer: string; coordinators?: string[]; match?: "environment" }
-// self 는 이 맥. id 는 상대 맥이 peers[].id 로 적는 안정 환경 id, name 은 사람이 읽는 이름이다. 맡음과 인계(lib/distribution/claims.ts)만 쓰고 경계 판정은 쓰지 않는다
-export type SelfMac = { id: string; name: string }
-export type MachinePolicy = { version: 1; role: "personal" | "company"; owner: string; self?: SelfMac; peers: Peer[]; repos: RepoRule[] }
-export type RepoPeer = { id: string; environment: string; coordinator: string }
-export type RepoConfig = { version: 1; peers: RepoPeer[] }
 export type Loaded<T> = { ok: true; value: T } | { ok: false; missing: boolean; error: string }
 
 export const CONFIG_FILE = "peer-boundary.json"
@@ -90,67 +84,6 @@ export function repoConfigPath(cwd: string): string {
   return repoConfigFile(cwd).file
 }
 
-const isText = (v: unknown): v is string => typeof v === "string" && v.trim() !== ""
-const isTextList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isText)
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
-
-export function machinePolicyProblems(data: unknown): string[] {
-  if (!isObj(data)) return ["최상위가 객체가 아니다"]
-  const out: string[] = []
-  if (data.version !== 1) out.push("version 은 1 이다")
-  if (data.role !== "personal" && data.role !== "company") out.push("role 은 personal 이나 company 다")
-  if (!isText(data.owner)) out.push("owner 는 GitHub 소유자 이름이다")
-  if (data.self !== undefined && (!isObj(data.self) || !isText(data.self.id) || !isText(data.self.name))) out.push("self 는 id, name 을 둔다")
-  const peers = Array.isArray(data.peers) ? data.peers : null
-  if (!peers || peers.length === 0) out.push("peers 는 비지 않은 배열이다")
-  peers?.forEach((p, i) => {
-    if (!isObj(p) || !isText(p.id) || !isTextList(p.names) || !isTextList(p.addresses)) out.push(`peers[${i}] 는 id, names, addresses 를 둔다`)
-    else if (p.devices !== undefined && !isTextList(p.devices)) out.push(`peers[${i}].devices 는 장치 이름 문자열의 배열이다`)
-  })
-  const ids = new Set((peers ?? []).filter(isObj).map((p) => p.id))
-  const withDevices = new Set(
-    (peers ?? [])
-      .filter(isObj)
-      .filter((p) => isTextList(p.devices) && p.devices.length > 0)
-      .map((p) => p.id),
-  )
-  if (!Array.isArray(data.repos)) out.push("repos 는 배열이다")
-  else
-    data.repos.forEach((r, i) => {
-      const byEnvironment = isObj(r) && r.match !== undefined
-      if (!isObj(r) || !isText(r.repo) || !/^[\w.-]+\/[\w.-]+$/.test(r.repo) || !isText(r.peer)) out.push(`repos[${i}] 는 repo(owner/name), peer 와 coordinators 나 match 를 둔다`)
-      else if (byEnvironment && (r.match !== "environment" || r.coordinators !== undefined)) out.push(`repos[${i}].match 는 "environment" 이고 coordinators 와 함께 두지 않는다`)
-      else if (!byEnvironment && (!isTextList(r.coordinators) || r.coordinators.length === 0)) out.push(`repos[${i}] 는 repo(owner/name), peer, coordinators 를 둔다`)
-      else if (!ids.has(r.peer)) out.push(`repos[${i}].peer 가 peers 의 id 가 아니다`)
-      else if (byEnvironment && !withDevices.has(r.peer)) out.push(`repos[${i}] 는 match: "environment" 라 peers 의 그 상대에 devices(장치 이름)가 있어야 한다`)
-    })
-  return out
-}
-
-export function repoConfigProblems(data: unknown): string[] {
-  if (!isObj(data)) return ["최상위가 객체가 아니다"]
-  const out: string[] = []
-  if (data.version !== 1) out.push("version 은 1 이다")
-  const isPeer = (peer: unknown) => isObj(peer) && isText(peer.id) && isText(peer.environment) && isText(peer.coordinator)
-  if (data.peers !== undefined) {
-    if (data.peer !== undefined) out.push("peers 와 옛 꼴 peer 를 함께 두지 않는다")
-    if (!Array.isArray(data.peers) || data.peers.length === 0) out.push("peers 는 비지 않은 배열이다")
-    else {
-      data.peers.forEach((peer, i) => {
-        if (!isPeer(peer)) out.push(`peers[${i}] 는 id, environment, coordinator 를 둔다`)
-      })
-      const ids = data.peers.filter(isObj).map((peer) => peer.id)
-      if (new Set(ids).size !== ids.length) out.push("peers 에 같은 id 가 두 번 있다")
-    }
-  } else if (!isPeer(data.peer)) out.push("peers 는 id, environment, coordinator 를 둔 상대의 목록이다")
-  return out
-}
-
-// 옛 꼴 `peer` 하나는 한 개짜리 목록으로 읽는다. 쓰는 쪽은 새 꼴만 쓴다
-function normalizeRepoConfig(data: { version: 1; peers?: RepoPeer[]; peer?: RepoPeer }): RepoConfig {
-  return { version: 1, peers: data.peers ?? [data.peer!] }
-}
-
 function loadJson<T>(file: string, problems: (data: unknown) => string[], label: string): Loaded<T> {
   if (!existsSync(file)) return { ok: false, missing: true, error: `${label}(${file})이 없다` }
   let data: unknown
@@ -169,7 +102,7 @@ export function loadMachinePolicy(file = machinePolicyPath()): Loaded<MachinePol
 }
 
 export function loadRepoConfig(file: string): Loaded<RepoConfig> {
-  const loaded = loadJson<{ version: 1; peers?: RepoPeer[]; peer?: RepoPeer }>(file, repoConfigProblems, "저장소 설정")
+  const loaded = loadJson<StoredRepoConfig>(file, repoConfigProblems, "저장소 설정")
   return loaded.ok ? { ok: true, value: normalizeRepoConfig(loaded.value) } : loaded
 }
 
@@ -198,7 +131,7 @@ export function setRepoCoordinator(cwd: string, peerId: string, coordinator: str
   const peer = config.value.peers.find((p) => p.id === peerId)
   if (!peer || peer.coordinator === coordinator) return false
   peer.coordinator = coordinator
-  writeFileAtomic(file, JSON.stringify({ version: 1, peers: config.value.peers }, null, 2) + "\n")
+  writeFileAtomic(file, JSON.stringify({ version: 1, peers: config.value.peers } satisfies RepoConfig, null, 2) + "\n")
   return true
 }
 
@@ -338,7 +271,7 @@ export function inboxSender(id: string, orca = process.env.ORCA || "orca", cwd?:
   try {
     const messages = (JSON.parse(done.stdout) as { result?: { messages?: unknown } }).result?.messages
     if (!Array.isArray(messages)) return null
-    const found = messages.find((m) => isObj(m) && m.id === id) as Record<string, unknown> | undefined
+    const found = messages.find((m) => isObject(m) && m.id === id) as Record<string, unknown> | undefined
     const from = found?.from ?? found?.from_handle
     return typeof from === "string" && from !== "" ? from : null
   } catch {

@@ -142,7 +142,8 @@ function scopeSvgIds(svg: string, svgId: string): string {
 }
 
 function renderFile(file: string): number {
-  const html = readFileSync(file, "utf8")
+  // UTF-8 이 아닌 파일을 느슨하게 읽으면 깨진 글자를 되쓴다. 읽지 못한 것으로 멈춘다
+  const html = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(file))
   const { blocks, missed } = findBlocks(html)
   for (const line of missed) {
     write(2, `${file}:${line}: Mermaid 코드 블록을 읽지 못해 그대로 두었다. <pre><code> 안에는 글만 두고 <, > 는 &lt;, &gt; 로 적는다.\n`)

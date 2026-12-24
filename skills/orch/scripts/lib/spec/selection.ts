@@ -12,8 +12,8 @@ import { MODEL_TABLE, type ModelTable, type RowWorker } from "../../core/model-t
 import { gradeReviewers } from "../accounts/model-grade.ts"
 import { loadConfig } from "../config.ts"
 import { LINE_BREAK } from "../../core/text.ts"
-import { isPolicyCandidate, readRoutingSnapshot } from "../usage/routing-snapshot.ts"
-import type { StoredRow } from "../usage/routing-snapshot.ts"
+import { isPolicyCandidate, type StoredRow } from "../usage/routing-policy.schema.ts"
+import { readRoutingSnapshot } from "../usage/routing-snapshot.ts"
 
 // 행의 후보. 표에 없는 행이면 빈 목록이다
 export function rowWorkers(table: ModelTable, row: string | null | undefined): readonly RowWorker[] {
@@ -76,15 +76,21 @@ const FRONTMATTER_OUTSIDE = '`worker.outside: "<이유>"` 를 적는다'
 const LEGACY_OUTSIDE = "`worker 선택:` 줄에 `후보 밖: <이유>` 를 적는다"
 
 // 배경과 예시를 빼고 제목과 할 일에서 시안 제작을 직접 요구하는 문장만 본다.
-const MOCKUP = /(?:시안|\bmockups?\b)(?:\s*(?:\([^)]{1,60}\)|`[^`\n]*\.html`|[\w./-]+\.html|(?:\d+|한|두|세|네)\s*(?:종|개|장)))?(?:을|은|도)?\s*(?:만[들든드]|제작|작성|그리|그려|설계)/i
+const MOCKUP = /(?:시안|\bmockups?\b)(?:\s*(?:\([^)]{1,60}\)|`[^`\n]*\.html`|[\w./-]+\.html|(?:\d+|한|두|세|네)\s*(?:종|개|장)))?(?:을|를|은|는|도)?\s*(?:만[들든드]|제작|작성|그리|그려|설계)/i
 const ENGLISH_MOCKUP = /\b(?:create|build|produce|prepare|design|draft)\s+(?:(?:[\w-]+|\d+)\s+){0,4}mockups?\b/i
+
+// `시안을 그리지 말고 HTML 로 만든다`. 만드는 방법만 바꾸라는 말이라 시안 지시다. 새 목적어(`코드를 만든다`)가 있으면 아니다
+const OTHER_WAY =
+  /(?:시안|\bmockups?\b)(?:\s*(?:\d+|한|두|세|네)\s*(?:종|개|장))?(?:을|를|은|는|도)?\s*(?:만들|제작하|작성하|그리|설계하)지\s*말고\s+(?:(?!\S*[을를]\s)[^.\s]+\s+)*(?:만[들든]|제작|작성|그리|그린|그려|설계)/i
 
 function asksForMockup(body: string): boolean {
   let tasks = false
   for (const line of outsideFences(body.split(LINE_BREAK))) {
     if (/^##\s/.test(line)) tasks = /^##\s+할 일\s*$/.test(line)
     if (!(tasks || /^#\s/.test(line)) || /^\s*>|(?:만들|제작하|작성하|그리|설계하)지\s+않|(?:일|작업)(?:이|인)?면/.test(line)) continue
-    if (MOCKUP.test(line) || ENGLISH_MOCKUP.test(line)) return true
+    // `시안은 만들지 말고` 는 만들라는 말이 아니다. 같은 줄의 다른 시안 지시는 그대로 본다
+    const asked = line.replace(/(?:만들|제작하|작성하|그리|설계하)지\s*말\S*/g, "")
+    if (OTHER_WAY.test(line) || MOCKUP.test(asked) || ENGLISH_MOCKUP.test(asked)) return true
   }
   return false
 }

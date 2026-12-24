@@ -738,3 +738,76 @@ describe("받은 지시서 경로", () => {
     if (outsideRead.format === "frontmatter") assert.equal(outsideRead.meta.loop.spec, outsideFile)
   })
 })
+
+describe("맞는 지시서를 막지 않고 틀린 값을 받지 않는다", () => {
+  const blocks = (line: string) => {
+    const read = readSpecFrontmatter(doc(HEAD, [...BODY, line]))
+    assert.equal(read.format, "frontmatter", line)
+    return read.format === "frontmatter" && specOutputPaths(read).length > 0
+  }
+
+  test("이미 있는 계획과 자료를 읽거나 가리키는 줄은 출력 위치로 보지 않는다", () => {
+    for (const line of [
+      "- 계획은 `docs/features/a/b/tasks/p/` 를 따른다.",
+      "- 계획은 `docs/features/a/b/tasks/p/` 의 phase 문서를 읽는다.",
+      "- 계획은 `.orch/data/x/plan/a/` 에 있다.",
+      "- 계획은 `docs/features/a/b/tasks/p/` 에 적힌 대로 한다.",
+      "- `.orch/data/a/m.md` 에 기록된 값을 읽는다.",
+      "- `.orch/data/a/m.md` 에 남긴 결과를 읽는다.",
+      "- `.orch/data/a/m.md` 에 두 표가 있다.",
+    ])
+      assert.equal(blocks(line), false, line)
+    for (const line of [
+      "- `.orch/data/a/m.md` 에 기록된다.",
+      "- 계획은 `docs/features/a/b/tasks/p/` 에 있어야 한다.",
+      "- PR 본문은 `pr-body.md` 에 쓰고 있다가 올린다.",
+      "- PR 본문은 `$TMPDIR/pr.md` 를 열어 쓴다.",
+      "- PR 본문은 `pr-body.md` 를 열어 채운다.",
+      "- `.orch/data/a/m.md` 에 작성한 표가 있어야 한다.",
+      "- `.orch/data/a/m.md` 에 저장한 결과가 있으면 완료다.",
+      "- 계획은 `docs/features/a/b/tasks/p/` 를 따라 만든다.",
+      "- 계획은 `docs/features/a/b/tasks/p/` 의 아래에 쓰고 스펙을 읽는다.",
+      "- 결과는 `.orch/data/a/m.md` 에 저장된 상태로 남긴다.",
+      "- 계획을 docs/plan.md 에 두 단계로 나눠 쓴다.",
+      "- 계획은 `docs/features/a/b/tasks/p/` 에 쓴 뒤 그것을 읽는다.",
+      "- `.orch/data/a/old.md` 를 읽고 결과를 `.orch/data/a/new.md` 에 쓴다.",
+      "- 계획은 `docs/features/a/b/tasks/p/` 를 읽고 PR 본문은 `pr-body-x.md` 에 쓴다.",
+    ])
+      assert.equal(blocks(line), true, line)
+  })
+
+  test("경로가 없는 문장은 출력 위치로 보지 않는다", () => {
+    for (const line of ["- PR 본문은 한국어로 작성한다.", "- PR 본문을 파일에 쓰는 함수의 오류를 고친다.", "- 계획은 보드에 기록한다."]) assert.equal(blocks(line), false, line)
+    for (const line of [
+      "- PR 본문은 body.md 에 쓴다.",
+      "- PR 본문은 `$TMPDIR/pr.md` 에 쓴다.",
+      "- PR 본문은 **body.md** 에 쓴다.",
+      "- PR 본문은 (body.md)에 쓴다.",
+      "- PR 본문은 TMPDIR 에 쓴다.",
+      "- 자료 폴더는 data 아래에 만든다.",
+    ])
+      assert.equal(blocks(line), true, line)
+  })
+
+  test("git 이 브랜치 이름으로 받지 않는 HEAD 를 거절한다", () => {
+    const text = doc(HEAD.map((line) => (line.startsWith("branch:") ? "branch: HEAD" : line)))
+    assert.match(
+      errorsOf(text)
+        .map(({ message }) => message)
+        .join("\n"),
+      /branch/,
+    )
+  })
+
+  test("머지 담당을 인용한 문장은 옛 머지 지시로 막지 않고, 지시는 막는다", () => {
+    assert.equal(readSpecFrontmatter(doc(HEAD, [...BODY, "- 사용자가 머지한다 는 답을 받으면 알린다."])).format, "frontmatter")
+    for (const line of [
+      "- 사용자가 머지한다.",
+      "머지는 사람이 한다",
+      "- 머지는 사람이 한다 (배포 창을 봐야 한다).",
+      "머지는 사용자가 직접 한다 - 배포 창 때문이다",
+      "- 머지하지 않는다. 결과만 남긴다.",
+    ])
+      assert.match(errorsOf(doc(HEAD, [...BODY, line]))[0].message, /머지 담당 문장/)
+  })
+})

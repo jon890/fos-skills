@@ -44,16 +44,16 @@ export type ModelTokens = Record<string, Tokens>
 export function dispatchCost(run: { tokens?: Tokens | null; model_tokens?: ModelTokens | null }, model: string | null | undefined, prices: Prices): Cost {
   const parts = Object.entries(run.model_tokens ?? {})
   if (!parts.length) return tokenCost(run.tokens, model, prices)
-  let total = 0
+  let total: number | null = null
   for (const [name, tokens] of parts) {
     const cost = tokenCost(tokens, name, prices)
     if (cost.value === null) {
       if (cost.reason === NO_TOKENS) continue
       return cost
     }
-    total += cost.value
+    total = (total ?? 0) + cost.value
   }
-  return { value: total }
+  return total === null ? { value: null, reason: NO_TOKENS } : { value: total }
 }
 
 type RecordLike = {
@@ -90,16 +90,16 @@ export function recordTokens(record: RecordLike, factor: number | null): Tokens 
 // dispatch 별 토큰이 없는 옛 기록은 보정한 PR 토큰(recordTokens)을 PR 을 연 모델 단가로 계산한다
 export function recordCost(record: RecordLike, factor: number | null, prices: Prices): Cost {
   if (record.dispatches.length && record.dispatches.every((d) => d.tokens)) {
-    let total = 0
+    let total: number | null = null
     for (const d of record.dispatches) {
       const cost = dispatchCost(d, usedModel(d), prices)
       if (cost.value === null) {
         if (cost.reason === NO_TOKENS) continue
         return cost
       }
-      total += cost.value
+      total = (total ?? 0) + cost.value
     }
-    return { value: total }
+    return total === null ? { value: null, reason: NO_TOKENS } : { value: total }
   }
   const opener = record.dispatches.find((d) => d.opened_pr) ?? record.dispatches[0]
   return tokenCost(recordTokens(record, factor), opener ? usedModel(opener) : null, prices)

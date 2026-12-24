@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { allocateRouting } from "./routing-allocation.ts"
-import type { PolicyCandidate, Snapshot, StoredCandidate, StoredRow } from "./routing-policy.ts"
+import type { PolicyCandidate, Snapshot, StoredCandidate, StoredRow } from "./routing-policy.schema.ts"
 
 const sonnet = { agent: "claude", model: "claude-sonnet-5-5", effort: "high" }
 const sol = { agent: "codex", model: "gpt-6.2-sol", effort: "medium" }

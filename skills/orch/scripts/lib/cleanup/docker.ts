@@ -58,7 +58,7 @@ import type { RunResult } from "../proc.ts"
 import { existsSync } from "node:fs"
 import { realPath } from "../fs.ts"
 import { allIndexes, updateIndex } from "./docker-index.ts"
-import type { DockerIndex } from "./docker-index.ts"
+import type { DockerIndex } from "./docker-index.schema.ts"
 import { allLaunches } from "../launch/launched.ts"
 import { isLive } from "../worker/worker-state.ts"
 

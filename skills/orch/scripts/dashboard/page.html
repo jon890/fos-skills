@@ -117,7 +117,7 @@ const usd = (n) => `$${n >= 100 ? n.toFixed(0) : n.toFixed(2)}`
 const pct = (n) => `${(n * 100).toFixed(1)}%`
 const pctRaw = (n) => `${n.toFixed(n < 10 ? 2 : 1)}%`
 const num = (n) => n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(Math.round(n))
-const mins = (m) => m >= 60 ? `${Math.floor(m / 60)}시간 ${Math.round(m % 60)}분` : `${Math.round(m)}분`
+const mins = (n) => { const m = Math.round(n); return m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분` }
 const ratio = (n) => n.toFixed(2)
 function tokens(t) {
   if (isMissing(t)) return withMissing(why(t), t.missing)

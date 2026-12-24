@@ -479,8 +479,9 @@ test("limited Claude: 새 터미널, abandon, 옛 터미널 닫기, 잇기 순�
   assert.equal(order[0].request!.agent, "claude")
   assert.equal(order[0].request!.model, "claude-haiku-5-5")
   const command = order[0].args[order[0].args.indexOf("--command") + 1]
-  assert.match(command, /resume-exec\.ts'? '?[^ ]*ctx_old'? && \. '?[^ ]*ctx_old\/launch\.sh'?$/)
+  assert.match(command, /resume-exec\.ts'? '?[^ ]*ctx_old'? --nonce=[\w-]+ && \. '?[^ ]*ctx_old\/launch\.sh'?$/)
   assert.ok(command.includes(process.execPath))
+  assert.ok(command.includes(`--nonce=${order[0].request!.nonce} `), command)
   const launch = readLaunch(repo, "ctx_new")!
   assert.equal(launch.completion, "none")
   assert.equal(launch.branch, "feat/old")
@@ -493,6 +494,20 @@ test("limited Claude: 새 터미널, abandon, 옛 터미널 닫기, 잇기 순�
   assert.ok(!existsSync(reqDir), "성공하면 요청 폴더를 지운다")
   // ps -E 의 환경 문자열은 출력과 요청 파일에 남지 않는다
   assert.doesNotMatch(r.stdout + r.stderr + JSON.stringify(order[0].request), /SECRET_TOKEN|HOME=\/h/)
+})
+
+test("같은 dispatch 를 다시 띄우는 실행이 도는 동안에는 이어 띄우지 않고, 끝나면 이어 띄우고 잠금을 남기지 않는다", async () => {
+  const relaunch = join(repo, ".orch", "state", "relaunch-lock", "ctx_old.lock")
+  mkdirSync(relaunch, { recursive: true })
+  writeFileSync(join(relaunch, "owner"), `${process.pid} other`)
+  const busy = await run()
+  assert.equal(busy.status, 3, busy.stdout)
+  assert.match(busy.stdout, /^RESUME-FAIL target .*다시 띄우고 있다/m)
+  assert.deepEqual(writes(), [])
+  rmSync(relaunch, { recursive: true })
+  const r = await run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.equal(existsSync(relaunch), false)
 })
 
 test("limited Codex: 같은 흐름이고 pluginDir 이 null 이다. 앞 기록이 없으면 RESUME-WARN", async () => {

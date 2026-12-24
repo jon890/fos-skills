@@ -11,9 +11,10 @@ import { isObject } from "../../core/json.ts"
 import { reviewCheckName } from "../../core/merge-readiness.ts"
 import { loadConfig } from "../../lib/config.ts"
 import type { CheckSnapshot } from "../../lib/github/gh.ts"
-import { apiHostname, checkSnapshot, GhRateLimit, readHeadRuns, remoteHost } from "../../lib/github/gh.ts"
+import { checkSnapshot, GhRateLimit, readHeadRuns } from "../../lib/github/gh.ts"
 import type { CallRead } from "../../lib/github/types.ts"
 import { github } from "../../lib/github/port.ts"
+import { authorOf, findRepo, parsePr, pickFields, type RestPr } from "../../lib/github/rest-pr.ts"
 import type { ReadOptions } from "../../lib/pr/merge-readiness.ts"
 import { GITHUB_PR_FILES_MAX } from "../../lib/pr/pr-files.ts"
 import { pullRequestFiles } from "../../lib/pr/reservations.ts"
@@ -35,23 +36,9 @@ const NO_TIME = "0001-01-01T00:00:00Z"
 
 const str = (value: unknown): string => (typeof value === "string" ? value : "")
 
-// `gh pr view <번호>` 가 고를 저장소. gh 는 GH_REPO, gh repo set-default 로 고른 원격, upstream, github, origin 차례로 고른다.
-// origin 이 아닐 수 있으면 같은 번호의 다른 PR 을 읽지 않게 null 이다
-function findRepo(): { host: string; slug: string } | null {
-  if (process.env.GH_REPO) return null
-  const origin = git("remote", "get-url", "origin")
-  const url = origin.code === 0 ? origin.stdout.trim() : ""
-  const host = remoteHost(url)
-  const slug = /[/:]([^/:]+\/[^/:]+?)(?:\.git)?\/?$/.exec(url)?.[1]
-  if (!host || !slug) return null
-  const chosen = git("config", "--get-regexp", "^remote\\..*\\.gh-resolved$").stdout.trim()
-  if (chosen ? chosen !== "remote.origin.gh-resolved base" : /^(?:upstream|github)$/m.test(git("remote").stdout)) return null
-  const api = apiHostname(host)
-  return process.env.GH_HOST && process.env.GH_HOST !== api ? null : { host: api, slug }
-}
-
+// 저장소 고르기, PR 해석, 칸 고르기는 lib/github/rest-pr.ts 가 한다. gh() 가 REST 로 먼저 읽는 조회도 같은 함수를 쓴다
 export function restRepo(state: StepState): { host: string; slug: string } | null {
-  if (state.restRepo === undefined) state.restRepo = findRepo()
+  if (state.restRepo === undefined) state.restRepo = findRepo(git)
   return state.restRepo
 }
 
@@ -62,74 +49,9 @@ function get(state: StepState, path: string, read: CallRead): unknown {
     const got = github().repos.rest(repo.host, `repos/${repo.slug}/${path}`, { cwd: state.o.repo, ...read }, false)
     return got.ok ? got.value : null
   } catch (error) {
-    // REST 한도면 GraphQL 로 읽는다. 둘 다 걸리면 GraphQL 쪽의 한도로 기다린다
+    // REST 한도면 GraphQL 로 읽는다. 둘 다 걸리면 먼저 풀리는 쪽의 시각까지 기다린다(lib/github/gh-call.ts 의 withEarlierReset, limit.ts)
     if (error instanceof GhRateLimit) return null
     throw error
-  }
-}
-
-// PR 하나의 값. 이름은 gh pr view --json 의 필드와 같다. reviewComments 는 코드 줄 댓글 수, commitCount 는 커밋 수다
-export type RestPr = {
-  state: string
-  headRefOid: string
-  headRefName: string
-  baseRefName: string
-  isCrossRepository: boolean
-  url: string
-  title: string
-  author: { login: string; is_bot: boolean } | null
-  isDraft: boolean
-  mergeable: string
-  mergeStateStatus: string
-  mergeCommit: { oid: string } | null
-  body: string
-  labels: unknown[]
-  createdAt: string
-  reviewComments: number | null
-  commitCount: number | null
-}
-
-// gh 는 GitHub App 작성자를 `app/<이름>` 으로 낸다
-function authorOf(user: unknown): RestPr["author"] {
-  if (!isObject(user) || !str(user.login)) return null
-  const bot = user.type === "Bot"
-  return { login: bot ? `app/${str(user.login).replace(/\[bot\]$/, "")}` : str(user.login), is_bot: bot }
-}
-
-// 계산이 끝나지 않았으면 mergeable 이 null 이거나 mergeable_state 가 unknown 이다. 둘 중 하나라도 그러면 UNKNOWN 으로 두고 다시 읽게 한다.
-// mergeable 이 true 인데 mergeable_state 만 unknown 일 때도 막는다. 풀리면 머지되므로 안전한 쪽을 고른다
-function mergeableOf(value: unknown, mergeState: string): string {
-  if (value === false || mergeState === "dirty") return "CONFLICTING"
-  return value === true && mergeState !== "" && mergeState !== "unknown" ? "MERGEABLE" : "UNKNOWN"
-}
-
-function parsePr(data: unknown, n: string): RestPr | null {
-  if (!isObject(data) || !isObject(data.head) || !isObject(data.base)) return null
-  const { head, base } = data
-  if (String(data.number) !== n || !["open", "closed"].includes(str(data.state)) || typeof data.draft !== "boolean" || typeof data.merged !== "boolean") return null
-  if (![head.sha, head.ref, base.ref, data.html_url].every((value) => str(value))) return null
-  const headRepo = isObject(head.repo) ? str(head.repo.full_name) : ""
-  const baseRepo = isObject(base.repo) ? str(base.repo.full_name) : ""
-  if (!baseRepo) return null
-  const mergeState = str(data.mergeable_state)
-  return {
-    state: data.merged ? "MERGED" : str(data.state).toUpperCase(),
-    headRefOid: str(head.sha),
-    headRefName: str(head.ref),
-    baseRefName: str(base.ref),
-    isCrossRepository: headRepo !== baseRepo,
-    url: str(data.html_url),
-    title: str(data.title),
-    author: authorOf(data.user),
-    isDraft: data.draft,
-    mergeable: mergeableOf(data.mergeable, mergeState),
-    mergeStateStatus: (mergeState || "unknown").toUpperCase(),
-    mergeCommit: data.merged && str(data.merge_commit_sha) ? { oid: str(data.merge_commit_sha) } : null,
-    body: str(data.body),
-    labels: Array.isArray(data.labels) ? data.labels : [],
-    createdAt: str(data.created_at),
-    reviewComments: typeof data.review_comments === "number" ? data.review_comments : null,
-    commitCount: typeof data.commits === "number" ? data.commits : null,
   }
 }
 
@@ -138,14 +60,9 @@ export function restPr(state: StepState, n: string): RestPr | null {
   return parsePr(get(state, `pulls/${n}`, { cache: false }), n)
 }
 
-const FIELDS = new Set("state headRefOid headRefName baseRefName isCrossRepository url title author isDraft mergeable mergeStateStatus mergeCommit body labels createdAt".split(" "))
-
 // 쉼표로 이은 gh 필드를 REST 응답 하나에서 골라 낸다. REST 로 읽지 못하는 필드가 들었으면 null 이다
 export function restFields(state: StepState, n: string, fields: string): Json | null {
-  const names = fields.split(",")
-  if (!names.every((name) => FIELDS.has(name))) return null
-  const pr = restPr(state, n) as Json | null
-  return pr && Object.fromEntries(names.map((name) => [name, pr[name]]))
+  return pickFields(fields, () => restPr(state, n))
 }
 
 // 총수(total_count)만큼 쪽을 이어 읽는다. 다 읽지 못했으면 null 이다. 읽는 사이 행이 밀려 빠진 것도 총수로 알아챈다

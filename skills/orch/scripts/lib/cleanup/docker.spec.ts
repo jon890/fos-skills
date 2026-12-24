@@ -20,7 +20,7 @@ import {
   worktreeContainers,
 } from "./docker.ts"
 import type { Container, Image, Reclaim, Runner } from "./docker.ts"
-import type { DockerIndex, DockerResources } from "./docker-index.ts"
+import type { DockerIndex, DockerResources } from "./docker-index.schema.ts"
 import type { RunResult } from "../proc.ts"
 
 const WT = "/repo/worktrees/feat-a"

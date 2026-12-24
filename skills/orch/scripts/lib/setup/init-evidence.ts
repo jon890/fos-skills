@@ -103,12 +103,32 @@ function guideCommands(top: string, files: string[], out: Source[]): void {
   }
 }
 
+// YAML 한 줄 값에서 줄 끝 주석을 뗀다. 따옴표 안의 # 은 값이다
+function uncomment(text: string): string {
+  const quoted = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s*(?:#.*)?$/.exec(text)
+  return quoted ? quoted[1] : text.replace(/(?:^|\s+)#.*$/, "")
+}
+
+// YAML 한 줄 값의 따옴표를 벗긴다. 따옴표가 없으면 그대로다
+function unquote(text: string): string {
+  if (/^'.*'$/.test(text)) return text.slice(1, -1).replaceAll("''", "'")
+  if (!/^".*"$/.test(text)) return text
+  try {
+    return String(JSON.parse(text))
+  } catch {
+    return text.slice(1, -1)
+  }
+}
+
 // 워크플로의 job 이름(체크 이름 후보)과 run 단계의 명령
 export function readWorkflow(file: string, text: string): { flow: Workflow; runs: string[] } {
   const lines = text.split(/\r?\n/)
   const jobs: string[] = []
   const runs: string[] = []
   let inJobs = false
+  // job id 와 그 아래 키의 들여쓰기. 파일마다 달라 처음 나온 줄에서 정한다
+  let idIndent: number | null = null
+  let keyIndent: number | null = null
   let job: { id: string; name: string | null } | null = null
   // 행렬 값으로 이름이 정해지는 job 은 체크 이름을 미리 알 수 없어 id 를 낸다
   const flush = () => {
@@ -117,33 +137,43 @@ export function readWorkflow(file: string, text: string): { flow: Workflow; runs
   }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
-    if (/^jobs:\s*$/.test(line)) {
+    if (/^jobs:\s*(?:#.*)?$/.test(line)) {
       inJobs = true
       continue
     }
+    // 맨 앞 칸의 주석은 jobs 를 끝내지 않는다
+    if (/^\s*(?:#.*)?$/.test(line)) continue
     if (/^\S/.test(line)) {
       flush()
       inJobs = false
       continue
     }
     if (!inJobs) continue
-    const id = /^ {2}([\w-]+):\s*$/.exec(line)
+    const depth = line.search(/\S/)
+    idIndent ??= depth
+    const id = depth === idIndent ? /^\s*([\w-]+):(?:\s+[&!]\S+)*\s*(?:#.*)?$/.exec(line) : null
     if (id) {
       flush()
       job = { id: id[1], name: null }
+      keyIndent = null
       continue
     }
-    const name = /^ {4}name:\s*(.+?)\s*$/.exec(line)
-    if (name && job) job.name = name[1].replace(/^(['"])(.*)\1$/, "$2")
+    if (depth > idIndent) keyIndent ??= depth
+    const name = depth === keyIndent ? /^\s*name:\s*(.+?)\s*$/.exec(line) : null
+    if (name && job) job.name = unquote(uncomment(name[1]))
     const step = /^(\s*)(?:-\s+)?run:\s*(.*)$/.exec(line)
     if (!step) continue
-    const head = step[2].trim()
-    if (head && !/^[|>][-+]?$/.test(head)) {
-      runs.push(head)
+    const head = uncomment(step[2].trim())
+    if (head && !/^[|>][-+\d]*$/.test(head)) {
+      runs.push(unquote(head))
       continue
     }
     const indent = step[1].length
-    for (let j = i + 1; j < lines.length && (lines[j].trim() === "" || lines[j].search(/\S/) > indent); j++) if (lines[j].trim()) runs.push(lines[j].trim())
+    const body: string[] = []
+    for (let j = i + 1; j < lines.length && (lines[j].trim() === "" || lines[j].search(/\S/) > indent); j++) if (lines[j].trim() && !lines[j].trim().startsWith("#")) body.push(lines[j].trim())
+    if (head) runs.push(...body)
+    // 값을 다음 줄에 적은 명령은 여러 줄이어도 한 값이다. defaults 의 run: 아래는 설정이라 명령이 아니다
+    else if (body.length > 0 && !/^(?:shell|working-directory):/.test(body[0])) runs.push(unquote(body.map(uncomment).join(" ")))
   }
   flush()
   const review = /review/i.test(file) || jobs.some((j) => /review/i.test(j)) || /claude-code-action|coderabbit/i.test(text)
