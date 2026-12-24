@@ -3,11 +3,9 @@
 
 import { alive } from "../process.ts"
 import { createHash, randomUUID } from "node:crypto"
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { isAbsolute, join } from "node:path"
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { git } from "../git.ts"
-import { expandUser, orchDir } from "../paths.ts"
 import { stateFile, StateUnavailable, type StateFile } from "../state-layout.ts"
 import type { RunResult } from "../proc.ts"
 import { runDeadlineLeft } from "../proc.ts"
@@ -120,19 +118,12 @@ export function queuePollSeconds(attempt: number, min = 60, max = 300, expectedL
 // 날짜(YYYY-MM-DD)마다 하나인 호출 기록
 export const ghLogFile = (repo: string, date: string): StateFile => stateFile(repo, "gh", "logs", `${date}.jsonl`)
 
-// 상태를 둘 수 있는 자리인가. git 저장소가 아닌 폴더에는 orch 루트를 새로 만들지 않는다. 그런 폴더에서 부른 진단이나 조회가 `.orch` 를 남기지 않게 한다.
-// 이미 있는 루트와, ORCH_DIR 의 절대경로로 따로 정한 루트는 그대로 쓴다. 상대경로는 그 폴더 안에 생기므로 기본 자리와 같게 본다
-function mayKeepState(repo: string): boolean {
-  if (isAbsolute(expandUser(process.env.ORCH_DIR ?? "")) || existsSync(orchDir(repo))) return true
-  return git(repo, ["rev-parse", "--git-dir"]).code === 0
-}
-
 // 저장소의 gh 상태 폴더. 캐시와 기록을 둔다. 배치가 바뀔 수 있어 구간마다 지금 경로를 받는다. gh 는 구간 밖에서 실행한다.
-// 상태를 둘 자리가 아니거나(mayKeepState), 폴더를 쓸 수 없거나 상태를 옮기는 중이라 구간을 열지 못하면 캐시와 표시 없이 gh 를 부른다. 캐시가 없다고 GitHub 조회를 실패로 만들지 않는다
+// 폴더를 쓸 수 없거나 상태를 옮기는 중이라 구간을 열지 못하면 캐시와 표시 없이 gh 를 부른다. 캐시가 없다고 GitHub 조회를 실패로 만들지 않는다
 type GhState = { <T>(work: (root: string) => T, otherwise: T): T; release(work: (root: string) => void): void }
 function ghState(repo: string): GhState {
   const dir = stateFile(repo, "gh")
-  let open = mayKeepState(repo)
+  let open = true
   const state: GhState = (work, otherwise) => {
     if (!open) return otherwise
     try {
