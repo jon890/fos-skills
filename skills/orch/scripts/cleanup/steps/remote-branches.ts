@@ -1,7 +1,8 @@
 // 원격 브랜치 삭제:
 //     지울 이름은 PR 의 head 브랜치, upstream, `branch.<b>.merge`, 로컬 이름이다. 이름마다 기준 브랜치, `release/*`,
-//     다른 열린 PR 의 base 는 지우지 않는다. 원격 끝점이 머지된 PR HEAD(PR 이 없으면 로컬 브랜치 끝점)와 다르면
-//     그 뒤에 커밋이 더해진 것이므로 지우지 않는다. fork 에서 온 PR 의 head 이름은 쓰지 않는다.
+//     오래 쓰는 브랜치와 저장소의 기본 브랜치(prs.ts 의 longLivedReason), 다른 열린 PR 의 base 는 지우지 않는다.
+//     원격 끝점이 머지된 PR HEAD(PR 이 없으면 로컬 브랜치 끝점)와 다르면 그 뒤에 커밋이 더해진 것이므로 지우지 않는다.
+//     fork 에서 온 PR 의 head 이름은 쓰지 않는다.
 //
 //     --remote-branches 는 로컬 브랜치와 상관없이 내 PR 의 원격 브랜치를 판정한다. 기본은 지울 것만 보이고,
 //     --apply 이면 `git push origin --delete` 로 지운다. 판정한 끝점을 --force-with-lease 로 걸어, 그사이 push 된 브랜치는 지우지 않는다.
@@ -26,7 +27,7 @@
 //
 //       차례  조건                                                         걸리면
 //       1     그 이름의 PR 가운데 isCrossRepository 가 true 인 것이 있다   `fork 의 브랜치다` 로 남긴다
-//       2     이름이 기준 브랜치이거나 `release/` 로 시작한다              `보호 브랜치다` 로 남긴다
+//       2     longLivedReason 이 지키는 이름이다                           `보호 브랜치다` 로 남긴다
 //       3     남은 워크트리의 브랜치이거나 그 upstream 이다                `워크트리가 쓴다` 로 남긴다
 //       4     워크트리 없는 남은 로컬 브랜치의 upstream 이다               `로컬 브랜치가 쓴다` 로 남긴다
 //       5     끝점이 같은 PR 이 없다                                       `원격 끝점이 PR head 와 다르다` 로 남긴다
@@ -42,7 +43,7 @@ import type { StepContext, StepResult, StepState } from "./context.ts"
 import type { PrListQuery } from "../../lib/github/types.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
 import { git, lines } from "./shared.ts"
-import { hasCommit } from "./prs.ts"
+import { hasCommit, longLivedReason } from "./prs.ts"
 import { isObject } from "../../core/json.ts"
 
 // --remote-branches 가 읽는 닫힌 PR 의 필드. --state closed 는 MERGED 와 CLOSED 를 함께 준다
@@ -148,7 +149,7 @@ function remoteVerdict(
   used: Map<string, string>,
 ): { pr: ClosedPr } | { keep: string } {
   if (prs.some((pr) => pr.isCrossRepository)) return { keep: "fork 의 브랜치다" }
-  if (name === base || name.startsWith("release/")) return { keep: "보호 브랜치다" }
+  if (longLivedReason(repo, name, base)) return { keep: "보호 브랜치다" }
   const user = used.get(name)
   if (user) return { keep: user }
   const same = prs.filter((pr) => pr.headRefOid === tip)

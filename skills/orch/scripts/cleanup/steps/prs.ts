@@ -32,6 +32,7 @@ import { PrLookup, cachedMerged, rememberMerged } from "../../lib/pr/pr-lookup.t
 import { apiTarget, isOwnPr, ownAuthors } from "../../lib/github/gh.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
 import { isObject } from "../../core/json.ts"
+import { defaultBase } from "../../lib/git.ts"
 
 const MAX_VARIANTS = 4
 
@@ -41,9 +42,13 @@ const PR_FIELDS = "number,state,headRefOid,headRefName,isCrossRepository,title,a
 // 저장소마다 PR 조회를 묶는다(lib/pr/pr-lookup.ts). 한 실행 안에서 같은 저장소는 같은 것을 쓴다
 const lookups = new Map<string, PrLookup>()
 
+// 저장소마다 GitHub 기본 브랜치를 한 번만 읽는다. 로컬의 origin/HEAD 를 읽고 GitHub 를 조회하지 않는다. 읽지 못하면 null 이다
+const defaultBranches = new Map<string, string | null>()
+
 // 실행이 시작될 때 비운다. 운영은 실행마다 새 프로세스라 늘 비어 있고, 같은 프로세스에서 main 을 다시 부르는 테스트만 차이가 난다
 export function forgetLookups(): void {
   lookups.clear()
+  defaultBranches.clear()
 }
 
 export function lookupOf(repo: string): PrLookup {
@@ -209,8 +214,30 @@ export function unpushed(repo: string, ref: string, mergedHead: string | null, b
   return done.code === 0 ? lines(done.out).length : -1
 }
 
-export function protectedReason(repo: string, branch: string, base: string): string | null {
+// 기준 브랜치가 아니어도 배포나 통합에 오래 쓰는 브랜치 이름. 이 브랜치를 head 로 둔 PR 이 머지돼도 지우지 않는다.
+// machine-cleanup 의 KEEP_BRANCHES 와 겹치지만, 그 스킬은 자기 폴더 밖을 import 하지 못해 각자 둔다(docs/code-architecture.md 의 「import 범위」)
+const LONG_LIVED = new Set(["main", "master", "develop", "dev", "staging", "production", "alpha", "beta"])
+
+function defaultBranch(repo: string): string | null {
+  let found = defaultBranches.get(repo)
+  if (found === undefined) {
+    found = defaultBase(repo)
+    defaultBranches.set(repo, found)
+  }
+  return found
+}
+
+// 이름만으로 지키는 브랜치의 이유. 로컬 삭제, deleteRemote, --remote-branches 가 모두 이 판정을 쓴다
+export function longLivedReason(repo: string, branch: string, base: string): string | null {
   if (branch === base || branch.startsWith("release/")) return "기준 브랜치나 release 브랜치"
+  if (LONG_LIVED.has(branch)) return "오래 쓰는 브랜치"
+  if (branch === defaultBranch(repo)) return "저장소의 기본 브랜치"
+  return null
+}
+
+export function protectedReason(repo: string, branch: string, base: string): string | null {
+  const longLived = longLivedReason(repo, branch, base)
+  if (longLived) return longLived
   // 열린 PR 의 base 목록을 저장소마다 한 번 읽는다. 읽지 못했거나 잘렸으면 이 이름만 따로 묻는다
   const bases = lookupOf(repo).openBases()
   if (bases) return bases.has(branch) ? "다른 열린 PR 의 base 이거나 조회 실패" : null

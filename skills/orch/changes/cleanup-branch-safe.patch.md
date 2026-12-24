@@ -1,0 +1,1 @@
+- `orch cleanup sweep` 이 머지된 PR 의 head 여도 `develop`, `staging` 같은 오래 쓰는 브랜치와 저장소의 기본 브랜치를 로컬과 원격에서 지우지 않아요.
