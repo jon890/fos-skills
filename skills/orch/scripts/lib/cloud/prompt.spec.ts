@@ -124,14 +124,25 @@ test("다른 일보다 먼저 브랜치를 만들어 빈 커밋 없이 push 하�
 })
 
 const DOCS = { spec: "docs/features/pay/spec.md", design: "docs/features/pay/design.md" }
-const stagePrompt = (stages = "implementation 2/3", docs: FeatureDocs = DOCS) => prompt([`loop: { spec: ${docs.spec}, stages: ${stages} }`], { docs })
+const stagePrompt = (stages = "implementation 2/3", docs: FeatureDocs = DOCS, lines: string[] = []) => prompt([`loop: { spec: ${docs.spec}, stages: ${stages} }`, ...lines], { docs })
 
 test("구현 단계의 본문에는 두 문서의 경로, 몇 번째 PR 인지, 맡은 단계가 들어가고 먼저 끝까지 읽게 한다", () => {
   const text = stagePrompt()
   assert.match(text, /기능 구현 PR 3개 가운데 2번째다\. 맡은 단계는 `implementation 2\/3` 하나다/)
   assert.match(text, /구현하기 전에 스펙 `docs\/features\/pay\/spec\.md` 과 기술 설계 `docs\/features\/pay\/design\.md` 를 끝까지 읽는다/)
-  assert.match(stagePrompt("implementation"), /PR 1개 가운데 1번째다/)
   assert.match(stagePrompt("implementation", { spec: DOCS.spec, design: DOCS.spec }), /기술 설계는 그 안의 `## 기술 설계` 절이다/)
+})
+
+test("몇 번째 PR 인지는 pr_row, 브랜치의 -prN, 적힌 차수 순으로 고르고 모르는 수는 쓰지 않는다", () => {
+  const bare = (lines: string[]) => stagePrompt("implementation", DOCS, lines)
+  const byRow = bare(["board: { id: pay, pr_row: 2 }", "branch: feat/pay-pr3"])
+  assert.match(byRow, /설계의 PR 나눔에서 2번째 구현 PR 이다\. 맡은 단계는 `implementation` 하나다/)
+  assert.match(bare(["branch: feat/pay-pr3"]), /설계의 PR 나눔에서 3번째 구현 PR 이다/)
+  const unknown = bare([])
+  assert.match(unknown, /맡은 단계는 `implementation` 하나다/)
+  for (const text of [byRow, unknown]) assert.doesNotMatch(text, /1\/1|PR \d+개|1번째/)
+  assert.doesNotMatch(unknown, /번째/)
+  assert.match(stagePrompt("implementation 2/3", DOCS, ["board: { id: pay, pr_row: 2 }"]), /기능 구현 PR 3개 가운데 2번째다/)
 })
 
 test("구현 단계는 스펙과 설계에 없는 결정을 고르지 않고 Draft PR 의 정할 것 절에 남기게 한다", () => {

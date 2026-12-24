@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:f
 import { basename, dirname, join, posix, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { sections } from "../../../../../modules/kit/markdown-tables.ts"
+import { branchRowNumber } from "../../../../../modules/work-board/pr-rows.ts"
 import { parseFeatureStages, type FeatureStage } from "../../core/feature-stages.ts"
 import { repoAllowed } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
@@ -79,6 +80,20 @@ export function cloudStage(meta: SpecFrontmatter): FeatureStage | null {
   return stages?.length === 1 && stages[0].name === "implementation" ? stages[0] : null
 }
 
+// loop.stages 에 적힌 차수. 차수를 생략하면 파서가 1/1 로 채우므로 적힌 글을 직접 본다
+export function writtenPart(meta: SpecFrontmatter): { part: number; total: number } | null {
+  const found = /(?:^|\s)implementation\s+(\d+)\/(\d+)/.exec(meta.loop.stages ?? "")
+  return found && { part: Number(found[1]), total: Number(found[2]) }
+}
+
+// 맡은 PR 의 번호. 보드의 PR 줄 고르기와 같이 pr_row, 브랜치의 -prN, 적힌 차수 순이다. 근거가 없으면 null 이다.
+// 전체 수는 고른 번호가 적힌 차수와 같을 때만 안다
+export function stageNumber(meta: SpecFrontmatter): { part: number; total: number | null } | null {
+  const written = writtenPart(meta)
+  const part = meta.board.pr_row ?? branchRowNumber(meta.branch) ?? written?.part
+  return part === undefined ? null : { part, total: written?.part === part ? written.total : null }
+}
+
 // `cloud` 를 적을 수 없는 지시서의 이유. 맥의 워크트리, 보드 진행, 다른 시작 브랜치가 있어야 하거나 스스로 PR 을 열지 못하는 작업이다
 export function cloudSpecProblems(meta: SpecFrontmatter, defaultBranch: string): { path: string[]; text: string }[] {
   const found: { path: string[]; text: string }[] = []
@@ -88,6 +103,9 @@ export function cloudSpecProblems(meta: SpecFrontmatter, defaultBranch: string):
       path: ["loop"],
       text: "기능 루프에서는 구현 단계만 클라우드에 맡길 수 있다. loop.spec 에 확인된 스펙을, loop.stages 에 `implementation 2/3` 처럼 구현만 적고, 스펙, 설계, 계획, 검증, 문서 통합은 맥에서 따로 맡긴다",
     })
+  const written = cloudStage(meta) && writtenPart(meta)
+  if (written && meta.board.pr_row !== undefined && meta.board.pr_row !== written.part)
+    found.push({ path: ["board", "pr_row"], text: `board.pr_row 는 ${meta.board.pr_row} 인데 loop.stages 의 차수는 ${written.part}/${written.total} 다. 맡은 PR 의 번호로 둘을 맞춘다` })
   if (meta.worker.agent !== "claude") found.push({ path: ["worker", "agent"], text: `클라우드 세션은 Claude 만 실행한다. worker.agent 가 ${meta.worker.agent} 다` })
   if (!meta.permissions.includes("pr-create")) found.push({ path: ["permissions"], text: "클라우드 작업은 PR 로 끝난다. permissions 에 pr-create 가 없다" })
   if (meta.reserve !== undefined) found.push({ path: ["reserve"], text: "번호 예약은 맥에서만 한다. 예약이 있는 지시서는 클라우드에 맡길 수 없다" })

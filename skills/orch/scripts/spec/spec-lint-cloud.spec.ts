@@ -70,6 +70,14 @@ test("확인된 스펙과 설계가 기준 브랜치에 있으면 구현만 맡�
   for (const stages of ["implementation", "implementation 2/3"]) assert.deepEqual(cloudOnly(lint(marked(`loop: { spec: ${SPEC}, stages: ${stages} }`))), [], stages)
 })
 
+test("적힌 차수와 pr_row 가 다르면 막고, 같거나 차수를 생략했으면 막지 않는다", () => {
+  onMain({ [SPEC]: CONFIRMED, [DESIGN]: "# 설계\n" })
+  const found = (row: number, stages: string) => cloudOnly(lint(marked(`board: { id: pay, pr_row: ${row} }`, `loop: { spec: ${SPEC}, stages: ${stages} }`))).filter((one) => one.blocking)
+  const [wrong, ...rest] = found(3, "implementation 2/3")
+  assert.match(wrong.text, /pr_row 는 3 인데 loop\.stages 의 차수는 2\/3/)
+  assert.deepEqual([rest, found(2, "implementation 2/3"), found(3, "implementation")], [[], [], []])
+})
+
 for (const [name, files, expected] of [
   ["스펙이 확인되지 않았으면", { [SPEC]: "# 결제\n\n## 목표\n", [DESIGN]: "# 설계\n" }, /`확인: YYYY-MM-DD` 줄이 없다\. 사용자가 확인한 스펙을/],
   ["스펙이 기준 브랜치에 없으면", { [DESIGN]: "# 설계\n" }, /스펙 .* origin\/main 에 없다\. 스펙을 main 에 머지/],
