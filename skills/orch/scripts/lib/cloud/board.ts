@@ -12,24 +12,24 @@
 //   단계와 PR 줄은 보드 명령 worker-add 가 맥의 띄우기와 같은 규칙으로 고른다. 줄은 바로 끝난 것으로 적는다. 이 컴퓨터에 워크트리와 dispatch 가 없어 작업 중으로 두면 보드 동기화가 끊긴 worker 로 본다.
 import { existsSync, readFileSync } from "node:fs"
 import { find, sameItem, type BoardOp, type Item } from "../../../../../modules/work-board/ops.ts"
-import { hasPrRows, prRowsOf } from "../../../../../modules/work-board/pr-rows.ts"
+import { hasPrRows, prRowsOf, rowsOfPr } from "../../../../../modules/work-board/pr-rows.ts"
 import type { PurePlan } from "../../../../../modules/work-board/store.ts"
 import { boardPath } from "../board/board-file.ts"
 import { defaultMilestones, defaultSteps, itemSteps, needsReopen, newBoardItemId, readBoard, reopened, specTitle, taskRefOf, untouchedDefaultSteps } from "../board/board.ts"
 import { writeBoard } from "../board/board-file.ts"
 import { linkPreparedIssue, readIssues, writeIssues } from "../board/issues.ts"
-import { detailLines, detailText, itemById, prNumbers, reflectedPrs, type BoardItem } from "../../core/board.ts"
+import { detailLines, detailText, itemById, prNumbers, reflectedPrs, type BoardItem, type BoardStep } from "../../core/board.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { featureStageText, type FeatureStage } from "../../core/feature-stages.ts"
 import { issueKey } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
-import { milestoneLines, specSteps, stagesText } from "../../core/milestones.ts"
+import { milestoneLines, specSteps, stagesOf, stagesText } from "../../core/milestones.ts"
 import { optionValue } from "../args.ts"
 import { mainCheckout } from "../git.ts"
 import { featureFolderOf, featureSpecOf, featureStagesOf } from "../spec/spec.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { cloudStage, writtenPart } from "./gate.ts"
-import { cloudRecords, updateCloudRecord, type CloudRecord } from "./records.ts"
+import { cloudRecords, latestJob, surePr, updateCloudRecord, type CloudRecord } from "./records.ts"
 
 // 대기 항목이 보드에 한 일. status 는 그때의 상태, branch 는 있던 항목에 이번에 적은 브랜치, copy 는 이번에 만든 항목의 만든 직후 모습이다.
 // saved 는 그 항목에 연결한, 띄우기가 준비한 이슈다. 대기 항목의 cloud 칸은 맥의 차례로 넘어가면 지워져 따로 둔다.
@@ -117,6 +117,14 @@ function startFields(repo: string, item: BoardItem): Pick<Extract<BoardOp, { kin
 
 // 구현 단계의 배정을 담는 worker 줄의 이름. 지시서의 브랜치마다 하나라 다시 시작해도 같은 줄을 쓴다
 const stageRow = (branch: string): string => `cloud-${branch.replaceAll("/", "-")}`
+export const isStageRow = (worktree: string): boolean => worktree.startsWith("cloud-")
+
+// 클라우드 작업의 worker 줄에 이 브랜치의 PR 을 걸면 안 되는지. 그 작업의 PR 이 다른 브랜치의 다른 번호로 확인됐으면 이 PR 은 남의 것이다.
+// 줄의 브랜치는 지시서의 이름 그대로라, 가리지 않으면 보드 동기화가 새 번호로 바꾼 줄에 옛 번호를 다시 건다
+export function otherJobPr(records: CloudRecord[], items: string[], row: { worktree: string }, branch: string, pr: number): boolean {
+  const job = latestJob(records, items, (one) => stageRow(one.specBranch) === row.worktree)
+  return job !== undefined && surePr(job) && job.pr !== pr && job.branch !== branch
+}
 
 // pr 칸의 번호 목록. 숫자와 글로 적힌 같은 값을 같게 본다
 const prText = (value: unknown): string => [...prNumbers(value)].join(", ")
@@ -379,6 +387,20 @@ export async function linkCloudIssue(repo: string, item: string | null, key: str
   if (boardItemOf(repo, item)?.issue) return true
   return !readIssues(repo).items[key]?.issue
 }
+
+// 항목의 PR 칸에 그 번호가 있는지
+export const listed = (item: Record<string, unknown> | undefined, pr: number): boolean => prNumbers(item?.pr).has(String(pr))
+
+// 그 번호가 적힌 「PR 머지」 단계
+export function mergeStepOf(item: Record<string, unknown>, pr: number): BoardStep | undefined {
+  const merge = stagesOf(item)?.merge
+  return itemSteps(item).find((one) => one.number === merge && new RegExp(`#${pr}(?![0-9A-Za-z])`).test(one.text))
+}
+
+// 번호를 바꿀 때 고칠 자리(PR 칸, worker 줄, PR 줄, 머지 단계)에 그 번호가 이미 있는지. 있으면 사람이 적었을 수 있어 자동으로 적은 번호로 보지 않는다.
+// repo 는 PR 줄에 적힌 저장소다
+export const prWritten = (item: Record<string, unknown>, repo: string, pr: number): boolean =>
+  listed(item, pr) || boardWorkerRows(item).some((one) => one.pr === pr) || rowsOfPr(item as Item, repo, pr).length > 0 || mergeStepOf(item, pr) !== undefined
 
 // PR 번호와 실제 브랜치를 보드 항목에 적는다. 이미 다른 PR 을 묶은 항목은 바꾸지 않는다. 할 일이 없거나 적었으면 true 다.
 // 구현 단계는 시작할 때 남긴 worker 줄에 걸어 머지 반영이 맡은 단계나 PR 줄을 찾게 하고, 그 PR 을 항목의 PR 칸에 더한다

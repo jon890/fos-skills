@@ -69,7 +69,7 @@ export type CloudRecord = {
   specBranch: string
   // PR 번호를 보드에 적었는지
   prOnBoard: boolean
-  // 이 작업이 보드에 직접 적은 PR 번호. 적기 전부터 있던 번호는 사람이나 보드 동기화가 적은 것이라 이 칸에 두지 않는다.
+  // 이 작업의 PR 로 보드에 자동으로 적은 번호. 클라우드 PR 찾기나 보드 동기화(noteSyncedPr)가 적는다. 적기 전부터 보드에 있던 번호는 사람이 적었을 수 있어 이 칸에 두지 않는다.
   // oldPr 가 있는 동안에는 바꾸지 않는다. 옛 번호를 떼지 못했을 때 이 작업이 적은 것인지 다시 가려야 한다
   boardPr?: number
   // 번호를 바꾸기 전의 PR(movePr). 보드에서 새 번호로 바꾸거나, 바꾸지 못한 이유를 알린 뒤에 지운다
@@ -336,6 +336,25 @@ export function movePr(row: CloudRecord, pr: { number: number; branch: string },
 
 // 옛 PR 이 닫혀 끝난 뒤 번호만 바꾸고 되살리지 않은 기록인지. 끝난 뒤에 번호를 찾은 때는 그때뿐이다
 export const leftEnded = (row: CloudRecord): boolean => prGone(row) && row.prAt !== null && row.endedAt !== null && row.endedAt < row.prAt
+
+// 그 항목의 작업 가운데 match 에 맞는 가장 늦게 시작한 것. 세션을 만들지 못한 작업은 뺀다. items 는 항목의 id 와 그 항목에 합친 옛 id 다
+export const latestJob = (rows: CloudRecord[], items: string[], match: (row: CloudRecord) => boolean): CloudRecord | undefined =>
+  rows.filter((one) => one.item !== null && items.includes(one.item) && one.launchedAt !== null && one.failure === null && match(one)).sort((a, b) => b.startedAt - a.startedAt)[0]
+
+// 보드 동기화가 브랜치 이름으로 이은 PR 번호를 그 브랜치의 작업에 적는다. 보드에 저장한 뒤에 부른다. 먼저 적으면 저장하지 못한 번호를 자동으로 적은 것으로 본다.
+// 아직 PR 을 찾지 못한 작업에도 적는다. 같은 틱에서 보드 동기화가 PR 찾기보다 먼저 돈다
+export function noteSyncedPr(repo: string, items: string[], branch: string, pr: number): void {
+  const owner = (rows: CloudRecord[]): CloudRecord | undefined => {
+    const row = latestJob(rows, items, (one) => one.branch === branch || one.specBranch === branch)
+    return row && !mainEnded(row) && !row.oldPr && (row.pr === null || row.pr === pr) && row.boardPr !== pr ? row : undefined
+  }
+  // 클라우드 작업이 없는 저장소에서는 기록 잠금을 잡지 않는다
+  if (!owner(cloudRecords(repo))) return
+  editCloudRecords(repo, (rows) => {
+    const row = owner(rows)
+    if (row) row.boardPr = pr
+  })
+}
 
 // 원격 작업 브랜치의 새 커밋을 적는다. 앞 커밋에서 멈췄다고 보낸 글과 알림은 지나간 일이라 지운다
 export function movedHead(row: CloudRecord, sha: string, now: number): void {

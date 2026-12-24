@@ -6,7 +6,7 @@
 //     근거가 브랜치 이름뿐이면 틱마다 같은 목록에서 자기 표시나 세션 주소가 있는 PR 을 다시 찾아, 있으면 그 번호로 바꾼다(movePr). 남의 PR 이 같은 브랜치 이름으로 먼저 열렸을 수 있다.
 //     이 작업을 인용만 한 PR 로 바꾸지 않게 처음 찾을 때보다 엄격한 근거만 쓴다(lib/cloud/track.ts 의 surePrOf).
 //     옛 PR 이 닫혀 끝난 기록도 보고, 보드 항목이 끝나지 않았으면 다시 추적한다. 항목이 끝났거나 없으면 새 PR 이 있다고 한 번 알리기만 한다. 표시나 세션 주소로 확인된 기록은 다시 찾지 않고, 목록을 읽지 못한 틱에는 바꾸지 않는다.
-//     번호를 바꾸면 보드의 옛 번호와 「PR 머지」 단계의 번호도 바꾼다(swapOnBoard). 이 작업이 적은 번호(기록의 boardPr)만 바꾸고, 사람이 적었는지 가릴 수 없으면 두고 오류 알림으로 한 번 알린다.
+//     번호를 바꾸면 보드의 옛 번호와 「PR 머지」 단계의 번호도 바꾼다(swapOnBoard). 자동으로 적은 번호(기록의 boardPr. 보드 동기화가 먼저 적은 번호도 든다)만 바꾸고, 사람이 적었는지 가릴 수 없으면 두고 오류 알림으로 한 번 알린다.
 //     메인이 끝낸 기록은 보드를 건드리지 않는다. 같은 항목과 지시서 브랜치로 더 늦게 시작한 작업이 있으면 보드 줄이 그 작업의 것이라 쓰지 않고 한 번 알린다(heldBoard).
 //     본문의 세션 주소는 번호와 근거를 적은 뒤에 지우고, 지우지 못했으면 다음 틱에 다시 지운다.
 //     담당 저장소의 작업은 cloud-covered.ts 가 linkCloudPrs 에 그 저장소의 PR 목록을 주어 돈다. cloudFirst 는 이 저장소의 번호만 담는다.
@@ -15,11 +15,9 @@ import { find, PR_LIST, sameItem, type BoardOp, type Item } from "../../../../..
 import { rowsOfPr, samePr } from "../../../../../modules/work-board/pr-rows.ts"
 import { detailText, prNumbers, reflectedPrs, type BoardDetail } from "../../core/board.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
-import { stagesOf } from "../../core/milestones.ts"
 import { boardPath, writeBoard } from "../../lib/board/board-file.ts"
 import { prMergeOps } from "../../lib/board/board-ops.ts"
-import { itemSteps } from "../../lib/board/board.ts"
-import { boardItemOf, settleCloudBoard } from "../../lib/cloud/board.ts"
+import { boardItemOf, listed, mergeStepOf, prWritten, settleCloudBoard } from "../../lib/cloud/board.ts"
 import { actualOf } from "../../lib/cloud/prompt.ts"
 import { cloudRecords, foundPr, leftEnded, mainEnded, movePr, prGone, surePr, unfinished, updateCloudRecord, type CloudRecord, type PrBasis } from "../../lib/cloud/records.ts"
 import { cloudPrOf, hideSession, prBasis, surePrOf } from "../../lib/cloud/track.ts"
@@ -97,16 +95,12 @@ function relink(repo: string, row: CloudRecord, pr: OwnPr, by: PrBasis): void {
   if (moved) hideSession(by, pr)
 }
 
-// 항목의 PR 칸에 그 번호가 있는지
-const listed = (item: Record<string, unknown> | undefined, pr: number): boolean => prNumbers(item?.pr).has(String(pr))
-
 // 보드의 옛 번호를 새 번호로 바꿀 동작과, 바꾸지 않고 둔 이유. repo 는 PR 줄에 적힌 저장소다
 function swapOps(item: Item, row: CloudRecord, old: { number: number; branch: string }, pr: number, repo: string, shared: boolean): { ops: BoardOp[]; kept: string[] } {
   const { id } = item
   const rows = rowsOfPr(item, repo, old.number)
   const workers = boardWorkerRows(item).filter((one) => one.pr === old.number)
-  const merge = stagesOf(item)?.merge
-  const step = itemSteps(item).find((one) => one.number === merge && new RegExp(`#${old.number}(?![0-9A-Za-z])`).test(one.text))
+  const step = mergeStepOf(item, old.number)
   if (prNumbers(item["merged-pr"]).has(String(old.number))) return { ops: [], kept: [`#${old.number} 의 머지가 이미 반영돼 되돌리지 않았다`] }
   if (!listed(item, old.number) && rows.length + workers.length === 0 && !step) return { ops: [], kept: [] }
   const keep = (why: string) => ({ ops: [], kept: [`#${old.number} 은 ${why} 떼지 않았다`] })
@@ -210,7 +204,8 @@ export async function linkCloudPrs(repo: string, rows: CloudRecord[], mine: OwnP
       }
       if (now) {
         // 항목을 아직 모르면 그 번호가 전부터 있었는지도 모른다
-        const fresh = now.pr !== null && !now.prOnBoard && now.item !== null && !listed(boardItemOf(repo, now.item), now.pr)
+        const before = now.item === null ? undefined : boardItemOf(repo, now.item)
+        const fresh = now.pr !== null && !now.prOnBoard && before !== undefined && !prWritten(before, mainCheckout(repo), now.pr)
         await settleCloudBoard(repo, now, log)
         const wrote = fresh && listed(boardItemOf(repo, now.item), now.pr!)
         if (now.oldPr) {
