@@ -288,6 +288,12 @@ describe("cmux", () => {
     ])
   })
 
+  test("open 의 시간 인자가 틀리면 탭을 열기 전에 멈춘다", (t) => {
+    const { box, argvs } = backend(t, "cmux", [{ stdout: "OK surface=surface:2\n" }])
+    assert.equal(box.run(["open", "https://c", "10s"]).code, 1)
+    assert.deepEqual(argvs(), [])
+  })
+
   test("surface 번호는 유니코드 숫자도 읽는다", (t) => {
     const { box } = backend(t, "cmux", [{ args: ["open"], stdout: "OK surface=surface:٢\n" }])
     assert.equal(box.run(["open", "https://c"]).stdout, "surface:٢\n")

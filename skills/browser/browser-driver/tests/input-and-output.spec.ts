@@ -107,6 +107,15 @@ describe("출력 분리", () => {
     assert.deepEqual([snap.code, snap.stdout], [0, `버튼${fakeEnd}본문\n`], snap.stderr)
   })
 
+  test("페이지의 글에 업데이트 알림 표식이 있어도 값을 자르지 않는다", (t) => {
+    const text = `앞\n${NOTICE} 를 설명하는 문서\n뒤`
+    const after = `${NOTICE} 업데이트가 있다\n`
+    const snap = ego(t, egoOutEnd(text, after)).box.run(["snap", "9:p2"])
+    assert.deepEqual([snap.code, snap.stdout, snap.stderr], [0, `${text}\n`, after])
+    const js = ego(t, egoOutEnd(JSON.stringify(text), after)).box.run(["js", "9:p2", "document.body.innerText"])
+    assert.deepEqual([js.code, js.stdout, js.stderr], [0, `${text}\n`, after])
+  })
+
   test("표식의 무작위 값은 실행마다 새로 만든다", (t) => {
     const { box, script } = ego(t, "")
     box.run(["url", "9:p2"], { BROWSER_EGO_MARK_NONCE: "" })
@@ -316,6 +325,28 @@ describe("인자 해석", () => {
   test("숫자로 보이지만 int 로 못 읽는 공간 번호는 1 로 끝난다", (t) => {
     const { box } = ego(t)
     assert.equal(box.run(["url", "²:p1"]).code, 1)
+  })
+
+  test("남는 인자는 버리지 않고 2 로 거절하며 백엔드를 부르지 않는다", (t) => {
+    const { box, fake } = ego(t, egoOut(""))
+    const cases: [string[], string][] = [
+      [["close", "1:p1", "1:p2"], "close <handle>"],
+      [["url", "1:p1", "x"], "url <handle>"],
+      [["snap", "1:p1", "x"], "snap <handle>"],
+      [["open", "https://a", "500", "x"], "open <url> [ready_timeout_ms]"],
+      [["nav", "1:p1", "https://a", "500", "x"], "nav <handle> <url> [ready_timeout_ms]"],
+      [["ready", "1:p1", "500", "x"], "ready <handle> [timeout_ms]"],
+      [["waitjs", "1:p1", "true", "500", "x"], "waitjs <handle> <condition> [timeout_ms]"],
+      [["pages", "Profile", "2"], "pages [profile]"],
+      [["spaces", "my", "repo"], "spaces [prefix]"],
+      [["shot", "1:p1", "/tmp/a.png", "x"], "shot <handle> [path] [--size WxH]"],
+    ]
+    for (const [args, usage] of cases) {
+      const done = box.run(args)
+      assert.deepEqual([done.code, done.stdout], [2, ""], args.join(" "))
+      assert.ok(done.stderr.startsWith("인자가 ") && done.stderr.includes(usage), done.stderr)
+    }
+    assert.equal(fake.calls().length, 0)
   })
 
   test("reset 인자를 검사한다", (t) => {

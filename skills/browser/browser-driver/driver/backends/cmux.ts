@@ -71,8 +71,9 @@ export class CmuxBackend extends Backend {
 
   dispatch(cmd: string, args: any[]): unknown {
     if (cmd === "open") {
-      const out = this.cmux("browser", "open", args[0])
+      // 시간 인자를 먼저 읽는다. 탭을 연 뒤에 실패하면 핸들을 내지 못한 탭이 남는다
       const timeout = args.length > 1 ? parsePyInt(args[1]) : READY_TIMEOUT_DEFAULT
+      const out = this.cmux("browser", "open", args[0])
       const m = /surface=(surface:\p{Nd}+)/u.exec(out)
       let surface: string
       if (!m) {
