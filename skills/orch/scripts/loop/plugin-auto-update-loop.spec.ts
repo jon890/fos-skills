@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
@@ -48,4 +48,31 @@ test("설치 실패 알림과 다시 뜨기 알림의 결과 꼬리를 연결한
   assert.match(pluginUpdateNoticeSuffix(report, "1.2.0"), /fos-skills 1\.2\.0 설치 실패/)
   assert.equal(pluginUpdateNoticeSuffix(report, "1.3.0"), "")
   assert.equal(pluginUpdateNoticeSuffix(null, "1.2.0"), "")
+})
+
+test("설치 실패를 어느 Run 에도 알리지 못하면 알린 표시를 지워 다음 확인이 다시 알린다", async (t) => {
+  const repo = tempDir("plugin-update-unsent-", t)
+  const saved = process.env.ORCH_PLUGIN_UPDATE_STATE_DIR
+  t.after(() => {
+    if (saved === undefined) delete process.env.ORCH_PLUGIN_UPDATE_STATE_DIR
+    else process.env.ORCH_PLUGIN_UPDATE_STATE_DIR = saved
+  })
+  process.env.ORCH_PLUGIN_UPDATE_STATE_DIR = repo
+  const file = join(repo, "plugin-auto-update.json")
+  const report: UpdateReport = {
+    version: "1.2.0",
+    checkedAt: 1000,
+    failureNotified: "1.2.0",
+    notifyFailure: true,
+    results: [{ configDir: join(repo, "claude"), scope: "user", oldVersion: "1.0.0", result: "failed", reason: "실패" }],
+  }
+  const update = async () => {
+    writeFileSync(file, JSON.stringify(report))
+    return report
+  }
+  const notified = () => JSON.parse(readFileSync(file, "utf8")).failureNotified
+  await checkPluginUpdates(repo, () => true, update)
+  assert.equal(notified(), "1.2.0")
+  await checkPluginUpdates(repo, () => false, update)
+  assert.equal(notified(), undefined)
 })

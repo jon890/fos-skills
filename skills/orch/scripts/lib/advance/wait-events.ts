@@ -159,7 +159,7 @@ export async function checkWaitEvents(repo: string, opts: WaitEventsOptions): Pr
         writeBoard(board, (fresh) => {
           const item = find(fresh, line.id)
           const open = item !== undefined && stepsOf(item).steps.some((step) => step.number === line.number && !step.done && step.text === line.text)
-          return open ? [{ kind: "step", id: line.id, number: String(line.number) }] : { refuse: { kind: "retry-later", message: `${line.id} ${line.number} 줄이 바뀌었다` } }
+          return open ? [{ kind: "step", id: line.id, number: String(line.number), exact: true }] : { refuse: { kind: "retry-later", message: `${line.id} ${line.number} 줄이 바뀌었다` } }
         })
       for (const line of lines) {
         const verdict: WaitVerdict | undefined =

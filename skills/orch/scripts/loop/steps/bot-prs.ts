@@ -33,6 +33,7 @@ import { repoQueues } from "../../lib/queue/queue-process.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { parseBotPrs, type BotPrEntry, type BotPrState } from "./bot-prs.schema.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
+import { ownedPrs } from "../pr-ownership.ts"
 import { reporter } from "./errors.ts"
 import { processes } from "./queue-turns.ts"
 import type { Proc } from "./queue-turns.ts"
@@ -101,8 +102,16 @@ function announce(ctx: StepContext, state: BotPrState, rows: Map<number, { row: 
 
 async function botPrStep(ctx: StepContext, others: OtherPr[], state: BotPrState, errors: Set<string>): Promise<void> {
   // 1. 지난 항목
-  const matched = others.filter((pr) => ctx.botPrs.some((rule) => matchesRule(pr, rule)) && !ctx.skipPeerPr(pr.number, pr.branch))
-  const open = new Set(matched.map((pr) => `${pr.number}@${pr.head}`))
+  const {
+    owned: matched,
+    unread,
+    errors: failed,
+  } = ownedPrs(
+    others.filter((pr) => ctx.botPrs.some((rule) => matchesRule(pr, rule))),
+    ctx.skipPeerPr,
+  )
+  for (const reason of failed) errors.add(reason)
+  const open = new Set([...matched, ...unread].map((pr) => `${pr.number}@${pr.head}`))
   for (const key of Object.keys(state.entries)) if (!open.has(key)) delete state.entries[key]
 
   // 2. 끝난 큐

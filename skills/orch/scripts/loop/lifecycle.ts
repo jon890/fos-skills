@@ -159,7 +159,7 @@ import { announce, coordinatorActivity, moveWorkers, notifyMoved, pendingRuns, s
 import { busyReason, decide, HANDOVER_ENV, handOver, heirEntry, newSelfUpdate, observe, pendingHeir, releaseHandoverStderr } from "./self-update.ts"
 import { watchModels } from "./model-watch.ts"
 import { refreshRoutingPolicy } from "../lib/usage/routing-policy.ts"
-import { readUpdateReport, updatePlugins, updateStateDir, updateSummary, type UpdateReport } from "./plugin-auto-update.ts"
+import { forgetFailureNotice, readUpdateReport, updatePlugins, updateStateDir, updateSummary, type UpdateReport } from "./plugin-auto-update.ts"
 import { watchPluginHookTrust } from "./plugin-hook-trust.ts"
 import { readKeys } from "../core/config-zone.ts"
 import { loadConfig } from "../lib/config.ts"
@@ -184,11 +184,12 @@ const POLL_MS = 100
 // --start 의 명의 확인 조회 한도
 const PROBE_MS = 30_000
 
-export async function checkPluginUpdates(repo: string, notify: (report: UpdateReport) => void, update = updatePlugins): Promise<void> {
+// notify 가 false 를 돌려주면 어느 Run 에도 알리지 못한 것이다. 알린 표시를 지워 다음 확인이 다시 알린다
+export async function checkPluginUpdates(repo: string, notify: (report: UpdateReport) => unknown, update = updatePlugins): Promise<void> {
   const { auto_update } = readKeys(loadConfig(repo), "plugin", ["auto_update"])
   if (!auto_update) return
   const report = await update()
-  if (report?.notifyFailure) notify(report)
+  if (report?.notifyFailure && notify(report) === false) forgetFailureNotice(report)
 }
 
 export function pluginUpdateNoticeSuffix(report: UpdateReport | null, targetVersion: string | null): string {
@@ -998,22 +999,23 @@ export function causeKey(reason: string): string {
   return reason.replace(/\d+/g, "#")
 }
 
+// 틱 자식 출력의 마지막 줄이 결과 줄이면 그 값, 아니면 null
+function resultLine(out: string[]): TickResult | null {
+  const last = out.at(-1)
+  if (last === undefined) return null
+  try {
+    const parsed = JSON.parse(last) as TickResult
+    return parsed && typeof parsed === "object" && typeof parsed.tick_at === "string" ? parsed : null
+  } catch {
+    return null
+  }
+}
+
 // 틱 자식의 출력에서 결과 줄을 꺼내고 나머지를 로그로 옮긴다
 function tickResult(done: RunResult, staleLogged = false): { result: TickResult | null; reason: string | null } {
   const out = lines(done.stdout)
-  let result: TickResult | null = null
-  const last = out.at(-1)
-  if (last !== undefined) {
-    try {
-      const parsed = JSON.parse(last) as TickResult
-      if (parsed && typeof parsed === "object" && typeof parsed.tick_at === "string") {
-        result = parsed
-        out.pop()
-      }
-    } catch {
-      // 결과 줄이 아니다
-    }
-  }
+  const result = resultLine(out)
+  if (result) out.pop()
   for (const line of [...out, ...lines(done.stderr)]) if (!staleLogged || !line.startsWith("STALE-BUNDLE ")) log(line)
   const cause = tickCause(out, lines(done.stderr))
   const detail = cause === null ? "" : `: ${cause}`
@@ -1202,12 +1204,14 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
           if (causeKey(state.errors[key] ?? "") !== causeKey(reason)) {
             try {
               sendNotice("WATCH-ERROR", null, `slow-tick: ${reason}`, state.run, ctx.repo)
+              state.errors[key] = reason
             } catch (e) {
               log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
             }
           }
         }
-        state.errors[key] = reason
+        // 알리지 못했으면 적지 않아 다음 느린 틱의 같은 실패가 다시 알린다
+        if (reason === null || causeKey(state.errors[key] ?? "") === causeKey(reason)) state.errors[key] = reason
         dropStaleErrors(state.errors, runs, state.run)
         if (missingRepo(ctx.repo)) return
         save()
@@ -1230,7 +1234,13 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       }
       runs = registeredRuns(ctx.repo).map((entry) => entry.run)
       if (hadRuns && runs.length === 0) {
-        if (slow) await slow
+        if (slow) {
+          await slow
+          // 기다리는 동안 살아 있는 루프를 보고 합류한 Run 이 있으면 끝내지 않는다
+          runs = registeredRuns(ctx.repo).map((entry) => entry.run)
+        }
+      }
+      if (hadRuns && runs.length === 0) {
         log("LOOP-EMPTY 등록된 Run 이 없어 루프를 끝낸다")
         return 0
       }
@@ -1260,16 +1270,30 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
       })
       // 신호로 끝내는 중이면 끊긴 틱을 실패로 알리지 않는다
       if (missingRepo(ctx.repo)) return signalCode(stopping() ?? "SIGTERM")
+      // 결과는 바로 저장한다. 아래의 플러그인 갱신이 길어지는 동안 루프가 끝나면 다음 루프가 이미 보낸 알림을 다시 보낸다
+      const ticked = resultLine(lines(done.stdout))
+      if (ticked) {
+        state.last_tick = ticked.tick_at
+        for (const [source, value] of Object.entries(ticked.errors ?? {})) state.errors[source] = value ?? null
+        // 열린 PR 을 읽지 못한 틱은 ci 가 없다. 그때는 이전 값을 둔다
+        if (isObject(ticked.ci)) state.ci = ciEntries(ticked.ci)
+        // 멈춤 확인이 실패한 틱은 stalls 가 없다. 그때도 이전 값을 둔다
+        if (isObject(ticked.stalls)) state.stalls = stallEntries(ticked.stalls)
+        save()
+      }
       if (!once) {
         try {
           await checkPluginUpdates(ctx.repo, (report) => {
+            let sent = false
             for (const run of registeredRuns(ctx.repo)) {
               try {
                 sendNotice("PLUGIN-UPDATE-FAIL", null, updateSummary(report), run.run, ctx.repo)
+                sent = true
               } catch (e) {
                 log(`NOTICE-FAIL PLUGIN-UPDATE-FAIL ${oneLine(e)}`)
               }
             }
+            return sent
           })
         } catch (e) {
           log(`PLUGIN-UPDATE-FAIL ${oneLine(e)}`)
@@ -1301,15 +1325,7 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         const changed = observe(update, currentBundle(ownBundle(), configDir), Date.now(), ownBundle())
         if (changed) log(changed)
       }
-      const { result, reason } = tickResult(done, update.target !== null)
-      if (result) {
-        state.last_tick = result.tick_at
-        for (const [source, value] of Object.entries(result.errors ?? {})) state.errors[source] = value ?? null
-        // 열린 PR 을 읽지 못한 틱은 ci 가 없다. 그때는 이전 값을 둔다
-        if (isObject(result.ci)) state.ci = ciEntries(result.ci)
-        // 멈춤 확인이 실패한 틱은 stalls 가 없다. 그때도 이전 값을 둔다
-        if (isObject(result.stalls)) state.stalls = stallEntries(result.stalls)
-      }
+      const { reason } = tickResult(done, update.target !== null)
       state.ticks = n
       const tickKey = state.run ? `tick@${state.run}` : "tick"
       if (reason !== null) {
