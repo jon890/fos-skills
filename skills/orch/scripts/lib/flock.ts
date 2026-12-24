@@ -40,11 +40,12 @@ export function withLocker<T>(locker: Locker, action: () => T): T {
   return lockers.run(locker, action)
 }
 
-export async function locked<T>(lockFile: string, fn: () => T, stop?: LockStop): Promise<T> {
+// start 는 잠금을 쥘 도우미를 띄운다. 이 함수의 테스트만 가짜 자식을 준다
+export async function locked<T>(lockFile: string, fn: () => T, stop?: LockStop, start: typeof spawn = spawn): Promise<T> {
   const locker = lockers.getStore()
   if (locker) return locker(lockFile, fn, stop)
   const name = basename(lockFile)
-  const helper = spawn("perl", ["-e", LOCK_HELPER, lockFile], { stdio: ["pipe", "pipe", "pipe"], detached: true })
+  const helper = start("perl", ["-e", LOCK_HELPER, lockFile], { stdio: ["pipe", "pipe", "pipe"], detached: true })
   const closed = new Promise<void>((resolve) => helper.once("close", () => resolve()))
   helper.stdin.on("error", () => {})
   let acquired = false
