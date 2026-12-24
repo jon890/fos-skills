@@ -139,12 +139,55 @@ test("옮긴 뒤에 반영한 머지나 옮겼다가 다시 뗀 항목을 되돌
   assert.equal(state()[0], "doing")
 })
 
-test("머지 반영 뒤 줄을 고쳐 끝난 항목의 상태를 사람이 바꿨으면 되돌리기를 거절한다", () => {
+test("머지 반영 뒤 줄을 고쳐 끝난 항목의 상태를 사람이 바꿨으면 그 상태를 남기고 되돌린다", () => {
   seed({ pr: 70, "merged-pr": 77, "pr-rows": [row(1, open(70)), row(2)] })
   ok(rowMerge)
   ok(move(2, "77"))
   ok({ kind: "set", id: "a", status: "wait" })
-  const refused = transact(file, () => [undo])
-  assert.equal(refused.ok, false)
-  assert.match(refused.ok ? "" : refused.refusal.message, /status 칸/)
+  ok(undo)
+  assert.deepEqual(state(), ["wait", undefined, "w", ["70", "77m"]])
+})
+
+test("머지가 닫은 항목을 다시 열고 새 워크트리를 적은 뒤 줄을 옮겨 또 끝내도, 되돌리면 다시 열린다", () => {
+  seed({ pr: 70, "merged-pr": 77, "pr-rows": [row(1, open(70)), row(2, merged(77))] })
+  ok(rowMerge)
+  ok(detach(2, "77"))
+  ok({ kind: "set", id: "a", fields: { worktree: "w2" } })
+  ok(move(2, "77"))
+  assert.equal(state()[0], "done")
+  ok(undo)
+  assert.deepEqual(state(), ["doing", undefined, "w", ["70", "77m"]])
+})
+
+test("머지를 반영한 PR 을 줄에 걸었다가 떼거나 다른 줄로 옮겨도 되돌린다", () => {
+  for (const [fix, rows] of [
+    [detach(1, "70"), ["", ""]],
+    [move(2, "70"), ["", "70"]],
+  ] as const) {
+    seed({ pr: 70, "pr-rows": [row(1), row(2)] })
+    ok(fieldMerge)
+    ok(move(1, "70"))
+    ok(fix)
+    ok(undo)
+    assert.deepEqual(state(), ["doing", undefined, "w", rows])
+  }
+})
+
+test("머지가 만들거나 직접 끝낸 줄을 고친 뒤에는 되돌리기를 거절하고 줄을 지킨다", () => {
+  const refuse = () => {
+    const saved = state()
+    const result = transact(file, () => [undo])
+    assert.match(result.ok ? "되돌렸다" : result.refusal.message, /pr-row:r1 칸/)
+    assert.deepEqual(state(), saved)
+  }
+  const prRows = [1, 2].map((number) => ({ number, name: `줄 ${number}`, requirements: ["REQ1"], predecessors: [] }))
+  seed({ pr: 70 }, false)
+  ok({ kind: "feature-advance", id: "a", pr: "70", done: "1", status: "doing", prRows, design: "c1", guard: {}, auto: merge70 })
+  ok(move(1, "70"))
+  refuse()
+
+  seed({ pr: 70, "merged-pr": 77, "pr-rows": [row(1, merged(77), open(70))] })
+  ok(rowMerge)
+  ok(detach(1, "70"))
+  refuse()
 })
