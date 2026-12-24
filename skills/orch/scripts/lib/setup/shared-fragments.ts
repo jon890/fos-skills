@@ -170,7 +170,7 @@ export function fragmentError(file: string, error: unknown): string {
   return `FRAGMENT-INVALID ${file} ${(error as Error).message}`
 }
 
-// auto 는 상주 루프가 갱신 PR 을 여는 저장소(pipeline.fragment_prs)인지다. 그런 저장소에는 손으로 반영하는 명령 대신 루프가 할 일을 알린다
+// auto 는 상주 루프가 갱신 PR 을 여는 저장소(pipeline.fragment_prs)인지다. 그런 저장소에는 루프가 할 일을 반영 명령과 함께 알린다
 export function fragmentDoctorLines(dir: string, auto = false): string[] {
   const root = worktreeRoot(dir)
   if (!root) return []
