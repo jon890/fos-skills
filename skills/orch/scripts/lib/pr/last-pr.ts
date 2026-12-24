@@ -221,9 +221,10 @@ export function judgeLastPr(repo: string, pr: MergedPr, rules: LastPrRules, { fr
       // 브랜치 줄이 없는 지시서는 아직 시작하지 않은 일이라 남은 것으로 센다
       let merged = branches.length > 0
       for (const branch of branches) {
-        const rows = list(repo, { state: "merged", head: branch, fields: "number", limit: 1, order: ["state", "head", "json", "limit"] }, fresh)
+        const rows = list(repo, { state: "merged", head: branch, fields: "number,isCrossRepository", limit: 100, order: ["state", "head", "json", "limit"] }, fresh)
         if (rows === null) return unknown(`${basename(spec.path)} 의 브랜치 ${branch} 의 PR 을 읽지 못했다`, number, true)
-        if (rows.length === 0) merged = false
+        // --head 는 포크의 같은 이름 브랜치도 찾는다. 그 PR 은 이 지시서의 PR 이 아니다
+        if (rows.every((row) => row.isCrossRepository === true)) merged = false
       }
       if (!merged) specs.push(basename(spec.path))
     }

@@ -228,3 +228,19 @@ test("제목에 업무 번호가 없어도 브랜치 이름으로 마지막 PR �
   assert.equal(sibling.last, false)
   assert.deepEqual(sibling.prs, ["#2199"])
 })
+
+test("포크에서 온 같은 이름 브랜치의 머지된 PR 은 지시서를 끝낸 PR 로 보지 않는다", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "last-pr-"))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  memory = new MemoryGit()
+  const specDir = join(repo, ".orch", "specs")
+  mkdirSync(specDir, { recursive: true })
+  writeFileSync(join(specDir, "spec-next.md"), "업무: PROJ-1\n브랜치: `fix/login`\n")
+  const rules = { taskPattern: /(PROJ-\d+)/, specTaskPattern: /(PROJ-\d+)/, specsDir: specDir }
+  const merged = (isCrossRepository: boolean) => ({ state: "MERGED", title: "로그인 고침", headRefName: "fix/login", isCrossRepository })
+  const last = (prs: Record<string, PrFacts>) => judge(repo, { number: "10", title: "PROJ-1 변경", branch: "work" }, rules, prs)
+  const fork = last({ 12: merged(true) })
+  assert.equal(fork.last, false)
+  assert.deepEqual(fork.specs, ["spec-next.md"])
+  assert.equal(last({ 12: merged(true), 11: merged(false) }).last, true)
+})
