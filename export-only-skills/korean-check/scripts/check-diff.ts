@@ -56,7 +56,7 @@
 //        (2 로 끝났거나, 띄우지 못했거나, 신호로 끝났거나, 잡지 않은 예외로 1 을 내며 죽었다. 판정은 checkerCode 다)
 // --staged 도 같다. 다만 금지어 발견은 줄의 `: 금지어 "` 꼴로 알아본다. 경로에 그 낱말이 든 파일의 경고가 커밋 거절로 바뀌지 않게 한다.
 //
-// 한계: 가독성 검사기의 TILDE 발견은 단락의 첫 줄 번호로 나온다.
+// 한계: 가독성 검사기의 TILDE, PARA 발견은 단락의 첫 줄 번호로 나온다.
 // 단락 중간에 더한 줄 때문에 걸려도 첫 줄이 기존 줄이면 「기존 줄」 로 분류된다.
 
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
