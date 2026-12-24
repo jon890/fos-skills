@@ -102,7 +102,8 @@
 // 순서와 자리 판정에는 쓰지 않는다.
 // 등록이나 자리 잡기에서 잠금을 기다리는 중에 INT, TERM, HUP 을 받으면 기다림을 멈추고 128+신호 번호로 끝난다.
 // 등록 전이면 지울 등록이 없고, 등록 뒤면 반납할 때 잠금을 다시 기다려 등록을 지운다.
-// 끝난 pid 의 등록은 다음 검사에서 회수하고, 정상 종료와 INT, TERM, HUP 때는 명령이 끝난 뒤 자리를 반납한다.
+// 끝난 pid 의 등록은 다음 검사에서 회수한다. 등록 파일을 쓴 뒤에 시작한 프로세스가 그 pid 를 쓰고 있거나, 부모가 거두지 않은 좀비여도 끝난 것이다(entryAlive).
+// 정상 종료와 INT, TERM, HUP 때는 명령이 끝난 뒤 자리를 반납한다.
 // 신호를 받으면 명령의 프로세스 그룹에 TERM 을 보내고 KILL 유예(기본 10초, ORCH_KILL_GRACE_SEC) 뒤에도 살아 있으면 KILL 을 보낸다.
 // macOS 에서는 slot 폴더와 명령의 TMPDIR 를 실경로로 푼다. 기본 slot 폴더는 저장소 밖 머신 폴더라 모든 저장소와 워크트리가 함께 쓴다.
 //
@@ -127,7 +128,7 @@ import { defaultBase, git } from "../lib/git.ts"
 import { readState, stateFile } from "../lib/state-layout.ts"
 import { execCommand, killGroup, run, scriptCommand, signalCode } from "../lib/proc.ts"
 import { shellCall } from "../core/shell-args.ts"
-import { alive } from "../lib/process.ts"
+import { alive, sameProcess } from "../lib/process.ts"
 import { scriptPath } from "../lib/commands.ts"
 import { locked as lockedFile } from "../lib/flock.ts"
 import type { LockStop } from "../lib/flock.ts"
@@ -267,6 +268,18 @@ function locked<T>(lockFile: string, fn: () => T, lock: Lock = deps.lock): Promi
   })
 }
 
+// pid 가 아직 도는 heavy-slot 인지. since 는 등록 파일을 마지막으로 쓴 시각(epoch ms)이고, 그 뒤에 시작한 프로세스는 pid 를 물려받은 남이다.
+// 좀비는 신호 0 에 살아 있다고 답한다. pid 1 이 자식을 거두지 않는 컨테이너에서는 계속 남으므로 /proc 의 상태로 가린다. /proc 이 없는 macOS 에서는 보지 않는다
+function entryAlive(pid: number, since?: number, proc = "/proc"): boolean {
+  if (!(since === undefined ? alive(pid) : sameProcess(pid, since))) return false
+  try {
+    // 둘째 칸(명령 이름)에는 괄호와 공백이 들 수 있어 마지막 괄호 뒤의 상태를 읽는다
+    return !/^.*\) Z /s.test(readFileSync(join(proc, String(pid), "stat"), "utf8"))
+  } catch {
+    return true
+  }
+}
+
 const laneOfRow = (row: Row): Lane => row.lane ?? "short"
 
 // 하나의 파일 잠금 아래 등록과 선점을 처리해 pid 기록이 중간에 드러나지 않는다.
@@ -277,7 +290,7 @@ export class Queue {
   readonly entry: string
   // 자리를 잡을 때 등록에 적는 명령줄(머리 주석의 "대기열")
   readonly command: string
-  private readonly isAlive: (pid: number) => boolean
+  private readonly isAlive: (pid: number, since?: number) => boolean
   // 등록 파일을 쓰려 했는지. 쓰기 전에 멈췄으면 반납할 때 잠금을 기다리지 않는다
   private written = false
   private readonly now: () => number
@@ -294,7 +307,9 @@ export class Queue {
     slots: number,
     opts: {
       pid?: number
-      alive?: (pid: number) => boolean
+      alive?: (pid: number, since?: number) => boolean
+      // 테스트가 바꾸는 /proc 폴더
+      proc?: string
       command?: string
       now?: () => number
       worktree?: string
@@ -310,7 +325,7 @@ export class Queue {
     this.root = real(root)
     this.slots = slots
     this.pid = opts.pid ?? process.pid
-    this.isAlive = opts.alive ?? alive
+    this.isAlive = opts.alive ?? ((pid, since) => entryAlive(pid, since, opts.proc))
     this.command = opts.command ?? ""
     this.now = opts.now ?? Date.now
     this.worktree = opts.worktree
@@ -344,7 +359,9 @@ export class Queue {
       if (!/^\d+$/.test(stem)) throw new Error(`queue entry name is not a pid: ${join(this.root, name)}`)
       const pid = Number(stem)
       const file = join(this.root, name)
-      if (!this.isAlive(pid)) {
+      // 자기 등록은 register 가 새로 쓴 것이라 시각을 보지 않는다
+      const since = pid === this.pid ? undefined : statSync(file, { throwIfNoEntry: false })?.mtimeMs
+      if (!this.isAlive(pid, since)) {
         rmSync(file, { force: true })
         continue
       }
@@ -365,6 +382,8 @@ export class Queue {
   // ticket 을 주면 그 순서로 등록한다. 원격이 안 돼 맥 대기열로 돌아올 때 처음 순서를 지키려는 것이다(스펙 REQ13)
   register(exclusive: boolean, ticket = newTicket()): Promise<void> {
     return this.lock(() => {
+      // 같은 pid 를 쓰던 죽은 검사의 등록이 남아 있으면 아래 rows 가 산 등록으로 읽는다
+      rmSync(this.entry, { force: true })
       if (this.mode === "fixed" && this.rows().some((row) => row.slots !== this.slots)) throw new Error("active queue uses a different HEAVY_SLOTS value")
       const row: Row = { pid: this.pid, ticket, exclusive, held: false, slots: this.mode === "machine" ? 0 : this.slots, worktree: this.worktree }
       if (this.mode === "machine") {
@@ -425,11 +444,12 @@ export class Queue {
     return join(this.root, "allowance.state")
   }
 
-  // 잠금 아래에서만 부른다. 깨졌거나 없으면 허용량 0 이다
+  // 잠금 아래에서만 부른다. 깨졌거나 없으면 허용량 0 이다.
+  // raisedAt 이 간격보다 먼 미래면(시계가 크게 되돌아갔다) 그 시각까지 아무도 늘리지 못하므로 깨진 것으로 본다
   private readAllowance(): Allowance {
     try {
       const raw = JSON.parse(readFileSync(this.allowanceFile(), "utf8")) as Partial<Allowance>
-      if (typeof raw.capacity === "number" && typeof raw.raisedAt === "number") {
+      if (typeof raw.capacity === "number" && typeof raw.raisedAt === "number" && raw.raisedAt - this.now() <= this.raiseMs) {
         return {
           capacity: raw.capacity,
           raisedAt: raw.raisedAt,
@@ -662,8 +682,8 @@ export type SlotDeps = {
   killGroup: (pid: number, signal: NodeJS.Signals) => void
   // 이 프로세스를 명령으로 바꾼다(중첩 호출과 가벼운 명령). 바꾸지 못하면 종료 코드다
   exec: (argv: string[], label: string) => number
-  // pid 가 살아 있는지. 등록 회수와 부른 쪽 감시가 쓴다
-  alive: (pid: number) => boolean
+  // pid 가 살아 있는지. 등록 회수와 부른 쪽 감시가 쓴다. since 를 주면 그 뒤에 시작한 프로세스는 다른 프로세스로 본다
+  alive: (pid: number, since?: number) => boolean
   // INT, TERM, HUP 을 받으면 handler 를 부르게 건다
   onSignals: (handler: (signal: NodeJS.Signals) => void) => void
   runRemote: typeof runRemote
@@ -675,7 +695,7 @@ const REAL: SlotDeps = {
   spawn: (command, args, options) => spawn(command, args, options),
   killGroup,
   exec: execCommand,
-  alive: (pid) => alive(pid),
+  alive: (pid, since) => entryAlive(pid, since),
   onSignals: (handler) => {
     process.on("SIGINT", handler)
     process.on("SIGTERM", handler)

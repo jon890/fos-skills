@@ -11,7 +11,7 @@
 // 진입점(bin/orch.ts)이 `orch slot heavy -- <명령>` 을 slot/heavy-slot.ts 로 푸는지 함수로 본다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
@@ -34,6 +34,7 @@ import {
 import type { Heavy, SlotDeps } from "./heavy-slot.ts"
 import { DEFAULT_HOLD_MAX_SEC, holdMaxSec, overHeld } from "../lib/machine/heavy-hold.ts"
 import { withRun } from "../lib/proc.ts"
+import { withPidTable } from "../lib/process.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
@@ -302,6 +303,79 @@ describe("Queue", () => {
     assert.equal(existsSync(join(slots, "10.json")), false)
     assert.equal(await q.claim(), true)
     await q.cleanup()
+  })
+
+  // 등록 파일을 쓴 시각과 그 pid 를 지금 쓰는 프로세스의 시작 시각(ps 의 lstart)을 정하고, 자리 하나짜리 대기열에서 잡아 본다.
+  // pid 는 모두 살아 있다고 답한다
+  async function claimBehind(body: string, wroteAt: string, startedAt: string): Promise<boolean> {
+    mkdirSync(slots, { recursive: true })
+    const file = join(slots, "4242.json")
+    writeFileSync(file, body)
+    utimesSync(file, new Date(wroteAt), new Date(wroteAt))
+    const lstart = new Date(startedAt).toUTCString().replace(/^(\w+), (\d+) (\w+) (\d+) (\S+) GMT$/, "$1 $3 $2 $5 $4")
+    return await withPidTable({ signal: () => {} }, () =>
+      withRun(
+        (argv) => (argv[0] === "ps" && argv.includes("4242") ? ok(`${lstart}\n`) : { ...ok(), code: 1 }),
+        async () => {
+          const q = queue(1)
+          await q.register(false)
+          const got = await q.claim()
+          await q.cleanup()
+          return got
+        },
+      ),
+    )
+  }
+  const HELD = JSON.stringify({ pid: 4242, ticket: 1, held: true, exclusive: false, slots: 1 })
+
+  test("자리를 쥔 채 죽은 검사의 pid 를 다른 프로세스가 다시 쓰면 그 등록을 회수한다", async () => {
+    assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z"), true)
+    assert.equal(existsSync(join(slots, "4242.json")), false)
+  })
+
+  test("깨진 등록도 그 pid 를 다른 프로세스가 다시 쓰고 있으면 회수해, 뒤의 검사가 모두 실패하지 않는다", async () => {
+    assert.equal(await claimBehind("{", "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z"), true)
+  })
+
+  test("등록을 쓰기 전에 시작한 프로세스는 오래 자리를 쥐어도 회수하지 않는다", async () => {
+    assert.equal(await claimBehind(HELD, "2026-12-01T03:00:00Z", "2026-12-01T00:00:00Z"), false)
+    assert.equal(existsSync(join(slots, "4242.json")), true)
+  })
+
+  test("죽었지만 부모가 거두지 않은 좀비의 등록은 회수하고, 자는 프로세스의 등록은 남긴다", async () => {
+    const proc = join(tmp, "proc")
+    for (const [state, free] of [
+      ["S", false],
+      ["Z", true],
+    ] as const) {
+      rows([4242, 1, true, true])
+      mkdirSync(join(proc, "4242"), { recursive: true })
+      writeFileSync(join(proc, "4242", "stat"), `4242 (node) x) ${state} 1 4242 4242 0\n`)
+      const got = await withPidTable({ signal: () => {} }, () =>
+        withRun(
+          () => ({ ...ok(), code: 1 }),
+          async () => {
+            const q = queue(3, { proc })
+            await q.register(false)
+            const claimed = await q.claim()
+            await q.cleanup()
+            return claimed
+          },
+        ),
+      )
+      assert.equal(got, free, state)
+    }
+  })
+
+  test("죽은 검사가 남긴 등록과 pid 가 같아도 자기 등록으로 새로 쓴다", async () => {
+    mkdirSync(slots, { recursive: true })
+    for (const stale of ["{", JSON.stringify({ pid: process.pid, ticket: 1, held: true, exclusive: true, slots: 7 })]) {
+      writeFileSync(join(slots, `${process.pid}.json`), stale)
+      const q = queue(1, { alive: () => true })
+      await q.register(false)
+      assert.equal(await q.claim(), true, stale)
+      await q.cleanup()
+    }
   })
 
   test("등록 시각이 같으면 pid 가 작은 것이 먼저다", async () => {
@@ -896,6 +970,20 @@ describe("맥 상태 방식의 자리 잡기", () => {
     await d.register(false)
     assert.equal((await c.claimMachine(true)).ok, true, "기한이 지나도 raisedAt 에서 2분이 지나 늘릴 수 있다")
     assert.deepEqual(await d.claimMachine(true), { ok: false, why: "queue", head: true }, "남겨 둔 자리는 하나뿐이다")
+  })
+
+  test("늘린 시각이 간격보다 먼 미래로 적혀 있으면 깨진 기록으로 보고, 그 시각까지 멈추지 않는다", async () => {
+    mkdirSync(slots, { recursive: true })
+    writeFileSync(join(slots, "allowance.state"), JSON.stringify({ capacity: 3, raisedAt: T + 86_400_000, last: "short" }))
+    const a = queue(101)
+    const b = queue(102)
+    await a.register(false)
+    await b.register(false)
+    assert.deepEqual(await a.claimMachine(true), { ok: true, head: true })
+    assert.deepEqual(allowance(), { capacity: 1, raisedAt: T, last: "short" })
+    assert.deepEqual(await b.claimMachine(true), { ok: false, why: "queue", head: true }, "깨진 허용량을 이어 쓰지 않고 간격을 지킨다")
+    now = T - 5_000
+    assert.deepEqual(await b.claimMachine(true), { ok: false, why: "queue", head: true }, "시계가 조금 되돌아간 것으로는 간격을 건너뛰지 않는다")
   })
 
   test("같은 워크트리 규칙으로만 막힌 앞 검사는 뒤 검사의 늘리기를 막지 않는다", async () => {
