@@ -46,15 +46,16 @@ function world(t: TestContext) {
     },
     merge: (branch = "main") => git("merge", "-q", "--no-ff", "-m", `${branch} 을 합친다`, branch),
     // 내용을 정해 main 을 합친 커밋을 만든다. 충돌을 풀거나 손댄 병합처럼, 부모는 병합과 같고 내용만 다르다
-    mergeAs(files: Record<string, string>): void {
+    mergeAs(files: Record<string, string | null>): void {
       const [ours, theirs] = [git("rev-parse", "feat"), git("rev-parse", "main")]
       w.commit(files, "합친 내용")
       git("update-ref", "refs/heads/feat", git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-p", ours, "-p", theirs, "-m", "main 을 합친다"))
     },
-    judge(verified: string, base = "main") {
+    judge(verified: string, base = "main", broken = "") {
       const fetched: string[] = []
       const runner: Runner = (argv, opts = {}) => {
         assert.equal(argv[0], "git", "git 밖의 명령을 부르지 않는다")
+        if (broken && argv.includes(broken)) return { code: 1, stdout: "", stderr: "깨졌다\n", timedOut: false }
         return memory.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
       }
       const got = withRun(runner, () => judgeVerifiedCommit({ repo: dir, head: git("rev-parse", "feat"), base, verified }, (sha) => fetched.push(sha)))
@@ -79,6 +80,11 @@ function world(t: TestContext) {
 const CODE = /코드나 설정이 바뀌었거나 충돌을 푼 병합/
 const LOST = /이력에 없다/
 const OVERLAP = /기준 브랜치 main 가 PR 이 고친 파일을 바꿨다/
+const SKILL = "skills/x/guide.md"
+const MIXED = /기준 브랜치 main 와 합치면 검증하지 않은 내용이 되는 파일이 있다: skills\/x\/guide\.md\. /
+
+// 이름 변경으로 읽힐 만큼 긴 12줄 문서. 첫 줄과 끝 줄만 바꾼다
+const guide = (first = "줄 1", last = "줄 12"): string => [first, ...Array.from({ length: 10 }, (_, i) => `줄 ${i + 2}`), last].join("\n") + "\n"
 
 describe("검증한 뒤 붙은 커밋", () => {
   test("커밋이 그대로면 유효하고, 코드 커밋이 붙으면 다시 검증한다", (t) => {
@@ -148,10 +154,10 @@ describe("검증한 뒤 붙은 커밋", () => {
     clash.stale(mine, CODE)
 
     const documents = world(t)
-    const guide = documents.commit({ "docs/guide.md": "PR 의 안내\n" })
+    const clashing = documents.commit({ "docs/guide.md": "PR 의 안내\n" })
     documents.base({ "docs/guide.md": "기준 브랜치의 안내\n" })
     documents.mergeAs({ "docs/guide.md": "둘을 합친 안내\n" })
-    documents.stale(guide, CODE)
+    documents.stale(clashing, CODE)
   })
 
   test("rebase 나 강제 push 로 검증한 커밋이 이력에서 빠지면 다시 검증하고, 되돌려 다시 들어오면 유효하다", (t) => {
@@ -214,40 +220,99 @@ describe("검증한 뒤 바뀐 기준 브랜치", () => {
       }
     }
     const after = world(t)
+    after.base({ "docs/guide.md": guide() })
+    after.merge()
     const verified = after.commit({ "src/a.ts": "a\n2\n3\n" })
-    after.commit({ "docs/guide.md": "검증한 뒤 고친 안내\n" })
-    after.base({ "docs/guide.md": "기준 브랜치의 안내\n" })
+    after.commit({ "docs/guide.md": guide("PR 이 고친 줄") })
+    after.base({ "docs/guide.md": guide("줄 1", "기준 브랜치가 고친 줄") })
     after.valid(verified)
   })
 
-  test("겹친 문서를 한쪽이 옮겼거나 지웠으면 다시 검증한다", (t) => {
-    const MOVED = { "docs/guide.md": null, "skills/x/guide.md": "안내\n" }
-    const EDITED = { "docs/guide.md": "고친 안내\n" }
-    const BLOCKED = /바꿨다: docs\/guide\.md\. /
-
+  // 병합은 이름 변경을 따라가, 옛 경로에 한 수정을 옮긴 파일에 넣는다
+  test("한쪽이 문서를 스킬로 옮기고 다른 쪽이 고쳤으면 다시 검증한다", (t) => {
     const mine = world(t)
-    const moved = mine.commit(MOVED)
-    mine.base(EDITED)
-    mine.stale(moved, BLOCKED)
+    mine.base({ "docs/guide.md": guide() })
+    mine.merge()
+    const moved = mine.commit({ "docs/guide.md": null, [SKILL]: guide() })
+    mine.base({ "docs/guide.md": guide("고친 줄") })
+    mine.stale(moved, MIXED)
 
-    const theirs = world(t)
-    const edited = theirs.commit(EDITED)
-    theirs.base(MOVED)
-    theirs.stale(edited, BLOCKED)
+    // 고친 커밋을 검증했는지, 검증한 뒤에 붙였는지와 관계없이 막는다
+    for (const after of [false, true]) {
+      const w = world(t)
+      w.base({ "docs/guide.md": guide() })
+      w.merge()
+      const code = w.commit({ "src/a.ts": "a\n2\n3\n" })
+      const edited = w.commit({ "docs/guide.md": guide("고친 줄") })
+      w.base({ "docs/guide.md": null, [SKILL]: guide() })
+      w.stale(after ? code : edited, MIXED)
+    }
+  })
 
-    const after = world(t)
-    const verified = after.commit({ "src/a.ts": "a\n2\n3\n" })
-    after.commit(EDITED)
-    after.base(MOVED)
-    after.stale(verified, BLOCKED)
+  test("옮긴 문서를 옛 경로에 다시 만들어도 스킬에 들어간 수정을 다시 검증한다", (t) => {
+    // 다른 내용으로 다시 만든 경우와 원래 내용 그대로 다시 만든 경우
+    for (const again of ["옮겼다\n", guide()]) {
+      for (const after of [false, true]) {
+        const w = world(t)
+        w.base({ "docs/guide.md": guide() })
+        w.merge()
+        const code = w.commit({ "src/a.ts": "a\n2\n3\n" })
+        const edited = w.commit({ "docs/guide.md": guide("고친 줄") })
+        const verified = after ? code : edited
+        w.base({ "docs/guide.md": null, [SKILL]: guide() })
+        w.mergeAs({ "docs/guide.md": null, [SKILL]: guide("고친 줄") })
+        w.stale(verified, MIXED)
+        w.base({ "docs/guide.md": again })
+        w.stale(verified, MIXED)
+        w.merge()
+        w.stale(verified, MIXED)
+        w.valid(w.git("rev-parse", "feat"))
+      }
+    }
+  })
 
-    // 검증한 뒤 PR 이 지운 문서는 검증한 커밋에는 남아 있고 HEAD 에만 없다
+  test("검증한 뒤 기준 브랜치가 만든 문서를 PR 이 고치고 기준 브랜치가 스킬로 옮기면 다시 검증한다", (t) => {
+    const w = world(t)
+    const verified = w.commit({ "src/a.ts": "a\n2\n3\n" })
+    w.base({ "docs/new.md": guide() })
+    w.merge()
+    w.commit({ "docs/new.md": guide("고친 줄") })
+    w.valid(verified)
+    w.base({ "docs/new.md": null, [SKILL]: guide() })
+    w.stale(verified, MIXED)
+  })
+
+  test("문서를 docs 안에서 옮기거나 양쪽이 같은 문서를 만들면 유효하고, 충돌하면 다시 검증한다", (t) => {
+    const inside = world(t)
+    inside.base({ "docs/guide.md": guide() })
+    inside.merge()
+    const edited = inside.commit({ "docs/guide.md": guide("고친 줄") })
+    inside.base({ "docs/guide.md": null, "docs/moved.md": guide() })
+    inside.valid(edited)
+
+    for (const [text, ok] of [
+      ["새 문서\n", true],
+      ["다른 문서\n", false],
+    ] as const) {
+      const w = world(t)
+      const made = w.commit({ "docs/new.md": "새 문서\n" })
+      w.base({ "docs/new.md": text })
+      if (ok) w.valid(made)
+      else w.stale(made, /충돌하는 파일이 있다: docs\/new\.md\. .*최신 기준 브랜치를 합친다$/)
+    }
+
     const removed = world(t)
     const before = removed.commit({ "src/a.ts": "a\n2\n3\n" })
     removed.commit({ "docs/guide.md": null })
     removed.valid(before)
-    removed.base(EDITED)
-    removed.stale(before, BLOCKED)
+    removed.base({ "docs/guide.md": "고친 안내\n" })
+    removed.stale(before, /충돌하는 파일이 있다: docs\/guide\.md\. /)
+  })
+
+  test("합친 결과를 만들지 못하면 통과로 보지 않는다", (t) => {
+    const w = world(t)
+    const got = w.judge(w.commit({ "src/a.ts": "a\n2\n3\n" }), "main", "merge-tree")
+    assert.ok(!got.ok && /git merge-tree 실패: 깨졌다/.test(got.error), JSON.stringify(got))
   })
 
   test("문서와 코드가 함께 겹치면 다시 검증하고 이유에는 막는 파일만 적는다", (t) => {
