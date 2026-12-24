@@ -101,6 +101,7 @@ const LIB_TOP = [
   "commands",
   "config",
   "config-reference-stamp",
+  "config-reference.schema",
   "env",
   "flock",
   "fs",

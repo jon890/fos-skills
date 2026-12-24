@@ -9,7 +9,7 @@
 //                보드 맞추기는 이름의 PR 을 모두 읽었다고 확인된 때만 묶음 결과를 쓴다(complete). 5 개가 찼으면 더 있을 수 있어 부르는 쪽이 다시 읽는다
 //   번호별 상태  번호마다 GraphQL `pullRequest(number:)` 를 별칭으로 묶는다. 정리는 새로 읽고(details), 보드 맞추기는 isDraft 도 함께 읽는다(snapshots)
 //   열린 PR base `gh pr list --state open --limit 1000` 한 번이다. 실패하거나 1000 개가 다 찼으면 null 이고, 부르는 쪽이 이름마다 묻는다
-//   머지된 PR    로컬 브랜치 끝 커밋이 그 PR 의 것으로 확인된 MERGED PR 을 <orch 루트>/state/merged-prs.json 에 남긴다(rememberMerged).
+//   머지된 PR    로컬 브랜치 끝 커밋이 그 PR 의 것으로 확인된 MERGED PR 을 남긴다(rememberMerged, 형식은 merged-prs.schema.ts).
 //                MERGED 는 다시 바뀌지 않는다. 같은 브랜치의 끝 커밋이 그대로면 다음 실행은 gh 를 부르지 않는다(cachedMerged).
 //                끝 커밋이 바뀌면 쓰지 않는다. 같은 이름으로 새로 만든 브랜치를 옛 PR 로 읽지 않으려는 것이다.
 //                로컬 브랜치가 사라진 항목은 pruneMerged 가 지운다
@@ -22,6 +22,7 @@ import { apiTarget } from "../github/gh.ts"
 import { HEADS_PAGE, parseNumbers, PR_STATES, validPrs } from "../github/pr-queries.ts"
 import { jsonOf, saveText } from "../fs.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
+import { parseMergedPrs, type MergedPrs } from "./merged-prs.schema.ts"
 
 export type Pr = Record<string, unknown> & { number: number; state: string }
 export type Listed = { ok: boolean; prs: Pr[] }
@@ -199,18 +200,15 @@ export class PrLookup {
   }
 }
 
-type MergedEntry = { tip: string; pr: Pr }
-
 function mergedFile(repo: string): StateFile {
   return stateFile(repo, MERGED_FILE)
 }
 
-function readMerged(repo: string): Record<string, MergedEntry> {
-  const data = jsonOf(mergedFile(repo))
-  return isObject(data) ? (data as Record<string, MergedEntry>) : {}
+function readMerged(repo: string): MergedPrs {
+  return parseMergedPrs(jsonOf(mergedFile(repo)))
 }
 
-function writeMerged(repo: string, entries: Record<string, MergedEntry>): void {
+function writeMerged(repo: string, entries: MergedPrs): void {
   try {
     saveText(mergedFile(repo), `${JSON.stringify(entries)}\n`)
   } catch {

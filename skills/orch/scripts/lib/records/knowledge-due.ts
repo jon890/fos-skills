@@ -2,69 +2,21 @@
 // Orca, 보드, 요청 모듈을 import 하지 않는다. 훅은 파일만 읽는다는 폴더 역할 설계의 제약을 지킨다.
 // 승인 파일의 위치만 lib/board/approvals.ts 의 approvalsFile 로 구한다. finish.board 가 다른 루트를 가리키면 그 루트의 파일이다. 읽기만 하고 Orca 를 부르지 않는다.
 // 근거는 docs/features/knowledge/knowledge-candidates/design.md 「묶음 단계와 진행 표시」 다.
-//
-// 진행 표시 <orch 루트>/state/knowledge.json 의 꼴:
-//   syncedOn  보낸 결과 읽기(syncReplies)가 마지막으로 돈 묶음 날짜
-//   days      묶음 날짜마다 { candidates: { <후보 id>: <묶을 때 사실 줄 수> }, approved, delivery, run }
-//     approved  승인을 확인한 카드 { card, version } . 채팅 승인이면 version 이 "chat" 이다
-//     delivery  { id: 전송 ID, number: 요청 번호 또는 null }. 전송 ID 는 보내기 전에, 번호는 받은 뒤 적는다
-//     run       처음 보낸 Run. 다시 보낼 때도 이 Run 으로 보낸다
-// 쓰기는 lib/records/knowledge.ts 가 후보와 같은 잠금 안에서 한다.
+// 진행 표시(knowledge.json)의 형식은 knowledge-state.schema.ts 가 정의한다. 쓰기는 lib/records/knowledge.ts 가 후보와 같은 잠금 안에서 한다.
 
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { type Approval, type ApprovalFile, latest, parseFile } from "../../core/approvals.ts"
+import { parseFile, type Approval, type ApprovalFile } from "../../core/approvals.schema.ts"
+import { latest } from "../../core/approvals.ts"
 import { parseBundleKey } from "../../core/knowledge-bundle-key.ts"
-import { isObject } from "../../core/json.ts"
 import { kindOf, parse } from "../../core/knowledge.ts"
-import { candidatesHash, type PayloadCandidate } from "../../core/knowledge-public.ts"
 import { nightDate } from "./night-log.ts"
 import { pathOf } from "../paths.ts"
 import { approvalsFile } from "../board/approvals.ts"
 import { bundleCardId } from "./knowledge-card.ts"
+import { type BundleBinding, type KnowledgeDay, type KnowledgeState, parseKnowledgeState } from "./knowledge-state.schema.ts"
 import { savedText, textOf } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
-
-// 공개 전송의 첫 승인 고정본(docs/features/knowledge/knowledge-public-repo/design.md 의 「수신과 최종 승인」). 받는 쪽이 요청 본문과 이 고정본을 대조한다.
-// destination 은 처음 보낼 때 고른 목적지다. 회신도 이 목적지에서 읽는다
-export type PublicDay = { deliveryId: string; destination: string; hash: string; candidates: PayloadCandidate[] }
-export type BundleSnapshot = { hash: string; candidates: Record<string, number> }
-export type BundleBinding = { sha256: string; snapshot: BundleSnapshot }
-export type KnowledgeDay = {
-  candidates: Record<string, number>
-  approved: { card: string; version: number | "chat" } | null
-  delivery: { id: string; number: number | null } | null
-  run: string | null
-  public?: PublicDay
-  returned?: string[]
-  applied?: boolean
-  chatVersion?: number
-  // 채팅으로 승인받고 직접 처리한 묶음의 후보마다 사실 수. 보낸 기록이 없어 따로 남긴다
-  selfApproved?: Record<string, number>
-  plain?: { destination: string; body: string; ids: string[] }
-  snapshot?: BundleSnapshot
-  bindings?: Record<string, BundleBinding>
-  legacy?: { version: number; previewSha: string | null; candidates: Record<string, number> }
-  pending?: { version: number; binding: BundleBinding }
-}
-export type KnowledgeState = { syncedOn: string | null; days: Record<string, KnowledgeDay> }
-
-const validHash = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value)
-
-function countsOf(value: unknown): Record<string, number> {
-  return isObject(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === "number")) : {}
-}
-
-function snapshotOf(value: unknown): BundleSnapshot | undefined {
-  if (!isObject(value) || !validHash(value.hash) || !isObject(value.candidates)) return undefined
-  return { hash: value.hash, candidates: countsOf(value.candidates) }
-}
-
-function bindingOf(value: unknown): BundleBinding | undefined {
-  if (!isObject(value) || !validHash(value.sha256)) return undefined
-  const snapshot = snapshotOf(value.snapshot)
-  return snapshot ? { sha256: value.sha256, snapshot } : undefined
-}
 
 // 진행 표시를 읽는다. 없으면 빈 표시다. JSON 이 깨졌으면 예외를 던진다(같은 묶음을 두 번 보내지 않으려고 추측하지 않는다)
 export function readKnowledgeState(repo: string): KnowledgeState {
@@ -77,57 +29,9 @@ export function readKnowledgeState(repo: string): KnowledgeState {
   } catch (e) {
     throw new Error(`${file}: 진행 표시를 읽지 못했다(${(e as Error).message})`)
   }
-  if (!isObject(body)) throw new Error(`${file}: 진행 표시가 객체가 아니다`)
-  const state: KnowledgeState = { syncedOn: typeof body.syncedOn === "string" ? body.syncedOn : null, days: {} }
-  if (isObject(body.days)) {
-    for (const [date, value] of Object.entries(body.days)) {
-      if (!parseBundleKey(date) || !isObject(value)) continue
-      const candidates = countsOf(value.candidates)
-      const a = value.approved
-      const approved = isObject(a) && typeof a.card === "string" && (typeof a.version === "number" || a.version === "chat") ? { card: a.card, version: a.version as number | "chat" } : null
-      const d = value.delivery
-      const delivery = isObject(d) && typeof d.id === "string" ? { id: d.id, number: typeof d.number === "number" ? d.number : null } : null
-      state.days[date] = { candidates, approved, delivery, run: typeof value.run === "string" ? value.run : null }
-      if (Array.isArray(value.returned)) state.days[date].returned = value.returned.filter((id): id is string => typeof id === "string")
-      const day = state.days[date]
-      if (typeof value.chatVersion === "number") day.chatVersion = value.chatVersion
-      if (isObject(value.selfApproved)) day.selfApproved = countsOf(value.selfApproved)
-      if (typeof value.applied === "boolean") day.applied = value.applied
-      if (isObject(value.plain) && typeof value.plain.destination === "string" && typeof value.plain.body === "string" && Array.isArray(value.plain.ids)) {
-        day.plain = { destination: value.plain.destination, body: value.plain.body, ids: value.plain.ids.filter((id): id is string => typeof id === "string") }
-      }
-      const snapshot = snapshotOf(value.snapshot)
-      if (snapshot) day.snapshot = snapshot
-      if (isObject(value.bindings)) {
-        day.bindings = {}
-        for (const [version, raw] of Object.entries(value.bindings)) {
-          const binding = bindingOf(raw)
-          if (binding) day.bindings[version] = binding
-        }
-      }
-      if (isObject(value.legacy) && typeof value.legacy.version === "number" && (value.legacy.previewSha === null || validHash(value.legacy.previewSha))) {
-        day.legacy = { version: value.legacy.version, previewSha: value.legacy.previewSha, candidates: countsOf(value.legacy.candidates) }
-      }
-      if (isObject(value.pending) && typeof value.pending.version === "number") {
-        const binding = bindingOf(value.pending.binding)
-        if (binding) day.pending = { version: value.pending.version, binding }
-      }
-      const pub = publicDayOf(value.public)
-      if (pub) state.days[date].public = pub
-    }
-  }
+  const state = parseKnowledgeState(body)
+  if (!state) throw new Error(`${file}: 진행 표시가 객체가 아니다`)
   return state
-}
-
-// 지문이 맞는 고정본만 읽는다. 꼴이 깨졌으면 없는 것으로 본다(받는 쪽이 대조에 실패해 공개 처리를 보류한다)
-function publicDayOf(value: unknown): PublicDay | null {
-  if (!isObject(value) || typeof value.deliveryId !== "string" || typeof value.destination !== "string" || typeof value.hash !== "string" || !Array.isArray(value.candidates)) return null
-  const candidates = value.candidates as PayloadCandidate[]
-  try {
-    return candidatesHash(candidates) === value.hash ? { deliveryId: value.deliveryId, destination: value.destination, hash: value.hash, candidates } : null
-  } catch {
-    return null
-  }
 }
 
 export function started(day: KnowledgeDay): boolean {

@@ -21,6 +21,8 @@
 //     REQUESTS open=<끝나지 않은 받은 요청 수>         받은 요청이 하나라도 있을 때만 낸다. 목록은 orch request list --open
 //     FOLLOWUPS open=<끝나지 않은 배포 뒤 할 일 수>    하나라도 있을 때만 낸다. 이어서 항목마다 FOLLOWUP #<PR> <상태> <글>(core/followups.ts 의 followupLine)
 //     SKIP-FOLLOWUPS <이유>                           배포 뒤 할 일 목록을 읽지 못했거나 옮겨 둔 깨진 파일이 남아 있다. 뒤의 경우 지금 목록은 이어서 낸다
+//     CLOUD <id> <상태> … <제목>                       끝나지 않은 클라우드 작업(lib/cloud/records.ts 의 cloudLine). 함께 맡은 저장소(pipeline.main_repos)의 작업은 끝에 [저장소 <이름>] 을 붙인다
+//     SKIP-CLOUD [<담당 저장소>] <이유>                클라우드 작업의 기록을 읽지 못했다. 나머지 저장소의 작업은 그대로 낸다
 //     RUN <id> workers=<이 저장소 워크트리의 열린 dispatch 수> stalled=<멈춘 수>   같은 Run 의 다른 저장소 worker 는 세지 않는다
 //     SKIP-WORKERS <Run> <이유>                       그 Run 의 worker 목록을 읽지 못했다
 //     LOOP-UPDATED-HELD <Run> <묶은 줄>               LOOP-UPDATED 만 쌓여 DIGEST 로 보내지 않고 들고 있는 알림(lib/coordinator/notice-digest.ts). 세션은 유휴 시간에 알아서 업데이트된다
@@ -32,7 +34,7 @@
 //     STALLED …, STAGE …                              멈춘 worker 와 worker 없이 멈춘 보드 단계. 꼴은 stalled-workers 와 같다(lib/advance/movement.ts 의 workerLine, stageLine)
 //
 // 짧은 출력과 --full 이 같다. 설명 줄이 없다.
-// 종료 코드: 0 읽었다(멈춘 것이 있어도 0. MAIN-UNKNOWN 도 0), 1 worker 목록이나 보드, 배포 뒤 할 일 목록, Run 등록, 받은 요청, 들고 있는 알림을 하나라도 읽지 못했다,
+// 종료 코드: 0 읽었다(멈춘 것이 있어도 0. MAIN-UNKNOWN 도 0), 1 worker 목록이나 보드, 배포 뒤 할 일 목록, 클라우드 작업의 기록, Run 등록, 받은 요청, 들고 있는 알림을 하나라도 읽지 못했다,
 //     2 사용법(--repo 가 없는 폴더인 것 포함)이나 설정 오류. Run 등록, 받은 요청, 들고 있는 알림의 실패는 판정 줄 없이 stderr 에 이유를 낸다
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
@@ -42,9 +44,11 @@ import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { orchWord } from "../lib/commands.ts"
 import { shQuote } from "../lib/py.ts"
-import { followupLine, openFollowups, parseFollowups, type Followup } from "../core/followups.ts"
+import { followupLine, openFollowups } from "../core/followups.ts"
+import { parseFollowups, type Followup } from "../core/followups.schema.ts"
 import { followupsFile, peekFollowups } from "../lib/advance/followups.ts"
-import { cloudLine, unfinishedClouds } from "../lib/cloud/records.ts"
+import { coveredClouds } from "../lib/cloud/gate.ts"
+import { cloudLine, unfinished, unfinishedClouds } from "../lib/cloud/records.ts"
 import { readBoard } from "../lib/board/board.ts"
 import { distributeSummary } from "../lib/distribution/distribute.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
@@ -192,6 +196,12 @@ export function main(argv: string[]): number {
   } catch (e) {
     failed = true
     out(`SKIP-CLOUD ${(e as Error).message.replace(/\s+/g, " ")}`)
+  }
+  for (const place of coveredClouds(repo)) {
+    for (const row of place.rows.filter(unfinished)) out(`${cloudLine(row)}${place.tag(row)}`)
+    if (place.error === null) continue
+    failed = true
+    out(`SKIP-CLOUD ${place.repo} ${place.error.replace(/\s+/g, " ")}`)
   }
   // 이 저장소의 워크트리에 있는 worker 만 센다(ownWorktree)
   const rowsOf = (run: string) => {

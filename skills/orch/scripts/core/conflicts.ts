@@ -1,4 +1,4 @@
-// 알린 기록의 키(머리 주석의 「알린 기록」). files 의 순서는 보지 않는다
+// 알린 기록의 키(lib/pr/notify-conflicts.schema.ts). files 의 순서는 보지 않는다
 
 import { createHash } from "node:crypto"
 

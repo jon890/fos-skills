@@ -820,7 +820,7 @@ export function stepKey(item: Item): string {
   return JSON.stringify([item.status ?? null, item.details ?? null, item.next ?? null])
 }
 
-// 줄이 하나 이상 있고 모두 끝난 decide 항목을 done 으로 바꾼다. 결정 필요 수에서 그 항목을 빼기 위해서다(ADR-015).
+// 줄이 하나 이상 있고 모두 끝난 decide 항목을 done 으로 바꾼다. 결정 필요 수에서 그 항목을 빼기 위해서다.
 // 합친 항목(absorbed 칸)은 다른 작업의 줄이 섞여 있어, 줄이 모두 끝나도 정할 것이 끝났다고 보지 않는다
 function closeDecided(item: Item): void {
   if (Array.isArray(item.absorbed) && item.absorbed.length > 0) return

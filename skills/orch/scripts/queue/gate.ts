@@ -1,7 +1,7 @@
 // 사용법: orch queue gate PR [--wait] [--max-wait SEC] [--repo DIR]
 //
 // 머지 큐가 머지 전에 보는 조건을 머지 없이 한 번 돌려 본다. worker 는 「준비됨」 을 보내기 전에 이 명령이 통과해야 한다.
-// 조건은 머지 큐와 같은 조건 표(core/merge-readiness.ts, ADR-037)가 판정한다. 규칙을 두 곳에 두지 않는다.
+// 조건은 머지 큐와 같은 조건 표(core/merge-readiness.ts)가 판정한다. 규칙을 두 곳에 두지 않는다.
 // Draft 와 Draft 의 리뷰 미완료, 통과하지 못한 독립 검증은 머지만 막는다(`HOLD <이유>`).
 //   1. 체크가 나타났고, 필수 체크가 빠짐없이 끝났으며 실패가 없다. --wait 를 주면 체크가 나타나 끝날 때까지 기다린다.
 //      CI 가 없는 저장소는 queue.allow_no_checks 로 빈 체크 목록을 허용할 수 있다.
@@ -116,7 +116,8 @@ import { DEFAULT_MAX_WAIT, waitReview } from "./steps/review.ts"
 import { WAIT_NOTE_SEC, waitChecks } from "./steps/checks.ts"
 import type { Judged } from "./steps/checks.ts"
 import { gateConflict, gateReasons, loadPr } from "./steps/gate.ts"
-import type { GateReason, GateWait, StepContext } from "./steps/model.ts"
+import type { GateReason, StepContext } from "./steps/model.ts"
+import { parseGateCheckpoint, type GateCheckpoint } from "./steps/gate-waits.schema.ts"
 import { CheckPending, CheckStop, HeadChanged, Stop, StepState, Usage } from "./steps/model.ts"
 import { DECLINED_BOT_OPTION, parseArgs } from "./steps/options.ts"
 import { followedBaseMerge, gatePr } from "./steps/pr.ts"
@@ -164,13 +165,10 @@ function merged(n: string, sha: string | undefined): never {
   throw new GateMerged(sha)
 }
 
-type Checkpoint = { head: string; waited: GateWait }
-
-function readCheckpoint(file: StateFile): Checkpoint | null {
+// 없거나 JSON 이 아니거나 형식이 틀리면 null 이다. 그 밖의 읽기 오류는 던진다
+function readCheckpoint(file: StateFile): GateCheckpoint | null {
   try {
-    const saved = JSON.parse(savedText(file) ?? "null") as Checkpoint | null
-    if (saved && typeof saved.head === "string" && saved.waited && [saved.waited.ci, saved.waited.idle, saved.waited.settle, saved.waited.review].every((n) => Number.isFinite(n) && n >= 0))
-      return saved
+    return parseGateCheckpoint(JSON.parse(savedText(file) ?? "null"))
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
   }
@@ -186,13 +184,14 @@ function checkpointFile(state: StepState): StateFile {
   return stateFile(state.repoDir, "gate-waits", `${key}.json`)
 }
 
-function saveCheckpoint(state: StepState, file: StateFile, before: Checkpoint | null, resume: boolean): void {
+function saveCheckpoint(state: StepState, file: StateFile, before: GateCheckpoint | null, resume: boolean): void {
   if (!resume && !before) return
   withOwnerLock(file.beside(".lock"), () => {
     // 다른 실행이 먼저 기록했으면 그 기록을 보존한다.
     if (JSON.stringify(readCheckpoint(file)) !== JSON.stringify(before)) return
     if (resume) {
-      saveText(file, JSON.stringify({ head: state.p.ph, waited: state.gateWait }))
+      const saved: GateCheckpoint = { head: state.p.ph, waited: state.gateWait }
+      saveText(file, JSON.stringify(saved))
     } else {
       file.read((path) => rmSync(path, { force: true }))
     }
@@ -236,7 +235,7 @@ async function waitReviewRuns(stepContext: StepContext, state: StepState, rememb
 
 async function gate(stepContext: StepContext, state: StepState, n: string, requestReview: boolean): Promise<GateResult> {
   let file: StateFile | undefined
-  let prior: Checkpoint | null = null
+  let prior: GateCheckpoint | null = null
   let last: GateResult | undefined
   const remember = (progress: GateResult) => {
     last = progress

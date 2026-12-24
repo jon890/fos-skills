@@ -157,10 +157,10 @@ describe("스크립트 폴더", () => {
       "worker/resume-exec.ts": "worker/resume-worker.ts 가 연 새 터미널의 셸이 부르는 실행기다. 코디네이터가 직접 부르지 않는다",
       "knowledge/verify-public-merge.ts": "보호된 공개 지식 검사기가 신뢰한 checkout 에서 부르는 머지 검사 진입점이다. 코디네이터가 직접 부르지 않는다",
     }
-    // 스크립트 옆에 둔 테스트(*.spec.ts)는 진입 스크립트가 아니다
+    // 스크립트 옆에 둔 테스트(*.spec.ts)와 저장 파일의 형식 정의(*.schema.ts)는 진입 스크립트가 아니다
     const found = GROUPS.flatMap((g) =>
       readdirSync(join(SCRIPTS, g))
-        .filter((n) => n.endsWith(".ts") && !n.endsWith(".spec.ts"))
+        .filter((n) => n.endsWith(".ts") && !n.endsWith(".spec.ts") && !n.endsWith(".schema.ts"))
         .map((n) => `${g}/${n}`),
     ).sort()
     assert.deepEqual(found, [...FILES, ...Object.keys(helpers)].sort())

@@ -1,10 +1,7 @@
 // 머지했지만 아직 after-queue 를 돌리지 않은 PR 의 기록. 큐가 `orch queue stop` 을 받거나 죽어도 다음 큐가 이어 하게 한다.
 //
 // 파일: <orch 루트>/state/queue-turn/after-queue.json. 차례 기록과 같은 폴더지만 차례 기록을 읽는 쪽은 `<pid>.json` 만 본다.
-//   값: { pr, base, kind, stage } 의 목록이다. after-queue 핸들러가 있을 때만 쓴다. 큐 잠금을 쥔 큐 하나만 읽고 쓴다.
-//     asked    머지를 요청했다. 다음 큐가 PR 상태를 읽어 머지된 것만 이어 한다
-//     merged   머지를 확인했다. 다음 큐가 이어 한다
-//     started  핸들러를 부르기 시작했다. 어디까지 돌았는지 모르므로 다시 돌리지 않고 알리기만 한다
+//   형식은 after-queue.schema.ts 가 정의한다. after-queue 핸들러가 있을 때만 쓴다. 큐 잠금을 쥔 큐 하나만 읽고 쓴다.
 // 쓰지 못해도 머지는 이어 가고 경고만 낸다.
 // 깨졌거나 모르는 값이 든 파일은 옆의 after-queue.json.broken-<시각> 으로 옮기고 빈 기록으로 시작한다. 옮긴 큐만 경고와 종료 코드 3 을 낸다.
 
@@ -12,40 +9,19 @@ import { renameSync, rmSync } from "node:fs"
 import type { StateFile } from "../../lib/fs.ts"
 import { savedText, saveText } from "../../lib/fs.ts"
 import { stateFile } from "../../lib/state-layout.ts"
+import { parsePending, type Pending, type Stage } from "./after-queue.schema.ts"
 import type { StepContext, StepState } from "./model.ts"
 import { field } from "./pr.ts"
 import { log, out } from "./runtime.ts"
 
-type Stage = "asked" | "merged" | "started"
-type Pending = { pr: string; base: string; kind: "code" | "docs"; stage: Stage }
-
 const pendingFile = (state: StepState): StateFile => stateFile(state.repoDir, "queue-turn", "after-queue.json")
-
-function isPending(value: unknown): value is Pending {
-  if (typeof value !== "object" || value === null) return false
-  const v = value as Record<string, unknown>
-  return (
-    typeof v.pr === "string" &&
-    /^\d+$/.test(v.pr) &&
-    typeof v.base === "string" &&
-    v.base !== "" &&
-    (v.kind === "code" || v.kind === "docs") &&
-    ["asked", "merged", "started"].includes(v.stage as string)
-  )
-}
-
-function parsePending(text: string): Pending[] {
-  const raw: unknown = JSON.parse(text)
-  if (!Array.isArray(raw) || !raw.every(isPending)) throw new Error("형식이 틀렸다")
-  return raw
-}
 
 function readPending(state: StepState): Pending[] {
   const file = pendingFile(state)
   const text = savedText(file)
   if (text === null) return []
   try {
-    return parsePending(text)
+    return parsePending(JSON.parse(text))
   } catch (error) {
     // 그대로 두면 뒤의 모든 큐가 같은 경고를 내고 새로 머지한 PR 도 적지 못한다
     const suffix = `.broken-${Date.now()}`

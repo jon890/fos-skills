@@ -5,7 +5,7 @@ description: |
   "기술 설계", "아키텍처 설계", "모듈 경계", "스펙을 어떻게 구현할지 설계" 요청이나 spec 다음 단계에 쓴다.
   사용자 동작은 spec, PR 작업 분해는 plan, 구현은 implementation 이 맡는다.
 metadata:
-  version: "0.6.0"
+  version: "0.7.0"
 ---
 
 # technical-design
@@ -46,7 +46,7 @@ metadata:
 ## 3. 원칙 대조
 
 다른 기능과 합의해야 할 경계는 여기서 해결한다. 문서 공통화까지 미루지 않는다.
-ADR 을 남기거나 대체할 때는 [ADR 규칙](references/adr-rules.md)과 [ADR 양식](templates/adr.md)을 따른다. 작성 예시는 [결정 기록 샘플](references/adr-examples.md)에 있다.
+ADR 을 남기거나 대체할 때는 [ADR 규칙](references/adr-rules.md)과 [ADR 양식](../spec/templates/project-docs/adr.md)을 따른다. 고를 수 있던 다른 기술이나 구조가 없었으면 ADR 을 쓰지 않는다. 작성 예시는 [결정 기록 샘플](references/adr-examples.md)에 있다.
 불확실한 핵심은 범위를 정한 작은 실험으로 확인하고, 실험 코드를 제품 코드에 넣지 않는다.
 
 ## 4. 결정 분류
@@ -58,7 +58,8 @@ ADR 을 남기거나 대체할 때는 [ADR 규칙](references/adr-rules.md)과 [
 ## 5. 설계 문서
 
 기본은 기능 폴더의 `design.md` 다. 작은 변경은 [설계 템플릿 규칙](../spec/references/feature-docs.md#기술-설계-템플릿)대로 스펙의 `## 기술 설계` 절에 짧게 쓴다.
-시스템 공통 흐름 문서가 실제로 필요하면 [flow 기본 양식](templates/system-flow.md), 결과를 쓰는 쪽과의 계약은 [출력 계약 양식](templates/output-contract.md)을 쓴다. 저장소에 양식이 있으면 그것이 우선이다.
+이 기능이 구조, 저장 형식, 공통 흐름, 용어를 바꾸면 [바뀐 사실과 맞출 문서](../spec/references/project-docs.md#바뀐-사실과-맞출-문서)로 고칠 문서를 정해 설계에 적는다.
+결과를 쓰는 쪽과의 계약은 [출력 계약 양식](templates/output-contract.md)을 쓴다. 저장소에 계약 양식이 있으면 그것이 우선이다.
 
 ## 6. 독립 검토와 검사
 

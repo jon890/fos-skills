@@ -6,7 +6,7 @@
 // pid 파일(finish-<PR>.pid)은 실행권을 쥔 동안에만 쓰고 지운다. 그래서 끝나는 마무리가 새 마무리의 pid 파일을 지우지 못한다.
 // 죽은 pid 가 남은 pid 파일은 읽는 쪽(lib/process.ts 의 pidFileAlive)이 돌지 않는 것으로 본다.
 //
-// 다시 돌기 표시(<orch 루트>/state/finish-rerun/<PR>): 도는 마무리가 끝날 때 한 번 더 돌라는 요청이다. orch followup done 과, 머지를 기다리는 PR 을 다시 건 merge-with-finish.ts 가 쓴다.
+// 다시 돌기 표시(finish-rerun.schema.ts): 도는 마무리가 끝날 때 한 번 더 돌라는 요청이다. orch followup done 과, 머지를 기다리는 PR 을 다시 건 merge-with-finish.ts 가 쓴다.
 //   저장소와 PR 번호로 정한 자리에 둔다. pid 파일 옆에 두면 로그 폴더를 따로 준 마무리(--finish-log-dir)와 followup done 이 다른 자리를 본다(PR 568 리뷰)
 //   쓰는 쪽  표시를 쓴 뒤 실행권을 본다. 쥔 쪽이 살아 있으면 그대로 두고, 아니면 표시를 둔 채 새 마무리를 띄운다
 //   시작     실행권을 잡으면 표시를 지운다. 지금 시작하는 실행이 그 요청보다 뒤라 요청을 대신한다

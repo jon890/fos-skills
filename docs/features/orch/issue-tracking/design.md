@@ -36,7 +36,7 @@
 | `lib/gh.ts` | `ghRepoVisibility` 를 넓혀 공개 여부와 소유자, 기본 브랜치를 한 번에 돌려주는 `ghRepoFacts` 를 둔다. 공유 캐시를 쓴다 |
 | 띄우기(`worker/launch-worker.ts`) | worker 시작 전 맡음 확인(`claimStartRefusal`) 자리에서 `prepareIssue` 를 부르고, worker 지시서 줄에 이슈 안내를 더한다. worker 시작 뒤 보드 연결(`registerBoard`) 다음에 `linkPreparedIssue` 로 보드 칸을 적는다 |
 | 상주 루프(`loop/steps/issues.ts` 새 단계) | 틱마다 `syncIssues` 를 한 번 부르고, 돌려받은 알림 줄을 주 Run 에 보낸다 |
-| 머지 조건(`core/merge-readiness.ts` 의 `CONDITIONS`, 값 읽기는 `lib/merge-readiness.ts`) | 이슈를 연결한 항목의 PR 본문을 본다. 머지 전 검사, 머지 큐, 루프 자동 머지가 같은 표를 쓴다([ADR-037](../../../adr/037-orch-merge-readiness.md)) |
+| 머지 조건(`core/merge-readiness.ts` 의 `CONDITIONS`, 값 읽기는 `lib/merge-readiness.ts`) | 이슈를 연결한 항목의 PR 본문을 본다. 머지 전 검사, 머지 큐, 루프 자동 머지가 같은 표를 쓴다([이유](../../merge/merge-readiness/technical-design.md#장기-결정)) |
 
 이슈 쪽 상태의 원본은 GitHub 이고, 이 맥이 한 일의 기록(무엇을 만들었고 무엇을 알렸는지)은 이슈 기록 파일이 갖는다. 보드의 `issue` 칸은 두 맥 협업이 이미 쓰는 표시이자 연결이다.
 별도 서비스나 공용 보드를 두지 않는 것은 [두 맥 협업 설계의 모듈 배치](../multi-mac/design.md#결정)와 같다.
@@ -139,37 +139,13 @@
 
 ### 이슈 기록
 
-`<orch 루트>/state/issues.json` 에 `baseline` 과 `items` 를 유지하고, 이슈별 닫기 기록 `closures` 를 더한다.
+`<orch 루트>/state/issues.json` 에 `baseline` 과 `items` 를 유지하고, 이슈별 닫기 기록 `closures` 를 더한다. 칸의 뜻은 [`issues.schema.ts`](../../../../skills/orch/scripts/lib/board/issues.schema.ts) 가 정의한다.
 
-- `baseline`: 저장소 실경로에서 기능 항목 id 목록으로 간다. 그 저장소의 설정을 켠 순간의 목록이다. `orch config set` 이 `issues.enabled` 를 참으로 바꿀 때 쓰고, 거짓으로 바꾸거나 지울 때 그 저장소의 값을 지운다. 설정 명령에는 키별 저장 뒤 동작이 아직 없다. `orch config set` 과 `unset` 이 설정을 저장한 뒤 바뀐 키가 `issues.enabled` 면 `lib/issues.ts` 를 부르는 분기를 더한다. 키 검사 표(`core/config-schema.ts`)는 값만 다루는 core 층이라 여기에 두지 않는다.
-- `items`: 보드 항목별 연결과 마지막 상태를 둔다. 열쇠는 보드 항목 id 다. 항목 id 가 없는 새 업무 참조 준비는 기존 기능 열쇠 또는 지시서의 저장소와 원본 경로로 구분한다. 이슈 번호가 같아도 서로 다른 지시서의 준비 기록을 덮어쓰지 않는다. `linkPreparedIssue` 가 보드 등록 뒤 실제 id 열쇠로 옮긴다.
-- `closures`: GitHub 저장소 이름을 소문자로 맞춘 뒤 이슈 번호를 붙인 값(`owner/repo#42`)으로 닫기 상태, 닫는 이유, 완료 댓글 표지와 댓글 id, 마지막 보류 이유를 저장한다. 연결 항목 목록은 `items` 와 현재 보드에서 그때마다 찾는다.
-
-| 칸 | 값 |
-| --- | --- |
-| `item` | 보드 항목 id. 띄우기에서 id 를 정하지 못했으면 `registerBoard` 뒤에 채운다 |
-| `feature` | 기능 폴더와 저장소 실경로 |
-| `issue` | 이슈 주소. 만들기 전에는 null |
-| `token` | 만들 때 본문 표지에 넣은 값 |
-| `state` | `creating`, `prepared`, `linked`, `skipped`, `handed-off`. 과거의 `closed` 는 이관할 때 읽는다 |
-| `source` | `task` 는 업무 참조로 연결한 항목이다. `explicit` 은 명시 연결, 생성, 기존 이슈 칸의 채택이다. 보드 이슈 칸을 쓰기 전에 출처를 저장해 중간 실패 뒤에도 같은 출처로 연결을 마친다 |
-| `taskRef` | 다시 확인할 지시서의 이슈 후보. 연결이나 우선하는 명시 연결이 확인되면 지운다 |
-| `repo` | 기능 폴더가 없는 항목도 설정과 이슈 범위를 다시 확인할 수 있도록 연결 당시 저장소 실경로를 적는다 |
-| `reason` | `skipped` 의 이유 글과 종류(`temporary`, `permanent`). 같은 이유는 다시 알리지 않는다 |
-| `lastStatus` | 마지막으로 본 항목 상태 |
-| `mergedPrs` | 마지막으로 본 `merged-pr` 칸 |
-| `finalPr` | 마지막으로 본 `feature-final-pr` 칸 |
-| `missing` | 보드에서 항목이 없다고 본 연속 틱 수 |
-| `project` | `added`, `failed`, `none` |
-| `request` | 연결한 요청 번호 또는 null |
-| `linkedAt` | 보드 칸을 적은 시각 |
-| `updatedAt` | ISO 시각 |
-
+- `baseline` 은 `orch config set` 이 `issues.enabled` 를 참으로 바꿀 때 쓰고, 거짓으로 바꾸거나 지울 때 그 저장소의 값을 지운다. 설정 명령에는 키별 저장 뒤 동작이 아직 없다. `orch config set` 과 `unset` 이 설정을 저장한 뒤 바뀐 키가 `issues.enabled` 면 `lib/issues.ts` 를 부르는 분기를 더한다. 키 검사 표(`core/config-schema.ts`)는 값만 다루는 core 층이라 여기에 두지 않는다.
 - 건너뜀의 종류: 공개 여부 조회 실패, 스펙 읽기 실패, 맡음 확인의 GitHub 오류는 `temporary` 라 다음 틱에 다시 판단한다. 설정 꺼짐, 비공개 타인 소유, 낱말 검사 걸림, 목표 절 없음, 낱말 목록 없음은 `permanent` 라 루프가 다시 시도하지 않는다. 다만 스펙 파일의 커밋이 바뀌면(낱말을 고친 경우) 다시 판단한다. 알림은 이유가 바뀔 때만 한다.
 - 보드에 `issue` 칸이 있는데 기록이 없는 항목(인계로 받은 항목, 사람이 `board.ts set --issue` 로 적은 항목)은 루프가 기록을 더한다. 이슈 저장소가 그 항목의 기능 폴더 저장소와 같고 "만들 수 있는 저장소" 조건을 채울 때만 `linked` 로 둔다. 아니면 `skipped` 로 두고 한 번 알려, 닫기와 댓글의 대상에서 뺀다.
 - 받은 인계는 루프를 기다리지 않는다. 받는 맥의 `orch board handoff --sync` 가 맡음 댓글을 단 뒤 같은 규칙으로 기록을 더한다. 넘겨받은 기능이 끝나면 이 맥의 닫기 규칙이 이슈를 닫고, 보낸 맥은 닫힌 이슈를 보고 넘김 장부에서 그 기능을 뺀다([인스턴스 분배 설계](../instance-distribution/design.md)).
 - 분배 진입점 `ensureIssueForDistribution` 은 상주 루프가 기능을 다른 인스턴스로 넘기기 전에 부른다. `issues.enabled` 와 켜기 전 항목(`baseline`) 제외를 보지 않고, 제목은 보드 항목 제목을 쓰며, 스펙이나 목표 절이 없으면 본문 없이 만든다. 공개 여부와 소유자 확인, 비공개 낱말 검사, 맡음 댓글, 보드 `issue` 칸과 이슈 기록은 `ensureIssue` 와 같다. 두 진입점의 차이는 [인스턴스 분배 설계의 "이슈 자동 만들기"](../instance-distribution/design.md#이슈-자동-만들기pr2) 표가 소유한다.
-- 형식은 `lib/issues.ts` 머리 주석이 소유하고, [설정 스키마의 orch 루트 파일 표](../../../data-schema.md#orch-루트에-더하는-파일)에 한 줄을 더한다.
 
 ### 닫기
 
@@ -226,13 +202,14 @@
 
 | 문서 | 고칠 것 |
 | --- | --- |
-| [설정 스키마](../../../data-schema.md) | `issues` 절, `state/issues.json`, 요청 기록의 `issue` 칸 |
+| [설정 스키마](../../../data-schema.md) | `issues` 절 |
+| [이슈 기록 형식](../../../../skills/orch/scripts/lib/board/issues.schema.ts), [요청 기록 형식](../../../../skills/orch/scripts/lib/coordinator/request.schema.ts) | `state/issues.json`, 요청 기록의 `issue` 칸 |
 | `orch board issue --help`, `orch config show --all issues` | 이슈를 만드는 때, 붙이기, 닫기 |
 | `orch config show --all issues.link_from_task` | 업무 참조 연결의 출처가 받는 쪽 기록에도 남는 규칙 |
 | [요청 응답](../../../data-schema.md#요청-응답) | 요청 조회와 답의 이슈 줄 |
 | [작업 틀](../../../../skills/orch/templates/spec-work.md) | 머리의 `이슈:` 줄 |
 | [implementation 마감](../../../../skills/implementation/references/step-finish.md) | PR 본문의 `이슈:` 줄과 닫는 낱말 금지 |
-| [머지 조건 결정](../../../adr/037-orch-merge-readiness.md) | 고치지 않는다. 조건 표에 한 줄을 더하는 일은 그 결정이 정한 방식 그대로다 |
+| [머지 조건 결정](../../merge/merge-readiness/technical-design.md#장기-결정) | 고치지 않는다. 조건 표에 한 줄을 더하는 일은 그 결정이 정한 방식 그대로다 |
 
 두 맥 협업 스펙의 담당 라벨을 맡음 규칙으로 고치는 일(스펙 결정 14)은 스펙 PR 에서 끝났다.
 
@@ -291,7 +268,7 @@
 | DECISION5 | 닫는 자리 | 상주 루프의 이슈 단계가 이슈별로 같은 보드의 연결 항목을 모아 닫는다. 보드를 정상으로 읽고 두 틱 연속 없을 때만 삭제로 판단한다 | 작성자 | 항목이 done 이 되거나 지워지는 길이 여럿이라 한 곳에서 비교해야 빠지지 않는다. 보드 읽기 실패나 일시적인 빈 보드로 잘못 닫지 않는다 |
 | DECISION6 | 다른 맥이 맡았거나 넘기는 중인 이슈의 닫기 | 닫지 않고 알린다 | 작성자 | 한 맥에 남은 낡은 항목이 다른 맥이 진행 중인 기능을 닫지 않는다 |
 | DECISION7 | 보낸 쪽 요청 항목의 이슈 칸 | 적지 않고 답의 이력 줄로만 보인다 | 작성자 | `issue` 칸이 있으면 맡음 확인과 인계가 그 항목을 기능 항목으로 다룬다 |
-| DECISION8 | PR 본문 이슈 참조를 지키는 곳 | 띄우기가 worker 지시서 줄에 `이슈:` 를 더하고, 머지 조건 표의 새 조건이 닫는 낱말과 빠진 링크를 막는다 | 작성자 | 지시서 사본은 Claude worker 에게만 생겨 모든 worker 에게 닿는 지시서 줄을 쓴다. 머지 조건은 [ADR-037](../../../adr/037-orch-merge-readiness.md) 대로 표 한 곳에 두어 자동 머지에서도 빠지지 않는다 |
+| DECISION8 | PR 본문 이슈 참조를 지키는 곳 | 띄우기가 worker 지시서 줄에 `이슈:` 를 더하고, 머지 조건 표의 새 조건이 닫는 낱말과 빠진 링크를 막는다 | 작성자 | 지시서 사본은 Claude worker 에게만 생겨 모든 worker 에게 닿는 지시서 줄을 쓴다. 머지 조건은 [머지 조건 결정](../../merge/merge-readiness/technical-design.md#장기-결정)대로 표 한 곳에 두어 자동 머지에서도 빠지지 않는다 |
 | DECISION9 | 만들기 응답을 놓쳤을 때 | 본문 표지 토큰과 작성자, 시각으로 이슈 목록 API 에서 찾는다 | 작성자 | 같은 이슈를 두 번 만들지 않는다. 검색 API 는 색인이 늦다 |
 | DECISION10 | 이미 있는 이슈 붙이기의 설정 조건 | `issues.enabled` 는 보지 않고 저장소 공개 여부와 소유자만 본다 | 작성자 | 사람이 고른 연결이다. 회사 저장소는 소유자 확인이 막는다 |
 | DECISION11 | 스펙을 처음 쓰는 기능의 이슈를 만드는 때 | 스펙 PR 이 머지돼 기능 폴더가 정해진 뒤 스펙의 제목과 목표 절로 만든다. 확인한 스펙으로 설계부터 시작하면 띄울 때 만든다 | 사용자 2026-12-07 | 스펙이 없으면 이슈 본문의 목표 문장과 스펙 링크를 만들 수 없다. 코디네이터가 공개용 글을 따로 쓰지 않고, 인터뷰는 한 맥에서 진행해 동시에 맡을 일이 드물다 |

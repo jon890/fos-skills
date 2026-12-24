@@ -45,13 +45,16 @@ export const PATHS_GUIDE = `폴더마다 담는 것과 지우는 때(기한은 �
 `
 
 export const FRAGMENTS_GUIDE = `여러 저장소가 함께 쓰는 지침 조각
-  원본은 fos-skills 의 skills/orch/fragments/<이름>.md 다. 저장소의 사본을 고치지 않는다. 원본의 제목은 ### 부터 쓴다. 원본을 고쳐 플러그인을 배포하고, 저장소마다 플러그인을 갱신한 뒤 아래 순서로 반영한다.
+  원본은 fos-skills 의 skills/orch/fragments/<이름>.md 다. 저장소의 사본을 고치지 않는다. 원본의 제목은 ### 부터 쓴다. 원본을 고치면 fragments/history.json 의 그 이름 끝에 새 지문을 더하고 플러그인을 배포한다.
+루프로 갱신하기
+  pipeline.fragment_prs 가 true 면 상주 루프가 낡은 사본을 맞추는 PR 을 열고, 원본이 또 바뀌면 그 PR 을 갱신한다. 메인이 머지까지 맡은 저장소에서만 켠다. 기본은 꺼짐이다.
+  PR 을 닫으면 원본이 다시 바뀌기 전에는 열지 않는다. 직접 고친 사본과 다른 사람이 커밋한 갱신 브랜치는 바꾸지 않고 알린다.
 표지 붙이기
   AGENTS.md 나 추적하는 Markdown 에 들여쓰기 없이 두 줄을 넣는다. 이름은 원본 파일에서 .md 를 뺀 것이다.
     <!-- orch-fragment: code-review begin -->
     <!-- orch-fragment: code-review end -->
   저장소 고유 내용은 표지 밖에 둔다. 표지 사이는 원본으로 덮인다. 새 문서는 git add 해야 찾는다.
-반영하기
+손으로 반영하기(루프가 갱신하지 않는 저장소)
   1. 작업 워크트리에서 sync 로 차이를 본다.
   2. sync --apply 로 표지 사이만 바꾼다. FRAGMENT-INVALID 가 하나라도 있으면 아무 파일도 쓰지 않는다.
   3. 같은 워크트리에서 부른 orch doctor 의 FRAGMENT-OK 를 확인하고 그 저장소에 PR 을 연다.

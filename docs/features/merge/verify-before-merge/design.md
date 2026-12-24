@@ -25,7 +25,7 @@
 
 ## 책임과 경계
 
-조건의 뜻은 `core/merge-readiness.ts` 조건 표 하나가 갖고 호출부는 범위만 고른다는 [머지 판단 기술 설계](../merge-readiness/technical-design.md)와 [ADR-037](../../../adr/037-orch-merge-readiness.md)을 그대로 따른다.
+조건의 뜻은 `core/merge-readiness.ts` 조건 표 하나가 갖고 호출부는 범위만 고른다는 [머지 판단 기술 설계](../merge-readiness/technical-design.md#장기-결정)를 그대로 따른다.
 값 판정과 외부 실행을 나누는 [ADR-028](../../../adr/028-orch-core-layer.md)도 따른다.
 
 | 모듈 | 맡는 일 |
@@ -425,7 +425,7 @@ PR 상태는 여러 PR 을 한 번에 묶어 조회한다. 묶음 조회가 실�
 | 결정 | 종류 | ADR 또는 필요 없음의 이유 | 현재 규칙의 원본 |
 | --- | --- | --- | --- |
 | 검증 기록의 원본을 orch 상태 파일의 사건 목록으로 둔다 | architecture | 1번 PR 에서 새 ADR 로 남긴다. 데이터 원본을 정하고 되돌리려면 기록과 인계 형식을 함께 바꿔야 한다. 이번 PR 의 변경 범위는 기능 폴더뿐이라 이유와 기각한 대안을 DECISION15 에 적는다 | 이 설계의 "검증 기록", 구현 뒤 `docs/data-schema.md` |
-| 검증 조건을 기존 조건 표에 추가한다 | architecture | 필요 없음. [ADR-037](../../../adr/037-orch-merge-readiness.md)을 그대로 적용한다 | `core/merge-readiness.ts` |
+| 검증 조건을 기존 조건 표에 추가한다 | architecture | 필요 없음. [조건 표 결정](../merge-readiness/technical-design.md#장기-결정)을 그대로 적용한다 | `core/merge-readiness.ts` |
 
 DECISION1 부터 DECISION14, 그리고 DECISION22 와 DECISION23 은 [스펙의 결정 표](spec.md#결정)에 있다.
 

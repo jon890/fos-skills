@@ -24,7 +24,7 @@ fosbot이 화면에 필요한 요약을 파일 하나로 내보낸다. Orca 패�
 
 공부와 피드백의 원본 상태는 기존 `orch study --help`와 `orch feedback --help` 규칙을 따른다. 반영 요청을 받는 저장소도 [ADR-035](../../../adr/035-orch-main-coordinator.md)의 메인 코디네이터 규칙을 따른다. 패널은 두 흐름의 결과를 읽기 편한 형태로 받아 그린다.
 
-플러그인 루트는 `extensions/study-feedback-panel/`이다. [확장 기능 배치 결정](../../../adr/022-extension-directory-layout.md)의 디렉터리 관례를 따르고, Orca 배포는 루트의 `orca-plugin.json`으로 관리한다. `orca plugin create --template worker-panel`이 만드는 구조를 출발점으로 쓴다. `src/panel.tsx`에 뷰, `src/worker.ts`에 호스트 연결, `src/protocol.ts`에 패널과 worker가 공유하는 요청·응답 타입을 둔다. JSON 읽기와 전송 규칙은 Orca 모듈을 불러오지 않는 TypeScript에 둔다. 배포 단위는 [기여 안내](../../../contributing.md)의 `extensions/` 규칙을 따른다. [Orca 플러그인 작성 안내](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md)
+플러그인 루트는 `extensions/study-feedback-panel/`이다. [디렉터리 배치](../../../code-architecture.md#디렉터리-배치)의 디렉터리 관례를 따르고, Orca 배포는 루트의 `orca-plugin.json`으로 관리한다. `orca plugin create --template worker-panel`이 만드는 구조를 출발점으로 쓴다. `src/panel.tsx`에 뷰, `src/worker.ts`에 호스트 연결, `src/protocol.ts`에 패널과 worker가 공유하는 요청·응답 타입을 둔다. JSON 읽기와 전송 규칙은 Orca 모듈을 불러오지 않는 TypeScript에 둔다. 배포 단위는 [기여 안내](../../../contributing.md)의 `extensions/` 규칙을 따른다. [Orca 플러그인 작성 안내](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md)
 
 `trusted-worker`가 Node 파일 API와 로컬 Orca CLI를 사용한다. 매니페스트 권한은 설정 조회용 `settings:own`과 마지막 정상 요약·전송 기록용 `storage:own`이다. Orca 설정에서 `botHome`(fosbot 홈 절대 경로), `panelAutomationId`(전용 자동화의 전체 UUID)를 받는다. Orca 앱에서 실행한 worker의 PATH에 CLI가 없으면 같은 설정의 `orcaExecutable`에 실행 파일의 절대 경로를 지정한다. 패널에서 파일 경로나 명령을 받는 인터페이스는 두지 않는다. [Orca 호스트 API](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-host-api.md)
 

@@ -1,4 +1,4 @@
-// 상주 루프의 자동 머지(loop/steps/auto-merge.ts 머리 주석의 「자동 머지」)가 쓰는 판정의 한 벌이다. 근거는 docs/adr/016-orch-auto-merge.md 다.
+// 상주 루프의 자동 머지(loop/steps/auto-merge.ts 머리 주석의 「자동 머지」)가 쓰는 판정의 한 벌이다. 근거는 docs/features/merge/merge-readiness/flow.md 의 「자동 머지를 이렇게 정한 이유」 다.
 //
 // 함수는 gh, git, 파일 시스템을 부르지 않는다. 입력은 부르는 쪽이 이미 읽은 값(경로 목록, 리뷰 본문)이다.
 // 테스트가 가짜 프로세스 없이 경계 값을 볼 수 있게 하려는 것이다.

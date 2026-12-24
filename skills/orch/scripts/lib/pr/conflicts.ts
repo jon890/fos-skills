@@ -5,14 +5,8 @@
 //
 // 실패는 예외 대신 { ok: false, error } 로 낸다. 부르는 쪽이 조회 실패(종료 코드 2)나 보류로 바꾼다.
 //
-// 알린 기록: <orch 루트>/state/notify-conflicts.json. 옛 notify-conflicts.py 와 같은 파일이다. 키는 notifiedKey 의
-//   `<PR>@<PR HEAD SHA>#<충돌 파일 지문>` 이다. 지문은 정렬한 충돌 파일 목록을 줄바꿈으로 이은 SHA-256 의 앞 12자리다.
-//   값은 notified 와 resumed 면 dispatch id, orphan 이면 `orphan` 이다. worker 가 push 해 HEAD 가 바뀌거나 충돌 파일이 달라지면
-//   키가 달라져 다시 알린다. base 만 움직이고 HEAD 와 충돌 파일이 같으면 다시 알리지 않는다. worker 가 아직 풀고 있는 같은 충돌이라서다.
-//   옛 키(`<PR>@<base SHA>`)는 새 키와 맞지 않아, 올린 뒤 처음 보는 충돌은 PR 마다 한 번 다시 알린다.
-//   파일이 없거나 깨졌으면 빈 기록이다. 쓰기는 부모 폴더를 만들고 git 이 무시하게 한 뒤 한다.
-//   notify-conflicts 와 루프가 같은 파일을 쓰므로, 머지 큐 뒤의 notify-conflicts 와 틱이 차례로 실행될 때 같은 충돌을 두 번 보내지 않는다.
-//   둘이 겹쳐 돌면 둘 다 기록을 읽은 뒤 보내므로 두 번 보낼 수 있다. 기록 파일에는 잠금이 없다.
+// 알린 기록: <orch 루트>/state/notify-conflicts.json. 형식과 다시 알리는 조건은 notify-conflicts.schema.ts 가 정한다.
+//   파일이 없거나 깨졌으면 빈 기록이다.
 //
 // PR 하나의 처리: 부르는 쪽이 기록을 보고, 브랜치의 워크트리와 worker 행을 찾은 뒤(lib/worker/workers.ts) 두 함수를 이 순서로 부른다.
 //   resolveConflict   먼저 계약 머리 자동 합치기(lib/pr/contract-merge.ts)를 본다. config.json 의 contracts 절이 있고, 같은 저장소 PR 이고,
@@ -28,7 +22,7 @@
 //   concludeConflict  기록한 뒤 pr-conflict 를 낸다. 이벤트를 내지 못한 오류는 stderr 에 한 줄 남기고 넘어간다
 //   sentVerdict       send-to-worker 의 종료 코드와 출력을 결과 하나로 분류한다. worker 에게는 send-to-worker 함수(sendToWorker)로 보낸다
 //
-// 후속 지시서 이름: <지시서 폴더>/spec-conflict-<PR>.md(conflictSpecPath). PR 마다 하나이고 다시 알릴 때 덮어쓴다(ADR-042).
+// 후속 지시서 이름: <지시서 폴더>/spec-conflict-<PR>.md(conflictSpecPath). PR 마다 하나이고 다시 알릴 때 덮어쓴다.
 //   앞 base 의 지시서는 다음 base 에서 쓸모가 없다. `중간 과정: PR #<PR>` 줄을 담아 launch-worker 가 보드에 새 항목을 만들지 않는다.
 //   그 PR 의 마무리(finish-pr.ts)가 머지 뒤 conflictSpecFiles 로 찾아 지운다. 옛 이름 spec-conflict-<PR>-<base SHA 앞 8자리>.md 도 그 목록에 든다.
 //   worker 값은 늘 채운다. send-to-worker 가 worker 선택이 없는 지시서를 사용법 오류(2)로 거절해 매 틱 멈추기 때문이다.
@@ -48,6 +42,7 @@ import { contractSettings, mergeContracts, onlyContracts } from "./contract-merg
 import type { ContractMerge } from "./contract-merge.ts"
 import { conflicts, git } from "../git.ts"
 import { localWorkHold } from "./local-work.ts"
+import { parseNotifyConflicts, type NotifyConflicts } from "./notify-conflicts.schema.ts"
 import { oneLine } from "../output.ts"
 import type { RunOptions } from "../proc.ts"
 import { splitNext } from "../help/next.ts"
@@ -56,7 +51,8 @@ import { jsonOf, saveText } from "../fs.ts"
 import { makeParent, pathOf } from "../paths.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { LIVE_DISPATCH } from "../worker/workers.ts"
-import { readLaunch, type Launch } from "../launch/launched.ts"
+import { readLaunch } from "../launch/launched.ts"
+import type { Launch } from "../launch/launched-workers.schema.ts"
 import { selectionsOf } from "../spec/spec.ts"
 import { allows, readSpecFrontmatter, specDiagnostics, writeSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
@@ -145,9 +141,8 @@ export function conflictSpecFiles(repo: string, pr: number): string[] {
 
 export const notifiedFile = (repo: string): StateFile => stateFile(repo, "notify-conflicts.json")
 
-export function loadNotified(file: StateFile): Record<string, string> {
-  const data = jsonOf(file)
-  return typeof data === "object" && data !== null && !Array.isArray(data) ? (data as Record<string, string>) : {}
+export function loadNotified(file: StateFile): NotifyConflicts {
+  return parseNotifyConflicts(jsonOf(file))
 }
 
 // 기록에 key 를 더해 파일 전체를 다시 쓴다. 옛 명령과 같이 키를 정렬하고 두 칸 들여 쓴다.

@@ -134,7 +134,7 @@
 //   넘긴 프로세스(그 PR 의 실행권을 쥔다)가 살아 있어야 한다. 머지 직전 확인(위 5, 6)은 보통 차례와 같다.
 //   결과는 넘김에 적고(merged, declined, held) `<PR> 넘겨받은 PR 을 차례 PR <번호> 보다 먼저 머지했다` 나 `<PR> 앞지르지 않는다: <이유>` 를 찍는다.
 //   머지한 넘긴 PR 은 after-queue 와 정리에 든다. 머지하지 못한 넘긴 PR 은 큐의 보류 목록과 종료 코드에 들지 않는다.
-//   큐가 끝날 때 아직 기다리는 넘김은 `큐가 끝났다` 로 받지 않은 것으로 적는다. 체크를 기다리지 않는 큐에 PR 을 덧붙이지 않는 이유는 ADR-020 의 예외 절에 있다
+//   큐가 끝날 때 아직 기다리는 넘김은 `큐가 끝났다` 로 받지 않은 것으로 적는다. 체크를 기다리지 않는 큐에 PR 을 덧붙이지 않는 이유는 docs/features/merge/merge-readiness/flow.md 의 「도는 큐에 PR 을 넘기는 이유」 에 있다
 //   직접 건 큐가 넘기는 조건과 순서는 steps/handover.ts 머리 주석이 소유한다. 넘긴 쪽의 출력은 짧은 출력에도 남는다.
 //     JOIN-WAIT <PR> pid <pid> ...    도는 큐에 넘겼다. 결과나 잠금을 기다린다
 //     JOIN-MERGED <PR> ...            도는 큐가 먼저 머지했다. `QUEUE-DONE` 과 0 으로 끝난다(after-merge 가 실패했으면 3). after-queue 와 정리는 도는 큐가 한다
@@ -151,7 +151,7 @@
 //
 // 차례 기록: 큐를 도는 동안 <orch 루트>/state/queue-turn/<pid>.json 에 남은 PR, 차례 PR, 단계, 단계 시작 시각을 적는다.
 //   정리 인자에 --run 이 있으면 그 Run 도 적는다. 세션 마무리가 바뀐 설정이 아니라 실행 당시 Run 으로 큐의 소유를 판정하게 하려는 것이다.
-//   형식과 단계 이름은 lib/queue/queue-turn.ts 가 소유한다. 상주 루프가 읽어, 큐 때문에 자동 머지를 미룬 틱에 큐가 무엇을 기다리는지
+//   형식은 lib/queue/queue-turn.schema.ts, 단계 이름은 lib/queue/queue-turn.ts 가 소유한다. 상주 루프가 읽어, 큐 때문에 자동 머지를 미룬 틱에 큐가 무엇을 기다리는지
 //   로그에 남기고(AUTO-MERGE-HELD), 차례 PR 은 미리 최신화하지 않는다. 차례 PR 의 HEAD 가 큐 밖에서 바뀌면 그 PR 이 STOP 으로 멈추기 때문이다.
 //   큐가 끝나거나 신호로 끝나면 단계를 `끝` 으로 남긴다. 지우는 것은 상주 루프다. 쓰지 못해도 머지는 이어 가고 첫 실패만 stderr 에 경고한다
 //
@@ -317,7 +317,7 @@ import { TURN_PHASES } from "../lib/queue/queue-turn.ts"
 import { afterQueue, stopOnConfig, sweep } from "./steps/finish.ts"
 import { finishJoined } from "./steps/handover.ts"
 import { closeJoins, JOIN_DIR_ENV } from "./steps/join.ts"
-import type { JoinEntry } from "./steps/join.ts"
+import type { JoinEntry } from "./steps/queue-join.schema.ts"
 import type { StepContext } from "./steps/model.ts"
 import { StepState, Usage } from "./steps/model.ts"
 import { parseArgs, runArg } from "./steps/options.ts"

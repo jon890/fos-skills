@@ -13,6 +13,7 @@ import { appendFileSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { isObject, objectOr } from "../core/json.ts"
+import { parseRunEntry } from "../core/loop-runs.schema.ts"
 import { run, type RunOptions } from "./proc.ts"
 import { shQuote } from "./py.ts"
 import { readState } from "./state-layout.ts"
@@ -165,8 +166,8 @@ function registeredHere(cwd: string): ReadonlySet<string> {
       for (const name of readdirSync(folder)) {
         if (!name.endsWith(".json")) continue
         try {
-          const parsed = JSON.parse(readFileSync(join(folder, name), "utf8")) as { run?: unknown }
-          if (typeof parsed?.run === "string" && parsed.run) ids.add(parsed.run)
+          const entry = parseRunEntry(JSON.parse(readFileSync(join(folder, name), "utf8")))
+          if (entry) ids.add(entry.run)
         } catch {
           // 깨진 등록은 이 저장소 Run 으로 세지 않는다
         }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { ackOverdue, boardIds, isClosed, judgeMain, loopHeldMain, needsReason, nextRequestState, replyKind, replyTarget } from "./main-coordinator.ts"
 import type { TerminalFact } from "./main-coordinator.ts"
-import type { RunEntry } from "./loop.ts"
+import type { RunEntry } from "./loop-runs.schema.ts"
 
 const entry = (run: string, terminal: string | null = null, at = "2026-11-17T00:00:00.000Z"): RunEntry => ({ run, specs_dir: null, registered_at: at, coordinator_terminal: terminal })
 const fact = (handle: string, agent: boolean, connected = true): [string, TerminalFact] => [handle, { handle, agent, connected }]

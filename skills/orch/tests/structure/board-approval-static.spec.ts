@@ -22,7 +22,8 @@ test("승인 상태 문자열은 core 밖에서 만들지 않는다", () => {
   const problems: string[] = []
   for (const dir of ["skills/orch/scripts", "skills/orch/hooks", "extensions/work-board/bin", "extensions/work-board/hooks"]) {
     for (const file of sources(join(root, dir))) {
-      if (file.endsWith("/core/approvals.ts")) continue
+      // 상태의 저장 형식은 core/approvals.schema.ts 가 정의한다
+      if (file.endsWith("/core/approvals.ts") || file.endsWith("/core/approvals.schema.ts")) continue
       for (const line of stateLiterals(readFileSync(file, "utf8"))) problems.push(`${file}:${line}`)
     }
   }

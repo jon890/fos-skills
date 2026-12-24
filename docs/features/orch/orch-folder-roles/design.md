@@ -60,12 +60,8 @@
 
 ### 옛 경로 대응 기록
 
-```json
-{ "migratedAt": "2026-12-12T00:10:00.000Z",
-  "moves": [ { "from": "<orch>/handoff/pending/wt-a/body.md", "to": "<orch>/from-workers/pending/wt-a/body.md", "at": "…" } ] }
-```
+형식은 `skills/orch/scripts/lib/cleanup/from-workers-moves.schema.ts` 가 정의한다. 폴더째 옮긴 경우도 파일마다 한 줄씩 남겨 질문에 적힌 파일 경로를 바로 찾는다.
 
-- `from`, `to` 는 절대경로다. 폴더째 옮긴 경우도 파일마다 한 줄씩 남겨 질문에 적힌 파일 경로를 바로 찾는다.
 - 새 자리에 같은 이름이 있으면 확장자 앞에 번호를 넣어(`body.2.md`) `keepPreview` 가 옆의 `*.md` 본문을 그대로 알아보게 하고, 실제로 옮긴 경로를 `to` 에 쓴다.
 - 옮기면서 휴지통으로 간 파일도 `to` 에 휴지통 경로와 `trashed: true` 를 남긴다. 거절 문구가 "휴지통으로 옮겼다: <경로>" 를 알려 준다.
 - 정리의 짧은 출력(`cleanup/steps/output.ts` 의 `sweepLine`, `lib/output.ts` 의 규칙)에 `MOVED <옛 경로> <새 경로>` 줄을 더해, 짧은 출력에서도 파일마다 대응이 보인다.
@@ -129,10 +125,7 @@
 
 ### 아침 처리와 진행 표시
 
-```json
-{ "notifiedOn": "2026-12-12", "pendingSummary": null,
-  "records": { "2026-12-11": { "summary": "summary-3f9a0c1d2b7e", "asks": { "<항목 해시 12자>": "night-decide-2026-12-11-<해시 12자>" } } } }
-```
+진행 표시의 형식은 `skills/orch/scripts/lib/records/night-log.schema.ts` 가 정의한다.
 
 `orch night morning` 의 차례는 이렇다. `cleanup` 묶음처럼 쓰기 명령이라 메인 코디네이터 확인(`guardWrite`)을 거치고, Run 은 명령 문맥이 채운다.
 

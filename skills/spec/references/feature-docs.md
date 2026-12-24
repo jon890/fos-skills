@@ -9,7 +9,7 @@
 - 담당자, 운영자, 개발자가 얻는 능력이나 다루는 대상을 명사구로 쓴다. `named-trial-runs`, `chat-evidence`, `llm-model-management` 가 예다.
 - 작업을 나타내는 동사(`remove`, `split`, `merge`, `unify`, `consolidate`, `align`, `fix`, `migrate`, `cleanup`)와 개선 작업의 이름 끝에 붙는 말(`ux`, `layout`, `always`)은 쓰지 않는다.
   그 동작 자체가 기능이면 쓸 수 있다. 사용자가 노드를 합치는 `knowledge-graph-node-merge` 가 예다.
-- 기능을 만들거나 넓히지 않는 구조 분리, DB 정리, 개발 도구 작업은 ADR 과 PR 계획으로 다룬다. 기능 폴더를 만들지 않는다. [정리·삭제에 spec 을 쓰지 않는 기준](../SKILL.md#spec)을 따른다.
+- 기능을 만들거나 넓히지 않는 구조 분리, DB 정리, 개발 도구 작업은 PR 계획으로 다룬다. 기술을 새로 골랐으면 [ADR 규칙](../../technical-design/references/adr-rules.md#남길-조건)으로 기록할지 판단한다. 기능 폴더를 만들지 않는다. [정리·삭제에 spec 을 쓰지 않는 기준](../SKILL.md#spec)을 따른다.
   - 예외: 구조 개편이라도 사용자가 정할 결정이 둘 이상이면 기능 폴더의 스펙으로 결정을 닫을 수 있다. 무엇을 남기고 무엇을 옮길지, 옮기는 순서, 되돌리는 방법이 그런 결정이다.
 - 기존 기능을 넓힐 때는 해당 기능 폴더의 스펙을 수정한다.
 

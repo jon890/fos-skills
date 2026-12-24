@@ -4,8 +4,8 @@
 // 새 알림을 만들면 여기에 한 줄을 더한다(tests/structure/docs-contract.spec.ts 가 빠진 이름을 찾는다).
 import { followStageLine } from "../../core/feature-stages.ts"
 import { modelItemId } from "../../core/model-names.ts"
-import { REASONS } from "../../core/stuck-prs.ts"
-import type { StuckReason } from "../../core/stuck-prs.ts"
+import { REASONS } from "../../core/stuck-prs.schema.ts"
+import type { StuckReason } from "../../core/stuck-prs.schema.ts"
 import { unmatchedNext } from "./board.ts"
 import { nextAction } from "./next.ts"
 import type { NextRule } from "./next.ts"
@@ -121,6 +121,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^MIGRATION-CLASH /, "그 PR 의 worker 에게 `orch queue reserve --again` 으로 번호를 다시 받게 한다"],
   [/^REVIEW-QUOTA /, "기다린다. 풀리면 루프가 다시 요청한다. 급하면 직접 리뷰한다"],
   [/^BOT-PR-HELD /, "이유와 로그를 보고 해결한다"],
+  [/^FRAGMENT-PR /, "바뀐 내용을 읽고 다른 PR 과 같은 조건으로 머지한다. 받지 않으려면 PR 을 닫는다. 원본이 다시 바뀌기 전에는 열리지 않는다"],
   [/^EXTERNAL-PR-(?:PUSHED|REPLY) /, "PR 을 읽고 리뷰나 답을 할지 정한다. 머지와 정리는 하지 않는다"],
   // 보드와 다음 단계
   // 기능 단계와 PR 줄은 앞 단계가 머지돼 이미 허락된 다음 일이다. PR 줄(lib/advance/step-ready.ts 의 rowNotices)은 단계가 아니라 step 승인 카드도 만들 수 없다

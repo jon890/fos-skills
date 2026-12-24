@@ -23,14 +23,14 @@ orch 가 보드를 고칠 때 명령마다 board.ts 를 프로세스로 띄우�
 | 읽기 두 벌 | orch 의 `readBoard` 는 단계 줄을 그대로 두었고, board.ts 의 `normalizeItem` 은 `{text, done}` 으로 바꿨다 | `skills/orch/scripts/lib/board.ts` 의 `readBoard`, `extensions/work-board/bin/board.ts` 의 `normalizeItem`(지금은 `modules/work-board/ops.ts`) |
 | CLI 사용자 | 코디네이터와 사람이 `board.ts mark`, `set`, `detail-edit` 을 직접 치고, 설치 테스트가 `--help` 를 본다. 보드 창은 읽기만 한다 | `extensions/work-board/hooks/register.js` 의 `DECIDE_PROMPT`, `scripts/repo-checks/test-plugin-install.ts` 의 `check` |
 | 테스트 비용 | `orch-loop-step-ready.spec.ts` 한 파일에서 board.ts 160번, board-sync 41번, board-follow 41번을 띄웠다 | 2026-12-13 `NODE_OPTIONS=--import` 측정 |
-| 배포 | orch 와 work-board 는 같은 플러그인으로 같은 커밋에 묶여 나간다 | [ADR-006](../../../adr/006-work-board-in-plugin.md), [ADR-022](../../../adr/022-extension-directory-layout.md) |
+| 배포 | orch 와 work-board 는 같은 플러그인으로 같은 커밋에 묶여 나간다 | [ADR-006](../../../adr/006-work-board-in-plugin.md) |
 
 ## 범위
 
 이번 범위:
 - `modules/work-board/` 의 보드 저장소 모듈과, 그 위의 CLI adapter 로 바뀐 board.ts
 - orch 의 보드 쓰기 호출부와 읽기 호출부를 저장소 모듈로 옮기기
-- 새 ADR 과 루트 `GLOSSARY.md`
+- 새 ADR 과 `docs/glossary.md`
 
 범위 밖:
 - 보드 창(register.js)의 잠금 구현과 읽기
@@ -60,7 +60,7 @@ orch 가 보드를 고칠 때 명령마다 board.ts 를 프로세스로 띄우�
 | DECISION7 | 읽기 | orch 쪽 읽기도 저장소의 정규화 하나로 맞춘다 | 사용자 2026-12-13 | 기각: 쓰기만. 읽기 모델 두 벌이 남는다 |
 | DECISION8 | 순서 | 1) 저장소 모듈과 CLI adapter(동작 그대로) 2) board-sync, board-follow 3) 나머지 호출부와 읽기 통일 | 사용자 2026-12-13 | 기각: 한 번에. diff 가 크고 실패 원인을 찾기 어렵다 |
 | DECISION9 | 테스트 | 저장소 interface 에서 테스트하는 방식으로 바꾼다. CLI 는 명령 계약 테스트 몇 개만 남긴다. 확인하던 동작은 줄이지 않는다 | 사용자 2026-12-13 | 기각: 덧쌓기. 같은 동작을 두 곳에서 보고 시간도 줄지 않는다 |
-| DECISION10 | 기록 | [ADR-029](../../../adr/029-board-write-lock.md) 의 기각 항목("통째 저장을 없애고 줄 단위 동작으로만 고친다: 호출자의 명령 조립을 다시 써야 한다")을 대신하는 새 ADR. 용어는 루트 `GLOSSARY.md` | 사용자 2026-12-13 | 기각: 설계 문서에만. [ADR-029](../../../adr/029-board-write-lock.md) 와 어긋나 보인다 |
+| DECISION10 | 기록 | [ADR-029](../../../adr/029-board-write-lock.md) 의 기각 항목("통째 저장을 없애고 줄 단위 동작으로만 고친다: 호출자의 명령 조립을 다시 써야 한다")을 대신하는 새 ADR. 용어는 `docs/glossary.md`(2026-12-24 에 루트에서 옮김) | 사용자 2026-12-13 | 기각: 설계 문서에만. [ADR-029](../../../adr/029-board-write-lock.md) 와 어긋나 보인다 |
 
 ## 도메인 규칙 변경
 
@@ -68,4 +68,4 @@ orch 가 보드를 고칠 때 명령마다 board.ts 를 프로세스로 띄우�
 
 ## 용어
 
-용어는 루트 [`GLOSSARY.md`](../../../../GLOSSARY.md) 가 정한다.
+용어는 [`docs/glossary.md`](../../../glossary.md) 가 정한다.

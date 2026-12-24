@@ -51,7 +51,7 @@
 | 문서와 자리 | 원본 | 대조 |
 | --- | --- | --- |
 | `skills/<이름>/README.md` 의 사용 예시와 「받는 것」 | 그 스킬의 `SKILL.md` 단계와 출력 | 의미 |
-| `skills/<이름>/README.md` 전체 | 그 스킬의 `CHANGELOG.md` 가운데 README 를 마지막으로 고친 뒤 생긴 절 | 의미. 범위는 `.claude/docs-audit-overlay.md` 의 「코드 대조 grep」 명령으로 고른다 |
+| `skills/<이름>/README.md` 전체 | README 를 마지막으로 고친 뒤 그 스킬 폴더에 들어온 커밋(git 이력). 고침은 `CHANGELOG.md` 에 없다 | 의미. 범위는 `.claude/docs-audit-overlay.md` 의 「코드 대조 grep」 명령으로 고른다 |
 | `skills/<이름>/README.md` 의 형식 | `docs/contributing.md` 「스킬 README」 | `scripts/release/check-skill-docs.ts` 가 본다. 이 스킬에서 다시 보지 않는다 |
 | `skills/<이름>/README.md` 의 경로 | 그 스킬 폴더의 실제 파일 | 자동(`checkPaths`) |
 | `extensions/work-board/README.md` 「단축키」 표와 본문의 한 글자 키 | `extensions/work-board/hooks/register.js` 의 `Button` `hotkey` | 자동(`checkBoardHotkeys`) |

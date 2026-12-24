@@ -15,7 +15,7 @@
 //     기록은 limit-clear 나 24시간 만료로 풀린다. 그 dispatch 의 사용 한도 경보가 알린 resetsAt 가운데 가장 늦은 시각이 지나도 다시 센다.
 //     경보에 답하면 답이 worker 를 깨우고, 한도에 다시 걸린 worker 가 새 경보를 내 같은 답이 되풀이됐다(2026-12-01, 한 dispatch 에서 23건).
 //     뺀 경보는 snapshot 의 limited 로 내고, 상주 루프가 로그에 LIMIT-SKIP 으로 한 번 남긴다.
-// 답 판정: 질문의 스레드에 worker 쪽으로 간 메시지(받는 쪽이 있고 Run 이 아닌 것)가 있으면 답한 것이다(ADR-015).
+// 답 판정: 질문의 스레드에 worker 쪽으로 간 메시지(받는 쪽이 있고 Run 이 아닌 것)가 있으면 답한 것이다(docs/features/board/board-decision-box/spec.md 의 「결정 필요 수를 세는 기준」).
 // 코디네이터 Run 이 보낸 Orca 자동 안내 세 본문은 예외다. 본문은 core/questions.ts 가 갖는다.
 // 아래 「닫은 질문」 에 적힌 질문도 미답변에서 뺀다.
 // 권한 요청 escalation 은 approve, deny 로 답해 스레드 답이 없다. 같은 approvalId 의 결과 status 가 있으면 뺀다(core/questions.ts 의 settledApprovals).
@@ -25,9 +25,7 @@
 // 코디네이터 터미널의 답은 `dispatch:<id>` 로 가서 보낸 터미널의 inbox 에 나오지 않는다.
 // 그 한도에 닿아 답했는지 증명하지 못하면 짐작하지 않고 오류를 던진다.
 //
-// 알린 기록(poll 의 state, 보통 <orch 작업 폴더>/state/questions-seen.json): {<Run id>: {<질문 id>: <알린 epoch 초>}}.
-// 파일의 바이트 꼴은 옛 명령의 json.dumps(ensure_ascii=False) 와 같다(lib/py.ts 의 pyJson).
-// 조회가 실패하면 그 파일을 지우거나 바꾸지 않는다. 최상위나 Run 의 값이 객체가 아니거나 알린 시각이 수가 아니면 형식 오류다.
+// 알린 기록(poll 의 state, 보통 <orch 작업 폴더>/state/questions-seen.json)의 형식은 questions-seen.schema.ts 가 정한다.
 //
 // 질문 터미널이 사라진 질문: 보낸 터미널이 Orca 터미널 목록에 없거나 끝났으면 알림 줄 끝에 닫는 명령을 안내한다(core/questions.ts 의 senderGone).
 // 목록은 이 맥의 터미널이 보낸 질문을 알릴 때만 한 번 읽는다(liveTerminalHandles). 읽지 못하면 안내를 붙이지 않는다.
@@ -61,11 +59,13 @@ import { dirname, join, resolve } from "node:path"
 import { context, isReport, readyOf, REPORT_TYPES } from "../spec/completion.ts"
 import { envMs } from "../env.ts"
 import { fire } from "./events.ts"
+import { parseQuestionsClosed, type QuestionsClosed } from "./questions-closed.schema.ts"
+import { parseQuestionsSeen, parseSeenAt } from "./questions-seen.schema.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { defaultBase, mainCheckout } from "../git.ts"
 import { orcaJson } from "../orca.ts"
 import { readLaunch } from "../launch/launched.ts"
-import type { Launch } from "../launch/launched.ts"
+import type { Launch } from "../launch/launched-workers.schema.ts"
 import { machineDir } from "../machine/machine.ts"
 import { jsonOf, saveText, savedText, type StateFile } from "../fs.ts"
 import { pyJson, pyStr as text } from "../py.ts"
@@ -261,8 +261,6 @@ export function snapshot(run?: string | null, lookup: QuestionLookup = {}): { ru
   return { run, pending, acknowledged, limited: [...limited.values()] }
 }
 
-type Seen = Record<string, Record<string, number>>
-
 // 살아 있는(끝나지 않은) Orca 터미널 핸들. 목록을 읽지 못하거나 잘렸으면 null 이다
 export function liveTerminalHandles(): Set<string> | null {
   const got = orcaJson<{ terminals?: Record<string, unknown>[]; truncated?: boolean }>(["terminal", "list", "--limit", "10000"])
@@ -281,10 +279,7 @@ export function liveSendersFor(messages: Message[]): Set<string> | null {
 // pending 은 알릴지와 무관한 미답변 질문 전부다. 상주 루프가 질문을 기다리는 worker 를 멈춘 것으로 보지 않는 데 쓴다.
 export function poll(run: string | null, state: StateFile, now: number, remindAfter: number, lookup: QuestionLookup = {}): ReturnType<typeof snapshot> & { notices: Notice[] } {
   const found = snapshot(run, { now: now * 1000, ...lookup })
-  const seen = JSON.parse(savedText(state) ?? "{}") as Seen
-  const isMap = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value)
-  const malformed = () => new Error(`알림 기록 형식이 잘못됐다: ${state}`)
-  if (!isMap(seen) || (Object.hasOwn(seen, found.run) && !isMap(seen[found.run]))) throw malformed()
+  const seen = parseQuestionsSeen(JSON.parse(savedText(state) ?? "{}"), found.run, state)
   const notified = (seen[found.run] ??= {})
   const key = (m: Message): [string, string] => [String(m.created_at ?? ""), String(m.id)]
   const ordered = [...found.pending].sort((a, b) => {
@@ -295,11 +290,9 @@ export function poll(run: string | null, state: StateFile, now: number, remindAf
   let live: Set<string> | null | undefined
   for (const message of ordered) {
     const id = String(message.id)
-    const previous: unknown = notified[id]
-    // 옛 명령은 수가 아닌 값에서 뺄셈이 TypeError 로 실패해 조회 실패로 끝났다. 문자열 "1000" 을 수로 읽어 넘기지 않는다
-    if (previous !== undefined && previous !== null && (typeof previous !== "number" || !Number.isFinite(previous))) throw malformed()
-    if (typeof previous === "number" && now - previous < remindAfter) continue
-    const reminder = previous !== undefined && previous !== null
+    const previous = parseSeenAt(notified[id], state)
+    if (previous !== null && now - previous < remindAfter) continue
+    const reminder = previous !== null
     if (live === undefined && senderOf(message).startsWith("term_") && !isRemoteQuestion(message)) live = liveTerminalHandles()
     notices.push({
       line: `${reminder ? "REMINDER" : "QUESTION"} ${id} ${text(message.type)} from=${text(senderOf(message))}: ${isExpired(message, now) ? `${EXPIRED_MARK} ` : ""}${brief(message.body)}${closeHint(message, live ?? null)}`,
@@ -346,7 +339,7 @@ export async function notifyQuestion(notice: Notice, repo: string, run: string |
 // 어느 경로에서도 종료 근거가 확인되지 않으면 재알림을 계속한다.
 // 준비 상태는 그 Run 의 status 를 100건까지 읽는다. 그보다 오래된 준비 상태는 찾지 못해 재알림이 남는다.
 //
-// 닫힌 기록(보통 <orch 작업 폴더>/state/questions-closed.json): {<Run id>: {<질문 id>: <판정 근거>}}.
+// 닫힌 기록(보통 <orch 작업 폴더>/state/questions-closed.json)의 형식은 questions-closed.schema.ts 가 정한다.
 // 종료 근거는 머신 폴더 questions-closed/ 에 질문별로 공유한다. snapshot 이 다른 저장소에서도 미답변에서 뺀다.
 // 저장소의 옛 기록은 읽을 때 공유 기록으로 옮긴다. 미답변 목록에서 빠진 옛 기록은 지운다.
 
@@ -478,21 +471,12 @@ export function shareClosedQuestion(run: string, id: string, reason: string): vo
   writeFileAtomic(file, `${JSON.stringify({ run, id, reason })}\n`)
 }
 
-type Closed = Record<string, Record<string, string>>
-
 // 닫힌 기록을 읽는다. 없거나 형식이 다르면 빈 기록이다. 잘못 지워져도 다시 판정할 뿐이다
-export function readClosed(file: StateFile): Closed {
-  const data = jsonOf(file)
-  if (typeof data !== "object" || data === null || Array.isArray(data)) return {}
-  const closed: Closed = {}
-  for (const [run, entries] of Object.entries(data)) {
-    if (typeof entries !== "object" || entries === null || Array.isArray(entries)) continue
-    closed[run] = Object.fromEntries(Object.entries(entries).filter(([, reason]) => typeof reason === "string")) as Record<string, string>
-  }
-  return closed
+export function readClosed(file: StateFile): QuestionsClosed {
+  return parseQuestionsClosed(jsonOf(file))
 }
 
-export function writeClosed(file: StateFile, closed: Closed): void {
+export function writeClosed(file: StateFile, closed: QuestionsClosed): void {
   saveText(file, `${JSON.stringify(closed)}\n`)
 }
 

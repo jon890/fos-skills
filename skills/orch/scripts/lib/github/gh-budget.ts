@@ -1,5 +1,5 @@
 // gh 실행 결과만 캐시한다. 인자와 응답은 호출 기록에 남기지 않는다.
-// 호출 기록 한 줄은 {time, command, endpoint?, lookup?, durationMs, cacheHit, caller, rateLimited?} 다. endpoint 는 REST 호출의 종류다(apiEndpoint). lookup 은 무엇을 물었는지 구분하는 정해진 이름(GhLookup)이다. caller 는 lib/github/gh-caller.ts, 한도 초과 공유 표시는 lib/github/gh-rate-limit.ts 가 정한다.
+// 캐시의 형식은 gh-cache.schema.ts 와 gh-cache-scope.schema.ts, gh-generation.schema.ts 가, 호출 기록의 형식은 gh-log.schema.ts 가 정의한다. caller 는 lib/github/gh-caller.ts, 한도 초과 공유 표시는 lib/github/gh-rate-limit.ts 가 정한다.
 
 import { alive } from "../process.ts"
 import { createHash, randomUUID } from "node:crypto"
@@ -10,7 +10,9 @@ import { stateFile, StateUnavailable, type StateFile } from "../state-layout.ts"
 import type { RunResult } from "../proc.ts"
 import { runDeadlineLeft } from "../proc.ts"
 import { isObject } from "../../core/json.ts"
+import { type Entry, parseEntry, type Scopes } from "./gh-cache.schema.ts"
 import { ghCaller } from "./gh-caller.ts"
+import type { GhCall, GhLookup } from "./gh-log.schema.ts"
 import { activeMark, exemptFromMark, headerResetAt, headerResource, machineGhDir, markUntil, rateLimitedLine, rateLimitedResult, rateLimitOutput, readMarks, recordMark } from "./gh-rate-limit.ts"
 import type { RateLimitedResult } from "./gh-rate-limit.ts"
 import { readScopes, writeScopes } from "./gh-scope.ts"
@@ -112,9 +114,6 @@ export function queuePollSeconds(attempt: number, min = 60, max = 300, expectedL
   return Math.min(backoff, Math.max(min, expectedLeft))
 }
 
-// fetched 는 응답을 받으려고 gh 를 실행하기 시작한 시각(ms)이다. scopes 는 이 조회가 기대는 범위의 표시다(gh-scope.ts)
-type Scopes = Record<string, string>
-type Entry = { expires: number; fetched?: number; generation: string; scopes?: Scopes; result: RunResult }
 // 날짜(YYYY-MM-DD)마다 하나인 호출 기록
 export const ghLogFile = (repo: string, date: string): StateFile => stateFile(repo, "gh", "logs", `${date}.jsonl`)
 
@@ -193,7 +192,7 @@ function removeStaleEntries(root: string): void {
     for (const name of readdirSync(dir)) {
       if (!name.endsWith(".json")) continue
       try {
-        const { scopes, expires }: Partial<Entry> = JSON.parse(readFileSync(join(dir, name), "utf8"))
+        const { scopes, expires } = parseEntry(JSON.parse(readFileSync(join(dir, name), "utf8")))
         if (scopes && Number(expires) > Date.now() && sameStamps(scopes, scopeStamps(root, Object.keys(scopes)))) continue
       } catch {
         /* 깨진 파일도 지운다. */
@@ -206,12 +205,6 @@ function removeStaleEntries(root: string): void {
 }
 
 const sameStamps = (entry: Scopes | undefined, now: Scopes) => Object.entries(now).every(([name, stamp]) => (entry?.[name] ?? "") === stamp)
-
-// 호출 기록에 남기는 조회 이름. 부르는 쪽이 고르고, 브랜치 이름이나 번호 같은 값이 섞이지 않게 정해진 낱말만 받는다.
-//   heads-batch, numbers-batch  이름별, 번호별 묶음 조회   head-one, number-one  묶음으로 읽지 못해 하나씩 읽은 것
-//   merged-head, pr-state       보드 맞추기의 브랜치별 머지 PR, PR 상태   pr-state-fresh  캐시 없이 읽는 PR 상태
-//   repo-url 은 부르는 쪽이 주지 않아도 저장소 주소 조회에 붙는다
-export type GhLookup = "heads-batch" | "numbers-batch" | "head-one" | "number-one" | "merged-head" | "pr-state" | "pr-state-fresh" | "pr-title" | "pr-files" | "merge-commit" | "open-prs" | "repo-url"
 
 export type BudgetOptions = {
   lookup?: GhLookup
@@ -262,7 +255,7 @@ function unlock(root: string): void {
 
 // 캐시 파일 한 개를 응답으로 쓸 수 있는가. 세대와 범위 표시(scopes)가 같고 만료 전이며, freshSince 를 주면 그 시각 뒤에 실행을 시작한 응답이어야 한다.
 // fetched 가 없는 옛 파일은 freshSince 를 채우지 못한다
-export function entryUsable(entry: Partial<Entry>, epoch: string, now: number, freshSince?: number, scopes: Scopes = {}): boolean {
+export function entryUsable(entry: Partial<Entry>, epoch: string, now: number, freshSince?: number, scopes: Scopes = {}): entry is Entry {
   if (entry.generation !== epoch || typeof entry.expires !== "number" || entry.expires <= now) return false
   if (!sameStamps(entry.scopes, scopes)) return false
   if (!entry.result || typeof entry.result.stdout !== "string" || typeof entry.result.code !== "number") return false
@@ -330,7 +323,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       if (ttl > 0) scopes = scopeStamps(root, readScopes(args))
       if (!locked || ttl <= 0 || options.refresh) return null
       try {
-        const entry: Entry = JSON.parse(readFileSync(join(root, "cache", `${key}.json`), "utf8"))
+        const entry = parseEntry(JSON.parse(readFileSync(join(root, "cache", `${key}.json`), "utf8")))
         return entryUsable(entry, epoch, Date.now(), options.freshSince, scopes) ? entry.result : null
       } catch {
         // 없거나 깨진 캐시는 새로 읽는다.
@@ -366,7 +359,8 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       try {
         const seconds = options.ttlSeconds?.(result) ?? readTtl(args, result, options.prHistory)
         if (seconds <= 0) return result
-        const text = JSON.stringify({ expires: Date.now() + seconds * 1000, fetched, generation: epoch, scopes, result })
+        const entry: Entry = { expires: Date.now() + seconds * 1000, fetched, generation: epoch, scopes, result }
+        const text = JSON.stringify(entry)
         state((root) => {
           // 읽는 동안 이 조회가 기대는 범위가 바뀌었으면 옛 응답일 수 있어 남기지 않는다
           if (sameStamps(scopes, scopeStamps(root, Object.keys(scopes)))) writeFileAtomic(join(root, "cache", `${key}.json`), text, { mode: 0o600 })
@@ -390,7 +384,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
       const command = args[0] === "api" ? (args.includes("graphql") ? "api graphql" : "api") : args.slice(0, 2).join(" ")
       const endpoint = command === "api" ? apiEndpoint(args) : null
       const lookup = options.lookup ?? (repoUrlOnly(args) ? "repo-url" : undefined)
-      const line = JSON.stringify({
+      const call: GhCall = {
         time: now.toISOString(),
         command,
         ...(endpoint ? { endpoint } : {}),
@@ -399,7 +393,8 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
         cacheHit: hit,
         caller: ghCaller(),
         ...(limited ? { rateLimited: true } : {}),
-      })
+      }
+      const line = JSON.stringify(call)
       state((root) => {
         mkdirSync(join(root, "logs"), { recursive: true, mode: 0o700 })
         appendFileSync(join(root, "logs", `${now.toISOString().slice(0, 10)}.jsonl`), `${line}\n`, { mode: 0o600 })

@@ -2,18 +2,7 @@
 //
 // 파일: <orch 루트>/state/queue-turn/<pid>.json. 머지 큐 프로세스 하나에 파일 하나다. 누가 큐를 걸었는지(루프의 자동 머지,
 //   코디네이터의 merge-with-finish)와 상관없이 같은 자리에 쓴다. 루프가 코디네이터가 건 큐도 같은 방법으로 읽게 하려는 것이다.
-//   값: { pid, prs, pr, phase, since, held, run?, verification? }
-//     pid    머지 큐 프로세스
-//     prs    아직 끝나지 않은 PR 번호. 큐의 순서이고 차례 PR 이 맨 앞이다. 머지했거나 뺀 PR 은 들지 않는다
-//     pr     차례 PR. 큐가 PR 을 보기 전과 마지막 PR 뒤에는 null 이다
-//     phase  차례 PR 의 단계 이름(TURN_PHASES)
-//     since  그 단계를 시작한 시각(ISO 8601 UTC)
-//     held   이번 실행에서 큐에서 뺀 PR 과 이유([{pr, reason}]). 이유는 STOP, CONFLICT, SKIP 줄의 본문이다. 옛 기록에 없으면 빈 목록이다
-//     waiting  GitHub API 한도가 풀리기를 기다리는 동안에만 있다. 이대로 큐가 끝나면 조용히 빠지는 PR 과 이유([{pr, reason}])다.
-//              끝난 큐의 기록을 읽을 때 held 에 합친다(finishedTurns). 도는 큐는 다시 판정하므로 held 로 알리지 않는다
-//     run    실행 당시 정리 인자(--sweep-arg --run)의 Run. 옛 기록과 Run 없이 띄운 큐에는 필드가 없다.
-//            읽는 쪽은 필드가 없으면 그 큐가 어느 Run 의 것인지 확인하지 못한 것으로 본다. 빈 문자열이나 설정 값으로 채우지 않는다
-//     verification  이 큐가 독립 검증 보류를 지키면 1 이다. 이 칸이 없는 옛 큐는 검증 기록을 보지 않고 머지한다
+//   형식은 queue-turn.schema.ts 가 정의한다.
 //   쓰기는 옆 파일에 쓰고 rename 한다. 읽는 쪽이 반쯤 쓴 파일을 읽지 않게 하려는 것이다.
 //   큐는 끝나도 지우지 않는다. 끝난 뒤 들어온 틱이 held 를 루프 로그에 옮긴 뒤 지운다(loop/steps/queue-turns.ts 머리 주석의 「큐 기록」).
 //   읽는 쪽은 pid 가 지금 머지 큐 프로세스인지로 도는 큐와 끝난 큐를 구분한다(readTurns 의 isQueue, finishedTurns).
@@ -34,6 +23,7 @@ import { rmSync } from "node:fs"
 import { namesIn, saveText, textOf } from "../fs.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { run } from "../proc.ts"
+import { parseQueueTurn, type QueueTurn } from "./queue-turn.schema.ts"
 
 // 단계 이름. 루프 로그의 AUTO-MERGE-HELD 줄에 그대로 나온다
 export const TURN_PHASES = {
@@ -48,9 +38,6 @@ export const TURN_PHASES = {
   limit: "GitHub 한도 대기",
   end: "끝",
 } as const
-
-export type Held = { pr: number; reason: string }
-export type QueueTurn = { pid: number; prs: number[]; pr: number | null; phase: string; since: string; held: Held[]; waiting?: Held[]; run?: string; verification?: 1 }
 
 export function turnDir(repo: string): StateFile {
   return stateFile(repo, "queue-turn")
@@ -75,26 +62,13 @@ export function clearTurn(repo: string, pid: number): void {
   turnFile(repo, pid).read((file) => rmSync(file, { force: true }))
 }
 
-const heldRows = (raw: unknown): Held[] =>
-  Array.isArray(raw) ? raw.filter((h): h is Held => typeof h === "object" && h !== null && Number.isInteger((h as Held).pr) && typeof (h as Held).reason === "string") : []
-
+// 차례 기록 파일의 글. JSON 이 아니거나 형식이 틀리면 null 이다
 export function parseTurn(text: string): QueueTurn | null {
-  let raw: unknown
   try {
-    raw = JSON.parse(text)
+    return parseQueueTurn(JSON.parse(text))
   } catch {
     return null
   }
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
-  const row = raw as Record<string, unknown>
-  if (!Number.isInteger(row.pid) || !Array.isArray(row.prs) || !row.prs.every((n) => Number.isInteger(n))) return null
-  if (!(row.pr === null || Number.isInteger(row.pr)) || typeof row.phase !== "string" || typeof row.since !== "string") return null
-  const turn: QueueTurn = { pid: row.pid as number, prs: row.prs as number[], pr: row.pr as number | null, phase: row.phase, since: row.since, held: heldRows(row.held) }
-  const waiting = heldRows(row.waiting)
-  if (waiting.length > 0) turn.waiting = waiting
-  if (typeof row.run === "string" && row.run) turn.run = row.run
-  if (row.verification === 1) turn.verification = 1
-  return turn
 }
 
 // 살아 있는 머지 큐의 차례 기록. isQueue 는 그 pid 가 지금 머지 큐 프로세스인지 판정한다(루프는 ps 의 명령줄로 본다).

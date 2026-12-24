@@ -13,7 +13,6 @@ import { tempDir } from "../../modules/testkit/temp.ts"
 import { main } from "./bump-plugin-version.ts"
 
 const MANIFEST = '{\n  "name": "demo",\n  "version": "0.21.0",\n  "skills": ["./orch"]\n}\n'
-const PLUGIN_LOG = "# CHANGELOG: demo 플러그인\n\n설명.\n\n## 0.21.0 (2026-11-01)\n\n- orch 5.15.0 (#280)\n"
 const SKILL_LOG = "# CHANGELOG: orch\n\n## 5.15.0 (2026-11-01)\n\n- 앞 변경\n"
 const SKILL_MD = '---\nname: orch\nmetadata:\n  version: "5.15.0"\n---\n'
 const ZERO = "0".repeat(40)
@@ -47,7 +46,6 @@ function repo(t: { after(fn: () => void): void }): Repo {
   const r = { root, base: "", memory: new MemoryGit() }
   git(r, ["init", "-q", "-b", "main"])
   write(root, ".claude-plugin/plugin.json", MANIFEST)
-  write(root, ".claude-plugin/CHANGELOG.md", PLUGIN_LOG)
   write(root, "skills/orch/CHANGELOG.md", SKILL_LOG)
   write(root, "skills/orch/SKILL.md", SKILL_MD)
   r.base = commit(r, "init")
@@ -88,21 +86,18 @@ function version(root: string): string {
   return JSON.parse(read(root, ".claude-plugin/plugin.json")).version
 }
 
-describe("bump-plugin-version 등급과 요약 줄", () => {
-  test("새 스킬 버전 절은 minor 이고 스킬과 PR 번호를 적는다. plugin.json 은 version 줄만 바뀐다", (t) => {
+describe("bump-plugin-version 등급", () => {
+  test("새 스킬 버전 절은 minor 다. 플러그인 기록은 만들지 않고 plugin.json 은 version 줄만 바뀐다", (t) => {
     const r = repo(t)
     write(r.root, "skills/orch/CHANGELOG.md", SKILL_LOG.replace("## 5.15.0", "## 5.16.0 (2026-11-02)\n\n- 새 기능\n\n## 5.15.0"))
     const done = run(r, commit(r, "Merge pull request #286 from jon890/feat/x"))
     assert.equal(done.code, 0, done.stderr)
     assert.equal(done.stdout, "0.22.0\n")
     assert.equal(read(r.root, ".claude-plugin/plugin.json"), MANIFEST.replace("0.21.0", "0.22.0"))
-    assert.equal(
-      read(r.root, ".claude-plugin/CHANGELOG.md"),
-      "# CHANGELOG: demo 플러그인\n\n설명.\n\n## 0.22.0 (2026-11-02)\n\n- orch 5.16.0 (#286)\n\n## 0.21.0 (2026-11-01)\n\n- orch 5.15.0 (#280)\n",
-    )
+    assert.ok(!existsSync(join(r.root, ".claude-plugin/CHANGELOG.md")))
   })
 
-  test("CHANGELOG 를 옮기면 옛 버전을 다시 적지 않고 patch 다", (t) => {
+  test("CHANGELOG 를 옮기면 옛 절을 새 절로 보지 않고 patch 다", (t) => {
     const r = repo(t)
     const from = "skills/orch/CHANGELOG.md"
     const to = "orch/CHANGELOG.md"
@@ -124,7 +119,6 @@ describe("bump-plugin-version 등급과 요약 줄", () => {
     }
     const done = run(r, head)
     assert.equal(done.stdout, "0.21.1\n")
-    assert.ok(!read(r.root, ".claude-plugin/CHANGELOG.md").split("## 0.21.0")[0].includes("orch 5.15.0 (#"))
   })
 
   test("호환성 줄은 minor 다", (t) => {
@@ -132,24 +126,24 @@ describe("bump-plugin-version 등급과 요약 줄", () => {
     write(r.root, "skills/orch/CHANGELOG.md", SKILL_LOG + "- 호환성: 단계가 바뀐다\n")
     const done = run(r, commit(r, "feat(orch): 단계를 바꾼다 (#287)"))
     assert.equal(done.stdout, "0.22.0\n")
-    assert.ok(read(r.root, ".claude-plugin/CHANGELOG.md").includes("## 0.22.0 (2026-11-02)\n\n- 바뀐 곳: skills (#287)\n"))
   })
 
-  test("스킬 버전이 없는 변경은 patch 이고 바뀐 최상위 폴더를 적는다", (t) => {
+  test("스킬 버전이 없는 변경은 patch 다", (t) => {
     const r = repo(t)
     write(r.root, "docs/flow.md", "흐름\n")
     write(r.root, "scripts/x.txt", "1\n")
     const done = run(r, commit(r, "docs: 흐름을 고친다 (#288)"))
     assert.equal(done.stdout, "0.21.1\n")
-    assert.ok(read(r.root, ".claude-plugin/CHANGELOG.md").includes("## 0.21.1 (2026-11-02)\n\n- 바뀐 곳: docs, scripts (#288)\n\n## 0.21.0"))
+    assert.equal(read(r.root, "skills/orch/SKILL.md"), SKILL_MD)
+    assert.equal(read(r.root, "skills/orch/CHANGELOG.md"), SKILL_LOG)
   })
 
-  test("PR 번호가 없으면 괄호를 붙이지 않는다", (t) => {
+  test("절을 지우기만 한 변경은 patch 다", (t) => {
     const r = repo(t)
-    write(r.root, "docs/a.md", "a\n")
-    const done = run(r, commit(r, "docs: a"))
-    assert.equal(done.stdout, "0.21.1\n")
-    assert.ok(read(r.root, ".claude-plugin/CHANGELOG.md").includes("## 0.21.1 (2026-11-02)\n\n- 바뀐 곳: docs\n\n"))
+    write(r.root, "skills/orch/CHANGELOG.md", SKILL_LOG + "\n## 5.14.0 (2026-10-30)\n\n- 호환성: 더 앞 변경\n")
+    const base = commit(r, "긴 기록")
+    write(r.root, "skills/orch/CHANGELOG.md", SKILL_LOG)
+    assert.equal(run({ ...r, base }, commit(r, "chore: 기록을 줄인다")).stdout, "0.21.1\n")
   })
 })
 
@@ -164,10 +158,10 @@ describe("bump-plugin-version 을 건너뛰는 경우", () => {
     assert.equal(version(r.root), "2.0.0")
   })
 
-  test("플러그인 이력만 바뀌면 skip 이다", (t) => {
+  test("plugin.json 의 다른 칸만 바뀌면 skip 이다", (t) => {
     const r = repo(t)
-    write(r.root, ".claude-plugin/CHANGELOG.md", PLUGIN_LOG + "\n")
-    const done = run(r, commit(r, "chore: 플러그인 이력만"))
+    write(r.root, ".claude-plugin/plugin.json", MANIFEST.replace("demo", "demo2"))
+    const done = run(r, commit(r, "chore: 이름만"))
     assert.equal(done.stdout, "skip: 플러그인 버전 파일 말고 바뀐 것이 없어요\n")
     assert.equal(version(r.root), "0.21.0")
   })
@@ -216,17 +210,47 @@ describe("bump-plugin-version 의 base", () => {
 })
 
 describe("bump-plugin-version 의 변경 이력 조각", () => {
-  test("조각은 스킬 버전과 플러그인 minor 를 올리고 새 스킬 버전을 적는다", (t) => {
+  test("minor 조각은 스킬과 플러그인의 minor 를 올린다", (t) => {
     const r = repo(t)
-    write(r.root, "skills/orch/changes/add-queue.patch.md", "- 문구를 고쳤다\n")
+    write(r.root, "skills/orch/changes/add-queue.minor.md", "- 큐를 더했다\n")
     write(r.root, "skills/orch/SKILL.md", SKILL_MD + "본문\n")
-    const done = run(r, commit(r, "Merge pull request #290 from jon890/fix/x"))
+    const done = run(r, commit(r, "Merge pull request #290 from jon890/feat/x"))
     assert.equal(done.stdout, "0.22.0\n")
     assert.equal(done.stderr, "")
-    assert.ok(read(r.root, ".claude-plugin/CHANGELOG.md").includes("## 0.22.0 (2026-11-02)\n\n- orch 5.15.1 (#290)\n"))
-    assert.equal(read(r.root, "skills/orch/SKILL.md"), SKILL_MD.replace("5.15.0", "5.15.1") + "본문\n")
-    assert.equal(read(r.root, "skills/orch/CHANGELOG.md"), SKILL_LOG.replace("## 5.15.0", "## 5.15.1 (2026-11-02)\n\n- 문구를 고쳤다\n\n## 5.15.0"))
+    assert.equal(read(r.root, "skills/orch/SKILL.md"), SKILL_MD.replace("5.15.0", "5.16.0") + "본문\n")
+    assert.equal(read(r.root, "skills/orch/CHANGELOG.md"), SKILL_LOG.replace("## 5.15.0", "## 5.16.0 (2026-11-02)\n\n- 큐를 더했다\n\n## 5.15.0"))
     assert.ok(!existsSync(join(r.root, "skills/orch/changes")))
+  })
+
+  test("patch 조각은 지우기만 하고 플러그인만 patch 로 올린다", (t) => {
+    const r = repo(t)
+    write(r.root, "skills/orch/changes/fix-typo.patch.md", "- 문구를 고쳤다\n")
+    write(r.root, "skills/orch/a.txt", "고침\n")
+    const done = run(r, commit(r, "Merge pull request #290 from jon890/fix/x"))
+    assert.equal(done.code, 0)
+    assert.equal(done.stdout, "0.21.1\n")
+    assert.equal(done.stderr, "")
+    assert.equal(read(r.root, "skills/orch/SKILL.md"), SKILL_MD)
+    assert.equal(read(r.root, "skills/orch/CHANGELOG.md"), SKILL_LOG)
+    assert.ok(!existsSync(join(r.root, "skills/orch/changes")))
+  })
+
+  test("앞 실행이 남긴 patch 조각만 있어도 플러그인을 patch 로 올린다", (t) => {
+    const r = repo(t)
+    write(r.root, "skills/orch/changes/fix-typo.patch.md", "- 문구를 고쳤다\n")
+    assert.equal(run(r, commit(r, "fix: 문구")).stdout, "0.21.1\n")
+    assert.ok(!existsSync(join(r.root, "skills/orch/changes")))
+  })
+
+  test("20개를 넘는 기록에 조각이 들어오면 가장 오래된 절을 지운다", (t) => {
+    const r = repo(t)
+    const sections = Array.from({ length: 20 }, (_, n) => `## 5.${15 - n + 10}.0 (2026-11-01)\n\n- 변경 ${n}\n`)
+    write(r.root, "skills/orch/CHANGELOG.md", `# CHANGELOG: orch\n\n${sections.join("\n")}`)
+    write(r.root, "skills/orch/SKILL.md", SKILL_MD.replace("5.15.0", "5.25.3"))
+    const base = commit(r, "긴 기록")
+    write(r.root, "skills/orch/changes/a.minor.md", "- 새 기능\n")
+    assert.equal(run({ ...r, base }, commit(r, "feat: a")).stdout, "0.22.0\n")
+    assert.equal(read(r.root, "skills/orch/CHANGELOG.md"), `# CHANGELOG: orch\n\n## 5.26.0 (2026-11-02)\n\n- 새 기능\n\n${sections.slice(0, 19).join("\n")}`)
   })
 
   test("호환성 minor 조각은 스킬의 minor 와 플러그인의 minor 를 올린다", (t) => {
@@ -241,25 +265,24 @@ describe("bump-plugin-version 의 변경 이력 조각", () => {
     assert.match(read(r.root, "skills/orch/CHANGELOG.md"), /- 호환성: 옛 옵션을 지웠다/)
   })
 
-  test("조각과 옛 호환성 줄이 섞이면 minor 이고 새 CHANGELOG 의 절을 모두 적는다", (t) => {
+  test("조각과 직접 더한 절이 섞여도 플러그인은 한 번 올린다", (t) => {
     const r = repo(t)
     write(r.root, "skills/orch/changes/a.minor.md", "- 새 기능\n")
-    write(r.root, "skills/plan/CHANGELOG.md", "# CHANGELOG: plan\n\n## 6.0.0 (2026-11-02)\n\n- 호환성: 단계가 바뀐다\n\n## 5.0.0 (2026-11-01)\n\n- 앞\n")
-    const done = run(r, commit(r, "feat: 섞인 변경 (#291)"))
-    assert.equal(done.stdout, "0.22.0\n")
-    assert.ok(read(r.root, ".claude-plugin/CHANGELOG.md").includes("- orch 5.16.0, plan 6.0.0, plan 5.0.0 (#291)\n"))
+    write(r.root, "skills/plan/CHANGELOG.md", "# CHANGELOG: plan\n\n## 6.0.0 (2026-11-02)\n\n- 호환성: 단계가 바뀐다\n")
+    assert.equal(run(r, commit(r, "feat: 섞인 변경 (#291)")).stdout, "0.22.0\n")
   })
 
-  test("조각 둘은 플러그인을 한 번 올리고 새 버전을 모두 적는다", (t) => {
+  test("minor 조각 둘과 patch 조각은 스킬을 두 번, 플러그인을 한 번 올린다", (t) => {
     const r = repo(t)
-    write(r.root, "skills/orch/changes/a.minor.md", "- 하나\n")
-    commit(r, "feat: a (#293)")
-    write(r.root, "skills/orch/changes/b.patch.md", "- 둘\n")
-    const done = run(r, commit(r, "fix: b (#294)"))
-    assert.equal(done.stdout, "0.22.0\n")
-    const log = read(r.root, ".claude-plugin/CHANGELOG.md")
-    assert.ok(log.includes("## 0.22.0 (2026-11-02)\n\n- orch 5.16.0, orch 5.16.1 (#294 #293)\n"), log)
-    assert.equal(log.split("## 0.22.0").length, 2)
+    write(r.root, "skills/orch/changes/z.minor.md", "- 하나\n")
+    commit(r, "feat: z (#293)")
+    write(r.root, "skills/orch/changes/b.patch.md", "- 고침\n")
+    commit(r, "fix: b (#294)")
+    write(r.root, "skills/orch/changes/a.minor.md", "- 둘\n")
+    assert.equal(run(r, commit(r, "feat: a (#295)")).stdout, "0.22.0\n")
+    assert.equal(read(r.root, "skills/orch/CHANGELOG.md"), SKILL_LOG.replace("## 5.15.0", "## 5.17.0 (2026-11-02)\n\n- 둘\n\n## 5.16.0 (2026-11-02)\n\n- 하나\n\n## 5.15.0"))
+    assert.equal(read(r.root, "skills/orch/SKILL.md"), SKILL_MD.replace("5.15.0", "5.17.0"))
+    assert.ok(!existsSync(join(r.root, "skills/orch/changes")))
   })
 
   test("머지 커밋 범위를 끝까지 처리한다", (t) => {
@@ -271,7 +294,7 @@ describe("bump-plugin-version 의 변경 이력 조각", () => {
     git(r, ["merge", "-q", "--no-ff", "-m", "Merge pull request #295 from jon890/feature", "feature"])
     const done = run(r, git(r, ["rev-parse", "HEAD"]), "2026-11-04")
     assert.equal(done.stdout, "0.22.0\n")
-    assert.ok(read(r.root, ".claude-plugin/CHANGELOG.md").includes("## 0.22.0 (2026-11-04)\n\n- orch 5.16.0 (#295)"))
+    assert.ok(read(r.root, "skills/orch/CHANGELOG.md").includes("## 5.16.0 (2026-11-04)\n\n- 하나\n"))
   })
 
   test("틀린 조각은 남기고 stderr 에 경고를 내며 플러그인은 patch 다", (t) => {
@@ -290,10 +313,11 @@ describe("bump-plugin-version 의 옵션과 종료 코드", () => {
   test("긴 옵션의 고유 접두와 --이름=값 을 받는다", (t) => {
     const r = repo(t)
     write(r.root, "docs/a.md", "a\n")
+    write(r.root, "skills/orch/changes/a.minor.md", "- 하나\n")
     const head = commit(r, "docs: a")
     const done = bump(r, [`--ba=${r.base}`, "--hea", head, "--da", "2026-11-03"])
-    assert.equal(done.stdout, "0.21.1\n", done.stderr)
-    assert.ok(read(r.root, ".claude-plugin/CHANGELOG.md").includes("## 0.21.1 (2026-11-03)"))
+    assert.equal(done.stdout, "0.22.0\n", done.stderr)
+    assert.ok(read(r.root, "skills/orch/CHANGELOG.md").includes("## 5.16.0 (2026-11-03)"))
   })
 
   for (const args of [["--he", "HEAD"], ["--nope"], ["--date"], ["extra"]]) {
@@ -302,7 +326,7 @@ describe("bump-plugin-version 의 옵션과 종료 코드", () => {
       const done = bump(r, args)
       assert.equal(done.code, 2, done.stderr)
       assert.equal(done.stdout, "")
-      assert.equal(read(r.root, ".claude-plugin/CHANGELOG.md"), PLUGIN_LOG)
+      assert.equal(read(r.root, ".claude-plugin/plugin.json"), MANIFEST)
     })
   }
 
@@ -328,18 +352,7 @@ describe("bump-plugin-version 의 옵션과 종료 코드", () => {
     assert.equal(done.code, 1)
     assert.equal(done.stdout, "")
     assert.match(done.stderr, /version 이 X\.Y\.Z 가 아니에요/)
-    // 조각 적용은 version 검사보다 먼저 돈다. 플러그인 파일은 그대로다
+    // 조각 적용은 version 검사보다 먼저 돈다
     assert.ok(!existsSync(join(r.root, "skills/orch/changes/a.minor.md")))
-    assert.equal(read(r.root, ".claude-plugin/CHANGELOG.md"), PLUGIN_LOG)
-  })
-
-  test("버전 절이 없는 플러그인 CHANGELOG 는 끝에 절을 붙인다", (t) => {
-    const r = repo(t)
-    write(r.root, ".claude-plugin/CHANGELOG.md", "# CHANGELOG\n\n설명.\n\n\n")
-    commit(r, "chore: 이력 비움")
-    write(r.root, "docs/a.md", "a\n")
-    const done = bump(r, ["--head", commit(r, "docs: a (#9)"), "--date", "2026-11-02"])
-    assert.equal(done.stdout, "0.21.1\n")
-    assert.equal(read(r.root, ".claude-plugin/CHANGELOG.md"), "# CHANGELOG\n\n설명.\n\n## 0.21.1 (2026-11-02)\n\n- 바뀐 곳: docs (#9)\n")
   })
 })

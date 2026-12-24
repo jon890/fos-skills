@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// main 에 들어온 변경으로 플러그인 version 을 올리고 플러그인 CHANGELOG 에 한 줄을 더한다.
+// main 에 들어온 변경으로 스킬 버전과 플러그인 version 을 올리고 스킬 CHANGELOG 를 줄인다.
 //
 // 사용: node scripts/release/bump-plugin-version.ts --base <push 전 커밋> --head <push 뒤 커밋> [--date YYYY-MM-DD]
 // `.github/workflows/plugin-version.yml` 이 main push 마다 부른다. 규칙의 근거는 docs/adr/038-pre-release-versions.md 다.
@@ -8,19 +8,21 @@
 // 옵션
 //   --base   push 전 main 커밋. 비었거나 0 40개면 head 의 부모 (기본 빈 값)
 //   --head   push 뒤 커밋 (기본 HEAD)
-//   --date   절 날짜 (기본 한국 시간 오늘)
+//   --date   스킬 CHANGELOG 절 날짜 (기본 한국 시간 오늘)
 //
 // 등급은 base..head 에서 바뀐 스킬 CHANGELOG 의 더한 줄로 정한다.
 // - `- 호환성:` 줄 또는 새 버전 절(`## X.Y.Z (날짜)`)이 있으면 minor
 // - 그 밖의 변경은 patch
 //
-// 먼저 main 트리의 변경 이력 조각(`<단위>/changes/*.patch.md`, `*.minor.md`)으로 스킬 버전을 올린다(scripts/release/skill_changes.ts,
-// docs/adr/023-version-at-merge.md). 조각이 있었으면 플러그인 등급은 minor 이고 요약 줄에 그 새 스킬 버전이 든다.
+// 먼저 main 트리의 변경 이력 조각(`<단위>/changes/*.minor.md`)으로 스킬 버전을 올린다(scripts/release/skill_changes.ts,
+// docs/adr/023-version-at-merge.md). 적용한 조각이 있으면 플러그인 등급은 minor 다.
+// `.patch.md` 조각은 스킬 버전과 기록을 바꾸지 않고 지운다. 이런 조각만 있으면 플러그인은 patch 다.
+// 모든 스킬 CHANGELOG 에서 고침만 적은 절, 요약 절, 최근 20개를 넘는 절을 지운다.
 // 조각 검사에 걸려 건너뛴 것은 stderr 에 `경고: ` 줄로 낸다.
 //
 // 올리지 않고 끝내는 경우(종료 코드 0, stdout 첫 줄이 `skip:`):
 // - base..head 가 plugin.json 의 version 을 이미 바꿨다(사람이 직접 올림). 조각은 그래도 적용한다
-// - 바뀐 파일이 plugin.json, 플러그인 CHANGELOG, 조각뿐이고 이번에 적용한 조각이 없다
+// - 바뀐 파일이 plugin.json 과 조각뿐이고 이번에 처리한 조각이 없다
 // 올렸으면 stdout 첫 줄이 새 version 이다.
 //
 // 종료 코드
@@ -30,25 +32,22 @@
 
 import { spawnSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
-import { basename, dirname, join } from "node:path"
+import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../../modules/kit/args.ts"
-import { normalizeNewlines, PY_SPACE, pyReadText, pySplitLines, pyStrCompare } from "../../modules/kit/py.ts"
-import { applyFragments, type Applied, CHANGES_DIR, nextVersion, todaySeoul, UNIT_ROOTS } from "./skill_changes.ts"
+import { normalizeNewlines, PY_SPACE, pyReadText, pySplitLines } from "../../modules/kit/py.ts"
+import { applyFragments, CHANGES_DIR, nextVersion, todaySeoul, UNIT_ROOTS } from "./skill_changes.ts"
 import { isMain } from "../../modules/kit/is-main.ts"
 
 const ROOT = join(import.meta.dirname, "..", "..")
 const MANIFEST = ".claude-plugin/plugin.json"
-const CHANGELOG = ".claude-plugin/CHANGELOG.md"
-const OWN_FILES = new Set([MANIFEST, CHANGELOG])
 const FRAGMENT_PATH = new RegExp(`^(?:${UNIT_ROOTS.join("|")})/[^/]+/${CHANGES_DIR}/`)
 export const ZERO = "0".repeat(40)
 
 const SEMVER = /^(\p{Nd}+)\.(\p{Nd}+)\.(\p{Nd}+)(?=\n?$)/u
-const VERSION_HEADING = /^## (\p{Nd}+\.\p{Nd}+\.\p{Nd}+) \(\p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2}\)/u
+const VERSION_HEADING = /^## \p{Nd}+\.\p{Nd}+\.\p{Nd}+ \(\p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2}\)/u
 const COMPAT = /^- 호환성:/
 const VERSION_FIELD = new RegExp(`("version"${PY_SPACE}*:${PY_SPACE}*")[^"]*(")`)
-const PR_NUMBER = /Merge pull request #(\p{Nd}+)|\(#(\p{Nd}+)\)(?=\n?$)/u
 
 // 옛 명령의 SystemExit(문구) 자리다. main 이 stderr 에 문구를 내고 1 로 끝낸다
 class Fatal extends Error {}
@@ -99,67 +98,24 @@ function addedLines(base: string, head: string, path: string, readGit: ReadGit):
     .map((line) => line.slice(1))
 }
 
-// 등급과 [(스킬, 새 버전)] 을 돌려준다. 스킬은 CHANGELOG 가 든 폴더 이름이다
-function classify(base: string, head: string, changed: string[], readGit: ReadGit): { level: string; entries: Applied[] } {
-  let level = "patch"
-  const entries: Applied[] = []
-  for (const path of changed) {
-    if (!path.endsWith("/CHANGELOG.md") || OWN_FILES.has(path)) continue
-    const skill = basename(dirname(path))
-    for (const line of addedLines(base, head, path, readGit)) {
-      const heading = VERSION_HEADING.exec(line)
-      if (heading) {
-        entries.push([skill, heading[1]])
-        level = "minor"
-      } else if (COMPAT.test(line)) {
-        level = "minor"
-      }
-    }
-  }
-  return { level, entries }
-}
-
-function prNumbers(base: string, head: string, readGit: ReadGit): string[] {
-  const numbers: string[] = []
-  for (const subject of pySplitLines(readGit(["log", "--format=%s", `${base}..${head}`]))) {
-    const match = PR_NUMBER.exec(subject)
-    const number = match && (match[1] || match[2])
-    if (number && !numbers.includes(number)) numbers.push(number)
-  }
-  return numbers
-}
-
-function summary(entries: Applied[], changed: string[], prs: string[]): string {
-  let body: string
-  if (entries.length > 0) body = entries.map(([skill, version]) => `${skill} ${version}`).join(", ")
-  else body = "바뀐 곳: " + [...new Set(changed.map((path) => path.split("/")[0]))].sort(pyStrCompare).join(", ")
-  const refs = prs.map((number) => `#${number}`).join(" ")
-  return `- ${body}` + (refs ? ` (${refs})` : "")
-}
-
-function prepend(changelog: string, version: string, day: string, line: string): string {
-  const heading = `## ${version} (${day})\n\n${line}\n`
-  const lines = pySplitLines(changelog, true)
-  const index = lines.findIndex((text) => text.startsWith("## "))
-  if (index >= 0) return lines.slice(0, index).join("") + heading + "\n" + lines.slice(index).join("")
-  return changelog.replace(/\n+$/, "") + "\n\n" + heading
+// 바뀐 스킬 CHANGELOG 에 더한 줄로 등급을 정한다
+function classify(base: string, head: string, changed: string[], readGit: ReadGit): string {
+  const logs = changed.filter((path) => path.endsWith("/CHANGELOG.md"))
+  const isMinor = logs.some((path) => addedLines(base, head, path, readGit).some((line) => VERSION_HEADING.test(line) || COMPAT.test(line)))
+  return isMinor ? "minor" : "patch"
 }
 
 export function run(base: string, head: string, day: string, root: string = ROOT, readGit: ReadGit = (args) => git(args, root)): string {
   if (!base || base === ZERO) base = readGit(["rev-parse", `${head}~1`]).trim()
-  const { applied, warnings } = applyFragments(root, day)
+  const { applied, dropped, warnings } = applyFragments(root, day)
   for (const warning of warnings) process.stderr.write(`경고: ${warning}\n`)
   let changed = pySplitLines(readGit(["diff", "--name-only", base, head])).filter((path) => path && !FRAGMENT_PATH.test(path))
   if (manifestVersion(fileAt(base, MANIFEST, readGit)) !== manifestVersion(fileAt(head, MANIFEST, readGit))) {
     return "skip: 이번 변경이 version 을 이미 바꿨어요"
   }
-  changed = changed.filter((path) => !OWN_FILES.has(path))
-  if (changed.length === 0 && applied.length === 0) return "skip: 플러그인 버전 파일 말고 바뀐 것이 없어요"
-  let { level, entries } = classify(base, head, changed, readGit)
-  if (applied.length > 0) {
-    level = "minor"
-    entries = [...applied, ...entries]
-  }
+  changed = changed.filter((path) => path !== MANIFEST)
+  if (changed.length === 0 && applied.length === 0 && dropped.length === 0) return "skip: 플러그인 버전 파일 말고 바뀐 것이 없어요"
+  const level = applied.length > 0 ? "minor" : classify(base, head, changed, readGit)
   const manifestPath = join(root, MANIFEST)
   const manifestText = pyReadText(manifestPath)
   const version = bump(manifestVersion(manifestText), level)
@@ -169,8 +125,6 @@ export function run(base: string, head: string, day: string, root: string = ROOT
     manifestPath,
     manifestText.replace(VERSION_FIELD, (_all, before: string, after: string) => before + version + after),
   )
-  const changelogPath = join(root, CHANGELOG)
-  writeFileSync(changelogPath, prepend(pyReadText(changelogPath), version, day, summary(entries, changed, prNumbers(base, head, readGit))))
   return version
 }
 
@@ -191,7 +145,7 @@ export function main(argv: string[], root = ROOT, readGit?: ReadGit): number {
     return 2
   }
   if (values.help) {
-    process.stdout.write(`${USAGE}\n\nmain 에 들어온 변경으로 플러그인 version 을 올리고 플러그인 CHANGELOG 에 한 줄을 더한다.\n자세한 것은 이 파일의 머리 주석에 있다.\n`)
+    process.stdout.write(`${USAGE}\n\nmain 에 들어온 변경으로 스킬 버전과 플러그인 version 을 올리고 스킬 CHANGELOG 를 줄인다.\n자세한 것은 이 파일의 머리 주석에 있다.\n`)
     return 0
   }
   try {

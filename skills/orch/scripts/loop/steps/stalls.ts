@@ -3,7 +3,7 @@
 //     구조화 worker(터미널 handle 이 structworker_ 로 시작하거나 startOptions.mode.mode 가 structured)는 화면이 없어 읽지 않는다.
 //     `orca orchestration worker-show` 의 worker.stage 와 worker.lastError 로 판정한다(lib/worker/sessions.ts 의 structuredScreen).
 //     lastError 가 있으면 error 멈춤이고, 한도 문구면 사용 한도다. 움직임 확인에 넘길 화면은 없다. worker-show 를 읽지 못하면 화면을 읽지 못한 것과 같다.
-//     저장소에 worker-stalled 핸들러가 있으면 그것이 다시 시도시킬지와 횟수를 정한다(templates/hook.ts, ADR-013). 핸들러가 없으면 코어 기본이 돈다:
+//     저장소에 worker-stalled 핸들러가 있으면 그것이 다시 시도시킬지와 횟수를 정한다(templates/hook.ts, 이유는 docs/features/orch/orch-events/flow.md 의 「멈춘 worker」). 핸들러가 없으면 코어 기본이 돈다:
 //     state=error 멈춤마다 pipeline.stall_error_retries(기본 3, 0 이면 끈다)번까지 `orch worker send` 로 「계속 진행해」 를 보낸다(lib/worker/stall-retry.ts).
 //     상한에 닿았거나 error 가 아닌 멈춤이면 코디네이터에게 알린다. 일시 중지한 worker(lib/worker/pause.ts)에게도 보내지 않고 코디네이터에게 알린다.
 //     사용 한도 화면은 stall_ticks 와 무관하게 한도 멈춤마다 WORKER-LIMITED 알림을 한 번 쓰고 state/limit-stops.jsonl 에 한 줄 남긴다. 알림은 사용자에게 묻지 말고
@@ -16,9 +16,7 @@
 //     일시 중지한 worker 의 idle 은 세지 않는다.
 //     화면에 백그라운드 작업 표시(core/screen.ts 의 backgroundWork)가 있는 idle 도 세지 않는다. 그 작업이 끝나면 하네스가 worker 를 깨운다.
 //     그 Run 의 질문을 읽지 못한 틱은 질문을 기다리는지 모르므로 idle 항목을 세지도 지우지도 않는다.
-//     멈춤 항목(loop.json 의 stalls[<dispatch>]): run, terminal, state, hash(core/screen.ts 의 stallHash), errors(그 멈춤에서 본 가장 많은
-//     오류 줄 수), since(그 상태를 처음 본 틱의 ISO 8601 UTC 시각), ticks(같은 상태와 같은 hash 를 본 틱 수. 핸들러가 처리한 뒤로 다시 센다),
-//     fired(코디네이터에게 알렸는지), limitedNotified(선택. 이번 한도 멈춤을 이미 알렸는지).
+//     멈춤 항목: loop.json 의 stalls[<dispatch>] 이다. 칸은 core/loop.schema.ts 의 Stall 이 정한다.
 //     한도 알림을 쓰지 못하면 다음 틱에 다시 시도한다. 머신 한도 기록(lib/worker/worker-limited.ts)에 dispatch 를 함께 적어,
 //     그 기록이 있는 동안 질문 확인이 이 dispatch 의 Orca 멈춤 경보를 질문에서 뺀다(lib/coordinator/questions.ts 의 「한도에 걸린 dispatch」).
 //     사용 한도를 알린 뒤에는 한도가 아닌 화면(작업 중, 유휴, 오류 등)을 볼 때까지 limitedNotified 를 보존한다. 판단하지 못한 화면(unknown)은 회복으로 보지 않는다. 그 뒤 또 한도에 걸리면 다시 알린다. 일반 멈춤이 없으면 state=limited 인 항목으로 기록만 둔다.
@@ -46,6 +44,7 @@ import { defaultBase } from "../../lib/git.ts"
 import { orcaJson } from "../../lib/orca.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { run as runCommand } from "../../lib/proc.ts"
+import type { LimitStop } from "./limit-stops.schema.ts"
 import { shQuote } from "../../lib/py.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { readPause } from "../../lib/worker/pause.ts"
@@ -56,17 +55,18 @@ import { addLimitedDispatch, recordWorkerLimited } from "../../lib/worker/worker
 import { LIVE_DISPATCH } from "../../lib/worker/workers.ts"
 import type { Context, StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
-import { iso, log, oneLine, rowsOf, stallEntries } from "./shared.ts"
-import type { Lookup, Stall, StallState, Waiting } from "./shared.ts"
+import { stallEntries, type Stall, type StallState } from "../../core/loop.schema.ts"
+import { iso, log, oneLine, rowsOf } from "./shared.ts"
+import type { Lookup, Waiting } from "./shared.ts"
 
 const ORCH_BIN = fileURLToPath(new URL("../../../bin/orch.ts", import.meta.url))
 
-// 한도로 멈춘 dispatch 하나를 state/limit-stops.jsonl 에 남긴다(형식은 docs/data-schema.md). 토큰 절약 진단의 「한도 멈춤 뒤 이어 받음」 이 읽는다.
+// 한도로 멈춘 dispatch 하나를 limit-stops.jsonl 에 남긴다. 형식은 limit-stops.schema.ts 가 정의한다. 토큰 절약 진단의 「한도 멈춤 뒤 이어 받음」 이 읽는다.
 // 쓰기 실패는 LIMIT-STOPS-FAIL 한 줄만 남기고 알림을 막지 않는다
 export function recordLimitStop(repo: string, dispatch: string, provider: string | null, now = Date.now()): void {
   try {
-    const line = `${JSON.stringify({ at: new Date(now).toISOString(), dispatch, provider })}\n`
-    stateFile(repo, "limit-stops.jsonl").write((path) => appendFileSync(path, line))
+    const line: LimitStop = { at: new Date(now).toISOString(), dispatch, provider }
+    stateFile(repo, "limit-stops.jsonl").write((path) => appendFileSync(path, `${JSON.stringify(line)}\n`))
   } catch (e) {
     log(`LIMIT-STOPS-FAIL ${oneLine(e)}`)
   }

@@ -9,7 +9,7 @@ import { assignEvents, lastMerge, launchedEvents, lastPull, registerEvents, requ
 import type { Assignee, RegisterSource, VerificationActor, VerificationEvent } from "../../core/verification.ts"
 import { realPath } from "../fs.ts"
 import { github } from "../github/port.ts"
-import type { Launch } from "../launch/launched.ts"
+import type { Launch } from "../launch/launched-workers.schema.ts"
 import { reviewPrOfSpec, verifyTargetOfSpec } from "../review/review.ts"
 import { verificationNeedOf, workerRoleOf } from "../spec/spec.ts"
 import { usedForImplementation } from "./caller.ts"

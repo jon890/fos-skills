@@ -216,7 +216,7 @@ export const DEFAULT_STALL_ERROR_RETRIES = 3
 export const DEFAULT_IDLE_MIN = 30
 export const DEFAULT_REFRESH_SLOTS = 0
 
-// pipeline.stall_ticks 의 키. loop/steps/shared.ts 의 StallState 와 같다(core 는 loop 를 import 하지 못한다)
+// pipeline.stall_ticks 의 키. core/loop.schema.ts 의 StallState 와 같다
 export type StallTickState = "error" | "idle"
 
 // pipeline.stall_ticks 의 기본값(stalls.ts 머리 주석의 「멈춤 확인」). idle 은 백그라운드 에이전트를 기다리는 정상 화면과 구분되지 않아 끈다
@@ -272,6 +272,7 @@ export const PIPELINE = {
   idle_exited: valued(bool, true, "프로세스가 끝난 열린 dispatch 를 멈춘 worker 로 볼지", ABSENT),
   refresh_slots: valued(nonNegativeInt, DEFAULT_REFRESH_SLOTS, "머지 차례 전에 뒤처진 PR 에 base 를 미리 합치는 최신화의 동시 상한. 0 이면 끈다", ABSENT),
   max_open_prs: valued(nonNegativeInt, 0, "열린 내 PR 이 이 수 이상이면 새 작업의 띄우기를 대기열에 남긴다. 0 이면 보지 않는다", ABSENT),
+  fragment_prs: valued(bool, false, "true 면 공통 지침 조각의 사본이 낡았을 때 상주 루프가 갱신 PR 을 연다", ABSENT),
   refresh_worker_paths: optional(regexpSourceList("|"), "모두 update-branch 로 합친다", "최신화 때 이 정규식에 맞는 파일은 update-branch 대신 worker 에게 합치기를 보낸다"),
 } as const satisfies SectionKeys
 

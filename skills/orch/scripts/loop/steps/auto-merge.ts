@@ -1,8 +1,8 @@
-// 자동 머지(ADR-016): queue.auto_merge 가 true 이고 열린 PR 을 읽은 틱에만 돈다. PR 하나의 판정은 core/merge-readiness.ts 의 조건 표가 소유하고,
+// 자동 머지(이유는 docs/features/merge/merge-readiness/flow.md): queue.auto_merge 가 true 이고 열린 PR 을 읽은 틱에만 돈다. PR 하나의 판정은 core/merge-readiness.ts 의 조건 표가 소유하고,
 //     이 단계는 읽기, 기록, 띄우기만 한다. 큐는 저장소에 하나만 둔다. 두 큐가 같은 base 를 움직이면 서로의 최신화 판정이 무효가 된다.
 //     큐를 건 뒤의 판정(필수 체크, 스레드, mergeable)은 머지 큐가 다시 한다. 여기 판정은 멈출 큐를 걸지 않으려는 앞 단계다.
-//     업무의 마지막 PR 표시(!, ~)는 붙이지 않는다. 마무리가 ADR-014 대로 판정한다.
-//     기록은 state/auto-merge.json 이다(ready, tried, clashes, localWork, blocked, queue. 형식은 docs/data-schema.md). 없거나 깨졌으면 빈 기록이고,
+//     업무의 마지막 PR 표시(!, ~)는 붙이지 않는다. 마무리가 판정한다(lib/pr/last-pr.ts, 이유는 docs/features/merge/last-pr/flow.md).
+//     기록은 state/auto-merge.json 이다(형식은 auto-merge.schema.ts). 없거나 깨졌으면 빈 기록이고,
 //     단계가 끝날 때 옆 파일에 쓰고 rename 한다. 쓰지 못하면 로그에 남기고, 단계가 예외 없이 끝났으면 오류 이유로 낸다. 큐 로그는 state/auto-merge/<YYYYMMDDTHHMMSSZ>.log 다. queue 폴더에 두면 틱의 정리(cleanup.ts)가
 //     끝난 로그를 휴지통으로 옮겨(lib/queue/queue-logs.ts) 끝 줄을 읽기 전에 사라진다.
 //     1. 기록에서 이번 틱의 내 열린 PR 이 아닌 PR 의 ready, blocked, localWork 항목과 tried, clashes 의 `<PR>@…` 키를 지운다.
@@ -24,7 +24,7 @@
 //        걸지 않은 틱에는 큐가 무엇을 기다리는지 로그에 한 줄씩 쓴다. 명령줄에 `merge_queue.` 가 든 프로세스의 차례 기록(lib/queue/queue-turn.ts)마다
 //        `AUTO-MERGE-HELD pid <pid> #<차례 PR> <단계> <분>분 남은 #a #b` 이고, 차례 기록이 하나도 없으면 이 저장소의 큐 프로세스마다
 //        `AUTO-MERGE-HELD pid <pid> 차례 기록 없음: <명령줄 앞 160자>` 다. 코디네이터가 따로 건 큐가 자동 머지를 막을 때 무엇을 기다리는지
-//        loop.log 로 알게 하려는 것이다. Run 메시지로는 보내지 않는다. 도는 큐에 PR 을 덧붙이지 않는 이유는 docs/adr/020-orch-loop-refresh.md 에 있다
+//        loop.log 로 알게 하려는 것이다. Run 메시지로는 보내지 않는다. 도는 큐에 PR 을 덧붙이지 않는 이유는 docs/features/merge/merge-readiness/flow.md 의 「도는 큐에 PR 을 넘기는 이유」 에 있다
 //        넘긴 PR(joins)마다 그 pid 의 명령줄에 `merge-with-finish.` 가 없으면 끝난 넘김이다. 끝 줄은 로그에서 JOIN-, QUEUE-DUP, QUEUE-CLAIM-FAIL 로
 //        시작하는 마지막 줄(없으면 `끝 줄 없음`, 로그를 읽지 못하면 `로그 없음`)이고, AUTO-MERGE-END(pr 그 PR, text `<끝 줄> log=<로그>`)를 그 넘김의 Run 으로 쓰고 항목을 지운다.
 //        끝 줄이 JOIN-MERGED 가 아니면 넘길 때 둔 tried 를 지워 다음 틱이 다시 판정한다. 큐가 받지 않았거나 큐가 끝난 PR 은 새 큐로 건다.
@@ -34,7 +34,7 @@
 //        같은 브랜치는 앞 Run 의 것이다. Run id 가 없는 칸은 큐의 --run 과 알림의 Run 을 정할 수 없어 보지 않는다.
 //        보드 파일이 있으면 한 번 읽는다. 읽지 못하면 `보드를 읽지 못했다: <이유>` 로 걸지 않는다. 연결된 이슈를 확인하기 위해서다.
 //        판정은 lib/pr/merge-readiness.ts 의 checkReadiness(light, auto, stopAtFirst, skip: migration)다. 조건, 순서, 대기 문구는
-//        core/merge-readiness.ts 의 조건 표가 소유한다(ADR-037). 처음 걸린 이유의 wait 로 `AUTO-MERGE-WAIT #<PR> <wait>` 를 로그에만 쓰고 넘어간다.
+//        core/merge-readiness.ts 의 조건 표가 소유한다. 처음 걸린 이유의 wait 로 `AUTO-MERGE-WAIT #<PR> <wait>` 를 로그에만 쓰고 넘어간다.
 //        머지 큐가 before-merge 의 base 합치기 요청 한도로 보류한 PR(state/hook-update-limit.json, lib/queue/hook-update-limit.ts)은 기록의 HEAD 가
 //        이번 틱의 HEAD 와 같으면 걸지 않고 `AUTO-MERGE-WAIT #<PR> base 합치기 요청 한도로 보류한 HEAD` 를 쓴다(조건 표의 attempted).
 //        큐가 합칠 때마다 HEAD 가 바뀌어 tried 만으로는 막지 못한다. 그 브랜치에 새 커밋이 push 되어 HEAD 가 다르면 다시 판정한다.
@@ -97,7 +97,7 @@
 //        `AUTO-MERGE-BASIS #<PR> HEAD <앞 8자리> <3 의 근거>` 를 로그에 쓴 뒤 AUTO-MERGE(pr null,
 //        text `#<a> #<b> run=<Run> log=<로그>`)를 그 Run 으로 쓰고 같은 줄을 로그에도 쓴다. 어느 판정으로 걸었는지 나중에 로그로 확인하려는 것이다.
 //     넘김: 루프가 건 큐(queue 기록)가 아직 돌면 3 의 판정을 그 큐의 Run 의 PR 가운데 그 큐에 들지 않았고 넘기지 않은 PR 에만 하고,
-//        통과한 PR 가운데 마이그레이션을 더하지 않은 것을 그 큐에 넘긴다(ADR-020 의 예외 절). 마이그레이션을 더한 PR 은 묶음과 번호 순서를 다시 맞춰야 해
+//        통과한 PR 가운데 마이그레이션을 더하지 않은 것을 그 큐에 넘긴다(같은 문서의 「도는 큐에 PR 을 넘기는 이유」). 마이그레이션을 더한 PR 은 묶음과 번호 순서를 다시 맞춰야 해
 //        `AUTO-MERGE-WAIT #<PR> 마이그레이션을 더해 도는 큐에 넘기지 않는다` 를 쓰고 큐가 끝나기를 기다린다. 4, 5 는 하지 않는다.
 //        넘기기 직전에 프로세스 목록을 다시 읽어 그 큐가 끝났으면 넘기지 않는다. 준비 시각 순서로 PR 마다
 //        MERGE_WITH_FINISH --repo <repo> --run <큐의 Run> --join <큐 pid> --join-head <HEAD> <PR> 를 6 과 같이 띄운다(로그는 state/auto-merge/<시각>-join-<PR>.log).
@@ -122,7 +122,7 @@ import { ghTickOffline, recordGhNetworkResult } from "../../lib/github/gh-tick.t
 import { readHookUpdateLimits, updateLimited } from "../../lib/queue/hook-update-limit.ts"
 import { readVerificationHolds, releasedForRetry } from "../../lib/verification/holds.ts"
 import type { VerificationHolds } from "../../lib/verification/holds.ts"
-import type { HookUpdateLimits } from "../../lib/queue/hook-update-limit.ts"
+import type { HookUpdateLimits } from "../../lib/queue/hook-update-limit.schema.ts"
 import { git } from "../../lib/git.ts"
 import { checkReadiness, defaultThreadsCmd, readReadinessBoard } from "../../lib/pr/merge-readiness.ts"
 import type { PrTarget } from "../../lib/pr/merge-readiness.ts"
@@ -137,6 +137,7 @@ import { repoQueues } from "../../lib/queue/queue-process.ts"
 import { completePullFiles } from "../../lib/pr/pr-files.ts"
 import { addedPaths, readReservations } from "../../lib/pr/reservations.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import { parseAutoMerge, type AutoMergeState, type JoinRecord, type QueueRecord } from "./auto-merge.schema.ts"
 import type { Context, StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { processes, queueTurns } from "./queue-turns.ts"
@@ -152,29 +153,6 @@ const HELD_COMMAND_CHARS = 160
 
 // 마이그레이션을 보는 열린 PR 조회의 최대 줄 수. 이만큼 오면 잘렸을 수 있다(머리 주석의 「자동 머지」 4)
 const MIGRATION_PR_LIMIT = 200
-
-type Ready = { head: string; at: string }
-
-type Blocked = { head: string; since: string; fired: boolean }
-
-type QueueRecord = { announced?: boolean; pid: number; log: string; run: string; prs: number[]; at: string }
-
-// 도는 큐에 넘긴 PR 하나(머리 주석의 「넘김」). pid 는 merge-with-finish --join 프로세스다
-type JoinRecord = { pid: number; log: string; run: string; pr: number; head: string; at: string }
-
-// state/auto-merge.json(머리 주석의 「자동 머지」, docs/data-schema.md)
-type AutoMergeState = {
-  ready: Record<string, Ready>
-  tried: Record<string, string>
-  clashes: Record<string, string>
-  // `<PR>@<HEAD>` 에서 AUTO-MERGE-NO-REVIEW 를 쓴 시각으로. 같은 HEAD 는 다시 알리지 않는다
-  unreviewed: Record<string, string>
-  // PR 번호에서 AUTO-MERGE-LOCAL-WORK 를 쓴 시각으로. 로컬 변경이 없어지면 지운다. 그때까지 다시 알리지 않는다
-  localWork: Record<string, string>
-  blocked: Record<string, Blocked>
-  queue: QueueRecord | null
-  joins: JoinRecord[]
-}
 
 // 판정을 통과한 PR. run 은 그 PR 지시서의 Run 이다
 // basis 는 리뷰 판정의 통과 근거다. 큐를 걸 때 AUTO-MERGE-BASIS 줄로 로그에 남긴다
@@ -194,46 +172,9 @@ function openQueueLog(repo: string, suffix = ""): { log: string; fd: number } {
   return { log: String(file), fd }
 }
 
-// 형식이 맞는 항목만 남긴다
-function pickEntries<T>(value: unknown, ok: (entry: unknown) => boolean): Record<string, T> {
-  const found: Record<string, T> = {}
-  if (isObject(value)) for (const [key, entry] of Object.entries(value)) if (ok(entry)) found[key] = entry as T
-  return found
-}
-
-function queueRecord(value: unknown): QueueRecord | null {
-  if (!isObject(value) || !Number.isInteger(value.pid) || typeof value.log !== "string" || typeof value.run !== "string" || typeof value.at !== "string") return null
-  if (!Array.isArray(value.prs) || !value.prs.every((n) => Number.isInteger(n))) return null
-  return { ...(typeof value.announced === "boolean" ? { announced: value.announced } : {}), pid: value.pid as number, log: value.log, run: value.run, prs: value.prs as number[], at: value.at }
-}
-
 // 파일이 없거나 깨졌으면 빈 기록이다
 function readAutoMerge(file: StateFile): AutoMergeState {
-  const parsed = jsonOf(file)
-  const raw = isObject(parsed) ? parsed : {}
-  const text = (entry: unknown) => typeof entry === "string"
-  return {
-    ready: pickEntries<Ready>(raw.ready, (e) => isObject(e) && typeof e.head === "string" && typeof e.at === "string"),
-    tried: pickEntries<string>(raw.tried, text),
-    clashes: pickEntries<string>(raw.clashes, text),
-    unreviewed: pickEntries<string>(raw.unreviewed, text),
-    localWork: pickEntries<string>(raw.localWork, text),
-    blocked: pickEntries<Blocked>(raw.blocked, (e) => isObject(e) && typeof e.head === "string" && typeof e.since === "string" && typeof e.fired === "boolean"),
-    queue: queueRecord(raw.queue),
-    joins: Array.isArray(raw.joins) ? raw.joins.filter(isJoinRecord) : [],
-  }
-}
-
-function isJoinRecord(value: unknown): value is JoinRecord {
-  return (
-    isObject(value) &&
-    Number.isInteger(value.pid) &&
-    Number.isInteger(value.pr) &&
-    typeof value.log === "string" &&
-    typeof value.run === "string" &&
-    typeof value.head === "string" &&
-    typeof value.at === "string"
-  )
+  return parseAutoMerge(jsonOf(file))
 }
 
 // 이번 틱의 내 열린 PR 이 아닌 PR 의 항목을 지운다(머리 주석의 「자동 머지」 1)

@@ -63,6 +63,7 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     docs_merge: flag,
     update_behind_drafts: flag,
     idle_exited: flag,
+    fragment_prs: flag,
     tick_sec: timer,
     slow_sec: timer,
     digest_sec: timer,

@@ -1,5 +1,5 @@
 // 머지 큐(merge.ts 의 readyToMerge)와 `orch queue gate`(queue/gate.ts)가 머지 전 조건을 묻는 자리.
-// 조건의 원본은 core/merge-readiness.ts 의 조건 표다(ADR-037). 여기는 lib/pr/merge-readiness.ts 의 checkReadiness 를 부르고 범위만 고른다.
+// 조건의 원본은 core/merge-readiness.ts 의 조건 표다. 여기는 lib/pr/merge-readiness.ts 의 checkReadiness 를 부르고 범위만 고른다.
 // 걸린 이유는 첫 이유에서 멈추지 않고 모두 모은다. 고친 뒤 다시 걸었을 때 다음 이유로 또 멈추는 일을 줄이려는 것이다.
 // PR 본문의 기능 완료 근거 블록은 판정에 쓰지 않는다. worker 가 적은 글이 아니라 이미 있는 사실만 본다(사용자 결정 2026-11-24).
 

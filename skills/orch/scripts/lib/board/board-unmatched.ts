@@ -1,4 +1,4 @@
-// 못 맞춘 머지 기록. 모든 읽기·갱신은 파일 옆 잠금으로 보호한다.
+// 못 맞춘 머지 기록. 형식은 lib/board/board-unmatched.schema.ts 가 정의한다. 모든 읽기·갱신은 파일 옆 잠금으로 보호한다.
 // 기록 실패는 머지 마무리를 실패로 바꾸지 않는다. 성공한 전송만 notified 에 남긴다.
 // 기록을 지우는 때(pruneUnmatched): 항목이 없어졌거나, 끝나지 않은 단계가 없거나, 이 PR 의 꼬리표가 붙은 단계가 끝났을 때다.
 //   다른 PR 의 꼬리표가 붙은 단계가 끝나도 이 PR 의 기록은 남는다.
@@ -13,13 +13,13 @@ import { parseEventTag } from "../../../../../extensions/work-board/hooks/event-
 import type { BoardStep } from "../../core/board.ts"
 import { savedText, withLongStateLock, withStateLock } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
-import { peekFollowState, type FollowState } from "./board-follow-state.ts"
+import type { FollowState } from "./board-follow.schema.ts"
+import { peekFollowState } from "./board-follow-state.ts"
+import { parseBoardUnmatched, type BoardUnmatched } from "./board-unmatched.schema.ts"
 import { notifyRun } from "../coordinator/run-notice.ts"
 import { unmatchedNext } from "../help/board.ts"
 import { withNext } from "../help/next.ts"
 
-export type Entry = { at: string; notified: string | null }
-type Store = { items: Record<string, Record<string, Entry>> }
 export const eventReferences = (steps: BoardStep[]) =>
   steps.flatMap((step) => {
     const tag = parseEventTag(step.text)
@@ -31,13 +31,12 @@ export function unmatchedResolved(steps: BoardStep[], pr: string): boolean {
 export const unmatchedLine = (id: string, pr: string): string => withNext(`BOARD-UNMATCHED ${id} PR #${pr}`, unmatchedNext(id, pr))
 const fileOf = (repo: string) => stateFile(repo, "board-unmatched.json")
 
-function access<T>(repo: string, write: boolean, work: (data: Store) => T): T | undefined {
+function access<T>(repo: string, write: boolean, work: (data: BoardUnmatched) => T): T | undefined {
   try {
     const file = fileOf(repo)
     if (!write && !file.read(existsSync)) return undefined
     return withStateLock(file, (path) => {
-      const data: Store = JSON.parse(savedText(file) ?? '{"items":{}}')
-      if (!data.items || typeof data.items !== "object" || Array.isArray(data.items)) throw new Error("items 가 객체가 아니다")
+      const data = parseBoardUnmatched(JSON.parse(savedText(file) ?? '{"items":{}}'))
       const result = work(data)
       if (write) {
         writeFileAtomic(path, JSON.stringify(data))
@@ -50,7 +49,7 @@ function access<T>(repo: string, write: boolean, work: (data: Store) => T): T | 
   }
 }
 
-export function unmatchedRecords(repo: string): Store["items"] {
+export function unmatchedRecords(repo: string): BoardUnmatched["items"] {
   return access(repo, false, (data) => data.items) ?? {}
 }
 

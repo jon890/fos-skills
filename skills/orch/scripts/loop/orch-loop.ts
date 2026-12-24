@@ -1,7 +1,7 @@
 // 저장소마다 하나 도는 상주 루프다. 저장소의 메인 코디네이터 Run 이 맡는다(ADR-035, lifecycle.ts 머리 주석의 「메인」, 「Run」). 틱마다 질문 확인, 정리(원격 브랜치 포함), 보드 동기화, CI 감시와 알림, tick 이벤트, 자동 머지, 충돌 PR 처리를 한다.
 // 코디네이터를 깨워야 하는 일은 그 Run 에 Orca status 메시지로 보낸다. 전송은 lib/coordinator/run-notice.ts 가 맡는다.
 // 루프는 상태로만 판정한다. 루프가 없던 동안 생긴 일은 다음 틱이 다시 보므로, 죽으면 다시 띄우기만 하면 된다.
-// 상태 파일의 읽기, 생존 판정과 Run 등록은 lib/coordinator/loop.ts 가 소유한다. 형식은 docs/data-schema.md 「orch 루트에 더하는 파일」 이다.
+// 상태 파일의 읽기, 생존 판정과 Run 등록은 lib/coordinator/loop.ts 가 소유한다. loop.json 의 형식은 core/loop.schema.ts 가 정한다.
 //
 // 사용법:
 //     orch-loop.ts --repo DIR [--run ID] [--specs-dir DIR] (--start [--take-over [--confirmed TEXT]] | --stop [--all] [--force] | --status | --foreground) [--once]
@@ -108,6 +108,7 @@
 //     4-2. 클라우드 PR 찾기. steps/cloud-prs.ts. 첫 CI 결과를 클라우드 알림에 맡기게 CI 감시 앞에 둔다
 //     5. CI 감시. steps/ci.ts
 //     5-0. 클라우드 작업 알림. steps/cloud-notices.ts. 시작, 첫 CI 결과, 기한 지남을 알린다. 열린 PR 을 읽지 못한 틱은 시작만 알린다
+//     5-0a. 담당 저장소의 클라우드 작업 추적. steps/cloud-covered.ts. 저장소마다 자기 PR 목록과 CI 판정을 따로 읽는다. 클라우드 작업이 없는 저장소에서는 GitHub 를 부르지 않는다
 //     5-1. 머지 알림. steps/merged.ts
 //     5-3. 믿는 봇의 리뷰 요청. steps/review-request.ts
 //     5-4. 이어 띄운 worker 의 같은 세션 확인. steps/resume-twins.ts. 닫은 worker 를 멈춤으로 알리지 않게 멈춤 확인 앞에 둔다
@@ -124,6 +125,7 @@
 //     8-1. 큐 기록. steps/queue-turns.ts
 //     9. 충돌 처리. steps/conflicts.ts. 끝난 dispatch 에 이어 쓰면 65분까지 걸려 마지막에 둔다. 밀리는 것은 다음 틱뿐이다
 //     9-1. 최신화. steps/refresh.ts. 충돌 처리가 받은 base 와 PR HEAD 를 쓰므로 그 뒤에 둔다
+//     9-1a. 공통 지침 조각의 갱신 PR. steps/fragment-pr.ts. pipeline.fragment_prs 가 true 일 때만 낡은 사본을 맞추는 PR 을 열거나 갱신한다. push 와 PR 쓰기가 앞 단계를 늦추지 않게 PR 단계 뒤에 둔다
 //     9-2. 멈춘 PR 알림. steps/stuck-prs.ts. 앞 단계들이 읽은 CI, 스레드, 검증, 큐와 충돌을 모아 보므로 그 뒤에 둔다
 //     10. 자리 보유 확인. steps/heavy-slot.ts
 //     10-1. 디스크 알림. steps/disk-notice.ts
@@ -195,6 +197,7 @@ import { runBotPrs } from "./steps/bot-prs.ts"
 import { watchExternalPrs } from "./steps/external-prs.ts"
 import { syncBoard } from "./steps/board.ts"
 import { checkCi } from "./steps/ci.ts"
+import { trackCoveredClouds } from "./steps/cloud-covered.ts"
 import { notifyClouds } from "./steps/cloud-notices.ts"
 import { findCloudPrs } from "./steps/cloud-prs.ts"
 import { sweepRuns } from "./steps/cleanup.ts"
@@ -216,6 +219,7 @@ import { openNumbers, readOpenPrs } from "./steps/prs.ts"
 import { checkQuestions, loadCompletions } from "./steps/questions.ts"
 import { relayQueueTurns } from "./steps/queue-turns.ts"
 import { refreshPrs } from "./steps/refresh.ts"
+import { syncFragmentPrs } from "./steps/fragment-pr.ts"
 import { requestMissingBotReviews } from "./steps/review-request.ts"
 import { checkReports } from "./steps/reports.ts"
 import { settleResumeTwins } from "./steps/resume-twins.ts"
@@ -325,6 +329,7 @@ async function tick(config: Context, n: number, kind: TickKind, parent: ParentGu
         collect(state, await step("findCloudPrs", () => findCloudPrs(ctx, state)))
         collect(state, await step("checkCi", () => checkCi(ctx, state)))
         collect(state, await step("notifyClouds", () => notifyClouds(ctx, state)))
+        collect(state, await step("trackCoveredClouds", () => trackCoveredClouds(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("notifyMerged", () => notifyMerged(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("requestMissingBotReviews", () => requestMissingBotReviews(ctx, state)))
         collect(state, await step("settleResumeTwins", () => settleResumeTwins(ctx, state)))
@@ -342,6 +347,7 @@ async function tick(config: Context, n: number, kind: TickKind, parent: ParentGu
         collect(state, await step("relayQueueTurns", () => relayQueueTurns(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("settleConflicts", () => settleConflicts(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("refreshPrs", () => refreshPrs(ctx, state)))
+        if (!ghTickOffline()) collect(state, await step("syncFragmentPrs", () => syncFragmentPrs(ctx, state)))
         collect(state, await step("notifyStuckPrs", () => notifyStuckPrs(ctx, state)))
         collect(state, await step("checkHeavySlot", () => checkHeavySlot(ctx, state)))
         collect(state, await step("notifyDiskLowStep", () => notifyDiskLowStep(ctx, state)))
