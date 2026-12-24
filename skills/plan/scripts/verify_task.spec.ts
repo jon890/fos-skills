@@ -165,7 +165,7 @@ test("검증에 적은 한글 테스트 경로를 잘라 읽지 않는다", () =
   // 한글이 붙어 이어진 경로는 나눠서 찾는다
   repo.file("tests/b.spec.ts")
   commit(repo)
-  checkTestReferences("p", "tests/b.spec.ts와tests/b.spec.ts, 새테스트tests/b.spec.ts", [], repo.root, out)
+  checkTestReferences("p", "tests/b.spec.ts와tests/b.spec.ts, 새테스트tests/b.spec.ts, E2E테스트tests/b.spec.ts, src/a.ts와tests/b.spec.ts", [], repo.root, out)
   assert.deepEqual(out, [])
   checkTestReferences("p", "node --test tests/없음.spec.ts", [], repo.root, out)
   // 한글 폴더나 이름의 뒷부분만 맞는 다른 파일로 통과시키지 않는다
@@ -218,6 +218,7 @@ test("다른 폴더의 테스트만 돌리는 하위 명령은 막는다", () =>
     ["deno test src/other", "src/auth/a.test.ts"],
     ["bun run test src/other", "src/auth/a.spec.ts"],
     ["bun run vitest run src/other", "src/auth/a.spec.ts"],
+    ["npx playwright test -- e2e/login", "e2e/cancel.spec.ts"],
     ["bun test --bail test/b.spec.ts", TEST],
     ["cd crates/a && cargo test", "crates/b/tests/a_test.rs"],
   ]
@@ -246,6 +247,7 @@ test("그 폴더의 테스트를 돌리는 하위 명령은 통과한다", () =>
     ["cd crates/a && cargo test --workspace", "crates/b/tests/a_test.rs"],
     ["bun run test src/auth", "src/auth/a.spec.ts"],
     ["bun run vitest run", "test/a.spec.ts"],
+    ["bun run test --timeout 5000 --preload ./setup.ts --coverage-reporter lcov", "test/a.spec.ts"],
     ["bun run test --config vitest.config.ts --project unit", "test/a.spec.ts"],
   ]
   for (const [command, spec] of cases) assert.deepEqual(violations(command, SOURCE, spec, { files: FOLDERS }), PASSES, command)

@@ -829,7 +829,7 @@ export function directoryArgs(commandIn: Command, entries: Entry[] = [], repo = 
     // `pnpm playwright test <경로>` 의 `test` 와 `pnpm vitest run <경로>` 의 `run` 은 하위 명령이라 경로 필터가 아니다
     for (const arg of (args[0] === "playwright" && args[1] === "test") || (args[0] === "vitest" && args[1] === "run") ? args.slice(2) : args.slice(1)) {
       if (skip) skip = false
-      else if (PACKAGE_TEST_VALUE_OPTIONS.has(arg)) skip = true
+      else if (PACKAGE_TEST_VALUE_OPTIONS.has(arg) || (program === "bun" && BUN_TEST_VALUE_OPTIONS.has(arg))) skip = true
       else if (!arg.startsWith("-")) rest.push(arg)
     }
     return rest
@@ -895,7 +895,8 @@ function testSubcommandPaths(commandIn: Command, cwdIn: string, entries: Entry[]
   let args: string[] = []
   let option = ""
   for (const arg of command.slice(2)) {
-    if (arg === "--" || (program === "go" && /^--?args$/.test(arg))) break
+    // playwright 는 `--` 뒤도 실행할 테스트로 읽는다
+    if ((arg === "--" && program !== "playwright") || (program === "go" && /^--?args$/.test(arg))) break
     // go 는 `-timeout` 과 `--timeout` 을 같은 옵션으로 읽는다
     const name = program === "go" ? arg.replace(/^--/, "-") : arg
     if (option) {
@@ -1574,7 +1575,7 @@ export function checkTestReferences(path: string, text: string, entries: Entry[]
   // `verify-task*.spec.ts` 같은 glob 을 통째로 잡아야 아래 glob 제외가 걸린다. `[ab]` 는 닫는 괄호까지 있을 때만 glob 으로 본다
   const PATH = /(?:[\p{L}\p{N}_.@/*?-]|\[[^\]\s]*\])+\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb)(?![A-Za-z0-9_])/gu
   // 경로 앞이나 확장자 뒤에 붙은 한글
-  const GLUED = /^[^\p{ASCII}]+|(?<=\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb))[^\p{ASCII}]+/u
+  const GLUED = /^[^/]*[^\p{ASCII}](?=\p{ASCII})|(?<=\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb))[^\p{ASCII}]+/u
   const refs = (text.match(PATH) ?? []).filter(isTest)
   if (!refs.length) return
   const listed = capture(["git", "-C", repo, "ls-files", "-z"])
@@ -1588,8 +1589,8 @@ export function checkTestReferences(path: string, text: string, entries: Entry[]
   for (const ref of new Set(refs)) {
     const rel = ref.replace(/^\.\//, "")
     // `a.spec.ts와b.spec.ts` 처럼 한글이 붙은 글은 나눈 경로로도 찾는다. 한글 폴더나 이름은 나누지 않는다
-    const parts = ref.split(GLUED).filter(Boolean)
-    if (known(ref) || (parts.length > 0 && parts.every((part) => isTest(part) && known(part)))) continue
+    const parts = ref.split(GLUED).filter(isTest)
+    if (known(ref) || (parts.length > 0 && parts.every(known))) continue
     out.push(`${path} — 검증에 적은 테스트 파일이 git 추적 파일이나 신규 계획에 없다: ${rel}`)
   }
 }
