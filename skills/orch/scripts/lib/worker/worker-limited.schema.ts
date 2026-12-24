@@ -4,7 +4,7 @@ import { objectOr } from "../../core/json.ts"
 
 export const STORED = {
   path: "~/.cache/orch/worker-limited.json",
-  summary: "사용 한도에 걸린 worker 를 마지막으로 알린 시각과 Run, 제공자마다의 한도 확인 기록이다.",
+  summary: "worker 의 사용 한도를 마지막으로 기록한 시각과 Run, 제공자마다의 한도 확인 기록이다.",
   cleanup: "파일은 지우지 않는다. 한도 확인 기록은 한도가 난 뒤나 알려진 초기화 시각 뒤 24시간이 지나면 정리하고, `orch worker limit-clear` 도 지운다.",
 }
 
@@ -26,7 +26,7 @@ export type Check = {
 }
 
 export type Limited = {
-  // `WORKER-LIMITED` 를 마지막으로 보내는 데 성공한 시각(ms). 더 늦은 시각만 저장한다
+  // 사용 한도를 마지막으로 기록한 시각(ms). `WORKER-LIMITED` 를 보내는 데 성공했거나 `orch worker relaunch` 가 기록에 없던 한도를 적은 때다. 더 늦은 시각만 저장한다
   at: number
   // `[<Run id>, <제공자>]` 의 JSON 문자열에서 한도 확인 기록으로 간다
   checks?: Record<string, Check>

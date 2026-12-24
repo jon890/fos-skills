@@ -1,6 +1,6 @@
-// 머신 폴더 heavy-slot/<pid>.json 의 형식. 검사 하나의 등록이다. 쓰는 곳은 slot/heavy-slot.ts 의 Queue 이고 queue.lock 아래에서만 읽고 쓴다. 순서와 자리 판정의 규칙도 그 파일에 있다.
+// 머신 폴더 heavy-slot/<pid>.json 의 형식. 검사 하나의 등록이다. 쓰는 곳은 slot/heavy-slot.ts 의 Queue 이고 queue.lock 아래에서만 고친다. 순서와 자리 판정의 규칙도 그 파일에 있다.
 // remote-slot/<호스트>/<pid>.json(remote-slot-entry.schema.ts)과 이미지 빌드 대기열 docker-build-slot/(slot/docker-slot.ts)의 등록도 이 형식이다.
-// 상주 루프는 잠금 없이 held, held_at, command, worktree 만 읽어 자리를 오래 쥔 검사를 알린다(lib/machine/heavy-hold.ts)
+// 상주 루프와 차례를 기다리는 검사는 잠금 없이 held, held_at, command, worktree 만 읽어 자리를 오래 쥔 검사를 알린다(lib/machine/heavy-hold.ts)
 
 export const STORED = {
   path: "~/.cache/orch/heavy-slot/<pid>.json",
@@ -14,7 +14,7 @@ export type Lane = "short" | "long"
 export type SlotEntry = {
   // 검사를 감싼 heavy-slot 프로세스. 파일 이름과 같다
   pid: number
-  // 대기열 순서. 등록한 시각(ns)이고 작을수록 먼저다. 문서만 바꾼 검사는 30분을 뺀 값이다. 같으면 pid 가 작은 쪽이 먼저다
+  // 대기열 순서. 검사를 처음 부른 시각(ns)이고 작을수록 먼저다. 원격에서 돌아와 다시 등록해도 처음 값을 쓴다. 문서만 바꾼 검사는 30분을 뺀 값이다. 같으면 pid 가 작은 쪽이 먼저다
   ticket: number
   // 혼자 실행하는 검사인지
   exclusive: boolean
@@ -24,7 +24,7 @@ export type SlotEntry = {
   slots: number
   // 이 검사가 쓰는 자리 수. 맥 상태 방식에만 있고 없으면 1 로 센다
   weight?: number
-  // 검사를 돌리는 git 워크트리. 같은 워크트리에서는 한 번에 하나만 돈다. 저장소 밖이면 없다
+  // 검사를 돌리는 git 워크트리. 같은 워크트리에서는 한 번에 하나만 돈다. 저장소 밖이거나 원격 대기열이면 없다
   worktree?: string
   // 선 줄. 맥 상태 방식에만 있다. 없으면 두 줄을 모르는 옛 버전이라 short 로 세되 양보하지 않는다
   lane?: Lane

@@ -202,7 +202,7 @@
 | `~/.cache/orch/heavy-slot/queue.lock` | 맥 공용 무거운 검사 대기열의 등록, 자리 잡기, 반납을 한 번에 하나씩 하게 하는 잠금이다. | [`slot-lock.schema.ts`](../skills/orch/scripts/slot/slot-lock.schema.ts) |
 | `~/.cache/orch/limit-cleared.json` | `orch worker limit-clear <제공자>` 를 부른 마지막 시각이라, 풀리는 시각을 모르는 Codex 크레딧 소진 가운데 이 시각까지의 기록을 새 띄우기가 풀린 것으로 본다. | [`limit-cleared.schema.ts`](../skills/orch/scripts/lib/worker/limit-cleared.schema.ts) |
 | `~/.cache/orch/questions-closed/<해시>.json` | 루프가 확인한 질문 하나의 종료 근거라, 이 머신의 모든 저장소가 그 질문을 미답변에서 뺀다. | [`questions-closed-shared.schema.ts`](../skills/orch/scripts/lib/coordinator/questions-closed-shared.schema.ts) |
-| `~/.cache/orch/questions-dismissed.json` | 답할 수 없거나 이미 답이 있어 닫은 질문과 그 이유다. | [`questions-dismissed.schema.ts`](../skills/orch/scripts/lib/coordinator/questions-dismissed.schema.ts) |
+| `~/.cache/orch/questions-dismissed.json` | 더 답을 기다리지 않기로 해 닫은 질문과 그 이유다. | [`questions-dismissed.schema.ts`](../skills/orch/scripts/lib/coordinator/questions-dismissed.schema.ts) |
 | `~/.cache/orch/remote-slot/<호스트>/<pid>.json` | 원격 호스트로 보낼 검사가 그 호스트의 대기열에 선 등록이다. | [`remote-slot-entry.schema.ts`](../skills/orch/scripts/slot/remote-slot-entry.schema.ts) |
 | `~/.cache/orch/remote-slot/<호스트>/queue.lock` | 원격 호스트 하나의 대기열 등록, 자리 잡기, 반납과 재시도 시각을 한 번에 하나씩 고치게 하는 잠금이다. | [`remote-slot-lock.schema.ts`](../skills/orch/scripts/slot/remote-slot-lock.schema.ts) |
 | `~/.cache/orch/remote-slot/<호스트>/retry.state` | 메모리 부족으로 거절된 검사를 그 원격 호스트에 다시 보낼 수 있는 시각이다. | [`remote-slot-retry.schema.ts`](../skills/orch/scripts/slot/remote-slot-retry.schema.ts) |
@@ -213,7 +213,7 @@
 | `~/.cache/orch/worker-launch/launch.lock` | 모든 저장소가 worker 를 띄울 자리를 한 번에 하나씩 확인하게 하는 잠금이다. | [`worker-launch-lock.schema.ts`](../skills/orch/scripts/lib/machine/worker-launch-lock.schema.ts) |
 | `~/.cache/orch/worker-launch/start-<uuid>.json` | 띄우는 중이라 Orca 목록에 아직 없는 worker 의 자리 예약이다. | [`worker-launch-start.schema.ts`](../skills/orch/scripts/lib/machine/worker-launch-start.schema.ts) |
 | `~/.cache/orch/worker-launch/waiting/<저장소 해시>.json` | 이 저장소에서 worker 띄우기 차례를 아직 못 받은 가장 이른 요청이다. | [`launch-turn.schema.ts`](../skills/orch/scripts/lib/machine/launch-turn.schema.ts) |
-| `~/.cache/orch/worker-limited.json` | 사용 한도에 걸린 worker 를 마지막으로 알린 시각과 Run, 제공자마다의 한도 확인 기록이다. | [`worker-limited.schema.ts`](../skills/orch/scripts/lib/worker/worker-limited.schema.ts) |
+| `~/.cache/orch/worker-limited.json` | worker 의 사용 한도를 마지막으로 기록한 시각과 Run, 제공자마다의 한도 확인 기록이다. | [`worker-limited.schema.ts`](../skills/orch/scripts/lib/worker/worker-limited.schema.ts) |
 | `~/.cache/orch/worker-lists/<해시>.json` | Run 하나의 worker 목록을 끝까지 읽은 기억이라, 상주 루프의 틱과 살아 있는 worker 만 보는 명령이 끝난 기록을 다시 읽지 않게 한다. | [`worker-lists.schema.ts`](../skills/orch/scripts/lib/worker/worker-lists.schema.ts) |
 | `~/.cache/orch/worker-pauses/<해시>.json` | `orch worker pause` 로 멈춘 worker 의 표시라, 있는 동안 루프가 그 worker 를 다시 움직이지 않는다. | [`pause.schema.ts`](../skills/orch/scripts/lib/worker/pause.schema.ts) |
 | `~/.cache/orch/worker-terminals/<해시>.claim` | worker 터미널 목록을 지금 만들고 있는 세션의 표시다. | [`worker-terminals-claim.schema.ts`](../skills/orch/scripts/lib/board-queries/worker-terminals-claim.schema.ts) |

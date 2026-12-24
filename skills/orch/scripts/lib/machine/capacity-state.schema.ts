@@ -8,7 +8,8 @@ export const STORED = {
   cleanup: "지우지 않고 판단마다 덮어쓴다. 깨진 파일은 읽을 때 지운다.",
 }
 
-// 닫힌 까닭. CPU 여유가 모자라면 cpu, 메모리가 모자라면 memory 다. 둘 다 모자라면 memory 이고 열렸으면 null 이다
+// 닫힌 까닭. CPU 여유가 모자라면 cpu, 메모리가 모자라면 memory 다. 둘 다 모자라면 memory 이고 열렸으면 null 이다.
+// 둘 다 넉넉한데 아직 닫혀 있으면 직전 까닭을 두고, 직전 까닭이 없으면 cpu 다
 export type Reason = "cpu" | "memory" | null
 
 export type State = {

@@ -1,4 +1,4 @@
-// 머신 폴더 remote-slot/<호스트>/<pid>.json 의 형식. 모양과 읽기 함수, 쓰는 곳은 맥 공용 대기열의 등록과 같다(slot-entry.schema.ts). weight, lane, idle 은 없다.
+// 머신 폴더 remote-slot/<호스트>/<pid>.json 의 형식. 모양과 읽기 함수, 쓰는 곳은 맥 공용 대기열의 등록과 같다(slot-entry.schema.ts). worktree, weight, lane, idle 은 없다.
 // 폴더 이름은 별칭이 `ssh -G` 에서 가리키는 실제 호스트(소문자)다. 같은 호스트를 쓰는 저장소가 다른 별칭을 써도 함께 쓴다. 맥 상태를 보지 않는다.
 // slots 는 등록한 저장소의 remote.slots 이고, 등록마다 다르면 가장 작은 값을 자리 수로 쓴다
 

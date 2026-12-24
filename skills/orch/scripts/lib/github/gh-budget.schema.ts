@@ -10,7 +10,7 @@ export const STORED = {
   cleanup: "새 기록을 적을 때 1분이 지난 항목을 뺀다. 지워도 된다.",
 }
 
-// 자원 이름(graphql, core)마다의 남은 한도. budget.json 은 `gh api rate_limit` 응답의 모든 자원을 그대로 담고, budget-headers.json 은 헤더를 읽은 자원만 담는다.
+// 자원 이름(graphql, core)마다의 남은 한도. budget.json 은 `gh api rate_limit` 응답의 모든 자원을 그대로 담고, budget-headers.json 은 헤더를 읽은 자원과, 한도 초과로 부르지 못해 remaining 0, limit 5000 으로 적은 자원만 담는다.
 // remaining 은 남은 수, limit 은 창 하나의 한도, reset 은 초기화 시각(epoch 초)이다. 응답에 없으면 칸이 없다
 export type BudgetResources = Record<string, { remaining?: number; limit?: number; reset?: number }>
 

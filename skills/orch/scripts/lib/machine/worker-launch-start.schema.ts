@@ -4,7 +4,7 @@
 export const STORED = {
   path: "~/.cache/orch/worker-launch/start-<uuid>.json",
   summary: "띄우는 중이라 Orca 목록에 아직 없는 worker 의 자리 예약이다.",
-  cleanup: "시작하지 못한 띄우기는 끝날 때 스스로 지운다. 그 밖은 다음 요청이 Orca 목록에서 확인했거나 2분 시한이 지난 것을 회수하고, 깨진 파일도 지운다.",
+  cleanup: "시작하지 못한 띄우기는 끝날 때 스스로 지운다. 그 밖은 다음 요청이 Orca 목록에서 확인한 것과, 띄운 프로세스가 끝나고 2분 시한이 지난 것을 회수한다. 깨진 파일도 지운다.",
 }
 
 export type WorkerStart = {
@@ -14,7 +14,7 @@ export type WorkerStart = {
   identity: string
   // 예약한 시각(ms). pid 를 0 으로 바꿀 때 그 시각으로 다시 쓴다
   at: number
-  // worker 수를 늘리는 예약인지. 옛 터미널을 대신하거나 증원 간격 안에 이어받은 자리면 false 다
+  // worker 수를 늘리는 예약인지. 옛 터미널을 대신하거나 증원 간격 안에 이어받은 자리면 false 다. terminal 을 적을 때도 false 로 바꾼다
   growth: boolean
   // 이 예약까지 센 worker 수. 없으면 마지막 증원의 수를 쓴다
   growthCount?: number
@@ -24,7 +24,7 @@ export type WorkerStart = {
   dispatch: string | null
   // 이 worker 가 대신할 옛 터미널의 handle. 옛 에이전트가 살아 있는 동안 자리를 두 번 세지 않는다
   replaces?: string
-  // 이미 에이전트가 도는 터미널의 handle. 있으면 시한 대신 이 터미널이 닫혔는지로 회수한다
+  // 이미 에이전트가 도는 터미널의 handle. 시작에 실패했지만 닫지 못한 터미널이고, 있으면 시한 대신 이 터미널이 닫혔는지로 회수한다
   terminal?: string
 }
 

@@ -5,13 +5,13 @@ import { objectOr } from "../../core/json.ts"
 export const STORED = {
   path: "~/.cache/orch/worker-launch/allowance.json",
   summary: "이 맥이 worker 수를 마지막으로 늘린 시각과 그때의 수다.",
-  cleanup: "지우지 않는다. 확인한 시작 예약을 회수할 때 더 늦은 증원으로 덮어쓴다. 깨진 파일은 읽을 때 지운다.",
+  cleanup: "지우지 않는다. 시작했음을 확인했거나 시한이 지난 예약을 회수할 때 더 늦은 증원으로 덮어쓴다. 깨진 파일은 읽을 때 지운다.",
 }
 
 export type WorkerAllowance = {
   // 늘린 뒤의 worker 수
   count: number
-  // 늘린 시각(ms). worker 의 시작 시각이고, 시작 시각을 모르면 예약한 시각이다
+  // 늘린 시각(ms). 그 worker 의 시작 시각(startedAt)이다. 시작하지 않은 예약은 여기에 옮기지 않는다
   raisedAt: number
 }
 

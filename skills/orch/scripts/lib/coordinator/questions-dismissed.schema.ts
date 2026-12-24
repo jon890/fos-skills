@@ -4,7 +4,7 @@ import { isObject } from "../../core/json.ts"
 
 export const STORED = {
   path: "~/.cache/orch/questions-dismissed.json",
-  summary: "답할 수 없거나 이미 답이 있어 닫은 질문과 그 이유다.",
+  summary: "더 답을 기다리지 않기로 해 닫은 질문과 그 이유다.",
   cleanup: "지우지 않는다.",
 }
 
