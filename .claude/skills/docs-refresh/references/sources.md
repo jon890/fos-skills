@@ -38,8 +38,10 @@
 | `docs/features/merge/last-pr/flow.md` | `skills/orch/scripts/lib/pr/last-pr.ts`, `orch queue finish` 를 실행하는 스크립트의 머리 주석 | 의미 |
 | `docs/features/merge/migration-reserve/flow.md` | `orch queue reserve` 를 실행하는 스크립트의 머리 주석 | 의미 |
 | `docs/features/repo/plugin-install/flow.md` 「설치」, 「갱신」 | `scripts/repo-checks/test-plugin-install.ts`, `.claude-plugin/marketplace.json` | 의미 |
-| `docs/code-architecture.md` 「디렉터리 배치」, 「모듈 책임」 의 경로 | 저장소의 실제 폴더와 파일 | 자동(`checkPaths`) |
-| `docs/code-architecture.md` 「매니페스트」 의 JSON | `.claude-plugin/marketplace.json` | 의미 |
+| `docs/code-architecture.md` 의 경로 | 저장소의 실제 폴더와 파일 | 자동(`checkPaths`) |
+| `docs/code-architecture.md` 의 표에 파일의 역할을 적지 않는 것 | `scripts/repo-checks/package-rules-doc.spec.ts` | 저장소 검사가 본다. 이 스킬에서 다시 보지 않는다 |
+| `docs/code-architecture.md` 「orch 코어와 핸들러」 의 `scripts/lib/` 폴더 표 | `skills/orch/scripts/lib/` 의 폴더 목록 | 의미 |
+| `docs/code-architecture.md` 「import 범위」, 「orch 의 import 방향」 | `scripts/team-export/exported-imports.spec.ts`, `skills/orch/tests/structure/core-boundary.spec.ts` | 의미 |
 | `docs/data-schema.md` 「공통 필드와 이벤트별 필드」 | `skills/orch/scripts/lib/coordinator/events.ts` 머리 주석 | 의미 |
 | `docs/data-schema.md` 「orch 루트에 더하는 파일」 | `skills/orch/scripts/lib/paths.ts` 의 `NAMES` 와 파일을 쓰는 코드 | 경로는 자동(`checkPaths`), 내용은 의미 |
 
