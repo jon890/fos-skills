@@ -87,7 +87,7 @@ describe("orch cleanup sweep 의 짧은 출력", () => {
   })
 
   test("6시간이 지나지 않은 검증 워크트리는 KEPT 와 이유로 나온다", async () => {
-    const path = verifyWorktree("fresh", HOUR)
+    const path = verifyWorktree("fresh", HOUR / 2)
     const out = await shortSweep(["--apply"])
     exists(path, out)
     assert.match(lineOf(out, `KEPT ${path} `), /6시간이 지나지 않았다/)
@@ -96,7 +96,7 @@ describe("orch cleanup sweep 의 짧은 출력", () => {
   })
 
   test("워크트리가 사라진 기록을 지우면 REMOVED verify-record 줄이 나온다", async () => {
-    const path = verifyWorktree("vanished", HOUR)
+    const path = verifyWorktree("vanished", HOUR / 2)
     git("-C", fx.repo, "worktree", "remove", "--force", path)
     const out = await shortSweep(["--apply"])
     lineOf(out, "REMOVED verify-record:vanished")

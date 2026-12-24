@@ -263,7 +263,7 @@ export const PR_REPLY: HelpDoc = {
 
 // `orch worktree --help` 의 동작 목록 뒤에 붙는 글. PR 전 검증을 하위 에이전트에게 맡길 때 지시에 넣는다
 export const WORKTREE_GUIDE = `검증을 하위 에이전트에게 맡길 때
-  git worktree add 를 직접 쓰지 않는다. 하위 에이전트가 끊겨도 정리가 6시간 뒤 지우려면 verify-add 의 기록이 있어야 한다.
+  git worktree add 를 직접 쓰지 않는다. 하위 에이전트가 끊겨도 정리가 알아서 지우려면 verify-add 의 기록이 있어야 한다.
   지시에 아래를 넣는다. <이름> 은 PR 이나 브랜치를 알아볼 짧은 이름, <커밋> 은 검증할 head 의 SHA 다.
     검증할 워크트리는 \`orch worktree verify-add --name <이름> --sha <커밋>\` 으로 만들고, 출력의 VERIFY-WORKTREE 줄의 경로에서 일한다.
     의존성은 그 안에서 lockfile 로 설치한다. 다른 워크트리의 의존성 폴더를 링크하거나 빌려 쓰지 않는다.
@@ -280,7 +280,7 @@ export const VERIFY_ADD: HelpDoc = {
 
 export const VERIFY_REMOVE: HelpDoc = {
   command: "orch worktree verify-remove",
-  purpose: "verify-add 가 만든 워크트리를 지운다. 기록이 없거나 HEAD 가 움직였으면 거부한다.",
+  purpose: "verify-add 가 만든 워크트리를 지운다. 기록이 없거나, HEAD 가 원격에 없는 커밋으로 움직였거나, 움직인 뒤 추적 파일을 고쳤으면 거부한다.",
   args: "--name <이름> [--repo DIR]",
   options: [["--name", "워크트리 이름"], REPO],
   exit: "0 지웠거나 이미 없다, 1 거부하거나 실패, 2 사용법 오류",

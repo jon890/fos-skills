@@ -133,11 +133,18 @@
 //     검증 하위 에이전트가 `orch worktree verify-add` 로 만든 워크트리는 lib/cleanup/verify-records.ts 의 기록이 있다.
 //     하위 에이전트는 worker 가 아니라 worker 행이 없어, --run 의 「이 Run 의 워크트리가 아니다」 앞에서 본다.
 //     아래가 모두 참이면 `git worktree remove --force` 로 지우고 기록도 지운다(스펙 docs/features/repo/verify-worktree/spec.md 의 DECISION1).
-//       - 기록의 at 에서 VERIFY_TTL_MS(6시간)가 지났다
+//       - 아래 가운데 하나다
+//           기록의 at 에서 VERIFY_TTL_MS(6시간)가 지났다
+//           지금 HEAD 커밋의 검증 결과(lib/verification/store.ts 의 result 사건. 통과와 실패 모두)가 기록의 at 뒤에 적혔다.
+//           검증 기록을 읽지 못하면 결과가 없는 것으로 본다
+//           지금 HEAD 가 origin/<기준> 에 들어갔고 기록의 at 에서 VERIFY_MERGED_MS(1시간)가 지났다.
+//           기준 브랜치의 커밋을 비교하려고 방금 만든 워크트리를 지우지 않으려는 시간이다
 //       - 그 경로나 하위 폴더를 작업 디렉터리로 쓰는 프로세스가 없다
-//       - HEAD 가 기록한 커밋 그대로다. 옮겨졌으면 거기서 만든 커밋을 잃을 수 있어 `orch worktree verify-remove` 처럼 남긴다
+//       - HEAD 가 기록한 커밋 그대로이거나, 옮겨졌어도 원격 추적 브랜치에 있다. 원격에 없으면 그 커밋을 잃을 수 있어
+//         `orch worktree verify-remove` 처럼 남긴다
+//       - 6시간 전에 지우거나 HEAD 가 옮겨졌으면 git 이 추적하는 파일에 변경이 없다
 //     같은 경로에 이 정리가 읽은 worker 행이나 띄우기 기록이 있으면 낡은 기록으로 보고 보통 판정을 따른다.
-//     커밋 안 된 변경과 무시된 설정 파일은 막지 않는다. 검증은 의존성 설치와 빌드 산출물을 남기는 것이 보통이고 코드를 고치지 않는다.
+//     그 밖의 커밋 안 된 변경, 추적하지 않는 파일, 무시된 설정 파일은 막지 않는다. 검증은 의존성 설치와 빌드 산출물을 남기는 것이 보통이고 코드를 고치지 않는다.
 //     출력은 `검증 워크트리를 지울 것 <경로> (기록 <이름>)`, `검증 워크트리 삭제 …`, `남김 검증 워크트리 <경로> (기록 <이름>): <이유>` 다.
 //     워크트리가 사라진 기록은 저장소의 워크트리를 다 본 뒤 지운다. 줄은 `검증 워크트리 기록 정리 <이름>: 워크트리가 없다` 다
 //     (dry-run 은 `검증 워크트리 기록을 지울 것 <이름>`). Run 범위로 좁힌 정리(guardWorktrees)에서는 하지 않는다.
@@ -294,8 +301,9 @@ import { launchWaits } from "../../lib/launch/launch-queue.ts"
 import { relaunchHoldAt } from "../../lib/launch/relaunch-hold.ts"
 import { scriptCommand } from "../../lib/proc.ts"
 import { scriptPath } from "../../lib/commands.ts"
-import { VERIFY_TTL_MS, dropVerifyRecord, verifyRecordAt, verifyRecords } from "../../lib/cleanup/verify-records.ts"
+import { VERIFY_MERGED_MS, VERIFY_TTL_MS, dropVerifyRecord, trackedChanges, verifyHead, verifyRecordAt, verifyRecords } from "../../lib/cleanup/verify-records.ts"
 import type { VerifyRecord } from "../../lib/cleanup/verify-records.ts"
+import { verificationRecords } from "../../lib/verification/store.ts"
 import { existsSync, readdirSync } from "node:fs"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { mainCheckout } from "../../lib/git.ts"
@@ -434,6 +442,15 @@ async function sweepDetached(repo: string, path: string, args: Args, terminals: 
   }
 }
 
+// 6시간 전에 지우지 않을 이유. 검증이 끝나 바로 지워도 되면 null 이다(머리 주석의 「기록한 검증 워크트리」)
+function verifyUnfinished(repo: string, sha: string, record: VerifyRecord, base: string): string | null {
+  const at = Date.parse(record.at)
+  if (Date.now() - at >= VERIFY_MERGED_MS && git(repo, "merge-base", "--is-ancestor", sha, `refs/remotes/origin/${base}`).code === 0) return null
+  const { records, errors } = verificationRecords(repo)
+  if (records.some(({ events }) => events.some((event) => event.type === "result" && event.commit === sha && Date.parse(event.at) > at))) return null
+  return `만든 지 6시간이 지나지 않았다(${record.at})${errors.length ? `. 읽지 못한 검증 기록 ${errors.length}개` : ""}`
+}
+
 // 기록한 검증 워크트리를 지운다. 조건은 머리 주석의 「기록한 검증 워크트리」 가 정한다
 function sweepRecordedVerify(repo: string, path: string, record: VerifyRecord, args: Args, log: Log, report: Report): void {
   const tag = `기록 ${record.name}`
@@ -443,12 +460,15 @@ function sweepRecordedVerify(repo: string, path: string, record: VerifyRecord, a
   }
   const at = Date.parse(record.at)
   if (!Number.isFinite(at)) return keep(`만든 시각을 읽지 못했다(${record.at})`)
-  if (Date.now() - at < VERIFY_TTL_MS) return keep(`만든 지 6시간이 지나지 않았다(${record.at})`)
+  const head = verifyHead(path, record)
+  if (!head) return keep("HEAD 를 읽지 못했다")
+  const early = Date.now() - at < VERIFY_TTL_MS
+  const unfinished = early ? verifyUnfinished(repo, head.sha, record, args.base) : null
+  if (unfinished) return keep(unfinished)
   const pids = holderPids(path, REAL_HOST)
   if (pids.length) return keep(`그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`)
-  const head = git(path, "rev-parse", "HEAD")
-  if (head.code !== 0) return keep("HEAD 를 읽지 못했다")
-  if (head.out !== record.sha) return keep(`HEAD 가 만든 커밋 ${record.sha} 에서 ${head.out} 로 움직였다`)
+  if (head.lost) return keep(`HEAD 가 만든 커밋 ${record.sha} 에서 원격에 없는 ${head.sha} 로 움직였다`)
+  if ((early || head.moved) && trackedChanges(path)) return keep("git 이 추적하는 파일에 변경이 있다")
   if (!args.apply) {
     log(`검증 워크트리를 지울 것 ${path} (${tag})`)
     return

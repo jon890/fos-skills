@@ -158,7 +158,7 @@ describe("orch worktree verify-remove", () => {
     assert.ok(git.headOf(path) === undefined, "git 의 워크트리 목록에서도 빠져야 한다")
   })
 
-  test("HEAD 가 만든 커밋에서 움직였으면 커밋을 잃지 않게 1 로 거부한다", async () => {
+  test("움직인 HEAD 가 원격에 없으면 커밋을 잃지 않게 1 로 거부한다", async () => {
     assert.equal((await verify("add", "--name", "moved", "--sha", "HEAD")).code, 0)
     const path = join(repo, "worktrees", "repo", "verify-moved")
     git.commitIn(path)
@@ -166,6 +166,31 @@ describe("orch worktree verify-remove", () => {
     assert.equal(r.code, 1)
     assert.match(r.stdout, /^VERIFY-WORKTREE-MOVED /m)
     assert.ok(existsSync(path))
+  })
+
+  test("움직인 HEAD 가 원격 추적 브랜치에 있으면 지우고, 추적 파일 변경이 있으면 거부한다", async () => {
+    const origin = join(tmp, "origin.git")
+    git.run(["init", "-q", "--bare", "-b", "main", origin], tmp)
+    git.run(["remote", "add", "origin", origin])
+    assert.equal((await verify("add", "--name", "pushed", "--sha", "HEAD")).code, 0)
+    const path = join(repo, "worktrees", "repo", "verify-pushed")
+    writeFileSync(join(repo, "code.txt"), "a")
+    git.run(["add", "code.txt"])
+    const next = git.commit()
+    git.run(["push", "-q", "-u", "origin", "main"])
+    git.run(["checkout", "-q", "--detach", next], path)
+    writeFileSync(join(path, "code.txt"), "b")
+    const refused = await verify("remove", "--name", "pushed")
+    assert.equal(refused.code, 1)
+    assert.match(refused.stdout, /^VERIFY-WORKTREE-MOVED /m)
+    assert.match(refused.stderr, /추적하는 파일에 변경이 있다/)
+    assert.ok(existsSync(path))
+    writeFileSync(join(path, "code.txt"), "a")
+    writeFileSync(join(path, "build.log"), "x")
+    const removed = await verify("remove", "--name", "pushed")
+    assert.equal(removed.code, 0, removed.stderr)
+    assert.ok(!existsSync(path))
+    assert.equal(readVerifyRecord(repo, "pushed"), null)
   })
 
   test("verify-add 기록이 없는 verify- 워크트리는 worker 것일 수 있어 1 로 거부하고 남긴다", async () => {
