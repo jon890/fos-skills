@@ -51,6 +51,16 @@ test("전송 목록은 하위 모듈과 중첩 저장소를 폴더째 담지 않
   assert.throws(() => packList(repo, (_exe, args) => (args[1] === repo ? listed(repo) : { status: 128, stdout: "", stderr: "broken" })), /보낼 파일을 읽지 못했다: broken/)
 })
 
+test(".git 이 없는 하위 모듈 폴더에 파일이 있으면 말없이 빼지 않고 오류를 낸다", (t) => {
+  const repo = tempDir("remote-bare-", t)
+  for (const dir of ["sub", "empty", "was-file"]) mkdirSync(join(repo, dir))
+  for (const name of ["sub/u.txt", "was-file/in.txt"]) writeFileSync(join(repo, name), "x")
+  const listed = (...names: string[]) => packList(repo, () => ({ status: 0, stdout: names.map((name) => `${name}\0`).join(""), stderr: "" }))
+  assert.throws(() => listed("empty", "sub"), /sub 폴더에 파일이 있지만 \.git 이 없어/)
+  // 추적하던 파일이 폴더로 바뀌면 git 은 옛 이름과 폴더 안의 파일을 함께 낸다
+  assert.deepEqual(listed("empty", "was-file/in.txt", "was-file"), ["was-file/in.txt"])
+})
+
 test("원격 셸은 전송 파일을 git 색인에 올리고 검사 임시 폴더를 따로 두며 두 폴더를 정리한다", () => {
   const script = remoteScript(["node", "scripts/run-tests.ts", "--changed"], "nonce", { lockHash: null, dir: "nested folder" })
   assert.match(script, /d=\$\(mktemp -d "\$base\/orch-remote-XXXXXX"\)/)

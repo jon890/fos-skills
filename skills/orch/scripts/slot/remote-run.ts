@@ -67,7 +67,7 @@
 import { spawn, spawnSync } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"
+import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, isAbsolute, join, relative, resolve } from "node:path"
 import { loadConfig } from "../lib/config.ts"
@@ -426,7 +426,8 @@ export function judge(sshCode: number, started: boolean, exitCode: number | null
 }
 
 // 보낼 파일 목록(워크트리 기준 상대 경로). 지워진 추적 파일은 뺀다. 폴더는 넣지 않는다.
-// git 이 폴더 하나로 내는 하위 모듈과 중첩 저장소는 그 안의 목록을 이어 붙인다. 받아 오지 않은 하위 모듈(.git 이 없음)은 보낼 파일이 없다
+// git 이 폴더 하나로 내는 하위 모듈과 중첩 저장소는 그 안의 목록을 이어 붙인다. 받아 오지 않아 빈 하위 모듈은 보낼 파일이 없다.
+// .git 이 없는데 파일이 든 폴더는 git 이 무엇을 무시하는지 알려 주지 않는다. 파일을 뺀 채 보내지 않도록 던지고, 검사는 맥에서 돈다
 type ListGit = (
   file: string,
   args: string[],
@@ -446,6 +447,7 @@ function nestedEnv(): NodeJS.ProcessEnv {
 
 export function packList(worktree: string, listGit: ListGit = spawnSync): string[] {
   const seen = new Set<string>()
+  const bare: string[] = []
   const list = (dir: string, env?: NodeJS.ProcessEnv) => {
     const done = listGit("git", ["-C", dir ? join(worktree, dir) : worktree, "ls-files", "-co", "--exclude-standard", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env })
     if (done.status !== 0) throw new Error(`보낼 파일을 읽지 못했다: ${done.stderr || done.error}`)
@@ -461,10 +463,15 @@ export function packList(worktree: string, listGit: ListGit = spawnSync): string
       }
       if (!folder) seen.add(name)
       else if (existsSync(join(worktree, name, ".git"))) list(name, nestedEnv())
+      else if (readdirSync(join(worktree, name)).length > 0) bare.push(name)
     }
   }
   list("")
-  return [...seen]
+  // 추적하던 파일이 폴더로 바뀐 자리는 git 이 그 안의 파일도 따로 낸다
+  const names = [...seen]
+  const unread = bare.find((folder) => !names.some((name) => name.startsWith(`${folder}/`)))
+  if (unread !== undefined) throw new Error(`${unread} 폴더에 파일이 있지만 .git 이 없어 보낼 파일을 정할 수 없다`)
+  return names
 }
 
 // 파일 목록을 tar 로 묶는다. macOS 의 확장 속성과 ._ 파일은 넣지 않는다
