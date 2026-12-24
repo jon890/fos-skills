@@ -1,0 +1,3 @@
+- 기준 브랜치가 PR 과 같은 파일을 바꿔도 PR 이 더하고 뺀 줄이 그대로면 앞 독립 검증을 이어 쓰는 설정 `queue.verification_carry_over` 를 더했어요. 기본은 꺼져 있어요.
+- 설정을 켜면 머지 큐가 기준 브랜치를 합치고, 합친 커밋의 CI 가 통과해야 머지해요. 정한 경로를 고쳤거나 정한 라벨이 있으면 지금처럼 다시 검증해요.
+- 이어 쓴 이유는 큐 출력의 `VERIFICATION-CARRIED` 줄과 `orch verification status` 에서 볼 수 있어요.

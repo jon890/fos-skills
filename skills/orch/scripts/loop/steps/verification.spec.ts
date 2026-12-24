@@ -52,6 +52,9 @@ function loop(t: TestContext, { open = [own(1)], prs = { "1": {} } }: { open?: O
     open,
     // 저장소가 자동 머지를 켰는지
     auto: false,
+    // CI 감시가 읽은 필수 체크 이름과 저장소의 queue.allow_no_checks
+    ciNames: undefined as StepState["ciNames"],
+    allowNoChecks: false,
     write,
     stalls: {} as Record<string, Stall>,
     limited: new Set<string>(),
@@ -74,8 +77,9 @@ function loop(t: TestContext, { open = [own(1)], prs = { "1": {} } }: { open?: O
         lookup: { runs, rows: new Map() },
         autoMerge: { enabled: world.auto, review: { checks: ["review"] } },
         skipPeerPr: () => false,
+        allowNoChecks: world.allowNoChecks,
       } as unknown as StepContext
-      const state: StepState = { ...initialState(), prs: { ok: true, mine: world.open }, stalls: world.stalls, limited: world.limited }
+      const state: StepState = { ...initialState(), prs: { ok: true, mine: world.open }, stalls: world.stalls, limited: world.limited, ciNames: world.ciNames }
       w.orca.calls.length = 0
       w.gitCalls.length = 0
       const { verificationGaps, errors = {} } = await w.as(null, () => syncVerifications(ctx, state))
@@ -475,6 +479,86 @@ describe("보류 알림", () => {
       w.gitCalls.filter((line) => / fetch /.test(line)),
       [],
     )
+  })
+})
+
+// 기준 브랜치가 PR 과 같은 파일(src/a.ts)을 바꿨고 PR 이 더하고 뺀 줄은 그대로인 이력을 답한다. merged 면 겹친 변경이 HEAD 에 이미 있다
+const overlapGit =
+  (merged: boolean) =>
+  (line: string): { code: number; stdout: string; stderr: string; timedOut: false } | undefined => {
+    const ok = (stdout = "") => ({ code: 0, stdout, stderr: "", timedOut: false as const })
+    const tree = "e".repeat(40)
+    if (/ (?:fetch|rev-list|ls-tree) | --is-ancestor /.test(line)) return ok()
+    if (line.includes("merge-base --all")) return ok("mb\n")
+    if (line.includes("merge-tree --write-tree")) return ok(`${tree}\n`)
+    if (line.includes("--literal-pathspecs diff")) return ok("diff --git a/src/a.ts b/src/a.ts\n@@ -1 +1 @@\n-1\n+a\n")
+    if (line.includes("diff --no-renames -z --name-only")) return ok(line.endsWith(`${COMMIT} ${COMMIT}`) || (merged && line.endsWith(`${COMMIT} ${tree}`)) ? "" : "src/a.ts\0")
+    return undefined
+  }
+const CARRY_ON = JSON.stringify({ queue: { verification_carry_over: { enabled: true, reverify_paths: ["src/auth/**"], reverify_labels: ["security"] } } })
+
+describe("앞 독립 검증을 이어 쓰는 저장소의 보류 알림", () => {
+  const green = [{ name: "Tests", status: "COMPLETED", conclusion: "SUCCESS" }]
+  function overlapped(t: TestContext, { config = CARRY_ON, merged = false, over = {} as PrFacts, rollup = green as Row[] } = {}) {
+    const w = loop(t, { open: [own(1, { rollup })], prs: { "1": { headRefOid: COMMIT, labels: [], ...over } } })
+    w.ciNames = new Map([[1, ["Tests"]]])
+    if (config) w.write(".orch/config.json", config)
+    w.answerGit(overlapGit(merged))
+    w.put(request(1), assign(1), pass(1, COMMIT))
+    return w
+  }
+
+  test("이어 쓰는 PR 과 머지 큐가 기준 브랜치를 합치면 되는 PR 은 알리지도 오류로 적지도 않는다", async (t) => {
+    for (const merged of [true, false]) {
+      const w = overlapped(t, { merged })
+      const { error } = await w.tick()
+      assert.deepEqual([w.holds(), error], [[], null])
+    }
+  })
+
+  test("다시 검증하도록 정한 라벨이 있거나 설정하지 않은 저장소면 지금처럼 다시 검증하라고 알린다", async (t) => {
+    for (const options of [{ over: { labels: [{ name: "security" }] } }, { config: "" }]) {
+      const w = overlapped(t, options)
+      await w.tick()
+      assert.equal(w.holds().length, 1, JSON.stringify(w.orca.sent))
+      assert.match(w.holds()[0], /다시 독립 검증해야 한다/)
+    }
+  })
+
+  test("필수 체크가 아직 나타나지 않았거나 이름을 모르면, 리뷰 체크만 끝났어도 재검증하라고 알리지 않는다", async (t) => {
+    const review = [{ name: "claude-review", status: "COMPLETED", conclusion: "SUCCESS" }]
+    for (const names of [new Map([[1, ["Tests"]]]), undefined]) {
+      const w = overlapped(t, { merged: true, rollup: review })
+      w.ciNames = names
+      await w.tick()
+      assert.deepEqual(w.holds(), [])
+    }
+    const done = overlapped(t, { merged: true, rollup: review })
+    done.ciNames = new Map([[1, []]])
+    await done.tick()
+    assert.match(done.holds()[0], /리뷰 체크 말고 success 로 끝난 CI 체크가 없다/)
+  })
+
+  test("체크가 없어도 되는 저장소는 체크가 없는 채로 10분이 지나야 재검증하라고 한 번 알린다", async (t) => {
+    const w = overlapped(t, { merged: true, rollup: [] })
+    w.ciNames = new Map([[1, []]])
+    w.allowNoChecks = true
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-24T00:00:00Z") })
+    await w.tick()
+    t.mock.timers.tick(9 * 60_000)
+    await w.tick()
+    assert.deepEqual(w.holds(), [])
+    t.mock.timers.tick(2 * 60_000)
+    await w.tick()
+    await w.tick()
+    assert.equal(w.holds().length, 1, JSON.stringify(w.orca.sent))
+  })
+
+  test("이어 쓸지 정할 라벨을 읽지 못하면 조용히 넘기지 않고 오류 이유로 남긴다", async (t) => {
+    const w = overlapped(t, { over: { labels: null as never } })
+    const { error } = await w.tick()
+    assert.deepEqual(w.holds(), [])
+    assert.match(error ?? "", /#1 독립 검증을 이어 쓸지 정할 라벨을 읽지 못했다/)
   })
 })
 

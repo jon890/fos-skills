@@ -942,7 +942,7 @@ export const CLEANUP = {
 // ---- queue 절 -------------------------------------------------------------------------------------------------
 // 공통 꼴은 머지 큐 옵션을 만드는 lib/queue/queue-defaults.ts 의 queueDefaults 기준이다(merge-with-finish, orch queue gate).
 // 명령별 꼴: refresh 는 core/refresh.ts 의 refreshSettings, required-names 는 lib/github/gh.ts 의 requiredNames 다.
-// 나머지 읽는 곳: core/queue-settings.ts(allow_no_checks, block_skipped_required, required_rules), core/auto-merge.ts 의 autoMergeConfig(auto_merge, auto_review),
+// 나머지 읽는 곳: core/queue-settings.ts(allow_no_checks, block_skipped_required, required_rules, verification_carry_over), core/auto-merge.ts 의 autoMergeConfig(auto_merge, auto_review),
 // core/bot-prs.ts 의 botPrRules, core/integration-evidence.ts 의 integrationRules.
 // auto_review 의 하위 키는 표 밖에서 판정한다. 표는 객체인지만 보고 core/auto-merge.ts 의 reviewRule 이 configError 로 판정한다.
 // 옛 문구 판정 키를 하위 경로로 받는 knownPath 결과를 지키려고 검사표도 autoMergeConfig 를 그대로 부른다.
@@ -1174,6 +1174,36 @@ const requiredRules: Form<RequiredRule[]> = (raw) => {
   return ok(rules)
 }
 
+// queue.verification_carry_over 의 값. 기준 브랜치가 PR 과 같은 파일을 바꿨을 때 앞 독립 검증의 통과를 이어 쓰는 조건이다(독립 검증 스펙 DECISION23).
+// 끄거나 없으면 null 이다. 라벨은 소문자로 바꿔 둔다. GitHub 의 라벨 이름은 대소문자를 구분하지 않는다
+export type VerificationCarryOver = { paths: RegExp[]; labels: string[] }
+const CARRY_OVER_KEYS = ["enabled", "reverify_paths", "reverify_labels"]
+
+const verificationCarryOver: Form<VerificationCarryOver | null> = (raw) => {
+  if (!isObject(raw)) return fail("{ enabled, reverify_paths, reverify_labels? } 객체여야 한다")
+  const extra = Object.keys(raw)
+    .filter((name) => !CARRY_OVER_KEYS.includes(name))
+    .sort()
+  if (extra.length > 0) return fail("모르는 키다", extra[0])
+  if (typeof raw.enabled !== "boolean") return fail("true 나 false 여야 한다", "enabled")
+  const listOf = (value: unknown): string[] | null => {
+    const list = typeof value === "string" ? [value] : value
+    return Array.isArray(list) && list.length > 0 && list.every(isNonEmpty) ? list : null
+  }
+  const paths = raw.reverify_paths === undefined ? [] : listOf(raw.reverify_paths)
+  if (paths === null) return fail("비지 않은 glob 문자열이나 그 목록이어야 한다", "reverify_paths")
+  // 저장소 최상위에서 시작하지 않는 경로는 어떤 파일과도 맞지 않아 지키려던 경로를 조용히 놓친다
+  if (paths.some((glob) => /^(?:\/|\.\.?\/)/.test(glob))) return fail("저장소 최상위 기준 경로여야 한다. 앞의 /, ./, ../ 를 뗀다", "reverify_paths")
+  if (paths.some((glob) => glob !== glob.trim() || glob.startsWith("!") || /\/\/|[{}]/.test(glob)))
+    return fail("앞뒤 공백, 앞의 !, 이어진 //, 중괄호는 쓸 수 없다. 쓸 수 있는 glob 은 **, *, ? 이고 여러 경로는 목록으로 나눠 적는다", "reverify_paths")
+  const labels = raw.reverify_labels === undefined ? [] : listOf(raw.reverify_labels)
+  if (labels === null) return fail("비지 않은 라벨 이름이나 그 목록이어야 한다", "reverify_labels")
+  if (!raw.enabled) return ok(null)
+  if (paths.length === 0) return fail("켤 때는 다시 검증할 로그인, 결제, 권한 경로를 적어야 한다", "reverify_paths")
+  // 폴더 이름만 적어도 그 아래 파일이 모두 맞는다
+  return ok({ paths: paths.map((glob) => new RegExp(`^${globPart(glob.replace(/\/+$/, ""))}(?:/.*)?$`, "s")), labels: labels.map((label) => label.toLowerCase()) })
+}
+
 const REFRESH = "refresh"
 
 export const QUEUE = {
@@ -1202,6 +1232,18 @@ export const QUEUE = {
     requiredRules,
     "규칙으로 더하는 필수 체크가 없다",
     "라벨과 바뀐 경로 조건(when: {label, paths})이 맞으면 require 의 체크를 필수로 더하는 규칙 목록. 더한 체크는 SKIPPED 도 막는다",
+  ),
+  verification_carry_over: optional(
+    verificationCarryOver,
+    "기준 브랜치가 PR 과 같은 파일을 바꾸면 늘 다시 검증한다",
+    "기준 브랜치가 같은 파일을 바꿔도 PR 의 변경이 그대로면 앞 독립 검증의 통과를 이어 쓰는 설정({enabled, reverify_paths, reverify_labels})",
+    {
+      fields: {
+        enabled: { text: "true 면 이어 쓴다. 켤 때는 reverify_paths 가 꼭 있어야 한다", default: { kind: "none", note: "꼭 적는다" } },
+        reverify_paths: { text: "PR 이 고쳤으면 이어 쓰지 않고 다시 검증할 경로 glob 목록. 로그인, 결제, 권한 경로를 적는다", default: { kind: "none", note: "켤 때는 꼭 적는다" } },
+        reverify_labels: { text: "PR 에 있으면 이어 쓰지 않고 다시 검증할 라벨 이름 목록", default: { kind: "none", note: "라벨을 보지 않는다" } },
+      },
+    },
   ),
   // 읽는 쪽은 null 을 생략으로 보지만 검사표는 null 을 거절한다. nullNote 가 없어 검사표만 꼴로 거절한다
   auto_merge: valued(bool, DEFAULT_AUTO_MERGE, "true 면 상주 루프가 머지할 수 있는 PR 을 스스로 머지 큐에 건다", { nullIsAbsent: true }),

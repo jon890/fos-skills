@@ -20,7 +20,7 @@ import { withoutFollowUpTurn } from "../../core/follow-up-turn.ts"
 import { integrationRules } from "../../core/integration-evidence.ts"
 import { isObject } from "../../core/json.ts"
 import { verifiedCommit } from "../../core/verification.ts"
-import { blockSkippedRequiredOf, requiredRulesOf } from "../../core/queue-settings.ts"
+import { blockSkippedRequiredOf, requiredRulesOf, verificationCarryOverOf } from "../../core/queue-settings.ts"
 import { acceptedCandidates, botQuotaLogins, judgeReadiness, missingReviewChecks, prIssueOf, reviewQuotaCandidates, reviewQuotaHit, reviewQuotaReset } from "../../core/merge-readiness.ts"
 import type { DeclinedBotDecision, Fact, FactName, Facts, Reason, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from "../../core/merge-readiness.ts"
 import { payloadOf, recipientOf, senderOf, threadOf } from "../../core/message-fields.ts"
@@ -774,7 +774,7 @@ const READERS: { [K in FactName]: (c: ReadContext) => Fact<Facts[K]> | Promise<F
     const problem = fetchPrRefs(c)
     if (problem) return fail(`독립 검증 확인에 필요한 base 나 HEAD 를 받지 못했다: ${problem}`)
     const { repo, head, base } = c.target
-    return judgeVerifiedCommit({ repo, head, base, verified }, (sha) => void git(c, "fetch", "-q", "origin", sha))
+    return judgeVerifiedCommit({ repo, head, base, verified, carry: c.policy.carryOver }, (sha) => void git(c, "fetch", "-q", "origin", sha))
   },
   // 다른 저장소에서 온 PR 의 브랜치 이름은 이 저장소의 워크트리와 우연히 같을 수 있어 보지 않는다
   localWork(c) {
@@ -808,6 +808,7 @@ export function readinessPolicy(repo: string, read: ReadOptions): ReadinessPolic
     privateWords: readPrivateWords().length > 0,
     blockSkippedRequired: blockSkippedRequiredOf(config),
     requiredRules: requiredRulesOf(config),
+    carryOver: verificationCarryOverOf(config),
     publicKnowledge: publicKnowledgeRepo(repo, config),
   }
 }

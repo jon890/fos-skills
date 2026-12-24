@@ -16,16 +16,21 @@
 import { randomUUID } from "node:crypto"
 import { parseArgs } from "node:util"
 import type { ParseArgsOptionsConfig } from "node:util"
+import { carriedCommit, carriedNote } from "../core/merge-readiness.ts"
+import { allowNoChecksOf, verificationCarryOverOf } from "../core/queue-settings.ts"
 import { isCommit, refuseCancel, refuseRequest, refuseResult, callerRole, requestEvents, VERIFICATION_COMMANDS, verificationNext, verificationState, lastPull } from "../core/verification.ts"
 import type { Assignee, Refusal, VerificationActor, VerificationCaller, VerificationEvent, VerificationState } from "../core/verification.ts"
 import { expandArgs } from "../lib/args.ts"
+import { loadConfig } from "../lib/config.ts"
 import { git, mainCheckout, repoArgProblem } from "../lib/git.ts"
+import { requiredNames } from "../lib/github/gh.ts"
 import { github } from "../lib/github/port.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
 import type { HelpDoc } from "../lib/help/format.ts"
 import { withNext } from "../lib/help/next.ts"
 import { VERIFICATION_HELP } from "../lib/help/verification.ts"
 import { oneLine } from "../lib/output.ts"
+import { checkReadiness } from "../lib/pr/merge-readiness.ts"
 import { shQuote } from "../lib/py.ts"
 import { readAssignee, readCaller } from "../lib/verification/caller.ts"
 import { oldQueueWarnings } from "../lib/verification/old-queue.ts"
@@ -209,6 +214,7 @@ function eventLine(event: VerificationEvent): string | null {
   if (event.type === "assign") return `담당${by}: ${who(event.assignee)}`
   if (event.type === "result") return `결과${by}: ${event.verdict}, 필수 조건 ${event.required}, 막는 지적 ${event.blocking}, 커밋 ${event.commit}, 근거 ${event.evidence}`
   if (event.type === "stopped") return `중단: ${who(event.assignee)}, ${event.reason}`
+  if (event.type === "merge" && event.carried) return `머지 ${event.step}: 앞 통과를 이어 씀, HEAD ${event.head}, ${event.carried}`
   if (event.type === "cancel") return `취소 (코디네이터 ${event.run}): ${event.cause}, ${event.reason}`
   return null
 }
@@ -217,7 +223,30 @@ type Shown = { branch: string; pr: number | null; events: VerificationEvent[] }
 
 const pullEvents = (branch: string, events: readonly VerificationEvent[], pr: number | null): Shown => ({ branch, pr, events: events.filter((event) => event.pr === pr && eventLine(event) !== null) })
 
-function status(repo: string, target: Target | null, json: boolean): number {
+// 통과한 PR 이 지금 HEAD 와 기준 브랜치에서도 유효한지. 앞 통과를 이어 쓰는 설정(queue.verification_carry_over)을 켠 저장소에서만 GitHub 와 git 을 읽는다.
+// 머지 큐와 같은 조건 표로 묻는다. 읽지 못해도 기록은 보여 준다
+async function currentLine(repo: string, pr: number): Promise<{ text: string; next: string | null } | null> {
+  const config = loadConfig(repo)
+  if (verificationCarryOverOf(config) === null) return null
+  const got = github().pulls.viewJson(pr, "state,headRefOid,headRefName,baseRefName,isDraft,isCrossRepository,url", { cwd: repo, cache: false })
+  const seen = (got.ok ? got.value : {}) as Record<string, unknown>
+  const [, host = "", slug = ""] = /^https?:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\//.exec(String(seen.url ?? "")) ?? []
+  const [head, branch, base] = [seen.headRefOid, seen.headRefName, seen.baseRefName].map((value) => (typeof value === "string" ? value : ""))
+  if (!got.ok || !(host && head && branch && base)) throw new Error("PR 을 읽지 못했다")
+  if (seen.state !== "OPEN") return null
+  const target = { repo, number: pr, head, base, branch, host, slug, draft: seen.isDraft === true, cross: seen.isCrossRepository === true }
+  const required = requiredNames(repo, host, slug, base, config)
+  if (!required.ok) throw new Error("필수 체크 규칙을 읽지 못했다")
+  // 이어 쓰는 통과는 합친 커밋의 CI 가 통과해야 한다. ci 조건도 함께 물어 CI 가 끝나지 않은 PR 을 이어 쓴다고 답하지 않는다
+  const { reasons, notes, snapshot } = await checkReadiness(target, { scope: "full", only: ["ci", "verification"] }, { required: required.names, allowNoChecks: allowNoChecksOf(config) })
+  const reason = reasons.find((one) => one.kind === "verification")
+  if (reason) return { text: reason.text, next: reason.next ?? null }
+  const [ci] = reasons
+  if (ci && carriedCommit(snapshot.facts)) return { text: `아직 이어 쓰지 않는다. 이 HEAD 의 CI 가 통과하면 앞 독립 검증을 이어 쓴다. ${ci.text}`, next: null }
+  return { text: notes.find((note) => carriedNote(note) !== null) ?? "앞 통과가 지금 HEAD 와 기준 브랜치에서도 유효하다", next: null }
+}
+
+async function status(repo: string, target: Target | null, json: boolean): Promise<number> {
   let shown: Shown[]
   let errors: string[] = []
   if (target) {
@@ -239,6 +268,9 @@ function status(repo: string, target: Target | null, json: boolean): number {
       const next = state.status === "passed" ? `코드나 기준 브랜치가 바뀌어 다시 막히면 \`${VERIFICATION_COMMANDS.request(arg)}\`` : verificationNext(state, arg)
       say(`${pr === null ? "PR 없음" : `PR ${pr}`} ${branch} ${describe(state)}`, next)
       for (const event of events) console.log(`  ${event.at} ${oneLine(eventLine(event)!)}`)
+      const unread = (error: unknown) => ({ text: `앞 통과가 지금도 유효한지 확인하지 못했다: ${(error as Error).message}`, next: null })
+      const now = target && pr !== null && state.status === "passed" ? await currentLine(repo, pr).catch(unread) : null
+      if (now) console.log(withNext(`  지금 판정: ${oneLine(now.text)}`, now.next))
     }
   }
   for (const error of errors) console.error(`VERIFICATION-FAILED ${error}`)
@@ -306,7 +338,7 @@ export async function main(argv: string[]): Promise<number> {
     if (problem) throw new Usage(problem)
     const repo = mainCheckout(where)
     const pr = positionals.length === 1 ? Number(positionals[0]) : null
-    if (verb === "status") return status(repo, pr === null && !branch ? null : recordTarget(repo, pr, branch), values.json === true)
+    if (verb === "status") return await status(repo, pr === null && !branch ? null : recordTarget(repo, pr, branch), values.json === true)
     call = { repo, target: { branch, pr, arg: pr === null ? branchTarget(branch).arg : String(pr) }, values, again: ["orch", "verification", ...argv].map(shQuote).join(" ") }
     call.target = verb === "request" ? requestTarget(repo, pr, branch) : recordTarget(repo, pr, branch)
     return await { request, result, cancel }[verb](call)
