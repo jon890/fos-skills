@@ -19,3 +19,14 @@ test("따옴표 안에 공백이 있는 비밀값은 끝까지 가린다", () =>
 test("비밀값이 아닌 글은 그대로 둔다", () => {
   for (const text of ['{"max_tokens": 5}', '"token" 을 쓴다', "password 를 바꾼다"]) assert.equal(redact(text), text)
 })
+
+test("이스케이프된 따옴표와 작은따옴표로 감싼 값도 닫는 따옴표까지 가린다", () => {
+  assert.equal(redact(JSON.stringify({ command: 'PASSWORD="my pass phrase" run' })), '{"command":"[가림] run"}')
+  assert.equal(redact(JSON.stringify({ command: "PASSWORD='my pass phrase' run" })), '{"command":"[가림] run"}')
+  assert.equal(redact(JSON.stringify({ body: JSON.stringify({ secret: "a b c", note: "ok" }) })), '{"body":"{\\"[가림]')
+  assert.equal(redact(String.raw`password="my \"pass\" phrase" next`), "[가림] next")
+})
+
+test("발췌를 자르면서 닫는 따옴표가 없어진 값은 줄 끝까지 가린다", () => {
+  assert.equal(redact('{"command": "PASSWORD=\\"my pass phr\n다음 줄'), '{"command": "[가림]\n다음 줄')
+})
