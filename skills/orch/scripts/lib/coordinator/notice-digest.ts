@@ -17,6 +17,7 @@
 //   같은 WATCH-ERROR 가 연속 세 번째 틱에(streaks) 그 틱에 바로 한 번 보낸다.
 // 파일의 형식은 notice-digest.schema.ts 와 network-outages.schema.ts 가 정한다.
 import { existsSync, readFileSync } from "node:fs"
+import { LockTimeout } from "../../../../../modules/file-lock.ts"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { stateFile } from "../state-layout.ts"
 import { saveText, textOf, withStateLock } from "../fs.ts"
@@ -106,41 +107,64 @@ function load(repo: string, run: string): NoticeDigest | null {
   }
 }
 
-function save(repo: string, run: string, data: NoticeDigest): void {
-  saveText(fileOf(repo, run), JSON.stringify(data))
+// 다른 틱의 프로세스가 같은 파일을 쓴다. 잠금 안에서 읽고 바꿔 서로의 알림을 덮지 않는다. edit 가 false 를 내면 쓰지 않는다
+function change(repo: string, run: string, edit: (data: NoticeDigest | null) => NoticeDigest | false): void {
+  const file = fileOf(repo, run)
+  withStateLock(file, () => {
+    const data = edit(load(repo, run))
+    if (data) saveText(file, JSON.stringify(data))
+  })
+}
+
+// change 와 같지만 남은 잠금 때문에 쓰지 못하면 던지지 않고 false 를 낸다. 루프를 끝내거나 이미 보낸 알림을 실패로 알리지 않으려는 자리에 쓴다
+function tryChange(repo: string, run: string, edit: Parameters<typeof change>[2]): boolean {
+  try {
+    change(repo, run, edit)
+    return true
+  } catch (error) {
+    if (!(error instanceof LockTimeout)) throw error
+    console.error(`orch-loop: 알림 기록을 쓰지 못했다: ${error.message}`)
+    return false
+  }
 }
 
 // 모아 보낼 kind 의 알림을 쌓는다
 export function queueDigest(repo: string, run: string, kind: string, text: string, now = Date.now()): void {
-  const data = load(repo, run) ?? { sent_at: new Date(now).toISOString(), items: [], streaks: {} }
-  if (!data.sent_at) data.sent_at = new Date(now).toISOString()
-  data.items.push({ kind, text: text.replace(/\s+/g, " ").trim(), at: new Date(now).toISOString() })
-  save(repo, run, data)
+  change(repo, run, (saved) => {
+    const data = saved ?? { sent_at: new Date(now).toISOString(), items: [], streaks: {} }
+    if (!data.sent_at) data.sent_at = new Date(now).toISOString()
+    data.items.push({ kind, text: text.replace(/\s+/g, " ").trim(), at: new Date(now).toISOString() })
+    return data
+  })
 }
 
 // 오류가 이어진 틱 수를 센다. 연속 세 번째 틱에 true 를 낸다(markStreakSent 로 보낸 것을 확정하면 오류가 풀릴 때까지 다시 내지 않는다). reason 이 null 이면 풀린 것이다
 export function watchStreak(repo: string, key: string, reason: string | null): boolean {
-  const data = load(repo, "__streaks__") ?? { sent_at: "", items: [], streaks: {} }
-  const current = data.streaks[key]
-  if (reason === null) {
-    if (!current) return false
-    delete data.streaks[key]
-    save(repo, "__streaks__", data)
-    return false
-  }
-  const next: ErrorStreak = current && current.reason === reason ? { ...current, count: current.count + 1 } : { reason, count: 1, sent: false }
-  data.streaks[key] = next
-  save(repo, "__streaks__", data)
-  // 보낸 것으로 확정하는 것은 markStreakSent 다. 전송이 실패하면 다음 틱도 true 를 낸다
-  return next.count >= STREAK_LIMIT && !next.sent
+  if (reason === null && !load(repo, "__streaks__")?.streaks[key]) return false
+  let due = false
+  tryChange(repo, "__streaks__", (saved) => {
+    const data = saved ?? { sent_at: "", items: [], streaks: {} }
+    const current = data.streaks[key]
+    if (reason === null) {
+      delete data.streaks[key]
+      return data
+    }
+    const next: ErrorStreak = current && current.reason === reason ? { ...current, count: current.count + 1 } : { reason, count: 1, sent: false }
+    data.streaks[key] = next
+    // 보낸 것으로 확정하는 것은 markStreakSent 다. 전송이 실패하면 다음 틱도 true 를 낸다
+    due = next.count >= STREAK_LIMIT && !next.sent
+    return data
+  })
+  return due
 }
 
 // 연속 오류의 바로 보내기가 성공한 뒤 불러 같은 오류가 풀릴 때까지 다시 보내지 않게 한다
 export function markStreakSent(repo: string, key: string): void {
-  const data = load(repo, "__streaks__")
-  if (!data?.streaks[key]) return
-  data.streaks[key].sent = true
-  save(repo, "__streaks__", data)
+  tryChange(repo, "__streaks__", (data) => {
+    if (!data?.streaks[key]) return false
+    data.streaks[key].sent = true
+    return data
+  })
 }
 
 // 쌓인 것이 모두 LOOP-UPDATED 인가. 그러면 DIGEST 로 보내지 않고 들고 있는다
@@ -184,11 +208,12 @@ export function heldLoopUpdates(repo: string, run: string): { line: string; coun
 
 // 다른 알림에 붙여 보인 LOOP-UPDATED 를 앞에서부터 count 건 지운다. 그 사이 쌓인 것은 남긴다
 export function dropLoopUpdates(repo: string, run: string, count: number): void {
-  const data = load(repo, run)
-  if (!data) return
-  let left = count
-  data.items = data.items.filter((item) => !(item.kind === "LOOP-UPDATED" && left-- > 0))
-  save(repo, run, data)
+  tryChange(repo, run, (data) => {
+    if (!data) return false
+    let left = count
+    data.items = data.items.filter((item) => !(item.kind === "LOOP-UPDATED" && left-- > 0))
+    return data
+  })
 }
 
 // 주기가 지났고 쌓인 것이 있으면 DIGEST 하나로 보낸다. LOOP-UPDATED 만 쌓였으면 보내지 않고 들고 있는다.
@@ -197,13 +222,22 @@ export function flushDigest(repo: string, run: string, intervalSec: number, now 
   const data = load(repo, run)
   if (!data || data.items.length === 0 || onlyLoopUpdates(data.items)) return false
   if (now - Date.parse(data.sent_at) < intervalSec * 1000) return false
+  // 보낸 뒤 기록을 못 지우면 다음 틱이 또 보낸다. 잠금을 잡을 수 있을 때만 보낸다
+  if (!tryChange(repo, run, () => false)) return false
   const sent = notifyRun(run, "DIGEST", digestBody(data.items), null, { body: digestBody(data.items, true) })
   if (!sent.ok) {
     console.log(`NOTICE-FAIL DIGEST ${sent.error}`)
     return false
   }
-  data.items = []
-  data.sent_at = new Date(now).toISOString()
-  save(repo, run, data)
+  // 보내는 동안 다른 틱이 쌓은 것은 남긴다. 보낸 것만 뺀다
+  const gone = data.items.map((item) => JSON.stringify(item))
+  tryChange(repo, run, (saved) => {
+    const items = (saved?.items ?? []).filter((item) => {
+      const at = gone.indexOf(JSON.stringify(item))
+      if (at >= 0) gone.splice(at, 1)
+      return at < 0
+    })
+    return { ...(saved ?? data), items, sent_at: new Date(now).toISOString() }
+  })
   return true
 }
