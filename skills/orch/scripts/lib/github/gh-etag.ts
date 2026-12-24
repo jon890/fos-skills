@@ -1,0 +1,93 @@
+// 되풀이해 묻는 단일 쪽 REST 조회를 조건부 요청으로 보낸다. 앞 응답의 ETag 를 If-None-Match 로 주면 바뀌지 않았을 때 GitHub 가 304 를 답하고,
+// 304 는 기본 한도를 쓰지 않는다. 매번 GitHub 에 물으므로 cache: false 인 조회에도 쓴다. TTL 캐시(gh-budget.ts)는 묻지 않고 답하는 것이라 이 기록을 보지 않는다.
+//
+// `gh api` 는 304 를 종료 코드 1, 빈 stdout, stderr `gh: HTTP 304` 로 낸다(gh 2.89.0 에서 확인). -i 를 주면 stdout 에 상태 줄과 머리말이 온다.
+//
+// 기록은 저장소 gh 캐시 폴더의 etag-<키>.json 이고 형식은 gh-cache.schema.ts 의 Entry 다. 키는 인증 주체, 호스트, 전체 경로와 질의의 해시다.
+// 응답 머리말은 ETag 만 적는다. 범위를 모르는 쓰기가 캐시 폴더를 비우면 함께 지워진다. 범위를 아는 쓰기에는 남겨도 된다. 바뀐 응답은 GitHub 가 새로 준다.
+import { createHash } from "node:crypto"
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { join } from "node:path"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import type { RunResult } from "../proc.ts"
+import { type Entry, parseEntry } from "./gh-cache.schema.ts"
+
+// 기록 하나의 크기, 개수, 보관 기간의 상한. 넘는 응답은 적지 않고, 개수를 넘으면 오래전에 받은 것부터 지운다
+export const ETAG_MAX_BYTES = 512 * 1024
+export const ETAG_MAX_ENTRIES = 200
+export const ETAG_KEEP_MS = 24 * 3600_000
+
+const PREFIX = "etag-"
+// PR 하나와 목록, 바뀐 파일, 커밋 목록, 커밋의 체크 실행과 상태, Actions 실행 목록과 실행 하나
+const REPEATED = /^repos\/[^/]+\/[^/]+\/(?:pulls(?:\/\d+(?:\/(?:files|commits))?)?|commits\/[^/]+\/(?:check-runs|status)|actions\/runs(?:\/\d+)?)(?:\?.*)?$/
+
+// 조건부로 물을 수 있는 조회의 경로. `gh api [--hostname <호스트>] <경로>` 꼴만 받는다. 이어 읽기, --jq, 쓰기는 null 이다
+export function conditionalPath(args: readonly string[]): string | null {
+  const rest = args[1] === "--hostname" ? args.slice(3) : args.slice(1)
+  return args[0] === "api" && rest.length === 1 && REPEATED.test(rest[0]) ? rest[0] : null
+}
+
+export const etagKey = (account: string, host: string, path: string): string =>
+  createHash("sha256")
+    .update(JSON.stringify([account, host.toLowerCase(), path]))
+    .digest("hex")
+
+export type EtagRecord = { etag: string; body: string }
+// 기록을 읽고 쓰는 자리. 폴더를 쓸 수 없으면 null 을 돌려주고 쓰기는 아무 일도 하지 않는다
+export type EtagStore = { read(key: string): EtagRecord | null; write(key: string, record: EtagRecord): void }
+
+const fileOf = (root: string, key: string) => join(root, "cache", `${PREFIX}${key}.json`)
+
+export function readEtag(root: string, key: string, now = Date.now()): EtagRecord | null {
+  try {
+    const entry = parseEntry(JSON.parse(readFileSync(fileOf(root, key), "utf8")))
+    const usable = typeof entry.etag === "string" && /^(?:W\/)?"[^"\r\n]*"$/.test(entry.etag) && Number(entry.expires) > now && entry.result?.code === 0 && typeof entry.result.stdout === "string"
+    return usable ? { etag: entry.etag!, body: entry.result!.stdout } : null
+  } catch {
+    return null
+  }
+}
+
+export function writeEtag(root: string, key: string, { etag, body }: EtagRecord, now = Date.now()): void {
+  if (Buffer.byteLength(body) > ETAG_MAX_BYTES) return
+  try {
+    const entry: Entry = { expires: now + ETAG_KEEP_MS, fetched: now, generation: "", scopes: {}, etag, result: { code: 0, stdout: body, stderr: "", timedOut: false } }
+    mkdirSync(join(root, "cache"), { recursive: true, mode: 0o700 })
+    writeFileAtomic(fileOf(root, key), JSON.stringify(entry), { mode: 0o600 })
+    prune(join(root, "cache"), now)
+  } catch {
+    /* 기록을 못 적으면 다음에 조건 없이 묻는다. */
+  }
+}
+
+function prune(dir: string, now: number): void {
+  const files = readdirSync(dir)
+    .filter((name) => name.startsWith(PREFIX) && name.endsWith(".json"))
+    .map((name) => ({ path: join(dir, name), at: statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
+    .toSorted((a, b) => b.at - a.at)
+  for (const [i, file] of files.entries()) if (i >= ETAG_MAX_ENTRIES || file.at <= now - ETAG_KEEP_MS) rmSync(file.path, { force: true })
+}
+
+// `gh api -i` 출력을 머리말과 본문으로 나눈다. 상태 줄이 없으면 머리말 없이 본문만 온 것이다
+export function splitHeaders(stdout: string): { head: string; body: string } {
+  const end = /^HTTP\/[\d.]+ \d{3}/.test(stdout) ? /\r?\n\r?\n/.exec(stdout) : null
+  return end ? { head: stdout.slice(0, end.index), body: stdout.slice(end.index + end[0].length) } : { head: "", body: stdout }
+}
+
+const notModified = (result: RunResult): boolean => result.code !== 0 && (/^HTTP\/[\d.]+ 304\b/.test(result.stdout) || /^gh: HTTP 304\b/m.test(result.stderr))
+
+export type ConditionalResult = RunResult & { notModified?: true }
+
+// 조건부로 한 번 묻는다. 304 면 기록해 둔 본문을 성공으로 돌려준다. 보낸 기록이 없는데 304 가 오면 조건 없이 한 번 다시 묻는다.
+// 실패한 응답은 머리말을 붙인 채 돌려준다. 한도 초과의 초기화 시각이 거기 있다. 부르는 쪽이 읽은 뒤 splitHeaders 로 뗀다
+export function conditionalRun(args: readonly string[], key: string, store: EtagStore, run: (args: string[]) => RunResult): ConditionalResult {
+  const known = store.read(key)
+  const first = run([...args, "-i", ...(known ? ["-H", `If-None-Match: ${known.etag}`] : [])])
+  if (known && notModified(first)) return { code: 0, stdout: known.body, stderr: "", timedOut: false, notModified: true }
+  const result = notModified(first) ? run([...args, "-i"]) : first
+  if (result.code !== 0) return result
+  const { head, body } = splitHeaders(result.stdout)
+  const etag = /^etag: *((?:W\/)?"[^"\r\n]*")\s*$/im.exec(head)?.[1]
+  if (etag) store.write(key, { etag, body })
+  return { ...result, stdout: body }
+}

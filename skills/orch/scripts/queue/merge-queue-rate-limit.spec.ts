@@ -297,6 +297,17 @@ describe("대기 하나", () => {
     })
   })
 
+  test("한도 조회가 많이 남았다고 답해도 거절한 구간의 초기화 시각까지 한 번에 기다려 대기 횟수를 다 쓰지 않는다", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-23T00:00:00Z") })
+    const w = world(t)
+    const github = new MemoryGitHub()
+    const reset = Date.now() / 1000 + 1200
+    github.state.rateLimits = { graphql: { remaining: 4657, limit: 5000, reset: reset + 2400 } }
+    github.state.rateLimitHeaders = { graphql: { remaining: 0, limit: 5000, reset } }
+    await quiet(t, () => withGitHub(github, () => new LimitWaits(w.stepContext, w.state, "1").wait(new GhRateLimit("github.com", "graphql", undefined, false), "조회")))
+    assert.equal(w.total(), 1201)
+  })
+
   test("머지를 요청한 뒤 기다리다 끝나면 그 PR 만 상태를 먼저 확인하라고 알리고, 뒤 PR 은 다시 걸라고 알린다", async (t) => {
     const w = world(t)
     let reasons: string[] = []

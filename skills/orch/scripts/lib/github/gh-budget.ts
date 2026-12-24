@@ -12,6 +12,7 @@ import { runDeadlineLeft } from "../proc.ts"
 import { isObject } from "../../core/json.ts"
 import { type Entry, parseEntry, type Scopes } from "./gh-cache.schema.ts"
 import { ghCaller } from "./gh-caller.ts"
+import { type EtagStore, readEtag, writeEtag } from "./gh-etag.ts"
 import type { GhCall, GhLookup } from "./gh-log.schema.ts"
 import { activeMark, exemptFromMark, headerResetAt, headerResource, machineGhDir, markUntil, rateLimitedLine, rateLimitedResult, rateLimitOutput, readMarks, recordMark } from "./gh-rate-limit.ts"
 import type { RateLimitedResult } from "./gh-rate-limit.ts"
@@ -141,6 +142,12 @@ function ghState(repo: string): GhState {
     }
   }
   return state
+}
+
+// 조건부 요청의 기록(gh-etag.ts)을 저장소 gh 캐시 폴더에서 읽고 쓴다
+export function etagStore(repo: string): EtagStore {
+  const state = ghState(repo)
+  return { read: (key) => state((root) => readEtag(root, key), null), write: (key, record) => state((root) => writeEtag(root, key, record), undefined) }
 }
 
 function generation(root: string): string {
@@ -282,11 +289,12 @@ export function apiEndpoint(args: string[]): string | null {
     .join("/")
 }
 
-export function budgetGh(args: string[], repo: string, identity: unknown, execute: () => RunResult, options: BudgetOptions = {}): RateLimitedResult {
+export function budgetGh(args: string[], repo: string, identity: unknown, execute: () => RunResult & { notModified?: true }, options: BudgetOptions = {}): RateLimitedResult {
   const start = Date.now()
   const state = ghState(repo)
   const limit = options.limit && process.env.ORCH_GH_CACHE !== "0" && !exemptFromMark(args) ? options.limit : undefined
   let limited = false
+  let notModified: true | undefined
   const writable = !readOnly(args)
   // 쓰기가 바꾸는 범위. null 이면 저장소 캐시를 모두 비운다
   const touched = writable ? writeScopes(args) : null
@@ -353,7 +361,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
         }
       }, undefined)
     const fetched = Date.now()
-    result = execute()
+    ;({ notModified, ...result } = execute())
     if (limit && result.code !== 0) result = markRateLimit(state, limit, result)
     if (locked && ttl > 0 && (result.code === 0 || (args[0] === "pr" && args[1] === "checks" && result.code === 8))) {
       try {
@@ -392,6 +400,7 @@ export function budgetGh(args: string[], repo: string, identity: unknown, execut
         durationMs: Date.now() - start,
         cacheHit: hit,
         caller: ghCaller(),
+        ...(notModified ? { notModified } : {}),
         ...(limited ? { rateLimited: true } : {}),
       }
       const line = JSON.stringify(call)
@@ -418,7 +427,8 @@ function markRateLimit(state: GhState, limit: NonNullable<BudgetOptions["limit"]
   if (!rateLimitOutput(text)) return result
   const now = Date.now()
   const resource = headerResource(text) ?? limit.resource
-  const until = markUntil(headerResetAt(text, now) ?? limit.resetLookup?.(resource), now)
+  // 부르는 사이 다른 프로세스가 더 늦은 시각을 적었으면 그 시각을 지킨다
+  const until = Math.max(markUntil(headerResetAt(text, now) ?? limit.resetLookup?.(resource), now), sharedMark(state, { ...limit, resource })?.until ?? 0)
   const mark = { account: limit.account, host: limit.host, resource, until, at: now }
   recordMark(machineGhDir(), { ...mark, account: limit.machineAccount }, now)
   // 저장소 파일만 읽는 옛 버전의 프로세스도 같은 시각까지 쉬게 한다

@@ -1,23 +1,25 @@
 // gh 호출 한 벌의 몸통이다. 실행 파일은 GH 환경 변수, 없으면 gh 다.
-// 응답 캐시와 호출 기록(budgetGh), 한도 초과 공유 표시(gh-rate-limit.ts), 열린 PR 목록 묶기(캐시를 끈 조회는 틱 안에서만, gh-open-prs.ts), 틱 건너뛰기, 머지 전 검사의 연결 실패와 한도 예외, 호스트 고르기가 모두 gh() 아래에 있다.
+// 응답 캐시와 호출 기록(budgetGh), 한도 초과 공유 표시(gh-rate-limit.ts), 열린 PR 목록 묶기(캐시를 끈 조회는 틱 안에서만, gh-open-prs.ts), REST 한 번으로 답할 수 있는 PR 조회를 REST 로 먼저 읽기(gh-rest.ts), 틱 건너뛰기, 머지 전 검사의 연결 실패와 한도 예외, 호스트 고르기가 모두 gh() 아래에 있다.
 // lib/github/gh.ts 가 이 파일의 이름을 그대로 다시 내보낸다. GitHub 포트의 gh 구현(gh-port.ts)은 lib/github/gh.ts 대신 이 파일을 import 해
 // lib/github/gh.ts -> port.ts -> gh-port.ts -> gh-call.ts 한 방향으로 의존한다(lib/github/gh.ts 를 import 하면 순환이 된다).
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { run } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
-import { budgetGh, readTtl, repoUrlOnly } from "./gh-budget.ts"
-import type { BudgetOptions } from "./gh-budget.ts"
+import { budgetGh, etagStore, readTtl, repoUrlOnly } from "./gh-budget.ts"
+import { conditionalPath, conditionalRun, etagKey, splitHeaders } from "./gh-etag.ts"
 import { openPrSelection, openPrSnapshotArgs, openPrSnapshotUse, selectOpenPrs, validOpenPrSnapshot } from "./gh-open-prs.ts"
 import { ghTickOffline, ghTickStart, ghTransportFailed, recordGhNetworkResult } from "./gh-tick.ts"
+import { apiHostname, remoteHost } from "./gh-host.ts"
+import type { GhOptions, GhResult } from "./gh-options.ts"
+import { restRead } from "./gh-rest.ts"
 import { git, mainCheckout } from "../git.ts"
-import { accountKey, headerResetAt, headerResource, machineAccountKey, rateLimitApiReset, rateLimitOutput } from "./gh-rate-limit.ts"
-import type { RateLimitedResult } from "./gh-rate-limit.ts"
+import { accountKey, headerResetAt, headerResource, machineAccountKey, probedReset, rateLimitApiReset, rateLimitedLine, rateLimitOutput } from "./gh-rate-limit.ts"
 
-export type GhOptions = { host?: string; cwd?: string; timeoutMs?: number; killSignal?: NodeJS.Signals; cache?: boolean; repoFromCwd?: boolean } & Pick<
-  BudgetOptions,
-  "cacheKey" | "ttlSeconds" | "refresh" | "prHistory" | "freshSince" | "lookup"
->
+export { apiHostname, remoteHost } from "./gh-host.ts"
+
+export type { GhOptions, GhResult } from "./gh-options.ts"
+
 const contexts = new Map<string, { root: string; origin: string; expires: number }>()
 // all 은 연결 실패와 한도를, rate-limit 은 한도만 예외로 던진다
 const retryableErrors = new AsyncLocalStorage<"all" | "rate-limit">()
@@ -71,8 +73,6 @@ export function ghResource(args: readonly string[]): string {
   return rest ? (args.some((arg) => arg.startsWith("search/")) ? "search" : "core") : "graphql"
 }
 
-// 이번 틱에 연결 실패가 있어 실행 없이 끝낸 결과다. lib/github/gh-port.ts 가 실패 종류(skipped)로 읽는다
-export type GhResult = RateLimitedResult & { skipped?: true }
 export const GH_TICK_SKIPPED = "이번 틱에 GitHub 에 연결하지 못해 gh 호출을 건너뛰었다"
 
 export function throwOnGhRateLimit(result: RunResult, host: string, resource: string, now = Date.now()): void {
@@ -81,19 +81,6 @@ export function throwOnGhRateLimit(result: RunResult, host: string, resource: st
   const found = rateLimitOutput(output)
   if (!found) return
   throw new GhRateLimit(host, headerResource(output) ?? resource, headerResetAt(output, now), found.secondary)
-}
-
-// `gh api --hostname` 에 줄 실제 호스트. pr view 는 origin 의 SSH 별칭(github-personal 같은 점 없는 이름)을 해석하지만 api --hostname 은 실제 호스트를 받는다.
-// 별칭은 `ssh -G` 로 한 번 풀어 프로세스 안에 기억한다
-const hostnames = new Map<string, string>()
-export function apiHostname(host: string, cwd?: string): string {
-  if (host.includes(".") || !/^[a-z\d][a-z\d-]*$/i.test(host)) return host
-  let name = hostnames.get(host)
-  if (name === undefined) {
-    name = run(["ssh", "-G", host], { cwd }).stdout.match(/^hostname (\S+)$/m)?.[1] ?? host
-    hostnames.set(host, name)
-  }
-  return name
 }
 
 export function ghBin(): string {
@@ -107,28 +94,57 @@ function networkHost(args: string[], opts: GhOptions, origin: string): string {
   return selectedRepo?.match(/^([^/]+)\/[^/]+\/[^/]+$/)?.[1] || opts.host || process.env.GH_HOST || remoteHost(origin) || "github.com"
 }
 
-// 원격 URL(https://<호스트>/... 또는 git@<호스트>:...)의 호스트. 읽지 못하면 undefined 다.
-export function remoteHost(origin: string): string | undefined {
-  return origin.match(/^\w+:\/\/(?:[^@/]+@)?([^/:]+)/)?.[1] ?? origin.match(/^(?:[^@/:]+@)?([^/:]+):[^/]/)?.[1]
-}
-
 export function gh(args: string[], opts: GhOptions = {}): GhResult {
   traces.getStore()?.({ args: [...args], opts: { ...opts } })
   const selection = openPrSelection(args)
   const use = selection ? openPrSnapshotUse(args, opts, readTtl(args), opts.cache === false ? ghTickStart() : undefined) : null
-  if (selection && use) {
-    const snapshot = ghDirect(openPrSnapshotArgs, {
-      ...opts,
-      cache: true,
-      cacheKey: "open-pr-snapshot",
-      ttlSeconds: (result) => (validOpenPrSnapshot(result) ? readTtl(openPrSnapshotArgs) : 0),
-      ...(use.kind === "tick" ? { freshSince: use.freshSince } : {}),
-    })
-    if (snapshot.code !== 0) return snapshot
-    const selected = selectOpenPrs(snapshot, selection)
-    if (selected) return selected
+  const graphql = (): GhResult => {
+    if (selection && use) {
+      const snapshot = ghDirect(openPrSnapshotArgs, {
+        ...opts,
+        cache: true,
+        cacheKey: "open-pr-snapshot",
+        ttlSeconds: (result) => (validOpenPrSnapshot(result) ? readTtl(openPrSnapshotArgs) : 0),
+        ...(use.kind === "tick" ? { freshSince: use.freshSince } : {}),
+      })
+      if (snapshot.code !== 0) return snapshot
+      const selected = selectOpenPrs(snapshot, selection)
+      if (selected) return selected
+    }
+    return ghDirect(args, opts)
   }
-  return ghDirect(args, opts)
+  if (ghTickOffline()) return graphql()
+  // REST 가 한도로 막혔으면 그 한도가 풀리는 시각
+  let limit: { until: number; resource: string } | undefined
+  const rest = restRead(args, opts, use, (restArgs, restOpts) => {
+    try {
+      const done = ghDirect(restArgs, restOpts)
+      if (done.rateLimitedUntil !== undefined) limit = { until: done.rateLimitedUntil, resource: ghResource(restArgs) }
+      return done
+    } catch (error) {
+      if (error instanceof GhRateLimit) {
+        if (error.resetAt !== undefined) limit = { until: error.resetAt, resource: error.resource }
+        return null
+      }
+      if (error instanceof GhOffline && !ghTickOffline()) return null
+      throw error
+    }
+  })
+  // REST 가 연결에 실패해 이번 틱이 막혔으면 gh pr 도 건너뛴다. 건너뜀 대신 첫 실패의 이유를 돌려준다
+  if (rest && (rest.code === 0 || ghTickOffline())) return rest
+  return limit ? withEarlierReset(graphql, limit) : graphql()
+}
+
+// REST 와 GraphQL 이 모두 한도로 막혔으면 더 빨리 풀리는 쪽의 시각을 알린다. 그때 다시 물으면 풀린 쪽으로 읽는다
+function withEarlierReset(graphql: () => GhResult, rest: { until: number; resource: string }): GhResult {
+  try {
+    const result = graphql()
+    if (result.rateLimitedUntil === undefined || result.rateLimitedUntil <= rest.until) return result
+    return { ...result, rateLimitedUntil: rest.until, stderr: `${rateLimitedLine(rest.until)}\n${result.stderr}` }
+  } catch (error) {
+    if (!(error instanceof GhRateLimit) || (error.resetAt !== undefined && error.resetAt <= rest.until)) throw error
+    throw new GhRateLimit(error.host, rest.resource, rest.until, error.secondary)
+  }
 }
 
 // gh 가 기준 저장소를 고를 때 보는 원격 주소, `gh repo set-default` 의 값, 주소를 바꿔 쓰는 insteadOf 설정. upstream 을 더하거나 기준을 바꾸면 달라진다.
@@ -173,36 +189,36 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
       ? undefined
       : (() => {
           const api = apiHostname(host, opts.cwd)
-          const resetLookup = (name: string) => rateLimitApiReset(run([ghBin(), "api", "--hostname", api, "rate_limit"], { cwd: opts.cwd, env, timeoutMs: 15_000 }).stdout, name, Date.now())
+          const probe = (...rest: string[]) => run([ghBin(), "api", "--hostname", api, ...rest], { cwd: opts.cwd, env, timeoutMs: 15_000 }).stdout
+          const resetLookup = (name: string) => rateLimitApiReset(probe("rate_limit"), name, Date.now()) ?? probedReset(name, probe)
           return { account: accountKey(process.env), machineAccount: machineAccountKey(process.env), host: api, resource, resetLookup }
         })()
-  const result = budgetGh(
-    args,
-    repo,
-    identity,
-    () => {
-      const result = run([ghBin(), ...args], { cwd: opts.cwd, env, timeoutMs: opts.timeoutMs, killSignal: opts.killSignal })
-      recordGhNetworkResult(result, host)
-      return result
-    },
-    {
-      passthrough: opts.cache === false || remotes === null,
-      cacheKey: opts.cacheKey,
-      ttlSeconds: opts.ttlSeconds,
-      refresh: opts.refresh,
-      prHistory: opts.prHistory,
-      freshSince: opts.freshSince,
-      lookup: opts.lookup,
-      limit,
-    },
-  )
-  if (retryableErrors.getStore() && result.code !== 0) {
+  const execute = (all: string[]) => {
+    const result = run([ghBin(), ...all], { cwd: opts.cwd, env, timeoutMs: opts.timeoutMs, killSignal: opts.killSignal })
+    recordGhNetworkResult(result, host)
+    return result
+  }
+  // 되풀이해 묻는 REST 조회는 조건부 요청으로 보낸다. 기록은 캐시 폴더에 있어 캐시를 끈 실행에서는 쓰지 않는다
+  const path = limit ? conditionalPath(args) : null
+  const done = budgetGh(args, repo, identity, () => (limit && path ? conditionalRun(args, etagKey(limit.machineAccount, limit.host, path), etagStore(repo), execute) : execute(args)), {
+    passthrough: opts.cache === false || remotes === null,
+    cacheKey: opts.cacheKey,
+    ttlSeconds: opts.ttlSeconds,
+    refresh: opts.refresh,
+    prHistory: opts.prHistory,
+    freshSince: opts.freshSince,
+    lookup: opts.lookup,
+    limit,
+  })
+  // 실패한 조건부 요청은 한도의 초기화 시각을 읽으려고 머리말을 붙여 온다. 돌려줄 때는 원래처럼 본문만 남긴다
+  const result = path && done.code !== 0 ? { ...done, stdout: splitHeaders(done.stdout).body } : done
+  if (retryableErrors.getStore() && done.code !== 0) {
     if (ghRetryable() && ghTransportFailed(result)) throw new GhOffline()
     if (result.rateLimitedUntil !== undefined) {
-      const output = `${result.stderr}\n${result.stdout}`
+      const output = `${done.stderr}\n${done.stdout}`
       throw new GhRateLimit(host, headerResource(output) ?? resource, result.rateLimitedUntil, rateLimitOutput(output)?.secondary ?? false)
     }
-    throwOnGhRateLimit(result, host, resource)
+    throwOnGhRateLimit(done, host, resource)
   }
   return result
 }
