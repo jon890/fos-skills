@@ -24,9 +24,11 @@ import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { checkCommand, checkDefProblem, checkPassed, checkWindow, stepBody, stepChecksOf, STEP_CHECK_TIMEOUT_MS } from "../../core/step-check.ts"
 import type { StepCheckDef } from "../../core/step-check.ts"
 import { followupStepPr } from "../../core/followups.ts"
+import type { BoardItem } from "../../core/board.ts"
 import type { GroupOutcome } from "../../core/wait-events.ts"
-import { boardSteps, prNumbers, readBoard } from "../board/board.ts"
+import { boardSteps, readBoard } from "../board/board.ts"
 import { peekFollowState } from "../board/board-follow-state.ts"
+import { ignoredPrs } from "../board/board-unmatched.ts"
 import { writeBoard, boardPath } from "../board/board-file.ts"
 import { find, stepsOf, type Item } from "../../../../../modules/work-board/ops.ts"
 import { readKeys } from "../../core/config-zone.ts"
@@ -89,7 +91,7 @@ function defaultMerged(repo: string): (pr: string) => MergeInfo | null {
   }
 }
 
-type Target = { id: string; undone: boolean; number: number; text: string; def: StepCheckDef; key: string; argv: string[] | null; refusal: string | null }
+type Target = { id: string; item: BoardItem; number: number; text: string; def: StepCheckDef; key: string; argv: string[] | null; refusal: string | null }
 
 // 머리 주석의 「판정 순서」
 export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promise<StepChecksResult> {
@@ -114,9 +116,11 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
   let records: Record<string, CheckRecord>
   records = withStateLock(file, () => readRecords(file), { waitMs: 15_000, staleMs: 10 * 60_000 })
   const reset = new Set<string>()
-  let links = items.length ? peekFollowState(repo).prs : {}
+  // 읽지 못하면 던진다. 제외한 PR 인지 모르는 채로 단계를 끝내지 않는다
+  const links = items.length ? peekFollowState(repo).prs : {}
   for (const item of items) {
     const id = String(item.id)
+    const ignored = ignoredPrs(repo, item, links)
     // 다른 저장소가 맡은 항목의 기록도 보드에 정의가 남은 동안은 지우지 않는다. 그 저장소의 멈춤과 알림 기록을 지키려는 것이다
     for (const def of stepChecksOf(item as Record<string, unknown>)) live.add(`${prefix}${id}#${def.attachedAt}`)
     const steps = boardSteps(id, board)
@@ -138,8 +142,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
         continue
       }
       if (item.status === "done") continue
-      const undone = prNumbers(item["auto-undone"]).has(def.pr)
-      if (links[id]?.[def.pr]?.state === "ignored" && !undone) continue
+      if (ignored.has(def.pr)) continue
       // 통과로 끝낸 단계를 사람이 다시 열었으면 처음부터 다시 센다. 그대로 두면 표시만 남고 아무도 돌리지 않는다.
       // 배포는 이미 보았으므로 30분은 다시 연 것을 본 지금부터 센다. 머지 시각부터 세면 첫 실패에 바로 멈춘다
       if (record.passed) {
@@ -155,7 +158,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
         if (verdict.ok) argv = verdict.argv
         else refusal = verdict.reason
       }
-      targets.push({ id, undone, number: def.step, text: step.text, def, key, argv, refusal })
+      targets.push({ id, item, number: def.step, text: step.text, def, key, argv, refusal })
     }
   }
 
@@ -233,9 +236,9 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
   )
 
   // 4, 5. 판정. 명령을 도는 동안 제외한 PR 의 결과는 버린다
-  if (runs.length) links = peekFollowState(repo).prs
+  const fresh = runs.length ? peekFollowState(repo).prs : {}
   for (const { target, done } of runs) {
-    if (links[target.id]?.[target.def.pr]?.state === "ignored" && !target.undone) continue
+    if (ignoredPrs(repo, target.item, fresh).has(target.def.pr)) continue
     const rec = record(target.key)
     const label = `${target.id} ${target.number} PR #${target.def.pr}`
     const code = done.outcome.kind === "exit" ? done.outcome.code : null

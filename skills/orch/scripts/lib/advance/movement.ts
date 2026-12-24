@@ -30,7 +30,7 @@
 //   - 표시를 읽은 줄은 기능을 꺼도 첫 미완료 번호 단계 글을 알린다.
 //   - [wait] 는 항상 건너뛴다. 자동 진행이 켜졌으면 [ask] 와 띄운 기록 없는 [auto] 도 건너뛴다.
 //   - 띄운 [auto] 는 doing/wait 와 빈 worktree·branch 도 본다. 그 단계의 dispatch·브랜치와 항목 필드로 worker·PR 을 찾는다.
-//     열린 PR 목록을 모르면 보류한다. 표시의 첫 미완료 단계는 board.ts steps 로 읽고, 띄운 기록은 사건 꼬리표를 뗀 글로 맞춘다.
+//     항목에서 제외한 PR(orch board ignore)은 열려 있어도 세지 않는다. 열린 PR 목록을 모르면 보류한다. 표시의 첫 미완료 단계는 board.ts steps 로 읽고, 띄운 기록은 사건 꼬리표를 뗀 글로 맞춘다.
 // worker 를 기다리는 doing 항목(IDLE-ITEM): 같은 보드 범위에서 첫 미완료 단계가 [ask] 나 [wait] 가 아니고,
 //   살아 있는 worker 와 띄우기 대기 요청이 없으면 본다.
 // 알림 기록(idleNotices, stageNotices): 같은 멈춤을 틱마다 다시 알리지 않으려는 것이다. movement.json 의 칸은 core/movement.schema.ts 가 정한다.
@@ -68,6 +68,7 @@ import { inside } from "../fs.ts"
 import { git, gitMayFind, mainCheckout } from "../git.ts"
 import { machineDir } from "../machine/machine.ts"
 import { boardPath } from "../board/board-file.ts"
+import { followLinks, ignoredPrs } from "../board/board-unmatched.ts"
 import { boardRepo } from "../coordinator/main-guard.ts"
 import { readState } from "../state-layout.ts"
 import { worktreePaths } from "../worker/workers.ts"
@@ -298,11 +299,18 @@ export function collectBoardMovement(
   }
   const autoAdvance = autoAdvanceOf(loadConfig(repo))
   const branches = context.branches ?? worktreePaths(repo)
-  const steps = new Map<string, { mark: "auto" | "ask" | "wait" | null; step: string; launches: ReturnType<typeof stepLaunches> }>()
+  const steps = new Map<string, { mark: "auto" | "ask" | "wait" | null; step: string; launches: ReturnType<typeof stepLaunches>; ignored: Set<string> }>()
+  const links = followLinks(repo)
   for (const item of items) {
     if (!["doing", "wait"].includes(String(item.status)) || !mayHaveStepMark(item)) continue
     const step = firstPendingStep(file, item)
-    if (step) steps.set(String(item.id), { mark: step.mark, step: step.key, launches: step.mark === "auto" ? stepLaunches(repo, String(item.id), step.key) : [] })
+    if (step)
+      steps.set(String(item.id), {
+        mark: step.mark,
+        step: step.key,
+        launches: step.mark === "auto" ? stepLaunches(repo, String(item.id), step.key) : [],
+        ignored: ignoredPrs(repo, { ...item, id: String(item.id) }, links),
+      })
   }
   const stages =
     settings.idleMin === 0

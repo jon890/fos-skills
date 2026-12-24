@@ -21,9 +21,10 @@ import { ciRunning, judgeStuck, lastMove, planNotice, STUCK_MIN, STUCK_MS } from
 import type { StuckFacts } from "../../core/stuck-prs.ts"
 import { verificationState } from "../../core/verification.ts"
 import { judgeWorker, lastCommitMs, latestMtime, screenMarks, workerHold } from "../../lib/advance/movement.ts"
-import { findBoardItems, prNumbers, readBoard } from "../../lib/board/board.ts"
+import { findBoardItems, readBoard } from "../../lib/board/board.ts"
 import { boardPath } from "../../lib/board/board-file.ts"
 import { peekFollowState } from "../../lib/board/board-follow-state.ts"
+import { ignoredPrs } from "../../lib/board/board-unmatched.ts"
 import { unfinishedClouds } from "../../lib/cloud/records.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
@@ -162,7 +163,7 @@ function factsOf(ctx: StepContext, state: StepState, mine: readonly OwnPr[]): St
     if (linked.length === 0) return false
     const records = links()
     if (records === null) return null
-    return linked.some((item) => records[String(item.id)]?.[pr.number]?.state !== "ignored" || prNumbers(item["auto-undone"]).has(String(pr.number)))
+    return linked.some((item) => !ignoredPrs(repo, item, records).has(String(pr.number)))
   }
   const cloudWorks = (pr: OwnPr): boolean | null => {
     const rows = clouds()

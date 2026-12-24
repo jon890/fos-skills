@@ -10,7 +10,8 @@ import { collectStages } from "./movement.ts"
 import { featureMergePlan } from "../../core/feature-stages.ts"
 import { readyNotices } from "../../core/step-ready.ts"
 import { noticeNext } from "../help/notices.ts"
-import { setRecord, updateFollowState } from "../board/board-follow-state.ts"
+import { followStateFile, setRecord, updateFollowState } from "../board/board-follow-state.ts"
+import { appendStepLaunch } from "./step-launches.ts"
 
 function setup(t: TestContext) {
   const saved = { ...process.env },
@@ -148,4 +149,29 @@ test("항목에서 제외한 PR 이 열려 있어도 바쁘다고 보지 않고,
   updateFollowState(c.repo, (state) => ["a", "undone"].forEach((id) => setRecord(state, id, "12", { state: "ignored", mergedAt: "", stages: [], notified: null })))
   assert.deepEqual(busy("12"), [false, true, true])
   assert.deepEqual(busy("12", "13"), [true, true, true], "제외하지 않은 PR 은 그대로 센다")
+})
+
+test("연결 기록을 읽지 못하면 제외한 PR 이 없는 것으로 보고, 관계없는 항목의 알림은 그대로 나간다", (t) => {
+  const c = setup(t)
+  c.put([
+    { id: "a", status: "doing", pr: 12, details: ["1. [auto] 다음"] },
+    { id: "b", status: "doing", details: ["1. [auto] 다음"] },
+  ])
+  updateFollowState(c.repo, (state) => setRecord(state, "a", "12", { state: "ignored", mergedAt: "", stages: [], notified: null }))
+  writeFileSync(String(followStateFile(c.repo)), "{")
+  const ready = boardReadySteps(c.repo, c.live, new Map(), [{ number: "12", branch: "feat/a" }])
+  assert.deepEqual(
+    readyNotices({}, ready, 1000, null).fire.map((one) => one.id),
+    ["b"],
+  )
+})
+
+test("띄운 단계의 멈춤 확인은 항목에서 제외한 PR 이 열려 있어도 알리고, 같은 PR 이 걸린 다른 항목은 보류한다", (t) => {
+  const c = setup(t)
+  c.put(["a", "b"].map((id) => ({ id, status: "doing", pr: 12, details: ["1. [auto] 다음"] })))
+  for (const item of ["a", "b"]) appendStepLaunch(c.repo, { item, number: 1, step: "1. [auto] 다음", dispatch: `ctx_${item}`, branch: "feat/a" })
+  const stalled = () => collectStages(c.repo, new Set(), { idleMin: 30, exited: false }, Date.now(), { branches: new Map(), openPrs: [{ number: "12", branch: "feat/a" }] }).map((row) => row.id)
+  assert.deepEqual(stalled(), [])
+  updateFollowState(c.repo, (state) => setRecord(state, "a", "12", { state: "ignored", mergedAt: "", stages: [], notified: null }))
+  assert.deepEqual(stalled(), ["a"])
 })
