@@ -1,5 +1,6 @@
 // 사용: merge_queue.ts [옵션] PR[:머지 전 명령] ...
 // 같은 저장소의 다른 큐가 실행 중이면 `QUEUE-WAIT` 를 내고 끝날 때까지 기다린다. 신호를 받으면 대기를 끝낸다.
+// 기다리는 동안 PR 하나짜리 큐는 도는 큐에 PR 을 넘겨 먼저 머지되게 한다(아래 「넘김」).
 //
 // 받은 순서대로 PR 을 하나씩 머지한다. 조건에 못 미친 PR 은 이유를 찍고 큐에서 빼고 다음 PR 로 간다(아래 「보류」).
 // 끝에 뺀 PR 이 있으면 종료 코드 1 이다. --stop-on-hold 면 첫 보류에서 멈춘다.
@@ -124,7 +125,7 @@
 //   돌아온 차례 PR 은 다시 최신화하지 않는다. 겹치는 PR 을 앞질러 머지하면 차례 PR 이 다시 뒤처져 방금 돌린 CI 가 쓸모없어진다
 //
 // 넘김: merge-with-finish.ts 가 띄운 큐는 ORCH_QUEUE_JOIN_DIR 의 넘김(steps/join.ts)을 본다. 상주 루프가 큐를 건 뒤 준비된 PR 을
-//   `merge-with-finish.ts --join <pid>` 로 넘긴 것이다. 큐가 --stop-on-hold 가 아니고 --up-to-date-when always 로 최신화하지 않을 때만 받는다.
+//   `merge-with-finish.ts --join <pid>` 로 넘겼거나, 직접 건 큐가 아래 「큐 시작」 의 잠금을 기다리며 제 PR 을 넘긴 것이다. 큐가 --stop-on-hold 가 아니고 --up-to-date-when always 로 최신화하지 않을 때만 받는다.
 //   차례 PR 의 체크를 기다리는 동안(update-branch 뒤 포함) 기다리는 넘김이 있으면 대기를 미루고 넘긴 PR 을 위 「앞지르기」 와 같은 조건으로 본다.
 //   before-merge 를 이미 낸 HEAD 와 before-merge 의 합치기 요청으로 합친 HEAD 의 대기는 미루지 않는다.
 //   더해 넘긴 PR 의 지금 HEAD 가 넘길 때 판정한 HEAD 와 같고, 넘긴 Run 이 큐의 --run(정리 인자)과 같고, 큐에 이미 든 PR 이 아니고,
@@ -132,6 +133,12 @@
 //   결과는 넘김에 적고(merged, declined, held) `<PR> 넘겨받은 PR 을 차례 PR <번호> 보다 먼저 머지했다` 나 `<PR> 앞지르지 않는다: <이유>` 를 찍는다.
 //   머지한 넘긴 PR 은 after-queue 와 정리에 든다. 머지하지 못한 넘긴 PR 은 큐의 보류 목록과 종료 코드에 들지 않는다.
 //   큐가 끝날 때 아직 기다리는 넘김은 `큐가 끝났다` 로 받지 않은 것으로 적는다. 체크를 기다리지 않는 큐에 PR 을 덧붙이지 않는 이유는 ADR-020 의 예외 절에 있다
+//   직접 건 큐가 넘기는 조건과 순서는 steps/handover.ts 머리 주석이 소유한다. 넘긴 쪽의 출력은 짧은 출력에도 남는다.
+//     JOIN-WAIT <PR> pid <pid> ...    도는 큐에 넘겼다. 결과나 잠금을 기다린다
+//     JOIN-MERGED <PR> ...            도는 큐가 먼저 머지했다. `QUEUE-DONE` 과 0 으로 끝난다(after-merge 가 실패했으면 3). after-queue 와 정리는 도는 큐가 한다
+//     JOIN-HELD <PR> ...              도는 큐가 머지 확인에서 멈췄다. 이어서 STOP 이나 CONFLICT 줄과 QUEUE-HELD 를 내고 1 로 끝난다
+//     JOIN-DECLINED <PR> <이유>...    받지 않았거나 도는 큐가 끝났다. 잠금을 기다렸다가 이 큐가 처리한다
+//     QUEUE-WAIT 도는 큐에 넘기지 않고 기다린다: <이유>   넘길 수 없는 호출이나 큐다
 //
 // 체크 확인 간격: 진행 중인 체크를 다시 보기까지 --poll-min-sec(기본 60)에서 시작해 두 배씩 늘리고 --poll-max-sec(기본 300)에서 멈춘다.
 //   --ci-expected-sec 를 주면 지금 도는 체크 가운데 가장 먼저 시작한 것에서 그 초가 지나는 시각을 넘겨 자지 않고, 그 뒤로는 --poll-min-sec 마다 본다.
@@ -281,6 +288,7 @@
 //   보류를 푼 PR 을 큐가 도는 중에 다시 걸면 새 큐가 아래 잠금을 기다렸다가 이 큐 뒤에 돈다
 //   다른 PR 을 든 큐끼리는 지금처럼 아래 잠금으로 차례를 기다린다
 // 큐 시작: 같은 저장소의 state/merge-queue.lock 을 wx 로 잡는다. 다른 큐가 돌면 `QUEUE-WAIT` 를 내고 그 큐가 끝날 때까지 기다린다(steps/setup.ts 의 lockQueue).
+//   기다리는 동안 위 「넘김」 대로 도는 큐에 PR 을 넘긴다. 도는 큐가 그 PR 을 끝냈으면 잠금을 잡지 않고 끝난다.
 //   정상 종료와 SIGTERM/SIGINT 에 잠금을 풀고, 죽은 pid 나 시작 시각·명령줄이 달라진 pid 의 잠금은 다음 실행이 회수한다. 워크트리도 주 checkout 의 잠금을 쓴다.
 //   migrations 설정이 있으면 queueOrder 로 낮은 번호부터 정렬하고 자동 --chain 을 만든다. 수동 묶음도 함께 지키되 모순되면 코드 2 다.
 //   순서가 바뀌면 QUEUE-ORDER <번호...>: <이유> 를 낸다. 설정이 없으면 입력 순서를 유지한다.
@@ -305,7 +313,9 @@ import type { Claim } from "../lib/queue/pr-claim.ts"
 import { run, signalCode, stopChildren, withRun } from "../lib/proc.ts"
 import { TURN_PHASES } from "../lib/queue/queue-turn.ts"
 import { afterQueue, stopOnConfig, sweep } from "./steps/finish.ts"
+import { finishJoined } from "./steps/handover.ts"
 import { closeJoins, JOIN_DIR_ENV } from "./steps/join.ts"
+import type { JoinEntry } from "./steps/join.ts"
 import type { StepContext } from "./steps/model.ts"
 import { StepState, Usage } from "./steps/model.ts"
 import { parseArgs, runArg } from "./steps/options.ts"
@@ -399,6 +409,7 @@ async function mainImpl(argv: string[]): Promise<number> {
 
 async function claimedMain(argv: string[]): Promise<number> {
   let queue: StepState
+  let joined: JoinEntry | null = null
   try {
     const scale = process.env.MERGE_QUEUE_SLEEP_SCALE ?? "1"
     stepContext.sleepScale = Number(scale)
@@ -448,6 +459,7 @@ async function claimedMain(argv: string[]): Promise<number> {
     const prepared = await setup(stepContext, queue)
     Object.assign(queue, prepared.changes)
     if (prepared.kind === "error") throw prepared.error
+    if (prepared.kind === "joined") joined = prepared.entry
     // 래퍼가 시작 전 거절과 머지 도중 설정 오류를 구분한다. 파일은 래퍼가 임시 폴더에서 만들고 지운다.
     if (process.env.MERGE_QUEUE_ACCEPTED_FILE) writeFileSync(process.env.MERGE_QUEUE_ACCEPTED_FILE, "1")
   } catch (e) {
@@ -461,7 +473,7 @@ async function claimedMain(argv: string[]): Promise<number> {
     return !e.message && argv.some((a) => a === "--help" || a === "-h") ? 0 : 2
   }
   try {
-    return await runQueue(stepContext, queue)
+    return joined ? finishJoined(stepContext, queue, joined) : await runQueue(stepContext, queue)
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e
     process.stderr.write(`${e.message}\n`)

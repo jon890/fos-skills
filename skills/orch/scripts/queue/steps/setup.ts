@@ -15,6 +15,8 @@ import { stopping } from "../../lib/proc.ts"
 import { readTurns } from "../../lib/queue/queue-turn.ts"
 import { endTurn } from "./pr.ts"
 import { GhRateLimit, withGhRateLimitErrors } from "../../lib/github/gh.ts"
+import { Handover, introduceQueue } from "./handover.ts"
+import type { JoinEntry } from "./join.ts"
 import { LimitWaits } from "./limit.ts"
 import { orderQueueMigrations } from "./migrations.ts"
 import type { QueueEvent, StepContext, StepResult } from "./model.ts"
@@ -22,14 +24,15 @@ import { COPY_NAME, DOCS_ONLY_NOTE, QUEUE_EVENTS, Stop, Usage } from "./model.ts
 import type { StepState } from "./model.ts"
 import { git, isDigits, isDir, log } from "./runtime.ts"
 
-export async function setup(stepContext: StepContext, state: StepState): Promise<StepResult<{ kind: "ready" } | { kind: "error"; error: Usage | ConfigError }>> {
+export async function setup(stepContext: StepContext, state: StepState): Promise<StepResult<{ kind: "ready" } | { kind: "joined"; entry: JoinEntry } | { kind: "error"; error: Usage | ConfigError }>> {
   const changes = () => {
     const { repoDir, hooks, verify, realTmp, copyDir, ghRetries, ghRetrySeconds } = state
     return { repoDir, hooks, verify, realTmp, copyDir, ghRetries, ghRetrySeconds }
   }
   try {
     setupImpl(stepContext, state)
-    await lockQueue(state)
+    const joined = await lockQueue(stepContext, state)
+    if (joined) return { kind: "joined", entry: joined, changes: changes() }
     await orderMigrations(stepContext, state)
     return { kind: "ready", changes: changes() }
   } catch (error) {
@@ -172,9 +175,15 @@ export function dropCopy(stepContext: StepContext, state: StepState): void {
   state.copy = ""
 }
 
+// 배율(MERGE_QUEUE_SLEEP_SCALE)이 0 이어도 잠금을 다시 보기까지 쉬는 시간
+const LOCK_POLL_MIN_MS = 20
+
 // 주 checkout 의 state 경로는 워크트리끼리 공유한다. wx 잠금이 동시에 시작한 큐도 한 실행만 통과시킨다.
-export async function lockQueue(state: StepState): Promise<void> {
+// 기다리는 동안 도는 큐에 PR 을 넘긴다(steps/handover.ts). 그 큐가 PR 을 끝냈으면 잠금 없이 그 결과를 내고, 잠금을 잡았으면 null 이다
+export async function lockQueue(stepContext: StepContext, state: StepState): Promise<JoinEntry | null> {
   const lock = stateFile(state.repoDir, "merge-queue.lock")
+  introduceQueue(stepContext, state)
+  const handover = new Handover(stepContext, state)
   let announced = false
   for (;;) {
     const signal = stopping()
@@ -192,7 +201,11 @@ export async function lockQueue(state: StepState): Promise<void> {
       const list = processes()
       if (!list) throw new Usage("QUEUE-CHECK-FAILED 프로세스 목록을 읽지 못해 다른 머지 큐가 있는지 확인할 수 없다")
       const running = readTurns(state.repoDir, (pid) => pid !== process.pid && list.some((p) => p.pid === pid && isQueueCommand(p.command)))
-      if (running.length === 0) return
+      if (running.length === 0) {
+        const late = handover.last()
+        if (late) unlockQueue(state)
+        return late
+      }
       releaseQueueLock(lock, token)
       state.queueLock = null
       state.queueLockToken = ""
@@ -201,7 +214,9 @@ export async function lockQueue(state: StepState): Promise<void> {
       log("QUEUE-WAIT 같은 저장소의 머지 큐가 끝나기를 기다린다")
       announced = true
     }
-    await new Promise((resolve) => setTimeout(resolve, 1000))
+    const joined = await handover.step()
+    if (joined) return joined
+    await new Promise((resolve) => setTimeout(resolve, Math.max(LOCK_POLL_MIN_MS, 1000 * stepContext.sleepScale)))
   }
 }
 
