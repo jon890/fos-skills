@@ -2,10 +2,11 @@
 // 다시 띄울 worker(discoverAll 의 limited, restartable)도 찾는다. 명령은 문자열로만 내고 부르지 않는다.
 // 모든 Run 을 읽지 못하면 실패시킨다. 현재 Run 에 없다는 이유만으로 다른 worker 를 가져오지 않는다.
 import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { join, resolve, relative, sep } from "node:path"
+import { basename, join, resolve, relative, sep } from "node:path"
 import { github, jsonResult } from "../github/port.ts"
 import { lastLaunchOfTask } from "../launch/launch-history.ts"
 import { readLaunch } from "../launch/launched.ts"
+import { real } from "../fs.ts"
 import { orcaJson } from "../orca.ts"
 import { allWorkers, rowHandles } from "../cleanup/ownership.ts"
 import type { WorkerRow } from "../cleanup/ownership.ts"
@@ -65,7 +66,9 @@ export async function discoverSessions(repo: string): Promise<Session[]> {
 // commands 는 부를 명령 한 줄이다. limited 는 `orch worker relaunch`, restart 는 앞 세션을 이어 같은 Task 에 잇는 `orch worker resume` 이다.
 // resume 이 받지 않는 restart(구조화 worker, claude 와 codex 밖의 에이전트)는 같은 Task 에 새로 띄우는 `orch worker launch` 이고 note 가 이유와 먼저 할 일이다.
 // 그 Task 의 띄우기 이력이 없으면 launch --task 도 거절되므로 같은 워크트리에 새 Task 로 띄우는 명령이다.
-// 그 워크트리 폴더가 없으면 원래 경로에 되살리는 git 명령을 앞에 둔다. 이때만 commands 가 두 줄이고 차례로 부른다
+// 그 워크트리 폴더가 없으면 원래 경로에 되살리는 git 명령을 앞에 둔다. 원래 경로가 워크트리 훅이 허용하는 자리 밖이면 그 자리에 되살리고
+// 옛 등록을 지우고 새 자리로 띄우는 명령까지 `&&` 로 이은 한 줄을 낸다. 폴더 이름이 같은 worker 둘에 같은 자리를 냈으면 뒤의 것은 첫 명령에서 멈춘다. launch --task 는 이력의 옛 경로를 읽으므로 이때도 새 Task 로 띄운다.
+// commands 가 여러 줄이면 차례로 부른다
 export type Stuck = {
   kind: "limited" | "restart"
   terminal: string | null
@@ -154,6 +157,17 @@ function resumeCommand(dispatch: string): string {
   return `${orchWord()} worker resume --dispatch ${shQuote(dispatch)}`
 }
 
+// 지워진 워크트리를 되살릴 경로. hooks/block-worktree-path.ts 는 `<저장소>/worktrees/<저장소 이름>/` 밖에 만드는 명령을 거절하므로
+// 원래 경로가 그 밖이면 같은 이름으로 그 안의 빈 자리를 고른다
+function restorePath(repo: string, worktree: string): string {
+  const allowed = join(repo, "worktrees", basename(repo))
+  if ([allowed, real(allowed)].some((root) => worktree.startsWith(root + sep))) return worktree
+  const wanted = join(allowed, basename(worktree))
+  let path = wanted
+  for (let n = 2; existsSync(path); n++) path = `${wanted}-${n}`
+  return path
+}
+
 // 끊긴 worker 를 다시 띄우는 명령. resume 이 거절하는 worker(worker/resume-worker.ts 의 judge)면 새로 띄우는 명령과 이유다.
 // worker 를 읽지 못하면 resume 을 낸다. resume 이 이유와 다음 명령을 낸다
 function restartCommands(repo: string, stuck: Pick<Stuck, "dispatch" | "task" | "run" | "worktree" | "branch" | "agent">): Pick<Stuck, "commands" | "note"> {
@@ -171,24 +185,33 @@ function restartCommands(repo: string, stuck: Pick<Stuck, "dispatch" | "task" | 
   if (!why) return resume
   const specs = matchingSpecs(pathOf("specs", repo), stuck.branch)
   const spec = recorded?.spec ?? (specs.length === 1 ? specs[0] : "<지시서 경로>")
-  // launch --task 는 이력에서 그 Task 의 워크트리를 읽고, 이력이 없으면 거절한다
   const last = lastLaunchOfTask(repo, stuck.task)
-  const where = last ? ["--repo", shQuote(repo), "--task", shQuote(stuck.task)] : ["--worktree", shQuote(stuck.worktree)]
-  const launch = [orchWord(), "worker", "launch", "--spec", shQuote(spec), ...where, ...(stuck.run ? ["--run", shQuote(stuck.run)] : [])].join(" ")
-  // 폴더만 지워지고 git 목록에 남은 워크트리다. launch 는 없는 폴더를 거절하고, 브랜치가 남아 있어 새 워크트리도 만들지 못한다. -f 가 없으면 git 도 거절한다
   const worktree = last?.worktree || stuck.worktree
+  // 폴더만 지워지고 git 목록에 남은 워크트리다. launch 는 없는 폴더를 거절하고, 브랜치가 남아 있어 새 워크트리도 만들지 못한다. -f 가 없으면 git 도 거절한다
   const missing = !existsSync(worktree)
-  const restore = `git -C ${shQuote(repo)} worktree add -f ${shQuote(worktree)} ${shQuote(stuck.branch || "<브랜치>")}`
+  const place = missing ? restorePath(repo, worktree) : worktree
+  const moved = place !== worktree
+  const restore = `git -C ${shQuote(repo)} worktree add -f ${shQuote(place)} ${shQuote(stuck.branch || "<브랜치>")}`
+  // 옛 등록이 남으면 한 브랜치에 워크트리가 둘로 보여 알림이 없는 폴더의 worker 를 찾는다
+  const forget = `git -C ${shQuote(repo)} worktree remove ${shQuote(worktree)}`
+  // launch --task 는 이력에서 그 Task 의 워크트리를 읽고, 이력이 없으면 거절한다
+  const sameTask = last !== null && !moved
+  const where = sameTask ? ["--repo", shQuote(repo), "--task", shQuote(stuck.task)] : ["--worktree", shQuote(moved ? place : stuck.worktree)]
+  const launch = [orchWord(), "worker", "launch", "--spec", shQuote(spec), ...where, ...(stuck.run ? ["--run", shQuote(stuck.run)] : [])].join(" ")
   const note = [
     `resume 은 이 worker 를 받지 않는다(${why}). ${orchWord()} worker --help 의 "끊긴 worker 다시 띄우기" 대로 지시서에 "재개" 절을 쓴 뒤 아래 명령을 부른다`,
-    ...(missing ? ["워크트리 폴더가 없어 원래 경로에 되살린 뒤 띄운다. 커밋하지 않은 변경은 돌아오지 않는다"] : []),
-    ...(last
+    ...(missing
+      ? [
+          `워크트리 폴더가 없어 ${moved ? `되살린 뒤 띄운다. 원래 경로 ${worktree} 는 워크트리를 둘 수 있는 자리 밖이라 ${place} 에 만들고 옛 등록을 지운다. 그 자리가 이미 있어 멈추면 목록을 다시 읽어 새 명령을 부른다` : "원래 경로에 되살린 뒤 띄운다"}. 커밋하지 않은 변경은 돌아오지 않는다`,
+        ]
+      : []),
+    ...(sameTask
       ? []
       : [
-          `띄우기 이력이 없어 같은 Task 로는 띄울 수 없고 새 Task 가 생긴다. worker 가 뜨면 옛 Task 를 \`orca orchestration task-update --id ${shQuote(stuck.task)} --status failed --result cancelled\` 로 닫는다`,
+          `${last ? "워크트리의 자리가 바뀌어" : "띄우기 이력이 없어"} 같은 Task 로는 띄울 수 없고 새 Task 가 생긴다. worker 가 뜨면 옛 Task 를 \`orca orchestration task-update --id ${shQuote(stuck.task)} --status failed --result cancelled\` 로 닫는다`,
         ]),
   ].join(". ")
-  return { note, commands: missing ? [restore, launch] : [launch] }
+  return { note, commands: moved ? [[restore, forget, launch].join(" && ")] : [...(missing ? [restore] : []), launch] }
 }
 
 // 한도 worker 는 relaunch 로 다음 제공자에 넘긴다(사용자 결정 2026-12-18). 대체 모델은 launch 가 한도 표에서 고른다

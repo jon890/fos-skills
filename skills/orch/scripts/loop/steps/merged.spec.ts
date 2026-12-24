@@ -9,6 +9,7 @@ import type { TestContext } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { memoryCalls, writeMemorySpec } from "../../../tests/fixtures/github-spec.ts"
+import { noticeHead } from "../../../tests/helpers/notice-head.ts"
 import { memoryLoopRepo, must, tickCall } from "../../../tests/helpers/loop-tick.ts"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { renderVerification } from "../../core/verifications.schema.ts"
@@ -47,13 +48,24 @@ function setup(t: TestContext) {
   delete env.ORCH_DIR
   const sent: string[] = []
   // 켜면 worker 에게 보내는 호출이 시간 초과로 끝난다. 메시지는 갔을 수 있어 sent 에 남는다
-  const net = { timeout: false }
+  // noticeFail 을 켜면 코디네이터에게 보내는 알림이 실패한다. recordFail 을 켜면 그 알림이 간 뒤 merged-notified.json 을 쓸 수 없게 된다
+  const net = { timeout: false, noticeFail: false, recordFail: false }
+  const notices: string[] = []
   const reply = (result: unknown): RunResult => ({ code: 0, stdout: `${JSON.stringify({ ok: true, result })}\n`, stderr: "", timedOut: false })
   const row = { resource: { worktreeId: `wt::${path}` }, dispatchId: "d1", dispatchStatus: "running", taskId: "t1" }
   const orca = (args: string[]): RunResult => {
     const opt = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : "")
     if (args[1] === "send" && opt("--to") === "dispatch:d1") sent.push(opt("--body"))
     if (args[1] === "send" && opt("--to") === "dispatch:d1" && net.timeout) return { code: 124, stdout: "", stderr: "", timedOut: true }
+    if (args[1] === "send" && args.includes("--payload")) {
+      if (net.noticeFail) return { code: 1, stdout: "", stderr: "offline", timedOut: false }
+      notices.push(`${(JSON.parse(opt("--payload")) as { kind: string }).kind} ${noticeHead(opt("--body"))}`)
+      if (net.recordFail) {
+        const file = join(repo, ".orch", "state", "merged-notified.json")
+        rmSync(file)
+        mkdirSync(file)
+      }
+    }
     if (args[1] === "send") return reply({ message: { id: "m" } })
     if (args[1] === "worker-list") return reply({ workers: [row], page: {} })
     if (args[1] === "worker-show") return reply({ dispatch: { id: "d1", status: "running", runId: "r" }, worker: { worktreeId: row.resource.worktreeId, agentTerminalHandle: "" } })
@@ -90,7 +102,11 @@ function setup(t: TestContext) {
   // 머지 알림이 PR 상태를 조회한 횟수
   const views = () => memoryCalls(env.GITHUB_MEMORY_CALLS!).filter((call) => call.method === "pulls.viewJson" && call.args[1] === "state,headRefName,mergeCommit,headRefOid,isCrossRepository").length
   const record = () => (JSON.parse(readFileSync(join(repo, ".orch", "state", "merged-notified.json"), "utf8")) as Record<string, string>)["1"]
-  return { tick, sent, views, record, net }
+  // 머지 알림이 갔는지 모른다고 코디네이터에게 낸 알림
+  const unsure = () => notices.filter((text) => text.includes("갔는지 모른다"))
+  // 틱이 결과 줄을 내고 끝났는지 보는 상태 파일
+  const loopFile = () => readFileSync(join(repo, ".orch", "state", "loop.json"), "utf8")
+  return { tick, sent, views, record, net, unsure, loopFile }
 }
 
 test("목록에서 빠진 PR 을 묵은 OPEN 으로 읽은 틱이 이어져도, MERGED 로 읽힌 틱에 한 번 알린다", async (t) => {
@@ -135,16 +151,49 @@ test("목록에 다시 나온 PR 은 OPEN 기록을 지워, 뒤에 다시 빠지
 })
 
 test("OPEN 을 기다리던 PR 의 첫 전송이 실패로 끝나도 같은 알림을 되풀이하지 않는다", async (t) => {
-  const { tick, sent, record, net } = setup(t)
+  const { tick, sent, record, net, unsure } = setup(t)
   await tick(0, true)
   await tick(5, false)
   net.timeout = true
   await tick(10, false, "MERGED")
   const first = sent.length
   assert.ok(first > 0)
-  assert.match(record(), /^MERGED d1 종료 코드 (?:5|124) /)
+  assert.match(record(), /^MERGED d1 종료 코드 (?:4|5|124) /)
+  // 갔는지 모르는 것을 말없이 넘기지 않는다
+  assert.deepEqual(unsure(), ["MERGED-UNSURE #1 d1 에 머지 알림이 갔는지 모른다(종료 코드 4). worker 화면을 확인한 뒤 필요할 때만 전한다"])
   await tick(15, false, "MERGED")
   assert.equal(sent.length, first)
+  assert.equal(unsure().length, 1)
+})
+
+test("머지 알림이 갔는지 모른다는 말을 코디네이터에게 보내지 못하면, worker 에게 다시 보내지 않고 그 말만 다음 틱에 보낸다", async (t) => {
+  const { tick, sent, net, unsure } = setup(t)
+  await tick(0, true)
+  net.timeout = true
+  net.noticeFail = true
+  await tick(5, false, "MERGED")
+  await tick(10, false, "MERGED")
+  assert.deepEqual(unsure(), [])
+  net.timeout = false
+  net.noticeFail = false
+  await tick(15, false, "MERGED")
+  await tick(20, false, "MERGED")
+  assert.equal(unsure().length, 1)
+  assert.equal(sent.length, 1)
+})
+
+test("갔는지 모르는 머지 알림의 기록을 쓰지 못해도 틱을 끝내지 않는다", async (t) => {
+  const { tick, net, unsure, loopFile } = setup(t)
+  await tick(0, true)
+  net.timeout = true
+  net.recordFail = true
+  await tick(5, false, "MERGED")
+  assert.equal(unsure().length, 1)
+  const loop = JSON.parse(loopFile()) as { errors?: Record<string, string | null> }
+  assert.deepEqual(
+    Object.entries(loop.errors ?? {}).filter(([key, value]) => key.startsWith("tick") && value),
+    [],
+  )
 })
 
 // ---- 머지 뒤 커밋 ----

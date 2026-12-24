@@ -20,10 +20,12 @@
 //     worker 에게 보내기: 맡은 Run 에 Run id 가 있고, 그 PR 브랜치의 워크트리(lib/worker/workers.ts 의 worktreePaths)에 살아 있는 dispatch
 //     (shared.ts 머리 주석의 「worker 찾기」, LIVE_DISPATCH)가 있을 때만 send-to-worker --dispatch <id> --body <본문> --run <그 worker 의 Run> 으로 보낸다. 끝난 dispatch 에 후속 지시서로
 //     이어 쓰지 않는다. 그때는 CI-FAILED 로 코디네이터가 판단한다. CI-FAILED 의 text 는 `<실패한 체크 이름>: <worker 결과>` 이고 worker 결과는
-//     `보냈다 <dispatch>`, `깨우지 못했다(종료 코드 4)`, `보내지 못했다(종료 코드 <n>)`, `살아 있는 dispatch 없음`, `Run id 없음`,
+//     `보냈다 <dispatch>`, `<dispatch> 에 갔는지 모른다(종료 코드 4). worker 화면을 확인한 뒤 필요할 때만 전한다`, `보내지 못했다(종료 코드 <n>)`, `살아 있는 dispatch 없음`, `Run id 없음`,
 //     `worker 목록을 읽지 못했다` 가운데 하나다.
 //     worker 가 한도 화면이나 선택 창에 있어 보내지 못했으면(종료 코드 6) 항목에 unsent 를 두고 같은 HEAD 를 틱마다 다시 보낸다.
 //     다시 보내는 틱에 전송이 실패하거나 worker 목록을 읽지 못하면 보냈는지, worker 가 끝났는지 모르므로 unsent 를 그대로 둔다. 그동안은 로그의 CI-RESEND 만 남긴다.
+//     갔는지 모르면(종료 코드 4) 두 번 가지 않게 unsent 를 지우고 다시 보내지 않는다. 다시 보내던 틱이어도 CI-FAILED 로 한 번 알린다. 그 알림을 보내지 못하면
+//     모아 보낼 알림(notice-digest.ts)에 쌓아 보낼 때까지 남긴다. errors.ci 에 합치면 같은 틱의 GitHub 연결 오류와 함께 가려진다. 쌓지도 못하면(잠금) errors.ci 에 둔다.
 //     보내면 unsent 를 지운다. worker 가 끝났거나 보낼 실패가 없어져(취소만 남음, base 도 실패, 리뷰 한도) 그만두면 새 결과를 CI-FAILED 로 한 번 더 쓴다.
 //     클라우드 작업의 첫 CI 결과(cloud-prs.ts 가 낸 cloudFirst)는 통과든 실패든 클라우드 알림(cloud-notices.ts)이 한 번 알린다. 실패해도 worker 를 찾거나 CI-FAILED 를
 //     쓰지 않고 ci-failed 이벤트만 낸다. 그 뒤의 실패는 다른 PR 처럼 다룬다. 첫 결과가 취소나 리뷰 한도뿐이면 아래의 cancelledOnly, quotaOnly 를 두어 같은 HEAD 의 뒤이은 실패를 알린다.
@@ -99,8 +101,9 @@ function quotaOnlyText(resets: readonly string[]): string {
 }
 
 // worker 에게 보낸 결과. blocked 는 한도 화면이나 선택 창이라 보내지 않은 것, unknown 은 보냈는지나 worker 가 끝났는지 모르는 것,
+// maybe 는 이미 갔을 수 있어 다시 보내지 않고 사람에게 확인을 맡기는 것,
 // stopped 는 받을 worker 가 끝났거나 보낼 실패가 아니라 보내지 않은 것이다
-type Told = { text: string; run: string | null; delivery: "sent" | "blocked" | "unknown" | "stopped" }
+type Told = { text: string; run: string | null; delivery: "sent" | "blocked" | "unknown" | "maybe" | "stopped" }
 
 // 체크가 실패한 PR 의 살아 있는 dispatch 에 보낸다. text 는 CI-FAILED 의 text 에 붙일 말, run 은 그 worker 를 띄운 Run 이다
 // (모르면 null. 알림은 주 Run 에 간다. 머리 주석의 「CI 감시」)
@@ -125,7 +128,7 @@ async function tellWorker(ctx: Context, pr: OwnPr, failed: CiCheck[], lookup: Lo
   const sent = await sendToWorker(["--dispatch", dispatch, "--body", body, "--run", found.run, "--no-reply"], { cwd: ctx.repo, timeoutMs: SEND_MS })
   relay(sent)
   if (sent.code === 0) return { text: `보냈다 ${dispatch}`, run: found.run, delivery: "sent" }
-  if (sent.code === 4) return { text: "깨우지 못했다(종료 코드 4)", run: found.run, delivery: "sent" }
+  if (sent.code === 4) return { text: `${dispatch} 에 갔는지 모른다(종료 코드 4). worker 화면을 확인한 뒤 필요할 때만 전한다`, run: found.run, delivery: "maybe" }
   // 3 은 그 사이 worker 가 끝난 것이다(send-to-worker 머리 주석의 「종료 코드」)
   return { text: `보내지 못했다(종료 코드 ${sent.code})`, run: found.run, delivery: sent.code === 6 ? "blocked" : sent.code === 3 ? "stopped" : "unknown" }
 }
@@ -291,7 +294,7 @@ async function watchCi(
       const text = `${failed.map((check) => check.name).join(", ")}: ${told.text}`
       // 다시 보내던 실패는 보냈거나 그만둘 까닭을 확인할 때까지 표시를 둔다. 그만두면 아래에서 새 결과를 알린다(머리 주석의 「worker 에게 보내기」)
       if (told.delivery === "blocked" || (resend && told.delivery === "unknown")) entry.unsent = true
-      if (resend && told.delivery !== "stopped") {
+      if (resend && told.delivery !== "stopped" && told.delivery !== "maybe") {
         log(`CI-RESEND #${pr.number} ${text}`)
         continue
       }
@@ -308,7 +311,16 @@ async function watchCi(
         else sendNotice("CI-FAILED", pr.number, text, run)
         if (quotaOnly) recordReviewOutage(ctx.repo, quota.resets)
       } catch (e) {
-        if (before) ci[key] = before
+        // 앞 값으로 되돌리면 다음 틱이 worker 에게 다시 보낸다. 이미 갔을 수 있는 실패는 되돌리지 않고 알림만 쌓아 둔다
+        if (told.delivery === "maybe" && run) {
+          try {
+            queueDigest(ctx.repo, run, "CI-FAILED", `#${pr.number} ${text}`)
+          } catch (queueError) {
+            // 여기서 던지면 이번 틱의 판정이 모두 버려져 다음 틱이 worker 에게 다시 보낸다
+            errors.push(`#${pr.number} ${text}`)
+            log(`orch-loop: 모아 보낼 알림에 쌓지 못했다: ${oneLine(queueError)}`)
+          }
+        } else if (before) ci[key] = before
         else delete ci[key]
         log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
       }

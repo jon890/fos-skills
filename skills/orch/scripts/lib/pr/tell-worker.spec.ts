@@ -24,8 +24,8 @@ let memory: MemoryGit
 let rows: unknown[] = []
 // worker 터미널의 화면
 let screen = ""
-// 보내는 Orca 호출이 제한 시간을 넘기는가
-let stalled = false
+// 이 orchestration 명령이 시간을 넘긴다. whole 이면 보내기 전체의 제한 시간이, 아니면 그 명령의 제한 시간이 끊는다
+let stalled: { action: string; whole: boolean } | null = null
 const env = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@e", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@e" }
 
 function git(cwd: string, ...args: string[]): void {
@@ -41,7 +41,10 @@ function workers(list: { id: string; status: string; path: string }[]): void {
 function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
   if (argv[0] === "git") return memory.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
   if (argv[0] !== fake.orca) return refuse(argv, opts)
-  if (stalled && argv[1] === "orchestration" && argv[2] === "send") throw new RunDeadline()
+  if (stalled && argv[1] === "orchestration" && argv[2] === stalled.action) {
+    if (stalled.whole) throw new RunDeadline()
+    return { code: 124, stdout: "", stderr: "", timedOut: true }
+  }
   if (argv[1] === "terminal" && argv[2] === "read") return { code: 0, stdout: `${JSON.stringify({ ok: true, result: { terminal: { tail: screen.split("\n") } } })}\n`, stderr: "", timedOut: false }
   return fake.answer(argv.slice(1)) ?? { code: 0, stdout: `${JSON.stringify({ ok: true, result: { workers: rows, page: {} } })}\n`, stderr: "", timedOut: false }
 }
@@ -67,7 +70,7 @@ beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "lib-tell-worker-")))
   repo = join(tmp, "repo")
   screen = ""
-  stalled = false
+  stalled = null
   memory = new MemoryGit()
   git(tmp, "init", "-q", "-b", "main", repo)
   git(repo, "commit", "-q", "--allow-empty", "-m", "init")
@@ -113,8 +116,20 @@ test("메인 가드가 보내기 전에 거절하면(종료 코드 1) 보낸 것
   assert.deepEqual(fake.sent(), [])
 })
 
-test("보내기가 제한 시간을 넘기면 갔는지 모른다고 내고 보내지 못한 것으로 내지 않는다", async () => {
+for (const [label, whole, why] of [
+  ["보내기 전체가", true, "시간 초과"],
+  ["글을 넣는 Orca 명령 하나가", false, "send-to-worker 종료 코드 4"],
+] as const) {
+  test(`${label} 제한 시간을 넘기면 갔는지 모른다고 내고 보내지 못한 것으로 내지 않는다`, async () => {
+    workers([{ id: "d1", status: "running", path: join(tmp, "feat") }])
+    stalled = { action: "send", whole }
+    assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: `d1 에 갔는지 모른다(${why})`, unknown: true })
+  })
+}
+
+test("글을 넣기 앞의 조회가 시간을 넘기면 보내지 못했다는 이유를 낸다", async () => {
   workers([{ id: "d1", status: "running", path: join(tmp, "feat") }])
-  stalled = true
-  assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "d1 에 갔는지 모른다(시간 초과)", unknown: true })
+  stalled = { action: "worker-show", whole: false }
+  assert.deepEqual(await tell("feat", "run_x", "b"), { skipped: "d1 에 보내지 못했다(send-to-worker 종료 코드 5)", undelivered: true })
+  assert.deepEqual(fake.sent(), [])
 })
