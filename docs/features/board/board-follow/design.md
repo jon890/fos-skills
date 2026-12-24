@@ -176,7 +176,10 @@ finish-pr 이 루프 밖에서 쓴 반영도 다음 틱에 같은 알림을 받�
 
 **저장.** 확인 정의는 보드 항목의 `checks` 칸이고 [`board.schema.ts`](../../../../modules/work-board/board.schema.ts) 의 `StepCheck` 가 정의한다. 보드 파일을 고칠 수 있는 사람이 정의를 바꿀 수 있다는 점은 같으므로, 실행 제한을 정의 자리가 아니라 실행 자리(루프)에 둔다.
 
-`board.ts step-check <id> <번호> --run <명령> --expect <글> --pr <N>` 이 붙이고 같은 단계의 앞 정의를 바꾼다. `--clear` 로 뗀다. 단계 글이 `body` 와 달라지면 루프가 거절한다. 끝난 단계와 사건 단계(꼬리표, 앞 표시, `stages` 가 가리키는 줄)에는 붙이지 않는다. 사건 단계는 board-sync 가 사건으로 먼저 끝내 확인이 돌지 못하기 때문이다.
+`board.ts step-check <id> <번호> --run <명령> --expect <글> --pr <N>` 이 붙이고 같은 단계의 앞 정의를 바꾼다. `--clear` 로 뗀다. 단계 글이 `body` 와 달라지면 루프가 거절한다.
+
+끝난 단계와 사건 단계(꼬리표, 앞 표시, `stages` 가 가리키는 줄)에는 붙이지 않는다. 사건 단계는 board-sync 가 사건으로 먼저 끝내 확인이 돌지 못하기 때문이다.
+
 붙일 때도 `checkCommand` 로 판정해, 루프가 돌리지 않을 명령이면 `CHECK-WARN <id> <번호>: <이유>` 를 내고 저장은 한다. 보드 파일을 직접 고친 경우에도 루프가 같은 판정으로 막는다.
 
 **실행 상태.** 정의마다 배포를 본 시각과 마지막 실행 결과를 적는다. 칸과 열쇠는 [`board-checks.schema.ts`](../../../../skills/orch/scripts/lib/advance/board-checks.schema.ts) 가 정의한다.
