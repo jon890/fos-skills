@@ -398,6 +398,23 @@ describe("리뷰 worker 준비", () => {
     assert.match(lines("orca orchestration worker-start")[0], /--agent claude --model opus --effort medium/)
   })
 
+  test("hook 승인 때문에 구현과 같은 제공자로 바꾼 리뷰에는 한도 표시를 남기지 않는다", async () => {
+    implementedBy("claude", "claude-sonnet-5-6", "high")
+    const hook = { eventName: "preToolUse", command: "/plugins/x/bin/hook", source: "plugin", pluginId: "x@market", enabled: true, trustStatus: "modified" }
+    const models = [{ slug: "gpt-6.2-sol", visibility: "list", supported_reasoning_levels: [{ effort: "medium" }] }]
+    env.CODEX_HOME = join(tmp, "codex-home")
+    env.CODEX_BIN = linkBin(
+      tmp,
+      "codex",
+      `console.log(process.argv[2] === "hooks-list" ? ${JSON.stringify(JSON.stringify({ id: 2, result: { data: [{ cwd: "/", hooks: [hook], warnings: [], errors: [] }] } }))} : ${JSON.stringify(JSON.stringify({ models }))})`,
+    )
+    const r = await reviewLaunch(chooseReviewer("codex", "gpt-6.2-sol", "medium"))
+    assert.equal(r.code, 0, both(r))
+    assert.match(lines("orca orchestration worker-start")[0], /--agent claude --model sonnet --effort high/)
+    const file = git("-C", reviewWt, "rev-parse", "--path-format=absolute", "--git-path", "review-launch.json")
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).sameProviderDueToLimit, false)
+  })
+
   // PR 전 검증 지시서(lib/review/review.ts 의 「PR 전 검증」)의 검증 대상 줄. 구현 브랜치 feat/impl 의 끝은 prHead 다
   function verifySpec(target: string): void {
     git("-C", proj, "push", "-q", "origin", `${prHead}:refs/heads/feat/impl`)

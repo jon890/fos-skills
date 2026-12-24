@@ -919,6 +919,8 @@ export type Decided = {
   warnings: string[]
   notices: string[]
   limitOverride: CandidateOverride | null
+  // 한도 때문에 제공자까지 바뀌었으면 그 제공자. hook 승인 때문에 바꾼 제공자는 넣지 않는다(리뷰의 `같은 제공자 리뷰(한도)` 표시)
+  limitedTo: string | null
   generation: Generation | null
   accountsChanged: () => boolean
   // 판정에서 읽은 한도(한도 주기 기록이 받는다)와 제공자의 선택 계정 id(model-measurement 설계 「계정 기록」)
@@ -978,7 +980,7 @@ export function decideSettings(
   const warnings: string[] = []
   const notices: string[] = []
   const remote = remoteSelectorOf(passthru) !== null
-  const result: Decided = { reject: null, warnings, notices, limitOverride: null, generation: null, accountsChanged: () => false, limitReadings: () => [], accountOf: () => null }
+  const result: Decided = { reject: null, warnings, notices, limitOverride: null, limitedTo: null, generation: null, accountsChanged: () => false, limitReadings: () => [], accountOf: () => null }
   const routing = loadConfig(repo).routing ?? {}
   for (const key of ["usage_boost", "challengers"]) {
     if (Object.hasOwn(routing, key)) warnings.push(`routing.${key} 는 없어졌다. 저장소 설정에서 이 키를 지운다`)
@@ -1143,6 +1145,7 @@ export function decideSettings(
     warnings.push(`한도 때문에 Grok 으로 대체했다. 지시서 ${risky.no}번 줄에 결제나 잠금 낱말(${risky.word})이 있다. 다른 제공자의 리뷰로 결과를 확인한다`)
   }
   result.generation = generation
+  if (reason && agent !== start.agent) result.limitedTo = agent
   if (reason || hookReason) {
     result.limitOverride = {
       row: selection.row,
@@ -2563,7 +2566,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       if (prepareReviewLaunch) {
         if (settings.accountsChanged()) return accountChanged()
         try {
-          writeReviewLaunch(worktree, repo, reviewPr, limitOverride?.agent ?? null)
+          writeReviewLaunch(worktree, repo, reviewPr, settings.limitedTo)
         } catch {
           return stop(`리뷰 실행 정보를 저장하지 못했다. 남은 워크트리 ${worktree} 로 다시 띄운다`)
         }
