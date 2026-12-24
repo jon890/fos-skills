@@ -90,3 +90,13 @@ describe("보내기 전 질문 검사", () => {
     assert.deepEqual(askProblems("confirm", "스펙: https://github.com/o/r/blob/feat/x/docs/spec.md 목표와 범위 요약"), [])
   })
 })
+
+describe("보내기 전 질문 검사: 경계", () => {
+  const local = (text: string) => askProblems("confirm", `https://github.com/o/r/blob/x/a.md\n${text}`).some((problem) => problem.includes("이 머신의 경로"))
+
+  test("앞에 기호나 글이 붙은 이 머신 경로도 막고, 주소와 다른 머신 경로는 막지 않는다", () => {
+    for (const text of ["file:///Users/me/spec.md", "참고:/Users/me/spec.md", "</home/me/a.md>", "[스펙](/Users/me/spec.md)", "「/tmp/a.md」", "~/notes.md", "| /var/a |"])
+      assert.equal(local(text), true, text)
+    for (const text of ["https://ex.com/home/a", "https://ex.com/#/home/a", "server:/opt/app", "docs/home/a.md", "./tmp/a", "a~/b"]) assert.equal(local(text), false, text)
+  })
+})

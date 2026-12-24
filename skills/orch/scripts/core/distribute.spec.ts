@@ -282,3 +282,16 @@ describe("인계 요약과 다시 보내기", () => {
     })
   }
 })
+
+describe("지시서의 이 맥 경로 찾기: 붙은 글", () => {
+  const refs = (text: string, ...local: string[]) => specLocalRefs(text, (path) => local.includes(path))
+
+  test("조사, 줄 번호, 낫표가 붙은 경로와 한글 폴더로 시작하는 경로를 찾는다", () => {
+    const plan = ".orch/data/feat-a/plan.md"
+    for (const text of [`${plan}를 읽는다`, `${plan}에 적은 순서`, `${plan}:12 를 본다`, `${plan}:12-20을 본다`, `「${plan}」를 본다`, `『${plan}』`]) assert.deepEqual(refs(text, plan), [plan], text)
+    assert.deepEqual(refs("메모/비공개.md 를 읽는다", "메모/비공개.md"), ["메모/비공개.md"])
+    assert.deepEqual(refs(".orch/data/메모/정리에를 본다", ".orch/data/메모/정리에를"), [".orch/data/메모/정리에를"], "이름이 그대로 있으면 자르지 않는다")
+    assert.deepEqual(refs(`메모/나.md 와 ${plan}`, plan, "메모/나.md"), ["메모/나.md", plan], "처음 나온 순서")
+    assert.deepEqual(refs("https://example.com/메모/나.md", "메모/나.md", "/메모/나.md"), [])
+  })
+})

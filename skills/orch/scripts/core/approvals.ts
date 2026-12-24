@@ -15,8 +15,9 @@ export type AddInput = Omit<Approval, "version" | "state" | "createdAt" | "close
 export type AddResult = { file: ApprovalFile; entry: Approval; replaced: boolean; kept: boolean } | { file: ApprovalFile; error: "kind" | "content"; openKind: ApprovalKind }
 export const KEEP_DAYS = 7
 const HANGUL = /[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7A3]/
-const COMMAND_TOKEN = /^[A-Za-z_./~][A-Za-z0-9_./~+-]*$/
-const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/
+const COMMAND_TOKEN = /^(?:[A-Za-z_./~]|\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\})[A-Za-z0-9_./~+-]*$/
+// 명령 앞의 묶음 괄호와 환경 변수. 값은 따옴표 안의 빈칸까지 한 값으로 읽는다
+const COMMAND_PREFIX = /^(?:[({]\s*)*(?:[A-Za-z_]\w*=(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\])*\s+)*/
 // 다른 머신의 명령일 수 있어 PATH 는 보지 않는다. 첫 토큰이 명령 꼴이면 인자 속 한글은 받는다.
 export const COMMAND_STEP_HINT = "다른 세션이나 다른 머신에서 할 사람 단계는 --kind step 을 쓴다"
 
@@ -34,10 +35,7 @@ export function commandStepRefusal(command: string): string | null {
   const trimmed = command.trim()
   if (!trimmed) return null
   if (HANGUL.test(trimmed[0] ?? "")) return COMMAND_STEP_HINT
-  const tokens = trimmed.split(/\s+/)
-  let index = 0
-  while (index < tokens.length && ENV_ASSIGN.test(tokens[index] ?? "")) index += 1
-  const first = stripQuotes(tokens[index] ?? "")
+  const first = stripQuotes(trimmed.replace(COMMAND_PREFIX, "").split(/\s+/)[0] ?? "")
   if (first && COMMAND_TOKEN.test(first)) return null
   if (koreanSentence(trimmed) || HANGUL.test(first[0] ?? "")) return COMMAND_STEP_HINT
   return null
