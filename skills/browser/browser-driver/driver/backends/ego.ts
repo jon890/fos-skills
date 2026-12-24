@@ -314,7 +314,12 @@ export class EgoBackend extends Backend {
         ;[want, source] = resolveProfile()
       }
       eprint(`reset 대상 프로필: ${pyTruthy(want) ? pyStrOf(want) : "(ego 의 기본 프로필)"} — ${source || "아무 호출자도 정하지 않았다"}`)
-      pick = "let refused = null;\n" + this.spaceJs(want, false)
+      // 프로필은 open 과 reset 이 따로 해석한다. open 에만 용도를 준 공간은 여기서 잡히지 않으므로 남았다고 알린다
+      pick =
+        "let refused = null;\n" +
+        this.spaceJs(want, false) +
+        "const others = task ? [] : spaces.filter((s) => s.ownership === 'agent' && s.profileId && s.profileId !== prof.id\n" +
+        "  && (s.name === base || numbered(s.name))).map((s) => [s.id, s.name, s.profileId]);\n"
     } else {
       // id 로 고르면 이름과 프로필 해석을 거치지 않는다. 사용자가 제어권을 가져간 공간과
       // 기본 공간은 닫지 않는다. 판정은 이 id 의 공간 하나를 보고 그 결과를 돌려준다.
@@ -340,7 +345,7 @@ export class EgoBackend extends Backend {
         "}\n" +
         "const res = task ? await task.finish({ keep }) : null;\n" +
         "__out(JSON.stringify({ space: task ? task.spaceId : null,\n" +
-        "  refused, res, closing }));\n",
+        `  refused, res, closing${spaceId === null ? ", others" : ""} }));\n`,
     )
     const result = loadJson(jsonResultLine(raw)) as Map<string, any>
     const refused = result.get("refused")
@@ -356,6 +361,12 @@ export class EgoBackend extends Backend {
     const res = result.get("res") as Map<string, any> | null
     if (res === null) {
       eprint("reset 대상 공간: (공간 없음)")
+      for (const [id, name, owner] of (result.get("others") ?? []) as [unknown, string, unknown][]) {
+        eprint(
+          `공간 ${pyStrOf(id)} 는 닫지 않았다: "${name}" 은 다른 프로필(${pyStrOf(owner)})의 공간이다. ` +
+            `이 작업이 연 것이면 open 에 준 ${PROFILE_ENV} 이나 ${PURPOSE_ENV} 를 붙여 reset 을 다시 부른다`,
+        )
+      }
       return null
     }
     const space = pyStrOf(result.get("space"))

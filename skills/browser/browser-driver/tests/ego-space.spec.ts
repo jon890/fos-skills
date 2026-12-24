@@ -304,6 +304,16 @@ describe("pages 와 reset", () => {
     assert.ok(done.stderr.endsWith("reset 대상 공간: (공간 없음)\n"))
   })
 
+  test("reset 이 다른 프로필로 연 같은 이름의 공간을 남기면 마지막 줄로 알린다", (t) => {
+    const env = { BROWSER_EGO_SPACE: "작업" }
+    const spaces = [space("작업", { profile: "Profile 2", id: 47 }), space("다른 작업", { profile: "Profile 2", id: 48 }), space("작업", { profile: "Profile 3", ownership: "user", id: 49 })]
+    const done = exec(t, ["reset"], env, spaces).done
+    assert.deepEqual([done.code, done.stdout], [0, ""])
+    const last = done.stderr.trimEnd().split("\n").at(-1)!
+    assert.ok(last.startsWith('공간 47 는 닫지 않았다: "작업" 은 다른 프로필(Profile 2)의 공간이다.'), done.stderr)
+    assert.ok(!/4[89]/.test(done.stderr), done.stderr)
+  })
+
   test("pages 와 reset 은 관계없는 공간을 만들거나 쓰지 않는다", (t) => {
     const spaces = [space("browser-driver/Default"), space("작업", { ownership: "user" })]
     for (const cmd of ["pages", "reset"]) {

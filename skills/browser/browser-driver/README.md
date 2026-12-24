@@ -225,6 +225,8 @@ ego 0.6.5 부터는 page 를 쓴 스크립트의 출력 뒤에 공간 상태 줄
   `reset` 은 `openedBy` 가 `agent` 인 page 를 닫고 공간까지 닫는다. 사용자가 연 탭과 ego 가
   소유를 판정하지 못한 page 가 있으면 그것은 남고, 공간도 남는다. 남아도 종료 코드는 0 이고
   닫았는지 남겼는지는 stderr 의 마지막 줄이 알린다.
+  이름은 같은데 다른 프로필로 연 공간은 닫지 않고, 남았다는 것과 그 프로필을 stderr 에 알린다.
+  `open` 에 준 `BROWSER_EGO_PROFILE` 이나 `BROWSER_EGO_PURPOSE` 를 `reset` 에도 붙인다.
 
   **공간은 page 를 하나씩 닫아서가 아니라 `task.finish({ keep })` 한 번으로 닫는다.**
   에이전트 page 를 먼저 다 닫으면 ego 가 빈 탭을 하나 다시 만들어 두고 공간의 소유를 사용자로
