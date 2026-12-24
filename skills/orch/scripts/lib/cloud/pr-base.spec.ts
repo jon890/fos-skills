@@ -11,7 +11,7 @@ import type { RunResult } from "../proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
 import { ownMark } from "../spec/common-document.ts"
 import { readSpecFrontmatter } from "../spec/spec-frontmatter.ts"
-import { recoverClouds, replayLock, startCloudWaits } from "./dispatch.ts"
+import { replayLock, startCloudWaits } from "./dispatch.ts"
 import { cloudOnlyProblem, startBase } from "./gate.ts"
 import { cloudRecords } from "./records.ts"
 import { cloudClone, type CloudStart, type StartInput } from "./start.ts"
@@ -106,23 +106,12 @@ test("pr_base 가 없거나 기본 브랜치면 원격을 묻지 않고 지금�
   assert.deepEqual([cloudRecords(world.repo)[0].base, cloudRecords(world.repo)[0].row.args], [undefined, ["--spec", "a.md", "--name", "a"]])
 })
 
-test("클라우드에서 막혔거나 세션 없이 끝나 맥에서 띄울 항목은 같은 base 로 띄운다", async () => {
-  const args = ["--base", BASE, "--spec", "a.md", "--name", "a"]
-  world.remoteBranches = null
-  await dispatch(spec(`pr_base: ${BASE}`))
-  await again()
-  assert.deepEqual(waiting().args, args)
-  world.remoteBranches = [BASE]
-  result = { kind: "none", reason: "폴더를 신뢰하지 않았다" }
-  await again()
-  await world.run(() => recoverClouds(world.repo, world.now))
-  assert.deepEqual([started.length, waiting().cloudReturned, waiting().args], [1, "폴더를 신뢰하지 않았다", args])
-})
-
-test("기다리는 사이 pr_base 를 지우면 맥에서 띄울 인자에서도 뺀다", async () => {
-  await dispatch(spec(`pr_base: ${BASE}`))
-  spec()
-  result = { kind: "none", reason: "실패" }
-  await again()
-  assert.deepEqual(waiting().args, ["--spec", "a.md", "--name", "a"])
+test("맥으로 넘기는 항목의 인자는 등록한 그대로 둔다. --base 를 적으면 다시 대기할 때 클라우드 표시를 잃는다", async () => {
+  const args = ["--spec", "a.md", "--name", "a"]
+  for (const base of ["main", BASE]) {
+    await editLaunchWaits(world.repo, (rows) => void rows.splice(0))
+    world.remoteBranches = null
+    await dispatch(spec(`pr_base: ${base}`))
+    assert.deepEqual(waiting()?.args ?? cloudRecords(world.repo)[0].row.args, args)
+  }
 })

@@ -80,6 +80,17 @@ test("클라우드 사용량이 기준을 넘었으면 맥에서 바로 시작�
   assert.deepEqual([macStarts(), waits()], [1, []], both(done))
 })
 
+test("pr_base 를 적어도 클라우드 표시를 얻고, 클라우드에서 시작하지 못하면 그 브랜치에서 맥의 워크트리를 만든다", async () => {
+  mark("cloud: true", "pr_base: design/x")
+  cloudOpen()
+  await start()
+  assert.deepEqual([macStarts(), waits().map((row) => row.cloudFirst)], [0, [true]])
+  rmSync(loopFile())
+  const done = await start()
+  assert.equal(macStarts(), 1, both(done))
+  assert.ok(lines("make ")[0].endsWith(" --base design/x"), lines("make ")[0])
+})
+
 test("상주 루프가 멈추면 클라우드를 기다리던 작업도 같은 명령을 다시 불러 맥에서 한 번 시작한다", async () => {
   cloudOpen()
   await start()

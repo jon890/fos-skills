@@ -40,7 +40,7 @@ import { pathOf } from "../paths.ts"
 import { ownsQueueLock } from "../queue/queue-lock.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
 import { allLiveSpecPaths, liveSpecPaths, siblingSpecs } from "../spec/spec.ts"
-import { readSpecFrontmatter, specMeta, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
+import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { boardItemOf, boardMoved, cloudBoardItem, cloudIssue, linkCloudIssue, madeItem, noteWaitBoard, takenItem } from "./board.ts"
 import {
   cloudEnabled,
@@ -391,33 +391,12 @@ function requireLock(repo: string, held: string): void {
   if (!ownsQueueLock(replayLock(repo), held)) throw new Error("대기 목록 재시도 잠금을 쥐지 않아 클라우드에서 시작하지 않는다. 다른 실행이 같은 항목을 복구하거나 시작할 수 있다")
 }
 
-// 클라우드에서 시작하지 못해 맥에서 띄울 때도 같은 base 를 쓰게, 띄우기 인자 맨 앞에 지시서의 pr_base 를 적는다.
-// 사람이 --base 를 준 요청은 클라우드 표시를 얻지 못하므로(launch-worker 의 cloudWish) 표시한 항목의 맨 앞 --base 는 여기서 적은 것이다
-function withBase(args: string[], base: string | null): string[] {
-  const own = args[0] === "--base" ? args.slice(2) : args
-  return base ? ["--base", base, ...own] : own
-}
-
-async function syncBases(repo: string, marked: (row: LaunchWait) => unknown): Promise<void> {
-  const next = (row: LaunchWait): string[] | null => {
-    if (!marked(row) || row.cloudOnly) return null
-    const meta = specMeta(row.spec)
-    const args = meta && withBase(row.args, prBaseOf(meta))
-    return args && JSON.stringify(args) !== JSON.stringify(row.args) ? args : null
-  }
-  if (!launchWaits(repo).some(next)) return
-  await editLaunchWaits(repo, (rows) => {
-    for (const row of rows) row.args = next(row) ?? row.args
-  })
-}
-
 // held 는 acquireQueueLock 이 준 재시도 잠금의 값이다. 앞 항목의 시작이 오래 걸리므로 항목마다 다시 확인한다.
 // 표시한 항목을 등록 순서대로 시작한다. 맥의 자리는 보지 않고, 맨 앞이 아니어도 본다. 시작하지 못한 항목은 맥의 차례로 넘긴다
 export async function startCloudWaits(repo: string, held: string, given: CloudDeps = {}): Promise<void> {
   requireLock(repo, held)
   const deps = { now: Date.now, log: () => {}, start: startCloudSession, gate: () => openPrGate(repo), ...given }
   const marked = (row: LaunchWait) => row.cloud && row.spec && row.command === "launch" && !row.outcome && row.claimedAt === undefined
-  await syncBases(repo, marked)
   const waits = launchWaits(repo)
   let rows = waits.filter(marked)
   if (rows.length === 0 && !waits.some((row) => row.cloudOnly)) return
