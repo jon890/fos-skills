@@ -24,8 +24,8 @@
 //   1  원본에 index.json 이 없거나 읽지 못했다, 새 폴더가 이미 있다
 //   2  사용법 오류
 
-import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
-import { basename, dirname, join, resolve, sep } from "node:path"
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 
@@ -61,6 +61,20 @@ function realTarget(path: string): string {
   return existsSync(path) ? realpathSync(path) : join(realTarget(dirname(path)), basename(path))
 }
 
+// cpSync 는 상대 링크를 원본의 절대 경로로 바꾼다. 계획 폴더 안을 가리키던 링크는 원래 글자로 다시 만든다. 아니면 --move 뒤에 끊긴다.
+// 폴더 밖을 가리키는 링크는 자리가 바뀌면 상대 경로가 틀려 절대 경로로 둔다
+function restoreInnerLinks(from: string, to: string): void {
+  for (const entry of readdirSync(from, { recursive: true, withFileTypes: true })) {
+    if (!entry.isSymbolicLink()) continue
+    const link = join(entry.parentPath, entry.name)
+    const target = readlinkSync(link)
+    if (isAbsolute(target) || !resolve(entry.parentPath, target).startsWith(from + sep)) continue
+    const copied = join(to, relative(from, link))
+    rmSync(copied)
+    symlinkSync(target, copied)
+  }
+}
+
 // 원본 계획을 새 폴더로 복사하고(move 면 옮기고) name 을 맞춘다
 export function copyPlan(source: string, dest: string, move = false): { before: unknown; after: string } {
   if (!existsSync(join(source, "index.json"))) throw new PlanCopyError(`${source}: 계획 폴더가 아니다(index.json 이 없다)`)
@@ -73,6 +87,7 @@ export function copyPlan(source: string, dest: string, move = false): { before: 
   mkdirSync(dirname(to), { recursive: true })
   // 원본이 심볼릭 링크면 링크가 아니라 실제 폴더를 복사한다. 링크를 복사하면 name 을 맞출 때 원본이 바뀐다
   cpSync(from, to, { recursive: true })
+  restoreInnerLinks(from, to)
   const result = alignPlanName(dest)
   if (move) rmSync(source, { recursive: true, force: true })
   return result
