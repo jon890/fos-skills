@@ -834,6 +834,32 @@ describe("짧은 출력", () => {
     exists(path, out.join("\n"))
   })
 
+  test("sweepLine 은 공백이 든 워크트리 경로를 자르거나 앞 워크트리의 것으로 내지 않는다", async () => {
+    const ctx: SweepContext = { path: "/w/first" }
+    const path = "/w/My Work/second"
+    for (const [line, want] of [
+      [`정리 ${path} (feat-b, PR #1 MERGED)`, null],
+      ["  건너뜀: 커밋 안 된 변경. 다음 실행에서 다시 시도한다", `KEPT ${path} 커밋 안 된 변경`],
+      ["  worktree 와 로컬 브랜치를 지울 것 feat-b", `WOULD-REMOVE ${path}`],
+      [`  removed ${path}`, `REMOVED ${path}`],
+      [`  남김: 사용자 보유 터미널 (${path}). 근거: 화면이 작업 중이다`, `KEPT ${path} 사용자 보유 터미널 근거: 화면이 작업 중이다`],
+      [`남김 ${path}: 끊긴 worker ctx_1`, `KEPT ${path} 끊긴 worker ctx_1`],
+      [`건너뜀 ${path}: 커밋 안 된 변경`, `KEPT ${path} 커밋 안 된 변경`],
+      [`건너뜀 detached ${path}: HEAD 가 원격에 없다`, `KEPT ${path} HEAD 가 원격에 없다`],
+      [`건너뜀 리뷰 워크트리 ${path} (#3): gh 조회 실패`, `KEPT ${path} gh 조회 실패`],
+      [`남김 검증 워크트리 ${path} (기록 a): 6시간이 지나지 않았다`, `KEPT ${path} 6시간이 지나지 않았다`],
+      [`옛 검증 워크트리 ${path}: 직접 정리한다`, `KEPT ${path} 옛 검증 워크트리: 직접 정리한다`],
+      [`리뷰 워크트리 삭제 ${path} (#3)`, `REMOVED ${path}`],
+      [`detached 워크트리 삭제 ${path}`, `REMOVED ${path}`],
+      [`검증 워크트리를 지울 것 ${path} (기록 a)`, `WOULD-REMOVE ${path}`],
+      [`detached 워크트리를 지울 것 ${path}`, `WOULD-REMOVE ${path}`],
+      [`남은 폴더 옮김 ${path} -> /t/second`, `REMOVED ${path}`],
+      [`남은 폴더를 휴지통으로 옮길 것 ${path}`, `WOULD-REMOVE ${path}`],
+      [`없음: ${path}`, `KEPT ${path} 없음`],
+    ] as const)
+      assert.equal(sweepLine(line, ctx), want, line)
+  })
+
   test("sweepLine 은 실패 줄을 지움 줄보다 먼저 보고, 지시서 남김과 건너뜀을 KEPT 로 바꾼다", async () => {
     const ctx: SweepContext = { path: null }
     assert.equal(sweepLine("원격 브랜치 삭제 실패 b: e", ctx), "FAILED b e")
