@@ -46,6 +46,11 @@ describe("check_reply_body", () => {
     assert.deepEqual([done.code, done.stdout], [0, ""])
   })
 
+  test("워크플로의 조건과 멘션은 대소문자를 가리지 않으므로 대소문자가 달라도 걸린다", (t) => {
+    const done = check(t, "@Claude 와 /Review 와 @Dependabot\n")
+    assert.equal(done.out, `F0:1: 재트리거 토큰 \`@Claude\`\nF0:1: 재트리거 토큰 \`/Review\`\nF0:1: 재트리거 토큰 \`@Dependabot\`\n${GUIDE}`)
+  })
+
   test("하이픈이나 마침표가 이어지면 걸린다", (t) => {
     const done = check(t, "/review-all @claude.\n")
     assert.equal(done.out, `F0:1: 재트리거 토큰 \`/review\`\nF0:1: 재트리거 토큰 \`@claude\`\n${GUIDE}`)

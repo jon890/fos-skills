@@ -14,6 +14,7 @@
 //
 // 재트리거 토큰
 //   봇 워크플로의 `if:` 조건이 본문을 부분 문자열로 맞춰 본다.
+//   이 비교(`contains`)와 멘션은 대소문자를 가리지 않으므로 `@Claude` 도 잡는다.
 //   회신 본문이 `## /review 반영 완료` 로 시작하면 `/review` 를 찾는 issue_comment 트리거가 발동한다.
 //
 // auto-link
@@ -32,7 +33,7 @@ const W = "[\\p{L}\\p{N}_]"
 const NOT_W_AFTER = `(?!${W})`
 const NOT_W_BEFORE = `(?<!${W})`
 
-const TRIGGER = new RegExp(`(?:/review|@claude|@github-actions|@dependabot)${NOT_W_AFTER}`, "gu")
+const TRIGGER = new RegExp(`(?:/review|@claude|@github-actions|@dependabot)${NOT_W_AFTER}`, "giu")
 const NAME = "[\\p{L}\\p{N}_.-]+"
 const AUTOLINK = new RegExp(`(?:${NAME}/${NAME})?#\\p{Nd}+|${NOT_W_BEFORE}GH-\\p{Nd}+${NOT_W_AFTER}`, "gu")
 const CODE_SPAN = /`[^`\n]*`/g
