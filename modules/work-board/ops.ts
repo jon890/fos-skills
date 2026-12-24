@@ -1208,6 +1208,9 @@ export function recordAuto(item: Item, pre: Snap, flag: AutoFlag, now: Date): vo
   item["auto-undo"] = { kind: flag.kind, pr: flag.pr, at: matches ? old.at : localIso(now), before: nested(before), after: nested(after) }
 }
 
+// 줄을 고쳐 항목이 끝날 때 상태와 함께 바뀌는 칸
+const ROW_FIX_FIELDS = ["worktree", "feature-final-pr"]
+
 // 자동 반영 뒤에 줄을 고쳤으면(pr-row --detach, --move) 그 반영 때문에 함께 바뀐 값을 기록에 더한다. 빠지면 되돌린 뒤에도 머지 표시와 마지막 PR 이 남는다.
 // 줄을 고친 일 자체와 반영 전에 적힌 마지막 PR 은 되돌리지 않는다. 항목 상태는 되돌릴 때 줄을 보고 정한다. pre 는 줄을 고치기 직전 모습이다
 function recordRowFix(item: Item, pre: Snap): void {
@@ -1231,7 +1234,8 @@ function recordRowFix(item: Item, pre: Snap): void {
     // 줄을 다시 고칠 때마다 새로 적는다. 반영 전부터 있던 표시는 기록에 없으므로 그대로 둔다
     if (old.every(own) && marks.every((key) => !(key in before) || own(key)))
       for (const key of new Set([...old, ...marks])) {
-        const [was, now] = [before[key] ?? pre[key], post[key]] as RowCore[]
+        // 기록에 없던 줄의 진행 문구는 줄을 고친 일이 지운 것이라 담지 않는다
+        const [was, now] = [before[key] ?? post[key], post[key]] as RowCore[]
         before[key] = { ...now, prs: unmarked(now), progress: was.progress, "wait-note": was["wait-note"] }
         after[key] = now
         if (!sameValue(before[key], now)) continue
@@ -1241,19 +1245,13 @@ function recordRowFix(item: Item, pre: Snap): void {
   }
   const without = structuredClone(item)
   restoreAuto(without, before)
-  if (!rowsItemDone(without, openStepCount(without))) {
-    for (const key of ["worktree", "feature-final-pr"]) {
+  // 반영이 없었어도 끝났을 항목이면 줄을 고친 일이 끝낸 것이라 더하지 않는다
+  if (!rowsItemDone(without, openStepCount(without)))
+    for (const key of ROW_FIX_FIELDS) {
       if (sameValue(pre[key], post[key]) || (key in after && !sameValue(pre[key], after[key]))) continue
       if (!(key in before)) before[key] = pre[key]
       after[key] = post[key]
     }
-  } else if (post.status === "done" && after.status === "done") {
-    // 줄을 고쳐 이 반영이 없었어도 끝났을 항목이 됐으면 되돌려도 다시 열지 않는다
-    for (const key of ["status", "worktree"]) {
-      delete before[key]
-      delete after[key]
-    }
-  }
   item["auto-undo"] = { ...record, before: nested(before), after: nested(after) }
 }
 
@@ -1394,15 +1392,31 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     if (!record) throw new Refused(`되돌릴 자동 반영이 없다: ${id}`)
     const now = snapshot(item)
     const after = flat(record.after)
+    const before = flat(record.before)
+    // 상태가 기록에 없으면 항목을 끝낸 것은 줄을 고친 일이다. 그때 더한 칸이 뒤에 바뀌었으면 거절하지 않고 지금 값을 둔다
+    if (!("status" in after))
+      for (const key of ROW_FIX_FIELDS) {
+        // 반영이 직접 지운 마지막 PR 은 앞 값을 잃지 않게 전처럼 거절한다
+        if (sameValue(now[key], after[key]) || (key === "feature-final-pr" && after[key] === null)) continue
+        delete before[key]
+        delete after[key]
+      }
     const moved = Object.keys(after).filter((key) => !sameValue(now[key], after[key]))
     if (moved.length) throw new Refused(`반영 뒤 바뀐 것이 있어 되돌리지 않는다: ${moved.map(autoLabel).join(", ")}`)
     const pr = String(record.pr)
     const current = String(item.pr ?? "").match(/\d+/g) ?? []
-    const before = flat(record.before)
     const closed = item.status === "done" && rowsItemDone(item, openStepCount(item))
     restoreAuto(item, before)
-    // 반영 뒤 줄을 고쳐 끝난 항목은 상태가 기록에 없다. 되돌려 줄이나 단계가 다시 열렸으면 doing 이다
-    if (closed && !("status" in before) && hasPrRows(item) && !rowsItemDone(item, openStepCount(item))) item.status = "doing"
+    if (closed && hasPrRows(item)) {
+      if (!rowsItemDone(item, openStepCount(item))) {
+        // 반영 뒤 줄을 고쳐 끝난 항목은 상태가 기록에 없다. 줄이나 단계가 다시 열렸으면 doing 이다
+        if (!("status" in before)) item.status = "doing"
+      } else if (absorbedIds(item).length === 0) {
+        // 줄을 고쳐 이 반영이 없었어도 끝났을 항목이 됐으면 다시 열지 않는다
+        item.status = "done"
+        delete item.worktree
+      }
+    }
     if (record.kind === "merge" || record.kind === "link") {
       item["auto-undone"] = [...new Set([...undonePrs(item), pr])]
       // 반영 전의 PR 에 그 뒤로 이은 PR 을 더하고 되돌리는 PR 만 뺀다

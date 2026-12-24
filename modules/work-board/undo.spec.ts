@@ -241,3 +241,59 @@ test("머지가 지운 진행 문구는 그 PR 을 줄에서 뺀 뒤 되돌려�
     assert.deepEqual([first.progress, first["wait-note"]], [progress, "검수"])
   }
 })
+
+test("머지한 PR 을 뗐다가 제자리에 놓아도 반영 전 상태와 워크트리로 돌아간다", () => {
+  for (const status of ["doing", "wait"]) {
+    seed({ status, pr: 70, "merged-pr": 77, "pr-rows": [row(1, merged(77), open(70))] })
+    ok(rowMerge)
+    ok(detach(1, "70"))
+    ok(move(1, "70"))
+    ok(undo)
+    assert.deepEqual(state(), [status, undefined, "w", ["77m 70"]])
+  }
+})
+
+test("줄을 고쳐 끝났다가 그 PR 을 뗀 항목은 되돌려도 워크트리가 살아나거나 거절되지 않는다", () => {
+  const reflect: BoardOp = { kind: "set", id: "a", fields: { pr: "", "merged-pr": "60, 77, 70" }, auto: merge70 }
+  const base = { pr: 70, "merged-pr": "60, 77", "feature-final-pr": 77 }
+  seed({ ...base, "pr-rows": [row(1, merged(60)), row(2, merged(77))] })
+  ok(reflect)
+  ok(move(2, "70"))
+  ok(detach(2, "70"))
+  ok(undo)
+  assert.deepEqual(state(), ["done", 77, undefined, ["60m", "77m"]])
+
+  seed({ ...base, "pr-rows": [row(1), row(2, merged(77))] })
+  ok(reflect)
+  ok(move(1, "70"))
+  ok(detach(1, "70"))
+  ok({ kind: "set", id: "a", fields: { worktree: "w2" } })
+  ok(undo)
+  assert.deepEqual(state(), ["doing", 77, "w2", ["", "77m"]])
+})
+
+test("줄에 잘못 건 PR 을 뗀 뒤 그 줄에 새 문구를 적거나 다른 PR 을 걸어도 되돌리고 새 값을 지킨다", () => {
+  for (const [next, rows, text] of [
+    [{ kind: "pr-row", id: "a", number: 1, progress: "새 문구" }, ["", ""], "새 문구"],
+    [move(1, "77"), ["77m", ""], undefined],
+  ] as [BoardOp, string[], string | undefined][]) {
+    seed({ pr: 70, "merged-pr": 77, "pr-rows": [{ ...row(1), progress: { text: "옛 문구", status: "계획 전" } }, row(2)] })
+    ok({ kind: "set", id: "a", fields: { pr: "", "merged-pr": "77, 70" }, auto: merge70 })
+    ok(move(1, "70"))
+    ok(detach(1, "70"))
+    ok(next)
+    ok(undo)
+    assert.deepEqual(state(), ["doing", undefined, "w", rows])
+    const [first] = readBoard(file).items[0]["pr-rows"] as { progress?: { text: string } }[]
+    assert.equal(first.progress?.text, text)
+  }
+})
+
+test("머지가 지운 마지막 PR 을 다른 PR 이 새로 적었으면 되돌리기를 거절한다", () => {
+  seed({ pr: 70, "merged-pr": "77, 88", "feature-final-pr": 77, "pr-rows": [row(1), row(2, merged(77), merged(88))] })
+  ok({ kind: "feature-advance", id: "a", pr: "70", done: "1", status: "doing", guard: {}, auto: merge70 })
+  ok(move(1, "88"))
+  assert.deepEqual(state(), ["done", 88, undefined, ["88m", "77m"]])
+  const refused = transact(file, () => [undo])
+  assert.match(refused.ok ? "되돌렸다" : refused.refusal.message, /feature-final-pr 칸/)
+})
