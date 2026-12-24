@@ -244,6 +244,14 @@ describe("실패한 저장소", () => {
     assert.equal((await turns())[a].skipped, "다른 실행이 판정하고 있다")
   })
 
+  test("이 루프의 로그에는 합계와 알림 결과만 남기고 대상마다의 줄은 남기지 않는다", async () => {
+    target("a")
+    child = () => ({ stdout: "주인 없음 알림 대상 /a/left: 커밋이 남았다\n주인 없음 합계 지울대상=0 알림대상=1\n주인 없음 알림: 1개\n주인 없음 알림 실패: 응답이 없다\n" })
+    await step()
+    assert.doesNotMatch(log(), /알림 대상 /)
+    for (const kept of ["주인 없음 합계 지울대상=0 알림대상=1", "주인 없음 알림: 1개", "주인 없음 알림 실패: 응답이 없다"]) assert.ok(log().includes(kept), kept)
+  })
+
   test("본 시각은 띄우기 전에 적어 도중에 죽어도 같은 저장소가 다시 맨 앞에 오지 않는다", async () => {
     const a = target("a")
     let during: string | undefined

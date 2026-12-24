@@ -24,7 +24,7 @@ const START_LIMIT_MS = 120_000
 const START_LIMIT_SHARED_MS = 30_000
 
 // 자식 출력에서 loop.log 에 남길 줄. 대상마다의 줄은 그 저장소의 기록에 있다
-const KEPT_LINE = /^주인 없음 (?:합계|건너뜀|알림)/
+const KEPT_LINE = /^주인 없음 (?:합계|건너뜀:|알림:|알림 실패:)/
 
 export async function sweepOtherRepos(ctx: StepContext, _state: StepState): Promise<StepResult> {
   if (process.env.ORCH_DIR) return {}
