@@ -17,9 +17,16 @@ import { callIn } from "../../tests/helpers/queue-world.ts"
 import { serve } from "../../tests/fixtures/notify-conflicts-run.ts"
 import { main as orch } from "../../bin/orch.ts"
 import { throughEntry } from "../../tests/helpers/entry-start.ts"
+import { noticeHead } from "../../tests/helpers/notice-head.ts"
+import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
+import { withGitHub } from "../lib/github/port.ts"
+import type { PrFacts } from "../lib/github/types.ts"
 import { conflictGit } from "../../tests/helpers/conflict-git.ts"
 import { runBody } from "../../tests/fixtures/node-body.ts"
 import { registerRun } from "../lib/coordinator/loop.ts"
+import { settleConflicts } from "../loop/steps/conflicts.ts"
+import { context } from "../loop/steps/context.ts"
+import type { StepContext, StepState } from "../loop/steps/context.ts"
 import { RunDeadline } from "../lib/proc.ts"
 import type { Runner } from "../lib/proc.ts"
 
@@ -82,6 +89,8 @@ let refuseSend = false
 let sendTimesOut = false
 // 켜면 Orca 가 메시지를 받은 뒤 응답하지 않아 그 명령 하나의 한도(60초)에 걸린다
 let sendHangs = false
+// 루프가 코디네이터에게 보낸 알림. `<종류> <본문 첫머리>` 다
+let notices: string[] = []
 
 function git(cwd: string, ...args: string[]): string {
   return must(memoryGit, args, cwd, env as Record<string, string>).trim()
@@ -146,6 +155,11 @@ async function inWorld(action: () => Promise<number>) {
       orca: (argv, opts) => {
         // worker-show 는 보내기가 가드 바로 앞에서 부른다. 이때 메인을 등록하면 알림의 가드는 지나고 보내기의 가드만 거절한다
         if (refuseSend && argv[2] === "worker-show") registerRun(repo, "run_main", null)
+        if (argv[2] === "send" && argv.includes("--payload")) {
+          const opt = (name: string) => argv[argv.indexOf(name) + 1]
+          notices.push(`${(JSON.parse(opt("--payload")) as { kind: string }).kind} ${noticeHead(opt("--body"))}`)
+          return { code: 0, stdout: JSON.stringify({ ok: true, result: { message: { id: "msg_notice" } } }) + "\n", stderr: "", timedOut: false }
+        }
         const done = runBody(FAKE_ORCA, argv, opts)
         if (sendTimesOut && argv[2] === "send") throw new RunDeadline()
         if (sendHangs && argv[2] === "send") return { code: 124, stdout: "", stderr: "", timedOut: true }
@@ -237,6 +251,11 @@ function stateFile(): string {
   return join(repo, ".orch/state/notify-conflicts.json")
 }
 
+// 임시 파일 자리에 폴더를 두어 알린 기록의 쓰기만 실패하게 한다
+function blockState(): void {
+  mkdirSync(`${stateFile()}.${process.pid}.tmp`, { recursive: true })
+}
+
 function baseSha(): string {
   return git(repo, "rev-parse", "origin/main")
 }
@@ -291,6 +310,7 @@ beforeEach(() => {
   refuseSend = false
   sendTimesOut = false
   sendHangs = false
+  notices = []
   hookCode = 0
 })
 
@@ -491,6 +511,41 @@ describe("살아 있는 dispatch", () => {
     assert.match(reasons[0] ?? "", /갔는지 모른다/)
     assert.equal(reasons[1], reasons[0])
     assert.deepEqual(JSON.parse(readFileSync(stateFile(), "utf8")), { [featKey()]: "ctx_live" })
+  })
+
+  test("알린 기록을 쓰지 못해도 명령은 갔는지 모른다는 줄을 낸다", async () => {
+    setupConflict()
+    sendHangs = true
+    blockState()
+    const r = await notify().catch((error: unknown) => ({ stdout: "", both: String(error) }))
+    assert.equal(r.stdout.match(/^CONFLICT-STALLED 7 ctx_live 에 충돌 알림이 갔는지 모른다\(종료 코드 4\)/gm)?.length, 1, r.both)
+    assert.equal(sent().length, 1)
+  })
+
+  test("알린 기록을 쓰지 못해도 루프는 갔는지 모른다는 알림을 코디네이터에게 한 번 보낸다", async () => {
+    const path = setupConflict()
+    mkdirSync(join(repo, ".orch"), { recursive: true })
+    writeFileSync(join(repo, ".orch/config.json"), JSON.stringify({ pipeline: { authors: ["me"] } }))
+    const rows = JSON.parse(readFileSync(join(tmp, "prs.json"), "utf8")) as PrFacts[]
+    const row = { dispatchId: "ctx_live", dispatchStatus: "dispatched", resource: { worktreeId: `repo::${path}` } }
+    sendHangs = true
+    blockState()
+    const r = await inWorld(async () => {
+      const runs = [{ run: "r", specsDir: null }]
+      const ctx = { ...context(repo, "r", undefined), previous: {}, runs, lookup: { runs, rows: new Map([["r", { ok: true, rows: [row] }]]) }, skipPeerPr: () => false } as unknown as StepContext
+      const state = { prs: { ok: true, mine: rows }, threads: new Map() } as unknown as StepState
+      const github = new (class extends MemoryGitHub {
+        protected override listRows(): PrFacts[] {
+          return rows
+        }
+      })({ user: "me" })
+      await withGitHub(github, () => settleConflicts(ctx, state))
+      return 0
+    })
+    assert.equal(r.code, 0, r.both)
+    assert.deepEqual(notices, ["CONFLICT-STALLED ctx_live 에 충돌 알림이 갔는지 모른다(종료 코드 4). 다시 보내지 않는다. 사용자 판단 필요"], r.both)
+    assert.match(r.stdout, /WATCH-ERROR conflicts: /)
+    assert.equal(sent().length, 1)
   })
 
   test("보내기가 Orca 오류 코드로 거절됐거나 보내기 전의 조회가 실패한 5 는 갔는지 모르는 것이 아니다", () => {

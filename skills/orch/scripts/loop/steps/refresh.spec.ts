@@ -58,9 +58,11 @@ function setup(t: TestContext) {
   const row = { dispatchId: "d1", dispatchStatus: "running", resource: { worktreeId: `repo::${path}` } }
   const reply = (result: unknown): RunResult => ({ code: 0, stdout: `${JSON.stringify({ ok: true, result })}\n`, stderr: "", timedOut: false })
   // timeout 이면 Orca 가 메시지를 받은 뒤 보내기의 시간 한도가 지난다. hang 이면 응답하지 않아 그 명령 하나의 한도(60초)에 걸린다.
-  // garbled 면 메시지를 받은 뒤 읽을 수 없는 응답을 낸다. noticeFail 이면 코디네이터에게 보내는 알림이 실패한다. offline 이면 gh 가 GitHub 에 연결하지 못한다
-  const net = { timeout: false, hang: false, garbled: false, noticeFail: false, offline: false }
+  // garbled 면 메시지를 받은 뒤 읽을 수 없는 응답을 낸다. noticeFail 이면 코디네이터에게 보내는 알림이 실패한다. recordFail 이면 그 알림이 간 뒤 refresh.json 을 쓸 수 없게 된다. offline 이면 gh 가 GitHub 에 연결하지 못한다
+  const net = { timeout: false, hang: false, garbled: false, noticeFail: false, recordFail: false, offline: false }
   const notices: string[] = []
+  // 임시 파일 자리에 폴더를 두어 refresh.json 의 쓰기만 실패하게 한다
+  const blockRecord = () => mkdirSync(join(repo, ".orch", "state", `refresh.json.${process.pid}.tmp`), { recursive: true })
   const runner = (argv: string[], opts: RunOptions, refuse: Runner): RunResult => {
     if (basename(argv[0]) === "git") return git.run(argv.slice(1), { cwd: opts.cwd })
     if (argv[0] === "ps") return { code: 0, stdout: "", stderr: "", timedOut: false }
@@ -70,6 +72,7 @@ function setup(t: TestContext) {
       if (net.noticeFail) return { code: 1, stdout: "", stderr: "offline", timedOut: false }
       const opt = (name: string) => argv[argv.indexOf(name) + 1]
       notices.push(`${(JSON.parse(opt("--payload")) as { kind: string }).kind} ${noticeHead(opt("--body"))}`)
+      if (net.recordFail) blockRecord()
       return reply({ message: { id: "msg_notice" } })
     }
     if (argv[2] === "worker-list") return reply({ workers: [row], page: {} })
@@ -109,7 +112,7 @@ function setup(t: TestContext) {
     return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, { value?: string }>)["7"] : undefined
   }
   const open = () => rmSync(join(repo, ".orch", "state", "loop-runs"), { recursive: true })
-  return { tick, fake, net, record, open, receipt, reject, notices }
+  return { tick, fake, net, record, open, receipt, reject, notices, blockRecord }
 }
 
 // 합치기가 갔는지 모른다고 코디네이터에게 내는 알림
@@ -210,4 +213,29 @@ test("갔는지 모른다는 알림을 보내지 못하면, worker 에게 다시
   assert.deepEqual(notices, [unsure("종료 코드 4")])
   assert.equal(fake.sent().length, 1)
   assert.equal(record()?.value, "d1")
+})
+
+test("refresh.json 을 쓰지 못해도 합치기가 갔는지 모른다는 알림은 한 번 가고, 같은 틱의 GitHub 연결 오류에 가려지지 않는다", async (t) => {
+  const { tick, fake, net, notices, blockRecord } = setup(t)
+  net.hang = true
+  net.offline = true
+  blockRecord()
+  const out = await tick(false, { two: true })
+  assert.match(out, /WATCH-ERROR refresh: .*refresh\.json 을 쓰지 못했다: /)
+  assert.match(out, /#8 update-branch 실패: .*error connecting to/)
+  assert.deepEqual(notices, [unsure("종료 코드 4")])
+  assert.equal(fake.sent().length, 1)
+})
+
+test("앞 틱에 못 보낸 알림을 보낸 뒤 그 표시를 지우지 못해도 같은 틱에 두 번 알리지 않는다", async (t) => {
+  const { tick, fake, net, notices } = setup(t)
+  net.hang = true
+  net.noticeFail = true
+  await tick()
+  assert.deepEqual(notices, [])
+  net.noticeFail = false
+  net.recordFail = true
+  await tick()
+  assert.deepEqual(notices, [unsure("종료 코드 4")])
+  assert.equal(fake.sent().length, 1)
 })

@@ -9,6 +9,7 @@
 //   파일이 없거나 깨졌으면 빈 기록이다.
 //   `unsure:<열쇠>` 는 worker 에게 갔을 수 있지만 아직 결과를 기록하지 않은 충돌이고, 값은 `<dispatch> <이유>` 다. 상주 루프는 코디네이터에게 알린 뒤에만 기록하므로,
 //   그 알림이 실패하면 다음 처리가 worker 에게 다시 보내지 않고 같은 결과를 다시 낸다. concludeConflict 가 지운다.
+//   이 표시를 쓰지 못하면 stderr 에 남기고 결과는 그대로 낸다. 알림은 나가지만 기록이 없어 다음 처리가 worker 에게 다시 보낼 수 있다.
 //
 // PR 하나의 처리: 부르는 쪽이 기록을 보고, 브랜치의 워크트리와 worker 행을 찾은 뒤(lib/worker/workers.ts) 두 함수를 이 순서로 부른다.
 //   resolveConflict   먼저 계약 머리 자동 합치기(lib/pr/contract-merge.ts)를 본다. config.json 의 contracts 절이 있고, 같은 저장소 PR 이고,
@@ -360,6 +361,14 @@ export async function resolveConflict(args: {
     out(`CONFLICT-STALLED ${number} ${reason}`)
     return { kind: "record", value, action: "stalled", worker, reason }
   }
+  const markUnsure = (reason: string): ConflictOutcome => {
+    try {
+      recordNotified(unsureFile, unsureKey, `${dispatch} ${reason}`)
+    } catch (e) {
+      err(`notify-conflicts: #${number} 의 알린 기록을 쓰지 못했다: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    return stalled(reason)
+  }
   const unsure = dryRun ? undefined : loadNotified(unsureFile)[unsureKey]
   if (unsure) return stalled(unsure.slice(unsure.indexOf(" ") + 1), unsure.split(" ")[0])
   const sendArgs = ["--dispatch", dispatch]
@@ -394,13 +403,11 @@ export async function resolveConflict(args: {
   if (verdict.kind === "blocked") return orphaned(out, number, verdict.line, worker, false)
   if (verdict.kind === "stalled") {
     const reason = `${splitNext(verdict.line).head.replace(/^STALLED-START /, "")} 사용자 판단 필요`
-    recordNotified(unsureFile, unsureKey, `${dispatch} ${reason}`)
-    return stalled(reason)
+    return markUnsure(reason)
   }
   if (verdict.kind === "unknown") {
     const reason = `${dispatch} 에 충돌 알림이 갔는지 모른다(${lostReason(sent)}). 다시 보내지 않는다. 사용자 판단 필요`
-    recordNotified(unsureFile, unsureKey, `${dispatch} ${reason}`)
-    return stalled(reason)
+    return markUnsure(reason)
   }
   if (verdict.kind === "failed") {
     out(`  ${dispatch} 에 보내지 못했다(send-to-worker 종료 코드 ${sent.code})`)
