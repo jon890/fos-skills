@@ -25,7 +25,7 @@
 
 ### 1. `cleanup/steps/shared.ts` 에 `lockedWorktrees(repo)`
 
-`git worktree list --porcelain` 의 `locked <이유>` 를 실경로별로 낸다.
+`git worktree list --porcelain` 의 `locked` 줄(이유가 없으면 `locked` 만 나온다)을 실경로별로 낸다.
 
 ### 2. `sweepWorktree` 와 `remove-worktree.ts` 가 맨 앞에서 `남김: 남김 표시` 로 남긴다
 
@@ -33,17 +33,23 @@
 
 `<경로> --reason <이유>`, `--release <경로>`, 인자 없이 목록.
 
-### 4. 테스트 `cleanup/keep-worktree.spec.ts`
+### 4. 도움말 등록
 
-표시, 풀기, 목록, 표시한 워크트리가 루프 정리, `--remove-kept`, `cleanup worktree` 에서 남는 것.
+`lib/help/index.ts` 에 올리고 `tests/structure/help-limits.spec.ts` 의 `SCRIPT_OPTIONS` 에 더한다.
+
+### 5. 테스트 `cleanup/keep-worktree.spec.ts`
+
+표시, 풀기, 목록, 이유 없는 lock, 표시한 워크트리가 루프 정리, `--remove-kept`, `cleanup worktree` 에서 남는 것.
 
 ## 검증
 
 ```bash
 node --test skills/orch/scripts/cleanup/keep-worktree.spec.ts
 node --test skills/orch/scripts/cleanup/remove-worktree.spec.ts skills/orch/scripts/cleanup/cleanup-sweep-merge.spec.ts
+node --test skills/orch/tests/structure/help-limits.spec.ts skills/orch/tests/cli/orch-help.spec.ts
 npx -y oxfmt@0.82.0 --check skills/orch/scripts/cleanup/keep-worktree.ts skills/orch/scripts/cleanup/keep-worktree.spec.ts skills/orch/scripts/cleanup/steps/shared.ts skills/orch/scripts/cleanup/steps/worktrees.ts skills/orch/scripts/cleanup/remove-worktree.ts skills/orch/scripts/lib/commands.ts skills/orch/scripts/lib/help/cleanup.ts skills/orch/tests/fixtures/orphan-git.ts
 node scripts/run-tests.ts --tsc-only
+node scripts/run-tests.ts --changed
 ```
 
 ## 변경 파일
@@ -58,3 +64,5 @@ node scripts/run-tests.ts --tsc-only
 | `skills/orch/scripts/lib/commands.ts` | 수정 |
 | `skills/orch/scripts/lib/help/cleanup.ts` | 수정 |
 | `skills/orch/tests/fixtures/orphan-git.ts` | 수정 |
+| `skills/orch/scripts/lib/help/index.ts` | 수정 |
+| `skills/orch/tests/structure/help-limits.spec.ts` | 수정 |

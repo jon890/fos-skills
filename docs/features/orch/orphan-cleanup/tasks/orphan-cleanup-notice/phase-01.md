@@ -42,6 +42,7 @@ git 메모리 가짜(`modules/testkit/git-memory.ts`)는 지시서 범위 밖이
 node --test skills/orch/scripts/lib/cleanup/disposable.spec.ts
 npx -y oxfmt@0.82.0 --check skills/orch/scripts/lib/cleanup/disposable.ts skills/orch/scripts/lib/cleanup/disposable.spec.ts skills/orch/tests/fixtures/orphan-git.ts skills/orch/scripts/worker/worktree-deny.ts skills/orch/scripts/core/config-keys.ts
 node scripts/run-tests.ts --tsc-only
+node scripts/run-tests.ts --changed
 ```
 
 ## 변경 파일
@@ -53,3 +54,7 @@ node scripts/run-tests.ts --tsc-only
 | `skills/orch/tests/fixtures/orphan-git.ts` | 신규 |
 | `skills/orch/scripts/worker/worktree-deny.ts` | 수정 |
 | `skills/orch/scripts/core/config-keys.ts` | 수정 |
+| `skills/orch/scripts/core/config-schema.ts` | 수정 |
+| `skills/orch/scripts/core/config-details.ts` | 수정 |
+| `skills/orch/tests/fixtures/config-samples.ts` | 수정 |
+| `skills/orch/tests/fixtures/config-zone-pr4-docs.json` | 수정 |

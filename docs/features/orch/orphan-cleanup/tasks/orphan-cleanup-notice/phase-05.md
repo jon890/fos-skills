@@ -25,11 +25,15 @@
 
 ### 1. `cleanup/discard.ts`
 
+설계의 "삭제 순서" 를 따른다. 잠금(`orphans.lock`), 직전 조회, `before-cleanup`(`pass` 나 `none` 이 아니면 남긴다), 직전 조회, 빈 셸 닫기, 직전 조회, `git worktree remove --force`, `git branch -D`, `after-cleanup`, `orphan-history.jsonl` 에 끝 커밋 해시를 적고 기록 항목을 지운다. 지문에는 `assume-unchanged`, `skip-worktree` 파일의 크기와 수정 시각도 넣는다.
+
 ### 2. `checkHeldWorktrees` 에 `ORPHAN-KEPT` 줄
+
+남김 표시한 경로는 `KEPT-LOST`, `ORPHAN-KEPT` 모두에서 빼고, 깨진 후속 검증 파일(`.broken-*`)은 그 경로를 알린다. 알림의 할 일 줄에 `orch cleanup discard` 를 더한다.
 
 ### 3. 테스트
 
-`cleanup/discard.spec.ts`, `doctor/orch-doctor-orphan.spec.ts`.
+`cleanup/discard.spec.ts`(표시, 주인, 핸들러 거부, 미리 보기 뒤 변경), `doctor/orch-doctor-orphan.spec.ts`.
 
 ### 4. 변경 조각 `skills/orch/changes/orphan-cleanup-notice.minor.md` 와 스킬 안내
 
@@ -41,6 +45,7 @@ node --test skills/orch/scripts/cleanup/cleanup-keep-lost.spec.ts skills/orch/te
 node scripts/release/check-skill-docs.ts
 npx -y oxfmt@0.82.0 --check skills/orch/scripts/cleanup/discard.ts skills/orch/scripts/cleanup/discard.spec.ts skills/orch/scripts/doctor/orch-doctor-orphan.spec.ts skills/orch/scripts/doctor/orch-doctor.ts skills/orch/scripts/lib/commands.ts skills/orch/scripts/lib/help/cleanup.ts
 node scripts/run-tests.ts --tsc-only
+node scripts/run-tests.ts --changed
 ```
 
 ## 변경 파일
@@ -54,3 +59,6 @@ node scripts/run-tests.ts --tsc-only
 | `skills/orch/scripts/lib/commands.ts` | 수정 |
 | `skills/orch/scripts/lib/help/cleanup.ts` | 수정 |
 | `skills/orch/changes/orphan-cleanup-notice.minor.md` | 신규 |
+| `skills/orch/scripts/lib/help/index.ts` | 수정 |
+| `skills/orch/scripts/lib/help/notices.ts` | 수정 |
+| `skills/orch/tests/structure/help-limits.spec.ts` | 수정 |
