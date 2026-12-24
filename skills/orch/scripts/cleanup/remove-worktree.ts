@@ -32,6 +32,7 @@
 //     - 모든 Run 의 살아 있는 dispatch 가 그 지시서를 쓰지 않는다
 //     - upstream 이 없고 원격에 없는 커밋이 없다(lib/review/review.ts 의 verifyOriginKept)
 // 하나라도 아니면 지우지 않고 `브랜치 남김 <브랜치>: <이유>` 를 낸다. 다른 워크트리가 그 브랜치에 있으면 git 이 거절해 남는다.
+// 위 조건을 확인한 뒤 브랜치에 커밋이 생겼으면 그 커밋이 사라지지 않게 같은 줄로 알리고 남긴다(deleteBranch).
 // 워크트리를 지웠으면 브랜치를 남겨도 종료 코드는 0 이다. 환경 변수 GH 로 gh 실행 파일을 바꾼다.
 // 워크트리를 지운 뒤 그 경로에 귀속된 Docker 컨테이너와 compose 네트워크를 지운다(lib/cleanup/docker.ts, 판정은 lib/cleanup/docker.ts 머리 주석).
 // 같은 때 그 워크트리를 쓰던 끝난 dispatch 의 라벨 자원(컨테이너, 이미지, 볼륨)도 회수한다. 모든 Run 의 worker 목록을 읽지 못하면
@@ -360,6 +361,25 @@ function originKept(repo: string, origin: string, mergedHead: string, verifySpec
   return unique.length ? `원격에 없는 커밋 ${unique.length} 개` : null
 }
 
+// 브랜치가 확인한 끝 커밋(checked)에 그대로 있을 때만 지우고 결과를 낸다. 이미 없는 브랜치면 아무 줄도 내지 않는다.
+// 이 저장소 자신에게 보내는 push 로 지운다. --force-with-lease 가 옛 값을 확인하며 지워 비교와 삭제 사이에 생긴 커밋도 잃지 않는다.
+// `git branch -D` 는 옛 값을 확인하지 않고, `git update-ref -d` 는 다른 워크트리가 쓰거나 rebase 하는 브랜치도 지운다. 이 push 는 그런 브랜치를 거절한다.
+// 저장소의 pre-push 훅은 원격에 보내는 일이 아니라 부르지 않는다
+function deleteBranch(repo: string, branch: string, checked: string): void {
+  const ref = `refs/heads/${branch}`
+  const done = git(repo, ["-c", "core.hooksPath=/dev/null", "push", `--force-with-lease=${ref}:${checked}`, repo, `:${ref}`])
+  if (done.code === 0) {
+    // `git branch -D` 처럼 추적 설정도 지운다. 없으면 실패하고 할 일이 없다
+    git(repo, ["config", "--remove-section", `branch.${branch}`])
+    out(`deleted branch ${branch}`)
+    return
+  }
+  const tip = git(repo, ["rev-parse", "--verify", "-q", ref])
+  if (tip.code !== 0) return
+  const why = /\[(?:remote )?rejected\].*\((.*)\)/.exec(done.stderr)?.[1] ?? done.stderr.trim().split("\n")[0]
+  out(`브랜치 남김 ${branch}: ${tip.stdout.trim() === checked ? `git 이 거절했다(${why})` : "확인한 뒤 끝 커밋이 바뀌었다"}`)
+}
+
 export const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
   "delete-branch": { type: "boolean", default: false },
@@ -482,6 +502,8 @@ async function executeMain(argv: string[]): Promise<number> {
     waited++
   }
 
+  // refusal 이 확인하는 HEAD 다. 먼저 읽어야 확인하는 사이에 생긴 커밋도 달라진 것으로 보인다
+  const checked = git(target, ["rev-parse", "--verify", "-q", "HEAD"]).stdout.trim()
   const refused = refusal(target, repo, mergedHead)
   if (refused) {
     out(refused)
@@ -498,12 +520,14 @@ async function executeMain(argv: string[]): Promise<number> {
   if (values["delete-branch"] && branch) {
     const kept = attachedBranchKept(repo, branch)
     if (kept) out(`브랜치 남김 ${branch}: ${kept}`)
-    else if (git(repo, ["branch", "-D", branch]).code === 0) out(`deleted branch ${branch}`)
+    else deleteBranch(repo, branch, checked)
   }
   if (origin) {
+    // originKept 가 커밋을 확인하기 전에 읽는다
+    const tip = git(repo, ["rev-parse", "--verify", "-q", `refs/heads/${origin}`]).stdout.trim()
     const kept = originKept(repo, origin, mergedHead, verifySpec)
     if (kept) out(`브랜치 남김 ${origin}: ${kept}`)
-    else if (git(repo, ["branch", "-D", origin]).code === 0) out(`deleted branch ${origin}`)
+    else deleteBranch(repo, origin, tip)
   }
   // 워크트리는 이미 지웠다. Docker 정리가 무엇으로 실패해도 종료 코드를 바꾸지 않는다
   try {

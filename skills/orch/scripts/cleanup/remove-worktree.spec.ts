@@ -11,7 +11,7 @@ import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, delimiter, dirname, join } from "node:path"
-import { afterEach, beforeEach, describe } from "node:test"
+import { afterEach, beforeEach, describe, mock } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { fileURLToPath } from "node:url"
 import { withGitExec } from "../../../../modules/kit/git-exec.ts"
@@ -775,6 +775,78 @@ describe("터미널 소유 상태", () => {
     has(r.out, `REMOVED ${wt}`)
     has(r.out, "KEPT branch:feat PR 을 읽지 못했다")
     git("-C", repo, "rev-parse", "--verify", "refs/heads/feat")
+  })
+})
+
+describe("확인한 뒤 브랜치에 생긴 커밋", () => {
+  const tipOf = (branch: string) => memoryGit.run(["-C", repo, "rev-parse", "--verify", "-q", `refs/heads/${branch}`]).stdout.trim()
+
+  // args 를 부르는 첫 git 호출이 끝난 바로 뒤에 다른 세션이 branch 에 커밋을 더한 것처럼 만든다. 더한 커밋을 낸다
+  function commitAfter(t: { mock: typeof mock }, branch: string, when: (args: string[]) => boolean): { sha: string } {
+    const real = memoryGit.run.bind(memoryGit)
+    const made = { sha: "" }
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => {
+      const done = real(args, call)
+      if (!made.sha && when(args)) {
+        const old = real(["-C", repo, "rev-parse", `refs/heads/${branch}`]).stdout.trim()
+        const tree = real(["-C", repo, "rev-parse", `${old}^{tree}`]).stdout.trim()
+        made.sha = real(["-C", repo, "commit-tree", tree, "-p", old, "-m", "늦게 생긴 커밋"]).stdout.trim()
+        assert.match(made.sha, /^[0-9a-f]{40}$/)
+        assert.equal(real(["-C", repo, "update-ref", `refs/heads/${branch}`, made.sha]).code, 0)
+      }
+      return done
+    })
+    return made
+  }
+
+  test("워크트리의 브랜치는 확인한 끝 커밋에 그대로 있을 때만 지운다", async (t) => {
+    const made = commitAfter(t, "feat", (args) => args.includes("worktree") && args.includes("remove"))
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, `removed ${wt}`)
+    has(r.out, "브랜치 남김 feat: 확인한 뒤 끝 커밋이 바뀌었다")
+    lacks(r.out, "deleted branch")
+    assert.equal(tipOf("feat"), made.sha)
+  })
+
+  test("기다리는 사이에 워크트리가 다른 커밋으로 옮겨 갔으면 확인하지 않은 처음 브랜치를 남긴다", async (t) => {
+    git("-C", wt, "commit", "-q", "--allow-empty", "-m", "원격에 없는 커밋")
+    const local = tipOf("feat")
+    const real = memoryGit.run.bind(memoryGit)
+    let moved = false
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => {
+      const done = real(args, call)
+      if (!moved && args.includes("--show-current")) {
+        moved = true
+        git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+      }
+      return done
+    })
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "브랜치 남김 feat: 확인한 뒤 끝 커밋이 바뀌었다")
+    assert.equal(tipOf("feat"), local)
+  })
+
+  test("detached 워크트리를 만든 리뷰 브랜치도 확인한 끝 커밋에 그대로 있을 때만 지운다", async (t) => {
+    git("-C", wt, "branch", "-m", "review/pr-7")
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    const made = commitAfter(t, "review/pr-7", (args) => args.includes("rev-list") && args.includes("refs/heads/review/pr-7"))
+    const r = await removeWorktree({ prViews: { 7: { state: "MERGED", headRefOid: "x" } } }, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "브랜치 남김 review/pr-7: 확인한 뒤 끝 커밋이 바뀌었다")
+    assert.equal(tipOf("review/pr-7"), made.sha)
+  })
+
+  test("git 이 브랜치를 지우지 않으면 그 까닭과 함께 남긴다고 알린다", async (t) => {
+    const real = memoryGit.run.bind(memoryGit)
+    // 다른 워크트리가 그 브랜치에 있을 때 실제 git(2.43)이 내는 답이다
+    const stderr = `remote: error: refusing to update checked out branch: refs/heads/feat\nTo ${repo}\n ! [remote rejected] feat (branch is currently checked out)\nerror: failed to push some refs to '${repo}'\n`
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => (args.includes(":refs/heads/feat") ? { code: 1, stdout: "", stderr, timedOut: false as const } : real(args, call)))
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "브랜치 남김 feat: git 이 거절했다(branch is currently checked out)")
+    assert.notEqual(tipOf("feat"), "")
   })
 })
 
