@@ -4,6 +4,7 @@ import {
   actionsIds,
   allowedFailures,
   checkName,
+  currentChecks,
   failedCheck,
   failedChecksText,
   failedNames,
@@ -164,13 +165,43 @@ export async function settledSec(stepContext: StepContext, state: StepState): Pr
   return latest && Number.isFinite(at) ? (Date.now() - at) / 1000 : -1
 }
 
+// 앞지르기를 시도하지 않을 뒤 PR 과 그 이유. PR 을 읽기 전에 열린 PR 공유 목록 한 벌(lib/github/gh-open-prs.ts, 상주 루프와 60초 나눠 쓴다)로 본다.
+// 후보마다 PR 을 읽으면 조회가 큐에 든 PR 수의 제곱으로 늘어난다. 도는 중이거나 Draft 인 PR 만 빼고, 머지 판정은 시도에서 새로 읽어 한다.
+// 목록을 읽지 못하면 null 이다
+export function notWorthTrying(state: StepState, candidates: readonly string[]): Map<string, string> | null {
+  let rows: unknown
+  try {
+    const got = github().pulls.list({ state: "open", limit: 1000, fields: "number,headRefOid,isDraft,statusCheckRollup" }, { cwd: state.o.repo })
+    rows = got.ok ? got.value : null
+  } catch (error) {
+    if (!(error instanceof GhRateLimit)) throw error
+  }
+  if (!Array.isArray(rows)) return null
+  const byNumber = new Map((rows as Record<string, unknown>[]).map((row) => [String(row.number), row]))
+  const skipped = new Map<string, string>()
+  for (const n of candidates) {
+    const row = byNumber.get(n)
+    if (!row) continue
+    if (row.isDraft === true) skipped.set(n, "Draft PR 이다")
+    else if (
+      judgeChecks(currentChecks(row.statusCheckRollup, String(row.headRefOid ?? "")), { required: state.requiredChecks, allowFail: state.o.allowFail, allowNoChecks: state.allowNoChecks }).state ===
+      "pending"
+    )
+      skipped.set(n, "체크가 아직 돈다")
+  }
+  return skipped
+}
+
 // 차례 PR 이 첫 체크를 기다려야 하면 그 대기를 한 번 미뤄 준비된 뒤 PR 을 앞지르게 한다(merge_queue.ts 머리 주석의 「앞지르기」).
-// PR 마다 한 번이다. 돌아온 뒤 다시 미루면 대기 한도(--check-timeout)를 매번 처음부터 다시 센다.
+// PR 마다 한 번 본다. 돌아온 뒤 다시 미루면 대기 한도(--check-timeout)를 매번 처음부터 다시 센다.
+// 앞지를 만한 PR 이 없으면 미루지 않는다. 미루면 돌아와 차례 PR 을 처음부터 다시 읽어 조회가 는다.
 // before-merge 를 이미 낸 HEAD 를 미루지 않는 까닭과 파일을 읽지 못했을 때는 아래 deferForJoins 와 같다
 function deferFirstWait(stepContext: StepContext, state: StepState): void {
   const p = state.p
   if (state.mode !== "defer" || state.firstDeferred.has(p.n) || p.beforeHead !== null || p.hookMergedHead === p.ph) return
   state.firstDeferred.add(p.n)
+  const skipped = notWorthTrying(state, state.candidates)
+  if (skipped === null || state.candidates.every((n) => skipped.has(n))) return
   const files = prFiles(stepContext, state)
   if (files !== null) throw new Deferred(p.n, files, "first")
 }

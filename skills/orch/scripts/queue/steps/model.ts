@@ -213,7 +213,9 @@ export class StepState {
   limitGaveUp = false
   // processPr 의 방식. defer 는 첫 체크 대기와 update-branch 뒤 대기를 미루고, quick 은 기다리지 않고 바로 머지할 수 있을 때만 머지한다
   mode: Mode = "normal"
-  // 첫 체크 대기를 이미 한 번 미룬 차례 PR. 돌아온 뒤에는 그 대기를 다시 미루지 않는다(steps/checks.ts 의 deferFirstWait)
+  // 차례 PR 을 앞지를 수 있는 뒤 PR 번호(steps/select.ts 의 candidates)
+  candidates: string[] = []
+  // 첫 체크 대기에서 앞지를 PR 이 있는지 이미 본 차례 PR. 한 번만 본다(steps/checks.ts 의 deferFirstWait)
   firstDeferred = new Set<string>()
   // 독립 검증이나 로컬 변경 때문에 뺀 PR 번호와 그 이유 이름. 이 PR 뒤에서 건너뛴 묶음의 PR 도 보류 기록에 적는다(steps/select.ts)
   retryHeld = new Map<string, string>()

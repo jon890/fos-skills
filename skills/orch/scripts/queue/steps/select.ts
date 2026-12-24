@@ -4,6 +4,7 @@ import { claimFile, releaseByToken } from "../../lib/queue/pr-claim.ts"
 import { ConfigError } from "../../lib/config.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { notifyConflict, tellHeld } from "./finish.ts"
+import { notWorthTrying } from "./checks.ts"
 import { joinable, pendingJoins, refuseJoin, settleJoin } from "./join.ts"
 import { processPr } from "./merge.ts"
 import type { Attempt, DeferWhy, Mode, SelectionResult, StepContext, StepResult } from "./model.ts"
@@ -77,7 +78,15 @@ export async function attempt(stepContext: StepContext, state: StepState, item: 
 export function canDefer(stepContext: StepContext, state: StepState, i: number, handled: Set<number>): boolean {
   const o = state.o
   if (!(o.upToDate && o.upToDateWhen === "overlap" && o.continueOnHold)) return false
-  return o.items.some((item, j) => j > i && !handled.has(j) && !inChain(stepContext, state, item.split(":")[0]))
+  return candidates(stepContext, state, i, handled).length > 0
+}
+
+// 차례 PR 뒤의 아직 처리하지 않은, 묶음에 들지 않은 PR
+function candidates(stepContext: StepContext, state: StepState, i: number, handled: Set<number>): string[] {
+  return state.o.items.flatMap((item, j) => {
+    const n = item.split(":")[0]
+    return j > i && !handled.has(j) && !inChain(stepContext, state, n) ? [n] : []
+  })
 }
 
 export function inChain(stepContext: StepContext, state: StepState, n: string): boolean {
@@ -97,11 +106,17 @@ export async function overtake(stepContext: StepContext, state: StepState, i: nu
   state.against = { n: deferred.n, files: deferred.files }
   try {
     // 넘김이 깨운 미룸이면 큐의 뒤 PR 은 보지 않는다. 그 PR 들의 앞지르기는 첫 체크 대기와 update-branch 뒤에만 한다
+    const skipped = deferred.why === "join" ? null : notWorthTrying(state, candidates(stepContext, state, i, handled))
     if (deferred.why !== "join")
       for (const [j, item] of o.items.entries()) {
         if (j <= i || handled.has(j)) continue
         const m = item.split(":")[0]
         if (inChain(stepContext, state, m)) continue
+        const why = skipped?.get(m)
+        if (why !== undefined) {
+          log(`${m} 앞지르지 않는다: ${why}`)
+          continue
+        }
         state.remaining = left(stepContext, state, i, handled)
         turn(stepContext, state, TURN_PHASES.overtake, Number(m))
         const result = await attempt(stepContext, state, item, "quick")
@@ -207,6 +222,7 @@ export async function selectQueue(stepContext: StepContext, state: StepState): P
       continue
     }
     let mode: Mode = canDefer(stepContext, state, i, handled) ? "defer" : "normal"
+    state.candidates = candidates(stepContext, state, i, handled)
     let result = await attempt(stepContext, state, item, mode)
     Object.assign(state, result.changes)
     // 돌아온 차례 PR 의 대기도 새 넘김이 오면 다시 미룬다. 미룰 때마다 넘김 하나 이상에 결과를 적으므로 끝난다.

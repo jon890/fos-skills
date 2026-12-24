@@ -22,6 +22,8 @@ import { parseArgs } from "./steps/options.ts"
 
 type Json = Record<string, unknown>
 const HEAD = "a".repeat(40)
+const NEXT = "b".repeat(40)
+const BACKEND = [{ name: "backend", status: "COMPLETED", conclusion: "SUCCESS", completedAt: "2026-01-01T00:00:00Z" }]
 const PASSED = [request(1), assign(1), pass(1, HEAD)]
 
 const pr = (over: Json = {}): Json => ({
@@ -114,6 +116,27 @@ const both = (r: Done) => `종료 코드 ${r.code}\n--- stdout\n${r.stdout}\n---
 const merged = (c: { state: () => Record<string, Json> }, n: string) => c.state()[n].state === "MERGED"
 
 describe("검증이 끝나지 않은 PR", () => {
+  for (const [wait, first, head] of [
+    ["첫 CI", { statusCheckRollup: [], appear: { left: 14, checks: BACKEND } }, HEAD],
+    ["update-branch 뒤의 CI", { statusCheckRollup: BACKEND, after_update: BACKEND, after_update_heads: [NEXT] }, NEXT],
+  ] as const) {
+    test(`앞 PR 이 ${wait} 를 기다리는 동안 검증 중이던 뒤 PR 은 빠지지 않고, 검증이 통과한 뒤 제 차례에 머지된다`, async (t) => {
+      const c = setup(t)
+      putRecord(c.root, "b", [request(2)])
+      c.commands["검증 통과"] = () => addToRecord(c.root, "b", assign(2), pass(2, head))
+      const update = wait !== "첫 CI"
+      const diff = update ? { _diff_files: { [HEAD]: ["modules/api/A.java"], "origin/main": ["modules/api/B.java"] } } : {}
+      const second = pr({ headRefName: "b", headRefOid: head, statusCheckRollup: BACKEND })
+      const args = ["--required", "backend", "--require-up-to-date", "--up-to-date-when", "overlap", "1:검증 통과", "2"]
+      const r = await c.run({ "1": pr(first), "2": second, _behind: update ? 2 : 0, ...diff }, ...args)
+      assert.match(r.stdout, /2 앞지르지 않는다: 독립 검증/, both(r))
+      assert.doesNotMatch(r.stdout, /GATE-HOLD|STOP/)
+      assert.deepEqual([merged(c, "1"), merged(c, "2")], [true, true], both(r))
+      assert.deepEqual(c.holds(), {})
+      assert.equal(r.code, 0, both(r))
+    })
+  }
+
   test("대기 중인 PR 만 빠지고 검증 기록이 없는 뒤 PR 은 머지된다", async (t) => {
     const c = setup(t)
     putRecord(c.root, "feat", [request(1)])

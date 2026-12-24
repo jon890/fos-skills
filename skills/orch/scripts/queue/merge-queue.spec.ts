@@ -1143,6 +1143,37 @@ describe("merge_queue --up-to-date-when overlap", () => {
     )
   })
 
+  test("첫 CI 를 기다리는 동안 Draft 였던 뒤 PR 이 Ready 가 되면 빠지지 않고 제 차례에 머지한다", async (t) => {
+    const c = setup(t)
+    const ready = c.command("뒤 PR 을 Ready 로", () => {
+      const state = c.state()
+      Object.assign(state["2"] as Json, { isDraft: false })
+      c.writeState(state)
+    })
+    const draft = pr({ headRefName: "b", statusCheckRollup: settled(), isDraft: true })
+    const third = pr({ headRefName: "c", statusCheckRollup: settled() })
+    const r = await c.runQueue({ "1": appearing(), "2": draft, "3": third, _behind: 0 }, [...UP_TO_DATE_OVERLAP, `1:${ready}`, "2", "3"])
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, "2 앞지르지 않는다: Draft PR 이다")
+    lacks(r.stdout, "GATE-HOLD")
+    assert.deepEqual(
+      mergedLines(c.log()).map((line) => line.split(" ")[1]),
+      ["3", "1", "2"],
+    )
+  })
+
+  test("PR 6개가 함께 첫 CI 를 기다려도 PR 조회가 PR 수의 제곱으로 늘지 않는다", async (t) => {
+    const c = setup(t)
+    const names = ["1", "2", "3", "4", "5", "6"]
+    const prs = Object.fromEntries(names.map((n) => [n, appearing({ headRefName: `b${n}` })]))
+    const r = await c.runQueue({ ...prs, _behind: 0 }, [...UP_TO_DATE_OVERLAP, ...names])
+    assert.equal(r.code, 0, both(r))
+    lacks(r.stdout, "앞지르지 않는다")
+    // 첫 CI 대기에서 앞지르지 않던 때와 같은 PR 마다 11번이다
+    assert.ok(count(c.log(), "pulls.view ") <= 66, `pulls.view ${count(c.log(), "pulls.view ")}번`)
+    assert.ok(count(c.log(), "pulls.list ") <= 6 * 2, `pulls.list ${count(c.log(), "pulls.list ")}번`)
+  })
+
   test("첫 CI 대기를 미룬 차례 PR 도 update-branch 뒤의 대기를 한 번 더 미룬다", async (t) => {
     const c = setup(t)
     const fresh = pr({ headRefName: "b", headRefOid: "new", statusCheckRollup: [{ ...check("backend"), completedAt: new Date().toISOString() }] })
