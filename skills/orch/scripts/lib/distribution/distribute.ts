@@ -162,6 +162,10 @@ function records(repo: string): HandoffRecord[] | null {
   }
 }
 
+// 이 인계의 이슈가 since 뒤에 이 맥으로 되돌아왔는가
+const returnedAfter = (list: HandoffRecord[], record: HandoffRecord, since: number): boolean =>
+  list.some((r) => r.role === "receive" && r.returned && r.issue === record.issue && recordedAtOf(r) > since)
+
 // 끝나지 않은 줄을 본다. 끝낸 줄 수를 돌려준다.
 //   이 저장소의 줄: 인계 기록으로 본다. 기능이 되돌아왔거나 인계 기록이 사라졌으면 끝내고, 오래된 예약은 지운다. 파일만 읽으므로 틱마다 한다.
 //     다른 저장소의 줄은 기록으로 판단하지 않는다. 저장소마다 orch 폴더(ORCH_DIR)가 다를 수 있어 이 프로세스로는 그 저장소의 기록을 찾지 못할 수 있다
@@ -183,7 +187,7 @@ export function closeLedgerRows(now: number, repo?: string): number {
       }
       const record = list.find((r) => r.id === row.handoff)
       if (!record) ends.push({ handoff: row.handoff, reason: "record-gone" })
-      else if (list.some((r) => r.role === "receive" && r.returned && r.issue === record.issue && recordedAtOf(r) > Date.parse(row.recordedAt))) ends.push({ handoff: row.handoff, reason: "returned" })
+      else if (returnedAfter(list, record, Date.parse(row.recordedAt))) ends.push({ handoff: row.handoff, reason: "returned" })
     }
   }
   // 다른 저장소의 루프가 먼저 잡았으면 이슈 조회는 건너뛴다. 조회는 잠금 밖에서 한다
@@ -222,15 +226,18 @@ export function ledgerSynced(repo: string, ledger: Ledger): boolean {
 
 // 장부를 잃고 새로 만든 뒤 처음이면 이 저장소의 보낸 기록으로 줄을 다시 만든다. 이미 끝난 기능은 다음 끝내기 조회가 이슈 상태로 다시 끝낸다
 export function rebuildLedger(repo: string): void {
-  const sends = readRecords(repo).filter((r) => r.role === "send" && r.state !== "preparing" && r.issue)
+  const list = readRecords(repo)
+  // 넘긴 차례로 넣는다. 되돌아온 인계의 줄을 끝내지 않고 다음 인계를 넣으면 같은 줄에 옛 시각과 새 번호가 함께 남아, 지금 넘겨 둔 기능을 되돌아온 것으로 끝낸다
+  const sends = list.filter((r) => r.role === "send" && r.state !== "preparing" && r.issue).sort((a, b) => recordedAtOf(a) - recordedAtOf(b))
   const ledger = readLedger()
   const memo = readMemo(repo)
   const fresh = !ledger.id || memo.ledger !== ledger.id
   for (const record of sends) {
     // 끝나지 않은 인계는 늘 맞춘다. 회신까지 끝난 인계는 장부가 바뀌었을 때만 다시 넣는다
     if (record.state === "done" && !fresh) continue
-    if (ledger.rows.some((row) => row.handoff === record.id)) continue
-    recordSend({ instance: record.peer.id, repo: repoKey(repo), item: record.item, issue: record.issue, handoff: record.id, recordedAt: new Date(recordedAtOf(record)).toISOString() })
+    if (!ledger.rows.some((row) => row.handoff === record.id))
+      recordSend({ instance: record.peer.id, repo: repoKey(repo), item: record.item, issue: record.issue, handoff: record.id, recordedAt: new Date(recordedAtOf(record)).toISOString() })
+    if (returnedAfter(list, record, recordedAtOf(record))) endByHandoff(record.id, "returned")
   }
   const id = readLedger().id
   if (id && memo.ledger !== id) writeMemo(repo, { ledger: id })

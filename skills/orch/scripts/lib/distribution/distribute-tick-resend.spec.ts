@@ -109,6 +109,38 @@ describe("회신이 없는 인계와 넘긴 수", () => {
     assert.match((await status(w.a)).stdout, /^DISTRIBUTE env-b 1\/2$/m)
   })
 
+  test("여러 번 넘기고 되돌아온 기능은 장부를 잃어도 지금 넘겨 둔 것으로 센다", async () => {
+    const w = world()
+    writeFileSync(join(w.a.repo, ".orch", "config.json"), "{}")
+    let minute = 0
+    const move = async (from: typeof w.a, item: string, to: string) => {
+      const done = await handoff(from, item, "--on", to, "--summary", "사람이 직접 넘긴다.")
+      assert.equal(done.status, 0, done.stdout + done.stderr)
+      await syncB(w)
+      await tick(w.a, ++minute)
+      await syncB(w)
+    }
+    await move(w.a, "feat-a", B.environment)
+    await move(w.b, "issue-7", A.environment)
+    await move(w.a, "issue-7", B.environment)
+    await move(w.b, "issue-7", A.environment)
+    await move(w.a, "issue-7", B.environment)
+    assert.match((await status(w.a)).stdout, /^DISTRIBUTE env-b 1\/2$/m)
+    rmSync(join(w.a.machine, "distribute"), { recursive: true })
+    for (let i = 0; i < 3; i++) await tick(w.a, ++minute)
+    assert.match((await status(w.a)).stdout, /^DISTRIBUTE env-b 1\/2$/m)
+    const last = readRecords(w.a.repo)
+      .filter((r) => r.role === "send")
+      .sort((a, b) => Date.parse(a.recordedAt!) - Date.parse(b.recordedAt!))
+      .at(-1)!
+    assert.deepEqual(
+      ledger(w.a)
+        .filter((row) => !row.endedAt)
+        .map((row) => [row.handoff, row.recordedAt]),
+      [[last.id, last.recordedAt]],
+    )
+  })
+
   test("처음 적은 시각이 없는 옛 보낸 기록의 기능도 되돌아오면 넘긴 수에서 뺀다", async () => {
     const w = world()
     writeFileSync(join(w.a.repo, ".orch", "config.json"), "{}")
