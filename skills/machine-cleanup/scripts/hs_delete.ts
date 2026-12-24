@@ -31,7 +31,7 @@ import { lstatSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { parseArgs } from "node:util"
 import { gitRun, isMain, runText, write } from "./io.ts"
 import { backupGrade, HERMES_DAYS, hermesCandidates, keptCount } from "./hs_classify.ts"
-import { type BackupRule, backupRootProblem, expandHome, hermesDbs, procCwds, readHermesDb, readLinked, readRules, ruleFor } from "./hs_survey.ts"
+import { type BackupRule, backupRootProblem, expandHome, hermesDbs, ownerOnDisk, procCwds, readHermesDb, readLinked, readRules, ruleFor, treeMark } from "./hs_survey.ts"
 import { type Clearance, readClearance } from "./lib/server_state.ts"
 import { parseWorktrees, worktreeLoss } from "./lib/git_survey.ts"
 
@@ -98,6 +98,12 @@ function backup(cfg: Json, labels: string[], apply: boolean, keep: number | null
       bad += 1
       continue
     }
+    const owner = ownerOnDisk(dir, cfg)
+    if (owner) {
+      write(2, `거부 ${label}: ${owner} 가 소유한다(owned_paths)\n`)
+      bad += 1
+      continue
+    }
     const plan = backupPlan(ruleFor(label, rules), rulesRead, keep)
     if ("refuse" in plan) {
       write(2, `거부 ${label}: ${plan.refuse}\n`)
@@ -137,11 +143,16 @@ function backup(cfg: Json, labels: string[], apply: boolean, keep: number | null
   return bad ? 1 : 0
 }
 
-// 조사 때 없었거나 수정 시각이 달라진 항목의 이름. 폴더를 읽지 못하면 null
-function changedEntries(dir: string, surveyed: [string, number | null][]): Set<string> | null {
+// 조사 때 없었거나 안쪽까지 달라진 항목의 이름. 폴더를 읽지 못하면 null
+function changedEntries(dir: string, surveyed: [string, string | null][]): Set<string> | null {
   const before = new Map(surveyed)
   try {
-    return new Set(readdirSync(dir).filter((name) => before.get(name) !== lstatSync(`${dir}/${name}`).mtimeMs / 1000))
+    return new Set(
+      readdirSync(dir).filter((name) => {
+        const mark = treeMark(`${dir}/${name}`)
+        return mark === null || before.get(name) !== mark
+      }),
+    )
   } catch {
     return null
   }

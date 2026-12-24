@@ -11,7 +11,7 @@ const at = (sec: number) => new Date(sec * 1000).toISOString()
 const item = (tag: string, c: string) => `${tag}=${ID(c)}`
 
 // 이미지 둘과 휴지통 항목 하나가 후보로 나온 서버
-async function ready(config?: Record<string, unknown>): Promise<Flow> {
+async function ready(config?: Record<string, unknown>, lockThere = true): Promise<Flow> {
   const f = new Flow()
   f.server.images = [
     { id: ID("a"), tags: ["app:0"] },
@@ -20,6 +20,7 @@ async function ready(config?: Record<string, unknown>): Promise<Flow> {
   f.trash("it's old")
   f.server.files.set(`${f.server.home}/.npm/x`, "x")
   if (config) f.configs({ host: "web", ...config })
+  if (config?.lock && lockThere) f.server.files.set(String(config.lock), "")
   const r = await f.classify()
   assert.equal(r.code, 0, r.stdout)
   return f
@@ -45,6 +46,13 @@ describe("이미지", () => {
     assert.deepEqual(removed(f), ["docker image rm app:0"])
     assert.match(f.server.opened.at(-1)!.at(-1)!, /flock -E 76 -w 300 .*\/.* timeout -k 10 900 sh/)
     assert.deepEqual(f.server.text("prune"), [])
+  })
+
+  test("조사 때 설정의 잠금 파일이 없었으면 그 파일을 만들지 않고 공통 잠금만 잡는다", async () => {
+    const f = await ready({ lock: "/srv/wrong.lock" }, false)
+    await f.delete("images", "--apply", item("app:0", "a"))
+    assert.match(f.server.opened.at(-1)!.at(-1)!, /flock -E 76/)
+    assert.doesNotMatch(f.server.opened.at(-1)!.at(-1)!, /wrong\.lock/)
   })
 
   test("설정에 lock 이 있으면 이미지 삭제는 그 잠금도 이어서 잡고, 휴지통은 공통 잠금만 잡는다(REQ3)", async () => {
@@ -251,6 +259,7 @@ describe("서버로 스크립트를 보내는 삭제", () => {
   test("백업은 두 잠금을 잡고 hs_delete.ts 로, --keep 과 승인 파일을 함께 넘긴다", async () => {
     const f = new Flow()
     f.server.node = "24.0.0"
+    f.server.files.set("/srv/ops.lock", "")
     f.configs({ host: "web", lock: "/srv/ops.lock", backup: { root: "/srv/backup" } })
     f.script = () => ({ stdout: JSON.stringify({ sessions, backups: { root: "/srv/backup", rows: [{ label: "db", rule: null, entries: [], size: 1, complete: true }] } }) })
     assert.equal((await f.classify()).code, 0)

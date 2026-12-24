@@ -64,14 +64,16 @@ export type Clearance = {
   target_digest: string
   identity: string
   blocked: Blocked[]
+  // 조사 때 설정의 잠금 파일이 없었다. 그 경로를 잠그면 빈 파일이 생겨 다음 조사가 배포 잠금이 있는 것으로 읽는다
+  lock_missing: boolean
   // `태그=이미지ID` 나 이미지 ID
   images: string[]
   // 받거나 태그를 붙인 지 이 시간이 안 된 이미지는 삭제 직전에도 남긴다. 0 이면 보지 않는다
   image_grace_sec: number
   trash: { name: string; moved: string }[]
   caches: string[]
-  // 조사 때 본 항목의 이름과 수정 시각. 그 뒤에 생기거나 바뀐 백업은 지우지 않는다
-  backups: { label: string; entries: [string, number | null][] }[]
+  // 조사 때 본 항목의 이름과 하위 전체의 표식(hs_survey.ts treeMark). 그 뒤에 생기거나 바뀐 백업은 지우지 않는다
+  backups: { label: string; entries: [string, string | null][] }[]
   worktrees: string[]
   // `profile:세션`
   hermes: string[]
@@ -89,7 +91,8 @@ export function readClearance(path: string | undefined): { clearance: Clearance 
   } catch (error) {
     return { problem: `--clearance 를 읽지 못했다: ${(error as Error).message}` }
   }
-  if (!["blocked", "images", "trash", "caches", "backups", "worktrees", "hermes"].every((k) => Array.isArray(data?.[k]))) return { problem: "--clearance 형식이 아니다" }
+  if (!["blocked", "images", "trash", "caches", "backups", "worktrees", "hermes"].every((k) => Array.isArray(data?.[k])) || typeof data.lock_missing !== "boolean")
+    return { problem: "--clearance 형식이 아니다" }
   if (data.blocked.length) return { problem: `조사에서 막혔다(${[...new Set(data.blocked.map((b: Blocked) => b.category))].join(", ")})` }
   return { clearance: data }
 }

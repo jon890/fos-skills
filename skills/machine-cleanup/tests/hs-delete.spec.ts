@@ -76,6 +76,37 @@ describe("백업(REQ7)", () => {
     assert.deepEqual([existsSync(b.ops("d1")), existsSync(b.ops("d2"))], [true, false])
   })
 
+  test("폴더 안쪽 깊은 곳에 새로 생긴 백업도 알아채고 남긴다", () => {
+    const b = backups()
+    const deep = join(b.cfg.backup.root, "oneoff/daily/2026-12")
+    write(join(deep, "1.dump"), "x")
+    const args = applyArgs(b.box, "oneoff")
+    write(join(deep, "2.dump"), "x")
+    assert.match(b.run(args).stdout, /남김 oneoff: .*\(daily\)/)
+    assert.ok(existsSync(join(deep, "2.dump")))
+  })
+
+  test("owned_paths 가 소유한 백업은 루트를 다르게 적거나 링크로 적어도 지우지 않는다", () => {
+    const box = new Sandbox("hsd-")
+    const cfg = sampleConfig(box.root)
+    const root = cfg.backup.root
+    write(join(root, "db/a"), "x")
+    const linked = join(box.root, "linked")
+    symlinkSync(root, linked)
+    delete cfg.backup.rules
+    delete cfg.backup.section
+    for (const [at, owned] of [
+      [`${root}/`, `${root}/db`],
+      [linked, `${root}/db`],
+      [root, `${linked}/db/a`],
+    ]) {
+      const cfgFile = write(join(box.root, "cfg.json"), JSON.stringify({ ...cfg, backup: { root: at }, owned_paths: [{ path: owned, owner: "타이머" }] }))
+      const r = box.run("hs_delete", ["backup", "--config", cfgFile, ...applyArgs(box, "db")], { env: box.env(LOCKED) })
+      assert.match(r.stderr, /거부 db: 타이머 가 소유한다/, at)
+      assert.ok(existsSync(join(root, "db/a")))
+    }
+  })
+
   test("명시적 정리 용도는 --keep 이 없거나 규칙보다 적으면 폴더째 지우지 않는다(묶음 8)", () => {
     const b = backups()
     const bare = b.run([...applyArgs(b.box, "ops")])

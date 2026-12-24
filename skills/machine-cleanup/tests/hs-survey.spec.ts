@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { Repo, Sandbox, write } from "./helpers.ts"
@@ -140,6 +140,17 @@ describe("hs_survey 명령", () => {
     const h = homeserver()
     const only = () => survey(h, ["--only-images"]).configured_refs
     assert.deepEqual(only().refs, ["alpine", "browser:v2"])
+    // 링크로 둔 파일은 읽고, 끊긴 링크와 읽지 못한 폴더와 .env 는 알린다
+    write(join(h.box.root, "shared.yaml"), "services:\n  b:\n    image: linked:1\n")
+    mkdirSync(join(h.cfg.checkout, "services/b"))
+    symlinkSync(join(h.box.root, "shared.yaml"), join(h.cfg.checkout, "services/b/compose.yaml"))
+    assert.ok(only().refs.includes("linked:1"))
+    mkdirSync(join(h.cfg.checkout, "services/b/.env"))
+    assert.match(only().error, /services\/b\/\.env 를 읽지 못했다/)
+    rmSync(join(h.cfg.checkout, "services/b/.env"), { recursive: true })
+    rmSync(join(h.box.root, "shared.yaml"))
+    assert.match(only().error, /services\/b\/compose\.yaml 를 읽지 못했다/)
+    rmSync(join(h.cfg.checkout, "services/b"), { recursive: true })
     write(join(h.cfg.checkout, "services/web/settings.json"), "{ image: }")
     assert.match(only().error, /settings\.json 의 JSON 을 읽지 못했다/)
     rmSync(join(h.cfg.checkout, "services/web/compose.yaml"))
@@ -224,8 +235,11 @@ describe("hs_survey 명령", () => {
   })
 
   test("운영 checkout 의 fetch 는 잠금을 얻지 못하면 그 저장소만 건너뛴다(REQ5)", () => {
-    const s = survey(homeserver())
-    assert.equal(s.git.repos[0].fetch, "잠금 실패")
+    const h = homeserver()
+    write(h.cfg.lock, "")
+    assert.equal(survey(h).git.repos[0].fetch, "잠금 실패")
+    rmSync(h.cfg.lock)
+    assert.match(survey(h).git.repos[0].fetch, /^실패: .*origin/, "잠금 파일이 없으면 만들지 않고 잠금 없이 받는다")
   })
 
   test("조사만 하는 저장소는 유지 항목까지 모두 보인다", () => {

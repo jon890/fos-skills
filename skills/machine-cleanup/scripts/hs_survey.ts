@@ -18,12 +18,13 @@
 //
 // 종료 코드: 0 조사 완료, 2 인자나 CONFIG 오류.
 
-import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { createHash } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import { parseArgs } from "node:util"
 import { isMain, runText, write } from "./io.ts"
+import { pathOwner } from "./lib/owned_paths.ts"
 import { isSystemFolder } from "./lib/server_config.ts"
 import { DEFAULT_GH_TIMEOUT, reportWorktree, surveyRepo } from "./lib/git_survey.ts"
 import { claudeProjectsDir, dirSizes, expandLogDirs, findOrphanSessions, isAgent, parsePs } from "./lib/session_survey.ts"
@@ -73,8 +74,11 @@ export function expandVars(value: string, env: Record<string, string>): string |
   return failed ? null : out
 }
 
-// checkout 기준 상대 glob(`*` 는 경로 한 마디)을 파일 목록으로 푼다
-export function globFiles(root: string, pattern: string): string[] {
+const absent = (error: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")
+
+// checkout 기준 상대 glob(`*` 는 경로 한 마디)을 파일 목록으로 푼다. 링크는 가리키는 파일로 본다.
+// 없는 것이 아니라 읽지 못한 폴더나 파일, 끊긴 링크는 problems 에 넣는다
+export function globFiles(root: string, pattern: string, problems: string[]): string[] {
   let found = [root]
   const parts = pattern.split("/").filter(Boolean)
   for (const [i, part] of parts.entries()) {
@@ -93,13 +97,22 @@ export function globFiles(root: string, pattern: string): string[] {
       let names: string[] = []
       try {
         names = readdirSync(base)
-      } catch {
+      } catch (error) {
+        if (!absent(error)) problems.push(`${base} 를 읽지 못했다`)
         continue
       }
       for (const name of names.sort()) if (re.test(name)) next.push(`${base}/${name}`)
     }
     found = next
-    if (i === parts.length - 1) found = found.filter((f) => isFile(f))
+    if (i === parts.length - 1)
+      found = found.filter((f) => {
+        try {
+          return statSync(f).isFile()
+        } catch (error) {
+          if (!absent(error) || mtimeOf(f) !== null) problems.push(`${f} 를 읽지 못했다`)
+          return false
+        }
+      })
   }
   return found
 }
@@ -153,7 +166,7 @@ export function configuredImages(checkout: string, spec: Json): ConfiguredImages
   const problems: string[] = []
   const filesOf = (kind: string): { file: string; text: string }[] =>
     (spec[kind] ?? []).flatMap((pattern: string) => {
-      const files = globFiles(checkout, pattern)
+      const files = globFiles(checkout, pattern, problems)
       if (!files.length) problems.push(`${kind} 의 ${pattern} 에 맞는 파일이 없다`)
       return files.flatMap((file) => {
         const text = readText(file)
@@ -163,7 +176,13 @@ export function configuredImages(checkout: string, spec: Json): ConfiguredImages
     })
   const add = (ref: string) => (ref.includes("$") ? unresolved : refs).add(ref)
   for (const { file, text } of filesOf("compose")) {
-    const env = envFile(readText(`${file.slice(0, file.lastIndexOf("/"))}/.env`) ?? "")
+    const envPath = `${file.slice(0, file.lastIndexOf("/"))}/.env`
+    let env: Record<string, string> = {}
+    try {
+      env = envFile(readFileSync(envPath, "utf8"))
+    } catch (error) {
+      if (!absent(error)) problems.push(`${envPath} 를 읽지 못했다`)
+    }
     for (const m of text.matchAll(/^\s*image:\s*["']?([^\s"'#]+)/gm)) add(expandVars(m[1], env) || m[1])
   }
   for (const { text } of filesOf("dockerfile")) for (const m of text.matchAll(/^\s*FROM\s+(?:--\S+\s+)*(\S+)/gm)) add(m[1])
@@ -257,6 +276,28 @@ export function treeSize(path: string): { size: number | null; complete: boolean
   return { size: any ? size : null, complete }
 }
 
+// 자신의 수정 시각과 하위 전체의 항목 수, 크기, 가장 늦은 수정 시각. 깊은 곳에 생기거나 바뀐 것도 드러난다. 하나라도 읽지 못하면 null
+export function treeMark(path: string): string | null {
+  let count = 0
+  let size = 0
+  let latest = 0
+  const stack = [path]
+  try {
+    const own = lstatSync(path).mtimeMs
+    while (stack.length) {
+      const cur = stack.pop()!
+      const st = lstatSync(cur)
+      count += 1
+      latest = Math.max(latest, st.mtimeMs)
+      if (st.isDirectory()) for (const name of readdirSync(cur)) stack.push(`${cur}/${name}`)
+      else size += st.size
+    }
+    return `${own}:${count}:${size}:${latest}`
+  } catch {
+    return null
+  }
+}
+
 const mtimeOf = (path: string): number | null => {
   try {
     return lstatSync(path).mtimeMs / 1000
@@ -281,6 +322,13 @@ const real = (path: string): string | null => {
   } catch {
     return null
   }
+}
+
+// 통째로 지울 경로를 설정의 owned_paths 가 소유하는지. 양쪽 모두 링크를 따라간 자리까지 본다
+export function ownerOnDisk(path: string, cfg: Json): string | null {
+  const owned: Json[] = cfg.owned_paths ?? []
+  const reals = Object.fromEntries(["~", path, ...owned.map((o) => o.path)].map((p) => [p, real(expandHome(p)) ?? expandHome(p)]))
+  return pathOwner(path, owned, homeDir(), true, reals)
 }
 
 // 백업 루트 아래에 홈이나 운영 폴더가 있으면 그 이유. 바로 아래 폴더가 정리 후보가 되어 홈이나 checkout 을 지울 수 있다
@@ -322,16 +370,26 @@ function backupsSection(cfg: Json): Json {
   const rows = labels.map((label) => {
     const dir = `${root}/${label}`
     const { size, complete } = treeSize(dir)
-    let entries: { name: string; mtime: number | null }[] = []
+    let entries: { name: string; mtime: number | null; mark: string | null }[] = []
     try {
       entries = readdirSync(dir)
         .sort()
-        .map((name) => ({ name, mtime: mtimeOf(`${dir}/${name}`) }))
+        .map((name) => ({ name, mtime: mtimeOf(`${dir}/${name}`), mark: treeMark(`${dir}/${name}`) }))
     } catch {
       entries = []
     }
     const rule = ruleFor(label, rules)
-    return { label, entries, size, complete, mtime: mtimeOf(dir), rule: rule?.keep ?? null, rule_key: rule?.key ?? null, misread: rule === null && slashless(doc, cfg.backup.section, label) }
+    return {
+      label,
+      owner: ownerOnDisk(dir, cfg),
+      entries,
+      size,
+      complete,
+      mtime: mtimeOf(dir),
+      rule: rule?.keep ?? null,
+      rule_key: rule?.key ?? null,
+      misread: rule === null && slashless(doc, cfg.backup.section, label),
+    }
   })
   return { root: cfg.backup.root, rules_found: rules.length > 0, rows: rows.sort((a, b) => (b.size ?? 0) - (a.size ?? 0)) }
 }
@@ -394,8 +452,13 @@ function gitSection(cfg: Json, opts: { fetch: boolean; checkPrs: boolean; ghTime
     }
     if (opts.fetch) {
       const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" }
+      // 없는 잠금 파일을 flock 에 넘기면 빈 파일이 생겨, 다음 조사가 배포 잠금이 있는 것으로 읽는다
       const argv = ["git", "-C", path, "fetch", "--prune", "origin"]
-      const done = runText(entry.ops && cfg.lock ? ["flock", "-E", String(LOCK_FAILED), "-w", "300", expandHome(cfg.lock), ...argv] : argv, { timeoutSec: 360, env, closeStdin: true })
+      const done = runText(entry.ops && cfg.lock && existsSync(expandHome(cfg.lock)) ? ["flock", "-E", String(LOCK_FAILED), "-w", "300", expandHome(cfg.lock), ...argv] : argv, {
+        timeoutSec: 360,
+        env,
+        closeStdin: true,
+      })
       entry.fetch = done.code === 0 ? "완료" : entry.ops && done.code === LOCK_FAILED ? "잠금 실패" : `실패: ${done.stderr.trim().slice(0, 120) || done.message}`
     } else entry.fetch = "하지 않음"
     const result = surveyRepo(path, unreadable ? null : cwds, null, opts.checkPrs, opts.ghTimeout)

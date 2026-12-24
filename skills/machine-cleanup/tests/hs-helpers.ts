@@ -1,9 +1,10 @@
 // 서버 스크립트 테스트의 공용 helper. 가상 오버레이 값, 가짜 /proc, Hermes 세션 DB 를 만든다.
 // 값은 모두 가상이다(`/srv/backup`, `example-user`). 실제 서버 값을 넣지 않는다.
 
-import { lstatSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { DatabaseSync } from "node:sqlite"
 import { dirname, join } from "node:path"
+import { treeMark } from "../scripts/hs_survey.ts"
 import { write } from "./helpers.ts"
 
 type Json = Record<string, any>
@@ -54,10 +55,10 @@ export function hermesDb(path: string, rows: [string, string | null, string, num
 export const DAY = 86400
 export const nowSec = (): number => Date.now() / 1000
 
-// 조사가 적는 백업 항목의 이름과 수정 시각
-const entriesOf = (dir: string): [string, number][] => {
+// 조사가 적는 백업 항목의 이름과 표식
+const entriesOf = (dir: string): [string, string | null][] => {
   try {
-    return readdirSync(dir).map((name) => [name, lstatSync(join(dir, name)).mtimeMs / 1000])
+    return readdirSync(dir).map((name) => [name, treeMark(`${dir}/${name}`)])
   } catch {
     return []
   }
@@ -70,6 +71,7 @@ export function okClearance(root: string, items: string[] = []): string {
     target_digest: "",
     identity: "",
     blocked: [],
+    lock_missing: false,
     images: [],
     image_grace_sec: 0,
     trash: [],

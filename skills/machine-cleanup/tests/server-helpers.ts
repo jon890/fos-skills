@@ -41,6 +41,8 @@ export class FakeServer {
   dockerInfo: Json = { ServerVersion: "27", DriverStatus: [] }
   dockerHost = "unix:///var/run/docker.sock"
   events: Json[] = []
+  // 링크와 가리키는 실제 경로
+  links = new Map<string, string>()
   snaps = "Name Version Rev Tracking Publisher Notes\n"
   // 접속하지 못하거나 잠금을 얻지 못할 때의 종료 코드
   refuse: number | null = null
@@ -118,6 +120,7 @@ export class FakeServer {
     if (cmd === "sh") return this.shell(a[1], last)
     if (cmd === "cat" && last === "/proc/meminfo") return { stdout: "MemTotal: 8000 kB\nMemAvailable: 2000 kB\nSwapTotal: 4000 kB\nSwapFree: 1000 kB\n" }
     if (cmd === "cat") return last === "/etc/machine-id" ? { stdout: `${this.machineId}\n` } : this.files.has(last) ? { stdout: this.files.get(last) } : { code: 1, stderr: "No such file" }
+    if (cmd === "readlink") return { stdout: `${this.links.get(last) ?? last}\n` }
     if (cmd === "test") return { code: (a[0] === "-d" ? this.isDir(last) || last === "/" : this.exists(last)) ? 0 : 1 }
     if (cmd === "df") return { stdout: `Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 1000 600 400 60% ${last}\n` }
     if (cmd === "du") return this.du(argv)

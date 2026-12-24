@@ -269,6 +269,23 @@ describe("일부만 적은 서버", () => {
     assert.doesNotMatch(r.stdout, /ssh -t|명령: |\[안전/)
   })
 
+  test("owned_paths 가 소유한 워크트리와 ~/.cache 하위, 링크로 이어진 캐시도 남긴다(REQ3)", async () => {
+    const f = new Flow()
+    f.server.node = "24.1.0"
+    for (const p of [".npm/x", ".cache/ci/x"]) f.server.files.set(`${f.server.home}/${p}`, "x")
+    f.server.links.set(`${f.server.home}/.npm`, "/data/npm")
+    const owned = ["/srv/wt/deploy", "~/.cache/ci", "/data"]
+    f.configs({ host: "web", repos: [{ path: "/srv/app" }], owned_paths: owned.map((path) => ({ path, owner: "배포" })) })
+    const wt = (path: string) => ({ path, class: "제거 후보", branch: "b", dirty: 0, in_use: false, age_days: 9 })
+    const git = { cwd_check: "ok", repos: [{ path: "/srv/app", repo: "/srv/app", fetch: "완료", base: "origin/main", branches: [], worktrees: [wt("/srv/wt/deploy"), wt("/srv/wt/done")] }] }
+    f.script = () => ({ stdout: JSON.stringify({ sessions: backups.sessions, git }) })
+    const r = await f.classify()
+    assert.equal(r.code, 0, r.stdout)
+    assert.deepEqual([f.json("clearance.json").worktrees, f.json("clearance.json").caches], [["/srv/wt/done"], []])
+    assert.match(r.stdout, /\[워크트리 유지\(배포 가 소유한다\)\] \/srv\/wt\/deploy/)
+    assert.match(r.stdout, /- \[유지\] ci: .*배포 가 소유한다/)
+  })
+
   test("설정에서 이름을 풀지 못한 이미지가 있거나 다시 받을 수 없으면 하나씩 고르게 한다(REQ3)", async () => {
     const f = new Flow()
     images(f)
@@ -297,6 +314,7 @@ describe("일부만 적은 서버", () => {
       "잠금 파일이 없으면 방금 받은 이미지를 남긴다",
     )
     assert.equal(f.json("clearance.json").image_grace_sec, 86400)
+    assert.equal(f.json("clearance.json").lock_missing, true)
   })
 
   test("서버의 조사 스크립트가 실패하면 모든 삭제를 막는다(REQ3)", async () => {

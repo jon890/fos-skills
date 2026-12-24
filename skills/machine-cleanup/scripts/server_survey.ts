@@ -344,6 +344,7 @@ export class Surveyor {
         }),
       dangling_volumes: volumes === null ? null : volumes.split(/\s+/).filter(Boolean).length,
       containers_in_use: ids.length,
+      pulls_unknown: pulls === null,
     }
   }
 
@@ -364,6 +365,13 @@ export class Surveyor {
     ]
     const sizes = await Promise.all(items.map((i) => this.sizeOf(this.expand(i.path))))
     return items.flatMap((item, i) => (sizes[i] ? [{ ...item, ...sizes[i] }] : [])).sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
+  }
+
+  // 설정의 owned_paths 와 정리할 자리의, 링크를 따라간 실제 경로
+  async realPaths(): Promise<Record<string, string>> {
+    const paths = ["~", ...COMMON_HOME_PATHS, ...CONFIG_HOME_PATHS, ...SYSTEM_PATHS, "/var/log/journal", ...this.config!.owned_paths.map((o: Json) => o.path)]
+    const reals = await Promise.all(paths.map((p) => this.s.text(["readlink", "-f", p === "~" ? this.target.home : this.expand(p)])))
+    return Object.fromEntries(paths.flatMap((p, i) => (reals[i]?.startsWith("/") ? [[p, reals[i].replace(/\n$/, "")]] : [])))
   }
 
   // 폴더 바로 아래의 이름. 폴더가 없으면 빈 목록이다
@@ -475,7 +483,9 @@ export async function survey(target: Target, digest: string, opts: { args: strin
     if (s.tools.has("docker")) data.docker = await section(() => s.docker(data.now))
     else if (config?.configured_images || config?.owned_images) data.docker = { error: "docker 명령이 없다. 설정에는 이미지 항목이 있다" }
     else skip("Docker", "docker 명령이 없다")
+    if (data.docker?.pulls_unknown) skip("이미지를 받은 기록", "docker events 를 읽지 못해 방금 받은 이미지가 후보에 있을 수 있다. 삭제할 때 다시 읽고, 그때도 읽지 못하면 남긴다")
     data.paths = await section(() => s.paths())
+    if (config?.owned_paths) data.real_paths = await s.realPaths()
     data.trash = await section(() => s.trash())
     if (s.tools.has("journalctl")) data.journal = await section(() => s.journal())
     else skip("journal", "journalctl 명령이 없다")

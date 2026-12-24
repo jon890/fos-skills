@@ -32,6 +32,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 import { fromRemoteRegistry, RECENT_SEC } from "./lib/image_refs.ts"
+import { pathOwner, plainPath } from "./lib/owned_paths.ts"
 import { type Json, OPTIONAL_ITEMS } from "./lib/server_config.ts"
 import { type Blocked, type Clearance, digest, loadTarget, type Target } from "./lib/server_state.ts"
 import { shq } from "./lib/session.ts"
@@ -168,16 +169,6 @@ const PATH_GRADES: Record<string, Grade & { command?: string; sudo?: boolean }> 
 export function pathGrade(row: Json): Grade & { command?: string; sudo?: boolean } {
   if (row.owner) return { grade: "유지", reason: `${row.owner} 가 소유한다` }
   return PATH_GRADES[row.path] ?? { grade: "확인 필요", reason: "규칙이 없는 경로다" }
-}
-
-const under = (path: string, dir: string): boolean => path === dir || path.startsWith(`${dir}/`)
-const expand = (path: string, home: string): string => (path.startsWith("~/") ? `${home}/${path.slice(2)}` : path).replace(/\/+$/, "")
-
-// 설정의 owned_paths 가운데 이 경로를 소유한 것. 그 안이거나 같으면 소유한 것이다.
-// whole 이면 경로를 통째로 비우는 정리라, 안쪽에 소유한 경로가 있어도 소유한 것으로 본다
-export function pathOwner(path: string, owned: Json[], home: string, whole = false): string | null {
-  const at = expand(path, home)
-  return owned.find((o) => under(at, expand(o.path, home)) || (whole && under(expand(o.path, home), at)))?.owner ?? null
 }
 
 // 홈 바로 아래 큰 폴더. 고정 경로 규칙이 없어 모두 확인 필요다. 사본 이름이면 이유를 따로 붙인다
@@ -326,47 +317,54 @@ export function classify(survey: Json, target: Pick<Target, "host" | "uid" | "st
   const cfg = target.config ?? {}
   const owned: Json[] = cfg.owned_paths ?? []
   const home: string = survey.home ?? ""
+  const ownerOf = (path: string, whole = false) => pathOwner(path, owned, home, whole, survey.real_paths)
   const lastPrune: number | null = survey.last_daily_prune ?? null
   const blocked = blockedOf(survey, target)
   const docker = survey.docker ?? {}
   const images = (docker.unused_images ?? []).map((i: Json) => ({ ...i, ...gradeImage(i, survey, cfg, target.names) }))
   const backups = (survey.backups?.rows ?? []).map((r: Json) => {
-    const owner = pathOwner(`${survey.backups.root}/${r.label}`, owned, home, true)
+    const owner = r.owner ?? ownerOf(`${survey.backups.root}/${r.label}`, true)
     const grade = owner ? kept(`${owner} 가 소유한다`) : r.misread ? kept(`보관 규칙 표에 \`${r.label}\` 로 적혀 있어 규칙을 읽지 못했다. \`${r.label}/\` 로 고친다`) : backupGrade(r.rule)
     return { ...r, ...grade, over: owner || r.misread ? grade.reason : (null as string | null) }
   })
   for (const b of backups) if (b.grade === "유지" && b.over === null) b.over = backupOverRetention(b, lastPrune)
   // 같은 경로가 기본 목록과 owned_paths 에 모두 있으면 소유한 줄만 남긴다
   const rows: Json[] = Array.isArray(survey.paths) ? survey.paths : []
-  const ownedRows = new Set(rows.filter((p) => p.owner).map((p) => expand(p.path, home)))
+  const ownedRows = new Set(rows.filter((p) => p.owner).map((p) => plainPath(p.path, home)))
   const paths = rows
-    .filter((p) => p.owner || !ownedRows.has(expand(p.path, home)))
+    .filter((p) => p.owner || !ownedRows.has(plainPath(p.path, home)))
     .map((p) => {
-      const graded: Json = { ...p, ...pathGrade({ ...p, owner: p.owner ?? pathOwner(p.path, owned, home, WHOLE.has(p.path)) }) }
+      const graded: Json = { ...p, ...pathGrade({ ...p, owner: p.owner ?? ownerOf(p.path, WHOLE.has(p.path)) }) }
       const tool = TOOL_CACHES.find(([, path]) => path === p.path)?.[0]
       if (tool && graded.command && !(survey.tools ?? []).includes(tool)) return { ...graded, command: undefined, reason: `${graded.reason}. ${tool} 명령을 찾지 못해 건너뛴다` }
       // 막힌 서버에는 직접 돌릴 정리 명령을 보이지 않는다
       return blocked.length ? { ...graded, command: undefined } : graded
     })
   const homeDirs = (Array.isArray(survey.home_dirs?.rows) ? survey.home_dirs.rows : []).map((d: Json) => {
-    const owner = pathOwner(`~/${d.name}`, owned, home)
+    const owner = ownerOf(`~/${d.name}`)
     return { ...d, ...(owner ? kept(`${owner} 가 소유한다`) : homeDirGrade(d)) }
   })
   // 옮긴 시각을 모르면 같은 이름의 다른 파일로 바뀌었는지 삭제 직전에 확인하지 못한다
   const trash = (Array.isArray(survey.trash) ? survey.trash : []).map((t: Json) => ({
     ...t,
-    keep: pathOwner(TRASH, owned, home, true) ? "설정의 owned_paths 가 소유한다" : t.moved ? null : "옮긴 시각을 몰라 지우지 않는다",
+    keep: ownerOf(TRASH, true) ? "설정의 owned_paths 가 소유한다" : t.moved ? null : "옮긴 시각을 몰라 지우지 않는다",
   }))
   const sudo: string[] = []
   for (const p of paths) if (p.sudo && p.command) sudo.push(sudoCommand(target, p.command))
-  if (survey.journal && typeof survey.journal === "string" && !pathOwner("/var/log/journal", owned, home, true)) sudo.push(sudoCommand(target, "journalctl --vacuum-size=1G"))
+  if (survey.journal && typeof survey.journal === "string" && !ownerOf("/var/log/journal", true)) sudo.push(sudoCommand(target, "journalctl --vacuum-size=1G"))
   for (const s of Array.isArray(survey.snaps) ? survey.snaps : [])
     if (/^[a-z0-9_-]+$/.test(s.name) && /^x?\d+$/.test(s.revision)) sudo.push(sudoCommand(target, `snap remove ${s.name} --revision=${s.revision}`))
   const repos = (survey.git?.repos ?? []).map((r: Json) => {
     const patterns: RegExp[] = (r.build_worktrees ?? []).map((p: string) => globRe(p.startsWith("~/") ? `${survey.home}/${p.slice(2)}` : p))
     const build = (r.worktrees ?? []).filter((w: Json) => patterns.some((re) => re.test(w.path)))
-    return { ...r, build_worktrees_found: build.map((w: Json) => w.path) }
+    // git 이 아니라 설정이 소유한 워크트리다. 삭제 스크립트도 조사 파일의 이 분류를 본다
+    const worktrees = (r.worktrees ?? []).map((w: Json) => {
+      const owner = ownerOf(w.path, true)
+      return owner ? { ...w, class: `유지(${owner} 가 소유한다)` } : w
+    })
+    return { ...r, ...(r.worktrees ? { worktrees } : {}), build_worktrees_found: build.map((w: Json) => w.path) }
   })
+  const cacheDirs = (Array.isArray(survey.cache_dirs) ? survey.cache_dirs : []).map((d: Json) => ({ ...d, owner: ownerOf(`~/.cache/${d.name}`) }))
   const hermes = survey.hermes ? hermesCandidates(survey.hermes, survey.now) : { candidates: [] }
   return {
     blocked,
@@ -376,6 +374,7 @@ export function classify(survey: Json, target: Pick<Target, "host" | "uid" | "st
     to_table: backups.filter((b: Json) => b.rule === null && b.grade !== "유지").map((b: Json) => b.label),
     paths,
     home_dirs: homeDirs,
+    cache_dirs: cacheDirs,
     trash,
     // 막힌 서버에는 직접 돌릴 정리 명령도 보이지 않는다
     sudo: blocked.length ? [] : sudo,
@@ -395,11 +394,12 @@ export function clearanceOf(survey: Json, target: Pick<Target, "identity" | "con
   const list = <T>(items: T[]): T[] => (open ? items : [])
   return {
     ...base,
+    lock_missing: Boolean(survey.lock_missing),
     images: list(imageItems(c.images).map(([, item]) => item)),
     image_grace_sec: cfg.configured_images && locksDeploy(survey, cfg) ? 0 : RECENT_SEC,
     trash: list(c.trash.filter((t: Json) => !t.keep).map((t: Json) => ({ name: t.name, moved: t.moved }))),
     caches: list(TOOL_CACHES.filter(([, path]) => c.paths.some((p: Json) => p.path === path && p.command)).map(([tool]) => tool)),
-    backups: list(c.backups.filter((b: Json) => b.grade !== "유지").map((b: Json) => ({ label: b.label, entries: b.entries.map((e: Json) => [e.name, e.mtime]) }))),
+    backups: list(c.backups.filter((b: Json) => b.grade !== "유지").map((b: Json) => ({ label: b.label, entries: b.entries.map((e: Json) => [e.name, e.mark]) }))),
     worktrees: list(c.repos.filter((r: Json) => !r.survey_only && !r.error).flatMap((r: Json) => (r.worktrees ?? []).filter((w: Json) => REMOVABLE.has(w.class)).map((w: Json) => w.path))),
     hermes: list("candidates" in c.hermes ? c.hermes.candidates.map((h: HermesCandidate) => `${h.profile}:${h.root}`) : []),
     git_digest: open && files.git !== null ? digest(files.git) : null,
@@ -524,7 +524,7 @@ function reportConfigPaths(out: string[], survey: Json, c: Json): void {
   for (const d of c.home_dirs) out.push(`- [${d.grade}${d.copy ? ", 사본" : ""}] ~/${d.name}: ${human(d.size)}. ${d.reason}`)
   if (!c.home_dirs.length && !err(survey.home_dirs)) out.push("- 없음")
   out.push("\n## ~/.cache 하위 (확인 필요)")
-  for (const d of Array.isArray(survey.cache_dirs) ? survey.cache_dirs.slice(0, 15) : []) out.push(`- ${d.name}: ${human(d.size)}`)
+  for (const d of c.cache_dirs.slice(0, 15)) out.push(`- ${d.owner ? "[유지] " : ""}${d.name}: ${human(d.size)}${d.owner ? `. ${d.owner} 가 소유한다` : ""}`)
 }
 
 function reportGit(out: string[], survey: Json, c: Json): void {
