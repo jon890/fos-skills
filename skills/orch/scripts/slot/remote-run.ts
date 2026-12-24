@@ -42,12 +42,16 @@
 //          내려받지 않는다. playwright-core 가 없어도 준비 실패다. remote.deps 가 있으면 그 폴더마다 찾는다(browserLines)
 //     6. 작업 폴더가 하위 폴더면 그리로 들어간다
 //     7. 명령을 돌리기 직전과 끝난 뒤 표준 오류에 끝 표시 `orch-remote: <난수> start`, `orch-remote: <난수> exit <코드>` 를 낸다.
+//        시작 표시를 내는 본문의 글 `orch-remote: %s start` 는 원격 입구와의 약속이다. 원격 인스턴스의 SSH 입구는 받은 명령에 이 글이 있으면
+//        무거운 검사로 보고, 메모리 여유가 모자라면 시작하지 않고 종료 코드 75 로 거절한다. 글을 바꾸면 입구의 거절이 오류 없이 꺼진다.
+//        바꾸려면 입구가 찾는 글을 먼저 함께 바꾼다.
 //        난수는 실행마다 만들어 검사 출력이 표시를 흉내 내지 못한다. 명령에는 HEAVY_SLOT_HELD=remote 를 물려 원격 안의 대기열 호출을 건너뛴다
 //        검사가 끝나면 검사 프로세스 그룹에 TERM 을 보낸다. 검사가 띄우고 간 프로세스(Kotlin 컴파일 데몬 등)가 메모리를 쥐고 남지 않게 한다.
 //        스스로 새 세션으로 옮긴 프로세스에는 닿지 않는다
 //     1~6 의 실패는 종료 코드 70 이다. 이유는 표준 오류에 `heavy-slot: ` 으로 시작하는 줄로 낸다.
 // 결과(설계 DECISION11): 끝 표시가 있으면 그 코드가 검사 결과다(kind result). 맥에서 다시 돌리지 않는다(스펙 DECISION11).
-//     끝 표시가 없으면 원격이 안 된 것이다(kind unavailable). 이유는 접속 실패(ssh 255), 원격 준비 실패(70), 도는 중 연결 끊김(시작 표시만 있음) 순이다.
+//     끝 표시가 없으면 원격이 안 된 것이다(kind unavailable). 이유는 접속 실패(ssh 255), 원격 준비 실패(70), 메모리가 모자란 원격 입구의 거절(75),
+//     도는 중 연결 끊김(시작 표시만 있음) 순이다. 255, 70, 75 는 시작 표시도 없을 때만 그렇게 읽는다.
 //     끝 표시 줄은 화면에 내지 않고, 나머지 표준 오류와 표준 출력은 그대로 흘려보낸다.
 // 기록(스펙 REQ17): 시도마다 <orch 루트>/state/remote-runs.jsonl 에 한 줄을 더한다. orch 루트는 ORCH_DIR 를 보지 않는 기본 자리다.
 //     { at, repo, worktree, host(별칭), hostname(`ssh -G` 의 hostname, 접속하지 않는다), command, result, code?, reason? }
@@ -71,6 +75,8 @@ import { stateFile } from "../lib/state-layout.ts"
 
 export const SSH_FAILED = 255
 export const SETUP_FAILED = 70
+// 원격 입구가 메모리 여유가 모자라 검사를 시작하지 않고 거절한 코드(머리 주석의 원격 셸 7)
+export const MEMORY_REFUSED = 75
 const STALE_MINUTES = 24 * 60
 // Gradle 해시 캐시를 지우는 기준(설계 DECISION1). find -mtime 의 일 수다
 export const GRADLE_STALE_DAYS = 14
@@ -411,6 +417,7 @@ export function judge(sshCode: number, started: boolean, exitCode: number | null
   if (sshCode === SSH_FAILED && !started) return { kind: "unavailable", reason: "접속하지 못했다(ssh 종료 코드 255)" }
   if (sshCode === SETUP_FAILED && !started)
     return { kind: "unavailable", reason: "원격 준비(임시 폴더, 전송, git 저장소, node 버전, 의존성 설치, JDK, Gradle 캐시, 브라우저)가 실패했다(종료 코드 70)" }
+  if (sshCode === MEMORY_REFUSED && !started) return { kind: "unavailable", reason: "원격 메모리가 모자라 받지 않았다" }
   if (started) return { kind: "unavailable", reason: `검사가 도는 중 연결이 끊겼다(ssh 종료 코드 ${sshCode})` }
   return { kind: "unavailable", reason: `검사를 시작하지 못했다(ssh 종료 코드 ${sshCode})` }
 }
@@ -566,6 +573,11 @@ export function markerReader(nonce: string, write: (text: string) => void) {
   }
 }
 
+// 원격 셸 본문을 보내는 ssh 명령줄. 원격 입구가 이 명령에서 시작 표시 글을 찾으므로(머리 주석의 원격 셸 7) 본문을 읽을 수 있는 글 그대로 넘긴다
+export function sshArgv(host: string, script: string): string[] {
+  return ["ssh", ...SSH_OPTIONS, host, `sh -c ${shq(script)}`]
+}
+
 // 원격에서 명령을 돌린다. onSpawn 으로 ssh 프로세스를 넘겨 부르는 쪽이 신호를 받으면 그룹을 끄게 한다.
 // guard 는 ssh 명령줄을 감싸는 지킴이(heavy-slot 의 GUARD)다. 지킴이는 fd 3 파이프가 닫히면(부른 쪽이 KILL 로 죽어도) ssh 그룹을 끈다
 // argv 는 remoteArgv 로 바꾼 명령줄이고 dir 는 그 하위 폴더다
@@ -601,7 +613,7 @@ export function runRemote(
     deps,
   })
   return new Promise((resolve) => {
-    const [cmd, ...args] = guard(["ssh", ...SSH_OPTIONS, remote.host, `sh -c ${shq(script)}`])
+    const [cmd, ...args] = guard(sshArgv(remote.host, script))
     const child = spawn(cmd, args, { stdio: ["pipe", "inherit", "pipe", "pipe"], detached: true })
     onSpawn(child)
     const reader = markerReader(nonce, (text) => process.stderr.write(text))
