@@ -479,6 +479,7 @@ export async function deferLaunch(repo: string, request: LaunchRequest, reason =
     if (replay) {
       const own = replayedRow(rows, replay, request)
       mark(own)
+      if (limitWaiting(own)) delete own.retry
       recordTry(own, failure)
       return { id: own.id, reason: failure.reason }
     }

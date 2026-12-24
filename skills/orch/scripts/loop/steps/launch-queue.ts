@@ -390,12 +390,16 @@ function blocker(row: LaunchWait, rows: LaunchWait[], now: number): string {
   const cloud = row.cloudReturned ? `. 맥에서만 띄움: ${row.cloudReturned}` : row.cloudBlocked ? `. 클라우드에서도 시작하지 못함: ${row.cloudBlocked}` : ""
   if (row.cloudOnly) return `막는 것: 클라우드에서만 시작하는 작업이다. ${row.cloudBlocked ?? "상주 루프가 아직 클라우드에서 시작해 보지 않았다"}`
   if (row.cloudFirst) return "막는 것: 상주 루프가 아직 클라우드에서 시작해 보지 않았다"
-  // 한도를 기다리는 항목은 다시 확인할 시각이 막 지났어도 원래 초기화 시각을 보인다
-  if (row.retry && (limitWaiting(row) || retryWaiting(row, now))) return `막는 것: ${retryText(row.retry)}${cloud}`
+  // 한도 거절은 lastTry 에도 같은 이유를 적는다. 이유가 다르면 그 뒤에 다른 일로 막힌 것이라 한도가 막는 것이 아니다
+  const passed = limitWaiting(row) && row.lastTry !== undefined && row.lastTry.reason !== row.retry?.reason
+  const waiting = row.retry && !passed ? `막는 것: ${retryText(row.retry)}${cloud}` : null
+  if (waiting && retryWaiting(row, now)) return waiting
   const ahead = rows.find((entry) => waitsForMac(entry, now))
   if (ahead && ahead.id !== row.id) {
     return `막는 것: 이 저장소에 먼저 등록한 요청 ${ahead.id}${ahead.lastTry ? `(마지막 이유: ${ahead.lastTry.reason})` : ""}${cloud}`
   }
+  // 다시 확인할 시각이 지났지만 아직 시도하지 않은 항목은 원래 초기화 시각을 보인다
+  if (waiting && limitWaiting(row)) return waiting
   return (row.lastTry ? `막는 것: ${row.lastTry.reason}` : "막는 것: 루프가 아직 이 요청을 시도하지 않았다") + cloud
 }
 

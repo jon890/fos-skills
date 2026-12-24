@@ -405,6 +405,43 @@ test("맥의 사용 한도가 닷새 뒤에 풀려도 15분마다 다시 확인�
   assert.deepEqual(launchWaits(repo), [])
 })
 
+// 한도로 거절된 항목이 30분 뒤 받는 알림의 막는 이유
+const longNotice = (notices: string[]) => notices.filter((text) => text.startsWith("LAUNCH-WAIT-LONG ")).map((text) => text.split("\n")[1])
+
+test("한도로 거절된 뒤 메모리가 모자라 막혔으면 30분 대기 알림에 한도 대신 메모리를 적는다", async () => {
+  await admitLaunch(repo, request("first"))
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const world = retryWorld({ first: () => refused({ cause: "limit", reason: "한도가 찼다", resetAt }) })
+  const resetAt = world.now + 10 * 60_000
+  await world.tick()
+  process.env.ORCH_CAPACITY_FORCE = "memory"
+  world.now += 11 * 60_000
+  await world.tick()
+  const { lastTry } = launchWaits(repo)[0]
+  assert.notEqual(lastTry?.reason, "한도가 찼다")
+  world.now += 20 * 60_000
+  await world.tick()
+  assert.deepEqual([world.calls, longNotice(world.notices)], [["first"], [`막는 것: ${lastTry?.reason}`]])
+})
+
+test("다시 확인할 시각이 지난 한도 항목을 앞 요청이 막으면 30분 대기 알림에 앞 요청을 적는다", async () => {
+  await admitLaunch(repo, request("first"))
+  await admitLaunch(repo, request("second"))
+  const world = retryWorld({})
+  await editLaunchWaits(repo, (rows) => {
+    const reason = "한도가 찼다"
+    Object.assign(rows[1], {
+      registeredAt: world.now - WAIT_NOTICE_MS,
+      retry: { count: 0, at: world.now - 1, reason, reset: true, limitResetAt: world.now + 86_400_000 },
+      lastTry: { at: world.now - LIMIT_RECHECK_MS, reason, cause: "other" },
+    })
+  })
+  const [first] = launchWaits(repo)
+  await world.tick()
+  const [reason] = longNotice(world.notices)
+  assert.ok(reason.startsWith(`막는 것: 이 저장소에 먼저 등록한 요청 ${first.id}`), reason)
+})
+
 test("30분 대기 알림은 다시 시도하는 차례와 다음 시각을 막는 이유로 적는다", async () => {
   await admitLaunch(repo, request("first"))
   const world = retryWorld({})

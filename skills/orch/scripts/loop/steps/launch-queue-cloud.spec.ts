@@ -1168,6 +1168,29 @@ test("한도 확인을 통과한 클라우드 대기 항목은 먼저 등록된 
   assert.deepEqual([replayed, row?.retry, row?.lastTry?.reason], [[id], undefined, "이 저장소의 앞 요청이 먼저 차례를 기다린다"])
 })
 
+test("한도 확인을 통과한 뒤 정리를 기다리며 미뤄진 항목은 30분 대기 알림에 한도 대신 정리를 적는다", async () => {
+  macOpen()
+  cloudSpec(world.repo, "a")
+  await world.run(() => deferLaunch(world.repo, { ...request("a"), cloudPending: true }))
+  await editLaunchWaits(world.repo, (rows) => {
+    rows[0].registeredAt = world.now
+    rows[0].retry = macLimit()
+    rows[0].lastTry = { at: world.now, reason: "맥의 한도가 찼다", cause: "other" }
+  })
+  replay = async (row) => {
+    process.env[REPLAY_ID] = row.id
+    const queued = await deferLaunch(world.repo, { ...request("a"), cloudPending: true })
+    return answer(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
+  }
+  await tick()
+  const [row] = launchWaits(world.repo)
+  world.now += 30 * 60_000
+  await tick()
+  const long = notices.filter((line) => line.startsWith("LAUNCH-WAIT-LONG "))
+  assert.deepEqual([row.retry, long.map((line) => line.split("\n")[1])], [undefined, [`막는 것: ${row.lastTry?.reason}`]])
+  assert.match(long[0], /정리\(finish\)/)
+})
+
 test("네트워크 문제로 다시 시도를 기다리는 클라우드 대기 항목은 다음 시각까지 다시 보지 않는다", async () => {
   macOpen()
   cloudSpec(world.repo, "a")
