@@ -607,12 +607,17 @@ function korean(path: string, shown: string): number {
   try {
     const stem = basename(path).replace(/(?<=.)\.[^.]*$/, "")
     const md = join(dir, `${stem}.md`)
-    writeFileSync(md, `${extractText(pyReadText(path)).map(mdForKorean).join("\n")}\n`)
+    // 덩어리 사이에 빈 줄을 둔다. 붙여 쓰면 따로 놓인 문단과 칸을 긴 문단 하나로 읽는다
+    writeFileSync(md, `${extractText(pyReadText(path)).map(mdForKorean).join("\n\n")}\n`)
     const result = spawnSync(process.execPath, [checkTs, md], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 })
     // 임시 파일 이름 대신 보고서 이름으로 알린다. 줄 번호는 --text 출력의 줄이다
-    write(1, (result.stdout ?? "").replaceAll(md, `${shown} (--text 줄)`))
+    const lines = (result.stdout ?? "").split("\n").map((line) => {
+      const at = line.startsWith(`${md}:`) ? /^\d+/.exec(line.slice(md.length + 1))?.[0] : undefined
+      return at ? `${md}:${(Number(at) + 1) / 2}${line.slice(md.length + 1 + at.length)}` : line
+    })
+    write(1, lines.join("\n").replaceAll(md, `${shown} (--text 줄)`))
     write(2, result.stderr ?? "")
-    return result.status ?? 1
+    return result.status ?? 2
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

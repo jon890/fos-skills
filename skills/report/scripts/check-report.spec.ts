@@ -128,4 +128,35 @@ describe("보이는 글", () => {
       assert.match(done.stdout, /매트릭스/, line)
     }
   })
+
+  test("--korean 은 따로 놓인 문단들을 붙어 보이는 긴 문단으로 알리지 않는다", () => {
+    const line = "설정을 바꾸면 다음 배포부터 새 값을 쓰고 이전 값은 기록에만 남는다."
+    const done = korean(`<p>${line}</p>`.repeat(12))
+    assert.equal(done.code, 0, done.stdout)
+    assert.doesNotMatch(done.stdout, /PARA/)
+    // 한 문단이 실제로 길면 그대로 알린다. 줄 번호는 --text 출력의 줄이다
+    const long = korean(`<p>${line}</p><p>${line}</p><p>${`${line} `.repeat(12)}</p>`)
+    assert.match(long.stdout, /\(--text 줄\):4 .*PARA/)
+  })
+
+  test("--korean 이 알리는 줄 번호는 --text 출력의 줄이다", () => {
+    const body = "<p>첫 줄이다.</p><p>둘째 줄이다.</p><p>매트릭스를 본다.</p>"
+    const at =
+      run(page(body), "--text")
+        .stdout.split("\n")
+        .findIndex((line) => line.includes("매트릭스")) + 1
+    assert.match(korean(body).stdout, new RegExp(`\\(--text 줄\\):${at}\\D.*매트릭스`))
+  })
+
+  test("--korean 의 검사기가 신호로 끝나면 위반(1)이 아니라 실행 실패(2)다", () => {
+    const dir = tempDir("check-report-")
+    const path = join(dir, "sample-report.html")
+    writeFileSync(path, page("<p>본문이다.</p>"))
+    const previous = useIo({ write: () => {}, spawnSync: (() => ({ status: null, signal: "SIGKILL", stdout: "", stderr: "" })) as never })
+    try {
+      assert.equal(main(["--korean", path]), 2)
+    } finally {
+      useIo(previous)
+    }
+  })
 })
