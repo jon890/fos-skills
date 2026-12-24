@@ -58,6 +58,14 @@ describe("루프가 없다는 확인", () => {
     assert.equal(present(), null)
   })
 
+  test("끝난 루프의 pid 를 다른 저장소의 루프가 다시 받았으면 루프가 없다", () => {
+    const other = makeRepo("other")
+    mkdirSync(join(other, ".git"), { recursive: true })
+    mkdirSync(join(fx.repo, ".git"), { recursive: true })
+    ask(() => saveText(lockFile(fx.repo), String(table.add(OTHER, `node /x/orch-loop.ts --repo ${other} --foreground`))))
+    assert.equal(present(), null)
+  })
+
   test("도는 루프가 있으면 있다고 한다", () => {
     loopJson(table.add(OTHER, "node orch-loop.ts --foreground"), Date.now())
     assert.equal(present(), "루프가 돈다")
