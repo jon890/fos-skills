@@ -6,7 +6,8 @@
 //   COMMON-COPY <저장소> [빠진 값]   옛 사본이 남았다
 //   COMMON-VALUES <저장소> <빠진 값> 값이 빠졌다
 //   COMMON-FAIL <저장소> <이유>      설정이나 파일을 읽지 못했거나 규칙 이름이 틀렸다
-// 종료 코드: 0 모두 COMMON-OK, 1 하나라도 아니다, 2 인자가 틀렸거나 등록 목록을 읽지 못했다.
+// 종료 코드: 0 모두 COMMON-OK, 1 하나라도 아니다, 2 인자가 틀렸거나 등록 목록을 읽지 못했거나 볼 저장소가 하나도 없다.
+// 아무것도 보지 않은 것을 통과로 보지 않는다.
 import { existsSync, realpathSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -51,7 +52,9 @@ function registered(): string[] {
   if (!got.ok) throw new Error(got.error)
   if (!Array.isArray(got.data.repos)) throw new Error("orca repo list 의 repos 가 배열이 아니다")
   const roots = got.data.repos.flatMap((row) => (typeof row.path === "string" && existsSync(row.path) ? [mainCheckout(row.path)] : []))
-  return [...new Set(roots)].filter((repo) => existsSync(pathOf("config", repo)) || existsSync(join(pathOf("specs", repo), COMMON_FILE))).sort()
+  const found = [...new Set(roots)].filter((repo) => existsSync(pathOf("config", repo)) || existsSync(join(pathOf("specs", repo), COMMON_FILE))).sort()
+  if (!found.length) throw new Error(`Orca 에 등록된 저장소 ${got.data.repos.length}개 가운데 orch 설정이나 공통 지시서가 있는 곳이 없다. 한 저장소만 보려면 --repo 를 준다`)
+  return found
 }
 
 export function main(argv: string[]): number {

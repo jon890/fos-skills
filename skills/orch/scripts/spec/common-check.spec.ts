@@ -132,3 +132,14 @@ test("등록 목록을 읽지 못하면 통과로 보지 않고 2 로 끝난다"
     assert.match(done.err, /볼 저장소를 정하지 못했다/)
   }
 })
+
+test("볼 저장소가 하나도 없으면 통과로 보지 않고 이유와 함께 2 로 끝난다", async () => {
+  const w = world()
+  w.add("no-orch", undefined)
+  const none = await w.run([], { ok: true, result: { repos: [] } })
+  assert.deepEqual([none.code, none.rows], [2, []])
+  assert.match(none.err, /볼 저장소를 정하지 못했다: Orca 에 등록된 저장소 0개 가운데/)
+  const plain = await w.run()
+  assert.deepEqual([plain.code, plain.rows], [2, []])
+  assert.match(plain.err, /Orca 에 등록된 저장소 1개 가운데 orch 설정이나 공통 지시서가 있는 곳이 없다/)
+})
