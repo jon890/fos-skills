@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import { basename, delimiter, dirname, join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { orchWord } from "../lib/commands.ts"
+import { shQuote } from "../lib/py.ts"
 import { activeHandles, handover, matchingSpecs } from "../lib/worker/sessions.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
@@ -347,3 +348,45 @@ test("Task 가 ready 이고 마지막 dispatch 가 failed 면 RESTART 와 --retr
   assert.equal(open.status, 0, open.stderr)
   assert.deepEqual(JSON.parse(open.stdout).restartable, [])
 })
+
+for (const target of [
+  { name: "Grok", agent: "grok", mode: undefined, why: "에이전트 grok" },
+  { name: "구조화", agent: "claude", mode: { mode: "structured" }, why: "구조화 worker" },
+])
+  test(`resume 이 거절하는 ${target.name} worker 의 RESTART 에는 재개 절을 쓰고 새 worker 를 띄우는 명령을 낸다`, async () => {
+    const failed = {
+      agentTerminalHandle: target.mode ? "structworker_1" : "term_gone",
+      dispatchStatus: "failed",
+      dispatchId: "ctx_f",
+      taskId: "task_r",
+      runId: "run_a",
+      resource: { worktreeId: `ws::${worktree}` },
+      projection: { provider: { id: target.agent, model: "m" } },
+    }
+    orca.setRules([
+      { args: ["worker-list"], stdout: envelope({ scope: { source: "all" }, workers: [failed] }) },
+      { args: ["task-list", "--run", "run_a"], stdout: envelope({ tasks: [{ id: "task_r", status: "ready" }] }) },
+      { args: ["dispatch-show", "--task", "task_r"], stdout: envelope({ dispatch: { id: "ctx_f", status: "failed" } }) },
+      {
+        args: ["worker-show", "--dispatch", "ctx_f"],
+        stdout: envelope({
+          dispatch: { id: "ctx_f", status: "failed" },
+          worker: { agentTerminalHandle: failed.agentTerminalHandle, startOptions: { mode: target.mode, launch: { effective: { agent: target.agent, model: "m" } } } },
+        }),
+      },
+      ...rules,
+    ])
+    const command = `${orchWord(PATH)} worker launch --spec ${shQuote(spec)} --repo ${shQuote(repo)} --task task_r --run run_a`
+    const json = await run(["--json"])
+    assert.equal(json.status, 0, json.stderr)
+    const [found] = JSON.parse(json.stdout).restartable
+    assert.deepEqual(found.commands, [command])
+    assert.match(found.note, new RegExp(target.why))
+    const text = await run()
+    assert.equal(text.status, 0, text.stderr)
+    const out = text.stdout.split("\n")
+    const at = out.findIndex((line) => line.startsWith("RESTART dispatch=ctx_f "))
+    assert.match(out[at + 1], /^ {2}resume 은 .*"재개" 절/)
+    assert.equal(out[at + 2], `  ${command}`)
+    assert.doesNotMatch(text.stdout, /worker resume/)
+  })
