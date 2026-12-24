@@ -87,7 +87,7 @@ function assertMerged(r: { code: number | null; stdout: string; stderr: string }
   assert.doesNotMatch(r.stdout, /^STOP |^QUEUE-HELD/m)
   assert.match(r.stdout, /^QUEUE-DONE$/m)
 }
-const LEASED = `git push -q --force-with-lease=refs/heads/feat:${HEAD} origin --delete feat`
+const LEASED = `git push -q --force-with-lease=refs/heads/feat:${HEAD} origin --delete refs/heads/feat`
 
 describe("원격 브랜치 삭제 앞의 조회가 한도에 걸린다", () => {
   test("열린 PR 조회가 거절되면 풀린 뒤 이어서 원격 브랜치를 지운다", async (t) => {
@@ -141,7 +141,7 @@ describe("원격 브랜치 삭제 앞의 조회가 한도에 걸린다", () => {
     // 머지 뒤의 대기는 브랜치 정리와 머지 커밋 조회를 합쳐 PR 마다 LIMIT_WAITS 번이다
     assert.equal(waits(r.stdout), LIMIT_WAITS)
     assert.match(r.stdout, /^경고: 1 머지는 끝났지만 원격 브랜치 feat 를 정리하지 못하고 남긴다: GitHub API 한도로 원격 브랜치를 정리하지 못했다\. 3번 기다렸지만/m)
-    assert.ok(r.stdout.includes(`git push --force-with-lease=refs/heads/feat:${HEAD} origin --delete feat`), r.stdout)
+    assert.ok(r.stdout.includes(`git push --force-with-lease=refs/heads/feat:${HEAD} origin --delete refs/heads/feat`), r.stdout)
     assert.deepEqual(
       c.inputs.map((input) => [input.remote_branch_deleted, input.merge_commit]),
       [
@@ -149,7 +149,7 @@ describe("원격 브랜치 삭제 앞의 조회가 한도에 걸린다", () => {
         [true, MERGE],
       ],
     )
-    assert.deepEqual(c.pushes(), [`git push -q --force-with-lease=refs/heads/next:${HEAD} origin --delete next`])
+    assert.deepEqual(c.pushes(), [`git push -q --force-with-lease=refs/heads/next:${HEAD} origin --delete refs/heads/next`])
   })
 })
 

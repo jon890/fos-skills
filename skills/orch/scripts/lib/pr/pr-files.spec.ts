@@ -48,10 +48,11 @@ test("잠금 충돌이 아닌 실패는 다시 받지 않고, cross 를 모르�
   assert.deepEqual(read(undefined, gone), { count: GITHUB_PR_FILES_MAX, fetched: [BASE, "refs/heads/feat", "refs/pull/7/head"] })
 })
 
-test("다시 받는 조건과 횟수가 merge-readiness 의 재시도와 같다", () => {
-  const calls = (retry: typeof retryRefLock, stderr: string): number => {
+test("merge-readiness 는 같은 재시도 함수를 내보내고, 잠금 충돌만 세 번까지 다시 받는다", () => {
+  assert.equal(readinessRetry, retryRefLock)
+  const calls = (stderr: string): number => {
     let count = 0
-    retry(() => (count++, answer(1, "", stderr)))
+    retryRefLock(() => (count++, answer(1, "", stderr)))
     return count
   }
   for (const [stderr, times] of [
@@ -61,6 +62,6 @@ test("다시 받는 조건과 횟수가 merge-readiness 의 재시도와 같다"
     ["error: cannot lock ref 'refs/remotes/origin/x': 'refs/remotes/origin/x/y' exists; cannot create 'refs/remotes/origin/x'\n", 1],
     ["git@github.com: Permission denied (publickey).\n", 1],
   ] as const) {
-    assert.deepEqual([calls(retryRefLock, stderr), calls(readinessRetry, stderr)], [times, times], stderr)
+    assert.equal(calls(stderr), times, stderr)
   }
 })

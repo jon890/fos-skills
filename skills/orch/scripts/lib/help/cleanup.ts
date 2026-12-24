@@ -15,7 +15,7 @@ worker 터미널 닫기
   worker_done 뒤에도 이어 쓸 worker 는 \`worker-keep-open --dispatch <id>\` 로 남긴다.
 다른 저장소에 맡긴 PR
   주 checkout 에 .orch 가 있으면 \`orch queue merge --repo <저장소> <PR>\`. 이미 직접 머지했으면 \`orch queue finish --repo <저장소> <PR>\`. .orch 가 없어서 gh pr merge 로 머지했으면 MERGED 를 확인하고 바로 \`orch cleanup sweep --repo <저장소> --run <worker 를 띄운 Run> --kill-holders --apply\`.
-  남은 것은 worker-release(ownershipState 가 owned 일 때만), cleanup worktree, \`git push origin --delete <브랜치>\` 차례로 지운다.
+  남은 것은 worker-release(ownershipState 가 owned 일 때만), cleanup worktree, \`git push origin --delete refs/heads/<브랜치>\` 차례로 지운다.
 `
 
 export const SWEEP: HelpDoc = {
@@ -108,7 +108,7 @@ export const CLEANUP_NEXT: NextRule[] = [
   ],
   [/(?:^|\s)(?:FAILED terminal:|.*닫기 실패)/, "`orca terminal close --terminal <터미널>` 로 닫는다"],
   [/FAILED dispatch:|release 실패/, "`orca orchestration worker-release --dispatch <id>` 를 부른다"],
-  [/원격 브랜치 삭제 실패|FAILED remote:/, "`git push origin --delete <브랜치>` 로 지운다"],
+  [/원격 브랜치 삭제 실패|FAILED remote:/, "`git push origin --delete refs/heads/<브랜치>` 로 지운다"],
   [/옛 검증 워크트리/, "쓰는 곳이 없는지 확인하고 `git worktree remove <경로>` 로 지운다"],
   [/워크트리 자리에 남은 폴더다/, "내용을 확인하고 필요 없으면 직접 지운다"],
   [/조회 실패|읽지 못/, "Orca 와 GitHub 조회가 되는지 확인하고 다시 실행한다"],
