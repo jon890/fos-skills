@@ -8,6 +8,7 @@
 //     하나라도 확인하지 못하면 닫지 않고 RESUME-TWIN 을 그 Run 에 문제마다 한 번만 보낸다(기록의 resumed.notified).
 //     조회 실패와 터미널마다의 중복은 다른 문제다. 조회 실패를 알린 뒤 실제 중복을 찾으면 다시 알리고, 확인되면 닫는다.
 //     전할 지시는 닫기 전에 기록의 undelivered 에 ending 표시와 함께 적는다. 닫은 직후 죽으면 다음 틱이 그 dispatch 의 상태를 읽어 남은 정리와 전달을 이어서 한다.
+//     그 dispatch 가 멈추는 중이거나 멈춘 결과를 모르면 지시를 남기고 틱마다 다시 확인한다. ENDING_WAIT_MS 를 넘게 그대로면 한 번 알리고 계속 확인한다.
 //     보냈거나, 보내지 못했다고 RESUME-TWIN 으로 알릴 때까지 틱마다 다시 한다. 기록의 worker 가 끝났으면 같은 Task 의 살아 있는 worker 에게 보내고, 없으면 알린다.
 //     `orch worker resume` 이 지시를 전하기 전에 죽은 것도 같은 칸으로 이어받는다. 그 실행이 살아 있는 동안에는 건드리지 않는다.
 
@@ -25,6 +26,7 @@ import type { StepContext, StepResult, StepState } from "./context.ts"
 import { log, oneLine, rowsOf } from "./shared.ts"
 
 export const WATCH_MS = 30 * 60 * 1000
+export const ENDING_WAIT_MS = 5 * 60 * 1000
 
 type Row = Record<string, unknown>
 type Resumed = Launch & { terminal: string; resumed: NonNullable<Launch["resumed"]> }
@@ -54,13 +56,40 @@ function unsent(repo: string, run: string, launch: Launch, entry: Undelivered, w
   sendNotice("RESUME-TWIN", null, `${launch.dispatch} 와 같은 세션을 돌던 ${entry.dispatch} 를 끝냈지만 그쪽이 받은 지시를 전하지 못했다(${why}). 지시서: ${entry.spec ?? "모름"}`, run, repo)
 }
 
-// 끝내는 도중에 멈춘 항목의 나머지를 한다. 조회하지 못하면 다음 틱에 다시 본다
-function finishEnding(repo: string, run: string, launch: Launch, heir: Heir | null, terminals: () => Row[]): void {
+// 끝났는지 모르는 항목은 지시를 남겨 둔다. 오래 그대로면 한 번 알린다
+function waitEnding(repo: string, run: string, launch: Launch, entry: Undelivered): void {
+  const save = (next: Undelivered) => saveUndelivered(repo, readLaunch(repo, launch.dispatch) ?? launch, next)
+  const since = Date.parse(entry.since ?? "")
+  if (!Number.isFinite(since)) {
+    log(`RESUME-TWIN-WAIT ${launch.dispatch} ${entry.dispatch} 를 멈춘 결과를 아직 모른다. 다음 틱에 다시 확인한다`)
+    save({ ...entry, since: new Date().toISOString() })
+    return
+  }
+  if (entry.notified || Date.now() - since < ENDING_WAIT_MS) return
+  const look = entry.terminal ? ` ${chooseCommands([entry.terminal])}` : ""
+  sendNotice(
+    "RESUME-TWIN",
+    null,
+    `${launch.dispatch} 와 같은 세션을 돌던 ${entry.dispatch} 를 멈추게 했지만 ${ENDING_WAIT_MS / 60_000}분 넘게 끝났는지 확인하지 못했다. 그쪽이 받은 지시는 아직 전하지 않았고, 끝난 것이 확인되면 전한다. 지시서: ${entry.spec ?? "모름"}.${look}`,
+    run,
+    repo,
+  )
+  save({ ...entry, notified: true })
+}
+
+// 끝내는 도중에 멈춘 항목의 나머지를 한다. 조회하지 못하면 다음 틱에 다시 본다. 끝났는지 모르는 항목이 남으면 true 다
+function finishEnding(repo: string, run: string, launch: Launch, heir: Heir | null, terminals: () => Row[]): boolean {
+  let waiting = false
   for (const entry of launch.undelivered ?? []) {
     if (!entry.ending) continue
     const got = endOf(entry.dispatch)
     if ("error" in got) {
       log(`RESUME-TWIN-FAIL ${launch.dispatch} ${entry.dispatch} 를 읽지 못했다: ${oneLine(got.error)}`)
+      continue
+    }
+    if (got.end === "unknown") {
+      waiting = true
+      waitEnding(repo, run, launch, entry)
       continue
     }
     if (got.end !== "ours") {
@@ -77,6 +106,7 @@ function finishEnding(repo: string, run: string, launch: Launch, heir: Heir | nu
     log(`RESUME-TWIN-CLOSED ${entry.terminal ?? "-"} ${entry.dispatch} 남긴 쪽 ${heir?.terminal ?? "-"} ${heir?.dispatch ?? "-"}`)
     saveUndelivered(repo, readLaunch(repo, launch.dispatch) ?? launch, { ...entry, ending: undefined })
   }
+  return waiting
 }
 
 // 끝낸 쪽이 받았던 지시를 전한다. 전하지도 알리지도 못하면 던지고, 기록에 남은 것을 다음 틱이 다시 한다
@@ -117,8 +147,15 @@ function settle(repo: string, run: string, kept: Resumed, rows: Row[], terminals
     saveUndelivered(repo, readLaunch(repo, kept.dispatch) ?? kept, { ...entry, ending: "close" })
     const stopped = orcaJson<Row>(["orchestration", "worker-stop", "--dispatch", twin.dispatch])
     if (!stopped.ok || stopped.data.processAction !== "closed_agent_terminal") {
+      const settled = stopped.ok && stopped.data.alreadySettled === true
+      const now = settled ? null : endOf(twin.dispatch)
+      if (now && "end" in now && now.end === "unknown") {
+        // 적어 둔 지시를 남긴다. 다음 틱의 finishEnding 이 결과를 다시 확인한다
+        log(`RESUME-TWIN-WAIT ${twin.terminal} ${twin.dispatch} 를 멈춘 결과를 아직 모른다`)
+        continue
+      }
       dropUndelivered(repo, kept.dispatch, twin.dispatch)
-      if (stopped.ok && stopped.data.alreadySettled === true) {
+      if (settled) {
         // 스스로 끝난 것이다. 터미널이 계속 열려 있으면 다음 틱이 dispatch 없는 터미널로 알린다
         log(`RESUME-TWIN-ENDED ${twin.terminal} ${twin.dispatch} 닫기 전에 이미 끝났다`)
         continue
@@ -154,8 +191,9 @@ export async function settleResumeTwins(ctx: StepContext, _state: StepState): Pr
         if ([launch.dispatch, launch.resumed?.from].some((dispatch) => dispatch && resumeRunning(ctx.repo, dispatch))) continue
         const next = live ? null : listed.rows.find((other) => isLive(other) && !!launch.task && other.taskId === launch.task)
         const heir: Heir | null = live ? launch : next ? { dispatch: String(next.dispatchId), terminal: String(next.agentTerminalHandle ?? "") || null } : null
-        finishEnding(ctx.repo, run, launch, heir, terminals)
-        if (watched) settle(ctx.repo, run, launch as Resumed, listed.rows, terminals(), () => (closed = true))
+        const waiting = finishEnding(ctx.repo, run, launch, heir, terminals)
+        // 멈추는 중인 worker 를 다시 멈추거나 같은 문제를 두 번 알리지 않는다
+        if (watched && !waiting) settle(ctx.repo, run, launch as Resumed, listed.rows, terminals(), () => (closed = true))
         await deliver(ctx.repo, run, launch, heir)
       } catch (error) {
         // 다음 틱이 다시 본다
