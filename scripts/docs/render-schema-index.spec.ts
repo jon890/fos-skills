@@ -37,16 +37,20 @@ function fixture(t: Hook, schemas: Record<string, unknown>, doc = `# 저장 모�
 describe("render-schema-index 명령", () => {
   test("여러 스킬의 schema 파일을 경로 순서로 모아 표시 사이에만 쓰고, 다시 돌리면 바꾸지 않는다", async (t) => {
     const f = fixture(t, {
-      "skills/b/scripts/z.schema.ts": stored("store/a.json"),
-      "skills/a/scripts/lib/y.schema.ts": stored("store/b.json"),
-      "skills/a/node_modules/x/x.schema.ts": stored("store/c.json"),
+      "skills/b/scripts/z.schema.ts": stored("store/loop/a.json"),
+      "skills/a/scripts/lib/y.schema.ts": stored("store/loop/b.json"),
+      "skills/a/node_modules/x/x.schema.ts": stored("store/loop/c.json"),
     })
     assert.deepEqual(await f.run(), { code: 0, stdout: `${DOC}\n`, stderr: "" })
     const rows = [
-      "| `store/a.json` | store/a.json 를 적는다. | [`z.schema.ts`](../skills/b/scripts/z.schema.ts) |",
-      "| `store/b.json` | store/b.json 를 적는다. | [`y.schema.ts`](../skills/a/scripts/lib/y.schema.ts) |",
+      "| `store/loop/a.json` | store/loop/a.json 를 적는다. | [`z.schema.ts`](../skills/b/scripts/z.schema.ts) |",
+      "| `store/loop/b.json` | store/loop/b.json 를 적는다. | [`y.schema.ts`](../skills/a/scripts/lib/y.schema.ts) |",
     ]
-    assert.equal(f.doc(), `# 저장 모델\n\n앞 문단\n\n${START}\n\n| 경로 | 담는 것 | 형식 |\n| --- | --- | --- |\n${rows.join("\n")}\n\n${END}\n\n뒤 문단\n`)
+    const doc = f.doc()
+    assert.ok(doc.startsWith(`# 저장 모델\n\n앞 문단\n\n${START}\n\n### `))
+    assert.ok(doc.endsWith(`\n\n${END}\n\n뒤 문단\n`))
+    assert.ok(doc.includes(`\n\n| 경로 | 담는 것 | 형식 |\n| --- | --- | --- |\n${rows.join("\n")}\n\n### `))
+    assert.ok(!doc.includes("c.json"))
     assert.deepEqual(await f.run(), { code: 0, stdout: "", stderr: "" })
     assert.equal((await f.run("--check")).code, 0)
   })
@@ -101,6 +105,35 @@ describe("STORED 규칙", () => {
 })
 
 describe("목차 글", () => {
+  // 제목 줄마다 그 아래 글
+  const sections = (...paths: string[]) => {
+    const text = renderIndex(paths.map((path, i) => ({ file: `skills/a/${i}.schema.ts`, stored: stored(path) })))
+    return new Map(
+      text
+        .replace(END, "")
+        .split("\n### ")
+        .slice(1)
+        .map((part): [string, string] => [part.split("\n", 1)[0], part.slice(part.indexOf("\n")).trim()]),
+    )
+  }
+
+  test("형식을 폴더의 절에 나눠 담고, 옮긴 형식이 없는 절에도 제목과 한 줄을 둔다", () => {
+    const paths = ["store/loop/a.json", "store/gh/cache/<키>.json", "~/.cache/orch/b.json", "peer-boundary.json", "store/unknown/c.json"]
+    const found = sections(...paths)
+    const at = (path: string) => [...found].filter(([, body]) => body.includes(`| \`${path}\` |`)).map(([title]) => title)
+    assert.deepEqual(paths.map(at), [["`loop/` 상주 루프와 코디네이터 터미널"], ["`gh/` GitHub 조회 캐시와 호출 기록"], ["`~/.cache/orch/` 머신 폴더"], ["그 밖의 파일"], ["그 밖의 파일"]])
+    assert.equal(found.get("`notices/` 이미 알린 것의 표시"), "아직 옮긴 형식이 없다.")
+    assert.deepEqual([...sections().keys()], [...found.keys()])
+  })
+
+  test("한 폴더에 형식을 더해도 다른 폴더의 절은 바뀌지 않는다", () => {
+    const [before, after] = [sections("store/loop/a.json"), sections("store/loop/a.json", "store/notices/b.json")]
+    assert.deepEqual(
+      [...after].filter(([title, body]) => before.get(title) !== body).map(([title]) => title),
+      ["`notices/` 이미 알린 것의 표시"],
+    )
+  })
+
   test("설명의 세로줄은 표가 깨지지 않게 바꾼다", () => {
     assert.match(renderIndex([{ file: "skills/a/a.schema.ts", stored: stored("store/a.json", "a|b 를 적는다.") }]), /\| a\\\|b 를 적는다\. \|/)
   })

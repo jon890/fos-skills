@@ -5,7 +5,8 @@
 //   형식의 원본은 그 파일을 쓰는 코드 옆의 `<이름>.schema.ts` 하나다. 문서에는 어디에 무엇이 있는지만 두어, 필드를 고칠 때 문서를 함께 고치지 않게 한다.
 //
 // 읽는 것: skills/, export-only-skills/, extensions/ 아래 모든 *.schema.ts 의 STORED({ path, summary, cleanup }).
-// 쓰는 것: docs/data-schema.md 의 시작 표시(START)와 끝 표시(END) 사이. 경로 순서로 한 줄에 경로, 담는 것 한 문장, schema 파일 링크를 둔다.
+// 쓰는 것: docs/data-schema.md 의 시작 표시(START)와 끝 표시(END) 사이. 폴더(TITLES)마다 제목과 표를 두고, 경로 순서로 한 줄에 경로, 담는 것 한 문장, schema 파일 링크를 적는다.
+//   옮긴 형식이 없는 폴더도 제목과 한 줄을 둔다. 여러 PR 이 서로 다른 폴더의 형식을 함께 옮길 때 같은 줄을 고치지 않게 하려는 것이다.
 //
 // 사용: node scripts/docs/render-schema-index.ts [--check]
 //   --check  쓰지 않고 지금 목차가 schema 파일과 같은지만 본다
@@ -16,6 +17,7 @@ import { globSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { isMain } from "../../modules/kit/is-main.ts"
+import type { StateFolder } from "../../skills/orch/scripts/lib/state-folders.ts"
 
 const ROOT = join(import.meta.dirname, "..", "..")
 const USAGE = "usage: render-schema-index.ts [-h] [--check]"
@@ -23,6 +25,34 @@ export const COMMAND = "node scripts/docs/render-schema-index.ts"
 export const DOC = "docs/data-schema.md"
 export const START = `<!-- stored-schemas:start ${COMMAND} 가 만든다. 직접 고치지 않는다 -->`
 export const END = "<!-- stored-schemas:end -->"
+
+// 상태 폴더(skills/orch/scripts/lib/state-folders.ts 의 STATE_FOLDERS)가 맡는 일. 폴더를 더하면 타입 검사가 여기에 적게 한다
+const FOLDER_ROLES: Record<StateFolder, string> = {
+  loop: "상주 루프와 코디네이터 터미널",
+  workers: "worker 띄우기와 이어 띄우기",
+  merge: "머지 큐와 PR 추적",
+  notices: "이미 알린 것의 표시",
+  board: "보드, 요청, 인계",
+  notes: "밤사이 기록과 지식 후보",
+  records: "지우지 않는 이력과 통계",
+  gh: "GitHub 조회 캐시와 호출 기록",
+}
+const EMPTY = "아직 옮긴 형식이 없다."
+
+const MACHINE = "`~/.cache/orch/` 머신 폴더"
+const OTHER = "그 밖의 파일"
+
+const folderTitle = (folder: StateFolder): string => `\`${folder}/\` ${FOLDER_ROLES[folder]}`
+const isFolder = (name: string): name is StateFolder => Object.hasOwn(FOLDER_ROLES, name)
+// 목차에 늘 두는 절의 제목. 이 순서로 낸다
+const TITLES: readonly string[] = [...Object.keys(FOLDER_ROLES).filter(isFolder).map(folderTitle), MACHINE, OTHER]
+
+// 그 경로를 담을 절의 제목. 아는 폴더가 아니면 「그 밖의 파일」 이라 목차에서 빠지지 않는다
+function titleOf(path: string): string {
+  const [root, folder] = path.split("/")
+  if (root === "store" && isFolder(folder)) return folderTitle(folder)
+  return path.startsWith("~/.cache/orch/") ? MACHINE : OTHER
+}
 
 // file 은 저장소 상대 경로, stored 는 그 파일이 내보낸 값 그대로다. 꼴은 schemaProblems 가 본다
 export type Schema = { file: string; stored: unknown }
@@ -72,11 +102,12 @@ const cell = (text: string): string => text.replaceAll("|", "\\|")
 
 // 시작 표시부터 끝 표시까지의 글. schemaProblems 가 비어 있는 목록만 받는다
 export function renderIndex(schemas: readonly Schema[]): string {
-  const rows = schemas
-    .map(({ file, stored }) => ({ file, ...(stored as Stored) }))
-    .sort((a, b) => (a.path < b.path ? -1 : 1))
-    .map(({ file, path, summary }) => `| \`${cell(path)}\` | ${cell(summary)} | [\`${basename(file)}\`](../${file}) |`)
-  return [START, "", "| 경로 | 담는 것 | 형식 |", "| --- | --- | --- |", ...rows, "", END].join("\n")
+  const all = schemas.map(({ file, stored }) => ({ file, ...(stored as Stored) })).sort((a, b) => (a.path < b.path ? -1 : 1))
+  const sections = TITLES.flatMap((title) => {
+    const rows = all.filter(({ path }) => titleOf(path) === title).map(({ file, path, summary }) => `| \`${cell(path)}\` | ${cell(summary)} | [\`${basename(file)}\`](../${file}) |`)
+    return [`### ${title}`, "", ...(rows.length ? ["| 경로 | 담는 것 | 형식 |", "| --- | --- | --- |", ...rows] : [EMPTY]), ""]
+  })
+  return [START, "", ...sections, END].join("\n")
 }
 
 // 문서의 목차 자리를 index 로 바꾼 글. 표시가 한 쌍이 아니면 null 이다
