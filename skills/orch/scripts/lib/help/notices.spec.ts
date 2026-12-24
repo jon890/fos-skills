@@ -182,6 +182,13 @@ test("모르는 알림 이름은 규칙이 없다고 답한다", () => {
   assert.equal(hasNotice("NO-SUCH-NOTICE"), false)
 })
 
+test("클라우드 PR 의 제목에 Draft 가 들어도 상태 줄이 Draft 일 때만 정할 것 절을 안내한다", () => {
+  const next = (state: string) => noticeNext("CLOUD-PR-CI", `a Draft 다\nPR #3 ${state}\nhttps://github.com/octo/app/pull/3`) ?? ""
+  assert.match(next("CI 통과. Draft 다"), /`정할 것` 절/)
+  assert.match(next("CI 통과"), /머지 전 확인/)
+  assert.match(next("CI 통과. PR 은 이미 닫혔거나 머지됐다"), /머지됐는지 닫혔는지/)
+})
+
 test("머지하지 않고 닫힌 클라우드 PR 은 CI 결과와 상관없이 다시 맡길지 정하게 한다", () => {
   for (const ci of ["CI 통과", "CI 실패(test)"]) assert.equal(noticeNext("CLOUD-PR-CLOSED", `a 작업\nPR #3 ${ci}. 머지하지 않고 닫혔다`), "PR 에서 닫은 이유를 보고 다시 맡길지 정한다")
 })
