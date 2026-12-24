@@ -78,7 +78,14 @@ function worktree(name: string, minutes: number, root = join(repo, "worktrees"))
 }
 
 function row(dispatch: string, path: string): Json {
-  return { dispatchId: dispatch, dispatchStatus: "running", agentTerminalHandle: `term_${dispatch}`, resource: { worktreeId: `repo::${path}` } }
+  return {
+    dispatchId: dispatch,
+    taskId: `task_${dispatch}`,
+    dispatchStatus: "running",
+    workerState: "working",
+    agentTerminalHandle: `term_${dispatch}`,
+    resource: { worktreeId: `repo::${path}`, ownershipState: "owned" },
+  }
 }
 
 // 살아 있는 루프(pid 는 이 테스트 프로세스)와 등록 Run 둘, 보드(doing 둘, decide 하나)
@@ -351,6 +358,105 @@ describe("orch status", () => {
     const r = await status(["--run", "gone"])
     assert.equal(r.code, 1, r.stdout)
     assert.match(r.stdout, /^SKIP-WORKERS gone /m)
+  })
+
+  test("살아 있는 행에 필수 키가 없으면 worker 0 으로 내지 않고 SKIP-WORKERS 와 1 이다", async () => {
+    scene()
+    const file = join(tmp, "orca.json")
+    const state = JSON.parse(readFileSync(file, "utf8"))
+    delete state.workers_by_run.r1[0].resource
+    writeFileSync(file, JSON.stringify(state))
+    const r = await status()
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stdout, /^SKIP-WORKERS r1 /m)
+    assert.doesNotMatch(r.stdout, /^RUN r1 /m)
+  })
+
+  test("깨진 배포 뒤 할 일 파일은 옮기지 않고, 부를 때마다 SKIP-FOLLOWUPS 와 1 이다", async () => {
+    scene()
+    write(".orch/state/followups.json", '{ "items": [ {"pr": 787,')
+    const before = snapshot()
+    for (let i = 0; i < 2; i++) {
+      const r = await status()
+      assert.equal(r.code, 1, r.stdout)
+      assert.match(r.stdout, /^SKIP-FOLLOWUPS /m)
+    }
+    assert.deepEqual(snapshot(), before)
+  })
+
+  test("옮겨 둔 깨진 파일이 남아 있어도 지금 읽을 수 있는 배포 뒤 할 일은 낸다", async () => {
+    scene()
+    const item = { pr: 787, title: "t", text: "smoke", merge_commit: "a".repeat(40), deploy: "success", added_at: "2026-11-20T00:00:00Z", notified_at: null, done_at: null, note: null }
+    write(".orch/state/followups.json", { items: [item] })
+    write(".orch/state/followups.json.broken-1", "{")
+    const r = await status()
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stdout, /^SKIP-FOLLOWUPS .*broken-1/m)
+    assert.ok(r.lines.includes("FOLLOWUPS open=1"), r.stdout)
+    assert.match(r.stdout, /^FOLLOWUP #787 /m)
+  })
+
+  test("받은 요청 기록을 읽지 못하면 이유를 stderr 에 내고 1 이다", async () => {
+    scene()
+    write(".orch/state/requests/R7.json", "{")
+    const r = await status()
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stderr, /orch-status: 받은 요청을 읽지 못했다: .*R7\.json/)
+    assert.match(r.stdout, /^BOARD /m)
+  })
+
+  test("들고 있는 알림 기록이 깨져도 나머지 줄을 내고 1 이다", async () => {
+    scene()
+    write(".orch/state/notice-digest/r1.json", { sent_at: new Date().toISOString(), items: [{ kind: "LOOP-UPDATED", text: "x" }], streaks: {} })
+    const r = await status()
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stderr, /orch-status: r1 의 들고 있는 알림을 읽지 못했다: /)
+    assert.match(r.stdout, /^BOARD doing=2 decide=1$/m)
+    assert.match(r.stdout, /^STALLED\td1/m)
+  })
+
+  test("없는 폴더인 --repo 는 일 없는 저장소로 내지 않고 2 다", async () => {
+    for (const given of [join(tmp, "nope"), "acme/app"]) {
+      const r = await status(["--repo", given])
+      assert.equal(r.code, 2, r.stdout)
+      assert.equal(r.stdout, "")
+      assert.match(r.stderr, /--repo 가 디렉터리가 아니다/)
+    }
+  })
+
+  test("맡은 worker 가 다른 Run 에 살아 있으면 멈춘 단계로 내지 않고, 그 Run 을 읽지 못하면 SKIP-STAGES 다", async () => {
+    scene()
+    const path = worktree("wt-a", 60)
+    write(".orch/board.json", { items: [{ id: "a", status: "doing", worktree: "wt-a", details: [{ text: "1. 구현", done: false }] }] })
+    const file = join(tmp, "orca.json")
+    const state = JSON.parse(readFileSync(file, "utf8"))
+    state.workers_by_run = { r1: [], r2: [] }
+    writeFileSync(file, JSON.stringify(state))
+    assert.match((await status()).stdout, /^STAGE\ta/m)
+    state.workers_by_run.r2 = [row("d5", path)]
+    writeFileSync(file, JSON.stringify(state))
+    const other = await status(["--run", "r1"])
+    assert.equal(other.code, 0, other.stdout + other.stderr)
+    assert.doesNotMatch(other.stdout, /^(STAGE|RUN r2)\b/m)
+    delete state.workers_by_run.r2
+    writeFileSync(file, JSON.stringify(state))
+    for (const args of [[], ["--run", "r1"]]) {
+      const unread = await status(args)
+      assert.equal(unread.code, 1, unread.stdout)
+      assert.doesNotMatch(unread.stdout, /^STAGE\b/m)
+      assert.match(unread.stdout, /^SKIP-STAGES r2 /m)
+    }
+  })
+
+  test("등록 파일을 읽지 못한 Run 이 있으면 멈춘 단계를 단정하지 않고 SKIP-STAGES 다", async () => {
+    scene()
+    worktree("wt-a", 60)
+    write(".orch/board.json", { items: [{ id: "a", status: "doing", worktree: "wt-a", details: [{ text: "1. 구현", done: false }] }] })
+    write(".orch/state/loop-runs/r2.json", "{")
+    const r = await status()
+    assert.equal(r.code, 1, r.stdout)
+    assert.doesNotMatch(r.stdout, /^STAGE\b/m)
+    assert.match(r.stdout, /^SKIP-STAGES .*r2\.json/m)
   })
 
   test("진입점의 orch status 는 작업 폴더 저장소를 채우고 Run 은 채우지 않는다", async () => {
