@@ -102,7 +102,7 @@
 // 순서와 자리 판정에는 쓰지 않는다.
 // 등록이나 자리 잡기에서 잠금을 기다리는 중에 INT, TERM, HUP 을 받으면 기다림을 멈추고 128+신호 번호로 끝난다.
 // 등록 전이면 지울 등록이 없고, 등록 뒤면 반납할 때 잠금을 다시 기다려 등록을 지운다.
-// 끝난 pid 의 등록은 다음 검사에서 회수한다. 등록 파일을 쓴 뒤에 시작한 프로세스가 그 pid 를 쓰고 있거나, 부모가 거두지 않은 좀비여도 끝난 것이다(entryAlive).
+// 끝난 pid 의 등록은 다음 검사에서 회수한다. 등록 파일을 쓴 뒤에 시작한 대기열 밖 프로세스가 그 pid 를 쓰고 있거나, 부모가 거두지 않은 좀비여도 끝난 것이다(entryAlive).
 // 정상 종료와 INT, TERM, HUP 때는 명령이 끝난 뒤 자리를 반납한다.
 // 신호를 받으면 명령의 프로세스 그룹에 TERM 을 보내고 KILL 유예(기본 10초, ORCH_KILL_GRACE_SEC) 뒤에도 살아 있으면 KILL 을 보낸다.
 // macOS 에서는 slot 폴더와 명령의 TMPDIR 를 실경로로 푼다. 기본 slot 폴더는 저장소 밖 머신 폴더라 모든 저장소와 워크트리가 함께 쓴다.
@@ -128,7 +128,7 @@ import { defaultBase, git } from "../lib/git.ts"
 import { readState, stateFile } from "../lib/state-layout.ts"
 import { execCommand, killGroup, run, scriptCommand, signalCode } from "../lib/proc.ts"
 import { shellCall } from "../core/shell-args.ts"
-import { alive, sameProcess } from "../lib/process.ts"
+import { alive, PS_ENV, sameProcess } from "../lib/process.ts"
 import { scriptPath } from "../lib/commands.ts"
 import { locked as lockedFile } from "../lib/flock.ts"
 import type { LockStop } from "../lib/flock.ts"
@@ -271,10 +271,15 @@ function locked<T>(lockFile: string, fn: () => T, lock: Lock = deps.lock): Promi
 // pid 가 아직 도는 heavy-slot 인지. since 는 등록 파일을 마지막으로 쓴 시각(epoch ms)이고, 그 뒤에 시작한 프로세스는 pid 를 물려받은 남이다.
 // 좀비는 신호 0 에 살아 있다고 답한다. pid 1 이 자식을 거두지 않는 컨테이너에서는 계속 남으므로 /proc 의 상태로 가린다. /proc 이 없는 macOS 에서는 보지 않는다
 function entryAlive(pid: number, since?: number, proc = "/proc"): boolean {
-  if (!(since === undefined ? alive(pid) : sameProcess(pid, since))) return false
+  if (!alive(pid)) return false
+  // 시계가 바뀌면 산 검사의 시작 시각도 늦게 나온다. 명령줄까지 대기열 명령이 아닐 때만 남으로 보고, 읽지 못하면 산 것으로 둔다
+  if (since !== undefined && !sameProcess(pid, since)) {
+    const read = run([process.env.PS || "ps", "-ww", "-p", String(pid), "-o", "command="], { env: PS_ENV, timeoutMs: 5_000 })
+    if (read.code === 0 && read.stdout.trim() && !/\bslot\b/.test(read.stdout)) return false
+  }
   try {
     // 둘째 칸(명령 이름)에는 괄호와 공백이 들 수 있어 마지막 괄호 뒤의 상태를 읽는다
-    return !/^.*\) Z /s.test(readFileSync(join(proc, String(pid), "stat"), "utf8"))
+    return !/\) Z [^)]*$/.test(readFileSync(join(proc, String(pid), "stat"), "utf8"))
   } catch {
     return true
   }

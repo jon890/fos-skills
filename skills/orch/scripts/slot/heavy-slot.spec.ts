@@ -307,7 +307,7 @@ describe("Queue", () => {
 
   // 등록 파일을 쓴 시각과 그 pid 를 지금 쓰는 프로세스의 시작 시각(ps 의 lstart)을 정하고, 자리 하나짜리 대기열에서 잡아 본다.
   // pid 는 모두 살아 있다고 답한다
-  async function claimBehind(body: string, wroteAt: string, startedAt: string): Promise<boolean> {
+  async function claimBehind(body: string, wroteAt: string, startedAt: string, command: RunResult = ok("vim notes.md\n")): Promise<boolean> {
     mkdirSync(slots, { recursive: true })
     const file = join(slots, "4242.json")
     writeFileSync(file, body)
@@ -315,7 +315,10 @@ describe("Queue", () => {
     const lstart = new Date(startedAt).toUTCString().replace(/^(\w+), (\d+) (\w+) (\d+) (\S+) GMT$/, "$1 $3 $2 $5 $4")
     return await withPidTable({ signal: () => {} }, () =>
       withRun(
-        (argv) => (argv[0] === "ps" && argv.includes("4242") ? ok(`${lstart}\n`) : { ...ok(), code: 1 }),
+        (argv) => {
+          if (argv[0] !== "ps" || !argv.includes("4242")) return { ...ok(), code: 1 }
+          return argv.includes("command=") ? command : ok(`${lstart}\n`)
+        },
         async () => {
           const q = queue(1)
           await q.register(false)
@@ -342,10 +345,22 @@ describe("Queue", () => {
     assert.equal(existsSync(join(slots, "4242.json")), true)
   })
 
+  // 시계가 바뀌면 산 검사의 시작 시각도 등록을 쓴 시각보다 늦게 나온다(Linux 는 앞으로, macOS 는 뒤로 갈 때)
+  for (const [name, command] of [
+    ["orch slot heavy 이면", ok("node /x/bin/orch.ts slot heavy -- pnpm test\n")],
+    ["heavy-slot.ts 이면", ok("node /x/slot/heavy-slot.ts -- pnpm test\n")],
+    ["읽지 못하면", { ...ok(), code: 1 }],
+  ] as const) {
+    test(`시작 시각이 등록보다 늦게 나와도 그 pid 의 명령줄이 ${name} 산 검사로 보고 남긴다`, async () => {
+      assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z", command), false)
+      assert.equal(existsSync(join(slots, "4242.json")), true)
+    })
+  }
+
   test("죽었지만 부모가 거두지 않은 좀비의 등록은 회수하고, 자는 프로세스의 등록은 남긴다", async () => {
     const proc = join(tmp, "proc")
     for (const [state, free] of [
-      ["S", false],
+      ["Z b) S", false],
       ["Z", true],
     ] as const) {
       rows([4242, 1, true, true])
