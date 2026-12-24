@@ -20,7 +20,8 @@
 //       `&&`, `||` 로 이어 쓴 cd 는 실패해도 멈추지 않을 수 있고, `set +e` 뒤에서는 멈추지 않아 안전하지 않다
 //     - `{ cd X && a; } && git push` 처럼 `}` 바로 앞의 `;` 와 줄바꿈은 묶음의 끝일 뿐이라 연결로 세지 않고, `}` 뒤의 연결자로 본다
 //     - `cd X && { a; b; } && git push` 처럼 하나뿐인 cd 뒤에 연 묶음 안의 연결은 세지 않는다. cd 가 실패하면 묶음을 통째로 건너뛴다.
-//       그 안의 `|| exit` 도 돌지 않으므로 cd 실패를 막은 것으로 보지 않는다
+//       그 안의 `|| exit` 도 돌지 않으므로 cd 실패를 막은 것으로 보지 않는다.
+//       `a || cd X && { b; c; }` 처럼 `||` 뒤의 cd 와 파이프에 물린 cd 는 옮기지 않고도 묶음이 돌 수 있어 안의 연결도 센다
 //     - 파이프나 `&` 에 물린 `{ }` 묶음은 subshell 에서 돌아 괄호처럼 따로 판정한다
 //     - 괄호 subshell 과 `$(...)` 안의 cd 는 바깥 cwd 를 바꾸지 않는다. 그 안은 따로 판정하고 바깥에서는 지운다
 //     - cd 없이 쓰는 git 쓰기는 Bash 도구의 cwd 에서 돈다. 이 hook 은 보지 않는다
@@ -128,6 +129,8 @@ function unsafeChain(text: string, errexit: boolean, paired = true): boolean {
   let depth = 0
   let cdDepth = 0
   let cds = 0
+  // cd 까지 오는 길에 cd 를 건너뛰고도 이어질 수 있는 연결자가 있었는가
+  let passable = false
   const passBraces = (to: number) => {
     while (braces.length > 0 && braces[0].at < to) {
       depth += braces.shift()?.step ?? 0
@@ -139,7 +142,8 @@ function unsafeChain(text: string, errexit: boolean, paired = true): boolean {
     passBraces(start)
     // cd 뒤에 연 묶음 안인가. 앞에 다른 cd 가 있었으면 이 cd 를 건너뛰고 묶음이 돌 수 있어 안의 연결도 센다
     const inner = depth > cdDepth
-    const gated = paired && inner && cds === 1
+    const gated = paired && inner && cds === 1 && !passable
+    if (cds === 0 && (join === "||" || (join !== null && PIPE.has(join)))) passable = true
     const ends = join === ";" || join === "\n"
     if (ends && segment.trim() === "") {
       ended = true

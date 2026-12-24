@@ -354,6 +354,12 @@ describe("block-git-after-cd", () => {
       "cd /r && echo { a; b; } && git push",
       // 앞에 다른 cd 가 있으면 뒤 cd 를 건너뛰고도 묶음이 돌 수 있다
       "cd /a; cd /b && { ls; pwd; } && git push",
+      // `||` 앞이 성공하면 cd 를 건너뛰고도 묶음과 push 가 원래 폴더에서 돈다
+      "git worktree add /x || cd /x && { npm test; git add -A; } && git push",
+      "a || cd /x && { b; git commit -m x; }",
+      "a || { cd /x; } && { b; git commit -m x; }",
+      "a || { b && cd /x; } && { c; ls; } && git push",
+      "a | cd /x && { b; git push; }",
     ])
       assert.equal(await decide(HOOK, command), "deny", command)
   })
