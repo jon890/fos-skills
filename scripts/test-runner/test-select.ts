@@ -92,8 +92,10 @@ const STRUCTURAL_CHECKS = [
     path: /^skills\/orch\/scripts\/.+\.ts$/,
     tests: ["board-approval-docs", "board-approval-static", "board-store-boundary", "check-peek", "core-dedup", "docs-contract", "github-port-static"].map((name) => `${STRUCTURE_DIR}${name}.spec.ts`),
   },
-  // 스크립트 옆에 둔 검사 가운데 묶음 폴더 전체를 훑는 것.
-  { path: /^skills\/orch\/scripts\/.+\.ts$/, tests: ["skills/orch/scripts/lib/bundle.spec.ts"] },
+  // 스크립트 옆에 둔 검사 가운데 묶음 폴더나 명령 표의 스크립트를 모두 읽는 것.
+  { path: /^skills\/orch\/scripts\/.+\.ts$/, tests: ["bundle", "commands", "spec/spec"].map((name) => `skills/orch/scripts/lib/${name}.spec.ts`) },
+  // 확장자 없는 실행 파일은 경로 후보로 세지 않는다.
+  { path: /^skills\/orch\/scripts\/lib\/guard\/[^/.]+$/, tests: ["skills/orch/scripts/lib/guard/guard.spec.ts"] },
   // 상태 폴더 경로를 직접 만드는 코드를 찾는 검사.
   { path: /^(?:skills\/orch|extensions|modules|scripts)\/.+\.(?:ts|js|mjs)$/, tests: ["skills/orch/scripts/lib/state-layout.spec.ts"] },
   // 훅 폴더의 파일이 모두 등록됐는지 보는 검사. 새 훅은 어느 테스트도 가리키지 않는다.
