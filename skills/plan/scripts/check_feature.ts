@@ -67,6 +67,7 @@ import { pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
 import { cellsOf, hasCellSeparator, protectCodeSpanPipes, sections } from "./kit/markdown-tables.ts"
 import { parseDesignPrRows } from "./kit/design-pr-rows.ts"
 import { DECISION_ID, gitOut, ID, originHead, type Source, staleLines, unconfirmedChanges } from "./spec_history.ts"
+import { withoutComments } from "./visible_text.ts"
 
 const SECTIONS = ["목표", "범위", "요구사항과 인수 조건", "결정"]
 const DESIGN_SECTIONS = ["요구사항 연결", "책임과 경계", "인터페이스와 데이터", "실패와 일관성", "검증 전략", "결정"]
@@ -139,8 +140,15 @@ export function* tableRows(body: string): Generator<string[]> {
 
 function* tableRowLines(body: string): Generator<{ line: string; cells: string[] }> {
   for (const line of splitLines(body)) {
-    if (lstripPy(line).startsWith("|")) yield { line, cells: tableCells(line) }
+    if (isTableRow(line)) yield { line, cells: tableCells(line) }
   }
+}
+
+// Markdown 은 앞 `|` 를 빠뜨린 줄도 표의 행으로 그린다. ID 로 시작하는 그런 줄을 건너뛰면 검사하지 않은 행이 표에 남는다
+function isTableRow(line: string): boolean {
+  if (lstripPy(line).startsWith("|")) return true
+  const id = hasCellSeparator(line) ? tableCells(line)[0] : ""
+  return REQ_LIKE.test(id) || DECISION_LIKE.test(id)
 }
 
 // --base 를 주면 문서마다 만든다. changed 는 이번 변경이 더하거나 고친 줄(앞뒤 공백 뺌), demoted 는 경고로 낮춘 위반,
@@ -195,7 +203,7 @@ function problemsInGroup(rows: ShapeRow[], watched: boolean, idLike: RegExp | un
     }
     const isHeader = next !== undefined && isDelimiter(next.cells) && next.cells.length === row.cells.length
     const id = row.cells[0]
-    if (lstripPy(row.line).startsWith("|")) {
+    if (isTableRow(row.line)) {
       if (idLike?.test(id) && !header) {
         rowProblem(problems, scope, row.line, `${row.lineNo}행: ${id}: 표 행이 머리 행과 구분 줄에서 떨어졌다. 빈 줄 없이 같은 표에 이어 쓴다`)
       } else if (checkPlacement && !idLike?.test(id)) {
@@ -302,8 +310,9 @@ function checkDecisions(body: string, proxyDecisions?: string[], scope?: LineSco
     if (!title) problems.push(`${did}: 무엇을 정했는지 결정 칸이 비었다`)
     if (OPEN_ANSWERS.has(answer.toLowerCase())) problems.push(`${did}: 답이 닫히지 않았다(${answer || "빈칸"}). 사용자에게 묻거나 근거를 남겨 정한다`)
     const proxyDate = PROXY_DECIDER.exec(decider)?.[1]
+    const userDate = /^사용자 (\S+)/.exec(decider)?.[1]
     if (proxyDate && validDate(proxyDate)) proxyDecisions?.push(`대리 결정 ${did} (${decider}) ${title} → ${answer}`)
-    else if (!DECIDER.test(decider))
+    else if (!DECIDER.test(decider) || (userDate && !validDate(userDate.slice(0, 10))))
       rowProblem(
         problems,
         scope,
@@ -397,8 +406,7 @@ function checkSpecBoundary(found: Map<string, string>): string[] {
       continue
     }
     if (EMBEDDED_DESIGN_SECTIONS.has(name)) continue
-    const visible = body.replace(/<!--[\s\S]*?-->/g, "")
-    const content = TABLE_CHECKED.has(name) ? visible.replace(/^[ \t]*\|.*$/gm, "") : visible
+    const content = TABLE_CHECKED.has(name) ? body.replace(/^[ \t]*\|.*$/gm, "") : body
     const prose = content.replace(DOC_LINK, "").replace(MARKDOWN_LINK, "$1 ").replace(URL, "")
     const hit = FILE_LINE.exec(prose) ?? SOURCE_PATH.exec(prose)
     if (hit) warnings.push(`경고: 「${name || "머리"}」 절의 코드 경로(${pathToken(prose, hit.index)})는 코드가 바뀌면 낡는다. 사용자가 보는 동작을 적고 코드 대조는 technical-design 에 맡긴다`)
@@ -414,7 +422,7 @@ function checkLength(kind: keyof typeof LENGTH_LIMITS, found: Map<string, string
   let length = 0
   for (const [name, body] of found) {
     if (kind === "스펙" && (HANDOFF.test(name) || name === "기술 설계")) continue
-    length += pyStrip(body.replace(/<!--[\s\S]*?-->/g, "").replace(MARKDOWN_LINK, "$1")).length
+    length += pyStrip(body.replace(MARKDOWN_LINK, "$1")).length
   }
   const limit = LENGTH_LIMITS[kind]
   if (length <= limit) return []
@@ -423,14 +431,15 @@ function checkLength(kind: keyof typeof LENGTH_LIMITS, found: Map<string, string
 }
 
 function checkHandoff(text: string): string[] {
-  const left = [...sections(text.replace(/<!--[\s\S]*?-->/g, ""))].some(([name, body]) => HANDOFF.test(name) && pyStrip(body) !== "")
+  const left = [...sections(withoutComments(text))].some(([name, body]) => HANDOFF.test(name) && pyStrip(body) !== "")
   return left ? ["스펙에 「설계로 넘길 것」 이 남아 있다. 줄마다 설계의 검증 전략(확인할 예외)이나 결정으로 옮기고 이 절을 지운다"] : []
 }
 
 function checkDomainChanges(rawBody: string, draft = false): string[] {
-  const body = pyStrip(rawBody.replace(pyre(/<!--[\s\S]*?-->/g), ""))
-  if (!body || body.startsWith("도메인 규칙 변경 없음:")) return []
+  const body = pyStrip(rawBody)
+  if (!body) return []
   const rows = [...tableRows(body)].filter((cells) => cells.length > 0 && /(?<![\p{L}\p{N}_])RULE(?:[1-9][0-9]*|(?:-[A-Z0-9]+)+)(?![\p{L}\p{N}_])/u.test(cells[0]))
+  if (rows.length === 0 && /^도메인 규칙 변경 없음:[^\S\n]*\S/.test(body)) return []
   if (rows.length === 0) return ["도메인 규칙 변경 절에 RULE ID 의 변경 표 또는 「도메인 규칙 변경 없음: 이유」 가 필요하다"]
   const problems: string[] = []
   for (const cells of rows) {
@@ -445,7 +454,21 @@ function checkDomainChanges(rawBody: string, draft = false): string[] {
   return problems
 }
 
-export function checkSpec(text: string, draft = false, warnings?: string[], proxyDecisions?: string[], scope?: LineScope): [Set<string>, string[]] {
+// 주석을 뺀 글로 검사할 때 줄 범위도 같은 글로 맞춘다. 주석에서 꺼낸 줄은 글자가 그대로여도 새로 읽는 줄이라 바뀐 줄로 본다
+function visibleScope(rawText: string, scope: LineScope | undefined): LineScope | undefined {
+  if (!scope) return undefined
+  const baseText = withoutComments(scope.baseText)
+  const before = new Set(splitLines(baseText).map(pyStrip))
+  const raw = splitLines(rawText).map(pyStrip)
+  const changed = splitLines(withoutComments(rawText))
+    .map(pyStrip)
+    .filter((line, i) => scope.changed.has(raw[i]) || !before.has(line))
+  return { ...scope, changed: new Set(changed), baseText }
+}
+
+export function checkSpec(rawText: string, draft = false, warnings?: string[], proxyDecisions?: string[], rawScope?: LineScope): [Set<string>, string[]] {
+  const text = withoutComments(rawText)
+  const scope = visibleScope(rawText, rawScope)
   const found = sections(text)
   if (warnings) warnings.push(...checkLength("스펙", found), ...checkStaleSpecDetails(found), ...checkSpecBoundary(found))
   const problems: string[] = []
@@ -470,21 +493,21 @@ export function checkSpec(text: string, draft = false, warnings?: string[], prox
 }
 
 // 설계의 구조·요구사항 연결만 검사한다. 의미와 독립 검토는 판정하지 않는다
-export function checkDesign(rawText: string, requirementIds: Set<string>, inline = false, proxyDecisions?: string[], scope?: LineScope): string[] {
-  let text = rawText
-  if (inline) {
-    const body = sections(text).get("기술 설계") ?? ""
-    text = body.replace(/(?<![^\n])### /g, "## ")
-  }
-  const found = sections(text)
+export function checkDesign(rawText: string, requirementIds: Set<string>, inline = false, proxyDecisions?: string[], rawScope?: LineScope): string[] {
+  const visible = withoutComments(rawText)
+  const scope = visibleScope(rawText, rawScope)
+  const designOf = (text: string) => sections(inline ? (sections(text).get("기술 설계") ?? "").replace(/(?<![^\n])### /g, "## ") : text)
+  const found = designOf(visible)
   const problems = [
-    ...tableShapeProblems(rawText, inline ? "inline" : "design", scope),
+    ...tableShapeProblems(visible, inline ? "inline" : "design", scope),
     ...DESIGN_SECTIONS.filter((name) => !found.get(name)).map((name) => `기술 설계의 필수 절이 없거나 비었다: ${name}`),
   ]
-  const prRows = parseDesignPrRows(found.get("PR 나눔"), requirementIds)
+  // PR 나눔 표를 쓰는 쪽(orch 보드)은 주석을 빼지 않고 읽는다. 여기서만 통과하지 않게 같은 글을 넘긴다
+  const prRows = parseDesignPrRows(designOf(rawText).get("PR 나눔"), requirementIds)
   if (prRows.kind === "invalid") problems.push(...prRows.problems)
   const linked = new Set<string>()
   const requirements = found.get("요구사항 연결") ?? ""
+  problems.push(...badIdRows(requirements, REQ_LIKE, ID, "REQ1", "REQ9", scope))
   for (const cells of tableRows(requirements)) {
     if (cells.length === 0 || !ID.test(cells[0])) continue
     const rid = cells[0]
@@ -566,6 +589,8 @@ function lineScope(base: string, doc: Doc, demoted: string[]): LineScope | undef
   // 문서가 든 폴더에서 돌린다. 주 checkout 에서 돌리면 worktrees/ 아래 문서는 추적하지 않아 바뀐 줄이 없다고 나온다
   const diff = gitOut(dirname(doc.path), ["diff", "-U0", "--no-color", "--no-ext-diff", base, "--", doc.path])
   if (diff.code !== 0) throw new ValueError(`git diff ${base} 를 읽지 못했다: ${diff.stderr.trim()}`)
+  // 읽은 파일이 git 에는 지운 파일이면 색인에 없는 새 파일이다. 바뀐 줄을 가릴 수 없어 모든 줄을 본다
+  if (/^deleted file mode /m.test(diff.stdout.split(/^@@/m)[0])) return undefined
   const baseText = gitOut(dirname(doc.path), ["show", `${base}:./${basename(doc.path)}`]).stdout
   const changed = new Set<string>()
   let hunk = false
@@ -608,7 +633,7 @@ function workerEnvironment(environment: string): string {
 
 // 검증 계획의 구조와 PR 요구사항 연결만 본다. 절차의 충분성·실행 결과는 보지 않는다
 export function checkVerification(text: string, assigned: Set<string>): string[] {
-  const body = sections(text).get("인수 검증 계획") ?? ""
+  const body = sections(withoutComments(text)).get("인수 검증 계획") ?? ""
   if (!body) return ["인수 검증 계획 절이 없거나 비었다"]
   const legacyHeaders = ["요구사항", "준비 조건", "실행 절차", "기대 결과", "실행 환경", "선행 조건", "시점"]
   // 실행 담당 칸은 실행 환경 다음에 온다. 칸이 없는 옛 표는 담당을 검사하지 않고 그대로 받는다

@@ -23,6 +23,7 @@ import { capture } from "./io.ts"
 import { cellsOf, hasCellSeparator } from "./kit/markdown-tables.ts"
 import { pySplitLines, pyStrip } from "./kit/py.ts"
 import { pyResolve } from "./pylike.ts"
+import { withoutComments } from "./visible_text.ts"
 
 export const ID = /^(?:REQ|R)[1-9][0-9]*$/
 export const DECISION_ID = /^(?:DECISION|D)[1-9][0-9]*$/
@@ -79,17 +80,13 @@ function renamedFrom(spot: Spot, commit: string): Spot | undefined {
 
 type Line = { no: number; text: string; h2: string; h3: string }
 
-// 코드 블록이나 인라인 코드 안의 `<!--` 는 주석이 아니다
-const COMMENT = /(^[ \t]*(```|~~~)[\s\S]*?^[ \t]*\2|`[^`\n]*`)|<!--[\s\S]*?-->/gm
-
 // 코드 블록 밖의 줄과 그 줄이 든 절. 주석 안의 글은 뺀다
 function documentLines(text: string): Line[] {
   const lines: Line[] = []
   let fence: string | null = null
   let h2 = ""
   let h3 = ""
-  const visible = text.replace(COMMENT, (all, code) => (code ? all : all.replace(/[^\n]/g, "")))
-  pySplitLines(visible).forEach((line, index) => {
+  pySplitLines(withoutComments(text)).forEach((line, index) => {
     const marker = /^\s*(`{3,}|~{3,})/.exec(line)
     if (marker) {
       if (fence === null) fence = marker[1]
@@ -125,7 +122,7 @@ const inlineDecisions = (line: Line) => line.h2 === "기술 설계" && line.h3 =
 function idRows(text: string, wanted: (line: Line) => boolean, id: RegExp): Map<string, Row> {
   const rows = new Map<string, Row>()
   for (const line of documentLines(text)) {
-    if (!wanted(line) || !pyStrip(line.text).startsWith("|")) continue
+    if (!wanted(line) || !hasCellSeparator(line.text)) continue
     const cells = cellsOf(line.text)
     if (cells.length > 0 && id.test(cells[0]) && !rows.has(cells[0])) rows.set(cells[0], { no: line.no, cells })
   }
