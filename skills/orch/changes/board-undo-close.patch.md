@@ -1,1 +1,0 @@
-- 머지를 반영한 뒤 `orch board pr-row` 로 PR 을 옮기거나 떼어 끝난 항목은, `orch board undo` 로 그 머지를 되돌리면 다시 열리고 마지막 PR 표시도 함께 돌아가요.
