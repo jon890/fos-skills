@@ -15,7 +15,7 @@ export type JoinHost = {
   // 이 큐의 Run(정리 인자의 --run). 없으면 빈 문자열이다. 넘기는 큐의 Run 과 같아야 한다
   run: string
   // 이 큐가 PR 을 판정하고 머지하고 정리하는 데 쓰는 설정(queue/steps/handover.ts 의 termsOf). 넘기는 큐의 것과 하나라도 다르면 넘기지 않는다.
-  // 열쇠는 머지 큐의 옵션 이름이고, 다른 큐와 달라도 되는 옵션은 들지 않는다
+  // 열쇠는 머지 큐의 옵션 이름과 sweep(Run 을 뺀 정리 인자), hooks(핸들러가 있는 이벤트), allowNoChecks 다. 다른 큐와 달라도 되는 옵션은 들지 않는다
   terms: Record<string, unknown>
 }
 

@@ -1,6 +1,7 @@
 // store/merge/auto-merge/<YYYYMMDDTHHMMSSZ>.log 의 형식. 여는 곳은 loop/steps/auto-merge.ts 고, 띄운 merge-with-finish 가 이어 쓴다.
 // 필드가 없는 글 로그다. 이름은 띄운 시각(UTC)이고, 도는 큐에 PR 을 넘긴 것(`--join`)은 `<YYYYMMDDTHHMMSSZ>-join-<PR>.log` 다.
-// 줄은 그 명령의 stdout 과 stderr 그대로다. 자동 머지 단계는 끝난 큐의 QUEUE-, STOP 줄과 끝난 넘김의 JOIN- 줄을 읽고,
+// 줄은 그 명령의 stdout 과 stderr 그대로다. 자동 머지 단계는 끝난 큐의 QUEUE-, STOP, API-WAIT, API-RESUME 줄과
+// 끝난 넘김의 JOIN-, QUEUE-DUP, QUEUE-CLAIM-FAIL 줄을 읽고,
 // 보드(lib/board-queries/board-merge-queue.ts)는 차례 기록이 없을 때 `HH:MM <PR> …` 줄에서 차례를 추정한다.
 // 머지 큐는 끝 줄 뒤에 after-queue 와 정리의 출력을 이어 쓰므로 마지막 줄이 끝 줄이 아니다.
 // 머지 큐 로그 폴더(`queue/`)에 두지 않는 것은 정리가 끝난 큐 로그를 휴지통으로 옮겨 루프가 끝 줄을 읽기 전에 사라지기 때문이다

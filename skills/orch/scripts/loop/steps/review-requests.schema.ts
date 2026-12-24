@@ -1,5 +1,5 @@
 // store/merge/review-requests.json 의 형식. 읽고 쓰는 곳은 loop/steps/review-request.ts 다.
-// 읽고 고쳐 쓰는 동안 옆의 review-requests.json.lock 을 잡는다
+// 읽고 고쳐 쓰는 동안 옆의 review-requests.json.lock 을 잡고, 임시 파일에 쓴 뒤 이름을 바꾼다
 
 export const STORED = {
   path: "store/merge/review-requests.json",
