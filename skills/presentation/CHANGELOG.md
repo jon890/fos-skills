@@ -1,6 +1,6 @@
 # CHANGELOG: presentation
 
-버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
+스킬 버전은 `SKILL.md` frontmatter 의 `metadata.version` 이다. 고침은 여기에 적지 않아 그 patch 가 첫 절보다 높을 수 있다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
 ## 0.3.0 (2026-11-27)

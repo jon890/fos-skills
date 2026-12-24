@@ -408,7 +408,12 @@ PR 은 버전과 CHANGELOG 를 직접 고치지 않고 조각만 더해요. 같�
 - 절은 최근 20개만 둬요. 넘치는 옛 절은 workflow 가 지우고, 지운 기록은 git 이력과 PR 에서 봐요.
 - 남은 항목의 글은 고치지 않아요.
 - 고침은 기록에 없으므로 스킬 버전의 patch 가 첫 절보다 높을 수 있어요.
-- main 과 충돌하면 충돌 난 글을 직접 고르지 않아요. main 의 파일을 받은 뒤 `scripts/release/skill_changes.ts` 의 `trimChangelogs` 를 다시 돌려요.
+- main 과 충돌하면 충돌 난 글을 직접 고르지 않아요. `git checkout origin/main -- <충돌한 CHANGELOG>` 로 main 의 파일을 받은 뒤 저장소 루트에서 아래 명령을 돌려요. 모든 스킬 기록을 규칙대로 줄여요.
+
+  ```bash
+  node -e 'import("./scripts/release/skill_changes.ts").then((m) => m.trimChangelogs("."))'
+  ```
+
 - 플러그인과 저장소 루트에는 CHANGELOG 를, 저장소에는 git 태그를 두지 않아요.
 
 형식은 `node scripts/run-tests.ts scripts/release` 가 README 형식과 함께 검사해요.
