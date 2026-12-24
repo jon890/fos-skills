@@ -143,7 +143,7 @@ function editedElsewhere(repo: string, head: string, draft: Draft, baseCommit: s
 // 원고의 옛 기준으로 트리를 만들면 그 사이 머지된 다른 PR 의 변경을 되돌린다. 새 기준이 승인한 문서도 바꿨으면 changed 다
 function commitBase(place: PublishPlace, head: string, draft: Draft): { commit: string } | { changed: true } | { error: string } {
   const main = remoteBranchHead(place.repo, place.base)
-  if (typeof main !== "string") return { error: main?.error ?? "기준 브랜치가 없다" }
+  if (typeof main !== "string") return { error: main?.error ?? `원격에 ${place.base} 브랜치가 없다. 기본 브랜치 이름이 바뀌었으면 git remote set-head origin -a 로 맞춘다` }
   const unread = fetchHead(place.repo, `refs/heads/${place.base}`, main)
   if (unread !== null) return { error: unread }
   const mergeBase = (a: string, b: string) => {
@@ -246,6 +246,8 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
   }
   // 0. 머지 큐가 기준 브랜치 합치기를 청했고 내용이 승인한 그대로면 새 승인 없이 합치기 커밋을 만든다
   if (pub.state === "open" && pub.wantBase && pub.baseCommit !== draft.baseCommit) {
+    // 게시한 기준이 원고의 기준보다 새롭다(commitBase). 원고 단계가 새 기준을 읽을 때까지 기다린다
+    if (git(place.repo, ["merge-base", draft.baseCommit, pub.baseCommit]).stdout.trim() === draft.baseCommit) return { lines }
     const remote = remoteBranchHead(place.repo, pub.branch)
     const unread = typeof remote === "string" ? fetchHead(place.repo, `refs/heads/${pub.branch}`, remote) : remote === null ? "브랜치가 없다" : remote.error
     if (unread !== null) return { lines: [`${tag} 대기: 원격 브랜치를 받지 못했다(${unread})`] }
@@ -270,7 +272,8 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
     if (typeof remote === "string") {
       const found = commitBase(place, remote, draft)
       if ("error" in found) return { lines: [...lines, `${tag} 대기: 기준 브랜치를 확인하지 못했다(${found.error})`] }
-      if ("changed" in found) return { lines: [...lines, ...askAgain(place, key, bundle.rev, tag, "기준 브랜치에서 같은 공개 문서가 바뀌었다")] }
+      if ("changed" in found)
+        return { lines: [...lines, ...askAgain(place, key, bundle.rev, tag, "기준 브랜치에서 같은 공개 문서가 바뀌었다. PR 에서 고친 내용이 있으면 orch knowledge public --edit 로 원고에 옮긴다")] }
       base = found.commit
       if (editedElsewhere(place.repo, remote, draft, base, headAtReview(place.repo, remote, draft))) return { lines: [...lines, ...askAgain(place, key, bundle.rev, tag, EDITED)] }
     }

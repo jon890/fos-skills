@@ -856,7 +856,7 @@ test("게시를 기다리는 사이 새 기준 브랜치가 같은 문서를 바
   const moved = fake.commit({ [claude]: fake.doc("다른 PR 이 더한 글") }, [base], "docs: 다른 PR")
   fake.remote.main = moved
   const merged = (fake.remote[branch] = fake.commit({ ...fake.commits.get(head)!.tree, ...fake.commits.get(moved)!.tree }, [head, moved], "Merge branch main"))
-  assert.match(publishOne(place(), key).lines.join("\n"), /보류: .*새 승인/)
+  assert.match(publishOne(place(), key).lines.join("\n"), /보류: 기준 브랜치에서 .*PR 에서 고친 내용.*--edit.*새 승인/)
   assert.equal(fake.remote[branch], merged)
 })
 
@@ -874,4 +874,26 @@ test("포크의 PR 이나 같은 커밋으로 나중에 닫힌 PR 을 자기 PR 
   pr(9, "OPEN", "2026-12-16T03:00:00Z", { isCrossRepository: true, headRefOid: "9".repeat(40) })
   publishOne(place(), key)
   assert.equal(published(key).pr, 5)
+})
+
+test("게시한 기준이 원고의 기준보다 새로우면 옛 기준으로 합치지 않고 원고가 새 기준을 읽을 때까지 기다린다", async () => {
+  const base = fake.commit({})
+  fake.remote.main = base
+  const key = await approved([cand("a", "Codex 리뷰 설정")], base)
+  publishOne(place(), key)
+  const { branch, commit } = published(key)
+  const moved = fake.commit({ "README.md": fake.doc("새 내용") }, [base], "docs: 다른 변경")
+  updateStore(repo, (s) => {
+    s.bundles[key].publish!.baseCommit = moved
+  })
+  requestBaseMerge(repo, branch)
+  assert.deepEqual(publishOne(place(), key).lines, [])
+  assert.deepEqual([published(key).state, published(key).wantBase, fake.remote[branch]], ["open", true, commit])
+})
+
+test("기준 브랜치가 원격에 없으면 그 이름과 푸는 방법을 알린다", async () => {
+  const base = fake.commit({})
+  const key = await renewed(base)
+  delete fake.remote.main
+  assert.match(publishOne(place(), key).lines.join("\n"), /대기: .*main 브랜치가 없다.*git remote set-head origin -a/)
 })
