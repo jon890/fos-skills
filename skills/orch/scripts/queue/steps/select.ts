@@ -11,7 +11,7 @@ import { restPaths } from "./rest.ts"
 import type { Attempt, DeferWhy, Mode, SelectionResult, StepContext, StepResult } from "./model.ts"
 import { Conflict, Deferred, HeadChanged, NotReady, Stop, WorkerFix } from "./model.ts"
 import type { StepState } from "./model.ts"
-import { noteRetryHold } from "./gate.ts"
+import { judgedAgain, noteRetryHold } from "./gate.ts"
 import { field, turn } from "./pr.ts"
 import { log, out, stopOnHold } from "./runtime.ts"
 import { dropCopy } from "./setup.ts"
@@ -50,6 +50,11 @@ export async function attempt(stepContext: StepContext, state: StepState, item: 
     if (e instanceof ConfigError) return { kind: "config", error: e, changes: {} }
     if (e instanceof Deferred) return { kind: "deferred", deferred: e, changes: {} }
     if (e instanceof NotReady) return { kind: "not-ready", reason: e.message, changes: {} }
+    // 넘긴 쪽이 제 차례에 다시 판정한다. 여기서 STOP 을 내거나 worker 에게 알리지 않는다
+    if (judgedAgain(state)) {
+      if (!(e instanceof Conflict || e instanceof Stop)) process.stderr.write(`${(e as Error)?.stack ?? String(e)}\n`)
+      return { kind: "not-ready", reason: e instanceof Conflict || e instanceof Stop ? e.message : "예상 못 한 오류", changes: {} }
+    }
     if (e instanceof Conflict) {
       out(`CONFLICT ${e.message}`)
       notifyConflict(stepContext, state, n, e.message)
@@ -172,6 +177,10 @@ async function overtakeJoins(stepContext: StepContext, state: StepState, i: numb
     turn(stepContext, state, TURN_PHASES.overtake, entry.pr)
     if (entry.last && !state.o.lastOfTask.includes(m)) state.o.lastOfTask.push(m)
     state.expectHead = entry.head
+    state.joinReturns = entry.reply !== undefined
+    // 앞 PR 의 머지 전 명령 기록을 이 PR 의 것으로 읽지 않게 한다
+    state.pr = null
+    if (entry.ran) state.commandsDone.set(m, entry.ran)
     // 이 PR 의 after-merge 가 실패했는지만 넘긴 쪽에 알린다. 이 큐의 종료 코드에는 지금처럼 모두 든다
     const failedBefore = state.notifyFailed
     state.notifyFailed = false
@@ -181,6 +190,7 @@ async function overtakeJoins(stepContext: StepContext, state: StepState, i: numb
       result = await attempt(stepContext, state, entry.item, "quick")
     } finally {
       state.expectHead = null
+      state.joinReturns = false
       notifyFailed = state.notifyFailed
       state.notifyFailed ||= failedBefore
     }

@@ -76,17 +76,22 @@ function setup(t: TestContext) {
   }
 
   // 첫 큐가 잠금을 쥐고 도는 동안 나머지 큐를 건다. 첫 큐의 넘김 폴더는 1001, 나머지는 2001 부터다.
-  // hosted 가 false 면 첫 큐는 merge-with-finish 가 띄우지 않은 큐다. onCall 은 GitHub 를 부를 때마다 불린다
-  function meet(state: Json, first: string[], others: string[][], options: { hosted?: boolean; onCall?: () => void } = {}) {
+  // hosted 가 false 면 첫 큐는 merge-with-finish 가 띄우지 않은 큐다. onCall 은 GitHub 를 부를 때마다 불린다.
+  // again 은 나머지 큐가 끝난 뒤 한 번 더 거는 큐의 인자다
+  function meet(state: Json, first: string[], others: string[][], options: { hosted?: boolean; onCall?: () => void; again?: string[] } = {}) {
     return world(state, async (memory) => {
       const later: Promise<number>[] = []
       let calls = 0
       memory.onEveryCall(() => {
         options.onCall?.()
-        if (later.length === 0 && existsSync(lock) && ++calls === 3) others.forEach((args, i) => later.push(start(args, 2001 + i)))
+        if (later.length === 0 && existsSync(lock) && ++calls === 3) {
+          others.forEach((args, i) => later.push(start(args, 2001 + i)))
+          const { again } = options
+          if (again) later.push(Promise.all(later).then(() => start(again, 2101)))
+        }
       })
       const code = await start(first, options.hosted === false ? null : 1001)
-      assert.equal(later.length, others.length, "나머지 큐를 걸기 전에 첫 큐가 끝났다")
+      assert.equal(later.length, others.length + (options.again ? 1 : 0), "나머지 큐를 걸기 전에 첫 큐가 끝났다")
       return [code, ...(await Promise.all(later))]
     })
   }
@@ -207,19 +212,24 @@ describe("직접 건 머지 큐의 넘김", () => {
   })
 
   // 도는 큐가 죽는 것을 흉내 낸다. 첫 큐 대신 잠금과 소개 파일만 두고, 넘김이 오면 잠금 주인을 죽은 pid 로 바꾼다
-  async function orphan(c: ReturnType<typeof setup>, before: () => void, reply?: Json) {
+  // next 는 그 뒤 잠금을 이어 쥔 다른 큐를 흉내 낸다. host 가 그 큐의 폴더와 잠금을 둔다
+  async function orphan(c: ReturnType<typeof setup>, before: () => void, reply?: Json, next?: (host: (id: number) => void) => Promise<void>) {
     return c.world({ "1": waiting(1), "2": pr(2) }, async () => {
       // 내용이 빈 잠금은 막 잡는 중인 큐로 읽힌다. 소개 파일을 둔 뒤에 주인을 적는다
       writeFileSync(c.lock, "")
       const second = c.start([...ARGS, "2"], 2001)
-      mkdirSync(c.folder(1001), { recursive: true })
-      writeFileSync(join(c.folder(1001), "queue.json"), readFileSync(join(c.folder(2001), "queue.json"), "utf8"))
-      writeFileSync(c.lock, JSON.stringify({ pid: process.pid, identity: identity(process.pid) }))
+      const host = (id: number) => {
+        mkdirSync(c.folder(id), { recursive: true })
+        writeFileSync(join(c.folder(id), "queue.json"), readFileSync(join(c.folder(2001), "queue.json"), "utf8"))
+        writeFileSync(c.lock, JSON.stringify({ pid: process.pid, identity: identity(process.pid), token: String(id) }))
+      }
+      host(1001)
       for (let i = 0; i < 400 && !existsSync(c.offered(1001, 2)); i++) await new Promise((resolve) => setTimeout(resolve, 5))
       const entry = readJson(c.offered(1001, 2))
       before()
       if (reply) writeFileSync(String(entry.reply), JSON.stringify({ ...entry, ...reply }))
       rmSync(c.folder(1001), { recursive: true })
+      if (next) await next(host)
       writeFileSync(c.lock, JSON.stringify({ pid: deadPid(), identity: "죽은 큐" }))
       return [await second]
     })
@@ -310,6 +320,106 @@ describe("직접 건 머지 큐의 넘김", () => {
     assert.deepEqual(seen, [2, 1])
     assert.match(r.out, /^JOIN-HELD 2 .*\nSTOP 2 HOOK-/m)
     assert.match(r.out, /^QUEUE-HELD 2$/m)
+  })
+
+  test("앞 큐를 기다리는 사이 풀린 이유로는 보류하지 않는다. 제 차례에 다시 판정해 머지한다", async (t) => {
+    for (const [held, freed] of [
+      [{ isDraft: true }, { isDraft: false }],
+      [
+        { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" },
+        { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" },
+      ],
+    ]) {
+      const c = setup(t)
+      // 앞 PR 이 머지되면 이유가 풀린다
+      const onCall = () => {
+        const state = readJson(c.stateFile) as Record<string, Json>
+        if (state["1"].state !== "MERGED" || state["2"].freed) return
+        writeFileSync(c.stateFile, JSON.stringify({ ...state, "2": { ...state["2"], ...freed, freed: true } }))
+      }
+      const r = await c.meet({ "1": waiting(1), "2": pr(2, held) }, [...ARGS, "1"], [[...ARGS, "2"]], { onCall })
+      assert.deepEqual(r.codes, [0, 0], r.out + r.err)
+      assert.deepEqual(r.merged, [1, 2], r.out + r.err)
+      assert.match(r.out, /^JOIN-DECLINED 2 /m)
+      assert.doesNotMatch(r.out, /^(STOP|CONFLICT|GATE-HOLD) /m)
+    }
+  })
+
+  test("도는 큐가 넘긴 PR 을 처리하다 잠금을 잃으면 보류로 끝내지 않고 제 큐가 머지한다. 마친 머지 전 명령은 다시 내지 않는다", async (t) => {
+    const c = setup(t)
+    const seen: number[] = []
+    c.hook("before-merge", (input) => {
+      seen.push(prOf(input))
+      if (prOf(input) === 2) writeFileSync(c.lock, JSON.stringify({ pid: deadPid(), identity: "다른 큐" }))
+      return { code: 0 }
+    })
+    const r = await c.meet({ "1": waiting(1), "2": pr(2) }, [...ARGS, "1"], [[...ARGS, "2"]])
+    assert.equal(r.codes[1], 0, r.out + r.err)
+    assert.deepEqual(
+      r.merged.filter((n) => n === 2),
+      [2],
+      r.out + r.err,
+    )
+    assert.match(r.out, /^JOIN-DECLINED 2 2 머지 큐 잠금을 잃었다/m)
+    assert.deepEqual(
+      seen.filter((n) => n === 2),
+      [2],
+    )
+  })
+
+  test("다른 큐에 다시 넘길 때 마친 머지 전 명령을 함께 알려, 새 큐도 같은 HEAD 에 다시 내지 않는다", async (t) => {
+    const ran = { head: "abc", base: "main" }
+    const c = setup(t)
+    const seen: number[] = []
+    c.hook("before-merge", (input) => {
+      seen.push(prOf(input))
+      return { code: 0 }
+    })
+    // 앞서 넘긴 큐가 명령을 마치고 받지 않은 것과 같게, 넘김에 그 기록을 적는다
+    const onCall = () => {
+      if (!existsSync(c.offered(1001, 2))) return
+      const entry = readJson(c.offered(1001, 2))
+      if (entry.status === "pending" && !entry.ran) writeFileSync(c.offered(1001, 2), JSON.stringify({ ...entry, ran }))
+    }
+    const r = await c.meet({ "1": waiting(1), "2": pr(2) }, [...ARGS, "1"], [[...ARGS, "2"]], { onCall })
+    assert.deepEqual(r.codes, [0, 0], r.out + r.err)
+    assert.deepEqual(r.merged, [2, 1], r.out + r.err)
+    assert.deepEqual(seen, [1])
+
+    // 넘기는 쪽은 첫 큐의 답에서 받은 기록을 다음 큐에 줄 넘김에 적는다
+    const d = setup(t)
+    let second: Json = {}
+    const moved = await orphan(
+      d,
+      () => {},
+      { status: "declined", reason: "base 최신화가 필요하다", ran },
+      async (host) => {
+        host(1002)
+        for (let i = 0; i < 400 && !existsSync(d.offered(1002, 2)); i++) await new Promise((resolve) => setTimeout(resolve, 5))
+        second = readJson(d.offered(1002, 2))
+      },
+    )
+    assert.deepEqual(moved.codes, [0], moved.out + moved.err)
+    assert.deepEqual(second.ran, ran)
+  })
+
+  test("보류된 PR 을 고쳐 다시 걸면 같은 큐가 새로 넘긴 PR 을 다시 보고 먼저 머지한다", async (t) => {
+    const c = setup(t)
+    c.env.MERGE_QUEUE_SLEEP_SCALE = "0.001"
+    let failed = false
+    c.hook("before-merge", (input) => {
+      const fail = prOf(input) === 2 && !failed
+      failed ||= fail
+      return { code: fail ? 1 : 0 }
+    })
+    // 1 의 CI 는 2 가 머지된 뒤에 끝난다. 다시 넘긴 것을 보지 않으면 2 는 먼저 머지되지 못한다
+    const onCall = () => {
+      const state = readJson(c.stateFile) as Record<string, Json>
+      if (state["2"].state === "MERGED" && state["1"].appear) writeFileSync(c.stateFile, JSON.stringify({ ...state, "1": pr(1) }))
+    }
+    const r = await c.meet({ "1": waiting(1, 1000), "2": pr(2) }, [...ARGS, "1"], [[...ARGS, "2"]], { again: [...ARGS, "2"], onCall })
+    assert.deepEqual(r.codes, [0, 1, 0], r.out + r.err)
+    assert.deepEqual(r.merged, [2, 1], r.out + r.err)
   })
 
   const MIGRATION = { files: [{ path: "app/V8__x.sql", changeType: "ADDED" }] }

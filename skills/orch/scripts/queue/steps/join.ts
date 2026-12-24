@@ -8,10 +8,11 @@
 //   head    넘길 때의 HEAD(상주 루프는 판정한 HEAD). 큐는 지금 HEAD 가 이것과 다르면 머지하지 않는다
 //   run     넘긴 PR 지시서의 Run. 큐의 정리 인자 --run 과 다르면 받지 않는다
 //   pid     넘긴 프로세스. merge-with-finish --join 이나 직접 건 큐다. 죽었으면 받지 않는다
-//   status  pending(기다린다), merged, declined(앞지르기 조건에 못 미쳤거나 받지 않았다), held(머지 확인에서 멈췄다)
+//   status  pending(기다린다), merged, declined(앞지르기 조건에 못 미쳤거나 받지 않았다), held(머지 확인에서 멈췄다).
+//           직접 건 큐가 넘긴 PR 은 머지 전 명령을 낸 뒤에 멈춘 것만 held 이고, 나머지는 그 큐가 제 차례에 다시 판정하도록 declined 다(steps/gate.ts 의 judgedAgain)
 //   reply   결과를 한 번 더 적을 파일. 직접 건 큐가 준다. 이 폴더는 받은 큐가 끝나면 지워져 결과를 못 읽을 수 있기 때문이다
 //   아래는 큐가 결과와 함께 적는다. 직접 건 큐가 종료 코드와 다음 처리를 정하는 데 쓴다
-//   ran     머지 전 명령을 끝까지 마친 HEAD 와 base. 넘긴 쪽이 이어 처리할 때 같은 HEAD 에 다시 내지 않는다
+//   ran     머지 전 명령을 끝까지 마친 HEAD 와 base. 넘긴 쪽이 이어 처리하거나 다른 큐에 다시 넘길 때 같은 HEAD 에 다시 내지 않는다. 다시 넘길 때는 넘기는 쪽이 적는다
 //   retry   held 가운데 큐가 정리 전에 한 번 다시 판정하는 보류(steps/select.ts 의 retryItems)다
 //   conflict      held 의 이유가 충돌이다
 //   notifyFailed  머지했지만 after-merge 가 실패했다(종료 코드 3)
@@ -110,6 +111,11 @@ export function queueRun(state: StepState): string {
   return runArg(state.o.sweepArgs) ?? ""
 }
 
+// 상주 루프의 넘김은 PR 마다 한 번만 본다. 직접 건 큐의 넘김은 사람이 고친 뒤 다시 걸 수 있어 호출마다 한 번 본다
+function seenKey(entry: JoinEntry): string {
+  return entry.reply === undefined ? String(entry.pr) : `${entry.pr} ${entry.pid} ${entry.at}`
+}
+
 // 아직 보지 않은 기다리는 넘김. 번호 순서다
 export function pendingJoins(state: StepState): JoinEntry[] {
   if (!state.joinDir || !existsSync(state.joinDir)) return []
@@ -123,7 +129,7 @@ export function pendingJoins(state: StepState): JoinEntry[] {
   for (const name of names) {
     if (!/^\d+\.json$/.test(name)) continue
     const entry = readJoin(join(state.joinDir, name))
-    if (entry && entry.status === "pending" && !state.joinSeen.has(entry.pr)) found.push(entry)
+    if (entry && entry.status === "pending" && !state.joinSeen.has(seenKey(entry))) found.push(entry)
   }
   return found.sort((a, b) => a.pr - b.pr)
 }
@@ -139,7 +145,7 @@ export function refuseJoin(state: StepState, entry: JoinEntry): string | null {
 
 // 결과를 적는다. 쓰지 못하면 경고를 내고 넘긴 쪽은 큐가 끝날 때 끝난다
 export function settleJoin(state: StepState, entry: JoinEntry, status: Exclude<JoinStatus, "pending">, reason?: string, outcome: JoinOutcome = {}): void {
-  state.joinSeen.add(entry.pr)
+  state.joinSeen.add(seenKey(entry))
   const settled: JoinEntry = { ...entry, status, ...(reason ? { reason } : {}), ...outcome }
   try {
     // 넘긴 쪽이 기다리는 자리를 먼저 쓴다. 넘긴 쪽이 끝나 폴더가 없으면 만들지 않는다

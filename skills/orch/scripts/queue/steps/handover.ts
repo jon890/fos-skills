@@ -9,7 +9,7 @@
 //   2. 넘길 수 있으면 지금 HEAD 를 적어 그 폴더에 넘김을 쓰고 `JOIN-WAIT` 를 낸다. 잠금도 함께 기다린다
 //   3. 큐가 결과를 제 넘김 폴더의 reply.json 에 적으면
 //        merged    `JOIN-MERGED` 를 내고 끝난다. 0 이고, after-merge 가 실패했으면 3 이다. after-queue 와 정리는 받은 큐가 한다
-//        held      `JOIN-HELD` 와 STOP(충돌은 CONFLICT)을 내고 1 로 끝난다. 제 큐로 돌렸을 때의 보류와 같다
+//        held      머지 전 명령을 낸 뒤에 멈췄다. `JOIN-HELD` 와 STOP(충돌은 CONFLICT)을 내고 1 로 끝난다. 제 큐로 돌렸을 때의 보류와 같다
 //        declined, 다시 판정할 held   `JOIN-DECLINED` 를 내고 잠금을 기다렸다가 제 큐로 처리한다. 그 큐에는 다시 넘기지 않는다
 //   4. 결과 없이 잠금 주인이 바뀌었으면 새 주인에 1 부터 다시 한다. 잠금을 잡았으면 늦게 적힌 결과를 한 번 더 보고 제 큐로 처리한다.
 //      받은 큐가 머지한 뒤 결과를 적지 못하고 죽었어도, 제 큐는 PR 이 이미 MERGED 인 것을 보고 다시 머지하지 않는다
@@ -206,7 +206,20 @@ export class Handover {
       return this.refuse(`PR 을 읽지 못했다(${error.message})`)
     }
     const at = new Date().toISOString()
-    const entry: JoinEntry = { pr: Number(n), item: n, head, run: host.run, last: state.o.lastOfTask.includes(n), pid: process.pid, at, status: "pending", reply: this.reply() }
+    // 앞서 넘긴 큐가 마친 머지 전 명령이다. 새 큐도 같은 HEAD 에 다시 내지 않는다
+    const ran = state.commandsDone.get(n)
+    const entry: JoinEntry = {
+      pr: Number(n),
+      item: n,
+      head,
+      run: host.run,
+      last: state.o.lastOfTask.includes(n),
+      pid: process.pid,
+      at,
+      status: "pending",
+      reply: this.reply(),
+      ...(ran ? { ran } : {}),
+    }
     try {
       rmSync(this.reply(), { force: true })
       // 폴더를 만들지 않는다. 없으면 그사이 끝난 큐다
