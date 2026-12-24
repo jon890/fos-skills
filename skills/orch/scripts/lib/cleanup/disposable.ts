@@ -53,25 +53,25 @@ function sameSettings(mine: string, theirs: string): boolean {
 
 // 안의 .gitignore 에 `*` 만 두어 스스로를 무시하는 폴더인지(pytest, ruff, mypy 캐시와 uv 의 .venv). 되살리는 `!` 줄이 있으면 아니다
 function ignoresItself(dir: string): boolean {
-  let text: string
-  try {
-    text = readFileSync(join(dir, ".gitignore"), "utf8")
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code
-    if (code === "ENOENT" || code === "ENOTDIR") return false
-    throw error
-  }
-  const rules = text.split("\n").map((line) => line.trim())
+  const file = join(dir, ".gitignore")
+  // git 은 링크인 .gitignore 를 읽지 않는다
+  if (!statOf(file)?.isFile()) return false
+  const rules = readFileSync(file, "utf8")
+    .split("\n")
+    .map((line) => line.trim())
   return rules.includes("*") && !rules.some((line) => line.startsWith("!"))
 }
 
-// git 이 폴더를 통째로 무시하는지. 읽지 못하면 null 이다.
+// git 이 폴더를 통째로 무시하고 그 안에 추적 파일이 없는지. 그럴 때만 알리지 않고 버린다. 확인하지 못하면 null 이다.
 // 끝에 / 를 붙여 물으면 `build/*` 처럼 안의 파일만 무시하는 규칙에도 0 이 나와 붙이지 않는다.
 // 스스로를 무시하는 폴더는 그렇게 물으면 1 이라 안의 .gitignore 를 직접 본다
 export function ignoresFolder(worktree: string, dir: string): boolean | null {
   const done = git(worktree, ["check-ignore", "-q", dir])
   if (done.code !== 0 && done.code !== 1) return null
-  return done.code === 0 || ignoresItself(join(worktree, dir))
+  if (done.code === 1 && !ignoresItself(join(worktree, dir))) return false
+  // 추적 파일이 있으면(git add -f) 손으로 쓰는 폴더일 수 있어 안의 파일을 하나씩 본다
+  const tracked = git(worktree, ["ls-files", "-z", "--", dir])
+  return tracked.code === 0 ? tracked.stdout === "" : null
 }
 
 export function classifyIgnored({ worktree, main, rebuildable = [] }: { worktree: string; main: string; rebuildable?: readonly string[] }): Ignored {

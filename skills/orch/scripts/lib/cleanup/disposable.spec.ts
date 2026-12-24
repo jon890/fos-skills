@@ -100,6 +100,27 @@ describe("무시 파일 분류", () => {
     assert.deepEqual(keep(), [".venv/.gitignore", ".venv/keep"])
   })
 
+  test("추적 파일이 있는 폴더는 무시 규칙이 있어도 안의 무시 파일을 남긴다", () => {
+    // out 은 스스로를 무시하는 폴더, dist 는 루트 규칙으로 무시하는 폴더다
+    write(tree, "out/.gitignore", "*\n")
+    write(tree, "out/tracked.txt", "x")
+    write(tree, "dist/tracked.txt", "x")
+    writeFileSync(join(main, ".git", "info", "exclude"), "out/*\n", { flag: "a" })
+    git.run(["add", "-f", "out/tracked.txt", "dist/tracked.txt"], { cwd: tree })
+    write(tree, "out/.env", "SECRET=1")
+    write(tree, "dist/.env", "SECRET=1")
+    assert.deepEqual(keep(), ["dist/.env", "out/.env", "out/.gitignore"])
+  })
+
+  test("안의 .gitignore 가 링크면 그 폴더를 스스로 무시한다고 보지 않는다", () => {
+    writeFileSync(join(main, ".git", "info", "exclude"), "out/*\n", { flag: "a" })
+    write(root, "rules", "*\n")
+    mkdirSync(join(tree, "out"), { recursive: true })
+    symlinkSync(join(root, "rules"), join(tree, "out", ".gitignore"))
+    write(tree, "out/.env", "SECRET=1")
+    assert.ok(keep().includes("out/.env"))
+  })
+
   test("주 checkout 의 폴더가 워크트리를 가리키는 링크면 그 파일을 남긴다", () => {
     write(main, ".git/info/exclude", "cfg\n")
     write(tree, "cfg/secret", "x")

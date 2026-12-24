@@ -143,7 +143,8 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
         const full = join(dir, entry.name)
         const rel = relative(root, full).split(sep).join("/")
         if (entry.isDirectory()) {
-          if (ignored(`${rel}/`)) rows.push(`${rel}/`)
+          // 실제 git 은 추적 파일이 있는 폴더를 접지 않고 안의 무시 파일을 하나씩 낸다
+          if (ignored(`${rel}/`) && ![...tracked].some((path) => path.startsWith(`${rel}/`))) rows.push(`${rel}/`)
           else {
             const inner = visit(full)
             if (inner.all && inner.rows.length) rows.push(`${rel}/`)

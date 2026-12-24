@@ -62,7 +62,7 @@
 
 **무시 파일**은 `git ls-files --others --ignored --exclude-standard --directory` 의 항목마다 본다.
 
-- 다시 만들 수 있는 것: 폴더 자체가 `git check-ignore` 에 걸리는(끝에 `/` 를 붙이지 않고 묻는다. 붙이면 `build/*` 같은 안만 무시하는 규칙에도 걸린다) `node_modules`, `.venv`, `.gradle`, `build`, `dist`, `out`, `target`, `.next`, `coverage`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache` 와 파일 `.DS_Store`, `*.pyc`, `*.tsbuildinfo`. 설정 `cleanup.orphan.rebuildable` 로 이름을 더한다. 안의 파일이 모두 무시돼 `ls-files` 가 접었을 뿐인 폴더는 이름으로 버리지 않는다.
+- 다시 만들 수 있는 것: 폴더 자체가 `git check-ignore` 에 걸리는(끝에 `/` 를 붙이지 않고 묻는다. 붙이면 `build/*` 같은 안만 무시하는 규칙에도 걸린다) `node_modules`, `.venv`, `.gradle`, `build`, `dist`, `out`, `target`, `.next`, `coverage`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache` 와 파일 `.DS_Store`, `*.pyc`, `*.tsbuildinfo`. 설정 `cleanup.orphan.rebuildable` 로 이름을 더한다. 안의 파일이 모두 무시돼 `ls-files` 가 접었을 뿐인 폴더는 이름으로 버리지 않는다. 안의 `.gitignore` 가 `*` 이고 `!` 줄이 없는 폴더(도구 캐시)도 무시하는 것으로 보되, 어느 쪽이든 추적 파일이 있는 폴더는 버리지 않는다.
 - orch 가 만든 것: `.orch/worker-specs/` 의 `spec-common.md` 와 12자리 해시 폴더. `.claude/settings.local.json` 은 모든 값이 주 checkout 의 것이나 `worker/worktree-deny.ts` 가 더하는 규칙일 때다.
 - worker 산출물: `.orch/scratch/` 는 버리지 않는다. worker 가 남긴 출력이라 아래 비교를 따른다.
 - 그 밖: 주 checkout 의 같은 상대 경로와 바이트가 같아야 한다. 폴더는 안을 재귀로 보고, 1000개나 50MB 를 넘으면 남긴다.
