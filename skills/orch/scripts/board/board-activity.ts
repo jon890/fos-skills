@@ -69,16 +69,16 @@ export function prSnapshot(pr: unknown, repo: string, cache = true): PrSnapshot 
   return done.failure.kind === "parse" ? parsePrSnapshot(done.failure.stdout) : { state: null, draft: false }
 }
 
-// git 워크트리 폴더 이름들. 목록을 읽지 못하면 null 이다
-function worktreeNames(repo: string): Set<string> | null {
+// git 워크트리의 경로들. detached 도 담는다. 목록을 읽지 못하면 null 이다
+function worktreeFolders(repo: string): string[] | null {
   const done = git(repo, ["worktree", "list", "--porcelain"])
   if (done.code !== 0) return null
-  return new Set(done.stdout.split("\n").flatMap((line) => (line.startsWith("worktree ") ? [basename(line.slice("worktree ".length))] : [])))
+  return done.stdout.split("\n").flatMap((line) => (line.startsWith("worktree ") ? [line.slice("worktree ".length)] : []))
 }
 
 // 항목들을 판정할 때 함께 보는 저장소의 사실. 동기화는 명령마다 한 번, 정리는 보드를 다시 읽을 때마다 읽는다
 export type ActivityRepo = {
-  // 워크트리 폴더 이름마다 연 브랜치. 이름이 같은 폴더가 둘이면 git 목록 순서로 모두 담는다
+  // 워크트리 폴더 이름마다 연 브랜치. 이름이 같은 폴더가 둘이면 git 목록 순서로 모두 담는다. rebase 중이거나 detached 인 폴더는 빈 글이다
   branches: Map<string, string[]>
   // 워크트리가 연 브랜치 전부
   checkedOut: Set<string>
@@ -95,9 +95,10 @@ export type ActivityRepo = {
 
 export function activityRepo(repo: string, items: Record<string, unknown>[]): ActivityRepo {
   const paths = worktreePaths(repo)
-  const names = worktreeNames(repo)
+  const folders = worktreeFolders(repo)
+  const opened = new Map([...paths].map(([branch, path]) => [path, branch]))
   const branches = new Map<string, string[]>()
-  for (const [branch, path] of paths) branches.set(basename(path), [...(branches.get(basename(path)) ?? []), branch])
+  for (const path of folders ?? []) branches.set(basename(path), [...(branches.get(basename(path)) ?? []), opened.get(path) ?? ""])
   const { ownItems, foreignWorktrees } = boardOwnership(repo, items)
   let autoAdvance: boolean | null = null
   let autoAdvanceError: string | null = null
@@ -112,18 +113,19 @@ export function activityRepo(repo: string, items: Record<string, unknown>[]): Ac
     checkedOut: new Set(paths.keys()),
     ownItems,
     foreign: (row) => foreignWorktrees.has(row.worktree),
-    gone: (worktree) => names !== null && !names.has(worktree) && !foreignWorktrees.has(worktree),
+    gone: (worktree) => folders !== null && !branches.has(worktree) && !foreignWorktrees.has(worktree),
     autoAdvance,
     autoAdvanceError,
   }
 }
 
 // 항목이나 worker 줄의 브랜치. worktree 의 워크트리가 지금 연 브랜치이고, 없으면 적힌 branch 다. 둘 다 없으면 빈 글이다.
-// 이름이 같은 폴더가 둘이면 적힌 branch 를 연 폴더를 먼저 고른다. 다른 작업의 브랜치를 고르면 그 PR 이 항목에 연결된다. 적힌 것이 없으면 git 목록에서 뒤에 나온 것이다
+// 이름이 같은 폴더가 둘이면 적힌 branch 를 쓴다. 다른 작업의 브랜치를 고르면 그 PR 이 항목에 연결된다. 적힌 것이 없으면 git 목록에서 뒤에 나온 브랜치다
 export function currentBranch({ branches }: Pick<ActivityRepo, "branches">, { worktree, branch }: { worktree?: unknown; branch?: unknown }): string {
-  const open = branches.get(String(worktree)) ?? []
+  const folders = branches.get(String(worktree)) ?? []
   const written = String(branch || "")
-  return open.includes(written) ? written : (open.at(-1) ?? written)
+  if (written && folders.length > 1) return written
+  return folders.filter(Boolean).at(-1) ?? written
 }
 
 export type WorkerInput = {

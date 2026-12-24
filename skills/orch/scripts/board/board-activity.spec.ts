@@ -174,16 +174,22 @@ describe("동기화와 아침 정리가 다르게 정하는 자리", () => {
 })
 
 describe("동기화가 넘기는 값", () => {
-  for (const [name, isRow] of [
-    ["worktree 칸", false],
-    ["worker 줄", true],
-  ] as [string, boolean][]) {
-    test(`폴더 이름이 같은 워크트리가 둘이면 ${name}에 함께 적힌 브랜치를 지켜, 다른 작업의 머지된 PR 로 항목을 닫지 않는다`, async () => {
-      git(tmp, "worktree", "add", "-q", "-b", "feat/first", join(tmp, "p/same"))
+  // 항목 a 는 p/same 의 feat/first 이고, 다른 작업인 q/same 의 feat/second 에는 머지된 PR 8 이 있다
+  const finishedRow = (rest: Json = {}) => ({ workers: [worker("impl", "same", "d1", { status: "done", branch: "feat/first", endedAt: "2026-01-02", ...rest })] })
+  const sameFolders: [string, boolean, Json][] = [
+    ["worktree 칸", false, {}],
+    ["worker 줄", false, finishedRow()],
+    ["단계 묶음이 있는 worker 줄", false, { ...finishedRow({ stages: "merge=2" }), stages: "merge=1", details: [step("1. 앞 PR 머지", false), step("2. 후속 PR 머지", false)] }],
+    ["worktree 칸", true, {}],
+    ["worker 줄", true, finishedRow()],
+  ]
+  for (const [name, detached, rest] of sameFolders) {
+    const state = detached ? "둘이고 자기 폴더가 브랜치를 놓았으면(rebase 중)" : "둘이면"
+    test(`폴더 이름이 같은 워크트리가 ${state} ${name}에 함께 적힌 브랜치를 지켜, 다른 작업의 머지된 PR 을 연결하거나 항목을 닫지 않는다`, async () => {
+      git(tmp, "worktree", "add", "-q", ...(detached ? ["--detach"] : ["-b", "feat/first"]), join(tmp, "p/same"))
       git(tmp, "worktree", "add", "-q", "-b", "feat/second", join(tmp, "q/same"))
       Object.assign(states, { 8: "MERGED", "info:8": { title: "다른 작업", headRefName: "feat/second" }, list: [{ number: 8, headRefName: "feat/second", title: "다른 작업", state: "MERGED" }] })
-      const row = { workers: [worker("impl", "same", "d1", { status: "done", branch: "feat/first", endedAt: "2026-01-02" })] }
-      save(ask("a", { status: "doing", worktree: "same", branch: "feat/first", details: [step("1. 구현", true)], ...(isRow ? row : {}) }))
+      save(ask("a", { status: "doing", worktree: "same", branch: "feat/first", details: [step("1. 구현", true)], ...rest }))
       await sync()
       const { status, branch, pr } = byId("a")
       assert.deepEqual([status, branch, pr], ["doing", "feat/first", undefined])
@@ -241,6 +247,7 @@ describe("itemActivity", () => {
       branches: new Map([
         ["wt", ["feat/open"]],
         ["same", ["feat/first", "feat/second"]],
+        ["detached", ["", "feat/second"]],
       ]),
     }
     const cases: [Json, string][] = [
@@ -250,7 +257,9 @@ describe("itemActivity", () => {
       [{ branch: "feat/a" }, "feat/a"],
       [{ worktree: "same", branch: "feat/first" }, "feat/first"],
       [{ worktree: "same", branch: "feat/second" }, "feat/second"],
-      [{ worktree: "same", branch: "feat/a" }, "feat/second"],
+      [{ worktree: "same", branch: "feat/a" }, "feat/a"],
+      [{ worktree: "detached", branch: "feat/first" }, "feat/first"],
+      [{ worktree: "detached" }, "feat/second"],
       [{ worktree: "same" }, "feat/second"],
       [{}, ""],
     ]
