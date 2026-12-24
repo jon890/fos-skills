@@ -309,8 +309,9 @@ describe("대기 하나", () => {
     assert.equal(w.total(), 1201)
   })
 
-  // GraphQL 은 graphqlMin 분 뒤에 풀리고 REST 는 restMin 분 동안 Retry-After 60 으로 거절한다. 실제 gh() 와 LimitWaits 를 가짜 시계로 돌린다
-  async function bothLimited(t: TestContext, graphqlMin: number, restMin: number) {
+  // GraphQL 은 graphqlMin 분 뒤에 풀리고 REST 는 restMin 분 동안 Retry-After 60 으로 거절한다. 실제 gh() 와 LimitWaits 를 가짜 시계로 돌린다.
+  // again 을 주면 읽은 뒤 같은 판정이 이어지다 again.from 분에 둘 다 다시 막힌다. 그때부터 graphqlMin, restMin 은 again 의 값이다
+  async function bothLimited(t: TestContext, graphqlMin: number, restMin: number, again?: { from: number; graphqlMin: number; restMin: number }) {
     const start = Date.parse("2026-12-23T00:00:00Z")
     t.mock.timers.enable({ apis: ["Date"], now: start })
     const w = world(t)
@@ -330,7 +331,10 @@ describe("대기 하나", () => {
         rest.restFailure = minutes() < restMin ? fail("gh: You have exceeded a secondary rate limit. (HTTP 403)\n", "HTTP/2.0 403 Forbidden\r\nRetry-After: 60\r\n\r\n{}") : null
         try {
           rest.run(() => withGhRateLimitErrors(() => gh(["pr", "view", "7", "--json", "state"], { cwd: rest.repo, cache: false })))
-          return
+          if (!again) return
+          t.mock.timers.tick(start + again.from * 60_000 - Date.now())
+          ;({ graphqlMin, restMin } = again)
+          again = undefined
         } catch (error) {
           assert.ok(error instanceof GhRateLimit)
           refused.push(Math.floor(minutes()))
@@ -364,6 +368,18 @@ describe("대기 하나", () => {
     const done = await bothLimited(t, 40, 1000)
     assert.equal(done.ended, "읽었다")
     assert.ok(done.minutes < 41, String(done.minutes))
+  })
+
+  test("처음 막힌 때부터 1시간이 지나 둘 다 다시 막혀도 늦은 쪽이 풀리는 시각까지 한 번에 기다려 읽는다", async (t) => {
+    const done = await bothLimited(t, 5, 5, { from: 80, graphqlMin: 120, restMin: 90 })
+    assert.deepEqual([done.ended, done.refused], ["읽었다", [0, 1, 3, 80]])
+    assert.ok(done.minutes >= 120 && done.minutes < 121, String(done.minutes))
+  })
+
+  test("세지 않는 1시간이 끝나기 직전에 다시 막혀도 늦은 쪽이 풀리는 시각까지 기다려 읽는다", async (t) => {
+    const done = await bothLimited(t, 5, 5, { from: 58, graphqlMin: 110, restMin: 90 })
+    assert.equal(done.ended, "읽었다", String(done.refused))
+    assert.ok(done.minutes >= 110 && done.minutes < 111, String(done.minutes))
   })
 
   test("늦은 쪽의 시각이 지난 뒤의 거절은 세어 끝없이 기다리지 않는다", async (t) => {
