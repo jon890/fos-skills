@@ -846,6 +846,33 @@ describe("wait_idle", () => {
     assert.deepEqual(entries(), [])
   })
 
+  test("기다리는 동안 컴퓨터가 잠들었다 깨도 잠든 시간은 HEAVY_IDLE_WAIT 에 넣지 않는다", async (t) => {
+    config(tmp, { wait_idle: [MARK] })
+    const now = Date.now.bind(Date)
+    let slept = 0
+    t.mock.method(Date, "now", () => now() + slept)
+    let busy = true
+    let looks = 0
+    const run = launch(["--", "true"], {
+      env: slotEnv({ HEAVY_POLL: "0.1", HEAVY_IDLE_WAIT: "1800" }),
+      ps: () => {
+        looks++
+        return busy ? table([process.pid, 1, "node heavy-slot.ts"], [900_004_242, 1, `docker build ${MARK}`]) : table([process.pid, 1, "node heavy-slot.ts"])
+      },
+    })
+    await until(() => run.stderr().includes("waiting for idle"), "wait_idle 대기")
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    slept = 8 * 3600 * 1000
+    const seen = looks
+    let ended = false
+    void run.done.then(() => (ended = true))
+    await until(() => looks >= seen + 2 || ended, "깬 뒤 다시 보기")
+    busy = false
+    const r = await run.done
+    assert.equal(r.code, 0, r.stdout + r.stderr)
+    assert.deepEqual(entries(), [])
+  })
+
   test("ps 를 읽지 못하면 등록을 지우고 실패한다", async () => {
     config(tmp, { wait_idle: ["anything"] })
     const r = await slot(["--", NODE, "-e", ""], { env: slotEnv(), ps: () => ({ code: 3, stdout: "", stderr: "broken\n", timedOut: false }) })
@@ -1496,6 +1523,25 @@ describe("맥 상태 방식의 실행", () => {
     assert.doesNotMatch(done.stderr, /CPU 기준을 넘긴다/)
     await holder.cleanup()
     assert.deepEqual(entries(machineSlots()), [])
+  })
+
+  test("CPU 로 닫혀 기다리는 동안 컴퓨터가 잠들었다 깨도 잠든 시간으로 CPU 기준을 넘기지 않는다", async (t) => {
+    const holder = new Queue(machineSlots(), 1, { pid: 5000, alive: () => true, mode: "machine", slotMax: 4, raiseMs: 0, lock: mem.lock })
+    await holder.register(false)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    const now = Date.now.bind(Date)
+    let slept = 0
+    t.mock.method(Date, "now", () => now() + slept)
+    const run = launch(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "cpu", HEAVY_POLL: "0.1", HEAVY_RAISE_SEC: "0" }) })
+    await until(() => run.stderr().includes("맥이 바쁘다"), "맥 상태 대기")
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    slept = 8 * 3600 * 1000
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    assert.doesNotMatch(run.stderr(), /CPU 기준을 넘긴다/)
+    assert.equal(run.command(), undefined, "30분을 기다리지 않고 둘째 검사를 시작했다")
+    run.signal("SIGTERM")
+    assert.equal((await run.done).code, 143)
+    await holder.cleanup()
   })
 
   test("맥 공용 폴더에서 준 자리 수는 경고하고 쓰지 않는다", async () => {

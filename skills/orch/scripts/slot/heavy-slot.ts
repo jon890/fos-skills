@@ -99,7 +99,7 @@
 // 대상에서 빼는 것: 자기 pid 와 그 조상, slot 폴더에 등록된 heavy-slot 프로세스와 그 조상, 그 자손.
 // 자기 명령줄이나 이미 자리를 쥔 검사가 정규식에 맞아 서로를 기다리지 않게 한다. 등록된 것의 조상도 빼는 것은
 // 두 heavy-slot 을 띄운 상위 셸의 명령줄이 정규식에 맞을 때 둘이 서로의 조상을 기다리며 멈추지 않게 하려는 것이다.
-// 맞는 프로세스를 기다린 시간이 모두 HEAVY_IDLE_WAIT 초를 넘으면 stdout 에
+// 맞는 프로세스를 기다린 시간이 모두 HEAVY_IDLE_WAIT 초를 넘으면(컴퓨터가 잠든 시간은 세지 않는다) stdout 에
 // `heavy-slot: wait_idle 대기가 <초>초를 넘었다: <맞은 명령줄 하나>` 를 내고 등록을 지운 뒤 124 로 끝난다.
 // ps 를 읽지 못하면 등록을 지우고 1 로 끝난다. ps 가 신호로 죽었고 이 프로세스도 INT 나 TERM 을 받았으면 128+신호 번호다.
 //
@@ -788,6 +788,14 @@ function pause(ms: number): Promise<void> {
   })
 }
 
+// started 부터 pollMs 를 쉰 동안 기다린 시간. 쉬는 사이 컴퓨터가 잠들었거나 시계가 바뀌어 차이가 크게 어긋나면 쉬려던 시간만 센다.
+// 잠든 시간까지 세면 깨자마자 대기 초과로 끝나거나 CPU 기준을 넘긴다
+const PAUSE_SLACK_MS = 60_000
+function pausedMs(started: number, pollMs: number): number {
+  const passed = Date.now() - started
+  return passed < 0 || passed > pollMs + PAUSE_SLACK_MS ? pollMs : passed
+}
+
 // 명령을 새 세션(그룹)으로 띄우고 끝날 때까지 기다린다. 표준 입출력은 물려준다.
 // 대기열이 돌리는 명령의 실행 등급(스펙 DECISION6, 설계 DECISION3). macOS 는 taskpolicy, Linux 는 nice 로 붙인다
 export const QOS_ARGS = ["-c", "utility"]
@@ -1222,7 +1230,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
       if (got === "sent") continue
       const started = Date.now()
       await pause(pollMs)
-      busyMs += Date.now() - started
+      busyMs += pausedMs(started, pollMs)
       continue
     }
     await queue.markIdle(false)
@@ -1263,7 +1271,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     const started = Date.now()
     await pause(pollMs)
     if (got.why === "busy" && got.head && got.stateOnly && observed.reason === "cpu") {
-      stateMs += Date.now() - started
+      stateMs += pausedMs(started, pollMs)
       if (!override && stateMs >= stateLimitMs) {
         override = true
         say(`heavy-slot: 맥 상태 대기가 ${Math.round(stateLimitMs / 60_000)}분을 넘어 CPU 기준을 넘긴다`)
