@@ -11,6 +11,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
+import { gitTop, withGitTop } from "../../../../modules/work-board/path.ts"
 import { main } from "../../scripts/board/board-sync.ts"
 import { withBoardGitHub } from "../fixtures/board-github.ts"
 import { inProcess } from "./in-process.ts"
@@ -32,7 +33,11 @@ afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
 export async function run(args: string[], opts: { env?: Record<string, string>; command?: (argv: string[]) => number } = {}): Promise<Result> {
   const orca = join(tmp, "orca")
-  const result = await inProcess(() => withBoardGitHub(tmp, () => (opts.command ?? main)(args)), {
+  // git 밖 폴더의 기본 보드는 홈 보드다(modules/work-board/path.ts 의 boardRoot). 저장소가 아닌 임시 폴더를 넘겨도 홈으로 가지 않게
+  // 보드 위치만 임시 폴더로 정한다. git init 은 워크트리 목록까지 읽히게 해 worker 줄의 결과를 바꾸므로 쓰지 않는다
+  const topOrTmp = (cwd: string) => gitTop(cwd) || tmp
+  const command = () => withBoardGitHub(tmp, () => (opts.command ?? main)(args))
+  const result = await inProcess(() => withGitTop(topOrTmp, command), {
     cwd: tmp,
     env: { ORCA: orca, ...opts.env },
     runner: ([command, ...argv], call, refuse) => {

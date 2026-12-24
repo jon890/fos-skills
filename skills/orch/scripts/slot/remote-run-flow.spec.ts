@@ -13,7 +13,7 @@ import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { main as heavySlot, Queue } from "./heavy-slot.ts"
 import type { SlotDeps } from "./heavy-slot.ts"
-import { gradleHash, judge, markerReader, remoteArgv, remoteScript } from "./remote-run.ts"
+import { gradleHash, judge, markerReader, remoteArgv, remoteScript, sshArgv } from "./remote-run.ts"
 import type { RunResult as RemoteResult } from "./remote-run.ts"
 import { remoteSettings, remoteTarget } from "../core/remote.ts"
 import type { Remote } from "../core/remote.ts"
@@ -306,6 +306,19 @@ describe("원격 실행 결과", () => {
     assert.equal(got.started.sent[0].remote.node, "1", "설정의 remote.node 를 원격 실행에 넘긴다")
   })
 
+  test("원격이 메모리가 모자라 거절한 검사는 이유를 기록하고 맥에서 이어 돈다", async () => {
+    setConfig({ remote: REMOTE })
+    const got = await slot(["--", "./check.sh"], {}, { remote: judge(75, false, null) })
+    assert.equal(got.code, 0, got.stderr)
+    assert.equal(guardedCommand(got.started.local() as Spawned).at(-1), "./check.sh")
+    assert.match(got.stderr, /원격 homeserver 가 안 돼 맥에서 돈다: 원격 메모리가 모자라 받지 않았다/)
+    assert.deepEqual(
+      records().map((row) => [row.result, row.reason]),
+      [["unavailable", "원격 메모리가 모자라 받지 않았다"]],
+    )
+    assert.equal(got.started.sent.length, 1, "거절된 검사는 다시 원격으로 보내지 않는다")
+  })
+
   test("when 이 busy 면 맥이 열렸을 때 맥에서, 닫혔을 때 원격에서 돈다", async () => {
     setConfig({ remote: { ...REMOTE, when: "busy" } })
     const machine = { HEAVY_SLOT_DIR: "" }
@@ -501,6 +514,19 @@ describe("원격 셸과 결과 해석", () => {
     assert.match((judge(1, true, null) as { reason: string }).reason, /도는 중 연결이 끊겼다/)
   })
 
+  test("시작 전에 75 로 끝나면 원격 메모리가 모자라 거절한 것으로 본다", () => {
+    assert.deepEqual(judge(75, false, null), { kind: "unavailable", reason: "원격 메모리가 모자라 받지 않았다" })
+    assert.deepEqual(judge(74, false, null), { kind: "unavailable", reason: "검사를 시작하지 못했다(ssh 종료 코드 74)" }, "다른 코드의 이유는 그대로다")
+  })
+
+  test("검사가 시작된 뒤 끝 표시 없이 75 로 끝나면 거절이 아니라 도는 중 끊긴 것으로 본다", () => {
+    assert.deepEqual(judge(75, true, null), { kind: "unavailable", reason: "검사가 도는 중 연결이 끊겼다(ssh 종료 코드 75)" })
+  })
+
+  test("검사 자신이 75 로 끝나면 75 를 검사 결과로 본다", () => {
+    assert.deepEqual(judge(75, true, 75), { kind: "result", code: 75 })
+  })
+
   test("끝 표시 줄은 화면에 내지 않고 나머지 표준 오류는 그대로 내며, 난수가 다른 흉내 표시는 검사 출력으로 본다", () => {
     const out: string[] = []
     const reader = markerReader("n1", (text) => out.push(text))
@@ -547,6 +573,16 @@ describe("원격 셸과 결과 해석", () => {
     assert.match(body, /export HEAVY_SLOT_HELD=remote/)
     assert.ok(body.indexOf("orch-remote: %s start") < body.indexOf("'./check.sh' </dev/null &"))
     assert.ok(body.indexOf("'./check.sh' </dev/null &") < body.indexOf("orch-remote: %s exit"))
+  })
+})
+
+// 원격 인스턴스의 SSH 입구가 받은 명령에서 이 글을 찾아 무거운 검사인지 정한다. 상수를 가져와 비교하지 않고 글을 직접 적는다.
+// 실패하면 글을 되돌리거나, 입구가 찾는 글을 먼저 함께 바꾼다
+describe("원격 입구와의 약속", () => {
+  test("ssh 로 보내는 명령에 시작 표시 글이 그대로 들어 있다(바뀌면 원격의 메모리 부족 거절이 조용히 꺼진다)", () => {
+    // runRemote 와 같은 함수로 만든다. 마지막 인자가 원격 입구가 받는 명령이다
+    const command = sshArgv("homeserver", remoteScript(["./check.sh"], "n0nce", { lockHash: null })).at(-1)
+    assert.ok(command?.includes("orch-remote: %s start"))
   })
 })
 

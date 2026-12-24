@@ -76,6 +76,8 @@ export const NOTICE_NEXT: NextRule[] = [
     (m) =>
       `worker 를 해제하지 않고 PR 과 근거를 확인한다. \`orca orchestration worker-show\` 의 terminal.title 이 Working 이면 기다린다. 일이 남았으면 \`orch worker continue --dispatch ${m[1]}\`, 끝났으면 \`orch queue --help\` 의 머지 전 확인을 한다`,
   ],
+  [/^RESUME-TWIN [\s\S]*전하지 못했다/, '남은 worker 에게 `orch worker send --dispatch <id> --no-reply --body "<지시서 경로와 할 일>"` 로 전한다'],
+  [/^RESUME-TWIN /, "두 터미널의 화면을 보고 원래 Task 에 이은 쪽을 남긴다. 다른 쪽이 사용자가 연 터미널일 수 있으면 닫기 전에 사용자에게 묻는다"],
   [/^OLD-RUN-WORKER /, "마지막 보고를 읽는다. 그 worker 의 턴이 끝났으면 `orch loop start --take-over` 로 옮긴다"],
   // PR 과 CI
   [/^CI-FAILED [\s\S]*: 보냈다 /, ""],

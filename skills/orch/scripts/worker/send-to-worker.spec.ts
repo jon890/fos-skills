@@ -75,6 +75,7 @@ if (is('orchestration', 'worker-show')) {
   if (!d) out({}, 1)
   out({ dispatch: d.dispatch, worker: d.worker || {}, resource: d.resource || {}, terminalResource: d.terminalResource || {} })
 }
+if (is('orchestration', 'dispatch-show')) out({ dispatch: state.latest || null })
 if (is('orchestration', 'run-current')) out({ runId: state.current_run ?? null })
 if (is('orchestration', 'inbox')) out({ messages: state.inbox || [] })
 if (is('orchestration', 'check') && state.check_fenced) {
@@ -1025,6 +1026,7 @@ describe("코디네이터 터미널의 pane 신원이 없을 때", () => {
 })
 
 describe("Orca 후속 일과 기록", () => {
+  const sent = () => lines("orca orchestration send")
   function follow(delivery = "follow_up", extra: Json = {}): void {
     state({
       dispatches: {
@@ -1370,6 +1372,58 @@ describe("Orca 후속 일과 기록", () => {
       assert.doesNotMatch(r.stdout, /^FAIL /m)
       assert.deepEqual(lines("launch"), [])
     }
+  })
+
+  // 끝난 dispatch 에 보내면 Orca 가 그 세션을 새 터미널에서 다시 연다. 이어 띄운 worker 와 겹치면 한 세션이 두 터미널에서 돈다
+  test("같은 Task 를 이어받은 dispatch 가 살아 있으면 끝난 dispatch 에 보내지 않고 그 dispatch 를 알린다", async () => {
+    follow()
+    const st = readState()
+    st.dispatches.ctx_1.dispatch.taskId = "task_1"
+    st.latest = { id: "ctx_resumed", status: "dispatched" }
+    state(st)
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 5, both(r))
+    assert.match(r.stdout, /ctx_resumed 가 이어받아 일하고 있다/)
+    assert.deepEqual([...sent(), ...lines("launch")], [])
+    // 이어받은 dispatch 도 끝났거나 자신이 마지막이면 보낸다
+    for (const latest of [
+      { id: "ctx_resumed", status: "failed" },
+      { id: "ctx_1", status: "failed" },
+    ]) {
+      rmSync(log, { force: true })
+      state({ ...st, latest })
+      assert.equal((await send("--spec", join(tmp, "next.md"))).code, 0)
+      assert.equal(sent().length, 1)
+    }
+  })
+
+  test("이어 띄우기나 다시 띄우기가 도는 동안에는 끝난 dispatch 에 보내지 않고, 보낸 뒤에는 잠금을 남기지 않는다", async () => {
+    follow()
+    const resume = join(tmp, "orch/state/resume/ctx_1")
+    mkdirSync(resume, { recursive: true })
+    writeFileSync(join(resume, "lock"), JSON.stringify({ pid: process.pid, terminal: null }))
+    const resuming = await send("--spec", join(tmp, "next.md"))
+    assert.equal(resuming.code, 5, both(resuming))
+    assert.match(resuming.stdout, /이어 띄우는 잠금이 남아 있다.*다음: 앞 실행이 끝날 때까지/)
+    rmSync(resume, { recursive: true })
+    const relaunch = join(tmp, "orch/state/relaunch-lock/ctx_1.lock")
+    mkdirSync(relaunch, { recursive: true })
+    writeFileSync(join(relaunch, "owner"), `${process.pid} other`)
+    const relaunching = await send("--spec", join(tmp, "next.md"))
+    assert.equal(relaunching.code, 5, both(relaunching))
+    assert.match(relaunching.stdout, /다시 띄우고 있다/)
+    assert.deepEqual(sent(), [])
+    rmSync(relaunch, { recursive: true })
+    assert.equal((await send("--spec", join(tmp, "next.md"))).code, 0)
+    assert.deepEqual([existsSync(resume), existsSync(relaunch)], [false, false])
+  })
+
+  test("worker 의 워크트리가 없어졌어도 그 경로에 폴더를 만들려다 멈추지 않고 후속 지시를 보낸다", async () => {
+    follow()
+    delete env.ORCH_DIR
+    const r = await send("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 0, both(r))
+    assert.equal(sent().length, 1, both(r))
   })
 
   test("delivered 영수증이면 보낸 것으로 끝내고 후속 기록을 만들지 않는다", async () => {
