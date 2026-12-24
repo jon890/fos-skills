@@ -119,7 +119,7 @@ test("시작 확인 칸이 없는 옛 기록을 그대로 읽고, 칸의 형식�
     branchHead: { sha: "abc", at: 1 },
     account: "id",
     order: { kind: "main", at: 1, outcome: "sent", result: "글을 보냈다" },
-    problems: { review: { head: "abc", count: 1, at: 1, outcome: "unknown", result: "", threads: ["T1"] } },
+    problems: { review: { head: "abc", count: 1, at: 1, outcome: "unknown", result: "", threads: ["T1"], unread: ["T2"] } },
     passes: { ci: { head: "abc", at: 1, mark: "", why: "취소" } },
     openCheckedAt: 1,
     answered: ["T1"],

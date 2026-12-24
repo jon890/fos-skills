@@ -506,7 +506,7 @@ worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 �
 
 - `account`: 세션을 시작한 Orca 계정의 id. 없으면 옛 기록이다
 - `order`: 마지막으로 보낸 지시의 종류, 시각, 결과
-- `problems`: 문제의 종류(`ci`, `conflict`, `review`)마다 보낸 HEAD, 횟수, 결과. 풀린 것을 보면 지운다
+- `problems`: 문제의 종류(`ci`, `conflict`, `review`)마다 보낸 HEAD, 횟수, 결과. 리뷰는 보낸 스레드(`threads`)와 작성자의 권한을 읽지 못해 넣지 못한 스레드(`unread`)도 적는다. 풀린 것을 보면 지운다
 - `passes`: 세션이 고칠 것이 없다고 본 HEAD 와 이유
 - `branchHead`: 원격 브랜치의 마지막 커밋과 그것을 처음 본 시각
 - `answered`: 보낸 뒤 PR 작성자가 답글을 달아 다시 보내지 않는 리뷰 스레드의 id

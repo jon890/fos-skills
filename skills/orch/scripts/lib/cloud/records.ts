@@ -105,8 +105,8 @@ const maybe = (check: (value: unknown) => boolean) => (value: unknown) => value 
 const time = (value: unknown) => typeof value === "number" && Number.isFinite(value)
 const optional = (check: (value: unknown) => boolean) => (value: unknown) => value === undefined || check(value)
 const sentOrder = (value: unknown) => isObject(value) && time(value.at) && text(value.outcome) && text(value.result)
-const problem = (value: unknown) =>
-  sentOrder(value) && isObject(value) && text(value.head) && time(value.count) && optional(time)(value.movedAt) && optional((all) => Array.isArray(all) && all.every(text))(value.threads)
+const texts = optional((all) => Array.isArray(all) && all.every(text))
+const problem = (value: unknown) => sentOrder(value) && isObject(value) && text(value.head) && time(value.count) && optional(time)(value.movedAt) && texts(value.threads) && texts(value.unread)
 const pass = (value: unknown) => isObject(value) && text(value.head) && time(value.at) && text(value.mark) && text(value.why)
 const each = (check: (value: unknown) => boolean) => optional((all) => isObject(all) && Object.values(all).every(check))
 
@@ -132,7 +132,7 @@ function valid(row: unknown): row is CloudRecord {
     optional((order) => sentOrder(order) && isObject(order) && text(order.kind))(row.order) &&
     each(problem)(row.problems) &&
     each(pass)(row.passes) &&
-    optional((all) => Array.isArray(all) && all.every(text))(row.answered) &&
+    texts(row.answered) &&
     optional(time)(row.openCheckedAt) &&
     isObject(row.row) &&
     row.row.id === row.id &&

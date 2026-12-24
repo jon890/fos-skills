@@ -59,7 +59,7 @@ import { knownReviewOutage, recordReviewOutage } from "../../lib/review/review-o
 import { queueDigest } from "../../lib/coordinator/notice-digest.ts"
 import { cloudRecords } from "../../lib/cloud/records.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
-import { LIVE_DISPATCH, worktreePaths } from "../../lib/worker/workers.ts"
+import { branchWorktree, LIVE_DISPATCH, worktreePaths } from "../../lib/worker/workers.ts"
 import type { Context, StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { ciEntries, type CiEntry } from "../../core/loop.schema.ts"
@@ -250,10 +250,10 @@ async function watchCi(
           }
         }
         const cloud = !cancelled && fixable.length > 0 && !baseFailed && clouds.has(pr.number)
-        if (cloud) lookup.paths ??= worktreePaths(ctx.repo)
-        // 목록이 통째로 비었으면 git 이 실패한 것이다. 맥이 이어받았는지 몰라 아래에서 메인에게만 알린다. 다음 틱에 클라우드 알림이 다시 본다
-        const unsure = cloud && lookup.paths?.size === 0
-        if (cloud && !unsure && !lookup.paths?.has(pr.branch)) {
+        const tree = cloud ? branchWorktree(ctx.repo, pr.branch) : null
+        // 맥이 이어받았는지 모르면 아래에서 메인에게만 알린다. 다음 틱에 클라우드 알림이 다시 본다
+        const unsure = tree?.ok === false
+        if (tree?.ok && !tree.found) {
           log(`CI-FAILED #${pr.number} 클라우드 작업의 PR 이라 그 세션에 보낸다`)
           await fireCi("ci-failed", ctx, pr, judged.checks, names.names, primaryRun(lookup))
           continue

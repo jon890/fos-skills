@@ -26,7 +26,7 @@ import { relayOpenProblems, sendToRun } from "./cloud-notices.ts"
 import { apiTarget, isOwnPr, ownAuthors } from "../../lib/github/gh.ts"
 import { defaultBase } from "../../lib/git.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
-import { worktreePaths } from "../../lib/worker/workers.ts"
+import { branchWorktree, worktreePaths } from "../../lib/worker/workers.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { log, oneLine, ownerOf, primaryRun } from "./shared.ts"
@@ -57,17 +57,18 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
     if (Object.hasOwn(state, notifiedKey(pr.number, pr.headRefOid, files))) continue
     log(`#${pr.number} CONFLICTING ${pr.headRefName}: ${files.join(" ")}`)
     lookup.paths ??= worktreePaths(ctx.repo)
-    const path = lookup.paths.get(pr.headRefName)
+    let path = lookup.paths.get(pr.headRefName)
+    if (!path && clouds.has(pr.number)) {
+      const tree = branchWorktree(ctx.repo, pr.headRefName)
+      // 맥이 이어받았는지 몰라 기록하지 않고 다음 틱에 다시 본다. 이유는 뒤이은 relayOpenProblems 가 낸다
+      if (!tree.ok) continue
+      path = tree.found?.path
+    }
     let target: WorkerFound
     // 그 worker 를 띄운 Run. 모르면 주 Run 이다(Run 규칙은 docs/features/orch/orch-main-coordinator/design.md)
     let run = primary
     if (!path) {
       if (clouds.has(pr.number)) {
-        // 목록이 통째로 비었으면 git 이 실패한 것이다. 맥이 이어받았는지 몰라 기록하지 않고 다음 틱에 다시 본다
-        if (lookup.paths.size === 0) {
-          errors.add("워크트리 목록을 읽지 못했다")
-          continue
-        }
         if (!contractsFirst(ctx.repo, pr, files)) {
           await concludeConflict(notified, { repo: ctx.repo, base, run }, pr, files, baseSha, { kind: "record", value: "cloud", action: "notified", worker: null, reason: null })
           continue

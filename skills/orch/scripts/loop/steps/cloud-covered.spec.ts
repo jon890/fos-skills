@@ -91,6 +91,7 @@ beforeEach(() => {
       fetches.push(`${opts.cwd} ${argv.join(" ")}`)
       return answer()
     }
+    if (argv.includes("worktree") && argv.includes("list")) return answer(`worktree /w/main\nHEAD ${"9".repeat(40)}\ndetached\n\n`)
     if (argv.includes("log")) return answer()
     if (argv.includes("get-url")) return answer(`${origins.get(argv[argv.indexOf("-C") + 1]) ?? origins.get(String(opts.cwd)) ?? "git@github.com:octo/app.git"}\n`)
     if (basename(argv[0]) !== "orca") return null
@@ -468,4 +469,15 @@ test("orch status 는 담당 저장소의 끝나지 않은 세션을 저장소 �
     ],
   )
   assert.ok(lines.some((line) => line.startsWith(`SKIP-CLOUD ${broken} `)))
+})
+
+test("담당 저장소의 워크트리 목록을 읽지 못하면 틱마다 같은 이유를 남겨 한 번만 알리고, 읽은 틱에 지운다", async () => {
+  seed(world.repo, "a", { state: "pr-open", pr: 3, notified: { start: true, ci: true } })
+  open(world.repo, pr(3, "a", "SUCCESS"))
+  const answers = world.extra!
+  world.extra = (argv, opts) => (argv.includes("worktree") && argv.includes("list") ? { code: 128, stdout: "", stderr: "fatal", timedOut: false } : answers(argv, opts))
+  const reason = "워크트리 목록을 읽지 못해 #3 의 충돌과 리뷰를 세션에 보내지 않는다: fatal"
+  assert.deepEqual([(await track())["cloud:repo@run_hub"], (await track())["cloud:repo@run_hub"]], [reason, reason])
+  world.extra = answers
+  assert.equal((await track())["cloud:repo@run_hub"], null)
 })

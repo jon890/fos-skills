@@ -50,7 +50,7 @@ let tip: string
 let clash: string[]
 let threads: number | null
 let github: Record<string, unknown>
-// 이 컴퓨터의 워크트리가 연 브랜치. null 이면 git worktree list 가 실패한다
+// 이 컴퓨터의 워크트리가 연 브랜치. "" 는 detached HEAD, null 이면 git worktree list 가 실패한다
 let worktrees: string[] | null
 // 틱 자식이 stdout 에 쓴 글. 부모 루프가 loop.log 로 옮긴다
 let logged: string[]
@@ -95,7 +95,12 @@ beforeEach(() => {
       }
     if (argv.includes("rev-parse") && argv.includes("refs/remotes/origin/main")) return { code: 0, stdout: `${"0".repeat(40)}\n`, stderr: "", timedOut: false }
     if (argv.includes("worktree") && argv.includes("list"))
-      return { code: worktrees ? 0 : 128, stdout: (worktrees ?? []).map((name) => `worktree /w/${name}\nbranch refs/heads/${name}\n\n`).join(""), stderr: worktrees ? "" : "fatal", timedOut: false }
+      return {
+        code: worktrees ? 0 : 128,
+        stdout: (worktrees ?? []).map((name) => `worktree /w/${name || "main"}\nHEAD ${"9".repeat(40)}\n${name ? `branch refs/heads/${name}` : "detached"}\n\n`).join(""),
+        stderr: worktrees ? "" : "fatal",
+        timedOut: false,
+      }
     if (argv.includes("cat-file")) return { code: 0, stdout: "", stderr: "", timedOut: false }
     if (argv.includes("merge-tree")) return { code: clash.length ? 1 : 0, stdout: `${["f".repeat(40), ...clash].join("\n")}\n`, stderr: "", timedOut: false }
     if (argv.includes("fetch")) {
@@ -1419,8 +1424,9 @@ test("워크트리 목록을 읽지 못하면 맥이 이어받지 않은 것으�
   clash = ["src/a.ts"]
   worktrees = null
   await relayRun()
-  await relayRun()
+  const state = await relayRun()
   assert.deepEqual([resent.length, kinds()], [0, ["CI-FAILED"]])
+  assert.match(String(Object.values(state.errors).join()), /워크트리 목록을 읽지 못해 #3 의 충돌과 리뷰를 세션에 보내지 않는다: fatal/)
   assert.match(sent[0].body, /워크트리 목록을 읽지 못해 클라우드 세션에 아직 보내지 않았다/)
   worktrees = ["main"]
   await relayRun()
@@ -1475,4 +1481,110 @@ test("보낸 뒤 PR 작성자가 답글을 단 스레드는 다시 보내지 않
   pass(61)
   await relayRun()
   assert.deepEqual([resent.length, kinds()], [2, ["CLOUD-REVIEW-ANSWERED"]])
+})
+
+test("detached 인 checkout 만 있으면 이어받은 워크트리가 없는 것으로 보고 CI 실패, 충돌, 리뷰 지적을 평소처럼 보낸다", async () => {
+  worktrees = [""]
+  for (const [kind, show] of [
+    ["ci", () => void (prs = failing(HEADS[0]))],
+    ["conflict", () => void (clash = ["src/a.ts"])],
+    ["review", () => reviews(thread("one", OWNER))],
+  ] as const) {
+    editCloudRecords(world.repo, (rows) => void rows.splice(0))
+    opened()
+    prs = [pr(3)]
+    clash = []
+    threads = 0
+    resent.length = 0
+    show()
+    await relayRun()
+    assert.deepEqual([resent.length, record().problems?.[kind]?.count, kinds()], [1, 1, []], kind)
+  }
+})
+
+test("워크트리 목록을 읽지 못하는 동안 리뷰와 충돌은 보내지 않고, 세 틱 이어지면 한 번 알린다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER))
+  clash = ["src/a.ts"]
+  worktrees = null
+  for (const _ of [1, 2, 3, 4, 5]) await relayRun()
+  assert.deepEqual([resent.length, kinds()], [0, ["WATCH-ERROR"]])
+  assert.match(sent[0].body, /워크트리 목록을 읽지 못해 #3/)
+})
+
+// ---- 작성자 일부의 권한만 읽지 못할 때 ----
+
+const MEMBER = { __typename: "User", login: "member" }
+const readable = (...logins: string[]) => void (github.permissions = Object.fromEntries(logins.map((login) => [login, "write"])))
+
+test("권한을 읽은 작성자의 지적부터 보내고, 읽지 못한 것은 읽은 다음 틱에 횟수를 늘리지 않고 이어서 보낸다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER), thread("two", MEMBER))
+  readable("octo")
+  const state = await relayRun()
+  assert.match(String(Object.values(state.errors).join()), /리뷰 작성자 권한을 읽지 못했다: member/)
+  assert.match(orders()[0], /discussion_r1/)
+  assert.doesNotMatch(orders()[0], /discussion_r2/)
+  assert.deepEqual([record().problems?.review?.count, record().problems?.review?.threads, record().problems?.review?.unread], [1, ["one"], ["two"]])
+  await relayRun()
+  assert.equal(resent.length, 1, "아직 읽지 못하면 앞의 것도 다시 보내지 않는다")
+  readable("octo", "member")
+  await relayRun()
+  assert.equal(resent.length, 2)
+  assert.match(orders()[1], /discussion_r2/)
+  assert.doesNotMatch(orders()[1], /discussion_r1/)
+  assert.deepEqual([record().problems?.review?.count, record().problems?.review?.threads, record().problems?.review?.unread], [1, ["one", "two"], undefined])
+  await relayRun()
+  assert.equal(resent.length, 2)
+  // 그 뒤는 둘을 함께 한 번 더 보내고 알린다
+  pass(61)
+  await relayRun()
+  assert.match(orders()[2], /discussion_r1[\s\S]*discussion_r2/)
+  assert.equal(record().problems?.review?.count, 2)
+  pass(61)
+  await relayRun()
+  assert.deepEqual([resent.length, kinds()], [3, ["CLOUD-FIX-STUCK"]])
+})
+
+test("읽지 못하던 작성자가 믿지 않는 사람이거나 스레드가 해결됐으면 더 보내지 않고 다시 읽지도 않는다", async () => {
+  for (const [permission, resolved] of [
+    ["read", false],
+    ["write", true],
+  ] as const) {
+    editCloudRecords(world.repo, (rows) => void rows.splice(0))
+    opened()
+    prs = [pr(3)]
+    resent.length = 0
+    reviews(thread("one", OWNER), thread("two", MEMBER))
+    readable("octo")
+    await relayRun()
+    reviews(thread("one", OWNER), thread("two", MEMBER, resolved))
+    github.permissions = { octo: "admin", member: permission }
+    await relayRun()
+    assert.deepEqual([resent.length, record().problems?.review?.count, record().problems?.review?.threads, record().problems?.review?.unread], [1, 1, ["one"], []])
+    await relayRun()
+    assert.equal(world.github.calls.filter((call) => call.method === "pulls.reviews").length, 0)
+  }
+})
+
+test("이미 보낸 스레드의 작성자를 다음 지시 때 읽지 못해도 보낸 기록을 잃지 않는다", async () => {
+  opened()
+  prs = [pr(3)]
+  reviews(thread("one", OWNER), thread("two", MEMBER))
+  readable("octo", "member")
+  await relayRun()
+  pass(61)
+  readable("member")
+  await relayRun()
+  assert.doesNotMatch(orders()[1], /discussion_r1/)
+  assert.deepEqual([record().problems?.review?.count, record().problems?.review?.threads, record().problems?.review?.unread], [2, ["one", "two"], ["one"]])
+  readable("octo", "member")
+  await relayRun()
+  assert.deepEqual([resent.length, record().problems?.review?.count, record().problems?.review?.threads], [3, 2, ["one", "two"]])
+  assert.doesNotMatch(orders()[2], /discussion_r2/)
+  pass(61)
+  await relayRun()
+  assert.deepEqual([resent.length, kinds()], [3, ["CLOUD-FIX-STUCK"]])
 })
