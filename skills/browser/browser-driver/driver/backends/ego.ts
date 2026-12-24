@@ -379,7 +379,8 @@ export class EgoBackend extends Backend {
       const url = args[0]
       const timeout = args.length > 1 ? parsePyInt(args[1]) : READY_TIMEOUT_DEFAULT
       // 새 공간은 빈 p1 을 들고 시작하므로, 늘 newPage() 하면 그 p1 이 빈 채로 남는다 (실측).
-      // 빈 페이지가 있으면 그것을 쓰고 없을 때만 새로 만든다.
+      // 이 호출이 만든 공간에서만 그것을 쓴다. 이미 있던 공간의 빈 page 는 다른 호출이 about:blank 로 열었거나
+      // 주소를 옮기는 중인 것이라, 쓰면 두 호출이 같은 핸들을 받아 서로의 화면을 바꾼다.
       const [want, source] = resolveProfile()
       const body =
         this.spaceJs(want, true) +
@@ -389,14 +390,25 @@ export class EgoBackend extends Backend {
         // evaluate 를 거치지 않는다. 빈 page 재사용은 편의이므로, 훑기가 실패하면
         // 새로 만든다.
         "let page = null;\n" +
-        "try {\n" +
+        "if (!mine) try {\n" +
         "  for (const t of await task.tabs()) {\n" +
         "    if (t.label && blank.includes(t.url)) { page = task.page(t.label); break; }\n" +
         "  }\n" +
         "} catch (e) { page = null; }\n" +
+        "const added = !page;\n" +
         "if (!page) page = await task.newPage();\n" +
-        `await page.goto(${jd(url)});\n` +
-        `await page.waitForLoadState('load', { timeout: ${timeout} });\n` +
+        "try {\n" +
+        `  await page.goto(${jd(url)});\n` +
+        `  await page.waitForLoadState('load', { timeout: ${timeout} });\n` +
+        // 실패하면 부르는 쪽이 핸들을 받지 못하므로 여기서 만든 page 는 여기서 닫는다.
+        // 새 공간의 p1 은 닫지 않는다. 에이전트 page 를 다 닫으면 공간의 소유가 사용자로 넘어간다 (실측).
+        "} catch (e) {\n" +
+        "  let left = !added;\n" +
+        "  if (added) try { await page.close(); } catch (_) { left = true; }\n" +
+        "  if (!left) throw e;\n" +
+        "  throw new Error(((e && e.stack) || e) + '\\n열다 만 page 가 남았다: ' + task.spaceId + ':' + page.label\n" +
+        "    + '. close 로 닫거나, 이름 준 공간이면 reset 을 부른다');\n" +
+        "}\n" +
         "__out(task.spaceId + ':' + page.label + '\\t' + prof.id + '\\t' + prof.name\n" +
         "  + '\\t' + spaceName);\n"
       const stripped = pyStrip(this.run(body, timeout))

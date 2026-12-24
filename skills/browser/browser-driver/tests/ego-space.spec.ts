@@ -129,6 +129,63 @@ describe("open 의 공간 이름", () => {
   })
 })
 
+// 공간의 page 를 기억하는 가짜 ego 다. 끝날 때 남은 page 를 stderr 에 적는다(실패한 호출의 stderr 는 드라이버가 그대로 낸다)
+describe("open 이 쓰는 page", () => {
+  function open(t: T, opts: { spaces?: Space[]; pages: Record<string, string>; failGoto?: boolean; failClose?: boolean }) {
+    const box = new Box(t)
+    box.env.BROWSER_DRIVER = "ego"
+    const prelude = `
+const opts = ${JSON.stringify({ spaces: [], ...opts })};
+const pages = opts.pages;
+process.on('exit', () => process.stderr.write('남은 page: ' + JSON.stringify(pages) + '\\n'));
+const profiles = async () => [{ id: 'Default', name: 'Personal', isDefault: true }];
+const listTaskSpaces = async () => opts.spaces;
+const pageOf = (label) => ({
+  label,
+  goto: async (url) => { pages[label] = url; if (opts.failGoto) throw new Error('net::ERR_NAME_NOT_RESOLVED'); },
+  waitForLoadState: async () => {},
+  close: async () => { if (opts.failClose) throw new Error('닫기 실패'); delete pages[label]; },
+});
+const taskSpace = async (key) => ({
+  spaceId: typeof key === 'number' ? key : 99,
+  page: pageOf,
+  newPage: async () => { const label = 'p' + (Object.keys(pages).length + 1); pages[label] = 'about:blank'; return pageOf(label); },
+  tabs: async () => Object.entries(pages).map(([label, url]) => ({ label, url, openedBy: 'agent' })),
+});
+`
+    box.fake("ego-browser", [{ prelude }])
+    return box.run(["open", "https://b.example"], { BROWSER_EGO_PROFILE: "Default" })
+  }
+  const shared = [space("browser-driver/Default", { id: 12 })]
+
+  test("새 공간의 빈 p1 은 다시 쓴다", (t) => {
+    const done = open(t, { pages: { p1: "about:blank" } })
+    assert.deepEqual([done.code, done.stdout], [0, "99:p1\n"], done.stderr)
+  })
+
+  test("이미 있던 공간의 빈 page 는 다른 호출이 연 것이라 쓰지 않는다", (t) => {
+    // 다른 호출이 about:blank 로 열었거나, 새 공간의 p1 을 잡고 아직 주소를 옮기는 중이다
+    const done = open(t, { spaces: shared, pages: { p1: "about:blank" } })
+    assert.deepEqual([done.code, done.stdout], [0, "12:p2\n"], done.stderr)
+  })
+
+  test("주소로 가지 못하면 새로 만든 page 만 닫는다", (t) => {
+    const done = open(t, { spaces: shared, pages: { p1: "https://other.example" }, failGoto: true })
+    assert.deepEqual([done.code, done.stdout], [1, ""])
+    assert.ok(done.stderr.includes("ERR_NAME_NOT_RESOLVED"))
+    assert.ok(done.stderr.endsWith('남은 page: {"p1":"https://other.example"}\n'), done.stderr)
+  })
+
+  test("닫지 못했거나 공간의 첫 page 라 남긴 것은 핸들을 알린다", (t) => {
+    const stuck = open(t, { spaces: shared, pages: { p1: "https://other.example" }, failGoto: true, failClose: true })
+    assert.equal(stuck.code, 1)
+    assert.ok(stuck.stderr.includes("ERR_NAME_NOT_RESOLVED") && stuck.stderr.includes("열다 만 page 가 남았다: 12:p2"), stuck.stderr)
+    const first = open(t, { pages: { p1: "about:blank" }, failGoto: true })
+    assert.equal(first.code, 1)
+    assert.ok(first.stderr.includes("열다 만 page 가 남았다: 99:p1"), first.stderr)
+  })
+})
+
 describe("pages 와 reset", () => {
   test("pages 는 기본 이름을 그대로 쓴다", (t) => {
     const spaces = [space("browser-driver/Default", { id: 5 }), space("작업")]

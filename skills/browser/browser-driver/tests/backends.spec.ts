@@ -43,6 +43,19 @@ describe("orca", () => {
     assert.deepEqual(argvs()[1].slice(3, 5), ["--timeout", "4000"])
   })
 
+  test("open 의 준비가 실패하면 핸들을 내지 못하는 그 탭을 닫는다", (t) => {
+    const failed = json({ ok: false, error: { code: "timeout", message: "시간 초과" } })
+    const rules: FakeRule[] = [{ args: ["create"], stdout: ok({ browserPageId: "P1" }) }, { args: ["wait"], stdout: failed }, { stdout: ok({}) }]
+    const { box, argvs } = backend(t, "orca", rules)
+    const done = box.run(["open", "https://a"])
+    assert.deepEqual([done.code, done.stdout, done.stderr], [1, "", "orca 실패 [timeout] 시간 초과\n"])
+    assert.deepEqual(argvs().slice(2), [["tab", "close", "--page", "P1", "--json"]])
+
+    const stuck = backend(t, "orca", [rules[0], { stdout: failed }])
+    const left = stuck.box.run(["open", "https://a"])
+    assert.deepEqual([left.code, left.stdout, left.stderr], [1, "", "열다 만 탭이 남았다. close 로 닫는다: P1\norca 실패 [timeout] 시간 초과\n"])
+  })
+
   test("위치를 읽지 못하면 알림 줄만 없다", (t) => {
     const { box } = backend(t, "orca", [{ args: ["create"], stdout: ok({ browserPageId: "P1" }) }, { args: ["show"], stdout: json({ ok: false }) }, { stdout: ok({}) }])
     const done = box.run(["open", "https://a"])
@@ -286,6 +299,18 @@ describe("cmux", () => {
       ["browser", "open", "https://c"],
       ["browser", "surface:2", "wait", "--load-state", "complete", "--timeout-ms", "800"],
     ])
+  })
+
+  test("open 의 준비가 실패하면 연 탭을 닫고, 연 탭을 모르면 지정된 surface 를 닫지 않는다", (t) => {
+    const wait: FakeRule = { args: ["wait"], stderr: "timeout\n", code: 1 }
+    const { box, argvs } = backend(t, "cmux", [{ args: ["open"], stdout: "OK surface=surface:2\n" }, wait])
+    const done = box.run(["open", "https://c"])
+    assert.deepEqual([done.code, done.stdout, done.stderr], [1, "", "timeout\n"])
+    assert.deepEqual(argvs().slice(2), [["browser", "surface:2", "tab", "close"]])
+
+    const fixed = backend(t, "cmux", [{ args: ["open"], stdout: "OK\n" }, wait])
+    assert.equal(fixed.box.run(["open", "https://c"], { BROWSER_CMUX_SURFACE: "7" }).code, 1)
+    assert.equal(fixed.argvs().length, 2)
   })
 
   test("open 의 시간 인자가 틀리면 탭을 열기 전에 멈춘다", (t) => {
