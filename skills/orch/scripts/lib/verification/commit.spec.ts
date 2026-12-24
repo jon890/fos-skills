@@ -228,6 +228,30 @@ describe("검증한 뒤 바뀐 기준 브랜치", () => {
     }
   })
 
+  test("먼저 들어온 변경을 합친 뒤 기준 브랜치가 되돌려 PR 이 고친 파일이 통째로 사라지면 다시 검증한다", (t) => {
+    const w = world(t)
+    const verified = w.commit({ "src/a.ts": "a\n2\n3\n", "src/b.ts": "a 를 쓴다\n" })
+    w.base({ "src/a.ts": "a\n2\n3\n" })
+    w.mergeBoth()
+    w.base({ "src/a.ts": "1\n2\n3\n" })
+    for (const merged of [false, true]) {
+      if (merged) w.mergeBoth()
+      w.refused(verified, /기준 브랜치 main 와 합치면 PR 의 변경이 사라지는 파일이 있다: src\/a\.ts\. /)
+    }
+    assert.equal(w.git("show", "feat:src/a.ts"), "1\n2\n3", "PR 의 변경이 머지될 결과에 없다")
+    // 되돌린 기준 브랜치를 합친 커밋을 다시 검증하면 풀린다
+    w.valid(w.git("rev-parse", "feat"))
+  })
+
+  test("먼저 들어왔다 되돌려져 사라진 변경이 docs 아래의 문서면 유효하다", (t) => {
+    const w = world(t)
+    const verified = w.commit({ "docs/guide.md": "고친 안내\n", "src/b.ts": "b2\n" })
+    w.base({ "docs/guide.md": "고친 안내\n" })
+    w.mergeBoth()
+    w.base({ "docs/guide.md": "안내\n" })
+    w.valid(verified)
+  })
+
   test("docs 아래의 문서와 그림만 겹치면 합쳤는지와 관계없이 유효하다", (t) => {
     for (const file of ["docs/guide.md", "docs/img/a.png"]) {
       for (const merged of [false, true]) {

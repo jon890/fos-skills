@@ -10,7 +10,7 @@ import { addToRecord, assign, fail, merge, pass, putRecord, recordEvents, reques
 import { asMac, box, giveBack, handedOver, holder, items, ok, pullAsked, rawBox, send, syncA, syncB, world, worldOf, type Mac, type World } from "../../tests/helpers/handoff-world.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { verificationHold } from "../core/verification.ts"
-import type { VerificationEvent } from "../core/verification.ts"
+import type { VerificationEvent } from "../core/verifications.schema.ts"
 import { claimContext, claimIssue, releaseIssue } from "../lib/distribution/claims.ts"
 import { formatMessage, parseMessage, readRecords, writeRecord, type HandoffMessage } from "../lib/distribution/handoff-records.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"

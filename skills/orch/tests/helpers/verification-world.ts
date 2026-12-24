@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import type { TestContext } from "node:test"
-import type { VerificationEvent } from "../../scripts/core/verification.ts"
+import type { VerificationEvent } from "../../scripts/core/verifications.schema.ts"
 import { registerRun } from "../../scripts/lib/coordinator/loop.ts"
 import type { PrFacts } from "../../scripts/lib/github/port.ts"
 import { withGitHub } from "../../scripts/lib/github/port.ts"

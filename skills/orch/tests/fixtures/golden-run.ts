@@ -159,7 +159,6 @@ export async function runGolden(record = false, selected?: string, set: GoldenSe
       const calls = set.calls ? { calls: trace.calls } : {}
       const ghCalls = { ghCalls: trace.ghCalls }
       const normalized = normalize(JSON.stringify({ stdout: done.stdout, stderr: done.stderr, code: done.code, states, ...calls, ...ghCalls }))
-        .replace(new RegExp(`(?<![0-9])${process.pid}(?![0-9])`, 'g'), '<PID>')
       const result = JSON.parse(normalized)
       const dest = join(set.dir, name)
       if (record) {
