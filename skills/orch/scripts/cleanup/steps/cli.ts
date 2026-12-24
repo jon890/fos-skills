@@ -20,6 +20,7 @@
 //     --remove-kept 커밋 안 된 변경, 원격에 없는 커밋, 살아 있는 worker, 터미널 소유 확인은 그대로 막는다.
 //                   다른 정리 대상도 평소처럼 함께 정리한다(worktrees.ts 파일 맨 위 설명의 「남기는 워크트리」)
 //     --remote-branches  remote-branches.ts 파일 맨 위 설명의 「원격 브랜치 삭제」
+//     --orphans          orphans.ts 파일 맨 위 설명. 주인 없이 남은 것을 판정해 기록한다
 //     --trash       기한이 지난 큐 로그와 상태 파일, 기록된 지시서(--specs-dir)를 옮길 휴지통 폴더
 //
 // worker 목록과 터미널 소유는 `orca orchestration ... --full` 로 읽는다(lib/orca.ts 의 withFull). Orca 1.4.246 의 줄인 보기에는
@@ -91,6 +92,7 @@ export const SWEEP_OPTIONS = {
   "close-own-taken-over": { type: "boolean", default: false },
   "remove-kept": { type: "string", multiple: true },
   "remote-branches": { type: "boolean", default: false },
+  orphans: { type: "boolean", default: false },
   trash: { type: "string" },
   apply: { type: "boolean", default: false },
   wait: { type: "string", default: "5" },
@@ -230,6 +232,7 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
     closeOwnTakenOver: values["close-own-taken-over"],
     removeKept: new Set((values["remove-kept"] ?? []).map((path) => realPath(path))),
     remoteBranches: values["remote-branches"],
+    orphans: values.orphans,
     trash: trashDir(values.trash),
     apply: values.apply,
     wait,

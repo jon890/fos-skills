@@ -94,6 +94,19 @@ const UP_TO_DATE = ["--required", "backend", "--require-up-to-date"]
 const BACKEND = [{ name: "backend", status: "COMPLETED", conclusion: "SUCCESS" }]
 const behindPr = (): Json => pr({ statusCheckRollup: BACKEND, after_update: BACKEND })
 
+test("앞 PR 이 첫 CI 를 기다리는 동안 로컬 변경이 있던 뒤 PR 은 빠지지 않고, 되돌린 뒤 제 차례에 머지된다", async (t) => {
+  const c = setup(t)
+  c.commands.되돌림 = () => c.change({ _status: "" })
+  const settled = [{ ...BACKEND[0], completedAt: "2026-01-01T00:00:00Z" }]
+  const prs = { "1": pr({ headRefName: "a", statusCheckRollup: [], appear: { left: 14, checks: BACKEND } }), "2": pr({ statusCheckRollup: settled }) }
+  const r = await c.run({ _status: DIRTY, _behind: 0 }, [...UP_TO_DATE, "--up-to-date-when", "overlap", "1:되돌림", "2"], prs)
+  assert.match(r.stdout, /2 앞지르지 않는다: .*커밋하지 않은 파일/, both(r))
+  assert.doesNotMatch(r.stdout, /STOP/)
+  assert.deepEqual([c.merged("1"), c.merged("2")], [true, true], both(r))
+  assert.deepEqual(c.holds(), {})
+  assert.equal(r.code, 0, both(r))
+})
+
 const BLOCKED: [string, Json, RegExp][] = [
   ["커밋하지 않은 변경이 있으면", { _status: DIRTY }, /커밋하지 않은 파일 1개가 있다/],
   ["push 하지 않은 커밋이 있으면", { _local_head: LOCAL, _ahead: 2 }, /PR 에 없는 커밋 2개가 있다/],

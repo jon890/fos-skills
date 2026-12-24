@@ -1104,6 +1104,118 @@ describe("merge_queue --up-to-date-when overlap", () => {
     assert.equal(count(log, "pulls.updateBranch"), 1)
   })
 
+  const running = () => [{ name: "backend", status: "IN_PROGRESS", conclusion: "" }]
+  // 차례 PR 1 은 첫 CI 가 돌고 있다가 PR 2 를 머지하려 할 때(before-merge) 통과한다
+  const firstRunning = (c: Ctx) => {
+    hook(c, "before-merge", () => {
+      changePr(c, { statusCheckRollup: settled() })
+      return result()
+    })
+    return pr({ statusCheckRollup: running() })
+  }
+
+  test("차례 PR 이 첫 CI 를 기다리는 동안 준비된 뒤 PR 을 먼저 머지하고, 돌아온 차례 PR 은 바뀐 base 로 다시 판정한다", async (t) => {
+    const c = setup(t)
+    const first = firstRunning(c)
+    const second = pr({ headRefName: "b", statusCheckRollup: settled() })
+    const r = await c.runQueue({ "1": first, "2": second, _behind: 2 }, [...UP_TO_DATE_OVERLAP, "1", "2"])
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, "1 이 첫 체크를 기다리는 동안 겹치지 않고 준비된 뒤 PR 을 먼저 머지한다")
+    has(r.stdout, "2 차례 PR 1 보다 먼저 머지했다")
+    has(r.stdout, "1 차례로 돌아와 체크를 기다린다")
+    const log = c.log()
+    assert.deepEqual(
+      mergedLines(log).map((line) => line.split(" ")[1]),
+      ["2", "1"],
+      log,
+    )
+    assert.ok(r.stdout.lastIndexOf("1 판정: ") > r.stdout.indexOf("1 차례로 돌아와"), r.stdout)
+  })
+
+  // 필수 체크가 조금 뒤에 나타나 통과하는 PR. 차례를 처음 볼 때는 체크를 기다린다
+  const appearing = (over: Json = {}) => pr({ statusCheckRollup: [], appear: { left: 14, checks: [check("backend")] }, ...over })
+
+  test("차례 PR 이 첫 CI 를 기다려도 겹치거나 묶음에 든 뒤 PR 은 앞지르지 않고 차례대로 머지한다", async (t) => {
+    const c = setup(t)
+    const second = pr({ headRefName: "b", statusCheckRollup: settled() })
+    const chained = pr({ headRefName: "c", statusCheckRollup: settled() })
+    const r = await c.runQueue(
+      // 차례대로 미룬 PR 1 의 파일, 앞지르려는 PR 2 의 파일
+      { "1": appearing(), "2": second, "3": chained, _behind: 0, _diff_sequence: [["modules/api/A.java"], ["modules/api/B.java"]] },
+      [...UP_TO_DATE_OVERLAP, "--chain", "1,3", "1", "2", "3"],
+    )
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, "2 앞지르지 않는다: #1 과 겹친다(단위 겹침: api)")
+    lacks(r.stdout, "3 앞지르지 않는다")
+    assert.equal(count(r.stdout, "1 이 첫 체크를 기다리는 동안"), 1, "첫 대기는 한 번만 미룬다")
+    assert.deepEqual(
+      mergedLines(c.log()).map((line) => line.split(" ")[1]),
+      ["1", "2", "3"],
+    )
+  })
+
+  test("첫 CI 를 기다리는 동안 Draft 였던 뒤 PR 이 Ready 가 되면 빠지지 않고 제 차례에 머지한다", async (t) => {
+    const c = setup(t)
+    const ready = c.command("뒤 PR 을 Ready 로", () => {
+      const state = c.state()
+      Object.assign(state["2"] as Json, { isDraft: false })
+      c.writeState(state)
+    })
+    const draft = pr({ headRefName: "b", statusCheckRollup: settled(), isDraft: true })
+    const third = pr({ headRefName: "c", statusCheckRollup: settled() })
+    const r = await c.runQueue({ "1": appearing(), "2": draft, "3": third, _behind: 0 }, [...UP_TO_DATE_OVERLAP, `1:${ready}`, "2", "3"])
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, "2 앞지르지 않는다: Draft PR 이다")
+    lacks(r.stdout, "GATE-HOLD")
+    assert.deepEqual(
+      mergedLines(c.log()).map((line) => line.split(" ")[1]),
+      ["3", "1", "2"],
+    )
+  })
+
+  test("PR 6개가 함께 첫 CI 를 기다려도 PR 조회가 PR 수의 제곱으로 늘지 않는다", async (t) => {
+    const c = setup(t)
+    const names = ["1", "2", "3", "4", "5", "6"]
+    const prs = Object.fromEntries(names.map((n) => [n, appearing({ headRefName: `b${n}` })]))
+    const r = await c.runQueue({ ...prs, _behind: 0 }, [...UP_TO_DATE_OVERLAP, ...names])
+    assert.equal(r.code, 0, both(r))
+    lacks(r.stdout, "앞지르지 않는다")
+    // 첫 CI 대기에서 앞지르지 않던 때와 같은 PR 마다 11번이다
+    assert.ok(count(c.log(), "pulls.view ") <= 66, `pulls.view ${count(c.log(), "pulls.view ")}번`)
+    assert.ok(count(c.log(), "pulls.list ") <= 6 * 2, `pulls.list ${count(c.log(), "pulls.list ")}번`)
+  })
+
+  test("충돌이나 체크 실패로 걸린 뒤 PR 은 HEAD 가 같으면 제 차례까지 한 번만 읽는다", async (t) => {
+    const c = setup(t)
+    const waiting = ["1", "2", "3"]
+    const names = [...waiting, "4", "5", "6"]
+    const failed = pr({ headRefName: "b6", statusCheckRollup: [{ ...settled()[0], conclusion: "FAILURE" }] })
+    const stuck = (n: string) => pr({ headRefName: `b${n}`, statusCheckRollup: settled(), mergeable: "CONFLICTING" })
+    const prs = { ...Object.fromEntries(waiting.map((n) => [n, appearing({ headRefName: `b${n}` })])), "4": stuck("4"), "5": stuck("5"), "6": failed }
+    const r = await c.runQueue({ ...prs, _behind: 0 }, [...UP_TO_DATE_OVERLAP, ...names])
+    assert.deepEqual(
+      mergedLines(c.log()).map((line) => line.split(" ")[1]),
+      waiting,
+      both(r),
+    )
+    // 앞지르기 시도와 제 차례에 한 번씩 읽는다
+    for (const n of ["4", "5", "6"]) assert.equal(count(c.log(), `pulls.view ${n} headRefName `), 2, both(r))
+  })
+
+  test("첫 CI 대기를 미룬 차례 PR 도 update-branch 뒤의 대기를 한 번 더 미룬다", async (t) => {
+    const c = setup(t)
+    const fresh = pr({ headRefName: "b", headRefOid: "new", statusCheckRollup: [{ ...check("backend"), completedAt: new Date().toISOString() }] })
+    const r = await c.runQueue({ "1": appearing({ after_update: [check("backend")] }), "2": fresh, _behind: 2, ...OVERLAPS }, [...UP_TO_DATE_OVERLAP, "1", "2"])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(count(r.stdout, "1 이 첫 체크를 기다리는 동안"), 1)
+    assert.equal(count(r.stdout, "1 이 update-branch 뒤 체크를 기다리는 동안"), 1)
+    assert.equal(count(c.log(), "pulls.updateBranch"), 1)
+    assert.deepEqual(
+      mergedLines(c.log()).map((line) => line.split(" ")[1]),
+      ["1", "2"],
+    )
+  })
+
   test("앞지를 PR 에 리뷰 대기가 필요하면 앞 PR 을 먼저 머지한다", async (t) => {
     const c = setup(t)
     mkdirSync(join(c.tmp, ".orch"), { recursive: true })
