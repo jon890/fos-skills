@@ -3,13 +3,15 @@
 //
 // 대상: 끝나지 않은 항목의 열린 단계에 붙은 정의. 끝난 항목은 할 일 끝내기 재시도만 하고 기록을 지키며 명령은 돌리지 않는다. 맡는 저장소는 사건 대기와 같다(lib/advance/wait-events.ts 의 itemOwners).
 //   다른 저장소가 맡는 항목은 건너뛴다. 맡을 저장소가 없거나(홈 보드) 띄운 저장소를 모르면 돌리지 않고 한 번 알린다.
+//   항목에서 제외한 PR(orch board ignore, 연결 기록의 ignored)을 기다리는 정의는 돌리지도 알리지도 않고, 정의와 실행 기록은 남긴다. 제외가 풀리면 남은 기록에서 이어 간다.
+//   되돌린 PR(auto-undone)은 제외한 PR 로 보지 않는다. 연결 기록을 읽지 못하면 던지고 그 틱은 돌리지 않는다.
 // 판정 순서(정의마다):
 //   1. 정의가 잘못됐거나(core/step-check.ts 의 checkDefProblem), 단계 글이 붙일 때와 다르거나, 루프가 돌리지 않을 명령(checkCommand)이면
 //      돌리지 않고 STEP-CHECK-REFUSED <id> <번호>: <이유> 를 한 번 보낸다. 단계는 열어 둔다.
 //   2. 기다릴 PR 의 머지를 gh pr view 로 읽는다. 배포 설정(lib/board/milestones.ts 의 boardSettings)이 있으면 그 머지 커밋의 배포 성공(lib/advance/followups.ts 의 deployedNow)을
 //      처음 본 때가, 없으면 머지 시각이 deployedAt 이다. 통과한 단계를 다시 열었으면 그것을 본 때다. 그 전에는 돌리지 않는다. PR 이 머지되지 않고 닫혔으면 한 번 알리고 멈춘다.
 //   3. 앞 실행에서 60초가 지났을 때만 돌린다. 정의들은 동시에 lib/proc.ts 의 runGroup 으로 셸 없이 주 checkout 에서 돌린다. 명령 하나에 60초, 출력은 WAIT_EVENT_MAX_OUTPUT 까지다.
-//   4. 통과(종료 코드 0, stdout 에 기대 글)면 끝내기 직전에 단계가 열렸고 정의가 같은지 다시 읽고 `board.ts step <id> <번호> --auto check:<PR>` 로 끝낸다.
+//   4. 통과(종료 코드 0, stdout 에 기대 글)면 끝내기 직전에 단계가 열렸고 정의가 같은지, 그 PR 을 제외하지 않았는지 다시 읽고 `board.ts step <id> <번호> --auto check:<PR>` 로 끝낸다.
 //      그 단계가 배포 뒤 할 일의 미러 줄(core/followups.ts 의 followupStepPr)이면 lib/advance/followups.ts 의 finishFollowup 으로 할 일도 끝낸다.
 //      끝내기가 실패하면 기록의 followup 을 pending 으로 두고 다음 틱에 다시 부른다. 통과 알림은 따로 보내지 않는다(스펙 DECISION15).
 //      반영 알림(BOARD-AUTO)은 루프 보드 단계가 되돌리기 기록에서 만든다(lib/board/board-auto-notice.ts).
@@ -23,7 +25,8 @@ import { checkCommand, checkDefProblem, checkPassed, checkWindow, stepBody, step
 import type { StepCheckDef } from "../../core/step-check.ts"
 import { followupStepPr } from "../../core/followups.ts"
 import type { GroupOutcome } from "../../core/wait-events.ts"
-import { boardSteps, readBoard } from "../board/board.ts"
+import { boardSteps, prNumbers, readBoard } from "../board/board.ts"
+import { peekFollowState } from "../board/board-follow-state.ts"
 import { writeBoard, boardPath } from "../board/board-file.ts"
 import { find, stepsOf, type Item } from "../../../../../modules/work-board/ops.ts"
 import { readKeys } from "../../core/config-zone.ts"
@@ -86,7 +89,7 @@ function defaultMerged(repo: string): (pr: string) => MergeInfo | null {
   }
 }
 
-type Target = { id: string; number: number; text: string; def: StepCheckDef; key: string; argv: string[] | null; refusal: string | null }
+type Target = { id: string; undone: boolean; number: number; text: string; def: StepCheckDef; key: string; argv: string[] | null; refusal: string | null }
 
 // 머리 주석의 「판정 순서」
 export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promise<StepChecksResult> {
@@ -111,6 +114,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
   let records: Record<string, CheckRecord>
   records = withStateLock(file, () => readRecords(file), { waitMs: 15_000, staleMs: 10 * 60_000 })
   const reset = new Set<string>()
+  let links = items.length ? peekFollowState(repo).prs : {}
   for (const item of items) {
     const id = String(item.id)
     // 다른 저장소가 맡은 항목의 기록도 보드에 정의가 남은 동안은 지우지 않는다. 그 저장소의 멈춤과 알림 기록을 지키려는 것이다
@@ -134,6 +138,8 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
         continue
       }
       if (item.status === "done") continue
+      const undone = prNumbers(item["auto-undone"]).has(def.pr)
+      if (links[id]?.[def.pr]?.state === "ignored" && !undone) continue
       // 통과로 끝낸 단계를 사람이 다시 열었으면 처음부터 다시 센다. 그대로 두면 표시만 남고 아무도 돌리지 않는다.
       // 배포는 이미 보았으므로 30분은 다시 연 것을 본 지금부터 센다. 머지 시각부터 세면 첫 실패에 바로 멈춘다
       if (record.passed) {
@@ -149,7 +155,7 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
         if (verdict.ok) argv = verdict.argv
         else refusal = verdict.reason
       }
-      targets.push({ id, number: def.step, text: step.text, def, key, argv, refusal })
+      targets.push({ id, undone, number: def.step, text: step.text, def, key, argv, refusal })
     }
   }
 
@@ -226,8 +232,10 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
     due.map(async (target) => ({ target, done: await execute(target.argv!, cwd).catch((e) => ({ outcome: { kind: "spawn" as const, reason: oneLine(e) }, stdout: "", stderr: "" })) })),
   )
 
-  // 4, 5. 판정
+  // 4, 5. 판정. 명령을 도는 동안 제외한 PR 의 결과는 버린다
+  if (runs.length) links = peekFollowState(repo).prs
   for (const { target, done } of runs) {
+    if (links[target.id]?.[target.def.pr]?.state === "ignored" && !target.undone) continue
     const rec = record(target.key)
     const label = `${target.id} ${target.number} PR #${target.def.pr}`
     const code = done.outcome.kind === "exit" ? done.outcome.code : null
