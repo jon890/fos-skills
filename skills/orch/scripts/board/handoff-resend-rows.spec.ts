@@ -25,7 +25,10 @@ const WORK = [
   "",
 ].join("\n")
 
-test("받은 뒤 재설계로 PR 줄이 바뀌었으면 같은 인계가 다시 와도 옛 표로 되돌리지 않는다", async () => {
+type Row = { number: number; prs: { number: number; merged?: boolean }[] }
+
+// 2번 줄의 구현을 넘겨 받는 쪽이 맡은 상태를 만든다
+async function received() {
   const w = world()
   writeFileSync(w.a.machineConfig, JSON.stringify({ distribute: { instances: [{ id: B.id, unattended: true }] } }))
   mkdirSync(join(w.a.repo, FOLDER), { recursive: true })
@@ -42,14 +45,30 @@ test("받은 뒤 재설계로 PR 줄이 바뀌었으면 같은 인계가 다시 
   enqueue(w.a, "w1", "feat-a", 0, { stage: "implementation 2/2" })
   await tick(w.a, 10)
   await syncB(w)
-  const numbers = () => (items(w.b)[0]["pr-rows"] as { number: number }[]).map((row) => row.number)
-  assert.deepEqual(numbers(), [1, 2])
-  const rows = ["앞", "뒤", "새로 나눈 일"].map((name, i) => ({ name, number: i + 1, requirements: ["REQ1"], predecessors: [] }))
+  const rows = () => (items(w.b)[0]["pr-rows"] as Row[]).map((row) => [row.number, ...row.prs.map((pr) => `${pr.number} ${pr.merged === true}`)])
+  assert.deepEqual(rows(), [[1], [2]])
+  // 보낸 쪽이 회신을 처리하기 전에 다시 보낸다. 그 사이 보낸 쪽 1번 줄의 PR 이 머지됐다
+  const resend = async () => {
+    const [sent] = items(w.a)
+    setItems(w.a, [{ ...sent, "pr-rows": [{ id: "r1", number: 1, name: "앞", requirements: ["REQ1"], after: [], prs: [{ repo: "", number: 101, merged: true }] }] }])
+    assert.equal((await handoff(w.a, "feat-a", "--on", B.environment)).status, 0)
+    assert.match(String((await syncB(w)).stdout), /HANDOFF-RECEIVED issue-7/)
+  }
+  return { w, rows, resend }
+}
+
+test("같은 인계가 다시 오면 그 사이 머지된 PR 을 받은 줄에 적는다", async () => {
+  const { rows, resend } = await received()
+  await resend()
+  assert.deepEqual(rows(), [[1, "101 true"], [2]])
+})
+
+test("받은 뒤 재설계로 PR 줄이 바뀌었으면 같은 인계가 다시 와도 옛 표로 되돌리지 않고, 머지된 PR 은 이름이 같은 줄에 적는다", async () => {
+  const { w, rows, resend } = await received()
+  const table = ["새로 나눈 일", "앞", "뒤"].map((name, i) => ({ name, number: i + 1, requirements: ["REQ1"], predecessors: [] }))
   const design = "f".repeat(40)
-  const applied = writeBoard(w.b.board, [{ kind: "pr-rows-apply", id: "issue-7", prRows: JSON.stringify(rows), design }])
+  const applied = writeBoard(w.b.board, [{ kind: "pr-rows-apply", id: "issue-7", prRows: JSON.stringify(table), design }])
   assert.equal(applied.code, 0, applied.stderr)
-  // 보낸 쪽이 회신을 처리하기 전에 다시 보낸다
-  assert.equal((await handoff(w.a, "feat-a", "--on", B.environment)).status, 0)
-  assert.match(String((await syncB(w)).stdout), /HANDOFF-RECEIVED issue-7/)
-  assert.deepEqual([numbers(), items(w.b)[0]["pr-rows-design"]], [[1, 2, 3], design])
+  await resend()
+  assert.deepEqual([rows(), items(w.b)[0]["pr-rows-design"]], [[[1], [2, "101 true"], [3]], design])
 })

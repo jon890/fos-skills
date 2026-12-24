@@ -146,7 +146,7 @@ import { unattended } from "../lib/machine/machine-config.ts"
 import { environmentPeers, loadMachinePolicy, loadRepoConfig, repoConfigPath, repoIdentity, setRepoCoordinator } from "../lib/distribution/multi-mac-policy.ts"
 import { orcaJson } from "../lib/orca.ts"
 import { ensure } from "../lib/paths.ts"
-import { tableOfDocs } from "../lib/board/design-table.ts"
+import { designNewer, tableOfDocs } from "../lib/board/design-table.ts"
 import { commonFile } from "../lib/spec/common-document.ts"
 import { deleteSpecFrontmatter, readSpecFrontmatter, retargetReceivedSpec } from "../lib/spec/spec-frontmatter.ts"
 import { diffFindings, findingsText, mask, matchedEntry, messageFindings, nameFindings, readListedWords, readPrivateWords, stagedDiff, stagedNames } from "../lib/private-words.ts"
@@ -869,16 +869,28 @@ function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[],
   }
   for (const plan of plans) {
     const { target, located, docs, table } = plan
-    // 맡은 뒤 재설계로 표가 바뀌었을 수 있다. 다시 온 인계의 옛 표로 덮으면 새로 생긴 줄이 사라진다
-    if (sha && table?.kind === "valid" && !(again && findItem(env, record.item)?.["pr-rows-design"])) {
-      const applied = boardCall(env, {
+    if (sha && table?.kind === "valid") {
+      // 맡은 뒤 재설계로 표가 바뀌었을 수 있다. 다시 온 인계의 옛 표로 덮으면 새로 생긴 줄이 사라진다.
+      // 이미 적용한 표를 두고, 함께 온 PR 만 이름이 같은 줄에 적는다. 번호는 재설계로 바뀐다
+      const before = findItem(env, record.item)
+      const applied = before?.["pr-rows-design"]
+      const keep = again && typeof applied === "string" && applied !== "" && !designNewer(env.repo, applied, sha)
+      const now = keep && Array.isArray(before?.["pr-rows"]) ? (before["pr-rows"] as Array<{ number?: unknown; name?: unknown }>) : []
+      const placed = !keep
+        ? links
+        : links?.flatMap((link) => {
+            const name = table.rows.find((row) => row.number === link.number)?.name.trim()
+            const row = now.find((one) => typeof one.number === "number" && name !== undefined && String(one.name).trim() === name)
+            return row ? [{ ...link, number: row.number as number }] : []
+          })
+      const wrote = boardCall(env, {
         kind: "pr-rows-apply",
         id: record.item,
         prRows: JSON.stringify(table.rows),
-        design: sha,
-        ...(links && links.length > 0 ? { links: JSON.stringify(links) } : {}),
+        design: keep ? applied : sha,
+        ...(placed && placed.length > 0 ? { links: JSON.stringify(placed) } : {}),
       })
-      if (!applied.ok) say(`HANDOFF-PR-ROWS ${record.item} PR 줄을 만들지 못했다: ${applied.error}`)
+      if (!wrote.ok) say(`HANDOFF-PR-ROWS ${record.item} PR 줄을 만들지 못했다: ${wrote.error}`)
     }
     const item = findItem(env, record.item)
     const rows = Array.isArray(item?.["pr-rows"]) ? (item["pr-rows"] as Array<{ number?: unknown }>) : []
