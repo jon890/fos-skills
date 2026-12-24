@@ -4,7 +4,11 @@
 // 짧은 출력(진입점의 orch cleanup worktree, lib/output.ts): REMOVED <경로>, REMOVED branch:<브랜치>, KEPT <대상> <이유>, ABSENT <경로>,
 // NOT-WORKTREE <경로>, REFUSED <이유 첫 줄>, CLOSED <터미널> 과 Docker 줄의 판정(lib/cleanup/docker.ts 의 dockerShortLine)만 낸다.
 // 거부하는 경우: 그 경로를 쓰는 프로세스가 --wait 초 뒤에도 남았다, 커밋 안 된 변경이 있다,
-// 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다. 이유를 출력한다.
+// 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다, 안에 다른 워크트리가 있다, 진행 중인 rebase, git am, merge 가 있다. 이유를 출력한다.
+// 안쪽 워크트리: git 이 무시하는 폴더에 있으면 `git worktree remove` 가 막지 않고 그 안의 커밋 안 된 변경까지 지운다. 폴더가 이미 없는 등록은 세지 않는다.
+// 진행 중인 rebase: 멈춘 동안 git status 가 깨끗하고 HEAD 가 원격에 있을 수 있지만, 커밋 안 된 변경은 rebase 폴더의 autostash 만 가리킨다.
+//     `git merge --autostash` 가 커밋 전에 멈춰도 같다. 그 변경은 MERGE_AUTOSTASH 만 가리킨다.
+// 브랜치 없는 워크트리는 지우기 바로 앞에서 HEAD 를 다시 읽는다. 확인한 뒤 생긴 커밋은 워크트리와 함께 사라진다.
 // 해시가 달라도 원격에 제목과 변경이 모두 같은 커밋이 있으면 rebase 된 것으로 보고 세지 않는다(onRemoteByChange). 공백만 달라도 다른 커밋이다.
 // 제목만 같은 커밋은 센다. squash 머지는 제목이 달라 센다. 그때 --merged-head 를 주면 그 커밋의 조상은 원격에 있는 것으로 센다.
 // 숨긴 파일: `git update-index` 의 --skip-worktree 나 --assume-unchanged 로 숨긴 파일은 고쳐도 git status 에 나오지 않는다. 내용이 색인과 다르면
@@ -55,6 +59,7 @@ import { expandArgs } from "../lib/args.ts"
 import { orchWord } from "../lib/commands.ts"
 import { deleteBranch } from "../lib/cleanup/delete-branch.ts"
 import { dockerCleanup, dockerShortLine, finishedReclaims, reclaimCandidates, sharedProjects } from "../lib/cleanup/docker.ts"
+import { innerWorktree, listedWorktrees } from "../lib/cleanup/verify-records.ts"
 import { loadConfig } from "../lib/config.ts"
 import type { Reclaim } from "../lib/cleanup/docker.ts"
 import { realPath } from "../lib/fs.ts"
@@ -113,12 +118,12 @@ function worktreeOf(row: Record<string, unknown>): string | null {
 
 // 짧은 출력(진입점의 orch cleanup worktree)의 줄 규칙. cleanup-sweep 은 이 스크립트를 경로로 불러 지금 줄을 읽는다
 const SHORT_RULES: Rule[] = [
-  [/^removed (\S+)/, (m) => `REMOVED ${m[1]}`],
+  [/^removed (\/.+|\S+)$/, (m) => `REMOVED ${m[1]}`],
   [/^deleted branch (\S+)/, (m) => `REMOVED branch:${m[1]}`],
   [/^브랜치 남김 (\S+): (.*)/, (m) => `KEPT branch:${m[1]} ${m[2]}`],
-  [/^남김: (.*?) \((\S+)\)(?:\. 근거: (.*))?$/, (m) => `KEPT ${m[2]} ${m[1]}${m[3] ? ` 근거: ${m[3]}` : ""}`],
-  [/^없음: (\S+)/, (m) => `ABSENT ${m[1]}`],
-  [/^git worktree 가 아니다: (\S+)/, (m) => `NOT-WORKTREE ${m[1]}`],
+  [/^남김: (남김 표시 \(.*\)|.*?) \((\/.+?|\S+)\)(?:\. 근거: (.*))?$/, (m) => `KEPT ${m[2]} ${m[1]}${m[3] ? ` 근거: ${m[3]}` : ""}`],
+  [/^없음: (\/.+|\S+)/, (m) => `ABSENT ${m[1]}`],
+  [/^git worktree 가 아니다: (\/.+|\S+)/, (m) => `NOT-WORKTREE ${m[1]}`],
   [/^거부: ([^\n]*)/, (m) => `REFUSED ${m[1]}`],
   [/^유휴 셸 터미널 닫음 (\S+)/, (m) => `CLOSED ${m[1]}`],
   [/^유휴 셸 터미널 닫기 실패 (\S+)/, (m) => `FAILED terminal:${m[1]}`],
@@ -286,6 +291,8 @@ export function unsaved(target: string, main: string): string | null {
   if (status.code !== 0) return "커밋 안 된 변경이 있는지 확인하지 못했다"
   if (status.stdout.trim()) return "커밋 안 된 변경"
   try {
+    const stopped = stoppedWork(target)
+    if (stopped) return stopped
     const hidden = hiddenChanges(target)
     if (hidden.length)
       return `커밋 안 된 변경(git status 에 안 보이게 숨긴 파일): ${shownNames(hidden)}. 다음: \`git update-index --no-skip-worktree <파일>\` 과 \`git update-index --no-assume-unchanged <파일>\` 로 다시 보이게 한 뒤 커밋해 push 하거나 버리고 다시 실행한다`
@@ -301,6 +308,15 @@ export function unsaved(target: string, main: string): string | null {
   } catch (e) {
     return `git 이 무시하는 설정 파일을 확인하지 못했다(${(e as Error).message.replace(/\s+/g, " ")})`
   }
+}
+
+// 멈춘 rebase, git am, merge 때문에 지울 수 없는 이유. 없으면 null 이다. 상태는 워크트리마다 있는 git 폴더에 있다. cleanup/steps/worktrees.ts 도 부른다
+export function stoppedWork(target: string): string | null {
+  const dir = git(target, ["rev-parse", "--absolute-git-dir"])
+  if (dir.code !== 0) return `커밋 안 된 변경이 있는지 확인하지 못했다(${dir.stderr.trim()})`
+  const has = (name: string) => existsSync(join(dir.stdout.replace(/\n$/, ""), name))
+  const stopped = has("rebase-apply/applying") ? "am" : has("rebase-merge") || has("rebase-apply") ? "rebase" : has("MERGE_AUTOSTASH") ? "merge" : null
+  return stopped && `진행 중인 ${stopped === "am" ? "git am 이" : `${stopped} 가`} 있다. 다음: \`git ${stopped} --continue\` 나 \`git ${stopped} --abort\` 로 끝낸 뒤 다시 실행한다`
 }
 
 type Listed = { sha: string; parents: string[]; subject: string; files: string }
@@ -338,6 +354,13 @@ function onRemoteByChange(target: string, commit: string): boolean {
 function refusal(target: string, main: string, mergedHead: string): string | null {
   const loss = unsaved(target, main)
   if (loss) return `거부: ${target} 에 ${loss}`
+  const listed = listedWorktrees(main)
+  if (!listed) return "거부: 워크트리 목록 조회 실패"
+  const inner = innerWorktree(
+    listed.filter(({ path }) => existsSync(path)),
+    target,
+  )
+  if (inner) return `거부: ${target} 안에 다른 워크트리가 있다(${inner}). 다음: 그 워크트리를 먼저 정리하고 다시 실행한다`
   if (mergedHead) {
     // HEAD 가 머지된 커밋의 조상이면 HEAD 의 모든 커밋이 그 조상이라 더 볼 것이 없다
     if (git(target, ["merge-base", "--is-ancestor", "HEAD", mergedHead]).code === 0) return null
@@ -560,6 +583,11 @@ async function executeMain(argv: string[]): Promise<number> {
     return 1
   }
   if (!(await owned())) return 1
+  // 브랜치에 있는 커밋은 워크트리를 지워도 남고, 브랜치는 아래에서 끝 커밋이 그대로일 때만 지운다
+  if (!git(target, ["branch", "--show-current"]).stdout.trim() && git(target, ["rev-parse", "--verify", "-q", "HEAD"]).stdout.trim() !== checked) {
+    out(`거부: ${target} 의 HEAD 가 확인한 뒤 바뀌었다. 다음: 다시 실행한다`)
+    return 1
+  }
   const removed = git(repo, ["worktree", "remove", target])
   if (removed.code !== 0) {
     err(withNext(removed.stderr.trim(), "`git worktree list` 와 `git worktree lock` 상태를 확인하고 다시 실행한다"))

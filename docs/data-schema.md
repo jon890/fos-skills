@@ -188,12 +188,17 @@
 
 | 경로 | 담는 것 | 형식 |
 | --- | --- | --- |
+| `~/.cache/orch/board-auto-notified.json` | 보드 항목에 자동으로 반영한 일을 알린 기록을 적어 같은 반영을 한 번만 알리게 한다. | [`board-auto-notified.schema.ts`](../skills/orch/scripts/lib/board/board-auto-notified.schema.ts) |
 | `~/.cache/orch/capacity/last.json` | 3초 안에 다시 부른 쪽이 재지 않고 쓰는 직전 맥 상태 판단이다. | [`capacity-last.schema.ts`](../skills/orch/scripts/lib/machine/capacity-last.schema.ts) |
 | `~/.cache/orch/capacity/lock` | 맥 상태 판단의 파일을 한 프로세스만 고치게 하는 잠금이다. | [`capacity-lock.schema.ts`](../skills/orch/scripts/lib/machine/capacity-lock.schema.ts) |
 | `~/.cache/orch/capacity/log-pruned` | 맥 상태 판단 기록 `log.jsonl` 을 마지막으로 정리한 시각이다. | [`capacity-log-pruned.schema.ts`](../skills/orch/scripts/lib/machine/capacity-log-pruned.schema.ts) |
 | `~/.cache/orch/capacity/log.jsonl` | 맥 상태를 판단할 때마다 CPU 여유, 메모리 free, 1분 load, 상태를 한 줄씩 남긴 기록이다. | [`capacity-log.schema.ts`](../skills/orch/scripts/lib/machine/capacity-log.schema.ts) |
 | `~/.cache/orch/capacity/samples.json` | 맥 상태를 판단할 때 CPU 여유를 세는 최근 3분의 CPU 누적 시간 표본이다. | [`capacity-samples.schema.ts`](../skills/orch/scripts/lib/machine/capacity-samples.schema.ts) |
 | `~/.cache/orch/capacity/state.json` | 이 맥이 새 검사를 받을 수 있는지(열림과 닫힘) 마지막으로 판단한 상태다. | [`capacity-state.schema.ts`](../skills/orch/scripts/lib/machine/capacity-state.schema.ts) |
+| `~/.cache/orch/codex-latest.json` | `orch doctor` 가 GitHub 에서 읽은 Codex CLI 최신 버전을 적어 스킬을 열 때마다 네트워크를 부르지 않게 한다. | [`codex-latest.schema.ts`](../skills/orch/scripts/doctor/codex-latest.schema.ts) |
+| `~/.cache/orch/disk-notice.json` | 디스크 여유가 기준 아래라고 마지막으로 알린 시각을 적어 24시간 안에 다시 알리지 않게 한다. | [`disk-notice.schema.ts`](../skills/orch/scripts/loop/steps/disk-notice.schema.ts) |
+| `~/.cache/orch/distribute/ledger.json` | 이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능을 적어 인스턴스마다의 상한을 모든 저장소가 함께 센다. | [`handoff-ledger.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-ledger.schema.ts) |
+| `~/.cache/orch/distribute/lock` | 넘김 장부를 한 번에 한 프로세스만 고치게 하는 잠금이다. | [`handoff-ledger-lock.schema.ts`](../skills/orch/scripts/lib/distribution/handoff-ledger-lock.schema.ts) |
 | `~/.cache/orch/github/budget-headers.json` | 실제 조회의 응답 헤더로 읽은 남은 GitHub 한도를 이 머신의 orch 프로세스가 5분 동안 나눠 쓰게 한다. | [`gh-budget-headers.schema.ts`](../skills/orch/scripts/lib/github/gh-budget-headers.schema.ts) |
 | `~/.cache/orch/github/budget.json` | `gh api rate_limit` 로 읽은 남은 GitHub 한도를 이 머신의 orch 프로세스가 1분 동안 나눠 쓰게 한다. | [`gh-budget.schema.ts`](../skills/orch/scripts/lib/github/gh-budget.schema.ts) |
 | `~/.cache/orch/github/rate-limit.json` | GitHub API 한도 초과를 적어, 풀릴 때까지 이 머신의 모든 저장소에서 같은 인증 주체, 호스트, 자원의 gh 호출을 건너뛰게 한다. | [`gh-rate-limit-machine.schema.ts`](../skills/orch/scripts/lib/github/gh-rate-limit-machine.schema.ts) |
@@ -201,13 +206,21 @@
 | `~/.cache/orch/heavy-slot/allowance.state` | 맥 공용 무거운 검사 대기열이 지금 동시에 돌려도 된다고 보는 무게 합과 마지막으로 늘린 시각이다. | [`slot-allowance.schema.ts`](../skills/orch/scripts/slot/slot-allowance.schema.ts) |
 | `~/.cache/orch/heavy-slot/queue.lock` | 맥 공용 무거운 검사 대기열의 등록, 자리 잡기, 반납을 한 번에 하나씩 하게 하는 잠금이다. | [`slot-lock.schema.ts`](../skills/orch/scripts/slot/slot-lock.schema.ts) |
 | `~/.cache/orch/limit-cleared.json` | `orch worker limit-clear <제공자>` 를 부른 마지막 시각이라, 풀리는 시각을 모르는 Codex 크레딧 소진 가운데 이 시각까지의 기록을 새 띄우기가 풀린 것으로 본다. | [`limit-cleared.schema.ts`](../skills/orch/scripts/lib/worker/limit-cleared.schema.ts) |
+| `~/.cache/orch/model-watch.json` | 루프가 하루 한 번 읽은 Codex 모델 목록과 새 모델, 모델 표의 낡은 행을 저장소마다 어디까지 알렸는지 적는다. | [`model-watch.schema.ts`](../skills/orch/scripts/loop/model-watch.schema.ts) |
+| `~/.cache/orch/orphan-repos.json` | 루프가 꺼진 다른 저장소의 주인 없는 것을 대신 볼 때 저장소마다 마지막으로 본 시각을 적어 오래 못 본 순서로 보게 한다. | [`orphan-repos.schema.ts`](../skills/orch/scripts/lib/cleanup/orphan-repos.schema.ts) |
+| `~/.cache/orch/orphan-repos.lock` | 루프가 꺼진 다른 저장소를 대신 보는 루프를 머신에 하나로 두는 잠금이다. | [`orphan-repos-lock.schema.ts`](../skills/orch/scripts/lib/cleanup/orphan-repos-lock.schema.ts) |
 | `~/.cache/orch/questions-closed/<해시>.json` | 루프가 확인한 질문 하나의 종료 근거라, 이 머신의 모든 저장소가 그 질문을 미답변에서 뺀다. | [`questions-closed-shared.schema.ts`](../skills/orch/scripts/lib/coordinator/questions-closed-shared.schema.ts) |
 | `~/.cache/orch/questions-dismissed.json` | 더 답을 기다리지 않기로 해 닫은 질문과 그 이유다. | [`questions-dismissed.schema.ts`](../skills/orch/scripts/lib/coordinator/questions-dismissed.schema.ts) |
 | `~/.cache/orch/remote-slot/<호스트>/<pid>.json` | 원격 호스트로 보낼 검사가 그 호스트의 대기열에 선 등록이다. | [`remote-slot-entry.schema.ts`](../skills/orch/scripts/slot/remote-slot-entry.schema.ts) |
 | `~/.cache/orch/remote-slot/<호스트>/queue.lock` | 원격 호스트 하나의 대기열 등록, 자리 잡기, 반납과 재시도 시각을 한 번에 하나씩 고치게 하는 잠금이다. | [`remote-slot-lock.schema.ts`](../skills/orch/scripts/slot/remote-slot-lock.schema.ts) |
 | `~/.cache/orch/remote-slot/<호스트>/retry.state` | 메모리 부족으로 거절된 검사를 그 원격 호스트에 다시 보낼 수 있는 시각이다. | [`remote-slot-retry.schema.ts`](../skills/orch/scripts/slot/remote-slot-retry.schema.ts) |
+| `~/.cache/orch/repo-visibility.json` | 저장소마다 GitHub 공개 여부를 기억해 비공개 낱말 검사가 커밋마다 다시 묻지 않게 한다. | [`repo-visibility.schema.ts`](../skills/orch/scripts/lib/repo-visibility.schema.ts) |
+| `~/.cache/orch/routing-policy.json` | 모델 표의 행마다 하루 한 번 다시 계산한 후보 순위, 배정 비율, 기본 후보와 그 변경 이력을 적는다. | [`routing-policy.schema.ts`](../skills/orch/scripts/lib/usage/routing-policy.schema.ts) |
 | `~/.cache/orch/send-hook-cache.json` | worker 터미널 send 훅이 worker 가 아니라고 정한 에이전트 터미널과 그 시각이다. | [`send-hook-cache.schema.ts`](../skills/orch/scripts/lib/worker/send-hook-cache.schema.ts) |
+| `~/.cache/orch/session-reclaim.lock` | 사라진 orch 워크트리의 대화 기록을 지우는 루프를 머신에 하나로 두는 잠금이다. | [`session-reclaim-lock.schema.ts`](../skills/orch/scripts/loop/steps/session-reclaim-lock.schema.ts) |
 | `~/.cache/orch/session-versions/<pid>.json` | 도는 세션이 쓰는 플러그인 버전이다. | [`session-version.schema.ts`](../skills/orch/scripts/lib/machine/session-version.schema.ts) |
+| `~/.cache/orch/step-ready.json` | 다음 단계라고 이미 알린 보드 단계를 보드마다 적어 같은 단계를 한 번만 알리게 한다. | [`step-ready.schema.ts`](../skills/orch/scripts/lib/advance/step-ready.schema.ts) |
+| `~/.cache/orch/wait-events.json` | 사건 대기 줄의 확인이 실패했다고 이미 알린 것을 보드마다 적어 같은 줄의 같은 실패를 한 번만 알리게 한다. | [`wait-events.schema.ts`](../skills/orch/scripts/lib/advance/wait-events.schema.ts) |
 | `~/.cache/orch/worker-holds/<해시>.json` | `orch worker send` 가 전달한 대기 조건이라, 있는 동안 루프가 그 worker 에게 재촉을 보내지 않는다. | [`worker-hold.schema.ts`](../skills/orch/scripts/lib/advance/worker-hold.schema.ts) |
 | `~/.cache/orch/worker-launch/allowance.json` | 이 맥이 worker 수를 마지막으로 늘린 시각과 그때의 수다. | [`worker-launch-allowance.schema.ts`](../skills/orch/scripts/lib/machine/worker-launch-allowance.schema.ts) |
 | `~/.cache/orch/worker-launch/launch.lock` | 모든 저장소가 worker 를 띄울 자리를 한 번에 하나씩 확인하게 하는 잠금이다. | [`worker-launch-lock.schema.ts`](../skills/orch/scripts/lib/machine/worker-launch-lock.schema.ts) |
@@ -221,7 +234,13 @@
 
 ### 그 밖의 파일
 
-아직 옮긴 형식이 없다.
+| 경로 | 담는 것 | 형식 |
+| --- | --- | --- |
+| `peer-boundary.json` | orch 루트에 두는, 두 맥 협업과 분배에서 이 저장소가 등록한 상대 목록이다. | [`repo-peers.schema.ts`](../skills/orch/scripts/lib/distribution/repo-peers.schema.ts) |
+| `~/.config/orch/config.json` | 이 맥 하나의 검사와 worker 상한, 사람 없는 인스턴스 여부, 클라우드 세션, 기능 분배를 정하는 머신 설정이다. | [`machine-config.schema.ts`](../skills/orch/scripts/lib/machine/machine-config.schema.ts) |
+| `~/.config/orch/docker-created/<dispatch>.json` | docker 래퍼가 그 dispatch 의 워크트리에서 만든 Docker 자원을 적어 정리가 회수할 근거로 쓴다. | [`docker-index.schema.ts`](../skills/orch/scripts/lib/cleanup/docker-index.schema.ts) |
+| `~/.config/orch/peer-boundary.json` | 이 맥이 다른 맥과 협업할 때 허용하는 상대, 저장소, 코디네이터 주소를 정하는 머신 정책이다. | [`machine-policy.schema.ts`](../skills/orch/scripts/lib/distribution/machine-policy.schema.ts) |
+| `~/.config/orch/private-words.txt` | 공개 저장소에 들어가면 안 되는 낱말을 사용자가 한 줄에 하나씩 적는다. | [`private-words.schema.ts`](../skills/orch/scripts/lib/private-words.schema.ts) |
 
 <!-- stored-schemas:end -->
 
@@ -312,22 +331,10 @@ worker 가 `worker-ask` 로, 코디네이터가 사용자에게 묻는 결정 �
 
 ## config.json 에 더하는 절
 
-`.orch/config.json` 은 절마다 객체 하나를 둔다. 모르는 키나 모르는 최상위 절은 사용법 오류다.
 절과 키, 타입, 짝 조건, 기본값의 원본은 코드다. `orch config show --all <절|절.키>` 로 본다. 정의는 `skills/orch/scripts/core/config-keys.ts` 와 `config-details.ts`, 값 검사는 `config-schema.ts` 에 있다. 이 문서에 키 표를 두지 않는다.
-orch 는 활성 키의 기본값을 담은 `.orch/config.reference.jsonc` 를 만들어 갱신한다. 실제 설정에는 기본값을 바꿀 키만 둔다.
+값을 바꾸고 지우는 법은 `orch config --help`, 처음 채우는 법은 `orch init --help` 에 있다.
 
-값은 `orch config set`, 삭제는 `orch config unset` 으로 바꾼다(`orch config --help`). `orch config` 로 값을 바꾸거나 doctor 로 설정을 마이그레이션할 때는 `config.json.lock` 을 잡은 상태로 설정을 읽고 저장한다. [공용 파일 잠금 규칙](adr/029-board-write-lock.md)에 따라 저장을 마치면 잠금을 푼다.
-
-`orch init --apply` 는 확인 파일(`orch-init-confirm/1`)에서 사용자가 고른 재정의 값과 공통 지시서의 값(`worker.common`)만 이 파일에 쓴다. 처음 쓰는 저장소에는 정리 표시만 든 공통 지시서 파일도 만든다. 확인 파일은 저장소 밖 임시 폴더에 두고, 채우는 법은 `orch init --help` 에 있다.
-
-옛 `queue.hold_check` 설정이 남으면 `orch doctor` 가 삭제 명령을 안내한다. 해당 검사도 일반 CI 실패 알림을 따른다.
-
-orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
-`finish.complete_cmd`와 대응 명령줄 옵션 `--before`, `--verify-merged`,
-`--after-merged`, `--complete-cmd`를 받지 않는다. 일반 런타임 명령은 남은 설정을
-사용법 오류(종료 코드 2)로 거부하고, `orch-doctor`만 `INVALID-CONFIG`과 종료 코드 1로
-알린다. worker와 머지 큐가 끝난 뒤 `orch doctor migrate-hooks --apply` 로 이벤트
-핸들러로 옮긴다. `queue.verify_merged_when`과 `finish.task_pattern`은 계속 쓴다.
+읽고 거절하는 규칙, `config.json.lock` 잠금, 지운 키는 `skills/orch/scripts/lib/config.ts` 머리 주석이 정한다. 기본값을 담은 `.orch/config.reference.jsonc` 는 `skills/orch/scripts/lib/setup/config-reference.ts` 가 만든다.
 
 ## 받는 메인 조회 결과
 
@@ -491,10 +498,20 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `store/merge/verification-holds.json` | 머지 큐가 독립 검증이나 로컬에서 고치는 중인 변경 때문에 뺀 PR. PR 번호에서 `{"head", "at", "reason"}` 로 간다(뺄 때의 HEAD, 시각, 이유). 앞 PR 이 이 이유로 빠져 건너뛴 묶음의 뒤 PR 도 적는다. 상주 루프가 같은 HEAD 를 자동 머지에 다시 걸지 정할 때 읽기만 한다. 없거나 깨졌으면 빈 기록으로 보고 다시 걸지 않는다. 형식은 `lib/verification/holds.ts` 가 소유한다 | 머지 큐가 그 PR 을 머지하면 항목을 지운다. 닫힌 PR 의 항목은 남는다. 항목이 작아 정리 규칙을 두지 않는다 |
 | `store/notices/verification-notices.json` | 상주 루프가 보낸 독립 검증 보류 알림과 선택 알림. `sent` 는 `<PR>@<HEAD>@<검증 번호>@<이유 종류>` 에서 `VERIFICATION-HOLD` 를, `<PR>@choice` 에서 `VERIFICATION-CHOICE-MISSING` 을 보낸 시각(ISO)으로 간다. 전송에 성공한 뒤에만 적어, 실패하면 다음 틱이 다시 보낸다. `merged` 는 GitHub 에서 머지된 것을 확인한 앞 PR 번호다. 같은 PR 을 틱마다 다시 조회하지 않는 데 쓴다. `bare` 는 앞 독립 검증을 이어 쓰는 PR 의 HEAD(`<PR>@<HEAD>`)에 체크가 하나도 없는 것을 처음 본 시각이다. 그 HEAD 는 10분 뒤에도 체크가 없을 때만 알린다. 옛 기록에는 없다. 없거나 깨졌으면 빈 기록이고 같은 알림이 한 번 더 간다. 형식은 `loop/steps/verification.ts` 가 소유한다 | 틱이 열려 있지 않은 PR 의 `sent` 와, 더 쓰지 않는 `merged` 를 뺀다 |
 | `feedback/<slug>.md` | 스킬 개선 후보 하나. `orch feedback add` 가 만들고 `orch feedback set` 이 상태를 고친다. 칸과 순서는 `skills/orch/scripts/lib/records/feedback.ts` 의 `FIELDS` 가 소유한다. 상태 `보류(이유)` 는 옛 파일에서 읽기만 하고 새로 쓰지 않는다 | `orch feedback notify` 가 반영, 기각 결과를 원래 저장소에 알린 뒤 휴지통(`~/.Trash/orch-feedback/`)으로 옮긴다. 대상이 `이 저장소` 인 후보는 기각했거나 채택한 PR 이 머지됐으면 `orch cleanup sweep` 이 같은 휴지통으로 옮긴다 |
-| `peer-boundary.json` | 두 맥 협업과 분배에서 이 저장소가 등록한 상대 목록. 옛 이름 `multi-mac.json` 은 새 이름이 없을 때만 읽는다. `{"version": 1, "peers": [{"id", "environment", "coordinator"}]}`. 상대 하나만 적은 옛 꼴 `"peer": {...}` 는 한 개짜리 목록으로 읽는다. 같은 `id` 를 두 번 적지 않는다. `id` 는 상대 맥의 안정 환경 id, `environment` 는 지금 Orca 환경 이름, `coordinator` 는 상대 코디네이터 주소다. 세 값은 아래 머신 정책 `peer-boundary.json` 의 허용 값에서 고른다. 머신 정책이 `match: "environment"` 로 둔 상대의 `coordinator` 는 그 상대가 보낸 `[orch 주소 변경]` 메시지를 받은 `orch board handoff --sync` 가 새 값으로 바꾼다. 두 맥 경계 훅과 orca 래퍼가 읽는다. 검사는 `skills/orch/scripts/lib/distribution/multi-mac-policy.ts` 가 소유한다 | 코디네이터가 상대를 바꿀 때 고친다. 주소 변경을 받은 `--sync` 는 `coordinator` 만 바꾼다. 명령이 지우지 않는다 |
 | `knowledge/<적은 날>-<해시>.md` | 지식 후보 하나. `orch knowledge add` 가 만들거나 같은 후보에 사실 줄을 더하고 `orch knowledge set` 이 상태를 고친다. 형식과 상태 전이는 `core/knowledge.ts` 와 `knowledge/knowledge-candidates.ts` 머리 주석이, 적는 기준은 `orch knowledge add --help` 가 소유한다. 고치는 길은 모두 `knowledge/.lock` 잠금 안에서 쓴다 | 명령이 지우지 않는다 |
 | `data/knowledge-public-repo/store.json` | 받는 fos-skills 메인의 공개 지식 처리 기록. 송신 저장소와 후보 id 로 찾는 후보별 결과, 묶음별 원고(버전, 해시, 기준 커밋, 사람 확인, 카드 버전과 미리보기 해시), 게시(브랜치, 커밋, PR, 상태), 요청별 회신 여부를 담는다. 형식과 잠금은 `skills/orch/scripts/lib/records/knowledge-public-store.ts` 머리 주석이 소유한다. 같은 폴더의 `cache.git` 은 검색과 아침 묶음이 원격 기본 브랜치를 받아 두는 bare 저장소다 | 명령이 지우지 않는다. 재전송을 앞 처리로 이어 가려고 종결한 후보도 남긴다 |
 | `study/<slug>.md` | 공부 후보 하나. `orch study add` 가 만들고 `orch study set` 이 상태를 고친다. 형식과 상태 전이는 `lib/records/study.ts` 머리 주석이 소유한다. `add`, `set`, `migrate` 는 `study/.lock` 잠금 안에서 읽고 쓴다 | 명령이 지우지 않는다 |
+
+`cloud-sessions.json` 에서 도는 세션에 보내는 지시는 아래 선택 칸을 쓴다. 보낸 글의 본문은 담지 않는다.
+
+- `account`: 세션을 시작한 Orca 계정의 id. 없으면 옛 기록이다
+- `order`: 마지막으로 보낸 지시의 종류, 시각, 결과
+- `problems`: 문제의 종류(`ci`, `conflict`, `review`)마다 보낸 HEAD, 횟수, 결과. 리뷰는 보낸 스레드(`threads`)와 스레드마다 보낸 시각(`sentAt`), 작성자의 권한을 읽지 못해 넣지 못한 스레드(`unread`)도 적는다. 풀린 것을 보면 지운다
+- `passes`: 세션이 고칠 것이 없다고 본 HEAD 와 이유. `unread` 는 리뷰 작성자의 권한을 읽지 못한 이유이고, 있으면 10분 뒤에 다시 읽는다
+- `branchHead`: 원격 브랜치의 마지막 커밋과 그것을 처음 본 시각
+- `answered`: 보낸 뒤 PR 작성자가 답글을 달아 다시 보내지 않는 리뷰 스레드의 id
+- `branchCheckedAt`: 시작을 확인한 뒤 PR 을 기다리는 작업에도 브랜치를 마지막으로 fetch 한 시각을 적는다
+- `openCheckedAt`: 담당 저장소에서 충돌과 리뷰를 마지막으로 본 시각
 
 ### 열린 PR 상한이 세는 작업
 
@@ -532,68 +549,13 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 
 | 경로 | 담는 것 | 지우는 때 |
 | --- | --- | --- |
-| `model-watch.json` | 루프의 하루 한 번 모델 감지 기록. `checked_at`(목록을 마지막으로 읽은 시각, ms 또는 null), `baseline`(첫 목록의 기준점 모델 목록 또는 null), `models`(마지막으로 읽은 목록), `found`(기준점 뒤에 나타난 현재 세대 모델), `decided`(보드에서 닫은 새 모델 결정. 모델에서 `{at, via}` 로. via 는 닫힌 항목을 본 보드 경로다. 든 모델은 어느 저장소에도 다시 알리지 않는다), `repos`(저장소 경로에서 `{checked_at, announced, boarded, tables}` 로. `boarded` 는 보드 쓰기에 성공한 모델이다. `tables` 는 `"table-pr"` 를 마지막으로 올린 표 PR `{pr, at, keys}` 로, `"<옛>><새>"` 나 `"skip:<옛>><새>@<effort>"` 를 `{pr, at}` 로). 옆 잠금 파일 안에서 읽고 rename 으로 쓴다. 형식과 판정은 `skills/orch/scripts/loop/model-watch.ts` 머리 주석이 소유한다 | 지우지 않는다. 지우면 다음 감지가 그때 목록을 기준점으로 새로 잡는다 |
-| `routing-policy.json` | 루프의 하루 한 번 배정 스냅샷. `recalculated_at`(성공한 재계산 시각, ms), `account_id`(목록을 읽은 Codex 계정 id, 시스템 기본은 null), `catalog`(후보 `{agent, model, effort}`), `rows`(행마다 `id`, `calculated_at`, `held_reason`, `size_weights`, `period`, `candidates`, `distribution`, `default_candidate`, `previous_default`, `changed_at`, `change_reason`, `history`, `policy_version`, `excluded_mixed`). `excluded_mixed` 는 모델이 섞여 비교에서 뺀 PR 수이고 옛 스냅샷에는 없다. `candidates` 는 `agent`, `model`, `effort`, `ratio`, `rank`, `verdict`, `issues`, `weighted_cost`, `by_size` 다. `distribution` 은 `ready` 또는 `withheld` 다. 옆 잠금 파일 안에서 다시 읽고, 임시 파일에 쓴 뒤 rename 한다. 형식은 `skills/orch/scripts/lib/usage/routing-policy.ts` 머리 주석이 소유한다 | 지우지 않는다. 지우면 다음 성공한 재계산이 새 파일을 만든다 |
-| `wait-events.json` | 사건 대기의 실패 알림 기록. `boards` 의 보드 실경로 아래 `"<항목 id>#<줄 글>"` 에서 실패 종류(`unknown-event`, `no-owner`, `exit`, `timeout`, `overflow`, `spawn`, `orphan`)로 간다. 같은 줄의 같은 종류는 한 번만 알린다. 형식은 `skills/orch/scripts/lib/advance/wait-events.ts` 머리 주석이 소유한다 | 틱 자식이 옆 잠금 파일 안에서 읽고 옆 파일에 쓴 뒤 rename 한다. 줄이 끝났거나 글이 바뀌었거나 "아직" 이 나오면 지운다. 보드 파일이 없어진 기록은 쓸 때 지운다 |
-| `step-ready.json` | 다음 단계 알림 기록. 보드 파일마다 하나다. `boards` 의 보드 실경로 아래 `notices` 를 두고, 그 항목 id 아래 `step`(사건 꼬리표를 뗀 글), `mark`(auto/ask), `at`(ms), `again`(재알림에 쓴 한도 알림 시각 또는 null)을 둔다. 같은 보드를 보는 여러 저장소의 루프가 이 기록 하나를 나눠 써서 같은 단계를 한 번만 알린다. 보드의 기록이 없으면 그 저장소의 옛 `state/step-ready.json` 을 이어받는다. 형식은 `skills/orch/scripts/lib/advance/step-ready.ts` 머리 주석이 소유한다 | 틱 자식이 옆 잠금 파일 안에서 읽고 옆 파일에 쓴 뒤 rename 한다. 같은 단계는 worker 가 떠도 유지하며 글 변경, 항목 완료 때 지운다. 보드 파일이 없어진 기록은 쓸 때 지운다 |
-| `board-auto-notified.json` | 자동 반영 알림을 보낸 기록. 열쇠는 `<보드 실경로>#<항목 id>` 이고 값은 `<종류>:<PR>@<at>` 이다. 적은 값과 다르면 새 반영이다. 보낸 뒤에 적는다. 형식은 `skills/orch/scripts/lib/board/board-auto-notice.ts` 머리 주석이 소유한다 | 보드에 없는 항목의 값은 쓸 때 지운다 |
-| `repo-visibility.json` | 저장소마다 기억한 GitHub 공개 여부 `{<공통 git 폴더의 실제 경로>: {visibility, at}}`. visibility 는 `public`, `private`, `unknown`(읽지 못함), at 은 ms 다. 비공개 낱말 검사(worker 훅, 머지 전 검사, doctor)가 쓴다. 옆 파일에 쓴 뒤 rename 한다. 형식과 기한은 `skills/orch/scripts/lib/private-words.ts` 머리 주석이 소유한다 | 지우지 않는다. 읽은 값은 1시간, `unknown` 은 10분이 지나면 다음 조회가 덮는다 |
 | `cloud/` | 클라우드 세션 시작에 쓰는 파일. 셀 작업이 있는 orch 루트마다 한 파일인 `active/`, 시작 잠금 `launch.lock`, 시작용 저장소 복사본 `repos/`, 시작 스크립트에 넘기는 작업 파일 `jobs/`, 클라우드용 계정의 한도를 마지막으로 읽은 값 `limits.json`(계정 id `accountId`, 읽은 시각의 밀리초 값 `readAt`, 창마다 사용률과 초기화 시각을 담은 `windows`. 메일과 토큰은 적지 않는다). 규칙은 `skills/orch/scripts/lib/cloud/gate.ts`, `start.ts`, `limit-memory.ts` 가 소유한다 | `active/` 의 파일은 셀 작업이 없으면 루프가 지우고, `jobs/` 의 파일은 시작 스크립트가 읽고 지운다. `limits.json` 은 Orca 가 더 새로운 값을 줄 때마다 바뀌고, 지우면 Orca 가 그 계정의 값을 다시 줄 때까지 기억한 값 없이 판단한다. 폴더를 지우면 루프가 다시 적을 때까지 맥 전체의 수가 적게 세어지고, `orch worker cloud-setup` 을 다시 해야 한다 |
-| `distribute/` | 넘김 장부 `ledger.json` 과 잠금 `lock`. 장부는 이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능 목록 `{id, rows: [{instance, repo, item, issue?, handoff?, recordedAt, endedAt?, endReason?}], checkedAt?}` 다. 열쇠는 `repo`(주 checkout 실경로)와 `item` 이고, 인스턴스별 상한을 모든 저장소가 함께 센다. `endReason` 은 `issue-closed`, `returned`, `record-gone` 이다. 형식과 규칙은 `skills/orch/scripts/lib/distribution/handoff-ledger.ts` 머리 주석이 소유한다 | 끝난 줄은 최근 50개만 남긴다. 장부를 잃으면 각 저장소의 상주 루프가 보낸 인계 기록으로 줄을 다시 만든다 |
-| `codex-latest.json` | `orch doctor` 가 읽은 Codex CLI 최신 버전 `{version, at}`(ms). `skills/orch/scripts/doctor/codex-version.ts` 가 쓴다 | 12시간이 지나면 다음 doctor 가 다시 읽어 덮는다 |
-| `session-reclaim.lock` | 대화 기록 회수 잠금. 잠금을 잡은 루프만 지운다. 값은 없고 잠금 파일만 있다 | 잠금을 놓으면 지운다. 못 잡으면 그 틱은 건너뛴다 |
-| `orphan-repos.json` | 루프가 꺼진 다른 저장소를 차례로 본 기록 `{"repos": {<주 checkout 실경로>: {checked_at, skipped?}}}`. `checked_at` 은 판정을 시작한 ISO 시각, `skipped` 는 그때 건너뛴 이유다. 판정과 알린 시각은 그 저장소의 `orphans.json` 에 있다. 형식은 `skills/orch/scripts/lib/cleanup/orphan-repos.ts` 가 소유한다 | Orca 의 저장소 목록에서 빠진 저장소의 항목을 다음 차례에 지운다. 지워도 된다. 지우면 한 번 일찍 다시 본다 |
-| `orphan-repos.lock` | 다른 저장소를 보는 루프를 머신에 하나로 두는 잠금. 쥔 루프의 pid 한 줄이다 | 한 차례가 끝나면 지운다. 쥔 루프가 죽었으면 다음에 온 루프가 회수한다 |
-| `disk-notice.json` | 디스크 알림을 보낸 시각 `sent_at`(ms). 여유 기준 아래로 떨어진 알림의 24시간 간격에 쓴다 | 지우지 않는다. 지워지면 다음 기준 미달에서 한 번 더 보낸다. 기준 위로 올라도 시각은 남긴다 |
 
 루프 알림은 Orca 의 Run 메일함이 소유한다. `source: orch-loop`, `kind`, `pr` payload 로 구분한다. 종류는 알림을 내는 `skills/orch/scripts/loop/steps/` 의 단계 파일과 `loop/lifecycle.ts`, `loop/model-watch.ts` 가, 전송 실패 처리는 `lib/coordinator/notice-transport.ts` 가 소유한다.
 루프가 이미 처리한 완료 보고와 알린 질문의 기록은 [`notices/` 목차](#notices-이미-알린-것의-표시)의 schema 파일이 정의한다. PR 없는 작업은 띄우기 기록의 `completion: "none"` 으로 구분한다.
 
 ## 사용자 설정 파일
 
-저장소에도 머신 폴더에도 두지 않고 사용자가 직접 관리하는 파일이다. 어느 저장소에도 커밋하지 않는다.
+저장소에도 머신 폴더에도 두지 않고 사용자가 직접 관리하는 파일이다. `~/.config/orch/` 에 두고 어느 저장소에도 커밋하지 않는다. 형식과 키의 뜻은 [목차](#그-밖의-파일)의 schema 파일이 정한다.
 
-| 경로 | 담는 것 | 읽는 곳 |
-| --- | --- | --- |
-| `~/.config/orch/config.json` | 이 맥 하나의 orch 설정(머신 설정). `ORCH_MACHINE_CONFIG` 로 바꾼다. 키는 아래 표이고 `orch config <동작> --machine` 이 읽고 쓴다. 키와 검사는 `skills/orch/scripts/core/machine-config.ts` 가 소유한다 | 맥 공용 검사 대기열(`slot/heavy-slot.ts`), worker 띄우기, 상주 루프의 분배 단계(`lib/distribution/distribute.ts`), 클라우드 세션 시작과 알림(`lib/cloud/gate.ts`, `loop/steps/cloud-notices.ts`). 읽는 쪽은 자기 절만 검사해, `distribute` 절이 틀려도 `capacity` 는 그대로 읽는다. 상주 루프의 대화 기록 회수와 디스크 알림은 `machine.session_keep_days` 와 `machine.disk_free_gb` 만 읽고, 저장소 설정은 읽지 않는다 |
-| `~/.config/orch/peer-boundary.json` | 두 맥 협업의 머신 정책. 옛 이름 `multi-mac.json` 은 새 이름이 없을 때만 읽는다. 홈은 `os.userInfo()` 로 정해 `HOME` 이나 작업 디렉터리로 바꾸지 못한다. 키는 아래 "두 맥 머신 정책의 키" 표다 | 두 맥 경계 훅(`skills/orch/hooks/block-cross-mac.ts`), orca 래퍼(`skills/orch/scripts/lib/multi-mac/orca`)와 점검 명령. 테스트는 `ORCH_MULTI_MAC_POLICY` 로 경로를 바꾸고, 훅은 명령 안의 이 대입을 막으며 점검 명령은 이 변수가 있으면 FAIL 을 낸다. 없거나 틀리면 교차 맥 호출을 모두 막는다. 등록하는 순서는 `orch distribute --help`, 판정은 `skills/orch/scripts/lib/distribution/multi-mac-policy.ts` 머리 주석이 소유한다 |
-| `~/.config/orch/private-words.txt` | 공개 저장소에 들어가면 안 되는 낱말 목록. 한 줄에 낱말 하나이고 앞뒤 빈칸은 뺀다. 빈 줄과 `#` 로 시작하는 줄은 건너뛴다. 대소문자를 가리지 않는 부분 문자열로 찾는다 | 공개 저장소의 worker 커밋 훅, `orch queue gate` 와 머지 큐, 루프의 보류 이유 가리기, `orch doctor`(없으면 `PRIVATE-WORDS-MISSING`). 머신 정책의 `peers[].devices` 도 같은 검사에 더한다. 목록이 없거나 비었고 장치 이름도 없으면 검사하지 않는다. 동작은 [비공개 낱말 검사 설계](features/merge/private-leak-guard/design.md)가 소유한다 |
-
-`~/.config/orch/` 에는 사용자가 쓰는 설정 말고 orch 가 쓰는 기록도 하나 둔다. 지워도 되는 값만 두는 머신 폴더(`~/.cache/orch`)와 달리, 잃으면 회수 근거가 사라지는 값이다.
-
-| 경로 | 담는 것 | 지우는 때 |
-| --- | --- | --- |
-| `docker-created/<dispatch>.json` | docker 래퍼가 그 dispatch 의 워크트리에서 만든 Docker 자원의 생성 인덱스. 머신 설정 파일(`ORCH_MACHINE_CONFIG`, 기본 `~/.config/orch/config.json`)과 같은 폴더 아래다. 필드는 `dispatch`(dispatch id), `repo`(주 checkout 실경로), `worktree`(워크트리 실경로), `daemon`(자원을 만든 Docker 데몬의 ID), `resources.containers`(컨테이너 전체 ID), `resources.images`(이미지 ID), `resources.volumes`(볼륨 이름)다. 같은 값은 한 번만 둔다. 파일 옆 잠금 안에서 다시 읽고, 임시 파일에 쓴 뒤 rename 한다. 래퍼는 docker 가 성공한 뒤에만 더한다. 정리는 지금 데몬의 ID 가 `daemon` 과 같은 인덱스만 회수하고, 다르면 파일을 그대로 둔다. 정리는 이미지를 지울 때 이 ID 와 라벨이 둘 다 있어야 지운다. 형식과 쓰기는 `skills/orch/scripts/lib/cleanup/docker-index.ts`, 회수 판정은 `skills/orch/scripts/lib/cleanup/docker.ts` 머리 주석이 소유한다 | 정리가 지웠거나 이미 없는 자원을 뺀다. 남길 자원이 없고 워크트리도 없으면 파일을 지운다. 삭제가 실패하거나 남은 컨테이너가 쓰는 자원은 남겨 다음 정리가 다시 본다 |
-
-머신 설정의 키:
-
-| 키 | 값 | 기본 | 뜻 |
-| --- | --- | --- | --- |
-| `capacity.slot_max` | 양의 안전한 정수 | 4 | 맥 공용 검사 대기열의 안전 상한. 맥 상태와 관계없이 동시에 도는 검사의 무게 합이 이 값을 넘지 않는다 |
-| `capacity.worker_max` | 양의 안전한 정수 | 10(`machine.unattended` 가 참이면 3) | 맥 전체 worker 의 안전 상한. worker 띄우기(`orch worker launch`, 루프의 띄우기 대기열)가 읽는다 |
-| `capacity.open_cpu` | 0 이상 100 이하의 수 | 30 | 닫힌 맥이 열리는 CPU 여유 비율(%). 환경 변수 `ORCH_CAPACITY_OPEN_CPU`, 이 키, 기본값 순서로 읽는다. 최근 1분 동안 노는 CPU 가 이 값 이상이어야 검사 대기열이 열린다. worker 띄우기는 이 값을 보지 않는다 |
-| `capacity.close_cpu` | 0 이상 100 이하의 수 | 15 | 열린 맥이 닫히는 CPU 여유 비율(%). 환경 변수 `ORCH_CAPACITY_CLOSE_CPU`, 이 키, 기본값 순서로 읽는다. 열림 기준(`capacity.open_cpu`)보다 작아야 한다. 같거나 크면 `orch config set` 이 거절하고, 파일을 직접 고쳐 그렇게 되면 읽는 쪽이 한 번 알리고 두 기준 모두 기본값을 쓴다. `orch doctor` 는 `INVALID-CONFIG <파일 경로> <이유>` 로 알린다. 한쪽만 적으면 다른 쪽은 기본값으로 비교한다 |
-| `capacity.min_mem` | 5 이상 100 이하의 수 | 35 | 검사와 worker 를 시작할 메모리 free 의 최소 비율(%). 환경 변수 `ORCH_CAPACITY_MEM`, 이 키, 기본값 순서로 읽는다. 검사 대기열의 열림과 닫힘, worker 띄우기, 메모리 대기(`orch slot mem`)가 함께 쓴다. 메모리 대기의 `EASY_FREE_PCT` 기본값은 이 값보다 2 높다. 범위를 벗어나면 `orch config set` 이 거절하고, 파일을 직접 고쳐 그렇게 되면 읽는 쪽이 한 번 알리고 기본값을 쓴다 |
-| `capacity.launch_cpu` | 0 이상 100 이하의 수 | 없음(CPU 를 보지 않음) | worker 띄우기가 기다리는 최소 CPU 여유 비율(%). 값이 있으면 CPU 여유가 그보다 작을 때 띄우기가 대기 목록에서 기다린다. 없으면 메모리 free, 상한, 증원 간격, 차례만 본다. 검사 대기열은 이 값을 읽지 않는다 |
-| `capacity.grow_interval_sec` | 양의 안전한 정수 | 120 | 맥 전체 worker 수를 늘리는 띄우기 하나 뒤 다음 증원까지 기다리는 초. worker 띄우기가 읽는다. 검사 대기열의 증원 간격은 이 키와 관계없이 2분이다 |
-| `machine.unattended` | bool | false | 이 머신이 사람이 없는 원격 인스턴스인지. 참이면 `capacity.worker_max` 의 기본값이 3 이고, 코디네이터는 `orch relay --help` 대로 사용자 결정 질문과 확인 요청을 `orch relay ask` 로 그 기능을 넘긴 맥에 전한다. 비공개 낱말 목록이 없으면 질문 전달, 되돌림의 push 와 인계 요약, 이슈 만들기를 하지 않는다. `orch config set machine.unattended true --machine` 으로 적는다 |
-| `machine.session_keep_days` | 양의 안전한 정수, 또는 JSON `false` | 14 | 상주 루프가 orch 워크트리 대화 기록을 지우기 전에 두는 보관 일수. `false` 면 지우지 않는다. `0` 은 거절한다 |
-| `machine.disk_free_gb` | 0 이상의 유한한 수 | 50 | 홈 폴더 여유 알림 기준(GB, 1024^3). `0` 이면 여유가 음수가 될 수 없어 알림이 나가지 않는다. 음수는 거절한다 |
-| `cloud.account` | Orca 의 Claude 계정 id | 없음(클라우드에서 시작하지 않음) | 클라우드 세션을 시작할 계정. 바꾸면 `orch worker cloud-setup` 을 다시 한다 |
-| `cloud.max` | 양의 안전한 정수 | 2 | 맥 전체에서 동시에 도는 클라우드 작업 수의 상한 |
-| `cloud.waiting_max` | 양의 안전한 정수 | 12 | 시작한 지 10분이 지나지 않아 첫 신호를 기다리는 세션을 쌓아 둘 수. 차면 줄어들 때까지 새로 시작하지 않는다. `cloud.max` 가 더 작으면 그 값이 먼저 막는다 |
-| `cloud.weekly_limit` | 0 이상 100 이하의 수 | 80 | 그 계정의 주간 사용량(%)이 이 값을 넘으면 시작하지 않는다 |
-| `cloud.deadline_min` | 양의 안전한 정수 | 60 | 시작한 뒤 이 분 안에 PR 이 없으면 `CLOUD-OVERDUE` 로 알린다 |
-| `distribute.instances` | `[{"id", "max", "unattended"}]` | 없음(넘기지 않고 받기만 함) | 기다리는 기능을 넘길 인스턴스. 적은 순서가 우선순위다. `id` 는 머신 정책의 `peers[].id`, `max` 는 그 인스턴스로 넘겨 두고 끝나지 않은 기능 수의 상한(양의 안전한 정수, 기본 2)이다. `unattended` 는 쓰지 않는 키다. 적혀 있어도 bool 이면 받고 무시한다. 사람이 없는 인스턴스에도 기능 단계와 관계없이 넘기고, 그 인스턴스의 질문은 맥으로 전해진다. `orch config set distribute.instances '<JSON>' --json --machine` 으로 적는다 |
-| `distribute.wait_min` | 양의 안전한 정수 | 10 | 대기 목록에 등록한 때부터 넘기기까지 기다리는 분 |
-
-두 맥 머신 정책의 키:
-
-| 키 | 값 | 뜻 |
-| --- | --- | --- |
-| `version` | 1 | 형식 버전 |
-| `role` | `personal` 이나 `company` | 이 맥의 역할 |
-| `owner` | GitHub 소유자 이름 | 이 소유자의 저장소는 비공개여도 협업한다. 다른 소유자의 저장소는 공개일 때만 허용한다 |
-| `self` | `{"id", "name"}`, 선택 | 이 맥. `id` 는 상대 맥이 `peers[].id` 로 적는 안정 환경 id, `name` 은 맡음 댓글과 보드에 보일 이름이다. 맡음과 인계에만 쓰고, 없으면 그 명령이 설정 안내를 낸다. 경계 판정은 이 칸을 읽지 않는다 |
-| `peers` | `[{"id", "names", "addresses", "devices"}]` | 보호할 상대 맥. `id` 는 안정 환경 id, `names` 는 지금과 예전 Orca 환경 이름, `addresses` 는 원격 셸에서 막을 주소와 호스트 별칭이다. `devices`(선택)는 Orca 가 그 상대에서 온 메시지의 보낸 쪽 뒤에 붙이는 장치 이름 목록이고, `match: "environment"` 규칙의 상대에는 꼭 둔다. 공개 저장소의 비공개 낱말 검사도 이 장치 이름을 낱말로 본다 |
-| `repos` | `[{"repo", "peer", "coordinators"}]` 또는 `[{"repo", "peer", "match": "environment"}]` | 허용 저장소. `repo` 는 GitHub `owner/name`, `peer` 는 `peers` 의 `id`, `coordinators` 는 그 저장소에서 보낼 수 있는 상대 코디네이터 주소다. 한 저장소에 상대가 여럿이면 상대마다 한 줄씩 적고, 판정은 `--on` 이 가리키는 상대의 줄로 한다. `coordinators` 대신 `match: "environment"` 를 두면 그 상대를 터미널 주소가 아니라 환경과 장치 이름으로 알아본다. 보낼 때는 `--to` 가 저장소 설정에 지금 적힌 주소인지만 보고, 받을 때는 보낸 쪽 장치가 `devices` 에 있는지 본다. 사람 없이 다시 뜨는 상대(홈서버)에 쓴다. 둘을 함께 두지 않는다 |
+`docker-created/` 만 orch 가 쓰는 기록이다. 지워도 되는 값만 두는 머신 폴더(`~/.cache/orch`)와 달리 잃으면 회수 근거가 사라지는 값이라 여기 둔다.

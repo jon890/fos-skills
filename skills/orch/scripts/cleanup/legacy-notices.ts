@@ -1,5 +1,5 @@
 // 없어진 대기 상태를 휴지통으로 옮긴다. 읽지 않은 루프 알림은 성공적으로 전송한 뒤에만 옮긴다.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { readState, writeState, type StateSection } from "../lib/state-layout.ts"
 import { readLoop, registeredRuns } from "../lib/coordinator/loop.ts"
@@ -13,12 +13,27 @@ export function migrateLegacyNotices(repo: string, trash: string, apply: boolean
 }
 
 function migrate(state: StateSection, repo: string, trash: string, apply: boolean, log: (line: string) => void): void {
-  const move = (file: string) => {
-    if (!existsSync(file)) return
+  // 옮기지 못하면 남긴 이유를 내고 false 다. 다른 정리는 계속한다
+  const move = (file: string): boolean => {
+    if (!existsSync(file)) return true
     log(`LEGACY-STATE ${file}`)
-    if (!apply) return
-    mkdirSync(trash, { recursive: true })
-    renameSync(file, join(trash, `${basename(file)}.${Date.now()}.${process.pid}`))
+    if (!apply) return true
+    const target = join(trash, `${basename(file)}.${Date.now()}.${process.pid}`)
+    try {
+      mkdirSync(trash, { recursive: true })
+      try {
+        renameSync(file, target)
+      } catch (e) {
+        // 휴지통이 다른 볼륨이면 rename 이 실패하므로 복사한 뒤 지운다
+        if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e
+        cpSync(file, target, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true })
+        rmSync(file, { recursive: true })
+      }
+      return true
+    } catch (e) {
+      log(`LEGACY-STATE-KEEP ${file}: ${String(e)}`)
+      return false
+    }
   }
   const dir = state.at("loop-events")
   const files = existsSync(dir)
@@ -62,6 +77,13 @@ function migrate(state: StateSection, repo: string, trash: string, apply: boolea
         log(`LEGACY-NOTICE ${target}: ${rows.length}`)
         continue
       }
+      // 읽은 자리를 적지 못하면 알림을 쌓을 때마다 되풀이되므로 쌓기 전에 쓸 수 있는지 본다
+      try {
+        writeFileSync(cursor, String(at))
+      } catch (e) {
+        log(`LEGACY-STATE-KEEP ${file}: ${String(e)}`)
+        continue
+      }
       // 안내성 알림이라 바로 깨우지 않고 DIGEST 로 모아 보낸다(lib/coordinator/notice-digest.ts)
       try {
         queueDigest(repo, target, "LEGACY-NOTICE", rows.map((row) => `${row.kind} ${row.text}`).join("; "))
@@ -69,9 +91,10 @@ function migrate(state: StateSection, repo: string, trash: string, apply: boolea
         log(`NOTICE-FAIL LEGACY-NOTICE ${String(e)}`)
         continue
       }
+      // 아래에서 옮기지 못해 파일이 남아도 다음 정리가 같은 알림을 다시 쌓지 않게 한다
+      writeFileSync(cursor, String(Math.max(...rows.map((row) => row.seq))))
     }
-    move(file)
-    move(cursor)
+    if (move(file)) move(cursor)
   }
   if (existsSync(dir))
     for (const name of readdirSync(dir).filter((n) => n.endsWith(".cursor"))) {

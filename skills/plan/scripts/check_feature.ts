@@ -51,6 +51,9 @@
 // - 옛 `## 미결정` 절은 결정 표로 바꾸라고 알린다.
 // - 요구사항 표와 결정 표에서 코드가 바뀌면 낡는 서술은 stderr 로 경고한다. 종료 코드에는 영향을 주지 않는다.
 // - 스펙이나 설계의 본문이 정한 분량(LENGTH_LIMITS)을 넘으면 stderr 로 경고한다. 주석, 링크 주소, 「설계로 넘길 것」, 스펙 안의 기술 설계 절은 세지 않는다.
+//   이번에 새로 만든 문서가 분량의 두 배를 넘으면 실패한다. 이미 머지된 긴 문서는 다른 변경을 막지 않게 경고로 둔다.
+//   새 문서인지는 --base(없으면 origin/HEAD)에 그 파일이 있는지로 가린다. 이름만 바꾼 문서, 다른 저장소의 문서,
+//   기준 커밋을 알 수 없는 저장소의 문서는 새 문서로 보지 않는다.
 // - 설계나 계획을 함께 검사할 때 스펙에 「설계로 넘길 것」 이 남아 있으면 실패한다(다른 저장소의 스펙은 경고). 드문 경우가 검증에서 빠지지 않게 하려는 것이다.
 // - 그 밖의 절(기술 설계 절 제외)의 코드 경로와 `## 지금 동작`, `## 다른 스펙의 결정 변경` 절도 stderr 로 경고한다.
 //   기준은 spec 의 references/feature-docs.md 「스펙에 담지 않는 것」 이다. 다른 문서(.md)로 가는 링크는 경고하지 않는다.
@@ -60,7 +63,7 @@
 
 import { isAbsolutePath, pyre, PyRegExp, isRelativeTo, lstripPy, pathParent, posixJoin, pyPath, pyResolve } from "./pylike.ts"
 import { existsSync, statSync } from "node:fs"
-import { basename, dirname, join } from "node:path"
+import { basename, dirname, join, relative, sep } from "node:path"
 import { isExpected, isMain, readTextFile as readText, ValueError, withoutComments, write } from "./io.ts"
 import { type Spec, parseCli, UsageError } from "./kit/cli.ts"
 import { pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
@@ -413,16 +416,19 @@ function checkSpecBoundary(found: Map<string, string>): string[] {
 export const LENGTH_LIMITS = { 스펙: 2000, "기술 설계": 4000 } as const
 const HANDOFF = /^설계로 넘길 것(?:\s*\(|$)/u
 
-function checkLength(kind: keyof typeof LENGTH_LIMITS, found: Map<string, string>): string[] {
+// 새 문서가 분량의 두 배를 넘으면 problems 에, 그 밖에 분량을 넘으면 warnings 에 넣는다. isNew 는 두 배를 넘을 때만 부른다
+function checkLength(kind: keyof typeof LENGTH_LIMITS, rawText: string, isNew: () => boolean, problems: string[], warnings: string[]): void {
+  const found = sections(withoutComments(rawText))
   let length = 0
   for (const [name, body] of found) {
     if (kind === "스펙" && (HANDOFF.test(name) || name === "기술 설계")) continue
     length += pyStrip(body.replace(MARKDOWN_LINK, "$1")).length
   }
   const limit = LENGTH_LIMITS[kind]
-  if (length <= limit) return []
+  if (length <= limit) return
   const hint = kind === "스펙" ? "되풀이한 문장을 합치고 드문 경우는 「설계로 넘길 것」 으로 옮긴다" : "코드에 있는 타입, 필드, 함수 설명은 원본을 가리키게 줄인다"
-  return [`경고: ${kind} 본문이 ${length}자로 기준 ${limit}자를 넘는다. ${hint}`]
+  if (length > limit * 2 && isNew()) problems.push(`새로 만든 ${kind} 본문이 ${length}자로 기준 ${limit}자의 두 배를 넘는다. ${hint}`)
+  else warnings.push(`경고: ${kind} 본문이 ${length}자로 기준 ${limit}자를 넘는다. ${hint}`)
 }
 
 function checkHandoff(text: string): string[] {
@@ -465,7 +471,7 @@ export function checkSpec(rawText: string, draft = false, warnings?: string[], p
   const text = withoutComments(rawText)
   const scope = visibleScope(rawText, rawScope)
   const found = sections(text)
-  if (warnings) warnings.push(...checkLength("스펙", found), ...checkStaleSpecDetails(found), ...checkSpecBoundary(found))
+  if (warnings) warnings.push(...checkStaleSpecDetails(found), ...checkSpecBoundary(found))
   const problems: string[] = []
   const ids: string[] = []
   if (found.has("미결정") && !found.has("결정")) problems.push("옛 「미결정」 절을 「결정」 표로 바꾼다(spec 의 references/interview.md)")
@@ -609,6 +615,27 @@ function publishedBase(spec: Doc): string | undefined {
   const ref = originHead(folder)
   if (!ref) return undefined
   return gitOut(folder, ["cat-file", "-e", `${ref}:./${basename(spec.path)}`]).code === 0 ? ref : undefined
+}
+
+// 기준 커밋에 없던 새 문서인가. 가릴 수 없으면(다른 저장소, 기준 커밋 없음) 새 문서로 보지 않는다
+function isNewDoc(doc: Doc, base: string | undefined): boolean {
+  if (!doc.path) return false
+  const folder = dirname(doc.path)
+  const ref = base ?? originHead(folder)
+  if (!ref || gitOut(folder, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).code !== 0) return false
+  if (gitOut(folder, ["cat-file", "-e", `${ref}:./${basename(doc.path)}`]).code === 0) return false
+  const top = gitOut(folder, ["rev-parse", "--show-toplevel"]).stdout.trim()
+  const rel = relative(top, doc.path).split(sep).join("/")
+  // 커밋한 이름 바꿈과 stage 에만 있는 이름 바꿈. 이름만 바꾼 문서는 이미 있던 문서다
+  const moves = [
+    ["diff", "--name-status", "-z", "-M", ref, "HEAD"],
+    ["diff", "--cached", "--name-status", "-z", "--find-renames"],
+  ]
+  return !moves.some((args) => {
+    // R100\0옛 경로\0새 경로\0
+    const parts = gitOut(top, args).stdout.split("\0")
+    return parts.some((part, i) => part === rel && /^R[0-9]*$/.test(parts[i - 2] ?? ""))
+  })
 }
 
 // --design 이 없을 때 옛 글을 함께 볼 스펙 옆의 설계
@@ -846,6 +873,7 @@ export function run(argv: string[], cwd: string): Run {
     base ??= publishedBase(spec)
     let ids: Set<string>
     ;[ids, problems] = checkSpec(spec.text, draft && planArg === undefined && designArg === undefined, warnings, specProxyDecisions, scopeFor(spec))
+    checkLength("스펙", spec.text, () => isNewDoc(spec, base), problems, warnings)
     if (designArg !== undefined || planArg !== undefined) {
       // 커밋으로 고정한 다른 저장소의 스펙은 여기서 고칠 수 없어 경고로 알린다
       if (spec.path === undefined) warnings.push(...checkHandoff(spec.text).map((problem) => `경고: ${problem}`))
@@ -854,7 +882,7 @@ export function run(argv: string[], cwd: string): Run {
     let designSource = designArg === undefined ? siblingDesign(spec) : undefined
     if (designArg !== undefined) {
       const design = readDoc(cwd, designArg)
-      if (design.key !== spec.key) warnings.push(...checkLength("기술 설계", sections(withoutComments(design.text))))
+      if (design.key !== spec.key) checkLength("기술 설계", design.text, () => isNewDoc(design, base), problems, warnings)
       problems.push(...checkDesign(design.text, ids, design.key === spec.key, designProxyDecisions, scopeFor(design), rawRequirementIds(spec.text)))
       if (design.path && design.key !== spec.key) designSource = { path: design.path, text: design.text }
     }

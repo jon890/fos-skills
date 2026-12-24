@@ -1,10 +1,9 @@
 // 공개 저장소에 비공개 낱말(사용자가 목록에 적은 운영 정보)이 들어가지 않게 찾는다. 스펙은 docs/features/merge/private-leak-guard/spec.md 다.
 // worker 훅(githooks/dispatch.mjs), 머지 전 검사(queue/steps/private-words.ts), doctor 가 이 파일 하나를 함께 쓴다.
-// lib/launch/commit-check.ts 가 이 파일을 worker 워크트리의 훅 폴더에 복사해 그대로 실행하므로 Node 내장 모듈만 import 한다.
+// lib/launch/commit-check.ts 가 이 파일을 worker 워크트리의 훅 폴더에 복사해 그대로 실행하므로 Node 내장 모듈만 import 한다. schema 파일에서는 실행할 때 사라지는 타입만 가져온다.
 //
 // 목록: ~/.config/orch/private-words.txt(ORCH_PRIVATE_WORDS 가 있으면 그 경로. 테스트가 실제 목록과 떼어 놓는 자리다).
-//     한 줄에 낱말 하나, 앞뒤 빈칸은 뺀다. 빈 줄과 `#` 로 시작하는 줄은 건너뛴다.
-//     형식은 docs/data-schema.md 의 「사용자 설정 파일」 이 소유한다.
+//     형식은 private-words.schema.ts 가 정한다.
 // 장치 이름: 머신 정책(lib/distribution/multi-mac-policy.ts 의 machinePolicyFile 과 같은 자리)의 peers[].devices 도 낱말로 본다.
 //     상대 맥 장치 이름은 회사 정보라 공개 저장소에 들어가면 안 되는데, 사용자 목록에 따로 적지 않아도 막으려는 것이다.
 //     상대 맥 이름(peers[].names)은 일반 낱말일 수 있어 넣지 않는다. 정책이 없거나 깨졌으면 장치 이름 없이 목록만 본다.
@@ -15,7 +14,7 @@
 // 출력: 걸린 위치(파일과 줄, 커밋 메시지 줄, PR 본문 줄, 댓글 id)와 목록의 줄 번호만 쓴다. 걸린 값과 그 줄의 글은 쓰지 않는다.
 //     파일 이름에 낱말이 든 경우 그 부분을 *** 로 가린다.
 //
-// 공개 여부(repoVisibility): 머신 폴더(ORCH_MACHINE_DIR, 없으면 ~/.cache/orch)의 repo-visibility.json 에 저장소(공통 git 폴더)마다 기억한다.
+// 공개 여부(repoVisibility): 머신 폴더(ORCH_MACHINE_DIR, 없으면 ~/.cache/orch)의 repo-visibility.json 에 저장소(공통 git 폴더)마다 기억한다. 형식은 repo-visibility.schema.ts 가 정한다.
 //     읽은 값은 VISIBILITY_TTL_MS, 읽지 못한 결과는 FAILED_TTL_MS 동안 다시 묻지 않는다. 읽지 못하면 unknown 이고 부르는 쪽이 공개로 보고 검사한다.
 //     조회는 부르는 쪽이 넘긴다. 훅은 gh 를 직접 부르고(ghVisibility), 머지 전 검사와 doctor 는 lib/github/gh.ts 를 거친다.
 //
@@ -30,6 +29,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFil
 import { homedir, userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import type { RepoVisibility, Visibility } from "./repo-visibility.schema.ts"
 
 // git 실행. 테스트는 modules/kit/git-exec.ts 의 withGitExec 로 바꿔 끼운다. 이 파일은 훅이 사본으로 부르므로 그 모듈을 불러오지 않고 같은 열쇠의 자리를 읽는다
 type GitExec = (args: string[], opts: { cwd?: string; maxBuffer?: number }) => { code: number; stdout: string; stderr: string }
@@ -48,7 +48,7 @@ const SCISSORS = /^# -+ >8 -+$/
 // 거절 출력의 첫 줄. 훅 본체가 이 줄로 「낱말이 있다」 와 「검사기가 예외로 1 을 냈다」 를 구분한다
 export const REFUSED_HEAD = "orch 커밋 검사: 비공개 낱말 목록("
 
-export type Visibility = "public" | "private" | "unknown"
+export type { Visibility } from "./repo-visibility.schema.ts"
 export type PrivateWord = { word: string; line: number }
 // where 는 사람이 읽는 위치, entry 는 걸린 낱말의 목록 줄 번호다
 export type Finding = { where: string; entry: number }
@@ -258,12 +258,11 @@ export function repoKey(cwd: string): string | null {
   }
 }
 
-type Remembered = { visibility: Visibility; at: number }
-
-function readRemembered(): Record<string, Remembered> {
+// 객체가 아니면 빈 기억이다. 항목의 꼴은 repoVisibility 가 쓰기 전에 확인한다
+function readRemembered(): RepoVisibility {
   try {
     const data = JSON.parse(readFileSync(visibilityFile(), "utf8")) as unknown
-    return data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, Remembered>) : {}
+    return data && typeof data === "object" && !Array.isArray(data) ? (data as RepoVisibility) : {}
   } catch {
     return {}
   }

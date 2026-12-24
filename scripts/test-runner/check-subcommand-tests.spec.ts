@@ -227,6 +227,14 @@ describe("진입점을 함수로 부르는 확인 세기", () => {
     assert.deepEqual(called("const { main } = await import('../bin/orch.ts')\nawait main(['demo', 'del'])"), ["demo del"])
   })
 
+  test("주석 안의 호출은 세지 않고, 주석이 끼어 있는 import 로 받은 함수는 센다", () => {
+    const entry = "import { main } from '../bin/orch.ts'\n"
+    assert.deepEqual(called(`${entry}const args = ['demo', 'set']\n// await main(args)`), [])
+    assert.deepEqual(called(`${entry}/* main( */ const args = ['demo', 'set']`), [])
+    assert.deepEqual(called("import {\n  // 진입점\n  main,\n} from '../bin/orch.ts'\nmain(['demo', 'set'])"), ["demo set"])
+    assert.deepEqual(forms("// spawnSync( 은 쓰지 않는다\nconst S = '../scripts/demo/demo-sync.ts'\nassert.ok(S)"), [])
+  })
+
   test("도우미에 넘긴 동작과 옛 이름 호출을 따라가 센다", () => {
     const source = "import { main } from '../bin/orch.ts'\nconst orch = (...args) => main(['demo', ...args])\nawait orch('sync')\nawait main(['old-cycle', '--start'])"
     assert.deepEqual(called(source), ["cycle start", "demo sync"])

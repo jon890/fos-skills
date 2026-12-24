@@ -185,13 +185,27 @@ export function pickInstance(list: Instance[], counts: Record<string, number>): 
 // 지시서 본문(프론트매터 뒤)의 절대 경로, 홈 경로, 저장소 상대 경로 가운데 isLocal 이 이 맥에만 있다고 본 것을 처음 나온 순서로 낸다.
 // 상대 경로는 `/` 가 든 낱말이다(.orch/data/... 같은 경로). 해석은 isLocal 이 저장소 기준으로 한다.
 // 프론트매터의 common, loop.spec, paths 는 받는 쪽이 고쳐 쓰므로 보지 않는다. URL 안의 경로는 경로로 보지 않는다
+// 조사와 줄 번호가 붙은 낱말(`plan.md를`, `plan.md:12`)은 적힌 그대로가 없을 때만 떼고 다시 본다
 const PATH_TOKEN = /(?<![\w.:/~-])(?:~\/|\/|[\w.-]+\/)[^\s`'"()<>[\]{},;|*]+/g
+const HANGUL_PATH_TOKEN = /(?<![\p{L}\p{N}_.:/~-])[\w.-]*[가-힣][\p{L}\p{N}_.-]*\/[^\s`'"()<>[\]{},;|*]+/gu
+const PARTICLE = /(?<=[A-Za-z0-9])[가-힣]+$/
+
+function localForm(token: string, isLocal: (path: string) => boolean): string | undefined {
+  const path = token.replace(/[.,:;!?]+$/, "")
+  const bare = path.replace(PARTICLE, "")
+  return [path, bare, bare.replace(/:\d+(?:[-:]\d+)?$/, "")].find((form, at, all) => form.length > 1 && all.indexOf(form) === at && isLocal(form))
+}
+
 export function specLocalRefs(text: string, isLocal: (path: string) => boolean): string[] {
   const body = /^---\r?\n/.test(text) ? text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "") : text
   const found: string[] = []
-  for (const match of body.matchAll(PATH_TOKEN)) {
-    const path = match[0].replace(/[.,:;!?]+$/, "")
-    if (path.length > 1 && !found.includes(path) && isLocal(path)) found.push(path)
+  const tokens = [...body.matchAll(PATH_TOKEN), ...body.matchAll(HANGUL_PATH_TOKEN)].sort((a, b) => a.index - b.index)
+  const seen = (path: string) => found.includes(path) || isLocal(path)
+  for (const [token] of tokens) {
+    // 낫표는 파일 이름에도 쓴다. 적힌 그대로가 없으면 낫표로 나눈 조각마다 본다
+    const whole = localForm(token, seen)
+    const parts = whole === undefined && /[「」『』]/.test(token) ? token.split(/[「」『』]+/).filter((part) => /\/./.test(part)) : []
+    for (const path of [whole, ...parts.map((part) => localForm(part, seen))]) if (path !== undefined && !found.includes(path)) found.push(path)
   }
   return found
 }

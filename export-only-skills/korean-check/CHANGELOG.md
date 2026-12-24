@@ -2,6 +2,11 @@
 `SKILL.md` 가 없는 검사기 폴더라 버전은 이 파일의 절 제목이 갖는다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.11.0 (2026-12-25)
+
+- 빈 줄 없이 붙어 300자를 넘는 문단과 150자를 넘는 표 칸을 경고로 알려요. 커밋은 막지 않아요.
+- 문단과 표를 읽기 쉽게 쓰는 기준과 고친 예를 `references/korean-style.md` 에 더했어요.
+
 ## 0.10.0 (2026-12-23)
 
 - 호환성: `korean-check` 를 스킬로 부를 수 없어요. 글 규칙은 `references/korean-core.md` 를 읽고, 검사는 편집 훅과 `scripts/check.ts` 가 해요.

@@ -5,42 +5,53 @@
 //     부르는 양     볼 작업이 없으면 기록만 읽고 끝낸다. Orca, GitHub, git 을 부르지 않는다. 열린 PR 은 세션이 돌거나 PR 이 열린 작업이 있을 때만 읽는다.
 //     PR 번호       PR 목록, CI 판정, 필수 체크 이름은 저장소마다 새로 만들어 메인 저장소의 틱 상태에 합치지 않는다. 번호가 같아도 섞이지 않는다.
 //                   알림의 payload 는 PR 번호를 메인 저장소의 것으로 읽으므로 비우고, 번호와 주소는 본문에만 적는다.
-//     CI 판정       첫 결과를 아직 알리지 않은 PR 만 CI 감시(ci.ts)와 같은 함수로 판정한다. 그 뒤의 실패는 알리지 않는다. 담당 저장소의 CI 감시는 이 루프의 일이 아니다.
+//     CI 판정       클라우드 작업이 연 PR 만 CI 감시(ci.ts)와 같은 함수로 판정한다. 첫 결과는 알리고, 실패는 그 PR 을 연 세션에 보낸다. 다른 PR 의 CI 감시는 이 루프의 일이 아니다.
+//     충돌과 리뷰   같은 PR 의 충돌과 미해결 리뷰 스레드도 세션에 보낸다. 다른 단계가 읽어 둔 값이 없어 작업마다 OPEN_CHECK_MS 간격으로만 본다. 충돌은 git 으로만 보고, 리뷰 스레드만 GitHub 에서 읽는다.
 //     오류          저장소마다 다른 출처(cloud:<이름>)로 적는다. 한 저장소의 실패가 다른 저장소를 막지 않는다.
 //     연결 실패     그 호스트에만 표시한다(launch-queue.ts 의 withRepoGithub). 메인 저장소의 남은 단계는 그대로 돌고, 실패는 loop.log 와 NETWORK-DOWN 으로 남는다.
 import { currentChecks, hasCancelled } from "../../core/checks.ts"
 import { allowNoChecksOf } from "../../core/queue-settings.ts"
-import { cloudRecords, type CloudRecord } from "../../lib/cloud/records.ts"
+import { autoMergeConfig } from "../../core/auto-merge.ts"
+import { cloudRecords, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { coveredRepos } from "../../lib/coordinator/main-coordinator.ts"
 import { repoName } from "../../lib/coordinator/requests.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import { conflicts } from "../../lib/git.ts"
+import { baseHead, fetchPrHead } from "../../lib/pr/conflicts.ts"
 import { ciState, readHeadRuns, requiredNames, type Names } from "../../lib/github/gh.ts"
 import { shQuote } from "../../lib/py.ts"
-import { sendCloudNotices, type CloudPrs, type SendCloud } from "./cloud-notices.ts"
+import { relayOpenProblems, sendCloudNotices, sentThisTick, type CloudPlace, type CloudPrs, type SendCloud } from "./cloud-notices.ts"
 import { linkable, linkCloudPrs } from "./cloud-prs.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { COVERED_CLOUD_SOURCE as SOURCE, reporter } from "./errors.ts"
 import { coveredBy, inCoveredRepo, withRepoGithub, withRepoName } from "./launch-queue.ts"
 import { openPrs } from "./prs.ts"
-import { oneLine, type Prs } from "./shared.ts"
+import { log, oneLine, type OwnPr, type Prs } from "./shared.ts"
 
 // 열린 PR 목록이 있어야 볼 수 있는 작업
 const watching = (row: CloudRecord) => row.state === "running" || row.state === "overdue" || row.state === "pr-open"
 const untold = (row: CloudRecord) => row.failure !== null && !row.notified.failed
 
-// 첫 CI 결과를 기다리는 PR 만 판정한다
+// 충돌과 리뷰 스레드를 보는 간격
+const OPEN_CHECK_MS = 10 * 60_000
+
+// 클라우드 작업이 연 PR 만 판정한다
 function judge(repo: string, prs: Prs, allowNoChecks: boolean, failures: string[]): CloudPrs {
   const ci: NonNullable<StepState["ci"]> = {}
   const ciNames = new Map<number, string[]>()
   const ciStale = new Set<number>()
-  const waiting = new Set(cloudRecords(repo).flatMap((row) => (row.state === "pr-open" && row.pr !== null && !row.notified.ci ? [row.pr] : [])))
+  const waiting = new Set(cloudRecords(repo).flatMap((row) => (row.state === "pr-open" && row.pr !== null ? [row.pr] : [])))
+  const rules = new Map<string, Names>()
   for (const pr of prs.ok ? prs.mine.filter((one) => waiting.has(one.number)) : []) {
-    let names: Names
-    try {
-      names = requiredNames(repo, pr.host, pr.slug, pr.base)
-    } catch (error) {
-      names = { ok: false, error: oneLine(error) }
+    let names = rules.get(pr.base)
+    if (!names) {
+      try {
+        names = requiredNames(repo, pr.host, pr.slug, pr.base)
+      } catch (error) {
+        names = { ok: false, error: oneLine(error) }
+      }
+      rules.set(pr.base, names)
     }
     if (!names.ok) {
       ciStale.add(pr.number)
@@ -52,6 +63,34 @@ function judge(repo: string, prs: Prs, allowNoChecks: boolean, failures: string[
     ciNames.set(pr.number, names.names)
   }
   return { prs, ci, ciNames, ciStale }
+}
+
+// 이 저장소의 기준 브랜치마다 한 번 받아 PR 의 충돌을 본다
+function conflictsIn(repo: string, unread: (reason: string) => void): (pr: OwnPr) => string[] | null {
+  const bases = new Map<string, ReturnType<typeof baseHead>>()
+  return (pr) => {
+    if (!bases.has(pr.base)) bases.set(pr.base, baseHead(repo, pr.base))
+    const base = bases.get(pr.base)!
+    const fetched = base.ok ? fetchPrHead(repo, { number: pr.number, headRefName: pr.branch, headRefOid: pr.head, isCrossRepository: false }) : base
+    const merged = base.ok && fetched.ok ? conflicts(repo, base.sha, pr.head) : null
+    if (merged?.ok) return merged.conflict ? merged.files : []
+    unread(`#${pr.number} 의 충돌을 확인하지 못했다: ${oneLine(merged ? merged.error : !fetched.ok ? fetched.error : "")}`)
+    return null
+  }
+}
+
+function relayOpen(place: CloudPlace, mine: OwnPr[], deliver: SendCloud): string[] {
+  const now = Date.now()
+  const due = (row: CloudRecord) => now - (row.openCheckedAt ?? 0) >= OPEN_CHECK_MS
+  const looked = (row: CloudRecord) => {
+    // 이미 다른 세션에 보낸 틱에는 보낼 수 없으므로 간격을 쓰지 않고 다음 틱에 본다
+    if (!due(row) || sentThisTick(place)) return false
+    updateCloudRecord(place.repo, row.id, (entry) => void (entry.openCheckedAt = now))
+    return true
+  }
+  // 읽지 못한 것은 다음에 다시 본다. 알릴 일이 아니라 로그에만 남긴다
+  const unread = (reason: string) => log(`CLOUD-OPEN-SKIP ${repoName(place.repo)} ${reason}`)
+  return relayOpenProblems(place, mine, { conflict: conflictsIn(place.repo, unread), threads: () => null, unread }, deliver, looked)
 }
 
 // 이 루프가 볼 작업이 있는지. 기록만 보고 없으면 Orca 도 부르지 않는다
@@ -70,8 +109,9 @@ async function track(ctx: StepContext, repo: string, deliver: SendCloud): Promis
   if (unlinked) failures.push(unlinked)
   const allowNoChecks = allowNoChecksOf(config)
   // 담당 저장소의 기준 브랜치를 받는 다른 단계가 없어 늘 빠른 틱처럼 이 단계가 받는다
-  const place = { repo, runs: ctx.runs, primary: ctx.primary, allowNoChecks, kind: "fast" as const }
+  const place = { repo, runs: ctx.runs, primary: ctx.primary, allowNoChecks, kind: "fast" as const, autoMerge: autoMergeConfig(config), tickKey: ctx }
   failures.push(...((await sendCloudNotices(place, judge(repo, prs, allowNoChecks, failures), deliver)) ?? []))
+  if (prs.ok) failures.push(...relayOpen(place, prs.mine, deliver))
   return failures
 }
 
@@ -91,7 +131,7 @@ export async function trackCoveredClouds(ctx: StepContext, _state: StepState): P
     const failed = (error: unknown) => [oneLine(error)]
     await inCoveredRepo(async (home) => {
       const deliver: SendCloud = (kind, _pr, row, text, run) => {
-        const body = `${withRepoName(`${row.id} ${row.title}`, repo)}\n${text}\n이 작업의 orch 명령에는 --repo ${shQuote(repo)} 를 붙인다`
+        const body = `${withRepoName(`${row.id} ${row.title}`, repo)}\n${text}\n이 작업의 orch 명령에는 --repo ${shQuote(repo)} 를 붙인다. orch worker send 에는 붙이지 않고 메인 저장소에서 부른다`
         home(() => sendNotice(kind, null, body, run, ctx.repo))
       }
       if (!due(ctx, repo)) return home(() => settle([]))

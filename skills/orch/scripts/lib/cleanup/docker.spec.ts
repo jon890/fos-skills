@@ -1,4 +1,7 @@
 import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, test } from "node:test"
 import { ConfigError } from "../config.ts"
 import {
@@ -17,7 +20,7 @@ import {
   worktreeContainers,
 } from "./docker.ts"
 import type { Container, Image, Reclaim, Runner } from "./docker.ts"
-import type { DockerIndex, DockerResources } from "./docker-index.ts"
+import type { DockerIndex, DockerResources } from "./docker-index.schema.ts"
 import type { RunResult } from "../proc.ts"
 
 const WT = "/repo/worktrees/feat-a"
@@ -197,6 +200,21 @@ describe("worktreeContainers", () => {
   })
 })
 
+test("링크로 이은 경로에서 띄운 compose 컨테이너도 지운 워크트리의 것이다", () => {
+  const top = realpathSync(mkdtempSync(join(tmpdir(), "docker-link-")))
+  try {
+    mkdirSync(join(top, "real"))
+    symlinkSync(join(top, "real"), join(top, "link"))
+    const picked = worktreeContainers([compose("a", "feat-a", join(top, "link/feat-a/infra")), compose("b", "feat-b", join(top, "link/feat-b"))], [join(top, "real/feat-a")])
+    assert.deepEqual(
+      picked.map((v) => v.container.id),
+      ["a"],
+    )
+  } finally {
+    rmSync(top, { recursive: true, force: true })
+  }
+})
+
 describe("ruleContainers", () => {
   const rules = dockerRules({
     docker: { containers: [{ label: "fos-assistant.temp", name: "mysql-migration-check-(?<pid>\\d+)" }, { label: "fos-assistant.temp" }] },
@@ -282,7 +300,29 @@ describe("ruleImages", () => {
   })
 })
 
+test("이미지의 최근 순서는 시간대가 달라도 시각으로 정하고, 만든 시각을 모르는 이미지는 남긴다", () => {
+  const rules = dockerRules({ docker: { images: [{ repository: "app" }] } }).images
+  const image = (tag: string, created: string): Image => ({ repository: "app", tag, id: `sha256:${tag}`, created })
+  const verdicts = ruleImages([image("seoul", "2026-12-24T09:00:00.1+09:00"), image("utc", "2026-12-24T02:00:00Z"), image("unknown", ""), image("zero", "0001-01-01T00:00:00Z")], [], rules)
+  assert.deepEqual(Object.fromEntries(verdicts.map((v) => [v.image.tag, v.remove])), { utc: false, seoul: true, unknown: false, zero: false })
+})
+
 describe("dockerCleanup", () => {
+  test("멈춰서 지우려던 규칙 컨테이너가 그사이 다시 켜졌으면 강제로 지우지 않고 남긴다", () => {
+    const { runner, calls } = fakeDocker({ containers: [box("a", "dev", { labels: { app: "dev" }, running: false })] })
+    const restarted: Runner = (args) => {
+      const done = runner(args)
+      return args[0] === "rm" && !args.includes("-f") ? fail("Error response from daemon: cannot remove container: container is running") : done
+    }
+    const { lines, log } = collect()
+    dockerCleanup({ rules: dockerRules({ docker: { containers: [{ label: "app=dev" }] } }), apply: true, log, runner: restarted })
+    assert.deepEqual(
+      calls.filter(([cmd]) => cmd === "rm"),
+      [["rm", "-v", "a"]],
+    )
+    assert.match(lines[0], /^Docker 컨테이너 남김 dev \(a\): 삭제 실패/)
+  })
+
   test("워크트리 귀속 컨테이너를 익명 볼륨과 함께 지우고 프로젝트 네트워크를 지운다", () => {
     const { runner, calls } = fakeDocker({
       containers: [compose("a", "feat-a", WT), compose("d", "company", "/work/company")],

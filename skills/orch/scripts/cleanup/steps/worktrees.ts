@@ -91,6 +91,7 @@
 //     - 커밋 안 된 변경이 있다
 //     - 주 checkout 에 같은 내용이 없는 설정 파일(`.env` 류, `*.local.*`)이 있다(remove-worktree.ts 파일 맨 위 설명의 「무시된 설정 파일」)
 //     - 원격에도 머지된 PR HEAD 에도 없는 커밋이 있다
+//     - 진행 중인 rebase, git am, merge 가 있다(remove-worktree.ts 파일 맨 위 설명의 「진행 중인 rebase」)
 //     - 안에 다른 워크트리가 있다. git 이 무시하는 폴더에 있으면 `git worktree remove` 가 막지 않고 함께 지운다.
 //       터미널을 닫기 전에 보고, 기다리는 사이 생길 수 있어 지우기 바로 앞에서 다시 본다.
 //       --kill-holders 이고 닫을 터미널이 없으면 바깥 폴더를 쥔 프로세스를 먼저 끈 뒤 남긴다
@@ -116,7 +117,7 @@
 //       - --run 과 상관없이 모든 Run 의 worker 행 가운데 그 실경로를 쓰는 살아 있는 dispatch 가 없다. 다른 PR 의 리뷰나 일반 작업이
 //         그 경로를 이어 쓸 수 있고, 터미널 없는 구조화 worker 는 터미널 목록으로 보이지 않는다. 목록을 읽지 못하면 남긴다
 //       - 모든 Run 의 살아 있는 dispatch 지시서 가운데 같은 번호의 리뷰 지시서가 없다. 목록을 읽지 못하면 남긴다
-//       - 커밋 안 된 변경과 주 checkout 에 없는 설정 파일이 없다(위 「건너뜀」 과 같다)
+//       - 커밋 안 된 변경과 주 checkout 에 없는 설정 파일, 진행 중인 rebase, git am, merge, 안쪽의 다른 워크트리가 없다(위 「건너뜀」 과 같다)
 //       - 그 경로를 작업 디렉터리로 쓰는 프로세스가 없고, 그 경로에 Orca 터미널이 없다
 //       - 그 경로의 가장 최근 dispatch 가 끊기지 않았다(「남기는 워크트리」 의 끊긴 worker. 검증 워크트리도 같다)
 //       - HEAD 가 원격 추적 브랜치나 그 PR 의 head 에 들어 있다. 리뷰하며 만든 커밋은 브랜치가 없어 지우면 사라진다.
@@ -152,11 +153,12 @@
 //       - HEAD reflog 에 나온 커밋이 모두 로컬 브랜치나 원격 추적 브랜치에 있다. 워크트리에서 커밋하고 다른 커밋으로 옮겼으면
 //         reflog 만 그 커밋을 가리키고, 워크트리와 함께 사라진다. 처음 만든 커밋은 보지 않는다
 //       - 안쪽에 다른 워크트리가 없다
-//       - 6시간 전에 지우거나 HEAD 가 옮겨졌으면 git 이 추적하는 파일에 변경이 없다
+//       - 6시간 전에 지우거나 HEAD 가 옮겨졌으면 git 이 추적하는 파일에 변경이 없고, 멈춘 rebase, git am, merge 가 없다
 //     같은 경로에 이 정리가 읽은 worker 행이나 띄우기 기록이 있으면 낡은 기록으로 보고 보통 판정을 따른다.
 //     그 밖의 커밋 안 된 변경, 추적하지 않는 파일, 무시된 설정 파일은 막지 않는다. 검증은 의존성 설치와 빌드 산출물을 남기는 것이 보통이고 코드를 고치지 않는다.
 //     출력은 `검증 워크트리를 지울 것 <경로> (기록 <이름>)`, `검증 워크트리 삭제 …`, `남김 검증 워크트리 <경로> (기록 <이름>): <이유>` 다.
-//     워크트리가 사라진 기록은 저장소의 워크트리를 다 본 뒤 지운다. 줄은 `검증 워크트리 기록 정리 <이름>: 워크트리가 없다` 다
+//     워크트리가 사라진 기록은 저장소의 워크트리를 다 본 뒤 지운다. 지우다 끊겨 등록과 `.git` 없이 폴더만 남은 것도 사라진 것이고,
+//     그 폴더는 아래 「워크트리 자리에 남은 폴더」 가 본다. 줄은 `검증 워크트리 기록 정리 <이름>: 워크트리가 없다` 다
 //     (dry-run 은 `검증 워크트리 기록을 지울 것 <이름>`). Run 범위로 좁힌 정리(guardWorktrees)에서는 하지 않는다.
 //
 // 옛 검증 워크트리(워크트리마다. 기록 없는 브랜치 없는 워크트리):
@@ -187,7 +189,7 @@
 //     `git worktree remove` 를 하지 않아 남는다. 브랜치가 없어 위 판정에 걸리지 않는다.
 //     먼저 `git worktree prune` 으로 폴더가 이미 없는 등록을 지운다(dry-run 은 `-n` 으로 무엇을 지울지만 낸다).
 //     그다음 저장소 폴더 밖의 detached 워크트리마다 아래가 모두 참이면 `git worktree remove` 로 지운다.
-//       - 커밋 안 된 변경과 주 checkout 에 없는 설정 파일이 없다(위 「건너뜀」 과 같다)
+//       - 커밋 안 된 변경과 주 checkout 에 없는 설정 파일, 진행 중인 rebase, git am, merge, 안쪽의 다른 워크트리가 없다(위 「건너뜀」 과 같다)
 //       - 그 경로를 작업 디렉터리로 쓰는 프로세스가 없고, 그 경로에 Orca 터미널이 없다
 //       - HEAD 가 원격 추적 브랜치 어딘가에 들어 있다. 아니면 그 커밋이 사라진다
 //     저장소 폴더 안(`worktrees/` 아래 같은 곳)의 detached 워크트리는 코디네이터가 쓰는 것일 수 있어 건드리지 않는다.
@@ -268,9 +270,9 @@
 //     `gh pr merge` 로 바로 머지해 배포 확인, 업무 완료, 보드 done 이 빠진 PR 을 코디네이터가 알게 하려는 것이다.
 //     worker 터미널과 dispatch 는 여기서 닫고 반납하므로, 마무리를 뒤늦게 돌려도 정리는 다시 할 일이 없다
 import type { Args, Json, Log, Pr, Report, Sweep, Terminal, VerifyOverlaps } from "./shared.ts"
-import { BY_NO_PR, BY_PR, RUN_TIMEOUT_SEC, dirty, git, keepMarkReason, lockedWorktrees, readText, resourceOf, run, truthy, under, worktrees } from "./shared.ts"
+import { BY_NO_PR, BY_PR, RUN_TIMEOUT_SEC, dirty, git, keepMarkReason, lockedWorktrees, readText, rebasingBranch, resourceOf, run, truthy, under, worktrees } from "./shared.ts"
 import { HolderLookupError, REAL_HOST, describe, holderPids, holdersOf, onlyIdleShells, sessionEndHooks, stopHolders, waitFree } from "./processes.ts"
-import { unsaved } from "../remove-worktree.ts"
+import { stoppedWork, unsaved } from "../remove-worktree.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import type { Verdict } from "../../lib/worker/worker-state.ts"
 import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
@@ -377,12 +379,12 @@ function inPrHead(repo: string, commit: string, n: number): boolean {
   return git(repo, "merge-base", "--is-ancestor", commit, pr.head).code === 0
 }
 
-// path 안에 있는 다른 워크트리의 실경로
+// path 안에 있는 다른 워크트리의 실경로. 폴더가 없어지고 등록만 남은 것은 잃을 것이 없어 뺀다
 function nestedWorktrees(repo: string, path: string): string[] {
   const target = realPath(path)
   return worktrees(repo)
     .map(([other]) => realPath(other))
-    .filter((other) => other !== target && under(other, target))
+    .filter((other) => other !== target && under(other, target) && existsSync(other))
 }
 
 // 지우고 버리는 detached 워크트리. 리뷰 워크트리는 PR 번호, 검증 워크트리는 띄우기 기록의 지시서로 알아본다
@@ -437,6 +439,7 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
   }
   const loss = unsaved(path, mainCheckout(repo))
   if (loss) return skip(loss)
+  if (nestedWorktrees(repo, path).length) return skip("안에 다른 워크트리가 있다")
   const pids = holderPids(path, REAL_HOST)
   if (pids.length) return skip(`그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`)
   if (terminalsAt(terminals, path).length) return skip("Orca 터미널이 있다")
@@ -454,6 +457,8 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
     log(`${noun}를 지울 것 ${path} (${tag})`)
     return
   }
+  // PR 을 읽고 받는 사이에 생긴 커밋은 워크트리와 함께 사라진다
+  if (git(path, "rev-parse", "HEAD").out !== head.out) return skip("HEAD 가 확인한 뒤 바뀌었다")
   const origin = kind.kind === "verify" ? originBranch(path) : null
   const done = git(repo, "worktree", "remove", path)
   if (done.code === 0) {
@@ -477,6 +482,7 @@ async function sweepDetached(repo: string, path: string, args: Args, terminals: 
   if (under(realPath(path), realPath(repo))) return skip("브랜치가 없다(detached)", `건너뜀 ${path}: 브랜치가 없다(detached)`)
   const loss = unsaved(path, mainCheckout(repo))
   if (loss) return skip(loss, `건너뜀 detached ${path}: ${loss}`)
+  if (nestedWorktrees(repo, path).length) return skip("안에 다른 워크트리가 있다", `건너뜀 detached ${path}: 안에 다른 워크트리가 있다`)
   const pids = holderPids(path, REAL_HOST)
   if (pids.length) {
     const reason = `그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`
@@ -543,9 +549,16 @@ function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord): void
   const lost = lostCommit(path, record, head)
   if (lost && lost === head.sha && head.moved) return keep(`HEAD 가 만든 커밋 ${record.sha} 에서 원격에 없는 ${head.sha} 로 움직였다`)
   if (lost) return keep(`HEAD 가 거쳐 간 커밋 ${lost} 이 어느 브랜치에도 없다`)
-  const inner = innerWorktree(listed, path)
+  const inner = innerWorktree(
+    listed.filter((worktree) => existsSync(worktree.path)),
+    path,
+  )
   if (inner) return keep(`안에 다른 워크트리가 있다(${inner})`)
-  if ((early || head.moved) && trackedChanges(path)) return keep("git 이 추적하는 파일에 변경이 있다")
+  if (early || head.moved) {
+    if (trackedChanges(path)) return keep("git 이 추적하는 파일에 변경이 있다")
+    const stopped = stoppedWork(path)
+    if (stopped) return keep(stopped)
+  }
   if (!args.apply) {
     log(`검증 워크트리를 지울 것 ${path} (${tag})`)
     return
@@ -573,7 +586,8 @@ function dropVanishedVerify(repo: string, args: Args, log: Log): void {
   if (args.guardWorktrees?.get(repo) || !verifyOverlaps(repo, args)?.saved) return
   const live = new Set(worktrees(repo).map(([path]) => realPath(path)))
   for (const record of verifyRecords(repo)) {
-    if (live.has(record.path) || existsSync(record.path)) continue
+    // 지우다 .git 까지 지우고 끊기면 등록은 prune 되고 폴더만 남는다. 기록을 지워야 sweepResidue 가 그 폴더를 본다
+    if (live.has(record.path) || existsSync(join(record.path, ".git"))) continue
     if (!args.apply) {
       log(`검증 워크트리 기록을 지울 것 ${record.name}`)
       continue
@@ -1055,7 +1069,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     remotes.push({ branch, plan })
     if (forced || !(specsKept(s, m.pr) || (m.pr?.state !== "MERGED" && unsuccessfulKept(s, mine)))) {
       const specGuard = specsDir ? await liveSpecsAllRuns(args) : null
-      trashLaunchedSpecs(repo, specsDir, path, false, log, specGuard, args.trash)
+      trashLaunchedSpecs(repo, specsDir, path, branch, false, log, specGuard, args.trash)
       deleteSpecFiles(specsDir, name, false, log, specGuard, branch, m.pr, args.trash)
     }
     return
@@ -1115,7 +1129,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   remotes.push({ branch, plan })
   if (forced || !(specsKept(s, m.pr) || (m.pr?.state !== "MERGED" && unsuccessfulKept(s, mine)))) {
     const specGuard = specsDir ? await liveSpecsAllRuns(args) : null
-    trashLaunchedSpecs(repo, specsDir, path, true, log, specGuard, args.trash)
+    trashLaunchedSpecs(repo, specsDir, path, branch, true, log, specGuard, args.trash)
     deleteSpecFiles(specsDir, name, true, log, specGuard, branch, m.pr, args.trash)
   }
 }
@@ -1151,7 +1165,7 @@ export async function cleanupWorktrees(ctx: StepContext, state: StepState): Prom
   }
   dropVanishedVerify(repo, args, log)
   await sweepResidue(s, terminals)
-  const remaining = new Set(worktrees(repo).map(([, branch]) => branch))
-  remaining.add(git(repo, "branch", "--show-current").out)
+  const remaining = new Set(worktrees(repo).map(([path, branch]) => branch || rebasingBranch(path)))
+  remaining.add(git(repo, "branch", "--show-current").out || rebasingBranch(repo))
   return { report: s.report, remaining }
 }

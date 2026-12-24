@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs"
-import { dirname, join, relative } from "node:path"
+import { basename, dirname, join, relative } from "node:path"
 import { describe } from "node:test"
 import { branches, calls, exists, fx, git, gone, has, inWorld, lacks, remoteBranches, runSweep, save, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
@@ -133,10 +133,94 @@ describe("리뷰 워크트리의 커밋", () => {
     gone(path, await runSweep(["--apply"]))
   })
 
+  test("PR head 를 확인하는 사이에 생긴 커밋이 있으면 남긴다", async () => {
+    const { path, head } = reviewWorktree(74)
+    fx.prViews["74"] = { state: "MERGED", headRefOid: head }
+    const run = fx.git.run.bind(fx.git)
+    let late = ""
+    fx.git.run = (args, call) => {
+      const done = run(args, call)
+      if (!late && args.includes("merge-base") && args.includes(head)) {
+        assert.equal(run(["-C", path, "commit", "-q", "--allow-empty", "-m", "늦게 생긴 커밋"]).code, 0)
+        late = run(["-C", path, "rev-parse", "HEAD"]).stdout.trim()
+      }
+      return done
+    }
+    const out = await runSweep(["--apply"])
+    assert.notEqual(late, "")
+    exists(path, out)
+    has(out, `건너뜀 리뷰 워크트리 ${path} (#74): HEAD 가 확인한 뒤 바뀌었다`)
+  })
+
   test("PR 을 읽지 못하면 남긴다", async () => {
     const { path } = reviewWorktree(73)
     exists(path, await runSweep(["--apply"]))
   })
+})
+
+describe("브랜치 없는 워크트리의 사라질 작업", () => {
+  // 저장소 밖 detached 워크트리와 PR 이 머지된 리뷰 워크트리
+  const kinds: [string, () => string][] = [
+    [
+      "detached",
+      () => {
+        const path = join(fx.tmp, "outside")
+        git("-C", fx.repo, "worktree", "add", "-q", "--detach", path, "origin/main")
+        return path
+      },
+    ],
+    [
+      "리뷰",
+      () => {
+        const path = join(fx.wts, "review-pr-81")
+        git("-C", fx.repo, "worktree", "add", "-q", "-b", "review/pr-81", path, "origin/main")
+        git("-C", path, "checkout", "-q", "--detach", "origin/main")
+        fx.prViews["81"] = { state: "MERGED", headRefOid: git("-C", path, "rev-parse", "HEAD") }
+        return path
+      },
+    ],
+  ]
+  for (const [name, make] of kinds) {
+    test(`${name} 워크트리의 무시된 폴더 안에 다른 워크트리가 있으면 둘 다 남긴다`, async () => {
+      const outer = make()
+      writeFileSync(join(fx.repo, ".git", "info", "exclude"), ".claude/worktrees/\n")
+      const inner = join(outer, ".claude/worktrees/agent-1")
+      mkdirSync(dirname(inner), { recursive: true })
+      git("-C", fx.repo, "worktree", "add", "-q", "-b", "inner-work", inner, "origin/main")
+      const note = join(inner, "note.txt")
+      writeFileSync(note, "아직 커밋하지 않았다\n")
+      for (const args of [[], ["--apply"]]) {
+        const out = await runSweep(args)
+        exists(note, out)
+        has(out, "안에 다른 워크트리가 있다")
+        lacks(out, `지울 것 ${outer}`)
+      }
+    })
+
+    test(`${name} 워크트리에서 rebase 가 멈춰 있으면 남긴다`, async () => {
+      const path = make()
+      // git rebase 는 커밋 안 된 변경을 이 파일이 가리키는 커밋에만 담아 둔다. 그동안 git status 는 깨끗하고 HEAD 는 원격에 있다
+      const autostash = join(fx.repo, ".git", "worktrees", basename(path), "rebase-merge", "autostash")
+      mkdirSync(dirname(autostash), { recursive: true })
+      writeFileSync(autostash, "1".repeat(40))
+      const out = await runSweep(["--apply"])
+      exists(path, out)
+      exists(autostash, out)
+      has(out, "진행 중인 rebase")
+    })
+
+    test(`${name} 워크트리 안쪽 워크트리의 폴더가 없어지고 잠긴 등록만 남았으면 막지 않는다`, async () => {
+      const path = make()
+      // 실제 git 의 worktree prune 은 잠긴 등록을 남긴다. 메모리 git 은 폴더가 없으면 지우므로 목록에 끼워 넣는다
+      const entry = `worktree ${join(path, "in/agent")}\nHEAD ${"a".repeat(40)}\nbranch refs/heads/inner\nlocked claude agent\n\n`
+      const run = fx.git.run.bind(fx.git)
+      fx.git.run = (args, call) => {
+        const done = run(args, call)
+        return args.join(" ").endsWith("worktree list --porcelain") ? { ...done, stdout: `${done.stdout.trimEnd()}\n\n${entry}` } : done
+      }
+      gone(path, await runSweep(["--apply"]))
+    })
+  }
 })
 
 describe("머지 커밋에만 있는 변경", () => {

@@ -136,6 +136,16 @@ describe("임시 폴더의 조각", () => {
     assert.deepEqual(checkChanges(root), ["skills/orch/changes/sub: 파일이 아니다"])
   })
 
+  test("CHANGELOG.md 가 없는 폴더의 조각은 적용되지 않는다고 내고, 머지된 뒤에는 경고하고 남긴다", () => {
+    write("skills/orhc/changes/add-queue.minor.md", "- 큐를 더했다\n")
+    mkdirSync(join(root, "skills/empty/changes"), { recursive: true })
+
+    const problem = "skills/orhc/changes/add-queue.minor.md: 폴더에 CHANGELOG.md 가 없어 적용되지 않는다"
+    assert.deepEqual(checkChanges(root), [problem])
+    assert.deepEqual(apply(), { applied: [], dropped: [], warnings: [`${problem}. 건너뛴다`] })
+    assert.ok(existsSync(join(root, "skills/orhc/changes/add-queue.minor.md")))
+  })
+
   test("minor 조각은 버전을 올리고 절을 쓰고 조각 폴더를 지운다", () => {
     write("skills/orch/changes/add-queue.minor.md", "- 큐를 더했다\n- 설정을 더했다\n")
 
@@ -277,6 +287,15 @@ describe("임시 폴더의 조각", () => {
       ["orch2", "5.16.0"],
       ["orch2", "5.17.0"],
     ])
+  })
+
+  test("순서를 모르는 조각은 같은 경로가 여러 번 더해진 기록에서도 아는 조각의 뒤다", () => {
+    write("skills/orch/changes/aaa.minor.md", "- 순서를 모름\n")
+    write("skills/orch/changes/zzz.minor.md", "- 머지 기록에 있음\n")
+
+    const reused = "skills/orch/changes/fix-docs.minor.md"
+    apply(reused, reused, reused, "skills/orch/changes/zzz.minor.md")
+    assert.ok(read("skills/orch/CHANGELOG.md").includes("## 5.17.0 (2026-11-04)\n\n- 순서를 모름\n\n## 5.16.0 (2026-11-04)\n\n- 머지 기록에 있음"))
   })
 
   test("다시 쓴 슬러그는 마지막으로 더한 자리를 쓴다", () => {

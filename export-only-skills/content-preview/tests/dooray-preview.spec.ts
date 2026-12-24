@@ -5,6 +5,7 @@ import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
+import { runInNewContext } from "node:vm"
 import { unrenderedFormats } from "../scripts/dooray-preview/generate.ts"
 import { generate, parsePreview } from "./generator.ts"
 import { copyScripts, lines, linkFake, SCRIPTS_DIR, tempDir } from "./helpers.ts"
@@ -1008,4 +1009,19 @@ describe("dooray-preview 표기 검사", () => {
     assert.match(done.stderr, /korean-check 를 찾지 못해 표기 검사를 돌리지 못했다/)
     assert.match(done.stderr, /미리보기를 만들지 않는다/)
   })
+})
+
+test("뷰어를 받지 못하면(오프라인) 빈 화면 대신 본문 원문을 보인다", () => {
+  const done = generate(COMMAND, ["--title", "t", "--md-file", "-"], { input: "첫 문단이다.\n\n둘째 문단이다.\n" })
+  const inline = /<script>([\s\S]*?)<\/script>/.exec(done.html)![1]
+  const viewer = { textContent: "", style: {} as Record<string, string> }
+  const document = {
+    body: { dataset: { mode: "task" } },
+    getElementById: () => ({ textContent: "\n첫 문단이다.\n\n둘째 문단이다.\n" }),
+    querySelector: () => viewer,
+    querySelectorAll: () => [],
+  }
+  runInNewContext(inline, { document })
+  assert.equal(viewer.textContent, "첫 문단이다.\n\n둘째 문단이다.")
+  assert.equal(viewer.style.whiteSpace, "pre-wrap")
 })

@@ -23,9 +23,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } fr
 import { basename, dirname, join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { namesIn, realPath, textOf } from "../fs.ts"
-import { LEFTOVER, LEFTOVER_MS, peek, reclaimDead, release, tryTake } from "../owner-lock.ts"
+import { holderAlive, LEFTOVER, LEFTOVER_MS, modifiedAt, peek, reclaimDead, release, tryTake } from "../owner-lock.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
-import { alive } from "../process.ts"
 import { parseRelaunchHold, type RelaunchHold } from "./relaunch-hold.schema.ts"
 
 const DIR = "relaunch-hold"
@@ -125,7 +124,8 @@ export function lockRelaunch(repo: string, dispatch: string): number | null {
       const seen = peek(file)
       if (seen === null) continue
       const pid = Number(/^(\d+) \S+$/.exec(seen.owner.trim())?.[1] ?? oldHolder(file))
-      if (alive(pid)) return pid
+      // 잠금을 만든 뒤에 시작한 프로세스는 같은 pid 를 다시 받은 다른 프로세스다
+      if (holderAlive(pid, modifiedAt(file))) return pid
       reclaimDead(file, seen)
     }
   })

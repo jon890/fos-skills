@@ -2,13 +2,13 @@
 // 기존 줄의 발견이 종료 코드를 올리면 이 모드를 둔 의미가 없고, 더한 줄의 발견이 「기존 줄」 로 빠지면 금지어가 통과한다. 두 방향을 함께 고정한다.
 // 명령 경로는 helpers.ts 의 DIFF 상수 하나다.
 import assert from "node:assert/strict"
-import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { checkerCode } from "../scripts/check-diff.ts"
 import { DiffGit } from "./diff-git.ts"
 import { isExcluded, readExclusions } from "../scripts/exclude.ts"
-import { CHECK, DIFF, RULES, STYLE, cleanEnv, run as runCommand, tempDir, write, type Commands } from "./helpers.ts"
+import { CHECK, DIFF, RULES, STYLE, cleanEnv, run as runCommand, tempDir, write, type Command, type Commands } from "./helpers.ts"
 
 const GIT_ENV = cleanEnv()
 const memory = new DiffGit()
@@ -319,6 +319,30 @@ describe("옵션과 오류", () => {
       assert.ok(done.stdout.includes("usage:") && done.stdout.includes("--base"), done.stdout)
     }
   })
+  test("바뀐 문서 목록을 git 에서 읽지 못하면 통과로 끝내지 않고 2 다", () => {
+    const root = makeRepo()
+    write(join(root, "doc.md"), OLD + "\n결과를 스윕한다.\n")
+    // 인덱스가 깨지면 기준 커밋은 찾아도 파일 목록 조회만 실패한다
+    for (const broken of ["diff", "ls-files"]) {
+      const git: Command = (args, call) => (args[0] === broken ? { status: 128, stderr: "fatal: index file corrupt\n" } : memory.command(args, call))
+      const done = runCommand(DIFF, { cwd: root, env: GIT_ENV, commands: { git } })
+      assert.equal(done.code, 2, `${broken}: ${done.stdout}`)
+      assert.equal(done.stdout, "")
+      assert.ok(done.stderr.includes("check-diff: 바뀐 문서 목록을 읽지 못했다"), done.stderr)
+    }
+  })
+  test("이름에 「:숫자 」 꼴이 들었거나 - 로 시작하는 파일의 발견도 그 파일의 것으로 읽는다", () => {
+    for (const name of ["회의 10:30 정리.md", "-draft.md"]) {
+      const root = makeRepo()
+      write(join(root, name), "문제 없는 문장이다.\n\n결과를 스윕한다.\n")
+      const done = diff(root)
+      assert.equal(done.code, 1, done.stdout + done.stderr)
+      assert.ok(sections(done.stdout)[0].includes(`\n${name}:3: 금지어`), done.stdout)
+      const given = diff(root, `./${name}`)
+      assert.equal(given.code, 1, given.stdout + given.stderr)
+      assert.ok(sections(given.stdout)[0].includes(`\n./${name}:3: 금지어`), given.stdout)
+    }
+  })
   test("검사기가 2 로 끝나면 그 stderr 를 내고 2 다", () => {
     const root = makeRepo()
     write(join(root, "doc.md"), OLD + "\n더한 문장이다.\n")
@@ -562,6 +586,19 @@ describe("--staged", () => {
     assert.equal(done.code, 2, done.stdout + done.stderr)
     assert.equal(done.stdout, "")
   })
+  test("UTF-8 이 아니던 문서를 UTF-8 로 바꾼 커밋은 막지 않고, 새 금지어는 막는다", () => {
+    const root = makeRepo()
+    writeFileSync(join(root, "old.md"), Buffer.from([0xb9, 0xae, 0xbc, 0xad, 0x0a])) // EUC-KR 로 쓴 "문서"
+    git(root, "add", "--", "old.md")
+    git(root, "commit", "-qm", "euc-kr")
+    stage(root, "old.md", "문서\n")
+    const clean = staged(root)
+    assert.deepEqual([clean.code, clean.stdout, clean.stderr], [0, "", ""])
+    stage(root, "old.md", "문서를 스윕한다\n")
+    const banned = staged(root)
+    assert.equal(banned.code, 1, banned.stdout + banned.stderr)
+    assert.ok(banned.stdout.startsWith("old.md:1: 금지어"), banned.stdout)
+  })
   test("임시 폴더를 남기지 않는다", () => {
     const root = makeRepo()
     const tmp = tempDir()
@@ -717,6 +754,113 @@ describe("--staged", () => {
     }
     const outside = run(DIFF, { cwd: tempDir(), env: cleanEnv({ GIT_CEILING_DIRECTORIES: tempDir() }), args: ["--staged"] })
     assert.equal(outside.code, 2)
+  })
+})
+
+describe("--staged 머지 커밋", () => {
+  const staged = (root: string) => diff(root, "--staged")
+  const commitOn = (root: string, branch: string, files: Record<string, string>) => {
+    git(root, "checkout", "-q", branch)
+    for (const [name, text] of Object.entries(files)) write(join(root, name), text)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", branch)
+  }
+  // work 에서 갈라진 뒤 양쪽이 커밋했고, work 에 main 을 합치는 중이다. files 는 합친 결과다
+  function merging(ours: Record<string, string>, theirs: Record<string, string>, files: Record<string, string>) {
+    const root = makeRepo()
+    git(root, "checkout", "-q", "-b", "work")
+    commitOn(root, "main", theirs)
+    commitOn(root, "work", ours)
+    for (const [name, text] of Object.entries(files)) write(join(root, name), text)
+    git(root, "add", ".")
+    memory.repo(root).merging("main")
+    return root
+  }
+
+  test("base 에서 온 줄은 막지 않고 알리지도 않는다", () => {
+    const theirs = { "doc.md": OLD + "\n결과를 스윕한다.\n", "new.md": "다시 스윕한다.\n" }
+    const root = merging({ "doc.md": "# 우리 문서\n" + OLD }, theirs, { ...theirs, "doc.md": "# 우리 문서\n" + theirs["doc.md"] })
+    assert.deepEqual(Object.values(staged(root)), [0, "", ""])
+  })
+  test("충돌을 풀며 새로 쓴 줄은 막고, 어느 부모에든 있는 줄은 막지 않는다", () => {
+    const root = merging({ "doc.md": OLD + "\n우리 스파이크다.\n" }, { "doc.md": OLD + "\n결과를 스윕한다.\n" }, { "doc.md": OLD + "\n우리 스파이크다.\n결과를 스윕한다.\n합치며 다시 스윕한다.\n" })
+    const done = staged(root)
+    assert.equal(done.code, 1, done.stdout + done.stderr)
+    assert.deepEqual(
+      done.stdout
+        .trimEnd()
+        .split("\n")
+        .map((row) => row.split(": ")[0]),
+      ["doc.md:9"],
+    )
+  })
+  test("합치는 쪽 줄을 고쳤으면 그 줄에 이미 있던 발견은 바꾸기 전 발견이고 새 금지어만 막는다", () => {
+    const root = merging({ "ours.md": "우리 문장이다.\n" }, { "doc.md": OLD + "\n「옛 제목」 을 남긴다.\n" }, { "doc.md": OLD + "\n「옛 제목」 을 스윕한다.\n" })
+    const done = staged(root)
+    assert.equal(done.code, 1, done.stdout + done.stderr)
+    const [fresh, noted = ""] = done.stdout.split("## 바꾸기 전 줄에 있던 발견")
+    assert.match(fresh, /doc\.md:7: 금지어 "스윕"/)
+    assert.ok(!fresh.includes("QUOTE"), fresh)
+    assert.match(noted, /doc\.md:7  실패 \[QUOTE\]/)
+  })
+  test("부모가 셋이면 모든 부모에 없는 줄만 막는다", () => {
+    const root = makeRepo()
+    git(root, "checkout", "-q", "-b", "work")
+    git(root, "checkout", "-q", "-b", "side")
+    commitOn(root, "main", { "a.md": "결과를 스윕한다.\n" })
+    commitOn(root, "side", { "b.md": "새 스파이크다.\n" })
+    commitOn(root, "work", { "c.md": "우리 문장이다.\n" })
+    write(join(root, "a.md"), "결과를 스윕한다.\n")
+    write(join(root, "b.md"), "새 스파이크다.\n")
+    git(root, "add", ".")
+    memory.repo(root).merging("main", "side")
+    assert.deepEqual(Object.values(staged(root)), [0, "", ""])
+    write(join(root, "b.md"), "새 스파이크다.\n합치며 스윕한다.\n")
+    git(root, "add", ".")
+    const done = staged(root)
+    assert.equal(done.code, 1, done.stdout + done.stderr)
+    assert.ok(done.stdout.startsWith("b.md:2: 금지어"), done.stdout)
+  })
+  test("합치는 커밋을 읽지 못하면 통과로 끝내지 않고 2 다", () => {
+    for (const text of ["", "커밋이 아니다\n", `${"f".repeat(40)}\n`]) {
+      const root = makeRepo()
+      write(join(root, "doc.md"), OLD + "\n문제 없는 문장이다.\n")
+      git(root, "add", ".")
+      memory.repo(root).writeMergeHead(text)
+      const done = staged(root)
+      assert.equal(done.code, 2, JSON.stringify(text) + done.stdout)
+      assert.match(done.stderr, /check-diff: 머지하는 커밋을 읽지 못했다/)
+    }
+    const root = makeRepo()
+    write(join(root, "doc.md"), OLD + "\n문제 없는 문장이다.\n")
+    git(root, "add", ".")
+    const broken: Command = (args, call) => (args.includes("--git-path") ? { status: 128 } : memory.command(args, call))
+    assert.equal(runCommand(DIFF, { cwd: root, env: GIT_ENV, args: ["--staged"], commands: { git: broken } }).code, 2)
+  })
+})
+
+describe("BOM 이 있는 문서의 --staged", () => {
+  const BOM = "\ufeff"
+  test("BOM 만 붙은 기존 줄은 새 글로 보지 않고, 더한 줄은 같은 줄 번호로 막는다", () => {
+    const root = initRepo(tempDir())
+    const text = "장애를 트리아지한다.\n둘째 줄이다.\n"
+    write(join(root, "doc.md"), text)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "init")
+    write(join(root, "doc.md"), BOM + text)
+    git(root, "add", ".")
+    assert.equal(diff(root, "--staged").code, 0)
+    write(join(root, "new.md"), `${BOM}---\nname: 스윕\n---\n결과를 스윕한다.\n`)
+    git(root, "add", ".")
+    const done = diff(root, "--staged")
+    assert.equal(done.code, 1, done.stdout + done.stderr)
+    assert.deepEqual(
+      done.stdout
+        .split("\n")
+        .filter((row) => row.startsWith("new.md"))
+        .map((row) => row.split(" (")[0]),
+      ['new.md:4: 금지어 "스윕"'],
+    )
   })
 })
 

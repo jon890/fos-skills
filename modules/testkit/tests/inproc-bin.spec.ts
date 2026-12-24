@@ -64,6 +64,13 @@ describe("가짜 실행 파일 평가", () => {
     assert.match(got.stderr, /깨진 가짜/)
   })
 
+  test("process.exit 을 try/catch 나 finally 로 받는 가짜도 처음 종료 코드로 끝나고 뒤 출력을 내지 않는다", () => {
+    const caught = bin("caught", "try { process.stdout.write('ok'); process.exit(0) } catch { process.stdout.write('caught'); process.exit(9) }")
+    assert.deepEqual(evalNodeBin([caught]), { code: 0, stdout: "ok", stderr: "", timedOut: false })
+    const swallowed = bin("swallowed", "try { process.exit(3) } catch {}\nprocess.stdout.write('after')\nthrow new Error('after')")
+    assert.deepEqual(evalNodeBin([swallowed]), { code: 3, stdout: "", stderr: "", timedOut: false })
+  })
+
   test("node shebang 만 가짜로 알아보고, 실행 함수는 목록 밖 명령을 원래 실행 함수로 넘긴다", () => {
     const shell = bin("shell", "echo hi", "#!/bin/sh")
     assert.equal(isNodeBin(FAKE), true)
@@ -94,5 +101,11 @@ process.stdin.on('end', () => { console.log('end'); process.exit(0) })
     )
     assert.deepEqual(evalNodeBin([server], { input: "hello\nping\n" }), { code: 3, stdout: "pong\n", stderr: "", timedOut: false })
     assert.deepEqual(evalNodeBin([server], { input: "hello\n" }), { code: 0, stdout: "end\n", stderr: "", timedOut: false })
+  })
+
+  test("표준 입력이 비면 data 는 오지 않고 end 만 온다", () => {
+    const counter = bin("counter", "let n = 0\nprocess.stdin.on('data', () => n++)\nprocess.stdin.on('end', () => console.log(n))")
+    assert.equal(evalNodeBin([counter]).stdout, "0\n")
+    assert.equal(evalNodeBin([counter], { input: "x" }).stdout, "1\n")
   })
 })

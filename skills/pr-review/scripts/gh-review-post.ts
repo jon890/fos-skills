@@ -18,6 +18,9 @@
 // 안내 문구는 기본이 「AI 가 작성했습니다」 다. 사람이 미리보기를 보고 등록을 확인한 흐름(pr-review)만
 //   맨 앞에 `--human-reviewed` 를 붙여 「등록 전에 사람이 확인했습니다」 를 쓴다. 자동 등록(리뷰 worker)은 붙이지 않는다.
 //   예: gh-review-post.ts --human-reviewed --batch <owner/repo> ...
+// `--reviewed-commit <SHA>` 는 리뷰한 커밋(40자리)이다. 다른 옵션보다 앞에 두고 `--human-reviewed` 와는 순서를 가리지 않는다.
+//   지금 PR head 와 다르면 줄 번호가 어긋났을 수 있어 등록하지 않고 1 로 끝난다. 같으면 리뷰를 그 커밋에 묶어 등록한다.
+//   주지 않으면 head 를 확인하지 않는다. 답글과 수정 모드는 커밋을 쓰지 않으므로 받지 않는다.
 //
 // 핵심 낱말은 하나 이상 필수다. 그 리뷰에만 있는 문구를 넣는다.
 // 등급 접두사만 보면 접두사가 같은 옛 payload 가 그대로 통과한다.
@@ -28,7 +31,7 @@
 // 호스트는 gh_host.ts 가 저장소 이름으로 찾는다. GH_HOST 로 덮어쓸 수 있다.
 // payload 는 매번 새 임시 파일에 쓰고, 등록 직전에 본문을 검증한다.
 //
-// 종료 코드: 0 등록했다(또는 DRY_RUN 검증을 통과했다), 1 인자 오류·본문/줄 위치 검증 거부·등록 뒤 줄에 붙은 인라인이 모자람,
+// 종료 코드: 0 등록했다(또는 DRY_RUN 검증을 통과했다), 1 인자 오류·본문/줄 위치 검증 거부·리뷰한 커밋이 head 가 아님·등록 뒤 줄에 붙은 인라인이 모자람,
 //   그 밖에는 gh 가 낸 코드
 
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
@@ -37,6 +40,7 @@ import { dirname, join } from "node:path"
 import { spawnSync, write } from "./kit/io.ts"
 import { PY_SPACE, pyInt, pyJson, pyReadText, pyStr } from "./kit/py.ts"
 import { isMain } from "./kit/is-main.ts"
+import { findings } from "./check_reply_body.ts"
 import { HostError, resolveHost } from "./gh_host.ts"
 
 const GRADE_RE = /^(🔴 \*\*P0 긴급|🔴 \*\*P1 치명|🟠 \*\*P2 높음|🟡 \*\*P3 보통|🔵 \*\*P4 낮음|⚪ \*\*P5 참고)\*\*$/
@@ -62,8 +66,6 @@ function reviewLimitNotice(repo: string, pr: string): boolean {
 
 const AI_NOTICE = "🤖 이 리뷰는 AI 가 작성했습니다."
 const HUMAN_NOTICE = "🤖 이 리뷰는 AI 가 작성했고, 등록 전에 사람이 확인했습니다."
-// 옛 셸의 grep -E `\b` 는 UTF-8 로케일에서 한글도 낱말 글자로 본다. 그래서 `@claude가` 는 토큰 뒤에 낱말이 이어진 것이다
-const BOT_TOKEN = /(^|[^`])(\/review|@claude|@github-actions|@dependabot)(?![\p{L}\p{N}_])/iu
 const RSTRIP = new RegExp(`${PY_SPACE}+$`)
 const INT = new RegExp(`^${PY_SPACE}*([+-]?)(\\p{Nd}+)${PY_SPACE}*$`, "u")
 
@@ -83,6 +85,9 @@ class Exit extends Error {
     this.code = code
   }
 }
+
+// 봇을 다시 부르는 글이 있는가. 코드 스팬과 코드 블록을 빼는 기준은 회신 검사와 같게 check_reply_body.ts 가 소유한다
+const callsBot = (text: string) => findings(Buffer.from(text)).some(([, kind]) => kind === "재트리거 토큰")
 
 function die(message: string): never {
   write(2, `${message}\n`)
@@ -177,11 +182,26 @@ function validateEditTarget(host: string, repo: string, pr: string, commentId: s
   if (node.viewerDidAuthor !== true) die(`내가 쓴 댓글인지 확인하지 못했습니다: 댓글 ${commentId}. 고치지 않았습니다.`)
 }
 
+// 리뷰를 준비하는 동안 새 커밋이 올라왔으면 멈춘다. 앞 커밋의 줄 번호가 새 diff 범위에 들면 위치 검사로는 거르지 못한다
+function validateReviewedCommit(host: string, repo: string, pr: string, reviewed: string): void {
+  const head = gh(host, ["api", `repos/${repo}/pulls/${pr}`, "--jq", ".head.sha"])
+  if (head === reviewed) return
+  die(`리뷰한 커밋이 지금 PR head 가 아닙니다: 리뷰한 커밋 ${reviewed}, 지금 head ${head || "읽지 못함"}. 새 커밋을 보고 줄 번호를 맞춘 뒤 다시 등록하세요. 등록하지 않았습니다.`)
+}
+
 export function run(argv: string[], env: NodeJS.ProcessEnv = process.env): void {
   const args = [...argv]
   let mode: Mode = "review"
-  const humanReviewed = args[0] === "--human-reviewed"
-  if (humanReviewed) args.shift()
+  let humanReviewed = false
+  let reviewed = ""
+  while (args[0] === "--human-reviewed" || args[0] === "--reviewed-commit") {
+    if (args.shift() === "--human-reviewed") {
+      humanReviewed = true
+      continue
+    }
+    reviewed = (args.shift() ?? "").toLowerCase()
+    if (!/^[0-9a-f]{40}$/.test(reviewed)) die("--reviewed-commit 에는 리뷰한 커밋의 SHA 40자리를 넘기세요.")
+  }
   const notice = humanReviewed ? HUMAN_NOTICE : AI_NOTICE
   if (args[0] === "--reply") {
     mode = "reply"
@@ -199,6 +219,8 @@ export function run(argv: string[], env: NodeJS.ProcessEnv = process.env): void 
     mode = "edit"
     args.shift()
   }
+
+  if (reviewed && (mode === "reply" || mode === "edit")) die("--reviewed-commit 은 답글과 수정 모드에서 쓰지 않습니다.")
 
   let repo: string, pr: string, bodyFile: string
   let filePath = ""
@@ -246,20 +268,21 @@ export function run(argv: string[], env: NodeJS.ProcessEnv = process.env): void 
   }
 
   // 본문 검증 — 옛 payload 가 등록되는 사고를 막는 마지막 검사
-  const read = (path: string) => readFileSync(path, "utf8")
-  let body = read(bodyFile)
+  let body = pyReadText(bodyFile)
+  const bodies = [body]
   let parsedInlines: InlineSpec[] = []
   if (mode === "batch") {
     if (inlines.length < 1) die("묶음 모드는 '--' 뒤에 <파일경로>:<줄번호>:<본문.md> 를 하나 이상 받습니다.")
     parsedInlines = inlines.map(parseInline)
     for (const { file: inlineFile } of parsedInlines) {
       if (!nonEmpty(inlineFile)) die(`본문 파일이 비어 있습니다: ${inlineFile}`)
-      const text = read(inlineFile)
+      const text = pyReadText(inlineFile)
+      bodies.push(text)
       if (!GRADE_RE.test(firstLine(text))) die(`${inlineFile} 의 첫 줄이 색 원과 등급(예: 🟠 **P2 높음**)이 아닙니다.`)
       body += `\n${text.replace(/\n+$/, "")}`
     }
   }
-  const bodyHead = firstLine(read(bodyFile))
+  const bodyHead = firstLine(bodies[0])
   if (mode === "review" || mode === "edit") {
     if (!GRADE_RE.test(bodyHead)) die("본문 첫 줄이 색 원과 등급(예: 🟠 **P2 높음**)이 아닙니다. references/grades.md 의 표기를 확인하세요.")
   } else if (mode === "summary" || mode === "batch") {
@@ -268,8 +291,9 @@ export function run(argv: string[], env: NodeJS.ProcessEnv = process.env): void 
   for (const kw of keywords) {
     if (!body.includes(kw)) die(`본문에 '${kw}' 가 없습니다. 다른 본문일 수 있습니다.`)
   }
-  if (body.split("\n").some((text) => BOT_TOKEN.test(text))) die("본문에 봇 재트리거 토큰이 있습니다. 백틱으로 감싸세요.")
+  if (bodies.some(callsBot)) die("본문에 봇 재트리거 토큰이 있습니다. 백틱으로 감싸세요.")
 
+  if (reviewed) validateReviewedCommit(host, repo, pr, reviewed)
   if (mode === "review" || mode === "batch") {
     const locations = mode === "review" ? [{ path: filePath, line: parseLine(line) }] : parsedInlines
     validateInlineLocations(host, repo, pr, locations)
@@ -305,8 +329,8 @@ export function run(argv: string[], env: NodeJS.ProcessEnv = process.env): void 
   const dir = mkdtempSync(join(tmpdir(), "gh-review-payload."))
   const payload = join(dir, "payload.json")
   try {
-    const send = (data: unknown) => {
-      writeFileSync(payload, `${pyJson(data)}\n`)
+    const send = (data: Record<string, unknown>) => {
+      writeFileSync(payload, `${pyJson(reviewed ? { commit_id: reviewed, ...data } : data)}\n`)
       return JSON.parse(gh(host, ["api", `repos/${repo}/pulls/${pr}/reviews`, "-X", "POST", "--input", payload]))
     }
     const withNotice = (text: string, wrap: (notice: string) => string) => (text.includes(AI_NOTICE) || text.includes(HUMAN_NOTICE) ? text : text + wrap(notice))

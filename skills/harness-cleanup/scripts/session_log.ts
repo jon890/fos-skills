@@ -13,15 +13,16 @@ import { statSync } from "node:fs"
 import { homedir } from "node:os"
 import { iterTextLinesReplace, spawn } from "./io.ts"
 import { pyHead, pyPathCompare } from "../../../modules/kit/py.ts"
-import { exists, isDir, pathName, pathParent, pathParts, pathStem, pjoin, pyRepr, pyre, walk } from "./pylike.ts"
+import { exists, isDir, pathParent, pathParts, pathStem, pjoin, pyRepr, pyre, walk } from "./pylike.ts"
 
 export const MESSAGE_TYPES = ["user", "assistant"]
 // JSON 을 해석하기 전에 거르는 빠른 검사. 최종 판정은 해석한 type 으로 한다
 const MESSAGE_LINE = pyre(/"type":\s*"(?:user|assistant)"/)
 
-// 흔한 토큰 형식과 `키=값` 꼴의 비밀값. 완전하지 않으므로 발췌는 여전히 세션 임시 폴더에만 둔다
+// 흔한 토큰 형식과 `키=값`, JSON 의 `"키": "값"` 꼴의 비밀값. 완전하지 않으므로 발췌는 여전히 세션 임시 폴더에만 둔다
+// 따옴표로 감싼 값은 여는 것과 같은 따옴표(`\"` 처럼 이스케이프된 것 포함)까지, 발췌가 잘려 닫는 따옴표가 없으면 줄 끝까지 가린다
 const SECRET = pyre(
-  /(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?i:bearer)\s+[A-Za-z0-9._~+/=-]{16,}|(?i:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+)/gu,
+  /(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?i:bearer)\s+[A-Za-z0-9._~+/=-]{16,}|(?i:password|passwd|secret|token|api[_-]?key)(?:\\*["'])?\s*[:=]\s*(?:(?<quote>\\*["'])[^\n]*?(?:(?<!\\)\k<quote>\S*|(?=\n|$))|\S+))/gu,
 )
 
 export type Message = Record<string, any>
@@ -90,8 +91,9 @@ export const isSubagent = (path: string): boolean => pathParts(path).includes("s
 // 하위 에이전트 기록도 주 세션 id 로 묶는다
 export function sessionId(path: string, record?: Message | null): string {
   if (record && record.sessionId) return record.sessionId
-  if (isSubagent(path)) return pathName(pathParent(pathParent(path)))
-  return pathStem(path)
+  const parts = pathParts(path)
+  const at = parts.lastIndexOf("subagents")
+  return at > 0 ? parts[at - 1] : pathStem(path)
 }
 
 // 보고에 적는 세션 표기. 앞 8자만 쓴다

@@ -2,6 +2,7 @@ import { LINE_BREAK } from "../../lib/spec/spec.ts"
 import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
 import { isObject } from "../../core/json.ts"
 import { readFileSync } from "node:fs"
+import { join, resolve } from "node:path"
 import { run as runCommand } from "../../lib/proc.ts"
 import { realPath } from "../../lib/fs.ts"
 
@@ -102,6 +103,14 @@ export function worktrees(repo: string): [string, string][] {
     }
   }
   return items.slice(1)
+}
+
+// rebase 로 멈춘 워크트리의 브랜치. 그동안 git 은 브랜치 대신 detached 를 내고 이름은 워크트리의 git 폴더에만 적는다. rebase 중이 아니거나 읽지 못하면 빈 문자열이다
+export function rebasingBranch(path: string): string {
+  const linked = readText(join(path, ".git"))
+  const gitDir = linked === null ? join(path, ".git") : resolve(path, linked.replace(/^gitdir: /, "").trim())
+  const head = readText(join(gitDir, "rebase-merge/head-name")) ?? readText(join(gitDir, "rebase-apply/head-name"))
+  return /^refs\/heads\/(.+)$/.exec(head?.trim() ?? "")?.[1] ?? ""
 }
 
 const ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 }

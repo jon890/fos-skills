@@ -15,6 +15,7 @@
 //         Orca 터미널은 `Orca` → `Orca Helper` → `login` → 로그인 셸로 이어진다(실측). iTerm 이나 VS Code 에서
 //         그 폴더로 들어간 사용자 셸과 language server 는 조상이 그 앱이라 빠진다. 부모를 잃어 launchd(pid 1)
 //         아래로 간 프로세스는 끈다
+//       - 그 경로 밖이나 안쪽의 다른 워크트리에서 일하는 창을 품은 tmux, screen 서버. 그 경로에서 처음 띄운 서버는 다른 폴더의 창도 맡는다
 //     열린 파일로만 그 경로를 쥔 프로세스는 끄지 않는다.
 //     워크트리 삭제를 막는 것은 작업 디렉터리이고, 작업 디렉터리가 밖에 있는 Gradle daemon 같은 프로세스는
 //     다른 워크트리의 빌드도 맡을 수 있다.
@@ -157,6 +158,15 @@ export function startedOutsideOrca(pid: string, rows: Map<string, [string, strin
   }
 }
 
+// 창을 여럿 품는 터미널 서버(tmux, screen)이고 자식 가운데 그 경로 밖이나 안쪽의 다른 워크트리(nested)에서 일하는 것이 있는지. 서버를 끄면 다른 폴더의 창도 함께 죽는다
+function servesOthers(pid: string, nested: string[], rows: Map<string, [string, string]>, holders: Map<string, string>): boolean {
+  if (!/^(?:tmux:?|screen)$/i.test(basename(firstWord(rows.get(pid)?.[1] ?? "")))) return false
+  return [...rows].some(([child, [ppid]]) => {
+    const cwd = holders.get(child)
+    return ppid === pid && (cwd === undefined || nested.some((other) => under(cwd, other)))
+  })
+}
+
 // 끌 pid 목록. 빼는 것은 processes.ts 파일 맨 위 설명의 「남은 프로세스 끄기」 가 정한다.
 function targets(path: string, nested: string[], host: Host, log?: Log): string[] {
   const cwds = host.holderCwds(path)
@@ -166,7 +176,7 @@ function targets(path: string, nested: string[], host: Host, log?: Log): string[
   const chosen: string[] = []
   const skipped: string[] = []
   for (const [pid, cwd] of cwds) {
-    if (keep.has(pid) || nested.some((other) => under(cwd, other)) || startedOutsideOrca(pid, rows, cwds)) skipped.push(pid)
+    if (keep.has(pid) || nested.some((other) => under(cwd, other)) || startedOutsideOrca(pid, rows, cwds) || servesOthers(pid, nested, rows, cwds)) skipped.push(pid)
     else chosen.push(pid)
   }
   if (skipped.length && log) log(`  Orca 밖에서 띄웠거나 다른 워크트리를 쓰는 프로세스라 끄지 않는다: ${describe(skipped, host)}`)

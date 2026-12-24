@@ -554,6 +554,61 @@ describe("QUOTE, DOT", () => {
   })
 })
 
+describe("PARA, CELL", () => {
+  const long = (limit: number) => "긴 글이 이어진다. ".repeat(Math.ceil(limit / 11) + 1).trim()
+  const PARA = long(300)
+  const CELL = long(150)
+  const row = (cell: string) => `| 이름 | 설명 |\n| --- | --- |\n| 값 | ${cell} |\n`
+
+  test("빈 줄 없이 이어진 긴 문단은 첫 줄 번호로 경고하고 실패로 세지 않는다", () => {
+    const done = on(`# 제목\n\n${PARA.replaceAll(". ", ".\n")}\n`)
+    assert.equal(done.code, 0)
+    assert.equal(done.stdout, `${done.path}:3  경고 [PARA] 붙어 보이는 문단이 ${PARA.length}자다(기준 300자): 두세 문장마다 빈 줄로 나누거나 목록으로 쓴다\n`)
+  })
+  test("긴 표 칸은 몇 번째 칸인지와 함께 경고한다", () => {
+    const done = on(row(CELL))
+    assert.equal(done.code, 0)
+    assert.equal(done.stdout, `${done.path}:3  경고 [CELL] 2번째 표 칸이 ${CELL.length}자다(기준 150자): 한두 문장으로 줄이고 나머지는 표 밖의 문단이나 목록으로 뺀다\n`)
+  })
+  test("목록 항목, 인용, 목록 안에 들여쓴 문단도 본다", () => {
+    for (const text of [`- ${PARA}\n`, `1. ${PARA}\n`, `> ${PARA}\n`, `- 항목\n\n    ${PARA}\n`]) assertCaught(text, "PARA")
+  })
+  test("코드 스팬과 링크의 글은 보이는 글자라 센다", () => {
+    assertCaught(`\`${"a".repeat(301)}\` 다.\n`, "PARA")
+    assertCaught(`[${"가".repeat(301)}](a.md)\n`, "PARA")
+  })
+  test("기준과 같은 길이는 잡지 않는다", () => {
+    assertPassed(`${"가".repeat(300)}\n`)
+    assertPassed(row("가".repeat(150)))
+    assertCaught(`${"가".repeat(301)}\n`, "PARA")
+    assertCaught(row("가".repeat(151)), "CELL")
+  })
+  test("빈 줄, 목록 표시, 제목, 표, 코드 블록이 문단을 나눈다", () => {
+    const half = "가".repeat(200)
+    for (const between of ["\n\n", "\n- ", "\n## 제목\n", "\n| 칸 |\n", "\n```\n코드\n```\n", "\n<!-- 메모 -->\n"]) assertPassed(`${half}${between}${half}\n`)
+  })
+  test("코드 블록, 머리말, 주석, 링크 주소와 강조 표시는 세지 않는다", () => {
+    const words = "a ".repeat(200)
+    for (const text of [
+      `\`\`\`\n${words}\n\`\`\`\n`,
+      `    ${words}\n`,
+      `---\ndescription: ${words}\n---\n`,
+      `<!-- ${words} -->\n`,
+      `본문이다. <!-- ${words}\n${words} --> 끝이다.\n`,
+      `[문서](https://example.com/${"a".repeat(400)}) 를 본다.\n`,
+      `[문서][a] 를 본다.\n\n[a]: https://example.com/${"a".repeat(400)}\n`,
+      `주소는 https://example.com/${"a".repeat(400)} 다.\n`,
+      `${"**가**".repeat(100)}\n`,
+      row(`[문서](https://example.com/${"a".repeat(400)}) <!-- ${words} -->`),
+    ])
+      assertPassed(text)
+  })
+  test("코드 스팬 안의 주석 시작 표시와 세로줄은 뒤의 글을 가리지 않는다", () => {
+    assertCaught(`\`<!--\` 를 쓴다.\n\n${PARA}\n`, "PARA")
+    assertPassed(row(`\`a|b\` ${"가".repeat(140)}`))
+  })
+})
+
 describe("제안", () => {
   const all = (text: string, name = "a.md") => {
     const path = write(join(tempDir(), name), text)
@@ -643,7 +698,10 @@ describe("제외 대상", () => {
   test("긴 펜스, 물결표 펜스, 인용과 목록 항목에서 연 펜스 안은 건너뛴다", () => {
     for (const text of ["````md\n```sh\n「설정」 — a\n```\n````\n", "~~~text\n「설정」 — a\n~~~\n", "> ```\n> 「설정」 — a\n> ```\n", "- ```\n  「설정」\n  ```\n"]) assertPassed(text)
   })
-  test("BOM 이 앞에 오면 frontmatter 로 읽지 않는다", () => assertCaught("\ufeff---\nx (a (b)).\n---\n", "NEST"))
+  test("BOM 이 앞에 와도 frontmatter 로 읽고 그 뒤 본문은 검사한다", () => {
+    assertPassed("\ufeff---\nx (a (b)).\n---\n")
+    assertCaught("\ufeff---\nx: y\n---\n본문 (a (b)).\n", "NEST")
+  })
 })
 
 describe("줄 나누기", () => {

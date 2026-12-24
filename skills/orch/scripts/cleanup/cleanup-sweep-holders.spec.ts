@@ -6,6 +6,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { HOOK, type Proc, type Row, branches, calls, exists, fx, git, gone, has, idleShell, lacks, runSweep, squashMerge, sweepCalls, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { withRun } from "../lib/proc.ts"
+import { liveTerminals } from "./steps/terminals.ts"
 
 function releasedWorkerWithShell(name: string, child = false): string {
   const path = worktree(name)
@@ -173,6 +175,52 @@ describe("worker 가 끝난 뒤에도 경로를 쥔 프로세스 (--kill-holders
     assert.deepEqual(killCalls(), ["kill -TERM 701 702 703", "kill -HUP 701 702", "kill -KILL 701"])
   })
 
+  test("터미널이 많아 기본 목록에서 잘려도 그 경로의 터미널을 찾아 닫고, 셸을 바로 끄지 않는다", async () => {
+    const path = worktree("feat-k9")
+    squashMerge("feat-k9", path)
+    const resource = { worktreeId: `x::${path}`, terminalHandle: "term_z", ownershipState: "owned", releaseState: "retained" }
+    fx.workers = [{ dispatchId: "ctx_k", workerState: "succeeded", dispatchStatus: "completed", agentTerminalHandle: "term_z", resource }]
+    fx.terminals = [
+      { handle: "other", worktreePath: "/other" },
+      { handle: "term_z", worktreePath: path, agentIdentity: "claude" },
+    ]
+    fx.processes = [
+      { pid: 800, ppid: 1, cwd: "/", command: "/Applications/Orca.app/Contents/MacOS/Orca" },
+      { pid: 803, ppid: 800, cwd: path, command: "-/bin/zsh -l", terminal: "term_z" },
+    ]
+    // --limit 을 주지 않으면 첫 하나만 내는 Orca
+    fx.answers.set(join(fx.bin, "orca"), ((args: string[]) => {
+      if (args[0] !== "terminal" || args[1] !== "list" || args.includes("--limit")) return null
+      const { terminals } = JSON.parse(readFileSync(join(fx.tmp, "state.json"), "utf8")) as { terminals: unknown[] }
+      return { code: 0, stdout: JSON.stringify({ ok: true, result: { terminals: terminals.slice(0, 1), truncated: terminals.length > 1 } }), stderr: "", timedOut: false }
+    }) as never)
+    const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
+    has(calls(), "orca terminal close --terminal term_z")
+    assert.deepEqual(killCalls(), [], out)
+    gone(path, out)
+  })
+
+  test("터미널 목록이 잘렸거나 응답이 실패거나 목록이 없으면 읽지 못한 것이다", () => {
+    const answer = (body: object) => withRun(() => ({ code: 0, stdout: JSON.stringify(body), stderr: "", timedOut: false }), liveTerminals)
+    assert.deepEqual(answer({ ok: true, result: { terminals: [{ handle: "t" }] } }), [{ handle: "t" }])
+    assert.equal(answer({ ok: true, result: { terminals: [{ handle: "t" }], truncated: true } }), null)
+    assert.equal(answer({ ok: false, result: { terminals: [] } }), null)
+    assert.equal(answer({ ok: true, result: {} }), null)
+  })
+
+  test("다른 폴더의 창을 품은 tmux 서버는 끄지 않고, 창이 모두 그 경로에 있으면 끈다", async () => {
+    const path = finishedWorkerWithHolders("feat-k10")
+    const server = { pid: 900, ppid: 1, cwd: path, command: "tmux new -s work" }
+    const mine = { pid: 901, ppid: 900, cwd: path, command: "-zsh" }
+    fx.processes = [server, mine, { pid: 902, ppid: 900, cwd: "/other-repo", command: "-zsh" }, { pid: 903, ppid: 902, cwd: "/other-repo", command: "claude" }]
+    const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
+    exists(path, out)
+    assert.ok(remainingPids().has(900) && remainingPids().has(903), out)
+    fx.processes = [server, mine]
+    const again = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
+    gone(path, again)
+  })
+
   test("Orca 가 띄운 프로세스만 끈다", async () => {
     const path = finishedWorkerWithHolders("feat-k7")
     const helper = "/Applications/Orca.app/Contents/Frameworks/Orca Helper.app/Contents/MacOS/Orca Helper"
@@ -211,10 +259,12 @@ describe("worker 가 끝난 뒤에도 경로를 쥔 프로세스 (--kill-holders
       { pid: "SWEEP", ppid: 1, cwd: path, command: "node cleanup-sweep.ts" },
       { pid: 851, ppid: 1, cwd: join(path, "nested"), command: "claude" },
       { pid: 852, ppid: 1, cwd: path, command: "node plugin.js" },
+      { pid: 853, ppid: 1, cwd: path, command: "tmux new -s nested" },
+      { pid: 854, ppid: 853, cwd: join(path, "nested"), command: "-zsh" },
     ]
     const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
     exists(path, out)
-    assert.deepEqual(killCalls(), ["kill -TERM 852"])
+    assert.deepEqual(killCalls(), ["kill -TERM 852"], "안쪽 워크트리의 창을 품은 tmux 서버도 끄지 않는다")
     assert.ok(remainingPids().has(851))
     has(out, "다음 실행에서 다시 시도")
   })

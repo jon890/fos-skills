@@ -213,7 +213,8 @@ function unknownFlag(argv: string[]): string | undefined {
       i += 1
       continue
     }
-    if (!KNOWN_FLAGS.has(name)) return arg
+    // 값을 받지 않는 옵션에 값을 붙인 꼴(`--dry-run=true`)도 거절한다. 흘려보내면 옵션이 꺼진 채 실제로 닫는다
+    if (!KNOWN_FLAGS.has(name) || (arg.includes("=") && !VALUE_FLAGS.has(name))) return arg
   }
   return undefined
 }

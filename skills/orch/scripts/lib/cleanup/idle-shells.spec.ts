@@ -2,7 +2,8 @@
 
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { idleShellVerdict, loginShell } from "./idle-shells.ts"
+import { withRun } from "../proc.ts"
+import { idleShellVerdict, loginShell, orcaTerminals } from "./idle-shells.ts"
 import type { Holder, ShellTerminal } from "./idle-shells.ts"
 
 const PATH = "/w/repo/worktrees/feat"
@@ -17,6 +18,14 @@ describe("loginShell", () => {
     assert.equal(loginShell("zsh"), false)
     assert.equal(loginShell("-node"), false)
     assert.equal(loginShell("node server.js"), false)
+  })
+})
+
+describe("orcaTerminals", () => {
+  test("잘린 목록은 읽지 못한 것이다", () => {
+    const answer = (result: object) => () => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: "", timedOut: false })
+    assert.deepEqual(withRun(answer({ terminals: [shell("t1")], truncated: false }), orcaTerminals), [shell("t1")])
+    assert.equal(withRun(answer({ terminals: [shell("t1")], truncated: true }), orcaTerminals), null)
   })
 })
 

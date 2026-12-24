@@ -1,4 +1,5 @@
 // 열린 PR 목록 한 벌(openPrSnapshotArgs)을 여러 조회가 나눠 쓴다. 쓰는 방식은 openPrSnapshotUse 가 정한다.
+// 체크를 묻지 않는 조회는 이 목록 대신 REST 로 읽은 가벼운 목록을 먼저 나눠 쓴다(gh-rest.ts). 그것을 못 쓰면 여기로 온다.
 // 목록의 정렬은 gh 에 맡기고 head/base 를 거른 뒤 원래 행 수와 필드를 적용한다.
 import { isObject } from "../../core/json.ts"
 import type { RunResult } from "../proc.ts"

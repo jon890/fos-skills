@@ -17,6 +17,7 @@
 //                  dependencies 또는 플러그인 호스트가 제공하는 모듈에 없으면 형식 오류다
 //   migrated_docs  옮긴 영역의 경로 접두. 그 아래 문서의 옛 호출(DOC 줄)을 막는다
 //   min_node       진입들이 보는 최소 Node 버전 [major, minor]
+//   kit_sources, testkit_copies 는 sync-kit.ts 가 쓴다. 뜻은 그 파일의 머리 주석에 있다.
 //   그 밖의 키는 다른 검사가 쓸 수 있어 막지 않는다.
 //
 // 대상 파일: git 이 추적하거나, 추적하지 않았어도 무시하지 않는 파일(scripts/run-tests.ts 와 같은 범위).
@@ -226,7 +227,13 @@ export function checkPackages(files: FileText[]): string[] {
 
 const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"])
 // 정적 문은 줄 머리에서 시작하며 여러 줄에 걸칠 수 있다. 호출은 문자열 인자 하나인 꼴만 본다.
-const STATIC_IMPORTS = [/^[ \t]*(?:import\b|export\b\s*(?:type\s+)?(?=[{*]))(?:(?!^[ \t]*(?:import|export)\b)[^;'"`])*?\bfrom\s*(['"])([^'"\r\n]+)\1/gm, /^[ \t]*import\s*(['"])([^'"\r\n]+)\1/gm]
+// 이름 뒤의 // 주석과 한 줄 안에서 닫는 /* */ 주석은 통째로 넘긴다. 주석 안의 따옴표에서 문이 끊겨 import 를 놓치지 않게 한다.
+// 여러 줄 /* */ 주석 안의 주소(https://)를 // 주석으로 읽지 않게, 뒤에 */ 가 있는 줄은 // 주석으로 보지 않는다.
+// 주석을 여는 / 를 보통 글자로도 읽으면 되짚는 경우가 주석마다 두 배로 늘어, 읽는 방법을 하나로 둔다.
+const STATIC_IMPORTS = [
+  /^[ \t]*(?:import\b|export\b\s*(?:type\s+)?(?=[{*]))(?:(?!^[ \t]*(?:import|export)\b)(?:\/\/(?:(?!\*\/)[^\n])*\n|\/\*(?!\/)(?:(?!\*\/)[^\n])*\*\/|\/(?!\/(?:(?!\*\/)[^\n])*\n|\*(?!\/)(?:(?!\*\/)[^\n])*\*\/)|[^;'"`/]))*?\bfrom\s*(['"])([^'"\r\n]+)\1/gm,
+  /^[ \t]*import\s*(['"])([^'"\r\n]+)\1/gm,
+]
 const CALL_IMPORTS = [/\bimport\s*\(\s*(['"])([^'"\r\n]+)\1\s*\)/g, /\brequire\s*\(\s*(['"])([^'"\r\n]+)\1\s*\)/g]
 const SAMPLE_MARKER = "// runtime-policy: sample"
 

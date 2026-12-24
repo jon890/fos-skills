@@ -222,6 +222,7 @@ if(a[0]==='repo'&&a[1]==='view')say({url:'https://github.com/o/r'});
 if(a[0]==='api'){const p=a[a.length-1];
  if(a.includes('POST')){if(s.postFail)no('HTTP 403');say('')}
  if(p.includes('/commits/abc/check-runs?')){if(!s.checkRuns)no('HTTP 403');say([{check_runs:s.checkRuns}])}
+ if(p.includes('/actions/runs?head_sha=abc')){if(!s.headRuns)no('HTTP 403');say({workflow_runs:s.headRuns})}
  let m=p.match(/actions\\/jobs\\/(\\d+)\\/logs$/);if(m){const l=(s.logs||{})[m[1]];if(l===undefined)no('HTTP 404');say(l)}
  m=p.match(/actions\\/jobs\\/(\\d+)$/);if(m){const j=(s.jobs||{})[m[1]];if(!j)no('HTTP 404');say(j)}
  m=p.match(/actions\\/runs\\/(\\d+)$/);if(m){let r=(s.runs||{})[m[1]];if(Array.isArray(r)){const k='n'+m[1];const n=s[k]||0;s[k]=n+1;fs.writeFileSync(S,JSON.stringify(s));r=r[Math.min(n,r.length-1)]}if(!r)no('HTTP 404');say(r)}
@@ -602,6 +603,7 @@ test("사용법 오류와 git 저장소 밖은 2 다", async (t) => {
   const c = entrySetup(t)
   assert.equal((await c.run(["7", "--job", "1"])).status, 2)
   assert.equal((await c.run(["7", "--max-wait", "5"])).status, 2)
+  assert.equal((await c.run(["7", "--rerun", "--max-wait", ""])).status, 2)
   assert.equal((await c.run(["7"], c.root)).status, 2)
 })
 
@@ -683,4 +685,39 @@ test("대기 중 실행 조회가 한 번 실패해도 다음 조회에서 이�
   const r = await c.run(["7", "--rerun", "--max-wait", "30"])
   assert.equal(r.status, 0, r.stderr)
   assert.ok(r.lines.includes("RERUN https://github.com/o/r/actions/runs/1 A"))
+})
+
+// 같은 HEAD 의 워크플로 실행 목록(actions/runs?head_sha=)의 한 줄
+const headRun = (id: number, status: string, conclusion: string | null) => ({ id, workflow_id: 5, status, conclusion })
+
+test("같은 HEAD 의 새 실행에 밀려 취소된 옛 실행은 실패로 보이지 않고 다시 돌리지 않는다", async (t) => {
+  const c = entrySetup(t)
+  c.setState({
+    pr: prWith([checkRun("Tests (${{ matrix.shard }})", 1, 10, "COMPLETED", "CANCELLED")]),
+    logs: { 10: FAILED_LOG },
+    jobs: { 10: { run_attempt: 1 } },
+    runs: { 1: runOf(1, "completed") },
+    headRuns: [headRun(2, "queued", null), headRun(1, "completed", "cancelled")],
+  })
+  const r = await c.run(["7", "--rerun"])
+  assert.equal(r.status, 3, r.stdout + r.stderr)
+  assert.deepEqual(r.lines, ["PENDING Tests (${{ matrix.shard }})", "NO-FAILED #7 진행 중 1"])
+  assert.ok(!c.gotCalls().some((line) => line.includes("POST")))
+})
+
+test("취소된 옛 실행의 늦게 시작한 후속 job 이 새 실행의 실패를 가리지 않는다", async (t) => {
+  const c = entrySetup(t)
+  c.setState({
+    pr: prWith([{ ...checkRun("Gate", 1, 10, "COMPLETED", "FAILURE"), startedAt: "2026-12-06T00:09:00Z" }, checkRun("Gate", 2, 20, "COMPLETED", "FAILURE")]),
+    logs: { 10: FAILED_LOG, 20: FAILED_LOG },
+    jobs: { 10: { run_attempt: 1 }, 20: { run_attempt: 1 } },
+    runs: { 1: runOf(1, "completed"), 2: runOf(2, "completed") },
+    headRuns: [headRun(2, "in_progress", null), headRun(1, "completed", "cancelled")],
+  })
+  const r = await c.run(["7", "--rerun"])
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.deepEqual(
+    c.gotCalls().filter((line) => line.includes("POST")),
+    ["api -X POST --hostname github.com repos/o/r/actions/runs/2/rerun-failed-jobs"],
+  )
 })

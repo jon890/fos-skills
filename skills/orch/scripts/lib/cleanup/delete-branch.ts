@@ -5,7 +5,7 @@
 // 이 저장소 자신에게 보내는 push 로 지운다. --force-with-lease 가 옛 값을 확인하며 지워 비교와 삭제 사이에 생긴 커밋도 잃지 않는다.
 // `git branch -D` 는 옛 값을 확인하지 않고, `git update-ref -d` 는 다른 워크트리가 쓰거나 rebase 하는 브랜치도 지운다. 이 push 는 그런 브랜치를 거절한다.
 //
-// 결과: deleted 지웠다, gone 이미 없다, moved 확인한 뒤 끝 커밋이 바뀌어 남겼다, refused git 이 거절했거나 rebase 가 쓰고 있어 남겼다.
+// 결과: deleted 지웠다, gone 이미 없다, moved 확인한 뒤 끝 커밋이 바뀌어 남겼다, refused git 이 거절했거나 rebase 가 쓰고 있거나 다른 브랜치의 별칭이라 남겼다.
 // 줄은 내지 않는다. 부르는 쪽이 reason 으로 낸다.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs"
@@ -40,6 +40,9 @@ const RECEIVE_PACK = `git ${RECEIVE_CONFIG.map((pair) => `-c ${pair}`).join(" ")
 
 export function deleteBranch(repo: string, branch: string, checked: string): BranchDelete {
   const ref = `refs/heads/${branch}`
+  // 별칭(symbolic ref)을 push 로 지우면 git 은 별칭이 아니라 가리키는 브랜치를 지운다
+  const alias = git(repo, ["symbolic-ref", "-q", ref])
+  if (alias.code === 0) return { kind: "refused", reason: `${alias.stdout.trim()} 를 가리키는 별칭이다` }
   try {
     if (heldByRebase(repo, ref)) return { kind: "refused", reason: "진행 중인 rebase 가 함께 옮길 브랜치다" }
   } catch (e) {

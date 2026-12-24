@@ -19,6 +19,8 @@ export function runCommand(argv: string[], opts: CommandOptions = {}): CommandRe
     input: opts.input,
     timeout: opts.timeoutMs,
     encoding: "utf8",
+    // 기본 상한 1MB 를 넘으면 자식이 SIGTERM 으로 끊기고 출력이 잘린다. runCommandAsync 처럼 모두 받는다
+    maxBuffer: Infinity,
   })
   const timedOut = (done.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT"
   return { code: done.status, signal: done.signal, stdout: done.stdout ?? "", stderr: done.stderr ?? "", timedOut }

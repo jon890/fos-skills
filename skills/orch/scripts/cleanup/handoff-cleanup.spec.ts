@@ -1,6 +1,6 @@
 // 임시 폴더에서 정리 명령을 직접 부른다. Git, GitHub, Orca 는 메모리에서 응답한다.
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { beforeEach, afterEach, describe, test } from "node:test"
@@ -51,6 +51,8 @@ let orch: string
 let previews: string
 let trash: string
 let worktrees: Map<string, string>
+// rebase 로 멈춰 git 이 브랜치 없이 내는 워크트리의 브랜치
+let rebasing: Set<string>
 let remoteBranches: Set<string>
 let github: HandoffGitHub
 let gitCalls: string[]
@@ -59,6 +61,7 @@ beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "handoff-cleanup-")))
   repo = join(tmp, "repo")
   worktrees = new Map([["main", repo]])
+  rebasing = new Set()
   remoteBranches = new Set(["main"])
   orch = join(repo, ".orch")
   previews = join(repo, "previews")
@@ -106,9 +109,11 @@ function fakeGit(argv: string[], extra: NodeJS.ProcessEnv): RunResult {
     case "rev-parse --path-format=absolute --git-path info/exclude":
       return result(0, `${repo}/.git/info/exclude\n`)
     case "worktree list":
-      return result(0, [...worktrees].map(([branch, dir]) => `${dir}  aaaaaaa [${branch}]\n`).join(""))
+      if (extra.FAKE_WORKTREE_LIST_FAILS === "1") return result(128)
+      return result(0, [...worktrees].map(([branch, dir]) => `${dir}  aaaaaaa ${rebasing.has(branch) ? "(detached HEAD)" : `[${branch}]`}\n`).join(""))
     case "worktree list --porcelain":
-      return result(0, [...worktrees].map(([branch, dir]) => `worktree ${dir}\nHEAD aaaaaaa\nbranch refs/heads/${branch}\n\n`).join(""))
+      if (extra.FAKE_WORKTREE_LIST_FAILS === "1") return result(128)
+      return result(0, [...worktrees].map(([branch, dir]) => `worktree ${dir}\nHEAD aaaaaaa\n${rebasing.has(branch) ? "detached" : `branch refs/heads/${branch}`}\n\n`).join(""))
   }
   if (args[0] === "check-ignore") return result(1)
   // 브랜치의 PR 찾기(steps/prs.ts 의 prCandidates). upstream 이 없는 브랜치로 답한다
@@ -408,6 +413,46 @@ describe("handoff-cleanup", () => {
     assert.equal(existsSync(join(orch, "specs/spec-wt.md")), true)
   })
 
+  test("워크트리 목록을 읽지 못하면 지시서는 옮기지 않는다", async () => {
+    const target = make(".orch/specs/spec-wt.md", spec("feat/wt", "item-done"))
+    worktrees.set("feat/wt", join(tmp, "wt"))
+    const r = await ok(["--apply"], { FAKE_WORKTREE_LIST_FAILS: "1" })
+    assert.equal(existsSync(target), true)
+    assert.match(r.stderr, /워크트리 목록을 읽지 못해 지시서는 옮기지 않는다/)
+  })
+
+  test("rebase 로 멈춘 워크트리는 띄우기 기록의 브랜치로 지시서를 남긴다", async () => {
+    const target = make(".orch/specs/spec-wt.md", spec("feat/wt", "item-done"))
+    const worktree = join(tmp, "wt")
+    worktrees.set("feat/wt", worktree)
+    rebasing.add("feat/wt")
+    make(".orch/state/launched-workers/d1.json", JSON.stringify({ dispatch: "d1", run: "A", worktree, spec: null, branch: "feat/wt" }))
+    await ok(["--apply"])
+    assert.equal(existsSync(target), true)
+  })
+
+  test("rebase 로 멈춘 워크트리는 띄우기 기록이 없어도 git 이 적은 브랜치로 지시서를 남긴다", async () => {
+    const target = make(".orch/specs/spec-wt.md", spec("feat/wt", "item-done"))
+    const worktree = join(tmp, "wt")
+    const state = join(repo, ".git/worktrees/wt/rebase-merge")
+    mkdirSync(state, { recursive: true })
+    writeFileSync(join(state, "head-name"), "refs/heads/feat/wt\n")
+    mkdirSync(worktree)
+    writeFileSync(join(worktree, ".git"), `gitdir: ${dirname(state)}\n`)
+    worktrees.set("feat/wt", worktree)
+    rebasing.add("feat/wt")
+    await ok(["--apply"])
+    assert.equal(existsSync(target), true)
+  })
+
+  test("브랜치를 여럿 적은 지시서는 어느 브랜치든 열린 PR 이 있으면 남긴다", async () => {
+    const target = make(".orch/specs/spec-two.md", "브랜치: `feat/one`\n브랜치: `feat/two`\n보드 항목 id: `item-done`\n")
+    await ok(["--apply"], {}, { open: ["feat/two"] })
+    assert.equal(existsSync(target), true)
+    await ok(["--apply"])
+    assert.equal(existsSync(target), false, "모두 끝나면 옮긴다")
+  })
+
   test("살아 있는 dispatch 가 쓰는 지시서는 남기고 남긴다 줄을 낸다", async () => {
     const target = make(".orch/specs/spec-finished.md", spec("feat/finished", "item-done"))
     const tasks = [{ id: "t1", status: "dispatched", spec: `지시서 ${target} 를 끝까지 읽고 수행한다.` }]
@@ -442,6 +487,17 @@ describe("handoff-cleanup", () => {
     assert.equal(existsSync(join(orch, "specs/spec-finished.md")), true)
   })
 
+  test("보드 본문에 이름이 있어 남기는 폴더 안의 csv 와 .keep 에 적은 최상위 csv 도 남긴다", async () => {
+    writeFileSync(join(repo, "board.json"), JSON.stringify({ items: [{ id: "item-doing", status: "doing", details: ["자료: .orch/keep-me/rows.csv"] }] }))
+    const named = make(".orch/keep-me/rows.csv", "a,b", 9)
+    age(join(orch, "keep-me"), 9)
+    make(".orch/.keep", "pinned.csv\n", 9)
+    const pinned = make(".orch/pinned.csv", "a,b", 9)
+    const other = make(".orch/other.csv", "a,b", 9)
+    await ok(["--apply"])
+    assert.deepEqual([named, pinned, other].map(existsSync), [true, true, false])
+  })
+
   test("오래된 폴더와 미리보기는 보드 파일과 .keep 에 이름이 있으면 남긴다", async () => {
     make(".orch/old-report", null, 4)
     make(".orch/keep-me", null, 4)
@@ -471,6 +527,35 @@ describe("handoff-cleanup", () => {
     ]) {
       assert.equal(existsSync(join(repo, rel)), true, rel)
     }
+  })
+
+  test("폴더 시각이 오래됐어도 안의 파일을 기한 안에 고쳤으면 남긴다", async () => {
+    const note = make(".orch/research/notes.md", "방금 고친 메모", 0)
+    const linked = make("outside/notes.md", "링크로 이은 폴더의 메모", 0)
+    symlinkSync(join(repo, "outside"), join(orch, "linked"))
+    for (const dir of [join(orch, "research"), join(repo, "outside")]) age(dir, 5)
+    lutimesSync(join(orch, "linked"), Date.now() / 1000 - 5 * DAY, Date.now() / 1000 - 5 * DAY)
+    assert.equal((await ok(["--apply"])).stdout.includes("옮김"), false)
+    assert.equal(existsSync(note) && existsSync(linked) && existsSync(join(orch, "linked/notes.md")), true)
+  })
+
+  test("보드 파일이 깨졌으면 폴더와 csv 를 남긴다", async () => {
+    writeFileSync(join(repo, "board.json"), '{"items":[{"id":"item-doing","status":"doing"}')
+    const report = make(".orch/item-doing-report", null, 9)
+    const csv = make(".orch/item-doing-rows.csv", "a,b\n", 9)
+    const r = await ok(["--apply"])
+    assert.equal(existsSync(report) && existsSync(csv), true)
+    assert.match(r.stderr, /폴더와 데이터 파일은 남긴다: 보드를 읽지 못했다/)
+  })
+
+  test("미리보기 폴더를 orch 작업 폴더 안의 다른 이름으로 두어도 열린 승인 카드의 미리보기를 남긴다", async () => {
+    const open = make(".orch/shots/card-1/index.html", "<p>", 9)
+    const csv = make(".orch/shots/card-1/rows.csv", "a,b\n", 9)
+    for (const dir of ["shots/card-1", "shots"]) age(join(orch, dir), 9)
+    const card = { ...pressedCard(1, "card-1", "open", open, 9), closedAt: null, press: null }
+    make(".orch/state/approvals.json", JSON.stringify({ seq: 1, entries: [card] }), 0)
+    await ok(["--apply", "--previews", ".orch/shots"])
+    assert.equal(existsSync(open) && existsSync(csv), true)
   })
 
   test("새 배치의 상태 폴더와 표지 파일은 3일이 지나도 옮기지 않고, 같은 날짜의 모르는 폴더만 옮긴다", async () => {
@@ -665,6 +750,15 @@ describe("handoff-cleanup", () => {
     for (const file of [report, exact]) assert.equal(existsSync(file), true, file)
     for (const rel of [".orch/item-done-report.md", ".orch/loose-report.md"]) assert.equal(existsSync(join(trash, rel)), true, rel)
     for (const file of [finished, other]) assert.equal(existsSync(file), false, file)
+  })
+
+  test("끝나지 않은 보드 항목의 폴더와 .keep 에 적은 폴더 안의 csv 는 남긴다", async () => {
+    make(".orch/.keep", "pinned-note\n", 9)
+    const kept = ["pinned-note/x.csv", "item-doing/deep/data.csv", "item-doing-report/d.csv"].map((rel) => make(`.orch/${rel}`, "a,b\n", 2))
+    const done = make(".orch/item-done-report/d.csv", "a,b\n", 2)
+    await ok(["--apply", "--folder-days", "100"])
+    for (const file of kept) assert.equal(existsSync(file), true, file)
+    assert.equal(existsSync(done), false)
   })
 
   test("관리 폴더 안의 오래된 csv 는 남기고 일반 폴더의 csv 는 옮긴다", async () => {
@@ -921,6 +1015,21 @@ describe("handoff-cleanup", () => {
 
       await ok(["--apply"], done, model)
       assert.equal(existsSync(mine), false)
+    })
+
+    test("머지된 PR 의 살아 있는 worker 가 rebase 로 멈춰 브랜치가 안 보여도 그 PR 폴더를 남긴다", async () => {
+      const path = join(tmp, "wt", "feat-live")
+      worktrees.set("feat-live", path)
+      rebasing.add("feat-live")
+      make(".orch/state/launched-workers/d1.json", JSON.stringify({ dispatch: "d1", run: "run_a", worktree: path, spec: null, branch: "feat-live" }))
+      const mine = make(".orch/from-workers/pr-77/review.md", "검토")
+      const env = {
+        FAKE_RUN_TASKS: JSON.stringify({ run_a: [{ id: "t1", status: "dispatched", spec: "리뷰 지적을 반영한다" }] }),
+        FAKE_WORKERS: JSON.stringify([{ runId: "run_a", taskId: "t1", dispatchId: "d1", dispatchStatus: "dispatched", workerState: "running", resource: { worktreeId: `repo::${path}` } }]),
+      }
+      const r = await ok(["--apply"], env, { states: { "77": "MERGED" }, heads: { "feat-live": 77 } })
+      assert.match(r.stderr, /pr-77: PR 77 의 worker 가 아직 살아 있다/)
+      assert.equal(existsSync(mine), true)
     })
 
     test("CLOSED, MERGED PR 폴더만 옮기고 OPEN, 비슷한 번호와 다른 자료는 남긴다", async () => {

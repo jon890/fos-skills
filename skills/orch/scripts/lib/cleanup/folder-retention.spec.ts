@@ -267,3 +267,35 @@ test("from-workers 판정은 keep 의 이름을 기한이 지나도 후보로 �
     [["knowledge", "nonconforming"]],
   )
 })
+
+test("이름에 PR 번호가 둘이면 모두 끝났을 때만 pr-closed 다", () => {
+  file("pr-12-pr-15-compare/today.md", 0)
+  const judge = (states: [number, string][]) =>
+    handoffCandidates(dir, { now: NOW, days: 7, worktrees: new Set(), prStates: (numbers) => new Map(states.filter(([n]) => numbers.includes(n))) }).map(({ rel, reason, pr }) => ({ rel, reason, pr }))
+  assert.deepEqual(
+    judge([
+      [12, "MERGED"],
+      [15, "OPEN"],
+    ]),
+    [],
+  )
+  assert.deepEqual(judge([[12, "MERGED"]]), [], "상태를 모르는 PR 이 있으면 남긴다")
+  assert.deepEqual(
+    judge([
+      [12, "MERGED"],
+      [15, "CLOSED"],
+    ]),
+    [{ rel: "pr-12-pr-15-compare", reason: "pr-closed", pr: 12 }],
+  )
+})
+
+test(".keep 은 끝의 / 와 한글 자모의 정규형이 달라도 그 이름을 남긴다", () => {
+  file("keep-me/a.md", 9)
+  file(`${"보고서".normalize("NFD")}/a.md`, 9)
+  file("other/a.md", 9)
+  writeFileSync(join(dir, ".keep"), `keep-me/\n${"보고서".normalize("NFC")}\n`)
+  assert.deepEqual(
+    previewCandidates(dir, [], new Map(), keepNames(dir), host).candidates.map(({ rel }) => rel),
+    ["other"],
+  )
+})

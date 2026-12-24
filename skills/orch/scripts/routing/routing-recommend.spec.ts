@@ -122,6 +122,27 @@ test("전체 집계가 없는 이전 스냅샷에서도 크기별 실측과 저�
   assert.match(result.stdout, /small 비용 .*관측 6건/)
 })
 
+test("스냅샷 파일이 깨졌으면 자료가 없는 것으로 보이지 않고 조회 실패 1 로 끝난다", async () => {
+  for (const text of ["{bad", '{"rows": 1}']) {
+    writeFileSync(join(dir, "routing-policy.json"), text)
+    const result = await cli(["--row", "impl-planned"])
+    assert.deepEqual([result.status, result.stdout], [1, ""], text)
+    assert.match(result.stderr, /^ROUTING-RECOMMEND-FAIL .*routing-policy\.json/)
+  }
+})
+
+test("순위를 다시 계산하지 못해 앞 순위를 보일 때 그 이유도 보인다", async () => {
+  savePolicy()
+  const file = join(dir, "routing-policy.json")
+  const snapshot = JSON.parse(readFileSync(file, "utf8"))
+  snapshot.rows.find(({ id }) => id === "impl-planned").held_reason = "순위 입력 읽기 실패"
+  writeFileSync(file, JSON.stringify(snapshot))
+  const result = await cli(["--row", "impl-planned"])
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /순위 입력 읽기 실패/)
+  assert.match(result.stdout, /rank=1/)
+})
+
 test("--row 가 없거나 모델 표에 없는 행이면 사용법 오류 2 로 끝난다", async () => {
   assert.equal((await cli([])).status, 2)
   const result = await cli(["--row", "no-such-row"])

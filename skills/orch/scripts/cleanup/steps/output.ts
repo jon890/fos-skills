@@ -11,31 +11,32 @@ import { dockerShortLine } from "../../lib/cleanup/docker.ts"
 import { isVerdict } from "../../lib/output.ts"
 
 // 짧은 출력(진입점의 orch cleanup sweep, 머지 큐가 이어 준 신호, lib/output.ts)의 줄 하나. output.ts 파일 맨 위 설명의 「짧은 출력」 이다.
+// 워크트리 경로에는 공백이 들 수 있어 `/` 로 시작하면 뒤의 구분자까지 읽는다.
 // ctx.path 는 마지막 `정리 <경로>` 줄의 워크트리다. 그 뒤의 `건너뜀:`, `거부:`, 지울 것 줄이 이 경로를 쓴다.
 // 남김 줄, 실패 줄, 지움 줄 차례로 본다. `원격 브랜치 삭제 실패 b: e` 가 REMOVED 로, `남김 x: 조회 실패` 가 FAILED 로 읽히지 않게 한다
 export type SweepContext = { path: string | null }
 
 const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | null][] = [
-  [/^정리 (\S+) \(/, (m, ctx) => ((ctx.path = m[1]), null)],
+  [/^정리 (\/.+?|\S+) \(\S+, /, (m, ctx) => ((ctx.path = m[1]), null)],
   // 남긴 것. 이유에 「실패」 가 들어도 남김이라 실패 규칙보다 먼저 본다
   // 리뷰, 검증 워크트리는 경로 뒤에 (#<PR>), (<지시서 이름>), (기록 <이름>) 이 붙는다(cleanup/steps/worktrees.ts 의 sweepThrowaway, sweepRecordedVerify)
-  [/^건너뜀 (?:리뷰 워크트리|검증 워크트리|브랜치) (\S+)(?: \([^)]*\))?: (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
-  [/^남김 검증 워크트리 (\S+) \([^)]*\): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
-  [/^옛 검증 워크트리 (\S+): (.*)/, (m) => `KEPT ${m[1]} 옛 검증 워크트리: ${m[2]}`],
+  [/^건너뜀 (?:리뷰 워크트리|검증 워크트리|브랜치) (\/.+?|\S+)(?: \((?:#\d+|기록 [^)]*|[^/]*\.md)\))?: (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  [/^남김 검증 워크트리 (\/.+?|\S+) \([^)]*\): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  [/^옛 검증 워크트리 (\/.+?|\S+): (.*)/, (m) => `KEPT ${m[1]} 옛 검증 워크트리: ${m[2]}`],
   [/^(?:원격 브랜치|리뷰 브랜치|검증 브랜치|브랜치) 남김 (\S+): (.*)/, (m) => `KEPT branch:${m[1]} ${m[2]}`],
   [/^리뷰 흔적 남김 (#\d+): (.*)/, (m) => `KEPT review:${m[1]} ${m[2]}`],
-  [/^(?:지시서를|PR 본문을) 남긴다 (\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  [/^(?:지시서를|PR 본문을) 남긴다 (\/.+?|\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^지시서 남김: (.*)/, (m) => `KEPT specs ${m[1]}`],
-  [/^지시서 첨부를 남긴다 (\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
-  [/^건너뜀 detached (\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  [/^지시서 첨부를 남긴다 (\/.+?|\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  [/^건너뜀 detached (\/.+?|\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^건너뜀: (.*?)\. 다음 실행에서/, (m, ctx) => `KEPT ${ctx.path ?? "-"} ${m[1]}`],
   // remove-worktree 의 거부 줄은 대개 경로로 시작한다. 경로를 두 번 내지 않는다
   [/^거부: (.*)/, (m, ctx) => (ctx.path && m[1].startsWith(ctx.path) ? `KEPT ${m[1]}` : `KEPT ${ctx.path ?? "-"} ${m[1]}`)],
-  [/^없음: (\S+)/, (m) => `KEPT ${m[1]} 없음`],
-  [/^git worktree 가 아니다: (\S+)/, (m) => `KEPT ${m[1]} git worktree 가 아니다`],
-  [/^남김: (.*?) \((\S+)\)(?:\. 근거: (.*))?$/, (m) => `KEPT ${m[2]} ${m[1]}${m[3] ? ` 근거: ${m[3]}` : ""}`],
-  [/^남김 (\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
-  [/^건너뜀 (\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  [/^없음: (\/.+|\S+)/, (m) => `KEPT ${m[1]} 없음`],
+  [/^git worktree 가 아니다: (\/.+|\S+)/, (m) => `KEPT ${m[1]} git worktree 가 아니다`],
+  [/^남김: (남김 표시 \(.*\)|.*?) \((\/.+?|\S+)\)(?:\. 근거: (.*))?$/, (m) => `KEPT ${m[2]} ${m[1]}${m[3] ? ` 근거: ${m[3]}` : ""}`],
+  [/^남김 (\/.+?|\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
+  [/^건너뜀 (\/.+?|\S+): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
   [/^원격 브랜치 정리 건너뜀: (.*)/, (m) => `KEPT remote ${m[1]}`],
   [/^기준 브랜치를 맞추지 않는다: (.*)/, (m) => `KEPT base ${m[1]}`],
   [/^(?:보존 기한이 지난 파일을|머지 큐 로그를) 남긴다 (.*): (.*)/, (m) => `KEPT ${m[1]} ${m[2]}`],
@@ -56,16 +57,16 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^(?:from-workers 산출물|data 자료|미리보기) 옮김 (.*?) -> /, (m) => `REMOVED ${m[1]}`],
   [/^개선 후보 옮김 (.*?\.md) -> /, (m) => `REMOVED ${m[1]}`],
   [/^빈 폴더 삭제 (.*)/, (m) => `REMOVED ${m[1]}`],
-  [/^남은 폴더 옮김 (\S+) -> /, (m) => `REMOVED ${m[1]}`],
-  [/^(?:removed|리뷰 워크트리 삭제|검증 워크트리 삭제|detached 워크트리 삭제) (\S+)/, (m) => `REMOVED ${m[1]}`],
+  [/^남은 폴더 옮김 (\/.+?|\S+) -> /, (m) => `REMOVED ${m[1]}`],
+  [/^(?:removed|리뷰 워크트리 삭제|검증 워크트리 삭제|detached 워크트리 삭제) (\/.+?|\S+)(?: \((?:#\d+|기록 [^)]*|[^/]*\.md)\))?$/, (m) => `REMOVED ${m[1]}`],
   [/^(?:deleted branch|브랜치 삭제|리뷰 브랜치 삭제|검증 브랜치 삭제) (\S+)/, (m) => `REMOVED branch:${m[1]}`],
   [/^검증 워크트리 기록 정리 (\S+): /, (m) => `REMOVED verify-record:${m[1]}`],
   [/^원격 브랜치 삭제 (\S+)/, (m) => `REMOVED remote:${m[1]}`],
   [/(?:^|\s)닫음 (\S+)/, (m) => `REMOVED terminal:${m[1]}`],
   [/^빈 셸을 닫았다: (\S+)/, (m) => `REMOVED terminal:${m[1]}`],
   [/^dispatch release (\S+)/, (m) => `REMOVED dispatch:${m[1]}`],
-  [/^(?:지시서|PR 본문) (?:삭제|옮김) (\S+)/, (m) => `REMOVED ${m[1]}`],
-  [/^지시서 첨부 옮김 (\S+)/, (m) => `REMOVED ${m[1]}`],
+  [/^(?:지시서|PR 본문) (?:삭제|옮김) (\/.+?|\S+)(?: -> .*)?$/, (m) => `REMOVED ${m[1]}`],
+  [/^지시서 첨부 옮김 (\/.+?|\S+)(?: -> .*)?$/, (m) => `REMOVED ${m[1]}`],
   [/^기준 브랜치 fast-forward (\S+)/, (m) => `UPDATED base:${m[1]}`],
   // 지울 것(dry-run)
   [/^(?:보존 기한이 지난 파일을|머지 큐 로그를) 휴지통으로 옮길 것 (.*)/, (m) => `WOULD-REMOVE ${m[1]}`],
@@ -73,16 +74,16 @@ const SWEEP_RULES: [RegExp, (m: RegExpExecArray, ctx: SweepContext) => string | 
   [/^(?:from-workers 산출물을|data 자료를|미리보기를) 휴지통으로 옮길 것 (.*): [^:]*$/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^개선 후보를 휴지통으로 옮길 것 (.*?\.md): /, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^빈 폴더를 지울 것 (.*)/, (m) => `WOULD-REMOVE ${m[1]}`],
-  [/^남은 폴더를 휴지통으로 옮길 것 (\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
+  [/^남은 폴더를 휴지통으로 옮길 것 (\/.+|\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^worktree 와 로컬 브랜치를 지울 것 (\S+)/, (m, ctx) => `WOULD-REMOVE ${ctx.path ?? `branch:${m[1]}`}`],
-  [/^(?:리뷰 워크트리|검증 워크트리|detached 워크트리)를 지울 것 (\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
+  [/^(?:리뷰 워크트리|검증 워크트리|detached 워크트리)를 지울 것 (\/.+?|\S+)(?: \((?:#\d+|기록 [^)]*|[^/]*\.md)\))?$/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^검증 워크트리 기록을 지울 것 (\S+)/, (m) => `WOULD-REMOVE verify-record:${m[1]}`],
   [/^(?:리뷰 브랜치|브랜치)를 지울 것 (\S+)/, (m) => `WOULD-REMOVE branch:${m[1]}`],
   [/^원격 브랜치를 지울 것 (\S+)/, (m) => `WOULD-REMOVE remote:${m[1]}`],
   [/닫을 것:? (\S+)/, (m) => `WOULD-REMOVE terminal:${m[1]}`],
   [/^dispatch 를 release 할 것 (\S+)/, (m) => `WOULD-REMOVE dispatch:${m[1]}`],
-  [/^(?:지시서를|PR 본문을) (?:지울 것|휴지통으로 옮길 것) (\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
-  [/^지시서 첨부를 휴지통으로 옮길 것 (\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
+  [/^(?:지시서를|PR 본문을) (?:지울 것|휴지통으로 옮길 것) (\/.+|\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
+  [/^지시서 첨부를 휴지통으로 옮길 것 (\/.+|\S+)/, (m) => `WOULD-REMOVE ${m[1]}`],
   [/^기준 브랜치를 fast-forward 할 것 (\S+)/, (m) => `WOULD-UPDATE base:${m[1]}`],
   // 주인 없이 남은 것(--orphans). 지우지 않으므로 REMOVED 로 세지 않는다
   [/^주인 없음 (지울 대상|지울 예정) (.*)/, (m) => `ORPHAN-${m[1] === "지울 대상" ? "DELETABLE" : "PLANNED"} ${m[2]}`],

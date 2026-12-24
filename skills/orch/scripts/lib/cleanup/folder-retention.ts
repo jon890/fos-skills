@@ -6,7 +6,7 @@
 //     - `pr-<번호>/`: 그 PR 이 MERGED·CLOSED 면 `pr-closed`. OPEN 이나 상태를 모르면 남긴다
 //     - `pending/<워크트리 이름>/`: 그 이름의 워크트리가 있으면 남긴다. 없고 days 일 넘게 바뀌지 않았으면 `stale`.
 //       워크트리 목록을 읽지 못하면(null) 남긴다
-//     - 두 꼴 밖의 이름: 이름에 `pr-<번호>` 가 있고 그 PR 이 MERGED·CLOSED 면 기한 없이 `pr-closed`.
+//     - 두 꼴 밖의 이름: 이름에 `pr-<번호>` 가 있고 그 PR 이 MERGED·CLOSED 면 기한 없이 `pr-closed`. 번호가 여럿이면 모두 그래야 한다.
 //       그 밖에는 days 일 넘게 바뀌지 않았으면 `nonconforming`. 옛 정리가 `pr-<번호>` 만 봐서 `pr-565-review-…`,
 //       `plan-…-preview.html` 같은 이름이 쌓였다(2026-11-24)
 //     - host.keep 의 이름은 어떤 이유로도 옮기지 않는다. 부르는 쪽이 옮기지 않은 지식 파일이 있으면 `knowledge` 를 넘긴다
@@ -78,7 +78,7 @@ export type DataHost = {
 
 const DAY_MS = 86_400_000
 const PR_DIR = /^pr-([1-9]\d*)$/
-const PR_NUMBER = /(?:^|[^a-z0-9])pr-([1-9]\d*)(?![0-9])/i
+const PR_NUMBER = /(?:^|[^a-z0-9])pr-([1-9]\d*)(?![0-9])/gi
 
 function kind(path: string): "file" | "dir" | null {
   try {
@@ -110,9 +110,13 @@ export function newestMtime(path: string): number {
   return newest
 }
 
-export function prNumberOf(name: string): number | null {
-  const m = PR_NUMBER.exec(name)
-  return m ? Number(m[1]) : null
+function prNumbersOf(name: string): number[] {
+  return [...name.matchAll(PR_NUMBER)].map((m) => Number(m[1]))
+}
+
+// 후보가 딸린 모든 PR. 이름에 번호가 여럿이면 pr 은 그 첫 번호다
+export function prsOf(candidate: RetentionCandidate): number[] {
+  return candidate.pr === null ? [] : prNumbersOf(basename(candidate.path))
 }
 
 export function handoffCandidates(dir: string, host: HandoffHost): RetentionCandidate[] {
@@ -120,7 +124,7 @@ export function handoffCandidates(dir: string, host: HandoffHost): RetentionCand
   const cutoff = host.now - host.days * DAY_MS
   const stale = (path: string) => newestMtime(path) < cutoff
   const found: RetentionCandidate[] = []
-  const owned: { path: string; name: string; pr: number; conforming: boolean }[] = []
+  const owned: { path: string; name: string; prs: number[]; conforming: boolean }[] = []
 
   for (const name of list(dir)) {
     if (host.keep?.has(name)) continue
@@ -136,17 +140,17 @@ export function handoffCandidates(dir: string, host: HandoffHost): RetentionCand
       continue
     }
     const exact = type === "dir" ? PR_DIR.exec(name) : null
-    const pr = exact ? Number(exact[1]) : prNumberOf(name)
-    if (pr !== null) owned.push({ path, name, pr, conforming: exact !== null })
+    const prs = prNumbersOf(name)
+    if (prs.length) owned.push({ path, name, prs, conforming: exact !== null })
     else if (stale(path)) found.push({ path, rel: name, reason: "nonconforming", pr: null })
   }
 
   if (owned.length) {
-    const states = host.prStates([...new Set(owned.map(({ pr }) => pr))])
-    for (const { path, name, pr, conforming } of owned) {
-      const state = states.get(pr)
-      if (state === "MERGED" || state === "CLOSED") found.push({ path, rel: name, reason: "pr-closed", pr })
-      else if (!conforming && stale(path)) found.push({ path, rel: name, reason: "nonconforming", pr })
+    const states = host.prStates([...new Set(owned.flatMap(({ prs }) => prs))])
+    for (const { path, name, prs, conforming } of owned) {
+      const closed = prs.every((n) => ["MERGED", "CLOSED"].includes(states.get(n) ?? ""))
+      if (closed) found.push({ path, rel: name, reason: "pr-closed", pr: prs[0] })
+      else if (!conforming && stale(path)) found.push({ path, rel: name, reason: "nonconforming", pr: prs[0] })
     }
   }
   return found.sort((a, b) => a.rel.localeCompare(b.rel))
@@ -254,8 +258,10 @@ export function keepNames(dir: string): Set<string> {
   return new Set(
     text
       .split(/\r\n|[\n\r\u2028\u2029]/)
-      .map((line) => line.trim())
-      .filter((line) => line),
+      .map((line) => line.trim().replace(/(.)\/+$/, "$1"))
+      .filter((line) => line)
+      // 폴더 이름의 한글이 NFC 인지 NFD 인지는 만든 도구마다 다르다
+      .flatMap((line) => [line, line.normalize("NFC"), line.normalize("NFD")]),
   )
 }
 

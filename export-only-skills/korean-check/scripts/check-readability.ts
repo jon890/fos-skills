@@ -10,7 +10,7 @@
 //     node check-readability.ts --hook                           PostToolUse 훅 모드 (stdin 으로 JSON)
 //
 // 발견 줄을 stdout 으로 출력한다. TILDE, DASH, QUOTE, DOT 은 실패 줄을 출력하고 종료 코드 1 로 끝난다. 경고만 있으면 0 이다.
-// 사용법 오류이거나 넘긴 경로에 파일이 없으면 2 로 끝난다.
+// 사용법 오류이거나 넘긴 경로에 파일이 없거나 읽지 못하면 2 로 끝난다.
 // --hook 은 편집 후 알림이므로 종료 코드 0 으로 발견과 고칠 방법을 전달한다.
 // 이 모드는 파일 전체를 알린다. 바꾼 줄만 알리는 편집 훅은 korean-style-check.ts --hook 이 이 검사기의 check 를 불러 맡는다.
 //
@@ -22,7 +22,7 @@
 //
 // TILDE 는 취소선 오작동을 막는다. 경고 항목은 문맥을 보고 고칠지 판단한다.
 //
-// 검사하는 축은 여섯이다.
+// 검사하는 축은 여덟이다.
 //
 //     NEST   괄호 2겹 중첩
 //     SECT   `§` 사용
@@ -30,6 +30,11 @@
 //     DASH   제목과 평문의 엠대시 (목록과 표의 이름-설명 구분은 허용)
 //     QUOTE  낫표와 겹낫표. 제목, 평문, 목록, 표 행 모두 본다
 //     DOT    가운뎃점(U+00B7, U+2027, U+2219). 제목, 평문, 목록, 표 행 모두 본다
+//     PARA   빈 줄 없이 붙어 화면에 한 덩어리로 보이는 긴 문단. 목록 항목은 하나씩 센다. 줄 번호는 문단의 첫 줄이다
+//     CELL   너무 긴 표 칸
+//
+// PARA 와 CELL 은 경고다. 이 플러그인을 쓰는 다른 저장소의 커밋을 갑자기 막지 않으려는 것이다. 임계값은 BLOCK_LIMITS 가 갖는다.
+// 길이는 화면에 보이는 글자로 센다(shownBlocks). 코드 블록, frontmatter, HTML 주석, 링크 주소, 강조 표시는 빼고, 코드 스팬과 링크의 글은 센다.
 //
 // 에이전트가 읽는 지침 문서(SKILL.md, CLAUDE.md, AGENTS.md 와 references/, prompts/, .claude/ 아래)에서는 QUOTE 와 DOT 을 경고로 낮춘다.
 // QUOTE 와 DOT 은 사람이 읽는 글에서 AI 가 쓴 글로 보이게 하는 기호다.
@@ -41,16 +46,17 @@
 // - 렌더러 고유 동작과 게시 대상 고유 형식은 그 매체를 쓰는 저장소의 검사기가 강제한다
 // - 한 문장 한 줄, `=` 와 `→` 압축, bullet 다중 속성은 의미 판단이 필요해 검사하지 않는다
 //
-// **코드 블록과 링크와 frontmatter 는 검사에서 제외하고, 표 행은 QUOTE 와 DOT 만 본다.**
+// **코드 블록과 링크와 frontmatter 는 검사에서 제외하고, 표 행은 QUOTE, DOT, CELL 만 본다.**
 // 규칙이 이들을 미적용 대상으로 정했다. 맨 grep 은 그것을 거르지 않아
 // 규칙 자신을 적은 문서까지 잡는 오탐만 낸다.
 //
 // 이 파일은 명령으로 실행될 때만 스스로 돈다.
 
-import { readFileSync, statSync } from "node:fs"
+import { statSync } from "node:fs"
 import { resolve } from "node:path"
-import { isMain, readStdin, write } from "./io.ts"
-import { PY_SPACE, normalizeNewlines, pyDecode, pyJson, pySplitLines, pyStrip } from "./kit/py.ts"
+import { isMain, readDocument, readStdin, write } from "./io.ts"
+import { cellsOf } from "./kit/markdown-tables.ts"
+import { PY_SPACE, normalizeNewlines, pyJson, pySplitLines, pyStrip } from "./kit/py.ts"
 
 const SPACE = PY_SPACE.slice(1, -1)
 
@@ -542,7 +548,109 @@ function stripNoise(line: string, mark = " "): string {
   return (out + rest).replace(MD_LINK, (m) => (/^\[[\s\0]*\]\(/.test(m) ? mark : m))
 }
 
-// 줄 목록을 검사해 발견 목록을 반환한다. 순서는 만난 차례다. TILDE 는 단락이 끝날 때 더한다.
+// 화면에서 한 덩어리로 보이는 글. text 는 보이는 글자이고, cell 은 표 칸의 번호(1부터)다
+export type Block = { code: "PARA" | "CELL"; line: number; cell: number; text: string }
+
+// 이 글자 수를 넘으면 알린다. 2026-12-24 에 이 저장소의 사람이 읽는 문서로 재서 정했다
+export const BLOCK_LIMITS = { PARA: 300, CELL: 150 } as const
+
+const COMMENT_OR_CODE = new RegExp(`\\\\<!--|<!--|${CODE_SPAN.source}`)
+// 줄에서 HTML 주석을 뺀다. open 은 앞줄에서 연 주석 안인지다. 코드 스팬 안의 `<!--` 는 주석이 아니다
+function cutComments(line: string, open: boolean): { text: string; open: boolean } {
+  let out = ""
+  let rest = line
+  while (rest) {
+    if (open) {
+      const end = rest.indexOf("-->")
+      if (end < 0) return { text: out, open }
+      rest = rest.slice(end + 3)
+      open = false
+      continue
+    }
+    const m = COMMENT_OR_CODE.exec(rest)
+    if (!m) break
+    open = m[0] === "<!--"
+    out += open ? rest.slice(0, m.index) : rest.slice(0, m.index + m[0].length)
+    rest = rest.slice(m.index + m[0].length)
+  }
+  return { text: out + rest, open }
+}
+
+const IMAGE = new RegExp(`!${MD_LINK.source}`, "g")
+const LINK_LABEL = /^\[((?:\\.|[^[\]\\])*)\]/
+// 화면에 보이는 글자만 남긴다. 코드 스팬의 글은 보이는 글자라 자리 표시로 빼 두었다가 되돌린다
+function shownText(raw: string, refs: Set<string>): string {
+  const codes: string[] = []
+  return raw
+    .replace(CODE_SPAN, (m: string, ticks: string) => `\0${codes.push(m.slice(ticks.length, -ticks.length)) - 1}\0`)
+    .replace(IMAGE, "")
+    .replace(MD_LINK, (m) => LINK_LABEL.exec(m)?.[1] ?? "")
+    .replace(REF_LINK, (m: string, label: string, ref: string | undefined) => (refs.has(refLabel(ref || label)) ? label : m))
+    .replace(AUTOLINK, "")
+    .replace(BARE_URL, "")
+    .replace(/<\/?[A-Za-z][^>]*>/g, " ")
+    .replace(/\*\*|~~/g, "")
+    .replace(/\\([!-/:-@[-`{-~])/g, "$1")
+    .replace(/\0(\d+)\0/g, (_, index: string) => codes[Number(index)])
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+// 문단, 목록 항목, 표 칸을 보이는 글자로 모은다. 빈 줄, 제목, 구분선, 표, 코드 블록, 주석뿐인 줄에서 문단이 끝난다
+export function shownBlocks(lines: string[]): Block[] {
+  const { refs, defs, raws } = linkRefs(lines)
+  const blocks: Block[] = []
+  let para: { line: number; rows: string[] } | null = null
+  let fence: Fence | null = null
+  let inFront = false
+  let inComment = false
+  let inList = false // 목록 안의 네 칸 들여쓰기는 코드 블록이 아니라 항목에 이어진 문단이다
+  const flush = () => {
+    if (para) blocks.push({ code: "PARA", line: para.line, cell: 0, text: shownText(para.rows.join(" ").replace(ITEM_MARK, ""), refs) })
+    para = null
+  }
+
+  lines.forEach((raw, index) => {
+    if (pyStrip(raw) === "---" && (index === 0 || inFront)) {
+      inFront = index === 0
+      return
+    }
+    if (inFront) return
+    if (!inComment && !raws.has(index)) {
+      const step = stepFence(fence, lines, index)
+      fence = step.fence
+      if (step.inside) return flush()
+    }
+    if (defs.has(index) || raws.has(index)) return flush()
+    const cut = cutComments(raw, inComment)
+    inComment = cut.open
+    const body = pyStrip(cut.text.replace(/^[>\s]+/, ""))
+    if (!body || HEADING.test(body) || UNDERLINE.test(body)) return flush()
+    if (body.startsWith("|")) {
+      flush()
+      cellsOf(body).forEach((cell, i) => blocks.push({ code: "CELL", line: index + 1, cell: i + 1, text: shownText(cell, refs) }))
+      return
+    }
+    if (startsItem(raw, body, para?.rows[0])) {
+      flush()
+      inList = true
+    } else if (!para && !/^\s/.test(raw)) inList = false
+    else if (!para && !inList && /^(?: {4}|\t)/.test(raw)) return
+    para ??= { line: index + 1, rows: [] }
+    para.rows.push(body)
+  })
+  flush()
+  return blocks
+}
+
+export const isLong = (block: Block): boolean => block.text.length > BLOCK_LIMITS[block.code]
+
+function blockMessage({ code, cell, text }: Block): string {
+  const size = `${text.length}자다(기준 ${BLOCK_LIMITS[code]}자)`
+  return code === "PARA" ? `붙어 보이는 문단이 ${size}: 두세 문장마다 빈 줄로 나누거나 목록으로 쓴다` : `${cell}번째 표 칸이 ${size}: 한두 문장으로 줄이고 나머지는 표 밖의 문단이나 목록으로 뺀다`
+}
+
+// 줄 목록을 검사해 발견 목록을 반환한다. 순서는 만난 차례다. TILDE 는 단락이 끝날 때, PARA 와 CELL 은 맨 뒤에 더한다.
 export function checkLines(path: string, lines: string[], agentDoc = false): Finding[] {
   const found: Finding[] = []
   let fence: Fence | null = null
@@ -629,19 +737,18 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
   })
 
   flush()
+  for (const block of shownBlocks(lines)) if (isLong(block)) found.push({ path, line: block.line, code: block.code, message: blockMessage(block) })
   return found
 }
 
-// 한 파일을 검사한다. 읽지 못하면 stderr 로 알리고 빈 목록을 돌려준다.
+// 한 파일을 검사한다. 읽지 못하거나 UTF-8 이 아니면 던진다.
 export function check(path: string): Finding[] {
-  let bytes: Buffer
-  try {
-    bytes = readFileSync(path)
-  } catch (error) {
-    write(2, `${path}: 읽기 실패, ${(error as Error).message}\n`)
-    return []
-  }
-  return checkLines(path, pySplitLines(normalizeNewlines(pyDecode(bytes))), isAgentDoc(path))
+  return checkLines(path, pySplitLines(readDocument(path)), isAgentDoc(path))
+}
+
+// 읽지 못한 파일을 stderr 로 알린다. 발견 없음으로 두면 검사하지 않은 파일이 통과로 보인다
+export function unread(path: string, error: unknown): void {
+  write(2, `읽지 못했다: ${path}: ${(error as Error).message}\n`)
 }
 
 const record = (value: unknown): Record<string, unknown> | null => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null)
@@ -661,7 +768,13 @@ export function runHook(input: string): object | null {
   const target = field("tool_input", "file_path") || field("tool_response", "filePath")
   if (typeof target !== "string" || !target.endsWith(".md")) return null
 
-  const found = check(target)
+  let found: Finding[]
+  try {
+    found = check(target)
+  } catch (error) {
+    unread(target, error)
+    return null
+  }
   if (!found.length) return null
 
   const lines = found.flatMap((f) => findingRows(f)).join("\n")
@@ -710,21 +823,26 @@ export function main(argv: string[]): number {
     return 2
   }
 
-  let missing = false
+  let failed = false
   const found: Finding[] = []
   for (const path of argv) {
     // 없는 경로를 0 으로 넘기면 오타 난 경로가 통과로 보인다.
     if (!isFile(path)) {
       write(2, `${path}: 파일이 없다\n`)
-      missing = true
+      failed = true
       continue
     }
-    found.push(...check(path))
+    try {
+      found.push(...check(path))
+    } catch (error) {
+      unread(path, error)
+      failed = true
+    }
   }
 
   for (const f of found) for (const row of findingRows(f)) write(1, `${row}\n`)
 
-  return missing ? 2 : status(found)
+  return failed ? 2 : status(found)
 }
 
 if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))
