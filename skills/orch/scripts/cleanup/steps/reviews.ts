@@ -110,6 +110,7 @@ async function sweepReviews(repo: string, args: Args, checkedOut: Set<string>, s
       } else {
         const done = deleteBranch(repo, branch, tip)
         if (done.kind === "deleted") log(`리뷰 브랜치 삭제 ${branch} (#${n} ${pr.state})`)
+        else if (done.kind === "gone") log(`리뷰 브랜치 이미 없음 ${branch}`)
         else log(`리뷰 브랜치 ${done.kind === "moved" ? "남김" : "삭제 실패"} ${branch}: ${done.reason}`)
       }
     }

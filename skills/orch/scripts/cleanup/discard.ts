@@ -243,8 +243,10 @@ async function remove(repo: string, base: string, where: Where, confirm: string)
     out(`removed ${path}`)
   } else freshOpenPr(repo, base, target)
   const done = deleteBranch(repo, target.branch, target.tip)
-  const deleted = done.kind === "deleted"
-  out(done.kind === "deleted" ? `deleted branch ${target.branch} (${target.tip})` : `브랜치 남김 ${target.branch}: ${done.reason}`)
+  // 다른 실행이 먼저 지웠어도 버리려던 것은 없어졌다
+  const deleted = done.kind === "deleted" || done.kind === "gone"
+  if (done.kind === "deleted") out(`deleted branch ${target.branch} (${target.tip})`)
+  else out(done.kind === "gone" ? `브랜치 이미 없음 ${target.branch}` : `브랜치 남김 ${target.branch}: ${done.reason}`)
 
   record(repo, target, deleted)
 

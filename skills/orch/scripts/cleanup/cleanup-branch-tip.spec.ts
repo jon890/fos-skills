@@ -3,13 +3,14 @@
 // 가짜 실행 파일, 상태와 공통 도우미는 tests/fixtures/cleanup-sweep.ts 가 소유한다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe } from "node:test"
-import { branches, callIn, fx, git, has, lacks, remoteBranches, runSweep, save, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
+import { branches, callIn, fx, git, has, inWorld, lacks, remoteBranches, runSweep, save, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { recordLaunch } from "../lib/launch/launched.ts"
+import { stateFile } from "../lib/state-layout.ts"
 
 const MOVED = "확인한 뒤 끝 커밋이 바뀌었다"
 
@@ -48,6 +49,30 @@ function mergedBranch(name: string): void {
   const path = worktree(name)
   fx.prs[name] = ["MERGED", git("-C", path, "rev-parse", "HEAD")]
   git("-C", fx.repo, "worktree", "remove", path)
+}
+
+async function discard(...argv: string[]): Promise<{ code: number; out: string }> {
+  save()
+  const done = await callIn(join(import.meta.dirname, "discard.ts"), [...argv, "--repo", fx.repo])
+  return { code: done.status, out: `${done.stdout}${done.stderr}` }
+}
+
+// 워크트리 없는 브랜치를 만들고 미리 보기가 낸 지문을 돌려준다
+async function discardConfirm(name: string): Promise<string> {
+  orphanGit(fx.git)
+  fx.answers.set(join(fx.bin, "docker"), () => ({ code: 0, stdout: "", stderr: "", timedOut: false }))
+  git("-C", fx.repo, "worktree", "remove", worktree(name))
+  const { out } = await discard(name)
+  return /--confirm ([0-9a-f]{16})/.exec(out)?.[1] ?? assert.fail(out)
+}
+
+// 삭제 바로 앞에 다른 실행이 branch 를 먼저 지운 것처럼 만든다
+function deletedFirst(branch: string): void {
+  const real = fx.git.run.bind(fx.git)
+  fx.git.run = (args, call) => {
+    if (args.includes(`:refs/heads/${branch}`)) real(["-C", fx.repo, "update-ref", "-d", `refs/heads/${branch}`])
+    return real(args, call)
+  }
 }
 
 describe("확인한 뒤 브랜치에 생긴 커밋을 자동 정리가 잃지 않는다", () => {
@@ -99,19 +124,10 @@ describe("확인한 뒤 브랜치에 생긴 커밋을 자동 정리가 잃지 �
   })
 
   test("orch cleanup discard 는 삭제 바로 앞에 생긴 커밋도 지우지 않고 1 로 끝난다", async () => {
-    orphanGit(fx.git)
-    fx.answers.set(join(fx.bin, "docker"), () => ({ code: 0, stdout: "", stderr: "", timedOut: false }))
-    git("-C", fx.repo, "worktree", "remove", worktree("feat-discard"))
-    const discard = async (...argv: string[]) => {
-      save()
-      const done = await callIn(join(import.meta.dirname, "discard.ts"), ["feat-discard", ...argv, "--repo", fx.repo])
-      return { code: done.status, out: `${done.stdout}${done.stderr}` }
-    }
-    const shown = await discard()
-    const confirm = /--confirm ([0-9a-f]{16})/.exec(shown.out)?.[1] ?? assert.fail(shown.out)
+    const confirm = await discardConfirm("feat-discard")
     // 끝 커밋을 비교한 뒤 따로 지우면 그 사이에 생긴 이 커밋이 사라진다
     const made = lateCommit("feat-discard", "before", (args) => args.includes("-D") || args.includes(":refs/heads/feat-discard"))
-    const { code, out } = await discard("--confirm", confirm)
+    const { code, out } = await discard("feat-discard", "--confirm", confirm)
     assert.equal(code, 1, out)
     has(out, `브랜치 남김 feat-discard: ${MOVED}`)
     kept("feat-discard", made, out)
@@ -127,5 +143,37 @@ describe("로컬 브랜치를 지우지 못한 정리", () => {
     const out = await runSweep(["--apply"])
     has(out, "브랜치 삭제 실패 feat-rebase: 진행 중인 rebase 가 함께 옮길 브랜치다")
     assert.ok(branches().has("feat-rebase") && remoteBranches().has("feat-rebase"), out)
+  })
+
+  test("워크트리를 지우면서 남긴 브랜치도 원격 브랜치를 남긴다", async () => {
+    const path = worktree("feat-tree")
+    fx.prs["feat-tree"] = ["MERGED", git("-C", path, "rev-parse", "HEAD")]
+    const made = lateCommit("feat-tree", "after", (args) => args.includes("worktree") && args.includes("remove") && args.includes(path))
+    const out = await runSweep(["--apply"])
+    has(out, `removed ${path}`)
+    kept("feat-tree", made, out)
+    assert.ok(remoteBranches().has("feat-tree"), out)
+  })
+})
+
+describe("다른 실행이 먼저 지운 브랜치", () => {
+  test("자동 정리는 남겼다거나 실패했다고 알리지 않고 원격 브랜치를 이어서 지운다", async () => {
+    mergedBranch("feat-gone")
+    deletedFirst("feat-gone")
+    const out = await runSweep(["--apply"])
+    has(out, "브랜치 이미 없음 feat-gone")
+    lacks(out, "브랜치 삭제 실패")
+    assert.ok(!remoteBranches().has("feat-gone"), out)
+  })
+
+  test("orch cleanup discard 는 0 으로 끝나고 이력에 남겼다고 적지 않는다", async () => {
+    const confirm = await discardConfirm("feat-gone")
+    deletedFirst("feat-gone")
+    const { code, out } = await discard("feat-gone", "--confirm", confirm)
+    assert.equal(code, 0, out)
+    has(out, "브랜치 이미 없음 feat-gone")
+    const history = inWorld(() => stateFile(fx.repo, "orphan-history.jsonl").read((file) => readFileSync(file, "utf8")))
+    has(history, '"event":"discarded"')
+    lacks(history, "브랜치 남김")
   })
 })

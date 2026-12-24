@@ -14,7 +14,7 @@ import { git as gitIn } from "../git.ts"
 import { NO_LIMIT_MS } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
 
-export type BranchDelete = { kind: "deleted" } | { kind: "gone" | "moved" | "refused"; reason: string }
+export type BranchDelete = { kind: "deleted" } | { kind: "gone" } | { kind: "moved" | "refused"; reason: string }
 
 function git(repo: string, args: string[]): RunResult {
   return gitIn(repo, args, { timeoutMs: NO_LIMIT_MS })
@@ -48,7 +48,7 @@ export function deleteBranch(repo: string, branch: string, checked: string): Bra
   const done = git(repo, [...PUSH_CONFIG.flatMap((pair) => ["-c", pair]), "push", `--receive-pack=${RECEIVE_PACK}`, `--force-with-lease=${ref}:${checked}`, repo, `:${ref}`])
   const tip = git(repo, ["rev-parse", "--verify", "-q", ref])
   if (tip.code !== 0) {
-    if (done.code !== 0) return { kind: "gone", reason: "이미 없는 브랜치다" }
+    if (done.code !== 0) return { kind: "gone" }
     // `git branch -D` 처럼 추적 설정도 지운다. 없으면 실패하고 할 일이 없다
     git(repo, ["config", "--remove-section", `branch.${branch}`])
     return { kind: "deleted" }

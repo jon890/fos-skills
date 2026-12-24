@@ -10,6 +10,7 @@ import { allLaunches } from "../../lib/launch/launched.ts"
 function dropBranch(repo: string, branch: string, checked: string, why: string, log: Log): boolean {
   const done = deleteBranch(repo, branch, checked)
   if (done.kind === "deleted") log(`브랜치 삭제 ${branch} (${why})`)
+  else if (done.kind === "gone") log(`브랜치 이미 없음 ${branch}`)
   else log(`브랜치 ${done.kind === "moved" ? "남김" : "삭제 실패"} ${branch}: ${done.reason}`)
   return done.kind === "deleted" || done.kind === "gone"
 }
