@@ -735,33 +735,92 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     }
   })
 
-  for (const [name, left, closes] of [
-    ["남은 일이 없으면 항목을 닫고 요청 완료를 보낸다", {}, true],
-    ["다른 PR 이 머지 없이 닫혔으면 항목을 닫고 요청 완료를 보낸다", { pr: "77, 78" }, true],
-    ["할 일이 남으면 항목과 요청을 열어 두고, 끝낸 뒤 다시 실행하면 닫는다", { next: [{ text: "비용 확인", done: false }] }, false],
-    ["다른 PR 이 열려 있으면 항목과 요청을 열어 두고, 끝낸 뒤 다시 실행하면 닫는다", { pr: "77, 79" }, false],
-  ] as const) {
-    test(`연동 요청에 연결된 합친 기능 항목의 마무리는 ${name}`, async (t) => {
-      const c = setup(t)
-      const record = requestScene(c)
-      const saved = () => JSON.parse(readFileSync(record, "utf8"))
-      writeFileSync(record, JSON.stringify({ ...saved(), delivery_id: "approved", delivery_state: "delivered", response_version: 1 }))
-      const file = join(c.tmp, "board.json")
-      writeFileSync(file, JSON.stringify({ items: [{ ...closingItem("마무리, PR 줄 있음"), id: "req-1", absorbed: ["b"], ...left }] }))
-      Object.assign(c.state, { prs: { 78: { state: "CLOSED" }, 79: { state: "OPEN" } } })
-      c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
-      const r = await c.finish([...COMPLETE, "--board", file])
-      assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, closes ? "done" : "doing", both(r))
-      assert.equal(saved().state, closes ? "done" : "accepted", both(r))
-      if (closes) return
-      // 남은 일을 끝내고 마무리를 다시 실행하면 닫힌다
-      const [open] = JSON.parse(readFileSync(file, "utf8")).items
-      writeFileSync(file, JSON.stringify({ items: [{ ...open, next: [], pr: 77 }] }))
-      const again = await c.finish([...COMPLETE, "--board", file])
-      assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done", both(again))
-      assert.equal(saved().state, "done", both(again))
-    })
+  // 연동 요청에 연결된 합친 기능 항목 하나를 두고, 마무리를 돌린 뒤의 항목과 요청 상태를 읽는다
+  function requestItem(c: Ctx, path: Path, left: Json) {
+    const record = requestScene(c)
+    writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, "utf8")), delivery_id: "approved", delivery_state: "delivered", response_version: 1 }))
+    const file = join(c.tmp, "board.json")
+    const save = (item: Json) => writeFileSync(file, JSON.stringify({ items: [item] }))
+    const load = (): Json => JSON.parse(readFileSync(file, "utf8")).items[0]
+    save({ ...closingItem(path), id: "req-1", absorbed: ["b"], ...left })
+    Object.assign(c.state, { prs: { 78: { state: "CLOSED" }, 79: { state: "OPEN" } } })
+    c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
+    const event = join(c.tmp, "event.jsonl")
+    hook(c, recorder(event))
+    return {
+      save,
+      load,
+      finish: () => c.finish([...COMPLETE, "--board", file]),
+      states: () => [load().status, JSON.parse(readFileSync(record, "utf8")).state],
+      lasts: () => inputs(event).map((input) => input.last_of_task),
+    }
   }
+
+  for (const path of ["마무리, PR 줄 있음", "마무리, 기능 단계"] as const) {
+    for (const [name, left] of [
+      ["남은 일이 없으면", {}],
+      ["다른 PR 이 머지 없이 닫혔으면", { pr: "77, 78" }],
+    ] as const) {
+      test(`연동 요청에 연결된 합친 기능 항목의 마무리는 ${name} 항목을 닫고 요청 완료를 보낸다: ${path}`, async (t) => {
+        const it = requestItem(setup(t), path, left)
+        const r = await it.finish()
+        assert.deepEqual([it.states(), it.lasts()], [["done", "done"], [true]], both(r))
+      })
+    }
+
+    for (const name of ["할 일이", "다른 PR 이", "번호 단계가"] as const) {
+      test(`연동 요청에 연결된 합친 기능 항목에 ${name} 남으면 머지한 PR 만 적고 열어 두며, 끝낸 뒤 마무리를 다시 실행하면 닫는다: ${path}`, async (t) => {
+        const [first] = closingItem(path).details
+        const [left, after]: Json[] = {
+          "할 일이": [{ next: [line("비용 확인")] }, { next: [] }],
+          "다른 PR 이": [{ pr: "77, 79" }, { pr: "" }],
+          "번호 단계가": [{ details: [first, line("2. 사람이 확인")] }, { details: [{ ...first, done: true }, line("2. 사람이 확인", true)] }],
+        }[name]
+        const it = requestItem(setup(t), path, left)
+        const r = await it.finish()
+        assert.equal(r.code, 0, both(r))
+        assert.deepEqual(it.states(), ["doing", "accepted"], both(r))
+        assert.match(String(it.load()["merged-pr"]), /77/)
+        assert.equal(it.load().details[0].done, true)
+        // 남은 일이 그대로면 다시 실행해도 닫지 않고, 다시 실행할 명령을 알린다
+        const still = await it.finish()
+        assert.deepEqual(it.states(), ["doing", "accepted"], both(still))
+        has(both(still), "queue finish 77 를 다시 실행하면 항목과 요청을 닫는다")
+        it.save({ ...it.load(), ...after })
+        const again = await it.finish()
+        assert.deepEqual(
+          [it.states(), it.lasts()],
+          [
+            ["done", "done"],
+            [false, false, true],
+          ],
+          both(again),
+        )
+      })
+    }
+  }
+
+  test("연동 요청에 연결된 합친 기능 항목의 단계를 PR 둘이 나눠 맡으면 먼저 머지한 PR 도 적고, 마지막 PR 의 마무리가 항목과 요청을 닫는다", async (t) => {
+    const base = closingItem("마무리, 기능 단계")
+    const it = requestItem(setup(t), "마무리, 기능 단계", {
+      pr: "77, 79",
+      workers: [...base.workers, { ...base.workers[0], dispatch: "d_other", worktree: "wt2", branch: "feat/y", pr: 79, "feature-steps": "2" }],
+      details: [line("1. 기능 verify"), line("2. 기능 docs-consolidate")],
+    })
+    const r = await it.finish()
+    assert.deepEqual(
+      [it.states(), it.load().details.map((d: Json) => d.done)],
+      [
+        ["doing", "accepted"],
+        [true, false],
+      ],
+      both(r),
+    )
+    // 79 가 머지된 뒤의 보드. 남은 단계를 이 PR 이 맡은 것으로 두고 마무리한다
+    it.save({ ...it.load(), pr: "77", "merged-pr": "79", workers: [{ ...base.workers[0], "feature-steps": "2" }] })
+    const last = await it.finish()
+    assert.deepEqual(it.states(), ["done", "done"], both(last))
+  })
 
   test("요청 완료를 보내지 못해도 마무리는 FINISH-DONE 이고 다시 보낼 표시를 남기며, 바로 보내는 안내에 지식 옵션 둘을 보인다", async (t) => {
     const c = setup(t)

@@ -163,13 +163,13 @@ import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { markFinishStarted, markMergedAt } from "../lib/queue/finish-marks.ts"
 import { recordUnmatched } from "../lib/board/board-unmatched.ts"
-import { featureMergePlan, isFeatureItem } from "../core/feature-stages.ts"
+import { featureMergePlan, finalFeatureStageFinished, isFeatureItem } from "../core/feature-stages.ts"
 import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines, settledOp, type FeatureAdvance } from "../lib/board/feature-advance.ts"
 import { absorbedIds, itemById, prNumbers, NOTE, detailText, reflectedPrs } from "../core/board.ts"
 import { withoutEvidence } from "../core/evidence.ts"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { boardWorkerRows } from "../core/board-workers.ts"
-import { hasPrRows } from "../../../../modules/work-board/pr-rows.ts"
+import { hasPrRows, rowsItemDone } from "../../../../modules/work-board/pr-rows.ts"
 import { matchBoardItems } from "../core/merge-readiness.ts"
 import { hasEventTags, findBoardItems, itemsOfRepo, noteLine, readBoard, boardSteps } from "../lib/board/board.ts"
 import { linesRev, prRowsRev } from "../../../../modules/work-board/item.ts"
@@ -857,10 +857,10 @@ const endedRow =
 
 // 합친 기능 항목에 이 PR 을 반영한 뒤에도 남는 일(leftWork). 없으면 null 이고 닫아도 된다.
 // 다른 PR 의 상태는 board-sync 가 닫지 않는 연동 요청의 항목만 조회한다. 그 밖에는 남은 것으로 보고, 머지 없이 닫힌 PR 이면 다음 board-sync 가 닫는다
-function absorbedLeft(args: Args, repo: string, row: Record<string, unknown> & { id: string }, advance: FeatureAdvance, own: Own, managed: boolean): string | null {
+function absorbedLeft(args: Args, repo: string, row: Record<string, unknown> & { id: string }, closing: number[], own: Own, managed: boolean): string | null {
   const reflected = reflectedPrs(row)
   return leftWork(row, {
-    closing: advance.done,
+    closing,
     prs: managed ? otherPrs(repo, row, args.pr) : [...prNumbers(row.pr)].filter((pr) => pr !== args.pr && !reflected.has(pr)),
     working: boardWorkerRows(row).some((w) => w.status === "working" && !endedRow(args, own)(w)),
   })
@@ -1095,6 +1095,8 @@ async function finish(args: Args, repo: string): Promise<number> {
   let advanceRev: { rev: string; prRev: string } | null = null
   // 합친 기능 항목을 이번에 닫지 못하게 하는 남은 일
   let advanceLeft: string | null = null
+  // 이미 반영한 PR 의 마무리를 다시 실행했고, 열어 둔 연동 요청의 합친 기능 항목에 남은 일이 없어 이번에 닫는다
+  let closeReflected = false
   const candidate = (() => {
     try {
       const file = boardPath(repo, args.board)
@@ -1132,6 +1134,13 @@ async function finish(args: Args, repo: string): Promise<number> {
       alreadyReflected = reflectedPrs(row).has(args.pr)
       if (alreadyReflected) {
         last &&= String(row["feature-final-pr"]) === args.pr || featureMergePlan(row, got.steps, args.pr, [])?.lastStage === true
+        // 연동 요청의 항목은 board-sync 가 닫지 않는다. 남은 일 때문에 열어 두었으면 다시 실행한 마무리가 남은 일을 다시 보고 닫는다
+        const featureDone = hasPrRows(row) ? rowsItemDone(row, 0) : finalFeatureStageFinished(row, got.steps)
+        if (managed && featureDone && absorbedIds(row).length > 0 && candidate.status !== "done" && deployed && !handoffProblem && !(verdict.known && !verdict.last)) {
+          advanceLeft = absorbedLeft(args, repo, row, [], { ended }, managed)
+          closeReflected = advanceLeft === null
+          advanceRev = { rev: linesRev(row), prRev: prRowsRev(row) }
+        }
       } else {
         // 마지막 PR 이 아니라고 판정했으면(--intermediate 포함) 마지막 구현 단계를 닫지 않는다(lib/board/feature-advance.ts)
         const planned = featureAdvance(repo, row, got.steps, args.pr, { laterPr: () => verdict.known && !verdict.last })
@@ -1141,7 +1150,7 @@ async function finish(args: Args, repo: string): Promise<number> {
         advance = planned
         // 배포나 산출물 정리가 끝나지 않은 연동 요청은 아래에서 보드를 고치지 않고 끝나므로 남은 일을 보지 않는다
         if (absorbedIds(row).length > 0 && planned.lastStage && !(managed && (!deployed || handoffProblem))) {
-          advanceLeft = absorbedLeft(args, repo, row, planned, { ended }, managed)
+          advanceLeft = absorbedLeft(args, repo, row, planned.done, { ended }, managed)
           advance = { ...planned, op: settledOp(planned, advanceLeft === null), status: advanceLeft === null ? "done" : "doing" }
         }
         advanceRev = { rev: linesRev(row), prRev: prRowsRev(row) }
@@ -1166,6 +1175,7 @@ async function finish(args: Args, repo: string): Promise<number> {
   }
   const finishReason = `PR #${args.pr} 마무리 FINISH-DONE`
   const unjudgedReason = `PR #${args.pr} ${oneLine(merged.title).trim() || merge} 마무리 FINISH-DONE`
+  const reopenHint = `요청 항목은 board-sync 가 닫지 않는다. 남은 일을 끝낸 뒤 ${orchWord()} queue finish ${args.pr} 를 다시 실행하면 항목과 요청을 닫는다`
   const reflectBoard = (mode: BoardFinish): boolean => {
     if (undone) {
       if (!mode.preview) log(`보드 ${item?.id} 는 PR ${args.pr} 를 되돌린 항목이라 고치지 않는다`)
@@ -1178,8 +1188,6 @@ async function finish(args: Args, repo: string): Promise<number> {
     const stages = !advance && !alreadyReflected && item && byStep ? milestoneStages(args, repo, item.id) : null
     const tagged = item && !advance && !alreadyReflected && byStep && taggedBoardItem(args, repo, item.id)
     if (advance && item) {
-      // 요청 항목은 board-sync 가 닫지 않는다. 남은 일이 있으면 보드를 고치지 않고 두어, 그 일을 끝낸 뒤 다시 실행한 마무리가 닫게 한다
-      if (managed && advanceLeft !== null) return false
       // 합친 항목의 다른 PR 은 위의 absorbedLeft 가 이미 봤다
       if (advance.status === "done" && managed && (!mode.allowClose || (candidate && absorbedIds(candidate).length === 0 && otherPrs(repo, candidate, args.pr).length > 0))) return false
       if (mode.preview) return advance.status === "done"
@@ -1191,8 +1199,17 @@ async function finish(args: Args, repo: string): Promise<number> {
       if (advance.featureUnknown) out(withNext(`BOARD ${item.id} feature-unknown`, `orch board set ${item.id} --feature <폴더> 로 채운다`))
       closed = advance.status === "done"
       log(`보드 ${item.id} ${advance.status}${advanceLeft === null ? "" : `(합친 항목에 ${advanceLeft})`}`)
+      if (managed && advanceLeft !== null) log(reopenHint)
+    } else if (alreadyReflected && closeReflected && item) {
+      if (!mode.allowClose) return false
+      if (mode.preview) return true
+      const rev = advanceRev!
+      closed = board(args, repo, [{ kind: "set", id: item.id, status: "done", fields: { worktree: "" } }], true, (ops) => sameLinesPlan(item.id, rev.rev, ops, rev.prRev)) === true
+      if (closed) log(`보드 ${item.id} done`)
+      else problems.push(`보드 ${item.id} 를 done 으로 바꾸지 못했다. 다시 실행해 남은 일을 다시 읽는다`)
     } else if (alreadyReflected) {
       closed = mode.allowClose && candidate?.status === "done"
+      if (!mode.preview && advanceLeft !== null) log(`보드 ${item?.id} 는 열어 둔다(합친 항목에 ${advanceLeft}). ${reopenHint}`)
     } else if (item && !byStep) {
       const marked = setBoardDone(args, repo, item.id)
       if (marked === true) {
