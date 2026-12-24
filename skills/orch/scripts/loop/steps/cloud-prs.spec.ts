@@ -1,0 +1,335 @@
+// 브랜치 이름만으로 붙잡은 클라우드 PR 을 자기 표시나 세션 주소가 있는 PR 로 바꾸는지 틱의 순서대로 본다. GitHub 는 메모리 모델이고 Run 알림은 가짜 orca 가 받는다.
+import assert from "node:assert/strict"
+import { writeFileSync } from "node:fs"
+import { afterEach, beforeEach } from "node:test"
+import { cloudRow, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
+import { test } from "../../../tests/helpers/lock-test.ts"
+import type { CiEntry, LoopState } from "../../core/loop.schema.ts"
+import { boardPath } from "../../lib/board/board-file.ts"
+import { readBoard } from "../../lib/board/board.ts"
+import { cloudMark } from "../../lib/cloud/prompt.ts"
+import { runKey } from "../../lib/coordinator/loop.ts"
+import { savedText } from "../../lib/fs.ts"
+import { stateFile } from "../../lib/state-layout.ts"
+import { cloudRecords, editCloudRecords, endCloud, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
+import { checkCi } from "./ci.ts"
+import { notifyClouds } from "./cloud-notices.ts"
+import { findCloudPrs, linkCloudPrs, settleBodies } from "./cloud-prs.ts"
+import { context, initialState, stepContext, type StepState } from "./context.ts"
+import { readOpenPrs } from "./prs.ts"
+import type { OwnPr } from "./shared.ts"
+
+const MINUTE = 60_000
+const SESSION = "https://claude.ai/code/session_fake01"
+
+let world: CloudWorld
+let sent: { kind: string; body: string }[]
+let prs: Record<string, unknown>[]
+// 열린 PR 목록의 조회가 실패한다
+let offline: boolean
+let ci: Record<string, CiEntry> | undefined
+let previous: Record<string, string | null>
+let tick: number
+
+beforeEach(() => {
+  world = cloudWorld()
+  sent = []
+  prs = []
+  offline = false
+  ci = undefined
+  previous = {}
+  tick = 0
+  world.extra = (argv) => {
+    const answer = (stdout = "") => ({ code: 0, stdout, stderr: "", timedOut: false })
+    if (["fetch", "log", "for-each-ref"].some((name) => argv.includes(name))) return answer()
+    if (argv.includes("worktree")) return answer(`worktree /w/main\nHEAD ${"9".repeat(40)}\nbranch refs/heads/main\n\n`)
+    if (argv[0] !== "orca" || argv[1] !== "orchestration" || argv[2] !== "send") return null
+    sent.push({ kind: JSON.parse(argv[argv.indexOf("--payload") + 1]).kind, body: argv[argv.indexOf("--body") + 1] })
+    return answer(JSON.stringify({ ok: true, result: { message: { id: `m${sent.length}` } } }))
+  }
+})
+afterEach(() => world.close())
+
+const pr = (number: number, edit: Record<string, unknown> = {}) => ({
+  number,
+  author: { login: "octo" },
+  url: `https://github.com/octo/app/pull/${number}`,
+  title: `PR ${number}`,
+  headRefName: "feat/a",
+  headRefOid: String(number % 10).repeat(40),
+  isDraft: false,
+  baseRefName: "main",
+  statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS", workflowName: "ci", startedAt: "2026-12-24T00:00:00Z" }],
+  body: "",
+  createdAt: new Date().toISOString(),
+  updatedAt: "",
+  state: "OPEN",
+  ...edit,
+})
+// 표시 없이 같은 브랜치 이름으로 먼저 열린 남의 PR 과, 세션이 다른 브랜치에서 연 진짜 PR
+const other = (edit: Record<string, unknown> = {}) => pr(3, edit)
+const real = (number = 9, body = `실행 모델: claude-opus-5-6, effort: high\n${cloudMark("a")}`) => pr(number, { headRefName: "claude/a", body })
+const seed = (edit: Partial<CloudRecord> = {}) =>
+  editCloudRecords(
+    world.repo,
+    (rows) => void rows.push(cloudRow("a", world.repo, { state: "running", startedAt: Date.now() - MINUTE, launchedAt: Date.now() - MINUTE, url: SESSION, notified: { start: true }, ...edit })),
+  )
+const record = () => cloudRecords(world.repo)[0]
+const linked = () => [record().state, record().pr, record().prBy, record().branch]
+const kinds = () => sent.map((one) => one.kind)
+const lists = () => world.github.calls.filter((call) => call.method === "pulls.list").length
+const saveBoard = (item: Record<string, unknown>) => world.run(() => writeFileSync(boardPath(world.repo), JSON.stringify({ items: [item] })))
+const item = () => world.run(() => readBoard(boardPath(world.repo)))[0] as Record<string, unknown>
+const texts = () => (item().details as ({ text: string } | string)[]).map((line) => (typeof line === "string" ? line : line.text))
+const plain = (edit: Record<string, unknown> = {}) => ({ id: "one", title: "a", status: "doing", branch: "feat/a", stages: "merge=1", details: ["1. PR 머지"], ...edit })
+// WATCH-ERROR 는 바로 보내지 않고 모아 보낼 파일에 쌓인다(lib/coordinator/notice-digest.ts)
+const boardWarnings = (): string[] =>
+  world.run(() => {
+    const text = savedText(stateFile(world.repo, "notice-digest", `${runKey("run_a")}.json`))
+    const items: { kind: string; text: string }[] = text ? JSON.parse(text).items : []
+    return items.filter((one) => one.kind === "WATCH-ERROR" && one.text.startsWith("cloud: ")).map((one) => one.text)
+  })
+
+async function run(): Promise<StepState> {
+  const failure = offline ? { failures: { "pulls.list": [{ reason: "error", message: "HTTP 502" }] } } : {}
+  world.github = memoryOf({ state: { user: "octo", prs: prsState(prs), requiredChecks: { main: ["test"] } }, ...failure } as never)
+  return world.run(async () => {
+    const ctx = { ...stepContext(context(world.repo, "run_a", undefined), ++tick, "all"), previous, loaded: { ci } as unknown as LoopState }
+    const state = initialState()
+    for (const step of [readOpenPrs, findCloudPrs, checkCi, notifyClouds]) {
+      const { errors, ...rest } = await step(ctx, state)
+      Object.assign(state, rest)
+      Object.assign(state.errors, errors)
+    }
+    ci = state.ci ?? ci
+    previous = { ...previous, ...state.errors }
+    return state
+  })
+}
+
+for (const [name, body, by] of [
+  ["작업 표시", undefined, "mark"],
+  ["세션 주소", SESSION, "address"],
+] as const) {
+  test(`브랜치 이름만으로 붙잡은 뒤 ${name}가 있는 PR 이 다른 브랜치에서 열리면 그 번호로 바꾸고 첫 CI 결과를 새로 알리며, 조회를 늘리지 않는다`, async () => {
+    seed()
+    prs = [other()]
+    await run()
+    assert.deepEqual([linked(), kinds()], [["pr-open", 3, "branch", "feat/a"], ["CLOUD-PR-CI"]])
+    prs = [real(9, body), other()]
+    await run()
+    assert.deepEqual([linked(), lists()], [["pr-open", 9, by, "claude/a"], 1])
+    assert.deepEqual([kinds(), /PR #9 CI 통과/.test(sent[1].body)], [["CLOUD-PR-CI", "CLOUD-PR-CI"], true])
+    await run()
+    assert.deepEqual([record().pr, kinds().length, lists()], [9, 2, 1])
+  })
+}
+
+test("두 PR 이 함께 열려 있으면 처음부터 자기 세션 주소가 있는 PR 을 고른다", async () => {
+  seed()
+  prs = [other(), real(9, SESSION)]
+  await run()
+  assert.deepEqual(linked(), ["pr-open", 9, "address", "claude/a"])
+})
+
+test("옛 PR 에서 본 모델, CI, base, 보낸 문제는 새 PR 에 남지 않는다", async () => {
+  const problem = { head: "a", count: 2, at: 1, outcome: "sent", result: "", told: true } as const
+  seed({
+    state: "pr-open",
+    pr: 3,
+    prBy: "branch",
+    prAt: 1,
+    base: "main",
+    prBase: "dev",
+    actual: { model: "옛 모델", effort: null },
+    notified: { start: true, ci: true, ciWait: true, base: true },
+    problems: { ci: problem },
+    answered: ["T1"],
+  })
+  prs = [real(), other()]
+  await run()
+  const { actual, prBase, problems, answered, notified } = record()
+  assert.deepEqual([actual, prBase, problems, answered, notified], [{ model: "claude-opus-5-6", effort: "high" }, "main", undefined, undefined, { start: true, ci: true }])
+})
+
+for (const state of ["MERGED", "CLOSED"]) {
+  test(`옛 PR 이 이미 ${state} 여서 끝난 기록도 진짜 PR 이 나타나면 다시 추적한다`, async () => {
+    seed()
+    prs = [other()]
+    await run()
+    prs = [other({ state })]
+    await run()
+    assert.equal(record().state, "ended")
+    prs = [other({ state }), real()]
+    await run()
+    assert.deepEqual([linked(), record().endedAt, record().note], [["pr-open", 9, "mark", "claude/a"], null, null])
+  })
+}
+
+test("메인이 끝낸 작업은 담당 판정이 읽을 번호만 바꾸고 되살리거나 알리지 않는다", async () => {
+  seed({ state: "pr-open", pr: 3, prBy: "branch", prAt: 1, prOnBoard: true })
+  updateCloudRecord(world.repo, "a", (row) => endCloud(row, "메인이 끝냈다", Date.now()))
+  prs = [real(), other()]
+  await run()
+  assert.deepEqual([linked(), record().note, kinds()], [["ended", 9, "mark", "claude/a"], "메인이 끝냈다", []])
+})
+
+test("진짜 PR 이 둘이면 표시가 있는 것을 먼저, 같으면 목록의 앞엣것을 고르고 그 뒤에는 바꾸지 않는다", async () => {
+  seed({ state: "pr-open", pr: 3, prBy: "branch", prAt: 1 })
+  const own = (body: string, number: number) => ({ ...real(number, body), slug: "octo/app", branch: "claude/a" }) as unknown as OwnPr
+  const settle = (...list: OwnPr[]) => world.run(() => settleBodies(world.repo, list))
+  settle(own(SESSION, 10), own(cloudMark("a"), 9), own(cloudMark("a"), 8))
+  assert.deepEqual([record().pr, record().prBy], [9, "mark"])
+  settle(own(cloudMark("a"), 11), own(cloudMark("a"), 9))
+  settle(own(cloudMark("a"), 11))
+  assert.equal(record().pr, 9)
+})
+
+test("지금 번호의 PR 에 뒤늦게 표시가 붙으면 다른 진짜 PR 이 있어도 번호를 지킨다", async () => {
+  seed({ state: "pr-open", pr: 3, prBy: "branch", prAt: 1 })
+  prs = [real(), other({ body: cloudMark("a") })]
+  await run()
+  assert.deepEqual([record().pr, record().prBy], [3, "mark"])
+})
+
+test("다른 작업의 표시가 있거나 표시를 글 안에 인용한 PR 로는 바꾸지 않는다", async () => {
+  seed({ state: "pr-open", pr: 3, prBy: "branch", prAt: 1 })
+  prs = [real(9, `${cloudMark("b")}\n${SESSION}`), real(10, `\`${cloudMark("a")}\` 를 설명한다`), other()]
+  await run()
+  assert.deepEqual([record().pr, record().prBy], [3, "branch"])
+})
+
+test("조회가 실패한 틱에는 번호와 보드를 바꾸지 않고, 다시 읽은 틱에 바꾼다", async () => {
+  saveBoard(plain())
+  seed({ item: "one" })
+  prs = [other()]
+  await run()
+  const before = [record(), item()]
+  prs = [real(), other()]
+  offline = true
+  await run()
+  assert.deepEqual([record(), item()], before)
+  offline = false
+  await run()
+  assert.deepEqual([record().pr, item().pr], [9, 9])
+})
+
+// ---- 보드 ----
+
+test("이 작업이 보드에 적은 옛 번호는 새 번호로 바꾸고, 함께 있던 다른 번호와 사람이 쓴 줄은 둔다", async () => {
+  saveBoard(plain())
+  seed({ item: "one" })
+  prs = [other()]
+  await run()
+  assert.deepEqual([item().pr, record().boardPr], [3, 3])
+  // 보드 동기화가 머지 단계에 번호를 적고, 사람이 다른 PR 과 참고 줄을 더했다
+  saveBoard({ ...item(), pr: "3, 8", details: ["1. PR #3 머지", "2. #3 과 비교한다"] })
+  prs = [real(), other()]
+  await run()
+  assert.deepEqual([item().pr, item().branch, texts()], ["9, 8", "claude/a", ["1. PR #9 머지", "2. #3 과 비교한다"]])
+  assert.deepEqual([record().boardPr, record().oldPr, record().prOnBoard, boardWarnings()], [9, undefined, true, []])
+})
+
+test("적기 전부터 보드에 있던 번호는 사람이 적었는지 가릴 수 없어 떼지 않고 한 번만 알린다", async () => {
+  saveBoard(plain({ pr: 3, details: ["1. PR #3 머지"] }))
+  seed({ item: "one" })
+  prs = [other()]
+  await run()
+  assert.equal(record().boardPr, undefined)
+  prs = [real(), other()]
+  await run()
+  await run()
+  assert.deepEqual([record().pr, item().pr, texts()], [9, 3, ["1. PR #3 머지"]])
+  assert.equal(boardWarnings().length, 1)
+  assert.match(boardWarnings()[0], /a: .*#3 에서 #9 .*항목 one .*#3 .*떼지 않았다/)
+})
+
+test("사람이 고쳐 쓴 글과 단계는 이 작업이 적은 번호여도 바꾸지 않고 알린다", async () => {
+  for (const [edit, pr, line] of [
+    [{ pr: "#3 (2차)", details: ["1. PR 머지"] }, "#3 (2차)", "1. PR 머지"],
+    [{ pr: 3, details: ["1. #3 을 확인하고 머지"] }, 9, "1. #3 을 확인하고 머지"],
+  ] as const) {
+    editCloudRecords(world.repo, (rows) => void rows.splice(0))
+    saveBoard(plain(edit))
+    seed({ item: "one", state: "pr-open", pr: 3, prBy: "branch", prAt: 1, prOnBoard: true, boardPr: 3 })
+    prs = [real(), other()]
+    previous = {}
+    const told = boardWarnings().length
+    await run()
+    assert.deepEqual([item().pr, texts()[0], boardWarnings().length - told], [pr, line, 1])
+  }
+})
+
+test("옛 PR 의 머지가 이미 보드에 반영됐으면 되돌리지 않고 한 번 알린다", async () => {
+  const merged = plain({ status: "done", pr: 3, "merged-pr": 3, details: [{ text: "1. PR #3 머지", done: true }] })
+  saveBoard(merged)
+  seed({ item: "one", state: "pr-open", pr: 3, prBy: "branch", prAt: 1, prOnBoard: true, boardPr: 3 })
+  prs = [real()]
+  await run()
+  await run()
+  assert.deepEqual([item().status, item().pr, item()["merged-pr"]], ["done", 3, 3])
+  assert.equal(boardWarnings().length, 1)
+  assert.match(boardWarnings()[0], /#3 의 머지가 이미 반영/)
+})
+
+test("같은 항목의 다른 클라우드 작업이 옛 번호를 추적하면 이 작업이 적은 번호여도 떼지 않고 알린다", async () => {
+  saveBoard(plain({ pr: 3 }))
+  seed({ item: "one", state: "pr-open", pr: 3, prBy: "branch", prAt: 1, prOnBoard: true, boardPr: 3 })
+  editCloudRecords(
+    world.repo,
+    (rows) => void rows.push(cloudRow("b", world.repo, { item: "one", state: "pr-open", pr: 3, prBy: "mark", prAt: 1, prOnBoard: true, notified: { start: true, ci: true } })),
+  )
+  prs = [real(), other({ body: cloudMark("b") })]
+  await run()
+  assert.deepEqual([record().pr, item().pr, boardWarnings().length], [9, 3, 1])
+})
+
+test("보드를 고치지 못한 틱에는 옛 번호를 기억했다가 다음 틱에 바꾼다", async () => {
+  saveBoard(plain({ pr: 3 }))
+  const good = item()
+  seed({ item: "one", state: "pr-open", pr: 3, prBy: "branch", prAt: 1, prOnBoard: true, boardPr: 3 })
+  prs = [real(), other()]
+  world.run(() => writeFileSync(boardPath(world.repo), "깨진 글"))
+  await run()
+  assert.deepEqual([record().pr, record().oldPr?.number], [9, 3])
+  saveBoard(good)
+  await run()
+  assert.deepEqual([item().pr, record().oldPr], [9, undefined])
+})
+
+test("구현 단계는 맡은 worker 줄과 PR 줄에서도 옛 번호를 새 번호로 바꾼다", async () => {
+  const worker = { role: "follow", dispatch: null, worktree: "cloud-feat-a", branch: "feat/a", pr: null, "pr-row": "r2", status: "done", at: "2026-12-24T00:00:00Z", endedAt: "2026-12-24T00:00:00Z" }
+  const row = (number: number) => ({ id: `r${number}`, number, name: `줄 ${number}`, requirements: [], after: [], prs: [], status: "" })
+  saveBoard({
+    id: "one",
+    title: "결제",
+    status: "doing",
+    branch: "feat/a",
+    feature: "docs/features/pay",
+    "feature-repo": world.repo,
+    "pr-rows-design": "c0",
+    "pr-rows": [row(1), row(2)],
+    details: ["1. 기능 technical-design"],
+    workers: [worker],
+  })
+  seed({ item: "one" })
+  prs = [other()]
+  await run()
+  const board = () => [item().pr, (item().workers as { pr: number }[])[0].pr, (item()["pr-rows"] as { prs: { number: number }[] }[]).map((one) => one.prs.map((entry) => entry.number))]
+  assert.deepEqual(board(), [3, 3, [[], [3]]])
+  prs = [real(), other()]
+  await run()
+  assert.deepEqual([board(), (item().workers as Record<string, unknown>[])[0]["pr-row"], boardWarnings()], [[9, 9, [[], [9]]], "r2", []])
+})
+
+test("틱 앞에서 읽은 기록으로 불러도 방금 바꾼 번호와 브랜치를 옛 PR 의 값으로 덮지 않는다", async () => {
+  seed({ state: "pr-open", pr: 3, prBy: "branch", prAt: 1 })
+  const rows = cloudRecords(world.repo)
+  const list = [real(), other({ body: "실행 모델: claude-opus-5-6, effort: low" })].map((one) => ({ ...one, branch: one.headRefName })) as unknown as OwnPr[]
+  await world.run(async () => {
+    settleBodies(world.repo, list)
+    await linkCloudPrs(world.repo, rows, list)
+  })
+  assert.deepEqual([linked(), record().actual?.effort], [["pr-open", 9, "mark", "claude/a"], "high"])
+})
