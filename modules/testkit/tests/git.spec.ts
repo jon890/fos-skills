@@ -36,7 +36,9 @@ describe("git 도우미", () => {
     git(dir, ["commit", "-q", "--allow-empty", "-m", "a"])
     git(dir, ["repack", "-q"])
     const trace = join(root, "trace.json")
-    const env = { ...gitEnv(), GIT_TRACE2_EVENT: trace }
+    const env: NodeJS.ProcessEnv = { ...gitEnv(), GIT_TRACE2_EVENT: trace }
+    // git 훅이나 alias 에서 띄우면 물려받는다. 남으면 아래에서 맨 위 git 의 sid 를 가리지 못한다
+    delete env.GIT_TRACE2_PARENT_SID
     git(dir, ["commit", "-q", "--allow-empty", "-m", "x"], env)
     git(dir, ["push", "-q", "origin", "main"], env)
     // 로컬 push 는 receive-pack 의 환경에서 GIT_CONFIG_COUNT 를 지워 그 방식으로는 받는 쪽에 닿지 않았다
