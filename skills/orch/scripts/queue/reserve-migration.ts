@@ -144,7 +144,7 @@ import { failureText, github } from "../lib/github/port.ts"
 import { callerGitSshEnv, defaultBase, git, mainCheckout, repoArgProblem } from "../lib/git.ts"
 import type { RunOptions } from "../lib/proc.ts"
 import { rateLimitedAt, rateLimitedLine } from "../lib/github/gh-rate-limit.ts"
-import { retryRefLock } from "../lib/pr/merge-readiness.ts"
+import { baseRefspec, retryRefLock } from "../lib/pr/merge-readiness.ts"
 import { completePullFiles } from "../lib/pr/pr-files.ts"
 import { adrDirs, adrOf, addedPaths, choose, lockFile, migrationName, ownReservation, prune, readReservations, ReserveRejected, writeReservations } from "../lib/pr/reservations.ts"
 import type { Reservation } from "../lib/pr/migration-reservations.schema.ts"
@@ -301,8 +301,8 @@ function lookupNumbers(
         .filter((m): m is Migration => m !== null && m.module === module),
     })
   }
-  // 다른 프로세스가 같은 ref 를 함께 받다가 난 잠금 충돌이면 다시 받는다
-  const fetched = retryRefLock(() => git(repo, ["fetch", "--quiet", "origin", base], { env }))
+  // 이름만 적으면 이름이 같은 태그를 받고 origin/<기준> 은 그대로라 이미 나간 번호를 다시 준다. 다른 프로세스가 같은 ref 를 함께 받다가 난 잠금 충돌이면 다시 받는다
+  const fetched = retryRefLock(() => git(repo, ["fetch", "--quiet", "origin", baseRefspec(base)], { env }))
   if (fetched.code !== 0) return { ok: false, error: `origin ${base} 를 받지 못했다(종료 코드 ${fetched.code}): ${fetched.stderr}` }
   let baseMax: Migration | null = null
   const baseFiles: Migration[] = []

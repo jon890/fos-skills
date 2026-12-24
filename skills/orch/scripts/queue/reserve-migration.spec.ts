@@ -12,6 +12,7 @@ import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { memoryCalls, withMemorySpec, type ListAnswer, type MemorySpec } from "../../tests/fixtures/github-spec.ts"
 import { MemoryGitHub, portCallLine } from "../../tests/fixtures/github-memory-model.ts"
 import { inProcess, type InProcessOptions } from "../../tests/helpers/in-process.ts"
+import { tagFirst } from "../../tests/helpers/tag-first-git.ts"
 import { main } from "./reserve-migration.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import type { RunResult } from "../lib/proc.ts"
@@ -424,6 +425,19 @@ describe("예약", () => {
       },
     })
     assert.equal(ok(done), "RESERVED api V4 db/api/V4__new.sql\n")
+  })
+
+  test("원격에 기준 브랜치와 이름이 같은 태그가 있어도 방금 머지된 번호를 다시 주지 않는다", async (t) => {
+    const dev = join(tmp, "dev")
+    git(["clone", "-q", join(tmp, "origin.git"), dev], tmp)
+    git(["push", "-q", "origin", "HEAD:refs/tags/main"], dev)
+    write(join(dev, "db", "api", "V5__merged.sql"), "select 1;\n")
+    git(["add", "."], dev)
+    git(["commit", "-q", "-m", "merged"], dev)
+    git(["push", "-q", "origin", "HEAD:refs/heads/main"], dev)
+    tagFirst(t, memoryGit, "main")
+    assert.equal(ok(await reserve(["--module", "api", "--name", "new", "--branch", "feat-a"])), "RESERVED api V6 db/api/V6__new.sql\n")
+    assert.equal(git(["rev-parse", "refs/remotes/origin/main"]), git(["rev-parse", "HEAD"], dev))
   })
 
   test("같은 인자로 다시 부르면 같은 예약을 reused 로 준다. --again 이면 새 번호다", async () => {
