@@ -12,7 +12,6 @@ const ROOT = join(import.meta.dirname, "..", "..")
 const PLUGIN = join(ROOT, ".claude-plugin/plugin.json")
 const MARKETPLACE = join(ROOT, ".claude-plugin/marketplace.json")
 const CODEX_PLUGIN = join(ROOT, ".codex-plugin/plugin.json")
-const CHANGELOG = join(ROOT, ".claude-plugin/CHANGELOG.md")
 
 function load(path: string) {
   return JSON.parse(readFileSync(path, "utf8"))
@@ -131,16 +130,13 @@ describe("플러그인 매니페스트", () => {
   })
 
   // version 은 plugin.json 하나에 X.Y.Z 로 둔다. workflow 가 올리는 곳이 하나여야 한다(ADR-019)
-  test("version 은 plugin.json 에만 있고 플러그인 CHANGELOG 의 첫 절과 같다", () => {
+  test("version 은 plugin.json 에만 있고 플러그인 CHANGELOG 는 두지 않는다", () => {
     const version = load(PLUGIN).version
     assert.match(version, /^\d+\.\d+\.\d+$/)
     const marketplace = load(MARKETPLACE)
     assert.ok(!("version" in marketplace))
     assert.ok(!("version" in marketplace.plugins[0]))
-    const first = readFileSync(CHANGELOG, "utf8")
-      .split("\n")
-      .find((line) => line.startsWith("## "))
-    assert.ok(first?.startsWith(`## ${version} (`), first)
+    assert.ok(!existsSync(join(ROOT, ".claude-plugin/CHANGELOG.md")))
   })
 
   test("이름과 소스", () => {
