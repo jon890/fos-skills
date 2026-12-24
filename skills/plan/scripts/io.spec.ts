@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { bodyText, withoutComments } from "./visible_text.ts"
+import { bodyText, withoutComments } from "./io.ts"
 
 const lines = (text: string) => bodyText(text).split("\n")
 

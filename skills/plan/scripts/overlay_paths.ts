@@ -25,11 +25,10 @@
 //     2  실행하지 못했다. 저장소가 아니거나 --sub 가 하위 프로젝트가 아니다
 
 import { readdirSync, statSync } from "node:fs"
-import { capture, gitPath, isMain, readStdin, readTextFile, ValueError, write } from "./io.ts"
+import { bodyText, capture, gitPath, isMain, readStdin, readTextFile, ValueError, write } from "./io.ts"
 import { type Spec, parseCli, UsageError } from "./kit/cli.ts"
 import { fnmatchcase, pathParts, pyre, pyResolve } from "./pylike.ts"
 import { pyStrCompare, pyStrip } from "./kit/py.ts"
-import { bodyText } from "./visible_text.ts"
 
 // 오버레이의 「저장소 배치」 표에서 plan 접두사를 읽는다. 형식은 references/monorepo.md 가 정한다
 const PREFIX_ROW = pyre(/(?<![^\n])\|\s*plan 접두사\s*\|\s*`([^`]+)`\s*\|/)

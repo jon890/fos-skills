@@ -61,7 +61,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { posix } from "node:path"
-import { capture, gitPath, isExpected, isMain, readTextFile, spawnSync, ValueError, write } from "./io.ts"
+import { capture, gitPath, isExpected, isMain, readTextFile, spawnSync, ValueError, withoutCommentLines, withoutComments, write } from "./io.ts"
 import { type Spec, parseCli, UsageError } from "./kit/cli.ts"
 import { run as checkFeature, PREREQUISITE_STARTS, VERIFICATION_TIMINGS } from "./check_feature.ts"
 import * as overlayValues from "./overlay_values.ts"
@@ -89,7 +89,6 @@ import {
   unquote,
   urlsplitPath,
 } from "./pylike.ts"
-import { withoutCommentLines, withoutComments } from "./visible_text.ts"
 import { pyInt, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip, normalizeNewlines } from "./kit/py.ts"
 
 // task 생성 시 phase 파일에 필요한 필수 절을 검사한다

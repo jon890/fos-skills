@@ -19,11 +19,10 @@
 
 import { existsSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
-import { capture } from "./io.ts"
+import { capture, withoutComments } from "./io.ts"
 import { cellsOf, hasCellSeparator } from "./kit/markdown-tables.ts"
 import { pySplitLines, pyStrip } from "./kit/py.ts"
 import { pyResolve } from "./pylike.ts"
-import { withoutComments } from "./visible_text.ts"
 
 export const ID = /^(?:REQ|R)[1-9][0-9]*$/
 export const DECISION_ID = /^(?:DECISION|D)[1-9][0-9]*$/

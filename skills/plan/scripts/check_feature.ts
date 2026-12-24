@@ -61,13 +61,12 @@
 import { isAbsolutePath, pyre, PyRegExp, isRelativeTo, lstripPy, pathParent, posixJoin, pyPath, pyResolve } from "./pylike.ts"
 import { existsSync, statSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
-import { isExpected, isMain, readTextFile as readText, ValueError, write } from "./io.ts"
+import { isExpected, isMain, readTextFile as readText, ValueError, withoutComments, write } from "./io.ts"
 import { type Spec, parseCli, UsageError } from "./kit/cli.ts"
 import { pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
 import { cellsOf, hasCellSeparator, protectCodeSpanPipes, sections } from "./kit/markdown-tables.ts"
 import { parseDesignPrRows } from "./kit/design-pr-rows.ts"
 import { DECISION_ID, gitOut, ID, originHead, type Source, staleLines, unconfirmedChanges } from "./spec_history.ts"
-import { withoutComments } from "./visible_text.ts"
 
 const SECTIONS = ["목표", "범위", "요구사항과 인수 조건", "결정"]
 const DESIGN_SECTIONS = ["요구사항 연결", "책임과 경계", "인터페이스와 데이터", "실패와 일관성", "검증 전략", "결정"]

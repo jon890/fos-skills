@@ -104,10 +104,9 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, posix, relative, resolve, sep } from "node:path"
-import { isMain, spawnSync, write } from "./io.ts"
+import { fenceReader, isMain, spawnSync, write } from "./io.ts"
 import { searchOrder } from "./overlay_paths.ts"
 import { cell as overlayCell, codes, targets } from "./overlay_values.ts"
-import { fenceReader } from "./visible_text.ts"
 
 export type IndexMode = "generated" | "ids"
 export type Options = {
