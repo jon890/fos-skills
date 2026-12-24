@@ -419,6 +419,18 @@ describe("시간 제한", () => {
     assert.equal(log(repo)[0].result, "timeout")
   })
 
+  test("타이머가 셀 수 있는 최댓값을 넘는 시간 제한은 최댓값으로 넘긴다. 넘으면 1ms 로 바뀌어 핸들러를 바로 끊는다", async () => {
+    const repo = makeRepo()
+    timeouts(repo, { "before-merge": 30 * 24 * 60 * 60 })
+    let timeoutMs = 0
+    handler(repo, "before-merge", (call) => {
+      timeoutMs = call.timeoutMs
+      return { code: 0 }
+    })
+    await fire("before-merge", {}, ctx(repo).ctx)
+    assert.equal(timeoutMs, 2 ** 31 - 1)
+  })
+
   test("설정이 없으면 이벤트의 기본 시간 제한이다", async () => {
     const repo = makeRepo()
     let limit = 0
@@ -468,6 +480,32 @@ describe("잠금", () => {
       assert.ok(r.durationMs < 400, `회수하지 않고 기다렸다: ${r.durationMs}ms`)
       assert.deepEqual(readdirSync(join(lock, "..")), [], "잠금 파일이나 회수용 파일이 남았다")
     }
+  })
+
+  test("끝난 실행의 pid 를 잠금보다 늦게 시작한 다른 프로그램이 받았으면 죽은 잠금으로 보고 회수한다", async (t) => {
+    process.env.ORCH_KILL_GRACE_SEC = "0.1"
+    t.after(() => delete process.env.ORCH_KILL_GRACE_SEC)
+    const repo = makeRepo()
+    timeouts(repo, { "ci-passed": 0.1 })
+    handler(repo, "ci-passed")
+    const lock = lockFile(repo, "ci-passed")
+    mkdirSync(join(lock, ".."), { recursive: true })
+    const day = 24 * 60 * 60 * 1000
+    const run = (startedAt: number) => {
+      writeFileSync(lock, String(LIVE_OTHER))
+      utimesSync(lock, new Date(Date.now() - day), new Date(Date.now() - day))
+      return withRun(
+        (argv) => {
+          if (argv[0] === "git") return OUTSIDE
+          assert.deepEqual(argv.slice(1), ["-p", String(LIVE_OTHER), "-o", "lstart="])
+          return { code: 0, stdout: `${new Date(startedAt).toUTCString().replace(/^(\w+), (\d+) (\w+) (\d+) (\S+) GMT$/, "$1 $3 $2 $5 $4")}\n`, stderr: "", timedOut: false }
+        },
+        () => withHookExec(exec, () => fireReal("ci-passed", {}, ctx(repo).ctx)),
+      )
+    }
+    assert.equal((await run(Date.now() - 2 * day)).result, "fail", "잠금보다 먼저 시작한 주인의 잠금은 그대로 지킨다")
+    assert.equal((await run(Date.now())).result, "pass")
+    assert.deepEqual(readdirSync(join(lock, "..")), [])
   })
 
   test("회수 중 잠금이 다른 실행의 새 잠금으로 바뀌었으면 그 잠금을 되돌리고 기다리며, 같으면 지우고 다시 만들게 한다", () => {
