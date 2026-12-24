@@ -269,6 +269,19 @@ function onPath(name: string, env: NodeJS.ProcessEnv): string | undefined {
     .find((file) => existsSync(file))
 }
 
+// 로컬 브랜치를 지우는 push(lib/cleanup/delete-branch.ts). 메모리 가짜는 받는 쪽의 실행 명령을 몰라 거절하므로 이 꼴만 여기서 받는다.
+// 워크트리가 쓰는 브랜치면 실제 git 의 받는 쪽처럼 거절하고, 옛 값 확인은 가짜의 --force-with-lease 가 한다. 꼴이 다르면 null 이라 가짜가 거절한다
+const RECEIVE_PACK = /^--receive-pack=git(?: -c (?:core\.hooksPath|receive\.[A-Za-z]+)=\S+)+ receive-pack$/
+function branchDeletePush(args: string[]): RunResult | null {
+  const [lease, repo, target] = args.slice(-3)
+  const ref = /^:(refs\/heads\/.+)$/.exec(target ?? '')?.[1]
+  const at = args.findIndex((arg) => RECEIVE_PACK.test(arg))
+  if (!ref || args[at - 1] !== 'push' || at !== args.length - 4 || !lease.startsWith(`--force-with-lease=${ref}:`)) return null
+  const used = fx.git.run(['-C', repo, 'worktree', 'list', '--porcelain']).stdout.split('\n').includes(`branch ${ref}`)
+  if (used) return result(1, '', ` ! [remote rejected] ${ref.replace('refs/heads/', '')} (branch is currently checked out)\nerror: failed to push some refs to '${repo}'\n`)
+  return fx.git.run(args.toSpliced(at, 1))
+}
+
 // 이 세계의 외부 명령. git 은 메모리 가짜, 가짜 실행 파일은 이 프로세스 안에서 평가한다. sleep 은 기다리지 않는다
 export function route(argv: string[], opts: RunOptions = {}): RunResult {
   const env: NodeJS.ProcessEnv = { ...process.env }
@@ -278,7 +291,7 @@ export function route(argv: string[], opts: RunOptions = {}): RunResult {
   }
   if (argv[0] === 'git') {
     fx.gitCalls.push(['git', ...argv.slice(1)].join(' '))
-    return fx.git.run(argv.slice(1), { cwd: opts.cwd })
+    return branchDeletePush(argv.slice(1)) ?? fx.git.run(argv.slice(1), { cwd: opts.cwd })
   }
   if (argv[0] === 'sleep') return result(0)
   // 이름만 준 명령(lsof, ps)은 PATH 에서 찾되 가짜 폴더 것만 쓴다. 이 PC 의 실행 파일은 부르지 않는다
