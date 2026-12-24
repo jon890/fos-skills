@@ -23,6 +23,7 @@ let repo: string
 let fake: PublicGit
 let gh: MemoryGitHub
 beforeEach(() => {
+  afterReview.clear()
   sandbox = realpathSync(mkdtempSync(join(tmpdir(), "kp-publish-")))
   repo = join(sandbox, "fos-skills")
   mkdirSync(join(repo, ".git"), { recursive: true })
@@ -30,7 +31,22 @@ beforeEach(() => {
   gh = new MemoryGitHub()
 })
 afterEach(() => rmSync(sandbox, { recursive: true, force: true }))
-const test = (name: string, body: () => void | Promise<void>) => nodeTest(name, () => withRepoGitTop(() => withRun(fake.runner, () => withGitHub(gh, body))))
+// 가짜 git 이 모르는 조회에 답한다. `rev-parse <커밋>^1` 은 첫 부모이고, `rev-list -1 --before` 는 원고 확인 뒤에 생긴 커밋(afterReview)을 뺀 가장 새 커밋이다
+const afterReview = new Set<string>()
+const gitRunner = (argv: string[], opts: RunOptions) => {
+  const reply = (stdout: string) => ({ code: 0, stdout, stderr: "", timedOut: false })
+  const parent = argv[3] === "rev-parse" ? /^([0-9a-f]{40})\^1$/.exec(argv[4])?.[1] : undefined
+  if (parent) return reply(`${fake.commits.get(parent)!.parents[0]}\n`)
+  if (argv[3] === "rev-list" && argv[4] === "-1") {
+    let sha: string | undefined = argv.at(-1)
+    while (sha && afterReview.has(sha)) sha = fake.commits.get(sha)!.parents[0]
+    return reply(`${sha ?? ""}\n`)
+  }
+  // 가짜 git 의 merge-base 는 조상인지 묻는 옵션을 모른다
+  if (argv[3] === "merge-base" && argv[4] === "--is-ancestor") return { ...reply(""), code: fake.mergeBase(argv[6], argv[5]) === argv[5] ? 0 : 1 }
+  return fake.runner(argv, opts)
+}
+const test = (name: string, body: () => void | Promise<void>) => nodeTest(name, () => withRepoGitTop(() => withRun(gitRunner, () => withGitHub(gh, body))))
 
 const LINK = "https://example.com/docs 공식 문서"
 const cand = (id: string, topic: string, fact = `${topic} 설정 화면 위치는 Settings 다`): PayloadCandidate => ({
@@ -470,11 +486,6 @@ function moveBranch(branch: string, base: string): string {
   return (fake.remote[branch] = fake.commit(fake.commits.get(head)!.tree, [head, base], "Merge branch main"))
 }
 
-// 가짜 git 이 모르는 `rev-parse <커밋>^1` 에 첫 부모로 답한다
-const parentRunner = (argv: string[], opts: RunOptions) => {
-  const sha = argv[3] === "rev-parse" ? /^([0-9a-f]{40})\^1$/.exec(argv[4])?.[1] : undefined
-  return sha ? { code: 0, stdout: `${fake.commits.get(sha)!.parents[0]}\n`, stderr: "", timedOut: false } : fake.runner(argv, opts)
-}
 // 사람이 PR 브랜치에서 문서의 글을 고친다
 function humanEdit(branch: string, path: string, from: string, to: string): string {
   const head = fake.remote[branch]
@@ -494,7 +505,7 @@ test("커밋을 만든 뒤 원격 PR 브랜치가 앞으로 가면 그 head 위�
   assert.match(publishOne(place(), key).lines.join("\n"), /push 실패/)
   fake.fail.delete("push")
   const moved = moveBranch(published(key).branch, base)
-  withRun(parentRunner, () => publishOne(place(), key))
+  publishOne(place(), key)
   const pub = published(key)
   assert.equal(pub.state, "open")
   assert.deepEqual(fake.commits.get(pub.commit!)!.parents, [moved, base])
@@ -520,7 +531,7 @@ test("원격 PR 브랜치의 head 가 로컬에 없으면 받은 뒤 커밋을 �
     }
     if (!local && ["cat-file", "commit-tree"].includes(args[0]) && args.some((x) => x.startsWith(moved)))
       return { code: 128, stdout: "", stderr: `fatal: ${moved} is not a valid object`, timedOut: false }
-    return fake.runner(argv, opts)
+    return gitRunner(argv, opts)
   }
   withRun(runner, () => publishOne(place(), key))
   assert.deepEqual(fetches, [`refs/heads/${published(key).branch}`])
@@ -639,7 +650,7 @@ test("승인한 커밋을 올리기 전에 사람이 PR 문서를 고쳤으면 �
   publishOne(place(), key)
   fake.fail.delete("push")
   const edited = humanEdit(published(key).branch, path, "Settings 다", "Settings 안이다")
-  assert.match(withRun(parentRunner, () => publishOne(place(), key)).lines.join("\n"), /보류: .*새 승인/)
+  assert.match(publishOne(place(), key).lines.join("\n"), /보류: .*새 승인/)
   assert.equal(fake.remote[published(key).branch], edited)
   assert.deepEqual([published(key).state, published(key).pr, published(key).candidates], ["open", 1, ["a"]])
   assert.equal(readStore(repo).bundles[key].draft!.hash, "")
@@ -745,3 +756,74 @@ for (const old of [false, true]) {
       assert.match(readRequestStrict(repo, 8)!.result?.summary ?? "", /^a\t뺌\t/)
     }))
 }
+
+const PUBLIC_DOC = docPath("codex-리뷰-설정")
+// PR 을 연 뒤 새 후보를 더한 v2 를 승인해 게시를 기다리게 한다
+async function renewed(base: string): Promise<string> {
+  fake.remote.main = base
+  const key = await approved([cand("a", "Codex 리뷰 설정")], base)
+  publishOne(place(), key)
+  updateStore(repo, (s) => registerRequest(s, { number: 8, payload: { ...payload([cand("x", "Claude 리뷰 설정")]), period: "2026-12-16" }, excluded: {} }))
+  await approved([], base)
+  assert.deepEqual([published(key).state, published(key).commit], ["ready", null])
+  return key
+}
+
+test("새 버전의 원고를 확인한 뒤 사람이 PR 문서를 고쳤으면 커밋을 만들지 않고 새 승인을 받는다", async () => {
+  const base = fake.commit({})
+  const key = await renewed(base)
+  const { branch } = published(key)
+  const edited = humanEdit(branch, PUBLIC_DOC, "Settings 다", "Settings 안이다")
+  afterReview.add(edited)
+  assert.match(publishOne(place(), key).lines.join("\n"), /보류: .*새 승인/)
+  assert.equal(fake.remote[branch], edited)
+  assert.deepEqual([published(key).state, published(key).pr], ["open", 1])
+  // 사람이 고친 head 를 본 뒤 다시 확인하고 승인하면 같은 보류를 되풀이하지 않는다
+  afterReview.clear()
+  await approved([], base)
+  publishOne(place(), key)
+  assert.notEqual(fake.remote[branch], edited)
+  assert.equal(published(key).state, "open")
+})
+
+test("새 버전의 원고를 확인한 뒤 기준 브랜치만 합쳐진 PR 은 그대로 게시한다", async () => {
+  const base = fake.commit({})
+  const key = await renewed(base)
+  afterReview.add(moveBranch(published(key).branch, base))
+  publishOne(place(), key)
+  assert.equal(published(key).state, "open")
+  assert.deepEqual([...(published(key).candidates ?? [])].sort(), ["a", "x"])
+})
+
+test("사람이 PR 에 더한 다른 공개 문서를 기준 브랜치 합치기로 지우지 않는다", async () => {
+  const base = fake.commit({})
+  fake.remote.main = base
+  const key = await approved([cand("a", "Codex 리뷰 설정")], base)
+  publishOne(place(), key)
+  const { branch } = published(key)
+  const head = fake.remote[branch]
+  const tree = { ...fake.commits.get(head)!.tree, [docPath("추가-문서")]: fake.doc("사람이 더한 문서") }
+  const edited = (fake.remote[branch] = fake.commit(tree, [head], "PR 에서 더함"))
+  const moved = fake.commit({ "README.md": fake.doc("새 내용") }, [base], "docs: 다른 변경")
+  fake.remote.main = moved
+  requestBaseMerge(repo, branch)
+  draftAll(ctx(), { ok: true, commit: moved, branch: "main", files: [] }, [])
+  assert.match(publishOne(place(), key).lines.join("\n"), /보류: .*새 승인/)
+  assert.equal(fake.remote[branch], edited)
+})
+
+test("PR 생성 응답을 잃은 사이 head 가 앞으로 간 뒤 머지된 PR 도 이어서 처리한다", async () => {
+  const base = fake.commit({})
+  fake.remote.main = base
+  const key = await approved([cand("a", "Codex 리뷰 설정")], base)
+  gh.failNext("pulls.create", { kind: "timeout" })
+  publishOne(place(), key)
+  const { branch } = published(key)
+  assert.deepEqual([published(key).state, published(key).pr], ["pushed", null])
+  const head = moveBranch(branch, base)
+  gh.state.prs["5"] = { state: "MERGED", headRefName: branch, headRefOid: head, url: "https://github.com/jon890/fos-skills/pull/5", createdAt: AT, mergeCommit: { oid: "f".repeat(40) } }
+  publishOne(place(), key)
+  assert.equal(published(key).pr, 5)
+  collectPr(place(), key)
+  assert.equal(readStore(repo).candidates["/repos/notes\0a"].result?.status, "merged")
+})
