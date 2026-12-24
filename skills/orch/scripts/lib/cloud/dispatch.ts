@@ -10,7 +10,7 @@ import { lintSpecs, renderFinding, fixedRecommend } from "../../spec/spec-lint.t
 import { optionValue } from "../args.ts"
 import { handlerFile } from "../coordinator/events.ts"
 import { handoffHold } from "../distribution/handoff-hold.ts"
-import { lockFile } from "../distribution/handoff-records.ts"
+import { lockFile, readRecords } from "../distribution/handoff-records.ts"
 import { locked } from "../flock.ts"
 import { claimStartRefusal } from "../launch/claim-start.ts"
 import { editLaunchWaits, launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
@@ -18,7 +18,7 @@ import { shortResource } from "../machine/machine-capacity.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
 import { liveSpecPaths, siblingSpecs } from "../spec/spec.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
-import { cloudBoardItem, cloudIssue, linkCloudIssue } from "./board.ts"
+import { boardItemOf, cloudBoardItem, cloudIssue, linkCloudIssue } from "./board.ts"
 import { cloudEnabled, cloudSpecProblems, cloudVerdict, noteActive, roomLeft, withCloudLock, type CloudAccount, type Verdict } from "./gate.ts"
 import { cloudPrompt } from "./prompt.ts"
 import { cloudRecords, cloudRefusal, editCloudRecords, failCloud, newCloudRecord, updateCloudRecord } from "./records.ts"
@@ -77,7 +77,14 @@ type Ready = { meta: SpecFrontmatter; title: string; body: string; text: string;
 
 function heldBy(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | null {
   const hold = handoffHold(repo, { item: row.item, branch: meta.branch })
-  return hold && `${hold.item} 은 인계 준비 중이다(${hold.handoff})`
+  if (hold) return `${hold.item} 은 인계 준비 중이다(${hold.handoff})`
+  // 인계가 끝나면 보드 항목이 지워져 맡음 확인이 볼 이슈가 없다. 되돌아온 기능은 항목이 다시 있다
+  try {
+    const given = readRecords(repo).find((one) => one.role === "send" && one.state === "done" && (one.item === row.item || one.issue === row.cloud?.issue || one.branch === meta.branch))
+    return given && !boardItemOf(repo, given.item) ? `${given.item} 은 다른 맥에 넘겼다(${given.id}). 맥에서도 띄우지 않으려면 \`orch worker wait-drop ${row.id}\` 로 뺀다` : null
+  } catch (error) {
+    return `인계 기록이나 보드를 읽지 못했다: ${(error as Error).message}`
+  }
 }
 
 // 시작 직전의 확인. 기다리는 동안 지시서, 맡음, 인계, 한도가 바뀔 수 있어 모두 다시 본다. 네트워크를 쓰는 확인은 뒤에 둔다

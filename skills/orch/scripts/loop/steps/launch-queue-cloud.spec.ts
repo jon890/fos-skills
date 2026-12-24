@@ -192,6 +192,19 @@ test("기다리는 동안 다른 맥에 넘기기로 한 기능은 시작하지 
   assert.match(launchWaits(world.repo)[0].cloudBlocked!, /인계/)
 })
 
+test("다른 맥이 받아 가 보드에서 지워진 기능은 시작하지 않고, 되돌아와 항목이 다시 있으면 시작한다", async () => {
+  const handed = { id: "ho-20261207000000-abcd", role: "send", state: "done", item: "feat-a", branch: "feat/a", issue: "https://github.com/octo/app/issues/7" }
+  writeRecord(world.repo, handed as Parameters<typeof writeRecord>[1])
+  board()
+  await queue(world.repo, wait("a", { item: "feat-a" }))
+  await tick()
+  assert.deepEqual([started.length, waiting()], [0, ["a"]])
+  assert.match(launchWaits(world.repo)[0].cloudBlocked!, /다른 맥에 넘겼다/)
+  board({ id: "feat-a", title: "a", status: "doing" })
+  await tick()
+  assert.deepEqual([started.length, waiting()], [1, []])
+})
+
 test("복사본을 받는 사이 다른 맥에 넘기기로 한 기능은 시작하지 않는다", async () => {
   board({ id: "feat-a", title: "a", status: "doing" })
   await queue(world.repo, wait("a", { item: "feat-a" }))
