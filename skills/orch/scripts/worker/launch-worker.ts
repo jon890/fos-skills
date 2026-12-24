@@ -282,7 +282,7 @@ import type { Worker } from "../core/routing-candidates.ts"
 import { recordLimitCycles } from "../lib/usage/limit-cycles.ts"
 import { allocateRouting, type RoutingAllocation } from "../lib/usage/routing-allocation.ts"
 import { claimStartRefusal } from "../lib/launch/claim-start.ts"
-import { loopStatus } from "../lib/coordinator/loop.ts"
+import { loopStatus, registeredRuns } from "../lib/coordinator/loop.ts"
 import { cloudEnabled, cloudVerdict } from "../lib/cloud/gate.ts"
 import { macWork } from "../lib/cloud/mac-work.ts"
 import { cloudRefusal } from "../lib/cloud/records.ts"
@@ -1587,6 +1587,8 @@ function cloudWish(a: Args, repo: string, remote: boolean): { ok: true; model: s
 function cloudBlock(repo: string, model: string): string | null {
   const loop = loopStatus(repo, Date.now())
   if (!loop.alive) return `이 저장소의 상주 루프가 돌지 않는다(${loop.reason})`
+  // Run 이 없는 루프는 대기 목록을 처리하지 않는다(loop/steps/launch-queue.ts 의 checkLaunchQueue)
+  if (registeredRuns(repo).length === 0 && !loop.state.run) return "이 저장소의 상주 루프에 Run 이 없어 대기 목록을 처리하지 않는다"
   if (handlerFile("before-launch", repo)) return "before-launch 핸들러가 있는 저장소는 맥에서만 띄운다"
   const verdict = cloudVerdict(repo, model)
   return verdict.ok ? null : verdict.reason

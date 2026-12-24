@@ -80,6 +80,14 @@ test("상주 루프가 멈추면 클라우드를 기다리던 작업도 같은 �
   assert.deepEqual([macStarts(), waits()], [1, []], both(done))
 })
 
+test("루프가 돌아도 Run 이 없으면 대기 목록을 처리하지 않으므로 맥에서 바로 시작한다", async () => {
+  cloudOpen()
+  writeFileSync(loopFile(), JSON.stringify({ pid: process.pid, run: null, runs: [], tick_sec: 300, alive_at: new Date().toISOString() }))
+  const done = await start()
+  assert.match(done.stderr, /맥에서 띄운다\. 이 저장소의 상주 루프에 Run 이 없어/)
+  assert.deepEqual([macStarts(), waits()], [1, []], both(done))
+})
+
 test("정리를 기다리느라 미룬 항목은 루프가 다시 띄울 때 맥에 자리가 있어도 클라우드 차례를 얻는다", async () => {
   cloudOpen()
   await start()
