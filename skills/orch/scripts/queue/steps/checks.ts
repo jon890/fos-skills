@@ -23,13 +23,13 @@ import { github } from "../../lib/github/port.ts"
 import { readReviewQuota, ruleRequiredChecks } from "../../lib/pr/merge-readiness.ts"
 import { blockSkippedRequiredOf, requiredRulesOf } from "../../core/queue-settings.ts"
 import { run } from "../../lib/proc.ts"
-import type { StepContext } from "./model.ts"
+import type { BlockedUntil, StepContext } from "./model.ts"
 import { CheckPending, CheckStop, Deferred, NotReady, RUNNING_SINCE_JQ, SETTLED_JQ, SETTLED_SEC } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { joinable, pendingJoins } from "./join.ts"
-import { prFiles } from "./overlap.ts"
+import { aheadOf, blockedStill, prFiles } from "./overlap.ts"
 import { checkRollup } from "./pr.ts"
-import { chomp, log, nap, slowedPoll, stop } from "./runtime.ts"
+import { chomp, git, log, nap, slowedPoll, stop } from "./runtime.ts"
 
 export function requiredChecks(state: StepState): string[] {
   const o = state.o
@@ -175,10 +175,10 @@ function settledSec(checks: Judged): number {
 // 앞지르기를 시도하지 않을 뒤 PR 과 그 이유. PR 을 읽기 전에 열린 PR 공유 목록 한 벌(lib/github/gh-open-prs.ts, 상주 루프와 60초 나눠 쓴다)로 본다.
 // 후보마다 PR 을 읽으면 조회가 큐에 든 PR 수의 제곱으로 늘어난다. 도는 중이거나 Draft 인 PR 과 앞서 걸린 PR(state.blocked)만 빼고, 머지 판정은 시도에서 새로 읽어 한다.
 // 목록을 읽지 못하면 null 이다
-export function notWorthTrying(state: StepState, candidates: readonly string[]): Map<string, string> | null {
+export function notWorthTrying(stepContext: StepContext, state: StepState, candidates: readonly string[]): Map<string, string> | null {
   let rows: unknown
   try {
-    const got = github().pulls.list({ state: "open", limit: 1000, fields: "number,headRefOid,isDraft,statusCheckRollup" }, { cwd: state.o.repo })
+    const got = github().pulls.list({ state: "open", limit: 1000, fields: "number,headRefOid,isDraft,baseRefName,statusCheckRollup" }, { cwd: state.o.repo })
     rows = got.ok ? got.value : null
   } catch (error) {
     if (!(error instanceof GhRateLimit)) throw error
@@ -186,6 +186,28 @@ export function notWorthTrying(state: StepState, candidates: readonly string[]):
   if (!Array.isArray(rows)) return null
   const byNumber = new Map((rows as Record<string, unknown>[]).map((row) => [String(row.number), row]))
   const skipped = new Map<string, string>()
+  // base 의 지금 SHA. 이름마다 한 번 원격에 묻는다. 읽지 못했으면 빈 글이고 그대로인 것으로 보지 않는다
+  const bases = new Map<string, string>()
+  const baseNow = (base: string): string => {
+    if (!bases.has(base)) {
+      const got = git("ls-remote", "origin", `refs/heads/${base}`)
+      bases.set(base, got.code === 0 ? got.stdout.split("\t")[0].trim() : "")
+    }
+    return bases.get(base) ?? ""
+  }
+  // 최신화나 겹침에 걸렸던 PR 은 base 와 앞 PR 목록이 모두 그대로일 때만 그대로 건너뛴다. 하나라도 바뀌었으면 다시 판정한다
+  const still = (n: string, base: unknown, until: BlockedUntil): string | null => {
+    if (base !== until.pr.base) return null
+    const { why = "" } = state.blocked.get(n) ?? {}
+    if (until.ahead === aheadOf(state, n) && until.sha !== "" && baseNow(until.pr.base) === until.sha) return `앞서 걸린 뒤 HEAD, base, 앞 PR 목록이 그대로다(${why})`
+    if (front === undefined) {
+      const files = state.against?.files ?? prFiles(stepContext, state)
+      front = files && { n: state.against?.n ?? state.p.n, files }
+    }
+    return front && blockedStill(stepContext, state, n, front)
+  }
+  // 차례 PR 과 바꾼 파일. 다시 판정할 PR 이 있을 때만 읽는다
+  let front: { n: string; files: string[] } | null | undefined
   for (const n of candidates) {
     const row = byNumber.get(n)
     if (!row) continue
@@ -195,7 +217,10 @@ export function notWorthTrying(state: StepState, candidates: readonly string[]):
     if (row.isDraft === true) skipped.set(n, "Draft PR 이다")
     else if (checks.state === "pending") skipped.set(n, "체크가 아직 돈다")
     // 체크 실패로 걸렸던 PR 은 다시 돌려 통과하면 다시 시도한다
-    else if (blocked?.head === head && (!blocked.checks || checks.state === "failed")) skipped.set(n, `앞서 걸린 뒤 HEAD 가 그대로다(${blocked.why})`)
+    else if (blocked?.head === head && (!blocked.checks || checks.state === "failed")) {
+      const why = blocked.until ? still(n, row.baseRefName, blocked.until) : `앞서 걸린 뒤 HEAD 가 그대로다(${blocked.why})`
+      if (why !== null) skipped.set(n, why)
+    }
   }
   return skipped
 }
@@ -208,7 +233,7 @@ function deferFirstWait(stepContext: StepContext, state: StepState): void {
   const p = state.p
   if (state.mode !== "defer" || state.firstDeferred.has(p.n) || p.beforeHead !== null || p.hookMergedHead === p.ph) return
   state.firstDeferred.add(p.n)
-  const skipped = notWorthTrying(state, state.candidates)
+  const skipped = notWorthTrying(stepContext, state, state.candidates)
   if (skipped === null || state.candidates.every((n) => skipped.has(n))) return
   const files = prFiles(stepContext, state)
   if (files !== null) throw new Deferred(p.n, files, "first")

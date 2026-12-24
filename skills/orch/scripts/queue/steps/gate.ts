@@ -34,6 +34,7 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
     repo: "",
     base: "",
     beforeHead: null,
+    commandHead: null,
     judgments: 0,
     judgedBase: null,
     hookMergedHead: null,
@@ -209,10 +210,10 @@ export function noteRetryHold(state: StepState, n: string, head: string, why: st
 // 리뷰 판정 대기와 보류는 일반 보류다. 리뷰 봇 재실행과 worker 수정 중 어느 쪽이 필요한지 알 수 없어 자동 알림을 보내지 않는다
 // 앞지르기 시도(quick)는 보류하지 않는다. 제 차례가 오기 전에 풀릴 수 있어 기록과 알림 없이 넘기고 제 차례에 다시 본다.
 // 넘겨받은 PR(steps/join.ts, expectHead 가 있다)은 이 큐에 제 차례가 없어 지금처럼 보류로 답한다.
-// 이미 머지 전 명령을 낸 HEAD 도 보류한다. 제 차례에 다시 보면 before-merge 와 `PR:명령` 이 같은 HEAD 에서 두 번 돈다
+// 이미 머지 전 명령을 낸 HEAD 도 보류한다(commandHead). 낼 명령이 없던 PR 은 보류하지 않는다. 제 차례에 다시 보면 before-merge 와 `PR:명령` 이 같은 HEAD 에서 두 번 돈다
 export function holdWith(state: StepState, reasons: GateReason[]): never {
   const n = state.p.n
-  if (state.mode === "quick" && state.expectHead === null && state.p.beforeHead !== state.p.ph) {
+  if (state.mode === "quick" && state.expectHead === null && state.p.commandHead !== state.p.ph) {
     const why = reasons.map((r) => r.text).join("; ")
     state.blocked.set(n, { head: state.p.ph, why, checks: false })
     throw new NotReady(why)

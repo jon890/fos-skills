@@ -61,8 +61,8 @@ export class WorkerFix extends Stop {
 }
 
 // 차례 PR 의 체크 대기를 미룬 까닭. updated 는 update-branch 뒤의 대기, first 는 차례를 처음 볼 때의 대기,
-// join 은 체크를 기다리는 동안 넘김(steps/join.ts)이 온 것이다. join 이면 넘긴 PR 만 앞지른다
-export type DeferWhy = "updated" | "first" | "join"
+// join 은 체크를 기다리는 동안 넘김(steps/join.ts)이 온 것이다. join 이면 넘긴 PR 만 앞지른다. limit 은 GitHub API 한도로 조회하지 못한 것이다
+export type DeferWhy = "updated" | "first" | "join" | "limit"
 
 // 차례 PR 이 체크를 기다려야 한다. 머리 주석의 「앞지르기」 대로 그 대기를 미룬다. Stop 이 아니다
 export class Deferred extends Error {
@@ -130,6 +130,11 @@ export type Options = {
   items: string[]
 }
 
+// 앞지르기에 걸린 까닭. update 는 base 최신화, docs 는 문서 PR 의 갱신, clash 는 앞 PR 과의 겹침이다
+type BlockedBy = "update" | "docs" | "clash"
+// 그때의 base SHA, 그 PR 앞에 있던 큐의 PR 번호와 그때 읽은 PR
+export type BlockedUntil = { by: BlockedBy; sha: string; ahead: string; pr: Pr }
+
 // PR 하나를 처리하는 동안 쓰는 값
 export type Pr = {
   n: string
@@ -141,6 +146,8 @@ export type Pr = {
   repo: string
   base: string
   beforeHead: string | null
+  // 머지 전 명령(before-merge 핸들러나 `PR:명령`)을 실제로 낸 HEAD. 둘 다 없는 PR 은 null 이다
+  commandHead: string | null
   judgments: number
   judgedBase: string | null
   // before-merge 의 합치기 요청으로 큐가 합친 HEAD. 이 HEAD 의 체크 대기는 체크가 없어도 멈추지 않고 붙기를 기다린다
@@ -215,8 +222,13 @@ export class StepState {
   mode: Mode = "normal"
   // 차례 PR 을 앞지를 수 있는 뒤 PR 번호(steps/select.ts 의 candidates)
   candidates: string[] = []
-  // 앞지르기를 시도했다가 머지 전 조건이나 체크 실패(checks)에 걸린 PR 과 그때의 HEAD. HEAD 가 같으면 제 차례까지 다시 시도하지 않는다(steps/checks.ts 의 notWorthTrying)
-  blocked = new Map<string, { head: string; why: string; checks: boolean }>()
+  // 앞지르기를 시도했다가 머지 전 조건이나 체크 실패(checks)에 걸린 PR 과 그때의 HEAD. HEAD 가 같으면 제 차례까지 다시 시도하지 않는다(steps/checks.ts 의 notWorthTrying).
+  // until 이 있으면 base 최신화나 앞 PR 과의 겹침에 걸린 것이다. base 나 앞 PR 목록이 바뀌면 다시 시도한다
+  blocked = new Map<string, { head: string; why: string; checks: boolean; until?: BlockedUntil }>()
+  // GitHub API 한도를 기다리기 전에 뒤 PR 을 먼저 보는 함수. 차례를 고르는 쪽(steps/select.ts)이 둔다. 앞지를 수 없는 차례면 null 이다
+  whileLimited: ((n: string, files: string[]) => Promise<void>) | null = null
+  // 차례 PR 이 한도에 걸린 동안 뒤 PR 을 보는 중이다. 이때는 머지 전 명령을 내지 않는다(steps/merge.ts 의 readyOnce)
+  limitLook = false
   // 이 큐가 REST 로 읽을 저장소(steps/rest.ts). 정하지 못하면 null 이고 GraphQL 로 읽는다
   restRepo: { host: string; slug: string } | null | undefined = undefined
   // 첫 체크 대기에서 앞지를 PR 이 있는지 이미 본 차례 PR. 한 번만 본다(steps/checks.ts 의 deferFirstWait)

@@ -27,7 +27,7 @@ import type { GateReason, GhPr, Pr, StepContext } from "./model.ts"
 import { CheckStop, HeadChanged, NotReady, REJUDGE_LIMIT, Stop } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
-import { docsOnly, overlapFiles, overlapsDeferred } from "./overlap.ts"
+import { blockUntilMoved, docsOnly, overlapFiles, overlapsDeferred, prFiles } from "./overlap.ts"
 import { eventContext, field, gatePr, githubBaseMerge, prEnv, prInput, turn } from "./pr.ts"
 import type { GatePr } from "./pr.ts"
 import { restBasedOn } from "./rest.ts"
@@ -193,12 +193,35 @@ async function judgeThroughLimits(stepContext: StepContext, state: StepState, n:
         resume.followed = pr.followed
         if (pr.followedHead === pr.ph) resume.freshHead = pr.ph
       }
+      if (error instanceof GhRateLimit) await whileLimited(stepContext, state, n)
       if (error instanceof AskAgain) limits.spend("머지를 요청")
       else await limits.wait(error, "머지 조건을 조회")
       // 필수 체크도 다시 읽는다
       state.ruleChecks = null
     }
   }
+}
+
+// 한도가 풀리기를 기다리기 전에 뒤 PR 을 먼저 본다(머리 주석의 「한도 대기」). 한도는 이 PR 에 필요한 조회 하나에 걸린 것이라,
+// REST 로 읽어 판정을 마칠 수 있는 뒤 PR 까지 세울 까닭이 없다. 필요한 값을 읽지 못한 PR 은 앞지르기에서도 머지되지 않는다.
+// 머지 전 명령을 이미 낸 HEAD, 바꾼 파일을 읽지 못한 PR 에서는 보지 않는다. 앞 PR 에서 끝까지 기다려도 풀리지 않았으면 이 PR 은 바로 빠지므로 볼 것이 없다
+async function whileLimited(stepContext: StepContext, state: StepState, n: string): Promise<void> {
+  const p = state.pr
+  const look = state.whileLimited
+  if (!look || state.limitGaveUp || p?.n !== n || !p.base || p.commandHead !== null || p.hookMergedHead === p.ph) return
+  const files = prFiles(stepContext, state)
+  if (files === null) return
+  const { mode } = state
+  // 한 PR 에서 한 번만 본다
+  state.whileLimited = null
+  state.limitLook = true
+  try {
+    await look(n, files)
+  } finally {
+    state.limitLook = false
+  }
+  state.pr = p
+  state.mode = mode
 }
 
 // 한도를 기다린 뒤 PR 을 다시 읽는다. 기다리는 사이 HEAD 가 바뀌었으면, 큐나 GitHub 가 기준 브랜치를 합친 것일 때만 이어서 판정한다.
@@ -228,7 +251,7 @@ async function judgeOnce(stepContext: StepContext, state: StepState, n: string, 
   for (let judged = 1; ; judged++) {
     if (state.mode === "quick") {
       const clash = overlapsDeferred(stepContext, state)
-      if (clash) throw new NotReady(clash)
+      if (clash) blockUntilMoved(state, "clash", clash)
     }
     const declined = await readyToMerge(stepContext, state, prCommand)
 
@@ -494,8 +517,11 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
 
     // 같은 HEAD 에는 한 번만 낸다. base 가 움직여 다시 판정해도 HEAD 가 같으면 다시 내지 않는다
     if (p.beforeHead !== p.ph) {
+      const issues = prCommand !== null || state.hooks.has("before-merge")
+      // 머지 요청은 GraphQL 이라 한도가 풀리기 전에는 거절될 수 있다. 명령을 내고 거절되면 제 차례에 같은 HEAD 에서 명령이 또 돈다
+      if (state.limitLook && issues) throw new NotReady("머지 전 명령은 GitHub API 한도가 풀린 뒤 제 차례에 낸다")
       p.beforeHead = p.ph
-      if (prCommand !== null || state.hooks.has("before-merge")) turn(stepContext, state, TURN_PHASES.before)
+      if (issues) turn(stepContext, state, TURN_PHASES.before)
       const before = await beforeMerge(stepContext, state, prCommand)
       // 핸들러가 base 합치기를 요청했다. 합친 뒤 HEAD 가 바뀌어 체크 대기부터 다시 돌고 새 HEAD 에서 before-merge 를 다시 낸다
       if (before.update !== null) {
@@ -553,6 +579,7 @@ export async function beforeMerge(stepContext: StepContext, state: StepState, pr
   const n = p.n
   const env = { ...prEnv(stepContext, state), GH_HOST: p.apiHost }
   if (state.hooks.has("before-merge")) {
+    p.commandHead = p.ph
     const ctx = eventContext(stepContext, state)
     const input = { pr: prInput(stepContext, state), owner: p.owner, name: p.repo, last_of_task: o.lastOfTask.includes(n), has_pr_command: prCommand !== null }
     const done = await fire("before-merge", input, ctx)
@@ -561,6 +588,7 @@ export async function beforeMerge(stepContext: StepContext, state: StepState, pr
     if (done.result === "update") return { update: done.reason }
   }
   if (!prCommand) return { update: null }
+  p.commandHead = p.ph
   log(`${n} 머지 전 명령: ${prCommand}`)
   const done = await runInherit(["bash", "-c", prCommand], { env, timeoutMs: NO_LIMIT_MS })
   if (done.code !== 0) stop(`${n} 머지 전 명령 실패`)

@@ -1,0 +1,668 @@
+// 머지 큐와 머지 전 검사가 PR 과 체크를 REST 로 읽는지, 조회가 몇 번인지, GraphQL 한도에 걸린 PR 이 뒤 PR 을 세우지 않는지 본다.
+// GitHub 는 메모리 모델에 REST 답을 더한 World, git 과 셸은 함수가 답한다. 자는 시간은 가짜 시계가 넘긴다.
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { describe, test } from "node:test"
+import type { TestContext } from "node:test"
+import { emptyMemoryState, MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
+import { BOT, BOT_SETTING, receipt } from "../../tests/fixtures/codex-review.ts"
+import { callIn, shell } from "../../tests/helpers/queue-world.ts"
+import type { MemoryReviews } from "../../tests/fixtures/github-memory-model.ts"
+import type { Done } from "../../tests/helpers/queue-world.ts"
+import { withGitHub } from "../lib/github/port.ts"
+import type { RunResult } from "../lib/proc.ts"
+import { main as gateMain } from "./gate.ts"
+import { main as queueMain } from "./merge_queue.ts"
+
+type Json = Record<string, unknown>
+type Check = { name: string; doneAt: number; conclusion?: string; startedAt?: number; run?: number }
+type Pr = {
+  files: string[]
+  // 체크마다 끝나는 시각(가짜 시계의 초)
+  checks: Check[]
+  statuses?: { context: string; state: string }[]
+  draft?: boolean
+  // GitHub 의 mergeable. null 이면 아직 계산하는 중이다
+  mergeable?: boolean | null
+  mergeState?: string
+  // 코드 줄 댓글 수. 0 이면 리뷰 스레드도 없다
+  comments?: number
+  title?: string
+}
+type Row = Pr & { n: number; head: string; branch: string; merged: boolean; seenMain: number }
+
+// gh 가 GraphQL 로 읽거나 쓰는 메서드. 나머지는 REST 다(lib/github/gh-call.ts 의 ghResource)
+const GRAPHQL = new Set(["pulls.view", "pulls.viewJson", "pulls.list", "pulls.merge", "pulls.editBase", "pulls.reviews", "pulls.unresolvedThreads", "checks.rollup"])
+const REF = "owner/repo"
+const sha = (n: number, version: number) => `${n}${version}`.padEnd(40, "a")
+const mainSha = (index: number) => `b${index}`.padEnd(40, "0")
+
+class World extends MemoryGitHub {
+  readonly rows = new Map<string, Row>()
+  // main 에 차례로 들어온 변경 파일. 길이가 main 의 위치다
+  readonly landed: string[][] = [["seed"]]
+  clock = 0
+  // 참이면 그 호출을 GraphQL 한도로 거절한다
+  limited: (method: string, args: unknown[]) => boolean = () => false
+  // 호출마다 답하기 전에 부른다. 검사하는 사이 바뀌는 상태를 꾸민다
+  before: (method: string, args: unknown[]) => void = () => {}
+  // REST 응답을 바꾼다. undefined 면 404 다
+  rest: (endpoint: string, value: unknown) => unknown = (_endpoint, value) => value
+  // 봇 리뷰 응답
+  reviewOf: ((row: Row) => MemoryReviews) | null = null
+  private versions = 0
+
+  constructor(prs: Record<string, Pr>) {
+    super(emptyMemoryState())
+    for (const [n, pr] of Object.entries(prs)) this.rows.set(n, { ...pr, n: Number(n), head: sha(Number(n), 0), branch: `b${n}`, merged: false, seenMain: 1 })
+    this.onEveryCall((method, args) => {
+      this.before(method, args)
+      this.sync()
+      if (GRAPHQL.has(method) && this.limited(method, args)) this.failNext(method, { kind: "rateLimit", resource: "graphql", resetAt: Date.now() + 20 * 60_000 })
+    })
+    const { rest } = this.repos
+    this.repos = {
+      ...this.repos,
+      rest: (host, endpoint, read, paginate) => {
+        this.sync()
+        const value = this.rest(endpoint, this.restValue(endpoint))
+        if (value === undefined) delete this.state.rest[endpoint]
+        else this.state.rest[endpoint] = value
+        return rest(host, endpoint, read, paginate)
+      },
+      behindBy: (ref, base, head) => {
+        const row = [...this.rows.values()].find((one) => one.head === head)
+        this.state.behind[`${base}...${head}`] = String(this.landed.length - (row?.seenMain ?? 0))
+        return this.behind(ref, base, head)
+      },
+    }
+    const { merge, updateBranch } = this.pulls
+    this.pulls = {
+      ...this.pulls,
+      merge: (n, how) => {
+        const got = merge(n, how)
+        const row = this.rows.get(String(n))!
+        if (got.ok) {
+          row.merged = true
+          this.landed.push(row.files)
+        }
+        return got
+      },
+      updateBranch: (ref, n, expected) => {
+        const got = updateBranch(ref, n, expected)
+        if (got.ok) this.push(String(n), true)
+        return got
+      },
+    }
+    this.sync()
+  }
+
+  private readonly behind = this.repos.behindBy
+
+  // 새 커밋. updated 면 GitHub 가 base 를 합친 것이다. 체크는 5분 뒤에 끝난다
+  push(n: string, updated = false): void {
+    const row = this.rows.get(n)!
+    row.head = sha(row.n, ++this.versions)
+    if (updated) row.seenMain = this.landed.length
+    row.checks = row.checks.map((check) => ({ ...check, startedAt: this.clock, doneAt: this.clock + 300 }))
+  }
+
+  merged(): string[] {
+    return this.state.merges.map((merge) => String((merge as { n: unknown }).n))
+  }
+
+  count(kind: "graphql" | "rest", only?: string): number {
+    return this.calls.filter(({ method }) => (only ? method === only : GRAPHQL.has(method) === (kind === "graphql"))).length
+  }
+
+  private done(check: Check): boolean {
+    return check.doneAt <= this.clock
+  }
+  private time(at: number): string {
+    return new Date(Date.now() - (this.clock - at) * 1000).toISOString()
+  }
+
+  // GraphQL 로 읽는 값
+  private sync(): void {
+    this.state.mergeStdout = "merged\n"
+    this.state.requiredChecks = { main: [] }
+    this.state.user = "me"
+    this.state.repo = { url: `https://git.example.com/${REF}`, visibility: "PRIVATE" }
+    for (const row of this.rows.values()) {
+      const n = String(row.n)
+      this.state.threads[n] = "0"
+      if (this.reviewOf) this.state.reviews[n] = this.reviewOf(row)
+      this.state.files[n] = row.files.map((filename) => ({ filename, status: "modified" }))
+      this.state.prs[n] = {
+        state: row.merged ? "MERGED" : "OPEN",
+        title: row.title ?? "제목",
+        body: "",
+        labels: [],
+        author: { login: "me", is_bot: false },
+        createdAt: "2026-01-01T00:00:00Z",
+        url: `https://git.example.com/${REF}/pull/${n}`,
+        headRefOid: row.head,
+        headRefName: row.branch,
+        baseRefName: "main",
+        isCrossRepository: false,
+        isDraft: row.draft ?? false,
+        mergeable: row.mergeable === false ? "CONFLICTING" : row.mergeable === null ? "UNKNOWN" : "MERGEABLE",
+        mergeStateStatus: "CLEAN",
+        mergeCommit: row.merged ? { oid: "c".repeat(40) } : null,
+        files: row.files.map((path) => ({ path, changeType: "MODIFIED" })),
+        statusCheckRollup: [
+          ...row.checks.map((check) => ({
+            __typename: "CheckRun",
+            name: check.name,
+            status: this.done(check) ? "COMPLETED" : "IN_PROGRESS",
+            conclusion: this.done(check) ? (check.conclusion ?? "SUCCESS") : "",
+            startedAt: this.time(check.startedAt ?? check.doneAt - 60),
+            completedAt: this.done(check) ? this.time(check.doneAt) : "0001-01-01T00:00:00Z",
+          })),
+          ...(row.statuses ?? []).map((status) => ({ __typename: "StatusContext", context: status.context, state: status.state, startedAt: this.time(-600) })),
+        ],
+      } as never
+    }
+  }
+
+  private restValue(endpoint: string): unknown {
+    const [path, query = ""] = endpoint.replace(`repos/${REF}/`, "").split("?")
+    const page = Number(new URLSearchParams(query).get("page") ?? 1)
+    const slice = <T>(rows: T[]) => rows.slice((page - 1) * 100, page * 100)
+    if (path === "pulls") return []
+    const pull = /^pulls\/(\d+)$/.exec(path)
+    if (pull) {
+      const row = this.rows.get(pull[1])
+      if (!row) return undefined
+      const { mergeable = true } = row
+      return {
+        number: row.n,
+        state: row.merged ? "closed" : "open",
+        merged: row.merged,
+        merge_commit_sha: "c".repeat(40),
+        draft: row.draft ?? false,
+        title: row.title ?? "제목",
+        body: "",
+        labels: [],
+        user: { login: "me", type: "User" },
+        created_at: "2026-01-01T00:00:00Z",
+        html_url: `https://git.example.com/${REF}/pull/${row.n}`,
+        head: { sha: row.head, ref: row.branch, repo: { full_name: REF } },
+        base: { ref: "main", repo: { full_name: REF } },
+        mergeable,
+        mergeable_state: row.mergeState ?? (mergeable === null ? "unknown" : mergeable ? "clean" : "dirty"),
+        review_comments: row.comments ?? 1,
+        commits: 1,
+      }
+    }
+    const commit = /^commits\/([^/]+)\/(check-runs|status)$/.exec(path)
+    const row = [...this.rows.values()].find((one) => one.head === commit?.[1])
+    if (!commit || !row) return undefined
+    if (commit[2] === "status") {
+      const statuses = (row.statuses ?? []).map((status, id) => ({ id, context: status.context, state: status.state.toLowerCase(), target_url: null, created_at: this.time(-600) }))
+      return { total_count: statuses.length, statuses: slice(statuses) }
+    }
+    const runs = row.checks.map((check, id) => ({
+      id,
+      name: check.name,
+      status: this.done(check) ? "completed" : "in_progress",
+      conclusion: this.done(check) ? (check.conclusion ?? "SUCCESS").toLowerCase() : null,
+      details_url: null,
+      started_at: this.time(check.startedAt ?? check.doneAt - 60),
+      completed_at: this.done(check) ? this.time(check.doneAt) : null,
+    }))
+    return { total_count: runs.length, check_runs: slice(runs) }
+  }
+
+  git(argv: string[]): RunResult {
+    const args = argv[1] === "-C" ? argv.slice(3) : argv.slice(1)
+    const out = (stdout = "", code = 0): RunResult => ({ code, stdout, stderr: "", timedOut: false })
+    const main = () => mainSha(this.landed.length)
+    const byRef = (ref: string) => [...this.rows.values()].find((row) => ref === row.head || ref === `origin/${row.branch}`)
+    if (args[0] === "remote") return out(args[1] === "get-url" ? `https://git.example.com/${REF}.git\n` : "origin\n")
+    if (args[0] === "config") return out("", 1)
+    if (args.includes("--is-inside-work-tree")) return out("true\n")
+    if (args[0] === "rev-parse") {
+      if (!args.includes("--verify")) return out("", 128)
+      const ref = args.at(-1)!
+      return out(`${ref.endsWith("origin/main") ? main() : (byRef(ref)?.head ?? "")}\n`)
+    }
+    if (args[0] === "ls-remote") return out(`${main()}\trefs/heads/main\n`)
+    if (args[0] === "merge-base") return out(`${byRef(args[2])?.head ?? "none"}\n`)
+    if (args[0] === "diff" && args.includes("--name-only")) {
+      const [from, to] = args.slice(-2)
+      const row = byRef(from)
+      const files = to.endsWith("origin/main") ? this.landed.slice(row?.seenMain ?? 0).flat() : (byRef(to)?.files ?? [])
+      return out(files.map((file) => `${file}\n`).join(""))
+    }
+    return out()
+  }
+}
+
+const SCALE = 1e-6
+
+function setup(t: TestContext, prs: Record<string, Pr>, config: Json = {}) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "queue-rest-")))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, ".orch"), { recursive: true })
+  mkdirSync(join(dir, ".git"))
+  writeFileSync(join(dir, ".orch", "config.json"), JSON.stringify(config))
+  const world = new World(prs)
+  // 큐가 자는 시간(SCALE 배)만큼 시계를 넘기고 바로 깨운다. 그 밖의 타이머는 그대로다
+  const real = { now: Date.now, timeout: globalThis.setTimeout }
+  t.mock.method(Date, "now", () => real.now() + world.clock * 1000)
+  t.mock.method(globalThis, "setTimeout", ((fn: () => void, ms = 0, ...rest: unknown[]) => {
+    if (ms > 0 && ms < 1) {
+      world.clock += ms / (1000 * SCALE)
+      return real.timeout(fn, 0)
+    }
+    return real.timeout(fn, ms, ...(rest as []))
+  }) as typeof setTimeout)
+  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: dir, ORCH_MACHINE_DIR: join(dir, "machine"), MERGE_QUEUE_SLEEP_SCALE: String(SCALE), ORCH_GH_CACHE: "0", ORCH_PRIVATE_WORDS: "/dev/null" }
+  for (const key of ["ORCH_DIR", "GH", "GH_REPO", "GH_HOST"]) delete env[key]
+  const commands: Record<string, () => void> = {}
+  const bins = { git: (argv: string[]) => world.git(argv), bash: shell(commands) }
+  const call = (main: (argv: string[]) => Promise<number>, args: string[]) => callIn(() => withGitHub(world, () => main(["--repo", dir, ...args])), env, bins)
+  return {
+    world,
+    commands,
+    queue: (...args: string[]): Promise<Done> => call(queueMain, ["--required", "CI", "--no-sweep", "--keep-branch", ...args]),
+    gate: (...args: string[]): Promise<Done> => call(gateMain, ["--required", "CI", ...args]),
+  }
+}
+
+const passed = (): Check[] => [{ name: "CI", doneAt: -600 }]
+const pr = (n: string, over: Partial<Pr> = {}): Pr => ({ files: [`modules/m${n}/a.ts`], checks: passed(), ...over })
+const OVERLAP = ["--require-up-to-date", "--up-to-date-when", "overlap", "--unit-prefix", "modules/"]
+const both = (r: Done) => `종료 코드 ${r.code}\n${r.stdout}\n${r.stderr}`
+const many = (names: string[], make: (n: string) => Pr) => Object.fromEntries(names.map((n) => [n, make(n)]))
+const numbers = (count: number) => Array.from({ length: count }, (_, i) => String(i + 1))
+// 종류를 가리지 않고 PR 하나의 사실을 읽은 횟수
+const prReads = (world: World, n?: string) =>
+  world.calls.filter(({ method, args }) => {
+    if (method === "pulls.view") return n === undefined || String(args[0]) === n
+    const read = method === "repos.rest" ? /pulls\/(\d+)$/.exec(String(args[1])) : null
+    return read !== null && (n === undefined || read[1] === n)
+  }).length
+const report = (t: TestContext, name: string, world: World) => t.diagnostic(`${name}: GraphQL ${world.count("graphql")}, REST ${world.count("rest")}, PR 조회 ${prReads(world)}`)
+const has = (text: string, part: string) => assert.ok(text.includes(part), `없다: ${part}\n${text}`)
+const lacks = (text: string, part: string) => assert.ok(!text.includes(part), `있다: ${part}\n${text}`)
+
+describe("조회 수", () => {
+  // 고치기 전: GraphQL 20, 60, 120 회에 REST 2, 6, 12 회
+  for (const [count, graphql, rest] of [
+    [1, 2, 12],
+    [3, 6, 36],
+    [6, 12, 72],
+  ] as const) {
+    test(`체크가 끝난 PR ${count}개를 검사하고 머지한다`, async (t) => {
+      const names = numbers(count)
+      const c = setup(
+        t,
+        many(names, (n) => pr(n)),
+      )
+      const r = await c.queue(...names)
+      assert.equal(r.code, 0, both(r))
+      assert.deepEqual(c.world.merged(), names)
+      report(t, `머지 ${count}개`, c.world)
+      assert.equal(c.world.count("graphql", "pulls.view") + c.world.count("graphql", "checks.rollup"), 0)
+      assert.ok(c.world.count("graphql") <= graphql, `GraphQL ${c.world.count("graphql")}`)
+      assert.ok(c.world.count("rest") <= rest, `REST ${c.world.count("rest")}`)
+    })
+  }
+
+  // 결함 하나: 최신화가 필요해 건너뛴 PR 을 차례 PR 이 미룰 때마다 다시 읽었다. PR 조회가 3개씩이면 188회, 6개씩이면 572회였다
+  for (const [each, reads] of [
+    [3, 104],
+    [6, 278],
+  ] as const) {
+    test(`첫 CI 를 기다리는 PR ${each}개 뒤에 base 최신화가 필요한 PR ${each}개가 있으면 앞지르기를 넣기 전보다 PR 을 더 읽지 않는다`, async (t) => {
+      const names = numbers(each * 2)
+      const c = setup(t, {
+        ...many(names.slice(0, each), (n) => pr(n, { checks: [{ name: "CI", doneAt: 200 * Number(n) }] })),
+        // 이미 main 에 들어온 파일과 같은 단위를 바꿔 최신화가 필요하다
+        ...many(names.slice(each), (n) => pr(n, { files: ["modules/seed/a.ts", `modules/m${n}/a.ts`] })),
+      })
+      c.world.landed.push(["modules/seed/b.ts"])
+      const r = await c.queue(...OVERLAP, ...names)
+      assert.equal(r.code, 0, both(r))
+      assert.deepEqual(c.world.merged().sort(), [...names].sort())
+      report(t, `대기 ${each} + 최신화 ${each}`, c.world)
+      assert.ok(prReads(c.world) <= reads, `PR 조회 ${prReads(c.world)}`)
+    })
+  }
+})
+
+describe("검사하는 사이 바뀐 PR", () => {
+  // 조회 하나하나의 바로 앞에서 PR 을 바꿔 본다. 마지막 PR 조회까지는 어디서 바뀌어도 머지하지 않아야 한다
+  const change: Record<string, (row: Row) => void> = {
+    "Draft 전환": (row) => void (row.draft = true),
+    push: (row) => void (row.head = "9".repeat(40)),
+  }
+  for (const [name, apply] of Object.entries(change)) {
+    test(`${name}: 어느 조회 앞에서 일어나도 머지하지 않는다`, async (t) => {
+      const plain = setup(t, { "1": pr("1") })
+      await plain.queue("1")
+      const calls = plain.world.calls
+      const mergeAt = calls.findIndex(({ method }) => method === "pulls.merge")
+      const lastRead = calls.slice(0, mergeAt).findLastIndex(({ method, args }) => method === "pulls.view" || String(args[1]).endsWith("pulls/1"))
+      assert.ok(lastRead > 3)
+      for (let at = 1; at <= lastRead; at++) {
+        const c = setup(t, { "1": pr("1") })
+        // 새 HEAD 의 체크는 끝나지 않는다
+        c.world.before = () => {
+          if (c.world.calls.length !== at) return
+          const row = c.world.rows.get("1")!
+          apply(row)
+          if (name === "push") row.checks = [{ name: "CI", doneAt: Infinity }]
+        }
+        const r = await c.queue("--check-timeout", "1", "1")
+        assert.deepEqual(c.world.merged(), [], `${at}번째 조회 앞\n${both(r)}`)
+        assert.equal(r.code, 1, both(r))
+      }
+    })
+  }
+
+  test("리뷰 스레드를 읽는 사이 충돌이 나면 머지하지 않는다", async (t) => {
+    const c = setup(t, { "1": pr("1", { mergeable: null }) })
+    c.world.before = (method) => {
+      if (method === "pulls.unresolvedThreads") c.world.rows.get("1")!.mergeable = false
+    }
+    const r = await c.queue("1")
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual(c.world.merged(), [])
+    has(r.stdout, "CONFLICTING")
+  })
+})
+
+describe("REST 값을 통과로 잘못 읽지 않는다", () => {
+  for (const [name, over] of Object.entries<Partial<Pr>>({
+    "mergeable 이 null": { mergeable: null },
+    "mergeable_state 가 unknown": { mergeable: true, mergeState: "unknown" },
+    "mergeable_state 가 빈 값": { mergeable: true, mergeState: "" },
+  })) {
+    test(`${name} 이면 머지하지 않는다`, async (t) => {
+      const c = setup(t, { "1": pr("1", over) })
+      // GraphQL 로도 계산이 끝나지 않는다
+      const view = c.world.pulls.view
+      c.world.pulls = {
+        ...c.world.pulls,
+        view: ((n: string, fields: string, ...rest: []) => {
+          const got = view(n, fields as never, ...rest)
+          return fields.includes("mergeable") && got.ok ? { ...got, value: fields === "mergeable" ? "UNKNOWN" : { ...(got.value as object), mergeable: "UNKNOWN" } } : got
+        }) as never,
+      }
+      const r = await c.queue("1")
+      assert.equal(r.code, 1, both(r))
+      assert.deepEqual(c.world.merged(), [])
+    })
+  }
+
+  test("계산이 끝나면 머지한다", async (t) => {
+    const c = setup(t, { "1": pr("1", { mergeable: null }) })
+    c.world.before = () => {
+      if (c.world.clock >= 20) c.world.rows.get("1")!.mergeable = true
+    }
+    const r = await c.queue("1")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(c.world.merged(), ["1"])
+  })
+
+  const crowd = (last: Partial<Check> = {}): Check[] => [...passed(), ...Array.from({ length: 149 }, (_, i) => ({ name: `job-${i}`, doneAt: -600, ...(i === 148 ? last : {}) }))]
+  test("체크가 100개를 넘으면 다음 쪽까지 읽어 머지한다", async (t) => {
+    const c = setup(t, { "1": pr("1", { checks: crowd() }) })
+    const r = await c.queue("1")
+    assert.equal(r.code, 0, both(r))
+    assert.equal(c.world.count("graphql", "checks.rollup"), 0)
+    assert.ok(c.world.calls.some(({ args }) => /check-runs\?.*page=2/.test(String(args[1]))))
+  })
+
+  test("둘째 쪽의 실패한 체크를 막는 까닭으로 읽는다", async (t) => {
+    const c = setup(t, { "1": pr("1", { checks: crowd({ conclusion: "FAILURE" }) }) })
+    const r = await c.queue("1")
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual(c.world.merged(), [])
+    has(r.stdout, "job-148")
+  })
+
+  test("체크 목록을 다 읽지 못하면 통과로 보지 않고 GraphQL 로 읽는다. 그것도 못 읽으면 머지하지 않는다", async (t) => {
+    const cut = (endpoint: string, value: unknown) => (/check-runs\?.*page=2/.test(endpoint) ? undefined : value)
+    const c = setup(t, { "1": pr("1", { checks: crowd({ conclusion: "FAILURE" }) }) })
+    c.world.rest = cut
+    const r = await c.queue("1")
+    assert.equal(r.code, 1, both(r))
+    assert.ok(c.world.count("graphql", "checks.rollup") > 0)
+    has(r.stdout, "job-148")
+    const d = setup(t, { "1": pr("1", { checks: crowd() }) })
+    d.world.rest = cut
+    d.world.limited = (method) => method === "checks.rollup"
+    const refused = await d.queue("1")
+    assert.equal(refused.code, 1, both(refused))
+    assert.deepEqual(d.world.merged(), [])
+  })
+
+  test("커밋 상태가 진행 중이면 머지하지 않는다", async (t) => {
+    const c = setup(t, { "1": pr("1", { statuses: [{ context: "ext", state: "PENDING" }] }) })
+    const r = await c.queue("--check-timeout", "1", "1")
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual(c.world.merged(), [])
+  })
+})
+
+describe("GraphQL 한도에 걸린 PR", () => {
+  const threadsOf =
+    (n: string, world: World, until = Infinity) =>
+    (method: string, args: unknown[]) =>
+      method === "pulls.unresolvedThreads" && (args[1] as { number: number }).number === Number(n) && world.clock < until
+
+  test("한도에 걸린 PR 을 기다리기 전에 준비된 뒤 PR 을 머지하고, 풀리면 앞 PR 도 머지한다", async (t) => {
+    const c = setup(
+      t,
+      many(numbers(3), (n) => pr(n)),
+    )
+    c.world.limited = threadsOf("1", c.world, 60)
+    const r = await c.queue("1", "2", "3")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(c.world.merged(), ["2", "3", "1"])
+    assert.ok(r.stdout.indexOf("3 MERGED") < r.stdout.indexOf("API-WAIT 1"), r.stdout)
+  })
+
+  test("필요한 값을 끝내 읽지 못한 PR 은 머지하지 않고 뒤 PR 은 머지한다", async (t) => {
+    const c = setup(
+      t,
+      many(numbers(2), (n) => pr(n)),
+    )
+    c.world.limited = threadsOf("1", c.world)
+    const r = await c.queue("1", "2")
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual(c.world.merged(), ["2"])
+    has(r.stdout, "STOP 1 ")
+  })
+
+  test("뒤 PR 도 GraphQL 로만 읽는 값이 남았으면 머지하지 않는다", async (t) => {
+    const c = setup(
+      t,
+      many(numbers(2), (n) => pr(n)),
+    )
+    c.world.limited = (method) => method === "pulls.unresolvedThreads"
+    const r = await c.queue("1", "2")
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual(c.world.merged(), [])
+  })
+
+  test("GraphQL 이 모두 막혀도 뒤 PR 을 REST 로 판정한다. 거절된 머지 요청은 풀린 뒤 제 차례에 다시 한다", async (t) => {
+    const c = setup(t, { "1": pr("1"), "2": pr("2", { comments: 0 }) })
+    c.world.limited = () => c.world.clock < 60
+    const r = await c.queue("1", "2")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(c.world.merged(), ["1", "2"])
+    has(r.stdout, "2 fails=0 threads=0 mergeable=MERGEABLE")
+    assert.ok(r.stdout.indexOf("2 fails=0") < r.stdout.indexOf("API-WAIT 1"), r.stdout)
+  })
+
+  test("머지 전 명령이 있는 뒤 PR 은 한도가 풀린 뒤 명령을 한 번만 낸다", async (t) => {
+    const c = setup(t, { "1": pr("1"), "2": pr("2", { comments: 0 }) })
+    let ran = 0
+    c.commands["deploy-2"] = () => void ran++
+    c.world.limited = () => c.world.clock < 60
+    const r = await c.queue("1", "2:deploy-2")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(c.world.merged(), ["1", "2"])
+    assert.equal(ran, 1, both(r))
+  })
+
+  test("--stop-on-hold 면 뒤 PR 을 먼저 보지 않는다", async (t) => {
+    const c = setup(
+      t,
+      many(numbers(2), (n) => pr(n)),
+    )
+    c.world.limited = threadsOf("1", c.world, 60)
+    const r = await c.queue("--stop-on-hold", "1", "2")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(c.world.merged(), ["1", "2"])
+  })
+})
+
+describe("앞지르기에 걸린 PR 을 다시 보기", () => {
+  // 1 은 첫 체크를 기다리고 끝나면 최신화가 필요하다. 그래서 두 번 미룬다. 2 는 최신화가 필요하다
+  const twice = (t: TestContext) => {
+    const c = setup(t, {
+      "1": pr("1", { files: ["modules/seed/a.ts"], checks: [{ name: "CI", doneAt: 200 }] }),
+      "2": pr("2", { files: ["modules/other/c.ts"] }),
+      "3": pr("3", { checks: [{ name: "CI", doneAt: 1200 }] }),
+    })
+    c.world.landed.push(["modules/seed/b.ts", "modules/other/b.ts"])
+    return c
+  }
+  // 1 의 update-branch 를 부를 때까지와 그 뒤 1 을 머지할 때까지 2 를 읽은 횟수
+  const watch = (world: World, act: () => void = () => {}) => {
+    const reads = { first: 0, second: 0 }
+    world.before = (method, args) => {
+      if (method === "pulls.updateBranch" && String(args[1]) === "1") {
+        reads.first = prReads(world, "2")
+        act()
+      }
+      if (method === "pulls.merge" && String(args[0]) === "1") reads.second = prReads(world, "2") - reads.first
+    }
+    return reads
+  }
+
+  test("HEAD, base, 앞 PR 목록이 그대로면 다시 읽지 않는다", async (t) => {
+    const c = twice(t)
+    const reads = watch(c.world)
+    const r = await c.queue(...OVERLAP, "1", "2", "3")
+    assert.equal(r.code, 0, both(r))
+    assert.ok(reads.first > 0, both(r))
+    assert.equal(reads.second, 0, both(r))
+    has(r.stdout, "2 앞지르지 않는다: 앞서 걸린 뒤 HEAD, base, 앞 PR 목록이 그대로다(base 최신화가 필요하다)")
+  })
+
+  test("HEAD 가 바뀌면 다시 읽는다", async (t) => {
+    const c = twice(t)
+    const reads = watch(c.world, () => {
+      const row = c.world.rows.get("2")!
+      row.head = "9".repeat(40)
+    })
+    const r = await c.queue(...OVERLAP, "1", "2", "3")
+    assert.equal(r.code, 0, both(r))
+    assert.ok(reads.second > 0, both(r))
+  })
+
+  test("base 가 바뀌면 다시 판정한다", async (t) => {
+    const c = twice(t)
+    watch(c.world, () => void c.world.landed.push(["modules/new/x.ts"]))
+    const r = await c.queue(...OVERLAP, "1", "2", "3")
+    assert.equal(r.code, 0, both(r))
+    lacks(r.stdout, "2 앞지르지 않는다: 앞서 걸린 뒤 HEAD, base, 앞 PR 목록이 그대로다")
+  })
+
+  test("겹치던 앞 PR 이 빠지면 다음 차례 PR 을 앞지른다", async (t) => {
+    const c = setup(t, {
+      "1": pr("1", { files: ["modules/same/a.ts"], checks: [{ name: "CI", doneAt: 200, conclusion: "FAILURE" }] }),
+      "2": pr("2", { checks: [{ name: "CI", doneAt: 1200 }] }),
+      "3": pr("3", { files: ["modules/same/b.ts"] }),
+    })
+    const r = await c.queue(...OVERLAP, "1", "2", "3")
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, "3 앞지르지 않는다: #1 과 겹친다")
+    assert.deepEqual(c.world.merged(), ["3", "2"])
+  })
+})
+
+describe("앞지르던 PR 의 머지 전 명령", () => {
+  const BOTS = { queue: { auto_review: { trusted_bots: [BOT_SETTING] } } }
+  // 봇 리뷰 응답. working 이면 봇이 리뷰하는 중이다
+  const reviews = (world: World, working: () => boolean) => {
+    world.reviewOf = (row) => ({
+      pr: {
+        state: "OPEN",
+        isDraft: false,
+        headRefOid: row.head,
+        ...(working() ? { reactionGroups: [{ content: "EYES", reactors: { nodes: [{ __typename: "Bot", login: BOT.login }] } }] } : {}),
+      },
+      comments: working() ? [] : [receipt(row.head)],
+    })
+  }
+
+  test("명령을 낸 뒤 봇 리뷰가 시작되면 보류해 같은 HEAD 에서 명령을 한 번만 돌린다", async (t) => {
+    const c = setup(t, { "1": pr("1", { checks: [{ name: "CI", doneAt: 200 }] }), "2": pr("2") }, BOTS)
+    let ran = 0
+    let startedAt = Infinity
+    reviews(c.world, () => ran > 0 && c.world.clock < startedAt + 100)
+    c.commands["deploy-2"] = () => {
+      ran++
+      if (startedAt === Infinity) startedAt = c.world.clock
+    }
+    const r = await c.queue(...OVERLAP, "1", "2:deploy-2")
+    assert.equal(ran, 1, both(r))
+    has(r.stdout, "STOP 2 ")
+    assert.deepEqual(c.world.merged(), ["1"])
+  })
+
+  for (const [name, command] of [
+    ["없던 PR 은 보류하지 않고 제 차례에 머지한다", null],
+    ["있던 PR 은 보류한다", "deploy-2"],
+  ] as const) {
+    test(`머지 직전에 걸렸을 때 낸 명령이 ${name}`, async (t) => {
+      const c = setup(t, { "1": pr("1", { checks: [{ name: "CI", doneAt: 200 }] }), "2": pr("2") })
+      let ran = 0
+      c.commands["deploy-2"] = () => void ran++
+      // 1 을 기다리는 동안 앞지르는 2 의 체크가 머지 직전 조회에서 다시 돌다가 1 의 차례가 끝나기 전에 통과한다
+      let files = 0
+      c.world.before = (method, args) => {
+        const row = c.world.rows.get("2")!
+        if (method === "pulls.files" && String(args[1]) === "2" && ++files === 1) row.checks = [{ name: "CI", doneAt: 100, startedAt: 0 }]
+      }
+      const r = await c.queue(...OVERLAP, "1", command === null ? "2" : `2:${command}`)
+      assert.equal(ran, command === null ? 0 : 1, both(r))
+      assert.deepEqual(c.world.merged(), command === null ? ["1", "2"] : ["1"], both(r))
+      assert.equal(r.code, command === null ? 0 : 1, both(r))
+    })
+  }
+})
+
+describe("머지 전 검사 --wait", () => {
+  test("큐와 같은 REST 조회로 기다리고 GraphQL 로 PR 과 체크를 읽지 않는다", async (t) => {
+    const c = setup(t, { "1": pr("1", { checks: [{ name: "CI", doneAt: 100 }] }) })
+    const r = await c.gate("--wait", "--max-wait", "600", "1")
+    assert.equal(r.code, 0, both(r))
+    report(t, "gate --wait", c.world)
+    assert.equal(c.world.count("graphql", "pulls.view") + c.world.count("graphql", "checks.rollup"), 0)
+  })
+
+  test("PR 과 체크 조회의 공유 캐시 키가 실행마다 같다", async (t) => {
+    const keys = async () => {
+      const c = setup(t, { "1": pr("1") })
+      await c.gate("--wait", "1")
+      return c.world.calls
+        .filter(({ method, args }) => method === "repos.rest" && (args[2] as { cache?: boolean } | undefined)?.cache !== false)
+        .map(({ args }) => (args[2] as { cacheKey?: string } | undefined)?.cacheKey)
+        .filter((key) => key !== undefined)
+    }
+    const first = await keys()
+    assert.ok(first.some((key) => key.startsWith("rest-head:1:")))
+    assert.deepEqual(await keys(), first)
+  })
+})

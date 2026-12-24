@@ -96,6 +96,7 @@ export function inChain(stepContext: StepContext, state: StepState, n: string): 
 const DEFER_NOTES: Record<DeferWhy, string> = {
   updated: "이 update-branch 뒤 체크를 기다리는 동안 겹치지 않고 준비된 뒤 PR 을",
   first: "이 첫 체크를 기다리는 동안 겹치지 않고 준비된 뒤 PR 을",
+  limit: "이 GitHub API 한도에 걸린 동안 겹치지 않고 준비된 뒤 PR 을",
   join: "의 체크를 기다리는 동안 넘겨받은 PR 가운데 겹치지 않고 준비된 것을",
 }
 
@@ -106,7 +107,7 @@ export async function overtake(stepContext: StepContext, state: StepState, i: nu
   state.against = { n: deferred.n, files: deferred.files }
   try {
     // 넘김이 깨운 미룸이면 큐의 뒤 PR 은 보지 않는다. 그 PR 들의 앞지르기는 첫 체크 대기와 update-branch 뒤에만 한다
-    const skipped = deferred.why === "join" ? null : notWorthTrying(state, candidates(stepContext, state, i, handled))
+    const skipped = deferred.why === "join" ? null : notWorthTrying(stepContext, state, candidates(stepContext, state, i, handled))
     if (deferred.why !== "join")
       for (const [j, item] of o.items.entries()) {
         if (j <= i || handled.has(j)) continue
@@ -223,6 +224,15 @@ export async function selectQueue(stepContext: StepContext, state: StepState): P
     }
     let mode: Mode = canDefer(stepContext, state, i, handled) ? "defer" : "normal"
     state.candidates = candidates(stepContext, state, i, handled)
+    state.whileLimited =
+      o.continueOnHold && state.candidates.length > 0
+        ? async (front, files) => {
+            const stopped = await overtake(stepContext, state, i, new Deferred(front, files, "limit"), handled)
+            if (stopped?.kind === "config") throw stopped.error
+            state.remaining = left(stepContext, state, i, handled)
+            state.candidates = candidates(stepContext, state, i, handled)
+          }
+        : null
     let result = await attempt(stepContext, state, item, mode)
     Object.assign(state, result.changes)
     // 돌아온 차례 PR 의 대기도 새 넘김이 오면 다시 미룬다. 미룰 때마다 넘김 하나 이상에 결과를 적으므로 끝난다.
@@ -255,6 +265,7 @@ export async function selectQueue(stepContext: StepContext, state: StepState): P
     }
     log(`${n} 보류. 다음 PR 로 간다`)
   }
+  state.whileLimited = null
   // 다른 PR 을 처리하는 동안 worker 가 고친 보류만 정리 전에 한 번 다시 판정한다.
   state.rechecking = true
   for (const item of state.retryItems) {

@@ -20,7 +20,7 @@ import { refuseLocalWork } from "./gate.ts"
 import type { StepContext } from "./model.ts"
 import { Conflict, Deferred, HOOK_UPDATE_LIMIT, NotReady, REJUDGE_LIMIT } from "./model.ts"
 import type { StepState } from "./model.ts"
-import { docsOnly, fetchPrRefs, needsUpdate, overlapFiles, prFiles } from "./overlap.ts"
+import { blockUntilMoved, docsOnly, fetchPrRefs, needsUpdate, overlapFiles, prFiles } from "./overlap.ts"
 import { field, turn } from "./pr.ts"
 import { chomp, git, isDigits, log, nap, out, refuseWhenStopping, stop } from "./runtime.ts"
 
@@ -92,7 +92,7 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
       const ov = overlapFiles(stepContext, state)
       if (ov === null) stop(`${n} 문서 PR 의 겹침 판정 실패`)
       if (ov.length > 0 && docsOnly(stepContext, state)) {
-        if (state.mode === "quick") throw new NotReady("문서 PR 의 갱신이 필요하다")
+        if (state.mode === "quick") blockUntilMoved(state, "docs", "문서 PR 의 갱신이 필요하다")
         const ms = await field(stepContext, state, n, "mergeStateStatus", ".mergeStateStatus")
         if (ms !== "CLEAN") stop(`${n} 문서 PR 을 갱신하려면 GitHub CLEAN 이 필요하다(현재 ${ms})`)
         updateDocs = true
@@ -116,7 +116,7 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
       if (p.judgments > REJUDGE_LIMIT + 1) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 base(${p.base}) 가 계속 움직인다`)
       if (!needsUpdate(stepContext, state)) return checks
     }
-    if (state.mode === "quick") throw new NotReady("base 최신화가 필요하다")
+    if (state.mode === "quick") blockUntilMoved(state, "update", "base 최신화가 필요하다")
     rounds += 1
     if (rounds > (o.upToDateWhen === "overlap" ? REJUDGE_LIMIT + 1 : 3)) {
       stop(`${n} base 를 ${rounds - 1}번 merge 해도 최신이 아니다. base 가 계속 움직인다`)

@@ -103,7 +103,11 @@ export async function waitReview<T extends ReviewWaitResult & { reasons: Reason[
       if (result.kind !== "posted") return await stop()
       log(`BOT-REVIEW-REQUEST #${p.n} ${p.ph.slice(0, 8)}`)
     }
-    if (state.mode === "quick") throw new NotReady("봇 리뷰 결과를 기다린다")
+    if (state.mode === "quick") {
+      // 이미 머지 전 명령을 낸 HEAD 면 걸린 이유를 돌려줘 보류하게 한다(gate.ts 의 holdWith). 제 차례에 다시 보면 명령이 같은 HEAD 에서 두 번 돈다
+      if (state.p.commandHead === state.p.ph) return await stop()
+      throw new NotReady("봇 리뷰 결과를 기다린다")
+    }
     const waitingFor = status === "rereview" ? "고친 커밋의 봇 재리뷰" : "봇 리뷰"
     const waitLimit = gate && (status === "rereview" ? `${waitingFor} 대기 중이다. ${gate.waitLimit}` : gate.waitLimit)
     if (gate) gate.remember({ ...readiness, pending: waitLimit, resume: true })
