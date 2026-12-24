@@ -116,6 +116,21 @@ const both = (r: Done) => `종료 코드 ${r.code}\n--- stdout\n${r.stdout}\n---
 const merged = (c: { state: () => Record<string, Json> }, n: string) => c.state()[n].state === "MERGED"
 
 describe("검증이 끝나지 않은 PR", () => {
+  test("앞지르려던 PR 의 머지 전 명령이 도는 사이 검증이 등록되면 보류하고, 같은 HEAD 에서 명령을 다시 돌리지 않는다", async (t) => {
+    const c = setup(t)
+    let ran = 0
+    c.commands["머지 전 명령"] = () => {
+      ran += 1
+      putRecord(c.root, "b", [request(2)])
+    }
+    const second = pr({ headRefName: "b", statusCheckRollup: BACKEND })
+    const first = pr({ statusCheckRollup: [], appear: { left: 14, checks: BACKEND } })
+    const r = await c.run({ "1": first, "2": second, _behind: 0 }, "--required", "backend", "--require-up-to-date", "--up-to-date-when", "overlap", "1", "2:머지 전 명령")
+    assert.equal(ran, 1, both(r))
+    assert.match(r.stdout, /이 첫 체크를 기다리는 동안[\s\S]*STOP 2 [\s\S]*1 MERGED/, both(r))
+    assert.deepEqual([merged(c, "1"), merged(c, "2")], [true, false])
+  })
+
   for (const [wait, first, head] of [
     ["첫 CI", { statusCheckRollup: [], appear: { left: 14, checks: BACKEND } }, HEAD],
     ["update-branch 뒤의 CI", { statusCheckRollup: BACKEND, after_update: BACKEND, after_update_heads: [NEXT] }, NEXT],

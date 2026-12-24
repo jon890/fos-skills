@@ -200,10 +200,15 @@ export function noteRetryHold(state: StepState, n: string, head: string, why: st
 // 독립 검증은 구현 worker 가 고칠 것이 아니다. Draft 처럼 GATE-HOLD 로 내고, 다른 이유와 함께 걸려도 worker 에게 보내는 이유에는 넣지 않는다
 // 리뷰 판정 대기와 보류는 일반 보류다. 리뷰 봇 재실행과 worker 수정 중 어느 쪽이 필요한지 알 수 없어 자동 알림을 보내지 않는다
 // 앞지르기 시도(quick)는 보류하지 않는다. 제 차례가 오기 전에 풀릴 수 있어 기록과 알림 없이 넘기고 제 차례에 다시 본다.
-// 넘겨받은 PR(steps/join.ts, expectHead 가 있다)은 이 큐에 제 차례가 없어 지금처럼 보류로 답한다
+// 넘겨받은 PR(steps/join.ts, expectHead 가 있다)은 이 큐에 제 차례가 없어 지금처럼 보류로 답한다.
+// 이미 머지 전 명령을 낸 HEAD 도 보류한다. 제 차례에 다시 보면 before-merge 와 `PR:명령` 이 같은 HEAD 에서 두 번 돈다
 export function holdWith(state: StepState, reasons: GateReason[]): never {
   const n = state.p.n
-  if (state.mode === "quick" && state.expectHead === null) throw new NotReady(reasons.map((r) => r.text).join("; "))
+  if (state.mode === "quick" && state.expectHead === null && state.p.beforeHead !== state.p.ph) {
+    const why = reasons.map((r) => r.text).join("; ")
+    state.blocked.set(n, { head: state.p.ph, why, checks: false })
+    throw new NotReady(why)
+  }
   for (const r of reasons) if (r.kind === "draft" || r.kind === "verification") out(withNext(`GATE-HOLD ${r.text}`, r.next ?? null))
   const joined = reasons.map((r) => r.text).join("; ")
   // HEAD 가 그대로여도 풀릴 수 있는 이유다. 검증은 통과로, 로컬 변경은 되돌리면 풀린다

@@ -215,6 +215,8 @@ export class StepState {
   mode: Mode = "normal"
   // 차례 PR 을 앞지를 수 있는 뒤 PR 번호(steps/select.ts 의 candidates)
   candidates: string[] = []
+  // 앞지르기를 시도했다가 머지 전 조건이나 체크 실패(checks)에 걸린 PR 과 그때의 HEAD. HEAD 가 같으면 제 차례까지 다시 시도하지 않는다(steps/checks.ts 의 notWorthTrying)
+  blocked = new Map<string, { head: string; why: string; checks: boolean }>()
   // 첫 체크 대기에서 앞지를 PR 이 있는지 이미 본 차례 PR. 한 번만 본다(steps/checks.ts 의 deferFirstWait)
   firstDeferred = new Set<string>()
   // 독립 검증이나 로컬 변경 때문에 뺀 PR 번호와 그 이유 이름. 이 PR 뒤에서 건너뛴 묶음의 PR 도 보류 기록에 적는다(steps/select.ts)

@@ -166,7 +166,7 @@ export async function settledSec(stepContext: StepContext, state: StepState): Pr
 }
 
 // 앞지르기를 시도하지 않을 뒤 PR 과 그 이유. PR 을 읽기 전에 열린 PR 공유 목록 한 벌(lib/github/gh-open-prs.ts, 상주 루프와 60초 나눠 쓴다)로 본다.
-// 후보마다 PR 을 읽으면 조회가 큐에 든 PR 수의 제곱으로 늘어난다. 도는 중이거나 Draft 인 PR 만 빼고, 머지 판정은 시도에서 새로 읽어 한다.
+// 후보마다 PR 을 읽으면 조회가 큐에 든 PR 수의 제곱으로 늘어난다. 도는 중이거나 Draft 인 PR 과 앞서 걸린 PR(state.blocked)만 빼고, 머지 판정은 시도에서 새로 읽어 한다.
 // 목록을 읽지 못하면 null 이다
 export function notWorthTrying(state: StepState, candidates: readonly string[]): Map<string, string> | null {
   let rows: unknown
@@ -182,12 +182,13 @@ export function notWorthTrying(state: StepState, candidates: readonly string[]):
   for (const n of candidates) {
     const row = byNumber.get(n)
     if (!row) continue
+    const head = String(row.headRefOid ?? "")
+    const checks = judgeChecks(currentChecks(row.statusCheckRollup, head), { required: state.requiredChecks, allowFail: state.o.allowFail, allowNoChecks: state.allowNoChecks })
+    const blocked = state.blocked.get(n)
     if (row.isDraft === true) skipped.set(n, "Draft PR 이다")
-    else if (
-      judgeChecks(currentChecks(row.statusCheckRollup, String(row.headRefOid ?? "")), { required: state.requiredChecks, allowFail: state.o.allowFail, allowNoChecks: state.allowNoChecks }).state ===
-      "pending"
-    )
-      skipped.set(n, "체크가 아직 돈다")
+    else if (checks.state === "pending") skipped.set(n, "체크가 아직 돈다")
+    // 체크 실패로 걸렸던 PR 은 다시 돌려 통과하면 다시 시도한다
+    else if (blocked?.head === head && (!blocked.checks || checks.state === "failed")) skipped.set(n, `앞서 걸린 뒤 HEAD 가 그대로다(${blocked.why})`)
   }
   return skipped
 }
@@ -373,7 +374,11 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
     const pending = (await queueChecks(stepContext, state))?.pending
     const checks = await queueChecks(stepContext, state)
     const missing = checks?.missing.length
-    if (f !== 0 || pending !== 0 || checks?.state !== "passed") throw new NotReady(`체크가 끝나지 않았거나 실패했다(fails=${f ?? "?"} pending=${pending ?? "?"} missing=${missing ?? "?"})`)
+    if (f !== 0 || pending !== 0 || checks?.state !== "passed") {
+      const why = `체크가 끝나지 않았거나 실패했다(fails=${f ?? "?"} pending=${pending ?? "?"} missing=${missing ?? "?"})`
+      if (f) state.blocked.set(n, { head: state.p.ph, why, checks: true })
+      throw new NotReady(why)
+    }
     if ((await settledSec(stepContext, state)) < SETTLED_SEC) throw new NotReady(`체크가 끝난 지 ${SETTLED_SEC}초가 지나지 않았다`)
     return
   }

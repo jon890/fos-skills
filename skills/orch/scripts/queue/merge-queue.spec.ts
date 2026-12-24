@@ -1174,6 +1174,23 @@ describe("merge_queue --up-to-date-when overlap", () => {
     assert.ok(count(c.log(), "pulls.list ") <= 6 * 2, `pulls.list ${count(c.log(), "pulls.list ")}번`)
   })
 
+  test("충돌이나 체크 실패로 걸린 뒤 PR 은 HEAD 가 같으면 제 차례까지 한 번만 읽는다", async (t) => {
+    const c = setup(t)
+    const waiting = ["1", "2", "3"]
+    const names = [...waiting, "4", "5", "6"]
+    const failed = pr({ headRefName: "b6", statusCheckRollup: [{ ...settled()[0], conclusion: "FAILURE" }] })
+    const stuck = (n: string) => pr({ headRefName: `b${n}`, statusCheckRollup: settled(), mergeable: "CONFLICTING" })
+    const prs = { ...Object.fromEntries(waiting.map((n) => [n, appearing({ headRefName: `b${n}` })])), "4": stuck("4"), "5": stuck("5"), "6": failed }
+    const r = await c.runQueue({ ...prs, _behind: 0 }, [...UP_TO_DATE_OVERLAP, ...names])
+    assert.deepEqual(
+      mergedLines(c.log()).map((line) => line.split(" ")[1]),
+      waiting,
+      both(r),
+    )
+    // 앞지르기 시도와 제 차례에 한 번씩 읽는다
+    for (const n of ["4", "5", "6"]) assert.equal(count(c.log(), `pulls.view ${n} headRefName `), 2, both(r))
+  })
+
   test("첫 CI 대기를 미룬 차례 PR 도 update-branch 뒤의 대기를 한 번 더 미룬다", async (t) => {
     const c = setup(t)
     const fresh = pr({ headRefName: "b", headRefOid: "new", statusCheckRollup: [{ ...check("backend"), completedAt: new Date().toISOString() }] })
