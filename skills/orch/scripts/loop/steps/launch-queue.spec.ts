@@ -9,11 +9,13 @@ import { ownMark } from "../../lib/spec/common-document.ts"
 import { writeRecord } from "../../lib/distribution/handoff-records.ts"
 import { admitLaunch, deferLaunch, dropLaunchWait, dropLaunchWaitsOfItem, editLaunchWaits, launchWaits, REPLAY_ID, WAIT_NOTICE_MS, type LaunchRequest } from "../../lib/launch/launch-queue.ts"
 import { reserveWorker } from "../../lib/machine/machine-capacity.ts"
-import type { RunOptions, RunResult, Runner } from "../../lib/proc.ts"
+import { withRunAsync, type RunOptions, type RunResult, type Runner } from "../../lib/proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
 import { LIMIT_RECHECK_MS, RETRY_DELAYS_MS, retryLine, type LaunchRetry } from "../../lib/launch/launch-retry.ts"
 import { earlierWaiter } from "../../lib/machine/launch-turn.ts"
 import { baseArg, coordinatorFor, exitText, failureText, noPrArg, retryLaunchWaits, startCallWorktree } from "./launch-queue.ts"
+import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
+import { withGitHub } from "../../lib/github/port.ts"
 import { claimAssignment, rememberAssignmentReceipt, workAssignments } from "../../lib/launch/work-assignment.ts"
 import { launchHistory } from "../../lib/launch/launch-history.ts"
 import { readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
@@ -1257,4 +1259,148 @@ test("시작이 멈춘 뒤 실패가 확인되면 같은 배정을 다시 쓸 �
   const resumed = await claimAssignment(repo, { ...request, task: "task_live", previous: "ctx_live" })
   assert.ok(resumed && resumed !== "pending")
   assert.equal(resumed.work_id, claim.work_id)
+})
+
+// ---- 열린 PR 상한 ----
+
+const prLimit = (limit: number) => {
+  mkdirSync(join(repo, ".orch"), { recursive: true })
+  writeFileSync(join(repo, ".orch/config.json"), JSON.stringify({ pipeline: { max_open_prs: limit, authors: ["octo"] } }))
+}
+const newWork = (name: string, extra: Partial<LaunchRequest> = {}): LaunchRequest => {
+  writeFileSync(join(repo, `${name}.md`), `# ${name}\n\n브랜치: \`feat/${name}\`\n`)
+  return { ...request(name), newWork: "pr", ...extra }
+}
+const openPrs = (...branches: string[]) =>
+  memoryOf({
+    state: {
+      user: "octo",
+      prs: prsState(branches.map((branch, at) => ({ number: at + 1, author: { login: "octo" }, url: `https://github.com/octo/app/pull/${at + 1}`, headRefName: branch, state: "OPEN" }))),
+    },
+  })
+const known = (...branches: string[]) => ({ count: branches.length, branches: new Set(branches) })
+// 맥에 자리가 있다
+const room = (async () => ({ lease: { finish() {} } })) as unknown as typeof reserveWorker
+// 다시 부른 띄우기처럼 띄운 기록을 남기고 끝난다
+const admitReplay = (calls: string[]) => async (row: ReturnType<typeof launchWaits>[number]) => {
+  calls.push(row.spec!)
+  const name = row.args.at(-1)!
+  recordLaunch(repo, { dispatch: `ctx_${name}`, worktree: join(root, name), branch: `feat/${name}`, spec: row.spec })
+  return { code: 0, stdout: "LAUNCHED ctx_started /worktree", stderr: "", timedOut: false }
+}
+// 이 dispatch 만 살아 있다고 답하는 가짜 orca. 다른 명령은 돌지 않는다
+const withLive = <T>(live: string[], action: () => T): T => {
+  const reply = (result: unknown, code = 0) => ({ code, stdout: JSON.stringify({ ok: code === 0, result }), stderr: "", timedOut: false })
+  return withRunAsync(async (argv) => {
+    if (argv.includes("run-list")) return reply({ runs: [{ id: "run_a", coordinator_handle: "term_a" }] })
+    if (argv.includes("terminal")) return reply({ terminals: [] })
+    if (argv.includes("worker-list")) return reply({ workers: live.map((dispatchId) => ({ dispatchId, taskId: dispatchId, dispatchStatus: "running" })), scope: { source: "flag" }, page: {} })
+    return reply({}, 1)
+  }, action)
+}
+const quiet = { notify: () => ({ ok: true as const, id: "sent" }), sleep: async () => {} }
+
+test("열린 PR 이 상한이면 맥에 자리가 있어도 새 작업을 거절하지 않고 이유와 함께 기다리게 하고, PR 이 줄면 등록한 순서로 띄운다", async () => {
+  prLimit(2)
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const github = openPrs("feat/x", "feat/y")
+  const first = await withGitHub(github, () => admitLaunch(repo, newWork("first")))
+  const second = await withGitHub(github, () => admitLaunch(repo, newWork("second")))
+  assert.ok("id" in first && "id" in second)
+  assert.match(first.reason, /^열린 PR 2개, 상한 2개/)
+  assert.deepEqual(
+    launchWaits(repo).map((row) => row.prHold),
+    ["열린 PR 2개, 상한 2개", "열린 PR 2개, 상한 2개"],
+  )
+  const calls: string[] = []
+  const replay = admitReplay(calls)
+  await retryLaunchWaits(repo, "run_a", { ...quiet, replay, openPrs: known("feat/x", "feat/y") })
+  assert.deepEqual(calls, [])
+  await retryLaunchWaits(repo, "run_a", { ...quiet, replay, openPrs: known("feat/x") })
+  assert.deepEqual(calls, [join(repo, "first.md")], "자리 하나에는 먼저 등록한 작업만 시작한다")
+  assert.equal(launchWaits(repo)[0].prHold, "열린 PR 1개, 시작했지만 PR 이 없는 작업 1개, 상한 2개")
+  await withLive(["ctx_first"], () => retryLaunchWaits(repo, "run_a", { ...quiet, replay, openPrs: known("feat/x") }))
+  assert.equal(calls.length, 1, "먼저 시작한 작업이 PR 을 열기 전에는 그 자리를 센다")
+  await withLive(["ctx_first"], () => retryLaunchWaits(repo, "run_a", { ...quiet, replay, openPrs: known("feat/first") }))
+  assert.deepEqual([calls, launchWaits(repo)], [[join(repo, "first.md"), join(repo, "second.md")], []])
+})
+
+test("상한에 걸린 앞 항목이 있어도 상한을 보지 않는 뒤 항목은 먼저 띄운다", async () => {
+  prLimit(1)
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const github = openPrs("feat/x")
+  const held = await withGitHub(github, () => admitLaunch(repo, newWork("held")))
+  assert.ok("id" in held)
+  process.env.ORCH_CAPACITY_FORCE = "memory"
+  assert.ok("id" in (await admitLaunch(repo, request("follow"))))
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const calls: string[] = []
+  await retryLaunchWaits(repo, "run_a", { ...quiet, replay: admitReplay(calls), openPrs: known("feat/x") })
+  assert.deepEqual(calls, [join(repo, "follow.md")])
+  assert.deepEqual(
+    launchWaits(repo).map((row) => row.id),
+    [held.id],
+  )
+})
+
+test("이어 고치는 일과 이유를 적어 넘긴 새 작업은 상한에서도 바로 자리를 받는다", async () => {
+  prLimit(1)
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  await withGitHub(openPrs("feat/x"), async () => {
+    for (const each of [request("follow"), { ...request("again"), command: "resume" as const }, newWork("urgent", { openPrAck: "급한 수정" })]) {
+      const got = await admitLaunch(repo, each, room)
+      assert.ok(!("id" in got), each.spec!)
+      got.lease?.finish()
+    }
+  })
+  assert.deepEqual(launchWaits(repo), [])
+})
+
+test("기다리던 작업에 상한을 넘기는 이유를 주면 그 항목이 이유를 남기고 같은 줄로 시작할 차례를 얻는다", async () => {
+  prLimit(1)
+  await withGitHub(openPrs("feat/x"), async () => {
+    const held = await admitLaunch(repo, newWork("a"))
+    assert.ok("id" in held)
+    const acked = await admitLaunch(repo, newWork("a", { openPrAck: "급한 수정" }))
+    assert.ok("id" in acked)
+    assert.equal(acked.id, held.id)
+  })
+  const [row, ...rest] = launchWaits(repo)
+  assert.deepEqual([row.openPrAck, row.prHold, rest], ["급한 수정", undefined, []])
+})
+
+test("상한 설정이 없는 저장소는 열린 PR 을 조회하지 않고 바로 자리를 받는다", async () => {
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const github = openPrs("feat/x", "feat/y", "feat/z")
+  const got = await withGitHub(github, () => admitLaunch(repo, newWork("a"), room))
+  assert.ok(!("id" in got))
+  got.lease?.finish()
+  assert.deepEqual([github.calls, launchWaits(repo), existsSync(join(repo, ".orch/queue/open-pr-starts.json"))], [[], [], false])
+})
+
+test("열린 PR 수를 읽지 못하면 새 작업을 막지 않는다", async () => {
+  prLimit(1)
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const github = openPrs("feat/x")
+  github.failNext("pulls.list", { code: 1, stderr: "HTTP 502" })
+  const got = await withGitHub(github, () => admitLaunch(repo, newWork("a"), room))
+  assert.ok(!("id" in got))
+  got.lease?.finish()
+  process.env.ORCH_CAPACITY_FORCE = "memory"
+  assert.ok("id" in (await withGitHub(openPrs(), () => admitLaunch(repo, newWork("b")))))
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const calls: string[] = []
+  await retryLaunchWaits(repo, "run_a", { ...quiet, replay: admitReplay(calls), openPrs: null })
+  assert.deepEqual(calls, [join(repo, "b.md")], "루프가 이번 틱에 읽지 못했어도 띄운다")
+})
+
+test("맥에서 두 작업이 거의 동시에 시작해도 마지막 자리 하나는 한 작업만 받는다", async () => {
+  prLimit(2)
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const github = openPrs("feat/x")
+  const got = await Promise.all(["a", "b"].map((name) => withGitHub(github, () => admitLaunch(repo, newWork(name), room))))
+  const queued = got.filter((each) => "id" in each)
+  assert.equal(queued.length, 1)
+  assert.match(launchWaits(repo)[0].prHold ?? "", /^열린 PR 1개, 시작했지만 PR 이 없는 작업 1개, 상한 2개$/)
+  for (const each of got) if (!("id" in each)) each.lease?.finish()
 })

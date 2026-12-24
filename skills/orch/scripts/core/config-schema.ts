@@ -293,6 +293,7 @@ export const KEYS: Readonly<Record<Section, Readonly<Record<string, Check>>>> = 
     idle_min: null,
     idle_exited: null,
     refresh_slots: null,
+    max_open_prs: null,
     refresh_worker_paths: null,
   }),
   plugin: fromKeys("plugin", PLUGIN, { auto_update: bool }),

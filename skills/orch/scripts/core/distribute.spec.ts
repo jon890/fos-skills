@@ -137,6 +137,20 @@ describe("기다린 기능 고르기", () => {
     )
   })
 
+  test("열린 PR 상한에 걸린 작업이 있는 기능은 넘기지 않고, 다른 이유로 기다리는 기능은 그대로 넘긴다", () => {
+    const rows = [row("held", 30, { prHold: "열린 PR 3개, 상한 3개" }), row("same", 30), row("busy", 20, { item: "feat-b" })]
+    assert.deepEqual(
+      dueFeatures(rows, NOW, 10).map((w) => w.item),
+      ["feat-b"],
+    )
+    delete rows[0].prHold
+    assert.deepEqual(
+      dueFeatures(rows, NOW, 10).map((w) => w.item),
+      ["feat-a", "feat-b"],
+      "상한이 풀리면 넘긴다",
+    )
+  })
+
   const refusals: Array<[string, Waiting, Facts, string | null]> = [
     ["넘길 수 있는 새 띄우기", waiting([row("w", 20)]), FREE, null],
     ["보드 항목을 찾지 못한 띄우기", waiting([row("w", 20, { item: undefined })], null), FREE, "no-item"],

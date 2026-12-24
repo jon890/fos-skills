@@ -45,6 +45,7 @@ export const LAUNCH: HelpDoc = {
     ["--origin, --continued-from", "returned 나 stopped, 이어받는 앞 dispatch"],
     ["--limited-provider", "이번에 건너뛸 제공자"],
     ["--no-pr", "PR 없는 일로 기록한다. 다시 띄울 때도 준다"],
+    ["--open-pr-ack", "초과 이유"],
     ["--preflight", "검사만 한다. --task 와 함께"],
     WATCH,
     ...ACKS,

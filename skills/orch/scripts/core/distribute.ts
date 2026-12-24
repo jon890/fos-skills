@@ -121,6 +121,8 @@ export type WaitRow = {
   replaceTerminal?: string
   resumeDispatch?: string
   distributeNote?: string
+  // 열린 PR 상한에 걸린 이유. 다른 인스턴스에서 시작해도 PR 이 늘어나므로 그 기능을 넘기지 않는다
+  prHold?: string
 }
 export type Waiting = { item: string | null; rows: WaitRow[]; registeredAt: number }
 
@@ -136,7 +138,7 @@ export function dueFeatures(rows: WaitRow[], now: number, waitMin: number): Wait
     group.registeredAt = Math.min(group.registeredAt, row.registeredAt)
     groups.set(key, group)
   }
-  return [...groups.values()].filter((group) => now - group.registeredAt >= waitMin * 60_000).sort((a, b) => a.registeredAt - b.registeredAt)
+  return [...groups.values()].filter((group) => !group.rows.some((row) => row.prHold !== undefined) && now - group.registeredAt >= waitMin * 60_000).sort((a, b) => a.registeredAt - b.registeredAt)
 }
 
 // 이어 띄우거나 기존 터미널, 기존 Task 를 쓰는 띄우기 인자(worker/launch-worker.ts). 새로 띄우는 요청이 아니다

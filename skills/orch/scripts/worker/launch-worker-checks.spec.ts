@@ -1292,3 +1292,105 @@ describe("--repo 를 저장소 루트로 풀기", () => {
     assert.deepEqual(lines("make "), [])
   })
 })
+
+describe("열린 PR 상한", () => {
+  const prs = () => {
+    env.GITHUB_MEMORY = join(tmp, "github.json")
+    const row = { author: { login: "octo" }, url: "https://github.com/octo/app/pull/1", headRefName: "feat/x", state: "OPEN" }
+    writeFileSync(env.GITHUB_MEMORY, JSON.stringify({ state: { user: "octo", prs: { 1: row } } }))
+  }
+  const project = (config: Record<string, unknown> = { pipeline: { max_open_prs: 1 } }): string => {
+    const proj = join(tmp, "proj")
+    gitCommand(["init", "-q", "-b", "main", proj])
+    mkdirSync(join(proj, ".orch"), { recursive: true })
+    writeFileSync(join(proj, ".orch/config.json"), JSON.stringify(config))
+    prs()
+    env.FAKE_WT_DEFAULT += `:${proj}`
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    return proj
+  }
+  const waited = (proj: string) => launchWaits(proj).map((row) => [row.newWork, row.prHold])
+  afterEach(() => {
+    delete env.GITHUB_MEMORY
+  })
+
+  test("상한이면 새 작업을 거절하지 않고 이유와 함께 대기 목록에 넣으며 워크트리를 만들지 않는다", async () => {
+    const proj = project()
+    const r = await launch(["--repo", proj, "--name", "x", "--", ...CLAUDE])
+    assert.equal(r.code, 0, both(r))
+    assert.match(r.stdout, /^LAUNCH-QUEUED \S+ 열린 PR 1개, 상한 1개/m)
+    assert.deepEqual([lines("make "), lines("orca orchestration worker-start"), waited(proj)], [[], [], [["pr", "열린 PR 1개, 상한 1개"]]])
+  })
+
+  test("상한 설정이 없으면 열린 PR 이 있어도 지금처럼 바로 띄운다", async () => {
+    const proj = project({})
+    const r = await launch(["--repo", proj, "--name", "x", "--", ...CLAUDE])
+    assert.match(r.stdout, /LAUNCHED ctx_1/, both(r))
+    assert.deepEqual(waited(proj), [])
+  })
+
+  test("--open-pr-ack 은 상한을 이번 한 번만 넘기고 이유를 출력과 띄운 기록에 남긴다", async () => {
+    const proj = project()
+    const r = await launch(["--repo", proj, "--name", "x", "--open-pr-ack", "운영 장애 수정", "--", ...CLAUDE])
+    assert.match(r.stdout, /^open-pr-ack: 운영 장애 수정$/m, both(r))
+    assert.match(r.stdout, /LAUNCHED ctx_1/)
+    const record = JSON.parse(readFileSync(join(proj, ".orch/state/launched-workers/ctx_1.json"), "utf8"))
+    assert.equal(record.open_pr_ack, "운영 장애 수정")
+  })
+
+  test("이유가 빈 --open-pr-ack 은 사용법 오류다", async () => {
+    const r = await launch(["--repo", project(), "--name", "x", "--open-pr-ack", " ", "--", ...CLAUDE])
+    assert.equal(r.code, 2)
+    assert.match(r.stderr, /--open-pr-ack 에는 열린 PR 상한을 넘기는 이유를 적는다/)
+  })
+
+  test("원격 브랜치를 이어 받는 띄우기(--resume-remote)는 상한에서도 바로 시작한다", async () => {
+    const proj = project()
+    const r = await launch(["--repo", proj, "--name", "x", "--resume-remote", "--", ...CLAUDE])
+    assert.match(r.stdout, /LAUNCHED ctx_1/, both(r))
+    assert.deepEqual(waited(proj), [])
+  })
+
+  test("이미 있는 워크트리를 이어 고치는 띄우기(--worktree)는 상한에서도 바로 시작한다", async () => {
+    const proj = project()
+    state({ next_ids: ["ctx_1"], dispatches: { ctx_1: shown("input_accepted") } })
+    const r = await launch(["--worktree", proj, "--dirty-ack", "이어 할 일의 변경", "--", ...CLAUDE])
+    assert.match(r.stdout, /LAUNCHED ctx_1/, both(r))
+    assert.deepEqual(waited(proj), [])
+  })
+
+  test("끊긴 worker 를 다시 띄우는 띄우기(--task, --retry-of)는 상한에서도 바로 시작한다", async () => {
+    const proj = project()
+    const at = "2026-11-05T00:00:00Z"
+    recordHistory(proj, {
+      dispatch: "ctx_old",
+      task: "task_1",
+      terminal: "term_old",
+      worktree: proj,
+      branch: "main",
+      run: null,
+      at,
+      title: "이전 작업",
+      row: "impl-planned",
+      agent: "claude",
+      model: "m",
+      effort: null,
+      retry_of: null,
+    })
+    const r = await launch(["--repo", proj, "--task", "task_1", "--retry-of", "ctx_old", "--", ...CLAUDE])
+    assert.match(r.stdout, /LAUNCHED ctx_1/, both(r))
+    assert.deepEqual(waited(proj), [])
+  })
+
+  for (const [name, line] of [
+    ["리뷰", "리뷰 PR: #1"],
+    ["검증", "worker 역할: 검증"],
+  ])
+    test(`${name} 지시서는 새 워크트리로 띄워도 상한에서 기다리지 않는다`, async () => {
+      const proj = project()
+      writeFileSync(spec, `# ${name}\n\n${line}\n브랜치: \`review/pr-1\`\n허락: 리뷰 회신까지 허락했다.\n`)
+      const r = await launch(["--repo", proj, "--name", "x", "--", ...CLAUDE])
+      assert.doesNotMatch(both(r), /LAUNCH-QUEUED/)
+      assert.deepEqual(waited(proj), [])
+    })
+})
