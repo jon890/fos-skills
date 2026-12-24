@@ -285,6 +285,28 @@ test("직접 고친 사본은 두고 알리며, 같은 저장소의 다른 낡�
   assert.equal(w.text("docs/b.md"), block("rules", V2))
 })
 
+test("같은 파일에 직접 고친 다른 조각이 있어도 연 PR 을 이어서 갱신하고, PR 을 열지 못했으면 다음 틱에 연다", (w) => {
+  const both = (body: string) => block("rules", body) + block("other", "우리가 고친 조각\n")
+  w.base({ "AGENTS.md": both(V1) })
+  const v2 = w.bundle("v2", { rules: [V1, V2], other: ["다른 조각\n"] })
+  w.gh.failNext("pulls.create", { kind: "exit", stderr: "HTTP 502" })
+  assert.match(w.sync(v2).holds.join(), /갱신 PR 을 열지 못했다/)
+  assert.equal(w.sync(v2).action, "opened")
+  assert.equal(w.sync(w.bundle("v3", { rules: [V1, V2, V3], other: ["다른 조각\n"] })).action, "updated")
+  assert.equal(w.text("AGENTS.md"), both(V3))
+})
+
+test("push 뒤 본문 수정만 실패했으면 다음 틱이 본문을 맞추고 갱신했다고 알린다", (w) => {
+  w.base({ "AGENTS.md": doc(V1) })
+  w.sync(w.bundle("v2", { rules: [V1, V2] }))
+  const v3 = w.bundle("v3", { rules: [V1, V2, V3] })
+  w.gh.failNext("pulls.edit", { kind: "exit", stderr: "HTTP 502" })
+  assert.match(w.sync(v3).holds.join(), /본문을 고치지 못했다/)
+  assert.equal(w.sync(v3).action, "updated")
+  assert.equal(w.git.pushes.length, 2)
+  assert.equal(w.sync(v3).action, null)
+})
+
 test("표지가 깨졌거나 원본이 없거나 파일을 안전하게 고칠 수 없으면 열지 않고 이유를 알린다", (w) => {
   const sources = w.bundle("v2", { rules: [V1, V2] })
   const stale = block("rules", V1)

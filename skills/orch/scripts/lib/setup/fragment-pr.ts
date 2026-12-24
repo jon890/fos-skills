@@ -167,7 +167,9 @@ function requireOwnBranch(repo: string, from: string, base: string, head: string
     // 갈라진 커밋의 글에 지금 표지 사이만 옮겨 넣어 같아야 표지 밖이 그대로다
     const moved = old.edits.map((edit) => ({ ...edit, after: now.edits.find((other) => other.name === edit.name)?.before ?? edit.before }))
     if (updatedText(old.text, moved) !== now.text) throw others(`표지 밖의 변경(${path})이 있다`)
-    if (now.edits.some((edit) => !replaceable(edit, sources))) throw others(`직접 고친 사본(${path})이 있다`)
+    // 브랜치가 바꾼 조각만 본다. 기준 브랜치에 이미 있던 직접 고친 사본은 compare 가 두고 간 것이다
+    const touched = now.edits.filter((edit) => edit.before !== old.edits.find((other) => other.name === edit.name)?.before)
+    if (touched.some((edit) => !replaceable(edit, sources))) throw others(`직접 고친 사본(${path})이 있다`)
   }
 }
 
@@ -277,7 +279,7 @@ function sync(repo: string, base: string, sources: string, holds: string[]): Omi
   if (open) {
     const edited = github().pulls.edit(ref, open.number, { title: open.title, body: editedBody(open.body, targets) }, { cwd: repo })
     if (!edited.ok) throw new Hold(`갱신 PR #${open.number} 의 본문을 고치지 못했다: ${oneLine(failureText(edited.failure))}`)
-    return { action: current ? null : "updated", pr: open.number, url: open.url, names }
+    return { action: "updated", pr: open.number, url: open.url, names }
   }
   const created = github().pulls.create(ref, { head: FRAGMENT_BRANCH, base, title: FRAGMENT_PR_TITLE, body: newBody(targets) }, { cwd: repo })
   if (!created.ok) {

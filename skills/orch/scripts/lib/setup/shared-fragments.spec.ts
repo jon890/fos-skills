@@ -174,10 +174,12 @@ test("루프가 갱신 PR 을 여는 저장소의 doctor 는 루프가 바꿀 �
     writeFileSync(join(repo, "AGENTS.md"), block("code-review", body))
     return withRun(gitRunner, () => fragmentDoctorLines(repo, auto))
   }
-  assert.match(lines("", true)[1], /상주 루프가 갱신 PR 을 연다/)
+  assert.match(lines("", true)[1], /상주 루프가 갱신 PR 을 연다.*닫았으면.*fragments sync --repo/)
   assert.match(lines("직접 고친 규칙\n", true)[1], /fragments sync --repo .*루프가 바꾸지 않는다/)
   assert.doesNotMatch(lines("", false)[1], /루프/)
   assert.match(lines(review, true)[0], /^FRAGMENT-OK /)
+  chmodSync(join(repo, "AGENTS.md"), 0o755)
+  assert.match(lines("", true)[1], /실행 권한이 있는 파일이라 루프가 바꾸지 않는다/)
 })
 
 test("추적하는 다른 Markdown 의 표지도 sync 와 doctor 가 찾고, 코드 블록 안의 예시 문서는 고치지 않는다", async (t) => {

@@ -26,7 +26,8 @@ export function syncFragmentPrs(ctx: StepContext, _state: StepState): StepResult
       try {
         sendNotice("FRAGMENT-PR", pr, text, ctx.primary, ctx.repo)
       } catch (e) {
-        log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
+        // 다음 틱에는 할 일이 없어 다시 보내지 않는다. 오류로 남겨 메인이 PR 을 알게 한다
+        holds.push(`갱신 PR 알림을 보내지 못했다(${url}): ${oneLine(e)}`)
       }
     }
     report("fragment-pr", holds.length > 0 ? holds.join("; ") : null)

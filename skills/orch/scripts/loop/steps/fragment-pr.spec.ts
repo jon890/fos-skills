@@ -24,10 +24,10 @@ function scene(t: TestContext, pipeline: Record<string, unknown>, agents: string
   git.remote.main = git.commit({ "AGENTS.md": git.doc(agents) })
   const lines: string[] = []
   t.mock.method(console, "log", (line: unknown) => lines.push(String(line)))
-  const tick = (previous: Record<string, unknown> = {}) =>
+  const tick = (primary: string | null = null) =>
     withRun(git.runner, () =>
       withGitHub(gh, () => {
-        const ctx = { ...context(repo, undefined, undefined), primary: null, previous } as unknown as StepContext
+        const ctx = { ...context(repo, undefined, undefined), primary, previous: {} } as unknown as StepContext
         return syncFragmentPrs(ctx, {} as StepState)
       }),
     )
@@ -55,6 +55,12 @@ test("설정을 켠 저장소에서 PR 을 열면 주소를 담아 FRAGMENT-PR �
   lines.length = 0
   tick()
   assert.deepEqual(lines, [])
+})
+
+test("갱신 PR 알림을 메인에 보내지 못했으면 PR 주소를 담은 오류로 다시 알린다", (t) => {
+  // 가짜 실행기는 orca 를 거절하므로 바로 보내는 FRAGMENT-PR 이 실패한다. 오류는 모아 보내는 알림에 들어간다
+  const { tick } = scene(t, { fragment_prs: true }, block(""))
+  assert.match(String(tick("run_1").errors?.["fragment-pr@run_1"]), /^갱신 PR 알림을 보내지 못했다\(https:\/\/github\.com\/me\/app\/pull\/1\)/)
 })
 
 test("PR 을 열지 못한 이유는 fragment-pr 출처의 오류로 알린다", (t) => {

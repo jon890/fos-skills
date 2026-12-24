@@ -178,14 +178,16 @@ export function fragmentDoctorLines(dir: string, auto = false): string[] {
     try {
       const { text, edits } = inspectFragments(file)
       if (text !== null) updatedText(text, edits)
+      const sync = `${orchWord()} fragments sync --repo ${shQuote(root)}`
+      const executable = edits.length > 0 && (lstatSync(file).mode & 0o100) !== 0
       return edits.flatMap((edit) =>
         edit.before === edit.after
           ? [`FRAGMENT-OK ${fragmentLocation(file, edit)}`]
           : [
               `FRAGMENT-STALE ${fragmentLocation(file, edit)}`,
-              auto && replaceable(edit)
-                ? "  상주 루프가 갱신 PR 을 연다(pipeline.fragment_prs)"
-                : `  ${orchWord()} fragments sync --repo ${shQuote(root)}${auto ? "  직접 고친 사본이거나 설치본이 옛 버전이라 루프가 바꾸지 않는다" : ""}`,
+              auto && !executable && replaceable(edit)
+                ? `  상주 루프가 갱신 PR 을 연다(pipeline.fragment_prs). 같은 내용의 갱신 PR 을 닫았으면 열지 않으므로 직접 반영한다: ${sync}`
+                : `  ${sync}${auto ? "  직접 고쳤거나, 설치본이 옛 버전이거나, 실행 권한이 있는 파일이라 루프가 바꾸지 않는다" : ""}`,
             ],
       )
     } catch (error) {
