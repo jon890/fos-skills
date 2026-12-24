@@ -241,9 +241,9 @@ export function ruleImages(images: Image[], containers: Container[], rules: Imag
   }
   const out: ImageVerdict[] = []
   for (const { rule, images: tags } of groups.values()) {
-    // 최근 것이 앞이다. 이미지마다 시간대 표기가 달라 시각으로 비교한다. 만든 시각을 모르면 최근 것인지 몰라 남긴다
+    // 최근 것이 앞이다. 이미지마다 시간대 표기가 달라 시각으로 비교한다. 만든 시각을 모르면(0001 년이나 1970 년의 0 값도 그렇다) 최근 것인지 몰라 남긴다
     const at = (image: Image) => Date.parse(image.created)
-    const known = tags.filter((image) => !Number.isNaN(at(image))).sort((a, b) => at(b) - at(a))
+    const known = tags.filter((image) => at(image) > 0).sort((a, b) => at(b) - at(a))
     for (const image of tags) if (!known.includes(image)) out.push({ image, remove: false, reason: "만든 시각을 읽지 못했다" })
     known.forEach((image, i) => {
       const user = users.get(image.id)

@@ -303,8 +303,8 @@ describe("ruleImages", () => {
 test("이미지의 최근 순서는 시간대가 달라도 시각으로 정하고, 만든 시각을 모르는 이미지는 남긴다", () => {
   const rules = dockerRules({ docker: { images: [{ repository: "app" }] } }).images
   const image = (tag: string, created: string): Image => ({ repository: "app", tag, id: `sha256:${tag}`, created })
-  const verdicts = ruleImages([image("seoul", "2026-12-24T09:00:00.1+09:00"), image("utc", "2026-12-24T02:00:00Z"), image("unknown", "")], [], rules)
-  assert.deepEqual(Object.fromEntries(verdicts.map((v) => [v.image.tag, v.remove])), { utc: false, seoul: true, unknown: false })
+  const verdicts = ruleImages([image("seoul", "2026-12-24T09:00:00.1+09:00"), image("utc", "2026-12-24T02:00:00Z"), image("unknown", ""), image("zero", "0001-01-01T00:00:00Z")], [], rules)
+  assert.deepEqual(Object.fromEntries(verdicts.map((v) => [v.image.tag, v.remove])), { utc: false, seoul: true, unknown: false, zero: false })
 })
 
 describe("dockerCleanup", () => {
