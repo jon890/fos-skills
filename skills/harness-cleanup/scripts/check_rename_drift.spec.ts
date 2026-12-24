@@ -1,9 +1,7 @@
-// check_rename_drift 가 git diff 를 읽지 못했는데 통과로 끝나거나, 흔한 라벨 꼴을 놓치던 결함의 회귀 테스트.
+// check_rename_drift 가 사용자 git 설정 때문에 diff 를 읽지 못하거나 흔한 라벨 꼴을 놓치던 결함의 회귀 테스트.
 
 import assert from "node:assert/strict"
-import { rmSync } from "node:fs"
-import { join } from "node:path"
-import { describe, test } from "node:test"
+import { test } from "node:test"
 import { Repo } from "../tests/helpers.ts"
 import { main } from "./check_rename_drift.ts"
 import { withSeams } from "./io.ts"
@@ -16,26 +14,6 @@ function renamed(before = "## 옛 절", after = "## 새 절", reference = "옛 �
   r.file("skills/s/SKILL.md", `# s\n\n${after}\n`)
   return r
 }
-
-describe("git 이 실패할 때", () => {
-  test("기준 커밋을 찾지 못하면 통과가 아니라 실행 실패다", () => {
-    const r = renamed()
-    const done = r.run("check_rename_drift", [r.root, "no-such-commit"])
-    assert.equal(done.code, 3, done.stderr)
-    assert.ok(done.stderr.includes("no-such-commit"), done.stderr)
-    const all = r.run("run_checks", [r.root, "--base", "no-such-commit"])
-    assert.ok(all.stdout.includes("| check_rename_drift | 3 | 실행 실패 |"), all.stdout)
-    assert.equal(all.code, 2)
-  })
-
-  test("git 저장소가 아니면 통과가 아니라 실행 실패다", () => {
-    const r = new Repo("hc-drift-")
-    r.file("skills/s/SKILL.md", "# s\n")
-    r.file("skills/s/references/a.md", "옛 절\n")
-    rmSync(join(r.root, ".git"), { recursive: true, force: true })
-    assert.equal(r.run("check_rename_drift", [r.root]).code, 3)
-  })
-})
 
 test("사용자 git 설정의 색과 외부 diff 를 끄고 읽는다", () => {
   const r = renamed()

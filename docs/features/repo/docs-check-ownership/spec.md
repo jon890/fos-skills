@@ -27,8 +27,8 @@
 - 알려진 버그: 사내 저장소 A 색인 생성기는 `[module-a ADR-057](...)` 처럼 접두가 붙은 링크 글을 대체 관계 열에서 뺀다(`check-docs.py:58-66`, 링크 글을 `ADR_REFERENCE.fullmatch` 로 본다).
 - 저장소마다 ADR 배치가 다르다.
   - 사내 저장소 A: 루트와 모듈 6곳에 폴더가 있고 번호를 폴더마다 매긴다. 다른 폴더의 ADR 을 `[module-a ADR-017](...)` 처럼 접두를 붙여 가리킨다. 대체된 ADR 도 제자리에 둔다(`.claude/plan-overlay.md:8` "폴더 없음").
-  - fos-accountbook: `ADR-M01` 처럼 영역 글자가 붙은 번호, 루트와 `frontend/`, `backend/` 세 폴더. 자체 검사기 `scripts/check-adr-links.py` 를 CI(`docs-ci.yml`)가 돈다.
-  - fos-assistant: 네 폴더, 날짜 식별자(`ADR-20261007 / slug`)도 받는다. 자체 테스트 `test/unit/adr-index.test.ts`.
+  - 개인 저장소 C: `ADR-M01` 처럼 영역 글자가 붙은 번호, 루트와 `frontend/`, `backend/` 세 폴더. 자체 검사기 `scripts/check-adr-links.py` 를 CI(`docs-ci.yml`)가 돈다.
+  - 개인 저장소 B: 네 폴더, 날짜 식별자(`ADR-20261007 / slug`)도 받는다. 자체 테스트 `test/unit/adr-index.test.ts`.
   - fos-skills: 목록형 색인(`- [ADR-001](...): 제목 (`status`)`).
   - 병렬 PR 저장소용 날짜 식별자와 "현행", "대체됨" 두 표 색인은 [technical-design 의 adr-parallel.md](../../../../skills/technical-design/references/adr-parallel.md) 가 정한다.
 - 색인 형식이 저장소마다 다르다. 사내 저장소 A 는 표 하나에 `번호 | 결정 | 상태 | 대체 관계`, [adr-rules.md "대체와 이동"](../../../../skills/technical-design/references/adr-rules.md#대체와-이동)은 "현행"과 "대체됨" 으로 나눠 적으라고 한다.
@@ -52,14 +52,14 @@
 - `static_check.py` 의 Markdown 구조 검사(표 열 수, 제목 단계, 코드 펜스)와 계획서 번호 참조, 책임 설명 목록 경고. 그대로 둔다.
 - ADR 본문의 의미 검사(남길 조건, 담을 것). docs-audit 의 의미 검사가 맡는다.
 - CI 의 ADR, 링크 검사. 스킬 밖에서 고친 문서의 깨진 링크는 다음 review-fix 나 docs-audit 가 잡는다(DECISION5).
-- fos-accountbook `scripts/check-adr-links.py`, fos-assistant `test/unit/adr-index.test.ts` 의 이전. 보드 후보로 남긴다(DECISION6).
+- 개인 저장소 C `scripts/check-adr-links.py`, 개인 저장소 B `test/unit/adr-index.test.ts` 의 이전. 보드 후보로 남긴다(DECISION6).
 
 ## 요구사항과 인수 조건
 
 | ID | 요구사항 | 관측할 인수 조건 |
 | --- | --- | --- |
 | REQ1 | 검사기 하나가 링크, 앵커, 링크 없는 ADR 번호, 색인, 번호 중복, 대체된 ADR 위치를 판정한다 | 임시 저장소 표본마다 위반 줄(`경로:줄: 내용`)과 종료 코드 1 이 나오고, 위반이 없으면 0 이다. 사내 저장소 A `check-docs.py` 의 같은 검사와 같은 문서에 돌린 결과가 같다(접두 링크 버그는 고친 쪽) |
-| REQ2 | 저장소마다 다른 ADR 배치를 설정으로 받는다 | 사내 저장소 A(모듈 폴더 7곳), fos-accountbook(`ADR-M01`), 날짜 식별자 표본에서 설정만 바꿔 오탐 없이 돈다 |
+| REQ2 | 저장소마다 다른 ADR 배치를 설정으로 받는다 | 사내 저장소 A(모듈 폴더 7곳), 개인 저장소 C(`ADR-M01`), 날짜 식별자 표본에서 설정만 바꿔 오탐 없이 돈다 |
 | REQ3 | 색인 생성을 켠 저장소에서 작성 단계가 색인을 다시 만든다 | technical-design 이 ADR 을 만들거나 대체한 뒤 쓰기 모드를 돌리고, 그 뒤 검사 모드가 0 이다. 색인은 "현행", "대체됨" 두 표이고 두 표 모두 대체 관계 열이 있다. 접두 링크 글(`module-a ADR-057`)이 대체 관계에 들어간다. 생성을 켜지 않은 저장소는 본문과 색인의 번호 집합만 맞춘다 |
 | REQ4 | spec, technical-design, review-fix, docs-audit 가 같은 검사기를 부른다 | 네 스킬 문서가 이 검사기를 부르는 단계를 갖고, `check_adr_layout.py` 가 없으며 `static_check.py` 에 링크, 색인 검사가 없다. 링크 없는 번호 참조는 후보 경로와 함께 위반으로 나오고 본문은 고쳐지지 않는다. review-fix 결과 보고에 PR 밖 위반이 따로 적힌다 |
 | REQ5 | 기존 두 검사기의 호출자가 깨지지 않는다 | `check_adr_layout.py`, `static_check.py` 를 부르던 이 저장소 문서와 다른 저장소 오버레이(구현 PR 이 검색해 목록을 남긴다)가 새 검사기나 줄어든 `static_check.py` 를 부르고, 지운 명령과 새 명령이 plan CHANGELOG 의 `호환성:` 항목에 있다(README "버전과 변경 이력" 이 major 를 조각으로 받지 않는다) |
@@ -75,7 +75,7 @@
 | DECISION3 | 저장소별 ADR 배치를 받는 방법 | 오버레이 값 "ADR 폴더"(glob 여러 개, 기본 `docs/adr`). 번호 형식은 파일 이름에서 읽고 대체 배치는 기존 "ADR 대체 배치" 값을 읽는다 | 사용자 2026-11-05 | 여러 폴더 저장소만 값을 적고, 자동 탐지가 예시, 임시 폴더를 잡는 일을 피한다(권장안) |
 | DECISION4 | 생성하는 색인의 형식과 생성하지 않는 저장소 | 오버레이로 켠 저장소만 생성한다. 형식은 "현행", "대체됨" 두 표이고 두 표 모두 대체 관계 열을 둔다. 켜지 않은 저장소는 번호 집합만 맞춘다 | 사용자 2026-11-05 | "현행 대체됨도 있어야 빠르게 탐색이 가능"(사용자 원문). adr-rules "대체와 이동" 과 맞는다 |
 | DECISION5 | CI 에 남길 얇은 검사의 배포 방식 | CI 사본을 두지 않는다. 검사기는 spec, technical-design, review-fix, docs-audit 에서만 돈다. review-fix 에 이 검사 단계를 더한다 | 사용자 2026-11-05 | "스킬 실행시 이미 규칙을 잘 지켜서 만들면 사본을 또 둬서 두 번 검사하는 꼴"(사용자 원문). 스킬 밖 수정의 깨진 링크는 다음 review-fix 나 docs-audit 가 잡는다 |
-| DECISION6 | 기존 저장소 스크립트를 없애는 대상과 순서 | 사내 저장소 A 만 옮긴다. fos-accountbook, fos-assistant 는 보드 후보로 남긴다 | 사용자 2026-11-05 | 요청한 저장소에서 먼저 검증한다(권장안) |
+| DECISION6 | 기존 저장소 스크립트를 없애는 대상과 순서 | 사내 저장소 A 만 옮긴다. 개인 저장소 C, 개인 저장소 B 는 보드 후보로 남긴다 | 사용자 2026-11-05 | 요청한 저장소에서 먼저 검증한다(권장안) |
 | DECISION7 | 기존 두 검사기의 처리와 node-runtime, orch PR3 과의 순서 | orch PR3 머지 뒤, node-runtime 영역 3 전에 구현한다. node-runtime 계획의 영역 3, 7 목록에서 지운 검사기를 뺀다 | 사용자 2026-11-05 | 같은 코드를 두 번 옮기지 않는다. orch PR3 와 파일이 겹치지 않는다(권장안) |
 | DECISION8 | PR 단위 | PR 둘. fos-skills PR 하나, 그 머지 뒤 사내 저장소 A PR 하나를 orch worker 로 연다 | 사용자 2026-11-05 | 저장소마다 리뷰 하나(권장안) |
 | DECISION13 | 링크 없는 ADR 번호 참조의 판정 | 위반(종료 코드 1). 후보 경로와 함께 낸다 | 사용자 2026-11-05 | CI 검사가 없어져 작성 단계가 마지막 검사다(권장안) |

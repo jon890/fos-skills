@@ -45,7 +45,7 @@ import { join } from "node:path"
 import { parseCli, type Spec } from "../cli.ts"
 import { isMain, readStdin, write } from "../io.ts"
 import { PY_SPACE, pyHead, pyReadText } from "../kit/py.ts"
-import { clearOutput, escapeHtml, writeOutput } from "../preview_output.ts"
+import { clearOutput, escapeHtml, scriptBreak, writeOutput } from "../preview_output.ts"
 import { gatePreviewBody } from "../style-check.ts"
 
 const TEMPLATE = join(import.meta.dirname, "template.html")
@@ -218,8 +218,9 @@ export function main(argv: string[]): number {
 
   const md = args["md-file"] === "-" ? readStdin() : pyReadText(args["md-file"])
 
-  if (mode !== "messenger" && md.includes("</script>")) {
-    write(2, "오류: 본문에 '</script>' 가 포함되어 미리보기가 깨진다. 본문을 수정하라.\n")
+  const breaking = mode === "messenger" ? null : scriptBreak(md)
+  if (breaking) {
+    write(2, `오류: 본문에 ${breaking} 가 포함되어 미리보기가 깨진다. 본문을 수정하라.\n`)
     return 1
   }
 

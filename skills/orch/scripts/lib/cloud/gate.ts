@@ -8,13 +8,13 @@ import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { readKeys } from "../../core/config-zone.ts"
 import { repoAllowed } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
 import { exhaustedWindows } from "../../core/model-limits.ts"
 import { readClaudeLimits } from "../accounts/claude-limits.ts"
 import { managedClaudeAccount, readAccountList, type ClaudeAccount } from "../accounts/worker-account.ts"
-import { ConfigError, loadConfig } from "../config.ts"
+import { ConfigError } from "../config.ts"
+import { handlerFile } from "../coordinator/events.ts"
 import { loadMachinePolicy, repoIdentity } from "../distribution/multi-mac-policy.ts"
 import { locked } from "../flock.ts"
 import { ghRepoFacts } from "../github/gh.ts"
@@ -22,33 +22,28 @@ import { machineDir } from "../machine/machine.ts"
 import { cloudSettings, type CloudSettings } from "../machine/machine-config.ts"
 import { orchDir } from "../paths.ts"
 import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
-import { cloudRecords, counted } from "./records.ts"
+import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX } from "./records.ts"
 
-export type Verdict<T = unknown> = ({ ok: true } & T) | { ok: false; reason: string }
+export { cloudEnabled } from "./records.ts"
 
-// 저장소가 클라우드 시작을 켰는지. 설정이 틀렸으면 꺼진 것으로 본다
-export function cloudEnabled(repo: string): boolean {
-  try {
-    return readKeys(loadConfig(repo), "cloud", ["enabled"]).enabled === true
-  } catch (error) {
-    if (error instanceof ConfigError) return false
-    throw error
-  }
-}
+// fix 는 기다려도 풀리지 않는 이유를 고칠 방법이다. 없으면 자리나 한도처럼 기다리면 풀릴 수 있다. 클라우드에서만 시작하는 작업(cloud: only)이 기다릴지 정할 때만 쓴다
+export type Verdict<T = unknown> = ({ ok: true } & T) | { ok: false; reason: string; fix?: string }
+
+export const MAC_FIX = "맥에서 띄우려면 지시서의 `cloud` 줄을 지운다"
 
 // 회사 저장소를 보내지 않으려고 github.com 의 공개 저장소이거나 머신 정책의 owner 가 가진 저장소만 받는다. 확인하지 못하면 거절한다
 export function cloudRepo(repo: string): Verdict<{ slug: string; base: string }> {
   const slug = repoIdentity(repo)
-  if (!slug) return { ok: false, reason: "origin 이 github.com 저장소인지 확인하지 못했다" }
+  if (!slug) return { ok: false, reason: "origin 이 github.com 저장소인지 확인하지 못했다", fix: MAC_FIX }
   const facts = ghRepoFacts(repo, slug)
   const policy = loadMachinePolicy()
   const allowed = repoAllowed(facts, policy.ok ? policy.value.owner : "")
-  if (!allowed.ok) return { ok: false, reason: `이 저장소에서는 클라우드 세션을 쓸 수 없다: ${allowed.reason}` }
+  if (!allowed.ok) return { ok: false, reason: `이 저장소에서는 클라우드 세션을 쓸 수 없다: ${allowed.reason}`, ...(allowed.kind === "permanent" ? { fix: MAC_FIX } : {}) }
   if (!facts.defaultBranch) return { ok: false, reason: "저장소의 기본 브랜치를 읽지 못했다" }
   return { ok: true, slug, base: facts.defaultBranch }
 }
 
-// `cloud: true` 를 적을 수 없는 지시서의 이유. 맥의 워크트리, 보드 진행, 다른 시작 브랜치가 있어야 하거나 스스로 PR 을 열지 못하는 작업이다
+// `cloud` 를 적을 수 없는 지시서의 이유. 맥의 워크트리, 보드 진행, 다른 시작 브랜치가 있어야 하거나 스스로 PR 을 열지 못하는 작업이다
 export function cloudSpecProblems(meta: SpecFrontmatter, defaultBranch: string): { path: string[]; text: string }[] {
   const found: { path: string[]; text: string }[] = []
   if (meta.kind !== "work") found.push({ path: ["kind"], text: `${meta.kind} 지시서는 클라우드에 맡길 수 없다. work 만 받는다` })
@@ -65,9 +60,10 @@ export function cloudSpecProblems(meta: SpecFrontmatter, defaultBranch: string):
 export type CloudAccount = ClaudeAccount & { configDir: string }
 
 function accountIn(settings: CloudSettings, list: unknown): Verdict<{ account: CloudAccount }> {
-  if (!settings.account) return { ok: false, reason: "머신 설정 cloud.account 가 없다" }
+  if (!settings.account) return { ok: false, reason: "머신 설정 cloud.account 가 없다", fix: ACCOUNT_FIX }
   const account = managedClaudeAccount(settings.account, list)
-  return account ? { ok: true, account } : { ok: false, reason: "머신 설정 cloud.account 의 Claude 계정을 Orca 에서 찾지 못했다" }
+  // 목록을 읽지 못한 것은 다음에 풀릴 수 있다
+  return account ? { ok: true, account } : { ok: false, reason: "머신 설정 cloud.account 의 Claude 계정을 Orca 에서 찾지 못했다", ...(isObject(list) ? { fix: ACCOUNT_FIX } : {}) }
 }
 
 // 정해 둔 계정만 찾는다. 한도는 보지 않는다
@@ -77,7 +73,7 @@ export function cloudAccount(): Verdict<{ account: CloudAccount }> {
     return accountIn(settings, settings.account ? readAccountList() : null)
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error
-    return { ok: false, reason: error.message }
+    return { ok: false, reason: error.message, fix: "머신 설정을 고친다" }
   }
 }
 
@@ -160,15 +156,15 @@ export async function syncActive(repo: string): Promise<void> {
 
 // 지금 시작할 수 있는지. 띄우기 출력과 시작 직전 확인이 함께 쓴다. 동시 수는 시작할 때 잠금 안에서 다시 센다
 export function cloudVerdict(repo: string, model: string, now = Date.now()): Verdict<{ slug: string; base: string; account: CloudAccount; settings: CloudSettings }> {
-  if (!cloudEnabled(repo)) return { ok: false, reason: "이 저장소의 cloud.enabled 가 꺼져 있다" }
+  if (!cloudEnabled(repo)) return { ok: false, reason: "이 저장소의 cloud.enabled 가 꺼져 있다", fix: ENABLE_FIX }
   let settings: CloudSettings
   try {
     settings = cloudSettings()
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error
-    return { ok: false, reason: error.message }
+    return { ok: false, reason: error.message, fix: "머신 설정을 고친다" }
   }
-  if (!settings.account) return { ok: false, reason: "머신 설정 cloud.account 가 없다" }
+  if (!settings.account) return { ok: false, reason: "머신 설정 cloud.account 가 없다", fix: ACCOUNT_FIX }
   const limits = cloudLimits(settings, model, now)
   if (!limits.ok) return limits
   if (existsSync(activeDir())) {
@@ -179,4 +175,16 @@ export function cloudVerdict(repo: string, model: string, now = Date.now()): Ver
   const allowed = cloudRepo(repo)
   if (!allowed.ok) return allowed
   return { ok: true, slug: allowed.slug, base: allowed.base, account: limits.account, settings }
+}
+
+// `cloud: only` 인 지시서를 기다려도 클라우드에서 시작할 수 없는 이유와 고칠 방법. 자리, 한도, 읽기 실패처럼 풀릴 수 있는 이유는 null 이다. 네트워크를 쓰므로 잠금 밖에서 부른다
+export function cloudOnlyProblem(repo: string, meta: SpecFrontmatter): string | null {
+  if (handlerFile("before-launch", repo)) return `before-launch 핸들러가 있는 저장소는 맥에서만 띄운다. ${MAC_FIX}`
+  const account = cloudAccount()
+  if (!account.ok && account.fix) return `${account.reason}. ${account.fix}`
+  const allowed = cloudRepo(repo)
+  if (!allowed.ok && allowed.fix) return `${allowed.reason}. ${allowed.fix}`
+  // 기본 브랜치를 읽지 못했으면 pr_base 는 시작 직전에 다시 본다
+  const [problem] = cloudSpecProblems(meta, allowed.ok ? allowed.base : (meta.pr_base ?? "").replace(/^origin\//, ""))
+  return problem ? `${problem.text}. 지시서를 고친다` : null
 }

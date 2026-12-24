@@ -5,13 +5,13 @@
 ## 목표
 
 저장소의 before-merge 핸들러가 「base 를 다시 합쳐야 머지할 수 있다」 고 판정하면, 머지 큐가 그 PR 을 보류하지 않고 base 를 합친 뒤 CI 를 다시 기다려 머지한다.
-지금은 이 판정이 거부(종료 코드 10)로만 전해져 PR 이 보류되고, 사람이나 다음 자동 머지가 다시 걸 때까지 26~95분이 걸렸다(fos-assistant 요청 20).
+지금은 이 판정이 거부(종료 코드 10)로만 전해져 PR 이 보류되고, 사람이나 다음 자동 머지가 다시 걸 때까지 26~95분이 걸렸다(개인 저장소 B 요청 20).
 
 ## 배경
 
 - 큐의 겹침 판정(`skills/orch/scripts/core/overlap.ts` 의 `judge`)은 `docs_glob` 에 맞는 파일을 빼고 세어 「최신화 없이 바로 머지」 를 낸다.
-  fos-assistant 의 `scripts/pr/merge-ready.sh` 는 docs 도 세어 종료 코드 11(다시 합치기 필요)을 낸다.
-- fos-assistant 의 `.orch/hooks/before-merge.ts` 는 0 이 아닌 결과를 모두 10 으로 바꿔 낸다. 큐는 `HOOK-REJECT` 로 그 PR 을 보류한다(`skills/orch/scripts/queue/steps/merge.ts` 의 `beforeMerge`).
+  개인 저장소 B 의 `scripts/pr/merge-ready.sh` 는 docs 도 세어 종료 코드 11(다시 합치기 필요)을 낸다.
+- 개인 저장소 B 의 `.orch/hooks/before-merge.ts` 는 0 이 아닌 결과를 모두 10 으로 바꿔 낸다. 큐는 `HOOK-REJECT` 로 그 PR 을 보류한다(`skills/orch/scripts/queue/steps/merge.ts` 의 `beforeMerge`).
 - 자동 머지는 같은 HEAD 를 다시 걸지 않는다(`skills/orch/scripts/loop/steps/auto-merge.ts` 의 `tried`). 그래서 보류된 PR 은 HEAD 가 바뀔 때까지 머지되지 않는다.
 - 훅 종료 코드의 계약은 `skills/orch/scripts/lib/events.ts` 머리 주석과 핸들러 안내가 소유한다. 지금은 0 통과, 10 거부, 그 밖은 `HOOK-FAIL` 이다.
 
@@ -27,7 +27,7 @@
 범위 밖:
 
 - 겹침 판정(`judge`)이 `docs_glob` 을 세는 방식. 사용자 결정(2026-11-30)으로 바꾸지 않는다. docs 만 겹치는 PR 까지 매번 CI 를 다시 돌게 되기 때문이다.
-- fos-assistant 의 `before-merge.ts` 수정. 이 계약이 머지된 뒤 fos-assistant 코디네이터가 맞춘다.
+- 개인 저장소 B 의 `before-merge.ts` 수정. 이 계약이 머지된 뒤 개인 저장소 B 코디네이터가 맞춘다.
 - before-merge 이외 이벤트의 새 결과.
 
 ## 요구사항과 인수 조건
@@ -47,7 +47,7 @@
 
 | ID | 결정 | 답 | 누가 | 근거 |
 | --- | --- | --- | --- | --- |
-| DECISION1 | 합치기 요청의 표현과 값 | before-merge 핸들러의 종료 코드 11. 이유는 거부와 같이 stdout 의 마지막 빈 줄 아닌 줄이다 | 사용자 2026-11-30 | fos-assistant 판정 스크립트(`scripts/pr/merge-ready.sh`)가 같은 상황에 11 을 쓰고, 훅 결과를 종료 코드로만 읽는 지금 계약과 맞는다 |
+| DECISION1 | 합치기 요청의 표현과 값 | before-merge 핸들러의 종료 코드 11. 이유는 거부와 같이 stdout 의 마지막 빈 줄 아닌 줄이다 | 사용자 2026-11-30 | 개인 저장소 B 판정 스크립트(`scripts/pr/merge-ready.sh`)가 같은 상황에 11 을 쓰고, 훅 결과를 종료 코드로만 읽는 지금 계약과 맞는다 |
 | DECISION2 | 합친 뒤 다시 요청할 때의 횟수 한도 | 같은 PR 차례 안에서 3번까지 따르고 4번째 요청이면 보류한다 | 사용자 2026-11-30 | 기존 최신화의 기본 한도(3번, `update.ts`)와 같다 |
 | DECISION3 | 자동 머지, 직접 건 큐, 최신화 설정별 동작 | 모두 같다. 어느 경로로 건 큐든, `--require-up-to-date` 가 꺼져 있어도 요청하면 합친다 | 사용자 2026-11-30 | 훅이 명시적으로 낸 요청이라 큐 설정보다 앞선다. 경로마다 다르면 원인 찾기가 어렵다 |
 | DECISION4 | 기존 핸들러와 호환 | 설정 없이 바로 11 을 새 뜻으로 읽는다. 플러그인 변경 이력에 적어 알린다 | 사용자 2026-11-30 | 11 을 의도적으로 내는 기존 before-merge 핸들러가 없고, 다른 이벤트의 11 은 지금처럼 실패다 |

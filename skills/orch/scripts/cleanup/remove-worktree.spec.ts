@@ -25,6 +25,7 @@ import { withRun, withRunAsync, type RunOptions, type RunResult } from "../lib/p
 import { MemoryGitHub, portCallLine } from "../../tests/fixtures/github-memory-model.ts"
 import { callMain } from "../../tests/fixtures/in-process.ts"
 import * as sweep from "../../tests/fixtures/cleanup-sweep.ts"
+import { unsaved } from "./remove-worktree.ts"
 import { VERIFY_TTL_MS, readVerifyRecord, verifyPath, writeVerifyRecord } from "../lib/cleanup/verify-records.ts"
 
 const SCRIPT = fileURLToPath(new URL("./remove-worktree.ts", import.meta.url))
@@ -609,6 +610,7 @@ describe("git status 가 보이지 않는 파일", () => {
     assert.equal(r.code, 1, r.out)
     has(r.out, "설정 파일(git 이 무시한다): .env, web/app.local.yml.")
     lacks(r.out, "SECRET")
+    lacks(r.out, "워크트리 안의 원본")
     assert.equal(existsSync(join(wt, ".env")), true)
   })
 
@@ -640,6 +642,70 @@ describe("git status 가 보이지 않는 파일", () => {
     assert.equal(r.code, 0, r.out)
     assert.equal(existsSync(wt), false)
     assert.equal(existsSync(join(repo, "shared.env")), true)
+  })
+
+  // 링크는 파일 시스템의 실제 링크다. 주 checkout 쪽이 지울 워크트리 안의 파일로 끝나면 같은 파일을 두 번 읽게 된다
+  const intoWorktree: { name: string; file: string; link: () => void }[] = [
+    { name: "파일 링크", file: ".env", link: () => symlinkSync(join(wt, ".env"), join(repo, ".env")) },
+    { name: "상대 경로 링크", file: ".env", link: () => symlinkSync("../wt/.env", join(repo, ".env")) },
+    { name: "상위 폴더 링크", file: "config/app.local.yml", link: () => symlinkSync(join(wt, "config"), join(repo, "config")) },
+    {
+      name: "링크를 거친 링크",
+      file: ".env",
+      link: () => {
+        symlinkSync(join(wt, ".env"), join(repo, "shared.env"))
+        symlinkSync(join(repo, "shared.env"), join(repo, ".env"))
+      },
+    },
+    {
+      // macOS 의 /var 와 /private/var 처럼 링크에 적힌 경로가 워크트리 경로와 글자가 다르다
+      name: "다른 이름의 경로를 적은 링크",
+      file: ".env",
+      link: () => {
+        symlinkSync(tmp, join(tmp, "alias"))
+        symlinkSync(join(tmp, "alias", "wt", ".env"), join(repo, ".env"))
+      },
+    },
+  ]
+  for (const { name, file, link } of intoWorktree) {
+    test(`주 checkout 의 설정 파일이 워크트리 안을 가리키면 지우지 않는다: ${name}`, async () => {
+      put(wt, file)
+      link()
+      const r = await removeWorktree({})
+      assert.equal(r.code, 1, r.out)
+      has(r.out, `설정 파일(git 이 무시한다): ${file}.`)
+      // 같은 내용으로 보여 워크트리 쪽을 지우면 원본이 사라진다
+      has(r.out, "워크트리 안의 원본은 지우지 말고")
+      assert.equal(readFileSync(join(repo, file), "utf8"), "SECRET=1\n")
+    })
+  }
+
+  test("워크트리의 설정 파일이 링크여도 주 checkout 이 그 링크를 거쳐 워크트리 안에서 끝나면 지우지 않는다", async () => {
+    put(wt, "secrets.env.d/values")
+    writeFileSync(join(repo, ".git", "info", "exclude"), ".env\nsecrets.env.d/\n")
+    symlinkSync("secrets.env.d/values", join(wt, ".env"))
+    symlinkSync(join(wt, ".env"), join(repo, ".env"))
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "설정 파일(git 이 무시한다): .env.")
+    assert.equal(readFileSync(join(repo, ".env"), "utf8"), "SECRET=1\n")
+  })
+
+  test("워크트리를 다른 이름의 경로로 받아도 주 checkout 의 링크가 그 안을 가리키는 것을 안다", () => {
+    put(wt, ".env")
+    symlinkSync(join(wt, ".env"), join(repo, ".env"))
+    symlinkSync(tmp, join(tmp, "alias"))
+    const loss = withRun(route, () => unsaved(join(tmp, "alias", "wt"), repo))
+    has(loss ?? "", "설정 파일(git 이 무시한다): .env.")
+  })
+
+  test("워크트리의 설정 파일이 주 checkout 을 가리키는 링크면 지우고 원본은 남긴다", async () => {
+    put(repo, ".env")
+    symlinkSync(join(repo, ".env"), join(wt, ".env"))
+    const r = await removeWorktree({})
+    assert.equal(r.code, 0, r.out)
+    assert.equal(existsSync(wt), false)
+    assert.equal(readFileSync(join(repo, ".env"), "utf8"), "SECRET=1\n")
   })
 
   test("추적하는 *.local.* 파일은 막지 않는다", async () => {

@@ -1,7 +1,7 @@
 # machine-cleanup 기술 설계
 
-스펙: [spec.md](spec.md). 코드는 `skills/machine-cleanup/` 아래이고, 홈서버 고유 값은 fos-home-infra 저장소의 오버레이에 둔다.
-PR 은 스펙 DECISION7 대로 셋이다. PR1 은 이름 바꾸기와 머신 고르기 구조, PR2 는 홈서버 조사·정리·메모리 진단, PR3 은 fos-home-infra 오버레이 추가와 `homeserver-cleanup` 삭제다.
+스펙: [spec.md](spec.md). 코드는 `skills/machine-cleanup/` 아래이고, 홈서버 고유 값은 홈서버 설정 저장소의 오버레이에 둔다.
+PR 은 스펙 DECISION7 대로 셋이다. PR1 은 이름 바꾸기와 머신 고르기 구조, PR2 는 홈서버 조사·정리·메모리 진단, PR3 은 홈서버 설정 저장소 오버레이 추가와 `homeserver-cleanup` 삭제다.
 스킬 하나 안의 변경이라 새 서비스나 ADR 은 없다.
 
 ## 요구사항 연결
@@ -18,9 +18,9 @@ PR 은 스펙 DECISION7 대로 셋이다. PR1 은 이름 바꾸기와 머신 고
 | REQ8 | PR2 | `hs_survey.ts` 의 메모리 절이 `/proc/meminfo` 의 여유 메모리와 스왑 사용량, `docker stats --no-stream` 의 컨테이너별 사용량, `docker inspect` 의 한도, `/proc/*/status` 의 `VmSwap` 상위를 보인다. 조치 명령은 내지 않는다 |
 | REQ9 | PR2 | 맥의 `survey_git.ts` 분류 함수를 orca 없이 부를 수 있는 공용 모듈로 빼서 홈서버 조사가 같은 판정을 쓴다. 저장소 목록과 「조사만」 표시는 오버레이가 준다. 워크트리 사용 확인은 「홈서버 워크트리 사용 확인」 을 따른다 |
 | REQ10 | PR2 | Claude·Codex 기록은 맥의 `survey_sessions.ts` 판정을 공용 모듈로 빼서 홈서버 홈에 쓴다. Hermes 세션은 「Hermes 세션 판정」 으로 고른다 |
-| REQ11 | PR2, PR3 | 개인 오버레이에 `fos-home-infra 오버레이: <로컬 경로>` 한 줄을 두고, 그 파일(`.claude/machine-cleanup-overlay.md`)이 홈서버 값을 갖는다. 이 맥의 `hs_overlay.ts` 가 읽고 검사한다. 스킬 테스트가 홈서버 고유 문자열이 스킬에 없는지 본다 |
+| REQ11 | PR2, PR3 | 개인 오버레이에 `<홈서버 설정 저장소 이름> 오버레이: <로컬 경로>` 한 줄을 두고, 그 파일(`.claude/machine-cleanup-overlay.md`)이 홈서버 값을 갖는다. 이 맥의 `hs_overlay.ts` 가 읽고 검사한다. 스킬 테스트가 홈서버 고유 문자열이 스킬에 없는지 본다 |
 | REQ12 | PR2 | 홈서버 단계 앞에서 `hs_overlay.ts` 와 접속 확인을 돌린다. 하나라도 실패하면 홈서버 삭제 단계로 가지 않고 보고에 원인과 고칠 곳을 적는다. 함께 지정한 다른 컴퓨터의 절차는 계속 돈다 |
-| REQ13 | PR3 | fos-home-infra 에서 `homeserver-cleanup` 스킬과 그 스크립트를 부르는 테스트를 지우고, 그 이름을 가리키는 문서를 새 스킬과 오버레이로 바꾼다 |
+| REQ13 | PR3 | 홈서버 설정 저장소에서 `homeserver-cleanup` 스킬과 그 스크립트를 부르는 테스트를 지우고, 그 이름을 가리키는 문서를 새 스킬과 오버레이로 바꾼다 |
 | REQ14 | PR2, PR3 뒤 | 두 PR 이 머지된 뒤 실제 홈서버에 적용하고 보고한다. 코드 변경이 아니라 운영 확인이다 |
 
 ## 책임과 경계
@@ -34,11 +34,11 @@ Java 로 빗대면 SKILL.md 는 공통 템플릿 메서드(조사, 분류, 승�
 | 기존 맥 스크립트와 `references/{targets,runtimes,git-and-sessions}.md` | 맥 조사·정리 | 기존 출력 계약 | 맥 | PR1(경로만) |
 | `references/homeserver.md` | 홈서버의 1~5단계 명령과 규칙 | 접속 확인, 실패 처리, 홈서버 보고 꼴 | | PR2 |
 | `references/homeserver-targets.md` | 홈서버 등급 규칙(소유자에서 등급, 자동 정리가 놓친 것, 표에 없는 용도) | 규칙. 경로와 이미지 이름 같은 값은 갖지 않는다 | | PR2 |
-| `scripts/hs_overlay.ts` | 개인 오버레이에서 fos-home-infra 오버레이를 찾아 읽고 값을 검사 | 오버레이 형식의 검사 | 맥 | PR2 |
+| `scripts/hs_overlay.ts` | 개인 오버레이에서 홈서버 설정 저장소 오버레이를 찾아 읽고 값을 검사 | 오버레이 형식의 검사 | 맥 | PR2 |
 | `scripts/remote.ts` | 홈서버로 스크립트를 보내 돌리고 결과를 돌려받기, 잠금 감싸기 | 전달 방식, 잠금 대기 300초 | 맥 | PR2 |
 | `scripts/hs_*.ts`(조사, 삭제) | 홈서버에서 도는 조사와 삭제 | dry-run 기본, 지우기 직전 재확인 | 홈서버 | PR2 |
 | `scripts/hs_classify.ts` | 조사 JSON 과 오버레이 값으로 등급과 원인 판정 | 등급 매기기 | 맥 | PR2 |
-| fos-home-infra `.claude/machine-cleanup-overlay.md` | 홈서버 고유 값 | 아래 「fos-home-infra 오버레이」 | | PR3 |
+| 홈서버 설정 저장소 `.claude/machine-cleanup-overlay.md` | 홈서버 고유 값 | 아래 「홈서버 설정 저장소 오버레이」 | | PR3 |
 
 의존 방향은 SKILL.md, references, scripts 순이다.
 홈서버에서 도는 `hs_*.ts` 는 맥 전용 모듈(`container_runtimes.ts`, orca 를 부르는 코드)을 import 하지 않는다. PR2 가 공용으로 쓸 판정(브랜치 분류, 기록 경과일)을 `scripts/lib/` 로 옮길 때 맥 스크립트도 그 모듈을 쓰게 바꾸고, 맥 테스트 전체와 REQ4 의 조사 출력 비교를 다시 돈다.
@@ -67,12 +67,12 @@ SKILL.md 의 「대상 컴퓨터」 절이 소유한다. 사용자가 지정한 
 고른 이유: 홈서버 checkout 을 갱신하지 않아도 이 맥의 번들로 돈다(REQ5). 홈서버에 파일을 남기지 않는다. npm 패키지를 쓰지 않는 스크립트만 보내므로 홈서버에서 `npm install` 이 필요 없다.
 버린 대안: 스크립트를 한 파일로 묶는 번들러는 새 빌드 단계와 의존이 생긴다. 홈서버 checkout 에 스크립트를 두는 방식은 REQ5 를 어긴다.
 
-### fos-home-infra 오버레이 (DECISION6, REQ11)
+### 홈서버 설정 저장소 오버레이 (DECISION6, REQ11)
 
-개인 오버레이(`~/.claude/overlays/machine-cleanup.md`)는 맥의 예외와 함께 아래 한 줄을 둔다.
+개인 오버레이(`~/.claude/overlays/machine-cleanup.md`)는 맥의 예외와 함께 아래 한 줄을 둔다. 줄 앞의 이름은 `hs_overlay.ts` 의 `POINTER` 가 정한다.
 
 ```markdown
-fos-home-infra 오버레이: <fos-home-infra 체크아웃>/.claude/machine-cleanup-overlay.md
+<홈서버 설정 저장소 이름> 오버레이: <홈서버 설정 저장소 체크아웃>/.claude/machine-cleanup-overlay.md
 ```
 
 그 파일은 사람이 읽는 설명과 함께 ```` ```json ```` 코드 블록 하나에 값을 둔다. `hs_overlay.ts` 가 블록을 읽어 키와 형식을 검사하고, 값을 `hs_*.ts` 의 인자나 입력 파일로 넘긴다. 스크립트 안에 홈서버 값을 기본값으로 두지 않는다.
@@ -81,7 +81,7 @@ fos-home-infra 오버레이: <fos-home-infra 체크아웃>/.claude/machine-clean
 | 값 | 쓰는 곳 |
 | --- | --- |
 | 접속 이름(ssh 호스트) | `remote.ts` |
-| 백업 루트와 보관 규칙 표의 위치(fos-home-infra 의 백업 보관 규칙 표) | 백업 조사와 등급. 표는 홈서버 운영 checkout 의 사본을 `hs_survey.ts` 가 읽어 조사 JSON 에 넣는다. 지금 운영 중인 규칙이 기준이다 |
+| 백업 루트와 보관 규칙 표의 위치(홈서버 설정 저장소의 백업 보관 규칙 표) | 백업 조사와 등급. 표는 홈서버 운영 checkout 의 사본을 `hs_survey.ts` 가 읽어 조사 JSON 에 넣는다. 지금 운영 중인 규칙이 기준이다 |
 | 자동 정리가 소유한 이미지·경로 표, 매일 정리 시각 | 유지 등급, 원인 판정 |
 | 설정이 가리키는 이미지를 찾는 자리(Compose `image`, Dockerfile `FROM`, settings `image` 를 읽을 파일 glob)와 내용 해시로 태그를 정하는 이미지(이름, 해시할 파일 목록, 해시 길이) | 「설정이 가리킴」 판정. 읽는 코드는 스킬이, 자리는 오버레이가 갖는다 |
 | 운영 작업 잠금 경로, 운영 checkout 경로 | 잠금, 설정 판정, 저장소 조사 |
@@ -104,7 +104,7 @@ fos-home-infra 오버레이: <fos-home-infra 체크아웃>/.claude/machine-clean
 `hs_classify.ts` 가 이 맥에서 조사 JSON 과 오버레이 값을 받아 후보마다 소유자, 등급, 이유를 붙인다.
 유지 등급인데 규칙보다 많이 남은 것은 항목 시각을 오버레이의 매일 정리 시각과 비교해 `정상(마지막 매일 정리 뒤에 생김)` 이나 `원인 확인 필요: <용도>` 로 표시한다. 원인 스크립트를 찾는 판단은 `homeserver-targets.md` 의 절차대로 에이전트가 한다.
 보관 규칙 표에 없는 백업 용도는 「표에 올릴 용도」 로 따로 낸다. 에이전트는 이 결과로 승인 묶음을 만들고 유지 등급은 묶음에 넣지 않는다.
-**표에 없는 용도는 3단계 승인에서 용도마다 두 가지를 함께 묻는다.** 지울지, 그리고 남긴다면 보관 규칙 표에 올릴지다(스펙 REQ6). 표에 올리기로 한 용도는 5단계 보고의 「표에 올릴 용도」 에 남긴다. 표를 고치는 일은 fos-home-infra 변경이라 스킬이 하지 않는다. PR2 는 표에 없는 용도를 넣은 조사 결과로 두 질문이 모두 나오는지 문서 테스트로 본다.
+**표에 없는 용도는 3단계 승인에서 용도마다 두 가지를 함께 묻는다.** 지울지, 그리고 남긴다면 보관 규칙 표에 올릴지다(스펙 REQ6). 표에 올리기로 한 용도는 5단계 보고의 「표에 올릴 용도」 에 남긴다. 표를 고치는 일은 홈서버 설정 저장소 변경이라 스킬이 하지 않는다. PR2 는 표에 없는 용도를 넣은 조사 결과로 두 질문이 모두 나오는지 문서 테스트로 본다.
 
 ### Hermes 세션 판정 (REQ10)
 
@@ -132,7 +132,7 @@ PR2 의 첫 작업은 아래 읽기 전용 확인을 코디네이터에게 맡�
 - Hermes 컨테이너 안의 `sqlite3` 나 python 유무, profile `sessions` 폴더의 소유자와 권한, `sessions` 테이블 스키마(부모 id, 활동 시각, 출처 컬럼 이름), 세션 삭제 명령의 사용법
 - assistant DB 조회를 컨테이너 환경 변수로 인증해 돌릴 수 있는지
 
-PR2 의 실제 홈서버 조사는 PR3 전이라 오버레이가 저장소에 없다. 같은 형식의 임시 오버레이를 이 맥에 두고 `hs_overlay.ts --overlay` 로 넘겨 돌린다. PR3 은 그 내용을 fos-home-infra 에 커밋한다.
+PR2 의 실제 홈서버 조사는 PR3 전이라 오버레이가 저장소에 없다. 같은 형식의 임시 오버레이를 이 맥에 두고 `hs_overlay.ts --overlay` 로 넘겨 돌린다. PR3 은 그 내용을 홈서버 설정 저장소에 커밋한다.
 
 ## 인터페이스와 데이터
 
@@ -166,7 +166,7 @@ PR2 의 `hs_*.ts` 와 `remote.ts`, `hs_overlay.ts` 의 출력 계약은 PR2 의 
 | REQ5~REQ10 | PR2. 가짜 `ssh`, `docker`, `flock`, `sqlite3` 와 임시 홈으로 명령 경계 테스트를 하고, `homeserver-cleanup` 테스트의 판정 사례(이미지 이름 풀기, 설정 이미지, 백업 규칙)를 옮긴다. 실제 홈서버 조사는 코디네이터가 임시 오버레이로 돌린다 |
 | REQ11 | PR2. 스킬 폴더(tests 제외)에 홈서버 고유 값의 꼴(사용자 홈 아래 절대 경로, `/opt/` 경로)이 없는지 테스트한다. 실제 값 목록은 공개 저장소에 커밋하지 않는다. 커밋하지 않는 로컬 목록 파일을 환경 변수 `MACHINE_CLEANUP_PRIVATE_WORDS` 로 넘기면 그 낱말도 찾는다 |
 | REQ12 | PR2. 접속 실패(ssh 255), 조사 실패, 오버레이 없음, 잠금 실패를 흉내 낸 테스트 |
-| REQ13 | PR3. fos-home-infra 에서 `git grep homeserver-cleanup` 과 그 저장소 테스트 |
+| REQ13 | PR3. 홈서버 설정 저장소에서 `git grep homeserver-cleanup` 과 그 저장소 테스트 |
 | REQ14 | PR2, PR3 머지 뒤 실제 적용 보고 |
 
 ## 결정
@@ -178,7 +178,7 @@ PR2 의 `hs_*.ts` 와 `remote.ts`, `hs_overlay.ts` 의 출력 계약은 PR2 의 
 | DECISION1 | 대상 컴퓨터 절의 자리 | 단계 표 앞의 번호 없는 절. 맥 단계 번호는 그대로 둔다 | 작성자 | 오버레이 읽기와 같은 사전 절차다. 단계 번호를 다시 매기면 references 와 테스트가 가리키는 「N단계」 가 모두 바뀌어 REQ4 비교가 흐려진다 |
 | DECISION2 | 개인 오버레이 고르기 | 문서 문장 대신 `overlay_path.ts` | 작성자 | 세 자리의 순서를 테스트로 확인할 수 있다(REQ2). 에이전트가 자리를 하나 빠뜨리는 일을 막는다 |
 | DECISION3 | 홈서버 스크립트 전달 | import 를 따라간 파일과 입력 파일을 tar 로 보내 임시 폴더에서 실행하고 지운다. 결과는 표준 출력으로 돌려받는다 | 작성자 | import 가 있는 `.ts` 여러 파일을 홈서버 checkout 없이 돌린다. 홈서버에 남는 파일이 없다 |
-| DECISION4 | 홈서버 고유 값 전달 | fos-home-infra 오버레이의 JSON 블록을 `hs_overlay.ts` 가 읽어 스크립트 인자로 넘긴다. 스크립트에 기본값을 두지 않는다 | 작성자 | REQ11 의 「스킬에 홈서버 값이 없다」 를 테스트로 지킬 수 있다 |
+| DECISION4 | 홈서버 고유 값 전달 | 홈서버 설정 저장소 오버레이의 JSON 블록을 `hs_overlay.ts` 가 읽어 스크립트 인자로 넘긴다. 스크립트에 기본값을 두지 않는다 | 작성자 | REQ11 의 「스킬에 홈서버 값이 없다」 를 테스트로 지킬 수 있다 |
 | DECISION5 | 잠금 범위 | `remote.ts` 가 삭제 스크립트 실행 전체를 `flock -E 75 -w 300` 으로 감싼다. 잠금 실패는 전용 종료 코드 75 로 스크립트 실패와 나눈다 | 작성자 | 지우기 직전 사용 확인과 삭제가 한 잠금 안에 있다. Node 에 flock API 가 없다. 일부를 지운 뒤 실패한 실행을 「잠금 실패, 지우지 않음」 으로 잘못 보고하지 않는다 |
 | DECISION6 | 등급 매기는 주체 | 이 맥의 `hs_classify.ts` | 작성자 | REQ6 을 테스트로 확인할 수 있고, 맥의 2단계와 달리 홈서버 등급은 소유자 표로 기계적으로 정해진다 |
 | DECISION7 | Hermes 연결 판정 | assistant 저장값과 세션 트리. 트리 안에 연결되거나 30일 안의 세션이 있으면 트리 전체를 뺀다 | 작성자 | assistant 가 대화를 지울 때 쓰는 목록과 같다. 부모를 지울 때 자식이 함께 지워지는 경우를 막는다. 조회가 실패하면 후보를 내지 않는다 |

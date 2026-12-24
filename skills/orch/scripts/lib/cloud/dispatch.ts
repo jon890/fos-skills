@@ -6,6 +6,8 @@
 //       상태는 starting 일 때만 다음으로 넘긴다. 그 사이 복구가 실패로 끝냈으면 항목이 이미 대기 목록으로 돌아갔으므로 터미널을 열지 않는다.
 // 시작 전에 막히면 항목을 그대로 두고 이유를 cloudBlocked 에 적는다. 같은 틱의 맥 재시도가 이어서 띄우고, 맥에도 자리가 없으면 다음 틱에 다시 본다.
 // 세션이 없는 것을 확인한 실패는 항목을 되돌리고 이유를 cloudReturned 에 적는다. 그 항목은 맥에서만 기다린다.
+// 클라우드에서만 시작하는 항목(cloudOnly)은 어느 경우에도 맥으로 넘기지 않는다. 시작 전에 막히면 이유를 적고 다음 틱에 다시 보고, 세션 없이 끝나면 새 id 로 되돌려 다시 시작한다.
+//   기다려도 풀리지 않는 이유(Verdict 의 fix)이거나 START_FAILURES 번 실패했으면 결과(LAUNCH-WAIT-FAILED)를 붙인다. 대기열 단계가 한 번 알리고 뺀다.
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { issueKey } from "../../core/issue-text.ts"
@@ -14,39 +16,63 @@ import { optionValue } from "../args.ts"
 import { boardPath } from "../board/board-file.ts"
 import { readBoard } from "../board/board.ts"
 import { handlerFile } from "../coordinator/events.ts"
+import { STREAK_LIMIT } from "../coordinator/notice-digest.ts"
 import { handoffHold } from "../distribution/handoff-hold.ts"
 import { lockFile, readRecords } from "../distribution/handoff-records.ts"
 import { locked } from "../flock.ts"
 import { claimStartRefusal, issueStartRefusal } from "../launch/claim-start.ts"
-import { editLaunchWaits, keepOffCloud, launchWaits, releaseCloudFirst, type LaunchWait } from "../launch/launch-queue.ts"
+import { editLaunchWaits, keepOffCloud, launchWaits, onlyWait, releaseCloudFirst, type LaunchWait } from "../launch/launch-queue.ts"
 import { pathOf } from "../paths.ts"
 import { ownsQueueLock } from "../queue/queue-lock.ts"
 import { commonRefOf, readCommonDocument } from "../spec/common-document.ts"
 import { allLiveSpecPaths, liveSpecPaths, siblingSpecs } from "../spec/spec.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { boardItemOf, cloudBoardItem, cloudIssue, linkCloudIssue, takenItem } from "./board.ts"
-import { cloudEnabled, cloudSpecProblems, cloudVerdict, noteActive, roomLeft, withCloudLock, type CloudAccount, type Verdict } from "./gate.ts"
+import { cloudEnabled, cloudSpecProblems, cloudVerdict, MAC_FIX, noteActive, roomLeft, withCloudLock, type CloudAccount, type Verdict } from "./gate.ts"
 import { macWork, remoteWork, type MacWork } from "./mac-work.ts"
 import { cloudPrompt } from "./prompt.ts"
-import { cloudRecords, cloudRefusal, editCloudRecords, failCloud, newCloudRecord, runCloud, updateCloudRecord, updateStarting } from "./records.ts"
+import { cloudRecords, editCloudRecords, ENABLE_FIX, failCloud, freshId, newCloudRecord, runCloud, sessionRefusal, updateCloudRecord, updateStarting, type CloudRecord } from "./records.ts"
 import { refreshClone, startCloudSession, type CloudStart, type StartInput } from "./start.ts"
 
 type Say = (line: string) => void
+
+// 클라우드에서만 시작하는 항목이 세션 없이 끝나도 되는 횟수. 루프가 이어진 오류를 알리는 횟수와 같다
+export const START_FAILURES = STREAK_LIMIT
+
+const giveUp = (row: LaunchWait, text: string): void => void (row.outcome = { kind: "LAUNCH-WAIT-FAILED", text })
 
 // ---- 복구 ----
 
 export const needsRecovery = (repo: string): boolean => cloudRecords(repo).some((row) => row.state === "starting" || row.returning)
 
+// 클라우드에서만 시작하는 항목이 돌아갈 꼴. 끝난 기록이 앞 id 를 쓰므로 새 id 를 준다
+function onlyAgain(record: CloudRecord, records: CloudRecord[]): LaunchWait {
+  const { cloudFirst: _first, ...row } = record.row
+  const cloudFailures = (row.cloudFailures ?? 0) + 1
+  const reason = record.failure ?? "이유를 읽지 못했다"
+  const again: LaunchWait = { ...row, id: freshId(records, row.id), cloudFailures }
+  again.cloudBlocked = onlyWait(`세션을 만들지 못했다(${cloudFailures}/${START_FAILURES}): ${reason}`)
+  if (cloudFailures >= START_FAILURES)
+    giveUp(again, `클라우드에서 ${cloudFailures}번 시작하지 못해 멈췄다. 클라우드에서만 시작하는 작업이라 맥에서 띄우지 않았다. 마지막 이유: ${reason}. 이유를 고친 뒤 다시 띄운다`)
+  return again
+}
+
+function macAgain(record: CloudRecord): LaunchWait {
+  const { cloud: _cloud, cloudPending: _pending, cloudFirst: _first, cloudBlocked: _blocked, ...row } = record.row
+  return { ...row, cloudReturned: record.failure ?? "이유를 읽지 못했다" }
+}
+
 // 되돌린 항목은 클라우드 표시를 빼고 등록했던 자리에 넣는다. 항목을 먼저 넣고 표시를 지워, 사이에 끊겨도 항목이 사라지지 않는다
 async function returnRows(repo: string): Promise<void> {
-  const back = cloudRecords(repo).filter((row) => row.returning)
+  const records = cloudRecords(repo)
+  const back = records.filter((row) => row.returning)
   if (back.length === 0) return
   await editLaunchWaits(repo, (rows) => {
     for (const record of back) {
-      if (rows.some((row) => row.id === record.id)) continue
-      const { cloud: _cloud, cloudPending: _pending, cloudFirst: _first, cloudBlocked: _blocked, ...row } = record.row
-      const at = rows.findIndex((other) => other.registeredAt > row.registeredAt)
-      rows.splice(at < 0 ? rows.length : at, 0, { ...row, cloudReturned: record.failure ?? "이유를 읽지 못했다" })
+      const back = record.row.cloudOnly ? onlyAgain(record, records) : macAgain(record)
+      if (rows.some((row) => row.id === back.id)) continue
+      const at = rows.findIndex((other) => other.registeredAt > back.registeredAt)
+      rows.splice(at < 0 ? rows.length : at, 0, back)
     }
   })
   editCloudRecords(repo, (rows) => {
@@ -120,8 +146,8 @@ const macReason = (work: NonNullable<MacWork>): string => ("found" in work ? wor
 
 // 시작 직전의 확인. 기다리는 동안 지시서, 맡음, 인계, 한도가 바뀔 수 있어 모두 다시 본다. 네트워크를 쓰는 확인은 뒤에 둔다
 async function ready(repo: string, row: LaunchWait, now: number, log: Say, readLive: () => Set<string> | null): Promise<Verdict<Ready>> {
-  const no = (reason: string) => ({ ok: false as const, reason })
-  if (handlerFile("before-launch", repo)) return no("before-launch 핸들러가 있는 저장소는 맥에서만 띄운다. 핸들러가 볼 워크트리가 없다")
+  const no = (reason: string, fix?: string) => ({ ok: false as const, reason, ...(fix ? { fix } : {}) })
+  if (handlerFile("before-launch", repo)) return no("before-launch 핸들러가 있는 저장소는 맥에서만 띄운다. 핸들러가 볼 워크트리가 없다", MAC_FIX)
   let text: string
   try {
     text = readFileSync(row.spec!, "utf8")
@@ -137,12 +163,12 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say, readL
   if (handing && readRecords(repo).some((one) => one.id === handing.handoff && one.role === "send")) await keepOffCloud(repo, { ids: row.item ? [row.item] : [], issue: null, branch: meta.branch })
   if (hold) return no(hold)
   // 같은 틱에서 앞 항목이 같은 브랜치로 시작했을 수 있다. 기록은 재시도 잠금을 쥔 이 단계만 만들어, 여기서 보면 자리를 잡을 때까지 그대로다
-  const clouded = cloudRefusal(repo, row.spec!)
+  const clouded = sessionRefusal(repo, row.spec!)
   if (clouded) return no(clouded)
   const verdict = cloudVerdict(repo, meta.worker.model, now)
   if (!verdict.ok) return verdict
   const [problem] = cloudSpecProblems(meta, verdict.base)
-  if (problem) return no(problem.text)
+  if (problem) return no(problem.text, "지시서를 고친 뒤 다시 띄운다")
   // 지시서를 띄운 뒤 코디네이터의 Run 이 바뀌었을 수 있어 모든 Run 을 본다
   let live: Set<string> | null = null
   const mac = macWork(repo, row.spec!, meta.branch!, () => (live = readLive()))
@@ -272,9 +298,16 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
   requireLock(repo, held)
   const deps = { now: Date.now, log: () => {}, start: startCloudSession, ...given }
   const marked = (row: LaunchWait) => row.cloud && row.spec && row.command === "launch" && !row.outcome && row.claimedAt === undefined
-  const rows = launchWaits(repo).filter(marked)
-  if (rows.length === 0) return
-  if (!cloudEnabled(repo)) return releaseCloudFirst(repo)
+  const waits = launchWaits(repo)
+  const rows = waits.filter(marked)
+  if (rows.length === 0 && !waits.some((row) => row.cloudOnly)) return
+  if (!cloudEnabled(repo)) {
+    const reason = "이 저장소의 cloud.enabled 가 꺼져 있다"
+    await editLaunchWaits(repo, (all) => {
+      for (const row of all) if (row.cloudOnly && !row.outcome) giveUp(row, `거부: 클라우드에서만 시작하는 작업인데 ${reason}. ${ENABLE_FIX}`)
+    })
+    return releaseCloudFirst(repo, reason)
+  }
   // 모든 Run 의 조회는 비싸 막힌 항목이 이어지는 동안은 다시 읽지 않는다. 세션 시작은 오래 걸려, 시작한 뒤에는 그 사이 뜬 worker 와의 파일 겹침을 보게 다시 읽는다. 복사본을 받는 사이의 겹침은 보지 않는다
   let live: { specs: Set<string> | null } | undefined
   const readLive = () => (live ??= { specs: allLiveSpecPaths() }).specs
@@ -294,11 +327,13 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
       live = undefined
       continue
     }
-    const { reason } = taken as { reason: string }
-    if (row.cloudBlocked === reason && !row.cloudFirst) continue
+    const { reason: why, fix } = taken as { reason: string; fix?: string }
+    const reason = row.cloudOnly ? onlyWait(why) : why
+    if (row.cloudBlocked === reason && !row.cloudFirst && !(row.cloudOnly && fix)) continue
     await editLaunchWaits(repo, (all) => {
       const own = all.find((entry) => entry.id === row.id)
-      if (!own?.cloud) return
+      if (!own?.cloud || own.outcome) return
+      if (own.cloudOnly && fix) return giveUp(own, `거부: 클라우드에서만 시작하는 작업인데 ${why}. ${fix}`)
       own.cloudBlocked = reason
       delete own.cloudFirst
     })

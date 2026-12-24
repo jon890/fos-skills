@@ -92,6 +92,13 @@ describe("TILDE", () => {
   })
   test("이스케이프한 물결표는 세지 않는다", () => quiet(["범위는 3\\~5 이고 다른 것은 7\\~9 다."], "TILDE"))
   test("단락이 다르면 따로 센다", () => quiet(["범위는 3~5 다.\n\n다른 것은 7~9 다."], "TILDE"))
+  test("목록 항목, 제목, 구분선은 단락을 나눈다", () => {
+    for (const text of ["- 값 1~2 개\n- 값 3~4 개", "1. 값 1~2 개\n2. 값 3~4 개", "- 값 1~2 개\n  - 값 3~4 개", "앞 1~2 다.\n- 값 3~4 개", "# 값 1~2\n값 3~4", "값 1~2\n---\n값 3~4"])
+      quiet([text], "TILDE")
+  })
+  test("한 목록 항목에서 이어진 줄과 단락을 끊지 못하는 번호는 한 단락이다", () => {
+    for (const text of ["- 값 1~2 개와\n  3~4 개", "앞 1~2 다.\n2. 값 3~4 개", "앞 1~2 다.\n    - 값 3~4 개"]) assertCaught(`${text}\n`, "TILDE")
+  })
   test("이어진 줄은 한 단락이고 경고는 단락의 첫 줄 번호로 낸다", () => {
     const done = on("# 제목\n\n범위는 3~5 이고\n다른 것은 7~9 다.\n")
     assert.equal(done.stdout, `${done.path}:3  실패 [TILDE] ${MSG.TILDE}${MSG.TILDE_RANGES("3\\~5, 7\\~9")}\n`)
@@ -620,6 +627,22 @@ describe("제외 대상", () => {
   test("닫지 않은 frontmatter 는 끝까지 건너뛴다", () => assertPassed("---\n값 (a (b)) — c\n"))
   test("첫 줄이 아닌 --- 는 frontmatter 가 아니다", () => assertCaught("본문이다.\n---\n값 (a (b)).\n---\n", "NEST"))
   test("들여쓰고 공백이 붙은 코드 펜스도 토글한다", () => assertPassed("- 목록\n\n  ```\n  값 (a (b)) — c\n  ```\n"))
+  test("코드 블록이 끝난 뒤와 한 줄 안에서 닫힌 세 백틱 뒤의 본문은 검사한다", () => {
+    for (const before of [
+      "```npm ci``` 로 설치한다.\n\n",
+      "````md\n```sh\n````\n\n",
+      "```md\n```js\nx\n```\n\n",
+      "~~~md\n```sh\n~~~\n\n",
+      "- ```\n  code\n  ```\n\n",
+      "- ```\n  code\n\n",
+      "> ```\n> code\n\n",
+      "~~~md\n닫지 않은 펜스\n\n",
+    ])
+      assertCaught(`${before}본문 「설정」 이다.\n`, "QUOTE")
+  })
+  test("긴 펜스, 물결표 펜스, 인용과 목록 항목에서 연 펜스 안은 건너뛴다", () => {
+    for (const text of ["````md\n```sh\n「설정」 — a\n```\n````\n", "~~~text\n「설정」 — a\n~~~\n", "> ```\n> 「설정」 — a\n> ```\n", "- ```\n  「설정」\n  ```\n"]) assertPassed(text)
+  })
   test("BOM 이 앞에 오면 frontmatter 로 읽지 않는다", () => assertCaught("\ufeff---\nx (a (b)).\n---\n", "NEST"))
 })
 

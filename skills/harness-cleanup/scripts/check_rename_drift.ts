@@ -15,7 +15,7 @@
 //     1  드리프트 검출
 //     2  사용법 오류이거나 검사 대상이 없음.
 //        기준 커밋 대비 바뀐 `SKILL.md` 가운데 `references/` 를 가진 것이 없으면 2 다. 검사 실패가 아니다
-//     3  `git diff` 가 실패해 검사하지 못함. 기준 커밋이 없거나 git 저장소가 아니다
+//     3  기준 커밋을 읽지 못했다. 이름이 틀렸거나 git 저장소가 아니다. 통과가 아니다
 //
 // 이 저장소에서 네 번 반복된 실패가 대상이다.
 // `SKILL.md` 에서 절 이름, 개념, 주어를 바꾸고 그것을 소유한 `references/*.md` 를 안 고쳤다.
@@ -61,7 +61,7 @@ const USAGE = `\`SKILL.md\` 를 고치고 그것이 위임한 참조 문서를 �
     1  드리프트 검출
     2  사용법 오류이거나 검사 대상이 없음.
        기준 커밋 대비 바뀐 \`SKILL.md\` 가운데 \`references/\` 를 가진 것이 없으면 2 다. 검사 실패가 아니다
-    3  \`git diff\` 가 실패해 검사하지 못함. 기준 커밋이 없거나 git 저장소가 아니다
+    3  기준 커밋을 읽지 못했다. 이름이 틀렸거나 git 저장소가 아니다. 통과가 아니다
 
 이 저장소에서 네 번 반복된 실패가 대상이다.
 \`SKILL.md\` 에서 절 이름, 개념, 주어를 바꾸고 그것을 소유한 \`references/*.md\` 를 안 고쳤다.
@@ -99,14 +99,13 @@ function git(repo: string, ...args: string[]) {
   return done
 }
 
-class DiffError extends Error {}
-
-// 사용자 git 설정의 색과 외부 diff 는 출력과 종료 코드를 바꾸므로 끈다. 0 과 1 이 아닌 종료 코드는 비교하지 못한 것이다
-function gitDiff(repo: string, option: string, base: string, path: string) {
-  const done = git(repo, "diff", "--no-ext-diff", "--no-color", option, base, "--", path)
-  if (done.code !== 0 && done.code !== 1) throw new DiffError(`기준 '${base}' 과 비교하지 못했다: ${path}\n${pyStrip(done.stderr)}`)
-  return done
+// 기준이 이 저장소의 커밋인가. 아니면 `git diff` 가 실패하는데, 그 실패는 「바뀌었고 지운 이름은 없다」 로 읽힌다
+function isCommit(repo: string, base: string): boolean {
+  return git(repo, "rev-parse", "--verify", "--quiet", `${base}^{commit}`).code === 0
 }
+
+// 사용자 git 설정의 색과 외부 diff 는 출력과 종료 코드를 바꾸므로 끈다
+const gitDiff = (repo: string, option: string, base: string, path: string) => git(repo, "diff", "--no-ext-diff", "--no-color", option, base, "--", path)
 
 // 그 경로가 기준 대비 바뀌었는가
 function changed(repo: string, base: string, path: string): boolean {
@@ -158,16 +157,6 @@ function referenceDocs(refs: string): string[] {
 }
 
 export function main(argv: string[]): number {
-  try {
-    return run(argv)
-  } catch (error) {
-    if (!(error instanceof DiffError)) throw error
-    write(2, `${error.message}\n`)
-    return 3
-  }
-}
-
-function run(argv: string[]): number {
   let rest: string[]
   let scopeArg: string | null
   try {
@@ -198,13 +187,17 @@ function run(argv: string[]): number {
   }
 
   let scanned = 0
+  let baseChecked = false
   const findings: string[] = []
   for (const md of skillFiles(repo, scope)) {
     const refs = pjoin(pathParent(md), "references")
     if (!isDir(refs)) continue
+    if (!baseChecked && !isCommit(repo, base)) {
+      write(2, `기준 커밋을 읽지 못했다: ${base}. 커밋 이름과 git 저장소인지 확인한다.\n`)
+      return 3
+    }
+    baseChecked = true
     const rel = relativeTo(md, repo)
-    // 저장소 밖에서 git diff 는 파일 둘을 견주는 명령이 되어 「바뀌었다」 와 같은 1 로 끝난다
-    if (scanned === 0 && git(repo, "rev-parse", "--is-inside-work-tree").code !== 0) throw new DiffError(`git 저장소가 아니다: ${repo}`)
     if (!changed(repo, base, rel)) continue
     scanned++
 

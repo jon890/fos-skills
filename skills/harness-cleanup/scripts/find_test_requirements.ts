@@ -21,7 +21,7 @@
 // 찾지 못해도 종료 코드는 0 이다. 출력의 「없음」 으로 판정한다.
 //
 // `--document` 를 주면 그 문서를 읽는 테스트를 후보로 함께 낸다.
-// 같은 스킬의 tests/test/__tests__ 는 readFileSync 와 문서 파일 이름의 따옴표를 본다.
+// 같은 스킬의 tests/test/__tests__ 와 스크립트 옆 `*.spec.*` 는 readFileSync 와 문서 파일 이름의 따옴표를 본다.
 // 문서가 스킬 안에 있어도 다른 스킬의 테스트를 본다. 그 테스트는 readFileSync 가 있고,
 // 저장소 기준 경로가 한 문자열에 있거나 따옴표 조각을 이어 만든 경로에 있어야 한다.
 // 경로가 변수만으로 만들어지면 찾지 못한다. 출력에 그 한계를 한 줄로 알린다.
@@ -309,7 +309,7 @@ export function main(args: string[]): number {
       const path = pjoin(root, rel)
       if (skill !== null && isRelativeTo(path, skill)) {
         const parts = pathParts(relativeTo(path, skill))
-        if (!TEST_DIRS.has(parts[0])) return false
+        if (!TEST_DIRS.has(parts[0]) && !pathName(path).includes(".spec.")) return false
         return readsByName(text, pathName(document)) || readsByPath(text, relDocument)
       }
       if (skill === null) return readsByName(text, pathName(document))
