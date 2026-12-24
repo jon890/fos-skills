@@ -51,6 +51,8 @@ const SUDO_WITH_VALUE = new Set([
 ])
 const ENV_WITH_VALUE = new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string"])
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+// 조건부 cd 가 늘리는 후보 폴더의 상한. 폴더마다 git 을 부른다
+const MAX_BASES = 4
 const VARIABLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g
 
 function isDirectory(path: string): boolean {
@@ -140,8 +142,12 @@ function consumeHeredocBodies(command: string, start: number, pending: PendingDo
   return index
 }
 
-function splitSegments(command: string): string[] {
-  const segments: string[] = []
+type Segment = { text: string; piped: boolean }
+
+// piped 는 `|` 의 앞이나 뒤에 물린 조각이다
+function splitSegments(command: string): Segment[] {
+  const segments: Segment[] = []
+  let piped = false
   const pending: PendingDoc[] = []
   let current = ""
   let quote = ""
@@ -196,13 +202,15 @@ function splitSegments(command: string): string[] {
     if (char === "\n" && pending.length > 0) {
       i = consumeHeredocBodies(command, i + 1, pending)
       pending.length = 0
-      segments.push(current)
+      segments.push({ text: current, piped })
+      piped = false
       current = ""
       continue
     }
     const separator = SEPARATORS.find((item) => command.startsWith(item, i))
     if (separator) {
-      segments.push(current)
+      segments.push({ text: current, piped: piped || separator === "|" })
+      piped = separator === "|"
       current = ""
       i += separator.length
       continue
@@ -210,7 +218,7 @@ function splitSegments(command: string): string[] {
     current += char
     i += 1
   }
-  segments.push(current)
+  segments.push({ text: current, piped })
   return segments
 }
 
@@ -358,28 +366,31 @@ function outsideReason(root: string, sub: string, targetAbs: string): string {
 
 // 자리 밖이거나 풀 수 없는 변수가 있으면 거절 사유를 낸다. 통과면 null.
 export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  let base = cwd
+  // 앞선 cd 를 따라간 폴더. 조건문이나 파이프 안의 cd 는 실행되지 않거나 바깥을 바꾸지 않을 수 있어 옮기기 전 폴더도 함께 본다
+  let bases = [cwd]
   const assigned = new Map<string, string>()
   // 열린 괄호마다 닫힐 때 돌아갈 폴더. 인자 안의 `$(` 처럼 명령 앞이 아닌 괄호는 null 이고 폴더를 되돌리지 않는다
-  const scopes: (string | null)[] = []
+  const scopes: (string[] | null)[] = []
   // null 은 괄호가 닫힌 자리다
-  const rest: (string | null)[] = splitSegments(command).toReversed()
+  const rest: (Segment | null)[] = splitSegments(command).toReversed()
   while (rest.length > 0) {
     const next = rest.pop() ?? null
     if (next === null) {
-      base = scopes.pop() ?? base
+      bases = scopes.pop() ?? bases
       continue
     }
-    let segment = next
+    let segment = next.text
+    let certain = !next.piped
     for (let lead = LEAD.exec(segment); lead; lead = LEAD.exec(segment)) {
       if (lead[1]) assigned.set(lead[1], /\$\(\S*/.exec(segment)?.[0] ?? "")
-      if (lead[0].endsWith("(")) scopes.push(base)
+      if (lead[0].endsWith("(")) scopes.push(bases)
+      else certain = false
       segment = segment.slice(lead[0].length)
     }
     const { at, opened } = closing(segment)
     if (at < segment.length) {
       // 괄호를 닫은 뒤의 글(`X=$(pwd) git ...` 의 git)은 바깥 폴더에서 도는 다음 명령이다
-      rest.push(segment.slice(at + 1).replace(/^[^\s)]+/, ""), null)
+      rest.push({ text: segment.slice(at + 1).replace(/^[^\s)]+/, ""), piped: next.piped }, null)
       segment = segment.slice(0, at)
     }
     for (let i = 0; i < opened; i++) scopes.push(null)
@@ -404,29 +415,33 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
     tokens = expanded
     if (tokens.length === 0) continue
     if (tokens[0] === "cd" && tokens.length > 1) {
-      base = resolvePath(base, tokens.slice(1).find((token) => !/^-[LPe@-]+$/.test(token)) ?? "~")
+      const target = tokens.slice(1).find((token) => !/^-[LPe@-]+$/.test(token)) ?? "~"
+      const moved = bases.map((base) => resolvePath(base, target))
+      bases = [...new Set(certain ? moved : [...bases, ...moved])].slice(0, MAX_BASES)
       continue
     }
     const found = worktreeTarget(tokens)
     if (!found) continue
-    const runDir = found.gitDir ? resolvePath(base, found.gitDir) : base
-    const root = mainRepoRoot(runDir)
-    if (!root || !repoUsesOrch(root, env)) continue
-    if (unresolved.size > 0 && found.target.includes("$")) {
-      const names = [...unresolved]
-        .sort()
-        .map((name) => `$${name}`)
-        .join(", ")
-      return (
-        `워크트리 경로에 값을 알 수 없는 변수가 있습니다: ${found.target} (${names})\n` +
-        "이 점검은 같은 명령 안에서 대입한 변수와 환경 변수만 풉니다. " +
-        "변수 대신 경로를 그대로 적어 다시 실행하세요."
-      )
+    for (const base of bases) {
+      const runDir = found.gitDir ? resolvePath(base, found.gitDir) : base
+      const root = mainRepoRoot(runDir)
+      if (!root || !repoUsesOrch(root, env)) continue
+      if (unresolved.size > 0 && found.target.includes("$")) {
+        const names = [...unresolved]
+          .sort()
+          .map((name) => `$${name}`)
+          .join(", ")
+        return (
+          `워크트리 경로에 값을 알 수 없는 변수가 있습니다: ${found.target} (${names})\n` +
+          "이 점검은 같은 명령 안에서 대입한 변수와 환경 변수만 풉니다. " +
+          "변수 대신 경로를 그대로 적어 다시 실행하세요."
+        )
+      }
+      const allowed = join(root, "worktrees", basename(root)) + sep
+      const targetAbs = resolvePath(runDir, found.target)
+      if (`${targetAbs}${sep}`.startsWith(allowed) || `${realPath(targetAbs)}${sep}`.startsWith(realPath(join(root, "worktrees", basename(root))) + sep)) continue
+      return outsideReason(root, found.sub, targetAbs)
     }
-    const allowed = join(root, "worktrees", basename(root)) + sep
-    const targetAbs = resolvePath(runDir, found.target)
-    if (`${targetAbs}${sep}`.startsWith(allowed) || `${realPath(targetAbs)}${sep}`.startsWith(realPath(join(root, "worktrees", basename(root))) + sep)) continue
-    return outsideReason(root, found.sub, targetAbs)
   }
   return null
 }

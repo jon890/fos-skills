@@ -121,6 +121,21 @@ describe("block-worktree-path", () => {
     assert.equal(await run(`cd ${plain}; echo $(ls | head -1); git worktree add ../x`, repo), null)
   })
 
+  test("실행되지 않았거나 파이프 안에서만 돈 cd 는 원래 폴더로도 판정한다", async () => {
+    const repo = makeRepo(true)
+    const plain = makeRepo(false)
+    for (const lead of [
+      `if [ -d sub ]; then cd ${plain}; fi`,
+      "if [ -d sub ]; then cd sub; fi",
+      "for d in a b; do cd $d && ls; done",
+      `ls | while read d; do cd ${plain}; done`,
+      `{ cd ${plain} | cat; }`,
+      `cd ${plain} | cat`,
+    ])
+      assert.equal(denied(await outcome({ cwd: repo, tool_input: { command: `${lead}; git worktree add ../x` } }, repo)), true, lead)
+    assert.equal(denied(await outcome({ cwd: plain, tool_input: { command: `if cd ${repo}; then git worktree add ../x; fi` } }, repo)), true)
+  })
+
   test("심볼릭 링크로 들어간 저장소에서도 허용 자리는 통과하고 자리 밖은 거부한다", async () => {
     const repo = makeRepo(true)
     const links = realpathSync(mkdtempSync(join(tmpdir(), "hook-link-")))
