@@ -12,7 +12,7 @@ import { runDeadlineLeft } from "../proc.ts"
 import { isObject } from "../../core/json.ts"
 import { type Entry, parseEntry, type Scopes } from "./gh-cache.schema.ts"
 import { ghCaller } from "./gh-caller.ts"
-import { type EtagStore, isEtagFile, pruneEtags, readEtag, writeEtag } from "./gh-etag.ts"
+import { type EtagStore, isEtagFile, pruneEtags, readEtag, splitHeaders, writeEtag } from "./gh-etag.ts"
 import type { GhCall, GhLookup } from "./gh-log.schema.ts"
 import { activeMark, exemptFromMark, headerResetAt, headerResource, machineGhDir, markUntil, rateLimitedLine, rateLimitedResult, rateLimitOutput, readMarks, recordMark } from "./gh-rate-limit.ts"
 import type { RateLimitedResult } from "./gh-rate-limit.ts"
@@ -423,11 +423,31 @@ function sharedMark(state: GhState, limit: NonNullable<BudgetOptions["limit"]>) 
   return activeMark(readMarks(machineGhDir()), limit.machineAccount, limit.host, limit.resource, now) ?? activeMark(local, limit.account, limit.host, limit.resource, now)
 }
 
+// stdout 이 GitHub 의 오류 응답이면 그 응답이 적은 오류 글, 아니면 빈 글이다.
+// REST 는 documentation_url 과 함께 온 message 를, GraphQL 은 errors 의 type 과 message 를 읽는다
+function errorResponseText(stdout: string): string {
+  try {
+    const body: unknown = JSON.parse(splitHeaders(stdout).body)
+    if (!isObject(body)) return ""
+    const rest = typeof body.documentation_url === "string" ? [body.message] : []
+    const graphql = Array.isArray(body.errors) ? body.errors.filter(isObject).flatMap((error) => [error.type, error.message]) : []
+    return [...rest, ...graphql].filter((part) => typeof part === "string").join("\n")
+  } catch {
+    return ""
+  }
+}
+
+// 실패한 gh 호출에서 한도 초과인지 볼 글. stdout 은 오류 응답일 때만 본다.
+// 여러 쪽을 읽다 실패하면 stdout 에 앞쪽 본문이 남고, 그 안의 댓글에 한도 문구가 있으면 다른 실패가 한도로 읽힌다
+export function limitText(result: Pick<RunResult, "stdout" | "stderr">): string {
+  return `${result.stderr}\n${errorResponseText(result.stdout)}`
+}
+
 // 한도 초과로 끝난 호출이면 초기화 시각을 표시에 적고, 결과 첫 줄에 `RATE-LIMITED <시각>` 을 붙여 부른 쪽이 다시 시도할 시각을 알게 한다
 function markRateLimit(state: GhState, limit: NonNullable<BudgetOptions["limit"]>, result: RunResult): RateLimitedResult {
-  const text = `${result.stderr}\n${result.stdout}`
-  const found = rateLimitOutput(text)
+  const found = rateLimitOutput(limitText(result))
   if (!found) return result
+  const text = `${result.stderr}\n${result.stdout}`
   const now = Date.now()
   const resource = headerResource(text) ?? limit.resource
   // 부르는 사이 다른 프로세스가 더 늦은 시각을 적었으면 그 시각을 지킨다

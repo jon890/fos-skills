@@ -5,6 +5,7 @@ import { utimesSync } from "node:fs"
 import { afterEach, beforeEach, type TestContext } from "node:test"
 import { test as commandTest } from "../../../tests/helpers/command-test.ts"
 import { withRepoPathGit } from "../../../tests/helpers/repo-path-test.ts"
+import { budgetGh } from "../github/gh-budget.ts"
 import { withGitHub } from "../github/port.ts"
 import {
   MAX_MESSAGE_LIMIT,
@@ -1005,6 +1006,55 @@ test("마무리가 한도가 아닌 실패를 만나면 그 칸만 비우고 줄
     f.rows().map((row) => [row.pr, row.size, row.first_review_source]),
     [[7, null, "review-bot"]],
   )
+})
+
+// 여러 쪽을 읽다 뒤쪽에서 실패하면 gh 는 앞쪽 본문을 stdout 에 남긴다. 그 안의 댓글은 사용자가 쓴 글이다
+const COMMENTS = JSON.stringify([{ id: 1, body: "GitHub 이 API rate limit exceeded, secondary rate limit, HTTP 429, RATE_LIMITED 를 냈다" }])
+const errorBody = (message: string) => JSON.stringify({ message, documentation_url: "https://docs.github.com/rest", status: "403" })
+
+test("댓글 글에 한도 문구가 있어도 502 로 끝난 조회는 한도로 읽지 않고 그 칸만 비운다", async () => {
+  failOnce("issues/7/comments", { kind: "exit", stderr: "gh: Bad Gateway (HTTP 502)", stdout: COMMENTS })
+  await recordRouting(f.dir, 7, "merged")
+  assert.deepEqual(
+    f.rows().map((row) => [row.pr, row.size?.lines, row.ci_failures]),
+    [[7, 130, 1]],
+  )
+})
+
+for (const [name, failure] of [
+  ["1차 한도", { stderr: "gh: API rate limit exceeded for user ID 1. (HTTP 403)", stdout: COMMENTS }],
+  ["2차 한도", { stderr: "gh: You have exceeded a secondary rate limit. (HTTP 403)", stdout: COMMENTS }],
+  ["stdout 의 오류 응답에만 적힌 1차 한도", { stderr: "", stdout: errorBody("API rate limit exceeded for user ID 1.") }],
+  ["stdout 의 오류 응답에만 적힌 2차 한도", { stderr: "", stdout: errorBody("You have exceeded a secondary rate limit.") }],
+  ["GraphQL 오류 응답의 RATE_LIMITED", { stderr: "", stdout: JSON.stringify({ data: null, errors: [{ type: "RATE_LIMITED", message: "limit" }] }) }],
+] as const) {
+  test(`${name}는 한도로 읽어 줄을 적지 않는다`, async () => {
+    failOnce("issues/7/comments", { kind: "exit", ...failure })
+    await recordRouting(f.dir, 7, "merged")
+    assert.deepEqual(f.rows(), [])
+  })
+}
+
+test("한도 표시는 실패한 조회의 댓글 글로 적지 않고, 1차와 2차 한도의 오류에만 적는다", (t) => {
+  for (const name of ["ORCH_GH_CACHE", "ORCH_MACHINE_DIR"]) {
+    const before = process.env[name]
+    t.after(() => (before === undefined ? delete process.env[name] : (process.env[name] = before)))
+  }
+  process.env.ORCH_GH_CACHE = "1"
+  process.env.ORCH_MACHINE_DIR = join(f.dir, "machine")
+  let asked = 0
+  // 자원 이름을 다르게 주어 앞에서 적은 표시가 다음 호출을 막지 않게 한다
+  const call = (resource: string, stderr: string, stdout: string) =>
+    budgetGh(["api", `repos/test/repo/issues/7/comments?${resource}`], f.dir, "me", () => (asked++, { code: 1, stderr, stdout, timedOut: false }), {
+      limit: { account: "a", machineAccount: "m", host: "github.com", resource, resetLookup: (_, secondary) => Date.now() + (secondary ? 60_000 : 600_000) },
+    }).rateLimitedUntil !== undefined
+  assert.equal(call("text", "gh: Bad Gateway (HTTP 502)", COMMENTS), false)
+  assert.equal(call("headers", "gh: Bad Gateway (HTTP 502)", `HTTP/2.0 502 Bad Gateway\r\nServer: x\r\n\r\n${COMMENTS}`), false)
+  assert.equal(call("text", "gh: Bad Gateway (HTTP 502)", COMMENTS), false, "표시가 없으니 다음 호출도 실제로 부른다")
+  assert.equal(asked, 3)
+  assert.equal(call("primary", "gh: API rate limit exceeded for user ID 1. (HTTP 403)", COMMENTS), true)
+  assert.equal(call("secondary", "gh: You have exceeded a secondary rate limit. (HTTP 403)", COMMENTS), true)
+  assert.equal(call("body", "", `HTTP/2.0 403 Forbidden\r\nServer: x\r\n\r\n${errorBody("You have exceeded a secondary rate limit.")}`), true)
 })
 
 test("한도에 걸린 마무리의 PR 은 워크트리가 이 컴퓨터에 없어도 띄운 이력이 있으면 정리가 적고, 이력이 없으면 한도와 상관없이 어느 쪽도 적지 않는다", async () => {
