@@ -1,4 +1,0 @@
-- 맥에 자리가 없으면 지시서에 `cloud: true` 를 적은 작은 작업을 클라우드 세션에서 시작한다. 저장소 설정 `cloud.enabled` 를 켠 곳에서만 하고 기본은 꺼짐이다.
-- 상주 루프가 클라우드 작업의 PR 을 찾아 첫 CI 결과를 `CLOUD-PR-CI` 로, 기한 안에 PR 이 없으면 `CLOUD-OVERDUE` 로 한 번씩 알린다.
-- `orch worker cloud-setup` 으로 시작용 복사본을 준비하고, `cloud-list` 로 작업을 보고, `cloud-done` 으로 멈춘 작업을 끝낸다. `orch status` 에도 도는 작업이 나온다.
-- 머신 설정 `cloud.account`, `cloud.max`, `cloud.weekly_limit`, `cloud.deadline_min` 으로 쓸 계정, 동시 수, 주간 사용량 기준, 기한을 정한다.
