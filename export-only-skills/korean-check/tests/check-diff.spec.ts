@@ -757,6 +757,88 @@ describe("--staged", () => {
   })
 })
 
+describe("--staged 머지 커밋", () => {
+  const staged = (root: string) => diff(root, "--staged")
+  const commitOn = (root: string, branch: string, files: Record<string, string>) => {
+    git(root, "checkout", "-q", branch)
+    for (const [name, text] of Object.entries(files)) write(join(root, name), text)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", branch)
+  }
+  // work 에서 갈라진 뒤 양쪽이 커밋했고, work 에 main 을 합치는 중이다. files 는 합친 결과다
+  function merging(ours: Record<string, string>, theirs: Record<string, string>, files: Record<string, string>) {
+    const root = makeRepo()
+    git(root, "checkout", "-q", "-b", "work")
+    commitOn(root, "main", theirs)
+    commitOn(root, "work", ours)
+    for (const [name, text] of Object.entries(files)) write(join(root, name), text)
+    git(root, "add", ".")
+    memory.repo(root).merging("main")
+    return root
+  }
+
+  test("base 에서 온 줄은 막지 않고 알리지도 않는다", () => {
+    const theirs = { "doc.md": OLD + "\n결과를 스윕한다.\n", "new.md": "다시 스윕한다.\n" }
+    const root = merging({ "doc.md": "# 우리 문서\n" + OLD }, theirs, { ...theirs, "doc.md": "# 우리 문서\n" + theirs["doc.md"] })
+    assert.deepEqual(Object.values(staged(root)), [0, "", ""])
+  })
+  test("충돌을 풀며 새로 쓴 줄은 막고, 어느 부모에든 있는 줄은 막지 않는다", () => {
+    const root = merging({ "doc.md": OLD + "\n우리 스파이크다.\n" }, { "doc.md": OLD + "\n결과를 스윕한다.\n" }, { "doc.md": OLD + "\n우리 스파이크다.\n결과를 스윕한다.\n합치며 다시 스윕한다.\n" })
+    const done = staged(root)
+    assert.equal(done.code, 1, done.stdout + done.stderr)
+    assert.deepEqual(
+      done.stdout
+        .trimEnd()
+        .split("\n")
+        .map((row) => row.split(": ")[0]),
+      ["doc.md:9"],
+    )
+  })
+  test("합치는 쪽 줄을 고쳤으면 그 줄에 이미 있던 발견은 바꾸기 전 발견이고 새 금지어만 막는다", () => {
+    const root = merging({ "ours.md": "우리 문장이다.\n" }, { "doc.md": OLD + "\n「옛 제목」 을 남긴다.\n" }, { "doc.md": OLD + "\n「옛 제목」 을 스윕한다.\n" })
+    const done = staged(root)
+    assert.equal(done.code, 1, done.stdout + done.stderr)
+    const [fresh, noted = ""] = done.stdout.split("## 바꾸기 전 줄에 있던 발견")
+    assert.match(fresh, /doc\.md:7: 금지어 "스윕"/)
+    assert.ok(!fresh.includes("QUOTE"), fresh)
+    assert.match(noted, /doc\.md:7  실패 \[QUOTE\]/)
+  })
+  test("부모가 셋이면 모든 부모에 없는 줄만 막는다", () => {
+    const root = makeRepo()
+    git(root, "checkout", "-q", "-b", "work")
+    git(root, "checkout", "-q", "-b", "side")
+    commitOn(root, "main", { "a.md": "결과를 스윕한다.\n" })
+    commitOn(root, "side", { "b.md": "새 스파이크다.\n" })
+    commitOn(root, "work", { "c.md": "우리 문장이다.\n" })
+    write(join(root, "a.md"), "결과를 스윕한다.\n")
+    write(join(root, "b.md"), "새 스파이크다.\n")
+    git(root, "add", ".")
+    memory.repo(root).merging("main", "side")
+    assert.deepEqual(Object.values(staged(root)), [0, "", ""])
+    write(join(root, "b.md"), "새 스파이크다.\n합치며 스윕한다.\n")
+    git(root, "add", ".")
+    const done = staged(root)
+    assert.equal(done.code, 1, done.stdout + done.stderr)
+    assert.ok(done.stdout.startsWith("b.md:2: 금지어"), done.stdout)
+  })
+  test("합치는 커밋을 읽지 못하면 통과로 끝내지 않고 2 다", () => {
+    for (const text of ["", "커밋이 아니다\n", `${"f".repeat(40)}\n`]) {
+      const root = makeRepo()
+      write(join(root, "doc.md"), OLD + "\n문제 없는 문장이다.\n")
+      git(root, "add", ".")
+      memory.repo(root).writeMergeHead(text)
+      const done = staged(root)
+      assert.equal(done.code, 2, JSON.stringify(text) + done.stdout)
+      assert.match(done.stderr, /check-diff: 머지하는 커밋을 읽지 못했다/)
+    }
+    const root = makeRepo()
+    write(join(root, "doc.md"), OLD + "\n문제 없는 문장이다.\n")
+    git(root, "add", ".")
+    const broken: Command = (args, call) => (args.includes("--git-path") ? { status: 128 } : memory.command(args, call))
+    assert.equal(runCommand(DIFF, { cwd: root, env: GIT_ENV, args: ["--staged"], commands: { git: broken } }).code, 2)
+  })
+})
+
 describe("BOM 이 있는 문서의 --staged", () => {
   const BOM = "\ufeff"
   test("BOM 만 붙은 기존 줄은 새 글로 보지 않고, 더한 줄은 같은 줄 번호로 막는다", () => {
