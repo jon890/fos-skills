@@ -6,17 +6,21 @@
 //             적는 일과 루프가 맞추는 일은 cloud/launch.lock 안에서 한다. 루트가 없어진 줄은 세는 쪽이 잠금 없이도 지운다. 머신 폴더를 지우면 루프가 다시 적을 때까지 그 저장소를 세지 못한다.
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { repoAllowed } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
 import { exhaustedWindows } from "../../core/model-limits.ts"
 import { readClaudeLimits } from "../accounts/claude-limits.ts"
 import { managedClaudeAccount, readAccountList, type ClaudeAccount } from "../accounts/worker-account.ts"
+import { expandArgs, optionValue } from "../args.ts"
 import { ConfigError } from "../config.ts"
 import { handlerFile } from "../coordinator/events.ts"
+import { resolveRepoArg } from "../coordinator/main-coordinator.ts"
 import { loadMachinePolicy, repoIdentity } from "../distribution/multi-mac-policy.ts"
 import { locked } from "../flock.ts"
+import { real } from "../fs.ts"
+import { mainCheckout, repoArgProblem } from "../git.ts"
 import { ghRepoFacts } from "../github/gh.ts"
 import { machineDir } from "../machine/machine.ts"
 import { cloudSettings, type CloudSettings } from "../machine/machine-config.ts"
@@ -30,6 +34,24 @@ export { cloudEnabled } from "./records.ts"
 export type Verdict<T = unknown> = ({ ok: true } & T) | { ok: false; reason: string; fix?: string }
 
 export const MAC_FIX = "맥에서 띄우려면 지시서의 `cloud` 줄을 지운다"
+
+// --repo 를 고유 접두로 줄여 쓴 인자도 읽는다. launch-worker 의 옵션 가운데 --re 로 시작하는 것을 모두 둔다
+const REPO_OPTIONS = { repo: { type: "string" }, "resume-remote": { type: "boolean" }, "retry-of": { type: "string" } } as const
+
+// 작업의 대상 저장소가 대기 목록을 가진 저장소(queueRepo)인지. 띄우기와 시작 직전 확인이 함께 쓴다.
+// 세션, 복사본, PR 추적은 모두 queueRepo 로 돌아, 다른 저장소의 작업을 시작하면 코드가 없는 곳에서 열리고 그 저장소의 cloud.enabled 도 보지 않는다.
+// 대상은 띄우기 인자의 --repo 이고, 없으면 띄운 폴더(cwd)의 저장소다. 확인하지 못하면 거절한다
+export function cloudTarget(queueRepo: string, request: { args: string[]; cwd: string }): Verdict {
+  const given = optionValue(expandArgs(request.args, REPO_OPTIONS), "--repo")
+  let target = request.cwd
+  if (given !== null) {
+    const found = resolveRepoArg(resolve(request.cwd, given))
+    if (!found.ok) return { ok: false, reason: `작업의 대상 저장소를 확인하지 못했다: ${found.error}` }
+    target = found.repo
+  } else if (repoArgProblem(target)) return { ok: false, reason: `작업의 대상 저장소를 확인하지 못했다: 띄운 폴더가 git 작업 트리가 아니다(${target})` }
+  const [own, other] = [queueRepo, target].map((path) => real(mainCheckout(path)))
+  return own === other ? { ok: true } : { ok: false, reason: `작업의 대상 저장소(${other})가 대기 목록을 가진 저장소(${own})와 달라 맥에서만 띄운다`, fix: MAC_FIX }
+}
 
 // 회사 저장소를 보내지 않으려고 github.com 의 공개 저장소이거나 머신 정책의 owner 가 가진 저장소만 받는다. 확인하지 못하면 거절한다
 export function cloudRepo(repo: string): Verdict<{ slug: string; base: string }> {
