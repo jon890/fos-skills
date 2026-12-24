@@ -409,7 +409,7 @@ function withoutRedirects(line: string): string {
   while (i < line.length) {
     const found = /^(?:&>>?|(?:>>|>\||>&|<&|<>|>|<)(?![<(]))[ \t]*(?=[^\s;&|()<>])/.exec(line.slice(i))
     // `<파일>` 처럼 채우지 않은 자리표시자는 리다이렉션이 아니다. 지우면 셸에서 실행되지 않는 명령이 통과한다
-    const placeholder = /^<[^\s<>;&|()]+>(?=[\s;&|)]|$)/.exec(line.slice(i))
+    const placeholder = /^<[^\s<>;&|()/][^\s<>;&|()]*>(?=[\s;&|)]|$)/.exec(line.slice(i))
     if (placeholder || !found || (line[i] === "<" && line[i - 1] === "<")) {
       const end = placeholder ? i + placeholder[0].length : next(i)
       out += line.slice(i, end)
@@ -768,6 +768,7 @@ const PACKAGE_TEST_VALUE_OPTIONS = new Set([
   "-c",
   "--testTimeout",
   "--test-timeout",
+  "--project",
 ])
 
 // `claude plugin test [dir]` 은 dir(기본은 cwd) 아래의 `*.test.ts` 와 `*.test.tsx` 를 모두 실행한다. 파일 하나를 지정할 수 없다
@@ -813,10 +814,13 @@ const BUN_TEST_VALUE_OPTIONS = new Set([
 // git grep 에서 값을 따로 받는 옵션이다. 패턴과 경로를 찾을 때 건너뛴다
 const GIT_GREP_VALUE_OPTIONS = new Set(["-e", "-f", "-A", "-B", "-C", "-m", "--max-count", "--max-depth", "--threads", "--open-files-in-pager", "-O"])
 
+// `bun run <스크립트>` 는 다른 패키지 관리자처럼 스크립트를 부른다. `bun test` 는 bun 의 테스트 실행기다
+const bunRun = (command: Command) => pathName(command[0]) === "bun" && positional("bun", command.slice(1))[0] === "run"
+
 // 디렉터리일 수 있는 인자를 낸다. `bun test src/profile` 의 `profile` 처럼 이름이 테스트처럼 보이지 않아도 경로 필터다
 export function directoryArgs(commandIn: Command, entries: Entry[] = [], repo = process.cwd()): string[] {
   const command = unwrap(commandIn)
-  if (command.length && DIRECTORY_PACKAGE_MANAGERS.has(pathName(command[0]))) {
+  if (command.length && (DIRECTORY_PACKAGE_MANAGERS.has(pathName(command[0])) || bunRun(command))) {
     const program = pathName(command[0])
     let args = positional(program, command.slice(1))
     if (args[0] === "run" || args[0] === "run-script" || (program === "npm" && args[0] === "exec")) args = args.slice(1)
@@ -833,8 +837,7 @@ export function directoryArgs(commandIn: Command, entries: Entry[] = [], repo = 
   if (command.length && pathName(command[0]) === "bun") {
     const rest: string[] = []
     let skip = false
-    const args = positional("bun", command.slice(1))
-    for (const arg of args.slice(args[0] === "run" ? 2 : 1)) {
+    for (const arg of positional("bun", command.slice(1)).slice(1)) {
       if (skip) skip = false
       else if (BUN_TEST_VALUE_OPTIONS.has(arg)) skip = true
       else if (!arg.startsWith("-")) rest.push(arg)
@@ -845,7 +848,8 @@ export function directoryArgs(commandIn: Command, entries: Entry[] = [], repo = 
   if (runnerArgs !== null) return runnerArgs
   const configuredRunner = repoRunner(command, entries, repo)
   if (configuredRunner && !builtinRunner(configuredRunner.prefix)) return configuredRunner.args
-  return testSubcommandPaths(command, "") ?? testPathArgs(command)
+  // 하위 명령 `test` 의 경로는 checkPhasePrompt 가 testSubcommandPaths 로 따로 읽는다
+  return testSubcommandPaths(command, "", entries, repo) ? [] : testPathArgs(command)
 }
 
 // 하위 명령이 `test` 인 실행기와, 그 실행기에서 값을 따로 받는 옵션이다. `test` 는 테스트 폴더 이름과 같지만 경로가 아니고,
@@ -854,50 +858,75 @@ const TEST_SUBCOMMAND = new Map<string, Set<string>>([
   [
     "go",
     new Set(
-      "-run -skip -bench -benchtime -count -timeout -tags -cpu -parallel -p -o -C -exec -covermode -coverpkg -coverprofile -fuzz -fuzztime -mod -modfile -ldflags -gcflags -shuffle -vet".split(" "),
+      "-run -skip -bench -benchtime -count -timeout -tags -cpu -parallel -p -o -C -exec -covermode -coverpkg -coverprofile -cpuprofile -memprofile -blockprofile -mutexprofile -trace -fuzz -fuzztime -mod -modfile -ldflags -gcflags -shuffle -vet".split(
+        " ",
+      ),
     ),
   ],
   ["deno", new Set("-c --config --import-map --filter --reporter --junit-path --lock --cert --location --seed --ext".split(" "))],
   [
     "dotnet",
     new Set(
-      "--filter -f --framework -c --configuration -l --logger -o --output -s --settings -r --runtime -v --verbosity --results-directory --collect -e --environment -a --test-adapter-path -d --diag".split(
+      "--filter -f --framework -c --configuration -l --logger -o --output -s --settings -r --runtime -v --verbosity --results-directory --collect --blame-hang-timeout -e --environment -a --test-adapter-path -d --diag".split(
         " ",
       ),
     ),
   ],
   [
     "playwright",
-    new Set("-c --config -g --grep --grep-invert --project --reporter -j --workers --retries --timeout --global-timeout --repeat-each --shard --output --max-failures --trace --tsconfig".split(" ")),
+    new Set(
+      "-c --config -g --grep --grep-invert --project --reporter -j --workers --retries --timeout --global-timeout --repeat-each --shard --output --max-failures --trace --tsconfig --ui-host --ui-port".split(
+        " ",
+      ),
+    ),
   ],
 ])
 
-// 하위 명령 `test` 가 실행할 경로를 저장소 루트 기준으로 낸다. 그런 명령이 아니면 null, 전체를 실행하면 빈 목록이다
-function testSubcommandPaths(commandIn: Command, cwd: string): string[] | null {
+// 하위 명령 `test` 가 실행할 경로를 저장소 루트 기준으로 낸다. 그런 명령이 아니면 null, 전체를 실행하면 빈 목록이다.
+// 패키지 이름처럼 저장소의 경로로 풀지 못한 인자가 있으면 범위를 알 수 없어 unresolved 에 담고 paths 를 비운다
+function testSubcommandPaths(commandIn: Command, cwdIn: string, entries: Entry[], repo: string): { paths: string[]; unresolved: string[] } | null {
   const command = unwrap(commandIn)
   const program = command.length ? pathName(command[0]) : ""
   if (command[1] !== "test") return null
-  if (program === "cargo") return cwd ? [cwd] : []
+  if (program === "cargo") return { paths: cwdIn && !command.includes("--workspace") && !command.includes("--all") ? [cwdIn] : [], unresolved: [] }
   const valueOptions = TEST_SUBCOMMAND.get(program)
   if (!valueOptions) return null
+  let cwd = cwdIn
   let args: string[] = []
-  let skip = false
+  let option = ""
   for (const arg of command.slice(2)) {
-    if (skip) skip = false
-    else if (valueOptions.has(arg)) skip = true
-    else if (!arg.startsWith("-")) args.push(arg)
+    if (arg === "--" || (program === "go" && /^--?args$/.test(arg))) break
+    // go 는 `-timeout` 과 `--timeout` 을 같은 옵션으로 읽는다
+    const name = program === "go" ? arg.replace(/^--/, "-") : arg
+    if (option) {
+      if (program === "go" && option === "-C") cwd = posixNormpath(posixJoin(cwd, arg))
+      option = ""
+    } else if (valueOptions.has(name)) option = name
+    else if (!arg.startsWith("-") && !(program === "dotnet" && arg.startsWith("/"))) args.push(arg)
   }
   // 솔루션 파일이 담은 프로젝트는 여기서 알 수 없다. 프로젝트 파일은 그 폴더를 실행한다
   if (program === "dotnet") args = args.filter((arg) => !/\.(?:slnx?|dll)$/.test(arg)).map((arg) => (/\.[a-z]+proj$/.test(arg) ? posixJoin(arg, "..") : arg))
+  if (program === "playwright") args = args.map((arg) => arg.replace(/(?::\d+){1,2}$/, ""))
   if (!args.length) args = ["."]
-  return args
-    .map((arg) => {
-      // go 는 `/...` 를 붙일 때만 아래 폴더까지 실행한다
-      const recursive = program !== "go" || arg.endsWith("...")
-      const path = posixNormpath(posixJoin(cwd, program === "go" ? arg.replace(/\/?\.\.\.$/, "") : arg))
-      return recursive ? path : posixNormpath(posixJoin(path, "*"))
-    })
-    .filter((path) => path !== ".")
+  const paths: string[] = []
+  const unresolved: string[] = []
+  for (const arg of args) {
+    const path = posixNormpath(posixJoin(cwd, program === "go" ? arg.replace(/\/?\.\.\.$/, "") : arg))
+    // go 는 `/...` 를 붙일 때만 아래 폴더까지 실행한다
+    const recursive = program !== "go" || arg.endsWith("...") || arg.endsWith(".go")
+    if (path === "." && recursive) return { paths: [], unresolved: [] }
+    // 테스트 파일 이름은 아직 없어도 경로다
+    const testFile = isTest(path) && CODE_SUFFIXES.has(pathSuffix(path))
+    if (path === "." || testFile || existsSync(`${repo}/${path}`) || entries.some(([rel]) => matches(rel, path) || rel.startsWith(`${path}/`)))
+      paths.push(recursive ? path : posixNormpath(posixJoin(path, "*")))
+    else {
+      // playwright 의 인자는 경로의 일부만 맞아도 되는 필터다
+      const found = program === "playwright" ? entries.filter(([rel]) => rel.includes(arg)).map(([rel]) => rel) : []
+      if (found.length) paths.push(...found)
+      else unresolved.push(arg)
+    }
+  }
+  return { paths: unresolved.length ? [] : paths, unresolved }
 }
 
 // 테스트 경로로 읽을 인자다. bun 과 make 에서 하위 명령이나 목표 이름인 `test` 는 뺀다
@@ -1544,7 +1573,8 @@ export function checkEstimatedSize(path: string, entries: Set<string>, repo: str
 export function checkTestReferences(path: string, text: string, entries: Entry[], repo: string, out: string[]): void {
   // `verify-task*.spec.ts` 같은 glob 을 통째로 잡아야 아래 glob 제외가 걸린다. `[ab]` 는 닫는 괄호까지 있을 때만 glob 으로 본다
   const PATH = /(?:[\p{L}\p{N}_.@/*?-]|\[[^\]\s]*\])+\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb)(?![A-Za-z0-9_])/gu
-  const ASCII_PATH = /(?:[A-Za-z0-9_.@/*?-]|\[[^\]\s]*\])+\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb)(?![A-Za-z0-9_])/g
+  // 경로 앞이나 확장자 뒤에 붙은 한글
+  const GLUED = /^[^\p{ASCII}]+|(?<=\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb))[^\p{ASCII}]+/u
   const refs = (text.match(PATH) ?? []).filter(isTest)
   if (!refs.length) return
   const listed = capture(["git", "-C", repo, "ls-files", "-z"])
@@ -1557,9 +1587,9 @@ export function checkTestReferences(path: string, text: string, entries: Entry[]
   }
   for (const ref of new Set(refs)) {
     const rel = ref.replace(/^\.\//, "")
-    // `a.spec.ts와b.spec.ts` 처럼 한글이 붙은 글은 한글을 뺀 경로로도 찾는다
-    const parts = ref.match(ASCII_PATH) ?? []
-    if (known(ref) || (parts.length > 0 && parts.every(known))) continue
+    // `a.spec.ts와b.spec.ts` 처럼 한글이 붙은 글은 나눈 경로로도 찾는다. 한글 폴더나 이름은 나누지 않는다
+    const parts = ref.split(GLUED).filter(Boolean)
+    if (known(ref) || (parts.length > 0 && parts.every((part) => isTest(part) && known(part)))) continue
     out.push(`${path} — 검증에 적은 테스트 파일이 git 추적 파일이나 신규 계획에 없다: ${rel}`)
   }
 }
@@ -1969,7 +1999,9 @@ export function checkPhasePrompt(
       pythonTargets.push(...pythonPaths)
       continue
     }
-    targeted.push(...(testSubcommandPaths(command, cwd) ?? testPathArgs(command)))
+    const subcommand = testSubcommandPaths(command, cwd, entries, repo)
+    if (subcommand?.unresolved.length) warnings.push(`${path} — 테스트 명령이 실행할 경로를 판정하지 못했다. 작업 항목의 테스트를 실행하는지 직접 확인한다: ${command.join(" ")}`)
+    targeted.push(...(subcommand?.paths ?? testPathArgs(command)))
   }
   // 디렉터리 인자는 `cd <dir> &&` 를 반영한 저장소 루트 기준 경로로도 대조한다
   const directories: string[] = []

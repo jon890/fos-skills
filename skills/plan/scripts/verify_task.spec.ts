@@ -36,7 +36,7 @@ test("하위 명령 test 는 테스트 경로가 아니다", () => {
 })
 
 test("리다이렉션은 명령의 인자가 아니다", () => {
-  for (const command of ["pnpm test 2>&1 | tail -20", "npm test > /tmp/x.log", "bun test >o.log 2>&1", "npx vitest run &> out.txt", "pnpm test < /dev/null"]) {
+  for (const command of ["pnpm test 2>&1 | tail -20", "npm test > /tmp/x.log", "bun test >o.log 2>&1", "npx vitest run &> out.txt", "pnpm test < /dev/null", "pnpm test </dev/null> /tmp/log"]) {
     assert.deepEqual(violations(command), PASSES, command)
   }
   // 명령 `1` 을 판정하지 못한 명령으로 보아 경고로 낮추지 않는다
@@ -168,6 +168,11 @@ test("검증에 적은 한글 테스트 경로를 잘라 읽지 않는다", () =
   checkTestReferences("p", "tests/b.spec.ts와tests/b.spec.ts, 새테스트tests/b.spec.ts", [], repo.root, out)
   assert.deepEqual(out, [])
   checkTestReferences("p", "node --test tests/없음.spec.ts", [], repo.root, out)
+  // 한글 폴더나 이름의 뒷부분만 맞는 다른 파일로 통과시키지 않는다
+  const missing = ["tests/결제/run.py", "tests/결제/UserIT.java", "tests/없음b.spec.ts"]
+  const others: string[] = []
+  checkTestReferences("p", missing.join(" "), [], repo.root, others)
+  assert.equal(others.length, 3, others.join("\n"))
   assert.deepEqual(out, ["p — 검증에 적은 테스트 파일이 git 추적 파일이나 신규 계획에 없다: tests/없음.spec.ts"])
 })
 
@@ -198,35 +203,62 @@ test("각주 정의는 링크가 아니다", () => {
   assert.match(done[0], /링크 대상 파일이 없다: 없는\.md/)
 })
 
+// 다른 폴더가 저장소에 있어야 그 폴더만 돌린다고 판정할 수 있다
+const FOLDERS = { "other/b_test.go": "", "pkg/b_test.go": "", "e2e/login/b.spec.ts": "", "src/other/b.spec.ts": "", "test/b.spec.ts": "", "web/b_test.go": "", "crates/a/b.rs": "" }
+
 test("다른 폴더의 테스트만 돌리는 하위 명령은 막는다", () => {
   const cases = [
     ["go test ./other/...", "pkg/a_test.go"],
     ["go test ./pkg", "pkg/sub/a_test.go"],
+    ["go test ./pkg/b_test.go", "pkg/sub/a_test.go"],
     ["go test", "pkg/a_test.go"],
     ["cd web && go test ./...", "api/a_test.go"],
+    ["go test -C web ./...", "api/a_test.go"],
     ["npx playwright test e2e/login", "e2e/cancel.spec.ts"],
     ["deno test src/other", "src/auth/a.test.ts"],
     ["bun run test src/other", "src/auth/a.spec.ts"],
+    ["bun run vitest run src/other", "src/auth/a.spec.ts"],
     ["bun test --bail test/b.spec.ts", TEST],
+    ["cd crates/a && cargo test", "crates/b/tests/a_test.rs"],
   ]
-  for (const [command, spec] of cases) assert.equal(matching(violations(command, SOURCE, spec), `실행하지 않는다: ${spec}`).length, 1, command)
+  for (const [command, spec] of cases) assert.equal(matching(violations(command, SOURCE, spec, { files: FOLDERS }), `실행하지 않는다: ${spec}`).length, 1, command)
 })
 
 test("그 폴더의 테스트를 돌리는 하위 명령은 통과한다", () => {
   const cases = [
     ["go test -v -run TestCancel ./pkg/...", "pkg/sub/a_test.go"],
     ["go test ./pkg", "pkg/a_test.go"],
+    ["go test ./pkg/a.go ./pkg/a_test.go", "pkg/a_test.go"],
+    ["go test --timeout 30s ./... -args x", "pkg/a_test.go"],
+    ["go test -C backend ./pkg/...", "backend/pkg/a_test.go"],
     ["cd backend && go test ./test/...", "backend/test/a_test.go"],
+    ["go test $(go list ./...)", "test/a_test.go"],
     ["deno test ./test/", "test/a.test.ts"],
     ["cd web && deno test test/", "web/test/a.test.ts"],
     ["dotnet test ./test/App.Tests", "test/App.Tests/FooTests.cs"],
     ["dotnet test test/App.Tests/App.Tests.csproj --filter Foo", "test/App.Tests/FooTests.cs"],
+    ["dotnet test /p:CollectCoverage=true -- RunConfiguration.MaxCpuCount=1", "src/App.Tests/FooTests.cs"],
     ["npx playwright test --config test/playwright.config.ts", "test/a.spec.ts"],
     ["npx playwright test -c e2e/playwright.config.ts --project chromium", "e2e/a.spec.ts"],
+    ["npx playwright test login", "test/login.spec.ts"],
+    ["npx playwright test e2e/login.spec.ts:42", "e2e/login.spec.ts"],
     ["cargo test --manifest-path test/Cargo.toml cancel", "test/a_test.rs"],
+    ["cd crates/a && cargo test --workspace", "crates/b/tests/a_test.rs"],
     ["bun run test src/auth", "src/auth/a.spec.ts"],
+    ["bun run vitest run", "test/a.spec.ts"],
+    ["bun run test --config vitest.config.ts --project unit", "test/a.spec.ts"],
   ]
-  for (const [command, spec] of cases) assert.deepEqual(violations(command, SOURCE, spec), PASSES, command)
+  for (const [command, spec] of cases) assert.deepEqual(violations(command, SOURCE, spec, { files: FOLDERS }), PASSES, command)
+})
+
+test("하위 명령이 실행할 경로를 알 수 없으면 막지 않고 경고한다", () => {
+  const entries: Entry[] = [
+    [SOURCE, "수정"],
+    ["pkg/a_test.go", "수정"],
+  ]
+  const done = inspect("### 1. `src/a.ts` 와 `pkg/a_test.go` 를 고친다", "go test example.com/app/pkg/...", entries)
+  assert.deepEqual(done.violations, PASSES)
+  assert.equal(matching(done.warnings, "실행할 경로를 판정하지 못했다").length, 1, done.warnings.join("\n"))
 })
 
 test("채우지 않은 자리표시자를 리다이렉션으로 지우지 않는다", () => {
