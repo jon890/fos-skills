@@ -13,6 +13,7 @@ import { stateFile } from "../lib/state-layout.ts"
 import { dedicatedFolder } from "./steps/orphan-collect.ts"
 
 const SCRIPT = join(import.meta.dirname, "discard.ts")
+const REMOVE = join(import.meta.dirname, "remove-worktree.ts")
 
 let world: ReturnType<typeof orphanGit>
 
@@ -219,6 +220,35 @@ describe("orch cleanup discard", () => {
     const path = tracked("edited", "doc.txt")
     writeFileSync(join(path, "doc.txt"), "bb")
     await refusedAfter(path, () => writeFileSync(join(path, "doc.txt"), "cccc"))
+  })
+
+  test("orch cleanup worktree 가 거부하는 원격에 없는 커밋과 설정 파일은 discard 가 보인 뒤 확인을 받아야 지운다", async () => {
+    const path = worktree("unpushed", { push: false })
+    const removed = async () => {
+      save()
+      return (await callIn(REMOVE, [path])).stdout
+    }
+    has(await removed(), "원격에 없는 커밋 1 개")
+    writeFileSync(join(fx.repo, ".git", "info", "exclude"), ".env*\n")
+    writeFileSync(join(path, ".env.local"), "TOKEN=abc123")
+    has(await removed(), "설정 파일(git 이 무시한다): .env.local")
+
+    const { out } = await discard(path)
+    for (const part of ["기준에 없는 커밋", "unpushed 0", ".env.local"]) has(out, part)
+    exists(path, out)
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 0, done.out)
+    gone(path, done.out)
+  })
+
+  test("프로세스를 조회하지 못하면 지우지 않는다", async () => {
+    const path = leftover("nolsof")
+    const { out } = await discard(path)
+    fx.answers.set(join(fx.bin, "lsof"), () => ({ code: 1, stdout: "", stderr: "lsof: 실패", timedOut: false }))
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.notEqual(done.code, 0, done.out)
+    has(done.out, "프로세스 조회 실패")
+    exists(path, done.out)
   })
 
   test("status 에 안 보이게 표시한 한글 이름 파일이 미리 본 뒤 바뀌면 지우지 않는다", async () => {
