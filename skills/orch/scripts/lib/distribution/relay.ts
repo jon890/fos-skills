@@ -156,6 +156,8 @@ function markStep(env: Env, rec: RelayRecord, condition: string): Lines {
   if (!mark && "text" in step) {
     const parsed = parseStepMark(step.text) as { mark: "auto" | "ask" | "wait" | null; condition: string | null } | null
     rec.stepMark = { number: step.number, mark: parsed?.mark ?? null, condition: parsed?.condition ?? null }
+    // 보드를 바꾸기 전에 원래 표시를 적는다. 그 사이에 끊기면 답을 받은 뒤 표시를 되돌리지 못한다
+    writeRelay(env.repo, rec)
   }
   const done = boardCall(env, { kind: "step-mark", id: rec.item, number: String(step.number), mark: "wait", condition })
   return done.ok ? [] : [`RELAY-WAIT ${rec.id} 보드 단계 표시를 바꾸지 못했다: ${oneLine(done.error)}`]
@@ -300,8 +302,10 @@ export function askRelay(env: Env, opts: AskOptions): Result & { notify?: { disp
       // 다시 띄운 worker 가 같은 결정을 다시 물었다. 번호를 새로 만들지 않고 질문한 worker 만 바꾼다
       if (worker) same.worker = worker
       writeRelay(env.repo, same)
+      // 앞 호출이 질문을 보내기 전에 끊겼으면 보드 표시도 빠졌을 수 있다
+      if (same.resendDue && !same.unreachableAt) lines.push(...markStep(env, same, WAIT_ASKED))
       if (opts.message) dismissQuestion(opts.message, `relayed ${same.id}`)
-      return { code: 0, lines: [`RELAY-SAME ${same.id}`], ...(worker ? { notify: { dispatch: worker.dispatch, id: same.id } } : {}) }
+      return { code: 0, lines: [...lines, `RELAY-SAME ${same.id}`], ...(worker ? { notify: { dispatch: worker.dispatch, id: same.id } } : {}) }
     }
     const id = relayId(
       received.id,

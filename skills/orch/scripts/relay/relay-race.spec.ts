@@ -1,7 +1,8 @@
 // 원격 세션의 직접 답과 맥의 답이 엇갈릴 때, 같은 메시지가 두 번 올 때, 낮은 버전이 늦게 올 때 먼저 기록을 바꾼 쪽만 적용하는지 본다.
 // 스펙: docs/features/orch/instance-distribution/spec.md 의 REQ20(중복과 순서), REQ21(먼저 닫은 쪽).
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import fs, { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import { readRecords } from "../lib/distribution/handoff-records.ts"
@@ -237,6 +238,37 @@ describe("질문 전달의 엇갈림", () => {
     ok(await ask(w))
     assert.equal(relays(w.b).length, 1)
     assert.match(await stepText(w), /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
+  })
+
+  test("질문을 기록하고 보드에 표시하는 사이 끊겨도, 다시 물으면 표시하고 답을 받으면 되돌린다", async (t) => {
+    const w = await relayWorld()
+    ok(await board(w.b, "step-add", "issue-7", "구현"))
+    // 질문 기록을 두 번째로 쓸 때 끊긴다
+    const rename = fs.renameSync
+    let writes = 0
+    const cut = t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+      if (/-q1\.json$/.test(String(to)) && ++writes === 2) throw new Error("끊김")
+      rename(from, to)
+    })
+    syncBuiltinESMExports()
+    try {
+      assert.notEqual((await ask(w)).status, 0)
+    } finally {
+      cut.mock.restore()
+      syncBuiltinESMExports()
+    }
+    assert.equal(writes, 2)
+    const again = await ask(w)
+    ok(again)
+    const id = relays(w.b)[0].id
+    assert.match(again.stdout, new RegExp(`^RELAY-SAME ${id}`, "m"))
+    assert.match(await stepText(w), /\[wait: 맥에 질문을 전하고 답을 기다린다\]/)
+    await relayTick(w.b, "run_b", 1)
+    ok(await syncA(w))
+    ok(await relay(w.a, "answer", id, "--answer", "1시간"))
+    ok(await syncB(w))
+    assert.equal(relays(w.b)[0].state, "answered")
+    assert.equal(await stepText(w), "2. 구현")
   })
 
   test("무응답으로 표시한 질문을 고쳐 보내다 끊겨도 보드 단계는 답을 기다리는 표시로 돌아온다", async () => {
