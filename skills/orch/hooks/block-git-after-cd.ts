@@ -27,10 +27,12 @@
 import { directRun, hookCommand, mask, pieces, stripHeredocs } from "./shell-text.ts"
 
 const GIT_WRITE = /(?:^|[\s(])git\s+(?:(?:-c\s+\S+|--no-pager|--paginate|-[pP]|--no-optional-locks)\s+)*(?:merge|commit|push|reset|rebase)(?![\w-])/
-const CD = /^\s*(?:(?:do|then|else|\{|command|builtin|[A-Za-z_]\w*=\S*)\s+)*(?:cd|pushd)(?:\s|$)/
+const CD = /^\s*(?:(?:do|then|else|\{|command|builtin|[A-Za-z_]\w*=[^\s()]*)\s+)*(?:cd|pushd)(?:\s|$)/
 const GUARD = /^\s*(?:exit|return)\b/
 const ERREXIT = /^\s*set\s+(?:-[a-zA-Z]*e[a-zA-Z]*|-o\s+errexit)\b/
 const ERREXIT_OFF = /^\s*set\s+(?:\+[a-zA-Z]*e[a-zA-Z]*|\+o\s+errexit)\b/
+// 실패하지 않는 명령. 명령 치환이 든 대입은 실패할 수 있어 뺀다
+const NEVER_FAILS = /^\s*(?:(?:set|export|echo|printf|true|:)(?:\s|$)|[A-Za-z_]\w*=[^\s`]*\s*$)/
 // `|| { echo 실패; exit 1; }` 는 `|| exit` 와 같다
 const BRACE_GUARD = /\|\|\s*\{[^{}]*\b(?:exit|return)\b[^{}]*\}/g
 const SUBSHELL = /\$?\(([^()]*)\)/
@@ -66,9 +68,10 @@ function unsafeFlat(input: string): boolean {
     if (CD.test(segment)) {
       // errexit 은 `&&`, `||` 묶음의 마지막 명령이 실패할 때만 멈춘다. `cd X && a` 의 cd 와 `a && cd X` 의 a 가 실패하면 다음 줄이 돈다
       const next = parts[index + 1]?.join
-      // `set -e && cd X` 의 set 은 실패하지 않아 cd 만 본다
-      const before = parts[index - 1]
-      const skippable = join === "&&" && !ERREXIT.test(text.slice(before.start, before.end))
+      // 앞이 모두 `echo` 나 대입처럼 실패하지 않는 명령이면 cd 만 본다
+      let first = index
+      while (parts[first].join === "&&" && NEVER_FAILS.test(text.slice(parts[first - 1].start, parts[first - 1].end))) first--
+      const skippable = parts[first].join === "&&"
       afterCd = !errexit || skippable || next === "&&" || next === "||"
       // `a | cd X` 의 cd 는 subshell 에서 돌아 cwd 를 바꾸지 않는다
       unsafe = join !== null && PIPE.has(join)
@@ -85,7 +88,8 @@ function unsafeGitAfterCd(command: string): boolean {
   // 안쪽 괄호부터 따로 판정한다. 바깥에서는 그 안의 cd 를 지우고 git 쓰기가 있었다는 것만 남긴다
   for (let m = SUBSHELL.exec(text); m; m = SUBSHELL.exec(text)) {
     if (unsafeFlat(m[1])) return true
-    const standIn = GIT_WRITE.test(" " + m[1]) ? "git commit" : "true"
+    // `x=$(git push)` 도 쓰기로 보이게 앞을 띄우고, 쓰기가 아니면 실패할 수 있는 치환으로 보이게 백틱을 남긴다
+    const standIn = GIT_WRITE.test(" " + m[1]) ? " git commit" : "``"
     text = text.slice(0, m.index) + standIn + text.slice(m.index + m[0].length)
   }
   return unsafeFlat(text)

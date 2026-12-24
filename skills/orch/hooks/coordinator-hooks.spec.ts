@@ -208,7 +208,7 @@ describe("block-git-after-cd", () => {
       "echo 'a << b'\ncd /r; git push",
       "ls # a << b\ncd /r; git push",
       "echo $((a << b))\ncd /r; git push",
-      "cat <<EOF\n본문 \\\nEOF\ncd /r; git push",
+      "cat <<'EOF'\n본문 \\\nEOF\ncd /r; git push",
       "x=$(cat <<EOF\n본문\nEOF)\ncd /r; git push",
       "cat <<'EOF'\r\n본문\r\nEOF\r\ncd /r; git push",
     ])
@@ -223,12 +223,14 @@ describe("block-git-after-cd", () => {
       "cat <<A <<B\n가\nA\ncd /r; git push\nB",
       "cat <<EOF\n  EOF\ncd /r; git push\nEOF",
       "cat <<-EOF\n\tcd /r; git push\n\tEOF",
+      // 구분자를 인용하지 않으면 셸이 줄을 먼저 이어 `본문 EOF` 로 읽는다. 뒤도 본문이다
+      "cat <<EOF\n본문 \\\nEOF\ncd /r; git push",
     ])
       assert.equal(await decide(HOOK, command), "pass", command)
   })
 
   test("묶음 앞, 대입 뒤, command 뒤의 cd 와 값 없는 전역 옵션을 단 git 쓰기도 거부한다", async () => {
-    for (const command of ["{ cd /r; git push; }", "A=1 cd /r; git push", "command cd /r; git push", "cd /r; git --no-pager commit -m x", "cd /r; git -c a=b --no-pager push"])
+    for (const command of ["{ cd /r; git push; }", "A=1 cd /r; git push", "command cd /r; git push", "cd /r; git --no-pager commit -m x", "cd /r; git -c a=b --no-pager push", "cd /r\nx=$(git push)"])
       assert.equal(await decide(HOOK, command), "deny", command)
     assert.equal(await decide(HOOK, "cd /r; git --no-pager log"), "pass")
   })
@@ -240,9 +242,19 @@ describe("block-git-after-cd", () => {
       "set -e\ntrue && cd /r && make\ngit push",
       "set -e\nset +e\ncd /r\ngit push",
       "set -e\nset +o errexit\ncd /r; git push",
+      "set -e\nX=$(false) && cd /r\ngit push",
+      "set -e\nmkdir /r && echo a && cd /r\ngit push",
     ])
       assert.equal(await decide(HOOK, command), "deny", command)
-    for (const command of ["set -e\ncd /r && make && git push", "set -e\ncd /r\nmake && git push", "set -e\ncd /r || exit 1\ngit push", "set -euo pipefail && cd /r\ngit push"])
+    for (const command of [
+      "set -e\ncd /r && make && git push",
+      "set -e\ncd /r\nmake && git push",
+      "set -e\ncd /r || exit 1\ngit push",
+      "set -euo pipefail && cd /r\ngit push",
+      "set -e\necho a && cd /r\ngit push",
+      "set -eu && export A=1 && cd /r\ngit push",
+      "set -e\nX=1 && cd /r\ngit push",
+    ])
       assert.equal(await decide(HOOK, command), "pass", command)
   })
 
