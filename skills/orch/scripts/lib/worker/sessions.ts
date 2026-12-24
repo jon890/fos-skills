@@ -67,7 +67,7 @@ export async function discoverSessions(repo: string): Promise<Session[]> {
 // resume 이 받지 않는 restart(구조화 worker, claude 와 codex 밖의 에이전트)는 같은 Task 에 새로 띄우는 `orch worker launch` 이고 note 가 이유와 먼저 할 일이다.
 // 그 Task 의 띄우기 이력이 없으면 launch --task 도 거절되므로 같은 워크트리에 새 Task 로 띄우는 명령이다.
 // 그 워크트리 폴더가 없으면 원래 경로에 되살리는 git 명령을 앞에 둔다. 원래 경로가 워크트리 훅이 허용하는 자리 밖이면 그 자리에 되살리고
-// 옛 등록을 지우는 명령을 이어 둔다. launch --task 는 이력의 옛 경로를 읽으므로 이때도 새 Task 로 띄운다.
+// 옛 등록을 지우고 새 자리로 띄우는 명령까지 `&&` 로 이은 한 줄을 낸다. 폴더 이름이 같은 worker 둘에 같은 자리를 냈으면 뒤의 것은 첫 명령에서 멈춘다. launch --task 는 이력의 옛 경로를 읽으므로 이때도 새 Task 로 띄운다.
 // commands 가 여러 줄이면 차례로 부른다
 export type Stuck = {
   kind: "limited" | "restart"
@@ -202,7 +202,7 @@ function restartCommands(repo: string, stuck: Pick<Stuck, "dispatch" | "task" | 
     `resume 은 이 worker 를 받지 않는다(${why}). ${orchWord()} worker --help 의 "끊긴 worker 다시 띄우기" 대로 지시서에 "재개" 절을 쓴 뒤 아래 명령을 부른다`,
     ...(missing
       ? [
-          `워크트리 폴더가 없어 ${moved ? `되살린 뒤 띄운다. 원래 경로 ${worktree} 는 워크트리를 둘 수 있는 자리 밖이라 ${place} 에 만들고 옛 등록을 지운다` : "원래 경로에 되살린 뒤 띄운다"}. 커밋하지 않은 변경은 돌아오지 않는다`,
+          `워크트리 폴더가 없어 ${moved ? `되살린 뒤 띄운다. 원래 경로 ${worktree} 는 워크트리를 둘 수 있는 자리 밖이라 ${place} 에 만들고 옛 등록을 지운다. 그 자리가 이미 있어 멈추면 목록을 다시 읽어 새 명령을 부른다` : "원래 경로에 되살린 뒤 띄운다"}. 커밋하지 않은 변경은 돌아오지 않는다`,
         ]
       : []),
     ...(sameTask
@@ -211,7 +211,7 @@ function restartCommands(repo: string, stuck: Pick<Stuck, "dispatch" | "task" | 
           `${last ? "워크트리의 자리가 바뀌어" : "띄우기 이력이 없어"} 같은 Task 로는 띄울 수 없고 새 Task 가 생긴다. worker 가 뜨면 옛 Task 를 \`orca orchestration task-update --id ${shQuote(stuck.task)} --status failed --result cancelled\` 로 닫는다`,
         ]),
   ].join(". ")
-  return { note, commands: [...(missing ? [restore] : []), ...(moved ? [forget] : []), launch] }
+  return { note, commands: moved ? [[restore, forget, launch].join(" && ")] : [...(missing ? [restore] : []), launch] }
 }
 
 // 한도 worker 는 relaunch 로 다음 제공자에 넘긴다(사용자 결정 2026-12-18). 대체 모델은 launch 가 한도 표에서 고른다

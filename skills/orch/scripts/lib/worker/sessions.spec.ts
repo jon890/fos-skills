@@ -164,19 +164,22 @@ describe("다시 띄울 worker 의 명령", () => {
     test(`지워진 워크트리가 허용한 자리 밖이었으면 허용한 자리에 되살리고 그 경로로 띄운다(띄우기 이력 ${history ? "있음" : "없음"})`, async (t) => {
       const { found, repo, worktree } = await restart(t, "grok", { agentTerminalHandle: "term_gone", startOptions: { agent: "grok" } }, ["feat.md"], history, false, join("..", "old"))
       const place = join(repo, "worktrees", "repo", "old")
-      assert.equal(found[0].commands.length, 3)
-      assert.equal(found[0].commands[0], `git -C ${repo} worktree add -f ${place} feat/old`)
+      // 앞 명령이 실패하면 뒤를 부르지 않는다
+      assert.equal(found[0].commands.length, 1)
+      const steps = found[0].commands[0].split(" && ")
+      assert.equal(steps.length, 3)
+      assert.equal(steps[0], `git -C ${repo} worktree add -f ${place} feat/old`)
       // 한 브랜치에 워크트리가 둘로 남지 않게 옛 등록을 지운다
-      assert.equal(found[0].commands[1], `git -C ${repo} worktree remove ${worktree}`)
+      assert.equal(steps[1], `git -C ${repo} worktree remove ${worktree}`)
       // launch --task 는 이력의 옛 경로를 읽어 새 경로로 띄우지 못한다
-      assert.ok(found[0].commands[2].endsWith(` --worktree ${place} --run run_a`), found[0].commands[2])
+      assert.ok(steps[2].endsWith(` --worktree ${place} --run run_a`), steps[2])
       assert.match(found[0].note ?? "", /자리 밖이라 .*커밋하지 않은 변경은 돌아오지 않는다.*새 Task 가 생긴다.*task-update --id task_r/)
     })
   }
 
   test("허용한 자리에 같은 이름의 폴더가 있으면 다른 이름으로 되살린다", async (t) => {
     const { found, repo } = await restart(t, "grok", { agentTerminalHandle: "term_gone", startOptions: { agent: "grok" } }, ["feat.md"], true, false, join("..", "old"), true)
-    assert.equal(found[0].commands[0], `git -C ${repo} worktree add -f ${join(repo, "worktrees", "repo", "old-2")} feat/old`)
+    assert.equal(found[0].commands[0].split(" && ")[0], `git -C ${repo} worktree add -f ${join(repo, "worktrees", "repo", "old-2")} feat/old`)
   })
 
   test("지시서를 하나로 정하지 못하면 자리만 남긴다", async (t) => {
