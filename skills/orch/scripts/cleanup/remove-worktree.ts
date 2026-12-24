@@ -7,6 +7,8 @@
 // 원격 어디에도 없는 커밋이 있다, HEAD 가 --merged-head 의 조상이 아니다. 이유를 출력한다.
 // 해시가 달라도 원격에 제목과 변경이 모두 같은 커밋이 있으면 rebase 된 것으로 보고 세지 않는다(onRemoteByChange). 공백만 달라도 다른 커밋이다.
 // 제목만 같은 커밋은 센다. squash 머지는 제목이 달라 센다. 그때 --merged-head 를 주면 그 커밋의 조상은 원격에 있는 것으로 센다.
+// 숨긴 파일: `git update-index` 의 --skip-worktree 나 --assume-unchanged 로 숨긴 파일은 고쳐도 git status 에 나오지 않는다. 내용이 색인과 다르면
+//     커밋 안 된 변경으로 보고 이름을 낸다(hiddenChanges). 내용이 같거나 sparse checkout 으로 작업 폴더에 없는 파일은 막지 않는다.
 // 무시된 설정 파일: git status 는 git 이 무시하는 파일을 보이지 않아 `.env` 같은 파일이 말없이 사라졌다. 이름이 설정 파일이고
 //     (isLocalConfig) 주 checkout 의 같은 자리에 같은 내용이 없으면 거부하고 파일 이름을 낸다. 내용은 내지 않는다. 아래는 막지 않는다.
 //       - node_modules, 빌드 결과처럼 다시 만들 수 있는 폴더 안(GENERATED). git 이 추적하는 파일이 있는 폴더는 이름이 같아도 본다
@@ -32,6 +34,7 @@
 //     - 모든 Run 의 살아 있는 dispatch 가 그 지시서를 쓰지 않는다
 //     - upstream 이 없고 원격에 없는 커밋이 없다(lib/review/review.ts 의 verifyOriginKept)
 // 하나라도 아니면 지우지 않고 `브랜치 남김 <브랜치>: <이유>` 를 낸다. 다른 워크트리가 그 브랜치에 있으면 git 이 거절해 남는다.
+// 위 조건을 확인한 뒤 브랜치에 커밋이 생겼으면 그 커밋이 사라지지 않게 같은 줄로 알리고 남긴다(deleteBranch).
 // 워크트리를 지웠으면 브랜치를 남겨도 종료 코드는 0 이다. 환경 변수 GH 로 gh 실행 파일을 바꾼다.
 // 워크트리를 지운 뒤 그 경로에 귀속된 Docker 컨테이너와 compose 네트워크를 지운다(lib/cleanup/docker.ts, 판정은 lib/cleanup/docker.ts 머리 주석).
 // 같은 때 그 워크트리를 쓰던 끝난 dispatch 의 라벨 자원(컨테이너, 이미지, 볼륨)도 회수한다. 모든 Run 의 worker 목록을 읽지 못하면
@@ -43,9 +46,10 @@
 // 거부, 남김 줄 끝에는 lib/help/next.ts 로 `다음: <할 일>` 을 붙인다.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { copyFileSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { fileURLToPath } from "node:url"
-import { dirname, join, resolve } from "node:path"
+import { dirname, isAbsolute, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { orchWord } from "../lib/commands.ts"
@@ -86,7 +90,7 @@ const GENERATED = new Set(
 )
 // orch 가 워크트리에 두는 것. 설정은 worker/make-worktree.ts 가 복사하고 deny 규칙을 더한다. 지시서 사본은 lib/launch/worker-spec-copy.ts 가 둔다
 const OWN_FILES = new Set([".claude/settings.local.json", ".orch/worker-specs"])
-// 거부 줄에 이름을 낼 설정 파일 수
+// 거부 줄에 이름을 낼 설정 파일과 숨긴 파일 수
 const CONFIGS_SHOWN = 10
 // 유휴 셸 터미널을 닫은 뒤 그 셸이 끝나기를 기다리는 시간(초)
 const IDLE_GRACE = 10
@@ -95,10 +99,15 @@ function given(value: unknown): boolean {
   return value !== undefined && value !== null && value !== ""
 }
 
-// worker 행의 resource.worktreeId(`<저장소 id>::<경로>`). 없으면 빈 문자열이다
-function worktreeOf(row: Record<string, unknown>): string {
+// worker 행의 resource.worktreeId(`<저장소 id>::<경로>`)에 적힌 경로의 실경로. 없으면 null 이다.
+// 절대 경로가 아니면 지금 작업 폴더를 기준으로 풀려 다른 워크트리와 같아질 수 있어 없는 것으로 본다.
+// lib/cleanup/ownership.ts 의 workerWorktree 는 workspace 도 본다. 여기서 쓰면 셸을 닫는 경우가 늘어, 사람이 연 셸을 지키려고 따로 둔다
+function worktreeOf(row: Record<string, unknown>): string | null {
   const resource = row.resource
-  return typeof resource === "object" && resource !== null ? String((resource as Record<string, unknown>).worktreeId ?? "") : ""
+  const id = typeof resource === "object" && resource !== null ? String((resource as Record<string, unknown>).worktreeId ?? "") : ""
+  const at = id.indexOf("::")
+  const path = at < 0 ? "" : id.slice(at + 2)
+  return isAbsolute(path) ? realPath(path) : null
 }
 
 // 짧은 출력(진입점의 orch cleanup worktree)의 줄 규칙. cleanup-sweep 은 이 스크립트를 경로로 불러 지금 줄을 읽는다
@@ -222,6 +231,53 @@ function lostConfigs(target: string, main: string): string[] {
   return lost.sort()
 }
 
+function shownNames(names: string[]): string {
+  return names.slice(0, CONFIGS_SHOWN).join(", ") + (names.length > CONFIGS_SHOWN ? ` 외 ${names.length - CONFIGS_SHOWN}개` : "")
+}
+
+// git 이 core.quotePath=true 로 낸 이름을 바이트로 되돌린다. ASCII 가 아닌 바이트와 제어 문자가 든 이름은 따옴표 안에 `\355` 처럼 적힌다.
+// 문자열로 바로 읽으면 UTF-8 이 아닌 이름의 바이트가 바뀌어 그 파일을 찾지 못한다
+function pathBytes(shown: string): Buffer {
+  if (!shown.startsWith('"')) return Buffer.from(shown)
+  const escapes: Record<string, string> = { a: "\x07", b: "\b", t: "\t", n: "\n", v: "\v", f: "\f", r: "\r" }
+  const text = shown.slice(1, -1).replace(/\\([0-7]{3}|.)/g, (_, code: string) => (code.length === 3 ? String.fromCharCode(parseInt(code, 8)) : (escapes[code] ?? code)))
+  return Buffer.from(text, "latin1")
+}
+
+// 머리 주석의 「숨긴 파일」 가운데 내용이 색인과 다른 것의 경로. 확인하지 못하면 던진다. git status 가 깨끗한 워크트리에서만 맞다.
+// 색인의 사본에서 숨김 표시를 지우고 git 에게 비교를 맡긴다. 줄바꿈 변환, 실행 권한, 링크를 git status 와 같게 보려는 것이다.
+// 사용자의 색인은 바꾸지 않는다. 색인 파일이 없으면 추적하는 파일이 없어 숨긴 파일도 없다
+function hiddenChanges(target: string): string[] {
+  const read = (args: string[], opts: { index?: string; input?: string } = {}, codes = [0]): RunResult => {
+    const done = gitIn(target, args, { timeoutMs: NO_LIMIT_MS, input: opts.input, env: opts.index ? { GIT_INDEX_FILE: opts.index } : undefined })
+    if (!codes.includes(done.code)) throw new Error(done.stderr.trim())
+    return done
+  }
+  const index = read(["rev-parse", "--path-format=absolute", "--git-path", "index"]).stdout.replace(/\n$/, "")
+  if (!existsSync(index)) return []
+  // `<표시> <모드> <해시> <단계>\t<경로>`. 표시가 소문자면 assume-unchanged, S 나 s 면 skip-worktree 다
+  const hidden = read(["-c", "core.quotePath=true", "ls-files", "-v", "--stage"])
+    .stdout.split("\n")
+    .filter((row) => /^[a-zS] /.test(row))
+    // sparse checkout 은 작업 폴더에 두지 않은 파일을 skip-worktree 로 표시한다
+    .filter((row) => !/^s /i.test(row) || lstatSync(Buffer.concat([Buffer.from(`${target}/`), pathBytes(row.slice(row.indexOf("\t") + 1))]), { throwIfNoEntry: false }))
+  if (!hidden.length) return []
+  const dir = mkdtempSync(join(tmpdir(), "orch-hidden-"))
+  try {
+    const copy = join(dir, "index")
+    copyFileSync(index, copy)
+    // 같은 내용으로 다시 넣으면 표시가 지워진다
+    read(["update-index", "--index-info"], { index: copy, input: hidden.map((row) => `${row.slice(2)}\n`).join("") })
+    // 다른 파일이 있으면 1 로 끝나고 `<경로>: needs update` 를 낸다
+    const done = read(["update-index", "--really-refresh"], { index: copy }, [0, 1])
+    const changed = [...done.stdout.matchAll(/^(.*): needs update$/gm)].map((m) => m[1])
+    if (done.code !== 0 && !changed.length) throw new Error(done.stderr.trim())
+    return changed
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 // 워크트리를 지우면 사라지는 파일이 있는 이유. 없으면 null 이다. main 은 주 checkout 이다. cleanup/steps/worktrees.ts 도 부른다.
 // 새 파일은 사용자의 status.showUntrackedFiles 설정과 관계없이 센다
 export function unsaved(target: string, main: string): string | null {
@@ -229,12 +285,18 @@ export function unsaved(target: string, main: string): string | null {
   if (status.code !== 0) return "커밋 안 된 변경이 있는지 확인하지 못했다"
   if (status.stdout.trim()) return "커밋 안 된 변경"
   try {
+    const hidden = hiddenChanges(target)
+    if (hidden.length)
+      return `커밋 안 된 변경(git status 에 안 보이게 숨긴 파일): ${shownNames(hidden)}. 다음: \`git update-index --no-skip-worktree <파일>\` 과 \`git update-index --no-assume-unchanged <파일>\` 로 다시 보이게 한 뒤 커밋해 push 하거나 버리고 다시 실행한다`
+  } catch (e) {
+    return `커밋 안 된 변경이 있는지 확인하지 못했다(${(e as Error).message.replace(/\s+/g, " ")})`
+  }
+  try {
     const lost = lostConfigs(target, main)
-    const names = lost.slice(0, CONFIGS_SHOWN).join(", ") + (lost.length > CONFIGS_SHOWN ? ` 외 ${lost.length - CONFIGS_SHOWN}개` : "")
     if (!lost.length) return null
     const linked = lost.some((path) => existsSync(join(main, path)) && endsInTarget(target, main, path))
     const warning = linked ? ". 주 checkout 의 링크가 이 워크트리를 가리키는 파일이 있다. 워크트리 안의 원본은 지우지 말고 주 checkout 에 실제 파일로 옮긴다" : ""
-    return `주 checkout 에 같은 내용이 없는 설정 파일(git 이 무시한다): ${names}. 남길 것은 옮기고 필요 없으면 지운 뒤 다시 정리한다${warning}`
+    return `주 checkout 에 같은 내용이 없는 설정 파일(git 이 무시한다): ${shownNames(lost)}. 남길 것은 옮기고 필요 없으면 지운 뒤 다시 정리한다${warning}`
   } catch (e) {
     return `git 이 무시하는 설정 파일을 확인하지 못했다(${(e as Error).message.replace(/\s+/g, " ")})`
   }
@@ -306,7 +368,7 @@ async function closeIdleShells(target: string, main: string, pids: string[], mer
   try {
     const rows = await allWorkers()
     claimed = new Set(rows.filter((row) => LIVE_DISPATCH.has(String(row.dispatchStatus))).flatMap((row) => [...rowHandles(row)]))
-    finished = rows.some((row) => given(row.dispatchId) && !LIVE_DISPATCH.has(String(row.dispatchStatus)) && worktreeOf(row).endsWith(`::${target}`))
+    finished = rows.some((row) => given(row.dispatchId) && !LIVE_DISPATCH.has(String(row.dispatchStatus)) && worktreeOf(row) === target)
   } catch (e) {
     if (!(e instanceof LookupError)) throw e
     out("유휴 셸 터미널을 닫지 않는다: worker 목록 조회 실패")
@@ -358,6 +420,52 @@ function originKept(repo: string, origin: string, mergedHead: string, verifySpec
   if (left.code !== 0) return "원격에 없는 커밋 조회 실패"
   const unique = left.stdout.split("\n").filter((commit) => commit && !(mergedHead && git(repo, ["merge-base", "--is-ancestor", commit, mergedHead]).code === 0))
   return unique.length ? `원격에 없는 커밋 ${unique.length} 개` : null
+}
+
+// 이 저장소의 워크트리에서 멈춘 `git rebase --update-refs` 가 함께 옮길 브랜치인지. 지우면 그 rebase 를 이어 갈 수 없다.
+// `git branch -D` 는 이것을 보고 거절하지만 push 를 받는 쪽은 보지 않는다. 읽지 못하면 던진다
+function heldByRebase(repo: string, ref: string): boolean {
+  const found = git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+  if (found.code !== 0) throw new Error(found.stderr.trim())
+  const common = found.stdout.trim()
+  const trees = join(common, "worktrees")
+  const states = [common, ...(existsSync(trees) ? readdirSync(trees).map((name) => join(trees, name)) : [])].map((dir) => join(dir, "rebase-merge", "update-refs"))
+  return states.some((state) => existsSync(state) && readFileSync(state, "utf8").split("\n").includes(ref))
+}
+
+// 브랜치를 지우는 push 가 사용자의 설정과 훅에 따라 달라지지 않게 한다. `git branch -D` 는 아래를 보지 않는다.
+// 받는 쪽은 -c 를 물려받지 않아 실행 명령에 따로 준다. 다른 워크트리가 체크아웃한 브랜치는 어느 설정에서나 거절하게 한다
+const NO_HOOKS = "core.hooksPath=/dev/null"
+const PUSH_CONFIG = [NO_HOOKS, "push.gpgSign=false", "push.pushOption=", "push.recurseSubmodules=no"]
+const RECEIVE_CONFIG = [NO_HOOKS, "receive.denyDeletes=false", "receive.denyCurrentBranch=refuse", "receive.denyDeleteCurrent=refuse", "receive.autogc=false"]
+const RECEIVE_PACK = `git ${RECEIVE_CONFIG.map((pair) => `-c ${pair}`).join(" ")} receive-pack`
+
+// 브랜치가 확인한 끝 커밋(checked)에 그대로 있을 때만 지우고 결과를 낸다. 이미 없는 브랜치면 아무 줄도 내지 않는다.
+// 이 저장소 자신에게 보내는 push 로 지운다. --force-with-lease 가 옛 값을 확인하며 지워 비교와 삭제 사이에 생긴 커밋도 잃지 않는다.
+// `git branch -D` 는 옛 값을 확인하지 않고, `git update-ref -d` 는 다른 워크트리가 쓰거나 rebase 하는 브랜치도 지운다. 이 push 는 그런 브랜치를 거절한다.
+function deleteBranch(repo: string, branch: string, checked: string): void {
+  const ref = `refs/heads/${branch}`
+  try {
+    if (heldByRebase(repo, ref)) {
+      out(`브랜치 남김 ${branch}: 진행 중인 rebase 가 함께 옮길 브랜치다`)
+      return
+    }
+  } catch (e) {
+    out(`브랜치 남김 ${branch}: 진행 중인 rebase 를 확인하지 못했다(${(e as Error).message})`)
+    return
+  }
+  const done = git(repo, [...PUSH_CONFIG.flatMap((pair) => ["-c", pair]), "push", `--receive-pack=${RECEIVE_PACK}`, `--force-with-lease=${ref}:${checked}`, repo, `:${ref}`])
+  const tip = git(repo, ["rev-parse", "--verify", "-q", ref])
+  if (tip.code !== 0) {
+    if (done.code !== 0) return
+    // `git branch -D` 처럼 추적 설정도 지운다. 없으면 실패하고 할 일이 없다
+    git(repo, ["config", "--remove-section", `branch.${branch}`])
+    out(`deleted branch ${branch}`)
+    return
+  }
+  const why = /\[(?:remote )?rejected\].*\((.*)\)/.exec(done.stderr)?.[1] ?? done.stderr.trim().split("\n")[0]
+  const refused = done.code === 0 ? "git 이 지우지 않았다" : `git 이 거절했다(${why})`
+  out(`브랜치 남김 ${branch}: ${tip.stdout.trim() === checked ? refused : "확인한 뒤 끝 커밋이 바뀌었다"}`)
 }
 
 export const OPTIONS = {
@@ -482,6 +590,8 @@ async function executeMain(argv: string[]): Promise<number> {
     waited++
   }
 
+  // refusal 이 확인하는 HEAD 다. 먼저 읽어야 확인하는 사이에 생긴 커밋도 달라진 것으로 보인다
+  const checked = git(target, ["rev-parse", "--verify", "-q", "HEAD"]).stdout.trim()
   const refused = refusal(target, repo, mergedHead)
   if (refused) {
     out(refused)
@@ -498,12 +608,14 @@ async function executeMain(argv: string[]): Promise<number> {
   if (values["delete-branch"] && branch) {
     const kept = attachedBranchKept(repo, branch)
     if (kept) out(`브랜치 남김 ${branch}: ${kept}`)
-    else if (git(repo, ["branch", "-D", branch]).code === 0) out(`deleted branch ${branch}`)
+    else deleteBranch(repo, branch, checked)
   }
   if (origin) {
+    // originKept 가 커밋을 확인하기 전에 읽는다
+    const tip = git(repo, ["rev-parse", "--verify", "-q", `refs/heads/${origin}`]).stdout.trim()
     const kept = originKept(repo, origin, mergedHead, verifySpec)
     if (kept) out(`브랜치 남김 ${origin}: ${kept}`)
-    else if (git(repo, ["branch", "-D", origin]).code === 0) out(`deleted branch ${origin}`)
+    else deleteBranch(repo, origin, tip)
   }
   // 워크트리는 이미 지웠다. Docker 정리가 무엇으로 실패해도 종료 코드를 바꾸지 않는다
   try {

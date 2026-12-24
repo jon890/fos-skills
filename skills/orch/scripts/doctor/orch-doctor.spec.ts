@@ -1827,6 +1827,74 @@ describe("저장소 판정", () => {
     )
   })
 
+  describe("개선 후보 알림과 휴지통의 순서", () => {
+    const run = (more: string[] = [], opts: Parameters<typeof doctor>[1] = {}) => doctor(["--skip-version", "--skip-questions", "--skill-dir", skill, ...more], opts)
+    const text = (status: string) =>
+      renderFeedback("고친 문제", {
+        스킬: "orch (SKILL.md)",
+        대상: "이 저장소",
+        상황: "실행 중",
+        문제: "반복 실패",
+        "바라는 기능": "검사",
+        근거: "log:1",
+        판단: "기준별 근거",
+        상태: status,
+      })
+    let file: string
+    let trashed: string
+
+    beforeEach(() => {
+      file = join(tmp, ".orch", "feedback", "done.md")
+      trashed = join(tmp, "feedback-trash", basename(tmp), "done.md")
+      write(file, text("기각(해결됨)"))
+    })
+
+    test("알림을 내기 전에 doctor 가 끊기면 후보가 남아 다음 doctor 가 알린다", async () => {
+      // 개선 후보를 본 뒤의 단계가 이 파일을 폴더로 읽다 끝난다
+      const broken = join(tmp, ".orch", "hooks")
+      write(broken, "")
+      const cut = await run()
+      assert.equal(cut.code, 1, cut.stdout)
+      assert.match(cut.stderr, /ENOTDIR/)
+      assert.doesNotMatch(cut.stdout, /FEEDBACK-NOTICE/)
+      assert.equal(existsSync(file), true)
+      rmSync(broken)
+      assert.match((await run()).stdout, /^FEEDBACK-NOTICE 고친 문제: 기각\(해결됨\)$/m)
+      assert.equal(existsSync(file), false)
+      assert.equal(existsSync(trashed), true)
+    })
+
+    test("--dry-run 은 알리기만 하고 옮기지 않는다", async () => {
+      write(`${file}.sent`, "")
+      write(join(dirname(file), "second.md"), text("기각(해결됨)"))
+      assert.match((await run(["--dry-run"])).stdout, /^FEEDBACK-NOTICE 고친 문제: 기각\(해결됨\)$/m)
+      assert.equal(existsSync(file), true)
+      assert.equal(existsSync(`${file}.sent`), true)
+      assert.equal(existsSync(join(tmp, "feedback-trash")), false)
+    })
+
+    test("옮기지 못하면 알림 뒤에 그 파일을 알린다", async () => {
+      write(join(tmp, "feedback-trash"), "폴더가 아니다")
+      const r = await run()
+      assert.equal(r.code, 0, r.stderr)
+      assert.match(r.stdout, /^FEEDBACK-NOTICE 고친 문제[^]*^FEEDBACK-TRASH-FAIL \S+done\.md /m)
+      assert.equal(existsSync(file), true)
+    })
+
+    test("알리는 사이에 후보의 판정이 바뀌었으면 옮기지 않는다", async () => {
+      // 개선 후보를 본 뒤의 단계(worker-list 의 형식 확인)에서 다른 세션이 후보로 되돌린다
+      const reopened = join(tmp, "reopened.md")
+      write(reopened, text("후보"))
+      const reopen = `if (process.argv.includes('worker-list')) require('node:fs').copyFileSync(${JSON.stringify(reopened)}, ${JSON.stringify(file)})\n`
+      linkBin(join(tmp, "reopen-bin"), "orca", reopen + FAKE_ORCA.replace(/^#![^\n]*\n/, ""))
+      const r = await run([], { env: { ORCA: join(tmp, "reopen-bin", "orca") } })
+      assert.match(r.stdout, /^FEEDBACK-NOTICE 고친 문제: 기각\(해결됨\)$/m)
+      assert.equal(readFileSync(file, "utf8"), text("후보"))
+      assert.equal(existsSync(trashed), false)
+      assert.equal(r.code, 0, r.stderr)
+    })
+  })
+
   test("개선 후보의 깨진 링크는 건너뛰고 doctor 가 나머지 검사를 계속한다", async () => {
     const dir = join(tmp, ".orch", "feedback")
     write(join(dir, "old.md"), "옛 메모\n")
