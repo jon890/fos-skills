@@ -57,8 +57,8 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 // 마일스톤 항목(stages 칸이 있는 항목, core/milestones.ts)은 위 규칙 대신 사건으로 단계를 끝낸다:
 //     - pr 칸의 PR 이 열려 있으면 [pr] 단계를 끝낸다. [pr] 단계가 없는 묶음(기본 「PR 머지」 한 줄)은 그 줄에 PR 번호를 적고 머지 때 끝낸다
 //     - 머지됐으면 위와 같이 마지막 PR 인지 판정하고 lib/board/board-ops.ts 의 mergedOps 로 [pr], [merge] 단계를 끝낸다.
-//       판정하지 못하면(gh 조회 실패는 빼고) 마지막 PR 로 본다. 단, 판정 규칙이 없어 판정하지 못한 경우에는 모든 단계가 끝났고,
-//       열린 PR·작업 중 worker·남은 일 줄이 없을 때만 닫는다(lib/pr/last-pr.ts 의 closeUnjudged. finish-pr.ts 도 같은 조건을 쓴다). 그 밖에는 닫지 않고 판정 가능한 단계를 반영한다.
+//       판정하지 못하면(gh 조회 실패는 빼고) 이 머지로 모든 단계가 끝나고 열린 PR·작업 중 worker·남은 일 줄이 없을 때만 마지막 PR 로 보고 닫는다
+//       (lib/pr/last-pr.ts 의 closeUnjudged. finish-pr.ts 도 같은 조건을 쓴다). 그 밖에는 이 머지의 단계와 pr 칸을 그대로 두고 다음 틱에 다시 판정한다.
 //       pr 칸에 다른 열린 PR 이 있으면 같은 업무의 후속 PR 로 보고, 머지된 PR 의 단계와 열린 PR 의 [pr] 단계는 계속 반영한다.
 //       마일스톤 항목은 마지막 PR 이어도 done 지점 전이면 doing 으로 남아 잘못 본 값이 업무 완료로 번지지 않는다.
 //       마지막 PR 은 pr 칸에 두고 merged-pr 에도 적어 다음 틱에 다시 판정하지 않는다.
@@ -165,11 +165,10 @@ import type { BoardSettings } from "../lib/board/milestones.ts"
 import { pidFileAlive } from "../lib/process.ts"
 import type { LastPrRules, LastPrVerdict } from "../lib/pr/last-pr.ts"
 import type { WorkerRow } from "../core/board-workers.ts"
-import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines, settledOp, type FeatureAdvance } from "../lib/board/feature-advance.ts"
+import { advanceProblem, changedFiles, featureAdvance, hasFeaturePr, mergedOnlyOp, rowChangeLines, settledOp, stageHoldLine, type FeatureAdvance } from "../lib/board/feature-advance.ts"
 import { featurePlanProblem, finalFeatureStageFinished, isFeatureItem } from "../core/feature-stages.ts"
 import { outside } from "../lib/github/outside.ts"
 import { mergeStageHold, type ChangedFile, type MergeStageHold } from "../core/merge-stage.ts"
-import { isObject } from "../core/json.ts"
 import { boardPath } from "../lib/board/board-file.ts"
 import { transact } from "../../../../modules/work-board/store.ts"
 import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
@@ -291,6 +290,12 @@ function stepNumbers(ops: BoardOp[], id: string): number[] {
   return ops.flatMap((op) => (op.kind === "step" && op.id === id ? [Number(op.number)] : []))
 }
 
+// 머지 반영 기록(auto-undo)이 있는 항목의 상태나 worktree 칸만 바꾸는 동작에 기록에 더하는 표시를 붙인다(머리 주석의 「되돌리기 표시」)
+function extendUndo(item: Record<string, unknown>, ops: BoardOp[]): BoardOp[] {
+  const undo = item["auto-undo"] as { kind?: unknown; pr?: unknown } | undefined
+  if (!undo || typeof undo !== "object" || typeof undo.kind !== "string" || !undo.pr) return ops
+  return ops.map((op) => (autoExtendable(op) ? ({ ...op, auto: autoFlag(`${undo.kind}:${undo.pr}`, true) } as BoardOp) : op))
+}
 const stepOp = (id: string, number: number | string): BoardOp => ({ kind: "step", id, number: String(number) })
 
 // 닫는 갈래마다 보는 남은 일. 적힌 것이 하나라도 남으면 닫지 않고, 적지 않은 것은 남아도 닫는다. 닫는 조건은 여기서만 고친다.
@@ -643,11 +648,7 @@ export function main(argv: string[]): number {
       taskRef: (title: string): string | null => look.ask(`task-ref:${title}`, () => prTaskRef(repo, title)),
       // 기능 단계 반영은 안에서 gh 와 git 으로 설계 표를 읽는다. 입력이 같으면 결과가 같으므로 입력 전체를 키로 둔다
       // 머지 PR 의 바뀐 파일(core/merge-stage.ts). 읽지 못하면 null 이고 막지 않는다
-      prFiles: (pr: string): ChangedFile[] | null =>
-        look.ask(`pr-files:${pr}`, () => {
-          const got = jsonResult<{ files?: unknown }>(github().pulls.viewJson(pr, "files", { cwd: repo, lookup: "pr-files" }))
-          return got.ok && Array.isArray(got.data?.files) ? got.data.files.filter((file): file is ChangedFile => isObject(file) && typeof file.path === "string") : null
-        }),
+      prFiles: (pr: string): ChangedFile[] | null => look.ask(`pr-files:${pr}`, () => changedFiles(repo, pr)),
       featureAdvance: (it: BoardItem, steps: BoardStep[], source: string | { report: string }) => {
         const key = createHash("sha256")
           .update(JSON.stringify([it, steps, source]))
@@ -678,6 +679,7 @@ export function main(argv: string[]): number {
     }
     const q = queries(look)
     const { stateFor, snapshotFor } = q
+    // 이 저장소가 맡지 않는 항목이다. 아무것도 쓰지 않는다
     const skip = (): Decision => ({ skip: true, cmds: [], finish: false, logs, notice: null, reflected: null })
     const cmds: BoardOp[] = []
     const after: BoardOp[] = []
@@ -746,6 +748,9 @@ export function main(argv: string[]): number {
     }
     if (typeof item.worktree === "string" && item.worktree && gone(item.worktree) && !workerRows.some((row) => row.status === "working" && row.worktree === item.worktree))
       cmds.push({ kind: "set", id, fields: { worktree: "" } })
+    // 머지나 보고를 반영하지 못해 다음 틱으로 미룰 때 쓸 결정. 단계는 두고, 앞에서 정한 worker 줄과 워크트리 칸은 저장한다. 그 사실은 단계 판정과 무관하다
+    const rowOps = [...cmds]
+    const rowsOnly = (): Decision => ({ skip: false, cmds: extendUndo(item, rowOps), finish: false, logs, notice: null, reflected: null })
     const old = (Array.isArray(item.details) ? item.details : []) as Detail[]
     const reportSteps = !SKIP_STATUS.has(String(item.status)) && old.some((detail) => isWorkerReportStep(textOf(detail))) ? itemSteps(item) : []
     const reportStep = reportSteps.find((step) => !step.done && isWorkerReportStep(step.text))
@@ -824,7 +829,7 @@ export function main(argv: string[]): number {
       const plan = q.featureAdvance({ ...item, id }, steps, source)
       if (!plan || advanceProblem(plan)) {
         out(skipLine(id, { ...item, id }, steps, source, plan?.problem))
-        return skip()
+        return rowsOnly()
       }
       advance = plan
       bases.push({ by: "feature", left: { featureStage: plan.status !== "done" } })
@@ -1045,15 +1050,8 @@ export function main(argv: string[]): number {
         unlinkedNotice(num)
       } else if (merged && !hold && hasFeaturePr(item, num) && (stageHold = mergeStageHold({ ...item, id }, itemSteps(item), num, () => q.prFiles(num))) !== null) {
         // 머리 주석의 「걸린 단계만 반영」. 단계는 그대로 두고 머지만 기록해 다음 틱에 다시 판정하지 않는다
-        const where = stageHold.steps.join(",")
-        if (stageHold.kind === "closed")
-          out(withNext(`BOARD ${id} merge-not-advanced PR #${num} 걸린 단계 ${where} 가 이미 끝나 다음 단계로 넘기지 않는다`, `orch board show ${id} 로 다음 단계를 확인하고 빠졌으면 add-step 한다`))
-        else
-          out(
-            `BOARD-SYNC-SKIP ${id} stage-mismatch: PR #${num} 은 기능 spec 을 새로 만든 PR 인데 worker 줄이 단계 ${where}(${stageHold.owned.join(",") || "-"})를 가리킨다. 그 단계를 끝내지 않고 머지만 기록한다. 이 PR 로 끝난 단계면 orch board step ${id} <번호> done 으로 끝낸다`,
-          )
-        const remaining = [...prNumbers(item.pr)].filter((one) => one !== num).join(", ")
-        cmds.push({ kind: "set", id, fields: { pr: remaining, "merged-pr": [...new Set([...prNumbers(item["merged-pr"]), num])].join(", ") } })
+        out(stageHoldLine(id, num, stageHold))
+        cmds.push(mergedOnlyOp({ ...item, id }, num))
         hold = true
       } else if (merged && !hold && hasFeaturePr(item, num)) {
         const steps = itemSteps(item)
@@ -1061,14 +1059,14 @@ export function main(argv: string[]): number {
         // 설계 표가 깨졌거나 머지 커밋을 읽지 못하면 이 항목만 건너뛰고 다음 틱에 다시 읽는다
         if (!plan || advanceProblem(plan)) {
           out(skipLine(id, { ...item, id }, steps, num, plan?.problem))
-          return skip()
+          return rowsOnly()
         }
         if (plan.featureUnknown) {
           const notice = withNext(`BOARD ${id} feature-unknown`, `orch board set ${id} --feature <폴더> 로 채운다`)
           if (short()) brief(notice)
           else out(notice)
         }
-        // 줄 지문을 계산한 상태로 머지를 먼저 반영하고 같은 틱의 시각 대기는 뒤에 처리한다.
+        // 머지를 먼저 반영하고 같은 틱의 시각 대기는 뒤에 처리한다. 끝낼 단계를 이 틱에 읽은 줄로 계산했기 때문이다
         advance = plan
         bases.push({ by: "feature", left: { featureStage: plan.status !== "done" } })
         autoPr = num
@@ -1113,7 +1111,7 @@ export function main(argv: string[]): number {
           }
         } else if (settings !== null) {
           // 같은 칸에 다른 열린(또는 머지됐지만 아직 반영하지 않은) PR 이 남았으면 마지막 PR 이 아니다. 판정 함수와 배포를 보지 않고 자기 묶음만 끝낸다.
-          // 한 틱에 머지 하나만 반영한다. 반영 명령이 이 틱의 줄 지문을 쓰므로 둘을 한 번에 쓰면 뒤 명령이 거절된다
+          // 한 틱에 머지 하나만 반영한다. 끝낼 단계와 남은 PR 을 이 틱에 읽은 줄로 계산하므로, 둘째 머지는 다음 틱에 반영된 줄로 다시 계산한다
           const remaining = otherPrs()
           if (absorbed) {
             after.push(...absorbedMergeOps({ ...item, details }, steps, own, num, { doneAfter, remaining, kinds }))
@@ -1264,11 +1262,8 @@ export function main(argv: string[]): number {
         return reflectPr && !links.has(op) ? withAutoOps(kept, `merge:${reflectPr}`) : kept
       }),
     )
-    const undo = item["auto-undo"] as { kind?: unknown; pr?: unknown } | undefined
     // 단계를 끝내거나 항목을 닫는 묶음은 다른 일의 반영이라 머지 기록에 더하지 않는다
-    if (!reflectPr && undo && typeof undo === "object" && typeof undo.kind === "string" && undo.pr && !finish && !commands.some((op) => op.kind === "step" || op.kind === "feature-advance")) {
-      commands = commands.map((op) => (autoExtendable(op) ? ({ ...op, auto: autoFlag(`${undo.kind}:${undo.pr}`, true) } as BoardOp) : op))
-    }
+    if (!reflectPr && !finish && !commands.some((op) => op.kind === "step" || op.kind === "feature-advance")) commands = extendUndo(item, commands)
     return { skip: false, cmds: commands, finish, logs, notice: staleNotice, reflected }
   }
 

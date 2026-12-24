@@ -849,3 +849,27 @@ test("항목에서 제외한 PR 의 머지는 못 맞춘 머지로 알리지 않
   assert.doesNotMatch(r.result.stdout, /BOARD-UNMATCHED/)
   assert.deepEqual(Object.keys(withRun(repoRunner, () => unmatchedRecords(tmp)).a), ["8"])
 })
+
+test("기능 단계를 확인하지 못해 머지나 보고 반영을 건너뛰어도 이번 틱에 받은 worker 의 끝남은 줄에 적는다", async () => {
+  mkdirSync(join(tmp, "ended"), { recursive: true })
+  states["78"] = "MERGED"
+  const details = [step("1. 기능 implementation 1/1", false), step("2. 수동 확인", false)]
+  const merged = {
+    id: "merged",
+    status: "doing",
+    feature: "docs/features/b",
+    pr: 78,
+    workers: [worker("impl", "ended", "d1", { pr: 78, "feature-steps": "1,2", status: "done" }), worker("review", "ended", "d2")],
+    details,
+  }
+  const reported = { id: "reported", status: "doing", feature: "docs/features/b", workers: [worker("impl", "ended", "d3", { "feature-steps": "1,2", "feature-report": "pending" })], details }
+  const got = await sync([merged, reported], ["--worker-ends", '{"d2":"lost","d3":"done"}'])
+  assert.equal(got.code, 0, got.result.stderr)
+  assert.match(got.result.stdout, /^BOARD-SYNC-SKIP merged /m)
+  assert.match(got.result.stdout, /^BOARD-SYNC-SKIP reported /m)
+  assert.equal((got.board.merged.workers as Json[])[1].status, "lost")
+  assert.equal((got.board.reported.workers as Json[])[0].status, "done")
+  assert.equal((got.board.reported.workers as Json[])[0]["feature-report"], "pending", "보고는 다음 틱에 다시 반영한다")
+  for (const item of [got.board.merged, got.board.reported]) assert.deepEqual(item.details, details)
+  assert.equal(got.board.merged["merged-pr"], undefined)
+})

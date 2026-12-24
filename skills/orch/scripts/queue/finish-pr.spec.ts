@@ -2159,6 +2159,20 @@ describe("finish-pr 보드 항목 찾기", { concurrency: 4 }, () => {
     assert.deepEqual(starting(c.calls(), "board set gov24-playbook done"), [])
   })
 
+  for (const text of ["1. [auto] 배포 스크립트 실행", "1. [ask] 운영 활성화"])
+    test(`번호 없는 남은 단계가 ${text.split(" ")[1]} 표시 줄이면 이 PR 의 단계로 보지 않고 항목을 열어 둔다`, async (t) => {
+      const c = setup(t)
+      const file = join(c.tmp, "marked.json")
+      const details = [{ text, done: false }]
+      writeFileSync(file, JSON.stringify({ items: [{ id: "task-x", status: "doing", pr: 77, branch: "feat/x", details }] }))
+      const r = await c.finish(["--board", file])
+      assert.equal(r.code, 0, both(r))
+      const [row] = JSON.parse(readFileSync(file, "utf8")).items
+      assert.deepEqual(row.details, details)
+      assert.equal(row.status, "doing")
+      assert.equal(row["merged-pr"], 77)
+    })
+
   test("PR 번호를 적지 않은 단계가 둘 이상 남으면 어느 단계인지 알 수 없어 단계도 항목도 그대로 둔다", async (t) => {
     const c = setup(t)
     const steps = [
@@ -2765,6 +2779,66 @@ test("설계 PR 의 마무리는 업무를 닫지 않고 다음 단계를 한 �
   assert.equal(replay.code, 0, both(replay))
   assert.equal(inputs(event).at(-1)?.last_of_task, false)
   assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "doing")
+})
+
+for (const args of [[], ["--complete"]])
+  test(`사람이 이미 끝낸 기능 단계의 PR 을 마무리하면 다음 단계를 더하지 않고 머지만 기록한다(${args.join("") || "판정 없음"})`, async (t) => {
+    const c = setup(t)
+    const file = join(c.tmp, "board.json")
+    const event = join(c.tmp, "event.jsonl")
+    hook(c, recorder(event))
+    const details = [{ text: "1. 기능 spec", done: true }]
+    const workers = [{ worktree: "wt", branch: "feat/x", role: "impl", pr: 77, status: "done", "feature-steps": "1" }]
+    writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", worktree: "wt", branch: "feat/x", feature: "docs/features/a", pr: 77, workers, details }] }))
+    for (let n = 0; n < 2; n++) {
+      const r = await c.finish([...args, "--board", file])
+      assert.equal(r.code, 0, both(r))
+      if (n === 0) assert.match(r.stdout, /^BOARD a merge-not-advanced PR #77 /m)
+      const [row] = JSON.parse(readFileSync(file, "utf8")).items
+      assert.deepEqual(row.details, details)
+      assert.equal(row.status, "doing")
+      assert.equal(row["merged-pr"], 77)
+      assert.equal(row.pr, undefined)
+      assert.equal(row["auto-undo"], undefined)
+    }
+    for (const input of inputs(event)) assert.equal(input.last_of_task, false)
+  })
+
+test("스펙을 새로 만든 PR 의 마무리는 worker 줄이 설계 단계를 가리켜도 그 단계를 끝내지 않는다", async (t) => {
+  const c = setup(t)
+  const file = join(c.tmp, "board.json")
+  const details = [
+    { text: "1. 기능 spec", done: true },
+    { text: "2. 기능 technical-design", done: false },
+  ]
+  const workers = [{ worktree: "wt", branch: "feat/x", role: "follow", pr: 77, status: "done", "feature-steps": "2" }]
+  writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", worktree: "wt", branch: "feat/x", feature: "docs/features/a", pr: 77, workers, details }] }))
+  const withFiles = (args: string[]) => {
+    const base = github()
+    const viewJson = ((n, fields, read) =>
+      fields === "files"
+        ? { ok: true, value: { files: [{ path: "docs/features/a/spec.md", changeType: "ADDED", additions: 50 }] } }
+        : base.pulls.viewJson(n, fields, read)) as GitHub["pulls"]["viewJson"]
+    return withGitHub({ ...base, pulls: { ...base.pulls, viewJson } }, () => main(args))
+  }
+  const r = await c.finish(["--complete", "--board", file], {}, "77", withFiles)
+  assert.equal(r.code, 0, both(r))
+  const [row] = JSON.parse(readFileSync(file, "utf8")).items
+  assert.deepEqual(row.details, details)
+  assert.equal(row["merged-pr"], 77)
+  assert.equal(row["auto-undo"], undefined)
+  assert.match(r.stdout, /^BOARD-SYNC-SKIP a stage-mismatch: PR #77 /m)
+})
+
+test("이미 끝난 마지막 기능 단계의 PR 을 마무리하면 항목을 닫는다", async (t) => {
+  const c = setup(t)
+  const file = join(c.tmp, "board.json")
+  const details = [{ text: "1. 기능 docs-consolidate", done: true }]
+  const workers = [{ worktree: "wt", branch: "feat/x", role: "impl", pr: 77, status: "done", "feature-steps": "1" }]
+  writeFileSync(file, JSON.stringify({ items: [{ id: "a", status: "doing", worktree: "wt", branch: "feat/x", feature: "docs/features/a", pr: 77, workers, details }] }))
+  const r = await c.finish(["--complete", "--board", file])
+  assert.equal(r.code, 0, both(r))
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done")
 })
 
 test("PR 나눔 표가 있는 설계 PR 의 마무리는 PR 줄을 만들고, PR 줄에 걸린 PR 의 마무리는 그 줄을 머지됨으로 바꾼다", async (t) => {

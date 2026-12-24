@@ -71,7 +71,7 @@
 //     단 보드 항목은 판정하지 못했어도(gh 조회 실패는 제외) lib/pr/last-pr.ts 의 closeUnjudged 조건을 모두 만족하면 마지막 PR 로 닫는다.
 //     board-sync.ts 와 같은 조건이다. 업무 번호 규칙이 없는 저장소의 PR 하나짜리 일이 머지 뒤에도 doing 으로 남지 않게 한다.
 //     tellMerged 가 종료를 확인한 dispatch 의 구현·후속 줄만 작업 중으로 세지 않는다(그 줄의 pr 이 비었거나 이 PR 이다).
-//     옛 단계 항목의 어느 단계도(끝난 단계 포함) PR 번호를 적지 않았고 남은 단계가 하나뿐이면 그 단계를 이 PR 의 단계로 본다.
+//     옛 단계 항목의 어느 단계도(끝난 단계 포함) PR 번호를 적지 않았고 표시([auto], [ask], [wait]) 없는 단계 하나만 남았으면 그 단계를 이 PR 의 단계로 본다.
 //     항목을 닫을 때만 그 단계를 끝낸다. 남은 단계가 둘 이상이면 고르지 않고 지금처럼 둔다
 //     연동 요청의 항목은 last_of_task 와 지시서 정리를 항목을 닫을 수 있는지로 정하되, 마지막 PR 이 아니라고 판정했으면 거짓이다.
 //     --intermediate 만 예외로, 이번에 반영해 항목을 닫거나 이미 닫은 항목을 다시 마무리하면 참이다(열어 둔 항목을 다시 실행해 닫으면 거짓).
@@ -170,8 +170,9 @@ import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { markFinishStarted, markMergedAt } from "../lib/queue/finish-marks.ts"
 import { recordUnmatched } from "../lib/board/board-unmatched.ts"
+import { mergeStageHold } from "../core/merge-stage.ts"
 import { featureMergePlan, finalFeatureStageFinished, isFeatureItem } from "../core/feature-stages.ts"
-import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines, settledOp, type FeatureAdvance } from "../lib/board/feature-advance.ts"
+import { advanceProblem, changedFiles, featureAdvance, hasFeaturePr, mergedOnlyOp, rowChangeLines, settledOp, stageHoldLine, type FeatureAdvance } from "../lib/board/feature-advance.ts"
 import { absorbedIds, itemById, prNumbers, NOTE, detailText, reflectedPrs } from "../core/board.ts"
 import { withoutEvidence } from "../core/evidence.ts"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
@@ -836,7 +837,7 @@ function setBoardDone(args: Args, repo: string, item: string): boolean | "held" 
   const got = boardRow(args, repo, item)
   const waits = got?.steps.filter((step) => !step.done && parseStepMark(step.text)?.mark === "wait") ?? []
   if (waits.length > 0) {
-    log(`보드 ${item} 는 끝나지 않은 wait 단계가 남아 done 으로 바꾸지 않는다: ${waits.map((step) => `${step.number}. ${step.text}`).join(", ")}`)
+    log(`보드 ${item} 는 끝나지 않은 wait 단계가 남아 done 으로 바꾸지 않는다: ${waits.map((step) => step.text).join(", ")}`)
     return "held"
   }
   return board(args, repo, [{ kind: "set", id: item, status: "done", fields: { worktree: "", pr: "" }, next: [""] }], true) === true
@@ -914,11 +915,12 @@ const WRITE_BOARD: BoardFinish = { preview: false, allowClose: true }
 // 판정하지 못했어도 closeUnjudgedItem 이 닫아도 된다고 하면 마지막 PR 로 본다
 // 판정하지 못한 PR 의 옛 단계 항목에서 글에 PR 번호가 없는 이 PR 의 단계. 끝난 단계까지 어느 단계도 PR 번호를 적지 않았고,
 // 남은 단계가 하나뿐일 때만 그 단계다. 끝난 단계에 PR 번호가 있으면 그 항목은 PR 단계를 번호로 적으므로 남은 번호 없는 단계는 수동 단계다. 업무 번호 규칙이 없는 저장소의 PR 하나짜리 항목은 단계 글에 PR 번호를 적지 않아
-// 머지 뒤에도 단계가 남고 항목이 doing 으로 남았다(PR #1094). 남은 단계가 둘 이상이거나 wait 단계면 추정하지 않는다.
+// 머지 뒤에도 단계가 남고 항목이 doing 으로 남았다(PR #1094). 남은 단계가 둘 이상이면 추정하지 않는다.
+// [auto], [ask], [wait] 표시가 있는 단계는 다음에 할 일이나 승인, 기다림이라 이 PR 이 끝낸 일로 보지 않는다
 function soleOpenStep(steps: BoardStep[]): number | null {
   if (steps.some((step) => /#\d/.test(withoutEvidence(step.text)))) return null
   const open = steps.filter((step) => !step.done)
-  return open.length === 1 && parseStepMark(open[0].text)?.mark !== "wait" ? open[0].number : null
+  return open.length === 1 && !parseStepMark(open[0].text)?.mark ? open[0].number : null
 }
 
 function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict, own: Own, managed: boolean, mode: BoardFinish): "done" | "doing" | false {
@@ -1119,6 +1121,8 @@ async function finish(args: Args, repo: string): Promise<number> {
   let advance: FeatureAdvance | null = null
   // 기능 반영을 계산할 때 읽은 줄 지문. 잠금 안의 보드가 같을 때만 쓴다
   let advanceRev: { rev: string; prRev: string } | null = null
+  // 걸린 단계가 이미 끝났거나 어긋나 단계는 두고 머지만 기록할 반영(core/merge-stage.ts). line 은 코디네이터가 볼 줄이다
+  let held: { op: BoardOp; line: string } | null = null
   // 합친 기능 항목을 이번에 닫지 못하게 하는 남은 일
   let advanceLeft: string | null = null
   // 이미 반영한 PR 의 마무리를 다시 실행했고, 열어 둔 연동 요청의 합친 기능 항목에 남은 일이 없어 이번에 닫는다
@@ -1172,20 +1176,27 @@ async function finish(args: Args, repo: string): Promise<number> {
           advanceRev = { rev: linesRev(row), prRev: prRowsRev(row) }
         }
       } else {
-        // 마지막 PR 이 아니라고 판정했으면(--intermediate 포함) 마지막 구현 단계를 닫지 않는다(lib/board/feature-advance.ts)
-        const planned = featureAdvance(repo, row, got.steps, args.pr, { laterPr: () => verdict.known && !verdict.last })
-        if (!planned) return fail(`보드 ${candidate.id} 의 기능 단계를 확인하지 못했다`)
-        // 설계 표가 깨졌거나 머지 커밋을 읽지 못했다. 고치거나 다시 실행하면 문서를 다시 읽는다
-        if (advanceProblem(planned)) return fail(`보드 ${candidate.id} 에 PR ${args.pr} 의 PR 나눔 표를 반영하지 못했다. ${planned.problem}`)
-        advance = planned
-        // 배포나 산출물 정리가 끝나지 않은 연동 요청은 아래에서 보드를 고치지 않고 끝나므로 남은 일을 보지 않는다
-        if (absorbedIds(row).length > 0 && planned.lastStage && !(managed && (!deployed || handoffProblem))) {
-          advanceLeft = absorbedLeft(args, repo, row, planned.done, { ended }, managed)
-          advance = { ...planned, op: settledOp(planned, advanceLeft === null), status: advanceLeft === null ? "done" : "doing" }
+        // 보드 맞추기와 같이 걸린 단계를 먼저 본다. 이미 끝난 단계가 마지막 단계면 더할 다음 단계가 없으므로 아래 반영으로 항목을 닫는다
+        const stageHold = mergeStageHold(row, got.steps, args.pr, () => changedFiles(repo, args.pr))
+        if (stageHold && !(stageHold.kind === "closed" && featureMergePlan(row, got.steps, args.pr, [])?.lastStage)) {
+          held = { op: mergedOnlyOp(row, args.pr), line: stageHoldLine(row.id, args.pr, stageHold) }
+          last = false
+        } else {
+          // 마지막 PR 이 아니라고 판정했으면(--intermediate 포함) 마지막 구현 단계를 닫지 않는다(lib/board/feature-advance.ts)
+          const planned = featureAdvance(repo, row, got.steps, args.pr, { laterPr: () => verdict.known && !verdict.last })
+          if (!planned) return fail(`보드 ${candidate.id} 의 기능 단계를 확인하지 못했다`)
+          // 설계 표가 깨졌거나 머지 커밋을 읽지 못했다. 고치거나 다시 실행하면 문서를 다시 읽는다
+          if (advanceProblem(planned)) return fail(`보드 ${candidate.id} 에 PR ${args.pr} 의 PR 나눔 표를 반영하지 못했다. ${planned.problem}`)
+          advance = planned
+          // 배포나 산출물 정리가 끝나지 않은 연동 요청은 아래에서 보드를 고치지 않고 끝나므로 남은 일을 보지 않는다
+          if (absorbedIds(row).length > 0 && planned.lastStage && !(managed && (!deployed || handoffProblem))) {
+            advanceLeft = absorbedLeft(args, repo, row, planned.done, { ended }, managed)
+            advance = { ...planned, op: settledOp(planned, advanceLeft === null), status: advanceLeft === null ? "done" : "doing" }
+          }
+          // 업무의 마지막 PR 인지는 보드 항목을 닫을지와 따로 정한다. 합친 항목에 다른 할 일이 남아도 이 업무의 PR 은 끝났다
+          last &&= planned.lastStage
         }
         advanceRev = { rev: linesRev(row), prRev: prRowsRev(row) }
-        // 업무의 마지막 PR 인지는 보드 항목을 닫을지와 따로 정한다. 합친 항목에 다른 할 일이 남아도 이 업무의 PR 은 끝났다
-        last &&= planned.lastStage
       }
     }
   }
@@ -1224,9 +1235,18 @@ async function finish(args: Args, repo: string): Promise<number> {
     let closed = false
     // 번호로 준 항목(--board-id)은 바로 닫지만, 합친 항목은 다른 작업의 단계가 남을 수 있어 단계별로 반영한다
     const byStep = managed || item?.by !== "id" || absorbedIds(candidate).length > 0
-    const stages = !advance && !alreadyReflected && item && byStep ? milestoneStages(args, repo, item.id) : null
-    const tagged = item && !advance && !alreadyReflected && byStep && taggedBoardItem(args, repo, item.id)
-    if (advance && item) {
+    const stages = !advance && !held && !alreadyReflected && item && byStep ? milestoneStages(args, repo, item.id) : null
+    const tagged = item && !advance && !held && !alreadyReflected && byStep && taggedBoardItem(args, repo, item.id)
+    if (held && item) {
+      if (mode.preview) return false
+      // 보드 맞추기처럼 되돌리기 기록 없이 쓴다. 단계를 바꾸지 않아 되돌릴 것이 없다
+      const rev = advanceRev!
+      if (board(args, repo, [held.op], false, (ops) => sameLinesPlan(item.id, rev.rev, ops, rev.prRev)) !== true) {
+        problems.push(`보드 ${item.id} 에 PR ${args.pr} 의 머지를 기록하지 못했다. 다시 실행해 현재 단계를 읽는다`)
+        return false
+      }
+      out(held.line)
+    } else if (advance && item) {
       // 합친 항목의 다른 PR 은 위의 absorbedLeft 가 이미 봤다
       if (advance.status === "done" && managed && (!mode.allowClose || (candidate && absorbedIds(candidate).length === 0 && otherPrs(repo, candidate, args.pr).length > 0))) return false
       if (mode.preview) return advance.status === "done"
@@ -1326,7 +1346,7 @@ async function finish(args: Args, repo: string): Promise<number> {
     const lastReason =
       managed && advanceLeft !== null
         ? `합친 항목에 ${advanceLeft}`
-        : advance && !advance.lastStage
+        : held || (advance && !advance.lastStage)
           ? "다음 기능 단계가 남아 있다"
           : managed && verdict.last && !last && deployed && !handoffProblem
             ? "요청 보드에 마칠 일이 남아 있다"
