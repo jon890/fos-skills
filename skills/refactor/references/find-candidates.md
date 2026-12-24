@@ -18,6 +18,8 @@ SCOPE="."
 git log -n 300 --no-merges --name-only --pretty=format: -- "$SCOPE" | grep . | sort | uniq -c | sort -rn | head -30
 ```
 
+횟수가 많은 파일은 `git log -p` 로 무엇이 바뀌었는지 확인한다. 주석이나 형식만 바뀐 것은 자주 바뀐 곳으로 치지 않는다.
+
 둘러보기 전에 저장소 지침, 범위에 걸린 ADR, 용어 문서(`GLOSSARY.md` 나 저장소 지침이 가리키는 문서)를 읽는다.
 
 ## 둘러보기
