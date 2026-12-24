@@ -73,10 +73,11 @@ test("원격 셸은 전송 파일을 git 색인에 올리고 검사 임시 폴�
 
 test("처음 쓰는 의존성은 잠금 파일 해시 아래에 설치하고 검사를 시작하기 전에 링크한다", (t) => {
   const repo = tempDir("remote-deps-", t)
-  assert.equal(lockHash(repo), null)
+  const sent = () => true
+  assert.equal(lockHash(repo, sent), null)
   writeFileSync(join(repo, "package.json"), "{}\n")
   writeFileSync(join(repo, "package-lock.json"), '{"lockfileVersion":3}\n')
-  const hash = lockHash(repo)
+  const hash = lockHash(repo, sent)
   assert.match(hash ?? "", /^[0-9a-f]{64}$/)
   const script = remoteScript(["./check.sh"], "nonce", { lockHash: hash })
   assert.ok(script.includes(`c="$HOME/.cache/orch-remote/deps/${hash}"`))
@@ -85,6 +86,30 @@ test("처음 쓰는 의존성은 잠금 파일 해시 아래에 설치하고 검
     script,
     /mkdir -p "\$c" && node -e "fs\.renameSync\(process\.argv\[1\], process\.argv\[2\]\)" "\$t\/node_modules" "\$c\/node_modules"[\s\S]+ln -s "\$c\/node_modules" node_modules[\s\S]+'\.\/check.sh'/,
   )
+})
+
+test("git 이 무시해 보내지 않는 package-lock.json 은 없는 것으로 보고 원격에서 설치하지 않는다", (t) => {
+  const repo = tempDir("remote-ignored-lock-", t)
+  const git = new MemoryGit()
+  assert.equal(git.run(["init", "-q"], { cwd: repo }).code, 0)
+  for (const [name, body] of [
+    [".gitignore", "package-lock.json\n"],
+    ["package.json", "{}\n"],
+    ["package-lock.json", '{"lockfileVersion":3}\n'],
+  ])
+    writeFileSync(join(repo, name), body)
+  const hashOf = () => {
+    const files = packList(repo, (_exe, args) => {
+      const got = git.run(args)
+      return { ...got, status: got.code }
+    })
+    return lockHash(repo, (path) => files.includes(path))
+  }
+  assert.equal(hashOf(), null)
+  // 원격 셸이 보내지 않은 파일을 복사하다 70 으로 끝나지 않는다
+  assert.doesNotMatch(remoteScript(["./check.sh"], "nonce", { lockHash: hashOf() }), /package-lock\.json/)
+  writeFileSync(join(repo, ".gitignore"), "")
+  assert.match(hashOf() ?? "", /^[0-9a-f]{64}$/)
 })
 
 test("원격 node 와 JDK 버전이 다르거나 없으면 검사 시작 전에 준비 실패로 끝낸다", () => {
@@ -235,7 +260,10 @@ test("remote.deps 폴더의 lock 파일로 npm 과 pnpm 을 구분하고 package
   assert.ok("manager" in web && "manager" in root)
   assert.deepEqual([web.dir, web.manager, web.version], ["web", "pnpm", "12.25.1"])
   assert.deepEqual([root.dir, root.manager, root.version], [".", "npm", undefined])
-  assert.equal(root.hash, lockHash(repo))
+  assert.equal(
+    root.hash,
+    lockHash(repo, () => true),
+  )
   writeFileSync(join(repo, "web/pnpm-lock.yaml"), "lockfileVersion: '9.0'\n# changed\n")
   const [changed] = planOf(repo)
   assert.ok("manager" in changed && changed.hash !== web.hash, "lock 이 바뀌면 다른 캐시를 쓴다")

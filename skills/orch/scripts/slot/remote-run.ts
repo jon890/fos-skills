@@ -26,7 +26,7 @@
 //        한계: 맥에서 무시 대상인데 `git add -f` 로 추적한 파일은 보내지만 원격에서는 추적하지 않는다. 맥에서 물려받은 GIT_DIR 류 환경 변수는 지운다.
 //        원격에 git 이 없으면 준비 실패다
 //     4. 설정의 remote.node 가 있으면 원격 `node --version` 을 앞자리부터 맞춰 본다
-//     5. 워크트리 루트에 package-lock.json 이 있으면 `~/.cache/orch-remote/deps/<lockfile sha256>` 에 `npm ci --ignore-scripts` 로 한 번 설치해 두고
+//     5. 보낼 파일에 워크트리 루트의 package-lock.json 이 있으면(lockHash) `~/.cache/orch-remote/deps/<lockfile sha256>` 에 `npm ci --ignore-scripts` 로 한 번 설치해 두고
 //        node_modules 를 링크로 건다. 원격에 남는 것은 이 의존성 캐시와 아래 Gradle 캐시뿐이다(스펙 REQ11)
 //        설정의 remote.deps 가 있으면 루트 대신 그 목록의 폴더를 설치한다(depsPlan, depsLines). 이때는 node_modules 를 캐시하지 않는다.
 //        workspace 의 상대 링크(node_modules/<패키지> -> ../packages/<패키지>)가 캐시를 만든 다른 실행의 폴더를 가리켜 옛 코드를 검사하기 때문이다.
@@ -533,9 +533,10 @@ export function pack(worktree: string, files: string[]): Buffer {
   return done.stdout
 }
 
-export function lockHash(worktree: string): string | null {
+// 루트 package-lock.json 의 sha256. has 는 depsPlan 과 같이 보낼 파일인지다. git 이 무시해 보내지 않는 lock 은 원격에 없으므로 없는 것으로 본다
+export function lockHash(worktree: string, has: (path: string) => boolean): string | null {
   const lock = join(worktree, "package-lock.json")
-  if (!existsSync(lock)) return null
+  if (!has("package-lock.json") || !existsSync(lock)) return null
   return createHash("sha256").update(readFileSync(lock)).digest("hex")
 }
 
@@ -685,10 +686,10 @@ export function runRemote(
   let body: Buffer
   let files: string[]
   let deps: Deps[]
+  const has = (path: string) => files.includes(path)
   try {
     files = packList(worktree)
-    const sent = new Set(files)
-    deps = depsPlan(worktree, remote.deps, (path) => sent.has(path))
+    deps = depsPlan(worktree, remote.deps, has)
     const failed = depsFailure(deps)
     if (failed) return Promise.resolve(failed)
     body = pack(worktree, files)
@@ -700,7 +701,7 @@ export function runRemote(
     node: remote.node,
     jdk: remote.jdk,
     browsers: remote.browsers,
-    lockHash: lockHash(worktree),
+    lockHash: lockHash(worktree, has),
     gradleHash: gradleHash(worktree, files),
     dir,
     deps,

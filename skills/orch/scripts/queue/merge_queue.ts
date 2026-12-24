@@ -266,6 +266,9 @@
 // 머지 직전의 체크, HEAD, Draft 는 늘 새로 읽는다. GraphQL 의 PR 조회(gh pr view)가 실패하면 MERGE_QUEUE_GH_RETRIES 번(기본 3)까지 MERGE_QUEUE_GH_RETRY_SECONDS 초(기본 10)
 // 간격으로 다시 부른다. 일시 실패로 CI 를 통과한 PR 이 「체크 조회 실패」 로 보류되지 않게 하기 위해서다.
 //
+// 닫힌 출력: `| head -1` 처럼 읽는 쪽이 먼저 닫혀도 남은 출력만 버리고 큐를 끝까지 돌려 원래 종료 코드를 낸다(outliveReaders).
+// 머지 전 명령과 정리처럼 출력을 물려받던 자식은 닫힌 파이프를 직접 쥐지 않게 큐가 출력을 받아 다시 쓴다(relayChild).
+//
 // 신호: SIGTERM 이나 SIGINT 를 받으면 진행 중인 자식(`PR:명령`, --threads-cmd, 정리, 이벤트의 핸들러)에 TERM 을 보내고,
 // 2초 뒤에도 살아 있으면 KILL 을 보낸다. 핸들러는 프로세스 그룹 전체에 보낸다(lib/proc.ts 의 stopChildren).
 // 그 뒤 사본을 지우고 128 + 신호 번호로 끝난다. 그 사이에는 새 자식을 띄우지 않고, 머지와 base 합치기, base 옮기기,
@@ -310,18 +313,22 @@
 // MERGE_QUEUE_SLEEP_SCALE 는 모든 대기 시간에 곱할 배율이다(기본 1). tests 가 0 으로 둔다.
 
 import { guardWrite } from "../lib/coordinator/main-guard.ts"
-import { existsSync, realpathSync, writeFileSync } from "node:fs"
+import { spawn } from "node:child_process"
+import type { ChildProcess, StdioOptions } from "node:child_process"
+import { closeSync, existsSync, fstatSync, openSync, realpathSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import { ConfigError } from "../lib/config.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { MERGE_NEXT, RUN } from "../lib/help/queue.ts"
 import { nextAction, withNext } from "../lib/help/next.ts"
+import { killGraceMs } from "../lib/env.ts"
 import { repoArgProblem } from "../lib/git.ts"
 import { allowLocalProblem } from "../lib/pr/local-work.ts"
 import { claimPrs, refusal, releaseClaim } from "../lib/queue/pr-claim.ts"
 import type { Claim } from "../lib/queue/pr-claim.ts"
-import { run, signalCode, stopChildren, withRun } from "../lib/proc.ts"
+import { childEnv, inheritCode, run, signalCode, spawnFailure, stopChildren, trackChild, withRun, withRunInherit } from "../lib/proc.ts"
+import type { InheritRunner } from "../lib/proc.ts"
 import { TURN_PHASES } from "../lib/queue/queue-turn.ts"
 import { afterQueue, stopOnConfig, sweep } from "./steps/finish.ts"
 import { finishJoined } from "./steps/handover.ts"
@@ -369,7 +376,7 @@ let exiting = false
 function onSignal(signal: NodeJS.Signals): void {
   if (exiting) return
   exiting = true
-  void finishActiveQueue(signal, stopChildren, (code) => process.exit(code))
+  void finishActiveQueue(signal, stopChildren, (code) => void relaysDone().then(() => process.exit(code)))
 }
 
 export function finishActiveQueue(signal: NodeJS.Signals, stop: typeof stopChildren, exit: (code: number) => void): Promise<void> {
@@ -503,10 +510,154 @@ export function directRun(entry: string | undefined, flag: boolean | undefined):
   return Boolean(flag || (entry && existsSync(entry) && realpathSync(entry) === fileURLToPath(import.meta.url)))
 }
 
+type Output = { on(event: "error", listener: (error: NodeJS.ErrnoException) => void): unknown; removeAllListeners(event: "error"): unknown }
+
+// 닫힌 파이프의 fd 를 /dev/null 로 바꾼다. 그대로 두면 그 뒤에 출력을 물려받는 자식이 SIGPIPE 나 EPIPE 로 죽는다.
+// Node 에는 dup2 가 없다. 닫은 직후 여는 파일이 가장 작은 빈 번호를 받는 것을 쓴다
+export function toNull(fd: number): void {
+  closeSync(fd)
+  openSync("/dev/null", "w")
+}
+
+// 읽는 쪽이 stdout 이나 stderr 를 먼저 닫아도 이 프로세스를 끝내지 않는다. 진입점만 부른다(merge-with-finish.ts 도 쓴다).
+// orch 진입점이 --import 로 넣은 lib/stdout-pipe.ts 는 EPIPE 에 process.exit(0) 을 불러 남은 PR 과 finally 를 건너뛰므로 그 처리기를 뗀다
+export function outliveReaders(
+  outputs: [Output, number][] = [
+    [process.stdout, 1],
+    [process.stderr, 2],
+  ],
+  discard: (fd: number) => void = toNull,
+): void {
+  for (const [stream, fd] of outputs) {
+    let discarded = false
+    stream.removeAllListeners("error")
+    stream.on("error", (error) => {
+      if (error.code !== "EPIPE") throw error
+      // 밀린 쓰기마다 오류가 온다. 두 번 바꾸지 않는다
+      if (discarded) return
+      discarded = true
+      discard(fd)
+    })
+  }
+}
+
+// 큐의 출력(1, 2)이 파이프인지와 둘이 같은 파이프인지(`2>&1`)
+export type Piped = { out: boolean; err: boolean; same: boolean }
+function pipedOutputs(): Piped {
+  const [out, err] = [1, 2].map((fd) => {
+    const stat = fstatSync(fd)
+    return { piped: stat.isFIFO() || stat.isSocket(), id: `${stat.dev}:${stat.ino}` }
+  })
+  return { out: out.piped, err: err.piped, same: out.piped && err.piped && out.id === err.id }
+}
+
+// 자식에게 진짜 파이프를 주는 명령줄. Node 의 "pipe" 는 소켓이라 자식이 Linux 에서 /dev/stdout, /dev/stderr 를 열지 못한다.
+// 그래서 bash 가 cat 으로 가는 파이프를 만들고 같은 pid 로 명령을 이어받는다. 큐의 두 출력이 같은 파이프면 자식도 한 파이프를 써서 쓴 순서를 지킨다.
+// 옮기는 쪽은 명령이 신호를 받고 마지막으로 쓰는 줄까지 옮기게 신호를 무시한다. 큐가 끝나 쓸 곳이 없어지면 나머지를 읽어서 버린다.
+// 그러지 않으면 명령이 남긴 백그라운드 작업이 큐가 끝난 뒤 다음 줄을 쓰다 SIGPIPE 로 죽는다. 그 작업이 끝나면 옮기는 쪽도 끝난다
+export function relayArgv(argv: string[], piped: Piped): string[] {
+  const cat = "trap '' HUP INT TERM PIPE; cat 2>/dev/null; exec cat >/dev/null 2>&1"
+  const out = piped.out ? ` > >(${cat})` : ""
+  const err = piped.same ? " 2>&1" : piped.err ? ` 2> >(exec >&2; ${cat})` : ""
+  return ["bash", "-c", `exec "$@"${out}${err}`, "bash", ...argv]
+}
+
+// 자식이 끝난 뒤 백그라운드 손자가 출력을 쥐고 있으면 이만큼 조용할 때, 계속 쓰면 최대 이만큼만 기다린다. 그 뒤 출력도 큐가 도는 동안은 옮기고, 큐가 끝난 뒤에는 버린다(relayArgv)
+const RELAY_QUIET_MS = 500
+const RELAY_MAX_MS = 2_000
+const relaying = new Set<Promise<unknown>>()
+
+// 신호로 끝낼 때 자식이 마지막으로 쓴 출력을 마저 옮긴다. 읽는 쪽이 멈춰 있어도 RELAY_MAX_MS 뒤에는 끝낸다
+async function relaysDone(): Promise<void> {
+  if (relaying.size === 0) return
+  await Promise.race([Promise.allSettled(relaying), new Promise((resolve) => setTimeout(resolve, RELAY_MAX_MS))])
+}
+
+type Sink = { write(chunk: Buffer | string, done?: () => void): unknown }
+type Spawn = (argv: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; stdio: StdioOptions }) => ChildProcess
+export type RelayWorld = { piped: () => Piped; spawn: Spawn; stdout: Sink; stderr: Sink }
+const relayWorld: RelayWorld = {
+  piped: pipedOutputs,
+  spawn: (argv, opts) => spawn(argv[0], argv.slice(1), opts),
+  stdout: process.stdout,
+  stderr: process.stderr,
+}
+
+// runInherit 의 자식을 띄우고, 파이프로 가는 출력은 받아서 큐가 다시 쓴다. 진입점이 withRunInherit 로 건다.
+// 물려주면 읽는 쪽이 이미 닫힌 것을 큐가 모르는 채 자식이 SIGPIPE 로 죽어 정상 PR 을 보류한다(Linux 는 빈 쓰기에 EPIPE 를 내지 않는다).
+// 터미널과 파일은 닫힐 읽는 쪽이 없어 그대로 물려준다. 종료 코드, 시간 제한, 신호는 runInherit 와 같다
+export function relayChild(argv: string[], opts: Parameters<InheritRunner>[1], world: RelayWorld = relayWorld): ReturnType<InheritRunner> {
+  const piped = world.piped()
+  const relay = piped.out || piped.err
+  const done = new Promise<{ code: number; timedOut: boolean }>((resolve) => {
+    let timedOut = false
+    let writing = 0
+    let lastWrite = 0
+    let timer: NodeJS.Timeout | undefined
+    let killTimer: NodeJS.Timeout | undefined
+    let quietTimer: NodeJS.Timeout | undefined
+    const child = world.spawn(relay ? relayArgv(argv, piped) : argv, {
+      cwd: opts.cwd,
+      env: childEnv(opts.env),
+      stdio: ["inherit", piped.out ? "pipe" : "inherit", piped.err ? "pipe" : "inherit"],
+    })
+    trackChild(child, false)
+    const finish = (code: number) => {
+      for (const one of [timer, killTimer, quietTimer]) clearTimeout(one)
+      // 손자가 쥔 파이프 때문에 큐가 끝나지 못하는 일이 없게 한다
+      for (const source of [child.stdout, child.stderr]) (source as { unref?: () => void } | null)?.unref?.()
+      resolve({ code, timedOut })
+    }
+    // 다 쓸 때까지 더 읽지 않는다. 큰 출력을 메모리에 쌓지 않고 자식이 읽는 쪽의 속도에 맞춰 기다리게 한다
+    const pass = (source: ChildProcess["stdout"], sink: Sink) =>
+      source?.on("data", (chunk: Buffer) => {
+        source.pause()
+        writing++
+        sink.write(chunk, () => {
+          writing--
+          lastWrite = Date.now()
+          source.resume()
+        })
+      })
+    pass(child.stdout, world.stdout)
+    pass(child.stderr, world.stderr)
+    child.on("error", (e: NodeJS.ErrnoException) => {
+      if (child.pid !== undefined) return
+      world.stderr.write(`${spawnFailure(argv, e, "", "").stderr}\n`)
+      finish(e.code === "ENOENT" ? 127 : 1)
+    })
+    child.on("exit", (status, signal) => {
+      clearTimeout(timer)
+      clearTimeout(killTimer)
+      const code = inheritCode(timedOut, { status, signal })
+      if (!relay) return finish(code)
+      const exited = Date.now()
+      child.once("close", () => finish(code))
+      const check = () => {
+        const now = Date.now()
+        if (writing === 0 && (now - Math.max(exited, lastWrite) >= RELAY_QUIET_MS || now - exited >= RELAY_MAX_MS)) return finish(code)
+        quietTimer = setTimeout(check, 50)
+      }
+      check()
+    })
+    timer = setTimeout(() => {
+      timedOut = true
+      child.kill("SIGTERM")
+      killTimer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+      }, killGraceMs())
+    }, opts.timeoutMs ?? 60_000)
+  })
+  relaying.add(done)
+  void done.then(() => relaying.delete(done))
+  return done
+}
+
 if (directRun(process.argv[1], import.meta.main)) {
+  outliveReaders()
   process.on("SIGTERM", onSignal)
   process.on("SIGINT", onSignal)
-  main(process.argv.slice(2)).then(
+  withRunInherit(relayChild, () => main(process.argv.slice(2))).then(
     (code) => {
       process.exitCode = code
     },
