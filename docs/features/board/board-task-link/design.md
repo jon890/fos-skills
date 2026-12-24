@@ -51,10 +51,7 @@ flowchart TD
 
 ### 보드 항목 칸
 
-| 칸 | 값 | 쓰는 때 |
-| --- | --- | --- |
-| `task` | `http`, `https` 로 시작하는 업무 주소 | `orch board set --task`, 띄울 때 지시서에 주소가 있으면, 루프의 주소 만들기 |
-| `task-ref` | 업무 번호. 공백과 줄바꿈이 없다. 어댑터가 맞춘 꼴이다(`한글-프로젝트/458`, `PROJ-12`) | `orch board set --task-ref`, 띄울 때, PR 연결 때 |
+업무 주소 `task` 와 업무 번호 `task-ref` 를 둔다. 값의 꼴과 쓰는 때는 [`board.schema.ts`](../../../../modules/work-board/board.schema.ts) 의 `Item` 이 정의한다.
 
 ### 업무 칸이 비었을 때만 쓰기
 

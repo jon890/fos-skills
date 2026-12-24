@@ -18,7 +18,7 @@ export type VerifyRecord = {
   at: string
   // 만든 쪽 세션. CLAUDE_CODE_SESSION_ID, ORCA_TERMINAL_HANDLE 가운데 먼저 있는 값이고 없으면 null
   session: string | null
-  // HEAD 가 다른 검증 워크트리와 겹친 적이 있는 커밋. 상대가 먼저 지워져도 그 커밋의 검증 결과가 누구 것인지 모른다는 사실을 남긴다. 겹친 적이 없으면 없다
+  // HEAD 가 다른 검증 워크트리나 detached 워크트리와 겹친 적이 있는 커밋. 상대가 먼저 지워져도 그 커밋의 검증 결과가 누구 것인지 모른다는 사실을 남긴다. 겹친 적이 없으면 없다
   shared?: string[]
 }
 

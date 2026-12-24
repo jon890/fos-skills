@@ -126,10 +126,6 @@ orch 안의 의존 방향은 명령 → `lib` → `core` 다([orch 층 나누기
 
 기록은 저장소의 orch 상태 폴더에 있는 `store/records/test-times.jsonl` 이다. 한 줄이 실행 하나다. 칸의 뜻은 [`test-times.schema.ts`](../../../../skills/orch/scripts/core/test-times.schema.ts) 가 갖는다. 상태 파일을 아직 `state/` 에 두는 저장소는 그 아래에 같은 이름으로 둔다.
 
-```json
-{"v":1,"source":"ci","run":"47630911297","sha":"…","at":"2026-12-06T09:11:31Z","totalSec":712.4,"files":{"skills/orch/tests/launch-worker.spec.ts":161.2},"failed":["…"],"machine":null}
-```
-
 - **전체 시간은 형식마다 뜻이 다르다.** 이 저장소의 형식은 shard 마다 걸린 시간을 더한다. JUnit 은 그 값이 결과 파일에 없어 묶음(testsuite) 시간을 더한다. 동시에 돈 묶음의 시간도 모두 더해져 값이 더 커진다. 같은 15분이라도 JUnit 쪽이 더 엄격하므로 저장소 설정 `total_sec` 으로 맞춘다(DECISION11).
 - **실패한 파일은 시간을 적지 않는다**(스펙 DECISION13).
 - **같은 CI 실행은 한 줄만 둔다.** 다시 돌려 끝난 시각이 늦어지면 그 줄을 새 결과로 바꾼다.
