@@ -1,5 +1,11 @@
 # CHANGELOG: spec
 
+## 0.10.0 (2026-12-24)
+
+- 제품, 구조, 스키마, ADR, 흐름, 용어집의 양식과 자리, 옮기는 순서를 `references/project-docs.md` 한곳에 모았어요.
+- 용어집의 자리를 `docs/glossary.md` 하나로 정했어요. 루트 `GLOSSARY.md` 는 고칠 때 옮겨요.
+- 호환성: 저장소에 자기 양식이 있어도 이 양식을 먼저 써요. 제품 문서 양식은 `templates/project-docs/prd.md` 로 옮겼어요.
+
 ## 0.9.3 (2026-12-23)
 
 - 스펙 검사에서 한국어 검사 명령을 뺐어요. Claude Code 는 편집 훅이 `.md` 를 검사해요. Codex 에는 편집 훅이 없어요.

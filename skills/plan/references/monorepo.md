@@ -72,6 +72,7 @@ node "$PLAN_SKILL_DIR/scripts/adr-docs.ts" supersede "$OLD_ADR" --by "$NEW_ADR" 
 ```
 
 - `supersede` 가 status, 대체 표시, 폴더 이동, 링크 고침, 색인과 `check` 까지 한다. 절차는 [ADR 규칙의 대체와 이동](../../technical-design/references/adr-rules.md#대체와-이동)이 소유한다.
+- `--changed-since` 는 이 PR 이 고친 제품, 구조, 스키마, 흐름 문서와 용어집, 새 ADR 의 [공통 양식](../../spec/references/project-docs.md#검사)도 본다. 하위 프로젝트의 `docs/` 도 같다.
 - `PR 밖 위반:` 아래 줄은 고치지 않는다. 링크 없는 ADR 식별자(`ADR_UNLINKED`)는 후보 경로를 보고 작성자가 링크를 건다.
 - 색인 생성을 켠 저장소는 `INDEX.md` 를 직접 고치지 않는다.
 

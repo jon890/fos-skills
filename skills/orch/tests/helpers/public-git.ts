@@ -5,6 +5,9 @@
 //   remote get-url origin, symbolic-ref --short refs/remotes/origin/HEAD, ls-remote(--symref HEAD 와 refs/heads/<브랜치>), fetch,
 //   cat-file -e/blob, ls-tree -z, read-tree, hash-object -w --stdin, update-index --add --cacheinfo, write-tree, commit-tree,
 //   diff --name-only/--name-status(-M, -z, a...b), merge-base, rev-list <c> --not ..., log -1 --format=%B, push origin <c>:refs/heads/<b>, merge-tree --write-tree, rev-parse <c>^{tree}
+// 조각 갱신 PR(lib/setup/fragment-pr.ts)이 부르는 것:
+//   grep -l -z -F -e <글> <커밋> -- *.md, ls-tree -z <커밋> -- <파일들>, hash-object --stdin, log --format=%H%x1f%P%x1f%B%x1e <a>..<b>,
+//   rev-parse refs/remotes/origin/<브랜치>^{commit}
 // 실패를 꾸미려면 fail 에 argv 첫 낱말들을 넣는다(예: 'push').
 
 import { createHash } from "node:crypto"
@@ -25,6 +28,10 @@ export class PublicGit {
   remote: Record<string, string> = {}
   indexes = new Map<string, Tree>()
   pushes: Array<{ commit: string; branch: string }> = []
+  // fetch 하기 전의 refs/remotes/origin/<브랜치>. 없으면 원격과 같다
+  tracking: Record<string, string> = {}
+  // 다음 push 직전에 부른다. 다른 맥이 먼저 push 하는 경우를 꾸민다
+  beforePush: (() => void) | null = null
   calls: string[][] = []
   fail = new Set<string>()
   // 한 번만 실패시킬 명령. push 가 원격에는 닿았지만 응답을 잃은 경우는 lostPush 다
@@ -97,7 +104,17 @@ export class PublicGit {
         return ok(this.remote[branch] ? `${this.remote[branch]}\trefs/heads/${branch}\n` : "")
       }
       case "fetch":
+        delete this.tracking[(args.at(-1) ?? "").replace("refs/heads/", "")]
         return ok()
+      case "grep": {
+        const at = args.indexOf("-e")
+        const commit = args[at + 2]
+        const tree = this.treeOf(commit)
+        if (!tree) return bad("bad tree", 128)
+        // git 은 커밋을 뒤질 때 심볼릭 링크의 대상 글도 찾지만 여기 쓰는 링크에는 표지가 없다
+        const found = Object.keys(tree).filter((p) => p.endsWith(".md") && tree[p].text.includes(args[at + 1]))
+        return found.length ? ok(found.map((p) => `${commit}:${p}\0`).join("")) : bad("")
+      }
       case "cat-file": {
         if (args[1] === "-e") return this.treeOf(args[2]) ? ok() : bad("missing", 128)
         const text = this.blobs.get(args[2])
@@ -106,9 +123,11 @@ export class PublicGit {
       case "ls-tree": {
         const tree = this.treeOf(args[2])
         if (!tree) return bad("bad tree", 128)
+        // 폴더는 끝이 `/` 이고, 그 밖의 경로는 파일 이름이다
+        const wanted = args.slice(args.indexOf("--") + 1)
         const prefix = args.at(-1)!
         const out = Object.entries(tree)
-          .filter(([p]) => p.startsWith(prefix) && !p.slice(prefix.length).includes("/"))
+          .filter(([p]) => (args.includes("--") && wanted.includes(p)) || (p.startsWith(prefix) && !p.slice(prefix.length).includes("/")))
           .map(([p, f]) => {
             const blob = hash(f.text)
             this.blobs.set(blob, f.text)
@@ -193,9 +212,17 @@ export class PublicGit {
         }
         return ok([...this.ancestors(target)].filter((s) => !not.has(s)).join("\n"))
       }
-      case "log":
-        return ok(`${this.commits.get(args.at(-1)!)?.message ?? ""}\n`)
+      case "log": {
+        const [from, to] = args.at(-1)!.split("..")
+        if (!to) return ok(`${this.commits.get(from)?.message ?? ""}\n`)
+        const old = this.ancestors(from)
+        const rows = [...this.ancestors(to)].filter((s) => !old.has(s)).map((s) => [s, this.commits.get(s)!.parents.join(" "), `${this.commits.get(s)!.message}\n`].join("\x1f"))
+        return ok(rows.map((row) => `${row}\x1e\n`).join(""))
+      }
       case "push": {
+        const hook = this.beforePush
+        this.beforePush = null
+        hook?.()
         const [commit, ref] = args[2].split(":")
         const branch = ref.replace("refs/heads/", "")
         const before = this.remote[branch]
@@ -231,7 +258,9 @@ export class PublicGit {
         return mb ? ok(`${mb}\n`) : bad("no merge base")
       }
       case "rev-parse": {
-        const ref = args.at(-1)!.replace(/\^\{commit\}$/, "")
+        const name = args.at(-1)!.replace(/\^\{commit\}$/, "")
+        const branch = /^refs\/remotes\/origin\/(.+)$/.exec(name)?.[1]
+        const ref = branch === undefined ? name : (this.tracking[branch] ?? this.remote[branch] ?? "")
         return this.commits.has(ref) ? ok(`${ref}\n`) : bad("unknown revision", 128)
       }
       default:

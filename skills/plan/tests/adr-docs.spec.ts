@@ -62,6 +62,9 @@ function runWith(commands: Record<string, Command>, root: string, ...args: strin
   return { code: done.code, out: done.stdout.split("\n").filter(Boolean), err: done.stderr }
 }
 
+// 새로 더하는 ADR 은 양식의 필수 항목을 모두 갖춰야 한다
+const REST = "- **맥락**: 본문\n- **대안 기각**: 본문\n- **감당할 것**: 본문\n"
+
 function adr(id: string, title: string, extra = "", status = "accepted") {
   return `## ${id}: ${title}\n\n- **status**: \`${status}\`\n${extra}- **결정**: 본문\n`
 }
@@ -779,7 +782,7 @@ describe("ADR_POLICY_TYPE", () => {
   test("새로 더한 현행 ADR 의 decision-type 이 domain-policy 면 경고하고 종료 코드는 0 이다", () => {
     const root = repo({ "docs/adr/001-a.md": typed("ADR-001", "architecture") })
     git(root, "checkout", "-qb", "feature")
-    write(root, { "docs/adr/002-b.md": typed("ADR-002", "domain-policy") })
+    write(root, { "docs/adr/002-b.md": typed("ADR-002", "domain-policy") + REST })
     const r = run(root, "check", "--changed-since", "main")
     assert.equal(r.code, 0, r.out.join("\n"))
     const lines = warned(r.err)
@@ -864,7 +867,7 @@ describe("--changed-since", () => {
   test("ADR 을 더한 PR 이 색인을 고치지 않으면 걸린다", () => {
     const root = repo({ "docs/adr/001-a.md": adr("ADR-001", "가"), "docs/adr/INDEX.md": "- [ADR-001](001-a.md)\n" })
     git(root, "checkout", "-qb", "feature")
-    write(root, { "docs/adr/002-b.md": adr("ADR-002", "나") })
+    write(root, { "docs/adr/002-b.md": adr("ADR-002", "나") + REST })
     const r = run(root, "check", "--changed-since", "main")
     assert.deepEqual(r.out, ["docs/adr/INDEX.md:1: INDEX_DESYNC 색인에 없다: ADR-002"])
     assert.equal(r.code, 1)
