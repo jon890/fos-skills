@@ -21,7 +21,7 @@
 
 ## 저장 파일 목차
 
-`store/` 로 시작하는 경로는 orch 루트의 상태 파일이다. 폴더마다 절을 나눈다. 「그 밖의 파일」 의 경로도 orch 루트 기준이고, `.orch/board.json` 만 Git 작업 트리 기준이다. 옛 배치의 자리는 [orch 루트에 더하는 파일](#orch-루트에-더하는-파일)의 설명을 따른다.
+`store/` 로 시작하는 경로는 orch 루트의 상태 파일이다. 폴더마다 절을 나눈다. "그 밖의 파일" 의 경로도 orch 루트 기준이고, `.orch/board.json` 만 Git 작업 트리 기준이다. 옛 배치의 자리는 [orch 루트에 더하는 파일](#orch-루트에-더하는-파일)의 설명을 따른다.
 아직 옮기지 않은 형식은 아래 절의 표와 그 파일을 쓰는 코드의 머리 주석에 있다.
 
 <!-- stored-schemas:start node scripts/docs/render-schema-index.ts 가 만든다. 직접 고치지 않는다 -->
