@@ -1,6 +1,6 @@
 // 머신 폴더의 repo-visibility.json 의 형식. 읽고 쓰는 곳은 lib/private-words.ts 다. 쓰는 곳은 worker 커밋 훅, 머지 전 검사, doctor, 두 맥 경계 판정과 분배다.
 // 옆 파일에 쓴 뒤 rename 한다. 잠금은 없다. 쓰지 못해도 다음 조회가 다시 물을 뿐이다.
-// 읽는 함수는 private-words.ts 에 있다. 그 파일은 worker 워크트리의 훅 폴더에 혼자 복사돼 돌아 이 파일을 실행할 때 불러오지 못하고 타입만 가져간다.
+// 읽는 함수는 private-words.ts 에 있다. 그 파일은 worker 워크트리의 훅 폴더에 복사돼 Node 내장 모듈만으로 돌아 여기서는 타입만 가져간다. 이 파일도 함께 복사한다(lib/launch/commit-check.ts).
 
 export const STORED = {
   path: "~/.cache/orch/repo-visibility.json",
