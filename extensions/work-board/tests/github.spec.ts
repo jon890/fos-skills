@@ -8,7 +8,8 @@ import { join } from "node:path"
 import { test, type TestContext } from "node:test"
 import { gh } from "../../../skills/orch/scripts/lib/github/gh.ts"
 import { withRun, type RunResult } from "../../../skills/orch/scripts/lib/proc.ts"
-import { main, PR_ARGS } from "../bin/github.ts"
+import { main, PR_ARGS, PR_LIMIT } from "../bin/github.ts"
+import { PR_LIMIT as BOARD_PR_LIMIT, parsePullRequests, statusLine } from "../hooks/register.js"
 import { withEnv } from "./tool-io.ts"
 
 type Rule = { code?: number; stdout?: string; stderr?: string }
@@ -186,4 +187,32 @@ test("기존 .orch 가 있으면 ORCH_DIR 없이도 기존 orch 캐시 경로를
   assert.deepEqual(first, second)
   assert.equal(f.calls.length, 1)
   assert.ok(existsSync(join(f.dir, ".orch", "state", "gh", "cache")))
+})
+
+// 저장소에 열린 PR 이 count 개 있을 때 gh 가 --limit 만큼만 답하게 하고, 그 답으로 상태 줄을 만든다. 앞의 failing 개는 CI 실패다
+function statusWith(t: TestContext, count: number, failing = 0): string {
+  const f = fixture(t)
+  const open = Array.from({ length: count }, (_, i) => ({ number: i + 1, title: `PR ${i + 1}`, statusCheckRollup: i < failing ? [{ name: "Tests", conclusion: "FAILURE" }] : [] }))
+  f.setRule((argv) => ({ stdout: JSON.stringify(open.slice(0, Number(argv[argv.indexOf("--limit") + 1]))) }))
+  const done = f.run("prs")
+  assert.equal(done.code, 0, done.stderr)
+  assert.equal(f.calls.length, 1, "수를 따로 묻지 않고 한 번만 조회한다")
+  return statusLine([], { prs: parsePullRequests(done.stdout) })
+}
+
+test("열린 PR 이 38개면 상태 줄에 38 이 그대로 보인다", (t) => {
+  assert.equal(statusWith(t, 38, 3), "PR 38(CI 실패 3)   /board")
+})
+
+test("목록 길이가 한도와 같으면 PR 수와 CI 실패 수에 + 를 붙인다", (t) => {
+  assert.equal(statusWith(t, 100, 3), "PR 100+(CI 실패 3+)   /board")
+  assert.equal(statusWith(t, 130), "PR 100+   /board")
+})
+
+test("목록이 한도보다 하나라도 적으면 + 를 붙이지 않는다", (t) => {
+  assert.equal(statusWith(t, 99, 3), "PR 99(CI 실패 3)   /board")
+})
+
+test("창이 잘림을 판정하는 한도는 조회 한도와 같다", () => {
+  assert.equal(BOARD_PR_LIMIT, PR_LIMIT)
 })

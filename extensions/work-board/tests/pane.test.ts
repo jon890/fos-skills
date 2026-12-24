@@ -282,6 +282,57 @@ test("열린 PR 에 작성자를 붙이고, a 로 한 작성자의 PR 만 거른
   await ui.unmount()
 })
 
+// 열린 PR 이 count 개인 창. 앞의 두 PR 만 octocat 이 열었다
+async function mountPrs($, on, count) {
+  const list = JSON.stringify(
+    Array.from({ length: count }, (_, i) => ({
+      number: i + 1,
+      title: "PR " + (i + 1),
+      headRefName: "b" + (i + 1),
+      author: { login: i < 2 ? "octocat" : "teammate" },
+      mergeStateStatus: "CLEAN",
+      statusCheckRollup: [],
+    })),
+  )
+  await start($, on, (argv) => (String(argv[2]).endsWith("/github.ts") && argv[3] === "prs" ? { exitCode: 0, stdout: list, stderr: "" } : { exitCode: 1, stdout: "", stderr: "없음" }))
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" })
+  let first
+  for (let i = 0; i < 50 && !first; i++) first = await ui.find({ type: "Box", key: "pr-1" })
+  const box = async () => (await ui.find({ type: "Box", key: "live-prs" })).children as Drawn[]
+  return {
+    ui,
+    head: async () => textOf((await box())[0]),
+    shown: async () => (await box()).filter((child) => String(child.props.key).startsWith("pr-")).length,
+  }
+}
+
+test("열린 PR 이 한도만큼 오면 창의 수와 작성자로 거른 수에 + 를 붙인다", async ($, on) => {
+  const { ui, head } = await mountPrs($, on, 100)
+  expect(await head()).toBe("열린 PR  100+  ·  머지 가능 100+")
+  await ui.press({ key: "pr-author" })
+  expect(await head()).toBe("열린 PR  2+  ·  머지 가능 2+  ·  작성자 @octocat")
+  await ui.unmount()
+})
+
+test("열린 PR 이 30개를 넘으면 나머지를 접고 눌러서 펼치고 접는다", async ($, on) => {
+  const { ui, head, shown } = await mountPrs($, on, 38)
+  expect(await head()).toBe("열린 PR  38  ·  머지 가능 38")
+  expect(await shown()).toBe(30)
+  expect(await ui.find({ type: "Button", text: "나머지 PR 8개" })).toBeTruthy()
+  await ui.press({ key: "fold-live-prs-rest" })
+  expect(await shown()).toBe(38)
+  await ui.press({ key: "fold-live-prs-rest" })
+  expect(await shown()).toBe(30)
+  await ui.unmount()
+})
+
+test("열린 PR 이 30개면 접는 단추 없이 모두 보인다", async ($, on) => {
+  const { ui, shown } = await mountPrs($, on, 30)
+  expect(await shown()).toBe(30)
+  expect(await ui.find({ type: "Button", key: "fold-live-prs-rest" })).toBeFalsy()
+  await ui.unmount()
+})
+
 test("업무 주소가 있으면 제목의 업무 번호에, 저장소 주소를 읽었으면 PR 번호에 밑줄 친 링크를 건다", async ($, on) => {
   const task = "https://example.dooray.com/project/tasks/1234567890123456789"
   const board = JSON.stringify({
