@@ -60,6 +60,18 @@ const NESTED_PAREN = /\([^()]*\([^()]*\)/
 // 목록 항목. 이름과 설명을 엠대시로 나누는 용도가 규칙상 허용이라 DASH 검사에서 뺀다. \d 는 Python 처럼 유니코드 십진수다
 const LIST_ITEM = new RegExp(`^(?:[-*+]|\\p{Nd}+\\.)[${SPACE}]`, "u")
 
+// 단락을 끝내는 줄. Setext 제목 밑줄과 구분선이다
+const UNDERLINE = /^(?:=+|-+|(?:\*\s*){3,}|(?:_\s*){3,}|(?:-\s*){3,})$/
+const ITEM_MARK = /^(?:[-*+]|(\d{1,9})[.)])\s/
+// 진행 중인 단락(first 는 그 첫 줄)을 끊고 새 목록 항목을 여는 줄인지 본다.
+// 목록이 아닌 단락은 1 이 아닌 번호와 네 칸 넘게 들여쓴 표시로 끊기지 않는다(CommonMark)
+function startsItem(raw: string, body: string, first: string | undefined): boolean {
+  const item = ITEM_MARK.exec(body)
+  if (!item) return false
+  if (first !== undefined && ITEM_MARK.test(first)) return true
+  return !/^(?: {4}| {0,3}\t)/.test(raw) && (item[1] === undefined || Number(item[1]) === 1)
+}
+
 // 홈 경로의 물결표는 범위 표기가 아니다. \w 는 Python 처럼 유니코드 글자와 숫자와 밑줄이다
 const HOME_PATH = /~\/[\p{L}\p{N}_./-]+/gu
 
@@ -597,7 +609,11 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
       return
     }
 
+    // 목록 항목, 제목, 구분선은 새 단락이다. 취소선은 이 경계를 넘어 짝지어지지 않는다
+    const heading = HEADING.test(body)
+    if (heading || UNDERLINE.test(body) || startsItem(raw, body, para[0]?.[1])) flush()
     para.push([n, body])
+    if (heading) flush()
 
     if (NESTED_PAREN.test(line)) found.push({ path, line: n, code: "NEST", message: "괄호 2겹 중첩: 별도 문장으로 나눈다" })
 
