@@ -7,10 +7,19 @@
 //     worker 가 한도 화면이나 선택 창에 있어 보내지 않았으면(종료 코드 6) `WAITING` 으로 적고, 보내거나 dispatch 가 끝날 때까지 틱마다 다시 본다. 다시 보내다 전송 오류(5)나 시간 초과(124)가 나도 `WAITING` 을 둔다.
 //     닫힌 PR 은 다음 틱의 ci 에 없으므로, PR 이나 worker 목록을 읽지 못했거나 워크트리 목록이 비었으면(git 이 실패한 것일 수 있다) `WAITING` 으로 적어 다음 틱에 다시 보고
 //     errors 의 merged@<주 Run> 에 이유를 둔다(errors.ts 머리 주석의 「오류 줄 억제」)
+// 머지 뒤 커밋: 같은 틱에 원격 브랜치마다 머지한 HEAD 뒤에 올라온 커밋이 있는지 본다. 루프의 다른 단계가 fetch 해 둔 refs/remotes/origin 만 읽고 GitHub 를 더 부르지 않는다.
+//     머지한 HEAD 는 머지 큐가 검증 기록에 남긴 merge 사건에서 읽는다. 큐를 거치지 않은 머지는 위 「머지 알림」 의 조회가 함께 읽어 `head:<PR>` 로 적어 둔 것을 쓴다.
+//     새 커밋이 있으면 주 Run 에 PR 번호, 브랜치, 커밋 수와 제목을 바로 보내고 끝 커밋을 `late:<PR>` 로 적는다. 같은 끝 커밋은 다시 알리지 않고, 보내지 못하면 적지 않아 다음 틱에 다시 보낸다.
+//     머지하고 LATE_MS 가 지난 PR, 기준 브랜치와 오래 쓰는 브랜치, 열린 PR 이 있는 브랜치는 보지 않는다. 설계는 docs/features/merge/unread-commits/design.md 에 있다
 
 import { isObject } from "../../core/json.ts"
 import { mergeNotice } from "../../core/merge-notice.ts"
 import { SEND_MS } from "../../lib/pr/conflicts.ts"
+import { git } from "../../lib/git.ts"
+import { lateCommits, lateText } from "../../lib/cloud/late-commits.ts"
+import { longLivedReason } from "../../cleanup/steps/prs.ts"
+import { verificationRecords } from "../../lib/verification/store.ts"
+import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { finishStarted } from "../../lib/queue/finish-marks.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
 import { stateFile } from "../../lib/state-layout.ts"
@@ -21,11 +30,15 @@ import { reporter } from "./errors.ts"
 import { parseMergedNotified } from "./merged-notified.schema.ts"
 import { ciEntries, type CiEntry } from "../../core/loop.schema.ts"
 import { iso, log, oneLine, ownerOf, relay } from "./shared.ts"
-import type { Lookup, OwnPr } from "./shared.ts"
+import type { Lookup, OwnPr, Prs } from "./shared.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
 
 // 보내지 못해 다음 틱에 다시 볼 PR 의 기록 머리
 const WAITING = "WAITING"
+// 머지한 뒤 그 브랜치에 올라온 커밋을 확인하는 기간. 사용 한도로 멈춘 세션이 풀려 이어서 push 하는 때까지 잡았다
+export const LATE_MS = 72 * 60 * 60_000
+const HEAD_KEY = "head:"
+const LATE_KEY = "late:"
 
 // 머리 주석의 「머지 알림」. 오류가 있으면 이유를 `; ` 로 이어 내고, 없으면 null 이다
 async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, CiEntry>, lookup: Lookup): Promise<string | null> {
@@ -48,7 +61,7 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
   }
   for (const n of gone) {
     if (Object.hasOwn(seen, n) && !waits(n)) continue
-    const got = jsonResult<Record<string, unknown>>(github().pulls.viewJson(n, "state,headRefName,mergeCommit", { cwd: ctx.repo }))
+    const got = jsonResult<Record<string, unknown>>(github().pulls.viewJson(n, "state,headRefName,mergeCommit,headRefOid,isCrossRepository", { cwd: ctx.repo }))
     if (!got.ok || !isObject(got.data)) {
       note(n, `${WAITING} PR 조회`)
       errors.push(`#${n}: ${got.ok ? "PR 을 읽지 못했다" : oneLine(got.error)}`)
@@ -59,6 +72,8 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
       note(n, String(data.state))
       continue
     }
+    if (typeof data.headRefOid === "string" && data.headRefOid && data.isCrossRepository !== true && !Object.hasOwn(seen, `${HEAD_KEY}${n}`))
+      note(`${HEAD_KEY}${n}`, `${data.headRefOid} ${String(data.headRefName ?? "")}`)
     lookup.paths ??= worktreePaths(ctx.repo)
     // 워크트리 목록이 통째로 비었으면 git 이 실패한 것일 수 있어 worker 가 끝났다고 보지 않고 다음 틱에 다시 본다
     if (lookup.paths.size === 0) {
@@ -99,17 +114,97 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
   return errors.length ? errors.join("; ") : null
 }
 
+type MergedHead = { pr: number; head: string; at: number }
+
+// 큐가 검증 기록에 남긴 merge 사건에서 브랜치마다 마지막으로 머지한 PR 을 읽어 heads 에 더한다.
+// 읽지 못한 기록은 독립 검증 단계가 알리므로 없는 것으로 본다
+function addQueued(repo: string, heads: Map<string, MergedHead>): void {
+  for (const { branch, events } of verificationRecords(repo).records) {
+    const event = events.findLast((one) => one.type === "merge")
+    if (event?.type !== "merge" || event.pr === null || event.step === "failed") continue
+    const at = Date.parse(event.at)
+    if ((heads.get(branch)?.at ?? 0) <= at) heads.set(branch, { pr: event.pr, head: event.head, at })
+  }
+}
+
+// 머리 주석의 「머지 뒤 커밋」. 오류가 있으면 이유를 `; ` 로 이어 내고, 없으면 null 이다
+export function tellLate(repo: string, run: string | null, prs: Prs & { ok: true }, nowMs = Date.now()): string | null {
+  const file = stateFile(repo, "merged-notified.json")
+  const seen = parseMergedNotified(jsonOf(file))
+  const before = JSON.stringify(seen)
+  const heads = new Map<string, MergedHead>()
+  for (const [key, value] of Object.entries(seen)) {
+    if (!key.startsWith(HEAD_KEY) && !key.startsWith(LATE_KEY)) continue
+    const words = String(value).split(" ")
+    const at = Date.parse(words.at(-1) ?? "")
+    if (!(nowMs - at < LATE_MS)) {
+      delete seen[key]
+      continue
+    }
+    const [head, branch] = words
+    const one = { pr: Number(key.slice(HEAD_KEY.length)), head, at }
+    if (key.startsWith(HEAD_KEY) && (heads.get(branch)?.at ?? 0) < at) heads.set(branch, one)
+  }
+  addQueued(repo, heads)
+  const open = new Set([...prs.mine, ...(prs.others ?? [])].map((pr) => pr.branch))
+  for (const [branch, { at }] of heads) if (open.has(branch) || !(nowMs - at < LATE_MS)) heads.delete(branch)
+  const errors = heads.size > 0 ? noticeLate(repo, run, heads, seen, nowMs) : []
+  if (JSON.stringify(seen) !== before) saveText(file, `${JSON.stringify(seen)}\n`)
+  return errors.length ? errors.join("; ") : null
+}
+
+function noticeLate(repo: string, run: string | null, heads: ReadonlyMap<string, MergedHead>, seen: Record<string, string>, nowMs: number): string[] {
+  const errors: string[] = []
+  const listed = git(repo, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/origin/"])
+  if (listed.code !== 0) return [`원격 브랜치 목록을 읽지 못했다: ${oneLine(listed.stderr)}`]
+  const tips = new Map<string, string>()
+  for (const line of listed.stdout.split("\n")) {
+    const [, sha, branch] = /^(\S+) refs\/remotes\/origin\/(.+)$/.exec(line) ?? []
+    if (branch && branch !== "HEAD") tips.set(branch, sha)
+  }
+  for (const [branch, merged] of heads) {
+    const tip = tips.get(branch)
+    if (tip === undefined || merged.head === tip) continue
+    const key = `${LATE_KEY}${merged.pr}`
+    if (String(seen[key] ?? "").startsWith(`${tip} `) || longLivedReason(repo, branch, "")) continue
+    const bases = [...tips.keys()].filter((name) => longLivedReason(repo, name, "")).map((name) => `refs/remotes/origin/${name}`)
+    const late = lateCommits(repo, merged.head, tip, bases)
+    if (!late.ok) {
+      errors.push(`#${merged.pr}: 머지 뒤 올라온 커밋을 확인하지 못했다: ${late.error}`)
+      continue
+    }
+    if (late.commits.length > 0) {
+      const text = `#${merged.pr} 머지한 뒤 브랜치 ${branch} 에 ${lateText(late.commits)}가 더 올라왔다. 머지한 HEAD 는 ${merged.head.slice(0, 8)} 이고 이 커밋은 기준 브랜치에 없다. 다음: 커밋을 읽고 필요한 고침이면 새 PR 로 연다`
+      log(`MERGED-LATE ${text}`)
+      try {
+        // 전용 이름은 lib/help/notices.ts 에 할 일 규칙이 있어야 해 머지 뒤 빠진 일을 알리는 이름을 함께 쓴다
+        sendNotice("FINISH-MISSING", merged.pr, text, run)
+      } catch (e) {
+        errors.push(`#${merged.pr}: 머지 뒤 올라온 커밋을 알리지 못했다: ${oneLine(e)}`)
+        continue
+      }
+    }
+    seen[key] = `${tip} ${new Date(nowMs).toISOString()}`
+  }
+  return errors
+}
+
 export async function notifyMerged(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { loaded, lookup } = ctx
   const { prs } = state
   const { report, errors } = reporter(ctx)
   // 5-1. 머지 알림. 앞 틱에 본 내 열린 PR 이 닫혔으면 그 브랜치의 열린 dispatch 에 머지를 알린다
   if (prs.ok) {
-    try {
-      report("merged", await tellMerged(ctx, prs.mine, ciEntries(loaded?.ci), lookup))
-    } catch (e) {
-      report("merged", oneLine(e))
+    const problems: string[] = []
+    for (const step of [() => tellMerged(ctx, prs.mine, ciEntries(loaded?.ci), lookup), () => tellLate(ctx.repo, ctx.primary, prs)]) {
+      try {
+        const problem = await step()
+        if (problem) problems.push(problem)
+      } catch (e) {
+        problems.push(oneLine(e))
+      }
     }
+    report("merged", problems.length ? problems.join("; ") : null)
   }
   return { errors }
 }
