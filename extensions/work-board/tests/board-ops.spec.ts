@@ -205,7 +205,7 @@ test("마지막 PR 줄이 머지돼도 합친 항목에 남은 일이 있으면 
   ] as const) {
     const b = board(rowsItem({ absorbed: ["b"], ...left }))
     assert.equal(applyOp(lastRow, b).ok, true, name)
-    assert.deepEqual([b.items[0].status, b.items[0].worktree, b.items[0]["merged-pr"], b.items[0]["feature-final-pr"]], ["doing", "w", 5, undefined], name)
+    assert.deepEqual([b.items[0].status, b.items[0].worktree, b.items[0]["merged-pr"], b.items[0]["feature-final-pr"]], ["doing", "w", 5, 5], name)
   }
 })
 

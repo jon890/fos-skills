@@ -1142,11 +1142,11 @@ async function finish(args: Args, repo: string): Promise<number> {
         // 배포나 산출물 정리가 끝나지 않은 연동 요청은 아래에서 보드를 고치지 않고 끝나므로 남은 일을 보지 않는다
         if (absorbedIds(row).length > 0 && planned.lastStage && !(managed && (!deployed || handoffProblem))) {
           advanceLeft = absorbedLeft(args, repo, row, planned, { ended }, managed)
-          const op = settledOp(planned, advanceLeft === null)
-          advance = advanceLeft === null ? { ...planned, op } : { ...planned, op, status: "doing", lastStage: false }
+          advance = { ...planned, op: settledOp(planned, advanceLeft === null), status: advanceLeft === null ? "done" : "doing" }
         }
         advanceRev = { rev: linesRev(row), prRev: prRowsRev(row) }
-        last &&= advance.lastStage
+        // 업무의 마지막 PR 인지는 보드 항목을 닫을지와 따로 정한다. 합친 항목에 다른 할 일이 남아도 이 업무의 PR 은 끝났다
+        last &&= planned.lastStage
       }
     }
   }
@@ -1178,6 +1178,8 @@ async function finish(args: Args, repo: string): Promise<number> {
     const stages = !advance && !alreadyReflected && item && byStep ? milestoneStages(args, repo, item.id) : null
     const tagged = item && !advance && !alreadyReflected && byStep && taggedBoardItem(args, repo, item.id)
     if (advance && item) {
+      // 요청 항목은 board-sync 가 닫지 않는다. 남은 일이 있으면 보드를 고치지 않고 두어, 그 일을 끝낸 뒤 다시 실행한 마무리가 닫게 한다
+      if (managed && advanceLeft !== null) return false
       // 합친 항목의 다른 PR 은 위의 absorbedLeft 가 이미 봤다
       if (advance.status === "done" && managed && (!mode.allowClose || (candidate && absorbedIds(candidate).length === 0 && otherPrs(repo, candidate, args.pr).length > 0))) return false
       if (mode.preview) return advance.status === "done"
@@ -1262,7 +1264,7 @@ async function finish(args: Args, repo: string): Promise<number> {
   if (finishing.line) return deferRequest(finishing.line)
   try {
     const lastReason =
-      advanceLeft !== null
+      managed && advanceLeft !== null
         ? `합친 항목에 ${advanceLeft}`
         : advance && !advance.lastStage
           ? "다음 기능 단계가 남아 있다"

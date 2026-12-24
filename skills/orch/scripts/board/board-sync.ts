@@ -818,7 +818,7 @@ export function main(argv: string[]): number {
       return leftWork(
         { ...item, id },
         {
-          closing: stepNumbers([...cmds, ...after], id),
+          closing: [...stepNumbers([...cmds, ...after], id), ...(advance?.done ?? [])],
           prs: [...prNumbers(item.pr)].filter((one) => !known.has(one) && (foreignPrs.has(one) || stateFor(one) !== "CLOSED")),
           working: workerRows.some((row) => row.status === "working" && !(row.dispatch && Object.hasOwn(workerEnds, row.dispatch)) && !gone(row.worktree)),
         },

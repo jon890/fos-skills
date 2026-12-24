@@ -100,6 +100,7 @@ const BRANCHES: Branch[] = [
       { left: "일반 단계", closes: false, more: [step("2. 확인", false)] },
       { left: "남은 일 줄", closes: true, more: [NOTE] },
       { left: "열린 PR", closes: true, ...openPr },
+      { left: "합쳤지만 남은 일이 없음", closes: true, item: { absorbed: ["b"] } },
       request,
       absorbed,
     ],
@@ -108,7 +109,13 @@ const BRANCHES: Branch[] = [
     name: "마지막 기능 PR 의 머지",
     item: { feature: "docs/features/a", pr: "5", details: [step("1. 기능 docs-consolidate", false)], workers: [worker("impl", "w", "d1", { "feature-steps": "1", pr: 5, status: "done" })] },
     states: MERGED,
-    rows: [{ left: "", closes: true }, { left: "일반 단계", closes: false, more: [step("2. 확인", false)] }, { left: "남은 일 줄", closes: true, more: [NOTE] }, absorbed],
+    rows: [
+      { left: "", closes: true },
+      { left: "일반 단계", closes: false, more: [step("2. 확인", false)] },
+      { left: "남은 일 줄", closes: true, more: [NOTE] },
+      { left: "합쳤지만 남은 일이 없음", closes: true, item: { absorbed: ["b"] } },
+      absorbed,
+    ],
   },
   {
     name: "마지막 PR 줄의 머지",

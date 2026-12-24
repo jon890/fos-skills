@@ -58,7 +58,7 @@
 
 합친 항목을 닫아도 되는지는 `modules/work-board/ops.ts` 의 `leftWork` 하나로 정한다. `decide`, 열린 번호 단계, 번호 단계로 세지 않는 미완료 `next` 줄, "남은 일:" 줄, 반영하지 않은 다른 PR, 작업 중 worker 가운데 하나라도 있으면 닫지 않는다. `board-sync`, 요청의 답, `tidy` 가 이 함수로 닫는다. `finish-pr` 와 `board-release` 는 단계만 끝내고 닫기를 다음 `board-sync` 에 맡긴다. 머지를 반영할 때 "남은 일:" 줄을 지우지 않고, `decide` 를 `doing` 으로 바꾸지 않는다.
 
-합친 기능 항목은 마지막 PR 줄이나 마지막 기능 단계의 머지로 닫히므로, 그때도 `leftWork` 를 본다. PR 줄이 있는 항목의 상태는 보드 저장소가 정한다. `board-sync` 와 `finish-pr` 는 조회한 PR 과 worker 의 상태로 정한 결과를 동작의 `settle` 칸으로 넘기고, 이 칸이 없는 동작(`pr-row --move` 따위)은 저장소가 항목의 칸만 보고 정한다. 남은 일이 있어 `doing` 으로 둔 항목은 다음 `board-sync` 가 닫는다.
+합친 기능 항목은 마지막 PR 줄이나 마지막 기능 단계의 머지로 닫히므로, 그때도 `leftWork` 를 본다. PR 줄이 있는 항목의 상태는 보드 저장소가 정한다. `board-sync` 와 `finish-pr` 는 조회한 PR 과 worker 의 상태로 정한 결과를 동작의 `settle` 칸으로 넘기고, 이 칸이 없는 동작(`pr-row --move` 따위)은 저장소가 항목의 칸만 보고 정한다. 남은 일이 있어 `doing` 으로 둔 항목은 그 일이 끝나면 `board-sync` 가 닫는다. 연동 요청의 항목은 `board-sync` 가 닫지 않으므로, `finish-pr` 가 남은 일을 보면 보드를 고치지 않고 끝내 다시 실행할 수 있게 둔다. 업무의 마지막 PR 인지(`last_of_task`)는 항목을 닫을지와 따로 정한다.
 
 - PR 의 단계는 `prStages`, 없으면 `mergePrSteps` 로 찾는다. 단계가 없으면 `<옛 제목> PR 머지` 를 더하고, 하나로 정하지 못하면 합치지 않는다. worker 줄의 `stages` 는 모두 지운다.
 - PR 이 없는 항목의 사건 단계는 기본 글 그대로면 빼고, 고친 글이면 수동 단계로 남긴다.

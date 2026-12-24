@@ -738,7 +738,8 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   for (const [name, left, closes] of [
     ["남은 일이 없으면 항목을 닫고 요청 완료를 보낸다", {}, true],
     ["다른 PR 이 머지 없이 닫혔으면 항목을 닫고 요청 완료를 보낸다", { pr: "77, 78" }, true],
-    ["할 일이 남으면 항목과 요청을 열어 둔다", { next: [{ text: "비용 확인", done: false }] }, false],
+    ["할 일이 남으면 항목과 요청을 열어 두고, 끝낸 뒤 다시 실행하면 닫는다", { next: [{ text: "비용 확인", done: false }] }, false],
+    ["다른 PR 이 열려 있으면 항목과 요청을 열어 두고, 끝낸 뒤 다시 실행하면 닫는다", { pr: "77, 79" }, false],
   ] as const) {
     test(`연동 요청에 연결된 합친 기능 항목의 마무리는 ${name}`, async (t) => {
       const c = setup(t)
@@ -747,11 +748,18 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
       writeFileSync(record, JSON.stringify({ ...saved(), delivery_id: "approved", delivery_state: "delivered", response_version: 1 }))
       const file = join(c.tmp, "board.json")
       writeFileSync(file, JSON.stringify({ items: [{ ...closingItem("마무리, PR 줄 있음"), id: "req-1", absorbed: ["b"], ...left }] }))
-      Object.assign(c.state, { prs: { 78: { state: "CLOSED" } } })
+      Object.assign(c.state, { prs: { 78: { state: "CLOSED" }, 79: { state: "OPEN" } } })
       c.state.orca = { runs: [{ id: "run_from", coordinator_handle: "term_f" }], terminals: [{ handle: "term_f", agentIdentity: "claude", connected: true }] }
       const r = await c.finish([...COMPLETE, "--board", file])
       assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, closes ? "done" : "doing", both(r))
       assert.equal(saved().state, closes ? "done" : "accepted", both(r))
+      if (closes) return
+      // 남은 일을 끝내고 마무리를 다시 실행하면 닫힌다
+      const [open] = JSON.parse(readFileSync(file, "utf8")).items
+      writeFileSync(file, JSON.stringify({ items: [{ ...open, next: [], pr: 77 }] }))
+      const again = await c.finish([...COMPLETE, "--board", file])
+      assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "done", both(again))
+      assert.equal(saved().state, "done", both(again))
     })
   }
 
@@ -2838,20 +2846,36 @@ for (const path of PATHS) {
   })
 }
 
-test("합친 기능 항목의 마무리는 남은 일을 이유로 알리고 중간 PR 로 보며, 다른 PR 의 상태를 새로 조회하지 않는다", async (t) => {
-  const c = setup(t)
-  const file = join(c.tmp, "board.json")
-  writeFileSync(file, JSON.stringify({ items: [{ ...closingItem("마무리, PR 줄 있음"), absorbed: ["b"], pr: "77, 78" }] }))
-  Object.assign(c.state, { prs: { 78: { state: "OPEN" } } })
-  const r = await c.finish(["--complete", "--board", file])
-  assert.equal(r.code, 0, both(r))
-  has(both(r), "보드 a doing(합친 항목에 반영하지 않은 PR 이 있다)")
-  has(both(r), "마지막 PR 판정: 중간(합친 항목에 반영하지 않은 PR 이 있다)")
-  assert.deepEqual(
-    c.calls().filter((line) => line.includes("pr view 78")),
-    [],
-  )
-})
+for (const [name, left] of [
+  ["할 일이", { next: [line("비용 확인")] }],
+  ["다른 PR 이", { pr: "77, 78" }],
+] as const) {
+  for (const path of ["마무리, PR 줄 있음", "마무리, 기능 단계"] as const) {
+    test(`합친 기능 항목에 ${name} 남으면 항목은 열어 두되 업무의 마지막 PR 로 알리고, 마무리를 다시 실행해도 같다: ${path}`, async (t) => {
+      const c = setup(t)
+      const event = join(c.tmp, "event.jsonl")
+      hook(c, recorder(event))
+      const file = join(c.tmp, "board.json")
+      writeFileSync(file, JSON.stringify({ items: [{ ...closingItem(path), absorbed: ["b"], ...left }] }))
+      Object.assign(c.state, { prs: { 78: { state: "OPEN" } } })
+      const r = await c.finish(["--complete", "--board", file])
+      assert.equal(r.code, 0, both(r))
+      has(both(r), `보드 a doing(합친 항목에 ${"pr" in left ? "반영하지 않은 PR 이 있다" : "번호 단계 밖의 다음 할 일이 있다"})`)
+      // 보드를 닫을지 정하려고 다른 PR 의 상태를 새로 조회하지 않는다
+      assert.deepEqual(
+        c.calls().filter((call) => call.includes("pr view 78")),
+        [],
+      )
+      const again = await c.finish(["--complete", "--board", file])
+      assert.equal(again.code, 0, both(again))
+      assert.deepEqual(
+        inputs(event).map((input) => input.last_of_task),
+        [true, true],
+      )
+      assert.equal(JSON.parse(readFileSync(file, "utf8")).items[0].status, "doing")
+    })
+  }
+}
 
 test("합친 기능 항목의 마무리는 종료를 확인한 worker 의 줄을 작업 중으로 세지 않고 닫으며, 확인하지 못했으면 닫지 않는다", async (t) => {
   for (const confirmed of [true, false]) {

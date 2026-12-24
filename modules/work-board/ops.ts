@@ -1441,7 +1441,8 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     const applied = a.prRows !== undefined ? applyDesign(item, a.prRows, a.design!, mergedPr, a.settle) : null
     if (hasPrRows(item)) {
       settleStatus(item, a.settle)
-      if (item.status !== "done") {
+      // 합친 항목은 다른 할 일 때문에 열어 두어도 이 기능의 마지막 단계는 끝났다
+      if (!rowsItemDone(item, openStepCount(item))) {
         delete item["feature-final-pr"]
         delete item["feature-final-report"]
       }
@@ -1482,7 +1483,8 @@ function apply(a: A, board: Board, warn: Warn, now: Date): boolean | OpValue | U
     // decide 항목의 progress 는 고를 안을 적은 글이다
     if (item.status !== "decide") delete item.progress
     settleStatus(item, a.settle)
-    if (item.status === "done") item["feature-final-pr"] = prValue(pr)
+    // 항목을 열어 두어도 적는다. 마무리를 다시 실행할 때 기능의 마지막 PR 인지 이 칸으로 안다
+    if (rowsItemDone(item, openStepCount(item))) item["feature-final-pr"] = prValue(pr)
     return { "pr-row": { merged: rows.filter(rowMerged).map(briefRow), status: item.status } }
   }
   if (a.cmd === "pr-row-sync") {

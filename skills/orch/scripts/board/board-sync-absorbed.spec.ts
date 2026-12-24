@@ -171,3 +171,21 @@ test("합친 기능 항목은 마지막 PR 줄이 머지될 때 worker 가 작�
   assert.equal(ended.code, 0, ended.stderr)
   assert.equal((await again()).status, "done")
 })
+
+test("합친 기능 항목의 마지막 단계를 PR 없는 보고로 끝낼 때 할 일이 남으면 닫지 않고, 그 할 일을 끝내면 닫는다", async () => {
+  const item = {
+    id: "a",
+    title: "합친 기능 항목",
+    status: "doing",
+    feature: "docs/features/a",
+    absorbed: ["b"],
+    details: [step("1. 기능 docs-consolidate", false)],
+    next: [step("비용 확인", false)],
+    workers: [worker("impl", "w", "d1", { "feature-steps": "1", "feature-report": "pending" })],
+  }
+  const { board: after } = await sync([item], ["--worker-ends", '{"d1":"done"}'])
+  assert.deepEqual([after.a.status, done(after.a)], ["doing", [true]])
+  assert.equal((await again()).status, "doing")
+  writeFileSync(board, JSON.stringify({ items: [{ ...load().a, next: [step("비용 확인", true)] }] }))
+  assert.equal((await again()).status, "done")
+})
