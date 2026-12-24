@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { describe, test } from "node:test"
 import { tmp, board, states, run, mergeCommit, sync, load, step, worker, git, gitRepo } from "../../tests/helpers/board-sync-world.ts"
 import type { Json } from "../../tests/helpers/board-sync-world.ts"
+import { notifyUnmatched, unmatchedRecords } from "../lib/board/board-unmatched.ts"
 
 describe("사람 차례만 남은 항목", () => {
   const line = (text: string) => [step(text, false)]
@@ -466,6 +467,58 @@ test("어느 줄에도 걸리지 않은 머지 PR 이 앞에 있어도 PR 줄에
   )
   assert.match(got.result.stdout, /BOARD-SYNC-SKIP a pr-row-unlinked: 머지된 PR #101/)
   assert.equal(got.board.a.status, "doing")
+})
+
+test("줄을 고를 근거가 없는 머지 PR 은 다른 머지와 시각 대기를 막지 않고 코디네이터에게 한 번만 알린다", async () => {
+  const row = (number: number, prs: Json[] = []) => ({ id: `r${number}`, number, name: `줄${number}`, requirements: [], after: [], status: "계획 전", prs })
+  const item: Json = {
+    id: "a",
+    status: "doing",
+    feature: "docs/features/a",
+    "feature-repo": tmp,
+    pr: "101, 102",
+    details: [step("1. 기능 technical-design", true), step("2. 기능 implementation 1/1", false), step("3. [wait: 2020-01-01 00:00] 확인", false)],
+    workers: [{ ...worker("impl", "w0", "d0", { branch: "feat/a", pr: 101, status: "done" }), "feature-steps": "2" }],
+    "pr-rows": [row(1), row(2, [{ number: 102 }]), row(3)],
+  }
+  states["101"] = "MERGED"
+  states["102"] = "MERGED"
+  const sent: string[] = []
+  const notify = () =>
+    notifyUnmatched(tmp, "run", (_run, kind, text) => {
+      sent.push(`${kind} ${text}`)
+      return { ok: true, id: "m" }
+    })
+  let got = await sync([item])
+  for (let tick = 0; tick < 3; tick++) {
+    assert.equal(got.code, 0, got.result.stderr)
+    assert.match(got.result.stdout, /BOARD-SYNC-SKIP a pr-row-unpicked: 머지된 PR #101 /)
+    notify()
+    got = await sync([got.board.a])
+  }
+  assert.deepEqual(
+    rowsOf(got.board.a).map((one) => [one.status, one.prs.map((pr) => pr.number)]),
+    [
+      ["계획 전", []],
+      ["머지됨", [102]],
+      ["계획 전", []],
+    ],
+  )
+  const details = got.board.a.details as { text: string; done: boolean }[]
+  assert.equal(details.find((one) => one.text.startsWith("3."))?.done, true)
+  assert.equal(got.board.a.status, "doing")
+  assert.equal(String(got.board.a.pr), "101", "반영하지 않은 PR 은 pr 칸에 남는다")
+  assert.equal(sent.length, 1, sent.join("\n"))
+  assert.match(sent[0], /^BOARD-UNMATCHED BOARD-UNMATCHED a PR #101: .*orch board pr-row a <번호> --move 101 --merged/)
+
+  // 사람이 줄에 걸면 기록을 지우고 더 알리지 않는다
+  const rows = rowsOf(got.board.a)
+  rows[0].prs = [{ number: 101, merged: true }]
+  rows[0].status = "머지됨"
+  const fixed = await sync([{ ...got.board.a, pr: undefined, "merged-pr": "102, 101" }])
+  assert.equal(fixed.code, 0, fixed.result.stderr)
+  assert.doesNotMatch(fixed.result.stdout, /pr-row-unpicked/)
+  assert.deepEqual(unmatchedRecords(tmp), {})
 })
 
 test("마지막 PR 줄의 PR 이 머지되면 항목이 done 이 된다", async () => {

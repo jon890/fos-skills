@@ -9,6 +9,7 @@ import { main as markBoard } from "../../../../extensions/work-board/bin/board.t
 import { main as entry } from "../../bin/orch.ts"
 import { repo, file, save, item, config, inEntry } from "../../tests/helpers/board-edit-world.ts"
 import { boardWriteSeam } from "../lib/board/board-file.ts"
+import { recordUnpicked, unmatchedRecords } from "../lib/board/board-unmatched.ts"
 import { nightDate } from "../lib/records/night-log.ts"
 import { linkedWorktree } from "../../tests/helpers/repo-git.ts"
 
@@ -367,6 +368,9 @@ test("orch board pr-row --move --merged 는 머지 반영을 놓친 PR 을 빈 �
   // --move 만으로는 merged-pr 에 없는 PR 을 열린 PR 로 걸어 줄이 머지됨이 되지 않는다
   const row = (id: string, number: number, name: string, after: string[] = []) => ({ id, number, name, requirements: [], after, status: "계획 전", prs: [] })
   save([item({ pr: "1109, 1134", "merged-pr": "1114", "pr-rows": [row("r1", 1, "틀"), row("r2", 2, "화면", ["r1"])] })])
+  // 줄을 고를 근거가 없다고 알린 기록은 show 에 보이고, 줄에 걸면 지워진다
+  await inEntry(async () => (recordUnpicked(repo, "x", "1109"), 0))
+  assert.match((await orch(["show", "x"])).out, /^BOARD-UNMATCHED x PR #1109: .*orch board pr-row x <번호> --move 1109 --merged/m)
   await refused(["pr-row", "x", "1", "--merged"], /사용법|--merged/, 2)
   await refused(["pr-row", "x", "1", "--detach", "1109", "--merged"], /사용법|--merged/, 2)
   await ok(["pr-row", "x", "1", "--move", "1109", "--merged"], "BOARD-PR-ROW x moved #1109 PR1 틀 #1109 · 머지됨")
@@ -374,6 +378,9 @@ test("orch board pr-row --move --merged 는 머지 반영을 놓친 PR 을 빈 �
   assert.equal(saved.pr, 1134)
   assert.equal(saved["merged-pr"], "1114, 1109")
   assert.equal(saved["pr-rows"][1].status, "계획 전", "앞 줄이 머지돼 2번 줄의 기다림이 풀린다")
+  let left: unknown = null
+  await inEntry(async () => ((left = unmatchedRecords(repo)), 0))
+  assert.deepEqual(left, {})
 })
 
 test("worker-dismiss 가 읽은 뒤 같은 워크트리에 새 worker 가 붙었으면 작업 중 줄을 끝남으로 바꾸지 않고 거절한다", async () => {

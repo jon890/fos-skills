@@ -174,6 +174,30 @@ function rowMerge(repo: string, item: BoardItem, steps: BoardStep[], pr: string)
 // 둘 다 없으면 줄을 추측하지 않고 { problem } 으로 알린다(PR 줄 스펙 DECISION11). 줄이 하나뿐이면 띄울 때와 같이 그 줄이다.
 // 그 줄에 이미 PR 이 걸려 있으면 어느 PR 이 맞는지 모르므로 걸지 않는다
 function stageRowMerge(repo: string, item: BoardItem, steps: BoardStep[], pr: string): FeatureAdvance | AdvanceProblem | null {
+  const number = stageRowNumber(item, pr)
+  if (number === null) return null
+  if (number === "unpicked") return { problem: unpickedProblem(item.id, pr) }
+  const root = mainCheckout(repo)
+  const next = structuredClone(item) as Record<string, unknown>
+  const target = prRowsOf(next).find((row) => row.number === number)
+  if (!target || target.prs.length > 0) return null
+  addRowPr(target, root, Number(pr))
+  mergeRowPr(next, root, Number(pr))
+  const status = rowsStatus(next, steps, [])
+  return { done: [], add: null, status, lastStage: status === "done", feature: null, featureUnknown: false, rows: "merge", op: { kind: "pr-row-merge", id: item.id, pr, repo: root, row: number } }
+}
+
+export const unpickedProblem = (id: string, pr: string): string =>
+  `pr-row-unpicked: 머지된 PR #${pr} 을 걸 PR 줄의 근거(설계 PR 나눔 번호, 브랜치 이름의 -prN)가 없어 걸지 않았다. orch board pr-row ${id} <번호> --move ${pr} --merged 로 맞는 줄에 건다`
+
+// 이 PR 의 머지를 featureAdvance 가 pr-row-unpicked 로 돌려줄지. 보드 맞추기가 반영할 PR 을 고르기 전에 뺀다
+export function rowUnpicked(item: BoardItem, steps: BoardStep[], pr: string): boolean {
+  if (!isFeatureItem(item) || prNumbers(item["merged-pr"]).has(pr) || rowsOfPr(item, "", Number(pr)).length > 0) return false
+  return stageRowNumber(item, pr) === "unpicked" && featureMergePlan(item, steps, pr, []) === null
+}
+
+// 위 stageRowMerge 가 걸 줄 번호. 근거가 없으면 unpicked, 이 경로의 PR 이 아니면 null 이다
+function stageRowNumber(item: BoardItem, pr: string): number | "unpicked" | null {
   if (!hasPrRows(item)) return null
   const owner = boardWorkerRows(item).find((row) => row["feature-steps"] && !row["feature-report"] && String(row.pr) === pr)
   if (!owner) return null
@@ -188,19 +212,7 @@ function stageRowMerge(repo: string, item: BoardItem, steps: BoardStep[], pr: st
   // 차수를 생략한 지시서를 표보다 먼저 띄우면 글이 `1/1` 이다. 줄이 둘 이상이면 이 1 도 채운 값이라 근거로 보지 않는다(lib/board/board.ts 의 partUnknown 과 같다)
   const rows = prRowsOf(item)
   const written = texts.map((text) => /기능 implementation\s+(\d+)\s*\/\s*(\d+)/.exec(text)).find((found) => found && (rows.length === 1 || Number(found[2]) > 1))?.[1]
-  const number = (written ? Number(written) : undefined) ?? branchRowNumber(owner.branch) ?? (rows.length === 1 ? rows[0].number : undefined)
-  if (typeof number !== "number")
-    return {
-      problem: `pr-row-unpicked: 머지된 PR #${pr} 을 걸 PR 줄의 근거(설계 PR 나눔 번호, 브랜치 이름의 -prN)가 없어 걸지 않았다. orch board pr-row ${item.id} <번호> --move ${pr} --merged 로 맞는 줄에 건다`,
-    }
-  const root = mainCheckout(repo)
-  const next = structuredClone(item) as Record<string, unknown>
-  const target = prRowsOf(next).find((row) => row.number === number)
-  if (!target || target.prs.length > 0) return null
-  addRowPr(target, root, Number(pr))
-  mergeRowPr(next, root, Number(pr))
-  const status = rowsStatus(next, steps, [])
-  return { done: [], add: null, status, lastStage: status === "done", feature: null, featureUnknown: false, rows: "merge", op: { kind: "pr-row-merge", id: item.id, pr, repo: root, row: number } }
+  return (written ? Number(written) : undefined) ?? branchRowNumber(owner.branch) ?? (rows.length === 1 ? rows[0].number : undefined) ?? "unpicked"
 }
 
 // 표를 적용한 보드 명령의 결과(stdout 의 JSON)에서 코디네이터가 볼 줄을 만든다. 표 적용이 아닌 명령의 결과에는 빈 목록이다.
