@@ -31,6 +31,7 @@ import { createHash } from "node:crypto"
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync } from "node:fs"
 import { dirname } from "node:path"
 import { writeFileAtomic } from "../kit/atomic-write.ts"
+import { refuseRealHomeInTest } from "../kit/real-home-guard.ts"
 import { LockTimeout, withFileLock, type Lock } from "../file-lock.ts"
 import { boardFormatProblem } from "./format.ts"
 import { applyOp, autoRefusal, backsUp, find, localIso, normalizeItem, recordAuto, snapshot, stepKey, type Board, type BoardOp, type Item, type OpValue, type Refusal, type Warning } from "./ops.ts"
@@ -81,6 +82,8 @@ const hashOf = (bytes: Buffer | null): string => (bytes === null ? "없음" : cr
 const AGAIN = Symbol("again")
 
 export function transact(file: string, plan: PurePlan, opts: TxOptions = {}): TxResult {
+  // 폴더와 잠금 파일을 만들기 전에 본다
+  refuseRealHomeInTest(file)
   const recompute = opts.recompute ?? true
   const now = opts.now ?? (() => new Date())
   const dir = dirname(file)

@@ -10,8 +10,20 @@ import { tmp, board, states, setStates, run, sync, load, step, worker, git, gitR
 import type { Json } from "../../tests/helpers/board-sync-world.ts"
 import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
 import { recordUnmatched, unmatchedRecords } from "../lib/board/board-unmatched.ts"
+import { boardPath } from "../lib/board/board-file.ts"
 import { withRun } from "../lib/proc.ts"
 import { repoRunner } from "../../tests/helpers/repo-git.ts"
+
+test("저장소가 아닌 임시 폴더로 돌려도 기본 보드는 홈이 아니라 그 폴더에 있다", async () => {
+  let path = ""
+  await run([], {
+    command: () => {
+      path = boardPath(tmp)
+      return 0
+    },
+  })
+  assert.equal(path, join(tmp, ".orch/board.json"))
+})
 
 test("PR 없는 보고 단계는 담당 worker 의 완료를 받으면 끝난다", async () => {
   mkdirSync(join(tmp, "report"))
