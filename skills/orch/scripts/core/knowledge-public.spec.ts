@@ -186,6 +186,7 @@ test("본문에 주소 없이 적은 사설 IP 와 사내 도메인도 막고, �
     "wiki.intra 를 본다",
     "host.localdomain 이다",
     "https://[fd00::1]/docs 를 연다",
+    "https://[링크](https://wiki/a) 를 연다",
   ])
     assert.deepEqual(textProblems(text), ["사내 주소"], text)
   for (const text of ["서버 172.32.0.1 이다", "공개 DNS 8.8.8.8 이다", "버전 0.1.2.3 이다", "100.128.0.1 이다", "user.home 속성을 읽는다"]) assert.deepEqual(textProblems(text), [], text)

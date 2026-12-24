@@ -120,7 +120,13 @@ function checksItem(ev: Evidence, raw: unknown): Item {
   const rules: Source = { value: names.join(", "), evidence: [`GitHub 규칙(rules/branches/${ev.checks.base})`] }
   if (names.length > 0) {
     if (current !== undefined && !sameNames(listOf(current), names)) {
-      return item("choose", null, [rules, { value: listOf(current).join(", "), evidence: ["config.json 의 queue.required"] }], "GitHub 규칙과 설정이 다르다. 하나를 골라 입력한다", names)
+      return item(
+        "choose",
+        null,
+        [rules, { value: listOf(current).join(", "), evidence: ["config.json 의 queue.required"] }],
+        "GitHub 규칙과 설정이 다르다. 하나를 골라 입력한다. CI 없음으로 확인하면 지금 값도 지운다",
+        names,
+      )
     }
     return item("ready", names, [rules], "설정에 적지 않으면 GitHub 규칙을 그대로 따른다", names)
   }

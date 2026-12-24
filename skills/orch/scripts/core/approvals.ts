@@ -37,8 +37,8 @@ export function commandStepRefusal(command: string): string | null {
   if (!trimmed) return null
   if (HANGUL.test(trimmed[0] ?? "")) return COMMAND_STEP_HINT
   const first = stripQuotes(trimmed.replace(COMMAND_PREFIX, "").split(/\s+/)[0] ?? "")
-  // 괄호로 시작하는 글은 사람 단계일 수도 있어, 따옴표 밖이 한글 문장이면 명령으로 보지 않는다
-  const grouped = /^[({]/.test(trimmed) && koreanSentence(trimmed.replace(QUOTED, ""))
+  // 괄호로 시작하는 글은 사람 단계일 수도 있어, 따옴표 밖에 한글이 있으면 명령으로 보지 않는다
+  const grouped = /^[({]/.test(trimmed) && HANGUL.test(trimmed.replace(QUOTED, ""))
   if (first && COMMAND_TOKEN.test(first) && !grouped) return null
   if (koreanSentence(trimmed) || HANGUL.test(first[0] ?? "")) return COMMAND_STEP_HINT
   return null
