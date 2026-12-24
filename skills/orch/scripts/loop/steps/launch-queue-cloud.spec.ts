@@ -1116,6 +1116,44 @@ for (const [name, spoil] of [
   })
 }
 
+for (const [name, spoil] of [
+  ["없으면", (file: string) => rmSync(file)],
+  ["비어 있으면", (file: string) => writeFileSync(file, "")],
+] as const) {
+  test(`only 지시서가 ${name} 한 번만 알리고, 30분이 지나도 되풀이하지 않으며, 되살린 뒤 또 잃으면 다시 알린다`, async () => {
+    macOpen()
+    // 클라우드에 자리가 없어 되살려도 대기 목록에 남는다
+    cloudFull()
+    const file = join(world.repo, "a.md")
+    await queue(world.repo, only("a", { registeredAt: world.now }))
+    spoil(file)
+    await tick()
+    await tick()
+    world.now += 31 * 60_000
+    await tick()
+    assert.equal(notices.length, 1, notices.join("\n"))
+    assert.match(notices[0], /^LAUNCH-WAIT-SPEC a .*a\.md\n.*지시서가 없거나 비었거나/)
+    onlySpec("a")
+    await tick()
+    spoil(file)
+    await tick()
+    await tick()
+    assert.equal(notices.filter((line) => line.startsWith("LAUNCH-WAIT-SPEC ")).length, 2)
+    assert.deepEqual([waiting(), replayed, started.length], [["a"], [], 0])
+  })
+}
+
+test("정리를 기다려 미룬 클라우드 전용 작업의 지시서가 없어지면 띄우기를 다시 부르지 않고 한 번 알린 뒤 기다린다", async () => {
+  macOpen()
+  replay = async () => answer("", 1)
+  await queue(world.repo, only("a", { cloudFirst: undefined, cloud: undefined, cloudPending: true }))
+  rmSync(join(world.repo, "a.md"))
+  await tick()
+  await tick()
+  assert.deepEqual([replayed, waiting(), notices.map((line) => line.split(" ")[0])], [[], ["a"], ["LAUNCH-WAIT-SPEC"]])
+  assert.match(await waitList(), /지시서를 읽지 못했다/)
+})
+
 test("지시서를 only 에서 true 로 고쳐 다시 띄우면 기다리던 항목의 only 표시와 실패 횟수를 지우고 클라우드에서 먼저 시작해 본다", async () => {
   await queue(world.repo, only("a", { cloudFirst: undefined, cloudFailures: 2, cloudBlocked: "맥에서는 띄우지 않고 기다린다. 앞 이유" }))
   edit("a", "cloud: true")

@@ -10,6 +10,7 @@
 //   cloudBlocked 는 클라우드에서도 시작하지 못한 이유, cloudReturned 는 시작에 실패했거나 다른 맥에 넘겨 맥에서만 띄우는 이유다.
 //   cloudOnly 는 지시서가 `cloud: only` 인 요청이다. 어느 경우에도 맥의 차례에 들지 않고 뒤의 요청도 막지 않는다. 무엇을 기다리는지는 cloudBlocked 에 적는다.
 //   지시서를 고치면 달라지므로 상주 루프가 틱마다 지시서의 현재 값으로 맞춘다(syncCloudOnly).
+//   cloudSpecLost 는 그 지시서를 읽지 못한다고 상주 루프가 이미 알렸다는 표시다. 다시 읽히면 지운다.
 //   cloudFailures 는 그 요청이 세션 없이 끝난 횟수다. 한도에 이르면 lib/cloud/dispatch.ts 가 결과를 붙여 한 번 알리고 뺀다.
 import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
@@ -47,6 +48,7 @@ const cloudFields = (row: Record<string, unknown>) =>
   (row.cloudPending === undefined || row.cloudPending === true) &&
   (row.cloudFirst === undefined || row.cloudFirst === true) &&
   (row.cloudOnly === undefined || row.cloudOnly === true) &&
+  (row.cloudSpecLost === undefined || row.cloudSpecLost === true) &&
   (row.cloudFailures === undefined || Number.isInteger(row.cloudFailures)) &&
   textOrNone(row.cloudBlocked) &&
   textOrNone(row.cloudReturned)
@@ -162,6 +164,7 @@ function dropOnly(row: LaunchWait): void {
   if (!row.cloudOnly) return
   delete row.cloudOnly
   delete row.cloudFailures
+  delete row.cloudSpecLost
   delete row.cloudBlocked
 }
 

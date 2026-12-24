@@ -41,4 +41,6 @@ export type LaunchWait = LaunchRequest & {
   cloudOnly?: true
   // cloudOnly 인 요청이 세션 없이 끝난 횟수
   cloudFailures?: number
+  // cloudOnly 인 요청의 지시서를 읽지 못한다고 이미 알렸다. 다시 읽히면 지운다
+  cloudSpecLost?: true
 }
