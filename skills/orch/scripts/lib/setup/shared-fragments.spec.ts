@@ -166,6 +166,20 @@ test("심볼릭 링크를 통해 다른 파일을 반영하지 않는다", async
   assert.ok(lstatSync(file).isSymbolicLink())
 })
 
+test("루프가 갱신 PR 을 여는 저장소의 doctor 는 루프가 바꿀 사본과 바꾸지 않을 사본을 나눠 알린다", (t) => {
+  const repo = join(tempDir("fragments-", t), "repo")
+  mem = new MemoryGit()
+  mem.run(["init", "-q", repo])
+  const lines = (body: string, auto: boolean) => {
+    writeFileSync(join(repo, "AGENTS.md"), block("code-review", body))
+    return withRun(gitRunner, () => fragmentDoctorLines(repo, auto))
+  }
+  assert.match(lines("", true)[1], /상주 루프가 갱신 PR 을 연다/)
+  assert.match(lines("직접 고친 규칙\n", true)[1], /fragments sync --repo .*루프가 바꾸지 않는다/)
+  assert.doesNotMatch(lines("", false)[1], /루프/)
+  assert.match(lines(review, true)[0], /^FRAGMENT-OK /)
+})
+
 test("추적하는 다른 Markdown 의 표지도 sync 와 doctor 가 찾고, 코드 블록 안의 예시 문서는 고치지 않는다", async (t) => {
   const root = tempDir("fragments-", t)
   const repo = join(root, "repo")
