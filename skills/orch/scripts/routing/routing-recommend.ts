@@ -1,9 +1,11 @@
 // 추천 탭과 같은 하루 스냅샷을 읽는다.
 // 사용법: orch routing recommend --row <행> [--json]
 // 종료 코드: 0 조회 성공(판단 보류 포함), 1 조회 실패, 2 사용법 오류.
+import { existsSync } from "node:fs"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { readRoutingPolicy, routingRecommendation } from "../lib/usage/routing-policy.ts"
+import { routingSnapshotPath } from "../lib/usage/routing-snapshot.ts"
 import type { StoredCandidate } from "../lib/usage/routing-policy.schema.ts"
 import { workerName } from "../core/routing-score.ts"
 import { SIZE_BUCKETS, type Metric } from "../core/routing-candidates.ts"
@@ -58,7 +60,10 @@ export function main(argv: string[]): number {
 
   try {
     const row = args.row
-    const { rows, ...got } = routingRecommendation(readRoutingPolicy(), row)
+    const policy = readRoutingPolicy()
+    // 파일이 없으면 아직 계산하지 않은 것이고, 있는데 읽지 못하면 조회 실패다
+    if (policy === null && existsSync(routingSnapshotPath())) throw new Error(`하루 스냅샷을 읽지 못했다: ${routingSnapshotPath()}`)
+    const { rows, ...got } = routingRecommendation(policy, row)
     if (got.row === null) {
       process.stderr.write(`${USAGE}\n모델 표에 없는 행이다: ${row}. 행: ${rows.join(", ")}\n`)
       return 2
@@ -70,6 +75,7 @@ export function main(argv: string[]): number {
     const weights = got.size_weights
     const output = [
       weights ? `입력 크기 비중 ${SIZE_BUCKETS.map((size) => `${size} ${number(weights[size] * 100)}%`).join(", ")}` : "판단 보류 · 크기 비중 없음",
+      ...(got.held_reason ? [`순위를 다시 계산하지 못했다 · ${got.held_reason}`] : []),
       `현재 기본 후보 ${got.default_candidate ? workerName(got.default_candidate) : "없음"}`,
       ...(got.distribution === "withheld" ? ["배정 비율 없음"] : []),
       ...(got.excluded_mixed ? [`모델이 섞여 비교에서 뺀 PR ${got.excluded_mixed}건`] : []),

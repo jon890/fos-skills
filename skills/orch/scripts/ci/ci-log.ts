@@ -45,7 +45,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { readJobLog } from "../lib/github/action-job-log.ts"
 import { expandArgs } from "../lib/args.ts"
-import { apiTarget, gh, ghJson, requiredNames } from "../lib/github/gh.ts"
+import { apiTarget, gh, ghJson, readHeadRuns, requiredNames } from "../lib/github/gh.ts"
 import { git, mainCheckout } from "../lib/git.ts"
 import { NO_LIMIT_MS } from "../lib/proc.ts"
 import { shQuote } from "../lib/py.ts"
@@ -54,7 +54,7 @@ import { orcaJson } from "../lib/orca.ts"
 import { allows, readSpecFrontmatter, specDiagnostics } from "../lib/spec/spec-frontmatter.ts"
 import { cleanLog, parseTarget, pickLines, splitChecks } from "../core/ci-log.ts"
 import type { FailedJob, Split } from "../core/ci-log.ts"
-import { currentChecks, FAILED_CONCLUSIONS } from "../core/checks.ts"
+import { currentChecks, FAILED_CONCLUSIONS, hasCancelled } from "../core/checks.ts"
 import { findSecret } from "../core/knowledge-secrets.ts"
 import { renderHelp } from "../lib/help/format.ts"
 import { CI_LOG, CI_NEXT, next } from "../lib/help/tools.ts"
@@ -132,6 +132,14 @@ function externalOutputs(pr: Pr, external: External[], where: Where, cwd: string
   return outputs
 }
 
+// 같은 HEAD 의 새 실행에 밀려 취소된 실행의 체크를 머지 전 검사와 같은 기준(core/checks.ts 의 supersedeCancelled)으로 뺀 롤업.
+// 실행 목록을 읽지 못하면 롤업을 그대로 둔다. 남은 행은 이미 이름마다 골랐으므로, 뒤에서 시작 시각으로 다시 고르지 않게 시각을 지운다
+function withoutSuperseded(pr: Pr, where: Where, cwd: string): unknown {
+  if (!pr.headRefOid || !hasCancelled(pr.statusCheckRollup)) return pr.statusCheckRollup
+  const runs = readHeadRuns(cwd, where.host, where.slug, pr.headRefOid, true)
+  return runs?.length ? currentChecks(pr.statusCheckRollup, pr.headRefOid, runs).map((row) => ({ ...row, startedAt: null })) : pr.statusCheckRollup
+}
+
 function sleep(ms: number): void {
   if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
@@ -184,7 +192,8 @@ export function main(argv: string[]): number {
     return 0
   }
   if (positionals.length > 1) return usage("위치 인자는 하나다")
-  const maxWait = values["max-wait"] === undefined ? DEFAULT_MAX_WAIT_SEC : Number(values["max-wait"])
+  // Number("") 는 0 이라 빈 값을 따로 거른다
+  const maxWait = values["max-wait"] === undefined ? DEFAULT_MAX_WAIT_SEC : Number(values["max-wait"].trim() || Number.NaN)
   if (!Number.isFinite(maxWait) || maxWait < 0) return usage(`--max-wait 는 0 이상의 초다: ${values["max-wait"]}`)
   if (values["max-wait"] !== undefined && !values.rerun) return usage("--max-wait 는 --rerun 과 함께 쓴다")
   const target = parseTarget(positionals[0], values.job)
@@ -240,8 +249,8 @@ export function main(argv: string[]): number {
     }
     where = at
     label = `#${pr.data.number}`
-    prForExternal = pr.data
-    ;({ failedJobs: jobs, external, pending } = splitChecks(pr.data.statusCheckRollup, pr.data.headRefOid, where.host, where.slug))
+    prForExternal = { ...pr.data, statusCheckRollup: withoutSuperseded(pr.data, where, top) }
+    ;({ failedJobs: jobs, external, pending } = splitChecks(prForExternal.statusCheckRollup, pr.data.headRefOid, where.host, where.slug))
     if (target.kind === "job" || target.kind === "job-id") {
       jobs = jobs.filter(({ job, run }) => job === target.job && (target.kind === "job-id" || (target.host === where.host && target.slug === where.slug && target.run === run)))
       if (!jobs.length) {
