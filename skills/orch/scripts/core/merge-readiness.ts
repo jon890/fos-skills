@@ -16,7 +16,7 @@ import { prNumbers } from "./board-details.ts"
 import { reflectedPrs } from "./board.ts"
 import { boardWorkerRows } from "./board-workers.ts"
 import { allowedFailures, checkName, currentChecks, failedChecksText, judgeChecks, requiredFor, rulesRequire } from "./checks.ts"
-import type { RequiredRule } from "./config-keys.ts"
+import type { RequiredRule, VerificationCarryOver } from "./config-keys.ts"
 import { integrationCandidates, integrationNeeds, integrationProblems } from "./integration-evidence.ts"
 import type { IntegrationRule } from "./integration-evidence.ts"
 import { reviewCheckPassed, reviewSkipAccepted } from "./review-checks.ts"
@@ -101,8 +101,8 @@ export type Facts = {
   publicMerge: string | null
   // 이 브랜치의 독립 검증 사건(lib/verification/store.ts). 기록이 없으면 null
   verification: VerificationEvent[] | null
-  // 통과한 검증이 지금 HEAD 와 base 에서도 유효하면 null, 아니면 다시 검증해야 하는 이유(lib/verification/commit.ts)
-  verificationCommit: string | null
+  // 통과한 검증이 지금 HEAD 와 base 에서도 유효하면 null, 다시 검증해야 하면 그 이유, 설정에 따라 이어 쓰면 객체(lib/verification/commit.ts)
+  verificationCommit: string | CarriedCommit | null
   // 이 PC 에서 PR 브랜치를 연 워크트리에 PR 에 없는 변경이 있으면 그 상태, 없으면 null(lib/pr/local-work.ts)
   localWork: LocalWork | null
 }
@@ -115,6 +115,9 @@ export function localWorkText(work: LocalWork): string {
   const parts = [...(work.ahead > 0 ? [`PR 에 없는 커밋 ${work.ahead}개`] : []), ...(work.files > 0 ? [`커밋하지 않은 파일 ${work.files}개`] : [])]
   return `로컬 워크트리에 ${parts.join(", ")}가 있다(상태 ${work.state}, ${work.path})`
 }
+// 기준 브랜치가 PR 과 같은 파일(files)을 바꿨지만 PR 의 변경이 검증한 때와 같아 이어 쓰는 통과.
+// needsBase 면 겹친 변경이 아직 HEAD 에 없다. 기준 브랜치를 합친 커밋의 CI 를 통과해야 이어 쓴다
+export type CarriedCommit = { base: string; files: string[]; needsBase: boolean }
 export type FactName = keyof Facts
 export type FactValues = { [K in FactName]?: Fact<Facts[K]> }
 export type ReadinessPr = { number: number; head: string; base: string; branch: string; draft: boolean; repository?: string }
@@ -136,6 +139,8 @@ export type ReadinessPolicy = {
   publicKnowledge?: boolean
   // queue.required_rules. 라벨과 바뀐 경로가 맞으면 필수로 더할 체크. 없으면 규칙이 없다
   requiredRules?: RequiredRule[]
+  // queue.verification_carry_over. 없거나 null 이면 겹친 PR 을 늘 다시 검증한다
+  carryOver?: VerificationCarryOver | null
 }
 
 export type DeclinedBotDecision = { finding: string; run: string; question: string }
@@ -146,6 +151,8 @@ export type ReadinessAsk = {
   // 루프가 사람 지시 없이 머지를 걸 때만 준다. attempted 는 이 HEAD 로 이미 걸었는지다.
   // updateLimited 는 머지 큐가 before-merge 의 base 합치기 요청 한도로 이 HEAD 를 보류했는지다(lib/queue/hook-update-limit.ts)
   auto?: { attempted: boolean; updateLimited?: boolean }
+  // 부르는 쪽이 기준 브랜치를 합친 뒤 다시 묻는다. 합치기만 남은 독립 검증을 막지 않고 알림으로 낸다. auto 도 같다
+  mergesBase?: boolean
   only?: ConditionKind[]
   skip?: ConditionKind[]
   stopAtFirst?: boolean
@@ -327,6 +334,16 @@ function requiredOf(ctx: Ctx): { required: string[]; skippedFails: string[] } {
   return requiredFor(ctx.policy.required, ruled, ctx.policy.blockSkippedRequired === true)
 }
 
+// 통과한 검증의 커밋 판정에 필요한 값. 이어 쓰는 통과일 때만 CI 와 라벨을 더 읽는다. 라벨을 정하지 않은 저장소는 라벨을 읽지 않는다
+function carryNeeds(ctx: Ctx): FactName[] {
+  return chain(ctx, ["verificationCommit"], () => {
+    const commit = value(ctx, "verificationCommit")
+    if (typeof commit !== "object" || commit === null) return []
+    const labels: FactName[] = ctx.policy.carryOver?.labels.length ? ["labels"] : []
+    return [...labels, ...chain(ctx, ["checks"], () => [...(reviewQuotaCandidates(ctx.facts, ctx.policy).length > 0 ? (["reviewQuota"] as FactName[]) : []), ...ruleNeeds(ctx)])]
+  })
+}
+
 function quotaChecks(ctx: Ctx): string[] {
   return value(ctx, "reviewQuota") ?? []
 }
@@ -366,6 +383,31 @@ function reviewSkipped(ctx: Ctx): { author: string; checks: string[] } | null {
 
 export function localAckLine(pr: string | number, allowed: LocalAllowance): string {
   return `LOCAL-WORK-ACK #${pr} ${allowed.state} ${allowed.reason}`
+}
+
+const CARRIED = "독립 검증 이어 씀"
+
+function carriedText(commit: CarriedCommit): string {
+  const files = `${commit.files.slice(0, 3).join(", ")}${commit.files.length > 3 ? ` 외 ${commit.files.length - 3}개` : ""}`
+  return `기준 브랜치 ${commit.base} 가 PR 이 고친 파일을 바꿨지만 PR 이 더하고 뺀 줄은 검증한 때와 같다(${files})`
+}
+
+// 이어 쓴 통과의 알림 줄에서 이유. 머지 큐가 머지 기록에 적는다. 다른 알림이면 null 이다
+export function carriedNote(note: string): string | null {
+  return note.startsWith(`${CARRIED}: `) ? note.slice(CARRIED.length + 2) : null
+}
+
+// 이어 쓰는 통과를 막는 CI. 겹친 파일의 다른 줄이 주는 영향은 CI 만 확인하므로, 실패를 허용한 체크와 체크 없는 HEAD 를 인정하지 않는다.
+// 아직 돌거나 막는 실패가 있거나 필수 체크가 나타나지 않았으면 null 이다. 그 이유는 ci 조건이 낸다
+function carriedCi(ctx: Ctx, rows: Facts["checks"]): string | null {
+  const quota = quotaChecks(ctx)
+  const { required, skippedFails } = requiredOf(ctx)
+  const allowFail = [...allowedFailures(ctx.policy.allowFail, required), ...quota]
+  if (judgeChecks(rows, { allowNoChecks: ctx.policy.allowNoChecks, required, allowFail, skippedFails }).state !== "passed") return null
+  const { failed } = judgeChecks(rows, { allowNoChecks: true, required: [], allowFail: quota })
+  if (failed.length > 0) return `실패를 허용한 체크가 실패했다(${failed.join(", ")})`
+  const passed = rows.some((row) => (row.conclusion ?? row.state) === "SUCCESS" && !reviewCheckName(checkName(row) ?? "", ctx.policy.review?.checks ?? []))
+  return passed ? null : "리뷰 체크 말고 success 로 끝난 CI 체크가 없다"
 }
 
 // 조건 표. 순서와 문구는 설계의 「조건 표」 와 같다. 루프만 보는 조건은 머지 전 검사와 머지 큐가 쓰지 않아 출력 순서를 끝에 둔다
@@ -429,8 +471,8 @@ export const CONDITIONS: readonly Condition[] = [
     scope: "light",
     evaluate: 3,
     output: 17,
-    needs: (ctx) => chain(ctx, ["verification"], () => (verifiedCommit(value(ctx, "verification") ?? null, ctx.pr.number) === null ? [] : ["verificationCommit"])),
-    tolerates: ["verification", "verificationCommit"],
+    needs: (ctx) => chain(ctx, ["verification"], () => (verifiedCommit(value(ctx, "verification") ?? null, ctx.pr.number) === null ? [] : carryNeeds(ctx))),
+    tolerates: ["verification", "verificationCommit", "checks", "reviewQuota", "labels"],
     judge(ctx) {
       const target = String(ctx.pr.number)
       const status = `\`${VERIFICATION_COMMANDS.status(target)}\``
@@ -442,7 +484,20 @@ export const CONDITIONS: readonly Condition[] = [
       const commit = ctx.facts.verificationCommit
       if (commit === undefined) return {}
       if (!commit.ok) return hold("verification-lookup", commit.error)
-      return commit.value === null ? {} : hold("verification-stale", `다시 독립 검증해야 한다. ${commit.value}`, `\`${VERIFICATION_COMMANDS.request(target)}\``)
+      if (commit.value === null) return {}
+      const again = (why: string) => hold("verification-stale", `다시 독립 검증해야 한다. ${why}`, `\`${VERIFICATION_COMMANDS.request(target)}\``)
+      if (typeof commit.value === "string") return again(commit.value)
+      const why = carriedText(commit.value)
+      const { checks, labels } = ctx.facts
+      if (labels && !labels.ok) return hold("verification-lookup", `독립 검증을 이어 쓸지 정할 라벨을 읽지 못했다: ${labels.error}`)
+      const marked = (value(ctx, "labels") ?? []).filter((label) => ctx.policy.carryOver?.labels.includes(label.toLowerCase()))
+      if (marked.length > 0) return again(`${why}. 다시 검증하도록 정한 라벨이 있어 앞 통과를 이어 쓰지 못한다: ${marked.join(", ")}`)
+      if (!checks?.ok) return hold("verification-lookup", `독립 검증을 이어 쓸지 정할 체크를 읽지 못했다: ${checks?.error ?? "값이 없다"}`)
+      const ci = carriedCi(ctx, checks.value)
+      if (ci !== null) return again(`${why}. 앞 통과를 이어 쓰려면 기준 브랜치를 합친 커밋의 CI 가 통과해야 하는데 ${ci}`)
+      if (!commit.value.needsBase) return { notes: [`${CARRIED}: ${why}`] }
+      const update = `${why}. 기준 브랜치를 합친 커밋의 CI 가 통과하면 앞 독립 검증을 이어 쓴다`
+      return ctx.ask.mergesBase || ctx.ask.auto ? { notes: [update] } : hold("verification-update", update, `\`orch queue merge ${target}\` 로 큐가 기준 브랜치를 합치고 CI 를 기다린다`)
     },
   },
   {

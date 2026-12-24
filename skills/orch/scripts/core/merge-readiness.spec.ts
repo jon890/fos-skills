@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { blocksMerge, blocksReady, botQuotaLogins, CONDITIONS, judgeReadiness, matchBoardItems, reviewQuotaHit, reviewQuotaReset } from "./merge-readiness.ts"
+import { blocksMerge, blocksReady, botQuotaLogins, carriedNote, CONDITIONS, judgeReadiness, matchBoardItems, reviewQuotaHit, reviewQuotaReset } from "./merge-readiness.ts"
 import { waitText } from "../../../../extensions/work-board/hooks/register.js"
 import { assign, cancel, choice, fail, pass as verified, request, stopped } from "../../tests/fixtures/verification-events.ts"
 import type { FactValues, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from "./merge-readiness.ts"
@@ -650,6 +650,81 @@ test("통과한 검증만 커밋 판정을 달라고 하고, 유효하지 않으
   assert.deepEqual(verificationReasons({ ...passed, verificationCommit: { ok: true, value: null } }), [])
   const [stale] = verificationReasons({ ...passed, verificationCommit: { ok: true, value: "검증한 커밋이 지금 PR 이력에 없다" } })
   assert.deepEqual([stale.code, stale.text], ["verification-stale", "다시 독립 검증해야 한다. 검증한 커밋이 지금 PR 이력에 없다"])
+})
+
+// 앞 통과를 이어 쓰는 설정(스펙 DECISION23). 충돌, 줄 비교, 경로는 lib/verification/commit.spec.ts 가 본다
+const CARRY: ReadinessPolicy = { ...policy, required: [], carryOver: { paths: [], labels: ["security"] } }
+const carriedWith = (over: FactValues = {}, needsBase = false): ReadinessSnapshot =>
+  snap({ verification: { ok: true, value: PASSED }, verificationCommit: { ok: true, value: { base: "main", files: ["src/a.ts"], needsBase } }, labels: { ok: true, value: [], head: HEAD }, ...over })
+const codes = (snapshot: ReadinessSnapshot, ask: ReadinessAsk = full, p: ReadinessPolicy = CARRY) => judgeReadiness(snapshot, p, ask).reasons.map((r) => r.code)
+const WHY = "기준 브랜치 main 가 PR 이 고친 파일을 바꿨지만 PR 이 더하고 뺀 줄은 검증한 때와 같다(src/a.ts)"
+
+test("이어 쓰는 조건을 모두 만족하면 막지 않고 이어 쓴 이유를 알림으로 낸다", () => {
+  const judged = judgeReadiness(carriedWith(), CARRY, full)
+  assert.deepEqual([judged.reasons, judged.need, judged.notes], [[], [], [`독립 검증 이어 씀: ${WHY}`]])
+  assert.equal(carriedNote(judged.notes[0]), WHY)
+  assert.equal(carriedNote("다른 알림"), null)
+})
+
+test("이어 쓸 때만 체크를 더 읽고, 라벨은 설정에 적은 저장소에서만 읽는다", () => {
+  const only: ReadinessAsk = { scope: "full", only: ["verification"] }
+  const { verification, verificationCommit } = carriedWith().facts
+  const needs = (facts: FactValues, p: ReadinessPolicy) => judgeReadiness({ ...snap(), facts }, p, only).need
+  assert.deepEqual(needs({ verification, verificationCommit }, CARRY), ["labels", "checks"])
+  assert.deepEqual(needs({ verification, verificationCommit }, { ...CARRY, carryOver: { paths: [], labels: [] } }), ["checks"])
+  assert.deepEqual(needs({ verification, verificationCommit: { ok: true, value: null } }, CARRY), [])
+})
+
+test("조건 3: 기준 브랜치를 합치기 전이면 CI 가 통과했어도 막고, 합쳐서 다시 묻는 자리에서만 알림으로 낸다", () => {
+  const before = carriedWith({}, true)
+  const [held] = judgeReadiness(before, CARRY, full).reasons
+  assert.deepEqual([held.kind, held.stage, held.code], ["verification", "merge", "verification-update"])
+  assert.equal(held.text, `${WHY}. 기준 브랜치를 합친 커밋의 CI 가 통과하면 앞 독립 검증을 이어 쓴다`)
+  assert.match(held.next ?? "", /orch queue merge 7/)
+  for (const ask of [
+    { scope: "full", mergesBase: true },
+    { scope: "light", auto: { attempted: false }, only: ["verification"] },
+  ] as ReadinessAsk[]) {
+    const judged = judgeReadiness(before, CARRY, ask)
+    assert.deepEqual([judged.reasons, judged.notes.map(carriedNote)], [[], [null]])
+  }
+})
+
+test("조건 3: 이어 쓸 때는 체크 없는 HEAD, 실패를 허용한 체크, 건너뛴 체크와 리뷰 체크만 있는 HEAD 를 CI 통과로 보지 않는다", () => {
+  const row = (name: string, conclusion: string) => ({ name, status: "COMPLETED", conclusion })
+  for (const [value, why] of [
+    [[], /success 로 끝난 CI 체크가 없다/],
+    [[row("Tests", "SKIPPED"), row("lint", "NEUTRAL")], /success 로 끝난 CI 체크가 없다/],
+    [[row("claude-review", "SUCCESS")], /success 로 끝난 CI 체크가 없다/],
+    [[pass, row("flaky", "FAILURE")], /실패를 허용한 체크가 실패했다\(flaky\)/],
+  ] as const) {
+    for (const needsBase of [false, true]) {
+      const snapshot = carriedWith({ checks: { ok: true, value: [...value], head: HEAD } }, needsBase)
+      const [reason, ...rest] = judgeReadiness(snapshot, { ...CARRY, allowFail: ["flaky"] }, { ...full, mergesBase: true }).reasons
+      assert.deepEqual([reason?.code, rest], ["verification-stale", []], JSON.stringify(value))
+      assert.match(reason.text, why)
+      assert.match(reason.next ?? "", /orch verification request 7/)
+    }
+    // 이어 쓰지 않는 통과는 지금처럼 저장소 설정과 큐 옵션을 따른다
+    assert.deepEqual(codes(carriedWith({ checks: { ok: true, value: [...value], head: HEAD }, verificationCommit: { ok: true, value: null } }), full, { ...CARRY, allowFail: ["flaky"] }), [])
+  }
+})
+
+test("조건 3: CI 가 실패했거나 아직 돌면 재검증을 안내하지 않고 CI 이유만 낸다", () => {
+  assert.deepEqual(codes(carriedWith({ checks: { ok: true, value: [{ ...pass, conclusion: "FAILURE" }], head: HEAD } })), ["ci-failed"])
+  assert.deepEqual(codes(carriedWith({ checks: { ok: true, value: [{ name: "Tests", status: "IN_PROGRESS", conclusion: null }], head: HEAD } })), ["ci-pending"])
+})
+
+test("조건 4: 다시 검증하도록 정한 라벨이 있으면 대소문자가 달라도 막고, 다른 라벨은 막지 않는다", () => {
+  const [marked] = judgeReadiness(carriedWith({ labels: { ok: true, value: ["Security"], head: HEAD } }), CARRY, full).reasons
+  assert.equal(marked.code, "verification-stale")
+  assert.match(marked.text, /다시 검증하도록 정한 라벨이 있어 앞 통과를 이어 쓰지 못한다: Security$/)
+  assert.deepEqual(codes(carriedWith({ labels: { ok: true, value: ["docs"], head: HEAD } })), [])
+})
+
+test("이어 쓸지 정할 라벨이나 체크를 읽지 못하면 통과로 보지 않고 검증 이유로 막는다", () => {
+  assert.deepEqual(codes(carriedWith({ labels: { ok: false, error: "PR 라벨 조회 실패" } })), ["verification-lookup"])
+  assert.deepEqual(codes(carriedWith({ checks: { ok: false, error: "체크 조회 실패" } }), { scope: "full", only: ["verification"] }), ["verification-lookup"])
 })
 
 test("기록이나 커밋을 읽지 못하면 조회 실패가 아니라 검증 이유로 막아 큐가 보류로 적게 한다", () => {
