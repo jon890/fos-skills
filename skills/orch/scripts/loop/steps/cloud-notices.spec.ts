@@ -294,7 +294,7 @@ test("기한이 지난 뒤 열린 PR 도 찾아 첫 CI 결과를 알린다", asy
   assert.deepEqual([kinds(), record().state], [["CLOUD-PR-CI"], "pr-open"])
 })
 
-test("기한을 알린 뒤 틱 사이에 열리고 머지된 PR 도 한 시간마다 찾아 결과를 알리고 끝낸다", async () => {
+test("기한을 알린 뒤 틱 사이에 열리고 머지된 PR 도 한 시간마다 찾아 알리지 않고 끝낸다", async () => {
   seed({ state: "overdue", launchedAt: Date.now() - 180 * MINUTE, notified: { start: true, overdue: true }, closedCheckedAt: Date.now() - 59 * MINUTE })
   prs = [pr(3, { state: "MERGED", statusCheckRollup: [check("SUCCESS")] })]
   await run()
@@ -308,7 +308,7 @@ test("기한을 알린 뒤 틱 사이에 열리고 머지된 PR 도 한 시간�
   prs = merged
   old()
   await run()
-  assert.deepEqual([kinds(), record().state, record().pr], [["CLOUD-PR-CI"], "ended", 3])
+  assert.deepEqual([kinds(), record().state, record().pr], [[], "ended", 3])
 })
 
 test("머신 설정이 틀려도 PR 이 열린 작업의 첫 CI 결과는 알리고, 기한을 보지 못한 것은 오류로 알린다", async () => {
@@ -321,12 +321,31 @@ test("머신 설정이 틀려도 PR 이 열린 작업의 첫 CI 결과는 알리
   assert.match(String(state.errors["cloud-notices@run_a"]), /기한을 읽지 못했다/)
 })
 
-test("틱 사이에 열리고 머지된 PR 은 기한 알림 대신 결과를 알리고 끝낸다", async () => {
+test("틱 사이에 열리고 머지된 PR 은 기한 알림도 결과 알림도 없이 끝낸다", async () => {
   seed({ launchedAt: Date.now() - 61 * MINUTE })
   prs = [pr(3, { state: "MERGED", statusCheckRollup: [check("SUCCESS")] })]
   await run()
-  assert.deepEqual([kinds(), record().state, record().pr], [["CLOUD-PR-CI"], "ended", 3])
-  assert.match(sent[0].body, /CI 통과\. PR 은 이미 닫혔거나 머지됐다/)
+  assert.deepEqual([kinds(), record().state, record().pr], [[], "ended", 3])
+  assert.equal(mergedLogs(), 1)
+})
+
+test("닫힌 PR 까지 든 목록에서 찾은 PR 은 목록의 상태로 머지, 닫힘, 모름을 나누고 조회를 늘리지 않는다", async () => {
+  const unnumbered = `${Math.floor(Date.now() / 1000)}\u0000chore: 번호 없는 커밋`
+  for (const [state, kind, text, logs] of [
+    ["MERGED", [], null, 1],
+    ["CLOSED", ["CLOUD-PR-CLOSED"], /CI 통과\. 머지하지 않고 닫혔다\n[\s\S]*\n다음: PR 에서 닫은 이유를/, 0],
+    ["", ["CLOUD-PR-CI"], /CI 통과\. PR 은 이미 닫혔거나 머지됐다/, 0],
+  ] as const) {
+    editCloudRecords(world.repo, (rows) => void rows.splice(0))
+    ;[sent, logged] = [[], []]
+    // 이력으로는 가릴 수 없는 때다
+    commits = [unnumbered]
+    seed({ launchedAt: Date.now() - 61 * MINUTE })
+    prs = [pr(3, { state, statusCheckRollup: [check("SUCCESS")] })]
+    await run()
+    assert.deepEqual([kinds(), record().state, record().pr, mergedLogs(), lists()], [kind, "ended", 3, logs, 2], state)
+    if (text) assert.match(sent[0].body, text)
+  }
 })
 
 test("틱 사이에 열리고 머지된 PR 의 번호와 실제 브랜치도 다음 틱에 보드에 적는다", async () => {
@@ -538,8 +557,8 @@ test("머지 없이 닫힌 PR 은 머지 근거가 없어 기한까지 두고, �
   prs = [closed, merged(8, { body: "", headRefName: "feat/z" })]
   commits = [mergeCommit(8)]
   await run()
-  assert.deepEqual([kinds(), record().state, record().pr], [["CLOUD-PR-CI"], "ended", 3])
-  assert.match(sent[0].body, /CI 실패\(test\)\. PR 은 이미 닫혔거나 머지됐다/)
+  assert.deepEqual([kinds(), record().state, record().pr], [["CLOUD-PR-CLOSED"], "ended", 3])
+  assert.match(sent[0].body, /CI 실패\(test\)\. 머지하지 않고 닫혔다/)
 })
 
 test("브랜치가 같아도 다른 작업의 표시가 있는 PR 은 연결하지 않고, 대조한 번호는 다시 조회하지 않는다", async () => {
