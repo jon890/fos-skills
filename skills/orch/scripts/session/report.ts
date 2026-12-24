@@ -1,19 +1,22 @@
 // 세션 마무리(session-wrapup.ts)의 보고 묶음. 루프를 끌지 정하는 데는 쓰지 않고, 정리 뒤 상태를 다시 읽어 코디네이터가 보고에 옮길 줄만 만든다.
-// 원본을 읽기만 한다. 계약은 docs/features/orch/coordinator-session-wrapup/design.md 의 「보고 자료」, 출력 형식은 docs/data-schema.md 의 「세션 마무리 출력」 이다.
+// 원본을 읽기만 한다. 계약은 docs/features/orch/coordinator-session-wrapup/design.md 의 「보고 자료」 이고, 줄의 형식은 이 주석이 정한다.
 //
-//     보드 대기          보드 파일(lib/board/board-file.ts 의 boardPath)의 status 가 wait 인 항목의 id 와 제목. 보드 창과 같은 우선순위 차례다
-//     외부 대기          그 항목들의 대기 사유 가운데 외부 답, 회신, 배포를 기다리는 줄(extensions/work-board/hooks/wait-reasons.js 의 externalWaitReasons)
-//     승인 대기          보드 창과 같은 승인 읽기 경로(lib/board-queries/board-approval-view.ts)의 열린 카드. 모든 Run 의 카드다
-//     판정할 개선 후보   pendingFeedback(lib/records/feedback-loop.ts)의 줄. 상태가 「후보」 이고 보드의 개선 후보 수와 같은 범위다.
+//     보드 대기          보드 파일(lib/board/board-file.ts 의 boardPath)의 status 가 wait 인 항목. 줄은 `<항목 id> <제목>` 이고 보드 창과 같은 우선순위 차례다
+//     외부 대기          그 항목들의 대기 사유 가운데 외부 답, 회신, 배포를 기다리는 줄(extensions/work-board/hooks/wait-reasons.js 의 externalWaitReasons). 줄은 `<항목 id> <대기 사유>` 다
+//     승인 대기          보드 창과 같은 승인 읽기 경로(lib/board-queries/board-approval-view.ts)의 열린 카드. 모든 Run 의 카드다. 줄은 `<카드 id> <제목>` 이다
+//     판정할 개선 후보   pendingFeedback(lib/records/feedback-loop.ts)의 줄. 상태가 「후보」 이고 보드의 개선 후보 수와 같은 범위다. 줄은 `<저장소 이름> <제목> (<slug>)` 이다.
 //                        이 저장소가 core 저장소면 core 후보와 이 저장소의 후보, 아니면 이 저장소의 저장소 몫 후보다.
 //                        Orca 에 이 저장소가 등록되지 않았어도 이 저장소의 후보를 읽는다. 후보 파일을 쓰지 않고 PR 도 조회하지 않는다.
-//                        이 저장소의 후보 파일을 읽지 못하면 `확인 실패:` 줄이고 묶음이 실패다. 다른 저장소의 파일은 `읽지 못해 건너뜀:` 줄로 남기고
+//                        이 저장소의 후보 파일을 읽지 못하면 `확인 실패: <저장소 이름> <이유>` 줄이고 묶음이 실패다. 다른 저장소의 파일은 `읽지 못해 건너뜀: <저장소 이름> <이유>` 줄로 남기고
 //                        실패로 세지 않는다. 그 저장소의 코디네이터가 자기 마무리에서 확인 실패로 보고, 이 세션이 고칠 일이 아니다.
-//                        Orca 저장소 목록을 읽지 못하면 이 저장소의 후보만 읽고 묶음이 실패다(core 저장소라면 다른 저장소의 core 후보를 놓친다)
-//     열린 PR            보드 창과 같은 조회 인자(extensions/work-board/bin/github.ts 의 PR_LIMIT, PR_FIELDS)와 정렬(register.js 의 sortPullRequests)
+//                        Orca 저장소 목록을 읽지 못하면 이 저장소의 후보만 읽고 묶음이 실패다(core 저장소라면 다른 저장소의 core 후보를 놓친다).
+//                        줄은 `확인 실패: Orca 저장소 목록을 읽지 못해 이 저장소의 후보만 읽었다: <이유>` 다
+//     열린 PR            보드 창과 같은 조회 인자(extensions/work-board/bin/github.ts 의 PR_LIMIT, PR_FIELDS)와 정렬(register.js 의 sortPullRequests).
+//                        줄은 `#<번호> <제목> (<브랜치>, <머지 판정>)` 이다. 한도만큼 나오면 한도까지만 보였다는 줄이 끝에 붙는다
 //     지식 점검          오늘(한국 시간 06시 경계의 날과 이 머신의 날) 사실 줄이 적힌 지식 후보(lib/records/knowledge-harvest.ts 의 todayKnowledge).
-//                        상태와 적은 쪽을 가리지 않는다. 첫 줄은 건수, 후보마다 `<주제> [<상태>] (<id>)`, 옮기지 않은 지식 파일마다
-//                        `옮기지 않은 지식 파일: <절대경로>`(lib/records/knowledge-harvest.ts 의 unmovedKnowledgeFilesOf), 끝에 출처 꼴 예와 적는 안내 줄이다.
+//                        상태와 적은 쪽을 가리지 않는다. 첫 줄은 `오늘 적힌 지식 후보 <N>건` 이나 `오늘 적힌 지식 후보 없음`, 후보마다 `<주제> [<상태>] (<id>)`, 옮기지 않은 지식 파일마다
+//                        `옮기지 않은 지식 파일: <절대경로>`(lib/records/knowledge-harvest.ts 의 unmovedKnowledgeFilesOf), 끝에 `출처 꼴 예: <예>` 와
+//                        `--criteria-checked` 를 붙인 `orch knowledge add` 로 적으라는 안내 줄이다.
 //                        옮김 기록을 읽지 못하면 그 자리에 `옮기지 않은 지식 파일: 확인 실패: <이유>` 한 줄이다.
 //                        설계는 docs/features/knowledge/knowledge-harvest/design.md 의 「세션 마무리의 지식 점검 묶음」 이다
 //
@@ -25,8 +28,8 @@
 // 오늘 끝낸 일(doneTodaySection)은 REPORT_TITLES 에 넣지 않는다. session-wrapup.ts 가 [다른 Run의 남은 일] 뒤에 찍는다.
 // 지식 점검이 열린 PR 바로 다음이라는 기존 차례를 유지하고, 이 묶음의 읽기 실패가 종료 코드를 바꾸지 않게 하려는 것이다.
 // 오늘은 nightDate(한국 시간 06시 경계) 하루다. 지식 점검이 함께 보는 이 머신의 날짜는 쓰지 않는다. GitHub 를 부르지 않는다.
-//     보드     status 가 done 이고 stepAt 이 오늘인 항목의 id 와 제목. 파일 순서. stepAt 이 없거나 시각이 아니면 뺀다
-//     PR       머지가 확인된 뒤 한 번만 남긴 state/merged-at/<번호> 의 시각이 오늘인 번호와, 그 번호가 merged-pr 이나 pr 에 있는 첫 항목의 제목.
+//     보드     status 가 done 이고 stepAt 이 오늘인 항목. 줄은 `<항목 id> <제목>` 이다. 파일 순서. stepAt 이 없거나 시각이 아니면 뺀다
+//     PR       머지가 확인된 뒤 한 번만 남긴 state/merged-at/<번호> 의 시각이 오늘인 번호와, 그 번호가 merged-pr 이나 pr 에 있는 첫 항목의 제목. 줄은 `#<번호> <보드 항목 제목>` 이다.
 //              그 파일이 없고 queue/finish-<번호>.out 도 없으며 오늘 끝난 항목의 merged-pr 이 번호 하나뿐이면 그 번호를 넣는다.
 //              확인 전 로그나 다시 쓴 로그의 수정 시각은 쓰지 않는다. 그 로그가 있으면 위 번호 하나 대체를 쓰지 않는다
 //     요청     받은 요청에서 완료나 실패 이력의 마지막 시각이 오늘인 것. 줄은 `REQ<번호> 「제목」`. 거절은 넣지 않는다.

@@ -174,7 +174,37 @@ export function readDelivery(repo: string, delivery: DeliveryKey): RequestRecord
   return findDelivery(deliveryRecords(repo), repo, delivery)
 }
 
-export function requestResponse(record: RequestRecord) {
+// `orch request` 의 send --json, get, propose-scope, answer-scope, mark-scope-applied, done --json, fail --json 이 표준 출력에 한 줄로 쓰는 JSON 이다.
+// 경고와 진단은 표준 오류로 나간다. 받는 메인의 `get` 은 title, body(최초 본문), applied_scope_version(계획에 반영한 범위 버전)을 더한다.
+// 알림은 다시 조회하라는 신호로만 쓰고, 최신 response_version 을 확인한다. 실패 응답은 request/orch-request.ts 의 RequestFailure 가 정한다
+export type RequestResponse = {
+  // 받는 저장소의 요청 번호
+  id: string
+  // 전송 ID. 전송 ID 없이 보낸 요청은 null 이다
+  delivery_id: string | null
+  // sent, accepted, held, rejected, done, failed
+  state: RequestState
+  reason: string | null
+  // 생성, 전달, 보드 반영, 상태, 이유, 범위, 결과가 바뀔 때마다 오른다. 첫 응답이 3일 수 있으니 이전에 받은 값보다 큰지만 비교한다
+  response_version: number
+  // 전체 응답은 늘 true 다. `--after-version` 이 현재 버전과 같으면 id, response_version, changed: false 만 온다
+  changed: true
+  // 메인 알림이 확인되거나 메인이 답했으면 delivered, 아직이면 pending
+  delivery_state: "pending" | "delivered"
+  // to 와 from 은 보드 항목 ID 다. 같은 보드를 쓰면 from 은 null 이다. pending 은 보드 반영을 기다리는 쪽의 목록이다
+  board: { to: string; from: string | null; pending: Array<"to" | "from"> }
+  // 머지된 PR 주소, 배포(success, not_required, unknown), 요약. 기록한 결과가 없으면 null 이다. `--result-file` 도 이 꼴이다
+  result: RequestResult | null
+  // 현재 범위의 버전과 본문. 처음에는 1 과 최초 본문이다
+  scope_version: number
+  scope_body: string
+  // 범위 변경 제안 목록. 제안의 scope_version 은 기준 버전, body 는 새 범위다
+  scope_proposals: ScopeProposal[]
+  // 요청으로 올린 기능 항목의 GitHub 이슈 주소. 이슈가 없으면 칸이 없다
+  issue?: string
+}
+
+export function requestResponse(record: RequestRecord): RequestResponse {
   return {
     id: record.id,
     delivery_id: record.delivery_id ?? null,

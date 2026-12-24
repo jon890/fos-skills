@@ -2,6 +2,17 @@
 // 실행 파일: GROK_BIN(테스트와 고정용) → PATH 의 grok → Orca 가 설치한 agent-runtimes/grok 의 가장 높은 버전.
 // PATH 를 먼저 보는 것은 사용자가 따로 깐 통합판이 요금제 한도를 내고, Orca 의 옛 판은 내지 못할 수 있어서다.
 // 실패 이유에는 인증 정보, 명령 출력, HTTP 응답 원문을 넣지 않는다.
+//
+// 결제 API(readGrokBillingLimits)가 읽는 값
+//     로그인 파일   `$GROK_HOME/auth.json`. GROK_HOME 이 비어 있으면 홈의 `.grok/auth.json` 이다
+//     로그인 항목   이름이 `https://auth.x.ai` 이거나 `https://auth.x.ai::` 로 시작하는 항목의 key, user_id, expires_at. 만료까지 5분 이상 남은 로그인만 쓴다
+//     주소          `https://cli-chat-proxy.grok.com/v1`. GROK_CLI_CHAT_PROXY_BASE_URL 로 바꿀 수 있다
+//     요청          `GET /billing?format=credits` 를 먼저 부르고, 주간 사용률이 없으면 `GET /billing` 을 부른다. 요청마다 10초까지 기다린다
+//     헤더          Authorization: Bearer <key>, X-XAI-Token-Auth: xai-grok-cli, Accept: application/json, x-userid: <user_id>
+//     주간 사용률   config.creditUsagePercent. 두 사용률이 모두 없으면 응답의 주간 기간이 결제 기간과 같을 때 0% 로 본다
+//     월간 사용률   config.used.val 을 양수인 config.monthlyLimit.val 로 나눈 백분율
+//     초기화 시각   config.currentPeriod.end, 없으면 config.billingPeriodEnd. epoch 밀리초로 바꾼다
+//     조회에 실패하거나 HTTP 401, 403 을 받으면 USAGE-UNKNOWN 에 이유만 남긴다
 import { accessSync, constants, existsSync, readFileSync, readdirSync } from "node:fs"
 import { homedir } from "node:os"
 import { delimiter, join } from "node:path"
