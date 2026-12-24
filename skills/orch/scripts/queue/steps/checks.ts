@@ -14,7 +14,6 @@ import {
   rollupMissesCompletedRun,
   supersedeCancelled,
 } from "../../core/checks.ts"
-import { autoMergeConfig } from "../../core/auto-merge.ts"
 import { reviewCheckName } from "../../core/merge-readiness.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { queuePollSeconds } from "../../lib/github/gh-budget.ts"
@@ -29,6 +28,7 @@ import type { StepState } from "./model.ts"
 import { joinable, pendingJoins } from "./join.ts"
 import { aheadOf, blockedStill, prFiles } from "./overlap.ts"
 import { checkRollup } from "./pr.ts"
+import { reviewChecks } from "./rest.ts"
 import { chomp, git, log, nap, slowedPoll, stop } from "./runtime.ts"
 
 export function requiredChecks(state: StepState): string[] {
@@ -58,8 +58,7 @@ export function requiredChecks(state: StepState): string[] {
 // (core/merge-readiness.ts 의 REVIEW_QUOTA_PHRASES 와 reviewCheckName, lib/pr/merge-readiness.ts 의 readReviewQuota).
 // 리뷰 체크 설정이 없으면 이름에 review 가 든 체크를 본다
 function reviewQuota(state: StepState, rows: Record<string, unknown>[]): string[] {
-  state.reviewChecks ??= autoMergeConfig(loadConfig(state.repoDir || state.o.repo)).review?.checks ?? []
-  const names = state.reviewChecks
+  const names = reviewChecks(state)
   const failed = new Set(judgeChecks(rows, { required: [], allowFail: state.o.allowFail, allowNoChecks: true }).failed)
   const candidates = rows.filter((row) => {
     const name = checkName(row)
