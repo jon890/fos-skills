@@ -853,6 +853,37 @@ describe("원격으로 보내는 명령줄", () => {
     }
     assert.deepEqual(convert("env", "CONFIG=/w/tree/c.json", "node", "t.ts"), { argv: ["env", "CONFIG=./c.json", "node", "t.ts"], dir: "" })
   })
+
+  test("셸의 -c 글은 경로를 고치지 않고, 원격에서 뜻이 달라질 것이 있으면 보내지 않는다", () => {
+    const wt = "/w/tree"
+    const convert = (argv: string[], cwd = wt) => remoteArgv(argv, wt, cwd, "/x/node", "/home/me")
+    for (const text of [
+      "CONF=/w/tree/c.json; cd sub && node t.ts $CONF",
+      "/w/tree/run.sh && cd sub && ls",
+      "cd ../outside && node t.ts",
+      "node ../outside/t.ts",
+      "node /opt/other/x.ts",
+      "node ~/t.ts",
+      'node "$HOME/t.ts"',
+      "node t.ts >/tmp/out.log",
+      "gcc -I/opt/include a.c",
+      "cd sub && cd .. && cd .. && ls",
+      "cd && node t.ts",
+      // 어느 폴더에서 도는지 글만으로 알 수 없다
+      "(cd sub && ls); node ../t.ts",
+      "cd $DIR && node ../t.ts",
+      "node $X/../t.ts",
+    ]) {
+      assert.ok("reason" in convert(["bash", "-c", text]), text)
+      assert.ok("reason" in convert(["env", "A=1", "bash", "-o", "pipefail", "-ec", text]), `옵션이 섞인 셸: ${text}`)
+    }
+    assert.ok("reason" in convert(["bash", "-c", 'cd sub && node "$1"', "x", "/w/tree/t.ts"]), "글 뒤의 인자")
+    assert.ok("reason" in convert(["env", "CONF=/w/tree/c.json", "bash", "-c", "cd sub && node t.ts $CONF"]), "글이 cd 한 뒤 쓰는 환경 변수")
+    for (const text of ["cd sub && node ../t.ts | tail -5", "A=1 node t.ts 2>&1 >/dev/null; /usr/bin/env node b.ts", "git diff HEAD~1 a..b && curl https://example.com/x", "sed s/a/b/ sub/../t.txt"]) {
+      assert.deepEqual(convert(["bash", "-c", text]), { argv: ["bash", "-c", text], dir: "" }, text)
+    }
+    assert.deepEqual(convert(["sh", "-c", "node ../t.ts"], "/w/tree/sub"), { argv: ["sh", "-c", "node ../t.ts"], dir: "sub" })
+  })
 })
 
 describe("원격 셸과 결과 해석", () => {
