@@ -107,7 +107,8 @@ export function pendingStep(item: Json): string | null {
 
 export type StageOptions = {
   autoAdvance: boolean
-  steps: ReadonlyMap<string, { mark: "auto" | "ask" | "wait" | null; step: string; launches: ReadonlyArray<{ dispatch: string; branch: string | null }> }>
+  // ignored 는 그 항목에서 제외한 PR 번호다(orch board ignore). 열려 있어도 항목을 붙잡지 않는다
+  steps: ReadonlyMap<string, { mark: "auto" | "ask" | "wait" | null; step: string; launches: ReadonlyArray<{ dispatch: string; branch: string | null }>; ignored?: ReadonlySet<string> }>
   openPrs: ReadonlyArray<{ number: string; branch: string }> | null
   dispatches: ReadonlySet<string>
 }
@@ -134,7 +135,8 @@ export function stalledStages(items: Json[], live: ReadonlySet<string>, branches
     const name = worktree ? basename(worktree) : null
     const byBranch = branch ? (branches.get(branch) ?? null) : null
     if (launched) {
-      if (options.openPrs === null || itemBusy({ worktree, branch, pr: [...prNumbers(item.pr)] }, fact.launches, { paths: live, dispatches: options.dispatches }, branches, options.openPrs)) continue
+      const open = options.openPrs?.filter((pr) => !fact.ignored?.has(pr.number))
+      if (!open || itemBusy({ worktree, branch, pr: [...prNumbers(item.pr)] }, fact.launches, { paths: live, dispatches: options.dispatches }, branches, open)) continue
     } else if (liveWorkerOn({ worktree, branch }, live, branches)) continue
     const path = byBranch ?? (name ? (pathsByName.get(name) ?? null) : null)
     if (path && recent(path)) continue

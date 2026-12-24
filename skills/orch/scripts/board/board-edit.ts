@@ -23,7 +23,7 @@
 //   빈 글(--progress '')은 그 덮어쓰기를 지운다. 표에서 빠져 번호가 없는 줄은 show --json 의 줄 id 를 --row-id 로 준다. 자동 상태는 루프가 쓴다
 //   --drop 은 표에서 빠진 줄을 치우고 BOARD-PR-ROW <항목> dropped <줄 글> 을 낸다. 머지된 PR 이 걸린 줄과 표에 있는 줄은 거절한다
 // ignore 는 다른 세션 PR 연결 기록(lib/board/board-follow-state.ts)에서 그 PR 을 ignored 로 두고 BOARD-IGNORE <항목> PR #<N> 을 낸다. 이미 항목의 merged-pr 칸에 든 PR 이면 그 칸에서 빼고 줄 끝에 알린다. 단계 표시는 바꾸지 않는다.
-//   그 PR 을 항목에 직접 거는 명령(pr-row 의 --move 와 --assign, step text 와 add-step 의 --on)이 성공하면 제외가 풀리고, 결과 줄 끝에 알린다. 거절된 명령은 풀지 않는다.
+//   그 PR 을 항목에 직접 거는 명령(pr-row 의 --move 와 --assign, step text 와 add-step 의 --on, check 의 --pr)이 성공하면 제외가 풀리고, 결과 줄 끝에 알린다. 거절된 명령은 풀지 않는다.
 //   이미 그 줄에 걸린 PR 을 다시 --move 하면 보드는 거절하지만 제외를 풀고 성공으로 끝낸다
 // 진입점의 --full 은 모든 줄도 낸다. 종료 코드: 0 성공, 1 거절, 2 사용법·설정 오류.
 import { existsSync, realpathSync, statSync } from "node:fs"
@@ -533,7 +533,19 @@ export async function main(argv: string[]): Promise<number> {
     process.stderr.write(result.stderr)
     if (result.code !== 0) return result.code
     const { check } = JSON.parse(result.stdout) as { check: { id: string; step: number; pr?: string; cleared?: boolean } }
-    console.log(check.cleared ? `BOARD-CHECK-CLEAR ${check.id} ${check.step}` : `BOARD-CHECK ${check.id} ${check.step} PR #${check.pr}`)
+    if (check.cleared || !check.pr) {
+      console.log(`BOARD-CHECK-CLEAR ${check.id} ${check.step}`)
+      return 0
+    }
+    // 제외한 PR 의 확인은 루프가 돌리지 않는다. 확인을 붙이는 것도 그 PR 을 직접 거는 일이라 제외(orch board ignore)를 푼다
+    let released = ""
+    try {
+      if (releaseIgnored(repo, id, check.pr)) released = `. PR #${check.pr} 의 제외를 풀었다`
+    } catch (e) {
+      process.stderr.write(`확인은 붙였지만 PR #${check.pr} 의 제외를 풀지 못했다. 고친 뒤 같은 orch board check 명령으로 다시 붙인다: ${(e as Error).message}\n`)
+      return 1
+    }
+    console.log(`BOARD-CHECK ${check.id} ${check.step} PR #${check.pr}${released}`)
     return 0
   }
   if (verb === "pr-row" && "op" in call && call.op.kind === "pr-row") {

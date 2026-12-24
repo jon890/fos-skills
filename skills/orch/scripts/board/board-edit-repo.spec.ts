@@ -424,6 +424,18 @@ test("--on 으로 단계에 직접 건 PR 은 제외가 풀리고, --on 없이 �
   assert.deepEqual(await ignoredOf(), [])
 })
 
+test("제외한 PR 에 배포 뒤 확인을 붙이면 제외가 풀리고, --clear 나 거절된 명령으로는 풀리지 않는다", async () => {
+  save([item({ details: ["1. 구현", "2. 배포 확인"] })])
+  const check = (step: string) => ["check", "x", step, "--command", "gh pr view 12 --json state", "--expect", "MERGED", "--pr", "#12"]
+  await ok(check("2"), "BOARD-CHECK x 2 PR #12")
+  await ok(["ignore", "x", "12"], "BOARD-IGNORE x PR #12")
+  await refused(check("9"), /단계/)
+  await ok(["check", "x", "2", "--clear"], "BOARD-CHECK-CLEAR x 2")
+  assert.deepEqual(await ignoredOf(), ["12"])
+  await ok(check("2"), "BOARD-CHECK x 2 PR #12. PR #12 의 제외를 풀었다")
+  assert.deepEqual(await ignoredOf(), [])
+})
+
 test("머지된 줄에 worker 를 배정하려다 거절되면 제외를 풀지 않고 거절로 끝난다", async () => {
   const workers = [{ role: "impl", worktree: "w1", status: "working", dispatch: "d1", pr: 33 }]
   save([item({ pr: "33", workers, "pr-rows": [{ id: "r1", number: 1, name: "저장", requirements: [], after: [], status: "머지됨", prs: [{ repo: "", number: 33, merged: true }] }] })])

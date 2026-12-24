@@ -15,6 +15,7 @@ import { checkStepChecks as realCheckStepChecks, stepChecksFile } from "./step-c
 import type { Executed, MergeInfo } from "./step-checks.ts"
 import { checkedFollowups, dueFollowups } from "../../core/followups.ts"
 import type { Followup } from "../../core/followups.ts"
+import { setRecord, updateFollowState } from "../board/board-follow-state.ts"
 
 type Json = Record<string, any>
 const T0 = Date.parse("2026-12-06T01:00:00.000Z")
@@ -76,6 +77,7 @@ function setup(t: TestContext) {
   let deployedNow = true
   let reply: Executed = { outcome: { kind: "exit", code: 0 }, stdout: "MERGED\n", stderr: "" }
   let finishOk = true
+  let during = () => {}
   const runs: string[][] = []
   const sent: string[] = []
   const finished: number[] = []
@@ -88,6 +90,7 @@ function setup(t: TestContext) {
       merged: () => merge,
       execute: async (argv) => {
         runs.push(argv)
+        during()
         return reply
       },
       finishFollowup: async (pr) => {
@@ -123,6 +126,10 @@ function setup(t: TestContext) {
     },
     setReply: (value: Executed) => {
       reply = value
+    },
+    // 확인 명령이 도는 동안 할 일
+    setDuring: (value: () => void) => {
+      during = value
     },
     setFinishOk: (value: boolean) => {
       finishOk = value
@@ -411,4 +418,60 @@ test("확인이 붙은 미러 줄의 할 일은 배포 뒤 할 일 알림에서 
     0,
     "끝난 줄은 빼지 않는다",
   )
+})
+
+const ignore = (repo: string, id = "a") => updateFollowState(repo, (state) => setRecord(state, id, "12", { state: "ignored", mergedAt: "", stages: [], notified: null }))
+const release = (repo: string) => updateFollowState(repo, (state) => delete state.prs.a["12"])
+
+test("항목에서 제외한 PR 의 확인은 돌리지 않고 남겨 두었다가 제외가 풀리면 이어 간다. 같은 PR 을 기다리는 다른 항목은 그대로 끝난다", async (t) => {
+  const c = setup(t)
+  c.put(c.item(), c.item({ id: "b" }))
+  ignore(c.repo)
+  const result = await c.tick()
+  assert.deepEqual(result.passed, ["b 2 PR #12"])
+  assert.equal(c.runs.length, 1)
+  assert.equal(c.row().details[1].done, false)
+  assert.equal(c.row().checks.length, 1, "확인 정의는 남는다")
+  release(c.repo)
+  c.at(T0 + 2 * MIN)
+  assert.deepEqual((await c.tick()).passed, ["a 2 PR #12"])
+  assert.equal(c.row().details[1].done, true)
+})
+
+test("제외한 동안 앞서 돌린 확인의 기록을 지우지 않는다", async (t) => {
+  const c = setup(t)
+  c.setReply(fail())
+  await c.tick()
+  const before = c.state()
+  ignore(c.repo)
+  c.at(T0 + 40 * MIN)
+  await c.tick()
+  assert.equal(c.runs.length, 1)
+  assert.deepEqual(c.state(), before)
+  assert.deepEqual(c.sent, [])
+})
+
+test("제외한 PR 은 거절과 닫힌 PR 도 알리지 않는다", async (t) => {
+  const c = setup(t)
+  ignore(c.repo)
+  c.setMerge({ state: "CLOSED", mergedAt: null, mergeCommit: "" })
+  await c.tick()
+  c.put(c.item({ checks: [c.check({ run: "rm -rf x" })] }))
+  await c.tick()
+  assert.deepEqual(c.sent, [])
+})
+
+test("명령을 도는 동안 제외하면 통과해도 단계를 끝내지 않는다", async (t) => {
+  const c = setup(t)
+  c.setDuring(() => ignore(c.repo))
+  assert.deepEqual((await c.tick()).passed, [])
+  assert.equal(c.runs.length, 1)
+  assert.equal(c.row().details[1].done, false)
+})
+
+test("되돌린 PR 의 연결 기록은 제외로 보지 않는다", async (t) => {
+  const c = setup(t)
+  c.put(c.item({ "auto-undone": ["12"] }))
+  ignore(c.repo)
+  assert.deepEqual((await c.tick()).passed, ["a 2 PR #12"])
 })
