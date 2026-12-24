@@ -50,6 +50,9 @@ const SELF = fileURLToPath(import.meta.url)
 const SKILL = resolve(dirname(SELF), "..")
 const OWN_SCRIPTS = join(SKILL, "scripts")
 const STDOUT_PIPE = new URL("../scripts/lib/stdout-pipe.ts", import.meta.url).href
+// slot 스크립트에는 STDOUT_PIPE 를 넣지 않는다. slot 은 자기 프로세스를 감싼 명령으로 바꾸는데(lib/proc.ts 의 execCommand),
+// STDOUT_PIPE 가 논블로킹으로 바꾼 stdout 파이프를 그 명령이 물려받아 읽는 쪽이 느리면 출력이 잘린다
+const SLOT_NODE_ARGS: string[] = []
 // skills/orch 의 두 단계 위가 번들(플러그인 루트, 체크아웃 루트)이다
 const OWN_BUNDLE = resolve(SKILL, "..", "..")
 const USAGE = ["사용법: orch <묶음> <동작> [인자...]", "        orch.ts NAME [인자...]", "        orch.ts --path [NAME]", "        orch --help"].join("\n")
@@ -223,7 +226,8 @@ function names(commands: Commands, dir: string): string {
 }
 
 // 스크립트 자식을 띄우는 자리. 테스트가 main 의 둘째 인자로 바꿔 넣는다
-export type EntryStart = (file: string, args: string[], env: NodeJS.ProcessEnv) => Promise<number>
+// nodeArgs 를 주면 run 의 기본 node 인자(stdout 파이프 처리) 대신 쓴다
+export type EntryStart = (file: string, args: string[], env: NodeJS.ProcessEnv, nodeArgs?: string[]) => Promise<number>
 
 export async function main(argv: string[], start: EntryStart = run, hopTo: EntryStart = hopRun): Promise<number> {
   const [first, ...rest] = argv
@@ -249,7 +253,7 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
     return 0
   }
   if (commands.isGroup(first)) {
-    const group = commands.groupHelp([first, ...rest])
+    const group = commands.groupHelp([first, ...stripFull(rest).args])
     if (group?.prefix === null) {
       // 동작 없는 명령(init, status 처럼 묶음이 곧 명령)은 자기 도움말을 낸다
       const help = (await import(pathToFileURL(join(OWN_SCRIPTS, "lib", "help", "index.ts")).href)) as Help
@@ -322,7 +326,7 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
     const env = context.contextEnv(filled.sources)
     if (env) childEnv.ORCH_CONTEXT = env
     if (!resolved.command.passthrough) childEnv.ORCH_OUTPUT = stripped.full ? "full" : "short"
-    return start(file, filled.args, childEnv)
+    return resolved.command.group === "slot" ? start(file, filled.args, childEnv, SLOT_NODE_ARGS) : start(file, filled.args, childEnv)
   }
 
   const printing = first === "--path"
@@ -360,9 +364,9 @@ export async function main(argv: string[], start: EntryStart = run, hopTo: Entry
     process.stdout.write(`${file}\n`)
     return 0
   }
-  // 옛 꼴도 새 꼴과 같은 짧은 출력이다(스펙 DECISION11). 감싼 명령의 옛 이름(heavy-slot, mem-gate)은 그대로 넘긴다
+  // 옛 꼴도 새 꼴과 같은 짧은 출력이다(스펙 DECISION11). 감싼 명령의 옛 이름은 slot 의 둘(heavy-slot, mem-gate)이고 그대로 넘긴다
   const wrapped = commands.COMMANDS.some((c) => c.passthrough && c.legacy?.name === bare)
-  if (wrapped) return start(file, rest, childEnv)
+  if (wrapped) return start(file, rest, childEnv, SLOT_NODE_ARGS)
   const stripped = stripFull(rest)
   childEnv.ORCH_OUTPUT = stripped.full ? "full" : "short"
   return start(file, stripped.args, childEnv)
