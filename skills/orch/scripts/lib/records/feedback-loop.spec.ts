@@ -644,6 +644,10 @@ test("다른 저장소 몫 대표의 PR 이 머지되면 플러그인 버전을 
   notifyFeedback(collected, trash, deps)
   assert.deepEqual(sent, ["duplicate: PR #9, 버전 저장소 PR"])
   assert.equal(statusOf(join(trash, "sample", "duplicate.md")), "반영됨 #9 (저장소 PR)")
+  // 휴지통에 간 그 후보를 대표로 가리키는 후보도 플러그인 버전으로 읽지 않는다
+  candidate(local, "second", "기각(중복: duplicate)", "core 스킬")
+  notifyFeedback(collectFeedback(reposOf(), trash), trash, deps)
+  assert.equal(sent[1], "second: PR #9, 버전 저장소 PR")
 })
 
 test("대표 파일이나 그 폴더를 읽지 못하면 대표가 없다고 기각하지 않고 조회 실패로 남긴다", () => {

@@ -302,7 +302,7 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
     }
     const reflected = duplicate ? /^반영됨 #([1-9]\d*) \(([^()]+)\)$/.exec(source.candidate.values.상태) : null
     if (reflected && isCore(source.candidate)) {
-      rows.push({ ...base, group: "보낼 알림", pr: Number(reflected[1]), version: reflected[2] })
+      rows.push({ ...base, group: "보낼 알림", pr: Number(reflected[1]), ...(reflected[2] === "저장소 PR" ? {} : { version: reflected[2] }) })
       continue
     }
     const number = acceptedPr(source.candidate)
