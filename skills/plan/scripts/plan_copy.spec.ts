@@ -1,7 +1,7 @@
 // plan_copy 가 원본을 바꾸지 않고, 실패한 뒤 다시 돌릴 수 있는지 본다.
 
 import assert from "node:assert/strict"
-import { existsSync, lstatSync, readFileSync, symlinkSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, readFileSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { PLAN_COPY, run, tempDir, write } from "../tests/fixtures.ts"
@@ -30,4 +30,22 @@ test("원본 index.json 을 읽지 못하면 새 폴더를 만들지 않아 고�
   }
   write(join(source, "index.json"), JSON.stringify({ name: "a" }))
   assert.equal(run(PLAN_COPY, { args: [source, dest] }).code, 0)
+})
+
+test("새 폴더가 원본 안이면 만들지 않고 끝난다", () => {
+  const root = tempDir("plan-copy-")
+  write(join(root, "real/index.json"), JSON.stringify({ name: "real" }))
+  symlinkSync(join(root, "real"), join(root, "link"))
+  for (const [source, dest] of [
+    ["real", "real/x"],
+    ["real", "link/x/y"],
+    ["link", "real/x"],
+  ]) {
+    const done = run(PLAN_COPY, { cwd: root, args: [source, dest] })
+    assert.equal(done.code, 1, done.stdout)
+    assert.match(done.stderr, /원본 안에 둘 수 없다/)
+    assert.deepEqual(readdirSync(join(root, "real")), ["index.json"])
+  }
+  // 이름이 앞부분만 같은 옆 폴더는 원본 안이 아니다
+  assert.equal(run(PLAN_COPY, { cwd: root, args: ["real", "real2"] }).code, 0)
 })

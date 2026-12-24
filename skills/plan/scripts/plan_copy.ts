@@ -25,7 +25,7 @@
 //   2  사용법 오류
 
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
-import { basename, dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve, sep } from "node:path"
 import { parseArgs } from "node:util"
 import { isMain, write } from "./io.ts"
 
@@ -56,15 +56,23 @@ export function alignPlanName(folder: string): { before: unknown; after: string 
   return { before, after }
 }
 
+// 아직 없는 경로의 실제 경로. 있는 상위 폴더까지 링크를 풀고 나머지를 붙인다
+function realTarget(path: string): string {
+  return existsSync(path) ? realpathSync(path) : join(realTarget(dirname(path)), basename(path))
+}
+
 // 원본 계획을 새 폴더로 복사하고(move 면 옮기고) name 을 맞춘다
 export function copyPlan(source: string, dest: string, move = false): { before: unknown; after: string } {
   if (!existsSync(join(source, "index.json"))) throw new PlanCopyError(`${source}: 계획 폴더가 아니다(index.json 이 없다)`)
   if (existsSync(dest)) throw new PlanCopyError(`${dest}: 이미 있다. 다른 이름을 주거나 --rename 으로 그 폴더의 name 만 고친다`)
   // 복사하기 전에 읽어 본다. 복사한 뒤 실패하면 새 폴더가 남아 고친 뒤 다시 돌릴 수 없다
   readIndex(join(source, "index.json"))
-  mkdirSync(dirname(resolve(dest)), { recursive: true })
+  const from = realpathSync(source)
+  const to = realTarget(resolve(dest))
+  if (to.startsWith(from + sep)) throw new PlanCopyError(`${dest}: 새 폴더를 원본 안에 둘 수 없다`)
+  mkdirSync(dirname(to), { recursive: true })
   // 원본이 심볼릭 링크면 링크가 아니라 실제 폴더를 복사한다. 링크를 복사하면 name 을 맞출 때 원본이 바뀐다
-  cpSync(realpathSync(source), dest, { recursive: true })
+  cpSync(from, to, { recursive: true })
   const result = alignPlanName(dest)
   if (move) rmSync(source, { recursive: true, force: true })
   return result
