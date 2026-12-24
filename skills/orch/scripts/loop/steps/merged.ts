@@ -75,7 +75,8 @@ function tellUnsure(ctx: Context, lookup: Lookup, told: Record<string, unknown>)
     delete seen[key]
     try {
       saveText(file, `${JSON.stringify(seen)}\n`)
-      for (const one of Object.keys(told)) delete told[one]
+      // 아직 처리하지 않은 PR 의 표시는 파일에 남아 있다. 함께 지우면 그 PR 을 다시 알린다
+      for (const one of Object.keys(told)) if (!Object.hasOwn(seen, one)) delete told[one]
     } catch (e) {
       failed = e
     }

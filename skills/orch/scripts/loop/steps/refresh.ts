@@ -107,6 +107,11 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
   }
   const errors = new Set<string>()
   const wait = (pr: OwnPr, why: string) => log(`REFRESH-WAIT #${pr.number} ${why}`)
+  // 이번 틱의 결과는 저장할 때까지 told 에도 둔다. 저장하지 못해도 다음 틱이 worker 나 GitHub 에 다시 보내지 않는다
+  const keep = (n: number, record: RefreshRecord) => {
+    records[String(n)] = record
+    told[String(n)] = { ...record }
+  }
   const limits = readHookUpdateLimits(ctx.repo)
   for (const pr of [...mine].sort((a, b) => a.number - b.number)) {
     const seen = fresh.get(pr.number)
@@ -169,11 +174,11 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
       }
       const done = updateBranch(pr.slug, { number: pr.number, isDraft: pr.draft }, "refresh", { host: pr.host, expectedHead: pr.head })
       if (done.code === 0) {
-        records[String(pr.number)] = { base: found.baseSha, from: pr.head, at, action: "update", value: "updated" }
+        keep(pr.number, { base: found.baseSha, from: pr.head, at, action: "update", value: "updated" })
         used += 1
         log(`REFRESH #${pr.number} update-branch base ${base}(${found.baseSha.slice(0, 8)}) HEAD ${pr.head.slice(0, 8)}: ${judged.reason}`)
       } else {
-        records[String(pr.number)] = { base: found.baseSha, from: pr.head, at, action: "update", value: "failed" }
+        keep(pr.number, { base: found.baseSha, from: pr.head, at, action: "update", value: "failed" })
         errors.add(`#${pr.number} update-branch 실패: ${oneLine(done.stderr || done.stdout || `종료 코드 ${done.code}`)}`)
       }
       continue
@@ -187,7 +192,7 @@ async function refreshBehind(ctx: Context, mine: OwnPr[], ci: Record<string, CiE
       errors.add(sent.error)
       continue
     }
-    records[String(pr.number)] = { base: found.baseSha, from: pr.head, at, action: "worker", value: sent.value }
+    keep(pr.number, { base: found.baseSha, from: pr.head, at, action: "worker", value: sent.value })
     if (sent.value === "orphan") {
       log(`REFRESH-ORPHAN #${pr.number} ${sent.why}: ${judged.reason}`)
     } else {

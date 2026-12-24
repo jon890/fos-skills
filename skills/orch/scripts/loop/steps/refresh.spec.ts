@@ -287,3 +287,18 @@ test("보내기를 시작하기 전에 전체 시한이 끝났으면 적지도 �
   await tick()
   assert.equal(fake.sent().length, 1)
 })
+
+test("기록을 쓸 수 없는 동안에도 보낸 합치기는 틱마다 다시 보내지 않고, 쓸 수 있게 되면 기록한다", async (t) => {
+  const { tick, fake, notices, blockRecord, freeRecord, record, told } = setup(t)
+  blockRecord()
+  await tick()
+  await tick()
+  await tick()
+  assert.deepEqual([fake.sent().length, notices], [1, []])
+  freeRecord()
+  await tick()
+  await tick()
+  assert.equal(record()?.value, "d1")
+  assert.equal(told(), null)
+  assert.equal(fake.sent().length, 1)
+})

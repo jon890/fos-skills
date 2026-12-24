@@ -116,10 +116,13 @@ function setup(t: TestContext) {
   // 머지 알림이 갔는지 모른다고 코디네이터에게 낸 알림
   const unsure = () => notices.filter((text) => text.includes("갔는지 모른다"))
   // 틱이 결과 줄을 내고 끝났는지 보는 상태 파일
+  // 갔는지 모른다는 알림을 아직 보내지 못한 PR 들
+  const owed = (...prs: number[]) =>
+    saveText(stateFile(repo, "merged-notified.json"), `${JSON.stringify(Object.fromEntries(prs.map((n) => [`unsure:${n}`, `r d${n} 시간 초과 ${new Date(START).toISOString()}`])))}\n`)
   const loopFile = () => readFileSync(join(repo, ".orch", "state", "loop.json"), "utf8")
   // 선택 창에 막혀 다시 보내기를 기다리던 PR 로 만든다
   const waiting = () => saveText(stateFile(repo, "merged-notified.json"), `${JSON.stringify({ 1: `WAITING d1 ${new Date(START).toISOString()}` })}\n`)
-  return { tick, sent, views, record, net, unsure, loopFile, waiting, freeRecord }
+  return { tick, sent, views, record, net, unsure, loopFile, waiting, owed, freeRecord }
 }
 
 test("목록에서 빠진 PR 을 묵은 OPEN 으로 읽은 틱이 이어져도, MERGED 로 읽힌 틱에 한 번 알린다", async (t) => {
@@ -247,6 +250,20 @@ test("갔는지 모른다고 알린 표시를 계속 지우지 못해도 틱마�
   await tick(20, false, "MERGED")
   assert.equal(unsure().length, 1)
   assert.equal((JSON.parse(loopFile()) as { errors: Record<string, unknown> }).errors["told:merged"], null)
+})
+
+test("PR 이 여럿이어도 쓰기가 회복된 틱에 이미 알린 PR 을 다시 알리지 않는다", async (t) => {
+  const { tick, net, unsure, owed, freeRecord } = setup(t)
+  owed(1, 2, 3)
+  net.writeFail = true
+  await tick(5, true)
+  await tick(10, true)
+  assert.equal(unsure().length, 3)
+  net.writeFail = false
+  freeRecord()
+  await tick(15, true)
+  await tick(20, true)
+  assert.equal(unsure().length, 3)
 })
 
 // ---- 머지 뒤 커밋 ----
