@@ -349,6 +349,32 @@ describe("Queue", () => {
     assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T00:00:06Z", ok("node /x/bin/orch.ts slot heavy -- pnpm test\n")), false)
   })
 
+  test("이미 산 것으로 확인한 pid 도 기다리는 동안 다른 프로그램이 다시 쓰면 회수한다", async () => {
+    mkdirSync(slots, { recursive: true })
+    const file = join(slots, "900004242.json")
+    writeFileSync(file, HELD)
+    const wrote = new Date("2026-12-01T00:00:00Z")
+    utimesSync(file, wrote, wrote)
+    let reused = false
+    await withPidTable({ signal: () => {} }, () =>
+      withRun(
+        (argv) => {
+          if (argv[0] !== "ps" || !argv.includes("900004242")) return { ...ok(), code: 1 }
+          if (argv.includes("command=")) return ok(reused ? "vim notes.md\n" : "node /x/bin/orch.ts slot heavy -- make\n")
+          return ok(reused ? "Tue Dec 1 03:00:00 2026\n" : "Mon Nov 30 23:59:50 2026\n")
+        },
+        async () => {
+          const q = queue(1)
+          await q.register(false)
+          assert.equal(await q.claim(), false)
+          reused = true
+          assert.equal(await q.claim(), true)
+          await q.cleanup()
+        },
+      ),
+    )
+  })
+
   test("등록을 쓰기 전에 시작한 프로세스는 오래 자리를 쥐어도 회수하지 않는다", async () => {
     assert.equal(await claimBehind(HELD, "2026-12-01T03:00:00Z", "2026-12-01T00:00:00Z"), false)
     assert.equal(existsSync(join(slots, "900004242.json")), true)

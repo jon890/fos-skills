@@ -136,7 +136,7 @@ import { defaultBase, git } from "../lib/git.ts"
 import { readState, stateFile } from "../lib/state-layout.ts"
 import { execCommand, killGroup, run, scriptCommand, signalCode } from "../lib/proc.ts"
 import { shellCall } from "../core/shell-args.ts"
-import { alive, PS_ENV, sameProcess } from "../lib/process.ts"
+import { alive, PS_ENV, startMs } from "../lib/process.ts"
 import { scriptPath } from "../lib/commands.ts"
 import { locked as lockedFile } from "../lib/flock.ts"
 import type { LockStop } from "../lib/flock.ts"
@@ -277,16 +277,24 @@ function locked<T>(lockFile: string, fn: () => T, lock: Lock = deps.lock): Promi
   })
 }
 
-// sameProcess 는 시계 어긋남을 견디려고 60초 안에 시작한 것을 같은 프로세스로 본다. 여기서는 명령줄도 함께 보므로 여유를 2초로 줄인다.
-// 60초로 두면 자리를 쥐자마자 죽은 검사의 pid 를 곧바로 받은 프로세스가 끝날 때까지 자리가 풀리지 않는다
-const REUSE_TIGHTER_MS = 58_000
+// 등록을 쓴 뒤 이만큼 넘게 지나 시작했을 때만 남으로 본다. ps 의 시각이 초 단위라서다.
+// lib/process.ts 의 sameProcess 는 쓰지 않는다. 여유가 60초라 자리를 쥐자마자 죽은 검사의 pid 를 받은 프로세스를 산 검사로 보고,
+// 한 번 확인한 pid 를 다시 묻지 않아, 이미 기다리던 검사는 그 pid 가 나중에 다른 프로그램에 다시 쓰인 것을 모른다
+const REUSE_SLACK_MS = 2_000
+
+// pid 의 시작 시각이 since 뒤인지 매번 묻는다. 읽지 못하면 아니라고 본다
+function startedAfter(pid: number, since: number): boolean {
+  const read = run([process.env.PS || "ps", "-p", String(pid), "-o", "lstart="], { env: PS_ENV, timeoutMs: 5_000 })
+  const started = read.code === 0 ? startMs(read.stdout) : null
+  return started !== null && started > since + REUSE_SLACK_MS
+}
 
 // pid 가 아직 도는 heavy-slot 인지. since 는 등록 파일을 마지막으로 쓴 시각(epoch ms)이고, 그 뒤에 시작한 프로세스는 pid 를 물려받은 남이다.
 // 좀비는 신호 0 에 살아 있다고 답한다. pid 1 이 자식을 거두지 않는 컨테이너에서는 계속 남으므로 /proc 의 상태로 가린다. /proc 이 없는 macOS 에서는 보지 않는다
 function entryAlive(pid: number, since?: number, proc = "/proc"): boolean {
   if (!alive(pid)) return false
   // 시계가 바뀌면 산 검사의 시작 시각도 늦게 나온다. 명령줄까지 대기열 명령이 아닐 때만 남으로 보고, 읽지 못하면 산 것으로 둔다
-  if (since !== undefined && !sameProcess(pid, since - REUSE_TIGHTER_MS)) {
+  if (since !== undefined && startedAfter(pid, since)) {
     const read = run([process.env.PS || "ps", "-ww", "-p", String(pid), "-o", "command="], { env: PS_ENV, timeoutMs: 5_000 })
     if (read.code === 0 && read.stdout.trim() && !/\b(heavy|docker)-slot\.(ts|py)\b|\bslot (heavy|docker)\b/.test(read.stdout)) return false
   }
