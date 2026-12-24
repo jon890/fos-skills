@@ -5,6 +5,7 @@
 // command 종류의 --command 가 한글 문장이면 사람 단계(--kind step)로 안내하고 사용법 오류로 끝낸다(core/approvals.ts 의 commandStepRefusal).
 // 같은 id 의 열린 대기와 종류가 다르면 --replace-kind, 같은 종류에서 제목이나 미리보기 내용이 다르면 --replace 가 필요하다. 옵션이 없으면 종료 코드 1 이다.
 // 제목과 미리보기 내용이 같으면 새 버전으로 바꾼다. --keep-open 은 열린 대기를 그대로 두며 두 교체 옵션과 함께 쓰지 않는다.
+// 승인 파일이 깨졌으면 옮기고 새로 시작한다. --keep-broken 이면 파일을 그대로 두고 1 로 끝난다.
 // post 종류는 content-preview 생성기가 head 에 넣는 표지(CONTENT_PREVIEW_MARK)가 없는 미리보기를 종료 코드 1 로 거절하고 같은 설치본의 생성기 절대 경로로 만드는 명령을 stderr 한 줄로 안내한다(lib/board/preview-generators.ts).
 // add 는 옛 <orch>/handoff/ 안의 미리보기를 옮긴 곳을 알리며 2 로 거절한다(lib/cleanup/legacy-handoff.ts).
 // add 는 .orch/previews 밖의 미리보기를 본문과 함께 복사해 복사본을 기록하고 stderr 에 알린다(lib/board/approvals.ts 의 keepPreview).
@@ -63,6 +64,7 @@ const OPTIONS = {
   "item-fingerprint": { type: "string" },
   "close-item": { type: "boolean" },
   "keep-open": { type: "boolean" },
+  "keep-broken": { type: "boolean" },
   replace: { type: "boolean" },
   "replace-kind": { type: "boolean" },
   full: { type: "boolean" },
@@ -295,7 +297,7 @@ async function run(argv: string[]): Promise<number> {
           return { file: result.file, result }
         },
         {
-          recoverBroken: true,
+          recoverBroken: !v["keep-broken"],
           onBroken: (path) => {
             moved = true
             err(`깨진 승인 파일을 옮겼다: ${path}`)

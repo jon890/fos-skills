@@ -128,6 +128,9 @@ export type PublicStore = {
   bundles: Record<string, StoredBundle>
   // 열쇠는 받은 요청 번호
   requests: Record<string, StoredRequest>
+  // 깨진 승인 파일을 알렸으면 그때의 읽기 오류. 이유가 바뀌면 다시 알리고, 파일을 읽을 수 있으면 지운다.
+  // 파일 하나를 모든 묶음이 함께 써서 묶음이 아니라 여기에 둔다
+  brokenApprovalsTold?: string
 }
 
 export function emptyStore(): PublicStore {

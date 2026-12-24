@@ -218,12 +218,14 @@ function breakApprovals(cut = 10): { file: string; text: string; good: string } 
   writeFileSync(file, text)
   return { file, text, good }
 }
-const BROKEN = /^KNOWLEDGE-PUBLIC-WAIT 승인 파일이 깨져 사용자의 답을 읽을 수 없다: (\S+)\. .*다음: 파일을 열어 JSON 을 고친다/
+const BROKEN = /^KNOWLEDGE-PUBLIC-WAIT 승인 파일이 깨져 사용자의 답을 읽을 수 없다: (\S+) \((.+)\)\. 읽을 수 있을 때까지 .*다음: 파일 경로와 이유를 사용자에게 알린다\. 고칠지는 사용자가 정하고/
 // 파일을 그대로 두고 까닭, 경로, 할 일을 한 번만 알린다
 async function waitsOnce(t: ReturnType<typeof world>, { file, text }: { file: string; text: string }) {
   const log = [...(await t.tick()), ...(await t.tick()), ...(await t.tick())]
   assert.equal(log.length, 1, log.join("\n"))
-  assert.equal(BROKEN.exec(log[0])?.[1], file)
+  const [, path, reason] = BROKEN.exec(log[0]) ?? []
+  assert.equal(path, file)
+  assert.throws(() => readApprovals(repo), new Error(`${file}: ${reason}`))
   assert.equal(readFileSync(file, "utf8"), text)
   assert.deepEqual(
     readdirSync(dirname(file)).filter((name) => name.includes(".broken-")),
@@ -292,8 +294,42 @@ test("미리보기를 만드는 사이 승인 파일이 깨지면 카드를 올�
   const file = String(approvalsFile(repo))
   mkdirSync(dirname(file), { recursive: true })
   const preview: ReviewPorts["preview"] = ({ html }) => (writeFileSync(html, "<html></html>"), writeFileSync(file, "{"), null)
-  assert.deepEqual(await t.tick({ preview }), [])
+  const log = await t.tick({ preview })
+  assert.equal(log.length, 1, log.join("\n"))
+  assert.match(log[0], /^KNOWLEDGE-PUBLIC-WAIT \S+ 카드를 올리지 못했다: /)
   await waitsOnce(t, { file, text: "{" })
+})
+
+test("카드를 올리는 명령이 도는 사이 승인 파일이 깨져도 파일을 옮기지 않고 다음 회차가 이유를 알린다", async () => {
+  const t = await voided()
+  let broken: ReturnType<typeof breakApprovals> | undefined
+  const log = await t.tick({ addCard: (input) => ((broken = breakApprovals()), t.add(input)) })
+  // 같은 회차의 승인 단계도 그 파일을 읽지 못해 오류를 낸다
+  assert.match(log[0], /카드를 올리지 못했다: /)
+  assert.doesNotMatch(log.join("\n"), /KNOWLEDGE-PUBLIC-CARD/)
+  await waitsOnce(t, broken!)
+})
+
+test("승인 파일이 깨진 이유가 바뀌면 바뀐 이유를 다시 한 번 알린다", async () => {
+  const t = world()
+  await t.tick()
+  t.press("approve")
+  const file = String(approvalsFile(repo))
+  const good = readFileSync(file, "utf8")
+  const cutAt = good.indexOf('"press"')
+  assert.ok(cutAt > 0)
+  const text = good.slice(0, cutAt)
+  writeFileSync(file, text)
+  await waitsOnce(t, { file, text })
+  // 괄호만 닫아 JSON 은 맞지만 카드의 칸이 빠졌다
+  const closed = `${text.trimEnd().replace(/,$/, "")}}]}`
+  assert.doesNotThrow(() => JSON.parse(closed))
+  writeFileSync(file, closed)
+  await waitsOnce(t, { file, text: closed })
+  writeFileSync(file, good)
+  await t.tick()
+  assert.equal(t.bundle().publish?.state, "ready")
+  assert.equal(readStore(repo).brokenApprovalsTold, undefined)
 })
 
 test("승인 파일이 멀쩡한데 카드를 읽지 못했으면 첫 카드도 올리지 않는다", async () => {

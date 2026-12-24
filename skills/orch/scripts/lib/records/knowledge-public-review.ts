@@ -342,7 +342,8 @@ function defaultPorts(repo: string, main: string): ReviewPorts {
     },
     addCard: async ({ id, title, preview, then, ifLatest }) => {
       const only = ifLatest === undefined ? [] : ["--version", String(ifLatest)]
-      const done = await boardApproval(["add", id, "--kind", "post", "--title", title, "--preview", preview, "--run", main, "--then", then, "--replace", ...only, "--repo", repo], {
+      // 회차가 승인 파일을 확인한 뒤에 깨졌으면 옮기지 않고 실패한다. 다음 회차가 이유를 알린다(waitBroken)
+      const done = await boardApproval(["add", id, "--keep-broken", "--kind", "post", "--title", title, "--preview", preview, "--run", main, "--then", then, "--replace", ...only, "--repo", repo], {
         timeoutMs: 120_000,
       })
       const m = /APPROVAL-ADD \S+ post (\d+)/.exec(done.stdout)
@@ -470,54 +471,50 @@ async function guarded(key: string, lines: string[], work: () => void | Promise<
   }
 }
 
-// 깨진 승인 파일의 경로. 멀쩡하거나 없으면 null 이다. 권한 오류처럼 읽지 못한 것은 그대로 던진다
-function brokenApprovals(repo: string): string | null {
-  const file = approvalsFile(repo)
-  const text = savedText(file)
+// 승인 파일이 깨졌으면 읽기 오류의 이유다. 멀쩡하거나 없으면 null 이다. 권한 오류처럼 읽지 못한 것은 그대로 던진다
+function approvalsError(repo: string): string | null {
+  const text = savedText(approvalsFile(repo))
   if (text === null) return null
   try {
     parseFile(text)
     return null
-  } catch {
-    return String(file)
+  } catch (e) {
+    return flat((e as Error).message)
   }
 }
 
-// 깨진 승인 파일을 알렸다는 표시. 파일 하나를 모든 묶음이 함께 써서 묶음이 아니라 처리 기록에 둔다. 파일이 멀쩡해지면 지워, 다시 깨지면 다시 알린다
-type StoreNotes = { brokenApprovalsTold?: boolean }
-
-function noteBroken(repo: string, told: boolean): void {
-  if (!!(readStore(repo) as PublicStore & StoreNotes).brokenApprovalsTold === told) return
-  updateStore(repo, (store: PublicStore & StoreNotes) => {
-    if (told) store.brokenApprovalsTold = true
-    else delete store.brokenApprovalsTold
+function noteBroken(repo: string, reason: string | undefined): void {
+  if (readStore(repo).brokenApprovalsTold === reason) return
+  updateStore(repo, (store) => {
+    if (reason === undefined) delete store.brokenApprovalsTold
+    else store.brokenApprovalsTold = reason
   })
 }
 
-// 승인 파일이 깨졌으면 참이고, 이유와 할 일을 한 번 알린다. 이번 회차는 카드를 올리지도 승인을 쓰지도 않는다.
-// 카드를 올리는 명령(orch board approval add)은 깨진 파일을 옮기고 새로 시작한다. 그러면 사용자가 거절한 원고의 카드가 다시 올라오고 다른 카드의 승인도 사라진다.
+// 승인 파일이 깨졌으면 참이고, 이유마다 한 번 알린다. 이번 회차는 카드를 올리지도 승인을 쓰지도 않는다.
+// 승인 기록은 코디네이터가 직접 고치지 않으므로 사용자에게 넘긴다.
 // 읽지 못한 파일은 묶음마다의 처리가 오류로 알린다
 function waitBroken(ctx: TickContext, lines: string[], flush: () => void): boolean {
-  let file: string | null
+  let reason: string | null
   try {
-    file = brokenApprovals(ctx.repo)
+    reason = approvalsError(ctx.repo)
   } catch {
     return false
   }
-  if (file === null) {
-    noteBroken(ctx.repo, false)
+  if (reason === null) {
+    noteBroken(ctx.repo, undefined)
     return false
   }
-  if ((readStore(ctx.repo) as PublicStore & StoreNotes).brokenApprovalsTold) return true
+  if (readStore(ctx.repo).brokenApprovalsTold === reason) return true
   lines.push(
     withNext(
-      `KNOWLEDGE-PUBLIC-WAIT 승인 파일이 깨져 사용자의 답을 읽을 수 없다: ${file}. 고칠 때까지 카드를 올리지 않고 승인도 쓰지 않는다`,
-      "파일을 열어 JSON 을 고친다. 고치기 전에는 orch board approval add 를 부르지 않는다. 그 명령은 깨진 파일을 옮기고 새로 시작해, 든 답과 승인을 쓰지 못한다",
+      `KNOWLEDGE-PUBLIC-WAIT 승인 파일이 깨져 사용자의 답을 읽을 수 없다: ${approvalsFile(ctx.repo)} (${reason}). 읽을 수 있을 때까지 카드를 올리지 않고 승인도 쓰지 않는다`,
+      "파일 경로와 이유를 사용자에게 알린다. 고칠지는 사용자가 정하고, 승인 파일을 직접 고치지 않는다. 그 전에 orch board approval add 를 부르면 파일을 옮기고 새로 시작해 든 답과 승인을 잃는다",
     ),
   )
   // 줄을 쓴 뒤에 적는다. 그 사이 끊기면 한 번 더 나온다
   flush()
-  noteBroken(ctx.repo, true)
+  noteBroken(ctx.repo, reason)
   return true
 }
 
@@ -610,8 +607,6 @@ async function cardOne(ctx: TickContext, ports: ReviewPorts, bundle: StoredBundl
     lines.push(`KNOWLEDGE-PUBLIC-WAIT ${shortId(bundle.key)} 미리보기 파일이 없다`)
     return
   }
-  // 미리보기를 만드는 사이 승인 파일이 깨졌으면 올리지 않는다. 다음 회차가 알린다(waitBroken)
-  if (brokenApprovals(ctx.repo) !== null) return
   const added = await ports.addCard({ id: cardId(bundle.key), title: cardTitle(bundle.key, draft), preview: html, then: "승인한 공개 문서를 PR 하나로 올린다", ifLatest })
   if ("error" in added) {
     // 미리보기를 만들거나 카드를 올리는 동안 답했다. 답은 승인 단계가 다룬다
