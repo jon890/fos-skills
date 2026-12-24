@@ -96,6 +96,12 @@ test("맡은 PR 이 열려 있으면 완료 보고를 거부하고 준비 보고
   assert.match(result.permissionDecisionReason, /PR #42.*orch worker report --ready 42/)
 })
 
+test("제어문, 괄호, 명령 치환으로 감싼 완료 보고도 거부한다", async (t) => {
+  const { invoke } = fixture(t)
+  for (const shell of [`if ${command}; then echo ok; fi`, `(${command})`, `{ ${command}; }`, `x=$(${command})`, `A=$(pwd) ${command}`, `# don't\n${command}\necho 'x'`])
+    assert.equal((await invoke(shell))?.permissionDecision, "deny", shell)
+})
+
 test("맡은 PR 이 머지되거나 닫히면 완료 보고를 통과시킨다", async (t) => {
   for (const state of ["MERGED", "CLOSED"]) {
     const { invoke, gh } = fixture(t, { state })
