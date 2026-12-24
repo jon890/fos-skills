@@ -111,8 +111,15 @@
 ### worker 대기 목록(PR2)
 
 저장소 orch 루트의 `queue/launch-wait.json` 에 요청 인자와 작업 폴더, 등록 시각을 보존한다. 요청의 Run 을 알면 `run` 에 적는다. 뜨지 못한 마지막 이유는 `lastTry` 에, 코디네이터에게 알릴 결과는 `outcome` 에 남긴다. 재시도 때는 프로세스 ID 와 시작 정보를 기록해 재사용된 PID 를 구분한다.
+
 `launch-worker` 와 `resume-worker` 는 들일 수 없으면 등록하고 `LAUNCH-QUEUED <id>` 를 낸 뒤 종료 코드 0 으로 끝난다. 코디네이터는 `orch worker wait-list`, `orch worker wait-drop <id>` 로 보고 뺀다.
-상주 루프의 `loop/steps/launch-queue.ts` 가 맨 앞 요청부터 그 Run 의 코디네이터 터미널로 같은 인자를 넘긴다. 잠금 경쟁과 증원 간격은 같은 틱의 시간 한도 안에서 다시 시도한다. 메모리가 모자라거나 상한에 이르거나 다른 저장소에 양보하면 다음 틱까지 기다린다. 코디네이터 터미널을 확인하지 못하면 용량만 확인하고, 자리가 있을 때 `LAUNCH-WAIT-READY` 로 직접 띄울 명령을 보낸다. 알림을 보낸 뒤 항목을 빼고, 전송이 실패하면 결과를 보존해 알림만 다시 보낸다.
+
+상주 루프의 `loop/steps/launch-queue.ts` 가 맨 앞 요청부터 그 Run 의 코디네이터 터미널로 같은 인자를 넘긴다. 잠금 경쟁과 증원 간격은 같은 틱의 시간 한도 안에서 다시 시도한다. 메모리가 모자라거나 상한에 이르거나 다른 저장소에 양보하면 다음 틱까지 기다린다.
+
+코디네이터 터미널을 확인하지 못하면 용량만 확인하고, 자리가 있을 때 `LAUNCH-WAIT-READY` 로 직접 띄울 명령을 보낸다. 알림을 보낸 뒤 항목을 빼고, 전송이 실패하면 결과를 보존해 알림만 다시 보낸다.
+
+같은 지시서를 담은 후속 지시가 worker 에게 갔는지 모르면(`orch worker send --spec` 의 종료 코드 4) 그 항목은 자동으로 띄우지 않는다. 항목은 목록에 남기고, 화면을 확인하라는 말과 `wait-drop`, 다시 띄우는 명령을 코디네이터에게 한 번 알린다. 이 표시가 없는 옛 항목은 그대로 차례를 기다린다.
+
 정리는 아직 시작 결과가 없는 대기 항목의 지시서와 이어 쓰기로 한 워크트리를 보존한다.
 
 머신 폴더의 `worker-launch/` 아래 잠금에서 전체 Run 의 worker 수에 미반영 시작 기록을 더한다. 증원 예약(`start-*.json`, [형식](../../../../skills/orch/scripts/lib/machine/worker-launch-start.schema.ts))의 시각을 간격에 반영하되, Orca 가 시작 전에 확실히 거절하면 예약과 함께 그 시각을 버린다. 시작 기록을 정리할 때 가장 최근에 늘린 수와 시각을 `allowance.json`([형식](../../../../skills/orch/scripts/lib/machine/worker-launch-allowance.schema.ts))에 옮긴다. 시작 결과가 불명확하면 잠시 자리를 남겨 같은 자리를 두 번 주는 일을 막는다.
