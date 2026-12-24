@@ -126,8 +126,8 @@ function textAt(repo: string, commit: string, path: string): string | null | und
 
 // 원격 PR 브랜치의 공개 문서를 다른 곳에서 고쳤는지. 승인한 글이나 before 커밋(담당자가 원고를 확인할 때의 원격 head)의 글과 같으면 고치지 않은 것이다.
 // 확인하지 못하면 고친 것으로 보고 새 승인을 받는다. 커밋을 다시 만들면 트리를 승인한 글로 덮어, 사람이 PR 에서 지운 내용이 되살아나거나 더한 문서가 사라지기 때문이다
-function editedElsewhere(repo: string, head: string, draft: Draft, before: string | null): boolean {
-  const base = git(repo, ["merge-base", head, draft.baseCommit])
+function editedElsewhere(repo: string, head: string, draft: Draft, baseCommit: string, before: string | null): boolean {
+  const base = git(repo, ["merge-base", head, baseCommit])
   if (base.code !== 0) return true
   const changed = git(repo, ["diff", "--name-only", "-z", "--no-renames", base.stdout.trim(), head])
   if (changed.code !== 0) return true
@@ -137,6 +137,28 @@ function editedElsewhere(repo: string, head: string, draft: Draft, before: strin
     const now = textAt(repo, head, p)
     return now === undefined || (now !== approved.get(p) && (before === null || now !== textAt(repo, before, p)))
   })
+}
+
+// 새 커밋의 기준. 원고를 만든 뒤 PR 브랜치에 더 새 기준 브랜치가 합쳐졌으면(Update branch) 그 커밋을 쓴다.
+// 원고의 옛 기준으로 트리를 만들면 그 사이 머지된 다른 PR 의 변경을 되돌린다. 새 기준이 승인한 문서도 바꿨으면 changed 다
+function commitBase(place: PublishPlace, head: string, draft: Draft): { commit: string } | { changed: true } | { error: string } {
+  const main = remoteBranchHead(place.repo, place.base)
+  if (typeof main !== "string") return { error: main?.error ?? "기준 브랜치가 없다" }
+  const unread = fetchHead(place.repo, `refs/heads/${place.base}`, main)
+  if (unread !== null) return { error: unread }
+  const mergeBase = (a: string, b: string) => {
+    const got = git(place.repo, ["merge-base", a, b])
+    return got.code === 0 ? got.stdout.trim() : null
+  }
+  const held = mergeBase(main, head)
+  const old = held === null ? null : mergeBase(draft.baseCommit, held)
+  if (held === null || old === null) return { error: "공통 조상을 찾지 못했다" }
+  if (held === draft.baseCommit || old !== draft.baseCommit) return { commit: draft.baseCommit }
+  const same = draft.files.every((f) => {
+    const now = textAt(place.repo, held, f.path)
+    return now !== undefined && now === textAt(place.repo, draft.baseCommit, f.path)
+  })
+  return same ? { commit: held } : { changed: true }
 }
 
 // 담당자가 원고를 확인할 때의 PR 브랜치 head. 그 뒤에 더해진 고침은 승인한 사람이 보지 못했다. 찾지 못하면 null 이다
@@ -170,20 +192,25 @@ function savePublish(repo: string, key: string, rev: number, change: (p: Publish
 
 export type PublishStep = { lines: string[] }
 
+const EDITED = "다른 곳에서 PR 의 공개 문서를 고쳤다. 고친 내용을 지키려면 orch knowledge public --edit 로 원고에 옮기고, 원고에 없는 문서는 다른 PR 로 옮긴다"
+
 // 사람이 PR 에서 고친 문서를 덮지 않게 게시를 되돌리고 원고를 새 버전으로 다시 만들게 한다
-function askAgain(place: PublishPlace, key: string, rev: number, tag: string): string[] {
+function askAgain(place: PublishPlace, key: string, rev: number, tag: string, why: string): string[] {
   const done = savePublish(place.repo, key, rev, (_p, b) => {
     releasePublish(b)
     if (b.draft) b.draft.hash = ""
   })
-  return done ? [`${tag} 보류: 다른 곳에서 PR 의 공개 문서를 고쳤다. 그 내용을 지키려면 orch knowledge public --edit 로 원고에 옮긴다. 새 승인을 기다린다`] : []
+  return done ? [`${tag} 보류: ${why}. 새 승인을 기다린다`] : []
 }
 
 // 예정 브랜치에 이미 있는 PR. 열린 것이 앞선다. 응답을 잃은 사이 머지되거나 닫힌 PR 은 올린 커밋이 그 PR 에 들어 있을 때만 이 게시의 것이다
 function branchPr(place: PublishPlace, branch: string, commit: string | null): { number: number; url: string } | null | { error: true } {
   const found = github().pulls.byHeads(place.ref, [branch], { cwd: place.repo })
   if (!found.ok) return { error: true }
-  const rows = found.value.get(branch) ?? []
+  // 포크의 PR 은 브랜치 이름이 같아도 이 게시의 것이 아니다. 끝난 PR 은 머지된 것을 먼저 본다
+  const own = (found.value.get(branch) ?? []).filter((r) => r.isCrossRepository !== true)
+  const merged = (r: (typeof own)[number]) => String(r.state).toUpperCase() === "MERGED"
+  const rows = [...own.filter(merged), ...own.filter((r) => !merged(r))]
   let row = rows.find((r) => String(r.state).toUpperCase() === "OPEN")
   for (const r of row || commit === null ? [] : rows) {
     const head = r.headRefOid
@@ -222,7 +249,7 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
     const remote = remoteBranchHead(place.repo, pub.branch)
     const unread = typeof remote === "string" ? fetchHead(place.repo, `refs/heads/${pub.branch}`, remote) : remote === null ? "브랜치가 없다" : remote.error
     if (unread !== null) return { lines: [`${tag} 대기: 원격 브랜치를 받지 못했다(${unread})`] }
-    if (editedElsewhere(place.repo, remote as string, draft, null)) return { lines: askAgain(place, key, bundle.rev, tag) }
+    if (editedElsewhere(place.repo, remote as string, draft, draft.baseCommit, null)) return { lines: askAgain(place, key, bundle.rev, tag, EDITED) }
     if (!savePublish(place.repo, key, bundle.rev, (p) => Object.assign(p, { state: "ready", commit: null, baseCommit: draft.baseCommit, wantBase: false }))) return { lines }
     lines.push(`${tag} 기준 브랜치 ${draft.baseCommit.slice(0, 12)} 를 같은 PR 에 합친다`)
     return { lines: [...lines, ...publishOne(place, key).lines] }
@@ -239,19 +266,26 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
       lines.push(`${tag} 대기: 원격 브랜치를 받지 못했다(${unread})`)
       return { lines }
     }
-    if (typeof remote === "string" && editedElsewhere(place.repo, remote, draft, headAtReview(place.repo, remote, draft))) return { lines: [...lines, ...askAgain(place, key, bundle.rev, tag)] }
-    const parents = typeof remote === "string" ? [remote, draft.baseCommit] : [draft.baseCommit]
-    const made = makeCommit(place.repo, { tree: draft.baseCommit, files: draft.files, parents, message: draft.title })
+    let base = draft.baseCommit
+    if (typeof remote === "string") {
+      const found = commitBase(place, remote, draft)
+      if ("error" in found) return { lines: [...lines, `${tag} 대기: 기준 브랜치를 확인하지 못했다(${found.error})`] }
+      if ("changed" in found) return { lines: [...lines, ...askAgain(place, key, bundle.rev, tag, "기준 브랜치에서 같은 공개 문서가 바뀌었다")] }
+      base = found.commit
+      if (editedElsewhere(place.repo, remote, draft, base, headAtReview(place.repo, remote, draft))) return { lines: [...lines, ...askAgain(place, key, bundle.rev, tag, EDITED)] }
+    }
+    const parents = typeof remote === "string" ? [remote, base] : [base]
+    const made = makeCommit(place.repo, { tree: base, files: draft.files, parents, message: draft.title })
     if ("error" in made) {
       lines.push(`${tag} 대기: ${made.error}`)
       return { lines }
     }
-    const problem = inspectPush(place.repo, { commit: made.commit, base: draft.baseCommit, files: draft.files, title: draft.title, body: draft.body })
+    const problem = inspectPush(place.repo, { commit: made.commit, base, files: draft.files, title: draft.title, body: draft.body })
     if (problem) {
       lines.push(`${tag} 보류: ${problem}`)
       return { lines }
     }
-    if (!savePublish(place.repo, key, bundle.rev, (p) => Object.assign(p, { commit: made.commit, baseCommit: draft.baseCommit }))) return { lines }
+    if (!savePublish(place.repo, key, bundle.rev, (p) => Object.assign(p, { commit: made.commit, baseCommit: base }))) return { lines }
     return { lines: [...lines, ...publishOne(place, key).lines] }
   }
   // 2. push. 응답을 잃었으면 원격 브랜치 head 로 확인한다
@@ -276,7 +310,10 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
         const unread = fetchHead(place.repo, `refs/heads/${pub.branch}`, remote)
         if (unread !== null) return { lines: [...lines, `${tag} 대기: 원격 브랜치를 받지 못했다(${unread})`] }
         const parent = git(place.repo, ["rev-parse", `${pub.commit}^1`])
-        if (editedElsewhere(place.repo, remote, draft, parent.code === 0 ? parent.stdout.trim() : null)) return { lines: [...lines, ...askAgain(place, key, bundle.rev, tag)] }
+        const found = commitBase(place, remote, draft)
+        if ("error" in found) return { lines: [...lines, `${tag} 대기: 기준 브랜치를 확인하지 못했다(${found.error})`] }
+        if ("commit" in found && editedElsewhere(place.repo, remote, draft, found.commit, parent.code === 0 ? parent.stdout.trim() : null))
+          return { lines: [...lines, ...askAgain(place, key, bundle.rev, tag, EDITED)] }
         if (!savePublish(place.repo, key, bundle.rev, (p) => (p.commit = null))) return { lines }
         lines.push(`${tag} 원격 브랜치 ${remote.slice(0, 12)} 위에 커밋을 다시 만든다`)
         return { lines: [...lines, ...publishOne(place, key).lines] }

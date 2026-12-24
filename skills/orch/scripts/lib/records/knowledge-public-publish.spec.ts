@@ -827,3 +827,51 @@ test("PR 생성 응답을 잃은 사이 head 가 앞으로 간 뒤 머지된 PR 
   collectPr(place(), key)
   assert.equal(readStore(repo).candidates["/repos/notes\0a"].result?.status, "merged")
 })
+
+test("게시를 기다리는 사이 새 기준 브랜치가 합쳐진 PR 에서 다른 PR 의 변경을 되돌리지 않는다", async () => {
+  const base = fake.commit({ "src/app.ts": fake.doc("옛 코드") })
+  const key = await renewed(base)
+  const other = docPath("배포-알림-설정")
+  const moved = fake.commit({ "src/app.ts": fake.doc("새 코드"), [other]: fake.doc("다른 PR 의 문서") }, [base], "feat: 다른 PR")
+  fake.remote.main = moved
+  const { branch } = published(key)
+  const head = fake.remote[branch]
+  // GitHub 의 Update branch 는 새 기준 브랜치의 내용을 PR 브랜치에 합친다
+  const merged = (fake.remote[branch] = fake.commit({ ...fake.commits.get(head)!.tree, ...fake.commits.get(moved)!.tree }, [head, moved], "Merge branch main"))
+  afterReview.add(merged)
+  publishOne(place(), key)
+  const { commit, baseCommit, state } = published(key)
+  const { tree, parents } = fake.commits.get(commit!)!
+  assert.equal(state, "open")
+  assert.deepEqual([tree["src/app.ts"].text, tree[other].text], ["새 코드", "다른 PR 의 문서"])
+  assert.deepEqual([baseCommit, parents], [moved, [merged, moved]])
+})
+
+test("게시를 기다리는 사이 새 기준 브랜치가 같은 문서를 바꿨으면 덮지 않고 새 승인을 받는다", async () => {
+  const base = fake.commit({})
+  const key = await renewed(base)
+  const { branch } = published(key)
+  const head = fake.remote[branch]
+  const claude = docPath("claude-리뷰-설정")
+  const moved = fake.commit({ [claude]: fake.doc("다른 PR 이 더한 글") }, [base], "docs: 다른 PR")
+  fake.remote.main = moved
+  const merged = (fake.remote[branch] = fake.commit({ ...fake.commits.get(head)!.tree, ...fake.commits.get(moved)!.tree }, [head, moved], "Merge branch main"))
+  assert.match(publishOne(place(), key).lines.join("\n"), /보류: .*새 승인/)
+  assert.equal(fake.remote[branch], merged)
+})
+
+test("포크의 PR 이나 같은 커밋으로 나중에 닫힌 PR 을 자기 PR 로 잇지 않는다", async () => {
+  const base = fake.commit({})
+  fake.remote.main = base
+  const key = await approved([cand("a", "Codex 리뷰 설정")], base)
+  gh.failNext("pulls.create", { kind: "timeout" })
+  publishOne(place(), key)
+  const { branch, commit } = published(key)
+  const pr = (n: number, state: string, createdAt: string, more: object = {}) =>
+    (gh.state.prs[String(n)] = { state, headRefName: branch, headRefOid: commit, url: `https://github.com/jon890/fos-skills/pull/${n}`, createdAt, ...more })
+  pr(5, "MERGED", "2026-12-16T01:00:00Z", { mergeCommit: { oid: "f".repeat(40) } })
+  pr(6, "CLOSED", "2026-12-16T02:00:00Z")
+  pr(9, "OPEN", "2026-12-16T03:00:00Z", { isCrossRepository: true, headRefOid: "9".repeat(40) })
+  publishOne(place(), key)
+  assert.equal(published(key).pr, 5)
+})
