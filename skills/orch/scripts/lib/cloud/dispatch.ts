@@ -315,6 +315,7 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
     record.launchedAt = now()
     // 위의 본문이 브랜치를 먼저 push 하게 한다. 루프가 그 브랜치로 시작을 확인한다
     record.startSignal = true
+    if (input.account.id) record.account = input.account.id
   })
   // 되돌리는 일은 상태를 바꾼 쪽이 한다. 여기서 또 되돌리면 이미 맥에서 뜬 항목이 다시 들어갈 수 있다
   if (!mine) return log(`CLOUD-START-SKIP ${row.id} 시작하는 사이 기록이 바뀌어 터미널을 열지 않았다`)

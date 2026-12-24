@@ -141,7 +141,7 @@ describe("단계 사이의 부모 확인", () => {
     board()
     const r = recorder()
     r.release()
-    const done = await withExit(r.hooks, () => loop(["--run", "r", "--tick", "--tick-number", "1"], { ORCH_LOOP_PARENT: "910001" }))
+    const done = await withExit(r.hooks, () => loop(["--run", "r", "--tick", "--tick-number", "1"], { ORCH_LOOP_PARENT: "900910001" }))
     assert.equal(done.code, 129, done.stdout + done.stderr)
     assert.equal(argsOf("board").length, 0, "부모가 죽은 뒤 단계를 시작했다")
   })
@@ -186,23 +186,23 @@ describe("앞 루프가 남긴 틱", () => {
   }
 
   test("부모가 KILL 로 죽고 남은 이 저장소의 틱이 끝난 뒤에 첫 틱을 돈다", async () => {
-    oldTick(910_001, repo)
-    setTimeout(() => world.kill(910_001), 250)
-    assert.deepEqual(await firstTick(910_001), [false])
+    oldTick(900_910_001, repo)
+    setTimeout(() => world.kill(900_910_001), 250)
+    assert.deepEqual(await firstTick(900_910_001), [false])
   })
 
   test("한도 안에 끝나지 않으면 LOOP-OLD-TICK 을 남기고 첫 틱을 돌며, 그 틱에 신호를 보내지 않는다", async () => {
-    oldTick(910_001, repo)
-    assert.deepEqual(await firstTick(910_001, { ORCH_LOOP_OLD_TICK_WAIT_SEC: "0.2" }), [true])
-    assert.match(logText(), /^LOOP-OLD-TICK 910001 /m)
-    assert.deepEqual(world.signals(910_001), [])
+    oldTick(900_910_001, repo)
+    assert.deepEqual(await firstTick(900_910_001, { ORCH_LOOP_OLD_TICK_WAIT_SEC: "0.2" }), [true])
+    assert.match(logText(), /^LOOP-OLD-TICK 900910001 /m)
+    assert.deepEqual(world.signals(900_910_001), [])
   })
 
   test("다른 저장소의 틱은 기다리지 않는다", async () => {
     const other = join(tmp, "other")
     mkdirSync(other)
-    oldTick(910_001, other)
-    assert.deepEqual(await firstTick(910_001), [true])
+    oldTick(900_910_001, other)
+    assert.deepEqual(await firstTick(900_910_001), [true])
     assert.doesNotMatch(logText(), /끝나기를 기다린다/)
   })
 })
@@ -236,18 +236,18 @@ describe("다시 쓰인 pid 의 잠금", () => {
 
   test("loop.lock 의 pid 를 다른 저장소의 루프가 받았으면 회수하고 돌며, 그 루프를 건드리지 않는다", async () => {
     const other = otherRepo()
-    loopIn(910_001, other)
-    lockAt("loop.lock", 910_001, AFTER)
+    loopIn(900_910_001, other)
+    lockAt("loop.lock", 900_910_001, AFTER)
     const done = await loop(["--run", "r", "--foreground", "--once"])
     assert.equal(done.code, 0, done.stdout + done.stderr)
-    assert.deepEqual([world.isAlive(910_001), world.signals(910_001)], [true, []])
+    assert.deepEqual([world.isAlive(900_910_001), world.signals(900_910_001)], [true, []])
   })
 
   test("loop.lock 보다 늦게 시작한 프로세스가 그 pid 를 받았으면 회수하고, 먼저 시작한 루프면 LOOP-RUNNING 과 4 다", async () => {
-    loopIn(910_001, repo)
-    lockAt("loop.lock", 910_001, AFTER)
+    loopIn(900_910_001, repo)
+    lockAt("loop.lock", 900_910_001, AFTER)
     assert.equal((await loop(["--run", "r", "--foreground", "--once"])).code, 4)
-    lockAt("loop.lock", 910_001, BEFORE)
+    lockAt("loop.lock", 900_910_001, BEFORE)
     assert.equal((await loop(["--run", "r", "--foreground", "--once"])).code, 0)
   })
 
@@ -263,21 +263,21 @@ describe("다시 쓰인 pid 의 잠금", () => {
   })
 
   test("옛 잠금을 회수하려는 사이 같은 pid 를 받은 새 루프가 그 잠금을 이어받으면, 지우지 않고 LOOP-RUNNING 과 4 로 물러난다", async () => {
-    loopIn(910_001, repo)
-    const lock = lockAt("loop.lock", 910_001, BEFORE)
-    takenDuringPs(lock, 910_001)
+    loopIn(900_910_001, repo)
+    const lock = lockAt("loop.lock", 900_910_001, BEFORE)
+    takenDuringPs(lock, 900_910_001)
     const done = await loop(["--run", "r", "--foreground", "--once"])
     assert.equal(done.code, 4, done.stdout + done.stderr)
-    assert.equal(readFileSync(lock, "utf8"), "910001")
+    assert.equal(readFileSync(lock, "utf8"), "900910001")
   })
 
   test("같은 pid 의 옛 잠금을 이어받는 사이 다른 루프가 회수해 새로 쥐었으면, 그 루프에 지고 4 로 물러난다", async (t) => {
-    loopIn(910_001, repo)
+    loopIn(900_910_001, repo)
     const lock = lockAt("loop.lock", process.pid, BEFORE)
     const touch = fs.utimesSync
     const mocked = t.mock.method(fs, "utimesSync", (path: string, atime: Date, mtime: Date) => {
       touch(path, atime, mtime)
-      if (path === lock) write(lock, "910001")
+      if (path === lock) write(lock, "900910001")
     })
     syncBuiltinESMExports()
     try {
@@ -287,7 +287,7 @@ describe("다시 쓰인 pid 의 잠금", () => {
       mocked.mock.restore()
       syncBuiltinESMExports()
     }
-    assert.equal(readFileSync(lock, "utf8"), "910001")
+    assert.equal(readFileSync(lock, "utf8"), "900910001")
   })
 
   test("등록 잠금을 회수하려는 사이 같은 pid 의 새 주인이 다시 쥐었으면 지우지 않고 기다린다", async () => {
@@ -315,27 +315,27 @@ describe("다시 쓰인 pid 의 잠금", () => {
   }
 
   test("잠금보다 늦게 시작한 것으로 보여도 loop.json 을 갱신하고 있는 루프의 잠금은 빼앗지 않는다", async () => {
-    const lock = freshLoopOldLock(910_001)
+    const lock = freshLoopOldLock(900_910_001)
     const done = await loop(["--run", "r", "--foreground", "--once"])
     assert.equal(done.code, 4, done.stdout + done.stderr)
-    assert.equal(readFileSync(lock, "utf8"), "910001")
+    assert.equal(readFileSync(lock, "utf8"), "900910001")
   })
 
   test("잠금보다 늦게 시작한 것으로 보여도 loop.json 을 갱신하고 있는 루프에는 --stop 이 TERM 을 보낸다", async () => {
-    freshLoopOldLock(910_001)
+    freshLoopOldLock(900_910_001)
     const done = await loop(["--stop", "--all", "--force"])
     assert.doesNotMatch(done.stdout, /LOOP-NOT-RUNNING/)
-    assert.deepEqual(world.signals(910_001), ["SIGTERM"])
+    assert.deepEqual(world.signals(900_910_001), ["SIGTERM"])
   })
 
   // 셋 이상이 함께 시작할 때 이 루프가 얻은 잠금을 둘째가 떼어 내고, 되돌리기 전에 셋째가 새로 만든 것이다
   test("잠금을 얻은 뒤 첫 틱 전에 다른 루프가 잠금을 쥐었으면, 틱을 돌지 않고 그 잠금을 둔 채 4 로 끝난다", async () => {
-    loopIn(910_001, repo)
+    loopIn(900_910_001, repo)
     const lock = orchFile("state", "loop.lock")
     const ps = world.ps.bind(world)
     // 앞 루프의 틱을 찾는 목록 조회는 잠금을 얻은 뒤, 첫 틱 앞에 있다
     world.ps = (args) => {
-      if (!args.includes("-p") && existsSync(lock)) write(lock, "910001")
+      if (!args.includes("-p") && existsSync(lock)) write(lock, "900910001")
       return ps(args)
     }
     let ticks = 0
@@ -343,23 +343,23 @@ describe("다시 쓰인 pid 의 잠금", () => {
       ticks++
       return { code: 0, stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors: {} })}\n`, stderr: "", timedOut: false }
     })
-    assert.deepEqual([done.code, ticks, readFileSync(lock, "utf8")], [4, 0, "910001"], done.stdout + done.stderr)
+    assert.deepEqual([done.code, ticks, readFileSync(lock, "utf8")], [4, 0, "900910001"], done.stdout + done.stderr)
   })
 
   test("도는 동안 잠금을 다른 루프에 잃으면 loop.json 을 덮지 않고, 다음 틱을 돌지 않고 4 로 끝난다", async () => {
     config({ pipeline: { tick_sec: 1 } })
-    loopIn(910_001, repo)
+    loopIn(900_910_001, repo)
     const lock = orchFile("state", "loop.lock")
-    const theirs = { pid: 910_001, run: "r", runs: ["r"], repo, started_at: AFTER.toISOString(), alive_at: AFTER.toISOString() }
+    const theirs = { pid: 900_910_001, run: "r", runs: ["r"], repo, started_at: AFTER.toISOString(), alive_at: AFTER.toISOString() }
     let ticks = 0
     const done = await loop(["--run", "r", "--foreground"], {}, async () => {
       // 고치기 전 코드에서는 끝나지 않으므로 셋째 틱에서 등록을 빼 끝낸다
       if (++ticks > 2) rmSync(orchFile("state", "loop-runs"), { recursive: true, force: true })
-      write(lock, "910001")
+      write(lock, "900910001")
       write(orchFile("state", "loop.json"), JSON.stringify(theirs))
       return { code: 0, stdout: `${JSON.stringify({ tick_at: new Date().toISOString(), errors: {} })}\n`, stderr: "", timedOut: false }
     })
-    assert.deepEqual([done.code, ticks, readFileSync(lock, "utf8")], [4, 1, "910001"], done.stdout + done.stderr)
+    assert.deepEqual([done.code, ticks, readFileSync(lock, "utf8")], [4, 1, "900910001"], done.stdout + done.stderr)
     assert.deepEqual(loopState(), theirs)
   })
 
@@ -379,13 +379,13 @@ describe("다시 쓰인 pid 의 잠금", () => {
 
   test("--stop 은 loop.json 의 pid 를 다른 저장소의 루프가 받았으면 TERM 을 보내지 않는다", async () => {
     const other = otherRepo()
-    loopIn(910_001, other)
-    write(orchFile("state", "loop.json"), JSON.stringify({ pid: 910_001, run: "r", runs: ["r"], repo, started_at: AFTER.toISOString(), alive_at: BEFORE.toISOString() }))
-    lockAt("loop.lock", 910_001, AFTER)
+    loopIn(900_910_001, other)
+    write(orchFile("state", "loop.json"), JSON.stringify({ pid: 900_910_001, run: "r", runs: ["r"], repo, started_at: AFTER.toISOString(), alive_at: BEFORE.toISOString() }))
+    lockAt("loop.lock", 900_910_001, AFTER)
     const done = await loop(["--stop", "--all", "--force"])
     assert.equal(done.code, 0, done.stdout + done.stderr)
     assert.match(done.stdout, /^LOOP-NOT-RUNNING$/m)
-    assert.deepEqual(world.signals(910_001), [])
+    assert.deepEqual(world.signals(900_910_001), [])
   })
 })
 

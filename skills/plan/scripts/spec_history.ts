@@ -31,7 +31,8 @@ const REQUIREMENTS = "요구사항과 인수 조건"
 const DECISIONS = "결정"
 
 export function gitOut(repo: string, args: string[]): { code: number; stdout: string; stderr: string } {
-  return capture(["git", "-C", repo, ...args])
+  // log.showSignature 를 켠 사용자는 log 의 해시 사이에 서명 확인 결과가 섞여 확인한 커밋을 찾지 못한다
+  return capture(["git", "-C", repo, "-c", "log.showSignature=false", ...args])
 }
 
 // git 저장소 안의 폴더인가. 저장소 밖이면 git 을 띄우지 않는다

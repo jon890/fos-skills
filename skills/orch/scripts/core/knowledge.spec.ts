@@ -248,3 +248,8 @@ describe("오래된 쪽 판정", () => {
     assert.equal(fixBlocked([candidate("n", { ...team, 상태: "후보", 주제: "team/a.md" })], "team/a.md"), false)
   })
 })
+
+test("사실 줄에 넣으면 구분자가 되는 앞뒤 세로줄도 알린다", () => {
+  for (const value of ["표의 끝은 |", "| 로 시작한다"]) assert.ok(textProblem(value), value)
+  for (const value of ["a|b", "a||", "|a"]) assert.equal(textProblem(value), null, value)
+})

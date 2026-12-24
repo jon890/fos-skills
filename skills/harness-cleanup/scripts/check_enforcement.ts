@@ -11,6 +11,8 @@
 //     0  그 수단이 막는다. 같은 내용의 문장 지침은 지울 수 있다
 //     1  막지 못한다. 문장 지침을 남긴다
 //     2  사용법 오류이거나 검사 명령을 실행하지 못했다. 막는지 알 수 없으므로 문장 지침을 남긴다
+//     128+신호 번호  `lint` 와 `grep` 의 검사 도중 SIGINT, SIGTERM, SIGHUP 을 받았다. 검사 명령이 끝나면 probe 를 지우고 끝난다.
+//                    앞에 낸 판정은 쓰지 않는다. SIGKILL 은 받을 수 없어 probe 가 남는다
 //
 // 「이미 lint 가 잡으니 문장 지침은 지워도 된다」 는 판단은 자주 틀린다.
 // 막는다고 믿은 수단에 구멍이 있으면, 유일한 지침을 지운 셈이 된다.
@@ -20,7 +22,8 @@
 // 방향을 잘못 고르면 「이미 막힌다」 를 「안 막힌다」 로 뒤집어 읽는다.
 //
 
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
+import { constants } from "node:os"
 import { capture, isMain, readTextReplace, write } from "./io.ts"
 import { pySplitLines, pyStrip } from "../../../modules/kit/py.ts"
 import { isDir, isFile, NOT_WORD_AFTER, NOT_WORD_BEFORE, pathParent, pjoin, pyPath, pyre } from "./pylike.ts"
@@ -54,6 +57,8 @@ const EDIT_TOOLS = ["Write", "Edit", "MultiEdit"]
 const PARTIAL_DENY = /\w+\((?!\*\))[^)]*\)/gu
 // 셸이 명령을 찾지 못하거나(127) 실행하지 못할 때(126) 내는 코드. 검사가 낸 결과가 아니다
 const NOT_RUN_CODES = [126, 127]
+// 셸이 돌린 명령이 신호로 죽으면 셸은 128+신호 번호로 끝난다. 255 는 위반에 쓰는 도구가 있어 넣지 않는다
+const SIGNAL_CODES = Object.values(constants.signals).map((signal) => 128 + signal)
 // `check-ignore -v` 는 `!` 로 시작하는 예외 규칙에 걸린 경로도 종료 코드 0 으로 낸다. 그 경로는 무시되지 않는다
 const NEGATED_RULE = /^.*?:\d+:!/u
 
@@ -87,16 +92,47 @@ function modeGitignore(repo: string, target: string): number {
     write(1, out)
     return 0
   }
+  // 1 만 「걸리지 않음」 이다. 저장소가 아니거나 경로가 밖이면 128 로 끝난다
+  if (done.code !== 1) {
+    write(2, `git 이 경로를 판정하지 못했다: ${pyStrip(done.stderr)}\n`)
+    return 2
+  }
   out += "막히지 않는다 (git check-ignore 히트 없음)\n"
   out += "판정: gitignore 가 강제하지 않는다. 문장 지침을 남기거나 gitignore 를 고친다.\n"
   write(1, out)
   return 1
 }
 
+// probe 때문에 만든 폴더를 안쪽부터 지운다. 검사 명령이 파일을 남긴 폴더부터는 둔다
+function removeEmpty(dirs: string[]): void {
+  try {
+    for (const dir of dirs) rmdirSync(dir)
+  } catch {
+    // 비어 있지 않은 폴더와 만들지 못한 폴더다
+  }
+}
+
+const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const
+
+// fn 을 도는 동안 받은 종료 신호를 fn 이 끝날 때까지 미룬다. 받는 곳이 없으면 신호가 프로세스를 바로 끝내 finally 가 돌지 않는다.
+// fn 은 동기라 신호의 처리는 그 뒤 이벤트 루프에서 돈다. 그래서 받는 곳을 한 바퀴 뒤에 뗀다
+function holdSignals<T>(fn: () => T): T {
+  const stop = (signal: NodeJS.Signals) => process.exit(128 + constants.signals[signal])
+  for (const signal of STOP_SIGNALS) process.on(signal, stop)
+  try {
+    return fn()
+  } finally {
+    setImmediate(() => {
+      for (const signal of STOP_SIGNALS) process.off(signal, stop)
+    })
+  }
+}
+
 // probe 를 심고 검사 명령을 돌려, 그 검사가 probe 를 잡는지 본다
 function modeProbe(repo: string, mode: string, probe: string, body: string, cmd: string): number {
   const path = pjoin(repo, probe)
-  if (existsSync(path)) {
+  // 끊긴 링크도 이미 있는 것이다. existsSync 는 링크를 따라가 없다고 한다
+  if (lstatSync(path, { throwIfNoEntry: false })) {
     write(2, `이미 있는 파일이다 — 다른 경로를 쓰라: ${probe}\n`)
     return 2
   }
@@ -105,14 +141,21 @@ function modeProbe(repo: string, mode: string, probe: string, body: string, cmd:
   let out = `모드: ${mode} (검출 신호 = ${signal})\nprobe: ${probe}\n명령: ${cmd}\n---\n`
 
   // probe 는 검사가 실제로 훑는 위치에 놓아야 한다. 설정의 include 범위 밖이면 통과가 당연하다.
-  mkdirSync(pathParent(path), { recursive: true })
-  writeFileSync(path, `${body}\n`)
-  let done
-  try {
-    done = capture(["/bin/sh", "-c", cmd], { cwd: repo })
-  } finally {
-    rmSync(path, { force: true })
-  }
+  const made: string[] = []
+  for (let dir = pathParent(path); !existsSync(dir); dir = pathParent(dir)) made.push(dir)
+  const done = holdSignals(() => {
+    let planted = false
+    try {
+      mkdirSync(pathParent(path), { recursive: true })
+      // wx 는 그사이 생긴 남의 파일을 덮지 않고 던진다. 그때는 지우지도 않는다
+      writeFileSync(path, `${body}\n`, { flag: "wx" })
+      planted = true
+      return capture(["/bin/sh", "-c", cmd], { cwd: repo })
+    } finally {
+      if (planted) rmSync(path, { force: true })
+      removeEmpty(made)
+    }
+  })
 
   const text = done.stdout + done.stderr
   const tail = pySplitLines(text).slice(-30)
@@ -120,7 +163,8 @@ function modeProbe(repo: string, mode: string, probe: string, body: string, cmd:
   out += "---\n"
   out += `exit code: ${done.code}\n`
 
-  if (NOT_RUN_CODES.includes(done.code)) {
+  // 음수는 셸이 신호로 죽은 것이다. 메모리 부족으로 죽은 린터는 위반을 잡은 것이 아니다
+  if (NOT_RUN_CODES.includes(done.code) || SIGNAL_CODES.includes(done.code) || done.code < 0) {
     out += "판정: 검사 명령을 실행하지 못했다. 막는지 알 수 없다.\n"
     out += "      명령을 고쳐 다시 돌린다. 그때까지 문장 지침을 남긴다.\n"
     write(1, out)

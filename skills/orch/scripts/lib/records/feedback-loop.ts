@@ -1,7 +1,8 @@
 // 여러 저장소의 피드백 조회와 알림 조건. collect는 읽기 전용, notify만 원래 파일을 고친다.
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, join, sep } from "node:path"
+import { withFileLock } from "../../../../../modules/file-lock.ts"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { type FeedbackBoardCache, type FeedbackBoardEntry, parseFeedbackBoardCache } from "./feedback-board-cache.schema.ts"
 import { acceptedPr, duplicateOf, isCore, parse, scan, type Candidate } from "./feedback.ts"
@@ -199,6 +200,9 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
   const rows: FeedbackRow[] = [],
     errors: string[] = []
   const all: Array<{ repo: FeedbackRepo; candidate: Candidate }> = []
+  // 읽지 못한 폴더의 저장소 이름과 읽지 못한 후보의 key 다. 대표가 여기 있으면 없는 것으로 보지 않는다
+  const unreadRepos = new Set<string>()
+  const unread = new Set<string>()
   for (const repo of repos) {
     const dir = pathOf("feedback", repo.path)
     if (!existsSync(dir)) continue
@@ -207,8 +211,12 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
       // scan은 깨진 개별 파일을 legacy로 보고한다. 폴더 자체 권한 오류는 명시한다.
       const found = scan(dir)
       for (const candidate of found.candidates) all.push({ repo, candidate })
-      for (const file of found.legacy) errors.push(`${repo.name}\t읽지 못한 후보 형식: ${basename(file)}`)
+      for (const file of found.legacy) {
+        errors.push(`${repo.name}\t읽지 못한 후보 형식: ${basename(file)}`)
+        unread.add(`${repo.name}/${basename(file, ".md")}`)
+      }
     } catch (error) {
+      unreadRepos.add(repo.name)
       errors.push(`${repo.name}\t${(error as Error).message}`)
     }
   }
@@ -222,7 +230,7 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
     const dir = join(trash, basename(repo.path))
     try {
       const names = readdirSync(dir)
-        .filter((name) => name === `${slug}.md` || new RegExp(`^${slug}\\.md\\.[2-9]\\d*$`).test(name))
+        .filter((name) => name === `${slug}.md` || new RegExp(`^${slug}\\.md\\.(?:[2-9]|[1-9]\\d+)$`).test(name))
         .sort((a, b) => Number(a.split(".md.")[1] || 1) - Number(b.split(".md.")[1] || 1))
       for (const name of names.reverse()) {
         const file = join(dir, name)
@@ -236,6 +244,26 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
       /* 휴지통에 대표 기록이 없으면 계속 기다린다 */
     }
     return null
+  }
+  type Item = { repo: FeedbackRepo; candidate: Candidate }
+  // 중복 후보의 대표. 대표가 다시 중복이면 마지막 대표까지 따라간다. 서로 가리켜 끝이 없으면 처음 가리킨 후보를 쓴다.
+  // name 은 상태에 적을 대표 이름이다. 처음 가리킨 대표는 적힌 이름 그대로, 따라간 대표는 저장소 이름을 붙인다
+  const representativeOf = (item: Item, duplicate: string): { name: string; found: Item | null; unread: boolean } => {
+    const seen = new Set([`${item.repo.name}/${item.candidate.slug}`])
+    let name = duplicate
+    let key = duplicate.includes("/") ? duplicate : `${item.repo.name}/${duplicate}`
+    let first: Item | null = null
+    for (;;) {
+      if (seen.has(key)) return { name: duplicate, found: first ?? item, unread: false }
+      seen.add(key)
+      if (unread.has(key) || unreadRepos.has(key.slice(0, key.lastIndexOf("/")))) return { name, found: null, unread: true }
+      const found = bySlug.get(key) ?? fromTrash(key)
+      first ??= found
+      const next = found && duplicateOf(found.candidate)
+      if (!next) return { name, found, unread: false }
+      key = next.includes("/") ? next : `${found.repo.name}/${next}`
+      name = key
+    }
   }
   const prCache = new Map<string, ReturnType<typeof prResult>>()
   const versionCache = new Map<string, ReturnType<typeof versionResult>>()
@@ -257,20 +285,24 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
       continue
     }
     const duplicate = duplicateOf(candidate)
-    const key = duplicate ? (duplicate.includes("/") ? duplicate : `${repo.name}/${duplicate}`) : ""
-    const representative = duplicate ? (bySlug.get(key) ?? fromTrash(key)) : null
+    const resolved = duplicate ? representativeOf(item, duplicate) : null
+    const representative = resolved?.found ?? null
     const source = representative ?? item
+    if (resolved?.unread) {
+      rows.push({ ...base, group: "조회 실패", detail: `대표 후보 ${resolved.name}을 읽지 못했다` })
+      continue
+    }
     if (duplicate && !representative) {
-      rows.push({ ...base, group: "보낼 알림", resultStatus: `기각(대표 없음: ${duplicate})` })
+      rows.push({ ...base, group: "보낼 알림", resultStatus: `기각(대표 없음: ${resolved!.name})` })
       continue
     }
     if (duplicate && representative?.candidate.values.상태.startsWith("기각(")) {
-      rows.push({ ...base, group: "보낼 알림", resultStatus: `기각(대표 ${duplicate}: ${representative.candidate.values.상태})` })
+      rows.push({ ...base, group: "보낼 알림", resultStatus: `기각(대표 ${resolved!.name}: ${representative.candidate.values.상태})` })
       continue
     }
     const reflected = duplicate ? /^반영됨 #([1-9]\d*) \(([^()]+)\)$/.exec(source.candidate.values.상태) : null
     if (reflected && isCore(source.candidate)) {
-      rows.push({ ...base, group: "보낼 알림", pr: Number(reflected[1]), version: reflected[2] })
+      rows.push({ ...base, group: "보낼 알림", pr: Number(reflected[1]), ...(reflected[2] === "저장소 PR" ? {} : { version: reflected[2] }) })
       continue
     }
     const number = acceptedPr(source.candidate)
@@ -280,6 +312,8 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
       if (result.state === "closed") rows.push({ ...base, group: "닫힌 PR", pr: number })
       else if (result.state === "unknown") rows.push({ ...base, group: "조회 실패", pr: number, detail: result.error })
       else if (result.state === "open") rows.push({ ...base, group: "PR 머지 대기", pr: number })
+      // 다른 저장소의 PR 은 플러그인 버전에 들지 않는다. 머지되면 저장소 PR 로 알린다
+      else if (canonical(prRepo.path) !== canonical(core.path)) rows.push({ ...base, group: "보낼 알림", pr: number })
       else {
         const version = versionCache.get(result.sha!) ?? versionResult(core.path, result.sha!)
         versionCache.set(result.sha!, version)
@@ -291,7 +325,7 @@ export function collectFeedback(repos = feedbackRepos(), trash = feedbackTrash()
           ...(version.error ? { detail: version.error } : {}),
         })
       }
-    } else if (duplicate) rows.push({ ...base, group: "버전 대기", detail: `대표 후보 ${duplicate}의 반영 대기` })
+    } else if (duplicate) rows.push({ ...base, group: "버전 대기", detail: `대표 후보 ${resolved!.name}의 반영 대기` })
     else if (status === "후보") rows.push({ ...base, group: isCore(candidate) ? "판정할 core 후보" : "저장소 몫" })
     else if (status.startsWith("보류(")) rows.push({ ...base, group: isCore(candidate) ? "보류" : "저장소 몫" })
   }
@@ -337,81 +371,121 @@ export function trashFinished(candidate: Candidate, dir: string): string | null 
   return dest
 }
 
-export function saveStatus(candidate: Candidate, status: string): void {
-  const text = candidate.text.replace(/^- 상태: .+$/m, `- 상태: ${status}`)
-  if (!parse(text, candidate.file, candidate.slug)) throw new Error(`상태 형식이 잘못됐다: ${candidate.file}`)
-  writeFileAtomic(candidate.file, text)
+// 후보 파일이 읽은 글 그대로 있는가. 모아 본 뒤에 다른 쪽이 고치거나 옮긴 파일을 덮거나 알리지 않으려는 것이다
+function unchanged(file: string, text: string): boolean {
+  try {
+    return readFileSync(file, "utf8") === text
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false
+    throw error
+  }
 }
 
-export function notifyFeedback(collected: FeedbackCollected, trash: string, deps: { findMain: typeof findMain; notifyRun: typeof notifyRun } = { findMain, notifyRun }): string[] {
+// 읽은 뒤에 파일이 바뀌었거나 사라졌으면 쓰지 않고 오류를 던진다. 돌려주는 값은 저장한 글이다
+export function saveStatus(candidate: Candidate, status: string): string {
+  // status 의 $ 가 치환 표현으로 읽히지 않게 함수로 넘긴다
+  const text = candidate.text.replace(/^- 상태: .+$/m, () => `- 상태: ${status}`)
+  if (!parse(text, candidate.file, candidate.slug)) throw new Error(`상태 형식이 잘못됐다: ${candidate.file}`)
+  if (!unchanged(candidate.file, candidate.text)) throw new Error(`모아 본 뒤에 파일이 바뀌었거나 사라졌다: ${candidate.file}`)
+  // 상태가 새로 정해졌으니 같은 이름의 옛 후보가 남긴 전송 표시는 지운다. 남으면 이 알림을 이미 보낸 것으로 읽는다
+  rmSync(sentMarker(candidate.file), { force: true })
+  writeFileAtomic(candidate.file, text)
+  return text
+}
+
+// 전송과 표시를 저장소마다 한 프로세스만 하게 하는 잠금. Orca 를 부르는 동안 낡은 것으로 보이지 않게 넉넉히 잡는다
+const NOTIFY_STALE_MS = 5 * 60 * 1000
+
+export function notifyFeedback(collected: FeedbackCollected, trash: string, deps: NotifyDeps = { findMain, notifyRun }): string[] {
   const lines: string[] = []
-  const notices = new Map<string, FeedbackRow[]>()
-  for (const row of collected.rows.filter((row) => row.group === "보낼 알림" || row.group === "받은 알림")) {
-    if (row.group === "받은 알림") continue
+  // text 는 지금 파일에 있어야 하는 글이다
+  const notices = new Map<string, Notice[]>()
+  const add = (row: FeedbackRow, text: string) => notices.set(row.repo.path, [...(notices.get(row.repo.path) ?? []), { row, text }])
+  for (const row of collected.rows.filter((row) => row.group === "보낼 알림")) {
     const status = row.resultStatus ?? (row.version ? `반영됨 #${row.pr} (${row.version})` : `반영됨 #${row.pr} (저장소 PR)`)
+    let text: string
     try {
-      saveStatus(row.candidate, status)
+      text = saveStatus(row.candidate, status)
     } catch (error) {
       lines.push(`UPDATE-FAIL ${row.repo.name}\t${row.candidate.slug}\t${(error as Error).message}`)
       continue
     }
     lines.push(`UPDATED ${row.repo.name}\t${row.candidate.slug}\t${status}`)
-    const group = notices.get(row.repo.path) ?? []
-    group.push(row)
-    notices.set(row.repo.path, group)
+    add(row, text)
   }
   for (const row of collected.rows.filter((row) => row.group === "받은 알림" && isCore(row.candidate))) {
-    if (existsSync(sentMarker(row.candidate.file))) continue
     const reflected = /^반영됨 #([1-9]\d*) \(([^()]+)\)$/.exec(row.candidate.values.상태)
     if (reflected) {
       row.pr = Number(reflected[1])
       row.version = reflected[2] === "저장소 PR" ? undefined : reflected[2]
     }
-    const group = notices.get(row.repo.path) ?? []
-    group.push(row)
-    notices.set(row.repo.path, group)
+    add(row, row.candidate.text)
   }
-  for (const [repoPath, group] of notices) {
-    const main = deps.findMain(repoPath)
-    if (main.kind !== "main") {
-      lines.push(`MESSAGE-SKIP ${group[0].repo.name} ${main.kind}`)
-      continue
-    }
-    const body =
-      group
-        .map((row) =>
-          (row.resultStatus ?? row.candidate.values.상태).startsWith("기각(") && (row.resultStatus || !duplicateOf(row.candidate))
-            ? `${row.candidate.title}: ${row.resultStatus ?? row.candidate.values.상태}`
-            : `${row.candidate.title}: PR #${row.pr}, 버전 ${row.version ?? "저장소 PR"}`,
-        )
-        .join("\n") + (group.some((row) => row.version) ? "\n플러그인 갱신 필요" : "")
-    const marked: string[] = []
+  for (const [repoPath, all] of notices) {
+    const name = all[0].row.repo.name
+    if (!all.some(sendable)) continue
+    let locked = false
     try {
-      for (const row of group) {
-        const marker = sentMarker(row.candidate.file)
-        writeFileSync(marker, "전송 표시\n", { flag: "wx" })
-        marked.push(marker)
-      }
+      withFileLock(
+        `${pathOf("feedback", repoPath)}${sep}`,
+        () => {
+          locked = true
+          sendNotices(repoPath, name, all.filter(sendable), trash, deps, lines)
+        },
+        { staleMs: NOTIFY_STALE_MS },
+      )
     } catch (error) {
-      for (const marker of marked) unlinkSync(marker)
-      lines.push(`MESSAGE-MARK-FAIL ${group[0].repo.name} ${(error as Error).message}`)
-      continue
-    }
-    const sent = deps.notifyRun(main.run, "FEEDBACK", body, null, { subject: `스킬 개선 결과: ${group[0].repo.name}`, repo: repoPath, source: "orch-feedback" })
-    if (!sent.ok) {
-      for (const marker of marked) unlinkSync(marker)
-      lines.push(`MESSAGE-FAIL ${group[0].repo.name} ${sent.error}`)
-      continue
-    }
-    lines.push(`MESSAGE-SENT ${group[0].repo.name} ${group.length}`)
-    for (const row of group) {
-      try {
-        lines.push(`TRASHED ${row.repo.name}\t${row.candidate.slug}\t${moveToTrash(row.candidate.file, join(trash, basename(row.repo.path)))}`)
-        unlinkSync(sentMarker(row.candidate.file))
-      } catch (error) {
-        lines.push(`TRASH-FAIL ${row.repo.name}\t${row.candidate.slug}\t${(error as Error).message}`)
-      }
+      // 잠그지 못하면 보내지 않고 다음 저장소로 넘어간다
+      if (locked) throw error
+      lines.push(`MESSAGE-FAIL ${name} ${(error as Error).message}`)
     }
   }
   return lines
+}
+
+type Notice = { row: FeedbackRow; text: string }
+type NotifyDeps = { findMain: typeof findMain; notifyRun: typeof notifyRun }
+// 아직 보내지 않았고 파일이 그대로인 알림. 잠금을 기다리는 동안 다른 쪽이 보냈을 수 있어 잠금 안에서 다시 본다
+const sendable = ({ row, text }: Notice) => !existsSync(sentMarker(row.candidate.file)) && unchanged(row.candidate.file, text)
+
+// 저장소 하나의 알림을 한 통으로 보내고 후보를 휴지통으로 옮긴다. 저장소 잠금 안에서 부른다.
+// 보낸 표시는 전송이 끝난 뒤에 만든다. 먼저 만들면 보내다 끊긴 알림을 보낸 것으로 읽어 다시 보내지 않는다
+function sendNotices(repoPath: string, name: string, group: Notice[], trash: string, deps: NotifyDeps, lines: string[]): void {
+  if (!group.length) return
+  const main = deps.findMain(repoPath)
+  if (main.kind !== "main") {
+    lines.push(`MESSAGE-SKIP ${name} ${main.kind}`)
+    return
+  }
+  const body =
+    group
+      .map(({ row }) =>
+        (row.resultStatus ?? row.candidate.values.상태).startsWith("기각(") && (row.resultStatus || !duplicateOf(row.candidate))
+          ? `${row.candidate.title}: ${row.resultStatus ?? row.candidate.values.상태}`
+          : `${row.candidate.title}: PR #${row.pr}, 버전 ${row.version ?? "저장소 PR"}`,
+      )
+      .join("\n") + (group.some(({ row }) => row.version) ? "\n플러그인 갱신 필요" : "")
+  const sent = deps.notifyRun(main.run, "FEEDBACK", body, null, { subject: `스킬 개선 결과: ${name}`, repo: repoPath, source: "orch-feedback" })
+  if (!sent.ok) {
+    lines.push(`MESSAGE-FAIL ${name} ${sent.error}`)
+    return
+  }
+  lines.push(`MESSAGE-SENT ${name} ${group.length}`)
+  // 보내는 동안 다른 쪽이 고치거나 옮긴 파일에는 표시를 남기지 않고 옮기지도 않는다
+  const left = group.filter(({ row, text }) => unchanged(row.candidate.file, text))
+  for (const { row } of left) {
+    try {
+      writeFileSync(sentMarker(row.candidate.file), "전송 표시\n")
+    } catch (error) {
+      lines.push(`MESSAGE-MARK-FAIL ${name} ${(error as Error).message}`)
+    }
+  }
+  for (const { row } of left) {
+    try {
+      lines.push(`TRASHED ${name}\t${row.candidate.slug}\t${moveToTrash(row.candidate.file, join(trash, basename(row.repo.path)))}`)
+      rmSync(sentMarker(row.candidate.file), { force: true })
+    } catch (error) {
+      lines.push(`TRASH-FAIL ${name}\t${row.candidate.slug}\t${(error as Error).message}`)
+    }
+  }
 }

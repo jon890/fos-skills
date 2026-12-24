@@ -2,20 +2,9 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { assign, cancel, fail, pass, request, stopped } from "../../tests/fixtures/verification-events.ts"
-import {
-  callerRole,
-  hasOpenBlocking,
-  parseVerification,
-  refuseCancel,
-  refuseRequest,
-  refuseResult,
-  renderVerification,
-  requestEvents,
-  verificationHold,
-  verificationNext,
-  verificationState,
-} from "./verification.ts"
-import type { Assignee, ResultAnswers, VerificationCaller, VerificationEvent } from "./verification.ts"
+import { callerRole, hasOpenBlocking, refuseCancel, refuseRequest, refuseResult, requestEvents, verificationHold, verificationNext, verificationState } from "./verification.ts"
+import type { ResultAnswers, VerificationCaller } from "./verification.ts"
+import { parseVerification, renderVerification, type Assignee, type VerificationEvent } from "./verifications.schema.ts"
 
 const V = "a".repeat(40)
 const PASS: ResultAnswers = { verdict: "pass", required: "all", blocking: "none" }

@@ -3,7 +3,7 @@ import { SECTIONS } from "../../core/config.ts"
 import type { HelpDoc } from "./format.ts"
 
 const REPO: [string, string] = ["--repo", "대상 저장소(기본 작업 폴더)"]
-const MACHINE: [string, string] = ["--machine", "저장소 대신 이 머신의 설정(ORCH_MACHINE_CONFIG, 기본 ~/.config/orch/config.json)"]
+const MACHINE: [string, string] = ["--machine", "저장소 대신 이 머신의 설정(ORCH_MACHINE_CONFIG, 기본 ~/.config/orch/config.json). 키의 뜻은 scripts/lib/machine/machine-config.schema.ts"]
 const EXIT = "0 성공, 1 거절, 2 인자 오류"
 
 export const SHOW: HelpDoc = {

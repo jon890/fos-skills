@@ -8,7 +8,7 @@
 //   none: 검토 호출이 없거나 실패했다
 
 import { closeSync, openSync, readSync } from "node:fs"
-import { basename, dirname, resolve } from "node:path"
+import { normalize, resolve } from "node:path"
 import { StringDecoder } from "node:string_decoder"
 import { isObject } from "../../core/json.ts"
 import { isSpecPath } from "./spec-card.ts"
@@ -20,7 +20,18 @@ const SPEC_TOOL = /"name":\s*"(?:Write|Edit|MultiEdit|Agent|Task)"/
 const SPEC_MENTION = /[^\s`'"()<>[\]{}|,]*spec\.md/g
 
 export function specMentions(text: string): string[] {
-  return (text.match(SPEC_MENTION) ?? []).map((path) => path.replace(/^[@:]+/, ""))
+  return (text.match(SPEC_MENTION) ?? []).map((path) => path.replace(/^(?:[^/]*(?:[@*=→‘《〈「『“]|:(?!\/\/)))?_*/u, ""))
+}
+
+// 검토 지시에 적은 경로가 그 파일을 가리키는지. 워크트리마다 앞부분이 달라 docs/ 아래로 비교한다.
+// 이름만 찾으면 `social-login/spec.md` 의 검토를 `login/spec.md` 의 검토로 센다
+function mentions(prompt: string, file: string): boolean {
+  return specMentions(prompt).some((path) => {
+    const written = normalize(path)
+    const docs = [...written.matchAll(/(?<![A-Za-z0-9._-])docs\//g)].map((m) => written.slice(m.index))
+    const tails = docs.length ? docs : [written.replace(/^(?:\.{0,2}\/)+/, "")]
+    return tails.some((tail) => tail.includes("/") && file.endsWith(`/${tail}`))
+  })
 }
 
 type Call = { id: string; prompt: string; state: Review }
@@ -98,8 +109,7 @@ export function specActivity(lines: Iterable<string>, cwd: string): Map<string, 
   }
   return new Map(
     [...written].map((file) => {
-      const name = `${basename(dirname(file))}/${basename(file)}`
-      const last = calls.findLast((call) => call.prompt.includes(name))
+      const last = calls.findLast((call) => mentions(call.prompt, file))
       return [file, last?.state ?? "none"]
     }),
   )

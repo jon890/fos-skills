@@ -29,7 +29,7 @@
 import { spawn } from "node:child_process"
 import { constants } from "node:os"
 import { addToIndex, readIndex } from "../cleanup/docker-index.ts"
-import type { DockerResources } from "../cleanup/docker-index.ts"
+import type { DockerResources } from "../cleanup/docker-index.schema.ts"
 import { isObject } from "../../core/json.ts"
 import { inside, realPath } from "../fs.ts"
 import { mainCheckout } from "../git.ts"

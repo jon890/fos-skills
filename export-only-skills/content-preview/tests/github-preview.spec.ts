@@ -2,9 +2,11 @@
 // 내보내는 스킬의 테스트라 Node 내장 모듈만 쓴다.
 
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
+import { runInNewContext } from "node:vm"
 import { generate } from "./generator.ts"
 import { SCRIPTS_DIR, tempDir } from "./helpers.ts"
 
@@ -14,9 +16,14 @@ const PROG = "generate.ts"
 // ──
 
 const TEMPLATE = readFileSync(join(SCRIPTS_DIR, "github-preview", "template.html"), "utf8")
-// 연쇄 치환 기댓값. 문자열 치환은 $& 같은 표기를 해석하므로 split/join 으로 바꾼다
+// 틀의 자리를 채운 기댓값. 문자열 치환은 $& 같은 표기를 해석하므로 split/join 으로 바꾼다
 const replaceAll = (text: string, from: string, to: string) => text.split(from).join(to)
-const fill = (steps: [string, string][]) => steps.reduce((text, [from, to]) => replaceAll(text, from, to), TEMPLATE)
+const INLINE = /<script>([\s\S]*?)<\/script>/.exec(TEMPLATE)![1]
+const MARKED_URL = /<script src="([^"]*)"/.exec(TEMPLATE)![1]
+const CHARSET = '<meta charset="utf-8">'
+const POLICY = `<meta http-equiv="Content-Security-Policy" content="script-src 'sha256-${createHash("sha256").update(INLINE).digest("base64")}' ${MARKED_URL}; object-src 'none'; base-uri 'none'">`
+const FRAME = TEMPLATE.replace(CHARSET, () => `${CHARSET}\n${POLICY}`)
+const fill = (steps: [string, string][]) => steps.reduce((text, [from, to]) => replaceAll(text, from, to), FRAME)
 
 describe("github-preview", () => {
   test("issue 와 pr 의 머리 표기", () => {
@@ -66,20 +73,16 @@ describe("github-preview", () => {
     )
   })
 
-  test("연쇄 치환이라 제목 안의 표기도 뒤 단계에서 바뀌고 본문은 마지막에 넣어 그대로 남는다", () => {
-    const done = generate(COMMAND, ["--type", "pr", "--title", "{{REPO}} {{TYPE_LABEL}}", "--repo", "zz/repo", "--md-file", "-"], { input: "{{REPO}} {{TITLE}} {{TYPE_LABEL}} $& $1" })
-    const body = "{{REPO}} {{TITLE}} {{TYPE_LABEL}} $& $1"
-    assert.equal(
-      done.html,
-      fill([
-        ["{{TITLE}}", "{{REPO}} {{TYPE_LABEL}}"],
-        ["{{REPO}}", "zz/repo"],
-        ["{{TYPE_CLASS}}", "pr"],
-        ["{{TYPE_LABEL}}", "Pull Request"],
-        ["{{MD_BODY}}", body],
-      ]),
-    )
+  test("틀의 자리를 한 번만 바꿔 제목, 저장소, 본문에 든 틀 표기는 글자 그대로 남는다", () => {
+    const title = "{{MD_BODY}} {{REPO}} {{TYPE_LABEL}} $&"
+    const repo = "{{TYPE_CLASS}}/{{MD_BODY}}"
+    const body = "{{REPO}} {{TITLE}} {{TYPE_LABEL}} {{없는 자리}} {{UNKNOWN}} $& $1"
+    const done = generate(COMMAND, ["--type", "pr", "--title", title, "--repo", repo, "--md-file", "-"], { input: body })
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(done.html.includes(`<h1 class="gh-title">${title.replace("&", "&amp;")}</h1>`))
+    assert.ok(done.html.includes(`<div class="gh-repo">${repo}</div>`))
     assert.ok(done.html.includes(`>${body}</script>`))
+    assert.equal(done.html.split(body).length, 2, "본문은 한 번만 들어간다")
   })
 
   test("따옴표와 부호는 이스케이프한다", () => {
@@ -139,5 +142,32 @@ describe("github-preview", () => {
       assert.equal(done.html, "STALE", args.join(" "))
       assert.ok(done.stderr.startsWith(`usage: ${PROG}`), args.join(" "))
     }
+  })
+})
+
+describe("github-preview 화면", () => {
+  // 틀의 스크립트를 가짜 문서에서 돌려 본문 자리에 들어간 HTML 을 낸다. marked 는 받은 글을 그대로 돌려준다
+  function rendered(html: string): string {
+    const content = { innerHTML: "", textContent: "" }
+    const marked = { setOptions() {}, parse: (md: string) => md }
+    const document = { getElementById: (id: string) => (id === "src" ? { textContent: html } : content) }
+    runInNewContext(INLINE, { document, marked, window: { marked } })
+    return content.innerHTML
+  }
+
+  test("GitHub 이 글자로 보이는 태그는 글자로 바꿔 뒤의 본문을 삼키지 않는다", () => {
+    for (const tag of ["title", "textarea", "style", "xmp", "iframe", "noembed", "noframes", "script", "plaintext", "TITLE"]) {
+      assert.equal(rendered(`<p>앞</p><${tag}> 뒤</${tag}>`), `<p>앞</p>&lt;${tag}> 뒤&lt;/${tag}>`)
+    }
+    const kept = "<p><titles></p><details><summary>상세</summary><s>지움</s></details>"
+    assert.equal(rendered(kept), kept)
+  })
+
+  test("본문의 onerror 같은 스크립트가 돌지 않게 틀의 스크립트만 허용한다", () => {
+    const done = generate(COMMAND, ["--title", "t", "--md-file", "-"], { input: '<img src=x onerror="alert(1)">' })
+    assert.equal(done.code, 0)
+    assert.ok(done.html.includes(POLICY), "CSP 가 없다")
+    assert.ok(done.html.indexOf(POLICY) < done.html.indexOf("<script"), "CSP 는 첫 script 보다 앞에 있어야 한다")
+    assert.ok(!POLICY.includes("unsafe-inline"))
   })
 })

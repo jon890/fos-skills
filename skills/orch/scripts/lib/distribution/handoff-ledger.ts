@@ -1,13 +1,8 @@
 // 이 맥이 다른 인스턴스로 넘겨 두고 끝나지 않은 기능의 장부다. 설계: docs/features/orch/instance-distribution/design.md 「넘김 장부」.
 // 저장소 여럿이 같은 상대를 고르므로 인스턴스별 상한은 저장소의 인계 기록이 아니라 이 장부로 맥 전체에서 센다.
 //
-// 파일: <머신 폴더>/distribute/ledger.json = { id: <장부를 새로 만들 때 정하는 값>, rows: LedgerRow[], checkedAt?: <끝내기 조회를 마지막으로 한 시각> }
-//   id 가 바뀌었다는 것은 장부를 잃고 새로 만들었다는 뜻이다. 저장소 루프는 자기가 본 id 와 다르면 보낸 기록으로 줄을 다시 만든다.
-//   줄: { instance, repo, item, issue?, handoff?, recordedAt, endedAt?, endReason? }. 열쇠는 repo(주 checkout 실경로)와 item 이다.
-//   자동 넘김은 고를 때 이슈와 인계 번호 없이 먼저 쓴다(예약). 이슈를 만들면 issue 를, 송신 함수가 handoff 를 같은 줄에 채운다.
-//   인계 번호가 없는 예약은 실패하면 바로 지우고, 루프가 죽어 남은 예약은 RESERVE_STALE_MS 뒤 같은 항목의 인계 기록이 없으면 지운다.
-//   endReason: issue-closed(이슈가 닫혔다), returned(기능이 이 맥으로 되돌아왔다), record-gone(인계 기록이 사라졌다)
-// 잠금: <머신 폴더>/distribute/lock. 쓰기는 이 잠금 안에서 다시 읽고 고친 뒤 옆 파일에 쓰고 이름을 바꾼다.
+// 파일: <머신 폴더>/distribute/ledger.json. 형식과 필드의 뜻은 handoff-ledger.schema.ts 가 정한다.
+// 잠금: <머신 폴더>/distribute/lock(내용은 handoff-ledger-lock.schema.ts). 쓰기는 이 잠금 안에서 다시 읽고 고친 뒤 옆 파일에 쓰고 이름을 바꾼다.
 //   저장소 인계 잠금(lib/distribution/handoff-records.ts 의 lockFile) 안의 동기 함수에서도 부르므로 기다리는 잠금을 동기로 잡는다.
 //   쥔 쪽이 수 밀리초 만에 풀고 끝나는 잠금이라, 만든 지 LOCK_STALE_MS 가 안 된 잠금은 쥔 프로세스가 죽었는지 보지 않고 기다린다.
 //   방금 푼 잠금을 죽은 잠금으로 읽고 그 자리에 새로 생긴 남의 잠금을 떼어 내는 경합을 막으려는 것이다. 쓰기 직전에도 잠금을 아직 쥐었는지 다시 본다.
@@ -23,19 +18,7 @@ import { machineDir } from "../machine/machine.ts"
 import { reclaim } from "../coordinator/events.ts"
 import { identity, sameIdentity } from "../process.ts"
 import { ownsQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
-
-export type EndReason = "issue-closed" | "returned" | "record-gone"
-export type LedgerRow = {
-  instance: string
-  repo: string
-  item: string
-  issue?: string
-  handoff?: string
-  recordedAt: string
-  endedAt?: string
-  endReason?: EndReason
-}
-export type Ledger = { id: string; rows: LedgerRow[]; checkedAt?: string }
+import { parseLedger, type EndReason, type Ledger, type LedgerRow } from "./handoff-ledger.schema.ts"
 
 export const RESERVE_STALE_MS = 10 * 60_000
 const LOCK_WAIT_MS = 30_000
@@ -52,19 +35,12 @@ function ledgerFile(): string {
   return join(ledgerDir(), "ledger.json")
 }
 
-function isRow(value: unknown): value is LedgerRow {
-  const row = value as LedgerRow
-  return typeof row === "object" && row !== null && typeof row.instance === "string" && typeof row.repo === "string" && typeof row.item === "string" && typeof row.recordedAt === "string"
-}
-
 // 깨진 장부는 빈 장부로 읽는다. 잃어도 되는 값이라 저장소 루프가 인계 기록으로 다시 만든다
 export function readLedger(): Ledger {
   try {
-    const data = JSON.parse(readFileSync(ledgerFile(), "utf8")) as Partial<Ledger>
-    const rows = Array.isArray(data?.rows) ? data.rows.filter(isRow) : []
-    return { id: typeof data?.id === "string" ? data.id : "", rows, ...(typeof data?.checkedAt === "string" ? { checkedAt: data.checkedAt } : {}) }
+    return parseLedger(JSON.parse(readFileSync(ledgerFile(), "utf8")))
   } catch {
-    return { id: "", rows: [] }
+    return parseLedger(null)
   }
 }
 
@@ -76,7 +52,7 @@ function writeLedger(ledger: Ledger): void {
   const kept = new Set(ended)
   const rows = ledger.rows.filter((row) => !row.endedAt || kept.has(row))
   const file = ledgerFile()
-  writeFileAtomic(file, JSON.stringify({ ...ledger, rows }, null, 1) + "\n")
+  writeFileAtomic(file, JSON.stringify({ ...ledger, rows } satisfies Ledger, null, 1) + "\n")
 }
 
 function sleepSync(ms: number): void {

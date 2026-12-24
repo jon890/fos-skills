@@ -29,11 +29,12 @@
 // - GitHub 고유 자동링크(#번호)·@mention·:emoji: 코드는 marked.js 가 GitHub 처럼 변환하지
 //   않는다 (유니코드 emoji 는 그대로 표시됨). 정확한 GFM 은 등록 후 GitHub 에서 확인.
 
+import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { parseCli, type Spec } from "../cli.ts"
 import { isMain, readStdin, write } from "../io.ts"
 import { pyReadText } from "../kit/py.ts"
-import { clearOutput, escapeHtml, scriptBreak, writeOutput } from "../preview_output.ts"
+import { clearOutput, escapeHtml, isSameFile, scriptBreak, writeOutput } from "../preview_output.ts"
 import { gatePreviewBody } from "../style-check.ts"
 
 const TEMPLATE = join(import.meta.dirname, "template.html")
@@ -70,13 +71,24 @@ options:
   },
 }
 
-// str.replace 처럼 모두 바꾼다. 바꿀 글자의 $& 같은 표기를 해석하지 않는다
-const replaceAll = (text: string, from: string, to: string) => text.split(from).join(to)
+const CHARSET = '<meta charset="utf-8">'
+
+// 본문의 raw HTML 에 든 onerror 같은 스크립트와 javascript: 주소가 돌지 않게 틀의 스크립트만 허용한다. GitHub 도 이런 스크립트를 지운다.
+// 틀 파일에 적지 않는 이유는 같은 틀을 쓰는 보드 승인 카드가 자기 스크립트와 CSP 를 따로 넣기 때문이다
+export function withPolicy(frame: string): string {
+  const inline = [...frame.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, code]) => `'sha256-${createHash("sha256").update(code).digest("base64")}'`)
+  const external = [...frame.matchAll(/<script src="([^"]+)"/g)].map(([, url]) => url)
+  return frame.replace(CHARSET, () => `${CHARSET}\n<meta http-equiv="Content-Security-Policy" content="script-src ${[...inline, ...external].join(" ")}; object-src 'none'; base-uri 'none'">`)
+}
 
 export function main(argv: string[]): number {
   const parsed = parseCli(argv, SPEC)
   if ("exit" in parsed) return parsed.exit
   const args = parsed.values as { type?: string; repo?: string; title: string; "md-file": string; out: string }
+  if (isSameFile(args.out, args["md-file"])) {
+    write(2, `오류: --out 이 본문 파일과 같다. 본문을 덮지 않게 다른 경로를 준다: ${args.out}\n`)
+    return 2
+  }
   clearOutput(args.out)
 
   const md = args["md-file"] === "-" ? readStdin() : pyReadText(args["md-file"])
@@ -92,13 +104,18 @@ export function main(argv: string[]): number {
 
   const [typeClass, typeLabel] = TYPE_MAP[args.type ?? "issue"]
 
-  // 앞 단계가 넣은 글자도 뒤 단계가 다시 바꾼다(옛 구현의 연쇄 replace). 본문은 마지막에 넣어 표기가 그대로 남는다
-  let out = pyReadText(TEMPLATE)
-  out = replaceAll(out, "{{TITLE}}", escapeHtml(args.title))
-  out = replaceAll(out, "{{REPO}}", escapeHtml(args.repo ?? ""))
-  out = replaceAll(out, "{{TYPE_CLASS}}", typeClass)
-  out = replaceAll(out, "{{TYPE_LABEL}}", typeLabel)
-  out = replaceAll(out, "{{MD_BODY}}", md)
+  const values: Record<string, string> = {
+    TITLE: escapeHtml(args.title),
+    REPO: escapeHtml(args.repo ?? ""),
+    TYPE_CLASS: typeClass,
+    TYPE_LABEL: typeLabel,
+    MD_BODY: md,
+  }
+  // 틀의 자리를 한 번에 바꾼다. 차례로 바꾸면 제목에 든 {{MD_BODY}} 자리에 본문이 들어간다
+  const out = withPolicy(pyReadText(TEMPLATE)).replace(/\{\{(\w+)\}\}/g, (_, name: string) => {
+    if (!Object.hasOwn(values, name)) throw new Error(`틀에 모르는 자리가 있다: ${name}`)
+    return values[name]
+  })
   writeOutput(args.out, out)
   write(1, `생성 완료: ${args.out}\n`)
   return 0

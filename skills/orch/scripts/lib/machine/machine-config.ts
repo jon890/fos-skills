@@ -1,6 +1,6 @@
 // 이 맥 하나의 orch 설정 파일을 읽는다. 저장소 설정(lib/config.ts)과 따로 둔다.
 // 파일: ORCH_MACHINE_CONFIG, 없으면 ~/.config/orch/config.json. 머신 폴더(lib/machine/machine.ts, ~/.cache/orch)는 잃어도 되는 값만 두는 곳이라
-// 사용자가 정한 값은 여기 둔다. 키와 검사는 core/machine-config.ts 가 소유하고, 쓰기는 `orch config --machine` 이 한다.
+// 사용자가 정한 값은 여기 둔다. 형식과 키의 뜻은 machine-config.schema.ts, 검사는 core/machine-config.ts 가 정하고, 쓰기는 `orch config --machine` 이 한다.
 //
 // loadMachineConfig 는 파일이 없으면 {} 이고, 깨졌거나 검사에 걸리면 ConfigError 를 던진다. `orch config --machine` 이 쓴다.
 // 값을 읽는 쪽은 loadMachineSection 으로 자기 절만 검사한다. distribute 절이 틀려도 capacity 를 읽는 쪽(workerMax 등)은 그대로 돈다.
@@ -30,6 +30,7 @@ import {
   machineValueProblems,
 } from "../../core/machine-config.ts"
 import { isObject } from "../../core/json.ts"
+import type { Capacity, MachineConfig } from "./machine-config.schema.ts"
 
 export function machineConfigPath(): string {
   return process.env.ORCH_MACHINE_CONFIG || join(homedir(), ".config", "orch", "config.json")
@@ -52,12 +53,12 @@ export function loadMachineConfig(file = machineConfigPath()): Record<string, Re
 }
 
 // 절 하나만 검사해 읽는다. 다른 절의 문제는 보지 않는다. 그 절이 없으면 undefined 다
-export function loadMachineSection(section: string, file = machineConfigPath()): unknown {
+export function loadMachineSection<K extends keyof MachineConfig>(section: K, file = machineConfigPath()): MachineConfig[K] {
   if (!existsSync(file)) return undefined
   const parsed = parse(file)
   const problems = machineSectionProblems(parsed, section)
   if (problems.length > 0) throw new ConfigError(`머신 설정 ${file} 이 틀렸다: ${problems.join("; ")}`)
-  return (parsed as Record<string, unknown>)[section]
+  return (parsed as MachineConfig)[section]
 }
 
 // 머신 설정의 분배 절. 틀리면 ConfigError 를 던진다. 부르는 쪽(lib/distribution/distribute.ts)이 그 절만 쓰지 않고 이유를 알린다
@@ -68,21 +69,18 @@ export function distributeSettings(): MachineDistribute {
 // 클라우드 세션의 계정과 상한. 계정이 없으면 시작하지 않는다. 절이 틀리면 ConfigError 를 던진다
 export type CloudSettings = { account: string | null; max: number; waitingMax: number; weeklyLimit: number; deadlineMin: number }
 export function cloudSettings(): CloudSettings {
-  const body = loadMachineSection("cloud")
-  const values = isObject(body) ? body : {}
+  const values = loadMachineSection("cloud") ?? {}
   return {
-    account: typeof values.account === "string" ? values.account : null,
-    max: (values.max as number | undefined) ?? DEFAULT_CLOUD_MAX,
-    waitingMax: (values.waiting_max as number | undefined) ?? DEFAULT_CLOUD_WAITING_MAX,
-    weeklyLimit: (values.weekly_limit as number | undefined) ?? DEFAULT_CLOUD_WEEKLY_LIMIT,
-    deadlineMin: (values.deadline_min as number | undefined) ?? DEFAULT_CLOUD_DEADLINE_MIN,
+    account: values.account ?? null,
+    max: values.max ?? DEFAULT_CLOUD_MAX,
+    waitingMax: values.waiting_max ?? DEFAULT_CLOUD_WAITING_MAX,
+    weeklyLimit: values.weekly_limit ?? DEFAULT_CLOUD_WEEKLY_LIMIT,
+    deadlineMin: values.deadline_min ?? DEFAULT_CLOUD_DEADLINE_MIN,
   }
 }
 
-function capacity(key: string, fallback: number): number {
-  const body = loadMachineSection("capacity")
-  const value = isObject(body) ? body[key] : undefined
-  return typeof value === "number" ? value : fallback
+function capacity(key: keyof Capacity, fallback: number): number {
+  return loadMachineSection("capacity")?.[key] ?? fallback
 }
 
 export function slotMax(): number {
@@ -91,16 +89,12 @@ export function slotMax(): number {
 
 // 대화 기록 보관 일수. 키가 없으면 기본 일수다. JSON false 면 지우지 않는다. 절이 틀리면 ConfigError 를 던진다
 export function sessionKeepDays(): number | false {
-  const body = loadMachineSection("machine")
-  if (!isObject(body) || !Object.hasOwn(body, "session_keep_days")) return DEFAULT_SESSION_KEEP_DAYS
-  return body.session_keep_days as number | false
+  return loadMachineSection("machine")?.session_keep_days ?? DEFAULT_SESSION_KEEP_DAYS
 }
 
 // 홈 폴더 여유 알림 기준(GB). 키가 없으면 기본 GB 다. 0 이면 알림이 나가지 않는다. 절이 틀리면 ConfigError 를 던진다
 export function diskFreeGb(): number {
-  const body = loadMachineSection("machine")
-  if (!isObject(body) || !Object.hasOwn(body, "disk_free_gb")) return DEFAULT_DISK_FREE_GB
-  return body.disk_free_gb as number
+  return loadMachineSection("machine")?.disk_free_gb ?? DEFAULT_DISK_FREE_GB
 }
 
 // 이 머신이 사람 없는 원격 인스턴스인지. 절을 검사하지 않고 이 값만 본다. 다른 값의 오타 때문에 사람이 있는 장비로 보면 상한이 늘고 전송 전 확인을 건너뛴다.
@@ -135,11 +129,11 @@ export function launchCpu(): number | undefined {
 
 // 머신 설정의 메모리 free 최소 비율(%). 없으면 undefined 다. 파일이나 값이 틀렸으면 ConfigError 를 던진다
 export function minMem(): number | undefined {
-  const body = loadMachineSection("capacity")
-  const value = isObject(body) ? body.min_mem : undefined
+  // 절 검사는 min_mem 의 범위를 보지 않으므로 여기서 본다
+  const value = loadMachineSection("capacity")?.min_mem
   const problem = minMemProblem(value)
   if (problem) throw new ConfigError(`머신 설정 ${machineConfigPath()} 이 틀렸다: ${problem}`)
-  return value as number | undefined
+  return value
 }
 
 // 머신 설정의 CPU 여유 기준. 없으면 undefined 다. 파일이 틀렸거나 닫힘이 열림 이상이면 ConfigError 를 던진다

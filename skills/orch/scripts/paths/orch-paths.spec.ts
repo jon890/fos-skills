@@ -7,9 +7,9 @@
 // 가짜 orca 는 실행기가 빈 목록 JSON 으로 답한다. 띄우기 준비는 실제 터미널 없이 되는 부분(지시서 검사, 첫 지시 줄, 워크트리 만들기)이다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { withGitExec } from "../../../../modules/kit/git-exec.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
@@ -118,6 +118,32 @@ describe("orch_paths.ts", () => {
     assert.equal(r.code, 0, r.stderr)
     assert.ok(statSync(join(repo, ".orch")).isDirectory())
     assert.equal(git("-C", repo, "status", "--porcelain"), "")
+  })
+
+  test("--ensure 는 없거나 폴더가 아닌 --repo 자리에 폴더를 만들지 않고 2 로 끝난다", async () => {
+    const typo = join(tmp, "없는 저장소")
+    const file = join(tmp, "파일")
+    writeFileSync(file, "")
+    const before = readdirSync(tmp).sort()
+    for (const path of [typo, file, ""])
+      for (const name of ["specs", "root", "state/loop.log"]) {
+        const r = await cmd(orchPaths, ["--repo", path, "--ensure", name])
+        assert.deepEqual([r.code, r.stdout], [2, ""], `${path} ${name}`)
+        assert.match(r.stderr, /--repo/)
+      }
+    assert.deepEqual(readdirSync(tmp).sort(), before)
+    // git 저장소가 아닌 폴더는 전처럼 받는다
+    const plain = join(tmp, "plain")
+    mkdirSync(plain)
+    assert.equal((await cmd(orchPaths, ["--repo", plain, "--ensure", "specs"])).code, 0)
+    assert.ok(existsSync(join(plain, ".orch/specs")))
+  })
+
+  test("--ensure 는 번호가 붙은 로그 이름으로 폴더를 만들지 않는다", async () => {
+    const r = await cmd(orchPaths, ["--repo", repo, "--ensure", "state/loop.log.1"])
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(existsSync(r.stdout.trim()), false)
+    assert.ok(existsSync(dirname(r.stdout.trim())))
   })
 
   test("모르는 이름과 이름이 없는 호출은 사용법 오류(2)다", async () => {
@@ -260,6 +286,15 @@ describe("orch paths layout", () => {
     const done = await layout("revert")
     assert.equal(done.code, 3)
     assert.match(done.stdout, /^LAYOUT-KEPT .*PR 7 의 마무리가 돈다/)
+    assert.equal(existsSync(join(root(), "store")), true)
+  })
+
+  test("설정이 깨져 되돌릴 수 없으면 옮기지 않고 이유 한 줄과 2 로 끝난다", async () => {
+    move()
+    writeFileSync(join(root(), "config.json"), "{깨짐")
+    const done = await layout("revert")
+    assert.equal(done.code, 2, done.stdout)
+    assert.match(done.stderr, /^orch_paths: .*config\.json.*\n$/)
     assert.equal(existsSync(join(root(), "store")), true)
   })
 

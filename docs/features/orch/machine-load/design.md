@@ -97,7 +97,7 @@
 | `capacity.grow_interval_sec` | 양의 정수 | 120 | 맥 전체 worker 증원 간격(초) |
 
 `orch config` 에 `--machine` 을 더해 이 파일을 읽고 쓴다. 저장소 설정과 같은 검사표 방식(`core/config.ts` 의 `SECTIONS`)으로 `MACHINE_SECTIONS` 를 둔다.
-원본 표는 `docs/data-schema.md` 의 새 절 "머신 설정" 이 갖는다.
+형식과 키의 뜻은 `lib/machine/machine-config.schema.ts` 가 갖는다.
 
 ### 저장소 설정 변경
 

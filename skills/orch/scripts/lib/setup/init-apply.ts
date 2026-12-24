@@ -142,7 +142,15 @@ export function applyPlan(repo: string, plan: Plan, opts: { state: { config: str
     }
   }
   if (!stale) {
-    if (!failed) settleOwnFile(repo, lines)
+    if (!failed) {
+      // 설정은 이미 썼다. 여기서 던지면 무엇을 반영했는지 알리지 못한다
+      try {
+        settleOwnFile(repo, lines)
+      } catch (e) {
+        lines.push(`INIT-MANUAL spec 저장소 고유 규칙 파일을 읽거나 만들지 못했다: ${(e as Error).message}`)
+        failed = true
+      }
+    }
     for (const skipped of plan.skipped) lines.push(`INIT-SKIPPED ${skipped}`)
     for (const note of plan.notes) lines.push(`INIT-NOTE ${note}`)
   }

@@ -12,6 +12,8 @@ import type { NextRule } from "./next.ts"
 import { LOCAL_WORK } from "./queue.ts"
 
 const FOLLOW_UP = '그 PR 의 worker 에게 고칠 일을 보낸다. 살아 있으면 `orch worker send --dispatch <id> --no-reply --body "<고칠 일>"`, 끝났으면 `orch worker send --dispatch <id> --spec <지시서>`'
+const TAKE_CLOUD =
+  "세션 화면에서 진행을 보고 PR 의 문제를 읽는다. 맥에서 이어받으려면 웹에서 세션을 멈추고 `orch worker cloud-done --id <작업 id>` 로 끝낸 뒤, 새 지시서에 같은 브랜치를 적고 `orch worker launch --resume-remote` 를 부른다"
 const LOST =
   "워크트리에서 git status 와 git log 로 남은 커밋과 변경을 확인한다(변경은 버리지 않는다). 본문에 PID 가 있으면 그 PID 만 끈다. 그 뒤 `orch worker resume --dispatch <id>`, 이어지지 않으면 지시서에 이어서 할 일을 적고 `orch worker launch` 로 다시 띄운다"
 const STALLED_ITEM = '`orch board show <항목>` 과 `orch worker wait-list` 로 확인하고, worker 차례면 띄운다. 기다릴 일이면 `orch board step <항목> <번호> wait "<조건>"`, 사용자 몫이면 ask 로 바꾼다'
@@ -94,6 +96,7 @@ export const NOTICE_NEXT: NextRule[] = [
   [/^OLD-RUN-WORKER /, "마지막 보고를 읽는다. 그 worker 의 턴이 끝났으면 `orch loop start --take-over` 로 옮긴다"],
   // PR 과 CI
   [/^CI-FAILED [\s\S]*: 보냈다 /, ""],
+  [/^(?:CI-FAILED|CONFLICT-ORPHAN) [\s\S]*클라우드 세션에 보내지 못했다/, TAKE_CLOUD],
   [/^CI-FAILED [\s\S]*: (?:취소만 있음|\S+ 도 실패)/, "이 PR 의 잘못이 아니다. worker 에게 고치라고 하지 않고 원인을 따로 확인한다"],
   [/^CI-FAILED [\s\S]*: 리뷰 계정 한도로 실패했다/, "worker 에게 고치라고 하지 않는다. 풀릴 때까지 기다리고, 급하면 직접 리뷰한다"],
   [/^CI-FAILED [\s\S]*: 보내지 못했다\(종료 코드 6\)/, "할 일이 없다. worker 가 사용 한도 화면이나 선택 창에 있다. 창이 닫히면 루프가 다시 보내고, 그 전에 worker 가 끝나면 다시 알린다"],
@@ -155,12 +158,19 @@ export const NOTICE_NEXT: NextRule[] = [
   // 클라우드 작업
   [/^CLOUD-PR-CI [\s\S]*?이미 닫혔거나 머지됐다/, "PR 이 머지됐는지 닫혔는지 본다. 머지됐으면 할 일이 없고, 닫혔으면 다시 맡길지 정한다"],
   [
+    /^CLOUD-PR-CI (\S+)[\s\S]*?\n세션에 고치라고 보냈다/,
+    (m) =>
+      `바로 할 일은 없다. 두 번 보내도 풀리지 않으면 CLOUD-FIX-STUCK 이 온다. Draft 면 PR 본문에 \`정할 것\` 절이 있는지만 보고, 있으면 사용자에게 확인해 \`orch worker send --dispatch ${m[1]} --body "<답>"\` 으로 보낸다`,
+  ],
+  [
     /^CLOUD-PR-CI (\S+)[^\n]*\nPR #\d+ [^\n]*\. Draft 다\n/,
     (m) =>
       `PR 본문의 \`정할 것\` 절을 읽고 사용자에게 확인해 정한다. 이어받으려면 웹에서 세션을 멈추고 \`orch worker cloud-done --id ${m[1]}\` 로 끝낸 뒤, 정한 것을 적은 지시서로 \`orch worker launch --resume-remote\` 를 부른다. \`cloud: only\` 면 그 줄을 먼저 지운다. 절이 없으면 Draft 로 둔 이유와 CI 결과를 본다`,
   ],
   [/^CLOUD-PR-CI [\s\S]*?CI 통과/, "머지는 다른 PR 과 같은 조건으로 한다. PR 을 읽고 `orch queue --help` 의 머지 전 확인을 한다. 클라우드 세션은 머지하지 않는다"],
   [/^CLOUD-PR-CI /, "실패를 읽는다. 고칠 일이면 새 지시서에 같은 브랜치를 적고 `orch worker launch --resume-remote` 로 맥에서 이어받는다"],
+  [/^CLOUD-FIX-STUCK /, TAKE_CLOUD],
+  [/^CLOUD-REVIEW-ANSWERED (\S+)/, (m) => `답글의 이유를 읽는다. 맞으면 스레드를 해결로 바꾼다. 고쳐야 하면 \`orch worker send --dispatch ${m[1]} --body "<고칠 일>"\` 로 보낸다`],
   [/^CLOUD-PR-CLOSED /, "PR 에서 닫은 이유를 보고 다시 맡길지 정한다"],
   [/^CLOUD-OVERDUE (\S+)/, (m) => `세션 주소를 열어 진행을 본다. 자동으로 다시 시작하지 않는다. 끝난 작업이면 \`orch worker cloud-done --id ${m[1]}\` 로 끝내고, 필요하면 다시 띄운다`],
   // 띄우기 대기와 컴퓨터

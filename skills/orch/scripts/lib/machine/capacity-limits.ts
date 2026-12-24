@@ -12,8 +12,10 @@ import { DEFAULT_CLOSE_CPU, DEFAULT_MIN_MEM, DEFAULT_OPEN_CPU } from "../../core
 import { cpuLimits, minMem } from "./machine-config.ts"
 
 function threshold(name: string, fallback: number): number {
-  const value = Number(process.env[name])
-  return process.env[name] !== undefined && Number.isFinite(value) ? value : fallback
+  // 값이 빈 변수는 없는 것으로 본다. Number("") 은 0 이라 그대로 쓰면 보호가 꺼진다
+  const text = process.env[name]?.trim()
+  const value = Number(text)
+  return text && Number.isFinite(value) ? value : fallback
 }
 
 // 이미 알린 줄. 판단은 5초마다 불려 매번 내면 화면이 찬다

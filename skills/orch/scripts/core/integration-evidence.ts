@@ -25,7 +25,7 @@
 // accept 는 기록 커밋 뒤의 예외(base 만 합친 merge, 계획 폴더 삭제, 규칙의 paths 밖만 바꾼 커밋.
 //   lib/pr/feature-evidence.ts 의 acceptsVerifiedCommit)를 받는다.
 
-import { withoutCode } from "../../../../modules/kit/code-fence.ts"
+import { lineKinds, withoutCode } from "../../../../modules/kit/code-fence.ts"
 import { readKeys } from "./config-zone.ts"
 import type { Config } from "./config.ts"
 import { MODULE_MARK } from "./config-keys.ts"
@@ -57,10 +57,68 @@ export function integrationNeeds(files: readonly string[], rules: readonly Integ
   return [...found.values()].sort((a, b) => (a.module === b.module ? (a.command < b.command ? -1 : 1) : a.module < b.module ? -1 : 1))
 }
 
-// 코드 블록과 HTML 주석 밖의 줄
+const LINE_END = /\r\n|\n|\r/
+
+// 앞에 붙은 줄이 HTML 이면 GitHub 가 그 줄의 백틱을 코드로 보지 않는다. 빈 줄로 끝나지 않는 태그도 있다
+const HTML_LINE = /^\s{0,3}</
+const LONG_HTML = /<(?:pre|script|style|textarea|\?|![^-])/i
+
+// GFM 의 빈 줄에는 스페이스와 탭만 있다. 다른 공백은 글이다
+const BLANK = /^[ \t]*$/
+
+// 문단의 첫 줄에서 그 줄 안에서 닫히는 인라인 코드의 자리. 태그, 역슬래시, 닫지 않은 백틱 뒤는 확실하지 않아 내지 않는다
+function inlineCode(line: string): [number, number][] {
+  const limit = line.includes("\\") ? line.indexOf("\\") : line.length
+  const runs = [...line.matchAll(/`+/g)]
+  const spans: [number, number][] = []
+  let end = 0
+  for (let i = 0; i < runs.length; i++) {
+    const open = runs[i]
+    const close = runs.findIndex((run, at) => at > i && run[0].length === open[0].length)
+    if (close < 0 || open.index >= limit || line.slice(end, open.index).includes("<")) break
+    spans.push([open.index, Math.min(runs[close].index, limit)])
+    end = runs[close].index + open[0].length
+    i = close
+  }
+  return spans
+}
+
+// 코드 블록과 HTML 주석 밖의 줄. 확실한 코드 안의 `<!--` 는 주석을 열지 않는다.
+// 숨은 기록을 인정하지 않도록, 첫 칸에서 여닫는 코드 블록과 문단 첫 줄의 인라인 코드만 코드로 보고 나머지 `<!--` 는 모두 주석으로 지운다
 function plainLines(body: string): string[] {
-  const text = body.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\r\n]/g, ""))
-  return withoutCode(text.split(/\r\n|\n|\r/))
+  const lines = body.split(LINE_END)
+  const kinds = lineKinds(lines)
+  let comment = false
+  let trusted = true
+  let html = false
+  const plain = lines.map((line, i) => {
+    const first = i === 0 || BLANK.test(lines[i - 1])
+    const text = kinds[i] === "text"
+    if (first) html = false
+    if (text && HTML_LINE.test(line)) html = true
+    if ((text && LONG_HTML.test(line)) || (["open", "close"].includes(kinds[i]) && (comment || html || !(kinds[i] === "open" ? /^[`~]/ : /^[`~]+[ \t]*$/).test(line)))) trusted = false
+    const spans = trusted && first && !comment && text && line.includes("<!--") ? inlineCode(line) : []
+    let out = ""
+    let at = 0
+    while (true) {
+      if (comment) {
+        const end = line.indexOf("-->", at)
+        if (end < 0) return out
+        comment = false
+        at = end + 3
+      }
+      const start = line.indexOf("<!--", at)
+      if (start < 0) return out + line.slice(at)
+      const next = start + 4
+      if (trusted && (!text || spans.some(([from, to]) => from < start && start < to))) out += line.slice(at, next)
+      else {
+        out += line.slice(at, start)
+        comment = true
+      }
+      at = next
+    }
+  })
+  return withoutCode(plain)
 }
 
 // 각 줄이 「검증」 절에 속하는지 표시한다. 같은 제목이 여럿이면 모두 인정한다

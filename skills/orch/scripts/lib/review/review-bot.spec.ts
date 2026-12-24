@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { autoMergeConfig } from "../../core/auto-merge.ts"
-import { botRereviewAwaited, declinedFindingIds, judgeTrustedBotReviews, rereviewNotNeeded } from "./review-bot.ts"
+import { botReviewStarted, botRereviewAwaited, declinedFindingIds, judgeTrustedBotReviews, rereviewNotNeeded } from "./review-bot.ts"
 import type { BotReviewData } from "./review-bot.ts"
 import { BOT, BOT_SETTING, REVIEWED_AT, receipt } from "../../../tests/fixtures/codex-review.ts"
 
@@ -644,4 +644,28 @@ test("지금 HEAD 영수증 뒤에 단 재리뷰 요청은 결과가 올 때까�
   // 영수증보다 앞에 단 요청과, 다른 커밋을 적은 요청은 기다리지 않는다
   assert.equal(inspect([rerequest, headReceipt], [pushed(HEAD), at(rerequest), at(headReceipt)]).ok, true)
   assert.equal(inspect([headReceipt, stale], [pushed(HEAD), at(headReceipt), at(stale)]).ok, true)
+})
+
+test("취소된 봇 리뷰만 있는 HEAD 는 리뷰를 시작한 것으로 보지 않는다", () => {
+  const review = { id: "PRR_1", author: BOT, body: "", submittedAt: REVIEWED_AT, state: "COMMENTED", commit: { oid: HEAD } }
+  const started = (state: string) => botReviewStarted(HEAD, { reviews: [{ ...review, state }], comments: [], reviewThreads: [], commits: [OLD, HEAD] }, trustedBots![0])
+  assert.equal(started("COMMENTED"), true)
+  assert.equal(started("PENDING"), true)
+  assert.equal(started("DISMISSED"), false)
+})
+
+test("지워진 계정이 단 수정 회신의 커밋도 고친 커밋으로 보고 그 뒤 영수증을 요구한다", () => {
+  const MID = "c".repeat(40)
+  const LAST = "d".repeat(40)
+  const thread = (author: { __typename: string; login: string } | null) => ({
+    isResolved: true,
+    comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: "![P1 Badge] 제목", originalCommit: { oid: OLD } }] },
+    replies: { nodes: [{ author, pullRequestReview: { commit: { oid: LAST } } }] },
+  })
+  // OLD 의 지적을 LAST 에서 고쳤고 봇은 그 앞 MID 까지만 리뷰했다
+  const ok = (author: { __typename: string; login: string } | null) =>
+    judgeTrustedBotReviews(HEAD, { reviews: [], comments: [receipt(MID, REREVIEWED_AT)], reviewThreads: [thread(author)], commits: [OLD, MID, LAST, HEAD] }, trustedBots!).ok
+  assert.equal(ok(BOT), true)
+  assert.equal(ok({ __typename: "User", login: "dev" }), false)
+  assert.equal(ok(null), false)
 })

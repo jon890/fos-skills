@@ -8,7 +8,7 @@
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, relative } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { withGitExec } from "../../../../modules/kit/git-exec.ts"
@@ -2486,5 +2486,123 @@ describe("먼저 띄운 worker 가 고친 파일과의 겹침", () => {
     const r = run(["--repo", repo, "--active", file, spec("spec-new", "담당: `src/net/`\n")])
     assert.equal(r.code, 1, r.stdout)
     assert.match(r.stdout, /겹침: /)
+  })
+})
+
+describe("틀린 지시서를 통과시키거나 맞는 지시서를 막지 않는다", () => {
+  function yaml(name: string, over: Record<string, string>, body = "## 할 일\n- 고친다\n"): string {
+    const fields = {
+      version: "1",
+      kind: "work",
+      branch: "feat/check",
+      common: `"${join(specs, "spec-common.md")}"`,
+      paths: "[src/net/client.ts]",
+      worker: "{agent: codex, model: gpt-6.1-sol, effort: medium, row: impl-planned, reason: 테스트}",
+      board: "{none: 테스트}",
+      loop: "{none: 테스트}",
+      permissions: "[pr-create]",
+      ...over,
+    }
+    const head = Object.entries(fields).map(([key, value]) => `${key}: ${value}`)
+    return write(join(specs, `${name}.md`), ["---", ...head, "---", `# ${name}`, body].join("\n"))
+  }
+
+  test("코디네이터와 다른 작업이 폴더로 소유한 자리의 새 파일도 막는다", () => {
+    const coordinator = lint([spec("spec-new", "담당: `docs/adr/053-new.md`")], overlay("- 코디네이터 소유: `docs/adr/`\n"))
+    assert.equal(coordinator.code, 1, coordinator.stdout)
+    assert.match(coordinator.stdout, /코디네이터: `docs\/adr\/053-new\.md`/)
+    const owner = lint([spec("spec-new", "담당: `src/net/new.ts`")], overlay("- 소유: `src/net/` spec-net\n"))
+    assert.equal(owner.code, 1, owner.stdout)
+    assert.match(owner.stdout, /소유: `src\/net\/new\.ts` 는 spec-net 소유/)
+  })
+
+  test("대괄호가 든 실제 경로도 같은 파일과 상위 폴더의 겹침으로 읽는다", () => {
+    write(join(repo, "app/[id]/page.tsx"), "export const page = 1\n")
+    git("-C", repo, "add", "-A")
+    const same = lint([spec("spec-a", "담당: `app/[id]/page.tsx`"), spec("spec-b", "담당: `app/[id]/page.tsx`")])
+    assert.equal(same.code, 1, same.stdout)
+    assert.match(same.stdout, /겹침: `app\/\[id\]\/page\.tsx`/)
+    const folder = lint([spec("spec-a", "담당: `app/[id]/**`"), spec("spec-b", "담당: `app/[id]/page.tsx`")])
+    assert.match(folder.stdout, /겹침 경고: `app\/\[id\]\/\*\*`/)
+    assert.doesNotMatch(folder.stdout, /맞는 파일이 저장소에 없다/)
+  })
+
+  test("한쪽이 저장소의 절대경로로 적은 같은 파일도 겹침으로 막는다", () => {
+    const r = lint([spec("spec-a", `담당: \`${join(repo, "src/net/client.ts")}\``), spec("spec-b", "담당: `src/net/client.ts`")])
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stdout, /spec-a\.md:1: 겹침: `src\/net\/client\.ts`/)
+  })
+
+  test("같은 지시서를 상대 경로와 절대경로로 함께 넘겨도 자기와 겹친다고 하지 않는다", () => {
+    const file = spec("spec-a", "담당: `src/net/client.ts`")
+    const r = run(["--repo", repo, relative(process.cwd(), file), "--active", file])
+    assert.equal(r.code, 0, r.stdout)
+    assert.doesNotMatch(r.stdout, /겹침/)
+  })
+
+  test("줄 끝이나 백틱 안의 강제 push 도 금지 문구로 막고, 부정문은 통과한다", () => {
+    for (const line of ["끝나면 `git push -f` 한다", "끝나면 git push -f"]) {
+      const r = lint([spec("spec-force", line)])
+      assert.equal(r.code, 1, line)
+      assert.match(r.stdout, /금지: `push -f`/)
+    }
+    assert.equal(lint([spec("spec-force", "`git push -f` 는 쓰지 않는다")]).code, 0)
+  })
+
+  test("--plan 은 프론트매터가 틀린 지시서를 대조했다고 하지 않는다", () => {
+    write(join(repo, "tasks/plan1/phase-01.md"), "## 변경 파일\n| 파일 | 변경 |\n| --- | --- |\n| `src/ui/panel.ts` | 수정 |\n")
+    const file = yaml("spec-broken", { paths: "[src/net/**]", brnach: "feat/x" })
+    const r = run(["--repo", repo, "--plan", join(repo, "tasks/plan1"), file])
+    assert.equal(r.code, 2, r.stdout)
+    assert.doesNotMatch(r.stdout, /PLAN-PATHS-OK/)
+    assert.match(r.stderr, /알 수 없는 키 `brnach`/)
+  })
+
+  test("한 백틱에 적은 여러 경로를 저마다 담당과 대조하고, 중괄호 묶음은 한 경로로 읽는다", () => {
+    const check = (cell: string) => {
+      write(join(repo, "tasks/plan1/phase-01.md"), `## 변경 파일\n| 파일 | 변경 |\n| --- | --- |\n| \`${cell}\` | 수정 |\n`)
+      return run(["--repo", repo, "--plan", join(repo, "tasks/plan1"), write(join(specs, "plan-check.md"), "# 일\n담당: `src/net/**`\n")])
+    }
+    for (const cell of ["src/net/client.ts, src/ui/panel.ts", "src/net/client.ts -> src/ui/panel.ts", "src/net/client.ts → src/ui/panel.ts"]) {
+      const r = check(cell)
+      assert.equal(r.code, 1, r.stdout)
+      assert.match(r.stdout, /PLAN-PATHS-MISSING `src\/ui\/panel\.ts`/)
+      assert.equal(count(r.stdout, "PLAN-PATHS-MISSING"), 1, r.stdout)
+    }
+    for (const cell of ["src/net/client.ts, src/net/retry.ts", "src/net/{client,retry}.ts", "src/net/{a,{b,c},d}.ts"]) assert.equal(check(cell).code, 0, cell)
+  })
+
+  test("빗금 없이 적은 최상위 폴더 담당을 없는 경로라고 경고하지 않는다", () => {
+    assert.doesNotMatch(lint([spec("spec-top", "담당: `src`")]).stdout, /맞는 파일이 저장소에 없다/)
+    assert.match(lint([spec("spec-top", "담당: `srcs`")]).stdout, /맞는 파일이 저장소에 없다/)
+  })
+
+  test("홈 경로로 적은 공통 지시서를 상대 경로라고 경고하지 않는다", () => {
+    const r = lint([yaml("spec-home", { common: '"~/specs/spec-common.md"' })])
+    assert.doesNotMatch(r.stdout, /상대 경로/)
+  })
+
+  test("완료 기준 제목 뒤의 설명과 코드 블록의 예시 때문에 완료 경고를 내지 않는다", () => {
+    const done = "`worker_done` 첫 줄을 `완료:` 로 쓴다\n"
+    const heading = lint([yaml("spec-done", { permissions: "[]" }, `## 할 일\n- 고친다\n## 완료 기준 (이 작업)\n${done}`)])
+    assert.doesNotMatch(heading.stdout, /완료 보고:/)
+    const warned = (body: string) => /: 완료: /.test(lint([yaml("spec-done", { permissions: "[]" }, `## 할 일\n- 고친다\n## 완료 기준\n${done}${body}`)]).stdout)
+    assert.equal(warned("- PR1 과 PR2 가 MERGED 다\n"), true)
+    assert.equal(warned("```md\n- PR1 과 PR2 가 MERGED 다\n```\n"), false)
+  })
+
+  test("재개 절의 코드 블록에 든 셸 주석을 제목으로 보지 않는다", () => {
+    write(
+      join(
+        withFake(() => orchDir(repo)),
+        "from-workers/pending/other/x.md",
+      ),
+      "앞 세션의 기록\n",
+    )
+    const body = (comment: string) => `## 재개\n\`\`\`sh\n${comment}\ngit status\n\`\`\`\n앞 세션의 \`from-workers/pending/other/x.md\` 를 읽는다`
+    const plain = lint([spec("spec-resume", body("true"))])
+    const commented = lint([spec("spec-resume", body("# 상태를 본다"))])
+    assert.equal(plain.code, 0, plain.stdout)
+    assert.equal(commented.code, 0, commented.stdout)
   })
 })

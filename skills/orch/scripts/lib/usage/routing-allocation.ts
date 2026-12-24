@@ -1,7 +1,7 @@
 import { outOfCandidates, sameCandidate } from "../../core/model-names.ts"
 import type { Worker } from "../../core/routing-candidates.ts"
 import type { DefaultReason, RoutingAllocation } from "../launch/work-assignments.schema.ts"
-import { isPolicyCandidate, type PolicyCandidate, type Snapshot, type StoredRow } from "./routing-snapshot.ts"
+import { isPolicyCandidate, type PolicyCandidate, type Snapshot, type StoredRow } from "./routing-policy.schema.ts"
 
 export type RankedShare = PolicyCandidate & { rank: number | null }
 

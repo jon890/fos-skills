@@ -76,7 +76,7 @@ PR2 는 [이슈 추적](../issue-tracking/design.md)의 `lib/issues.ts`(이슈 �
 
 ### 무거운 검사 원격 실행 넓히기(PR1)
 
-저장소 설정 `remote` 절에 아래 키를 더한다. 원본 표는 [설정 스키마](../../../data-schema.md) "config.json 에 더하는 절" 이다.
+저장소 설정 `remote` 절에 아래 키를 더한다. 키의 원본은 `core/config-keys.ts` 와 `core/config-details.ts` 다.
 
 | 키 | 값 | 쓰는 곳 |
 | --- | --- | --- |
@@ -104,7 +104,7 @@ doctor 의 `REMOTE-READY` 목록은 기존 줄(접속, node, 의존성, 비밀�
 
 ### 분배 설정(PR2)
 
-머신 설정(`~/.config/orch/config.json`)에 `distribute` 절을 더한다. 검사는 `core/machine-config.ts` 가 소유하고 원본 표는 [설정 스키마](../../../data-schema.md) "사용자 설정 파일" 이다.
+머신 설정(`~/.config/orch/config.json`)에 `distribute` 절을 더한다. 검사는 `core/machine-config.ts` 가, 형식과 키의 뜻은 `lib/machine/machine-config.schema.ts` 가 소유한다.
 
 | 키 | 값 | 기본 |
 | --- | --- | --- |
@@ -163,7 +163,7 @@ PR2 의 "REQ18 의 단계 조건"(기준 브랜치의 스펙 확인과 기술 �
 
 머신 폴더 `distribute/ledger.json` 은 이 맥이 넘겨 두고 끝나지 않은 기능의 목록이다. 저장소 여럿이 같은 상대를 고르므로 상한은 저장소별 인계 기록이 아니라 이 장부로 센다(스펙 DECISION4).
 
-- 줄: `{ instance, repo, item, issue?, handoff?, recordedAt, endedAt?, endReason? }`. 쓰기는 `distribute/lock` 안에서 다시 읽고 고친 뒤 원자적으로 바꾼다. 소유는 `lib/handoff-ledger.ts` 다.
+- 줄: `{ instance, repo, item, issue?, handoff?, recordedAt, endedAt?, endReason? }`. 쓰기는 `distribute/lock` 안에서 다시 읽고 고친 뒤 원자적으로 바꾼다. 형식은 `lib/distribution/handoff-ledger.schema.ts`, 읽고 쓰기는 `lib/distribution/handoff-ledger.ts` 가 소유한다.
 - 열쇠는 `repo` 와 `item` 이다. 자동 넘김은 고를 때 이슈와 인계 번호 없이 줄을 먼저 쓴다(예약). 이슈를 만들면 같은 잠금 안에서 그 줄에 이슈 주소를 채우고, 송신 함수는 같은 열쇠의 끝나지 않은 줄이 있으면 인계 번호만 채운다. 없을 때만 새 줄을 쓴다. 그래서 한 넘김이 두 줄이 되지 않는다.
 - 인계 번호가 없는 예약은 이슈 닫힘이나 되돌아옴으로 끝낼 수 없다. 그래서 인계 기록이 남기 전에 실패하면 예약을 바로 지우고, 루프가 중간에 죽어 남은 예약은 다음 끝내기 조회가 `recordedAt` 에서 10분이 지났고 같은 항목의 인계 기록이 없으면 지운다.
 - 사람이 `orch board handoff` 로 직접 넘긴 인계도 송신 함수가 같은 장부에 적는다(스펙 DECISION25). PR2 전에 만든 끝나지 않은 보낸 기록은 분배를 켠 저장소의 루프가 장부를 다시 만들 때 함께 옮긴다. 옮기는 명령은 따로 두지 않는다.

@@ -5,7 +5,7 @@ description: |
   "/pr-review", "PR 리뷰해줘", "코드 리뷰 해줘", "이 PR 봐줘", "리뷰 남겨줘", "리뷰 댓글 달아줘", "리뷰 반영", "PR 리뷰 수정", "리뷰 댓글 처리", "봇 코멘트 반영", 옛 이름 "/review-fix" 같은 요청에 쓴다.
   PR 이 없는 변경의 리뷰, PR 만들기와 머지에는 쓰지 않는다.
 metadata:
-  version: "0.6.2"
+  version: "0.7.0"
 ---
 
 # pr-review

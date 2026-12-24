@@ -9,7 +9,7 @@
 //   같은 run 의 CI 줄은 하나만 남긴다. 수집기가 이후 재시도를 읽으면 이 줄을 바꾼다
 //
 // CI 모으기(collectCi): 기준 브랜치의 끝난 push·schedule 실행을 gh run list 로 찾는다.
-//   보존 기간 안에서 오래된 것부터 RUNS_PER_POLL 개까지만 내려받는다.
+//   보존 기간 안에서 오래된 것부터 RUNS_PER_POLL 개까지만 내려받는다. 조회나 내려받기에 실패한 실행은 이 수에 넣지 않고, 실패를 더한 시도는 TRIES_PER_POLL 번까지다.
 //   끊긴 실행: 결론이 cancelled 거나, gh run view 의 job 가운데 cancelled, timed_out 으로 끝난 것이 있거나, 받은 artifact 가 없거나,
 //   run-tests 형식에서 끝 줄 없는 summary 가 있거나 끝 줄의 `shard I/N` 가운데 빠진 몫이 있으면 끊긴 실행이다(core/test-times.ts 의 allShards). 건너뜀 파일에 적는다.
 //   skipped job 은 빠진 job 으로 본다. -attempt-N 이 붙은 artifact 는 같은 이름 묶음에서 가장 큰 N 만 읽는다
@@ -62,6 +62,8 @@ import { parseSkippedRuns, type SkippedRun, type SkippedRuns } from "./test-time
 export const POLL_MS = 30 * 60 * 1000
 export const WEEK_MS = 7 * DAY_MS
 export const RUNS_PER_POLL = 3
+// 실패를 더해 한 번 조회에서 시도하는 실행 수의 상한. 모두 실패할 때 틱이 길어지지 않게 묶는다
+const TRIES_PER_POLL = RUNS_PER_POLL * 2
 
 const recordsFile = (repo: string) => stateFile(repo, "test-times.jsonl")
 const skippedFile = (repo: string) => stateFile(repo, "test-times-skipped.json")
@@ -171,15 +173,20 @@ export function collectCi(repo: string, s: TestTimesSettings, now = Date.now()):
   const recordedAt = new Map(records.map((r) => [r.run, Date.parse(r.at)]))
   const skipped = readSkipped(repo, now)
   // 한 번 조회에서 내려받는 실행 수를 줄여 빠른 틱을 오래 막지 않는다. 남은 실행은 다음 조회가 받는다
-  const fresh = rows
+  const waiting = rows
     .filter((row) => {
       const id = String(row.databaseId)
       const updatedAt = Date.parse(row.updatedAt)
       return updatedAt > (recordedAt.get(id) ?? -Infinity) && updatedAt > (skipped[id] ? Date.parse(skipped[id].updatedAt) : -Infinity)
     })
     .sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt))
-    .slice(0, RUNS_PER_POLL)
+  // 오래된 것부터 받는다. 그것들이 실패하면 남은 시도는 최근 실행에 쓴다. 계속 실패하는 실행이 여럿이어도 새 기록이 모인다
+  const fresh = [...waiting.slice(0, RUNS_PER_POLL), ...waiting.slice(RUNS_PER_POLL).reverse()].slice(0, TRIES_PER_POLL)
+  // 실패가 이어지는 오래된 실행이 자리를 모두 차지하면 뒤 실행을 영영 받지 못한다. 그래서 실패는 몫에서 뺀다
+  let handled = 0
   for (const row of fresh) {
+    if (handled === RUNS_PER_POLL) break
+    handled++
     const id = String(row.databaseId)
     const skip = (reason: string) => {
       const entry = { updatedAt: row.updatedAt, reason }
@@ -194,6 +201,7 @@ export function collectCi(repo: string, s: TestTimesSettings, now = Date.now()):
     const view = ghJson<{ jobs?: Job[] }>(["run", "view", id, "--json", "jobs"], { cwd: repo })
     if (!view.ok) {
       got.error = view.error
+      handled--
       continue
     }
     const broken = (view.data.jobs ?? []).find((job) => BROKEN_JOB.has(job.conclusion ?? ""))
@@ -206,7 +214,10 @@ export function collectCi(repo: string, s: TestTimesSettings, now = Date.now()):
       const down = gh(["run", "download", id, "--pattern", s.artifact, "--dir", dir], { cwd: repo, cache: false })
       if (down.code !== 0) {
         if (/no (valid )?artifacts?|no artifact matches/i.test(`${down.stderr}\n${down.stdout}`)) skip(`${s.artifact}에 맞는 artifact가 없다`)
-        else got.error = `gh run download ${id} 가 종료 코드 ${down.code} 로 끝났다: ${(down.stderr || down.stdout).trim()}`
+        else {
+          got.error = `gh run download ${id} 가 종료 코드 ${down.code} 로 끝났다: ${(down.stderr || down.stdout).trim()}`
+          handled--
+        }
         continue
       }
       const match = s.format === "junit" ? (name: string) => name.endsWith(".xml") : (name: string) => name === "summary.txt"
@@ -264,7 +275,9 @@ export function applyBoard(repo: string, j: Judgement, records: TimesRecord[], s
     // 닫은 항목을 보드에서 지웠으면 기억한 닫은 시각 뒤 기록으로만 판단한다. 닫기 전 기록으로 바로 다시 만들지 않는다
     const fresh = lastClosed === null ? j : judge(records, s, now, lastClosed)
     if (isEmpty(fresh)) return { action: "kept", count: 0, error: null }
-    return { ...write(set(boardLines(fresh, s), { status: "wait", title: BOARD_TITLE }), "created", fresh.files.length), closedAt: null }
+    const made = write(set(boardLines(fresh, s), { status: "wait", title: BOARD_TITLE }), "created", fresh.files.length)
+    // 만들지 못했으면 기억한 닫은 시각을 그대로 둔다. 지우면 다음 조회가 닫기 전 기록까지 판단한다
+    return made.error ? made : { ...made, closedAt: null }
   }
   if (item.status === "wait") {
     const lines = boardLines(j, s)
@@ -277,7 +290,8 @@ export function applyBoard(repo: string, j: Judgement, records: TimesRecord[], s
   const closedAt = Number.isNaN(closed) ? null : new Date(closed).toISOString()
   const again = judge(records, s, now, Number.isNaN(closed) ? null : closed)
   if (isEmpty(again)) return { action: "kept", count: 0, error: null, closedAt }
-  return { ...write(set(boardLines(again, s), { status: "wait" }), "reopened", again.files.length), closedAt: null }
+  const reopened = write(set(boardLines(again, s), { status: "wait" }), "reopened", again.files.length)
+  return { ...reopened, closedAt: reopened.error ? closedAt : null }
 }
 
 export type Notify = (kind: "TEST-TIMES-SLOW" | "TEST-TIMES-WEEKLY", text: string) => void

@@ -180,7 +180,7 @@ export const DISTRIBUTE_GUIDE = `다른 인스턴스에 기능 넘기기
   distribute.enabled 를 켠 저장소는 띄우기 대기에 오래 남은 기능을 루프가 넘긴다. 직접 넘기는 순서는 orch board handoff --help 에 있다.
   넘긴 기능의 질문은 RELAY-QUESTION 알림으로 온다. 기능을 되가져오려면 orch board handoff --pull <인계 번호>.
   오가는 것은 orch 의 메시지뿐이다. 다른 인스턴스의 터미널, 화면, 파일을 읽거나 ssh 로 접속하지 않는다. 막는 훅과 래퍼는 사용자 셸과 다른 에이전트를 보지 못하므로 그때도 지킨다.
-상대 등록(칸은 플러그인 폴더의 docs/data-schema.md)
+상대 등록(칸은 scripts/lib/distribution/ 의 machine-policy.schema.ts 와 repo-peers.schema.ts)
   1. 사용자가 양쪽의 ~/.config/orch/peer-boundary.json 에 owner, self, 상대(peers), 허용 저장소(repos)를 적는다. 사람 없는 인스턴스는 repos 에 match: "environment", peers 에 devices 를 둔다. 다시 페어링하면 이름과 id 를 고친다.
   2. 코디네이터가 $(orch paths root)/peer-boundary.json 의 peers 에 상대를 적는다. coordinator 는 run: 이 아니라 term_ 주소다.
   3. 새 세션에서 \`node "$(dirname "$(command -v orca)")/multi-mac-check.ts"\` 가 모두 OK 일 때까지 고친다. 양쪽에서 한 뒤 테스트 메시지를 보내 본다.
