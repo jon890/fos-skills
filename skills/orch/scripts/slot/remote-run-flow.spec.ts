@@ -828,6 +828,31 @@ describe("원격으로 보내는 명령줄", () => {
     assert.match((remoteArgv(["node", "../../etc/a.ts"], wt, "/w/tree/sub", "/x/node") as { reason: string }).reason, /워크트리 밖/)
     assert.deepEqual(remoteArgv(["node", "/w/tree/..foo/a.ts"], wt, wt, "/x/node"), { argv: ["node", "./..foo/a.ts"], dir: "" })
   })
+
+  test("셸 글, 환경 변수, 중간의 .. 에 든 맥 경로도 찾아, 원격에서만 실패하는 명령을 보내지 않는다", () => {
+    const wt = "/w/tree"
+    const convert = (...argv: string[]) => remoteArgv(argv, wt, wt, "/x/node", "/home/me")
+    for (const argv of [
+      ["bash", "-c", "cd /w/tree && node t.ts"],
+      ["bash", "-c", "node t.ts --config /home/me/x.json"],
+      ["node", "file:///w/tree/a.ts"],
+      ["env", "JAVA_HOME=/Library/Java/21", "./gradlew", "test"],
+      ["node", "--cp=/w/tree/a:/w/tree/b"],
+      ["node", "./../outside/t.ts"],
+      ["node", "--config=sub/../../o.json"],
+    ]) {
+      assert.ok("reason" in convert(...argv), argv.join(" "))
+    }
+    // 원격에서도 뜻이 같은 것은 그대로 보낸다
+    for (const argv of [
+      ["bash", "-c", "time node t.ts > /dev/null"],
+      ["node", "sub/../t.ts"],
+      ["node", "t.ts", "a..b"],
+    ]) {
+      assert.deepEqual(convert(...argv), { argv, dir: "" })
+    }
+    assert.deepEqual(convert("env", "CONFIG=/w/tree/c.json", "node", "t.ts"), { argv: ["env", "CONFIG=./c.json", "node", "t.ts"], dir: "" })
+  })
 })
 
 describe("원격 셸과 결과 해석", () => {

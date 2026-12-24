@@ -8,8 +8,10 @@
 //     .git 때문에 원격의 `git add` 가 실패한다. tar 로 묶어 `ssh -o BatchMode=yes -T <별칭>` 의 표준 입력으로 보낸다.
 // 보내는 명령줄(remoteArgv): 맥에서만 맞는 경로를 원격에서 맞게 바꾼다. 바꿀 수 없으면 heavy-slot 이 원격으로 보내지 않고 맥에서 돌린다.
 //     첫 조각이 이 프로세스의 node(process.execPath)나 이름이 node 인 절대경로면 원격 PATH 의 `node` 로 바꾼다.
-//     워크트리 안 절대경로(`--x=/경로` 의 값 포함)는 작업 폴더 기준 상대 경로(`./` 나 `../` 로 시작)로 바꾼다.
-//     워크트리 밖 절대경로나 `../` 로 워크트리 밖을 가리키는 상대 경로가 하나라도 있으면 바꿀 수 없다.
+//     워크트리 안 절대경로(`--x=/경로`, `env X=/경로` 의 값 포함)는 작업 폴더 기준 상대 경로(`./` 나 `../` 로 시작)로 바꾼다.
+//     워크트리 밖 절대경로나 `..` 로 워크트리 밖을 가리키는 상대 경로가 하나라도 있으면 바꿀 수 없다.
+//     글 가운데에 워크트리나 홈 폴더의 경로가 든 조각(`bash -c "cd /경로 && ..."`, `file:///경로`)도 바꿀 수 없다. 그대로 보내면 원격에 그 경로가 없어
+//     검사가 실패로 끝나고, 그 실패를 검사 결과로 알린다. 그 밖의 절대경로가 글 가운데에 든 것(`/usr/bin/time`, `/dev/null`)은 원격에도 있을 수 있어 그대로 보낸다.
 //     node 로 보는 첫 조각은 이름이 정확히 node 인 것뿐이다. node24 같은 이름은 워크트리 밖 경로라 맥에서 돈다.
 //     작업 폴더가 워크트리의 하위 폴더면 원격에서도 같은 하위 폴더로 들어가 돈다. 작업 폴더가 워크트리 밖이면 바꿀 수 없다.
 // 원격 셸(remoteScript):
@@ -66,6 +68,7 @@ import { spawn, spawnSync } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
 import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"
+import { homedir } from "node:os"
 import { basename, isAbsolute, join, relative, resolve } from "node:path"
 import { loadConfig } from "../lib/config.ts"
 import { compileHeavy } from "../core/heavy.ts"
@@ -366,7 +369,7 @@ export function gradleHash(worktree: string, files: string[]): string | null {
 }
 
 // 원격으로 보낼 명령줄(머리 주석의 "보내는 명령줄"). worktree 는 실체 경로다. 바꿀 수 없으면 reason 을 낸다
-export function remoteArgv(argv: string[], worktree: string, cwd: string, execPath: string = process.execPath): { argv: string[]; dir: string } | { reason: string } {
+export function remoteArgv(argv: string[], worktree: string, cwd: string, execPath: string = process.execPath, home: string = homedir()): { argv: string[]; dir: string } | { reason: string } {
   const real = (target: string) => {
     try {
       return realpathSync(target)
@@ -382,17 +385,20 @@ export function remoteArgv(argv: string[], worktree: string, cwd: string, execPa
   if (dir === null) return { reason: `작업 폴더 ${cwd} 가 워크트리 밖이다` }
   const here = join(worktree, dir)
   const out: string[] = []
+  const localPath = (text: string) => [worktree, home].find((path) => path.length > 1 && text.includes(path))
   for (const [i, arg] of argv.entries()) {
     if (i === 0 && (arg === execPath || (isAbsolute(arg) && basename(arg) === "node"))) {
       out.push("node")
       continue
     }
-    const eq = arg.startsWith("-") ? arg.indexOf("=") : -1
+    const eq = /^(-|[A-Za-z_][A-Za-z0-9_]*=)/.test(arg) ? arg.indexOf("=") : -1
     const head = eq >= 0 ? arg.slice(0, eq + 1) : ""
     const value = eq >= 0 ? arg.slice(eq + 1) : arg
     if (!isAbsolute(value)) {
-      // ../ 로 워크트리 밖을 가리키는 상대 경로는 원격 임시 폴더 밖이라 뜻이 달라진다
-      if ((value === ".." || value.startsWith("../")) && inside(resolve(cwd, value)) === null) return { reason: `상대 경로 ${value} 가 워크트리 밖을 가리킨다` }
+      const found = localPath(value)
+      if (found) return { reason: `명령의 글 안에 맥 경로 ${found} 가 있다` }
+      // .. 로 워크트리 밖을 가리키는 상대 경로는 원격 임시 폴더 밖이라 뜻이 달라진다
+      if (value.split("/").includes("..") && inside(resolve(cwd, value)) === null) return { reason: `상대 경로 ${value} 가 워크트리 밖을 가리킨다` }
       out.push(arg)
       continue
     }
@@ -400,6 +406,9 @@ export function remoteArgv(argv: string[], worktree: string, cwd: string, execPa
     if (rel === null) return { reason: `맥 경로 ${value} 를 원격 경로로 바꿀 수 없다` }
     // ./ 를 붙인다. 첫 조각이면 sh 가 PATH 에서 찾고, --import 값이면 node 가 패키지 이름으로 읽기 때문이다
     const local = relative(here, join(worktree, rel)) || "."
+    // `/경로1:/경로2` 처럼 뒤에 경로가 더 붙은 값은 앞의 경로만 바뀐다
+    const rest = localPath(local)
+    if (rest) return { reason: `명령의 글 안에 맥 경로 ${rest} 가 있다` }
     out.push(head + (local === "." || local.startsWith("../") ? local : `./${local}`))
   }
   return { argv: out, dir }
