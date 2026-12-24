@@ -91,6 +91,9 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 // 모든 항목(done 포함)의 worktree 칸이 git 워크트리 목록에 없는 이름이면 칸을 비운다. 끝난 worker 의 워크트리를 정리한 뒤
 // 창이 「worker 없음」 을 보이지 않게 한다. 워크트리 목록을 읽지 못하면 비우지 않는다
 //
+// GitHub 조회 묶기: 브랜치별 머지 PR 과 PR 상태는 이번 틱에 볼 항목들의 브랜치와 번호를 모아 한 번에 읽는다(lib/pr/pr-lookup.ts).
+//     물을 것이 하나뿐이거나, 묶음으로 읽지 못했거나, 그 브랜치의 PR 이 더 있을 수 있으면 예전처럼 하나씩 읽는다. 묶음 실패를 「PR 없음」 으로 읽지 않는다
+//
 // 사용법:
 //     board-sync.ts [--board PATH] [--repo DIR] [--dry-run]
 //
@@ -145,6 +148,7 @@ import { deployVerdict, parseRuns } from "../core/deploy.ts"
 import type { DeployVerdict, RunRow } from "../core/deploy.ts"
 import { git, mainCheckout } from "../lib/git.ts"
 import { deliveryRequestItems } from "../lib/coordinator/requests.ts"
+import { PrLookup } from "../lib/pr/pr-lookup.ts"
 import { closeUnjudged, hasActiveWorker, judgeLastPr, rulesFrom } from "../lib/pr/last-pr.ts"
 import { boardSettings, eventKinds, eventNumbers, hasPrGroup, prStages, stagesOf } from "../lib/board/milestones.ts"
 import {
@@ -387,7 +391,7 @@ function parsePrSnapshot(stdout: string): PrSnapshot {
 export function prSnapshot(pr: unknown, repo: string, cache = true): PrSnapshot {
   const num = prNumber(pr)
   if (!num) return { state: null, draft: false }
-  const done = github().pulls.viewJson(num, "state,isDraft", { cwd: repo, killSignal: "SIGKILL", cache })
+  const done = github().pulls.viewJson(num, "state,isDraft", { cwd: repo, killSignal: "SIGKILL", cache, lookup: cache ? "pr-state" : "pr-state-fresh" })
   // JSON 이 아닌 출력도 옛 판정처럼 글자 그대로 본다(parsePrSnapshot)
   if (done.ok) return parsePrSnapshot(JSON.stringify(done.value))
   return done.failure.kind === "parse" ? parsePrSnapshot(done.failure.stdout) : { state: null, draft: false }
@@ -457,7 +461,7 @@ export function humanStatus(
 
 // 머지 커밋이 배포됐는지(core/deploy.ts). 배포 실행 목록은 한 번만 읽어 runs 에 둔다. 머지 커밋을 읽지 못하면 wait 이다
 function deployedNow(repo: string, num: string, deploy: { workflow: string; branch: string }, cache: { runs: RunRow[] | null }): DeployVerdict {
-  const merge = github().pulls.viewJson(num, "mergeCommit", { cwd: repo, killSignal: "SIGKILL", shape: ".mergeCommit.oid" })
+  const merge = github().pulls.viewJson(num, "mergeCommit", { cwd: repo, killSignal: "SIGKILL", shape: ".mergeCommit.oid", lookup: "merge-commit" })
   const commit = merge.ok ? merge.value.mergeCommit : null
   const oid = commit && typeof commit === "object" ? String((commit as { oid?: unknown }).oid ?? "").trim() : ""
   if (!/^[0-9a-f]{7,64}$/.test(oid)) return "wait"
@@ -483,7 +487,9 @@ function lastPrRules(repo: string): LastPrRules | null {
 // 머지한 PR 의 제목과 브랜치(제목에 업무 번호가 없으면 항목의 task-ref 도)로 마지막 PR 인지 판정한다. 규칙(task_pattern)이 없으면 null 이다. PR 을 읽지 못하면 retry 다
 function judge(repo: string, num: string, rules: LastPrRules | null, taskRef: unknown = null): LastPrVerdict | null {
   if (!rules?.taskPattern) return null
-  const got = jsonResult<{ title?: unknown; headRefName?: unknown; headRefOid?: unknown }>(github().pulls.viewJson(num, "title,headRefName,headRefOid", { cwd: repo, killSignal: "SIGKILL" }))
+  const got = jsonResult<{ title?: unknown; headRefName?: unknown; headRefOid?: unknown }>(
+    github().pulls.viewJson(num, "title,headRefName,headRefOid", { cwd: repo, killSignal: "SIGKILL", lookup: "pr-title" }),
+  )
   if (!got.ok || typeof got.data !== "object" || got.data === null) {
     return { last: null, retry: true, number: null, prs: [], specs: [], reason: `PR ${num} 의 제목과 브랜치를 읽지 못했다` }
   }
@@ -491,6 +497,22 @@ function judge(repo: string, num: string, rules: LastPrRules | null, taskRef: un
   const branch = typeof got.data.headRefName === "string" ? got.data.headRefName : ""
   const head = typeof got.data.headRefOid === "string" ? got.data.headRefOid : undefined
   return judgeLastPr(repo, { number: num, title, branch, head, taskRef: typeof taskRef === "string" && taskRef ? taskRef : null }, rules)
+}
+
+// 단계 글이 가리키는 PR 번호(#N). 근거 괄호 안의 번호는 뺀다
+function stepPrs(step: BoardStep): string[] {
+  return [...new Set([...withoutEvidence(step.text).matchAll(/#([1-9]\d*)(?!\d)/g)].map((m) => m[1]))]
+}
+
+// 다른 저장소 줄에만 연결된 PR 번호. 이 저장소에서 조회하지 않는다
+function foreignPrsOf(rows: WorkerRow[], foreign: (row: WorkerRow) => boolean): Set<string> {
+  const local = new Set(rows.filter((row) => !foreign(row)).flatMap((row) => [...prNumbers(row.pr)]))
+  return new Set(
+    rows
+      .filter(foreign)
+      .flatMap((row) => [...prNumbers(row.pr)])
+      .filter((one) => !local.has(one)),
+  )
 }
 
 // 끝나지 않았는데 머지된 PR 번호(#N)를 가리키는 단계. 이 틱의 명령이 끝낼 단계, stages 가 가리키는 사건 단계,
@@ -505,7 +527,7 @@ function staleSteps(item: Record<string, unknown>, id: string, commands: BoardOp
   for (const step of steps) {
     if (step.done || scheduled.has(step.number) || events.has(step.number)) continue
     if (stageTag(step.text) !== null || parseEventTag(step.text) || parseStepMark(step.text)?.mark) continue
-    const pr = [...new Set([...withoutEvidence(step.text).matchAll(/#([1-9]\d*)(?!\d)/g)].map((m) => m[1]))].find((num) => known.has(num) || stateFor(num) === "MERGED")
+    const pr = stepPrs(step).find((num) => known.has(num) || stateFor(num) === "MERGED")
     if (pr) found.push({ number: step.number, pr, text: step.text })
   }
   return found
@@ -639,13 +661,54 @@ export function main(argv: string[]): number {
   }
   const root = mainCheckout(repo)
   const runs: { runs: RunRow[] | null } = { runs: null }
+  // 머리 주석의 「GitHub 조회 묶기」. 처음 물을 때 이번 틱에 볼 항목들의 것을 함께 읽고, 읽지 못한 것은 null 이라 부르는 쪽이 하나씩 읽는다.
+  // 후보에 빠진 것이 있어도 하나씩 읽을 뿐 판정은 같다
+  const prs = new PrLookup(repo, "number,headRefName,state,title")
+  const isForeign = (row: WorkerRow): boolean => foreignWorktrees.has(row.worktree)
+  const watched = items.filter((item) => {
+    const id = String(item.id)
+    if (item.status === "done" || (sharedLoop && !ownItems.has(id))) return false
+    return item["feature-repo"] ? !isFeatureItem(item) || item["feature-repo"] === root : localItems.has(id)
+  })
+  // 묶음 없는 PR 이 이미 있는 항목은 PR 이 없는 줄의 브랜치만 묻는다
+  const itemBranches = (item: Record<string, unknown>): string[] => {
+    const rows = boardWorkerRows(item).filter((row) => !isForeign(row))
+    const linked = [...prNumbers(item.pr)].some((one) => !hasPrGroup(item, one) && !hasFeaturePr(item, one)) && taggedItemSteps(item).length === 0
+    const names = rows.filter((row) => !linked || prNumbers(row.pr).size === 0).map((row) => branches.get(row.worktree) || row.branch || "")
+    return linked ? names : [...names, branches.get(String(item.worktree)) || String(item.branch || "")]
+  }
+  const itemPrs = (item: Record<string, unknown>, reviews: Map<string, number | null>): string[] => {
+    const foreign = foreignPrsOf(boardWorkerRows(item), isForeign)
+    const reflected = reflectedPrs(item)
+    const steps = itemSteps(item).filter((step) => !step.done && (parseEventTag(step.text) || !parseStepMark(step.text)?.mark))
+    const target = isReviewItem(item, reviewOrigins) ? (rowsReviewPr(item) ?? reviewPrOfItem(String(item.id), reviews)) : null
+    return [...[...prNumbers(item.pr)].filter((one) => !foreign.has(one)), ...steps.flatMap(stepPrs).filter((one) => !reflected.has(one)), ...(target === null ? [] : [String(target)])]
+  }
+  let headsRead = false
+  const batchedHead = (branch: string) => {
+    if (!headsRead) {
+      headsRead = true
+      const names = new Set([branch, ...watched.flatMap(itemBranches)].filter(Boolean))
+      if (names.size > 1) prs.prefetch(names)
+    }
+    return prs.complete(branch)
+  }
+  let snapshots: Map<number, PrSnapshot> | null = null
+  const batchedSnapshot = (num: string, reviews: Map<string, number | null>): PrSnapshot | null => {
+    if (!snapshots) {
+      const numbers = new Set([num, ...watched.flatMap((item) => itemPrs(item, reviews))].map(Number))
+      snapshots = numbers.size > 1 ? prs.snapshots([...numbers]) : new Map()
+    }
+    return snapshots.get(Number(num)) ?? null
+  }
   // 조회표 위의 외부 조회. 키 하나가 질문 하나이고, 같은 틱에서 같은 질문은 한 번만 실제로 부른다
   const queries = (look: Lookups) => {
     const snapshotFor = (pr: unknown): PrSnapshot => {
       const num = prNumber(pr)
       if (!num) return { state: null, draft: false }
-      return look.ask(`pr:${num}`, () => prSnapshot(num, repo))
+      return look.ask(`pr:${num}`, () => batchedSnapshot(num, reviewItems()) ?? prSnapshot(num, repo))
     }
+    const reviewItems = (): Map<string, number | null> => look.ask("review-prs", () => reviewPrsByItem(repo))
     const rules = (): LastPrRules | null => look.ask("last-pr-rules", () => lastPrRules(repo))
     const judgeOnce = (num: string, taskRef: unknown): LastPrVerdict | null => look.ask(`judge:${num}:${String(taskRef ?? "")}`, () => judge(repo, num, rules(), taskRef))
     return {
@@ -663,21 +726,28 @@ export function main(argv: string[]): number {
         }),
       mergedPrForBranch: (branch: string): Pr | undefined =>
         look.ask(`merged-branch:${branch}`, () => {
-          const got = jsonResult<Pr[]>(github().pulls.list({ state: "merged", head: branch, limit: 100, fields: "number,headRefName,state,title" }, { cwd: repo, prHistory: false }))
+          const batched = batchedHead(branch)
+          if (batched) {
+            const found = batched.find((pr) => pr.headRefName === branch && pr.state === "MERGED")
+            // isDraft 는 넘기지 않는다. 새로 연결한 PR 의 상태는 noteLinked 가 캐시 없이 다시 확인한다
+            return found && { number: found.number, headRefName: branch, state: found.state, title: String(found.title ?? "") }
+          }
+          const query = { state: "merged", head: branch, limit: 100, fields: "number,headRefName,state,title" }
+          const got = jsonResult<Pr[]>(github().pulls.list(query, { cwd: repo, prHistory: false, lookup: "merged-head" }))
           return got.ok && Array.isArray(got.data) ? got.data.find((pr) => pr.headRefName === branch && pr.state === "MERGED") : undefined
         }),
       // 이 저장소의 열린 PR 목록. 루프가 준 목록이 없으면 한 번 조회하고, 조회에 실패하면 null 이다
       openPrsKnown: (): Pr[] | null =>
         open ??
         look.ask("open-prs", () => {
-          const got = jsonResult<Pr[]>(github().pulls.list({ state: "open", limit: 200, fields: "number,headRefName,title" }, { cwd: repo }))
+          const got = jsonResult<Pr[]>(github().pulls.list({ state: "open", limit: 200, fields: "number,headRefName,title" }, { cwd: repo, lookup: "open-prs" }))
           return got.ok && Array.isArray(got.data) ? got.data : null
         }),
       // 끊김 줄 정리가 보는 열린 PR 목록. 루프가 주는 목록은 설정한 작성자의 PR 만 담아 남의 PR 을 리뷰하던 줄을 잘못 접으므로 쓰지 않고,
       // 작성자를 가리지 않고 한 번 조회한다. 조회에 실패하면 null 이라 워크트리 기준으로 접지 않는다
       allOpenPrs: (): Pr[] | null =>
         look.ask("all-open-prs", () => {
-          const got = jsonResult<Pr[]>(github().pulls.list({ state: "open", limit: 500, fields: "number,headRefName,title" }, { cwd: repo }))
+          const got = jsonResult<Pr[]>(github().pulls.list({ state: "open", limit: 500, fields: "number,headRefName,title" }, { cwd: repo, lookup: "open-prs" }))
           return got.ok && Array.isArray(got.data) ? got.data : null
         }),
       deploymentFor: (num: string, deploy: { workflow: string; branch: string }): DeployVerdict => look.ask(`deploy:${num}`, () => deployedNow(repo, num, deploy, runs)),
@@ -693,7 +763,7 @@ export function main(argv: string[]): number {
         }),
       rules,
       judge: judgeOnce,
-      reviewItems: (): Map<string, number | null> => look.ask("review-prs", () => reviewPrsByItem(repo)),
+      reviewItems,
       // worker 생존은 orca 로 확인한다. 작업 중 줄의 dispatch 목록이 같으면 결과가 같으므로 그 목록을 키로 둔다
       activeWorker: (rows: WorkerRow[]): boolean => {
         const working = rows.filter((row) => row.status === "working").map((row) => (typeof row.dispatch === "string" ? row.dispatch.trim() : ""))
@@ -705,7 +775,7 @@ export function main(argv: string[]): number {
       // 머지 PR 의 바뀐 파일(core/merge-stage.ts). 읽지 못하면 null 이고 막지 않는다
       prFiles: (pr: string): ChangedFile[] | null =>
         look.ask(`pr-files:${pr}`, () => {
-          const got = jsonResult<{ files?: unknown }>(github().pulls.viewJson(pr, "files", { cwd: repo }))
+          const got = jsonResult<{ files?: unknown }>(github().pulls.viewJson(pr, "files", { cwd: repo, lookup: "pr-files" }))
           return got.ok && Array.isArray(got.data?.files) ? got.data.files.filter((file): file is ChangedFile => isObject(file) && typeof file.path === "string") : null
         }),
       featureAdvance: (it: BoardItem, steps: BoardStep[], source: string | { report: string }) => {
@@ -807,15 +877,8 @@ export function main(argv: string[]): number {
     if (!item["feature-repo"] && !localItems.has(id)) return skip()
     const tagged = item.status === "done" ? [] : taggedItemSteps(item)
     // 여러 저장소가 항목을 나눠 쓰면 이 저장소 줄에 연결된 PR 만 판정한다. 다른 저장소의 번호는 pr 칸을 다시 써도 남긴다.
-    const foreignRow = (row: WorkerRow): boolean => foreignWorktrees.has(row.worktree)
-    const localRows = workerRows.filter((row) => !foreignRow(row))
-    const localPrs = new Set(localRows.flatMap((row) => [...prNumbers(row.pr)]))
-    const foreignPrs = new Set(
-      workerRows
-        .filter(foreignRow)
-        .flatMap((row) => [...prNumbers(row.pr)])
-        .filter((one) => !localPrs.has(one)),
-    )
+    const localRows = workerRows.filter((row) => !isForeign(row))
+    const foreignPrs = foreignPrsOf(workerRows, isForeign)
     const absorbed = absorbedIds(item).length > 0
     // 합친 항목을 이번 틱에 닫지 못하게 하는 남은 일. 이번에 끝내는 단계와 반영하는 PR, 머지되지 않고 닫힌 PR 은 뺀다
     const mergedLeft = (): string | null => {
@@ -837,7 +900,7 @@ export function main(argv: string[]): number {
       .at(-1)
     const baseBranch = baseRow
       ? branches.get(baseRow.worktree) || baseRow.branch || ""
-      : workerRows.some((row) => row.stages || row["feature-steps"] || row["feature-report"] || (work(row) && foreignRow(row)))
+      : workerRows.some((row) => row.stages || row["feature-steps"] || row["feature-report"] || (work(row) && isForeign(row)))
         ? ""
         : repBranch
     // 시각 대기는 첫 미완료 여부와 무관하게 그 줄만 끝낸다. 상태는 바꾸지 않는다.
