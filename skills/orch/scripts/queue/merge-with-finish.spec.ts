@@ -8,7 +8,7 @@ import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import { QUEUE_VALUE_OPTIONS } from "../core/queue-options.ts"
-import { forwardQueueSignal, main as mergeWithFinish, withLaunch } from "./merge-with-finish.ts"
+import { endWith, forwardQueueSignal, main as mergeWithFinish, queueCode, withLaunch } from "./merge-with-finish.ts"
 import { withPidTable } from "../lib/process.ts"
 import { callIn, queueIn } from "../../tests/helpers/queue-world.ts"
 import type { Done } from "../../tests/helpers/queue-world.ts"
@@ -23,16 +23,25 @@ type WrapOptions = {
   runQueue?: (argv: string[], opts: RunOptions) => number | Promise<number>
   pause?: () => Promise<void>
   launchError?: string
+  // TERM 에 끝나지 않고 KILL 에만 끝나는 마무리
+  stubborn?: boolean
 }
 
 class FinishProcess extends EventEmitter {
   readonly pid: number
   exitCode: number | null = null
   signalCode: NodeJS.Signals | null = null
+  // 띄우는 쪽이 unref 한 채로 넘긴다. false 면 이 자식을 기다리는 동안 이벤트 루프가 비어 명령이 0 으로 끝난다
+  held = false
+  stubborn = false
 
   constructor(pid: number) {
     super()
     this.pid = pid
+  }
+
+  ref(): void {
+    this.held = true
   }
 }
 
@@ -74,6 +83,8 @@ function setup(t: TestContext) {
       if (sig) {
         assert.ok(pid < 0 && proc instanceof FinishProcess)
         signals.push([pid, sig])
+        if (proc.stubborn && sig === "SIGTERM") return
+        assert.ok(proc.held, "unref 된 마무리를 기다리면 이벤트 루프가 비어 종료 코드가 0 이 된다")
         proc.signalCode = sig
         queueMicrotask(() => proc.emit("exit", null, sig))
       }
@@ -103,6 +114,7 @@ function setup(t: TestContext) {
                 const argv = cmd.slice(script + 1)
                 const processId = nextPid++
                 const child = new FinishProcess(processId)
+                child.stubborn = opts.stubborn ?? false
                 const pidFile = argv[argv.indexOf("--pid-file") + 1]
                 writeFileSync(pidFile, String(processId))
                 writeClaim("finish", argv[0], processId)
@@ -224,6 +236,17 @@ test("이미 시작한 큐가 코드 2 로 멈추면 머지된 PR 을 마무리�
   assert.deepEqual(c.signals, [])
 })
 
+test("TERM 에 끝나지 않는 마무리를 정리할 때도 큐가 거절한 종료 코드로 끝난다", async (t) => {
+  const c = setup(t)
+  const result = await c.wrap(["--no-sweep", "1"], { KEEP_FINISH: "1" }, { runQueue: () => 2, stubborn: true })
+  assert.equal(result.code, 2, both(result))
+  const pid = Number(readFileSync(join(c.logs, "finish-1.pid"), "utf8"))
+  assert.deepEqual(c.signals, [
+    [-pid, "SIGTERM"],
+    [-pid, "SIGKILL"],
+  ])
+})
+
 describe("merge-with-finish 도움말", () => {
   test("--help 와 -h 는 자리와 상관없이 도움말만 내고 마무리, 머지 큐, 실행권을 남기지 않는다", async (t) => {
     const c = setup(t)
@@ -248,6 +271,66 @@ describe("merge-with-finish 도움말", () => {
       assert.equal(existsSync(c.logs), false, `${argv.join(" ")}: 마무리 로그 폴더를 만들었다`)
       assert.equal(existsSync(c.claims), false, `${argv.join(" ")}: 실행권을 잡았다`)
     }
+  })
+})
+
+describe("merge-with-finish 종료 코드", () => {
+  test("머지 큐의 종료 코드를 바꾸지 않는다", async (t) => {
+    const c = setup(t)
+    for (const code of [0, 1, 2, 3, 4, 130, 143]) {
+      const r = await c.wrap(["--no-finish", "449"], { FAKE_QUEUE_EXIT: String(code) })
+      assert.equal(r.code, code, both(r))
+    }
+  })
+
+  test("신호로 끊긴 큐는 받은 신호의 코드로, 신호를 받고도 스스로 끝난 큐는 그 코드로 끝난다", () => {
+    // 자식 큐에는 늘 SIGTERM 을 보내므로 자식의 코드는 143, 유예를 넘기면 137 이다
+    assert.equal(queueCode(143, "SIGINT"), 130)
+    assert.equal(queueCode(137, "SIGINT"), 130)
+    assert.equal(queueCode(143, "SIGTERM"), 143)
+    assert.equal(queueCode(143, "SIGHUP"), 129)
+    assert.equal(queueCode(1, "SIGINT"), 1)
+    assert.equal(queueCode(0, "SIGTERM"), 0)
+    assert.equal(queueCode(143, null), 143)
+  })
+
+  // 진입점이 거는 lib/stdout-pipe.ts 는 읽는 쪽이 닫히면 process.exit(0) 을 부른다. Node 는 exit 처리기가 바꾼 exitCode 로 끝난다
+  class Exiting extends EventEmitter {
+    exitCode: number | string | null | undefined = undefined
+    exit(code: number): number | string | null | undefined {
+      this.exitCode = code
+      this.emit("exit", code)
+      return this.exitCode
+    }
+  }
+
+  test("결과를 정하기 전에 프로세스가 0 으로 끝나면 1 로 바꾼다", () => {
+    const proc = new Exiting()
+    void endWith(proc, new Promise(() => {}))
+    assert.equal(proc.exit(0), 1)
+    assert.equal(proc.exit(7), 7)
+  })
+
+  test("결과를 정한 뒤에는 그 결과로 끝난다", async () => {
+    for (const [code, later, want] of [
+      [1, 0, 1],
+      [4, 0, 4],
+      [0, 0, 0],
+      [0, 1, 1],
+    ]) {
+      const proc = new Exiting()
+      await endWith(proc, Promise.resolve(code))
+      assert.equal(proc.exitCode, code)
+      assert.equal(proc.exit(later), want)
+    }
+  })
+
+  test("보류한 큐를 다시 부르지 않고 한 번만 돌린다", async (t) => {
+    const c = setup(t)
+    const r = await c.wrap(["449"], { FAKE_QUEUE_EXIT: "1", KEEP_FINISH: "1" })
+    assert.equal(r.code, 1, both(r))
+    assert.equal(c.lines("queue ").length, 1)
+    assert.deepEqual(c.signals, [], "보류한 PR 의 마무리는 다음 큐가 쓰도록 남긴다")
   })
 })
 
