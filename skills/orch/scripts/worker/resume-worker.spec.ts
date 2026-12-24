@@ -850,6 +850,28 @@ test("이미 돌던 터미널을 이으면 후속 dispatch 가 받았던 지시�
   assert.match(failed.stdout, /^RESUME-WARN .*전하지 못했다.*\/specs\/next\.md/m)
 })
 
+test("이미 돌던 터미널의 Task 연결이 실패하면 터미널을 닫지 않고 후속 지시서 경로를 알린다", async () => {
+  revived((s) => (s.fail.start = true))
+  const r = await run()
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUME-WARN .*Task 연결 실패.*\/specs\/next\.md/m)
+  assert.match(r.stdout, /^NEXT .* --terminal term_twin$/m)
+  assert.deepEqual(closed(), ["term_new"])
+})
+
+test("앞 worker 에게 전하지 못한 지시는 이어 띄운 dispatch 의 기록으로 옮긴다", async () => {
+  revived((s) => {
+    s.twins = []
+    s.terminals = []
+  })
+  psLines = []
+  const pending = [{ dispatch: "ctx_x", spec: "/specs/x.md" }]
+  recordLaunch(repo, { ...readLaunch(repo, "ctx_old")!, resumed: { from: "ctx_0", session: "sess-1", at: "2026-12-24T00:00:00Z", pending } })
+  assert.equal((await run()).status, 0)
+  assert.deepEqual(readLaunch(repo, "ctx_new")!.resumed!.pending, pending)
+  assert.equal(readLaunch(repo, "ctx_old")!.resumed!.pending, undefined)
+})
+
 test("이어 띄우면 상주 루프가 볼 옛 dispatch 와 세션을 기록에 남긴다", async () => {
   revived((s) => {
     s.twins = []

@@ -395,6 +395,14 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     closeNewTerminal(fresh)
     throw asStage(stage, error, again)
   }
+  // 끝낸 후속 dispatch 가 받은 지시서. 충돌 알림은 보낸 것으로 기록돼 다시 오지 않으므로, 이은 worker 에게 전하거나 경로를 알린다
+  const handed = attached ? (readLaunch(repo, attached.dispatch)?.spec ?? null) : null
+  const warnUnsent = (why: string, to: string) => {
+    if (attached)
+      emit(
+        `RESUME-WARN 후속 dispatch ${attached.dispatch} 가 받은 지시를 전하지 못했다(${why}). 지시서 ${handed ?? "모름"} 를 확인해 ${orchWord()} worker send --dispatch ${to} --no-reply --body "<지시서 경로와 할 일>" 로 보낸다`,
+      )
+  }
   if (attached) {
     closeNewTerminal(fresh)
     terminal = attached.terminal
@@ -407,6 +415,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   const tasks = orcaJson<Json>(["orchestration", "task-list", "--run", target.run])
   if (!tasks.ok) {
     // Task 상태를 모르면 --retry-of 를 정하지 못한다. 터미널은 남긴다
+    warnUnsent("Task 연결 실패", "<연결한 뒤의 새 dispatch>")
     throw new Fail(
       "link",
       `Task 상태를 읽지 못했다(터미널 ${terminal} 은 남긴다): ${tasks.error}`,
@@ -448,6 +457,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     const closed = attached ? { ok: false as const, error: "이미 돌던 터미널이라 닫지 않는다" } : closeOrcaTerminal(terminal, { mode: "result" })
     if (closed.ok) {
       admission.lease?.cancel()
+      warnUnsent("Task 연결 실패", "<연결한 뒤의 새 dispatch>")
       throw new Fail("link", `Run ${target.run} 의 코디네이터가 바뀌어 연결을 거절했다. 새 터미널 ${terminal} 을 닫았다`, `${again} --run ${shQuote(target.run)} --repo ${shQuote(repo)}`, 1)
     }
     admission.lease?.retainTerminal(terminal)
@@ -456,6 +466,7 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
   if (linked.code !== 0 || receipt.ok !== true || !newDispatch) {
     // receipt 의 잔여 자원과 request id 를 자르지 않는다(adopt-sessions, launch-worker 와 같다)
     const detail = `${linked.stdout} ${linked.stderr}`.trim().replace(/\s+/g, " ")
+    warnUnsent("Task 연결 실패", "<연결한 뒤의 새 dispatch>")
     throw new Fail("link", `worker-start --terminal ${terminal} 가 실패했다(터미널은 남긴다): ${detail || `종료 코드 ${linked.code}`}`, linkNext, 1)
   }
   // 9. 기록
@@ -478,6 +489,8 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
       emit(`RESUME-WARN 계정 바뀜을 기록하지 못했다: ${(error as Error).message}`)
     }
     // 실행 설정을 옮겨 적어 이 dispatch 가 다시 멈췄을 때도 resume 할 수 있게 한다
+    const previous = readLaunch(repo, dispatchId)
+    const waiting = previous?.resumed?.pending
     recordLaunch(repo, {
       ...readLaunch(repo, dispatchId),
       ...carriedNumber(readLaunch(repo, dispatchId)),
@@ -493,8 +506,10 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
       model: target.model,
       effort: target.effort,
       ...(account ? { account } : {}),
-      resumed: { from: dispatchId, session, at: new Date().toISOString() },
+      // 앞 worker 에게 전하지 못한 지시가 있으면 옮긴다. 상주 루프가 새 dispatch 에 다시 보낸다
+      resumed: { from: dispatchId, session, at: new Date().toISOString(), ...(waiting ? { pending: waiting } : {}) },
     })
+    if (previous?.resumed && waiting) recordLaunch(repo, { ...previous, resumed: { ...previous.resumed, pending: undefined } })
   } catch (error) {
     emit(`RESUME-WARN launched-workers 기록을 쓰지 못했다: ${(error as Error).message}`)
   }
@@ -516,13 +531,8 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     }
     const moved = relinkBoard(repo, target.worktree, branch, attached.dispatch, newDispatch)
     if (moved) emit(`RESUME-WARN ${moved}`)
-    // 끝낸 후속 dispatch 가 받은 지시를 잃지 않게 이은 worker 에게 전한다. 충돌 알림은 보낸 것으로 기록돼 다시 오지 않는다
-    const handed = readLaunch(repo, attached.dispatch)?.spec ?? null
     const unsent = await forwardSpec(repo, target.run, newDispatch, attached.dispatch, handed)
-    if (unsent)
-      emit(
-        `RESUME-WARN 후속 dispatch ${attached.dispatch} 가 받은 지시를 전하지 못했다(${unsent}). 지시서 ${handed ?? "모름"} 를 확인해 ${orchWord()} worker send --dispatch ${newDispatch} --no-reply --body "<지시서 경로와 할 일>" 로 보낸다`,
-      )
+    if (unsent) warnUnsent(unsent, newDispatch)
     forgetLaunch(repo, attached.dispatch)
   }
   emit(`RESUMED ${newDispatch} ${terminal} ${session}`)

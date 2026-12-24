@@ -6,7 +6,7 @@
 //     닫으면 그 Task 를 취소하고 보드 줄, 검증 담당자, 띄우기 기록을 남은 dispatch 로 옮긴 뒤, 닫은 쪽이 받았던 지시서를 남은 worker 에게 보낸다.
 //     하나라도 확인하지 못하면 닫지 않고 RESUME-TWIN 을 그 Run 에 문제마다 한 번만 보낸다(기록의 resumed.notified).
 //     조회 실패와 터미널마다의 중복은 다른 문제다. 조회 실패를 알린 뒤 실제 중복을 찾으면 다시 알리고, 확인되면 닫는다.
-//     전할 지시서는 닫은 직후 기록의 resumed.pending 에 적는다. 보냈거나, 보내지 못했다고 RESUME-TWIN 으로 알릴 때까지 틱마다 다시 한다.
+//     전할 지시서는 닫기 전에 기록의 resumed.pending 에 적고 닫지 못하면 뺀다. 보냈거나, 보내지 못했다고 RESUME-TWIN 으로 알릴 때까지 틱마다 다시 한다. 남긴 worker 가 먼저 끝났으면 알린다.
 
 import { cancelTask, chooseCommands, findTwins, forwardSpec, revivedBy } from "../../lib/launch/session-twins.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
@@ -61,9 +61,9 @@ function remember(repo: string, kept: Resumed, patch: Partial<Resumed["resumed"]
 }
 
 // 닫은 쪽이 받았던 지시를 전한다. 전하지도 알리지도 못하면 던지고, 기록에 남은 것을 다음 틱이 다시 한다
-async function deliver(repo: string, run: string, kept: Resumed): Promise<void> {
+async function deliver(repo: string, run: string, kept: Resumed, live: boolean): Promise<void> {
   for (const entry of kept.resumed.pending ?? []) {
-    const failed = await forwardSpec(repo, run, kept.dispatch, entry.dispatch, entry.spec)
+    const failed = live ? await forwardSpec(repo, run, kept.dispatch, entry.dispatch, entry.spec) : "남긴 worker 도 끝났다"
     if (failed) {
       const text = `${kept.dispatch} 와 같은 세션을 돌던 ${entry.dispatch} 를 닫았지만 그쪽이 받은 지시를 전하지 못했다(${failed}). 지시서: ${entry.spec ?? "모름"}`
       sendNotice("RESUME-TWIN", null, text, run, repo)
@@ -93,13 +93,16 @@ function settle(repo: string, run: string, kept: Resumed, rows: Record<string, u
       notify(`twin ${twin.terminal}`, `같은 세션이 ${twin.terminal} 에서도 돌지만 Orca 가 되살린 터미널인지 확인하지 못했다`, [twin.terminal])
       continue
     }
+    const before = (kept.resumed.pending ?? []).filter((entry) => entry.dispatch !== twin.dispatch)
+    const spec = readLaunch(repo, twin.dispatch)?.spec ?? null
+    remember(repo, kept, { pending: [...before, { dispatch: twin.dispatch, spec }] })
     const stopped = orcaJson(["orchestration", "worker-stop", "--dispatch", twin.dispatch])
     if (!stopped.ok) {
-      notify(`stop ${twin.terminal}`, `같은 세션을 도는 ${twin.terminal}(${twin.dispatch})을 닫지 못했다: ${oneLine(stopped.error)}`, [twin.terminal])
+      remember(repo, kept, { pending: before })
+      notify(`stop ${twin.terminal}`, `같은 세션을 도는 ${twin.terminal}(${twin.dispatch})을 닫지 못했다: ${oneLine(stopped.error)}. 그쪽이 받은 지시서: ${spec ?? "모름"}`, [twin.terminal])
       continue
     }
     onClosed()
-    remember(repo, kept, { pending: [...(kept.resumed.pending ?? []), { dispatch: twin.dispatch, spec: readLaunch(repo, twin.dispatch)?.spec ?? null }] })
     tidy(repo, kept, twin.dispatch, twin.task)
     log(`RESUME-TWIN-CLOSED ${twin.terminal} ${twin.dispatch} 남긴 쪽 ${kept.terminal} ${kept.dispatch}`)
   }
@@ -114,16 +117,16 @@ export async function settleResumeTwins(ctx: StepContext, _state: StepState): Pr
     if (!listed.ok) continue
     let closed = false
     for (const row of listed.rows) {
-      if (!LIVE_DISPATCH.has(String(row.dispatchStatus))) continue
+      const live = LIVE_DISPATCH.has(String(row.dispatchStatus))
       const launch = readLaunch(ctx.repo, String(row.dispatchId ?? ""))
-      if (!launch?.resumed || !launch.terminal) continue
+      if (!launch?.resumed || !launch.terminal || (!live && !launch.resumed.pending)) continue
       const kept = launch as Resumed
       try {
-        if (Date.now() - Date.parse(kept.resumed.at) < WATCH_MS) {
+        if (live && Date.now() - Date.parse(kept.resumed.at) < WATCH_MS) {
           terminals ??= terminalRows()
           settle(ctx.repo, run, kept, listed.rows, terminals, () => (closed = true))
         }
-        await deliver(ctx.repo, run, kept)
+        await deliver(ctx.repo, run, kept, live)
       } catch (error) {
         // 다음 틱이 다시 본다
         log(`RESUME-TWIN-FAIL ${launch.dispatch} ${oneLine(error)}`)

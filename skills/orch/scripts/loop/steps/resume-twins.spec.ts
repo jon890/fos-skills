@@ -181,6 +181,16 @@ test("닫은 뒤 지시서 전달과 알림이 모두 실패하면 기록에 남
   assert.equal(w.toWorker().length, 1)
 })
 
+test("전할 지시가 남은 채 남긴 worker 도 끝나면 지시서 경로를 메인에 한 번 알린다", async (t) => {
+  const w = world(t)
+  w.rows = [{ ...w.rows[0], dispatchStatus: "completed", workerState: "succeeded" }]
+  await w.tick(() => recordLaunch(w.repo, w.kept({ pending: [{ dispatch: "ctx_twin", spec: "/specs/next.md" }] })))
+  await w.tick()
+  assert.deepEqual(w.toWorker(), [])
+  assert.equal(w.notices().length, 1, w.output)
+  assert.match(w.notices()[0].body, /남긴 worker 도 끝났다.*\/specs\/next\.md/)
+})
+
 test("조회 실패를 알린 뒤에도 사용자가 연 터미널의 실제 중복은 새로 알린다", async (t) => {
   const w = world(t)
   w.rows.pop()
@@ -217,6 +227,7 @@ for (const [name, prepare] of keeps)
     const { body } = w.notices()[0]
     for (const handle of ["term_kept", "term_twin"]) assert.ok(body.includes(`orca terminal close --terminal ${handle}`), body)
     assert.equal((await w.read("ctx_kept"))!.resumed!.notified!.length, 1)
+    assert.equal((await w.read("ctx_kept"))!.resumed!.pending, undefined)
   })
 
 const ignored: [string, (w: World) => void][] = [
