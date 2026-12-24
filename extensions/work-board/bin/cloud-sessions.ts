@@ -1,5 +1,5 @@
 // 사용법: cloud-sessions.ts --repo DIR
-// orch 가 돌려준 클라우드 작업 목록을 stdout 에 JSON 한 줄로 낸다.
+// orch 가 돌려준 클라우드 작업(도는 것과 기다리는 것) 목록을 stdout 에 JSON 한 줄로 낸다.
 // 종료 코드: 0 출력, 1 예기치 못한 오류, 2 사용법 오류
 
 import { parseArgs } from "node:util"
