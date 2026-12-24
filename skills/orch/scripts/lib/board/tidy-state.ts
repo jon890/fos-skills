@@ -1,4 +1,4 @@
-// 아침 보드 정리의 상태 파일(<orch 루트>/state/board-tidy.json). 정리 명령(board/board-tidy.ts)이 쓰고, 안내 훅과 `orch board del --done` 이 읽는다.
+// 아침 보드 정리의 상태 파일(<orch 루트>/store/board/board-tidy.json). 정리 명령(board/board-tidy.ts)이 쓰고, 안내 훅과 `orch board del --done` 이 읽는다.
 // 자리는 보드 파일이 있는 저장소(boardRepo)다. 칸의 뜻은 docs/data-schema.md 가 설명한다.
 import type { Item } from "../../../../../modules/work-board/ops.ts"
 import { isObject } from "../../core/json.ts"
