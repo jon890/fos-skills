@@ -34,8 +34,8 @@
 //     로컬 Gradle 직접 호출은 대기열 등록 전에 같은 cwd 와 환경에서 Java 실행 여부를 확인한다.
 //     명령은 perl 지킴이(GUARD)의 자식으로 새 세션에서 돈다. 지킴이는 heavy-slot 이 쥔 fd 3 파이프가 닫히면(heavy-slot 이 KILL 로 죽어도)
 //     그룹에 TERM, 유예 뒤 KILL 을 보낸다. 지킴이는 명령의 종료 코드(신호면 128+번호)로 끝난다
-// 부른 쪽 감시: 등록 뒤 조상 가운데 가장 가까운 에이전트(claude, codex)를, 없으면 orch 진입점(bin/orch.ts)의 부모를 HEAVY_POLL 마다 본다(findWatched).
-//     사라지면 "heavy-slot: 부른 쪽(<이름> <pid>)이 사라져 끝낸다" 를 내고 HUP 을 받은 것처럼 끝낸다(129)
+// 부른 쪽 감시: 등록 뒤 조상 가운데 가장 가까운 에이전트(claude, codex)를, 없으면 orch 진입점(bin/orch.ts)과 실행기(bin/orch), 그것을 부른 프로세스를 모두 HEAVY_POLL 마다 본다(findWatched).
+//     하나라도 사라지면 "heavy-slot: 부른 쪽(<이름> <pid>)이 사라져 끝낸다" 를 내고 HUP 을 받은 것처럼 끝낸다(129)
 //
 // 원격 실행(스펙 REQ11~REQ13, REQ16~REQ18, 설계 "원격 실행(PR4)"): 저장소 설정의 remote 절(core/remote.ts)이 있고 명령 조각 하나라도
 //     remote.commands 에 맞으며 heavy.local_only 에 맞지 않으면 원격 대상이다. remote 절이 없으면 원격 경로를 타지 않는다.
@@ -99,7 +99,7 @@
 // 대상에서 빼는 것: 자기 pid 와 그 조상, slot 폴더에 등록된 heavy-slot 프로세스와 그 조상, 그 자손.
 // 자기 명령줄이나 이미 자리를 쥔 검사가 정규식에 맞아 서로를 기다리지 않게 한다. 등록된 것의 조상도 빼는 것은
 // 두 heavy-slot 을 띄운 상위 셸의 명령줄이 정규식에 맞을 때 둘이 서로의 조상을 기다리며 멈추지 않게 하려는 것이다.
-// 맞는 프로세스를 기다린 시간이 모두 HEAVY_IDLE_WAIT 초를 넘으면 stdout 에
+// 맞는 프로세스를 기다린 시간이 모두 HEAVY_IDLE_WAIT 초를 넘으면(컴퓨터가 잠든 시간은 세지 않는다) stdout 에
 // `heavy-slot: wait_idle 대기가 <초>초를 넘었다: <맞은 명령줄 하나>` 를 내고 등록을 지운 뒤 124 로 끝난다.
 // ps 를 읽지 못하면 등록을 지우고 1 로 끝난다. ps 가 신호로 죽었고 이 프로세스도 INT 나 TERM 을 받았으면 128+신호 번호다.
 //
@@ -136,7 +136,7 @@ import { defaultBase, git } from "../lib/git.ts"
 import { readState, stateFile } from "../lib/state-layout.ts"
 import { execCommand, killGroup, run, scriptCommand, signalCode } from "../lib/proc.ts"
 import { shellCall } from "../core/shell-args.ts"
-import { alive, PS_ENV, sameProcess } from "../lib/process.ts"
+import { alive, PS_ENV, startMs } from "../lib/process.ts"
 import { scriptPath } from "../lib/commands.ts"
 import { locked as lockedFile } from "../lib/flock.ts"
 import type { LockStop } from "../lib/flock.ts"
@@ -277,15 +277,39 @@ function locked<T>(lockFile: string, fn: () => T, lock: Lock = deps.lock): Promi
   })
 }
 
-// pid 가 아직 도는 heavy-slot 인지. since 는 등록 파일을 마지막으로 쓴 시각(epoch ms)이고, 그 뒤에 시작한 프로세스는 pid 를 물려받은 남이다.
-// 좀비는 신호 0 에 살아 있다고 답한다. pid 1 이 자식을 거두지 않는 컨테이너에서는 계속 남으므로 /proc 의 상태로 가린다. /proc 이 없는 macOS 에서는 보지 않는다
-function entryAlive(pid: number, since?: number, proc = "/proc"): boolean {
-  if (!alive(pid)) return false
-  // 시계가 바뀌면 산 검사의 시작 시각도 늦게 나온다. 명령줄까지 대기열 명령이 아닐 때만 남으로 보고, 읽지 못하면 산 것으로 둔다
-  if (since !== undefined && !sameProcess(pid, since)) {
-    const read = run([process.env.PS || "ps", "-ww", "-p", String(pid), "-o", "command="], { env: PS_ENV, timeoutMs: 5_000 })
-    if (read.code === 0 && read.stdout.trim() && !/\b(heavy|docker)-slot\.(ts|py)\b|\bslot (heavy|docker)\b/.test(read.stdout)) return false
+// 등록을 쓴 뒤 이만큼 넘게 지나 시작했을 때만 남으로 본다. ps 의 시각이 초 단위라서다.
+// lib/process.ts 의 sameProcess 는 쓰지 않는다. 여유가 60초라 자리를 쥐자마자 죽은 검사의 pid 를 받은 프로세스를 산 검사로 보고,
+// 한 번 확인한 pid 를 다시 묻지 않아, 이미 기다리던 검사는 그 pid 가 나중에 다른 프로그램에 다시 쓰인 것을 모른다
+const REUSE_SLACK_MS = 2_000
+
+// 산 pid 가운데 등록을 쓴 뒤에 시작한 다른 프로그램이 물려받은 것. since 는 등록 파일을 마지막으로 쓴 시각(epoch ms)이다.
+// queue.lock 을 쥔 채 부르므로 등록이 몇 개든 ps 를 한 번만 띄운다. 매번 새로 읽는다.
+// 시계가 바뀌면 산 검사의 시작 시각도 늦게 나온다. 명령줄까지 대기열 명령이 아닐 때만 남으로 보고, 읽지 못한 pid 는 넣지 않아 등록을 남긴다
+function reusedPids(entries: { pid: number; since: number }[]): Set<number> {
+  const reused = new Set<number>()
+  if (entries.length === 0) return reused
+  const pids = entries.map(({ pid }) => pid).join(",")
+  const read = run([process.env.PS || "ps", "-ww", "-p", pids, "-o", "pid=,lstart=,command="], { env: PS_ENV, timeoutMs: 5_000 })
+  // 그사이 끝난 pid 가 섞이면 나머지를 내고도 1 로 끝난다. 그 밖의 코드는 ps 가 실패한 것이다
+  if (read.timedOut || (read.code !== 0 && read.code !== 1)) return reused
+  const since = new Map(entries.map((entry) => [entry.pid, entry.since]))
+  // 출력 한도를 넘어도 1 이다. 줄바꿈 없이 끊긴 마지막 줄은 명령줄이 잘렸을 수 있어 쓰지 않는다
+  for (const line of read.stdout.split("\n").slice(0, -1)) {
+    const m = /^\s*(\d+)\s+(\S+\s+\S+\s+\d+\s+\d\d:\d\d:\d\d\s+\d{4})\s+(\S.*)$/.exec(line)
+    if (!m) continue
+    const wrote = since.get(Number(m[1]))
+    const started = startMs(m[2])
+    if (wrote === undefined || started === null || started <= wrote + REUSE_SLACK_MS) continue
+    if (!/\b(heavy|docker)-slot\.(ts|py)\b|\bslot (heavy|docker)\b/.test(m[3])) reused.add(Number(m[1]))
   }
+  return reused
+}
+
+// pid 가 아직 도는 heavy-slot 인지. reused 는 다른 프로그램이 그 pid 를 물려받았는지다. 신호 0 에 살아 있다고 답할 때만 부른다.
+// 좀비는 신호 0 에 살아 있다고 답한다. pid 1 이 자식을 거두지 않는 컨테이너에서는 계속 남으므로 /proc 의 상태로 가린다. /proc 이 없는 macOS 에서는 보지 않는다
+function entryAlive(pid: number, reused?: () => boolean, proc = "/proc"): boolean {
+  if (!alive(pid)) return false
+  if (reused?.()) return false
   try {
     // 둘째 칸(명령 이름)에는 괄호와 공백이 들 수 있어 마지막 괄호 뒤의 상태를 읽는다
     return !/\) Z [^)]*$/.test(readFileSync(join(proc, String(pid), "stat"), "utf8"))
@@ -304,7 +328,7 @@ export class Queue {
   readonly entry: string
   // 자리를 잡을 때 등록에 적는 명령줄(머리 주석의 "대기열")
   readonly command: string
-  private readonly isAlive: (pid: number, since?: number) => boolean
+  private readonly isAlive: (pid: number, reused?: () => boolean) => boolean
   // 등록 파일을 쓰려 했는지. 쓰기 전에 멈췄으면 반납할 때 잠금을 기다리지 않는다
   private written = false
   private readonly now: () => number
@@ -321,7 +345,7 @@ export class Queue {
     slots: number,
     opts: {
       pid?: number
-      alive?: (pid: number, since?: number) => boolean
+      alive?: (pid: number, reused?: () => boolean) => boolean
       // 테스트가 바꾸는 /proc 폴더
       proc?: string
       command?: string
@@ -339,7 +363,7 @@ export class Queue {
     this.root = real(root)
     this.slots = slots
     this.pid = opts.pid ?? process.pid
-    this.isAlive = opts.alive ?? ((pid, since) => entryAlive(pid, since, opts.proc))
+    this.isAlive = opts.alive ?? ((pid, reused) => entryAlive(pid, reused, opts.proc))
     this.command = opts.command ?? ""
     this.now = opts.now ?? Date.now
     this.worktree = opts.worktree
@@ -366,7 +390,7 @@ export class Queue {
 
   // 잠금 아래에서만 부른다. 끝난 pid 의 등록은 지운다.
   private rows(): SlotEntry[] {
-    const rows: SlotEntry[] = []
+    const files: { pid: number; file: string; since?: number }[] = []
     for (const name of readdirSync(this.root)) {
       if (!name.endsWith(".json")) continue
       const stem = name.slice(0, -".json".length)
@@ -374,8 +398,16 @@ export class Queue {
       const pid = Number(stem)
       const file = join(this.root, name)
       // 자기 등록은 register 가 새로 쓴 것이라 시각을 보지 않는다
-      const since = pid === this.pid ? undefined : statSync(file, { throwIfNoEntry: false })?.mtimeMs
-      if (!this.isAlive(pid, since)) {
+      files.push({ pid, file, since: pid === this.pid ? undefined : statSync(file, { throwIfNoEntry: false })?.mtimeMs })
+    }
+    let reused: Set<number> | undefined
+    const isReused = (pid: number) => {
+      reused ??= reusedPids(files.flatMap((entry) => (entry.since !== undefined && alive(entry.pid) ? [{ pid: entry.pid, since: entry.since }] : [])))
+      return reused.has(pid)
+    }
+    const rows: SlotEntry[] = []
+    for (const { pid, file, since } of files) {
+      if (!this.isAlive(pid, since === undefined ? undefined : () => isReused(pid))) {
         rmSync(file, { force: true })
         continue
       }
@@ -719,8 +751,8 @@ export type SlotDeps = {
   killGroup: (pid: number, signal: NodeJS.Signals) => void
   // 이 프로세스를 명령으로 바꾼다(중첩 호출과 가벼운 명령). 바꾸지 못하면 종료 코드다
   exec: (argv: string[], label: string) => number
-  // pid 가 살아 있는지. 등록 회수와 부른 쪽 감시가 쓴다. since 를 주면 그 뒤에 시작한 프로세스는 다른 프로세스로 본다
-  alive: (pid: number, since?: number) => boolean
+  // pid 가 살아 있는지. 등록 회수와 부른 쪽 감시가 쓴다. reused 를 주면 물려받은 pid 인지도 본다
+  alive: (pid: number, reused?: () => boolean) => boolean
   // INT, TERM, HUP 을 받으면 handler 를 부르게 건다
   onSignals: (handler: (signal: NodeJS.Signals) => void) => void
   runRemote: typeof runRemote
@@ -734,7 +766,7 @@ const REAL: SlotDeps = {
   spawn: (command, args, options) => spawn(command, args, options),
   killGroup,
   exec: execCommand,
-  alive: (pid, since) => entryAlive(pid, since),
+  alive: (pid, reused) => entryAlive(pid, reused),
   onSignals: (handler) => {
     process.on("SIGINT", handler)
     process.on("SIGTERM", handler)
@@ -782,6 +814,14 @@ function pause(ms: number): Promise<void> {
     const timer = setTimeout(done, ms)
     wakers.add(done)
   })
+}
+
+// started 부터 pollMs 를 쉰 동안 기다린 시간. 쉬는 사이 컴퓨터가 잠들었거나 시계가 바뀌어 차이가 크게 어긋나면 쉬려던 시간만 센다.
+// 잠든 시간까지 세면 깨자마자 대기 초과로 끝나거나 CPU 기준을 넘긴다
+const PAUSE_SLACK_MS = 60_000
+function pausedMs(started: number, pollMs: number): number {
+  const passed = Date.now() - started
+  return passed < 0 || passed > pollMs + PAUSE_SLACK_MS ? pollMs : passed
 }
 
 // 명령을 새 세션(그룹)으로 띄우고 끝날 때까지 기다린다. 표준 입출력은 물려준다.
@@ -916,10 +956,17 @@ export function progressMinute(elapsedMs: number, told: number, intervalMs: numb
 
 type PsRow = { pid: number; ppid: number; command: string }
 
+// node 로 도는 orch 실행기나 진입점의 명령줄인가. 셸의 명령줄(`zsh -c /x/bin/orch ...`)이나 다른 스크립트의 인자로 든 경로는 아니다.
+// ps 는 인자를 공백으로 이어 내므로 낱말로 나누지 않는다. node 나 실행기의 폴더 이름에 공백이 있을 수 있다. ` -` 나 ` /` 가 나오면 다음 인자로 본다
+const FOLDER = String.raw`\/(?:(?!\s[-/]).)*\/`
+const ORCH_COMMAND = new RegExp(String.raw`^(?:${FOLDER}|\S*\/)?node(?:\s+-\S+)*\s+(?:${FOLDER}|\S*\/)?bin\/orch(?:\.ts)?(?=\s|$)`)
+
 // 감시할 부른 쪽(스펙 REQ5, 설계 DECISION5). 자기 조상 가운데 가장 가까운 에이전트 프로세스다.
 // 에이전트: 명령줄 첫 낱말의 파일 이름이 claude 나 codex 이거나, 첫 낱말이 node 이고 둘째 낱말 경로에 claude-code 나 @openai/codex 가 든 것.
-// 없으면 조상 가운데 명령줄에 bin/orch.ts 가 든 것(orch 진입점)의 부모다. 그것도 없으면 null 이다
-export function findWatched(rows: PsRow[], selfPid: number): { pid: number; label: string } | null {
+// 없으면 orch 진입점(명령줄에 bin/orch.ts 가 든 조상), 그 위로 이어진 실행기(bin/orch)나 다른 번들의 진입점, 그것을 부른 프로세스를 모두 본다. 그것도 없으면 빈 목록이다.
+// 실행기는 자식이 끝날 때까지 살아 있어, 실행기만 보면 셸이 사라져도 모른다. 부른 프로세스만 보면 `bash -c "orch ..."` 처럼 셸이 실행기로 바뀐 뒤 실행기만 죽은 것을 모른다
+export type Watched = { pid: number; label: string }
+export function findWatched(rows: PsRow[], selfPid: number): Watched[] {
   const byPid = new Map(rows.map((row) => [row.pid, row]))
   const chain: PsRow[] = []
   const seen = new Set<number>()
@@ -931,13 +978,16 @@ export function findWatched(rows: PsRow[], selfPid: number): { pid: number; labe
   for (const row of chain) {
     const words = row.command.trim().split(/\s+/)
     const exe = basename(words[0] ?? "")
-    if (exe === "claude" || exe === "codex") return { pid: row.pid, label: exe }
+    if (exe === "claude" || exe === "codex") return [{ pid: row.pid, label: exe }]
     const script = words.slice(1).find((word) => !word.startsWith("-")) ?? ""
-    if (exe === "node" && /claude-code|@openai\/codex/.test(script)) return { pid: row.pid, label: /codex/.test(script) ? "codex" : "claude" }
+    if (exe === "node" && /claude-code|@openai\/codex/.test(script)) return [{ pid: row.pid, label: /codex/.test(script) ? "codex" : "claude" }]
   }
-  const entry = chain.find((row) => row.command.includes("bin/orch.ts"))
-  if (entry && entry.ppid > 1) return { pid: entry.ppid, label: "orch 를 부른 프로세스" }
-  return null
+  let at = chain.findIndex((row) => row.command.includes("bin/orch.ts"))
+  if (at < 0) return []
+  const watched = [{ pid: chain[at].pid, label: "orch 진입점" }]
+  while (at + 1 < chain.length && ORCH_COMMAND.test(chain[at + 1].command)) watched.push({ pid: chain[++at].pid, label: "orch 실행기" })
+  if (chain[at].ppid > 1) watched.push({ pid: chain[at].ppid, label: "orch 를 부른 프로세스" })
+  return watched
 }
 
 let watchTimer: NodeJS.Timeout | undefined
@@ -952,12 +1002,13 @@ function watchCaller(pollMs: number): void {
     if (m) rows.push({ pid: Number(m[1]), ppid: Number(m[2]), command: m[3] })
   }
   const watched = findWatched(rows, process.pid)
-  if (!watched) return
+  if (!watched.length) return
   watchTimer = setInterval(
     () => {
-      if (deps.alive(watched.pid)) return
+      const gone = watched.find(({ pid }) => !deps.alive(pid))
+      if (!gone) return
       clearInterval(watchTimer)
-      process.stderr.write(`heavy-slot: 부른 쪽(${watched.label} ${watched.pid})이 사라져 끝낸다\n`)
+      process.stderr.write(`heavy-slot: 부른 쪽(${gone.label} ${gone.pid})이 사라져 끝낸다\n`)
       onSignal("SIGHUP")
     },
     Math.max(pollMs, 100),
@@ -1209,7 +1260,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
       if (got === "sent") continue
       const started = Date.now()
       await pause(pollMs)
-      busyMs += Date.now() - started
+      busyMs += pausedMs(started, pollMs)
       continue
     }
     await queue.markIdle(false)
@@ -1250,7 +1301,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     const started = Date.now()
     await pause(pollMs)
     if (got.why === "busy" && got.head && got.stateOnly && observed.reason === "cpu") {
-      stateMs += Date.now() - started
+      stateMs += pausedMs(started, pollMs)
       if (!override && stateMs >= stateLimitMs) {
         override = true
         say(`heavy-slot: 맥 상태 대기가 ${Math.round(stateLimitMs / 60_000)}분을 넘어 CPU 기준을 넘긴다`)

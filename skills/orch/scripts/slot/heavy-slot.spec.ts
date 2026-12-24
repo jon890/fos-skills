@@ -307,7 +307,7 @@ describe("Queue", () => {
 
   // 등록 파일을 쓴 시각과 그 pid 를 지금 쓰는 프로세스의 시작 시각(ps 의 lstart)을 정하고, 자리 하나짜리 대기열에서 잡아 본다.
   // pid 는 모두 살아 있다고 답한다
-  async function claimBehind(body: string, wroteAt: string, startedAt: string, command: RunResult = ok("vim notes.md\n")): Promise<boolean> {
+  async function claimBehind(body: string, wroteAt: string, startedAt: string, command = "vim notes.md", code = 0): Promise<boolean> {
     mkdirSync(slots, { recursive: true })
     const file = join(slots, "900004242.json")
     writeFileSync(file, body)
@@ -317,7 +317,7 @@ describe("Queue", () => {
       withRun(
         (argv) => {
           if (argv[0] !== "ps" || !argv.includes("900004242")) return { ...ok(), code: 1 }
-          return argv.includes("command=") ? command : ok(`${lstart}\n`)
+          return { ...ok(` 900004242 ${lstart} ${command}\n`), code }
         },
         async () => {
           const q = queue(1)
@@ -337,11 +337,77 @@ describe("Queue", () => {
   })
 
   test("pid 를 다시 쓴 프로세스의 경로에 slot 이 들어 있어도 대기열 명령이 아니면 회수한다", async () => {
-    assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z", ok("node /w/bugs-slot/server.js\n")), true)
+    assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z", "node /w/bugs-slot/server.js"), true)
   })
 
   test("깨진 등록도 그 pid 를 다른 프로세스가 다시 쓰고 있으면 회수해, 뒤의 검사가 모두 실패하지 않는다", async () => {
     assert.equal(await claimBehind("{", "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z"), true)
+  })
+
+  test("검사가 죽고 몇 초 만에 다른 프로세스가 pid 를 다시 써도 회수하고, 대기열 명령이면 산 검사로 본다", async () => {
+    assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T00:00:05Z"), true)
+    assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T00:00:06Z", "node /x/bin/orch.ts slot heavy -- pnpm test"), false)
+  })
+
+  test("이미 산 것으로 확인한 pid 도 기다리는 동안 다른 프로그램이 다시 쓰면 회수한다", async () => {
+    mkdirSync(slots, { recursive: true })
+    const file = join(slots, "900004242.json")
+    writeFileSync(file, HELD)
+    const wrote = new Date("2026-12-01T00:00:00Z")
+    utimesSync(file, wrote, wrote)
+    let reused = false
+    await withPidTable({ signal: () => {} }, () =>
+      withRun(
+        (argv) => {
+          if (argv[0] !== "ps" || !argv.includes("900004242")) return { ...ok(), code: 1 }
+          return ok(reused ? "900004242 Tue Dec  1 03:00:00 2026 vim notes.md\n" : "900004242 Mon Nov 30 23:59:50 2026 node /x/bin/orch.ts slot heavy -- make\n")
+        },
+        async () => {
+          const q = queue(1)
+          await q.register(false)
+          assert.equal(await q.claim(), false)
+          reused = true
+          assert.equal(await q.claim(), true)
+          await q.cleanup()
+        },
+      ),
+    )
+  })
+
+  test("등록이 몇 개든 ps 를 한 번만 불러 물려받은 pid 를 가리고, 그사이 끝난 pid 때문에 1 로 끝나도 나온 줄을 쓴다", async () => {
+    mkdirSync(slots, { recursive: true })
+    const wrote = new Date("2026-12-01T00:00:00Z")
+    const pids = Array.from({ length: 20 }, (_, i) => 900_004_300 + i)
+    const file = (pid: number) => join(slots, `${pid}.json`)
+    for (const pid of pids) {
+      writeFileSync(file(pid), JSON.stringify({ pid, ticket: pid, held: true, exclusive: false, slots: 1 }))
+      utimesSync(file(pid), wrote, wrote)
+    }
+    // 앞의 둘은 다른 프로그램이 물려받았고, 셋째는 ps 가 내지 않는다. 나머지는 등록을 쓰기 전에 시작한 검사다
+    const listed = pids
+      .filter((pid) => pid !== pids[2])
+      .map((pid) => (pid < pids[2] ? `${pid} Tue Dec  1 03:00:00 2026 vim notes.md` : `${pid} Mon Nov 30 23:59:50 2026 node /x/heavy-slot.ts -- make`))
+    const asked: string[][] = []
+    await withPidTable({ signal: () => {} }, () =>
+      withRun(
+        (argv) => {
+          asked.push(argv)
+          return { ...ok(`${listed.join("\n")}\n`), code: 1 }
+        },
+        () => queue(1).register(false),
+      ),
+    )
+    assert.equal(asked.length, 1)
+    assert.equal(asked[0][asked[0].indexOf("-p") + 1].split(",").length, 20)
+    assert.deepEqual(
+      pids.filter((pid) => !existsSync(file(pid))),
+      pids.slice(0, 2),
+    )
+  })
+
+  test("ps 가 실패하면 출력이 있어도 등록을 남긴다", async () => {
+    assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z", "vim notes.md", 127), false)
+    assert.equal(existsSync(join(slots, "900004242.json")), true)
   })
 
   test("등록을 쓰기 전에 시작한 프로세스는 오래 자리를 쥐어도 회수하지 않는다", async () => {
@@ -351,9 +417,9 @@ describe("Queue", () => {
 
   // 시계가 바뀌면 산 검사의 시작 시각도 등록을 쓴 시각보다 늦게 나온다(Linux 는 앞으로, macOS 는 뒤로 갈 때)
   for (const [name, command] of [
-    ["orch slot heavy 이면", ok("node /x/bin/orch.ts slot heavy -- pnpm test\n")],
-    ["heavy-slot.ts 이면", ok("node /x/slot/heavy-slot.ts -- pnpm test\n")],
-    ["읽지 못하면", { ...ok(), code: 1 }],
+    ["orch slot heavy 이면", "node /x/bin/orch.ts slot heavy -- pnpm test"],
+    ["heavy-slot.ts 이면", "node /x/slot/heavy-slot.ts -- pnpm test"],
+    ["비어 있으면", ""],
   ] as const) {
     test(`시작 시각이 등록보다 늦게 나와도 그 pid 의 명령줄이 ${name} 산 검사로 보고 남긴다`, async () => {
       assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z", command), false)
@@ -838,6 +904,33 @@ describe("wait_idle", () => {
     assert.equal(r.code, 124, r.stdout + r.stderr)
     assert.match(r.stdout, new RegExp(`^heavy-slot: wait_idle 대기가 0.1초를 넘었다: docker build ${MARK}\\. 다음: 그 프로세스가 끝난 뒤`, "m"))
     assert.deepEqual(r.started.spawned, [])
+    assert.deepEqual(entries(), [])
+  })
+
+  test("기다리는 동안 컴퓨터가 잠들었다 깨도 잠든 시간은 HEAVY_IDLE_WAIT 에 넣지 않는다", async (t) => {
+    config(tmp, { wait_idle: [MARK] })
+    const now = Date.now.bind(Date)
+    let slept = 0
+    t.mock.method(Date, "now", () => now() + slept)
+    let busy = true
+    let looks = 0
+    const run = launch(["--", "true"], {
+      env: slotEnv({ HEAVY_POLL: "0.1", HEAVY_IDLE_WAIT: "1800" }),
+      ps: () => {
+        looks++
+        return busy ? table([process.pid, 1, "node heavy-slot.ts"], [900_004_242, 1, `docker build ${MARK}`]) : table([process.pid, 1, "node heavy-slot.ts"])
+      },
+    })
+    await until(() => run.stderr().includes("waiting for idle"), "wait_idle 대기")
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    slept = 8 * 3600 * 1000
+    const seen = looks
+    let ended = false
+    void run.done.then(() => (ended = true))
+    await until(() => looks >= seen + 2 || ended, "깬 뒤 다시 보기")
+    busy = false
+    const r = await run.done
+    assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.deepEqual(entries(), [])
   })
 
@@ -1493,6 +1586,25 @@ describe("맥 상태 방식의 실행", () => {
     assert.deepEqual(entries(machineSlots()), [])
   })
 
+  test("CPU 로 닫혀 기다리는 동안 컴퓨터가 잠들었다 깨도 잠든 시간으로 CPU 기준을 넘기지 않는다", async (t) => {
+    const holder = new Queue(machineSlots(), 1, { pid: 5000, alive: () => true, mode: "machine", slotMax: 4, raiseMs: 0, lock: mem.lock })
+    await holder.register(false)
+    assert.equal((await holder.claimMachine(true)).ok, true)
+    const now = Date.now.bind(Date)
+    let slept = 0
+    t.mock.method(Date, "now", () => now() + slept)
+    const run = launch(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "cpu", HEAVY_POLL: "0.1", HEAVY_RAISE_SEC: "0" }) })
+    await until(() => run.stderr().includes("맥이 바쁘다"), "맥 상태 대기")
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    slept = 8 * 3600 * 1000
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    assert.doesNotMatch(run.stderr(), /CPU 기준을 넘긴다/)
+    assert.equal(run.command(), undefined, "30분을 기다리지 않고 둘째 검사를 시작했다")
+    run.signal("SIGTERM")
+    assert.equal((await run.done).code, 143)
+    await holder.cleanup()
+  })
+
   test("맥 공용 폴더에서 준 자리 수는 경고하고 쓰지 않는다", async () => {
     const r = await slot(["--", "true"], { env: baseEnv({ MEM_GATE: gate, ORCH_CAPACITY_FORCE: "open", HEAVY_SLOTS: "2" }) })
     assert.equal(r.code, 0, r.stderr)
@@ -1529,19 +1641,52 @@ describe("낮은 등급과 부른 쪽 감시", () => {
     assert.deepEqual(launchArgv(["make"], "darwin", "/usr/sbin/taskpolicy", "/usr/bin/nice"), ["/usr/sbin/taskpolicy", ...QOS_ARGS, "make"], "macOS 는 지금처럼 taskpolicy 다")
   })
 
-  test("findWatched 는 가장 가까운 에이전트 조상, 없으면 orch 진입점의 부모를 고른다", () => {
+  test("findWatched 는 가장 가까운 에이전트 조상만, 없으면 orch 진입점과 그것을 부른 프로세스를 고른다", () => {
     const rows = (agent: string) => [
       { pid: 10, ppid: 9, command: "node heavy-slot.ts -- make" },
       { pid: 9, ppid: 8, command: "node /x/skills/orch/bin/orch.ts slot heavy -- make" },
       { pid: 8, ppid: 7, command: "/bin/zsh -c orch slot heavy -- make" },
       { pid: 7, ppid: 1, command: agent },
     ]
-    assert.deepEqual(findWatched(rows("claude --plugin-dir x"), 10), { pid: 7, label: "claude" })
-    assert.deepEqual(findWatched(rows("/usr/local/bin/codex exec"), 10), { pid: 7, label: "codex" })
-    assert.deepEqual(findWatched(rows("node /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js"), 10), { pid: 7, label: "claude" })
-    assert.deepEqual(findWatched(rows("node --max-old-space-size=4096 /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js"), 10), { pid: 7, label: "claude" })
-    assert.deepEqual(findWatched(rows("/sbin/launchd-child"), 10), { pid: 8, label: "orch 를 부른 프로세스" })
-    assert.equal(findWatched([{ pid: 10, ppid: 1, command: "node heavy-slot.ts" }], 10), null)
+    assert.deepEqual(findWatched(rows("claude --plugin-dir x"), 10), [{ pid: 7, label: "claude" }])
+    assert.deepEqual(findWatched(rows("/usr/local/bin/codex exec"), 10), [{ pid: 7, label: "codex" }])
+    assert.deepEqual(findWatched(rows("node /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js"), 10), [{ pid: 7, label: "claude" }])
+    assert.deepEqual(findWatched(rows("node --max-old-space-size=4096 /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js"), 10), [{ pid: 7, label: "claude" }])
+    assert.deepEqual(findWatched(rows("/sbin/launchd-child"), 10), [
+      { pid: 9, label: "orch 진입점" },
+      { pid: 8, label: "orch 를 부른 프로세스" },
+    ])
+    assert.deepEqual(findWatched([{ pid: 10, ppid: 1, command: "node heavy-slot.ts" }], 10), [])
+  })
+
+  test("에이전트 없이 orch 명령으로 부르면 진입점, 실행기(bin/orch), 그것을 부른 프로세스를 모두 감시한다", () => {
+    const watched = (launcher: string, shell = 7) =>
+      findWatched(
+        [
+          { pid: 10, ppid: 9, command: "/opt/node/bin/node /x/skills/orch/scripts/slot/heavy-slot.ts -- make" },
+          { pid: 9, ppid: 8, command: "/opt/node/bin/node --disable-warning=ExperimentalWarning /x/skills/orch/bin/orch.ts slot heavy -- make" },
+          { pid: 8, ppid: shell, command: launcher },
+          { pid: 7, ppid: 6, command: "/bin/zsh -c /x/bin/orch slot heavy -- make" },
+          { pid: 6, ppid: 1, command: "/sbin/terminal" },
+        ],
+        10,
+      ).map(({ pid }) => pid)
+    for (const launcher of [
+      "node /x/bin/orch slot heavy -- make",
+      "node /home/me/.local/bin/orch slot heavy -- make",
+      "node /old/skills/orch/bin/orch.ts slot heavy -- make",
+      // ps 는 인자를 공백으로 이어 낸다. 폴더 이름에 공백이 있어도 실행기로 본다
+      "node /home/me/Application Support/plugins/bin/orch slot heavy -- make",
+      "/opt/My Tools/bin/node --no-warnings /home/me/Application Support/plugins/bin/orch slot heavy -- make",
+      "node /x/bin/orch",
+    ]) {
+      assert.deepEqual(watched(launcher), [9, 8, 7], launcher)
+    }
+    assert.deepEqual(watched("node /x/bin/orch slot heavy -- make", 1), [9, 8])
+    // 셸이나, 실행기 경로를 인자로 받은 다른 스크립트는 실행기가 아니라 부른 프로세스다. 그 위는 보지 않는다
+    for (const caller of ["/bin/zsh -c /x/bin/orch slot heavy -- make", "node /w/run.js /x/bin/orch slot heavy", "node /x/bin/orch-other a"]) {
+      assert.deepEqual(watched(caller), [9, 8], caller)
+    }
   })
 
   test("명령은 새 세션의 지킴이 아래에서 fd 3 파이프를 쥐고 띄워, heavy-slot 이 KILL 로 죽어도 지킴이가 명령을 끝낼 수 있게 한다", async () => {
@@ -1594,6 +1739,41 @@ describe("낮은 등급과 부른 쪽 감시", () => {
     assert.deepEqual(run.sent, [`SIGTERM ${command.pid}`])
     assert.deepEqual(entries(), [])
   })
+
+  // 띄운 자식만 KILL 로 끝냈을 때의 프로세스 모양이다. 명령이 하나인 `bash -c "orch ..."` 는 bash 가 실행기로 바뀌어 셸이 남지 않는다
+  for (const [shape, caller, dead] of [
+    ['bash -c "orch slot heavy -- make" 의 실행기', "/usr/bin/some-parent", 900_007_002],
+    ["직접 띄운 orch slot heavy -- make 의 실행기", "node parent.js", 900_007_002],
+    ['bash -c "orch slot heavy -- make; true" 의 셸', "bash -c orch slot heavy -- make; true", 900_007_003],
+    ["진입점", "bash -c orch slot heavy -- make; true", 900_007_001],
+  ] as const) {
+    test(`${shape} 이 죽으면 명령을 끝내고 자리를 돌려준다`, async () => {
+      let killed = false
+      const run = launch(["--exclusive", "--", "true"], {
+        env: slotEnv({ HEAVY_POLL: "0.02" }),
+        ps: () =>
+          ok(
+            [
+              `${process.pid} 900007001 node /x/skills/orch/scripts/slot/heavy-slot.ts`,
+              "900007001 900007002 node /x/skills/orch/bin/orch.ts slot heavy -- make",
+              "900007002 900007003 node /x/bin/orch slot heavy -- make",
+              `900007003 1 ${caller}`,
+            ].join("\n"),
+          ),
+        decide: (call) => (isGate(call) ? 0 : "hold"),
+        deps: { alive: (pid) => !(killed && pid === dead) },
+      })
+      const command = await running(run)
+      killed = true
+      // 끝나지 않는 코드에서 테스트가 멈추지 않게 한다
+      const stop = setTimeout(() => command.child.finish(0), 1_000)
+      const done = await run.done
+      clearTimeout(stop)
+      assert.equal(done.code, 129, done.stderr)
+      assert.match(done.stderr, new RegExp(`\\(orch .* ${dead}\\)이 사라져 끝낸다`))
+      assert.deepEqual(entries(), [])
+    })
+  }
 })
 
 describe("진입점", () => {

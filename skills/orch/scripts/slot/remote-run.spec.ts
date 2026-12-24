@@ -34,6 +34,33 @@ test("전송 목록은 추적 파일과 무시 대상이 아닌 새 파일을 �
   assert.deepEqual(files.sort(), [".gitignore", "check.sh", "extra.txt"])
 })
 
+test("전송 목록은 하위 모듈과 중첩 저장소를 폴더째 담지 않고, 그 저장소가 무시하지 않는 파일만 담는다", (t) => {
+  // git 은 하위 모듈을 `sub`, 추적하지 않는 중첩 저장소를 `nested/` 한 줄로 낸다. 그대로 묶으면 tar 가 .env 와 .git 까지 넣는다
+  const repo = tempDir("remote-nested-", t)
+  for (const dir of ["sub/.git", "sub/deep/.git", "nested/.git", "empty"]) mkdirSync(join(repo, dir), { recursive: true })
+  for (const name of ["a.txt", "sub/u.txt", "sub/.env", "sub/deep/d.txt", "nested/b.txt", "nested/.env"]) writeFileSync(join(repo, name), "x")
+  const answers: Record<string, string[]> = {
+    [repo]: ["a.txt", "sub", "empty", "nested/"],
+    [join(repo, "sub")]: ["u.txt", "gone.txt", "deep"],
+    [join(repo, "sub/deep")]: ["d.txt"],
+    [join(repo, "nested")]: ["b.txt"],
+  }
+  const listed = (dir: string) => ({ status: 0, stdout: (answers[dir] ?? []).map((name) => `${name}\0`).join(""), stderr: "" })
+  assert.deepEqual(packList(repo, (_exe, args) => listed(args[1])).sort(), ["a.txt", "nested/b.txt", "sub/deep/d.txt", "sub/u.txt"])
+  // 중첩 저장소를 읽지 못하면 그 파일을 뺀 채 보내지 않는다
+  assert.throws(() => packList(repo, (_exe, args) => (args[1] === repo ? listed(repo) : { status: 128, stdout: "", stderr: "broken" })), /보낼 파일을 읽지 못했다: broken/)
+})
+
+test(".git 이 없는 하위 모듈 폴더에 파일이 있으면 말없이 빼지 않고 오류를 낸다", (t) => {
+  const repo = tempDir("remote-bare-", t)
+  for (const dir of ["sub", "empty", "was-file"]) mkdirSync(join(repo, dir))
+  for (const name of ["sub/u.txt", "was-file/in.txt"]) writeFileSync(join(repo, name), "x")
+  const listed = (...names: string[]) => packList(repo, () => ({ status: 0, stdout: names.map((name) => `${name}\0`).join(""), stderr: "" }))
+  assert.throws(() => listed("empty", "sub"), /sub 폴더에 파일이 있지만 \.git 이 없어/)
+  // 추적하던 파일이 폴더로 바뀌면 git 은 옛 이름과 폴더 안의 파일을 함께 낸다
+  assert.deepEqual(listed("empty", "was-file/in.txt", "was-file"), ["was-file/in.txt"])
+})
+
 test("원격 셸은 전송 파일을 git 색인에 올리고 검사 임시 폴더를 따로 두며 두 폴더를 정리한다", () => {
   const script = remoteScript(["node", "scripts/run-tests.ts", "--changed"], "nonce", { lockHash: null, dir: "nested folder" })
   assert.match(script, /d=\$\(mktemp -d "\$base\/orch-remote-XXXXXX"\)/)

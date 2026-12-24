@@ -3,11 +3,17 @@
 // 묶어 보내는 방식은 skills/machine-cleanup/scripts/remote.ts 를 따른다.
 //
 // 보내는 것: 워크트리에서 git 이 추적하는 파일과 추적하지 않지만 무시 대상이 아닌 파일(`git ls-files -co --exclude-standard`).
-//     지워진 추적 파일은 뺀다. 커밋하지 않은 변경도 그대로 간다(스펙 DECISION16). tar 로 묶어 `ssh -o BatchMode=yes -T <별칭>` 의 표준 입력으로 보낸다.
+//     지워진 추적 파일은 뺀다. 커밋하지 않은 변경도 그대로 간다(스펙 DECISION16).
+//     하위 모듈과 중첩 저장소는 그 안에서 같은 목록을 따로 읽어 파일만 보낸다(packList). 폴더째 묶으면 그 안의 무시 대상(.env 등)과 .git 까지 가고,
+//     .git 때문에 원격의 `git add` 가 실패한다. tar 로 묶어 `ssh -o BatchMode=yes -T <별칭>` 의 표준 입력으로 보낸다.
 // 보내는 명령줄(remoteArgv): 맥에서만 맞는 경로를 원격에서 맞게 바꾼다. 바꿀 수 없으면 heavy-slot 이 원격으로 보내지 않고 맥에서 돌린다.
 //     첫 조각이 이 프로세스의 node(process.execPath)나 이름이 node 인 절대경로면 원격 PATH 의 `node` 로 바꾼다.
-//     워크트리 안 절대경로(`--x=/경로` 의 값 포함)는 작업 폴더 기준 상대 경로(`./` 나 `../` 로 시작)로 바꾼다.
-//     워크트리 밖 절대경로나 `../` 로 워크트리 밖을 가리키는 상대 경로가 하나라도 있으면 바꿀 수 없다.
+//     워크트리 안 절대경로(`--x=/경로`, `env X=/경로` 의 값 포함)는 작업 폴더 기준 상대 경로(`./` 나 `../` 로 시작)로 바꾼다.
+//     워크트리 밖 절대경로나 `..` 로 워크트리 밖을 가리키는 상대 경로가 하나라도 있으면 바꿀 수 없다.
+//     글 가운데에 워크트리나 홈 폴더의 경로가 든 조각(`bash -c "cd /경로 && ..."`, `file:///경로`)도 바꿀 수 없다. 그대로 보내면 원격에 그 경로가 없어
+//     검사가 실패로 끝나고, 그 실패를 검사 결과로 알린다.
+//     셸의 `-c` 글과 그 뒤 인자는 글 안에서 cd 하거나 변수로 받을 수 있어 경로를 고치지 않는다. 원격에서 뜻이 달라질 것이 있으면 바꿀 수 없다고 본다(shellReason).
+//     워크트리와 홈 폴더의 경로, `~`, `$HOME`, `file://`, 운영체제 폴더(SYSTEM_PATH) 밖의 절대경로, 워크트리 밖을 가리키는 `..` 이 그것이다.
 //     node 로 보는 첫 조각은 이름이 정확히 node 인 것뿐이다. node24 같은 이름은 워크트리 밖 경로라 맥에서 돈다.
 //     작업 폴더가 워크트리의 하위 폴더면 원격에서도 같은 하위 폴더로 들어가 돈다. 작업 폴더가 워크트리 밖이면 바꿀 수 없다.
 // 원격 셸(remoteScript):
@@ -63,10 +69,12 @@
 import { spawn, spawnSync } from "node:child_process"
 import type { ChildProcess } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"
+import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs"
+import { homedir } from "node:os"
 import { basename, isAbsolute, join, relative, resolve } from "node:path"
 import { loadConfig } from "../lib/config.ts"
 import { compileHeavy } from "../core/heavy.ts"
+import { shellCall } from "../core/shell-args.ts"
 import { remoteSettings } from "../core/remote.ts"
 import type { Remote } from "../core/remote.ts"
 import { mainCheckout } from "../lib/git.ts"
@@ -363,8 +371,41 @@ export function gradleHash(worktree: string, files: string[]): string | null {
   return hash.digest("hex")
 }
 
+// 원격에도 같은 뜻으로 있는 운영체제 폴더
+const SYSTEM_PATH = /^\/(dev|bin|sbin|usr\/bin|usr\/sbin)\//
+// 셸 글에서 경로가 시작하는 자리. 글의 처음, 공백, 따옴표, 연산자, `=`, `:`, `-I/경로` 꼴의 한 글자 옵션 뒤다
+const PATH_START = String.raw`(?<=^|[\s"'\x60=:;&|()<>,{}[\]@]|(?:^|\s)-[A-Za-z])`
+const TILDE = new RegExp(String.raw`${PATH_START}~`)
+const ABSOLUTE = new RegExp(String.raw`${PATH_START}\/[^\s"'\x60;:&|()<>,/][^\s"'\x60;:&|()<>,]*`, "g")
+
+// 셸 글을 원격으로 보내면 안 되는 까닭. 없으면 null 이다. here 는 글을 시작하는 폴더이고 inside 는 워크트리 안인지다.
+// 셸을 다 해석하지 않는다. 어느 폴더에서 도는지 확실하지 않은 `..` 은 밖을 가리킨다고 본다
+function shellReason(text: string, here: string, local: string[], inside: (target: string) => boolean): string | null {
+  const found = local.find((path) => path.length > 1 && text.includes(path))
+  if (found) return `명령의 글 안에 맥 경로 ${found} 가 있다`
+  if (TILDE.test(text) || /\$\{?HOME\b/.test(text)) return "명령의 글 안에 홈 폴더(~, $HOME)가 있다"
+  const absolute = text.includes("file:///") ? "file:///" : (text.match(ABSOLUTE) ?? []).find((path) => !SYSTEM_PATH.test(path))
+  if (absolute) return `명령의 글 안에 맥 경로 ${absolute} 가 있다`
+  // 괄호, `||`, `&` 가 있으면 cd 가 어디까지 듣는지 글만으로 알 수 없다
+  const branching = /\|\||[()\x60{}]|(?<![<>&])&(?![>&])/.test(text)
+  let dir: string | null = here
+  for (const step of text.split(/&&|;|\n/)) {
+    for (const word of step.split(/[\s"'\x60=:&|()<>,{}[\]]+/)) {
+      const path = word.replace(/^-[A-Za-z](?=\.\.)/, "")
+      if (!path.split("/").includes("..")) continue
+      if (dir === null || path.includes("$") || !inside(resolve(dir, path))) return `명령의 글 안의 ${path} 가 워크트리 밖을 가리킬 수 있다`
+    }
+    if (/^\s*cd\s*$/.test(step)) return "명령의 글이 홈 폴더로 옮긴다"
+    if (!/\b(cd|pushd|popd)\b/.test(step)) continue
+    const target: string | undefined = /^\s*cd\s+(["']?)([^\s"'$*?\\\x60|&<>-][^\s"'$*?\\\x60|&<>]*)\1\s*$/.exec(step)?.[2]
+    dir = dir === null || branching || target === undefined ? null : resolve(dir, target)
+    if (dir !== null && !inside(dir)) return `명령의 글이 워크트리 밖 ${target} 로 옮긴다`
+  }
+  return null
+}
+
 // 원격으로 보낼 명령줄(머리 주석의 "보내는 명령줄"). worktree 는 실체 경로다. 바꿀 수 없으면 reason 을 낸다
-export function remoteArgv(argv: string[], worktree: string, cwd: string, execPath: string = process.execPath): { argv: string[]; dir: string } | { reason: string } {
+export function remoteArgv(argv: string[], worktree: string, cwd: string, execPath: string = process.execPath, home: string = homedir()): { argv: string[]; dir: string } | { reason: string } {
   const real = (target: string) => {
     try {
       return realpathSync(target)
@@ -380,27 +421,44 @@ export function remoteArgv(argv: string[], worktree: string, cwd: string, execPa
   if (dir === null) return { reason: `작업 폴더 ${cwd} 가 워크트리 밖이다` }
   const here = join(worktree, dir)
   const out: string[] = []
-  for (const [i, arg] of argv.entries()) {
+  const localPath = (text: string) => [worktree, home].find((path) => path.length > 1 && text.includes(path))
+  // `env X=1 bash -c ...` 처럼 앞에 다른 명령이 있어도 찾는다
+  let textAt = argv.length
+  for (let i = 0; i < argv.length && textAt === argv.length; i++) {
+    const shell = shellCall(argv.slice(i))
+    if (shell?.inline) textAt = i + shell.at
+  }
+  const text = argv.slice(textAt)
+  const reason = shellReason(text.join("\n"), here, [worktree, home], (target) => inside(target) !== null)
+  if (reason) return { reason }
+  for (const [i, arg] of argv.slice(0, textAt).entries()) {
     if (i === 0 && (arg === execPath || (isAbsolute(arg) && basename(arg) === "node"))) {
       out.push("node")
       continue
     }
-    const eq = arg.startsWith("-") ? arg.indexOf("=") : -1
+    const eq = /^(-|[A-Za-z_][A-Za-z0-9_]*=)/.test(arg) ? arg.indexOf("=") : -1
     const head = eq >= 0 ? arg.slice(0, eq + 1) : ""
     const value = eq >= 0 ? arg.slice(eq + 1) : arg
     if (!isAbsolute(value)) {
-      // ../ 로 워크트리 밖을 가리키는 상대 경로는 원격 임시 폴더 밖이라 뜻이 달라진다
-      if ((value === ".." || value.startsWith("../")) && inside(resolve(cwd, value)) === null) return { reason: `상대 경로 ${value} 가 워크트리 밖을 가리킨다` }
+      const found = localPath(value)
+      if (found) return { reason: `명령의 글 안에 맥 경로 ${found} 가 있다` }
+      // .. 로 워크트리 밖을 가리키는 상대 경로는 원격 임시 폴더 밖이라 뜻이 달라진다
+      if (value.split("/").includes("..") && inside(resolve(cwd, value)) === null) return { reason: `상대 경로 ${value} 가 워크트리 밖을 가리킨다` }
       out.push(arg)
       continue
     }
     const rel = inside(value)
     if (rel === null) return { reason: `맥 경로 ${value} 를 원격 경로로 바꿀 수 없다` }
+    // 셸 글이 cd 한 뒤 이 값을 쓰면 상대 경로가 다른 곳을 가리킨다
+    if (text.length > 0) return { reason: `셸에 넘기는 맥 경로 ${value} 를 원격 경로로 바꿀 수 없다` }
     // ./ 를 붙인다. 첫 조각이면 sh 가 PATH 에서 찾고, --import 값이면 node 가 패키지 이름으로 읽기 때문이다
     const local = relative(here, join(worktree, rel)) || "."
+    // `/경로1:/경로2` 처럼 뒤에 경로가 더 붙은 값은 앞의 경로만 바뀐다
+    const rest = localPath(local)
+    if (rest) return { reason: `명령의 글 안에 맥 경로 ${rest} 가 있다` }
     out.push(head + (local === "." || local.startsWith("../") ? local : `./${local}`))
   }
-  return { argv: out, dir }
+  return { argv: [...out, ...text], dir }
 }
 
 // 끝 표시 해석. ssh 의 종료 코드와 표시로 결과를 정한다(머리 주석의 "결과")
@@ -414,11 +472,13 @@ export function judge(sshCode: number, started: boolean, exitCode: number | null
   return { kind: "unavailable", reason: `검사를 시작하지 못했다(ssh 종료 코드 ${sshCode})` }
 }
 
-// 보낼 파일 목록(워크트리 기준 상대 경로). 지워진 추적 파일은 뺀다
+// 보낼 파일 목록(워크트리 기준 상대 경로). 지워진 추적 파일은 뺀다. 폴더는 넣지 않는다.
+// git 이 폴더 하나로 내는 하위 모듈과 중첩 저장소는 그 안의 목록을 이어 붙인다. 받아 오지 않아 빈 하위 모듈은 보낼 파일이 없다.
+// .git 이 없는데 파일이 든 폴더는 git 이 무엇을 무시하는지 알려 주지 않는다. 파일을 뺀 채 보내지 않도록 던지고, 검사는 맥에서 돈다
 type ListGit = (
   file: string,
   args: string[],
-  opts: { encoding: "utf8"; maxBuffer: number },
+  opts: { encoding: "utf8"; maxBuffer: number; env?: NodeJS.ProcessEnv },
 ) => {
   status: number | null
   stdout: string
@@ -426,20 +486,39 @@ type ListGit = (
   error?: Error
 }
 
+// git 훅에서 물려받은 GIT_DIR 류는 바깥 저장소를 가리켜, 중첩 저장소에서도 바깥 목록을 읽게 한다
+function nestedEnv(): NodeJS.ProcessEnv {
+  const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_INDEX_FILE: _index, GIT_OBJECT_DIRECTORY: _objects, GIT_COMMON_DIR: _common, GIT_PREFIX: _prefix, ...env } = process.env
+  return env
+}
+
 export function packList(worktree: string, listGit: ListGit = spawnSync): string[] {
-  const done = listGit("git", ["-C", worktree, "ls-files", "-co", "--exclude-standard", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
-  if (done.status !== 0) throw new Error(`보낼 파일을 읽지 못했다: ${done.stderr || done.error}`)
   const seen = new Set<string>()
-  for (const name of done.stdout.split("\0")) {
-    if (!name || seen.has(name)) continue
-    try {
-      lstatSync(join(worktree, name))
-    } catch {
-      continue
+  const bare: string[] = []
+  const list = (dir: string, env?: NodeJS.ProcessEnv) => {
+    const done = listGit("git", ["-C", dir ? join(worktree, dir) : worktree, "ls-files", "-co", "--exclude-standard", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env })
+    if (done.status !== 0) throw new Error(`보낼 파일을 읽지 못했다: ${done.stderr || done.error}`)
+    for (const given of done.stdout.split("\0")) {
+      if (!given) continue
+      const name = `${dir && `${dir}/`}${given.replace(/\/$/, "")}`
+      if (seen.has(name)) continue
+      let folder: boolean
+      try {
+        folder = lstatSync(join(worktree, name)).isDirectory()
+      } catch {
+        continue
+      }
+      if (!folder) seen.add(name)
+      else if (existsSync(join(worktree, name, ".git"))) list(name, nestedEnv())
+      else if (readdirSync(join(worktree, name)).length > 0) bare.push(name)
     }
-    seen.add(name)
   }
-  return [...seen]
+  list("")
+  // 추적하던 파일이 폴더로 바뀐 자리는 git 이 그 안의 파일도 따로 낸다
+  const names = [...seen]
+  const unread = bare.find((folder) => !names.some((name) => name.startsWith(`${folder}/`)))
+  if (unread !== undefined) throw new Error(`${unread} 폴더에 파일이 있지만 .git 이 없어 보낼 파일을 정할 수 없다`)
+  return names
 }
 
 // 파일 목록을 tar 로 묶는다. macOS 의 확장 속성과 ._ 파일은 넣지 않는다
