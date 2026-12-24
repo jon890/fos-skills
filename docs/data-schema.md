@@ -221,6 +221,7 @@
 | `~/.cache/orch/repo-visibility.json` | 저장소마다 GitHub 공개 여부를 기억해 비공개 낱말 검사가 커밋마다 다시 묻지 않게 한다. | [`repo-visibility.schema.ts`](../skills/orch/scripts/lib/repo-visibility.schema.ts) |
 | `~/.cache/orch/routing-policy.json` | 모델 표의 행마다 하루 한 번 다시 계산한 후보 순위, 배정 비율, 기본 후보와 그 변경 이력을 적는다. | [`routing-policy.schema.ts`](../skills/orch/scripts/lib/usage/routing-policy.schema.ts) |
 | `~/.cache/orch/send-hook-cache.json` | worker 터미널 send 훅이 worker 가 아니라고 정한 에이전트 터미널과 그 시각이다. | [`send-hook-cache.schema.ts`](../skills/orch/scripts/lib/worker/send-hook-cache.schema.ts) |
+| `~/.cache/orch/session-reclaim.json` | 사라진 orch 워크트리의 대화 기록 회수를 마지막으로 끝낸 시각을 적어 머신에서 하루 한 번만 훑게 한다. | [`session-reclaim.schema.ts`](../skills/orch/scripts/loop/steps/session-reclaim.schema.ts) |
 | `~/.cache/orch/session-reclaim.lock` | 사라진 orch 워크트리의 대화 기록을 지우는 루프를 머신에 하나로 두는 잠금이다. | [`session-reclaim-lock.schema.ts`](../skills/orch/scripts/loop/steps/session-reclaim-lock.schema.ts) |
 | `~/.cache/orch/session-versions/<pid>.json` | 도는 세션이 쓰는 플러그인 버전이다. | [`session-version.schema.ts`](../skills/orch/scripts/lib/machine/session-version.schema.ts) |
 | `~/.cache/orch/step-ready.json` | 다음 단계라고 이미 알린 보드 단계를 보드마다 적어 같은 단계를 한 번만 알리게 한다. | [`step-ready.schema.ts`](../skills/orch/scripts/lib/advance/step-ready.schema.ts) |

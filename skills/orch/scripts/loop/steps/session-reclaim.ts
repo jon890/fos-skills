@@ -1,23 +1,31 @@
 // 느린 틱의 대화 기록 회수. findOrphanSessions 가 준 기록 가운데 orch 워크트리에서 나온 것만 processItem 으로 지운다.
 // 워크트리 루트가 남아 있거나, orch 를 쓰지 않거나, 주 checkout 을 확인하지 못하면 승인 경로에 남긴다.
 // 보관 일수는 machine.session_keep_days 다. 저장소 설정은 읽지 않는다. false 면 잠금도 목록도 보지 않는다.
+// 머신에서 하루 한 번만 돈다. 끝낸 시각을 ~/.cache/orch/session-reclaim.json(형식은 session-reclaim.schema.ts)에 적고 모든 저장소의 루프가 함께 본다.
+// 도중에 실패하거나, 잠금을 못 잡거나, 기록 폴더가 없던 틱은 적지 않아 다음 틱이 다시 한다. 보관 일수가 바뀌면 하루를 기다리지 않는다.
+// 폴더 하나를 지우지 못한 것은 끝까지 돈 것이다. 그 폴더는 다음 날 다시 지운다. 틱마다 다시 하면 못 지우는 폴더 하나 때문에 늘 전체를 훑는다.
+// 보관 기간 안에 바뀐 파일이 있는 폴더는 기록을 읽지 않고 넘긴다.
 // 나이는 조사 시각(초)으로 재고, 지우기 직전에 processItem 이 cwd 와 mtime 을 다시 본다.
 // 잠금은 ~/.cache/orch/session-reclaim.lock(ORCH_MACHINE_DIR 이 있으면 그 아래, 형식은 session-reclaim-lock.schema.ts)이다. 못 잡으면 그 틱은 건너뛴다.
 // 지운 개수와 바이트가 있을 때만 `SESSION-RECLAIM 지움 N개 M바이트` 를 남긴다. 실패는 `SESSION-RECLAIM-FAIL` 한 줄이고 state.errors 에 넣지 않는다.
 // 기록 폴더가 없어 realpath 가 실패하면 로그 없이 돌아간다.
 
-import { realpathSync, statSync } from "node:fs"
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { ConfigError } from "../../core/config.ts"
 import { machineDir } from "../../lib/machine/machine.ts"
 import { sessionKeepDays } from "../../lib/machine/machine-config.ts"
+import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { gitExec } from "../../../../../modules/kit/git-exec.ts"
 import { LockTimeout, withFileLock } from "../../../../../modules/file-lock.ts"
 import { processItem, type Remover } from "../../../../machine-cleanup/scripts/delete_sessions.ts"
 import { claudeProjectsDir, findOrphanSessions, type Orphan } from "../../../../machine-cleanup/scripts/lib/session_survey.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
+import { parseSessionReclaim, type SessionReclaim } from "./session-reclaim.schema.ts"
 import { log, oneLine } from "./shared.ts"
+
+const DAY_SEC = 86_400
 
 export type WorktreeProbe = {
   gitCommon(dir: string): string | null
@@ -42,7 +50,10 @@ export type SessionReclaimIo = {
   lock: <T>(work: () => T) => T
   projectsDir: () => string
   nowSec: () => number
-  findOrphans: (base: string) => Orphan[]
+  readLast: () => SessionReclaim | null
+  writeLast: (last: SessionReclaim) => void
+  // newestBefore(초) 이후에 바뀐 파일이 있는 폴더는 빼고 찾는다
+  findOrphans: (base: string, newestBefore: number) => Orphan[]
   classify: Classify
   processItem: typeof processItem
   log: (line: string) => void
@@ -112,6 +123,13 @@ export function reclaimOrchSessions(deps: ReclaimDeps): { deleted: number; bytes
   return { deleted, bytes, failures }
 }
 
+// 하루 안에 같은 보관 일수로 끝낸 회수가 있는가. 시각이 지금보다 뒤면 시계가 바뀐 것이라 믿지 않는다
+function doneToday(last: SessionReclaim | null, nowSec: number, keepDays: number): boolean {
+  if (last === null || last.keep_days !== keepDays) return false
+  const age = nowSec - last.finished_at / 1000
+  return age >= 0 && age < DAY_SEC
+}
+
 export function runSessionReclaim(io: SessionReclaimIo): StepResult {
   let keepDays: number | false
   try {
@@ -124,8 +142,12 @@ export function runSessionReclaim(io: SessionReclaimIo): StepResult {
     throw error
   }
   if (keepDays === false) return {}
+  const days = keepDays
+  if (doneToday(io.readLast(), io.nowSec(), days)) return {}
   try {
     io.lock(() => {
+      // 앞의 확인과 잠금 사이에 다른 루프가 끝냈을 수 있다
+      if (doneToday(io.readLast(), io.nowSec(), days)) return
       let base: string
       try {
         base = io.projectsDir()
@@ -133,16 +155,22 @@ export function runSessionReclaim(io: SessionReclaimIo): StepResult {
         return
       }
       const surveyedAt = io.nowSec()
-      const orphans = io.findOrphans(base)
+      const orphans = io.findOrphans(base, surveyedAt - days * DAY_SEC)
       reclaimOrchSessions({
         orphans,
         base,
         surveyedAt,
-        keepDays,
+        keepDays: days,
         classify: io.classify,
         processItem: io.processItem,
         log: io.log,
       })
+      try {
+        io.writeLast({ finished_at: Math.round(io.nowSec() * 1000), keep_days: days })
+      } catch (error) {
+        // 회수는 끝났다. 시각이 없으면 다음 틱이 한 번 더 훑는다
+        io.log(`SESSION-RECLAIM-FAIL write ${oneLine(error)}`)
+      }
     })
   } catch (error) {
     if (error instanceof LockTimeout) {
@@ -169,13 +197,30 @@ function gitCommon(dir: string): string | null {
   return done.stdout.trim() || null
 }
 
+function readLast(file: string): SessionReclaim | null {
+  try {
+    return parseSessionReclaim(JSON.parse(readFileSync(file, "utf8")))
+  } catch {
+    return null
+  }
+}
+
 export function reclaimSessions(_ctx: StepContext, _state: StepState): StepResult {
+  const file = join(machineDir(), "session-reclaim.json")
   return runSessionReclaim({
     keepDays: () => sessionKeepDays(),
     lock: (work) => withFileLock(join(machineDir(), "session-reclaim"), work, { waitMs: 0 }),
     projectsDir: () => realpathSync(claudeProjectsDir()),
     nowSec: () => Date.now() / 1000,
-    findOrphans: (base) => findOrphanSessions(base),
+    readLast: () => readLast(file),
+    writeLast: (last) => {
+      writeFileAtomic(file, JSON.stringify(last))
+    },
+    findOrphans: (base, newestBefore) => {
+      // findOrphanSessions 는 읽지 못한 기록 폴더를 빈 목록으로 돌려준다. 훑지 못한 것을 돈 것으로 적지 않게 먼저 던진다
+      readdirSync(base)
+      return findOrphanSessions(base, undefined, newestBefore)
+    },
     classify: (cwd) => classifyOrchWorktree(cwd, process.env, { gitCommon, existsDir }),
     processItem,
     log,

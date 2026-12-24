@@ -1,7 +1,7 @@
 // 대화 기록 회수는 임시 폴더와 대역으로 본다. 루프 프로세스와 delete_sessions CLI 는 띄우지 않는다.
 import "../../../tests/helpers/session-env.ts"
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, test } from "node:test"
@@ -10,7 +10,9 @@ import { ConfigError } from "../../core/config.ts"
 import { LockTimeout } from "../../../../../modules/file-lock.ts"
 import { processItem } from "../../../../machine-cleanup/scripts/delete_sessions.ts"
 import { folderStats, type Orphan } from "../../../../machine-cleanup/scripts/lib/session_survey.ts"
-import { classifyOrchWorktree, reclaimOrchSessions, runSessionReclaim, type SessionReclaimIo, type WorktreeProbe } from "./session-reclaim.ts"
+import type { StepContext, StepState } from "./context.ts"
+import { classifyOrchWorktree, reclaimOrchSessions, reclaimSessions, runSessionReclaim, type SessionReclaimIo, type WorktreeProbe } from "./session-reclaim.ts"
+import { parseSessionReclaim, type SessionReclaim } from "./session-reclaim.schema.ts"
 
 const roots: string[] = []
 afterEach(() => {
@@ -363,12 +365,176 @@ test("대화 기록 단계 소스에 캐시와 휴지통과 볼륨 삭제 호출
   for (const text of ["builder-prune", "delete_trash", "npm cache", "docker volume"]) assert.equal(source.includes(text), false, text)
 })
 
+// 여러 저장소의 루프가 함께 보는 마지막 회수 기록과 시계의 대역
+function machine(over: Partial<SessionReclaimIo> = {}) {
+  const seen = { now: 1_800_000_000, scans: 0, saved: null as SessionReclaim | null, lines: [] as string[] }
+  const io = harness({
+    nowSec: () => seen.now,
+    readLast: () => seen.saved,
+    writeLast: (last) => {
+      seen.saved = last
+    },
+    findOrphans: () => {
+      seen.scans += 1
+      return []
+    },
+    log: (line) => seen.lines.push(line),
+    ...over,
+  })
+  return { seen, tick: () => runSessionReclaim(io) }
+}
+
+test("여러 루프가 틱을 돌아도 기록 폴더는 하루에 한 번만 훑는다", () => {
+  const { seen, tick } = machine()
+  tick()
+  tick()
+  seen.now += 86_400 - 1
+  tick()
+  assert.equal(seen.scans, 1)
+  seen.now += 1
+  tick()
+  assert.equal(seen.scans, 2)
+})
+
+test("오늘 이미 돌았으면 잠금을 잡지 않는다", () => {
+  let locked = false
+  const { tick } = machine({
+    readLast: () => ({ finished_at: 1_800_000_000_000, keep_days: 14 }),
+    lock: (work) => {
+      locked = true
+      return work()
+    },
+  })
+  tick()
+  assert.equal(locked, false)
+})
+
+test("잠금을 기다리는 사이 다른 루프가 끝냈으면 다시 훑지 않는다", () => {
+  const { seen, tick } = machine({
+    lock: (work) => {
+      seen.saved = { finished_at: seen.now * 1000, keep_days: 14 }
+      return work()
+    },
+  })
+  tick()
+  assert.equal(seen.scans, 0)
+})
+
+test("도중에 실패하면 돈 것으로 치지 않고 다음 틱에 다시 훑는다", () => {
+  let scans = 0
+  const { seen, tick } = machine({
+    findOrphans: () => {
+      scans += 1
+      if (scans === 1) throw new Error("읽기 실패")
+      return []
+    },
+  })
+  tick()
+  assert.equal(seen.saved, null)
+  assert.deepEqual(seen.lines, ["SESSION-RECLAIM-SKIP 읽기 실패"])
+  tick()
+  assert.equal(scans, 2)
+  assert.deepEqual(seen.saved, { finished_at: seen.now * 1000, keep_days: 14 })
+})
+
+test("잠금을 못 잡았거나 기록 폴더가 없으면 돈 것으로 치지 않는다", () => {
+  const locked = machine({
+    lock: () => {
+      throw new LockTimeout("busy")
+    },
+  })
+  locked.tick()
+  assert.equal(locked.seen.saved, null)
+  const missing = machine({
+    projectsDir: () => {
+      throw new Error("없는 폴더")
+    },
+  })
+  missing.tick()
+  assert.equal(missing.seen.saved, null)
+})
+
+test("보관 일수를 바꾸면 하루를 기다리지 않고 새 기간으로 훑는다", () => {
+  let days = 14
+  const { seen, tick } = machine({ keepDays: () => days })
+  tick()
+  days = 7
+  tick()
+  tick()
+  assert.equal(seen.scans, 2)
+  assert.equal(seen.saved?.keep_days, 7)
+})
+
+test("마지막 회수 시각이 지금보다 뒤면 돈 적이 없는 것으로 본다", () => {
+  const { seen, tick } = machine()
+  seen.saved = { finished_at: (seen.now + 60) * 1000, keep_days: 14 }
+  tick()
+  assert.equal(seen.scans, 1)
+})
+
+test("시각을 쓰지 못하면 로그만 남긴다", () => {
+  const { seen, tick } = machine({
+    writeLast: () => {
+      throw new Error("디스크가 가득 찼다")
+    },
+  })
+  tick()
+  assert.deepEqual(seen.lines, ["SESSION-RECLAIM-FAIL write 디스크가 가득 찼다"])
+})
+
+test("보관 기간이 지났을 수 있는 폴더만 찾도록 기준 시각을 넘긴다", () => {
+  const cutoffs: number[] = []
+  const { seen, tick } = machine({
+    findOrphans: (_base, before) => {
+      cutoffs.push(before)
+      return []
+    },
+  })
+  tick()
+  assert.deepEqual(cutoffs, [seen.now - 14 * 86_400])
+})
+
+test("읽지 못하는 마지막 회수 기록은 돈 적이 없는 것이다", () => {
+  for (const value of [null, [], "x", {}, { finished_at: "1", keep_days: 14 }, { finished_at: 1 }, { finished_at: Number.NaN, keep_days: 14 }]) assert.equal(parseSessionReclaim(value), null)
+  assert.deepEqual(parseSessionReclaim({ finished_at: 1, keep_days: 14 }), { finished_at: 1, keep_days: 14 })
+})
+
+test("루프 단계는 머신 폴더의 시각을 읽고 쓰며, 깨진 기록과 읽지 못한 기록 폴더에서는 다시 돈다", () => {
+  const root = tempRoot()
+  const file = join(root, "machine", "session-reclaim.json")
+  const projects = join(root, "claude", "projects")
+  const tick = () => reclaimSessions({} as StepContext, {} as StepState)
+  process.env.ORCH_MACHINE_DIR = join(root, "machine")
+  process.env.CLAUDE_CONFIG_DIR = join(root, "claude")
+  try {
+    mkdirSync(join(root, "claude"))
+    writeFileSync(projects, "폴더가 아니다")
+    tick()
+    assert.equal(existsSync(file), false)
+    rmSync(projects)
+    mkdirSync(projects)
+    tick()
+    const first = readFileSync(file, "utf8")
+    assert.notEqual(parseSessionReclaim(JSON.parse(first)), null)
+    tick()
+    assert.equal(readFileSync(file, "utf8"), first)
+    writeFileSync(file, "{")
+    tick()
+    assert.notEqual(parseSessionReclaim(JSON.parse(readFileSync(file, "utf8"))), null)
+  } finally {
+    delete process.env.ORCH_MACHINE_DIR
+    delete process.env.CLAUDE_CONFIG_DIR
+  }
+})
+
 function harness(over: Partial<SessionReclaimIo>): SessionReclaimIo {
   return {
     keepDays: () => 14,
     lock: (work) => work(),
     projectsDir: () => "/tmp/projects",
     nowSec: () => 1_800_000_000,
+    readLast: () => null,
+    writeLast: () => {},
     findOrphans: () => [],
     classify: () => "skip",
     processItem,
