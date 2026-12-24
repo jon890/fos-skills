@@ -66,6 +66,15 @@ describe("실행기의 preload 아래 node --test", () => {
     assert.match(done.stdout, /테스트를 모두 돌기 전에 종료 코드 0 으로 끝났다/)
   })
 
+  it("자기 파일을 worker 로 다시 띄우고 그 worker 가 process.exit(0) 으로 끝나도 통과한다", (t) => {
+    const body =
+      'import { isMainThread, Worker } from "node:worker_threads"\n' +
+      "if (!isMainThread) process.exit(0)\n" +
+      'test("a", async () => { const code = await new Promise((r) => new Worker(new URL(import.meta.url)).on("exit", r)); if (code !== 0) throw new Error(String(code)) })\n'
+    const done = run(t, body)
+    assert.equal(done.code, 0, done.stdout)
+  })
+
   it("테스트를 모두 돌고 끝난 파일은 통과한다", (t) => {
     const done = run(t, 'test("a", async () => { await new Promise((r) => setTimeout(r, 10)) })\n')
     assert.equal(done.code, 0, done.stdout)

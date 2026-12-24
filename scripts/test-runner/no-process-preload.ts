@@ -1,5 +1,6 @@
 import { appendFileSync, readFileSync, writeSync } from "node:fs"
 import { relative, resolve, sep } from "node:path"
+import { isMainThread } from "node:worker_threads"
 import { guardChildProcesses } from "./child-process-guard.ts"
 import { ALLOWLIST, parseAllowlist } from "./no-process-allowlist.ts"
 
@@ -12,7 +13,8 @@ function install(): void {
   if (!selected.some((file) => resolve(file) === resolve(entry))) return
   const repo = resolve(import.meta.dirname, "../..")
   const file = relative(repo, entry).split(sep).join("/")
-  failEarlyExit(file)
+  // worker 의 process.exit 은 그 스레드만 끝낸다
+  if (isMainThread) failEarlyExit(file)
   const allowed = parseAllowlist(readFileSync(resolve(repo, ALLOWLIST), "utf8"))
   if (allowed.includes(file)) return
 
