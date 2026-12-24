@@ -234,7 +234,7 @@ export function privateHost(host: string): boolean {
     const [a, b] = [Number(v4[1]), Number(v4[2])]
     return a === 10 || a === 127 || a === 0 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127)
   }
-  return h === "::1" || /^f[cd]/.test(h) || h.startsWith("fe80")
+  return h.includes(":") && (h === "::1" || /^f[cd]/.test(h) || h.startsWith("fe80"))
 }
 
 const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s)>\]]+/gi
@@ -258,6 +258,9 @@ export function linkProblems(raw: string): string[] {
   return out
 }
 
+// 본문에 주소 꼴 없이 적은 사설 IPv4. 대역은 privateHost 와 같고, 0 으로 시작하는 값은 버전 글과 구분되지 않아 뺀다
+const privateIp = (text: string): boolean => (text.match(/(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w]|\.\d)/g) ?? []).some((ip) => !ip.startsWith("0.") && privateHost(ip))
+
 // 본문 한 줄의 판정 사유. 이메일과 비밀값, 사내 주소, 계정 이름, 구체적인 설정 값을 본다
 export function textProblems(text: string): string[] {
   const out: string[] = []
@@ -266,7 +269,12 @@ export function textProblems(text: string): string[] {
   for (const m of text.matchAll(URL_IN_TEXT)) {
     for (const p of linkProblems(m[0])) if (p !== "링크 꼴") out.push(p)
   }
-  if (/\b(?:localhost|(?:10|127)\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})\b/.test(text) || /\b[\w-]+\.(?:local|internal|corp|intranet)\b/i.test(text)) out.push("사내 주소")
+  if (
+    /\b(?:localhost|(?:10|127)\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})\b/.test(text) ||
+    /\b[\w-]+\.(?:local|internal|corp|lan|intra|intranet|localdomain)\b/i.test(text) ||
+    privateIp(text)
+  )
+    out.push("사내 주소")
   if (ACCOUNT.test(text)) out.push("계정 이름")
   if (CONFIG_VALUE.some((re) => re.test(text))) out.push("설정 값")
   return out

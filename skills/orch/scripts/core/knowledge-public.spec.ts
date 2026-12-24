@@ -15,6 +15,7 @@ import {
   parseDoc,
   parseEvidence,
   payloadBody,
+  privateHost,
   type Payload,
   type PublicDoc,
   readPayload,
@@ -22,6 +23,7 @@ import {
   replyLine,
   sameContent,
   strictDoc,
+  textProblems,
   topicKey,
 } from "./knowledge-public.ts"
 
@@ -167,4 +169,15 @@ test("후보 결과는 보내는 쪽 회신 꼴의 넘김, 뺌, 미반영 줄로
   assert.equal(replyLine("a", { status: "existing", note: "docs/knowledge/public/x.md" }), "a\t넘김\t이미 반영: docs/knowledge/public/x.md")
   assert.equal(replyLine("a", { status: "excluded", note: "공개 검사: 설정 값" }), "a\t뺌\t공개 검사: 설정 값")
   assert.equal(replyLine("a", { status: "unmerged", note: "PR 이 머지 없이 닫혔다" }), "a\t미반영\tPR 이 머지 없이 닫혔다")
+})
+
+test("사설 IPv6 접두로 시작하는 공개 도메인은 사내 주소가 아니다", () => {
+  for (const host of ["fcm.googleapis.com", "fd.io", "fe80.example.com"]) assert.equal(privateHost(host), false, host)
+  for (const host of ["[fd00::1]", "fc00::1", "[fe80::1]", "::1"]) assert.equal(privateHost(host), true, host)
+})
+
+test("본문에 주소 없이 적은 사설 IP 와 사내 도메인도 막고, 공개 IP 와 버전 글은 막지 않는다", () => {
+  for (const text of ["서버 172.16.3.4 에서 확인한다", "서버 172.31.0.1 이다", "169.254.169.254 로 묻는다", "100.64.0.1 이다", "nas.lan 에 둔다", "wiki.intra 를 본다", "host.localdomain 이다"])
+    assert.deepEqual(textProblems(text), ["사내 주소"], text)
+  for (const text of ["서버 172.32.0.1 이다", "공개 DNS 8.8.8.8 이다", "버전 0.1.2.3 이다", "100.128.0.1 이다", "user.home 속성을 읽는다"]) assert.deepEqual(textProblems(text), [], text)
 })
