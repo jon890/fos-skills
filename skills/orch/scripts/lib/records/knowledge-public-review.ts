@@ -15,6 +15,7 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { latest, stateReason } from "../../core/approvals.ts"
 import type { Approval } from "../../core/approvals.ts"
+import { parseFile } from "../../core/approvals.schema.ts"
 import { normTopic } from "../../core/topic.ts"
 import {
   type CandidateResult,
@@ -38,13 +39,13 @@ import {
   sha256,
   topicKey,
 } from "../../core/knowledge-public.ts"
-import { isAnswered, readApprovals, previewSha } from "../board/approvals.ts"
+import { approvalsFile, isAnswered, readApprovals, previewSha } from "../board/approvals.ts"
 import { findPreviewGenerators } from "../board/preview-generators.ts"
 import { answerRequest, isPublicRequest, listRequests, type RequestRecord } from "../coordinator/requests.ts"
 import { isClosed } from "../../core/main-coordinator.ts"
 import { mainCheckout } from "../git.ts"
 import { pathOf } from "../paths.ts"
-import { real } from "../fs.ts"
+import { real, savedText } from "../fs.ts"
 import { run } from "../proc.ts"
 import { boardApproval } from "../../board/board-approval.ts"
 import { readKnowledgeState } from "./knowledge-due.ts"
@@ -469,10 +470,30 @@ async function guarded(key: string, lines: string[], work: () => void | Promise<
   }
 }
 
+// 승인 파일을 읽었지만 내용이 깨졌는지. 권한 오류처럼 읽지 못한 것은 그대로 던진다
+function approvalsBroken(repo: string): boolean {
+  const text = savedText(approvalsFile(repo))
+  if (text === null) return false
+  try {
+    parseFile(text)
+    return false
+  } catch {
+    return true
+  }
+}
+
 // 원고의 첫 카드를 올린 직후 끊겨 원고에 적지 못한 카드가 있으면 새로 올릴 카드로 적는다. 그래야 그 카드의 답을 찾는다.
 // 원고 버전은 묶음 안에서 겹치지 않아 제목으로 찾는다. 그 카드의 승인은 쓰지 않고 새 카드에서 다시 받는다
 function adoptCard(ctx: TickContext, ports: ReviewPorts, key: string, draft: Draft): boolean {
-  const left = cardsOf(ports, cardId(key)).filter((c) => c.title === cardTitle(key, draft))
+  let cards: Approval[]
+  try {
+    cards = cardsOf(ports, cardId(key))
+  } catch (error) {
+    // 깨진 승인 파일은 카드를 올리는 add 가 옮기고 새로 시작한다. 여기서 멈추면 add 까지 가지 못해 회차마다 같은 오류만 난다
+    if (!approvalsBroken(ctx.repo)) throw error
+    return false
+  }
+  const left = cards.filter((c) => c.title === cardTitle(key, draft))
   if (!left.length) return false
   const version = Math.min(...left.map((c) => c.version))
   return updateStore(ctx.repo, (s) => {
@@ -598,9 +619,20 @@ function mismatched(ctx: TickContext, key: string, draft: Draft, card: Approval,
   return { action: "wait", why, line: `KNOWLEDGE-PUBLIC-WAIT ${shortId(key)} ${why}` }
 }
 
+// 카드를 올렸는데 승인 파일에 그 기록이 없다. 답을 알 수 없어 새 카드를 올리지 않으므로, 할 일을 알리지 않으면 이 묶음은 까닭 없이 멈춘 것으로 보인다.
+// 닫힌 카드는 7일 뒤 지워진다. 그 전에 할 일을 알렸으면 되풀이하지 않는다. 새로 올릴 차례(isVoid)인 카드는 아직 알리지 않는다
+function missing(ctx: TickContext, key: string, draft: Draft, card: NonNullable<Draft["card"]>): ApprovalStep {
+  const why = "카드 기록이 없다"
+  if (isVoid(card) || notesOf(draft).told !== undefined) return { action: "wait", why }
+  return tellMark(ctx, key, draft, card, `${why}. 사용자의 답을 알 수 없다`, `${card.version} missing`)
+}
+
 // 새 카드를 올리지 않는 이유와 할 일. 같은 카드의 같은 이유는 한 번만 알린다
 function tellOnce(ctx: TickContext, key: string, draft: Draft, card: Approval, why: string): ApprovalStep {
-  const mark = `${card.version} ${isAnswered(card) ? card.state : "mismatch"}`
+  return tellMark(ctx, key, draft, card, why, `${card.version} ${isAnswered(card) ? card.state : "mismatch"}`)
+}
+
+function tellMark(ctx: TickContext, key: string, draft: Draft, card: { id: string; version: number }, why: string, mark: string): ApprovalStep {
   const b = readStore(ctx.repo).bundles[key]
   if (!b || !sameCard(b.draft, draft) || notesOf(b.draft).told === mark) return { action: "wait", why }
   const line = withNext(`KNOWLEDGE-PUBLIC-CLOSED ${card.id} v${card.version} ${why}. 새 카드를 올리지 않는다`, cardChoices(b, b.draft))
@@ -622,7 +654,7 @@ export async function approveOne(ctx: TickContext, ports: ReviewPorts, key: stri
   const renew = bundle.publish && ["pushed", "open"].includes(bundle.publish.state) && bundle.publish.hash !== draft.hash
   if (bundle.publish && bundle.publish.state !== "reserved" && !renew) return { action: "wait", why: "이미 승인을 썼다" }
   const card = currentCard(ports, { ...draft, card: draft.card })
-  if (!card) return { action: "wait", why: "카드 기록이 없다" }
+  if (!card) return missing(ctx, key, draft, draft.card)
   const pressed = stateReason(card)
   // 거절, 취소, 고쳐 달라는 답을 어긋남보다 먼저 본다. 닫힌 카드의 미리보기는 정리가 옮겨 어긋난 것처럼 보인다
   if (pressed === "고쳐 달라") return { action: "revise", note: card.note ?? "" }
