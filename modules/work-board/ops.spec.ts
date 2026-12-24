@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
-import type { BoardOp } from "./ops.ts"
+import { leftWork, type BoardOp } from "./ops.ts"
 import { transact } from "./store.ts"
 
 type Json = Record<string, unknown>
@@ -104,4 +104,10 @@ test("이미 머지된 PR 줄의 진행을 일반 줄에 적으면 거절될 진
   assert.match(warned(false).join(), /orch board pr-row a 1 --progress/)
   assert.equal(warned(true).length, 1)
   assert.doesNotMatch(warned(true).join(), /--progress/)
+})
+
+test("항목에 남은 일은 작업 중인 구현과 후속 worker 만 세고 리뷰와 검증은 세지 않는다", () => {
+  const left = (role: string) =>
+    leftWork({ id: "a", title: "항목", status: "doing", details: [{ text: "1. 구현", done: true }], workers: [{ role, worktree: "w", dispatch: "d1", status: "working" }] } as never)
+  assert.deepEqual(["impl", "follow", "review", "verify"].map(left), ["worker 가 작업 중이다", "worker 가 작업 중이다", null, null])
 })

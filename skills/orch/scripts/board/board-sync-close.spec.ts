@@ -31,11 +31,21 @@ type Branch = { name: string; item: Json; states?: Json; args?: string[]; config
 
 const ended = ["--worker-ends", '{"d1":"done"}']
 const reported = (noPr: boolean) => ["--worker-steps", JSON.stringify({ d1: { steps: null, noPr } })]
-const alive = { workers: [worker("review", "r", "d2")] }
+// 닫기를 붙잡는 것은 구현과 후속 worker 다. 리뷰와 검증은 어느 갈래에서도 붙잡지 않는다(board-item-workers 스펙 DECISION15)
+const alive = { workers: [worker("impl", "w2", "d2")] }
+const checking = { workers: [worker("review", "r", "d2"), worker("verify", "v", "d3")] }
+const checkers = { left: "작업 중인 리뷰와 검증 worker", closes: true, item: checking }
 const openPr = { item: { pr: "6" }, states: { "6": "OPEN" } }
 const request = { left: "PR 마무리가 닫을 연동 요청", closes: false, request: true }
 const foreign = { left: "다른 저장소의 PR", closes: false, foreign: true }
 const absorbed = { left: "합친 항목의 번호 없는 다음 할 일", closes: false, item: { absorbed: ["b"], next: [step("비용 확인", false)] } }
+
+// 줄이 모두 머지된 기능 항목이다. 단계를 모두 끝낸 갈래에 온다
+const lastStage = {
+  feature: "docs/features/a",
+  "merged-pr": "5",
+  "pr-rows": [{ id: "r1", number: 1, name: "PR 1", requirements: [], after: [], prs: [{ repo: "", number: 5, merged: true }], status: "머지됨" }],
+}
 
 const prRow = (id: string, number: number, pr?: number): Json => ({
   id,
@@ -132,6 +142,7 @@ const BRANCHES: Branch[] = [
       { left: "합친 항목의 다른 열린 PR", closes: false, item: { absorbed: ["b"], pr: "5, 6" }, states: { "6": "OPEN" } },
       { left: "합친 항목의 남은 일 줄", closes: false, item: { absorbed: ["b"] }, more: [NOTE] },
       { left: "합친 항목의 작업 중 worker", closes: false, item: { absorbed: ["b"], ...alive } },
+      { left: "합친 항목의 작업 중인 리뷰와 검증 worker", closes: true, item: { absorbed: ["b"], ...checking } },
     ],
   },
   {
@@ -158,6 +169,8 @@ const BRANCHES: Branch[] = [
       { left: "다시 연 일반 단계", closes: false, more: [step("2. 확인", false)] },
       { left: "남은 일 줄", closes: false, more: [NOTE] },
       { left: "작업 중 worker", closes: false, item: alive },
+      { left: "작업 중 후속 worker", closes: false, item: { workers: [worker("follow", "w2", "d2")] } },
+      checkers,
       { left: "다른 열린 PR", closes: false, item: { pr: "5, 6" }, states: { "6": "OPEN" } },
       foreign,
     ],
@@ -185,6 +198,8 @@ const BRANCHES: Branch[] = [
       { left: "일반 단계", closes: false, more: [step("2. 확인", false)] },
       { left: "남은 일 줄", closes: false, more: [NOTE] },
       { left: "작업 중 worker", closes: false, item: alive },
+      { left: "작업 중 후속 worker", closes: false, item: { workers: [worker("follow", "w2", "d2")] } },
+      checkers,
     ],
   },
   {
@@ -213,6 +228,9 @@ const BRANCHES: Branch[] = [
       { left: "남은 일 줄", closes: false, more: [NOTE] },
       { left: "열린 PR", closes: false, ...openPr },
       { left: "일반 항목의 작업 중 줄(워크트리와 브랜치 칸이 비었다)", closes: true, item: alive },
+      checkers,
+      { left: "기능 항목의 작업 중인 구현 worker", closes: false, item: { ...lastStage, ...alive } },
+      { left: "기능 항목의 작업 중인 리뷰와 검증 worker", closes: true, item: { ...lastStage, ...checking } },
       { left: "번호 없는 다음 할 일", closes: true, item: { next: [step("비용 확인", false)] } },
       request,
       absorbed,

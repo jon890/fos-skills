@@ -35,7 +35,7 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //     - done 으로 바꿀 때는 남은 일 줄을 지운다
 //     - 단계를 모두 끝낸 doing 항목: 마일스톤 항목이 아니고, 열린 PR 이 없고(pr 칸이 비었거나 CLOSED), worktree 칸의 워크트리와
 //       branch 칸의 브랜치 워크트리가 git 목록에 없고, 남은 일 줄이 없고, 단계(steps)가 하나 이상이며 모두 끝났으면 done 으로 바꾼다.
-//       마일스톤 항목은 이미 반영한 PR 이 있고 배포를 기다리지 않으며, 열린 PR, 다른 저장소 PR, 남은 일 줄, 작업 중 worker 가 없을 때
+//       마일스톤 항목은 이미 반영한 PR 이 있고 배포를 기다리지 않으며, 열린 PR, 다른 저장소 PR, 남은 일 줄, 작업 중인 구현과 후속 worker 가 없을 때
 //       이미 끝난 가장 늦은 사건으로 다시 보아 남은 단계가 없을 때만 다음 틱에 done 으로 바꾼다. 열린 단계는 이 경로에서 다시 끝내지 않는다. 끝나지 않은 [wait] 가 있으면 바꾸지 않는다.
 //       머지 뒤 남은 단계를 코디네이터가 직접 끝낸 항목이 doing 으로 남아 사용자가 물었다(2026-11-03). 워크트리 목록을 읽지 못하면
 //       worktree 칸이 빈 항목만 본다. 살아 있는 worker 는 워크트리가 있으므로 워크트리로 가린다
@@ -57,8 +57,8 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 // 마일스톤 항목(stages 칸이 있는 항목, core/milestones.ts)은 위 규칙 대신 사건으로 단계를 끝낸다:
 //     - pr 칸의 PR 이 열려 있으면 [pr] 단계를 끝낸다. [pr] 단계가 없는 묶음(기본 「PR 머지」 한 줄)은 그 줄에 PR 번호를 적고 머지 때 끝낸다
 //     - 머지됐으면 위와 같이 마지막 PR 인지 판정하고 lib/board/board-ops.ts 의 mergedOps 로 [pr], [merge] 단계를 끝낸다.
-//       판정하지 못하면(gh 조회 실패는 빼고) 이 머지로 모든 단계가 끝나고 열린 PR·작업 중 worker·남은 일 줄이 없을 때만 마지막 PR 로 보고 닫는다
-//       (lib/pr/last-pr.ts 의 closeUnjudged. finish-pr.ts 도 같은 조건을 쓴다). 그 밖에는 이 머지의 단계와 pr 칸을 그대로 두고 다음 틱에 다시 판정한다.
+//       판정하지 못하면(gh 조회 실패는 빼고) 이 머지로 모든 단계가 끝나고 열린 PR·작업 중인 구현과 후속 worker·남은 일 줄이 없을 때만 마지막 PR 로 보고 닫는다
+//       (lib/pr/last-pr.ts 의 closeUnjudged. finish-pr.ts 도 이 함수를 쓰지만 작업 중인 리뷰와 검증도 센다). 그 밖에는 이 머지의 단계와 pr 칸을 그대로 두고 다음 틱에 다시 판정한다.
 //       pr 칸에 다른 열린 PR 이 있으면 같은 업무의 후속 PR 로 보고, 머지된 PR 의 단계와 열린 PR 의 [pr] 단계는 계속 반영한다.
 //       마일스톤 항목은 마지막 PR 이어도 done 지점 전이면 doing 으로 남아 잘못 본 값이 업무 완료로 번지지 않는다.
 //       마지막 PR 은 pr 칸에 두고 merged-pr 에도 적어 다음 틱에 다시 판정하지 않는다.
@@ -143,7 +143,7 @@ import type { DeployVerdict, RunRow } from "../core/deploy.ts"
 import { git, mainCheckout } from "../lib/git.ts"
 import { deliveryRequestItems } from "../lib/coordinator/requests.ts"
 import { PrLookup } from "../lib/pr/pr-lookup.ts"
-import { closeUnjudged, hasActiveWorker, judgeLastPr, rulesFrom } from "../lib/pr/last-pr.ts"
+import { closeUnjudged, hasActiveWorker, holdsClose, judgeLastPr, rulesFrom } from "../lib/pr/last-pr.ts"
 import { boardSettings, eventKinds, eventNumbers, hasPrGroup, prStages, stagesOf } from "../lib/board/milestones.ts"
 import {
   absorbedMergeOps,
@@ -309,7 +309,7 @@ const stepOp = (id: string, number: number | string): BoardOp => ({ kind: "step"
 //   laterPr      같은 업무의 뒤 PR 이 남았다
 //   openPr       이 저장소의 열린 PR. 상태를 읽지 못한 PR 도 열린 것으로 본다
 //   foreignPr    pr 칸에 남은 다른 저장소의 PR
-//   worker       작업 중 worker, 남은 워크트리나 브랜치
+//   worker       작업 중인 구현이나 후속 worker, 남은 워크트리나 브랜치. 리뷰와 검증 worker 는 어느 갈래에서도 닫기를 붙잡지 않는다(리뷰 항목은 rowsDone 이 따로 본다)
 //   note         남은 일 줄
 //   unmet        마지막 PR 인지 판정하지 못한 항목을 닫는 조건이 모자라다(lib/pr/last-pr.ts 의 closeUnjudged)
 //   request      연동 요청의 항목. PR 마무리가 닫는다
@@ -764,7 +764,9 @@ export function main(argv: string[]): number {
     const foreignPrs = foreignPrsOf(workerRows, isForeign)
     const absorbed = absorbedIds(item).length > 0
     const repBranch = currentBranch(activity, item)
-    const workerNow = (ends = workerEnds) => workerActivity(activity, item, { ends })
+    const workerNow = () => workerActivity(activity, item, { ends: workerEnds })
+    // 닫기를 붙잡는 worker. 리뷰와 검증은 세지 않는다
+    const closeWorker = (ends = workerEnds) => workerActivity(activity, item, { ends, counts: holdsClose })
     // 합친 항목을 이번 틱에 닫지 못하게 하는 남은 일. 이번에 끝내는 단계와 반영하는 PR, 머지되지 않고 닫힌 PR 은 뺀다
     const mergedLeft = (): string | null => {
       const known = new Set([...reflectedPrs(item), reflected?.pr, autoPr])
@@ -773,7 +775,7 @@ export function main(argv: string[]): number {
         {
           closing: [...stepNumbers([...cmds, ...after], id), ...(advance?.done ?? [])],
           prs: [...prNumbers(item.pr)].filter((one) => !known.has(one) && (foreignPrs.has(one) || stateFor(one) !== "CLOSED")),
-          working: workerNow().working,
+          working: closeWorker().working,
         },
       )
     }
@@ -1103,7 +1105,7 @@ export function main(argv: string[]): number {
                 openPr: openNumbers.length > 0,
                 foreignPr: foreignPending.length > 0,
                 note: hasNote(),
-                worker: workerNow().alive,
+                worker: closeWorker().alive,
                 doneAfter: !got.done,
                 reopened: got.ops.some((op) => op.kind === "step"),
               },
@@ -1144,7 +1146,7 @@ export function main(argv: string[]): number {
                 reflected = { pr: num, steps }
               }
               if (verdict?.last === null) {
-                const activeWorker = q.activeWorker(rows)
+                const activeWorker = q.activeWorker(rows.filter(holdsClose))
                 const allStepsWillBeDone = steps.length > 0 && steps.every((one) => one.done || stepNumbers(got.ops, id).includes(one.number))
                 const met = closeUnjudged(verdict, { rulesUnreadable, openPrs: openNumbers.length, activeWorker, remainingNote: hasNote(), reachedDone: got.done, allStepsDone: allStepsWillBeDone })
                 bases.push({ by: "unjudged", left: { unmet: !met } })
@@ -1195,7 +1197,7 @@ export function main(argv: string[]): number {
       } else if (item.status === "doing" && (!stages || absorbed)) {
         // 머리 주석의 「단계를 모두 끝낸 doing 항목」
         // 이번 틱에 끝나는 줄도 남은 것으로 본다. 닫기는 다음 틱에 한다
-        const worker = workerNow({})
+        const worker = closeWorker({})
         const steps = itemSteps(item)
         // PR 줄이 있는 항목은 줄이 모두 머지된 것이 마지막 단계가 끝난 것이다. 마지막 줄이 머지될 때 남아 있던 일반 단계를 나중에 끝내면 여기서 닫는다
         const stageFinished = hasPrRows(item) ? rowsItemDone(item, 0) : finalFeatureStageFinished(item, steps)
