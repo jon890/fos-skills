@@ -59,23 +59,23 @@ export const LAUNCH: HelpDoc = {
 export const SEND: HelpDoc = {
   command: "orch worker send",
   purpose:
-    "worker 에게 답이나 지시를 보내고 깨운다. 사용자가 정할 질문은 사용자에게 먼저 묻고, 고른 답을 그대로 보낸다. 질문의 답은 --reply-to, 무관한 지시는 --no-reply. 끝난 worker 에게는 --spec 으로 새 일만 준다. 끝난 worker 의 막힘에는 답하지 않는다(다시 깨어난다). orca orchestration worker-release 로 닫는다.",
+    "worker 에게 답이나 지시를 보내고 깨운다. 사용자가 정할 질문은 사용자에게 먼저 묻고, 고른 답을 그대로 보낸다. 질문의 답은 --reply-to, 무관한 지시는 --no-reply. 끝난 worker 에게는 --spec 으로 새 일만 준다. 끝난 worker 의 막힘에는 답하지 않는다. orca orchestration worker-release 로 닫는다.",
   args: "--dispatch <id> (--body <글> | --body-file <파일> | --spec <지시서>) [옵션]",
   options: [
-    DISPATCH,
+    ["--dispatch", "대상 dispatch 나 클라우드 작업 id"],
     ["--body, --body-file", "보낼 글. 결정 블록이 여럿이면 `D1=<답>` 을 블록 순서대로 한 줄씩. 사용자가 스펙을 확인했으면 `사용자 확인: YYYY-MM-DD`"],
     ["--reply-to", "답할 질문 id"],
     ["--no-reply", "질문에 연결하지 않는다"],
     ["--spec", "후속 지시서. 충돌과 리뷰 반영은 PR 을 만든 worker 에게"],
     ["--fix-pr", "PR 을 Draft 로 바꾸고 수정을 요청한다. 준비됨 보고가 Draft 를 푼다. 취소하면 직접 Ready 로 바꾼다"],
     ["--take-over", "--fix-pr 의 요청을 다른 worker 에게 넘긴다"],
-    ["--hold", "기다릴 조건. 다음 메시지까지 재촉하지 않는다. 오래 멈추려면 orch worker pause"],
+    ["--hold", "기다릴 조건. 다음 메시지까지 재촉하지 않는다"],
     ["--note, --origin", "--spec 에 붙일 말, returned 나 stopped"],
     ["--agent, --model, --effort", "새로 띄울 때의 조합"],
     RUN,
     NOT_MAIN,
   ],
-  exit: "0 전달했다, 1 거절이나 띄우기 실패, 2 사용법, 지시서 오류, 3 끝난 worker, 5 Orca 오류, 이어 띄우는 중이거나 다른 dispatch 가 이어받음, 6 한도 화면이나 선택 창",
+  exit: "0 전달했다, 1 거절이나 띄우기 실패, 2 사용법, 지시서 오류, 3 끝난 worker, 4 클라우드에 갔는지 모름, 5 Orca 오류, 이어 띄우는 중이거나 다른 dispatch 가 이어받음, 6 한도 화면이나 선택 창",
 }
 
 export const SCREEN: HelpDoc = {
@@ -182,7 +182,7 @@ export const WAIT_LIST: HelpDoc = {
 export const CLOUD_LIST: HelpDoc = {
   command: "orch worker cloud-list",
   purpose:
-    "클라우드 세션에서 도는 작업과 끝난 작업의 시작 시각, 세션 주소, PR 을 낸다. 메인 저장소에서 부르면 함께 맡은 저장소(pipeline.main_repos)의 작업도 끝에 저장소 이름을 붙여 낸다. 맡아 도는 상주 루프가 없는 저장소의 끝나지 않은 작업은 `맡은 상주 루프 없음` 으로 낸다. 끝난 작업이면 그 저장소에서 cloud-done 을 부른다. 10분이 지나도 원격에 브랜치가 없는 작업에는 `시작 확인 안 됨` 과 글을 다시 보낸 횟수, 다음 시각을 붙인다. 세션 주소는 커밋과 PR 에 적지 않는다.",
+    "클라우드 세션에서 도는 작업과 끝난 작업의 시작 시각, 세션 주소, PR 을 낸다. 메인 저장소에서 부르면 함께 맡은 저장소(pipeline.main_repos)의 작업도 끝에 저장소 이름을 붙여 낸다. 맡아 도는 상주 루프가 없는 저장소의 끝나지 않은 작업은 `맡은 상주 루프 없음` 으로 낸다. 끝난 작업이면 그 저장소에서 cloud-done 을 부른다. 10분이 지나도 원격에 브랜치가 없는 작업에는 `시작 확인 안 됨` 과 글을 다시 보낸 횟수, 다음 시각을 붙인다. 도는 세션에 보낸 지시가 있으면 마지막 것의 종류, 시각, 결과를 붙인다. 세션 주소는 커밋과 PR 에 적지 않는다.",
   args: "[--json] [--repo DIR]",
   options: [["--json", "JSON 으로 낸다. repo 칸이 작업의 저장소다"], REPO],
   exit: "0 성공, 1 읽지 못한 기록이 있다. 읽은 저장소의 작업은 낸다",
