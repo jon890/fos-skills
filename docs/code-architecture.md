@@ -288,6 +288,7 @@ orch 명령은 보드 편집 명령을 띄우지 않고 `store.ts` 의 함수를
 | 충돌 판정 | `lib/git.ts` 의 merge-tree 한 벌. 사용처는 `lib/pr/conflicts.ts` 머리 주석이 소유한다 | 없음 |
 | 충돌한 PR | 기존 worker 에게 base 를 합치라는 지시. 끝난 dispatch 는 남은 터미널에 후속 지시서로 이어 쓴다. 이어 쓰지 못하면 알림 | 없음 |
 | 뒤처진 ready PR 미리 최신화 | 틱의 최신화(`lib/queue/refresh.ts`), 머지 큐의 차례 기록(`lib/queue/queue-turn.ts`) | `pipeline.refresh_slots`, `pipeline.refresh_worker_paths`, `queue.*` |
+| 멈춘 PR 알림 | 틱의 `loop/steps/stuck-prs.ts`(이유와 다시 보낼지 판정은 `core/stuck-prs.ts`). 알리기만 하고 PR 을 바꾸지 않는다 | 없음 |
 | 질문 감시 | 루프의 틱과 `orch-loop.ts` | `worker-question.ts` |
 | 무거운 검사 대기열 | `heavy-slot.ts` | `heavy.*` 분류 정규식과 `wait_idle` |
 | 큐 옵션 | `queue` 절 | 검증 본문은 `verify-merged.ts` |

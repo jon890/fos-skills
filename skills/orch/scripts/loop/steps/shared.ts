@@ -96,13 +96,15 @@ export type OwnPr = {
   rollup: unknown
   // PR 을 만든 시각. 읽지 못했으면 빈 문자열이다. 클라우드 작업의 PR 을 브랜치로 찾을 때만 쓴다
   createdAt?: string
+  // 마지막으로 갱신된 시각(커밋, 댓글, 리뷰, Draft 전환). 읽지 못했으면 빈 문자열이다. 멈춘 PR 알림(stuck-prs.ts)이 쓴다
+  updatedAt?: string
 }
 
 // 내 PR 이 아닌 열린 PR. 봇 PR 단계(bot-prs.ts)와 외부 PR 감시(external-prs.ts)만 쓴다. createdAt, updatedAt 을 읽지 못했으면 빈 문자열이다
 export type OtherPr = { number: number; author: string; branch: string; head: string; draft: boolean; createdAt: string; updatedAt: string; url: string }
 
-// full 은 조회 한도까지 찬 목록이다. 없는 PR 을 닫혔다고 보지 않는다
-export type Prs = { ok: true; mine: OwnPr[]; others?: OtherPr[]; full?: boolean } | { ok: false; error: string }
+// full 은 조회 한도까지 찬 목록이다. 없는 PR 을 닫혔다고 보지 않는다. at 은 목록을 읽은 시각(ms)이다
+export type Prs = { ok: true; mine: OwnPr[]; others?: OtherPr[]; full?: boolean; at?: number } | { ok: false; error: string }
 
 // loop.json 의 ci 에서 형식이 맞는 항목만 남긴다
 export function ciEntries(value: unknown): Record<string, CiEntry> {
