@@ -9,7 +9,7 @@
 //     1. PR 이 MERGED 가 될 때까지 기다린다(--merge-timeout). 머지 없이 닫히면 FINISH-FAIL 이다
 //        기다리는 동안 다시 돌기 표시가 들어오면(merge-with-finish 가 같은 PR 을 다시 걸었다) 표시를 지우고 기한을 그때부터 다시 잰다(--pid-file 일 때만)
 //        fork PR(isCrossRepository)이면 단계 2 의 알림, 단계 4 의 워크트리와 브랜치 정리, 단계 7 의 브랜치 지시서 옮기기를 건너뛰고
-//        보드 항목도 브랜치로 찾지 않는다. 브랜치 이름이 같은 이 컴퓨터의 worker 는 이 PR 과 상관없다
+//        보드 항목도 브랜치로 찾지 않는다. 단계 6 의 판정도 브랜치 이름을 보지 않고 제목과 보드의 업무 번호로만 한다. 브랜치 이름이 같은 이 컴퓨터의 worker 는 이 PR 과 상관없다
 //        머지된 것을 gh 로 직접 확인한 뒤에야 정리한다. 머지 직후 `cleanup-sweep.ts` 는 GitHub 상태가 아직
 //        반영되지 않아 「살아 있는 터미널」 로 건너뛰고 워크트리를 남긴 적이 있다
 //     2. 그 PR 브랜치의 워크트리에 살아 있는 dispatch(lib/worker/workers.ts 의 workerFor, LIVE_DISPATCH)가 있으면
@@ -688,9 +688,15 @@ function judgeLast(args: Args, repo: string, merged: Merged, taskRef: string | n
   if (args.complete) return { last: true, known: true, retry: false, reason: "--complete 로 지정", prs: [], specs: [], number: null }
   if (args.intermediate) return { last: false, known: true, retry: false, reason: "--intermediate 로 지정", prs: [], specs: [], number: null }
   const rules = { taskPattern: args.taskPattern, specTaskPattern: args.specTaskPattern, specsDir: args.specsDir ? specsDirOf(args, repo) : null }
-  const verdict = judgeLastPr(repo, { number: args.pr, title: merged.title, branch: merged.branch, head: typeof merged.pr.head === "string" ? merged.pr.head : undefined, taskRef }, rules, {
-    fresh: true,
-  })
+  // fork PR 의 브랜치 이름은 이 저장소의 브랜치와 상관없다. 넘기면 이름이 같은 로컬 브랜치의 커밋이나 지시서를 이 PR 의 것으로 본다
+  const verdict = judgeLastPr(
+    repo,
+    { number: args.pr, title: merged.title, branch: merged.fork ? "" : merged.branch, head: typeof merged.pr.head === "string" ? merged.pr.head : undefined, taskRef },
+    rules,
+    {
+      fresh: true,
+    },
+  )
   return { last: verdict.last === true, known: verdict.last !== null, retry: verdict.retry, reason: verdict.reason, prs: verdict.prs, specs: verdict.specs, number: verdict.number }
 }
 

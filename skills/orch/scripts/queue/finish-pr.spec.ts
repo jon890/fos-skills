@@ -2616,6 +2616,21 @@ describe("finish-pr 머지 알림", { concurrency: 4 }, () => {
     assert.equal(lastLine(r), "FINISH-DONE")
   })
 
+  test("fork 의 main 에서 온 PR 은 로컬 main 의 새 커밋을 남은 일로 보지 않는다", async (t) => {
+    const c = setup(t)
+    // 로컬 main 은 이 PR 의 head 뒤에 커밋이 하나 더 있다
+    Object.assign(c.state.pr, { branch: "main", head: c.merge })
+    const r = await c.finish(
+      ["--task-pattern", PATTERN],
+      {},
+      "77",
+      withPrFacts(() => ({ isCrossRepository: true })),
+    )
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, "마지막 PR 판정: 마지막(")
+    lacks(r.stdout, "로컬 브랜치에 PR 뒤 커밋")
+  })
+
   test("머지를 알린 뒤 시간이 지나도 작업 중인 worker 는 멈추지 않고 남았다고 알린다", async (t) => {
     const c = setup(t)
     stuck(c, "working")
