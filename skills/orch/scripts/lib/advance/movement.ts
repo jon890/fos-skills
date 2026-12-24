@@ -46,6 +46,7 @@
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { worktreeOf, judgeWorker, openRows, pendingStep, stalledStages, idleNotices as compareIdle, readRecords as readMovement } from "../../core/movement.ts"
 import type { IdleRecord as CoreIdleRecord, Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict } from "../../core/movement.ts"
+import { absorbedIds } from "../../core/board-details.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { objectOr } from "../../core/json.ts"
 import { firstPendingStep, mayHaveStepMark } from "./auto-advance.ts"
@@ -336,7 +337,7 @@ export function collectBoardMovement(
     const queued = launchWaits(repo).filter((row) => !row.outcome)
     // 클라우드 작업에는 worker 줄이 없다. 기한 지남은 CLOUD-OVERDUE 가 따로 알린다
     const clouded = new Set(unfinishedClouds(repo).map((row) => row.item))
-    const waiting = items.filter((item) => !clouded.has(item.id as string))
+    const waiting = items.filter((item) => ![item.id as string, ...absorbedIds(item)].some((id) => clouded.has(id)))
     const idleItems = idleBoardItems(waiting, context.idleLive, branches, queued, (id, step) => steps.get(id)?.launches ?? stepLaunches(repo, id, step))
     return { stages, idleItems }
   } catch (e) {

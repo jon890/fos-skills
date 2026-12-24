@@ -150,6 +150,16 @@ describe("board-release", () => {
     assert.match(r.result.stdout, /board-release: in$/m)
   })
 
+  test("합친 항목(absorbed 칸)은 릴리스 단계만 끝내고 앞의 수동 단계와 남은 일 줄을 남긴다", async () => {
+    states["100"] = { state: "MERGED", mergeCommit: { oid: commits.release }, headRefOid: commits.release }
+    states["7"] = { state: "MERGED", mergeCommit: { oid: commits.feature } }
+    const details = [step("1. 문서 확인", false), step("2. PR 머지", true), step("3. 릴리스", false), step("남은 일: PR #6", false)]
+    const r = await release([{ id: "a", status: "doing", absorbed: ["b"], "merged-pr": 7, pr: 7, stages: "merge=2,release=3", details }], ["--release", "100"])
+    assert.equal(r.code, 0, r.result.stderr)
+    assert.equal(r.board.a.status, "doing")
+    assert.deepEqual(r.board.a.details, [details[0], details[1], step("3. 릴리스", true), details[3]])
+  })
+
   test("끝나지 않은 후속 묶음 단계가 있어도 수동 단계로 세지 않고 릴리스 반영이 done 으로 바꾼다", async () => {
     states["100"] = { state: "MERGED", mergeCommit: { oid: commits.release }, headRefOid: commits.release }
     states["7"] = { state: "MERGED", mergeCommit: { oid: commits.feature } }

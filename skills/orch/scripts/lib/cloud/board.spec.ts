@@ -51,6 +51,15 @@ test("이미 있는 항목에는 빈 브랜치 칸만 채우고 제목과 다른
   )
 })
 
+test("기다리는 동안 다른 항목에 합쳐진 작업은 흡수한 항목에 적고 새 항목을 만들지 않는다", () => {
+  board({ id: "merged", title: "합친 항목", status: "doing", progress: "0/1", absorbed: ["feat-a"] })
+  assert.equal(item("new: true", "feat-a"), "merged")
+  assert.deepEqual(
+    rows().map((row) => [row.id, row.branch]),
+    [["merged", "feat/a"]],
+  )
+})
+
 test("본문의 이슈는 보드에 연결된 것, 이슈 기록, 띄울 때 저장한 주소 차례로 고른다", () => {
   const pick = (id: string | null, key: string | null) => world.run(() => cloudIssue(world.repo, id, { key, issue: SAVED }))
   board({ id: "feat-a", title: "a", status: "doing", issue: ISSUE })

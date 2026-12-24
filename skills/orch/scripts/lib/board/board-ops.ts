@@ -2,10 +2,10 @@
 // 보드 저장소의 동작 타입과 단계 표시 파서를 쓰는 코드는 여기 둔다.
 // 설계: docs/features/board/board-store/design.md 「orch 호출부가 바뀌는 꼴」.
 import { linesRev, prRowsRev } from "../../../../../modules/work-board/item.ts"
-import { find, type AutoFlag, type BoardOp } from "../../../../../modules/work-board/ops.ts"
+import { find, hasOpenNext, stepsOf, type AutoFlag, type BoardOp, type Item } from "../../../../../modules/work-board/ops.ts"
 import type { PurePlan } from "../../../../../modules/work-board/store.ts"
-import { detailLines, detailText, prNumbers, prSteps, withNote, type BoardDetail, type BoardItem, type BoardStep } from "../../core/board.ts"
-import type { WorkerRow } from "../../core/board-workers.ts"
+import { NOTE, detailLines, detailText, prNumbers, prSteps, reflectedPrs, withNote, type BoardDetail, type BoardItem, type BoardStep } from "../../core/board.ts"
+import { boardWorkerRows, type WorkerRow } from "../../core/board-workers.ts"
 import { advanceSteps, mergedList, prMergeEditLines } from "../../core/milestones.ts"
 import type { StageKind, Stages } from "../../core/board-pr-stages.ts"
 import type { LinkPlan } from "../../core/feature-link.ts"
@@ -17,6 +17,12 @@ export function mergeWaitStep(step: BoardStep, pr: string): boolean {
   if (mark?.mark !== "wait") return false
   const merge = /^(?:PR\s+)?#([1-9]\d*)\s+(?:머지|merge)$/i.exec(mark.condition ?? "")
   return merge?.[1] === pr
+}
+
+// 조건에 그 항목 id 를 적은 [wait] 단계인가. 요청의 답을 기다리는 단계를 요청 항목 id 로 알아본다
+export function waitsForItem(text: string, id: string): boolean {
+  const mark = parseStepMark(text)
+  return mark?.mark === "wait" && (mark.condition ?? "").split(/[^\w.-]+/).includes(id)
 }
 
 // 일반 단계는 근거 괄호 밖의 번호를 본다. wait 단계는 조건 전체가 그 PR 머지를 가리켜야 한다.
@@ -85,6 +91,20 @@ export function sameLinesPlan(id: string, rev: string, ops: BoardOp[], prRev?: s
   }
 }
 
+// 항목에 남은 일. 없으면 null 이고 닫아도 된다. 합친 항목(absorbed 칸)을 닫는 모든 경로와 아침 정리가 이것 하나로 정한다.
+// 이번에 끝낼 단계는 closing 으로 뺀다. prs 는 남은 PR, working 은 작업 중 worker 가 있는지다. 주지 않으면 항목의 칸만 보고 정한다
+export function leftWork(item: Item, opts: { closing?: Iterable<number>; prs?: string[]; working?: boolean } = {}): string | null {
+  const closing = new Set(opts.closing)
+  const { steps, outside } = stepsOf(item)
+  const reflected = reflectedPrs(item)
+  if (item.status === "decide") return "정할 것이 남았다"
+  if (steps.some((step) => !step.done && !closing.has(step.number))) return "끝나지 않은 단계가 있다"
+  if (outside.some(({ line }) => line.text.startsWith(NOTE))) return "남은 일 줄이 있다"
+  if (hasOpenNext(item)) return "번호 단계 밖의 다음 할 일이 있다"
+  if ((opts.prs ?? [...prNumbers(item.pr)].filter((pr) => !reflected.has(pr))).length > 0) return "반영하지 않은 PR 이 있다"
+  return (opts.working ?? boardWorkerRows(item).some((row) => row.status === "working")) ? "worker 가 작업 중이다" : null
+}
+
 // 사건 하나로 끝낼 동작(core/milestones.ts 의 advanceSteps). done 이면 단계를 끝낸 뒤 done 으로 바꾸고 worktree 칸을 비운다
 export function advanceOps(id: string, steps: BoardStep[], stages: Stages, reached: StageKind, opts: Parameters<typeof advanceSteps>[3]): { ops: BoardOp[]; done: boolean } {
   // 확인 대기([wait]) 판정은 단계 표시 파서가 있는 이쪽이 맡는다. core 는 호출자가 알린 줄만 남긴다
@@ -95,7 +115,7 @@ export function advanceOps(id: string, steps: BoardStep[], stages: Stages, reach
 }
 
 // 머지된 PR 을 stages 가 있는 항목에 반영하는 동작. board-sync.ts, finish-pr.ts, board-release.ts 가 함께 쓴다.
-//   - 하위 항목의 남은 일 줄을 note 로 바꾼다(마지막 PR 이면 지운다)
+//   - 하위 항목의 남은 일 줄을 note 로 바꾼다(마지막 PR 이면 지운다). note 가 undefined 면 그 줄을 그대로 둔다
 //   - reached(merge 나 deploy)까지의 단계를 끝낸다(advanceOps)
 //   - 마지막 PR 이면 pr 칸을 두고 merged-pr 에도 적는다. pr 칸에 남겨 릴리스 확인(board-release.ts)과 배포 확인이 찾게 하고,
 //     merged-pr 에 적어 다음 틱에 다시 판정하지 않게 한다
@@ -106,11 +126,11 @@ export function mergedOps(
   stages: Stages,
   pr: string,
   reached: StageKind,
-  opts: { last: boolean; doneAfter: StageKind | null; note: string | null; remaining?: string[]; kinds?: Map<number, StageKind> },
+  opts: { last: boolean; doneAfter: StageKind | null; note: string | null | undefined; remaining?: string[]; kinds?: Map<number, StageKind> },
 ): { ops: BoardOp[]; done: boolean } {
   const id = String(item.id)
   const details = (Array.isArray(item.details) ? item.details : []) as BoardDetail[]
-  const next = withNote(details, opts.last ? null : opts.note)
+  const next = opts.note === undefined ? details : withNote(details, opts.last ? null : opts.note)
   const same = next.length === details.length && next.every((d, i) => detailText(d) === detailText(details[i]))
   const advanced = advanceOps(id, steps, stages, reached, {
     last: opts.last,
@@ -129,6 +149,22 @@ export function mergedOps(
   }
 }
 
+// 합친 항목(absorbed 칸이 있다)에 머지를 반영하는 동작. board-sync.ts 와 finish-pr.ts 가 함께 쓴다.
+// 마지막 PR 인지 보지 않고, 그 PR 의 묶음과 글에 그 PR 을 적은 단계만 끝낸다. 남은 일 줄은 다른 작업의 것일 수 있어 그대로 둔다.
+// 여기서는 닫지 않는다. board-sync 가 다음에 남은 일(leftWork)이 없는 것을 보고 닫는다
+export function absorbedMergeOps(
+  item: BoardItem | Record<string, unknown>,
+  steps: BoardStep[],
+  stages: Stages,
+  pr: string,
+  opts: { doneAfter: StageKind | null; remaining: string[]; kinds: Map<number, StageKind> },
+): BoardOp[] {
+  const { ops } = mergedOps(item, steps, stages, pr, "merge", { ...opts, last: false, note: undefined })
+  const closing = new Set(ops.flatMap((op) => (op.kind === "step" ? [Number(op.number)] : [])))
+  const named = mergePrSteps(steps, pr).filter((number) => !closing.has(number))
+  return [...ops.slice(0, -1), ...named.map((number): BoardOp => ({ kind: "step", id: String(item.id), number: String(number) })), ops.at(-1)!]
+}
+
 // [pr] 단계가 없는 묶음의 머지 줄에 그 PR 번호를 적는 step-edit 동작(core/milestones.ts 의 prMergeEditLines)
 export function prMergeOps(item: BoardItem | Record<string, unknown>, prs: string[]): Extract<BoardOp, { kind: "step-edit" }>[] {
   return prMergeEditLines(item, prs).map((edit) => ({ kind: "step-edit", id: String(item.id), number: String(edit.number), text: edit.text }))
@@ -136,9 +172,9 @@ export function prMergeOps(item: BoardItem | Record<string, unknown>, prs: strin
 
 // 중간 PR 을 옛 단계 항목(stages 칸이 없다)에 반영하는 동작. 남은 일 줄을 바꾸고, 그 PR 의 단계를 끝내고, pr 칸을 비우고 merged-pr 에 쌓는다.
 // merged-pr 에 적은 PR 은 board-sync 가 다시 연결하지도 다시 판정하지도 않는다. 남은 일 줄이 단계가 아니라 단계 번호는 그대로다.
-// merged 는 항목의 지금 merged-pr 칸이다. 업무 하나에 중간 PR 이 여럿이면 앞 PR 을 지우지 않고 뒤에 더한다
-export function intermediateOps(id: string, details: BoardDetail[], steps: BoardStep[], pr: string, note: string | null, merged: unknown = null): BoardOp[] {
-  const next = withNote(details, note)
+// note 가 undefined 면 남은 일 줄을 그대로 둔다. merged 는 항목의 지금 merged-pr 칸이다. 업무 하나에 중간 PR 이 여럿이면 앞 PR 을 지우지 않고 뒤에 더한다
+export function intermediateOps(id: string, details: BoardDetail[], steps: BoardStep[], pr: string, note: string | null | undefined, merged: unknown = null): BoardOp[] {
+  const next = note === undefined ? details : withNote(details, note)
   const same = next.length === details.length && next.every((d, i) => d === details[i])
   return [
     ...(same ? [] : [{ kind: "set", id, detail: detailLines(next) } as BoardOp]),

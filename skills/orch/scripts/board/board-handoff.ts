@@ -88,6 +88,7 @@ import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssu
 import { senderOf } from "../core/message-fields.ts"
 import { featureStageOfLine, featureStageText, parseFeatureStages } from "../core/feature-stages.ts"
 import { prRowsOf } from "../../../../modules/work-board/pr-rows.ts"
+import { absorbedIds } from "../core/board-details.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
 import { hasVerification } from "../core/verification.ts"
 import type { BranchRecord } from "../core/verification.ts"
@@ -388,9 +389,10 @@ function saveVerifications(env: Env, m: HandoffMessage, messageId: string): bool
 export type SendResult = { code: 0 | 1; id: string | null }
 
 // 클라우드에서 도는 작업은 worker 줄이 없다. 넘기면 받은 맥이 같은 일을 다시 시작한다
-function refuseCloud(repo: string, itemId: string): void {
-  const row = unfinishedClouds(repo).find((entry) => entry.item === itemId)
-  if (row) throw new Refused(`${itemId} 에 클라우드에서 끝나지 않은 작업(${row.id}, ${row.state})이 있다. PR 이 끝나거나 \`orch worker cloud-done --id ${row.id}\` 로 끝낸 뒤 넘긴다`)
+function refuseCloud(repo: string, item: Record<string, unknown>): void {
+  const ids = [item.id, ...absorbedIds(item)]
+  const row = unfinishedClouds(repo).find((entry) => entry.item !== null && ids.includes(entry.item))
+  if (row) throw new Refused(`${item.id} 에 클라우드에서 끝나지 않은 작업(${row.id}, ${row.state})이 있다. PR 이 끝나거나 \`orch worker cloud-done --id ${row.id}\` 로 끝낸 뒤 넘긴다`)
 }
 
 // 인계를 보낸다. 기록을 남기기 전의 거절은 Refused 로 던지고, 기록을 남긴 뒤의 실패는 HANDOFF-REFUSED 줄과 code 1, 인계 번호로 돌려준다.
@@ -413,7 +415,7 @@ export function sendHandoff(env: Env, itemId: string, on: string, summary: strin
     if (summary === undefined) throw new Refused("--summary 로 지금까지 한 일과 다음 일을 한 문단으로 적는다")
     const problem = summaryProblem(summary)
     if (problem) throw new Refused(problem)
-    refuseCloud(env.repo, itemId)
+    refuseCloud(env.repo, item)
     // 사람 없는 인스턴스는 걸린 글을 사람이 잡아 줄 수 없다. 낱말 목록이 없으면 요약을 검사한 것으로 보지 않는다
     if (unattended() && readListedWords().length === 0) throw new Refused("사람 없는 인스턴스인데 비공개 낱말 목록이 없어 인계 요약을 보내지 않는다")
     const rows = Array.isArray(item.workers) ? (item.workers as Array<Record<string, unknown>>) : []
@@ -536,7 +538,7 @@ function prepareHandoff(env: Env, itemId: string, on: string | undefined, cancel
     say(`HANDOFF-PREPARED ${itemId} ${preparing.id} ${peer.environment}`)
     return 0
   }
-  refuseCloud(env.repo, itemId)
+  refuseCloud(env.repo, item)
   if (active.length > 0) throw new Refused(`${itemId} 에 끝나지 않은 인계 ${active[0].id} 가 있다`)
   const record: HandoffRecord = {
     version: 1,

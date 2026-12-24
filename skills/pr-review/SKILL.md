@@ -1,16 +1,16 @@
 ---
 name: pr-review
 description: |
-  PR 리뷰를 쓰고, 달린 리뷰를 코드에 반영한다. 다른 사람의 PR 은 리뷰만 등록하고, 내 PR 은 달린 리뷰를 고쳐 푸시한 뒤 회신하고 스레드를 닫는다.
+  PR 리뷰를 쓰고, 달린 리뷰를 코드에 반영한다. 다른 사람의 PR 은 리뷰만 등록하고, 내 PR 은 새로 리뷰하거나 달린 리뷰를 받아 고치고 푸시한다.
   "/pr-review", "PR 리뷰해줘", "코드 리뷰 해줘", "이 PR 봐줘", "리뷰 남겨줘", "리뷰 댓글 달아줘", "리뷰 반영", "PR 리뷰 수정", "리뷰 댓글 처리", "봇 코멘트 반영", 옛 이름 "/review-fix" 같은 요청에 쓴다.
   PR 이 없는 변경의 리뷰, PR 만들기와 머지에는 쓰지 않는다.
 metadata:
-  version: "0.4.1"
+  version: "0.6.0"
 ---
 
 # pr-review
 
-**목표: 다른 사람의 PR 에는 근거 있는 리뷰를 등록하고, 내 PR 은 달린 리뷰를 반영해 머지할 수 있게 만든다.**
+**목표: 다른 사람의 PR 에는 근거 있는 리뷰를 등록하고, 내 PR 은 리뷰의 지적을 고쳐 머지할 수 있게 만든다.**
 
 ## 시작
 
@@ -23,7 +23,7 @@ gh pr diff "$PR" --name-only | node "$PLAN_SKILL_DIR/scripts/overlay_paths.ts" -
 ```
 
 명령은 대상 저장소 루트에서 돌린다. `$SKILL_DIR` 은 이 스킬 폴더, `$PLAN_SKILL_DIR` 은 형제 `$SKILL_DIR/../plan` 이다.
-`search` 순서대로 설정 파일을 읽는다. 무엇을 읽는지는 길마다 다르다.
+`search` 순서대로 길마다 정한 설정 파일을 읽는다.
 
 ## 길 고르기
 
@@ -34,7 +34,7 @@ gh pr diff "$PR" --name-only | node "$PLAN_SKILL_DIR/scripts/overlay_paths.ts" -
 | 지시서가 리뷰 등록만 맡겼다 | 리뷰 작성 | [write.md](references/write.md) |
 | 다른 사람의 PR 이다 | 리뷰 작성 | [write.md](references/write.md) |
 | 내 PR 이고 달린 리뷰를 반영한다 | 반영 | [fix.md](references/fix.md) |
-| 내 PR 이고 새로 리뷰한다 | 리뷰 작성 | [write.md](references/write.md) |
+| 내 PR 이고 새로 리뷰한다 | 새 리뷰 | [self-review.md](references/self-review.md) |
 
 옛 이름 `review-fix` 는 반영 길이고, 그 스킬의 `severity.md` 는 `fix.md` 로 바뀌었다.
 

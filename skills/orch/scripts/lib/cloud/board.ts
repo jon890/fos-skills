@@ -6,7 +6,7 @@ import { boardPath } from "../board/board-file.ts"
 import { defaultMilestones, defaultSteps, needsReopen, readBoard, reopened, specTitle, taskRefOf } from "../board/board.ts"
 import { writeBoard } from "../board/board-file.ts"
 import { linkPreparedIssue, readIssues } from "../board/issues.ts"
-import { prNumbers } from "../../core/board.ts"
+import { itemById, prNumbers } from "../../core/board.ts"
 import { specSteps } from "../../core/milestones.ts"
 import { optionValue } from "../args.ts"
 import { readSpecFrontmatter, type SpecFrontmatter } from "../spec/spec-frontmatter.ts"
@@ -19,7 +19,7 @@ function write(repo: string, op: Parameters<typeof writeBoard>[1]): void {
 
 export function boardItemOf(repo: string, id: string | null): Record<string, unknown> | undefined {
   if (id === null || !existsSync(boardPath(repo))) return undefined
-  return readBoard(boardPath(repo)).find((row) => row.id === id) as Record<string, unknown> | undefined
+  return itemById(readBoard(boardPath(repo)), id) as Record<string, unknown> | undefined
 }
 
 // 지시서의 보드 항목을 찾거나 만들고 브랜치를 적는다. 보드에 두지 않는 지시서이거나 보드가 없으면 null 이다.
@@ -28,8 +28,10 @@ export function cloudBoardItem(repo: string, input: { meta: SpecFrontmatter; tex
   const { meta, text, branch, known, name } = input
   if (meta.board.none || !existsSync(boardPath(repo))) return null
   const items = readBoard(boardPath(repo))
-  const id = meta.board.id ?? known ?? name
-  const item = items.find((row) => row.id === id)
+  const asked = meta.board.id ?? known ?? name
+  // 기다리는 동안 다른 항목에 합쳐졌으면 흡수한 항목에 적는다
+  const item = itemById(items, asked)
+  const id = String(item?.id ?? asked)
   if (item && needsReopen(item, meta.board.id !== undefined, branch)) {
     const { fields, detail } = reopened(item, specSteps(text) ?? defaultSteps(repo))
     write(repo, [{ kind: "set", id, status: "doing", fields: { ...fields, branch }, detail }])

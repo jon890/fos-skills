@@ -165,7 +165,7 @@ import { markFinishStarted, markMergedAt } from "../lib/queue/finish-marks.ts"
 import { recordUnmatched } from "../lib/board/board-unmatched.ts"
 import { featureMergePlan, isFeatureItem } from "../core/feature-stages.ts"
 import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines, type FeatureAdvance } from "../lib/board/feature-advance.ts"
-import { prNumbers, NOTE, detailText, reflectedPrs } from "../core/board.ts"
+import { absorbedIds, itemById, prNumbers, NOTE, detailText, reflectedPrs } from "../core/board.ts"
 import { withoutEvidence } from "../core/evidence.ts"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { boardWorkerRows } from "../core/board-workers.ts"
@@ -174,7 +174,7 @@ import { matchBoardItems } from "../core/merge-readiness.ts"
 import { hasEventTags, findBoardItems, itemsOfRepo, noteLine, readBoard, boardSteps } from "../lib/board/board.ts"
 import { linesRev, prRowsRev } from "../../../../modules/work-board/item.ts"
 import type { BoardOp } from "../../../../modules/work-board/ops.ts"
-import { intermediateOps, mergePrSteps, mergedOps, rewriteFirst, sameLinesPlan, withAutoOps } from "../lib/board/board-ops.ts"
+import { absorbedMergeOps, intermediateOps, mergePrSteps, mergedOps, rewriteFirst, sameLinesPlan, withAutoOps } from "../lib/board/board-ops.ts"
 import { writeBoard, boardPath } from "../lib/board/board-file.ts"
 import type { BoardDetail, BoardStep } from "../lib/board/board.ts"
 import { conflictSpecFiles } from "../lib/pr/conflicts.ts"
@@ -749,6 +749,15 @@ function missingItemLine(repo: string, file: string, pr: string): string | null 
   return `보드에서 이 저장소의 PR ${pr} 항목을 찾지 못했다${same.length ? `. 번호가 같은 다른 저장소의 항목은 뺐다: ${same.join(", ")}` : ""}`
 }
 
+// --board-id 로 준 항목. 합치기 전의 id 면 그 id 를 흡수한 항목이다
+function givenItem(args: Args, repo: string, id: string): string {
+  try {
+    return String(itemById(readBoard(boardPath(repo, args.board)), id)?.id ?? id)
+  } catch {
+    return id
+  }
+}
+
 // 머리 주석의 「보드 항목」 에서 찾은 항목. 없거나 둘 이상이면 null 이고, 어느 쪽인지 알린다
 function pickBoardItem(args: Args, repo: string, branch: string, worktree: string | null): { id: string; by: "pr" | "branch"; row?: string } | null {
   const found = findBoardItems(boardPath(repo, args.board), args.pr, branch, worktree, repo)
@@ -883,22 +892,31 @@ function setBoardLegacy(args: Args, repo: string, item: string, verdict: Verdict
     (row, steps) => {
       const unjudged = !verdict.known && !verdict.retry
       const numbered = mergePrSteps(steps, args.pr)
-      const sole = unjudged ? soleOpenStep(steps) : null
+      const absorbed = absorbedIds(row).length > 0
+      const sole = unjudged && !absorbed ? soleOpenStep(steps) : null
       const matched = sole === null ? numbered : [sole]
       const stepsDone = steps.every((step) => step.done || matched.includes(step.number))
       // 단계가 없는 항목은 끝났다는 근거가 없다. board-sync 의 미판정 경로처럼 단계가 하나 이상일 때만 닫는다
-      const remaining = managed || unjudged ? otherPrs(repo, row, args.pr) : []
+      const remaining = managed || unjudged || absorbed ? otherPrs(repo, row, args.pr) : []
       const closing = unjudged && steps.length > 0 && closeUnjudgedItem(args, verdict, row, own, remaining, true, stepsDone)
-      const last = mode.allowClose && (verdict.last || closing) && (!managed || remaining.length === 0)
+      // 합친 항목은 마지막 PR 인지 보지 않고 이 PR 의 단계만 끝낸다. 남은 일이 없으면 board-sync 가 닫는다
+      const last = !absorbed && mode.allowClose && (verdict.last || closing) && (!managed || remaining.length === 0)
       const done = last && stepsDone
-      const cmds = intermediateOps(item, (Array.isArray(row.details) ? row.details : []) as BoardDetail[], steps, args.pr, last ? null : noteLine(verdict.prs, verdict.specs), row["merged-pr"])
+      const cmds = intermediateOps(
+        item,
+        (Array.isArray(row.details) ? row.details : []) as BoardDetail[],
+        steps,
+        args.pr,
+        absorbed ? undefined : last ? null : noteLine(verdict.prs, verdict.specs),
+        row["merged-pr"],
+      )
       // 번호 없는 단계는 항목을 닫을 때만 끝낸다. 닫지 않으면 지금처럼 둔다
       if (sole !== null && done) cmds.splice(cmds.length - 1, 0, { kind: "step", id: item, number: String(sole) })
       // 마지막 동작이 pr 칸을 비우는 set 이다. 다른 PR 이 남았으면 그 PR 들을 둔다
       const keep = cmds.at(-1)!
-      if (managed && remaining.length > 0 && keep.kind === "set") cmds[cmds.length - 1] = { ...keep, fields: { ...keep.fields, pr: remaining.join(", ") } }
+      if ((managed || absorbed) && remaining.length > 0 && keep.kind === "set") cmds[cmds.length - 1] = { ...keep, fields: { ...keep.fields, pr: remaining.join(", ") } }
       if (done) cmds.push({ kind: "set", id: item, status: "done", fields: { worktree: "" } })
-      else cmds.push({ kind: "set", id: item, status: "doing" })
+      else if (!absorbed || row.status !== "decide") cmds.push({ kind: "set", id: item, status: "doing" })
       return { cmds, value: done ? ("done" as const) : ("doing" as const) }
     },
     mode.preview,
@@ -924,6 +942,9 @@ function setBoardMilestone(args: Args, repo: string, item: string, stages: Stage
     item,
     (row, steps) => {
       const remaining = otherPrs(repo, row, args.pr)
+      // 합친 항목은 마지막 PR 인지 보지 않고 이 PR 의 단계만 끝낸다. 남은 일이 없으면 board-sync 가 닫는다
+      if (absorbedIds(row).length > 0)
+        return { cmds: absorbedMergeOps({ ...row, id: item }, steps, prStages(row, args.pr) ?? stages, args.pr, { doneAfter, remaining, kinds: eventKinds(row) }), value: "doing" as const }
       const final = mode.allowClose && last && remaining.length === 0
       if (!mode.preview && last && remaining.length > 0) log(`pr 칸에 다른 PR ${remaining.join(", ")} 가 남아 마지막 PR 로 보지 않고 PR ${args.pr} 의 묶음만 끝낸다`)
       const ownStages = prStages(row, args.pr) ?? stages
@@ -969,7 +990,7 @@ async function finish(args: Args, repo: string): Promise<number> {
   const worktree = branch ? worktreePath(repo, branch) : null
   const url = typeof merged.pr.url === "string" ? merged.pr.url : null
   const root = mainCheckout(repo)
-  const matched = args.boardId ? { id: args.boardId, by: "id" as const } : pickBoardItem(args, repo, branch, worktree ? basename(worktree) : null)
+  const matched = args.boardId ? { id: givenItem(args, repo, args.boardId), by: "id" as const } : pickBoardItem(args, repo, branch, worktree ? basename(worktree) : null)
   const found = matched ? requestOfItem(root, matched.id) : url ? requestOfPr(root, url) : null
   // 공개 지식 요청은 PR 마무리가 닫지 않는다. 게시 모듈(lib/records/knowledge-public-publish.ts)이 머지 증거를 적고 후보마다 결과가 정해진 뒤 한 번 답한다
   if (found && isPublicRequest(found)) log(`REQUEST-PUBLIC ${found.id} 공개 지식 처리가 후보별 결과로 답한다`)
@@ -1128,8 +1149,10 @@ async function finish(args: Args, repo: string): Promise<number> {
     }
     // 이번 마무리가 항목을 done 으로 닫았는가. 요청 완료는 항목이 닫힐 때만 보낸다
     let closed = false
-    const stages = !advance && !alreadyReflected && item && (managed || item.by !== "id") ? milestoneStages(args, repo, item.id) : null
-    const tagged = item && !advance && !alreadyReflected && (managed || item.by !== "id") && taggedBoardItem(args, repo, item.id)
+    // 번호로 준 항목(--board-id)은 바로 닫지만, 합친 항목은 다른 작업의 단계가 남을 수 있어 단계별로 반영한다
+    const byStep = managed || item?.by !== "id" || absorbedIds(candidate).length > 0
+    const stages = !advance && !alreadyReflected && item && byStep ? milestoneStages(args, repo, item.id) : null
+    const tagged = item && !advance && !alreadyReflected && byStep && taggedBoardItem(args, repo, item.id)
     if (advance && item) {
       if (advance.status === "done" && managed && (!mode.allowClose || (candidate && otherPrs(repo, candidate, args.pr).length > 0))) return false
       if (mode.preview) return advance.status === "done"
@@ -1143,7 +1166,7 @@ async function finish(args: Args, repo: string): Promise<number> {
       log(`보드 ${item.id} ${advance.status}`)
     } else if (alreadyReflected) {
       closed = mode.allowClose && candidate?.status === "done"
-    } else if (item?.by === "id" && !managed) {
+    } else if (item && !byStep) {
       const marked = setBoardDone(args, repo, item.id)
       if (marked === true) {
         closed = true
@@ -1152,7 +1175,7 @@ async function finish(args: Args, repo: string): Promise<number> {
     } else if (item && tagged) {
       const got = boardRow(args, repo, item.id)
       if (got) {
-        const ready = managed && mode.allowClose && verdict.last && got.steps.every((step) => step.done) && otherPrs(repo, got.row, args.pr).length === 0
+        const ready = managed && absorbedIds(got.row).length === 0 && mode.allowClose && verdict.last && got.steps.every((step) => step.done) && otherPrs(repo, got.row, args.pr).length === 0
         if (mode.preview) return ready
         const line = recordUnmatched(repo, got.row, got.steps, args.pr)
         if (line) log(line)
@@ -1171,7 +1194,7 @@ async function finish(args: Args, repo: string): Promise<number> {
         // 판정하지 못한 PR 은 중간 PR 로 본다. 「중간(판정하지 못했다)」 로 적고도 done 으로 바꿔 남은 단계가 보드에서 사라졌다(2026-11-02)
         const result = setBoardMilestone(args, repo, item.id, stages, deploy, verdict, { ended }, mode)
         if (mode.preview) return result === "done"
-        const why = !verdict.known ? "마지막 PR 인지 판정하지 못해" : last ? "done 지점 전이거나 끝나지 않은 단계가 남아" : "중간 PR 이라"
+        const why = absorbedIds(candidate).length > 0 ? "합친 항목이라" : !verdict.known ? "마지막 PR 인지 판정하지 못해" : last ? "done 지점 전이거나 끝나지 않은 단계가 남아" : "중간 PR 이라"
         closed ||= result === "done"
         if (result === "done")
           log(

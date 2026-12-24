@@ -89,7 +89,7 @@ function unknown(num: string, what: string, detail: string): number {
 }
 
 // 내 PR 이면 로그인 계정과 PR 정보, 아니면 종료 코드를 낸다. 이유는 stderr 에 쓴다
-function ownPull(num: string): { me: string; host: string; pull: Pull } | number {
+export function ownPull(num: string): { me: string; host: string; pull: Pull } | number {
   const view = gh("pr", "view", num, "--json", "author,headRefName,headRefOid,headRepository,headRepositoryOwner,maintainerCanModify,url")
   const read = view.code === 0 ? readPull(view.stdout) : null
   const author = read?.pull.author?.login

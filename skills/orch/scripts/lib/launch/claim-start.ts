@@ -1,3 +1,4 @@
+import { itemById } from "../../core/board-details.ts"
 import { boardPath, staleBoardSetting } from "../board/board-file.ts"
 import { readBoard } from "../board/board.ts"
 import { startCheck, syncClaim } from "../distribution/claims.ts"
@@ -13,7 +14,7 @@ export async function claimStartRefusal(repo: string, id: string | undefined, sa
   const board = boardPath(repo)
   const stale = staleBoardSetting(repo)
   if (stale) err(`경고: ${repo} 의 설정 finish.board(${stale[0]})에 파일이 없어 ${stale[1]} 를 읽는다. 코디네이터가 그 저장소의 finish.board 를 고치거나 지운다(orch doctor 의 MISSING-BOARD)`)
-  const read = () => readBoard(board).find((row) => row.id === id) as Record<string, unknown> | undefined
+  const read = () => itemById(readBoard(board), id) as Record<string, unknown> | undefined
   let item: Record<string, unknown> | undefined
   try {
     item = read()
@@ -21,6 +22,8 @@ export async function claimStartRefusal(repo: string, id: string | undefined, sa
     err(`경고: 보드를 읽지 못해 맡음 확인 없이 시작한다: ${(e as Error).message}`)
     return null
   }
+  // 합치기 전의 id 로 물었으면 흡수한 항목의 맡음과 인계를 본다
+  if (item) id = String(item.id)
   if (!item?.issue) {
     // 이슈가 없는 항목도 인계 준비 표시(preparing)는 있을 수 있다. 표시가 있는 동안 새 작업을 시작하지 않는다
     try {
