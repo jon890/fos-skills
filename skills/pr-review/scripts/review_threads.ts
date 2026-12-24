@@ -433,13 +433,16 @@ export function isHighSeverity(body: string): boolean {
   return /(?<![A-Za-z0-9])P[0-2](?![0-9])/.test(firstLine)
 }
 
+// 같은 봇의 이름을 REST 는 `name[bot]`, GraphQL 은 `name` 으로 낸다. `collect_review.ts` 가 낸 이름을 그대로 줘도 맞게 한다
+const loginKey = (login: string) => login.toLowerCase().replace(/\[bot\]$/, "")
+
 // 리뷰어를 주지 않으면 PR 작성자가 아닌 마지막 리뷰의 작성자를 쓴다.
 // 같은 커밋에 남긴 리뷰 여러 개는 라운드 하나다. 재리뷰는 새 커밋에서 다시 받은 리뷰이기 때문이다.
 export function decideRounds(reviews: RoundReview[], threads: RoundThread[], opts: { reviewer?: string; prAuthor?: string | null; limit?: number } = {}): RoundDecision {
   const limit = opts.limit ?? DEFAULT_ROUND_LIMIT
   const ordered = [...reviews].sort((a, b) => (a.submittedAt ?? "").localeCompare(b.submittedAt ?? ""))
   const reviewer = opts.reviewer ?? ordered.filter((r) => r.author && r.author !== opts.prAuthor).at(-1)?.author ?? null
-  const mine = ordered.filter((r) => r.author !== null && r.author === reviewer)
+  const mine = ordered.filter((r) => r.author !== null && reviewer !== null && loginKey(r.author) === loginKey(reviewer))
   const commits: string[] = []
   for (const review of mine) {
     const key = review.commit ?? review.id

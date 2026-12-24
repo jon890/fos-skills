@@ -1127,6 +1127,14 @@ describe("rounds", () => {
     assert.deepEqual([done.json.reviewer, done.json.rereviews, done.json.limit, done.json.ask], ["codex-bot", 2, 3, false])
   })
 
+  test("--reviewer 에 REST 표기(이름 뒤 [bot])나 대소문자가 다른 이름을 줘도 같은 리뷰어로 센다", (t) => {
+    const s = setup(t)
+    for (const name of ["codex-bot[bot]", "Codex-Bot"]) {
+      const done = rounds(s, roundsResponse(botRounds(5), [[5, P1, false]]), ["--reviewer", name])
+      assert.deepEqual([done.json.rounds, done.json.rereviews, done.json.ask], [6, 5, true], name)
+    }
+  })
+
   test("스레드가 100건을 넘어 잘리면 0 으로 내지 않고 1 로 실패한다", (t) => {
     const s = setup(t)
     const done = rounds(s, roundsResponse(botRounds(4), [], "me", 101))
