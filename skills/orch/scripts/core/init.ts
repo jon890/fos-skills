@@ -119,7 +119,7 @@ function checksItem(ev: Evidence, raw: unknown): Item {
   const names = ev.checks.names
   const rules: Source = { value: names.join(", "), evidence: [`GitHub 규칙(rules/branches/${ev.checks.base})`] }
   if (names.length > 0) {
-    if (current !== undefined && !jsonEqual(listOf(current), names)) {
+    if (current !== undefined && !sameNames(listOf(current), names)) {
       return item("choose", null, [rules, { value: listOf(current).join(", "), evidence: ["config.json 의 queue.required"] }], "GitHub 규칙과 설정이 다르다. 하나를 골라 입력한다", names)
     }
     return item("ready", names, [rules], "설정에 적지 않으면 GitHub 규칙을 그대로 따른다", names)
@@ -129,6 +129,9 @@ function checksItem(ev: Evidence, raw: unknown): Item {
   if (ev.workflows.length === 0) return item("none", null, [], "추적하는 워크플로와 GitHub 규칙의 필수 체크가 모두 없다. CI 가 없다고 확인받으면 queue.allow_no_checks 를 켠다")
   return item("choose", null, jobs, "GitHub 규칙에 필수 체크가 없다. 워크플로의 job 이름은 후보일 뿐이다. 필수로 볼 이름을 입력하거나 CI 없음으로 확인받는다")
 }
+
+// 이름의 순서와 겹침은 필수 체크의 뜻을 바꾸지 않는다
+const sameNames = (a: unknown[], b: unknown[]): boolean => a.every((name) => b.includes(name)) && b.every((name) => a.includes(name))
 
 function listOf(value: unknown): string[] {
   if (Array.isArray(value)) return value.filter((name): name is string => typeof name === "string" && name !== "")
@@ -152,13 +155,15 @@ function verifyItem(ev: Evidence): Item {
 function suggestions(ev: Evidence, raw: unknown): Suggestion[] {
   const out: Suggestion[] = []
   const heavy = body(raw, "heavy")
-  for (const tool of HEAVY_TOOLS) {
-    const hits = ev.commands.filter((command) => tool.word.test(command.value))
-    if (hits.length === 0) continue
-    const change: Change | undefined = heavy.exclusive === undefined ? { op: "set", path: "heavy.exclusive", value: [tool.pattern] } : undefined
+  const hitsOf = (tool: (typeof HEAVY_TOOLS)[number]) => ev.commands.filter((command) => tool.word.test(command.value))
+  const tools = HEAVY_TOOLS.filter((tool) => hitsOf(tool).length > 0)
+  for (const tool of tools) {
+    const hits = hitsOf(tool)
+    // 도구마다 따로 내면 같은 키의 변경이 겹쳐 모두 받을 수 없다. 첫 제안에 도구를 모두 담는다
+    const change: Change | undefined = heavy.exclusive === undefined && tool === tools[0] ? { op: "set", path: "heavy.exclusive", value: tools.map((one) => one.pattern) } : undefined
     out.push({
       topic: "무거운 검사",
-      text: `${tool.name} 검사가 후보에 있다. 같은 맥에서 겹쳐 돌리지 않으려면 heavy.exclusive 에 정규식을 둔다${change ? "" : "(이미 heavy.exclusive 가 있다)"}`,
+      text: `${tool.name} 검사가 후보에 있다. 같은 맥에서 겹쳐 돌리지 않으려면 heavy.exclusive 에 정규식을 둔다${change ? "" : heavy.exclusive === undefined ? "(앞 제안에 함께 담았다)" : "(이미 heavy.exclusive 가 있다)"}`,
       evidence: hits.map((hit) => `\`${hit.value}\``),
       ...(change ? { change } : {}),
     })
@@ -322,10 +327,16 @@ export function planOf(input: unknown, where: { repo: string; orchRoot: string }
         continue
       }
       if (!(current === undefined && value === item.fallback) && value !== current) plan.changes.push({ op: "set", path: "finish.base_branch", value })
-      if (item.fallback !== value) plan.notes.push(`worker 워크트리는 origin/HEAD(${String(item.fallback)}) 에서 만든다. git remote set-head origin ${value} 로 맞춘다`)
+      if (item.fallback !== value)
+        plan.notes.push(
+          `worker 워크트리는 origin/HEAD${typeof item.fallback === "string" ? `(${item.fallback}) 에서` : " 를 읽지 못했다. worker 워크트리는 그 브랜치에서"} 만든다. git remote set-head origin ${value} 로 맞춘다`,
+        )
     } else if (key === "required_checks") {
       if (choice === "none") {
         plan.changes.push({ op: "set", path: "queue.allow_no_checks", value: true })
+        // 남겨 두면 저장소에 없는 체크를 계속 기다린다. changes 에 같은 키가 있으면 그쪽을 따른다
+        const given = Array.isArray(input.changes) && input.changes.some((change) => isObject(change) && change.path === "queue.required")
+        if (current !== undefined && !given) plan.changes.push({ op: "unset", path: "queue.required" })
         continue
       }
       const names = Array.isArray(value) ? value : typeof value === "string" ? value.split(",").map((name) => name.trim()) : null
@@ -333,7 +344,8 @@ export function planOf(input: unknown, where: { repo: string; orchRoot: string }
         errors.push("required.required_checks.value 는 체크 이름 목록이어야 한다")
         continue
       }
-      if (!(current === undefined && jsonEqual(names, item.fallback)) && !jsonEqual(names, current)) plan.changes.push({ op: "set", path: "queue.required", value: names })
+      const same = (other: unknown): boolean => Array.isArray(other) && sameNames(names, other)
+      if (!(current === undefined ? same(item.fallback) : same(listOf(current)))) plan.changes.push({ op: "set", path: "queue.required", value: names })
     } else {
       if (typeof value !== "string" || !value.trim() || /[\r\n`]/.test(value)) {
         errors.push("required.verify_command.value 는 백틱 없는 한 줄 명령이어야 한다(공통 지시서에서 백틱으로 감싼다)")
