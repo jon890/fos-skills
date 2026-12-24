@@ -280,10 +280,9 @@ export class Box {
 // ego 가 stdout 에 쓰는 반환값 표식과 업데이트 알림 표식
 export const MARKER = "<<<browser-driver-result:test>>>"
 export const NOTICE = "[ego-browser:notice]"
-export const egoOut = (value: string): string => `\n${MARKER}\n${value}`
-// 지금 스크립트가 내는 형식. 반환값 끝을 표식으로 막는다
 export const END_MARKER = "<<<browser-driver-result-end:test>>>"
-export const egoOutEnd = (value: string, after = ""): string => `\n${MARKER}\n${value}\n${END_MARKER}\n${after}`
+// 드라이버의 스크립트가 내는 형식. 반환값 끝을 표식으로 막고, after 는 그 뒤에 ego 가 붙인 글이다
+export const egoOut = (value: string, after = ""): string => `\n${MARKER}\n${value}\n${END_MARKER}\n${after}`
 
 // ── 기록한 출력과 비교 ──
 // fixtures/<파일> 은 {키: 출력} JSON 이다. 옛 구현이 낸 글자를 그대로 적어 두고 구현이 바뀌어도 같은 글자가 나오는지 본다.

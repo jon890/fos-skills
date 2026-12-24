@@ -184,33 +184,26 @@ export class EgoBackend extends Backend {
       }
       throw error
     }
-    if (!out.includes(MARKER)) {
-      throw new DriverError("ego 스크립트가 끝까지 돌지 않았다. 브라우저 서비스에 붙지 못했을 수 있다.\n" + (pyStrip(out) || "(출력이 없다)"))
-    }
-    // out.rpartition(MARKER + "\n"): 표식 뒤에 줄바꿈이 없으면 나누지 못하고 전체가 반환값이다
+    // 표식 이름만 있는 출력은 ego 가 받은 스크립트를 오류에 되비춘 것이다. __out 은 표식 뒤에 줄바꿈을 쓴다
     const sep = `${MARKER}\n`
     const at = out.lastIndexOf(sep)
-    const head = at < 0 ? "" : out.slice(0, at)
-    let result = at < 0 ? out : out.slice(at + sep.length)
+    if (at < 0) {
+      throw new DriverError("ego 스크립트가 끝까지 돌지 않았다. 브라우저 서비스에 붙지 못했을 수 있다.\n" + (pyStrip(out) || "(출력이 없다)"))
+    }
+    const head = out.slice(0, at)
+    const rest = out.slice(at + sep.length)
+    // __out 은 늘 끝 표식까지 쓴다. 없으면 출력이 잘린 것이라 일부만 온 값을 성공으로 내지 않는다.
+    const end = rest.lastIndexOf(`\n${END_MARKER}`)
+    if (end < 0) throw new DriverError("ego 출력이 중간에 끊겼다. 조작은 이미 됐을 수 있으므로 화면을 확인한다.\n" + pyStrip(rest))
     // 끝 표식 뒤에 ego 가 붙인 글(공간 상태 줄, 업데이트 알림)은 반환값이 아니다. stderr 로 보낸다.
-    // 끝 표식이 없으면 예전처럼 표식 뒤 전체를 반환값으로 읽는다.
-    let tail = ""
-    const end = result.lastIndexOf(`\n${END_MARKER}`)
-    if (end >= 0) {
-      tail = pyStrip(result.slice(end + END_MARKER.length + 1))
-      result = result.slice(0, end)
-    }
-    // 끝 표식이 있으면 두 표식 사이는 모두 반환값이다. 페이지의 글에 알림 표식이 들어 있어도 자르지 않는다.
-    // 끝 표식이 없으면 알림은 반환값 뒤에 줄바꿈 없이 붙는다. 구분하지 않으면 grep -v 로 알림을 빼는 호출이
-    // 결과까지 잃는다. 반환값 앞에 붙은 알림도 함께 stderr 로 보낸다.
+    // 두 표식 사이는 모두 반환값이다. 페이지의 글에 알림 표식이 들어 있어도 자르지 않는다.
+    // 반환값 앞에 붙은 알림도 함께 stderr 로 보낸다.
     const notices: string[] = []
-    for (const part of end >= 0 ? [head] : [head, result]) {
-      if (part.includes(NOTICE)) notices.push(pyStrip(part.slice(part.indexOf(NOTICE))))
-    }
-    if (end < 0 && result.includes(NOTICE)) result = result.slice(0, result.indexOf(NOTICE))
+    if (head.includes(NOTICE)) notices.push(pyStrip(head.slice(head.indexOf(NOTICE))))
+    const tail = pyStrip(rest.slice(end + END_MARKER.length + 1))
     if (tail) notices.push(tail)
     if (notices.length) eprint(notices.join("\n"))
-    return result
+    return rest.slice(0, end)
   }
 
   // 핸들에서 TaskSpace 를 잡고 page 를 여는 스크립트 앞부분을 만든다

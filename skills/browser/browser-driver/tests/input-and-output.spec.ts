@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { join } from "node:path"
-import { Box, egoOut, egoOutEnd, MARKER, NOTICE, write, type T } from "./helpers.ts"
+import { Box, egoOut, END_MARKER, NOTICE, write, type T } from "./helpers.ts"
 
 function ego(t: T, stdout = "") {
   const box = new Box(t)
@@ -42,7 +42,7 @@ describe("출력 분리", () => {
   })
 
   test("open 의 stdout 은 핸들 한 줄뿐이다", (t) => {
-    const { box } = ego(t, egoOut(`9:p2\tDefault\tPersonal\tbrowser-driver/Default${NOTICE} 업데이트가 있다`))
+    const { box } = ego(t, egoOut("9:p2\tDefault\tPersonal\tbrowser-driver/Default", `${NOTICE} 업데이트가 있다`))
     const done = box.run(["open", "about:blank"])
     assert.equal(done.code, 0, done.stderr)
     assert.equal(done.stdout, "9:p2\n")
@@ -51,7 +51,7 @@ describe("출력 분리", () => {
   })
 
   test("js 의 값에서 뒤따르는 알림을 떼어 stderr 로 보낸다", (t) => {
-    const { box } = ego(t, egoOut(`"hello"${NOTICE} 업데이트가 있다\n`))
+    const { box } = ego(t, egoOut('"hello"', `${NOTICE} 업데이트가 있다\n`))
     const done = box.run(["js", "9:p2", "'hello'"])
     assert.equal(done.code, 0, done.stderr)
     assert.equal(done.stdout, "hello\n")
@@ -71,7 +71,7 @@ describe("출력 분리", () => {
 
   test("js 는 끝 표식 뒤에 붙은 공간 상태 줄을 값에서 떼어 stderr 로 보낸다", (t) => {
     const value = JSON.stringify(JSON.stringify({ ok: true, data: { changes: [{ ymd: "20261217" }] } }))
-    const { box } = ego(t, egoOutEnd(value, STATUS))
+    const { box } = ego(t, egoOut(value, STATUS))
     const done = box.run(["js", "9:p2", "x"])
     assert.equal(done.code, 0, done.stderr)
     assert.equal(done.stdout, '{"ok":true,"data":{"changes":[{"ymd":"20261217"}]}}\n')
@@ -79,30 +79,30 @@ describe("출력 분리", () => {
   })
 
   test("url 도 끝 표식 뒤의 글을 값에 넣지 않는다", (t) => {
-    const { box } = ego(t, egoOutEnd("https://example.com/a?b=c", STATUS))
+    const { box } = ego(t, egoOut("https://example.com/a?b=c", STATUS))
     const done = box.run(["url", "9:p2"])
     assert.deepEqual([done.code, done.stdout], [0, "https://example.com/a?b=c\n"])
   })
 
   test("끝 표식 뒤의 업데이트 알림도 stderr 로 보낸다", (t) => {
-    const { box } = ego(t, egoOutEnd('"hello"', `${NOTICE} 업데이트가 있다\n`))
+    const { box } = ego(t, egoOut('"hello"', `${NOTICE} 업데이트가 있다\n`))
     const done = box.run(["js", "9:p2", "'hello'"])
     assert.deepEqual([done.code, done.stdout], [0, "hello\n"])
     assert.ok(done.stderr.includes(NOTICE))
   })
 
   test("값이 줄바꿈으로 끝나도 끝 표식 앞의 줄바꿈 하나만 뗀다", (t) => {
-    const { box } = ego(t, egoOutEnd('"a\\n"', STATUS))
+    const { box } = ego(t, egoOut('"a\\n"', STATUS))
     const done = box.run(["js", "9:p2", "'a\\n'"])
     assert.deepEqual([done.code, done.stdout], [0, "a\n\n"])
   })
 
   test("페이지가 만든 값이나 탭 제목에 무작위 값 없는 끝 표식이 있어도 값을 자르지 않는다", (t) => {
     const fakeEnd = "\n<<<browser-driver-result-end>>>\n"
-    const titled = ego(t, egoOutEnd('"a"', `[12 "x" ready: p1 "t${fakeEnd}"]\n`))
+    const titled = ego(t, egoOut('"a"', `[12 "x" ready: p1 "t${fakeEnd}"]\n`))
     const done = titled.box.run(["js", "9:p2", "x"])
     assert.deepEqual([done.code, done.stdout], [0, "a\n"], done.stderr)
-    const page = ego(t, egoOutEnd(`버튼${fakeEnd}본문`, '[12 "x" ready: p1]\n'))
+    const page = ego(t, egoOut(`버튼${fakeEnd}본문`, '[12 "x" ready: p1]\n'))
     const snap = page.box.run(["snap", "9:p2"])
     assert.deepEqual([snap.code, snap.stdout], [0, `버튼${fakeEnd}본문\n`], snap.stderr)
   })
@@ -110,9 +110,9 @@ describe("출력 분리", () => {
   test("페이지의 글에 업데이트 알림 표식이 있어도 값을 자르지 않는다", (t) => {
     const text = `앞\n${NOTICE} 를 설명하는 문서\n뒤`
     const after = `${NOTICE} 업데이트가 있다\n`
-    const snap = ego(t, egoOutEnd(text, after)).box.run(["snap", "9:p2"])
+    const snap = ego(t, egoOut(text, after)).box.run(["snap", "9:p2"])
     assert.deepEqual([snap.code, snap.stdout, snap.stderr], [0, `${text}\n`, after])
-    const js = ego(t, egoOutEnd(JSON.stringify(text), after)).box.run(["js", "9:p2", "document.body.innerText"])
+    const js = ego(t, egoOut(JSON.stringify(text), after)).box.run(["js", "9:p2", "document.body.innerText"])
     assert.deepEqual([js.code, js.stdout, js.stderr], [0, `${text}\n`, after])
   })
 
@@ -127,7 +127,7 @@ describe("출력 분리", () => {
   })
 
   test("반환값 앞의 알림도 stderr 로 보낸다", (t) => {
-    const { box } = ego(t, `${NOTICE} 먼저 온 알림\n${MARKER}\n"v"`)
+    const { box } = ego(t, `${NOTICE} 먼저 온 알림${egoOut('"v"')}`)
     const done = box.run(["js", "9:p2", "'v'"])
     assert.deepEqual([done.code, done.stdout], [0, "v\n"])
     assert.ok(done.stderr.includes(`${NOTICE} 먼저 온 알림`))
@@ -139,6 +139,26 @@ describe("출력 분리", () => {
     assert.equal(done.code, 1)
     assert.match(done.stderr, /^ego 스크립트가 끝까지 돌지 않았다\./)
     assert.ok(done.stderr.includes("ego 가 서비스에 붙지 못했다"))
+  })
+
+  test("출력이 중간에 끊겨 끝 표식이 없으면 잘린 값을 성공으로 내지 않는다", (t) => {
+    const whole = egoOut("- 버튼 저장\n- 버튼 삭제")
+    for (const args of [["snap", "9:p2"], ["url", "9:p2"], ["js", "9:p2", "x"], ["pages"], ["close", "9:p2"]]) {
+      for (const cut of [whole.indexOf("삭제"), whole.indexOf(END_MARKER) + 5]) {
+        const done = ego(t, whole.slice(0, cut)).box.run(args)
+        assert.deepEqual([done.code, done.stdout], [1, ""], args[0])
+        assert.match(done.stderr, /^ego 출력이 중간에 끊겼다\./)
+      }
+    }
+  })
+
+  test("ego 가 받은 스크립트를 오류에 되비춰도 돈 것으로 보지 않는다", (t) => {
+    const { box, fake } = ego(t, "")
+    box.run(["close", "9:p2"])
+    fake.setRules([{ stdout: `서비스에 붙지 못했다\n${fake.calls()[0].stdin}` }])
+    const done = box.run(["close", "9:p2"])
+    assert.equal(done.code, 1)
+    assert.ok(done.stderr.includes("서비스에 붙지 못했다"))
   })
 
   test("출력이 비어도 같은 안내에 (출력이 없다) 를 적는다", (t) => {

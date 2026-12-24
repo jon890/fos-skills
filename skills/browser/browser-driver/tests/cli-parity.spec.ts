@@ -21,7 +21,7 @@ const cases: Case[] = [
   { name: "agent 성공과 종료 코드 무시", driver: "agent-browser", args: ["url", "S"], rules: [{ stdout: "url\n", code: 5 }], code: 0 },
   { name: "agent 줄머리 오류", driver: "agent-browser", args: ["url", "S"], rules: [{ stdout: "✗ 실패\n" }], code: 1 },
   { name: "agent 미지원 명령", driver: "agent-browser", args: ["spaces"], rules: [], code: 2 },
-  { name: "ego 출력 분리", driver: "ego", args: ["open", "about:blank"], rules: [{ stdout: egoOut("9:p2\tDefault\tPersonal\tspace[ego-browser:notice] 새 알림") }], code: 0 },
+  { name: "ego 출력 분리", driver: "ego", args: ["open", "about:blank"], rules: [{ stdout: egoOut("9:p2\tDefault\tPersonal\tspace", "[ego-browser:notice] 새 알림") }], code: 0 },
   { name: "ego 누락 표식", driver: "ego", args: ["url", "9:p2"], rules: [{ stdout: "연결 실패\n" }], code: 1 },
   { name: "ego js timeout 옵션", driver: "ego", args: ["js", "9:p2", "const a=1; a+2", "--timeout", "40000"], rules: [{ stdout: egoOut("3") }], code: 0 },
   { name: "ego 포인터 옵션", driver: "ego", args: ["click", "9:p2", "12", "34", "--button", "right"], rules: [{ stdout: egoOut("") }], code: 0 },
