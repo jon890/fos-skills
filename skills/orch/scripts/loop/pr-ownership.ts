@@ -1,4 +1,7 @@
 // 상대 인스턴스를 등록한 저장소에서 이 인스턴스가 띄웠거나 맡은 브랜치의 PR 만 충돌 알림과 자동 머지 대상으로 고른다. 건너뛴 PR 은 loop.log 의 PEER-PR-SKIP 으로 본다.
+// 이 인스턴스가 띄운 클라우드 작업의 PR 도 맡는다. PR 을 찾은 기록은 PR 번호로만 알아보고, 아직 찾지 못한 끝나지 않은 기록은 브랜치로 알아본다.
+// 끝난 기록의 브랜치로는 알아보지 않는다. 상대가 같은 이름의 브랜치를 새로 쓸 수 있다.
+import { cloudRecords } from "../lib/cloud/records.ts"
 import { parseIssueUrl, readClaims } from "../lib/distribution/claims.ts"
 import { readRecords, recordedAtOf } from "../lib/distribution/handoff-records.ts"
 import { launchHistory } from "../lib/launch/launch-history.ts"
@@ -7,10 +10,10 @@ import { readReadinessBoard } from "../lib/pr/merge-readiness.ts"
 import { loadMachinePolicy, loadRepoConfig, repoConfigPath } from "../lib/distribution/multi-mac-policy.ts"
 import { log, oneLine } from "./steps/shared.ts"
 
-// PR 과 상관없이 담당 범위를 정하지 못한 실패다(저장소 설정, 띄우기와 인계 기록, 보드 읽기)
+// PR 과 상관없이 담당 범위를 정하지 못한 실패다(저장소 설정, 띄우기와 인계와 클라우드 작업 기록, 보드 읽기)
 class ScopeUnread extends Error {}
 
-function localBranches(repo: string): (branch: string) => boolean {
+function localBranches(repo: string): (pr: number, branch: string) => boolean {
   const config = loadRepoConfig(repoConfigPath(repo))
   if (!config.ok) {
     if (config.missing) return () => true
@@ -18,6 +21,7 @@ function localBranches(repo: string): (branch: string) => boolean {
   }
 
   const launches = new Set([...allLaunches(repo), ...launchHistory(repo)].map((launch) => launch.branch))
+  const clouds = cloudRecords(repo)
   const handoffs = new Map(
     readRecords(repo)
       .sort((a, b) => recordedAtOf(a) - recordedAtOf(b))
@@ -33,11 +37,12 @@ function localBranches(repo: string): (branch: string) => boolean {
   const self = policy.ok ? policy.value.self : undefined
   let board: ReturnType<typeof readReadinessBoard> | undefined
 
-  return (branch) => {
-    // 인계는 이전 띄우기 기록보다 우선한다.
-    const handoff = handoffs.get(branch)
+  return (pr, branch) => {
+    const cloud = clouds.find((row) => (row.pr === null ? row.state !== "ended" && row.branch === branch : row.pr === pr))
+    // 인계는 이전 띄우기 기록보다 우선한다. 클라우드 세션은 지시서와 다른 이름의 브랜치로 PR 을 열 수 있어 지시서의 브랜치를 넘긴 기록도 본다
+    const handoff = handoffs.get(branch) ?? (cloud && handoffs.get(cloud.specBranch))
     if (handoff) return handoff.role === "receive" && (handoff.state === "claimed" || handoff.state === "replied")
-    if (launches.has(branch)) return true
+    if (cloud || launches.has(branch)) return true
     if (!self) return false
 
     try {
@@ -82,20 +87,19 @@ export function ownedPrs<T extends { number: number; branch: string }>(prs: T[],
 // CI 감시와 자동 머지, 충돌 단계가 이번 틱의 판정과 로그를 공유한다.
 export function peerPrFilter(repo: string): (pr: number, branch: string) => boolean {
   let isLocal: ReturnType<typeof localBranches> | undefined
-  const byBranch = new Map<string, boolean>()
-  const logged = new Set<number>()
+  const byPr = new Map<number, boolean>()
   return (pr, branch) => {
     try {
       isLocal ??= localBranches(repo)
     } catch (e) {
       throw new ScopeUnread(oneLine(e))
     }
-    if (!byBranch.has(branch)) byBranch.set(branch, isLocal(branch))
-    if (byBranch.get(branch)) return false
-    if (!logged.has(pr)) {
-      log(`PEER-PR-SKIP #${pr} ${branch} 이 맥의 담당 범위 밖`)
-      logged.add(pr)
+    let local = byPr.get(pr)
+    if (local === undefined) {
+      local = isLocal(pr, branch)
+      byPr.set(pr, local)
+      if (!local) log(`PEER-PR-SKIP #${pr} ${branch} 이 맥의 담당 범위 밖`)
     }
-    return true
+    return !local
   }
 }
