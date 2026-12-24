@@ -20,6 +20,12 @@ type Result = { code: number; stdout: string; stderr: string }
 
 const real = (path: string): string => (existsSync(path) ? realpathSync(path) : path)
 const ok = (stdout = "") => ({ code: 0, stdout, stderr: "", timedOut: false })
+// 실제 git(core.quotePath 기본값)처럼 ASCII 밖 글자와 특수 문자가 있으면 따옴표로 감싸 8진수로 낸다
+const quoted = (text: string): string => {
+  if (/^[ !#-[\]-~]*$/.test(text)) return text
+  const body = [...Buffer.from(text)].map((byte) => (byte === 34 || byte === 92 ? `\\${String.fromCharCode(byte)}` : byte >= 32 && byte < 127 ? String.fromCharCode(byte) : `\\${byte.toString(8).padStart(3, "0")}`))
+  return `"${body.join("")}"`
+}
 const failed = (code: number, stderr: string) => ({ code, stdout: "", stderr, timedOut: false })
 
 export function orphanGit(fake: MemoryGit): OrphanGit {
@@ -55,7 +61,7 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
       const blocks = done.stdout.split("\n\n").map((block) => {
         const path = /^worktree (.*)$/m.exec(block)?.[1]
         const reason = path === undefined ? undefined : state.locks.get(real(path))
-        return reason === undefined ? block : `${block}\nlocked${reason ? ` ${reason}` : ""}`
+        return reason === undefined ? block : `${block}\nlocked${reason ? ` ${quoted(reason)}` : ""}`
       })
       return { ...done, stdout: blocks.join("\n\n") }
     }
@@ -76,7 +82,7 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
         tracked.stdout
           .split("\n")
           .filter(Boolean)
-          .map((path) => `${marks[path] ?? "H"} ${path}\n`)
+          .map((path) => `${marks[path] ?? "H"} ${path}${rest.includes("-z") ? "\0" : "\n"}`)
           .join(""),
       )
     }

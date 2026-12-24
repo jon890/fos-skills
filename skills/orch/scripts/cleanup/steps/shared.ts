@@ -100,6 +100,20 @@ export function worktrees(repo: string): [string, string][] {
   return items.slice(1)
 }
 
+const ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 }
+
+// git 이 따옴표로 감싼 값(core.quotePath)을 되돌린다. 한글 lock 이유는 바이트마다 8진수로 온다
+export function unquoteGit(text: string): string {
+  if (text.length < 2 || !text.startsWith('"') || !text.endsWith('"')) return text
+  const bytes: number[] = []
+  for (const [part, octal, letter] of text.slice(1, -1).matchAll(/\\([0-7]{3})|\\(.)|[^\\]+/g)) {
+    if (octal) bytes.push(parseInt(octal, 8))
+    else if (letter) bytes.push(ESCAPES[letter] ?? letter.charCodeAt(0))
+    else bytes.push(...Buffer.from(part))
+  }
+  return Buffer.from(bytes).toString("utf8")
+}
+
 // 남김 표시(git worktree lock). 워크트리 실경로에서 이유다. 다른 도구가 건 lock 도 표시로 본다. 읽지 못하면 null 이다
 export function lockedWorktrees(repo: string): Map<string, string> | null {
   const listed = git(repo, "worktree", "list", "--porcelain")
@@ -108,7 +122,7 @@ export function lockedWorktrees(repo: string): Map<string, string> | null {
   let path = ""
   for (const line of lines(listed.out)) {
     if (line.startsWith("worktree ")) path = realPath(line.slice("worktree ".length))
-    else if (line === "locked" || line.startsWith("locked ")) locks.set(path, line.slice("locked ".length))
+    else if (line === "locked" || line.startsWith("locked ")) locks.set(path, unquoteGit(line.slice("locked ".length)))
   }
   return locks
 }
