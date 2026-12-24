@@ -4,12 +4,11 @@
 //     오류 줄 억제와 같은 규칙으로 errors 의 heavy-slot 에 `<pid>@<held_at>` 목록을 두고, 그 목록이 바뀔 때만 다시 쓴다.
 //     같은 검사가 계속 쥐고 있으면 분이 늘어도 다시 깨우지 않는다. 자리를 내놓으면 지우고, 다른 검사가 넘기면 다시 쓴다.
 //     알리기만 하고 프로세스를 끊거나 등록을 지우지 않는다. 끊을지는 사용자가 정한다
-//     읽는 폴더: HEAVY_SLOT_DIR 이 있으면 그 폴더 하나. 없으면 맥 공용 폴더(slot/heavy-slot.ts 의 machineSlotDir)와
-//     저장소의 옛 폴더(lib/paths.ts 의 heavy-slot) 둘이다. 맥 공용 폴더는 여러 저장소가 함께 쓰므로
+//     읽는 폴더: HEAVY_SLOT_DIR 이 있으면 그 폴더 하나. 없으면 맥 공용 폴더(slot/heavy-slot.ts 의 machineSlotDir)다.
+//     맥 공용 폴더는 여러 저장소가 함께 쓰므로
 //     등록의 worktree 가 이 저장소의 워크트리(git worktree list)인 것만 알린다. 다른 저장소 검사는 그 저장소 루프가 알린다
 
 import { holdMaxSec, overHeld } from "../../lib/machine/heavy-hold.ts"
-import { readState } from "../../lib/state-layout.ts"
 import { git } from "../../lib/git.ts"
 import { real } from "../../lib/fs.ts"
 import { machineSlotDir } from "../../lib/machine/machine.ts"
@@ -39,9 +38,7 @@ export async function checkHeavySlot(ctx: StepContext, _state: StepState): Promi
   try {
     const maxSec = holdMaxSec()
     const now = Date.now()
-    const held = process.env.HEAVY_SLOT_DIR
-      ? overHeld(process.env.HEAVY_SLOT_DIR, maxSec, now)
-      : [...overHeld(machineSlotDir(), maxSec, now, undefined, repoWorktrees(ctx.repo)), ...readState(ctx.repo, (state) => overHeld(state.at("heavy-slot"), maxSec, now))]
+    const held = process.env.HEAVY_SLOT_DIR ? overHeld(process.env.HEAVY_SLOT_DIR, maxSec, now) : overHeld(machineSlotDir(), maxSec, now, undefined, repoWorktrees(ctx.repo))
     const minutes = (ms: number) => Math.floor(ms / 60_000)
     const text = `${held.map((h) => `pid ${h.pid} ${minutes(Date.now() - h.heldAt)}분 ${h.command}`.trim()).join("; ")} (상한 ${minutes(maxSec * 1000)}분)`
     report("heavy-slot", held.length > 0 ? held.map((h) => `${h.pid}@${h.heldAt}`).join(",") : null, { kind: "HEAVY-SLOT-HELD", text })

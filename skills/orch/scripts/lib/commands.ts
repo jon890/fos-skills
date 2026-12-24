@@ -639,7 +639,14 @@ const ROWS: Row[] = [
   { group: "doctor", verb: "install-cli", script: "doctor/install-cli.ts", legacy: null, usage: "orch doctor install-cli" },
   { group: "doctor", verb: "trust-hooks", script: "doctor/trust-hooks.ts", legacy: null, usage: "orch doctor trust-hooks [--dry-run] [--cwd <폴더>]" },
   // paths
-  { group: "paths", verb: null, script: "paths/orch_paths.ts", context: ["repo"], legacy: { name: "orch_paths", flags: [] }, usage: "orch paths <이름> | orch paths check | orch paths tmp" },
+  {
+    group: "paths",
+    verb: null,
+    script: "paths/orch_paths.ts",
+    context: ["repo"],
+    legacy: { name: "orch_paths", flags: [] },
+    usage: "orch paths <이름> | orch paths check | orch paths tmp | orch paths layout [revert|enable]",
+  },
   // status. Run 은 문맥으로 채우지 않는다(스펙 DECISION22). 주지 않으면 루프에 등록된 Run 을 모두 본다
   { group: "status", verb: null, script: "status/orch-status.ts", context: ["repo"], legacy: null, usage: "orch status [--run <Run>]" },
   // 세션 마무리. Run 은 문맥에서 채우지 않는다. 부른 세션의 Run 만 끈다(session/session-wrapup.ts 머리 주석)

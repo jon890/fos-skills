@@ -19,7 +19,7 @@ import { claimFile, releaseByToken, releaseClaim, takeClaim } from "../../script
 import { acquireQueueLock, releaseQueueLock } from "../../scripts/lib/queue/queue-lock.ts"
 import { budgetGh } from "../../scripts/lib/github/gh-budget.ts"
 import { withRun } from "../../scripts/lib/proc.ts"
-import { stateFile, type StateName } from "../../scripts/lib/state-layout.ts"
+import { limitStateWait, releaseLeftLocks, restReleasing, stateFile, type StateName } from "../../scripts/lib/state-layout.ts"
 import { releaseLock as releaseLoopLock } from "../../scripts/loop/lifecycle.ts"
 import { log, setLogFile } from "../../scripts/loop/steps/shared.ts"
 import { record } from "../../scripts/slot/remote-run.ts"
@@ -198,10 +198,20 @@ test("오래 쥐는 잠금은 일이 실패해도 풀리고, 쥔 채 죽은 쪽�
   )
 })
 
-// 잠금을 쥔 동안 다른 프로세스가 상태를 옮기다 죽으면 구간을 열지 못해 잠금을 놓지 못한다.
-// 이 프로세스는 살아 있으므로 다른 쪽이 그 잠금을 회수하지 못한다. 진행 기록이 정리된 뒤 이 프로세스가 스스로 풀어야 한다
-const crashMove = () => put(join(root, "store-gate/move.json"), "{}")
-const endMove = () => rmSync(join(root, "store-gate/move.json"))
+// 잠금을 쥔 동안 다른 프로세스가 상태를 옮기며 한도를 넘기면 구간을 열지 못해 잠금을 놓지 못한다.
+// 이 프로세스는 살아 있으므로 다른 쪽이 그 잠금을 회수하지 못한다. 옮기기가 끝난 뒤 이 프로세스가 스스로 풀어야 한다.
+// 옮기는 쪽은 살아 있는 부모 프로세스의 pid 로 흉내 낸다
+const LIMIT_MS = 60
+function startMove(): void {
+  limitStateWait(LIMIT_MS)
+  put(join(root, "store-gate/mover.lock/owner"), `${process.ppid} other`)
+  put(join(root, "store-gate/move.json"), "{}")
+}
+function endMove(): void {
+  limitStateWait(30_000)
+  rmSync(join(root, "store-gate/move.json"))
+  rmSync(join(root, "store-gate/mover.lock"), { recursive: true })
+}
 const lockRunner: Parameters<typeof withRun>[0] = (argv, opts) =>
   repoRunner(
     argv,
@@ -245,12 +255,12 @@ const LOCKS: [string, () => Held | null | Promise<Held | null>][] = [
 ]
 
 for (const [name, take] of LOCKS) {
-  test(`${name}: 쥔 동안 상태를 옮기던 프로세스가 죽어도 놓을 때 오류가 없고, 정리된 뒤 바로 다시 잡는다`, async () => {
+  test(`${name}: 쥔 동안 다른 프로세스가 상태를 오래 옮겨도 놓을 때 오류가 없고, 옮기기가 끝난 뒤 바로 다시 잡는다`, async () => {
     const done = await inProcess(
       async () => {
         const held = await take()
         assert.ok(held, "처음에 잡지 못했다")
-        crashMove()
+        startMove()
         held.release()
         endMove()
         const again = await take()
@@ -268,10 +278,10 @@ for (const [name, hold] of [
   ["withOwnerLock", <T>(work: () => T) => withOwnerLock(stateFile(repo, "followups.json").beside(".lock"), work, { waitMs: 0 })],
   ["withLongStateLock", <T>(work: () => T) => withLongStateLock(stateFile(repo, "night-log.json"), work, { waitMs: 0 })],
 ] as const) {
-  test(`${name}: 쥔 동안 상태를 옮기던 프로세스가 죽어도 일의 결과를 돌려주고, 정리된 뒤 바로 다시 잡는다`, () => {
+  test(`${name}: 쥔 동안 다른 프로세스가 상태를 오래 옮겨도 일의 결과를 돌려주고, 옮기기가 끝난 뒤 바로 다시 잡는다`, () => {
     local(() => {
       const result = hold(() => {
-        crashMove()
+        startMove()
         return "결과"
       })
       assert.equal(result, "결과")
@@ -284,10 +294,10 @@ for (const [name, hold] of [
   })
 }
 
-test("상주 루프가 놓지 못한 잠금은 정리된 뒤 이 프로세스가 상태를 처음 읽을 때 풀린다", () => {
+test("상주 루프가 놓지 못한 잠금은 옮기기가 끝난 뒤 이 프로세스가 상태를 처음 읽을 때 풀린다", () => {
   const lock = local(() => stateFile(repo, "loop-runs.lock"))
   put(join(root, "state/loop-runs.lock"), String(process.pid))
-  crashMove()
+  startMove()
   releaseLoopLock(lock)
   endMove()
   assert.equal(
@@ -296,7 +306,7 @@ test("상주 루프가 놓지 못한 잠금은 정리된 뒤 이 프로세스가
   )
 })
 
-test("GitHub 조회 중 상태를 옮기던 프로세스가 죽어도 정리된 뒤의 조회는 자기 잠금을 기다리지 않는다", () => {
+test("GitHub 조회 중 다른 프로세스가 상태를 오래 옮겨도 옮기기가 끝난 뒤의 조회는 자기 잠금을 기다리지 않는다", () => {
   process.env.ORCH_GH_CACHE = "1"
   const query = (field: string, during = () => {}) =>
     budgetGh(
@@ -310,13 +320,58 @@ test("GitHub 조회 중 상태를 옮기던 프로세스가 죽어도 정리된 
       { lockWaitMs: 1_000 },
     ).stdout
   local(() => {
-    assert.equal(query("number", crashMove), "number")
+    assert.equal(query("number", startMove), "number")
     endMove()
     const started = Date.now()
     assert.equal(query("title"), "title")
     assert.ok(Date.now() - started < 900, `${Date.now() - started}ms 를 기다렸다`)
   })
   assert.equal(existsSync(join(root, "state/gh/lock")), false)
+})
+
+test("GitHub 조회가 끝났을 때 잠금이 다른 프로세스의 것이면 지우지 않는다", () => {
+  process.env.ORCH_GH_CACHE = "1"
+  const pid = join(root, "state/gh/lock/pid")
+  const answer = local(() =>
+    budgetGh(["pr", "list", "--json", "number"], repo, "same", () => {
+      writeFileSync(pid, String(process.ppid))
+      return { code: 0, stdout: "답", stderr: "", timedOut: false }
+    }),
+  )
+  assert.equal(answer.stdout, "답")
+  assert.equal(readFileSync(pid, "utf8"), String(process.ppid))
+})
+
+test("상태를 옮기는 동안 잠금을 여러 개 놓아도 대기 한도를 한 번만 기다리고, 끝난 뒤 모두 놓는다", () => {
+  const names = ["a", "b", "c", "d", "e"]
+  const files = local(() => names.map((name) => stateFile(repo, "hooks", `${name}.lock`)))
+  for (const name of names) put(join(root, "state/hooks", `${name}.lock`), "")
+  startMove()
+  const started = Date.now()
+  for (const file of files) file.release((path) => rmSync(path))
+  const waited = Date.now() - started
+  assert.ok(waited >= LIMIT_MS && waited < LIMIT_MS * 3, `${waited}ms 를 기다렸다`)
+  assert.equal(releaseLeftLocks(), true)
+  endMove()
+  assert.equal(releaseLeftLocks(), false)
+  assert.deepEqual(readdirSync(join(root, "state/hooks")), [])
+})
+
+test("머지 큐가 오래 기다리는 동안 상태 옮기기가 끝나면 30초 안에 놓지 못한 잠금을 놓는다", async () => {
+  const lock = join(root, "state/hooks/a.lock")
+  put(lock, "")
+  startMove()
+  local(() => stateFile(repo, "hooks", "a.lock")).release((path) => rmSync(path))
+  const rests: [number, boolean][] = []
+  await restReleasing(100_000, async (ms) => {
+    rests.push([ms, existsSync(lock)])
+    if (rests.length === 2) endMove()
+  })
+  assert.deepEqual(rests, [
+    [30_000, true],
+    [30_000, true],
+    [40_000, false],
+  ])
 })
 
 // 메인 우회 영수증. 부모가 남긴 표시를 자식이 받는 것처럼 pid 를 바꾼다

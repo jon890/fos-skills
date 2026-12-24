@@ -18,6 +18,7 @@ import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { main as specLine } from "../spec/spec-line.ts"
 import { fixedRecommend, main as lintMain } from "../spec/spec-lint.ts"
 import { main as makeWorktree } from "../worker/make-worktree.ts"
+import { moveState, readHold } from "../lib/state-move.ts"
 import { main as orchPaths } from "./orch_paths.ts"
 
 let tmp: string
@@ -175,5 +176,94 @@ describe(".omc 가 없는 저장소의 띄우기 준비", () => {
     assert.equal((await cmd(orchPaths, ["--repo", wt, "root"])).stdout, `${join(repo, ".orch")}\n`)
     assert.equal(existsSync(join(repo, ".omc")), false)
     assert.equal(git("-C", repo, "status", "--porcelain"), "")
+  })
+})
+
+describe("orch paths layout", () => {
+  // 옮기기와 되돌리기는 이 프로세스의 시작 시각을 ps 로 묻는다
+  const layout = (...args: string[]) =>
+    inProcess(() => orchPaths(["layout", ...args, "--repo", repo]), {
+      cwd: repo,
+      runner: (argv, opts, refuse) => {
+        if (basename(argv[0]) === "git") return g.run(argv.slice(1), { cwd: opts.cwd })
+        if (basename(argv[0]) !== "ps") return refuse(argv, opts)
+        const row = argv.includes("pid=,ppid=,lstart=,command=") ? `${process.pid} 1 Thu Dec 24 00:00:00 2026 node test` : "Thu Dec 24 00:00:00 2026 node test"
+        return { code: 0, stdout: `${row}\n`, stderr: "", timedOut: false }
+      },
+    })
+  const root = () => join(repo, ".orch")
+  const move = () => {
+    mkdirSync(join(root(), "state"), { recursive: true })
+    writeFileSync(join(root(), "state/launch-history.jsonl"), "{}\n")
+    assert.equal(moveState(root(), { to: "new", trash: join(tmp, "trash") }).kind, "done")
+  }
+
+  test("상태가 없으면 폴더를 만들지 않고 없다고 답한다", async () => {
+    const done = await layout()
+    assert.deepEqual([done.code, done.stdout, existsSync(root())], [0, `LAYOUT none(상태 파일 없음) ${root()}\n`, false])
+  })
+
+  test("옮긴 저장소의 배치와 마지막 결과를 보이고, 되돌린 뒤에는 자동 옮기기가 꺼졌다고 알리며, 다시 켤 수 있다", async () => {
+    move()
+    assert.match((await layout()).stdout, /^LAYOUT new\(store\/\) .*\nLAYOUT-LAST .*기록 1줄/)
+    const reverted = await layout("revert")
+    assert.equal(reverted.code, 0, reverted.stdout + reverted.stderr)
+    assert.match(reverted.stdout, /^LAYOUT-REVERTED .*옛 위치/)
+    assert.equal(statSync(join(root(), "state")).isDirectory(), true)
+    assert.match((await layout()).stdout, /^LAYOUT old\(state\/\) [\s\S]*LAYOUT-HOLD .*layout enable/)
+    assert.match((await layout("revert")).stdout, /^LAYOUT-OLD /)
+    assert.match((await layout("enable")).stdout, /^LAYOUT-ENABLED .*조건이 맞을 때/)
+    assert.doesNotMatch((await layout()).stdout, /LAYOUT-HOLD/)
+  })
+
+  test("아직 옮기지 않은 저장소에서 되돌리기를 부르면 자동 옮기기를 끄고 껐다고 알린다", async () => {
+    mkdirSync(join(root(), "state"), { recursive: true })
+    const done = await layout("revert")
+    assert.deepEqual([done.code, readHold(root()) !== null], [0, true], done.stdout)
+    assert.match(done.stdout, /^LAYOUT-OLD .*자동 옮기기를 껐다/)
+    assert.match((await layout()).stdout, /LAYOUT-HOLD/)
+  })
+
+  test("다른 프로세스가 옮기는 중이면 자동 옮기기를 껐다고 하지 않고 종료 코드 3 을 낸다", async () => {
+    mkdirSync(join(root(), "state"), { recursive: true })
+    mkdirSync(join(root(), "store-gate/mover.lock"), { recursive: true })
+    writeFileSync(join(root(), "store-gate/mover.lock/owner"), `${process.ppid} other`)
+    const done = await layout("revert")
+    assert.deepEqual([done.code, readHold(root())], [3, null], done.stdout)
+    assert.match(done.stdout, /^LAYOUT-KEPT .*끄지 못했다/)
+  })
+
+  test("ORCH_DIR 저장소의 상주 루프가 돌면 기본 .orch 도 되돌리지 않는다", async () => {
+    move()
+    const own = join(tmp, "own")
+    mkdirSync(join(own, "state"), { recursive: true })
+    writeFileSync(join(own, "state/loop.json"), "{}")
+    assert.equal(moveState(own, { to: "new", trash: join(tmp, "trash") }).kind, "done")
+    writeFileSync(join(own, "store/loop/loop.lock"), String(process.ppid))
+    const done = await inProcess(() => orchPaths(["layout", "revert", "--repo", repo]), {
+      cwd: repo,
+      env: { ORCH_DIR: own },
+      runner: (argv, opts, refuse) => {
+        if (basename(argv[0]) === "git") return g.run(argv.slice(1), { cwd: opts.cwd })
+        return basename(argv[0]) === "ps" ? { code: 0, stdout: `${process.ppid} 1 Thu Dec 24 00:00:00 2026 node /x/orch-loop.ts\n`, stderr: "", timedOut: false } : refuse(argv, opts)
+      },
+    })
+    assert.equal(done.code, 3, done.stdout + done.stderr)
+    assert.equal(done.stdout.match(/^LAYOUT-KEPT .*상주 루프가 돈다/gm)?.length, 2, done.stdout)
+    assert.deepEqual([existsSync(join(own, "store")), existsSync(join(root(), "store"))], [true, true])
+  })
+
+  test("마무리가 돌면 되돌리지 않고 멈출 것과 종료 코드 3 을 낸다", async () => {
+    move()
+    mkdirSync(join(root(), "queue"), { recursive: true })
+    writeFileSync(join(root(), "queue/finish-7.pid"), String(process.pid))
+    const done = await layout("revert")
+    assert.equal(done.code, 3)
+    assert.match(done.stdout, /^LAYOUT-KEPT .*PR 7 의 마무리가 돈다/)
+    assert.equal(existsSync(join(root(), "store")), true)
+  })
+
+  test("모르는 동작은 사용법과 2 로 끝난다", async () => {
+    assert.equal((await layout("undo")).code, 2)
   })
 })

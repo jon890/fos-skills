@@ -128,6 +128,7 @@ import { slowdownLine } from "../lib/github/gh-rate-limit.ts"
 import { short } from "../lib/output.ts"
 import { makeParent } from "../lib/paths.ts"
 import { stateFile, type StateFile } from "../lib/state-layout.ts"
+import { moveStateTick } from "./state-move-tick.ts"
 import { refreshInChild } from "../lib/config-reference-stamp.ts"
 import { NO_LIMIT_MS, runAsync, scriptCommand, signalCode, STOP_GRACE_MS, stopChildren, stopping } from "../lib/proc.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
@@ -1386,6 +1387,24 @@ export async function foreground(ctx: Context, once: boolean, interval: number, 
         })
         if (outcome !== "failed") return 0
         update.failed = heirEntry(update.target)
+      }
+      // 틱 자식과 느린 틱이 모두 끝났고 스스로 다시 뜰 일이 없을 때만 상태를 새 배치로 옮긴다(state-move-tick.ts)
+      if (slow === null && next.kind === "none") {
+        moveStateTick(ctx.repo, {
+          log,
+          notify: (kind, text) => {
+            let sent = false
+            for (const run of registeredRuns(ctx.repo)) {
+              try {
+                sendNotice(kind, null, text, run.run, ctx.repo)
+                sent = true
+              } catch (e) {
+                log(`NOTICE-FAIL ${kind} ${oneLine(e)}`)
+              }
+            }
+            return sent
+          },
+        })
       }
       await sleep(ctx.tickSec * 1000)
     }

@@ -197,6 +197,7 @@ import { mainCheckout, repoArgProblem } from "../lib/git.ts"
 import { pollSeconds } from "../lib/github/gh-budget.ts"
 import { featureBranch } from "../lib/pr/feature-evidence.ts"
 import { pathOf, requireMigrated } from "../lib/paths.ts"
+import { restReleasing } from "../lib/state-layout.ts"
 import { loadFollowups } from "../lib/advance/followups.ts"
 import { cleanupPrHandoff } from "../lib/pr/pr-handoff.ts"
 import { run, runAsync, scriptCommand, withRun } from "../lib/proc.ts"
@@ -457,7 +458,7 @@ async function waitMerged(args: Args, repo: string): Promise<Merged | null> {
       log(`PR ${args.pr} 머지를 기다리다 시간이 지났다`)
       return null
     }
-    await sleep(args.pollInterval * 1000)
+    await restReleasing(args.pollInterval * 1000, sleep)
   }
 }
 
@@ -709,7 +710,7 @@ async function waitDeployed(args: Args, repo: string, merge: string): Promise<{ 
     if (note && note !== said) log(`배포 판정: ${note}`)
     said = note
     if (Date.now() >= deadline) return { deploy: "timeout", sha: "", note: "" }
-    await sleep((args.pollInterval < 60 ? args.pollInterval : pollSeconds(attempt++, args.pollInterval)) * 1000)
+    await restReleasing((args.pollInterval < 60 ? args.pollInterval : pollSeconds(attempt++, args.pollInterval)) * 1000, sleep)
   }
 }
 

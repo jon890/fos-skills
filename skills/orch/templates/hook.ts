@@ -30,7 +30,7 @@
 //   커밋의 Actions 실행은 `gh run list --commit` 대신 `gh api "repos/OWNER/REPO/actions/runs?head_sha=SHA"` 로 찾는다.
 //
 // 결과 읽기
-//   출력은 `[hook <이벤트>]` 를 붙여 명령의 출력에 섞이고, 지난 실행은 .orch/state/hooks.jsonl 에 남는다. 통과하면 HOOK- 줄이 없다.
+//   출력은 `[hook <이벤트>]` 를 붙여 명령의 출력에 섞이고, 지난 실행은 `orch paths state/hooks.jsonl` 이 내는 파일에 남는다. 통과하면 HOOK- 줄이 없다.
 //   HOOK-REJECT: 이유를 고치고 같은 명령을 다시 부른다
 //   HOOK-UPDATE before-merge: 할 일이 없다. PR 마다 3번을 넘으면 STOP 이 나오니, base 가 왜 계속 움직이는지 본 뒤 큐를 직접 건다
 //   HOOK-FAIL <이벤트> <코드>: 바로 위 `[hook <이벤트>]` 줄에서 예외를 찾아 이 파일을 고친다

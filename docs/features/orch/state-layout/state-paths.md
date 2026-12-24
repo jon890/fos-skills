@@ -1,7 +1,7 @@
 # orch 상태 파일의 새 위치와 경로 사용처
 
 [기술 설계](design.md)의 근거다. 2026-12-23 커밋 `402a1f6ba` 의 코드에서 찾았다.
-파일 위치의 원본은 `skills/orch/scripts/lib/state-layout.ts` 의 표다. 이 문서는 설계 때의 기록이고, PR 1 을 구현하면서 그 뒤에 생긴 파일과 달라진 처리를 고쳤다.
+파일 위치의 원본은 `skills/orch/scripts/lib/state-folders.ts` 의 표다. 이 문서는 설계 때의 기록이고, PR 1 을 구현하면서 그 뒤에 생긴 파일과 달라진 처리를 고쳤다.
 
 ## 파일별 새 위치
 
@@ -168,7 +168,7 @@ git grep -nE '(pathOf|ensure)\("(state|heavy-slot|hooks-state)"|NAMES\.state|NAM
 | --- | --- |
 | `loop.lock`, `loop-runs.lock`, `takeover.lock`, `merge-queue.lock` | 옮기는 쪽이 먼저 잡는다 |
 | `pr-claims/` 의 큐와 마무리 실행권, `hooks/<이벤트>.lock`, `resume/<dispatch>/lock` | 진행 기록을 만든 뒤 다시 보고, 살아 있으면 물러난다 |
-| `relaunch-lock/`, `main-open.lock`, `run-rebind.lock`, `requests/closing/`, `board-unmatched.json.notify.lock` | 위와 같다 |
+| `relaunch-lock/`, `main-open.lock`, `run-rebind.lock`, `requests/closing/`, `board-unmatched.json.notify.lock`, `board-tidy.json.lock` | 위와 같다 |
 | `gh/lock` | 물러나지 않는다. 쥔 채 옮겨지고, 쥔 쪽이 풀 때 경로를 다시 구한다 |
 | `requests/seq.json.lock`, `requests/R<번호>.json.lock`, `night-log.json.lock`, `fix-drafts.json.lock`, `followups.json.lock` | 위와 같다. 쥔 동안 Orca 나 GitHub 를 부른다 |
 | `handoffs/.lock` | 물러나지 않는다. `flock` 으로 쥐어 파일을 옮겨도 풀리지 않는다 |
@@ -197,7 +197,7 @@ git grep -nE '(pathOf|ensure)\("(state|heavy-slot|hooks-state)"|NAMES\.state|NAM
 | `extensions/work-board/bin/worker-marks.ts`, `extensions/work-board/bin/github.ts` | orch 의 조회 함수를 import 한다 | 함수 안에서 바뀌므로 그대로 둔다 |
 | `templates/model-compare-record.md` | 셸에서 `$(orch paths root)/state/<파일>` 을 읽는다 | PR 2 가 `$(orch paths state/<파일>)` 로 바꾼다. 옮기기 전까지는 지금 꼴도 맞다 |
 | `scripts/lib/help/loop.ts`, `scripts/lib/help/queue.ts`, `templates/hook.ts` | 도움말과 주석에 `.orch/state/` 를 적는다 | 위 명령으로 바꿔 적는다. `templates/hook.ts` 는 PR 2 가 고친다 |
-| `docs/data-schema.md`, `extensions/work-board/references/behavior.md` | `state/<파일>` 로 적는다 | PR 1 이 이름과 폴더의 표를 가리키는 줄을 더하고, PR 2 가 위치를 고친다 |
+| `docs/data-schema.md`, `extensions/work-board/references/behavior.md` | `state/<파일>` 로 적는다 | PR 1 이 이름과 폴더의 표를 가리키는 줄을 더하고, PR 2 가 `docs/data-schema.md` 의 위치를 고친다. `behavior.md` 의 위치는 보드 확장을 고치는 PR 이 맡는다 |
 | 저장소의 `.orch/hooks/` 핸들러 | 이 맥의 저장소에는 상태 파일을 직접 읽는 핸들러가 없다 | 필요하면 `orch paths state/<파일>` 을 쓴다 |
 
 ## 다른 프로세스에 경로를 넘기는 곳
