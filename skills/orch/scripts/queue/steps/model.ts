@@ -169,6 +169,8 @@ export class StepState {
   merged: [string, "code" | "docs"][] = []
   // 머지한 PR 번호에서 그 PR 의 base 로. after-queue 를 base 마다 낸다
   mergedBases = new Map<string, string>()
+  // 이 큐가 머지한 PR 의 원격 브랜치 가운데 이제 없는 것. 이 브랜치가 base 면 뒤처리와 정리를 부르지 않는다
+  goneBranches = new Set<string>()
   // 큐를 끝내라고 받은 신호. 받은 자리에서 바로 적는다(merge_queue.ts 의 finishActiveQueue)
   stopped: NodeJS.Signals | null = null
   held: string[] = []

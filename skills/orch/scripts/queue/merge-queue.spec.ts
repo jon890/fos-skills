@@ -2616,6 +2616,29 @@ describe("merge_queue 여러 base", () => {
     assert.deepEqual(bases, ["main", "develop"])
   })
 
+  test("같은 큐에서 머지하고 지운 브랜치가 base 인 묶음은 건너뛴다", async (t) => {
+    const c = setup(t)
+    const seen = join(c.tmp, "after.jsonl")
+    hook(c, "after-queue", recorder(seen))
+    const bases = sweeps(c)
+    const r = await c.runQueue({ "1": pr({ headRefName: "child", baseRefName: "feat" }), "2": pr() }, ["1", "2"])
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(
+      inputs(seen).map((input) => [input.base, input.merged_prs]),
+      [["main", [2]]],
+    )
+    assert.deepEqual(bases, ["main"])
+    has(r.stdout, "feat 는 이 큐에서 머지하고 없어진 브랜치라 after-queue 를 부르지 않는다(머지 1)")
+  })
+
+  test("지우지 않은 브랜치가 base 인 묶음은 그대로 돌린다", async (t) => {
+    const c = setup(t)
+    const bases = sweeps(c)
+    const r = await c.runQueue({ "1": pr({ headRefName: "child", baseRefName: "feat" }), "2": pr() }, ["--keep-branch", "1", "2"])
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(bases, ["feat", "main"])
+  })
+
   test("머지한 PR 이 없으면 보류한 PR 의 base 로 정리하지 않는다", async (t) => {
     const c = setup(t)
     const bases = sweeps(c)

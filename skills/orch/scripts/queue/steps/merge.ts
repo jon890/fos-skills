@@ -71,7 +71,21 @@ export async function processPr(stepContext: StepContext, state: StepState, item
   // 머지한 뒤의 한도 대기는 원격 브랜치 정리와 머지 커밋 조회를 합쳐 PR 마다 LIMIT_WAITS 번이다. 머지 요청을 보낸 뒤라 asked 다
   const post = { limits: new LimitWaits(stepContext, state, n, true), waited: 0 }
   const branch = !o.keepBranch && !p.cross ? await cleanBranch(stepContext, state, post) : { retargeted: [], deleted: false }
+  if (branch.deleted || branchGone(state)) forgetBase(state, p.branch)
   await afterMerge(stepContext, state, branch, post)
+}
+
+// 앞에서 머지한 PR 의 base 였던 브랜치가 원격에 없는가. GitHub 가 머지하며 스스로 지우면 이 큐의 삭제는 실패로 보인다
+function branchGone(state: StepState): boolean {
+  const { branch, cross } = state.p
+  return !cross && state.sweepBases.has(branch) && git("ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${branch}`).code === 2
+}
+
+// 없어진 브랜치를 base 로 머지한 PR 의 뒤처리는 이 PR 의 base 에서 한 번만 한다. 큐가 끝나도 다음 큐가 그 base 로 돌리지 않게 기록에서 뺀다
+function forgetBase(state: StepState, branch: string): void {
+  state.goneBranches.add(branch)
+  const prs = [...state.mergedBases].filter(([, base]) => base === branch).map(([pr]) => pr)
+  if (prs.length > 0) dropPending(state, prs)
 }
 
 // 머지한 PR 하나의 뒤 처리가 함께 쓰는 한도 대기. waited 는 지금까지 기다린 횟수다
