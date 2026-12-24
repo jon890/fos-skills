@@ -352,6 +352,11 @@ export function withRemoveWorktree<T>(remove: RemoveWorktree, action: () => T): 
 // 치운 워크트리의 브랜치와 그 원격 브랜치 계획
 type BranchRemote = { branch: string; plan: RemotePlan }
 
+// 미리 보기에서 지울 것으로 낸 워크트리를 뒤의 Docker 단계에 넘긴다
+function planRemoval(report: Report, path: string, byRemover = false): void {
+  ;(report.planned ??= []).push({ path, byRemover })
+}
+
 const KEPT_BY_HOOK = "저장소 핸들러 거부"
 
 // 남은 프로세스를 끄면 안 되는 이유. 끌 수 있으면 null 이다. verdict 는 lib/worker/worker-state.ts 의 판정이고 done 이어야 끈다.
@@ -455,6 +460,7 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
   }
   if (!args.apply) {
     log(`${noun}를 지울 것 ${path} (${tag})`)
+    planRemoval(report, path)
     return
   }
   // PR 을 읽고 받는 사이에 생긴 커밋은 워크트리와 함께 사라진다
@@ -493,6 +499,7 @@ async function sweepDetached(repo: string, path: string, args: Args, terminals: 
   if (head.code !== 0 || !onRemote(repo, head.out)) return skip("HEAD 가 원격에 없다", `건너뜀 detached ${path}: HEAD 가 원격에 없다`)
   if (!args.apply) {
     log(`detached 워크트리를 지울 것 ${path}`)
+    planRemoval(report, path)
     return
   }
   const done = git(repo, "worktree", "remove", path)
@@ -561,6 +568,7 @@ function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord): void
   }
   if (!args.apply) {
     log(`검증 워크트리를 지울 것 ${path} (${tag})`)
+    planRemoval(report, path)
     return
   }
   const done = git(repo, "worktree", "remove", "--force", path)
@@ -1066,6 +1074,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
       log(`  터미널을 닫은 뒤에도 프로세스 ${pids.length} 개가 남으면 다음 실행으로 미룬다`)
     }
     log(`  worktree 와 로컬 브랜치를 지울 것 ${branch}`)
+    planRemoval(report, path, true)
     remotes.push({ branch, plan })
     if (forced || !(specsKept(s, m.pr) || (m.pr?.state !== "MERGED" && unsuccessfulKept(s, mine)))) {
       const specGuard = specsDir ? await liveSpecsAllRuns(args) : null

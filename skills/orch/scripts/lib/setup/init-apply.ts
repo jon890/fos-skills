@@ -16,8 +16,11 @@ import { fingerprint } from "../../core/init.ts"
 import type { Change, Plan } from "../../core/init.ts"
 import { isObject } from "../../core/json.ts"
 import { writeOwnFile } from "../launch/worker-spec-copy.ts"
+import { withNext } from "../help/next.ts"
+import { shQuote } from "../py.ts"
 import { missingText, readCommonDocument } from "../spec/common-document.ts"
 import { readConfigFile, updateConfig } from "../config.ts"
+import { mainCheckout } from "../git.ts"
 import { ensure, pathOf } from "../paths.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
 
@@ -72,6 +75,11 @@ function settleOwnFile(repo: string, lines: string[]): void {
   const done = readCommonDocument(repo)
   if (done.state === "absent" && done.errors.length === 0) {
     if (writeOwnFile(repo, done.file)) lines.push(`INIT-APPLIED spec ${done.file}: 저장소 고유 규칙을 적을 파일을 만들었다`)
+    return
+  }
+  if (done.state === "copy") {
+    // 사본은 정리 명령이 정리한다. 할 일을 여기서 붙여, INIT-MANUAL 의 공통 안내(직접 고친다, lib/help/tools.ts)가 덧붙지 않게 한다
+    lines.push(withNext(`INIT-MANUAL spec 정리하지 않은 공통 지시서 사본이다: ${done.file}`, `orch spec common-migrate --repo ${shQuote(mainCheckout(repo))} 로 미리보기를 보고 정리한다`))
     return
   }
   for (const missing of missingText(done.missing)) lines.push(`INIT-MISSING ${missing}`)
