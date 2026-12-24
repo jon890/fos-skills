@@ -134,6 +134,29 @@ describe("프로세스 종료", () => {
     }
   })
 
+  test("설치 경로(claude/versions/<버전>)로 뜬 세션은 조사 목록에 나오고 --group 으로 끝나지 않는다", () => {
+    const command = "/Users/x/.local/share/claude/versions/2.1.358 --resume"
+    const s = setup(helpers.map((h) => ({ ...h, command })))
+    const out = s.survey().stdout
+    assert.ok(out.startsWith("## 에이전트 세션 10개"), out)
+    assert.ok(out.includes(`[묶음에서 뺌] PID ${helpers[0].pid}  에이전트 세션이다`), out)
+    const done = s.end("--group", "1", "--apply")
+    assert.ok(done.stdout.includes("에이전트 세션은 --pid 로만 고른다"), done.stdout)
+    assert.deepEqual(s.killed, [])
+  })
+
+  test("명령줄에 깨진 UTF-8 이 든 프로세스가 있어도 조사와 종료가 멈추지 않는다", () => {
+    const s = setup()
+    s.box.builtin("ps", ({ args }) => {
+      const head = args.includes("pid=,ppid=,lstart=,command=") ? `1 ${START}` : "1 01:00 ?? 10 0.0"
+      return { stdout: Buffer.concat([Buffer.from(`7 ${head} vim `), Buffer.from([0xff, 0xb0]), Buffer.from(`\n900001 ${head} ${SESSION.command}\n`)]) }
+    })
+    const done = s.survey()
+    assert.equal(done.code, 0, done.stderr)
+    assert.ok(done.stdout.startsWith("## 에이전트 세션 1개"), done.stdout)
+    assert.ok(s.end("--pid", "900001").stdout.includes("[종료 예정]  900001"))
+  })
+
   test("명령줄에 한글이 있어도 두 번 읽은 명령이 같고, 달라진 프로세스는 이유를 보이고 뺀다", () => {
     const s = setup()
     const command = "claude --resume 정리"

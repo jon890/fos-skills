@@ -26,7 +26,8 @@ import {
   walk,
 } from "../pylike.ts"
 
-const AGENT_NAMES = ["claude", "codex"]
+// 공식 설치본의 실행 파일은 이름이 버전 번호다(`~/.local/share/claude/versions/2.1.3`)
+const CLAUDE_VERSION_RE = /\/claude\/versions\/[^/ ]+$/
 const AGENT_SCRIPT_RE = /(?:^|\/)(?:claude|codex)(?:\.[cm]?js)?$|\/@anthropic-ai\/claude-code\/[^ ]+$|\/@openai\/codex\/[^ ]+$/
 const JS_RUNTIME_RE = /^(?:node|nodejs|bun)\d*$/
 // 값을 다음 단어로 받는 node 옵션
@@ -93,6 +94,9 @@ export function ancestors(pid: number, parents: Map<number, number>): Set<number
   return chain
 }
 
+export const isClaudePath = (path: string): boolean => basename(path) === "claude" || CLAUDE_VERSION_RE.test(path)
+const isAgentPath = (path: string): boolean => isClaudePath(path) || basename(path) === "codex"
+
 // words[start] 부터 이은 경로가 test 에 맞으면 그 끝 위치, 아니면 -1.
 // ps 는 인자 사이와 경로 안의 공백을 구분해 주지 않는다. 더 짧은 경로가 실제 파일이면 거기서 끝난 것으로 보고, `-` 나 `/` 로 시작하는 단어는 다음 인자로 본다
 function pathEnd(words: string[], start: number, test: (path: string) => boolean): number {
@@ -113,7 +117,7 @@ function pathEnd(words: string[], start: number, test: (path: string) => boolean
 export function isAgent(command: string): boolean {
   if (!/claude|codex/.test(command)) return false
   const words = command.trim().split(" ")
-  if (pathEnd(words, 0, (p) => AGENT_NAMES.includes(basename(p))) >= 0) return true
+  if (pathEnd(words, 0, isAgentPath) >= 0) return true
   let at = pathEnd(words, 0, (p) => JS_RUNTIME_RE.test(basename(p)))
   if (at < 0) return false
   for (at += 1; words[at]?.startsWith("-"); at++) if (RUNTIME_VALUE_OPTIONS.has(words[at])) at++

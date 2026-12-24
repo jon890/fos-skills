@@ -481,11 +481,21 @@ describe("survey_sessions 내부", () => {
     assert.equal(isAgent("/usr/bin/vim claude.md"), false)
     for (const command of [
       "/Users/x/Application Support/my bin/claude --resume",
+      "/Users/x/.local/share/claude/versions/2.1.358",
+      "/Users/x/My Home/.local/share/claude/versions/2.1.358 --resume",
       "node --max-old-space-size=8192 --require ./x.js /opt/homebrew/bin/codex",
       "/Users/x/Application Support/fnm/node /x/node_modules/@anthropic-ai/claude-code/cli.js",
     ])
       assert.equal(isAgent(command), true, command)
-    for (const command of ["node /x/server.js --cwd /work/claude", "/usr/bin/tail -f /work/claude", "node /work/claude/server.js", "man claude"]) assert.equal(isAgent(command), false, command)
+    for (const command of [
+      "node /x/server.js --cwd /work/claude",
+      "/usr/bin/tail -f /work/claude",
+      "node /work/claude/server.js",
+      "man claude",
+      "ls /x/claude/versions/2.1.358",
+      "/x/claude/versions/2.1.358/rg foo",
+    ])
+      assert.equal(isAgent(command), false, command)
     // 앞쪽 경로가 실제 파일이면 그 뒤는 인자다
     assert.equal(isAgent(`${import.meta.filename} notes/claude`), false)
     assert.equal(isAgent("   "), false)
