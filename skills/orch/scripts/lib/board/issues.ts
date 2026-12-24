@@ -423,7 +423,7 @@ function linkRequest(ctx: Ctx, rec: IssueRecord): void {
     linkRequestIssue(ctx.repo, record.number, rec.issue!)
     rec.request = record.number
   } catch (e) {
-    ctx.lines.push(`ISSUE-ERROR ${ctx.label}: 요청 기록에 이슈를 적지 못했다: ${(e as Error).message}`)
+    ctx.lines.push(`ISSUE-ERROR ${ctx.label}: ${REQUEST_FAIL}: ${(e as Error).message}`)
   }
 }
 
@@ -962,7 +962,22 @@ function featureRepoOfRecord(repo: string, rec: IssueRecord, item?: Record<strin
   return rec.repo ?? rec.feature?.repo ?? (item ? featureRepoOf(repo, item) : mainCheckout(repo))
 }
 
+const REQUEST_FAIL = "요청 기록에 이슈를 적지 못했다"
+
+// 연결된 기록에 남은 실패를 적고, 앞서 알린 줄과 다르면 참이다. 스펙 링크와 요청 연결은 같은 틱에 함께 실패할 수 있어 reason 에 한 줄씩 따로 둔다.
+// 한 칸을 서로 덮으면 두 줄이 틱마다 새 이유로 보인다. line 이 null 이면 그 실패가 풀린 것이다
+function noteFailure(rec: IssueRecord, kind: "spec" | "request", line: string | null): boolean {
+  const old = rec.reason?.text.split("\n") ?? []
+  const own = (text: string) => text.includes(REQUEST_FAIL) === (kind === "request")
+  const now = line?.replace(/\s+/g, " ") ?? null
+  if (now !== null && old.some((text) => own(text) && text === now)) return false
+  const text = [...old.filter((one) => !own(one)), ...(now === null ? [] : [now])].join("\n")
+  rec.reason = text ? { text, reason: text, kind: "temporary" } : null
+  return now !== null
+}
+
 // 보드의 기능 폴더는 스펙 머지를 반영할 때도 채워진다. 본문을 읽어 기존 글과 만들기 표지를 보존한다.
+// 링크를 달지 못한 이유가 앞 틱과 같으면 다시 알리지 않는다. 다시 해 보기는 틱마다 한다.
 function addSpecLink(repo: string, id: string): string[] {
   const data = readIssues(repo)
   const rec = data.items[id]
@@ -976,25 +991,31 @@ function addSpecLink(repo: string, id: string): string[] {
   const facts = ghRepoFacts(cwd, issue.repo)
   if (!repoAllowed(facts, m.owner).ok || !facts.defaultBranch) return []
   const spec = readSpec(cwd, issue.repo, facts.defaultBranch, row.feature)
-  if (spec.status !== "ok") return spec.status === "error" ? [`ISSUE-ERROR ${id}: ${spec.reason}`] : []
+  const failed = (text: string): string[] => {
+    if (!noteFailure(rec, "spec", text)) return []
+    save(repo, data, id, rec)
+    return [text]
+  }
+  if (spec.status !== "ok") return spec.status === "error" ? failed(`ISSUE-ERROR ${id}: ${spec.reason}`) : []
   const line = `스펙: ${specUrl(issue.repo, facts.defaultBranch, row.feature)}`
   const words = readPrivateWords()
-  if (!hasWordList()) return [skipLine(id, "비공개 낱말 목록이 없다")]
-  if (textFindings(line, words, "본문").length) return [`ISSUE-LEAK ${id}: 스펙 링크`]
+  if (!hasWordList()) return failed(skipLine(id, "비공개 낱말 목록이 없다"))
+  if (textFindings(line, words, "본문").length) return failed(`ISSUE-LEAK ${id}: 스펙 링크`)
   const opts = { cwd, cache: false, timeoutMs: NO_LIMIT_MS } as const
   const got = github().issues.view(issue.repo, issue.number, opts)
-  if (!got.ok) return [got.failure.kind === "parse" ? `ISSUE-ERROR ${id}: 이슈 본문 응답이 JSON 이 아니다` : `ISSUE-ERROR ${id}: 이슈 본문을 읽지 못했다`]
+  if (!got.ok) return failed(got.failure.kind === "parse" ? `ISSUE-ERROR ${id}: 이슈 본문 응답이 JSON 이 아니다` : `ISSUE-ERROR ${id}: 이슈 본문을 읽지 못했다`)
   const body = (got.value as { body?: unknown } | null)?.body
-  if (typeof body !== "string" || issueToken(body) !== rec.token) return [`ISSUE-ERROR ${id}: 이슈 본문에서 만들기 표지를 확인하지 못했다`]
+  if (typeof body !== "string" || issueToken(body) !== rec.token) return failed(`ISSUE-ERROR ${id}: 이슈 본문에서 만들기 표지를 확인하지 못했다`)
   if (!body.split(/\r?\n/).includes(line)) {
     const stamp = `<!-- orch-issue ${rec.token} -->`
     const next = body.replace(stamp, () => `${line}\n\n${stamp}`)
     const updated = github().issues.editBody(issue.repo, issue.number, next, opts)
-    if (!updated.ok) return [`ISSUE-ERROR ${id}: 이슈 본문에 스펙 링크를 적지 못했다`]
+    if (!updated.ok) return failed(`ISSUE-ERROR ${id}: 이슈 본문에 스펙 링크를 적지 못했다`)
   }
   rec.specSha = spec.sha
   rec.feature = { repo: rec.repo, folder: row.feature }
   delete rec.pendingSpecLink
+  noteFailure(rec, "spec", null)
   save(repo, data, id, rec)
   return []
 }
@@ -1179,10 +1200,7 @@ function observeItems(repo: string): { keys: string[]; lines: string[] } {
       if (rec.request === null && rec.item) {
         const ctx: Ctx = { repo, data, key, label: rec.item, featureRepo, board: true, lines: [] }
         linkRequest(ctx, rec)
-        if (ctx.lines.length && rec.reason?.text !== ctx.lines[0]) {
-          rec.reason = { text: ctx.lines[0], reason: ctx.lines[0], kind: "temporary" }
-          lines.push(...ctx.lines)
-        }
+        if (ctx.lines.length && noteFailure(rec, "request", ctx.lines[0])) lines.push(...ctx.lines)
       }
     } else if (!item) {
       // 넘긴 뒤 같은 항목으로 되돌려 받았으면 이 맥이 다시 맡은 것이라, 그 뒤에 사라진 것은 인계로 내린 것이 아니다
