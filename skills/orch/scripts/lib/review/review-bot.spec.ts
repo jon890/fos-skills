@@ -439,6 +439,46 @@ test("막는 지적이 오는 곳마다 같은 커밋의 뒤 영수증으로는 
   assert.ok(judge({ comments: [{ author: BOT, createdAt: REVIEWED_AT, body: `${receipt(OLD).body}\n![P3 Badge] 제목` }] }).ok)
 })
 
+// 배지를 달지 못하는 리뷰어의 등급 표시(docs/code-review.md). 뒤에 낱말이 붙은 꼴은 pr-review 스킬의 표기다
+const MARKS: [string, boolean][] = [
+  ["🔴 **P0** 제목", true],
+  ["🔴 **P1** 제목", true],
+  ["🟠 **P2** 제목", true],
+  ["🔴 **P1 치명**\n설명", true],
+  ["- 🟠 **P2 높음** 목록 안 지적", true],
+  ["🟡 **P3** 제목", false],
+  ["🟡 **P3 보통**\n설명", false],
+]
+
+test("배지 대신 쓴 등급 표시도 이슈 댓글과 리뷰 본문에서 P0, P1, P2 면 막고 P3 이면 막지 않는다", () => {
+  for (const [mark, blocks] of MARKS) {
+    const body = `${receipt(HEAD).body}\n\n${mark}`
+    assert.equal(judge({ comments: [{ author: BOT, createdAt: REVIEWED_AT, body }] }).ok, !blocks, `이슈 댓글 ${mark}`)
+    assert.equal(judge({ reviews: [{ author: BOT, state: "COMMENTED", submittedAt: REVIEWED_AT, body, commit: { oid: HEAD } }] }).ok, !blocks, `리뷰 본문 ${mark}`)
+  }
+})
+
+test("줄 머리의 등급 표시가 아닌 글은 지적으로 세지 않는다", () => {
+  for (const text of ["표시는 `🔴 **P1**` 이다", "| 🔴 P1 치명 | 0 |", "지난 🔴 **P1** 은 고쳤다", "🔴 **P10** 은 등급이 아니다"]) {
+    assert.ok(judge({ comments: [{ author: BOT, createdAt: REVIEWED_AT, body: `${receipt(HEAD).body}\n${text}` }] }).ok, text)
+  }
+})
+
+test("해결한 줄 댓글의 등급 표시가 P3 이면 앞 영수증을 인정하고 P1 이면 새 영수증을 요구한다", () => {
+  const thread = (body: string) => ({ isResolved: true, comments: { nodes: [{ author: BOT, createdAt: REVIEWED_AT, body, originalCommit: { oid: OLD } }] } })
+  for (const [mark, blocks] of MARKS) {
+    assert.equal(judge({ comments: [receipt(OLD)], reviewThreads: [thread(mark)] }).ok, !blocks, mark)
+  }
+  // 문서 PR 도 P1 표시는 등급을 읽은 지적이라 재리뷰를 받는다
+  assert.equal(judge({ comments: [receipt(OLD)], reviewThreads: [thread("🔴 **P1** 제목")], firstReviewOnly: "docs" }).ok, false)
+})
+
+test("등급 표시 하나가 든 봇 댓글도 반영하지 않기로 한 지적으로 고를 수 있다", () => {
+  const data = (body: string) => ({ reviews: [], reviewThreads: [], comments: [{ id: "IC_mark", author: BOT, createdAt: REVIEWED_AT, body }] })
+  assert.deepEqual(declinedFindingIds(data("🟠 **P2** 제목"), trustedBots!, ["IC_mark"]).missing, [])
+  assert.deepEqual(declinedFindingIds(data("🟠 **P2** 첫 지적\n🔴 **P1** 둘째 지적"), trustedBots!, ["IC_mark"]).missing, ["IC_mark"])
+})
+
 // PR 1314, 1312: Codex 지적 일반 댓글은 영수증 줄이 없고 blob URL 에만 커밋이 있다
 const FINDING_1314 = "7cce8aa4411afa57ec621b373fd6485b293e9eb8"
 const HEAD_1314 = "61ccbd586f127df32198c44b50d7b5e2f7f44c41"
