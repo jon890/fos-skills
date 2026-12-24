@@ -4,7 +4,7 @@ name: Plugin version
 # 같은 실행이 main 에 남은 변경 이력 조각(<스킬>/changes/*.minor.md)으로 스킬 metadata.version 과 CHANGELOG 절도 올리고 조각을 지운다.
 # CHANGELOG 에서 고침만 적은 절과 최근 20개를 넘는 절도 지운다
 # (docs/adr/023-version-at-merge.md).
-# version 이 바뀌어야 설치한 쪽의 claude plugin update 가 새 복사본을 받는다(docs/adr/038-pre-release-versions.md).
+# version 이 바뀌어야 설치한 쪽의 claude plugin update 가 새 복사본을 받는다(docs/adr/019-plugin-version-auto-bump.md).
 # GITHUB_TOKEN 으로 push 한 커밋은 workflow 를 다시 띄우지 않아 루프가 생기지 않는다.
 
 on:

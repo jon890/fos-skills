@@ -292,7 +292,7 @@ export function orca(state: Json): void {
   writeFileSync(join(tmp, "orca.json"), JSON.stringify(state))
 }
 
-// Run 마다 코디네이터 터미널을 두고 에이전트가 실행 중인 것으로 보이게 한다(메인 판정, ADR-035)
+// Run 마다 코디네이터 터미널을 두고 에이전트가 실행 중인 것으로 보이게 한다(메인 판정)
 export function alive(...runs: string[]): Json {
   return { runs: runs.map((id) => ({ id, coordinator_handle: `t_${id}` })), terminals: runs.map((id) => ({ handle: `t_${id}`, agentIdentity: "claude", connected: true })) }
 }

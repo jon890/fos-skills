@@ -7,8 +7,11 @@
 //             적는 일과 루프가 맞추는 일은 cloud/launch.lock 안에서 한다. 루트가 없어진 줄은 세는 쪽이 잠금 없이도 지운다. 머신 폴더를 지우면 루프가 다시 적을 때까지 그 저장소를 세지 못한다.
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
-import { basename, dirname, join, resolve } from "node:path"
+import { basename, dirname, join, posix, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { sections } from "../../../../../modules/kit/markdown-tables.ts"
+import { branchRowNumber } from "../../../../../modules/work-board/pr-rows.ts"
+import { parseFeatureStages, type FeatureStage } from "../../core/feature-stages.ts"
 import { repoAllowed } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
 import { exhaustedWindows } from "../../core/model-limits.ts"
@@ -22,11 +25,12 @@ import { coveredRepos, findMain, registeredCheckouts, resolveRepoArg } from "../
 import { loadMachinePolicy, repoIdentity } from "../distribution/multi-mac-policy.ts"
 import { locked } from "../flock.ts"
 import { real } from "../fs.ts"
-import { mainCheckout, repoArgProblem } from "../git.ts"
+import { git, mainCheckout, repoArgProblem } from "../git.ts"
 import { ghRepoFacts } from "../github/gh.ts"
 import { machineDir } from "../machine/machine.ts"
 import { cloudSettings, type CloudSettings } from "../machine/machine-config.ts"
 import { orchDir } from "../paths.ts"
+import { confirmProblem } from "../spec/spec-confirm.ts"
 import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { startPhase, unconfirmed } from "./confirm.ts"
 import { memoryNote, recallLimits, rememberLimits } from "./limit-memory.ts"
@@ -69,11 +73,46 @@ export function cloudRepo(repo: string): Verdict<{ slug: string; base: string }>
   return { ok: true, slug, base: facts.defaultBranch }
 }
 
+// 기능 루프에서 구현 한 단계만 맡는 지시서의 단계. 작은 작업이거나 다른 단계가 섞였으면 null 이다
+export function cloudStage(meta: SpecFrontmatter): FeatureStage | null {
+  if (!meta.loop.spec || meta.loop.plan_handoff) return null
+  const stages = parseFeatureStages(meta.loop.stages ?? "")
+  return stages?.length === 1 && stages[0].name === "implementation" ? stages[0] : null
+}
+
+// loop.stages 에 적힌 차수. 차수를 생략하면 파서가 1/1 로 채우므로 적힌 글을 직접 본다
+export function writtenPart(meta: SpecFrontmatter): { part: number; total: number } | null {
+  const found = /(?:^|\s)implementation\s+(\d+)\/(\d+)/.exec(meta.loop.stages ?? "")
+  return found && { part: Number(found[1]), total: Number(found[2]) }
+}
+
+// 맡은 PR 의 번호. 보드의 PR 줄 고르기와 같이 pr_row, 브랜치의 -prN, 적힌 차수 순이다. 근거가 없으면 null 이다.
+// 전체 수는 고른 번호가 적힌 차수와 같을 때만 안다
+export function stageNumber(meta: SpecFrontmatter): { part: number; total: number | null } | null {
+  const written = writtenPart(meta)
+  const part = meta.board.pr_row ?? branchRowNumber(meta.branch) ?? written?.part
+  return part === undefined ? null : { part, total: written?.part === part ? written.total : null }
+}
+
 // `cloud` 를 적을 수 없는 지시서의 이유. 맥의 워크트리, 보드 진행, 다른 시작 브랜치가 있어야 하거나 스스로 PR 을 열지 못하는 작업이다
 export function cloudSpecProblems(meta: SpecFrontmatter, defaultBranch: string): { path: string[]; text: string }[] {
   const found: { path: string[]; text: string }[] = []
   if (meta.kind !== "work") found.push({ path: ["kind"], text: `${meta.kind} 지시서는 클라우드에 맡길 수 없다. work 만 받는다` })
-  if (meta.loop.none === undefined) found.push({ path: ["loop"], text: "기능 루프를 쓰는 지시서는 클라우드에 맡길 수 없다. loop.none 인 작은 작업만 받는다" })
+  if (meta.loop.none === undefined && !cloudStage(meta))
+    found.push({
+      path: ["loop"],
+      text: "기능 루프에서는 구현 단계만 클라우드에 맡길 수 있다. loop.spec 에 확인된 스펙을, loop.stages 에 `implementation 2/3` 처럼 구현만 적고, 스펙, 설계, 계획, 검증, 문서 통합은 맥에서 따로 맡긴다",
+    })
+  const written = cloudStage(meta) && writtenPart(meta)
+  const number = stageNumber(meta)
+  if (written && number && number.part !== written.part) {
+    const stages = `loop.stages 의 차수는 ${written.part}/${written.total} 다`
+    found.push(
+      meta.board.pr_row !== undefined
+        ? { path: ["board", "pr_row"], text: `board.pr_row 는 ${number.part} 인데 ${stages}. 맡은 PR 의 번호로 둘을 맞춘다` }
+        : { path: ["branch"], text: `브랜치 ${meta.branch} 의 PR 번호는 ${number.part} 인데 ${stages}. 맡은 PR 의 번호로 board.pr_row 를 적거나 브랜치 이름을 맞춘다` },
+    )
+  }
   if (meta.worker.agent !== "claude") found.push({ path: ["worker", "agent"], text: `클라우드 세션은 Claude 만 실행한다. worker.agent 가 ${meta.worker.agent} 다` })
   if (!meta.permissions.includes("pr-create")) found.push({ path: ["permissions"], text: "클라우드 작업은 PR 로 끝난다. permissions 에 pr-create 가 없다" })
   if (meta.reserve !== undefined) found.push({ path: ["reserve"], text: "번호 예약은 맥에서만 한다. 예약이 있는 지시서는 클라우드에 맡길 수 없다" })
@@ -81,6 +120,32 @@ export function cloudSpecProblems(meta: SpecFrontmatter, defaultBranch: string):
   if (meta.pr_base !== undefined && meta.pr_base.replace(/^origin\//, "") !== defaultBranch)
     found.push({ path: ["pr_base"], text: `클라우드 세션은 기본 브랜치 ${defaultBranch} 에서 시작한다. pr_base 가 ${meta.pr_base} 다` })
   return found
+}
+
+export type FeatureDocs = { spec: string; design: string }
+
+// 구현 단계 지시서의 스펙과 기술 설계. 지시서 검사와 시작 직전 확인이 함께 쓴다. 작은 작업이면 docs 가 null 이고 git 을 부르지 않는다.
+// 세션은 원격 기본 브랜치에서 시작하므로 작업 폴더나 다른 PR 에만 있는 문서는 없는 것으로 본다. repo 가 받아 둔 origin/<base> 를 읽고 새로 받지 않는다.
+// 설계의 자리는 lib/board/design-table.ts 와 같다. 스펙 옆의 design.md 이고, 없으면 스펙의 `## 기술 설계` 절이다
+export function featureDocs(repo: string, base: string, meta: SpecFrontmatter): Verdict<{ docs: FeatureDocs | null }> {
+  if (!cloudStage(meta)) return { ok: true, docs: null }
+  const given = meta.loop.spec!
+  const spec = posix.normalize(given)
+  if (/^(?:\/|~|\.\.(?:\/|$))/.test(spec)) return { ok: false, reason: `스펙 \`${given}\` 이 저장소 안의 경로가 아니다`, fix: "loop.spec 에 저장소 루트에서 시작하는 상대경로를 적는다" }
+  const ref = `origin/${base}`
+  if (git(repo, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).code !== 0) return { ok: false, reason: `${ref} 를 읽지 못해 스펙과 기술 설계를 확인하지 못했다` }
+  const read = (path: string): string | null => {
+    if (git(repo, ["cat-file", "-t", `${ref}:${path}`]).stdout.trim() !== "blob") return null
+    const shown = git(repo, ["show", `${ref}:${path}`])
+    return shown.code === 0 ? shown.stdout : null
+  }
+  const text = read(spec)
+  if (text === null) return { ok: false, reason: `스펙 \`${spec}\` 이 ${ref} 에 없다`, fix: `스펙을 ${base} 에 머지하고 \`git fetch\` 한 뒤 다시 띄운다` }
+  if (confirmProblem(text)) return { ok: false, reason: `스펙 \`${spec}\` 의 제목 아래에 올바른 \`확인: YYYY-MM-DD\` 줄이 없다`, fix: `사용자가 확인한 스펙을 ${base} 에 머지한 뒤 다시 띄운다` }
+  const design = posix.join(posix.dirname(spec), "design.md")
+  if (read(design) !== null) return { ok: true, docs: { spec, design } }
+  if (sections(text).get("기술 설계")) return { ok: true, docs: { spec, design: spec } }
+  return { ok: false, reason: `기술 설계 \`${design}\` 가 ${ref} 에 없고 스펙에도 \`## 기술 설계\` 절이 없다`, fix: `기술 설계를 ${base} 에 머지하고 \`git fetch\` 한 뒤 다시 띄운다` }
 }
 
 export type CloudAccount = ClaudeAccount & { configDir: string }
@@ -361,5 +426,7 @@ export function cloudOnlyProblem(repo: string, meta: SpecFrontmatter): string | 
   if (!allowed.ok && allowed.fix) return `${allowed.reason}. ${allowed.fix}`
   // 기본 브랜치를 읽지 못했으면 pr_base 는 시작 직전에 다시 본다
   const [problem] = cloudSpecProblems(meta, allowed.ok ? allowed.base : (meta.pr_base ?? "").replace(/^origin\//, ""))
-  return problem ? `${problem.text}. 지시서를 고친다` : null
+  if (problem) return `${problem.text}. 지시서를 고친다`
+  const found = allowed.ok ? featureDocs(repo, allowed.base, meta) : null
+  return found && !found.ok && found.fix ? `${found.reason}. ${found.fix}` : null
 }

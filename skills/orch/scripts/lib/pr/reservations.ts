@@ -1,4 +1,4 @@
-// 마이그레이션 번호 예약(docs/adr/017-orch-migration-reserve.md)과 ADR 번호 예약의 파일, 잠금, 번호 판정을 이 모듈 한 곳이 소유한다.
+// 마이그레이션 번호 예약(이유는 docs/features/merge/migration-reserve/flow.md)과 ADR 번호 예약의 파일, 잠금, 번호 판정을 이 모듈 한 곳이 소유한다.
 // 명령은 reserve-migration.ts, 읽기만 하는 쪽은 상주 루프의 자동 머지다. 자동 머지는 마이그레이션 예약만 읽는다.
 //
 // 파일: 예약 종류(ReservationStore)마다 하나다. 마이그레이션은 <orch 루트>/state/migration-reservations.json,

@@ -96,7 +96,7 @@
 //
 //     업무 완료는 hooks/after-deploy.ts 가 이벤트의 last_of_task 와 deploy 를 보고 처리한다.
 //
-// 요청 완료(ADR-035): 마지막 PR, 기능 단계 진행, 또는 미판정 PR 의 보드 종료 조건으로 항목을 닫으면,
+// 요청 완료: 마지막 PR, 기능 단계 진행, 또는 미판정 PR 의 보드 종료 조건으로 항목을 닫으면,
 //     FINISH-DONE 직전에 받은 요청의 항목인지 확인한다(lib/coordinator/requests.ts 의 requestOfItem). 항목을 닫았으면 요청을 done 으로 바꾸고
 //     답 대상에 완료를 보낸다(lib/coordinator/requests.ts 의 answerRequest). REQUEST-DONE <번호> to=<Run> 을 낸다.
 //     미판정 PR 의 자동 완료 이유에는 머지한 PR 번호와 제목(제목이 없으면 머지 커밋)을 적는다.

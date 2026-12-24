@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { MemoryGitHub } from "../../../tests/fixtures/github-memory-model.ts"
 import { PublicGit } from "../../../tests/helpers/public-git.ts"
+import { flushDigest } from "../../lib/coordinator/notice-digest.ts"
 import { withGitHub } from "../../lib/github/port.ts"
 import { withRun } from "../../lib/proc.ts"
 import { context, type StepContext, type StepState } from "./context.ts"
@@ -24,14 +25,14 @@ function scene(t: TestContext, pipeline: Record<string, unknown>, agents: string
   git.remote.main = git.commit({ "AGENTS.md": git.doc(agents) })
   const lines: string[] = []
   t.mock.method(console, "log", (line: unknown) => lines.push(String(line)))
-  const tick = (primary: string | null = null) =>
+  const tick = (primary: string | null = null, previous: Record<string, string | null> = {}) =>
     withRun(git.runner, () =>
       withGitHub(gh, () => {
-        const ctx = { ...context(repo, undefined, undefined), primary, previous: {} } as unknown as StepContext
+        const ctx = { ...context(repo, undefined, undefined), primary, previous } as unknown as StepContext
         return syncFragmentPrs(ctx, {} as StepState)
       }),
     )
-  return { git, gh, lines, tick }
+  return { repo, git, gh, lines, tick }
 }
 
 test("설정을 켜지 않은 저장소에서는 사본이 낡아도 아무것도 하지 않는다", (t) => {
@@ -71,6 +72,48 @@ test("PR 을 열지 못한 이유는 fragment-pr 출처의 오류로 알린다",
     lines.join("\n"),
   )
   assert.equal(Object.keys(gh.state.prs).length, 0)
+})
+
+test("원격이 push 를 이어서 거절하면 처음 한 번 쌓고 연속 세 번째에 한 번 바로 보내며, 거절 이유가 바뀌면 다시 알린다", (t) => {
+  const { git, repo, tick } = scene(t, { fragment_prs: true }, block(""))
+  const runner = git.runner
+  const sent: string[] = []
+  let made = 0
+  let rule = "Commits must have verified signatures."
+  git.runner = (argv, opts) => {
+    if (argv.includes("orchestration")) {
+      sent.push(argv[argv.indexOf("--body") + 1])
+      return { code: 0, stdout: JSON.stringify({ ok: true, result: { message: { id: "msg_1" } } }), stderr: "", timedOut: false }
+    }
+    // 커밋을 만든 시각이 달라 틱마다 SHA 가 다르다
+    if (argv.includes("commit-tree")) return runner([...argv.slice(0, -1), `${argv.at(-1)}\n시각 ${++made}`], opts)
+    if (!argv.includes("push")) return runner(argv, opts)
+    const commit = argv.at(-1)!.split(":")[0]
+    const stderr = `remote: error: GH013: Repository rule violations found.        \nremote: - ${rule}        \n ! [remote rejected] ${commit} -> orch/fragment-sync (push declined due to repository rule violations)\n`
+    return { code: 1, stdout: "", stderr, timedOut: false }
+  }
+  let previous: Record<string, string | null> = {}
+  const next = () => {
+    previous = tick("run_1", previous).errors ?? {}
+    return sent.splice(0)
+  }
+  // 모아 보낼 알림으로 쌓인 것을 바로 꺼내 본다
+  const queued = () => {
+    withRun(git.runner, () => flushDigest(repo, "run_1", 0))
+    return sent.splice(0).join("\n")
+  }
+  assert.deepEqual(next(), [])
+  assert.match(queued(), /^1건\n.*WATCH-ERROR fragment-pr: 갱신 브랜치를 push 하지 못했다: .*verified signatures/)
+  assert.deepEqual(next(), [])
+  assert.equal(queued(), "", "커밋만 다른 같은 거절은 다시 쌓지 않는다")
+  const third = next()
+  assert.equal(third.length, 1, "연속 세 번째에 바로 보낸다")
+  assert.match(third[0], /verified signatures/)
+  assert.deepEqual(next(), [])
+  assert.equal(queued(), "")
+  rule = "Cannot create ref due to creations being restricted."
+  assert.deepEqual(next(), [])
+  assert.match(queued(), /creations being restricted/)
 })
 
 test("루프의 단계 목록은 GitHub 에 연결하지 못한 틱에 갱신 PR 을 다루지 않는다", () => {

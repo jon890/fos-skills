@@ -1,4 +1,4 @@
-// 메인 코디네이터 사이 요청 명령 `orch request …` 이다(ADR-035). 계약은 docs/features/orch/orch-main-coordinator/design.md 의
+// 메인 코디네이터 사이 요청 명령 `orch request …` 이다. 계약은 docs/features/orch/orch-main-coordinator/design.md 의
 // 「요청 기록」, 「보드 항목」, 「메시지」, 「명령 표」 이고 기록과 보드는 lib/coordinator/requests.ts, 판정은 core/main-coordinator.ts 가 소유한다.
 //
 // 사용법:
