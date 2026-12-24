@@ -14,10 +14,14 @@ export function validPrs(value: unknown): PrRow[] | null {
   return value as PrRow[]
 }
 
+// 묶음 조회가 이름마다 읽는 최근 PR 수. 이만큼 찼으면 더 있을 수 있다
+export const HEADS_PAGE = 5
+
 // 이름 목록으로 GraphQL 질의 하나를 만든다. 이름은 JSON 문자열로 넣는다. GraphQL 문자열의 탈출 규칙이 JSON 과 같다
 export function headsQuery(owner: string, name: string, heads: readonly string[]): string {
   const parts = heads.map(
-    (head, i) => `h${i}: pullRequests(headRefName: ${JSON.stringify(head)}, first: 5, states: [OPEN, CLOSED, MERGED], orderBy: {field: CREATED_AT, direction: DESC}) { nodes { ${NODE_FIELDS} } }`,
+    (head, i) =>
+      `h${i}: pullRequests(headRefName: ${JSON.stringify(head)}, first: ${HEADS_PAGE}, states: [OPEN, CLOSED, MERGED], orderBy: {field: CREATED_AT, direction: DESC}) { nodes { ${NODE_FIELDS} } }`,
   )
   return `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${parts.join(" ")} } }`
 }
@@ -49,8 +53,8 @@ export function parseHeads(data: unknown, heads: readonly string[]): Map<string,
   return found
 }
 
-export function numbersQuery(owner: string, name: string, numbers: readonly number[], withHead: boolean): string {
-  return `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${numbers.map((n, i) => `n${i}: pullRequest(number: ${n}) { state${withHead ? " headRefName" : ""} }`).join(" ")} } }`
+export function numbersQuery(owner: string, name: string, numbers: readonly number[], withHead: boolean, withDraft = false): string {
+  return `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${numbers.map((n, i) => `n${i}: pullRequest(number: ${n}) { state${withHead ? " headRefName" : ""}${withDraft ? " isDraft" : ""} }`).join(" ")} } }`
 }
 
 // numbersQuery 의 응답에서 번호마다 노드. 별칭이 객체가 아니면 그 번호는 담지 않는다
