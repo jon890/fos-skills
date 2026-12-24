@@ -140,7 +140,7 @@ export function refreshInChild(
     })
     if (result.error || result.status !== 0) {
       markHeld(repo, stamp, "failed", now)
-      if (result.error) process.stderr.write(`orch: 설정 참고 파일을 갱신하지 못했다: ${result.error.message}. 다음 orch 실행에서 다시 시도한다\n`)
+      if (result.error) process.stderr.write(`orch: 설정 참고 파일을 갱신하지 못했다: ${result.error.message}. ${RETRY_MS / 60_000}분 뒤의 orch 실행에서 다시 시도한다\n`)
       return "failed"
     }
     return "spawned"
