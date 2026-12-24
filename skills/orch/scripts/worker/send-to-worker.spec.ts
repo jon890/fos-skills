@@ -464,6 +464,7 @@ describe("Orca 가 이미 반영됐을 수 있다고 답한 보내기", () => {
     { label: "연결하지 못함", unknown: false, error: { code: "runtime_unavailable", message: "Could not connect to the Orca runtime. Nothing was sent." } },
     { label: "보낸 뒤 연결이 끊김", unknown: true, error: { code: "runtime_unavailable", message: `The Orca runtime closed the connection before responding. ${MAYBE}` } },
     { label: "delivery_in_progress", unknown: true, error: { code: "delivery_in_progress", message: "Another delivery of this message is still running." } },
+    { label: "agent_session_operation_unknown", unknown: true, error: { code: "agent_session_operation_unknown", message: "The agent session operation outcome is unknown." } },
   ]
 
   for (const { label, unknown, error } of cases) {
