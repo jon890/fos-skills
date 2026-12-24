@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url"
 import { main as orch } from "../../bin/orch.ts"
 import { linkBin } from "../../../../modules/testkit/fake-bin.ts"
 import { readLaunch as readLaunchRecord, recordLaunch as writeLaunchRecord } from "../lib/launch/launched.ts"
+import { recordHistory } from "../lib/launch/launch-history.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
 import { fixedSelectionLine, main } from "./relaunch-worker.ts"
 import { claudeProfile, codexUsage, CREATOR } from "../../tests/fixtures/usage-limits.ts"
@@ -585,6 +586,70 @@ describe("띄우기 전 확인", () => {
     writeFileSync(file, JSON.stringify({ at, checks: Object.fromEntries([check("codex"), check("claude")]) }))
     await callIn(async () => limitClear(["claude", "--run", "run_1"]), env)
     state({ accounts })
+    const r = await relaunch([], [])
+    assert.equal(r.code, 0, r.out)
+    assert.match(startedLine(), /--agent claude /)
+  })
+
+  // 한 시간 전에 걸린 Codex 한도 기록. 지금 고른 Codex 계정은 system-default 이고 사용률은 0 이다
+  const limitFile = () => join(env.ORCH_MACHINE_DIR!, "worker-limited.json")
+  function codexLimited(edit: Record<string, unknown> = {}) {
+    mkdirSync(env.ORCH_MACHINE_DIR!, { recursive: true })
+    const at = Date.now() - 3_600_000
+    writeFileSync(limitFile(), JSON.stringify({ at, checks: { [JSON.stringify(["run_1", "codex"])]: { run: "run_1", provider: "codex", at, dispatches: ["ctx_old"], ...edit } } }))
+  }
+  const launchedWith = (account: string, dispatch = "ctx_old") =>
+    withRepo(() =>
+      recordHistory(repo, {
+        dispatch,
+        task: "task_1",
+        terminal: "term_old",
+        worktree: wt,
+        branch: "feat/a",
+        run: "run_1",
+        spec,
+        agent: "codex",
+        model: "gpt-6.1-sol",
+        effort: "medium",
+        account,
+        at: new Date(Date.now() - 7_200_000).toISOString(),
+        title: null,
+        row: "impl-explore",
+        retry_of: null,
+      }),
+    )
+
+  for (const [name, prepare, agent] of [
+    ["초기화 시각이 지났으면 실제 한도를 따라 Codex 로 띄운다", () => codexLimited({ until: Date.now() - 60_000 }), "codex"],
+    ["걸린 뒤 Codex 계정을 바꿨으면 실제 한도를 따라 Codex 로 띄운다", () => (codexLimited(), launchedWith("codex-other")), "codex"],
+    ["초기화 시각이 아직이면 Codex 를 건너뛴다", () => codexLimited({ until: Date.now() + 3_600_000 }), "claude"],
+    ["초기화 시각을 모르고 계정도 그대로면 Codex 를 건너뛴다", () => (codexLimited(), launchedWith("system-default")), "claude"],
+    ["걸린 dispatch 가운데 띄운 계정을 모르는 것이 있으면 Codex 를 건너뛴다", () => (codexLimited({ dispatches: ["ctx_old", "ctx_unknown"] }), launchedWith("codex-other")), "claude"],
+  ] as const) {
+    test(`한도 기록이 24시간 안이어도 ${name}`, async () => {
+      state({ accounts: codexLooksFine() })
+      prepare()
+      const r = await relaunch([], [])
+      assert.equal(r.code, 0, r.out)
+      assert.match(startedLine(), new RegExp(`--agent ${agent} `))
+    })
+  }
+
+  test("초기화 시각이 지난 기록이 24시간을 넘었어도 새 한도로 다시 적지 않는다", async () => {
+    state({ accounts: codexLooksFine() })
+    codexLimited({ at: Date.now() - 30 * 3_600_000, until: Date.now() - 3_600_000 })
+    const before = readFileSync(limitFile(), "utf8")
+    const r = await relaunch([], [])
+    assert.equal(r.code, 0, r.out)
+    assert.match(startedLine(), /--agent codex /)
+    assert.equal(readFileSync(limitFile(), "utf8"), before)
+  })
+
+  test("초기화 시각이 지났어도 지금 계정의 실제 한도가 소진이면 다음 제공자로 띄운다", async () => {
+    const accounts = codexLooksFine()
+    codexUsage(env.ORCH_SYSTEM_CODEX_HOME!, 100)
+    state({ accounts })
+    codexLimited({ until: Date.now() - 60_000 })
     const r = await relaunch([], [])
     assert.equal(r.code, 0, r.out)
     assert.match(startedLine(), /--agent claude /)
