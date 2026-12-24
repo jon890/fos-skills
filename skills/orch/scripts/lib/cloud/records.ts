@@ -311,8 +311,9 @@ export function foundPr(row: CloudRecord, pr: { number: number; branch: string }
   row.prAt = now
 }
 
-// 추적하던 PR 이 닫혀 루프가 끝낸 기록의 이유(loop/steps/cloud-notices.ts). 메인이 끝낸 기록과 가린다
-const PR_GONE = "PR 이 닫혔거나 머지됐다"
+// 추적하던 PR 이 닫혀 루프가 끝낸 기록의 이유. 끝내는 쪽(loop/steps/cloud-notices.ts)도 이 상수를 쓴다. 메인이 끝낸 기록과 가린다.
+// 이미 저장된 기록에 든 글이라 바꾸면 옛 기록을 다시 추적하지 못한다
+export const PR_GONE = "PR 이 닫혔거나 머지됐다"
 export const prGone = (row: CloudRecord): boolean => row.state === "ended" && row.note === PR_GONE
 // 메인이 끝낸 기록(worker/cloud.ts). 같은 지시서를 다시 시작했을 수 있어 바뀐 번호를 보드에 적지 않는다
 export const mainEnded = (row: CloudRecord): boolean => row.state === "ended" && row.note !== PR_GONE
