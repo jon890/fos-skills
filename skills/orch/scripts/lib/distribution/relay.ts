@@ -156,6 +156,8 @@ function markStep(env: Env, rec: RelayRecord, condition: string): Lines {
   if (!mark && "text" in step) {
     const parsed = parseStepMark(step.text) as { mark: "auto" | "ask" | "wait" | null; condition: string | null } | null
     rec.stepMark = { number: step.number, mark: parsed?.mark ?? null, condition: parsed?.condition ?? null }
+    // 보드를 바꾸기 전에 원래 표시를 적는다. 그 사이에 끊기면 답을 받은 뒤 표시를 되돌리지 못한다
+    writeRelay(env.repo, rec)
   }
   const done = boardCall(env, { kind: "step-mark", id: rec.item, number: String(step.number), mark: "wait", condition })
   return done.ok ? [] : [`RELAY-WAIT ${rec.id} 보드 단계 표시를 바꾸지 못했다: ${oneLine(done.error)}`]
@@ -300,8 +302,11 @@ export function askRelay(env: Env, opts: AskOptions): Result & { notify?: { disp
       // 다시 띄운 worker 가 같은 결정을 다시 물었다. 번호를 새로 만들지 않고 질문한 worker 만 바꾼다
       if (worker) same.worker = worker
       writeRelay(env.repo, same)
+      // 앞 호출이 표시하기 전에 끊겼으면 보드 표시가 빠져 있다. 같은 항목의 다른 질문이 표시를 가졌으면 그 표시를 둔다
+      const holder = all.find((r) => r.role === "ask" && r.item === item && r.stepMark)
+      if (!same.unreachableAt && (!holder || holder === same)) lines.push(...markStep(env, same, WAIT_ASKED))
       if (opts.message) dismissQuestion(opts.message, `relayed ${same.id}`)
-      return { code: 0, lines: [`RELAY-SAME ${same.id}`], ...(worker ? { notify: { dispatch: worker.dispatch, id: same.id } } : {}) }
+      return { code: 0, lines: [...lines, `RELAY-SAME ${same.id}`], ...(worker ? { notify: { dispatch: worker.dispatch, id: same.id } } : {}) }
     }
     const id = relayId(
       received.id,
@@ -313,18 +318,24 @@ export function askRelay(env: Env, opts: AskOptions): Result & { notify?: { disp
     rec = { version: 1, id, role: "ask", handoff: received.id, issue: received.issue, item, peer: peer.id, kind, rev: 1, body, hash, state: "open", ...(worker ? { worker } : {}), updatedAt: "" }
   }
   rec.sentAt = iso()
+  // 보내기 전에 적는다. 보낸 뒤 끊겨 기록이 없으면 다음 질문이 같은 번호와 버전을 다시 써서 맥이 낮은 버전으로 보고 버린다.
+  // 끊긴 질문은 resendDue 가 남아 다음 틱이 다시 보내고, 이미 닿았으면 맥이 같은 질문으로 알아본다
+  rec.resendDue = true
+  writeRelay(env.repo, rec)
+  // 보드 표시도 보내기 전에 바꾼다. 보내다 끊기면 다시 물은 질문은 첫 질문이 아니어서 표시할 기회가 없다.
+  // 고쳐 보낼 때 앞 버전에 무응답 표시가 있으면 새 버전은 무응답 시각을 지우고 다시 세므로 표시도 함께 되돌린다
+  const openOfItem = readRelays(env.repo).filter((r) => r.role === "ask" && r.item === item && r.state === "open")
+  if (previous ? previous.unreachableAt : openOfItem.length === 1) {
+    lines.push(...markStep(env, rec, WAIT_ASKED))
+    writeRelay(env.repo, rec)
+  }
   const sent = sendRelay(env, peer.id, questionMessage(env, rec))
-  if (!sent.ok) {
-    rec.resendDue = true
+  if (sent.ok) delete rec.resendDue
+  else {
     lines.push(`RELAY-WAIT ${rec.id} 질문을 보내지 못했다: ${sent.error}. 다음 틱에 다시 보낸다`)
   }
   writeRelay(env.repo, rec)
   if (opts.message) dismissQuestion(opts.message, `relayed ${rec.id}`)
-  const openOfItem = readRelays(env.repo).filter((r) => r.role === "ask" && r.item === item && r.state === "open")
-  if (!previous && openOfItem.length === 1) {
-    lines.push(...markStep(env, rec, WAIT_ASKED))
-    writeRelay(env.repo, rec)
-  }
   lines.push(`RELAY-SENT ${rec.id} ${peer.environment}`)
   return { code: 0, lines, ...(worker ? { notify: { dispatch: worker.dispatch, id: rec.id } } : {}) }
 }
@@ -394,7 +405,7 @@ export function answerRelay(env: Env, id: string, answer: string, opts: { follow
 // ---- 받은 메시지 ----
 
 export type Incoming = { messageId: string; message: RelayMessage; peer: Peer; runId: string; offline: boolean }
-// held 는 상대 등록을 고치면 결과가 바뀌는 거절이다. 부르는 쪽이 읽은 것으로 적지 않고 알림은 한 번만 낸다
+// held 는 상대 등록을 고치거나 미룬 인계 요청을 받으면 결과가 바뀌는 거절이다. 부르는 쪽이 읽은 것으로 적지 않고 알림은 한 번만 낸다
 export type Outcome = { outcome: "done" | "retry" | "held"; lines: Lines }
 
 const skip = (messageId: string, why: string, held = false): Outcome => ({ outcome: held ? "held" : "done", lines: [`HANDOFF-SKIP ${messageId} ${why}`] })
@@ -512,8 +523,9 @@ function receiveAck(env: Env, m: AckMessage, peer: Peer, messageId: string): Out
     }
   } else if (m.of === "answer" && rec.role === "relay") {
     if (m.rev < rec.rev) return { outcome: "done", lines: [] }
-    // 받음 open 은 되물음에만 온다. 되물음 뒤 보낸 최종 답을 늦게 읽은 되물음의 받음으로 확인 처리하면 최종 답을 다시 보내지 않는다
-    if ((m.result === "open") !== (rec.answerType === "followup")) return { outcome: "done", lines: [] }
+    // 받음 open 은 되물음에만, applied 는 최종 답에만 온다. 되물음 뒤 보낸 최종 답을 늦게 읽은 되물음의 받음으로 확인 처리하면 최종 답을 다시 보내지 않는다.
+    // already-closed 와 stale 은 둘 다에 온다. 원격의 질문이 이미 닫혔거나 새 버전이라 어느 쪽도 적용되지 않는다
+    if (m.result === (rec.answerType === "followup" ? "applied" : "open")) return { outcome: "done", lines: [] }
     // 원격이 먼저 닫혀 맥의 답을 적용하지 않았다. 닫힘 알림이 먼저 왔어도 늦은 답이라는 사실은 한 번 알린다
     if (m.result === "already-closed" && !rec.answerAckedAt) {
       rec.state = "closed"
@@ -543,7 +555,8 @@ function receiveClosed(env: Env, m: ClosedMessage, peer: Peer, messageId: string
     writeRelay(env.repo, rec)
     lines.push(`RELAY-CLOSED ${m.id} ${CLOSED_TEXT[m.by]}`)
   }
-  ack(env, rec, "closed", "applied")
+  // 질문보다 먼저 남긴 닫힌 기록은 버전이 0 이다. 받음의 버전은 1 부터라 0 으로 보내면 원격이 꼴이 틀렸다고 버린다
+  ack(env, { ...rec, rev: Math.max(rec.rev, 1) }, "closed", "applied")
   return { outcome: "done", lines }
 }
 
@@ -559,7 +572,8 @@ function closedBeforeQuestion(env: Env, m: ClosedMessage, peer: Peer): RelayReco
 // 원격 쪽이 가져오기 요청을 받았다. 열린 질문을 닫아 알리고 되돌림은 잠금 밖에서 한다. 되돌림을 마친 뒤 온 요청은 무시한다
 function receivePull(env: Env, m: PullMessage, peer: Peer, messageId: string): Outcome {
   const received = readRecord(env.repo, m.id)
-  if (!received || received.role !== "receive" || received.peer.id !== peer.id) return skip(messageId, `이 인스턴스가 그 상대에게서 받은 인계 ${m.id} 의 기록이 없다`, received?.role === "receive")
+  // 기록이 없으면 인계 요청이 아직 처리되지 않았을 수 있다(GitHub 에 닿지 않는 틱, 다음 --sync 로 미룬 요청). 끝내면 인계를 받은 뒤 되돌리지 않는다
+  if (!received || received.role !== "receive" || received.peer.id !== peer.id) return skip(messageId, `이 인스턴스가 그 상대에게서 받은 인계 ${m.id} 의 기록이 없다`, received?.role !== "send")
   if (received.pullDoneAt) return { outcome: "done", lines: [] }
   received.pullRequestedAt ??= iso()
   writeRecord(env.repo, received)

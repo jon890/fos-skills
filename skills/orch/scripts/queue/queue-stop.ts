@@ -35,7 +35,7 @@ import { expandArgs } from "../lib/args.ts"
 import { mainCheckout, repoArgProblem } from "../lib/git.ts"
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { stateFile } from "../lib/state-layout.ts"
-import { alive, identity } from "../lib/process.ts"
+import { alive, identity, sameIdentity } from "../lib/process.ts"
 import { queueLockOwner } from "../lib/queue/queue-lock.ts"
 import { isQueueCommand, processes, repoQueues } from "../lib/queue/queue-process.ts"
 import { readTurns } from "../lib/queue/queue-turn.ts"
@@ -142,7 +142,7 @@ export async function main(argv: string[]): Promise<number> {
     say(`QUEUE-STOP-NONE 잠금의 pid ${pid} 가 이미 끝났다. 남은 잠금은 다음 큐가 회수한다`)
     return 0
   }
-  if (owner.identity !== null && owner.identity !== now) {
+  if (owner.identity !== null && !sameIdentity(owner.identity, now)) {
     say(`QUEUE-STOP-REFUSED pid ${pid} 의 시작 시각이나 명령줄이 잠금과 다르다. 다른 프로세스가 같은 pid 를 받았다`)
     return 1
   }

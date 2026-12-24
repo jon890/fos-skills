@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { stripTypeScriptTypes } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -18,10 +18,10 @@ import type { RunOptions, RunResult } from "../lib/proc.ts"
 const done = (code: number, stdout = "", stderr = ""): RunResult => ({ code, stdout, stderr, timedOut: false })
 type OldCommand = { argv: string[]; input: string; env: NodeJS.ProcessEnv; cwd?: string }
 
-function setup(t: TestContext) {
+function setup(t: TestContext, name = "repo") {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "migrate-hooks-")))
   t.after(() => rmSync(tmp, { recursive: true, force: true }))
-  const repo = join(tmp, "repo")
+  const repo = join(tmp, name)
   mkdirSync(join(repo, ".git"), { recursive: true })
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(tmp, "home"), ORCA: "orca", ORCH_SCRIPTS_DIR: SCRIPTS }
   for (const key of ["ORCH_DIR", "ORCH_ENTRY_HOP", "ORCH_CONTEXT", "ORCH_OUTPUT", "ORCH_REAL_ORCA", "GIT", "PGREP", "FAKE_PS", "FAKE_PGREP_FAILS"]) delete env[key]
@@ -371,6 +371,128 @@ describe("migrate-hooks", () => {
     assert.ok(stderr.includes(`막음 머지 큐나 마무리가 돌고 있다: ${line}`), stderr)
     assert.ok(!existsSync(hookPath(c, "before-merge")))
     assert.deepEqual(readJson(config), { queue: { before: "echo hi" } })
+  })
+
+  test("다른 저장소의 머지 큐만 돌면 막지 않는다", async (t) => {
+    const c = setup(t)
+    writeConfig(c, { queue: { before: "echo hi" } })
+    const other = join(c.tmp, "other")
+    mkdirSync(join(other, ".git"), { recursive: true })
+    const { stderr } = await c.migrate(["--apply"], { env: { FAKE_PS: `11 node /skill/scripts/merge_queue.ts --repo ${other} 101` } })
+    assert.match(stderr, /다른 저장소의 머지 큐나 마무리는 막지 않는다/)
+  })
+
+  // pgrep 은 인자를 따옴표 없이 빈칸으로 이어 보인다
+  test("이 저장소의 큐인데 명령줄만으로 다른 저장소처럼 보이면 막는다", async (t) => {
+    const c = setup(t, "my repo")
+    const other = join(c.tmp, "other")
+    mkdirSync(join(other, ".git"), { recursive: true })
+    mkdirSync(join(c.tmp, "my"))
+    writeConfig(c, { queue: { before: "echo hi" } })
+    for (const args of [`--repo ${c.repo} 101`, `--repo=${c.repo} 101`, `--repo ${c.repo} 101:gh pr view --repo ${other}`, `--repo ${join(c.tmp, "gone")} 101`]) {
+      const line = `11 node /skill/scripts/merge_queue.ts ${args}`
+      const { stderr } = await c.migrate(["--apply"], { code: 3, env: { FAKE_PS: line } })
+      assert.ok(stderr.includes(`막음 머지 큐나 마무리가 돌고 있다: ${line}`), stderr)
+      assert.ok(!existsSync(hookPath(c, "before-merge")))
+    }
+  })
+
+  test("짝이 맞지 않는 따옴표가 든 명령줄에도 예외로 끝나지 않는다", async (t) => {
+    const c = setup(t)
+    writeConfig(c, { queue: { before: "echo hi" } })
+    const line = `11 node /skill/scripts/merge_queue.ts --repo ${c.repo} 101:echo it's done`
+    const { stderr } = await c.migrate(["--apply"], { code: 3, env: { FAKE_PS: line } })
+    assert.ok(stderr.includes(`막음 머지 큐나 마무리가 돌고 있다: ${line}`), stderr)
+  })
+
+  test("없는 폴더를 --repo 로 주면 옮길 칸이 없다고 하지 않고 2 다", async (t) => {
+    const c = setup(t)
+    const { stdout, stderr } = await c.migrate(["--repo", join(c.tmp, "nope")], { code: 2 })
+    assert.equal(stdout, "")
+    assert.match(stderr, /--repo 가 디렉터리가 아니다/)
+  })
+
+  test("설정 자리가 대상 없는 링크나 폴더면 옮길 칸이 없다고 하지 않고 2 다", async (t) => {
+    const c = setup(t)
+    const config = join(c.repo, ".orch", "config.json")
+    mkdirSync(dirname(config), { recursive: true })
+    symlinkSync(join(c.tmp, "gone.json"), config)
+    assert.match((await c.migrate([], { code: 2 })).stderr, /설정 파일을 읽지 못했다/)
+    rmSync(config)
+    mkdirSync(config)
+    assert.match((await c.migrate([], { code: 2 })).stderr, /설정 파일을 읽지 못했다/)
+  })
+
+  test("hooks 자리가 파일이면 미리보기도 옮기지 못한다고 알린다", async (t) => {
+    const c = setup(t)
+    writeConfig(c, { queue: { before: "echo hi" } })
+    writeFileSync(join(c.repo, ".orch", "hooks"), "")
+    for (const args of [[], ["--apply"]]) {
+      const { stdout } = await c.migrate(args, { code: 1 })
+      assert.match(stdout, /옮기지 못함 queue\.before: .*hooks 가 폴더가 아니다/)
+    }
+  })
+
+  test("설정을 쓰지 못해 핸들러만 남으면 이유를 내고, 다시 돌리면 이어서 끝낸다", async (t) => {
+    const c = setup(t)
+    const config = writeConfig(c, { queue: { before: "echo hi" } })
+    c.onProbe(() => writeFileSync(config, "{"))
+    const failed = await c.migrate(["--apply"], { code: 1 })
+    assert.match(failed.stderr, /^migrate-hooks: 핸들러는 만들었지만 설정에서 키를 지우지 못했다: /m)
+    assert.doesNotMatch(failed.stderr, /\n\s+at /)
+    c.onProbe(() => {})
+    writeFileSync(config, JSON.stringify({ queue: { before: "echo hi" } }))
+    const again = await c.migrate(["--apply"])
+    assert.match(again.stdout, /설정에서 지움 queue\.before/)
+    assert.deepEqual(readJson(config), { queue: {} })
+  })
+
+  test("옮기는 사이 값이 바뀐 칸은 지우지 않는다", async (t) => {
+    const c = setup(t)
+    const config = writeConfig(c, { queue: { before: "echo old" } })
+    c.onProbe(() => writeFileSync(config, JSON.stringify({ queue: { before: "echo new" } })))
+    const { stdout } = await c.migrate(["--apply"], { code: 1 })
+    assert.match(stdout, /옮기지 못함 queue\.before: /)
+    assert.doesNotMatch(stdout, /설정에서 지움/)
+    assert.deepEqual(readJson(config), { queue: { before: "echo new" } })
+    // 새 값은 설정에만, 옛 값은 핸들러에만 있다. 어느 쪽도 지우라고 하지 않는다
+    assert.match(stdout, /둘을 비교해 하나만 남긴/)
+    assert.doesNotMatch(stdout, /지우고 다시/)
+  })
+
+  test("옮기는 사이 task_pattern 만 바뀌어도 옛 정규식으로 옮긴 것으로 끝내지 않는다", async (t) => {
+    const c = setup(t)
+    const finish = { task_pattern: "OLD-(\\d+)", complete_cmd: "task-cli {number}" }
+    const config = writeConfig(c, { finish })
+    const changed = { finish: { ...finish, task_pattern: "NEW-(\\d+)" } }
+    c.onProbe(() => writeFileSync(config, JSON.stringify(changed)))
+    const { stdout } = await c.migrate(["--apply"], { code: 1 })
+    assert.match(stdout, /옮기지 못함 finish\.complete_cmd: /)
+    assert.deepEqual(readJson(config), changed)
+  })
+
+  test("다른 실행이 같은 이관을 먼저 끝냈으면 실패로 내지 않는다", async (t) => {
+    const c = setup(t)
+    const config = writeConfig(c, { queue: { before: "echo hi" } })
+    c.onProbe(() => writeFileSync(config, JSON.stringify({ queue: {} })))
+    const { stdout } = await c.migrate(["--apply"])
+    assert.doesNotMatch(stdout, /옮기지 못함/)
+    assert.ok(existsSync(hookPath(c, "before-merge")))
+  })
+
+  test("git 작업 트리가 아닌 폴더의 설정도 옮긴다", async (t) => {
+    const c = setup(t)
+    const plain = join(c.tmp, "plain")
+    mkdirSync(join(plain, ".orch"), { recursive: true })
+    writeFileSync(join(plain, ".orch", "config.json"), JSON.stringify({ queue: { before: "echo hi" } }))
+    assert.match((await c.migrate(["--repo", plain])).stdout, /만들 핸들러 \.orch\/hooks\/before-merge\.ts/)
+  })
+
+  test("빈칸이 든 저장소 경로는 git add -f 명령에서 따옴표로 감싼다", async (t) => {
+    const c = setup(t, "my repo")
+    c.tracked.add(writeConfig(c, { queue: { after_merged: "./bin/deploy.sh" } }))
+    const { stdout } = await c.migrate(["--apply"])
+    assert.ok(stdout.includes(`추적 파일 git -C '${c.repo}' add -f .orch/hooks/after-queue.ts .orch/config.json`), stdout)
   })
 
   test("설정이나 hooks 를 git 이 추적하면 git add -f 명령을 보인다", async (t) => {

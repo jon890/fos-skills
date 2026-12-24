@@ -102,7 +102,8 @@
 // 순서와 자리 판정에는 쓰지 않는다.
 // 등록이나 자리 잡기에서 잠금을 기다리는 중에 INT, TERM, HUP 을 받으면 기다림을 멈추고 128+신호 번호로 끝난다.
 // 등록 전이면 지울 등록이 없고, 등록 뒤면 반납할 때 잠금을 다시 기다려 등록을 지운다.
-// 끝난 pid 의 등록은 다음 검사에서 회수하고, 정상 종료와 INT, TERM, HUP 때는 명령이 끝난 뒤 자리를 반납한다.
+// 끝난 pid 의 등록은 다음 검사에서 회수한다. 등록 파일을 쓴 뒤에 시작한 대기열 밖 프로세스가 그 pid 를 쓰고 있거나, 부모가 거두지 않은 좀비여도 끝난 것이다(entryAlive).
+// 정상 종료와 INT, TERM, HUP 때는 명령이 끝난 뒤 자리를 반납한다.
 // 신호를 받으면 명령의 프로세스 그룹에 TERM 을 보내고 KILL 유예(기본 10초, ORCH_KILL_GRACE_SEC) 뒤에도 살아 있으면 KILL 을 보낸다.
 // macOS 에서는 slot 폴더와 명령의 TMPDIR 를 실경로로 푼다. 기본 slot 폴더는 저장소 밖 머신 폴더라 모든 저장소와 워크트리가 함께 쓴다.
 //
@@ -127,7 +128,7 @@ import { defaultBase, git } from "../lib/git.ts"
 import { readState, stateFile } from "../lib/state-layout.ts"
 import { execCommand, killGroup, run, scriptCommand, signalCode } from "../lib/proc.ts"
 import { shellCall } from "../core/shell-args.ts"
-import { alive } from "../lib/process.ts"
+import { alive, PS_ENV, sameProcess } from "../lib/process.ts"
 import { scriptPath } from "../lib/commands.ts"
 import { locked as lockedFile } from "../lib/flock.ts"
 import type { LockStop } from "../lib/flock.ts"
@@ -267,6 +268,23 @@ function locked<T>(lockFile: string, fn: () => T, lock: Lock = deps.lock): Promi
   })
 }
 
+// pid 가 아직 도는 heavy-slot 인지. since 는 등록 파일을 마지막으로 쓴 시각(epoch ms)이고, 그 뒤에 시작한 프로세스는 pid 를 물려받은 남이다.
+// 좀비는 신호 0 에 살아 있다고 답한다. pid 1 이 자식을 거두지 않는 컨테이너에서는 계속 남으므로 /proc 의 상태로 가린다. /proc 이 없는 macOS 에서는 보지 않는다
+function entryAlive(pid: number, since?: number, proc = "/proc"): boolean {
+  if (!alive(pid)) return false
+  // 시계가 바뀌면 산 검사의 시작 시각도 늦게 나온다. 명령줄까지 대기열 명령이 아닐 때만 남으로 보고, 읽지 못하면 산 것으로 둔다
+  if (since !== undefined && !sameProcess(pid, since)) {
+    const read = run([process.env.PS || "ps", "-ww", "-p", String(pid), "-o", "command="], { env: PS_ENV, timeoutMs: 5_000 })
+    if (read.code === 0 && read.stdout.trim() && !/\b(heavy|docker)-slot\.(ts|py)\b|\bslot (heavy|docker)\b/.test(read.stdout)) return false
+  }
+  try {
+    // 둘째 칸(명령 이름)에는 괄호와 공백이 들 수 있어 마지막 괄호 뒤의 상태를 읽는다
+    return !/\) Z [^)]*$/.test(readFileSync(join(proc, String(pid), "stat"), "utf8"))
+  } catch {
+    return true
+  }
+}
+
 const laneOfRow = (row: Row): Lane => row.lane ?? "short"
 
 // 하나의 파일 잠금 아래 등록과 선점을 처리해 pid 기록이 중간에 드러나지 않는다.
@@ -277,7 +295,7 @@ export class Queue {
   readonly entry: string
   // 자리를 잡을 때 등록에 적는 명령줄(머리 주석의 "대기열")
   readonly command: string
-  private readonly isAlive: (pid: number) => boolean
+  private readonly isAlive: (pid: number, since?: number) => boolean
   // 등록 파일을 쓰려 했는지. 쓰기 전에 멈췄으면 반납할 때 잠금을 기다리지 않는다
   private written = false
   private readonly now: () => number
@@ -294,7 +312,9 @@ export class Queue {
     slots: number,
     opts: {
       pid?: number
-      alive?: (pid: number) => boolean
+      alive?: (pid: number, since?: number) => boolean
+      // 테스트가 바꾸는 /proc 폴더
+      proc?: string
       command?: string
       now?: () => number
       worktree?: string
@@ -310,7 +330,7 @@ export class Queue {
     this.root = real(root)
     this.slots = slots
     this.pid = opts.pid ?? process.pid
-    this.isAlive = opts.alive ?? alive
+    this.isAlive = opts.alive ?? ((pid, since) => entryAlive(pid, since, opts.proc))
     this.command = opts.command ?? ""
     this.now = opts.now ?? Date.now
     this.worktree = opts.worktree
@@ -344,7 +364,9 @@ export class Queue {
       if (!/^\d+$/.test(stem)) throw new Error(`queue entry name is not a pid: ${join(this.root, name)}`)
       const pid = Number(stem)
       const file = join(this.root, name)
-      if (!this.isAlive(pid)) {
+      // 자기 등록은 register 가 새로 쓴 것이라 시각을 보지 않는다
+      const since = pid === this.pid ? undefined : statSync(file, { throwIfNoEntry: false })?.mtimeMs
+      if (!this.isAlive(pid, since)) {
         rmSync(file, { force: true })
         continue
       }
@@ -365,6 +387,8 @@ export class Queue {
   // ticket 을 주면 그 순서로 등록한다. 원격이 안 돼 맥 대기열로 돌아올 때 처음 순서를 지키려는 것이다(스펙 REQ13)
   register(exclusive: boolean, ticket = newTicket()): Promise<void> {
     return this.lock(() => {
+      // 같은 pid 를 쓰던 죽은 검사의 등록이 남아 있으면 아래 rows 가 산 등록으로 읽는다
+      rmSync(this.entry, { force: true })
       if (this.mode === "fixed" && this.rows().some((row) => row.slots !== this.slots)) throw new Error("active queue uses a different HEAVY_SLOTS value")
       const row: Row = { pid: this.pid, ticket, exclusive, held: false, slots: this.mode === "machine" ? 0 : this.slots, worktree: this.worktree }
       if (this.mode === "machine") {
@@ -425,11 +449,12 @@ export class Queue {
     return join(this.root, "allowance.state")
   }
 
-  // 잠금 아래에서만 부른다. 깨졌거나 없으면 허용량 0 이다
+  // 잠금 아래에서만 부른다. 깨졌거나 없으면 허용량 0 이다.
+  // raisedAt 이 간격보다 먼 미래면(시계가 크게 되돌아갔다) 그 시각까지 아무도 늘리지 못하므로 깨진 것으로 본다
   private readAllowance(): Allowance {
     try {
       const raw = JSON.parse(readFileSync(this.allowanceFile(), "utf8")) as Partial<Allowance>
-      if (typeof raw.capacity === "number" && typeof raw.raisedAt === "number") {
+      if (typeof raw.capacity === "number" && typeof raw.raisedAt === "number" && raw.raisedAt - this.now() <= this.raiseMs) {
         return {
           capacity: raw.capacity,
           raisedAt: raw.raisedAt,
@@ -662,8 +687,8 @@ export type SlotDeps = {
   killGroup: (pid: number, signal: NodeJS.Signals) => void
   // 이 프로세스를 명령으로 바꾼다(중첩 호출과 가벼운 명령). 바꾸지 못하면 종료 코드다
   exec: (argv: string[], label: string) => number
-  // pid 가 살아 있는지. 등록 회수와 부른 쪽 감시가 쓴다
-  alive: (pid: number) => boolean
+  // pid 가 살아 있는지. 등록 회수와 부른 쪽 감시가 쓴다. since 를 주면 그 뒤에 시작한 프로세스는 다른 프로세스로 본다
+  alive: (pid: number, since?: number) => boolean
   // INT, TERM, HUP 을 받으면 handler 를 부르게 건다
   onSignals: (handler: (signal: NodeJS.Signals) => void) => void
   runRemote: typeof runRemote
@@ -675,7 +700,7 @@ const REAL: SlotDeps = {
   spawn: (command, args, options) => spawn(command, args, options),
   killGroup,
   exec: execCommand,
-  alive: (pid) => alive(pid),
+  alive: (pid, since) => entryAlive(pid, since),
   onSignals: (handler) => {
     process.on("SIGINT", handler)
     process.on("SIGTERM", handler)
@@ -910,7 +935,7 @@ function watchCaller(pollMs: number): void {
 type RemotePlan = { remote: Remote; worktree: string; cwd: string; argv: string[]; dir: string }
 
 // 원격 실행을 한 번 시도한다(머리 주석의 "원격 실행"). 숫자면 그 종료 코드로 끝내고, fallback 이면 맥 대기열로 돌아간다
-async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): Promise<number | "fallback"> {
+async function tryRemote(plan: RemotePlan, command: string[], heavy: Heavy, pollMs: number): Promise<number | "fallback"> {
   const alias = plan.remote.host
   const hostname = deps.sshHostname(alias)
   const base = () => recordBase(plan.worktree, alias, hostname, plan.argv)
@@ -939,7 +964,7 @@ async function tryRemote(plan: RemotePlan, command: string[], pollMs: number): P
     } catch {
       now = null
     }
-    if (!now || now.host !== alias || !remoteTarget(parts(command), now, localOnly).remote) {
+    if (!now || now.host !== alias || !remoteTarget(partsFor(command, heavy), now, localOnly).remote) {
       const reason = "기다리는 사이 저장소 설정의 remote 가 바뀌었다"
       record(plan.worktree, { ...base(), result: "mismatch", reason })
       process.stderr.write(`heavy-slot: ${reason}. 원격 ${alias} 로 보내지 않고 맥에서 돈다\n`)
@@ -1026,7 +1051,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   // 원격을 한 번 시도해 안 됐으면 이 검사는 다시 보내지 않고 맥에서 돈다
   let remoteTried = false
   if (plan && plan.remote.when === "always") {
-    const got = await tryRemote(plan, command, pollMs)
+    const got = await tryRemote(plan, command, heavy, pollMs)
     if (got !== "fallback") return got
     remoteTried = true
   }
@@ -1037,7 +1062,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
   if (javaCode !== 0) {
     if (plan?.remote.when === "busy" && queue.mode === "machine" && !(await observe()).open) {
       if (stopSignal) return stopCode()
-      const got = await tryRemote(plan, command, pollMs)
+      const got = await tryRemote(plan, command, heavy, pollMs)
       if (got !== "fallback") return got
     }
     if (stopSignal) return stopCode()
@@ -1095,7 +1120,7 @@ async function waitAndRun(queue: Queue, exclusive: boolean, heavy: Heavy, comman
     // remote.when 이 busy 면 맥 상태가 닫혔을 때 맥 대기열 등록을 빼고 원격으로 간다. 자리를 잡으려 할 때마다 다시 본다(스펙 DECISION16, DECISION34)
     if (plan && !remoteTried && plan.remote.when === "busy" && !observed.open) {
       await queue.cleanup()
-      const got = await tryRemote(plan, command, pollMs)
+      const got = await tryRemote(plan, command, heavy, pollMs)
       if (got !== "fallback") return got
       remoteTried = true
       if (stopSignal) return stopCode()

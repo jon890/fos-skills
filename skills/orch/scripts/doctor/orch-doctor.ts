@@ -36,7 +36,7 @@
 //
 // 스크립트 판정:
 //     SKILL.md 와 그 아래 .md 에서 `$SKILL_DIR/scripts/<이름>` 과 상대 링크 `](scripts/<이름>)`, `](../scripts/<이름>)` 를 읽는다.
-//     확장자는 가리지 않는다. `.py` 와 `.ts` 가 함께 쓰인다.
+//     확장자는 가리지 않는다. `.py` 와 `.ts` 가 함께 쓰인다. `scripts/<폴더>/<이름>` 처럼 하위 폴더가 들면 그 파일까지 본다.
 //     형제 번들 변수 `$PLAN_SKILL_DIR/scripts/<이름>` 은 같은 플러그인의 `skills/plan/scripts/<이름>` 으로 본다
 //     (변수 이름의 `_SKILL_DIR` 앞을 소문자로 바꾸고 `_` 를 `-` 로 바꾼 디렉터리).
 //     백틱 안의 `scripts/verify.sh` 처럼 앞에 아무것도 없는 경로는 저장소 쪽 예시일 수 있어 보지 않는다.
@@ -48,7 +48,7 @@
 // 저장소 판정(--repo):
 //     <orch 루트>/hooks/ 바로 아래의 .ts 가운데 이벤트 이름이 아닌 파일은 UNKNOWN-HOOK 이다(lib/coordinator/events.ts 의 unknownHandlers).
 //     <orch 루트>/config.json 의 문제는 모두 INVALID-CONFIG <경로> <이유> 와 종료 코드 1 이다. 문제는 설정 검사표(core/config-schema.ts)의 problems 가 모은다.
-//     JSON 이 깨졌으면 경로가 config.json 이다. 종류는 모르는 절·키·이름, 틀린 값, 짝 규칙 위반, 5.2.0 에서 지운 옛 칸이다.
+//     JSON 이 깨졌거나 링크가 가리키는 파일이 없으면 경로가 config.json 이다. 종류는 모르는 절·키·이름, 틀린 값, 짝 규칙 위반, 5.2.0 에서 지운 옛 칸이다.
 //     queue.auto_review 의 옛 문구 판정 키(pass, block, require, feature_head, fixed_after_block, fallback)는 INVALID-CONFIG 가 아니라 키마다
 //     LEGACY-REVIEW-KEY 경고다. 읽지 않으므로 지우라고 알린다. 종료 코드를 바꾸지 않는다.
 //     queue.auto_review 가 리뷰를 정하지 않는데 .github/workflows 에 리뷰 워크플로가 있으면 REVIEW-CI-UNSET 경고다.
@@ -76,6 +76,7 @@
 //     점 폴더, node_modules, worktrees, dist, target, build, coverage, 심볼릭 링크 폴더는 찾지 않는다.
 //     폴더가 하나도 없으면 예전처럼 docs 키의 docs/adr 만 권한다. 키는 경로에서 끝의 adr 와 docs 를 뺀 마지막 층이고, docs/adr 은 docs 다.
 //     그 키가 이미 있으면 -2 부터 비는 번호를 붙여, 다른 폴더가 먼저 받은 키를 덮어쓰지 않는다.
+//     설정이 깨져 읽지 못하면 내지 않는다(INVALID-CONFIG 가 알린다).
 //     색인 생성이나 번호 붙은 ADR 은 병렬 PR 의 번호 충돌 가능성을 드러내며, 경고라 종료 코드를 바꾸지 않는다.
 //     MISSING-BOARD <절>.board <경로> 는 finish.board 나 cleanup.board 가 적은 보드 파일이 없을 때 낸다. 마무리와 정리가 빈 보드로 판정하므로
 //     알린다(옛 .omc/board.json 을 그대로 둔 설정이 있었다, 2026-12-03). 경고라 종료 코드를 바꾸지 않는다.
@@ -308,7 +309,8 @@ import { remoteSettings } from "../core/remote.ts"
 import { depsPlan, gradleDirs, sshHostname } from "../slot/remote-run.ts"
 import { integrationNeeds, integrationRules } from "../core/integration-evidence.ts"
 import { COMMANDS, groupHelp, helpRequest, isGroup, LAUNCHER_MARK, legacyNames, orchWord, resolveLegacy, resolveNew, scriptIn, SCRIPTS_DIR } from "../lib/commands.ts"
-import { readConfigFile } from "../lib/config.ts"
+import { readKeys } from "../core/config-zone.ts"
+import { ConfigError, loadConfig, readConfigFile } from "../lib/config.ts"
 import { distributePlan } from "../lib/distribution/distribute.ts"
 import type { Config } from "../lib/config.ts"
 import { fire, unknownHandlers } from "../lib/coordinator/events.ts"
@@ -359,7 +361,7 @@ import { withNext } from "../lib/help/next.ts"
 
 const USAGE = "사용법: orch-doctor.ts [--skill-dir DIR] [--remote URL] [--branch main] [--skip-version] [--run ID] [--skip-questions] [--repo DIR] [--dry-run | --apply]"
 const SHA = /^[0-9a-f]{7,40}$/
-const REF = /(?:\$(?:(?<sibling>[A-Z][A-Z0-9_]*)_)?SKILL_DIR\/|\]\((?<up>(?:\.\.\/)*))scripts\/(?<name>[A-Za-z0-9_.-]+)/g
+const REF = /(?:\$(?:(?<sibling>[A-Z][A-Z0-9_]*)_)?SKILL_DIR\/|\]\((?<up>(?:\.\.\/)*))scripts\/(?<name>[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*)/g
 // 진입점(bin/orch.ts)이 부르는 스크립트. `"$SKILL_DIR/bin/orch.ts" wait-important --run ...` 의 이름을 명령 표가 scripts/<묶음>/ 의 .ts 로 푼다
 const BIN_REF = /\$SKILL_DIR\/bin\/(?<name>[A-Za-z0-9_.-]+)/g
 const VIA_ENTRY = /\$SKILL_DIR\/bin\/orch\.ts"?\s+(?<name>[A-Za-z0-9_][A-Za-z0-9_-]*)/g
@@ -381,6 +383,11 @@ function git(args: string[], opts: { cwd?: string; env?: Record<string, string |
   }
   const done = run(["git", ...args], { cwd: opts.cwd, env, input: "", timeoutMs: GIT_TIMEOUT_MS })
   return { code: done.code, out: done.stdout.trim() }
+}
+
+// 고칠 명령에 붙일 `--repo`. 진입점은 작업 폴더의 저장소를 채우므로, 다른 저장소를 볼 때 없으면 작업 폴더의 저장소를 고친다
+function repoOption(repo: string): string {
+  return repo === mainCheckout(process.cwd()) ? "" : ` --repo ${shQuote(repo)}`
 }
 
 // 디렉터리 내용의 git tree hash. 임시 저장소에 쓰므로 원본과 clone 을 건드리지 않는다.
@@ -417,10 +424,15 @@ function marketplaceClone(plugins: string, marketplace: string): string | null {
 
 // 머리 주석의 「설치본 판정」. 낡은 설치본을 상주 루프가 갱신할 예정이면 참이다
 function loopWillUpdate(skillDir: string, repo: string): boolean {
-  const config = readConfigFile(repo).value
-  const auto = isObject(config) && isObject(config.plugin) ? config.plugin.auto_update : undefined
+  // 루프(loop/lifecycle.ts 의 checkPluginUpdates)와 같은 읽기다. 설정을 거부하면 루프도 갱신하지 못한다
+  let auto = false
+  try {
+    auto = readKeys(loadConfig(repo), "plugin", ["auto_update"]).auto_update
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e
+  }
   let loopHere = false
-  if (auto === undefined || auto === true) {
+  if (auto) {
     // alive_at 이 오래돼도 루프 프로세스가 살아 있으면(recheck) 잠에서 깬 것이라 다음 틱에 갱신한다
     const loop = loopStatus(repo, Date.now())
     loopHere = loop.alive || loop.recheck === true
@@ -565,6 +577,23 @@ async function loadSchema(): Promise<{ schema: Schema | null; problem: string | 
   }
 }
 
+// 이름은 있는데 파일로 읽히지 않는 설정(없는 곳을 가리키는 링크, 폴더). 읽는 쪽은 파일이 없는 것으로 보고 기본값으로 돈다
+function unreadableConfig(file: string): string | null {
+  if (isFile(file)) return null
+  try {
+    return lstatSync(file).isSymbolicLink() ? "링크가 가리키는 파일이 없어 설정을 쓰지 않는다. 링크를 고친다" : "파일이 아니라 설정을 쓰지 않는다. 설정 파일로 바꾼다"
+  } catch {
+    return null
+  }
+}
+
+// readConfigFile 에 unreadableConfig 를 더한 읽기
+function readRepoConfig(repo: string): ReturnType<typeof readConfigFile> {
+  const read = readConfigFile(repo)
+  const problem = read.exists ? null : unreadableConfig(read.file)
+  return problem ? { file: read.file, exists: true, error: problem } : read
+}
+
 async function checkRepo(repo: string, schema: Schema | null, read: ReturnType<typeof readConfigFile>): Promise<string[]> {
   const lines = unknownHandlers(repo).map((file) => (RETIRED_DRAFT_CI_EVENTS.includes(basename(file, ".ts")) ? `DRAFT-CI-RETIRED ${file}` : `UNKNOWN-HOOK ${file}`))
   if (schema) {
@@ -574,7 +603,10 @@ async function checkRepo(repo: string, schema: Schema | null, read: ReturnType<t
       const migrate = `${orchWord()} doctor migrate-hooks --repo ${shQuote(repo)} --apply`
       const problems = schema.problems(read.value)
       for (const problem of problems) {
-        const reason = problem.kind === "removed" ? problem.reason.replace("orch doctor migrate-hooks --apply", migrate) : problem.reason
+        const reason =
+          problem.kind === "removed"
+            ? problem.reason.replace("orch doctor migrate-hooks --apply", migrate)
+            : problem.reason.replace(/orch config unset [\w.]+/, (command) => `${command}${repoOption(repo)}`)
         lines.push(`INVALID-CONFIG ${problem.path} ${reason.replace(/\s*\n\s*/g, " ")}`)
       }
       if (problems.length === 0) lines.push(...missingIntegrationModules(repo, read.value as Config))
@@ -596,12 +628,12 @@ async function checkRepo(repo: string, schema: Schema | null, read: ReturnType<t
     lines.push(...missingBoardFiles(repo, config))
     lines.push(...missingFeatureLines(repo, config))
   }
-  lines.push(...missingAdrReservation(repo, config))
-  lines.push(...legacyReviewKeys(config))
+  if (!read.error) lines.push(...missingAdrReservation(repo, config))
+  lines.push(...legacyReviewKeys(repo, config))
   if (!read.error) lines.push(...(await reviewCiUnset(repo, config)))
   if (!read.error) lines.push(...(await noCiRepo(repo, config)))
   lines.push(...remoteLines(repo, config))
-  if (Object.hasOwn(config.queue ?? {}, "hold_check")) lines.push(`HOLD-CHECK-RETIRED queue.hold_check 고칠 명령: ${orchWord()} config unset queue.hold_check`)
+  if (Object.hasOwn(config.queue ?? {}, "hold_check")) lines.push(`HOLD-CHECK-RETIRED queue.hold_check 고칠 명령: ${orchWord()} config unset queue.hold_check${repoOption(repo)}`)
   if (Object.hasOwn(config.queue ?? {}, "skipped_is_missing")) lines.push("DRAFT-CI-RETIRED queue.skipped_is_missing")
   if (Object.hasOwn(config.pipeline ?? {}, "ready_slots")) lines.push("DRAFT-CI-RETIRED pipeline.ready_slots")
   const timeouts = config.hooks?.timeouts
@@ -812,7 +844,7 @@ function missingBoardFiles(repo: string, config: Config): string[] {
 }
 
 // 머리 주석의 LEGACY-REVIEW-KEY. queue.auto_review 의 옛 문구 판정 키는 읽지 않는다. 종료 코드에는 영향이 없다
-function legacyReviewKeys(config: Config): string[] {
+function legacyReviewKeys(repo: string, config: Config): string[] {
   const review = isObject(config.queue) ? (config.queue as Record<string, unknown>).auto_review : undefined
   if (!isObject(review)) return []
   return Object.keys(review)
@@ -820,7 +852,7 @@ function legacyReviewKeys(config: Config): string[] {
     .sort()
     .map(
       (key) =>
-        `LEGACY-REVIEW-KEY queue.auto_review.${key} 는 읽지 않는다. 리뷰 댓글 문구로 판정하지 않는다(trusted_bots 나 review_checks 를 쓴다). 고칠 명령: ${orchWord()} config unset queue.auto_review.${key}`,
+        `LEGACY-REVIEW-KEY queue.auto_review.${key} 는 읽지 않는다. 리뷰 댓글 문구로 판정하지 않는다(trusted_bots 나 review_checks 를 쓴다). 고칠 명령: ${orchWord()} config unset queue.auto_review.${key}${repoOption(repo)}`,
     )
 }
 
@@ -855,8 +887,9 @@ async function reviewCiUnset(repo: string, config: Config): Promise<string[]> {
     })
   if (flows.length === 0) return []
   const checks = [...new Set(flows.flatMap((flow) => flow.jobs))]
-  const set = checks.length > 0 ? `${orchWord()} config set queue.auto_review --json ${shQuote(JSON.stringify({ review_checks: checks }))}` : null
-  const fix = set ? `${orchWord()} init 또는 ${set}` : `${orchWord()} init`
+  const set = checks.length > 0 ? `${orchWord()} config set queue.auto_review --json ${shQuote(JSON.stringify({ review_checks: checks }))}${repoOption(repo)}` : null
+  const init = `${orchWord()} init${repoOption(repo)}`
+  const fix = set ? `${init} 또는 ${set}` : init
   return [`REVIEW-CI-UNSET ${flows.map((flow) => flow.file).join(", ")} 리뷰 워크플로가 있는데 queue.auto_review 가 비어 있어 리뷰 봇이 없는 저장소로 본다. 먼저 채운다. 고칠 명령: ${fix}`]
 }
 
@@ -876,7 +909,7 @@ async function noCiRepo(repo: string, config: Config): Promise<string[]> {
   }
   const files = evidence.trackedFiles(repo)
   if (files.length === 0 || files.some((file) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(file))) return []
-  const set = `${orchWord()} config set queue.allow_no_checks true --json`
+  const set = `${orchWord()} config set queue.allow_no_checks true --json${repoOption(repo)}`
   return [
     `NO-CI-REPO .github/workflows 에 워크플로가 없고 queue.allow_no_checks 가 꺼져 있다. 머지 큐가 "PR 에 CI 체크가 하나도 없다" 로 멈추고 worker 는 CI 통과를 확인할 수 없다. 원격 CI 가 없는 저장소면 고칠 명령: ${set}. 지시서의 완료 기준과 worker 검증은 로컬 검증으로 쓴다. 외부 CI 를 쓰면 queue.required 에 체크 이름을 둔다`,
   ]
@@ -901,6 +934,8 @@ function missingIntegrationModules(repo: string, config: Config): string[] {
 
 // 머신 설정 파일의 문제를 INVALID-CONFIG <파일 경로> <이유> 로 낸다. 파일이 없으면 아무것도 내지 않는다. 읽는 쪽은 틀린 설정을 쓰지 않고 기본값으로 돌아간다
 export function machineConfigLines(file = machineConfigPath()): string[] {
+  const unreadable = unreadableConfig(file)
+  if (unreadable) return [`INVALID-CONFIG ${file} ${unreadable}`]
   if (!existsSync(file)) return []
   let parsed: unknown
   try {
@@ -983,6 +1018,14 @@ function safeAdrPath(token: string): string | null {
   const parts = trimmed.split("/")
   if (parts.some((part) => part === "" || part === "." || part === "..")) return null
   return parts.join("/")
+}
+
+function isDirectory(dir: string): boolean {
+  try {
+    return statSync(dir).isDirectory()
+  } catch {
+    return false
+  }
 }
 
 function isRealDir(dir: string): boolean {
@@ -1099,7 +1142,7 @@ function missingAdrReservation(repo: string, config: Config): string[] {
   const onDisk = adrDirsOnDisk(repo)
   if (!indexEnabled && !onDisk.some((rel) => adrDirHasNumbered(repo, rel))) return []
   const json = adrDirsJson([...declaredAdrDirs(repo, overlay), ...onDisk])
-  return ["ADR-RESERVE-MISSING ADR 색인 생성 또는 번호 붙은 docs/adr 파일이 있는데 adr.dirs 설정이 없다", `  고칠 명령: ${orchWord()} config set adr.dirs '${json}' --json`]
+  return ["ADR-RESERVE-MISSING ADR 색인 생성 또는 번호 붙은 docs/adr 파일이 있는데 adr.dirs 설정이 없다", `  고칠 명령: ${orchWord()} config set adr.dirs '${json}' --json${repoOption(repo)}`]
 }
 
 function feedbackReviewer(config: unknown): string | null {
@@ -1173,18 +1216,18 @@ export function checkQueueStuck(
 }
 
 // 처리하지 않은 밤사이 기록(lib/records/night-log.ts)과 지식 묶음 할 일(lib/records/knowledge-due.ts). 훅이 없는 에이전트도 시작 점검에서 아침 처리를 하게 한다(설계 DECISION6)
-export function nightLogLines(repo: string, now = new Date()): string[] {
+export function nightLogLines(repo: string, now = new Date(), option = ""): string[] {
   if (unattended()) return []
   const due = existsSync(nightDir(repo)) ? dueRecords(repo, now) : { ok: [], broken: [] }
   const knowledge = bundleDue(repo, now)
   const what = [...(due.ok.length ? [due.ok.map((r) => r.date).join(",")] : []), ...(knowledge ? ["지식묶음"] : [])].join(" ")
-  return [...(what ? [`NIGHT-LOG ${what}`, `  ${orchWord()} night morning`] : []), ...due.broken.map((b) => `NIGHT-BROKEN ${b.path} ${b.reason}`)]
+  return [...(what ? [`NIGHT-LOG ${what}`, `  ${orchWord()} night morning${option}`] : []), ...due.broken.map((b) => `NIGHT-BROKEN ${b.path} ${b.reason}`)]
 }
 
 function checkStudy(repo: string): string[] {
   const dir = pathOf("study", repo)
   const found = scanStudy(dir)
-  if (found.legacy) process.stderr.write(`orch-doctor: 옛 공부 후보 표 파일이 남아 있다. ${orchWord()} study migrate 로 옮긴다: ${found.legacy}\n`)
+  if (found.legacy) process.stderr.write(`orch-doctor: 옛 공부 후보 표 파일이 남아 있다. ${orchWord()} study migrate${repoOption(repo)} 로 옮긴다: ${found.legacy}\n`)
   for (const file of found.broken) process.stderr.write(`orch-doctor: 공부 후보 파일의 머리를 읽지 못했다: ${file}\n`)
   const count = found.candidates.filter(isOpen).length
   return count > 0 ? [`STUDY-OPEN ${count} ${dir}`] : []
@@ -1315,7 +1358,7 @@ function heldLost(runId: string | null, repo: string, now: number, marked: (path
     lines.push(
       `KEPT-LOST ${path} ${held.dispatch} ${new Date(since).toISOString().replace(/\.\d{3}Z$/, "Z")}`,
       `  고칠 명령: ${orchWord()} cleanup sweep --repo ${shQuote(repo)}${run ? ` --run ${shQuote(run)}` : ""} --remove-kept ${shQuote(path)} --apply`,
-      `  안내: 다시 띄우려면 ${orchWord()} worker resume --dispatch ${shQuote(held.dispatch)}. 다시 띄우지 않을 것이면 위 명령으로 지운다`,
+      `  안내: 다시 띄우려면 ${orchWord()} worker resume --dispatch ${shQuote(held.dispatch)}${repoOption(repo)}. 다시 띄우지 않을 것이면 위 명령으로 지운다`,
     )
   }
   return lines
@@ -1343,7 +1386,7 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
     lines.push(
       `ORPHAN-KEPT ${entry.path ?? key} ${entry.first_seen}`,
       `  고칠 명령: ${orchWord()} cleanup discard ${shQuote(name)} --repo ${shQuote(repo)}`,
-      `  안내: ${entry.verdict === "delete" ? "지워도 되는 상태라 지울 예정이다" : entry.reasons.join(", ")}. 위 명령은 사라질 것만 보인다${entry.path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(entry.path)} --reason <이유>` : ""}`,
+      `  안내: ${entry.verdict === "delete" ? "지워도 되는 상태라 지울 예정이다" : entry.reasons.join(", ")}. 위 명령은 사라질 것만 보인다${entry.path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(entry.path)} --reason <이유>${repoOption(repo)}` : ""}`,
     )
   }
   return lines
@@ -1602,6 +1645,11 @@ async function executeMain(argv: string[]): Promise<number> {
     process.stderr.write(`orch-doctor: SKILL.md 가 없다: ${skillDir}\n`)
     return 2
   }
+  // 없는 경로를 그대로 보면 설정과 기록이 하나도 없어 문제 없는 저장소로 나온다
+  if (values.repo !== undefined && !isDirectory(values.repo)) {
+    process.stderr.write(`orch-doctor: --repo 가 디렉터리가 아니다: ${values.repo}\n`)
+    return 2
+  }
   const repo = mainCheckout(values.repo ?? process.cwd())
   const fragmentDir = orchContext().repo === "cwd" ? process.cwd() : (values.repo ?? process.cwd())
   const runId = values.run ?? null
@@ -1611,7 +1659,7 @@ async function executeMain(argv: string[]): Promise<number> {
   const scripts = checkScripts(skillDir)
   const { lines: installLines } = checkInstallPaths(configDir)
   const { schema, problem: schemaProblem } = await loadSchema()
-  const config = readConfigFile(repo)
+  const config = readRepoConfig(repo)
   const repoLines = [
     ...(schemaProblem ? [`CLI-DEPS-MISSING ${schemaProblem}`] : []),
     ...(await checkRepo(repo, schema, config)),
@@ -1626,7 +1674,7 @@ async function executeMain(argv: string[]): Promise<number> {
     ...checkFeedback(repo, config.value),
     ...checkQueueStuck(repo),
     ...checkStudy(repo),
-    ...nightLogLines(repo),
+    ...nightLogLines(repo, undefined, repoOption(repo)),
     ...checkCalls(repo),
     ...fragmentDoctorLines(fragmentDir),
   ]

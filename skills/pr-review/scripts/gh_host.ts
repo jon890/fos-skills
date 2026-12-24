@@ -108,11 +108,17 @@ function hasRepo(host: string, owner: string, repo: string): boolean {
   return run(["gh", "api", "--hostname", host, `repos/${owner}/${repo}`, "--jq", ".id"]) !== null
 }
 
+// 원격 주소의 실제 호스트. http 주소는 SSH 를 거치지 않으므로 SSH config 를 보지 않는다. 읽지 못하면 빈 문자열이다
+function realHost(url: string): string {
+  const host = fromUrl(url)
+  return host && !isHttp(url) ? viaSshConfig(host) : host
+}
+
 function fromOrigin(): string {
   const url = pyStrip(run(["git", "remote", "get-url", "origin"]) ?? "")
-  const host = fromUrl(url)
+  const host = realHost(url)
   if (!host) throw new HostError(`origin 리모트에서 호스트를 읽지 못했다: ${url}`)
-  return viaSshConfig(host)
+  return host
 }
 
 // gh 에 넘길 호스트 이름. 구하지 못하면 HostError 를 던진다.
@@ -132,8 +138,8 @@ export function resolveHost(owner?: string, repo?: string, host?: string): strin
     if (originRepo.length === 2) {
       originRepo[1] = originRepo[1].replace(/\.git$/, "")
       if (originRepo.map((part) => part.toLowerCase()).join("/") === `${owner.toLowerCase()}/${repo.toLowerCase()}`) {
-        const originHost = fromUrl(origin)
-        if (originHost) return viaSshConfig(originHost)
+        const originHost = realHost(origin)
+        if (originHost) return originHost
       }
     }
     const hosts = loggedInHosts()

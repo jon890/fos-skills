@@ -88,6 +88,15 @@ test("내용이 빈 잠금은 만든 지 1초 안이면 쓰는 중으로 보고,
   )
 })
 
+test("다른 시간대의 셸이 적은 옛 잠금도 같은 큐가 살아 있으면 산 것이다", () => {
+  const now = "Mon Dec 14 00:00:00 2026 node merge_queue.ts 1"
+  const seen = JSON.stringify({ pid: 41, identity: now.replace("00:00:00", "09:00:00") })
+  assert.equal(
+    queueLockLive(seen, noAge, () => now),
+    true,
+  )
+})
+
 test("JSON 이 아니거나 pid 와 identity 칸이 어긋난 잠금은 회수 대상이다", () => {
   const live = identities({ 41: QUEUE })
   assert.equal(queueLockLive("{깨진", noAge, live), false)

@@ -346,6 +346,15 @@ describe("세션 마무리의 루프 종료", () => {
     assert.deepEqual(got.stopCalls, [])
   })
 
+  test("심박이 오래됐어도 루프 프로세스가 살아 있으면 ABSENT 가 아니라 UNBOUND 와 4 다", async () => {
+    caller = null
+    register("r1")
+    write(state("loop.json"), { pid: loopPid, run: "r1", runs: ["r1"], repo, tick_sec: 60, alive_at: "2026-01-01T00:00:00Z" })
+    const got = await call()
+    assert.equal(got.code, 4, got.out)
+    assert.ok(got.sections["루프 상태"][0].includes(`UNBOUND 세션이 Run에 묶이지 않아 끄지 못했다 pid=${loopPid} runs=r1`), got.out)
+  })
+
   test("종료 신호 뒤 시간 초과면 정리 결과와 실제 루프 상태 줄을 내고 종료 코드 1 이다", async () => {
     register("r1")
     loopJson(["r1"])
@@ -420,6 +429,45 @@ describe("남은 일 판정", () => {
     const got = await call()
     assert.equal(got.code, 3)
     assert.deepEqual(got.sections["남은 일"], [`- task_d1 ${join(repo, "wt", "d1")} PR 열림(feat/a)`])
+  })
+
+  test("끝난 dispatch 의 띄우기 기록이 깨졌으면 남은 일이 없다고 보지 않고 FAILED, 종료 코드 1 이다. 기록이 없으면 넘어간다", async () => {
+    register("r1")
+    loopJson(["r1"])
+    rows.r1 = [worker("d1", "completed")]
+    openPrs = ["feat/a"]
+    assert.equal((await call()).code, 0)
+    write(state("launched-workers", "d1.json"), '{"dispatch":"d1","bra')
+    const got = await call()
+    assert.equal(got.code, 1)
+    assert.match(got.sections["남은 일"][0], /^- 확인 실패: 띄우기 기록을 읽지 못했다: .*d1\.json$/)
+    assert.match(got.sections["루프 상태"][0], /^- FAILED /)
+    assert.deepEqual(got.stopCalls, [])
+  })
+
+  test("띄우기 기록이 깨져 어느 Run 의 것인지 모르면 다른 Run 의 남은 일이 없다고 내지 않고 1 이다", async () => {
+    write(state("launched-workers", "d9.json"), "{")
+    const got = await call()
+    assert.equal(got.code, 1)
+    assert.match(got.sections["다른 Run의 남은 일"].join("\n"), /확인 실패: 띄우기 기록을 읽지 못했다: .*d9\.json/)
+    assert.match(got.sections["루프 상태"][0], /^- STOPPED/)
+  })
+
+  test("이 Run 의 등록 파일이 깨졌으면 끌 루프가 없다고 내지 않고 FAILED 와 1 이다", async () => {
+    write(state("loop-runs", "r1.json"), "{")
+    loopJson(["r1"])
+    const got = await call()
+    assert.equal(got.code, 1)
+    assert.match(got.sections["루프 상태"][0], /^- FAILED Run 등록 파일을 읽지 못했다: .*r1\.json/)
+    assert.deepEqual(got.stopCalls, [])
+  })
+
+  test("다른 Run 의 등록 파일이 깨졌으면 그 Run 도 쓰는 루프일 수 있어 끄지 않고 FAILED 와 1 이다", async () => {
+    write(state("loop-runs", "r2.json"), "{")
+    const got = await call(["--force"])
+    assert.equal(got.code, 1)
+    assert.match(got.sections["루프 상태"][0], /^- FAILED Run 등록 파일을 읽지 못했다: .*r2\.json/)
+    assert.deepEqual(got.stopCalls, [])
   })
 
   test("같은 작업을 이어 띄웠으면 앞 기록의 열린 PR 브랜치가 아니라 지금 dispatch 의 브랜치로만 판정한다", async () => {

@@ -10,10 +10,10 @@
 // 종료 코드:
 //   0  성공
 //   1  rebase 가 충돌로 멈췄다. 중단했고 fixup 커밋이 HEAD 에 남아 있다
-//   2  사용법 오류 (인자, 스테이징 없음, 조상이 아님, 범위에 머지 커밋)
+//   2  사용법 오류 (인자, 스테이징 없음, 조상이 아님, 원인이나 그 뒤에 머지 커밋)
 //   그 밖에는 실패한 git 명령의 종료 코드다
 //
-// 범위에 머지 커밋이 있으면 rebase 가 그것을 평탄화하므로 시작하기 전에 막는다.
+// 원인이나 그 뒤에 머지 커밋이 있으면 rebase 가 그것을 평탄화하므로 시작하기 전에 막는다.
 // 해시가 바뀌므로 호출한 쪽은 대응 표의 해시를 다시 읽는다. 이미 push 한 커밋이면 force push 가 필요하다.
 
 import { host, isMain, write, type Stdio } from "./io.ts"
@@ -63,6 +63,12 @@ export function main(args: string[]): number {
 
   if (git(["rev-list", "--merges", `${target}..HEAD`], "pipe").stdout.replace(/\n+$/, "") !== "") {
     write(2, `${cause}..HEAD 에 머지 커밋이 있어 접을 수 없다\n`)
+    return 2
+  }
+
+  // 원인의 부모부터 rebase 하므로 원인도 다시 쌓인다. 머지 커밋이면 합쳐 온 커밋이 이 브랜치에 새 해시로 복사된다
+  if (git(["rev-list", "--merges", "--no-walk", target], "pipe").stdout.trim() !== "") {
+    write(2, `원인 커밋이 머지 커밋이라 접을 수 없다: ${cause}\n`)
     return 2
   }
 

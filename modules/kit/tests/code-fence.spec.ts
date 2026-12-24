@@ -22,6 +22,18 @@ describe("마크다운 코드 블록 가르기", () => {
     assert.equal(kinds("1. 할 일", "      ```sh\r", "      ls\r", "      ```\r", "뒤"), "text open code close text")
   })
 
+  test("목록 표시와 같은 줄에서 여는 블록을 읽어, 닫는 줄을 여는 줄로 보지 않는다", () => {
+    assert.equal(kinds("1. ```sh", "   ls", "   ```", "## 뒤"), "open code close text")
+    assert.equal(kinds("- ~~~", "  a", "  ~~~", "뒤"), "open code close text")
+    assert.equal(kinds("- 2) ```", "     a", "     ```", "뒤"), "open code close text")
+  })
+
+  test("블록 안의 목록 표시 뒤 표시는 닫는 줄이 아니고, 목록 표시 뒤 다섯 칸은 여는 줄이 아니다", () => {
+    assert.equal(kinds("```", "- ```", "```", "뒤"), "open code close text")
+    assert.equal(kinds("-     ```", "뒤"), "text text")
+    assert.equal(kinds("- ```코드```", "뒤"), "text text")
+  })
+
   test("한 줄에서 끝나는 백틱 코드는 블록을 열지 않는다", () => {
     assert.equal(kinds("```코드```", "뒤"), "text text")
   })

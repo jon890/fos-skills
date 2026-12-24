@@ -26,7 +26,7 @@ function sleep(seconds: number): void {
 }
 
 export function main(argv: string[]): number {
-  let pr = ""
+  let pr: string | null = null
   let tries = "10"
   let interval = "3"
   for (let i = 0; i < argv.length;) {
@@ -39,6 +39,10 @@ export function main(argv: string[]): number {
       i += 2
     } else if (arg.startsWith("-")) {
       write(2, `pr_mergeable: 다루지 않는 옵션이다: ${arg}\n`)
+      return 2
+    } else if (pr !== null) {
+      // 하나만 묻고 0 을 내면 묻지 않은 PR 도 충돌이 없는 것으로 읽힌다
+      write(2, `pr_mergeable: PR 번호는 하나만 받는다: ${pr} ${arg}\n`)
       return 2
     } else {
       pr = arg
