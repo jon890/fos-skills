@@ -258,7 +258,8 @@ function nearDone(state: StepState, checks: { pending: number; missing: readonly
 const REST_DONE = ["success", "neutral", "skipped"]
 
 // 기다리던 체크가 모두 통과로 끝났는지 REST 로 본다. 다시 읽을 때를 정하는 데만 쓰고 머지 판정에는 쓰지 않는다.
-// 실패가 있거나 다 읽지 못하면 거짓이고, 부르는 쪽은 보통 간격의 롤업 조회에서 판정한다
+// 직전 롤업에서 이미 끝난 체크의 결과는 다시 보지 않는다. 허용한 실패나 한도로 실패한 리뷰 체크가 남아 있어도 끝난 것을 알아채게 한다.
+// 기다리던 체크나 새로 붙은 체크가 실패했거나 다 읽지 못하면 거짓이고, 부르는 쪽은 보통 간격의 롤업 조회에서 판정한다
 function restDone(state: StepState, checks: { checks: readonly { name: string; status: string | null }[]; missing: readonly string[] }): boolean {
   const p = state.p
   const ref = { host: p.apiHost, slug: `${p.owner}/${p.repo}` }
@@ -267,10 +268,18 @@ function restDone(state: StepState, checks: { checks: readonly { name: string; s
     const got = github().repos.rest(ref.host, `repos/${ref.slug}/commits/${p.ph}/check-runs?per_page=100`, read, false)
     const body = got.ok ? (got.value as { total_count?: unknown; check_runs?: unknown } | null) : null
     if (!Array.isArray(body?.check_runs) || body.total_count !== body.check_runs.length) return false
-    const runs = body.check_runs as { name?: unknown; status?: unknown; conclusion?: unknown }[]
-    if (!runs.every((run) => run.status === "completed" && REST_DONE.includes(String(run.conclusion)))) return false
+    const runs = body.check_runs as { id?: unknown; name?: unknown; status?: unknown; conclusion?: unknown }[]
+    if (!runs.every((run) => run.status === "completed")) return false
     const awaited = [...checks.missing, ...checks.checks.filter((check) => check.status !== "COMPLETED" && check.status !== "SUCCESS").map((check) => check.name)]
-    const left = awaited.filter((name) => !runs.some((run) => run.name === name))
+    // 이름이 같은 실행이 여럿이면 가장 새 실행을 본다. 새 실행에 밀려 취소된 옛 실행이 남아 있을 수 있다
+    const latest = new Map<string, (typeof runs)[number]>()
+    for (const run of runs) {
+      const name = String(run.name)
+      if (!latest.has(name) || Number(run.id) > Number(latest.get(name)?.id)) latest.set(name, run)
+    }
+    const finished = new Set(checks.checks.map((check) => check.name).filter((name) => !awaited.includes(name)))
+    for (const [name, run] of latest) if (!finished.has(name) && !REST_DONE.includes(String(run.conclusion))) return false
+    const left = awaited.filter((name) => !latest.has(name))
     if (left.length === 0) return true
     // 체크 실행이 아니라 커밋 상태로 올라오는 체크
     const statuses = github().checks.commitStatuses(ref, p.ph, read)

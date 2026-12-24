@@ -23,7 +23,7 @@ const git = repoGit((argv) => assert.fail(`테스트는 프로세스를 띄우�
 async function poll(
   t: TestContext,
   finish: Record<string, number>,
-  options: { args?: string[]; required?: string[]; wait?: number; rest?: () => unknown; late?: Record<string, number> } = {},
+  options: { args?: string[]; required?: string[]; wait?: number; rest?: (now: number) => unknown; failed?: string[]; late?: Record<string, number> } = {},
 ): Promise<{ end: number; graphql: number[]; rest: number }> {
   const saved = process.env.ORCH_GH_CACHE
   process.env.ORCH_GH_CACHE = "0"
@@ -37,6 +37,7 @@ async function poll(
   const now = () => slept.reduce((a, b) => a + b, 0)
   const rollup = () => [
     ...Object.entries(finish).map(([name, at]) => (now() >= at ? { name, status: "COMPLETED", conclusion: "SUCCESS" } : { name, status: "IN_PROGRESS", conclusion: "" })),
+    ...(options.failed ?? []).map((name) => ({ name, status: "COMPLETED", conclusion: "FAILURE" })),
     ...Object.entries(options.late ?? {}).flatMap(([name, at]) =>
       now() >= at ? [{ name, status: now() >= at + 100 ? "COMPLETED" : "IN_PROGRESS", conclusion: now() >= at + 100 ? "SUCCESS" : "" }] : [],
     ),
@@ -46,7 +47,7 @@ async function poll(
     const runs = rollup().map((row) => ({ name: row.name, status: row.status.toLowerCase(), conclusion: row.conclusion.toLowerCase() || null }))
     return { total_count: runs.length, check_runs: runs }
   }
-  const hub = new MemoryGitHub({ prs: { "1": { headRefOid: HEAD, statusCheckRollup: rollup() } }, rest: { [RUNS]: (options.rest ?? restRuns)() } })
+  const hub = new MemoryGitHub({ prs: { "1": { headRefOid: HEAD, statusCheckRollup: rollup() } }, rest: { [RUNS]: (options.rest ?? restRuns)(now()) } })
   const graphql: number[] = []
   const ask = hub.checks.rollup
   hub.checks.rollup = (n, head, opts) => {
@@ -65,7 +66,7 @@ async function poll(
     slept: (seconds) => {
       slept.push(seconds)
       hub.state.prs["1"].statusCheckRollup = rollup()
-      hub.state.rest[RUNS] = (options.rest ?? restRuns)()
+      hub.state.rest[RUNS] = (options.rest ?? restRuns)(now())
     },
     ...(options.wait === undefined ? {} : { waitLeft: () => Math.max(0, options.wait! - now()) }),
   }
@@ -118,6 +119,21 @@ test("REST 를 읽지 못하거나 실패한 체크가 보이면 보통 간격�
     const { end, graphql } = await poll(t, { a: 100 }, { rest })
     assert.deepEqual({ end, graphql }, usual)
   }
+})
+
+test("이미 끝난 체크의 허용한 실패나 새 실행에 밀린 옛 취소가 남아 있어도 끝난 것을 REST 로 알아챈다", async (t) => {
+  const done = { status: "completed", conclusion: "success" }
+  // 롤업에는 a 와 optional 이 있고 optional 은 처음부터 실패로 끝나 있다
+  const rest = (now: number) => ({
+    total_count: 3,
+    check_runs: [
+      { id: 3, name: "a", ...(now >= 100 ? done : { status: "in_progress", conclusion: null }) },
+      { id: 1, name: "a", status: "completed", conclusion: "cancelled" },
+      { id: 2, name: "optional", status: "completed", conclusion: "failure" },
+    ],
+  })
+  const { end, graphql } = await poll(t, { a: 100 }, { args: ["--allow-fail", "optional"], failed: ["optional"], rest })
+  assert.deepEqual({ end, graphql }, { end: 160, graphql: [0, 60, 160] })
 })
 
 test("REST 가 롤업보다 먼저 끝났다고 답해도 그 답으로 끝내지 않고, 한 번 어긋나면 REST 로 더 보지 않는다", async (t) => {
