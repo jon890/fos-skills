@@ -82,6 +82,7 @@
 //     판정 기준은 technical-design 의 adr-rules.md 「한 ADR 에 관심사 하나」 와 「대체와 이동」 이 소유한다
 //   stderr `경고: <경로>:<줄>: ADR_POLICY_TYPE ...`   --changed-since 기준에 없던(새로 더한) 현행 ADR 의 decision-type 이 domain-policy 다.
 //     종료 코드에 세지 않는다. 기존 ADR 과 --changed-since 없는 실행은 보지 않는다. 기준은 adr-rules.md 「결정 종류와 관심 영역」 이 소유한다
+//   --changed-since 면 바뀐 문서의 양식도 본다. FORM_ 으로 시작하는 위반과 경고의 뜻은 doc-forms.ts 머리 주석에 있다
 //   stderr 마지막 줄: `검사한 Markdown: N개, ADR 폴더: M개`
 //
 // 앵커 슬러그: GitHub 규칙. 제목에서 링크는 글만, 코드 스팬은 백틱만 남기고 소문자로 바꾼 뒤
@@ -101,9 +102,10 @@
 //   2  실행하지 못했다. 인자 오류, git 저장소 밖, 기준 ref 를 읽지 못함, 읽기·쓰기 실패, write-index 할 폴더가 없음,
 //      supersede 경로가 ADR 이 아님, 옛 경로와 새 경로가 같음, 보관 경로에 이미 파일이 있음
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, posix, relative, resolve, sep } from "node:path"
+import { checkForms, type FormResult, kindByPath } from "./doc-forms.ts"
 import { isMain, spawnSync, write } from "./io.ts"
 import { anchorInfo, BOM, bracketEnds, decode, documentLinkTargets, hiddenFlags, inlineDestination, inlineLinks, linksOf, prose, REFERENCE_DEF, replaceLinks, splitLocal } from "./markdown-text.ts"
 import { searchOrder } from "./overlay_paths.ts"
@@ -296,6 +298,11 @@ function isDir(path: string) {
   } catch {
     return false
   }
+}
+
+// 심볼릭 링크는 가리키는 문서가 따로 검사된다
+function isPlainFile(path: string) {
+  return lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false
 }
 
 function isFile(path: string) {
@@ -809,7 +816,8 @@ function checkPolicyType(repo: Repo, metas: Map<string, AdrMeta>, opts: Options,
   return out
 }
 
-export type Changes = { changed: Set<string>; gone: Set<string>; added?: Set<string> }
+// renamed 는 새 경로에서 옛 경로로 가는 짝이다
+export type Changes = { changed: Set<string>; gone: Set<string>; added?: Set<string>; renamed?: Map<string, string> }
 
 // git diff --name-status -z 와 status --porcelain -z 를 읽는다.
 export function parseNameStatus(text: string, changes: Changes) {
@@ -824,6 +832,7 @@ export function parseNameStatus(text: string, changes: Changes) {
       if (to) changes.changed.add(to)
       // --no-renames 로 먼저 읽어 A 로 넣었으면 뺀다
       if (to && status[0] === "R") changes.added?.delete(to)
+      if (from && to && status[0] === "R") changes.renamed?.set(to, from)
     } else {
       const path = parts[++i]
       if (!path) continue
@@ -847,6 +856,7 @@ export function parsePorcelain(text: string, changes: Changes) {
       changes.changed.add(path)
       // 커밋한 새 파일을 작업 트리에서 옮기면 새 경로가 새 파일 표시를 이어받는다
       if (from && changes.added?.delete(from)) changes.added.add(path)
+      if (from && xy.includes("R")) changes.renamed?.set(path, changes.renamed.get(from) ?? from)
     } else if (xy.includes("D")) changes.gone.add(path)
     else {
       changes.changed.add(path)
@@ -856,7 +866,7 @@ export function parsePorcelain(text: string, changes: Changes) {
 }
 
 function changesSince(root: string, ref: string): Changes {
-  const changes: Changes = { changed: new Set(), gone: new Set(), added: new Set() }
+  const changes: Changes = { changed: new Set(), gone: new Set(), added: new Set(), renamed: new Map() }
   const diff = git(root, ["diff", "--name-status", "-z", "--no-renames", `${ref}...HEAD`])
   if (diff === null) throw new UsageError(`기준 ref 를 읽지 못했다: ${ref}`)
   parseNameStatus(diff, changes)
@@ -946,6 +956,10 @@ function format(v: Violation) {
   return `${v.path}:${v.line}: ${v.code} ${v.message}`
 }
 
+function scopeOf(root: string, opts: Options) {
+  return opts.scope === undefined ? undefined : rel(root, resolve(process.cwd(), opts.scope)) || "."
+}
+
 function inScope(path: string, scope: string | undefined) {
   return !scope || scope === "." || path === scope || path.startsWith(`${scope}/`)
 }
@@ -1016,13 +1030,44 @@ function checkDocumentStructure(repo: Repo, scope: string | undefined): Violatio
 
 export type CheckResult = { lines: string[]; failed: boolean; checked: number; adrDirs: number; notice: string[]; warnings: string[] }
 
+// 이 PR 이 고친 문서의 양식을 갈라진 커밋의 같은 문서와 비교한다. 판정은 doc-forms.ts 가 갖는다
+function checkChangedForms(root: string, ref: string, opts: Options, changes: Changes): FormResult {
+  const repo = loadRepo(root, opts.adrDirs)
+  const scope = scopeOf(root, opts)
+  const changed = repo.markdown.filter((path) => changes.changed.has(path) && inScope(path, scope) && isPlainFile(join(root, path)))
+  if (changed.length === 0) return { violations: [], outside: [], warnings: [] }
+  const merged = git(root, ["merge-base", ref, "HEAD"])
+  if (merged === null) throw new UsageError(`기준 ref 와 HEAD 의 merge-base 를 찾지 못했다: ${ref}`)
+  const commit = merged.trim()
+  const textAt = (path: string) => {
+    if (git(root, ["cat-file", "-e", `${commit}:${path}`]) === null) return null
+    const text = git(root, ["show", `${commit}:${path}`])
+    if (text === null) throw new Error(`기준 커밋의 문서를 읽지 못했다: ${path}`)
+    return text
+  }
+  const base = (path: string) => {
+    // 이름 변경으로 잡히지 않은 이동은 지운 파일 가운데 이름이 같은 하나와 짝짓는다
+    const sameName = [...changes.gone].filter((gone) => posix.basename(gone) === posix.basename(path) && kindByPath(gone) === kindByPath(path))
+    for (const from of [changes.renamed?.get(path) ?? path, ...(sameName.length === 1 ? sameName : [])]) {
+      const text = textAt(from)
+      if (text !== null) return { path: from, text }
+    }
+    return null
+  }
+  const metas = metasOf(repo)
+  const archived = (adr: AdrFile) => isArchiveStatus(metas.get(adr.path)!.status) || (!opts.flat && adr.path.startsWith(archivePrefix(adr.dir, opts)))
+  const newAdrs = repo.adrs.filter((adr) => changed.includes(adr.path) && !archived(adr) && base(adr.path) === null).map((adr) => adr.path)
+  const adrs = new Set(repo.adrs.map((adr) => adr.path))
+  return checkForms({ changed: changed.filter((path) => !adrs.has(path)), newAdrs, read: (path) => read(repo, path), base, isDir: (path) => isDir(join(root, path)) })
+}
+
 type Collected = { violations: Violation[]; warnings: string[]; notice: string[]; checked: number; adrDirs: number }
 
 function collectViolations(root: string, opts: Options, changes: Changes | null = null): Collected {
   const repo = loadRepo(root, opts.adrDirs)
   const notice: string[] = []
   if (repo.adrDirs.length === 0) notice.push(`ADR 폴더를 찾지 못해 ADR 검사를 건너뛴다: ${opts.adrDirs.join(", ")}`)
-  const scope = opts.scope === undefined ? undefined : rel(root, resolve(process.cwd(), opts.scope)) || "."
+  const scope = scopeOf(root, opts)
   if (scope !== undefined && !existsSync(join(root, scope))) throw new UsageError(`범위를 찾을 수 없다: ${opts.scope}`)
 
   const kinds = new Set(repo.adrs.map((a) => a.kind))
@@ -1065,6 +1110,13 @@ export function runCheck(root: string, opts: Options): CheckResult {
   // 기준 쪽 검사는 비교할 위반이 있을 때만 돌린다. 저장소 전체를 한 번 더 꺼내야 해서 느리다
   if (mine.some((v) => BASELINE_CODES.has(v.code))) mine = splitPreexisting(mine, baselineViolations(root, opts.changedSince, opts)).fresh
   const others = violations.filter((v) => !mine.includes(v))
+  const forms = checkChangedForms(root, opts.changedSince, opts, changes)
+  mine.push(...forms.violations)
+  others.push(...forms.outside)
+  warnings.push(...forms.warnings)
+  const byPlace = (a: Violation, b: Violation) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.line - b.line)
+  mine.sort(byPlace)
+  others.sort(byPlace)
   const lines = mine.map(format)
   if (others.length) lines.push("PR 밖 위반:", ...others.map(format))
   return { lines, failed: mine.length > 0, checked, adrDirs, notice, warnings }
