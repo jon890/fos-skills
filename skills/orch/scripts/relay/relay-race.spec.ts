@@ -4,7 +4,8 @@ import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
-import { ok, rawBox, syncA, syncB } from "../../tests/helpers/handoff-world.ts"
+import { readRecords } from "../lib/distribution/handoff-records.ts"
+import { byEnvironment, handoff, ok, rawBox, send, syncA, syncB, world } from "../../tests/helpers/handoff-world.ts"
 import { ask, cards, DECISION, idOf, relay, relays, relayTick, relayWorld, sent, subjects } from "../../tests/helpers/relay-world.ts"
 
 describe("질문 전달의 엇갈림", () => {
@@ -150,5 +151,87 @@ describe("질문 전달의 엇갈림", () => {
     assert.equal(relays(w.a)[0].state, "closed")
     const acks = subjects(w, "[orch 받음] ").map((m) => /^result: (\S+)$/m.exec(m.body)?.[1])
     assert.ok(acks.includes("already-closed"))
+  })
+
+  test("질문보다 먼저 처리한 닫힘 알림의 받음도 원격이 받아들여 닫힘 알림을 다시 보내지 않는다", async () => {
+    const w = await relayWorld()
+    const id = idOf((await ask(w)).stdout)
+    ok(await relay(w.b, "close", id, "--by", "session", "--answer", "1일"))
+    // 미리보기 폴더 자리에 파일을 두어 승인 카드를 올리지 못하게 한다. 맥은 질문을 미루고 닫힘 알림을 먼저 처리한다
+    const previews = join(w.a.repo, ".orch", "previews")
+    mkdirSync(dirname(previews), { recursive: true })
+    writeFileSync(previews, "")
+    ok(await syncA(w))
+    assert.equal(relays(w.a)[0].state, "closed")
+    const got = await syncB(w)
+    ok(got)
+    assert.doesNotMatch(got.stdout, /HANDOFF-SKIP/)
+    assert.ok(relays(w.b)[0].closedAckedAt, "맥이 닫힘을 받았다는 회신을 적는다")
+    const ticks = [...(await relayTick(w.b, "run_b", 31)).log, ...(await relayTick(w.b, "run_b", 62)).log]
+    assert.deepEqual(
+      ticks.filter((line) => /^RELAY-(RESENT|UNACKED)/.test(line)),
+      [],
+    )
+  })
+
+  test("이미 닫힌 질문에 보낸 되물음은 늦은 답으로 한 번 알리고, 받음이 없는 것으로 보아 다시 보내지 않는다", async () => {
+    const w = await relayWorld()
+    const id = idOf((await ask(w)).stdout)
+    ok(await syncA(w))
+    ok(await relay(w.b, "close", id, "--by", "session", "--answer", "1일"))
+    // 닫힘 알림이 닿기 전에 맥에서 되물었다
+    ok(await relay(w.a, "answer", id, "--answer", "값이 얼마나 자주 바뀌나", "--followup"))
+    ok(await syncB(w))
+    const late = await syncA(w)
+    assert.match(late.stdout, new RegExp(`^RELAY-LATE ${id}$`, "m"))
+    assert.ok(relays(w.a)[0].answerAckedAt)
+    const ticks = [...(await relayTick(w.a, "run_a", 31)).log, ...(await relayTick(w.a, "run_a", 62)).log]
+    assert.deepEqual(
+      ticks.filter((line) => /^RELAY-(RESENT|UNACKED|LATE)/.test(line)),
+      [],
+    )
+  })
+
+  test("질문을 보낸 직후 끊겨도 기록이 남아, 문장을 바꿔 다시 물은 질문이 새 번호로 맥에 닿는다", async () => {
+    const w = await relayWorld()
+    const key = w.a.env.ORCA!
+    const orca = w.orca.get(key)!
+    // 메시지는 나갔지만 명령이 결과를 받기 전에 끊겼다
+    w.orca.set(key, (argv, env) => {
+      const done = orca(argv, env)
+      if (argv.some((arg) => arg.startsWith("[orch 질문] "))) throw new Error("끊김")
+      return done
+    })
+    await ask(w).catch(() => null)
+    w.orca.set(key, orca)
+    assert.equal(subjects(w, "[orch 질문] ").length, 1)
+    const again = await ask(w, DECISION.replace("자주 새로 읽는다", "더 자주 새로 읽는다"))
+    ok(again)
+    ok(await syncA(w))
+    const seen = relays(w.a).map((rec) => rec.body)
+    assert.ok(
+      seen.some((body) => body.includes("더 자주 새로 읽는다")),
+      `다시 물은 질문이 맥에 없다: ${JSON.stringify(seen)}`,
+    )
+    assert.deepEqual(
+      relays(w.a).map((rec) => rec.id),
+      relays(w.b).map((rec) => rec.id),
+    )
+  })
+
+  test("인계를 아직 받지 못한 원격에 가져오기가 먼저 닿아도, 인계를 받은 뒤 되돌린다", async () => {
+    const w = world()
+    byEnvironment(w)
+    ok(await send(w))
+    const id = readRecords(w.a.repo)[0].id
+    ok(await handoff(w.a, "--pull", id))
+    // GitHub 에 닿지 않는 틱은 인계 요청을 미루고 질문 전달 제목만 본다
+    const offline = await handoff(w.b, "--sync", "--relay-only", "--run", "run_b")
+    ok(offline)
+    assert.equal(readRecords(w.b.repo).length, 0)
+    const online = await syncB(w)
+    ok(online)
+    assert.match(online.stdout, new RegExp(`^HANDOFF-PULL-RECEIVED issue-7 ${id}$`, "m"))
+    assert.ok(readRecords(w.b.repo).find((r) => r.id === id)?.pullDoneAt, "받은 기능을 되돌린다")
   })
 })
