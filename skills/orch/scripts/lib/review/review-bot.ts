@@ -273,10 +273,11 @@ function commitOrder(data: BotReviewData, commit: string): number {
 }
 
 // 해결한 스레드에 사람이 단 마지막 답글의 커밋. 답글이 없으면 undefined, 답글 커밋을 모르거나 PR 커밋 목록 밖이면 null 이다.
-// 수정 회신은 고친 커밋을 push 한 뒤 달므로 이 커밋은 지적을 고친 커밋과 같거나 뒤다
+// 수정 회신은 고친 커밋을 push 한 뒤 달므로 이 커밋은 지적을 고친 커밋과 같거나 뒤다.
+// 지워진 계정(author 가 null)의 답글도 센다. 빼면 고친 커밋을 놓쳐 그 앞 커밋의 영수증을 인정한다
 function fixedCommit(data: BotReviewData, thread: Thread): string | null | undefined {
   if (!thread.isResolved) return undefined
-  const commits = (thread.replies?.nodes ?? []).filter((reply) => reply.author !== null && reply.author.__typename !== "Bot").map((reply) => reply.pullRequestReview?.commit?.oid.toLowerCase())
+  const commits = (thread.replies?.nodes ?? []).filter((reply) => reply.author?.__typename !== "Bot").map((reply) => reply.pullRequestReview?.commit?.oid.toLowerCase())
   if (commits.length === 0) return undefined
   if (commits.some((commit) => commit === undefined || commitOrder(data, commit) < 0)) return null
   return (commits as string[]).reduce((last, commit) => (commitOrder(data, commit) > commitOrder(data, last) ? commit : last))

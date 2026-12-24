@@ -653,3 +653,19 @@ test("취소된 봇 리뷰만 있는 HEAD 는 리뷰를 시작한 것으로 보�
   assert.equal(started("PENDING"), true)
   assert.equal(started("DISMISSED"), false)
 })
+
+test("지워진 계정이 단 수정 회신의 커밋도 고친 커밋으로 보고 그 뒤 영수증을 요구한다", () => {
+  const MID = "c".repeat(40)
+  const LAST = "d".repeat(40)
+  const thread = (author: { __typename: string; login: string } | null) => ({
+    isResolved: true,
+    comments: { nodes: [{ author: BOT, createdAt: FOUND_AT, body: "![P1 Badge] 제목", originalCommit: { oid: OLD } }] },
+    replies: { nodes: [{ author, pullRequestReview: { commit: { oid: LAST } } }] },
+  })
+  // OLD 의 지적을 LAST 에서 고쳤고 봇은 그 앞 MID 까지만 리뷰했다
+  const ok = (author: { __typename: string; login: string } | null) =>
+    judgeTrustedBotReviews(HEAD, { reviews: [], comments: [receipt(MID, REREVIEWED_AT)], reviewThreads: [thread(author)], commits: [OLD, MID, LAST, HEAD] }, trustedBots!).ok
+  assert.equal(ok(BOT), true)
+  assert.equal(ok({ __typename: "User", login: "dev" }), false)
+  assert.equal(ok(null), false)
+})
