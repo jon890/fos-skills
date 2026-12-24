@@ -5,7 +5,6 @@
     "cloud-sessions.json"
   ],
   "merge": [
-    "verification-holds.json",
     "verifications"
   ],
   "notices": [
