@@ -192,7 +192,7 @@ worker 의 끝 보고 꼴과 적는 기준은 공통 지시서 틀이, 출력 �
 
 ### 비밀값 꼴
 
-막는 꼴은 이메일 주소, GitHub 토큰(`ghp_`, `gho_`, `ghs_`, `github_pat_`), Slack 토큰(`xox[abpr]-`), AWS 접근 키(`AKIA` 와 대문자 16자), 개인 키 머리(`-----BEGIN … PRIVATE KEY-----`), JWT(`eyJ` 로 시작하는 점 세 조각), `sk-` 로 시작하는 API 키, 그리고 `password`, `passwd`, `secret`, `token`, `비밀번호`, `암호` 뒤에 `=` 나 `:` 와 빈칸(있어도 없어도 된다)을 지나 빈칸 없는 값이 오는 꼴이다.
+막는 꼴은 이메일 주소, GitHub 토큰(`ghp_`, `gho_`, `ghs_`, `ghu_`, `ghr_`, `github_pat_`), Slack 토큰(`xox[abpr]-`), AWS 접근 키(`AKIA` 와 대문자 16자), 개인 키 머리(`-----BEGIN … PRIVATE KEY-----`), JWT(`eyJ` 로 시작하는 점 세 조각), `sk-` 로 시작하는 API 키, 그리고 `password`, `passwd`, `secret`, `token`, `비밀번호`, `암호` 뒤에 `=` 나 `:` 와 빈칸(있어도 없어도 된다)을 지나 빈칸 없는 값이 오는 꼴이다. `"password": "값"` 처럼 이름을 따옴표로 감싼 JSON 꼴도 막고, 값이 비었거나 `null`, `true`, `false` 면 막지 않는다.
 그 밖의 규칙(사람 이름, 출처 꼴)은 맥락 저장소 검사가 본다(스펙 DECISION5).
 
 ## 실패와 일관성
