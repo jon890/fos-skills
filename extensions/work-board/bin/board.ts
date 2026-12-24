@@ -33,7 +33,7 @@
 //   board.ts steps <id>   (진행률을 세는 단계 줄을 JSON 목록 [{"number", "done", "text"}] 으로 낸다. 보드를 고치지 않는다)
 //     단계 밖의 줄이 있으면 stderr 에 mark 번호와 함께 낸다. stdout 의 JSON 은 orch 가 읽어 단계를 판정하므로 그 줄을 넣지 않는다
 //   board.ts mark <id> <n> [--undo]   (n 번 줄을 끝낸 것으로 표시한다. n 은 details 다음 next 순서로 1부터 센 줄 번호이고 번호 없는 줄도 센다. 빈 줄은 세지 않는다)
-//     step 과 mark 뒤에 decide 항목의 줄이 모두 끝났으면 그 항목을 done 으로 바꾼다. --undo 는 status 를 바꾸지 않는다
+//     step 과 mark 뒤에 decide 항목의 줄이 모두 끝났으면 그 항목을 done 으로 바꾼다. 머지되지 않은 PR 줄이 있으면 doing 으로 바꾼다. --undo 는 status 를 바꾸지 않는다
 //   board.ts del <id>
 //   board.ts clear-done <id> | clear-done --all [--except ID,ID]   (끝난 단계 줄을 지우고 남은 단계를 1번부터 다시 매긴다. 진행률은 0/<남은 수> 가 된다)
 //     stages 칸과 worker 줄의 stages 는 새 번호로 바꾸고, 지운 단계를 가리키던 짝은 뺀다. 짝이 모두 빠지면 칸을 지운다
@@ -252,7 +252,7 @@ const HELP = `${USAGE}
   board.ts steps <id>   (진행률을 세는 단계 줄을 JSON 목록 [{"number", "done", "text"}] 으로 낸다. 보드를 고치지 않는다)
     단계 밖의 줄이 있으면 stderr 에 mark 번호와 함께 낸다
   board.ts mark <id> <n> [--undo]   (n 번 줄을 끝낸 것으로 표시한다. n 은 details 다음 next 순서로 1부터 센 줄 번호이고 번호 없는 줄도 센다. 빈 줄은 세지 않는다)
-    step 과 mark 뒤에 decide 항목의 줄이 모두 끝났으면 그 항목을 done 으로 바꾼다. --undo 는 status 를 바꾸지 않는다
+    step 과 mark 뒤에 decide 항목의 줄이 모두 끝났으면 그 항목을 done 으로 바꾼다. 머지되지 않은 PR 줄이 있으면 doing 으로 바꾼다. --undo 는 status 를 바꾸지 않는다
   board.ts del <id> [--exact] | del-done <id> | del-done --all (엄격한 지우기는 결과와 사본을 남긴다)
   board.ts clear-done <id> | clear-done --all [--except ID,ID] (끝난 단계 줄을 지우고 남은 단계를 1번부터 다시 매긴다. stages 도 새 번호로 바꾸고 사본을 남긴다)
   board.ts list   (항목마다 진행률 「n/m (p%)」 를 붙이고, 그 아래에 details 와 next 의 줄을 mark 번호와 끝냄 표시 ✓ 와 함께 낸다)
@@ -455,11 +455,13 @@ function parse(argv: string[]): Args | "help" {
         ? 5
         : ["detail-edit", "step-edit", "get"].includes(positionals[0])
           ? 4
-          : ["item", "items", "del-done", "clear-done"].includes(positionals[0]) || (positionals[0] === "del" && values.exact)
+          : ["item", "items", "del", "del-done", "clear-done"].includes(positionals[0])
             ? 2
             : 3
   if (positionals.length > limit) throw new Error(`모르는 인자: ${positionals.slice(limit).join(" ")}`)
   const [cmd, id, status, text, condition] = positionals
+  // 스크립트의 빈 변수가 홈의 보드를 고치거나 지우지 않게 한다
+  if (values.file === "") throw new Error("--file 이 비었다")
   if (!COMMANDS.includes(cmd)) throw new Error(`cmd 는 ${COMMANDS.join(", ")} 중 하나다: ${cmd}`)
   if (values.priority !== undefined && cmd !== "set") throw new Error("--priority 는 set 에만 쓴다")
   if ((values.fill !== undefined || values["if-task-ref"] !== undefined) && cmd !== "set") throw new Error("--fill, --if-task-ref 는 set 에만 쓴다")
@@ -758,7 +760,7 @@ function read(a: Args, board: Board, io: BoardIo): number {
           index += 1
           const number = key === source ? parseStep(line)?.[0] : undefined
           const check = number === undefined ? undefined : checks.find((one) => one.step === number)
-          io.stdout(check ? lineText(index, line).replace(/\n$/, `${checkMark(check)}\n`) : lineText(index, line))
+          io.stdout(check ? lineText(index, line).replace(/\n$/, () => `${checkMark(check)}\n`) : lineText(index, line))
         }
       }
       // PR 줄은 mark 번호 없이 화면과 같은 글로 낸다. 머지된 줄이 둘 이상이면 한 줄로 묶는다

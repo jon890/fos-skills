@@ -396,6 +396,42 @@ describe("board-sync 동시에 열린 PR", () => {
     )
   })
 
+  test("배포를 기다리는 동안 이은 후속 PR 이 열려 있으면 앞 PR 의 배포가 성공해도 남은 단계를 끝내지 않고 항목을 닫지 않는다", async () => {
+    gitRepo()
+    const sha = git(tmp, "rev-parse", "HEAD")
+    git(tmp, "commit", "--allow-empty", "-q", "-m", "later")
+    const later = git(tmp, "rev-parse", "HEAD")
+    config({ board: { done_after: "deploy" }, finish: { deploy_workflow: "deploy.yml", deploy_branch: "main", task_pattern: "^\\[(PROJ-[0-9]+)\\]" } })
+    const five = [step("1. PR", true), step("2. 머지", true), step("3. 배포", false), step("4. PR (wb)", true), step("5. 머지 (wb)", false)]
+    const info = (headRefName: string) => ({ title: "[PROJ-1] 작업", headRefName })
+    const deployed = { "7": "MERGED", "info:7": info("feat/a"), "info:9": info("feat/b"), "merge:7": sha, runs: [{ headSha: sha, status: "completed", conclusion: "success" }] }
+    for (const [stages, details] of [
+      ["pr=4,merge=5", five],
+      [undefined, five.slice(0, 3)],
+    ] as const) {
+      setStates({ ...deployed, "9": "OPEN" })
+      const r = await sync([item({ stages: "pr=1,merge=2,deploy=3", "merged-pr": 7, details, workers: rows({ stages }) })])
+      assert.equal(r.code, 0, r.result.stderr)
+      assert.equal(r.board.a.status, "doing", String(stages))
+      assert.equal(r.board.a.pr, "7, 9", String(stages))
+      assert.deepEqual(
+        (r.board.a.details as Json[]).map((d) => d.done),
+        details.map((d) => d.done),
+        String(stages),
+      )
+      // 후속 PR 이 머지돼도 그 배포가 성공하기 전에는 앞 PR 의 배포로 닫지 않는다
+      const merged = { ...deployed, "9": "MERGED", "merge:9": later }
+      const ticks = async (state: Json) => {
+        setStates(state)
+        writeFileSync(join(tmp, "state.json"), JSON.stringify(states))
+        for (let tick = 0; tick < 3; tick++) assert.equal((await run(["--board", board, "--repo", tmp])).code, 0)
+        return load().a.status
+      }
+      assert.equal(await ticks(merged), "doing", String(stages))
+      assert.equal(await ticks({ ...merged, runs: [{ headSha: later, status: "completed", conclusion: "success" }] }), "done", String(stages))
+    }
+  })
+
   test("done_after 기본(merge)이면 마지막 PR 머지 때 done 이고 배포 단계는 남는다", async () => {
     const five = [step("1. PR", true), step("2. 머지", false), step("3. 배포", false), step("4. PR (wb)", true), step("5. 머지 (wb)", true)]
     config({ finish: { task_pattern: "^\\[(PROJ-[0-9]+)\\]" } })
@@ -468,4 +504,17 @@ test("지운 목표 집계 옵션은 사용법 오류로 거절한다", async ()
     const result = await run([flag, "x"])
     assert.equal(result.code, 2)
   }
+})
+
+test("단계 글의 16진 id 앞부분이 머지된 PR 번호와 같아도 그 단계를 끝내지 않고 못 맞춘 머지로 알린다", async () => {
+  states["49"] = "MERGED"
+  const details = [step("1. 인계 #49dfc2f9 확인", false)]
+  const r = await sync([
+    { id: "a", status: "doing", pr: "49", details },
+    { id: "b", status: "doing", details },
+  ])
+  assert.equal(r.code, 0, r.result.stderr)
+  assert.deepEqual([r.board.a.status, r.board.a.details, r.board.a["merged-pr"]], ["doing", details, 49])
+  assert.doesNotMatch(r.result.stdout, /갱신 필요/)
+  assert.match(r.result.stdout, /BOARD-UNMATCHED a PR #49/)
 })

@@ -18,6 +18,8 @@ import { moveWorkers, notifyOldWorkers, oldWorkerReports, pendingRuns, settlePen
 const out = (value: unknown, code = 0): RunResult => ({ code, stdout: `${JSON.stringify(value)}\n`, stderr: "", timedOut: false })
 // 가짜가 모르는 명령. 테스트마다 비었는지 본다
 let refused: string[][] = []
+// 가짜 git 의 워크트리 목록. detached 는 rebase 중처럼 브랜치 줄이 없는 것, fail 은 목록 조회 실패다
+let worktrees: "ok" | "detached" | "fail" = "ok"
 const refuse = (argv: string[]): RunResult => (refused.push(argv), { code: 127, stdout: "", stderr: `테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}\n`, timedOut: false })
 
 // orca.json 의 상태로 답하는 가짜 orca. 받은 인자는 calls 에 남긴다
@@ -44,8 +46,9 @@ function runner(argv: string[], opts: RunOptions = {}): RunResult {
   if (argv[0] === process.env.ORCA) return fakeOrca(argv.slice(1))
   const at = argv.indexOf("worktree")
   if (argv[0] === "git" && at >= 0 && argv[at + 1] === "list") {
+    if (worktrees === "fail") return { code: 128, stdout: "", stderr: "fatal: 잠깐 읽지 못함", timedOut: false }
     const lines = [`worktree ${repo}`, "branch refs/heads/main", ""]
-    for (const name of ["a", "b"]) lines.push(`worktree ${join(repo, "worktrees", name)}`, `branch refs/heads/feat/${name}`, "")
+    for (const name of ["a", "b"]) lines.push(`worktree ${join(repo, "worktrees", name)}`, worktrees === "detached" ? "detached" : `branch refs/heads/feat/${name}`, "")
     return { code: 0, stdout: lines.join("\n"), stderr: "", timedOut: false }
   }
   return repoGit(refuse)(argv, opts)
@@ -73,6 +76,7 @@ beforeEach(() => {
   process.env.ORCA = join(tmp, "orca")
   orcaCalls = []
   refused = []
+  worktrees = "ok"
   delete process.env.ORCH_DIR
 })
 afterEach(() => {
@@ -275,5 +279,39 @@ test(
     settlePending(repo, ["r_gone"], [])
     assert.deepEqual(pendingRuns(repo), ["r_keep"])
     assert.equal(existsSync(join(repo, ".orch/state/takeover.json")), true)
+  }),
+)
+
+test(
+  "브랜치 줄이 없는 이 저장소 워크트리의 worker 는 다른 저장소로 보지 않고 남겨 다음에 옮긴다",
+  world(() => {
+    scene()
+    worktrees = "detached"
+    const moved = moveWorkers(repo, ["r_old"], "r_new")
+    assert.deepEqual(moved.lines, [
+      "WORKER-NOT-MOVED h1 d1 워크트리의 브랜치를 모른다(rebase 중이거나 detached)",
+      "WORKER-NOT-MOVED h2 d2 워크트리의 브랜치를 모른다(rebase 중이거나 detached)",
+      `WORKER-OTHER-REPO h3 d3 ${join(tmp, "other", "wt")}`,
+    ])
+    settlePending(repo, ["r_old"], moved.remaining, moved.workers)
+    assert.deepEqual(pendingRuns(repo), ["r_old"])
+    assert.equal(oldWorkerReports(repo).lines.length, 2)
+    worktrees = "ok"
+    assert.equal(moveWorkers(repo, pendingRuns(repo), "r_new").lines[0], "WORKER-MOVED h1 d1 new_h1")
+  }),
+)
+
+test(
+  "워크트리 목록을 읽지 못하면 worker 를 다른 저장소로 보지 않고 Run 을 남겨 다시 옮긴다",
+  world(() => {
+    scene()
+    worktrees = "fail"
+    const moved = moveWorkers(repo, ["r_old"], "r_new")
+    assert.deepEqual(moved.lines, ["WORKER-LIST-FAIL worktrees fatal: 잠깐 읽지 못함"])
+    settlePending(repo, ["r_old"], moved.remaining, moved.workers)
+    assert.deepEqual(pendingRuns(repo), ["r_old"])
+    assert.deepEqual(oldWorkerReports(repo).errors, ["OLD-RUN-READ-FAIL worktrees fatal: 잠깐 읽지 못함"])
+    worktrees = "ok"
+    assert.equal(moveWorkers(repo, pendingRuns(repo), "r_new").lines[0], "WORKER-MOVED h1 d1 new_h1")
   }),
 )

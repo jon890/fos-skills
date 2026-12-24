@@ -158,6 +158,7 @@ export type Item = Record<string, unknown> & {
   // `orch board set --task-ref`, 띄울 때, PR 을 연결할 때 쓴다
   "task-ref"?: unknown
   // `끝낸 단계/전체 단계`(7/10). 단계 줄로 나타낼 수 없을 때만 적고, 단계 줄을 센 값보다 앞선다
+  // decide 항목에서는 고를 안을 적은 글이다. 그 밖의 항목에 PR 줄을 만들거나, PR 줄이 남은 decide 항목이 doing 이 되면 지운다
   progress?: unknown
   // 사건과 단계 번호의 짝(`pr=1,merge=2,deploy=3,release=4`)
   stages?: unknown

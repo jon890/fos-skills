@@ -122,6 +122,7 @@ B="/위에서/찾은/드라이버/절대경로"
 BROWSER_EGO_SPACE="my-repo feat-x 시나리오 생성" "$B" reset
 ```
 
+`open` 에 `BROWSER_EGO_PURPOSE` 나 `BROWSER_EGO_PROFILE` 을 붙였으면 `reset` 에도 같은 값을 붙인다. 빠뜨리면 다른 프로필에서 찾아 공간이 남는다.
 `reset` 은 에이전트가 연 탭만 닫는다. 사용자가 로그인하려고 직접 연 탭이 남으면 공간도 남는다. 남았는지는 stderr 의 마지막 줄로 본다.
 이전 작업이 남긴 공간은 `spaces` 로 찾아 `reset --space-id` 로 닫는다. 이름을 보고 내 것만 닫는다.
 

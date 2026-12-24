@@ -70,6 +70,8 @@ export type OpenPr = {
 
 export type Failure = { ok: false; error: string }
 
+// 한 번에 받는 열린 PR 수. 이만큼 받았으면 뒤가 잘렸을 수 있어 다음 수로 다시 받고, 마지막 수에도 닿으면 조회 실패로 돌려준다
+const PR_LIMITS = [200, 1000] as const
 const PR_FIELDS = "number,title,headRefName,headRefOid,isCrossRepository,isDraft,author,url"
 export const ORPHAN = "orphan"
 
@@ -102,12 +104,18 @@ export type Found = { ok: true; baseSha: string; found: { pr: OpenPr; files: str
 export function findConflicts(repo: string, base: string): Found | Failure {
   const head = baseHead(repo, base)
   if (!head.ok) return head
-  const listed = jsonResult<OpenPr[]>(github().pulls.list({ state: "open", base: base, limit: 200, fields: PR_FIELDS }, { cwd: repo }))
-  if (!listed.ok) return listed
-  if (!Array.isArray(listed.data)) return { ok: false, error: "gh pr list 의 출력이 목록이 아니다" }
+  let prs: OpenPr[] = []
+  for (const limit of PR_LIMITS) {
+    const listed = jsonResult<OpenPr[]>(github().pulls.list({ state: "open", base: base, limit, fields: PR_FIELDS }, { cwd: repo }))
+    if (!listed.ok) return listed
+    if (!Array.isArray(listed.data)) return { ok: false, error: "gh pr list 의 출력이 목록이 아니다" }
+    prs = listed.data
+    if (prs.length < limit) break
+    if (limit === PR_LIMITS.at(-1)) return { ok: false, error: `열린 PR 목록이 ${limit}개에서 잘려 충돌을 모두 보지 못한다` }
+  }
   const found: { pr: OpenPr; files: string[] }[] = []
   const clean: OpenPr[] = []
-  for (const pr of listed.data) {
+  for (const pr of prs) {
     const fetched = fetchPrHead(repo, pr)
     if (!fetched.ok) return { ok: false, error: `#${pr.number} 를 base 와 합쳐 보지 못했다: ${fetched.error}` }
     const merged = conflicts(repo, head.sha, pr.headRefOid)

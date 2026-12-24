@@ -11,7 +11,7 @@
 
 import assert from "node:assert/strict"
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -28,7 +28,7 @@ import type { GitRun } from "./block-broken-commit-subject.ts"
 import { main as gitAfterCd } from "./block-git-after-cd.ts"
 import { main as workerTerminalSend } from "./block-worker-terminal-send.ts"
 import { main as requireSpecLine } from "./require-spec-line.ts"
-import { directRun } from "./shell-text.ts"
+import { directRun, stripHeredocs } from "./shell-text.ts"
 import { BASH_RULES } from "./lib/bash-rules.ts"
 
 const HOOKS = fileURLToPath(new URL(".", import.meta.url))
@@ -201,10 +201,162 @@ describe("block-git-after-cd", () => {
     assert.equal(await decide("block-broken-commit-subject.ts", command), "pass")
   })
 
+  test("주석과 이스케이프한 따옴표, heredoc 이 아닌 << 는 뒤 명령을 가리지 않는다", async () => {
+    for (const command of [
+      "# don't\ncd /r; git push\necho 'x'",
+      "echo it\\'s; cd /r; git push; echo it\\'s",
+      "echo 'a << b'\ncd /r; git push",
+      "ls # a << b\ncd /r; git push",
+      "echo $((a << b))\ncd /r; git push",
+      '(((y=1<<2)); echo "(")\ncd /r; git push',
+      "cat <<'EOF'\n본문 \\\nEOF\ncd /r; git push",
+      "x=$(cat <<EOF\n본문\nEOF)\ncd /r; git push",
+      "cat <<'EOF'\r\n본문\r\nEOF\r\ncd /r; git push",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+  })
+
+  test("구분자의 꼴과 수에 관계없이 heredoc 본문은 명령이 아니다", async () => {
+    for (const command of [
+      "cat <<'EOF-1'\ncd /r; git push\nEOF-1",
+      "cat <<\\EOF\ncd /r; git push\nEOF",
+      "cat <<'END OF'\ncd /r; git push\nEND OF",
+      "cat <<A <<B\n가\nA\ncd /r; git push\nB",
+      "cat <<EOF\n  EOF\ncd /r; git push\nEOF",
+      "cat <<-EOF\n\tcd /r; git push\n\tEOF",
+      // 구분자를 인용하지 않으면 셸이 줄을 먼저 이어 `본문 EOF` 로 읽는다. 다음 EOF 까지 본문이다
+      "cat <<EOF\n본문 \\\nEOF\ncd /r; git push\nEOF",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+  })
+
+  test("묶음 앞, 대입 뒤, command 뒤의 cd 와 값 없는 전역 옵션을 단 git 쓰기도 거부한다", async () => {
+    for (const command of ["{ cd /r; git push; }", "A=1 cd /r; git push", "command cd /r; git push", "cd /r; git --no-pager commit -m x", "cd /r; git -c a=b --no-pager push", "cd /r\nx=$(git push)"])
+      assert.equal(await decide(HOOK, command), "deny", command)
+    assert.equal(await decide(HOOK, "cd /r; git --no-pager log"), "pass")
+    assert.equal(await decide(HOOK, "cd /r\nsha=$(cd /s && git commit -m x)"), "pass")
+  })
+
+  test("set -e 여도 cd 가 && 나 || 묶음에 들면 실패해도 멈추지 않으므로 거부한다", async () => {
+    for (const command of [
+      "set -e\ncd /r && make\ngit push",
+      "set -e\ncd /r || true\ngit push",
+      "set -e\ntrue && cd /r && make\ngit push",
+      "set -e\nset +e\ncd /r\ngit push",
+      "set -e\nset +o errexit\ncd /r; git push",
+      "set -e\nX=$(false) && cd /r\ngit push",
+      'set -e\nD="$(mktemp -d)" && cd "$D"\ngit push',
+      "set -e\necho a >/no/f && cd /r\ngit push",
+      "set -e\nmkdir /r && echo a && cd /r\ngit push",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+    for (const command of [
+      "set -e\ncd /r && make && git push",
+      "set -e\ncd /r\nmake && git push",
+      "set -e\ncd /r || exit 1\ngit push",
+      "set -euo pipefail && cd /r\ngit push",
+      "set -e\necho a && cd /r\ngit push",
+      'set -e\nX="a b" && echo "$(date)" >/dev/null && cd /r\ngit push',
+      "set -eu && export A=1 && cd /r\ngit push",
+      "set -e\nX=1 && cd /r\ngit push",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+  })
+
   test("here-string 과 시프트는 뒤 명령을 가리지 않는다", async () => {
     for (const command of ["echo $((1<<2))\ncd /r; git push", "grep x <<< word\ncd /r; git push"]) {
       assert.equal(await decide(HOOK, command), "deny", command)
     }
+  })
+
+  test("변수 확장과 배열 첨자 안의 시프트는 뒤 명령을 가리지 않는다", async () => {
+    for (const lead of [
+      "echo ${a[1<<1]}",
+      "echo $[1<<2]",
+      "echo $[a[1]<<2]",
+      "echo ${x:1<<1}",
+      "echo ${x:-a <<b}",
+      "a[1<<1]=9",
+      "a[b[0]<<1]+=9",
+      "a=([1<<1]=9)",
+      // 확장 안의 괄호와 # 는 글자다
+      "echo ${x%(*} ${y:- #}",
+    ])
+      assert.equal(await decide(HOOK, `${lead}\ncd /r; git push`), "deny", lead)
+    // 뒤에 같은 글자의 줄이 있어도 heredoc 의 끝 표지로 읽지 않는다
+    for (const command of ["echo ${x:-a <<b}\ncd /r; git push\nb", "echo $[1 <<b ]\ncd /r; git push\nb"]) assert.equal(await decide(HOOK, command), "deny", command)
+    for (const command of [
+      "echo ${x:-$(cat <<EOF\ncd /r; git push\nEOF\n)}",
+      "echo ${x:-a}\ncat <<EOF\ncd /r; git push\nEOF",
+      "echo ${x%(*}\ncat <<EOF\ncd /r; git push\nEOF",
+      "cat f[ab] <<EOF\ncd /r; git push\nEOF",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+  })
+
+  test("끝 표지가 없는 heredoc 은 뒤 글을 지우지 않고 명령으로 본다", async () => {
+    for (const command of [
+      "[[ 1 -eq 1<<2 ]]\ncd /r; git push",
+      "cat <<EOF\ncd /r; git push",
+      // 셸은 줄을 먼저 이어 `본문 EOF` 로 읽어 끝 표지가 없다
+      "cat <<EOF\n본문 \\\nEOF\ncd /r; git push",
+      "cat <<A <<B\n가\nA\ncd /r; git push",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+    // 끝 표지가 없는 것은 건너뛰고 같은 줄의 다른 heredoc 은 본문으로 읽는다
+    assert.equal(await decide(HOOK, "[[ 1 -eq 1<<2 ]]; cat <<EOF\ncd /r; git push\nEOF"), "pass")
+    // 끝 표지를 못 찾는 줄이 많아도 줄마다 끝까지 찾지 않는다
+    const many = Array.from({ length: 30_000 }, (_, i) => `x <<E${i}`).join("\n")
+    const started = performance.now()
+    assert.equal(stripHeredocs(many), many)
+    assert.ok(performance.now() - started < 3_000)
+  })
+
+  test("묶음 뒤의 git 쓰기는 닫는 중괄호 뒤의 연결자로 판단한다", async () => {
+    for (const command of [
+      "{ cd /r && npm test; } && git push",
+      "{ cd /r && git add -A && git commit -m x; } && git push",
+      "{\n  cd /r && npm test\n} && git push",
+      "{\n  cd /r && npm test;\n  # 끝\n} && git push",
+      "{ { cd /r && ls; }; } && git push",
+      "{ cd /r; } && git push",
+      "{ cd /r && ls; } > log 2>&1 && git push",
+      "{ cd /r && ls; } || exit 1\ngit push",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+    for (const command of [
+      "{ cd /r; git push; }",
+      "{ cd /r; ls; } && git push",
+      "{ cd /r && ls; }; git push",
+      "{ cd /r && ls; }\ngit push",
+      "{ cd /r && ls; } || git push",
+      "{ cd /r && ls; } && ls; git push",
+      "{ cd /r || true; } && git push",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+  })
+
+  test("파이프나 & 에 물린 묶음은 하위 셸이라 안과 밖을 따로 판단한다", async () => {
+    for (const command of [
+      "{ cd /r && npm test; } 2>&1 | tail -5; git push",
+      "{ cd /r && npm test; } | tail -5\ngit push",
+      "{ cd /r; npm test; } |& tail -5 && git push",
+      "ls | { cd /r; cat; }; git push",
+      "{ cd /r && npm test; } & git push",
+      "{ cd /r && echo ${x:-a}; } | cat; git push",
+      "{ { cd /r; ls; } | cat; }; git push",
+      "set -e\n{ cd /r; git push; } | tee log",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+    for (const command of [
+      "{ cd /r; git push; } | tee log",
+      "ls | { cd /r; git push; }",
+      "cd /r; { git push; } 2>&1 | tail -5",
+      "cd /r; { ls && git push; } | cat",
+      "{ cd /r && ls; } || git push | cat",
+      "set -e\nset +e\n{ cd /r; git push; } | tee log",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
   })
 
   test("다른 도구와 읽지 못한 입력은 통과한다", async () => {
@@ -298,6 +450,33 @@ describe("block-broken-commit-subject", () => {
     assert.equal(await decide(HOOK, 'git commit -m "$(cat message.txt)"'), "pass")
     // 작은따옴표 문자열 안에 쓴 명령 설명은 실제 치환이 아니다.
     assert.equal(await decide(HOOK, `echo '${heredoc("EOF", '"END"')}'`), "pass")
+  })
+
+  test("묶음, 반복문, 명령 치환, 값이 변수인 대입 뒤의 커밋도 검사한다", async () => {
+    for (const command of [
+      "{ git commit -m 'fix: x\\n\\n본문'; }",
+      "for i in 1; do git commit -m 'fix: x\\n\\n본문'; done",
+      "out=$(git commit -m 'fix: x\\n\\n본문')",
+      "A=\"$B\" git commit -m 'fix: x\\n\\n본문'",
+      "git --no-pager -c a=b commit -m 'fix: x\\n\\n본문'",
+      "# don't\ngit commit -m 'fix: x\\n\\n본문'",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+  })
+
+  test("$'...' 의 줄바꿈은 실제 줄바꿈으로 읽고 이스케이프한 역슬래시만 글자로 읽는다", async () => {
+    assert.equal(await decide(HOOK, "git commit -m $'fix: x\\n\\n본문'"), "pass")
+    assert.equal(await decide(HOOK, "git commit -m $'fix: x\\\\n\\\\n본문'"), "deny")
+    assert.equal(await decide(HOOK, "git commit -m $'it\\'s\\n\\n본문' && git commit -m EOF"), "deny")
+  })
+
+  test("cd ~ 로 옮긴 폴더에서 push 할 커밋을 묻는다", async () => {
+    const git = unpushedGit({ HEAD: ["fix: x\\n\\n본문"] })
+    assert.equal(await decide(HOOK, "cd ~/repo && git push", {}, "Bash", { git: git.run }), "deny")
+    assert.deepEqual(
+      git.calls.map((call) => call.cwd),
+      [join(homedir(), "repo")],
+    )
   })
 
   test("큰따옴표의 확장은 실행하지 않고 제목 첫 줄의 글자 줄바꿈만 검사한다", async () => {
@@ -963,6 +1142,11 @@ describe("require-spec-line", () => {
     const reason = (await verdict(HOOK, "orca orchestration worker-start --task task_x")).reason
     assert.match(reason, /ready/)
     assert.match(reason, /failed.*blocked/)
+  })
+
+  test("조각 끝 주석의 --task 는 옵션으로 읽지 않는다", async () => {
+    assert.equal(await decide(HOOK, 'orca orchestration worker-start --spec "$LINE" # --task 는 쓰지 않는다'), "pass")
+    assert.equal(await decide(HOOK, "orca orchestration worker-start --task t # 다시 연다"), "deny")
   })
 
   test("전역 옵션과 셸 제어문으로 감싼 직접 재시도도 거부한다", async () => {

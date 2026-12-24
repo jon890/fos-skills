@@ -7,7 +7,7 @@
 //   1. 정의가 잘못됐거나(core/step-check.ts 의 checkDefProblem), 단계 글이 붙일 때와 다르거나, 루프가 돌리지 않을 명령(checkCommand)이면
 //      돌리지 않고 STEP-CHECK-REFUSED <id> <번호>: <이유> 를 한 번 보낸다. 단계는 열어 둔다.
 //   2. 기다릴 PR 의 머지를 gh pr view 로 읽는다. 배포 설정(lib/board/milestones.ts 의 boardSettings)이 있으면 그 머지 커밋의 배포 성공(lib/advance/followups.ts 의 deployedNow)을
-//      처음 본 때가, 없으면 머지 시각이 deployedAt 이다. 그 전에는 돌리지 않는다. PR 이 머지되지 않고 닫혔으면 한 번 알리고 멈춘다.
+//      처음 본 때가, 없으면 머지 시각이 deployedAt 이다. 통과한 단계를 다시 열었으면 그것을 본 때다. 그 전에는 돌리지 않는다. PR 이 머지되지 않고 닫혔으면 한 번 알리고 멈춘다.
 //   3. 앞 실행에서 60초가 지났을 때만 돌린다. 정의들은 동시에 lib/proc.ts 의 runGroup 으로 셸 없이 주 checkout 에서 돌린다. 명령 하나에 60초, 출력은 WAIT_EVENT_MAX_OUTPUT 까지다.
 //   4. 통과(종료 코드 0, stdout 에 기대 글)면 끝내기 직전에 단계가 열렸고 정의가 같은지 다시 읽고 `board.ts step <id> <번호> --auto check:<PR>` 로 끝낸다.
 //      그 단계가 배포 뒤 할 일의 미러 줄(core/followups.ts 의 followupStepPr)이면 lib/advance/followups.ts 의 finishFollowup 으로 할 일도 끝낸다.
@@ -133,9 +133,10 @@ export async function checkStepChecks(repo: string, deps: StepChecksDeps): Promi
         continue
       }
       if (item.status === "done") continue
-      // 통과로 끝낸 단계를 사람이 다시 열었으면 처음부터 다시 센다. 그대로 두면 표시만 남고 아무도 돌리지 않는다
+      // 통과로 끝낸 단계를 사람이 다시 열었으면 처음부터 다시 센다. 그대로 두면 표시만 남고 아무도 돌리지 않는다.
+      // 배포는 이미 보았으므로 30분은 다시 연 것을 본 지금부터 센다. 머지 시각부터 세면 첫 실패에 바로 멈춘다
       if (record.passed) {
-        record = records[key] = emptyRecord()
+        record = records[key] = { ...emptyRecord(), deployedAt: iso() }
         reset.add(key)
       }
       if (record.stopped) continue

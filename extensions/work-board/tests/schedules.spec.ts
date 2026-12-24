@@ -191,3 +191,15 @@ test("펼친 자리에는 원래 식, 만료, 세션 한정 안내, 프롬프트
   assert.equal(detail[2], row().prompt)
   assert.equal(scheduleDetail(row({ expires: null }))[0], "cron 47 7,19 * * *")
 })
+
+test("반복 예약의 만료는 도구가 준 수명을 따르고, 0 이면 만료가 없다", () => {
+  const expires = (maxAgeMs?: number) => updateSchedules([], create, { result: { ...answer.result, maxAgeMs } }, at)[0].expires
+  assert.equal(expires(3600000), at + 3600000)
+  assert.equal(expires(0), null)
+  assert.equal(expires(), at + 7 * 24 * 3600000)
+})
+
+test("프롬프트가 빈 대괄호로 시작하면 첫 줄을 제목으로 쓴다", () => {
+  assert.equal(promptTitle("[ ] 배포 확인"), "[ ] 배포 확인")
+  assert.equal(promptTitle("[야간 점검] 본문"), "야간 점검")
+})

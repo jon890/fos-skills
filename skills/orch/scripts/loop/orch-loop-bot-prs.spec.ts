@@ -8,9 +8,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
+import { withLocker } from "../lib/flock.ts"
 import { withDetached } from "../lib/proc.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { prsState, withMemorySpec, writeMemorySpec } from "../../tests/fixtures/github-spec.ts"
+import type { MemorySpec } from "../../tests/fixtures/github-spec.ts"
+import { POLICY, REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { chain, fakeOrca, inProcessTick, loopCall } from "../../tests/helpers/loop-inproc.ts"
 import type { FakeOrca } from "../../tests/helpers/loop-inproc.ts"
@@ -100,10 +103,10 @@ function pr(number: number, extra: Json = {}): Json {
   }
 }
 
-function github(rows: Json[]): void {
+function github(rows: Json[], failures: MemorySpec["failures"] = {}): void {
   // pr view 는 빈 리뷰와 댓글, 파일을 낸다. 필수 체크 규칙은 비었다
   const views = rows.map((row) => ({ ...row, reviews: [], comments: [], files: [] }))
-  writeMemorySpec(env.GITHUB_MEMORY!, { state: { user: "me", prs: prsState(views), requiredChecks: { main: [] } }, lists: [{ query: {}, rows }] })
+  writeMemorySpec(env.GITHUB_MEMORY!, { state: { user: "me", prs: prsState(views), requiredChecks: { main: [] } }, lists: [{ query: {}, rows }], failures })
 }
 
 // 루프가 묻는 그 밖의 명령. ps 는 ps-lines.txt 의 줄을 낸다(가짜 머지 큐는 띄우자마자 끝나 목록에 없다).
@@ -117,6 +120,7 @@ function others(refuse: Runner): Runner {
     const args = argv.includes("-C") ? argv.slice(argv.indexOf("-C") + 2) : argv.slice(1)
     if (args[0] === "symbolic-ref") return ok("origin/main\n")
     if (args[0] === "worktree" && args[1] === "list") return ok(`worktree ${repo}\nHEAD ${"c".repeat(40)}\nbranch refs/heads/main\n\n`)
+    if (args.join(" ") === "remote get-url origin") return ok("https://github.com/o/r.git\n")
     if (args[0] === "ls-files") return { code: 1, stdout: "", stderr: "", timedOut: false }
     return repoGit(refuse)(argv, opts)
   }
@@ -212,6 +216,41 @@ describe("봇 PR 을 머지 큐에 넣기", () => {
       errors.some((text) => text.includes("queue.bot_prs 를 쓰려면 queue.auto_review 가 있어야 한다")),
       JSON.stringify(errors),
     )
+  })
+
+  test("담당 범위를 읽지 못한 봇 PR 이 있어도 다른 봇 PR 은 넣고, 읽지 못한 PR 의 넣은 기록은 남겨 다시 넣지 않는다", async () => {
+    const boundary = orchFile("peer-boundary.json")
+    const policy = join(tmp, "machine-policy.json")
+    write(policy, JSON.stringify({ ...POLICY, self: { id: "local", name: "local-mac" } }))
+    const local = { ORCH_MULTI_MAC_POLICY: policy, BOARD_FOLLOW: join(tmp, "noop.ts") }
+    // 정책에 self 가 있으면 인계 단계가 파일 잠금을 잡는다. 테스트는 프로세스를 띄우지 않으므로 잠금 없이 부른다
+    const tick = () =>
+      withLocker(
+        async (_file, action) => action(),
+        () => once(local),
+      )
+    github([pr(7)])
+    await tick()
+    assert.equal(queueCalls().length, 1)
+
+    // 7 의 브랜치에 연결된 이슈가 지워졌고 8 은 이 인스턴스가 띄웠다
+    const other = pr(8, { headRefName: "release-please--other" })
+    write(boundary, JSON.stringify(REPO_CONFIG))
+    write(orchFile("state", "launched-workers", "d8.json"), JSON.stringify({ dispatch: "d8", worktree: join(tmp, "wt-8"), branch: "release-please--other" }))
+    write(orchFile("board.json"), JSON.stringify({ items: [{ id: "x", status: "doing", branch: "release-please--main", issue: "https://github.com/o/r/issues/15" }] }))
+    github([pr(7), other], { "issues.comments": Array(9).fill({ kind: "exit", code: 1, stderr: "HTTP 410: This issue was deleted" }) })
+    const output = await tick()
+    assert.equal(queueCalls().length, 2, output)
+    assert.equal(finished(2).at(-1), "8~")
+    assert.ok(
+      events("WATCH-ERROR").some((row) => String(row.text).startsWith("bot-prs: #7 의 담당 범위를 읽지 못했다")),
+      output,
+    )
+
+    rmSync(boundary)
+    github([pr(7), other])
+    await tick()
+    assert.equal(queueCalls().length, 2, "이미 넣은 HEAD 를 다시 넣었다")
   })
 
   test("queue.bot_prs 가 없으면 오래 열린 봇 PR 도 넣지 않는다", async () => {

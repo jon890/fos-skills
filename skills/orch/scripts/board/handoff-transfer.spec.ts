@@ -151,6 +151,18 @@ describe("맥 사이 인계", () => {
     assert.equal(parseMessage(box(w)[0].subject, box(w)[0].body)?.summary, SUMMARY, "재시도는 같은 본문을 쓴다")
   })
 
+  test("같은 이슈의 다른 항목은 앞 인계가 끝나기 전에 넘기지 않는다", async () => {
+    const w = world()
+    const [first] = items(w.a)
+    writeFileSync(w.a.board, JSON.stringify({ items: [first, { ...first, id: "feat-b", title: "둘째 일" }] }))
+    ok(await send(w))
+    const other = await handoff(w.a, "feat-b", "--on", B.environment, "--summary", "둘째 일의 요약이다.")
+    assert.equal(other.status, 1, String(other.stdout))
+    assert.match(String(other.stdout), new RegExp(`^HANDOFF-REFUSED 같은 이슈의 인계 ho-\\S+ 가 다른 항목\\(${first.id}\\)으로 진행 중이다`, "m"))
+    assert.equal(items(w.a)[1].handoff, undefined)
+    assert.equal(box(w).length, 1)
+  })
+
   test("같은 인계가 다시 오면 항목을 더하지 않고 회신을 다시 보낸다", async () => {
     const w = world()
     ok(await send(w))
