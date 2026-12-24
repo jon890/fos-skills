@@ -282,22 +282,34 @@ function locked<T>(lockFile: string, fn: () => T, lock: Lock = deps.lock): Promi
 // 한 번 확인한 pid 를 다시 묻지 않아, 이미 기다리던 검사는 그 pid 가 나중에 다른 프로그램에 다시 쓰인 것을 모른다
 const REUSE_SLACK_MS = 2_000
 
-// pid 의 시작 시각이 since 뒤인지 매번 묻는다. 읽지 못하면 아니라고 본다
-function startedAfter(pid: number, since: number): boolean {
-  const read = run([process.env.PS || "ps", "-p", String(pid), "-o", "lstart="], { env: PS_ENV, timeoutMs: 5_000 })
-  const started = read.code === 0 ? startMs(read.stdout) : null
-  return started !== null && started > since + REUSE_SLACK_MS
+// 산 pid 가운데 등록을 쓴 뒤에 시작한 다른 프로그램이 물려받은 것. since 는 등록 파일을 마지막으로 쓴 시각(epoch ms)이다.
+// queue.lock 을 쥔 채 부르므로 등록이 몇 개든 ps 를 한 번만 띄운다. 매번 새로 읽는다.
+// 시계가 바뀌면 산 검사의 시작 시각도 늦게 나온다. 명령줄까지 대기열 명령이 아닐 때만 남으로 보고, 읽지 못한 pid 는 넣지 않아 등록을 남긴다
+function reusedPids(entries: { pid: number; since: number }[]): Set<number> {
+  const reused = new Set<number>()
+  if (entries.length === 0) return reused
+  const pids = entries.map(({ pid }) => pid).join(",")
+  const read = run([process.env.PS || "ps", "-ww", "-p", pids, "-o", "pid=,lstart=,command="], { env: PS_ENV, timeoutMs: 5_000 })
+  // 그사이 끝난 pid 가 섞이면 나머지를 내고도 1 로 끝난다. 그 밖의 코드는 ps 가 실패한 것이다
+  if (read.timedOut || (read.code !== 0 && read.code !== 1)) return reused
+  const since = new Map(entries.map((entry) => [entry.pid, entry.since]))
+  // 출력 한도를 넘어도 1 이다. 줄바꿈 없이 끊긴 마지막 줄은 명령줄이 잘렸을 수 있어 쓰지 않는다
+  for (const line of read.stdout.split("\n").slice(0, -1)) {
+    const m = /^\s*(\d+)\s+(\S+\s+\S+\s+\d+\s+\d\d:\d\d:\d\d\s+\d{4})\s+(\S.*)$/.exec(line)
+    if (!m) continue
+    const wrote = since.get(Number(m[1]))
+    const started = startMs(m[2])
+    if (wrote === undefined || started === null || started <= wrote + REUSE_SLACK_MS) continue
+    if (!/\b(heavy|docker)-slot\.(ts|py)\b|\bslot (heavy|docker)\b/.test(m[3])) reused.add(Number(m[1]))
+  }
+  return reused
 }
 
-// pid 가 아직 도는 heavy-slot 인지. since 는 등록 파일을 마지막으로 쓴 시각(epoch ms)이고, 그 뒤에 시작한 프로세스는 pid 를 물려받은 남이다.
+// pid 가 아직 도는 heavy-slot 인지. reused 는 다른 프로그램이 그 pid 를 물려받았는지다. 신호 0 에 살아 있다고 답할 때만 부른다.
 // 좀비는 신호 0 에 살아 있다고 답한다. pid 1 이 자식을 거두지 않는 컨테이너에서는 계속 남으므로 /proc 의 상태로 가린다. /proc 이 없는 macOS 에서는 보지 않는다
-function entryAlive(pid: number, since?: number, proc = "/proc"): boolean {
+function entryAlive(pid: number, reused?: () => boolean, proc = "/proc"): boolean {
   if (!alive(pid)) return false
-  // 시계가 바뀌면 산 검사의 시작 시각도 늦게 나온다. 명령줄까지 대기열 명령이 아닐 때만 남으로 보고, 읽지 못하면 산 것으로 둔다
-  if (since !== undefined && startedAfter(pid, since)) {
-    const read = run([process.env.PS || "ps", "-ww", "-p", String(pid), "-o", "command="], { env: PS_ENV, timeoutMs: 5_000 })
-    if (read.code === 0 && read.stdout.trim() && !/\b(heavy|docker)-slot\.(ts|py)\b|\bslot (heavy|docker)\b/.test(read.stdout)) return false
-  }
+  if (reused?.()) return false
   try {
     // 둘째 칸(명령 이름)에는 괄호와 공백이 들 수 있어 마지막 괄호 뒤의 상태를 읽는다
     return !/\) Z [^)]*$/.test(readFileSync(join(proc, String(pid), "stat"), "utf8"))
@@ -316,7 +328,7 @@ export class Queue {
   readonly entry: string
   // 자리를 잡을 때 등록에 적는 명령줄(머리 주석의 "대기열")
   readonly command: string
-  private readonly isAlive: (pid: number, since?: number) => boolean
+  private readonly isAlive: (pid: number, reused?: () => boolean) => boolean
   // 등록 파일을 쓰려 했는지. 쓰기 전에 멈췄으면 반납할 때 잠금을 기다리지 않는다
   private written = false
   private readonly now: () => number
@@ -333,7 +345,7 @@ export class Queue {
     slots: number,
     opts: {
       pid?: number
-      alive?: (pid: number, since?: number) => boolean
+      alive?: (pid: number, reused?: () => boolean) => boolean
       // 테스트가 바꾸는 /proc 폴더
       proc?: string
       command?: string
@@ -351,7 +363,7 @@ export class Queue {
     this.root = real(root)
     this.slots = slots
     this.pid = opts.pid ?? process.pid
-    this.isAlive = opts.alive ?? ((pid, since) => entryAlive(pid, since, opts.proc))
+    this.isAlive = opts.alive ?? ((pid, reused) => entryAlive(pid, reused, opts.proc))
     this.command = opts.command ?? ""
     this.now = opts.now ?? Date.now
     this.worktree = opts.worktree
@@ -378,7 +390,7 @@ export class Queue {
 
   // 잠금 아래에서만 부른다. 끝난 pid 의 등록은 지운다.
   private rows(): SlotEntry[] {
-    const rows: SlotEntry[] = []
+    const files: { pid: number; file: string; since?: number }[] = []
     for (const name of readdirSync(this.root)) {
       if (!name.endsWith(".json")) continue
       const stem = name.slice(0, -".json".length)
@@ -386,8 +398,16 @@ export class Queue {
       const pid = Number(stem)
       const file = join(this.root, name)
       // 자기 등록은 register 가 새로 쓴 것이라 시각을 보지 않는다
-      const since = pid === this.pid ? undefined : statSync(file, { throwIfNoEntry: false })?.mtimeMs
-      if (!this.isAlive(pid, since)) {
+      files.push({ pid, file, since: pid === this.pid ? undefined : statSync(file, { throwIfNoEntry: false })?.mtimeMs })
+    }
+    let reused: Set<number> | undefined
+    const isReused = (pid: number) => {
+      reused ??= reusedPids(files.flatMap((entry) => (entry.since !== undefined && alive(entry.pid) ? [{ pid: entry.pid, since: entry.since }] : [])))
+      return reused.has(pid)
+    }
+    const rows: SlotEntry[] = []
+    for (const { pid, file, since } of files) {
+      if (!this.isAlive(pid, since === undefined ? undefined : () => isReused(pid))) {
         rmSync(file, { force: true })
         continue
       }
@@ -731,8 +751,8 @@ export type SlotDeps = {
   killGroup: (pid: number, signal: NodeJS.Signals) => void
   // 이 프로세스를 명령으로 바꾼다(중첩 호출과 가벼운 명령). 바꾸지 못하면 종료 코드다
   exec: (argv: string[], label: string) => number
-  // pid 가 살아 있는지. 등록 회수와 부른 쪽 감시가 쓴다. since 를 주면 그 뒤에 시작한 프로세스는 다른 프로세스로 본다
-  alive: (pid: number, since?: number) => boolean
+  // pid 가 살아 있는지. 등록 회수와 부른 쪽 감시가 쓴다. reused 를 주면 물려받은 pid 인지도 본다
+  alive: (pid: number, reused?: () => boolean) => boolean
   // INT, TERM, HUP 을 받으면 handler 를 부르게 건다
   onSignals: (handler: (signal: NodeJS.Signals) => void) => void
   runRemote: typeof runRemote
@@ -746,7 +766,7 @@ const REAL: SlotDeps = {
   spawn: (command, args, options) => spawn(command, args, options),
   killGroup,
   exec: execCommand,
-  alive: (pid, since) => entryAlive(pid, since),
+  alive: (pid, reused) => entryAlive(pid, reused),
   onSignals: (handler) => {
     process.on("SIGINT", handler)
     process.on("SIGTERM", handler)

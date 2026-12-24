@@ -307,7 +307,7 @@ describe("Queue", () => {
 
   // 등록 파일을 쓴 시각과 그 pid 를 지금 쓰는 프로세스의 시작 시각(ps 의 lstart)을 정하고, 자리 하나짜리 대기열에서 잡아 본다.
   // pid 는 모두 살아 있다고 답한다
-  async function claimBehind(body: string, wroteAt: string, startedAt: string, command: RunResult = ok("vim notes.md\n")): Promise<boolean> {
+  async function claimBehind(body: string, wroteAt: string, startedAt: string, command = "vim notes.md", code = 0): Promise<boolean> {
     mkdirSync(slots, { recursive: true })
     const file = join(slots, "900004242.json")
     writeFileSync(file, body)
@@ -317,7 +317,7 @@ describe("Queue", () => {
       withRun(
         (argv) => {
           if (argv[0] !== "ps" || !argv.includes("900004242")) return { ...ok(), code: 1 }
-          return argv.includes("command=") ? command : ok(`${lstart}\n`)
+          return { ...ok(` 900004242 ${lstart} ${command}\n`), code }
         },
         async () => {
           const q = queue(1)
@@ -337,7 +337,7 @@ describe("Queue", () => {
   })
 
   test("pid 를 다시 쓴 프로세스의 경로에 slot 이 들어 있어도 대기열 명령이 아니면 회수한다", async () => {
-    assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z", ok("node /w/bugs-slot/server.js\n")), true)
+    assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z", "node /w/bugs-slot/server.js"), true)
   })
 
   test("깨진 등록도 그 pid 를 다른 프로세스가 다시 쓰고 있으면 회수해, 뒤의 검사가 모두 실패하지 않는다", async () => {
@@ -346,7 +346,7 @@ describe("Queue", () => {
 
   test("검사가 죽고 몇 초 만에 다른 프로세스가 pid 를 다시 써도 회수하고, 대기열 명령이면 산 검사로 본다", async () => {
     assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T00:00:05Z"), true)
-    assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T00:00:06Z", ok("node /x/bin/orch.ts slot heavy -- pnpm test\n")), false)
+    assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T00:00:06Z", "node /x/bin/orch.ts slot heavy -- pnpm test"), false)
   })
 
   test("이미 산 것으로 확인한 pid 도 기다리는 동안 다른 프로그램이 다시 쓰면 회수한다", async () => {
@@ -360,8 +360,7 @@ describe("Queue", () => {
       withRun(
         (argv) => {
           if (argv[0] !== "ps" || !argv.includes("900004242")) return { ...ok(), code: 1 }
-          if (argv.includes("command=")) return ok(reused ? "vim notes.md\n" : "node /x/bin/orch.ts slot heavy -- make\n")
-          return ok(reused ? "Tue Dec 1 03:00:00 2026\n" : "Mon Nov 30 23:59:50 2026\n")
+          return ok(reused ? "900004242 Tue Dec  1 03:00:00 2026 vim notes.md\n" : "900004242 Mon Nov 30 23:59:50 2026 node /x/bin/orch.ts slot heavy -- make\n")
         },
         async () => {
           const q = queue(1)
@@ -375,6 +374,42 @@ describe("Queue", () => {
     )
   })
 
+  test("등록이 몇 개든 ps 를 한 번만 불러 물려받은 pid 를 가리고, 그사이 끝난 pid 때문에 1 로 끝나도 나온 줄을 쓴다", async () => {
+    mkdirSync(slots, { recursive: true })
+    const wrote = new Date("2026-12-01T00:00:00Z")
+    const pids = Array.from({ length: 20 }, (_, i) => 900_004_300 + i)
+    const file = (pid: number) => join(slots, `${pid}.json`)
+    for (const pid of pids) {
+      writeFileSync(file(pid), JSON.stringify({ pid, ticket: pid, held: true, exclusive: false, slots: 1 }))
+      utimesSync(file(pid), wrote, wrote)
+    }
+    // 앞의 둘은 다른 프로그램이 물려받았고, 셋째는 ps 가 내지 않는다. 나머지는 등록을 쓰기 전에 시작한 검사다
+    const listed = pids
+      .filter((pid) => pid !== pids[2])
+      .map((pid) => (pid < pids[2] ? `${pid} Tue Dec  1 03:00:00 2026 vim notes.md` : `${pid} Mon Nov 30 23:59:50 2026 node /x/heavy-slot.ts -- make`))
+    const asked: string[][] = []
+    await withPidTable({ signal: () => {} }, () =>
+      withRun(
+        (argv) => {
+          asked.push(argv)
+          return { ...ok(`${listed.join("\n")}\n`), code: 1 }
+        },
+        () => queue(1).register(false),
+      ),
+    )
+    assert.equal(asked.length, 1)
+    assert.equal(asked[0][asked[0].indexOf("-p") + 1].split(",").length, 20)
+    assert.deepEqual(
+      pids.filter((pid) => !existsSync(file(pid))),
+      pids.slice(0, 2),
+    )
+  })
+
+  test("ps 가 실패하면 출력이 있어도 등록을 남긴다", async () => {
+    assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z", "vim notes.md", 127), false)
+    assert.equal(existsSync(join(slots, "900004242.json")), true)
+  })
+
   test("등록을 쓰기 전에 시작한 프로세스는 오래 자리를 쥐어도 회수하지 않는다", async () => {
     assert.equal(await claimBehind(HELD, "2026-12-01T03:00:00Z", "2026-12-01T00:00:00Z"), false)
     assert.equal(existsSync(join(slots, "900004242.json")), true)
@@ -382,9 +417,9 @@ describe("Queue", () => {
 
   // 시계가 바뀌면 산 검사의 시작 시각도 등록을 쓴 시각보다 늦게 나온다(Linux 는 앞으로, macOS 는 뒤로 갈 때)
   for (const [name, command] of [
-    ["orch slot heavy 이면", ok("node /x/bin/orch.ts slot heavy -- pnpm test\n")],
-    ["heavy-slot.ts 이면", ok("node /x/slot/heavy-slot.ts -- pnpm test\n")],
-    ["읽지 못하면", { ...ok(), code: 1 }],
+    ["orch slot heavy 이면", "node /x/bin/orch.ts slot heavy -- pnpm test"],
+    ["heavy-slot.ts 이면", "node /x/slot/heavy-slot.ts -- pnpm test"],
+    ["비어 있으면", ""],
   ] as const) {
     test(`시작 시각이 등록보다 늦게 나와도 그 pid 의 명령줄이 ${name} 산 검사로 보고 남긴다`, async () => {
       assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z", command), false)
