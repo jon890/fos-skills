@@ -526,6 +526,18 @@ describe("워크트리 자리에 남은 폴더", () => {
     has(out, "진행 중인 rebase")
   })
 
+  test("안쪽 워크트리의 폴더가 없어지고 잠긴 등록만 남았으면 검증 워크트리를 막지 않는다", async () => {
+    const path = verifyWorktree("locked-inner", VERIFY_TTL_MS + HOUR)
+    // 실제 git 의 worktree prune 은 잠긴 등록을 남긴다. 메모리 git 은 폴더가 없으면 지우므로 목록에 끼워 넣는다
+    const entry = `worktree ${join(path, "in/agent")}\nHEAD ${"a".repeat(40)}\nbranch refs/heads/inner\nlocked claude agent\n\n`
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => {
+      const done = run(args, call)
+      return args.join(" ").endsWith("worktree list --porcelain") ? { ...done, stdout: `${done.stdout.trimEnd()}\n\n${entry}` } : done
+    }
+    gone(path, await runSweep(["--apply"]))
+  })
+
   test("검증 워크트리를 지우다 끊겨 기록과 폴더만 남았으면 기록을 지우고 폴더를 남은 폴더로 정리한다", async () => {
     const built = cutOff("cut-built", ["node_modules/a/index.js"])
     const files = cutOff("cut-files", ["src/a.ts"])

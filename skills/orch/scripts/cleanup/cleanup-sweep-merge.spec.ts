@@ -263,6 +263,18 @@ describe("머지 판정과 기본 정리", () => {
       has(out, "spec-r.md: 브랜치 feat-rebase 의 워크트리가 남아 있다")
     })
 
+    test("주 checkout 이 rebase 로 멈췄으면 그 브랜치의 지시서는 옮기지 않는다", async () => {
+      const { specs, trash } = setup()
+      fx.prs["feat-main"] = ["MERGED", "a".repeat(40)]
+      git("-C", fx.repo, "checkout", "-q", "--detach", "origin/main")
+      mkdirSync(join(fx.repo, ".git/rebase-merge"), { recursive: true })
+      writeFileSync(join(fx.repo, ".git/rebase-merge/head-name"), "refs/heads/feat-main\n")
+      const spec = join(specs, "spec-m.md")
+      writeFileSync(spec, "브랜치: `feat-main`\n")
+      const out = await runSweep(sweepArgs(trash, ["--apply"]))
+      assert.ok(existsSync(spec), out)
+    })
+
     test("워크트리가 남은 브랜치의 지시서는 옮기지 않는다", async () => {
       const { specs, trash } = setup()
       const path = worktree("still-here")
@@ -888,6 +900,7 @@ describe("짧은 출력", () => {
       [`남은 폴더 옮김 ${path} -> /t/second`, `REMOVED ${path}`],
       [`남은 폴더를 휴지통으로 옮길 것 ${path}`, `WOULD-REMOVE ${path}`],
       [`없음: ${path}`, `KEPT ${path} 없음`],
+      [`남김: 남김 표시 (/mnt/a 에서 비교 중) (${path})`, `KEPT ${path} 남김 표시 (/mnt/a 에서 비교 중)`],
       ["검증 워크트리 삭제 /w/v (spec-a(1).md)", "REMOVED /w/v"],
       ["removed /w/app (copy)", "REMOVED /w/app (copy)"],
       ["정리 /w/app (copy)/b (feat-b, PR #1 MERGED)", null],

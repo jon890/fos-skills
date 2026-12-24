@@ -80,3 +80,25 @@ test("휴지통에 쓰지 못하면 남긴 이유를 내고 정리를 계속하�
   assert.equal(existsSync(state("loop-events/R.jsonl")), false)
   assert.deepEqual(digest(), [["LEGACY-NOTICE", "OLD row 2"]])
 })
+
+test("읽은 자리를 적지 못하면 알림을 쌓지 않고 남긴 이유를 낸다", () => {
+  // 폴더라 파일로 쓸 수 없다
+  rmSync(state("loop-events/R.cursor"))
+  mkdirSync(state("loop-events/R.cursor"))
+  const read = fs.readFileSync
+  fs.readFileSync = ((file: string, ...rest: []) => (String(file).endsWith("R.cursor") ? "1" : read(file, ...rest))) as typeof fs.readFileSync
+  syncBuiltinESMExports()
+  try {
+    for (let i = 0; i < 2; i++) migrate()
+  } finally {
+    fs.readFileSync = read
+    syncBuiltinESMExports()
+  }
+  assert.ok(
+    logs.some((line) => line.startsWith(`LEGACY-STATE-KEEP ${state("loop-events/R.jsonl")}: `)),
+    logs.join("\n"),
+  )
+  assert.ok(existsSync(state("loop-events/R.jsonl")))
+  assert.equal(existsSync(state("notice-digest/R.json")), false)
+  assert.equal(existsSync(state("wait")), false, "다른 정리는 계속한다")
+})

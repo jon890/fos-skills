@@ -479,6 +479,15 @@ describe("공백이 든 경로의 짧은 출력", () => {
     const kept = await removeWorktree({}, [], { env: { ORCH_OUTPUT: "short", ORCH_SESSION_CWD: spaced } })
     assert.equal(kept.code, 1, kept.out)
     has(kept.stdout, `KEPT ${spaced} 이 세션의 기준 폴더`)
+    // 가짜 git 은 worktree lock 을 몰라 목록에 잠금 줄을 끼워 넣는다
+    const run = memoryGit.run.bind(memoryGit)
+    memoryGit.run = (args, call) => {
+      const done = run(args, call)
+      return args.join(" ").endsWith("worktree list --porcelain") ? { ...done, stdout: done.stdout.replace(`worktree ${spaced}\n`, `$&locked /mnt/a 에서 비교 중\n`) } : done
+    }
+    const marked = await removeWorktree({}, [], { env: { ORCH_OUTPUT: "short" } })
+    has(marked.stdout, `KEPT ${spaced} 남김 표시 (/mnt/a 에서 비교 중)`)
+    memoryGit.run = run
     const done = await removeWorktree({}, [], { env: { ORCH_OUTPUT: "short" } })
     has(done.stdout, `REMOVED ${spaced}\n`)
     const again = await removeWorktree({}, [], { env: { ORCH_OUTPUT: "short" } })

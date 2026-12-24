@@ -77,6 +77,13 @@ function migrate(state: StateSection, repo: string, trash: string, apply: boolea
         log(`LEGACY-NOTICE ${target}: ${rows.length}`)
         continue
       }
+      // 읽은 자리를 적지 못하면 알림을 쌓을 때마다 되풀이되므로 쌓기 전에 쓸 수 있는지 본다
+      try {
+        writeFileSync(cursor, String(at))
+      } catch (e) {
+        log(`LEGACY-STATE-KEEP ${file}: ${String(e)}`)
+        continue
+      }
       // 안내성 알림이라 바로 깨우지 않고 DIGEST 로 모아 보낸다(lib/coordinator/notice-digest.ts)
       try {
         queueDigest(repo, target, "LEGACY-NOTICE", rows.map((row) => `${row.kind} ${row.text}`).join("; "))

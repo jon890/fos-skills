@@ -549,7 +549,10 @@ function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord): void
   const lost = lostCommit(path, record, head)
   if (lost && lost === head.sha && head.moved) return keep(`HEAD 가 만든 커밋 ${record.sha} 에서 원격에 없는 ${head.sha} 로 움직였다`)
   if (lost) return keep(`HEAD 가 거쳐 간 커밋 ${lost} 이 어느 브랜치에도 없다`)
-  const inner = innerWorktree(listed, path)
+  const inner = innerWorktree(
+    listed.filter((worktree) => existsSync(worktree.path)),
+    path,
+  )
   if (inner) return keep(`안에 다른 워크트리가 있다(${inner})`)
   if (early || head.moved) {
     if (trackedChanges(path)) return keep("git 이 추적하는 파일에 변경이 있다")
@@ -1163,6 +1166,6 @@ export async function cleanupWorktrees(ctx: StepContext, state: StepState): Prom
   dropVanishedVerify(repo, args, log)
   await sweepResidue(s, terminals)
   const remaining = new Set(worktrees(repo).map(([path, branch]) => branch || rebasingBranch(path)))
-  remaining.add(git(repo, "branch", "--show-current").out)
+  remaining.add(git(repo, "branch", "--show-current").out || rebasingBranch(repo))
   return { report: s.report, remaining }
 }
