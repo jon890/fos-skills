@@ -203,3 +203,13 @@ test("프롬프트가 빈 대괄호로 시작하면 첫 줄을 제목으로 쓴�
   assert.equal(promptTitle("[ ] 배포 확인"), "[ ] 배포 확인")
   assert.equal(promptTitle("[야간 점검] 본문"), "야간 점검")
 })
+
+test("첫 실행이 만료 뒤인 반복 예약은 돌지 않으므로 보이지 않는다", () => {
+  const made = new Date(2026, 10, 2, 10, 0).getTime()
+  const first = new Date(2026, 10, 25, 9, 0).getTime()
+  const call = { ...create, cron: "0 9 25 * *" }
+  const rows = (maxAgeMs?: number) => updateSchedules([], call, { result: { ...answer.result, nextFireAt: first, maxAgeMs } }, made)
+  assert.deepEqual(visibleSchedules(rows(), made), [])
+  assert.equal(visibleSchedules(rows(0), made).length, 1)
+  assert.equal(visibleSchedules(rows(first - made), made).length, 1)
+})

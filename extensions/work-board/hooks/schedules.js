@@ -93,7 +93,8 @@ export function visibleSchedules(current, at) {
   if (!Array.isArray(current)) return []
   return current.flatMap((row) => {
     if (!row || !Number.isFinite(row.next) || (row.expires !== null && row.expires <= at)) return []
-    if (row.next > at) return [row]
+    // 만료 뒤로 잡힌 실행은 돌지 않는다
+    if (row.next > at) return row.expires === null || row.next <= row.expires ? [row] : []
     if (!row.recurring) return []
     const nextCronTime = nextCron(row.cron, at - (row.offset || 0))
     const next = nextCronTime === null ? null : nextCronTime + (row.offset || 0)
