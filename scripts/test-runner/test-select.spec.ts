@@ -476,6 +476,8 @@ describe("폴더를 훑는 검사 선택", () => {
     ["skills/orch/scripts/wait/user-active.ts", "skills/orch/scripts/lib/commands.spec.ts"],
     ["skills/orch/scripts/lib/guard/gh", "skills/orch/scripts/lib/guard/guard.spec.ts"],
     ["skills/orch/scripts/board/auto-check.ts", "skills/orch/scripts/lib/state-layout.spec.ts"],
+    ["skills/a/scripts/new.spec.ts", "skills/orch/tests/helpers/session-home.spec.ts"],
+    ["extensions/work-board/bin/approvals.ts", "skills/orch/tests/helpers/session-home.spec.ts"],
     ["extensions/work-board/bin/approvals.ts", "skills/orch/scripts/lib/state-layout.spec.ts"],
     ["skills/orch/hooks/new-hook.ts", "skills/orch/hooks/coordinator-hooks.spec.ts"],
     ["skills/orch/hooks/new-rule.ts", "skills/orch/hooks/bash-gate.spec.ts"],
