@@ -8,7 +8,7 @@
 //              한 별칭이 PAGE 개를 넘으면(hasNextPage) 그 브랜치는 예전처럼 `--limit 1000` 으로 따로 읽는다.
 //              묶음 조회가 한도 밖 이유로 실패하거나, 별칭이 없거나 꼴이 다르거나, 저장소 주소를 읽지 못하면 그 브랜치도 따로 읽는다
 //   캐시       routing-closed.json 에 실행(dispatch)과 브랜치마다 결과와 만료 시각을 둔다. 형식은 routing-closed.schema.ts 가 정의한다.
-//              실행 뒤 열린 PR 이 끝났으면 하루, 아니면(닫힌 PR 이 없을 때 포함) QUIET_TTL 초다.
+//              실행 뒤 열린 PR 이 끝났거나 띄운 지 RECENT_MS 가 지난 실행이면 하루, 아니면(닫힌 PR 이 없을 때 포함) QUIET_TTL 초다.
 //              ORCH_GH_CACHE=0 이면 쓰지 않고, ORCH_GH_CACHE_TTL_SECONDS 가 있으면 그 값이다(lib/github/gh-budget.ts 의 readTtl 과 같다)
 //   한도       GitHub API 한도 오류가 나면 그 자리에서 조회를 멈추고 limited 를 참으로 낸다. 부르는 쪽이 한 줄만 알린다
 
@@ -30,6 +30,8 @@ export const PAGE = CLOSED_PAGE
 export const LIST_LIMIT = 1000
 export const QUIET_TTL = 1800
 const ENDED_TTL = 86_400
+// 훑기가 자주 보는 기간. 이보다 먼저 띄운 실행은 하루에 한 번만 조회한다
+export const RECENT_MS = 30 * 86400_000
 const CACHE_FILE = "routing-closed.json"
 // gh-call.ts 의 throwOnGhRateLimit 과 같은 꼴이다. 그 함수는 머지 전 검사 안에서만 던지므로 여기서는 오류 문장으로 읽는다
 const LIMIT_TEXT = /\b(?:API rate limit (?:already )?exceeded|RATE_LIMITED|HTTP 429|secondary rate limit)\b/i
@@ -48,12 +50,13 @@ function cacheOff(): boolean {
 }
 
 // 실행 뒤 열린 PR 이 끝났을 때만 오래 기억한다
-function ttl(prs: Json[], launch: Launch): number {
+function ttl(prs: Json[], launch: Launch, now: number): number {
   if (cacheOff()) return 0
   const raw = process.env.ORCH_GH_CACHE_TTL_SECONDS
   const override = Number(raw)
   if (raw !== undefined && Number.isFinite(override) && override >= 0) return override
   const started = ms(launch.at)
+  if (started < now - RECENT_MS) return ENDED_TTL
   return prs.some((pr) => ms(pr.createdAt) >= started && ms(pr.mergedAt ?? pr.closedAt) > started) ? ENDED_TTL : QUIET_TTL
 }
 
@@ -106,7 +109,7 @@ export function closedPrs(repo: string, launches: Map<string, Launch>, now = Dat
   const fresh: RoutingClosed = {}
   const keep = (branch: string, prs: Json[]) => {
     result.found.set(branch, prs)
-    const seconds = ttl(prs, launches.get(branch)!)
+    const seconds = ttl(prs, launches.get(branch)!, now)
     if (seconds > 0) fresh[keyOf(branch, launches.get(branch)!)] = { expires: now + seconds * 1000, prs }
   }
   const todo: string[] = []
