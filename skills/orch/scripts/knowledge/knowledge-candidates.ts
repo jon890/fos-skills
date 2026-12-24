@@ -95,7 +95,7 @@ import { isAbsolute, join, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { findSecret } from "../core/knowledge-secrets.ts"
-import { textProblem } from "../core/knowledge.ts"
+import { NO_SOURCE, textProblem } from "../core/knowledge.ts"
 import { expandArgs } from "../lib/args.ts"
 import { usageError } from "../lib/help/format.ts"
 import { documentMatchNext, KNOWLEDGE_HELP, knowledgeHelp, knowledgeNext } from "../lib/help/knowledge.ts"
@@ -188,11 +188,12 @@ function warn(line: string): void {
   process.stderr.write(`knowledge: ${line}\n`)
 }
 
-// 칸 이름과 입력 값. 줄바꿈과 구분자는 사용법 오류다
+// 칸 이름과 입력 값. 줄바꿈과 구분자는 사용법 오류다.
+// 머리 칸을 읽는 정규식의 `.` 이 U+2028, U+2029 에서도 끊겨, 들어가면 후보를 다시 읽지 못한다
 function checked(fields: ReadonlyArray<[string, string | undefined]>): void {
   for (const [name, value] of fields) {
     if (value === undefined) continue
-    const problem = textProblem(value)
+    const problem = textProblem(value) ?? (/[\u2028\u2029]/.test(value) ? "줄바꿈이 있다" : null)
     if (problem) throw new Usage(`${name} 칸에 ${problem}. 한 줄로 고쳐 적는다`)
   }
 }
@@ -293,7 +294,9 @@ function add(repo: string, values: Values): number {
     out("KNOWLEDGE-UNCHECKED")
     throw new Usage("--criteria-checked 가 없다. 위 두 조건을 확인한 뒤에 붙인다")
   }
-  const source = (values.source ?? "").trim()
+  // `없음` 은 사실 줄에서 출처가 비었다는 표시다. 그대로 받으면 출처 없는 사실이 보류를 거치지 않는다
+  const given = (values.source ?? "").trim()
+  const source = given === NO_SOURCE ? "" : given
   const repoDoc = values["repo-doc"]?.trim()
   if (repoDoc !== undefined && repoDoc === "") throw new Usage("--repo-doc 에는 원본 문서 경로를 준다")
   const fix = values.fix?.trim()
