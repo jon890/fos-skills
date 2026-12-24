@@ -301,6 +301,7 @@ import { recordLimitCycles } from "../lib/usage/limit-cycles.ts"
 import { allocateRouting, type RoutingAllocation } from "../lib/usage/routing-allocation.ts"
 import { claimStartRefusal } from "../lib/launch/claim-start.ts"
 import { readLoop } from "../lib/coordinator/loop.ts"
+import { boardMoved, connectWaitItem, type WaitBoard } from "../lib/cloud/board.ts"
 import { cloudEnabled, cloudLoop, cloudTarget, cloudVerdict, MAC_FIX } from "../lib/cloud/gate.ts"
 import { macWork } from "../lib/cloud/mac-work.ts"
 import { cloudRefusal, sessionRefusal } from "../lib/cloud/records.ts"
@@ -309,9 +310,12 @@ import {
   CloudRefused,
   deferLaunch,
   dropHanded,
+  type LaunchRequest,
   launchWaits,
+  lowerWaitItem,
   newWorkOfSpec,
   queueCloudFirst,
+  raiseCloudWaits,
   REPLAY_FROM,
   REPLAY_ID,
   REPLAY_RUN,
@@ -319,7 +323,6 @@ import {
   START_CALL,
   START_FENCED,
   verificationNumber,
-  type LaunchRequest,
 } from "../lib/launch/launch-queue.ts"
 import { ghTransient, gitTransient, retryLine, type LaunchRetry } from "../lib/launch/launch-retry.ts"
 import { resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
@@ -1541,14 +1544,18 @@ export function missingSpecMessage(spec: string, trashRoot = process.env.ORCH_TR
 
 // lint 는 지시서 검사 함수다. 테스트가 가짜를 넣는다(머리 주석의 「1-1」)
 export async function main(argv: string[], runner?: Runner, asyncRunner: typeof runAsync = runAsync, lint: SpecLint = lintSpecs, random = Math.random): Promise<number> {
-  const admission: { lease?: WorkerLease } = {}
+  const admission: Admission = {}
   const execute = () => executeMain(argv, asyncRunner, admission, lint, random)
   try {
     return await (runner ? withRun(runner, execute) : execute())
   } finally {
     admission.lease?.finish()
+    await admission.lower?.()
   }
 }
+
+// lower 는 맥이 가져온 대기 항목의 보드를 되돌린다. worker 가 뜨면 지운다
+type Admission = { lease?: WorkerLease; lower?: () => Promise<void> }
 
 // 분배가 기다리는 기능을 알아보게 보드 항목과 첫 기능 단계를 함께 적는다. 읽지 못하면 적지 않는다.
 // 지시서에 항목 id 가 없으면 띄울 때의 보드 등록(registerBoard)과 같은 찾기로 기존 항목을 찾는다. 하나로 정해지지 않으면 적지 않는다.
@@ -1727,7 +1734,7 @@ function worktreeArgs(a: Args, argv: string[], worktree: string): string[] {
   ]
 }
 
-async function executeMain(argv: string[], execute: typeof runAsync, admission: { lease?: WorkerLease }, lint: SpecLint, random: () => number): Promise<number> {
+async function executeMain(argv: string[], execute: typeof runAsync, admission: Admission, lint: SpecLint, random: () => number): Promise<number> {
   const a = parse(argv)
   if (a === "help") {
     out(USAGE)
@@ -2189,6 +2196,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   let replayed = false
   // 이 띄우기로 직접 맡긴 지시서의 대기 항목. 시작을 확인한 뒤 뺀다
   let handed: string[] = []
+  // 기다리는 동안 보드에 올린 항목. 맥에서 대신 뜬 worker 를 여기에 잇는다
+  let taken: WaitBoard | undefined
   const wish = cloudWish(a, argv, retryRepo, remoteSelector !== null)
   if (wish && !wish.ok) err(`경고: 지시서에 cloud 표시가 있지만 클라우드에서 시작하지 않는다. ${wish.reason}`)
   if (local) {
@@ -2202,6 +2211,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     try {
       const first = tryCloud && blocked === null ? await queueCloudFirst(retryRepo, { ...base, cloud }) : null
       if (first) {
+        await raiseCloudWaits(retryRepo, err, { id: first.id })
         if (first.hold) {
           out(`LAUNCH-QUEUED ${first.id} ${first.hold}. 열린 PR 이 줄면 상주 루프가 등록한 순서로 띄운다. 클라우드를 먼저 본다`)
           return 0
@@ -2221,6 +2231,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       return 1
     }
     if ("id" in capacity) {
+      await raiseCloudWaits(retryRepo, err, { id: capacity.id })
       out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}${tryCloud ? cloudNote(retryRepo, capacity.id, blocked, limitsNote) : ""}`)
       return 0
     }
@@ -2228,6 +2239,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     admission.lease = capacity.lease ?? undefined
     replayed = capacity.replayed
     handed = capacity.handed ?? []
+    taken = capacity.taken
+    // 다시 시도하는 실행의 항목은 대기 목록에 남아 있어, 목록에서 빠질 때 되돌린다
+    if (taken && !replayed) admission.lower = () => lowerWaitItem(retryRepo, taken!)
   }
   // make-worktree 는 origin 을 받지 못한 까닭을 내지 않는다. 대기열이 다시 부른 실행은 번호와 워크트리를 만들기 전에 받아 보고 까닭을 알린다
   if (queueReplay && !a.worktree) {
@@ -2669,7 +2683,10 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       taskHinted = true
     }
     const startFailed = result.code !== 0 && !waiting
-    if (!startFailed) started = true
+    if (!startFailed) {
+      started = true
+      delete admission.lower
+    }
     const DISPATCH_KEYS = "dispatch.id|dispatchId|worker.dispatchId"
     const TASK_KEYS = "dispatch.taskId|taskId|task.id"
     const dispatch = failed?.dispatch ?? jget(result.stdout, DISPATCH_KEYS)
@@ -2811,6 +2828,14 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       if (id) recordStepLaunch(repo, id, dispatch, launchFields.branch || null, autoStep)
     } catch (e) {
       err(`launch-worker: 띄운 단계 기록을 남기지 못했다: ${(e as Error).message}`)
+    }
+    try {
+      const spec = readSpecFrontmatter(text)
+      // 기다리는 사이 지시서의 board 를 고쳤으면 그 항목을 되돌리고 아래 보드 등록이 다시 찾는다
+      if (taken && spec.format === "frontmatter" && boardMoved(taken, spec.meta)) await lowerWaitItem(retryRepo, taken)
+      else if (taken) connectWaitItem(repo, taken, { text, worktree: basename(worktree), branch: launchFields.branch || "", dispatch })
+    } catch (e) {
+      err(`launch-worker: 기다리던 보드 항목에 worker 를 잇지 못했다: ${(e as Error).message}`)
     }
     try {
       const attached = registerBoard(repo, a.spec, worktree, a.name, launchFields.branch || "", dispatch)
