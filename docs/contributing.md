@@ -195,6 +195,7 @@ orch 스킬이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여�
 | `scripts/test-runner/test-select.ts` | `--changed` 가 바뀐 파일에서 영향받는 테스트를 고르는 모듈이에요. 규칙은 파일 맨 위 설명에 있어요 |
 | `scripts/repo-checks/sync-kit.ts` | `modules/kit/` 의 원본으로 스킬과 도구의 복사본을 맞춰요. `--check` 로 다른 복사본을 찾아요 |
 | `scripts/repo-checks/runtime-policy.ts` | 남은 Python 과 셸 파일, 허용한 JS 진입을 `scripts/repo-checks/runtime-policy.json` 과 대조해 새 파일을 막아요. 새 스크립트는 TypeScript 로 써요([ADR-025](adr/025-script-runtime-typescript.md)) |
+| `scripts/repo-checks/public-names.ts` | 예시가 아닌 메일 주소, 토큰 모양, 실제 홈 폴더 경로가 저장소 파일에 있으면 막아요 |
 | `scripts/repo-checks/test-plugin-install.ts` | 격리된 설정 폴더에서 플러그인 설치를 테스트해요 |
 | `scripts/release/check-skill-docs.ts` | 스킬 README 와 CHANGELOG, 변경 이력 조각이 아래 "스킬 README" 와 "버전과 변경 이력" 절의 형식을 따르는지 검사해요 |
 | `scripts/test-runner/check-subcommand-tests.ts` | orch 하위 명령마다 진입점을 함수로 불러 확인하는 테스트가 있는지 세요. 옮기는 중인 자식 프로세스 확인도 함께 세고, 확인이 0 개인 하위 명령을 내요. `test-speed` 스킬이 테스트를 가볍게 한 뒤 확인에 써요 |
