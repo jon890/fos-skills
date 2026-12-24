@@ -275,7 +275,7 @@ function entryAlive(pid: number, since?: number, proc = "/proc"): boolean {
   // 시계가 바뀌면 산 검사의 시작 시각도 늦게 나온다. 명령줄까지 대기열 명령이 아닐 때만 남으로 보고, 읽지 못하면 산 것으로 둔다
   if (since !== undefined && !sameProcess(pid, since)) {
     const read = run([process.env.PS || "ps", "-ww", "-p", String(pid), "-o", "command="], { env: PS_ENV, timeoutMs: 5_000 })
-    if (read.code === 0 && read.stdout.trim() && !/\bslot\b/.test(read.stdout)) return false
+    if (read.code === 0 && read.stdout.trim() && !/\b(heavy|docker)-slot\.(ts|py)\b|\bslot (heavy|docker)\b/.test(read.stdout)) return false
   }
   try {
     // 둘째 칸(명령 이름)에는 괄호와 공백이 들 수 있어 마지막 괄호 뒤의 상태를 읽는다

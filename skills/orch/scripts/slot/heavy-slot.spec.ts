@@ -336,6 +336,10 @@ describe("Queue", () => {
     assert.equal(existsSync(join(slots, "4242.json")), false)
   })
 
+  test("pid 를 다시 쓴 프로세스의 경로에 slot 이 들어 있어도 대기열 명령이 아니면 회수한다", async () => {
+    assert.equal(await claimBehind(HELD, "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z", ok("node /w/bugs-slot/server.js\n")), true)
+  })
+
   test("깨진 등록도 그 pid 를 다른 프로세스가 다시 쓰고 있으면 회수해, 뒤의 검사가 모두 실패하지 않는다", async () => {
     assert.equal(await claimBehind("{", "2026-12-01T00:00:00Z", "2026-12-01T03:00:00Z"), true)
   })
