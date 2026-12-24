@@ -89,6 +89,8 @@ describe("check_reply_body", () => {
     ["안쪽 목록에서 닫지 않은 펜스는 다음 항목에서 닫힌 것이라, 그 항목의 펜스를 닫은 뒤", "- a\n  - ```sh\n    x\n  - b\n\n    ```\n    c\n    ```\n\n끝 #12\n", "F0:10: auto-link `#12`"],
     ["탭으로 들여쓴 목록 안의 펜스를 닫은 뒤", "-\t```sh\n\tnpm test\n\t```\n\n#12 확인\n", "F0:5: auto-link `#12`"],
     ["백틱 네 개로 연 펜스 안에 세 개가 있고, 닫은 뒤", "````md\n```\n#1\n````\n/review 끝\n", "F0:5: 재트리거 토큰 `/review`"],
+    ["백틱 두 개로 감싼 코드 스팬 안에 백틱이 있고, 그 스팬 뒤", "`` ` `` 를 @claude 가 `x` 로 바꿨다\n", "F0:1: 재트리거 토큰 `@claude`"],
+    ["물결표로 연 펜스 안에 백틱 펜스 줄이 하나 있고, 닫은 뒤", "~~~md\n```sh\n~~~\n\n@claude 확인\n", "F0:5: 재트리거 토큰 `@claude`"],
   ]) {
     test(`${name}의 글도 검사한다`, (t) => {
       assert.equal(check(t, body).out, `${found}\n${GUIDE}`)
@@ -97,6 +99,11 @@ describe("check_reply_body", () => {
 
   test("닫히지 않은 펜스는 끝까지 검사하지 않는다", (t) => {
     const done = check(t, "```\n/review\n#12\n")
+    assert.deepEqual([done.code, done.stdout], [0, ""])
+  })
+
+  test("백틱 여러 개로 감싼 코드 스팬과 물결표 펜스 안은 검사하지 않는다", (t) => {
+    const done = check(t, "`` /review `` 와 `` `#12` `` 를 감쌌다\n\n~~~sh\n/review #1\n~~~\n")
     assert.deepEqual([done.code, done.stdout], [0, ""])
   })
 
