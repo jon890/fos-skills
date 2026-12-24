@@ -21,7 +21,7 @@ import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { machineDir } from "../machine/machine.ts"
 import { reclaim } from "../coordinator/events.ts"
-import { identity } from "../process.ts"
+import { identity, sameIdentity } from "../process.ts"
 import { ownsQueueLock, releaseQueueLock } from "../queue/queue-lock.ts"
 
 export type EndReason = "issue-closed" | "returned" | "record-gone"
@@ -110,7 +110,7 @@ function acquireLedgerLock(lock: string): string | null {
       } catch {
         /* 깨진 내용은 죽은 잠금으로 본다 */
       }
-      if (saved && Number.isInteger(saved.pid) && Number(saved.pid) > 0 && typeof saved.identity === "string" && identity(Number(saved.pid)) === saved.identity) return null
+      if (saved && Number.isInteger(saved.pid) && Number(saved.pid) > 0 && typeof saved.identity === "string" && sameIdentity(saved.identity, identity(Number(saved.pid)))) return null
       if (reclaim(lock, seen) === "retry") continue
       return null
     }

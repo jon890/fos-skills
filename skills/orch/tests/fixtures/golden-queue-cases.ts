@@ -19,7 +19,7 @@ export function queueCases(): Record<string, Input> {
       files: { 'repo/.git/HEAD': 'ref: refs/heads/main\n' },
       rules: {
         gh: [
-          viewRule('state,mergeCommit,headRefName,title,number,headRefOid,author,isDraft,url,baseRefName,body', json({ state: 'MERGED', mergeCommit: { oid: 'd'.repeat(40) }, headRefName: 'feat', title: 'example', number: 1, headRefOid: HEAD, author: { login: 'me' }, isDraft: false, url: URL, baseRefName: 'main', body: '' })),
+          viewRule('state,mergeCommit,headRefName,title,number,headRefOid,author,isDraft,url,baseRefName,body,isCrossRepository', json({ state: 'MERGED', mergeCommit: { oid: 'd'.repeat(40) }, headRefName: 'feat', title: 'example', number: 1, headRefOid: HEAD, author: { login: 'me' }, isDraft: false, url: URL, baseRefName: 'main', body: '' })),
           { args: ['--json', 'state', '--jq', '.state'], stdout: 'MERGED\n' },
           { stdout: '[]\n' },
         ],
