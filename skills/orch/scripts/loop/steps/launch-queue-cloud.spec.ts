@@ -1,7 +1,7 @@
 // 대기열에서 클라우드 세션을 시작하고 중단에서 복구하는 동작을 한 프로세스에서 본다. 세션 시작은 가짜 함수로 답한다.
 // 「끊김」 은 그 지점의 쓰기나 호출이 예외로 끝나게 만들어 흉내 낸다. 뒤의 코드가 돌지 않아 프로세스가 죽은 것과 같은 상태가 남는다.
 import assert from "node:assert/strict"
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, waitRow, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
@@ -15,7 +15,7 @@ import { issuesFile, writeIssues, type IssueRecord } from "../../lib/board/issue
 import { cloudRecords, editCloudRecords, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
 import { cloudClone, type CloudStart, type StartInput } from "../../lib/cloud/start.ts"
 import { writeRecord } from "../../lib/distribution/handoff-records.ts"
-import { ensure, pathOf } from "../../lib/paths.ts"
+import { pathOf } from "../../lib/paths.ts"
 import { saveText } from "../../lib/fs.ts"
 import { admitLaunch, deferLaunch, editLaunchWaits, launchWaits, queueCloudFirst, REPLAY_ID, type LaunchRequest, type LaunchWait } from "../../lib/launch/launch-queue.ts"
 import { liveSpecPaths } from "../../lib/spec/spec.ts"
@@ -56,10 +56,7 @@ beforeEach(() => {
     return null
   }
 })
-afterEach(() => {
-  chmodSync(ensure("queue", world.repo), 0o700)
-  world.close()
-})
+afterEach(() => world.close())
 
 const queue = (repo: string, ...rows: LaunchWait[]) => editLaunchWaits(repo, (all) => void all.push(...rows))
 const wait = (name: string, extra: Partial<LaunchWait> = {}, repo = world.repo) =>
@@ -582,12 +579,10 @@ test("두 저장소가 함께 시작해도 맥 전체 동시 수를 넘지 않�
 
 // ---- 중단된 지점마다 ----
 
-const lockQueue = () => chmodSync(pathOf("queue", world.repo), 0o500)
-// 죽은 프로세스의 재시도 잠금은 다음 틱이 거둔다. 여기서는 같은 프로세스가 살아 있어 손으로 치운다
-const unlockQueue = () => {
-  chmodSync(pathOf("queue", world.repo), 0o700)
-  rmSync(join(pathOf("queue", world.repo), "launch-wait-replay.lock"), { recursive: true, force: true })
-}
+// 대기 목록의 원자적 쓰기가 쓰는 임시 파일 자리를 폴더로 막아 그 쓰기만 실패시킨다. 권한으로 막으면 root 에서는 써진다
+const queueBlocker = () => `${join(pathOf("queue", world.repo), "launch-wait.json")}.${process.pid}.tmp`
+const lockQueue = () => mkdirSync(queueBlocker(), { recursive: true })
+const unlockQueue = () => rmSync(queueBlocker(), { recursive: true })
 
 test("기록을 쓰고 대기 항목을 빼기 전에 끊기면, 세션이 없으므로 항목 하나만 맥의 대기 목록에 남는다", async () => {
   await queue(world.repo, wait("a"))
@@ -597,7 +592,7 @@ test("기록을 쓰고 대기 항목을 빼기 전에 끊기면, 세션이 없�
     if (argv[0] === "git" && (argv.includes(clone) || opts.cwd === clone) && !started.length && !cloudRecords(world.repo).length) lockQueue()
     return answers(argv, opts)
   }
-  await assert.rejects(tick(), /EACCES/)
+  await assert.rejects(tick(), /EISDIR.*launch-wait\.json/)
   unlockQueue()
   assert.deepEqual([states(), waiting()], [["a starting"], ["a"]])
   await tick()
@@ -654,7 +649,7 @@ test("터미널을 열기 전에 끊기면 항목을 원래 등록 시각의 자
 test("되돌리려고 기록을 끝낸 뒤 항목을 넣기 전에 끊기면, 다음 틱이 한 번만 넣는다", async () => {
   await queue(world.repo, wait("a"))
   result = () => (lockQueue(), { kind: "none", reason: "Orca 가 터미널을 열지 못했다" })
-  await assert.rejects(tick(), /EACCES/)
+  await assert.rejects(tick(), /EISDIR.*launch-wait\.json/)
   unlockQueue()
   assert.deepEqual([states(), waiting(), cloudRecords(world.repo)[0].returning], [["a ended"], [], true])
   await assert.rejects(

@@ -425,6 +425,9 @@ export function overviewJson(s: Snapshot, ctx: Context, repo: string, period: Pe
     .filter((c) => isAccountCycle(c) && Date.parse(c.resets_at) > ctx.now)
     .map((c) => ({ provider: c.provider, account: c.account, label: c.label, used_pct: c.max_used, resets_at: c.resets_at }))
     .sort((a, b) => a.provider.localeCompare(b.provider) || a.account.localeCompare(b.account))
+  // 한도 기록이 있었던 제공자 가운데 지금 보일 한도가 없는 것. 화면의 한도 카드는 사용률 숫자가 있어야 그려 이름은 limits_note 에 적는다
+  const unread = [...new Set(s.cycles.map((c) => c.provider))].filter((p) => !limits.some((l) => l.provider === p)).sort()
+  const scope = "사용 한도는 계정 전체 값이라 저장소 고르기와 상관없이 같다."
   return {
     merged_prs: merged.length,
     cost_total: cost.value === null ? { ...missing(cost.reason!), missing: cost.missing } : { value: cost.value, missing: cost.missing },
@@ -435,7 +438,8 @@ export function overviewJson(s: Snapshot, ctx: Context, repo: string, period: Pe
     merge_minutes_median: now === null ? missing(NO_RECORD) : { value: now },
     merge_minutes_previous: previous === null ? missing("앞 기간 없음") : before === null ? missing(NO_RECORD) : { value: before },
     limits: limits.length ? limits : missing("한도 모름"),
-    limits_note: "사용 한도는 계정 전체 값이라 저장소 고르기와 상관없이 같다.",
+    // 보일 한도가 하나도 없으면 limits 가 이미 "한도 모름" 이라 다시 적지 않는다
+    limits_note: limits.length && unread.length ? `한도 모름: ${unread.join(", ")}. ${scope}` : scope,
     cache_read_ratio: totalTokens ? { value: (tokens.tokens.cache_read ?? 0) / totalTokens, missing: tokens.missing } : { ...missing(NO_TOKENS), missing: tokens.missing },
   }
 }

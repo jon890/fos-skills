@@ -6,7 +6,7 @@ import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { fakeCommandRules, type FakeBin } from "../../../tests/fixtures/fake-bin.ts"
 import { deliverNotice, sendNotice, setNoticeOwner } from "./run-notice.ts"
 import { splitNext } from "../help/next.ts"
-import { digestBody, flushDigest, heldLoopUpdates, markStreakSent, RELOAD_HINT, reportNetworkChanges, watchStreak } from "./notice-digest.ts"
+import { digestBody, flushDigest, queueDigest, heldLoopUpdates, markStreakSent, RELOAD_HINT, reportNetworkChanges, watchStreak } from "./notice-digest.ts"
 let repo: string, bin: FakeBin
 const saved = { ...process.env }
 beforeEach((t) => {
@@ -45,6 +45,13 @@ test("안내성 kind 는 주기 전에는 가지 않고 주기에 DIGEST 하나�
   for (const kind of ["WATCH-ERROR", "LEGACY-NOTICE", "STAGE-STALLED", "LOOP-RESTARTED"]) assert.match(body, new RegExp(kind))
   assert.equal(flushDigest(repo, "R", 1800, Date.now() + 9000_000), false, "모을 것이 없으면 보내지 않는다")
   assert.equal(kinds().length, 1)
+})
+test("모아 둔 취소뿐인 CI 실패는 PR 번호와 할 일을 적어 DIGEST 로 간다", () => {
+  queueDigest(repo, "R", "CI-FAILED", "#7 test: 취소만 있음")
+  assert.deepEqual(kinds(), [])
+  assert.equal(flushDigest(repo, "R", 1800, Date.now() + 1801_000), true)
+  assert.deepEqual(kinds(), ["DIGEST"])
+  assert.match(bodies()[0], /CI-FAILED #7 test: 취소만 있음[\s\S]*worker 에게 고치라고 하지 않/)
 })
 test("DIGEST 전송이 실패하면 쌓아 둔 것을 지우지 않고 다음에 다시 보낸다", () => {
   sendNotice("STAGE-STALLED", null, "x", "R", repo)

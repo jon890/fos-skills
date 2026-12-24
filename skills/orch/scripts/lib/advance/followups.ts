@@ -27,8 +27,8 @@
 //     같은 PR 의 마무리가 이미 돌면 다시 돌기 표시(lib/queue/finish-claim.ts 의 askRerun)만 남긴다.
 //     다시 띄우는 마무리에는 처음 마무리의 옵션(finish_args)을 그대로 주고, run 을 주면 그 값이 앞선다
 
-import { closeSync, existsSync, openSync, readFileSync, renameSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, renameSync } from "node:fs"
+import { basename, dirname, join } from "node:path"
 import { withOwnerLock } from "../owner-lock.ts"
 import { boardItemId, boardTitle, checkedFollowups, dueFollowups, markDeployed, markDone, markNotified, noticeText, parseFollowups, pruneFollowups, undeployedFollowups } from "../../core/followups.ts"
 import type { Followup } from "../../core/followups.ts"
@@ -50,6 +50,22 @@ import { pidFileAlive } from "../process.ts"
 export type { Followup } from "../../core/followups.ts"
 
 export const followupsFile = (repo: string): StateFile => stateFile(repo, "followups.json")
+
+// 파일을 옮기거나 고치지 않고 읽는다. 깨졌거나 옮겨 둔 깨진 파일(.broken-*)이 있으면 그 경로를 담아 던진다
+export function peekFollowups(repo: string): Followup[] {
+  const file = followupsFile(repo)
+  const broken = file.read((path) =>
+    (existsSync(dirname(path)) ? readdirSync(dirname(path)).filter((name) => name.startsWith(`${basename(path)}.broken-`)) : []).map((name) => join(dirname(path), name)),
+  )
+  if (broken.length) throw new Error(`깨진 후속 검증 파일이 남아 있다: ${broken.join(", ")}`)
+  const text = savedText(file)
+  if (text === null) return []
+  try {
+    return parseFollowups(JSON.parse(text))
+  } catch (e) {
+    throw new Error(`후속 검증 파일을 읽지 못했다: ${String(file)}: ${(e as Error).message}`)
+  }
+}
 
 export function loadFollowups(repo: string): Followup[] {
   const file = followupsFile(repo)

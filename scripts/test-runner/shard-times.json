@@ -492,6 +492,7 @@
     "skills/orch/scripts/spec/spec-migrate.spec.ts": 1.4,
     "skills/orch/scripts/status/orch-status.spec.ts": 7.2,
     "skills/orch/scripts/study/study-candidates.spec.ts": 3.2,
+    "skills/orch/scripts/test-times/bench.spec.ts": 1.3,
     "skills/orch/scripts/test-times/test-times-lib.spec.ts": 1.3,
     "skills/orch/scripts/test-times/test-times-loop.spec.ts": 4.4,
     "skills/orch/scripts/worker/adopt-sessions.spec.ts": 0.4,
@@ -560,7 +561,6 @@
     "skills/presentation/tests/check-deck.spec.ts": 8.8,
     "skills/report/tests/check-report.spec.ts": 4.5,
     "skills/report/tests/render-mermaid.spec.ts": 0.9,
-    "skills/report/tests/skill-doc.spec.ts": 0.1,
-    "skills/test-speed/tests/bench.spec.ts": 1.3
+    "skills/report/tests/skill-doc.spec.ts": 0.1
   }
 }

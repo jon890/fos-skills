@@ -167,7 +167,7 @@ import { pidFileAlive } from "../lib/process.ts"
 import type { LastPrRules, LastPrVerdict } from "../lib/pr/last-pr.ts"
 import { worktreePaths } from "../lib/worker/workers.ts"
 import type { WorkerRow } from "../core/board-workers.ts"
-import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines } from "../lib/board/feature-advance.ts"
+import { advanceProblem, featureAdvance, hasFeaturePr, rowChangeLines, settledOp, type FeatureAdvance } from "../lib/board/feature-advance.ts"
 import { featurePlanProblem, finalFeatureStageFinished, isFeatureItem } from "../core/feature-stages.ts"
 import { outside } from "../lib/github/outside.ts"
 import { mergeStageHold, type ChangedFile, type MergeStageHold } from "../core/merge-stage.ts"
@@ -343,13 +343,6 @@ export type CloseBasis = { [By in keyof typeof CLOSE_RULES]: { by: By; left: Rec
 // 그 갈래가 보는 남은 일 가운데 처음 남은 것. 없으면 null 이고 닫아도 된다
 export function closeBlock({ by, left }: CloseBasis): string | null {
   return CLOSE_RULES[by].find((name) => (left as Record<string, boolean>)[name]) ?? null
-}
-
-// 닫지 않기로 한 항목의 기능 단계 반영. 단계는 끝내고 항목은 doing 으로 둔다
-function keepDoing(op: BoardOp): BoardOp {
-  if (op.kind !== "feature-advance" || op.status !== "done") return op
-  const { final: _final, ...rest } = op
-  return { ...rest, status: "doing" }
 }
 
 // advanceOps 와 mergedOps 는 finish-pr 도 쓰는 묶음이라 닫는 동작을 함께 낸다. 여기서는 그 앞의 단계와 뒤의 기록만 받고, 닫는 동작은 decide 의 끝에서 만든다
@@ -744,8 +737,10 @@ export function main(argv: string[]): number {
     // 갈래는 끝낼 단계(after), 반영한 PR(reflected), 닫자는 근거(bases)만 낸다. 닫을지와 닫는 동작은 갈래가 끝난 뒤 한곳에서 정한다
     const bases: CloseBasis[] = []
     const closable = (): boolean => bases.some((basis) => closeBlock(basis) === null)
-    // 기능 단계 반영 하나. 닫는지를 동작의 상태로 갖는다
-    let advance: BoardOp | null = null
+    // 기능 단계 반영 하나. 닫는지를 그 동작에 담는다(settledOp)
+    let advance: FeatureAdvance | null = null
+    // 닫는 이유의 안내. 닫을 때만 낸다
+    let finishNotice: string | null = null
     // 닫은 뒤에 적는 칸 기록
     let record: BoardOp[] = []
     // 이번 틱에 머지 반영을 미룬 항목(기능 검증, 마무리 진행, 다시 판정)은 끝나지 않은 단계를 갱신 필요로 알리지 않는다
@@ -823,7 +818,7 @@ export function main(argv: string[]): number {
       return leftWork(
         { ...item, id },
         {
-          closing: stepNumbers([...cmds, ...after], id),
+          closing: [...stepNumbers([...cmds, ...after], id), ...(advance?.done ?? [])],
           prs: [...prNumbers(item.pr)].filter((one) => !known.has(one) && (foreignPrs.has(one) || stateFor(one) !== "CLOSED")),
           working: workerRows.some((row) => row.status === "working" && !(row.dispatch && Object.hasOwn(workerEnds, row.dispatch)) && !gone(row.worktree)),
         },
@@ -888,7 +883,7 @@ export function main(argv: string[]): number {
         out(skipLine(id, { ...item, id }, steps, source, plan?.problem))
         return skip()
       }
-      advance = plan.op
+      advance = plan
       bases.push({ by: "feature", left: { featureStage: plan.status !== "done" } })
       hold = true
     } else if (reportStep) {
@@ -1111,7 +1106,7 @@ export function main(argv: string[]): number {
           else out(notice)
         }
         // 줄 지문을 계산한 상태로 머지를 먼저 반영하고 같은 틱의 시각 대기는 뒤에 처리한다.
-        advance = plan.op
+        advance = plan
         bases.push({ by: "feature", left: { featureStage: plan.status !== "done" } })
         autoPr = num
         details = old
@@ -1192,7 +1187,7 @@ export function main(argv: string[]): number {
                 const met = closeUnjudged(verdict, { rulesUnreadable, openPrs: openNumbers.length, activeWorker, remainingNote: hasNote(), reachedDone: got.done, allStepsDone: allStepsWillBeDone })
                 bases.push({ by: "unjudged", left: { unmet: !met } })
                 if (closable()) {
-                  out(`board-sync: ${id} 는 마지막 PR 을 판정하지 못했지만 모든 단계가 끝났고 열린 PR, 작업 중 worker, 남은 일 줄이 없어 done 으로 바꾼다`)
+                  finishNotice = `board-sync: ${id} 는 마지막 PR 을 판정하지 못했지만 모든 단계가 끝났고 열린 PR, 작업 중 worker, 남은 일 줄이 없어 done 으로 바꾼다`
                   reflect(got)
                 } else {
                   if (rulesUnreadable) out(`board-sync: ${id} 는 마지막 PR 판정 규칙을 읽지 못해 done 으로 바꾸지 않는다`)
@@ -1251,7 +1246,7 @@ export function main(argv: string[]): number {
             featureStage: feature && !stageFinished,
           },
         })
-        if (closable()) out(`board-sync: ${id} 는 단계를 모두 끝냈고 열린 PR, 워크트리, 남은 일 줄이 없어 done 으로 바꾼다`)
+        finishNotice = `board-sync: ${id} 는 단계를 모두 끝냈고 열린 PR, 워크트리, 남은 일 줄이 없어 done 으로 바꾼다`
       }
       if (autoAdvance !== null && !hold && !closable() && tagged.length === 0 && (item.status === "doing" || item.status === "wait")) {
         const statusSet = [...cmds, ...after].some((op) => op.kind === "set" && op.id === id && ["decide", "doing", "wait", "done"].includes(String(op.status)))
@@ -1299,8 +1294,9 @@ export function main(argv: string[]): number {
     // 합친 항목의 남은 일은 PR 상태를 조회하므로 닫자는 근거가 있을 때만 본다
     const request = requestItems.has(id)
     const finish = closable() && closeBlock({ by: "item", left: { request, absorbed: !request && absorbed && mergedLeft() !== null } }) === null
-    // 닫는 동작을 만드는 곳. 기능 단계 반영은 그 동작의 상태로 닫고, 나머지는 단계 뒤에 닫는 동작 하나를 둔다
-    if (advance) cmds.push(finish ? advance : keepDoing(advance))
+    if (finish && finishNotice !== null) out(finishNotice)
+    // 닫는 동작을 만드는 곳. 기능 단계 반영은 그 동작에 닫을지를 담고, 나머지는 단계 뒤에 닫는 동작 하나를 둔다
+    if (advance) cmds.push(settledOp(advance, finish))
     else if (finish) after.push({ kind: "set", id, status: "done", fields: { worktree: "" } })
     after.push(...record)
     const rewrite = details.length !== old.length || details.some((d, i) => d !== old[i])

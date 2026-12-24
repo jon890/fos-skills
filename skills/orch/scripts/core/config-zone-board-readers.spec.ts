@@ -14,7 +14,7 @@ import { boardSettingsFromConfig, DEFAULT_STEPS } from "./milestones.ts"
 import { taskAdapterOf } from "./task-adapters.ts"
 import { waitEventsOf } from "./wait-events.ts"
 
-const DOORAY = { adapter: "dooray", web_url: "https://nhn.dooray.com/", project: "p" }
+const DOORAY = { adapter: "dooray", web_url: "https://example.dooray.com/", project: "p" }
 
 // 설정 오류의 한 꼴(설정 파일의 <경로> 는 <이유>: <값>)
 function throwsAt(fn: () => unknown, path: string, value: string): void {
@@ -58,7 +58,7 @@ test("받는 값은 옮기기 전과 같은 값으로 읽는다", () => {
   assert.equal(settings.doneAfter, "deploy")
   assert.deepEqual([settings.taskLine?.source, settings.taskLine?.flags], ["(?<number>\\d+)", "mu"])
   assert.equal(autoAdvanceOf(board({ auto_advance: false })), false)
-  assert.deepEqual(taskAdapterOf(board({ task: DOORAY })), { kind: "dooray", name: "두레이", host: "nhn.dooray.com", webUrl: "https://nhn.dooray.com", project: "p" })
+  assert.deepEqual(taskAdapterOf(board({ task: DOORAY })), { kind: "dooray", name: "두레이", host: "example.dooray.com", webUrl: "https://example.dooray.com", project: "p" })
   assert.deepEqual(taskAdapterOf(board({ task: { adapter: "url-template", url: "https://j/{number}" } })), { kind: "url-template", name: "업무", host: "j", url: "https://j/{number}" })
   assert.deepEqual(waitEventsOf(board({ wait_events: { deploy: { command: "true" }, "qa-1": { command: "x", timeout_sec: 600 } } })), {
     deploy: { command: "true", timeoutSec: 60 },

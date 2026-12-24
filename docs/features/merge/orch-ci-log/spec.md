@@ -5,7 +5,7 @@
 ## 목표
 
 worker 와 코디네이터가 CI 실패를 알게 된 순간, 같은 실행의 다른 job 이 아직 돌고 있어도 실패한 job 의 원인 줄을 명령 하나로 본다.
-지금은 실행 전체가 끝나야 `gh` 가 실패 로그를 주고, 그 전에는 job 로그를 직접 받아 터미널 제어 문자를 지우는 우회를 매번 찾는다(2026-12-06 후보 [ci-log-while-running](/Users/kbt/personal/fos-assistant/.orch/feedback/ci-log-while-running.md), 한 작업에서 세 번).
+지금은 실행 전체가 끝나야 `gh` 가 실패 로그를 주고, 그 전에는 job 로그를 직접 받아 터미널 제어 문자를 지우는 우회를 매번 찾는다(다른 저장소의 2026-12-06 후보 `ci-log-while-running`, 한 작업에서 세 번).
 
 ## 범위
 

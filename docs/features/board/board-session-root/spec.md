@@ -8,7 +8,7 @@
 세션 도중 명령이 다른 저장소로 작업 폴더를 옮겨도 창이 다른 저장소의 것으로 바뀌지 않는다.
 
 지금은 창이 세션의 현재 작업 폴더(`extensions/work-board/hooks/register.js` 의 `boardRoot`, `$.session.cwd()`)를 따라간다.
-홈 저장소(`/Users/nhn`)에서 연 세션이 조사하려고 `cd /Users/nhn/projects/ai-analysis` 를 돌리자, 창이 ai-analysis 의 `.omc/board.json` 을 보여 줬다(사용자 보고 2026-11-26).
+홈 저장소(`/Users/me`)에서 연 세션이 조사하려고 `cd /Users/me/projects/private-repo` 를 돌리자, 창이 그 저장소의 `.omc/board.json` 을 보여 줬다(사용자 보고 2026-11-26).
 같은 저장소의 워크트리로 옮기는 경우는 지금도 주 checkout 의 보드로 묶인다(`git rev-parse --git-common-dir`).
 
 ## 범위

@@ -63,6 +63,8 @@ export const STATE_FOLDERS = {
   ],
   notices: [
     "merged-notified.json",
+    "orphans.json",
+    "orphans.lock",
     "notify-conflicts.json",
     "queue-dropped.json",
     "queue-stuck.json",
@@ -99,6 +101,7 @@ export const STATE_FOLDERS = {
   ],
   notes: ["night-log.json", "night-log-hook", "board-tidy-hook", "knowledge.json", "knowledge-harvest.json", "compact", "feedback-board-cache.json", "from-workers-moves.json", "from-workers-moved"],
   records: [
+    "orphan-history.jsonl",
     "launch-history.jsonl",
     "routing-log.jsonl",
     "routing-log.lock",

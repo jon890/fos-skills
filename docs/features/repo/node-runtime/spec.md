@@ -81,12 +81,12 @@
 
 | 저장소 | 위치 | 호출 | 영역 |
 | --- | --- | --- | --- |
-| dooray-cli | `.claude/planning-overlay.md:65` | `python3 ~/.claude/skills/planning/scripts/verify_task.py` | plan |
-| fos-accountbook | `.claude/planning-overlay.md:22` | `bash "$SKILL_DIR/scripts/plan_number.sh"` | plan |
-| gersang-lab | `.claude/spec-overlay.md:39`, `.claude/docs-consolidate-overlay.md:17` | `python3 /Users/nhn/personal/fos-skills/korean-check/scripts/korean-style-check.py` | korean-check |
-| fos-study | `.claude/references/blog-writing.md:72~73` | `python3 ~/.claude/scripts/korean-style-check.py`, `check-readability.py` | korean-check |
-| fos-study | `.claude/skills/blog-post-writer/SKILL.md:78` | `bash ~/personal/fos-skills/korean-check/scripts/check.sh` | korean-check |
-| ai-playground-docu-parser | `.claude/skills/release-flow/scripts/_korean_check.sh:7` | `$HOME/.claude/skills/korean-check/scripts/check.sh` | korean-check |
+| CLI 저장소 A | `.claude/planning-overlay.md:65` | `python3 ~/.claude/skills/planning/scripts/verify_task.py` | plan |
+| 개인 저장소 C | `.claude/planning-overlay.md:22` | `bash "$SKILL_DIR/scripts/plan_number.sh"` | plan |
+| 개인 저장소 A | `.claude/spec-overlay.md:39`, `.claude/docs-consolidate-overlay.md:17` | `python3 /Users/me/personal/fos-skills/korean-check/scripts/korean-style-check.py` | korean-check |
+| 개인 저장소 E | `.claude/references/blog-writing.md:72~73` | `python3 ~/.claude/scripts/korean-style-check.py`, `check-readability.py` | korean-check |
+| 개인 저장소 E | `.claude/skills/blog-post-writer/SKILL.md:78` | `bash ~/personal/fos-skills/korean-check/scripts/check.sh` | korean-check |
+| 그 밖의 저장소 | `.claude/skills/release-flow/scripts/_korean_check.sh:7` | `$HOME/.claude/skills/korean-check/scripts/check.sh` | korean-check |
 
 ## 요구사항과 인수 조건
 
@@ -124,7 +124,7 @@
 | DECISION15 | 명령마다 Node 버전 검사 | 하지 않는다. README 와 doctor 가 Node 24 요구를 알린다 | 작성자 | DECISION2. 낮은 Node 는 0 이 아닌 종료 코드와 오류로 끝나 조용히 지나가지 않는다 |
 | DECISION16 | `python3 -c` 로 JSON 을 읽는 workflow 줄 | `node -e` 로 바꾼다 | 작성자 | DECISION1 의 python3 없는 환경 |
 | DECISION17 | 옛 이름 진입 셋을 지우는 시점 | 이 저장소의 다음 major 에서 지운다. korean-check 의 두 파일은 korean-check 스킬이 영역 PR 다음으로 major 를 올릴 때, `browser_driver.py` 는 버전이 없는 도구라 그것을 쓰는 `browser` 스킬이 browser-driver 영역 PR 다음으로 major 를 올릴 때 지운다. 팀원 보호 기간이 0일 수 있음을 감수한다 | 사용자 2026-11-05 | 권장안(팀 반영 한 달 뒤)과 다르다. [ADR-010](../../../adr/superseded/010-orch-typescript.md) 과 같은 규칙이다. `browser` 스킬로 셈하는 것은 작성자가 정했다 2026-11-13 에 korean-check 의 두 파일을 지웠다(korean-check 3.0.0). 루트 `package.json` 의 `"type": "module"`([ADR-030](../../../adr/030-plugin-npm-dependencies.md))이 확장자 `.py` 진입의 실행을 막아서다. `browser_driver.py` 는 이 항목대로 browser 스킬의 major 때 지운다. |
-| DECISION18 | 옛 이름 진입의 안내 자리와 훅에서 Node 가 낮을 때 | 훅 모드의 옛 이름 진입만 `additionalContext` 에 안내 한 줄을 발견 앞에 붙인다(「이 훅 경로는 다음 major 에 없어진다. 새 명령: ...」). Node 가 24 보다 낮으면 같은 자리에 「Node 24 이상이 필요해 한국어 검사를 건너뛰었다」 를 낸다. 새 이름의 훅과 일반 명령 모드의 출력은 그대로다 | 사용자 2026-11-05 | 훅 모드는 늘 0 으로 끝나 stderr 가 보이지 않는다(`korean-style-check.py` 383~440줄) |
+| DECISION18 | 옛 이름 진입의 안내 자리와 훅에서 Node 가 낮을 때 | 훅 모드의 옛 이름 진입만 `additionalContext` 에 안내 한 줄을 발견 앞에 붙인다(「이 훅 경로는 다음 major 에 없어진다. 새 명령: ...」). Node 가 24 보다 낮으면 같은 자리에 「Node 24 이상이 필요해 한국어 검사를 건너뛰었다」 를 낸다. 새 이름의 훅과 일반 명령 모드의 출력은 그대로다 | 사용자 2026-11-05 | 훅 모드는 늘 0 으로 끝나 stderr 가 보이지 않는다(`korean-style-check.ts` 의 `runHook`, `main`) |
 | DECISION19 | 쓰는 파일과 JSON 출력의 같음 | stdout 과 명령이 쓰는 파일(CHANGELOG, SKILL.md, plugin.json, `--json-out`, 기록 파일)은 바이트까지 같다. JSON 의 키 순서, 들여쓰기, 한글을 그대로 두는 표기를 맞춘다. 옛 구현이 쓴 파일을 새 구현이 읽는다 | 작성자 | 출력 계약을 바꾸지 않는 쪽이다. orch 전환이 같은 방식(`skills/orch/scripts/lib/py.ts`)으로 맞췄다 |
 | DECISION20 | argparse 가 주던 옵션 동작 | 긴 옵션의 고유 접두 줄임, `--opt=value`, 사용법 오류의 종료 코드 2 를 그대로 둔다. `--help` 문구는 뜻만 같고 글자는 바뀔 수 있다 | 작성자 | 저장소의 argparse 26곳이 `allow_abbrev=False` 없이 줄임을 받는다. orch 전환의 `skills/orch/scripts/lib/args.ts` 를 재사용한다. 도움말은 사람이 읽는 글이라 바이트 대조에서 뺀다 |
 | DECISION21 | 이행 뒤 새 설치 안내 | README 와 설치 명령은 새 이름(직접 실행하는 `.ts`)만 안내한다. 옛 이름 진입은 이미 설치한 쪽만 지킨다 | 작성자 | DECISION3 의 진입은 기간을 둔 호환이라, 새 설치자가 거기에 기대면 지울 때 함께 깨진다 |

@@ -18,7 +18,7 @@ export const QUEUE_GUIDE = `준비됨을 받은 뒤 머지 전 확인
   머지를 보류할 PR 은 Draft 로 둔다. 큐는 Draft 를 뺀다. Ready 로 바꾸고 다시 건다.
 머지 뒤
   큐가 끝나면 \`orch queue conflicts\` 를 부른다. 충돌과 합친 사본 검사(.orch/hooks/verify-merged.ts, 없으면 검사하지 않는다) 실패는 그 PR 을 만든 worker 가 base 를 merge 해 푼다.
-  FINISH-FAIL 이면 \`orch paths queue\` 폴더의 finish-<PR>.out 에서 이유를 보고 사용자에게 알린다. 정리는 \`orch cleanup --help\`.
+  FINISH-FAIL, REQUEST-OPEN 이면 \`orch paths queue\` 의 finish-<PR>.out 을 보고 사용자에게 알린다. 정리는 \`orch cleanup --help\`.
   앞 PR 이 머지되지 않고 닫혔으면 뒤 PR 을 띄우지 않고 사용자에게 알린다.
 `
 
@@ -59,7 +59,7 @@ export const RUN: HelpDoc = {
     ["--chain", "101,102. 앞 PR 이 머지돼야 뒤 PR 을 머지"],
     ["--stop-on-hold, --continue-on-hold", "첫 보류에서 멈춤, 다음 PR 로(기본)"],
     ["--check-timeout, --missing-timeout, --review-timeout", "분. 기본 60, 5, 20"],
-    ["--poll-min-sec, --poll-max-sec, --ci-expected-sec", "확인 간격 초. 기본 60, 300, 없음"],
+    ["--poll-min-sec, --poll-max-sec, --ci-expected-sec", "확인 간격 초. 기본 60, 300, 없음. 남은 체크가 2개 이하면 그 사이 20초마다 REST 로 본다"],
     ["--review-cap-ack", "이유. 재리뷰 상한 판정을 건너뜀. 사람이 판단했을 때만"],
     ["--declined-bot", "PR:지적ID:RunID:질문ID. 반영하지 않기로 한 지적. `orch queue gate --help`"],
     ["--allow-local", "PR:상태값:이유. 막힌 로컬 변경을 넘김. worker 는 못 씀. 보통은 그 worker 의 push 를 기다린다. 워크트리의 diff 나 worker 에게 버려도 된다고 확인했을 때만 쓴다"],

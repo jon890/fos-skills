@@ -10,8 +10,9 @@
 | REQ2 | PR2. 판단은 순수 함수 `core/test-times.ts` 의 `judge` 가 한다. 루프 단계가 결과를 보드 항목 `test-speed-slow` 하나에 모은다. 항목이 없으면 `wait` 로 만들고, `wait` 면 목록을 바꾸고, `doing` 처럼 `wait` 도 `done` 도 아닌 항목은 맡은 쪽의 줄을 지키려고 건드리지 않으며, 닫혔으면 닫은 뒤의 기록만으로 다시 판단해 다시 연다(아래 "보드 항목과 알림") |
 | REQ3 | PR2. 같은 루프 단계가 주 1회 상위 10개를 `TEST-TIMES-WEEKLY` 알림으로 주 Run 에 보낸다. 보낸 시각은 `state/test-times-notified.json` 의 `weekly_at` 이 갖는다. 보드 항목은 만들지 않는다 |
 | REQ4 | PR2. 저장소 설정의 새 절 `test_times` 가 기준값과 CI 위치를 갖는다. 키가 없으면 스펙 DECISION3 의 기본값을 쓴다. 절이 없으면 루프 단계가 아무것도 하지 않는다 |
-| REQ5 | PR3. 새 스킬 `skills/test-speed/` 가 찾기(기록 조회 명령), 원인 분류 표, 고치는 방법, 확인 기준을 갖는다. 도구별 차이(node 실행기, Gradle, Playwright)는 references 의 도구별 절로 나눈다 |
-| REQ6 | PR3. 스킬의 확인 기준 절이 REQ6 세 조건과 PR 본문 목록 형식을 정한다. 하위 명령별 확인이 남았는지는 이 저장소 전용 점검 명령 `scripts/test-runner/check-subcommand-tests.ts` 로 확인한다. 진입점 모듈(`bin/orch.ts`)에서 import 한 함수의 호출과, 옮기는 동안 남은 자식 프로세스 호출(스크립트 경로, `bin/orch.ts <하위 명령>`)을 정적으로 모아 `skills/orch/scripts/lib/commands.ts` 의 명령 표로 하위 명령에 대응시킨 뒤, 확인이 0 개인 하위 명령을 `ZERO`, 자식 프로세스 확인만 있는 하위 명령을 `PROCESS-ONLY` 줄로 낸다(DECISION20, 2026-12-14). 새 테스트가 프로세스를 띄우는 것은 `scripts/test-runner/check-no-process-tests.ts` 가 허용 목록과 대조해 막는다. 정적 분석이라 근사치이고 세는 규칙은 그 파일 머리 주석이 소유한다. 다른 저장소는 references 의 도구별 절이 같은 기준을 직접 세는 법을 준다 |
+| REQ5 | 전후 비교는 `orch test-times bench`(`skills/orch/scripts/test-times/bench.ts`)가 한다. 기준 커밋의 복사본과 지금 작업 폴더에서 같은 명령을 번갈아 돌린다. 받는 인자와 출력은 그 파일의 머리 주석이 소유한다. 명령 표의 행은 `--` 뒤 명령을 그대로 넘기고 문맥 인자를 채우지 않아, orch 를 설정하지 않은 저장소에서도 돈다 |
+| REQ6 | 비교 명령은 결과 끝에, 느린 테스트 보드 항목은 첫 줄에 동작을 바꾸지 않는 것과 줄인 확인을 PR 에 적는 것을 한 줄로 안내한다. 하위 명령별 확인이 남았는지는 이 저장소 전용 점검 명령 `scripts/test-runner/check-subcommand-tests.ts` 로 확인한다. 진입점 모듈(`bin/orch.ts`)에서 import 한 함수의 호출과, 옮기는 동안 남은 자식 프로세스 호출(스크립트 경로, `bin/orch.ts <하위 명령>`)을 정적으로 모아 `skills/orch/scripts/lib/commands.ts` 의 명령 표로 하위 명령에 대응시킨 뒤, 확인이 0 개인 하위 명령을 `ZERO`, 자식 프로세스 확인만 있는 하위 명령을 `PROCESS-ONLY` 줄로 낸다(DECISION20, 2026-12-14). 새 테스트가 프로세스를 띄우는 것은 `scripts/test-runner/check-no-process-tests.ts` 가 허용 목록과 대조해 막는다. 정적 분석이라 근사치이고 세는 규칙은 그 파일 머리 주석이 소유한다 |
+| REQ11 | `skills/test-speed/` 와 매니페스트의 항목을 지운다. 보드 항목과 도움말은 `orch test-times bench` 를 가리키고, 알림은 스킬을 가리키지 않는다. 보드 항목 id `test-speed-slow` 는 그대로 둔다 |
 | REQ7 | PR1. 실행기 `scripts/run-tests.ts` 에 `--changed`(기준은 `--base REF`, 기본 `origin/main`)를 더한다. 바뀐 파일을 import 관계와 경로 참조로 거슬러 영향받는 테스트를 고른다. 고르는 로직은 새 모듈 `scripts/test-select.ts` 가 갖는다 |
 | REQ8 | PR1. 공통 지시서 틀은 모든 저장소가 함께 쓰고 검증 줄은 `{{VERIFY_CMD}}` 자리표시자라 바꾸지 않는다(스펙 DECISION5). 이 저장소에 채워 둔 사본(orch 루트 `specs/spec-common.md`, git 밖)의 검증 줄 값은 `sync-common` 이 고치지 않으므로, PR1 머지 뒤 코디네이터가 그 줄을 `node scripts/run-tests.ts --changed` 로 직접 고친다. PR1 본문에 이 후속 일을 적고, 코디네이터는 고친 뒤 `orch spec lint` 로 사본을 확인한다. `docs/contributing.md` 의 검증 안내도 PR1 에서 같은 기준으로 바꾼다 |
 | REQ9 | PR2. 결과 파일 해석을 형식별 함수(`parseRunTestsSummary`, `parseJunit`)로 나눈다. 설정 `test_times.format` 이 `run-tests` 나 `junit` 을 고른다. 끊긴 실행 판정과 전체 시간의 뜻은 형식마다 아래 "CI 조회" 가 정한다 |
@@ -26,10 +27,10 @@
   - `core/test-times.ts`: 결과 파일 해석, 기록 줄의 꼴, 중앙값과 기준 판단, 주간 상위 목록. 파일과 네트워크를 만지지 않는다.
   - `lib/test-times.ts`: 기록 파일 읽기, 쓰기, 지우기(잠금은 orch 루트 파일 관례인 `modules/file-lock.ts` 의 `withFileLock`), CI 실행과 artifact 조회(`gh`), 보드 항목 고치기(`board.ts set`).
   - `loop/steps/test-times.ts`: 틱마다 부르되 30분에 한 번만 조회하는 단계. 상주 루프 머리 주석의 "틱" 목록 맨 끝에 둔다. 이 틱에 GitHub 연결이 끊겼으면 건너뛰고 다음 틱이 다시 한다.
-  - `test-times/orch-test-times.ts`: 사람과 스킬이 부르는 CLI. `record` 는 결과 파일을 기록에 더하고(`--source local` 은 실행기가, `--source ci --run-id` 는 사람이 부른다. `--probe` 는 맥 상태만 JSON 한 줄로 낸다), `top [--limit N]` 은 최근 중앙값 상위 목록을 내고, `check` 는 `judge` 결과를 낼 뿐 보드와 알림은 건드리지 않는다(루프와 같은 판단을 사람이 미리 보는 용도). `lib/commands.ts` 의 명령 표에 행을 더한다. `check` 가 낸 `TEST-TIMES-SLOW`, `TEST-TIMES-OK`, `TEST-TIMES-PENDING` 과 `top` 이 낸 `TEST-TIMES-NONE` 은 이 CLI 의 출력 줄이다.
-- **고치는 방법(PR3)** 은 새 스킬 `test-speed` 가 소유한다. 스킬은 기록을 `orch test-times top` 으로만 읽고 기록 파일의 꼴을 알지 않는다. orch 가 없는 저장소에서는 도구가 낸 결과 파일을 직접 받는 길을 references 에 둔다.
+  - `test-times/orch-test-times.ts`: 사람과 worker 가 부르는 CLI. `record` 는 결과 파일을 기록에 더하고(`--source local` 은 실행기가, `--source ci --run-id` 는 사람이 부른다. `--probe` 는 맥 상태만 JSON 한 줄로 낸다), `top [--limit N]` 은 최근 중앙값 상위 목록을 내고, `check` 는 `judge` 결과를 낼 뿐 보드와 알림은 건드리지 않는다(루프와 같은 판단을 사람이 미리 보는 용도). `lib/commands.ts` 의 명령 표에 행을 더한다. `check` 가 낸 `TEST-TIMES-SLOW`, `TEST-TIMES-OK`, `TEST-TIMES-PENDING` 과 `top` 이 낸 `TEST-TIMES-NONE` 은 이 CLI 의 출력 줄이다.
+- **전후 비교** 는 orch 의 `test-times/bench.ts` 가 소유한다. 기록 파일을 읽거나 쓰지 않는다. 고치는 방법(원인 분류, 확인 기준)은 따로 문서로 두지 않는다(스펙 DECISION23).
 
-의존 방향은 스킬 → orch CLI → `lib` → `core` 다. 실행기는 orch 가 있을 때만 `orch test-times record` 를 부르고, 없거나 실패해도 테스트 결과와 종료 코드를 바꾸지 않는다.
+의존 방향은 orch CLI → `lib` → `core` 다. 실행기는 orch 가 있을 때만 `orch test-times record` 를 부르고, 없거나 실패해도 테스트 결과와 종료 코드를 바꾸지 않는다.
 
 ## 인터페이스와 데이터
 
@@ -42,8 +43,9 @@
   - `join(ROOT, 'skills', 'orch', ...)` 처럼 조각으로 나눈 경로는 같은 호출 안의 문자열 조각을 `/` 로 이어 한 번 더 확인한다.
   - 템플릿 문자열의 앞 고정 부분(`../scripts/${name}.ts` 의 `../scripts/`)은 폴더 참조다. 그 폴더 아래 파일이 바뀌면 고른다. 참조하는 파일의 조상 폴더(`..`, 저장소 루트)는 빼고 센다. 스킬 전체를 끌어오지 않게 하려는 것이다.
   - `join(SCRIPTS_DIR, 'dooray-preview', 'generate.ts')` 처럼 앞 조각이 변수라 어디에도 맞지 않는 후보는 같은 패키지(`skills/<이름>/` 같은 폴더) 안에서 끝이 같은 파일로 맞춘다. 끝 맞추기와 폴더 참조는 `tests/` 아래 파일에서만 센다. 제품 모듈의 명령 표처럼 스크립트 이름을 늘어놓은 파일을 거치면 그 모듈을 import 하는 테스트가 모두 골라지기 때문이다(2026-12-06 측정: 문서 한 파일 변경에 272개).
+  - 배포하는 폴더(`skills/`, `export-only-skills/`, `extensions/`, `modules/`)의 제품 모듈이 저장소 루트 기준으로 적은 문서(`.md`) 경로는 참조로 세지 않는다(DECISION12). 그 파일의 폴더 기준으로 적은 문서와, `scripts/` 와 `.claude/` 의 도구가 적은 문서는 센다.
   - 그래도 놓친 참조(폴더를 통째로 훑는 문서 테스트처럼 파일을 이름으로 가리키지 않는 경우, 변수로 다른 스킬 폴더를 가리킨 뒤 조각을 붙이는 경로)는 CI 가 받친다.
-- 고르기: 바뀐 파일에서 역방향으로 이르는 `tests/**/*.spec.ts` 를 모은다. 바뀐 파일 자체가 테스트면 넣는다. 이름 바꾸기는 지우기와 더하기로 센다. 지운 파일은 옛 경로를 참조하던 파일을 지금 트리에서 찾는다.
+- 고르기: 바뀐 파일에서 역방향으로 이르는 `tests/**/*.spec.ts` 를 모은다. 바뀐 파일 자체가 테스트면 넣는다. 이름 바꾸기는 지우기와 더하기로 센다. 지운 파일은 옛 경로를 참조하던 파일을 지금 트리에서 찾는다. 문서에서 출발한 길은 테스트 파일에서 멈춘다(DECISION13). 코드가 함께 바뀌면 코드에서 출발한 길은 따로 끝까지 따라간다.
 - 명령 이름이나 경로로 실행 중에 스크립트를 불러오는 테스트는 `test-select.ts` 의 `STRUCTURAL_CHECKS` 에 그 명령 경로를 등록한다. 부하나 후보 수 때문에 직접 관련 테스트만 실행할 때도 이 검사를 실행한다. 공통 지시서의 명령 검사와 진입점을 거쳐 실제 명령을 부르는 테스트가 여기 든다.
 - 기록한 입력으로 명령을 돌리는 고정 출력 검사는 `test-select.ts` 의 `RECORDED_CHECKS` 에 기록 폴더를 등록한다. 테스트와 기록의 `script` 칸에 적힌 명령에서 import 를 따라가, 거기서 불러오는 파일이나 기록이 바뀌면 직접 관련 테스트로 고른다. 타입만 가져오는 import 는 따라가지 않는다. 폴더 이름을 등록하지 않는 것은 모듈을 옮기거나 새로 만들 때 목록에서 빠지기 때문이다.
 - 실행 설정: 바뀐 파일이 `package.json`, `package-lock.json`, `tsconfig*.json`, `scripts/run-tests.ts`, `scripts/run-tests-reporter.ts`, `scripts/test-select.ts` 가운데 하나면 전체를 돈다(스펙 DECISION4). 이 목록은 `test-select.ts` 의 `RUNTIME_FILES` 와 `tsconfig*.json` 패턴이 소유한다.
@@ -89,7 +91,7 @@
 
 ### 보드 항목과 알림
 
-- 항목 id 는 `test-speed-slow` 하나다. 제목은 `느린 테스트 줄이기`, 하위 줄은 파일마다 `<경로> 중앙값 <초>s (<넘은 기준>)` 이고 첫 줄에 `test-speed 스킬로 원인을 분류하고 줄인다` 를 둔다.
+- 항목 id 는 `test-speed-slow` 하나다. 제목은 `느린 테스트 줄이기`, 하위 줄은 파일마다 `<경로> 중앙값 <초>s (<넘은 기준>)` 이고 첫 줄은 "동작을 바꾸지 않고 줄인다. 전후 시간은 `orch test-times bench` 로 재고, 빼거나 줄인 확인은 PR 에 적는다" 다.
 - 하위 줄에 전체 기준을 넘었으면 `전체 중앙값 <초>s (<넘은 기준>)` 한 줄을 파일 줄 앞에 둔다.
 - 결과가 비었으면 항목을 건드리지 않는다.
 - 보드 파일이 없으면 아무것도 하지 않는다.
@@ -114,14 +116,6 @@
 
 - shard job 의 "Upload test logs" 와 별도로 `test-times-<shard>` artifact 를 `if: ${{ !cancelled() }}` 로 늘 올린다. 내용은 `summary.txt` 하나, 보관 14일이다. 루프가 30분마다 가져가므로 14일이면 루프가 며칠 꺼져 있어도 잃지 않는다.
 
-### test-speed 스킬(PR3)
-
-- `SKILL.md`: 목표, 단계(찾기 → 분류 → 고치기 → 확인), 범위 밖(동작 변경, CI 구성).
-- `references/causes.md`: 원인 분류 표. 자식 프로세스로 명령 전체 띄우기, 임시 git 저장소 준비 반복, 시간 대기와 폴링, 직렬로 도는 큰 묶음, 무거운 fixture, 외부 도구 호출. 분류마다 알아보는 방법과 고치는 방법(준비 작업 공유, 대역, 판단 함수 꺼내기)을 둔다.
-- `references/checks.md`: 확인 기준. 동작 불변, 빼거나 줄인 확인 항목 목록의 PR 본문 꼴, 하위 명령마다 자식 프로세스 확인 하나.
-- `references/tools.md`: node 실행기, Gradle(`--profile`, JUnit XML), Playwright(JSON, JUnit reporter)에서 파일별 시간을 얻는 법과 기록이 없을 때 직접 재는 법.
-- 스킬 구조는 `skill-creator` 와 `~/.claude/references/skill-structure.md` 를 따르고, 공용 스킬이면 `skill-sync.md` 대로 목록에 올린다.
-
 ## 실패와 일관성
 
 - 기록 파일은 루프와 로컬 실행기가 함께 쓴다. `withFileLock` 잠금 안에서 읽고, 8주 지난 줄을 지우고, 더해 임시 파일로 바꾼다.
@@ -137,7 +131,7 @@
 - REQ8: `docs/contributing.md` 의 바뀐 검증 안내는 리뷰로 본다. 이 저장소 지시서 사본의 검증 줄은 머지 뒤 코디네이터가 고치고, 다음에 띄운 worker 지시서에 `--changed` 줄이 들어갔는지로 확인한다.
 - REQ1, REQ9, REQ10: `core/test-times.ts` 해석 함수에 실제 `summary.txt` 와 Gradle, Playwright JUnit XML 표본을 넣는 단위 테스트, `lib/test-times.ts` 는 임시 폴더에서 8주 지우기와 중복 `run` 무시를 본다.
 - REQ2, REQ3, REQ4: `judge` 의 단위 테스트(기록 2회, 3회, 4주 전 4회와 5회, 기준값 설정, 닫은 시각 뒤 기록만 보기). 루프 단계는 `gh` 와 보드 명령을 대역으로 바꾼 테스트로 항목 만들기, `wait` 목록 바꾸기, `doing` 건드리지 않기, 닫힌 항목 다시 열기, 7일 간격 주간 알림을 본다. CI workflow 변경은 `scripts/tests/ci-workflow.spec.ts` 를 함께 고친다.
-- REQ5, REQ6: 스킬 문서 검사(`claude plugin test .`)와 스킬의 점검 명령 단위 테스트. 실제 개선 작업은 보드 일로 따로 하며 그 PR 에서 확인 기준을 쓴다.
+- REQ5, REQ6, REQ11: `test-times/bench.spec.ts` 가 가짜 git 과 가짜 실행으로 표, 요약 줄, 종료 코드, 안내 줄과 진입점이 `test-times bench` 를 찾아 부르는 것을 본다. 스킬 목록은 `claude plugin test .` 로 본다.
 - 인수 확인: PR2 머지 뒤 main CI 가 3회 돈 다음 `orch test-times top` 이 파일 목록을 내고, 기준을 넘는 파일이 있으면 보드에 `test-speed-slow` 가 생기는지 본다.
 
 ## 다른 기능의 규칙 변경
@@ -166,3 +160,5 @@
 | DECISION9 | 닫힌 항목을 다시 여는 기준 | 닫은 시각 뒤의 CI 기록만으로 다시 판단한다 | 작성자 | 중앙값이 닫기 전 기록을 품고 있어 그대로 보면 닫자마자 다시 열린다. 스펙 DECISION19 의 뜻(고친 뒤에도 느리면 다시 올린다)을 지킨다 |
 | DECISION10 | 루프가 보드 목록을 고치는 때 | `wait` 항목만 고치고 `doing` 은 건드리지 않는다 | 작성자 | `set --detail` 이 하위 줄 전체를 바꿔 맡은 worker 의 단계 줄을 지운다 |
 | DECISION11 | JUnit 형식의 전체 시간 | testsuite 시간의 합을 쓰고 기준값은 저장소 설정으로 맞춘다 | 작성자 | 결과 파일에 shard 의 실제 걸린 시간이 없다. job 시간은 설치와 준비가 섞여 테스트 시간이 아니다 |
+| DECISION12 | 제품 모듈이 적은 문서 이름 | 배포하는 폴더의 제품 모듈이 루트 기준으로 적은 문서 경로는 참조로 세지 않는다 | 작성자 | 이 모듈은 설치돼 다른 저장소에서 돌고, 적힌 이름은 그 저장소에서 찾을 파일이다. `docs/contributing.md` 하나를 바꾸면 테스트가 463개 골라졌다(2026-12-24 측정). 파일 이름을 예외로 적으면 새 목록이 생길 때마다 빠진다 |
+| DECISION13 | 문서에서 출발한 길이 멈추는 곳 | 테스트 파일에서 멈춘다 | 작성자 | 문서 내용은 그것을 읽는 테스트의 결과만 바꾼다. 테스트를 이름이나 폴더로 가리키는 실행기와 구조 검사를 거치면 DECISION12 뒤에도 190개가 남았다(2026-12-24 측정) |

@@ -3,6 +3,7 @@
 // 플러그인 스킬은 체크아웃이 아니라 설치 캐시의 복사본이 실행된다. 캐시가 옛 커밋이면
 // 문서가 부르는 스크립트(`spec-line.ts` 같은 것)가 없어 그 단계를 건너뛰게 된다.
 // 갱신 명령을 보여 주는 것까지만 하고 갱신은 하지 않는다. 다른 세션이 같은 캐시를 쓰고 있을 수 있다.
+// 상주 루프가 갱신할 설치본이면 명령도 보이지 않는다(아래 「설치본 판정」).
 //
 // Node 버전은 여기서 보지 않는다. 타입 제거를 지원하지 않는 낮은 node 는 이 파일을 읽지 못하고 ERR_UNKNOWN_FILE_EXTENSION 으로 죽는다.
 // 그래서 SKILL.md 가 부르는 `orch doctor` 의 실행기(플러그인 루트 bin/orch, CommonJS)가 먼저 버전을 보고 낮으면 NODE-TOO-OLD 를 낸다.
@@ -29,6 +30,9 @@
 //     설치 경로가 이 꼴이 아니거나 버전 폴더의 설치 기록을 찾지 못하면 비교하지 않는다.
 //     (`--plugin-dir` 로 체크아웃을 실은 경우도 비교하지 않는다.)
 //     원본을 읽지 못하면(오프라인) 비교하지 않고 SKIP-VERSION 을 낸다. 스킬을 여는 일을 막지 않는다.
+//     낡은 설치본을 상주 루프가 갱신할 예정이면(loop/plugin-auto-update.ts 의 「갱신 예정」) STALE 줄 끝에 `자동갱신` 을 붙이고,
+//     갱신 명령 줄을 내지 않으며 종료 코드를 바꾸지 않는다. 사람이 할 일이 없는 것을 실패로 내면 코디네이터가 사용자에게 알린다.
+//     자동 갱신 대상이 아닌 플러그인, 갱신을 켠 상주 루프가 없는 때, 갱신이 실패한 때는 갱신 명령을 내고 종료 코드 1 이다.
 //
 // 스크립트 판정:
 //     SKILL.md 와 그 아래 .md 에서 `$SKILL_DIR/scripts/<이름>` 과 상대 링크 `](scripts/<이름>)`, `](../scripts/<이름>)` 를 읽는다.
@@ -194,6 +198,10 @@
 //     끊긴 시각은 heldSince, 없으면 worker-show 의 dispatch.completedAt 이다. 둘 다 없으면 내지 않는다.
 //     자동으로 지우지 않는다(사용자 결정 2026-11-20. 쉬던 worker 는 다음 날 오전까지 기다리기도 한다). 경고라 종료 코드를 바꾸지 않는다.
 //     --run 을 주면 그 Run 의 행만 본다. worker-list 를 읽지 못하면 내지 않는다(--run 이 있으면 worker 판정의 SKIP-WORKERS 가 알린다)
+//     남김 표시(orch cleanup keep)한 워크트리는 내지 않는다
+// 주인 없이 남은 것 판정:
+//     루프가 적은 orphans.json(lib/cleanup/orphan-record.ts)에서 남은 작업이 24시간 넘게 있는 것과 지울 예정인 것을 ORPHAN-KEPT 로 낸다.
+//     남김 표시한 경로, KEPT-LOST 로 낸 경로, 사라진 경로는 뺀다. 경고라 종료 코드를 바꾸지 않는다
 //
 // session-resume 이벤트(--run 을 줄 때, lib/coordinator/events.ts 머리 주석의 「이벤트별 필드」):
 //     loop_alive  --repo 의 주 checkout 에서 상주 루프가 살아 있는지(lib/coordinator/loop.ts 의 loopStatus).
@@ -214,6 +222,7 @@
 //     SSH-SOCKET-UPDATED <워크트리> <새 경로>, SSH-SOCKET-UPDATE-FAIL <워크트리> <이유>   --apply 또는 loop start 의 갱신 결과
 //     OK-VERSION <sha>                           설치본이 원본과 같거나 그 스킬이 바뀌지 않았다
 //     STALE <설치 sha> <원본 sha>                설치본이 낡았다. 다음 줄에 갱신 명령이 온다
+//     STALE <설치 sha> <원본 sha> 자동갱신        설치본이 낡았지만 상주 루프가 갱신한다. 갱신 명령이 오지 않고 종료 코드를 바꾸지 않는다
 //     SKIP-VERSION <이유>                        비교하지 않았다
 //     MISSING <문서>:<줄> <경로>                 문서가 부르는 스크립트가 없다
 //     OK-SCRIPTS <개수>                          문서가 부르는 스크립트가 모두 있다
@@ -236,6 +245,7 @@
 //     WORKER-STATE <dispatch> <상태> <근거>       --run 의 살아 있는 dispatch 가운데 user_owned 로 표시된 것의 판정(위 「worker 판정」)
 //     SKIP-WORKERS <이유>                         worker 판정을 하지 못했다
 //     KEPT-LOST <경로> <dispatch> <끊긴 시각>      끊긴 worker 로 남긴 워크트리가 하루 넘게 있다(위 「남긴 끊긴 worker 판정」). 다음 줄에 직접 정리 명령이 온다
+//     ORPHAN-KEPT <경로|branch:이름> <처음 본 시각> 주인 없이 남은 워크트리나 브랜치다(위 「주인 없이 남은 것 판정」). `ORPHAN-KEPT 확인 불가: <이유>` 는 판정을 막는 파일이다
 //     DISTRIBUTE-CONFIG <이유>                   분배를 켠 저장소인데 분배 설정이나 경계 설정이 틀려 넘기지 못한다. 종료 코드에는 영향이 없다
 //     NIGHT-LOG <날짜,...> [지식묶음]           처리하지 않은 밤사이 기록이나 아침 지식 묶음 할 일(lib/records/knowledge-due.ts)이 있다. 다음 줄에 orch night morning 이 온다. 사람 없는 원격 인스턴스는 내지 않는다. 종료 코드에는 영향이 없다
 //     NIGHT-BROKEN <경로> <이유>                 꼴이 깨졌거나 읽지 못한 처리할 밤사이 기록. 고친 뒤 orch night morning 을 돌린다. 종료 코드에는 영향이 없다
@@ -267,8 +277,8 @@
 // 짧은 출력(진입점의 orch doctor, lib/output.ts): 판정 줄과 그 뒤 들여 쓴 고칠 줄(고칠 명령, 새 꼴, 명령)만 낸다. `  안내:` 줄은 --full 이다.
 //
 // 종료 코드:
-//     0  STALE, MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, LEGACY-REVIEW-KEY, REVIEW-CI-UNSET, DRAFT-CI-RETIRED, RETIRED-TEXT, HANDOFF-RETIRED, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, FEEDBACK-HELD, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, NIGHT-LOG, NIGHT-BROKEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
-//     1  STALE, MISSING, UNANSWERED 나 INVALID-CONFIG 가 있다
+//     0  STALE(`자동갱신` 은 있을 수 있다), MISSING, UNANSWERED, INVALID-CONFIG 가 없다(SKIP, UNKNOWN-HOOK, PLUGIN-PATH-MISSING, LOOP-DEAD, LOOP-STALE, WAIT-STALE, WORKER-STATE, KEPT-LOST, ORPHAN-KEPT, LEGACY-REVIEW-KEY, REVIEW-CI-UNSET, DRAFT-CI-RETIRED, RETIRED-TEXT, HANDOFF-RETIRED, PRIVATE-WORDS-MISSING, DISTRIBUTE-CONFIG, DISTRIBUTE-INSTANCE-SKIPPED, FEEDBACK-OPEN, FEEDBACK-OPEN-DELEGATED, FEEDBACK-HELD, QUEUE-STUCK, BOARD-FEATURE-MISSING, STUDY-OPEN, NIGHT-LOG, NIGHT-BROKEN, ORCA-SHAPE, CODEX-OUTDATED, CODEX-HOOK-TRUST-ARG-MISSING, HOOK-*(HOOK-FAIL 포함), CLI-*(CLI-DEPS-MISSING 포함), OLD-CALL, DIRECT-PATH, WAIT-READER 줄은 있을 수 있다)
+//     1  `자동갱신` 이 아닌 STALE, MISSING, UNANSWERED 나 INVALID-CONFIG 가 있다
 //     2  사용법 오류
 //
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
@@ -303,6 +313,9 @@ import { distributePlan } from "../lib/distribution/distribute.ts"
 import type { Config } from "../lib/config.ts"
 import { fire, unknownHandlers } from "../lib/coordinator/events.ts"
 import { isFile, real, realPath } from "../lib/fs.ts"
+import { peekFollowups } from "../lib/advance/followups.ts"
+import { GRACE_MS, loadEntries } from "../lib/cleanup/orphan-record.ts"
+import { lockedWorktrees } from "../cleanup/steps/shared.ts"
 import { defaultBase, git as repoGit, mainCheckout } from "../lib/git.ts"
 import { orchContext } from "../lib/bundle.ts"
 import { fragmentDoctorLines } from "../lib/setup/shared-fragments.ts"
@@ -321,6 +334,7 @@ import { ageSeconds, closedReason, snapshot } from "../lib/coordinator/questions
 import { waiterPids as findWaiters } from "../lib/coordinator/waiters.ts"
 import { missingRowKeys, workerRows, worktreePaths } from "../lib/worker/workers.ts"
 import { orcaJson } from "../lib/orca.ts"
+import { willSelfUpdate } from "../loop/plugin-auto-update.ts"
 import { senderOf } from "../core/message-fields.ts"
 import { remoteSender } from "../lib/distribution/handoff-records.ts"
 import { environmentPeers, loadMachinePolicy, loadRepoConfig, machinePolicyPath, repoConfigPath, repoIdentity } from "../lib/distribution/multi-mac-policy.ts"
@@ -401,7 +415,20 @@ function marketplaceClone(plugins: string, marketplace: string): string | null {
   }
 }
 
-function checkVersion(skillDir: string, remote: string | undefined, branch: string, configDir: string): Checked {
+// 머리 주석의 「설치본 판정」. 낡은 설치본을 상주 루프가 갱신할 예정이면 참이다
+function loopWillUpdate(skillDir: string, repo: string): boolean {
+  const config = readConfigFile(repo).value
+  const auto = isObject(config) && isObject(config.plugin) ? config.plugin.auto_update : undefined
+  let loopHere = false
+  if (auto === undefined || auto === true) {
+    // alive_at 이 오래돼도 루프 프로세스가 살아 있으면(recheck) 잠에서 깬 것이라 다음 틱에 갱신한다
+    const loop = loopStatus(repo, Date.now())
+    loopHere = loop.alive || loop.recheck === true
+  }
+  return willSelfUpdate(bundleRoot(skillDir), loopHere)
+}
+
+function checkVersion(skillDir: string, remote: string | undefined, branch: string, configDir: string, selfUpdates: () => boolean): Checked {
   const layout = installLayout(skillDir, true)
   if (!layout) return { lines: [`SKIP-VERSION 설치 캐시가 아니다: ${skillDir}`], code: 0 }
   const [plugins, marketplace, plugin, folder] = layout
@@ -445,8 +472,10 @@ function checkVersion(skillDir: string, remote: string | undefined, branch: stri
       if (upstream.code === 0 && upstream.out === current) return { lines: [`OK-VERSION ${installed}`], code: 0 }
     }
   }
+  const stale = `STALE ${installed} ${latest.slice(0, 12)}`
+  if (selfUpdates()) return { lines: [`${stale} 자동갱신`], code: 0 }
   return {
-    lines: [`STALE ${installed} ${latest.slice(0, 12)}`, `  claude plugin marketplace update ${marketplace}`, `  claude plugin update ${plugin}@${marketplace}`],
+    lines: [stale, `  claude plugin marketplace update ${marketplace}`, `  claude plugin update ${plugin}@${marketplace}`],
     code: 1,
   }
 }
@@ -1254,12 +1283,19 @@ function checkWorkers(runId: string, repo: string): string[] {
 
 // 머리 주석의 「남긴 끊긴 worker 판정」. now 는 테스트가 바꾼다
 export function checkHeldWorktrees(runId: string | null, repo: string, now = Date.now()): string[] {
+  const marks = lockedWorktrees(repo)
+  const shown = new Set<string>()
+  const lost = heldLost(runId, repo, now, (path) => marks?.has(path) === true, shown)
+  return [...lost, ...orphanLines(repo, now, (path) => marks?.has(path) === true || shown.has(path))]
+}
+
+function heldLost(runId: string | null, repo: string, now: number, marked: (path: string) => boolean, listed: Set<string>): string[] {
   const got = workerRows(runId, { timeoutMs: WORKERS_TIMEOUT_MS })
   if (!got.ok) return []
   const lines: string[] = []
   for (const path of new Set(worktreePaths(repo).values())) {
     const target = realPath(path)
-    if (target === realPath(repo)) continue
+    if (target === realPath(repo) || marked(target)) continue
     const rows = got.rows.filter((row) => {
       const id = String(isObject(row.resource) ? (row.resource.worktreeId ?? "") : "")
       const at = id.indexOf("::")
@@ -1275,10 +1311,39 @@ export function checkHeldWorktrees(runId: string | null, repo: string, now = Dat
     }
     if (since === null || now - since <= HELD_NOTICE_MS) continue
     const run = typeof held.row.runId === "string" && held.row.runId ? held.row.runId : runId
+    listed.add(target)
     lines.push(
       `KEPT-LOST ${path} ${held.dispatch} ${new Date(since).toISOString().replace(/\.\d{3}Z$/, "Z")}`,
       `  고칠 명령: ${orchWord()} cleanup sweep --repo ${shQuote(repo)}${run ? ` --run ${shQuote(run)}` : ""} --remove-kept ${shQuote(path)} --apply`,
       `  안내: 다시 띄우려면 ${orchWord()} worker resume --dispatch ${shQuote(held.dispatch)}. 다시 띄우지 않을 것이면 위 명령으로 지운다`,
+    )
+  }
+  return lines
+}
+
+// 머리 주석의 「주인 없이 남은 것 판정」. skip 은 남김 표시했거나 KEPT-LOST 로 이미 낸 경로다
+function orphanLines(repo: string, now: number, skip: (path: string) => boolean): string[] {
+  const lines: string[] = []
+  try {
+    peekFollowups(repo)
+  } catch (e) {
+    lines.push(`ORPHAN-KEPT 확인 불가: ${(e as Error).message}`, "  안내: 그 파일을 확인해 내용을 되살리거나 치운 뒤 다시 본다. 그동안 주인 없는 것은 지우지 않는다")
+  }
+  let entries: ReturnType<typeof loadEntries>
+  try {
+    entries = loadEntries(repo)
+  } catch (e) {
+    return [...lines, `ORPHAN-KEPT 확인 불가: ${(e as Error).message.split("\n")[0]}`]
+  }
+  for (const [key, entry] of Object.entries(entries)) {
+    if (entry.path && (skip(entry.path) || !existsSync(entry.path))) continue
+    const waited = entry.verdict === "notify" && entry.first_seen !== undefined && now - Date.parse(entry.first_seen) > GRACE_MS
+    if (!waited && !entry.would_delete_at) continue
+    const name = entry.path ?? entry.branch ?? key.replace(/^branch:/, "")
+    lines.push(
+      `ORPHAN-KEPT ${entry.path ?? key} ${entry.first_seen}`,
+      `  고칠 명령: ${orchWord()} cleanup discard ${shQuote(name)} --repo ${shQuote(repo)}`,
+      `  안내: ${entry.verdict === "delete" ? "지워도 되는 상태라 지울 예정이다" : entry.reasons.join(", ")}. 위 명령은 사라질 것만 보인다${entry.path ? `. 남기려면 ${orchWord()} cleanup keep ${shQuote(entry.path)} --reason <이유>` : ""}`,
     )
   }
   return lines
@@ -1542,7 +1607,7 @@ async function executeMain(argv: string[]): Promise<number> {
   const runId = values.run ?? null
 
   const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")
-  const version = values["skip-version"] ? { lines: [], code: 0 } : checkVersion(skillDir, values.remote, values.branch as string, configDir)
+  const version = values["skip-version"] ? { lines: [], code: 0 } : checkVersion(skillDir, values.remote, values.branch as string, configDir, () => loopWillUpdate(skillDir, repo))
   const scripts = checkScripts(skillDir)
   const { lines: installLines } = checkInstallPaths(configDir)
   const { schema, problem: schemaProblem } = await loadSchema()

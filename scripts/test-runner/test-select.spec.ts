@@ -274,6 +274,42 @@ describe("select", { concurrency: true }, () => {
     assert.deepEqual(pick(root, base).tests, [])
   })
 
+  test("배포하는 제품 모듈이 루트 기준으로 늘어놓은 문서 이름으로는 고르지 않고, 문서를 읽는 테스트와 저장소 도구의 테스트는 고른다", () => {
+    const { root, base } = repo({
+      "docs/guide.md": "# guide\n",
+      "skills/o/references/own.md": "# own\n",
+      "skills/o/scripts/lib/names.ts": 'export const READ_FIRST = ["README.md", "docs/guide.md"];\n',
+      "skills/o/scripts/lib/names.spec.ts": 'import "./names.ts";\n',
+      "skills/o/scripts/lib/own.ts": 'const OWN = new URL("../../references/own.md", import.meta.url);\n',
+      "skills/o/scripts/lib/own.spec.ts": 'import "./own.ts";\n',
+      "scripts/docs/check.ts": 'const GUIDE = "docs/guide.md";\n',
+      "scripts/docs/check.spec.ts": 'import "./check.ts";\n',
+      "skills/o/tests/reader.spec.ts": 'readFileSync("docs/guide.md");\n',
+    })
+    write(root, "docs/guide.md", "# guide 2\n")
+    assert.deepEqual(pick(root, base).tests, ["scripts/docs/check.spec.ts", "skills/o/tests/reader.spec.ts"])
+    git(root, "checkout", "-q", "--", ".")
+    write(root, "skills/o/references/own.md", "# own 2\n")
+    assert.deepEqual(pick(root, base).tests, ["skills/o/scripts/lib/own.spec.ts"])
+    git(root, "checkout", "-q", "--", ".")
+    write(root, "skills/o/scripts/lib/names.ts", "export const READ_FIRST = [];\n")
+    assert.deepEqual(pick(root, base).tests, ["skills/o/scripts/lib/names.spec.ts"])
+  })
+
+  test("문서에서 출발하면 문서를 읽는 테스트에서 멈추고, 코드가 함께 바뀌면 코드 쪽은 그대로 고른다", () => {
+    const { root, base } = repo({
+      "docs/guide.md": "# guide\n",
+      "skills/o/tests/helpers/doc.ts": 'readFileSync("docs/guide.md");\n',
+      "skills/o/tests/reader.spec.ts": 'import "./helpers/doc.ts";\n',
+      "scripts/runner.ts": 'const HEAVY = ["skills/o/tests/reader.spec.ts"];\n',
+      "scripts/runner.spec.ts": 'import "./runner.ts";\n',
+    })
+    write(root, "docs/guide.md", "# guide 2\n")
+    assert.deepEqual(pick(root, base).tests, ["skills/o/tests/reader.spec.ts"])
+    write(root, "skills/o/tests/helpers/doc.ts", 'readFileSync("docs/guide.md");\nexport {};\n')
+    assert.deepEqual(pick(root, base).tests, ["scripts/runner.spec.ts", "skills/o/tests/reader.spec.ts"])
+  })
+
   test("테스트의 템플릿 앞부분 폴더 참조는 그 폴더 아래 변경에 고르고, 조상 폴더(..)는 참조로 치지 않는다", () => {
     const { root, base } = repo({
       "skills/o/scripts/steps/one.ts": "export {};\n",

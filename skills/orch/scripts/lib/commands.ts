@@ -324,6 +324,8 @@ const ROWS: Row[] = [
     usage: "orch cleanup sweep [--apply]",
   },
   { group: "cleanup", verb: "worktree", script: "cleanup/remove-worktree.ts", legacy: { name: "remove-worktree", flags: [] }, usage: "orch cleanup worktree <워크트리>" },
+  { group: "cleanup", verb: "keep", script: "cleanup/keep-worktree.ts", context: ["repo"], usage: "orch cleanup keep [<워크트리> --reason 이유 | --release <워크트리>]" },
+  { group: "cleanup", verb: "discard", script: "cleanup/discard.ts", context: ["repo"], usage: "orch cleanup discard <워크트리|브랜치> [--confirm <지문>]" },
   { group: "cleanup", verb: "handoff", script: "cleanup/handoff-cleanup.ts", context: ["repo", "run"], legacy: { name: "handoff-cleanup", flags: [] }, usage: "orch cleanup handoff [--apply]" },
   // board
   ...[
@@ -591,6 +593,8 @@ const ROWS: Row[] = [
   },
   { group: "test-times", verb: "top", script: "test-times/orch-test-times.ts", prepend: ["top"], context: ["repo"], usage: "orch test-times top [--limit N]" },
   { group: "test-times", verb: "check", script: "test-times/orch-test-times.ts", prepend: ["check"], context: ["repo"], usage: "orch test-times check" },
+  // bench 는 `--` 뒤의 명령을 그대로 돌리고, orch 설정이 없는 저장소에서도 돌아 문맥을 채우지 않는다
+  { group: "test-times", verb: "bench", script: "test-times/bench.ts", passthrough: true, usage: "orch test-times bench [--base REF] [--runs N] [--repo DIR] [--keep] [--no-slot] -- <명령>" },
   // distribute. 다른 인스턴스로 넘겨 둔 기능(lib/distribution/distribute.ts). 넘기기 자체는 상주 루프가 한다
   { group: "distribute", verb: "status", script: "distribute/distribute-status.ts", legacy: null, usage: "orch distribute status [--json]" },
   // spec

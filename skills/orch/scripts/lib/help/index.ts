@@ -1,7 +1,7 @@
 // 명령 도움말의 원본을 찾는 자리. 옮긴 묶음은 여기서 글을 내고, 옮기지 않은 묶음은 스크립트의 지금 출력을 그대로 둔다.
 // tests/structure/help-limits.spec.ts 가 길이 상한, 옵션 누락, 옮기지 않은 묶음 목록을 본다.
 import { APPROVAL_GUIDE, BOARD_GUIDE, BOARD_HELP } from "./board.ts"
-import { CLEANUP_GUIDE, HANDOFF, SWEEP, WORKTREE } from "./cleanup.ts"
+import { CLEANUP_GUIDE, DISCARD, HANDOFF, KEEP, SWEEP, WORKTREE } from "./cleanup.ts"
 import * as config from "./config.ts"
 import * as doctor from "./doctor.ts"
 import type { HelpDoc } from "./format.ts"
@@ -33,6 +33,8 @@ export const HELP: Record<string, HelpDoc> = {
   ...WORKER_HELP,
   "cleanup sweep": SWEEP,
   "cleanup worktree": WORKTREE,
+  "cleanup keep": KEEP,
+  "cleanup discard": DISCARD,
   "cleanup handoff": HANDOFF,
   "config show": config.SHOW,
   "config get": config.GET,
@@ -68,6 +70,7 @@ export const HELP: Record<string, HelpDoc> = {
   "test-times record": tools.TEST_TIMES_RECORD,
   "test-times top": tools.TEST_TIMES_TOP,
   "test-times check": tools.TEST_TIMES_CHECK,
+  "test-times bench": tools.TEST_TIMES_BENCH,
   "distribute status": tools.DISTRIBUTE_STATUS,
   "fragments sync": tools.FRAGMENTS_SYNC,
   paths: tools.PATHS,

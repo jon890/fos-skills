@@ -3,6 +3,10 @@
 버전은 `SKILL.md` frontmatter 의 `metadata.version` 과 같은 값을 쓴다.
 올리는 기준과 쓰는 형식은 fos-skills 저장소 `docs/contributing.md` 의 "버전과 변경 이력" 을 따른다.
 
+## 0.6.1 (2026-12-24)
+
+- 답글을 등록하기 전에 따를 `content-preview` 스킬의 조건을 단계 번호 대신 절 이름으로 가리켜요.
+
 ## 0.6.0 (2026-12-24)
 
 - 내 PR 을 리뷰해 달라고 하면 새 에이전트가 리뷰하고, 지적을 고쳐 검증한 뒤 push 까지 이어서 해요.
