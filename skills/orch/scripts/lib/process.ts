@@ -95,22 +95,19 @@ export function pidFileAlive(file: string): boolean {
 
 // dir 이나 그 하위를 작업 디렉터리로 쓰는 프로세스의 pid 와 작업 디렉터리.
 // 조회에 실패하면 빈 목록이 아니라 ok: false 를 낸다. 부르는 쪽은 이것을 「누군가 쥐고 있다」 로 본다.
-// 빈 목록으로 내면 쓰는 중인 워크트리를 지울 수 있어서다.
-// 작업 디렉터리를 가진 프로세스 전부. 여러 폴더를 볼 때 lsof 를 한 번만 부른다
-export const cwdAll = () => cwdHolders("/")
+// 빈 목록으로 내면 쓰는 중인 워크트리를 지울 수 있어서다. error 는 정리 출력에 그대로 붙이므로 한 줄이다.
+//
+// 로캘을 UTF-8 로 고정한다. 로캘이 C 이거나 없으면 lsof 가 한글 경로를 `\xed\x95` 꼴로 내서 쓰는 중인 워크트리를 찾지 못한다.
+// 없는 로캘 이름을 주면 C 로 돌아가므로 운영체제마다 늘 있는 이름을 쓴다. macOS 의 옛 버전에는 C.UTF-8 이 없고 Linux 의 최소 설치에는 en_US.UTF-8 이 없다.
+export const LSOF_ENV = { LC_ALL: process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8" }
 
 export function cwdHolders(dir: string): { ok: true; holders: { pid: number; cwd: string }[] } | { ok: false; error: string } {
   // macOS 의 임시 폴더는 /var 와 /private/var 로 갈리고 lsof 는 실경로를 내므로 dir 을 실경로로 바꿔 비교한다.
   const target = real(dir)
-  // 로캘이 없으면 lsof 가 한글 경로를 `\xed..` 로 내어 비교가 어긋난다
-  const done = run(["lsof", "-d", "cwd", "-Fpn"], { env: { LC_ALL: "C.UTF-8" } })
-  // lsof 는 맞는 프로세스가 없으면 1 로 끝난다. 그 밖의 종료 코드는 안전을 증명하지 못한다.
-  if (done.code !== 0 && done.code !== 1) {
-    return { ok: false, error: `작업 디렉터리 점유 프로세스를 조회하지 못했다(lsof 종료 코드 ${done.code}): ${done.stderr.trim()}` }
-  }
-  // 종료 코드 1 이어도 목록 없이 stderr 만 있으면 조회 실패다. 점유 프로세스가 없다고 볼 수 없다
-  if (done.code === 1 && done.stderr.trim() && !/^p/m.test(done.stdout)) {
-    return { ok: false, error: `작업 디렉터리 점유 프로세스를 조회하지 못했다(lsof): ${done.stderr.trim()}` }
+  const done = run(["lsof", "-d", "cwd", "-Fpn"], { env: LSOF_ENV })
+  // lsof 는 맞는 프로세스가 없으면 1 로 끝난다. 그 밖의 종료 코드와, 프로세스 목록 없이 오류만 낸 1 은 안전을 증명하지 못한다.
+  if (done.code !== 0 && (done.code !== 1 || (!/^p/m.test(done.stdout) && done.stderr.trim()))) {
+    return { ok: false, error: `작업 디렉터리 점유 프로세스를 조회하지 못했다(lsof 종료 코드 ${done.code}): ${done.stderr.trim().replace(/\s+/g, " ")}` }
   }
   const holders: { pid: number; cwd: string }[] = []
   let pid: number | null = null
@@ -124,3 +121,6 @@ export function cwdHolders(dir: string): { ok: true; holders: { pid: number; cwd
   }
   return { ok: true, holders }
 }
+
+// 작업 디렉터리를 가진 프로세스 전부. 여러 폴더를 볼 때 lsof 를 한 번만 부른다
+export const cwdAll = () => cwdHolders("/")

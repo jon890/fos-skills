@@ -11,6 +11,8 @@ import type { CloudRecord } from "./records.ts"
 
 type Pr = { number: number; body: string; branch: string; createdAt?: string; url: string }
 
+// 한 줄을 통째로 쓴 작업 표시(prompt.ts 의 cloudMark). 글 안에 인용한 것은 세지 않는다
+const ANY_MARK = /^[ \t]*<!-- orch-cloud [\w-]+ -->[ \t\r]*$/m
 const ADDRESS = /https:\/\/claude\.ai\/code\/session_[\w-]+(?:\?[^\s)>\]"'`]*)?/
 const LINKED = new RegExp(`\\[([^\\]]*)\\]\\(${ADDRESS.source}\\)`, "g")
 const BARE = new RegExp(ADDRESS.source, "g")
@@ -42,17 +44,23 @@ export function cloudPrOf<T extends Pr>(row: CloudRecord, prs: T[]): T | undefin
   const mark = cloudMark(row.id)
   // GitHub 의 시각은 초 단위다. 시작한 초에 만든 PR 을 놓치지 않는다
   const after = Math.floor((row.launchedAt ?? row.startedAt) / 1000) * 1000
-  const found = prs.find((pr) => pr.body.includes(mark)) ?? prs.find((pr) => pr.branch === row.branch && Date.parse(pr.createdAt ?? "") >= after)
+  // 브랜치가 같아도 다른 작업의 표시가 있으면 그 작업의 PR 이다
+  const sameBranch = (pr: T) => pr.branch === row.branch && Date.parse(pr.createdAt ?? "") >= after && !ANY_MARK.test(pr.body)
+  const found = prs.find((pr) => pr.body.includes(mark)) ?? prs.find(sameBranch)
   if (found) hideSession(found)
   return found
 }
 
 export type AnyPr = Pr & { open: boolean; url: string; rollup: unknown; head: string; base: string }
 
-// 닫힌 PR 까지 든 내 PR 목록. 기한이 지난 작업을 알리기 전에만 읽는다. 읽지 못하면 null 이다
-export function allOwnPrs(repo: string): AnyPr[] | null {
+// 닫힌 PR 까지 든 내 PR 목록. 기한이 지난 작업을 알리기 전과, 머지한 PR 의 후보가 있을 때만 읽는다. 읽지 못하면 null 이다.
+// cacheKey 를 주면 같은 열쇠의 응답만 다시 쓴다. 후보가 머지되기 전에 받은 목록을 읽지 않게 한다
+export function allOwnPrs(repo: string, cacheKey?: string): AnyPr[] | null {
   const got = jsonResult<unknown>(
-    github().pulls.list({ state: "all", limit: 200, fields: "number,author,url,headRefName,headRefOid,baseRefName,body,createdAt,state,statusCheckRollup" }, { cwd: repo }),
+    github().pulls.list(
+      { state: "all", limit: 200, fields: "number,author,url,headRefName,headRefOid,baseRefName,body,createdAt,state,statusCheckRollup" },
+      { cwd: repo, ...(cacheKey ? { cacheKey } : {}) },
+    ),
   )
   if (!got.ok || !Array.isArray(got.data)) return null
   const rows = got.data.filter(isObject)

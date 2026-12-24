@@ -85,7 +85,7 @@ describe("cwdHolders", () => {
       },
       () => cwdHolders(tmp),
     )
-    assert.deepEqual(locales, ["C.UTF-8"])
+    assert.match(String(locales[0]), /\.UTF-8$/)
   })
 
   test("lsof 가 1 로 끝나면 맞는 프로세스가 없는 것이라 빈 목록이다", () => {

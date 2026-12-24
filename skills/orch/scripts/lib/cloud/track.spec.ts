@@ -54,3 +54,12 @@ test("주소가 없거나 다른 작업의 PR 이면 고치지 않고, 고치지
   assert.equal(world.run(() => cloudPrOf(row, [pr(`${cloudMark("a")}\n${SESSION}`)]))?.number, 3)
   assert.equal(edits().length, 1)
 })
+
+test("브랜치가 같아도 다른 작업의 표시가 한 줄로 있으면 고르지 않고, 글에 인용한 표시는 세지 않는다", () => {
+  const row = cloudRow("a", world.repo)
+  const same = (body: string) => ({ ...pr(body), branch: row.branch, createdAt: new Date(row.startedAt + 1000).toISOString() })
+  const found = (body: string) => world.run(() => cloudPrOf(row, [same(body)]))?.number
+  assert.equal(found(""), 3)
+  assert.equal(found(`본문에 \`${cloudMark("b")}\` 를 넣는다`), 3)
+  assert.equal(found(`본문\r\n${cloudMark("b")}\r\n끝`), undefined)
+})
