@@ -19,6 +19,7 @@ import { run, RunDeadline, withRun } from "../lib/proc.ts"
 import type { Runner, RunResult } from "../lib/proc.ts"
 import { github, withGitHub } from "../lib/github/port.ts"
 import type { GitHub } from "../lib/github/types.ts"
+import { baseRefspec } from "../lib/pr/merge-readiness.ts"
 import { askRerun, beginFinish } from "../lib/queue/finish-claim.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { run as editBoard } from "../../../../extensions/work-board/tests/board-run.ts"
@@ -3545,6 +3546,35 @@ test("항목에서 제외한 PR 의 마무리는 그 항목을 고치지 않고,
   }
 })
 
+test("배포 브랜치와 이름이 같은 태그가 있어도 origin 의 끝 커밋을 새로 받아 배포를 판정한다", async (t) => {
+  const c = setup(t)
+  const real = c.memory.run.bind(c.memory)
+  const tracking = "refs/remotes/origin/main"
+  const tip = () => real(["rev-parse", tracking], { cwd: c.repo }).stdout.trim()
+  const seen: string[] = []
+  c.memory.run = (args, call) => {
+    if (args[0] !== "fetch" || args.includes("--prune")) return real(args, call)
+    // 이름만 준 fetch 는 실제 git(2.43)에서 태그를 받고 0 으로 끝나며 추적 브랜치를 그대로 둔다
+    if (args.at(-1) === "main") {
+      seen.push(tip())
+      return { code: 0, stdout: "", stderr: "", timedOut: false }
+    }
+    const done = real(args, call)
+    seen.push(tip())
+    return done
+  }
+  const sweep = c.memory.run
+  c.memory.run = (args, call) => {
+    // 정리가 받은 뒤 끝 커밋이 옛 것으로 남은 상태에서 배포 확인을 시작한다
+    if (args[0] === "fetch" && !args.includes("--prune") && seen.length === 0) assert.equal(real(["update-ref", tracking, c.merge], { cwd: c.repo }).code, 0)
+    return sweep(args, call)
+  }
+  c.state.runs = runs([c.merge, "completed", "skipped"])
+  const r = await c.finish(DEPLOY)
+  assert.equal(seen[0], c.later, both(r))
+  has(r.stdout, `배포 판정: 뒤 커밋 ${c.later} 에 포함됨`, both(r))
+})
+
 test("정리와 배포 확인의 fetch 가 ref 잠금 충돌이면 다시 받은 뒤에 이어 가고, 다른 실패는 다시 받지 않는다", async (t) => {
   const lost = `error: cannot lock ref 'refs/remotes/origin/main': is at ${"1".repeat(40)} but expected ${"2".repeat(40)}`
   for (const [stderr, tries] of [
@@ -3555,7 +3585,7 @@ test("정리와 배포 확인의 fetch 가 ref 잠금 충돌이면 다시 받은
     const real = c.memory.run.bind(c.memory)
     const fetches: Record<string, number> = { cleanup: 0, deploy: 0 }
     c.memory.run = (args, call) => {
-      const kind = args[0] !== "fetch" ? null : args.includes("--prune") ? "cleanup" : args.at(-1) === "main" ? "deploy" : null
+      const kind = args[0] !== "fetch" ? null : args.includes("--prune") ? "cleanup" : args.at(-1) === baseRefspec("main") ? "deploy" : null
       // 앞의 두 번만 실패한다
       return kind && ++fetches[kind] <= 2 ? { code: 1, stdout: "", stderr, timedOut: false } : real(args, call)
     }

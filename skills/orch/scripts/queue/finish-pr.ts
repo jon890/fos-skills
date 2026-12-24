@@ -210,7 +210,7 @@ import { featureBranch } from "../lib/pr/feature-evidence.ts"
 import { pathOf, requireMigrated } from "../lib/paths.ts"
 import { restReleasing } from "../lib/state-layout.ts"
 import { loadFollowups } from "../lib/advance/followups.ts"
-import { retryRefLock } from "../lib/pr/merge-readiness.ts"
+import { baseRefspec, retryRefLock } from "../lib/pr/merge-readiness.ts"
 import { cleanupPrHandoff } from "../lib/pr/pr-handoff.ts"
 import { run, runAsync, scriptCommand, withRun } from "../lib/proc.ts"
 import type { Runner, RunResult } from "../lib/proc.ts"
@@ -739,7 +739,7 @@ async function waitDeployed(args: Args, repo: string, merge: string): Promise<{ 
   let said = ""
   const isAncestor = (ancestor: string, sha: string) => git(repo, ["merge-base", "--is-ancestor", ancestor, sha]).code === 0
   for (;;) {
-    retryRefLock(() => git(repo, ["fetch", "-q", "origin", branch]))
+    retryRefLock(() => git(repo, ["fetch", "-q", "origin", baseRefspec(branch)]))
     const tipped = git(repo, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}^{commit}`])
     const tip = tipped.code === 0 ? tipped.stdout.trim() : ""
     const done = outside().deployRuns({ branch, workflow: args.deployWorkflow as string }, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
