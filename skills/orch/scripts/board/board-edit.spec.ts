@@ -231,6 +231,17 @@ test("항목이 가리키는 저장소에 있는 폴더만 기록하고 틀린 �
   await refused(["show", "x", "--feature", folder], /사용법/, 2)
 })
 
+test("get 에 모르는 칸을 주면 받는 칸 목록을 알리고 사용법 오류로 끝낸다", async () => {
+  save([item({})])
+  for (const args of [
+    ["get", "x", "foo"],
+    ["get", "x", "foo", "1"],
+  ])
+    await refused(args, /모르는 칸이다: foo\. 받는 칸: .*branch.*step <번호>/, 2)
+  // 칸 이름은 맞고 인자 수가 틀리면 칸 탓으로 알리지 않는다
+  await refused(["get", "x", "step"], /^(?![\s\S]*모르는 칸)[\s\S]*사용법/, 2)
+})
+
 test("끝나지 않은 wait 단계가 있으면 set done 을 거절하고, 이유를 주면 done-reason 에 남긴다", async () => {
   save([
     item({
@@ -240,7 +251,7 @@ test("끝나지 않은 wait 단계가 있으면 set done 을 거절하고, 이�
       ],
     }),
   ])
-  await refused(["set", "x", "done"], /끝나지 않은 wait 단계/)
+  await refused(["set", "x", "done"], /끝나지 않은 wait 단계가 남아 done 으로 바꾸지 않는다: 2\. \[wait: 기획 확인\]/)
   await refused(["set", "x", "doing", "--reason", "이유"], /--reason 은 상태를 done 으로 바꿀 때만/, 2)
   await refused(["set", "x", "done", "--reason", ""], /비지 않은 이유/, 2)
   await ok(["set", "x", "done", "--reason", "기획 확인 없이 닫음"], "BOARD-SET x done")
