@@ -5,6 +5,7 @@
 //     마무리(finish-pr)가 돈 PR(lib/queue/finish-marks.ts)은 마무리가 같은 알림을 보내므로 보지 않는다. 판정한 PR 은 결과와 함께
 //     state/merged-notified.json 에 적어 다시 보지 않는다. 처음 보내다 실패한 것도 적는다. 머지 없이 닫혔다가 다시 열린 PR 의 기록은 지워 다시 본다.
 //     worker 가 한도 화면이나 선택 창에 있어 보내지 않았으면(종료 코드 6) `WAITING` 으로 적고, 보내거나 dispatch 가 끝날 때까지 틱마다 다시 본다. 다시 보내다 전송 오류(5)나 시간 초과(124)가 나도 `WAITING` 을 둔다.
+//     갔는지 모르면(종료 코드 4) 두 번 가지 않게 다시 보내지 않고, worker 화면을 확인하라고 errors 의 merged@<주 Run> 에 한 번 둔다.
 //     목록에서 빠졌는데 상태가 OPEN 이면 둘 가운데 하나가 묵은 답이다. 판정하지 않고 `WAITING OPEN <처음 본 시각>` 으로 적어 틱마다 다시 본다.
 //     상대 인스턴스로 담당이 넘어간 PR 처럼 계속 OPEN 일 수 있으므로, 처음 본 때부터 OPEN_WAIT_MS 가 지나면 `OPEN` 으로 적고 그만 본다. 목록에 다시 나오면 이 기록을 지운다.
 //     닫힌 PR 은 다음 틱의 ci 에 없으므로, PR 이나 worker 목록을 읽지 못했거나 워크트리 목록이 비었으면(git 이 실패한 것일 수 있다) `WAITING` 으로 적어 다음 틱에 다시 보고
@@ -120,7 +121,8 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
     // OPEN 을 기다리던 PR 은 이번이 첫 전송이다. 시간 초과로 끝나도 실제로는 갔을 수 있어 되풀이하지 않는다
     const retry = waits(n) && !waitsOpen(n) && (sent.code === 5 || sent.code === 124)
     note(n, retry ? `${WAITING} ${dispatch} 종료 코드 ${sent.code}` : `MERGED ${dispatch} 종료 코드 ${sent.code}`)
-    if (sent.code !== 0 && sent.code !== 4) errors.push(`#${n}: ${dispatch} 에 머지를 알리지 못했다(종료 코드 ${sent.code})`)
+    if (sent.code === 4) errors.push(`#${n}: ${dispatch} 에 머지 알림이 갔는지 모른다(종료 코드 4). worker 화면을 확인한 뒤 필요할 때만 전한다`)
+    else if (sent.code !== 0) errors.push(`#${n}: ${dispatch} 에 머지를 알리지 못했다(종료 코드 ${sent.code})`)
   }
   if (changed) {
     saveText(file, `${JSON.stringify(seen)}\n`)

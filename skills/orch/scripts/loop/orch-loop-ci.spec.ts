@@ -32,7 +32,7 @@ const HEAD_B = "b".repeat(40)
 
 // 질문 조회와 worker-list 에 답하는 가짜 orca. worker-list 는 orca.json 의 workers 를 낸다. workers_by_run 이 있으면 --run 의 Run 의 목록이다. 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다
 // worker 에게 보내는 일은 진짜 send-to-worker 함수가 한다. worker-show 는 같은 목록의 행으로 답하고(workers_by_run 이면 그 Run 이 dispatch 의 Run 이다),
-// dispatch 에 보낸 send 는 send.jsonl 에 받는 곳, 본문, Run 을 적는다. send.json 의 fail 이 켜져 있으면 거절한다
+// dispatch 에 보낸 send 는 send.jsonl 에 받는 곳, 본문, Run 을 적는다. send.json 의 fail 이 켜져 있으면 거절하고, unsure 면 이미 반영됐을 수 있다고 답한다(unsure-sends.jsonl). notice_fail 이면 Run 에 보내는 알림을 거절한다
 const FAKE_ORCA = `#!/usr/bin/env node
 const fs = require('node:fs')
 const dir = process.env.FAKE_DIR
@@ -45,11 +45,18 @@ const run = argv.includes('--run') ? argv[argv.indexOf('--run') + 1] : null
 const opt = (name) => argv.includes(name) ? argv[argv.indexOf(name) + 1] : null
 if (sub === 'send' && (opt('--to') || '').startsWith('dispatch:')) {
   const sendState = fs.existsSync(dir + '/send.json') ? JSON.parse(fs.readFileSync(dir + '/send.json', 'utf8')) : {}
+  if (sendState.unsure) {
+    fs.appendFileSync(dir + '/unsure-sends.jsonl', JSON.stringify(opt('--body')) + '\\n')
+    process.stdout.write(JSON.stringify({ ok: false, error: { code: 'runtime_unavailable', message: 'connection closed. The orchestration mutation may already have taken effect; do not assume it failed.' } }) + '\\n'); process.exit(1)
+  }
   if (sendState.fail) { process.stdout.write(JSON.stringify({ ok: false, error: { code: 'send_failed', message: 'fake send failed' } }) + '\\n'); process.exit(1) }
   fs.appendFileSync(dir + '/send.jsonl', JSON.stringify({ to: opt('--to'), body: opt('--body'), run }) + '\\n')
   reply({ message: { id: 'msg_sent' } }); process.exit(0)
 }
-if (sub === 'send') { reply({ message: { id: 'notice' } }); process.exit(0) }
+if (sub === 'send') {
+  const noticeState = fs.existsSync(dir + '/send.json') ? JSON.parse(fs.readFileSync(dir + '/send.json', 'utf8')) : {}
+  if (noticeState.notice_fail) { process.stdout.write(JSON.stringify({ ok: false, error: { code: 'send_failed', message: 'offline' } }) + '\\n'); process.exit(1) }
+  reply({ message: { id: 'notice' } }); process.exit(0) }
 if (sub === 'worker-show') {
   const id = opt('--dispatch')
   const rows = [...(st.workers || []).map((row) => [row, '']), ...Object.entries(st.workers_by_run || {}).flatMap(([r, list]) => list.map((row) => [row, r]))]
@@ -332,6 +339,67 @@ describe("한도 화면이나 선택 창에 있는 worker", () => {
     await once()
     assert.equal(sends().length, 1)
     assert.equal(failures().length, 1)
+  })
+
+  const UNSURE = "d1 에 갔는지 모른다(종료 코드 4). worker 화면을 확인한 뒤 필요할 때만 전한다"
+  const sendState = (state: Json) => writeFileSync(join(tmp, "send.json"), JSON.stringify(state))
+  const unsureSends = () => jsonl(join(tmp, "unsure-sends.jsonl")).length
+
+  test("막혔던 CI 실패를 다시 보냈는데 갔는지 모르면 다시 보내지 않고 CI-FAILED 로 한 번 알린다", async () => {
+    await blockedTick()
+    screen(INPUT)
+    sendState({ unsure: true })
+    await once()
+    await once()
+    assert.equal(unsureSends(), 1)
+    sendState({})
+    await once()
+    assert.deepEqual(sends(), [])
+    assert.deepEqual(failures(), ["test: 보내지 못했다(종료 코드 6)", `test: ${UNSURE}`])
+    assert.equal(received("ci-failed").length, 1)
+  })
+
+  test("처음 보낸 CI 실패가 갔는지 모르면 갔을 수 있다고 적고 다시 보내지 않는다", async () => {
+    worker(1, "running")
+    screen(INPUT)
+    github([pr(1, [check("test", "FAILURE")])])
+    sendState({ unsure: true })
+    await once()
+    await once()
+    assert.equal(unsureSends(), 1)
+    assert.deepEqual(failures(), [`test: ${UNSURE}`])
+    assert.equal(received("ci-failed").length, 1)
+  })
+
+  test("갔는지 모른다는 알림을 보내지 못해도 worker 에게 다시 보내지 않고 모아 보낼 오류로 남긴다", async () => {
+    await blockedTick()
+    screen(INPUT)
+    sendState({ unsure: true, notice_fail: true })
+    await once()
+    await once()
+    assert.equal(unsureSends(), 1)
+    assert.ok(
+      queuedNotices(orchFile()).some((row) => String(row.text).includes(UNSURE)),
+      JSON.stringify(queuedNotices(orchFile())),
+    )
+  })
+
+  test("막혔던 머지 알림을 다시 보냈는데 갔는지 모르면 다시 보내지 않고 한 번 알린다", async () => {
+    worker(1, "running")
+    screen(CODEX_APPROVAL)
+    github([pr(1, [check("test", "SUCCESS")])])
+    await once()
+    github([], ["test"], 0, { state: { prs: { 1: { state: "MERGED", headRefName: "feat-1", mergeCommit: { oid: "c0ffee" } } } } })
+    await once()
+    screen(INPUT)
+    sendState({ unsure: true })
+    await once()
+    await once()
+    assert.equal(unsureSends(), 1)
+    assert.deepEqual(
+      events().flatMap((event) => (String(event.text).includes("갔는지 모른다") ? [event.text] : [])),
+      ["merged: #1: d1 에 머지 알림이 갔는지 모른다(종료 코드 4). worker 화면을 확인한 뒤 필요할 때만 전한다"],
+    )
   })
 
   test("머지 알림을 보내지 못하면 다음 틱에 다시 보고, 창이 닫히면 한 번 보낸다", async () => {

@@ -9,6 +9,7 @@ import type { TestContext } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { memoryCalls, writeMemorySpec } from "../../../tests/fixtures/github-spec.ts"
+import { queuedNotices } from "../../../tests/fixtures/queued-notices.ts"
 import { memoryLoopRepo, must, tickCall } from "../../../tests/helpers/loop-tick.ts"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { renderVerification } from "../../core/verifications.schema.ts"
@@ -90,7 +91,9 @@ function setup(t: TestContext) {
   // 머지 알림이 PR 상태를 조회한 횟수
   const views = () => memoryCalls(env.GITHUB_MEMORY_CALLS!).filter((call) => call.method === "pulls.viewJson" && call.args[1] === "state,headRefName,mergeCommit,headRefOid,isCrossRepository").length
   const record = () => (JSON.parse(readFileSync(join(repo, ".orch", "state", "merged-notified.json"), "utf8")) as Record<string, string>)["1"]
-  return { tick, sent, views, record, net }
+  // 머지 알림이 갔는지 모른다고 코디네이터에게 낸 알림
+  const unsure = () => queuedNotices(join(repo, ".orch")).flatMap((row) => (/갔는지 모른다/.test(String(row.text)) ? [String(row.text)] : []))
+  return { tick, sent, views, record, net, unsure }
 }
 
 test("목록에서 빠진 PR 을 묵은 OPEN 으로 읽은 틱이 이어져도, MERGED 로 읽힌 틱에 한 번 알린다", async (t) => {
@@ -135,16 +138,19 @@ test("목록에 다시 나온 PR 은 OPEN 기록을 지워, 뒤에 다시 빠지
 })
 
 test("OPEN 을 기다리던 PR 의 첫 전송이 실패로 끝나도 같은 알림을 되풀이하지 않는다", async (t) => {
-  const { tick, sent, record, net } = setup(t)
+  const { tick, sent, record, net, unsure } = setup(t)
   await tick(0, true)
   await tick(5, false)
   net.timeout = true
   await tick(10, false, "MERGED")
   const first = sent.length
   assert.ok(first > 0)
-  assert.match(record(), /^MERGED d1 종료 코드 (?:5|124) /)
+  assert.match(record(), /^MERGED d1 종료 코드 (?:4|5|124) /)
+  // 갔는지 모르는 것을 말없이 넘기지 않는다
+  assert.deepEqual(unsure(), ["merged: #1: d1 에 머지 알림이 갔는지 모른다(종료 코드 4). worker 화면을 확인한 뒤 필요할 때만 전한다"])
   await tick(15, false, "MERGED")
   assert.equal(sent.length, first)
+  assert.equal(unsure().length, 1)
 })
 
 // ---- 머지 뒤 커밋 ----
