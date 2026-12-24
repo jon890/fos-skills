@@ -37,7 +37,7 @@
 //     추적하던 PR 이 가득 차지 않은 열린 목록에서 사라지면 끝난 것으로 본다. 목록을 읽지 못한 틱은 판단하지 않는다.
 //     담당 저장소의 작업은 cloud-covered.ts 가 sendCloudNotices 에 그 저장소의 PR 과 CI 판정, 보내는 방법을 주어 돈다.
 import { apiTarget, cancelledOnly, ciState, failedCheck, requiredNames } from "../../lib/github/gh.ts"
-import { allOwnPrs, cloudPrOf, type AnyPr } from "../../lib/cloud/track.ts"
+import { allOwnPrs, cloudPrOf, hideSession, prBasis, type AnyPr } from "../../lib/cloud/track.ts"
 import { actualOf } from "../../lib/cloud/prompt.ts"
 import {
   gaveUp,
@@ -444,10 +444,11 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     if (!pr.open && !noteBase(row, pr)) return true
     const found = updateCloudRecord(repo, row.id, (entry) => {
       if (!unfinished(entry)) return
-      foundPr(entry, pr, now)
+      foundPr(entry, pr, now, prBasis(entry, pr.body))
       entry.actual = actualOf(pr.body)
       if (!pr.open) entry.ci = closedCi(pr)
     })
+    hideSession(prBasis(row, pr.body), pr)
     // 목록을 읽는 사이 메인이 끝낸 작업(cloud-done)은 되살리지 않는다
     if (!found || !unfinished(found)) return true
     noteBase(found, pr)

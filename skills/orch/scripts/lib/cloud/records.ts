@@ -10,6 +10,7 @@
 // 읽지 못한 기록은 빈 목록으로 보지 않고 CloudRecordsError 를 던진다. 빈 목록으로 보면 도는 작업을 다시 시작한다.
 import { existsSync, readFileSync } from "node:fs"
 import { readKeys } from "../../core/config-zone.ts"
+import { issueKey } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
 import { ConfigError, loadConfig } from "../config.ts"
 import { savedText, saveText, real } from "../fs.ts"
@@ -27,6 +28,11 @@ const COUNTED: ReadonlySet<CloudState> = new Set(["starting", "running", "overdu
 
 // 첫 CI 결과. checks 는 실패한 체크의 이름이다
 export type CloudCi = { state: "passed" | "failed" | "pending"; checks: string[] }
+
+// PR 을 이 작업의 것으로 본 근거. mark 는 본문에 한 줄로 있는 작업 표시, address 는 본문에 있던 이 세션의 주소, branch 는 그 밖(브랜치 이름과 만든 시각, 글 안에 든 표시)이다.
+// branch 는 상대 인스턴스의 PR 일 수 있어 추적과 알림에만 쓰고 담당 판정(loop/pr-ownership.ts)에는 쓰지 않는다
+export type PrBasis = "mark" | "address" | "branch"
+const BASES: readonly unknown[] = ["mark", "address", "branch"] satisfies PrBasis[]
 
 export type CloudRecord = {
   // 대기 항목의 id. 세션 이름(orch-<id>)과 PR 본문의 표시에 쓴다
@@ -52,6 +58,8 @@ export type CloudRecord = {
   terminal: string | null
   url: string | null
   pr: number | null
+  // 없으면 이 칸이 생기기 전의 기록이다. 클라우드 PR 찾기(loop/steps/cloud-prs.ts)가 다음 틱에 채운다
+  prBy?: PrBasis
   // 보드 항목과, 아직 보드에 연결하지 못한 이슈 기록의 이름(lib/board/issues.ts 의 key)
   item: string | null
   issueKey: string | null
@@ -147,6 +155,7 @@ function valid(row: unknown): row is CloudRecord {
     optional((sent) => isObject(sent) && time(sent.at) && text(sent.result))(row.nudge) &&
     optional(text)(row.account) &&
     [row.base, row.prBase].every(optional(text)) &&
+    optional((by) => BASES.includes(by))(row.prBy) &&
     optional((order) => sentOrder(order) && isObject(order) && text(order.kind))(row.order) &&
     each(problem)(row.problems) &&
     each(pass)(row.passes) &&
@@ -227,6 +236,16 @@ export const counted = (row: CloudRecord): boolean => COUNTED.has(row.state)
 export const unfinished = (row: CloudRecord): boolean => row.state !== "ended" || row.returning
 export const unfinishedClouds = (place: StatePlace): CloudRecord[] => cloudRecords(place).filter(unfinished)
 
+// 기록의 PR 이 이 작업의 것으로 확실한지
+export const surePr = (row: CloudRecord): boolean => row.pr !== null && (row.prBy === "mark" || row.prBy === "address")
+
+// 이 기능에 딸린 작업인지. 인계를 막는 판정(board/board-handoff.ts)과 PR 의 담당 판정(loop/pr-ownership.ts)이 함께 쓴다.
+// 보드에 두지 않는 작업은 기록에 항목이 없어 이슈로도 보고, 새 항목을 적은 작업은 다른 항목과 브랜치가 같을 수 있어 브랜치로도 본다
+export function ofFeature(row: CloudRecord, feature: { ids: unknown[]; issue: unknown; branch: unknown }): boolean {
+  const key = issueKey(feature.issue)
+  return (row.item !== null && feature.ids.includes(row.item)) || (!!feature.branch && row.specBranch === feature.branch) || (key !== null && issueKey(row.row.cloud?.issue) === key)
+}
+
 // 상태 명령과 목록 명령이 함께 쓰는 한 줄. 읽는 쪽이 칸을 나눌 수 있게 빈 칸은 `-` 로 둔다
 export function cloudLine(row: CloudRecord, now = Date.now()): string {
   const actual = row.actual ? `${row.actual.model}/${row.actual.effort ?? "모름"}` : "모름"
@@ -277,9 +296,10 @@ export function newCloudRecord(row: LaunchWait, spec: { path: string; title: str
   }
 }
 
-export function foundPr(row: CloudRecord, pr: { number: number; branch: string }, now: number): void {
+export function foundPr(row: CloudRecord, pr: { number: number; branch: string }, now: number, by?: PrBasis): void {
   row.state = "pr-open"
   row.pr = pr.number
+  if (by) row.prBy = by
   row.branch = pr.branch
   row.prAt = now
 }

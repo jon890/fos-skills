@@ -1,7 +1,7 @@
 // 클라우드 PR 찾기, CI 감시, 클라우드 알림을 틱의 순서대로 부른다. GitHub 는 메모리 모델이고 Run 알림은 가짜 orca 가 받는다.
 import assert from "node:assert/strict"
-import { mkdirSync, writeFileSync } from "node:fs"
-import { basename } from "node:path"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { basename, join } from "node:path"
 import { afterEach, beforeEach, mock } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
@@ -54,6 +54,10 @@ let github: Record<string, unknown>
 let worktrees: string[] | null
 // 틱 자식이 stdout 에 쓴 글. 부모 루프가 loop.log 로 옮긴다
 let logged: string[]
+// 틱이 PR 목록을 읽을 때마다 몇 번째 조회인지 받는다
+let onList: ((count: number) => void) | undefined
+// PR 본문 고치기가 실패한다
+let refuseEdit: boolean
 
 beforeEach(() => {
   world = cloudWorld()
@@ -74,6 +78,8 @@ beforeEach(() => {
   github = {}
   worktrees = ["main"]
   logged = []
+  onList = undefined
+  refuseEdit = false
   const write = process.stdout.write.bind(process.stdout) as (...args: unknown[]) => boolean
   mock.method(process.stdout, "write", (...args: unknown[]) => {
     if (typeof args[0] === "string") logged.push(args[0])
@@ -163,13 +169,26 @@ const lists = () => world.github.calls.filter((call) => call.method === "pulls.l
 // 충돌 처리까지 도는 틱. 충돌과 리뷰를 세션에 보내는 일은 그 단계가 한다
 const relayRun = () => run("all", [settleConflicts])
 
-async function run(kind: TickKind = "all", more: (typeof settleConflicts)[] = []): Promise<StepState> {
+async function run(
+  kind: TickKind = "all",
+  more: (typeof settleConflicts)[] = [],
+  steps: readonly (typeof settleConflicts | typeof readOpenPrs)[] = [readOpenPrs, findCloudPrs, checkCi, notifyClouds],
+): Promise<StepState> {
   world.github = memoryOf({ state: { user: "octo", prs: prsState(prs), requiredChecks: { main: ["test"] }, ...github } })
+  const calls = world.github.calls
+  const push = calls.push.bind(calls)
+  calls.push = (...added) => {
+    const size = push(...added)
+    if (added.some((call) => call.method === "pulls.list")) onList?.(lists())
+    // 메모리 모델은 이슈가 없으면 실패로 답한다
+    if (refuseEdit && added.some((call) => call.method === "issues.editBody")) world.github.state.issues = {}
+    return size
+  }
   return world.run(async () => {
     const ctx = { ...stepContext(context(world.repo, "run_a", undefined), ++tick, kind), loaded: { ci } as unknown as LoopState }
     const state = initialState()
     if (threads !== null) state.threads = new Map(prs.map((one) => [Number(one.number), threads!]))
-    for (const step of [readOpenPrs, findCloudPrs, checkCi, notifyClouds, ...more]) {
+    for (const step of [...steps, ...more]) {
       const { errors, ...rest } = await step(ctx, state)
       Object.assign(state, rest)
       Object.assign(state.errors, errors)
@@ -1546,6 +1565,119 @@ test("기록을 읽은 뒤 메인이 끝낸 작업은 열린 PR 을 찾아도 �
   updateCloudRecord(world.repo, "a", (row) => endCloud(row, "메인이 끝냈다", Date.now()))
   await world.run(() => linkCloudPrs(world.repo, rows, [{ number: 3, body: cloudMark("a"), branch: "feat/a", url: "https://github.com/octo/app/pull/3" } as never]))
   assert.deepEqual([record().state, record().pr, counted(record())], ["ended", null, false])
+})
+
+// ---- 본문의 세션 주소 ----
+
+// 다른 쪽이 클라우드 기록의 잠금을 쥔 것처럼 만든다. 읽기는 되고 쓰기는 실패한다. 실제로 기다리지 않고 시계만 옮긴다
+function holdRecords(): () => void {
+  const lock = `${cloudFile(world.repo)}.lock`
+  mkdirSync(lock, { recursive: true })
+  writeFileSync(join(lock, "owner"), `${process.pid} other`)
+  const now = Date.now
+  let waited = 0
+  const clock = mock.method(Date, "now", () => now() + waited)
+  const wait = mock.method(Atomics, "wait", () => ((waited += 5001), "timed-out"))
+  return () => {
+    clock.mock.restore()
+    wait.mock.restore()
+    rmSync(lock, { recursive: true, force: true })
+  }
+}
+
+// PR 을 찾는 두 자리. 열린 목록에서 찾거나(cloud-prs.ts), 기한이 지나 닫힌 PR 까지 든 목록에서 찾는다(cloud-notices.ts).
+// 뒤의 자리는 열린 목록을 읽지 못한 틱처럼 findCloudPrs 를 건너뛰어 만든다
+// 마지막 값은 본문이 든 목록이 그 틱의 몇 번째 목록 조회인지다
+const places = [
+  ["열린 목록", {}, [readOpenPrs, findCloudPrs], 1],
+  ["닫힌 PR 까지 든 목록", { launchedAt: Date.now() - 90 * MINUTE, startedAt: Date.now() - 90 * MINUTE }, [readOpenPrs, notifyClouds], 2],
+] as const
+const bodyEdits = () => world.github.calls.filter((call) => call.method === "issues.editBody").length
+const bodyReads = () => world.github.calls.filter((call) => call.method === "issues.view").length
+const bodyNow = () => world.github.state.issues["octo/app#3"].body
+const withSession = (body = SESSION) => pr(3, { body })
+const issues = (body: string) => ({ issues: { "octo/app#3": { title: "", body, comments: [], assignees: [], state: "open", author: "octo" } } })
+
+for (const [name, edit, steps, read] of places) {
+  test(`${name}: 기록하지 못한 틱에는 주소를 지우지 않고, 다음 틱에 근거를 적은 뒤 지운다`, async () => {
+    seed(edit)
+    prs = [withSession()]
+    github = issues(SESSION)
+    // 본문이 든 목록을 읽은 뒤부터 잠금을 쥔다. 앞의 쓰기에서 멈추면 이 순서를 보지 못한다
+    let free: (() => void) | undefined
+    onList = (count) => void (count === read && (free = holdRecords()))
+    await run("all", [], steps)
+    onList = undefined
+    assert.ok(free, "잠금을 쥐었다")
+    free()
+    assert.deepEqual([record().pr, bodyEdits()], [null, 0])
+    await run("all", [], steps)
+    assert.deepEqual([record().pr, record().prBy, bodyEdits()], [3, "address", 1])
+    assert.equal(world.github.state.issues["octo/app#3"].body, "")
+  })
+
+  test(`${name}: 적은 뒤 주소를 지우지 못하면 다음 틱에 지우고, 지울 것이 없으면 쓰지 않는다`, async () => {
+    seed(edit)
+    prs = [withSession()]
+    github = issues(SESSION)
+    refuseEdit = true
+    await run("all", [], steps)
+    assert.deepEqual([record().pr, record().prBy, bodyEdits()], [3, "address", 1])
+    refuseEdit = false
+    await run()
+    assert.deepEqual([bodyEdits(), world.github.state.issues["octo/app#3"].body], [1, ""])
+    prs = [withSession("")]
+    await run()
+    assert.deepEqual([record().prBy, bodyEdits(), bodyReads()], ["address", 0, 0])
+  })
+
+  test(`${name}: 목록을 읽은 뒤 고친 본문을 덮어쓰지 않고, 지금 본문에서 주소만 뺀다`, async () => {
+    seed(edit)
+    prs = [withSession(`옛 본문\n${SESSION}`)]
+    github = issues(`새 본문\n\n## 정할 것\n\n- 하나\n${SESSION}`)
+    await run("all", [], steps)
+    assert.deepEqual([bodyReads(), bodyEdits(), bodyNow()], [1, 1, "새 본문\n\n## 정할 것\n\n- 하나"])
+  })
+
+  test(`${name}: 본문을 다시 읽지 못하면 쓰지 않고 다음 틱에 지운다`, async () => {
+    seed(edit)
+    prs = [withSession(`옛 본문\n${SESSION}`)]
+    // 메모리 모델에 없는 이슈라 읽기가 실패한다
+    await run("all", [], steps)
+    assert.deepEqual([record().prBy, bodyReads(), bodyEdits()], ["address", 1, 0])
+    github = issues(`새 본문\n${SESSION}`)
+    await run()
+    assert.deepEqual([bodyReads(), bodyEdits(), bodyNow()], [1, 1, "새 본문"])
+  })
+
+  test(`${name}: 세션 주소를 모르는 작업은 표시로 찾은 PR 의 주소만 지우고, 브랜치로 찾은 PR 의 주소는 둔다`, async () => {
+    for (const [body, by, left] of [
+      [`${cloudMark("a")}\n${SESSION}`, "mark", cloudMark("a")],
+      [SESSION, "branch", SESSION],
+    ] as const) {
+      editCloudRecords(world.repo, (rows) => void rows.splice(0))
+      seed({ ...edit, url: null })
+      prs = [withSession(body)]
+      github = issues(body)
+      await run("all", [], steps)
+      assert.deepEqual([record().pr, record().prBy, bodyNow()], [3, by, left])
+      // 번호를 아는 틱도 같다
+      github = issues(body)
+      await run()
+      assert.equal(bodyNow(), left)
+    }
+  })
+}
+
+test("번호를 아는 PR 의 본문을 그 사이 고쳤으면 고친 글을 남기고, 이미 주소가 없으면 쓰지 않는다", async () => {
+  seed({ state: "pr-open", pr: 3, prBy: "address", prAt: Date.now() })
+  prs = [withSession(`옛 본문\n${SESSION}`)]
+  github = issues(`새 본문\n\n## 정할 것\n${SESSION}`)
+  await run()
+  assert.deepEqual([bodyReads(), bodyEdits(), bodyNow()], [1, 1, "새 본문\n\n## 정할 것"])
+  github = issues("새 본문")
+  await run()
+  assert.deepEqual([bodyReads(), bodyEdits(), bodyNow()], [1, 0, "새 본문"])
 })
 
 // ---- 독립 리뷰가 찾은 문제 ----
