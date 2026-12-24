@@ -757,6 +757,31 @@ describe("--staged", () => {
   })
 })
 
+describe("BOM 이 있는 문서의 --staged", () => {
+  const BOM = "\ufeff"
+  test("BOM 만 붙은 기존 줄은 새 글로 보지 않고, 더한 줄은 같은 줄 번호로 막는다", () => {
+    const root = initRepo(tempDir())
+    const text = "장애를 트리아지한다.\n둘째 줄이다.\n"
+    write(join(root, "doc.md"), text)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "init")
+    write(join(root, "doc.md"), BOM + text)
+    git(root, "add", ".")
+    assert.equal(diff(root, "--staged").code, 0)
+    write(join(root, "new.md"), `${BOM}---\nname: 스윕\n---\n결과를 스윕한다.\n`)
+    git(root, "add", ".")
+    const done = diff(root, "--staged")
+    assert.equal(done.code, 1, done.stdout + done.stderr)
+    assert.deepEqual(
+      done.stdout
+        .split("\n")
+        .filter((row) => row.startsWith("new.md"))
+        .map((row) => row.split(" (")[0]),
+      ['new.md:4: 금지어 "스윕"'],
+    )
+  })
+})
+
 describe("확장자를 바꿔 옮긴 문서", () => {
   const body = OLD + "\n셋째 단락이다.\n\n넷째 단락이다.\n"
 

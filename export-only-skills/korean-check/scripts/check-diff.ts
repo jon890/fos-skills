@@ -64,10 +64,10 @@ import { isUtf8 } from "node:buffer"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, relative, resolve } from "node:path"
 import { ExclusionError, isExcluded, readExclusions } from "./exclude.ts"
-import { isMain, spawnSync, write } from "./io.ts"
+import { decodeDocument, isMain, spawnSync, write } from "./io.ts"
 import { FALSE_POSITIVE_HINT, loadTerms, rulesPath } from "./korean-style-check.ts"
 import { renameSources } from "./renames.ts"
-import { normalizeNewlines, pyDecode, pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
+import { pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
 
 const STYLE = join(import.meta.dirname, "korean-style-check.ts")
 const READABILITY = join(import.meta.dirname, "check-readability.ts")
@@ -409,7 +409,7 @@ function headMarkdownLines(root: string): Set<string> | "no-head" | null {
   const lines = new Set<string>()
   for (const blob of blobs) {
     try {
-      for (const line of pySplitLines(normalizeNewlines(pyDecode(blob)))) lines.add(line)
+      for (const line of pySplitLines(decodeDocument(blob))) lines.add(line)
     } catch {
       // utf-8 이 아닌 문서는 검사기도 읽지 못한다. 줄 집합에서만 빠진다.
     }
@@ -423,7 +423,7 @@ function headLines(root: string, path: string): string[] | null {
   const blobs = hash === null ? null : readBlobs(root, [hash])
   if (blobs === null) return null
   try {
-    return pySplitLines(normalizeNewlines(pyDecode(blobs[0])))
+    return pySplitLines(decodeDocument(blobs[0]))
   } catch {
     return []
   }
@@ -433,7 +433,7 @@ function headLines(root: string, path: string): string[] | null {
 function copiedLineNumbers(blob: Buffer, known: Set<string>): Set<number> | null {
   try {
     const found = new Set<number>()
-    pySplitLines(normalizeNewlines(pyDecode(blob))).forEach((line, index) => {
+    pySplitLines(decodeDocument(blob)).forEach((line, index) => {
       if (known.has(line)) found.add(index + 1)
     })
     return found

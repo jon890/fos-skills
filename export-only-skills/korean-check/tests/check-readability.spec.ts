@@ -698,7 +698,10 @@ describe("제외 대상", () => {
   test("긴 펜스, 물결표 펜스, 인용과 목록 항목에서 연 펜스 안은 건너뛴다", () => {
     for (const text of ["````md\n```sh\n「설정」 — a\n```\n````\n", "~~~text\n「설정」 — a\n~~~\n", "> ```\n> 「설정」 — a\n> ```\n", "- ```\n  「설정」\n  ```\n"]) assertPassed(text)
   })
-  test("BOM 이 앞에 오면 frontmatter 로 읽지 않는다", () => assertCaught("\ufeff---\nx (a (b)).\n---\n", "NEST"))
+  test("BOM 이 앞에 와도 frontmatter 로 읽고 그 뒤 본문은 검사한다", () => {
+    assertPassed("\ufeff---\nx (a (b)).\n---\n")
+    assertCaught("\ufeff---\nx: y\n---\n본문 (a (b)).\n", "NEST")
+  })
 })
 
 describe("줄 나누기", () => {
