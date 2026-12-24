@@ -131,7 +131,7 @@ export async function trackCoveredClouds(ctx: StepContext, _state: StepState): P
     const failed = (error: unknown) => [oneLine(error)]
     await inCoveredRepo(async (home) => {
       const deliver: SendCloud = (kind, _pr, row, text, run) => {
-        const body = `${withRepoName(`${row.id} ${row.title}`, repo)}\n${text}\n이 작업의 orch 명령에는 --repo ${shQuote(repo)} 를 붙인다`
+        const body = `${withRepoName(`${row.id} ${row.title}`, repo)}\n${text}\n이 작업의 orch 명령에는 --repo ${shQuote(repo)} 를 붙인다. orch worker send 에는 붙이지 않고 메인 저장소에서 부른다`
         home(() => sendNotice(kind, null, body, run, ctx.repo))
       }
       if (!due(ctx, repo)) return home(() => settle([]))

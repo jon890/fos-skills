@@ -277,6 +277,8 @@ test("PR 과 첫 CI 결과를 그 저장소의 목록에서 찾고, 번호가 �
   assert.match(sent[0].body, /^a a 작업 \(저장소 repo\)\n[\s\S]*PR #3 CI 통과/)
   assert.match(sent[1].body, /^b b 작업 \(저장소 other\)\n[\s\S]*PR #3 CI 실패/)
   assert.ok(sent.every((one) => one.to.includes("run_hub")))
+  // worker send 는 --repo 를 받지 않는다. 다른 명령의 안내와 나눠 적는다
+  for (const one of sent) assert.match(one.body, /명령에는 --repo \S+ 를 붙인다\. orch worker send 에는 붙이지 않고 메인 저장소에서 부른다/)
   assert.ok(!fetches.some((line) => line.includes(hub)))
 })
 

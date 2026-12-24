@@ -1950,6 +1950,21 @@ describe("클라우드 작업에 보내기", () => {
     assert.match(cloudLine(row()), / 마지막 지시 메인 \S+Z 갔는지 모름\(/)
   })
 
+  lockTest("담당 저장소의 작업은 메인 저장소에서 --repo 없이 부르면 찾아 보내고, --repo 는 사용법 오류다", async () => {
+    const hub = world.addRepo("hub")
+    world.config({ pipeline: { main_repos: [world.repo] } }, hub)
+    const id = "11111111-2222-4333-8444-555555555555"
+    const base = cloudRow(id, world.repo, { state: "running", url: "https://claude.ai/code/session_fake01" })
+    world.run(() => editCloudRecords(world.repo, (rows) => void rows.push(base)))
+    const from = (...args: string[]) => inProcess(() => world.run(() => cliMain(["--dispatch", id, "--body", "x", "--not-main", "테스트", ...args])), { cwd: hub })
+    const wrong = await from("--repo", world.repo)
+    assert.equal(wrong.code, 2, both(wrong))
+    assert.deepEqual(told, [])
+    const r = await from()
+    assert.equal(r.code, 0, both(r))
+    assert.equal(told.length, 1)
+  })
+
   lockTest("끝난 작업, 시작하는 중인 작업, 맞지 않는 옵션, 빈 글은 보내지 않고 이유를 한 줄로 낸다", async () => {
     put({ state: "ended", endedAt: 2 })
     const ended = await cloud("--body", "x")
