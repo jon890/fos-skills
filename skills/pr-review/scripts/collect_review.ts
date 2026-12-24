@@ -40,7 +40,8 @@ import { host, isMain, write } from "./io.ts"
 const HERE = import.meta.dirname
 
 const REVIEW_JQ = '[.[] | {id, body: .body[0:1000], state, author: .user.login, bot: (.user.type == "Bot")}]'
-const COMMENT_JQ = '[.[] | {id, path, line, body: .body[0:500], author: .user.login, bot: (.user.type == "Bot"), in_reply_to_id}]'
+// push 뒤 줄이 바뀐 댓글은 REST 도 line 을 비운다. 스레드 목록처럼 원래 줄로 대신해야 둘을 대조할 수 있다
+const COMMENT_JQ = '[.[] | {id, path, line: (.line // .original_line), body: .body[0:500], author: .user.login, bot: (.user.type == "Bot"), in_reply_to_id}]'
 const ISSUE_JQ = '[.[] | {id, body, author: .user.login, bot: (.user.type == "Bot"), association: .author_association}]'
 
 const USAGE = `사용법:

@@ -98,7 +98,7 @@ const CARRIED_QUERY = `
           reviewThreads(first:${PAGE_SIZE}, after:$after) {
             totalCount
             pageInfo { hasNextPage endCursor }
-            nodes { id isResolved path line
+            nodes { id isResolved path line originalLine
                     comments(first:${COMMENT_PAGE_SIZE}){ totalCount nodes{ author{login __typename} viewerDidAuthor body url } } }
           }
         }
@@ -406,7 +406,7 @@ function cmdCarried(host: string, owner: string, repo: string, num: string, mark
       id: node.id,
       resolved: node.isResolved,
       path: node.path,
-      line: node.line,
+      line: threadLine(node),
       author: first.author?.login ?? null,
       bot: onlyBots(node.comments),
       head: pyHead(first.body || "", HEAD_LEN),

@@ -329,6 +329,15 @@ describe("carried", () => {
     assert.deepEqual([done.code, done.stdout], [0, '{"author":"bot","bot":false,"head":"지적","id":"T1","line":3,"path":"a.py","pr":7,"reply_url":"u1","resolved":true}\n'])
   })
 
+  test("넘어온 스레드가 outdated 라 line 이 비면 originalLine 을 낸다", (t) => {
+    const s = setup(t)
+    const data = JSON.parse(carriedResponse([["T1", true, ["다음 PR"]]]))
+    Object.assign(data.data.repository.pullRequest.reviewThreads.nodes[0], { line: null, originalLine: 7 })
+    s.gh.setRules([{ match: ["graphql"], stdout: JSON.stringify(data) }])
+    assert.equal(JSON.parse(rt(s, ["carried", "o", "r", "7"]).stdout).line, 7)
+    assert.match(variable(s.gh.calls()[0].argv, "query")!, /originalLine/)
+  })
+
   test("넘어온 스레드도 모든 댓글로 봇의 스레드인지 정한다", (t) => {
     const s = setup(t)
     for (const [type, expected] of [
