@@ -101,7 +101,7 @@ export function prCandidates(repo: string, branch: string): [string, boolean][] 
 }
 
 // PR HEAD 가 로컬에 없으면 `refs/pull/<번호>/head` 로 받아 온다. 머지 큐의 update-branch 로 앞서 간 HEAD 가 그런 경우다.
-function ensureCommit(repo: string, pr: Pr): void {
+export function ensureCommit(repo: string, pr: Pr): void {
   const head = pr.headRefOid
   if (!truthy(head) || git(repo, "cat-file", "-e", `${String(head)}^{commit}`).code === 0) return
   git(repo, "fetch", "-q", "origin", `refs/pull/${pr.number}/head`)
