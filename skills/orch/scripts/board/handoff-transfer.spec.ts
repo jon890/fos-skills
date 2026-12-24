@@ -25,7 +25,28 @@ import {
 } from "../lib/distribution/handoff-records.ts"
 import { setRepoCoordinator } from "../lib/distribution/multi-mac-policy.ts"
 import { claimMarker, ISSUE, KEY } from "../../tests/helpers/claims-data.ts"
-import { A, B, SUMMARY, asMac, world, handoff, send, syncB, syncA, items, issue, box, ok, holder, gitIn, type World } from "../../tests/helpers/handoff-world.ts"
+import {
+  A,
+  B,
+  SUMMARY,
+  asMac,
+  world,
+  handoff,
+  send,
+  syncB,
+  syncA,
+  items,
+  issue,
+  box,
+  ok,
+  holder,
+  gitIn,
+  giveBack,
+  handedOver,
+  byEnvironment,
+  type Mac,
+  type World,
+} from "../../tests/helpers/handoff-world.ts"
 
 describe("맥 사이 인계", () => {
   test("보내기, 받기, 회신, 원본 정리가 이어지고 다시 돌려도 바뀌지 않는다", async () => {
@@ -283,6 +304,118 @@ describe("맥 사이 인계", () => {
     ok(done)
     assert.match(String(done.stdout), /HANDOFF-SKIP msg_1 보낸 쪽\(term_aaaa\)이 다른 맥에서 온 메시지가 아니다/)
     assert.equal(items(w.b).length, 0)
+  })
+})
+
+// 띄우기 대기 목록에 이 항목의 띄우기를 넣는다. 목록의 꼴은 lib/launch/launch-queue.ts 의 LaunchWait 다
+const waitFile = (mac: Mac) => join(mac.repo, ".orch", "queue", "launch-wait.json")
+const waits = (mac: Mac): string[] => (JSON.parse(readFileSync(waitFile(mac), "utf8")) as Array<{ id: string }>).map((row) => row.id)
+function enqueue(mac: Mac, rows: Array<{ id: string; item: string } & Record<string, unknown>>): void {
+  mkdirSync(dirname(waitFile(mac)), { recursive: true })
+  writeFileSync(
+    waitFile(mac),
+    JSON.stringify(
+      rows.map((row) => ({ command: "launch", spec: join(mac.repo, `${row.id}.md`), args: ["--spec", `${row.id}.md`], cwd: mac.repo, registeredAt: Date.now(), notifiedAt: null, ...row })),
+    ),
+  )
+}
+
+describe("직접 넘긴 기능의 띄우기 대기 항목", () => {
+  test("보내면 그 기능의 대기 항목만 지워, 자리가 나도 보낸 맥에서 다시 띄우지 않는다", async () => {
+    const w = world()
+    enqueue(w.a, [
+      { id: "w1", item: "feat-a" },
+      { id: "w2", item: "feat-b" },
+      { id: "w3", item: "feat-a", claimedAt: Date.now() },
+    ])
+    ok(await send(w))
+    assert.deepEqual(waits(w.a), ["w2", "w3"], "다른 기능의 항목과 이미 띄우는 중인 항목은 둔다")
+  })
+
+  test("준비만 했거나 거절됐으면 대기 항목을 남긴다", async () => {
+    const w = world()
+    enqueue(w.a, [{ id: "w1", item: "feat-a" }])
+    ok(await handoff(w.a, "feat-a", "--prepare", "--on", B.environment))
+    assert.deepEqual(waits(w.a), ["w1"])
+    ok(await handoff(w.a, "feat-a", "--prepare", "--cancel"))
+    assert.deepEqual(waits(w.a), ["w1"])
+    writeFileSync(join(w.worktree, "dirty.txt"), "x")
+    assert.equal((await send(w)).status, 1)
+    assert.deepEqual(waits(w.a), ["w1"])
+  })
+
+  test("전송에 실패하면 대기 항목을 남기고, 다시 보내 성공하면 지운다", async () => {
+    const w = world()
+    enqueue(w.a, [{ id: "w1", item: "feat-a" }])
+    assert.equal((await send(w, { FAKE_ORCA_FAIL: "1" })).status, 1)
+    assert.deepEqual(waits(w.a), ["w1"])
+    ok(await send(w))
+    assert.deepEqual(waits(w.a), [])
+  })
+
+  test("받은 기능을 되돌려 보내도 대기 항목을 지운다", async () => {
+    const w = await handedOver()
+    enqueue(w.b, [{ id: "w1", item: "issue-7" }])
+    writeFileSync(w.b.board, JSON.stringify({ items: [{ ...items(w.b)[0], workers: [] }] }))
+    ok(await giveBack(w))
+    assert.deepEqual(waits(w.b), [])
+  })
+
+  test("항목이 흡수한 기능의 대기 항목도 지운다", async () => {
+    const w = world()
+    writeFileSync(w.a.board, JSON.stringify({ items: [{ ...items(w.a)[0], absorbed: ["feat-old"] }] }))
+    enqueue(w.a, [{ id: "w1", item: "feat-old" }])
+    ok(await send(w))
+    assert.deepEqual(waits(w.a), [])
+  })
+
+  test("맥의 가져오기 요청으로 되돌려 보내도 대기 항목을 지운다", async () => {
+    const w = await handedOver()
+    byEnvironment(w)
+    writeFileSync(w.b.board, JSON.stringify({ items: [{ ...items(w.b)[0], workers: [] }] }))
+    enqueue(w.b, [{ id: "w1", item: "issue-7" }])
+    ok(await handoff(w.a, "--pull", readRecords(w.a.repo)[0].id))
+    const back = await syncB(w)
+    ok(back)
+    assert.match(String(back.stdout), /^HANDOFF-SENT issue-7 /m)
+    assert.deepEqual(waits(w.b), [])
+  })
+
+  test("전송 실패로 알았지만 상대에게 닿았으면, 회신을 받을 때 넘기기 전에 등록한 대기 항목을 지운다", async () => {
+    const w = world()
+    const before = Date.now() - 60_000
+    writeFileSync(w.a.board, JSON.stringify({ items: [{ ...items(w.a)[0], absorbed: ["feat-old"] }] }))
+    enqueue(w.a, [
+      { id: "w0", item: "feat-old", registeredAt: before },
+      { id: "w1", item: "feat-a", registeredAt: before },
+      { id: "w2", item: "feat-b", registeredAt: before },
+      { id: "w3", item: "feat-a", registeredAt: Date.now() + 60_000 },
+      { id: "w4", item: "feat-a", registeredAt: before, claimedAt: Date.now() },
+    ])
+    const key = w.a.env.ORCA!
+    const orca = w.orca.get(key)!
+    w.orca.set(key, (argv, env) => {
+      const done = orca(argv, env)
+      return argv[1] === "send" ? { code: 1, stdout: "", stderr: "시간 초과", timedOut: true } : done
+    })
+    assert.equal((await send(w)).status, 1)
+    w.orca.set(key, orca)
+    assert.deepEqual(waits(w.a), ["w0", "w1", "w2", "w3", "w4"])
+    ok(await syncB(w))
+    assert.match(String((await syncA(w)).stdout), /^HANDOFF-DONE feat-a /m)
+    assert.deepEqual(waits(w.a), ["w2", "w3", "w4"], "인계 뒤에 새로 등록한 항목과 이미 띄우는 중인 항목은 둔다")
+  })
+
+  test("대기 목록을 읽지 못해도 --sync 는 이유를 내고 끝까지 돈다", async () => {
+    const w = world()
+    mkdirSync(dirname(waitFile(w.a)), { recursive: true })
+    ok(await send(w))
+    ok(await syncB(w))
+    writeFileSync(waitFile(w.a), "{")
+    const done = await syncA(w)
+    ok(done)
+    assert.match(String(done.stdout), /^HANDOFF-DONE feat-a /m)
+    assert.match(String(done.stdout), /^HANDOFF-WAIT .*띄우기 대기 목록을 읽지 못했다/m)
   })
 })
 

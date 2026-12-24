@@ -97,7 +97,7 @@ import { github } from "../lib/github/port.ts"
 import { launchBranch } from "../lib/spec/spec.ts"
 import { branchOfPull, readVerification, receiveVerification, unlinkedBranches, withVerificationLock } from "../lib/verification/store.ts"
 import { branchPulls } from "../lib/verification/pulls.ts"
-import { keepOffCloud, launchWaits } from "../lib/launch/launch-queue.ts"
+import { dropLaunchWaitsOfItem, editLaunchWaits, keepOffCloud, launchWaits, type LaunchWait } from "../lib/launch/launch-queue.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
 import { git } from "../lib/git.ts"
 import { endByHandoff, openRows, readLedger, recordSend } from "../lib/distribution/handoff-ledger.ts"
@@ -392,14 +392,36 @@ function saveVerifications(env: Env, m: HandoffMessage, messageId: string): bool
 export type SendResult = { code: 0 | 1; id: string | null }
 
 // 넘기거나 준비하는 일을 부르고, 그 기능의 대기 항목을 클라우드에서 시작하지 않게 한다. 인계 잠금 안에서 부르며, 인계를 보내는 자리는 모두 이것을 거친다.
-// 항목은 먼저 읽는다. 보내다 실패해도 기록이 남았으면 다시 보내므로 넘긴 것으로 본다
-export async function handingOver<T>(env: Env, itemId: string, act: () => T): Promise<T> {
+// 항목은 먼저 읽는다. 보내다 실패해도 기록이 남았으면 다시 보내므로 넘긴 것으로 본다.
+// sent 가 참인 결과면 그 기능의 대기 항목을 지운다. 남기면 자리가 났을 때 보낸 맥에서도 시작한다.
+// 준비만 했거나 보내지 못했으면 취소할 수 있어 남긴다. 자동 분배는 다시 보내기까지 스스로 하므로 sent 를 주지 않고 따로 지운다
+export async function handingOver<T>(env: Env, itemId: string, act: () => T, sent: (value: T) => boolean = () => false): Promise<T> {
   const given = findItem(env, itemId)
+  let handed = false
   try {
-    return act()
+    const value = act()
+    handed = sent(value)
+    return value
   } finally {
     if (given && activeHandoff(env.repo, itemId, given.issue)) await keepOffCloud(env.repo, { ids: [itemId, ...absorbedIds(given)], issue: given.issue, branch: given.branch })
+    // 클라우드에서만 시작하는 항목은 위에서 결과가 붙어 남고, 루프가 한 번 알린 뒤 뺀다
+    if (handed) for (const id of [itemId, ...(given ? absorbedIds(given) : [])]) await dropLaunchWaitsOfItem(env.repo, id)
   }
+}
+
+// 인계 번호마다 원본 항목이 흡수한 항목의 id. finishSend 가 원본을 내리기 전에 적고, 같은 --sync 의 dropHandedWaits 가 읽는다
+const absorbedOf = new Map<string, string[]>()
+
+// 보낸 것이 확인된 인계보다 먼저 등록한 대기 항목을 지운다. 상대에게 닿고도 전송이 실패로 끝났거나 보낸 직후 끊기면 handingOver 가 지우지 못한다.
+// 인계 뒤에 등록한 항목은 되돌아온 기능의 새 요청일 수 있어 둔다
+async function dropHandedWaits(repo: string): Promise<void> {
+  const sends = readRecords(repo).filter((r) => r.role === "send" && (r.state === "sent" || r.state === "done"))
+  const handed = (row: LaunchWait) =>
+    !row.outcome && row.claimedAt === undefined && row.item !== undefined && sends.some((r) => [r.item, ...(absorbedOf.get(r.id) ?? [])].includes(row.item!) && row.registeredAt < recordedAtOf(r))
+  if (!launchWaits(repo).some(handed)) return
+  await editLaunchWaits(repo, (rows) => {
+    for (let at = rows.length - 1; at >= 0; at--) if (handed(rows[at])) rows.splice(at, 1)
+  })
 }
 
 // 클라우드에서 도는 작업은 worker 줄이 없다. 넘기면 받은 맥이 같은 일을 다시 시작한다
@@ -1077,6 +1099,8 @@ function finishSend(env: Env, m: HandoffMessage, messageId: string): Outcome {
   }
   // 두 맥이 다른 계정이면 넘긴 쪽 계정을 담당자에서 뺀다(담당자는 맡은 사람이다)
   if (state.holder.login.toLowerCase() !== ctx.login.toLowerCase()) assignee(ctx, false)
+  const item = findItem(env, record.item)
+  if (item?.handoff === record.id) absorbedOf.set(record.id, absorbedIds(item))
   const deleted = boardCall(env, { kind: "del", id: record.item, ifHandoff: record.id })
   let note: string
   if (deleted.ok) note = "원본 항목을 내렸다"
@@ -1272,12 +1296,18 @@ function relayMessage(env: Env, { message: m, peer, messageId }: Inbound<RelayMe
   }
 }
 
-// --sync 가 잠금을 푼 뒤 할 일. 맥의 답을 질문한 worker 에게 전하고, GitHub 에 닿는 틱이면 받은 가져오기 요청의 되돌림을 한다.
+// --sync 가 잠금을 푼 뒤 할 일. 맥의 답을 질문한 worker 에게 전하고, GitHub 에 닿는 틱이면 넘긴 기능에 남은 대기 항목을 지우고 받은 가져오기 요청의 되돌림을 한다.
 // 되돌림은 받은 기록의 pullRequestedAt 이 있고 pullDoneAt 이 없을 때다. 알린 실패 이유가 비공개 낱말이나 목록 없음이면 사람이 풀 때까지 다시 하지 않는다
 export async function runRelayFollowups(env: Env, runId: string, opts: { relayOnly?: boolean; out?: (line: string) => void } = {}): Promise<void> {
   const out = opts.out ?? say
   for (const f of takeFollowups()) for (const line of await deliverAnswer(env, f, runId)) out(line)
   if (opts.relayOnly) return
+  try {
+    await dropHandedWaits(env.repo)
+  } catch (e) {
+    // 대기 목록이 깨져도 위에서 받은 알림과 아래 되돌림을 잃지 않게 이어 간다. 다음 --sync 가 다시 본다
+    out(`HANDOFF-WAIT ${(e as Error).message}`)
+  }
   for (const record of readRecords(env.repo)) {
     if (record.role !== "receive" || !record.pullRequestedAt || record.pullDoneAt) continue
     if (record.pullFailedReason === "private-words" || record.pullFailedReason === "no-word-list") continue
@@ -1285,15 +1315,16 @@ export async function runRelayFollowups(env: Env, runId: string, opts: { relayOn
       captured(() => {
         // 잠금 밖에서 읽은 목록이라, 겹친 다른 --sync 가 이미 마쳤는지 잠금 안에서 다시 본다
         const fresh = readRecord(env.repo, record.id)
-        if (!fresh?.pullRequestedAt || fresh.pullDoneAt) return
+        if (!fresh?.pullRequestedAt || fresh.pullDoneAt) return false
         try {
-          returnHandoff(env, record.item, runId)
+          return returnHandoff(env, record.item, runId) === 0
         } catch (e) {
           if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
           say(`HANDOFF-WAIT ${record.item} 가져오기 요청의 되돌림을 하지 못했다: ${e.message}`)
+          return false
         }
       })
-    const done = await locked(lockFile(env.repo), () => handingOver(env, record.item, back))
+    const done = await locked(lockFile(env.repo), () => handingOver(env, record.item, back, (done) => done.value))
     for (const line of done.lines) out(line)
   }
 }
@@ -1375,7 +1406,7 @@ export async function main(argv: string[]): Promise<number> {
       }
       return sending ? sendHandoff(env, positionals[0], values.on!, values.summary).code : syncHandoffs(env, values.run!, { relayOnly })
     }
-    const code = await locked(lockFile(repo), () => (positionals.length === 1 ? handingOver(env, positionals[0], act) : act()))
+    const code = await locked(lockFile(repo), () => (positionals.length === 1 ? handingOver(env, positionals[0], act, (code) => (sending || returning) && code === 0) : act()))
     if (syncing) await runRelayFollowups(env, values.run!, { relayOnly })
     return code
   } catch (e) {
