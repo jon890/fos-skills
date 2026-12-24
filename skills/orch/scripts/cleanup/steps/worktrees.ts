@@ -89,6 +89,7 @@
 //
 // 건너뜀 (이유를 낸다):
 //     - 커밋 안 된 변경이 있다
+//     - 주 checkout 에 같은 내용이 없는 설정 파일(`.env` 류, `*.local.*`)이 있다(remove-worktree.ts 파일 맨 위 설명의 「무시된 설정 파일」)
 //     - 원격에도 머지된 PR HEAD 에도 없는 커밋이 있다
 //     - 살아 있는 worker 가 그 worktree 를 맡고 있다(위 「일하는 중」).
 //       PR 이 MERGED 가 아닌 브랜치(cherry 판정)는 Dispatch 상태와 상관없이 그 worker 의 터미널이
@@ -111,7 +112,7 @@
 //       - --run 과 상관없이 모든 Run 의 worker 행 가운데 그 실경로를 쓰는 살아 있는 dispatch 가 없다. 다른 PR 의 리뷰나 일반 작업이
 //         그 경로를 이어 쓸 수 있고, 터미널 없는 구조화 worker 는 터미널 목록으로 보이지 않는다. 목록을 읽지 못하면 남긴다
 //       - 모든 Run 의 살아 있는 dispatch 지시서 가운데 같은 번호의 리뷰 지시서가 없다. 목록을 읽지 못하면 남긴다
-//       - 커밋 안 된 변경이 없다
+//       - 커밋 안 된 변경과 주 checkout 에 없는 설정 파일이 없다(위 「건너뜀」 과 같다)
 //       - 그 경로를 작업 디렉터리로 쓰는 프로세스가 없고, 그 경로에 Orca 터미널이 없다
 //       - 그 경로의 가장 최근 dispatch 가 끊기지 않았다(「남기는 워크트리」 의 끊긴 worker. 검증 워크트리도 같다)
 //     HEAD 가 원격에 있는지는 보지 않는다. 리뷰 워크트리의 HEAD 는 PR head 이고 `refs/pull/<N>/head` 는 원격 추적 브랜치가 아니다.
@@ -134,7 +135,7 @@
 //       - 기록의 at 에서 VERIFY_TTL_MS(6시간)가 지났다
 //       - 그 경로나 하위 폴더를 작업 디렉터리로 쓰는 프로세스가 없다
 //     같은 경로에 이 정리가 읽은 worker 행이나 띄우기 기록이 있으면 낡은 기록으로 보고 보통 판정을 따른다.
-//     커밋 안 된 변경은 막지 않는다. 검증은 의존성 설치와 빌드 산출물을 남기는 것이 보통이고 코드를 고치지 않는다.
+//     커밋 안 된 변경과 무시된 설정 파일은 막지 않는다. 검증은 의존성 설치와 빌드 산출물을 남기는 것이 보통이고 코드를 고치지 않는다.
 //     출력은 `검증 워크트리를 지울 것 <경로> (기록 <이름>)`, `검증 워크트리 삭제 …`, `남김 검증 워크트리 <경로> (기록 <이름>): <이유>` 다.
 //     워크트리가 사라진 기록은 저장소의 워크트리를 다 본 뒤 지운다. 줄은 `검증 워크트리 기록 정리 <이름>: 워크트리가 없다` 다
 //     (dry-run 은 `검증 워크트리 기록을 지울 것 <이름>`). Run 범위로 좁힌 정리(guardWorktrees)에서는 하지 않는다.
@@ -167,7 +168,7 @@
 //     `git worktree remove` 를 하지 않아 남는다. 브랜치가 없어 위 판정에 걸리지 않는다.
 //     먼저 `git worktree prune` 으로 폴더가 이미 없는 등록을 지운다(dry-run 은 `-n` 으로 무엇을 지울지만 낸다).
 //     그다음 저장소 폴더 밖의 detached 워크트리마다 아래가 모두 참이면 `git worktree remove` 로 지운다.
-//       - 커밋 안 된 변경이 없다
+//       - 커밋 안 된 변경과 주 checkout 에 없는 설정 파일이 없다(위 「건너뜀」 과 같다)
 //       - 그 경로를 작업 디렉터리로 쓰는 프로세스가 없고, 그 경로에 Orca 터미널이 없다
 //       - HEAD 가 원격 추적 브랜치 어딘가에 들어 있다. 아니면 그 커밋이 사라진다
 //     저장소 폴더 안(`worktrees/` 아래 같은 곳)의 detached 워크트리는 코디네이터가 쓰는 것일 수 있어 건드리지 않는다.
@@ -249,6 +250,7 @@
 import type { Args, Json, Log, Pr, Report, Sweep, Terminal } from "./shared.ts"
 import { BY_NO_PR, BY_PR, RUN_TIMEOUT_SEC, dirty, git, readText, resourceOf, run, truthy, under, worktrees } from "./shared.ts"
 import { REAL_HOST, describe, holderPids, holdersOf, onlyIdleShells, sessionEndHooks, stopHolders, waitFree } from "./processes.ts"
+import { unsaved } from "../remove-worktree.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import type { Verdict } from "../../lib/worker/worker-state.ts"
 import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
@@ -373,7 +375,8 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
     if (live === null) return skip("살아 있는 지시서 목록을 읽지 못했다")
     if (live) return skip("검증 dispatch 가 살아 있다")
   }
-  if (dirty(path)) return skip("커밋 안 된 변경")
+  const loss = unsaved(path, mainCheckout(repo))
+  if (loss) return skip(loss)
   const pids = holderPids(path, REAL_HOST)
   if (pids.length) return skip(`그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`)
   if (terminalsAt(terminals, path).length) return skip("Orca 터미널이 있다")
@@ -406,7 +409,8 @@ async function sweepDetached(repo: string, path: string, args: Args, terminals: 
   const throwaway = throwawayOf(repo, path)
   if (throwaway !== null) return sweepThrowaway(repo, path, throwaway, args, terminals, log, report)
   if (under(realPath(path), realPath(repo))) return skip("브랜치가 없다(detached)", `건너뜀 ${path}: 브랜치가 없다(detached)`)
-  if (dirty(path)) return skip("커밋 안 된 변경", `건너뜀 detached ${path}: 커밋 안 된 변경`)
+  const loss = unsaved(path, mainCheckout(repo))
+  if (loss) return skip(loss, `건너뜀 detached ${path}: ${loss}`)
   const pids = holderPids(path, REAL_HOST)
   if (pids.length) {
     const reason = `그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`
@@ -812,7 +816,9 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
     }
     return keep(m.why, `남김 ${path}: ${m.why}`)
   }
-  if (dirty(path)) return keep("커밋 안 된 변경", `건너뜀 ${path}: 커밋 안 된 변경`)
+  // 터미널을 닫고 dispatch 를 반납하기 전에 본다. 삭제 직전에는 remove-worktree.ts 가 다시 본다
+  const loss = unsaved(path, mainCheckout(repo))
+  if (loss) return keep(loss, `건너뜀 ${path}: ${loss}`)
   const lost = unpushed(path, "HEAD", m.mergedHead, m.mergedHead === null)
   if (lost) {
     const reason = `원격에 없는 커밋 ${lost > 0 ? lost : "확인 실패"}`
