@@ -176,9 +176,9 @@ async function call(action: () => Promise<number> | number, cwd?: string) {
 }
 
 // lines 는 판정 줄에서 `다음:` 을 뗀 글이다. 할 일 글은 lib/help/request.spec.ts 가 본다
-async function request(args: string[], cwd?: string, timing?: OpenMainClock): Promise<{ code: number; lines: string[]; stderr: string }> {
+async function request(args: string[], cwd?: string, timing?: OpenMainClock): Promise<{ code: number; lines: string[]; stdout: string; stderr: string }> {
   const done = await call(() => requestMain(args, timing), cwd)
-  return { code: done.code, lines: noticeHead(done.stdout).split("\n").filter(Boolean), stderr: done.stderr }
+  return { code: done.code, lines: noticeHead(done.stdout).split("\n").filter(Boolean), stdout: done.stdout, stderr: done.stderr }
 }
 
 function sends(): string[][] {
@@ -2029,11 +2029,13 @@ test("자동으로 넣은 기본 단계가 그대로이고 PR 이 없으면 요�
 })
 
 // 항목의 pr 칸, 근거가 있는 PR, 제외한 PR, 결과에 적은 PR 을 정해 완료를 부른다. 단계는 모두 끝났다
-async function doneWithIgnored(how: { pr: string; evidence: number[]; ignored: string[]; given: number[] }) {
+async function doneWithIgnored(how: { pr: string; evidence: number[]; ignored: string[]; given: number[]; plain?: boolean; deployment?: string }) {
   assert.equal((await machine(sendArgs())).code, 0)
   const url = (number: number) => `https://github.com/example/repo/pull/${number}`
-  const evidence = how.evidence.map((number) => ({ url: url(number), merge_commit: "a".repeat(40), deployment: "not_required", deploy_commit: null }))
-  writeFileSync(join(receiver, ".orch/state/requests/R1.json"), JSON.stringify({ ...record(receiver, "R1"), pr_evidence: evidence }))
+  const evidence = how.evidence.map((number) => ({ url: url(number), merge_commit: "a".repeat(40), deployment: how.deployment ?? "not_required", deploy_commit: null }))
+  // plain 이면 전달 식별자가 없는 일반 요청이다. JSON 으로 적을 때 undefined 칸은 빠진다
+  const kind = how.plain ? { delivery_id: undefined, delivery_state: undefined } : {}
+  writeFileSync(join(receiver, ".orch/state/requests/R1.json"), JSON.stringify({ ...record(receiver, "R1"), ...kind, ...(evidence.length ? { pr_evidence: evidence } : {}) }))
   const file = join(receiver, ".orch/board.json")
   const stored = JSON.parse(readFileSync(file, "utf8"))
   const [item] = stored.items
@@ -2072,6 +2074,23 @@ for (const [name, how, line] of [
     assert.notEqual(record(receiver, "R1").state, "done")
   })
 }
+
+test("일반 요청도 PR 근거가 모두 제외한 PR 의 것이면 완료를 막고 다음에 할 일을 알리며, --reason 만으로는 닫는다", async () => {
+  const how = { pr: "8", evidence: [8], ignored: ["8"], given: [], plain: true, deployment: "unknown" }
+  const done = await doneWithIgnored(how)
+  assert.equal(done.code, 3, done.lines.join("\n"))
+  assert.match(done.stdout, /^REQUEST-WORK-REMAINING R1 연결된 PR의 머지 근거가 없다.*다음: .*제외를 풀.*--reason/u)
+  assert.notEqual(record(receiver, "R1").state, "done")
+  const closed = await request(["done", "--id", "R1", "--repo", receiver, "--reason", "다른 방법으로 끝냈다", "--no-knowledge", "점검했다"])
+  assert.equal(closed.code, 0, closed.lines.join("\n") + closed.stderr)
+  assert.equal(record(receiver, "R1").state, "done")
+})
+
+test("PR 근거가 없던 일반 요청은 항목이 PR 을 제외했어도 요약만으로 완료한다", async () => {
+  const done = await doneWithIgnored({ pr: "8", evidence: [], ignored: ["8"], given: [], plain: true })
+  assert.equal(done.code, 0, done.lines.join("\n") + done.stderr)
+  assert.equal(record(receiver, "R1").state, "done")
+})
 
 for (const [name, change] of [
   ["열린 PR", (item: Json) => (item.pr = "9")],

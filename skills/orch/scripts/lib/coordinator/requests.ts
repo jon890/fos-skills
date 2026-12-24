@@ -21,6 +21,7 @@ import { boardWorkerRows } from "../../core/board-workers.ts"
 import { boardIds, canFinishScope, isClosed, nextRequestState, replyKind, replyTarget } from "../../core/main-coordinator.ts"
 import type { RequestAction, RequestState } from "../../core/main-coordinator.ts"
 import { orchWord } from "../commands.ts"
+import { withNext } from "../help/next.ts"
 import { boardItemObject, defaultMilestones, untouchedDefaultSteps } from "../board/board.ts"
 import { boardPath, writeBoard } from "../board/board-file.ts"
 import { leftWork, waitsForItem } from "../board/board-ops.ts"
@@ -1034,6 +1035,7 @@ function completionProblem(record: RequestRecord, action: RequestAction, complet
     return result && (result.merged_prs.some((url) => !evidence.merged_prs.includes(url)) || (result.deployment !== "unknown" && result.deployment !== evidence.deployment))
       ? problem("REQUEST-RESULT-UNCONFIRMED")
       : null
+  if (record.pr_evidence?.length && !evidence.merged_prs.length) return allIgnoredRefusal(record)
   if (!result || (!result.merged_prs.length && !result.summary)) return problem("REQUEST-RESULT-REQUIRED")
   if (
     result.merged_prs.length !== evidence.merged_prs.length ||
@@ -1045,6 +1047,15 @@ function completionProblem(record: RequestRecord, action: RequestAction, complet
     return problem("REQUEST-RESULT-UNCONFIRMED")
   }
   return null
+}
+
+const NO_EVIDENCE = "연결된 PR의 머지 근거가 없다"
+
+// PR 근거가 모두 항목에서 제외한 PR 의 것이다. PR 없이 끝난 요청으로 보고 닫지 않는다. 연동 요청은 결과 없이 닫지 못한다
+function allIgnoredRefusal(record: RequestRecord): Extract<AnswerResult, { ok: false }> {
+  const release = `이 요청의 PR 이 맞으면 ${orchWord()} board pr-row ${record.board.to} <번호> --move <PR> 이나 ${orchWord()} board step ${record.board.to} <번호> text "<글>" --on "<PR> <사건>" 으로 제외를 풀고 다시 닫는다`
+  const plain = record.delivery_id === undefined ? `. 아니면 결과 없이 ${orchWord()} request done ${record.id} --reason "<이유>" 로 닫는다` : ""
+  return { ok: false, code: 3, line: withNext(`REQUEST-WORK-REMAINING ${record.id} ${NO_EVIDENCE}(모두 항목에서 제외했다)`, release + plain) }
 }
 
 function completionRefusal(record: RequestRecord, reason: string): Extract<AnswerResult, { ok: false }> {
@@ -1107,11 +1118,10 @@ function directWorkProblem(record: RequestRecord): string | null {
   if (boardWorkerRows(itemObject(item)).some((row) => row.status === "working")) return "작업 중인 worker가 있다"
   // PR 없이 끝나는 요청은 시작하지 않은 기본 단계 때문에 막지 않는다
   if (!unstartedSeed(record.repo, item) && stepsOf(item).steps.some((step) => !step.done)) return "끝나지 않은 보드 단계가 있다"
-  // 항목에서 제외한 PR 은 근거를 묻지 않는다. 제외한 PR 을 빼고 근거가 하나도 남지 않으면 PR 없이 끝난 요청으로 보지 않고 막는다
+  // 항목에서 제외한 PR 은 근거를 묻지 않는다. 다만 걸린 PR 이 있는데 근거가 하나도 없으면 막는다. 근거가 모두 제외된 때는 completionProblem 이 먼저 막는다
   const linked = [...prNumbers(item.pr)]
   const ignored = ignoredPrs(record.repo, item)
-  const allIgnored = evidence.length === 0 && (linked.length > 0 || (record.pr_evidence ?? []).length > 0)
-  if (allIgnored || linked.some((pr) => !ignored.has(pr) && !prs.has(Number(pr)))) return "연결된 PR의 머지 근거가 없다"
+  if (linked.some((pr) => evidence.length === 0 || (!ignored.has(pr) && !prs.has(Number(pr))))) return NO_EVIDENCE
   return null
 }
 
