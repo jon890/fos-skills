@@ -369,6 +369,19 @@ describe("보내기", () => {
     assert.match(status(id), /^넘김: /)
   })
 
+  test("직접 처리할 본문을 만든 뒤 다시 묶으며 겹침 표시가 바뀌어도 처리 결과를 넘김으로 적는다", async () => {
+    const id = add("배포 절차")
+    bundle()
+    const { deps: d } = deps({ findMain: () => ({ kind: "main", run: "run-a", terminal: "self", alive: [] }) })
+    assert.match((await send(d, { chat: true })).lines[0], /^KNOWLEDGE-SELF /)
+    // 처리한 문서가 머지돼 다음 날 겹침 검색에 걸린다
+    writeFileSync(join(repo, ".orch", "config.json"), JSON.stringify({ knowledge: { repo: context, search: ["find"] } }))
+    const search = () => ({ code: 0, stdout: "team/deploy.md\t2026-12-12\n", timedOut: false })
+    bundleStep(repo, { now: new Date("2026-12-13T01:00:00Z"), out: () => {}, warn: () => {}, deps: { contextDir: () => context, search } })
+    assert.match(readFileSync(join(repo, ".orch/knowledge", `${id}.md`), "utf8"), /^겹침: team\/deploy\.md$/m)
+    assert.deepEqual(setStatus(repo, id, "넘김", "https://example.invalid/pr/2"), { ok: true, id, value: "넘김: https://example.invalid/pr/2" })
+  })
+
   test("채팅 승인은 카드를 닫고 전송 ID 끝이 chat 이다", async () => {
     add("배포 절차")
     bundle()

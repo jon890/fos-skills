@@ -964,6 +964,11 @@ function carriedCount(repo: string, id: string): number {
   return Math.max(0, ...shown.map((candidates) => candidates?.[id] ?? 0))
 }
 
+// 겹침 칸은 묶을 때마다 검색 결과로 다시 쓴다. 본문을 만든 뒤 바뀌어도 같은 후보로 보게 비교에서 뺀다
+function withoutOverlap(text: string): string {
+  return text.replace(/^겹침: .*$/gm, "겹침:")
+}
+
 // 직접 처리 결과를 적을 때 본문에 포함됐던 사실만 닫을 수 있게 한다.
 function selfFactCount(repo: string, c: Candidate): number | null {
   let state: KnowledgeState
@@ -979,8 +984,8 @@ function selfFactCount(repo: string, c: Candidate): number | null {
     const counts = [...new Set(shown.flatMap((candidates) => candidates?.[c.id] ?? []))].sort((a, b) => b - a)
     if (!counts.length) continue
     try {
-      const body = readFileSync(selfBodyFile(repo, date), "utf8")
-      const count = counts.find((n) => body.includes(`\n${sendSection(c, n)}\n`))
+      const body = withoutOverlap(readFileSync(selfBodyFile(repo, date), "utf8"))
+      const count = counts.find((n) => body.includes(withoutOverlap(`\n${sendSection(c, n)}\n`)))
       if (count !== undefined) return count
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
