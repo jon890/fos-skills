@@ -13,6 +13,7 @@
 import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 import { Script } from "node:vm"
 import { spawnSync, write } from "./kit/io.ts"
 import { isMain } from "./kit/is-main.ts"
@@ -152,7 +153,7 @@ export function main(argv: string[], opts: { skill?: string; env?: NodeJS.Proces
   const p = paths(opts.skill ?? resolve(import.meta.dirname, ".."), opts.env ?? process.env)
   const args = argv.filter((a) => !a.startsWith("--"))
   const useBrowser = argv.includes("--browser")
-  if (!args.length) {
+  if (args.length !== 1) {
     write(2, "사용법: check-deck.ts <deck.html> [--browser]\n")
     return 2
   }
@@ -161,7 +162,14 @@ export function main(argv: string[], opts: { skill?: string; env?: NodeJS.Proces
     write(2, `파일이 없다: ${path}\n`)
     return 2
   }
-  const src = readText(path)
+  let src: string
+  try {
+    src = readText(path)
+  } catch (error) {
+    // 잡지 않으면 node 가 1 로 끝나 위반으로 읽힌다
+    write(2, `파일을 읽지 못했다: ${path} (${(error as Error).message})\n`)
+    return 2
+  }
 
   const bad: string[] = []
   const note: string[] = []
@@ -275,6 +283,9 @@ function drive(driver: string, args: string[], seconds: number): { status: numbe
   return { status: done.status, stdout: done.stdout ?? "", stderr: done.stderr ?? "" }
 }
 
+// 측정 스크립트가 장을 하나도 찾지 못했을 때 내는 값. 빈 글자는 넘침이 없다는 뜻이다
+const NO_SLIDES = "NO_SLIDES"
+
 // 세로 넘침을 잰다.
 //
 // 드라이버가 아예 없는 것과 있는데 실패한 것을 구분한다.
@@ -286,7 +297,7 @@ function browserOverflow(path: string, p: Paths): string[] {
     write(1, "· browser-driver 가 없어 넘침을 못 봤다\n")
     return []
   }
-  const url = `file://${resolve(path)}`
+  const url = pathToFileURL(resolve(path)).href
   let handle = ""
   try {
     const page = drive(driver, ["open", url, "20000"], 90)
@@ -298,10 +309,13 @@ function browserOverflow(path: string, p: Paths): string[] {
       'for(var k=0;k<ss.length;k++){var s=ss[k];var w=s.classList.contains("active");' +
       's.style.display="flex";var o=s.scrollHeight-s.clientHeight;' +
       'if(o>2)r.push((k+1)+" "+s.dataset.title+" +"+o+"px");' +
-      'if(!w)s.style.display="";}r.join(" | ")'
+      'if(!w)s.style.display="";}ss.length?r.join(" | "):"' +
+      NO_SLIDES +
+      '"'
     const out = drive(driver, ["js", handle, js], 90)
     if (out.status !== 0) return [`브라우저 검사: 측정에 실패했다 ${head(strip(out.stderr), 80)}`]
     const found = strip(out.stdout)
+    if (found === NO_SLIDES) return ["브라우저 검사: 연 화면에 장이 없다. 덱이 열리지 않았다"]
     if (found) return [`세로 넘침: ${found}`]
     write(1, "· 세로 넘침 없음\n")
     return []
