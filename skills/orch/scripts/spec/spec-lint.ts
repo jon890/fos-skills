@@ -217,7 +217,7 @@ import { commonRefOf, isOwn, missingText, readCommonDocument } from "../lib/spec
 import { nameIssues, outsideFences } from "../lib/spec/common-rules.ts"
 import { featureStageLineHead, featureStageText, ORDER, parseFeatureStages, parseFeatureStagesWithError, prlessStages } from "../core/feature-stages.ts"
 import { featureSpecOf, featureSpecTarget, featureStageLine, prRowLine, prRowOf, taskFirstLine } from "../lib/spec/spec.ts"
-import { legacyMergeHoldLines, readSpecFrontmatter, specOutputPaths, type FrontmatterRead } from "../lib/spec/spec-frontmatter.ts"
+import { legacyMergeHoldLines, readSpecFrontmatter, specDiagnostics, specOutputPaths, type FrontmatterRead } from "../lib/spec/spec-frontmatter.ts"
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve } from "node:path"
@@ -537,13 +537,18 @@ function translate(pattern: string): RegExp {
   }
 }
 
-function fnmatch(name: string, pattern: string): boolean {
+function matchesGlob(name: string, pattern: string): boolean {
   let re = PATTERNS.get(pattern)
   if (!re) {
     re = translate(pattern)
     PATTERNS.set(pattern, re)
   }
   return re.test(name)
+}
+
+// 대괄호는 글자 묶음과 글자 그대로 두 뜻으로 본다. `app/[id]/page.tsx` 처럼 폴더 이름에 대괄호가 든 저장소가 있다
+function fnmatch(name: string, pattern: string): boolean {
+  return matchesGlob(name, pattern) || (pattern.includes("[") && matchesGlob(name, pattern.replaceAll("[", "[[]")))
 }
 
 class Repo {
@@ -578,7 +583,8 @@ class Repo {
     const absolute = p.startsWith("~/") ? join(homedir(), p.slice(2)) : isAbsolute(p) ? p : null
     if (absolute !== null) return /[*?[]/.test(absolute) || existsSync(absolute)
     if (/[*?[]/.test(p)) return this.files.some((f) => fnmatch(f, p))
-    return this.exists(p)
+    // `src` 처럼 빗금 없이 적은 최상위 폴더도 있는 담당이다
+    return this.exists(p) || this.topLevel(p)
   }
 
   // 저장소 최상위 항목(추적 파일의 첫 마디)인가
@@ -659,7 +665,8 @@ function checkOverlay(repoRoot: string, overlay: string | null, base: string): D
 }
 
 function overlap(repo: Repo, a: string, b: string): boolean {
-  if (fnmatch(a, b) || fnmatch(b, a)) return true
+  // 아직 없는 파일은 저장소 목록으로 풀리지 않는다. 폴더로 적은 담당(`docs/adr/`)이 그 아래 새 파일을 덮는지 글자로도 본다
+  if (covers(a, b) || covers(b, a)) return true
   const left = repo.expand(a)
   for (const hit of repo.expand(b)) if (left.has(hit)) return true
   return false
@@ -684,6 +691,7 @@ function changesDirClaim(pattern: string, appendOnly: readonly string[] = []): b
 // glob 도 폴더도 아닌, 파일 하나를 가리키는 담당 경로
 function singleFile(repo: Repo, pattern: string): string | null {
   const p = pattern.trim().replace(/^\.\//, "")
+  if (repo.files.includes(p)) return p
   if (!p || /[*?[]/.test(p) || p.endsWith("/") || repo.files.some((f) => f.startsWith(`${p}/`))) return null
   return p
 }
@@ -839,7 +847,7 @@ function noPrDoneProblem(spec: Spec): number | null {
     const heading = /^\s*(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
     if (heading) {
       if (completionLevel && heading[1].length <= completionLevel) completionLevel = 0
-      if (heading[2] === "완료 기준") completionLevel = heading[1].length
+      if (/^완료 기준(?:\s|$)/.test(heading[2])) completionLevel = heading[1].length
     }
     if (completionLevel && /`?worker_done`?\s+첫 줄.*완료\s*:`?/i.test(line)) hasMarker = true
   })
@@ -869,7 +877,7 @@ function doneProblem(lines: string[]): { no: number; found: string } | null {
       first ||= no
     }
   }
-  lines.forEach((line, index) => {
+  outsideFences(lines).forEach((line, index) => {
     const no = index + 1
     if (/^#{1,6}\s/.test(line)) inSection = /^#{1,6}\s*완료 기준/.test(line)
     else if (inSection) scan(line, no)
@@ -881,15 +889,26 @@ function doneProblem(lines: string[]): { no: number; found: string } | null {
   return { no: first, found }
 }
 
-type Spec = { path: string; name: string; stem: string; owned: [string, number][]; lines: string[]; text: string; document: FrontmatterRead }
+// 담당의 절대경로와 홈 경로가 이 저장소 안이면 저장소 상대 경로로 바꾼다. 그대로 두면 상대 경로로 적은 같은 파일과 겹치지 않는다고 본다
+function ownedPath(repoRoot: string, path: string): string {
+  const plain = plainPath(path)
+  const absolute = plain.startsWith("~/") ? join(homedir(), plain.slice(2)) : plain
+  if (!isAbsolute(absolute)) return plain
+  const rel = relative(resolve(repoRoot), absolute)
+  if (rel === "") return "**"
+  if (rel === ".." || rel.startsWith("../")) return plain
+  return absolute.endsWith("/") ? `${rel}/` : rel
+}
 
-function readSpec(path: string): Spec {
+type Spec = { key: string; path: string; name: string; stem: string; owned: [string, number][]; lines: string[]; text: string; document: FrontmatterRead }
+
+function readSpec(repoRoot: string, path: string): Spec {
   const text = readFileSync(path, "utf8")
   const document = readSpecFrontmatter(text)
   const lines = document.format === "frontmatter" ? [...Array<string>(document.bodyLine - 1).fill(""), ...document.body.split(/\r?\n/)] : splitLines(text)
-  const owned = ownedPaths(lines, document).map(([glob, no]): [string, number] => [plainPath(glob), no])
+  const owned = ownedPaths(lines, document).map(([glob, no]): [string, number] => [ownedPath(repoRoot, glob), no])
   const name = basename(path)
-  return { path: normalize(path), name, stem: basename(path, extname(path)), owned, lines, text, document }
+  return { key: realPath(path), path: normalize(path), name, stem: basename(path, extname(path)), owned, lines, text, document }
 }
 
 // 머리 주석의 「공통 참조」. 제목 아래 첫 `## ` 절 전까지만 본다. 배경 절에서 상대 경로를 예로 든 것은 지시가 아니다
@@ -900,7 +919,7 @@ function commonRefWarnings(spec: Spec): Draft[] {
   const example = existsSync(common) ? common : `$(orch paths root)/specs/${COMMON} 의 절대 경로`
   if (spec.document.format === "frontmatter") {
     const { common } = spec.document.meta
-    if (isAbsolute(common)) return []
+    if (isAbsolute(common) || common.startsWith("~/")) return []
     return [draft(spec.name, spec.document.line(["common"]), "공통 참조", `\`${common}\` 는 상대 경로라 워크트리에서 열지 못할 수 있다. 절대 경로를 적는다(예: ${example})`)]
   }
   const found: Draft[] = []
@@ -1090,7 +1109,12 @@ function outsideOwned(doc: string, owned: [string, number][]): string[] {
 
 // --plan. worker 가 계획 검사를 통과한 뒤 구현하기 전에 부른다. 띄울 때는 계획이 없어 빠진 담당 경로를 찾지 못한다
 function checkPlanPaths(repo: string, specPath: string, plan: string): number {
-  const spec = readSpec(specPath)
+  const spec = readSpec(repo, specPath)
+  // 프론트매터가 틀리면 담당 경로를 읽지 못한 것이지 없는 것이 아니다
+  if (spec.document.format === "invalid") {
+    process.stderr.write(`spec-lint: 지시서를 읽지 못해 대조하지 못했다\n${specDiagnostics(spec.document, specPath).join("\n")}\n`)
+    return 2
+  }
   if (spec.owned.length === 0) {
     process.stdout.write("PLAN-PATHS-OK 지시서에 담당 경로가 없어 대조하지 않았다\n")
     return 0
@@ -1337,7 +1361,7 @@ function cloudSpecs(root: string, specs: string[], errors: Draft[]): Map<string,
   try {
     const targets = new Set(specs.map(realPath))
     const rows = unfinishedClouds(root).filter((row) => isFile(row.spec) && !targets.has(realPath(row.spec)))
-    return new Map(rows.map((row) => [normalize(row.spec), { id: row.id, branch: row.branch, pr: row.pr }]))
+    return new Map(rows.map((row) => [realPath(row.spec), { id: row.id, branch: row.branch, pr: row.pr }]))
   } catch (e) {
     if (!(e instanceof CloudRecordsError)) throw e
     errors.push({ kind: "클라우드", file: null, line: null, text: `도는 클라우드 작업과 겹치는지 볼 수 없다. ${e.message}` })
@@ -1417,31 +1441,31 @@ function lint(
   const errors: Draft[] = []
   const warnings: Draft[] = []
   // 같은 지시서를 두 번 넘기면 한 번만 본다. 자기 자신과 겹친다고 하지 않게 한다
-  const targets = new Set(specs.map((s) => normalize(s)))
+  const targets = new Set(specs.map(realPath))
   const clouds = cloudSpecs(repo.root, specs, errors)
-  const launched = new Set([...active, ...clouds.keys()].map((s) => normalize(s)))
-  const parsed = [...new Map([...specs, ...active, ...clouds.keys()].map((s) => [normalize(s), s])).values()].map(readSpec)
+  const launched = new Set([...active, ...clouds.keys()].map(realPath))
+  const parsed = [...new Map([...specs, ...active, ...clouds.keys()].map((s) => [realPath(s), s])).values()].map((s) => readSpec(repo.root, s))
   let required: boolean | undefined
   let cloudOn: boolean | undefined
 
   // 새로 띄우는 지시서가 아닌, 이미 띄운 지시서만 고친 파일을 읽는다
-  const running = (spec: Spec) => launched.has(spec.path) && !targets.has(spec.path) && !clouds.has(spec.path) && !readsPr(spec)
+  const running = (spec: Spec) => launched.has(spec.key) && !targets.has(spec.key) && !clouds.has(spec.key) && !readsPr(spec)
   const changes = new Map(
-    parsed.filter(running).map((spec) => [spec.path, launchedChanges(repo.root, spec.path, spec.document.format === "frontmatter" ? spec.document.meta.pr_base : undefined, defaultBranch)]),
+    parsed.filter(running).map((spec) => [spec.key, launchedChanges(repo.root, spec.path, spec.document.format === "frontmatter" ? spec.document.meta.pr_base : undefined, defaultBranch)]),
   )
 
   const headOf = cloudHeads(repo.root)
-  for (const [path, cloud] of clouds) changes.set(path, cloudChanges(repo.root, cloud, defaultBranch, headOf))
+  for (const [key, cloud] of clouds) changes.set(key, cloudChanges(repo.root, cloud, defaultBranch, headOf))
   // 클라우드 작업의 브랜치를 맥에서 이어받는 지시서는 같은 파일을 고치는 것이 정상이다
-  const continues = (spec: Spec, cloud: Cloud | undefined) => cloud !== undefined && !clouds.has(spec.path) && branchesOf(spec.text).includes(cloud.branch)
+  const continues = (spec: Spec, cloud: Cloud | undefined) => cloud !== undefined && !clouds.has(spec.key) && branchesOf(spec.text).includes(cloud.branch)
 
   for (let i = 0; i < parsed.length; i += 1) {
     for (const b of parsed.slice(i + 1)) {
       const a = parsed[i]
-      const fresh = targets.has(a.path) || targets.has(b.path)
-      const cloud = clouds.get(a.path) ?? clouds.get(b.path)
+      const fresh = targets.has(a.key) || targets.has(b.key)
+      const cloud = clouds.get(a.key) ?? clouds.get(b.key)
       if ([a, b].some((spec) => continues(spec, cloud))) continue
-      const unread = fresh && [a, b].some((spec) => changes.get(spec.path) === null)
+      const unread = fresh && [a, b].some((spec) => changes.get(spec.key) === null)
       for (const [ga, na] of a.owned) {
         for (const [gb] of b.owned) {
           // 조각 폴더는 PR 마다 다른 파일이라 폴더끼리, 폴더와 다른 경로를 겹침으로 보지 않는다.
@@ -1462,13 +1486,13 @@ function lint(
     }
   }
 
-  for (const spec of parsed.filter((s) => targets.has(s.path))) {
-    for (const other of parsed.filter((s) => running(s) || clouds.has(s.path))) {
-      const cloud = clouds.get(other.path)
+  for (const spec of parsed.filter((s) => targets.has(s.key))) {
+    for (const other of parsed.filter((s) => running(s) || clouds.has(s.key))) {
+      const cloud = clouds.get(other.key)
       if (continues(spec, cloud)) continue
       const who = cloud ? `클라우드 작업 ${cloud.id} 에서` : "worker 가"
       for (const [glob, no] of spec.owned) {
-        const hits = changedHits(repo, glob, changes.get(other.path) ?? [], appendOnly)
+        const hits = changedHits(repo, glob, changes.get(other.key) ?? [], appendOnly)
         if (hits.length === 0) continue
         const shown = hits
           .slice(0, 5)
@@ -1484,19 +1508,19 @@ function lint(
     const { text, document } = spec
     if (document.format === "invalid") {
       const diagnostics = document.errors.map(({ line, message }) => draft(spec.name, line, "프론트매터", message))
-      if (targets.has(spec.path)) errors.push(...diagnostics)
+      if (targets.has(spec.key)) errors.push(...diagnostics)
       else warnings.push(...diagnostics)
       continue
     }
-    if (document.format === "legacy" && targets.has(spec.path)) {
+    if (document.format === "legacy" && targets.has(spec.key)) {
       required ??= requiresFrontmatter(repo.root, warnings)
-      if (required && !launched.has(spec.path) && !launchedBefore(repo.root, spec.path, warnings)) {
+      if (required && !launched.has(spec.key) && !launchedBefore(repo.root, spec.path, warnings)) {
         errors.push(
           draft(spec.name, 1, "전환", `저장소 설정 worker.require_frontmatter 가 켜져 처음 띄우는 지시서는 YAML 프론트매터를 쓴다. \`orch spec migrate ${spec.path}\` 로 미리 본 뒤 --write 로 바꾼다`),
         )
       } else warnings.push(draft(spec.name, 1, "전환", `줄 형식 지시서는 계속 읽는다. 새 지시서는 YAML 프론트매터를 쓴다`))
     }
-    if (document.format === "frontmatter" && document.meta.cloud && targets.has(spec.path) && !launched.has(spec.path)) {
+    if (document.format === "frontmatter" && document.meta.cloud && targets.has(spec.key) && !launched.has(spec.key)) {
       cloudOn ??= cloudEnabled(repo.root)
       if (cloudOn) {
         errors.push(...cloudSpecProblems(document.meta, defaultBranch).map(({ path, text }) => draft(spec.name, document.line(path), "클라우드", text)))
@@ -1510,9 +1534,9 @@ function lint(
       }
     }
     const pathFindings = specOutputPaths(document).map(({ line, message }) => draft(spec.name, line, "작업 경로", message))
-    if (document.format === "frontmatter" && targets.has(spec.path)) errors.push(...pathFindings)
+    if (document.format === "frontmatter" && targets.has(spec.key)) errors.push(...pathFindings)
     else warnings.push(...pathFindings)
-    if (targets.has(spec.path) && !launched.has(spec.path) && reviewPrOfSpec(text) === null && interimOf(text) === null) {
+    if (targets.has(spec.key) && !launched.has(spec.key) && reviewPrOfSpec(text) === null && interimOf(text) === null) {
       const branch = launchBranch(text)
       if ("error" in branch) errors.push(draft(spec.name, branch.no, "브랜치", branch.error))
     }
@@ -1525,14 +1549,14 @@ function lint(
     } catch (e) {
       errors.push(draft(spec.name, 1, "보드 자동 단계", (e as Error).message))
     }
-    if (!launched.has(spec.path))
+    if (!launched.has(spec.key))
       errors.push(...selectionErrors(spec, repo.root), ...loopErrors(spec, repo.root, source), ...featureStageErrors(spec), ...boardErrors(spec, repo.root, source, worktree))
-    if (targets.has(spec.path) && !launched.has(spec.path)) warnings.push(...commonRefWarnings(spec), ...recommendWarnings(spec, repo.root, recommend), ...besidePaths(spec, repo))
-    const remote = targets.has(spec.path) ? remoteWithCodex(text) : null
+    if (targets.has(spec.key) && !launched.has(spec.key)) warnings.push(...commonRefWarnings(spec), ...recommendWarnings(spec, repo.root, recommend), ...besidePaths(spec, repo))
+    const remote = targets.has(spec.key) ? remoteWithCodex(text) : null
     if (remote) errors.push(draft(spec.name, remote.no, "원격", `허락 줄의 \`${remote.phrase}\` 와 codex 선택이 함께 있다. ${REMOTE_HINT}`))
-    const risky = targets.has(spec.path) ? riskyGrokChoice(text) : null
+    const risky = targets.has(spec.key) ? riskyGrokChoice(text) : null
     if (risky) warnings.push(draft(spec.name, risky.no, "Grok", `본문의 \`${risky.word}\` 는 결제나 잠금 경로의 일로 보인다. ${GROK_HINT}`))
-    if (targets.has(spec.path) && selectionsOf(text)[0]?.agent === "grok") {
+    if (targets.has(spec.key) && selectionsOf(text)[0]?.agent === "grok") {
       const stage = featureStageLine(text)
       if (stage && parseFeatureStages(stage.text)?.some(({ name }) => name === "spec")) {
         warnings.push(draft(spec.name, stage.line, "Grok", "사용자 인터뷰와 스펙을 쓰는 spec 단계에는 Grok 을 고르지 않는다. 그 단계의 모델 후보로 바꾼다(orch routing models)"))
@@ -1572,20 +1596,20 @@ function lint(
     for (const [index, line] of outsideFences(spec.lines).entries()) {
       if (/\{\{채울 것:/.test(line)) warnings.push(draft(spec.name, index + 1, "채움", `자리표시가 남았다. 채운 뒤에 띄운다`))
     }
-    if (targets.has(spec.path)) {
+    if (targets.has(spec.key)) {
       const gap = missingPrPermissions(spec)
       if (gap) {
         const names = gap.missing.map((name) => `\`${name}\``).join(", ")
         errors.push(draft(spec.name, gap.line, "허락", `${gap.why} ${names} 가 없다. ${gap.line}줄 permissions 에 넣는다`))
       }
     }
-    const openPrDone = targets.has(spec.path) && !launched.has(spec.path) ? openPrDoneProblem(spec) : null
+    const openPrDone = targets.has(spec.key) && !launched.has(spec.key) ? openPrDoneProblem(spec) : null
     if (openPrDone !== null) warnings.push(draft(spec.name, openPrDone, "완료 시점", OPEN_PR_DONE_HINT))
     const noPrDone = noPrDoneProblem(spec)
     if (noPrDone !== null) warnings.push(draft(spec.name, noPrDone, "완료 보고", NO_PR_DONE_HINT))
     const prDecision = prDecisionProblem(text)
     if (prDecision !== null) warnings.push(draft(spec.name, prDecision, "PR 여부", PR_DECISION_HINT))
-    if (targets.has(spec.path) && !launched.has(spec.path)) {
+    if (targets.has(spec.key) && !launched.has(spec.key)) {
       warnings.push(...dispatchDocumentWarnings(spec, repo, source))
       for (const gap of newCommandGaps(
         spec.lines,
@@ -1597,10 +1621,10 @@ function lint(
     }
     for (const [glob, no] of spec.owned) {
       // 조각 폴더는 릴리스 뒤 비어 있을 수 있어 보지 않는다
-      if (targets.has(spec.path) && !changesDirClaim(glob, appendOnly) && !repo.owns(glob)) {
+      if (targets.has(spec.key) && !changesDirClaim(glob, appendOnly) && !repo.owns(glob)) {
         warnings.push(draft(spec.name, no, "경로", `담당 \`${glob}\` 에 맞는 파일이 저장소에 없다(새 파일이면 무시)`))
       }
-      const folder = targets.has(spec.path) ? scriptFolderOutsideRule(glob) : null
+      const folder = targets.has(spec.key) ? scriptFolderOutsideRule(glob) : null
       if (folder !== null) {
         const allowed = [...GROUPS, ...SCRIPT_BASE_DIRS].sort().join(", ")
         warnings.push(
@@ -1622,11 +1646,12 @@ function lint(
     const attachName = removePrefix(spec.stem, "spec-")
     const attachDir = join(orchDir(repo.root), "specs", attachName)
     const movedTo = new Map((readMoves(repo.root)?.moves ?? []).map((move) => [move.from, move.to]))
-    const lineFindings = targets.has(spec.path) ? errors : warnings
+    const lineFindings = targets.has(spec.key) ? errors : warnings
     const visible = outsideFences(spec.lines)
     spec.lines.forEach((line, index) => {
       const no = index + 1
-      if (/^#{1,6}\s/.test(line)) inResume = /^#{1,6}\s*재개/.test(line)
+      // 코드 블록 안의 `# ...` 은 셸 주석이다. 제목으로 보면 재개 절이 거기서 끝난다
+      if (/^#{1,6}\s/.test(visible[index])) inResume = /^#{1,6}\s*재개/.test(line)
       if (field(line, "예외") !== null || field(line, "담당") !== null) return
       for (const m of line.matchAll(TEMP_PATH)) {
         const path = m[1].replace(/[.,;:]+$/, "")
@@ -1671,8 +1696,10 @@ function lint(
           if (m[1] !== boardId && !/^<[^>]+>$/.test(m[1])) lineFindings.push(draft(spec.name, no, "자료", `\`data/${m[1]}\` 는 \`data/${boardId}/\` 로 둔다(보드 항목 id)`))
         }
       }
+      // `push -f ` 처럼 빈칸으로 끝나는 문구는 줄 끝이나 백틱 앞에서도 맞아야 한다
+      const words = `${line.replaceAll("`", " ")} `
       for (const phrase of forbidden) {
-        if (line.includes(phrase) && !NEGATION.some((n) => line.includes(n))) {
+        if (words.includes(phrase) && !NEGATION.some((n) => line.includes(n))) {
           lineFindings.push(draft(spec.name, no, "금지", `\`${phrase.trim()}\` 를 요구한다`))
         }
       }

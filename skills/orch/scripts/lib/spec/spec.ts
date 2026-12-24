@@ -26,11 +26,11 @@ import { allows, readSpecFrontmatter, specDiagnostics, specOutputPaths, type Per
 const BRANCH_FIELD = /^\s*(?:[-*]\s+)?(?:\*\*)?브랜치(?:\*\*)?:(?:\*\*)?\s*/
 export const BRANCH_LINE = new RegExp(BRANCH_FIELD.source + "`([^`]+)`")
 
-// 줄 머리의 `허락: ...`. 목록 기호와 굵은 글씨는 벗긴다. `- **허락:** ...` 도 같은 줄로 본다.
-const PERMISSION = /^\s*(?:[-*]\s+)?(?:\*\*)?허락\s*:\s*(?:\*\*)?\s*(.+?)\s*$/
+// 줄 머리의 `허락: ...`. 목록 기호와 굵은 글씨는 벗긴다. `- **허락:** ...` 과 `- **허락**: ...` 도 같은 줄로 본다.
+const PERMISSION = /^\s*(?:[-*]\s+)?(?:\*\*)?허락(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.+?)\s*$/
 
 // 줄 머리의 `worker 선택: ...`. 목록 기호와 굵은 글씨는 허락 줄과 같이 받는다.
-const SELECTION = /^\s*(?:[-*]\s+)?(?:\*\*)?worker 선택\s*:\s*(?:\*\*)?\s*(.+?)\s*$/
+const SELECTION = /^\s*(?:[-*]\s+)?(?:\*\*)?worker 선택(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.+?)\s*$/
 const TICK = /`([^`]+)`/g
 
 // worker 선택 줄의 값. 줄 판정과 형식은 selectionsOf 가 소유한다
@@ -89,6 +89,11 @@ export function assignsMergeToHuman(text: string): boolean {
   return hasHumanMergeInstruction(outsideFences(lines(text)))
 }
 
+// `준비됨 보고는 보내지 않는다`, `준비됨 보고 없이 끝낸다`. 조건문(`보내지 않는다면`)과 이중 부정(`보내지 않고 끝내지 않는다`)은 요구라 넣지 않는다
+// 앞에 때나 조건이 있으면(`CI 가 통과하기 전에는 보내지 않는다`) 보고할 때를 정한 것이라 역시 넣지 않는다
+const NO_READY_REPORT =
+  /(?<!(?:전에|전까지|때|때까지|동안|면)(?:는|은)?[\s,][^.]*)`?준비됨`?\s*(?:보고)?(?:은|는|을|를)?\s*(?:(?:보내|하)지\s*(?:(?:않는다|말라|마라)(?=\s*(?:[.!]|$))|(?:않고|말고)(?!.*(?:않|안\s|못|실패|금지)))|없이\s*끝(?:낸다|난다)(?=\s*(?:[.!]|$)))/g
+
 // 리뷰 행, 독립된 「머지하지 않는다」 지시, 사람에게 머지를 맡긴 지시는 PR 준비 보고 없이 끝나는 작업이다.
 // 배경 설명 속 인용이나 공통 지시서의 「머지는 코디네이터가 한다」 는 면제 근거로 삼지 않는다.
 export function skipsPrReady(text: string): boolean {
@@ -100,10 +105,10 @@ export function skipsPrReady(text: string): boolean {
     const heading = /^\s*(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
     if (heading) {
       if (completionLevel && heading[1].length <= completionLevel) completionLevel = 0
-      if (heading[2] === "완료 기준") completionLevel = heading[1].length
+      if (/^완료 기준(?:\s|$)/.test(heading[2])) completionLevel = heading[1].length
     }
-    // 완료 기준이 준비 보고를 요구하면 자동 제외보다 그 요구가 우선한다.
-    if (completionLevel && line.includes("준비됨")) return false
+    // 완료 기준이 준비 보고를 요구하면 자동 제외보다 그 요구가 우선한다. 보고하지 말라는 문장은 요구가 아니다.
+    if (completionLevel && line.replace(NO_READY_REPORT, "").includes("준비됨")) return false
   }
   if (spec.format === "frontmatter") return ["review", "verify"].includes(spec.meta.kind) || spec.meta.merge?.by === "human"
   return selectionsOf(visible.join("\n"))[0]?.row === "review" || visible.some((line) => /^머지하지 않는다(?:[.\s]|$)/.test(line.replace(LIST_PREFIX, ""))) || hasHumanMergeInstruction(visible)
@@ -121,7 +126,7 @@ export function experimentOf(text: string): Experiment | null {
   }
   if (spec.format !== "legacy") return null
   const found = outsideFences(lines(text)).flatMap((line, index) => {
-    const m = /^\s*(?:[-*]\s+)?experiment:\s*(.*)$/.exec(line)
+    const m = /^\s*(?:[-*]\s+)?(?:\*\*)?experiment(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.*)$/.exec(line)
     return m ? [{ no: index + 1, body: m[1] }] : []
   })
   if (!found.length) return null
@@ -155,6 +160,13 @@ const PAGE_LIMIT = "100"
 
 function lines(text: string): string[] {
   return text.split(LINE_BREAK)
+}
+
+// 줄 형식 지시서의 머리(첫 `## ` 제목 앞) 줄. 코드 블록 안의 예시는 빈 줄로 바꾸고, 예시 안의 제목에서 끊지 않는다
+function headLines(text: string): string[] {
+  const visible = outsideFences(text.split(/\r?\n/))
+  const end = visible.findIndex((line) => /^##\s/.test(line))
+  return end < 0 ? visible : visible.slice(0, end)
 }
 
 // 브랜치 줄들이 가리키는 브랜치 이름. 지시서에 나온 순서이고 겹쳐도 그대로 낸다.
@@ -205,7 +217,7 @@ export function boardIdOf(text: string): { id: string; note: string } | null {
   const spec = readSpecFrontmatter(text)
   if (spec.format === "frontmatter") return spec.meta.board.id ? { id: spec.meta.board.id, note: "" } : null
   if (spec.format === "invalid") return null
-  for (const line of lines(text)) {
+  for (const line of outsideFences(lines(text))) {
     const found = boardIdOfLine(line)
     if (found) return found
   }
@@ -217,7 +229,7 @@ export function boardIdOf(text: string): { id: string; note: string } | null {
 export function boardNewOf(text: string): boolean {
   const spec = readSpecFrontmatter(text)
   if (spec.format !== "legacy") return spec.format === "frontmatter" && spec.meta.board.new === true
-  return /^\s*(?:[-*]\s*)?보드 항목\s*:\s*새로\s*$/m.test(text.split(/^##\s/m)[0])
+  return headLines(text).some((line) => /^\s*(?:[-*]\s*)?보드 항목\s*:\s*새로\s*$/.test(line))
 }
 
 // 머리의 `보드 항목 없음: <이유>`. 보드 항목 없이 띄운다는 뜻이다. 줄이 없으면 null, 이유가 비면 reason 이 빈 글이다
@@ -225,8 +237,7 @@ export function boardNoneOf(text: string): { reason: string; line: number } | nu
   const spec = readSpecFrontmatter(text)
   if (spec.format === "frontmatter") return spec.meta.board.none ? { reason: spec.meta.board.none, line: spec.line(["board", "none"]) } : null
   if (spec.format === "invalid") return null
-  const head = text.split(/^##\s/m)[0].split("\n")
-  for (const [index, line] of head.entries()) {
+  for (const [index, line] of headLines(text).entries()) {
     const match = /^\s*(?:[-*]\s*)?보드 항목 없음\s*:(.*)$/.exec(line)
     if (match) return { reason: match[1].trim(), line: index + 1 }
   }
@@ -237,7 +248,7 @@ export function boardNoneOf(text: string): { reason: string; line: number } | nu
 export function workerRoleOf(text: string): "verify" | null {
   const spec = readSpecFrontmatter(text)
   if (spec.format !== "legacy") return spec.format === "frontmatter" && spec.meta.kind === "verify" ? "verify" : null
-  return /^\s*(?:[-*]\s*)?worker 역할\s*:\s*검증\s*$/m.test(text.split(/^##\s/m)[0]) ? "verify" : null
+  return headLines(text).some((line) => /^\s*(?:[-*]\s*)?worker 역할\s*:\s*검증\s*$/.test(line)) ? "verify" : null
 }
 
 // 구현 지시서의 `merge.verification` 칸. 이 브랜치나 PR 은 독립 검증을 통과하기 전에 머지하지 않는다. 줄 형식 지시서에는 이 칸이 없다
@@ -252,7 +263,7 @@ export function autoStepNumberOf(text: string): number | null {
   const spec = readSpecFrontmatter(text)
   if (spec.format === "frontmatter") return spec.meta.board.step ?? null
   if (spec.format === "invalid") throw new Error(specDiagnostics(spec).join("\n"))
-  const head = text.split(/^##\s/m)[0]
+  const head = headLines(text).join("\n")
   const matches = [...head.matchAll(/^\s*(?:[-*]\s*)?자동 진행 단계\s*:\s*(.*?)\s*$/gm)]
   if (!matches.length) return null
   if (matches.length !== 1 || !/^[1-9]\d*$/.test(matches[0][1]) || !Number.isSafeInteger(Number(matches[0][1]))) {
@@ -267,8 +278,9 @@ export function autoStepNumberOf(text: string): number | null {
 export function interimOf(text: string): { pr: string | null } | null {
   const spec = readSpecFrontmatter(text)
   if (spec.format !== "legacy") return spec.format === "frontmatter" && spec.meta.kind === "pr" ? { pr: String(spec.meta.pr) } : null
-  const head = text.split(/^##\s/m)[0]
-  const value = head.match(/^\s*(?:[-*]\s*)?중간 과정\s*:\s*(.+)$/m)?.[1]
+  const value = headLines(text)
+    .join("\n")
+    .match(/^\s*(?:[-*]\s*)?중간 과정[ \t]*:[ \t]*(.+)$/m)?.[1]
   if (value === undefined) return null
   return { pr: value.match(/#(\d+)/)?.[1] ?? value.match(/\d+/)?.[0] ?? null }
 }
@@ -292,7 +304,8 @@ export function permissionsOf(text: string): string[] {
     return [`사용자가 다음 동작을 허락했다. ${meta.permissions.map((permission) => phrases[permission]).join(", ")}. 이 허락은 해당 동작에 한해 dispatch 머리말의 GitHub 게시 금지보다 앞선다.`]
   }
   const found: string[] = []
-  for (const line of lines(text)) {
+  // 코드 블록 안의 허락 줄은 예시다. 시작 메시지에 실으면 사용자가 하지 않은 허락이 된다
+  for (const line of outsideFences(lines(text))) {
     const m = PERMISSION.exec(line)
     if (m) {
       const phrase = m[1].trim()
@@ -793,7 +806,8 @@ function moveAttachment(spec: string, rootReal: string, root: string, trash: str
 
 // launch 검사와 완료 근거가 같은 할 일 첫 줄을 읽는다. 예시 블록은 제외한다.
 export function taskFirstLine(text: string): { text: string; line: number } | null {
-  return markdownTaskFirstLine(text)
+  // 줄 끝의 \r 이 남으면 뒤에 설명이 붙은 `## 할 일 (PR 1)` 제목을 찾지 못한다
+  return markdownTaskFirstLine(text.replaceAll("\r\n", "\n"))
 }
 
 export { LINE_BREAK } from "../../core/text.ts"
