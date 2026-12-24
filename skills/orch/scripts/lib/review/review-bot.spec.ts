@@ -439,43 +439,123 @@ test("막는 지적이 오는 곳마다 같은 커밋의 뒤 영수증으로는 
   assert.ok(judge({ comments: [{ author: BOT, createdAt: REVIEWED_AT, body: `${receipt(OLD).body}\n![P3 Badge] 제목` }] }).ok)
 })
 
-// 배지를 달지 못하는 리뷰어의 등급 표시(docs/code-review.md). 뒤에 낱말이 붙은 꼴은 pr-review 스킬의 표기다
-const MARKS: [string, boolean][] = [
-  ["🔴 **P0** 제목", true],
-  ["🔴 **P1** 제목", true],
-  ["🟠 **P2** 제목", true],
-  ["🔴 **P1 치명**\n설명", true],
-  ["- 🟠 **P2 높음** 목록 안 지적", true],
-  ["🟡 **P3** 제목", false],
-  ["🟡 **P3 보통**\n설명", false],
+// 배지를 달지 못하는 리뷰어의 등급 표시(docs/code-review.md)를 두 방향으로 모은 표다.
+// 본문에는 새 지적이 있다는 지금 HEAD 영수증을 붙여, 등급 표시만으로 막히는지 본다
+const FOUND_TEXT = "Here are some automated review suggestions."
+const BLOCKING_MARKS = [
+  "🔴 **P0** 제목",
+  "🔴 **P1** 제목",
+  "🟠 **P2** 제목",
+  "🔴 **P1 치명**\n설명",
+  "- 🟠 **P2 높음** 목록 안 지적",
+  "1. 🔴 **P1** 저장 실패를 성공으로 알린다",
+  "2) 🟠 **P2** 제목",
+  "- [ ] 🔴 **P1** 제목",
+  "- [x] 🔴 **P1** 제목",
+  "**🔴 P1 치명** 제목",
+  "🔴 P1 제목",
+  "### 🟠 P2 높음",
+  "<sub>🔴 **P1**</sub> 제목",
+  "**<sub><sub>🔴 P1</sub></sub> 제목**",
+  "🔴\uFE0F **P1** 제목",
+  "| 🔴 P1 치명 | 1 |",
+  "```ts\n예시\n```\n🔴 **P1** 코드 블록 뒤의 지적",
+  "> 인용\n\n🔴 **P1** 인용 뒤의 지적",
+  "🟡 **P3** 첫 지적\n🔴 **P1** 둘째 지적",
+  // 지적인지 요약이나 설명인지 가를 수 없어 막는 쪽으로 둔 꼴
+  "- 🔴 **P1** 제목: 반영됨",
+  "🔴 **P0**, 🔴 **P1**, 🟠 **P2** 지적은 없습니다",
+  "- 🔴 **P1**: 주요 흐름이 실패하는 결함",
+  "```\n닫지 않은 코드 블록\n🔴 **P1** 제목",
+  "🔴 **P1** 읽은 결과가 0",
 ]
+const PASSING_MARKS = [
+  "🟡 **P3** 제목",
+  "🟡 **P3 보통**\n설명",
+  "1. 🟡 **P3** 제목",
+  "🔴 **P10** 은 등급이 아니다",
+  "표시는 `🔴 **P1**` 이다",
+  "`🔴 **P1**` 은 막는 등급이다",
+  "지난 🔴 **P1** 은 고쳤다",
+  "- 🔴 **P1** 0건",
+  "🔴 **P1**: 없음",
+  "| 🔴 P1 치명 | 0 |",
+  "> 🔴 **P1** 앞 지적",
+  "- > 🔴 **P1** 앞 지적",
+  "```md\n🔴 **P1** 예시\n```",
+  "~~~\n🔴 **P1** 예시\n~~~",
+  "````md\n```\n🔴 **P1** 예시\n```\n````",
+  "- ```md\n  🔴 **P1** 예시\n  ```",
+  "> ```\n> 🔴 **P1** 앞 지적의 예시\n> ```",
+]
+// 새 지적이 없다는 지금 HEAD 영수증이 지난 지적을 요약하거나 등급을 설명한 글
+const CLEAN_SUMMARIES = [
+  "- 🔴 **P1** 제목: 반영됨",
+  "🔴 **P0**, 🔴 **P1**, 🟠 **P2** 지적은 없습니다",
+  "- 🔴 **P1** 0건",
+  "- 🔴 **P0**: 서비스 중단\n- 🔴 **P1**: 주요 흐름 실패\n- 🟠 **P2**: 특정 조건의 오류",
+  "```md\n🔴 **P1** 예시\n```",
+  "> 🔴 **P1** 앞 지적",
+]
+const markedComment = (body: string): Partial<BotReviewData> => ({ comments: [{ author: BOT, createdAt: REVIEWED_AT, body }] })
+const markedReview = (body: string, oid = HEAD): Partial<BotReviewData> => ({ reviews: [{ author: BOT, state: "COMMENTED", submittedAt: REVIEWED_AT, body, commit: { oid } }] })
 
-test("배지 대신 쓴 등급 표시도 이슈 댓글과 리뷰 본문에서 P0, P1, P2 면 막고 P3 이면 막지 않는다", () => {
-  for (const [mark, blocks] of MARKS) {
-    const body = `${receipt(HEAD).body}\n\n${mark}`
-    assert.equal(judge({ comments: [{ author: BOT, createdAt: REVIEWED_AT, body }] }).ok, !blocks, `이슈 댓글 ${mark}`)
-    assert.equal(judge({ reviews: [{ author: BOT, state: "COMMENTED", submittedAt: REVIEWED_AT, body, commit: { oid: HEAD } }] }).ok, !blocks, `리뷰 본문 ${mark}`)
+test("이슈 댓글과 리뷰 본문에서 막는 등급 표시와 지적이 아닌 표시를 가른다", () => {
+  for (const [marks, passes] of [
+    [BLOCKING_MARKS, false],
+    [PASSING_MARKS, true],
+  ] as const) {
+    for (const mark of marks) {
+      for (const eol of ["\n", "\r\n"]) {
+        const body = `${receipt(HEAD, REVIEWED_AT, FOUND_TEXT).body}\n\n${mark}`.replaceAll("\n", eol)
+        assert.equal(judge(markedComment(body)).ok, passes, `이슈 댓글 ${JSON.stringify(mark + eol)}`)
+        assert.equal(judge(markedReview(body)).ok, passes, `리뷰 본문 ${JSON.stringify(mark + eol)}`)
+      }
+    }
   }
 })
 
-test("줄 머리의 등급 표시가 아닌 글은 지적으로 세지 않는다", () => {
-  for (const text of ["표시는 `🔴 **P1**` 이다", "| 🔴 P1 치명 | 0 |", "지난 🔴 **P1** 은 고쳤다", "🔴 **P10** 은 등급이 아니다"]) {
-    assert.ok(judge({ comments: [{ author: BOT, createdAt: REVIEWED_AT, body: `${receipt(HEAD).body}\n${text}` }] }).ok, text)
+test("새 지적이 없다는 지금 HEAD 영수증의 등급 표시는 지적으로 세지 않고 배지는 센다", () => {
+  for (const text of CLEAN_SUMMARIES) {
+    const body = `${receipt(HEAD).body}\n\n${text}`
+    assert.ok(judge(markedComment(body)).ok, `이슈 댓글 ${text}`)
+    assert.ok(judge(markedReview(body)).ok, `리뷰 본문 ${text}`)
   }
+  // 회차 상한에 닿아도 요약을 마지막 회차의 새 지적으로 세지 않는다
+  const summary = markedComment(`${receipt(HEAD).body}\n\n- 🔴 **P1** 제목: 반영됨`)
+  assert.ok(judgeTrustedBotReviews(HEAD, { reviews: [], comments: [], reviewThreads: [], commits: [OLD, HEAD], ...summary }, trustedBots!, undefined, 1).ok)
+  assert.equal(judge(markedComment(`${receipt(HEAD).body}\n\n![P1 Badge] 제목`)).ok, false)
+  // 인용한 문장만 있으면 새 지적이 없다는 영수증이 아니다
+  assert.equal(judge(markedComment(`${receipt(HEAD, REVIEWED_AT, FOUND_TEXT).body}\n> Didn't find any major issues\n\n🔴 **P1** 제목`)).ok, false)
+  // 앞 커밋의 영수증은 지금 HEAD 영수증이 아니라 표시를 센다
+  assert.equal(judge(markedComment(`${receipt(OLD).body}\n\n🔴 **P1** 제목`)).ok, false)
 })
 
-test("해결한 줄 댓글의 등급 표시가 P3 이면 앞 영수증을 인정하고 P1 이면 새 영수증을 요구한다", () => {
-  const thread = (body: string) => ({ isResolved: true, comments: { nodes: [{ author: BOT, createdAt: REVIEWED_AT, body, originalCommit: { oid: OLD } }] } })
-  for (const [mark, blocks] of MARKS) {
-    assert.equal(judge({ comments: [receipt(OLD)], reviewThreads: [thread(mark)] }).ok, !blocks, mark)
+test("해결한 줄 댓글은 가장 높은 등급으로 보고, 등급을 읽지 못하면 막는다", () => {
+  const rows = (body: string, once?: "docs"): Partial<BotReviewData> => ({
+    comments: [receipt(OLD)],
+    reviewThreads: [{ isResolved: true, comments: { nodes: [{ author: BOT, createdAt: REVIEWED_AT, body, originalCommit: { oid: OLD } }] } }],
+    ...(once ? { firstReviewOnly: once } : {}),
+  })
+  for (const body of [
+    ...BLOCKING_MARKS,
+    "> 🟡 **P3** 앞 지적\n\n![P1 Badge] 저장이 깨진다",
+    "🟡 **P3** 앞 지적\n\n![P1 Badge] 저장이 깨진다",
+    "![P3 Badge] 첫 지적\n![P1 Badge] 둘째 지적",
+    "> 🟡 **P3** 앞 지적",
+    "저장이 깨진다\n\n- 🟡 **P3** 이름도 아쉽다",
+  ]) {
+    assert.equal(judge(rows(body)).ok, false, body)
   }
+  for (const body of ["🟡 **P3** 제목", "🟡 **P3 보통**\n설명", "<!-- 표식 -->\n1. 🟡 P3 제목", "![P3 Badge] 제목", "> 🔴 **P1** 앞 지적\n\n🟡 **P3** 제목"]) assert.ok(judge(rows(body)).ok, body)
   // 문서 PR 도 P1 표시는 등급을 읽은 지적이라 재리뷰를 받는다
-  assert.equal(judge({ comments: [receipt(OLD)], reviewThreads: [thread("🔴 **P1** 제목")], firstReviewOnly: "docs" }).ok, false)
+  assert.equal(judge(rows("🔴 **P1** 제목", "docs")).ok, false)
 })
 
 test("등급 표시 하나가 든 봇 댓글도 반영하지 않기로 한 지적으로 고를 수 있다", () => {
   const data = (body: string) => ({ reviews: [], reviewThreads: [], comments: [{ id: "IC_mark", author: BOT, createdAt: REVIEWED_AT, body }] })
   assert.deepEqual(declinedFindingIds(data("🟠 **P2** 제목"), trustedBots!, ["IC_mark"]).missing, [])
+  assert.deepEqual(declinedFindingIds(data("🔴 **P1** ![P1 Badge] 제목"), trustedBots!, ["IC_mark"]).missing, [])
   assert.deepEqual(declinedFindingIds(data("🟠 **P2** 첫 지적\n🔴 **P1** 둘째 지적"), trustedBots!, ["IC_mark"]).missing, ["IC_mark"])
 })
 

@@ -218,24 +218,72 @@ function rerequestedAfterResult(head: string, data: BotReviewData, bot: TrustedR
 }
 
 // 지적의 등급은 Codex 배지(![P1 Badge])나 줄 머리의 등급 표시(🔴 **P1**)다. 배지를 달지 못하는 리뷰어가 표시를 쓴다(docs/code-review.md).
-// 표시는 pr-review 스킬처럼 등급 뒤에 낱말이 붙기도 한다(🔴 **P1 치명**). 앞에는 목록, 제목, 인용 기호만 올 수 있다.
-// 문장이나 표 안의 표시는 지적이 아니라 등급을 가리키는 글이라 읽지 않는다
-const GRADES = /!\[P(\d) Badge\]|^[ \t>#*+-]*(?:🔴|🟠|🟡|🔵|⚪)[ \t]*\*\*P(\d)(?!\d)[^*\n]*\*\*/gmu
+// 배지는 본문 어디에 있든 읽는다.
+const BADGES = /!\[P(\d) Badge\]/g
 
-// 본문에 나온 차례대로 읽은 등급 번호. 읽지 못하면 빈 목록이다
-function findingGrades(body: string | undefined): number[] {
-  return Array.from((body ?? "").matchAll(GRADES), (match) => Number(match[1] ?? match[2]))
+// 등급 표시는 줄 머리에서만 읽는다. 앞에는 목록 기호와 번호, 체크박스, 제목, 표의 칸, HTML 태그만 올 수 있다.
+// 이모지 뒤의 변형 선택자, 이모지까지 감싼 굵은 글씨, 굵지 않은 글씨, 등급 뒤에 붙은 낱말(🔴 **P1 치명**)도 읽는다.
+// 문장 가운데나 인라인 코드 안의 표시는 등급을 가리키는 글이라 읽지 않는다
+const MARK = /^(?:[ \t|#*+_-]|\d+[.)][ \t]|\[[ xX]\]|<\/?[a-z][^>]*>)*(?:🔴|🟠|🟡|🔵|⚪)\uFE0F?[ \t]*(?:[*_`[]|<[a-z][^>]*>)*P(\d)(?![\dA-Za-z])(.*)$/u
+
+// 표시 뒤가 개수 0 뿐인 줄(🔴 **P1** 0건, 표의 | 🔴 P1 치명 | 0 |)은 지적이 아니다. 다른 글이 있으면 지적인지 가를 수 없어 지적으로 본다
+const NONE = /^[\s*_`\]]*(?:긴급|치명|높음|보통|낮음|참고)?(?:[\s*_`\]:|]|<\/[a-z]+>)*(?:0(?:건|개)?|없음)[\s*_`|.]*$/u
+
+// 인용한 줄과 닫힌 코드 블록을 뺀 글. 앞 지적의 인용이나 예시를 새 지적으로 세지 않는다. 닫지 않은 코드 블록은 어디까지인지 몰라 빼지 않는다
+function ownText(body: string): string {
+  return body.replace(/^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?>.*$/gm, "").replace(/^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}|~{3,})[^`\n]*\n(?:[\s\S]*?\n)??[ \t]*\1[`~]*[ \t]*$/gm, "")
 }
 
-// 줄 댓글은 첫 등급으로 읽는다. P0·P1·P2 이거나 등급을 읽지 못하면 막는 지적이다(안전한 쪽. 코디네이터 2026-11-26)
+const badgeGrades = (text: string) => Array.from(text.matchAll(BADGES), (match) => Number(match[1]))
+
+// 줄 하나의 등급 표시. 없으면 undefined 다
+function markGrade(line: string): number | undefined {
+  const found = MARK.exec(line)
+  return found && !NONE.test(found[2]) ? Number(found[1]) : undefined
+}
+
+// 본문의 모든 등급 번호. 한 줄에 같은 등급의 배지와 표시가 함께 있으면 한 번만 센다
+function findingGrades(body: string): number[] {
+  const marks = ownText(body)
+    .split(/\r?\n/)
+    .flatMap((line) => {
+      const grade = markGrade(line)
+      return grade === undefined || badgeGrades(line).includes(grade) ? [] : [grade]
+    })
+  return [...badgeGrades(body), ...marks]
+}
+
+// 줄 댓글의 등급. 여러 개면 가장 높은 등급이고, 읽지 못하면 undefined 다.
+// 배지 없이 P3 이하 표시만 있으면 그 표시가 첫 줄일 때만 믿는다. 앞의 글이 등급을 적지 않은 지적일 수 있다
+function threadGrade(body: string | undefined): number | undefined {
+  const text = body ?? ""
+  const grades = findingGrades(text)
+  if (grades.length === 0) return undefined
+  const highest = Math.min(...grades)
+  if (highest <= 2 || badgeGrades(text).length > 0) return highest
+  const first = ownText(text)
+    .split(/\r?\n/)
+    .find((line) => line.trim() !== "" && !/^\s*<!--.*-->\s*$/.test(line))
+  return first !== undefined && markGrade(first) !== undefined ? highest : undefined
+}
+
+// P0·P1·P2 이거나 등급을 읽지 못하면 막는 지적이다(안전한 쪽. 코디네이터 2026-11-26)
 function blockingThread(body: string | undefined): boolean {
-  const level = findingGrades(body).at(0)
+  const level = threadGrade(body)
   return level === undefined || level <= 2
 }
 
-// 리뷰 본문과 이슈 댓글 본문에 P0·P1·P2 등급이 하나라도 있는가
-function blockingBody(body: string): boolean {
-  return findingGrades(body).some((level) => level <= 2)
+// 리뷰 본문과 이슈 댓글 본문에 P0·P1·P2 등급이 하나라도 있는가.
+// 새 지적이 없다는 지금 HEAD 영수증(clean)의 표시는 지난 지적의 요약이나 등급 설명이라 세지 않고 배지만 본다
+function blockingBody(body: string, clean: boolean): boolean {
+  return (clean ? badgeGrades(body) : findingGrades(body)).some((level) => level <= 2)
+}
+
+// 새 지적이 없다는 지금 HEAD 영수증인가. HEAD 는 PR 커밋 목록의 마지막 커밋이고, 목록을 모르면 아니라고 본다
+function cleanHeadReceipt(data: BotReviewData, body: string, bot: TrustedReviewBot): boolean {
+  const commit = receiptCommit(body, bot)
+  const head = data.commits?.at(-1)?.toLowerCase()
+  return commit !== null && head !== undefined && head.startsWith(commit) && ownText(body).includes(NO_NEW_FINDINGS)
 }
 
 // 스레드와 첫 댓글은 같은 지적이다. 여러 지적을 담을 수 있는 리뷰 본문과 총평은
@@ -319,7 +367,7 @@ function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
     const waived = !!(thread.isResolved && (declined?.has(thread.id ?? "") || declined?.has(first.id ?? "")))
     if (blockingThread(first.body) && !waived) {
       const fixed = fixedCommit(data, thread)
-      const minor = data.firstReviewOnly !== undefined && findingGrades(first.body).length === 0
+      const minor = data.firstReviewOnly !== undefined && threadGrade(first.body) === undefined
       blocking.push({ at: first.originalCommit?.oid.toLowerCase(), ...(fixed === undefined ? {} : { fixed }), ...(minor ? { minor: true as const } : {}) })
       // minor 지적의 빈 부모 리뷰는 그 지적과 같은 것이라 따로 재리뷰 대상으로 세지 않는다. 미해결 스레드는 판정이 따로 막는다
       if (minor) markClear(first.pullRequestReview?.id, true)
@@ -335,10 +383,15 @@ function blockingFindings(data: BotReviewData, bot: TrustedReviewBot, declined?:
     // 본문이 비었고 모든 댓글을 확인했으면 이미 판정한 줄 지적과 부모 리뷰를 두 번 세지 않는다.
     const clear = review.id ? clearCommentsByReview.get(review.id) : undefined
     const duplicate = review.body.trim() === "" && clear?.settled && clear.count === review.comments?.totalCount
-    if (review.state === "CHANGES_REQUESTED" || (review.state === "COMMENTED" && !matchesReview && !duplicate) || blockingBody(review.body)) blocking.push({ at: reviewOid })
+    if (
+      review.state === "CHANGES_REQUESTED" ||
+      (review.state === "COMMENTED" && !matchesReview && !duplicate) ||
+      blockingBody(review.body, matchesReview === true && cleanHeadReceipt(data, review.body, bot))
+    )
+      blocking.push({ at: reviewOid })
   }
   for (const comment of data.comments) {
-    if (fromBot(comment.author, bot) && blockingBody(comment.body) && !declined?.has(comment.id ?? "")) {
+    if (fromBot(comment.author, bot) && blockingBody(comment.body, cleanHeadReceipt(data, comment.body, bot)) && !declined?.has(comment.id ?? "")) {
       const at = commentCommit(comment.body, bot)
       blocking.push({ at, ...(at === undefined ? { unmarked: true as const, posted: commentInstant(comment) } : {}) })
     }
@@ -590,10 +643,10 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 //
 // | 막는 지적이 오는 곳 | 막는 조건 | 묶는 커밋 |
 // | --- | --- | --- |
-// | 줄 댓글 스레드(봇이 연 것) | 첫 등급이 P0·P1·P2 이거나 등급을 읽지 못함. 미해결이면 곧바로 기다린다 | 댓글의 originalCommit. 고친 커밋은 사람이 단 마지막 답글의 리뷰 커밋 |
+// | 줄 댓글 스레드(봇이 연 것) | 가장 높은 등급이 P0·P1·P2 이거나 등급을 읽지 못함. 미해결이면 곧바로 기다린다 | 댓글의 originalCommit. 고친 커밋은 사람이 단 마지막 답글의 리뷰 커밋 |
 // | 리뷰 state | CHANGES_REQUESTED, 또는 영수증이 리뷰 커밋과 맞지 않는 COMMENTED(등급을 모른다) | 리뷰의 commit |
-// | 리뷰 본문 | P0·P1·P2 등급 | 리뷰의 commit |
-// | 이슈 댓글 본문 | P0·P1·P2 등급 | 그 댓글의 영수증 커밋. 없으면 본문 링크의 커밋이 하나일 때 그 커밋. 없거나 여럿이면 모른다 |
+// | 리뷰 본문 | P0·P1·P2 등급. 새 지적이 없다는 지금 HEAD 영수증이면 배지만 | 리뷰의 commit |
+// | 이슈 댓글 본문 | 리뷰 본문과 같다 | 그 댓글의 영수증 커밋. 없으면 본문 링크의 커밋이 하나일 때 그 커밋. 없거나 여럿이면 모른다 |
 //
 //   - 영수증은 봇의 이슈 댓글이나 리뷰에 든 receipt_marker 와 리뷰한 커밋이다. 리뷰 영수증은 GitHub 가 기록한 리뷰 커밋과 맞아야 한다.
 //     고르는 영수증은 지금 HEAD 의 것이 먼저이고, 없으면 PR 커밋 순서로 가장 뒤 커밋의 것이다.
@@ -611,7 +664,7 @@ export function botRereviewAwaited(head: string, data: BotReviewData, bots: read
 //   - 막는 지적이 지금 HEAD 에 묶이지 않았는데(커밋을 모르는 지적 포함) 지금 HEAD 리뷰가 진행 중이면 그 결과를 기다린다.
 //     이 대기는 모든 봇의 즉시 실패를 본 뒤에 반환한다. 미해결 스레드는 여기서 기다리지 않고 바로 막는다.
 //     리뷰가 끝나 지금 HEAD 영수증이 있어도 줄 댓글과 리뷰의 커밋을 모르는 지적은 막는다.
-//   - 등급은 Codex 배지와 줄 머리의 등급 표시(findingGrades)로 읽는다. 작성자가 Bot 이고 trusted_bots 의 login 인 글만 읽는다. 누구나 쓸 수 있는 글로 통과시키지 않는다(사용자 2026-11-24).
+//   - 등급은 Codex 배지와 줄 머리의 등급 표시로 읽는다. 표시는 인용과 코드 블록 안에서 읽지 않는다. 작성자가 Bot 이고 trusted_bots 의 login 인 글만 읽는다. 누구나 쓸 수 있는 글로 통과시키지 않는다(사용자 2026-11-24).
 export function judgeTrustedBotReviews(
   head: string,
   data: BotReviewData,
