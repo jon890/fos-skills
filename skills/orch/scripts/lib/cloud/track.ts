@@ -3,7 +3,8 @@
 //
 // 세션 주소  클라우드 환경이 PR 본문 끝에 세션 주소를 붙인다. 공개 저장소에 남지 않게 본문에서 지운다(hideSession).
 //            주소는 이 작업의 PR 이라는 근거(prBasis)이기도 하다. 부르는 쪽은 번호와 근거를 기록에 적은 뒤에 지운다. 먼저 지우면 기록하지 못했을 때 근거를 잃는다.
-//            목록에서 이미 읽은 본문을 쓰고 주소가 있을 때만 REST 를 한 번 부른다. 고치지 못해도 PR 추적은 그대로 하고, 열린 PR 이면 다음 틱에 다시 지운다.
+//            목록에서 이미 읽은 본문에 주소가 있을 때만 그 PR 의 본문을 캐시 없이 다시 읽어 주소를 뺀다. 목록의 본문은 옛것일 수 있어 그대로 쓰면 그 사이 고친 글을 덮어쓴다.
+//            읽거나 고치지 못해도 PR 추적은 그대로 하고, 열린 PR 이면 다음 틱에 다시 지운다. 브랜치 이름으로만 찾은 PR 은 상대의 것일 수 있어 지우지 않는다. 그 주소가 상대의 근거다.
 import { isObject } from "../../core/json.ts"
 import { apiTarget, isOwnPr, ownAuthors } from "../github/gh.ts"
 import { github, jsonResult } from "../github/port.ts"
@@ -33,12 +34,16 @@ export function withoutSessionAddress(body: string): string {
     .join("\n")
 }
 
-export function hideSession(pr: Pick<Pr, "number" | "body" | "url">): void {
-  const body = withoutSessionAddress(pr.body)
+// by 는 이 PR 을 작업의 것으로 본 근거다
+export function hideSession(by: PrBasis | undefined, pr: Pick<Pr, "number" | "body" | "url">): void {
   const slug = apiTarget(pr.url)?.slug
-  if (body === pr.body || !slug) return
-  const done = github().issues.editBody(slug, pr.number, body, { cache: false })
-  if (!done.ok) process.stderr.write(`cloud: PR #${pr.number} 본문의 세션 주소를 지우지 못했다. 직접 지운다\n`)
+  if (by === undefined || by === "branch" || !slug || !ADDRESS.test(pr.body)) return
+  const now = github().issues.view(slug, pr.number, { cache: false })
+  const text = now.ok && isObject(now.value) ? (now.value.body ?? "") : undefined
+  const body = typeof text === "string" ? withoutSessionAddress(text) : undefined
+  if (body !== undefined && body === text) return
+  if (body === undefined || !github().issues.editBody(slug, pr.number, body, { cache: false }).ok)
+    process.stderr.write(`cloud: PR #${pr.number} 본문의 세션 주소를 지우지 못했다. 열린 PR 이면 다음 틱에 다시 지우고, 닫힌 PR 이면 직접 지운다\n`)
 }
 
 // 부르는 쪽은 아직 PR 을 모르는 작업에만 부른다. 찾기만 하고 본문은 고치지 않는다(머리 주석의 「세션 주소」)
@@ -54,7 +59,7 @@ export function cloudPrOf<T extends Pr>(row: CloudRecord, prs: T[]): T | undefin
 }
 
 // 본문에 이 세션의 주소가 있는지
-export function hasOwnSession(row: CloudRecord, body: string): boolean {
+function hasOwnSession(row: CloudRecord, body: string): boolean {
   const session = SESSION_ID.exec(row.url ?? "")?.[0]
   return session !== undefined && [...body.matchAll(BARE)].some(([address]) => SESSION_ID.exec(address)?.[0] === session)
 }

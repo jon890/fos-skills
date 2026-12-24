@@ -448,7 +448,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
       entry.actual = actualOf(pr.body)
       if (!pr.open) entry.ci = closedCi(pr)
     })
-    hideSession(pr)
+    hideSession(prBasis(row, pr.body), pr)
     // 목록을 읽는 사이 메인이 끝낸 작업(cloud-done)은 되살리지 않는다
     if (!found || !unfinished(found)) return true
     noteBase(found, pr)

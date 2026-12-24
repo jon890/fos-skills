@@ -56,6 +56,8 @@ let worktrees: string[] | null
 let logged: string[]
 // 틱이 PR 목록을 읽을 때마다 몇 번째 조회인지 받는다
 let onList: ((count: number) => void) | undefined
+// PR 본문 고치기가 실패한다
+let refuseEdit: boolean
 
 beforeEach(() => {
   world = cloudWorld()
@@ -77,6 +79,7 @@ beforeEach(() => {
   worktrees = ["main"]
   logged = []
   onList = undefined
+  refuseEdit = false
   const write = process.stdout.write.bind(process.stdout) as (...args: unknown[]) => boolean
   mock.method(process.stdout, "write", (...args: unknown[]) => {
     if (typeof args[0] === "string") logged.push(args[0])
@@ -177,6 +180,8 @@ async function run(
   calls.push = (...added) => {
     const size = push(...added)
     if (added.some((call) => call.method === "pulls.list")) onList?.(lists())
+    // 메모리 모델은 이슈가 없으면 실패로 답한다
+    if (refuseEdit && added.some((call) => call.method === "issues.editBody")) world.github.state.issues = {}
     return size
   }
   return world.run(async () => {
@@ -1588,6 +1593,8 @@ const places = [
   ["닫힌 PR 까지 든 목록", { launchedAt: Date.now() - 90 * MINUTE, startedAt: Date.now() - 90 * MINUTE }, [readOpenPrs, notifyClouds], 2],
 ] as const
 const bodyEdits = () => world.github.calls.filter((call) => call.method === "issues.editBody").length
+const bodyReads = () => world.github.calls.filter((call) => call.method === "issues.view").length
+const bodyNow = () => world.github.state.issues["octo/app#3"].body
 const withSession = (body = SESSION) => pr(3, { body })
 const issues = (body: string) => ({ issues: { "octo/app#3": { title: "", body, comments: [], assignees: [], state: "open", author: "octo" } } })
 
@@ -1612,17 +1619,66 @@ for (const [name, edit, steps, read] of places) {
   test(`${name}: 적은 뒤 주소를 지우지 못하면 다음 틱에 지우고, 지울 것이 없으면 쓰지 않는다`, async () => {
     seed(edit)
     prs = [withSession()]
-    // 메모리 모델에 없는 이슈라 고치기가 실패한다
+    github = issues(SESSION)
+    refuseEdit = true
     await run("all", [], steps)
     assert.deepEqual([record().pr, record().prBy, bodyEdits()], [3, "address", 1])
-    github = issues(SESSION)
+    refuseEdit = false
     await run()
     assert.deepEqual([bodyEdits(), world.github.state.issues["octo/app#3"].body], [1, ""])
     prs = [withSession("")]
     await run()
-    assert.deepEqual([record().prBy, bodyEdits()], ["address", 0])
+    assert.deepEqual([record().prBy, bodyEdits(), bodyReads()], ["address", 0, 0])
+  })
+
+  test(`${name}: 목록을 읽은 뒤 고친 본문을 덮어쓰지 않고, 지금 본문에서 주소만 뺀다`, async () => {
+    seed(edit)
+    prs = [withSession(`옛 본문\n${SESSION}`)]
+    github = issues(`새 본문\n\n## 정할 것\n\n- 하나\n${SESSION}`)
+    await run("all", [], steps)
+    assert.deepEqual([bodyReads(), bodyEdits(), bodyNow()], [1, 1, "새 본문\n\n## 정할 것\n\n- 하나"])
+  })
+
+  test(`${name}: 본문을 다시 읽지 못하면 쓰지 않고 다음 틱에 지운다`, async () => {
+    seed(edit)
+    prs = [withSession(`옛 본문\n${SESSION}`)]
+    // 메모리 모델에 없는 이슈라 읽기가 실패한다
+    await run("all", [], steps)
+    assert.deepEqual([record().prBy, bodyReads(), bodyEdits()], ["address", 1, 0])
+    github = issues(`새 본문\n${SESSION}`)
+    await run()
+    assert.deepEqual([bodyReads(), bodyEdits(), bodyNow()], [1, 1, "새 본문"])
+  })
+
+  test(`${name}: 세션 주소를 모르는 작업은 표시로 찾은 PR 의 주소만 지우고, 브랜치로 찾은 PR 의 주소는 둔다`, async () => {
+    for (const [body, by, left] of [
+      [`${cloudMark("a")}\n${SESSION}`, "mark", cloudMark("a")],
+      [SESSION, "branch", SESSION],
+    ] as const) {
+      editCloudRecords(world.repo, (rows) => void rows.splice(0))
+      seed({ ...edit, url: null })
+      prs = [withSession(body)]
+      github = issues(body)
+      await run("all", [], steps)
+      assert.deepEqual([record().pr, record().prBy, bodyNow()], [3, by, left])
+      // 번호를 아는 틱도 같다
+      github = issues(body)
+      await run()
+      assert.equal(bodyNow(), left)
+    }
   })
 }
+
+test("번호를 아는 PR 의 본문을 그 사이 고쳤으면 고친 글을 남기고, 이미 주소가 없으면 쓰지 않는다", async () => {
+  seed({ state: "pr-open", pr: 3, prBy: "address", prAt: Date.now() })
+  prs = [withSession(`옛 본문\n${SESSION}`)]
+  github = issues(`새 본문\n\n## 정할 것\n${SESSION}`)
+  await run()
+  assert.deepEqual([bodyReads(), bodyEdits(), bodyNow()], [1, 1, "새 본문\n\n## 정할 것"])
+  github = issues("새 본문")
+  await run()
+  assert.deepEqual([bodyReads(), bodyEdits(), bodyNow()], [1, 0, "새 본문"])
+})
 
 // ---- 독립 리뷰가 찾은 문제 ----
 

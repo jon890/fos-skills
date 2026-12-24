@@ -31,16 +31,17 @@ test("다른 글이 함께 있는 줄에서는 주소만 뺀다", () => {
   assert.equal(withoutSessionAddress(`- 확인은 [이 세션](${SESSION})에서 했다`), "- 확인은 이 세션에서 했다")
 })
 
-test("PR 을 찾기만 하면 본문을 고치지 않고, 주소를 지울 때 읽어 둔 본문으로 한 번만 고친다", () => {
+test("PR 을 찾기만 하면 본문을 고치지 않고, 주소는 지금 본문을 한 번 읽어 한 번만 고친다", () => {
   const row = cloudRow("a", world.repo)
-  world.github.state.issues["octo/app#3"] = { title: "", body: "", comments: [], assignees: [], state: "open", author: "octo" }
-  const found = world.run(() => cloudPrOf(row, [pr(`본문\n${cloudMark("a")}\n\n${SESSION}`)]))
+  const listed = `본문\n${cloudMark("a")}\n\n${SESSION}`
+  world.github.state.issues["octo/app#3"] = { title: "", body: listed, comments: [], assignees: [], state: "open", author: "octo" }
+  const found = world.run(() => cloudPrOf(row, [pr(listed)]))
   assert.equal(found?.number, 3)
   assert.equal(world.github.calls.length, 0)
-  world.run(() => hideSession(found!))
+  world.run(() => hideSession("mark", found!))
   assert.deepEqual(
     world.github.calls.map((call) => call.method),
-    ["issues.editBody"],
+    ["issues.view", "issues.editBody"],
   )
   assert.equal(world.github.state.issues["octo/app#3"].body, `본문\n${cloudMark("a")}\n`)
 })
@@ -52,8 +53,9 @@ test("다른 작업의 표시가 있는 PR 은 고르지 않고, 주소가 없�
     world.run(() => cloudPrOf(row, [pr(`${cloudMark("b")}\n${SESSION}`)])),
     undefined,
   )
-  world.run(() => hideSession(pr(cloudMark("a"))))
+  world.run(() => hideSession("mark", pr(cloudMark("a"))))
   assert.equal(edits().length, 0)
+  assert.equal(world.github.calls.length, 0)
 })
 
 test("브랜치가 같아도 다른 작업의 표시가 한 줄로 있으면 고르지 않고, 글에 인용한 표시는 세지 않는다", () => {

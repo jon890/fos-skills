@@ -9,7 +9,7 @@ import { existsSync } from "node:fs"
 import { settleCloudBoard } from "../../lib/cloud/board.ts"
 import { actualOf } from "../../lib/cloud/prompt.ts"
 import { cloudRecords, foundPr, surePr, unfinished, updateCloudRecord, type CloudRecord } from "../../lib/cloud/records.ts"
-import { cloudPrOf, hasOwnSession, hideSession, prBasis } from "../../lib/cloud/track.ts"
+import { cloudPrOf, hideSession, prBasis } from "../../lib/cloud/track.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { log, oneLine, type OwnPr } from "./shared.ts"
@@ -45,7 +45,7 @@ export function settleBodies(repo: string, mine: OwnPr[]): void {
     if (!pr) continue
     const by = surePr(row) ? row.prBy : prBasis(row, pr.body)
     if (by !== row.prBy) updateCloudRecord(repo, row.id, (entry) => void (entry.prBy = by))
-    if (by !== "branch" && hasOwnSession(row, pr.body)) hideSession(pr)
+    hideSession(by, pr)
   }
 }
 
@@ -67,7 +67,7 @@ export async function linkCloudPrs(repo: string, rows: CloudRecord[], mine: OwnP
           entry.branch = pr.branch
           entry.actual = actual
         })
-        if (row.pr === null) hideSession(pr)
+        if (row.pr === null) hideSession(prBasis(row, pr.body), pr)
       }
     }
     try {
