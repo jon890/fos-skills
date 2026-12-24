@@ -97,6 +97,8 @@ function ruled(rules: Rule[]) {
 function fakeGit(origin: string | null) {
   const state = {
     status: [] as string[],
+    // 비어 있지 않으면 git status 가 이 이유로 실패한다
+    statusError: "",
     // 커밋마다 부모. base 는 처음부터 있다
     parents: { base: "" } as Record<string, string>,
     // 브랜치마다 가리킨 커밋의 기록. 마지막이 지금이다
@@ -121,6 +123,7 @@ function fakeGit(origin: string | null) {
       return lines(key.includes("--push --all") ? urls : [state.fetchUrls[last] ?? urls[0]])
     }
     if (key === "remote") return lines(Object.keys(state.remotes).sort())
+    if (args[0] === "status" && state.statusError) return { code: 128, stderr: state.statusError }
     if (key === "status --porcelain" || key === "status --short") return lines(state.status)
     if (key === "branch --show-current") return lines([state.branch])
     if (key === "rev-parse HEAD") return lines([tip(state.branch)])

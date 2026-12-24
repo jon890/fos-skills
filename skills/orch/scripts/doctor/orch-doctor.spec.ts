@@ -538,6 +538,18 @@ describe("설치본 판정", () => {
     assertTellUser(await stale(f.env))
   })
 
+  for (const [name, text] of [
+    ["깨져", "{"],
+    ["모르는 절이 있어", JSON.stringify({ queu: {} })],
+  ]) {
+    test(`설정이 ${name} 이 저장소의 루프가 갱신하지 못하면 루프가 살아 있어도 갱신 명령을 사용자에게 보인다`, async () => {
+      const f = staleFosSkills()
+      residentLoop()
+      write(join(tmp, ".orch", "config.json"), text)
+      assertTellUser(await stale(f.env))
+    })
+  }
+
   test("마지막 자동 갱신이 실패했으면 루프가 살아 있어도 갱신 명령을 사용자에게 보인다", async () => {
     const f = staleFosSkills()
     residentLoop()
@@ -753,6 +765,20 @@ describe("스크립트 판정", () => {
     const found = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
     assert.equal(found.code, 0, found.stdout + found.stderr)
     assert.equal(found.stdout, "OK-SCRIPTS 1\n")
+  })
+
+  test("하위 폴더의 스크립트는 폴더가 있어도 그 파일이 없으면 MISSING 이다", async () => {
+    const skill = join(tmp, "skill")
+    write(join(skill, "SKILL.md"), '```bash\nnode "$SKILL_DIR/scripts/preview/generate.ts" --out x\n```\n')
+    write(join(skill, "references", "x.md"), "[생성](../scripts/preview/generate.ts)\n`$SKILL_DIR/scripts/preview/` 아래에 둔다\n")
+    write(join(skill, "scripts", "preview", "other.ts"), "")
+    const missing = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
+    assert.equal(missing.stdout, "MISSING SKILL.md:2 scripts/preview/generate.ts\nMISSING references/x.md:1 scripts/preview/generate.ts\n")
+    assert.equal(missing.code, 1, missing.stdout + missing.stderr)
+    write(join(skill, "scripts", "preview", "generate.ts"), "")
+    const found = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
+    assert.equal(found.code, 0, found.stdout + found.stderr)
+    assert.equal(found.stdout, "OK-SCRIPTS 2\n")
   })
 
   test("진입점으로 부르는 스크립트는 bin/orch.ts 와 그 이름의 .ts 를 모두 본다", async () => {
@@ -1288,6 +1314,25 @@ describe("저장소 판정", () => {
     assert.equal(r.code, 1, r.stdout + r.stderr)
     assert.match(r.stdout, /^INVALID-CONFIG config\.json .+$/m)
     assert.match(r.stdout, /^OK-SCRIPTS 0$/m)
+  })
+
+  test("설정 파일이 없는 곳을 가리키는 링크면 INVALID-CONFIG 이고 종료 코드 1 이다", async () => {
+    mkdirSync(join(tmp, ".orch"), { recursive: true })
+    symlinkSync(join(tmp, "removed-worktree", "config.json"), join(tmp, ".orch", "config.json"))
+    const machine = join(tmp, "machine.json")
+    symlinkSync(join(tmp, "removed-worktree", "machine.json"), machine)
+    const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill], { env: { ORCH_MACHINE_CONFIG: machine } })
+    assert.match(r.stdout, /^INVALID-CONFIG config\.json .+$/m)
+    assert.ok(r.stdout.includes(`INVALID-CONFIG ${machine} `), r.stdout)
+    assert.equal(r.code, 1, r.stdout + r.stderr)
+  })
+
+  test("설정이 깨져 adr.dirs 를 읽지 못했으면 설정이 없다고 알리지 않는다", async () => {
+    write(join(tmp, "docs", "adr", "001-x.md"), "# x\n")
+    write(join(tmp, ".orch", "config.json"), '{"adr":{"dirs":{"docs":"docs/adr"}},}')
+    const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill])
+    assert.match(r.stdout, /^INVALID-CONFIG config\.json /m)
+    assert.doesNotMatch(r.stdout, /ADR-RESERVE-MISSING/)
   })
 
   const broken: [string, unknown, string][] = [
@@ -1831,6 +1876,43 @@ describe("저장소 판정", () => {
     const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill, "--repo", other])
     assert.equal(r.code, 0, r.stdout + r.stderr)
     assert.equal(r.stdout, `OK-SCRIPTS 0\nUNKNOWN-HOOK ${join(other, ".orch", "hooks", "tik.ts")}\n`)
+  })
+
+  test("--repo 가 없는 폴더면 문제 없음으로 끝내지 않고 사용법 오류다", async () => {
+    const typo = join(tmp, "no-such-repo")
+    const r = await doctor(["--skip-version", "--skip-questions", "--skill-dir", skill, "--repo", typo])
+    assert.equal(r.code, 2, r.stdout + r.stderr)
+    assert.equal(r.stdout, "")
+    assert.ok(r.stderr.includes(typo), r.stderr)
+  })
+
+  test("작업 폴더가 아닌 저장소를 보면 고칠 명령이 그 저장소를 가리킨다", async () => {
+    const other = join(tmp, "other repo")
+    git("init", "-q", other)
+    write(join(other, "docs", "adr", "001-x.md"), "# x\n")
+    write(join(other, ".github", "workflows", "claude-review.yml"), "on: pull_request\njobs:\n  claude-review:\n    steps:\n      - uses: anthropics/claude-code-action@v1\n")
+    git("-C", other, "add", "-A")
+    git("-C", other, "commit", "-q", "-m", "x")
+    write(join(other, ".orch", "night-log", "2026-12-01.md"), "깨진 기록\n")
+    write(join(other, ".orch", "study", "candidates.md"), "| 후보 |\n")
+    const fixes = async (config: unknown) => {
+      write(join(other, ".orch", "config.json"), JSON.stringify(config))
+      const args = ["--skip-version", "--skip-questions", "--skill-dir", skill, "--repo", other]
+      const text = (r: { stdout: string; stderr: string }) => `${r.stdout}${r.stderr}`.split("\n").filter((line) => /orch (?:config (?:set|unset)|init|study migrate)\b/.test(line))
+      const away = text(await doctor(args))
+      // 그 저장소에서 부르면 진입점이 작업 폴더로 채우므로 전과 같은 명령이다
+      for (const line of text(await doctor(args, { cwd: other }))) assert.ok(!line.includes("--repo"), line)
+      for (const line of away) for (const part of line.split(/ 또는 /)) assert.ok(part.includes(`--repo '${other}'`), part)
+      return away.length
+    }
+    // 보류 검사, 리뷰 CI, ADR, 옛 공부 후보 표
+    assert.equal(await fixes({ queue: { hold_check: "merge-hold" } }), 4)
+    // 지운 절, 옛 리뷰 키, ADR, 옛 공부 후보 표
+    assert.equal(await fixes({ inbox: {}, queue: { auto_review: { pass: ["x"], trusted_bots: ["b"] } } }), 4)
+    git("-C", other, "rm", "-q", "-r", ".github")
+    git("-C", other, "commit", "-q", "-m", "y")
+    // CI 없음, ADR, 옛 공부 후보 표
+    assert.equal(await fixes({}), 3)
   })
 })
 

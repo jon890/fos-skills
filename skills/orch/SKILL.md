@@ -7,7 +7,7 @@ description: |
   다른 저장소의 일은 worker 를 직접 띄우지 않고 그 저장소 메인 세션에 `orch request send` 로 요청한다.
   orca 명령 문법과 lifecycle 은 Orca 의 `orchestration` 스킬이 소유한다.
 metadata:
-  version: "0.209.6"
+  version: "0.209.13"
 ---
 
 # orch
@@ -33,7 +33,7 @@ metadata:
 | 7 머지 | `orch queue merge` 가 정리까지 한다 | `QUEUE-DONE`, PR 마다 `FINISH-DONE` | `orch queue --help`, `orch cleanup --help` |
 
 - 새 동작, 새 계약, 여러 PR 로 나뉘는 일은 기능 루프를 쓴다. 버그 수정, 정리, 설정은 바로 맡긴다.
-- worker 하나는 PR 하나를 머지될 때까지 맡는다. PR 마다 새 worker 를 띄우고, 설계의 PR 나눔 표에 앞 PR 이 있으면 머지된 뒤 시작한다.
+- worker 하나는 PR 하나를 머지될 때까지 맡는다. 설계의 PR 나눔 표에 앞 PR 이 있으면 머지된 뒤 시작한다.
 - 같은 파일이나 화면을 고치는 일은 동시에 맡기지 않는다.
 
 `orch` 가 PATH 에 없으면 Bash 호출마다 이 줄을 먼저 둔다. `$SKILL_DIR` 은 이 폴더다.

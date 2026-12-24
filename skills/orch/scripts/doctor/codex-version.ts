@@ -10,7 +10,7 @@
 //     그 CODEX_HOME 에서는 codex update 가 설치 방식을 찾지 못해 실패한다. 이때는 링크 대상의 부모를 CODEX_HOME 으로 준
 //     `CODEX_HOME=<실제 설치 폴더> codex update` 를 낸다(updateCommand). 링크를 읽지 못하면 보통 명령을 낸다.
 // 종료 코드에 영향이 없는 경고다. 갱신은 하지 않는다(스펙 범위 밖).
-import { accessSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs"
+import { accessSync, constants, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { delimiter, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
@@ -35,7 +35,8 @@ export function findCodex(env: NodeJS.ProcessEnv = process.env): string | null {
 function executable(file: string): boolean {
   try {
     accessSync(file, constants.X_OK)
-    return true
+    // 폴더도 실행 권한 검사를 통과한다
+    return statSync(file).isFile()
   } catch {
     return false
   }

@@ -200,8 +200,10 @@ export function readRecord(repo: string, id: string): HandoffRecord | null {
 }
 
 export function writeRecord(repo: string, record: HandoffRecord): void {
-  record.updatedAt = new Date().toISOString()
-  record.recordedAt ??= record.updatedAt
+  const now = new Date().toISOString()
+  // recordedAt 이 없는 옛 기록은 고치기 전의 updatedAt 이 처음 적은 시각이다
+  record.recordedAt ??= record.updatedAt || now
+  record.updatedAt = now
   saveText(handoffFile(repo, `${record.id}.json`), JSON.stringify(record, null, 1) + "\n")
 }
 

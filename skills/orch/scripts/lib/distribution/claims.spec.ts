@@ -128,6 +128,23 @@ describe("orch board claim, unclaim", () => {
     assert.equal(ghState(e).issues[KEY].comments.length, 1)
   })
 
+  test("담당자 변경만 실패한 맡음과 놓음은 다시 부르면 담당자를 맞춘다", async () => {
+    const e = setup()
+    const fail = (list: string[]) => writeFileSync(e.state, JSON.stringify({ ...ghState(e), fail: list }))
+    for (const [action, assignees] of [
+      ["claim", ["jon890"]],
+      ["unclaim", []],
+    ] as const) {
+      fail(["assignee"])
+      assert.equal((await runClaim(e, action, "feat-a")).status, 1)
+      fail([])
+      const again = await runClaim(e, action, "feat-a")
+      assert.equal(again.status, 0, `${action}: ${again.stdout}${again.stderr}`)
+      assert.deepEqual(ghState(e).issues[KEY].assignees, assignees, action)
+    }
+    assert.equal(ghState(e).issues[KEY].comments.length, 2, "댓글은 한 번씩만 단다")
+  })
+
   test("다른 쪽이 맡은 이슈면 실패하고 지금 맡은 쪽을 알린다", async () => {
     const e = setup([claim("jon890", PEER)])
     const done = await runClaim(e, "claim", "feat-a")

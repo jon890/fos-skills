@@ -14,7 +14,7 @@
         "view",
         "1",
         "--json",
-        "state,mergeCommit,headRefName,title,number,headRefOid,author,isDraft,url,baseRefName,body"
+        "state,mergeCommit,headRefName,title,number,headRefOid,author,isDraft,url,baseRefName,body,isCrossRepository"
       ],
       "opts": {
         "cwd": "<TMP>/repo",
