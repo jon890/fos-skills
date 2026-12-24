@@ -10,7 +10,8 @@ import { machineProblems } from "../../core/machine-config.ts"
 import { retryLaunchWaits } from "../../loop/steps/launch-queue.ts"
 import { admitLaunch, launchWaits, type LaunchRequest, type LaunchWait } from "../launch/launch-queue.ts"
 import { publishWaiting } from "./launch-turn.ts"
-import { launchBlock, observe, reserveWorker, thresholds, type Observed } from "./machine-capacity.ts"
+import type { Observed } from "./capacity-last.schema.ts"
+import { launchBlock, observe, reserveWorker, thresholds } from "./machine-capacity.ts"
 
 let root: string
 let repo: string
