@@ -513,6 +513,18 @@ describe("워크트리 자리에 남은 폴더", () => {
     return path
   }
 
+  test("fetch 가 실패하면 HEAD 를 옮긴 커밋이 옛 원격 브랜치에만 있는 검증 워크트리를 남긴다", async () => {
+    const path = verifyWorktree("unfetched", VERIFY_TTL_MS + HOUR)
+    const next = git("-C", worktree("next-unfetched"), "rev-parse", "HEAD")
+    git("-C", path, "checkout", "-q", "--detach", next)
+    headLog.set(path, [[next, VERIFY_TTL_MS + HOUR / 2], ...headLog.get(path)!])
+    const run = fx.git.run
+    fx.git.run = (args, call) => (args.includes("fetch") ? { code: 128, stdout: "", stderr: "fatal: unable to access\n", timedOut: false } : run(args, call))
+    exists(path, await runSweep(["--apply"]))
+    fx.git.run = run
+    gone(path, await runSweep(["--apply"]))
+  })
+
   test("HEAD 를 옮긴 뒤 rebase 가 멈춘 검증 워크트리는 6시간이 지나도 남긴다", async () => {
     const path = verifyWorktree("rebasing", VERIFY_TTL_MS + HOUR)
     const next = git("-C", worktree("next-rebasing"), "rev-parse", "HEAD")

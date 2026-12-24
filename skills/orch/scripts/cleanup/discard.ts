@@ -25,12 +25,13 @@ import { realPath } from "../lib/fs.ts"
 import { defaultBase, git as gitIn, mainCheckout } from "../lib/git.ts"
 import { DISCARD } from "../lib/help/cleanup.ts"
 import { renderHelp, usageError } from "../lib/help/format.ts"
+import { withNext } from "../lib/help/next.ts"
 import { NO_LIMIT_MS, run } from "../lib/proc.ts"
 import { cwdHolders } from "../lib/process.ts"
 import { shQuote } from "../lib/py.ts"
 import { LIVE_DISPATCH } from "../lib/worker/workers.ts"
-import { collectOrphans, countsAsOwn, hiddenFiles, ownCandidates, statusEntries, type Target } from "./steps/orphan-collect.ts"
-import { forgetLookups, lookupOf } from "./steps/prs.ts"
+import { collectOrphans, countsAsOwn, hiddenFiles, ownCandidates, statusEntries, unread, type Target } from "./steps/orphan-collect.ts"
+import { forgetLookups, hasCommit, lookupOf } from "./steps/prs.ts"
 import { worktrees, type Pr } from "./steps/shared.ts"
 import { releaseDispatches } from "./steps/terminals.ts"
 
@@ -124,16 +125,25 @@ function droppedLine(dirs: string[]): void {
   out(`다시 만들 수 있어 버리는 폴더: ${shown.join(", ")}${rest ? ` 외 ${rest}개` : ""}`)
 }
 
+// 미리 보기에 낼 git 출력. 읽지 못한 것을 "사라질 것이 없다" 로 보이지 않게 거부한다
+function shown(what: string, dir: string, ...args: string[]): string {
+  const done = git(dir, ...args)
+  if (done.code !== 0) throw new Refused(withNext(`${what}을 읽지 못했다 (${done.stderr.trim().split("\n")[0]})`, "같은 명령을 다시 실행한다"))
+  return done.stdout
+}
+
 function preview(repo: string, base: string, target: Target, given: string): void {
+  const commits = rows(shown("기준에 없는 커밋", repo, "log", "--format=%h %s", `origin/${base}..refs/heads/${target.branch}`))
+  const status = target.path ? shown("커밋 안 된 파일", target.path, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none") : ""
+  const flagged = target.path ? shown("status 에 안 보이게 표시한 파일", target.path, "ls-files", "-v", "-z") : ""
   out(`버릴 대상: ${target.path ? `${target.path} (브랜치 ${target.branch})` : `브랜치 ${target.branch}`}, 끝 커밋 ${target.tip.slice(0, 12)}`)
-  listed("기준에 없는 커밋", rows(git(repo, "log", "--format=%h %s", `origin/${base}..refs/heads/${target.branch}`).stdout))
+  listed("기준에 없는 커밋", commits)
   if (target.path) {
-    const status = git(target.path, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none")
     listed(
       "커밋 안 된 파일",
-      statusEntries(status.stdout).map((entry) => entry.line),
+      statusEntries(status).map((entry) => entry.line),
     )
-    listed("status 에 안 보이게 표시한 파일", hiddenFiles(git(target.path, "ls-files", "-v", "-z").stdout))
+    listed("status 에 안 보이게 표시한 파일", hiddenFiles(flagged))
     listed("함께 지워지는 남길 무시 파일", target.keptIgnored)
     droppedLine(target.droppedDirs)
   }
@@ -181,13 +191,21 @@ function unchanged(target: Target, confirm: string): Target {
   return target
 }
 
-// 삭제 직전에는 캐시 없이 열린 PR 을 다시 본다. 읽지 못해도 남긴다
+// 삭제 직전에는 캐시 없이 열린 PR 을 다시 본다. 읽지 못했거나 이 브랜치의 것인지 모르는 PR 이 있어도 남긴다
 function freshOpenPr(repo: string, base: string, target: Target): void {
   for (const [name, exact] of ownCandidates(repo, base, target.branch)) {
-    const query = { state: "open", head: name, fields: "headRefName,state,headRefOid,isCrossRepository", limit: 100 } as const
+    const query = { state: "open", head: name, fields: "number,headRefName,state,headRefOid,isCrossRepository", limit: 100 } as const
     const found = github().pulls.list(query, { cwd: repo, cache: false, refresh: true, repoFromCwd: true })
     if (!found.ok || !Array.isArray(found.value)) throw new Refused("열린 PR 을 다시 읽지 못했다")
-    if ((found.value as Pr[]).some((pr) => pr.state === "OPEN" && countsAsOwn(repo, target.tip, pr, exact))) throw new Refused(`열린 PR 이 있다: ${name}`)
+    const open = (found.value as Pr[]).filter((pr) => pr.state === "OPEN").map((pr) => ({ pr, belongs: countsAsOwn(repo, target.tip, pr, exact) }))
+    if (open.some(({ belongs }) => belongs === "own")) throw new Refused(`열린 PR 이 있다: ${name}`)
+    const unsure = open.find(({ belongs }) => belongs === "unknown")?.pr
+    if (unsure) {
+      const fetch = hasCommit(repo, String(unsure.headRefOid ?? ""))
+        ? "얕은 클론이면 `git fetch --unshallow` 로 이력을 받고"
+        : `\`git fetch origin refs/pull/${unsure.number}/head\` 가 되는지 확인하고`
+      throw new Refused(withNext(`열린 ${unread(repo, unsure).replace(/^(PR #\d+)/, `$1(${name})`)}. 이 브랜치의 것인지 몰라 지우지 않는다`, `${fetch} 같은 명령을 다시 실행한다`))
+    }
   }
 }
 

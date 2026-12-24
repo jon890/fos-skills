@@ -44,7 +44,7 @@ function sweepBranches(repo: string, args: Args, checkedOut: Set<string>, worker
     }
     const m = merged(repo, branch, args.base)
     if (!m.ok) continue
-    const lost = unpushed(repo, branch, m.mergedHead, m.mergedHead === null)
+    const lost = unpushed(repo, branch, args.base, m.mergedHead, m.mergedHead === null)
     if (lost) {
       log(`건너뜀 브랜치 ${branch}: 원격에 없는 커밋 ${lost > 0 ? lost : "확인 실패"}`)
       continue

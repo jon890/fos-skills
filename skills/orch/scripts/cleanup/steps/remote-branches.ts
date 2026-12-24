@@ -44,9 +44,7 @@ import type { Log, Owners } from "./shared.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import type { PrListQuery } from "../../lib/github/types.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
-import { git, lines } from "./shared.ts"
-import { git as gitExact } from "../../lib/git.ts"
-import { baseRefspec, retryRefLock } from "../../lib/pr/merge-readiness.ts"
+import { fetchBase, git, lines, markBase } from "./shared.ts"
 import { hasCommit, longLivedReason } from "./prs.ts"
 import { isObject } from "../../core/json.ts"
 
@@ -172,9 +170,8 @@ function remoteVerdict(
   const baseTip = heads.get(pr.baseRefName)
   if (baseTip === undefined) return { keep: "base 를 찾지 못했다" }
   // 처음의 전체 fetch 가 실패했으면 origin/<base> 가 옛 커밋이다. 그사이 다시 쓴 base 에는 head 가 없을 수 있어 옛 커밋으로 판정하지 않는다
-  if (git(repo, "rev-parse", "--verify", "-q", target).out !== baseTip && retryRefLock(() => gitExact(repo, ["fetch", "-q", "origin", baseRefspec(pr.baseRefName)])).code !== 0) {
-    return { keep: "base 를 받지 못했다" }
-  }
+  if (git(repo, "rev-parse", "--verify", "-q", target).out === baseTip) markBase(repo, pr.baseRefName, true)
+  else if (fetchBase(repo, pr.baseRefName).code !== 0) return { keep: "base 를 받지 못했다" }
   if (git(repo, "merge-base", "--is-ancestor", tip, target).code === 0) return { pr }
   return { keep: "CLOSED 이고 head 가 base 에 없다" }
 }

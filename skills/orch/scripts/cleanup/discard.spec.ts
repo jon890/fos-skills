@@ -145,6 +145,70 @@ describe("orch cleanup discard", () => {
     exists(path, done.out)
   })
 
+  test("미리 본 뒤 이름이 비슷한 PR 이 열렸고 그 head 를 받지 못하면 지우지 않고 다음 명령을 알린다", async () => {
+    const path = leftover("me/late-pr")
+    const { out } = await discard(path)
+    fx.lateOpen = ["late-pr"]
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 1, done.out)
+    has(done.out, "열린 PR #2(late-pr)")
+    has(done.out, "다음: `git fetch origin refs/pull/2/head`")
+    exists(path, done.out)
+    assert.ok(branches().has("me/late-pr"), done.out)
+    // 번호를 조회하지 않으면 있는 head 도 받지 못한다
+    assert.ok(
+      fx.gitCalls.some((call) => call.endsWith("fetch -q origin refs/pull/2/head")),
+      fx.gitCalls.filter((call) => call.includes("fetch")).join("\n"),
+    )
+  })
+
+  test("얕은 클론이라 이름이 비슷한 열린 PR 과의 관계를 모르면 지우지 않고 이력을 받으라고 알린다", async () => {
+    const path = leftover("me/late-pr")
+    const { out } = await discard(path)
+    fx.lateOpen = ["late-pr"]
+    fx.prs["late-pr"] = ["OPEN", git("-C", worktree("elsewhere"), "rev-parse", "HEAD")]
+    // 앞의 확인에는 PR 이 없고 삭제 직전 조회에만 보인다
+    fx.ghRaw["late-pr"] = "[]"
+    const run = fx.git.run.bind(fx.git)
+    fx.git.run = (args, call) => (args.includes("--is-shallow-repository") ? { code: 0, stdout: "true\n", stderr: "", timedOut: false } : run(args, call))
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 1, done.out)
+    has(done.out, "열린 PR #2(late-pr) 과 커밋 관계를 확인하지 못했다")
+    has(done.out, "git fetch --unshallow")
+    exists(path, done.out)
+  })
+
+  test("머지된 PR 의 head 를 받지 못해도 사라질 커밋을 보이고 확인을 받아 지운다", async () => {
+    const path = worktree("lost-head", { push: false })
+    fx.prs["lost-head"] = ["MERGED", "f".repeat(40)]
+    const { code, out } = await discard(path)
+    assert.equal(code, 0, out)
+    has(out, "기준에 없는 커밋 1개")
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 0, done.out)
+    gone(path, done.out)
+  })
+
+  for (const [what, part] of [
+    ["기준에 없는 커밋", "log"],
+    ["커밋 안 된 파일", "status"],
+  ] as const) {
+    test(`미리 보기가 ${what}을 읽지 못하면 없는 것처럼 보이지 않고 거부한다`, async () => {
+      const path = leftover("unread")
+      const run = fx.git.run.bind(fx.git)
+      // 확인이 끝난 뒤 미리 보기가 부르는 것만 실패한다. 확인은 log 를 -1 로, status 를 한 번 부른다
+      let seen = 0
+      fx.git.run = (args, call) => {
+        const hit = args.includes(part) && !args.includes("-1") && (part === "log" || ++seen > 1)
+        return hit ? { code: 128, stdout: "", stderr: "fatal: unable to read\n", timedOut: false } : run(args, call)
+      }
+      const { code, out } = await discard(path)
+      assert.equal(code, 1, out)
+      has(out, `${what}을 읽지 못했다`)
+      lacks(out, "--confirm")
+    })
+  }
+
   test("삭제 직전 PR 조회 동안 생긴 파일이 있으면 지우지 않는다", async () => {
     const path = leftover("late-file")
     const { out } = await discard(path)

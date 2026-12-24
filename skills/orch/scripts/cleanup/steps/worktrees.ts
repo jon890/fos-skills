@@ -270,7 +270,24 @@
 //     `gh pr merge` 로 바로 머지해 배포 확인, 업무 완료, 보드 done 이 빠진 PR 을 코디네이터가 알게 하려는 것이다.
 //     worker 터미널과 dispatch 는 여기서 닫고 반납하므로, 마무리를 뒤늦게 돌려도 정리는 다시 할 일이 없다
 import type { Args, Json, Log, Pr, Report, Sweep, Terminal, VerifyOverlaps } from "./shared.ts"
-import { BY_NO_PR, BY_PR, RUN_TIMEOUT_SEC, dirty, git, keepMarkReason, lockedWorktrees, readText, rebasingBranch, resourceOf, run, truthy, under, worktrees } from "./shared.ts"
+import {
+  BY_NO_PR,
+  BY_PR,
+  RUN_TIMEOUT_SEC,
+  dirty,
+  git,
+  keepMarkReason,
+  lockedWorktrees,
+  readText,
+  rebasingBranch,
+  resourceOf,
+  run,
+  trustedRefs,
+  trustsAllRemotes,
+  truthy,
+  under,
+  worktrees,
+} from "./shared.ts"
 import { HolderLookupError, REAL_HOST, describe, holderPids, holdersOf, onlyIdleShells, sessionEndHooks, stopHolders, waitFree } from "./processes.ts"
 import { stoppedWork, unsaved } from "../remove-worktree.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
@@ -370,10 +387,17 @@ function killBlocker(verdict: Verdict | null, path: string, checkTerminals = tru
   return null
 }
 
-// 그 커밋이 원격 추적 브랜치 어딘가에 들어 있는지.
-function onRemote(repo: string, commit: string): boolean {
-  const done = git(repo, "for-each-ref", "--contains", commit, "--format=%(refname)", "refs/remotes/")
+// 그 커밋이 원격 추적 브랜치 어딘가에 들어 있는지. 이번에 받지 못한 원격 브랜치는 근거로 쓰지 않는다(shared.ts 의 trustedRefs)
+function onRemote(repo: string, base: string, commit: string): boolean {
+  const refs = trustedRefs(repo, base)
+  if (!refs.length) return false
+  const done = git(repo, "for-each-ref", "--contains", commit, "--format=%(refname)", ...refs)
   return done.code === 0 && done.out !== ""
+}
+
+// HEAD 가 원격에 없다는 이유. 원격 브랜치를 모두 받지 못했으면 있는데도 모를 수 있어 그렇게 적는다
+function notOnRemote(repo: string, base: string): string {
+  return trustsAllRemotes(repo, base) ? "HEAD 가 원격에 없다" : "원격 브랜치를 모두 받지 못해 HEAD 가 원격에 있는지 확인하지 못했다"
 }
 
 // 그 커밋이 PR head 에 들어 있는지. PR 이나 커밋을 읽지 못하면 false 다
@@ -414,7 +438,8 @@ function throwawayOf(repo: string, path: string): Throwaway | null {
 function sweepVerifyOrigin(repo: string, origin: string, args: Args, log: Log): void {
   // 아래 확인보다 먼저 읽는다. 확인하는 사이에 생긴 커밋이 있으면 deleteBranch 가 브랜치를 남긴다
   const tip = branchTip(repo, origin)
-  const kept = protectedReason(repo, origin, args.base) ?? verifyOriginKept(repo, origin)
+  const kept =
+    protectedReason(repo, origin, args.base) ?? verifyOriginKept(repo, origin) ?? (onRemote(repo, args.base, tip) ? null : "원격 브랜치를 모두 받지 못해 커밋이 원격에 있는지 확인하지 못했다")
   if (kept) {
     log(`검증 브랜치 남김 ${origin}: ${kept}`)
     return
@@ -450,9 +475,11 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
   if (terminalsAt(terminals, path).length) return skip("Orca 터미널이 있다")
   const head = git(path, "rev-parse", "HEAD")
   if (head.code !== 0) return skip("HEAD 를 읽지 못했다")
-  if (!onRemote(repo, head.out)) {
-    if (kind.kind === "verify") return skip("HEAD 가 원격에 없다")
+  if (!onRemote(repo, args.base, head.out)) {
+    if (kind.kind === "verify") return skip(notOnRemote(repo, args.base))
     if (!inPrHead(repo, head.out, kind.n)) {
+      // 옛 원격 추적 ref 로는 아래의 직접 확인도 커밋을 놓친다. 받은 뒤 다시 판단한다
+      if (!trustsAllRemotes(repo, args.base)) return skip(notOnRemote(repo, args.base))
       // PR 이 강제 push 되면 옛 HEAD 는 다시 실행해도 확인되지 않는다. 사람이 보고 지우게 한다
       const byHand = `\`git -C ${path} log HEAD --not --remotes\` 로 커밋을 보고, 남길 것이 없으면 \`git worktree remove ${path}\` 로 직접 지운다`
       return skip("HEAD 가 원격 브랜치나 PR head 에 있는지 확인하지 못했다", byHand)
@@ -496,7 +523,10 @@ async function sweepDetached(repo: string, path: string, args: Args, terminals: 
   }
   if (terminalsAt(terminals, path).length) return skip("Orca 터미널이 있다", `건너뜀 detached ${path}: Orca 터미널이 있다`)
   const head = git(path, "rev-parse", "HEAD")
-  if (head.code !== 0 || !onRemote(repo, head.out)) return skip("HEAD 가 원격에 없다", `건너뜀 detached ${path}: HEAD 가 원격에 없다`)
+  if (head.code !== 0 || !onRemote(repo, args.base, head.out)) {
+    const reason = notOnRemote(repo, args.base)
+    return skip(reason, `건너뜀 detached ${path}: ${reason}`)
+  }
   if (!args.apply) {
     log(`detached 워크트리를 지울 것 ${path}`)
     planRemoval(report, path)
@@ -553,7 +583,7 @@ function sweepRecordedVerify(s: Sweep, path: string, record: VerifyRecord): void
   if (unfinished) return keep(unfinished)
   const pids = holderPids(path, REAL_HOST)
   if (pids.length) return keep(`그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`)
-  const lost = lostCommit(path, record, head)
+  const lost = lostCommit(path, record, head, trustedRefs(repo, args.base))
   if (lost && lost === head.sha && head.moved) return keep(`HEAD 가 만든 커밋 ${record.sha} 에서 원격에 없는 ${head.sha} 로 움직였다`)
   if (lost) return keep(`HEAD 가 거쳐 간 커밋 ${lost} 이 어느 브랜치에도 없다`)
   const inner = innerWorktree(
@@ -968,7 +998,7 @@ async function sweepWorktree(s: Sweep, path: string, branch: string, listed: Ter
   // 터미널을 닫고 dispatch 를 반납하기 전에 본다. 삭제 직전에는 remove-worktree.ts 가 다시 본다
   const loss = unsaved(path, mainCheckout(repo))
   if (loss) return keep(loss, `건너뜀 ${path}: ${loss}`)
-  const lost = unpushed(path, "HEAD", m.mergedHead, m.mergedHead === null)
+  const lost = unpushed(repo, "HEAD", args.base, m.mergedHead, m.mergedHead === null, path)
   if (lost) {
     const reason = `원격에 없는 커밋 ${lost > 0 ? lost : "확인 실패"}`
     return keep(reason, `건너뜀 ${path}: ${reason}`)

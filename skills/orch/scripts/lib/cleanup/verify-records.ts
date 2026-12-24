@@ -117,13 +117,16 @@ export function verifyHead(path: string, record: VerifyRecord): VerifyHead | nul
 // 지우면 잃을 수 있는 커밋. 없으면 null 이다. 조회에 실패한 커밋도 잃을 것으로 본다.
 //   움직인 HEAD 는 원격 추적 브랜치에 있어야 하고, reflog 의 나머지 커밋은 로컬 브랜치에 있어도 된다.
 //   처음 만든 커밋은 reflog 에서 보지 않는다. 워크트리에서 만든 커밋이 아니고, 강제 푸시나 머지 뒤 브랜치 삭제로 어느 참조에도 없는 것이 보통이다
-export function lostCommit(path: string, record: VerifyRecord, head: VerifyHead): string | null {
+//   remotes 는 원격에 있다는 근거로 쓸 ref 다. 정리는 이번에 받은 것만 준다
+export function lostCommit(path: string, record: VerifyRecord, head: VerifyHead, remotes: string[] = ["refs/remotes/"]): string | null {
   const referenced = (sha: string, ...refs: string[]): boolean => {
+    // 패턴이 없으면 git 은 모든 ref 를 본다
+    if (!refs.length) return false
     const found = git(path, ["for-each-ref", "--contains", sha, "--format=%(refname)", ...refs])
     return found.code === 0 && found.stdout.trim() !== ""
   }
-  if (head.moved && !referenced(head.sha, "refs/remotes/")) return head.sha
-  return head.commits.find((sha) => sha !== record.sha && !referenced(sha, "refs/heads/", "refs/remotes/")) ?? null
+  if (head.moved && !referenced(head.sha, ...remotes)) return head.sha
+  return head.commits.find((sha) => sha !== record.sha && !referenced(sha, "refs/heads/", ...remotes)) ?? null
 }
 
 // 저장소의 워크트리 목록. 읽지 못하면 null 이다. detached 는 브랜치 없이 커밋을 꺼낸 것이다

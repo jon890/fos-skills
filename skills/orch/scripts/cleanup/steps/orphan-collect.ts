@@ -23,13 +23,12 @@ import type { Launch } from "../../lib/launch/launched-workers.schema.ts"
 import { relaunchHoldAt } from "../../lib/launch/relaunch-hold.ts"
 import { cwdAll } from "../../lib/process.ts"
 import { git as gitExact } from "../../lib/git.ts"
-import { baseRefspec, retryRefLock } from "../../lib/pr/merge-readiness.ts"
 import { run } from "../../lib/proc.ts"
 import { branchesOf } from "../../lib/spec/spec.ts"
 import { heldDispatches, isLive } from "../../lib/worker/worker-state.ts"
 import { startedOutsideOrca } from "./processes.ts"
-import { hasCommit, longLivedReason, lookupOf, prCandidates, prList } from "./prs.ts"
-import { git, lines, readText, truthy, unquoteGit, type Pr, type Terminal } from "./shared.ts"
+import { ensureCommit, hasCommit, isAncestor, longLivedReason, lookupOf, prCandidates, prList, type Belongs } from "./prs.ts"
+import { fetchBase, git, lines, readText, truthy, unquoteGit, type Pr, type Terminal } from "./shared.ts"
 import { externalLaunched, launchedOwn } from "./terminals.ts"
 
 // 이 시간 안에 출력이 있던 터미널은 사용 중이다
@@ -125,7 +124,8 @@ const COMPOSE = /(^|\/)(docker-)?compose(\.[\w-]+)?\.ya?ml$/
 
 function hasCompose(path: string): boolean {
   const tracked = git(path, "ls-files")
-  const names = [...(tracked.code === 0 ? lines(tracked.out) : []), ...readdirSync(path)]
+  if (tracked.code !== 0) throw new Error("추적 파일 목록을 읽지 못했다")
+  const names = [...lines(tracked.out), ...readdirSync(path)]
   return names.some((name) => COMPOSE.test(name))
 }
 
@@ -231,7 +231,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
   })
   const processes = once("프로세스", psRows)
   // 이름만 적으면 이름이 같은 태그를 받고 origin/<기준> 은 옛 커밋으로 남는다
-  const fetched = once("origin fetch", () => (retryRefLock(() => gitExact(repo, ["fetch", "-q", "origin", baseRefspec(base)])).code === 0 ? true : null))
+  const fetched = once("origin fetch", () => (fetchBase(repo, base).code === 0 ? true : null))
   const config = once("설정", () => loadConfig(repo))
   const extraRebuildable = once("cleanup.orphan.rebuildable 설정", () => readKeys(loadConfig(repo), "cleanup", ["orphan"]).orphan?.rebuildable ?? [])
   // 대상마다 같은 docker 조회를 되풀이하지 않는다
@@ -321,7 +321,9 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       else {
         const numbers = new Set(prs.prs.map((pr) => Number(pr.number)))
         const due = waiting.value.find((f) => numbers.has(f.pr) && !f.done_at)
-        checks.followup = due ? block(`PR #${due.pr} 의 후속 검증 대기`) : PASS
+        // 이 브랜치의 것인지 모르는 PR 의 후속 검증도 끝나지 않았으면 없는 것으로 세지 않는다
+        const unsure = prs.unsure.find((pr) => waiting.value.some((f) => f.pr === Number(pr.number) && !f.done_at))
+        checks.followup = due ? block(`PR #${due.pr} 의 후속 검증 대기`) : unsure ? unknown(`후속 검증 대기인 ${unread(repo, unsure)}`) : PASS
       }
       if (checks.openPr.state === "block" || checks.followup.state === "block") {
         settle()
@@ -335,7 +337,7 @@ export async function collectOrphans({ repo, base, allWorkers, now = Date.now(),
       }
 
       checks.stash = stashCheck(stashes, branch)
-      checks.commits = commitsCheck(repo, base, branch, tip, prs.prs, prs.failed, fetched)
+      checks.commits = commitsCheck(repo, base, branch, tip, prs, fetched)
       const ahead = git(repo, "rev-list", "--count", `origin/${base}..refs/heads/${branch}`)
       target.ahead = ahead.code === 0 ? Number(ahead.out) : null
       const at = git(repo, "log", "-1", "--format=%ct", tip)
@@ -460,18 +462,30 @@ export function ownCandidates(repo: string, base: string, branch: string): [stri
   return prCandidates(repo, branch).filter(([name]) => name === branch || (name !== base && !name.startsWith("release/")))
 }
 
-// 그 PR 을 이 브랜치의 것으로 셀지. fork 의 PR 은 세지 않고, 확실하지 않은 이름은 끝 커밋이 조상 관계일 때만 센다
-export function countsAsOwn(repo: string, tip: string, pr: Pr, exact: boolean): boolean {
-  if (truthy(pr.isCrossRepository)) return false
+// 그 PR 을 이 브랜치의 것으로 셀지. fork 의 PR 은 세지 않고, 확실하지 않은 이름은 끝 커밋이 조상 관계일 때만 센다.
+// head 를 받지 못해 조상 관계를 모르면 unknown 이다. PR 상태와 상관없이 같고, 막을지는 부르는 쪽이 정한다
+export function countsAsOwn(repo: string, tip: string, pr: Pr, exact: boolean): Belongs {
+  if (truthy(pr.isCrossRepository)) return "other"
+  ensureCommit(repo, pr)
+  if (exact) return "own"
   const head = truthy(pr.headRefOid) ? String(pr.headRefOid) : ""
-  if (head && git(repo, "cat-file", "-e", `${head}^{commit}`).code !== 0) git(repo, "fetch", "-q", "origin", `refs/pull/${pr.number}/head`)
-  const ancestor = (a: string, b: string) => git(repo, "merge-base", "--is-ancestor", a, b).code === 0
-  return exact || (head !== "" && (ancestor(tip, head) || ancestor(head, tip)))
+  const related = [isAncestor(repo, tip, head), isAncestor(repo, head, tip)]
+  return related.includes(true) ? "own" : related.includes(null) ? "unknown" : "other"
+}
+
+// 이 브랜치의 것인지 모르는 PR 의 이유. 다음 회차가 다시 본다
+export function unread(repo: string, pr: Pr): string {
+  if (hasCommit(repo, String(pr.headRefOid ?? ""))) return `PR #${pr.number} 과 커밋 관계를 확인하지 못했다`
+  return `PR #${pr.number} 의 head 를 받지 못했다`
 }
 
 // 그 브랜치의 PR 을 찾는다. upstream, branch.<b>.merge, 로컬 이름은 커밋이 달라도 세고, 이름 변형은 끝 커밋이 조상 관계일 때만 센다
-function openPrCheck(repo: string, base: string, branch: string, tip: string, basesUnknown: boolean): { check: Check; prs: Pr[]; failed: boolean } {
+// unsure 는 head 를 받지 못해 이 브랜치의 것인지 모르는 PR 이다
+type OwnPrs = { check: Check; prs: Pr[]; unsure: Pr[]; failed: boolean }
+
+function openPrCheck(repo: string, base: string, branch: string, tip: string, basesUnknown: boolean): OwnPrs {
   const prs: Pr[] = []
+  const unsure: Pr[] = []
   let failed = basesUnknown
   for (const [name, exact] of ownCandidates(repo, base, branch)) {
     const listed = prList(repo, name)
@@ -480,13 +494,15 @@ function openPrCheck(repo: string, base: string, branch: string, tip: string, ba
       continue
     }
     for (const pr of listed.prs) {
-      if (countsAsOwn(repo, tip, pr, exact)) prs.push(pr)
-      // head 를 받지 못해 조상 관계를 모르는 열린 PR 이다. 없는 것으로 세지 않는다
-      else if (pr.state === "OPEN" && !truthy(pr.isCrossRepository) && truthy(pr.headRefOid) && !hasCommit(repo, String(pr.headRefOid))) failed = true
+      const belongs = countsAsOwn(repo, tip, pr, exact)
+      if (belongs === "own") prs.push(pr)
+      else if (belongs === "unknown") unsure.push(pr)
     }
   }
   const open = prs.find((pr) => pr.state === "OPEN")
-  return { check: open ? block(`열린 PR #${open.number}`) : failed ? unknown("PR 조회 실패") : PASS, prs, failed }
+  const maybe = unsure.find((pr) => pr.state === "OPEN")
+  const check = open ? block(`열린 PR #${open.number}`) : failed ? unknown("PR 조회 실패") : maybe ? unknown(`열린 ${unread(repo, maybe)}`) : PASS
+  return { check, prs, unsure, failed }
 }
 
 function stashOf(title: string, branch: string): boolean {
@@ -500,7 +516,8 @@ function stashCheck(stashes: Once<string[]>, branch: string): Check {
 }
 
 // 커밋이 모두 기준에 있는지. 셋 중 하나다: 조상, 기준으로 MERGED 된 PR 의 head 가 끝을 포함, 머지 커밋 없이 cherry 가 모두 `-`
-function commitsCheck(repo: string, base: string, branch: string, tip: string, prs: Pr[], prFailed: boolean, fetched: Once<boolean>): Check {
+function commitsCheck(repo: string, base: string, branch: string, tip: string, { prs, unsure, failed }: OwnPrs, fetched: Once<boolean>): Check {
+  if (!tip) return unknown("끝 커밋을 읽지 못했다")
   const origin = fetched()
   if (!origin.ok) return unknown(origin.reason)
   const ancestor = (a: string, b: string) => git(repo, "merge-base", "--is-ancestor", a, b).code === 0
@@ -515,9 +532,11 @@ function commitsCheck(repo: string, base: string, branch: string, tip: string, p
   if (all.code !== 0 || plain.code !== 0 || cherry.code !== 0) return unknown("base 에 없는 커밋을 확인하지 못했다")
   const plus = lines(cherry.out).filter((line) => line.startsWith("+")).length
   if (all.out === plain.out && !plus) return PASS
-  if (prFailed) return unknown("PR 조회 실패")
+  if (failed) return unknown("PR 조회 실패")
   if (merged.some((pr) => !truthy(pr.baseRefName))) return unknown("머지된 PR 의 base 를 읽지 못했다")
-  return block("base 에 없는 커밋이 있다")
+  // 받지 못한 head 가 이 커밋을 담고 있을 수 있다. 사람이 보고 버릴 수 있게 남은 작업으로 알리고 그 사정을 덧붙인다
+  const lost = [...prs, ...unsure].find((pr) => pr.state === "MERGED" && !hasCommit(repo, String(pr.headRefOid ?? "")))
+  return block(`base 에 없는 커밋이 있다${lost ? `(머지된 ${unread(repo, lost)})` : ""}`)
 }
 
 async function terminalCheck(
