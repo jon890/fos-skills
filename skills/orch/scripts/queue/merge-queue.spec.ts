@@ -418,7 +418,7 @@ describe("merge_queue 기본 흐름", () => {
     has(r.stdout, "QUEUE-DONE")
     assert.equal(readFileSync(marker, "utf8"), "1 feat owner/repo\n")
     has(c.log(), 'pulls.merge 1 {"method":"merge","matchHead":"abc"}')
-    has(c.log(), "git push -q origin --delete feat")
+    has(c.log(), "git push -q --force-with-lease=refs/heads/feat:abc origin --delete feat")
     t.diagnostic(
       `기본 PR 머지의 gh 호출: ${
         c
@@ -1885,7 +1885,7 @@ describe("merge_queue 이벤트", () => {
     assert.equal(r.code, 0, both(r))
     const log = c.log()
     const edit = log.indexOf("pulls.editBase 7 main")
-    const push = log.indexOf("git push -q origin --delete feat")
+    const push = log.indexOf("git push -q --force-with-lease=refs/heads/feat:abc origin --delete feat")
     assert.ok(edit >= 0 && push > edit, `base 를 옮긴 뒤 지워야 한다:\n${log}`)
     const [input] = inputs(file)
     assert.deepEqual(input.retargeted, [7])
@@ -2394,5 +2394,29 @@ describe("merge_queue 확인한 base 대조", () => {
     assert.equal(r.code, 1, both(r))
     has(r.stdout, "STOP 1 다시 판정을 5번 했는데도 base(main) 가 계속 움직인다")
     lacks(c.log(), "pulls.merge")
+  })
+})
+
+describe("merge_queue 원격 브랜치 삭제", () => {
+  test("머지한 HEAD 그대로일 때만 지우게 처음부터 --force-with-lease 를 붙인다", async (t) => {
+    const c = setup(t)
+    const r = await c.runQueue({ "1": pr() }, ["1"])
+    assert.equal(r.code, 0, both(r))
+    const pushes = c
+      .log()
+      .split("\n")
+      .filter((line) => line.startsWith("git push "))
+    assert.deepEqual(pushes, ["git push -q --force-with-lease=refs/heads/feat:abc origin --delete feat"])
+  })
+
+  test("정리 명령이 지키는 오래 쓰는 브랜치는 남긴다", async (t) => {
+    for (const headRefName of ["develop", "staging", "release/1.0"]) {
+      const c = setup(t)
+      const r = await c.runQueue({ "1": pr({ headRefName }), _based: [MINE] }, ["1"])
+      assert.equal(r.code, 0, both(r))
+      lacks(c.log(), "--delete")
+      lacks(c.log(), "pulls.editBase")
+      has(r.stdout, `브랜치라 남긴다 ${headRefName}`)
+    }
   })
 })

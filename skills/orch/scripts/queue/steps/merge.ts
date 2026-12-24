@@ -25,6 +25,7 @@ import { LIMIT_WAITS, LimitStop, LimitWaits } from "./limit.ts"
 import type { GateReason, GhPr, Pr, StepContext } from "./model.ts"
 import { CheckStop, HeadChanged, NotReady, REJUDGE_LIMIT, Stop } from "./model.ts"
 import type { StepState } from "./model.ts"
+import { longLivedReason } from "../../cleanup/steps/prs.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"
 import { docsOnly, overlapFiles, overlapsDeferred } from "./overlap.ts"
 import { eventContext, field, gatePr, githubBaseMerge, prEnv, prInput, turn } from "./pr.ts"
@@ -619,17 +620,16 @@ export function ownPr(stepContext: StepContext, state: StepState, pr: GhPr): boo
 
 // 머지한 PR 의 원격 브랜치를 지운다. 그 브랜치를 base 로 둔 열린 PR 이 모두 내 PR 이면 먼저 머지한 PR 의 base 로 옮긴다.
 // 지우면 그 브랜치를 base 로 둔 열린 PR 이 닫히므로, 다른 사람의 PR 이 있거나 조회나 옮기기가 실패하면 남긴다.
-// retargeted 에는 base 를 옮긴 PR 을 더한다. 한도를 기다린 뒤(waited)에는 그 사이 올라온 커밋을 지우지 않게 머지한 HEAD 그대로일 때만 지운다
+// 정리 명령이 지키는 브랜치(cleanup/steps/prs.ts 의 longLivedReason)는 남긴다. retargeted 에는 base 를 옮긴 PR 을 더한다.
+// 머지한 뒤 올라온 커밋을 지우지 않게 머지한 HEAD 그대로일 때만 지운다. waited 는 한도를 기다린 뒤인지다
 export function deleteBranch(stepContext: StepContext, state: StepState, retargeted: number[] = [], waited = false): { retargeted: number[]; deleted: boolean } {
   const p = state.p
   const kept = (why: string) => {
     log(`${p.n} ${why} ${p.branch}`)
     return { retargeted, deleted: false }
   }
-  if (p.branch.startsWith("release/")) {
-    log(`${p.n} release 브랜치는 남긴다 ${p.branch}`)
-    return { retargeted, deleted: false }
-  }
+  const longLived = longLivedReason(state.repoDir, p.branch, p.base)
+  if (longLived) return kept(`${longLived}라 남긴다`)
   const based = basedOn(stepContext, state)
   if (based === null) return kept("열린 PR 조회에 실패해 남긴다")
   if (based.length > 0) {
@@ -650,9 +650,10 @@ export function deleteBranch(stepContext: StepContext, state: StepState, retarge
     if (left === null || left.length > 0) return kept("다른 열린 PR 의 base 이거나 조회 실패라 남긴다")
   }
   if (stopping()) return kept(`${stopping()} 를 받아 끝내는 중이라 남긴다`)
-  const deleted = git("push", "-q", ...(waited ? [lease(p)] : []), "origin", "--delete", p.branch).code === 0
+  const deleted = git("push", "-q", lease(p), "origin", "--delete", p.branch).code === 0
   if (deleted) log(`${p.n} 원격 브랜치 삭제 ${p.branch}`)
   else if (waited) out(`경고: ${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 기다리는 동안 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
+  else log(`${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 머지한 뒤 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
   git("fetch", "-q", "--prune", "origin")
   return { retargeted, deleted }
 }
