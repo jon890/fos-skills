@@ -12,7 +12,9 @@ import { main as orch } from "../../bin/orch.ts"
 import { main, reportError } from "./finish-pr.ts"
 import { writeBoard } from "../lib/board/board-file.ts"
 import { closeAnswered } from "../lib/coordinator/requests.ts"
-import { beginFinish } from "../lib/queue/finish-claim.ts"
+import { github, withGitHub } from "../lib/github/port.ts"
+import type { GitHub } from "../lib/github/types.ts"
+import { askRerun, beginFinish } from "../lib/queue/finish-claim.ts"
 import { MemoryGit } from "../../../../modules/testkit/git-memory.ts"
 import { run as editBoard } from "../../../../extensions/work-board/tests/board-run.ts"
 import { memoryLoopRepo, must } from "../../tests/helpers/loop-tick.ts"
@@ -252,6 +254,19 @@ function inputs(file: string): Json[] {
         .filter((line) => line)
         .map((line) => JSON.parse(line) as Json)
     : []
+}
+
+// 머지를 기다리는 PR 조회의 답에 사실을 더해 마무리를 돌린다. facts 는 그 조회의 차례(1부터)를 받는다
+function withPrFacts(facts: (nth: number) => Json): (args: string[]) => Promise<number> {
+  return (args) => {
+    const base = github()
+    let nth = 0
+    const viewJson = ((n, fields, read) => {
+      const got = base.pulls.viewJson(n, fields, read)
+      return got.ok && fields.includes("mergeCommit") ? { ...got, value: { ...(got.value as Json), ...facts(++nth) } } : got
+    }) as GitHub["pulls"]["viewJson"]
+    return withGitHub({ ...base, pulls: { ...base.pulls, viewJson } }, () => main(args))
+  }
 }
 
 const DEPLOY = ["--deploy-workflow", "deploy.yml", "--deploy-branch", "main"]
@@ -1258,6 +1273,41 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     lacks(r.stdout + r.stderr, "다시 돌기 표시가 있어")
     assert.equal(starting(c.calls(), "sweep ").length, 1)
     assert.equal(existsSync(marker), false)
+  })
+
+  test("머지를 기다리는 중에 다시 걸리면 그때부터 기한을 다시 재고, 머지 뒤에는 한 번만 돈다", async (t) => {
+    const c = setup(t)
+    const pidFile = join(c.tmp, "queue", "finish-77.pid")
+    const from = Date.now()
+    let asked = false
+    // 처음 기한은 900ms 다. 300ms 에 다시 걸고, 처음 기한을 넘긴 1초에 머지한다
+    const entry = withPrFacts(() => {
+      const spent = Date.now() - from
+      if (spent >= 300 && !asked) {
+        asked = true
+        askRerun(c.repo, "77")
+      }
+      return { state: spent >= 1000 ? "MERGED" : "OPEN" }
+    })
+    const r = await c.finish(["--pid-file", pidFile, "--merge-timeout", "0.015"], {}, "77", entry)
+    assert.equal(r.code, 0, both(r))
+    lacks(r.stdout, "시간이 지났다")
+    has(r.stdout, "머지 대기 기한을 다시 잰다")
+    assert.equal(starting(c.calls(), "sweep ").length, 1, both(r))
+    assert.equal(lastLine(r), "FINISH-DONE")
+  })
+
+  test("다시 건 표시가 머지 직전에 들어와도 마무리는 한 번만 돈다", async (t) => {
+    const c = setup(t)
+    const pidFile = join(c.tmp, "queue", "finish-77.pid")
+    const entry = withPrFacts((nth) => {
+      if (nth === 1) askRerun(c.repo, "77")
+      return { state: "MERGED" }
+    })
+    const r = await c.finish(["--pid-file", pidFile], {}, "77", entry)
+    assert.equal(r.code, 0, both(r))
+    assert.equal(starting(c.calls(), "sweep ").length, 1, both(r))
+    assert.equal(existsSync(join(c.repo, ".orch", "state", "finish-rerun", "77")), false)
   })
 
   test("같은 PR 의 마무리가 돌고 있으면 FINISH-RUNNING 을 내고 아무것도 하지 않으며 그 마무리의 pid 파일을 두고 끝난다", async (t) => {

@@ -58,6 +58,14 @@ function setup(t: TestContext) {
       : []
   const queueCalls: string[][] = []
   const signals: [number, NodeJS.Signals][] = []
+  // 실제 실행권과 같은 owner 파일. identity 를 주면 그 pid 를 앞서 쓰던 다른 프로세스의 실행권이 된다
+  const writeClaim = (kind: "queue" | "finish", pr: number | string, pid: number, note = "", identity = psLine(pid)) => {
+    const file = join(claims, `${kind}-${pr}`)
+    mkdirSync(file, { recursive: true })
+    const owner = { pid, identity, token: `token-${pr}`, at: "2026-12-14T00:00:00Z", note }
+    writeFileSync(join(file, "owner"), JSON.stringify(owner))
+    return owner
+  }
   const table = {
     signal(pid: number, sig: NodeJS.Signals | 0) {
       const proc = processes.get(Math.abs(pid))
@@ -97,6 +105,7 @@ function setup(t: TestContext) {
                 const child = new FinishProcess(processId)
                 const pidFile = argv[argv.indexOf("--pid-file") + 1]
                 writeFileSync(pidFile, String(processId))
+                writeClaim("finish", argv[0], processId)
                 appendFileSync(logFile, `finish ${argv.join(" ")}\nfinish-out=${process.env.ORCH_OUTPUT ?? ""}\n`)
                 if (extra.KEEP_FINISH === "1") processes.set(processId, child)
                 else child.exitCode = 0
@@ -146,14 +155,11 @@ function setup(t: TestContext) {
       queueCalls.length = 0
     },
     hold(pr: number, note = "", pid = 123456) {
-      const file = join(claims, `queue-${pr}`)
-      const token = `token-${pr}`
-      mkdirSync(file, { recursive: true })
-      const owner = { pid, identity: psLine(pid), token, at: "2026-12-14T00:00:00Z", note }
-      writeFileSync(join(file, "owner"), JSON.stringify(owner))
+      const owner = writeClaim("queue", pr, pid, note)
       processes.set(pid, "live")
       return owner
     },
+    writeClaim,
   }
 }
 type Ctx = ReturnType<typeof setup>
@@ -362,6 +368,7 @@ describe("merge-with-finish 마무리", () => {
     mkdirSync(c.logs)
     c.processes.set(1, "EPERM")
     writeFileSync(join(c.logs, "finish-449.pid"), "1")
+    c.writeClaim("finish", 449, 1)
     const r = await c.wrap(["449"])
     assert.equal(r.code, 0, both(r))
     has(r.stdout, "마무리는 이미 돌고 있다: PR 449")
@@ -374,6 +381,60 @@ describe("merge-with-finish 마무리", () => {
     writeFileSync(join(c.logs, "finish-449.pid"), "999999")
     await c.wrap(["449"])
     assert.equal(c.lines("finish ").length, 1)
+  })
+
+  test("강제로 끝난 마무리의 pid 를 다른 프로세스가 받았으면 새 마무리를 띄운다", async (t) => {
+    const c = setup(t)
+    mkdirSync(c.logs)
+    c.processes.set(4242, "live")
+    writeFileSync(join(c.logs, "finish-449.pid"), "4242")
+    c.writeClaim("finish", 449, 4242, "finish", "Sun Dec 13 00:00:00 2026 node finish-pr.ts 449")
+    const r = await c.wrap(["449"])
+    assert.equal(r.code, 0, both(r))
+    lacks(r.stdout, "이미 돌고 있다")
+    assert.equal(c.lines("finish ").length, 1)
+  })
+
+  test("실행권 없이 남은 pid 파일의 pid 를 다른 프로세스가 받았으면 새 마무리를 띄운다", async (t) => {
+    const c = setup(t)
+    mkdirSync(c.logs)
+    c.processes.set(4242, "live")
+    writeFileSync(join(c.logs, "finish-449.pid"), "4242")
+    const r = await c.wrap(["449"])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(c.lines("finish ").length, 1)
+  })
+
+  test("마무리를 쥔 프로세스의 시작 시각을 읽지 못하면 겹쳐 띄우지 않는다", async (t) => {
+    const c = setup(t)
+    c.processes.set(4242, "live")
+    c.writeClaim("finish", 449, 4242)
+    const r = await c.wrap(["449"], { FAIL_PID: "4242" })
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, "이미 돌고 있다")
+    assert.deepEqual(c.lines("finish "), [])
+  })
+
+  test("머지 전에 다시 걸면 돌던 마무리를 그대로 쓰고 머지 대기 기한을 늘리라는 표시를 남긴다", async (t) => {
+    const c = setup(t)
+    const marker = join(c.tmp, ".orch", "state", "finish-rerun", "449")
+    await c.wrap(["449"], { KEEP_FINISH: "1" })
+    assert.equal(existsSync(marker), false, "처음 걸 때는 표시가 필요 없다")
+    const r = await c.wrap(["449"])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(c.lines("finish ").length, 1)
+    assert.equal(existsSync(marker), true)
+  })
+
+  test("이미 머지를 확인한 마무리에는 표시를 남기지 않아 한 번 더 돌지 않는다", async (t) => {
+    const c = setup(t)
+    await c.wrap(["449"], { KEEP_FINISH: "1" })
+    mkdirSync(join(c.tmp, ".orch", "state", "merged-at"), { recursive: true })
+    writeFileSync(join(c.tmp, ".orch", "state", "merged-at", "449"), "2026-12-14T00:00:00Z\n")
+    const r = await c.wrap(["449"])
+    assert.equal(r.code, 0, both(r))
+    assert.equal(c.lines("finish ").length, 1)
+    assert.equal(existsSync(join(c.tmp, ".orch", "state", "finish-rerun", "449")), false)
   })
 
   test("--no-finish 는 머지 큐만 돌린다", async (t) => {
@@ -936,7 +997,12 @@ describe("같은 PR 의 머지 큐 중복 막기", () => {
       {},
       {
         runQueue: () => {
-          assert.deepEqual(activeClaims(c).sort(), ["queue-1", "queue-2"])
+          assert.deepEqual(
+            activeClaims(c)
+              .filter((name) => name.startsWith("queue-"))
+              .sort(),
+            ["queue-1", "queue-2"],
+          )
           const token = (pr: number) => JSON.parse(readFileSync(join(c.claims, `queue-${pr}`, "owner"), "utf8")).token
           assert.equal(token(1), token(2))
           return 0

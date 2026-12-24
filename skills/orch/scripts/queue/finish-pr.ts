@@ -7,6 +7,7 @@
 //     finish-pr.ts PR [--complete | --intermediate] [--repo DIR] [--config FILE] [옵션...]
 //
 //     1. PR 이 MERGED 가 될 때까지 기다린다(--merge-timeout). 머지 없이 닫히면 FINISH-FAIL 이다
+//        기다리는 동안 다시 돌기 표시가 들어오면(merge-with-finish 가 같은 PR 을 다시 걸었다) 표시를 지우고 기한을 그때부터 다시 잰다(--pid-file 일 때만)
 //        머지된 것을 gh 로 직접 확인한 뒤에야 정리한다. 머지 직후 `cleanup-sweep.ts` 는 GitHub 상태가 아직
 //        반영되지 않아 「살아 있는 터미널」 로 건너뛰고 워크트리를 남긴 적이 있다
 //     2. 그 PR 브랜치의 워크트리에 살아 있는 dispatch(lib/worker/workers.ts 의 workerFor, LIVE_DISPATCH)가 있으면
@@ -142,7 +143,8 @@
 //     --worker-done-timeout MIN  머지 확인 뒤 worker 의 dispatch 가 끝나기를 기다리는 한도(분). 기본 10. 0 이면 알리기만 하고 멈추지 않는다
 //     --pid-file FILE       같은 PR 의 마무리가 둘 도는 것을 막는다. 이 PR 의 마무리 실행권(lib/queue/finish-claim.ts)을 잡은 뒤 pid 를 쓰고 끝나면 지운다.
 //                           다른 마무리가 쥐고 있으면 `FINISH-RUNNING <PR> pid <pid>` 를 내고 0 으로, 쥔 쪽을 확인하지 못하면 1 로 끝난다
-//                           끝날 때 다시 돌기 표시(state/finish-rerun/<PR>, 도는 중에 `orch followup done` 이 남긴다)가 있으면 지우고 한 번 더 돈다
+//                           끝날 때 다시 돌기 표시(state/finish-rerun/<PR>, 도는 중에 `orch followup done` 이나 merge-with-finish 가 남긴다)가 있으면 지우고 한 번 더 돈다
+//                           머지를 확인하기 전에 들어온 표시는 지금 실행이 대신하므로 지우기만 한다
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts)
 //
 // CLEANUP_SWEEP 환경 변수로 정리 스크립트 경로를, GH 와 GIT 로 실행 파일을, ORCA 로 orca 를 바꾼다.
@@ -205,7 +207,7 @@ import { loadFollowups } from "../lib/advance/followups.ts"
 import { cleanupPrHandoff } from "../lib/pr/pr-handoff.ts"
 import { run, runAsync, scriptCommand, withRun } from "../lib/proc.ts"
 import type { Runner } from "../lib/proc.ts"
-import { beginFinish, rerunOrRelease, retakeForRerun } from "../lib/queue/finish-claim.ts"
+import { beginFinish, rerunOrRelease, retakeForRerun, takeRerun } from "../lib/queue/finish-claim.ts"
 import { releaseClaim } from "../lib/queue/pr-claim.ts"
 import type { Claim } from "../lib/queue/pr-claim.ts"
 import { pyStr, shQuote } from "../lib/py.ts"
@@ -428,8 +430,13 @@ function parse(argv: string[]): Args | null {
 
 // PR 이 MERGED 면 그 정보. 닫혔거나 시간이 지나면 null 이다. 조회에 실패하면 다음 확인까지 기다린다
 async function waitMerged(args: Args, repo: string): Promise<Merged | null> {
-  const deadline = Date.now() + args.mergeTimeout * 60_000
+  let deadline = Date.now() + args.mergeTimeout * 60_000
   for (;;) {
+    // 표시는 PR 을 조회하기 전에 가져간다. 조회한 뒤에 가져가면 머지된 PR 의 마무리가 표시 때문에 한 번 더 돌 수 있다
+    if (args.pidFile && takeRerun(repo, args.pr)) {
+      deadline = Date.now() + args.mergeTimeout * 60_000
+      log(`PR ${args.pr} 를 다시 걸어 머지 대기 기한을 다시 잰다`)
+    }
     const done = github().pulls.viewJson(args.pr, PR_FIELDS, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
     let data: Record<string, unknown> | null = null
     if (done.ok) {
@@ -1007,6 +1014,8 @@ async function finish(args: Args, repo: string): Promise<number> {
   } catch (error) {
     log(`머지 시각을 남기지 못했다: ${(error as Error).message}`)
   }
+  // 머지 조회와 머지 시각 기록 사이에 들어온 표시. 남은 단계가 모두 뒤에 있어 지금 실행이 대신한다
+  if (args.pidFile) takeRerun(repo, args.pr)
 
   // 보드 항목을 워크트리 이름으로도 찾는다. 정리가 워크트리를 지우므로 그 전에 읽는다
   const worktree = branch ? worktreePath(repo, branch) : null
