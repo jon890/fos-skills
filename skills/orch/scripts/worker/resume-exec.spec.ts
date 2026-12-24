@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { claudeProjectDir, writeRequest } from "../lib/launch/resume.ts"
-import type { ResumeRequest } from "../lib/launch/resume.ts"
+import type { ResumeRequest } from "../lib/launch/resume-request.schema.ts"
 import { main } from "./resume-exec.ts"
 
 let root: string, worktree: string, dir: string, view: string

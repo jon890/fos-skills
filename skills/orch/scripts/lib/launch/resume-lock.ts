@@ -2,9 +2,7 @@
 // 끝난 dispatch 에 Orca send 를 보내면 Orca 는 같은 세션을 `--resume` 으로 연 새 터미널과 새 Task, dispatch 를 만든다.
 // 이어 띄우기와 겹치면 한 대화가 터미널 둘에서 돈다(2026-12-24 fos-assistant 에서 상주 루프의 충돌 알림과 두 번 겹쳤다).
 //
-// 자리: <orch 루트>/state/resume/<dispatch>/lock. 내용은 { pid, origin, startedAt, terminal } 이고 요청 폴더 형식은 lib/launch/resume.ts 가 갖는다.
-// origin 은 쥔 프로세스의 시작 시각(epoch ms), startedAt 은 잠금을 만든 시각이다. pid 를 다시 받은 다른 프로세스를 주인으로 보지 않는 데 쓴다.
-// 옛 버전의 잠금에는 origin 이 없다. 그때는 startedAt 보다 늦게 시작한 프로세스를 다른 프로세스로 본다(lib/owner-lock.ts 의 holderAlive).
+// 자리: <orch 루트>/state/resume/<dispatch>/lock. 형식은 resume-lock.schema.ts 가 정의하고, 요청 폴더의 다른 파일은 lib/launch/resume.ts 가 갖는다.
 // 이미 있으면 그 pid 가 살아 있거나 그 terminal 이 열려 있을 때 거부한다. 둘 다 아니면 옛 폴더를 비우고 새로 잡는다.
 // 낡은 잠금의 회수는 reclaim 파일을 잡은 실행 하나만 하고, 잡은 뒤 잠금을 다시 읽어 판정한다.
 // 지우기 직전에는 판정한 그 잠금인지 다시 본다. 판정하는 사이 앞 실행이 놓고 다른 실행이 새로 잡았을 수 있다. 그 실행은 reclaim 을 보지 않는다.
@@ -24,15 +22,14 @@ import { randomUUID } from "node:crypto"
 import { linkSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { objectOr } from "../../core/json.ts"
 import { holderAlive } from "../owner-lock.ts"
 import { shQuote } from "../py.ts"
 import { stateFile, writeState } from "../state-layout.ts"
 import { terminalRows } from "../worker/sessions.ts"
 import { lockRelaunch, unlockRelaunch } from "./relaunch-hold.ts"
 import { LOCK } from "./resume.ts"
+import { parseResumeLock, type ResumeLock } from "./resume-lock.schema.ts"
 
-type Json = Record<string, unknown>
 export type LockRefusal = { reason: string; next: string; code: number }
 
 const RECLAIM = "reclaim"
@@ -40,7 +37,8 @@ const RECLAIM = "reclaim"
 const FRESH_MS = 2_000
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "")
-const heldAlive = (lock: Json): boolean => typeof lock.pid === "number" && holderAlive(lock.pid, Date.parse(text(lock.startedAt)), typeof lock.origin === "number" ? lock.origin : undefined)
+const heldAlive = (lock: Partial<ResumeLock>): boolean =>
+  typeof lock.pid === "number" && holderAlive(lock.pid, Date.parse(text(lock.startedAt)), typeof lock.origin === "number" ? lock.origin : undefined)
 
 export function openHandles(): Set<string> {
   return new Set(
@@ -55,9 +53,10 @@ function tryLock(dir: string, name: string): boolean {
   const code = (error: unknown) => (error as NodeJS.ErrnoException).code
   for (;;) {
     const fresh = join(dir, `${name}.new-${randomUUID()}`)
+    const lock: ResumeLock = { pid: process.pid, origin: Math.round(performance.timeOrigin), startedAt: new Date().toISOString(), terminal: null }
     try {
       mkdirSync(dir, { recursive: true })
-      writeFileSync(fresh, JSON.stringify({ pid: process.pid, origin: Math.round(performance.timeOrigin), startedAt: new Date().toISOString(), terminal: null }))
+      writeFileSync(fresh, JSON.stringify(lock))
       linkSync(fresh, join(dir, name))
       return true
     } catch (error) {
@@ -70,16 +69,16 @@ function tryLock(dir: string, name: string): boolean {
   }
 }
 
-function parsed(raw: string): Json {
+function parsed(raw: string): Partial<ResumeLock> {
   try {
-    return objectOr(JSON.parse(raw))
+    return parseResumeLock(JSON.parse(raw))
   } catch {
     // 깨진 파일은 pid 와 터미널이 없는 것으로 본다
     return {}
   }
 }
 
-function readJson(file: string): Json {
+function readLock(file: string): Partial<ResumeLock> {
   try {
     return parsed(readFileSync(file, "utf8"))
   } catch {
@@ -108,7 +107,7 @@ export function takeResumeLock(dir: string): LockRefusal | null {
   if (tryLock(dir, LOCK)) return null
   const guard = join(dir, RECLAIM)
   if (!tryLock(dir, RECLAIM)) {
-    const other = readJson(guard)
+    const other = readLock(guard)
     return heldAlive(other)
       ? { reason: "다른 실행이 낡은 잠금을 정리하고 있다", next: "그 실행이 끝난 뒤 같은 명령", code: 3 }
       : { reason: `낡은 잠금을 정리하던 실행이 끝나지 않고 사라졌다(${guard})`, next: `앞 실행의 터미널이 남지 않았는지 확인하고 rm ${shQuote(guard)} 뒤 같은 명령`, code: 3 }
@@ -149,13 +148,13 @@ export function takeResumeLock(dir: string): LockRefusal | null {
 
 export function setLockTerminal(dir: string, terminal: string): void {
   const file = join(dir, LOCK)
-  const held = objectOr(JSON.parse(readFileSync(file, "utf8")))
+  const held = parseResumeLock(JSON.parse(readFileSync(file, "utf8")))
   writeFileAtomic(file, JSON.stringify({ ...held, terminal }))
 }
 
 export function dropResumeLock(dir: string, clear = false): void {
   const file = join(dir, LOCK)
-  if (readJson(file).pid !== process.pid) return
+  if (readLock(file).pid !== process.pid) return
   if (clear) for (const name of readdirSync(dir)) if (name !== LOCK && !name.startsWith(RECLAIM)) rmSync(join(dir, name), { recursive: true, force: true })
   rmSync(file, { force: true })
   try {
@@ -166,7 +165,7 @@ export function dropResumeLock(dir: string, clear = false): void {
 }
 
 export function resumeRunning(repo: string, dispatch: string): boolean {
-  return stateFile(repo, "resume", dispatch).read((dir) => heldAlive(readJson(join(dir, LOCK))))
+  return stateFile(repo, "resume", dispatch).read((dir) => heldAlive(readLock(join(dir, LOCK))))
 }
 
 export function holdFollowUp(repo: string, dispatch: string): { ok: true; release: () => void } | { ok: false; reason: string; next: string } {

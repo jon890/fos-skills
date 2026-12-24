@@ -196,7 +196,7 @@ PR2(메인이 아닌 세션의 쓰기 명령 거절과 우회 옵션)는 아래 
 ## 쓰기 명령 제한
 
 쓰기 명령은 `findMain` 을 그대로 써서 「명령을 부른 Run 이 대상 저장소의 메인인가」 를 묻는 판정 하나(`callerIsMain(repo)`)를 더하고, `worker launch`, `send-to-worker`, `queue merge`, 정리, 보드 쓰기 명령 앞에서 부른다.
-우회 옵션(`--not-main "<이유>"`)은 `state/launched-workers/not-main/<id>.json` 에 대상 저장소·부른 Run·메인 Run·명령·이유·시각을 기록한다(스펙 DECISION27). 가짜 dispatch 는 만들지 않는다. worker 를 띄우면 기존 dispatch 기록에도 `not_main` 칸으로 이유를 남긴다. 메인에게 가는 알림은 이 PR 의 `notifyRun` 을 쓴다.
+우회 옵션(`--not-main "<이유>"`)은 `state/launched-workers/not-main/<id>.json` 에 기록한다(스펙 DECISION27). 형식은 [`not-main.schema.ts`](../../../../skills/orch/scripts/lib/coordinator/not-main.schema.ts)가 정의한다. 가짜 dispatch 는 만들지 않는다. worker 를 띄우면 기존 dispatch 기록에도 `not_main` 칸으로 이유를 남긴다. 메인에게 가는 알림은 이 PR 의 `notifyRun` 을 쓴다.
 `request` 명령의 답 명령(accept 등)도 같은 검사를 거친다.
 막기는 명령 진입점에서 한다. 보드 쓰기 lib 층에 넣으면 `request send` 가 보낸 저장소 보드에 쓰는 일과 받는 쪽 답이 보낸 저장소 보드에 쓰는 일이 막힌다.
 doctor 의 「다른 Run 이 띄운 남은 worker」, 「메인이 아닌 등록된 Run」 알림(REQ13)도 PR2 다. 넘겨받기에서 옮기지 못하고 끝난 Run 에 남은 worker 의 워크트리와 지시서도 그 알림이 다룬다. 새 메인의 Run 별 정리는 그 Run 이 띄운 것만 치운다.
