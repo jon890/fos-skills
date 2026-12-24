@@ -24,7 +24,8 @@
 //     `worker 목록을 읽지 못했다` 가운데 하나다.
 //     worker 가 한도 화면이나 선택 창에 있어 보내지 못했으면(종료 코드 6) 항목에 unsent 를 두고 같은 HEAD 를 틱마다 다시 보낸다.
 //     다시 보내는 틱에 전송이 실패하거나 worker 목록을 읽지 못하면 보냈는지, worker 가 끝났는지 모르므로 unsent 를 그대로 둔다. 그동안은 로그의 CI-RESEND 만 남긴다.
-//     갔는지 모르면(종료 코드 4) 두 번 가지 않게 unsent 를 지우고 다시 보내지 않는다. 다시 보내던 틱이어도 CI-FAILED 로 한 번 알린다. 그 알림을 보내지 못하면 errors.ci 로 낸다.
+//     갔는지 모르면(종료 코드 4) 두 번 가지 않게 unsent 를 지우고 다시 보내지 않는다. 다시 보내던 틱이어도 CI-FAILED 로 한 번 알린다. 그 알림을 보내지 못하면
+//     모아 보낼 알림(notice-digest.ts)에 쌓아 보낼 때까지 남긴다. errors.ci 에 합치면 같은 틱의 GitHub 연결 오류와 함께 가려진다.
 //     보내면 unsent 를 지운다. worker 가 끝났거나 보낼 실패가 없어져(취소만 남음, base 도 실패, 리뷰 한도) 그만두면 새 결과를 CI-FAILED 로 한 번 더 쓴다.
 //     클라우드 작업의 첫 CI 결과(cloud-prs.ts 가 낸 cloudFirst)는 통과든 실패든 클라우드 알림(cloud-notices.ts)이 한 번 알린다. 실패해도 worker 를 찾거나 CI-FAILED 를
 //     쓰지 않고 ci-failed 이벤트만 낸다. 그 뒤의 실패는 다른 PR 처럼 다룬다. 첫 결과가 취소나 리뷰 한도뿐이면 아래의 cancelledOnly, quotaOnly 를 두어 같은 HEAD 의 뒤이은 실패를 알린다.
@@ -310,8 +311,8 @@ async function watchCi(
         else sendNotice("CI-FAILED", pr.number, text, run)
         if (quotaOnly) recordReviewOutage(ctx.repo, quota.resets)
       } catch (e) {
-        // 앞 값으로 되돌리면 다음 틱이 worker 에게 다시 보낸다. 이미 갔을 수 있는 실패는 되돌리지 않고 오류로 알린다
-        if (told.delivery === "maybe") errors.push(`#${pr.number} ${text}`)
+        // 앞 값으로 되돌리면 다음 틱이 worker 에게 다시 보낸다. 이미 갔을 수 있는 실패는 되돌리지 않고 알림만 쌓아 둔다
+        if (told.delivery === "maybe" && run) queueDigest(ctx.repo, run, "CI-FAILED", `#${pr.number} ${text}`)
         else if (before) ci[key] = before
         else delete ci[key]
         log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)

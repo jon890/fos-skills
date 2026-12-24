@@ -9,7 +9,7 @@ import type { TestContext } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { memoryCalls, writeMemorySpec } from "../../../tests/fixtures/github-spec.ts"
-import { queuedNotices } from "../../../tests/fixtures/queued-notices.ts"
+import { noticeHead } from "../../../tests/helpers/notice-head.ts"
 import { memoryLoopRepo, must, tickCall } from "../../../tests/helpers/loop-tick.ts"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { renderVerification } from "../../core/verifications.schema.ts"
@@ -48,13 +48,19 @@ function setup(t: TestContext) {
   delete env.ORCH_DIR
   const sent: string[] = []
   // 켜면 worker 에게 보내는 호출이 시간 초과로 끝난다. 메시지는 갔을 수 있어 sent 에 남는다
-  const net = { timeout: false }
+  // noticeFail 을 켜면 코디네이터에게 보내는 알림이 실패한다
+  const net = { timeout: false, noticeFail: false }
+  const notices: string[] = []
   const reply = (result: unknown): RunResult => ({ code: 0, stdout: `${JSON.stringify({ ok: true, result })}\n`, stderr: "", timedOut: false })
   const row = { resource: { worktreeId: `wt::${path}` }, dispatchId: "d1", dispatchStatus: "running", taskId: "t1" }
   const orca = (args: string[]): RunResult => {
     const opt = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : "")
     if (args[1] === "send" && opt("--to") === "dispatch:d1") sent.push(opt("--body"))
     if (args[1] === "send" && opt("--to") === "dispatch:d1" && net.timeout) return { code: 124, stdout: "", stderr: "", timedOut: true }
+    if (args[1] === "send" && args.includes("--payload")) {
+      if (net.noticeFail) return { code: 1, stdout: "", stderr: "offline", timedOut: false }
+      notices.push(`${(JSON.parse(opt("--payload")) as { kind: string }).kind} ${noticeHead(opt("--body"))}`)
+    }
     if (args[1] === "send") return reply({ message: { id: "m" } })
     if (args[1] === "worker-list") return reply({ workers: [row], page: {} })
     if (args[1] === "worker-show") return reply({ dispatch: { id: "d1", status: "running", runId: "r" }, worker: { worktreeId: row.resource.worktreeId, agentTerminalHandle: "" } })
@@ -92,7 +98,7 @@ function setup(t: TestContext) {
   const views = () => memoryCalls(env.GITHUB_MEMORY_CALLS!).filter((call) => call.method === "pulls.viewJson" && call.args[1] === "state,headRefName,mergeCommit,headRefOid,isCrossRepository").length
   const record = () => (JSON.parse(readFileSync(join(repo, ".orch", "state", "merged-notified.json"), "utf8")) as Record<string, string>)["1"]
   // 머지 알림이 갔는지 모른다고 코디네이터에게 낸 알림
-  const unsure = () => queuedNotices(join(repo, ".orch")).flatMap((row) => (/갔는지 모른다/.test(String(row.text)) ? [String(row.text)] : []))
+  const unsure = () => notices.filter((text) => text.includes("갔는지 모른다"))
   return { tick, sent, views, record, net, unsure }
 }
 
@@ -147,10 +153,26 @@ test("OPEN 을 기다리던 PR 의 첫 전송이 실패로 끝나도 같은 알�
   assert.ok(first > 0)
   assert.match(record(), /^MERGED d1 종료 코드 (?:4|5|124) /)
   // 갔는지 모르는 것을 말없이 넘기지 않는다
-  assert.deepEqual(unsure(), ["merged: #1: d1 에 머지 알림이 갔는지 모른다(종료 코드 4). worker 화면을 확인한 뒤 필요할 때만 전한다"])
+  assert.deepEqual(unsure(), ["MERGED-UNSURE #1 d1 에 머지 알림이 갔는지 모른다(종료 코드 4). worker 화면을 확인한 뒤 필요할 때만 전한다"])
   await tick(15, false, "MERGED")
   assert.equal(sent.length, first)
   assert.equal(unsure().length, 1)
+})
+
+test("머지 알림이 갔는지 모른다는 말을 코디네이터에게 보내지 못하면, worker 에게 다시 보내지 않고 그 말만 다음 틱에 보낸다", async (t) => {
+  const { tick, sent, net, unsure } = setup(t)
+  await tick(0, true)
+  net.timeout = true
+  net.noticeFail = true
+  await tick(5, false, "MERGED")
+  await tick(10, false, "MERGED")
+  assert.deepEqual(unsure(), [])
+  net.timeout = false
+  net.noticeFail = false
+  await tick(15, false, "MERGED")
+  await tick(20, false, "MERGED")
+  assert.equal(unsure().length, 1)
+  assert.equal(sent.length, 1)
 })
 
 // ---- 머지 뒤 커밋 ----

@@ -155,6 +155,18 @@ test("한도 화면이나 선택 창 때문에 보내지 못한 알림은 루프
   assert.doesNotMatch(unknown, /대신 전하고/)
 })
 
+test("worker 에게 갔는지 모르는 알림은 다시 보내라고 하지 않고 화면을 먼저 확인하게 한다", () => {
+  for (const [kind, text] of [
+    ["CI-FAILED", "test: d1 에 갔는지 모른다(종료 코드 4). worker 화면을 확인한 뒤 필요할 때만 전한다"],
+    ["CI-FAILED", "#7 test, review: d1 에 갔는지 모른다(종료 코드 4). worker 화면을 확인한 뒤 필요할 때만 전한다; 리뷰 계정 한도: review(초기화 시각 모름)"],
+    ["MERGED-UNSURE", "#7 d1 에 머지 알림이 갔는지 모른다(종료 코드 4). worker 화면을 확인한 뒤 필요할 때만 전한다"],
+  ]) {
+    const next = noticeNext(kind, text) ?? ""
+    assert.match(next, /화면을 확인하고 받지 않았을 때만/, text)
+    assert.doesNotMatch(next, /orch worker send|다음 틱에 풀린다/, text)
+  }
+})
+
 test("새 모델 알림은 이름에 점이 있어도 보드에 만든 항목 id 를 가리킨다", () => {
   const next = noticeNext("MODEL-NEW", "gpt-5.7-codex 새 모델") ?? ""
   assert.ok(next.includes(`${modelItemId("gpt-5.7-codex")} `), next)
