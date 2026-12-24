@@ -502,7 +502,7 @@ export function checkDesign(rawText: string, requirementIds: Set<string>, inline
     ...tableShapeProblems(visible, inline ? "inline" : "design", scope),
     ...DESIGN_SECTIONS.filter((name) => !found.get(name)).map((name) => `기술 설계의 필수 절이 없거나 비었다: ${name}`),
   ]
-  // PR 나눔 표를 쓰는 쪽(orch 보드)은 주석을 빼지 않고 읽는다. 여기서만 통과하지 않게 같은 글을 넘긴다
+  // PR 나눔 표를 나중에 읽는 쪽은 주석을 빼지 않고 읽는다. 여기서만 통과하지 않게 같은 글을 넘긴다
   const prRows = parseDesignPrRows(designOf(rawText).get("PR 나눔"), requirementIds)
   if (prRows.kind === "invalid") problems.push(...prRows.problems)
   const linked = new Set<string>()
