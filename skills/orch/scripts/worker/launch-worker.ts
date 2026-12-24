@@ -58,6 +58,7 @@
 //        Grok 은 `grok usage --json` 의 요금제 한도를 읽는다(lib/accounts/grok-limits.ts). 읽지 못하면 `USAGE-UNKNOWN grok <이유>` 한 줄을 내고 그대로 띄운다.
 //        Grok 이 소진되면 지시서 행의 후보를, Codex 나 Claude 가 소진되면 한도 표에 적힌 대응을 순서대로 본다. 본 후보도 소진이면 그 후보의 대응까지 이어서 본다.
 //        지시서가 spec 단계를 맡으면 Grok 은 다른 후보를 모두 본 뒤에만 고른다(사용자 결정 2026-12-17).
+//        한도가 남은 후보가 없어도 지금 클라우드에서 시작할 수 있는 지시서(cloud 칸)는 거절하지 않고 클라우드 대기열에 먼저 넣는다. 클라우드 계정의 한도는 따로다. 넣지 못해 맥에서 띄울 차례가 되면 그때 거절한다.
 //        --limited-provider 는 relaunch-worker 가 실행 중 한도에 걸린 제공자를 넘기는 값이다. 한도 기록에 아직 보이지 않아도 이번 띄우기에서 소진으로 본다.
 //        풀리는 시각을 모르는 소진(Codex 크레딧)이면 `USAGE-DEPLETED <제공자> <푸는 방법>` 한 줄을 낸다. Orca 경보가 초기화 시각을 알렸으면 그 시각을 함께 보인다.
 //        행 후보로 바꿀 때 effort 는 그 후보 칸의 값이다. 한도로 Grok 이 정해졌는데 지시서 본문에 결제나 잠금 낱말이 있으면 경고 한 줄을 낸다(멈추지 않는다).
@@ -876,7 +877,8 @@ const accountField = (account: string | null): { account?: string } => (account 
 type RequestedAllocation = RoutingAllocation & { requested?: Candidate }
 
 export type Decided = {
-  reject: { text: string; code: number } | null
+  // limited 는 이 컴퓨터에서 쓸 계정의 한도 때문에 거절한 것이다. 클라우드 계정의 한도와는 따로다
+  reject: { text: string; code: number; limited?: true } | null
   warnings: string[]
   notices: string[]
   limitOverride: CandidateOverride | null
@@ -1083,7 +1085,7 @@ export function decideSettings(
         : grokChecked
           ? "같은 등급과 행의 Grok 후보에서 사용 한도가 남은 모델이 없다"
           : "같은 등급에서 사용 한도가 남은 모델이 없다"
-    return reject(opts.belowFloor ? `${none}. 구현 모델보다 낮은 리뷰 모델로는 바꾸지 않는다` : none, 1)
+    return { ...result, reject: { text: opts.belowFloor ? `${none}. 구현 모델보다 낮은 리뷰 모델로는 바꾸지 않는다` : none, code: 1, limited: true } }
   }
   const { chosen, reason } = choice
   const { agent, model, effort, generation } = chosen
@@ -1894,7 +1896,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     return decided.reject.code
   }
   // 이미 거부할 상황이면 계정 전환 때문에 이전 한도를 읽은 것인지 바로 확인한다.
-  if (decided?.reject && !decided.accountsChanged()) return reportDecision(decided)!
+  if (decided?.reject && !decided.accountsChanged() && !holdLimit(decided)) return reportDecision(decided)!
   if (deferDecision && !reusedTerminal) {
     const rejected = selectionReject(a.spec, originalArgs, retryRepo, !!a.task, continuation, policyRow ?? null) ?? belowFloor?.(requested)
     if (rejected) {
@@ -1904,6 +1906,21 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   const projectDirs = a.worktree ? [retryRepo, a.worktree.replace(/^path:/, "")] : [retryRepo]
   if (decided && !decided.reject && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) {
+  // 맥 계정의 한도는 맥에서 띄울 때만 막는다. 클라우드에 먼저 맡길 수 있는 작업이면 거절을 미루고 등록부터 한다(머리 주석의 0-0)
+  const replayId = process.env[REPLAY_ID]
+  // 루프가 다시 띄우는 항목은 이미 클라우드에서 시작해 봤다. 정리를 기다리느라 미룬 항목만 처음이다
+  const cloudTurn = () => !replayId || launchWaits(retryRepo).some((row) => row.id === replayId && row.cloudPending)
+  let cloudTakes: boolean | null = null
+  let heldLimit: Decided | null = null
+  const holdLimit = (decided: Decided): boolean => {
+    if (!decided.reject?.limited || !local || remoteSelector) return false
+    if (cloudTakes === null) {
+      const wish = cloudWish(a, retryRepo, false)
+      cloudTakes = wish?.ok === true && cloudTurn() && (!!cloudOnlySpec(a.spec) || cloudBlock(retryRepo, wish.model) === null)
+    }
+    if (cloudTakes) heldLimit = decided
+    return cloudTakes === true
+  }
     reportDecision(decided)
     return 1
   }
@@ -1958,11 +1975,12 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       return 1
     }
   }
-  if (decided) {
+  if (decided && !holdLimit(decided)) {
     const decisionStop = reportDecision(decided)
     if (decisionStop !== null) return decisionStop
+    heldLimit = null
     if (decided !== firstDecision && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) return 1
-  } else if (deferDecision && !reusedTerminal) {
+  } else if (!decided && deferDecision && !reusedTerminal) {
     // 추첨은 워크트리를 만든 뒤에 한다. 띄울 수 없는 후보를 뽑으면 번호와 워크트리만 남으므로 추첨에서 미리 빼고,
     // 남는 후보가 없으면 여기서 멈춘다(usage-limit 스펙 REQ3). 뽑은 조합의 한도는 추첨 뒤에 다시 본다
     const before = [...passthru]
@@ -1987,7 +2005,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         added = true
       }
     } while (added && mayDraw)
-    if (firstBlocked && outcomes.every(isBlocked)) return reportDecision(firstBlocked)!
+    if (firstBlocked && outcomes.every(isBlocked) && !holdLimit(firstBlocked)) return reportDecision(firstBlocked)!
     passthru.splice(0, passthru.length, ...before)
   }
   // --preflight 는 0~1-1 의 거부만 보고 끝낸다. 지시서, 워크트리, Orca 를 바꾸지 않는다(relaunch-worker 가 옛 worker 를 abandon 하기 전에 부른다)
@@ -2058,9 +2076,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const wish = cloudWish(a, retryRepo, remoteSelector !== null)
   if (wish && !wish.ok) err(`경고: 지시서에 cloud 표시가 있지만 클라우드에서 시작하지 않는다. ${wish.reason}`)
   if (local) {
-    const replayId = process.env[REPLAY_ID]
-    // 루프가 다시 띄우는 항목은 이미 클라우드에서 시작해 봤다. 정리를 기다리느라 미룬 항목만 처음이다
-    const tryCloud = wish?.ok === true && (!replayId || launchWaits(retryRepo).some((row) => row.id === replayId && row.cloudPending))
+    const tryCloud = wish?.ok === true && cloudTurn()
     const blocked = tryCloud ? cloudBlock(retryRepo, wish.model) : null
     const base = launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered, preparedIssue.item)
     const cloud = { key: preparedIssue.key, issue: preparedIssue.issue }
@@ -2084,6 +2100,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       return 0
     }
     if (blocked) err(`경고: 클라우드에서 먼저 시작하지 못해 맥에서 띄운다. ${blocked}`)
+      // 클라우드에 맡기지 못해 맥에서 띄울 차례다. 미룬 한도 거절을 여기서 낸다. only 는 맥에서 띄우지 않으므로 그대로 등록한다
+      if (heldLimit && !(wish?.ok && cloudOnlySpec(a.spec))) return reportDecision(heldLimit)!
     admission.lease = capacity.lease ?? undefined
     replayed = capacity.replayed
     handed = capacity.handed ?? []
