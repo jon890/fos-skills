@@ -132,11 +132,11 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | 값 | 내용 | 읽는 곳 | 범위 |
 | --- | --- | --- | --- |
 | `checks` | 지금 HEAD 의 롤업 행과 필수 체크 이름 | gh PR 조회(HEAD 별 공유 캐시 `checkSnapshot`, `fresh` 면 캐시 없이), 저장소 규칙 API. 루프는 틱의 롤업과 CI 감시가 읽은 이름을 넘긴다 | light |
-| `labels` | PR 의 라벨 이름 | gh PR 조회(`labels,headRefOid`), 캐시 없음. `queue.required_rules` 에 `when.label` 이 있을 때만 읽는다 | light |
+| `labels` | PR 의 라벨 이름 | gh PR 조회(`labels,headRefOid`), 캐시 없음. `queue.required_rules` 에 `when.label` 이 있거나, 앞 독립 검증을 이어 쓸지 볼 때 설정에 다시 검증할 라벨이 있으면 읽는다 | light |
 | `boardItems` | 보드 항목 목록 | 보드 파일을 한 번 읽는다. 파일이 없으면 빈 목록이다. 이 PR 의 이슈 연결을 찾는 데 쓴다 | light |
 | `threads` | 미해결 리뷰 스레드 수 | 스레드 명령 | light |
 | `verification` | HEAD 브랜치의 독립 검증 사건. 기록이 없으면 null | `lib/verification/store.ts` 가 읽는 상태 파일 | light |
-| `verificationCommit` | 통과한 검증이 지금 HEAD 와 기준 브랜치에서도 유효한지. 아니면 다시 검증해야 하는 이유 | git fetch 와 로컬 git(`lib/verification/commit.ts`). 통과한 검증이 없으면 읽지 않는다 | light |
+| `verificationCommit` | 통과한 검증이 지금 HEAD 와 기준 브랜치에서도 유효한지. 아니면 다시 검증해야 하는 이유. `queue.verification_carry_over` 를 켠 저장소에서 겹쳐도 이어 쓰는 통과면 겹친 파일과, 기준 브랜치를 먼저 합쳐야 하는지 | git fetch 와 로컬 git(`lib/verification/commit.ts`). 통과한 검증이 없으면 읽지 않는다 | light |
 | `localWork` | 이 PC 에서 PR 브랜치를 연 워크트리에 있고 PR HEAD 에는 없는 커밋 수와, 추적 파일의 커밋하지 않은 변경 수. 그런 워크트리가 없거나 fork PR 이면 null | 로컬 git(`lib/pr/local-work.ts`). GitHub 는 조회하지 않는다 | light |
 | `reviewRollup` | 리뷰 체크를 볼 롤업 | gh PR 조회(`statusCheckRollup,headRefOid`), 캐시 없음. 리뷰 설정이 없으면 읽지 않는다 | light |
 | `author` | PR 을 연 계정의 login 과 봇인지 | gh PR 조회(`author`). `queue.auto_review.skip_authors` 가 있고 리뷰 체크마다 건너뜀을 인정할 수 있을 때만 읽는다 | light |
@@ -171,7 +171,7 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
 | 2 | 2 | `ci-failed` | ci | ready | light | `실패한 체크 <n> 개` | `CI failed` |
 | 2 | 2 | `ci-pending` | ci | ready | light | `체크가 아직 끝나지 않았다(진행 중 <n>, 나타나지 않은 필수 체크 <이름>)` | `CI pending` |
 | 2 | 2 | `ci-none` | ci | ready | light | `PR 에 CI 체크가 하나도 없다` | `CI pending` |
-| 3 | 17 | `verification-unlinked`, `verification-waiting`, `verification-running`, `verification-failed`, `verification-stopped`, `verification-stale`, `verification-lookup` | verification | merge | light | 검증 상태마다 정한 문구(`core/verification.ts`)나 다시 검증해야 하는 이유. 조회 실패도 이 종류로 낸다 | 같다 |
+| 3 | 17 | `verification-unlinked`, `verification-waiting`, `verification-running`, `verification-failed`, `verification-stopped`, `verification-stale`, `verification-update`, `verification-lookup` | verification | merge | light | 검증 상태마다 정한 문구(`core/verification.ts`)나 다시 검증해야 하는 이유. 조회 실패도 이 종류로 낸다 | 같다 |
 | 4 | 없음 | `verification-choice` | verification-choice | merge | light, auto 만 | 없음 | `독립 검증이 필요한지 아직 고르지 않았다` |
 | 5 | 18 | `local-work` | local | ready | light | `PR #<n> 의 로컬 워크트리에 PR 에 없는 커밋 <n>개, 커밋하지 않은 파일 <n>개가 있다(상태 <12자리>, <경로>)`. git 을 읽지 못하면 조회 실패 | 같다 |
 | 6 | 없음 | `attempted` | attempted | merge | light, auto 만 | 없음 | `이미 건 HEAD` |
@@ -193,6 +193,7 @@ type ReadinessSnapshot = { pr: { number: number; head: string; base: string; dra
   - 봇 이름은 `botLogin` 으로 다듬어 비교하고, 계정 종류(`is_bot`)가 봇일 때만 인정한다. 이름만 같은 사람 계정이 통과하지 않게 하려는 것이다.
   - 인정한 작성자와 체크는 `basis` 와 `notes` 에 같은 글로 남긴다. `basis` 는 루프 로그에만 나오기 때문이다.
 - `verification-choice` 는 worker 가 준비됨 보고에서 독립 검증이 필요한지 고른 기록(`choice`)이 이 PR 번호로 있으면 걸리지 않는다. 고른 뒤 커밋이 붙어도 다시 보지 않는다([독립 검증 설계](../verify-before-merge/design.md)).
+- `verification-update` 는 앞 독립 검증을 이어 쓰려면 기준 브랜치를 먼저 합쳐야 한다는 이유다. 기준 브랜치를 합친 뒤 다시 묻는 자리(루프의 `auto`, 큐의 차례 시작과 최신화가 주는 `mergesBase`)에서는 막지 않고 알림으로 낸다. 이어 쓰는 통과면 이 조건이 체크와 라벨도 읽는다. 규칙은 [독립 검증 설계](../verify-before-merge/design.md#앞-통과를-이어-쓰는-판정)가 갖는다.
 - `local-work` 는 워크트리 HEAD 가 PR HEAD 의 조상이거나 같고 추적 파일이 깨끗하면 걸리지 않는다. 큐가 base 를 합쳐 PR HEAD 만 앞선 경우와 추적하지 않는 파일만 있는 경우가 여기 든다. 두 HEAD 가 갈라졌으면 막는다. PR 브랜치를 rebase 중인 워크트리는 git 목록에 브랜치 이름이 없어 rebase 기록으로 찾고, rebase 전 브랜치 끝의 커밋도 함께 본다.
 - `local-work` 를 넘기는 것은 코디네이터의 `--allow-local PR번호:상태:이유` 뿐이다. 상태 값은 워크트리 HEAD 와 변경 내용으로 만들어, 그 뒤 커밋이나 수정이 생기면 다시 막힌다. 루프의 물음(`auto`)에는 이 값을 쓰지 않고, 루프와 worker 가 주면 명령이 거절한다. 넘긴 이유는 `LOCAL-WORK-ACK` 줄로 그 PR 의 큐 로그에 남긴다.
 - `review-config` 는 스레드 조회 앞에서 리뷰 설정을 확인한다(DECISION11).
@@ -243,7 +244,7 @@ work-board 의 `ciPassed` 는 이번에 바꾸지 않는다(스펙 DECISION9).
 | `ready` 단계 이유 | `GATE-FAIL <PR>` 과 이유 줄. 지금과 같다 | `holdWith` 가 종류로 나눈다. `conflict` 는 충돌 처리, `threads`, `evidence`, `migration`, `private` 는 worker 알림, 나머지는 일반 보류다 |
 | Draft | `HOLD <이유>` 한 줄. 준비 조건이 통과하면 종료 코드 0 | `GATE-HOLD <이유>` 와 `STOP <PR> <이유>` |
 | Draft (`draft`, merge 단계) | `HOLD <text>` | `GATE-HOLD <text>` 와 `STOP <PR> <text>` |
-| 독립 검증 (`verification`, merge 단계) | `HOLD <text>` | `GATE-HOLD <text>` 와 `STOP <PR> <text>`. worker 에게 알리지 않고, 다시 걸 수 있게 `state/verification-holds.json` 에 적는다 |
+| 독립 검증 (`verification`, merge 단계) | `HOLD <text>` | `GATE-HOLD <text>` 와 `STOP <PR> <text>`. worker 에게 알리지 않고, 다시 걸 수 있게 `state/verification-holds.json` 에 적는다. `verification-update` 만 남았으면 보류하지 않고 기준 브랜치를 합친 뒤 다시 판정한다. 이어 쓰고 머지한 PR 은 `VERIFICATION-CARRIED <PR> <이유>` 줄을 낸다 |
 | 로컬에서 고치는 중 (`local-work`, ready 단계) | `GATE-FAIL` 과 이유 줄 | `STOP <PR> <text>`. 독립 검증과 같이 `state/verification-holds.json` 에 적어, 변경이 없어지면 루프가 같은 HEAD 를 다시 건다 |
 
 
