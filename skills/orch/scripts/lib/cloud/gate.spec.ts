@@ -272,7 +272,7 @@ test("다른 저장소의 기록을 읽지 못하면 경로를 적고 막고, �
   const other = world.addRepo("other")
   await withCloudLock(() => noteActive(other))
   saveText(cloudFile(other), "{")
-  const blocked = roomLeft({ account: "a", max: 2, weeklyLimit: 80, deadlineMin: 60 })
+  const blocked = roomLeft({ account: "a", max: 2, waitingMax: 12, weeklyLimit: 80, deadlineMin: 60 })
   assert.ok(!blocked.ok)
   assert.ok(blocked.reason.includes(join(other, ".orch")))
   rmSync(other, { recursive: true })
@@ -297,7 +297,7 @@ const signal = (id: string, repo: string, minutes: number, edit: Parameters<type
   cloudRow(id, repo, { state: "running", startSignal: true, launchedAt: world.now - minutes * MINUTE, ...edit })
 const wide = () => world.machine({ cloud: { account: CLOUD_ACCOUNT, max: 9 } })
 
-test("다른 저장소에 시작을 확인하지 못한 세션이 있으면 새 시작을 미루고, 시작했거나 끝나면 풀린다", async () => {
+test("시작을 확인하지 못한 세션이 다른 저장소까지 합쳐 둘이면 새 시작을 미루고, 하나만 남으면 풀린다", async () => {
   wide()
   const other = world.addRepo("other")
   add(world.repo, cloudRow("ok", world.repo, { state: "running", startSignal: true, startSeenAt: 1, launchedAt: 1 }))
@@ -308,7 +308,9 @@ test("다른 저장소에 시작을 확인하지 못한 세션이 있으면 새 
   })
   assert.match(reason(), /시작을 확인하지 못한 클라우드 세션이 2개 있다\. 그동안의 상한은 시작을 확인한 1개다/)
   updateCloudRecord(other, "b", (row) => void (row.startSeenAt = world.now))
-  assert.match(reason(), /1개 있다.*2개다/)
+  assert.equal(reason(), "")
+  add(other, signal("d", other, 10))
+  assert.match(reason(), /2개 있다.*2개다/)
   updateCloudRecord(other, "c", (row) => endCloud(row, "끝", 1))
   assert.equal(reason(), "")
 })
@@ -323,17 +325,20 @@ test("시도를 다 쓴 세션, 옛 기록, 루프가 멈춰 오래 남은 세�
   )
   await withCloudLock(() => noteActive(world.repo))
   assert.equal(reason(), "")
-  add(world.repo, signal("trying", world.repo, 60, { retry: { count: 2, at: world.now, result: "글을 보냈다" } }))
-  assert.match(reason(), /1개 있다/)
+  add(world.repo, signal("trying", world.repo, 60, { retry: { count: 2, at: world.now, result: "글을 보냈다" } }), signal("late", world.repo, 20))
+  assert.match(reason(), /2개 있다/)
 })
 
-test("첫 신호를 기다리는 세션은 의심하지 않지만, 4개가 쌓이면 다음 시작을 미룬다", async () => {
-  wide()
+test("첫 신호를 기다리는 세션은 의심하지 않지만, cloud.waiting_max 만큼 쌓이면 다음 시작을 미룬다", async () => {
+  world.machine({ cloud: { account: CLOUD_ACCOUNT, max: 9, waiting_max: 4 } })
   add(world.repo, signal("a", world.repo, 9), signal("b", world.repo, 1), cloudRow("c", world.repo))
   await withCloudLock(() => noteActive(world.repo))
   assert.equal(reason(), "")
   add(world.repo, signal("d", world.repo, 0))
   assert.match(reason(), /시작 확인을 기다리는 클라우드 세션이 4개다/)
+  wide()
+  assert.equal(reason(), "", "적지 않으면 기본값까지 쌓는다")
+  world.machine({ cloud: { account: CLOUD_ACCOUNT, max: 9, waiting_max: 4 } })
   updateCloudRecord(world.repo, "a", (row) => void (row.startSeenAt = world.now))
   assert.equal(reason(), "")
 })
