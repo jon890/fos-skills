@@ -7,7 +7,7 @@
 //              `gh pr list --head <브랜치> --state closed` 와 같은 조건과 순서(만든 시각 역순)다.
 //              한 별칭이 PAGE 개를 넘으면(hasNextPage) 그 브랜치는 예전처럼 `--limit 1000` 으로 따로 읽는다.
 //              묶음 조회가 한도 밖 이유로 실패하거나, 별칭이 없거나 꼴이 다르거나, 저장소 주소를 읽지 못하면 그 브랜치도 따로 읽는다
-//   캐시       <orch 상태>/routing-closed.json 에 실행(dispatch)과 브랜치마다 결과와 만료 시각을 둔다.
+//   캐시       routing-closed.json 에 실행(dispatch)과 브랜치마다 결과와 만료 시각을 둔다. 형식은 routing-closed.schema.ts 가 정의한다.
 //              실행 뒤 열린 PR 이 끝났으면 하루, 아니면(닫힌 PR 이 없을 때 포함) QUIET_TTL 초다.
 //              ORCH_GH_CACHE=0 이면 쓰지 않고, ORCH_GH_CACHE_TTL_SECONDS 가 있으면 그 값이다(lib/github/gh-budget.ts 의 readTtl 과 같다)
 //   한도       GitHub API 한도 오류가 나면 그 자리에서 조회를 멈추고 limited 를 참으로 낸다. 부르는 쪽이 한 줄만 알린다
@@ -18,6 +18,7 @@ import { github, jsonResult } from "../github/port.ts"
 import { CLOSED_FIELDS, CLOSED_PAGE, closedQuery } from "../github/pr-queries.ts"
 import { jsonOf, saveText } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
+import { parseRoutingClosed, type RoutingClosed } from "./routing-closed.schema.ts"
 
 type Json = Record<string, any>
 export type Launch = { dispatch: string; at: string }
@@ -56,16 +57,14 @@ function ttl(prs: Json[], launch: Launch): number {
   return prs.some((pr) => ms(pr.createdAt) >= started && ms(pr.mergedAt ?? pr.closedAt) > started) ? ENDED_TTL : QUIET_TTL
 }
 
-type Entry = { expires: number; prs: Json[] }
 const keyOf = (branch: string, launch: Launch) => `${launch.dispatch}\n${branch}`
 
-function readCache(repo: string): Record<string, Entry> {
-  const data = jsonOf(stateFile(repo, CACHE_FILE))
-  return isObject(data) ? (data as Record<string, Entry>) : {}
+function readCache(repo: string): RoutingClosed {
+  return parseRoutingClosed(jsonOf(stateFile(repo, CACHE_FILE)))
 }
 
 // 만료된 항목을 지우고 새 결과를 더한다. 동시에 쓴 결과가 사라지면 다음 훑기가 다시 읽을 뿐이다
-function writeCache(repo: string, fresh: Record<string, Entry>, now: number): void {
+function writeCache(repo: string, fresh: RoutingClosed, now: number): void {
   try {
     const kept = Object.fromEntries(Object.entries({ ...readCache(repo), ...fresh }).filter(([, entry]) => isObject(entry) && entry.expires > now))
     saveText(stateFile(repo, CACHE_FILE), JSON.stringify(kept))
@@ -104,7 +103,7 @@ function listOne(repo: string, branch: string): Json[] {
 export function closedPrs(repo: string, launches: Map<string, Launch>, now = Date.now()): ClosedPrs {
   const result: ClosedPrs = { found: new Map(), failed: new Map(), limited: false }
   const cache = readCache(repo)
-  const fresh: Record<string, Entry> = {}
+  const fresh: RoutingClosed = {}
   const keep = (branch: string, prs: Json[]) => {
     result.found.set(branch, prs)
     const seconds = ttl(prs, launches.get(branch)!)

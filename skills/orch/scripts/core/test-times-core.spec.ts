@@ -4,8 +4,9 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
-import { allShards, boardLines, DAY_MS, DEFAULT_TEST_TIMES, judge, mergeShards, parseJunit, parseRecord, parseRunTestsSummary, prune, testTimesSettings, topFiles, weeklyText } from "./test-times.ts"
-import type { TestTimesSettings, TimesRecord } from "./test-times.ts"
+import { allShards, boardLines, DAY_MS, DEFAULT_TEST_TIMES, judge, mergeShards, parseJunit, parseRunTestsSummary, prune, testTimesSettings, topFiles, weeklyText } from "./test-times.ts"
+import type { TestTimesSettings } from "./test-times.ts"
+import { parseRecord, type TimesRecord } from "./test-times.schema.ts"
 import { ConfigError } from "./config.ts"
 import { problems } from "./config-schema.ts"
 

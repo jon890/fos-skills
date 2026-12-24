@@ -18,11 +18,16 @@ import { basename, resolve } from "node:path"
 import { mainCheckout } from "../git.ts"
 import { orcaJson } from "../orca.ts"
 import { stateFile } from "../state-layout.ts"
-import { real } from "../fs.ts"
-import { launchNote, liveEvents, routingRecords, routingSettings, type RoutingRecord } from "./routing-log.ts"
-import { launchHistory, type LaunchHistory } from "../launch/launch-history.ts"
+import { real, textOf } from "../fs.ts"
+import { launchNote, liveEvents, routingRecords, routingSettings } from "./routing-log.ts"
+import type { RoutingRecord } from "./routing-log.schema.ts"
+import { launchHistory } from "../launch/launch-history.ts"
+import type { LaunchHistory } from "../launch/launch-history.schema.ts"
 import { allLaunches, type Launch } from "../launch/launched.ts"
-import { combineCycles, isAccountCycle, readLimitCycles, type LimitCycle } from "./limit-cycles.ts"
+import { combineCycles, isAccountCycle, readLimitCycles } from "./limit-cycles.ts"
+import type { LimitCycle } from "./limit-cycles.schema.ts"
+import { parseLimitStops } from "../../loop/steps/limit-stops.schema.ts"
+import { parseLocalChecks, type LocalCheck } from "../../slot/local-checks.schema.ts"
 import { readCodexFactor } from "./codex-token-factor.ts"
 import { modelPrices } from "./model-prices.ts"
 import { workAssignments, type WorkAssignment } from "../launch/work-assignment.ts"
@@ -138,23 +143,6 @@ export function listRepos(home: string | null, ctx?: RepoLookup, strict = false)
   })
 }
 
-function jsonLines<T>(file: string): T[] {
-  let text: string
-  try {
-    text = readFileSync(file, "utf8")
-  } catch {
-    return []
-  }
-  return text.split("\n").flatMap((line) => {
-    try {
-      return line.trim() ? [JSON.parse(line) as T] : []
-    } catch {
-      return []
-    }
-  })
-}
-
-type LocalCheck = { at: string; branch: string | null; ran_sec: number }
 type Active = { launch: Launch; rows: LaunchHistory[]; at: string }
 type RepoData = {
   repo: Repo
@@ -234,12 +222,8 @@ function loadRepo(repo: Repo): RepoData {
       records,
       corrupt,
       active: [...latest.values()],
-      checks: stateFile(repo.path, "local-checks.jsonl").read((file) => jsonLines<LocalCheck>(file)),
-      stops: new Set(
-        stateFile(repo.path, "limit-stops.jsonl")
-          .read((file) => jsonLines<{ dispatch: string }>(file))
-          .map((s) => s.dispatch),
-      ),
+      checks: parseLocalChecks(textOf(stateFile(repo.path, "local-checks.jsonl")) ?? ""),
+      stops: new Set(parseLimitStops(textOf(stateFile(repo.path, "limit-stops.jsonl")) ?? "").map((s) => s.dispatch)),
       cycles: readLimitCycles(repo.path),
       factor,
       hasRecords: records.length > 0 || active.length > 0,

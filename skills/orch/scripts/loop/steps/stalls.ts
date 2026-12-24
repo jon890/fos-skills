@@ -46,6 +46,7 @@ import { defaultBase } from "../../lib/git.ts"
 import { orcaJson } from "../../lib/orca.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { run as runCommand } from "../../lib/proc.ts"
+import type { LimitStop } from "./limit-stops.schema.ts"
 import { shQuote } from "../../lib/py.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { readPause } from "../../lib/worker/pause.ts"
@@ -61,12 +62,12 @@ import type { Lookup, Stall, StallState, Waiting } from "./shared.ts"
 
 const ORCH_BIN = fileURLToPath(new URL("../../../bin/orch.ts", import.meta.url))
 
-// 한도로 멈춘 dispatch 하나를 state/limit-stops.jsonl 에 남긴다(형식은 docs/data-schema.md). 토큰 절약 진단의 「한도 멈춤 뒤 이어 받음」 이 읽는다.
+// 한도로 멈춘 dispatch 하나를 limit-stops.jsonl 에 남긴다. 형식은 limit-stops.schema.ts 가 정의한다. 토큰 절약 진단의 「한도 멈춤 뒤 이어 받음」 이 읽는다.
 // 쓰기 실패는 LIMIT-STOPS-FAIL 한 줄만 남기고 알림을 막지 않는다
 export function recordLimitStop(repo: string, dispatch: string, provider: string | null, now = Date.now()): void {
   try {
-    const line = `${JSON.stringify({ at: new Date(now).toISOString(), dispatch, provider })}\n`
-    stateFile(repo, "limit-stops.jsonl").write((path) => appendFileSync(path, line))
+    const line: LimitStop = { at: new Date(now).toISOString(), dispatch, provider }
+    stateFile(repo, "limit-stops.jsonl").write((path) => appendFileSync(path, `${JSON.stringify(line)}\n`))
   } catch (e) {
     log(`LIMIT-STOPS-FAIL ${oneLine(e)}`)
   }
