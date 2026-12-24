@@ -573,6 +573,11 @@ export function markerReader(nonce: string, write: (text: string) => void) {
   }
 }
 
+// 원격 셸 본문을 보내는 ssh 명령줄. 원격 입구가 이 명령에서 시작 표시 글을 찾으므로(머리 주석의 원격 셸 7) 본문을 읽을 수 있는 글 그대로 넘긴다
+export function sshArgv(host: string, script: string): string[] {
+  return ["ssh", ...SSH_OPTIONS, host, `sh -c ${shq(script)}`]
+}
+
 // 원격에서 명령을 돌린다. onSpawn 으로 ssh 프로세스를 넘겨 부르는 쪽이 신호를 받으면 그룹을 끄게 한다.
 // guard 는 ssh 명령줄을 감싸는 지킴이(heavy-slot 의 GUARD)다. 지킴이는 fd 3 파이프가 닫히면(부른 쪽이 KILL 로 죽어도) ssh 그룹을 끈다
 // argv 는 remoteArgv 로 바꾼 명령줄이고 dir 는 그 하위 폴더다
@@ -608,7 +613,7 @@ export function runRemote(
     deps,
   })
   return new Promise((resolve) => {
-    const [cmd, ...args] = guard(["ssh", ...SSH_OPTIONS, remote.host, `sh -c ${shq(script)}`])
+    const [cmd, ...args] = guard(sshArgv(remote.host, script))
     const child = spawn(cmd, args, { stdio: ["pipe", "inherit", "pipe", "pipe"], detached: true })
     onSpawn(child)
     const reader = markerReader(nonce, (text) => process.stderr.write(text))
