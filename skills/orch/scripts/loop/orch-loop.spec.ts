@@ -569,7 +569,7 @@ describe("정리와 보드 동기화", () => {
   test("finish.run, finish.specs_dir 를 정리에 넘기고 다른 finish 키가 있어도 돈다. loop.json 에 last_tick, alive_at 을 쓴다", async () => {
     config({ finish: { run: "run_cfg", specs_dir: "specs/here", deploy_workflow: "deploy.yml" } })
     await once({}, [])
-    assert.deepEqual(argsOf("sweep"), [["--repo", repo, "--kill-holders", "--remote-branches", "--apply", "--run", "run_cfg", "--specs-dir", "specs/here"]])
+    assert.deepEqual(argsOf("sweep"), [["--repo", repo, "--kill-holders", "--remote-branches", "--orphans", "--apply", "--run", "run_cfg", "--specs-dir", "specs/here"]])
     const state = loopState() ?? {}
     assert.equal(state.run, "run_cfg")
     assert.equal(state.ticks, 1)
@@ -730,7 +730,7 @@ describe("여러 Run", () => {
     write(orchFile("state", "questions-seen.json"), JSON.stringify({ A: { qA: Date.now() / 1000 - 700 }, B: { qB: Date.now() / 1000 - 700 } }))
     await tickOnce()
     assert.deepEqual(argsOf("sweep"), [
-      ["--repo", repo, "--kill-holders", "--remote-branches", "--apply", "--run", "A", "--specs-dir", "specs/a"],
+      ["--repo", repo, "--kill-holders", "--remote-branches", "--orphans", "--apply", "--run", "A", "--specs-dir", "specs/a"],
       ["--repo", repo, "--kill-holders", "--apply", "--run", "B"],
     ])
     const ticks = received("tick").map((input) => [input.run, input.primary])

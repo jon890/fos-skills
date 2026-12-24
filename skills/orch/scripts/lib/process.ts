@@ -105,8 +105,8 @@ export function cwdHolders(dir: string): { ok: true; holders: { pid: number; cwd
   // macOS 의 임시 폴더는 /var 와 /private/var 로 갈리고 lsof 는 실경로를 내므로 dir 을 실경로로 바꿔 비교한다.
   const target = real(dir)
   const done = run(["lsof", "-d", "cwd", "-Fpn"], { env: LSOF_ENV })
-  // lsof 는 맞는 프로세스가 없으면 1 로 끝난다. 그 밖의 종료 코드와, 목록 없이 오류만 낸 1 은 안전을 증명하지 못한다.
-  if (done.code !== 0 && (done.code !== 1 || (!done.stdout.trim() && done.stderr.trim()))) {
+  // lsof 는 맞는 프로세스가 없으면 1 로 끝난다. 그 밖의 종료 코드와, 프로세스 목록 없이 오류만 낸 1 은 안전을 증명하지 못한다.
+  if (done.code !== 0 && (done.code !== 1 || (!/^p/m.test(done.stdout) && done.stderr.trim()))) {
     return { ok: false, error: `작업 디렉터리 점유 프로세스를 조회하지 못했다(lsof 종료 코드 ${done.code}): ${done.stderr.trim().replace(/\s+/g, " ")}` }
   }
   const holders: { pid: number; cwd: string }[] = []
@@ -121,3 +121,6 @@ export function cwdHolders(dir: string): { ok: true; holders: { pid: number; cwd
   }
   return { ok: true, holders }
 }
+
+// 작업 디렉터리를 가진 프로세스 전부. 여러 폴더를 볼 때 lsof 를 한 번만 부른다
+export const cwdAll = () => cwdHolders("/")

@@ -5,10 +5,12 @@
 //   pr_views   PR 번호마다 pr view 의 사실. 번호 묶음 조회의 state, headRefName 도 여기서 준다
 //   pr_commits PR 번호마다 커밋 해시 목록(pr view --json commits)
 //   open_bases, open_heads  열린 PR 의 base 와 head. closed_prs 는 작성자로 고르는 닫힌 PR 이다
+//   late_open  head 이름. 열린 PR 만 head 로 다시 묻는 조회(삭제 직전 확인)에만 열린 PR 이 보인다
+//   late_file  파일 경로. 삭제 직전 확인의 조회를 받는 동안 그 파일을 만든다
 //   gh_user    현재 사용자. 빈 값이면 그 조회가 실패한다
 //   gh_fail    모든 호출이 실패한다. gh_fail_on 은 포트가 만든 gh 명령줄에 그 조각이 들면 실패한다. graphql_fail 은 묶음 조회만 실패한다
 // 호출은 끝난 뒤 `<메서드> <인자>` 줄(github-memory-model.ts 의 portCallLine)로 FAKE_LOG 에 붙는다.
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { ghArgv } from '../../scripts/lib/github/gh-port.ts'
 import type { Invocation } from '../../scripts/lib/github/gh-port.ts'
 import { MemoryGitHub } from './github-memory-model.ts'
@@ -45,7 +47,7 @@ export class CleanupGitHub extends MemoryGitHub {
   private headRows(head: string): PrRow[] {
     const p = this.st.prs?.[head] as unknown[] | undefined
     const author = head in (this.st.pr_authors ?? {}) ? { login: this.st.pr_authors[head] } : null
-    return p ? [{ number: 1, state: String(p[0]), headRefOid: p[1], headRefName: head, isCrossRepository: p.length > 2 && p[2], author }] : []
+    return p ? [{ number: 1, state: String(p[0]), headRefOid: p[1], headRefName: head, baseRefName: p[3] ?? 'main', isCrossRepository: p.length > 2 && p[2], author }] : []
   }
 
   protected override byHead(head: string): PrRow[] | undefined {
@@ -62,6 +64,10 @@ export class CleanupGitHub extends MemoryGitHub {
   protected override listRows(query: PrListQuery): PrFacts[] | number | undefined {
     if (query.head !== undefined) {
       const head = query.head
+      if (query.state === 'open' && this.st.late_file) writeFileSync(this.st.late_file, 'late')
+      if (query.state === 'open' && (this.st.late_open ?? []).includes(head)) {
+        return [{ number: 2, state: 'OPEN', headRefName: head, headRefOid: this.st.prs?.[head]?.[1] ?? '1'.repeat(40), isCrossRepository: false }]
+      }
       if (head in (this.st.gh_raw ?? {})) return JSON.parse(this.st.gh_raw[head]) as PrFacts[]
       return this.headRows(head).map(({ author, ...row }) => (author ? { ...row, author } : row))
     }

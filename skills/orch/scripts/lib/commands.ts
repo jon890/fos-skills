@@ -324,6 +324,8 @@ const ROWS: Row[] = [
     usage: "orch cleanup sweep [--apply]",
   },
   { group: "cleanup", verb: "worktree", script: "cleanup/remove-worktree.ts", legacy: { name: "remove-worktree", flags: [] }, usage: "orch cleanup worktree <워크트리>" },
+  { group: "cleanup", verb: "keep", script: "cleanup/keep-worktree.ts", context: ["repo"], usage: "orch cleanup keep [<워크트리> --reason 이유 | --release <워크트리>]" },
+  { group: "cleanup", verb: "discard", script: "cleanup/discard.ts", context: ["repo"], usage: "orch cleanup discard <워크트리|브랜치> [--confirm <지문>]" },
   { group: "cleanup", verb: "handoff", script: "cleanup/handoff-cleanup.ts", context: ["repo", "run"], legacy: { name: "handoff-cleanup", flags: [] }, usage: "orch cleanup handoff [--apply]" },
   // board
   ...[

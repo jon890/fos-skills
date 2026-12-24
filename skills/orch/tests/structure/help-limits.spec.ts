@@ -237,6 +237,8 @@ const SCRIPT_OPTIONS: Record<string, object> = {
   "worker continue": flags(parsed("worker/continue-worker.ts")),
   "worker deny": {},
   "worker link-profile": flags(parsed("worker/link-claude-profile.ts")),
+  "cleanup keep": flags(parsed("cleanup/keep-worktree.ts")),
+  "cleanup discard": flags(parsed("cleanup/discard.ts")),
   "worker limit-clear": flags(parsed("worker/limit-clear.ts")),
   // 띄우기만 넘기는 옵션(LINT_INTERNAL)은 lint 도움말에 적지 않는다
   "spec lint": flags(parsed("spec/spec-lint.ts").filter((name) => !LINT_INTERNAL.includes(name))),

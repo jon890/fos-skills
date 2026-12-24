@@ -1,0 +1,5 @@
+- 주인 없이 남은 워크트리와 브랜치를 상주 루프가 판정해 기록해요. 남은 작업이 24시간 넘게 있으면 주 Run 에 `ORPHAN-KEPT` 로 한 번 알려요. 자동으로 지우지는 않아요.
+- `orch cleanup keep` 으로 남길 워크트리를 표시해요. 표시한 워크트리는 정리 명령이 지우지 않아요.
+- `orch cleanup discard` 로 남은 워크트리나 브랜치를 버려요. 사라질 것을 먼저 보이고, 미리 본 지문을 `--confirm` 으로 줄 때만 지워요.
+- `orch doctor` 가 남은 것을 `ORPHAN-KEPT` 줄로 경로마다 한 번 알려요.
+- 다시 만들 수 있는 무시 폴더를 더 두려면 설정 `cleanup.orphan.rebuildable` 에 이름을 적어요.
