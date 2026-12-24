@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { atomicWrite } from "../lib/fs.ts"
-import { git } from "../lib/git.ts"
+import { git, repoArgProblem } from "../lib/git.ts"
 import { withOwnerLock } from "../lib/owner-lock.ts"
 import { fragmentError, fragmentFiles, fragmentLocation, inspectFragments, updatedText, worktreeRoot } from "../lib/setup/shared-fragments.ts"
 import { renderHelp } from "../lib/help/format.ts"
@@ -21,7 +21,7 @@ function diffLines(text: string, prefix: string): string[] {
     : []
 }
 
-// 검증에 걸린 파일을 오류에 적을 수 있게 파일을 함께 던진다
+// 검증에 걸리거나 쓰지 못한 파일을 오류에 적을 수 있게 파일을 함께 던진다
 class FileError extends Error {
   file: string
   constructor(file: string, error: unknown) {
@@ -40,7 +40,16 @@ function sync(root: string, apply: boolean): string[] {
     }
   })
   if (checked.every((found) => found.edits.length === 0)) return [`FRAGMENT-SKIP ${join(root, "AGENTS.md")} 등록한 조각이 없다`]
-  if (apply) for (const { file, text, updated } of checked) if (updated !== null && text !== updated) atomicWrite(file, updated)
+  if (apply) {
+    for (const { file, text, updated } of checked) {
+      if (updated === null || text === updated) continue
+      try {
+        atomicWrite(file, updated)
+      } catch (error) {
+        throw new FileError(file, error)
+      }
+    }
+  }
   return checked.flatMap(({ file, edits }) =>
     edits.flatMap((edit) => {
       const location = fragmentLocation(file, edit)
@@ -60,6 +69,8 @@ export function main(argv: string[]): number {
       console.log(renderHelp(FRAGMENTS_SYNC))
       return 0
     }
+    const problem = values.repo === undefined ? null : repoArgProblem(values.repo)
+    if (problem) throw new Error(problem)
     const root = worktreeRoot(values.repo ?? process.cwd())
     if (!root) throw new Error("Git 워크트리에서 실행한다")
     file = join(root, file)
