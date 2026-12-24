@@ -27,6 +27,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { basename } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
+import { lineKinds } from "../../../../modules/kit/code-fence.ts"
 import { expandArgs } from "../lib/args.ts"
 import { atomicWrite } from "../lib/fs.ts"
 import { outsideFences } from "../lib/spec/common-rules.ts"
@@ -75,7 +76,7 @@ const GUESS: [Permission, RegExp][] = [
 const PLAN_ONLY = /이 지시서는\s*계획까지만 맡는다|구현과\s+PR\s*은\s+코디네이터가\s+(?:계획을\s+보고\s+)?새\s+지시서로/
 const COMMON_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?공통 지시서(?:\*\*)?\s*:/
 const OWNED_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?담당(?:\*\*)?\s*:/
-const PERMISSION_LINE = /^(\s*(?:[-*]\s+)?)(?:\*\*)?허락\s*:\s*(?:\*\*)?\s*(.+?)\s*$/
+const PERMISSION_LINE = /^(\s*(?:[-*]\s+)?)(?:\*\*)?허락(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.+?)\s*$/
 const NO_MERGE = /^\s*(?:(?:[-*]|\d+[.)])\s+)?머지하지 않는다(?:[.\s]|$)/
 const COMMON_REF = /(?:^|[\s`'"(<[:])([^\s`'"()<>[\]]*spec-common\.md)(?![\w.-])/
 const RESULT = /^-\s+(sql|java|adr)\s+(\S+)\s+(.+?):\s+(\S+)\s+`([^`]+)`\s*$/
@@ -98,6 +99,33 @@ function reservedResults(text: string): Reserved[] {
     })
 }
 
+// 지우는 줄에 있지만 프론트매터로 가지 않는 글. 파일을 바꾸면 사라지므로 메모로 알린다
+function lostText(lines: string[], removed: ReadonlySet<number>, meta: Partial<SpecFrontmatter>): string[] {
+  const notes: string[] = []
+  const seen = new Set<string>()
+  const firstTask = taskFirstLine(lines.join("\n"))?.line
+  const block = [lines.findIndex((line) => line.includes(BLOCK_START)), lines.findIndex((line) => line.includes(BLOCK_END))]
+  for (const no of [...removed].sort((a, b) => a - b)) {
+    if (block[0] >= 0 && no > block[0] && no <= block[1] + 1) continue
+    const line = lines[no - 1]
+    const words = line.replaceAll("**", "").replace(/^\s*(?:(?:[-*]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?/, "")
+    const name = /^(브랜치|worker 선택|리뷰 PR|검증 대상|보드 항목 id)\s*:/.exec(words)?.[1]
+    const moved = { "리뷰 PR": /^리뷰 PR\s*:\s*#?\d/.test(words) && meta.kind !== "pr", "검증 대상": meta.target !== undefined, 브랜치: meta.branch !== undefined }
+    if (name && (seen.has(name) || (moved as Record<string, boolean>)[name] === false)) notes.push(`${no}줄은 옮기지 않고 지운다: ${line.trim()}`)
+    if (name) seen.add(name)
+    // 뒤에 설명이 붙어 머지 담당으로 읽지 못한 줄이다
+    if (!meta.merge?.by && /^(?:머지|사람이|사용자가|담당자가)/.test(words) && !words.startsWith("머지 보류")) {
+      notes.push(`${no}줄은 옮기지 않고 지운다: ${line.trim()}`)
+      continue
+    }
+    const tail =
+      /^(?:머지는\s+(?:사람이|사용자가|담당자가)\s+(?:직접\s+)?한다|(?:사람이|사용자가|담당자가)\s+(?:직접\s+)?머지한다|머지하지 않는다|공통 지시서\s*:.*?다)[.!]?\s+(\S.*)$/.exec(words)?.[1] ??
+      (no === firstTask ? /^루프를 쓴다\s*\(.*?\)[.\s]*(\S.*)$/.exec(words)?.[1] : undefined)
+    if (tail) notes.push(`${no}줄의 뒤 글은 옮기지 않는다: ${tail.trim()}`)
+  }
+  return notes
+}
+
 export function migrateSpec(raw: string, options: MigrateOptions = {}): Migration {
   const result: Migration = { text: null, meta: {}, removed: [], notes: [], problems: [] }
   const fail = (message: string) => {
@@ -112,8 +140,9 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   const problems = result.problems
 
   // 작업 유형과 대상
+  const visible = outsideFences(lines)
   const interim = interimOf(text)
-  const reviewPr = reviewPrOfSpec(text) ?? (options.name ? reviewPrOfSpecName(options.name) : null)
+  const reviewPr = reviewPrOfSpec(visible.join("\n")) ?? (options.name ? reviewPrOfSpecName(options.name) : null)
   const verify = workerRoleOf(text) === "verify"
   const kind: SpecFrontmatter["kind"] = interim ? "pr" : verify ? "verify" : reviewPr !== null ? "review" : "work"
   const meta: Record<string, unknown> = { version: 1, kind }
@@ -123,7 +152,7 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   } else if (reviewPr !== null) meta.pr = reviewPr
   if (verify && reviewPr === null) {
     try {
-      const target = verifyTargetOfSpec(text)
+      const target = verifyTargetOfSpec(visible.join("\n"))
       if (target) meta.target = target.head ? `${target.branch} ${target.head}` : target.branch
     } catch (e) {
       problems.push((e as Error).message)
@@ -135,21 +164,15 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   else if (kind === "work" || kind === "pr") problems.push(`${branch.no}줄: ${branch.error}`)
 
   // 공통 지시서. 머리(첫 `## ` 제목 앞)의 코드 블록 밖만 본다
-  const headEnd = lines.findIndex((line) => /^##\s/.test(line))
-  const head = outsideFences(lines.slice(0, headEnd < 0 ? lines.length : headEnd))
+  const headEnd = visible.findIndex((line) => /^##\s/.test(line))
+  const head = visible.slice(0, headEnd < 0 ? lines.length : headEnd)
   const commonAt = head.findIndex((line) => COMMON_REF.test(line))
   const common = options.common ?? (commonAt >= 0 ? COMMON_REF.exec(head[commonAt])![1] : undefined)
   if (common) meta.common = common
   else problems.push("공통 지시서 경로를 찾지 못했다. --common 으로 준다")
 
   // 담당. spec-lint 의 readSpec 처럼 코드 블록 밖에 있는 모든 담당 줄의 백틱 값을 합친다
-  const owned = [
-    ...new Set(
-      outsideFences(lines)
-        .filter((line) => OWNED_LINE.test(line))
-        .flatMap((line) => [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim())),
-    ),
-  ]
+  const owned = [...new Set(visible.filter((line) => OWNED_LINE.test(line)).flatMap((line) => [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim())))]
   if (owned.length) meta.paths = owned
 
   // worker 선택
@@ -203,7 +226,7 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   else problems.push("`## 할 일` 첫 줄에 루프 선택(`루프를 쓴다(스펙: <경로>)`, `루프 없이: <이유>`)이 없다. 적고 다시 돌린다")
   const stages = featureStageLine(text)?.text.replaceAll("`", "").trim()
   if (stages) loop.stages = stages
-  if (PLAN_ONLY.test(outsideFences(lines).join("\n"))) {
+  if (PLAN_ONLY.test(visible.join("\n"))) {
     if (loop.spec && (board.id || board.new)) loop.plan_handoff = true
     else problems.push("계획까지만 맡는 문장이 있지만 기능 스펙이나 보드 항목이 없어 `loop.plan_handoff` 로 옮기지 못한다")
   }
@@ -216,16 +239,16 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   const permissions = options.permissions ?? guessed
   meta.permissions = permissions
   const base = /\bbase\s*`?([A-Za-z0-9._/-]+)`?/.exec(phrases.join(" "))?.[1]
-  if (base && permissions.includes("pr-create")) meta.pr_base = base
+  if (base && permissions.includes("pr-create")) meta.pr_base = base.replace(/\.+$/, "")
 
   if (specDeclaresFollowUp(text)) meta.follow_up = true
 
   // 머지
   const merge: Record<string, unknown> = {}
   // 「머지하지 않는다」 도 PR 준비 보고 없이 끝나는 지시라 사람이 머지하는 작업으로 옮긴다(lib/spec/spec.ts 의 skipsPrReady)
-  if (assignsMergeToHuman(text) || outsideFences(lines).some((line) => NO_MERGE.test(line))) merge.by = "human"
+  if (assignsMergeToHuman(text) || visible.some((line) => NO_MERGE.test(line))) merge.by = "human"
   const legacyHolds = legacyMergeHoldLines(text, 1)
-  if (legacyHolds.length > 0) merge.draft = legacyHolds[0].reason
+  if (legacyHolds.length > 0) merge.draft = legacyHolds.map(({ reason }) => reason).join(" / ")
   if (Object.keys(merge).length) meta.merge = merge
 
   // 번호 예약
@@ -261,11 +284,14 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   const blockEnd = lines.findIndex((line) => line.includes(BLOCK_END))
   if (blockStart >= 0 && blockEnd >= blockStart) for (let i = blockStart; i <= blockEnd; i += 1) removed.add(i + 1)
   result.removed = [...removed].sort((a, b) => a - b)
+  result.notes.push(...lostText(lines, removed, meta as Partial<SpecFrontmatter>))
   const rest = lines.flatMap((line, index) => (kept.has(index + 1) ? [kept.get(index + 1)!] : removed.has(index + 1) ? [] : [line]))
+  // 잇단 빈 줄은 하나로 줄인다. 코드 블록 안의 빈 줄은 예시의 내용이라 그대로 둔다
+  const kinds = lineKinds(rest)
   const body = rest
+    .filter((line, index) => kinds[index] === "code" || line !== "" || index === 0 || rest[index - 1] !== "" || kinds[index - 1] === "code")
     .join(newline)
     .replace(/^(?:\s*\r?\n)+/, "")
-    .replace(/(\r?\n){3,}/g, `${newline}${newline}`)
   let written: string
   try {
     written = writeSpecFrontmatter(meta as SpecFrontmatter, body)

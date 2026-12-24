@@ -335,7 +335,11 @@ export const ghArgv = {
   run: (ref: RepoRef, id: number | string, read: Read): Invocation => ({ args: api(ref, `repos/${ref.slug}/actions/runs/${id}`), opts: readOpts(read) }),
   job: (ref: RepoRef, id: number | string, read: Read): Invocation => ({ args: api(ref, `repos/${ref.slug}/actions/jobs/${id}`), opts: readOpts(read) }),
   runJobs: (ref: RepoRef, run: number | string, read: Read): Invocation => ({ args: api(ref, `repos/${ref.slug}/actions/runs/${run}/jobs?per_page=100`), opts: readOpts(read) }),
-  commitStatuses: (ref: RepoRef, sha: string, read: Read): Invocation => ({ args: api(ref, `repos/${ref.slug}/commits/${sha}/status`), opts: readOpts(read) }),
+  // page 가 없으면 옛 호출과 같은 첫 조회다. GitHub 는 그때 상태를 30개까지만 준다
+  commitStatuses: (ref: RepoRef, sha: string, read: Read, page?: number): Invocation => ({
+    args: api(ref, `repos/${ref.slug}/commits/${sha}/status${page === undefined ? "" : `?per_page=100&page=${page}`}`),
+    opts: readOpts(read),
+  }),
   checkRun: (ref: RepoRef, id: number | string, read: Read): Invocation => ({ args: api(ref, `repos/${ref.slug}/check-runs/${id}`), opts: readOpts(read) }),
   jobLog: (ref: RepoRef, job: number | string, read: { cwd: string }, escapes: boolean): Invocation => ({
     args: ["api", ...(escapes ? ["--allow-escape-sequences"] : []), "--hostname", ref.host, `repos/${ref.slug}/actions/jobs/${job}/logs`],
@@ -411,6 +415,11 @@ function jsonLines<T>(map: (row: Record<string, unknown>) => T): (stdout: string
         return []
       }
     })
+}
+// 커밋 상태 응답이 쪽 크기에서 잘렸는가
+function statusesCut(value: unknown): boolean {
+  const body = value as { statuses?: unknown; total_count?: unknown } | null
+  return Array.isArray(body?.statuses) && typeof body.total_count === "number" && body.total_count > body.statuses.length
 }
 const lineEnd = (text: string): string => (text.endsWith("\n") ? text.slice(0, -1) : text)
 
@@ -619,8 +628,24 @@ export const ghPort: GitHub = {
     runJobs(ref, run, readOpt) {
       return got(read(ghArgv.runJobs(ref, run, readOpt), json))
     },
+    // total_count 가 받은 상태보다 많으면 첫 쪽부터 100개씩 끝까지 다시 읽는다. 다 읽지 못하면 잘린 목록 대신 실패를 돌려준다
     commitStatuses(ref, sha, readOpt) {
-      return got(read(ghArgv.commitStatuses(ref, sha, readOpt), json))
+      const first = got(read(ghArgv.commitStatuses(ref, sha, readOpt), json))
+      if (!first.ok || !statusesCut(first.value)) return first
+      const rows: unknown[] = []
+      for (let page = 1; ; page++) {
+        const next = got(
+          read(ghArgv.commitStatuses(ref, sha, readOpt, page), (stdout) => {
+            const body = JSON.parse(stdout) as { statuses?: unknown; total_count?: unknown } | null
+            if (!Array.isArray(body?.statuses) || typeof body.total_count !== "number") throw new Error("커밋 상태 응답이 아니다")
+            if (body.statuses.length === 0 && rows.length < body.total_count) throw new Error("커밋 상태 목록이 전체 수보다 짧다")
+            return { statuses: body.statuses as unknown[], total: body.total_count }
+          }),
+        )
+        if (!next.ok) return next
+        rows.push(...next.value.statuses)
+        if (rows.length >= next.value.total) return { ok: true, value: { ...(first.value as object), statuses: rows, total_count: next.value.total } }
+      }
     },
     checkRun(ref, id, readOpt) {
       return got(read(ghArgv.checkRun(ref, id, readOpt), json))

@@ -1180,7 +1180,9 @@ function observeItems(repo: string): { keys: string[]; lines: string[] } {
         }
       }
     } else if (!item) {
-      if (handoffs.some((r) => r.role === "send" && r.state !== "preparing" && r.item === rec.item && issueKey(r.issue) === issue)) {
+      // 넘긴 뒤 같은 항목으로 되돌려 받았으면 이 맥이 다시 맡은 것이라, 그 뒤에 사라진 것은 인계로 내린 것이 아니다
+      const same = handoffs.filter((r) => r.state !== "preparing" && r.item === rec.item && issueKey(r.issue) === issue)
+      if (same.some((sent) => sent.role === "send" && !same.some((got) => got.role === "receive" && recordedAtOf(got) > recordedAtOf(sent)))) {
         rec.state = "handed-off"
       } else {
         rec.missing = Math.min(rec.missing + 1, 2)
@@ -1381,8 +1383,8 @@ export async function noteDeleting(repo: string, item: Record<string, unknown>):
     const rec = data.items[id]
     if (!rec || issueKey(rec.issue) !== issueKey(item.issue)) return
     rec.lastStatus = typeof item.status === "string" ? item.status : rec.lastStatus
-    rec.mergedPrs = item["merged-pr"] === undefined ? rec.mergedPrs : String(item["merged-pr"])
-    rec.finalPr = item["feature-final-pr"] === undefined ? rec.finalPr : String(item["feature-final-pr"])
+    rec.mergedPrs = field(item["merged-pr"])
+    rec.finalPr = field(item["feature-final-pr"])
     save(repo, data, id, rec)
   })
 }

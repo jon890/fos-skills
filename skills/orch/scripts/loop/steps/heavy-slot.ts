@@ -16,11 +16,11 @@ import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { log, oneLine } from "./shared.ts"
 
-// 이 저장소의 워크트리 실경로. 읽지 못하면 빈 집합이라 맥 공용 폴더의 등록은 알리지 않는다
+// 이 저장소의 워크트리 실경로. 읽지 못하면 던진다. 빈 집합으로 두면 쥐고 있던 자리를 내놓은 것으로 보고, 다음 틱에 같은 자리를 다시 알린다
 function repoWorktrees(repo: string): Set<string> {
   const done = git(repo, ["worktree", "list", "--porcelain"])
+  if (done.code !== 0) throw new Error(`워크트리 목록을 읽지 못했다: ${oneLine(done.stderr)}`)
   const found = new Set<string>()
-  if (done.code !== 0) return found
   for (const line of done.stdout.split("\n")) {
     if (!line.startsWith("worktree ")) continue
     try {

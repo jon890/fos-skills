@@ -7,7 +7,8 @@
 // 구현에 쓰였는가(implementer): 그 터미널이나 워크트리의 띄우기 기록 가운데 하나가 대상 브랜치이거나, 그 워크트리나 작업 폴더가 지금 그 브랜치를 열고 있다.
 
 import { readdirSync, readFileSync } from "node:fs"
-import type { Assignee, VerificationCaller } from "../../core/verification.ts"
+import type { VerificationCaller } from "../../core/verification.ts"
+import type { Assignee } from "../../core/verifications.schema.ts"
 import { registeredRuns } from "../coordinator/loop.ts"
 import { findMain } from "../coordinator/main-coordinator.ts"
 import { callerRun, readRebindRun, runRebindCommand, runRebindTarget } from "../coordinator/main-guard.ts"

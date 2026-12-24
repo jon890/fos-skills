@@ -66,6 +66,9 @@ export function resolveSpace(): string | null {
   return name
 }
 
+// 명령의 대기 시간(ms). 0 이하는 기본값으로 본다. ego 프로세스는 여기에 5초를 더한 뒤 강제로 끝난다
+const waitMs = (timeout: bigint): number => Number(timeout > 0n ? timeout : READY_TIMEOUT_DEFAULT)
+
 // 쓸 프로필과 그것을 정한 자리를 함께 돌려준다.
 //
 // `(프로필, 출처)` 둘을 낸다. 넷을 이 순서로 본다.
@@ -163,7 +166,7 @@ export class EgoBackend extends Backend {
     let out: string
     try {
       // 내부 API 가 응답하지 않아도 실행한 ego 만 제한 시간에 종료한다.
-      const timeoutMs = Math.min(Number(waitTimeout > 0n ? waitTimeout : READY_TIMEOUT_DEFAULT) + 5000, Number.MAX_SAFE_INTEGER)
+      const timeoutMs = Math.min(waitMs(waitTimeout) + 5000, Number.MAX_SAFE_INTEGER)
       out = run([this.binary, "nodejs"], { stdinText: script, checkExit: true, timeoutMs })
     } catch (error) {
       if (!(error instanceof DriverError)) throw error
@@ -184,33 +187,26 @@ export class EgoBackend extends Backend {
       }
       throw error
     }
-    if (!out.includes(MARKER)) {
-      throw new DriverError("ego 스크립트가 끝까지 돌지 않았다. 브라우저 서비스에 붙지 못했을 수 있다.\n" + (pyStrip(out) || "(출력이 없다)"))
-    }
-    // out.rpartition(MARKER + "\n"): 표식 뒤에 줄바꿈이 없으면 나누지 못하고 전체가 반환값이다
+    // 표식 이름만 있는 출력은 ego 가 받은 스크립트를 오류에 되비춘 것이다. __out 은 표식 뒤에 줄바꿈을 쓴다
     const sep = `${MARKER}\n`
     const at = out.lastIndexOf(sep)
-    const head = at < 0 ? "" : out.slice(0, at)
-    let result = at < 0 ? out : out.slice(at + sep.length)
+    if (at < 0) {
+      throw new DriverError("ego 스크립트가 끝까지 돌지 않았다. 브라우저 서비스에 붙지 못했을 수 있다.\n" + (pyStrip(out) || "(출력이 없다)"))
+    }
+    const head = out.slice(0, at)
+    const rest = out.slice(at + sep.length)
+    // __out 은 늘 끝 표식까지 쓴다. 없으면 출력이 잘린 것이라 일부만 온 값을 성공으로 내지 않는다.
+    const end = rest.lastIndexOf(`\n${END_MARKER}`)
+    if (end < 0) throw new DriverError("ego 출력이 중간에 끊겼다. 조작은 이미 됐을 수 있으므로 화면을 확인한다.\n" + pyStrip(rest))
     // 끝 표식 뒤에 ego 가 붙인 글(공간 상태 줄, 업데이트 알림)은 반환값이 아니다. stderr 로 보낸다.
-    // 끝 표식이 없으면 예전처럼 표식 뒤 전체를 반환값으로 읽는다.
-    let tail = ""
-    const end = result.lastIndexOf(`\n${END_MARKER}`)
-    if (end >= 0) {
-      tail = pyStrip(result.slice(end + END_MARKER.length + 1))
-      result = result.slice(0, end)
-    }
-    // 끝 표식이 있으면 두 표식 사이는 모두 반환값이다. 페이지의 글에 알림 표식이 들어 있어도 자르지 않는다.
-    // 끝 표식이 없으면 알림은 반환값 뒤에 줄바꿈 없이 붙는다. 구분하지 않으면 grep -v 로 알림을 빼는 호출이
-    // 결과까지 잃는다. 반환값 앞에 붙은 알림도 함께 stderr 로 보낸다.
+    // 두 표식 사이는 모두 반환값이다. 페이지의 글에 알림 표식이 들어 있어도 자르지 않는다.
+    // 반환값 앞에 붙은 알림도 함께 stderr 로 보낸다.
     const notices: string[] = []
-    for (const part of end >= 0 ? [head] : [head, result]) {
-      if (part.includes(NOTICE)) notices.push(pyStrip(part.slice(part.indexOf(NOTICE))))
-    }
-    if (end < 0 && result.includes(NOTICE)) result = result.slice(0, result.indexOf(NOTICE))
+    if (head.includes(NOTICE)) notices.push(pyStrip(head.slice(head.indexOf(NOTICE))))
+    const tail = pyStrip(rest.slice(end + END_MARKER.length + 1))
     if (tail) notices.push(tail)
     if (notices.length) eprint(notices.join("\n"))
-    return result
+    return rest.slice(0, end)
   }
 
   // 핸들에서 TaskSpace 를 잡고 page 를 여는 스크립트 앞부분을 만든다
@@ -321,7 +317,13 @@ export class EgoBackend extends Backend {
         ;[want, source] = resolveProfile()
       }
       eprint(`reset 대상 프로필: ${pyTruthy(want) ? pyStrOf(want) : "(ego 의 기본 프로필)"} — ${source || "아무 호출자도 정하지 않았다"}`)
-      pick = "let refused = null;\n" + this.spaceJs(want, false)
+      // 프로필은 open 과 reset 이 따로 해석한다. open 에만 용도를 준 공간은 여기서 잡히지 않으므로 남았다고 알린다.
+      // 프로필을 인자로 준 호출은 환경변수를 바꿔도 같은 프로필에서 돌므로 공간 id 로 닫는 길을 알린다
+      pick =
+        "let refused = null;\n" +
+        this.spaceJs(want, false) +
+        "const others = spaces.filter((s) => s.ownership === 'agent' && s.profileId && s.profileId !== prof.id\n" +
+        "  && (s.name === base || numbered(s.name))).map((s) => [s.id, s.name, s.profileId]);\n"
     } else {
       // id 로 고르면 이름과 프로필 해석을 거치지 않는다. 사용자가 제어권을 가져간 공간과
       // 기본 공간은 닫지 않는다. 판정은 이 id 의 공간 하나를 보고 그 결과를 돌려준다.
@@ -347,7 +349,7 @@ export class EgoBackend extends Backend {
         "}\n" +
         "const res = task ? await task.finish({ keep }) : null;\n" +
         "__out(JSON.stringify({ space: task ? task.spaceId : null,\n" +
-        "  refused, res, closing }));\n",
+        `  refused, res, closing${spaceId === null ? ", others" : ""} }));\n`,
     )
     const result = loadJson(jsonResultLine(raw)) as Map<string, any>
     const refused = result.get("refused")
@@ -361,10 +363,18 @@ export class EgoBackend extends Backend {
     }
 
     const res = result.get("res") as Map<string, any> | null
+    const noteOthers = () => {
+      for (const [id, name, owner] of (result.get("others") ?? []) as [unknown, string, unknown][]) {
+        eprint(`공간 ${pyStrOf(id)} 는 닫지 않았다: "${name}" 은 다른 프로필(${pyStrOf(owner)})의 공간이다. 이 작업이 연 것이면 reset --space-id ${pyStrOf(id)} 로 닫는다`)
+      }
+    }
     if (res === null) {
       eprint("reset 대상 공간: (공간 없음)")
+      noteOthers()
       return null
     }
+    // 마지막 줄은 이 공간을 닫았는지 남겼는지다(help 의 계약). 다른 프로필 안내는 그 앞에 낸다
+    noteOthers()
     const space = pyStrOf(result.get("space"))
     eprint(`reset 대상 공간: ${space}`)
     const closed = new Set<string>(res.get("closedManagedLabels") || [])
@@ -386,9 +396,11 @@ export class EgoBackend extends Backend {
       const url = args[0]
       const timeout = args.length > 1 ? parsePyInt(args[1]) : READY_TIMEOUT_DEFAULT
       // 새 공간은 빈 p1 을 들고 시작하므로, 늘 newPage() 하면 그 p1 이 빈 채로 남는다 (실측).
-      // 빈 페이지가 있으면 그것을 쓰고 없을 때만 새로 만든다.
+      // 이 호출이 만든 공간에서만 그것을 쓴다. 이미 있던 공간의 빈 page 는 다른 호출이 about:blank 로 열었거나
+      // 주소를 옮기는 중인 것이라, 쓰면 두 호출이 같은 핸들을 받아 서로의 화면을 바꾼다.
       const [want, source] = resolveProfile()
       const body =
+        "const began = Date.now();\n" +
         this.spaceJs(want, true) +
         `const blank = ${jd(BLANK_URLS)};\n` +
         // p.url() 은 page.evaluate 를 거치므로 멈춘 page 에서 15초 뒤 던지고,
@@ -396,14 +408,33 @@ export class EgoBackend extends Backend {
         // evaluate 를 거치지 않는다. 빈 page 재사용은 편의이므로, 훑기가 실패하면
         // 새로 만든다.
         "let page = null;\n" +
-        "try {\n" +
+        "if (!mine) try {\n" +
         "  for (const t of await task.tabs()) {\n" +
         "    if (t.label && blank.includes(t.url)) { page = task.page(t.label); break; }\n" +
         "  }\n" +
         "} catch (e) { page = null; }\n" +
+        "const added = !page;\n" +
         "if (!page) page = await task.newPage();\n" +
-        `await page.goto(${jd(url)});\n` +
-        `await page.waitForLoadState('load', { timeout: ${timeout} });\n` +
+        "let timer;\n" +
+        "try {\n" +
+        // goto 와 로드 대기를 합치면 프로세스의 제한 시간을 넘길 수 있다. 강제로 끝나면 아래 정리가 돌지 않으므로 2초 먼저 그만둔다.
+        `  const limit = ${Math.min(waitMs(timeout) + 3000, 2 ** 31 - 1)};\n` +
+        "  const late = new Promise((_, reject) => {\n" +
+        "    timer = setTimeout(() => reject(new Error('open 이 ' + limit + 'ms 안에 끝나지 않았다')), Math.max(0, limit - (Date.now() - began)));\n" +
+        "  });\n" +
+        "  await Promise.race([late, (async () => {\n" +
+        `  await page.goto(${jd(url)});\n` +
+        `  await page.waitForLoadState('load', { timeout: ${timeout} });\n` +
+        "  })()]);\n" +
+        // 실패하면 부르는 쪽이 핸들을 받지 못하므로 여기서 만든 page 는 여기서 닫는다.
+        // 새 공간의 p1 은 닫지 않고 close 를 권하지도 않는다. 에이전트 page 를 다 닫으면 공간의 소유가 사용자로 넘어간다 (실측).
+        "} catch (e) {\n" +
+        "  let left = !added;\n" +
+        "  if (added) try { await page.close(); } catch (_) { left = true; }\n" +
+        "  if (!left) throw e;\n" +
+        "  throw new Error(((e && e.stack) || e) + '\\n열다 만 page 가 남았다: ' + task.spaceId + ':' + page.label\n" +
+        `    + (added ? '. close 로 닫는다' : ${jd(resolveSpace() === null ? ". 이 핸들에 nav 로 다시 연다" : ". 이 핸들에 nav 로 다시 열거나 reset 으로 공간을 닫는다")}));\n` +
+        "} finally { clearTimeout(timer); }\n" +
         "__out(task.spaceId + ':' + page.label + '\\t' + prof.id + '\\t' + prof.name\n" +
         "  + '\\t' + spaceName);\n"
       const stripped = pyStrip(this.run(body, timeout))

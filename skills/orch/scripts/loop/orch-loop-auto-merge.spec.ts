@@ -22,7 +22,7 @@ import { memoryLoopRepo, must, tickCall } from "../../tests/helpers/loop-tick.ts
 import { BOT, BOT_SETTING, receipt } from "../../tests/fixtures/codex-review.ts"
 import { choice, chooseOnce, cancel, putRecord, request } from "../../tests/fixtures/verification-events.ts"
 import { workSpec } from "../../tests/fixtures/verification-specs.ts"
-import type { VerificationEvent } from "../core/verification.ts"
+import type { VerificationEvent } from "../core/verifications.schema.ts"
 import { noticeHead } from "../../tests/helpers/notice-head.ts"
 
 const RUN = "run_t"

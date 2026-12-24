@@ -2,8 +2,8 @@
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { hasChoice, renderVerification } from "../../scripts/core/verification.ts"
-import type { VerificationEvent } from "../../scripts/core/verification.ts"
+import { hasChoice } from "../../scripts/core/verification.ts"
+import { renderVerification, type VerificationEvent } from "../../scripts/core/verifications.schema.ts"
 
 let sequence = 0
 const common = (pr: number | null) => ({ id: `event-${(sequence += 1)}`, at: "2026-12-01T00:00:00.000Z", pr })

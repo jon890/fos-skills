@@ -1194,6 +1194,8 @@ const verificationCarryOver: Form<VerificationCarryOver | null> = (raw) => {
   if (paths === null) return fail("비지 않은 glob 문자열이나 그 목록이어야 한다", "reverify_paths")
   // 저장소 최상위에서 시작하지 않는 경로는 어떤 파일과도 맞지 않아 지키려던 경로를 조용히 놓친다
   if (paths.some((glob) => /^(?:\/|\.\.?\/)/.test(glob))) return fail("저장소 최상위 기준 경로여야 한다. 앞의 /, ./, ../ 를 뗀다", "reverify_paths")
+  // git 이 주는 파일 이름에는 . 과 .. 조각이 없고 폴더는 / 로 나뉜다. 이런 경로도 어떤 파일과도 맞지 않는다
+  if (paths.some((glob) => /(?:^|\/)\.\.?(?:\/|$)|\\/.test(glob))) return fail("경로 조각 ., .. 과 백슬래시는 쓸 수 없다. git 이 보여 주는 파일 경로처럼 / 로 나눠 적는다", "reverify_paths")
   if (paths.some((glob) => glob !== glob.trim() || glob.startsWith("!") || /\/\/|[{}]/.test(glob)))
     return fail("앞뒤 공백, 앞의 !, 이어진 //, 중괄호는 쓸 수 없다. 쓸 수 있는 glob 은 **, *, ? 이고 여러 경로는 목록으로 나눠 적는다", "reverify_paths")
   const labels = raw.reverify_labels === undefined ? [] : listOf(raw.reverify_labels)

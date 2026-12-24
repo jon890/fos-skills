@@ -153,7 +153,7 @@ export type StepState = {
   ci?: Record<string, CiEntry>
   // 클라우드 PR 찾기가 낸다. 첫 CI 결과를 아직 알리지 않은 클라우드 작업의 PR 이다. CI 감시는 이 PR 의 실패를 CI-FAILED 로 알리지 않는다
   cloudFirst: Set<number>
-  // CI 감시가 규칙을 읽지 못해 이전 판정을 옮긴 PR
+  // CI 감시가 규칙이나 담당 범위를 읽지 못해 이전 판정을 옮긴 PR
   ciStale: Set<number>
   // CI 감시가 이번 틱에 판정한 PR 마다 읽은 필수 체크 이름. 자동 머지가 그 틱의 롤업을 같은 이름으로 판단한다.
   // 열린 PR 을 읽지 못했거나 감시가 실패한 틱은 없다

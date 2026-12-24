@@ -1,5 +1,6 @@
 // Codex worker 의 토큰 판독. 각 Codex 홈의 sessions/<날짜>/rollout-*.jsonl 가운데 session_meta.cwd 가 워크트리이고 기간 안에 시작한
 // rollout 마다 until 앞 마지막 누적값(total_token_usage)을 더한다. 입력은 캐시 읽기를 뺀 값으로 맞추고 캐시 쓰기는 0 이다.
+// Codex 는 context window 를 넘기면 누적값을 0 으로 되돌리고 다시 쌓는다. 그때는 되돌리기 전 값에 그 뒤 값을 더한다.
 // 모델별 토큰은 turn_context 의 model 을 따라 누적값의 늘어난 몫을 나눈다. 하위 에이전트 rollout(session_meta.source 가 객체)의 모델은
 // models 에 넣지 않는다.
 // 홈은 CODEX_HOME, ~/.codex, Orca Codex 계정의 home 이다. 이 홈들의 sessions 가 같은 실제 폴더를 가리킬 수 있어
@@ -60,15 +61,22 @@ function parseRollout(text: string) {
   return { cwd: resolve(cwd), start, sub: typeof meta.payload.source === "object" && meta.payload.source !== null, turns }
 }
 
+type Counts = Pick<Tokens, "input" | "output" | "cache_read">
+// Codex 가 누적값을 되돌린 사건인가. 되돌린 값은 늘 0 이다. 0 이 아닌 값으로 준 것은 두 프로세스가 한 rollout 에 번갈아 쓴 것일 수 있어 되돌린 것으로 보지 않는다
+export const codexRestarted = (now: Counts): boolean => !now.input && !now.output && !now.cache_read
+
 export function codexUsage(w: Window, readFile: SessionFileReader = readSessionFile): SessionUsage | null {
   const spent: UsageTurn[] = []
   const read = new Set<string>()
   const worktree = resolve(w.worktree)
   // 날짜 폴더 기준이 UTC 인지 로컬인지 알 수 없어 하루 앞뒤도 본다.
   const days = new Set<string>()
+  const addDay = (t: number) => days.add(new Date(t).toISOString().slice(0, 10).split("-").join("/"))
   for (let t = w.from - 86400_000; t <= Math.min(w.until, Date.now()) + 86400_000; t += 86400_000) {
-    days.add(new Date(t).toISOString().slice(0, 10).split("-").join("/"))
+    addDay(t)
   }
+  // 하루씩 더하면 시각에 따라 끝 날짜의 다음 날에 닿지 못한다
+  addDay(Math.min(w.until, Date.now()) + 86400_000)
   for (const home of codexHomes())
     for (const day of days) {
       const dir = join(home, "sessions", day)
@@ -93,6 +101,7 @@ export function codexUsage(w: Window, readFile: SessionFileReader = readSessionF
         for (const turn of rollout.turns) {
           if (!(turn.at < w.until)) continue
           const now = { input: turn.tokens.input ?? 0, output: turn.tokens.output ?? 0, cache_read: turn.tokens.cache_read ?? 0 }
+          if (codexRestarted(now)) before = { input: 0, output: 0, cache_read: 0 }
           spent.push({
             model: turn.model,
             sub: rollout.sub,

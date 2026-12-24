@@ -158,6 +158,7 @@ import {
   opArgs,
   prMergeOps,
   rewriteFirst,
+  stepPrs,
   withAutoOps,
 } from "../lib/board/board-ops.ts"
 import type { BoardSettings } from "../lib/board/milestones.ts"
@@ -176,7 +177,6 @@ import { find, normalizeItem, type BoardOp, type Fields, type Item } from "../..
 import { createHash } from "node:crypto"
 import { pathOf } from "../lib/paths.ts"
 import { waitTimeMs } from "../core/step-ready.ts"
-import { withoutEvidence } from "../core/evidence.ts"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
 import { stageTag, parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { emit, short } from "../lib/output.ts"
@@ -318,7 +318,7 @@ export const CLOSE_RULES = {
   workerSteps: ["prWork", "step"],
   // 기능 단계의 보고와 머지
   feature: ["featureStage"],
-  // 이미 반영한 머지의 배포 성공
+  // 이미 반영한 머지의 배포 성공. 이 저장소의 열린 PR 이 남았으면 배포를 보지 않아 이 갈래에 오지 않는다
   deployed: ["doneAfter"],
   // 이미 반영한 머지. 배포를 기다리지 않는다
   reflected: ["openPr", "foreignPr", "note", "worker", "doneAfter", "reopened"],
@@ -387,11 +387,6 @@ function judge(repo: string, num: string, rules: LastPrRules | null, taskRef: un
   return judgeLastPr(repo, { number: num, title, branch, head, taskRef: typeof taskRef === "string" && taskRef ? taskRef : null }, rules)
 }
 
-// 단계 글이 가리키는 PR 번호(#N). 근거 괄호 안의 번호는 뺀다
-function stepPrs(step: BoardStep): string[] {
-  return [...new Set([...withoutEvidence(step.text).matchAll(/#([1-9]\d*)(?!\d)/g)].map((m) => m[1]))]
-}
-
 // 다른 저장소 줄에만 연결된 PR 번호. 이 저장소에서 조회하지 않는다
 function foreignPrsOf(rows: WorkerRow[], foreign: (row: WorkerRow) => boolean): Set<string> {
   const local = new Set(rows.filter((row) => !foreign(row)).flatMap((row) => [...prNumbers(row.pr)]))
@@ -404,8 +399,8 @@ function foreignPrsOf(rows: WorkerRow[], foreign: (row: WorkerRow) => boolean): 
 }
 
 // 끝나지 않았는데 머지된 PR 번호(#N)를 가리키는 단계. 이 틱의 명령이 끝낼 단계, stages 가 가리키는 사건 단계,
-// 사건 꼬리표나 자동 진행 표시가 있는 단계는 따로 끝나므로 뺀다
-function staleSteps(item: Record<string, unknown>, id: string, commands: BoardOp[], stateFor: (pr: unknown) => string | null): { number: number; pr: string; text: string }[] {
+// 사건 꼬리표나 자동 진행 표시가 있는 단계는 따로 끝나므로 뺀다. 다른 저장소의 PR(foreign)은 이 저장소에서 조회하지 않는다
+function staleSteps(item: Record<string, unknown>, id: string, commands: BoardOp[], stateFor: (pr: unknown) => string | null, foreign: Set<string>): { number: number; pr: string; text: string }[] {
   if (!/#\d/.test(JSON.stringify([item.details, item.next]))) return []
   const steps = itemSteps(item)
   const scheduled = new Set(stepNumbers(commands, id))
@@ -415,7 +410,7 @@ function staleSteps(item: Record<string, unknown>, id: string, commands: BoardOp
   for (const step of steps) {
     if (step.done || scheduled.has(step.number) || events.has(step.number)) continue
     if (stageTag(step.text) !== null || parseEventTag(step.text) || parseStepMark(step.text)?.mark) continue
-    const pr = stepPrs(step).find((num) => known.has(num) || stateFor(num) === "MERGED")
+    const pr = stepPrs(step).find((num) => known.has(num) || (!foreign.has(num) && stateFor(num) === "MERGED"))
     if (pr) found.push({ number: step.number, pr, text: step.text })
   }
   return found
@@ -916,6 +911,11 @@ export function main(argv: string[]): number {
       for (const step of tagged.filter((step) => !step.done)) {
         const tag = parseEventTag(step.text)!
         if (tag.event === "release") continue
+        // 다른 저장소의 PR 은 그 저장소의 동기화가 끝낸다. 이 저장소의 같은 번호는 다른 PR 이다
+        if (foreignPrs.has(tag.pr)) {
+          brief(`BOARD ${id} event-skipped ${step.number} PR #${tag.pr} ${tag.event}: 다른 저장소의 PR`)
+          continue
+        }
         if (tag.event === "merge" && prNumbers(item["auto-undone"]).has(tag.pr)) {
           brief(`BOARD ${id} event-skipped ${step.number} PR #${tag.pr} merge: 되돌린 PR`)
           continue
@@ -1004,14 +1004,19 @@ export function main(argv: string[]): number {
       const states = new Map(numbers.map((one) => [one, stateFor(one)] as const))
       const reflectedNow = reflectedPrs(item)
       const pending = numbers.filter((one) => !reflectedNow.has(one) && states.get(one) === "MERGED")
-      // 반영할 PR: 머지됐고 아직 반영하지 않은 가장 작은 번호, 없으면 이미 반영한 마지막 PR(배포 대기), 없으면 첫 PR
+      // 반영할 PR: 머지됐고 아직 반영하지 않은 가장 작은 번호, 없으면 이미 반영한 마지막 PR(배포 대기), 없으면 첫 PR.
+      // 반영한 PR 이 여럿이면 merged-pr 칸에 마지막으로 적힌 것이다. 번호가 작은 앞 PR 의 배포로 닫지 않는다
       // PR 줄이 있는 항목에서 어느 줄에도 걸리지 않은 머지 PR 은 반영할 PR 로 고르지 않는다. 걸린 PR 이 뒤에 있으면 그 머지가 매 틱 밀린다
       const unlinkedMerged = hasPrRows(item) ? pending.filter((one) => !hasFeaturePr(item, one)) : []
       const reflectable = pending.filter((one) => !unlinkedMerged.includes(one))
       // 그 밖의 항목은 머지 없이 닫힌 PR 을 건너뛴 첫 PR 을 본다. 닫힌 PR 이 앞에 있어도 뒤 PR 의 상태를 놓치지 않는다
       const num =
         numbers.length > 0
-          ? (reflectable[0] ?? pending[0] ?? numbers.find((one) => reflectedNow.has(one) && states.get(one) === "MERGED") ?? numbers[0])
+          ? (reflectable[0] ??
+            pending[0] ??
+            [...prNumbers(item["merged-pr"])].reverse().find((one) => numbers.includes(one) && states.get(one) === "MERGED") ??
+            numbers.find((one) => reflectedNow.has(one) && states.get(one) === "MERGED") ??
+            numbers[0])
           : (ownNumbers.find((one) => stateFor(one) !== "CLOSED") ?? ownNumbers[0] ?? "")
       const state = numbers.length > 0 ? (states.get(num) ?? null) : stateFor(num)
       const unreadable = numbers.some((one) => states.get(one) === null)
@@ -1085,7 +1090,8 @@ export function main(argv: string[]): number {
           // 이미 반영한 PR 이다. 배포가 남았으면 배포만 보고, 아니면 단계가 모두 끝났을 때만 항목을 닫는다.
           // 머지 틱에 시각 wait 를 먼저 닫아도 advanceSteps 는 원본 단계를 보므로, 그 틱에는 항목을 닫지 않고 다음 틱에 닫는다.
           const releaseWait = (step: BoardStep) => mergeWaitStep(step, num)
-          if (deployPending() && q.deploymentFor(num, deploy as { workflow: string; branch: string }) === "success") {
+          // 배포를 기다리는 동안 이은 후속 PR 이 열려 있으면 아직 마지막 PR 이 아니다. 배포 단계는 마지막으로 머지된 PR 의 배포로 끝낸다
+          if (deployPending() && openNumbers.length === 0 && q.deploymentFor(num, deploy as { workflow: string; branch: string }) === "success") {
             const got = advanceOps(id, steps, own, "deploy", { last: foreignPending.length === 0, doneAfter, kinds, releaseWait })
             after.push(...aroundClose(got).steps)
             bases.push({ by: "deployed", left: { doneAfter: !got.done } })
@@ -1226,7 +1232,7 @@ export function main(argv: string[]): number {
     }
     let staleNotice: Decision["notice"] = null
     if (!hold && !closable() && !review && item.status !== "done") {
-      const stale = staleSteps(item, id, [...cmds, ...after], stateFor)
+      const stale = staleSteps(item, id, [...cmds, ...after], stateFor, foreignPrs)
       // 같은 항목·단계·PR·글은 한 번만 알린다. 해결돼 목록에서 빠지면 기록도 지워 다시 생기면 알린다
       const seen = notified[id] ?? {}
       const next: Record<string, string> = {}

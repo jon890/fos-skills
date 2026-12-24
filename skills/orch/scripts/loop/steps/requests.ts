@@ -23,6 +23,7 @@ import {
   requestNotice,
   markAckNoticed,
   retryDelivery,
+  type RequestRecord,
 } from "../../lib/coordinator/requests.ts"
 import { publicTick } from "../../lib/records/knowledge-public-review.ts"
 import { localDate } from "../../lib/records/study.ts"
@@ -33,49 +34,60 @@ import { log, oneLine } from "./shared.ts"
 
 // 한 저장소의 요청 기록을 돈다. 맡은 저장소(설정 pipeline.main_repos)의 기록도 같은 길로 돈다
 // mine 이 있으면 그 판정이 참인 기록만 돈다(맡은 저장소에서 다른 메인에게 간 요청을 건드리지 않는다)
+// 기록 하나가 예외로 끝나도 뒤 기록을 이어서 보고, 이유를 모아 끝에 던진다
 function sweepRepo(ctx: StepContext, repo: string, now: number, mine?: (toRun: string) => boolean): void {
-  for (let record of listRequests(repo)) {
-    if (record.delivery_id !== undefined && record.repo !== repo) continue
-    if (mine && !mine(record.to_run)) continue
-    if (hasPendingDelivery(record)) {
-      try {
-        const result = retryDelivery(repo, record.number, ctx.primary)
-        for (const line of boardLines(result.boards)) log(line)
-        if (result.error) log(`NOTICE-FAIL ${record.id} ${oneLine(result.error)}`)
-        if (!result.record) continue
-        record = result.record
-      } catch (e) {
-        log(`REQUEST-RETRY-FAIL ${record.id} ${oneLine(e)}`)
-        continue
-      }
+  const failures: string[] = []
+  for (const record of listRequests(repo)) {
+    try {
+      sweepRequest(ctx, repo, now, record, mine)
+    } catch (e) {
+      failures.push(`${record.id}: ${oneLine(e)}`)
     }
-    // 공개 지식 요청은 원문을 넣은 알림, 보드, 자동 완료 없이 publicTick 이 맡는다
-    if (isPublicRequest(record)) continue
-    if (record.delivery_id === undefined && record.pending_done && !isClosed(record.state)) {
-      const done = answerRequest(repo, record.number, "done", record.pending_done.reason, ctx.primary, new Date(now).toISOString(), { knowledge: { mode: "auto" } })
-      log(done.ok ? `REQUEST-DONE ${record.id} to=${done.target}` : `REQUEST-DONE-FAIL ${record.id} ${done.line}`)
-      continue
-    }
-    if (record.delivery_state === "pending") continue
-    if (record.delivery_id !== undefined && record.from.run === null) continue
-    if (!ackOverdue(record.state, record.created_at, record.ack_notice_at, now, ctx.requestAckSec)) continue
-    const target = replyRunOf(record)
-    if (target === null) {
-      // 보낸 세션에 Run 이 없으면 알릴 곳이 없다. 다음 틱에 다시 계산하지 않도록 알린 것으로 표시한다
-      markAckNoticed(repo, record.number, new Date(now).toISOString())
-      log(`REQUEST-NO-ACK ${record.id} to=- 보낸 세션에 Run 이 없어 알리지 않는다`)
-      continue
-    }
-    const minutes = Math.floor((now - Date.parse(record.created_at)) / 60_000)
-    const text = `${repoName(record.repo)} 에 보낸 ${requestName(record)}이 ${minutes}분째 받음·보류·거절 답이 없다. 받은 당시 메인 Run: ${record.to_run}. 다시 보낼지 정한다`
-    const sent = requestNotice(target, "REQUEST-NO-ACK", record, text)
-    if (!sent.ok) {
-      log(`NOTICE-FAIL REQUEST-NO-ACK ${record.id} ${oneLine(sent.error)}`)
-      continue
-    }
-    markAckNoticed(repo, record.number, new Date(now).toISOString())
-    log(`REQUEST-NO-ACK ${record.id} to=${target}`)
   }
+  if (failures.length) throw new Error(failures.join("; "))
+}
+
+function sweepRequest(ctx: StepContext, repo: string, now: number, record: RequestRecord, mine?: (toRun: string) => boolean): void {
+  if (record.delivery_id !== undefined && record.repo !== repo) return
+  if (mine && !mine(record.to_run)) return
+  if (hasPendingDelivery(record)) {
+    try {
+      const result = retryDelivery(repo, record.number, ctx.primary)
+      for (const line of boardLines(result.boards)) log(line)
+      if (result.error) log(`NOTICE-FAIL ${record.id} ${oneLine(result.error)}`)
+      if (!result.record) return
+      record = result.record
+    } catch (e) {
+      log(`REQUEST-RETRY-FAIL ${record.id} ${oneLine(e)}`)
+      return
+    }
+  }
+  // 공개 지식 요청은 원문을 넣은 알림, 보드, 자동 완료 없이 publicTick 이 맡는다
+  if (isPublicRequest(record)) return
+  if (record.delivery_id === undefined && record.pending_done && !isClosed(record.state)) {
+    const done = answerRequest(repo, record.number, "done", record.pending_done.reason, ctx.primary, new Date(now).toISOString(), { knowledge: { mode: "auto" } })
+    log(done.ok ? `REQUEST-DONE ${record.id} to=${done.target}` : `REQUEST-DONE-FAIL ${record.id} ${done.line}`)
+    return
+  }
+  if (record.delivery_state === "pending") return
+  if (record.delivery_id !== undefined && record.from.run === null) return
+  if (!ackOverdue(record.state, record.created_at, record.ack_notice_at, now, ctx.requestAckSec)) return
+  const target = replyRunOf(record)
+  if (target === null) {
+    // 보낸 세션에 Run 이 없으면 알릴 곳이 없다. 다음 틱에 다시 계산하지 않도록 알린 것으로 표시한다
+    markAckNoticed(repo, record.number, new Date(now).toISOString())
+    log(`REQUEST-NO-ACK ${record.id} to=- 보낸 세션에 Run 이 없어 알리지 않는다`)
+    return
+  }
+  const minutes = Math.floor((now - Date.parse(record.created_at)) / 60_000)
+  const text = `${repoName(record.repo)} 에 보낸 ${requestName(record)}이 ${minutes}분째 받음·보류·거절 답이 없다. 받은 당시 메인 Run: ${record.to_run}. 다시 보낼지 정한다`
+  const sent = requestNotice(target, "REQUEST-NO-ACK", record, text)
+  if (!sent.ok) {
+    log(`NOTICE-FAIL REQUEST-NO-ACK ${record.id} ${oneLine(sent.error)}`)
+    return
+  }
+  markAckNoticed(repo, record.number, new Date(now).toISOString())
+  log(`REQUEST-NO-ACK ${record.id} to=${target}`)
 }
 
 export async function notifyUnacked(ctx: StepContext, _state: StepState): Promise<StepResult> {

@@ -736,16 +736,24 @@ export function defaultMilestones(repo: string): { details: string[]; stages: st
 
 // 단계가 하나도 없는 항목(단계 줄, PR 줄, 진행률 모두 없음)에 기본 단계를 넣는다. 있으면 바꾸지 않는다
 export function seedDefaultSteps(repo: string, file: string, id: string): void {
-  const item = readBoard(file).find((row) => row.id === id) as Record<string, unknown> | undefined
-  if (!item || item.status === "done" || item.progress || prRowsOf(item).length > 0 || itemSteps(item).length > 0) return
+  const bare = (items: Record<string, unknown>[]) => {
+    const item = items.find((row) => row.id === id)
+    return !item || item.status === "done" || item.progress || prRowsOf(item).length > 0 || itemSteps(item).length > 0 ? null : item
+  }
+  if (!bare(readBoard(file) as Record<string, unknown>[])) return
   const seed = defaultMilestones(repo)
   if (!seed) return
-  const had = Array.isArray(item.details)
-    ? (item.details as BoardDetail[])
-    : String(item.details || "")
-        .split("\n")
-        .filter(Boolean)
-  const done = writeBoard(file, [{ kind: "set", id, fields: seed.stages ? { stages: seed.stages } : {}, detail: detailLines([...had, ...seed.details]) }])
+  // 줄을 통째로 저장하므로, 읽은 뒤 다른 명령이 더한 줄이 지워지지 않게 잠금 안에서 받은 항목으로 다시 정한다
+  const done = writeBoard(file, (fresh) => {
+    const item = bare(fresh.items)
+    if (!item) return []
+    const had = Array.isArray(item.details)
+      ? (item.details as BoardDetail[])
+      : String(item.details || "")
+          .split("\n")
+          .filter(Boolean)
+    return [{ kind: "set", id, fields: seed.stages ? { stages: seed.stages } : {}, detail: detailLines([...had, ...seed.details]) }]
+  })
   if (done.code !== 0) process.stderr.write(`보드: 기본 단계를 넣지 못했다: ${done.stderr.trim()}\n`)
 }
 

@@ -34,14 +34,13 @@ import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { repoIdOf } from "../scripts/lib/multi-mac/session-repo.ts"
 import { shellCall } from "../scripts/core/shell-args.ts"
-import { directRun, hookInvocation } from "./shell-text.ts"
+import { directRun, heredocBody, hookInvocation, type Heredoc } from "./shell-text.ts"
 
 // text 는 따옴표를 푼 낱말, shown 은 정규식에 댈 글, start 는 원문의 자리다
 type Word = { start: number; text: string; shown: string }
 // scope 는 괄호나 명령 치환 하나다. cd 는 그 안에서만 이어진다
 // detached 는 파이프에 물렸거나 `&` 로 띄운 명령이다. 서브셸에서 돌아 cd 가 뒤 명령에 남지 않는다
 type Command = { words: Word[]; scope: number; detached: boolean }
-type Heredoc = { end: string; tabs: boolean }
 
 const BLANK = /[ \t\r]/
 const REDIRECT = /(?:&>>?|<<<|<<-?|<>|<&|>&|>>|>\||<|>)/y
@@ -107,9 +106,9 @@ export class Lexer {
       else if (char === "\n") {
         end()
         this.at++
-        this.skipHeredocs()
+        this.skipHeredocs(close)
       } else if (char === "#") this.skipTo("\n")
-      else if (char === "(" && (this.src[this.at + 1] === "(" || this.src[this.at - 1] === "=")) this.balanced("(", ")")
+      else if (char === "(" && (this.src[this.at + 1] === "(" || this.src[this.at - 1] === "=")) this.balanced("(", ")", scope)
       else if (words.length > 0 && this.src.startsWith("()", this.at)) {
         // 함수 정의다. 이름을 버리고 본문을 명령으로 읽는다
         words = []
@@ -126,7 +125,7 @@ export class Lexer {
         const word = this.word(scope)
         // 바로 뒤에 리다이렉션이 붙은 숫자는 인자가 아니라 파일 기술자 번호다
         const descriptor = /^\d+$/.test(word.text) && /[<>]/.test(this.src[this.at] ?? "")
-        if (redirect === "<<" || redirect === "<<-") this.heredocs.push({ end: word.text, tabs: redirect === "<<-" })
+        if (redirect === "<<" || redirect === "<<-") this.heredocs.push({ end: word.text, tabs: redirect === "<<-", live: !/['"\\]/.test(this.src.slice(word.start, this.at)) })
         else if (redirect === null && !descriptor) words.push(word)
         redirect = null
       }
@@ -200,23 +199,23 @@ export class Lexer {
         const next = this.src[this.at + 1] ?? ""
         text += next === "\n" ? "" : /["\\$`]/.test(next) ? next : `\\${next}`
         this.at += 2
-      } else if (!this.substitution(scope, (part) => (text += part))) text += this.src[this.at++]
+      } else if (!this.substitution(scope, (part) => (text += part), true)) text += this.src[this.at++]
     }
     this.at++
     return text
   }
 
   // `$( )`, 백틱, `<( )` 안의 명령도 모은다. 그 자리의 값은 알 수 없어 원문을 두고, 정규식에는 `_` 로 보인다
-  private substitution(scope: number, add: (part: string, seen: string) => void): boolean {
+  private substitution(scope: number, add: (part: string, seen: string) => void, quoted = false): boolean {
     const start = this.at
     const rest = this.src.slice(start, start + 3)
     if (rest === "$((") {
       // `$((1<<2))` 의 `<<` 는 heredoc 이 아니다
       this.at++
-      this.balanced("(", ")")
+      this.balanced("(", ")", scope, quoted)
     } else if (rest.startsWith("${")) {
       this.at++
-      this.balanced("{", "}")
+      this.balanced("{", "}", scope, quoted)
     } else if (/^[$<>]\(/.test(rest)) {
       this.at += 2
       this.list(")", this.parents.size, scope)
@@ -230,15 +229,24 @@ export class Lexer {
     return true
   }
 
-  private balanced(open: string, close: string): void {
+  // 따옴표, 명령 치환, 배열의 주석에 든 괄호는 세지 않는다. 큰따옴표 안(quoted)에서는 작은따옴표가 글자다
+  private balanced(open: string, close: string, scope: number, quoted = false): void {
     let depth = 0
     do {
       const char = this.src[this.at]
       if (char === undefined) throw new Unclosed()
-      if (char === "\\") this.at++
-      else if (char === open) depth++
-      else if (char === close) depth--
-      this.at++
+      if (char === "\\") this.at += 2
+      else if (char === '"') {
+        this.at++
+        this.double(scope)
+      } else if (!quoted && (char === "'" || this.src.startsWith("$'", this.at))) this.single(char === "$")
+      else if (!quoted && open === "(" && char === "#" && /[\s(]/.test(this.src[this.at - 1] ?? "")) this.skipTo("\n")
+      else if ((char === "$" || char === "`") && this.substitution(scope, () => {}, quoted)) continue
+      else {
+        if (char === open) depth++
+        else if (char === close) depth--
+        this.at++
+      }
     } while (depth > 0)
   }
 
@@ -247,15 +255,8 @@ export class Lexer {
     this.at = found < 0 ? this.src.length : found
   }
 
-  private skipHeredocs(): void {
-    for (const { end, tabs } of this.heredocs.splice(0)) {
-      while (this.at < this.src.length) {
-        const from = this.at
-        this.skipTo("\n")
-        const line = this.src.slice(from, this.at++)
-        if ((tabs ? line.replace(/^\t+/, "") : line) === end) break
-      }
-    }
+  private skipHeredocs(close: string | null): void {
+    for (const heredoc of this.heredocs.splice(0)) this.at = heredocBody(this.src, this.at, heredoc, close).next
   }
 }
 

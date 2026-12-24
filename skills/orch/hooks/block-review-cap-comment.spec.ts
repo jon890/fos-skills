@@ -119,6 +119,41 @@ test("요청 댓글은 본문 전체나 한 줄이 같을 때만 맞고 명령�
   assert.equal(variable[0].uncertain, true)
 })
 
+test("제어문과 괄호로 감싼 댓글, 공백이 든 대입, 이스케이프와 heredoc 본문도 읽는다", (t) => {
+  const cwd = tempDir("review-cap-hook-", t)
+  mkdirSync(join(cwd, "repo"))
+  const posts = (command: string) => reviewCommentPosts(command, cwd)
+  const plain = `gh pr comment 12 --body '${REQUEST}'`
+  for (const command of [
+    `if ${plain}; then echo ok; fi`,
+    `x=$(${plain})`,
+    `(${plain})`,
+    `{ ${plain}; }`,
+    `GH_TOKEN="a b" ${plain}`,
+    `GH_TOKEN=$(token) ${plain}`,
+    `# don't\n${plain}`,
+    `gh pr comment 12 --body "$(cat <<'EOF'\n${REQUEST}\nEOF\n)"`,
+  ])
+    assert.deepEqual(
+      posts(command).map((post) => ({ pr: post.pr, bodies: post.bodies, uncertain: post.uncertain })),
+      [{ pr: "12", bodies: [REQUEST], uncertain: false }],
+      command,
+    )
+  assert.deepEqual(
+    posts(`gh pr comment 12 --body "${REQUEST}\n\\"a\\" \\\`b\\\` \\$c"`).map((post) => post.bodies),
+    [[`${REQUEST}\n"a" \`b\` $c`]],
+  )
+  assert.deepEqual(
+    posts(`gh pr comment 12 --body "$(cat <<'EOF'\n${REQUEST}\nit's\nEOF\n)"`).map((post) => post.bodies),
+    [[`${REQUEST}\nit's`]],
+  )
+  // 괄호 안의 cd 는 뒤 명령의 폴더를 바꾸지 않는다
+  assert.deepEqual(
+    posts(`(cd repo && ls); ${plain}`).map((post) => post.cwd),
+    [cwd],
+  )
+})
+
 test("재리뷰 상한 댓글 훅이 Bash 규칙 목록에 있다", () => {
   assert.ok(BASH_RULES.some((rule) => rule.file === "block-review-cap-comment.ts"))
 })

@@ -18,8 +18,8 @@ const inRepo = <T>(action: () => T): T => withRun((argv, opts = {}) => repoGit(r
 const lockRelaunch = (at: string, dispatch: string) => inRepo(() => hold.lockRelaunch(at, dispatch))
 const unlockRelaunch = (at: string, dispatch: string) => inRepo(() => hold.unlockRelaunch(at, dispatch))
 
-const DEAD = 999_999
-const OTHER = 4_242
+const DEAD = 99_999_999
+const OTHER = 900_004_242
 const gone = () => Object.assign(new Error("ESRCH"), { code: "ESRCH" })
 
 let repo: string, dir: string, lock: string

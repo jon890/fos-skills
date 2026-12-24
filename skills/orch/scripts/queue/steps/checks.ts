@@ -15,6 +15,7 @@ import {
   supersedeCancelled,
 } from "../../core/checks.ts"
 import { reviewCheckName } from "../../core/merge-readiness.ts"
+import { VERIFICATION_COMMANDS } from "../../core/verification.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { queuePollSeconds } from "../../lib/github/gh-budget.ts"
 import { GhRateLimit, readHeadRuns, ruleChecks } from "../../lib/github/gh.ts"
@@ -370,6 +371,10 @@ const NO_CHECKS = "PR 에 CI 체크가 하나도 없다."
 const NO_CHECKS_HINT = " CI 가 없는 저장소면 queue.allow_no_checks 를 켠다"
 const NO_CHECKS_STOP_HINT = NO_CHECKS_HINT + ". 방금 push 해 CI 가 아직 붙지 않았으면 체크가 나타난 뒤 다시 건다"
 export const NO_CHECKS_STOP = NO_CHECKS + NO_CHECKS_STOP_HINT
+// allow_no_checks 를 켰는데도 체크를 기다린 HEAD(state.carryHeads)의 다음 할 일. 설정을 켜라는 안내는 맞지 않는다.
+// 뒤에 다른 이유가 `; ` 로 이어질 수 있어 `다음:` 을 쓰지 않는다
+const carryChecksHint = (n: string) =>
+  ` 기준 브랜치를 합친 HEAD 에서 앞 검증을 이어 쓰려면 queue.allow_no_checks 를 켰어도 CI 통과가 필요하다. 이 HEAD 에서 CI 를 돌린 뒤 다시 걸거나 \`${VERIFICATION_COMMANDS.request(n)}\` 로 다시 검증받는다`
 
 const STUCK_QUEUE_MINUTES = 5
 
@@ -461,7 +466,7 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
       throw missingCheckStop(state, true, NO_CHECKS, NO_CHECKS_STOP_HINT)
     }
     if (pending === 0 && missingLimit > 0 && idle >= missingLimit && waitingForFirst) {
-      throw missingCheckStop(state, true, `진행 중인 체크가 없는데 CI 체크가 ${state.o.missingTimeout}분째 하나도 나타나지 않는다.`, NO_CHECKS_HINT)
+      throw missingCheckStop(state, true, `진행 중인 체크가 없는데 CI 체크가 ${state.o.missingTimeout}분째 하나도 나타나지 않는다.`, state.allowNoChecks ? carryChecksHint(n) : NO_CHECKS_HINT)
     }
     if (waited >= limit) {
       if (waitingForFirst) throw missingCheckStop(state, true, `체크 대기 ${timeout}분 초과(CI 체크가 하나도 없다)`)

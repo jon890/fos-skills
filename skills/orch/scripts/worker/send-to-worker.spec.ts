@@ -35,7 +35,7 @@ import { CLAUDE_LIMIT_QUOTED, CLAUDE_RECOVERED, CODEX_APPROVAL, CODEX_LIMIT_QUOT
 import { assign, pass, putRecord, recordEvents, recordFile, request, stopped } from "../../tests/fixtures/verification-events.ts"
 import { verifySpec, workSpec } from "../../tests/fixtures/verification-specs.ts"
 import { verificationState } from "../core/verification.ts"
-import type { VerificationEvent } from "../core/verification.ts"
+import type { VerificationEvent } from "../core/verifications.schema.ts"
 import { cliMain, sendToWorker, withInherit } from "./send-to-worker.ts"
 import { splitNext } from "../lib/help/next.ts"
 import { readOrcaArgs } from "../../tests/fixtures/orca-args.ts"

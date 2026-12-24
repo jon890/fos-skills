@@ -13,6 +13,7 @@ import { parseLimitCycles, type LimitCycle, type LimitCycles } from "./limit-cyc
 
 const FILE = "limit-cycles.json"
 const HOUR = 3600_000
+const RESET_JITTER = 60_000
 
 export const limitId = (window: { label: string; limit?: string }): string => (window.limit ? `${window.limit} ${window.label}` : window.label)
 export const roundedReset = (resetsAt: number): number => Math.round(resetsAt / HOUR) * HOUR
@@ -30,7 +31,10 @@ export function mergeReadings(cycles: LimitCycles, readings: LimitReading[]): Li
     for (const window of reading.windows) {
       if (window.used === null || !Number.isFinite(window.used) || window.resetsAt === null || !Number.isFinite(window.resetsAt)) continue
       const limit = limitId(window)
-      const key = cycleKey(reading.provider, reading.account, limit, window.resetsAt)
+      const { provider, account } = reading
+      // 초기화 시각은 읽을 때마다 몇 초씩 달라, 반올림 경계 근처면 같은 주기가 이웃 시각에 이미 있을 수 있다
+      const keys = [0, -RESET_JITTER, RESET_JITTER].map((jitter) => cycleKey(provider, account, limit, window.resetsAt! + jitter))
+      const key = keys.find((known) => next[known]) ?? keys[0]
       const at = new Date(reading.at).toISOString()
       const old = next[key]
       next[key] = old
