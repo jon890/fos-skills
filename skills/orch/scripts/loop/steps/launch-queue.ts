@@ -12,7 +12,7 @@
 // 클라우드 먼저    표시한 항목(lib/cloud/dispatch.ts)은 맥의 자리와 상관없이 맥 재시도보다 먼저 클라우드에서 시작한다. 시작하지 못한 항목은 같은 틱의 맥 재시도가 띄운다.
 //                  아직 클라우드에서 시도하지 않은 항목(cloudFirst)은 맥 재시도가 건너뛴다. 클라우드 시작이 예외로 끝나도 나머지 항목의 맥 재시도는 한다.
 // 클라우드에서만    cloudOnly 항목은 맥 재시도가 보지 않는다. 기다려도 풀리지 않거나 시작을 되풀이해 실패한 항목은 클라우드 시작이 결과를 붙이고, 같은 틱에 한 번 알린 뒤 뺀다.
-//                  담당 저장소처럼 클라우드에서 시작해 볼 루프가 없으면 이유를 적고 남긴다.
+//                  클라우드에서 시작해 볼 루프를 찾지 못한 담당 저장소에서는 이유를 적고 남긴다.
 //                  기다리는 동안 지시서를 고쳤을 수 있어 틱의 처음과 맥 재시도 직전에 표시를 지시서의 현재 값으로 맞춘다. 지시서를 읽지 못하면 표시를 그대로 둔다.
 //                  읽지 못한 채 남은 항목은 LAUNCH-WAIT-SPEC 으로 한 번만 알리고(cloudSpecLost), 다시 읽힌 뒤 또 잃으면 다시 알린다. 그동안 30분 알림은 보내지 않는다.
 // 30분 알림        LAUNCH-WAIT-LONG 둘째 줄에 막는 것(이 저장소의 앞 요청이나 마지막으로 뜨지 못한 이유)을 적는다.
@@ -33,7 +33,10 @@
 // 실행 설정        LAUNCH-WAIT-STARTED 는 「실제 실행: agent= model= effort=」 줄을 함께 보낸다. 값을 확인하지 못하면 「모름」 이다.
 // 알림 방식        LAUNCH-WAIT-LONG 과 LAUNCH-WAIT-STARTED 는 DIGEST 로 모으고(lib/coordinator/notice-digest.ts), 실패와 결과 모름은 바로 보낸다.
 // 클라우드         중단된 클라우드 시작을 맥 재시도보다 먼저 복구하고, 표시한 항목도 맥 재시도보다 먼저 시작한다(lib/cloud/dispatch.ts). 정리를 기다려 미룬
-//                  표시한 항목(cloudPending)은 맥이 막혀 있어도 다시 띄워 본다. 자기 메인이 없는 담당 저장소의 항목은 복구만 하고 시작하지 않는다.
+//                  표시한 항목(cloudPending)은 맥이 막혀 있어도 다시 띄워 본다.
+// 담당 저장소      자기 메인이 있으면 그 루프가 맡는다. 없으면 클라우드 표시한 항목은 맡은 메인(lib/coordinator/main-coordinator.ts 의 findReceivingMain) 하나의 루프만 시작한다.
+//                  같은 저장소를 맡은 다른 메인의 루프는 표시를 지우지 않고 맥의 차례만 다시 시도한다. 맡은 메인이 바뀌는 사이에는 그 저장소의 재시도 잠금이 한 루프만 시작하게 한다.
+//                  맡은 메인을 찾지 못하면(ORCH_DIR 을 쓰는 루프는 기본 자리에 등록이 없다) 표시를 지워 맥에서 띄운다. 시작한 세션은 cloud-covered.ts 가 추적한다.
 import { constants } from "node:os"
 import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -77,13 +80,14 @@ import { readLaunch, recordLaunch } from "../../lib/launch/launched.ts"
 import { TURN_BUSY_MS } from "../../lib/machine/launch-turn.ts"
 import { launchBlock, observe, reserveWorker } from "../../lib/machine/machine-capacity.ts"
 import { growIntervalSec } from "../../lib/machine/machine-config.ts"
-import { orchDir } from "../../lib/paths.ts"
 import { runAsync, scriptCommand, type RunResult } from "../../lib/proc.ts"
 import { acquireQueueLock, releaseQueueLock } from "../../lib/queue/queue-lock.ts"
 import { LIVE_DISPATCH, workerFor, workerRows } from "../../lib/worker/workers.ts"
 import { DIGEST_KINDS } from "../../lib/coordinator/notice-digest.ts"
-import { coveredRepos, findMain, runCoordinators } from "../../lib/coordinator/main-coordinator.ts"
+import { coveredRepos, findMain, findReceivingMain, runCoordinators } from "../../lib/coordinator/main-coordinator.ts"
+import { repoName } from "../../lib/coordinator/requests.ts"
 import { deliverNotice, notifyRun } from "../../lib/coordinator/run-notice.ts"
+import { real } from "../../lib/fs.ts"
 import { shQuote } from "../../lib/py.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { replacementHandle, senderRejectedText } from "../../lib/terminal-rebind.ts"
@@ -431,8 +435,8 @@ export async function retryLaunchWaits(
     now?: () => number
     sleep?: (ms: number) => Promise<void>
     workers?: (run: string) => Rows
-    // false 면 클라우드 세션을 시작하지 않는다
-    cloud?: CloudDeps | false
+    // false 면 클라우드 세션을 시작하지 않고 클라우드를 기다리던 항목을 맥으로 넘긴다. "leave" 면 다른 루프가 시작할 항목이라 그대로 둔다
+    cloud?: CloudDeps | false | "leave"
     // 이 루프에 등록된 Run. 주지 않으면 알림을 요청한 Run 에 그대로 보낸다
     runs?: readonly { run: string | null }[]
     // 이번 틱이 이미 읽은 열린 내 PR. 읽지 못했으면 null 이고, 주지 않으면 공유 목록의 캐시를 읽는다
@@ -732,8 +736,8 @@ export async function retryLaunchWaits(
         })
       }
     }
-    if (deps.cloud === false) await releaseCloudFirst(repo, "이 저장소에 자기 상주 루프가 없어 클라우드에서 시작하지 못한다")
-    else {
+    if (deps.cloud === false) await releaseCloudFirst(repo, "이 저장소에 자기 상주 루프가 없어 클라우드에서 시작하지 못한다. 이 저장소를 맡은 메인의 루프도 찾지 못했다")
+    else if (deps.cloud !== "leave") {
       try {
         await settlePending()
         await startCloudWaits(repo, held, { now: clock, log, gate: readGate, ...deps.cloud })
@@ -752,48 +756,76 @@ export async function retryLaunchWaits(
   }
 }
 
-function restoreOrchDir(previous: string | undefined): void {
-  if (previous === undefined) delete process.env.ORCH_DIR
-  else process.env.ORCH_DIR = previous
-}
-
-async function retryCoveredLaunchWaits(repo: string, run: string, runs: StepContext["runs"], digest: { repo: string; orchDir: string }): Promise<void> {
-  const previous = process.env.ORCH_DIR
-  delete process.env.ORCH_DIR
+// 담당 저장소의 기본 상태 폴더와 GitHub 저장소로 work 를 돌린다. 이 루프의 ORCH_DIR 과 GH_REPO 는 메인 저장소의 것이라 비우고 끝나면 되돌린다.
+// home 은 그 사이에 메인 저장소의 값으로 할 일이다. 메인 루프가 읽는 묶음 알림을 적을 때 쓴다
+const HOME_ENV = ["ORCH_DIR", "GH_REPO"] as const
+export async function inCoveredRepo<T>(work: (home: <R>(action: () => R) => R) => Promise<T>): Promise<T> {
+  const own = HOME_ENV.map((name) => [name, process.env[name]] as const)
+  const clear = () => HOME_ENV.forEach((name) => delete process.env[name])
+  const restore = () => {
+    for (const [name, value] of own) if (value !== undefined) process.env[name] = value
+  }
+  clear()
   try {
-    if (findMain(repo).kind !== "none") return
-    await retryLaunchWaits(repo, run, {
-      cloud: false,
-      runs,
-      notify: (target, kind, text, pr, options) => {
-        if (!DIGEST_KINDS.has(kind)) return deliverNotice(target, kind, text, pr, options)
-        // 담당 저장소의 기본 경로로 재시도하되, 묶음 알림은 메인 루프가 읽는 곳에 기록한다.
-        process.env.ORCH_DIR = digest.orchDir
-        try {
-          return deliverNotice(target, kind, text, pr, { ...options, repo: digest.repo })
-        } finally {
-          delete process.env.ORCH_DIR
-        }
-      },
+    return await work((action) => {
+      restore()
+      try {
+        return action()
+      } finally {
+        clear()
+      }
     })
   } finally {
-    restoreOrchDir(previous)
+    restore()
   }
 }
 
-export async function checkLaunchQueue(ctx: StepContext, state: StepState): Promise<StepResult> {
+// 담당 저장소의 클라우드 일을 누가 하는지. inCoveredRepo 안에서 부른다. 메인을 읽지 못했으면 이번 틱에는 다른 루프의 것으로 본다
+//   own 자기 메인의 루프, mine 이 루프, other 다른 메인의 루프, none 맡은 메인을 찾지 못했다
+export function coveredBy(home: string, repo: string): "own" | "mine" | "other" | "none" {
+  if (findMain(repo).kind !== "none") return "own"
+  const { main, via } = findReceivingMain(repo, repo)
+  if (main.kind === "none") return "none"
+  if (main.kind === "unknown") return "other"
+  return via === null ? "own" : via === real(home) ? "mine" : "other"
+}
+
+// 알림의 첫 줄 끝에 담당 저장소의 이름을 적는다. 첫 낱말은 다음 할 일을 고르는 데 쓰여(lib/help/notices.ts) 앞에 붙이지 않는다
+export const withRepoName = (text: string, repo: string): string => text.replace(/(?=\n|$)/, ` (저장소 ${repoName(repo)})`)
+
+const cloudWait = (row: LaunchWait) => Boolean(row.cloud || row.cloudPending || row.cloudFirst || row.cloudOnly)
+
+async function retryCoveredLaunchWaits(repo: string, run: string, ctx: StepContext, cloud: CloudDeps): Promise<void> {
+  await inCoveredRepo(async (home) => {
+    if (findMain(repo).kind !== "none") return
+    // 클라우드 표시한 항목이 없으면 맡은 메인을 찾느라 Orca 를 부르지 않는다. 그 뒤에 들어온 항목은 다음 틱이 본다
+    const by = launchWaits(repo).some(cloudWait) ? coveredBy(ctx.repo, repo) : "other"
+    if (by === "own") return
+    await retryLaunchWaits(repo, run, {
+      cloud: by === "mine" ? cloud : by === "none" ? false : "leave",
+      runs: ctx.runs,
+      notify: (target, kind, text, pr, options) => {
+        const named = withRepoName(text, repo)
+        // 담당 저장소의 기본 경로로 재시도하되, 묶음 알림은 메인 루프가 읽는 곳에 기록한다
+        return DIGEST_KINDS.has(kind) ? home(() => deliverNotice(target, kind, named, pr, { ...options, repo: ctx.repo })) : deliverNotice(target, kind, named, pr, options)
+      },
+    })
+  })
+}
+
+// cloud 는 테스트가 세션 시작을 바꿔 끼울 때만 준다
+export async function checkLaunchQueue(ctx: StepContext, state: StepState, cloud: CloudDeps = {}): Promise<StepResult> {
   if (!ctx.primary) return {}
   let error: string | null = null
-  const digest = { repo: ctx.repo, orchDir: orchDir(ctx.repo) }
   for (const repo of new Set([ctx.repo, ...coveredRepos(ctx.repo)])) {
     try {
       if (repo === ctx.repo) {
         const openPrs = state.prs.ok ? { count: state.prs.mine.length, branches: new Set(state.prs.mine.map((pr) => pr.branch)) } : null
-        await retryLaunchWaits(repo, ctx.primary, { runs: ctx.runs, openPrs })
+        await retryLaunchWaits(repo, ctx.primary, { runs: ctx.runs, openPrs, cloud })
         for (const { run } of ctx.runs) {
           if (run && run !== ctx.primary) await reconcileWaitingAssignments(repo, run, workerRows)
         }
-      } else await retryCoveredLaunchWaits(repo, ctx.primary, ctx.runs, digest)
+      } else await retryCoveredLaunchWaits(repo, ctx.primary, ctx, cloud)
     } catch (e) {
       const message = oneLine(e)
       log(`LAUNCH-WAIT-ERROR ${message}`)
