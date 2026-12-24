@@ -1,7 +1,8 @@
 // core/followups.ts 의 배포 뒤 할 일 목록 규칙을 순수 함수로 본다.
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { dueFollowups, followupLine, markDone, markNotified, noticeText, parseFollowups, pruneFollowups, undeployedFollowups, upsertFollowup } from "./followups.ts"
+import { dueFollowups, followupLine, markDone, markNotified, noticeText, pruneFollowups, undeployedFollowups, upsertFollowup } from "./followups.ts"
+import { parseFollowups } from "./followups.schema.ts"
 import type { Followup } from "./followups.ts"
 
 const AT = "2026-11-20T01:00:00.000Z"

@@ -65,20 +65,6 @@
     "wait-important-lost.json"
   ],
   "board": [
-    "approvals.json",
-    "board-checks.json",
-    "board-follow.json",
-    "board-tidy.json",
-    "board-unmatched.json",
-    "distribute.json",
-    "fix-drafts.json",
-    "followups.json",
-    "handoffs",
-    "issues.json",
-    "relay",
-    "requests",
-    "spec-cards.json",
-    "task-links.json"
   ],
   "notes": [
     "board-tidy-hook",

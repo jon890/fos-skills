@@ -137,8 +137,8 @@ import {
   type Peer,
   type ReturnFailedMessage,
   type ReturnReason,
-  type VerificationTarget,
 } from "../lib/distribution/handoff-records.ts"
+import type { VerificationTarget } from "../lib/distribution/handoff.schema.ts"
 import { adoptLinkedIssue, readIssues, repoKey } from "../lib/board/issues.ts"
 import { issueKey } from "../core/issue-text.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
