@@ -1,5 +1,5 @@
 // 공개 지식 경로를 바꾼 PR 의 머지 검사를 한 번 돌리는 진입점(설계 「첫 공개와 머지 검사」, 스펙 REQ3).
-// 보호된 검사기가 신뢰한 checkout 의 이 파일을 부른다. PR 의 코드와 설정은 실행하지 않고 git 객체를 데이터로만 읽는다.
+// 지금 이 파일을 부르는 워크플로는 없다. 나중에 GitHub 필수 검사를 두면 신뢰한 checkout 의 이 파일을 부른다. PR 의 코드와 설정은 실행하지 않고 git 객체를 데이터로만 읽는다.
 // 판정은 lib/records/knowledge-public-merge.ts 의 checkPublicMerge 가 한다. GitHub 설정은 읽지도 바꾸지도 않는다.
 //
 // 사용법:
