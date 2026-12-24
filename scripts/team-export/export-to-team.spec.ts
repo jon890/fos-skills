@@ -300,6 +300,26 @@ describe("원본에서 없앤 스킬", () => {
     assert.equal(run(e).code, 0)
   })
 
+  test("없앤 스킬이 링크로 놓여 있으면 링크도 지워 다음 내보내기가 기록을 읽는다", (t) => {
+    const e = setup(t)
+    const [old] = retiredNames
+    const body = join(e.team, "plugins/nhn-dev/skills", old)
+    write(join(body, "NOTE.md"), "committed\n")
+    write(join(body, "CHANGELOG.md"), "## 1.0.0\n")
+    symlinkSync(`../plugins/nhn-dev/skills/${old}`, join(e.team, "skills", old))
+    publishTeam(e)
+    acknowledge(e)
+
+    apply(e)
+    assert.ok(!existsSync(join(body, "NOTE.md")))
+    assert.equal(read(join(body, "CHANGELOG.md")), "## 1.0.0\n")
+    publishTeam(e)
+    const reported = run(e, "--team-changes")
+    assert.equal(reported.code, 0, reported.stdout + reported.stderr)
+    assert.equal(lstatSync(join(e.team, "skills", old), { throwIfNoEntry: false }), undefined)
+    assert.equal(run(e).code, 0)
+  })
+
   test("없앤 스킬을 팀에서 고친 변경은 지우기 전에 보인다", (t) => {
     const e = setup(t)
     const { old } = exportedBeforeRetire(e)

@@ -99,6 +99,8 @@ export function applyExport(team: string, teamBase: string, sourceCommit: string
       return `${previous.roots.get(key.slice(0, slash))}/${key.slice(slash + 1)}`
     }
     const deletes = new Set(changed.filter((key) => !after.has(key)).map(destination))
+    // 없앤 스킬의 본체만 지우고 링크를 남기면 다음 내보내기가 그 커밋을 읽지 못한다.
+    const deadLinks: string[] = []
     for (const [name, root] of previous.roots) {
       const link = `skills/${name}`
       if (root === link) continue
@@ -108,6 +110,7 @@ export function applyExport(team: string, teamBase: string, sourceCommit: string
       if (target !== `../${root}`) {
         throw new ExportError(`팀 워크트리의 스킬 링크를 확인한다: ${link}`)
       }
+      if (![...after.keys()].some((key) => key.startsWith(`${name}/`))) deadLinks.push(link)
     }
 
     const writes: { path: string; content: Buffer; mode: number }[] = []
@@ -155,7 +158,7 @@ export function applyExport(team: string, teamBase: string, sourceCommit: string
     const recordChanged = currentRecord ? !nextRecord?.equals(currentRecord) : Boolean(nextRecord)
     // 변환, 경로 검사, 기록 계산이 모두 끝난 뒤에만 스킬 파일을 바꾼다. 기록은 마지막에 쓴다.
     checkCheckout(team, teamBase, head, update?.branch)
-    for (const relative of deletes) unlinkSync(join(team, relative))
+    for (const relative of [...deletes, ...deadLinks]) unlinkSync(join(team, relative))
     for (const relative of [...removedDirs].sort((a, b) => b.length - a.length)) rmdirSync(join(team, relative))
     for (const { path, content, mode } of writes) writeAtomically(path, content, mode)
     if (recordChanged) {
