@@ -113,11 +113,11 @@ describe("adrOf", () => {
   const dirs = { root: "docs/adr", api: "modules/api/docs/adr" }
 
   test("폴더 바로 아래의 <숫자>-<설명>.md 만 센다", () => {
-    assert.deepEqual(adrOf("docs/adr/017-orch-migration-reserve.md", dirs), {
+    assert.deepEqual(adrOf("docs/adr/017-sample.md", dirs), {
       module: "root",
       version: [17],
       label: "ADR-017",
-      path: "docs/adr/017-orch-migration-reserve.md",
+      path: "docs/adr/017-sample.md",
     })
     assert.equal(adrOf("modules/api/docs/adr/084-x.md", dirs)?.module, "api")
   })

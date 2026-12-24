@@ -1,4 +1,4 @@
-// 답 없는 요청 알림(스펙 REQ9, ADR-035): 이 저장소가 받은 요청 가운데 sent 인 채로 pipeline.request_ack_sec(기본 1800초)가 지났고
+// 답 없는 요청 알림(docs/features/orch/orch-main-coordinator/spec.md REQ9): 이 저장소가 받은 요청 가운데 sent 인 채로 pipeline.request_ack_sec(기본 1800초)가 지났고
 //     아직 알리지 않은 것(core/main-coordinator.ts 의 ackOverdue)을 찾아, 답 대상(lib/coordinator/requests.ts 의 replyRunOf)에 REQUEST-NO-ACK 를 한 번 보낸다.
 //     보낸 세션에 루프가 없어도 받은 저장소의 루프가 재므로 간다. 보내기가 성공한 뒤에만 기록의 ack_notice_at 을 쓴다. 실패하면 다음 틱이 다시 한다.
 //     다시 보낼지는 보낸 메인이 정한다(스펙 DECISION10). 저장소 공유 일이라 틱마다 한 번 돈다. 요청 기록이 없으면 Orca 를 부르지 않는다.

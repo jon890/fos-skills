@@ -32,7 +32,7 @@
 //     읽지 못하면 적지 않는다. 묶이지 않은 루프는 여러 Run 을 조회할 수 있어 합류를 받는다.
 //     루프를 띄운 터미널은 terminal_handle 에 적는다. 그 Run 에 묶인 다른 터미널이 --start 하면 이 값을 대조해 바뀐 명의로 다시 띄운다.
 //
-// Run(ADR-012 가 들였고 지금 Run 규칙은 ADR-035): 루프는 lib/coordinator/loop.ts 의 「Run 등록」 이 정한 Run 들을 맡는다. 앞이 주 Run 이다.
+// Run(Run 규칙은 docs/features/orch/orch-main-coordinator/design.md): 루프는 lib/coordinator/loop.ts 의 「Run 등록」 이 정한 Run 들을 맡는다. 앞이 주 Run 이다.
 //     부모는 틱마다 등록을 읽어 loop.json 의 runs(목록)와 run(주 Run)에 적는다. 등록된 Run 이 있던 루프는 마지막 Run 이 빠지면
 //     다음 틱 전에 LOOP-EMPTY 줄을 내고 0 으로 끝난다. 처음부터 등록이 없던 루프(Run 없이 띄웠다)는 --stop 까지 돈다.
 //     --foreground 는 시작할 때 다른 Run 의 등록 가운데 registered_at 이 앞 loop.json 의 alive_at(앞 루프가 마지막으로 살아 있던 때)
@@ -75,7 +75,7 @@
 //
 //     실패 이유에는 출력의 원인 줄을 더하고, 숫자 묶음을 제외한 같은 원인이 연속 세 번째 틱이면 바로 한 번 알린다.
 //
-// 메인(ADR-035): --start 는 명의 확인 뒤, --run 이 아직 등록되지 않았으면 lib/coordinator/main-coordinator.ts 의 findMain 으로 메인을 판정한다.
+// 메인(계약은 docs/features/orch/orch-main-coordinator/design.md 의 「메인 판정」): --start 는 명의 확인 뒤, --run 이 아직 등록되지 않았으면 lib/coordinator/main-coordinator.ts 의 findMain 으로 메인을 판정한다.
 // --start 가 0, 4, 6 으로 끝나면 지금 터미널의 main-open.json 기록을 지운다. 잠금을 얻지 못해도 종료 코드는 유지한다.
 //     메인이 다른 Run 이면 등록하지 않고 MAIN-EXISTS 와 6, --take-over 만 있으면 TAKEOVER-CONFIRM 과 6 이다.
 //     메인이 없거나(등록이 있었는데 살아 있는 Run 이 없다) --take-over --confirmed 면 takeover.ts 가 넘겨받는다. 판정하지 못하면 MAIN-UNKNOWN 과 1.
@@ -437,7 +437,7 @@ async function holdLock<T>(lock: StateFile, repo: string, waitMs: number, work: 
   }
 }
 
-// 메인 판정(ADR-035, takeover.ts 머리 주석). 지금 흐름으로 가면 null 이다
+// 메인 판정(takeover.ts 머리 주석). 지금 흐름으로 가면 null 이다
 async function mainGate(ctx: Context, entrypoint: string, options: StartOptions): Promise<number | null> {
   // 등록이 없던 루프는 넘겨받을 것도 맞설 메인도 없다
   if (!ctx.run || registeredRuns(ctx.repo).length === 0) return null

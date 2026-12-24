@@ -1,5 +1,5 @@
 // 메인 사이 요청의 기록, 번호, 보드 항목, 메시지 한 벌이다. 판정은 core/main-coordinator.ts 가, 계약은
-// docs/features/orch/orch-main-coordinator/design.md 의 「요청 기록」, 「보드 항목」, 「메시지」 가 소유한다(ADR-035).
+// docs/features/orch/orch-main-coordinator/design.md 의 「요청 기록」, 「보드 항목」, 「메시지」 가 소유한다.
 //
 // 위치: 받는 저장소의 <orch 루트>/state/requests/. seq.json.lock 안에서 전송 식별자를 찾고 번호를 잡아 원본을 만든다.
 //     R<n>.json 이 요청 하나다. 옆 파일에 쓰고 rename 한다. 요청 기록은 받는 저장소에만 있고 보낸 저장소는 보드 항목만 갖는다.

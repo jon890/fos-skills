@@ -176,7 +176,7 @@ ORCH_SCRIPTS_DIR="$(git rev-parse --show-toplevel)/skills/orch/scripts" orch loo
 `docs/adr/` 에는 다른 기술이나 구조를 고를 수 있었고 우리 상황 때문에 이것을 골랐다고 한두 문장으로 말할 수 있는 결정만 둬요. 기준은 [ADR-043](adr/043-adr-technical-decisions-only.md) 에 있어요.
 2026-12-24 에 이 기준에 맞지 않는 기록을 지우고 이유를 기능 문서와 이 문서로 옮겼어요. 지운 기록은 `git show 330dbf4:docs/adr/<파일>` 로 봐요.
 
-지운 번호는 다시 쓰지 않아요. 052번까지 썼으니 다음 기록은 053번부터예요. 번호 예약 명령은 남은 파일의 가장 큰 번호 다음을 줘서 지금은 052번을 줘요. 그래서 다음 기록 하나는 이 명령을 쓰지 않아요. 코디네이터가 053번으로 정해 지시서에 적어요. 053번이 main 에 들어간 뒤부터 다시 예약 명령을 써요.
+지운 번호는 다시 쓰지 않아요. 052번까지 썼으니 다음 기록은 053번부터예요. 번호 예약 명령은 남은 파일의 가장 큰 번호 다음을 줘서, 지금은 이미 쓴 047번을 줘요. 그래서 다음 기록 하나는 이 명령을 쓰지 않아요. 코디네이터가 053번으로 정해 지시서에 적어요. 053번이 main 에 들어간 뒤부터 다시 예약 명령을 써요.
 
 ## 스크립트를 쓸 때
 
@@ -303,7 +303,7 @@ node scripts/docs/render-board-shots.ts
 아래를 함께 고쳐요.
 
 - `.claude-plugin/plugin.json` 의 `skills` 배열
-- `.codex-plugin/plugin.json` 의 `skills` 배열. Codex 에는 완료 보고와 기다리는 중 턴 종료를 검사하는 훅만 등록해요([ADR-007](adr/007-codex-manifest-without-hooks.md))
+- `.codex-plugin/plugin.json` 의 `skills` 배열. Codex 에는 완료 보고와 기다리는 중 턴 종료를 검사하는 훅만 등록해요(이유는 `scripts/repo-checks/plugin-manifest.spec.ts` 머리 주석에 있어요)
 - 루트 README 의 스킬 목록 표
 - 팀에도 내보낼 스킬이면 `scripts/team-export/export-to-team.ts` 의 `SHARED_SKILLS`
 
@@ -389,6 +389,9 @@ node scripts/docs/render-board-shots.ts
 
 외부 공개를 준비하는 동안 플러그인과 스킬은 `0.Y.Z` 로 관리해요. `1.0.0` 은 외부에 공개할 때 사람이 정해요. 기존 버전 절과 `N.x` 요약은 이력에 남겨요.
 
+`0.Y.Z` 로 바꾼 것은 사용자 결정이에요(2026-11-26). 팀 안에서 먼저 쓰며 고치는 단계라, 준비 중임이 번호에 드러나야 했어요.
+쓰던 `20.x` 를 계속 올리면 이미 공개한 버전이라 호환성을 지킨다는 뜻으로 읽힐 수 있었어요. 그때 스킬은 `X.Y.Z` 를 `0.(X+1).0` 으로 옮겼어요.
+
 ### 변경 이력 조각
 
 일반 PR 은 무엇이 바뀌었는지 변경 이력 조각 파일에 적어요. 새 버전 번호는 main 에 머지될 때 workflow 가 정해요.
@@ -426,7 +429,7 @@ node scripts/release/bump-skill-minor.ts "$SKILL" --note "$NOTE"
 플러그인 버전은 `.claude-plugin/plugin.json` 의 `version` 이에요. 평소에는 workflow 가 올려요.
 main 에 머지될 때마다 `.github/workflows/plugin-version.yml` 이 등급을 정해 올리고 `.claude-plugin/CHANGELOG.md` 에 한 줄을 더해요.
 `호환성:` 항목, 적용한 조각, 새 버전 절이 있으면 minor 예요. 그 밖의 변경은 patch 예요. 이 값이 바뀌어야 설치한 쪽의 `update` 가 새 복사본을 받아요.
-근거는 [ADR-038](adr/038-pre-release-versions.md) 에 있어요.
+근거는 [ADR-019](adr/019-plugin-version-auto-bump.md) 에 있어요.
 
 ### 등급 기준
 

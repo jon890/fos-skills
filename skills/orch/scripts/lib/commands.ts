@@ -459,7 +459,7 @@ const ROWS: Row[] = [
     usage: "orch relay show <번호> [--delivered]",
   },
   { group: "relay", verb: "status", script: "relay/orch-relay.ts", prepend: ["status"], context: ["repo", "run"], required: [], usage: "orch relay status" },
-  // request(ADR-035). 보낸 Run 과 답한 Run 은 지금 코디네이터의 Run 이다. send 는 Run 이 없는 세션도 보낼 수 있다(답 알림만 없다)
+  // request. 보낸 Run 과 답한 Run 은 지금 코디네이터의 Run 이다. send 는 Run 이 없는 세션도 보낼 수 있다(답 알림만 없다)
   {
     group: "request",
     verb: "send",

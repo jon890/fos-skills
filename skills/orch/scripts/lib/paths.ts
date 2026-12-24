@@ -25,6 +25,15 @@
 //
 // 보드 기본 위치는 work-board 가 정한다. lib/board/board-file.ts 가 finish.board 와 함께 해석한다.
 //
+// 자기 폴더를 따로 두는 이유(사용자 결정 2026-10-23):
+//     전에는 oh-my-claudecode 의 폴더인 .omc 아래에 파일을 두었다. 그 도구가 없는 저장소에서는 이름이 맞지 않았고,
+//     정리 명령이 .omc 전체를 훑어 다른 도구의 파일까지 정리 후보로 삼았다. 설정도 .claude/ 의 두 파일로 흩어져 있었다.
+//     고르지 않은 안:
+//       - .omc/orch/ 를 표준으로 둔다. 이름만 정리되고 oh-my-claudecode 에 기대는 문제가 남는다
+//       - 새 위치가 없으면 옛 위치를 읽는다. 두 위치에 파일이 함께 생기면 어느 쪽이 맞는지 알 수 없다
+//       - 설정 이름을 .orch/AGENTS.md 로 한다. 에이전트가 그 폴더의 일반 지침으로 읽는 관례와 겹친다
+//     git 이 이 폴더를 무시하므로, 규칙과 설정을 저장소에 커밋하려면 `git add -f` 로 추적한다.
+//
 // 옛 구조: .claude/orch-overlay.md, .claude/orch-finish.json, .omc/orch/, .omc/handoffs/specs/ 가 남아 있으면
 // (폴더는 안에 파일이 있을 때만 센다) requireMigrated 가 옛 위치마다 옮길 새 자리(LEGACY_MOVES)를 알린다.
 // 옛 위치를 읽는 분기와 옮기는 명령은 두지 않는다. 사용자가 직접 옮긴다.

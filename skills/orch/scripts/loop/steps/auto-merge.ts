@@ -65,7 +65,7 @@
 //        merge-with-finish 는 도는 마무리를 그대로 쓰므로 다시 걸어도 마무리가 겹치지 않는다.
 //        통과한 PR 은 ready[<PR>] 에 {head, at} 를 둔다. 같은 HEAD 면 at 을 그대로 둔다. at 이 큐 순서의 준비 시각이다
 //     4. 마이그레이션: 준비된 PR 이 더한 파일(lib/pr/reservations.ts 의 addedPaths. changeType 이 ADDED, RENAMED, COPIED 이거나 없는 행)에
-//        migrationOf 가 있으면, 마이그레이션 번호 예약(ADR-017, lib/pr/reservations.ts 의 readReservations. 잠금 없이 읽는다)과
+//        migrationOf 가 있으면, 마이그레이션 번호 예약(lib/pr/reservations.ts 의 readReservations. 잠금 없이 읽는다)과
 //        PR 의 base 마다 git fetch --quiet origin <base> 와 모듈 폴더마다 git ls-tree -r --name-only origin/<base> 로 base 의 최고 번호를,
 //        gh pr list --state open --limit 200 --json number,headRefName,baseRefName,files 로 같은 base 의 열린 PR 의 번호와
 //        브랜치마다의 열린 PR 번호를 읽는다. 한 PR 의 files 가 100개 이상이면 3 과 같은 다시 읽기를 한다.
