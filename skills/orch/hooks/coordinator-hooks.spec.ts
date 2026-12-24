@@ -543,6 +543,41 @@ describe("block-git-after-cd", () => {
       assert.equal(await decide(HOOK, command), "pass", command)
   })
 
+  test("묶음이나 반복문이 통째로 파이프나 & 에 물리면 안의 cd 와 exit 가 뒤의 git 쓰기를 막지 못한다", async () => {
+    for (const command of [
+      "{ cd /r || exit 1; } | cat; git push",
+      "for d in x y; do cd $d || exit 1; done | cat; git push",
+      "{ cd /r || exit 1; } && ls & git push",
+      "{ cd /r || exit 1; } & git push",
+      "{ cd /r || return; } |& cat && git push",
+      "{\n  cd /r || exit 1\n  make\n} |\n  tee log\ngit push",
+      "{ set -e; cd /r; make; } | tail -5; git push",
+      "ls && { cd /r || exit 1; } & git push",
+      "{ cd /r || exit 1; } && { a; b; } & git push",
+      "ls | while read d; do cd $d || exit 1; done; git push",
+      "until cd /r; do sleep 1; done & git push",
+      "case $x in a) cd s || exit 1;; esac | cat; git push",
+      "case $x in a) { cd s || exit 1; } | cat; git push;; esac",
+      "if a; then { cd s || exit 1; } | cat; git push; fi",
+      "{ f() { ls; }; cd /r || exit 1; } | cat; git push",
+      "{ { cd /r || exit 1; } | cat; git push; } | tee log",
+      "(for d in x; do cd $d || exit 1; done | cat; git push)",
+      "set -e\n{ cd /r || exit 1; } | cat\ngit push",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+    for (const command of [
+      "{ cd /r || exit 1; git push; } | tee log",
+      "for d in x y; do cd $d || exit 1; git push; done | tee log",
+      "{ cd /r || exit 1; ls; } | cat; cd /s && git push",
+      "{ cd /r || exit 1; } > log 2>&1; git push",
+      "{ cd /r || exit 1; ls | cat; }; git push",
+      "cd /r || exit 1; { npm test || exit 1; } | cat; git push",
+      "cd /r || exit 1\nfor f in a; do ls; done | cat\ngit push",
+      "ls | while read d; do (cd $d && ls); done; git push",
+    ])
+      assert.equal(await decide(HOOK, command), "pass", command)
+  })
+
   test("continue 와 echo git push 는 봐주지 않는다", async () => {
     for (const command of [
       "for d in x y; do if cd $d; then ls; else continue; fi | cat; git push; done",
