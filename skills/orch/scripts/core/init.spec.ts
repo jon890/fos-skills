@@ -43,6 +43,9 @@ test("필수 체크는 순서만 다르면 같은 목록이다", () => {
   const ev = evidence({ config: { exists: true, raw: { queue: { required: ["b", "a"] } } }, checks: { kind: "found", names: ["a", "b"], base: "main" } })
   assert.equal(checks(ev).status, "ready")
   assert.deepEqual(plan(ev, { required_checks: { choice: "proposed" } }).plan.changes, [])
+  // 빈 이름이 섞인 틀린 값은 같은 목록이 아니다. 고른 값으로 바로잡는다
+  const broken = evidence({ config: { exists: true, raw: { queue: { required: ["a", "b", ""] } } }, checks: { kind: "found", names: ["a", "b"], base: "main" } })
+  assert.deepEqual(plan(broken, { required_checks: { choice: "proposed" } }).plan.changes, [{ op: "set", path: "queue.required", value: ["a", "b"] }])
   const other = evidence({ config: { exists: true, raw: { queue: { required: ["a"] } } }, checks: { kind: "found", names: ["a", "b"], base: "main" } })
   assert.equal(checks(other).status, "choose")
 })

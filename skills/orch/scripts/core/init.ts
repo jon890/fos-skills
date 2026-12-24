@@ -125,7 +125,12 @@ function checksItem(ev: Evidence, raw: unknown): Item {
     return item("ready", names, [rules], "설정에 적지 않으면 GitHub 규칙을 그대로 따른다", names)
   }
   if (current !== undefined)
-    return item("choose", null, [{ value: listOf(current).join(", "), evidence: ["config.json 의 queue.required"] }, ...jobs], "GitHub 규칙에 필수 체크가 없다. 지금 값을 유지하거나 고친다")
+    return item(
+      "choose",
+      null,
+      [{ value: listOf(current).join(", "), evidence: ["config.json 의 queue.required"] }, ...jobs],
+      "GitHub 규칙에 필수 체크가 없다. 지금 값을 유지하거나 고친다. CI 없음으로 확인하면 지금 값도 지운다",
+    )
   if (ev.workflows.length === 0) return item("none", null, [], "추적하는 워크플로와 GitHub 규칙의 필수 체크가 모두 없다. CI 가 없다고 확인받으면 queue.allow_no_checks 를 켠다")
   return item("choose", null, jobs, "GitHub 규칙에 필수 체크가 없다. 워크플로의 job 이름은 후보일 뿐이다. 필수로 볼 이름을 입력하거나 CI 없음으로 확인받는다")
 }
@@ -157,15 +162,14 @@ function suggestions(ev: Evidence, raw: unknown): Suggestion[] {
   const heavy = body(raw, "heavy")
   const hitsOf = (tool: (typeof HEAVY_TOOLS)[number]) => ev.commands.filter((command) => tool.word.test(command.value))
   const tools = HEAVY_TOOLS.filter((tool) => hitsOf(tool).length > 0)
-  for (const tool of tools) {
-    const hits = hitsOf(tool)
-    // 도구마다 따로 내면 같은 키의 변경이 겹쳐 모두 받을 수 없다. 첫 제안에 도구를 모두 담는다
-    const change: Change | undefined = heavy.exclusive === undefined && tool === tools[0] ? { op: "set", path: "heavy.exclusive", value: tools.map((one) => one.pattern) } : undefined
+  const fresh = heavy.exclusive === undefined
+  // 도구마다 따로 내면 같은 키의 변경이 겹쳐 모두 받을 수 없다. 새로 둘 때는 한 제안에 도구를 모두 담는다
+  for (const group of fresh && tools.length > 0 ? [tools] : tools.map((tool) => [tool])) {
     out.push({
       topic: "무거운 검사",
-      text: `${tool.name} 검사가 후보에 있다. 같은 맥에서 겹쳐 돌리지 않으려면 heavy.exclusive 에 정규식을 둔다${change ? "" : heavy.exclusive === undefined ? "(앞 제안에 함께 담았다)" : "(이미 heavy.exclusive 가 있다)"}`,
-      evidence: hits.map((hit) => `\`${hit.value}\``),
-      ...(change ? { change } : {}),
+      text: `${group.map((tool) => tool.name).join(", ")} 검사가 후보에 있다. 같은 맥에서 겹쳐 돌리지 않으려면 heavy.exclusive 에 정규식을 둔다${fresh ? "" : "(이미 heavy.exclusive 가 있다)"}`,
+      evidence: [...new Set(group.flatMap(hitsOf).map((hit) => `\`${hit.value}\``))],
+      ...(fresh ? { change: { op: "set" as const, path: "heavy.exclusive", value: group.map((tool) => tool.pattern) } } : {}),
     })
   }
   const review = body(raw, "queue").auto_review
@@ -329,7 +333,7 @@ export function planOf(input: unknown, where: { repo: string; orchRoot: string }
       if (!(current === undefined && value === item.fallback) && value !== current) plan.changes.push({ op: "set", path: "finish.base_branch", value })
       if (item.fallback !== value)
         plan.notes.push(
-          `worker 워크트리는 origin/HEAD${typeof item.fallback === "string" ? `(${item.fallback}) 에서` : " 를 읽지 못했다. worker 워크트리는 그 브랜치에서"} 만든다. git remote set-head origin ${value} 로 맞춘다`,
+          `${typeof item.fallback === "string" ? `worker 워크트리는 origin/HEAD(${item.fallback}) 에서 만든다` : "origin/HEAD 를 읽지 못했다. worker 워크트리는 그 브랜치에서 만든다"}. git remote set-head origin ${value} 로 맞춘다`,
         )
     } else if (key === "required_checks") {
       if (choice === "none") {
@@ -345,7 +349,7 @@ export function planOf(input: unknown, where: { repo: string; orchRoot: string }
         continue
       }
       const same = (other: unknown): boolean => Array.isArray(other) && sameNames(names, other)
-      if (!(current === undefined ? same(item.fallback) : same(listOf(current)))) plan.changes.push({ op: "set", path: "queue.required", value: names })
+      if (!(current === undefined ? same(item.fallback) : same(current))) plan.changes.push({ op: "set", path: "queue.required", value: names })
     } else {
       if (typeof value !== "string" || !value.trim() || /[\r\n`]/.test(value)) {
         errors.push("required.verify_command.value 는 백틱 없는 한 줄 명령이어야 한다(공통 지시서에서 백틱으로 감싼다)")
