@@ -199,6 +199,8 @@ const BRANCHES: Branch[] = [
       { left: "남은 일 줄", closes: true, more: [NOTE] },
       { left: "작업 중 worker", closes: true, item: alive },
       { left: "같은 업무의 다른 PR", closes: false, states: { open: [{ number: 9, title: "[P-1] 뒤 PR" }] } },
+      { left: "다른 열린 PR", closes: false, item: { pr: "5, 6" }, states: { "6": "OPEN" } },
+      { left: "머지 없이 닫힌 다른 PR", closes: true, item: { pr: "5, 6" }, states: { "6": "CLOSED" } },
       foreign,
     ],
   },
@@ -299,7 +301,7 @@ const BLOCKS: Record<keyof typeof CLOSE_RULES, string[]> = {
   reflected: ["openPr", "foreignPr", "note", "worker", "doneAfter", "reopened"],
   judged: ["doneAfter"],
   unjudged: ["unmet"],
-  merged: ["absorbed", "laterPr", "foreignPr", "step"],
+  merged: ["absorbed", "laterPr", "openPr", "foreignPr", "step"],
   allDone: ["openPr", "foreignPr", "absorbed", "worker", "note", "step", "featureStage"],
   item: ["request", "absorbed"],
 }
