@@ -1781,13 +1781,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   }
   const caller = !a.run && a.notMain !== undefined ? callerRun() : null
   const queueRun = a.run || mainGuard.ownerRun || (caller?.kind === "caller" && caller.run) || mainGuard.stamp.main
-  if (!a.worktree) {
-    const refusal = remoteBranchRefusal(retryRepo, readFileSync(a.spec, "utf8"), a.resumeRemote, argv)
-    if (refusal) {
-      for (const line of refusal) err(line)
-      return 1
-    }
+  const branchRefused = (): boolean => {
+    const refusal = a.worktree ? null : remoteBranchRefusal(retryRepo, readFileSync(a.spec, "utf8"), a.resumeRemote, argv)
+    for (const line of refusal ?? []) err(line)
+    return refusal !== null
   }
+  // 대기열은 한도에 걸린 항목을 15분마다 다시 부른다. 그 실행은 원격을 읽는 이 확인을 한도 확인 뒤로 미룬다
+  if (!queueReplay && branchRefused()) return 1
   const explicitSelection = ["--agent", "--model", "--effort"].some((name) => passthru.includes(name))
   // 원래 인자의 출처를 보존한 뒤 이어하기 판단과 지시서 대조에 쓸 기본값을 채운다.
   const filledNotice = fillSelectionDefaults(a.spec, passthru)
@@ -2019,36 +2019,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     return 1
   }
 
-  const recommendations = pin ? [] : snapshotTop(policyRow)
-  const recommended = recommendations[0] ?? null
-  const gate = lintGate(a, continuation, lint, local && !a.preflight, recommendations, yaml)
-  if (gate.stop !== null) return gate.stop
-  if (gate.deferFinish) {
-    const registered = registerLaunch(a, retryRepo, reusedTerminal)
-    if (!registered) return 1
-    const wish = cloudWish(a, argv, retryRepo, remoteSelector !== null)
-    const queued = await deferLaunch(retryRepo, { ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered), ...(wish?.ok ? { cloudPending: true as const } : {}) })
-    out(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
-    return 0
-  }
-  // 번호와 워크트리를 만들기 직전에 다시 조회한다. 준비 중 계정이 바뀌었으면 새 계정으로 한도를 읽는다.
-  if (decided && (decided.reject || decided.accountsChanged())) {
-    heldLimit = null
-    decided = decide(a.preflight ? selectedFor(saved) : undefined)
-    if (decided.accountsChanged()) {
-      const message = "거부: Orca 의 선택 계정이 검사 중 계속 바뀌었다. 선택한 뒤 다시 띄운다"
-      if (short()) out(message)
-      else err(message)
-      return 1
-    }
-  }
-  if (decided && !holdLimit(decided)) {
-    const decisionStop = reportDecision(decided)
-    if (decisionStop !== null) return decisionStop
-    if (decided !== firstDecision && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) return 1
-  } else if (!decided && deferDecision && !reusedTerminal) {
-    // 추첨은 워크트리를 만든 뒤에 한다. 띄울 수 없는 후보를 뽑으면 번호와 워크트리만 남으므로 추첨에서 미리 빼고,
-    // 남는 후보가 없으면 여기서 멈춘다(usage-limit 스펙 REQ3). 뽑은 조합의 한도는 추첨 뒤에 다시 본다
+  // 추첨은 워크트리를 만든 뒤에 한다. 띄울 수 없는 후보를 뽑으면 번호와 워크트리만 남으므로 추첨에서 미리 빼고,
+  // 남는 후보가 없으면 여기서 멈춘다(usage-limit 스펙 REQ3). 뽑은 조합의 한도는 추첨 뒤에 다시 본다
+  const stopIfAllBlocked = (): number | null => {
     const before = [...passthru]
     const usage = launchLimits(remoteSelectorOf(passthru) !== null, Date.now())
     const checked: Candidate[] = []
@@ -2076,12 +2049,53 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     if (firstBlocked?.reject?.limited && resets.length) firstBlocked.reject.retryAt = Math.min(...resets)
     if (firstBlocked && outcomes.every(isBlocked) && !holdLimit(firstBlocked)) return reportDecision(firstBlocked)!
     passthru.splice(0, passthru.length, ...before)
+    return null
+  }
+  const drawLater = !decided && deferDecision && !reusedTerminal
+  // 대기열이 다시 부른 실행은 GitHub 를 읽을 수 있는 지시서 검사보다 한도를 먼저 본다
+  if (drawLater && queueReplay) {
+    const stopped = stopIfAllBlocked()
+    if (stopped !== null) return stopped
+  }
+
+  const recommendations = pin ? [] : snapshotTop(policyRow)
+  const recommended = recommendations[0] ?? null
+  const gate = lintGate(a, continuation, lint, local && !a.preflight, recommendations, yaml)
+  if (gate.stop !== null) return gate.stop
+  if (gate.deferFinish) {
+    const registered = registerLaunch(a, retryRepo, reusedTerminal)
+    if (!registered) return 1
+    const wish = cloudWish(a, argv, retryRepo, remoteSelector !== null)
+    const queued = await deferLaunch(retryRepo, { ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered), ...(wish?.ok ? { cloudPending: true as const } : {}) })
+    out(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
+    return 0
+  }
+  // 번호와 워크트리를 만들기 직전에 다시 조회한다. 준비 중 계정이 바뀌었으면 새 계정으로 한도를 읽는다.
+  if (decided && (decided.reject || decided.accountsChanged())) {
+    heldLimit = null
+    decided = decide(a.preflight ? selectedFor(saved) : undefined)
+    if (decided.accountsChanged()) {
+      const message = "거부: Orca 의 선택 계정이 검사 중 계속 바뀌었다. 선택한 뒤 다시 띄운다"
+      if (short()) out(message)
+      else err(message)
+      return 1
+    }
+  }
+  if (decided && !holdLimit(decided)) {
+    const decisionStop = reportDecision(decided)
+    if (decisionStop !== null) return decisionStop
+    if (decided !== firstDecision && !launchEnvironmentReady(passthru, remoteSelector, projectDirs)) return 1
+  } else if (drawLater && !queueReplay) {
+    const stopped = stopIfAllBlocked()
+    if (stopped !== null) return stopped
   }
   // --preflight 는 0~1-1 의 거부만 보고 끝낸다. 지시서, 워크트리, Orca 를 바꾸지 않는다(relaunch-worker 가 옛 worker 를 abandon 하기 전에 부른다)
   if (a.preflight) {
     out("PREFLIGHT-OK")
     return 0
   }
+
+  if (queueReplay && branchRefused()) return 1
 
   // 보드 항목의 이슈를 worker 시작 전에 만들거나 지시서의 이슈 줄로 붙이고 맡는다(lib/board/issues.ts, docs/features/orch/issue-tracking/design.md 의 "띄우기의 순서").
   // 자동 만들기의 실패와 건너뜀은 알리고 지금처럼 띄운다. 맡음 거절과 지시서가 고른 이슈의 붙이기 실패만 멈춘다
