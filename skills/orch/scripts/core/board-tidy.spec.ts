@@ -1,7 +1,7 @@
 // core/board-tidy.ts 의 판정을 사실 값만으로 본다. 파일과 명령을 쓰는 확인은 board/board-tidy.spec.ts 가 한다.
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { nextTidy, type TidyFacts } from "./board-tidy.ts"
+import { candidates, nextTidy, type TidyFacts } from "./board-tidy.ts"
 
 const facts = (item: TidyFacts["item"]): TidyFacts => ({
   item: { status: "doing", pr: "5", ...item },
@@ -45,4 +45,18 @@ test("요청 항목이 제외한 PR 이 답을 기다리는 항목에 연결돼 
   const { plan, notices } = nextTidy([request(["5"]), waiting], () => false)
   assert.equal(plan, null)
   assert.match(notices.join("\n"), /합치지 않았다: req-x-1 에서 제외한 PR #5 가 b 에 연결돼 있다/)
+})
+
+test("같은 PR 에 연결됐어도 묶을 수 없는 항목은 같은 일일 수 있다고 권하지 않는다", () => {
+  const issue = (number: number) => `https://github.com/o/r/issues/${number}`
+  const hints = (items: TidyFacts[]) => candidates(items, () => false).hints
+  const same = { reason: "같은 PR #5 에 연결돼 있다" }
+  assert.deepEqual(hints([facts({ id: "a" }), facts({ id: "b" })]), [{ ids: ["a", "b"], ...same }])
+  assert.deepEqual(hints([facts({ id: "a", owner: "kim" }), facts({ id: "b", owner: "lee" })]), [])
+  assert.deepEqual(hints([facts({ id: "a", issue: issue(1) }), facts({ id: "b", issue: issue(2) })]), [])
+  // 셋을 한꺼번에 묶지 못해도 묶을 수 있는 짝은 권한다
+  assert.deepEqual(hints([facts({ id: "a", issue: issue(1) }), facts({ id: "b", issue: issue(2) }), facts({ id: "c" })]), [
+    { ids: ["a", "c"], ...same },
+    { ids: ["b", "c"], ...same },
+  ])
 })

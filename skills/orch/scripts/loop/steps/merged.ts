@@ -4,10 +4,10 @@
 //     머지 알림을 받지 못한 worker 의 dispatch 가 열린 채 남아 정리가 그 워크트리를 「살아 있는 worker」 로 건너뛰었다(2026-11-02 #945, #288).
 //     마무리(finish-pr)가 돈 PR(lib/queue/finish-marks.ts)은 마무리가 같은 알림을 보내므로 보지 않는다. 판정한 PR 은 결과와 함께
 //     state/merged-notified.json 에 적어 다시 보지 않는다. 처음 보내다 실패한 것도 적는다. 머지 없이 닫혔다가 다시 열린 PR 의 기록은 지워 다시 본다.
-//     worker 가 한도 화면이나 선택 창에 있어 보내지 않았으면(종료 코드 6) `WAITING` 으로 적고, 보내거나 dispatch 가 끝날 때까지 틱마다 다시 본다. 다시 보내다 전송 오류(5)나 시간 초과(124)가 나도 `WAITING` 을 둔다.
-//     갔는지 모르면(종료 코드 4) 두 번 가지 않게 다시 보내지 않고, worker 화면을 확인하라는 MERGED-UNSURE 를 그 worker 의 Run 에 한 번 보낸다.
+//     worker 가 한도 화면이나 선택 창에 있어 보내지 않았으면(종료 코드 6) `WAITING` 으로 적고, 보내거나 dispatch 가 끝날 때까지 틱마다 다시 본다. 다시 보내다 전송 오류(5)가 나거나 보내기를 시작하기 전에 시한이 끝나도(unsent 인 124) `WAITING` 을 둔다.
+//     갔는지 모르면(lib/pr/conflicts.ts 의 lostReason) 두 번 가지 않게 다시 보내지 않고, worker 화면을 확인하라는 MERGED-UNSURE 를 그 worker 의 Run 에 한 번 보낸다.
 //     errors 에 합치면 같은 틱의 GitHub 연결 오류와 함께 가려진다. 보내기 전에 `unsure:<PR>` 로 적고 보낸 뒤 지워, 보내지 못했으면 다음 틱에 이 알림만 다시 보낸다.
-//     그 Run 이 등록에서 빠졌으면 주 Run 에 보낸다.
+//     그 Run 이 등록에서 빠졌으면 주 Run 에 보낸다. 알린 뒤 표시를 지우지 못하면 루프가 그 사실을 들고 있어(lib/worker/told-notices.ts) 다음 틱에 다시 알리지 않는다.
 //     목록에서 빠졌는데 상태가 OPEN 이면 둘 가운데 하나가 묵은 답이다. 판정하지 않고 `WAITING OPEN <처음 본 시각>` 으로 적어 틱마다 다시 본다.
 //     상대 인스턴스로 담당이 넘어간 PR 처럼 계속 OPEN 일 수 있으므로, 처음 본 때부터 OPEN_WAIT_MS 가 지나면 `OPEN` 으로 적고 그만 본다. 목록에 다시 나오면 이 기록을 지운다.
 //     닫힌 PR 은 다음 틱의 ci 에 없으므로, PR 이나 worker 목록을 읽지 못했거나 워크트리 목록이 비었으면(git 이 실패한 것일 수 있다) `WAITING` 으로 적어 다음 틱에 다시 보고
@@ -19,7 +19,7 @@
 
 import { isObject } from "../../core/json.ts"
 import { mergeNotice } from "../../core/merge-notice.ts"
-import { SEND_MS } from "../../lib/pr/conflicts.ts"
+import { lostReason, SEND_MS } from "../../lib/pr/conflicts.ts"
 import { git } from "../../lib/git.ts"
 import { lateCommits, lateText } from "../../lib/cloud/late-commits.ts"
 import { longLivedReason } from "../../cleanup/steps/prs.ts"
@@ -37,6 +37,7 @@ import { ciEntries, type CiEntry } from "../../core/loop.schema.ts"
 import { iso, log, oneLine, ownerOf, primaryRun, relay } from "./shared.ts"
 import type { Lookup, OwnPr, Prs } from "./shared.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
+import { readTold, toldErrors } from "../../lib/worker/told-notices.ts"
 
 // 보내지 못해 다음 틱에 다시 볼 PR 의 기록 머리
 const WAITING = "WAITING"
@@ -50,24 +51,37 @@ const HEAD_KEY = "head:"
 const LATE_KEY = "late:"
 const UNSURE_KEY = "unsure:"
 
-// 갔는지 모르는 머지 알림(머리 주석의 「머지 알림」)을 코디네이터에게 알린다. 보내지 못한 것은 기록에 남아 다음 틱이 다시 부른다
-function tellUnsure(ctx: Context, lookup: Lookup): void {
+// 갔는지 모르는 머지 알림(머리 주석의 「머지 알림」)을 코디네이터에게 알린다. 보내지 못한 것은 기록에 남아 다음 틱이 다시 부른다.
+// told 는 알렸지만 표시를 지우지 못한 열쇠와 그 값이다. 쓰기 실패는 나머지를 모두 알린 뒤에 던진다
+function tellUnsure(ctx: Context, lookup: Lookup, told: Record<string, unknown>): void {
   const file = stateFile(ctx.repo, "merged-notified.json")
   const seen = parseMergedNotified(jsonOf(file))
+  for (const key of Object.keys(told)) if (told[key] !== seen[key]) delete told[key]
+  let failed: unknown = null
   for (const key of Object.keys(seen).filter((one) => one.startsWith(UNSURE_KEY))) {
-    const [run, dispatch] = String(seen[key]).split(" ")
+    const [run, dispatch, ...rest] = String(seen[key]).split(" ")
+    // 까닭을 적지 않던 옛 기록은 모두 종료 코드 4 다
+    const why = rest.slice(0, -1).join(" ") || "종료 코드 4"
     const n = key.slice(UNSURE_KEY.length)
-    const text = `#${n} ${dispatch} 에 머지 알림이 갔는지 모른다(종료 코드 4). worker 화면을 확인한 뒤 필요할 때만 전한다`
-    log(`MERGED-UNSURE ${text}`)
+    const text = `#${n} ${dispatch} 에 머지 알림이 갔는지 모른다(${why}). worker 화면을 확인한 뒤 필요할 때만 전한다`
+    if (told[key] === undefined) log(`MERGED-UNSURE ${text}`)
     try {
-      sendNotice("MERGED-UNSURE", Number(n), text, lookup.runs.some((entry) => entry.run === run) ? run : primaryRun(lookup))
+      if (told[key] === undefined) sendNotice("MERGED-UNSURE", Number(n), text, lookup.runs.some((entry) => entry.run === run) ? run : primaryRun(lookup))
     } catch (e) {
       log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
       continue
     }
+    told[key] = seen[key]
     delete seen[key]
-    saveText(file, `${JSON.stringify(seen)}\n`)
+    try {
+      saveText(file, `${JSON.stringify(seen)}\n`)
+      // 아직 처리하지 않은 PR 의 표시는 파일에 남아 있다. 함께 지우면 그 PR 을 다시 알린다
+      for (const one of Object.keys(told)) if (!Object.hasOwn(seen, one)) delete told[one]
+    } catch (e) {
+      failed = e
+    }
   }
+  if (failed) throw failed
 }
 
 // 머리 주석의 「머지 알림」. 오류가 있으면 이유를 `; ` 로 이어 내고, 없으면 null 이다
@@ -141,11 +155,12 @@ async function tellMerged(ctx: Context, mine: OwnPr[], previous: Record<string, 
       continue
     }
     // 처음 보내다 실패한 것은 적고 끝내 같은 PR 을 틱마다 다시 보내지 않는다. 막혀서 기다리던 알림은 전송 오류 한 번에 잃지 않게 계속 기다린다
-    // OPEN 을 기다리던 PR 은 이번이 첫 전송이다. 시간 초과로 끝나도 실제로는 갔을 수 있어 되풀이하지 않는다
-    const retry = waits(n) && !waitsOpen(n) && (sent.code === 5 || sent.code === 124)
+    // 갔는지 모르는 것은 기다리던 알림이어도 되풀이하지 않는다. OPEN 을 기다리던 PR 은 이번이 첫 전송이다
+    const lost = lostReason(sent)
+    const retry = !lost && waits(n) && !waitsOpen(n) && (sent.code === 5 || sent.code === 124)
     note(n, retry ? `${WAITING} ${dispatch} 종료 코드 ${sent.code}` : `MERGED ${dispatch} 종료 코드 ${sent.code}`)
-    if (sent.code === 4) {
-      note(`${UNSURE_KEY}${n}`, `${found.run} ${dispatch}`)
+    if (lost) {
+      note(`${UNSURE_KEY}${n}`, `${found.run} ${dispatch} ${lost}`)
       // 이 틱이 중간에 끝나도 worker 에게 다시 보내지 않게 바로 적는다
       saveText(file, `${JSON.stringify(seen)}\n`)
     } else if (sent.code !== 0) errors.push(`#${n}: ${dispatch} 에 머지를 알리지 못했다(종료 코드 ${sent.code})`)
@@ -250,10 +265,11 @@ export async function notifyMerged(ctx: StepContext, state: StepState): Promise<
   }
   // 앞 틱에 보내지 못한 것도 여기서 다시 보낸다. GitHub 를 읽지 못한 틱에도 보낸다.
   // 기록을 쓰지 못해 던져도 이 틱의 결과를 잃지 않게 한다. 기록에 남은 것은 다음 틱이 다시 본다
+  const told = readTold(ctx.previous, "merged")
   try {
-    tellUnsure(ctx, lookup)
+    tellUnsure(ctx, lookup, told)
   } catch (e) {
     log(`orch-loop: 갔는지 모르는 머지 알림을 정리하지 못했다: ${oneLine(e)}`)
   }
-  return { errors }
+  return { errors: { ...errors, ...toldErrors(ctx.previous, "merged", told) } }
 }

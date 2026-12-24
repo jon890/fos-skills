@@ -289,7 +289,7 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number, gate
     return editLaunchWaits(repo, (rows): Verdict => {
       const at = rows.findIndex((entry) => entry.id === row.id)
       const own = rows[at]
-      if (!own?.cloud || own.outcome || own.claimedAt !== undefined) return { ok: false, reason: "그 사이 대기 항목이 바뀌었다" }
+      if (!own?.cloud || own.outcome || own.held || own.claimedAt !== undefined) return { ok: false, reason: "그 사이 대기 항목이 바뀌었다" }
       const hold = holdStart(repo, gate, rows, own)
       if (hold) return { ok: false, reason: hold }
       const { meta, title } = input
@@ -396,14 +396,14 @@ function requireLock(repo: string, held: string): void {
 export async function startCloudWaits(repo: string, held: string, given: CloudDeps = {}): Promise<void> {
   requireLock(repo, held)
   const deps = { now: Date.now, log: () => {}, start: startCloudSession, gate: () => openPrGate(repo), ...given }
-  const marked = (row: LaunchWait) => row.cloud && row.spec && row.command === "launch" && !row.outcome && row.claimedAt === undefined
+  const marked = (row: LaunchWait) => row.cloud && row.spec && row.command === "launch" && !row.outcome && !row.held && row.claimedAt === undefined
   const waits = launchWaits(repo)
   let rows = waits.filter(marked)
   if (rows.length === 0 && !waits.some((row) => row.cloudOnly)) return
   if (!cloudEnabled(repo)) {
     const reason = "이 저장소의 cloud.enabled 가 꺼져 있다"
     await editLaunchWaits(repo, (all) => {
-      for (const row of all) if (row.cloudOnly && !row.outcome) giveUp(row, `거부: 클라우드에서만 시작하는 작업인데 ${reason}. ${ENABLE_FIX}`)
+      for (const row of all) if (row.cloudOnly && !row.outcome && !row.held) giveUp(row, `거부: 클라우드에서만 시작하는 작업인데 ${reason}. ${ENABLE_FIX}`)
     })
     return releaseCloudFirst(repo, reason)
   }
@@ -443,7 +443,7 @@ export async function startCloudWaits(repo: string, held: string, given: CloudDe
     if (row.cloudBlocked === reason && !row.cloudFirst && !(row.cloudOnly && fix)) continue
     await editLaunchWaits(repo, (all) => {
       const own = all.find((entry) => entry.id === row.id)
-      if (!own?.cloud || own.outcome) return
+      if (!own?.cloud || own.outcome || own.held) return
       if (own.cloudOnly && fix) return giveUp(own, `거부: 클라우드에서만 시작하는 작업인데 ${why}. ${fix}`)
       own.cloudBlocked = reason
       delete own.cloudFirst

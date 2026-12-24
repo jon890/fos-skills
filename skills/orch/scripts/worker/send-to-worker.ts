@@ -11,6 +11,7 @@
 // 새 터미널 조회나 기록 쓰기 실패는 경고만 내며 이미 전달된 일을 다시 띄우지 않는다.
 // 보내는 동안 이어 띄우기와 다시 띄우기의 잠금을 쥔다(lib/launch/resume-lock.ts). 그 명령이 돌고 있거나 같은 Task 나 앞서 보낸 후속 지시의 Task 를 다른 dispatch 가 이어받아 살아 있으면 보내지 않고 5 다. 지시서 없이 본문만 보낼 때도 같다.
 // 그 지시서가 띄우기를 기다리고 있었으면 전달을 확인한 뒤 대기 항목을 뺀다(클라우드를 켰거나 도는 작업이 있는 저장소). 확인하지 못하면 그대로 둔다.
+// 후속 지시가 갔는지 모르면(4, 보내기 시작한 뒤의 시한, 읽지 못한 응답, 불완전한 영수증) 같은 지시서의 대기 항목을 남긴 채 자동으로 띄우지 않게 하고(대기 항목의 held), 확인한 뒤 버리거나 띄우는 명령을 한 번 알린다(holdWaits). 거절당한 지시의 항목은 그대로 둔다. 전달을 확인하면 앞서 붙잡은 항목을 뺀다.
 // send 거절 때만 launch-worker 로 내려간다. 재사용 터미널의 agent_unconfigured 는 소유 확인 뒤 새 터미널로 복구한다.
 // --spec 없이 끝난 dispatch 에 보내는 본문은 질문 답이 아니면 작업 중인 화면에만 send 한다.
 // 이 경로는 후속 Task 가 되지만 지시서가 없어 띄우기 기록을 남기지 못한다는 경고를 stderr 에 낸다.
@@ -37,7 +38,7 @@
 // 시간 초과(timedOut)는 예외다. 이미 갔을 수 있어 worker 화면을 확인한 뒤 필요할 때만 전하라고 알린다.
 // 글을 넣는 Orca 명령(send, reply)이 시간을 넘기면 갔는지 몰라 4 다. 이 안에서도 --from 을 빼거나 다른 후보로 바꿔 다시 넣지 않고 새 worker 도 띄우지 않는다.
 // 그 명령이 실패했어도 Orca 가 이미 반영됐을 수 있다고 답하거나(보낸 뒤 연결이 끊김) delivery_in_progress, agent_session_operation_unknown 이면 같은 4 다. 연결하기 전에 실패했는데 Orca 가 같은 글을 붙인 것은 가릴 수 없어 4 로 둔다. 연결하지 못한 것과 다른 거절은 보내지 않은 것이다.
-// 그 앞의 조회가 시간을 넘기면 보내지 않은 것이라 다른 Orca 오류처럼 5 다. 부른 쪽의 시한(timeoutMs)이 끊은 것은 자리를 가리지 않고 124 다.
+// 그 앞의 조회가 시간을 넘기면 보내지 않은 것이라 다른 Orca 오류처럼 5 다. 부른 쪽의 시한(timeoutMs)이 끊은 것은 자리를 가리지 않고 124 다. 넣기 전에 끊긴 것이 확실하면 결과에 unsent 를 붙인다.
 // ORCA, LAUNCH_WORKER 환경 변수로 실행 파일을 바꾼다. --full 조회는 lib/orca.ts 가 붙인다.
 // 다른 orch 스크립트는 프로세스를 띄우지 않고 sendToWorker 를 부른다(아래 「함수로 부르기」). CLI 입구(orch worker send)는 그대로다.
 // 짧은 출력은 REPLIED, SENT, DELIVERED, FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>,
@@ -59,7 +60,7 @@ import { expandArgs } from "../lib/args.ts"
 import { context } from "../lib/spec/completion.ts"
 import { emit, oneLine, shortEnv, short, shortLine } from "../lib/output.ts"
 import type { Rule } from "../lib/output.ts"
-import { RunDeadline, runAsync, runInherit, scriptCommand, withRunCwd, withRunDeadline } from "../lib/proc.ts"
+import { RunDeadline, runAsync, runDeadlineLeft, runInherit, scriptCommand, withRunCwd, withRunDeadline } from "../lib/proc.ts"
 import type { RunResult } from "../lib/proc.ts"
 import { RECEIPT_ENV, withInProcessChild } from "../lib/coordinator/main-guard-context.ts"
 import { pyStr, shQuote } from "../lib/py.ts"
@@ -78,7 +79,8 @@ import type { WorkerRef } from "../lib/verification/register.ts"
 import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
 import { holdFollowUp } from "../lib/launch/resume-lock.ts"
 import type { Effective } from "../lib/launch/launched-workers.schema.ts"
-import { CloudRefused, dropHanded, handToMac } from "../lib/launch/launch-queue.ts"
+import { CloudRefused, dropHanded, editLaunchWaits, handToMac, heldText, launchWaits, type LaunchWait } from "../lib/launch/launch-queue.ts"
+import { sendNotice } from "../lib/coordinator/run-notice.ts"
 import { assignedWorkId } from "../lib/launch/work-assignment.ts"
 import { coveredClouds } from "../lib/cloud/gate.ts"
 import { cloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
@@ -172,7 +174,9 @@ const SHORT_RULES: Rule[] = [
 //     부르는 동안 이 호출의 비동기 흐름에서 process.stdout, stderr 에 쓰는 글(보드, 이벤트, 메인 가드가 직접 쓰는 줄)도
 //     결과로 모은다. 자식이 쓰던 줄이 부르는 쪽 로그로 새지 않고 예전처럼 결과에만 남게 하려는 것이다.
 //     launch-worker 는 그대로 자식으로 띄우고 출력을 모은다.
-type Call = { capture: boolean; short: boolean; cwd: string; stdout: string; stderr: string; crossRun: boolean; noted: boolean }
+//     124 이고 글을 넣는 명령이나 launch-worker 를 부르기 전에 시한이 끝난 것이 확실하면 unsent 를 붙인다. 이때만 다시 보내도 글이 두 번 가지 않는다.
+// maybeSent 는 갔거나 갔을 수 있는 글과 다시 띄우기의 수다. 부르기 직전에 세고 확실히 거절되면 뺀다
+type Call = { capture: boolean; short: boolean; cwd: string; stdout: string; stderr: string; crossRun: boolean; noted: boolean; maybeSent: number }
 const calls = new AsyncLocalStorage<Call>()
 
 function current(): Call {
@@ -231,6 +235,10 @@ function workerOrcaJson(args: string[]): Json {
 // 보낸 글에 든 말을 거절 이유로 읽지 않게 오류에서 인자를 뺀다
 function deliverOrcaJson(args: string[]): Json {
   const command = args.slice(0, 2).join(" ")
+  const call = current()
+  // 시한이 끝났으면 run 이 띄우기 전에 던진다. 세기 전에 같은 판정을 해 보내지 않은 것으로 남긴다
+  if (runDeadlineLeft() === 0) throw new RunDeadline()
+  call.maybeSent += 1
   const r = orcaJson<unknown>(args)
   if (r.ok) return objectOr(r.data)
   const full = args.join(" ")
@@ -243,6 +251,7 @@ function deliverOrcaJson(args: string[]): Json {
       ? `실패했지만(${reason}) 이미 반영됐을 수 있어`
       : null
   if (why) throw new DeliveryUnknown(`orca ${command} 이 ${why} 글이 갔는지 모른다. 자동으로 다시 보내지 않는다. worker 화면을 확인한 뒤 필요할 때만 다시 보낸다`)
+  if (r.rejected) call.maybeSent -= 1
   throw new OrcaFailed(`orca ${command} 실패: ${reason}`, r.rejected === true)
 }
 
@@ -585,6 +594,8 @@ export async function withInherit<T>(fake: Inherit, action: () => Promise<T>): P
 // 함수로 부르면 출력을 모아 그 호출의 결과에 더한다. 자식이 받던 짧은 출력 신호와 작업 폴더를 그대로 준다
 async function passThrough(argv: string[], timeoutMs: number): Promise<number> {
   const call = current()
+  if (runDeadlineLeft() === 0) throw new RunDeadline()
+  call.maybeSent += 1
   if (!call.capture) return (await inherit(argv, { timeoutMs, env: shortEnv() })).code
   const done = await runAsync(argv, { timeoutMs, cwd: call.cwd, env: call.short ? { ORCH_OUTPUT: "short" } : {} })
   call.stdout += done.stdout
@@ -848,7 +859,7 @@ function parse(argv: string[]): Args | "help" | null {
 // 호출 문맥 밖에서 부르면 CLI 처럼 출력을 그대로 낸다
 export async function main(argv: string[]): Promise<number> {
   if (calls.getStore()) return send(argv)
-  const cli: Call = { capture: false, short: short(), cwd: process.cwd(), stdout: "", stderr: "", crossRun: false, noted: false }
+  const cli: Call = { capture: false, short: short(), cwd: process.cwd(), stdout: "", stderr: "", crossRun: false, noted: false, maybeSent: 0 }
   return calls.run(cli, () => send(argv))
 }
 
@@ -896,7 +907,11 @@ function sendCloud(a: Args, { repo, row }: { repo: string; row: CloudRecord }, b
     out(`CLOUD-FAILED ${row.id} 시작하는 중이라 보내지 않았다. 상주 루프의 다음 틱 뒤에 다시 부른다`)
     return 1
   }
+  const call = current()
+  if (runDeadlineLeft() === 0) throw new RunDeadline()
+  call.maybeSent += 1
   const { outcome, result } = sendOrder(repo, row, "main", body)
+  if (outcome === "failed") call.maybeSent -= 1
   if (outcome === "sent") out(`CLOUD-SENT ${row.id} 세션에 보냈다. 답은 오지 않는다. 결과는 PR 과 세션 화면에서 본다`)
   else if (outcome === "failed") out(`CLOUD-FAILED ${row.id} ${result}`)
   else out(`CLOUD-UNKNOWN ${row.id} ${result}. 자동으로 다시 보내지 않는다. 세션 화면에서 글이 갔는지 본다`)
@@ -1076,15 +1091,22 @@ async function send(argv: string[]): Promise<number> {
           err(`send-to-worker: 독립 검증을 등록하지 못해 보내지 않았다: ${(e as Error).message}`)
           return 1
         }
+        const before = current().maybeSent
         try {
           receipt = sendAsResult(["orchestration", "send", ...(run ? ["--run", run] : []), "--to", `dispatch:${a.dispatch}`, "--subject", spec.title, "--body", spec.line], run)
         } catch (e) {
-          if (e instanceof DeliveryUnknown) for (const id of handed) out(`note: 대기 항목 ${id} 를 그대로 두어 자리가 나면 새 worker 가 뜬다. 글이 갔으면 orch worker wait-drop ${id} 로 뺀다`)
+          if (current().maybeSent > before) await holdWaits(repo, realPath(a.spec), run)
           if (!(e instanceof OrcaFailed) || !e.rejected) throw e
           err(`send-to-worker: 후속 지시 전송이 거절돼 launch-worker 로 다시 띄운다: ${e.message}`)
         }
         if (receipt) {
-          const code = await recordFollowUp(a, described, run, receipt, spec, verification)
+          let code = 5
+          try {
+            code = await recordFollowUp(a, described, run, receipt, spec, verification)
+          } finally {
+            // 영수증이 불완전하거나 기록하다 시한이 끝나도 글은 갔다
+            if (code !== 0) await holdWaits(repo, realPath(a.spec), run)
+          }
           if (code === 0) for (const line of await dropHanded(repo, handed)) out(`note: ${line}`)
           return code
         }
@@ -1212,6 +1234,45 @@ async function send(argv: string[]): Promise<number> {
   return (await passThrough(scriptCommand(launchWorker(), fresh), LAUNCH_MS)) === 0 ? 0 : 1
 }
 
+// 붙잡고 알리는 데 쓰는 시간. 부른 쪽의 시한이 이미 끝났을 수 있어 따로 준다
+const HOLD_WAITS_MS = 60_000
+
+// 후속 지시가 갔는지 모르면 같은 지시서의 대기 항목을 자동으로 띄우지 않게 붙잡는다. 띄우면 이미 간 일을 새 worker 가 한 번 더 한다.
+// 항목은 남기고, 확인한 뒤 버리거나 띄우는 명령을 코디네이터에게 한 번 알린다. CLI 는 출력으로, 함수로 부른 것은 부른 쪽이 출력을 버릴 수 있어 그 Run 에 알린다.
+// 알리지 못하면 notifiedAt 을 비워 두어 상주 루프의 LAUNCH-WAIT-LONG 이 같은 명령을 한 번 알린다. 전송 결과를 바꾸지 않게 던지지 않는다
+async function holdWaits(repo: string, spec: string, run: string): Promise<void> {
+  const call = current()
+  const same = (row: LaunchWait) => row.command === "launch" && row.spec === spec && !row.outcome
+  try {
+    if (!launchWaits(repo).some(same)) return
+    await withRunDeadline(performance.now() + HOLD_WAITS_MS, async () => {
+      const held = await editLaunchWaits(repo, (rows) =>
+        rows.filter(same).map((row) => {
+          if (row.claimedAt !== undefined) return { id: row.id, run: "", text: `대기 항목 ${row.id} 는 이미 띄우는 중이라 붙잡지 못했다. 같은 작업이 두 번 떴는지 worker 목록을 확인한다` }
+          row.held = { at: Date.now(), reason: "후속 지시가 worker 에게 갔는지 몰라" }
+          const text = heldText(repo, row)
+          row.notifiedAt = call.capture ? null : Date.now()
+          return { id: row.id, run: row.run ?? run, text }
+        }),
+      )
+      const told: string[] = []
+      for (const row of held) {
+        out(`note: ${row.text}`)
+        if (!call.capture || !row.run) continue
+        try {
+          sendNotice("LAUNCH-WAIT-UNKNOWN", null, `${row.id} ${spec}\n${row.text}`, row.run)
+          told.push(row.id)
+        } catch (e) {
+          err(`경고: 붙잡은 대기 항목 ${row.id} 를 알리지 못했다. 상주 루프가 대신 알린다: ${oneLine((e as Error).message)}`)
+        }
+      }
+      if (told.length) await editLaunchWaits(repo, (rows) => rows.filter((row) => told.includes(row.id)).forEach((row) => (row.notifiedAt = Date.now())))
+    })
+  } catch (e) {
+    err(`경고: 같은 지시서의 대기 항목을 붙잡지 못했다. 자리가 나면 새 worker 가 뜰 수 있으니 \`orch worker wait-list --repo ${shQuote(repo)}\` 로 보고 뺀다: ${oneLine((e as Error).message)}`)
+  }
+}
+
 export type SendOptions = { cwd?: string; timeoutMs: number; short?: boolean }
 
 // 예전 자식은 cwd 에서 돌아 --spec 과 --body-file 의 상대 경로를 그 폴더에서 읽었다. 함수로 부를 때는 그 폴더 기준의 절대 경로로 바꾼다
@@ -1224,10 +1285,12 @@ function atCwd(args: string[], cwd: string): string[] {
   })
 }
 
-// 머리 주석의 「함수로 부르기」
-export async function sendToWorker(args: string[], options: SendOptions): Promise<RunResult> {
+// 머리 주석의 「함수로 부르기」. unsent 는 「함수로 부르기」 의 unsent 다
+export type SentResult = RunResult & { unsent?: true }
+
+export async function sendToWorker(args: string[], options: SendOptions): Promise<SentResult> {
   captureStreams()
-  const call: Call = { capture: true, short: options.short === true, cwd: options.cwd ?? process.cwd(), stdout: "", stderr: "", crossRun: false, noted: false }
+  const call: Call = { capture: true, short: options.short === true, cwd: options.cwd ?? process.cwd(), stdout: "", stderr: "", crossRun: false, noted: false, maybeSent: 0 }
   const deadline = performance.now() + options.timeoutMs
   // 메인 가드의 우회 영수증은 자식 프로세스의 환경에만 남던 값이다. 부른 프로세스에 남기지 않는다
   const receipt = process.env[RECEIPT_ENV]
@@ -1245,12 +1308,12 @@ export async function sendToWorker(args: string[], options: SendOptions): Promis
     else process.env[RECEIPT_ENV] = receipt
   }
   const timedOut = code === 124 || performance.now() >= deadline
-  return { code: timedOut ? 124 : code, stdout: call.stdout, stderr: call.stderr, timedOut }
+  return { code: timedOut ? 124 : code, stdout: call.stdout, stderr: call.stderr, timedOut, ...(timedOut && call.maybeSent === 0 ? { unsent: true as const } : {}) }
 }
 
 // CLI 입구(orch worker send). 출력을 모으지 않고 이 프로세스의 stdout, stderr 에 낸다. 테스트는 이 함수를 부른다
 export async function cliMain(argv: string[]): Promise<number> {
-  const cli: Call = { capture: false, short: short(), cwd: process.cwd(), stdout: "", stderr: "", crossRun: false, noted: false }
+  const cli: Call = { capture: false, short: short(), cwd: process.cwd(), stdout: "", stderr: "", crossRun: false, noted: false, maybeSent: 0 }
   try {
     return await calls.run(cli, () => main(argv))
   } catch (e) {

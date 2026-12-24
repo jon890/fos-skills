@@ -28,6 +28,7 @@
 // 다시 시도        worker-start 를 부르기 전에 띄우기가 LAUNCH-RETRY 줄로 잠깐의 문제라고 알린 실패는 빼지 않고 다음 시각(retry)을 적는다(lib/launch/launch-retry.ts).
 //                  그때까지 이 항목을 건너뛰고 뒤의 항목을 띄운다. 다시 시도할 때마다 알리지 않고, 횟수를 다 쓰면 LAUNCH-WAIT-FAILED 로 한 번 알리고 뺀다.
 //                  cloudOnly 항목은 여기 들지 않고 클라우드 시작의 재시도 규칙을 따른다.
+// 붙잡은 항목      같은 지시서의 후속 지시가 갔는지 모르는 항목(held)은 건너뛴다. 준비하는 사이 붙잡힌 항목도 다시 시도할 때를 잡지 않고 남긴다. 30분 알림은 이유와 확인할 명령을 보인다.
 // 열린 PR 상한     설정 pipeline.max_open_prs 에 걸린 새 작업은 prHold 를 적고 건너뛴다. 틱의 처음과 맥에서 띄울 때마다 표시를 다시 맞춰, 줄면 등록한 순서로 띄운다.
 //                  메인 저장소는 이번 틱이 이미 읽은 열린 PR 을 쓰고, 담당 저장소는 열린 PR 공유 목록의 캐시를 읽는다. 다시 부른 실행이 상한에 걸리면 그 항목은 이번 틱에 다시 보지 않는다.
 // 실행 설정        LAUNCH-WAIT-STARTED 는 「실제 실행: agent= model= effort=」 줄을 함께 보낸다. 값을 확인하지 못하면 「모름」 이다.
@@ -58,6 +59,7 @@ import { lastLaunchOfTask, latestTerminal, launchForRetry, launchHistory, record
 import {
   editLaunchWaits,
   launchClaimActive,
+  heldText,
   launchWaits,
   newWorkOfSpec,
   nextLaunchWait,
@@ -441,7 +443,8 @@ type Attempt = "started" | "failed" | "queued"
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 // 30분 알림의 둘째 줄. 같은 저장소의 앞 요청이 먼저면 그것을, 아니면 마지막으로 뜨지 못한 이유를 적는다
-function blocker(row: LaunchWait, rows: LaunchWait[], now: number): string {
+function blocker(repo: string, row: LaunchWait, rows: LaunchWait[], now: number): string {
+  if (row.held) return `막는 것: ${heldText(repo, row)}${row.prHold === undefined ? "" : `. 열린 PR 상한에도 걸려 있다: ${row.prHold}`}`
   if (row.prHold !== undefined) return `막는 것: ${row.prHold}. 열린 PR 이 줄면 등록한 순서로 띄운다`
   const cloud = row.cloudReturned ? `. 맥에서만 띄움: ${row.cloudReturned}` : row.cloudBlocked ? `. 클라우드에서도 시작하지 못함: ${row.cloudBlocked}` : ""
   if (row.cloudOnly) return `막는 것: 클라우드에서만 시작하는 작업이다. ${row.cloudBlocked ?? "상주 루프가 아직 클라우드에서 시작해 보지 않았다"}`
@@ -565,19 +568,22 @@ export async function retryLaunchWaits(
       retry.reason = maskText(retry.reason)
       const at = clock()
       const wait = nextRetry(current.retry, retry, at)
-      if (wait) {
+      if (wait || current.held) {
         await update(row.id, (entry) => {
           delete entry.claimedAt
           delete entry.claimedBy
           delete entry.claimedIdentity
-          entry.retry = wait
-          entry.lastTry = { at, reason: retry.reason, cause: "other" }
+          // 준비하는 사이 후속 지시가 갔는지 몰라 붙잡혔으면 다시 시도할 때를 잡지 않는다. 만든 워크트리는 확인한 뒤 띄울 명령에 쓴다
+          if (wait && !entry.held) {
+            entry.retry = wait
+            entry.lastTry = { at, reason: retry.reason, cause: "other" }
+          }
           if (retry.args && retry.worktree) {
             entry.args = retry.args
             entry.worktree = retry.worktree
           }
         })
-        log(`LAUNCH-WAIT-RETRY ${row.id} ${oneLine(retryText(wait))}`)
+        log(`LAUNCH-WAIT-RETRY ${row.id} ${wait ? oneLine(retryText(wait)) : "붙잡힌 항목이라 다시 시도하지 않는다"}`)
         return "failed"
       }
       outcome = { kind: "LAUNCH-WAIT-FAILED", text: `잠깐의 문제로 ${current.retry?.count ?? 0}번 다시 시도했지만 시작하지 못했다. 마지막 이유: ${retry.reason}\n\n${failure()}` }
@@ -644,7 +650,7 @@ export async function retryLaunchWaits(
   const settlePending = async () => {
     if (!cloudEnabled(repo)) return
     for (const row of launchWaits(repo).filter(
-      (entry) => entry.cloudPending && entry.prHold === undefined && !entry.outcome && entry.claimedAt === undefined && (limitWaiting(entry) || !retryWaiting(entry, clock())),
+      (entry) => entry.cloudPending && entry.prHold === undefined && !entry.held && !entry.outcome && entry.claimedAt === undefined && (limitWaiting(entry) || !retryWaiting(entry, clock())),
     )) {
       if (specLost(row)) {
         // 띄우기를 다시 부르면 지시서가 없다고 실패해 항목이 빠진다. 되살릴 때까지 남긴다
@@ -740,6 +746,7 @@ export async function retryLaunchWaits(
         const attempt = await launch(next, target, from, running)
         if (attempt === "queued") {
           const current = launchWaits(repo).find((row) => row.id === next.id)
+          if (current?.held) continue
           if (current?.prHold !== undefined) {
             held.add(next.id)
             continue
@@ -771,7 +778,7 @@ export async function retryLaunchWaits(
         !row.cloudSpecLost &&
         row.claimedAt === undefined &&
         now - row.registeredAt >= WAIT_NOTICE_MS &&
-        notify("LAUNCH-WAIT-LONG", `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}\n${blocker(row, rows, now)}`, noticeTo(row))
+        notify("LAUNCH-WAIT-LONG", `worker 띄우기 대기 30분 ${row.id} ${row.spec ?? row.command}\n${blocker(repo, row, rows, now)}`, noticeTo(row))
       ) {
         await update(row.id, (entry) => {
           entry.notifiedAt = now

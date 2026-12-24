@@ -44,6 +44,9 @@ export type LaunchWait = LaunchRequest & {
   lastTry?: LastTry
   // 옛 항목에는 없다. 이 칸을 모르는 옛 버전은 다음 시각을 기다리지 않고 바로 다시 시도한다
   retry?: RetryWait
+  // 같은 지시서의 후속 지시가 worker 에게 갔는지 몰라 붙잡은 항목(worker/send-to-worker.ts). 있는 동안 맥과 클라우드의 차례에 들지 않고, 다른 인스턴스에 넘기지 않고, 뒤의 요청도 막지 않는다.
+  // at 은 붙잡은 시각(ms)이다. 사람이 같은 지시서로 다시 띄우면 지운다. 옛 항목에는 없다. 이 칸을 모르는 옛 버전은 무시하고 띄운다
+  held?: { at: number; reason: string }
   distributeNote?: string
   // 열린 PR 상한에 걸려 기다리는 이유. 있는 동안 맥과 클라우드의 차례에 들지 않고 뒤의 요청도 막지 않는다
   prHold?: string

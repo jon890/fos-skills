@@ -32,7 +32,7 @@
 //   - 띄운 [auto] 는 doing/wait 와 빈 worktree·branch 도 본다. 그 단계의 dispatch·브랜치와 항목 필드로 worker·PR 을 찾는다.
 //     항목에서 제외한 PR(orch board ignore)은 열려 있어도 세지 않는다. 열린 PR 목록을 모르면 보류한다. 표시의 첫 미완료 단계는 board.ts steps 로 읽고, 띄운 기록은 사건 꼬리표를 뗀 글로 맞춘다.
 // worker 를 기다리는 doing 항목(IDLE-ITEM): 같은 보드 범위에서 첫 미완료 단계가 [ask] 나 [wait] 가 아니고,
-//   살아 있는 worker 와 띄우기 대기 요청이 없으면 본다.
+//   살아 있는 worker 와 띄우기 대기 요청이 없으면 본다. 후속 지시가 갔는지 몰라 붙잡은 요청(held)은 세지 않는다.
 // 알림 기록(idleNotices, stageNotices): 같은 멈춤을 틱마다 다시 알리지 않으려는 것이다. movement.json 의 칸은 core/movement.schema.ts 가 정한다.
 //   idle 은 처음 보는 멈춤에서 nudge 만 내고 nudged 를 둔다. 같은 멈춤이 다음에도 그대로면 fire 로 한 번 알리고 fired 를 둔다.
 //   재촉 때 Git HEAD 와 변경 파일 상태(worktreeState)를 기록한다. 화면만 바뀌었다 다시 멈춰도 같은 상태면 한 번만 fire 한다.
@@ -323,7 +323,8 @@ export function collectBoardMovement(
         })
   if (!context.idleLive) return { stages, idleItems: null }
   try {
-    const queued = launchWaits(repo).filter((row) => !row.outcome)
+    // 붙잡은 항목(held)은 아무도 띄우지 않으므로 기다리는 작업으로 세지 않는다. 세면 멈춘 항목을 알릴 길이 없다
+    const queued = launchWaits(repo).filter((row) => !row.outcome && !row.held)
     // 클라우드 작업에는 worker 줄이 없다. 기한 지남은 CLOUD-OVERDUE 가 따로 알린다
     const clouded = new Set(unfinishedClouds(repo).map((row) => row.item))
     const waiting = items.filter((item) => ![item.id as string, ...absorbedIds(item)].some((id) => clouded.has(id)))

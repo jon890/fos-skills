@@ -257,17 +257,24 @@ export function candidates(all: TidyFacts[], declined: (ids: string[]) => boolea
   const plain = rows.filter((facts) => !facts.request)
   const hints: Candidates["hints"] = []
   const shown = new Set(plain)
+  const joins = (group: TidyFacts[]) => !("problem" in planBundle(group, (item) => item.id))
   for (const request of rows.filter((facts) => facts.request)) {
     for (const other of plain) {
       const ids = [request.item.id, other.item.id]
-      if ("problem" in planBundle([request, other], (item) => item.id) || declined(ids)) continue
+      if (!joins([request, other]) || declined(ids)) continue
       hints.push({ ids, reason: "보낸 요청과 그 답을 기다리는 일이다" })
       shown.add(request)
     }
   }
+  // 합칠 수 없는 묶음을 권하면 날마다 같은 거절을 되풀이한다. 전부를 한꺼번에 묶지 못하면 묶을 수 있는 짝만 권한다
   for (const pr of new Set(plain.flatMap(({ prs }) => prs.map((one) => one.pr)))) {
-    const ids = plain.filter(({ prs }) => prs.some((one) => one.pr === pr)).map(({ item }) => item.id)
-    if (ids.length > 1 && !declined(ids)) hints.push({ ids, reason: `같은 PR #${pr} 에 연결돼 있다` })
+    const linked = plain.filter(({ prs }) => prs.some((one) => one.pr === pr))
+    if (linked.length < 2) continue
+    const groups = joins(linked) ? [linked] : linked.flatMap((a, index) => linked.slice(index + 1).map((b) => [a, b])).filter(joins)
+    for (const group of groups) {
+      const ids = group.map(({ item }) => item.id)
+      if (!declined(ids)) hints.push({ ids, reason: `같은 PR #${pr} 에 연결돼 있다` })
+    }
   }
   const items = rows.filter((facts) => shown.has(facts))
   return items.length < 2 || declined(items.map(({ item }) => item.id)) ? { items: [], hints: [] } : { items, hints }

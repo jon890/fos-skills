@@ -255,17 +255,23 @@ test("같은 브랜치는 PR 이 열리기 전에만 거절하고, 끝난 작업
   assert.match(both(await start()), /^LAUNCH-QUEUED /m)
 })
 
-for (const [name, on, fails, kept] of [
-  ["시작했으면 대기 항목을 빼 같은 작업이 한 번 더 뜨지 않는다", true, false, ["other"]],
-  ["시작하지 못했으면 대기 항목을 그대로 둔다", true, true, ["own", "other"]],
-  ["시작해도 클라우드를 끈 저장소의 대기 항목은 전처럼 둔다", false, false, ["own", "other"]],
+// 붙잡은 항목(held)은 시작을 확인하면 빼고, 시작하지 못한 것이 분명하면 차례를 주고, 모르면 그대로 둔다
+const HELD = { held: { at: 1, reason: "모른다" }, notifiedAt: 1 }
+for (const [name, on, start, kept, own, after] of [
+  ["시작했으면 대기 항목을 빼 같은 작업이 한 번 더 뜨지 않는다", true, "ok", ["other"], {}, null],
+  ["시작하지 못했으면 대기 항목을 그대로 둔다", true, "fails", ["own", "other"], {}, [undefined, undefined]],
+  ["시작해도 클라우드를 끈 저장소의 대기 항목은 전처럼 둔다", false, "ok", ["own", "other"], {}, [undefined, undefined]],
+  ["시작했으면 클라우드를 끈 저장소에서도 붙잡은 항목을 뺀다", false, "ok", ["other"], HELD, null],
+  ["시작하지 못했으면 붙잡은 표시를 지워 차례를 준다", false, "fails", ["own", "other"], HELD, [undefined, null]],
+  ["준비하다 멈췄으면 붙잡은 표시를 지워 차례를 준다", false, "stops", ["own", "other"], HELD, [undefined, null]],
+  ["시작했는지 모르면 붙잡은 채 둔다", false, "unknown", ["own", "other"], HELD, [HELD.held, 1]],
 ] as const) {
   test(`기다리던 지시서를 --terminal 로 살아 있는 터미널에 직접 맡겨 ${name}`, async () => {
     // 이 가짜 환경의 워크트리는 자기 저장소라 대기 목록과 설정도 그 안에 있다
     const left = () => withWorldGit(() => launchWaits(worktree)).map((row) => row.id)
     mkdirSync(join(worktree, ".orch"), { recursive: true })
     writeFileSync(join(worktree, ".orch/config.json"), JSON.stringify({ cloud: { enabled: on } }))
-    await withWorldGit(() => editLaunchWaits(worktree, (rows) => void rows.push(waitRow("own", worktree, { spec }), waitRow("other", worktree))))
+    await withWorldGit(() => editLaunchWaits(worktree, (rows) => void rows.push(waitRow("own", worktree, { spec, ...own }), waitRow("other", worktree))))
     env.ORCH_CAPACITY_FORCE = "open"
     // 살아 있는 worker 의 터미널이라 자리를 새로 기다리지 않고 바로 맡긴다
     const live = {
@@ -282,12 +288,21 @@ for (const [name, on, fails, kept] of [
       workers: [live],
       terminals: [{ handle: "term_old", worktreePath: worktree }],
       dispatches: { ctx_1: shown("input_accepted") },
-      start_fails: fails,
+      start_fails: start === "fails",
+      // dispatch 까지 만든 뒤 실패해 worker 가 일을 받았는지 모른다
+      ...(start === "unknown" ? { start_fail_receipt: { dispatchId: "ctx_1", taskId: "task_1", failedStage: "agent_readiness" } } : {}),
     })
+    if (start === "stops") {
+      mkdirSync(join(worktree, ".orch/hooks"), { recursive: true })
+      writeFileSync(join(worktree, ".orch/hooks/before-launch.ts"), "")
+      hook("before-launch", () => ({ code: 1 }))
+    }
     const done = await launch(["--worktree", worktree, "--", "--terminal", "term_old"], false)
-    assert.equal(done.code, fails ? 1 : 0, both(done))
-    assert.equal(lines("orca orchestration worker-start").length, 1, both(done))
+    assert.equal(done.code, start === "ok" ? 0 : 1, both(done))
+    assert.equal(lines("orca orchestration worker-start").length, start === "stops" ? 0 : 1, both(done))
     assert.deepEqual(left(), kept, both(done))
+    const row = withWorldGit(() => launchWaits(worktree)).find(({ id }) => id === "own")
+    assert.deepEqual(row ? [row.held, row.notifiedAt] : null, after)
     assert.equal(/대기 항목 own 를 뺐다/.test(done.stderr), kept.length === 1, both(done))
   })
 }

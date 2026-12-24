@@ -351,7 +351,7 @@ worker 와 코디네이터가 사용자에게 묻는 결정 질문의 본문 형
 
 | 경로 | 담는 것 | 지우는 때 |
 | --- | --- | --- |
-| `queue/launch-wait.json` | 저장소의 worker 띄우기 대기 목록. 인자와 등록 순서, 알림 결과는 [worker 대기 목록 설계](features/orch/machine-load/design.md#worker-대기-목록pr2) 를 따른다. 분배가 읽는 칸 `item`(띄우기가 찾은 보드 항목 id), `stage`(지시서의 첫 기능 단계), `distributeNote`(넘기지 못한 이유), 검증 지시서를 등록한 번호 `verification`(없으면 항목의 id 가 번호다. 옛 기록에는 없다), 클라우드에서 시작할 수 있다는 `cloud` 와 그 상태인 `cloudPending`, `cloudFirst`, `cloudBlocked`, `cloudReturned` 는 `skills/orch/scripts/lib/launch/launch-queue.ts` 머리 주석이 소유한다. 시작 전에 잠깐의 문제로 거절된 항목은 `retry` 에 다시 시도한 횟수 `count`, 다음 시각 `at`(ms), 이유 `reason`, 초기화 시각을 기다려 횟수로 세지 않았다는 `reset`, 맥 계정의 사용 한도일 때의 초기화 시각 `limitResetAt`(ms)을 적는다. 이 한도는 먼저 풀릴 수 있어 `at` 이 15분 뒤를 넘지 않는다. 열린 PR 상한(설정 `pipeline.max_open_prs`)을 보는 새 작업은 `newWork`(PR 을 열면 `pr`, 열지 않으면 `no-pr`), 상한에 걸린 이유 `prHold`, 이번 한 번만 넘긴 이유 `openPrAck` 를 적는다. 옛 기록에는 `retry` 가 없고, 옛 버전은 이 칸을 무시하고 바로 다시 시도한다 | 상주 루프가 결과를 알린 뒤 뺀다. 대기 중이거나 결과 알림만 남은 항목은 `orch worker wait-drop <id>` 로 뺀다 |
+| `queue/launch-wait.json` | 저장소의 worker 띄우기 대기 목록. 칸은 [worker 띄우기 대기 목록의 칸](#worker-띄우기-대기-목록의-칸)에 있다 | 상주 루프가 결과를 알린 뒤 뺀다. 대기 중이거나 결과 알림만 남은 항목은 `orch worker wait-drop <id>` 로 뺀다 |
 | `store/workers/cloud-sessions.json` | 클라우드 세션에서 도는 작업과 끝난 작업. 작업마다 상태, 지시서, 브랜치, 요청한 모델과 실제 모델, 시각(시작, PR 열림, 끝남), 세션 주소, PR 번호, 보낸 알림을 담는다. 시작 확인에는 선택 칸 네 개를 쓴다. `startSignal` 은 첫 지시로 브랜치를 push 하게 했다는 표시, `startSeenAt` 은 원격에서 그 브랜치를 처음 본 시각, `retry` 는 글을 다시 보낸 횟수(`count`), 마지막 시각(`at`), 결과(`result`), `branchCheckedAt` 은 다시 시도를 다 쓴 작업의 브랜치를 마지막으로 fetch 한 시각이다. 실패한 fetch 도 적는다. `startSignal` 이 없는 옛 기록은 시작을 확인하지 않는다. 형식과 상태는 `skills/orch/scripts/lib/cloud/records.ts` 가 소유하고 다른 모듈은 직접 쓰지 않는다. 세션 주소가 있어 공개하는 글에 옮기지 않는다 | 지우지 않는다. 끝나지 않은 작업은 `orch worker cloud-done --id <id>` 로 끝낸다 |
 
 `cloud-sessions.json` 의 선택 칸 `prBy` 는 PR 을 이 작업의 것으로 본 근거다. `mark` 는 본문의 작업 표시, `address` 는 세션 주소, `branch` 는 그 밖(브랜치 이름과 만든 시각)이고, 칸이 없는 옛 기록은 다음 틱에 채운다.
@@ -366,6 +366,36 @@ worker 와 코디네이터가 사용자에게 묻는 결정 질문의 본문 형
 - `answered`: 보낸 뒤 PR 작성자가 답글을 달아 다시 보내지 않는 리뷰 스레드의 id
 - `branchCheckedAt`: 시작을 확인한 뒤 PR 을 기다리는 작업에도 브랜치를 마지막으로 fetch 한 시각을 적는다
 - `openCheckedAt`: 담당 저장소에서 충돌과 리뷰를 마지막으로 본 시각
+
+### worker 띄우기 대기 목록의 칸
+
+`queue/launch-wait.json` 의 인자와 등록 순서, 알림 결과는 [worker 대기 목록 설계](features/orch/machine-load/design.md#worker-대기-목록pr2) 를 따른다. 클라우드 칸 `cloud`, `cloudPending`, `cloudFirst`, `cloudBlocked`, `cloudReturned` 는 `skills/orch/scripts/lib/launch/launch-queue.ts` 머리 주석이 소유한다.
+
+분배와 검증이 읽는 칸:
+
+- `item`: 띄우기가 찾은 보드 항목 id
+- `stage`: 지시서의 첫 기능 단계
+- `distributeNote`: 넘기지 못한 이유
+- `verification`: 검증 지시서를 등록한 번호. 없으면 항목의 id 가 번호다. 옛 기록에는 없다
+
+`retry` 는 시작 전에 잠깐의 문제로 거절된 항목에 있다. 옛 기록에는 없고, 옛 버전은 이 칸을 무시하고 바로 다시 시도한다.
+
+- `count`: 다시 시도한 횟수
+- `at`: 다음 시각(ms)
+- `reason`: 이유
+- `reset`: 초기화 시각을 기다려 횟수로 세지 않았다는 표시
+- `limitResetAt`: 맥 계정의 사용 한도일 때의 초기화 시각(ms). 이 한도는 먼저 풀릴 수 있어 `at` 이 15분 뒤를 넘지 않는다
+
+`held` 는 같은 지시서의 후속 지시가 worker 에게 갔는지 몰라 붙잡은 항목에 있다. 옛 기록에는 없고, 옛 버전은 이 칸을 무시하고 띄운다.
+
+- `at`: 붙잡은 시각(ms)
+- `reason`: 이유
+
+열린 PR 상한(설정 `pipeline.max_open_prs`)을 보는 새 작업의 칸:
+
+- `newWork`: PR 을 열면 `pr`, 열지 않으면 `no-pr`
+- `prHold`: 상한에 걸린 이유
+- `openPrAck`: 이번 한 번만 넘긴 이유
 
 ### 열린 PR 상한이 세는 작업
 

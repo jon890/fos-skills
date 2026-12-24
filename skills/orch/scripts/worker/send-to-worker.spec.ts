@@ -14,11 +14,11 @@ import { after, afterEach, before, beforeEach, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { unanswered } from "../lib/coordinator/questions.ts"
 import { parseQuestions } from "../../../../extensions/work-board/hooks/register.js"
-import { withRun } from "../lib/proc.ts"
+import { RunDeadline, withRun } from "../lib/proc.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { evalNodeBin } from "../../../../modules/testkit/inproc-bin.ts"
 import { main as orch } from "../../bin/orch.ts"
-import { throughEntry } from "../../tests/helpers/entry-start.ts"
+import { freshReference, SCRIPTS, startScript, throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { withGitExec } from "../../../../modules/kit/git-exec.ts"
@@ -26,7 +26,7 @@ import { withHookExec } from "../lib/coordinator/events.ts"
 import type { HookExec } from "../lib/coordinator/events.ts"
 import { cloudLine, cloudRecords, editCloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
 import { cloudClone } from "../lib/cloud/start.ts"
-import { editLaunchWaits, launchWaits } from "../lib/launch/launch-queue.ts"
+import { editLaunchWaits, launchWaits, nextLaunchWait, type LaunchWait } from "../lib/launch/launch-queue.ts"
 import { test as lockTest } from "../../tests/helpers/lock-test.ts"
 import { cloudRow, cloudWorld, waitRow, type CloudWorld } from "../../tests/helpers/cloud-world.ts"
 import { DECISION_ACK } from "../core/decisions.ts"
@@ -37,6 +37,7 @@ import { verifySpec, workSpec } from "../../tests/fixtures/verification-specs.ts
 import { verificationState } from "../core/verification.ts"
 import type { VerificationEvent } from "../core/verifications.schema.ts"
 import { cliMain, sendToWorker, withInherit } from "./send-to-worker.ts"
+import type { SentResult } from "./send-to-worker.ts"
 import { splitNext } from "../lib/help/next.ts"
 import { readOrcaArgs } from "../../tests/fixtures/orca-args.ts"
 // 다시 띄우라는 안내 줄이 가리키는 명령. 실행 규칙의 꼴이다
@@ -142,7 +143,8 @@ let launch: string
 // 가짜 orca 가 받은 인자 배열. 보낸 본문을 원문 그대로 비교한다
 let received: string[][]
 // 이 orchestration 명령이 시간을 넘긴다. answered 면 끝나지 않았을 뿐 응답은 온전하다. error 면 시간을 넘기지 않고 그 오류 봉투로 실패한다
-let stalled: { action: string; answered?: boolean; error?: { code: string; message: string } } | null
+// deadline 이면 그 명령에서 부른 쪽의 시한이 끝난다
+let stalled: { action: string; answered?: boolean; error?: { code: string; message: string }; deadline?: true; once?: true } | null
 // 호출 동안 지금 환경 위에 덮는 값. 값이 undefined 인 키는 지운다
 let env: Record<string, string | undefined>
 
@@ -250,6 +252,10 @@ function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
     const { refusal } = readOrcaArgs(args)
     if ((args[1] === "send" || args[1] === "reply") && refusal) return { code: 1, stdout: `${refusal}\n`, stderr: "", timedOut: false }
     if (stalled && args[0] === "orchestration" && args[1] === stalled.action) {
+      if (stalled.deadline) {
+        if (stalled.once) stalled = null
+        throw new RunDeadline()
+      }
       if (stalled.error) return { code: 1, stdout: `${JSON.stringify({ ok: false, error: stalled.error }, null, 2)}\n`, stderr: "", timedOut: false }
       const stdout = stalled.answered ? evalNodeBin(argv, { cwd: opts.cwd, env: opts.env }).stdout : ""
       return { code: 124, stdout, stderr: "", timedOut: true }
@@ -306,6 +312,20 @@ function both(r: Result): string {
 // 다른 orch 스크립트가 부르는 함수(sendToWorker)로 보낸다. 짧은 출력은 환경 변수가 아니라 옵션으로 준다
 function sendCalled(short: boolean, ...args: string[]): Promise<Result> {
   return sendCalledIn(undefined, short, ...args)
+}
+
+// 시한이 끝날 수 있는 호출. 결과를 그대로 낸다
+async function sendTimed(...args: string[]): Promise<SentResult> {
+  let result: SentResult | undefined
+  await inProcess(
+    () =>
+      faked(async () => {
+        result = await sendToWorker(["--dispatch", "ctx_1", ...args], { timeoutMs: 600_000 })
+        return 0
+      }),
+    { env, runner, cwd: tmp },
+  )
+  return result!
 }
 
 // 부른 프로세스의 작업 폴더(binDir)와 다른 cwd 옵션으로 부른다
@@ -426,7 +446,7 @@ describe("Orca 명령 하나의 시간 초과", () => {
     assert.equal(r.code, 4, both(r))
     assert.equal(tried("send"), 1)
     assert.deepEqual(lines("launch"), [])
-    assert.match(r.stdout, /대기 항목 next 를 그대로 두어 .*orch worker wait-drop next/)
+    assert.match(r.stdout, /대기 항목 next 를 자동으로 띄우지 않는다.*orch worker wait-drop next/)
   })
 
   test("끝난 dispatch 의 작업 중인 화면에 짧은 글을 넣다 시간을 넘겨도 4 다", async () => {
@@ -435,6 +455,18 @@ describe("Orca 명령 하나의 시간 초과", () => {
     const r = await send("--body", "이어서 한다", "--no-reply")
     assert.equal(r.code, 4, both(r))
     assert.equal(tried("send"), 1)
+  })
+
+  test("부른 쪽의 시한이 글을 넣기 전에 끝났을 때만 보내지 않은 것이 확실하다고 알린다", async () => {
+    for (const [action, unsent] of [
+      ["worker-show", true],
+      ["send", undefined],
+    ] as const) {
+      state({ dispatches: worker("running") })
+      stalled = { action, deadline: true }
+      const r = await sendTimed("--body", "확인해 줘", "--no-reply")
+      assert.deepEqual([r.code, r.timedOut, r.unsent], [124, true, unsent], both(r))
+    }
   })
 
   test("시간을 넘겼어도 온전한 성공 응답을 받았으면 보낸 것이다", async () => {
@@ -1553,6 +1585,88 @@ describe("Orca 후속 일과 기록", () => {
       assert.deepEqual(waiting(), ["next", "other"])
     })
 
+  const rowsNow = () => JSON.parse(readFileSync(waitFile(), "utf8")) as LaunchWait[]
+  const noticed = () => received.filter((args) => args[1] === "send" && args.includes("--payload")).map((args) => args.join(" "))
+
+  for (const cloud of [true, false])
+    for (const [name, stall, extra, code] of [
+      ["보내기가 시간을 넘기면", { action: "send" }, {}, 4],
+      ["보내기 응답을 읽지 못하면", null, { send_ambiguous: true }, 5],
+      ["영수증이 불완전하면", null, { receipt: { delivery: "unknown" } }, 5],
+    ] as const)
+      lockTest(`후속 지시의 ${name} 같은 지시서의 대기 항목만 남긴 채 자동으로 띄우지 않고 확인할 명령을 알린다(클라우드 ${cloud ? "켬" : "끔"})`, async () => {
+        follow("follow_up", extra)
+        queued(cloud, { run: "run_x" })
+        stalled = stall
+        const r = await send("--spec", join(tmp, "next.md"))
+        assert.equal(r.code, code, both(r))
+        assert.deepEqual(waiting(), ["next", "other"])
+        // 뒤 항목의 차례는 막지 않는다
+        assert.equal(nextLaunchWait(rowsNow())?.id, "other")
+        assert.ok(
+          r.stdout.includes(
+            `갔으면 \`orch worker wait-drop next --repo ${tmp}\` 로 버린다. 가지 않았으면 \`orch worker wait-drop next --repo ${tmp} && cd ${tmp} && orch worker launch --run run_x --spec next.md\` 로 띄운다`,
+          ),
+          r.stdout,
+        )
+        assert.equal(typeof rowsNow()[0].notifiedAt, "number", "이미 알려 30분 알림을 다시 내지 않는다")
+        assert.deepEqual(noticed(), [])
+      })
+
+  lockTest("거절당한 후속 지시의 대기 항목은 전처럼 자리가 나면 뜬다", async () => {
+    follow("follow_up", { send_rejected: true, receipt: undefined })
+    env.FAKE_EXIT = "1"
+    queued(true)
+    await send("--spec", join(tmp, "next.md"))
+    assert.equal(nextLaunchWait(rowsNow())?.id, "next")
+  })
+
+  lockTest("함수로 보내다 시한이 끝나 갔는지 모르면 대기 항목을 붙잡고 그 Run 의 코디네이터에게 한 번 알린다", async () => {
+    follow("follow_up", { receipt: { message: { id: "msg_notice" } } })
+    queued(true)
+    // 후속 지시에서만 시한이 끝난다. 알림도 send 라 한 번 뒤에 푼다
+    stalled = { action: "send", deadline: true, once: true }
+    const r = await sendTimed("--spec", join(tmp, "next.md"))
+    assert.deepEqual([r.code, r.unsent], [124, undefined], both(r))
+    assert.equal(nextLaunchWait(rowsNow())?.id, "other")
+    assert.equal(noticed().length, 1, both(r))
+    assert.match(noticed()[0], /LAUNCH-WAIT-UNKNOWN[\s\S]*orch worker wait-drop next/)
+    assert.equal(typeof rowsNow()[0].notifiedAt, "number")
+  })
+
+  lockTest("붙잡은 대기 항목을 알리지 못하면 상주 루프의 30분 알림이 대신 알리게 남긴다", async () => {
+    follow()
+    queued(true)
+    stalled = { action: "send" }
+    const r = await sendTimed("--spec", join(tmp, "next.md"))
+    assert.equal(r.code, 4, both(r))
+    const [row] = rowsNow()
+    assert.equal(row.notifiedAt, null)
+    assert.deepEqual([row.held?.reason, row.retry], ["후속 지시가 worker 에게 갔는지 몰라", undefined])
+  })
+
+  lockTest("다른 저장소 폴더에서 안내한 버리기 명령을 그대로 실행하면 붙잡은 항목이 빠진다", async () => {
+    follow()
+    queued(false)
+    // 저장소마다 자기 .orch 를 쓰는 실제 배치로 둔다
+    delete env.ORCH_DIR
+    const file = join(tmp, ".orch/queue/launch-wait.json")
+    mkdirSync(dirname(file), { recursive: true })
+    freshReference(join(tmp, ".orch"))
+    writeFileSync(file, readFileSync(waitFile(), "utf8"))
+    stalled = { action: "send" }
+    const r = await send("--spec", join(tmp, "next.md"))
+    const command = /갔으면 `orch ([^`]+)`/.exec(r.stdout)![1]
+    const elsewhere = join(tmp, "main-repo")
+    mkdirSync(elsewhere)
+    const dropped = await inProcess(() => faked(() => orch(command.split(" "), startScript)), { env: { ...env, ORCH_SCRIPTS_DIR: SCRIPTS }, runner, cwd: elsewhere })
+    assert.equal(dropped.code, 0, dropped.stdout + dropped.stderr)
+    assert.deepEqual(
+      (JSON.parse(readFileSync(file, "utf8")) as LaunchWait[]).map((row) => row.id),
+      ["other"],
+    )
+  })
+
   lockTest("지금 띄우는 중인 대기 항목은 빼지 않고 두 번 뜨지 않았는지 보라고 알린다", async () => {
     follow()
     queued(true, { claimedAt: 1, claimedBy: 1, claimedIdentity: "x" })
@@ -1561,6 +1675,21 @@ describe("Orca 후속 일과 기록", () => {
     assert.deepEqual(waiting(), ["next", "other"])
     assert.match(r.stdout, /대기 항목 next 는 이미 띄우는 중이거나 띄운 뒤라 빼지 못했다/)
   })
+
+  for (const cloud of [true, false])
+    lockTest(`갔는지 몰라 붙잡은 뒤 같은 지시서를 다시 보내 전달을 확인하면 그 항목을 뺀다(클라우드 ${cloud ? "켬" : "끔"})`, async () => {
+      follow()
+      queued(cloud)
+      stalled = { action: "send" }
+      const first = await send("--spec", join(tmp, "next.md"))
+      assert.equal(first.code, 4, both(first))
+      assert.ok(rowsNow()[0].held)
+      stalled = null
+      const again = await send("--spec", join(tmp, "next.md"))
+      assert.equal(again.code, 0, both(again))
+      assert.deepEqual(waiting(), ["other"])
+      assert.match(again.stdout, /note: .*대기 항목 next 를 뺐다/)
+    })
 
   lockTest("클라우드를 끈 저장소는 후속 지시를 보내도 대기 항목과 출력이 전과 같다", async () => {
     follow()

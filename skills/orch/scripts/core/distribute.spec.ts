@@ -151,6 +151,18 @@ describe("기다린 기능 고르기", () => {
     )
   })
 
+  test("후속 지시가 갔는지 몰라 붙잡은 작업이 있는 기능은 넘기지 않고, 다시 시도를 기다리는 기능은 그대로 넘긴다", () => {
+    const rows = [
+      row("held", 30, { held: { at: NOW, reason: "모른다" } }),
+      row("same", 30),
+      Object.assign(row("busy", 20, { item: "feat-b" }), { retry: { count: 1, at: NOW + 60 * MIN, reason: "네트워크" } }),
+    ]
+    assert.deepEqual(
+      dueFeatures(rows, NOW, 10).map((w) => w.item),
+      ["feat-b"],
+    )
+  })
+
   const refusals: Array<[string, Waiting, Facts, string | null]> = [
     ["넘길 수 있는 새 띄우기", waiting([row("w", 20)]), FREE, null],
     ["보드 항목을 찾지 못한 띄우기", waiting([row("w", 20, { item: undefined })], null), FREE, "no-item"],

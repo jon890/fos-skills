@@ -89,12 +89,13 @@ export function baseHead(repo: string, base: string, env?: RunOptions["env"]): {
   return { ok: true, sha }
 }
 
-// PR HEAD 커밋을 로컬에 둔다. 이미 있으면 받지 않는다. cross repo PR 은 refs/pull/<번호>/head 를, 아니면 headRefName 을 origin 에서 받는다.
+// PR HEAD 커밋을 로컬에 둔다. 이미 있으면 받지 않는다. cross repo PR 은 refs/pull/<번호>/head 를, 아니면 refs/heads/<headRefName> 을 origin 에서 받는다.
+// 짧은 이름을 넘기면 git 이 같은 이름의 태그를 먼저 골라 PR HEAD 를 받지 못한다.
 // 받은 뒤에도 그 커밋이 없으면 ok: false 다.
 export function fetchPrHead(repo: string, pr: Pick<OpenPr, "number" | "headRefName" | "headRefOid" | "isCrossRepository">, env?: RunOptions["env"]): { ok: true } | Failure {
   const has = () => git(repo, ["cat-file", "-e", `${pr.headRefOid}^{commit}`]).code === 0
   if (has()) return { ok: true }
-  const ref = pr.isCrossRepository ? `refs/pull/${pr.number}/head` : pr.headRefName
+  const ref = pr.isCrossRepository ? `refs/pull/${pr.number}/head` : `refs/heads/${pr.headRefName}`
   const done = git(repo, ["fetch", "-q", "origin", ref], { env })
   if (has()) return { ok: true }
   const why = done.code !== 0 ? `: ${done.stderr.trim() || `종료 코드 ${done.code}`}` : ""
@@ -176,7 +177,7 @@ export const SEND_MS = 3_900_000
 // 검증을 한 바퀴 더 돌기 때문이다. 공통 지시서 틀(templates/spec-common.md)의 마이그레이션 예약 절과 같은 내용이다
 export const RESERVE_AGAIN =
   "마이그레이션을 더한 PR 이면 합친 뒤 같은 모듈과 이름으로 `orch queue reserve --again --rename` 을 다시 부른다. 줄 끝이 `new <옛 번호>` 면 번호가 바뀐 것이니 파일 안과 참조의 번호도 새 번호로 고친다. `same` 이면 번호는 그대로다."
-// send-to-worker 의 한도(SEND_MS)를 넘긴 종료 코드. 메시지나 다시 띄우기가 갔을 수 있다
+// send-to-worker 의 한도(SEND_MS)를 넘긴 종료 코드. unsent 가 없으면 메시지나 다시 띄우기가 갔을 수 있다
 const TIMED_OUT = 124
 // 본문에 이름을 적는 충돌 파일 수
 const SHOWN_FILES = 10
@@ -419,9 +420,10 @@ export async function resolveConflict(args: {
 }
 
 // 보내기가 끝났지만 갔는지 모르는 까닭. 갔거나 가지 않은 것이 분명하면 null 이다. 다시 띄운 표시(LAUNCHED, STALLED-START)는 보지 않는다.
-// 이미 갔을 수 있어 부르는 쪽은 자동으로 다시 보내지 않는다. 상주 루프의 최신화(loop/steps/refresh.ts)도 쓴다
-export function lostReason(sent: { code: number; stdout: string }): string | null {
-  if (sent.code === TIMED_OUT) return "시간 초과"
+// 이미 갔을 수 있어 부르는 쪽은 자동으로 다시 보내지 않는다. 시한이 보내기를 시작하기 전에 끝난 것(unsent)은 가지 않은 것이 분명하다.
+// 상주 루프의 최신화, 머지 알림, CI 실패(loop/steps 의 refresh.ts, merged.ts, ci.ts)도 쓴다
+export function lostReason(sent: { code: number; stdout: string; unsent?: true }): string | null {
+  if (sent.code === TIMED_OUT) return sent.unsent ? null : "시간 초과"
   if (sent.code === 4) return "종료 코드 4"
   if (sent.code !== 5) return null
   if (NO_RECEIPT.test(sent.stdout)) return "영수증 확인 실패, 종료 코드 5"
@@ -439,7 +441,7 @@ export type SentVerdict =
   | { kind: "delivered"; note: string }
 
 // send-to-worker 의 종료 코드와 stdout 을 notify-conflicts.ts 머리 주석의 표대로 나눈다. live 는 살아 있는 dispatch 에 보낸 것이다
-export function sentVerdict(sent: { code: number; stdout: string }, live: boolean): SentVerdict {
+export function sentVerdict(sent: { code: number; stdout: string; unsent?: true }, live: boolean): SentVerdict {
   if (sent.code === 2) return { kind: "usage" }
   if (sent.code === 3) return { kind: "orphan" }
   // 끝난 worker 의 화면은 저절로 풀리지 않고 상주 루프의 멈춤 확인도 보지 않는다. 살아 있는 worker 는 다음 실행이 다시 보낸다
