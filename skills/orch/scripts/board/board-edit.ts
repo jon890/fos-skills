@@ -46,6 +46,7 @@ import { otherBoardNotice } from "../lib/board/board-window.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { fullAsked } from "../lib/output.ts"
 import { readApprovals } from "../lib/board/approvals.ts"
+import { isPending, latest, stateReason, type Approval } from "../core/approvals.ts"
 import { appendStepLaunch, stepLaunches } from "../lib/advance/step-launches.ts"
 import { hideEventTag, parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
@@ -422,26 +423,27 @@ export async function main(argv: string[]): Promise<number> {
       return 1
     }
   }
+  // clear-done 이 고치지 않을 항목과 그 카드
+  const held = new Map<string, Approval[]>()
   if (verb === "clear-done") {
-    // 열린 단계 승인은 id 와 칸에 단계 번호를 담는다(step-<항목>-<번호>). 번호를 다시 매기면 다른 단계를 가리키므로 그 항목은 고치지 않는다
-    let held: Set<string>
+    // 승인 카드는 단계 번호를 담는다. 번호를 다시 매기면 다른 단계를 가리키므로, 아직 처리하지 않은 카드가 있는 항목은 종류와 상관없이 고치지 않는다.
+    // 같은 id 로 다시 올리면 옛 버전이 고치기나 승인됨으로 남으므로 id 마다 최신 버전만 본다
     try {
-      held = new Set(
-        readApprovals(values.repo ?? process.cwd())
-          .entries.filter((row) => row.state === "open" && row.kind === "step" && row.item !== null)
-          .map((row) => String(row.item)),
-      )
+      const cards = readApprovals(values.repo ?? process.cwd())
+      for (const row of cards.entries) {
+        if (row.step === null || row.item === null || !isPending(row) || latest(cards, row.id) !== row) continue
+        held.set(String(row.item), [...(held.get(String(row.item)) ?? []), row])
+      }
     } catch (e) {
       process.stderr.write(`승인 대기 파일을 읽지 못해 끝난 단계를 지우지 않았다: ${(e as Error).message}\n`)
       return 1
     }
-    if (!values.all && held.has(id)) {
-      process.stderr.write(
-        `${id} 에 열린 단계 승인이 있어 끝난 단계를 지우지 않았다. 번호를 다시 매기면 승인이 다른 단계를 가리킨다. orch board approval list 로 보고 처리하거나 거둔 뒤 다시 부른다\n`,
-      )
+    const cards = held.get(id)
+    if (!values.all && cards) {
+      process.stderr.write(`${id} 의 끝난 단계를 지우지 않았다. 번호를 다시 매기면 카드가 다른 단계를 가리킨다. ${heldReason(cards)}\n`)
       return 1
     }
-    if (values.all && held.size && "op" in call && call.op.kind === "clear-done") call.op.except = [...held]
+    if (values.all && held.size && "op" in call && call.op.kind === "clear-done") call.op.except = [...held.keys()]
   }
   // 오늘 아침 정리가 닫은 항목은 되돌릴 수 있게 다음 날까지 남긴다(orch board tidy undo)
   let kept: string[] = []
@@ -538,7 +540,7 @@ export async function main(argv: string[]): Promise<number> {
     console.log(deleted.length ? deleted.map((id) => `BOARD-DEL ${String(id)}`).join("\n") : "BOARD-NONE")
     return 0
   }
-  if (verb === "clear-done") return clearDone(values.repo ?? process.cwd(), result.stdout)
+  if (verb === "clear-done") return clearDone(values.repo ?? process.cwd(), result.stdout, held)
   if (verb === "get") {
     if (values.json) process.stdout.write(result.stdout)
     else {
@@ -655,12 +657,25 @@ function createHint(verb: string, id: string, title: string | undefined, stderr:
 
 type Cleared = { id: string; removed: number; progress: [number, number] | null; renumbered: { from: number; to: number; was: string; now: string }[] }
 
+// 카드의 상태마다 다음 할 일이 다르다. 누른 카드는 approval list 에 보이지 않고 cancel 로도 닫히지 않는다
+function heldReason(cards: Approval[]): string {
+  return cards
+    .map((card) => {
+      const id = card.id
+      const reason = stateReason(card)
+      if (reason === null) return `승인됐지만 아직 쓰지 않은 카드가 있다: orch board approval check ${id} 로 확인하고 승인한 일을 한다`
+      if (reason === "고쳐 달라") return `고쳐 달라고 한 카드가 있다: 고쳐서 orch board approval add ${id} 로 다시 올린다. 필요 없어졌으면 다시 올린 뒤 orch board approval cancel ${id} 로 거둔다`
+      return `열린 단계 승인이 있다: 답을 받아 처리하거나 orch board approval cancel ${id} 로 거둔다`
+    })
+    .join(". ")
+}
+
 // board.ts clear-done 의 결과를 짧게 내고, 단계 글을 열쇠로 쓰는 띄운 기록을 새 글로 잇는다.
 // 자동 진행은 띄운 기록을 단계 글(번호 포함)로 찾는다. 이어 두지 않으면 이미 띄운 [auto] 단계를 다시 띄울 수 있다.
 // 기록 파일은 덧붙이기만 하므로 옛 글의 줄을 새 글로 한 줄 더 적는다. 다음 단계 알림 기록은 고치지 않아 같은 단계를 한 번 더 알릴 수 있다
-function clearDone(repo: string, stdout: string): number {
+function clearDone(repo: string, stdout: string, held: ReadonlyMap<string, Approval[]>): number {
   const { cleared, skipped } = JSON.parse(stdout) as { cleared: Cleared[]; skipped: { id: string; reason: string }[] }
-  for (const row of skipped) process.stderr.write(`${row.id}: ${row.reason}\n`)
+  for (const row of skipped) process.stderr.write(`${row.id}: ${held.has(row.id) ? heldReason(held.get(row.id)!) : row.reason}\n`)
   for (const row of cleared) {
     for (const step of row.renumbered) {
       const [was, now] = [hideEventTag(step.was), hideEventTag(step.now)]

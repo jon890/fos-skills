@@ -146,6 +146,7 @@
 //     느린 틱의 정리는 worker 목록을 읽지 못해도 오류로 알리지 않는다. 같은 Orca 장애를 빠른 틱의 질문 확인이 알린다.
 //     결과 줄에는 tick_at, errors, open_prs 만 담고 부모는 errors 만 합친다. 보드 동기화와 정리가 한 틱에 몇 분씩 걸려
 //     빠른 단계를 그만큼 늦추던 것을 막는다. slow_sec 이 없거나 --once 면 지금처럼 한 틱에 모두 돈다
+//     단계를 시작하기 전마다 이벤트 루프에 한 번 양보하고, 부모가 사라졌거나 신호를 받아 끝내는 중이면 남은 단계를 시작하지 않는다(lifecycle.ts 머리 주석의 「틱 자식」).
 //     단계는 설정과 이번 틱의 Run(StepContext), 앞 단계가 낸 값(StepState)을 받아 바꿀 값과 오류 이유(StepResult)를 돌려준다(steps/context.ts).
 //     tick 이 결과를 차례로 합쳐 결과 줄을 낸다. 부모가 결과 줄을 loop.json 에 합치는 규칙은 lifecycle.ts 머리 주석의 「틱 자식」 이다.
 //
@@ -156,6 +157,7 @@
 //
 // 환경 변수: ORCA(orca 실행 파일), GH(gh 실행 파일), HEAVY_SLOT_DIR, HEAVY_HOLD_MAX(자리 보유 확인), CLEANUP_SWEEP(정리 명령. 기본은 이 폴더의 cleanup-sweep.ts),
 //     BOARD_SYNC(보드 동기화 명령. 기본은 이 폴더의 board-sync.ts), ORCH_LOOP_ALIVE_SEC(생존 타이머 간격),
+//     ORCH_LOOP_OLD_TICK_WAIT_SEC(앞 루프가 남긴 틱이 끝나기를 기다리는 한도. 기본 60초),
 //     MERGE_WITH_FINISH(자동 머지와 봇 PR 단계가 띄우는 큐 명령. 기본은 이 폴더의 merge-with-finish.ts),
 //     THREADS_CMD(미해결 스레드 수를 내는 bash 명령. 환경 변수 OWNER, REPO, PR, GH_HOST 를 받는다. 기본은 머지 큐의 기본 --threads-cmd 와
 //     같은 pr-review 의 review_threads.ts), PS(프로세스 목록 명령. 자동 머지, 봇 PR 단계, 최신화가 쓴다. 기본 ps)
@@ -181,11 +183,11 @@ import { withLoopCaller } from "../lib/coordinator/main-guard-context.ts"
 import { withGhCaller } from "../lib/github/gh-caller.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { DEFAULT_ALIVE_SEC } from "../lib/coordinator/loop.ts"
-import { withRun } from "../lib/proc.ts"
+import { signalCode, stopping, withRun } from "../lib/proc.ts"
 import type { RunOptions, RunResult } from "../lib/proc.ts"
 import { setNoticeOwner } from "../lib/coordinator/run-notice.ts"
-import { aliveSec, foreground, handleSignals, start, status, stop, Usage, watchParent } from "./lifecycle.ts"
-import type { TickRunner } from "./lifecycle.ts"
+import { aliveSec, foreground, givenParent, handleSignals, start, status, stop, Usage, watchParent } from "./lifecycle.ts"
+import type { ParentGuard, TickRunner } from "./lifecycle.ts"
 import { runAutoMerge } from "./steps/auto-merge.ts"
 import { runBotPrs } from "./steps/bot-prs.ts"
 import { watchExternalPrs } from "./steps/external-prs.ts"
@@ -252,8 +254,11 @@ type Mode = (typeof MODES)[number]
 // 틱의 종류. all 은 모든 단계, fast 와 slow 는 머리 주석의 「느린 단계」 다
 export type TickKind = "all" | "fast" | "slow"
 
+// 틱을 끝내는 중이라 다음 단계를 시작하지 않는다는 표시
+class TickStopped extends Error {}
+
 // 틱 하나. 머리 주석의 「틱」 순서대로 단계를 부르고 결과를 합쳐 결과 줄을 낸다. kind 가 fast 나 slow 면 「느린 단계」 대로 일부만 돈다
-async function tick(config: Context, n: number, kind: TickKind): Promise<number> {
+async function tick(config: Context, n: number, kind: TickKind, parent: ParentGuard): Promise<number> {
   // 폴더가 없으면 단계를 돌지 않는다. 여기서 프로세스를 끝내면 틱을 같은 프로세스에서 돌리는 테스트 서버까지 죽는다.
   // 부모(--foreground)가 자식 그룹을 끊고 자기는 143 으로 끝난다(lifecycle.ts 머리 주석의 「대상 폴더」).
   if (!existsSync(config.repo)) {
@@ -262,8 +267,11 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
   }
   const ctx = stepContext(config, n, kind)
   // gh 호출 기록의 caller 칸에 단계 이름을 남긴다(lib/github/gh-caller.ts). 단계 밖의 호출은 `loop` 이다
-  const step = <T>(name: string, action: () => T): T => withGhCaller(`loop ${name}`, action)
-  return withGhTick(() =>
+  const step = async <T>(name: string, action: () => T): Promise<Awaited<T>> => {
+    if (!(await parent.pause())) throw new TickStopped()
+    return await withGhCaller(`loop ${name}`, action)
+  }
+  const ticked = withGhTick(() =>
     withGhCaller("loop", () =>
       withLoopCaller(ctx.repo, ctx.primary ?? ctx.run, async () => {
         const state = initialState()
@@ -348,6 +356,13 @@ async function tick(config: Context, n: number, kind: TickKind): Promise<number>
       }),
     ),
   )
+  try {
+    return await ticked
+  } catch (e) {
+    if (!(e instanceof TickStopped)) throw e
+    // 끝내기(lifecycle.ts 의 shutDown)가 이미 돌고 있다. 그쪽이 프로세스를 끝낸다
+    return signalCode(stopping() ?? "SIGHUP")
+  }
 }
 
 // 단계 결과를 합친다. 오류 이유는 출처마다 덧쓰고 나머지 칸은 통째로 바꾼다
@@ -447,8 +462,7 @@ async function executeMain(argv: string[], entrypoint: string, tickRunner?: Tick
   if (mode === "start") return start(ctx, entrypoint, { takeOver: values["take-over"] as boolean, confirmed: (values.confirmed as string | undefined)?.trim() ?? null })
   handleSignals()
   if (mode === "tick") {
-    watchParent()
-    return tick(ctx, tickNumber, values.slow ? "slow" : values.fast ? "fast" : "all")
+    return tick(ctx, tickNumber, values.slow ? "slow" : values.fast ? "fast" : "all", watchParent(undefined, givenParent() ?? undefined))
   }
   return foreground(ctx, values.once as boolean, interval, entrypoint, tickRunner)
 }

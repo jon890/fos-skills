@@ -598,6 +598,38 @@ describe("지시서 검사", () => {
     assert.match(r.stdout, /코디네이터: `docs\/adr\/001\.md`/)
   })
 
+  test("`./` 로 시작하는 담당 경로도 겹침과 코디네이터 소유, 다른 지시서 소유를 검사한다", () => {
+    const over = overlay("- 코디네이터 소유: `docs/adr/**`, `./docs/ui.md`\n- 소유: `./src/ui/**` spec-ui\n")
+    const same = lint([spec("spec-a", "담당: `./src/net/retry.ts`\n"), spec("spec-b", "담당: `src/net/retry.ts`\n")])
+    assert.equal(same.code, 1, same.stdout)
+    assert.match(same.stdout, /겹침: `src\/net\/retry\.ts`/)
+    const coordinator = lint([spec("spec-adr", "담당: `./docs/adr/001.md`, `docs/ui.md`\n")], over)
+    assert.match(coordinator.stdout, /코디네이터: `docs\/adr\/001\.md`/)
+    assert.match(coordinator.stdout, /코디네이터: `docs\/ui\.md`/)
+    assert.match(lint([spec("spec-c", "담당: `././src/ui/panel.ts`\n")], over).stdout, /소유: `src\/ui\/panel\.ts` 는 spec-ui 소유/)
+  })
+
+  test("저장소 전체를 뜻하는 담당 `./` 도 겹침과 코디네이터 소유를 검사한다", () => {
+    for (const whole of ["./", ".", "././"]) {
+      const r = lint([spec("spec-all", `담당: \`${whole}\`\n`), spec("spec-b", "담당: `src/net/retry.ts`\n")], overlay("- 코디네이터 소유: `docs/adr/**`\n"))
+      assert.equal(r.code, 1, r.stdout)
+      assert.match(r.stdout, /겹침 경고: .*`src\/net\/retry\.ts`/)
+      assert.match(r.stdout, /코디네이터: .*`docs\/adr\/\*\*`/)
+    }
+  })
+
+  test("소유 줄에 경로를 쉼표로 여러 개 적어도 주인은 통과하고 다른 지시서는 막는다", () => {
+    for (const line of ["`src/net/**`, `src/ui/**` spec-net", "`src/net/**`, `src/ui/**`, spec-net", "spec-net `src/net/**`, `src/ui/**`"]) {
+      const over = overlay(`- 소유: ${line}\n`)
+      const owned = "담당: `src/net/client.ts`, `src/ui/panel.ts`\n"
+      const owner = lint([spec("spec-net", owned)], over)
+      assert.equal(owner.code, 0, owner.stdout)
+      const other = lint([spec("spec-other", owned)], over)
+      assert.match(other.stdout, /소유: `src\/net\/client\.ts` 는 spec-net 소유/)
+      assert.match(other.stdout, /소유: `src\/ui\/panel\.ts` 는 spec-net 소유/)
+    }
+  })
+
   test("소유 계약은 그 소유자만 담당으로 가질 수 있다", () => {
     const over = overlay("- 소유: `src/net/**` spec-net\n")
     const other = spec("spec-ui", "담당: `src/net/client.ts`\n")

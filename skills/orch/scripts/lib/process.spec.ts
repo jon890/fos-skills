@@ -5,9 +5,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
-import { alive, cwdHolders } from "./process.ts"
-import { withRun } from "./proc.ts"
-import type { RunResult } from "./proc.ts"
+import { alive, cwdHolders, identity, sameProcess, withPidTable } from "./process.ts"
+import { childEnv, withRun } from "./proc.ts"
+import type { Runner, RunResult } from "./proc.ts"
 
 let tmp: string
 
@@ -117,4 +117,33 @@ test("캐시 잠금 확인은 ESRCH 만 종료로 보고 알 수 없는 오류�
     throw errno("ESRCH")
   })
   assert.equal(alive(4242, { keepOnUnknownError: true }), false)
+})
+
+// 받은 TZ 로 시작 시각을 적는 ps. TZ 가 없으면 이 맥의 시간대를 쓴다
+const ps: Runner = (_argv, opts = {}) => ({ code: 0, stdout: `시작 시각(${childEnv(opts.env)?.TZ ?? "맥의 시간대"}) node a.ts\n`, stderr: "", timedOut: false })
+
+test("부르는 쪽의 TZ 가 달라도 같은 프로세스를 같은 값으로 읽고, TZ 없이 저장한 옛 값과 같다", (t) => {
+  const saved = process.env.TZ
+  t.after(() => {
+    if (saved === undefined) delete process.env.TZ
+    else process.env.TZ = saved
+  })
+  const read = (tz?: string) => {
+    if (tz === undefined) delete process.env.TZ
+    else process.env.TZ = tz
+    return withRun(ps, () => identity(process.pid))
+  }
+  // 옛 버전은 부르는 쪽의 TZ 를 그대로 물려주었다. 보통은 TZ 가 없어 맥의 시간대로 저장돼 있다
+  const old = "시작 시각(맥의 시간대) node a.ts"
+  assert.deepEqual([read(), read("UTC"), read("America/New_York")], [old, old, old])
+})
+
+test("ps 가 실패한 동안에는 같은 프로세스로 보되 기억하지 않아, 다음에 읽은 시작 시각으로 다시 쓰인 pid 를 알아본다", () => {
+  const started = Date.parse("Thu Dec 24 01:00:00 2026 UTC")
+  let fails = true
+  const answer: Runner = () => (fails ? { code: 1, stdout: "", stderr: "ps: 실패\n", timedOut: false } : { code: 0, stdout: "Thu Dec 24 01:00:00 2026\n", stderr: "", timedOut: false })
+  const ask = () => withPidTable({ signal: () => {} }, () => withRun(answer, () => sameProcess(4243, started - 3_600_000)))
+  assert.equal(ask(), true)
+  fails = false
+  assert.equal(ask(), false)
 })

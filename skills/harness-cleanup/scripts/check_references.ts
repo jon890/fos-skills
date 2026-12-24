@@ -54,16 +54,19 @@ import { exists, isDir, isFile, isRelativeTo, isSymlink, pathName, pathParent, p
 import { iterTargets, resolveScope, takeScope, ValueError } from "./target_files.ts"
 
 // 경로처럼 보이는 백틱 조각. 디렉터리 구분자를 포함해야 경로로 본다.
-const PATH_IN_BACKTICK = /`([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\/?)`/gu
+const PATH_IN_BACKTICK = /`([\p{L}\p{N}_.-]+(?:\/[\p{L}\p{N}_.-]+)+\/?)`/gu
 // 홈 경로. 백틱 안이 `~/` 로 시작하는 표기다. 한글과 공백이 든 경로도 본다.
 // 자리표시자(`<>{}*$`)가 든 표기는 잡지 않는다.
 const HOME_PATH = /`(~\/[^`<>{}*$\n]+)`/gu
 // 경로 뒤에 옵션이 붙은 명령 줄(`~/x/run.py --apply`)은 공백과 `-옵션` 낱말 앞에서 자른다.
 // 영문자로 시작하는 옵션만 자른다. `내 지침 -초안.md` 같은 한글 파일 이름은 경로로 남는다.
 const HOME_PATH_OPTION = pyre(/\s+--?[A-Za-z].*$/u)
-const MD_LINK = /\[[^\]]+\]\(([^)]+\.md(?:#[^)]+)?)\)/gu
+// 대상 뒤에 올 수 있는 링크 제목 ` "제목"`
+const LINK_TITLE = "(?:\\s+(?:\"[^\"]*\"|'[^']*'))?"
+// 대상은 `<공백 있는 경로.md>` 처럼 꺾쇠로 감쌀 수 있다
+const MD_LINK = new RegExp(`\\[[^\\]]+\\]\\((?:<([^>\\n]+\\.md(?:#[^>\\n]*)?)>|([^)]+\\.md(?:#[^)]*?)?))${LINK_TITLE}\\)`, "gu")
 // 확장자와 무관한 링크 한 개. 링크 문구의 백틱 경로를 2번 검사에서 가릴 때 쓴다.
-const LINK_SPAN = pyre(/\[([^\]]*)\]\(([^)\s]+)\)/gu)
+const LINK_SPAN = pyre(new RegExp(`\\[[^\\]]*\\]\\((?:<([^>\\n]+)>|([^)\\s]+))${LINK_TITLE}\\)`, "gu"))
 const SECTION_REF = pyre(/`([A-Za-z0-9_./-]+\.md)`\s*(?:의|에)?\s*["“]([^"”]{2,60})["”]\s*(섹션|표|절)/gu)
 // 파일 표기 + (의|에) + 「제목」 이 하나 이상. 파일 표기가 바로 앞에 없는 「」 는 잡지 않는다.
 const SECTION_TITLES = "(?<titles>「[^」\\n]+」(?:\\s*(?:의\\s*)?「[^」\\n]+」)*)"
@@ -112,6 +115,17 @@ function isBranchName(cand: string, line: string): boolean {
   return !cand.endsWith("/") && !last.includes(".") && BRANCH_CONTEXT.test(line.replaceAll(cand, ""))
 }
 
+// 링크 대상의 절대 경로. 적힌 그대로의 파일이 없으면 `%20` 같은 퍼센트 표기를 풀어 본다
+function linkTarget(source: string, dest: string): string {
+  const literal = pyResolve(pjoin(pathParent(source), dest))
+  if (exists(literal) || !dest.includes("%")) return literal
+  try {
+    return pyResolve(pjoin(pathParent(source), decodeURIComponent(dest)))
+  } catch {
+    return literal
+  }
+}
+
 function home(): string {
   return process.env.HOME ?? homedir()
 }
@@ -137,7 +151,7 @@ function run(argv: string[]): number {
   function installedSkills(): Set<string> {
     const names = new Set<string>()
     const h = home()
-    for (const base of [pjoin(h, ".claude/skills"), pjoin(h, ".codex/skills"), pjoin(root, ".claude/skills"), pjoin(root, ".agents/skills"), pjoin(root, "skills")]) {
+    for (const base of [pjoin(h, ".claude/skills"), pjoin(h, ".codex/skills"), pjoin(h, ".agents/skills"), pjoin(root, ".claude/skills"), pjoin(root, ".agents/skills"), pjoin(root, "skills")]) {
       if (isDir(base)) for (const name of readdirSync(base)) names.add(name)
     }
     for (const skillFile of iterTargets(root)) {
@@ -205,7 +219,7 @@ function run(argv: string[]): number {
     if (!out) {
       out = new Set()
       if (isFile(path)) {
-        for (const line of pySplitLines(readTextReplace(path))) {
+        for (const [, line] of outsideFences(pySplitLines(readTextReplace(path)))) {
           const m = BOLD_LABEL.exec(line)
           if (m) out.add(pyStrip(rstripChars(pyStrip(m[1]), ".:")))
         }
@@ -222,7 +236,7 @@ function run(argv: string[]): number {
     if (!out) {
       out = new Set()
       if (isFile(path)) {
-        for (const line of pySplitLines(readTextReplace(path))) {
+        for (const [, line] of outsideFences(pySplitLines(readTextReplace(path)))) {
           const m = HEADER.exec(line)
           if (m) out.add(pyStrip(m[1]))
         }
@@ -292,11 +306,12 @@ function run(argv: string[]): number {
   // 문구의 경로를 따로 해석하면 엉뚱한 기준으로 찾아 깨진 참조로 낸다. 대상은 링크가 이미 말한다.
   // 대상이 없으면 그대로 두어 문구의 경로도 2번 검사가 잡게 한다
   function maskResolvedLinkText(source: string, line: string): string {
-    return line.replace(LINK_SPAN, (all: string, _text: string, target: string) => {
+    return line.replace(LINK_SPAN, (all: string, angled: string | undefined, plain: string | undefined) => {
+      const target = angled ?? plain!
       const hash = target.indexOf("#")
       const dest = hash >= 0 ? target.slice(0, hash) : target
       if (!dest || SKIP.test(dest)) return all
-      return exists(pyResolve(pjoin(pathParent(source), dest))) ? `[](${target})` : all
+      return exists(linkTarget(source, dest)) ? `[](${target})` : all
     })
   }
 
@@ -415,10 +430,10 @@ function run(argv: string[]): number {
     for (const [i, line] of outsideFences(pySplitLines(text))) {
       // 1) 마크다운 링크
       for (const m of findall(MD_LINK, line)) {
-        const link = m[1]
+        const link = m[1] ?? m[2]
         if (SKIP.test(link)) continue
         const hash = link.indexOf("#")
-        const target = pyResolve(pjoin(pathParent(f), hash >= 0 ? link.slice(0, hash) : link))
+        const target = linkTarget(f, hash >= 0 ? link.slice(0, hash) : link)
         // 저장소 밖을 가리키는 경로는 판정 대상이 아니다.
         //   상대 경로가 몇 단을 올라가든 해석한 뒤에 경계를 따진다.
         if (!isRelativeTo(target, root)) continue
@@ -463,8 +478,8 @@ function run(argv: string[]): number {
       for (const m of findall(SECTION_REF, line)) {
         const [, doc, section, kind] = m
         if (SKIP.test(doc)) continue
-        const target = exists(pjoin(root, doc)) ? pjoin(root, doc) : pjoin(pathParent(f), doc)
-        if (!isFile(target)) continue // 경로 자체는 2번에서 잡힌다
+        const target = guideTarget(f, doc)
+        if (target === null) continue // 경로 자체는 2번에서 잡힌다
         if (![...headers(target)].some((header) => header.includes(section))) broken.push([rel, i, `${kind}명`, `${doc} → "${section}"`])
       }
 

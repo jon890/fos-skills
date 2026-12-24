@@ -1222,7 +1222,7 @@ describe("orch queue gate", () => {
   test("--wait 는 필수 체크가 늦게 붙어도 기다린 뒤 머지 전 검사를 확인한다", async (t) => {
     const c = setup(t)
     const completed = (name: string) => ({ name, status: "COMPLETED", conclusion: "SUCCESS" })
-    const state = { "1": pr({ statusCheckRollup: [completed("label")], appear: { left: 12, checks: [completed("Tests")] } }) }
+    const state = { "1": pr({ statusCheckRollup: [completed("label")], appear: { left: 7, checks: [completed("Tests")] } }) }
     const required = ["--required-check", "Tests"]
     const immediate = await gate(c, state, 0, required)
     assert.equal(immediate.code, 1, both(immediate))
@@ -1239,7 +1239,7 @@ describe("orch queue gate", () => {
     const state = {
       "1": pr({
         statusCheckRollup: [{ name: "Tests", status: "COMPLETED", conclusion: "SUCCESS", headSha: "old" }],
-        appear: { left: 12, checks: [{ name: "Tests", status: "COMPLETED", conclusion: "SUCCESS" }] },
+        appear: { left: 7, checks: [{ name: "Tests", status: "COMPLETED", conclusion: "SUCCESS" }] },
       }),
     }
     const immediate = await gate(c, state, 0)

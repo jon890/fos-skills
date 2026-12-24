@@ -142,8 +142,14 @@ export function migrateSpec(raw: string, options: MigrateOptions = {}): Migratio
   if (common) meta.common = common
   else problems.push("공통 지시서 경로를 찾지 못했다. --common 으로 준다")
 
-  // 담당. spec-lint 의 readSpec 처럼 모든 담당 줄의 백틱 값을 합친다
-  const owned = [...new Set(lines.filter((line) => OWNED_LINE.test(line)).flatMap((line) => [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim())))]
+  // 담당. spec-lint 의 readSpec 처럼 코드 블록 밖에 있는 모든 담당 줄의 백틱 값을 합친다
+  const owned = [
+    ...new Set(
+      outsideFences(lines)
+        .filter((line) => OWNED_LINE.test(line))
+        .flatMap((line) => [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim())),
+    ),
+  ]
   if (owned.length) meta.paths = owned
 
   // worker 선택

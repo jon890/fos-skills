@@ -5,8 +5,9 @@
 
 import { baseHead, fetchPrHead } from "../../lib/pr/conflicts.ts"
 import { callerGitSshEnv, conflicts } from "../../lib/git.ts"
-import { checkReadiness } from "../../lib/pr/merge-readiness.ts"
+import { checkReadiness, defaultThreadsCmd } from "../../lib/pr/merge-readiness.ts"
 import type { ConditionKind, PrTarget, ReadinessAsk, ReadOptions } from "../../lib/pr/merge-readiness.ts"
+import { renderShape } from "../../lib/github/port.ts"
 import { recordVerificationHold } from "../../lib/verification/holds.ts"
 import type { VerificationEvent } from "../../core/verification.ts"
 import { withNext } from "../../lib/help/next.ts"
@@ -16,7 +17,9 @@ import { Conflict, HeadChanged, NotReady, Stop, WorkerFix } from "./model.ts"
 import type { GateReason, StepState } from "./model.ts"
 import { field } from "./pr.ts"
 import type { GatePr } from "./pr.ts"
-import { log, nap, out, stop } from "./runtime.ts"
+import { restPr, restReads } from "./rest.ts"
+import type { Seen } from "./rest.ts"
+import { chomp, log, nap, out, stop } from "./runtime.ts"
 
 // PR 하나의 값을 읽어 state.pr 과 필수 체크 목록을 채운다. 이미 MERGED 면 merged, OPEN 이 아니면 멈춘다
 export async function loadPr(stepContext: StepContext, state: StepState, n: string, snapshot?: GatePr): Promise<"open" | "merged"> {
@@ -31,6 +34,7 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
     repo: "",
     base: "",
     beforeHead: null,
+    commandHead: null,
     judgments: 0,
     judgedBase: null,
     hookMergedHead: null,
@@ -45,26 +49,29 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
     url: "",
   })
 
-  const st = snapshot?.state ?? (await field(stepContext, state, n, "state", ".state"))
+  // 한 번 읽은 REST 응답에서 모든 칸을 채운다. REST 로 읽지 못했으면 칸마다 읽는다
+  const rest = snapshot ? snapshot.rest : restPr(state, n)
+  const read = async (jsonField: string, jq = `.${jsonField}`) => (rest ? chomp(renderShape(jq, rest)) : field(stepContext, state, n, jsonField, jq))
+  const st = snapshot?.state ?? (await read("state"))
   if (st === "MERGED") {
     log(`${n} 이미 MERGED`)
-    const base = await field(stepContext, state, n, "baseRefName", ".baseRefName")
+    const base = await read("baseRefName")
     if (base) state.sweepBases.add(base)
     return "merged"
   }
   if (st !== "OPEN") stop(`${n} state=${st || "조회 실패"}`)
 
   // 검사 대상 HEAD 를 체크를 보기 전에 고정한다
-  p.ph = snapshot?.headRefOid ?? (await field(stepContext, state, n, "headRefOid", ".headRefOid"))
-  p.branch = snapshot?.headRefName ?? (await field(stepContext, state, n, "headRefName", ".headRefName"))
-  const cross = await field(stepContext, state, n, "isCrossRepository", ".isCrossRepository")
+  p.ph = snapshot?.headRefOid ?? (await read("headRefOid"))
+  p.branch = snapshot?.headRefName ?? (await read("headRefName"))
+  const cross = await read("isCrossRepository")
   if (!p.ph) stop(`${n} headRefOid 조회 실패`)
   if (!p.branch) stop(`${n} headRefName 조회 실패`)
   if (cross !== "true" && cross !== "false") stop(`${n} isCrossRepository 조회 실패`)
   p.cross = cross === "true"
 
   // https://<호스트>/<owner>/<repo>/pull/<번호>. `://` 가 없으면 호스트가 비어 조회 실패다
-  const url = await field(stepContext, state, n, "url", ".url")
+  const url = await read("url")
   const scheme = url.indexOf("://")
   const [host, owner, repo] = (scheme >= 0 ? url.slice(scheme + 3) : "").split("/")
   p.apiHost = host ?? ""
@@ -73,7 +80,7 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
   if (!(p.owner && p.repo && p.apiHost)) stop(`${n} url 조회 실패`)
   p.url = url
   // 이벤트 입력의 pr 을 채운다. 조회하지 못했으면 핸들러에 틀린 값을 넘기지 않도록 멈춘다
-  const info = await field(stepContext, state, n, "title,author,isDraft", "{title, author: .author.login, isDraft} | tojson")
+  const info = await read("title,author,isDraft", "{title, author: .author.login, isDraft} | tojson")
   try {
     const parsed = JSON.parse(info) as { title: unknown; author: unknown; isDraft: unknown }
     p.title = typeof parsed.title === "string" ? parsed.title : null
@@ -82,7 +89,7 @@ export async function loadPr(stepContext: StepContext, state: StepState, n: stri
   } catch {
     stop(`${n} title, author, isDraft 조회 실패`)
   }
-  p.base = snapshot?.baseRefName ?? (await field(stepContext, state, n, "baseRefName", ".baseRefName"))
+  p.base = snapshot?.baseRefName ?? (await read("baseRefName"))
   if (!p.base) stop(`${n} baseRefName 조회 실패`)
 
   const req = requiredChecks(state)
@@ -99,8 +106,9 @@ export function readinessTarget(state: StepState): PrTarget {
   return { repo: state.repoDir, number: Number(p.n), head: p.ph, base: p.base, branch: p.branch, host: p.apiHost, slug: `${p.owner}/${p.repo}`, draft: p.draft, cross: p.cross }
 }
 
-// 머지 큐 옵션(스펙 DECISION10), 저장소의 CI 설정과 재시도 값
-export function readOptions(stepContext: StepContext, state: StepState): ReadOptions {
+// 머지 큐 옵션(스펙 DECISION10), 저장소의 CI 설정과 재시도 값. PR 의 칸은 REST 로 한 번에 읽어 HEAD 와 함께 넘긴다(steps/rest.ts).
+// seen 은 부르는 쪽이 방금 읽은 값이다
+export function readOptions(stepContext: StepContext, state: StepState, seen?: Seen): ReadOptions {
   const o = state.o
   return {
     ghRepo: o.repo,
@@ -112,17 +120,18 @@ export function readOptions(stepContext: StepContext, state: StepState): ReadOpt
     retries: state.ghRetries,
     retrySeconds: state.ghRetrySeconds,
     nap: (seconds) => nap(stepContext, seconds),
+    ...restReads(state, (seconds) => nap(stepContext, seconds), o.threadsCmd === defaultThreadsCmd(stepContext.here), seen),
   }
 }
 
 // 머지 전 조건을 묻는다. 어느 값을 읽다 HEAD 가 바뀌었든 head 이유는 머지 큐가 다시 시도하는 HeadChanged 로 던진다
-export async function askReadiness(stepContext: StepContext, state: StepState, ask: Omit<ReadinessAsk, "scope">) {
+export async function askReadiness(stepContext: StepContext, state: StepState, ask: Omit<ReadinessAsk, "scope">, seen?: Seen) {
   const n = state.p.n
   const declinedBot = state.o.declinedBot.filter((decision) => decision.pr === n)
   const readiness = await checkReadiness(
     readinessTarget(state),
     { scope: "full", declinedBot, reviewCapAck: state.o.reviewCapAck, allowLocal: state.o.allowLocal.filter((one) => one.pr === n), ...ask },
-    readOptions(stepContext, state),
+    readOptions(stepContext, state, seen),
   )
   const head = readiness.reasons.find((r) => r.kind === "head")
   if (head) throw new HeadChanged(`${n} ${head.text}`)
@@ -132,9 +141,9 @@ export async function askReadiness(stepContext: StepContext, state: StepState, a
 // 머지 전 조건에 걸린 이유를 모두 모은다. summary 는 로그에 남길 `fails=0 threads=0 mergeable=MERGEABLE` 꼴이다.
 // notes 는 막지 않고 보이기만 하는 `통합 테스트 생략 <모듈>: <이유>` 줄이다
 // 지금 HEAD 를 기준으로 본다. 조회 실패는 lookup 이유로 모으고, 검사하는 사이 HEAD 가 바뀌면 HeadChanged 를 던진다
-export function gateReasons(stepContext: StepContext, state: StepState, checks: "none" | "all") {
+export function gateReasons(stepContext: StepContext, state: StepState, checks: "none" | "all", seen?: Seen) {
   const skip: ConditionKind[] = checks === "none" ? ["ci"] : []
-  return askReadiness(stepContext, state, { skip })
+  return askReadiness(stepContext, state, { skip }, seen)
 }
 
 // GitHub 가 이미 충돌을 확인했으면 CI 를 기다리기 전에 Git 에서 파일 이름을 구한다.
@@ -201,10 +210,10 @@ export function noteRetryHold(state: StepState, n: string, head: string, why: st
 // 리뷰 판정 대기와 보류는 일반 보류다. 리뷰 봇 재실행과 worker 수정 중 어느 쪽이 필요한지 알 수 없어 자동 알림을 보내지 않는다
 // 앞지르기 시도(quick)는 보류하지 않는다. 제 차례가 오기 전에 풀릴 수 있어 기록과 알림 없이 넘기고 제 차례에 다시 본다.
 // 넘겨받은 PR(steps/join.ts, expectHead 가 있다)은 이 큐에 제 차례가 없어 지금처럼 보류로 답한다.
-// 이미 머지 전 명령을 낸 HEAD 도 보류한다. 제 차례에 다시 보면 before-merge 와 `PR:명령` 이 같은 HEAD 에서 두 번 돈다
+// 이미 머지 전 명령을 낸 HEAD 도 보류한다(commandHead). 낼 명령이 없던 PR 은 보류하지 않는다. 제 차례에 다시 보면 before-merge 와 `PR:명령` 이 같은 HEAD 에서 두 번 돈다
 export function holdWith(state: StepState, reasons: GateReason[]): never {
   const n = state.p.n
-  if (state.mode === "quick" && state.expectHead === null && state.p.beforeHead !== state.p.ph) {
+  if (state.mode === "quick" && state.expectHead === null && state.p.commandHead !== state.p.ph) {
     const why = reasons.map((r) => r.text).join("; ")
     state.blocked.set(n, { head: state.p.ph, why, checks: false })
     throw new NotReady(why)

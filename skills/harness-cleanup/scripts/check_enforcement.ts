@@ -50,6 +50,8 @@ const USAGE = `지침이 금지하는 대상을 다른 수단이 실제로 막�
 const BYPASS_TOOLS = ["Bash", "Agent", "Task", "NotebookEdit"]
 // 파일을 바로 고치는 도구. 우회 경로가 없어도 이들 중 하나가 남으면 못 막는다
 const EDIT_TOOLS = ["Write", "Edit", "MultiEdit"]
+// `Bash(rm:*)` 처럼 일부 쓰임만 금지한 항목. 그 도구를 막은 것이 아니다
+const PARTIAL_DENY = /\w+\((?!\*\))[^)]*\)/gu
 // 셸이 명령을 찾지 못하거나(127) 실행하지 못할 때(126) 내는 코드. 검사가 낸 결과가 아니다
 const NOT_RUN_CODES = [126, 127]
 // `check-ignore -v` 는 `!` 로 시작하는 예외 규칙에 걸린 경로도 종료 코드 0 으로 낸다. 그 경로는 무시되지 않는다
@@ -173,9 +175,10 @@ function modeTools(repo: string, agent: string): number {
     if (d) deny += d[1]
   }
 
+  const denied = deny.replace(PARTIAL_DENY, "")
   const usable = (tool: string): boolean => {
     if (allow && !allow.includes("*") && !toolPattern(tool).test(allow)) return false // 허용 목록 밖이면 애초에 못 쓴다
-    return !toolPattern(tool).test(deny)
+    return !toolPattern(tool).test(denied)
   }
   const bypass = BYPASS_TOOLS.filter(usable)
   for (const tool of bypass) out += `  우회 가능: ${tool}\n`

@@ -2776,7 +2776,7 @@ for (const scenario of [
   })
 }
 
-test("PR 줄이 있는 항목에서 어느 줄에도 걸리지 않은 PR 의 마무리는 항목을 끝내지 않고 줄에 배정하라고 알린다", async (t) => {
+test("PR 줄이 있는 항목에서 어느 줄에도 걸리지 않은 PR 의 마무리는 항목을 끝내지 않고 줄에 옮기라고 알린다", async (t) => {
   const c = setup(t)
   const file = join(c.tmp, "board.json")
   // 재설계로 표에서 줄이 빠져 배정이 풀린 worker 의 PR 이다. 설계 단계는 끝났고 남은 PR 줄에는 PR 이 없다
@@ -2795,11 +2795,44 @@ test("PR 줄이 있는 항목에서 어느 줄에도 걸리지 않은 PR 의 마
   writeFileSync(file, JSON.stringify({ items: [before] }))
   const done = await c.finish(["--complete", "--board", file])
   assert.notEqual(done.code, 0, both(done))
-  assert.match(both(done), /어느 PR 줄에도 PR 77 가 걸려 있지 않다.*board pr-row a <번호> --assign <워크트리>/)
+  assert.match(both(done), /어느 PR 줄에도 PR 77 가 걸려 있지 않다.*board pr-row a <번호> --move 77 --merged/)
   const [row] = JSON.parse(readFileSync(file, "utf8")).items
   assert.equal(row.status, "doing")
   assert.deepEqual(row["pr-rows"], before["pr-rows"])
 })
+
+for (const left of [false, true]) {
+  test(`줄에 없던 PR 을 안내대로 옮긴 뒤 다시 마무리하면 ${left ? "다른 줄이 남아 마지막 PR 로 알리지 않는다" : "업무의 마지막 PR 로 알린다"}`, async (t) => {
+    const c = setup(t)
+    const event = join(c.tmp, "event.jsonl")
+    hook(c, recorder(event))
+    const file = join(c.tmp, "board.json")
+    const prRow = (number: number): Json => ({ id: `r${number}`, number, name: `줄 ${number}`, requirements: "REQ1", after: "", prs: [], status: "계획 전" })
+    const item = {
+      id: "a",
+      status: "doing",
+      branch: "feat/x",
+      feature: "docs/features/rows",
+      pr: 77,
+      "pr-rows-design": "docs/features/rows/design.md",
+      "pr-rows": left ? [prRow(1), prRow(2)] : [prRow(1)],
+      details: [line("1. 기능 technical-design", true)],
+    }
+    writeFileSync(file, JSON.stringify({ items: [item] }))
+    const args = ["--complete", "--board", file]
+    const first = await c.finish(args)
+    assert.notEqual(first.code, 0, both(first))
+    const told = /board pr-row a <번호> --move (\d+) --merged/.exec(both(first))
+    assert.ok(told, both(first))
+    const moved = writeBoard(file, [{ kind: "pr-row", id: "a", number: 1, move: told[1], merged: true, repo: c.repo }])
+    assert.equal(moved.code, 0, moved.stderr)
+    const again = await c.finish(args)
+    assert.equal(again.code, 0, both(again))
+    const [saved] = JSON.parse(readFileSync(file, "utf8")).items
+    assert.deepEqual([saved.status, saved["feature-final-pr"]], left ? ["doing", undefined] : ["done", 77])
+    assert.equal(inputs(event).at(-1)?.last_of_task, !left)
+  })
+}
 
 test("마무리의 기능 머지 반영은 되돌리기 기록을 남기고, 되돌린 PR 로 다시 돈 마무리는 보드를 고치지 않고 업무를 닫지 않는다", async (t) => {
   const c = setup(t)
@@ -3102,7 +3135,7 @@ test("absorbed 가 없는 항목의 결과는 합친 항목의 규칙과 상관�
   // 칸의 차례는 LEFT 와 같다
   assert.deepEqual(table, {
     "보드 맞추기, stages 있음": ["done", "doing", "done", "doing", "doing", "doing"],
-    "보드 맞추기, stages 없음": ["done", "doing", "done", "done", "done", "done"],
+    "보드 맞추기, stages 없음": ["done", "doing", "done", "done", "doing", "done"],
     "보드 맞추기, PR 줄 있음": ["decide", "doing", "done", "done", "done", "done"],
     "보드 맞추기, 기능 단계": ["done", "doing", "done", "done", "done", "done"],
     "마무리, stages 있음": ["done", "doing", "done", "done", "doing", "done"],

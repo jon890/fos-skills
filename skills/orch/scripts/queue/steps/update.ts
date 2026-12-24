@@ -15,11 +15,12 @@ import { recordHookUpdateLimit } from "../../lib/queue/hook-update-limit.ts"
 import { conflicts, git as gitIn } from "../../lib/git.ts"
 import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { waitChecks } from "./checks.ts"
+import type { Judged } from "./checks.ts"
 import { refuseLocalWork } from "./gate.ts"
 import type { StepContext } from "./model.ts"
 import { Conflict, Deferred, HOOK_UPDATE_LIMIT, NotReady, REJUDGE_LIMIT } from "./model.ts"
 import type { StepState } from "./model.ts"
-import { docsOnly, fetchPrRefs, needsUpdate, overlapFiles, prFiles } from "./overlap.ts"
+import { blockUntilMoved, docsOnly, fetchPrRefs, needsUpdate, overlapFiles, prFiles } from "./overlap.ts"
 import { field, turn } from "./pr.ts"
 import { chomp, git, isDigits, log, nap, out, refuseWhenStopping, stop } from "./runtime.ts"
 
@@ -70,8 +71,8 @@ export async function contractMerged(stepContext: StepContext, state: StepState)
   return false
 }
 
-// 필수 체크를 기다리고, 켜져 있으면 base 최신화와 문서 PR 갱신을 한다
-export async function bringUpToDate(stepContext: StepContext, state: StepState): Promise<void> {
+// 필수 체크를 기다리고, 켜져 있으면 base 최신화와 문서 PR 갱신을 한다. 마지막에 읽은 체크를 돌려준다
+export async function bringUpToDate(stepContext: StepContext, state: StepState): Promise<Judged> {
   const o = state.o
   const p = state.p
   const n = p.n
@@ -82,7 +83,7 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
     turn(stepContext, state, rounds > 0 ? TURN_PHASES.updated : TURN_PHASES.checks)
     // 차례를 처음 볼 때 체크가 하나도 없으면 기다리지 않고 멈춘다. 마지막 재판정은 HEAD 가 바뀐 PR 도 다시 보므로 새 CI 가 붙기를 기다린다.
     // before-merge 의 요청으로 방금 합친 HEAD 도 새 CI 가 아직 붙지 않았을 수 있어 기다린다
-    await waitChecks(stepContext, state, {
+    const checks = await waitChecks(stepContext, state, {
       noChecksStop: rounds === 0 && !state.rechecking && p.hookMergedHead !== p.ph && p.followedHead !== p.ph,
       firstWait: rounds === 0,
     })
@@ -91,13 +92,13 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
       const ov = overlapFiles(stepContext, state)
       if (ov === null) stop(`${n} 문서 PR 의 겹침 판정 실패`)
       if (ov.length > 0 && docsOnly(stepContext, state)) {
-        if (state.mode === "quick") throw new NotReady("문서 PR 의 갱신이 필요하다")
+        if (state.mode === "quick") blockUntilMoved(state, "docs", "문서 PR 의 갱신이 필요하다")
         const ms = await field(stepContext, state, n, "mergeStateStatus", ".mergeStateStatus")
         if (ms !== "CLEAN") stop(`${n} 문서 PR 을 갱신하려면 GitHub CLEAN 이 필요하다(현재 ${ms})`)
         updateDocs = true
       }
     }
-    if (!(o.upToDate || updateDocs)) return
+    if (!(o.upToDate || updateDocs)) return checks
     // 비교보다 먼저 읽는다. 그 사이 base 가 움직였으면 나중에 다른 값으로 보여 다시 판정한다
     const baseAtCompare = remoteBase(stepContext, state)
     const behind = behindBy(state)
@@ -106,16 +107,16 @@ export async function bringUpToDate(stepContext: StepContext, state: StepState):
       // 최신이라 판정은 거치지 않는다. 이 뒤(스레드 조회, mergeable 재시도, 머지 전 명령)에 base 가
       // 움직이면 readyToMerge 가 다시 판정하도록 지금 base 를 적어 둔다
       p.judgedBase = baseAtCompare
-      return
+      return checks
     }
     // 문서 PR 갱신(updateDocs)은 겹침을 이미 확인한 뒤의 결정이라 판정을 거치지 않는다
     if (o.upToDateWhen === "overlap" && !updateDocs) {
       // 갱신하고 CI 를 기다리는 사이 base 가 또 움직였을 수 있어, 이 자리에 올 때마다 새로 판정한다
       p.judgments += 1
       if (p.judgments > REJUDGE_LIMIT + 1) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 base(${p.base}) 가 계속 움직인다`)
-      if (!needsUpdate(stepContext, state)) return
+      if (!needsUpdate(stepContext, state)) return checks
     }
-    if (state.mode === "quick") throw new NotReady("base 최신화가 필요하다")
+    if (state.mode === "quick") blockUntilMoved(state, "update", "base 최신화가 필요하다")
     rounds += 1
     if (rounds > (o.upToDateWhen === "overlap" ? REJUDGE_LIMIT + 1 : 3)) {
       stop(`${n} base 를 ${rounds - 1}번 merge 해도 최신이 아니다. base 가 계속 움직인다`)

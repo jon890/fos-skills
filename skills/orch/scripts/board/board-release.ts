@@ -189,6 +189,23 @@ export function main(argv: string[]): number {
     if (!ancestors.has(merge)) ancestors.set(merge, git(repo, ["merge-base", "--is-ancestor", merge, target], { killSignal: "SIGKILL" }).code === 0)
     return ancestors.get(merge)!
   }
+  // 항목의 동작을 한 트랜잭션으로 쓴다. 읽은 뒤 줄이 바뀌었으면 아무것도 쓰지 않고 다시 실행을 알린다
+  function writeLines(item: Record<string, unknown>, ops: BoardOp[]): "ok" | "stale" | "failed" {
+    const id = String(item.id)
+    const done = writeBoard(board, sameLinesPlan(id, linesRev(item), ops))
+    if (!done.result.ok && done.result.refusal.kind === "retry-later") {
+      stale = true
+      err(`board-release: ${id} 의 줄이 바뀌어 다시 실행해야 한다`)
+      brief(withNext(`BOARD ${id} stale`, "`orch board release` 를 같은 옵션으로 다시 부른다"))
+      return "stale"
+    }
+    if (done.code !== 0) {
+      if (done.stderr) process.stderr.write(done.stderr)
+      err(`board-release: 보드 명령이 실패했다: ${id}`)
+      return "failed"
+    }
+    return "ok"
+  }
   for (const item of items) {
     if (item.status === "done") continue
     err(`board-release: ${item.id} 확인 중`)
@@ -200,6 +217,7 @@ export function main(argv: string[]): number {
       return 1
     }
     if (tagged.length > 0) {
+      const hits: { pr: string; op: BoardOp }[] = []
       for (const step of tagged.filter((step) => !step.done)) {
         const tag = parseEventTag(step.text)!
         if (tag.event !== "release" || theirs.has(tag.pr)) continue
@@ -211,20 +229,24 @@ export function main(argv: string[]): number {
           }
           if (!found) continue
         } else if (!prs.includes(tag.pr)) continue
-        const op: BoardOp = { kind: "step", id: String(item.id), number: String(step.number) }
-        if (dryRun) {
-          if (short()) brief(`BOARD ${item.id} would-release PR ${tag.pr}`)
-          else out(`${item.id} (PR #${tag.pr})\n  ${opArgs(op).join(" ")}`)
-        } else {
-          const done = writeBoard(board, [op])
-          if (done.code !== 0) {
-            err(`board-release: 보드 명령이 실패했다: ${item.id}: ${done.stderr}`)
-            return 1
-          }
-          brief(`BOARD ${item.id} release PR ${tag.pr}`)
-        }
-        if (!changed.includes(String(item.id))) changed.push(String(item.id))
+        hits.push({ pr: tag.pr, op: { kind: "step", id: String(item.id), number: String(step.number) } })
       }
+      if (hits.length === 0) continue
+      if (dryRun) {
+        for (const { pr, op } of hits) {
+          if (short()) brief(`BOARD ${item.id} would-release PR ${pr}`)
+          else out(`${item.id} (PR #${pr})\n  ${opArgs(op).join(" ")}`)
+        }
+      } else {
+        const written = writeLines(
+          item,
+          hits.map(({ op }) => op),
+        )
+        if (written === "failed") return 1
+        if (written === "stale") continue
+        for (const { pr } of hits) brief(`BOARD ${item.id} release PR ${pr}`)
+      }
+      changed.push(String(item.id))
       continue
     }
     if (SKIP_STATUS.has(String(item.status))) continue
@@ -280,19 +302,9 @@ export function main(argv: string[]): number {
       else out([`${id}${made.done ? " -> done" : ""} (PR #${pr})`, ...ops.map((op) => opArgs(op).join(" "))].join("\n  "))
       continue
     }
-    // 항목의 동작을 한 트랜잭션으로 쓴다. 읽은 뒤 줄이 바뀌었으면 아무것도 쓰지 않고 다시 실행을 알린다
-    const done = writeBoard(board, sameLinesPlan(id, linesRev(item), ops))
-    if (!done.result.ok && done.result.refusal.kind === "retry-later") {
-      stale = true
-      err(`board-release: ${id} 의 줄이 바뀌어 다시 실행해야 한다`)
-      brief(withNext(`BOARD ${id} stale`, "`orch board release` 를 같은 옵션으로 다시 부른다"))
-      continue
-    }
-    if (done.code !== 0) {
-      if (done.stderr) process.stderr.write(done.stderr)
-      err(`board-release: 보드 명령이 실패했다: ${id}`)
-      return 1
-    }
+    const written = writeLines(item, ops)
+    if (written === "failed") return 1
+    if (written === "stale") continue
     changed.push(id)
     out(`board-release: ${id} 의 [release] 단계를 끝냈다 (PR #${pr})${made.done ? ", done" : ""}`)
     brief(`BOARD ${id} release PR ${pr}${made.done ? " done" : ""}`)
