@@ -253,7 +253,7 @@ function retryWorld(answers: Record<string, () => RunResult>) {
           world.calls.push(name)
           // 실제 띄우기처럼 시작하며 선점 칸을 적는다
           await editLaunchWaits(repo, (rows) => {
-            for (const entry of rows) if (entry.id === row.id) Object.assign(entry, { claimedAt: world.now, claimedBy: 1, claimedIdentity: "끝난 실행" })
+            for (const entry of rows) if (entry.id === row.id) Object.assign(entry, { claimedAt: world.now, claimedBy: process.pid, claimedIdentity: "끝난 실행" })
           })
           return answers[name]?.() ?? launched(`ctx_${name}`)
         },
