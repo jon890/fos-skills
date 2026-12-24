@@ -12,15 +12,15 @@
 //                                         브랜치를 볼 작업이 있으면 어느 틱이든 기준 브랜치와 함께 직접 fetch 한다. 정리의 fetch 는 실패했는지 알 수 없어,
 //                                         그 ref 를 믿으면 지워진 브랜치를 시작한 것으로 적는다. PR 목록이나 fetch, ref 를 읽지 못한 틱은 알리지 않고 다음 틱이 다시 본다
 //                                         첫 지시로 브랜치를 먼저 push 하게 한 작업(기록의 startSignal)은 30분을 보지 않는다. 아래의 다시 시도를 다 쓴 뒤에도 브랜치가 없을 때 보낸다
-//     CLOUD-OVERDUE                       기한(머신 설정 cloud.deadline_min) 안에 PR 이 없다. 보내기 전에 닫힌 PR 까지 든 목록을 한 번 읽어 틱 사이에 열리고 머지된 PR 을 찾는다.
-//                                         그때만 GitHub 를 더 부른다
+//     CLOUD-OVERDUE                       기한(머신 설정 cloud.deadline_min) 안에 PR 이 없다. 보내기 전에 닫힌 PR 까지 든 목록을 한 번 읽어 틱 사이에 열리고 머지된 PR 을 찾는다
 //     다시 시도(알리지 않는다)            startSignal 이 있는 작업은 시작한 지 10분 뒤에도 원격에 브랜치도 PR 도 없으면 세션에 글을 보낸다(lib/cloud/resend.ts).
 //                                         간격과 횟수는 lib/cloud/confirm.ts 가 정한다. 한 틱에 한 세션만 보내고, PR 목록이나 브랜치를 확인하지 못한 틱은 보내지 않는다.
 //                                         보내기 직전에 닫힌 PR 까지 든 목록을 새로 읽는다. 머지하지 않고 닫았거나 제목에 번호가 없이 머지한 PR 은 아래의 머지 근거에 없다
 //     멈춘 세션(알리지 않는다)            시작을 확인했고 PR 이 없는 작업의 원격 브랜치에 STALL_MS(lib/cloud/confirm.ts) 동안 새 커밋이 없으면 이어서 하라는 글을 한 번 보낸다.
 //                                         한 틱에 한 세션이고, 브랜치를 확인하지 못한 틱은 보내지 않는다. 기한이 지난 작업에도 보낸다.
-//                                         빠른 틱은 기준 브랜치와 함께 받고, 모든 단계를 도는 틱은 USED_UP_FETCH_MS 간격으로 받는다. GitHub 는 더 부르지 않는다
+//                                         빠른 틱은 기준 브랜치와 함께 받고, 모든 단계를 도는 틱은 USED_UP_FETCH_MS 간격으로 받는다. 이 글 때문에 GitHub 를 더 부르지 않는다
 //     CLOUD-IDLE                          그 글을 보내고 NUDGE_WAIT_MS 가 지나도 새 커밋도 PR 도 없다. 한 커밋에서 한 번이고, 멈췄다고 단정하지 않는다. 새 커밋을 보면 처음부터 다시 본다.
+//                                         보내기 직전에 닫힌 PR 까지 든 목록을 한 번 읽는다. 틱 사이에 PR 을 열고 끝낸 작업이면 보내지 않고 끝내며, 목록을 읽지 못하면 다음 틱에 다시 본다
 //                                         CLOUD-OVERDUE 와 겹치면 하나만 보낸다. 이미 알렸으면 기한 알림을 보내지 않고, 멈춘 채 기한이 지났으면 기한 알림에 함께 적는다
 //     문제를 세션에 보내기                열린 PR(Draft 포함)의 CI 실패, 충돌, 해결되지 않은 리뷰 스레드를 그 PR 을 연 세션에 보낸다(relay). 언제 다시 보낼지는 lib/cloud/confirm.ts 의 orderStep 이 정한다.
 //                                         한 틱에 한 세션에만 보낸다. 머지 큐가 맡았거나 이 맥의 워크트리가 이어받은 PR 에는 보내지 않는다. 둘 중 하나라도 확인하지 못하면 보내지 않는다.
@@ -309,8 +309,12 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
   const headRead = new Set<string>()
   const canJudge = (row: CloudRecord) => state.prs.ok && !state.prs.full && headRead.has(row.id)
   const stillMinutes = (row: CloudRecord) => Math.floor((now - row.branchHead!.at) / 60_000)
-  const idle = (row: CloudRecord): void => {
-    if (row.notified.idle || !canJudge(row) || !nudgeFailed(row, now)) return
+  // 틱 사이에 PR 을 열고 끝낸 작업이었거나 그 목록을 읽지 못했으면 true 다. 이 작업은 이번 틱에 더 보지 않는다
+  const idle = (row: CloudRecord): boolean => {
+    if (row.notified.idle || !canJudge(row) || !nudgeFailed(row, now)) return false
+    // 이번 틱에 읽은 목록이 없으면 글을 보내기 전에 받아 둔 응답을 쓰지 않게 열쇠를 달리한다
+    if (all === undefined) readClosed(`cloud-idle:${row.id}:${row.nudge!.at}`)
+    if (fromClosed(row)) return true
     const waited = Math.floor((now - row.nudge!.at) / 60_000)
     send(
       row,
@@ -318,6 +322,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
       "CLOUD-IDLE",
       `원격 브랜치 ${row.branch} 에 ${stillMinutes(row)}분 동안 새 커밋이 없고 PR 도 없다. ${waited}분 전에 이어서 하라는 글을 보냈지만 그대로다(${row.nudge!.result}). 아직 일하는 중일 수 있다\n${sessionText(row)}\n다음: 세션 화면을 열어 일이 이어지는지, 확인 창이나 질문에서 기다리는지 본다`,
     )
+    return false
   }
   // 멈춘 것으로 의심하는 작업 하나에 이어서 하라는 글을 보낸다. 가장 오래 멈춘 작업부터 본다.
   // 글이 PR 을 연 세션에는 아무것도 하지 말라고 하고 브랜치도 원격에 있어, 시작을 다시 시도할 때와 달리 닫힌 PR 까지 든 목록은 읽지 않는다
@@ -419,14 +424,15 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
     const numbers = [...new Set([...candidates.values(), vanished].flat())].sort((a, b) => a - b)
     return readClosed(numbers.length ? `cloud-merged:${numbers.join(",")}` : undefined)
   }
-  // 닫힌 PR 까지 든 목록에서 작업의 PR 을 찾는다. 없다고 확인했을 때만 false 다. 읽지 못한 것은 없는 것으로 보지 않는다
+  // 닫힌 PR 까지 든 목록에서 작업의 PR 을 찾는다. 끝나지 않은 작업의 PR 이 없다고 확인했을 때만 false 다. 읽지 못한 것은 없는 것으로 보지 않는다
   const fromClosed = (row: CloudRecord): boolean => {
     const list = closedList()
     if (list === null) return true
     const pr = cloudPrOf(row, list)
     if (!pr) {
-      updateCloudRecord(repo, row.id, (entry) => seePrs(entry, candidates.get(row.id) ?? []))
-      return false
+      const kept = updateCloudRecord(repo, row.id, (entry) => seePrs(entry, candidates.get(row.id) ?? []))
+      // 이 틱이 도는 사이 메인이 끝낸 작업(cloud-done)은 더 볼 것이 없다
+      return !kept || !unfinished(kept)
     }
     // 끝난 PR 은 다시 볼 일이 없어 PR 을 적기 전에 알린다. 알리지 못하면 다음에 다시 찾는다
     if (!pr.open && !noteBase(row, pr)) return true
@@ -484,7 +490,7 @@ export async function sendCloudNotices(ctx: CloudPlace, state: CloudPrs, deliver
         if (late(row)) overdue(row)
         else quiet(row)
         // 기한을 알리는 틱에는 멈춘 것도 그 알림에 함께 적는다
-        if (!late(row) || row.notified.overdue) idle(row)
+        if ((!late(row) || row.notified.overdue) && idle(row)) continue
         missing.push(row)
       }
     }
