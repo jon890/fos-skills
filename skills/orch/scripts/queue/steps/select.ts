@@ -7,6 +7,7 @@ import { notifyConflict, tellHeld } from "./finish.ts"
 import { notWorthTrying } from "./checks.ts"
 import { joinable, pendingJoins, refuseJoin, settleJoin } from "./join.ts"
 import { processPr } from "./merge.ts"
+import { restPaths } from "./rest.ts"
 import type { Attempt, DeferWhy, Mode, SelectionResult, StepContext, StepResult } from "./model.ts"
 import { Conflict, Deferred, HeadChanged, NotReady, Stop, WorkerFix } from "./model.ts"
 import type { StepState } from "./model.ts"
@@ -108,14 +109,24 @@ export async function overtake(stepContext: StepContext, state: StepState, i: nu
   try {
     // 넘김이 깨운 미룸이면 큐의 뒤 PR 은 보지 않는다. 그 PR 들의 앞지르기는 첫 체크 대기와 update-branch 뒤에만 한다
     const skipped = deferred.why === "join" ? null : notWorthTrying(stepContext, state, candidates(stepContext, state, i, handled))
+    // 한도 앞지르기는 CI 를 기다리는 앞 PR 도 지나간다. 그 PR 과 겹치는 뒤 PR 을 먼저 머지하면 앞 PR 이 뒤처지므로 바꾼 파일을 적어 둔다.
+    // 볼 뒤 PR 이 남았을 때만 읽는다
+    const passOver = (m: string, j: number) => {
+      const more = o.items.some((item, k) => k > j && !handled.has(k) && !inChain(stepContext, state, item.split(":")[0]) && !skipped?.has(item.split(":")[0]))
+      if (deferred.why === "limit" && more) state.passedOver.push({ n: m, files: restPaths(state, m) })
+    }
     if (deferred.why !== "join")
       for (const [j, item] of o.items.entries()) {
         if (j <= i || handled.has(j)) continue
         const m = item.split(":")[0]
-        if (inChain(stepContext, state, m)) continue
+        if (inChain(stepContext, state, m)) {
+          passOver(m, j)
+          continue
+        }
         const why = skipped?.get(m)
         if (why !== undefined) {
           log(`${m} 앞지르지 않는다: ${why}`)
+          passOver(m, j)
           continue
         }
         state.remaining = left(stepContext, state, i, handled)
@@ -124,6 +135,7 @@ export async function overtake(stepContext: StepContext, state: StepState, i: nu
         Object.assign(state, result.changes)
         if (result.kind === "not-ready") {
           log(`${m} 앞지르지 않는다: ${result.reason}`)
+          passOver(m, j)
           continue
         }
         if (result.kind === "config") return result
@@ -139,6 +151,7 @@ export async function overtake(stepContext: StepContext, state: StepState, i: nu
     return await overtakeJoins(stepContext, state, i, deferred, handled)
   } finally {
     state.against = null
+    state.passedOver = []
   }
 }
 

@@ -17,7 +17,8 @@ import { main as gateMain } from "./gate.ts"
 import { main as queueMain } from "./merge_queue.ts"
 
 type Json = Record<string, unknown>
-type Check = { name: string; doneAt: number; conclusion?: string; startedAt?: number; run?: number }
+// run 은 Actions 실행 번호다. hidden 은 GitHub 가 체크 롤업에서 빼는 실행이다(REST 에만 있다)
+type Check = { name: string; doneAt: number; conclusion?: string; startedAt?: number; run?: number; hidden?: boolean }
 type Pr = {
   files: string[]
   // 체크마다 끝나는 시각(가짜 시계의 초)
@@ -37,6 +38,7 @@ type Row = Pr & { n: number; head: string; branch: string; merged: boolean; seen
 const GRAPHQL = new Set(["pulls.view", "pulls.viewJson", "pulls.list", "pulls.merge", "pulls.editBase", "pulls.reviews", "pulls.unresolvedThreads", "checks.rollup"])
 const REF = "owner/repo"
 const sha = (n: number, version: number) => `${n}${version}`.padEnd(40, "a")
+const jobUrl = (run: number) => `https://git.example.com/${REF}/actions/runs/${run}/job/${run}0`
 const mainSha = (index: number) => `b${index}`.padEnd(40, "0")
 
 class World extends MemoryGitHub {
@@ -50,6 +52,8 @@ class World extends MemoryGitHub {
   before: (method: string, args: unknown[]) => void = () => {}
   // REST 응답을 바꾼다. undefined 면 404 다
   rest: (endpoint: string, value: unknown) => unknown = (_endpoint, value) => value
+  // 실행 목록에 든 Actions 실행 번호. null 이면 목록을 읽지 못한다
+  listedRuns: number[] | null = null
   // 봇 리뷰 응답
   reviewOf: ((row: Row) => MemoryReviews) | null = null
   private versions = 0
@@ -120,6 +124,9 @@ class World extends MemoryGitHub {
   private done(check: Check): boolean {
     return check.doneAt <= this.clock
   }
+  private startedAt(check: Check): string {
+    return this.time(check.startedAt ?? (Number.isFinite(check.doneAt) ? check.doneAt - 60 : 0))
+  }
   private time(at: number): string {
     return new Date(Date.now() - (this.clock - at) * 1000).toISOString()
   }
@@ -133,6 +140,7 @@ class World extends MemoryGitHub {
     for (const row of this.rows.values()) {
       const n = String(row.n)
       this.state.threads[n] = "0"
+      if (this.listedRuns) this.state.headRuns[row.head] = { workflow_runs: this.listedRuns.map((id) => ({ id, workflow_id: 1, status: "completed", conclusion: "success" })) }
       if (this.reviewOf) this.state.reviews[n] = this.reviewOf(row)
       this.state.files[n] = row.files.map((filename) => ({ filename, status: "modified" }))
       this.state.prs[n] = {
@@ -153,14 +161,17 @@ class World extends MemoryGitHub {
         mergeCommit: row.merged ? { oid: "c".repeat(40) } : null,
         files: row.files.map((path) => ({ path, changeType: "MODIFIED" })),
         statusCheckRollup: [
-          ...row.checks.map((check) => ({
-            __typename: "CheckRun",
-            name: check.name,
-            status: this.done(check) ? "COMPLETED" : "IN_PROGRESS",
-            conclusion: this.done(check) ? (check.conclusion ?? "SUCCESS") : "",
-            startedAt: this.time(check.startedAt ?? check.doneAt - 60),
-            completedAt: this.done(check) ? this.time(check.doneAt) : "0001-01-01T00:00:00Z",
-          })),
+          ...row.checks
+            .filter((check) => !check.hidden)
+            .map((check) => ({
+              ...(check.run ? { detailsUrl: jobUrl(check.run), workflowName: "ci" } : {}),
+              __typename: "CheckRun",
+              name: check.name,
+              status: this.done(check) ? "COMPLETED" : "IN_PROGRESS",
+              conclusion: this.done(check) ? (check.conclusion ?? "SUCCESS") : "",
+              startedAt: this.startedAt(check),
+              completedAt: this.done(check) ? this.time(check.doneAt) : "0001-01-01T00:00:00Z",
+            })),
           ...(row.statuses ?? []).map((status) => ({ __typename: "StatusContext", context: status.context, state: status.state, startedAt: this.time(-600) })),
         ],
       } as never
@@ -209,8 +220,8 @@ class World extends MemoryGitHub {
       name: check.name,
       status: this.done(check) ? "completed" : "in_progress",
       conclusion: this.done(check) ? (check.conclusion ?? "SUCCESS").toLowerCase() : null,
-      details_url: null,
-      started_at: this.time(check.startedAt ?? check.doneAt - 60),
+      details_url: check.run ? jobUrl(check.run) : null,
+      started_at: this.startedAt(check),
       completed_at: this.done(check) ? this.time(check.doneAt) : null,
     }))
     return { total_count: runs.length, check_runs: slice(runs) }
@@ -260,7 +271,15 @@ function setup(t: TestContext, prs: Record<string, Pr>, config: Json = {}) {
     }
     return real.timeout(fn, ms, ...(rest as []))
   }) as typeof setTimeout)
-  const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: dir, ORCH_MACHINE_DIR: join(dir, "machine"), MERGE_QUEUE_SLEEP_SCALE: String(SCALE), ORCH_GH_CACHE: "0", ORCH_PRIVATE_WORDS: "/dev/null" }
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    TMPDIR: dir,
+    ORCH_MACHINE_DIR: join(dir, "machine"),
+    MERGE_QUEUE_SLEEP_SCALE: String(SCALE),
+    ORCH_GH_CACHE: "0",
+    ORCH_PRIVATE_WORDS: "/dev/null",
+    ORCH_MULTI_MAC_POLICY: join(dir, "no-policy.json"),
+  }
   for (const key of ["ORCH_DIR", "GH", "GH_REPO", "GH_HOST"]) delete env[key]
   const commands: Record<string, () => void> = {}
   const bins = { git: (argv: string[]) => world.git(argv), bash: shell(commands) }
@@ -361,6 +380,7 @@ describe("검사하는 사이 바뀐 PR", () => {
         const r = await c.queue("--check-timeout", "1", "1")
         assert.deepEqual(c.world.merged(), [], `${at}번째 조회 앞\n${both(r)}`)
         assert.equal(r.code, 1, both(r))
+        lacks(r.stdout, "예상 못 한 오류")
       }
     })
   }
@@ -451,6 +471,125 @@ describe("REST 값을 통과로 잘못 읽지 않는다", () => {
   })
 })
 
+describe("GitHub 가 체크 롤업에서 빼는 체크", () => {
+  const hidden = (over: Partial<Check>): Check => ({ name: "copilot-review", doneAt: -600, run: 9, hidden: true, ...over })
+  for (const [name, check] of [
+    ["실패", hidden({ conclusion: "FAILURE" })],
+    ["취소", hidden({ conclusion: "CANCELLED" })],
+    ["진행 중", hidden({ doneAt: Infinity })],
+  ] as const) {
+    test(`${name}: 롤업에 없으면 막지 않는다`, async (t) => {
+      const c = setup(t, { "1": pr("1", { checks: [...passed(), check] }) })
+      const r = await c.queue("--check-timeout", "10", "1")
+      assert.equal(r.code, 0, both(r))
+      assert.deepEqual(c.world.merged(), ["1"])
+      assert.ok(c.world.clock < 60, `${c.world.clock}초를 기다렸다`)
+    })
+
+    test(`${name}: 롤업을 읽지 못하면 머지하지 않는다`, async (t) => {
+      const c = setup(t, { "1": pr("1", { checks: [...passed(), check] }) })
+      c.world.limited = (method) => method === "checks.rollup"
+      const r = await c.queue("--check-timeout", "10", "1")
+      assert.equal(r.code, 1, both(r))
+      assert.deepEqual(c.world.merged(), [])
+    })
+  }
+
+  test("롤업에 있는 체크가 실패했으면 빠진 실행이 함께 있어도 막는다", async (t) => {
+    const c = setup(t, { "1": pr("1", { checks: [...passed(), hidden({}), { name: "lint", doneAt: -600, run: 8, conclusion: "FAILURE" }] }) })
+    const r = await c.queue("1")
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, "lint")
+    assert.deepEqual(c.world.merged(), [])
+  })
+
+  test("진행 중인 체크를 오래 기다려도 폴링마다 롤업을 읽지 않는다", async (t) => {
+    const c = setup(t, {
+      "1": pr("1", { checks: [{ name: "CI", doneAt: 3000, run: 1 }, { name: "lint", doneAt: 2000, run: 2 }, hidden({ doneAt: Infinity }), hidden({ name: "scan", run: 7, conclusion: "FAILURE" })] }),
+    })
+    const r = await c.queue("1")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(c.world.merged(), ["1"])
+    report(t, "50분 대기", c.world)
+    const waiting = c.world.calls.filter(({ method, args }) => method === "repos.rest" && /check-runs/.test(String(args[1]))).length
+    // 기다리는 동안 한 번, 나머지는 빠진 실행만 남은 뒤의 판정이다
+    assert.ok(waiting > 10 && c.world.count("graphql", "checks.rollup") <= 6, `체크 조회 ${waiting}, 롤업 ${c.world.count("graphql", "checks.rollup")}`)
+  })
+})
+
+describe("재실행으로 통과한 체크", () => {
+  const twice: Check[] = [
+    { name: "CI", doneAt: -900, run: 1, conclusion: "FAILURE" },
+    { name: "CI", doneAt: -600, run: 2 },
+  ]
+  for (const [name, listed, rollups] of [
+    ["실행 목록을 읽으면 REST 만으로", [1, 2], 0],
+    ["실행 목록을 읽지 못하면 GraphQL 로 읽어", null, Infinity],
+    ["실행 목록에 그 실행이 없으면 GraphQL 로 읽어", [2], Infinity],
+  ] as const) {
+    test(`${name} 옛 실패를 세지 않는다`, async (t) => {
+      const c = setup(t, { "1": pr("1", { checks: twice }) })
+      c.world.listedRuns = listed && [...listed]
+      const r = await c.queue("1")
+      assert.equal(r.code, 0, both(r))
+      assert.deepEqual(c.world.merged(), ["1"])
+      assert.ok(c.world.count("graphql", "checks.rollup") <= rollups)
+    })
+  }
+
+  test("GraphQL 로도 읽지 못하면 머지하지 않는다", async (t) => {
+    const c = setup(t, { "1": pr("1", { checks: twice }) })
+    c.world.limited = (method) => method === "checks.rollup"
+    const r = await c.queue("1")
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual(c.world.merged(), [])
+  })
+})
+
+describe("머지 요청이 한도로 거절된 PR 의 머지 전 명령", () => {
+  const counted = (c: ReturnType<typeof setup>, n: string) => {
+    const ran: string[] = []
+    c.commands[`deploy-${n}`] = () => void ran.push(c.world.rows.get(n)!.head)
+    return ran
+  }
+
+  for (const seconds of [60, 2000]) {
+    test(`차례 PR 이 한도 ${seconds}초를 기다려도 같은 HEAD 에서 한 번만 돈다`, async (t) => {
+      const c = setup(t, { "1": pr("1", { comments: 0 }) })
+      const ran = counted(c, "1")
+      c.world.limited = () => c.world.clock < seconds
+      const r = await c.queue("1:deploy-1")
+      assert.equal(r.code, 0, both(r))
+      assert.deepEqual(c.world.merged(), ["1"])
+      assert.equal(ran.length, 1, both(r))
+    })
+  }
+
+  test("앞지르다 거절된 PR 이 제 차례로 돌아와도 한 번만 돈다", async (t) => {
+    const c = setup(t, { "1": pr("1", { checks: [{ name: "CI", doneAt: 2000 }] }), "2": pr("2", { comments: 0 }) })
+    const ran = counted(c, "2")
+    c.world.limited = (method) => method === "pulls.merge" && c.world.clock < 100
+    const r = await c.queue(...OVERLAP, "1", "2:deploy-2")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(c.world.merged(), ["1", "2"])
+    assert.equal(ran.length, 1, both(r))
+  })
+
+  test("기다리는 사이 base 를 합쳐 HEAD 가 바뀌면 새 HEAD 에서 다시 돈다", async (t) => {
+    const c = setup(t, { "1": pr("1", { comments: 0 }) })
+    const ran = counted(c, "1")
+    c.world.limited = (method) => {
+      if (method !== "pulls.merge" || c.world.clock >= 60) return false
+      c.world.landed.push(["modules/other/x.ts"])
+      return true
+    }
+    const r = await c.queue("--require-up-to-date", "1:deploy-1")
+    assert.equal(r.code, 0, both(r))
+    assert.equal(new Set(ran).size, 2, both(r))
+    assert.equal(ran.length, 2, both(r))
+  })
+})
+
 describe("GraphQL 한도에 걸린 PR", () => {
   const threadsOf =
     (n: string, world: World, until = Infinity) =>
@@ -511,6 +650,16 @@ describe("GraphQL 한도에 걸린 PR", () => {
     assert.equal(r.code, 0, both(r))
     assert.deepEqual(c.world.merged(), ["1", "2"])
     assert.equal(ran, 1, both(r))
+  })
+
+  test("CI 를 기다리는 앞 PR 과 겹치는 PR 은 앞지르지 않고, 겹치지 않는 PR 만 먼저 머지한다", async (t) => {
+    const shared = ["modules/shared/a.ts"]
+    const c = setup(t, { "1": pr("1"), "2": pr("2", { files: shared, checks: [{ name: "CI", doneAt: 200 }] }), "3": pr("3", { files: shared }), "4": pr("4") })
+    c.world.limited = threadsOf("1", c.world, 60)
+    const r = await c.queue("1", "2", "3", "4")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(c.world.merged(), ["4", "1", "2", "3"])
+    has(r.stdout, "3 앞지르지 않는다: #2 과 겹친다")
   })
 
   test("--stop-on-hold 면 뒤 PR 을 먼저 보지 않는다", async (t) => {
@@ -644,12 +793,13 @@ describe("앞지르던 PR 의 머지 전 명령", () => {
 })
 
 describe("머지 전 검사 --wait", () => {
-  test("큐와 같은 REST 조회로 기다리고 GraphQL 로 PR 과 체크를 읽지 않는다", async (t) => {
+  test("큐와 같은 REST 조회로 기다리고 체크 롤업은 막는 체크를 맞춰 볼 때 한 번만 읽는다", async (t) => {
     const c = setup(t, { "1": pr("1", { checks: [{ name: "CI", doneAt: 100 }] }) })
     const r = await c.gate("--wait", "--max-wait", "600", "1")
     assert.equal(r.code, 0, both(r))
     report(t, "gate --wait", c.world)
-    assert.equal(c.world.count("graphql", "pulls.view") + c.world.count("graphql", "checks.rollup"), 0)
+    assert.equal(c.world.count("graphql", "pulls.view"), 0)
+    assert.equal(c.world.count("graphql", "checks.rollup"), 1)
   })
 
   test("PR 과 체크 조회의 공유 캐시 키가 실행마다 같다", async (t) => {

@@ -518,16 +518,21 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     // 같은 HEAD 에는 한 번만 낸다. base 가 움직여 다시 판정해도 HEAD 가 같으면 다시 내지 않는다
     if (p.beforeHead !== p.ph) {
       const issues = prCommand !== null || state.hooks.has("before-merge")
-      // 머지 요청은 GraphQL 이라 한도가 풀리기 전에는 거절될 수 있다. 명령을 내고 거절되면 제 차례에 같은 HEAD 에서 명령이 또 돈다
-      if (state.limitLook && issues) throw new NotReady("머지 전 명령은 GitHub API 한도가 풀린 뒤 제 차례에 낸다")
+      const done = state.commandsDone.get(n)
+      const again = issues && done?.head === p.ph && done.base === p.base
+      // 머지 요청은 GraphQL 이라 한도가 풀리기 전에는 거절될 수 있다. 머지하지 못한 채 기다릴 PR 의 명령을 미리 내지 않는다
+      if (state.limitLook && issues && !again) throw new NotReady("머지 전 명령은 GitHub API 한도가 풀린 뒤 제 차례에 낸다")
       p.beforeHead = p.ph
-      if (issues) turn(stepContext, state, TURN_PHASES.before)
-      const before = await beforeMerge(stepContext, state, prCommand)
+      if (issues && !again) turn(stepContext, state, TURN_PHASES.before)
+      // 한도로 머지하지 못했거나 앞지르기에서 돌아온 PR 이다. HEAD 와 base 이름이 같으면 이미 마친 명령을 다시 내지 않는다
+      if (again) log(`${n} 머지 전 명령은 이 HEAD 에서 이미 마쳐 다시 내지 않는다`)
+      const before = again ? { update: null } : await beforeMerge(stepContext, state, prCommand)
       // 핸들러가 base 합치기를 요청했다. 합친 뒤 HEAD 가 바뀌어 체크 대기부터 다시 돌고 새 HEAD 에서 before-merge 를 다시 낸다
       if (before.update !== null) {
         await mergeForHook(stepContext, state, before.update)
         continue
       }
+      if (issues) state.commandsDone.set(n, { head: p.ph, base: p.base })
     }
 
     // 같은 HEAD 에 재실행만 생겨도 캐시의 완료 결과로 머지하지 않는다. 머지 전 명령 뒤에 체크를 캐시 없이 다시 읽는다(fresh).

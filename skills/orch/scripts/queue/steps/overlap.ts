@@ -44,21 +44,23 @@ export function prFiles(stepContext: StepContext, state: StepState): string[] | 
   return mb.code !== 0 ? null : names(stepContext, state, mb.stdout.trim(), p.ph)
 }
 
-// 앞지르기 하려는 PR 이 미룬 차례 PR 과 겹치는지. 판정은 --up-to-date-when overlap 과 같다(core/overlap.ts 의 judge). 읽지 못하면 겹친 것으로 본다
+// 앞지르기 하려는 PR 이 미룬 차례 PR 이나 한도 앞지르기에서 지나온 앞 PR(passedOver)과 겹치는지. 판정은 --up-to-date-when overlap 과 같다(core/overlap.ts 의 judge). 읽지 못하면 겹친 것으로 본다
 export function overlapsDeferred(stepContext: StepContext, state: StepState): string | null {
-  const against = state.against
-  if (!against) return null
+  if (!state.against) return null
   const mine = prFiles(stepContext, state)
-  if (mine === null) return `#${against.n} 과 겹치는지 판정하지 못했다`
   const o = state.o
-  const verdict = judge(mine, against.files, {
-    sharedPaths: o.sharedPaths,
-    sharedGroups: o.sharedGroups.map(parseSharedGroup),
-    unitPrefix: o.unitPrefix,
-    docsGlobs: o.docsGlob.split(",").filter((g) => g),
-    groups: o.unitGroups.map((group) => group.split(",")),
-  })
-  return verdict.update ? `#${against.n} 과 겹친다(${verdict.reason})` : null
+  for (const ahead of [state.against, ...state.passedOver]) {
+    if (mine === null || ahead.files === null) return `#${ahead.n} 과 겹치는지 판정하지 못했다`
+    const verdict = judge(mine, ahead.files, {
+      sharedPaths: o.sharedPaths,
+      sharedGroups: o.sharedGroups.map(parseSharedGroup),
+      unitPrefix: o.unitPrefix,
+      docsGlobs: o.docsGlob.split(",").filter((g) => g),
+      groups: o.unitGroups.map((group) => group.split(",")),
+    })
+    if (verdict.update) return `#${ahead.n} 과 겹친다(${verdict.reason})`
+  }
+  return null
 }
 
 // 앞지르기가 base 최신화나 앞 PR 과의 겹침에 걸렸다. HEAD, base, 앞 PR 목록이 그대로인 동안 다시 읽지 않게 적는다(steps/checks.ts 의 notWorthTrying).

@@ -130,6 +130,9 @@ export type Options = {
   items: string[]
 }
 
+// HEAD 의 체크 가운데 롤업에 있는 것, 롤업에 없는 것, 롤업을 읽지 못해 모르는 것. 값은 체크 이름과 job 번호다
+export type RestProof = { head: string; counted: Set<string>; extra: Set<string>; unsure: Set<string> }
+
 // 앞지르기에 걸린 까닭. update 는 base 최신화, docs 는 문서 PR 의 갱신, clash 는 앞 PR 과의 겹침이다
 type BlockedBy = "update" | "docs" | "clash"
 // 그때의 base SHA, 그 PR 앞에 있던 큐의 PR 번호와 그때 읽은 PR
@@ -231,18 +234,24 @@ export class StepState {
   limitLook = false
   // 이 큐가 REST 로 읽을 저장소(steps/rest.ts). 정하지 못하면 null 이고 GraphQL 로 읽는다
   restRepo: { host: string; slug: string } | null | undefined = undefined
+  // PR 번호에서 REST 의 체크를 체크 롤업(GraphQL)과 맞춰 본 결과(steps/rest.ts 의 confirmed)
+  restProof = new Map<string, RestProof>()
   // 첫 체크 대기에서 앞지를 PR 이 있는지 이미 본 차례 PR. 한 번만 본다(steps/checks.ts 의 deferFirstWait)
   firstDeferred = new Set<string>()
   // 독립 검증이나 로컬 변경 때문에 뺀 PR 번호와 그 이유 이름. 이 PR 뒤에서 건너뛴 묶음의 PR 도 보류 기록에 적는다(steps/select.ts)
   retryHeld = new Map<string, string>()
   // 앞지르기 중이면 미룬 차례 PR 이 바꾼 파일. quick 의 PR 이 이것과 겹치면 앞지르지 않는다
   against: { n: string; files: string[] } | null = null
+  // 한도 앞지르기에서 머지하지 않고 지나온 앞 PR 이 바꾼 파일. 이것과 겹쳐도 앞지르지 않는다. files 가 null 이면 읽지 못한 것이다
+  passedOver: { n: string; files: string[] | null }[] = []
   // 마지막 재판정에서만 CI 대기를 최대 5분으로 줄인다. 보통 차례의 대기 설정은 그대로다.
   rechecking = false
   recheckWaited = 0
   retryItems = new Set<string>()
   // PR 번호에서 before-merge 의 합치기 요청을 따른 횟수. Pr 은 미룸과 재판정에서 새로 만들어지므로 큐 실행 하나에 둔다
   hookUpdates = new Map<string, number>()
+  // PR 번호에서 머지 전 명령(before-merge 핸들러와 `PR:명령`)을 끝까지 마친 HEAD 와 그때의 base. 한도 대기, 앞지르기, 재판정으로 Pr 을 새로 만들어도 같은 HEAD 에 다시 내지 않는다
+  commandsDone = new Map<string, { head: string; base: string }>()
   gateWait: GateWait = { ci: 0, idle: 0, settle: 0, review: 0 }
   // 넘김 폴더(steps/join.ts). merge-with-finish 가 ORCH_QUEUE_JOIN_DIR 로 준다. 비면 넘김을 보지 않는다
   joinDir = ""

@@ -5,10 +5,10 @@
 // 부르는 쪽은 예전처럼 GraphQL 로 다시 읽는다. null 을 통과나 빈 값으로 읽지 않는다.
 // 이름과 값은 여기서 gh pr view 의 것으로 맞춘다. 판정하는 코드는 어디서 읽었는지 모른다.
 
-import { actionsIds } from "../../core/checks.ts"
+import { actionsIds, allowedFailures, checkName, currentChecks, FAILED_CONCLUSIONS } from "../../core/checks.ts"
 import { isObject } from "../../core/json.ts"
 import type { CheckSnapshot } from "../../lib/github/gh.ts"
-import { apiHostname, GhRateLimit, readHeadRuns, remoteHost } from "../../lib/github/gh.ts"
+import { apiHostname, checkSnapshot, GhRateLimit, readHeadRuns, remoteHost } from "../../lib/github/gh.ts"
 import type { CallRead } from "../../lib/github/types.ts"
 import { github } from "../../lib/github/port.ts"
 import type { ReadOptions } from "../../lib/pr/merge-readiness.ts"
@@ -91,7 +91,8 @@ function authorOf(user: unknown): RestPr["author"] {
   return { login: bot ? `app/${str(user.login).replace(/\[bot\]$/, "")}` : str(user.login), is_bot: bot }
 }
 
-// 계산이 끝나지 않았으면 mergeable 이 null 이거나 mergeable_state 가 unknown 이다. 둘 중 하나라도 그러면 UNKNOWN 으로 두고 다시 읽게 한다
+// 계산이 끝나지 않았으면 mergeable 이 null 이거나 mergeable_state 가 unknown 이다. 둘 중 하나라도 그러면 UNKNOWN 으로 두고 다시 읽게 한다.
+// mergeable 이 true 인데 mergeable_state 만 unknown 일 때도 막는다. 풀리면 머지되므로 안전한 쪽을 고른다
 function mergeableOf(value: unknown, mergeState: string): string {
   if (value === false || mergeState === "dirty") return "CONFLICTING"
   return value === true && mergeState !== "" && mergeState !== "unknown" ? "MERGEABLE" : "UNKNOWN"
@@ -176,18 +177,84 @@ function statusRow(status: Json): Json {
 }
 
 // 이름이 같은 Actions 체크가 여럿이면 어느 워크플로의 것인지 실행 목록에서 찾아 붙인다. 판정은 같은 워크플로의 더 새 실행만 옛 실행을 대신하게 한다
-// (core/checks.ts 의 currentChecks). REST 의 체크 실행에는 워크플로가 없다. 찾지 못하면 붙이지 않고, 옛 실행의 실패도 그대로 센다
-function withWorkflows(state: StepState, rows: Json[], head: string, fresh: boolean): Json[] {
+// (core/checks.ts 의 currentChecks). REST 의 체크 실행에는 워크플로가 없다. 실행 목록이나 그 실행을 찾지 못하면 null 이다. 그대로 두면 재실행으로 통과한 체크의 옛 실패를 세기 때문이다
+function withWorkflows(state: StepState, rows: Json[], head: string, fresh: boolean): Json[] | null {
   const names = rows.map((row) => row.name)
   const twice = rows.filter((row) => actionsIds(str(row.detailsUrl)) && names.indexOf(row.name) !== names.lastIndexOf(row.name))
+  if (twice.length === 0) return rows
   const repo = restRepo(state)
-  const runs = twice.length > 0 && repo ? readHeadRuns(state.o.repo, repo.host, repo.slug, head, fresh) : null
-  if (!runs) return rows
-  return rows.map((row) => {
+  const runs = repo && headRuns(state, repo, head, fresh)
+  if (!runs) return null
+  const found: Json[] = []
+  for (const row of rows) {
     const id = twice.includes(row) ? actionsIds(str(row.detailsUrl))?.run : undefined
     const workflow = runs.find((run) => run.id === id)?.workflowId
-    return workflow === undefined ? row : { ...row, workflowName: `workflow:${workflow}` }
-  })
+    if (id !== undefined && workflow === undefined) return null
+    found.push(id === undefined ? row : { ...row, workflowName: `workflow:${workflow}` })
+  }
+  return found
+}
+
+function headRuns(state: StepState, repo: { host: string; slug: string }, head: string, fresh: boolean): ReturnType<typeof readHeadRuns> {
+  try {
+    return readHeadRuns(state.o.repo, repo.host, repo.slug, head, fresh)
+  } catch (error) {
+    if (error instanceof GhRateLimit) return null
+    throw error
+  }
+}
+
+// 체크를 가리키는 값. 롤업과 REST 에서 같다
+const checkKey = (row: Json): string => JSON.stringify([checkName(row), actionsIds(str(row.detailsUrl))?.job ?? null])
+
+// REST 의 체크 실행에는 GitHub 가 체크 롤업에서 빼는 것(Copilot 리뷰처럼 GitHub 가 띄운 실행)도 있다. 그것이 실패했거나 도는 중이라고 막지 않게,
+// 막는 체크가 롤업에 있는지 GraphQL 로 맞춰 보고 읽은 롤업으로 판정하게 한다. 막는 체크가 없으면 읽지 않는다.
+// 롤업에 있는 것으로 확인한 체크는 state.restProof 에 남겨, 그 체크가 막는 동안 폴링마다 다시 읽지 않는다.
+// 롤업에 없는 체크를 빼는 것은 다른 까닭으로 어차피 막히는 결과에서만 한다. 통과는 늘 REST 전체나 방금 읽은 롤업으로만 난다.
+// 롤업을 읽지 못하면 REST 의 체크를 그대로 두어 막는다. 새로 읽는 조회(fresh)에서만 다시 맞춰 본다
+function confirmed(state: StepState, n: string, snapshot: CheckSnapshot, fresh: boolean, required: readonly string[]): CheckSnapshot {
+  const head = snapshot.headRefOid
+  const rows = snapshot.statusCheckRollup as Json[]
+  const allowed = allowedFailures(state.o.allowFail, required)
+  const pending = (row: Json) => (row.__typename === "StatusContext" ? row.state === "PENDING" : row.status !== "COMPLETED")
+  const failed = (row: Json) => (FAILED_CONCLUSIONS.includes(str(row.conclusion)) || ["FAILURE", "ERROR"].includes(str(row.state))) && !allowed.includes(checkName(row) ?? "")
+  const blocking = currentChecks(rows, head).filter((row) => pending(row) || failed(row))
+  if (blocking.length === 0) return snapshot
+  let proof = state.restProof.get(n)
+  if (proof?.head !== head) state.restProof.set(n, (proof = { head, counted: new Set(), extra: new Set(), unsure: new Set() }))
+  const { counted, extra, unsure } = proof
+  // 커밋 상태는 모두 롤업에 든다
+  const real = (row: Json) => row.__typename === "StatusContext" || counted.has(checkKey(row)) || (!fresh && unsure.has(checkKey(row)))
+  const names = new Set(rows.map(checkName))
+  const waiting = required.some((name) => !names.has(name)) || blocking.some((row) => pending(row) && real(row))
+  const newFailure = blocking.some((row) => failed(row) && !real(row) && !extra.has(checkKey(row)))
+  if (blocking.some((row) => failed(row) && real(row)) || (waiting && !newFailure)) {
+    return { headRefOid: head, statusCheckRollup: rows.filter((row) => real(row) || !extra.has(checkKey(row))) }
+  }
+  const rollup = readRollup(state, n, head, required)
+  const runs = blocking.filter((row) => row.__typename !== "StatusContext").map(checkKey)
+  if (!rollup) {
+    for (const key of runs) unsure.add(key)
+    return snapshot
+  }
+  if (rollup.headRefOid !== head) return rollup
+  const found = new Set((rollup.statusCheckRollup as Json[]).map(checkKey))
+  for (const key of runs) {
+    unsure.delete(key)
+    extra.delete(key)
+    ;(found.has(key) ? counted : extra).add(key)
+  }
+  return rollup
+}
+
+function readRollup(state: StepState, n: string, head: string, required: readonly string[]): CheckSnapshot | null {
+  try {
+    const got = checkSnapshot(state.o.repo, n, head, true, required)
+    return got.ok && got.data?.headRefOid && Array.isArray(got.data.statusCheckRollup) ? got.data : null
+  } catch (error) {
+    if (error instanceof GhRateLimit) return null
+    throw error
+  }
 }
 
 // 끝난 체크만 길게 공유한다. 필수 체크가 이 쪽에 없으면 아직 나타나지 않은 것일 수 있어 짧게 둔다
@@ -222,7 +289,10 @@ export function restRollup(state: StepState, n: string, head: string, fresh: boo
   const read: CallRead = { refresh: fresh, cacheKey: `rest-head:${n}:${head}`, ttlSeconds: (result) => headTtl(result.stdout, head) }
   const now = headNow ? headNow() : (parsePr(get(state, `pulls/${n}`, read), n)?.headRefOid ?? null)
   if (!now) return null
-  return { headRefOid: now, statusCheckRollup: [...withWorkflows(state, runs.map(checkRunRow), head, fresh), ...statuses.map(statusRow)] }
+  const checks = withWorkflows(state, runs.map(checkRunRow), head, fresh)
+  if (!checks) return null
+  const snapshot = { headRefOid: now, statusCheckRollup: [...checks, ...statuses.map(statusRow)] }
+  return now === head ? confirmed(state, n, snapshot, fresh, required) : snapshot
 }
 
 // 최근 커밋 count 개(옛 것부터). 마지막 커밋이 PR 의 HEAD 가 아니면 읽는 사이 바뀐 것이라 null 이다. GitHub 는 이 목록을 250개까지만 준다
@@ -294,16 +364,28 @@ export function restReads(state: StepState, wait: (seconds: number) => Promise<v
 }
 
 // PR 이 바꾼 파일 전부. 다 읽지 못했거나 GitHub 가 자르는 개수에 닿았으면 null 이다
-export function restFiles(state: StepState, n: string): ReturnType<typeof pullRequestFiles> | null {
+function fileRows(state: StepState, n: string): unknown[] | null {
   const repo = restRepo(state)
   if (!repo) return null
   try {
     const got = github().pulls.files(repo, Number(n), "all", { cwd: state.o.repo })
-    return got.ok && Array.isArray(got.value) && got.value.length > 0 && got.value.length < GITHUB_PR_FILES_MAX ? pullRequestFiles(got.value) : null
+    return got.ok && Array.isArray(got.value) && got.value.length > 0 && got.value.length < GITHUB_PR_FILES_MAX ? got.value : null
   } catch (error) {
     if (error instanceof GhRateLimit) return null
     throw error
   }
+}
+
+export function restFiles(state: StepState, n: string): ReturnType<typeof pullRequestFiles> | null {
+  const rows = fileRows(state, n)
+  return rows && pullRequestFiles(rows)
+}
+
+// 겹침을 볼 경로. 이름을 바꾼 파일은 옛 경로도 넣는다. 읽지 못한 행이 있으면 null 이다
+export function restPaths(state: StepState, n: string): string[] | null {
+  const rows = fileRows(state, n)
+  if (!rows?.every((row) => isObject(row) && str(row.filename))) return null
+  return (rows as Json[]).flatMap((row) => [str(row.filename), str(row.previous_filename)]).filter(Boolean)
 }
 
 // 이 브랜치를 base 로 둔 열린 PR. 다른 base 의 PR 이 섞여 오면 거르지 못한 응답이라 null 이다. 브랜치를 지워도 되는지 정하는 값이다
