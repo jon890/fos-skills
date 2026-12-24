@@ -332,6 +332,22 @@ worker 를 띄우지 못하면 대기 목록에 요청이 남는다. 분배 단�
 
 인스턴스가 없으면 `DISTRIBUTE-NONE`, 머신 설정이 틀렸으면 `DISTRIBUTE-CONFIG` 를 낸다. `orch status` 의 `DISTRIBUTE` 줄은 같은 장부의 수를 한 줄로 낸다.
 
+#### 이 맥이 맡는 PR 을 고른다
+
+상대를 등록한 저장소에서 상주 루프는 이 맥이 맡은 PR 만 CI 실패, 충돌, 멈춘 PR 로 알리고 자동 머지에 건다. 판정은 `loop/pr-ownership.ts` 가 갖고, 위에서부터 처음 맞는 줄을 따른다.
+
+| 이 맥의 기록 | 맡는 쪽 |
+| --- | --- |
+| 그 브랜치의 인계 기록. 클라우드 작업의 PR 이면 지시서의 브랜치로 넘긴 기록도 본다 | 넘겼으면 상대, 맡음까지 끝난 받은 인계면 이 맥 |
+| PR 번호가 적힌 클라우드 작업 기록 | 번호가 같은 PR 만 이 맥. 브랜치 이름은 보지 않는다 |
+| PR 을 아직 찾지 못했고 끝나지 않은 클라우드 작업 기록 | 그 작업의 브랜치면 이 맥 |
+| 이 맥에서 그 브랜치로 worker 를 띄운 기록 | 이 맥 |
+| 보드 항목에 연결한 이슈의 맡음 | 이 맥이 맡았으면 이 맥, 아니면 상대 |
+
+- 클라우드 세션은 지시서와 다른 이름의 브랜치로 PR 을 열 수 있어 번호를 먼저 본다.
+- 끝난 클라우드 작업의 브랜치 이름은 상대가 새로 쓸 수 있어 근거로 쓰지 않는다.
+- 기록을 읽지 못하면 상대의 PR 로 보지 않는다. 그 틱의 단계가 `담당 범위를 읽지 못했다` 는 오류를 내고 다음 틱에 다시 본다.
+
 ### 브랜치 없는 인계(PR2)
 
 아직 시작하지 않은 기능은 브랜치가 없다. 항목에 브랜치가 없거나, 그 브랜치가 GitHub 에도 로컬에도 없으면 메시지의 `branch:` 와 `commit:` 줄을 `-` 로 보낸다.
@@ -760,6 +776,7 @@ Orca 가 끝난 세션을 다시 띄울 수 있는지 먼저 확인하고, 안 �
 | REQ24 | 요청 조건, 되돌림 순서, 실패 알림이 한 번인지, 이어 가는 실패와 아닌 실패, 다시 넘기지 않는지 본다 | `board/handoff-pull.spec.ts`, `board/handoff-return*.spec.ts` |
 | REQ15 | 고정한 `/proc/meminfo` 와 cgroup 파일로 메모리 비율을, 머신 설정으로 기본값 3 을 본다 | `lib/machine/memory-linux.spec.ts`, `lib/machine/machine-config.spec.ts` |
 | REQ16 | 환경으로 알아보는 상대의 송신과 회신, 등록하지 않은 장치 차단, 주소 변경이 경계 설정과 끝나지 않은 인계 기록만 바꾸는지 본다 | `lib/distribution/handoff-address.spec.ts`, `multi-mac-policy.spec.ts` |
+| 이 맥이 맡는 PR | 클라우드 작업의 PR 번호와 브랜치, 넘긴 작업, 같은 이름의 새 브랜치, 읽지 못한 기록을 나누는지 본다 | `loop/pr-ownership.spec.ts`, `loop/orch-loop-cloud-peer.spec.ts` |
 | 밤사이 기록 | 사람 없는 인스턴스에서 기록 명령이 거절하고 훅과 루프 단계가 아무것도 하지 않는지 본다 | `night/night-log.spec.ts`, `loop/steps/night-log-hook.spec.ts` |
 
 REQ13 의 머지 보류는 코디네이터가 따르는 안내라 `orch relay --help` 의 글로 확인한다.
