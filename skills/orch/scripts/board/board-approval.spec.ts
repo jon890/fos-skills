@@ -377,6 +377,25 @@ test("코디네이터는 확인한 게시 단계만 닫고 게시만 남은 요�
   }
 })
 
+test("고치기로 했다가 같은 이름으로 다시 올린 카드를 거절하면 옛 버전이 남아 있어도 요청을 닫는다", async () => {
+  const f = await declineFixture({ item: { status: "decide", next: [postStep] }, step: 1 })
+  try {
+    const file = f.read()
+    const [card] = file.entries
+    const at = new Date().toISOString()
+    const old = { ...card, note: null, state: "revise", closedAt: at, press: { action: "revise", terminal: "term_p", origin: "human", at, nonce: "n0" } } as typeof card
+    f.write({ ...file, seq: 2, entries: [old, { ...card, version: 2 }] })
+    f.setSignal({ subject: "DECLINED demo 2", payload: { source: "board-approval", action: "decline", id: "demo", version: 2, nonce: "n" } } as never)
+    const args = declineArgs.map((arg) => (arg === "1" ? "2" : arg))
+    const { connection } = JSON.parse((await f.run(args)).out)
+    const result = await f.run([...args, "--finish", ...stepArgs(connection.itemFingerprint)])
+    assert.equal(result.code, 0, result.err)
+    assert.equal(f.boardItem().status, "done")
+  } finally {
+    f.clean()
+  }
+})
+
 test("승인했지만 쓰지 않았거나 고치기로 한 다른 카드가 남으면 게시 단계를 끝내며 요청을 닫지 않는다", async () => {
   for (const state of ["approved", "revise"] as const) {
     const f = await declineFixture({ item: { status: "decide", next: [postStep] }, step: 1 })

@@ -92,8 +92,8 @@ export async function checkDecline(repo: string, request: DeclineRequest) {
         closeItem: request.closeItem,
         retainMs: RETAIN_MS,
       }
-      // 승인했지만 쓰지 않은 카드와 고치기로 한 카드도 남은 일이다
-      const otherOpen = file.entries.some((card) => card.item === current.item && isPending(card))
+      // 승인했지만 쓰지 않은 카드와 고치기로 한 카드도 남은 일이다. 같은 id 로 다시 올리면 옛 버전이 그 상태로 남으므로 최신 버전만 본다
+      const otherOpen = file.entries.some((card) => card.item === current.item && isPending(card) && latest(file, card.id) === card)
       const applied = writeBoard(board, (snapshot) => {
         const item = find(snapshot, op.id)
         if (item && !hasHandledDecline(item, op, now) && otherOpen && declineClosesItem(item, op)) {
