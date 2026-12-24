@@ -1,10 +1,12 @@
 // 스킬 변경 이력 조각의 규칙. 검사기(check-skill-docs.ts)와 머지 workflow 의 버전 상향(bump-plugin-version.ts)이 이 한 곳을 쓴다.
 //
-// PR 은 `<단위>/changes/<슬러그>.<등급>.md` 조각만 더하고, main 에 머지될 때 workflow 가 조각마다 버전을 올려
+// PR 은 `<단위>/changes/<슬러그>.minor.md` 조각만 더하고, main 에 머지될 때 workflow 가 조각마다 minor 를 올려
 // CHANGELOG 절을 만든다. 근거는 docs/adr/023-version-at-merge.md 다.
+// CHANGELOG 에는 새 기능과 바뀐 사용법만 최근 MAX_SECTIONS 개 절까지 둔다. 고침(patch)은 적지 않는다.
 //
 // 단위는 `skills/<이름>`, `export-only-skills/<이름>`, `extensions/<이름>` 가운데 CHANGELOG.md 가 있는 폴더다.
-// 조각은 `- ` 항목 1~5개이고 등급은 파일 이름 접미(`.patch.md`, `.minor.md`)다. 호환성 항목은 minor 조각으로 받는다.
+// 조각은 `- ` 항목 1~5개다. 호환성 항목도 minor 조각으로 받는다.
+// 규칙을 바꾸기 전에 연 PR 의 `.patch.md` 조각도 형식은 받아 주고, 적용할 때 버전과 기록을 바꾸지 않고 지운다.
 
 import { readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs"
 import { basename, join, relative, sep } from "node:path"
@@ -16,9 +18,10 @@ export const UNIT_ROOTS = [...SKILL_ROOTS, "extensions"] as const
 export const CHANGES_DIR = "changes"
 export const MAX_BULLETS = 5
 export const MAX_BULLET_CHARS = 160
-export const LEVELS = ["patch", "minor"] as const
+export const MAX_SECTIONS = 20
 
 const FRAGMENT_NAME = /^[a-z0-9][a-z0-9-]*\.(patch|minor)\.md(?=\n?$)/
+const SUMMARY_HEADING = /^## \p{Nd}+\.x(?=\s*$)/u
 const VERSION_HEADING = /^## (\p{Nd}+)\.(\p{Nd}+)\.(\p{Nd}+) \(\p{Nd}{4}-\p{Nd}{2}-\p{Nd}{2}\)/u
 // check-skill-docs.ts 처럼 따옴표 없는 version 도 읽는다. 검사는 통과하는데 버전이 오르지 않는 일을 막는다.
 // re.M 의 ^ 와 $. 뒤의 공백은 줄바꿈까지 먹을 수 있어 옛 정규식과 같은 꼴로 둔다
@@ -124,6 +127,41 @@ export function currentVersion(changelog: string): string | null {
   return null
 }
 
+// 고침은 기록에 없어 스킬 버전의 patch 가 기록의 첫 절보다 높을 수 있다. major 와 minor 는 같아야 한다
+export function matchesLog(skillVersion: string, logVersion: string): boolean {
+  const [skill, log] = [skillVersion, logVersion].map((version) => version.split(".").map(pyInt))
+  return skill.length === 3 && skill[0] === log[0] && skill[1] === log[1] && skill[2] >= log[2]
+}
+
+// 고침만 적은 절인지 본다. `호환성:` 항목이 든 절은 patch 버전이어도 남긴다
+export function isFixOnly(heading: string, body: string[]): boolean {
+  const version = VERSION_HEADING.exec(heading)
+  return version !== null && pyInt(version[3]) > 0 && !body.some((line) => line.startsWith("- 호환성:"))
+}
+
+// 고침만 적은 절과 `N.x` 요약 절을 빼고 위에서부터 MAX_SECTIONS 개만 남긴다. 남긴 절의 글은 그대로다
+export function trimChangelog(changelog: string): string {
+  const intro: string[] = []
+  const sections: string[][] = []
+  for (const line of pySplitLines(changelog, true)) {
+    if (line.startsWith("## ")) sections.push([line])
+    else (sections.at(-1) ?? intro).push(line)
+  }
+  const kept = sections.filter(([heading, ...body]) => !SUMMARY_HEADING.test(heading) && !isFixOnly(heading, body)).slice(0, MAX_SECTIONS)
+  if (kept.length === sections.length) return changelog
+  return [...intro, ...kept.flat()].join("").replace(/\n+$/, "\n")
+}
+
+// 모든 단위의 CHANGELOG 를 줄인다. 조각을 거치지 않고 머지된 절도 여기서 규칙에 맞춘다
+export function trimChangelogs(root: string): void {
+  for (const unit of unitDirs(root)) {
+    const path = join(unit, "CHANGELOG.md")
+    const text = pyReadText(path)
+    const trimmed = trimChangelog(text)
+    if (trimmed !== text) writeFileSync(path, trimmed)
+  }
+}
+
 export function prependSection(changelog: string, version: string, day: string, body: string): string {
   const heading = `## ${version} (${day})\n\n${pyStrip(body)}\n`
   const lines = pySplitLines(changelog, true)
@@ -132,49 +170,53 @@ export function prependSection(changelog: string, version: string, day: string, 
   return changelog.replace(/\n+$/, "") + "\n\n" + heading
 }
 
-// 조각마다 버전 하나를 올리고 조각을 지운다. 틀린 조각과 읽을 수 없는 단위는 경고만 내고 건너뛴다.
-// 조각이 없는 단위는 건드리지 않는다
-export function applyFragments(root: string, day: string = todaySeoul()): { applied: Applied[]; warnings: string[] } {
+// minor 조각마다 버전 하나를 올리고 조각을 지운 뒤 모든 CHANGELOG 를 줄인다. patch 조각은 기록과 버전을 바꾸지 않고 지운다(dropped).
+// 틀린 조각과 읽을 수 없는 단위는 경고만 내고 건너뛴다
+export function applyFragments(root: string, day: string = todaySeoul()): { applied: Applied[]; dropped: string[]; warnings: string[] } {
   const applied: Applied[] = []
+  const dropped: string[] = []
   const warnings: string[] = []
   for (const unit of unitDirs(root)) {
-    const pending = fragments(root, unit)
-    if (pending.length === 0) continue
-    const unitRel = posix(relative(root, unit))
-    const changelogPath = join(unit, "CHANGELOG.md")
-    let text = pyReadText(changelogPath)
-    let version = currentVersion(text)
-    if (!version) {
-      warnings.push(`${unitRel}/CHANGELOG.md: 첫 버전 절을 읽을 수 없어 조각을 건너뛴다`)
-      continue
-    }
-    const skillMd = join(unit, "SKILL.md")
-    let skillText = isFile(skillMd) ? pyReadText(skillMd) : null
-    if (skillText !== null && !SKILL_VERSION_LINE.test(skillText)) {
-      warnings.push(`${unitRel}/SKILL.md: metadata.version 줄을 찾지 못해 조각을 건너뛴다`)
-      continue
-    }
-    for (const path of pending) {
-      const body = pyReadText(path)
-      const problems = checkFragment(basename(path), body)
-      if (problems.length > 0) {
-        warnings.push(`${posix(relative(root, path))}: ${problems[0]}. 건너뛴다`)
-        continue
+    const pending: string[] = []
+    for (const path of fragments(root, unit)) {
+      const rel = posix(relative(root, path))
+      const problems = checkFragment(basename(path), pyReadText(path))
+      if (problems.length > 0) warnings.push(`${rel}: ${problems[0]}. 건너뛴다`)
+      else if (path.endsWith(".minor.md")) pending.push(path)
+      else {
+        unlinkSync(path)
+        dropped.push(rel)
       }
-      const name = basename(path).split(".")
-      version = nextVersion(version, name[name.length - 2])
-      text = prependSection(text, version, day, body)
-      if (skillText !== null) {
-        const next = version
-        skillText = skillText.replace(SKILL_VERSION_LINE, (_all, before: string, _old: string, after: string) => before + next + after)
-      }
-      unlinkSync(path)
-      applied.push([basename(unit), version])
     }
-    writeFileSync(changelogPath, text)
+    if (pending.length > 0) applyMinor(root, unit, pending, day, applied, warnings)
     const folder = join(unit, CHANGES_DIR)
-    if (readdirSync(folder).length === 0) rmdirSync(folder)
-    if (skillText !== null) writeFileSync(skillMd, skillText)
+    if (isDir(folder) && readdirSync(folder).length === 0) rmdirSync(folder)
   }
-  return { applied, warnings }
+  trimChangelogs(root)
+  return { applied, dropped, warnings }
+}
+
+function applyMinor(root: string, unit: string, pending: string[], day: string, applied: Applied[], warnings: string[]): void {
+  const unitRel = posix(relative(root, unit))
+  const changelogPath = join(unit, "CHANGELOG.md")
+  let text = pyReadText(changelogPath)
+  const skillMd = join(unit, "SKILL.md")
+  let skillText = isFile(skillMd) ? pyReadText(skillMd) : null
+  // SKILL.md 가 있으면 그 버전이 기준이다. 없는 단위는 기록의 첫 절이 버전을 갖는다
+  let version = skillText === null ? currentVersion(text) : (SKILL_VERSION_LINE.exec(skillText)?.[2] ?? null)
+  if (!version) {
+    const reason = skillText === null ? "CHANGELOG.md: 첫 버전 절을 읽을 수 없어" : "SKILL.md: metadata.version 줄을 찾지 못해"
+    warnings.push(`${unitRel}/${reason} 조각을 건너뛴다`)
+    return
+  }
+  for (const path of pending) {
+    const next = nextVersion(version, "minor")
+    version = next
+    text = prependSection(text, next, day, pyReadText(path))
+    if (skillText !== null) skillText = skillText.replace(SKILL_VERSION_LINE, (_all, before: string, _old: string, after: string) => before + next + after)
+    unlinkSync(path)
+    applied.push([basename(unit), next])
+  }
+  writeFileSync(changelogPath, text)
+  if (skillText !== null) writeFileSync(skillMd, skillText)
 }
