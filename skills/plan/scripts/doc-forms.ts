@@ -252,15 +252,21 @@ const KIND_HEAD = /(?:^|\s)(?:서비스|컴포넌트|구현|구현체|service|co
 const FOLDER_HEAD = /(?:^|\s)(?:폴더|디렉터리|디렉토리|패키지|경로|folder|directory|package|path)$/i
 // 파일을 역할이 아니라 예, 검사, 새로 만들 자리로 적는 머리
 const EXAMPLE_HEAD = /예$|예시|검사|테스트|설정|근거|규칙|문서|이름|자리|둘 곳|막는|example|test|check|config/i
-const NEW_FILE_HEAD = /새로|새 파일|더하|더할|추가|만드|만들|바꾸|바꿀|고칠/
+const RULE_HEAD = /규칙|금지|^rules?$/i
+const NEW_FILE_HEAD = /새로|새 파일|더하|더할|추가|만드|만들|바꾸|바꿀|고칠|^(?:new|add)\b/i
+const PLACE_HEAD = /둘 곳|둘 자리|location/i
 const RELATION_HEAD = /부르|부를|호출|의존|참조|쓰는|import|from|caller|depend/i
+// 이 머리가 있으면 의존 방향이나 새 파일의 자리를 적은 표로 보지 않는다
+const ROLE_HEAD = /역할|책임|설명|담당|하는 일|\brole|responsib|purpose|description/i
+const FOLDER_PATH = /^[\w.@<>*$~-]+(?:\/[\w.@<>*$~-]+)+$/
 
 const PASCAL = /^(?=.*[a-z])[A-Z][A-Za-z0-9]*$/
 const PASCAL_WORDS = /^[A-Z][a-z0-9]+(?:[A-Z]+[a-z0-9]*)+$/
 const CLASS_NAME =
   /^[A-Z][A-Za-z0-9]*(?:Service|Controller|Repository|Client|Handler|Factory|Manager|Provider|Utils?|Helper|Config|Configuration|Mapper|Listener|Scheduler|Facade|Adapter|Entity|Dto|DTO|Dao|DAO|Exception|Filter|Interceptor|Validator|Converter|Publisher|Consumer|Producer|Processor|Aspect|Impl|Component|Module|Resolver|Guard|Middleware|Builder|Strategy|Registry|Parser|Loader|Runner|Executor|Properties|Advice|Application|UseCase|ViewModel|Page|Modal|Button|Form)$/
 // 클래스가 아니라 제품과 언어의 이름이다
-const PRODUCT_NAME = /(?:SQL|DB|MQ|JS|API|AI|QL|DSL|Hub|Lab|Script)$|^(?:CloudFront|CloudWatch|ClickHouse|ElastiCache|OpenSearch|BigQuery|WebSocket|SpringBoot|GraalVM)$/
+const PRODUCT_NAME =
+  /(?:SQL|DB|MQ|JS|API|AI|QL|DSL|Hub|Lab|Script)$|^(?:CloudFront|CloudWatch|ClickHouse|ElastiCache|OpenSearch|BigQuery|WebSocket|SpringBoot|GraalVM|Redis|Valkey|Kafka|Elasticsearch|Memcached|Cassandra|Oracle|S3)$/
 
 type NameTest = (name: string) => boolean
 const isClass: NameTest = (name) => CLASS_NAME.test(name)
@@ -278,55 +284,79 @@ function classIn(cell: string, test: NameTest): string | null {
 }
 
 const TREE_LANGS = new Set(["", "text", "txt", "plaintext", "tree"])
-// 옮기거나 이름을 바꾸면 안 되는 파일은 목록으로 적고 이유를 붙인다. 파일의 역할이 아니다
-const KEPT_FILE = /옮기|옮겨|옮긴|이동하|이름을|지우지|바꾸지/
+// 옮기거나 이름을 바꾸면 안 되는 파일은 목록으로 적고 이유를 붙인다. 파일의 역할이 아니다.
+// `옛 주문을 옮긴다` 같은 역할까지 받지 않게 하지 말라는 말만 받는다
+const KEPT_FILE = /옮기(?:지|면)|옮길 수 없|이동하(?:지|면 안)|바꾸(?:지|면 안)|지우(?:지|면 안)|(?:not|never|don't|cannot)\b[^.]*\b(?:move|rename|delete)/i
 const LIST_ENTRY = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/
+const ARROW = /->|=>|[→⇒↓⬇▼]/
 
-// 표의 한 행에 적은 파일이나 클래스. 없으면 null 이다
-function fileInRow(row: Row, table: Row[], naming: boolean, newPlace: boolean, isFolder: IsDir): string | null {
-  const first = row.cells[0] ?? ""
-  const heads = row.head.map((head) => plainCell(head))
-  // 설명 문서와 ADR 로 가는 링크는 코드 파일의 역할이 아니다. 링크 글만 본다
-  const file = fileIn(first.replace(/\[([^\]]*)\]\([^)]*\.md(?:#[^)]*)?\)/g, "$1"))
-  if (file) return file
-  if (naming) return null
+// 절의 이름이 정한 뜻. 하위 절도 위 절의 뜻을 따른다
+const isNaming = (section: Section) => /이름/.test(section.key)
+const isDependency = (section: Section) => /의존/.test(section.key)
+const isNewPlace = (section: Section) => /새 파일|자리/.test(section.key)
+
+// 표에서 파일이나 클래스를 적은 행을 찾는 함수를 낸다. 없으면 null 이다
+function fileFinder(table: Row[], section: Section, isFolder: IsDir): (row: Row) => string | null {
+  const heads = table[0].head.map((cell) => plainCell(cell))
   const head = heads[0] ?? ""
-  if (FILE_HEAD.test(head) && !first.includes("*")) return first.trim()
-  const relation = RELATION_HEAD.test(head)
-  if (!relation && !FOLDER_HEAD.test(head)) {
-    const mixed = table.some((other) => classIn(other.cells[0] ?? "", isClass) !== null)
-    const found = classIn(first, CLASS_HEAD.test(head) ? isPascal : mixed ? isClassLike : isClass)
-    if (found) return found
-  }
-  const words = wordsOf(plainCell(first))
-  const inFolder = FOLDER_HEAD.test(head) || words.some((word) => word.endsWith("/") || word.includes("/") || isFolder(word))
-  for (const [at, cell] of row.cells.entries()) {
-    if (at === 0) continue
-    const name = heads[at] ?? ""
-    const text = plainCell(cell)
-    if (FILE_HEAD.test(name) || (CLASS_HEAD.test(name) && !inFolder)) {
-      const found = onlyFiles(text) ? text : classIn(cell, isPascal)
+  const role = heads.some((name) => ROLE_HEAD.test(name))
+  const relation = RELATION_HEAD.test(head) || (!role && (isDependency(section) || heads.some((name) => RELATION_HEAD.test(name))))
+  const place = NEW_FILE_HEAD.test(head) || (!role && (isNewPlace(section) || heads.some((name) => PLACE_HEAD.test(name))))
+  const mixed = table.some((row) => classIn(row.cells[0] ?? "", isClass) !== null)
+  const firstClass = CLASS_HEAD.test(head) ? isPascal : mixed ? isClassLike : isClass
+  const example = place || isNewPlace(section) || RULE_HEAD.test(head)
+  return (row) => {
+    const first = row.cells[0] ?? ""
+    // 설명 문서와 ADR 로 가는 링크는 코드 파일의 역할이 아니다. 링크 글만 본다
+    const file = fileIn(first.replace(/\[([^\]]*)\]\([^)]*\.md(?:#[^)]*)?\)/g, "$1"))
+    if (file) return file
+    if (isNaming(section)) return null
+    if (FILE_HEAD.test(head) && !first.includes("*")) return first.trim()
+    if (!relation && !place && !FOLDER_HEAD.test(head)) {
+      const found = classIn(first, firstClass)
       if (found) return found
     }
-    if (inFolder || relation) continue
-    if (onlyFiles(text) && !newPlace && !EXAMPLE_HEAD.test(name) && !NEW_FILE_HEAD.test(head)) return text
-    const found = KIND_HEAD.test(name) ? classIn(cell, isClass) : null
-    if (found) return found
+    const inFolder = FOLDER_HEAD.test(head) || wordsOf(plainCell(first)).some((word) => word.endsWith("/") || FOLDER_PATH.test(word) || isFolder(word))
+    for (const [at, cell] of row.cells.entries()) {
+      if (at === 0) continue
+      const name = heads[at] ?? ""
+      const text = plainCell(cell)
+      if (FILE_HEAD.test(name) || (CLASS_HEAD.test(name) && !inFolder)) {
+        const target = /\]\(([^)]*)\)/.exec(cell)?.[1]
+        const found = onlyFiles(text) || (target && onlyFiles(target)) ? text : classIn(cell, isPascal)
+        if (found) return found
+      }
+      if (inFolder || relation) continue
+      if (onlyFiles(text) && !example && !EXAMPLE_HEAD.test(name)) return text
+      const found = KIND_HEAD.test(name) ? classIn(cell, isClass) : null
+      if (found) return found
+    }
+    return null
   }
-  return null
+}
+
+function tablesOf(rows: Row[]): Row[][] {
+  const tables = new Map<string[], Row[]>()
+  for (const row of rows) {
+    const table = tables.get(row.head)
+    if (table) table.push(row)
+    else tables.set(row.head, [row])
+  }
+  return [...tables.values()]
 }
 
 function structureViolations(section: Section, isFolder: IsDir): [number, string, string][] {
   const out: [number, string, string][] = []
   const fix = "이 문서에는 폴더만 적는다. 파일의 역할은 그 파일의 머리 주석으로 옮긴다"
   const add = (at: number, name: string) => out.push([at, "FORM_FILE", `${name} → ${fix}`])
-  const rows = rowsOf(section.lines)
-  for (const row of rows) {
-    const table = rows.filter((other) => other.head === row.head)
-    const found = fileInRow(row, table, /이름/.test(section.title), /새 파일|자리/.test(section.title), isFolder)
-    if (found) add(row.at, found)
+  for (const table of tablesOf(rowsOf(section.lines))) {
+    const find = fileFinder(table, section, isFolder)
+    for (const row of table) {
+      const found = find(row)
+      if (found) add(row.at, found)
+    }
   }
-  // `파일: 역할` 목록. 목록 바로 앞의 글이나 항목이 옮기지 않는 이유를 말하면 역할이 아니다
+  // `파일: 역할` 목록. 목록 바로 앞의 글이나 항목이 옮기지 말라고 하면 역할이 아니다
   let intro = ""
   for (const line of section.lines) {
     if (line.code || line.text.trim() === "") continue
@@ -335,9 +365,9 @@ function structureViolations(section: Section, isFolder: IsDir): [number, string
       if (!/^\s/.test(line.text)) intro = line.text
       continue
     }
-    if (/이름|옮기/.test(section.key) || KEPT_FILE.test(intro) || KEPT_FILE.test(item)) continue
-    const lead = /^(.+?)(?:\s*[:：](?:\s|$)|\s+[-–—]\s)/.exec(plainCell(item))?.[1]
-    if (lead && (onlyFiles(lead) || classIn(lead, isClass))) add(line.at, lead)
+    if (isNaming(section) || KEPT_FILE.test(section.key) || KEPT_FILE.test(intro) || KEPT_FILE.test(item)) continue
+    const lead = /^(.+?)(?:\s*[:：](?![:\d/])|\s+[-–—]\s)/.exec(plainCell(item))?.[1]
+    if (lead && (onlyFiles(lead.replace(/\([^()]*\)/g, " ")) || (!isDependency(section) && classIn(lead, isClass)))) add(line.at, lead)
   }
   for (const block of codeBlocks(section.lines)) {
     const entries = block.map((line) => {
@@ -350,7 +380,7 @@ function structureViolations(section: Section, isFolder: IsDir): [number, string
       // 가지가 없으면 줄의 절반 이상이 파일로 시작할 때만 파일 목록으로 본다. 화살표는 부르는 순서다
       const listed = entries.filter((entry) => entry.name !== "" && !/^\s*(?:`{3,}|~{3,})/.test(entry.raw))
       const files = listed.filter((entry) => fileIn(entry.name))
-      if (files.length < 2 || files.length * 2 < listed.length || /이름/.test(section.key) || listed.some((entry) => /->|=>|→/.test(entry.raw))) continue
+      if (files.length < 2 || files.length * 2 < listed.length || isNaming(section) || listed.some((entry) => ARROW.test(entry.raw))) continue
     }
     // 파일 아래에 가지가 있으면 폴더 그림이 아니라 부르는 순서를 그린 것이다
     const isLeaf = (name: string) => fileIn(name.replaceAll("*", "x")) !== null
@@ -370,14 +400,16 @@ const FIELD_WORD = "(?:필드|컬럼|칼럼|칸|속성|fields?|columns?|property
 const FIELD_PART = new RegExp(`^${FIELD_WORD}(?:\\s*(?:이름|명|names?|목록|들|설명|타입|types?))?$`, "i")
 // `주요 필드`, `포함하는 칸` 처럼 필드로 끝나는 머리
 const FIELD_LAST = new RegExp(`\\s${FIELD_WORD}(?:\\s*(?:이름|명|names?|목록|들))?$`, "i")
-const TYPE_HEAD = /^(?:타입|자료형|데이터 타입|유형|types?|data type)$/i
+const TYPE_HEAD = /^(?:타입|자료형|데이터 타입|types?|data type)$/i
 const NAME_HEAD = /^(?:이름|명칭|키|name|key|변수|멤버|attribute)$/i
 const CONSTRAINT_HEAD = /^(?:null|nullable|not null|필수|필수 여부|required|제약|제약 조건|constraints?|pk)$/i
+// 첫 머리가 설정이면 값이 타입 이름과 같아도 필드가 아니다
+const SETTING_HEAD = /설정|옵션|환경 변수|option|setting|config|\benv/i
 const OTHER_PART = /^(?:이름|뜻|설명|의미|역할|용도|기본값|name|description|default)$/i
 
 // 다른 뜻으로 거의 쓰지 않는 타입 이름. 한국어 타입 이름은 앞의 넷만 여기에 든다
 const STRONG_TYPE =
-  /^(?:(?:big|small|tiny|medium)int|int(?:eger|\d+)?|u?int\d+|[iuf](?:8|16|32|64|128)|(?:big|small)?serial|n?varchar2?|character varying|(?:tiny|medium|long)text|jsonb|timestamptz|timestamp with(?:out)? time zone|datetime2?|bool(?:ean)?|uuid|decimal|numeric|double precision|bytea|(?:tiny|medium|long)?blob|varbinary|string|str|local_?date(?:_?time)?|offsetdatetime|zoneddatetime|bigdecimal|objectid|문자열|불리언|정수|실수)$/i
+  /^(?:(?:big|small|tiny|medium)int|int(?:eger|\d+)?|u?int\d+|[iuf](?:8|16|32|64|128)|(?:big|small)?serial|n?varchar2?|character varying|(?:tiny|medium|long)text|jsonb|timestamptz|timestamp with(?:out)? time zone|datetime2?|bool(?:ean)?|uuid|decimal|numeric|double precision|bytea|(?:tiny|medium|long)?blob|varbinary|string|str|local_?date(?:_?time)?|offsetdatetime|zoneddatetime|bigdecimal|objectid|time\.time|문자열|불리언|정수|실수)$/i
 const STRONG_BOXED = /^(?:Long|Short|Double|Float|Instant)$/
 const WEAK_TYPE =
   /^(?:text|char|json|date|time|timestamp|interval|number|object|array|double|float|real|long|short|byte|bytes|binary|enum|map|list|set|any|숫자|날짜|시각|일시|배열|객체|목록|열거형)$/i
@@ -395,7 +427,7 @@ function typeOf(cell: string): "strong" | "weak" | null {
   const names = text
     .replace(KEY_CONSTRAINT, " ")
     .replace(LOOSE_CONSTRAINT, " ")
-    .replace(/\[\]|[?!)]/g, " ")
+    .replace(/\[\]|[?!)*]/g, " ")
     .split(/[|,/&]/)
     .map((name) => name.trim().replace(/\s+/g, " "))
     .filter(Boolean)
@@ -405,8 +437,8 @@ function typeOf(cell: string): "strong" | "weak" | null {
   return keyed || strong.includes(true) ? "strong" : "weak"
 }
 
-// `id`, `order.items[]`, `userId?` 같은 필드 이름. `_at` 같은 이름 규칙, 환경 변수, 타입 이름은 아니다
-const isFieldName = (word: string) => /^[A-Za-z][\w.$[\]-]*\??$/.test(word) && !word.endsWith("_") && !/^[A-Z][A-Z0-9_]{3,}$/.test(word) && typeOf(word) === null && fileIn(word) === null
+// `id`, `order.items[]`, `userId?` 같은 필드 이름. `_at` 같은 이름 규칙, 타입 이름, `Money` 같은 값의 종류는 아니다
+const isFieldName = (word: string) => /^[a-z][\w.$[\]-]*\??$/.test(word) && !word.endsWith("_") && typeOf(word) === null && fileIn(word) === null
 // 괄호 안의 쉼표와 빗금은 나누지 않는다
 const itemsOf = (cell: string) =>
   plainCell(cell)
@@ -433,21 +465,32 @@ function fieldTable(head: string[], body: Row[], linked: (text: string) => boole
   const known = heads.find((name) => FIELD_HEAD.test(name))
   if (known) return `머리 칸 ${known}`
   const most = (test: (row: Row) => boolean) => body.filter(test).length * 2 >= body.length
+  const setting = SETTING_HEAD.test(heads[0] ?? "")
   for (const [at, name] of heads.entries()) {
     const parts = name.split(/[,/·&+()]|[와과](?=\s)|\s(?:및|and)\s/i).flatMap((part) => part.trim() || [])
     const joined = parts.some((part) => FIELD_PART.test(part)) && parts.every((part) => [FIELD_PART, TYPE_HEAD, CONSTRAINT_HEAD, OTHER_PART].some((known) => known.test(part)))
     const cellOf = (row: Row) => row.cells[at] ?? ""
     if (joined && most((row) => cellOf(row) !== "" && !linked(cellOf(row)))) return `머리 칸 ${name}`
-    const named = (cell: string) => itemsOf(cell).some((item) => isFieldName(item.replace(/\s*\(.*$/, "")) || pairType(item) !== null)
-    if (FIELD_LAST.test(name) && most((row) => named(cellOf(row)) && !linked(cellOf(row)))) return `머리 칸 ${name}`
+    const named = (cell: string) => itemsOf(cell).some((item) => /^[A-Za-z][\w.$[\]-]*\??$/.test(item.replace(/\s*\(.*$/, "")) || pairType(item) !== null)
+    if (!setting && FIELD_LAST.test(name) && most((row) => named(cellOf(row)) && !linked(cellOf(row)))) return `머리 칸 ${name}`
   }
-  const sure = heads.some((name) => NAME_HEAD.test(name)) || body.some((row) => row.cells.some((cell) => typeOf(cell) === "strong"))
+  if (setting) return null
+  // `number`, `date` 처럼 설정 값으로도 쓰는 낱말은 같은 칸에 분명한 타입이 있거나 머리가 타입일 때만 타입으로 본다
+  const strong = new Set(body.flatMap((row) => row.cells.flatMap((cell, at) => (typeOf(cell) === "strong" ? [at] : []))))
+  const sure = strong.size > 0 || heads.some((name) => NAME_HEAD.test(name))
+  const isOwnType = (cell: string) => {
+    const name = plainCell(cell)
+      .replace(/^(?:\[\]|\*)+|\[\]$/g, "")
+      .split(".")
+      .at(-1)!
+    return PASCAL.test(name) && !PRODUCT_NAME.test(name)
+  }
   const typed = (row: Row, at: number) => {
     const type = typeOf(row.cells[at])
     const under = TYPE_HEAD.test(heads[at] ?? "")
     // 정의로 가는 행은 목차다. 타입 칸을 따로 둔 필드 표만 막는다
     if (linked(row.text)) return under && type === "strong"
-    return type === "strong" || (under && (type !== null || (sure && PASCAL.test(plainCell(row.cells[at])))))
+    return type === "strong" || (type === "weak" && strong.has(at)) || (under && (type !== null || (sure && isOwnType(row.cells[at]))))
   }
   const isField = (row: Row) =>
     row.cells.some((_, at) => {
@@ -468,7 +511,7 @@ const TYPE_CODE =
 const TABLE_CODE = /\bcreate\s+table\b/i
 const PYTHON_CLASS = /^\s*class\s+\w+\s*(?:\([^)]*\))?\s*:\s*(?:#.*)?$/m
 // 형식을 만드는 함수: zod, valibot, joi, yup, TypeBox, drizzle, mongoose, SQLAlchemy
-const SCHEMA_CALL = /\b(?:z|v|t|yup|joi|type)\.(?:strict_?|loose_?)?object\s*\(|\b(?:pg|mysql|sqlite)Table\s*\(|\bnew\s+(?:\w+\.)?Schema\s*\(|=\s*(?:\w+\.)?Table\s*\(/i
+const SCHEMA_CALL = /\b(?:z|zod|v|t|yup|joi|type)\s*\.\s*(?:strict_?|loose_?)?object\s*\(|\b(?:pg|mysql|sqlite)Table\s*\(|\bnew\s+(?:\w+\.)?Schema\s*\(|=\s*(?:\w+\.)?Table\s*\(/i
 const ER_FIELDS = /^\s*[^\s{}[]+(?:\[[^\]]*\])?\s*\{\s*$/m
 const NOT_DEFINITION = /\.(?:md|mdx|markdown|txt|pdf|html?|png|jpe?g|gif|svg|webp)$/i
 
@@ -494,10 +537,8 @@ function schemaViolations(section: Section, doc: string, inIndex: boolean, isDir
   const linked = (lines: Line[]) => linksOf(lines.map((line) => withoutSpans(line.text))).some((link) => isDefinition(link.target, doc, isDir))
   const rows = rowsOf(section.lines)
   const lineOf = (text: string): Line => ({ at: 0, text, raw: text, code: false, lang: "" })
-  const tables = new Map<string[], Row[]>()
-  for (const row of rows) tables.set(row.head, [...(tables.get(row.head) ?? []), row])
-  for (const [head, body] of tables) {
-    const why = fieldTable(head, body, (text) => linked([lineOf(text)]))
+  for (const body of tablesOf(rows)) {
+    const why = fieldTable(body[0].head, body, (text) => linked([lineOf(text)]))
     if (why) out.push([body[0].at, "FORM_FIELD", `필드 표(${why}) → ${fieldFix}`])
   }
   for (const block of codeBlocks(section.lines)) {
@@ -508,7 +549,9 @@ function schemaViolations(section: Section, doc: string, inIndex: boolean, isDir
     const diagram = block[0].lang === "mermaid"
     const found = diagram
       ? /\berDiagram\b/.test(text) && ER_FIELDS.test(text)
-      : JSON_LANGS.has(block[0].lang) || [TABLE_CODE, TYPE_CODE, PYTHON_CLASS, SCHEMA_CALL].some((form) => form.test(code)) || arePairs(inner.map((line) => line.trim()).filter(Boolean))
+      : JSON_LANGS.has(block[0].lang) ||
+        [TABLE_CODE, TYPE_CODE, PYTHON_CLASS, SCHEMA_CALL].some((form) => form.test(code)) ||
+        (!/\balter\s+table\b/i.test(code) && arePairs(inner.map((line) => line.trim()).filter(Boolean)))
     if (found) out.push([block[0].at, "FORM_FIELD", `형식을 적은 코드 블록 → ${fieldFix}`])
   }
   if (!inIndex) return out
@@ -590,10 +633,13 @@ const withoutTargets = (line: Line) => (line.code ? line.raw : line.text).replac
 // 줄이 같은지 볼 때 쓰는 내용. 파일을 옮겨 경로만 바뀐 줄을 같은 줄로 본다
 const contentOf = (line: Line) => withoutTargets(line).replace(PATH_FOLDERS, "").replace(/\s+/g, "")
 
+// 문서가 기준을 적지 않고 그 아래의 경로만 쓰는 흔한 소스 폴더
+const SOURCE_ROOTS = ["src", "src/main/java", "src/main/kotlin", "src/main/resources", "src/test/java", "app", "lib", "packages", "apps"]
+
 type SizeOf = (lines: Line[]) => number
 
 // 공백, 표의 구분 줄, 링크 주소와 경로의 폴더 부분은 세지 않는다. 파일을 옮겨 링크만 고친 일을 내용이 늘어난 것으로 보지 않는다.
-// `status/created_at/` 처럼 빗금으로 이은 이름은 경로가 아니라 내용이라 센다. 파일로 끝나거나, 저장소에 있는 폴더거나, `./` 와 URL 이면 경로다
+// `status/created_at/` 처럼 빗금으로 이은 이름은 경로가 아니라 내용이라 센다. 파일로 끝나거나, 저장소에 있는 폴더거나, `./`, `~/`, `$DIR/` 와 URL 이면 경로다
 function sizer(docs: Doc[], isDir: IsDir): SizeOf {
   const seen = new Map<string, boolean>()
   const exists = (path: string) => {
@@ -604,11 +650,11 @@ function sizer(docs: Doc[], isDir: IsDir): SizeOf {
   const roots = [...new Set(docs.flatMap((doc) => basesOf(doc.path)))]
   const under = (bases: Iterable<string>, path: string) => [...bases].some((base) => exists(posix.join(base, path)))
   // 문서가 `src/main/` 기준이라고 적고 그 아래의 경로만 쓰기도 한다
-  const written = new Set<string>()
+  const written = new Set(roots.flatMap((root) => SOURCE_ROOTS.map((source) => posix.join(root, source))))
   for (const line of docs.flatMap((doc) => doc.sections.flatMap((section) => section.lines)))
     for (const [run] of withoutTargets(line).matchAll(PATH_FOLDERS)) for (const root of roots) if (exists(posix.join(root, run))) written.add(posix.join(root, run))
   const isPath = (run: string, before: string, after: string) => {
-    if (before.endsWith("://") || /^[.@]/.test(run) || FILE_NAME.test(/^[\w.<>*-]*/.exec(after)![0])) return true
+    if (/:\/\/$|[$~}]\/?$|(?:^|[\s`'"(=:])\/$/.test(before) || /^[.@]/.test(run) || FILE_NAME.test(/^[\w.<>*-]*/.exec(after)![0])) return true
     const parts = run.split("/").slice(0, -1)
     const variable = parts.findIndex((part) => /[<>*]/.test(part))
     const fixed = variable < 0 ? parts : parts.slice(0, variable)

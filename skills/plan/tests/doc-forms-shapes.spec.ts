@@ -14,7 +14,7 @@ const schema = (extra: string, index = INDEX) => `# 저장 형식\n\n## 관리 �
 const structure = (extra: string, title = "주요 구성") =>
   `# 코드 구조\n\n## 디렉터리 배치\n\n${table("폴더 | 넣는 것", "`src/` | 실행 코드")}\n\n## 새 파일을 둘 자리\n\n기능 폴더에 둔다.\n\n## 의존 방향\n\n안쪽만 import 한다.\n\n## 이름 규칙\n\n테스트는 \`*.spec.ts\` 다.\n\n## ${title}\n\n${extra}\n\n<!-- 문서 양식: code-architecture -->\n`
 
-const DIRS = new Set(["src", "app", "src/order"])
+const DIRS = new Set(["src", "app", "src/order", "src/main/java/com/shop/commerce/order"])
 const isDir = (path: string) => DIRS.has(path.replace(/\/$/, ""))
 const schemaCodes = (text: string) => compareDoc("docs/data-schema.md", text, null, isDir).violations.map((v) => v.code)
 const structureCodes = (text: string) => compareDoc("docs/code-architecture.md", text, null, isDir).violations.map((v) => v.code)
@@ -44,6 +44,8 @@ describe("스키마 문서의 필드 표", () => {
       ["한 칸에 이름과 타입의 짝을 늘어놓았다", table("표 | 담는 값", "orders | id bigint, status varchar(20)", "users | `id: uuid`, `name: string`")],
       ["짝을 괄호와 줄바꿈으로 적었다", table("표 | 담는 값", "orders | id(bigint)<br>status(varchar(20))")],
       ["표 이름을 정의로 링크하고 칸을 적었다", table("표 | 칸과 타입", "[orders](../src/Order.java) | id bigint")],
+      ["설정 값으로도 쓰는 타입이 섞였다", table("항목 | 모양 | 뜻", "id | number | 번호", "name | string | 이름", "createdAt | Date | 만든 때")],
+      ["Go 의 타입을 적었다", table("Name | Type | Description", "ID | int64 | 번호", "Memo | *string | 메모", "CreatedAt | time.Time | 만든 때", "Items | []OrderItem | 품목")],
     ],
     [
       ["설정 값의 뜻을 적은 표", table("설정 | 값 | 뜻", "format | json | JSON 으로 저장한다", "order_by | date | 날짜로 정렬한다")],
@@ -55,6 +57,13 @@ describe("스키마 문서의 필드 표", () => {
       ["정의로 가는 표의 머리가 이름과 타입이다", table("이름 | 타입 | 정의", "주문 | Entity | [Order](../src/Order.java)")],
       ["머리가 필드 정의이고 정의로 링크한다", table("담는 것 | 필드 정의", "주문 | [Order](../src/Order.java)")],
       ["저장소 이름을 적은 표", table("저장소 | 용도", "PostgreSQL | 주문", "Redis | 세션")],
+      ["저장소의 종류를 적은 표", table("이름 | 타입 | 용도", "orders-db | PostgreSQL | 주문", "session | Redis | 세션")],
+      ["설정의 타입과 기본값", table("설정 | 타입 | 기본값", "`batch.size` | int | 100")],
+      ["설정 값이 타입 이름과 같다", table("설정 | 값 | 뜻", "`id_generator` | `uuid` | 번호를 만드는 방법")],
+      ["설정 속성과 값", table("설정 속성 | 값", "`spring.jpa.hibernate.ddl-auto` | `validate`")],
+      ["대상마다 쓸 타입을 정한 표", table("대상 | 타입", "ID | `bigint`", "시각 | `timestamptz`")],
+      ["영어로 적은 값의 종류", table("Value | Type", "Money | `numeric(19,4)`", "Timestamp | `timestamptz`")],
+      ["접미사마다 쓸 타입", table("접미사 | 타입", "`At` | `timestamptz`")],
     ],
   )
 })
@@ -65,6 +74,8 @@ describe("스키마 문서의 코드 블록", () => {
     "FORM_FIELD",
     [
       ["zod 객체", block("ts", "export const Order = z.object({", "  id: z.string(),", "})")],
+      ["이름을 바꿔 부른 zod 객체", block("ts", "export const Order = zod.object({", "  id: zod.string(),", "})")],
+      ["줄을 나눈 zod 객체", block("ts", "export const Order = z", "  .object({ id: z.string() })")],
       ["drizzle 테이블", block("ts", "export const orders = pgTable('orders', {", "  id: serial('id'),", "})")],
       ["mongoose 스키마", block("js", "const orderSchema = new mongoose.Schema({", "  status: String,", "})")],
       ["Python 클래스", block("python", "class Order:", "    id = 1")],
@@ -75,6 +86,7 @@ describe("스키마 문서의 코드 블록", () => {
     ],
     [
       ["바꾸는 예로 적은 SQL", block("sql", "ALTER TABLE orders", "  ADD COLUMN memo text,", "  ADD COLUMN paid_at timestamptz;")],
+      ["괄호로 묶어 칸을 더하는 SQL", block("sql", "ALTER TABLE orders ADD (", "  memo varchar2(200),", "  paid_at timestamp", ");")],
       ["마이그레이션 명령", block("bash", "npx prisma migrate dev --name add_order")],
       ["정의를 불러 쓰는 코드", block("ts", 'const order = Order.parse(JSON.parse(readFileSync(path, "utf8")))')],
       ["설정 파일의 예", block("yaml", "spring:", "  jpa:", "    ddl-auto: validate")],
@@ -99,6 +111,9 @@ describe("구조 문서의 파일과 클래스 표", () => {
       ["머리가 역할, 클래스다", table("역할 | 클래스", "주문 처리 | Order")],
       ["폴더 옆 칸에 파일을 적었다", table("폴더 | 파일 | 역할", "`src/order/` | `OrderService.java` | 주문 처리")],
       ["파일을 참조 링크로 적었다", `${table("구성 | 역할", "[주문][o] | 주문 처리")}\n\n[o]: ../src/OrderService.java`],
+      ["파일 칸에 코드로 가는 링크를 적었다", table("역할 | 파일", "주문 처리 | [주문](../src/order.ts)")],
+      ["첫 칸의 글에 빗금이 있다", table("역할 | 구현 파일", "주문 생성/취소 | `order.ts`")],
+      ["역할 표에 부르는 곳을 더했다", table("서비스 | 역할 | 호출하는 곳", "OrderService | 주문 | 화면")],
     ],
     [
       ["폴더 역할 표", table("폴더 | 넣는 것 | 넣지 않는 것", "`src/api/` | HTTP 입출력 | 업무 규칙", "src/service | `src/service/index.ts` 만 밖에서 부른다 | HTTP 형식")],
@@ -111,8 +126,29 @@ describe("구조 문서의 파일과 클래스 표", () => {
       ["이름이 대문자로 시작하는 폴더 표", table("폴더 | 넣는 것", "OrderService/ | 주문", "ViewModels | 화면 상태")],
       ["새로 만드는 것과 자리", table("새로 만드는 것 | 둘 곳", "라우트 | `src/routes.ts`")],
       ["첫 칸이 문장이다", table("상황 | 할 일", "OrderService 를 밖에서 불러야 한다 | 공개 함수로 뺀다")],
+      ["둘째 머리 칸이 의존을 말하는 표", table("모듈 | import 할 수 있는 모듈", "`OrderModule` | `PaymentModule`")],
+      ["영어로 적은 의존 방향 표", table("Layer | May import", "ApplicationService | DomainService")],
+      ["규칙과 막는 설정", table("Rule | Enforced by", "features must not import each other | `eslint.config.mjs`")],
+      ["규칙과 확인하는 곳", table("규칙 | 확인하는 곳", "기능끼리 부르지 않는다 | `boundary.ts`")],
     ],
   )
+
+  // 필수 절과 그 하위 절에 둔 정상 예. 절의 이름이 뜻을 정한다
+  const placed: [string, string, string][] = [
+    ["의존 방향의 계층 표", "의존 방향", table("계층 | 밖에서 볼 수 있는 것", "ApplicationService | DomainService")],
+    ["의존 방향의 목록", "의존 방향", "- `OrderModule`: `PaymentModule` 만 import 한다"],
+    ["이름 규칙 하위 절의 파일 이름", "이름 규칙", `### 백엔드\n\n${table("종류 | 파일 이름", "서비스 | `order.service.ts`")}`],
+    ["이름 규칙 하위 절의 클래스 이름", "이름 규칙", `### 백엔드\n\n${table("종류 | 클래스 이름", "서비스 | `OrderService`")}`],
+    ["새 파일을 둘 자리 하위 절", "새 파일을 둘 자리", `### 프론트엔드\n\n${table("종류 | 위치", "라우트 정의 | `src/routes.ts`")}`],
+    ["새 파일의 종류와 자리", "새 파일을 둘 자리", table("새 파일 | 둘 곳", "Controller | `src/api/`", "FeignClient | `src/client/`")],
+    ["영어로 적은 새 파일의 자리", "새 파일을 둘 자리", table("New file | Location", "Route | `app/`")],
+  ]
+  const inSection = (title: string, extra: string) => structure("설명.").replace(`## ${title}\n`, `## ${title}\n\n${extra}\n`)
+  for (const [name, title, extra] of placed) test(`통과한다: ${name}`, () => assert.deepEqual(structureCodes(inSection(title, extra)), [], extra))
+
+  test("막는다: 필수 절에 둔 클래스 역할 표", () => {
+    for (const title of ["의존 방향", "새 파일을 둘 자리"]) assert.deepEqual(structureCodes(inSection(title, table("서비스 | 역할", "OrderService | 주문"))), ["FORM_FILE"], title)
+  })
 
   test("통과한다: 이름 규칙 표의 예시", () => {
     const naming = structure(table("종류 | 예", "서비스 | `OrderService.java`") + "\n\n" + table("예 | 규칙", "OrderService | 업무 규칙은 Service 로 끝난다"), "이름 규칙의 예")
@@ -130,6 +166,8 @@ describe("구조 문서의 파일 목록과 코드 블록", () => {
       ["번호 목록과 하위 목록", "1. 주문\n   - `order.ts`: 주문을 만든다"],
       ["클래스: 역할 목록", "- `OrderService`: 주문을 만든다"],
       ["링크로 적은 파일 목록", "- [order.ts](../src/order.ts): 주문"],
+      ["콜론을 붙여 쓰거나 괄호를 더한 목록", "- order.ts:주문을 만든다\n- `pay.ts` (결제): 결제한다"],
+      ["역할에 이름과 옮긴다는 말이 있다", "- `order.ts`: 주문자 이름을 검증한다\n- `migrate.ts`: 옛 주문을 새 표로 옮긴다"],
       ["가지 없이 파일을 늘어놓은 코드 블록", block("", "OrderService.java   주문", "PayService.java     결제")],
       ["폴더 경로와 함께 늘어놓은 코드 블록", block("text", "src/order/order.ts", "src/pay/pay.ts  # 결제")],
       ["언어를 적은 폴더 그림", block("bash", "src", "├── order.ts", "└── pay.ts")],
@@ -138,15 +176,38 @@ describe("구조 문서의 파일 목록과 코드 블록", () => {
       ["폴더 목록", "- `src/order/`: 주문\n- src/pay: 결제"],
       ["옮기면 안 되는 파일과 이유", "옮기면 안 되는 자리다.\n\n- `src/main.ts`, `src/worker.ts`: 배포 설정이 이 경로로 찾는다"],
       ["항목에 적은 옮기지 않는 이유", "- `src/main.ts`: 실행기가 경로로 찾으므로 옮기지 않는다"],
+      ["경로를 바꾸면 안 되는 파일", "경로를 바꾸면 안 되는 파일이다.\n\n- `src/main.ts`: 배포 설정이 이 경로를 가리킨다"],
+      ["영어로 적은 옮기면 안 되는 파일", "Do not move or rename these files.\n\n- `src/main.ts`: the deploy script reads this path"],
       ["파일을 다룬 규칙 문장", "- `src/main.ts` 는 조립만 한다.\n- **의존**: `package.json` 에 정확한 버전으로 둔다"],
       ["설명 문서로 가는 목록", "- [data-schema.md](data-schema.md): 저장 형식\n- `docs/flow.md`: 흐름"],
       ["계층 목록", "- Controller: 입력을 검증한다\n- GitHub: 배포를 맡는다"],
       ["명령을 적은 코드 블록", block("", "node scripts/build.ts", "node scripts/test.ts")],
       ["경로 하나를 보인 코드 블록", block("", "src/main/java/shop/order/OrderService.java")],
       ["부르는 순서를 화살표로 적은 코드 블록", block("", "page.tsx -> order.ts", "order.ts -> db.ts")],
+      ["아래 화살표로 적은 의존 방향", block("", "app/orders/page.tsx", "↓", "features/order/index.ts", "↓", "shared/api/client.ts")],
       ["가지 없는 폴더 그림", block("", "src/", "  order/", "  pay/")],
     ],
   )
+})
+
+// spec 스킬의 references/project-docs.md 「검사」 가 verify 에 맡긴 모양이다. 여기서 막히기 시작하면 그 표의 행도 지운다
+describe("찾지 못한다고 문서에 적은 모양", () => {
+  const missedStructure: [string, string][] = [
+    ["문장과 제목", "### OrderService.java\n\n`OrderService.java` 는 주문을 만든다."],
+    ["콜론이 없는 목록", "- `order.ts`(주문)"],
+    ["끝말이 없는 클래스와 함수의 목록", "주요 클래스다.\n\n- `Order`: 주문\n- `useOrder`: 주문 조회"],
+    ["폴더 옆 칸의 파일과 설정 머리의 파일", `${table("폴더 | 보는 곳", "`src/order/` | `order.ts`")}\n\n${table("언어 | 설정", "TypeScript | tsconfig.json")}`],
+    ["확장자 없이 그린 클래스", block("", "src/", "└── OrderService")],
+  ]
+  for (const [name, extra] of missedStructure) test(`구조: ${name}`, () => assert.deepEqual(structureCodes(structure(extra)), []))
+
+  const missedSchema: [string, string][] = [
+    ["목록과 YAML", `- id: 번호\n- status: 상태\n\n${block("yaml", "order:", "  id: 1", "  status: paid")}`],
+    ["이름과 설명", table("항목 | 뜻", "id | 번호", "created_at | 만든 시각")],
+    ["한국어와 대문자 이름", table("항목 | 모양", "주문 번호 | bigint", "Status | varchar(20)")],
+    ["흔한 낱말뿐인 타입", table("항목 | 모양", "price | number", "paidAt | date")],
+  ]
+  for (const [name, extra] of missedSchema) test(`스키마: ${name}`, () => assert.deepEqual(schemaCodes(schema(extra)), []))
 })
 
 describe("참조 링크로 쓴 스키마 목차", () => {
@@ -194,6 +255,10 @@ describe("남은 절의 글자 수에서 빼는 경로", () => {
       ["order 를 본다", "../src/order 를 본다"],
       ["<이름>/ 에 둔다", "src/<이름>/ 에 둔다"],
       ["https://example.com/a 를 본다", "https://example.com/docs/a 를 본다"],
+      ["com/shop/order/ 를 본다", "com/shop/commerce/order/ 를 본다"],
+      ["$SKILL_DIR/a/ 를 본다", "$SKILL_DIR/scripts/a/ 를 본다"],
+      ["~/order 를 본다", "~/features/order 를 본다"],
+      ["/var/a/ 를 본다", "/var/lib/a/ 를 본다"],
     ]
     for (const [before, after] of moved) assert.deepEqual(grown(before, after), [], after)
   })
