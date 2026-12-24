@@ -28,7 +28,7 @@
 **부르는 방법.** 느린 틱의 정리 단계 뒤에 `loop/steps/orphan-repos.ts` 를 더한다. 대상 저장소마다 `cleanup sweep --other-repo --orphans --apply` 를 자식으로 띄운다.
 
 - 새 옵션 `--other-repo` 는 `orphans.ts` 단계와 그 알림, 지운 것이 있을 때의 `after-cleanup` 만 돈다. 기준 브랜치 맞추기, `worktree prune`, 유예 없는 삭제, 지시서와 Docker 정리는 하지 않는다. 그래서 머지된 worker 의 워크트리도 유예를 거친다.
-- 도는 루프의 주 Run 은 `--notice-run`, 새 삭제를 시작할 수 있는 기한은 `--until` 로 넘긴다. worker 범위를 정하는 `--run` 은 주지 않는다. 세 옵션은 루프만 쓰고 도움말에 적지 않는다.
+- 도는 루프의 주 Run 은 `--notice-run`, 새 삭제를 시작할 수 있는 기한은 `--until` 로 넘긴다. 먼저 보는 차례에는 `--at-least-one` 을 더해 기한이 지나도 하나는 지우게 한다. 기한 때문에 지우지 못했으면 자식이 결과에 `ORPHAN-DEFERRED` 줄을 내고 루프가 그것을 읽어 표시한다. worker 범위를 정하는 `--run` 은 주지 않는다. 이 옵션들은 루프만 쓰고 도움말에 적지 않는다.
 - 자식 환경에서 저장소를 바꾸는 변수(`ORCH_DIR`, `GH_REPO`, `GIT_DIR`, `GIT_WORK_TREE`)를 뺀다.
 
 **대상 저장소.** `orca repo list` 의 git 저장소를 주 checkout 실경로로 바꾸고 중복을 뺀다. 그 가운데 기본 `.orch` 폴더가 있고, 띄우기 기록이나 이력(`launched-workers`, `launch-history.jsonl`)이 있거나 전용 폴더가 있는 것만 본다. `.orch` 만 있고 워크트리를 만든 흔적이 없으면 그 저장소의 브랜치는 사용자의 것이라 건드리지 않는다.
@@ -128,7 +128,7 @@ Orca 조회에 실패하면 보내지 않고 `notified_at` 도 적지 않아 다
 | `orphan-history.jsonl`(`records`) | 지운 것(경로, 브랜치, 끝 커밋 전체 해시, 이유, 버린 무시 파일 이름)과, 지울 예정이었다가 주인이 생기거나 바뀐 것 |
 | `orphan-removed.json`(`notices`) | 지웠지만 아직 메인에게 알리지 못한 것. 보내면 지운다 |
 
-남김 표시는 git 메타데이터에 있어 파일을 두지 않는다. 루프 없는 저장소의 기록도 위 파일들에 두고, 머신 폴더에는 차례(`orphan-repos.json`: 저장소마다 마지막으로 본 시각과 건너뛴 이유)와 잠금(`orphan-repos.lock`)만 둔다.
+남김 표시는 git 메타데이터에 있어 파일을 두지 않는다. 루프 없는 저장소의 기록도 위 파일들에 두고, 머신 폴더에는 차례(`orphan-repos.json`: 저장소마다 마지막으로 본 시각, 건너뛴 이유, 기한에 걸려 먼저 볼 표시)와 잠금(`orphan-repos.lock`)만 둔다.
 
 - **유예**는 `first_seen` 부터 벽시계 24시간이다(스펙 DECISION3). `모름` 이 아닌 앞 확인과의 간격이 1시간(정리 주기의 3배가 더 길면 그 값)을 넘으면 루프가 멈췄던 것으로 보고 `resumed_at` 을 적어, 그때부터 1시간이 지나기 전에는 지우지 않는다. `first_seen` 은 그대로다. 두 값(멈춤으로 보는 간격, 더 지켜보는 시간)은 `orphan-record.ts` 의 상수 하나를 함께 쓴다.
 - **주인이 확인되면** 항목을 지워 `first_seen` 과 `notified_at` 이 함께 사라진다. 다시 주인이 없어지면 새로 세고 한 번 더 알린다.
