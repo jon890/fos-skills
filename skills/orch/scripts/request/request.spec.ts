@@ -36,6 +36,7 @@ import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import type { OpenMainClock } from "../lib/coordinator/open-main.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { boardWriteSeam } from "../lib/board/board-file.ts"
+import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
 import { main as tidyMain } from "../board/board-tidy.ts"
 import { main as requestMain } from "./orch-request.ts"
 import { render as renderKnowledge } from "../core/knowledge.ts"
@@ -2026,6 +2027,51 @@ test("자동으로 넣은 기본 단계가 그대로이고 PR 이 없으면 요�
   assert.equal(item.stages, undefined)
   assert.ok(!item.details.some((line: { text: string }) => line.text === "1. PR 머지"))
 })
+
+// 항목의 pr 칸, 근거가 있는 PR, 제외한 PR, 결과에 적은 PR 을 정해 완료를 부른다. 단계는 모두 끝났다
+async function doneWithIgnored(how: { pr: string; evidence: number[]; ignored: string[]; given: number[] }) {
+  assert.equal((await machine(sendArgs())).code, 0)
+  const url = (number: number) => `https://github.com/example/repo/pull/${number}`
+  const evidence = how.evidence.map((number) => ({ url: url(number), merge_commit: "a".repeat(40), deployment: "not_required", deploy_commit: null }))
+  writeFileSync(join(receiver, ".orch/state/requests/R1.json"), JSON.stringify({ ...record(receiver, "R1"), pr_evidence: evidence }))
+  const file = join(receiver, ".orch/board.json")
+  const stored = JSON.parse(readFileSync(file, "utf8"))
+  const [item] = stored.items
+  delete item.stages
+  Object.assign(item, { status: "doing", pr: how.pr, details: [{ text: "1. 구현", done: true }] })
+  writeFileSync(file, JSON.stringify(stored))
+  await call(() => updateFollowState(receiver, (state) => how.ignored.forEach((pr) => setRecord(state, item.id, pr, { state: "ignored", mergedAt: "", stages: [], notified: null }))))
+  const result = join(tmp, "result.json")
+  writeFileSync(result, JSON.stringify({ merged_prs: how.given.map(url), deployment: "not_required", summary: "확인했다" }))
+  return request(["done", "--id", "R1", "--repo", receiver, "--scope-version", "1", "--result-file", result, "--no-knowledge", "점검했다"])
+}
+
+for (const [name, how] of [
+  ["머지 근거가 없는", { pr: "7, 8", evidence: [7], ignored: ["8"], given: [7] }],
+  ["머지 근거가 있는", { pr: "7, 8", evidence: [7, 8], ignored: ["8"], given: [7] }],
+  ["결과에 함께 적은", { pr: "7, 8", evidence: [7, 8], ignored: ["8"], given: [7, 8] }],
+] as const) {
+  test(`${name} PR 을 항목에서 제외했으면 나머지 PR 의 근거로 요청을 닫고 결과에 넣지 않는다`, async () => {
+    const done = await doneWithIgnored({ ...how, evidence: [...how.evidence], ignored: [...how.ignored], given: [...how.given] })
+    assert.equal(done.code, 0, done.lines.join("\n") + done.stderr)
+    assert.equal(record(receiver, "R1").state, "done")
+    assert.deepEqual((record(receiver, "R1").result as Json).merged_prs, ["https://github.com/example/repo/pull/7"])
+  })
+}
+
+for (const [name, how, line] of [
+  ["제외하지 않은 PR 의 근거가 없으면", { pr: "7, 8, 9", evidence: [7], ignored: ["8"], given: [7] }, /^REQUEST-WORK-REMAINING R1 연결된 PR의 머지 근거가 없다/u],
+  ["제외하지 않은 PR 의 근거를 결과에서 빠뜨리면", { pr: "7, 8", evidence: [7, 8], ignored: [], given: [7] }, /^REQUEST-RESULT-UNCONFIRMED R1/u],
+  ["연결된 PR 을 모두 제외해 남은 근거가 없으면", { pr: "8", evidence: [8], ignored: ["8"], given: [] }, /^REQUEST-WORK-REMAINING R1 연결된 PR의 머지 근거가 없다/u],
+  ["근거가 모두 제외한 PR 의 것이고 pr 칸이 비었으면", { pr: "", evidence: [8], ignored: ["8"], given: [8] }, /^REQUEST-WORK-REMAINING R1 연결된 PR의 머지 근거가 없다/u],
+] as const) {
+  test(`${name} 제외한 PR 이 있어도 요청 완료를 막는다`, async () => {
+    const done = await doneWithIgnored({ ...how, evidence: [...how.evidence], ignored: [...how.ignored], given: [...how.given] })
+    assert.equal(done.code, 3, done.lines.join("\n"))
+    assert.match(done.lines[0], line)
+    assert.notEqual(record(receiver, "R1").state, "done")
+  })
+}
 
 for (const [name, change] of [
   ["열린 PR", (item: Json) => (item.pr = "9")],

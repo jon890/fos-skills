@@ -217,7 +217,18 @@ import { beginFinish, rerunOrRelease, retakeForRerun, takeRerun } from "../lib/q
 import { releaseClaim } from "../lib/queue/pr-claim.ts"
 import type { Claim } from "../lib/queue/pr-claim.ts"
 import { pyStr, shQuote } from "../lib/py.ts"
-import { answerRequest, boardLines, finishDeliveryRequest, isPublicRequest, markPendingDone, recordRequestPr, requestOfItem, requestOfPr, startRequestFinish } from "../lib/coordinator/requests.ts"
+import {
+  answerRequest,
+  boardLines,
+  completionEvidence,
+  finishDeliveryRequest,
+  isPublicRequest,
+  markPendingDone,
+  recordRequestPr,
+  requestOfItem,
+  requestOfPr,
+  startRequestFinish,
+} from "../lib/coordinator/requests.ts"
 import { branchesOf, cleanupTrashDir, deleteSpecs, liveSpecPaths } from "../lib/spec/spec.ts"
 import { LIVE_DISPATCH, workerFor, workerRows } from "../lib/worker/workers.ts"
 import { isLive } from "../lib/worker/worker-state.ts"
@@ -1129,12 +1140,15 @@ async function finish(args: Args, repo: string): Promise<number> {
   const verdict = judgeLast(args, repo, merged, boardTaskRef(args, repo, item?.id ?? null))
   let last = verdict.last
 
+  const evidenceScope = { board: boardPath(repo, args.board), finishing: args.pr }
   // 배포 뒤 할 일 목록에 이미 있는 끝나지 않은 항목은 지킨다(PR 619 리뷰). 새 항목은 만들지 않는다.
   // 지시서, 업무 완료(after-deploy), 보드 done 을 남기고, `orch followup done` 이 항목을 끝낸 뒤 다시 띄우는 마무리가 이어 간다
   let pendingFollowup
   try {
-    const recordedPrs = managed ? (requestOfPr(root, url!)?.result?.merged_prs ?? []) : []
-    const linkedPrs = new Set([args.pr, ...recordedPrs.map((link) => link.split("/").at(-1))])
+    // 요청 항목이 제외한 PR 의 할 일은 이 마무리를 붙잡지 않는다
+    const recorded = managed ? requestOfPr(root, url!) : null
+    const recordedPrs = recorded ? completionEvidence(recorded, evidenceScope) : []
+    const linkedPrs = new Set([args.pr, ...recordedPrs.map((pr) => pr.url.split("/").at(-1))])
     pendingFollowup = loadFollowups(repo).find((item) => linkedPrs.has(String(item.pr)) && item.done_at === null)
   } catch (e) {
     return fail(`배포 뒤 할 일 목록을 읽지 못했다: ${oneLine((e as Error).message)}`)
@@ -1370,7 +1384,7 @@ async function finish(args: Args, repo: string): Promise<number> {
     const midTask = verdict.known && !verdict.last && (closeReflected || !args.intermediate)
     last = closable && !midTask
   }
-  const finishing = managed ? startRequestFinish(request, closable) : {}
+  const finishing = managed ? startRequestFinish(request, closable, evidenceScope) : {}
   if (finishing.line) return deferRequest(finishing.line)
   try {
     const lastReason =
@@ -1400,12 +1414,18 @@ async function finish(args: Args, repo: string): Promise<number> {
     if (!deployed || handoffProblem || (feature && problems.length > 0)) return fail(problems.join("; "))
 
     if (managed) {
-      const result = finishDeliveryRequest(request, verdict.known ? finishReason : unjudgedReason, args.run ?? null, () => {
-        const closed = reflectBoard({ preview: false, allowClose: closable && problems.length === 0 })
-        if (problems.length === 0) cleanupSpecs(last && closed)
-        if (problems.length === 0 && !closed) tellOpen()
-        return closed
-      })
+      const result = finishDeliveryRequest(
+        request,
+        verdict.known ? finishReason : unjudgedReason,
+        args.run ?? null,
+        () => {
+          const closed = reflectBoard({ preview: false, allowClose: closable && problems.length === 0 })
+          if (problems.length === 0) cleanupSpecs(last && closed)
+          if (problems.length === 0 && !closed) tellOpen()
+          return closed
+        },
+        evidenceScope,
+      )
       if (result?.ok) {
         out(`REQUEST-DONE ${request.id} to=${result.target}`)
         for (const line of boardLines(result.boards)) out(line)

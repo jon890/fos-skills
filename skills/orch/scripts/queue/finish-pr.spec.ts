@@ -1137,6 +1137,78 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
     assert.deepEqual(saved(), before)
   })
 
+  // 연동 요청 R1 의 항목에 PR 77 이 걸려 있고, 요청 기록에는 앞서 머지된 PR 78 의 근거가 있다
+  async function finishWithEarlierPr(t: TestContext, how: { excluded: string[]; undone?: string; deployment?: string; followup?: boolean; args?: string[] }) {
+    const c = setup(t)
+    const record = requestScene(c)
+    const saved = () => JSON.parse(readFileSync(record, "utf8"))
+    const deployment = how.deployment ?? "not_required"
+    const evidence = [{ url: "https://git.example.com/owner/repo/pull/78", merge_commit: "b".repeat(40), deployment, deploy_commit: null }]
+    writeFileSync(
+      record,
+      JSON.stringify({
+        ...saved(),
+        delivery_id: "approved",
+        delivery_state: "delivered",
+        response_version: 1,
+        pr_evidence: evidence,
+        result: { merged_prs: [evidence[0].url], deployment, summary: null },
+      }),
+    )
+    const file = join(c.tmp, "board.json")
+    writeFileSync(
+      file,
+      JSON.stringify({ items: [{ id: "req-1", status: "doing", title: "요청 R1: 로그인", pr: "77", details: ["1. PR #77"], ...(how.undone ? { "auto-undone": [how.undone] } : {}) }] }),
+    )
+    writeFileSync(join(c.repo, ".orch", "config.json"), JSON.stringify({ finish: { board: file } }))
+    if (how.followup)
+      writeFileSync(
+        join(c.repo, ".orch", "state", "followups.json"),
+        JSON.stringify({
+          items: [{ pr: 78, title: "t", text: "배포 후 smoke", merge_commit: null, deploy: "none", added_at: "2026-11-20T00:00:00.000Z", notified_at: null, done_at: null, note: null }],
+        }),
+      )
+    withRun(
+      ([, ...args], opts) => c.memory.run(args, opts),
+      () => updateFollowState(c.repo, (state) => how.excluded.forEach((pr) => setRecord(state, "req-1", pr, { state: "ignored", mergedAt: "", stages: [], notified: null }))),
+    )
+    const r = await c.finish(["--complete", "--board", file, ...(how.args ?? [])])
+    return { r, request: saved(), item: JSON.parse(readFileSync(file, "utf8")).items[0] as Json }
+  }
+
+  test("항목에서 제외한 PR 의 확인되지 않은 배포는 다른 PR 의 마무리와 요청 완료를 막지 않고, 제외하지 않은 PR 과 되돌린 PR 은 막는다", async (t) => {
+    const done = await finishWithEarlierPr(t, { excluded: ["78"], deployment: "unknown" })
+    assert.equal(done.r.code, 0, both(done.r))
+    has(done.r.stdout, "REQUEST-DONE R1")
+    assert.deepEqual([done.item.status, done.request.state, done.request.result.merged_prs], ["done", "done", ["https://git.example.com/owner/repo/pull/77"]])
+    // 근거 자체는 남긴다. 제외를 풀면 다시 센다
+    assert.equal(done.request.pr_evidence.length, 2)
+    for (const how of [{ excluded: [] }, { excluded: ["78"], undone: "78" }]) {
+      const held = await finishWithEarlierPr(t, { ...how, deployment: "unknown" })
+      assert.notEqual(held.r.code, 0, both(held.r))
+      has(both(held.r), "REQUEST-RESULT-UNCONFIRMED R1")
+      assert.deepEqual([held.item.status, held.request.state], ["doing", "accepted"])
+    }
+  })
+
+  test("항목에서 제외한 PR 의 배포 뒤 할 일은 다른 PR 의 마무리와 요청 완료를 막지 않고, 제외하지 않은 PR 의 할 일은 막는다", async (t) => {
+    const done = await finishWithEarlierPr(t, { excluded: ["78"], followup: true })
+    assert.equal(done.r.code, 0, both(done.r))
+    has(done.r.stdout, "REQUEST-DONE R1")
+    assert.deepEqual([done.item.status, done.request.state], ["done", "done"])
+    const held = await finishWithEarlierPr(t, { excluded: [], followup: true })
+    assert.notEqual(held.r.code, 0, both(held.r))
+    has(both(held.r), "PR 78 의 배포 뒤 할 일이 남았다")
+    assert.deepEqual([held.item.status, held.request.state], ["doing", "accepted"])
+  })
+
+  test("--board-id 로 항목을 직접 준 마무리는 그 항목이 제외한 PR 이어도 자기 머지를 요청 완료의 근거로 쓴다", async (t) => {
+    const got = await finishWithEarlierPr(t, { excluded: ["77", "78"], args: ["--board-id", "req-1"] })
+    assert.equal(got.r.code, 0, both(got.r))
+    has(got.r.stdout, "REQUEST-DONE R1")
+    assert.deepEqual(got.request.result.merged_prs, ["https://git.example.com/owner/repo/pull/77"])
+  })
+
   test("연동 요청은 중간 PR부터 근거를 보존하고 마지막 PR 배포와 범위 적용 뒤 완료한다", async (t) => {
     const c = setup(t)
     const record = requestScene(c)
