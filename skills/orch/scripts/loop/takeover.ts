@@ -1,4 +1,4 @@
-// 메인 코디네이터 넘겨받기(ADR-035). lifecycle.ts 의 mainGate 가 메인을 판정한 뒤 부른다. 계약은
+// 메인 코디네이터 넘겨받기. lifecycle.ts 의 mainGate 가 메인을 판정한 뒤 부른다. 계약은
 // docs/features/orch/orch-main-coordinator/design.md 의 「`orch loop start` 의 차례」 와 「worker 옮기기」 다.
 //
 // 언제: 메인이 없을 때(자동, 스펙 REQ2), 메인이 이 Run 인데 도는 루프가 다른 Run 의 명의로 묶였을 때(다시 띄우기),

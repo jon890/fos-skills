@@ -11,13 +11,22 @@
 // 이력의 모양을 따지지 않고 실제로 머지될 결과를 본다.
 // PR 이 고친 파일은 M 부터 V 까지의 변경에 V 뒤 PR 커밋의 변경을 합친 것이다. H 의 diff 로 구하면 base 에 같은 변경이 먼저 들어왔을 때
 // 그 파일이 빠져, base 를 합쳤는지에 따라 답이 달라진다.
+//
+// 저장소가 queue.verification_carry_over 를 켰으면(carry) 4번이나 5번의 파일 비교에 걸린 PR 을 한 번 더 본다(설계의 "앞 통과를 이어 쓰는 판정").
+// 막던 파일은 4번과 5번에 걸린 파일을 합친 것이다. 아래를 모두 만족하면 이어 쓴다. CI 와 라벨은 core/merge-readiness.ts 의 verification 조건이 본다.
+//   PR 이 고친 파일이 다시 검증할 경로에 없다
+//   M..V 와 B..R(머지될 결과)이 바꾼 경로가 같고, 막던 파일마다 더하고 뺀 줄이 같다
+//   막던 파일의 내용이 H 와 R 에서 같다. 다르면 겹친 변경이 H 의 CI 에 들지 않아 기준 브랜치를 먼저 합쳐야 한다(needsBase)
 
-import type { Fact } from "../../core/merge-readiness.ts"
+import type { VerificationCarryOver } from "../../core/config-keys.ts"
+import { MERGE_BASE_FIRST } from "../../core/merge-readiness.ts"
+import type { CarriedCommit, Fact } from "../../core/merge-readiness.ts"
 import { baseMergesOnly, planIndexFolder } from "../pr/feature-evidence.ts"
 import { git } from "../git.ts"
 import { oneLine } from "../output.ts"
 
-export type CommitTarget = { repo: string; head: string; base: string; verified: string }
+// carry 는 이어 쓰는 설정이다. 없거나 null 이면 겹친 파일이 있을 때 늘 다시 검증한다
+export type CommitTarget = { repo: string; head: string; base: string; verified: string; carry?: VerificationCarryOver | null }
 
 const DOCUMENT = /^docs\/.+\.(?:md|mdx|txt|png|jpg|jpeg|gif|svg|webp|pdf)$/
 
@@ -40,8 +49,33 @@ function removedPlanFiles({ repo, head, verified }: CommitTarget): Set<string> {
   return new Set(folders.filter((folder) => under(repo, head, folder).length === 0).flatMap((folder) => under(repo, verified, folder)))
 }
 
-function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string | null {
-  const { repo, head, base, verified } = target
+// 한 경로의 바뀐 줄. 사용자의 색, 외부 diff, textconv 설정이 비교를 바꾸지 않게 한다
+const patchOf = (repo: string, from: string, to: string, file: string): string =>
+  read(repo, "--literal-pathspecs", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", from, to, "--", file)
+
+// 패치에서 더하고 뺀 줄과 파일의 생성, 삭제, 권한만 남긴다. 줄 번호와 내용 id 는 뺀다. 글로 비교할 수 없으면 null 이다.
+// 머리는 첫 @@ 앞까지다. 그 뒤의 `--- `, `+++ ` 로 시작하는 줄은 내용이다(SQL 주석을 지운 줄)
+function changeOf(patch: string): string | null {
+  if (patch === "" || patch.includes("\ufffd")) return null
+  const rows = patch.split("\n")
+  const at = rows.findIndex((row) => row.startsWith("@@ "))
+  const header = at < 0 ? rows : rows.slice(0, at)
+  if (header.some((row) => row.startsWith("Binary files ") || row === "GIT binary patch")) return null
+  const body = at < 0 ? [] : rows.slice(at).map((row) => (row.startsWith("@@ ") ? "@@" : row))
+  return [...header.filter((row) => !/^(?:diff --git |index |--- |\+\+\+ )/.test(row)), ...body].join("\n")
+}
+
+// 두 패치가 같은 변경인가. 앞뒤 내용이 모두 같으면 글로 읽지 못하는 파일도 같다
+function sameChange(before: string, after: string): boolean {
+  if (before !== "" && before === after) return true
+  const change = changeOf(before)
+  return change !== null && change === changeOf(after)
+}
+
+const listed = (files: string[]): string => `${files.slice(0, 3).join(", ")}${files.length > 3 ? ` 외 ${files.length - 3}개` : ""}`
+
+function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string | CarriedCommit | null {
+  const { repo, head, base, verified, carry } = target
   const ref = `refs/remotes/origin/${base}`
   const known = () => git(repo, ["cat-file", "-e", `${verified}^{commit}`]).code === 0
   if (!known()) fetchCommit(verified)
@@ -57,12 +91,11 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   const bases = lines(read(repo, "merge-base", "--all", verified, ref))
   if (bases.length !== 1) throw new GitFailed(`검증한 커밋과 ${base} 의 공통 조상이 ${bases.length}개다`)
   // 부르는 쪽이 이 글 뒤에 검증을 요청하는 명령을 붙인다. 합치지 않고 요청하면 풀리지 않아 순서를 여기서 알린다
-  const stale = (why: string, files: string[]): string =>
-    `기준 브랜치 ${base} ${why}: ${files.slice(0, 3).join(", ")}${files.length > 3 ? ` 외 ${files.length - 3}개` : ""}. 같은 커밋을 다시 검증해도 풀리지 않는다. 기준 브랜치를 합친 커밋으로 검증해야 풀리므로, 최신 기준 브랜치를 합친다`
+  const stale = (why: string, files: string[], refused = ""): string => `기준 브랜치 ${base} ${why}: ${listed(files)}. ${refused}${MERGE_BASE_FIRST}`
   const mine = new Set(changed(repo, bases[0], verified))
   for (const commit of lines(read(repo, "rev-list", "--no-merges", head, "--not", verified, ref))) for (const file of changed(repo, `${commit}^`, commit)) mine.add(file)
   const overlap = changed(repo, bases[0], ref).filter((file) => mine.has(file) && !DOCUMENT.test(file))
-  if (overlap.length > 0) return stale("가 PR 이 고친 파일을 바꿨다", overlap)
+  if (overlap.length > 0 && !carry) return stale("가 PR 이 고친 파일을 바꿨다", overlap)
 
   const merged = git(repo, ["-c", "core.quotepath=false", "merge-tree", "--write-tree", "--name-only", "--no-messages", ref, head])
   const [tree = "", ...conflicted] = lines(merged.stdout)
@@ -71,11 +104,26 @@ function judge(target: CommitTarget, fetchCommit: (sha: string) => void): string
   if (merged.code === 1) return stale("와 충돌하는 파일이 있다", conflicted)
   const unverified = new Set(changed(repo, verified, tree))
   const mixed = changed(repo, ref, tree).filter((file) => unverified.has(file) && !DOCUMENT.test(file) && !removed.has(file))
-  return mixed.length > 0 ? stale("와 합치면 검증하지 않은 내용이 되는 파일이 있다", mixed) : null
+  if (overlap.length === 0 && mixed.length === 0) return null
+  const again = (refused = ""): string => (overlap.length > 0 ? stale("가 PR 이 고친 파일을 바꿨다", overlap, refused) : stale("와 합치면 검증하지 않은 내용이 되는 파일이 있다", mixed, refused))
+  if (!carry) return again()
+
+  const refuse = (why: string, files: string[]): string => again(`앞 통과를 이어 쓰지 못한다. ${why}: ${listed(files)}. `)
+  const guarded = [...mine].filter((file) => carry.paths.some((path) => path.test(file)))
+  if (guarded.length > 0) return refuse("다시 검증하도록 정한 경로를 고쳤다", guarded)
+  const blocked = [...new Set([...overlap, ...mixed])]
+  const own = new Set(changed(repo, bases[0], verified).filter((file) => !DOCUMENT.test(file) && !removed.has(file)))
+  const landed = new Set(changed(repo, ref, tree).filter((file) => !DOCUMENT.test(file) && !removed.has(file)))
+  const moved = [...own].filter((file) => !landed.has(file)).concat([...landed].filter((file) => !own.has(file)))
+  if (moved.length > 0) return refuse("합친 결과에서 PR 이 바꾸는 파일이 검증한 때와 다르다", moved)
+  const differs = blocked.filter((file) => own.has(file) && !sameChange(patchOf(repo, bases[0], verified, file), patchOf(repo, ref, tree, file)))
+  if (differs.length > 0) return refuse("PR 이 더하고 뺀 줄이 검증한 때와 다르거나 글로 비교할 수 없다", differs)
+  const unmerged = new Set(changed(repo, head, tree))
+  return { base, files: blocked, needsBase: blocked.some((file) => unmerged.has(file)) }
 }
 
-// 값이 null 이면 통과가 유효하고, 글이면 다시 검증해야 하는 이유다. git 이 실패하면 ok: false 다
-export function judgeVerifiedCommit(target: CommitTarget, fetchCommit: (sha: string) => void): Fact<string | null> {
+// 값이 null 이면 통과가 유효하고, 글이면 다시 검증해야 하는 이유, 객체면 설정에 따라 이어 쓰는 통과다. git 이 실패하면 ok: false 다
+export function judgeVerifiedCommit(target: CommitTarget, fetchCommit: (sha: string) => void): Fact<string | CarriedCommit | null> {
   try {
     return { ok: true, value: judge(target, fetchCommit) }
   } catch (error) {

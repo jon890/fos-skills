@@ -65,6 +65,28 @@ class World {
   }
 }
 
+// 원격이 갱신 브랜치의 push 를 거절한다. 문구는 실제 git 처럼 커밋 SHA 를 담고, 커밋은 만든 시각이 달라지듯 부를 때마다 다르다
+function rejectPush(w: World, reason: () => string): void {
+  const runner = w.git.runner
+  let made = 0
+  w.git.runner = (argv, opts) => {
+    if (argv.includes("commit-tree")) return runner([...argv.slice(0, -1), `${argv.at(-1)}\n시각 ${++made}`], opts)
+    if (!argv.includes("push")) return runner(argv, opts)
+    const commit = argv.at(-1)!.split(":")[0]
+    const stderr = [
+      `remote: Resolving deltas:   0% (0/${made})        \rremote: Resolving deltas: 100% (${made}/${made}), completed with 1 local object.        `,
+      `remote: error: GH013: Repository rule violations found for refs/heads/${FRAGMENT_BRANCH}.        `,
+      `remote: Review all repository rules at https://github.com/me/app/rules?ref=refs%2Fheads%2F${encodeURIComponent(FRAGMENT_BRANCH)}        `,
+      "remote:         ",
+      `remote: - ${reason()} Found 1 violation: ${commit.slice(0, 9)}        `,
+      "To https://github.com/me/app",
+      ` ! [remote rejected] ${commit} -> ${FRAGMENT_BRANCH} (push declined due to repository rule violations)`,
+      "error: failed to push some refs to 'https://github.com/me/app'",
+    ]
+    return { code: 1, stdout: "", stderr: `${stderr.join("\n")}\n`, timedOut: false }
+  }
+}
+
 const test = (name: string, body: (w: World) => void) => nodeTest(name, (t) => body(new World(t)))
 
 test("사본이 낡았으면 표지 사이만 바꾼 PR 하나를 열고, 다음 틱에는 아무것도 하지 않는다", (w) => {
@@ -348,6 +370,59 @@ test("GitHub 조회나 원격 읽기가 실패하면 PR 을 열지 않고 이유
   }
   w.untouched()
   assert.equal(w.sync(sources).action, "opened", "다음 틱에 풀리면 연다")
+})
+
+const FORBIDDEN = "GraphQL: Resource not accessible by personal access token"
+
+test("PR 을 열거나 본문을 고치지 못하면 GitHub 이 답한 이유를 알리고 PR 본문은 싣지 않는다", (w) => {
+  w.base({ "AGENTS.md": doc(V1) })
+  const v2 = w.bundle("v2", { rules: [V1, V2] })
+  // gh pr create 는 주 checkout 에 커밋하지 않은 파일이 있으면 그 수를 답 앞에 쓴다. 수가 바뀌어도 같은 이유다
+  const holds = [1, 2].map((n) => {
+    w.gh.failNext("pulls.create", { kind: "exit", stderr: `Warning: ${n} uncommitted change${n > 1 ? "s" : ""}\npull request create failed: ${FORBIDDEN} (createPullRequest)\n` })
+    return w.sync(v2).holds
+  })
+  assert.deepEqual(holds[0], [`갱신 PR 을 열지 못했다: gh pr create 가 종료 코드 1 로 끝났다: pull request create failed: ${FORBIDDEN} (createPullRequest)`])
+  assert.deepEqual(holds[1], holds[0])
+  w.sync(v2)
+  w.gh.failNext("pulls.edit", { kind: "exit", stderr: `${FORBIDDEN} (updatePullRequest)\n` })
+  assert.deepEqual(w.sync(w.bundle("v3", { rules: [V1, V2, V3] })).holds, [`갱신 PR #1 의 본문을 고치지 못했다: gh pr edit 가 종료 코드 1 로 끝났다: ${FORBIDDEN} (updatePullRequest)`])
+})
+
+test("PR 목록과 저장소 주소를 읽지 못해도 GitHub 이 답한 이유를 알린다", (w) => {
+  w.base({ "AGENTS.md": doc(V1) })
+  const sources = w.bundle("v2", { rules: [V1, V2] })
+  w.gh.failNext("pulls.list", { kind: "exit", stderr: `${FORBIDDEN}\n` })
+  assert.deepEqual(w.sync(sources).holds, [`갱신 PR 을 조회하지 못했다: gh pr list 가 종료 코드 1 로 끝났다: ${FORBIDDEN}`])
+  w.gh.failNext("repos.info", { kind: "exit", stderr: `${FORBIDDEN}\n` })
+  assert.deepEqual(w.sync(sources).holds, [`저장소 주소를 읽지 못했다: gh repo view 가 종료 코드 1 로 끝났다: ${FORBIDDEN}`])
+})
+
+test("답이 비어 있으면 실패한 명령과 종료 코드를 알린다", (w) => {
+  w.base({ "AGENTS.md": doc(V1) })
+  const sources = w.bundle("v2", { rules: [V1, V2] })
+  const runner = w.git.runner
+  w.git.runner = (argv, opts) => (argv.includes("push") ? { code: 124, stdout: "", stderr: "", timedOut: true } : runner(argv, opts))
+  assert.deepEqual(w.sync(sources).holds, ["갱신 브랜치를 push 하지 못했다: 종료 코드 124"])
+  w.git.runner = runner
+  w.gh.failNext("pulls.create", { kind: "timeout" })
+  assert.deepEqual(w.sync(sources).holds, ["갱신 PR 을 열지 못했다: gh pr create 가 종료 코드 124 로 끝났다"])
+})
+
+test("원격이 push 를 이어서 거절하면 커밋이 달라도 같은 이유를 내고, 거절 이유가 바뀌면 다른 이유를 낸다", (w) => {
+  w.base({ "AGENTS.md": doc(V1) })
+  const sources = w.bundle("v2", { rules: [V1, V2] })
+  let rule = "Commits must have verified signatures."
+  rejectPush(w, () => rule)
+  const holds = [1, 2, 3].map(() => w.sync(sources).holds)
+  assert.equal(holds[0].length, 1)
+  assert.match(holds[0][0], /^갱신 브랜치를 push 하지 못했다: .*GH013.*Commits must have verified signatures\..*push declined due to repository rule violations/)
+  assert.deepEqual([holds[1], holds[2]], [holds[0], holds[0]])
+  rule = "Cannot create ref due to creations being restricted."
+  const changed = w.sync(sources).holds
+  assert.match(changed.join(), /Cannot create ref due to creations being restricted\./)
+  assert.notDeepEqual(changed, holds[0])
+  w.untouched()
 })
 
 nodeTest("배포하는 조각의 지금 원본은 버전 목록의 마지막에 있고, 앞 버전과 같은 내용으로 되돌리지 않았다", () => {

@@ -1,4 +1,4 @@
-// 독립 검증 기록 파일을 읽고 쓴다(형식은 docs/data-schema.md, 뜻은 core/verification.ts, 원본을 여기 둔 이유는 ADR-051).
+// 독립 검증 기록 파일을 읽고 쓴다(형식은 docs/data-schema.md, 뜻은 core/verification.ts, 원본을 여기 둔 이유는 docs/features/merge/verify-before-merge/design.md 의 DECISION15).
 //
 // 파일: <orch 루트>/state/verifications/<PR 의 HEAD 브랜치 이름의 SHA-256 앞 32자리>.json
 //   상태 파일의 루트가 늘 주 checkout 을 가리켜 워크트리나 지시서를 지워도 남는다.

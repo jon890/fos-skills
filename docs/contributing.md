@@ -176,7 +176,7 @@ ORCH_SCRIPTS_DIR="$(git rev-parse --show-toplevel)/skills/orch/scripts" orch loo
 `docs/adr/` 에는 다른 기술이나 구조를 고를 수 있었고 우리 상황 때문에 이것을 골랐다고 한두 문장으로 말할 수 있는 결정만 둬요. 기준은 [ADR-043](adr/043-adr-technical-decisions-only.md) 에 있어요.
 2026-12-24 에 이 기준에 맞지 않는 기록을 지우고 이유를 기능 문서와 이 문서로 옮겼어요. 지운 기록은 `git show 330dbf4:docs/adr/<파일>` 로 봐요.
 
-지운 번호는 다시 쓰지 않아요. 052번까지 썼으니 다음 기록은 053번부터예요. 번호 예약 명령은 남은 파일의 가장 큰 번호 다음을 줘서 지금은 052번을 줘요. 그래서 다음 기록 하나는 이 명령을 쓰지 않아요. 코디네이터가 053번으로 정해 지시서에 적어요. 053번이 main 에 들어간 뒤부터 다시 예약 명령을 써요.
+지운 번호는 다시 쓰지 않아요. 052번까지 썼으니 다음 기록은 053번부터예요. 번호 예약 명령은 남은 파일의 가장 큰 번호 다음을 줘서, 지금은 이미 쓴 047번을 줘요. 그래서 다음 기록 하나는 이 명령을 쓰지 않아요. 코디네이터가 053번으로 정해 지시서에 적어요. 053번이 main 에 들어간 뒤부터 다시 예약 명령을 써요.
 
 ## 스크립트를 쓸 때
 
@@ -303,7 +303,7 @@ node scripts/docs/render-board-shots.ts
 아래를 함께 고쳐요.
 
 - `.claude-plugin/plugin.json` 의 `skills` 배열
-- `.codex-plugin/plugin.json` 의 `skills` 배열. Codex 에는 완료 보고와 기다리는 중 턴 종료를 검사하는 훅만 등록해요([ADR-007](adr/007-codex-manifest-without-hooks.md))
+- `.codex-plugin/plugin.json` 의 `skills` 배열. Codex 에는 완료 보고와 기다리는 중 턴 종료를 검사하는 훅만 등록해요(이유는 `scripts/repo-checks/plugin-manifest.spec.ts` 머리 주석에 있어요)
 - 루트 README 의 스킬 목록 표
 - 팀에도 내보낼 스킬이면 `scripts/team-export/export-to-team.ts` 의 `SHARED_SKILLS`
 
@@ -383,7 +383,7 @@ node scripts/docs/render-board-shots.ts
 ## 버전과 변경 이력
 
 플러그인 버전은 `.claude-plugin/plugin.json` 의 `version` 하나예요. 스킬 버전은 `SKILL.md` 의 `metadata.version` 이고, 새 기능과 바뀐 사용법은 같은 폴더의 `CHANGELOG.md` 에 남겨요.
-둘 다 main 에 머지될 때 `.github/workflows/plugin-version.yml` 이 올려요. 외부에 공개하기 전에는 `0.Y.Z` 를 쓰고 `1.0.0` 은 사람이 정해요([ADR-038](adr/038-pre-release-versions.md)).
+둘 다 main 에 머지될 때 `.github/workflows/plugin-version.yml` 이 올려요. 외부에 공개하기 전에는 `0.Y.Z` 를 쓰고 `1.0.0` 은 사람이 정해요. 플러그인 버전을 머지마다 올리는 이유는 [ADR-019](adr/019-plugin-version-auto-bump.md) 에 있어요.
 
 | 등급 | 언제 | PR 이 더하는 조각 | 머지되면 |
 | --- | --- | --- | --- |
@@ -391,6 +391,9 @@ node scripts/docs/render-board-shots.ts
 | patch | 기존 사용법을 유지하며 고쳐요 | 없어요 | 플러그인의 patch 만 올라요. 스킬 버전은 그대로예요 |
 
 플러그인 버전은 머지마다 올라요. 이 값이 바뀌어야 설치한 쪽의 `update` 가 새 복사본을 받아요.
+
+`0.Y.Z` 로 바꾼 것은 사용자 결정이에요(2026-11-26). 팀 안에서 먼저 쓰며 고치는 단계라, 준비 중임이 번호에 드러나야 했어요.
+쓰던 `20.x` 를 계속 올리면 이미 공개한 버전이라 호환성을 지킨다는 뜻으로 읽힐 수 있었어요. 그때 스킬은 `X.Y.Z` 를 `0.(X+1).0` 으로 옮겼어요.
 
 ### 변경 이력 조각
 

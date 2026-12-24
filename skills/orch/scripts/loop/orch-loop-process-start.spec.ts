@@ -123,7 +123,7 @@ describe("--start, --status, --stop", () => {
     const same = await loop(["--run", "r1", "--start"], { FAKE_ORCA_CALLER: "r1" })
     assert.equal(same.code, 4, same.stdout + same.stderr)
     assert.equal(same.stdout.trim(), `LOOP-RUNNING ${pid} run=r1`)
-    // 메인(r1)이 살아 있으면 다른 Run 은 등록하지 않고 요청 명령을 안내한다(ADR-035)
+    // 메인(r1)이 살아 있으면 다른 Run 은 등록하지 않고 요청 명령을 안내한다
     orca(alive("r1"))
     const refused = await loop(["--run", "r2", "--start"])
     assert.equal(refused.code, 6, refused.stdout + refused.stderr)
