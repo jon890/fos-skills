@@ -260,7 +260,8 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | 경로 | 담는 것 | 지우는 때 |
 | --- | --- | --- |
 | `config.reference.jsonc` | 활성 설정 키의 기본값과 설명을 주석과 함께 담은 JSONC. orch 가 설치된 번들로 만들고, 새 번들로 저장소에서 orch 를 처음 부를 때 갱신한다. 머리 줄의 `orch-config-reference stamp=` 표지로 번들을 구분하고, 표지가 없는 같은 이름 파일과 Git 이 추적하는 파일은 보존한다. 저장소의 실제 값은 쓰지 않는다. 만드는 규칙은 `skills/orch/scripts/lib/setup/config-reference.ts` 머리 주석이 소유한다 | 지우지 않는다. 지우면 다음 orch 실행이 다시 만든다 |
-| `queue/launch-wait.json` | 저장소의 worker 띄우기 대기 목록. 인자와 등록 순서, 알림 결과는 [worker 대기 목록 설계](features/orch/machine-load/design.md#worker-대기-목록pr2) 를 따른다. 분배가 읽는 칸 `item`(띄우기가 찾은 보드 항목 id), `stage`(지시서의 첫 기능 단계), `distributeNote`(넘기지 못한 이유), 검증 지시서를 등록한 번호 `verification`(없으면 항목의 id 가 번호다. 옛 기록에는 없다), 클라우드에서 시작할 수 있다는 `cloud` 와 그 상태인 `cloudPending`, `cloudFirst`, `cloudBlocked`, `cloudReturned` 는 `skills/orch/scripts/lib/launch/launch-queue.ts` 머리 주석이 소유한다. 시작 전에 잠깐의 문제로 거절된 항목은 `retry` 에 다시 시도한 횟수 `count`, 다음 시각 `at`(ms), 이유 `reason`, 초기화 시각을 기다려 횟수로 세지 않았다는 `reset`, 맥 계정의 사용 한도일 때의 초기화 시각 `limitResetAt`(ms)을 적는다. 이 한도는 먼저 풀릴 수 있어 `at` 이 15분 뒤를 넘지 않는다. 옛 기록에는 `retry` 가 없고, 옛 버전은 이 칸을 무시하고 바로 다시 시도한다 | 상주 루프가 결과를 알린 뒤 뺀다. 대기 중이거나 결과 알림만 남은 항목은 `orch worker wait-drop <id>` 로 뺀다 |
+| `queue/launch-wait.json` | 저장소의 worker 띄우기 대기 목록. 인자와 등록 순서, 알림 결과는 [worker 대기 목록 설계](features/orch/machine-load/design.md#worker-대기-목록pr2) 를 따른다. 분배가 읽는 칸 `item`(띄우기가 찾은 보드 항목 id), `stage`(지시서의 첫 기능 단계), `distributeNote`(넘기지 못한 이유), 검증 지시서를 등록한 번호 `verification`(없으면 항목의 id 가 번호다. 옛 기록에는 없다), 클라우드에서 시작할 수 있다는 `cloud` 와 그 상태인 `cloudPending`, `cloudFirst`, `cloudBlocked`, `cloudReturned` 는 `skills/orch/scripts/lib/launch/launch-queue.ts` 머리 주석이 소유한다. 시작 전에 잠깐의 문제로 거절된 항목은 `retry` 에 다시 시도한 횟수 `count`, 다음 시각 `at`(ms), 이유 `reason`, 초기화 시각을 기다려 횟수로 세지 않았다는 `reset`, 맥 계정의 사용 한도일 때의 초기화 시각 `limitResetAt`(ms)을 적는다. 이 한도는 먼저 풀릴 수 있어 `at` 이 15분 뒤를 넘지 않는다. 열린 PR 상한(설정 `pipeline.max_open_prs`)을 보는 새 작업은 `newWork`(PR 을 열면 `pr`, 열지 않으면 `no-pr`), 상한에 걸린 이유 `prHold`, 이번 한 번만 넘긴 이유 `openPrAck` 를 적는다. 옛 기록에는 `retry` 가 없고, 옛 버전은 이 칸을 무시하고 바로 다시 시도한다 | 상주 루프가 결과를 알린 뒤 뺀다. 대기 중이거나 결과 알림만 남은 항목은 `orch worker wait-drop <id>` 로 뺀다 |
+| `queue/open-pr-starts.json` | 열린 PR 상한을 켠 저장소에서 자리를 받았지만 아직 띄운 기록을 남기지 않은 새 작업. 줄마다 `branch`, `pid`, `identity`(프로세스의 시작 시각과 명령줄)를 적는다. 세는 범위는 [열린 PR 상한이 세는 작업](#열린-pr-상한이-세는-작업) 을 따른다 | 프로세스가 끝난 줄은 세지 않고, 다음 띄우기가 쓸 때 뺀다 |
 | `state` (파일) | 상태 파일을 옮긴 저장소의 표지. 옛 버전이 이 자리에 폴더를 다시 만들지 못하게 막고, 새 위치와 되돌리는 방법을 적어 둔다 | `orch paths layout revert` 가 되돌릴 때. 지우면 다음 명령이 다시 만든다 |
 | `store-gate/` | 상태를 옮기는 일과 쓰는 일이 겹치지 않게 하는 파일. 명령마다의 사용 표시, 옮기는 프로세스의 잠금 `mover.lock`, 진행 기록 `move.json`, 마지막 결과와 못 옮긴 이유 `last.json`, 되돌린 뒤 자동 옮기기를 끈 표시 `hold.json`. 형식은 `skills/orch/scripts/lib/state-move.ts` 머리 주석이 소유한다 | 사용 표시와 진행 기록은 일이 끝나면 지운다. `hold.json` 은 `orch paths layout enable` 이 지운다 |
 | `store/unknown/` | 옮길 때 orch 가 모르던 이름, 받을 Run 을 모르는 옛 알림, 옮기는 동안 옛 버전이 다시 만든 파일(`late-<시각>/`) | 명령이 지우지 않는다 |
@@ -332,6 +333,28 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 | `knowledge/<적은 날>-<해시>.md` | 지식 후보 하나. `orch knowledge add` 가 만들거나 같은 후보에 사실 줄을 더하고 `orch knowledge set` 이 상태를 고친다. 형식과 상태 전이는 `core/knowledge.ts` 와 `knowledge/knowledge-candidates.ts` 머리 주석이, 적는 기준은 `orch knowledge add --help` 가 소유한다. 고치는 길은 모두 `knowledge/.lock` 잠금 안에서 쓴다 | 명령이 지우지 않는다 |
 | `data/knowledge-public-repo/store.json` | 받는 fos-skills 메인의 공개 지식 처리 기록. 송신 저장소와 후보 id 로 찾는 후보별 결과, 묶음별 원고(버전, 해시, 기준 커밋, 사람 확인, 카드 버전과 미리보기 해시), 게시(브랜치, 커밋, PR, 상태), 요청별 회신 여부를 담는다. 형식과 잠금은 `skills/orch/scripts/lib/records/knowledge-public-store.ts` 머리 주석이 소유한다. 같은 폴더의 `cache.git` 은 검색과 아침 묶음이 원격 기본 브랜치를 받아 두는 bare 저장소다 | 명령이 지우지 않는다. 재전송을 앞 처리로 이어 가려고 종결한 후보도 남긴다 |
 | `study/<slug>.md` | 공부 후보 하나. `orch study add` 가 만들고 `orch study set` 이 상태를 고친다. 형식과 상태 전이는 `lib/records/study.ts` 머리 주석이 소유한다. `add`, `set`, `migrate` 는 `study/.lock` 잠금 안에서 읽고 쓴다 | 명령이 지우지 않는다 |
+
+### 열린 PR 상한이 세는 작업
+
+설정 `pipeline.max_open_prs` 가 1 이상이면 새 작업을 시작하기 전에 아래 세 가지를 더해 상한과 비교해요. 합이 상한 이상이면 그 작업은 대기 목록에서 기다려요.
+
+- 열린 내 PR. draft 도 세고, 내 PR 의 기준은 설정 `pipeline.authors` 예요.
+- 시작했지만 그 브랜치의 PR 이 아직 없는 작업. 브랜치가 같으면 하나로 세요.
+  - `queue/open-pr-starts.json` 에 있고 프로세스가 살아 있는 띄우기
+  - 띄운 기록이 있고 dispatch 가 살아 있는 worker. PR 을 여는 작업인지는 띄운 기록 `launched-workers/<dispatch>.json` 의 `opens_pr` 로 보고, PR 을 열지 않는 작업, 리뷰, 검증은 빼요. 이 칸이 없는 옛 기록과 후속 지시의 기록은 지시서로 추정해요.
+  - 클라우드에서 시작 중이거나 도는 작업
+- 먼저 등록해 차례를 기다리는 새 작업. 다시 시도할 시각이 되지 않았거나, 클라우드에서만 시작하는데 지금 시작할 수 없는 항목은 빼요.
+
+수는 대기 목록 잠금 안에서 세요. 맥과 클라우드가 거의 동시에 시작해도 마지막 자리는 하나만 받아요. PR 이 머지된 뒤 정리를 기다리는 worker 는 dispatch 가 끝날 때까지 세요.
+
+아래 띄우기는 상한을 보지 않아요.
+
+- 있는 브랜치나 PR 을 이어 고치는 띄우기: `--resume-remote`, `--worktree`, `--task`, `--retry-of`, `--continued-from`, 기존 터미널에 붙이는 지시, 끊긴 worker 이어 띄우기
+- `kind` 가 `work` 가 아닌 지시서
+- `--open-pr-ack "<이유>"` 를 준 띄우기. 이유는 띄운 기록과 이력의 `open_pr_ack` 에 남아요.
+- 원격 실행 환경에 띄우는 작업. 이 저장소의 대기 목록을 거치지 않아요.
+
+열린 PR 수를 읽지 못하면 막지 않아요.
 
 ### 작업 최초 배정과 종료 PR 관측
 

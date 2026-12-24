@@ -28,6 +28,8 @@
 // 다시 시도        worker-start 를 부르기 전에 띄우기가 LAUNCH-RETRY 줄로 잠깐의 문제라고 알린 실패는 빼지 않고 다음 시각(retry)을 적는다(lib/launch/launch-retry.ts).
 //                  그때까지 이 항목을 건너뛰고 뒤의 항목을 띄운다. 다시 시도할 때마다 알리지 않고, 횟수를 다 쓰면 LAUNCH-WAIT-FAILED 로 한 번 알리고 뺀다.
 //                  cloudOnly 항목은 여기 들지 않고 클라우드 시작의 재시도 규칙을 따른다.
+// 열린 PR 상한     설정 pipeline.max_open_prs 에 걸린 새 작업은 prHold 를 적고 건너뛴다. 틱의 처음과 맥에서 띄울 때마다 표시를 다시 맞춰, 줄면 등록한 순서로 띄운다.
+//                  메인 저장소는 이번 틱이 이미 읽은 열린 PR 을 쓰고, 담당 저장소는 열린 PR 공유 목록의 캐시를 읽는다. 다시 부른 실행이 상한에 걸리면 그 항목은 이번 틱에 다시 보지 않는다.
 // 실행 설정        LAUNCH-WAIT-STARTED 는 「실제 실행: agent= model= effort=」 줄을 함께 보낸다. 값을 확인하지 못하면 「모름」 이다.
 // 알림 방식        LAUNCH-WAIT-LONG 과 LAUNCH-WAIT-STARTED 는 DIGEST 로 모으고(lib/coordinator/notice-digest.ts), 실패와 결과 모름은 바로 보낸다.
 // 클라우드         중단된 클라우드 시작을 맥 재시도보다 먼저 복구하고, 표시한 항목도 맥 재시도보다 먼저 시작한다(lib/cloud/dispatch.ts). 정리를 기다려 미룬
@@ -39,6 +41,7 @@ import { mkdirSync, readFileSync } from "node:fs"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { findSecret, SECRET_PATTERNS } from "../../core/knowledge-secrets.ts"
 import { needsRecovery, recoverClouds, replayLock, startCloudWaits, type CloudDeps } from "../../lib/cloud/dispatch.ts"
+import type { OpenPrs } from "../../core/open-pr-limit.ts"
 import { cloudEnabled } from "../../lib/cloud/gate.ts"
 import { unfinishedClouds } from "../../lib/cloud/records.ts"
 import { specMeta } from "../../lib/spec/spec-frontmatter.ts"
@@ -50,7 +53,9 @@ import {
   editLaunchWaits,
   launchClaimActive,
   launchWaits,
+  newWorkOfSpec,
   nextLaunchWait,
+  openPrGate,
   publishLaunchTurn,
   releaseCloudFirst,
   REPLAY_FROM,
@@ -61,8 +66,10 @@ import {
   WAIT_NOTICE_MS,
   onlyWait,
   syncCloudOnly,
+  syncOpenPrHold,
   waitsForMac,
   type LaunchWait,
+  type OpenPrGate,
 } from "../../lib/launch/launch-queue.ts"
 import { LAUNCH_RETRY, limitWaiting, nextRetry, readRetry, retryText, retryWaiting } from "../../lib/launch/launch-retry.ts"
 import { reconcileWaitingAssignments, recoverAssignment } from "../../lib/launch/work-assignment.ts"
@@ -285,6 +292,8 @@ async function recordFound(repo: string, run: string, row: LaunchWait, found: Js
     const launch = recorded ?? {
       // 정상 띄우기와 같은 판정으로 PR 없는 작업을 남긴다. 빠지면 완료 감시가 그 완료 보고를 PR 작업으로 보고 되돌린다
       ...(launchSkipsPr(noPrArg(row.args), specText(row.spec)) ? { completion: "none" as const } : {}),
+      opens_pr: newWorkOfSpec(specText(row.spec), noPrArg(row.args)) === "pr",
+      ...(row.openPrAck === undefined ? {} : { open_pr_ack: row.openPrAck }),
       ...(base ? { base } : {}),
       dispatch,
       task: text(found.taskId),
@@ -387,6 +396,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 // 30분 알림의 둘째 줄. 같은 저장소의 앞 요청이 먼저면 그것을, 아니면 마지막으로 뜨지 못한 이유를 적는다
 function blocker(row: LaunchWait, rows: LaunchWait[], now: number): string {
+  if (row.prHold !== undefined) return `막는 것: ${row.prHold}. 열린 PR 이 줄면 등록한 순서로 띄운다`
   const cloud = row.cloudReturned ? `. 맥에서만 띄움: ${row.cloudReturned}` : row.cloudBlocked ? `. 클라우드에서도 시작하지 못함: ${row.cloudBlocked}` : ""
   if (row.cloudOnly) return `막는 것: 클라우드에서만 시작하는 작업이다. ${row.cloudBlocked ?? "상주 루프가 아직 클라우드에서 시작해 보지 않았다"}`
   if (row.cloudFirst) return "막는 것: 상주 루프가 아직 클라우드에서 시작해 보지 않았다"
@@ -425,6 +435,8 @@ export async function retryLaunchWaits(
     cloud?: CloudDeps | false
     // 이 루프에 등록된 Run. 주지 않으면 알림을 요청한 Run 에 그대로 보낸다
     runs?: readonly { run: string | null }[]
+    // 이번 틱이 이미 읽은 열린 내 PR. 읽지 못했으면 null 이고, 주지 않으면 공유 목록의 캐시를 읽는다
+    openPrs?: OpenPrs | null
   } = {},
 ): Promise<void> {
   try {
@@ -552,6 +564,13 @@ export async function retryLaunchWaits(
       await Promise.race([task, pause(CLAIM_POLL_MS)])
     }
   }
+  // 상한을 볼 값은 새 작업이 기다릴 때만, 한 틱에 한 번 읽는다
+  let gate: Promise<OpenPrGate | null> | undefined
+  const readGate = () => (gate ??= openPrGate(repo, deps.openPrs))
+  const syncHold = async (keep?: ReadonlySet<string>) => {
+    const needed = launchWaits(repo).some((row) => row.newWork !== undefined && !row.outcome)
+    await syncOpenPrHold(repo, needed ? await readGate() : null, keep)
+  }
   // 이번 틱에 정리가 끝났는지 이미 다시 본 항목
   const settled = new Set<string>()
   // 클라우드 시작이 끊겨 기록과 대기 항목이 함께 남은 작업. 다음 틱의 복구가 정하므로 이번 틱의 맥 재시도에서 뺀다
@@ -578,7 +597,9 @@ export async function retryLaunchWaits(
   // 맥 계정의 한도는 클라우드 시작을 막지 않으므로 그 한도를 기다리는 항목은 틱마다 다시 본다
   const settlePending = async () => {
     if (!cloudEnabled(repo)) return
-    for (const row of launchWaits(repo).filter((entry) => entry.cloudPending && !entry.outcome && entry.claimedAt === undefined && (limitWaiting(entry) || !retryWaiting(entry, clock())))) {
+    for (const row of launchWaits(repo).filter(
+      (entry) => entry.cloudPending && entry.prHold === undefined && !entry.outcome && entry.claimedAt === undefined && (limitWaiting(entry) || !retryWaiting(entry, clock())),
+    )) {
       if (specLost(row)) {
         // 띄우기를 다시 부르면 지시서가 없다고 실패해 항목이 빠진다. 되살릴 때까지 남긴다
         const reason = onlyWait("지시서를 읽지 못했다")
@@ -602,10 +623,12 @@ export async function retryLaunchWaits(
     // 이번 틱에 띄워 결과를 기다리는 실행. 항목 id 로 찾는다
     const running = new Map<string, Promise<Attempt>>()
     const deadline = clock() + BATCH_MS
+    const held = new Set<string>()
     try {
       // 앞 건이 자리를 썼으면 다음 건 전에 증원 간격을 기다린다. 실패는 자리를 쓰지 않아 바로 다음 건을 본다
       let pace = false
       for (let first = true; ; first = false) {
+        await syncHold(held)
         const rows = launchWaits(repo)
         // 앞 실행이 끊겨 선점만 남은 항목은 이미 worker 를 띄웠을 수 있다. 자동으로 같은 요청을 다시 실행하지 않는다
         const lost = rows.find((row) => !row.outcome && row.claimedAt !== undefined && !launchClaimActive(row))
@@ -670,7 +693,12 @@ export async function retryLaunchWaits(
         }
         const attempt = await launch(next, target, from, running)
         if (attempt === "queued") {
-          const lastTry = launchWaits(repo).find((row) => row.id === next.id)?.lastTry
+          const current = launchWaits(repo).find((row) => row.id === next.id)
+          if (current?.prHold !== undefined) {
+            held.add(next.id)
+            continue
+          }
+          const lastTry = current?.lastTry
           if (!lastTry || lastTry.retryAt === undefined || lastTry.retryAt >= deadline) return
           if (lastTry.busySince !== undefined && lastTry.retryAt >= lastTry.busySince + TURN_BUSY_MS) return
           await sleep(Math.max(0, lastTry.retryAt - clock()))
@@ -686,6 +714,7 @@ export async function retryLaunchWaits(
     await recoverClouds(repo, now)
     await syncCloudOnly(repo)
     await tellLostSpecs()
+    await syncHold()
     const rows = launchWaits(repo)
     const told = new Set(rows.filter((row) => row.outcome).map((row) => row.id))
     for (const row of rows) {
@@ -707,7 +736,7 @@ export async function retryLaunchWaits(
     else {
       try {
         await settlePending()
-        await startCloudWaits(repo, held, { now: clock, log, ...deps.cloud })
+        await startCloudWaits(repo, held, { now: clock, log, gate: readGate, ...deps.cloud })
       } catch (error) {
         failures.push(oneLine(error))
         interrupted = new Set(unfinishedClouds(repo).map((row) => row.id))
@@ -752,14 +781,15 @@ async function retryCoveredLaunchWaits(repo: string, run: string, runs: StepCont
   }
 }
 
-export async function checkLaunchQueue(ctx: StepContext, _state: StepState): Promise<StepResult> {
+export async function checkLaunchQueue(ctx: StepContext, state: StepState): Promise<StepResult> {
   if (!ctx.primary) return {}
   let error: string | null = null
   const digest = { repo: ctx.repo, orchDir: orchDir(ctx.repo) }
   for (const repo of new Set([ctx.repo, ...coveredRepos(ctx.repo)])) {
     try {
       if (repo === ctx.repo) {
-        await retryLaunchWaits(repo, ctx.primary, { runs: ctx.runs })
+        const openPrs = state.prs.ok ? { count: state.prs.mine.length, branches: new Set(state.prs.mine.map((pr) => pr.branch)) } : null
+        await retryLaunchWaits(repo, ctx.primary, { runs: ctx.runs, openPrs })
         for (const { run } of ctx.runs) {
           if (run && run !== ctx.primary) await reconcileWaitingAssignments(repo, run, workerRows)
         }
