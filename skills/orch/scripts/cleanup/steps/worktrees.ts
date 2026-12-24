@@ -91,6 +91,7 @@
 //     - 커밋 안 된 변경이 있다
 //     - 주 checkout 에 같은 내용이 없는 설정 파일(`.env` 류, `*.local.*`)이 있다(remove-worktree.ts 파일 맨 위 설명의 「무시된 설정 파일」)
 //     - 원격에도 머지된 PR HEAD 에도 없는 커밋이 있다
+//     - 진행 중인 rebase 가 있다(remove-worktree.ts 파일 맨 위 설명의 「진행 중인 rebase」)
 //     - 안에 다른 워크트리가 있다. git 이 무시하는 폴더에 있으면 `git worktree remove` 가 막지 않고 함께 지운다.
 //       터미널을 닫기 전에 보고, 기다리는 사이 생길 수 있어 지우기 바로 앞에서 다시 본다.
 //       --kill-holders 이고 닫을 터미널이 없으면 바깥 폴더를 쥔 프로세스를 먼저 끈 뒤 남긴다
@@ -116,7 +117,7 @@
 //       - --run 과 상관없이 모든 Run 의 worker 행 가운데 그 실경로를 쓰는 살아 있는 dispatch 가 없다. 다른 PR 의 리뷰나 일반 작업이
 //         그 경로를 이어 쓸 수 있고, 터미널 없는 구조화 worker 는 터미널 목록으로 보이지 않는다. 목록을 읽지 못하면 남긴다
 //       - 모든 Run 의 살아 있는 dispatch 지시서 가운데 같은 번호의 리뷰 지시서가 없다. 목록을 읽지 못하면 남긴다
-//       - 커밋 안 된 변경과 주 checkout 에 없는 설정 파일이 없다(위 「건너뜀」 과 같다)
+//       - 커밋 안 된 변경과 주 checkout 에 없는 설정 파일, 진행 중인 rebase, 안쪽의 다른 워크트리가 없다(위 「건너뜀」 과 같다)
 //       - 그 경로를 작업 디렉터리로 쓰는 프로세스가 없고, 그 경로에 Orca 터미널이 없다
 //       - 그 경로의 가장 최근 dispatch 가 끊기지 않았다(「남기는 워크트리」 의 끊긴 worker. 검증 워크트리도 같다)
 //       - HEAD 가 원격 추적 브랜치나 그 PR 의 head 에 들어 있다. 리뷰하며 만든 커밋은 브랜치가 없어 지우면 사라진다.
@@ -187,7 +188,7 @@
 //     `git worktree remove` 를 하지 않아 남는다. 브랜치가 없어 위 판정에 걸리지 않는다.
 //     먼저 `git worktree prune` 으로 폴더가 이미 없는 등록을 지운다(dry-run 은 `-n` 으로 무엇을 지울지만 낸다).
 //     그다음 저장소 폴더 밖의 detached 워크트리마다 아래가 모두 참이면 `git worktree remove` 로 지운다.
-//       - 커밋 안 된 변경과 주 checkout 에 없는 설정 파일이 없다(위 「건너뜀」 과 같다)
+//       - 커밋 안 된 변경과 주 checkout 에 없는 설정 파일, 진행 중인 rebase, 안쪽의 다른 워크트리가 없다(위 「건너뜀」 과 같다)
 //       - 그 경로를 작업 디렉터리로 쓰는 프로세스가 없고, 그 경로에 Orca 터미널이 없다
 //       - HEAD 가 원격 추적 브랜치 어딘가에 들어 있다. 아니면 그 커밋이 사라진다
 //     저장소 폴더 안(`worktrees/` 아래 같은 곳)의 detached 워크트리는 코디네이터가 쓰는 것일 수 있어 건드리지 않는다.
@@ -437,6 +438,7 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
   }
   const loss = unsaved(path, mainCheckout(repo))
   if (loss) return skip(loss)
+  if (nestedWorktrees(repo, path).length) return skip("안에 다른 워크트리가 있다")
   const pids = holderPids(path, REAL_HOST)
   if (pids.length) return skip(`그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`)
   if (terminalsAt(terminals, path).length) return skip("Orca 터미널이 있다")
@@ -454,6 +456,8 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
     log(`${noun}를 지울 것 ${path} (${tag})`)
     return
   }
+  // PR 을 읽고 받는 사이에 생긴 커밋은 워크트리와 함께 사라진다
+  if (git(path, "rev-parse", "HEAD").out !== head.out) return skip("HEAD 가 확인한 뒤 바뀌었다")
   const origin = kind.kind === "verify" ? originBranch(path) : null
   const done = git(repo, "worktree", "remove", path)
   if (done.code === 0) {
@@ -477,6 +481,7 @@ async function sweepDetached(repo: string, path: string, args: Args, terminals: 
   if (under(realPath(path), realPath(repo))) return skip("브랜치가 없다(detached)", `건너뜀 ${path}: 브랜치가 없다(detached)`)
   const loss = unsaved(path, mainCheckout(repo))
   if (loss) return skip(loss, `건너뜀 detached ${path}: ${loss}`)
+  if (nestedWorktrees(repo, path).length) return skip("안에 다른 워크트리가 있다", `건너뜀 detached ${path}: 안에 다른 워크트리가 있다`)
   const pids = holderPids(path, REAL_HOST)
   if (pids.length) {
     const reason = `그 경로를 쓰는 프로세스 ${pids.length} 개(${describe(pids, REAL_HOST)})`
