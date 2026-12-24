@@ -52,7 +52,7 @@ import { mainCheckout } from "../git.ts"
 import { lockFile, readRecords, recordedAtOf, type HandoffRecord } from "../distribution/handoff-records.ts"
 import type { SelfMac } from "../distribution/machine-policy.schema.ts"
 import { loadMachinePolicy, repoIdentity } from "../distribution/multi-mac-policy.ts"
-import { readPrivateWords, textFindings } from "../private-words.ts"
+import { readListedWords, readPrivateWords, textFindings } from "../private-words.ts"
 import { NO_LIMIT_MS } from "../proc.ts"
 import { linkRequestIssue, requestOfItem } from "../coordinator/requests.ts"
 import { boardNoneOf, featureFolderOf } from "../spec/spec.ts"
@@ -507,13 +507,13 @@ function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label
   const permanent = rec.state === "skipped" && rec.reason?.kind === "permanent" && !force
   if (permanent && rec.reason?.retry === "never") return { ok: false, lines: ctx.lines, issue: null }
   const words = readPrivateWords()
-  if (permanent && rec.reason?.retry === "words" && words.length === 0) return { ok: false, lines: ctx.lines, issue: null }
+  if (permanent && rec.reason?.retry === "words" && !hasWordList()) return { ok: false, lines: ctx.lines, issue: null }
   const slug = repoIdentity(input.featureRepo)
   if (!slug) return skip(ctx, rec, { text: "origin 이 GitHub 저장소가 아니다", reason: "", kind: "permanent", retry: "never" }, skipLine(label, "origin 이 GitHub 저장소가 아니다"), force)
   const facts = ghRepoFacts(input.featureRepo, slug)
   const allowed = repoAllowed(facts, m.owner)
   if (!allowed.ok) return skip(ctx, rec, { ...allowed, text: allowed.reason, retry: "never" }, skipLine(label, allowed.reason), force)
-  if (words.length === 0)
+  if (!hasWordList())
     return skip(
       ctx,
       rec,
@@ -581,6 +581,11 @@ function ensureLocked(repo: string, input: EnsureInput, cfg: IssuesConfig, label
   return finish(ctx, rec, m, cfg, force)
 }
 
+// 사용자가 채운 비공개 낱말 목록이 있는가. 머신 정책의 장치 이름은 검사에는 쓰지만 목록을 대신하지 않는다
+function hasWordList(): boolean {
+  return readListedWords().length > 0
+}
+
 // 분배용 진입점(docs/features/orch/instance-distribution/design.md 「이슈 자동 만들기」). 상주 루프가 기능을 다른 인스턴스로 넘기기 전에 부른다.
 // ensureIssue 와 다른 점: issues.enabled 와 켜기 전 항목(baseline)을 보지 않고, 제목은 보드 항목 제목이며, 스펙이나 목표 절이 없으면 제목만으로 만든다.
 // 공개 저장소이거나 소유자 저장소인지, 비공개 낱말 검사, 맡음 댓글, 보드 issue 칸, 이슈 기록은 같다. 이미 이슈가 있는 항목은 맡음과 연결만 맞춘다.
@@ -634,7 +639,7 @@ function distributionLocked(repo: string, itemId: string): Outcome {
   const allowed = repoAllowed(facts, m.owner)
   if (!allowed.ok) return fail(skipLine(itemId, allowed.reason))
   const words = readPrivateWords()
-  if (words.length === 0) return fail(skipLine(itemId, "비공개 낱말 목록이 없다. ~/.config/orch/private-words.txt 를 채운 뒤 다시 넘긴다"))
+  if (!hasWordList()) return fail(skipLine(itemId, "비공개 낱말 목록이 없다. ~/.config/orch/private-words.txt 를 채운 뒤 다시 넘긴다"))
   const rec = found ?? freshRecord(itemId, folder ? { repo: repoKey(featureRepo), folder } : null)
   const token = rec.state === "creating" && rec.token ? rec.token : randomUUID().slice(0, 12)
   // 스펙과 목표 절이 있으면 이슈 추적과 같은 본문, 없으면 제목만이다
@@ -974,7 +979,7 @@ function addSpecLink(repo: string, id: string): string[] {
   if (spec.status !== "ok") return spec.status === "error" ? [`ISSUE-ERROR ${id}: ${spec.reason}`] : []
   const line = `스펙: ${specUrl(issue.repo, facts.defaultBranch, row.feature)}`
   const words = readPrivateWords()
-  if (!words.length) return [skipLine(id, "비공개 낱말 목록이 없다")]
+  if (!hasWordList()) return [skipLine(id, "비공개 낱말 목록이 없다")]
   if (textFindings(line, words, "본문").length) return [`ISSUE-LEAK ${id}: 스펙 링크`]
   const opts = { cwd, cache: false, timeoutMs: NO_LIMIT_MS } as const
   const got = github().issues.view(issue.repo, issue.number, opts)
