@@ -1,14 +1,14 @@
 // 회신이 없는 인계의 다시 보내기, 전송 실패, 넘긴 수와 상태 명령, 장부 복구를 본다. 준비 도구는 distribute-tick-world.ts 에 있다.
 
 import assert from "node:assert/strict"
-import { rmSync } from "node:fs"
+import { rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { main as orch } from "../../../bin/orch.ts"
 import { freshReference, throughEntry } from "../../../tests/helpers/entry-start.ts"
 import { readRecords } from "./handoff-records.ts"
 import { ISSUE } from "../../../tests/helpers/claims-fixture.ts"
-import { B, MIN, T0, world, tick, waits, enqueue, items, box, ledger, kinds, syncB, handoff, reserve, status } from "../../../tests/helpers/distribute-tick-world.ts"
+import { A, B, MIN, T0, world, tick, waits, enqueue, items, box, ledger, kinds, syncB, handoff, reserve, status } from "../../../tests/helpers/distribute-tick-world.ts"
 
 describe("회신이 없는 인계와 넘긴 수", () => {
   test("보낸 뒤 30분 동안 회신이 없으면 같은 인계를 한 번 다시 보내고, 다시 30분 뒤 한 번 알린다", async () => {
@@ -88,6 +88,41 @@ describe("회신이 없는 인계와 넘긴 수", () => {
       ledger(w.a).map((row) => [row.instance, row.item, row.handoff, row.recordedAt]),
       [[B.id, "feat-a", record.id, record.recordedAt]],
     )
+  })
+
+  test("분배를 끈 저장소도 넘김 장부를 잃으면 회신까지 끝난 보낸 기록으로 줄을 다시 만든다", async () => {
+    const w = world()
+    writeFileSync(join(w.a.repo, ".orch", "config.json"), "{}")
+    const sent = await handoff(w.a, "feat-a", "--on", B.environment, "--summary", "사람이 직접 넘긴다.")
+    assert.equal(sent.status, 0, sent.stdout + sent.stderr)
+    await syncB(w)
+    await tick(w.a, 1)
+    const [record] = readRecords(w.a.repo)
+    assert.equal(record.state, "done")
+    rmSync(join(w.a.machine, "distribute"), { recursive: true })
+    await tick(w.a, 2)
+    await tick(w.a, 3)
+    assert.deepEqual(
+      ledger(w.a).map((row) => [row.instance, row.item, row.handoff]),
+      [[B.id, "feat-a", record.id]],
+    )
+    assert.match((await status(w.a)).stdout, /^DISTRIBUTE env-b 1\/2$/m)
+  })
+
+  test("처음 적은 시각이 없는 옛 보낸 기록의 기능도 되돌아오면 넘긴 수에서 뺀다", async () => {
+    const w = world()
+    writeFileSync(join(w.a.repo, ".orch", "config.json"), "{}")
+    const sent = await handoff(w.a, "feat-a", "--on", B.environment, "--summary", "사람이 직접 넘긴다.")
+    assert.equal(sent.status, 0, sent.stdout + sent.stderr)
+    const [{ recordedAt: _, ...old }] = readRecords(w.a.repo)
+    writeFileSync(join(w.a.repo, ".orch", "state", "handoffs", `${old.id}.json`), JSON.stringify({ ...old, updatedAt: "2026-12-01T00:00:00.000Z" }))
+    rmSync(join(w.a.machine, "distribute"), { recursive: true })
+    await syncB(w)
+    const back = await handoff(w.b, "issue-7", "--on", A.environment, "--summary", "되돌려 보낸다.")
+    assert.equal(back.status, 0, back.stdout + back.stderr)
+    for (const minute of [1, 2, 3]) await tick(w.a, minute)
+    assert.equal(readRecords(w.a.repo).find((r) => r.id === old.id)?.recordedAt, "2026-12-01T00:00:00.000Z")
+    assert.match((await status(w.a)).stdout, /^DISTRIBUTE env-b 0\/2$/m)
   })
 
   test("루프가 죽어 남은 예약은 10분 뒤 인계 기록이 없으면 지운다", async () => {

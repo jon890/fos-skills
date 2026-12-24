@@ -294,7 +294,10 @@ function relayActive(repo: string): boolean {
   const list = records(repo) ?? []
   if (list.some((r) => (r.role === "receive" && !r.pullDoneAt) || (r.role === "send" && (r.state !== "done" || (r.pullRequestedAt !== undefined && !r.pullSettledAt))))) return true
   const key = repoKey(repo)
-  if (openRows(readLedger()).some((row) => row.repo === key)) return true
+  const ledger = readLedger()
+  if (openRows(ledger).some((row) => row.repo === key)) return true
+  // 장부를 잃었으면 회신까지 끝난 보낸 기록만 있어도 이 틱의 rebuildLedger 가 줄을 다시 만든다
+  if (list.some((r) => r.role === "send" && r.state !== "preparing" && r.issue) && !ledgerSynced(repo, ledger)) return true
   return distributePlan(repo).state === "on"
 }
 
