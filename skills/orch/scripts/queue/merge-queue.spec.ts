@@ -690,6 +690,9 @@ describe("merge_queue 기본 흐름", () => {
     assert.equal(r.code, 1, both(r))
     has(r.stdout, "STOP 1 큐를 걸 때 HEAD 를 읽지 못했다(git ls-remote 종료 코드 128, PR 조회 실패). 그 뒤 올라온 커밋을 가려낼 수 없어 머지하지 않는다")
     lacks(r.stdout, "1 MERGED")
+    // 상주 루프가 앞 커밋의 리뷰로 다시 걸지 않게 적는다
+    const hold = JSON.parse(readFileSync(join(c.tmp, ".orch", "state", "unread-holds.json"), "utf8")) as Record<string, Json>
+    assert.deepEqual([hold["1"].checked, hold["1"].head], ["", "abc"])
   })
 
   test("--read-head 는 PR번호:40자리 SHA 만 받는다", async (t) => {

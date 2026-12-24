@@ -411,8 +411,8 @@ async function startPr(stepContext: StepContext, state: StepState, n: string, sn
   const p = state.p
   // 넘긴 PR 은 상주 루프가 판정한 HEAD 일 때만 머지한다. 그 뒤 push 된 커밋은 판정을 거치지 않았다(steps/join.ts)
   if (state.expectHead !== null && p.ph !== state.expectHead) {
-    noteHandedUnread(state, state.expectHead)
-    throw new NotReady(`HEAD(${p.ph.slice(0, 8)}) 가 넘길 때 판정한 HEAD(${state.expectHead.slice(0, 8)}) 와 다르다`)
+    const unread = noteHandedUnread(state, state.expectHead) ? ". 읽지 않은 커밋이 있다" : ""
+    throw new NotReady(`HEAD(${p.ph.slice(0, 8)}) 가 넘길 때 판정한 HEAD(${state.expectHead.slice(0, 8)}) 와 다르다${unread}`)
   }
   checkReadHead(state)
   if (freshHead === p.ph) await waitCarriedChecks(stepContext, state)

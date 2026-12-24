@@ -10,7 +10,7 @@ import type { StepContext, StepState } from "./model.ts"
 import { UnreadCommits } from "./model.ts"
 import { field, followedBaseMerge } from "./pr.ts"
 import type { GatePr } from "./pr.ts"
-import { git, out, stop } from "./runtime.ts"
+import { git, out } from "./runtime.ts"
 
 // 보류 글에 제목까지 적는 커밋의 수와 제목 길이
 const LISTED = 5
@@ -100,7 +100,7 @@ export function checkReadHead(state: StepState): void {
   const { n, ph } = state.p
   if (state.expectHead !== null) return
   const failed = state.unreadableHeads.get(n)
-  if (failed !== undefined) stop(`${n} 큐를 걸 때 HEAD 를 읽지 못했다(${failed}). 그 뒤 올라온 커밋을 가려낼 수 없어 머지하지 않는다`)
+  if (failed !== undefined) throw new UnreadCommits(`${n} 큐를 걸 때 HEAD 를 읽지 못했다(${failed}). 그 뒤 올라온 커밋을 가려낼 수 없어 머지하지 않는다`, "", ph)
   const read = state.readHeads.get(n)
   if (read === undefined) state.readHeads.set(n, ph)
   if (read === undefined || read === ph) return
@@ -122,12 +122,14 @@ export function recordUnread(state: StepState, n: string, unread: UnreadCommits)
   }
 }
 
-// 넘겨받은 PR 의 HEAD 가 넘길 때 판정한 HEAD(expectHead)와 다르다. 큐는 받지 않고 돌려보내므로, 읽지 않은 커밋이 섞였는지 여기서 보고 적는다
-export function noteHandedUnread(state: StepState, judged: string): void {
+// 넘겨받은 PR 의 HEAD 가 넘길 때 판정한 HEAD(expectHead)와 다르다. 큐는 받지 않고 돌려보내므로, 읽지 않은 커밋이 섞였는지 여기서 보고 적는다. 섞였으면 true 다
+export function noteHandedUnread(state: StepState, judged: string): boolean {
   try {
     refuseUnread(state, "넘긴 뒤", judged, headOf(state, state.p.ph))
+    return false
   } catch (e) {
     if (!(e instanceof UnreadCommits)) throw e
     recordUnread(state, state.p.n, e)
+    return true
   }
 }

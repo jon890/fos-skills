@@ -8,9 +8,9 @@ export const STORED = {
 }
 
 export type UnreadHold = {
-  // 큐가 처음 확인한 HEAD(40자리 SHA). 이 커밋까지는 확인했다
+  // 큐가 처음 확인한 HEAD(40자리 SHA). 이 커밋까지는 확인했다. 큐를 걸 때 HEAD 를 읽지 못해 보류했으면 빈 글이다
   checked: string
-  // 보류할 때의 PR HEAD(40자리 SHA). checked 뒤에 읽지 않은 커밋이 있다
+  // 보류할 때의 PR HEAD(40자리 SHA). checked 뒤에 읽지 않은 커밋이 있거나, 있는지 알 수 없다
   head: string
   // 보류한 시각(ISO 8601 UTC)
   at: string

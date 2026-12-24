@@ -149,6 +149,22 @@ describe("직접 건 머지 큐의 넘김", () => {
     }
   })
 
+  test("도는 큐가 --read-head 를 받았어도 준비된 PR 을 넘긴다. 확인한 HEAD 가 지금 HEAD 와 다른 PR 은 넘기지 않는다", async (t) => {
+    const [head, old] = ["b".repeat(40), "c".repeat(40)]
+    const state = { "1": { ...waiting(1), headRefOid: head }, "2": pr(2, { headRefOid: head }), _remote_head: head }
+    const host = [...ARGS, "--read-head", `1:${head}`, "1"]
+    const c = setup(t)
+    const r = await c.meet(state, host, [[...ARGS, "2"]])
+    assert.deepEqual(r.codes, [0, 0], r.out + r.err)
+    assert.deepEqual(r.merged, [2, 1], r.out + r.err)
+
+    const moved = setup(t)
+    const refused = await moved.meet(state, host, [[...ARGS, "--read-head", `2:${old}`, "2"]])
+    assert.equal(refused.merged[0], 1, refused.out + refused.err)
+    assert.doesNotMatch(refused.out, /JOIN-WAIT 2/)
+    assert.match(refused.out, /처음 확인한 HEAD\(cccccccc\) 가 bbbbbbbb 로 바뀌었다/)
+  })
+
   test("두 호출이 동시에 넘겨도 PR 마다 한 번씩만 머지하고, 같은 PR 을 또 걸면 거절한다", async (t) => {
     const c = setup(t)
     const r = await c.meet(
