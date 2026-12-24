@@ -6,7 +6,8 @@
 //   RESTART          Task 가 ready 인데 마지막 dispatch 가 failed 이고 그 터미널이 열려 있지 않다(재부팅)
 //   줄 아래 들여 쓴 줄의 명령을 부른다. RESTART 는 같은 워크트리에서 앞 세션을 이어 가는 `orch worker resume --dispatch <id>` 이고,
 //   resume 이 거절하는 구조화 worker 와 claude, codex 밖의 에이전트면 그 까닭과 먼저 할 일 한 줄(--json 은 note 칸) 뒤에 새 worker 를 띄우는 `orch worker launch --task <Task>` 다.
-//   그 Task 의 띄우기 이력이 없으면 --task 가 거절되므로 같은 워크트리에 새 Task 로 띄우는 `orch worker launch --worktree <워크트리>` 다. 명령은 lib/worker/sessions.ts 가 정한다.
+//   그 Task 의 띄우기 이력이 없으면 --task 가 거절되므로 같은 워크트리에 새 Task 로 띄우는 `orch worker launch --worktree <워크트리>` 다.
+//   워크트리 폴더가 없으면 되살리는 `git worktree add -f` 를 앞줄에 낸다. 명령은 lib/worker/sessions.ts 가 정한다.
 //   LIMITED 는 다음 제공자로 다시 띄우는 `orch worker relaunch --dispatch <id>` 다. 사용자가 이미 계정을 바꿨으면 LIMITED 에도 resume 을 쓸 수 있다(claude, codex 만).
 //   --json 은 limited, restartable 목록으로 낸다
 // apply 는 모든 Run 과 현재 화면을 다시 읽고 worker-start --terminal --worktree 로 새 Task/dispatch 를 만든다.

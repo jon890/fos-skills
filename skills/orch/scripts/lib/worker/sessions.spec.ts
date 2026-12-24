@@ -61,13 +61,14 @@ describe("사용 한도 화면", () => {
 })
 
 describe("다시 띄울 worker 의 명령", () => {
-  // Task 가 ready 이고 마지막 dispatch ctx_f 가 failed 인 저장소에서 찾은 것. shown 은 worker-show 의 worker 칸이고 null 이면 조회가 실패한다. history 가 false 면 띄우기 이력이 없다
+  // Task 가 ready 이고 마지막 dispatch ctx_f 가 failed 인 저장소에서 찾은 것. shown 은 worker-show 의 worker 칸이고 null 이면 조회가 실패한다. history 가 false 면 띄우기 이력이 없고, folder 가 false 면 워크트리 폴더가 지워졌다
   async function restart(
     t: { after(fn: () => void): void },
     agent: string,
     shown: Record<string, unknown> | null,
     specs = ["feat.md"],
     history = true,
+    folder = true,
   ): Promise<{ found: Stuck[]; repo: string; worktree: string; shows: number }> {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "sessions-restart-")))
     t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -101,6 +102,7 @@ describe("다시 띄울 worker 의 명령", () => {
       () =>
         withGitHub(memoryOf({ state: { prs: {} } }), async () => {
           if (history) recordHistory(repo, { dispatch: "ctx_f", task: "task_r", run: "run_a", worktree, at: "2026-12-01T00:00:00Z" } as LaunchHistory)
+          if (!folder) rmSync(worktree, { recursive: true })
           found = (await discoverAll(repo)).restartable
           return 0
         }),
@@ -138,6 +140,16 @@ describe("다시 띄울 worker 의 명령", () => {
     assert.ok(found[0].commands[0].endsWith(` worker launch --spec ${join(repo, ".orch", "specs", "feat.md")} --worktree ${worktree} --run run_a`), found[0].commands[0])
     assert.match(found[0].note ?? "", /띄우기 이력이 없어 .*`orca orchestration task-update --id task_r --status failed --result cancelled`/)
   })
+
+  for (const history of [true, false]) {
+    test(`워크트리 폴더가 지워졌으면 원래 경로에 되살리는 명령을 앞에 낸다(띄우기 이력 ${history ? "있음" : "없음"})`, async (t) => {
+      const { found, repo, worktree } = await restart(t, "grok", { agentTerminalHandle: "term_gone", startOptions: { agent: "grok" } }, ["feat.md"], history, false)
+      assert.equal(found[0].commands.length, 2)
+      assert.equal(found[0].commands[0], `git -C ${repo} worktree add -f ${worktree} feat/old`)
+      assert.match(found[0].commands[1], history ? / worker launch .* --task task_r / : / worker launch .* --worktree /)
+      assert.match(found[0].note ?? "", /폴더가 없어 원래 경로에 되살린/)
+    })
+  }
 
   test("지시서를 하나로 정하지 못하면 자리만 남긴다", async (t) => {
     const { found } = await restart(t, "grok", { agentTerminalHandle: "term_gone", startOptions: { agent: "grok" } }, ["a.md", "b.md"])
