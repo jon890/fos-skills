@@ -1,6 +1,7 @@
 # fos-skills
 
 작업과 검사 방법은 [기여 안내](docs/contributing.md)를 따른다.
+용어집은 [docs/glossary.md](docs/glossary.md) 하나다. 루트에 `GLOSSARY.md` 를 만들지 않는다.
 
 ## Code Review Rules
 

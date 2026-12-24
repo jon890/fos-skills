@@ -1,6 +1,6 @@
 # orch: GitHub 포트 기술 설계
 
-스펙은 [spec.md](spec.md), 용어는 루트 [`GLOSSARY.md`](../../../../GLOSSARY.md), 장기 결정은 [ADR-046](../../../adr/046-github-port-boundary.md) 이다.
+스펙은 [spec.md](spec.md), 용어는 [`docs/glossary.md`](../../../glossary.md), 장기 결정은 [ADR-046](../../../adr/046-github-port-boundary.md) 이다.
 gh 응답 캐시와 호출 예산의 기본값은 `skills/orch/scripts/lib/github/gh-budget.ts` 가 그대로 소유한다.
 
 ## 요구사항 연결

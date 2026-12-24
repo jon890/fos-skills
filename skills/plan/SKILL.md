@@ -56,7 +56,7 @@ node "$SKILL_DIR/scripts/check_feature.ts" "$SPEC" --design "$DESIGN"
 
 [task 작성 규칙](references/task-create.md)을 따르고 [index](templates/index.json), [phase](templates/phase.md), [인수 검증 계획](templates/verification-plan.md) 양식을 실제 값으로 바꾼다.
 
-이번 PR 이 바꾸는 전역 문서와 ADR 만 갱신하고, 기능 설계가 소유한 내용을 전역 문서에 다시 적지 않는다.
+이번 PR 이 바꾸는 공통 문서([바뀐 사실과 맞출 문서](../spec/references/project-docs.md#바뀐-사실과-맞출-문서))와 ADR 만 갱신하고, 기능 설계가 소유한 내용을 전역 문서에 다시 적지 않는다.
 도메인 규칙이 바뀌면 도메인 문서와 출력 계약 수정, 규칙별 확인 사례를 작업에 넣는다([문서 소유권의 「단계별 책임」](../spec/references/document-ownership.md#단계별-책임)).
 장기 결정이 있으면 ADR 과 현재 원본의 갱신, 확인 사례를 같은 PR 의 작업으로 묶는다([결정 기록의 단계별 책임](../spec/references/document-ownership.md#결정-기록의-단계별-책임)).
 
