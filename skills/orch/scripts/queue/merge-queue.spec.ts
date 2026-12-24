@@ -593,17 +593,23 @@ describe("merge_queue 기본 흐름", () => {
     assert.equal(count(c.log(), "pulls.merge 1 "), 1)
   })
 
-  test("HEAD 변경은 새 HEAD 의 CI 를 기다려 다시 판정한다", async (t) => {
+  test("검사 중 새 커밋이 더해지면 정리 전에도 다시 판정하지 않는다", async (t) => {
     const c = setup(t)
     const change = c.command("새 HEAD 에서 체크 시작", () => {
       if ((c.state()["1"] as Json).headRefOid === "abc") {
         changePr(c, { headRefOid: "new", appear: { left: 12, checks: [check("ci")] }, statusCheckRollup: [] })
       }
     })
-    const r = await c.runQueue({ "1": pr({ statusCheckRollup: [check("ci")] }), _remote_head: "new" }, ["--required-check", "ci", `1:${change}`])
-    assert.equal(r.code, 0, both(r))
-    has(r.stdout, "1 MERGED")
-    has(c.log(), '"matchHead":"new"')
+    const r = await c.runQueue({ "1": pr({ statusCheckRollup: [check("ci")] }), _remote_head: "new", _log_rows: ["new1234 고침", "new1233 다음: 실패한 체크"] }, [
+      "--required-check",
+      "ci",
+      `1:${change}`,
+    ])
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, "STOP 1 검사 중 HEAD 가 바뀌었다 checked=abc now=new. 더해진 커밋 2개: new1234 고침, new1233 다음:실패한 체크. 새 커밋을 읽고 `orch queue merge 1` 로 다시 건다\n")
+    has(r.stdout, "QUEUE-HELD 1")
+    lacks(r.stdout, "보류 사유를 다시 판정한다")
+    lacks(c.log(), "pulls.merge")
   })
 
   test("해소되지 않은 스레드는 한 번만 재판정하고 계속 도는 새 CI 는 한도에서 보류한다", async (t) => {

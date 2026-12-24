@@ -46,8 +46,13 @@ function setup(t: TestContext) {
   const contractGit = conflictGit(model, join(tmp, "contract-index"))
   const ok = { code: 0, stdout: "", stderr: "", timedOut: false }
   // 계약 합치기 명령이 도는 동안 일어나는 일
-  const during: { resolve: () => void } = { resolve: () => {} }
+  // move 는 PR 2 의 머지 전 명령(2:MOVE)이 도는 동안 일어나는 일이다
+  const during: { resolve: () => void; move: () => void; fetch: () => void } = { resolve: () => {}, move: () => {}, fetch: () => {} }
+  // 미해결 스레드 수를 묻는 명령(THREADS)의 답
+  const threads: { count: (env: NodeJS.ProcessEnv) => number } = { count: () => 0 }
   const bash = shell({
+    [MOVE]: () => during.move(),
+    [THREADS]: (env) => ({ ...ok, stdout: `${threads.count(env)}\n` }),
     [RESOLVE]: (_env, cwd) => {
       assert.ok(cwd)
       during.resolve()
@@ -66,6 +71,7 @@ function setup(t: TestContext) {
     log,
     hooks,
     during,
+    threads,
     committers,
     merged: () => log().includes("pulls.merge 1 "),
     worktreeCount: () =>
@@ -99,7 +105,7 @@ function setup(t: TestContext) {
       write(files, "moved", other)
       git(["push", "-q", "origin", "HEAD:main"], other)
     },
-    runQueue: (args: string[]) =>
+    runQueue: (args: string[], after: string[] = []) =>
       withPidTable(
         {
           signal(pid, sig) {
@@ -109,7 +115,7 @@ function setup(t: TestContext) {
         },
         () =>
           queueIn(
-            ["--repo", repo, "--threads-cmd", "echo 0", "--no-sweep", ...args, "1"],
+            ["--repo", repo, "--threads-cmd", "echo 0", "--no-sweep", ...args, "1", ...after],
             env,
             {
               bash,
@@ -138,6 +144,7 @@ function setup(t: TestContext) {
                   )
                 }
                 const result = contractGit(argv, opts)
+                if (args.join(" ") === "fetch -q origin") during.fetch()
                 // GitHub 가 push 된 PR HEAD 를 다음 조회에 되돌려 준다.
                 if (result.code === 0 && args.includes("push") && args.includes("--no-verify")) {
                   const fresh = state()
@@ -156,6 +163,8 @@ function setup(t: TestContext) {
 }
 
 type Ctx = ReturnType<typeof setup>
+const MOVE = "move-head"
+const THREADS = "count-threads"
 const RESOLVE = "printf 'version: 3\\n' > contracts/a.yaml && git add contracts/a.yaml"
 
 function both(r: Done): string {
@@ -765,6 +774,104 @@ describe("merge_queue 검사 중 들어온 기준 브랜치 합치기", () => {
     assert.equal(r.code, 1, both(r))
     has(r.stdout, `STOP 1 검사 중 HEAD 가 바뀌었다 checked=${old.slice(0, 8)} now=${pushed.slice(0, 8)}`)
     lacks(r.stdout, "검사를 이어 간다")
+    assert.equal(c.merged(), false)
+  })
+
+  // 2026-12 의 사고 그대로다. STOP 을 낸 PR 을 정리 전 재판정이 새 HEAD 로 머지했다
+  for (const [who, committer, merge, subject] of [
+    ["고침 커밋을 push", "t@x", false, "fix"],
+    ["기준 브랜치를 로컬에서 합쳐 push", "t@x", true, "Merge"],
+  ] as const) {
+    test(`검사하는 동안 worker 가 ${who}하면 정리 전 재판정도 머지하지 않고 새 커밋을 적어 보류한 채 끝낸다`, async (t) => {
+      const c = setup(t)
+      c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+      const old = (c.state()["1"] as Json).headRefOid as string
+      const pushed = baseMerge(c, committer, merge)
+      moveHeadOnce(c, pushed)
+      const r = await c.runQueue([])
+      assert.equal(r.code, 1, both(r))
+      has(r.stdout, `STOP 1 검사 중 HEAD 가 바뀌었다 checked=${old.slice(0, 8)} now=${pushed.slice(0, 8)}`)
+      has(r.stdout, `${pushed.slice(0, 7)} ${subject}`)
+      has(r.stdout, "새 커밋을 읽고 `orch queue merge 1` 로 다시 건다")
+      has(r.stdout, "QUEUE-HELD 1")
+      lacks(r.stdout, "1 MERGED")
+      lacks(r.stdout, "보류 사유를 다시 판정한다")
+      assert.equal(c.merged(), false)
+    })
+  }
+
+  // 미해결 스레드로 뺀 PR 은 정리 전에 다시 판정한다. 첫 조회 뒤 HEAD 를 옮기고 스레드를 푼다
+  for (const [who, committer, merge, merges] of [
+    ["worker 가 새 커밋을 올렸으면 머지하지 않는다", "t@x", false, false],
+    ["GitHub 가 기준 브랜치만 합쳤으면 머지한다", "noreply@github.com", true, true],
+  ] as const) {
+    test(`미해결 스레드로 뺀 PR 을 다시 판정할 때 그 사이 ${who}`, async (t) => {
+      const c = setup(t)
+      c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+      const old = (c.state()["1"] as Json).headRefOid as string
+      const next = baseMerge(c, committer, merge)
+      c.git(["push", "-q", "origin", "main:refs/heads/feat-2"])
+      const state = c.state()
+      c.writeState({ ...state, "2": { ...(state["1"] as Json), url: "https://git.example.com/owner/repo/pull/2", headRefName: "feat-2", headRefOid: c.git(["rev-parse", "main"]) } })
+      let unresolved = true
+      c.threads.count = (env) => (env.PR === "1" && unresolved ? 1 : 0)
+      c.during.move = () => {
+        unresolved = false
+        c.git(["push", "-q", "origin", `${next}:refs/heads/feat`])
+        patchPr(c, { headRefOid: next })
+      }
+      const r = await c.runQueue(["--threads-cmd", THREADS], [`2:${MOVE}`])
+      has(r.stdout, "STOP 1 미해결 리뷰 스레드 1 개")
+      has(r.stdout, "보류 사유를 다시 판정한다")
+      assert.equal(r.code, merges ? 0 : 1, both(r))
+      assert.equal(c.merged(), merges)
+      if (!merges) has(r.stdout, `STOP 1 처음 확인한 뒤 HEAD 가 바뀌었다 checked=${old.slice(0, 8)} now=${next.slice(0, 8)}`)
+    })
+  }
+
+  test("update-branch 를 부른 뒤 worker 의 커밋이 함께 올라왔으면 머지하지 않는다", async (t) => {
+    const c = setup(t)
+    c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+    const merged = baseMerge(c, "noreply@github.com")
+    c.git(["checkout", "-q", "feat"])
+    c.git(["commit", "-q", "--allow-empty", "-m", "late fix"])
+    const next = c.git(["rev-parse", "HEAD"])
+    c.git(["checkout", "-q", "main"])
+    c.git(["push", "-q", "origin", `${next}:refs/heads/feat`])
+    patchPr(c, { after_update_head: next, after_update: [CI], statusCheckRollup: [CI] }, 1)
+    const r = await c.runQueue(["--required", "CI", "--require-up-to-date"])
+    assert.equal(r.code, 1, both(r))
+    has(c.log(), "pulls.updateBranch")
+    has(r.stdout, `STOP 1 기준 브랜치를 합치는 동안 HEAD 가 바뀌었다 checked=${merged.slice(0, 8)} now=${next.slice(0, 8)}`)
+    has(r.stdout, `더해진 커밋 1개: ${next.slice(0, 7)} late fix`)
+    assert.equal(c.merged(), false)
+  })
+  test("원격 브랜치를 지우기 전에 새 커밋이 올라왔으면 지우지 않고 그 커밋을 낸다", async (t) => {
+    const c = setup(t)
+    c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+    const next = baseMerge(c, "t@x", false)
+    // 머지한 바로 뒤의 일이다. after-merge 는 삭제 뒤에 나므로 삭제 앞에서 도는 fetch 를 쓴다
+    c.during.fetch = () => {
+      if (c.merged()) c.git(["push", "-q", "origin", `${next}:refs/heads/feat`])
+    }
+    const r = await c.runQueue([])
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, "1 MERGED")
+    has(r.stdout, `경고: 1 머지한 뒤 커밋 1개(${next.slice(0, 7)} fix)가 올라와 원격 브랜치 feat 를 지우지 않았다. 커밋을 읽고 필요한 고침이면 새 PR 로 연다`)
+    assert.equal(c.git(["rev-parse", "refs/heads/feat"], c.origin), next)
+  })
+
+  test("큐를 걸 때 읽은 HEAD 뒤에 차례가 오기 전 worker 가 커밋을 올렸으면 머지하지 않는다", async (t) => {
+    const c = setup(t)
+    c.branches({ "c.txt": "c\n" }, { "d.txt": "d\n" })
+    const old = (c.state()["1"] as Json).headRefOid as string
+    c.git(["push", "-q", "origin", `${old}:refs/pull/1/head`])
+    const next = baseMerge(c, "t@x", false)
+    c.git(["push", "-q", "origin", `${next}:refs/heads/feat`])
+    patchPr(c, { headRefOid: next })
+    const r = await c.runQueue([])
+    assert.equal(r.code, 1, both(r))
+    has(r.stdout, `STOP 1 처음 확인한 뒤 HEAD 가 바뀌었다 checked=${old.slice(0, 8)} now=${next.slice(0, 8)}. 더해진 커밋 1개: ${next.slice(0, 7)} fix`)
     assert.equal(c.merged(), false)
   })
 })

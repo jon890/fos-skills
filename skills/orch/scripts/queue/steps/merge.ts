@@ -8,6 +8,7 @@ import { fire } from "../../lib/coordinator/events.ts"
 import { clearHookUpdateLimit } from "../../lib/queue/hook-update-limit.ts"
 import { apiTarget, GhRateLimit, isOwnPr, ownAuthors, withGhRateLimitErrors } from "../../lib/github/gh.ts"
 import { github } from "../../lib/github/port.ts"
+import { lateCommits, lateText } from "../../lib/cloud/late-commits.ts"
 import { reviewCapAckLine } from "../../lib/review/review-bot.ts"
 import { clearVerificationHold } from "../../lib/verification/holds.ts"
 import { withVerificationLock } from "../../lib/verification/store.ts"
@@ -35,6 +36,7 @@ import { blockUntilMoved, docsOnly, overlapFiles, overlapsDeferred, prFiles } fr
 import { dropPending, notePending, rebasePending } from "./pending.ts"
 import { eventContext, field, gatePr, githubBaseMerge, prEnv, prInput, turn } from "./pr.ts"
 import type { GatePr } from "./pr.ts"
+import { checkReadHead, refuseUnread, unreadCommits } from "./read-head.ts"
 import { restBasedOn } from "./rest.ts"
 import type { Seen } from "./rest.ts"
 import { DEFAULT_MAX_WAIT, waitReview } from "./review.ts"
@@ -257,7 +259,7 @@ async function rereadPr(stepContext: StepContext, state: StepState, seen: Pr, re
   const now = await gatePr(stepContext, state, seen.n)
   if (now.state !== "OPEN" || now.headRefOid === seen.ph) return now
   const ours = now.headRefOid === seen.pushedHead || (resume.followed < REJUDGE_LIMIT && githubBaseMerge(state, now))
-  if (!ours) stop(`${seen.n} GitHub API 한도가 풀리기를 기다리는 동안 HEAD 가 바뀌었다 checked=${seen.ph.slice(0, 8)} now=${now.headRefOid.slice(0, 8)}`)
+  if (!ours) throw unreadCommits(state, "GitHub API 한도가 풀리기를 기다리는 동안", seen.ph, now)
   resume.freshHead = now.headRefOid
   state.followHead(seen.n, now.headRefOid)
   resume.followed += 1
@@ -405,6 +407,7 @@ async function startPr(stepContext: StepContext, state: StepState, n: string, sn
   if (state.expectHead !== null && p.ph !== state.expectHead) {
     throw new NotReady(`HEAD(${p.ph.slice(0, 8)}) 가 넘길 때 판정한 HEAD(${state.expectHead.slice(0, 8)}) 와 다르다`)
   }
+  checkReadHead(state)
   if (freshHead === p.ph) await waitCarriedChecks(stepContext, state)
   await refuseMergeHold(stepContext, state, "start")
   return "open"
@@ -530,13 +533,13 @@ export async function readyToMerge(stepContext: StepContext, state: StepState, p
 
 // 검사 중 HEAD 가 바뀌었다. 새 커밋이 모두 GitHub 가 만든 기준 브랜치 합치기(머지 큐나 상주 루프 최신화의 update-branch,
 // 다른 맥의 루프 포함)면 새 HEAD 를 검사 대상으로 삼고 돌아온다. 새 CI 가 붙기를 기다리고 before-merge 도 새 HEAD 에서 다시 낸다.
-// worker 나 사람의 push 가 섞였거나, REJUDGE_LIMIT 번 넘게 이어 갔으면 지금처럼 HeadChanged 로 보류한다.
+// worker 나 사람의 push 가 섞였으면 UnreadCommits 로 보류하고 다시 판정하지 않는다. 앞 커밋으로 되돌렸거나 REJUDGE_LIMIT 번 넘게 이어 갔으면 HeadChanged 로 보류해 정리 전에 한 번 더 본다.
 // 앞지르기 시도(quick)는 새 CI 를 기다리지 않으므로 아직 준비되지 않은 것으로 보고 제 차례에 다시 본다
 async function followBaseMerge(stepContext: StepContext, state: StepState, error: HeadChanged): Promise<void> {
   const p = state.p
-  if (p.followed >= REJUDGE_LIMIT) throw error
   const current = await gatePr(stepContext, state, p.n)
-  if (current.state !== "OPEN" || current.headRefOid === p.ph || !githubBaseMerge(state, current)) throw error
+  if (current.state !== "OPEN" || current.headRefOid === p.ph) throw error
+  if (refuseUnread(state, "검사 중", p.ph, current) !== "base" || p.followed >= REJUDGE_LIMIT) throw error
   if (state.mode === "quick") throw new NotReady(`GitHub 가 기준 브랜치를 합친 새 HEAD(${current.headRefOid.slice(0, 8)}) 의 체크를 기다려야 한다`)
   log(`${p.n} GitHub 가 기준 브랜치를 합친 HEAD ${current.headRefOid.slice(0, 8)} 에서 검사를 이어 간다(검사하던 HEAD ${p.ph.slice(0, 8)})`)
   p.ph = current.headRefOid
@@ -789,5 +792,16 @@ export function deleteBranch(stepContext: StepContext, state: StepState, retarge
   else if (waited) out(`경고: ${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 기다리는 동안 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
   else log(`${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 머지한 뒤 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
   git("fetch", "-q", "--prune", "origin")
+  if (!deleted) tellLateCommits(state)
   return { retargeted, deleted }
+}
+
+// 머지한 HEAD 뒤에 올라온 커밋 때문에 원격 브랜치를 지우지 않았으면 그 커밋과 할 일을 낸다.
+// Run 메시지는 상주 루프가 한 번 보낸다(loop/steps/merged.ts 의 「머지 뒤 커밋」)
+function tellLateCommits(state: StepState): void {
+  const p = state.p
+  const tip = git("rev-parse", "-q", "--verify", `refs/remotes/origin/${p.branch}`).stdout.trim()
+  if (!/^[0-9a-f]{40}$/.test(tip) || tip === p.ph) return
+  const late = lateCommits(state.repoDir, p.ph, tip, [`refs/remotes/origin/${p.base}`])
+  if (late.ok && late.commits.length > 0) out(`경고: ${p.n} 머지한 뒤 ${lateText(late.commits)}가 올라와 원격 브랜치 ${p.branch} 를 지우지 않았다. 커밋을 읽고 필요한 고침이면 새 PR 로 연다`)
 }

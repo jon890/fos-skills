@@ -46,7 +46,7 @@ export const MERGE: HelpDoc = {
 export const RUN: HelpDoc = {
   command: "orch queue run",
   purpose:
-    "PR 을 순서대로 머지한다. 마무리는 걸지 않는다(보통은 `orch queue merge`). 조건에 못 미친 PR 은 빼고 다음으로 간다. GitHub API 한도에 걸리면 빼지 않고 API-WAIT 줄의 시각까지 기다린 뒤 그 PR 을 처음부터 다시 판정한다(before-merge 와 머지 전 명령도 다시 돈다). 3번 기다려도 거절되면 뺀다.",
+    "PR 을 순서대로 머지한다. 마무리는 걸지 않는다(보통은 `orch queue merge`). 조건에 못 미친 PR 은 빼고 다음으로 간다. 건 뒤 새 커밋이 올라온 PR 도 머지하지 않고 뺀다. 그 커밋을 읽고 다시 건다. GitHub API 한도에 걸리면 빼지 않고 API-WAIT 줄의 시각까지 기다린 뒤 그 PR 을 처음부터 다시 판정한다(before-merge 와 머지 전 명령도 다시 돈다). 3번 기다려도 거절되면 뺀다.",
   args: "[옵션] PR[:머지 전 명령]...",
   options: [
     ["--repo", "저장소 경로(기본 .)"],
@@ -214,6 +214,8 @@ export const MERGE_NEXT: NextRule[] = [
   [/^QUEUE-CLAIM-FAIL/, "아무것도 걸지 않았다. 같은 명령을 다시 건다"],
   [/^QUEUE-CHECK-FAILED/, "`ps` 가 되는지 확인하고 같은 명령을 다시 건다"],
   [/^시작 준비 GitHub API 한도/, "아무것도 머지하지 않았다. 한도가 풀린 뒤 같은 명령을 다시 건다"],
+  // 커밋 제목이 아래 규칙에 맞을 수 있어 먼저 본다. 할 일은 줄에 이미 있다
+  [/^STOP \d+ [^.]*HEAD 가 바뀌었다 checked=.*새 커밋을 읽고/, ""],
   [/^STOP (\d+) GitHub API 한도로 /, (m) => `한도가 풀린 뒤 PR 상태를 \`gh pr view ${m[1]}\` 로 확인하고, 열려 있으면 그 PR 만 다시 건다`],
   [/^CONFLICT (\d+) /, (m) => `worker 가 base 를 합치게 하고(\`orch queue conflicts\`) 푼 뒤 \`orch queue merge ${m[1]}\``],
   [/^SKIP (\d+) 묶음의 앞 PR (\d+) /, (m) => `#${m[2]} 를 고친 뒤 원래 묶음에서 머지되지 않은 PR 을 모두 같은 순서로 주고 \`--chain\` 도 그 PR 들로 다시 주어 \`orch queue merge\` 를 건다`],

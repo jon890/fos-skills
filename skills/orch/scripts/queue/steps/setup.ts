@@ -22,6 +22,7 @@ import { orderQueueMigrations } from "./migrations.ts"
 import type { QueueEvent, StepContext, StepResult } from "./model.ts"
 import { COPY_NAME, DOCS_ONLY_NOTE, QUEUE_EVENTS, Stop, Usage } from "./model.ts"
 import type { StepState } from "./model.ts"
+import { noteQueuedHeads } from "./read-head.ts"
 import { git, isDigits, isDir, log } from "./runtime.ts"
 
 export async function setup(stepContext: StepContext, state: StepState): Promise<StepResult<{ kind: "ready" } | { kind: "joined"; entry: JoinEntry } | { kind: "error"; error: Usage | ConfigError }>> {
@@ -31,6 +32,7 @@ export async function setup(stepContext: StepContext, state: StepState): Promise
   }
   try {
     setupImpl(stepContext, state)
+    noteQueuedHeads(state)
     const joined = await lockQueue(stepContext, state)
     if (joined) return { kind: "joined", entry: joined, changes: changes() }
     await orderMigrations(stepContext, state)

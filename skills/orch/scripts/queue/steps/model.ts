@@ -34,6 +34,9 @@ export class Stop extends Error {}
 
 export class HeadChanged extends Stop {}
 
+// 처음 확인한 HEAD 뒤에 worker 나 사람의 커밋이 섞였다. 아무도 읽지 않은 커밋이라 이 큐는 다시 판정하지 않는다(steps/read-head.ts)
+export class UnreadCommits extends Stop {}
+
 // 필수 체크를 기다리다 넘지 못한 보류(실패, 대기 초과, 나타나지 않음). 다른 보류 이유와 한 번에 내려고 이유(reason)를 따로 둔다.
 // 메시지는 `<PR> <이유>` 다. 머지 큐는 이것을 잡아 스레드, 충돌, 통합 테스트 기록의 이유를 함께 모아 STOP 한다(steps/gate.ts)
 export class CheckStop extends Stop {
@@ -281,8 +284,12 @@ export class StepState {
     this.o = opts
   }
 
+  // PR 마다 처음 확인한 HEAD. 큐를 걸 때나 처음 판정할 때 적고, 기준 브랜치만 합친 새 HEAD 로만 옮긴다(steps/read-head.ts)
+  readHeads = new Map<string, string>()
+
   // 기준 브랜치만 합친 새 HEAD 를 적는다. 앞 독립 검증을 이어 쓰는 PR 이면 이 HEAD 의 CI 를 꼭 기다린다
   followHead(n: string, head: string): void {
+    this.readHeads.set(n, head)
     if (this.carrying.has(n)) this.carryHeads.add(head)
   }
 
