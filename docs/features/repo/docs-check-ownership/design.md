@@ -129,7 +129,7 @@
 ### fos-skills 첫 적용
 
 - `.claude/plan-overlay.md` 가 없어 새로 만든다. 값은 「ADR 색인 생성: 한다」 하나다. 「ADR 폴더」 와 「ADR 대체 배치」 는 기본값(`docs/adr`, `superseded/` 폴더)이다.
-- `superseded` 인 [ADR-001](../../../adr/superseded/001-plugin-from-repo-root.md), [ADR-002](../../../adr/superseded/002-plugin-version-is-commit-sha.md) 가 `docs/adr` 바로 아래에 있다. 이 저장소 규칙(adr-rules 「대체와 이동」, 사용자 결정 2026-10-24)대로 `docs/adr/superseded/` 로 옮기고 가리키는 상대 링크(7곳, `git grep`)를 고친다.
+- `superseded` 인 `001-plugin-from-repo-root.md`(`git show 330dbf4:docs/adr/superseded/001-plugin-from-repo-root.md`), [ADR-002](../../../adr/superseded/002-plugin-version-is-commit-sha.md) 가 `docs/adr` 바로 아래에 있다. 이 저장소 규칙(adr-rules 「대체와 이동」, 사용자 결정 2026-10-24)대로 `docs/adr/superseded/` 로 옮기고 가리키는 상대 링크(7곳, `git grep`)를 고친다.
 - 저장소 전체를 검사해 나온 위반(계획서 밖 링크 없는 `ADR-NNN` 30여 곳 등)을 같은 PR 의 별도 커밋에서 고친다. 이 저장소가 첫 사용처라 전체가 0 이어야 생성과 검사를 함께 검증한다(스펙 DECISION15).
 - 그다음 `write-index` 로 `docs/adr/INDEX.md` 를 두 표로 다시 만든다.
 
@@ -196,7 +196,7 @@ CI 는 지금 `node --test` 를 폴더 목록으로 돈다(`.github/workflows/ci
 | DECISION9 | 테스트 의존 | `adr-docs.spec.ts` 는 Node 내장 모듈만 쓰고 testkit 을 import 하지 않는다 | 작성자 | plan 은 팀으로 내보내는 스킬이다([node-runtime 설계 「공통 testkit」](../node-runtime/design.md#공통-testkit)) |
 | DECISION10 | 생성 색인과 adr-parallel 형식 | 생성을 켠 저장소는 생성 형식이 원본이고, adr-parallel 의 세 열 형식은 생성을 켜지 않은 저장소에 남긴다 | 작성자 | 스펙 DECISION4 가 열 넷을 정했다. 생성 저장소에서 「한 줄만 더한다」 는 `write-index` 가 대신한다 |
 | DECISION11 | fos-skills 의 대체된 ADR 둘 | `docs/adr/superseded/` 로 옮긴다 | 작성자 | 이 저장소 규칙(adr-rules 「대체와 이동」, 사용자 결정 2026-10-24)이 이미 정했다. 「폴더 없음」 으로 바꾸면 그 결정을 뒤집는다 |
-| DECISION12 | 결정 기록 | fos-skills 에 새 ADR 하나(engineering-process): 문서 링크·ADR 검사는 plan 번들 검사기 하나가 소유하고 작성 단계에서 돈다. CI 사본을 두지 않는다 | 작성자 | 독립 검토 지적. [ADR-024](../../../adr/024-decision-record-classification.md) 는 이 저장소 ADR 이 절차 결정을 담는다고 정했고, 기각한 대안(CI 사본, 저장소 스크립트 유지)이 있다(adr-rules 「남길 조건」) |
+| DECISION12 | 결정 기록 | fos-skills 에 새 ADR 하나(engineering-process): 문서 링크·ADR 검사는 plan 번들 검사기 하나가 소유하고 작성 단계에서 돈다. CI 사본을 두지 않는다 | 작성자 | 독립 검토 지적. 당시 결정 기록 기준(`git show 330dbf4:docs/adr/024-decision-record-classification.md`)은 이 저장소 ADR 이 절차 결정을 담는다고 정했고, 기각한 대안(CI 사본, 저장소 스크립트 유지)이 있다(adr-rules 「남길 조건」) |
 
 ## 결정 기록 연결
 

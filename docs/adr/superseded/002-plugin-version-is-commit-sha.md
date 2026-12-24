@@ -27,4 +27,4 @@
   - 감당할 것: `claude plugin validate --strict` 를 쓰지 못한다. 검증은 `--json` 출력에서 오류가 없고 경고가 버전 경고 하나뿐인지를 본다.
   - 감당할 것: 설치한 쪽은 main 의 모든 커밋을 받는다. 특정 시점에 고정하려면 마켓플레이스를 등록할 때 ref 를 지정해야 한다.
   - 감당할 것: `~/.claude/scripts/` 와 `~/.claude/rules/` 의 개인 링크는 로컬 체크아웃을 가리키므로 체크아웃의 현재 내용을 바로 읽는다. 설치본과 체크아웃의 내용이 push 전까지 다를 수 있다.
-- **적용 범위**: 갱신과 개발 중 확인의 순서는 [플러그인 설치와 갱신 흐름](../../features/repo/plugin-install/flow.md) 이 소유한다. 배치 결정은 [ADR-001](001-plugin-from-repo-root.md) 이 소유한다.
+- **적용 범위**: 갱신과 개발 중 확인의 순서는 [플러그인 설치와 갱신 흐름](../../features/repo/plugin-install/flow.md) 이 소유한다. 배치 결정은 [코드 구조](../../code-architecture.md#이렇게-나눈-이유)가 소유한다.

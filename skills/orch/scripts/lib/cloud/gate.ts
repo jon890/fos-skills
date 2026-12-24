@@ -1,4 +1,5 @@
 // 클라우드 세션에서 시작해도 되는지 판단한다. 켜짐, 저장소 허용, 계정 한도, 맥 전체 동시 수, 앞서 시작한 세션의 시작 확인을 본다.
+// 저장소의 클라우드 일을 맡아 도는 상주 루프(cloudKeeper)와, 메인 저장소의 목록에 함께 보일 다른 저장소의 기록(coveredClouds, untrackedClouds)도 여기서 찾는다.
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「설정」, 「기록과 상태」.
 //
 // 맥 전체 수  머신 폴더 cloud/active/ 에 클라우드 작업이 있는 orch 루트를 한 파일씩 적고, 그 루트의 기록을 읽어 센다.
@@ -6,7 +7,7 @@
 //             적는 일과 루프가 맞추는 일은 cloud/launch.lock 안에서 한다. 루트가 없어진 줄은 세는 쪽이 잠금 없이도 지운다. 머신 폴더를 지우면 루프가 다시 적을 때까지 그 저장소를 세지 못한다.
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { repoAllowed } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
@@ -16,7 +17,8 @@ import { managedClaudeAccount, readAccountList, type ClaudeAccount } from "../ac
 import { expandArgs, optionValue } from "../args.ts"
 import { ConfigError } from "../config.ts"
 import { handlerFile } from "../coordinator/events.ts"
-import { resolveRepoArg } from "../coordinator/main-coordinator.ts"
+import { loopStatus, registeredRuns } from "../coordinator/loop.ts"
+import { coveredRepos, findMain, registeredCheckouts, resolveRepoArg } from "../coordinator/main-coordinator.ts"
 import { loadMachinePolicy, repoIdentity } from "../distribution/multi-mac-policy.ts"
 import { locked } from "../flock.ts"
 import { real } from "../fs.ts"
@@ -28,7 +30,7 @@ import { orchDir } from "../paths.ts"
 import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { startPhase, unconfirmed } from "./confirm.ts"
 import { memoryNote, recallLimits, rememberLimits } from "./limit-memory.ts"
-import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX, type CloudRecord } from "./records.ts"
+import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX, unfinished, type CloudRecord } from "./records.ts"
 
 export { cloudEnabled } from "./records.ts"
 
@@ -101,7 +103,8 @@ export function cloudAccount(): Verdict<{ account: CloudAccount }> {
   }
 }
 
-const REFRESH_HINT = "Orca 창 아래의 사용량 메뉴를 한 번 열면 다시 읽는다"
+// 메뉴를 여는 것만으로는 읽지 않는다. 화면에 다른 컴퓨터의 작업이 떠 있으면 메뉴는 그 컴퓨터의 값만 보인다(2026-12-24 확인)
+const REFRESH_HINT = "다시 읽으려면 Orca 창 아래의 사용량 메뉴를 열고, 컴퓨터가 이 맥이 아니면 이 맥을 고른 뒤, Claude 줄을 펼친다"
 
 // 정해 둔 계정의 한도. 5시간 한도와 그 모델의 주간 한도를 다 썼거나, 전체나 그 모델의 주간 사용량이 기준을 넘었거나, 읽지 못하면 거절한다.
 // 이 계정은 맥이 쓰는 활성 계정이 아닐 때가 많아 하루 안에 읽은 마지막 값까지 쓴다.
@@ -206,6 +209,121 @@ export async function syncActive(repo: string): Promise<void> {
     if (!wrong()) return
     if (existsSync(lineOf(root))) rmSync(lineOf(root), { force: true })
     else noteActive(repo)
+  })
+}
+
+// ---- 맡은 루프 ----
+
+// 상주 루프가 살아 있고 Run 이 있는지. Run 이 없는 루프는 대기 목록을 처리하지 않는다(loop/steps/launch-queue.ts 의 checkLaunchQueue)
+function servingLoop(repo: string, now: number): { ok: true } | { ok: false; dead: string | null } {
+  const loop = loopStatus(repo, now)
+  if (!loop.alive) return { ok: false, dead: loop.reason }
+  return registeredRuns(repo).length > 0 || loop.state.run ? { ok: true } : { ok: false, dead: null }
+}
+
+// 클라우드 일을 맡은 쪽.
+//   own      자기 루프나 자기 메인이 있다. idle 은 그 루프가 지금 돌지 않는 이유이고, 돌면 null 이다. 자기 메인이 있으면 루프가 멈춰도 다른 메인이 맡지 않는다
+//   main     함께 맡은 메인 가운데 repo 의 루프가 맡는다
+//   none     맡을 루프가 없다
+//   unknown  읽지 못해 정하지 못했다
+export type CloudKeeper = { kind: "own"; idle: string | null } | { kind: "main"; repo: string } | { kind: "none" | "unknown"; reason: string }
+
+// 이 저장소의 클라우드 작업을 시작하고 추적할 루프를 고른다. 대기열, 추적, 띄우기, 목록이 모두 이 함수로 정한다.
+// 요청을 받을 메인(findReceivingMain)과 달리 루프가 살아 있는 메인만 후보다. 루프가 죽은 메인을 고르면 아무도 시작하지 않는다.
+// 어느 루프가 불러도 답이 같아야 한 루프만 맡는다. 그래서 부른 쪽을 보지 않고, Orca 저장소 목록의 차례와 루프 상태 파일만 본다.
+// ORCH_DIR 이 있으면 요청이 그 폴더의 대기 목록에 들어가 맡은 메인의 루프가 보지 않으므로 자기 루프만 본다
+export function cloudKeeper(repo: string, now = Date.now()): CloudKeeper {
+  const own = servingLoop(repo, now)
+  if (own.ok) return { kind: "own", idle: null }
+  const reason = own.dead === null ? "이 저장소의 상주 루프에 Run 이 없어 대기 목록을 처리하지 않는다" : `이 저장소의 상주 루프가 돌지 않는다(${own.dead})`
+  if (process.env.ORCH_DIR) return { kind: "none", reason }
+  const main = findMain(repo)
+  if (main.kind === "main") return { kind: "own", idle: reason }
+  const unknown = (error: string): CloudKeeper => ({ kind: "unknown", reason: `${reason}. 이 저장소를 맡은 메인을 확인하지 못했다: ${error}` })
+  if (main.kind === "unknown") return unknown(main.error)
+  const listed = registeredCheckouts()
+  if (!listed.ok) return unknown(listed.error)
+  const target = real(repo)
+  const idle: string[] = []
+  for (const via of listed.repos) {
+    if (via === target || !coveredRepos(via).includes(target)) continue
+    const loop = servingLoop(via, now)
+    if (loop.ok) return { kind: "main", repo: via }
+    idle.push(loop.dead === null ? `${basename(via)}: Run 없음` : `${basename(via)}: ${loop.dead}`)
+  }
+  return { kind: "none", reason: idle.length ? `${reason}. 이 저장소를 맡은 메인의 상주 루프도 돌지 않는다(${idle.join(", ")})` : reason }
+}
+
+// 이 저장소의 대기 목록과 클라우드 작업을 맡아 도는 상주 루프가 있는지
+export function cloudLoop(repo: string, now = Date.now()): Verdict {
+  const keeper = cloudKeeper(repo, now)
+  if (keeper.kind === "main" || (keeper.kind === "own" && keeper.idle === null)) return { ok: true }
+  return { ok: false, reason: keeper.kind === "own" ? keeper.idle! : keeper.reason }
+}
+
+// ---- 다른 저장소의 기록 ----
+
+// 한 저장소의 기록. 읽지 못했으면 rows 는 비고 error 가 이유다. tag 는 그 작업의 목록 줄 끝에 붙이는 저장소 표시다.
+// 끝나지 않은 작업인데 맡아 도는 루프가 없으면 시작도 추적도 멈춰 있으므로 표시에 적는다
+export type CloudsOf = { repo: string; tag: (row: CloudRecord) => string; rows: CloudRecord[]; error: string | null }
+
+// 이 셸의 ORCH_DIR 은 부른 저장소의 것이다. 다른 저장소의 기록과 루프는 기본 자리에서 읽는다
+function atDefaultRoot<T>(action: () => T): T {
+  const saved = process.env.ORCH_DIR
+  delete process.env.ORCH_DIR
+  try {
+    return action()
+  } finally {
+    if (saved !== undefined) process.env.ORCH_DIR = saved
+  }
+}
+
+function cloudsOf(repo: string): CloudsOf {
+  const place = { repo, tag: (_row: CloudRecord) => ` [저장소 ${basename(repo)}]` }
+  try {
+    const rows = cloudRecords(repo)
+    const keeper = rows.some(unfinished) ? cloudKeeper(repo) : null
+    const lost = keeper?.kind === "unknown" ? ", 맡은 상주 루프를 확인하지 못함" : keeper?.kind === "none" || (keeper?.kind === "own" && keeper.idle) ? ", 맡은 상주 루프 없음" : ""
+    return { ...place, tag: (row) => ` [저장소 ${basename(repo)}${unfinished(row) ? lost : ""}]`, rows, error: null }
+  } catch (error) {
+    return { ...place, rows: [], error: (error as Error).message }
+  }
+}
+
+const othersOf = (repo: string): string[] => [...new Set(coveredRepos(repo))].filter((other) => other !== real(repo))
+
+// 이 저장소의 메인이 함께 맡은 저장소(설정 pipeline.main_repos)의 기록
+export function coveredClouds(repo: string): CloudsOf[] {
+  const others = othersOf(repo)
+  return atDefaultRoot(() => others.map((other) => cloudsOf(other)))
+}
+
+// 담당에서 뺀 저장소처럼, 끝나지 않은 작업이 있는데 맡아 도는 루프가 없는 다른 저장소의 기록. 동시 수에 계속 세이므로 사람이 볼 수 있어야 한다.
+// PR 이 열린 작업은 맥 전체 자리에 없어 Orca 에 등록된 저장소도 본다. error 는 그 목록을 읽지 못한 이유다. 그때는 맥 전체 자리에 적힌 저장소만 본다
+export function untrackedClouds(repo: string): { places: CloudsOf[]; error: string | null } {
+  const known = new Set([real(repo), ...othersOf(repo)])
+  return atDefaultRoot(() => {
+    const listed = registeredCheckouts()
+    const found = [...activeRoots().flatMap((root) => (basename(root) === ".orch" ? [real(dirname(root))] : [])), ...(listed.ok ? listed.repos : [])]
+    const places = [...new Set(found)]
+      .filter((other) => !known.has(other))
+      .map((other) => cloudsOf(other))
+      .map((place) => ({ ...place, rows: place.rows.filter(unfinished) }))
+      .filter((place) => place.error !== null || (place.rows.length > 0 && !cloudLoop(place.repo).ok))
+    return { places, error: listed.ok ? null : listed.error }
+  })
+}
+
+// 맥 전체 자리에 적힌 orch 루트. 읽지 못한 줄은 뺀다
+function activeRoots(): string[] {
+  if (!existsSync(activeDir())) return []
+  return readdirSync(activeDir()).flatMap((name) => {
+    try {
+      const { root } = JSON.parse(readFileSync(join(activeDir(), name), "utf8")) as { root?: unknown }
+      return typeof root === "string" && existsSync(root) ? [root] : []
+    } catch {
+      return []
+    }
   })
 }
 

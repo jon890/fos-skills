@@ -5,7 +5,7 @@
 
 - 스펙: [spec.md](spec.md)
 - 기술 설계: [design.md](design.md)
-- 결정 기록: [ADR-039](../../../adr/039-board-item-per-feature.md)
+- 결정 기록(확인 당시): `git show 330dbf4:docs/adr/039-board-item-per-feature.md`
 - 검증 커밋: `b0a371f6da784ce2877164b50bd71d4e0b65cfef` (main, 구현 PR 664, 670, 663 과 버그 묶음 PR 659 가 모두 들어 있다)
 - 환경: macOS, Node 24.22.1, 임시 저장소와 임시 보드 파일, 가짜 `gh`·`orca`, 가짜 사건 명령. 이 저장소의 실제 보드와 열린 PR 은 건드리지 않았다.
 - 범위 밖: 보드 단계 정리 PR 672(R46)
@@ -52,7 +52,7 @@
 
 | 규칙 | 문서 | 코드와 테스트 | 판정 |
 | --- | --- | --- | --- |
-| 보드 항목의 뜻이 「worker 하나의 일」 에서 「기능 하나의 진행」 으로 바뀐다. 기능이 아닌 일은 지금 뜻 그대로 | [ADR-039](../../../adr/039-board-item-per-feature.md) 결정 줄과 보드 안내 「기능 항목」 에 있다 | 기능이 아닌 일은 마일스톤 규칙 그대로다(`board-sync.spec.ts`, `finish-pr.spec.ts` 의 기존 테스트 통과) | 통과(문서 어긋남 1 참조) |
+| 보드 항목의 뜻이 「worker 하나의 일」 에서 「기능 하나의 진행」 으로 바뀐다. 기능이 아닌 일은 지금 뜻 그대로 | 당시 결정 기록(`git show 330dbf4:docs/adr/039-board-item-per-feature.md`)의 결정 줄과 보드 안내 「기능 항목」 에 있다 | 기능이 아닌 일은 마일스톤 규칙 그대로다(`board-sync.spec.ts`, `finish-pr.spec.ts` 의 기존 테스트 통과) | 통과(문서 어긋남 1 참조) |
 
 ## 독립 검토
 

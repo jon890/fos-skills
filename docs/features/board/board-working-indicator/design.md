@@ -17,7 +17,7 @@
 
 - Orca가 워커 활동과 터미널을 소유하고, orch가 질문과 큐 차례를 읽는 계약을 소유한다. 워커 조회 경계인 `readBoardWorkers`에서 활동과 터미널 관련 값만 추려 넘긴다. 큐의 현재 차례는 기존 `readBoardMergeQueue`가 넘긴다. [워커 목록 판독](../../../../skills/orch/scripts/lib/board-queries/board-worker-list.ts)의 `isLiveWorker`, `boardWorkers`, `readBoardWorkers`, [큐 조회](../../../../skills/orch/scripts/lib/board-queries/board-merge-queue.ts)의 `readView`, `readBoardMergeQueue`
 - 보드는 저장된 연결과 최신 활동을 합쳐 화면 모델을 만든다. `modules/work-board`에는 항목과 줄에 활동을 붙이는 순수 규칙을 두고, `extensions/work-board`에는 조회 일정, 그리기, Orca 전환 호출을 둔다. 현재 `itemView`는 `stepRows`와 `workerRowsFor`를 사용하므로 그 직전에 활동을 계산하고 접힌 보기와 펼친 보기에서 같은 결과를 읽는다. [공유 단계 자료](../../../../modules/work-board/item.ts)의 `adoptsAskStage`, `stepSource`, [현재 항목 렌더링](../../../../extensions/work-board/hooks/register.js)의 `itemView`
-- `board.json`의 워커 줄 상태는 배정의 수명을 나타낸다. 현재 활동은 화면의 메모리에 둔다. 배정과 종료는 [워커 줄 계약](../../../adr/033-board-item-worker-rows.md)과 [보드 데이터](../../../data-schema.md#보드-항목의-worker-줄)를 따른다.
+- `board.json`의 워커 줄 상태는 배정의 수명을 나타낸다. 현재 활동은 화면의 메모리에 둔다. 배정과 종료는 [워커 줄 계약](../board-item-workers/design.md#인터페이스와-데이터)과 [보드 데이터](../../../data-schema.md#보드-항목의-worker-줄)를 따른다.
 
 ## 인터페이스와 데이터
 

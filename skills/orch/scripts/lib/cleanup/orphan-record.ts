@@ -1,40 +1,24 @@
 // 주인 없는 대상의 판정 기록. 처음 주인이 없어진 시각, 알린 시각, 지울 예정 시각을 둔다.
 // 규칙은 docs/features/orch/orphan-cleanup/design.md 의 "기록" 이 갖는다.
-//   orphans.json          대상(워크트리 실경로나 `branch:<이름>`)마다 한 항목
+//   orphans.json          대상마다 한 항목. 형식은 orphans.schema.ts 가 정의한다
 //   orphans.lock          루프와 수동 정리가 동시에 쓰지 않게 하는 잠금
 //   orphan-history.jsonl  지운 것과, 지울 예정이었다가 주인이 생기거나 바뀐 것
 
 import { appendFileSync, mkdirSync } from "node:fs"
 import { dirname } from "node:path"
-import { isObject } from "../../core/json.ts"
 import { acquireLock, releaseLock } from "../coordinator/events.ts"
 import { savedText, saveText } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
 import type { Verdict } from "./orphan-judge.ts"
+import { parseOrphans, type Entries, type Entry, type OrphanInfo, type Orphans } from "./orphans.schema.ts"
 
 // 처음 주인이 없어진 때부터 알리고 지울 때까지의 시간
 export const GRACE_MS = 24 * 60 * 60 * 1000
 // 확인 간격이 이보다 길면 루프가 멈췄던 것으로 보고, 다시 돈 뒤 이 시간이 지나기 전에는 지울 예정으로 적지 않는다
 export const STALL_MS = 60 * 60 * 1000
 
-export type Info = { path: string | null; branch: string; tip: string; ahead: number | null; dirty: number | null; lastCommitAt: string | null; kept: string[]; lost: string[] }
-
 // 판정할 대상 하나. cleanup/steps/orphan-collect.ts 의 Target 에서 뽑는다
-export type Judged = Info & { key: string; verdict: Verdict; fingerprint: string }
-
-export type Entry = Partial<Info> & {
-  verdict: Verdict["kind"]
-  reasons: string[]
-  first_seen?: string
-  // 모름이 아닌 마지막 확인 시각
-  checked_at?: string
-  resumed_at?: string
-  fingerprint?: string
-  notified_at?: string
-  would_delete_at?: string
-}
-
-export type Entries = Record<string, Entry>
+export type Judged = OrphanInfo & { key: string; verdict: Verdict; fingerprint: string }
 
 export type History = { at: string; event: "owner" | "changed" | "discarded"; key: string; branch: string; tip: string; reason: string; path?: string | null; ignored?: string[] }
 
@@ -88,13 +72,12 @@ export function updateEntries(before: Entries, targets: readonly Judged[], now: 
 export function loadEntries(repo: string): Entries {
   const text = savedText(stateFile(repo, "orphans.json"))
   if (text === null) return {}
-  const data: unknown = JSON.parse(text)
-  if (!isObject(data) || !isObject(data.entries)) throw new Error("주인 없는 대상 기록(orphans.json)의 형식이 다르다")
-  return data.entries as Entries
+  return parseOrphans(JSON.parse(text)).entries
 }
 
 export function saveEntries(repo: string, entries: Entries): void {
-  saveText(stateFile(repo, "orphans.json"), `${JSON.stringify({ entries }, null, 2)}\n`)
+  const data: Orphans = { entries }
+  saveText(stateFile(repo, "orphans.json"), `${JSON.stringify(data, null, 2)}\n`)
 }
 
 export function appendHistory(repo: string, rows: readonly History[]): void {

@@ -1,4 +1,4 @@
-// 릴리스에 든 PR 의 보드 항목에서 [release] 단계를 끝낸다(lib/board/milestones.ts, ADR-018).
+// 릴리스에 든 PR 의 보드 항목에서 [release] 단계를 끝낸다(lib/board/milestones.ts).
 //
 // 코어는 릴리스가 무엇인지 정하지 않는다. 언제 이 명령을 부를지는 저장소가 정한다(오버레이의 절차나 after-deploy 같은 이벤트 핸들러).
 //

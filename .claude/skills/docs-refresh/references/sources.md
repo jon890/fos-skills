@@ -43,7 +43,8 @@
 | `docs/code-architecture.md` 「orch 코어와 핸들러」 의 `scripts/lib/` 폴더 표 | `skills/orch/scripts/lib/` 의 폴더 목록 | 의미 |
 | `docs/code-architecture.md` 「import 범위」, 「orch 의 import 방향」 | `scripts/team-export/exported-imports.spec.ts`, `skills/orch/tests/structure/core-boundary.spec.ts` | 의미 |
 | `docs/data-schema.md` 「공통 필드와 이벤트별 필드」 | `skills/orch/scripts/lib/coordinator/events.ts` 머리 주석 | 의미 |
-| `docs/data-schema.md` 「orch 루트에 더하는 파일」 | `skills/orch/scripts/lib/paths.ts` 의 `NAMES` 와 파일을 쓰는 코드 | 경로는 자동(`checkPaths`), 내용은 의미 |
+| `docs/data-schema.md` 「저장 파일 목차」 | 코드 옆 `*.schema.ts` 의 `STORED`. 목차는 `node scripts/docs/render-schema-index.ts` 가 만들고 직접 고치지 않는다 | 자동(`scripts/repo-checks/stored-schemas.spec.ts`) |
+| `docs/data-schema.md` 「orch 루트에 더하는 파일」 | `skills/orch/scripts/lib/paths.ts` 의 `NAMES` 와 파일을 쓰는 코드. 아직 옮기지 않은 형식의 옛 표다. 내용이 틀리면 표를 고치지 않고 schema 파일로 옮긴다 | 경로는 자동(`checkPaths`), 내용은 의미 |
 
 ## 스킬과 보드 README
 

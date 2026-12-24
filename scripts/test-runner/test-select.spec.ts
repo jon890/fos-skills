@@ -400,6 +400,7 @@ describe("폴더를 훑는 검사 선택", () => {
   ]
   const skillDocs = "scripts/release/check-skill-docs.spec.ts"
   const manifest = "scripts/repo-checks/plugin-manifest.spec.ts"
+  const schemas = "scripts/repo-checks/stored-schemas.spec.ts"
   const repoWide = [
     { changed: "scripts/new.py", expected: [runtime] },
     { changed: "docs/tool.sh", expected: [runtime] },
@@ -408,11 +409,12 @@ describe("폴더를 훑는 검사 선택", () => {
     { changed: "skills/browser/browser-driver/README.md", expected: [skillDocs] },
     { changed: "extensions/work-board/CHANGELOG.md", expected: [skillDocs] },
     { changed: "skills/new/SKILL.md", expected: [skillDocs, manifest] },
+    { changed: "skills/orch/scripts/loop/steps/new.schema.ts", expected: [runtime, schemas] },
     { changed: "skills/plan/references/guide.md", expected: [] },
   ]
   for (const { changed, expected } of repoWide) {
-    test(`저장소를 훑는 실행 정책, 스킬 문서, 매니페스트 검사: ${changed}`, () => {
-      const available = [skillDocs, manifest, runtime]
+    test(`저장소를 훑는 실행 정책, 스킬 문서, 매니페스트, 저장 형식 검사: ${changed}`, () => {
+      const available = [skillDocs, manifest, runtime, schemas]
       const s = select({ changes: { changed: [changed], deleted: [] }, known: [...available, changed], tests: available, read: () => "" })
       assert.deepEqual(s.directTests, expected)
     })
@@ -503,7 +505,7 @@ describe("실행 중에 명령을 찾는 테스트 선택", () => {
   })
 
   test("관계없는 문서나 명령을 바꾸면 실행 중에 다른 명령을 부르는 검사를 고르지 않는다", () => {
-    for (const file of ["docs/adr/050-adaptive-routing-snapshot.md", "skills/orch/scripts/doctor/install-cli.ts", "skills/plan/scripts/plan.ts", "skills/orch/scripts/queue/gate.spec.ts"]) {
+    for (const file of ["docs/adr/051-verification-record-source.md", "skills/orch/scripts/doctor/install-cli.ts", "skills/plan/scripts/plan.ts", "skills/orch/scripts/queue/gate.spec.ts"]) {
       assert.deepEqual(pick([file]).tests, [], file)
     }
   })

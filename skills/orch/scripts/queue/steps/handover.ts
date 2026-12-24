@@ -1,7 +1,7 @@
 // 직접 건 머지 큐가 같은 저장소의 도는 큐를 만났을 때, 잠금을 기다리는 동안 그 큐에 PR 을 넘기는 쪽이다.
 // 받는 쪽과 넘김 파일의 형식은 steps/join.ts, 머지 조건은 steps/select.ts 의 overtakeJoins 가 소유한다. 여기서는 머지 조건을 정하지 않는다.
 //
-// 왜: 저장소의 큐 잠금은 하나라, 앞 큐의 PR 이 CI 를 기다리는 동안 따로 건 준비된 PR 이 모두 막혔다(ADR-020 의 「도는 큐에 넘긴 PR」 예외).
+// 왜: 저장소의 큐 잠금은 하나라, 앞 큐의 PR 이 CI 를 기다리는 동안 따로 건 준비된 PR 이 모두 막혔다(docs/features/merge/merge-readiness/flow.md 의 「도는 큐에 PR 을 넘기는 이유」).
 //
 // 순서(steps/setup.ts 의 lockQueue 가 1초마다 부른다):
 //   1. 큐는 잠금을 기다리기 전에 제 넘김 폴더에 소개 파일 queue.json 을 쓴다: { pid, identity, run, terms }.
