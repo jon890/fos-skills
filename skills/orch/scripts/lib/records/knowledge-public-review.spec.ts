@@ -419,3 +419,14 @@ test("고칠 쪽이 지금 없으면 같은 주제의 기존 문서를 고친다
     [[docPath("codex-리뷰"), "change"]],
   )
 })
+
+test("확인 담당자가 고친 본문이 있는 문서의 후보는 원래 근거 링크 때문에 닫지 않는다", () => {
+  const source = "https://example.com/docs/certificates-for-localhost/ 공식 문서"
+  updateStore(repo, (s) => {
+    registerRequest(s, { number: 7, payload: payload([cand("a", { topic: "로컬 인증서", facts: [{ date: "2026-12-16", fact: "공개 기관이 내주지 않는다", source }] })]), excluded: {} })
+    // 옛 버전에서 고쳐 PR 까지 연 묶음은 이 칸을 갖고 있다
+    Object.values(s.bundles)[0].overrides = { [docPath("로컬-인증서")]: renderDoc({ topic: "로컬 인증서", verified: "2026-12-16", context: ["공개 기관이 내주지 않는다"], evidence: [LINK] }) }
+  })
+  draftAll(ctx(), { ok: true, commit: BASE, branch: "main", files: [] }, [])
+  assert.equal(readStore(repo).candidates[`${sender}\0a`].result, null)
+})
