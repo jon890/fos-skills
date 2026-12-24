@@ -499,10 +499,14 @@ it("worker 의 워크트리가 지워졌어도 지워진 폴더 대신 띄우기
     main_guard: { version: 1, main: "main", caller_repo: repo, target_repo: repo },
   })
   settings({ worktree: `repo-id::${gone}` })
-  for (const verb of ["continue", "resume"]) {
-    const done = await cli(["worker", verb, "--repo", repo, "--dispatch", "old"])
-    assert.equal(done.code, 1, done.stderr + done.stdout)
-    assert.match(done.stderr, /NOT-MAIN main=main caller=other/, verb)
+  // 둘째는 git 등록이 지워지고 빈 폴더만 남은 워크트리다
+  for (const husk of [false, true]) {
+    if (husk) mkdirSync(gone)
+    for (const verb of ["continue", "resume"]) {
+      const done = await cli(["worker", verb, "--repo", repo, "--dispatch", "old"])
+      assert.equal(done.code, 1, done.stderr + done.stdout)
+      assert.match(done.stderr, /NOT-MAIN main=main caller=other/, `${verb} ${husk}`)
+    }
   }
   // 띄우기 기록이 없는 저장소에서는 어느 저장소의 worker 인지 모른다
   assert.equal(dispatchRepo(root, "old"), null)
