@@ -56,6 +56,7 @@ describe("직접 띄우는지", () => {
       'export * from "node:child_process"',
       'import 가, { spawn } from "node:child_process"',
       'import type from "node:child_process"',
+      'import * as 가 from "node:child_process"',
     ]
     for (const source of sources) assert.deepEqual(directReasons(source), ["node:child_process"], source)
     assert.deepEqual(directReasons('import {\n  run, // 가짜\n  runProcess,\n} from "../lib/proc.ts"'), ["proc.ts runProcess"])

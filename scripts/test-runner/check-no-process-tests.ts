@@ -88,7 +88,7 @@ export function importsOf(source: string): Import[] {
     const before = source.slice(last, lit.start)
     last = lit.end
     const dynamic = /\b(?:import|require)\s*\(\s*$/.test(before)
-    const named = /(?:^|[\n;])\s*(import|export)\s+((?:type\s+)?(?:[^\s,{}*'"`;()]+\s*,?\s*)?(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})?)\s*from\s*$/.exec(before)
+    const named = /(?:^|[\n;])\s*(import|export)\s+((?:type\s+)?(?:[^\s,{}*'"`;()]+\s*,?\s*)?(?:\*(?:\s*as\s+[^\s,{}*'"`;()]+)?|\{[^}]*\})?)\s*from\s*$/.exec(before)
     const bare = /(?:^|[\n;])\s*import\s*$/.test(before)
     if (dynamic || bare) out.push({ clause: null, from: lit.value, dynamic })
     // `export type { X } from` 은 타입만 넘긴다
