@@ -181,7 +181,8 @@ async function merge(id: string, number = 51, branch = "feat/a") {
   world.run(() => linkCloudPr(world.repo, id, { number, branch, before: "feat/a" }))
   assert.ok(hasFeaturePr(row(id), String(number)), "머지 마무리(finish-pr)도 이 연결로 기능 항목의 PR 을 찾는다")
   const moved = JSON.parse(JSON.stringify(rows()).replaceAll(world.repo, syncRepo)) as Record<string, unknown>[]
-  setStates({ [number]: "MERGED" })
+  // 보드 맞추기는 브랜치로 찾은 PR 을 이어받은 worker 줄에도 건다
+  setStates({ [number]: "MERGED", list: [{ number, headRefName: branch, state: "MERGED" }] })
   const got = await sync(moved)
   assert.equal(got.code, 0, got.result.stderr)
   assert.ok(syncFile)
@@ -276,4 +277,44 @@ test("멈춘 구현을 맥에서 이어받아도 단계 줄이 늘지 않고, �
   )
   const { item } = await merge("a")
   assert.deepEqual([item.details.map((one) => one.done), item["merged-pr"]], [[true, false], 51])
+})
+
+test("클라우드가 끝나기 전에 맥 worker 나 PR 이 붙은 항목은 클라우드 줄만 지우고 도는 일로 둔다", () => {
+  const waiting = { id: "a", title: "기다리던 일", status: "wait", branch: "feat/a" }
+  board(waiting)
+  stageItem("id: a")
+  world.run(() => registerBoard(world.repo, join(world.repo, "a.md"), join(world.root, "wt-a"), "a", "feat/a", "ctx_1"))
+  world.run(() => restWaitItem(world.repo, noted!))
+  const left = row("a")
+  assert.deepEqual([left.status, left.feature, left.details.length, left.workers.map((one) => [one.worktree, one.status])], ["doing", PAY, 1, [["wt-a", "working"]]])
+
+  board(waiting)
+  stageItem("id: a")
+  board({ ...row("a"), pr: 60 })
+  world.run(() => restWaitItem(world.repo, noted!))
+  assert.deepEqual([row("a").status, row("a").feature, row("a").pr, row("a").workers], ["doing", PAY, 60, undefined])
+})
+
+test("마지막 차수를 맥에서 이어받아도 같은 단계 줄이 두 번 생기지 않고 머지로 한 번 끝난다", async () => {
+  board()
+  stageItem("new: true", { stages: "implementation 3/3" })
+  world.run(() => registerBoard(world.repo, join(world.repo, "a.md"), join(world.root, "wt-a"), "a", "feat/a", "ctx_1"))
+  const { item } = await merge("a")
+  const implementation = item.details.filter((one) => /기능 implementation/.test(one.text))
+  assert.deepEqual([implementation.length, implementation[0].done, item["merged-pr"]], [1, true, 51])
+  assert.equal(item.details.filter((one) => /기능 verify/.test(one.text)).length, 1)
+})
+
+test("workers 칸이 없는 옛 항목에서도 시작하고, 세션 없이 끝나면 옛 칸 그대로 돌아간다", () => {
+  const plain = () => rows().map(({ stepAt: _stepAt, ...one }) => one)
+  for (const extra of [{}, { worktree: "old-tree", branch: "feat/old", details: ["1. 지난 단계"] }]) {
+    board({ id: "a", title: "옛 일", status: "wait", ...extra })
+    const before = plain()
+    assert.equal(stageItem("id: a"), "a")
+    assert.deepEqual([row("a").status, row("a").workers.length, row("a").worktree], ["doing", 1, "worktree" in extra ? "old-tree" : undefined])
+    world.run(() => restWaitItem(world.repo, noted!))
+    const [now] = plain()
+    if (!("branch" in extra)) delete now.branch
+    assert.deepEqual([now], before)
+  }
 })

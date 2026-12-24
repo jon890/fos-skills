@@ -184,6 +184,8 @@ function restStage(repo: string, waited: WaitBoard, { row, from, to }: StageStar
       if (left.length) next.workers = left
       else delete next.workers
     }
+    // 그 사이 맥의 worker 나 PR 이 붙었으면 이제 그쪽이 도는 일이다. 클라우드 줄만 지운다
+    if (boardWorkerRows(next).length > 0 || next.pr) return mine ? [{ kind: "swap", from: [structuredClone(now)], to: [{ item: next as Item }] }] : []
     const same = (key: string) => (to ? JSON.stringify(now[key] ?? null) === JSON.stringify(to[key]) : key === "status" && now.status === "doing")
     for (const [key, value] of Object.entries(from)) {
       if (!same(key)) continue
