@@ -38,6 +38,10 @@ function resetOf(error: GhRateLimit, cwd: string, now: number): number | undefin
 
 export class LimitWaits {
   private count = 0
+  // 늦게 풀리는 쪽의 시각(ms). 이 전의 거절은 count 로 세지 않는다. 풀릴 때마다 뒤로 밀려도 첫 대기에서 MAX_WAIT_MS 를 넘지 않는다
+  private freeUntil = 0
+  private freeLimit: number | undefined
+  private uncounted = 0
   private readonly stepContext: StepContext
   private readonly state: StepState
   // STOP 줄의 PR 번호. 큐의 시작 준비에서는 `시작 준비` 다
@@ -62,17 +66,32 @@ export class LimitWaits {
     return this.count++
   }
 
-  // 한도가 풀리는 시각까지 기다린다. what 은 거절된 일이다
-  async wait(error: GhRateLimit, what: string): Promise<void> {
+  // REST 와 GraphQL 이 모두 막혀 먼저 풀린다던 쪽만 다시 거절한 것이면, 늦은 쪽이 풀리기 전까지는 포기할 까닭이 없다
+  private isFree(error: GhRateLimit, now: number): boolean {
+    const later = error.laterResetAt
+    if (later !== undefined && later > now) {
+      this.freeLimit ??= now + MAX_WAIT_MS
+      this.freeUntil = Math.max(this.freeUntil, Math.min(later, this.freeLimit))
+    }
+    return now < this.freeUntil && (this.asked || !this.state.limitGaveUp)
+  }
+
+  // 한도가 풀리는 시각까지 기다린다. what 은 거절된 일이다. 대기 횟수로 셌으면 참이다
+  async wait(error: GhRateLimit, what: string): Promise<boolean> {
     const { stepContext, state, n } = this
-    const step = this.spend(what)
     const now = Date.now()
+    const free = this.isFree(error, now)
+    const step = free ? Math.min(this.uncounted++, BACKOFF_SEC.length - 1) : this.spend(what)
     const reset = resetOf(error, state.repoDir, now)
     // 풀린다던 시각이 지나고도 거절됐으면 그 시각만 믿지 않고 더 기다린다
-    const least = now + (reset !== undefined && step === 0 ? 1 : BACKOFF_SEC[step]) * 1000
+    const backoff = now + (reset !== undefined && step === 0 ? 1 : BACKOFF_SEC[step]) * 1000
+    // 늦은 쪽이 풀리면 그쪽으로 읽을 수 있으므로 그보다 오래 자지 않는다
+    const least = free ? Math.min(backoff, this.freeUntil + 1000) : backoff
     const until = Math.min(Math.max(least, (reset ?? 0) + 1000), now + MAX_WAIT_MS)
     const at = clock(until)
-    log(`${API_WAIT} ${n} GitHub API 한도(${error.resource})로 ${what}하지 못했다. ${reset === undefined ? "초기화 시각을 몰라 " : ""}${at} 까지 기다린다(${step + 1}/${LIMIT_WAITS})`)
+    log(
+      `${API_WAIT} ${n} GitHub API 한도(${error.resource})로 ${what}하지 못했다. ${reset === undefined ? "초기화 시각을 몰라 " : ""}${at} 까지 기다린다(${free ? `${clock(this.freeUntil)} 전이라 횟수로 세지 않는다` : `${step + 1}/${LIMIT_WAITS}`})`,
+    )
     // 머지를 요청한 것은 차례 PR 하나다. 뒤 PR 은 아직 판정하지 않았다
     const next = (pr: number) => (this.asked && pr === Number(n) ? "머지 요청은 이미 보냈다. PR 상태를 먼저 확인한다" : "자동 머지를 켰으면 상주 루프가 다시 걸고, 아니면 이 PR 을 직접 다시 건다")
     state.waiting = state.remaining.map((pr) => ({ pr, reason: `GitHub API 한도가 ${at} 에 풀리기를 기다리다 머지 큐가 끝났다. ${next(pr)}` }))
@@ -84,5 +103,6 @@ export class LimitWaits {
     state.waiting = []
     turn(stepContext, state, this.asked ? TURN_PHASES.merge : TURN_PHASES.start)
     log(`${API_RESUME} ${n} ${this.asked ? "머지됐는지 확인한다" : "처음부터 다시 판정한다"}`)
+    return !free
   }
 }

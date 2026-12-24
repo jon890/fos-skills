@@ -62,6 +62,17 @@ test("REST 한도가 막히면 남은 GraphQL 로 읽고, 막힌 동안 REST 를
   assert.equal(readMarks(machineGhDir())[0].until, reset * 1000, "거절한 응답의 머리말에서 초기화 시각을 읽는다")
 })
 
+test("두 번째 한도로 거절되면 헤더를 읽으려고 GraphQL 을 더 부르지 않는다", (t) => {
+  const world = ghRestWorld(t)
+  world.graphql = () => fail("GraphQL: You have exceeded a secondary rate limit.\n")
+  world.run(() => gh(rollup, { cwd: world.repo, cache: false }))
+  assert.equal(world.count("graphql"), 1)
+  assert.deepEqual(
+    world.calls.filter((call) => call[0] === "other").map((call) => call.at(-1)),
+    ["rate_limit"],
+  )
+})
+
 test("둘 다 막혔으면 더 빨리 풀리는 쪽의 시각을 알리고, 그 시각이 지나면 풀린 쪽으로 읽는다", (t) => {
   const world = ghRestWorld(t)
   const [soon, late] = [seconds(10), seconds(40)]
@@ -73,7 +84,7 @@ test("둘 다 막혔으면 더 빨리 풀리는 쪽의 시각을 알리고, 그 
   assert.equal(rateLimitedAt(refused.stderr), soon * 1000)
   assert.throws(
     () => world.run(() => withGhRateLimitErrors(() => gh(state, { cwd: world.repo, cache: false }))),
-    (error: unknown) => error instanceof GhRateLimit && error.resetAt === soon * 1000 && error.resource === "core",
+    (error: unknown) => error instanceof GhRateLimit && error.resetAt === soon * 1000 && error.laterResetAt === late * 1000 && error.resource === "core",
   )
   const original = Date.now
   t.after(() => void (Date.now = original))

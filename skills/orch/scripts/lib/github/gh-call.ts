@@ -38,13 +38,16 @@ export class GhRateLimit extends Error {
   readonly resource: string
   readonly resetAt: number | undefined
   readonly secondary: boolean
+  // REST 와 GraphQL 이 모두 막혔을 때 늦게 풀리는 쪽의 시각(ms). resetAt 은 먼저 풀리는 쪽이다. 한쪽만 막혔거나 모르면 없다
+  readonly laterResetAt: number | undefined
 
-  constructor(host: string, resource: string, resetAt: number | undefined, secondary: boolean) {
+  constructor(host: string, resource: string, resetAt: number | undefined, secondary: boolean, laterResetAt?: number) {
     super("GitHub API 한도 초과")
     this.host = host
     this.resource = resource
     this.resetAt = resetAt
     this.secondary = secondary
+    this.laterResetAt = laterResetAt
   }
 }
 
@@ -135,15 +138,19 @@ export function gh(args: string[], opts: GhOptions = {}): GhResult {
   return limit ? withEarlierReset(graphql, limit) : graphql()
 }
 
-// REST 와 GraphQL 이 모두 한도로 막혔으면 더 빨리 풀리는 쪽의 시각을 알린다. 그때 다시 물으면 풀린 쪽으로 읽는다
+// REST 와 GraphQL 이 모두 한도로 막혔으면 더 빨리 풀리는 쪽의 시각을 알린다. 그때 다시 물으면 풀린 쪽으로 읽는다.
+// 먼저 풀린다던 쪽이 다시 거절할 수 있어 예외에는 늦은 쪽의 시각도 싣는다. 머지 큐가 그 전의 거절을 대기 횟수로 세지 않는다(queue/steps/limit.ts)
 function withEarlierReset(graphql: () => GhResult, rest: { until: number; resource: string }): GhResult {
   try {
     const result = graphql()
     if (result.rateLimitedUntil === undefined || result.rateLimitedUntil <= rest.until) return result
     return { ...result, rateLimitedUntil: rest.until, stderr: `${rateLimitedLine(rest.until)}\n${result.stderr}` }
   } catch (error) {
-    if (!(error instanceof GhRateLimit) || (error.resetAt !== undefined && error.resetAt <= rest.until)) throw error
-    throw new GhRateLimit(error.host, rest.resource, rest.until, error.secondary)
+    if (!(error instanceof GhRateLimit)) throw error
+    const own = error.resetAt
+    if (own === undefined) throw new GhRateLimit(error.host, rest.resource, rest.until, error.secondary)
+    if (own <= rest.until) throw new GhRateLimit(error.host, error.resource, own, error.secondary, rest.until)
+    throw new GhRateLimit(error.host, rest.resource, rest.until, error.secondary, own)
   }
 }
 
@@ -190,7 +197,8 @@ function ghDirect(args: string[], opts: GhOptions): GhResult {
       : (() => {
           const api = apiHostname(host, opts.cwd)
           const probe = (...rest: string[]) => run([ghBin(), "api", "--hostname", api, ...rest], { cwd: opts.cwd, env, timeoutMs: 15_000 }).stdout
-          const resetLookup = (name: string) => rateLimitApiReset(probe("rate_limit"), name, Date.now()) ?? probedReset(name, probe)
+          // 두 번째 한도는 남은 수와 상관없이 걸리고 헤더에 풀리는 시각이 없다. 막힌 동안 더 부르지 않는다
+          const resetLookup = (name: string, secondary: boolean) => rateLimitApiReset(probe("rate_limit"), name, Date.now()) ?? (secondary ? undefined : probedReset(name, probe))
           return { account: accountKey(process.env), machineAccount: machineAccountKey(process.env), host: api, resource, resetLookup }
         })()
   const execute = (all: string[]) => {

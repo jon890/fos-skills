@@ -49,7 +49,7 @@ function get(state: StepState, path: string, read: CallRead): unknown {
     const got = github().repos.rest(repo.host, `repos/${repo.slug}/${path}`, { cwd: state.o.repo, ...read }, false)
     return got.ok ? got.value : null
   } catch (error) {
-    // REST 한도면 GraphQL 로 읽는다. 둘 다 걸리면 GraphQL 쪽의 한도로 기다린다
+    // REST 한도면 GraphQL 로 읽는다. 둘 다 걸리면 먼저 풀리는 쪽의 시각까지 기다린다(lib/github/gh-call.ts 의 withEarlierReset, limit.ts)
     if (error instanceof GhRateLimit) return null
     throw error
   }

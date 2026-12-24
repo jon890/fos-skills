@@ -8,10 +8,11 @@ import { describe, test } from "node:test"
 import type { TestContext } from "node:test"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import { FAKE_GIT } from "../../tests/fixtures/queue-fake-git.ts"
+import { fail, ghRestWorld, restPull } from "../../tests/helpers/gh-rest-world.ts"
 import { testReport } from "../../tests/helpers/in-process.ts"
 import { queueIn, shell } from "../../tests/helpers/queue-world.ts"
 import type { HookFake } from "../../tests/helpers/queue-world.ts"
-import { GhRateLimit } from "../lib/github/gh.ts"
+import { gh, GhRateLimit, withGhRateLimitErrors } from "../lib/github/gh.ts"
 import { withGitHub } from "../lib/github/port.ts"
 import { withRun } from "../lib/proc.ts"
 import { repoGit } from "../../tests/helpers/repo-git.ts"
@@ -306,6 +307,96 @@ describe("대기 하나", () => {
     github.state.rateLimitHeaders = { graphql: { remaining: 0, limit: 5000, reset } }
     await quiet(t, () => withGitHub(github, () => new LimitWaits(w.stepContext, w.state, "1").wait(new GhRateLimit("github.com", "graphql", undefined, false), "조회")))
     assert.equal(w.total(), 1201)
+  })
+
+  // GraphQL 은 graphqlMin 분 뒤에 풀리고 REST 는 restMin 분 동안 Retry-After 60 으로 거절한다. 실제 gh() 와 LimitWaits 를 가짜 시계로 돌린다
+  async function bothLimited(t: TestContext, graphqlMin: number, restMin: number) {
+    const start = Date.parse("2026-12-23T00:00:00Z")
+    t.mock.timers.enable({ apis: ["Date"], now: start })
+    const w = world(t)
+    const rest = ghRestWorld(t)
+    const minutes = () => (Date.now() - start) / 60_000
+    w.stepContext.slept = (seconds) => t.mock.timers.tick(seconds * 1000)
+    rest.rest.set("repos/o/r/pulls/7", () => restPull(7))
+    rest.graphql = () =>
+      minutes() < graphqlMin
+        ? fail("GraphQL: API rate limit already exceeded\n", `HTTP/2.0 200 OK\r\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: ${start / 1000 + graphqlMin * 60}\r\n\r\n{}`)
+        : { code: 0, stdout: '{"state":"OPEN"}\n', stderr: "", timedOut: false }
+    const waits = new LimitWaits(w.stepContext, w.state, "1")
+    const refused: number[] = []
+    let ended = "읽었다"
+    await quiet(t, async () => {
+      for (;;) {
+        rest.restFailure = minutes() < restMin ? fail("gh: You have exceeded a secondary rate limit. (HTTP 403)\n", "HTTP/2.0 403 Forbidden\r\nRetry-After: 60\r\n\r\n{}") : null
+        try {
+          rest.run(() => withGhRateLimitErrors(() => gh(["pr", "view", "7", "--json", "state"], { cwd: rest.repo, cache: false })))
+          return
+        } catch (error) {
+          assert.ok(error instanceof GhRateLimit)
+          refused.push(Math.floor(minutes()))
+          try {
+            await waits.wait(error, "조회")
+          } catch (stopped) {
+            assert.ok(stopped instanceof LimitStop)
+            ended = "포기했다"
+            return
+          }
+        }
+      }
+    })
+    return { refused, ended, minutes: minutes() }
+  }
+
+  test("GraphQL 이 바닥난 동안 REST 가 두 번째 한도에 되풀이해 걸려도 GraphQL 이 풀리기 전의 거절로 포기하지 않는다", async (t) => {
+    const done = await bothLimited(t, 40, 10)
+    assert.equal(done.ended, "읽었다")
+    assert.deepEqual(done.refused, [0, 1, 3, 7])
+    assert.ok(done.minutes > 10 && done.minutes < 12, "REST 가 풀리면 GraphQL 을 기다리지 않고 읽는다")
+  })
+
+  test("REST 거절이 1분 만에 끝나면 바로 읽는다", async (t) => {
+    const done = await bothLimited(t, 40, 1)
+    assert.deepEqual([done.ended, done.refused], ["읽었다", [0]])
+    assert.ok(done.minutes < 1.1)
+  })
+
+  test("REST 가 끝까지 거절해도 GraphQL 이 풀리면 바로 그쪽으로 읽는다", async (t) => {
+    const done = await bothLimited(t, 40, 1000)
+    assert.equal(done.ended, "읽었다")
+    assert.ok(done.minutes < 41, String(done.minutes))
+  })
+
+  test("늦은 쪽의 시각이 지난 뒤의 거절은 세어 끝없이 기다리지 않는다", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-23T00:00:00Z") })
+    const w = world(t)
+    w.stepContext.slept = (seconds) => t.mock.timers.tick(seconds * 1000)
+    const start = Date.now()
+    const later = start + 10 * 60_000
+    const waits = new LimitWaits(w.stepContext, w.state, "1")
+    const counted: number[] = []
+    // 늦은 쪽의 시각이 부를 때마다 뒤로 밀리는 경우와 그대로인 경우
+    const until = async (laterOf: () => number) => {
+      for (;;) {
+        const at = Date.now()
+        if (await waits.wait(new GhRateLimit("github.com", "core", at + 60_000, true, laterOf()), "조회")) counted.push((at - start) / 60_000)
+      }
+    }
+    await quiet(t, () =>
+      assert.rejects(
+        until(() => later),
+        LimitStop,
+      ),
+    )
+    assert.equal(counted.length, LIMIT_WAITS)
+    assert.ok(counted[0] >= 10 && counted[0] < 11, String(counted))
+    const sliding = new LimitWaits(w.stepContext, w.state, "1", true)
+    const from = Date.now()
+    await quiet(t, () =>
+      assert.rejects(async () => {
+        for (;;) await sliding.wait(new GhRateLimit("github.com", "core", Date.now() + 60_000, true, Date.now() + 40 * 60_000), "확인")
+      }, LimitStop),
+    )
+    assert.ok(Date.now() - from < 75 * 60_000)
   })
 
   test("머지를 요청한 뒤 기다리다 끝나면 그 PR 만 상태를 먼저 확인하라고 알리고, 뒤 PR 은 다시 걸라고 알린다", async (t) => {
