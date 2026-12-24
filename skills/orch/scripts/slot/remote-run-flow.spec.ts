@@ -605,6 +605,25 @@ describe("원격이 메모리 부족으로 거절한 검사", () => {
     assert.equal(got.started.local(), undefined)
   })
 
+  test("맥에 Java 가 없고 when 이 busy 면, 기다리는 사이 맥이 열렸을 때 원격에 보내지 않고 바로 Java 오류로 끝난다", async () => {
+    setConfig({ remote: { ...REMOTE, commands: ["gradlew"], when: "busy" } })
+    writeFileSync(join(repo, "gradlew"), "#!/bin/sh\n", { mode: 0o755 })
+    const run = launch(
+      ["--", "./gradlew", "test"],
+      { ...MACHINE, ORCH_CAPACITY_FORCE: "cpu", JAVA_HOME: join(tmp, "missing-jdk"), HEAVY_STATE_WAIT: "3" },
+      { remote: REFUSED, java: 127, deps: { remoteRetryMs: 60_000 } },
+    )
+    let openedAt = 0
+    const done = await during(run, async () => {
+      await until(() => /다시 시도한다/.test(run.stderr()), "첫 거절")
+      process.env.ORCH_CAPACITY_FORCE = "open"
+      openedAt = Date.now()
+    })
+    assert.equal(done.code, 127, done.stderr)
+    assert.ok(Date.now() - openedAt < 2_000, "대기 한도까지 기다리지 않는다")
+    assert.equal(run.sent.length, 1)
+  })
+
   test("거듭 거절돼도 안내는 한 번만 내고, 진행 줄에 재시도한 횟수를 붙인다", async () => {
     setConfig({ remote: REMOTE })
     const holder = new Queue(join(tmp, "machine", "heavy-slot"), 1, { pid: 999_206, alive: () => true, mode: "machine", slotMax: 4, lock: mem.lock })
