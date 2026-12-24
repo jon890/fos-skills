@@ -1353,7 +1353,8 @@ function readsPr(spec: Spec): boolean {
   return reviewPrOf(spec.name, spec.text) !== null || verifySpecOf(spec.text)
 }
 
-type Cloud = { id: string; branch: string; pr: number | null }
+// base 는 마지막으로 본 PR 의 base, 없으면 지시한 pr_base 다. 둘 다 없으면 기본 브랜치에서 시작한 작업이다
+type Cloud = { id: string; branch: string; pr: number | null; base: string | null }
 
 // 클라우드에서 도는 작업의 지시서와 브랜치, PR. 이미 띄운 지시서로 넣고 고친 파일은 cloudChanges 로 읽는다.
 // 검사할 지시서 자신은 뺀다. 같은 지시서를 다시 띄우는 일은 띄우기가 거부한다
@@ -1361,7 +1362,7 @@ function cloudSpecs(root: string, specs: string[], errors: Draft[]): Map<string,
   try {
     const targets = new Set(specs.map(realPath))
     const rows = unfinishedClouds(root).filter((row) => isFile(row.spec) && !targets.has(realPath(row.spec)))
-    return new Map(rows.map((row) => [realPath(row.spec), { id: row.id, branch: row.branch, pr: row.pr }]))
+    return new Map(rows.map((row) => [realPath(row.spec), { id: row.id, branch: row.branch, pr: row.pr, base: row.prBase ?? row.base ?? null }]))
   } catch (e) {
     if (!(e instanceof CloudRecordsError)) throw e
     errors.push({ kind: "클라우드", file: null, line: null, text: `도는 클라우드 작업과 겹치는지 볼 수 없다. ${e.message}` })
@@ -1394,7 +1395,7 @@ function cloudHeads(root: string): (number: number) => CloudHead | null {
   }
 }
 
-// PR 이 열린 클라우드 작업이 고친 파일. 받아 둔 원격 브랜치가 PR 의 head 와 같을 때만 git 비교를 믿고, 다르면 PR 의 파일 목록을 읽는다.
+// PR 이 열린 클라우드 작업이 그 작업의 base 와 다르게 고친 파일. 받아 둔 원격 브랜치가 PR 의 head 와 같을 때만 git 비교를 믿고, 다르면 PR 의 파일 목록을 읽는다.
 // 전체를 알 수 없으면 null 이라 부르는 쪽이 선언한 경로로 막는다. PR 이 없으면 원격 브랜치가 일부이거나 옛 작업의 것일 수 있고,
 // PR 의 파일이 0개면 아직 고치기 전일 수 있다
 function cloudChanges(root: string, cloud: Cloud, defaultBranch: string, headOf: ReturnType<typeof cloudHeads>): string[] | null {
@@ -1406,7 +1407,7 @@ function cloudChanges(root: string, cloud: Cloud, defaultBranch: string, headOf:
     const branch = `refs/remotes/origin/${cloud.branch}`
     const fetched = git(root, ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`])
     if (fetched.code === 0 && fetched.stdout.trim() === headRefOid) {
-      const compared = git(root, ["diff", "--name-only", "--no-renames", "-z", `refs/remotes/origin/${defaultBranch.replace(/^origin\//, "")}...${branch}`, "--"])
+      const compared = git(root, ["diff", "--name-only", "--no-renames", "-z", `refs/remotes/origin/${(cloud.base ?? defaultBranch).replace(/^origin\//, "")}...${branch}`, "--"])
       const files = compared.code === 0 ? compared.stdout.split("\0").filter(Boolean) : []
       if (files.length > 0) return files
     }
