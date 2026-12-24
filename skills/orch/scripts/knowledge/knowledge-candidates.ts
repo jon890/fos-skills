@@ -483,6 +483,10 @@ function publicDraft(repo: string, values: Values): number {
   if (!short) throw new Usage("public 은 --bundle 이 필요하다")
   const modes = [values.confirm, values.exclude, values.edit].filter((v) => v !== undefined)
   if (modes.length !== 1) throw new Usage("public 은 --confirm, --exclude, --edit 가운데 하나만 준다")
+  checked([
+    ["확인 근거", values.confirm],
+    ["이유", values.reason],
+  ])
   let input: ConfirmInput
   if (values.confirm !== undefined) {
     const version = Number(values.version)

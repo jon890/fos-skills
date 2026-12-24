@@ -609,6 +609,13 @@ describe("공개 지식 검색과 원고 확인", () => {
     assert.match(r.stdout, /^KNOWLEDGE-PUBLIC-HIT docs\/knowledge\/public\/codex-리뷰-설정\.md 확인 날짜 모름 /)
   })
 
+  test("public 의 제외 이유와 확인 근거에 유니코드 줄 구분 문자가 들면 사용법 오류로 거절한다", async () => {
+    for (const mark of ["\u2028", "\u2029"]) {
+      assert.equal((await run(["public", "--bundle", "b", "--exclude", "id", "--reason", `이미${mark}있다`])).code, 2)
+      assert.equal((await run(["public", "--bundle", "b", "--version", "1", "--confirm", `공식${mark}문서`])).code, 2)
+    }
+  })
+
   test("public 은 확인한 원고 버전 없이 확인을 받지 않고, 없는 묶음이면 1 로 거절한다", async () => {
     assert.equal((await run(["public", "--bundle", "ab12cd34", "--confirm", "공식 문서를 열어 확인했다"])).code, 2)
     assert.equal((await run(["public", "--bundle", "ab12cd34", "--confirm", "x", "--exclude", "a", "--version", "1"])).code, 2)
