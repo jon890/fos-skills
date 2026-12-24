@@ -285,11 +285,12 @@ const isPascal: NameTest = (name) => PASCAL.test(name) && !PRODUCT_NAME.test(nam
 
 // 조사나 서술어가 있으면 이름이 아니라 문장이다
 const SENTENCE_WORD = /다\.?$|[해돼]요\.?$|(?:에서|에게|으로|[으이하되]면)$|^(?:is|are|must|should|can|may|never|only)$/i
-// `은`, `을` 은 받침 뒤에, `는`, `를` 은 받침 없는 글자 뒤에 붙을 때만 조사다. `마을` 과 `가을` 은 이름이다
+// `은`, `을` 은 받침 뒤에, `를` 은 받침 없는 글자 뒤에 붙을 때만 조사다. `마을` 과 `가을` 은 이름이다.
+// `는` 은 받침을 보지 않는다. `없는`, `맞는` 처럼 꾸미는 말도 문장에 든다
 function hasParticle(word: string): boolean {
   const found = /(.)([은는을를])\.?$/.exec(word)
   if (!found) return false
-  if (!/[가-힣]/.test(found[1])) return true
+  if (found[2] === "는" || !/[가-힣]/.test(found[1])) return true
   const closed = (found[1].charCodeAt(0) - 0xac00) % 28 > 0
   return closed === /[은을]/.test(found[2])
 }

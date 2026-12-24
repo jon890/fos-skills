@@ -268,6 +268,7 @@ describe("구조 문서의 파일 목록과 코드 블록", () => {
         "조사나 조건으로 끝나는 말 뒤의 괄호에 클래스가 있는 규칙",
         "- 상품을(ProductService): 먼저 찾는다\n- API는(ApiClient): 한 번만 부른다\n- 토큰이 없으면(PaymentService): 거절한다\n- 중복 요청이면(PaymentService): 앞 결과를 준다",
       ],
+      ["꾸미는 말이 든 글 뒤의 괄호에 클래스가 있는 규칙", "- 토큰 없는 요청(JwtAuthFilter): 거절한다\n- 권한 있는 사용자(AuthService): 통과시킨다\n- 조건에 맞는 주문(OrderService): 먼저 찾는다"],
       ["문장 속 괄호에 클래스가 있는 규칙", "- 인증(JwtAuthFilter)은 게이트웨이에서 끝낸다 - 서비스는 토큰을 다시 보지 않는다"],
       ["가지 없는 폴더 그림", block("", "src/", "  order/", "  pay/")],
     ],
