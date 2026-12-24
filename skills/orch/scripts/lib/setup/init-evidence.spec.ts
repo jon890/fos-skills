@@ -56,3 +56,26 @@ test("주석으로 막은 job 뒤의 job 과 들여쓰기가 네 칸인 워크�
     runs: ["npm test"],
   })
 })
+
+test("run: 다음 줄에 적은 명령은 읽고, 줄 끝의 주석과 앵커는 이름과 명령에서 뺀다", () => {
+  assert.deepEqual(
+    read(
+      "jobs: # 검사",
+      "  a: # 첫 job",
+      '    name: "Unit tests" # 필수',
+      "    steps:",
+      "      - run:",
+      "          npm test",
+      '      - run: "npm run lint" # 표기',
+      "      - run: npm run build # 빌드",
+      "      - run: | # 여러 줄",
+      "          npm run check",
+      "      - run: 'grep \"#\" docs # 그대로'",
+      "  b: &b",
+      "    steps: []",
+      "  c:",
+      "    name: C#1",
+    ),
+    { jobs: ["Unit tests", "b", "C#1"], runs: ["npm test", "npm run lint", "npm run build", "npm run check", 'grep "#" docs # 그대로'] },
+  )
+})
