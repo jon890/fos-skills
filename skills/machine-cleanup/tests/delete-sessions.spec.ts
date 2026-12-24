@@ -112,6 +112,16 @@ describe("dry-run 과 --apply", () => {
 })
 
 describe("지우기 직전 재확인", () => {
+  test("폴더 안 다른 기록의 작업 폴더가 남아 있으면 남긴다", () => {
+    const { box, base, session, item, run, age } = setup()
+    const gone = join(box.root, "gone")
+    const folder = session("a", gone)
+    age(write(join(folder, "b.jsonl"), `${JSON.stringify({ cwd: base })}\n`), 20)
+    const done = run([item(folder, gone)], ["--older-than-days", "14", "--apply"])
+    assert.ok(done.stdout.includes("아직 쓰는 작업 폴더의 기록이 섞여 있다"), done.stdout)
+    assert.ok(existsSync(folder))
+  })
+
   test("조사 뒤 수정 시각이 바뀌면 남긴다", () => {
     const { box, session, item, run } = setup()
     const gone = join(box.root, "gone")

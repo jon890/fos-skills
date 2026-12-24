@@ -3,13 +3,13 @@
 // ps 와 lsof 출력 해석, 대화 기록 폴더 크기, 워크트리가 사라진 Claude 기록 찾기를 둔다.
 // 어느 기록 폴더를 볼지는 부르는 쪽이 정한다. 맥 전용 경로는 survey_sessions.ts 가 갖는다.
 
-import { lstatSync, readdirSync } from "node:fs"
+import { closeSync, lstatSync, openSync, readdirSync, readSync } from "node:fs"
 import { readFirstLines } from "../io.ts"
 import { pyHead, pySplitLines, pyStrCompare } from "../kit/py.ts"
 import { basename, exists, expanduser, isDir, isSymlink, loadJson, mtimeSeconds, osJoin, parsePyFloat, parsePyInt, pyFixed, pyResolve, pyRound, pyTime, splitWhitespace, walk } from "../pylike.ts"
 
 const AGENT_NAMES = ["claude", "codex"]
-const HELPER_PREFIX_LEN = 150
+export const HELPER_PREFIX_LEN = 150
 export const HELPER_MIN_COUNT = 10
 const CWD_SCAN_LINES = 50
 export const ORPHAN_AGE_BUCKETS = [3, 7, 14, 30]
@@ -198,6 +198,60 @@ export function readCwd(folder: string, maxLines = CWD_SCAN_LINES): string | nul
   return null
 }
 
+const CWD_RE = /"cwd"\s*:\s*("(?:[^"\\]|\\.){1,4096}")/g
+// 조각 경계에 걸린 `cwd` 값을 놓치지 않게 다음 조각 앞에 붙이는 글자 수. CWD_RE 가 맞는 가장 긴 글자보다 길다
+const CWD_CARRY = 10_000
+
+// 파일 전체에 나온 `cwd` 값. 문자열 안에 옮겨 적힌 `\"cwd\"` 는 세지 않는다. 큰 기록도 통째로 메모리에 올리지 않는다
+function fileCwds(path: string): Set<string> {
+  const found = new Set<string>()
+  const fd = openSync(path, "r")
+  try {
+    const decoder = new TextDecoder("utf-8", { ignoreBOM: true })
+    const chunk = Buffer.alloc(1 << 22)
+    let carry = ""
+    for (;;) {
+      const n = readSync(fd, chunk, 0, chunk.length, null)
+      const text = carry + (n ? decoder.decode(chunk.subarray(0, n), { stream: true }) : decoder.decode())
+      for (const m of text.matchAll(CWD_RE)) {
+        try {
+          found.add(JSON.parse(m[1]) as string)
+        } catch {
+          continue
+        }
+      }
+      if (n === 0) return found
+      carry = text.slice(-CWD_CARRY)
+    }
+  } finally {
+    closeSync(fd)
+  }
+}
+
+// 폴더의 모든 기록(하위 폴더의 `.jsonl` 포함)에서 아직 있는 `cwd` 를 찾는다. 모두 사라졌으면 null 이다.
+// 여러 작업 폴더의 기록이 한 폴더에 섞일 수 있다. 읽지 못한 기록이 있으면 살아 있는지 알 수 없어 그 기록의 경로를 돌려준다
+export function liveCwd(folder: string): string | null {
+  const seen = new Set<string>()
+  for (const step of walk(folder)) {
+    for (const name of step.filenames) {
+      if (!name.endsWith(".jsonl")) continue
+      const path = osJoin(step.current, name)
+      let cwds: Set<string>
+      try {
+        cwds = fileCwds(path)
+      } catch {
+        return path
+      }
+      for (const cwd of cwds) {
+        if (seen.has(cwd)) continue
+        if (exists(cwd)) return cwd
+        seen.add(cwd)
+      }
+    }
+  }
+  return null
+}
+
 // 폴더 아래 전체 바이트와 파일의 가장 늦은 수정 시각을 돌려준다. 파일이 없으면 시각은 null
 export function folderStats(folder: string): [number, number | null] {
   let total = 0
@@ -220,7 +274,7 @@ export function folderStats(folder: string): [number, number | null] {
 
 export type Orphan = { path: string; cwd: string; newest_mtime: number; size_bytes: number }
 
-// base 의 하위 폴더 가운데 기록 안의 cwd 경로가 없는 것을 크기 큰 순서로 돌려준다
+// base 의 하위 폴더 가운데 기록 안의 cwd 경로가 하나도 남지 않은 것을 크기 큰 순서로 돌려준다
 export function findOrphanSessions(base: string): Orphan[] {
   const out: Orphan[] = []
   let names: string[]
@@ -233,7 +287,7 @@ export function findOrphanSessions(base: string): Orphan[] {
     const folder = osJoin(base, name)
     if (isSymlink(folder) || !isDir(folder)) continue
     const cwd = readCwd(folder)
-    if (cwd === null || exists(cwd)) continue
+    if (cwd === null || exists(cwd) || liveCwd(folder) !== null) continue
     const [size, newest] = folderStats(folder)
     if (newest === null) continue
     out.push({ path: folder, cwd, newest_mtime: newest, size_bytes: size })
