@@ -140,7 +140,7 @@ node skills/orch/tests/fixtures/loop-order-run.ts
 
 CI 는 PR 과 main push 에서 돌아요. 각 shard 가 `node scripts/run-tests.ts --shard` 로 맡은 테스트를 돌려요. shard 는 `scripts/test-runner/shard-times.json` 의 파일별 시간으로 고르게 나눠요. 테스트를 옮겨 시간이 크게 바뀌면 `node scripts/test-runner/shard-times.ts` 로 이 파일을 다시 써요. 플러그인 테스트, 타입 검사, Oxlint와 Oxfmt 검사는 `Checks` job 이 shard 와 나란히 돌려요. `Tests` job 은 모든 shard 와 `Checks` 의 결과를 모아요.
 
-각 shard 는 파일별 시간이 든 `summary.txt` 를 `test-times-<shard>` artifact 로 14일 동안 올려요. orch 상주 루프가 설정 `test_times.workflow` 를 가진 저장소에서 이 기록을 모아 느린 테스트를 보드에 올려요. 느린 테스트를 줄이는 일은 [`test-speed`](../skills/test-speed/README.md) 가 맡아요.
+각 shard 는 파일별 시간이 든 `summary.txt` 를 `test-times-<shard>` artifact 로 14일 동안 올려요. orch 상주 루프가 설정 `test_times.workflow` 를 가진 저장소에서 이 기록을 모아 느린 테스트를 보드에 올려요. 느린 테스트를 줄일 때는 `orch test-times bench` 로 전후 시간을 재고, 빼거나 줄인 확인을 PR 본문에 적어요.
 
 ## PR
 
@@ -197,7 +197,7 @@ orch 스킬이 보드를 고치는 `extensions/work-board/bin/board.ts` 도 여�
 | `scripts/repo-checks/runtime-policy.ts` | 남은 Python 과 셸 파일, 허용한 JS 진입을 `scripts/repo-checks/runtime-policy.json` 과 대조해 새 파일을 막아요. 새 스크립트는 TypeScript 로 써요([ADR-025](adr/025-script-runtime-typescript.md)) |
 | `scripts/repo-checks/test-plugin-install.ts` | 격리된 설정 폴더에서 플러그인 설치를 테스트해요 |
 | `scripts/release/check-skill-docs.ts` | 스킬 README 와 CHANGELOG, 변경 이력 조각이 아래 "스킬 README" 와 "버전과 변경 이력" 절의 형식을 따르는지 검사해요 |
-| `scripts/test-runner/check-subcommand-tests.ts` | orch 하위 명령마다 진입점을 함수로 불러 확인하는 테스트가 있는지 세요. 옮기는 중인 자식 프로세스 확인도 함께 세고, 확인이 0 개인 하위 명령을 내요. `test-speed` 스킬이 테스트를 가볍게 한 뒤 확인에 써요 |
+| `scripts/test-runner/check-subcommand-tests.ts` | orch 하위 명령마다 진입점을 함수로 불러 확인하는 테스트가 있는지 세요. 옮기는 중인 자식 프로세스 확인도 함께 세고, 확인이 0 개인 하위 명령을 내요. 테스트를 가볍게 한 뒤 확인에 써요 |
 | `scripts/test-runner/check-no-process-tests.ts` | 테스트 파일과 테스트 도우미가 자식 프로세스를 띄우는지 검사하고 허용 목록과 대조해요. 사용법은 위 "테스트에서 프로세스를 띄우지 않기" 에 있어요 |
 | `scripts/release/skill_changes.ts` | 변경 이력 조각의 이름과 내용 규칙, 조각으로 스킬 버전과 CHANGELOG 를 올리는 코드예요. 검사기와 `bump-plugin-version.ts` 가 같이 써요 |
 | `scripts/release/bump-skill-minor.ts` | 호환성 변경으로 스킬의 minor 를 직접 올려요. 기본은 미리보기이며 `--apply` 로 써요 |
