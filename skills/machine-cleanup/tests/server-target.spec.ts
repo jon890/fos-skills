@@ -14,11 +14,22 @@ describe("설정 줄 읽기", () => {
     const text = "# 맥\n- 앱 A 는 빼기\nmy-infra 오버레이: ~/infra/.claude/cleanup.md\n서버 설정: `/x/y.md`\n- 서버 설정: /x/y.md\n오버레이: 설명일 뿐이다\n"
     assert.deepEqual(pointers(text, "/Users/me"), { paths: ["/Users/me/infra/.claude/cleanup.md", "/x/y.md"], bad: [] })
     assert.deepEqual(pointers('서버 설정: `/a.md` (웹 서버)\n**서버 설정**: "/b.md"\n서버 설정 파일: /c d.md', "/h"), { paths: ["/a.md", "/b.md", "/c d.md"], bad: [] })
-    assert.deepEqual(pointers("없음", "/h"), { paths: [], bad: [] })
+    for (const line of [
+      "1. 서버 설정: /P/c.md",
+      "> 서버 설정: /P/c.md",
+      "- [x] 서버 설정: `/P/c.md`",
+      "web 서버 설정: /P/c.md",
+      "웹 서버 오버레이: /P/c.md",
+      "오버레이: /P/c.md",
+      "**web 오버레이**: /P/c.md",
+      "1. web 오버레이: /P/c.md",
+    ])
+      assert.deepEqual(pointers(line, "/h"), { paths: ["/P/c.md"], bad: [] }, line)
+    assert.deepEqual(pointers("이 오버레이: 팀/개인 규칙을 덮는다\n## 서버 설정\n서버 설정은 따로 둔다", "/h"), { paths: [], bad: [] })
   })
 
   test("설정 줄인데 절대 경로를 읽지 못하면 그 줄을 따로 낸다(REQ3)", () => {
-    const lines = ["서버 설정: infra/web.md", "서버 설정: [web](/P/cfg.md)", "- 서버 설정: $HOME/web.md", "서버 설정:", "my-infra 오버레이: infra/web.md"]
+    const lines = ["서버 설정: infra/web.md", "서버 설정: [web](/P/cfg.md)", "- 서버 설정: $HOME/web.md", "서버 설정:", "my-infra 오버레이: infra/web.md", "| 서버 설정 | `/P/c.md` |"]
     assert.deepEqual(pointers(lines.join("\n"), "/h"), { paths: [], bad: lines })
   })
 

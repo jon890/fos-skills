@@ -37,9 +37,13 @@ import { openSession, SessionError } from "./lib/session.ts"
 
 const USAGE = "usage: server_target.ts (--host NAME | --local) [--overlay FILE] --json-out FILE\n       server_target.ts --list\n"
 
-// 목록 기호와 굵은 글씨가 앞에 있어도 설정 줄로 읽는다
-const SETTING = /^\s*(?:[-*+]\s+)?[*_`]*서버\s*설정(?:\s*파일)?[*_`]*\s*[:：][*_]*\s*(.*)$/
-const OLD_SETTING = /^\s*(?:[-*+]\s+)?\S+\s+오버레이\s*[:：]\s*(.+)$/
+// 줄 앞에 번호, 인용 기호, 서버 이름이 있어도 설정 줄로 읽는다
+const SETTING = /서버\s*설정(?:\s*파일)?[*_`]*\s*[:：][*_]*\s*(.*)$/
+const OLD_SETTING = /오버레이[*_`]*\s*[:：][*_]*\s*(.+)$/
+// 콜론 없이 표나 문장에 적은 설정 파일
+const LOOSE = /서버\s*설정.*(?:^|[\s"'`(|])(?:\/|~\/)\S*\.md\b/
+// 파일 이름이나 경로로 보이는 값. `팀/개인 규칙` 같은 설명은 아니다
+const PATHISH = /\.md\b|^[^\s가-힣]*\/[^\s가-힣]*(?:\s|$)/
 
 // 줄의 값에서 경로를 읽는다. 백틱이나 따옴표로 감쌌으면 그 안, 아니면 줄 끝까지다
 const pathIn = (value: string): string | null => {
@@ -49,17 +53,20 @@ const pathIn = (value: string): string | null => {
 
 // 개인 오버레이 본문에서 설정 파일 경로를 모두 찾는다. `~/` 는 이 컴퓨터의 홈으로 푼다.
 // 설정 줄인데 절대 경로를 읽지 못한 줄은 bad 다. 말없이 넘기면 설정이 있는 서버를 설정 없는 서버로 다룬다.
-// 전부터 쓰던 「오버레이」 줄은 설명 문장일 수 있어, 경로나 파일 이름처럼 보일 때만 bad 로 본다
+// 전부터 쓰던 "오버레이" 줄은 설명 문장일 수 있어, 경로나 파일 이름처럼 보일 때만 bad 로 본다
 export function pointers(text: string, home: string): { paths: string[]; bad: string[] } {
   const paths = new Set<string>()
   const bad: string[] = []
   for (const line of text.split("\n")) {
     const setting = SETTING.exec(line)
     const value = (setting ?? OLD_SETTING.exec(line))?.[1]
-    if (value === undefined) continue
+    if (value === undefined) {
+      if (LOOSE.test(line)) bad.push(line.trim())
+      continue
+    }
     const path = pathIn(value)
     if (path) paths.add(path.startsWith("~/") ? `${home}/${path.slice(2)}` : path)
-    else if (setting || /\/|\.md\b/.test(value)) bad.push(line.trim())
+    else if (setting || PATHISH.test(value)) bad.push(line.trim())
   }
   return { paths: [...paths], bad }
 }
@@ -159,7 +166,7 @@ export function resolveConfig(entries: Entry[], reached: Reached): Resolved {
         e.namesError
           ? `${e.path}: ${e.namesError}. 이 서버의 설정인지 확인하지 못했다`
           : e.names
-            ? `${e.path}: 이 서버의 설정인지 확인하지 못했다. 이 서버의 설정이면 aliases 에 지금 접속한 이름을 적는다. 다른 서버의 설정이면 그 서버(${e.names[0]})에 한 번 접속해 known_hosts 에 키를 남긴다`
+            ? `${e.path}: 이 서버의 설정인지 확인하지 못했다. 이 서버의 설정이면 aliases 에 지금 접속한 이름을 적는다. 다른 서버의 설정이면 그 서버(${e.names[0]})에 한 번 접속해 known_hosts 에 키를 남긴다. 경유지만 다르고 주소가 같은 서버면 ssh 설정의 두 서버에 서로 다른 HostKeyAlias 를 적는다`
             : `${e.path}: ${e.error}. 어느 서버의 설정인지 모른다`,
       ),
     )
