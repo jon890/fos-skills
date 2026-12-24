@@ -832,3 +832,25 @@ test("선행 PR 은 prerequisite_for 가 있으면 requirements 가 비어도 �
   const unconfirmed = designRepo(VALID_REQ.replace(/^확인: .*\n/m, ""))
   assert.equal(checkPlan(unconfirmed, prerequisite()).code, 1)
 })
+
+test("양식의 안내 주석만 남은 필수 절과 주석 안의 확인 줄은 채운 것으로 보지 않는다", () => {
+  const goal = check(feature(VALID_REQ.replace("작업 취소", "<!-- 누구의 무엇을 바꾸는지 적는다 -->")), SPEC)
+  assert.deepEqual([goal.code, lines(goal)[0]], [1, "스펙의 필수 절이 없거나 비었다: 목표"])
+
+  const confirmed = check(feature(VALID_REQ.replace("확인: 2026-11-02", "<!--\n확인: 2026-11-02\n-->")), SPEC)
+  assert.equal(confirmed.code, 1)
+  assert.match(confirmed.stdout, /사용자 확인 줄.*이 없다/)
+
+  const decisions = VALID_REQ.slice(VALID_REQ.indexOf("| ID | 결정 |"))
+  const hidden = check(feature(VALID_REQ.replace(decisions, `<!--\n${decisions}-->\n`)), SPEC)
+  assert.deepEqual([hidden.code, lines(hidden)[0]], [1, "스펙의 필수 절이 없거나 비었다: 결정"])
+
+  // 안내 주석을 남긴 채 답을 적은 절과 인라인 코드의 `<!--` 는 그대로 받는다
+  const kept = check(feature(VALID_REQ.replace(decisions, "<!-- 없으면 이유를 적는다 -->\n없음: 본문의 `<!--` 를 그대로 둔다.\n")), SPEC)
+  assert.deepEqual([kept.code, kept.stdout], [0, PASSED])
+
+  const repo = feature(VALID_REQ)
+  repo.file(DESIGN_PATH, DESIGN.replace("작업 모듈이 상태를 소유한다.", "<!-- 모듈마다 맡는 일을 적는다 -->"))
+  const design = check(repo, SPEC, "--design", DESIGN_PATH)
+  assert.deepEqual([design.code, lines(design)[0]], [1, "기술 설계의 필수 절이 없거나 비었다: 책임과 경계"])
+})

@@ -136,3 +136,17 @@ test("주 checkout 에서 worktrees/ 아래 워크트리의 스펙을 검사해�
     assert.doesNotMatch(result.stdout, /DECISION3/)
   }
 })
+
+test("--base 를 줘도 주석을 풀어 드러난 행의 위반은 새 줄로 보고, 주석만 고친 예전 행은 경고로 낮춘다", () => {
+  const hidden = committed(VALID_REQ + "<!--\n" + LEGACY + "-->\n")
+  hidden.file(SPEC, VALID_REQ + LEGACY)
+  const shown = check(hidden, "--base", "HEAD")
+  assert.equal(shown.code, 1, shown.stdout)
+  assert.match(shown.stdout, /DECISION3: 누가 칸/)
+
+  const noted = committed(VALID_REQ + LEGACY)
+  noted.file(SPEC, `${VALID_REQ + LEGACY}<!-- 메모 -->\n`)
+  const kept = check(noted, "--base", "HEAD")
+  assert.equal(kept.code, 0, kept.stdout)
+  assert.match(kept.stderr, /DECISION3: 누가 칸/)
+})

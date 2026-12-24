@@ -66,7 +66,7 @@ import { type Spec, parseCli, UsageError } from "./kit/cli.ts"
 import { pySplitLines, pyStrCompare, pyStrip } from "./kit/py.ts"
 import { cellsOf, hasCellSeparator, protectCodeSpanPipes, sections } from "./kit/markdown-tables.ts"
 import { parseDesignPrRows } from "./kit/design-pr-rows.ts"
-import { DECISION_ID, gitOut, ID, originHead, type Source, staleLines, unconfirmedChanges } from "./spec_history.ts"
+import { DECISION_ID, gitOut, ID, originHead, type Source, staleLines, unconfirmedChanges, visibleText } from "./spec_history.ts"
 
 const SECTIONS = ["목표", "범위", "요구사항과 인수 조건", "결정"]
 const DESIGN_SECTIONS = ["요구사항 연결", "책임과 경계", "인터페이스와 데이터", "실패와 일관성", "검증 전략", "결정"]
@@ -144,7 +144,7 @@ function* tableRowLines(body: string): Generator<{ line: string; cells: string[]
 }
 
 // --base 를 주면 문서마다 만든다. changed 는 이번 변경이 더하거나 고친 줄(앞뒤 공백 뺌), demoted 는 경고로 낮춘 위반,
-// baseText 는 기준 커밋의 문서다. before 는 표 모양 검사에서만 주며, 기준 문서에서 난 같은 위반(줄 번호 뺌)의 모음이다
+// baseText 는 기준 커밋의 문서(HTML 주석을 뺀 글)다. before 는 표 모양 검사에서만 주며, 기준 문서에서 난 같은 위반(줄 번호 뺌)의 모음이다
 export type LineScope = { changed: Set<string>; demoted: string[]; baseText: string; before?: Set<string> }
 
 const withoutLineNo = (text: string) => text.replace(/^[0-9]+행: /, "")
@@ -445,7 +445,9 @@ function checkDomainChanges(rawBody: string, draft = false): string[] {
   return problems
 }
 
-export function checkSpec(text: string, draft = false, warnings?: string[], proxyDecisions?: string[], scope?: LineScope): [Set<string>, string[]] {
+export function checkSpec(rawText: string, draft = false, warnings?: string[], proxyDecisions?: string[], scope?: LineScope): [Set<string>, string[]] {
+  // 양식의 안내 주석만 남은 절이나 주석 안의 확인 줄을 채운 것으로 세지 않는다
+  const text = visibleText(rawText)
   const found = sections(text)
   if (warnings) warnings.push(...checkLength("스펙", found), ...checkStaleSpecDetails(found), ...checkSpecBoundary(found))
   const problems: string[] = []
@@ -471,14 +473,15 @@ export function checkSpec(text: string, draft = false, warnings?: string[], prox
 
 // 설계의 구조·요구사항 연결만 검사한다. 의미와 독립 검토는 판정하지 않는다
 export function checkDesign(rawText: string, requirementIds: Set<string>, inline = false, proxyDecisions?: string[], scope?: LineScope): string[] {
-  let text = rawText
+  const visible = visibleText(rawText)
+  let text = visible
   if (inline) {
     const body = sections(text).get("기술 설계") ?? ""
     text = body.replace(/(?<![^\n])### /g, "## ")
   }
   const found = sections(text)
   const problems = [
-    ...tableShapeProblems(rawText, inline ? "inline" : "design", scope),
+    ...tableShapeProblems(visible, inline ? "inline" : "design", scope),
     ...DESIGN_SECTIONS.filter((name) => !found.get(name)).map((name) => `기술 설계의 필수 절이 없거나 비었다: ${name}`),
   ]
   const prRows = parseDesignPrRows(found.get("PR 나눔"), requirementIds)
@@ -566,13 +569,16 @@ function lineScope(base: string, doc: Doc, demoted: string[]): LineScope | undef
   // 문서가 든 폴더에서 돌린다. 주 checkout 에서 돌리면 worktrees/ 아래 문서는 추적하지 않아 바뀐 줄이 없다고 나온다
   const diff = gitOut(dirname(doc.path), ["diff", "-U0", "--no-color", "--no-ext-diff", base, "--", doc.path])
   if (diff.code !== 0) throw new ValueError(`git diff ${base} 를 읽지 못했다: ${diff.stderr.trim()}`)
-  const baseText = gitOut(dirname(doc.path), ["show", `${base}:./${basename(doc.path)}`]).stdout
+  const baseText = visibleText(gitOut(dirname(doc.path), ["show", `${base}:./${basename(doc.path)}`]).stdout)
   const changed = new Set<string>()
   let hunk = false
   for (const line of diff.stdout.split("\n")) {
     if (line.startsWith("@@")) hunk = true
     else if (hunk && line.startsWith("+")) changed.add(pyStrip(line.slice(1)))
   }
+  // 주석을 풀어 드러난 줄은 diff 에 없어도 새 줄이다
+  const baseLines = new Set(splitLines(baseText).map(pyStrip))
+  for (const line of splitLines(visibleText(doc.text)).map(pyStrip)) if (!baseLines.has(line)) changed.add(line)
   return { changed, demoted, baseText }
 }
 
@@ -608,7 +614,7 @@ function workerEnvironment(environment: string): string {
 
 // 검증 계획의 구조와 PR 요구사항 연결만 본다. 절차의 충분성·실행 결과는 보지 않는다
 export function checkVerification(text: string, assigned: Set<string>): string[] {
-  const body = sections(text).get("인수 검증 계획") ?? ""
+  const body = sections(visibleText(text)).get("인수 검증 계획") ?? ""
   if (!body) return ["인수 검증 계획 절이 없거나 비었다"]
   const legacyHeaders = ["요구사항", "준비 조건", "실행 절차", "기대 결과", "실행 환경", "선행 조건", "시점"]
   // 실행 담당 칸은 실행 환경 다음에 온다. 칸이 없는 옛 표는 담당을 검사하지 않고 그대로 받는다
