@@ -14,7 +14,8 @@
 
 import { isObject } from "../../core/json.ts"
 import { apiTarget, GhRateLimit } from "../github/gh.ts"
-import { github, jsonResult } from "../github/port.ts"
+import { failureText, github } from "../github/port.ts"
+import type { GhFailure } from "../github/types.ts"
 import { CLOSED_FIELDS, CLOSED_PAGE, closedQuery } from "../github/pr-queries.ts"
 import { jsonOf, saveText } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
@@ -33,12 +34,19 @@ const ENDED_TTL = 86_400
 // 훑기가 자주 보는 기간. 이보다 먼저 띄운 실행은 하루에 한 번만 조회한다
 export const RECENT_MS = 30 * 86400_000
 const CACHE_FILE = "routing-closed.json"
-// gh-call.ts 의 throwOnGhRateLimit 과 같은 꼴이다. 그 함수는 머지 전 검사 안에서만 던지므로 여기서는 오류 문장으로 읽는다
+// gh-call.ts 의 throwOnGhRateLimit 과 같은 꼴이다. 그 함수는 머지 전 검사 안에서만 던지므로 여기서는 gh 의 출력으로 읽는다
 const LIMIT_TEXT = /\b(?:API rate limit (?:already )?exceeded|RATE_LIMITED|HTTP 429|secondary rate limit)\b/i
 const ms = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : NaN)
 
+// 던진 오류는 형식으로만 본다. 오류 글에는 명령줄이 들어 있어 `fix/rate_limited` 같은 브랜치 이름이 한도로 읽힌다.
+// 문자열은 routing-follow-up.ts 가 넘기는 실패 글이다. 그 명령줄에는 브랜치 이름이 없다
 export function rateLimited(error: unknown): boolean {
-  return error instanceof GhRateLimit || LIMIT_TEXT.test(error instanceof Error ? error.message : String(error))
+  return error instanceof GhRateLimit || (typeof error === "string" && LIMIT_TEXT.test(error))
+}
+
+// gh 실패를 던질 오류로 바꾼다. 한도인지는 명령의 출력만 보고 정한다
+export function ghError(failure: GhFailure): Error {
+  return rateLimited(`${failure.stderr}\n${failure.stdout}`) ? new GhRateLimit("", "", undefined, false) : new Error(failureText(failure))
 }
 
 export { closedQuery }
@@ -77,12 +85,14 @@ function writeCache(repo: string, fresh: RoutingClosed, now: number): void {
 }
 
 function repoTarget(repo: string): { host: string; owner: string; name: string } | null {
-  const view = jsonResult<{ url?: unknown }>(github().repos.info(null, "url", { cwd: repo }))
+  const view = github().repos.info(null, "url", { cwd: repo })
   if (!view.ok) {
-    if (rateLimited(view.error)) throw new GhRateLimit("", "graphql", undefined, false)
+    const error = ghError(view.failure)
+    if (rateLimited(error)) throw error
     return null
   }
-  const found = isObject(view.data) && typeof view.data.url === "string" ? apiTarget(view.data.url) : null
+  const info: unknown = view.value
+  const found = isObject(info) && typeof info.url === "string" ? apiTarget(info.url) : null
   const [owner, name] = found ? found.slug.split("/") : []
   return found && owner && name ? { host: found.host, owner, name } : null
 }
@@ -94,12 +104,11 @@ function aliasPrs(field: unknown): Json[] | null {
 }
 
 function listOne(repo: string, branch: string): Json[] {
-  const got = jsonResult<Json[]>(
-    github().pulls.list({ state: "closed", head: branch, limit: LIST_LIMIT, fields: FIELDS, order: ["head", "state", "limit", "json"] }, { cwd: repo, timeoutMs: 10_000, cache: false }),
-  )
-  if (!got.ok) throw new Error(got.error)
-  if (!Array.isArray(got.data) || !got.data.every(isObject) || got.data.length >= LIST_LIMIT) throw new Error("종료 PR 조회 한도 도달")
-  return got.data
+  const got = github().pulls.list({ state: "closed", head: branch, limit: LIST_LIMIT, fields: FIELDS, order: ["head", "state", "limit", "json"] }, { cwd: repo, timeoutMs: 10_000, cache: false })
+  if (!got.ok) throw ghError(got.failure)
+  const prs: unknown = got.value
+  if (!Array.isArray(prs) || !prs.every(isObject) || prs.length >= LIST_LIMIT) throw new Error("종료 PR 조회 한도 도달")
+  return prs
 }
 
 // 브랜치마다 그 실행(launch) 이후를 볼 닫힌 PR 목록. 머리 주석의 「묶음 조회」 「캐시」 「한도」
@@ -127,9 +136,11 @@ export function closedPrs(repo: string, launches: Map<string, Launch>, now = Dat
         single.push(...chunk)
         continue
       }
-      const done = jsonResult<unknown>(github().pulls.closedByHeads({ host: target.host, slug: `${target.owner}/${target.name}` }, chunk, { cwd: repo }))
-      if (!done.ok && rateLimited(done.error)) throw new GhRateLimit(target.host, "graphql", undefined, false)
-      const data = done.ok && isObject(done.data) && isObject(done.data.data) && isObject(done.data.data.repository) ? done.data.data.repository : null
+      const done = github().pulls.closedByHeads({ host: target.host, slug: `${target.owner}/${target.name}` }, chunk, { cwd: repo })
+      const error = done.ok ? null : ghError(done.failure)
+      if (error && rateLimited(error)) throw error
+      const answer: unknown = done.ok ? done.value : null
+      const data = isObject(answer) && isObject(answer.data) && isObject(answer.data.repository) ? answer.data.repository : null
       chunk.forEach((branch, i) => {
         const prs = data ? aliasPrs(data[`h${i}`]) : null
         if (prs) keep(branch, prs)
