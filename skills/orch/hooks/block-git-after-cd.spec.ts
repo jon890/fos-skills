@@ -6,11 +6,13 @@ import { describe, test } from "node:test"
 import { inProcess } from "../tests/helpers/in-process.ts"
 import { main } from "./block-git-after-cd.ts"
 
-async function denied(command: string): Promise<boolean> {
+async function reasonOf(command: string): Promise<string> {
   const { code, stdout } = await inProcess(() => main(() => JSON.stringify({ tool_name: "Bash", tool_input: { command } })))
   assert.equal(code, 0, command)
-  return stdout !== ""
+  return stdout === "" ? "" : JSON.parse(stdout).hookSpecificOutput.permissionDecisionReason
 }
+
+const denied = async (command: string) => (await reasonOf(command)) !== ""
 
 async function check(deny: string[], pass: string[]) {
   for (const command of deny) assert.equal(await denied(command), true, `막아야 한다: ${command}`)
@@ -33,9 +35,19 @@ describe("block-git-after-cd 의 time, if !, case", () => {
 
   test("if ! cd 의 then 은 cd 가 실패했을 때 돌아 그 안의 git 쓰기를 거부한다", () =>
     check(
-      ["if ! cd /r; then git push; fi", "if ! cd /r\nthen\n  echo no\n  git push\n  exit 1\nfi", "if ! cd /r 2>/dev/null; then git push; else ls; fi", "if ! time cd /r; then git push; fi"],
+      [
+        "if ! cd /r; then git push; fi",
+        "if ! cd /r\nthen\n  echo no\n  git push\n  exit 1\nfi",
+        "if ! cd /r 2>/dev/null; then git push; else ls; fi",
+        "if ! time cd /r; then git push; fi",
+        "if ! cd /r; then cd /s; git push; fi",
+        "if ! cd /r; then (git push); fi",
+        "if ! cd /r; then (mkdir a; git push; cd a); fi",
+        "if ! cd /r; then { git push; } | cat; fi",
+      ],
       [
         "if ! cd /r; then exit 1; fi; git push",
+        "git push; if cd /r; then ls; fi; if cd /s; then ls; else exit 1; fi | cat",
         "for d in a b; do if ! cd $d; then continue; fi; git push; done",
         "if ! cd /r; then die no; fi; git push",
         "if ! cd /r; then echo no; else git push; fi",
@@ -43,6 +55,15 @@ describe("block-git-after-cd 의 time, if !, case", () => {
         "if ! cd /r; then (cd /s && git push); fi",
         "if ! cd /r; then mkdir /r; cd /r || exit 1; git push; fi",
         "set -e; if ! cd /r; then cd /s; git push; fi",
+        "if ! cd /r; then cd /s && { git add .; git commit -m x; }; fi",
+        'if ! cd "$wt"; then git worktree add "$wt" && cd "$wt" && { git add -A; git commit -m "x"; }; fi',
+        "if ! cd /r; then cd /s && for f in 1 2; do ls; git push; done; fi",
+        "if ! cd /r; then (mkdir -p /r && cd /r && git init && git commit -m x); fi",
+        "if ! cd /r; then (mkdir -p /r && cd /r || exit 1; git push); fi",
+        "if ! cd /r; then (time cd /s && git push); fi",
+        "if ! cd /r; then (if cd /s; then git push; fi); fi",
+        "if ! cd /r; then { mkdir /s && cd /s && git push; } | cat; fi",
+        "if ! cd /r; then until cd /r; do sleep 1; done; git push; fi",
         "if ! cd /r; then case $x in a) cd /s && git push;; esac; fi",
       ],
     ))
@@ -67,4 +88,17 @@ describe("block-git-after-cd 의 time, if !, case", () => {
         "case $x in a) cd X && case $y in b) ls; git push;; esac;; esac",
       ],
     ))
+
+  test("if ! cd 의 then 을 막을 때만 그 까닭을 거절 문구에 더한다", async () => {
+    assert.match(await reasonOf("if ! cd /r; then git push; fi"), /then 은 cd 가 실패했을 때 돈다/)
+    assert.doesNotMatch(await reasonOf("cd /r; git push"), /then 은/)
+  })
+
+  test("되풀이한 긴 명령도 제한 시간 안에 판정한다", async () => {
+    for (const unit of ["continue ", "a || { b; continue; }; ", "for x in $(ls) cd; do a; done; ", "case x in a) cd /r && b;; esac; "]) {
+      const started = performance.now()
+      await reasonOf(`${unit.repeat(8_000)}; cd /r && git push`)
+      assert.ok(performance.now() - started < 3_000, unit)
+    }
+  })
 })

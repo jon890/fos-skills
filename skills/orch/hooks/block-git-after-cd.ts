@@ -38,7 +38,8 @@
 //     - `time cd X` 는 `cd X` 와 같게 본다
 //     - `if ! cd X; then ...; fi` 의 then 과 `case` 이름표 바로 뒤에 cd 가 있는 갈래는 그 안의 git 쓰기만 본다.
 //       `fi` 와 `esac` 뒤는 보지 않는다. 갈래가 `continue` 나 `die` 같은 함수로 멈추는지 알 수 없어 안전한 명령을 막게 된다
-//       then 안에 다른 `if` 나 `case` 가, `case` 갈래 안에 다른 `case` 가 있으면 짝을 가리지 않고 둔다
+//       then 은 cd 가 이미 실패한 상태에서 시작한다고 보고, 다시 cd 해 `&&` 로 이은 쓰기는 통과시킨다
+//       then 안에 다른 `if`, `case`, `while`, `until` 이, `case` 갈래 안에 다른 `case` 가 있으면 짝을 가리지 않고 둔다
 //     - 괄호 subshell 과 `$(...)` 안의 cd 는 바깥 cwd 를 바꾸지 않는다. 그 안은 따로 판정하고 바깥에서는 지운다
 //     - cd 없이 쓰는 git 쓰기는 Bash 도구의 cwd 에서 돈다. 이 hook 은 보지 않는다
 //
@@ -68,10 +69,13 @@ const IF_CD =
   /(?<![^\s;&|({])if\s+((?:cd|pushd)\s(?:[^;&|\n]|&&|\|(?!\|)&?){0,500})[;\n]\s*then\s((?:(?!\b(?:if|elif|else|fi)\b)[^])*)(?:\belse\s((?:(?!\b(?:if|elif|else|fi)\b)[^])*))?(?<=[;\n]\s*)fi(?![^\s;&|<>])/g
 // `time cd X` 의 time
 const TIMED_CD = /(?<![^\s;&|({)])time\s+(?:-p\s+)?(?=(?:cd|pushd)\s)/g
+// 안의 cd 가 성공했는지 이 훅이 읽지 못할 수 있는 제어문
+const BRANCHES = /(?<![^\s;&|({)])(?:if|case|while|until)\s/
 // `if ! cd X; then ...` 의 조건과 then 갈래. cd 가 실패했을 때 도는 갈래다
-const IF_NOT_CD = /(?<![^\s;&|({)])if\s+!\s+((?:cd|pushd)\s[^;&|\n]{0,500})[;\n]\s*then\s((?:(?!(?<![^\s;&|({)])(?:if|elif|else|fi|case)(?![^\s;&|<>]))[^])*)(?=(?:elif|else|fi)(?![^\s;&|<>]))/g
+const IF_NOT_CD =
+  /(?<![^\s;&|({)])if\s+!\s+(?:cd|pushd)\s[^;&|\n]{0,500}[;\n]\s*then\s((?:(?!(?<![^\s;&|({)])(?:if|elif|else|fi|case|while|until)(?![^\s;&|<>]))[^])*)(?=(?:elif|else|fi)(?![^\s;&|<>]))/g
 // case 의 이름표 뒤 갈래. 이름표의 여는 괄호까지 쓴 `(a)` 는 앞에서 `` 로 바뀐다
-const CASE_ARM = /(?:(?<!\S)in\s|;;&?|;&)\s*(?:[^;&()\n]{0,500}\)|``)[ \t]*((?:(?!;;|;&|(?<![^\s;&|({)])(?:case|esac)(?![^\s;&|<>]))[^)])*)(?=;;|;&|esac)/g
+const CASE_ARM = /(?:(?<![^\s;&|({)])case\s[^;&|()\n]{0,500}\sin\s|;;&?|;&)\s*(?:[^;&()\n]{0,500}\)|``)[ \t]*((?:(?!;;|;&|(?<![^\s;&|({)])(?:case|esac)(?![^\s;&|<>]))[^)])*)(?=;;|;&|esac)/g
 // 묶음처럼 통째로 건너뛰는 제어문의 처음과 끝
 const CONTROL = /(?<![^\s;&|({])(?:(?:for|while|until|select|if|case)(?=\s)|(?:done|fi|esac)(?![^\s;&|<>]))/g
 // 묶음의 `{` 앞에 올 수 있는 글
@@ -83,6 +87,7 @@ const REASON =
   "`[ -d .git ] || cd X && git ...` 처럼 `||` 뒤의 cd 도 앞이 성공하면 건너뛰어 막는다. " +
   "파이프나 `&` 에 물린 묶음과 반복문 안의 cd 와 exit 는 밖에 미치지 않아 뒤의 git 쓰기를 막는다. " +
   "`cd X && git ...` 로 잇거나 `git -C X ...` 로 쓴다."
+const THEN_REASON = " `if ! cd X` 의 then 은 cd 가 실패했을 때 돈다."
 
 // 파일을 열지 못하면 `echo` 도 실패한다. /dev/null 은 늘 열린다
 function neverFails(segment: string): boolean {
@@ -103,28 +108,32 @@ const LOST_CD = "; cd . || : "
 // 닫은 자리 뒤의 글. 긴 명령에서 되풀이해 읽지 않게 자른다
 const tail = (text: string, at: number) => text.slice(at, at + 1_000)
 
-// 안의 cd 가 폴더를 정한 git 쓰기의 자리. 뒤의 백틱으로 바깥의 쓰기와 구분한다
-const OWN_CD = "git commit``"
+// 바깥 cd 가 실패해도 안의 cd 가 폴더를 정하는 git 쓰기의 표시. 그런 쓰기를 봐줄 때 withoutOwn 으로 지운다
+const OWN = "git commit``"
+const withoutOwn = (text: string) => text.replaceAll(OWN, "``")
 
 // 따로 판정한 subshell 이 있던 자리에 남길 글. git 쓰기가 있었다는 것만 남긴다.
 // `x=$(git push)` 도 쓰기로 보이게 앞을 띄운다. `x=$(cd X && git push)` 는 안쪽 cd 가 폴더를 정해 띄우지 않는다. 쓰기가 아니면 실패할 수 있는 치환으로 보이게 백틱을 남긴다
 function standIn(inner: string): string {
   if (!GIT_WRITE.test(" " + inner)) return "``"
-  return CD.test(inner) ? OWN_CD : " git commit"
+  const own = CD_WORD.test(inner) && (BRANCHES.test(inner) || !unsafeGroups(inner.replace(TIMED_CD, ""), true))
+  return (CD.test(inner) ? "git commit" : " git commit") + (own ? "``" : "")
 }
 
-// unsafeFlat 이 놓치는 꼴만 다시 본다. `time cd X`, `if ! cd X` 의 then, case 이름표 바로 뒤의 cd 다
-function unsafeHidden(input: string): boolean {
-  // 폴더를 스스로 정한 subshell 의 쓰기는 안전하다. `|| continue` 와 `|| break` 뒤의 쓰기는 cd 가 성공했을 때만 돈다
-  const known = input.replaceAll(OWN_CD, "``").replace(/(?<=\|\|\s*(?:\{[^{}]*)?)(?<![^\s;&|({)])(?:continue|break)(?![^\s;&|<>])/g, "exit")
+// unsafeFlat 이 놓치는 꼴만 다시 본다. `time cd X`, `if ! cd X` 의 then, case 이름표 바로 뒤의 cd 다. 막을 때는 거절 문구에 더할 글을, 아니면 null 을 낸다
+function hiddenReason(input: string): string | null {
+  // `|| continue` 와 `|| break` 뒤의 쓰기는 cd 가 성공했을 때만 돈다. 앞 글은 잘라 본다. 긴 명령에서 낱말마다 처음까지 되짚으면 훅의 제한 시간을 넘긴다
+  const known = withoutOwn(input).replace(/(?<![^\s;&|({)])(?:continue|break)(?![^\s;&|<>])/g, (word, at: number, all: string) =>
+    /\|\|\s*(?:\{[^{}]*)?$/.test(all.slice(Math.max(0, at - 500), at)) ? "exit" : word,
+  )
   const text = known.replace(TIMED_CD, "")
-  if (text !== known && unsafeFlat(text)) return true
+  if (text !== known && unsafeFlat(text)) return ""
   const sets = errexitSets(text)
   // 갈래만 떼어 봐도 앞에서 켠 `set -e` 는 남는다
   const inherited = (at: number) => (ERREXIT.test(sets.findLast((set) => set.start < at)?.segment ?? "") ? "set -e; " : "")
-  for (const { 1: cd, 2: then, index } of text.matchAll(IF_NOT_CD)) if (unsafeFlat(`${inherited(index)}${cd} || :; ${then}`)) return true
-  for (const { 1: arm, index } of text.matchAll(CASE_ARM)) if (CD.test(arm) && unsafeFlat(inherited(index) + arm)) return true
-  return false
+  for (const { 1: then, index } of text.matchAll(IF_NOT_CD)) if (GIT_WRITE.test(then) && unsafeGroups(inherited(index) + then, true)) return THEN_REASON
+  for (const { 1: arm, index } of text.matchAll(CASE_ARM)) if (CD.test(arm) && unsafeFlat(inherited(index) + arm)) return ""
+  return null
 }
 
 // 글의 자리. raw 는 받은 글, out 은 바꿔 쓴 조각의 번호다
@@ -219,7 +228,7 @@ function unsafePlain(input: string): boolean {
     })
   const texts = new Set([skipped(false), skipped(true)])
   texts.delete(input)
-  return branch || [...texts].some(unsafeGroups)
+  return branch || [...texts].some((text) => unsafeGroups(text))
 }
 
 // `set -e` 나 `set +e` 가 든 조각
@@ -229,7 +238,8 @@ function errexitSets(text: string): { start: number; segment: string }[] {
     .filter(({ segment }) => ERREXIT.test(segment) || ERREXIT_OFF.test(segment))
 }
 
-function unsafeGroups(input: string): boolean {
+// failed 가 참이면 cd 가 이미 실패한 채 시작한 글로 본다
+function unsafeGroups(input: string, failed = false): boolean {
   const text = input.replace(BRACE_GUARD, (group, at: number) => (GIT_WRITE.test(group) || FORKED.test(tail(input, at + group.length)) ? group : "|| exit"))
   const sets = errexitSets(text)
   // 열린 묶음마다 그 안의 글. 맨 앞은 묶음 밖이다
@@ -253,7 +263,8 @@ function unsafeGroups(input: string): boolean {
     } else outer.text += `{${group.text}}`
   }
   // 닫히지 않은 `{` 는 `echo {` 같은 글자다. 짝이 어긋났을 수 있어 묶음으로 봐주지 않는다
-  return unsafeChain(groups.map((group) => group.text).join("{") + text.slice(from), false, groups.length === 1)
+  const rest = groups.map((group) => group.text).join("{") + text.slice(from)
+  return unsafeChain(failed ? withoutOwn(rest) : rest, false, groups.length === 1, failed)
 }
 
 // nest 는 모든 묶음과 제어문의 깊이를, step 은 통째로 건너뛴다고 봐줄 수 있는 것만의 깊이를 바꾼다
@@ -309,10 +320,10 @@ function forkedParts(parts: Piece[]): boolean[] {
   return forked
 }
 
-// 연결자로 이은 명령을 차례로 본다. errexit 은 이 글 앞에서 `set -e` 가 켜졌는가, paired 는 중괄호의 짝이 모두 맞는가다
-function unsafeChain(text: string, errexit: boolean, paired = true): boolean {
-  let afterCd = false
-  let unsafe = false
+// 연결자로 이은 명령을 차례로 본다. errexit 은 이 글 앞에서 `set -e` 가 켜졌는가, paired 는 중괄호의 짝이 모두 맞는가, failed 는 앞의 cd 가 이미 실패했는가다
+function unsafeChain(text: string, errexit: boolean, paired = true, failed = false): boolean {
+  let afterCd = failed
+  let unsafe = failed
   // 빈 조각 앞에 있던 `;` 나 줄바꿈. 다음 조각이 `}` 인지 보고 센다
   let ended = false
   // cd 바로 뒤 조각이면 참이다. 그 조각이 `|` 로 이어지면 cd 가 파이프에 물린 것이다
@@ -424,7 +435,13 @@ function unsafeChain(text: string, errexit: boolean, paired = true): boolean {
   return false
 }
 
-function unsafeGitAfterCd(command: string): boolean {
+function judge(text: string): string | null {
+  const more = unsafeFlat(text) ? "" : hiddenReason(text)
+  return more === null ? null : REASON + more
+}
+
+// 막을 명령이면 거절 문구, 아니면 null 이다
+function denyReason(command: string): string | null {
   const source = stripHeredocs(command)
   // 큰따옴표 안의 명령 치환은 가려져 있다. `D="$(mktemp -d)"` 가 실패할 수 있는 대입으로 보이게 백틱을 남긴다
   // 백틱은 괄호로 바꿔 명령 치환으로 읽는다. 길이가 그대로라 원문과 자리가 맞는다
@@ -432,17 +449,19 @@ function unsafeGitAfterCd(command: string): boolean {
   let text = masked.replace(/"_+"/g, (quoted, at: number) => (/\$\(|`/.test(source.slice(at, at + quoted.length)) ? '"`' + quoted.slice(2) : quoted))
   // 안쪽 괄호부터 따로 판정한다. 바깥에서는 그 안의 cd 를 지우고 git 쓰기가 있었다는 것만 남긴다
   for (let m = SUBSHELL.exec(text); m; m = SUBSHELL.exec(text)) {
-    if (unsafeFlat(m[1]) || unsafeHidden(m[1])) return true
+    const reason = judge(m[1])
+    if (reason !== null) return reason
     text = text.slice(0, m.index) + standIn(m[1]) + text.slice(m.index + m[0].length)
   }
-  return unsafeFlat(text) || unsafeHidden(text)
+  return judge(text)
 }
 
 // 훅 입력을 읽어 막을 때만 거절 JSON 을 낸다. 늘 0 이다. 테스트는 readInput 으로 입력을 넘겨 이 프로세스에서 부른다
 export function main(readInput?: () => string): number {
   const command = hookCommand(readInput?.())
-  if (command !== null && unsafeGitAfterCd(command)) {
-    const decision = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: REASON }
+  const reason = command === null ? null : denyReason(command)
+  if (reason !== null) {
+    const decision = { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason }
     process.stdout.write(JSON.stringify({ hookSpecificOutput: decision }) + "\n")
   }
   return 0
