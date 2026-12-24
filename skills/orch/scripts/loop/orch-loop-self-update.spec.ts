@@ -7,7 +7,7 @@ import { EventEmitter } from "node:events"
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe } from "node:test"
+import { afterEach, beforeEach, describe, type TestContext } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { setTimeout as sleep } from "node:timers/promises"
 import { loopStatus, readLoop, writeLoop } from "../lib/coordinator/loop.ts"
@@ -26,6 +26,8 @@ import { repoGit } from "../../tests/helpers/repo-git.ts"
 
 // 운영체제가 쓰지 않는 pid(macOS 의 최대값 99998 보다 크다). 끝내기 신호는 ESRCH 로 돌아온다
 const HEIR_PID = 4_000_001
+// 잠금을 가로챈 다른 루프. 아래 withOtherLoop 안에서만 살아 있는 것으로 답한다
+const OTHER_PID = 4_000_002
 
 let tmp: string
 let repo: string
@@ -92,7 +94,10 @@ function oldLoop(): LoopState {
 }
 
 // orca 가짜는 테스트마다 새로 만들어 부를 때 고른다
-const runner: Parameters<typeof inProcess>[1]["runner"] = (argv, opts, refuse) => chain(orca.runner, (next: Runner) => fakePs(repoGit(next)))(argv, opts, refuse)
+const runner: Parameters<typeof inProcess>[1]["runner"] = (argv, opts, refuse) =>
+  argv[0] === "ps" && argv.includes(String(OTHER_PID))
+    ? { code: 0, stdout: `node orch-loop.ts --repo ${repo} --foreground\n`, stderr: "", timedOut: false }
+    : chain(orca.runner, (next: Runner) => fakePs(repoGit(next)))(argv, opts, refuse)
 
 // 루프 안에서 부르듯 환경과 실행 함수를 바꿔 부른다. 로그는 loop.log 로 간다
 async function inLoop<T>(action: () => Promise<T>): Promise<T> {
@@ -117,12 +122,13 @@ async function inLoop<T>(action: () => Promise<T>): Promise<T> {
 type Heir = { argv: string[]; env: NodeJS.ProcessEnv; child: EventEmitter & { pid: number; unref: () => void }; stderrFd: number }
 
 // 새 루프 가짜. behave 가 띄운 뒤의 동작을 정한다
-function heirSpawn(heirs: Heir[], behave: (heir: Heir) => void): HeirSpawn {
+function heirSpawn(heirs: Heir[], behave: (heir: Heir) => void, spawned: () => void = () => undefined): HeirSpawn {
   return (command, args, options) => {
     const child = Object.assign(new EventEmitter(), { pid: HEIR_PID, unref: () => undefined })
     const stdio = (options?.stdio ?? []) as unknown[]
     const heir: Heir = { argv: [command, ...args], env: options?.env ?? {}, child, stderrFd: typeof stdio[2] === "number" ? stdio[2] : -1 }
     heirs.push(heir)
+    spawned()
     setImmediate(() => behave(heir))
     return child
   }
@@ -137,12 +143,16 @@ const entry = () => {
 
 type Outcome = Awaited<ReturnType<typeof handOver>>
 
-async function hand(behave: (heir: Heir) => void, extra: { entry?: string; waitMs?: number } = {}): Promise<{ outcome: Outcome; heirs: Heir[]; timers: string[]; state: LoopState }> {
+async function hand(
+  behave: (heir: Heir) => void,
+  extra: { entry?: string; waitMs?: number; before?: () => void; spawned?: () => void } = {},
+): Promise<{ outcome: Outcome; heirs: Heir[]; timers: string[]; state: LoopState }> {
   const state = oldLoop()
+  extra.before?.()
   const heirs: Heir[] = []
   const timers: string[] = []
   const outcome = await inLoop(() =>
-    withHeirSpawn(heirSpawn(heirs, behave), () =>
+    withHeirSpawn(heirSpawn(heirs, behave, extra.spawned), () =>
       handOver({
         ctx: { repo } as Context,
         state,
@@ -268,6 +278,68 @@ describe("옛 루프의 넘기기", () => {
     const { outcome } = await hand((heir) => heir.child.emit("error", new Error("EACCES")))
     assert.equal(outcome, "failed")
     assert.match(sentNotices("LOOP-UPDATE-FAIL")[0].text, /띄우지 못했다: EACCES/)
+  })
+})
+
+describe("넘기는 사이 다른 루프가 잠금을 얻으면", () => {
+  // 새 루프는 TERM 을 받을 때까지, 다른 루프는 계속 살아 있는 것으로 답한다. 보낸 신호를 남긴다
+  function processTable(t: TestContext): { signals: [number, string | number][]; heirAlive: () => boolean } {
+    const signals: [number, string | number][] = []
+    const live = new Set([HEIR_PID, OTHER_PID])
+    const kill = process.kill.bind(process)
+    t.mock.method(process, "kill", (pid: number, sig: NodeJS.Signals | 0 = "SIGTERM") => {
+      if (pid !== HEIR_PID && pid !== OTHER_PID) return kill(pid, sig)
+      if (!live.has(pid)) throw Object.assign(new Error("ESRCH"), { code: "ESRCH" })
+      if (sig !== 0) {
+        signals.push([pid, sig])
+        live.delete(pid)
+      }
+      return true
+    })
+    return { signals, heirAlive: () => live.has(HEIR_PID) }
+  }
+
+  // 다른 루프가 잠금을 얻고 자기 상태를 쓴다
+  function takeover(): void {
+    writeLoop(repo, { ...(readLoop(repo) as LoopState), pid: OTHER_PID, bundle_version: "3.0.0" })
+    writeFileSync(lockFile(), String(OTHER_PID))
+  }
+
+  function assertUntouched(outcome: Outcome, timers: string[]): void {
+    assert.equal(outcome, "lost")
+    assert.equal(text(lockFile()), String(OTHER_PID))
+    assert.equal(readLoop(repo)?.pid, OTHER_PID)
+    assert.equal(readLoop(repo)?.bundle_version, "3.0.0")
+    assert.deepEqual(timers, ["stop"])
+    assert.deepEqual(lines("LOOP-HANDOVER-LOST"), [`LOOP-HANDOVER-LOST ${OTHER_PID}`])
+    assert.deepEqual(sentNotices("LOOP-UPDATE-FAIL"), [])
+    assert.equal(pendingHeir(), null)
+    assert.equal(existsSync(orchFile("state", "handover.err")), false)
+  }
+
+  test("띄우기 전이면 새 루프를 띄우지 않고 남의 잠금과 상태를 그대로 둔다", async (t) => {
+    const { signals } = processTable(t)
+    const { outcome, heirs, timers } = await hand(() => undefined, { before: takeover, waitMs: 300 })
+    assert.deepEqual(heirs, [])
+    assert.deepEqual(signals, [])
+    assertUntouched(outcome, timers)
+  })
+
+  test("띄운 직후면 새 루프만 끝내고 남의 잠금과 상태를 그대로 둔다", async (t) => {
+    const { signals, heirAlive } = processTable(t)
+    const { outcome, heirs, timers } = await hand(() => undefined, { spawned: takeover, waitMs: 300 })
+    assert.equal(heirs.length, 1)
+    assert.deepEqual(signals, [[HEIR_PID, "SIGTERM"]])
+    assert.equal(heirAlive(), false)
+    assertUntouched(outcome, timers)
+  })
+
+  test("잠금이 없거나 루프가 아닌 pid 가 적혀 있으면 잃은 것으로 보지 않고 넘긴다", async () => {
+    for (const before of [() => rmSync(lockFile()), () => writeFileSync(lockFile(), String(OTHER_PID + 1))]) {
+      const { outcome } = await hand((heir) => writeLoop(repo, { ...(readLoop(repo) as LoopState), pid: heir.child.pid }), { before })
+      assert.equal(outcome, "handed")
+      assert.equal(Number(text(lockFile())), HEIR_PID)
+    }
   })
 })
 

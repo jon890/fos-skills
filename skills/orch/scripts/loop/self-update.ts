@@ -1,6 +1,6 @@
 // 부모 lifecycle.ts 가 쓰는 옛 번들 판정 상태와 다시 뜰 때의 판정이다. 직접 실행하지 않는다.
 // 실패한 진입점과 처음 발견한 시각은 메모리에만 둔다. 사람이 다시 띄우면 다시 시도하기 위해서다.
-// 넘기기(ADR-032): 생존 타이머 중지 → 새 루프 실행 → pid 잠금 교체 → 새 loop.json 확인 → 옛 루프 종료.
+// 넘기기(ADR-032): 생존 타이머 중지 → 잠금 주인 확인 → 새 루프 실행 → 잠금 주인 재확인 → pid 잠금 교체 → 새 loop.json 확인 → 옛 루프 종료.
 // 실패하면 새 루프를 끝내고 잠금을 되찾는다. 환경 값과 진입점 경로, pid 한 줄 잠금은 번들 사이 계약이다.
 // 새 루프의 stderr 는 state/handover.err 로 받는다. 실패하면 마지막 줄을 LOOP-UPDATE-FAIL 알림과 loop.log 에 붙인다.
 // 성공한 새 루프는 loop.json 을 쓴 뒤 releaseHandoverStderr 로 stderr 를 /dev/null 에 붙여, 캡처 파일에 계속 쓰지 않는다.
@@ -214,8 +214,6 @@ async function endHeir(pid: number): Promise<void> {
 export async function handOver(opts: HandoverOptions): Promise<"handed" | "failed" | "lost"> {
   const { ctx, state, lock } = opts
   opts.stopTimer()
-  state.alive_at = iso()
-  writeLoop(ctx.repo, state)
   let reason: string | null = null
   let exited: number | null = null
   let failed: string | null = null
@@ -226,6 +224,19 @@ export async function handOver(opts: HandoverOptions): Promise<"handed" | "faile
     stderrFile = null
     return "lost"
   }
+  // 잠금을 쥔 다른 루프의 pid. 잠금이 없거나 루프가 아닌 pid 가 적혀 있으면 null 이다. 그때 끝내면 도는 루프가 하나도 남지 않는다
+  const otherHolder = (): number | null => {
+    const holder = opts.lockPid(lock)
+    return holder !== process.pid && holder !== pid && isLoopProcess(holder) !== false ? holder : null
+  }
+  // 상태를 쓰기 전에 본다. 잠금을 잃었으면 loop.json 도 새 주인의 것이다
+  const before = otherHolder()
+  if (before !== null) {
+    log(`LOOP-HANDOVER-LOST ${before}`)
+    return lose()
+  }
+  state.alive_at = iso()
+  writeLoop(ctx.repo, state)
   try {
     if (!existsSync(opts.entry)) reason = "진입점이 없다"
     else {
@@ -253,7 +264,17 @@ export async function handOver(opts: HandoverOptions): Promise<"handed" | "faile
         child.unref()
         pid = child.pid
         heir = pid ?? null
-        if (pid !== undefined) replaceLock(lock, pid)
+        if (pid !== undefined) {
+          // 띄우는 사이 다른 루프가 잠금을 얻었으면 덮어쓰지 않는다
+          const taken = otherHolder()
+          if (taken !== null) {
+            await endHeir(pid)
+            heir = null
+            log(`LOOP-HANDOVER-LOST ${taken}`)
+            return lose()
+          }
+          replaceLock(lock, pid)
+        }
         const until = Date.now() + opts.waitMs
         for (;;) {
           // 신호 처리기가 새 루프도 끝낸다. 이 경로에서는 잠금·상태를 다시 쓰지 않는다.
@@ -290,8 +311,8 @@ export async function handOver(opts: HandoverOptions): Promise<"handed" | "faile
   if (pid !== undefined) await endHeir(pid)
   heir = null
   if (stopping()) return lose()
-  const holder = opts.lockPid(lock)
-  if (holder !== process.pid && holder !== pid && isLoopProcess(holder) !== false) {
+  const holder = otherHolder()
+  if (holder !== null) {
     log(`LOOP-HANDOVER-LOST ${holder}`)
     return lose()
   }

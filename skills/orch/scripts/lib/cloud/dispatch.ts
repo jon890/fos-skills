@@ -205,7 +205,7 @@ async function reserve(repo: string, row: LaunchWait, input: Ready, now: number)
 
 function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number): Promise<Verdict> {
   return withCloudLock(async () => {
-    const room = roomLeft(input.settings)
+    const room = roomLeft(input.settings, now)
     if (!room.ok) return room
     noteActive(repo)
     return editLaunchWaits(repo, (rows): Verdict => {
@@ -248,6 +248,8 @@ async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Requi
     record.itemPending = itemPending
     if (linked) record.issueKey = null
     record.launchedAt = now()
+    // 위의 본문이 브랜치를 먼저 push 하게 한다. 루프가 그 브랜치로 시작을 확인한다
+    record.startSignal = true
   })
   // 되돌리는 일은 상태를 바꾼 쪽이 한다. 여기서 또 되돌리면 이미 맥에서 뜬 항목이 다시 들어갈 수 있다
   if (!mine) return log(`CLOUD-START-SKIP ${row.id} 시작하는 사이 기록이 바뀌어 터미널을 열지 않았다`)
