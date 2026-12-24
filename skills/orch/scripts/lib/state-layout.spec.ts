@@ -1,13 +1,16 @@
 // lib/state-layout.ts 의 이름 표, 배치 판단, 상태 구간과 경로 사용처 검사를 본다. 프로세스를 띄우지 않는다.
 // 구간은 orch 루트를 바로 받는 꼴({ root })로 부른다. 저장소로 부르는 길은 두 배치 비교 테스트(tests/cli/state-layouts.spec.ts)가 본다.
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { repoGit } from "../../tests/helpers/repo-git.ts"
+import { saveText } from "./fs.ts"
+import { withRun } from "./proc.ts"
 import { withPidTable } from "./process.ts"
-import { folderOf, handOverStatePath, limitStateWait, readState, RETIRED_NAMES, STATE_FOLDERS, StateUnavailable, writeState } from "./state-layout.ts"
+import { folderOf, handOverStatePath, limitStateWait, readState, RETIRED_NAMES, STATE_FOLDERS, stateFile, StateUnavailable, writeState } from "./state-layout.ts"
 
 const plugin = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..")
 
@@ -97,6 +100,42 @@ test("orch 루트가 없는 저장소의 상태를 읽어도 .orch 폴더가 생
   mkdirSync(root)
   readState({ root }, () => {})
   assert.deepEqual(readdirSync(root), [])
+})
+
+test("저장소가 사라진 뒤에는 링크나 끝의 / 를 거친 경로로 불러도 그 안의 상태 폴더로 저장소를 다시 만들지 않는다", () => {
+  const saved = process.env.ORCH_DIR
+  delete process.env.ORCH_DIR
+  try {
+    const real = join(realpathSync(tmp), "real")
+    mkdirSync(real)
+    symlinkSync(real, join(tmp, "folder-link"))
+    symlinkSync(join(real, "own"), join(tmp, "own-link"))
+    const cases = [
+      ["실경로", join(real, "plain"), join(real, "plain")],
+      ["위 폴더가 링크", join(real, "above"), join(tmp, "folder-link", "above")],
+      ["저장소 자리가 링크", join(real, "own"), join(tmp, "own-link")],
+      ["끝에 /", join(real, "slash"), `${join(real, "slash")}/`],
+    ]
+    withRun(
+      repoGit((argv) => {
+        throw new Error(`테스트는 프로세스를 띄우지 않는다: ${argv.join(" ")}`)
+      }),
+      () => {
+        for (const [name, repo, given] of cases) {
+          mkdirSync(join(repo, ".git"), { recursive: true })
+          const file = stateFile(given, "loop.json")
+          saveText(file, "{}")
+          assert.equal(existsSync(join(repo, ".orch", "state", "loop.json")), true, name)
+          rmSync(repo, { recursive: true })
+          assert.throws(() => saveText(file, "{}"), { code: "ENOENT" }, name)
+          assert.throws(() => writeState(given, () => {}), { code: "ENOENT" }, name)
+          assert.equal(existsSync(repo), false, name)
+        }
+      },
+    )
+  } finally {
+    if (saved !== undefined) process.env.ORCH_DIR = saved
+  }
 })
 
 test("두 배치가 섞였거나 진행 기록을 잃은 폴더에서는 읽지도 쓰지도 않고 오류를 낸다", () => {

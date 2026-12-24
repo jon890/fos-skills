@@ -31,8 +31,8 @@
 
 import { randomUUID } from "node:crypto"
 import { closeSync, existsSync, mkdirSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs"
-import { join, sep } from "node:path"
-import { asStateFile, plainFile, type StateFile } from "./fs.ts"
+import { join, resolve, sep } from "node:path"
+import { asStateFile, plainFile, real, type StateFile } from "./fs.ts"
 import { peek } from "./owner-lock.ts"
 import { ensureIgnored, orchDir } from "./paths.ts"
 import { folderOf, isWholeFolder, MARKER_TEXT, type Layout, type StateName } from "./state-folders.ts"
@@ -88,7 +88,13 @@ function rootOf(place: StatePlace): string {
 
 function repoGone(place: StatePlace, root: string): boolean {
   const repo = typeof place === "string" ? place : "repo" in place ? place.repo : null
-  return repo !== null && root.startsWith(repo + sep) && !existsSync(repo)
+  return repo !== null && root.startsWith(resolve(repo) + sep) && !existsSync(repo)
+}
+
+// 저장소를 실경로로 바꾼 자리. 루트가 실경로라, 링크를 거친 경로를 그대로 두면 저장소가 사라진 뒤 repoGone 이 알아보지 못한다
+function realPlace(place: StatePlace): StatePlace {
+  if (typeof place === "string") return real(place)
+  return "repo" in place ? { ...place, repo: real(place.repo) } : place
 }
 
 function ignoreRoot(place: StatePlace): void {
@@ -312,7 +318,8 @@ function withSuffix(name: StateName, rest: string[], suffix: string): [StateName
 
 // 상태 파일의 손잡이(lib/fs.ts 의 StateFile). 쓸 때마다 구간을 새로 열어 지금 경로를 받는다.
 // orch 루트는 만들 때 한 번만 구한다. 프로세스가 끝날 때 잠금을 놓는 코드는 git 을 부를 수 없다
-export function stateFile(place: StatePlace, name: StateName, ...rest: string[]): StateFile {
+export function stateFile(given: StatePlace, name: StateName, ...rest: string[]): StateFile {
+  const place = realPlace(given)
   const root = rootOf(place)
   return {
     read: (work) => section(place, false, (state) => work(state.at(name, ...rest)), {}, root),
