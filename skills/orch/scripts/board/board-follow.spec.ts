@@ -15,7 +15,7 @@ import { followTick, linkPlan, redesignPlan } from "./board-follow.ts"
 import { featureLinkOp, redesignOp } from "../lib/board/board-ops.ts"
 import { linesRev } from "../../../../modules/work-board/item.ts"
 import { transact } from "../../../../modules/work-board/store.ts"
-import { followStateFile, peekFollowState } from "../lib/board/board-follow-state.ts"
+import { followStateFile, peekFollowState, setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
 import { recordUnmatched, unmatchedRecords } from "../lib/board/board-unmatched.ts"
 
 const FEATURE = "docs/features/demo"
@@ -530,13 +530,16 @@ test("같은 구현 단계를 맡은 worker 의 PR 이 머지 전이거나 작�
   ]
   const worker = { role: "impl", worktree: "wa", branch: "feat/a", dispatch: "d1", status: "working", "feature-steps": "3", at: "2026-12-05T10:00:00+09:00", pr: null }
   const tried = { ...worker, pr: "10", status: "done" }
-  for (const [row, extra, held] of [
+  for (const [row, extra, held, excluded] of [
     [worker, {}, true],
     [tried, { pr: "10" }, true],
     [{ ...worker, status: "lost" }, {}, false],
     [tried, { "merged-pr": "10" }, false],
+    [tried, { pr: "10" }, false, "제외"],
   ] as const) {
     const s = setup(t, (repo) => [featureItem(repo, "feat", lines, { workers: [row], ...extra })])
+    // 항목에서 제외한 PR 이 걸린 줄은 단계를 붙잡지 않는다
+    if (excluded) withRun(runner, () => updateFollowState(s.repo, (state) => setRecord(state, "feat", "10", { state: "ignored", mergedAt: "", stages: [], notified: null })))
     s.tick()
     s.merge(11, implOps)
     assert.deepEqual(s.tick(), [`BOARD-FOLLOW feat PR #11 link implementation${held ? "" : " -> verify"}`, "BOARD-FOLLOW-DONE 1"])

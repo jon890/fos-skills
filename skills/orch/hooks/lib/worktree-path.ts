@@ -13,7 +13,7 @@
 //     `~` 와 `~/` 만 풀고, `~사용자` 는 풀지 않는다.
 //
 // 경로 판정은 judge 가 맡는다. 저장소를 못 찾거나 orch 저장소가 아니면 거부하지 않는다(null).
-// 명령 앞의 괄호와 제어문은 지나서 보고, 괄호 안의 cd 는 괄호가 닫히면 되돌린다. 심볼릭 링크로 들어간 자리는 실제 경로로도 견준다.
+// 명령 앞의 괄호와 제어문은 지나서 보고, 괄호 안의 cd 는 괄호가 닫히면 되돌린다. `echo $(git worktree add ...)` 처럼 인자에 든 명령 치환 안은 그 자리의 폴더에서 도는 명령으로 따로 본다. 심볼릭 링크로 들어간 자리는 실제 경로로도 견준다.
 // `for 이름 in 낱말...` 의 낱말을 글자 그대로 알면 값마다 판정하고, 모르면 그 이름은 값을 알 수 없는 변수다. `{1..3}` 은 셸처럼 펼친다. `read` 가 넣는 이름과, 그런 변수를 옮긴 변수도 같다.
 // 값을 알 수 없는 `$변수` 가 대상에 남으면, 그 세그먼트의 저장소가 orch 일 때만 거부하고 뒤 세그먼트는 보지 않는다.
 
@@ -57,6 +57,8 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 const MAX_BASES = 4
 // for 의 값이 늘리는 상태의 상한. 넘으면 그 변수를 모르는 값으로 본다
 const MAX_STATES = 256
+// 명령 치환 안의 치환을 따라 들어가는 상한. 넘으면 보지 않는다
+const MAX_NESTED = 20
 const VARIABLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g
 
 function isDirectory(path: string): boolean {
@@ -405,6 +407,34 @@ function closing(text: string): { at: number; opened: number } {
   return { at: text.length, opened }
 }
 
+// 조각에 든 명령 치환 `$( )` 의 안쪽 글. 큰따옴표 안도 돌고 작은따옴표 안은 돌지 않는다. 닫히지 않은 것은 조각 끝까지다
+function substitutions(segment: string): string[] {
+  const found: string[] = []
+  let quoted = false
+  for (let i = 0; i < segment.length; i++) {
+    const char = segment[i]
+    if (char === "\\") i++
+    else if (char === '"') quoted = !quoted
+    else if (char === "'" && !quoted) {
+      const end = segment.indexOf("'", i + 1)
+      if (end < 0) break
+      i = end
+    } else if (char === "$" && segment[i + 1] === "(") {
+      const inner = segment.slice(i + 2)
+      const { at } = closing(inner)
+      found.push(inner.slice(0, at))
+      i += 2 + at
+    } else if (char === "`" && quoted) {
+      // 따옴표 밖의 백틱은 splitSegments 가 `$( )` 로 바꿨다
+      const end = segment.indexOf("`", i + 1)
+      if (end < 0) break
+      found.push(segment.slice(i + 1, end))
+      i = end
+    }
+  }
+  return found.filter((inner) => inner.includes("worktree"))
+}
+
 // 심볼릭 링크를 푼 경로. 아직 없는 폴더는 있는 조상까지만 푼다
 function realPath(path: string): string {
   try {
@@ -455,7 +485,6 @@ function targetReason(tokens: string[], unresolved: Set<string>, bases: string[]
 
 // 자리 밖이거나 풀 수 없는 변수가 있으면 거절 사유를 낸다. 통과면 null.
 export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  let states: State[] = [{ vars: new Map(), bases: [cwd], scopes: [], blocks: [] }]
   // 상태와 폴더마다 git 을 다시 부르지 않는다
   const roots = new Map<string, string | null>()
   const rootOf = (directory: string) => {
@@ -463,13 +492,19 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
     roots.set(directory, root)
     return root
   }
+  return walk(stripHeredocs(command, ""), [{ vars: new Map(), bases: [cwd], scopes: [], blocks: [] }], rootOf, env, 0)
+}
+
+// command 는 heredoc 본문을 지운 글이고, nested 는 명령 치환을 몇 겹 들어왔는가다
+function walk(command: string, start: State[], rootOf: (directory: string) => string | null, env: NodeJS.ProcessEnv, nested: number): string | null {
+  let states = start
   let carried = ""
   // case 의 갈래 무늬가 올 자리인가
   let branching = false
   // 함수 이름만 읽고 묶음을 아직 읽지 않았는가
   let named = false
   // null 은 괄호가 닫힌 자리다
-  const rest: (Segment | null)[] = splitSegments(stripHeredocs(command, "")).toReversed()
+  const rest: (Segment | null)[] = splitSegments(command).toReversed()
   while (rest.length > 0) {
     const next = rest.pop() ?? null
     if (next === null) {
@@ -532,6 +567,13 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
       }
       rest.push(after, null)
       segment = segment.slice(0, at)
+    }
+    if (nested < MAX_NESTED) {
+      for (const inner of substitutions(segment)) {
+        const copies = states.map((state) => ({ vars: new Map(state.vars), bases: state.bases, scopes: [], blocks: [] }))
+        const reason = walk(inner, copies, rootOf, env, nested + 1)
+        if (reason) return reason
+      }
     }
     for (let i = 0; i < opened; i++) for (const state of states) state.scopes.push(state.bases)
     let tokens: string[]

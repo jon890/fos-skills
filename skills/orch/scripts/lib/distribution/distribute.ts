@@ -128,7 +128,7 @@ export function distributePlan(repo: string): Plan {
   if (!identity) return { state: "problem", text: "origin 이 GitHub 저장소가 아니라 분배하지 않는다" }
   const picked = candidates({ machine: machine.instances, picked: mine.value.instances, allowed: allowedPeers(policy.value, identity), registered: config.value.peers.map((p) => p.id) })
   // 경계 판정을 먼저 불러 본다. 거절하는 상대는 후보에서 빼고 그 이유를 그대로 알린다
-  // 공개 여부는 포트로 읽는다. 기억(repoVisibility)은 훅의 조회와 함께 쓴다(설계 "저장소 사실")
+  // 공개 여부는 포트로 읽는다. 기억(repoVisibility)은 훅의 조회와 함께 쓴다(github-port 설계의 "공개 여부")
   const ctx = { cwd: repo, agent: agentOf(process.env), policy, repoConfig: config, visibility: (cwd: string) => repoVisibility(cwd, ghRepoVisibility) }
   const list: Instance[] = []
   for (const row of picked.list) {

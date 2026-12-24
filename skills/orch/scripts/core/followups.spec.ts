@@ -1,7 +1,7 @@
 // core/followups.ts 의 배포 뒤 할 일 목록 규칙을 순수 함수로 본다.
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { dueFollowups, followupLine, markDone, markNotified, noticeText, pruneFollowups, undeployedFollowups, upsertFollowup } from "./followups.ts"
+import { checkedFollowups, dueFollowups, followupLine, markDone, markNotified, noticeText, pruneFollowups, undeployedFollowups, upsertFollowup } from "./followups.ts"
 import { parseFollowups } from "./followups.schema.ts"
 import type { Followup } from "./followups.ts"
 
@@ -98,4 +98,16 @@ test("긴 글은 이모지 가운데를 자르지 않는다", () => {
   const text = noticeText(upsertFollowup([], long, AT).items)
   assert.equal(text.isWellFormed(), true)
   assert.match(text, /^- #787 가{58}🚀…: 🚀{119}…/mu)
+})
+
+test("항목이 제외한 PR 을 기다리는 확인은 붙은 것으로 세지 않는다", () => {
+  const item = (id: string) => ({
+    id,
+    status: "wait",
+    details: ["1. [wait] 배포 뒤 확인 (PR 12) · 화면 확인"],
+    checks: [{ step: 1, run: "gh pr view 12", expect: "x", pr: "12", attachedAt: "2026-12-06T01:00:00.000Z" }],
+  })
+  const items = [item("a"), item("b")]
+  assert.deepEqual([...checkedFollowups(items)], ["a#12", "b#12"])
+  assert.deepEqual([...checkedFollowups(items, (one) => new Set(one.id === "a" ? ["12"] : []))], ["b#12"])
 })

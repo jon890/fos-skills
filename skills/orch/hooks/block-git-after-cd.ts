@@ -24,7 +24,12 @@
 //       `a || cd X && { b; c; }` 처럼 `||` 뒤의 cd 와 파이프에 물린 cd 는 옮기지 않고도 묶음이 돌 수 있어 안의 연결도 센다
 //       `cd X && for ...; do ...; done && git push` 처럼 묶음 대신 쓴 for, while, until, select, if, case 도 안에 cd 가 없으면 같다
 //     - `cd X && { cd Y || exit 1; }; git push` 의 `|| exit` 는 안쪽 cd 만 막는다. 묶음이 닫히면 바깥 cd 로 다시 판정한다
-//     - `if cd X; then ...; fi` 는 cd 가 실패해도 뒤 명령이 돈다. 뒤의 git 쓰기는 따로 본다. else 에 exit 나 return 이 있으면 멈추는 것으로 보고 통과시킨다
+//       묶음 대신 if, for, case 같은 제어문을 써도 같다
+//     - `if cd X; then ...; fi` 는 cd 가 실패해도 뒤 명령이 돈다. 뒤와 else 안의 git 쓰기는 따로 본다. else 에 exit 나 return 이 있으면 멈추는 것으로 보고 통과시킨다
+//     - `a || cd X && git push` 는 a 가 성공하면 cd 를 건너뛰고 git 쓰기가 원래 폴더에서 돌아 거부한다. `cd X || cd Y` 는 어느 쪽이든 옮긴 것이라 통과한다
+//     - 파이프나 `&` 에 물린 `|| exit` 와 `if cd X; ... else exit 1; fi` 는 subshell 만 끝내 cd 실패를 막지 못한다
+//     - `cd X || continue` 와 `echo git push` 는 봐주지 않는다. 앞의 것은 반복문 뒤나 파이프, `&` 에서 cd 실패를 막지 못하고, 뒤의 것은 `| sh` 나 `eval` 로 실행될 수 있다.
+//       예외를 두면 위험한 명령이 함께 통과한다. 잘못 막힌 명령은 고쳐 쓰면 되지만 놓친 명령은 엉뚱한 폴더에 쓴다
 //     - `|| { git push; exit 1; }` 처럼 멈추기 전에 git 쓰기가 있는 묶음은 `|| exit` 로 줄여 읽지 않는다
 //     - 백틱은 `$(...)` 와 같게 읽는다
 //     - 파이프나 `&` 에 물린 `{ }` 묶음은 subshell 에서 돌아 괄호처럼 따로 판정한다
@@ -35,6 +40,7 @@
 // 진입점 bash-gate.ts 가 이 파일을 node 로 띄운다. 판정 범위를 넓히면 lib/bash-rules.ts 의 사전 확인도 함께 넓힌다.
 
 import { directRun, hookCommand, mask, pieces, stripHeredocs } from "./shell-text.ts"
+import type { Piece } from "./shell-text.ts"
 
 const GIT_WRITE = /(?:^|[\s(])git\s+(?:(?:-c\s+\S+|--no-pager|--paginate|-[pP]|--no-optional-locks)\s+)*(?:merge|commit|push|reset|rebase)(?![\w-])/
 const CD = /^\s*(?:(?:do|then|else|\{|command|builtin|[A-Za-z_]\w*=[^\s()]*)\s+)*(?:cd|pushd)(?:\s|$)/
@@ -43,15 +49,17 @@ const ERREXIT = /^\s*set\s+(?:-[a-zA-Z]*e[a-zA-Z]*|-o\s+errexit)\b/
 const ERREXIT_OFF = /^\s*set\s+(?:\+[a-zA-Z]*e[a-zA-Z]*|\+o\s+errexit)\b/
 // 실패하지 않는 명령. 명령 치환이 든 대입은 실패할 수 있어 뺀다
 const NEVER_FAILS = /^\s*(?:(?:set|export|echo|printf|true|:)(?:\s|$)|[A-Za-z_]\w*=[^\s`]*\s*$)[^<>]*$/
-// `|| { echo 실패; exit 1; }` 는 `|| exit` 와 같다
+// `|| { echo 실패; exit 1; }` 는 `|| exit` 와 같다. 파이프나 `&` 에 물리면 subshell 만 끝낸다
 const BRACE_GUARD = /\|\|\s*\{[^{}]*\b(?:exit|return)\b[^{}]*\}/g
+// 묶음이나 제어문을 닫은 뒤가 파이프나 `&` 로 이어진다. `2>&1` 과 `&>` 의 `&` 는 리다이렉션이다
+const FORKED = /^[^;&|\n]*(?:[<>]&[^;&|\n]*|&>[^;&|\n]*)*(?:\|(?!\|)|(?<![<>])&(?![&>]))/
 const SUBSHELL = /\$?\(([^()]*)\)/
 const PIPE = new Set(["|", "|&"])
 // 묶음의 `{` 와 `}`. `${x}` 와 `{a,b}` 의 중괄호는 묶음이 아니다
 const BRACE = /\$\{[^{}]*\}|(?<![^\s;&|(])\{(?=\s)|(?<=[\s;&])\}(?![^\s;&|<>])/g
-// `if cd X; then ...; fi`. 안에 다른 if 나 elif 가 있으면 짝을 가리지 않고 두고, 1번은 cd 가 든 조건, 2번은 else 뒤의 글이다
+// `if cd X; then ...; fi`. 안에 다른 if 나 elif 가 있으면 짝을 가리지 않고 두고, 1번은 cd 가 든 조건, 2번은 then 뒤, 3번은 else 뒤의 글이다
 const IF_CD =
-  /(?<![^\s;&|({])if\s+((?:cd|pushd)\s(?:[^;&|\n]|&&){0,500})[;\n]\s*then\s(?:(?!\b(?:if|elif|else|fi)\b)[^])*(?:\belse\s((?:(?!\b(?:if|elif|else|fi)\b)[^])*))?(?<=[;\n]\s*)fi(?![^\s;&|<>])/g
+  /(?<![^\s;&|({])if\s+((?:cd|pushd)\s(?:[^;&|\n]|&&|\|(?!\|)&?){0,500})[;\n]\s*then\s((?:(?!\b(?:if|elif|else|fi)\b)[^])*)(?:\belse\s((?:(?!\b(?:if|elif|else|fi)\b)[^])*))?(?<=[;\n]\s*)fi(?![^\s;&|<>])/g
 // 묶음처럼 통째로 건너뛰는 제어문의 처음과 끝
 const CONTROL = /(?<![^\s;&|({])(?:(?:for|while|until|select|if|case)(?=\s)|(?:done|fi|esac)(?![^\s;&|<>]))/g
 // 묶음의 `{` 앞에 올 수 있는 글
@@ -60,12 +68,16 @@ const OPENS = /^\s*(?:(?:\{|!|time|if|then|elif|else|while|until|do)\s+)*$/
 const REASON =
   "orch: `cd X;` 나 줄바꿈 뒤에 git 쓰기 명령(merge, commit, push, reset, rebase)을 두지 않는다. " +
   "cd 가 실패해도 다음 명령이 돌아 다른 체크아웃에 쓴다. " +
+  "`[ -d .git ] || cd X && git ...` 처럼 `||` 뒤의 cd 도 앞이 성공하면 건너뛰어 막는다. " +
   "`cd X && git ...` 로 잇거나 `git -C X ...` 로 쓴다."
 
 // 파일을 열지 못하면 `echo` 도 실패한다. /dev/null 은 늘 열린다
 function neverFails(segment: string): boolean {
   return NEVER_FAILS.test(segment.replace(/\d*>>?\s*\/dev\/null(?=\s|$)/g, ""))
 }
+
+// 닫은 자리 뒤의 글. 긴 명령에서 되풀이해 읽지 않게 자른다
+const tail = (text: string, at: number) => text.slice(at, at + 1_000)
 
 // 따로 판정한 subshell 이 있던 자리에 남길 글. git 쓰기가 있었다는 것만 남긴다.
 // `x=$(git push)` 도 쓰기로 보이게 앞을 띄운다. `x=$(cd X && git push)` 는 안쪽 cd 가 폴더를 정해 띄우지 않는다. 쓰기가 아니면 실패할 수 있는 치환으로 보이게 백틱을 남긴다
@@ -78,12 +90,24 @@ function standIn(inner: string): string {
 function unsafeFlat(input: string): boolean {
   if (unsafeGroups(input)) return true
   // 갈래 안은 위에서 봤다. cd 가 실패해 갈래를 건너뛴 채 뒤 명령이 도는지만 더 본다. if 는 이때 0 으로 끝나 `fi && git push` 도 돈다
-  const after = input.replace(IF_CD, (all, cd: string, other = "") => (/\b(?:exit|return)\b/.test(other) ? all : `${cd} && :; :`))
-  return after !== input && unsafeGroups(after)
+  let branch = false
+  // forked 가 참이면 파이프나 `&` 에 물린 if 도 줄인다. 그 안의 exit 는 subshell 만 끝낸다. 줄이면 갈래 안의 git 쓰기가 사라지므로 줄이지 않은 글도 따로 본다
+  const skipped = (forked: boolean) =>
+    input.replace(IF_CD, (all, cd: string, then: string, other = "", at: number) => {
+      // 파이프에 물린 cd 는 폴더를 옮기지 않아 then 갈래와 else 의 exit 도 믿을 수 없다
+      const piped = cd.includes("|")
+      if (forked) branch ||= unsafeGroups(`${cd}; ${other}`) || (piped && unsafeGroups(`${cd} && { ${then} }`))
+      const subshell = piped || FORKED.test(tail(input, at + all.length)) || /(?:^|[^|])\|&?\s*$/.test(input.slice(Math.max(0, at - 200), at))
+      const stops = /\b(?:exit|return)\b/.test(other)
+      return (!piped && !stops) || (forked && subshell) ? `${cd} && :; :` : all
+    })
+  const texts = new Set([skipped(false), skipped(true)])
+  texts.delete(input)
+  return branch || [...texts].some(unsafeGroups)
 }
 
 function unsafeGroups(input: string): boolean {
-  const text = input.replace(BRACE_GUARD, (group) => (GIT_WRITE.test(group) ? group : "|| exit"))
+  const text = input.replace(BRACE_GUARD, (group, at: number) => (GIT_WRITE.test(group) || FORKED.test(tail(input, at + group.length)) ? group : "|| exit"))
   const errexitSets = pieces(text)
     .map(({ start, end }) => ({ start, segment: text.slice(start, end) }))
     .filter(({ segment }) => ERREXIT.test(segment) || ERREXIT_OFF.test(segment))
@@ -111,38 +135,57 @@ function unsafeGroups(input: string): boolean {
   return unsafeChain(groups.map((group) => group.text).join("{") + text.slice(from), false, groups.length === 1)
 }
 
+// nest 는 모든 묶음과 제어문의 깊이를, step 은 통째로 건너뛴다고 봐줄 수 있는 것만의 깊이를 바꾼다
+type Step = { at: number; step: number; nest: number }
+
 // 묶음과 제어문을 여닫는 자리. 명령 자리에 있고 짝이 닫힌 `{` 만 센다. `echo { ;` 의 글자를 세면 뒤의 연결을 놓친다
-function braceSteps(text: string, parts: { start: number }[]): { at: number; step: number }[] {
-  const steps: { at: number; step: number }[] = []
+function braceSteps(text: string, parts: Piece[]): Step[] {
+  const steps: Step[] = []
   // 아직 닫히지 않은 `{`. 짝을 찾으면 깊이를 올린다
-  const open: { at: number; step: number }[] = []
+  const open: Step[] = []
   let part = 0
   for (const { 0: found, index: at } of text.matchAll(BRACE)) {
     if (found[0] === "$") continue
     while (part + 1 < parts.length && parts[part + 1].start <= at) part++
     if (found === "{" && !OPENS.test(text.slice(parts[part].start, at))) continue
-    const brace = { at, step: found === "}" ? -1 : 0 }
+    const change = found === "}" ? -1 : 0
+    const brace: Step = { at, step: change, nest: change }
     if (found === "{") open.push(brace)
     else {
       const start = open.pop()
-      if (start) start.step = 1
+      if (start) start.step = start.nest = 1
     }
     steps.push(brace)
   }
-  const controls: { at: number; step: number }[] = []
+  const controls: Step[] = []
   part = 0
   for (const { 0: found, index: at } of text.matchAll(CONTROL)) {
     while (part + 1 < parts.length && parts[part + 1].start <= at) part++
     const before = text.slice(parts[part].start, at)
     if (!/^(?:done|fi|esac)$/.test(found)) {
-      if (OPENS.test(before)) controls.push({ at, step: 1 })
+      if (OPENS.test(before)) controls.push({ at, step: 1, nest: 1 })
       continue
     }
     const start = before.trim() === "" ? controls.pop() : undefined
     // 안의 cd 는 `if cd` 나 case 의 갈래처럼 이 훅이 cd 로 읽지 않는 자리에 있을 수 있다. 그런 제어문은 묶음으로 봐주지 않는다
-    if (start && !/\b(?:cd|pushd)\s/.test(text.slice(start.at, at))) steps.push(start, { at, step: -1 })
+    if (!start) continue
+    if (/\b(?:cd|pushd)\s/.test(text.slice(start.at, at))) start.step = 0
+    steps.push(start, { at, step: -start.step, nest: -1 })
   }
   return steps.sort((a, b) => a.at - b.at)
+}
+
+// 조각마다 subshell 에서 도는가. 바로 뒤가 파이프이거나, 이어진 `&&`, `||` 묶음이 `&` 로 끝난 때다
+function forkedParts(parts: Piece[]): boolean[] {
+  const forked: boolean[] = []
+  let background = false
+  for (let index = parts.length - 1; index >= 0; index--) {
+    const next = parts[index + 1]?.join ?? null
+    if (next === "&") background = true
+    else if (next === null || next === ";" || next === "\n") background = false
+    forked[index] = background || (next !== null && PIPE.has(next))
+  }
+  return forked
 }
 
 // 연결자로 이은 명령을 차례로 본다. errexit 은 이 글 앞에서 `set -e` 가 켜졌는가, paired 는 중괄호의 짝이 모두 맞는가다
@@ -154,29 +197,61 @@ function unsafeChain(text: string, errexit: boolean, paired = true): boolean {
   // cd 바로 뒤 조각이면 참이다. 그 조각이 `|` 로 이어지면 cd 가 파이프에 물린 것이다
   let justCd = false
   const parts = pieces(text)
+  const forked = forkedParts(parts)
   const braces = braceSteps(text, parts)
+  let next = 0
   // 지금 자리와 마지막 cd 가 든 묶음의 깊이. 묶음이 닫히면 cd 는 바깥 묶음의 것이 된다
   let depth = 0
   let cdDepth = 0
+  // 봐주지 않는 제어문까지 센 깊이
+  let nest = 0
+  let cdNest = 0
   let cds = 0
   // cd 까지 오는 길에 cd 를 건너뛰고도 이어질 수 있는 연결자가 있었는가
   let passable = false
   // 실패하면 지금 묶음을 통째로 건너뛰는 바깥 cd 의 깊이. 안쪽의 `cd Y || exit` 는 이 cd 의 실패를 막지 못한다
+  // enclosing 은 그런 묶음 안에 있다는 것이고, 안에서 cd 를 다시 판정하면 outer 에 옮겨 묶음이 닫힐 때 바깥 cd 로 돌아온다
+  let enclosing: number | null = null
   let outer: number | null = null
+  const enclose = () => {
+    if (enclosing === null && afterCd && (!unsafe || skipped) && nest > cdNest) enclosing = cdNest
+  }
+  // `a || cd X` 처럼 앞이 성공하면 건너뛰는 자리의 깊이. 그 자리가 끝날 때까지 cd 가 있는지 본다
+  let optional: number | null = null
+  // 마지막 cd 가 그런 자리에 있었는가. `a || cd X && { ... }` 의 묶음은 cd 가 실패하면 통째로 건너뛰어진다
+  let skipped = false
+  // 이 깊이로 돌아오면 cd 를 건너뛰었을 수 있어 원래 폴더인지 모른다
+  let lost: number | null = null
   const passBraces = (to: number) => {
-    while (braces.length > 0 && braces[0].at < to) {
-      depth += braces.shift()?.step ?? 0
+    for (; next < braces.length && braces[next].at < to; next++) {
+      const { step, nest: change } = braces[next]
+      depth += step
+      nest += change
       cdDepth = Math.min(cdDepth, depth)
+      cdNest = Math.min(cdNest, nest)
     }
   }
   for (const [index, { join, start, end }] of parts.entries()) {
     const segment = text.slice(start, end)
     passBraces(start)
-    if (outer !== null && !afterCd && depth <= outer) {
+    if (outer !== null && !afterCd && nest <= outer) {
       afterCd = true
-      cdDepth = outer
+      cdDepth = depth
+      cdNest = nest
       outer = null
     }
+    if (enclosing !== null && nest <= enclosing) enclosing = null
+    enclose()
+    if (lost !== null && nest <= lost) {
+      afterCd = true
+      unsafe = true
+      cdDepth = depth
+      cdNest = nest
+      lost = null
+    }
+    if (optional !== null && nest <= optional) optional = null
+    // `cd X || cd Y` 의 cd Y 를 건너뛰었으면 X 로 옮긴 것이다
+    if (optional === null && join === "||" && !(afterCd && !unsafe)) optional = nest
     // cd 뒤에 연 묶음 안인가. 앞에 다른 cd 가 있었으면 이 cd 를 건너뛰고 묶음이 돌 수 있어 안의 연결도 센다
     const inner = depth > cdDepth
     const gated = paired && inner && cds === 1 && !passable
@@ -191,9 +266,11 @@ function unsafeChain(text: string, errexit: boolean, paired = true): boolean {
     ended = false
     const cdPiped = justCd
     justCd = false
-    if (afterCd && join === "||" && GUARD.test(segment) && !unsafe && !inner) {
+    const following = parts[index + 1]?.join ?? null
+    if (afterCd && join === "||" && GUARD.test(segment) && !unsafe && !inner && !forked[index]) {
       // `cd X || exit` 뒤에는 cd 가 성공했거나 이미 멈췄다
       afterCd = false
+      outer ??= enclosing
       continue
     }
     const chained = ends || join === "&&" || (join !== null && PIPE.has(join) && !cdPiped)
@@ -202,18 +279,20 @@ function unsafeChain(text: string, errexit: boolean, paired = true): boolean {
     else if (ERREXIT_OFF.test(segment)) errexit = false
     if (CD.test(segment)) {
       cds += 1
-      const last = cdDepth
       passBraces(end)
-      if (outer !== null && depth <= outer) outer = null
-      if (afterCd && !unsafe && depth > last) outer ??= last
+      if (outer !== null && nest <= outer) outer = null
+      enclose()
+      outer ??= enclosing
+      skipped = optional !== null
+      if (optional !== null) lost = optional
       cdDepth = depth
+      cdNest = nest
       // errexit 은 `&&`, `||` 묶음의 마지막 명령이 실패할 때만 멈춘다. `cd X && a` 의 cd 와 `a && cd X` 의 a 가 실패하면 다음 줄이 돈다
-      const next = parts[index + 1]?.join
       // 앞이 모두 `echo` 나 대입처럼 실패하지 않는 명령이면 cd 만 본다
       let first = index
       while (parts[first].join === "&&" && neverFails(text.slice(parts[first - 1].start, parts[first - 1].end))) first--
       const skippable = parts[first].join === "&&"
-      afterCd = !errexit || skippable || next === "&&" || next === "||"
+      afterCd = !errexit || skippable || following === "&&" || following === "||"
       // `a | cd X` 의 cd 는 subshell 에서 돌아 cwd 를 바꾸지 않는다
       unsafe = join !== null && PIPE.has(join)
       justCd = true

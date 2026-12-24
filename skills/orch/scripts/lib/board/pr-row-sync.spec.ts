@@ -1,7 +1,7 @@
 // 보드와 달라진 PR 줄의 사실만 고르는지(lib/board/pr-row-sync.ts) 조회를 가짜로 바꿔 본다
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { rowFacts, type RowLookups } from "./pr-row-sync.ts"
+import { rowFacts as readRowFacts, type RowLookups } from "./pr-row-sync.ts"
 import type { OpenFact } from "../../core/pr-row-facts.ts"
 import type { BoardItem } from "../../core/board.ts"
 
@@ -11,6 +11,8 @@ const lookups = (open: Record<number, OpenFact | null>, closed: Record<number, b
   closed: (pr) => closed[pr] ?? null,
   decisions: decisions && new Set(decisions),
 })
+// "/repo" 는 없는 폴더라 제외한 PR 을 연결 기록에서 읽지 않고 직접 준다
+const rowFacts = (board: BoardItem, root: string, from: RowLookups, ignored = new Set<string>()) => readRowFacts(board, root, from, ignored)
 const item = (rows: unknown[], workers: unknown[] = []) => ({ id: "a", status: "doing", "pr-rows": rows, workers }) as unknown as BoardItem
 
 test("열린 PR 의 판정이 보드와 다른 줄만 사실을 내고, 같은 줄과 머지된 줄과 다른 저장소의 PR 은 건너뛴다", async () => {
@@ -43,4 +45,18 @@ test("결정 대기는 그 줄에 배정된 작업 중 worker 의 질문만 세�
   const board = item([row("r1", 1), row("r2", 2), row("r3", 3, { decision: true })], workers)
   assert.deepEqual(await rowFacts(board, "/repo", lookups({}, {}, ["d1", "d2"])), { r1: { decision: true }, r3: { decision: false } })
   assert.deepEqual(await rowFacts(board, "/repo", lookups({}, {}, null)), {})
+})
+
+test("항목에서 제외한 PR 은 줄에 걸려 있어도 줄의 자동 상태로 쓰지 않고, 남아 있던 상태는 지운다", async () => {
+  const board = item([
+    row("r1", 1, { prs: [{ repo: "", number: 11 }], open: { status: "리뷰 대기" } }),
+    row("r2", 2, {
+      prs: [
+        { repo: "", number: 11 },
+        { repo: "", number: 12 },
+      ],
+    }),
+  ])
+  const open = lookups({ 11: { status: "CI 대기" }, 12: { status: "머지 대기" } })
+  assert.deepEqual(await rowFacts(board, "/repo", open, new Set(["11"])), { r1: { open: null }, r2: { open: { status: "머지 대기" } } })
 })

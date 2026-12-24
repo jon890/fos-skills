@@ -1,8 +1,16 @@
 // after-queue 를 내기 전에 주 checkout 의 기준 브랜치를 맞추는 판단을 메모리 git 으로 본다. 프로세스를 띄우지 않는다
 import assert from "node:assert/strict"
+import { mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { test } from "node:test"
+import { RunDeadline } from "../../lib/proc.ts"
 import type { GitRun } from "../../lib/queue/follow-base.ts"
-import { syncBaseForHook } from "./finish.ts"
+import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
+import { inProcess } from "../../../tests/helpers/in-process.ts"
+import { sendOrca } from "../../../tests/helpers/send-orca-fake.ts"
+import { syncBaseForHook, tellHeld } from "./finish.ts"
+import type { StepContext, StepState } from "./model.ts"
 
 const OLD = "1".repeat(40)
 const MERGED = "2".repeat(40)
@@ -84,4 +92,52 @@ test("주 checkout 이 다른 브랜치면 fetch 도 하지 않고 지금처럼 
   assert.equal(got.run, true)
   assert.match(got.line ?? "", /feature\/x 에 있어 기준 브랜치\(main\)를 맞추지 않고/)
   assert.deepEqual(c.calls, ["branch --show-current"])
+})
+
+// 보류 이유를 worker 에게 보낸 뒤 코디네이터가 받을 이유에 붙는 글. outcome 은 Orca 의 보내기 결과다
+async function heldNote(t: { after(fn: () => void): void }, outcome: "sent" | "refused" | "stalled"): Promise<{ note: string; stdout: string }> {
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), "finish-held-")))
+  t.after(() => rmSync(tmp, { recursive: true, force: true }))
+  const repo = join(tmp, "repo")
+  const path = join(tmp, "feat")
+  const memory = new MemoryGit()
+  const env = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@e", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@e" }
+  for (const args of [
+    ["init", "-q", "-b", "main", repo],
+    ["-C", repo, "commit", "-q", "--allow-empty", "-m", "init"],
+    ["-C", repo, "worktree", "add", "-q", "-b", "feat", path],
+  ]) {
+    const done = memory.run(args, { cwd: tmp, env })
+    assert.equal(done.code, 0, done.stderr)
+  }
+  const fake = sendOrca(tmp, null, { dispatches: { ctx_w: { status: "running", run: "run_x", worktree: path, sendFail: outcome === "refused" } } })
+  const workers = [{ dispatchId: "ctx_w", dispatchStatus: "running", resource: { worktreeId: `repo::${path}` } }]
+  const state = { o: { sweepArgs: ["--run", "run_x"] }, pr: { branch: "feat" }, repoDir: repo } as unknown as StepState
+  let note = ""
+  const done = await inProcess(
+    async () => {
+      note = await tellHeld({} as StepContext, state, "7", "미해결 리뷰 스레드 2 개")
+      return 0
+    },
+    {
+      runner: (argv, opts, refuse) => {
+        if (argv[0] === "git") return memory.run(argv.slice(1), { cwd: opts.cwd, env: opts.env })
+        if (argv[0] !== fake.orca) return refuse(argv, opts)
+        if (outcome === "stalled" && argv[2] === "send") throw new RunDeadline()
+        return fake.answer(argv.slice(1)) ?? { code: 0, stdout: `${JSON.stringify({ ok: true, result: { workers, page: {} } })}\n`, stderr: "", timedOut: false }
+      },
+      env: { ORCA: fake.orca, ORCH_MACHINE_DIR: join(tmp, "machine"), ORCA_TERMINAL_HANDLE: undefined },
+    },
+  )
+  assert.equal(done.code, 0, done.stderr)
+  assert.deepEqual(done.spawned, [])
+  return { note, stdout: done.stdout }
+}
+
+test("보류 이유가 worker 에게 갔는지 모르면 화면을 확인한 뒤 필요할 때만 전하라고 붙인다", async (t) => {
+  const unknown = await heldNote(t, "stalled")
+  assert.equal(unknown.note, ". ctx_w 에 갔는지 모른다(시간 초과). worker 화면을 확인한 뒤 필요할 때만 전한다")
+  assert.match(unknown.stdout, /7 보류 이유가 ctx_w 에 갔는지 모른다/)
+  assert.equal((await heldNote(t, "sent")).note, "")
+  assert.match((await heldNote(t, "refused")).note, /보내지 못했다\(.*이 이유를 worker 에게 대신 전한다$/)
 })

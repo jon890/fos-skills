@@ -104,7 +104,7 @@ function needsUnqueuedHeavy(_text: string, command: string, cwd: string): boolea
 export const BASH_RULES: readonly BashRule[] = [
   { file: "block-cross-mac.ts", needs: needsCrossMac },
   { file: "block-shared-pr-body.ts", needs: all(/gh/, /pr/, /create|new|edit/, /-[defw]*F|--body-file/) },
-  { file: "block-background-wait.ts", needs: all(/wait/, /orch|ORCH|wait-important/, /&|nohup|setsid|disown/) },
+  { file: "block-background-wait.ts", needs: all(/orchestration/, /check/, /--wait/, /&|nohup|setsid|disown/) },
   { file: "block-git-after-cd.ts", needs: all(/cd|pushd/, /git/, /merge|commit|push|reset|rebase/) },
   { file: "block-broken-commit-subject.ts", needs: all(/git/, /commit|push/) },
   { file: "block-worker-terminal-send.ts", needs: all(/orca/, /terminal/, /send/) },

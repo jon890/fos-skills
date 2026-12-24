@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { applyOp, stepsOf } from "../../../../../modules/work-board/ops.ts"
+import { setRecord, updateFollowState } from "./board-follow-state.ts"
 import { featureAdvance } from "./feature-advance.ts"
 
 type Row = { role: string; worktree: string; branch: string; pr?: number; status: string; "feature-steps": string; at: string }
@@ -106,4 +107,11 @@ test("구현을 보류하면 같은 worker 가 함께 맡은 verify, docs-consol
   const { plan, lines } = merge(repo, item, "1160", false)
   assert.deepEqual(lines.slice(2), ["  3. 기능 implementation", "  4. 기능 verify", "  5. 기능 docs-consolidate"], "PR2 가 머지 전인데 검증과 문서 정리 단계를 닫았다")
   assert.deepEqual([plan.status, plan.lastStage], ["doing", false])
+})
+
+test("같은 구현 단계의 다른 worker PR 이 머지 전이어도 항목에서 제외한 PR 이면 그 단계를 붙잡지 않는다", (t) => {
+  const repo = tempDir("feature-ignored-", t)
+  assert.equal(merge(repo, featureItem([row(1, 5), row(2, 6)]), "6", false).lines[2], "  3. 기능 implementation")
+  updateFollowState(repo, (state) => setRecord(state, "req-137", "5", { state: "ignored", mergedAt: "", stages: [], notified: null }))
+  assert.equal(merge(repo, featureItem([row(1, 5), row(2, 6)]), "6", false).lines[2], "✓ 3. 기능 implementation")
 })

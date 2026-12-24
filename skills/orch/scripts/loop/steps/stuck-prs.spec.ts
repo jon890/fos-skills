@@ -11,6 +11,7 @@ import type { VerificationEvent } from "../../core/verifications.schema.ts"
 import type { LaunchWait } from "../../lib/launch/launch-wait-row.ts"
 import { cloudFile, foundPr, newCloudRecord } from "../../lib/cloud/records.ts"
 import type { CloudRecord } from "../../lib/cloud/records.ts"
+import { followStateFile, setRecord, updateFollowState } from "../../lib/board/board-follow-state.ts"
 import { saveText } from "../../lib/fs.ts"
 import { withGitHub } from "../../lib/github/port.ts"
 import { currentRunner, withRun } from "../../lib/proc.ts"
@@ -288,6 +289,32 @@ for (const status of ["wait", "decide"]) {
     assert.equal(sent.length, 1)
   })
 }
+
+test("기다리는 항목에서 제외한 PR 은 알리고, 같은 PR 이 걸린 다른 항목이 기다리면 알리지 않는다", async (t) => {
+  const { repo, tick, sent, board } = setup(t)
+  const ignore = (id: string) => updateFollowState(repo, (state) => setRecord(state, id, "1", { state: "ignored", mergedAt: "", stages: [], notified: null }))
+  const item = (id: string, extra = {}) => ({ id, status: "wait", pr: "#1", ...extra })
+  board([item("a"), item("b")])
+  ignore("a")
+  await tick([pr(1)])
+  assert.equal(sent.length, 0, "b 가 기다린다")
+  board([item("a", { "auto-undone": ["1"] })])
+  await tick([pr(1)])
+  assert.equal(sent.length, 0, "되돌린 PR 은 제외한 PR 이 아니다")
+  board([item("a")])
+  await tick([pr(1), pr(2)])
+  assert.equal(sent.length, 1)
+  assert.match(sent[0].body, /#1 .*#2 /)
+})
+
+test("연결 기록을 읽지 못하면 기다리는 항목의 PR 을 멈췄다고 보지 않는다", async (t) => {
+  const { repo, tick, sent, board } = setup(t)
+  board([{ id: "a", status: "wait", pr: "#1" }])
+  updateFollowState(repo, () => {})
+  writeFileSync(String(followStateFile(repo)), "{")
+  await tick([pr(1)])
+  assert.equal(sent.length, 0)
+})
 
 test("클라우드 세션이 고치는 중인 PR 은 빼고, 첫 CI 결과까지 알린 뒤에는 알린다", async (t) => {
   const { repo, tick, sent } = setup(t)

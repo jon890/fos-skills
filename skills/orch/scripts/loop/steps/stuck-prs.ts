@@ -6,7 +6,7 @@
 //     - 큐에 든 PR 은 도는 머지 큐의 차례 기록과 자동 머지가 건 큐, 넘긴 PR, 살아 있는 프로세스가 머지 큐 실행권을 쥔 PR 이다.
 //         앞 큐를 기다리는 큐는 차례 기록이 없고 실행권만 있다. 큐가 도는데 어느 PR 을 맡았는지 모르면 모르는 것으로 본다
 //     - PR 을 잡고 있는 쪽은 아래와 같다. 잡은 쪽이 없고 읽지 못한 것이 있으면 모르는 것으로 본다
-//         그 PR 이 걸린 보드 항목이 wait 이나 decide 다
+//         그 PR 이 걸린 보드 항목이 wait 이나 decide 다. 그 PR 을 제외한 항목(orch board ignore)은 세지 않는다. 되돌린 PR(auto-undone)은 제외한 PR 이 아니다
 //         클라우드 세션이 아직 고치는 중이다. PR 을 열고 첫 CI 결과까지 알린 세션은 세지 않는다. 그 기록은 머지될 때까지 남아, 세면 클라우드 PR 을 하나도 알리지 못한다
 //         워크트리가 한 시간 안에 바뀌었다. 맡은 Run 밖에서 일하는 중일 수 있다
 //         살아 있는 worker 가 일하는 중이다. 판정은 움직임 확인과 같은 judgeWorker 다. 질문의 답을 기다리거나 일시 중지했거나 --hold 로 대기시킨 worker 도 든다
@@ -23,6 +23,8 @@ import { verificationState } from "../../core/verification.ts"
 import { judgeWorker, lastCommitMs, latestMtime, screenMarks, workerHold } from "../../lib/advance/movement.ts"
 import { findBoardItems, readBoard } from "../../lib/board/board.ts"
 import { boardPath } from "../../lib/board/board-file.ts"
+import { peekFollowState } from "../../lib/board/board-follow-state.ts"
+import { ignoredPrs } from "../../lib/board/board-unmatched.ts"
 import { unfinishedClouds } from "../../lib/cloud/records.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
@@ -145,6 +147,7 @@ function factsOf(ctx: StepContext, state: StepState, mine: readonly OwnPr[]): St
   const now = Date.now()
   const board = boardPath(repo)
   const boardItems = once(() => known("보드를", () => (existsSync(board) ? readBoard(board) : [])))
+  const links = once(() => known("보드의 연결 기록을", () => peekFollowState(repo).prs))
   const clouds = once(() => known("클라우드 작업 기록을", () => unfinishedClouds(repo)))
   const queued = once(() => known("머지 큐를", () => queuedPrs(repo)))
   const screens = once(() => screenMarks(repo))
@@ -156,7 +159,11 @@ function factsOf(ctx: StepContext, state: StepState, mine: readonly OwnPr[]): St
     if (holding.length === 0) return false
     const path = ctx.lookup.paths?.get(pr.branch)
     const ids = findBoardItems(board, String(pr.number), pr.branch, path ? basename(path) : null, repo)?.ids ?? []
-    return holding.some((item) => ids.includes(String(item.id)))
+    const linked = holding.filter((item) => ids.includes(String(item.id)))
+    if (linked.length === 0) return false
+    const records = links()
+    if (records === null) return null
+    return linked.some((item) => !ignoredPrs(repo, item, records).has(String(pr.number)))
   }
   const cloudWorks = (pr: OwnPr): boolean | null => {
     const rows = clouds()

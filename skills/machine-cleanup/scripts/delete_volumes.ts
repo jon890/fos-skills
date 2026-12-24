@@ -32,9 +32,9 @@ const USAGE = `usage: delete_volumes.ts [-h] [--context CONTEXT]
                          volumes_json
 `
 
-// argparse 가 만든 도움말(80칸)과 같다. 옵션 이름 대신 파일 이름이 .ts 다
+// argparse 가 만든 도움말(80칸)과 같다. 파일 이름만 .ts 다
 const HELP = `${USAGE}
-\`docker_volumes.py --json-out\` 결과의 익명 volume 을 지운다. 기본은 dry-run 이다.
+\`docker_volumes.ts --json-out\` 결과의 익명 volume 을 지운다. 기본은 dry-run 이다.
 
 positional arguments:
   volumes_json

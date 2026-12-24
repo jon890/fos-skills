@@ -103,8 +103,8 @@ export async function notifyUnacked(ctx: StepContext, _state: StepState): Promis
   }
   if (ctx.primary !== null)
     try {
-      const done = await publicTick({ repo: ctx.repo, main: ctx.primary, today: localDate(new Date(now)), now: new Date(now).toISOString() })
-      for (const line of done.lines) log(knowledgeNext(line))
+      // 줄을 만들 때마다 로그에 쓴다. 뒤에서 예외가 나도 앞 줄이 남는다
+      await publicTick({ repo: ctx.repo, main: ctx.primary, today: localDate(new Date(now)), now: new Date(now).toISOString(), log: (line) => log(knowledgeNext(line)) })
     } catch (e) {
       log(`KNOWLEDGE-PUBLIC-FAIL ${oneLine(e)}`)
     }
