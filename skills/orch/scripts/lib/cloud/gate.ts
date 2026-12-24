@@ -1,4 +1,5 @@
 // 클라우드 세션에서 시작해도 되는지 판단한다. 켜짐, 저장소 허용, 계정 한도, 맥 전체 동시 수, 앞서 시작한 세션의 시작 확인을 본다.
+// 저장소의 클라우드 일을 맡아 도는 상주 루프(cloudLoop)와, 메인 저장소의 목록에 함께 보일 다른 저장소의 기록(coveredClouds, untrackedClouds)도 여기서 찾는다.
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「설정」, 「기록과 상태」.
 //
 // 맥 전체 수  머신 폴더 cloud/active/ 에 클라우드 작업이 있는 orch 루트를 한 파일씩 적고, 그 루트의 기록을 읽어 센다.
@@ -6,7 +7,7 @@
 //             적는 일과 루프가 맞추는 일은 cloud/launch.lock 안에서 한다. 루트가 없어진 줄은 세는 쪽이 잠금 없이도 지운다. 머신 폴더를 지우면 루프가 다시 적을 때까지 그 저장소를 세지 못한다.
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { repoAllowed } from "../../core/issue-text.ts"
 import { isObject } from "../../core/json.ts"
@@ -16,7 +17,8 @@ import { managedClaudeAccount, readAccountList, type ClaudeAccount } from "../ac
 import { expandArgs, optionValue } from "../args.ts"
 import { ConfigError } from "../config.ts"
 import { handlerFile } from "../coordinator/events.ts"
-import { resolveRepoArg } from "../coordinator/main-coordinator.ts"
+import { isRegistered, loopStatus, registeredRuns } from "../coordinator/loop.ts"
+import { coveredRepos, findReceivingMain, registeredCheckouts, resolveRepoArg } from "../coordinator/main-coordinator.ts"
 import { loadMachinePolicy, repoIdentity } from "../distribution/multi-mac-policy.ts"
 import { locked } from "../flock.ts"
 import { real } from "../fs.ts"
@@ -28,7 +30,7 @@ import { orchDir } from "../paths.ts"
 import type { SpecFrontmatter } from "../spec/spec-frontmatter.ts"
 import { startPhase, unconfirmed } from "./confirm.ts"
 import { memoryNote, recallLimits, rememberLimits } from "./limit-memory.ts"
-import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX, type CloudRecord } from "./records.ts"
+import { ACCOUNT_FIX, cloudEnabled, cloudRecords, counted, ENABLE_FIX, unfinished, type CloudRecord } from "./records.ts"
 
 export { cloudEnabled } from "./records.ts"
 
@@ -207,6 +209,86 @@ export async function syncActive(repo: string): Promise<void> {
     if (!wrong()) return
     if (existsSync(lineOf(root))) rmSync(lineOf(root), { force: true })
     else noteActive(repo)
+  })
+}
+
+// ---- 맡은 루프 ----
+
+// 이 저장소의 대기 목록과 클라우드 작업을 맡아 도는 상주 루프가 있는지. 자기 루프가 없으면 이 저장소를 함께 맡은 메인의 루프를 본다(loop/steps/launch-queue.ts 의 coveredBy 와 같은 기준).
+// ORCH_DIR 이 있으면 요청이 그 폴더의 대기 목록에 들어가 맡은 메인의 루프가 보지 않으므로 자기 루프만 본다
+export function cloudLoop(repo: string, now = Date.now()): Verdict {
+  const own = loopStatus(repo, now)
+  // Run 이 없는 루프는 대기 목록을 처리하지 않는다(loop/steps/launch-queue.ts 의 checkLaunchQueue)
+  if (own.alive) return registeredRuns(repo).length > 0 || own.state.run ? { ok: true } : { ok: false, reason: "이 저장소의 상주 루프에 Run 이 없어 대기 목록을 처리하지 않는다" }
+  const reason = `이 저장소의 상주 루프가 돌지 않는다(${own.reason})`
+  if (process.env.ORCH_DIR) return { ok: false, reason }
+  const { main, via } = findReceivingMain(repo, repo)
+  if (main.kind === "unknown") return { ok: false, reason: `${reason}. 이 저장소를 맡은 메인을 확인하지 못했다: ${main.error}` }
+  if (main.kind !== "main" || via === null) return { ok: false, reason }
+  const covering = loopStatus(via, now)
+  if (!covering.alive) return { ok: false, reason: `${reason}. 이 저장소를 맡은 메인(${basename(via)})의 상주 루프도 돌지 않는다(${covering.reason})` }
+  return isRegistered(via, main.run) ? { ok: true } : { ok: false, reason: `${reason}. 이 저장소를 맡은 메인(${basename(via)})의 Run 이 상주 루프에 없다` }
+}
+
+// ---- 다른 저장소의 기록 ----
+
+// 한 저장소의 기록. 읽지 못했으면 rows 는 비고 error 가 이유다. tag 는 목록 줄 끝에 붙이는 저장소 표시다
+export type CloudsOf = { repo: string; tag: string; rows: CloudRecord[]; error: string | null }
+
+// 이 셸의 ORCH_DIR 은 부른 저장소의 것이다. 다른 저장소의 기록과 루프는 기본 자리에서 읽는다
+function atDefaultRoot<T>(action: () => T): T {
+  const saved = process.env.ORCH_DIR
+  delete process.env.ORCH_DIR
+  try {
+    return action()
+  } finally {
+    if (saved !== undefined) process.env.ORCH_DIR = saved
+  }
+}
+
+function cloudsOf(repo: string, note = ""): CloudsOf {
+  const place = { repo, tag: ` [저장소 ${basename(repo)}${note}]` }
+  try {
+    return { ...place, rows: cloudRecords(repo), error: null }
+  } catch (error) {
+    return { ...place, rows: [], error: (error as Error).message }
+  }
+}
+
+const othersOf = (repo: string): string[] => [...new Set(coveredRepos(repo))].filter((other) => other !== real(repo))
+
+// 이 저장소의 메인이 함께 맡은 저장소(설정 pipeline.main_repos)의 기록
+export function coveredClouds(repo: string): CloudsOf[] {
+  const others = othersOf(repo)
+  return atDefaultRoot(() => others.map((other) => cloudsOf(other)))
+}
+
+// 담당에서 뺀 저장소처럼, 끝나지 않은 작업이 있는데 맡아 도는 루프가 없는 다른 저장소의 기록. 동시 수에 계속 세이므로 사람이 볼 수 있어야 한다.
+// PR 이 열린 작업은 맥 전체 자리에 없어 Orca 에 등록된 저장소도 본다. error 는 그 목록을 읽지 못한 이유다. 그때는 맥 전체 자리에 적힌 저장소만 본다
+export function untrackedClouds(repo: string): { places: CloudsOf[]; error: string | null } {
+  const known = new Set([real(repo), ...othersOf(repo)])
+  return atDefaultRoot(() => {
+    const listed = registeredCheckouts()
+    const found = [...activeRoots().flatMap((root) => (basename(root) === ".orch" ? [real(dirname(root))] : [])), ...(listed.ok ? listed.repos : [])]
+    const places = [...new Set(found)]
+      .filter((other) => !known.has(other))
+      .map((other) => cloudsOf(other, ", 맡은 상주 루프 없음"))
+      .map((place) => ({ ...place, rows: place.rows.filter(unfinished) }))
+      .filter((place) => place.error !== null || (place.rows.length > 0 && !cloudLoop(place.repo).ok))
+    return { places, error: listed.ok ? null : listed.error }
+  })
+}
+
+// 맥 전체 자리에 적힌 orch 루트. 읽지 못한 줄은 뺀다
+function activeRoots(): string[] {
+  if (!existsSync(activeDir())) return []
+  return readdirSync(activeDir()).flatMap((name) => {
+    try {
+      const { root } = JSON.parse(readFileSync(join(activeDir(), name), "utf8")) as { root?: unknown }
+      return typeof root === "string" && existsSync(root) ? [root] : []
+    } catch {
+      return []
+    }
   })
 }
 

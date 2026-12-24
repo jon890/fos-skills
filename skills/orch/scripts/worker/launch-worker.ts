@@ -300,8 +300,8 @@ import type { Worker } from "../core/routing-candidates.ts"
 import { recordLimitCycles } from "../lib/usage/limit-cycles.ts"
 import { allocateRouting, type RoutingAllocation } from "../lib/usage/routing-allocation.ts"
 import { claimStartRefusal } from "../lib/launch/claim-start.ts"
-import { loopStatus, readLoop, registeredRuns } from "../lib/coordinator/loop.ts"
-import { cloudEnabled, cloudTarget, cloudVerdict, MAC_FIX } from "../lib/cloud/gate.ts"
+import { readLoop } from "../lib/coordinator/loop.ts"
+import { cloudEnabled, cloudLoop, cloudTarget, cloudVerdict, MAC_FIX } from "../lib/cloud/gate.ts"
 import { macWork } from "../lib/cloud/mac-work.ts"
 import { cloudRefusal, sessionRefusal } from "../lib/cloud/records.ts"
 import {
@@ -1622,13 +1622,11 @@ function cloudWish(a: Args, argv: string[], repo: string, remote: boolean): { ok
   return mac && "found" in mac ? { ok: false, reason: mac.found } : { ok: true, model: spec.meta.worker.model }
 }
 
-// 지금 클라우드에서 먼저 시작할 수 없는 이유. 없으면 null 이다. 실제 시작은 이 저장소의 상주 루프만 하므로, 루프가 돌지 않으면 기다리게 하지 않는다
+// 지금 클라우드에서 먼저 시작할 수 없는 이유. 없으면 null 이다. 실제 시작은 이 저장소를 맡은 상주 루프만 하므로, 그 루프가 돌지 않으면 기다리게 하지 않는다
 // 기억한 사용량으로 시작할 수 있다고 판단했으면 tell 로 그 근거를 알린다
 function cloudBlock(repo: string, model: string, tell: (note: string) => void = () => {}): string | null {
-  const loop = loopStatus(repo, Date.now())
-  if (!loop.alive) return `이 저장소의 상주 루프가 돌지 않는다(${loop.reason})`
-  // Run 이 없는 루프는 대기 목록을 처리하지 않는다(loop/steps/launch-queue.ts 의 checkLaunchQueue)
-  if (registeredRuns(repo).length === 0 && !loop.state.run) return "이 저장소의 상주 루프에 Run 이 없어 대기 목록을 처리하지 않는다"
+  const loop = cloudLoop(repo)
+  if (!loop.ok) return loop.reason
   if (handlerFile("before-launch", repo)) return "before-launch 핸들러가 있는 저장소는 맥에서만 띄운다"
   const verdict = cloudVerdict(repo, model)
   if (verdict.ok && verdict.limitsNote) tell(`. ${verdict.limitsNote}`)
