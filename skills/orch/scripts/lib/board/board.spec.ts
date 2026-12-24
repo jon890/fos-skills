@@ -258,9 +258,9 @@ test("기본 단계를 넣기 직전에 다른 명령이 단계를 더했으면 
 })
 
 describe("registerBoard", () => {
-  const quiet = <T>(work: () => T): T => {
+  const quiet = <T>(work: () => T, written: string[] = []): T => {
     const write = process.stderr.write
-    process.stderr.write = (() => true) as typeof process.stderr.write
+    process.stderr.write = ((chunk: string) => written.push(String(chunk)) > 0) as typeof process.stderr.write
     try {
       return work()
     } finally {
@@ -286,8 +286,9 @@ describe("registerBoard", () => {
     const saved = process.env.ORCH_DIR
     delete process.env.ORCH_DIR
     try {
-      const got = quiet(() => withGitHub(new MemoryGitHub(), () => registerBoard(repo, spec, join(repo, "new"), "new", "review/new", "d1")))
-      return { got, items: JSON.parse(readFileSync(file, "utf8")).items as Record<string, any>[] }
+      const written: string[] = []
+      const got = quiet(() => withGitHub(new MemoryGitHub(), () => registerBoard(repo, spec, join(repo, "new"), "new", "review/new", "d1")), written)
+      return { got, notice: written.join(""), items: JSON.parse(readFileSync(file, "utf8")).items as Record<string, any>[] }
     } finally {
       if (saved !== undefined) process.env.ORCH_DIR = saved
       delete boardWriteSeam.before
@@ -321,12 +322,55 @@ describe("registerBoard", () => {
   const rows = [1, 2].map((number) => ({ id: `r${number}`, number, name: `줄${number}`, requirements: [], after: [], status: "계획 전", prs: [] }))
   const feature = { id: "a", status: "doing", feature: "docs/features/a", details: [{ text: "1. 기능 technical-design", done: true }], workers: [], "pr-rows": rows }
 
-  test("기능 단계가 없는 지시서의 PR 줄 번호도 그 줄에 배정하고, 없는 번호면 보드를 고치지 않고 알린다", () => {
+  test("기능 단계가 없는 지시서의 PR 줄 번호도 그 줄에 배정한다", () => {
     const made = launch([feature], "보드 항목 id: a\nPR 줄: 2")
     assert.deepEqual(made.got?.prRow, { number: 2, name: "줄2" })
     assert.equal(made.items[0].workers[0]["pr-row"], "r2")
     const reviewed = launch([feature], "보드 항목 id: a\nPR 줄: 2\n리뷰 PR: #99")
     assert.equal(reviewed.items[0].workers[0]["pr-row"], "r2")
-    assert.throws(() => launch([feature], "보드 항목 id: a\nPR 줄: 9"), /PR 줄 9 가 없다/)
+  })
+
+  const merged = { ...feature, "pr-rows": [{ ...rows[0], status: "머지됨", prs: [{ repo: "", number: 91, merged: true }] }, rows[1]] }
+  const absorbed = { ...feature, absorbed: ["old-item"] }
+
+  test("PR 줄 번호가 틀려도 이미 뜬 worker 를 보드에 붙이고, 줄에 걸지 못했다고 알린다", () => {
+    for (const [item, text, reason] of [
+      [feature, "PR 줄: 9", /PR 줄 9 가 없다\. 있는 줄: 1 줄1, 2 줄2/],
+      [feature, "PR 줄: 9\n리뷰 PR: #99", /PR 줄 9 가 없다/],
+      [merged, "PR 줄: 1", /PR1 은 이미 머지됐다/],
+      [{ ...feature, "pr-rows": undefined }, "PR 줄: 1", /항목에 PR 줄이 없다/],
+    ] as const) {
+      const made = launch([item], `보드 항목 id: a\n${text}`)
+      assert.deepEqual(
+        made.items[0].workers.map((row: Record<string, unknown>) => [row.worktree, row.dispatch, row["pr-row"]]),
+        [["new", "d1", undefined]],
+        text,
+      )
+      assert.match(made.notice, /^BOARD-PR-ROW-UNPICKED /m)
+      assert.match(made.notice, reason)
+      assert.equal(made.got?.prRow, undefined)
+    }
+    // 머지된 줄의 PR 을 다시 보는 리뷰는 그 줄에 붙는다
+    assert.equal(launch([merged], "보드 항목 id: a\nPR 줄: 1\n리뷰 PR: #91").items[0].workers[0]["pr-row"], "r1")
+  })
+
+  test("다른 항목을 합친 항목에 틀린 PR 줄 번호로 띄워도 더한 머지 단계에 주인 worker 가 있다", () => {
+    const good = launch([absorbed], "보드 항목 id: a\nPR 줄: 2").items[0]
+    const made = launch([absorbed], "보드 항목 id: a\nPR 줄: 9")
+    const [item] = made.items
+    assert.deepEqual(item.details, good.details)
+    assert.equal(item.stages, good.stages)
+    assert.deepEqual(
+      item.workers.map((row: Record<string, unknown>) => [row.worktree, row.stages]),
+      good.workers.map((row: Record<string, unknown>) => [row.worktree, row.stages]),
+    )
+    assert.match(made.notice, /BOARD-PR-ROW-UNPICKED .*PR 줄 9 가 없다/)
+  })
+
+  test("줄을 고른 뒤 쓰기 직전에 그 PR 줄이 사라져도 worker 를 붙이고 알린다", () => {
+    const made = launch([feature], "보드 항목 id: a\nPR 줄: 2", (file) => writeFileSync(file, JSON.stringify({ items: [{ ...feature, "pr-rows": [rows[0]] }] })))
+    assert.equal(made.items[0].workers.length, 1)
+    assert.equal(made.items[0].workers[0]["pr-row"], undefined)
+    assert.match(made.notice, /BOARD-PR-ROW-UNPICKED .*PR 줄 2 가 없다/)
   })
 })
