@@ -190,7 +190,18 @@ async function watchCi(
     const required = requiredCiState(pr.rollup, names.names, pr.head, ctx.allowNoChecks, runs)
     const entry: CiEntry = { head: pr.head, state: judged.state, ...(required === judged.state ? {} : { required }) }
     ci[key] = entry
-    if (entry.state === "failed" && ctx.skipPeerPr(pr.number, pr.branch)) {
+    let peer = false
+    try {
+      peer = entry.state === "failed" && ctx.skipPeerPr(pr.number, pr.branch)
+    } catch (e) {
+      // 담당 범위를 읽지 못한 PR 만 이전 판정을 옮긴다. 틱의 판정을 통째로 버리면 앞에서 알린 PR 의 실패를 다음 틱이 다시 알린다
+      if (before) ci[key] = before
+      else delete ci[key]
+      stale.add(pr.number)
+      errors.push(`#${pr.number} 의 담당 범위를 읽지 못했다: ${oneLine(e)}`)
+      continue
+    }
+    if (peer) {
       entry.peerSkipped = true
       continue
     }

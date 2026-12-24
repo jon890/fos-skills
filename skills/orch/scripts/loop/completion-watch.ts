@@ -211,7 +211,14 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     return { data, verified: { status: "ready", ...ready } }
   }
 
-  for (const message of classified) {
+  const failures: string[] = []
+  // 100행 밖으로 밀린 보고를 last 로 찾으므로, 실패한 보고가 있으면 last 를 그 뒤로 옮기지 않는다
+  const passed = (message: Json) => {
+    seen.ids.push(String(message.id))
+    if (!failures.length && time(message) > seen.last) seen.last = time(message)
+    save()
+  }
+  const watchOne = async (message: Json) => {
     const [task, dispatchValue] = context(message)
     const dispatch = String(dispatchValue ?? "")
     const id = String(message.id)
@@ -219,10 +226,8 @@ export async function watchCompletions(repo: string, run: string, base: string, 
     let verified = message.completionVerification as Json | undefined
     const shown = !launch && dispatch && verified?.status === "suspicious" ? orcaJson<Json>(["orchestration", "worker-show", "--dispatch", dispatch]) : null
     if (shown && foreignDispatch(repo, run, dispatch, shown)) {
-      seen.ids.push(id)
-      if (time(message) > seen.last) seen.last = time(message)
-      save()
-      continue
+      passed(message)
+      return
     }
     if (launch?.completion !== "none" && (verified?.status === "ready" || verified?.status === "suspicious")) {
       let pr: Json | null = null
@@ -235,10 +240,8 @@ export async function watchCompletions(repo: string, run: string, base: string, 
         // 이 저장소가 띄우지 않은 dispatch(기록 없음)의 PR 번호는 다른 저장소의 것일 수 있다. 여러 저장소의 루프가 한 Run 에 있으면
         // 남의 PR 번호로 조회가 실패하므로, 그 dispatch 는 건너뛰고 띄운 저장소의 루프가 맡는다
         if (!got.ok && !launch) {
-          seen.ids.push(id)
-          if (time(message) > seen.last) seen.last = time(message)
-          save()
-          continue
+          passed(message)
+          return
         }
         if (!got.ok) throw new Error(got.error)
         v = got.data
@@ -322,8 +325,15 @@ export async function watchCompletions(repo: string, run: string, base: string, 
         seen.suspects.push(dispatch)
       }
     }
-    seen.ids.push(id)
-    if (time(message) > seen.last) seen.last = time(message)
-    save()
+    passed(message)
   }
+
+  // 보고 하나가 실패해도 뒤 보고는 이어서 본다. 실패한 보고는 seen 에 넣지 않아 다음 틱이 다시 본다
+  for (const message of classified)
+    try {
+      await watchOne(message)
+    } catch (e) {
+      failures.push((e as Error).message)
+    }
+  if (failures.length) throw new Error([...new Set(failures)].join("; "))
 }

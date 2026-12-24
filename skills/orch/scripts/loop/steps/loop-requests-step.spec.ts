@@ -424,3 +424,19 @@ test(
     assert.equal(sends().length, 1, "다음 틱에 같은 답이나 미확인 알림을 다시 보내지 않는다")
   }),
 )
+
+test(
+  "요청 하나를 처리하다 예외가 나도 뒤 요청은 이어서 알리고 이유를 남긴다",
+  world(async () => {
+    const old = new Date(Date.now() - 31 * 60_000).toISOString()
+    const file = record({ created_at: old })
+    writeFileSync(file.replace("R1.json", "R2.json"), JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), id: "R2", number: 2 }))
+    record({ created_at: old, state: "accepted", pending_done: { reason: "PR #7 마무리 FINISH-DONE", at: old } })
+    // 잠금 자리가 폴더라 R1 의 자동 완료가 잠금을 잡지 못하고 예외로 끝난다
+    mkdirSync(`${file}.lock`)
+    const { errors } = await notifyUnacked(ctx(), state)
+    assert.equal(sends().length, 1)
+    assert.match(sends()[0][sends()[0].indexOf("--payload") + 1], /REQUEST-NO-ACK/)
+    assert.match(String(errors.requests), /R1/)
+  }),
+)

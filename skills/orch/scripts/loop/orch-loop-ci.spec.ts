@@ -10,7 +10,7 @@ import type { FakeBin } from "../../tests/fixtures/fake-bin.ts"
 import { memoryCalls, writeMemorySpec } from "../../tests/fixtures/github-spec.ts"
 import type { MemorySpec } from "../../tests/fixtures/github-spec.ts"
 import type { MemoryFailure, MemoryState } from "../../tests/fixtures/github-memory-model.ts"
-import { REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
+import { POLICY, REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { CODEX_APPROVAL, CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
 import { withoutFollowUpTurn } from "../core/follow-up-turn.ts"
@@ -425,6 +425,32 @@ describe("알림 한 번", () => {
       [1],
     )
     assert.equal(received("ci-failed").length, 1)
+  })
+
+  test("담당 범위를 읽지 못한 PR 이 있어도 다른 PR 의 판정은 남아 같은 실패를 다시 알리지 않는다", async () => {
+    worker(1, "running")
+    write(orchFile("peer-boundary.json"), JSON.stringify(REPO_CONFIG))
+    const policy = join(tmp, "machine-policy.json")
+    write(policy, JSON.stringify({ ...POLICY, self: { id: "local", name: "local-mac" } }))
+    env.ORCH_MULTI_MAC_POLICY = policy
+    write(orchFile("state", "launched-workers", "d1.json"), JSON.stringify({ dispatch: "d1", worktree: join(tmp, "wt-1"), branch: "feat-1" }))
+    write(orchFile("board.json"), JSON.stringify({ items: [{ id: "x", status: "doing", branch: "feat-2", issue: "https://github.com/o/r/issues/15" }] }))
+    const rows = [pr(1, [check("test", "FAILURE")]), pr(2, [check("test", "FAILURE")]), pr(3, [check("test", "SUCCESS")])]
+    const gone = { kind: "exit" as const, code: 1, stderr: "HTTP 410: This issue was deleted" }
+    for (let i = 0; i < 3; i++) {
+      github(rows, ["test"], 0, { failures: { "issues.comments": Array(9).fill(gone) } })
+      await once()
+    }
+    assert.equal(sends().length, 1)
+    assert.equal(received("ci-failed").length, 1)
+    assert.deepEqual(
+      events()
+        .filter((e) => e.kind === "CI-FAILED")
+        .map((e) => e.pr),
+      [1],
+    )
+    assert.deepEqual(Object.keys(loopCi()), ["1", "3"])
+    assert.ok(events().some((e) => e.kind === "WATCH-ERROR" && String(e.text).startsWith("ci: #2 ")))
   })
 
   test("같은 HEAD 의 실패를 두 틱 연속 보면 ci-failed 와 CI-FAILED 는 한 번이다", async () => {

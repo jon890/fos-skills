@@ -308,6 +308,29 @@ test("이 저장소가 띄우지 않은 dispatch 의 PR 조회가 실패하면 �
   )
 })
 
+test("PR 조회가 실패하는 완료 보고가 뒤 보고를 막지 않고, 실패한 보고는 다음 틱에 다시 본다", async () => {
+  const ready = {
+    id: "r",
+    type: "status",
+    run_id: "R",
+    task_id: "task-s",
+    dispatch_id: "stuck",
+    from_handle: "worker",
+    body: `준비됨 #414, head ${"b".repeat(40)}`,
+    created_at: "2026-11-10T00:00:30Z",
+  }
+  gh = new FailingGitHub()
+  recordLaunch(repo, { dispatch: "stuck", terminal: "worker", worktree: repo, run: "R" })
+  rules([{ ...done("stuck"), task_id: "task-s" }, done("later", "d1", "2026-11-10T00:02:00Z")], [ready])
+  for (let tick = 0; tick < 2; tick++) await assert.rejects(watch(), /Could not resolve/)
+  assert.equal(notices().length, 1)
+  assert.match(notices()[0].argv.join(" "), /DONE-SUSPECT/)
+  assert.deepEqual(state().ids, ["old", "later"])
+  // 100행 밖으로 밀린 실패 보고를 찾는 기준(last)은 실패한 보고를 지나가지 않는다
+  assert.equal(state().last, "2026-11-10T00:00:00Z")
+  assert.equal(gh.calls.length, 2)
+})
+
 for (const urlOnly of [false, true])
   test(`준비 보고의 PR 제목 번호를 연결하며 주소만 있는 칸은 지킨다: ${urlOnly}`, async () => {
     const sha = "a".repeat(40)

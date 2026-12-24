@@ -46,7 +46,13 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
   const primary = primaryRun(lookup)
   const errors = new Set<string>()
   for (const { pr, files } of mine) {
-    if (ctx.skipPeerPr(pr.number, pr.headRefName)) continue
+    try {
+      if (ctx.skipPeerPr(pr.number, pr.headRefName)) continue
+    } catch (e) {
+      // 담당 범위를 읽지 못한 PR 만 다음 틱으로 미루고 뒤 PR 은 이어서 본다
+      errors.add(`#${pr.number} 의 담당 범위를 읽지 못했다: ${oneLine(e)}`)
+      continue
+    }
     if (Object.hasOwn(state, notifiedKey(pr.number, pr.headRefOid, files))) continue
     log(`#${pr.number} CONFLICTING ${pr.headRefName}: ${files.join(" ")}`)
     lookup.paths ??= worktreePaths(ctx.repo)
