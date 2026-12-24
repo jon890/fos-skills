@@ -169,10 +169,10 @@ test("검증에 적은 한글 테스트 경로를 잘라 읽지 않는다", () =
   assert.deepEqual(out, [])
   checkTestReferences("p", "node --test tests/없음.spec.ts", [], repo.root, out)
   // 한글 폴더나 이름의 뒷부분만 맞는 다른 파일로 통과시키지 않는다
-  const missing = ["tests/결제/run.py", "tests/결제/UserIT.java", "tests/없음b.spec.ts"]
+  const missing = ["tests/결제/run.py", "tests/결제/UserIT.java", "tests/없음b.spec.ts", "none.spec.ts와tests/b.spec.ts"]
   const others: string[] = []
   checkTestReferences("p", missing.join(" "), [], repo.root, others)
-  assert.equal(others.length, 3, others.join("\n"))
+  assert.equal(others.length, missing.length, others.join("\n"))
   assert.deepEqual(out, ["p — 검증에 적은 테스트 파일이 git 추적 파일이나 신규 계획에 없다: tests/없음.spec.ts"])
 })
 

@@ -1575,7 +1575,7 @@ export function checkTestReferences(path: string, text: string, entries: Entry[]
   // `verify-task*.spec.ts` 같은 glob 을 통째로 잡아야 아래 glob 제외가 걸린다. `[ab]` 는 닫는 괄호까지 있을 때만 glob 으로 본다
   const PATH = /(?:[\p{L}\p{N}_.@/*?-]|\[[^\]\s]*\])+\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb)(?![A-Za-z0-9_])/gu
   // 경로 앞이나 확장자 뒤에 붙은 한글
-  const GLUED = /^[^/]*[^\p{ASCII}](?=\p{ASCII})|(?<=\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb))[^\p{ASCII}]+/u
+  const GLUED = /^[^/.]*[^\p{ASCII}](?=\p{ASCII})|(?<=\.(?:tsx?|jsx?|py|java|kt|mjs|sh|rb))[^\p{ASCII}]+/u
   const refs = (text.match(PATH) ?? []).filter(isTest)
   if (!refs.length) return
   const listed = capture(["git", "-C", repo, "ls-files", "-z"])
