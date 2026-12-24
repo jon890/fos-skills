@@ -31,7 +31,8 @@ import { join } from "node:path"
 import { loadConfig } from "../config.ts"
 import { real } from "../fs.ts"
 import { readState, type StatePlace } from "../state-layout.ts"
-import { parseTurn, TURN_PHASES, type QueueTurn } from "../queue/queue-turn.ts"
+import { parseTurn, TURN_PHASES } from "../queue/queue-turn.ts"
+import type { QueueTurn } from "../queue/queue-turn.schema.ts"
 
 export type QueueRow = { place: "turn" | "queued" | "ready" | "out"; rank: number | null; reason: string | null; at: string | null }
 export type QueueView = { enabled: boolean; running: boolean; prs: Record<string, QueueRow>; error: string | null; activePrs?: number[] }

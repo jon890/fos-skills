@@ -1,10 +1,10 @@
 // 직접 건 머지 큐가 같은 저장소의 도는 큐를 만났을 때, 잠금을 기다리는 동안 그 큐에 PR 을 넘기는 쪽이다.
-// 받는 쪽과 넘김 파일의 형식은 steps/join.ts, 머지 조건은 steps/select.ts 의 overtakeJoins 가 소유한다. 여기서는 머지 조건을 정하지 않는다.
+// 받는 쪽은 steps/join.ts, 넘김 파일의 형식은 steps/queue-join.schema.ts, 머지 조건은 steps/select.ts 의 overtakeJoins 가 소유한다. 여기서는 머지 조건을 정하지 않는다.
 //
 // 왜: 저장소의 큐 잠금은 하나라, 앞 큐의 PR 이 CI 를 기다리는 동안 따로 건 준비된 PR 이 모두 막혔다(ADR-020 의 「도는 큐에 넘긴 PR」 예외).
 //
 // 순서(steps/setup.ts 의 lockQueue 가 1초마다 부른다):
-//   1. 큐는 잠금을 기다리기 전에 제 넘김 폴더에 소개 파일 queue.json 을 쓴다: { pid, identity, run, terms }.
+//   1. 큐는 잠금을 기다리기 전에 제 넘김 폴더에 소개 파일 queue.json 을 쓴다(형식은 steps/queue-join-host.schema.ts).
 //      넘기는 쪽은 잠금을 쥔 프로세스와 pid, identity 가 같은 소개 파일을 찾는다. 없으면 merge-with-finish.ts 가 띄우지 않았거나 옛 버전의 큐라 넘기지 않는다
 //   2. 넘길 수 있으면 지금 HEAD 를 적어 그 폴더에 넘김을 쓰고 `JOIN-WAIT` 를 낸다. 잠금도 함께 기다린다
 //   3. 큐가 결과를 제 넘김 폴더의 reply.json 에 적으면
@@ -19,7 +19,6 @@
 
 import { readFileSync, rmSync } from "node:fs"
 import { basename, join } from "node:path"
-import { isObject } from "../../core/json.ts"
 import { namesIn } from "../../lib/fs.ts"
 import { GhRateLimit, withGhRateLimitErrors } from "../../lib/github/gh.ts"
 import { defaultThreadsCmd } from "../../lib/pr/merge-readiness.ts"
@@ -29,11 +28,12 @@ import { TURN_PHASES } from "../../lib/queue/queue-turn.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { joinable, joinFile, queueRun, readJoin } from "./join.ts"
-import type { JoinEntry } from "./join.ts"
 import { addsMigration } from "./migrations.ts"
 import type { Options, StepContext, StepState } from "./model.ts"
 import { Usage } from "./model.ts"
 import { field, turn } from "./pr.ts"
+import { parseJoinHost, type JoinHost } from "./queue-join-host.schema.ts"
+import type { JoinEntry } from "./queue-join.schema.ts"
 import { log, out } from "./runtime.ts"
 
 const HOST_FILE = "queue.json"
@@ -61,7 +61,7 @@ const NOT_COMPARED = [
   "sweepArgs",
 ] as const satisfies readonly (keyof Options)[]
 
-type Terms = Record<string, unknown>
+type Terms = JoinHost["terms"]
 type Host = { dir: string; pid: number; run: string; terms: Terms }
 
 // 이 큐가 PR 을 판정하고 머지하고 정리하는 데 쓰는 설정
@@ -87,7 +87,9 @@ export function introduceQueue(stepContext: StepContext, state: StepState): void
   if (!state.joinDir) return
   try {
     const own = identity(process.pid)
-    if (own) writeFileAtomic(join(state.joinDir, HOST_FILE), `${JSON.stringify({ pid: process.pid, identity: own, run: queueRun(state), terms: termsOf(stepContext, state) })}\n`)
+    if (!own) return
+    const host: JoinHost = { pid: process.pid, identity: own, run: queueRun(state), terms: termsOf(stepContext, state) }
+    writeFileAtomic(join(state.joinDir, HOST_FILE), `${JSON.stringify(host)}\n`)
   } catch (error) {
     process.stderr.write(`경고: 머지 큐의 소개 파일을 쓰지 못해 뒤에 건 큐가 PR 을 넘기지 못한다: ${(error as Error).message}\n`)
   }
@@ -99,9 +101,8 @@ function hostOf(state: StepState, owner: { pid: number; identity: string }): Hos
     if (name === basename(state.joinDir)) continue
     try {
       const [dir, text] = folders.read((path) => [join(path, name), readFileSync(join(path, name, HOST_FILE), "utf8")])
-      const host: unknown = JSON.parse(text)
-      if (!isObject(host) || host.pid !== owner.pid || typeof host.identity !== "string" || !sameIdentity(host.identity, owner.identity)) continue
-      if (typeof host.run === "string" && isObject(host.terms)) return { dir, pid: owner.pid, run: host.run, terms: host.terms }
+      const host = parseJoinHost(JSON.parse(text))
+      if (host && host.pid === owner.pid && sameIdentity(host.identity, owner.identity)) return { dir, pid: owner.pid, run: host.run, terms: host.terms }
     } catch {
       // 소개 파일이 없는 옛 큐이거나 그사이 끝난 큐다
     }

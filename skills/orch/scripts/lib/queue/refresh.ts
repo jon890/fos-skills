@@ -20,13 +20,13 @@
 //   그 PR 이 머지되면 이 PR 은 다시 뒤처져 방금 돌린 CI 가 쓸모없어지기 때문이다. 큐에 든 PR 의 「앞」 은 큐 순서에서 앞선 PR 이고,
 //   큐에 없는 PR 의 「앞」 은 큐의 남은 PR 전부다. always 면 겹침을 따지지 않고 앞 PR 이 하나라도 있으면 미룬다.
 //
-// 기록: <orch 루트>/state/refresh.json 의 { "<PR>": RefreshRecord }. PR 마다 마지막으로 건 것 하나다.
-//   base 는 그때의 base SHA, from 은 그때의 PR HEAD, value 는 결과(update 는 updated 나 failed, worker 는 dispatch id 나 orphan)다.
+// 기록: <orch 루트>/state/refresh.json 이다. PR 마다 마지막으로 건 것 하나다.
+//   형식은 core/refresh.schema.ts 가 정의한다.
 //   같은 (PR, base SHA) 에는 다시 걸지 않는다. 파일이 없거나 깨졌으면 빈 기록이다. 쓰기는 옆 파일에 쓰고 rename 한다
 
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { isRecord } from "../../core/refresh.ts"
-import type { ForkFiles, RefreshRecord } from "../../core/refresh.ts"
+import type { ForkFiles } from "../../core/refresh.ts"
+import { parseRefresh, type RefreshRecords } from "../../core/refresh.schema.ts"
 import { readFileSync } from "node:fs"
 import { git } from "../git.ts"
 import { makeParent } from "../paths.ts"
@@ -51,7 +51,7 @@ export function refreshFile(repo: string, override?: string): StateFile {
   return stateFile({ repo, dir: override }, "refresh.json")
 }
 
-export function readRefresh(file: string | StateFile): Record<string, RefreshRecord> {
+export function readRefresh(file: string | StateFile): RefreshRecords {
   const raw: unknown = asStateFile(file).read((path) => {
     try {
       return JSON.parse(readFileSync(path, "utf8"))
@@ -59,11 +59,10 @@ export function readRefresh(file: string | StateFile): Record<string, RefreshRec
       return null
     }
   })
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {}
-  return Object.fromEntries(Object.entries(raw).filter(([key, value]) => /^\d+$/.test(key) && isRecord(value))) as Record<string, RefreshRecord>
+  return parseRefresh(raw)
 }
 
-export function writeRefresh(file: string | StateFile, repo: string, records: Record<string, RefreshRecord>): void {
+export function writeRefresh(file: string | StateFile, repo: string, records: RefreshRecords): void {
   const sorted = Object.fromEntries(
     Object.keys(records)
       .sort((a, b) => Number(a) - Number(b))
@@ -75,5 +74,5 @@ export function writeRefresh(file: string | StateFile, repo: string, records: Re
   })
 }
 
-export { refreshSettings, verdict, aheadInQueue, isRecord, LANDING_MS, IN_FLIGHT_MS, inFlight } from "../../core/refresh.ts"
-export type { RefreshSettings, ForkFiles, Verdict, RefreshRecord } from "../../core/refresh.ts"
+export { refreshSettings, verdict, aheadInQueue, LANDING_MS, IN_FLIGHT_MS, inFlight } from "../../core/refresh.ts"
+export type { RefreshSettings, ForkFiles, Verdict } from "../../core/refresh.ts"
