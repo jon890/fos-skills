@@ -662,7 +662,8 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     if (onlyNeedsBase(latest.reasons) && updateAgain()) continue
     if (latest.reasons.length) holdWith(state, latest.reasons)
     if (!p.cross) {
-      if (fetchOrigin("origin", p.branch).code !== 0) stop(`${n} 원격 브랜치 fetch 실패`)
+      // 이름만 적으면 git 이 같은 이름의 태그를 먼저 받아 origin/<브랜치> 가 옛 커밋에 남는다
+      if (fetchOrigin("origin", `refs/heads/${p.branch}`).code !== 0) stop(`${n} 원격 브랜치 fetch 실패`)
       const rh = git("rev-parse", "-q", "--verify", `origin/${p.branch}`).stdout.trim()
       if (p.ph !== rh) stop(`${n} head 불일치 pr=${p.ph.slice(0, 8)} remote=${rh.slice(0, 8)}`)
     }
