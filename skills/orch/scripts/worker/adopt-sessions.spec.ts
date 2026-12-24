@@ -424,11 +424,12 @@ test("띄우기 이력이 없는 worker 에 낸 명령의 인자를 launch 가 �
   const words = shSplit(JSON.parse(listed.stdout).restartable[0].commands[0])
   const args = words.slice(words.indexOf("launch") + 1)
   assert.deepEqual(args, ["--spec", spec, "--worktree", worktree, "--run", "run_a"])
-  // 지시서를 지우면 인자를 받아들인 바로 다음 확인에서 멈춘다. 받지 않는 조합이면 그 전에 사용법 오류(2)로 끝난다
+  // 지시서를 지우면 인자를 받아들인 바로 다음 확인에서 멈춘다. 받지 않는 조합이면 그 전에 사용법 오류로 끝난다
   rmSync(spec)
   const start = (argv: string[]) => inProcess(() => launch(argv), { runner: answer, env: { ORCH_DIR: undefined, ORCH_TRASH_ROOT: join(root, "trash") } })
   const accepted = await start(args)
   assert.equal(accepted.code, 1, accepted.stderr)
-  assert.match(accepted.stderr, /지시서/)
-  assert.equal((await start([...args, "--repo", repo])).code, 2)
+  assert.doesNotMatch(accepted.stderr, /사용법/)
+  assert.ok(accepted.stderr.includes(spec), accepted.stderr)
+  assert.match((await start([...args, "--repo", repo])).stderr, /함께 쓰지 않는다/)
 })
