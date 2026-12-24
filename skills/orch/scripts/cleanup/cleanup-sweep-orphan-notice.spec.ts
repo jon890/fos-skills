@@ -142,4 +142,11 @@ describe("주인 없는 워크트리의 기록과 알림", () => {
     has(item, "cleanup discard lost-folder")
     lacks(item, "worker launch")
   })
+
+  test("폴더가 지워졌고 끊긴 dispatch 가 있으면 워크트리를 되살린 뒤 resume 하게 안내한다", () => {
+    const path = join(fx.repo, "no-such-folder")
+    const item = orphanItem(fx.repo, path, { verdict: "notify", reasons: ["전용 폴더 밖"], path, branch: "lost-folder", lost: ["ctx_dead"] })
+    has(item, `worktree add ${path} lost-folder && `)
+    has(item, "worker resume --dispatch ctx_dead")
+  })
 })

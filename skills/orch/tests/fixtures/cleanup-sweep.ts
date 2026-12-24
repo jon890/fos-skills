@@ -84,6 +84,7 @@ export type Fixture = {
   openHeads: string[]
   // gh 인자를 이은 문자열에 이 조각이 들면 그 호출이 실패한다
   ghFailOn: string[]
+  lateOpen: string[]
   // `terminal read --screen` 이 줄 화면. handle 에서 화면 줄로. 없는 handle 은 빈 화면이다
   screens: Record<string, string[]>
   // 리뷰 흔적 정리가 읽는 `gh pr view <N> --json state,headRefOid`. PR 번호에서 응답으로. 없는 번호는 조회가 실패한다
@@ -247,6 +248,7 @@ beforeEach(() => {
   fx.prAuthors = {}
   fx.openHeads = []
   fx.ghFailOn = []
+  fx.lateOpen = []
   fx.screens = {}
   fx.prViews = {}
   fx.repo = makeRepo('repo')
@@ -405,6 +407,7 @@ export function save(): void {
       pr_authors: fx.prAuthors,
       open_heads: fx.openHeads,
       gh_fail_on: fx.ghFailOn,
+      late_open: fx.lateOpen,
       screens: fx.screens,
       pr_views: fx.prViews,
     }),

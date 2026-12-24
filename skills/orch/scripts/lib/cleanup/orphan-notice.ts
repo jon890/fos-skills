@@ -21,18 +21,17 @@ export function orphanItem(repo: string, key: string, entry: Entry): string {
     ...(kept.length ? [`남길 무시 파일 ${kept.slice(0, NAMES_SHOWN).join(", ")}${kept.length > NAMES_SHOWN ? ` 밖 ${kept.length - NAMES_SHOWN}개` : ""}`] : []),
   ]
   const lost = entry.lost?.[0]
-  // 폴더가 지워진 워크트리는 prune 해야 이어 가거나 버릴 수 있다
-  const gone = entry.path && !existsSync(entry.path) ? `git -C ${shQuote(repo)} worktree prune && ` : ""
-  const resume = lost
-    ? `${orchWord()} worker resume --dispatch ${lost}`
-    : entry.path && !gone
-      ? `${orchWord()} worker launch --worktree ${shQuote(entry.path)} <지시서>`
-      : `${gone}git -C ${shQuote(repo)} worktree add <폴더> ${shQuote(branch)}`
+  const resume = lost ? `${orchWord()} worker resume --dispatch ${lost}` : null
+  // 폴더가 지워진 워크트리는 prune 하고 같은 자리에 다시 만들어야 이어 갈 수 있고, 버릴 때는 브랜치 이름을 준다
+  const gone = entry.path && !existsSync(entry.path) ? entry.path : null
+  const prune = `git -C ${shQuote(repo)} worktree prune && `
+  const restore = `git -C ${shQuote(repo)} worktree add ${gone ? shQuote(gone) : "<폴더>"} ${shQuote(branch)}`
+  const carryOn = gone ? `${prune}${restore}${resume ? ` && ${resume}` : ""}` : (resume ?? (entry.path ? `${orchWord()} worker launch --worktree ${shQuote(entry.path)} <지시서>` : restore))
   return [
     `- ${where}: ${facts.join(", ")}`,
     `  이유: ${entry.reasons.join(", ")}`,
-    `  이어 가기: ${resume}`,
-    `  버리기: ${gone}${orchWord()} cleanup discard ${shQuote(gone ? branch : (entry.path ?? branch))} --repo ${shQuote(repo)}`,
+    `  이어 가기: ${carryOn}`,
+    `  버리기: ${gone ? prune : ""}${orchWord()} cleanup discard ${shQuote(gone ? branch : (entry.path ?? branch))} --repo ${shQuote(repo)}`,
   ].join("\n")
 }
 

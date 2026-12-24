@@ -14,6 +14,8 @@ export type OrphanGit = {
   stashes: string[]
   // 워크트리 실경로에서 ls-files -v 의 표시. h 는 assume-unchanged, S 는 skip-worktree
   marks: Map<string, Record<string, "h" | "S">>
+  // 같은 이름의 태그가 있는 브랜치. 실제 git 은 refname:short 에 heads/ 를 붙인다
+  tagged: Set<string>
 }
 
 type Result = { code: number; stdout: string; stderr: string }
@@ -29,7 +31,7 @@ const quoted = (text: string): string => {
 const failed = (code: number, stderr: string) => ({ code, stdout: "", stderr, timedOut: false })
 
 export function orphanGit(fake: MemoryGit): OrphanGit {
-  const state: OrphanGit = { locks: new Map(), stashes: [], marks: new Map() }
+  const state: OrphanGit = { locks: new Map(), stashes: [], marks: new Map(), tagged: new Set() }
   const base = fake.run.bind(fake)
 
   const run = (args: string[], call: Parameters<MemoryGit["run"]>[1] = {}): Result => {
@@ -41,10 +43,14 @@ export function orphanGit(fake: MemoryGit): OrphanGit {
       lead.push(flag, value)
       if (flag === "-C") cwd = isAbsolute(value) ? value : join(cwd, value)
     }
-    // 가짜는 refs/heads 의 lstrip=2 를 모른다. 태그가 없는 가짜에서는 short 와 같다
+    // 가짜는 refs/heads 의 lstrip=2 를 모른다. 가짜의 short 와 같다
     const passed = () => base([...lead, ...rest.filter((a) => a !== "--ignore-submodules=none").map((a) => a.replace("%(refname:lstrip=2)", "%(refname:short)"))], call)
     const [command, verb] = rest
 
+    if (command === "for-each-ref" && rest.includes("--format=%(refname:short)")) {
+      const done = passed()
+      return { ...done, stdout: done.stdout.split("\n").map((name) => (state.tagged.has(name) ? `heads/${name}` : name)).join("\n") }
+    }
     if (command === "stash" && verb === "list") return ok(state.stashes.map((title) => `${title}\n`).join(""))
 
     if (command === "worktree" && (verb === "lock" || verb === "unlock")) {

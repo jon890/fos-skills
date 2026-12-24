@@ -134,6 +134,16 @@ describe("orch cleanup discard", () => {
     gone(path, done.out)
   })
 
+  test("미리 본 뒤 열린 PR 은 삭제 직전 조회가 찾아 남긴다", async () => {
+    const path = leftover("late-pr")
+    const { out } = await discard(path)
+    fx.lateOpen = ["late-pr"]
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 1, done.out)
+    has(done.out, "열린 PR 이 있다: late-pr")
+    exists(path, done.out)
+  })
+
   test("삭제 직전에 열린 PR 을 다시 읽지 못하면 남긴다", async () => {
     const path = leftover("recheck")
     const { out } = await discard(path)

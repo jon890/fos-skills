@@ -320,6 +320,29 @@ describe("주인 없는 대상의 수집", () => {
     assert.equal(target.verdict.unknown, true)
   })
 
+  test("브랜치와 같은 이름의 태그가 있어도 그 브랜치 이름으로 읽는다", async () => {
+    const path = worktree("tagged", { push: false })
+    git("-C", fx.repo, "worktree", "remove", "--force", path)
+    world.tagged.add("tagged")
+    assert.equal(await kind("tagged"), "notify", await reasons("tagged"))
+  })
+
+  test("무시되는 폴더 안의 다시 만들 수 있는 폴더는 git 에 묻지 않고 뺀다", async () => {
+    const path = merged("many-caches")
+    writeFileSync(join(fx.repo, ".git", "info", "exclude"), "data/\n__pycache__/\n")
+    for (let i = 0; i <= COMPARE_MAX_FILES; i++) {
+      if (i === 0) mkdirSync(join(path, "data"), { recursive: true })
+      writeFileSync(join(path, "data", `${i}`), "a")
+    }
+    for (const pkg of ["one", "two", "three"]) mkdirSync(join(path, "data", pkg, "__pycache__"), { recursive: true })
+    fx.gitCalls.length = 0
+    assert.ok((await of("many-caches")).fingerprint)
+    assert.deepEqual(
+      fx.gitCalls.filter((call) => call.includes("check-ignore") && call.includes("__pycache__")),
+      [],
+    )
+  })
+
   test("기준과 release 브랜치, 열린 PR 의 base 는 대상이 아니다", async () => {
     git("-C", fx.repo, "branch", "release/1.0")
     git("-C", fx.repo, "branch", "parent")

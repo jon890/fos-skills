@@ -128,7 +128,8 @@ type Mark = (value: string) => void
 
 // 지문에 파일의 크기와 수정 시각을 넣는다. 폴더 항목은 안의 파일마다 넣고, 안에 든 다시 만들 수 있는 것은 뺀다.
 // 읽지 못하면 던져 그 대상이 모름이 된다. 파일이 아주 많을 수 있어 배열로 모으지 않는다
-function stamp(path: string, rel: string, rebuildable: ReadonlySet<string>, mark: Mark, inner = false): void {
+// ignored 는 걷기를 시작한 폴더가 무시되는지다. 무시되면 그 아래는 모두 무시되므로 git 에 다시 묻지 않는다
+function stamp(path: string, rel: string, rebuildable: ReadonlySet<string>, mark: Mark, inner = false, ignored = false): void {
   let stat
   try {
     stat = lstatSync(join(path, rel))
@@ -140,9 +141,11 @@ function stamp(path: string, rel: string, rebuildable: ReadonlySet<string>, mark
   }
   if (!stat.isDirectory()) return inner && REBUILDABLE_FILE.test(basename(rel)) ? undefined : mark(`${rel}:${stat.size}:${stat.mtimeMs}`)
   const dir = rel.replace(/\/$/, "")
-  if (inner && rebuildable.has(basename(dir)) && git(path, "check-ignore", "-q", `${dir}/`).code === 0) return
+  const isIgnored = () => git(path, "check-ignore", "-q", `${dir}/`).code === 0
+  if (inner && rebuildable.has(basename(dir)) && (ignored || isIgnored())) return
+  const below = inner ? ignored : isIgnored()
   mark(`${dir}/`)
-  for (const name of readdirSync(join(path, dir)).sort()) stamp(path, `${dir}/${name}`, rebuildable, mark, true)
+  for (const name of readdirSync(join(path, dir)).sort()) stamp(path, `${dir}/${name}`, rebuildable, mark, true, below)
 }
 
 // `ls-files -v -z` 에서 assume-unchanged(소문자)와 skip-worktree(S) 로 표시한 파일
