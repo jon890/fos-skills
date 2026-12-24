@@ -113,7 +113,8 @@ function deleteLikeGit(name: string, gone: boolean): void {
   fx.git.run = (args, call) => {
     if (!args.includes("push") || !args.includes("--delete")) return run(args, call)
     if (gone) run(["-C", fx.repo, "push", "-q", "origin", `:refs/heads/${name}`], call)
-    if (args.at(-1) !== name) return run(args, call)
+    // 브랜치가 이미 없으면 실제 git 은 --force-with-lease 의 값이 다르다고 거절한다
+    if (args.at(-1) !== name) return gone ? { code: 1, stdout: "", stderr: ` ! [rejected]        (delete) -> ${name} (stale info)\n`, timedOut: false } : run(args, call)
     const found = remoteRefs(name)
     if (found.length !== 1) return { code: 1, stdout: "", stderr: `error: dst refspec ${name} matches more than one\n`, timedOut: false }
     return run(["-C", fx.repo, "push", "-q", "origin", `:${found[0]}`], call)
@@ -132,9 +133,9 @@ describe("이름이 같은 원격 태그", () => {
     fx.ghUser = "me"
   })
 
-  for (const [where, local, args] of [
-    ["로컬 브랜치 정리", true, ["--apply"]],
-    ["--remote-branches", false, ["--remote-branches", "--apply"]],
+  for (const [where, local, args, kept] of [
+    ["로컬 브랜치 정리", true, ["--apply"], "원격 브랜치 남김 feat-tag: 확인한 뒤 원격 끝점이 바뀌었다"],
+    ["--remote-branches", false, ["--remote-branches", "--apply"], "원격 브랜치 삭제 실패 feat-tag"],
   ] as const) {
     for (const gone of [false, true]) {
       test(`${where} 가 태그를 남긴다: ${gone ? "지우기 직전에 브랜치가 없어졌다" : "브랜치가 남아 있다"}`, async () => {
@@ -143,7 +144,7 @@ describe("이름이 같은 원격 태그", () => {
         deleteLikeGit("feat-tag", gone)
         const out = await runSweep([...args])
         assert.deepEqual(remoteRefs("feat-tag"), ["refs/tags/feat-tag"], out)
-        has(out, gone ? "원격 브랜치 삭제 실패 feat-tag" : "원격 브랜치 삭제 feat-tag")
+        has(out, gone ? kept : "원격 브랜치 삭제 feat-tag")
       })
     }
   }
