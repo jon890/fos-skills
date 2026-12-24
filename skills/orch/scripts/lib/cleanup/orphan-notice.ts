@@ -1,6 +1,7 @@
 // 주인 없이 남은 것을 주 Run 에 ORPHAN-KEPT 하나로 모아 알린다. 유예가 지난 알림 대상만, 한 번만 알린다.
 // 보내기에 성공했을 때만 알린 시각을 적어, 실패하면 다음 틱이 다시 보낸다. Run 이 없으면 보내지도 적지도 않는다.
 
+import { existsSync } from "node:fs"
 import { orchWord } from "../commands.ts"
 import { sendNotice } from "../coordinator/run-notice.ts"
 import { shQuote } from "../py.ts"
@@ -20,16 +21,18 @@ export function orphanItem(repo: string, key: string, entry: Entry): string {
     ...(kept.length ? [`남길 무시 파일 ${kept.slice(0, NAMES_SHOWN).join(", ")}${kept.length > NAMES_SHOWN ? ` 밖 ${kept.length - NAMES_SHOWN}개` : ""}`] : []),
   ]
   const lost = entry.lost?.[0]
+  // 폴더가 지워진 워크트리는 prune 해야 이어 가거나 버릴 수 있다
+  const gone = entry.path && !existsSync(entry.path) ? `git -C ${shQuote(repo)} worktree prune && ` : ""
   const resume = lost
     ? `${orchWord()} worker resume --dispatch ${lost}`
-    : entry.path
+    : entry.path && !gone
       ? `${orchWord()} worker launch --worktree ${shQuote(entry.path)} <지시서>`
-      : `git -C ${shQuote(repo)} worktree add <폴더> ${shQuote(branch)}`
+      : `${gone}git -C ${shQuote(repo)} worktree add <폴더> ${shQuote(branch)}`
   return [
     `- ${where}: ${facts.join(", ")}`,
     `  이유: ${entry.reasons.join(", ")}`,
     `  이어 가기: ${resume}`,
-    `  버리기: ${orchWord()} cleanup discard ${shQuote(entry.path ?? branch)} --repo ${shQuote(repo)}`,
+    `  버리기: ${gone}${orchWord()} cleanup discard ${shQuote(gone ? branch : (entry.path ?? branch))} --repo ${shQuote(repo)}`,
   ].join("\n")
 }
 

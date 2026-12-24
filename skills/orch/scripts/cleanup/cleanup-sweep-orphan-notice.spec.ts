@@ -8,7 +8,7 @@ import { beforeEach, describe } from "node:test"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { branches, exists, fx, git, has, inWorld, lacks, runSweep, squashMerge, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { orphanGit } from "../../tests/fixtures/orphan-git.ts"
-import { sendOrphanNotice } from "../lib/cleanup/orphan-notice.ts"
+import { orphanItem, sendOrphanNotice } from "../lib/cleanup/orphan-notice.ts"
 import { GRACE_MS, loadEntries, saveEntries } from "../lib/cleanup/orphan-record.ts"
 import { dedicatedFolder } from "./steps/orphan-collect.ts"
 
@@ -134,5 +134,12 @@ describe("주인 없는 워크트리의 기록과 알림", () => {
     age()
     assert.equal(await notify(sent), 1)
     assert.equal(sent.length, 2)
+  })
+
+  test("폴더가 지워진 워크트리는 prune 을 먼저 하는 명령을 안내한다", () => {
+    const item = orphanItem(fx.repo, join(fx.repo, "no-such-folder"), { verdict: "notify", reasons: ["전용 폴더 밖"], path: join(fx.repo, "no-such-folder"), branch: "lost-folder" })
+    has(item, "worktree prune && ")
+    has(item, "cleanup discard lost-folder")
+    lacks(item, "worker launch")
   })
 })

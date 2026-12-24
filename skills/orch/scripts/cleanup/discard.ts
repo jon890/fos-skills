@@ -28,9 +28,9 @@ import { NO_LIMIT_MS, run } from "../lib/proc.ts"
 import { cwdHolders } from "../lib/process.ts"
 import { shQuote } from "../lib/py.ts"
 import { LIVE_DISPATCH } from "../lib/worker/workers.ts"
-import { collectOrphans, hiddenFiles, statusEntries, type Target } from "./steps/orphan-collect.ts"
-import { forgetLookups, lookupOf, prCandidates } from "./steps/prs.ts"
-import { worktrees } from "./steps/shared.ts"
+import { collectOrphans, countsAsOwn, hiddenFiles, ownCandidates, statusEntries, type Target } from "./steps/orphan-collect.ts"
+import { forgetLookups, lookupOf } from "./steps/prs.ts"
+import { worktrees, type Pr } from "./steps/shared.ts"
 import { releaseDispatches } from "./steps/terminals.ts"
 
 const OPTIONS = {
@@ -170,12 +170,12 @@ function unchanged(target: Target, confirm: string): Target {
 }
 
 // 삭제 직전에는 캐시 없이 열린 PR 을 다시 본다. 읽지 못해도 남긴다
-function freshOpenPr(repo: string, base: string, branch: string): void {
-  for (const [name, exact] of prCandidates(repo, branch)) {
-    if (!exact || (name !== branch && (name === base || name.startsWith("release/")))) continue
-    const found = github().pulls.list({ state: "open", head: name, fields: "headRefName,state", limit: 5 }, { cwd: repo, cache: false, refresh: true, repoFromCwd: true })
+function freshOpenPr(repo: string, base: string, target: Target): void {
+  for (const [name, exact] of ownCandidates(repo, base, target.branch)) {
+    const query = { state: "open", head: name, fields: "headRefName,state,headRefOid,isCrossRepository", limit: 100 } as const
+    const found = github().pulls.list(query, { cwd: repo, cache: false, refresh: true, repoFromCwd: true })
     if (!found.ok || !Array.isArray(found.value)) throw new Refused("열린 PR 을 다시 읽지 못했다")
-    if (found.value.some((pr) => (pr as { state?: unknown }).state === "OPEN")) throw new Refused(`열린 PR 이 있다: ${name}`)
+    if ((found.value as Pr[]).some((pr) => pr.state === "OPEN" && countsAsOwn(repo, target.tip, pr, exact))) throw new Refused(`열린 PR 이 있다: ${name}`)
   }
 }
 
@@ -223,12 +223,12 @@ async function remove(repo: string, base: string, where: Where, confirm: string)
     await again()
     await closeShells(path)
     target = await again()
-    freshOpenPr(repo, base, target.branch)
+    freshOpenPr(repo, base, target)
     // --force 한 번은 남김 표시(lock)한 워크트리를 지우지 않는다
     const removed = git(repo, "worktree", "remove", "--force", path)
     if (removed.code !== 0) throw new Refused(removed.stderr.trim().split("\n")[0])
     out(`removed ${path}`)
-  } else freshOpenPr(repo, base, target.branch)
+  } else freshOpenPr(repo, base, target)
   const tip = git(repo, "rev-parse", "--verify", "-q", `refs/heads/${target.branch}`).stdout.trim()
   const deleted = tip === target.tip && git(repo, "branch", "-D", target.branch).code === 0
   out(deleted ? `deleted branch ${target.branch} (${target.tip})` : `브랜치 남김 ${target.branch}: 끝 커밋이 바뀌었거나 git 이 거부했다`)

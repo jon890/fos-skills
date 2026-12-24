@@ -125,6 +125,26 @@ describe("orch cleanup discard", () => {
     assert.ok(!branches().has("branch-only"))
   })
 
+  test("fork 에서 연 같은 이름의 PR 은 버리기를 막지 않는다", async () => {
+    const path = leftover("patch-1")
+    fx.prs["patch-1"] = ["OPEN", git("-C", path, "rev-parse", "HEAD"), true]
+    const { out } = await discard(path)
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 0, done.out)
+    gone(path, done.out)
+  })
+
+  test("삭제 직전에 열린 PR 을 다시 읽지 못하면 남긴다", async () => {
+    const path = leftover("recheck")
+    const { out } = await discard(path)
+    // 삭제 직전 조회의 필드 목록에만 있는 조각이다
+    fx.ghFailOn = ["headRefName,state,headRefOid,isCrossRepository"]
+    const done = await discard(path, "--confirm", fingerprint(out))
+    assert.equal(done.code, 1, done.out)
+    has(done.out, "열린 PR 을 다시 읽지 못했다")
+    exists(path, done.out)
+  })
+
   // 미리 본 뒤 change 를 하면 그 지문으로는 지우지 않는다
   async function refusedAfter(path: string, change: () => void): Promise<void> {
     const { out } = await discard(path)
