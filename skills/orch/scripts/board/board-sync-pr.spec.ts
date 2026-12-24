@@ -28,6 +28,28 @@ describe("board-sync", () => {
     assert.equal(result.board["review-pr-8"].status, "doing")
   })
 
+  test("리뷰 항목의 대상 PR 머지를 기다리는 단계는 머지되면 끝내고, 머지 전이나 다른 조건이면 남긴다", async () => {
+    const details = ["1. 리뷰", "2. [wait: #7 머지] 결과 정리"]
+    const row = (extra: string[] = []) => [{ id: "review-pr-7", status: "doing", details: [...details, ...extra] }]
+
+    states["7"] = "OPEN"
+    const open = await sync(row(), ["--completed-reviews", "[7]"])
+    assert.equal(open.board["review-pr-7"].status, "doing")
+
+    states["7"] = "MERGED"
+    states["8"] = "OPEN"
+    const done = await sync(row())
+    assert.equal(done.board["review-pr-7"].status, "done")
+    assert.ok((done.board["review-pr-7"].details as Json[]).every((detail) => detail.done))
+
+    const other = await sync(row(["3. [wait: #8 머지] 뒤 확인"]))
+    assert.equal(other.board["review-pr-7"].status, "doing")
+    assert.deepEqual(
+      (other.board["review-pr-7"].details as Json[]).map((detail) => Boolean(detail.done)),
+      [true, true, false],
+    )
+  })
+
   test("재리뷰, 다시 띄운 리뷰, 인수 검증 항목도 worker_done 이나 대상 PR 머지 뒤 끝낸다", async () => {
     states["477"] = "OPEN"
     states["486"] = "MERGED"

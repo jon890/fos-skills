@@ -108,12 +108,20 @@ const RAW_TEXT = new Set(["script", "style", "xmp", "iframe", "noembed", "nofram
 const RCDATA = new Set(["title", "textarea"])
 // 한 파일에 한 번만 나와야 하는 요소
 const ONCE = new Set(["html", "head", "body", "main"])
-// 틀의 예시 본문에만 있는 문구. 틀을 고치면 tests/check-report.spec.ts 가 이 문구가 아직 틀에 있는지 본다
+// 틀의 예시 본문에만 있는 문구. 절 하나만 남아도 걸리게 절마다 하나 이상 둔다. 틀을 고치면 tests/check-report.spec.ts 가 이 문구가 아직 틀에 있는지 본다
 export const TEMPLATE_SAMPLES = [
   "상품 조회 캐시의 만료 정책: 고정 TTL 과 이벤트 무효화 비교",
   "고정 TTL 5분을 유지하고, 가격이 바뀔 때만 이벤트로 지운다.",
   "캐시 적중률 대시보드 (예시)",
   "가격 변경 이벤트 명세 (예시)",
+  "고정 TTL 5분은 그대로 둔다.",
+  "세 방식을 정확도, 비용, 구현 난이도로 비교했다.",
+  "무효화가 몰리는 시간대를 보고 TTL 을 다시 정한다.",
+  "이벤트가 늦게 오면 그 사이에는 낡은 가격이 보인다.",
+  "원본이 바뀌었다는 메시지를 받아 캐시를 바로 지우는 방식.",
+  "재고, 설명, 이미지 변경까지 모두 구독해야 한다",
+  "가격 이벤트가 하루에 몇 건 오는지.",
+  "대화에서 넘겨받은 조사 메모, 작성일 2026-11-03",
 ]
 
 const SPACES = new RegExp(`${PY_SPACE}+`)

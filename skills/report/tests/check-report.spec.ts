@@ -328,6 +328,17 @@ describe("검사", () => {
     assert.equal(passed.code, 0, passed.stdout)
   })
 
+  test("틀의 절 하나만 예시 그대로 남아도 template 위반이다", (t) => {
+    const s = setup(t)
+    const template = readFileSync(join(SKILL, "assets", "template.html"), "utf8").replace(/<!--[\s\S]*?-->/g, "")
+    const sections = [...template.matchAll(/<section id="([a-z]+)">[\s\S]*?<\/section>/g)]
+    assert.ok(sections.length > 0)
+    for (const [section, id] of sections) {
+      const done = s.run(s.write(OK_BODY.replace("</body>", `${section}\n</body>`)))
+      assert.match(done.stdout, /: template: 틀의 예시 문구가 남았다: /, `예시가 남아도 통과한 절: ${id}`)
+    }
+  })
+
   test("틀의 예시 문구 목록은 모두 지금 틀의 보이는 글에 있다", () => {
     const shown = extractText(readFileSync(join(SKILL, "assets", "template.html"), "utf8")).join(" ")
     for (const sample of TEMPLATE_SAMPLES) assert.ok(shown.includes(sample), `틀에 없는 예시 문구: ${sample}`)
