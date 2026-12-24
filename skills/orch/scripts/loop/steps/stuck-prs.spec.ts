@@ -15,6 +15,7 @@ import { saveText } from "../../lib/fs.ts"
 import { withGitHub } from "../../lib/github/port.ts"
 import { currentRunner, withRun } from "../../lib/proc.ts"
 import type { RunResult } from "../../lib/proc.ts"
+import { claimFile, releaseClaim, takeClaim } from "../../lib/queue/pr-claim.ts"
 import { writeTurn } from "../../lib/queue/queue-turn.ts"
 import { renderVerification } from "../../core/verification.ts"
 import { verificationFile } from "../../lib/verification/store.ts"
@@ -301,6 +302,32 @@ test("도는 머지 큐에 든 PR 은 빼고, 큐가 맡은 PR 을 모르면 알
   await tick(ready)
   assert.equal(sent.length, 1)
   assert.match(sent[0].body, /머지 큐에 없음 1개: #2 /)
+})
+
+test("앞 큐를 기다리는 큐가 실행권을 쥔 PR 은 빼고, 실행권을 놓으면 알린다", async (t) => {
+  const { repo, tick, sent, world, runner } = setup(t)
+  world.ps = `  41 node merge_queue.ts --repo ${repo} 1\n`
+  writeTurn(repo, { pid: 41, prs: [1], pr: 1, phase: "체크 대기", since: ago(1), held: [] })
+  const claim = withRun(runner, () => takeClaim(claimFile(repo, "queue", 2)))
+  assert.equal(claim.kind, "taken")
+  await tick([pr(2, { draft: false })])
+  assert.equal(sent.length, 0)
+  if (claim.kind === "taken") releaseClaim(claim.claim)
+  await tick([pr(2, { draft: false })])
+  assert.equal(sent.length, 1)
+})
+
+test("미해결 리뷰로 알린 뒤 스레드를 읽지 못한 틱에는 다시 보내지 않는다", async (t) => {
+  const { repo, tick, sent } = setup(t)
+  const ready = [pr(1, { draft: false })]
+  await tick(ready, { threads: new Map([[1, 2]]) })
+  // 마지막 알림을 두 시간 전으로 돌려 60분 간격이 막지 않게 한다
+  const file = join(repo, ".orch", "state", "stuck-prs.json")
+  writeFileSync(file, JSON.stringify({ sent_at: ago(120), prs: { 1: "threads" } }))
+  await tick(ready)
+  assert.equal(sent.length, 1)
+  await tick(ready, { threads: new Map([[1, 0]]) })
+  assert.equal(sent.length, 2)
 })
 
 test("열린 PR 을 읽지 못한 틱은 앞서 알린 기록을 그대로 둔다", async (t) => {

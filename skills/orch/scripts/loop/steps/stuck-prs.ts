@@ -3,7 +3,8 @@
 //     판정, 이유의 순서, 알림 글, 되풀이 억제는 core/stuck-prs.ts 가 소유하고 이 단계는 값을 모아 넘긴다.
 //     GitHub 를 부르지 않는다. 이번 틱이 이미 읽은 PR 목록, CI 판정, 스레드 수, 충돌과 이 컴퓨터의 기록(검증, 보드, 머지 큐, 클라우드)만 쓴다.
 //     - 충돌은 충돌 처리(conflicts.ts)의 결과다. 그 단계가 실패했거나 기준 브랜치가 다르거나 그 사이 HEAD 가 바뀐 PR 은 모르는 것으로 본다
-//     - 큐에 든 PR 은 도는 머지 큐의 차례 기록과 자동 머지가 건 큐, 넘긴 PR 이다. 큐가 도는데 어느 PR 을 맡았는지 모르면 모르는 것으로 본다
+//     - 큐에 든 PR 은 도는 머지 큐의 차례 기록과 자동 머지가 건 큐, 넘긴 PR, 살아 있는 프로세스가 머지 큐 실행권을 쥔 PR 이다.
+//         앞 큐를 기다리는 큐는 차례 기록이 없고 실행권만 있다. 큐가 도는데 어느 PR 을 맡았는지 모르면 모르는 것으로 본다
 //     - PR 을 잡고 있는 쪽은 아래와 같다. 잡은 쪽이 없고 읽지 못한 것이 있으면 모르는 것으로 본다
 //         그 PR 이 걸린 보드 항목이 wait 이나 decide 다
 //         클라우드 세션이 아직 고치는 중이다. PR 을 열고 첫 CI 결과까지 알린 세션은 세지 않는다. 그 기록은 머지될 때까지 남아, 세면 클라우드 PR 을 하나도 알리지 못한다
@@ -24,6 +25,8 @@ import { boardPath } from "../../lib/board/board-file.ts"
 import { unfinishedClouds } from "../../lib/cloud/records.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
 import { jsonOf, saveText } from "../../lib/fs.ts"
+import { peek } from "../../lib/owner-lock.ts"
+import { claimFile, holderLiveness } from "../../lib/queue/pr-claim.ts"
 import { repoQueues } from "../../lib/queue/queue-process.ts"
 import { stateFile } from "../../lib/state-layout.ts"
 import { readVerification } from "../../lib/verification/store.ts"
@@ -71,6 +74,13 @@ function queuedPrs(repo: string): Set<number> | null {
   }
   for (const join of Array.isArray(record.joins) ? record.joins.filter(isObject) : []) if (running(join)) queued.add(Number(join.pr))
   return !read && repoQueues(list, repo).length > 0 ? null : queued
+}
+
+// 머지 큐 실행권을 살아 있는 프로세스가 쥐었는가. 확인하지 못했으면 null 이다
+function queueClaimed(repo: string, pr: number): boolean | null {
+  const seen = claimFile(repo, "queue", pr).read((file) => peek(file))
+  const holder = seen === null ? "dead" : holderLiveness(seen.owner)
+  return typeof holder === "string" ? holder === "live" : null
 }
 
 function conflictOf(state: StepState, pr: OwnPr): boolean | null {
@@ -168,7 +178,7 @@ function factsOf(ctx: StepContext, state: StepState, mine: readonly OwnPr[]): St
       conflict: conflictOf(state, pr),
       threads: state.threads.get(pr.number) ?? null,
       verification: read.ok ? { status, failedCommit: last?.type === "result" ? last.commit : null, passedCommit: commit } : null,
-      queued: () => queued()?.has(pr.number) ?? null,
+      queued: () => anyHeld([() => queued()?.has(pr.number) ?? null, () => known("머지 큐 실행권을", () => queueClaimed(repo, pr.number))]),
       held: () => anyHeld([() => boardHolds(pr), () => cloudWorks(pr), () => known("worker 를", () => workerBusy(ctx, state, pr, screens, now))]),
     }
   })
@@ -184,7 +194,7 @@ export async function notifyStuckPrs(ctx: StepContext, state: StepState): Promis
     const file = stateFile(repo, "stuck-prs.json")
     const previous = readStuckRecord(jsonOf(file))
     // 앞 단계가 오래 걸렸어도 목록을 읽은 시각으로 센다. 그 사이의 새 커밋을 모르기 때문이다
-    const verdicts = factsOf(ctx, state, mine).map((facts) => judgeStuck(facts, prs.at ?? Date.now()))
+    const verdicts = factsOf(ctx, state, mine).map((facts) => judgeStuck(facts, prs.at ?? Date.now(), previous.prs[facts.number]))
     const { kept, send } = planNotice(previous, verdicts, Date.now())
     let record = kept
     if (send) {

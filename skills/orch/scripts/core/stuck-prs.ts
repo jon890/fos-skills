@@ -8,6 +8,7 @@
 // unknown 은 멈췄다고 알리지 않지만 앞서 알린 기록을 지우지도 않는다. 한 틱 읽지 못했다고 같은 알림을 다시 보내지 않는다.
 //
 // 미해결 스레드 수는 틱이 그 PR 의 것을 읽었을 때만 안다. 모르면(null) 다음 이유로 넘어가고, 큐 이유에는 모른다고 적는다.
+// 다만 앞서 미해결 리뷰로 알린 PR(told)은 스레드가 풀렸는지 모르므로 unknown 이다. 이유가 바뀌었다고 다시 알리지 않는다.
 
 import { currentChecks } from "./checks.ts"
 import { isObject } from "./json.ts"
@@ -72,7 +73,8 @@ function reasonOf(facts: StuckFacts, verification: NonNullable<StuckFacts["verif
   return queued ? null : { reason: "queue", ...(facts.threads === null ? { note: "미해결 리뷰 확인 못 함" } : {}) }
 }
 
-export function judgeStuck(facts: StuckFacts, now: number): StuckVerdict {
+// told 는 이 PR 을 마지막으로 알린 이유다
+export function judgeStuck(facts: StuckFacts, now: number, told?: StuckReason): StuckVerdict {
   const { number, movedAt, verification } = facts
   const clear = { kind: "clear", number } as const
   const unknown = { kind: "unknown", number } as const
@@ -83,6 +85,7 @@ export function judgeStuck(facts: StuckFacts, now: number): StuckVerdict {
   const found = reasonOf(facts, verification)
   if (found === null) return clear
   if (found === "unknown") return unknown
+  if (told === "threads" && facts.threads === null && found.reason !== "conflict") return unknown
   const held = facts.held()
   if (held === null) return unknown
   return held ? clear : { kind: "stuck", number, minutes: Math.floor((now - movedAt) / 60_000), ...found }

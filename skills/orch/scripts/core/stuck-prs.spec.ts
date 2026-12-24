@@ -78,6 +78,17 @@ describe("멈춘 이유", () => {
 })
 
 describe("알리지 않는 PR", () => {
+  test("미해결 리뷰로 알린 PR 은 스레드 수를 읽지 못한 틱에 다른 이유로 바꿔 알리지 않는다", () => {
+    const told = (more: Partial<StuckFacts>) => {
+      const got = judgeStuck(facts(more), NOW, "threads")
+      return got.kind === "stuck" ? got.reason : got.kind
+    }
+    assert.equal(told({ threads: null }), "unknown")
+    assert.equal(told({ threads: null, draft: true }), "unknown")
+    assert.equal(told({ threads: 0 }), "queue")
+    assert.equal(told({ threads: null, conflict: true }), "conflict")
+  })
+
   test("마지막 움직임에서 60분이 지나지 않았으면 알리지 않고 60분이 되면 알린다", () => {
     assert.equal(reason({ movedAt: NOW - STUCK_MS + 1 }), "clear")
     assert.equal(reason({ movedAt: NOW - STUCK_MS }), "queue")
