@@ -7,7 +7,7 @@
   `before-` 로 시작하는 이벤트와 `verify-merged` 의 핸들러는 다음 동작을 거부할 수 있다.
   `.orch/config.json` 의 셸 명령 칸(`queue.before`, `queue.verify_merged`, `queue.after_merged`, `finish.complete_cmd`)은 핸들러로 옮긴다.
   사용자 결정 2026-10-24.
-- **나누는 기준**: 일반 기능은 코어가 맡고, 저장소 고유 값은 설정과 핸들러가 맡는다. Run id 는 `finish.run` 설정과 명령줄 `--run` 으로만 받고 저장소 스크립트에 적지 않는다.
+- **나누는 기준**: 일반 기능은 코어가 맡고, 저장소 고유 값은 설정과 핸들러가 맡는다. Run id 는 저장소 스크립트에 적지 않는다. 고르는 순서는 `skills/orch/scripts/lib/coordinator/context.ts` 의 머리 주석에 있다.
 - **함께 정한 것(사용자 결정 2026-10-24)**:
   - 설계 문서를 먼저 합의하고 구현한다.
   - 핸들러는 `.orch/hooks/<이벤트>.ts` 만 받는다. 다른 언어는 그 핸들러가 자식 프로세스로 부른다.

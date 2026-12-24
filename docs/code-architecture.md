@@ -139,11 +139,11 @@ orch 스크립트의 구조다. 경로는 `skills/orch/` 기준이다.
 
 - 명령은 `scripts/lib/` 와 `scripts/core/` 를 import 한다. 다른 명령의 기능은 그 파일이 내보낸 함수나 자식 프로세스로 쓴다.
 - `scripts/core/` 는 core 안의 파일과 검사가 허용한 순수 모듈만 import 한다([ADR-028](adr/028-orch-core-layer.md)).
-- `scripts/lib/` 맨 위는 하위 폴더를 import 하지 않는다. `github/` 는 맨 위와 자기 폴더만 import 한다. 나머지 하위 폴더끼리는 import 해도 된다.
+- `scripts/lib/` 맨 위는 하위 폴더를 import 하지 않는다. `github/` 는 다른 하위 폴더를 import 하지 않는다. 나머지 하위 폴더끼리는 import 해도 된다.
 - GitHub 는 `github/` 의 포트(`github()`)와 포트 밖 호출(`outside()`)로만 부른다([ADR-046](adr/046-github-port-boundary.md)).
 - 파일 사이의 import 는 순환하지 않는다.
 
-첫 줄은 막는 검사가 없다. GitHub 호출은 [포트 검사](../skills/orch/tests/structure/github-port-static.spec.ts)가, 나머지와 `scripts/lib/` 맨 위에 둘 파일은 [경계 검사](../skills/orch/tests/structure/core-boundary.spec.ts)가 막는다. 예외도 경계 검사가 이유와 함께 갖는다.
+첫 줄은 막는 검사가 없다. GitHub 호출은 [포트 검사](../skills/orch/tests/structure/github-port-static.spec.ts)가, 나머지와 `scripts/lib/` 맨 위에 둘 파일은 [경계 검사](../skills/orch/tests/structure/core-boundary.spec.ts)가 막는다. 예외는 각 검사가 이유와 함께 갖는다.
 
 ## 이름과 옮기면 안 되는 자리
 
@@ -155,6 +155,7 @@ orch 스크립트의 구조다. 경로는 `skills/orch/` 기준이다.
 
 아래는 다른 버전의 코드, 설정 파일, 저장소 밖의 링크가 경로로 찾으므로 옮기지 않는다.
 
+- `skills/orch/scripts/`: 실행기가 설치된 번들을 고를 때 이 폴더가 있는지 본다.
 - `skills/orch/scripts/lib/commands.ts`, `skills/orch/scripts/lib/install-record.ts`, `skills/orch/scripts/lib/config-reference-stamp.ts`: 다른 버전의 실행기와 진입점이 찾는다.
 - `skills/orch/bin/orch.ts`: 실행기 `bin/orch` 와 그 사본이 설치된 번들에서 찾는다.
 - `skills/orch/scripts/lib/` 의 `approval-cmd/`, `guard/`, `multi-mac/`: 훅과 실행 정책 파일이 폴더 경로로 쓴다.
