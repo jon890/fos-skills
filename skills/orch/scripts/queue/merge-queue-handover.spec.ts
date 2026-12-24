@@ -8,6 +8,7 @@ import type { TestContext } from "node:test"
 import type { FakeStateGitHub } from "../../tests/fixtures/github-memory.ts"
 import { portRunner, withFakeState } from "../../tests/fixtures/merge-queue-run.ts"
 import { FAKE_GIT } from "../../tests/fixtures/queue-fake-git.ts"
+import { fakePs } from "../../tests/helpers/fake-ps.ts"
 import { callIn, shell } from "../../tests/helpers/queue-world.ts"
 import type { Bins, HookFake } from "../../tests/helpers/queue-world.ts"
 import { identity } from "../lib/process.ts"
@@ -103,7 +104,7 @@ function setup(t: TestContext) {
     hooks[`${event}.ts`] = fake
   }
   const offered = (id: number, n: number) => join(folder(id), `${n}.json`)
-  return { dir, env, lock, folder, offered, stateFile, meet, world, start, hook }
+  return { bins, dir, env, lock, folder, offered, stateFile, meet, world, start, hook }
 }
 
 const check = (name: string, over: Json = {}): Json => ({ name, status: "COMPLETED", conclusion: "SUCCESS", ...over })
@@ -452,6 +453,32 @@ describe("직접 건 머지 큐의 넘김", () => {
       assert.equal(count(r.out, "QUEUE-WAIT 도는 큐에 넘기지 않고 기다린다: "), 1, r.out)
       assert.match(r.out, reason)
       assert.doesNotMatch(r.out, /JOIN-WAIT/)
+    })
+  }
+
+  for (const [name, second, codes, merged] of [
+    ["넘긴 큐는 결과를 받아 끝낸다", [...ARGS, "2"], [0, 0], [2, 1]],
+    ["넘기지 않은 큐는 차례에 제 PR 을 머지한다", [...ARGS, "2", "3"], [0, 0], [1, 2, 3]],
+  ] as const) {
+    test(`잠금을 기다리는 동안 ps 가 한 번 실패해도 큐를 끝내지 않는다: ${name}`, async (t) => {
+      const c = setup(t)
+      const ps = fakePs((argv) => assert.fail(`모르는 ps: ${argv.join(" ")}`))
+      let failures = 0
+      c.bins.ps = (argv, opts) => {
+        if (argv.includes("-Ao")) return { code: 0, stdout: "", stderr: "", timedOut: false }
+        // 기다리는 큐가 잠금을 다시 볼 때마다 부른다
+        if (existsSync(join(c.dir, "waiting")) && failures++ === 0) return { code: 1, stdout: "", stderr: "fork: Resource temporarily unavailable", timedOut: false }
+        return ps(argv, opts)
+      }
+      // 도는 큐가 이 훅을 도는 동안 기다리는 큐만 ps 를 부른다
+      c.hook("before-merge", async () => {
+        writeFileSync(join(c.dir, "waiting"), "")
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        return { code: 0 }
+      })
+      const r = await c.meet({ "1": waiting(1), "2": pr(2), "3": pr(3) }, [...ARGS, "1"], [[...second]])
+      assert.ok(failures > 0, "ps 실패를 꾸미지 못했다")
+      assert.deepEqual([r.codes, r.merged], [[...codes], [...merged]], r.out + r.err)
     })
   }
 
