@@ -9,7 +9,6 @@
 //   - 브랜치의 마지막 커밋 시각(lastCommitMs. git log -1 --format=%ct)
 //   - 터미널 화면 끝 줄(core/screen.ts 의 screenTail)이 마지막으로 바뀐 시각(screen.changedAt). 화면 hash 를 틱마다 적어 두는
 //     orch-loop 만 이 값을 안다. stalled-workers 는 루프가 적은 값(movement.json 의 screens)을 읽기만 한다.
-//     같은 기록의 background 는 그 틱 화면의 백그라운드 작업 표시(core/screen.ts 의 backgroundWork)다. 없으면 빠진다
 // 멈춤 판정(judgeWorker. 위에서부터 처음 걸린 것):
 //   1. Orca 의 liveness(projection.liveness.verdict)가 exited 이고 settings.exited 가 true 면 exited. 프로세스가 끝났는데 dispatch 가 열려 있다
 //   2. 부르는 쪽이 기다리는 이유(waiting)를 주면 멈춤이 아니다. 루프는 그 Run 의 질문을 읽지 못한 것, 그 dispatch 가 보낸 미답변 질문,
@@ -33,8 +32,8 @@
 //   - 띄운 [auto] 는 doing/wait 와 빈 worktree·branch 도 본다. 그 단계의 dispatch·브랜치와 항목 필드로 worker·PR 을 찾는다.
 //     열린 PR 목록을 모르면 보류한다. 표시의 첫 미완료 단계는 board.ts steps 로 읽고, 띄운 기록은 사건 꼬리표를 뗀 글로 맞춘다.
 // worker 를 기다리는 doing 항목(IDLE-ITEM): 같은 보드 범위에서 첫 미완료 단계가 [ask] 나 [wait] 가 아니고,
-//   살아 있는 worker 와 띄우기 대기 요청이 없으면 본다. idleItems 는 항목 id 에 첫 관측 시각(since)과 발송 여부(fired)를 저장한다.
-// 알림 기록(idleNotices, stageNotices): 같은 멈춤을 틱마다 다시 알리지 않으려는 것이다.
+//   살아 있는 worker 와 띄우기 대기 요청이 없으면 본다.
+// 알림 기록(idleNotices, stageNotices): 같은 멈춤을 틱마다 다시 알리지 않으려는 것이다. movement.json 의 칸은 core/movement.schema.ts 가 정한다.
 //   idle 은 처음 보는 멈춤에서 nudge 만 내고 nudged 를 둔다. 같은 멈춤이 다음에도 그대로면 fire 로 한 번 알리고 fired 를 둔다.
 //   재촉 때 Git HEAD 와 변경 파일 상태(worktreeState)를 기록한다. 화면만 바뀌었다 다시 멈춰도 같은 상태면 한 번만 fire 한다.
 //   상태를 읽을 수 없거나 없는 옛 기록은 움직임 시각으로 비교한다.
@@ -44,8 +43,9 @@
 // 조회(collectWorkers, collectStages)는 worker 목록, 워크트리 파일, git, 보드를 읽어 판정 함수에 넘긴다. 쓰지 않는다.
 
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { worktreeOf, judgeWorker, openRows, pendingStep, stalledStages, idleNotices as compareIdle, readRecords as readMovement } from "../../core/movement.ts"
-import type { IdleRecord as CoreIdleRecord, Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict } from "../../core/movement.ts"
+import { worktreeOf, judgeWorker, openRows, pendingStep, stalledStages, idleNotices as compareIdle } from "../../core/movement.ts"
+import type { Json, MovementSettings, WorkerVerdict, StageVerdict } from "../../core/movement.ts"
+import { parseMovement, type IdleItemRecord, type IdleRecord, type ScreenMark } from "../../core/movement.schema.ts"
 import { absorbedIds } from "../../core/board-details.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { objectOr } from "../../core/json.ts"
@@ -156,25 +156,6 @@ export function statusState(path: string, stdout: string): string | null {
   return hash.digest("hex")
 }
 
-export type IdleRecord = CoreIdleRecord & { worktreeState?: string }
-
-export function readRecords(value: unknown) {
-  const parsed = readMovement(value)
-  const input = objectOr(objectOr(value).workers)
-  const workers: Record<string, IdleRecord> = parsed.workers
-  for (const [dispatch, record] of Object.entries(workers)) {
-    const snapshot = objectOr(input[dispatch]).worktreeState
-    if (record.reason === "idle" && typeof snapshot === "string") record.worktreeState = snapshot
-  }
-  const idleItems = new Map<string, IdleItemRecord>()
-  for (const [id, raw] of Object.entries(objectOr(objectOr(value).idleItems))) {
-    const { since, fired } = objectOr(raw)
-    if (typeof since === "number" && Number.isFinite(since) && typeof fired === "boolean") idleItems.set(id, { since, fired })
-  }
-  return { ...parsed, workers, idleItems: Object.fromEntries(idleItems) }
-}
-
-type IdleItemRecord = { since: number; fired: boolean }
 type IdleItem = { id: string; step: string }
 const IDLE_ITEM_MS = 30 * 60_000
 
@@ -208,7 +189,7 @@ export function idleNotices(previous: Record<string, IdleRecord>, verdicts: Work
     else delete comparable[v.dispatch]
   }
   const idle = compareIdle(comparable, verdicts, read)
-  const records: Record<string, IdleRecord> = idle.records
+  const { records } = idle
   for (const v of verdicts) {
     const before = previous[v.dispatch]
     if (v.reason === null && before?.worktreeState) records[v.dispatch] = before
@@ -376,8 +357,8 @@ function idleBoardItems(
 }
 
 // 화면 기록(<orch 루트>/state/movement.json 의 screens)을 읽는다. 상주 루프가 쓰고 stalled-workers, orch-status 는 읽기만 한다. 없거나 읽지 못하면 빈 기록이다
-export function screenMarks(repo: string): ReturnType<typeof readRecords>["screens"] {
-  return readRecords(readMovementFile(repo)).screens
+export function screenMarks(repo: string): Record<string, ScreenMark> {
+  return parseMovement(readMovementFile(repo)).screens
 }
 
 // movement.json 의 내용. 없거나 깨졌으면 null 이다
@@ -392,4 +373,4 @@ export function readMovementFile(repo: string): unknown {
 }
 
 export { DEFAULT_IDLE_MIN, worktreeOf, livenessOf, tailHash, markScreen, judgeWorker, openRows, pendingStep, stalledStages, stageNotices, workerLine, stageLine } from "../../core/movement.ts"
-export type { Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict, StageRecord } from "../../core/movement.ts"
+export type { Json, MovementSettings, WorkerVerdict, StageVerdict } from "../../core/movement.ts"

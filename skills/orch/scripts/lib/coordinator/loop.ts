@@ -1,12 +1,11 @@
 // 상주 루프(orch-loop.ts)의 상태 판정 한 벌이다. 루프 상태 읽기, 생존 판정과 Run 등록을 맡는다.
 // 사용처: orch-loop.ts(쓰는 쪽과 --status), orch-doctor.ts(session-resume 의 loop_alive).
-// 파일 형식은 docs/data-schema.md 「orch 루트에 더하는 파일」 이 정한다. 자리는 lib/state-layout.ts 가 정한다.
+// 파일 형식은 core/loop.schema.ts 와 core/loop-runs.schema.ts 가, 자리는 lib/state-layout.ts 가 정한다.
 //
-//   loop.json            루프 상태. 루프의 부모 프로세스만 쓴다(옆 파일에 쓰고 rename). runs 가 없으면 Run 등록을 모르는 옛 루프다
+//   loop.json            루프 상태. 루프의 부모 프로세스만 쓴다(옆 파일에 쓰고 rename)
 //   loop.lock            한 저장소에 루프 하나. orch-loop.ts --foreground 가 쥔다
 //   loop-runs.lock       --start 의 등록과 마지막 Run 의 --stop 종료 신호를 직렬화한다(loop/lifecycle.ts 머리 주석의 「등록 잠금」)
-//   loop-runs/<Run>.json         루프에 등록된 Run 하나. {"run", "specs_dir", "registered_at", "coordinator_terminal"}. 아래 「Run 등록」
-//   <Run> 은 runKey 로 바꾼 이름이다(영문, 숫자, _, ., - 밖의 글자를 _ 로).
+//   loop-runs/<Run>.json         루프에 등록된 Run 하나. 아래 「Run 등록」
 //
 // Run 등록(registerRun, unregisterRun, registeredRuns. ADR-012 가 들였고 지금 Run 규칙은 ADR-035):
 //   루프는 저장소마다 하나이고 여러 Run 을 맡는다. 등록은 Run 마다 파일 하나라 잠금 없이 만들고(옆 파일에 쓰고 rename) 지운다.
@@ -40,7 +39,9 @@
 
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { runKey } from "../../core/loop.ts"
-import type { LoopState, LoopStatus, RunEntry } from "../../core/loop.ts"
+import type { LoopStatus } from "../../core/loop.ts"
+import { parseLoop, type LoopState } from "../../core/loop.schema.ts"
+import { parseRunEntry, type RunEntry } from "../../core/loop-runs.schema.ts"
 import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
 import { makeParent } from "../paths.ts"
@@ -65,14 +66,7 @@ function runFile(repo: string, run: string, rootOverride?: string): StateFile {
 
 function readRunFile(file: string): RunEntry | null {
   try {
-    const parsed = JSON.parse(readFileSync(file, "utf8")) as RunEntry
-    if (!parsed || typeof parsed.run !== "string" || !parsed.run) return null
-    return {
-      run: parsed.run,
-      specs_dir: typeof parsed.specs_dir === "string" && parsed.specs_dir ? parsed.specs_dir : null,
-      registered_at: typeof parsed.registered_at === "string" ? parsed.registered_at : "",
-      coordinator_terminal: typeof parsed.coordinator_terminal === "string" && parsed.coordinator_terminal ? parsed.coordinator_terminal : null,
-    }
+    return parseRunEntry(JSON.parse(readFileSync(file, "utf8")))
   } catch {
     return null
   }
@@ -160,8 +154,7 @@ export function readLoop(repo: string, rootOverride?: string): LoopState | null 
       return null
     }
   })
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null
-  return parsed as LoopState
+  return parseLoop(parsed)
 }
 
 // loop.json 을 쓴다. 루프의 부모 프로세스만 부른다(머리 주석).
@@ -228,7 +221,7 @@ export function loopStatus(repo: string, now: number, rootOverride?: string): Lo
 }
 
 export { DEFAULT_TICK_SEC, MIN_DEAD_SEC, runKey } from "../../core/loop.ts"
-export type { LoopState, LoopStatus, RunEntry } from "../../core/loop.ts"
+export type { LoopStatus } from "../../core/loop.ts"
 
 // 느린 틱의 시간 상한(loop/lifecycle.ts 머리 주석의 「틱 자식」). 3 × slow_sec, 적어도 30분. ORCH_SLOW_TICK_LIMIT_SEC 로 바꾼다
 export function slowTickLimitMs(slowSec: number): number {

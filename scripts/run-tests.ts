@@ -40,7 +40,7 @@
 //   RUN_TESTS_NO_RECORD=1 이면 기록하지 않는다. orch 가 없거나 실패해도 테스트 결과와 종료 코드는 그대로다
 //
 // Node 컴파일 캐시:
-//   NODE_COMPILE_CACHE 가 없으면 node 단계에 `<실행 폴더>/node_modules/.cache/node-compile-cache` 를 준다(ADR-011).
+//   NODE_COMPILE_CACHE 가 없으면 node 단계에 `<실행 폴더>/node_modules/.cache/node-compile-cache` 를 준다(ADR-025).
 //   checkout 마다 따로 두어 워크트리와 함께 지워지게 한다. 시작할 때 항목 수가 COMPILE_CACHE_MAX_ENTRIES 를 넘으면 폴더를 비운다.
 //
 // tsc:

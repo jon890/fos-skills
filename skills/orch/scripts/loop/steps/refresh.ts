@@ -1,4 +1,4 @@
-// 최신화(ADR-020): pipeline.refresh_slots 가 1 이상이고 열린 PR 을 읽은 틱에만 돈다. 머지 큐가 차례가 온 PR 에 할 update-branch 를 미리,
+// 최신화(이유는 docs/features/merge/merge-readiness/flow.md 의 「최신화를 미리 거는 이유」): pipeline.refresh_slots 가 1 이상이고 열린 PR 을 읽은 틱에만 돈다. 머지 큐가 차례가 온 PR 에 할 update-branch 를 미리,
 //     PR 마다 따로 걸어 뒤처진 PR 의 CI 가 함께 돌게 한다. 머지는 지금처럼 머지 큐가 하나씩 한다. 판정과 설정은 lib/queue/refresh.ts 가 소유한다.
 //     충돌 찾기가 실패한 틱은 건너뛰고 errors.refresh 를 그대로 둔다. 내 열린 PR 이 없으면 git fetch 없이 끝낸다.
 //     queue.require_up_to_date 가 false 면 아무것도 하지 않고 `WATCH-ERROR refresh: pipeline.refresh_slots 를 켰지만 …` 을 낸다.
@@ -52,7 +52,8 @@ import type { Context, StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
 import { processes, queueTurns } from "./queue-turns.ts"
 import { iso, log, oneLine, ownerOf, relay } from "./shared.ts"
-import type { CiEntry, Lookup, OwnPr } from "./shared.ts"
+import type { CiEntry } from "../../core/loop.schema.ts"
+import type { Lookup, OwnPr } from "./shared.ts"
 import { sendToWorker } from "../../worker/send-to-worker.ts"
 
 // 머리 주석의 「최신화」 3 의 리뷰 봇 기다리기. 기다릴 이유, 없으면 null 이다

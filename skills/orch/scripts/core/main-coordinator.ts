@@ -7,7 +7,7 @@
 // 답 대상(replyTarget): 보낸 Run 이 살아 있으면 그 Run, 아니면 보낸 저장소의 지금 메인, 그것도 없으면 보낸 Run 이다(스펙 REQ8).
 // 상태 전이(nextRequestState): sent, held 는 모든 동작을 받는다. accepted 는 hold, done, fail 만 받는다. rejected, done, failed 는 끝이다.
 
-import type { RunEntry } from "./loop.ts"
+import type { RunEntry } from "./loop-runs.schema.ts"
 
 export type TerminalFact = { handle: string; agent: boolean; connected: boolean }
 

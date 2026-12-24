@@ -14,7 +14,8 @@ import type { PrFacts } from "../../lib/github/port.ts"
 import type { Launch } from "../../lib/launch/launched.ts"
 import { initialState } from "./context.ts"
 import type { StepContext, StepState } from "./context.ts"
-import type { OwnPr, Stall } from "./shared.ts"
+import type { Stall } from "../../core/loop.schema.ts"
+import type { OwnPr } from "./shared.ts"
 import { syncVerifications } from "./verification.ts"
 
 type Row = Record<string, unknown>

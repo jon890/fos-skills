@@ -1,15 +1,5 @@
 {
   "loop": [
-    "config-reference.json",
-    "handover.err",
-    "hooks",
-    "hooks.jsonl",
-    "loop-runs",
-    "loop.json",
-    "loop.log",
-    "main-open.json",
-    "movement.json",
-    "takeover.json"
   ],
   "workers": [
     "cloud-sessions.json",
@@ -81,15 +71,6 @@
     "task-links.json"
   ],
   "notes": [
-    "board-tidy-hook",
-    "compact",
-    "feedback-board-cache.json",
-    "from-workers-moved",
-    "from-workers-moves.json",
-    "knowledge-harvest.json",
-    "knowledge.json",
-    "night-log-hook",
-    "night-log.json"
   ],
   "records": [
     "account-switches.jsonl",
@@ -109,6 +90,5 @@
     "test-times.jsonl"
   ],
   "gh": [
-    "gh"
   ]
 }

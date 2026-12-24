@@ -1,7 +1,7 @@
 // 저장소마다 하나 도는 상주 루프다. 저장소의 메인 코디네이터 Run 이 맡는다(ADR-035, lifecycle.ts 머리 주석의 「메인」, 「Run」). 틱마다 질문 확인, 정리(원격 브랜치 포함), 보드 동기화, CI 감시와 알림, tick 이벤트, 자동 머지, 충돌 PR 처리를 한다.
 // 코디네이터를 깨워야 하는 일은 그 Run 에 Orca status 메시지로 보낸다. 전송은 lib/coordinator/run-notice.ts 가 맡는다.
 // 루프는 상태로만 판정한다. 루프가 없던 동안 생긴 일은 다음 틱이 다시 보므로, 죽으면 다시 띄우기만 하면 된다.
-// 상태 파일의 읽기, 생존 판정과 Run 등록은 lib/coordinator/loop.ts 가 소유한다. 형식은 docs/data-schema.md 「orch 루트에 더하는 파일」 이다.
+// 상태 파일의 읽기, 생존 판정과 Run 등록은 lib/coordinator/loop.ts 가 소유한다. loop.json 의 형식은 core/loop.schema.ts 가 정한다.
 //
 // 사용법:
 //     orch-loop.ts --repo DIR [--run ID] [--specs-dir DIR] (--start [--take-over [--confirmed TEXT]] | --stop [--all] [--force] | --status | --foreground) [--once]

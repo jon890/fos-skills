@@ -2,7 +2,7 @@
 
 - **status**: `accepted`
 - **영역**: `board`
-- **배치 변경**: 현재 파일 위치는 [ADR-021](022-extension-directory-layout.md)의 `extensions/work-board/`를 따른다.
+- **배치 변경**: 현재 파일 위치는 `extensions/work-board/` 다([코드 구조](../code-architecture.md#이렇게-나눈-이유)). 같은 플러그인으로 배포하는 결정은 그대로다.
 - **결정**: `~/.claude/mods/work-board` 에 있던 mod 를 저장소 루트의 `work-board/` 로 옮기고, `.claude-plugin/plugin.json` 의 `hooks` 배열에 `./work-board/hooks/hooks.json` 을 더한다.
   별도 플러그인으로 나누지 않는다. 사용자 결정 2026-10-22.
 - **맥락**: orch 의 `board-sync.py`, `finish-pr.py`, `goal-progress.py` 는 보드를 고칠 때 mod 의 `bin/board.py` 를 부른다.
@@ -16,7 +16,7 @@
   - 얻는 것: `claude plugin validate .` 가 명령 훅과 mod 모듈을 한 플러그인에서 함께 받는다. mod 테스트는 저장소 루트의 `claude plugin test .` 로 돈다.
   - 감당할 것: 창을 고친 결과는 main 머지와 `claude plugin update` 뒤에 보인다. 고치는 동안은 `claude --plugin-dir` 로 작업 트리를 로드한다.
   - 감당할 것: 창만 끄려면 플러그인 전체를 꺼야 한다.
-  - `work-board/bin/` 은 플러그인 루트의 `bin/` 이 아니므로 PATH 에 추가되지 않는다. [ADR-004](004-no-plugin-bin.md) 와 부딪치지 않는다.
+  - `work-board/bin/` 은 플러그인 루트의 `bin/` 이 아니므로 PATH 에 추가되지 않는다. 루트 `bin/` 에 `orch` 하나만 두는 [규칙](../contributing.md#공용-도구)과 부딪치지 않는다.
 - **전환**: 기존 mod 와 `/board` 명령 이름이 겹친다. 이 결정을 담은 커밋을 받은 뒤 기존 mod 를 끄고, 홈 폴더 저장소에서 `~/.claude/mods/work-board` 를 지운다.
 
   ```bash

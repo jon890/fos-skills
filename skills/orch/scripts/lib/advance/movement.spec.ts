@@ -22,7 +22,6 @@ import {
   markScreen,
   movementSettings,
   pendingStep,
-  readRecords,
   stageNotices,
   stalledStages,
   statusState,
@@ -31,6 +30,7 @@ import {
 } from "./movement.ts"
 import type { WorkerVerdict } from "./movement.ts"
 import type { StageOptions } from "../../core/movement.ts"
+import { parseMovement } from "../../core/movement.schema.ts"
 
 type Json = Record<string, unknown>
 
@@ -297,7 +297,7 @@ describe("알림 기록", () => {
       ["d1"],
     )
     const answered = idleNotices(first.records, [verdict("d1", null, NOW + MIN)], read, getState)
-    const previous = readRecords(JSON.parse(JSON.stringify({ workers: answered.records }))).workers
+    const previous = parseMovement(JSON.parse(JSON.stringify({ workers: answered.records }))).workers
     const idle = [verdict("d1", "idle", NOW + MIN)]
     const notified = idleNotices(previous, idle, read, getState)
     assert.deepEqual(notified.nudge, [])
@@ -426,8 +426,8 @@ describe("알림 기록", () => {
     assert.deepEqual(stageNotices(later.records, [], NOW, 30).records, {})
   })
 
-  test("readRecords 는 형식이 맞는 항목만 남긴다", () => {
-    const got = readRecords({
+  test("parseMovement 는 형식이 맞는 항목만 남긴다", () => {
+    const got = parseMovement({
       screens: { d1: { hash: "h", changedAt: 1 }, d2: { hash: 3 }, d3: { hash: "h", changedAt: 2, background: "1 shell" }, d4: { hash: "h", changedAt: 3, background: 7 } },
       workers: {
         d1: { run: "A", reason: "idle", movedAt: 2 },
@@ -448,7 +448,7 @@ describe("알림 기록", () => {
       stages: { a: { step: "s", since: 1, fired: false } },
       idleItems: { a: { since: 1, fired: true } },
     })
-    assert.deepEqual(readRecords("broken"), { screens: {}, workers: {}, stages: {}, idleItems: {} })
+    assert.deepEqual(parseMovement("broken"), { screens: {}, workers: {}, stages: {}, idleItems: {} })
   })
 
   test("진행 중인 항목은 30분에 한 번 알리고 다음 단계 글만 바뀌면 다시 알리지 않는다", () => {
