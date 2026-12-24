@@ -79,7 +79,7 @@
 
 ### 회사 플러그인
 
-내보내기는 지난 기록의 해시를 지금 목록으로 다시 계산해 대조한다(`team-skill-records.ts:83`). 계산해 보니 이름만 바꾼 목록은 거절되고, 옛 이름을 함께 두면 일치했다.
+내보내기는 지난 기록의 해시를 지금 목록으로 다시 계산해 대조한다(`scripts/team-export/team-skill-records.ts` 의 `exportRecord`). 계산해 보니 이름만 바꾼 목록은 거절되고, 옛 이름을 함께 두면 일치했다.
 
 - `SHARED_SKILLS` 는 `pr-review` 로 바꾸고 새 `RETIRED_SKILLS` 에 `review-fix` 를 적는다. 회사 쪽 파일과 기록을 읽을 때와 차이를 보여 주는 `previewTeam`, `driftLines` 에 뒤 목록을 더한다. 첫 내보내기가 옛 사본의 공용 파일을 지운다.
 - 첫 회사 PR 에서 남은 `CHANGELOG.md`, 회사 쪽 검사 목록과 문서를 사람이 함께 고친다.

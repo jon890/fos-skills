@@ -16,6 +16,10 @@ import { startScript, throughEntry } from "../../tests/helpers/entry-start.ts"
 import { inProcess } from "../../tests/helpers/in-process.ts"
 import { withInprocReference } from "../../tests/helpers/reference-inproc.ts"
 import { linkedWorktree, repoGit } from "../../tests/helpers/repo-git.ts"
+import { PUBLIC_REPO } from "../../tests/helpers/cloud-world.ts"
+import { memoryOf } from "../../tests/fixtures/github-spec.ts"
+import { withProbe } from "../lib/distribution/multi-mac-policy.ts"
+import { withGitHub } from "../lib/github/port.ts"
 import { ConfigError, updateConfig } from "../lib/config.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { loadSchema } from "./orch-config.ts"
@@ -368,4 +372,32 @@ test("키 하나를 고르면 그 키의 타입과 조건까지 보이고 모르
 test("거절 뒤의 다음: 은 모르는 절과 지운 키에도 다시 거절되지 않는 안내를 낸다", async () => {
   assert.match((await run(["set", "foo.bar", "1"])).stderr, /다음: `orch config show --all` 로/)
   assert.match((await run(["get", "finish.complete_cmd"])).stderr, /migrate-hooks/)
+})
+
+test("cloud.enabled 는 확인한 공개 저장소에서만 켜지고, 끄는 값은 확인 없이 저장한다", async () => {
+  const github = memoryOf({ state: {} })
+  const set = (args: string[], remote: string | null, facts?: Record<string, unknown>) => {
+    github.state.repo.api = facts
+    const probe = () => (remote ? { status: 0, stdout: `${remote}\n` } : { status: 1, stdout: "" })
+    return withProbe(probe, () => withGitHub(github, () => run(["set", ...args], { ORCH_MULTI_MAC_POLICY: join(dir, "policy.json") })))
+  }
+  const here = "https://github.com/octo/app.git"
+  const company = { visibility: "private", private: true, owner: { login: "company", type: "Organization" }, default_branch: "main" }
+  for (const [remote, facts] of [
+    ["https://github.example.com/octo/app.git", PUBLIC_REPO],
+    [null, PUBLIC_REPO],
+    [here, company],
+    [here, undefined],
+  ] as const) {
+    const refused = await set(["cloud.enabled", "true", "--json"], remote, facts)
+    assert.notEqual(refused.status, 0)
+    assert.match(refused.stderr, /cloud\.enabled 를 켜지 않았다/)
+    assert.equal(existsSync(file), false)
+  }
+  const calls = github.calls.length
+  assert.equal((await set(["cloud.enabled", "false", "--json"], null)).status, 0)
+  assert.equal(github.calls.length, calls, "끌 때는 GitHub 를 부르지 않는다")
+  const turned = await set(["cloud.enabled", "true", "--json"], here, PUBLIC_REPO)
+  assert.equal(turned.status, 0, turned.stderr)
+  assert.equal(get().cloud.enabled, true)
 })

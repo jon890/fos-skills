@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { copyFileSync, lstatSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
+import { refuseRealHomeInTest } from "../../../../../modules/kit/real-home-guard.ts"
 import { applyPress, emptyFile, parseFile, prune, revertPress, signalMatches } from "../../core/approvals.ts"
 import type { Approval, ApprovalFile, CheckFacts, PressInput } from "../../core/approvals.ts"
 import { isObject } from "../../core/json.ts"
@@ -22,6 +23,8 @@ export const approvalsFile = (repo: string): StateFile => stateFile(approvalRoot
 export function approvalsShared(repo: string): boolean {
   return orchDir(approvalRoot(repo)) !== orchDir(repo)
 }
+// 테스트가 실제 홈의 승인 파일을 바꾸려 하면 폴더와 잠금을 만들기 전에 던진다
+const refuseRealHome = (repo: string): void => refuseRealHomeInTest(join(orchDir(approvalRoot(repo)), "approvals.json"))
 function readAt(file: StateFile): ApprovalFile {
   const source = savedText(file)
   if (source === null) return emptyFile()
@@ -40,6 +43,7 @@ function moveAt(file: string, now: Date): string {
   return moved
 }
 export function moveBroken(repo: string, now: Date): string {
+  refuseRealHome(repo)
   return approvalsFile(repo).write((path) => moveAt(path, now))
 }
 export function updateApprovals<T>(
@@ -47,6 +51,7 @@ export function updateApprovals<T>(
   change: (file: ApprovalFile, now: Date) => { file: ApprovalFile; result: T },
   options: { recoverBroken?: boolean; onBroken?: (path: string) => void } = {},
 ): T {
+  refuseRealHome(repo)
   const target = approvalsFile(repo)
   return withStateLock(target, (path, lock) => {
     const now = new Date()

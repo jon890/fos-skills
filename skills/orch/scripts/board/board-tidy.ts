@@ -42,6 +42,7 @@ import { boardOwnership, defaultMilestones, hasEventTags, itemsOfRepo } from "..
 import { unmatchedRecords } from "../lib/board/board-unmatched.ts"
 import { eventNumbers, prStages } from "../lib/board/milestones.ts"
 import { readTidy, withTidyLock, writeTidy, type TidyGroup, type TidyProposal, type TidyState } from "../lib/board/tidy-state.ts"
+import { unfinishedClouds } from "../lib/cloud/records.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
 import { boardRepo, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { readRequestStrict, unstartedSeed } from "../lib/coordinator/requests.ts"
@@ -96,8 +97,11 @@ function heldReasons(repo: string, items: Item[]): (item: Item, picked?: boolean
   const followups = new Set(read("배포 뒤 할 일 기록", () => openFollowups(loadFollowups(repo)), []).flatMap((one) => [boardItemId(one.pr), ...(one.board_item ? [one.board_item] : [])]))
   const unmatched = read("못 맞춘 머지 기록", () => unmatchedRecords(repo), {})
   const origins = read("띄우기 기록", () => reviewOriginsByItem(repo, items), new Map())
+  // 클라우드 작업에는 worker 줄이 없어 작업 중인지 기록으로 본다
+  const clouded = new Set(read("클라우드 작업 기록", () => unfinishedClouds(repo), []).map((row) => row.item))
   return (item, picked = false) => {
     if (every.length) return every[0]
+    if ([item.id, ...absorbedIds(item)].some((id) => clouded.has(id))) return "클라우드에서 작업 중이다"
     if (isFeatureItem(item)) return "기능 폴더가 연결됐다"
     if (isReviewItem(item, origins)) return "리뷰 항목이다"
     if (item.claim || item.handoff) return "맡음이나 인계 표시가 있다"

@@ -5,6 +5,8 @@
 - **자동**: `scripts/check-drift.ts` 가 대조하고 `DOCS-DRIFT` 줄을 낸다. 괄호 안은 그 파일의 검사 함수다.
 - **의미**: 스크립트가 못 본다. 2단계 docs-audit 의 의미 검사에서 원본을 읽고 대조한다.
 
+"원본" 칸에 `orch <묶음> <동작>` 으로 적은 스크립트의 파일은 `skills/orch/scripts/lib/commands.ts` 의 명령 표에서 찾는다.
+
 ## 루트 README
 
 | 자리 | 원본 | 대조 |
@@ -33,8 +35,8 @@
 | `docs/features/orch/orch-events/flow.md` 「이벤트 목록」 의 `내는 명령` 칸 | 각 명령의 `fire(` 호출 | 의미 |
 | `docs/flow.md` 의 표 | `docs/features/*/*/flow.md` 파일 목록과 각 문서의 첫 문단 | 의미 |
 | `docs/features/merge/merge-readiness/flow.md` | `skills/orch/scripts/core/merge-readiness.ts` 의 조건 표, `skills/orch/scripts/loop/steps/auto-merge.ts` 머리 주석 | 의미 |
-| `docs/features/merge/last-pr/flow.md` | `skills/orch/scripts/lib/pr/last-pr.ts`, `skills/orch/scripts/queue/finish-pr.ts` 머리 주석 | 의미 |
-| `docs/features/merge/migration-reserve/flow.md` | `skills/orch/scripts/queue/reserve-migration.ts` 머리 주석 | 의미 |
+| `docs/features/merge/last-pr/flow.md` | `skills/orch/scripts/lib/pr/last-pr.ts`, `orch queue finish` 를 실행하는 스크립트의 머리 주석 | 의미 |
+| `docs/features/merge/migration-reserve/flow.md` | `orch queue reserve` 를 실행하는 스크립트의 머리 주석 | 의미 |
 | `docs/features/repo/plugin-install/flow.md` 「설치」, 「갱신」 | `scripts/repo-checks/test-plugin-install.ts`, `.claude-plugin/marketplace.json` | 의미 |
 | `docs/code-architecture.md` 「디렉터리 배치」, 「모듈 책임」 의 경로 | 저장소의 실제 폴더와 파일 | 자동(`checkPaths`) |
 | `docs/code-architecture.md` 「매니페스트」 의 JSON | `.claude-plugin/marketplace.json` | 의미 |

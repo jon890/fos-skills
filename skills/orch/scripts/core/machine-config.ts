@@ -13,6 +13,10 @@
 //                        코디네이터는 `orch relay --help` 의 안내를 따른다. 설계: docs/features/orch/instance-distribution/design.md 의 "원격 인스턴스 코디네이터(PR3)"
 //   machine.session_keep_days  orch 워크트리 대화 기록을 지우기 전 보관 일수(양의 안전한 정수, 기본 DEFAULT_SESSION_KEEP_DAYS). JSON false 면 지우지 않는다. 0 은 거절한다
 //   machine.disk_free_gb  홈 폴더 여유 알림 기준(GB, 1024^3, 0 이상의 유한한 수, 기본 DEFAULT_DISK_FREE_GB). 0 이면 여유가 음수가 될 수 없어 알림이 나가지 않는다. 음수와 JSON false 는 거절한다
+//   cloud.account        클라우드 세션을 시작할 Orca 의 Claude 계정 id(기본 없음). 없으면 시작하지 않는다
+//   cloud.max            맥 전체에서 동시에 도는 클라우드 작업 수(양의 안전한 정수)
+//   cloud.weekly_limit   이 주간 사용량(%)을 넘으면 시작하지 않는다(0~100 의 수)
+//   cloud.deadline_min   PR 이 없으면 알리는 기한(분, 양의 안전한 정수)
 //
 // machineProblems 는 파일 전체의 문제를 `<경로>: <이유>` 글로 모은다. 던지지 않는다.
 // 읽는 쪽은 절마다 따로 본다(machineSectionProblems). 한 절의 문제가 다른 절을 읽지 못하게 만들지 않는다.
@@ -20,13 +24,17 @@
 import { DISTRIBUTE_MACHINE_KEYS, machineDistributeProblems } from "./distribute.ts"
 import { isObject } from "./json.ts"
 
-export const MACHINE_SECTIONS: readonly string[] = ["capacity", "distribute", "machine"]
+export const MACHINE_SECTIONS: readonly string[] = ["capacity", "distribute", "machine", "cloud"]
 export const CAPACITY_KEYS: readonly string[] = ["slot_max", "worker_max", "open_cpu", "close_cpu", "min_mem", "launch_cpu", "grow_interval_sec"]
 export const DEFAULT_SLOT_MAX = 4
 export const DEFAULT_WORKER_MAX = 10
 // 사람이 없는 인스턴스의 worker 안전 상한 기본값(스펙 instance-distribution DECISION19)
 export const DEFAULT_UNATTENDED_WORKER_MAX = 3
 export const MACHINE_KEYS: readonly string[] = ["unattended", "session_keep_days", "disk_free_gb"]
+export const CLOUD_KEYS: readonly string[] = ["account", "max", "weekly_limit", "deadline_min"]
+export const DEFAULT_CLOUD_MAX = 2
+export const DEFAULT_CLOUD_WEEKLY_LIMIT = 80
+export const DEFAULT_CLOUD_DEADLINE_MIN = 60
 export const DEFAULT_SESSION_KEEP_DAYS = 14
 export const DEFAULT_DISK_FREE_GB = 50
 export const DEFAULT_OPEN_CPU = 30
@@ -38,7 +46,7 @@ export const DEFAULT_GROW_INTERVAL_SEC = 120
 // 0~100 의 수를 받는 키. 나머지는 양의 안전한 정수다
 const PERCENT_KEYS: readonly string[] = ["open_cpu", "close_cpu", "launch_cpu"]
 
-const KEYS: Record<string, readonly string[]> = { capacity: CAPACITY_KEYS, distribute: DISTRIBUTE_MACHINE_KEYS, machine: MACHINE_KEYS }
+const KEYS: Record<string, readonly string[]> = { capacity: CAPACITY_KEYS, distribute: DISTRIBUTE_MACHINE_KEYS, machine: MACHINE_KEYS, cloud: CLOUD_KEYS }
 
 export function machineKnown(names: string[]): boolean {
   const [section, key] = names
@@ -83,6 +91,10 @@ export function machineSectionProblems(raw: unknown, section: string): string[] 
       else if (section === "machine") {
         const problem = machineKeyProblem(key, value)
         if (problem) found.push(problem)
+      } else if (section === "cloud" && key === "account") {
+        if (typeof value !== "string" || !/^[\w-]+$/.test(value)) found.push("cloud.account: Orca 의 Claude 계정 id 여야 한다")
+      } else if (section === "cloud" && key === "weekly_limit") {
+        if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) found.push("cloud.weekly_limit: 0 이상 100 이하의 수여야 한다")
       } else if (section === "capacity" && PERCENT_KEYS.includes(key)) {
         if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) found.push(`${section}.${key}: 0 이상 100 이하의 수여야 한다`)
       } else if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) found.push(`${section}.${key}: 양의 정수여야 한다`)

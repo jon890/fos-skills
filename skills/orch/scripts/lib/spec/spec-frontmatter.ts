@@ -96,6 +96,8 @@ function buildSchema(z: typeof Z) {
     permissions: z.array(z.enum(PERMISSIONS)),
     pr_base: text.optional(),
     follow_up: z.literal(true).optional(),
+    // 클라우드 세션에서 먼저 시작하는 작업. 시작할 수 없으면 맥에서 띄운다. 저장소의 cloud.enabled 가 켜진 때만 쓴다(lib/cloud/gate.ts)
+    cloud: z.literal(true).optional(),
     merge: z
       .strictObject({
         by: z.enum(["coordinator", "human"]).optional(),

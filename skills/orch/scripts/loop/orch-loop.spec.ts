@@ -59,6 +59,17 @@ test("질문·멈춤·끊김 확인과 정리는 한 틱의 worker 목록을 함
   assert.equal(existsSync(readFileSync(join(tmp, "sweep-cache.txt"), "utf8")), false, "틱이 끝나면 임시 목록을 치운다")
 })
 
+test("이어 띄우던 실행이 전하지 못하고 남긴 지시를 루프 한 바퀴가 메인에 알린다", async () => {
+  orca({ workers: [{ dispatchId: "ctx_old", dispatchStatus: "failed", taskId: "task_a" }] })
+  const launch = { dispatch: "ctx_old", task: "task_a", terminal: null, worktree: repo, run: "r" }
+  write(orchFile("state", "launched-workers", "ctx_old.json"), JSON.stringify({ ...launch, undelivered: [{ dispatch: "ctx_twin", task: "task_b", terminal: "term_b", spec: "/specs/next.md" }] }))
+  await once()
+  const calls = jsonl(join(tmp, "orca-calls.jsonl")) as unknown as string[][]
+  const told = calls.filter((args) => args.includes("send") && args.some((arg) => arg.includes("RESUME-TWIN")))
+  assert.equal(told.length, 1)
+  assert.ok(told[0].some((arg) => arg.includes("/specs/next.md")))
+})
+
 test("보드 자식에서 gh 전송이 실패하면 정리 자식의 gh 를 건너뛰고 다음 틱부터 다시 부른다", async () => {
   board()
   config({ pipeline: { authors: ["me"] }, queue: { required: ["Tests"] } })

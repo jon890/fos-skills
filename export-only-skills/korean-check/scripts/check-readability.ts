@@ -217,12 +217,26 @@ export type ScanState = { inComment: boolean; span: string; tagLeft: number }
 // 참조형 링크. 정의 줄(`[이름]: 주소`)이 있는 이름만 링크다. 이름은 대소문자를 가리지 않는다
 // 정의 줄은 이름, 주소, 선택한 제목만으로 끝나야 한다. 주소 뒤에 다른 글자가 이어지면 정의가 아니라 본문이다
 // 주소 문법은 MD_LINK 와 같다. 이스케이프하지 않은 괄호는 한 겹으로 짝이 맞아야 한다
-const REF_DEF = /^ {0,3}\[([^\]]+)\]:\s*(?:<[^>\n]*>|(?:[^\s()<>\\]|\\.|\([^\s()]*\))+)(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\)))?\s*$/
+// 주소와 제목은 다음 줄에 와도 된다. 여러 줄을 이어 붙인 글에서 정의가 끝나는 줄까지만 맞춘다.
+// 주소 다음 줄에서 연 제목이 닫히지 않거나 제목 뒤에 글자가 이어지면 정의는 주소 줄에서 끝나고, 그 줄은 본문이다
+const REF_DEF = /^ {0,3}\[([^\]\n]+)\]:\s*(?:<[^>\n]*>|(?:[^\s()<>\\]|\\.|\([^\s()]*\))+)(?:\s+(?:"(?:\\[^]|[^"\\])*"|'(?:\\[^]|[^'\\])*'|\((?:\\[^]|[^)\\])*\)))?[^\S\n]*(?=\n|$)/
+// 각주(`[^이름]:`)는 정의와 모양이 같지만 다음 줄이 주소가 아니라 본문이라 이어 보지 않는다
+const FOOTNOTE = /^ {0,3}\[\^/
+// 정의가 이어지지 못하는 줄. 새 블록과 주석이다. `<주소>` 는 태그가 아니므로 이어 본다. `<이름>` 처럼 태그와 모양이 같으면 태그로 보아 더 검사하는 쪽으로 틀린다
+const DEF_BREAK = /^\s*<(?:[!?]|\/?[A-Za-z][A-Za-z0-9-]*(?:\s|\/?>|$))/
+const ANGLE_START = /^\s*</
+const REF_DEF_LINES = 20
 const REF_LINK = /(?<!(?<!\\)\\(?:\\\\)*)\[((?:\\.|[^[\]\\])*)\](?:\[((?:\\.|[^[\]\\])*)\])?/g
 const refLabel = (label: string) => label.trim().replace(/\s+/g, " ").toLowerCase()
 
-// 본문의 정의 줄인지 본다. 주석이나 줄을 넘는 코드 스팬 안이면 정의가 아니다
-const isRefDef = (raw: string, state: ScanState) => !state.inComment && !state.span && !state.tagLeft && REF_DEF.test(raw)
+// index 줄에서 시작하는 정의의 이름과 줄 수를 찾는다. 주석이나 줄을 넘는 코드 스팬 안이면 정의가 아니다
+function refDefAt(lines: string[], index: number, state: ScanState): { label: string; count: number } | null {
+  if (state.inComment || state.span || state.tagLeft) return null
+  const tail = FOOTNOTE.test(lines[index]) ? [] : lines.slice(index + 1, index + REF_DEF_LINES)
+  const end = tail.findIndex((line) => (ANGLE_START.test(line) ? DEF_BREAK : BLOCK_START).test(line))
+  const m = REF_DEF.exec([lines[index], ...(end < 0 ? tail : tail.slice(0, end))].join("\n"))
+  return m && { label: refLabel(m[1]), count: m[0].split("\n").length }
+}
 
 // 정의 줄의 이름과 줄 번호를 모은다. 본문 검사와 같게 frontmatter, 코드 블록, HTML 주석 안은 건너뛴다.
 // 정의 줄은 주소와 제목을 훑지 않는다. 제목 안의 `<!--` 가 주석을 열지 않게 한다.
@@ -243,6 +257,8 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number>; raws
   let rawEnd = "" // 닫는 태그를 기다리는 HTML 블록
   let inHtml = false // 빈 줄에서 끝나는 HTML 블록
   lines.forEach((raw, index) => {
+    // 앞줄에서 시작한 정의에 든 줄이다
+    if (defs.has(index)) return
     const stripped = pyStrip(raw)
     if (stripped === "---" && (index === 0 || inFront)) {
       inFront = index === 0
@@ -280,13 +296,11 @@ function linkRefs(lines: string[]): { refs: Set<string>; defs: Set<number>; raws
     // 앞 줄이 끝난 블록(ATX 제목, 펜스 닫기, Setext 밑줄과 구분선)이어도 정의를 열 수 있다. 진행 중인 문단 뒤는 열 수 없다
     const prev = index > 0 ? lines[index - 1] : ""
     const opens = index === 0 || !pyStrip(prev) || defs.has(index - 1) || HEADING.test(prev) || pyStrip(prev).startsWith("```") || /^\s*(?:=+|-{2,}|\*{3,}|_{3,})\s*$/.test(prev)
-    if (opens && isRefDef(raw, state)) {
-      // 공백뿐인 이름은 정의가 아니다
-      const label = refLabel(REF_DEF.exec(raw)![1])
-      if (label) {
-        refs.add(label)
-        defs.add(index)
-      } else outsideComments(lines, index, state)
+    const def = opens ? refDefAt(lines, index, state) : null
+    // 공백뿐인 이름은 정의가 아니다
+    if (def?.label) {
+      refs.add(def.label)
+      for (let k = 0; k < def.count; k++) defs.add(index + k)
     } else outsideComments(lines, index, state)
   })
   return { refs, defs, raws }

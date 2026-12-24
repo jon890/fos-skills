@@ -59,6 +59,7 @@ if (has('run-list')) say({ runs: s.capacity ? [{ id: s.dispatch.runId }] : [] })
 else if (has('worker-list')) say({
   scope: { source: 'flag' },
   workers: s.dispatch.status === 'running' ? [{ dispatchId: s.dispatch.id, workerState: 'ready', agentTerminalHandle: 'term_old' }] : [],
+  ...(s.twins ? { workers: s.twins } : {}),
 })
 else if (has('terminal', 'create')) say({ terminal: { handle: s.newHandle } })
 else if (has('terminal', 'list')) say({ terminals: s.terminals.map((t) => t.handle === s.newHandle && go ? { ...t, agentIdentity: s.newIdentity } : t) })
@@ -71,9 +72,19 @@ else if (has('terminal', 'read')) {
   if (s.fail.closeFresh && h === s.newHandle) fail('새 터미널을 닫지 못했다')
   s.terminals = s.terminals.filter((t) => t.handle !== h)
   save(); say({ closed: h })
-} else if (has('worker-abandon')) {
+} else if (has('worker-abandon') && val('--dispatch') !== s.dispatch.id) {
+  if (s.fail.abandonTwin) fail('abandon failed')
+  if (s.twinSettled) { say({ state: 'succeeded', alreadySettled: true }); process.exit(0) }
+  s.twins = s.twins.filter((w) => w.dispatchId !== val('--dispatch')); save(); say({})
+} else if (has('task-update')) say({})
+else if (has('orchestration', 'send')) { if (s.fail.send) fail('send failed'); say({ message: { id: 'msg_1' } }) }
+else if (has('run-current')) say({ run: null })
+else if (has('worker-abandon')) {
   if (s.fail.abandon) fail('abandon failed')
   s.dispatch.status = 'abandoned'; save(); say({ dispatch: s.dispatch })
+} else if (has('worker-show') && val('--dispatch') !== s.dispatch.id) {
+  if (s.fail.showTwin) fail('show failed')
+  say(val('--dispatch') === 'ctx_new' ? { dispatch: { id: 'ctx_new', status: 'running', runId: 'run_a' }, worker: { worktreeId: 'ws::' + s.worktree } } : { dispatch: { id: val('--dispatch'), followUpOf: s.followUpOf }, worker: {} })
 } else if (has('worker-show')) say({ dispatch: s.dispatch, worker: s.worker })
 else if (has('task-list')) say({ tasks: s.tasks })
 else if (has('dispatch-show')) say({ dispatch: { id: s.latest, status: s.dispatch.status } })
@@ -93,12 +104,14 @@ after(() => rmSync(bin, { recursive: true, force: true }))
 // 가짜 ps. -E 목록에는 환경이 붙은 claude 줄을, -p 에는 환경 없는 실행 줄을 낸다. 그 밖의 ps 는 답하지 않는다
 function fakePs(argv: string[]): RunResult | null {
   const out = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false })
+  if (argv.includes("-E") && psFails) return { code: 1, stdout: "", stderr: "ps failed", timedOut: false }
   if (argv.includes("-E"))
     return out(
       [
         "  10 /bin/zsh -l ORCA_TERMINAL_HANDLE=term_old",
         `  11 claude --plugin-dir ${view} --model m ORCA_TERMINAL_HANDLE=term_other`,
         `  12 claude --plugin-dir ${view} --permission-mode auto --model m HOME=/h ORCA_TERMINAL_HANDLE=term_old SECRET_TOKEN=x`,
+        ...psLines,
         "",
       ].join("\n"),
     )
@@ -106,6 +119,12 @@ function fakePs(argv: string[]): RunResult | null {
   return null
 }
 
+// 같은 세션을 도는 프로세스 줄과 ps 실패. 사례가 정하고 beforeEach 가 비운다
+let psLines: string[] = []
+let psFails = false
+// 이 말이 든 orca 명령부터 모든 명령이 예외를 던진다. 실행이 그 자리에서 죽은 것을 흉내 낸다
+let dieAt = ""
+let dead = false
 let root: string, repo: string, worktree: string, stateFile: string, logFile: string, reqDir: string, view: string
 // codex debug models 의 답. 실행 파일 이름마다 다르다. 모델 목록은 한 프로세스에서 실행 파일마다 한 번만 읽혀(캐시) 사례마다 새 이름을 쓴다
 const codexModels = new Map<string, { stdout: string; code: number }>()
@@ -140,6 +159,10 @@ function setState(patch: (s: State) => void): void {
 }
 
 beforeEach(() => {
+  psLines = []
+  psFails = false
+  dieAt = ""
+  dead = false
   root = realpathSync(mkdtempSync(join(tmpdir(), "resume-worker-")))
   repo = join(root, "repo")
   mkdirSync(join(repo, ".git"), { recursive: true })
@@ -164,6 +187,8 @@ function gitRunner(argv: string[], opts: RunOptions, refuse: Runner): RunResult 
 }
 
 function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
+  dead = dieAt !== "" && (dead || argv.includes(dieAt))
+  if (dead) throw new Error("실행이 죽었다")
   if (argv[0] === ORCA) return evalNodeBin(argv, { cwd: opts.cwd, env: opts.env })
   // 자리 기록이 주인을 확인하는 ps -p <pid> -o lstart= 는 tests/helpers/fake-ps.ts 가 답한다
   if (argv[0] === "ps") return fakePs(argv) ?? identityPs(refuse)(argv, opts)
@@ -756,6 +781,206 @@ for (const keepTerminal of [false, true]) {
     }
   })
 }
+
+// 끊긴 dispatch(ctx_old)에 후속 지시가 먼저 가서 Orca 가 같은 세션을 term_twin 에서 다시 연 상태다
+function revived(patch: (s: State) => void = () => {}, line = "claude --model m --resume sess-1 --plugin-dir /p HOME=/h ORCA_TERMINAL_HANDLE=term_twin SECRET_TOKEN=x"): void {
+  setState((s) => {
+    s.dispatch.status = "failed"
+    s.tasks[0].status = "ready"
+    s.terminals = [{ handle: "term_twin", worktreePath: worktree, agentIdentity: "claude", connected: true }]
+    s.screens = { term_twin: ["⏺ 끝났다", "❯"] }
+    s.twins = [
+      {
+        dispatchId: "ctx_twin",
+        taskId: "task_twin",
+        dispatchStatus: "dispatched",
+        workerState: "ready",
+        agentTerminalHandle: "term_twin",
+        resource: { worktreeId: `ws::${worktree}`, ownershipState: "owned" },
+      },
+    ]
+    s.followUpOf = "ctx_old"
+    patch(s)
+  })
+  psLines = [`  21 ${line}`]
+  recordLaunch(repo, { dispatch: "ctx_old", task: "task_a", terminal: "term_old", worktree, branch: "feat/old", run: "run_a", spec: "/specs/old.md" })
+  recordLaunch(repo, { dispatch: "ctx_twin", task: "task_twin", terminal: "term_twin", worktree, branch: "feat/old", run: "run_a", spec: "/specs/next.md" })
+}
+// 같은 dispatch 를 다시 이어 띄울 때의 상태. 되살아났던 터미널은 닫혔다. 띄우기 기록은 바꾸지 않는다
+function revivedAgain(): void {
+  setState((s) => {
+    s.dispatch.status = "failed"
+    s.tasks[0].status = "ready"
+    s.terminals = []
+  })
+  psLines = []
+}
+const closed = () => calls("terminal", "close").map((e) => e.args[e.args.indexOf("--terminal") + 1])
+
+for (const agent of ["claude", "codex"])
+  test(`${agent}: 같은 세션을 이미 도는 후속 터미널이 쉬고 있으면 새로 띄우지 않고 그 터미널을 원래 Task 에 잇는다`, async () => {
+    revived(
+      (s) => {
+        s.worker.startOptions.launch.effective.agent = agent
+        s.terminals[0].agentIdentity = agent
+        if (agent === "codex") s.screens.term_twin = ["› "]
+      },
+      agent === "codex" ? "/opt/bin/codex resume sess-1 -m m ORCA_TERMINAL_HANDLE=term_twin" : undefined,
+    )
+    const r = await run()
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /^RESUME-ATTACHED term_twin ctx_twin$/m)
+    assert.match(r.stdout, /^RESUMED ctx_new term_twin sess-1$/m)
+    assert.deepEqual(closed(), ["term_new"])
+    assert.ok(
+      log().every((e) => !e.go),
+      "두 번째 에이전트를 출발시키지 않는다",
+    )
+    const start = calls("worker-start")[0].args
+    assert.equal(start[start.indexOf("--terminal") + 1], "term_twin")
+    assert.equal(start[start.indexOf("--task") + 1], "task_a")
+    // 후속 dispatch 와 Task 를 끝내 살아 있는 worker 로 두 번 세지 않는다
+    assert.deepEqual(
+      calls("worker-abandon").map((e) => e.args[e.args.indexOf("--dispatch") + 1]),
+      ["ctx_twin"],
+    )
+    const update = calls("task-update")[0].args
+    assert.equal(update[update.indexOf("--id") + 1], "task_twin")
+    assert.equal(readLaunch(repo, "ctx_twin"), null)
+    assert.equal(readLaunch(repo, "ctx_new")!.terminal, "term_twin")
+    assert.doesNotMatch(r.stdout + r.stderr, /SECRET_TOKEN/)
+  })
+
+test("이미 돌던 터미널을 이으면 후속 dispatch 가 받았던 지시서를 새 dispatch 에 전하고, 못 전하면 경로를 알린다", async () => {
+  revived()
+  const r = await run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  const send = calls("orchestration", "send")[0].args
+  assert.equal(send[send.indexOf("--to") + 1], "dispatch:ctx_new")
+  assert.match(send[send.indexOf("--body") + 1], /\/specs\/next\.md/)
+  assert.doesNotMatch(r.stdout, /지시를 전하지 못했다/)
+
+  rmSync(logFile)
+  revived((s) => (s.fail.send = true))
+  const failed = await run()
+  assert.equal(failed.status, 0, failed.stdout + failed.stderr)
+  assert.match(failed.stdout, /^RESUME-WARN .*전하지 못했다.*\/specs\/next\.md/m)
+})
+
+test("이미 돌던 터미널의 Task 연결이 실패하면 터미널을 닫지 않고 후속 지시서 경로를 알린다", async () => {
+  revived((s) => (s.fail.start = true))
+  const r = await run()
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUME-WARN .*Task 연결 실패.*\/specs\/next\.md/m)
+  assert.match(r.stdout, /^NEXT .* --terminal term_twin$/m)
+  assert.deepEqual(closed(), ["term_new"])
+})
+
+test("앞 worker 에게 전하지 못한 지시는 이어 띄운 dispatch 의 기록으로 옮긴다", async () => {
+  revived((s) => {
+    s.twins = []
+    s.terminals = []
+  })
+  psLines = []
+  const undelivered = [{ dispatch: "ctx_x", task: "task_x", terminal: "term_x", spec: "/specs/x.md" }]
+  recordLaunch(repo, { ...readLaunch(repo, "ctx_old")!, undelivered })
+  assert.equal((await run()).status, 0)
+  assert.deepEqual(readLaunch(repo, "ctx_new")!.undelivered, undelivered)
+  assert.equal(readLaunch(repo, "ctx_old")!.undelivered, undefined)
+})
+
+for (const recorded of [true, false])
+  test(`후속 dispatch 를 끝낸 뒤 지시를 전하기 전에 죽어도 지시서 경로가 남아 다음 실행이 새 dispatch 로 옮긴다(옛 기록 ${recorded ? "있음" : "없음"})`, async () => {
+    revived()
+    if (!recorded) rmSync(join(repo, ".orch", "state", "launched-workers", "ctx_old.json"))
+    // 후속을 끝낸 뒤의 명령부터 모두 예외로 끝난다. 죽은 실행처럼 뒤처리를 하지 못한다
+    dieAt = "task-update"
+    await run()
+    dieAt = ""
+    const left = [{ dispatch: "ctx_twin", task: "task_twin", terminal: "term_twin", spec: "/specs/next.md", ending: "keep" as const }]
+    assert.deepEqual(readLaunch(repo, "ctx_old")!.undelivered, left)
+    // 사용자가 남은 터미널을 닫고 다시 부른다
+    rmSync(reqDir, { recursive: true, force: true })
+    revivedAgain()
+    const r = await run()
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.deepEqual(readLaunch(repo, "ctx_new")!.undelivered, left)
+    assert.equal(readLaunch(repo, "ctx_old")!.undelivered, undefined)
+  })
+
+test("지시를 전하고 나면 전할 지시를 어느 기록에도 남기지 않는다", async () => {
+  revived()
+  assert.equal((await run()).status, 0)
+  for (const dispatch of ["ctx_old", "ctx_new"]) assert.equal(readLaunch(repo, dispatch)!.undelivered, undefined)
+})
+
+test("후속 dispatch 가 그사이 스스로 끝났으면 그 터미널을 잇되 Task 결과를 바꾸거나 지시를 다시 전하지 않는다", async () => {
+  revived((s) => (s.twinSettled = true))
+  const r = await run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUMED ctx_new term_twin sess-1$/m)
+  assert.deepEqual([...calls("task-update"), ...calls("orchestration", "send")], [])
+  assert.equal(readLaunch(repo, "ctx_twin")!.spec, "/specs/next.md")
+  for (const dispatch of ["ctx_old", "ctx_new"]) assert.equal(readLaunch(repo, dispatch)!.undelivered, undefined)
+})
+
+test("이어 띄우면 상주 루프가 볼 옛 dispatch 와 세션을 기록에 남긴다", async () => {
+  revived((s) => {
+    s.twins = []
+    s.terminals = []
+  })
+  psLines = []
+  const r = await run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  const { from, session, at } = readLaunch(repo, "ctx_new")!.resumed!
+  assert.deepEqual([from, session], ["ctx_old", "sess-1"])
+  assert.ok(Date.parse(at) > 0)
+})
+
+const refusals: [string, () => void, RegExp][] = [
+  ["후속 터미널이 작업 중이면", () => revived((s) => (s.screens.term_twin = ["✻ Working… (12s · esc to interrupt)"])), /이미 다른 터미널에서 돈다: term_twin/],
+  ["사용자가 연 터미널일 수 있으면(소유가 owned 가 아님)", () => revived((s) => (s.twins[0].resource.ownershipState = "external")), /이미 다른 터미널에서 돈다: term_twin/],
+  ["사용자가 열어 두기로 한 터미널이면", () => revived((s) => (s.twins[0].resource.retainedReason = "user_requested")), /이미 다른 터미널에서 돈다: term_twin/],
+  ["이 dispatch 의 후속이 아니면", () => revived((s) => (s.followUpOf = null)), /이미 다른 터미널에서 돈다: term_twin/],
+  ["dispatch 없는 터미널이면", () => revived((s) => (s.twins = [])), /이미 다른 터미널에서 돈다: term_twin/],
+  ["다른 워크트리의 터미널이 같은 세션을 돌면", () => revived((s) => ((s.twins = []), (s.terminals[0].worktreePath = "/elsewhere"))), /이 워크트리의 터미널이 아니거나/],
+  ["후속 dispatch 는 살아 있는데 프로세스가 아직 보이지 않으면", () => (revived(), (psLines = [])), /프로세스를 확인하지 못했다/],
+  ["프로세스를 조회하지 못하면", () => (revived(), (psFails = true)), /프로세스를 조회하지 못해/],
+  ["후속 dispatch 를 읽지 못하면", () => revived((s) => (s.fail.showTwin = true)), /ctx_twin 를 읽지 못했다/],
+]
+for (const [name, prepare, reason] of refusals)
+  test(`${name} 두 번째를 띄우지도 그 터미널을 닫지도 않고, 고를 명령을 낸다`, async () => {
+    prepare()
+    const r = await run()
+    assert.equal(r.status, 3, r.stdout + r.stderr)
+    assert.match(r.stdout, /^RESUME-FAIL find /m)
+    assert.match(r.stdout, reason)
+    assert.match(r.stdout, /^NEXT .*orca terminal close --terminal term_twin/m)
+    assert.deepEqual(closed(), ["term_new"])
+    assert.deepEqual([...calls("worker-abandon"), ...calls("worker-start"), ...calls("task-update")], [])
+    assert.ok(log().every((e) => !e.go))
+  })
+
+test("같은 워크트리의 다른 세션과 이름이 앞부분만 같은 세션은 막지 않는다", async () => {
+  revived((s) => (s.twins = []))
+  psLines = ["  21 claude --resume sess-10 ORCA_TERMINAL_HANDLE=term_twin", "  22 claude --resume other ORCA_TERMINAL_HANDLE=term_twin", "  23 vim --resume sess-1 ORCA_TERMINAL_HANDLE=term_twin"]
+  const r = await run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /^RESUMED ctx_new term_new sess-1$/m)
+  assert.deepEqual(closed(), [])
+})
+
+test("한도로 멈춘 worker 의 옛 터미널은 같은 세션이어도 막지 않고, 다른 터미널이 돌면 옛 dispatch 를 건드리지 않는다", async () => {
+  psLines = ["  21 claude --resume sess-1 ORCA_TERMINAL_HANDLE=term_old"]
+  assert.equal((await run()).status, 0)
+  rmSync(logFile)
+  setState((s) => s.terminals.push({ handle: "term_twin", worktreePath: worktree, agentIdentity: "claude", connected: true }))
+  psLines.push("  22 claude --resume sess-1 ORCA_TERMINAL_HANDLE=term_twin")
+  const r = await run()
+  assert.equal(r.status, 3, r.stdout + r.stderr)
+  assert.deepEqual(closed(), ["term_new"])
+  assert.deepEqual(calls("worker-abandon"), [])
+})
 
 test("orch worker resume 은 resume-worker.ts 를 dispatch 와 저장소로 부른다", async () => {
   const r = await throughEntry((start) => orch(["worker", "resume", "--dispatch", "ctx_old", "--repo", repo], start), root)

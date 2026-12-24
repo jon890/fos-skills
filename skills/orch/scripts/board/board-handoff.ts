@@ -79,6 +79,7 @@
 import { readFileSync, writeFileSync } from "node:fs"
 import { isAbsolute, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
+import { unfinishedClouds } from "../lib/cloud/records.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
 import { boardHelp } from "../lib/help/board.ts"
 import { readBoard, seedDefaultSteps } from "../lib/board/board.ts"
@@ -87,6 +88,7 @@ import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssu
 import { senderOf } from "../core/message-fields.ts"
 import { featureStageOfLine, featureStageText, parseFeatureStages } from "../core/feature-stages.ts"
 import { prRowsOf } from "../../../../modules/work-board/pr-rows.ts"
+import { absorbedIds } from "../core/board-details.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
 import { hasVerification } from "../core/verification.ts"
 import type { BranchRecord } from "../core/verification.ts"
@@ -95,13 +97,14 @@ import { github } from "../lib/github/port.ts"
 import { launchBranch } from "../lib/spec/spec.ts"
 import { branchOfPull, readVerification, receiveVerification, unlinkedBranches, withVerificationLock } from "../lib/verification/store.ts"
 import { branchPulls } from "../lib/verification/pulls.ts"
-import { launchWaits } from "../lib/launch/launch-queue.ts"
+import { keepOffCloud, launchWaits } from "../lib/launch/launch-queue.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
 import { git } from "../lib/git.ts"
 import { endByHandoff, openRows, readLedger, recordSend } from "../lib/distribution/handoff-ledger.ts"
 import { isRelaySubject, parseRelay, PULL_SUMMARY } from "../core/relay.ts"
 import { closeRelaysOfHandoff, deliverAnswer, handleRelayMessage, markResend, pullHandoff, takeFollowups } from "../lib/distribution/relay.ts"
 import {
+  activeHandoff,
   activeSend,
   ADDRESS_SUBJECT,
   finished,
@@ -386,6 +389,28 @@ function saveVerifications(env: Env, m: HandoffMessage, messageId: string): bool
 
 export type SendResult = { code: 0 | 1; id: string | null }
 
+// 넘기거나 준비하는 일을 부르고, 그 기능의 대기 항목을 클라우드에서 시작하지 않게 한다. 인계 잠금 안에서 부르며, 인계를 보내는 자리는 모두 이것을 거친다.
+// 항목은 먼저 읽는다. 보내다 실패해도 기록이 남았으면 다시 보내므로 넘긴 것으로 본다
+export async function handingOver<T>(env: Env, itemId: string, act: () => T): Promise<T> {
+  const given = findItem(env, itemId)
+  try {
+    return act()
+  } finally {
+    if (given && activeHandoff(env.repo, itemId, given.issue)) await keepOffCloud(env.repo, { ids: [itemId, ...absorbedIds(given)], issue: given.issue, branch: given.branch })
+  }
+}
+
+// 클라우드에서 도는 작업은 worker 줄이 없다. 넘기면 받은 맥이 같은 일을 다시 시작한다
+function refuseCloud(repo: string, item: Record<string, unknown>): void {
+  const ids = [item.id, ...absorbedIds(item)]
+  const key = issueKey(item.issue)
+  // 보드에 두지 않는 작업은 기록에 항목이 없어 이슈로도 보고, 새 항목을 적은 작업은 다른 항목과 브랜치가 같을 수 있어 브랜치로도 본다
+  const row = unfinishedClouds(repo).find(
+    (entry) => (entry.item !== null && ids.includes(entry.item)) || (!!item.branch && entry.specBranch === item.branch) || (key !== null && issueKey(entry.row.cloud?.issue) === key),
+  )
+  if (row) throw new Refused(`${item.id} 에 클라우드에서 끝나지 않은 작업(${row.id}, ${row.state})이 있다. PR 이 끝나거나 \`orch worker cloud-done --id ${row.id}\` 로 끝낸 뒤 넘긴다`)
+}
+
 // 인계를 보낸다. 기록을 남기기 전의 거절은 Refused 로 던지고, 기록을 남긴 뒤의 실패는 HANDOFF-REFUSED 줄과 code 1, 인계 번호로 돌려준다.
 // 부르는 쪽은 저장소 인계 잠금(lockFile) 안에서 부른다. auto 는 상주 루프가 넘긴 인계라는 표시다(새 기록에만 적는다)
 export function sendHandoff(env: Env, itemId: string, on: string, summary: string | undefined, opts: { auto?: boolean; specs?: string[] } = {}): SendResult {
@@ -406,6 +431,7 @@ export function sendHandoff(env: Env, itemId: string, on: string, summary: strin
     if (summary === undefined) throw new Refused("--summary 로 지금까지 한 일과 다음 일을 한 문단으로 적는다")
     const problem = summaryProblem(summary)
     if (problem) throw new Refused(problem)
+    refuseCloud(env.repo, item)
     // 사람 없는 인스턴스는 걸린 글을 사람이 잡아 줄 수 없다. 낱말 목록이 없으면 요약을 검사한 것으로 보지 않는다
     if (unattended() && readListedWords().length === 0) throw new Refused("사람 없는 인스턴스인데 비공개 낱말 목록이 없어 인계 요약을 보내지 않는다")
     const rows = Array.isArray(item.workers) ? (item.workers as Array<Record<string, unknown>>) : []
@@ -528,6 +554,7 @@ function prepareHandoff(env: Env, itemId: string, on: string | undefined, cancel
     say(`HANDOFF-PREPARED ${itemId} ${preparing.id} ${peer.environment}`)
     return 0
   }
+  refuseCloud(env.repo, item)
   if (active.length > 0) throw new Refused(`${itemId} 에 끝나지 않은 인계 ${active[0].id} 가 있다`)
   const record: HandoffRecord = {
     version: 1,
@@ -1245,7 +1272,7 @@ export async function runRelayFollowups(env: Env, runId: string, opts: { relayOn
   for (const record of readRecords(env.repo)) {
     if (record.role !== "receive" || !record.pullRequestedAt || record.pullDoneAt) continue
     if (record.pullFailedReason === "private-words" || record.pullFailedReason === "no-word-list") continue
-    const done = await locked(lockFile(env.repo), () =>
+    const back = () =>
       captured(() => {
         // 잠금 밖에서 읽은 목록이라, 겹친 다른 --sync 가 이미 마쳤는지 잠금 안에서 다시 본다
         const fresh = readRecord(env.repo, record.id)
@@ -1256,8 +1283,8 @@ export async function runRelayFollowups(env: Env, runId: string, opts: { relayOn
           if (!(e instanceof Refused) && !(e instanceof ClaimError)) throw e
           say(`HANDOFF-WAIT ${record.item} 가져오기 요청의 되돌림을 하지 못했다: ${e.message}`)
         }
-      }),
-    )
+      })
+    const done = await locked(lockFile(env.repo), () => handingOver(env, record.item, back))
     for (const line of done.lines) out(line)
   }
 }
@@ -1324,7 +1351,7 @@ export async function main(argv: string[]): Promise<number> {
   try {
     const env = handoffEnv(repo, board)
     const relayOnly = Boolean(values["relay-only"])
-    const code = await locked(lockFile(repo), () => {
+    const act = () => {
       if (returning) return returnHandoff(env, positionals[0], values.run)
       if (preparing) return prepareHandoff(env, positionals[0], values.on, Boolean(values.cancel))
       if (pulling) {
@@ -1338,7 +1365,8 @@ export async function main(argv: string[]): Promise<number> {
         return done.code
       }
       return sending ? sendHandoff(env, positionals[0], values.on!, values.summary).code : syncHandoffs(env, values.run!, { relayOnly })
-    })
+    }
+    const code = await locked(lockFile(repo), () => (positionals.length === 1 ? handingOver(env, positionals[0], act) : act()))
     if (syncing) await runRelayFollowups(env, values.run!, { relayOnly })
     return code
   } catch (e) {

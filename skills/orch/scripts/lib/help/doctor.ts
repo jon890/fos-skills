@@ -20,7 +20,7 @@ export const DOCTOR: HelpDoc = {
     ["--branch", "원본 브랜치(기본 main)"],
     ["--full", "`안내:` 줄도 낸다"],
   ],
-  exit: "0 통과(경고 줄은 있을 수 있다), 1 STALE, MISSING, UNANSWERED, INVALID-CONFIG, 2 사용법 오류",
+  exit: "0 통과(경고 줄과 `자동갱신` 이 붙은 STALE 은 있을 수 있다), 1 STALE, MISSING, UNANSWERED, INVALID-CONFIG, 2 사용법 오류",
 }
 
 // `orch doctor --help` 뒤에 붙는 글. 세션을 열 때의 순서다
@@ -79,6 +79,7 @@ export const TRUST_HOOKS: HelpDoc = {
 // doctor 판정 줄의 할 일. 줄이나 다음 들여 쓴 줄이 이미 할 일을 말하는 것은 넣지 않는다
 export const DOCTOR_NEXT: NextRule[] = [
   [/^SKIP-VERSION /, "할 일이 없다. 그대로 진행한다"],
+  [/^STALE .* 자동갱신$/, "사용자에게 알리지 않는다. 상주 루프가 자동으로 갱신한다"],
   [/^STALE /, "아래 갱신 명령을 사용자에게 보인다"],
   [/^MISSING /, "플러그인을 갱신한다. 갱신 뒤에도 없으면 사용자에게 알린다. 그 단계는 건너뛰지 않는다"],
   [/^PLUGIN-PATH-MISSING /, "아래 줄을 사용자에게 보인다. 그 플러그인의 스킬과 명령이 빠져 있다"],

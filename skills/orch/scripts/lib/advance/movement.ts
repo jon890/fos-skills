@@ -46,6 +46,7 @@
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { worktreeOf, judgeWorker, openRows, pendingStep, stalledStages, idleNotices as compareIdle, readRecords as readMovement } from "../../core/movement.ts"
 import type { IdleRecord as CoreIdleRecord, Json, MovementSettings, ScreenMark, WorkerVerdict, StageVerdict } from "../../core/movement.ts"
+import { absorbedIds } from "../../core/board-details.ts"
 import { boardWorkerRows } from "../../core/board-workers.ts"
 import { objectOr } from "../../core/json.ts"
 import { firstPendingStep, mayHaveStepMark } from "./auto-advance.ts"
@@ -59,6 +60,7 @@ import { boardOwnership, itemSteps, readBoard } from "../board/board.ts"
 import { hideEventTag } from "../../../../../extensions/work-board/hooks/event-tags.js"
 import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
 import { liveWorkerOn } from "../../core/workers.ts"
+import { unfinishedClouds } from "../cloud/records.ts"
 import { launchWaits, type LaunchWait } from "../launch/launch-queue.ts"
 import { loadConfig } from "../config.ts"
 import { readKeys } from "../../core/config-zone.ts"
@@ -333,7 +335,10 @@ export function collectBoardMovement(
   if (!context.idleLive) return { stages, idleItems: null }
   try {
     const queued = launchWaits(repo).filter((row) => !row.outcome)
-    const idleItems = idleBoardItems(items, context.idleLive, branches, queued, (id, step) => steps.get(id)?.launches ?? stepLaunches(repo, id, step))
+    // 클라우드 작업에는 worker 줄이 없다. 기한 지남은 CLOUD-OVERDUE 가 따로 알린다
+    const clouded = new Set(unfinishedClouds(repo).map((row) => row.item))
+    const waiting = items.filter((item) => ![item.id as string, ...absorbedIds(item)].some((id) => clouded.has(id)))
+    const idleItems = idleBoardItems(waiting, context.idleLive, branches, queued, (id, step) => steps.get(id)?.launches ?? stepLaunches(repo, id, step))
     return { stages, idleItems }
   } catch (e) {
     return { stages, idleItems: null, idleError: (e as Error).message }

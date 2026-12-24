@@ -1,0 +1,144 @@
+import assert from "node:assert/strict"
+import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { afterEach, beforeEach } from "node:test"
+import { accountList, CLOUD_ACCOUNT } from "../../../tests/fixtures/cloud-accounts.ts"
+import { cloudRow, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
+import { test } from "../../../tests/helpers/lock-test.ts"
+import { saveText } from "../fs.ts"
+import { cloudEnabled, cloudRepo, cloudVerdict, countActive, noteActive, roomLeft, syncActive, withCloudLock } from "./gate.ts"
+import { cloudFile, editCloudRecords, endCloud, updateCloudRecord } from "./records.ts"
+
+const OPUS = "claude-opus-5-6"
+let world: CloudWorld
+beforeEach(() => {
+  world = cloudWorld()
+})
+afterEach(() => world.close())
+
+const verdict = (model = OPUS) => world.run(() => cloudVerdict(world.repo, model, world.now))
+const reason = (model = OPUS) => {
+  const got = verdict(model)
+  return got.ok ? "" : got.reason
+}
+const limits = (values: Partial<Parameters<typeof accountList>[1]>) => {
+  world.accounts = accountList(join(world.root, "account"), { now: world.now, ...values })
+}
+const policy = () => writeFileSync(join(world.root, "policy.json"), JSON.stringify({ version: 1, role: "personal", owner: "octo", peers: [{ id: "p", names: ["p"], addresses: ["p"] }], repos: [] }))
+const add = (repo: string, ...rows: ReturnType<typeof cloudRow>[]) => editCloudRecords(repo, (all) => void all.push(...rows))
+const lines = () => readdirSync(join(world.root, "machine/cloud/active")).length
+
+test("켠 공개 저장소에 계정 여유와 자리가 있으면 시작할 수 있다", () => {
+  const got = verdict()
+  assert.ok(got.ok)
+  assert.deepEqual([got.slug, got.base, got.account.id, got.settings.max], ["octo/app", "main", CLOUD_ACCOUNT, 2])
+  assert.deepEqual(world.refused, [])
+})
+
+test("설정이 없거나 틀린 저장소는 꺼진 것으로 보고 GitHub 와 Orca 를 부르지 않는다", () => {
+  for (const config of [{}, { cloud: { enabled: false } }, { cloud: { enabled: "yes" } }]) {
+    world.config(config)
+    assert.equal(cloudEnabled(world.repo), false)
+    assert.match(reason(), /cloud\.enabled 가 꺼져/)
+  }
+  assert.deepEqual(world.github.calls, [])
+  assert.deepEqual(world.refused, [])
+})
+
+test("클라우드용 계정을 정하지 않았거나 Orca 에 없으면 시작하지 않는다", () => {
+  world.machine({})
+  assert.match(reason(), /cloud\.account 가 없다/)
+  world.machine({ cloud: { account: "gone" } })
+  assert.match(reason(), /찾지 못했다/)
+  world.machine({ cloud: { account: CLOUD_ACCOUNT, max: 0 } })
+  assert.match(reason(), /cloud\.max/)
+})
+
+test("회사 저장소이거나 공개 여부를 확인하지 못한 저장소는 시작하지 않는다", () => {
+  const blocked = (expected: RegExp) => {
+    const got = world.run(() => cloudRepo(world.repo))
+    assert.ok(!got.ok)
+    assert.match(got.reason, expected)
+  }
+  policy()
+  world.facts = { visibility: "private", private: true, owner: { login: "company", type: "Organization" }, default_branch: "main" }
+  blocked(/비공개 저장소/)
+  world.facts = null
+  blocked(/공개 여부를 읽지 못했다/)
+  world.facts = { visibility: "public", owner: { login: "octo" } }
+  blocked(/기본 브랜치/)
+  world.remote = "git@github.example.com:octo/app.git"
+  blocked(/github\.com/)
+  world.remote = null
+  blocked(/github\.com/)
+})
+
+test("비공개여도 머신 정책의 owner 가 가진 저장소는 시작할 수 있다", () => {
+  policy()
+  world.facts = { visibility: "private", private: true, owner: { login: "octo", type: "User" }, default_branch: "main" }
+  assert.equal(world.run(() => cloudRepo(world.repo)).ok, true)
+})
+
+test("5시간 한도나 그 모델의 주간 한도를 다 쓰면 시작하지 않는다", () => {
+  limits({ session: 100 })
+  assert.match(reason(), /5시간 한도를 다 썼다/)
+  limits({ fable: 100 })
+  assert.match(reason("claude-fable-5-2"), /fable 주간 한도를 다 썼다/)
+  assert.equal(reason(), "", "다른 모델은 그 한도와 상관없다")
+})
+
+test("주간 사용량이 기준과 같으면 시작하고, 넘으면 시작하지 않는다", () => {
+  limits({ weekly: 80 })
+  assert.equal(reason(), "")
+  limits({ weekly: 81 })
+  assert.match(reason(), /주간 사용량 81% 가 기준 80%/)
+  world.machine({ cloud: { account: CLOUD_ACCOUNT, weekly_limit: 90 } })
+  assert.equal(reason(), "")
+})
+
+test("한도를 읽지 못하거나 30분보다 오래됐으면 시작하지 않는다", () => {
+  limits({ updatedAt: world.now - 31 * 60_000 })
+  assert.match(reason(), /사용량을 읽지 못했다/)
+  limits({ status: "error" })
+  assert.match(reason(), /사용량을 읽지 못했다/)
+  world.accounts = null
+  assert.match(reason(), /찾지 못했다/)
+})
+
+test("맥의 모든 저장소에서 도는 작업을 함께 세고 상한이면 시작하지 않는다", async () => {
+  const other = world.addRepo("other")
+  add(world.repo, cloudRow("a", world.repo, { state: "running" }), cloudRow("old", world.repo, { state: "ended" }))
+  add(other, cloudRow("b", other, { state: "overdue" }), cloudRow("open", other, { state: "pr-open" }))
+  await withCloudLock(() => {
+    noteActive(world.repo)
+    noteActive(other)
+    noteActive(other)
+  })
+  assert.deepEqual(countActive(), { ok: true, count: 2 })
+  assert.match(reason(), /동시 수 2\/2/)
+  updateCloudRecord(other, "b", (row) => endCloud(row, "끝", 1))
+  assert.equal(reason(), "")
+})
+
+test("다른 저장소의 기록을 읽지 못하면 경로를 적고 막고, 없어진 저장소는 0 으로 세고 줄을 지운다", async () => {
+  const other = world.addRepo("other")
+  await withCloudLock(() => noteActive(other))
+  saveText(cloudFile(other), "{")
+  const blocked = roomLeft({ account: "a", max: 2, weeklyLimit: 80, deadlineMin: 60 })
+  assert.ok(!blocked.ok)
+  assert.ok(blocked.reason.includes(join(other, ".orch")))
+  rmSync(other, { recursive: true })
+  assert.deepEqual(countActive(), { ok: true, count: 0 })
+  assert.equal(lines(), 0)
+})
+
+test("루프는 셀 기록이 있으면 자기 줄을 다시 적고, 없으면 지운다", async () => {
+  await syncActive(world.repo)
+  assert.equal(existsSync(join(world.root, "machine/cloud")), false, "클라우드를 쓰지 않는 저장소는 폴더도 만들지 않는다")
+  add(world.repo, cloudRow("a", world.repo, { state: "running" }))
+  await syncActive(world.repo)
+  assert.equal(lines(), 1)
+  updateCloudRecord(world.repo, "a", (row) => endCloud(row, "끝", 1))
+  await syncActive(world.repo)
+  assert.equal(lines(), 0)
+})

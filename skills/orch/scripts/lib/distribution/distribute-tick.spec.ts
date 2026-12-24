@@ -42,6 +42,21 @@ describe("기다린 기능을 다른 인스턴스로 넘긴다", () => {
     assert.equal(ledger(w.a)[0].endedAt, undefined, "이슈가 닫히기 전에는 넘겨 둔 기능으로 센다")
   })
 
+  test("루프가 넘긴 기능의 대기 항목 가운데 옛 id 로 남은 것도 클라우드에서 시작하지 않게 된다", async () => {
+    const w = world()
+    setItems(w.a, [{ ...items(w.a)[0], absorbed: ["old"] }])
+    const cloud = { cloud: { key: null, issue: null } }
+    enqueue(w.a, "w1", "feat-a", 0, { stage: "implementation 1/2", ...cloud })
+    enqueue(w.a, "w2", "old", 1, { stage: "implementation 1/2", ...cloud })
+    assert.deepEqual(kinds(await tick(w.a, 10)), ["DISTRIBUTED"])
+    const left = waits(w.a) as Array<Record<string, unknown>>
+    assert.deepEqual(
+      left.map((row) => [row.id, row.cloud]),
+      [["w2", undefined]],
+    )
+    assert.match(String(left[0].cloudReturned), /다른 맥에 넘기기로/)
+  })
+
   test("분배를 켜지 않은 저장소는 아무리 기다려도 넘기지 않고 상대에게 아무것도 보내지 않는다", async () => {
     const w = world()
     rmSync(join(w.a.repo, ".orch", "config.json"))

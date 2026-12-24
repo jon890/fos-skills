@@ -222,21 +222,17 @@ import { artifactBoardId, boardQuery, newBoardItemId, readBoard, registerBoard, 
 import { findBoardItem, isNextStageMismatch } from "../core/board-find.ts"
 import { specLine } from "../spec/spec-line.ts"
 import { fixedRecommend, lintSpecs, renderFinding, UsageError as LintUsageError, type Finding, type LintOptions } from "../spec/spec-lint.ts"
-import { itemById } from "../core/board-details.ts"
 import { prNumbers } from "../core/board-pr-stages.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
-import { boardPath, staleBoardSetting } from "../lib/board/board-file.ts"
+import { boardPath } from "../lib/board/board-file.ts"
 import { launchBoardNotice } from "../lib/board/board-window.ts"
-import { startCheck, syncClaim } from "../lib/distribution/claims.ts"
 import { featureStageText } from "../core/feature-stages.ts"
 import { issueLine } from "../core/issue-text.ts"
 import { issuesConfig, launchIssueInput, linkPreparedIssue, prepareIssue, type Prepared } from "../lib/board/issues.ts"
-import { locked } from "../lib/flock.ts"
-import { activeHandoff, lockFile } from "../lib/distribution/handoff-records.ts"
 import { expandArgs } from "../lib/args.ts"
 import { readKeys } from "../core/config-zone.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
-import { fire } from "../lib/coordinator/events.ts"
+import { fire, handlerFile } from "../lib/coordinator/events.ts"
 import type { FireContext } from "../lib/coordinator/events.ts"
 import { atomicWrite, isFile, realPath } from "../lib/fs.ts"
 import { homeOf, profilesRoot, selectedReadiness } from "../lib/accounts/claude-profile.ts"
@@ -244,7 +240,7 @@ import { checkInstallPaths } from "../lib/install-record.ts"
 import { checkLaunchSettings } from "../lib/accounts/model-check.ts"
 import { claudeGeneration, codexGeneration, parseModel, pinnedCheck, readCodexModels, sameFamily, type Generation, type WorkerHome } from "../lib/accounts/model-generation.ts"
 import { claudeModelOf } from "../lib/usage/tokens-claude.ts"
-import { defaultBase, git, mainCheckout } from "../lib/git.ts"
+import { defaultBase, git, mainCheckout, remoteBranch } from "../lib/git.ts"
 import { lintLine } from "../lib/help/spec.ts"
 import { launchNext } from "../lib/help/worker.ts"
 import { launchesAt, readLaunch, recordLaunch, type CandidateOverride, type Effective } from "../lib/launch/launched.ts"
@@ -285,7 +281,26 @@ import { canonicalEffort, sameCandidate as samePolicyCandidate, sameWorker } fro
 import type { Worker } from "../core/routing-candidates.ts"
 import { recordLimitCycles } from "../lib/usage/limit-cycles.ts"
 import { allocateRouting, type RoutingAllocation } from "../lib/usage/routing-allocation.ts"
-import { admitLaunch, deferLaunch, REPLAY_FROM, REPLAY_ID, REPLAY_RUN, START_CALL, START_FENCED, verificationNumber, type LaunchRequest } from "../lib/launch/launch-queue.ts"
+import { claimStartRefusal } from "../lib/launch/claim-start.ts"
+import { loopStatus, registeredRuns } from "../lib/coordinator/loop.ts"
+import { cloudEnabled, cloudVerdict } from "../lib/cloud/gate.ts"
+import { macWork } from "../lib/cloud/mac-work.ts"
+import { cloudRefusal } from "../lib/cloud/records.ts"
+import {
+  admitLaunch,
+  CloudRefused,
+  deferLaunch,
+  dropHanded,
+  launchWaits,
+  queueCloudFirst,
+  REPLAY_FROM,
+  REPLAY_ID,
+  REPLAY_RUN,
+  START_CALL,
+  START_FENCED,
+  verificationNumber,
+  type LaunchRequest,
+} from "../lib/launch/launch-queue.ts"
 import { resolveRepoArg } from "../lib/coordinator/main-coordinator.ts"
 import type { WorkerLease } from "../lib/machine/machine-capacity.ts"
 import { releaseRelaunchesAt } from "../lib/launch/relaunch-hold.ts"
@@ -308,6 +323,7 @@ import {
   liveSpecPaths,
   SELECTION_FORMAT,
   selectionsOf,
+  siblingSpecs,
 } from "../lib/spec/spec.ts"
 import { recordStepLaunch } from "../lib/advance/auto-advance.ts"
 import { receivedCommon, workerSpecLine as copiedWorkerSpecLine, writeOwnFile, writeWorkerCommon } from "../lib/launch/worker-spec-copy.ts"
@@ -655,52 +671,6 @@ function loopSource(a: Args, specPath: string): Pick<LintOptions, "specRoot" | "
   return branch ? { specRef: `origin/${branch}` } : {}
 }
 
-// 지시서의 보드 항목이 이슈를 연결했으면 맡음을 판정하고 보드의 맡은 쪽 표시를 이슈에 맞춘다. 시작을 막을 이유가 있으면 그 글, 없으면 null.
-// 인계 송신과 같은 잠금(lib/distribution/handoff-records.ts 의 lockFile) 안에서 판정한다. 보드를 읽지 못하면 이슈를 알 수 없어 경고하고 지금처럼 시작한다
-export async function claimStartRefusal(repo: string, id: string | undefined): Promise<string | null> {
-  if (!id) return null
-  const board = boardPath(repo)
-  const stale = staleBoardSetting(repo)
-  if (stale) err(`경고: ${repo} 의 설정 finish.board(${stale[0]})에 파일이 없어 ${stale[1]} 를 읽는다. 코디네이터가 그 저장소의 finish.board 를 고치거나 지운다(orch doctor 의 MISSING-BOARD)`)
-  const read = () => itemById(readBoard(board), id) as Record<string, unknown> | undefined
-  let item: Record<string, unknown> | undefined
-  try {
-    item = read()
-  } catch (e) {
-    err(`경고: 보드를 읽지 못해 맡음 확인 없이 시작한다: ${(e as Error).message}`)
-    return null
-  }
-  // 합치기 전의 id 로 물었으면 흡수한 항목의 맡음과 인계를 본다
-  if (item) id = String(item.id)
-  if (!item?.issue) {
-    // 이슈가 없는 항목도 인계 준비 표시(preparing)는 있을 수 있다. 표시가 있는 동안 새 작업을 시작하지 않는다
-    try {
-      const active = activeHandoff(repo, id)
-      return active ? `${id} 는 맥 사이 인계(${active})를 준비하는 중이라 새 작업을 보류한다. 거두려면 orch board handoff ${id} --prepare --cancel` : null
-    } catch (e) {
-      return `${id} 의 인계 기록을 읽지 못해 시작하지 않는다: ${(e as Error).message}`
-    }
-  }
-  return locked(lockFile(repo), () => {
-    const now = read() ?? item!
-    let active: string | null
-    try {
-      active = activeHandoff(repo, id, now.issue)
-    } catch (e) {
-      return `${id} 의 인계 기록을 읽지 못해 시작하지 않는다: ${(e as Error).message}`
-    }
-    const verdict = startCheck(repo, now, active)
-    if (verdict.state) {
-      try {
-        for (const line of syncClaim(board, id, now, verdict.state)) out(line)
-      } catch (e) {
-        err(`경고: ${(e as Error).message}`)
-      }
-    }
-    return verdict.ok ? null : verdict.reason
-  })
-}
-
 // launch 가 stderr 에 보이는 spec-lint 줄. 막을 발견과 띄우는 지시서 자신의 발견은 줄마다 남긴다.
 // 공통 지시서 표지처럼 그 밖 경고는 개수 한 줄로 줄이고, 전부 보려면 `orch spec lint` 를 안내한다.
 // 같은 줄은 한 번만 낸다. 발견이 없으면 빈 문자열이다. 짧은 출력이면 orch spec lint 처럼 줄마다 판정 낱말을 붙인다
@@ -810,8 +780,7 @@ function lintGate(
   const repo = a.repo || mainCheckout(realPath(a.worktree.replace(/^path:/, "")))
   const live = liveSpecPaths(a.run || null)
   if (live === null) err("경고: 활성 지시서를 읽지 못해 이 지시서 하나만 검사한다(다른 지시서와의 겹침은 보지 못한다)")
-  const specsDir = realPath(dirname(specPath))
-  const others = [...(live ?? [])].filter((file) => file !== realPath(specPath) && dirname(file) === specsDir && basename(file) !== "spec-common.md" && isFile(file))
+  const others = siblingSpecs(specPath, live ?? [])
   // 루프 검사가 상대경로 스펙을 worker 가 시작할 곳에서 읽게 한다. 머리 주석의 「1-1」
   const base = (a.base || defaultBase(repo) || "").replace(/^origin\//, "")
   const source = loopSource(a, specPath)
@@ -1595,6 +1564,43 @@ function registerLaunch(a: Args, repo: string, terminal: string | null): Registe
   }
 }
 
+// `cloud: true` 를 적은 지시서를 클라우드 세션에서 시작할 수 있는지. 표시가 없거나 저장소가 끄고 있으면 null 이라 지금처럼 맥에만 띄운다.
+// 맥의 워크트리나 다른 시작 브랜치가 있어야 하는 인자가 있으면 그 이유를 돌려준다
+function cloudWish(a: Args, repo: string, remote: boolean): { ok: true; model: string } | { ok: false; reason: string } | null {
+  const spec = readSpecFrontmatter(readFileSync(a.spec, "utf8"))
+  if (spec.format !== "frontmatter" || !spec.meta.cloud || !cloudEnabled(repo)) return null
+  const given = [
+    [a.resumeRemote, "--resume-remote"],
+    [a.base, "--base"],
+    [a.worktree && !a.task, "--worktree"],
+    [a.task, "--task"],
+    [a.noPr, "--no-pr"],
+    [remote, "원격 선택"],
+  ].filter(([on]) => on)
+  if (given.length) return { ok: false, reason: `${given.map(([, name]) => name).join(", ")} 이(가) 있어 맥에서만 띄운다` }
+  // 맥에서 이미 도는 일이면 표시하지 않는다. 읽지 못했으면 표시를 두고, 시작 직전에 루프가 다시 본다
+  const mac = spec.meta.branch ? macWork(repo, a.spec, spec.meta.branch, () => liveSpecPaths(a.run || null)) : null
+  return mac && "found" in mac ? { ok: false, reason: mac.found } : { ok: true, model: spec.meta.worker.model }
+}
+
+// 지금 클라우드에서 먼저 시작할 수 없는 이유. 없으면 null 이다. 실제 시작은 이 저장소의 상주 루프만 하므로, 루프가 돌지 않으면 기다리게 하지 않는다
+function cloudBlock(repo: string, model: string): string | null {
+  const loop = loopStatus(repo, Date.now())
+  if (!loop.alive) return `이 저장소의 상주 루프가 돌지 않는다(${loop.reason})`
+  // Run 이 없는 루프는 대기 목록을 처리하지 않는다(loop/steps/launch-queue.ts 의 checkLaunchQueue)
+  if (registeredRuns(repo).length === 0 && !loop.state.run) return "이 저장소의 상주 루프에 Run 이 없어 대기 목록을 처리하지 않는다"
+  if (handlerFile("before-launch", repo)) return "before-launch 핸들러가 있는 저장소는 맥에서만 띄운다"
+  const verdict = cloudVerdict(repo, model)
+  return verdict.ok ? null : verdict.reason
+}
+
+// 맥의 대기 줄에 덧붙이는 클라우드 판단
+function cloudNote(repo: string, id: string, blocked: string | null): string {
+  const row = launchWaits(repo).find((entry) => entry.id === id)
+  if (!row?.cloud) return row?.cloudReturned ? `. 맥에서만 띄우는 요청이다: ${row.cloudReturned}` : ""
+  return blocked === null ? ". 클라우드: 상주 루프가 다음 틱에 맥보다 먼저 시작해 본다" : `. 클라우드에서도 시작하지 않는다: ${blocked}`
+}
+
 function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: string | null, run: string | null, registered: Registered, item?: string | null): LaunchRequest {
   const fields = waitFields(repo, a.spec, a.worktree)
   const picked = item || fields.item
@@ -1612,9 +1618,6 @@ function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: stri
   }
 }
 
-// 원격 확인에 쓰는 시간. ssh 나 인증이 물으면 멈추지 않고 확인하지 못한 것으로 본다
-const REMOTE_CHECK_MS = 20_000
-
 // Orca 가 그 dispatch 의 것으로 답한 Task. 읽지 못하면 빈 문자열이다
 function dispatchTask(dispatch: string): string {
   const shown = orca(["orchestration", "worker-show", "--dispatch", dispatch, "--json"])
@@ -1628,14 +1631,8 @@ export function remoteBranchRefusal(repo: string, specText: string, resumeRemote
   const found = launchBranch(specText)
   if (!("branch" in found)) return null
   const { branch } = found
-  const listed = git(repo, ["ls-remote", "--exit-code", "--heads", "origin", `refs/heads/${branch}`], {
-    env: { GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || "ssh -o BatchMode=yes" },
-    input: "",
-    timeoutMs: REMOTE_CHECK_MS,
-  })
-  // --exit-code 는 찾은 ref 가 없으면 2 다. 그 밖의 실패는 원격을 읽지 못한 것이다
-  if (listed.code !== 0 && listed.code !== 2) return null
-  const remoteExists = listed.code === 0
+  const remoteExists = remoteBranch(repo, branch)
+  if (remoteExists === null) return null
   if (remoteExists === resumeRemote) return null
   const split = argv.includes("--") ? argv.indexOf("--") : argv.length
   const fixed = remoteExists
@@ -1709,6 +1706,11 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   retryRepo = a.repo || mainCheckout(a.worktree.replace(/^path:/, "") || process.cwd())
   const mainGuard = guardWrite(retryRepo, "worker launch", a.notMain, a.worktree ? { worktree: a.worktree.replace(/^path:/, "") } : {})
   if (mainGuard.code !== 0) return mainGuard.code
+  const clouded = cloudRefusal(retryRepo, realPath(a.spec))
+  if (clouded) {
+    err(`거부: ${clouded}`)
+    return 1
+  }
   const caller = !a.run && a.notMain !== undefined ? callerRun() : null
   const queueRun = a.run || mainGuard.ownerRun || (caller?.kind === "caller" && caller.run) || mainGuard.stamp.main
   if (!a.worktree) {
@@ -1932,7 +1934,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   if (gate.deferFinish) {
     const registered = registerLaunch(a, retryRepo, reusedTerminal)
     if (!registered) return 1
-    const queued = await deferLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered))
+    const wish = cloudWish(a, retryRepo, remoteSelector !== null)
+    const queued = await deferLaunch(retryRepo, { ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered), ...(wish?.ok ? { cloudPending: true as const } : {}) })
     out(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
     return 0
   }
@@ -2014,7 +2017,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
 
   // 이슈를 연결한 항목은 이 맥이 맡았을 때만 시작한다(lib/distribution/claims.ts, docs/features/orch/multi-mac/design.md). 실행 자리와 번호 예약 전에 본다
   // 지시서에 id 가 없어도 이슈 준비가 같은 기능 폴더로 찾은 항목이면 그 항목으로 본다
-  const claimRefusal = await claimStartRefusal(issueRepo, preparedIssue.item ?? boardIdOf(readFileSync(a.spec, "utf8"))?.id)
+  const claimRefusal = await claimStartRefusal(issueRepo, preparedIssue.item ?? boardIdOf(readFileSync(a.spec, "utf8"))?.id, { out, err })
   if (claimRefusal) {
     out(`CLAIM-REFUSED ${claimRefusal}`)
     return 1
@@ -2041,14 +2044,40 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   const registered = registerLaunch(a, retryRepo, reusedTerminal)
   if (!registered) return 1
   let replayed = false
+  // 이 띄우기로 직접 맡긴 지시서의 대기 항목. 시작을 확인한 뒤 뺀다
+  let handed: string[] = []
+  const wish = cloudWish(a, retryRepo, remoteSelector !== null)
+  if (wish && !wish.ok) err(`경고: 지시서에 cloud 표시가 있지만 클라우드에서 시작하지 않는다. ${wish.reason}`)
   if (local) {
-    const capacity = await admitLaunch(retryRepo, launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered, preparedIssue.item))
+    const replayId = process.env[REPLAY_ID]
+    // 루프가 다시 띄우는 항목은 이미 클라우드에서 시작해 봤다. 정리를 기다리느라 미룬 항목만 처음이다
+    const tryCloud = wish?.ok === true && (!replayId || launchWaits(retryRepo).some((row) => row.id === replayId && row.cloudPending))
+    const blocked = tryCloud ? cloudBlock(retryRepo, wish.model) : null
+    const base = launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered, preparedIssue.item)
+    const cloud = { key: preparedIssue.key, issue: preparedIssue.issue }
+    let capacity: Awaited<ReturnType<typeof admitLaunch>>
+    try {
+      const first = tryCloud && blocked === null ? await queueCloudFirst(retryRepo, { ...base, cloud }) : null
+      if (first) {
+        out(
+          `LAUNCH-QUEUED ${first.id} 클라우드에서 먼저 시작한다. 상주 루프가 다음 틱에 시작하고 결과를 알린다. 시작하지 못하면 맥에서 띄운다. ` + "루프가 멈췄으면 같은 명령을 다시 불러 맥에서 띄운다",
+        )
+        return 0
+      }
+      capacity = await admitLaunch(retryRepo, { ...base, ...(wish?.ok ? { cloud, ...(blocked ? { cloudBlocked: blocked } : {}) } : {}) })
+    } catch (e) {
+      if (!(e instanceof CloudRefused)) throw e
+      err(`거부: ${e.message}`)
+      return 1
+    }
     if ("id" in capacity) {
-      out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}`)
+      out(`LAUNCH-QUEUED ${capacity.id} ${capacity.reason}${tryCloud ? cloudNote(retryRepo, capacity.id, blocked) : ""}`)
       return 0
     }
+    if (blocked) err(`경고: 클라우드에서 먼저 시작하지 못해 맥에서 띄운다. ${blocked}`)
     admission.lease = capacity.lease ?? undefined
     replayed = capacity.replayed
+    handed = capacity.handed ?? []
   }
   const reserved = await reserveNumbers(a, retryRepo, execute)
   if (reserved !== null) return reserved
@@ -2120,6 +2149,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   let started = false
   // 실패한 시작이 Task 를 남겼는가. 그 Task 로 다시 띄우는 명령을 이미 냈으면 --worktree 명령을 또 내지 않는다. 그 명령을 쓰면 같은 일의 Task 가 하나 더 생긴다
   let taskHinted = false
+  // 준비하는 사이 클라우드에서 시작해 worker-start 를 부르지 않았다
+  let cloudTaken = false
   const againWith = (target: string[]) => {
     const split = argv.indexOf("--")
     return ["node", "--disable-warning=ExperimentalWarning", scriptPath("launch-worker"), "--spec", a.spec, ...target, ...(split < 0 ? [] : argv.slice(split))].map(shQuote).join(" ")
@@ -2334,6 +2365,13 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
           await releaseUnstarted()
           return accountChanged()
         }
+        // 자리를 얻은 뒤 워크트리와 Task 가 생기기 전까지는 클라우드 시작이 이 띄우기를 알아보지 못한다. 그 사이 시작했으면 여기서 멈춘다
+        const taken = cloudRefusal(retryRepo, realPath(a.spec))
+        if (taken) {
+          await releaseUnstarted()
+          cloudTaken = true
+          return stop(`거부: 준비하는 사이 ${taken}`)
+        }
         snapshot = worktreeSnapshot(worktree)
         admission.lease?.starting()
       } catch (error) {
@@ -2411,6 +2449,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       `path:${worktree}`,
       ...workerArgs,
     ])
+    if (cloudTaken) return 1
     const failed = result.code !== 0 ? failedStartOf(result.stdout) : null
     const startedDispatch = failed?.dispatch || jget(result.stdout, "dispatch.id|dispatchId|worker.dispatchId")
     if (startedDispatch) admission.lease?.identify(startedDispatch)
@@ -2479,6 +2518,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       failed?.terminal ||
       passValue(passthru, "--terminal")
     // 짧은 출력은 터미널을 함께 낸다. 직접 실행(send-to-worker 가 읽는다)은 지금 꼴이다
+    if (!stalled) for (const line of await dropHanded(retryRepo, handed)) err(line)
     if (!stalled) out(short() ? `LAUNCHED ${dispatch} ${terminal || "-"} ${worktree}` : `LAUNCHED ${dispatch} ${worktree}`)
     if (waiting) {
       out(`LAUNCH-WAITING-PERSON ${dispatch} ${terminal || "-"} ${worktree} ${waiting}`)
@@ -2620,7 +2660,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         `워크트리는 남아 있다: ${worktree}` +
           (taskHinted
             ? ""
-            : `\n같은 --name 으로 다시 부르면 make-worktree 가 거부한다. --repo/--name/--base 대신 --worktree 로 이어 띄운다:\n  ${againWith(["--worktree", worktree, ...(a.run ? ["--run", a.run] : [])])}`),
+            : cloudTaken
+              ? ". 이 띄우기가 만든 것이다. 작업은 클라우드에서 시작했거나 대기 목록으로 돌아가는 중이다. 이 워크트리와 로컬 브랜치를 치워 두지 않으면, 대기 목록으로 돌아왔을 때 맥에서 다시 뜨지 못한다"
+              : `\n같은 --name 으로 다시 부르면 make-worktree 가 거부한다. --repo/--name/--base 대신 --worktree 로 이어 띄운다:\n  ${againWith(["--worktree", worktree, ...(a.run ? ["--run", a.run] : [])])}`),
       )
       try {
         const left = leftTerminals(worktree)

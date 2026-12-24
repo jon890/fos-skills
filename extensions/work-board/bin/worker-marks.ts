@@ -7,7 +7,7 @@
 // 사용법:
 //     worker-marks.ts --repo DIR [--run ID] [--workers JSON] [--asking ID]... [--merging ID]... [--questions-unknown]
 //
-//     --repo               설정(pipeline.idle_min, pipeline.idle_exited)과 루프 기록(state/movement.json)을 읽을 저장소(주 checkout)
+//     --repo               설정(pipeline.idle_min, pipeline.idle_exited)과 루프 기록(store/loop/movement.json)을 읽을 저장소(주 checkout)
 //     --run                worker 목록을 읽을 Run. 없으면 workers 는 빈 목록이고 settings 만 낸다
 //     --workers            부르는 쪽이 이미 읽은 살아 있는 worker 행의 JSON 배열(board-worker-list.ts 의 OpenRow). 주면 목록을 다시 읽지 않는다
 //     --asking             답을 기다리는 질문을 보낸 dispatch id 나 터미널 handle. 여러 번 준다

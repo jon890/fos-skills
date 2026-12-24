@@ -203,4 +203,7 @@ export const SAMPLES: Record<string, Record<string, Sample>> = {
     browsers: { good: [[], ['chromium'], ['chromium', 'firefox', 'chromium-headless-shell']], bad: ['chromium', ['Chromium'], ['chromium;rm'], [1], null] },
     deps: { good: [[], ['web'], ['.', 'apps/web', '.config/x', '..a']], bad: ['web', ['/web'], ['web/'], ['../web'], ['a/../b'], ['a//b'], ['./web'], ['-C'], ['a b'], [''], [1], null] },
   },
+  cloud: {
+    enabled: { good: [true, false], bad: ['true', 1, null] },
+  },
 }

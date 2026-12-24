@@ -191,6 +191,42 @@ test("개요 카드는 고른 저장소와 기간의 끝난 작업으로 계산�
   assert.ok(all.cache_read_ratio.value! > 0.9)
 })
 
+const SCOPE = "사용 한도는 계정 전체 값이라 저장소 고르기와 상관없이 같다."
+const PAST = "2026-12-07T08:00:00.000Z"
+const AHEAD = "2026-12-14T08:00:00.000Z"
+const weekly = (provider: string, resets_at: string, limit = provider === "codex" ? "codex 주간" : "주간") => ({
+  provider,
+  account: "acct",
+  limit,
+  label: limit.replace("codex ", ""),
+  max_used: 40,
+  first_at: PAST,
+  last_at: PAST,
+  resets_at,
+})
+function limitOverview(...cycles: ReturnType<typeof weekly>[]) {
+  writeFileSync(join(state(a), "limit-cycles.json"), JSON.stringify(Object.fromEntries(cycles.map((c, i) => [`k${i}`, c]))))
+  const got = overviewJson(snapshot(ctx()), ctx(), "all", "this-week")
+  return { limits: Array.isArray(got.limits) ? got.limits.map((l) => l.provider) : got.limits, note: got.limits_note }
+}
+
+test("일부 제공자만 지금 한도가 있으면 기록만 남은 제공자를 한도 모름으로 함께 적는다", () => {
+  // codex 는 주기가 지났고 grok 은 계정 한도가 아닌 창만 있다
+  const got = limitOverview(weekly("grok", AHEAD, "5시간"), weekly("claude", AHEAD), weekly("codex", PAST))
+  assert.deepEqual(got, { limits: ["claude"], note: `한도 모름: codex, grok. ${SCOPE}` })
+})
+
+test("기록이 있는 제공자를 모두 읽으면 지난 주기가 남아 있어도 한도 모름을 적지 않고, 쓰지 않은 제공자는 내지 않는다", () => {
+  const got = limitOverview(weekly("claude", AHEAD), weekly("codex", PAST), weekly("codex", AHEAD))
+  assert.deepEqual(got, { limits: ["claude", "codex"], note: SCOPE })
+})
+
+test("모두 읽지 못하면 한도 칸 하나만 한도 모름이고 설명에 제공자를 덧붙이지 않는다", () => {
+  const unknown = { limits: { value: null, reason: "한도 모름" }, note: SCOPE }
+  assert.deepEqual(limitOverview(weekly("claude", PAST), weekly("codex", PAST)), unknown)
+  assert.deepEqual(limitOverview(), unknown)
+})
+
 test("작업 목록은 저장소별로 진행 중인 작업과 기간 안의 끝난 작업, 코디네이터 행, PR 몫과 코디네이터 몫을 나눈 합계를 낸다", () => {
   const groups = tasksJson(snapshot(ctx()), ctx(), "all", "this-week")
   const alpha = groups[0],

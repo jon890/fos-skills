@@ -70,11 +70,11 @@ export const SEND: HelpDoc = {
     ["--take-over", "--fix-pr 의 요청을 다른 worker 에게 넘긴다"],
     ["--hold", "기다릴 조건. 다음 메시지까지 재촉하지 않는다. 오래 멈추려면 orch worker pause"],
     ["--note, --origin", "--spec 에 붙일 말, returned 나 stopped"],
-    ["--agent, --model, --effort", "새로 띄우게 될 때의 조합"],
+    ["--agent, --model, --effort", "새로 띄울 때의 조합"],
     RUN,
     NOT_MAIN,
   ],
-  exit: "0 전달했다, 1 다시 띄우기 실패, 2 사용법이나 지시서 오류, 3 끝난 worker 라 보내지 못했다, 5 Orca 오류, 6 worker 가 한도 화면이나 선택 창에 있어 보내지 않았다",
+  exit: "0 전달했다, 1 거절이나 띄우기 실패, 2 사용법, 지시서 오류, 3 끝난 worker, 5 Orca 오류, 이어 띄우는 중이거나 다른 dispatch 가 이어받음, 6 한도 화면이나 선택 창",
 }
 
 export const SCREEN: HelpDoc = {
@@ -164,7 +164,7 @@ export const UNPAUSE: HelpDoc = {
 export const RESUME: HelpDoc = {
   command: "orch worker resume",
   purpose:
-    "끊기거나 한도로 멈춘 worker 의 앞 세션을 같은 워크트리에서 이어 띄운다. 앞 대화가 남아 지시서를 고치지 않는다. claude 와 codex 만 되고, Codex 는 같은 계정에서만 이어진다. 2분 넘게 걸릴 수 있으니 Bash 도구의 timeout 을 300000 으로 주고 전경으로 부른다. 실패하면 같은 명령을 되풀이하지 말고 출력의 NEXT 를 따른다. 한도 때문에 계정을 바꿔 달라고 하지 않는다. 제공자를 바꾸려면 orch worker relaunch.",
+    "끊기거나 한도로 멈춘 worker 의 앞 세션을 같은 워크트리에서 이어 띄운다. 앞 대화가 남아 지시서를 고치지 않는다. claude 와 codex 만 되고, Codex 는 같은 계정에서만 이어진다. 2분 넘게 걸릴 수 있으니 Bash 도구의 timeout 을 300000 으로 주고 전경으로 부른다. 실패하면 같은 명령을 되풀이하지 말고 출력의 NEXT 를 따른다. 같은 세션이 이미 다른 터미널에서 돌면 두 번째를 띄우지 않는다. 한도 때문에 계정을 바꿔 달라고 하지 않는다. 제공자를 바꾸려면 orch worker relaunch.",
   args: "--dispatch <id> [옵션]",
   options: [DISPATCH, ["--timeout-ms", "세션이 뜨기를 기다릴 시간(기본 100000)"], ["--run", "Run(기본 그 dispatch 의 Run)"], REPO, NOT_MAIN],
   exit: "0 이어 띄웠거나 대기 목록에 넣었다, 2 사용법 오류, 그 밖은 이어지지 않았다",
@@ -176,6 +176,30 @@ export const WAIT_LIST: HelpDoc = {
   args: "[--json] [--repo DIR]",
   options: [["--json", "JSON 으로 낸다"], REPO],
   exit: "0 성공, 1 읽기 실패. 출력에 나온 파일을 다른 이름으로 옮기고, 그 안에서 아직 필요한 요청만 다시 띄운다",
+}
+
+export const CLOUD_LIST: HelpDoc = {
+  command: "orch worker cloud-list",
+  purpose: "클라우드 세션에서 도는 작업과 끝난 작업의 시작 시각, 세션 주소, PR 을 낸다. 세션 주소는 커밋과 PR 에 적지 않는다.",
+  args: "[--json] [--repo DIR]",
+  options: [["--json", "JSON 으로 낸다"], REPO],
+  exit: "0 성공, 1 기록 읽기 실패",
+}
+
+export const CLOUD_DONE: HelpDoc = {
+  command: "orch worker cloud-done",
+  purpose: "PR 없이 멈춘 클라우드 작업을 끝난 것으로 적는다. 웹에서 세션이 멈춘 것을 확인한 뒤 부른다. 그래야 같은 지시서를 다시 띄울 수 있다. 세션은 끄지 않는다.",
+  args: "--id <id> [옵션]",
+  options: [["--id", "cloud-list 가 낸 작업 id"], REPO, NOT_MAIN],
+  exit: "0 끝냈다, 1 그 작업이 없거나 이미 끝났거나 시작을 처리하는 중이다",
+}
+
+export const CLOUD_SETUP: HelpDoc = {
+  command: "orch worker cloud-setup",
+  purpose: "클라우드 세션을 시작할 때 쓸 저장소 복사본을 만들고, 폴더 신뢰를 한 번 확인할 명령을 낸다. 세션은 시작하지 않는다. 머신 설정 cloud.account 를 먼저 정한다.",
+  args: "[옵션]",
+  options: [REPO, NOT_MAIN],
+  exit: "0 준비했다, 1 계정이나 저장소를 쓸 수 없거나 복사본을 만들지 못했다",
 }
 
 export const WAIT_DROP: HelpDoc = {
@@ -271,6 +295,9 @@ export const WORKER_HELP: Record<string, HelpDoc> = {
   "worker resume": RESUME,
   "worker wait-list": WAIT_LIST,
   "worker wait-drop": WAIT_DROP,
+  "worker cloud-list": CLOUD_LIST,
+  "worker cloud-done": CLOUD_DONE,
+  "worker cloud-setup": CLOUD_SETUP,
   "worker relaunch": RELAUNCH,
   "worker continue": CONTINUE,
   "worker worktree": MAKE_WORKTREE,
@@ -288,6 +315,10 @@ const TRUST =
 const REJOIN = "그 뒤 `orca terminal wait --for tui-idle` 로 입력 대기를 확인하고, 같은 --task 에 `-- --terminal <터미널>` 로 붙인다(Task 가 failed, blocked 면 --retry-of 도 준다)"
 
 const LAUNCH_RULES: NextRule[] = [
+  [
+    /^LAUNCH-QUEUED (\S+) 클라우드에서 먼저/,
+    (m) => `다시 부르지 않고 상주 루프의 알림을 기다린다. \`orch loop status\` 에서 루프가 멈췄으면 다시 시작하거나, 같은 명령을 한 번 더 불러 맥에서 띄운다. 빼려면 \`orch worker wait-drop ${m[1]}\``,
+  ],
   [/^LAUNCH-QUEUED (\S+)/, (m) => `다시 부르지 않는다. 차례가 되면 상주 루프가 띄우고 결과를 알린다. 목록은 \`orch worker wait-list\`, 빼려면 \`orch worker wait-drop ${m[1]}\``],
   [
     /^STALLED-START (\S+)/,

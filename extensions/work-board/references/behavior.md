@@ -27,12 +27,15 @@
 - 열린 PR: 줄마다 작성자를 「@login」 으로 흐리게 붙인다. `a` 는 전체에서 작성자 가나다순으로 돌아 다시 전체로 오며, 필터를 적용한 동안에는 상자 머리에 「작성자 @login」 과 필터 적용 뒤의 수를 보인다. 선택한 작성자의 PR 이 모두 닫히면 전체로 돌아간다. 필터 값은 세션 동안만 남는다
 - 머지 줄: 큐를 쓰는 저장소에서만 열린 PR 상자의 PR 마다 CI 줄 아래에 한 줄을 붙인다. 머지 큐를 위한 상자를 따로 두지 않고, 보드 항목 제목 옆에도 큐 순서를 붙이지 않는다
   - 직접 확인한 현재 PR의 작업 중 표시는 [보드 작업 중 표시 설계](../../../docs/features/board/board-working-indicator/design.md#머지-큐-차례)를 따른다
-  - 큐를 쓰는 저장소: orch 설정의 `queue.auto_merge` 가 true 이거나, 코디네이터가 건 큐의 차례 기록(`state/queue-turn/<pid>.json`)이 살아 있다. 아니면 큐에 관한 말을 하나도 보이지 않아 열린 PR 상자가 머지 큐를 더하기 전 모양이다
+  - 큐를 쓰는 저장소: orch 설정의 `queue.auto_merge` 가 true 이거나, 코디네이터가 건 큐의 차례 기록(`store/merge/queue-turn/<pid>.json`)이 살아 있다. 아니면 큐에 관한 말을 하나도 보이지 않아 열린 PR 상자가 머지 큐를 더하기 전 모양이다
   - 상태는 열린 PR 을 읽을 때마다 `bin/merge-queue.ts --repo <주 checkout>` 으로 읽는다. 이 명령은 orch 설정, 상태 폴더의 파일과 로그만 읽고 gh 를 부르지 않는다. 읽는 곳과 순서는 orch 의 `board-merge-queue.ts` 가 정한다
   - 줄의 글: 큐의 차례면 「머지 중」(차례 단계가 머지가 아니면 「머지 중 · 체크 대기」 처럼 단계를 붙인다), 큐 안에서 기다리면 「머지 큐 n 번째」, 루프가 자동 머지 판정을 통과시켰으면(`AUTO-MERGE-BASIS`) 「머지 가능」, 막혔으면 「대기: <이유>」 다. 이유는 루프의 `AUTO-MERGE-WAIT` 이유를 「체크 대기」, 「미해결 대화 1」, 「리뷰 보류」, 「지시서 보류」 같은 말로 옮긴 것이고 옮기는 표는 `hooks/register.js` 의 `WAIT_TEXTS` 가 소유한다. 표에 없는 이유는 그대로 보인다
   - 시각: 그 상태가 된 시각을 「HH:MM 부터」 로 붙인다. 시각을 읽지 못하면 붙이지 않는다
   - 큐를 쓰는 저장소라도 그 PR 의 기록이 없거나 출력을 읽지 못하면 줄을 붙이지 않는다. 줄마다 「모름」 을 쓰지 않는다. 루프 로그만 읽지 못했으면 열린 PR 상자 맨 위에 한 번 흐리게 알린다
   - 새 정보는 새 상자를 더하기보다 이미 있는 상자의 줄에 붙인다. 상자가 늘면 창이 길어지고 같은 PR 이 여러 곳에 나뉘어 보이기 때문이다
+- 클라우드 작업: 끝나지 않은 클라우드 작업이 있을 때만 열린 PR 위에 상자를 그린다. `bin/cloud-sessions.ts --repo <주 checkout>` 이 orch 의 기록 파일만 읽고 gh 와 orca 를 부르지 않는다
+  - 줄에는 제목, 상태, 시작 시각과 PR 번호가 있고 다음 줄에 세션 주소를 링크로 붙인다. 주소를 모르면 웹 목록에서 찾을 세션 이름을 보인다. 주소는 보드 파일에 쓰지 않는다
+  - 기록이 깨졌으면 상자에 이유를 보인다. 명령이 실패했으면 상자를 그리지 않는다
 - 창 포커스: Orca 터미널에서는 창을 클릭해도 포커스가 가지 않는다. `ctrl+x` 다음 `tab` 으로 옮긴다. 단축키는 포커스가 있을 때만 동작한다
 - 오늘 시작: 창의 `오늘 시작`(`s`) 은 입력란에 하루를 시작하는 요청문(보드 갱신, 정리, 감시 확인, 보고, 확인 단계 확인)을 채운다. Enter 를 누르면 코디네이터에게 간다
 - 정할 것 묻기: 창의 `정할 것 묻기`(`q`) 는 지금 정할 것을 모아 묻는 요청문을 채운다. 요청문은 막힘과 Orca 자동 알림을 다루는 방법도 담는다. worker 가 직접 올린 막힘은 코디네이터가 먼저 처리하고 사람이 정할 것만 묻는다. 자동 알림은 묻지 않고 처리 결과만 알린다. 일이 끝난 worker 는 답장 대신 해제로 닫는다. 두 요청문은 `hooks/register.js` 의 `START_PROMPT`, `DECIDE_PROMPT` 가 소유한다
@@ -63,7 +66,7 @@
 - 워커: 창은 orch 의 공개 조회 함수를 부른다. 그 함수가 `orca orchestration worker-list` 의 모든 페이지를 읽고, 다음 주기부터는 첫 페이지와 바뀔 수 있는 옛 worker 만 다시 읽는다(조건은 `skills/orch/scripts/lib/worker/worker-pages.ts` 머리 주석이 소유한다). 옛 모양(`dispatchStatus`, `agentTerminalHandle`, `resource.worktreeId`)과 structured 모드 모양(`outcome`, `state`, `terminal`, `workspace`)을 모두 읽고, `outcome` 이 `succeeded`·`failed` 이거나 `state` 가 `abandoned` 인 것은 끝난 것으로 뺀다. worker 줄마다 dispatch 가 같은 워커, 없으면 워크트리 이름이 같은 워커의 상태를 붙인다. workers 칸이 없는 옛 항목은 항목의 worktree 와 같은 이름의 워커 하나를 붙인다. 이 저장소에서 돌지만 어느 항목에도 없는 워커는 「항목에 없는 워커」 로 모은다. done 이 아닌 항목의 worktree 와 모든 항목(done 포함)의 작업 중 줄이 붙잡은 워커는 「항목에 없는 워커」 가 아니다
 - worker 줄 그리기: 항목 아래에 작업 중 worker 를 역할(구현, 후속, 리뷰, 검증), 워크트리, PR·CI, Orca 상태로 한 줄씩 그린다. 리뷰·검증 줄의 PR 은 줄의 pr(대상 PR)이다. 끝난 worker 는 「✓ 끝난 worker N」 한 줄(단추)로 묶고, 그 줄을 누르면 줄 아래에 끝난 worker 줄만 펼친 보기와 같은 모양으로 그린다(작업 중과 끊김 줄 자리는 그대로이고, 접는 단추 줄은 남는다). worker_done 없이 끝난 worker(끊김)는 접힌 보기에서도 빨간 줄로 한 줄씩 그린다. 완료 항목은 작업 중 줄만 그린다(완료 칸은 펼쳐야 보인다). 작업 중 줄이 있으면 「worker 없음」 을 그리지 않는다. 창은 저장된 `status` 를 읽기만 하고 줄이 끝났는지 판정하지 않는다. 판정은 orch 의 보드 맞추기가 한다. 그리는 순수 함수는 `register.js` 의 `workerRowsFor`, `workerRowLine`, `unmappedWorkers` 다
 - worker 줄 표시: 항목의 worker 줄과 「항목에 없는 워커」 의 줄 끝에 상태를 빨간색으로 붙인다. 상태는 저절로 사라진다
-  - 「멈춤 N분」: `bin/worker-marks.ts` 는 창이 이번 주기에 읽은 살아 있는 worker 를 넘겨받아 orch 의 공개 조회 함수로 표시할 값을 낸다. 워크트리 파일, 브랜치 커밋, 상주 루프가 적은 화면 변화(`state/movement.json`)가 orch 설정 `pipeline.idle_min`(기본 30분) 넘게 그대로면 멈춤이다. 답을 기다리는 질문을 보냈거나 PR 이 CI 를 통과해 머지를 기다리는 worker, 질문을 읽지 못한 때는 루프처럼 멈춤으로 보지 않는다. 시간은 60분부터 「N시간」, 하루부터 「N일」 로 적는다
+  - 「멈춤 N분」: `bin/worker-marks.ts` 는 창이 이번 주기에 읽은 살아 있는 worker 를 넘겨받아 orch 의 공개 조회 함수로 표시할 값을 낸다. 워크트리 파일, 브랜치 커밋, 상주 루프가 적은 화면 변화(`store/loop/movement.json`)가 orch 설정 `pipeline.idle_min`(기본 30분) 넘게 그대로면 멈춤이다. 답을 기다리는 질문을 보냈거나 PR 이 CI 를 통과해 머지를 기다리는 worker, 질문을 읽지 못한 때는 루프처럼 멈춤으로 보지 않는다. 시간은 60분부터 「N시간」, 하루부터 「N일」 로 적는다
   - 「멈춤 · 터미널 종료」: Orca 가 프로세스가 끝났다고 본 worker 다. `pipeline.idle_exited` 가 false 면 보지 않는다
   - 「오류: <요약>」: 그 worker 의 가장 늦은 `msg_chaterr_` 오류 알림 하나다. 요약은 「계정 한도」, 「모델 용량 부족」 같은 분류어이고, 분류하지 못하면 오류 첫 줄이다. 그 뒤 워크트리 파일이나 커밋이 바뀌었거나 worker 가 해제·중지되면 사라진다. 화면 변화는 보지 않는다. 오류 알림 자체가 화면을 바꾸기 때문이다
   - 「입력 대기」, 「오류로 멈춤」, 「종료 보고」, 「연결 끊김」: 그 worker 의 가장 늦은 멈춤 보고 하나다. 이유(`stopReason`)가 needs-input, errored, exited, lost 인 것이고, 턴만 끝낸 것(finished)은 글이 없다. 사라지는 조건은 오류와 같다. 이미 「멈춤 · 터미널 종료」 인 worker 에는 「종료 보고」 를 붙이지 않는다
@@ -121,7 +124,7 @@
 
 PR 과 URL 은 `bin/github.ts prs|url` 이 orch 의 `lib/github/gh.ts` 를 부른다.
 별도 캐시 키나 잠금은 만들지 않는다. 같은 인자의 orch 조회와 같은 저장소의 워크트리·세션이
-`state/gh/cache/` 와 잠금을 공유한다. 인증 환경과 호스트 구분, 쓰기 뒤 무효화와 캐시 비활성화는
+`store/gh/cache/` 와 잠금을 공유한다. 인증 환경과 호스트 구분, 쓰기 뒤 무효화와 캐시 비활성화는
 `skills/orch/scripts/lib/github/gh-budget.ts` 의 공유 캐시 규칙을 따른다.
 기존 `.orch` 가 없고 `ORCH_DIR` 도 지정하지 않았으면 저장소 밖의 사용자 캐시를 쓴다.
 위치는 `$XDG_CACHE_HOME/fos-skills/work-board/<주 checkout 경로의 SHA-256>/` 이고,

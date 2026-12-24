@@ -18,11 +18,15 @@
 //   안에서 끝이 같은 파일로 맞춘다. `join(SCRIPTS_DIR, "dooray-preview", "generate.ts")` 처럼 앞 조각이 변수인 경우다.
 //   끝 맞추기와 폴더 참조는 테스트 쪽 파일(tests/ 아래 파일과 어디에 있든 *.spec.ts)에서만 센다. 제품 모듈의 명령 표처럼 스크립트 이름을 늘어놓은 파일을 거치면
 //   그 모듈을 import 하는 테스트가 모두 골라진다(2026-12-06 측정: 문서 한 파일 변경에 272개).
+//   배포하는 폴더(SHIPPED_DIRS)의 제품 모듈이 저장소 루트 기준으로 적은 문서(.md) 경로는 참조로 세지 않는다. 이 모듈은 설치돼 다른 저장소에서
+//   돌고, 거기 적힌 `docs/contributing.md` 는 그 저장소에서 찾을 이름이다. 그 파일의 폴더 기준으로 적은 문서(`../references/x.md`)는 함께
+//   배포해 실제로 읽으므로 센다. scripts/ 와 .claude/ 의 도구는 이 저장소 문서를 읽으므로 그대로 센다.
 //   폴더 참조는 참조하는 파일의 조상 폴더(`..`, 저장소 루트)는 빼고 센다. 스킬 전체를 끌어오지 않게 하려는 것이다.
 //   지운 파일은 아는 경로에 넣어 옛 경로를 가리키던 파일을 지금 트리에서 찾는다.
 //
 // 고르기:
 //   바뀐 파일에서 역방향으로 닿는 *.spec.ts 를 모은다. 테스트는 tests/ 폴더 아래에 있어도, 스크립트 옆에 있어도 된다.
+//   문서에서 출발하면 테스트 파일에서 멈춘다. 문서 내용은 그것을 읽는 테스트의 결과만 바꾸고, 그 테스트를 이름이나 폴더로 가리키는 파일에는 영향이 없다.
 //   바뀐 파일 자체가 테스트면 넣고, 바뀐 `<이름>.ts` 옆에 `<이름>.spec.ts` 가 있으면 참조가 없어도 넣는다.
 //   폴더를 훑거나 실행 중에 명령을 찾는 검사는 STRUCTURAL_CHECKS 에 등록된 경로가 바뀌면 직접 관련 테스트로 고른다.
 //   기록한 입력으로 명령을 돌리는 고정 출력 검사(RECORDED_CHECKS)는 그 명령이 import 하는 파일이 바뀌면 직접 관련 테스트로 고른다.
@@ -135,6 +139,9 @@ export function isTestSide(file: string) {
   return TESTS_DIR.test(file) || TEST_FILE.test(file)
 }
 const CODE_FILE = /\.(ts|mts|js|mjs|cjs)$/
+const DOC_FILE = /\.md$/
+// 설치돼 다른 저장소에서 도는 코드가 든 폴더
+const SHIPPED_DIRS = /^(?:skills|export-only-skills|extensions|modules)\//
 const HAS_EXT = /\.[A-Za-z0-9]+$/
 
 export type Ref = { text: string; kind: "literal" | "joined" | "prefix" }
@@ -360,14 +367,18 @@ export function buildGraph(code: string[], read: (file: string) => string, known
     // 끝 맞추기와 폴더 참조는 테스트 쪽 파일(isTestSide)에서만 센다. 명령 표 같은 제품 모듈이 스크립트 이름을 늘어놓으면
     // 그 모듈을 import 하는 모든 테스트가 모든 스크립트에 묶여 거의 전체를 고르게 된다.
     const loose = isTestSide(file)
+    // 배포하는 제품 모듈이 루트 기준으로 적은 문서 이름은 그 모듈이 도는 저장소의 파일이다.
+    const foreignDocs = !loose && SHIPPED_DIRS.test(file)
     for (const ref of extractRefs(read(file))) {
       const text = ref.text
       if (!text || text.length > 300 || text.startsWith("/") || text.includes("://") || text.includes("\n") || onlyDots(text)) continue
       if (ref.kind === "literal" && !text.includes("/") && !HAS_EXT.test(text)) continue
-      const candidates = [posix.normalize(posix.join(here, text)), posix.normalize(text)].filter((p) => !p.startsWith("../") && p !== "..")
+      const fromHere = posix.normalize(posix.join(here, text))
+      const candidates = [fromHere, posix.normalize(text)].filter((p) => !p.startsWith("../") && p !== "..")
       let hit = false
       for (const raw of candidates) {
         const p = raw.replace(/^\.\//, "")
+        if (foreignDocs && raw !== fromHere && DOC_FILE.test(p)) continue
         const asDir = p.endsWith("/") ? p : `${p}/`
         if (ref.kind !== "prefix" && files.has(p)) {
           if (p !== file) add(graph.users, p, file)
@@ -510,7 +521,23 @@ export function select(input: SelectInput): Selection {
 }
 
 // 바뀐 파일에서 역방향으로 닿는 테스트. 바뀐 파일 자체가 테스트면 넣는다.
+// 문서에서 출발한 길은 테스트 파일을 지나가지 않는다. 문서와 코드가 함께 바뀌어도 코드에서 출발한 길은 줄지 않게 따로 걷는다.
 export function reach(graph: Graph, starts: string[], tests: Set<string>): string[] {
+  const fromDocs = walk(
+    graph,
+    starts.filter((file) => DOC_FILE.test(file)),
+    (file) => TEST_FILE.test(file),
+  )
+  const fromCode = walk(
+    graph,
+    starts.filter((file) => !DOC_FILE.test(file)),
+    () => false,
+  )
+  return [...new Set([...fromDocs, ...fromCode])].filter((file) => tests.has(file)).sort()
+}
+
+// 역방향으로 닿는 모든 파일. stop 이 참인 파일은 넣되 그 파일을 쓰는 쪽으로는 더 가지 않는다.
+function walk(graph: Graph, starts: string[], stop: (file: string) => boolean): Set<string> {
   const seen = new Set<string>()
   const queue = [...starts]
   const dirEntries = [...graph.dirUsers]
@@ -518,13 +545,14 @@ export function reach(graph: Graph, starts: string[], tests: Set<string>): strin
     const node = queue.shift()!
     if (seen.has(node)) continue
     seen.add(node)
+    if (stop(node)) continue
     for (const user of graph.users.get(node) ?? []) if (!seen.has(user)) queue.push(user)
     for (const [dir, users] of dirEntries) {
       if (!node.startsWith(dir)) continue
       for (const user of users) if (!seen.has(user)) queue.push(user)
     }
   }
-  return [...seen].filter((file) => tests.has(file)).sort()
+  return seen
 }
 
 // 대기열을 거쳐야 하나. 전체, 플러그인 테스트, 많이 고른 경우다.
