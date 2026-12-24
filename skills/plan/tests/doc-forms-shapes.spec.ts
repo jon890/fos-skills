@@ -40,6 +40,8 @@ describe("스키마 문서의 필드 표", () => {
       ["타입을 한국어로 적었다", table("항목 | 값", "name | 문자열", "count | 정수")],
       ["타입 자리에 제약만 적었다", table("항목 | 조건", "id | PK", "email | NOT NULL, UNIQUE")],
       ["이름을 한국어로 적었다", table("이름 | 타입", "주문 번호 | bigint")],
+      ["대문자로 시작하는 이름과 필수 여부를 적었다", table("이름 | 필수 | 뜻", "ID | O | 번호")],
+      ["머리가 칸 타입이고 필드 이름을 적었다", table("항목 | 칸 타입", "id | bigint")],
       ["이름과 필수 여부만 적었다", table("이름 | 필수 | 뜻", "id | O | 번호", "memo | X | 메모")],
       ["한 칸에 이름과 타입의 짝을 늘어놓았다", table("표 | 담는 값", "orders | id bigint, status varchar(20)", "users | `id: uuid`, `name: string`")],
       ["짝을 괄호와 줄바꿈으로 적었다", table("표 | 담는 값", "orders | id(bigint)<br>status(varchar(20))")],
@@ -63,6 +65,8 @@ describe("스키마 문서의 필드 표", () => {
       ["설정 속성과 값", table("설정 속성 | 값", "`spring.jpa.hibernate.ddl-auto` | `validate`")],
       ["대상마다 쓸 타입을 정한 표", table("대상 | 타입", "ID | `bigint`", "시각 | `timestamptz`")],
       ["영어로 적은 값의 종류", table("Value | Type", "Money | `numeric(19,4)`", "Timestamp | `timestamptz`")],
+      ["둘째 머리가 칸 타입인 타입 규칙", table("값의 종류 | 칸 타입", "시각 | `timestamptz`", "돈 | `numeric(19,2)`")],
+      ["둘째 머리가 Column type 인 타입 규칙", table("Kind | Column type", "Money | `numeric(19,4)`")],
       ["접미사마다 쓸 타입", table("접미사 | 타입", "`At` | `timestamptz`")],
     ],
   )
@@ -113,6 +117,9 @@ describe("구조 문서의 파일과 클래스 표", () => {
       ["파일을 참조 링크로 적었다", `${table("구성 | 역할", "[주문][o] | 주문 처리")}\n\n[o]: ../src/OrderService.java`],
       ["파일 칸에 코드로 가는 링크를 적었다", table("역할 | 파일", "주문 처리 | [주문](../src/order.ts)")],
       ["첫 칸의 글에 빗금이 있다", table("역할 | 구현 파일", "주문 생성/취소 | `order.ts`")],
+      ["용도 표에 의존을 더했다", table("서비스 | 용도 | 의존", "`OrderService` | 주문을 만든다 | `PaymentClient`")],
+      ["기능 표에 호출하는 곳을 더했다", table("서비스 | 기능 | 호출하는 곳", "`OrderService` | 주문 생성 | `OrderController`")],
+      ["영어 역할 표에 의존을 더했다", table("Service | What it does | Depends on", "`OrderService` | Creates orders | `PaymentClient`")],
       ["역할 표에 부르는 곳을 더했다", table("서비스 | 역할 | 호출하는 곳", "OrderService | 주문 | 화면")],
     ],
     [
@@ -137,6 +144,13 @@ describe("구조 문서의 파일과 클래스 표", () => {
   const placed: [string, string, string][] = [
     ["의존 방향의 계층 표", "의존 방향", table("계층 | 밖에서 볼 수 있는 것", "ApplicationService | DomainService")],
     ["의존 방향의 목록", "의존 방향", "- `OrderModule`: `PaymentModule` 만 import 한다"],
+    ["의존 방향의 엔티티 표", "의존 방향", table("엔티티 | 참조할 수 있는 엔티티", "Order | Product")],
+    ["의존 방향의 클래스 칸", "의존 방향", table("계층 | 부를 수 있는 클래스", "Controller | ApplicationService")],
+    ["설명 칸이 있는 의존 방향 표", "의존 방향", table("모듈 | import 할 수 있는 모듈 | 설명", "`OrderModule` | `PaymentModule` | 결제만 부른다")],
+    ["규칙과 설정 파일", "의존 방향", table("규칙 | 설정 파일", "core 는 lib 를 부르지 않는다 | `eslint.config.mjs`")],
+    ["규칙과 검사 파일의 링크", "의존 방향", table("규칙 | 검사 파일", "core 는 lib 를 부르지 않는다 | [경계 검사](../src/boundary.spec.ts)")],
+    ["새 파일의 자리와 파일 이름", "새 파일을 둘 자리", table("종류 | 둘 곳 | 파일 이름", "서비스 | `src/order/` | `order.service.ts`")],
+    ["새 파일을 둘 자리의 목록", "새 파일을 둘 자리", "- FeignClient: `src/client/` 에 둔다\n- `page.tsx`: 라우트 폴더에 둔다"],
     ["이름 규칙 하위 절의 파일 이름", "이름 규칙", `### 백엔드\n\n${table("종류 | 파일 이름", "서비스 | `order.service.ts`")}`],
     ["이름 규칙 하위 절의 클래스 이름", "이름 규칙", `### 백엔드\n\n${table("종류 | 클래스 이름", "서비스 | `OrderService`")}`],
     ["새 파일을 둘 자리 하위 절", "새 파일을 둘 자리", `### 프론트엔드\n\n${table("종류 | 위치", "라우트 정의 | `src/routes.ts`")}`],
@@ -177,6 +191,10 @@ describe("구조 문서의 파일 목록과 코드 블록", () => {
       ["옮기면 안 되는 파일과 이유", "옮기면 안 되는 자리다.\n\n- `src/main.ts`, `src/worker.ts`: 배포 설정이 이 경로로 찾는다"],
       ["항목에 적은 옮기지 않는 이유", "- `src/main.ts`: 실행기가 경로로 찾으므로 옮기지 않는다"],
       ["경로를 바꾸면 안 되는 파일", "경로를 바꾸면 안 되는 파일이다.\n\n- `src/main.ts`: 배포 설정이 이 경로를 가리킨다"],
+      ["옮겨서는 안 되는 파일", "다른 자리로 옮겨서는 안 되는 파일이다.\n\n- `src/main.ts`: 배포 설정이 이 경로를 가리킨다"],
+      ["이름을 바꿀 수 없는 파일", "도구가 이름을 보고 찾으므로 바꿀 수 없는 파일이다.\n\n- `src/main.ts`: 배포 설정이 이 경로를 가리킨다"],
+      ["항목에 적은 이름의 이유", "- `src/main.ts`: 배포 설정이 가리키므로 옮겨서는 안 된다\n- `next.config.js`: Next.js 가 이 이름을 찾는다"],
+      ["파일 안의 키를 콜론으로 적은 규칙", "- `package.json:exports` 에 적은 경로만 밖에서 쓴다\n- `turbo.json:pipeline` 순서를 따른다"],
       ["영어로 적은 옮기면 안 되는 파일", "Do not move or rename these files.\n\n- `src/main.ts`: the deploy script reads this path"],
       ["파일을 다룬 규칙 문장", "- `src/main.ts` 는 조립만 한다.\n- **의존**: `package.json` 에 정확한 버전으로 둔다"],
       ["설명 문서로 가는 목록", "- [data-schema.md](data-schema.md): 저장 형식\n- `docs/flow.md`: 흐름"],
@@ -197,12 +215,13 @@ describe("찾지 못한다고 문서에 적은 모양", () => {
     ["콜론이 없는 목록", "- `order.ts`(주문)"],
     ["끝말이 없는 클래스와 함수의 목록", "주요 클래스다.\n\n- `Order`: 주문\n- `useOrder`: 주문 조회"],
     ["폴더 옆 칸의 파일과 설정 머리의 파일", `${table("폴더 | 보는 곳", "`src/order/` | `order.ts`")}\n\n${table("언어 | 설정", "TypeScript | tsconfig.json")}`],
+    ["규칙 표의 파일과 규칙 칸의 파일", `${table("규칙 | 파일", "주문 처리 | `order.ts`")}\n\n${table("역할 | 규칙", "주문 처리 | `order.ts`")}`],
     ["확장자 없이 그린 클래스", block("", "src/", "└── OrderService")],
   ]
   for (const [name, extra] of missedStructure) test(`구조: ${name}`, () => assert.deepEqual(structureCodes(structure(extra)), []))
 
   const missedSchema: [string, string][] = [
-    ["목록과 YAML", `- id: 번호\n- status: 상태\n\n${block("yaml", "order:", "  id: 1", "  status: paid")}`],
+    ["목록과 YAML", `- id: 번호\n- status: 상태\n\n${block("yaml", "order:", "  id:", "    type: string", "  status:", "    type: string")}`],
     ["이름과 설명", table("항목 | 뜻", "id | 번호", "created_at | 만든 시각")],
     ["한국어와 대문자 이름", table("항목 | 모양", "주문 번호 | bigint", "Status | varchar(20)")],
     ["흔한 낱말뿐인 타입", table("항목 | 모양", "price | number", "paidAt | date")],
