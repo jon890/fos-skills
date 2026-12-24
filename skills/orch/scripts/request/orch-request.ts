@@ -63,7 +63,7 @@ import { nextAction, withNext } from "../lib/help/next.ts"
 import { REQUEST_NEXT, requestHelp, requestUsage } from "../lib/help/request.ts"
 import { callerIsMain, callerRun, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
-import { basename, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import { legacyHandoffRefusal } from "../lib/cleanup/legacy-handoff.ts"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
@@ -105,6 +105,7 @@ import {
   requestName,
   requestNotice,
   requestResponse,
+  requestsDir,
   requestText,
   retryDelivery,
   sendNotice,
@@ -455,8 +456,8 @@ function send(values: Values, timing?: OpenMainClock): number {
   }
   const now = new Date().toISOString()
   let number = allocateNumber(toRepo)
-  // 번호 파일을 잃으면 1 부터 다시 센다. 이미 있는 요청의 번호는 건너뛴다
-  while (readRequestStrict(toRepo, number)) number = allocateNumber(toRepo)
+  // 번호 파일을 잃으면 1 부터 다시 센다. 이미 있는 요청의 번호는 건너뛴다. 손상된 기록도 쓴 번호이고, 보관본을 읽지 못해도 보내기는 막지 않는다
+  while (requestsDir(toRepo).read((dir) => existsSync(join(dir, `${requestId(number)}.json`))) || readRequest(toRepo, number)) number = allocateNumber(toRepo)
   const record = newRecord({ repo: toRepo, number, title: oneLine(title), body, from: { repo: fromRepo, run: fromRun, terminal: process.env.ORCA_TERMINAL_HANDLE || null }, toRun: main.run, now })
   // 기록, 메시지, 첫 보드 쓰기를 답 명령과 같은 요청 잠금 안에서 한다. 메인이 깨어나 곧바로 답해도 첫 보드 쓰기가 그 답을 덮지 않는다
   const opened = openRequest(record, () => requestNotice(main.run, "REQUEST", record, requestText(record)))

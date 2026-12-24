@@ -2470,5 +2470,15 @@ test("번호 파일이 사라져도 새 요청이 앞 요청 기록을 덮지 �
   assert.equal((await send()).code, 0)
   rmSync(join(receiver, ".orch/state/requests/seq.json"))
   const next = await send(["--title", "다른 요청"])
-  assert.equal(record(receiver, "R1").title, "로그인 고침", next.lines.join("\n"))
+  assert.equal(next.code, 0, next.lines.join("\n"))
+  assert.equal(record(receiver, "R1").title, "로그인 고침")
+  assert.equal(record(receiver, "R2").title, "다른 요청")
+})
+
+test("끝난 요청 보관본이 손상돼도 새 요청을 보낸다", async () => {
+  assert.equal((await send()).code, 0)
+  writeFileSync(join(receiver, ".orch/state/requests/closed.json"), "{")
+  const next = await send(["--title", "다른 요청"])
+  assert.equal(next.code, 0, next.lines.join("\n"))
+  assert.equal(record(receiver, "R2").title, "다른 요청")
 })
