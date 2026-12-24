@@ -3,7 +3,7 @@
 // hook 의 main 을 이 프로세스에서 부르고 stdin 대신 입력 글을 넘긴다. 워크트리와 git 프로세스는 만들지 않는다.
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { after, describe, test } from "node:test"
@@ -96,6 +96,41 @@ describe("block-worktree-path", () => {
     const repo = makeRepo(true)
     const parent = dirname(slot(repo))
     assert.equal(await outcome({ cwd: repo, tool_input: { command: `D=${parent}; git worktree add $D/probe` } }, repo), null)
+  })
+
+  test("괄호, 제어문, 대입 뒤의 worktree add 도 자리 밖이면 거부한다", async () => {
+    const repo = makeRepo(true)
+    const run = (command: string) => outcome({ cwd: repo, tool_input: { command } }, repo)
+    for (const lead of ["(@)", "( @ )", "{ @; }", "! @", "if ! @; then echo no; fi", "for n in 1; do @; done", "out=$(@)", "time @", "A=$(pwd) @", "A=$(pwd)/z @"]) {
+      assert.equal(denied(await run(lead.replace("@", () => "git worktree add ../x"))), true, lead)
+      assert.equal(await run(lead.replace("@", () => `git worktree add ${slot(repo)}`)), null, lead)
+    }
+    assert.equal(denied(await run("/usr/bin/git worktree add ../x")), true)
+    assert.equal(await run('echo "(git worktree add ../x)"'), null)
+  })
+
+  test("괄호 안의 cd 는 괄호 안에서만 따라가고, 인자의 명령 치환은 폴더를 되돌리지 않는다", async () => {
+    const repo = makeRepo(true)
+    const plain = makeRepo(false)
+    const run = (command: string, cwd: string) => outcome({ cwd, tool_input: { command } }, repo)
+    assert.equal(denied(await run(`(cd ${repo} && git worktree add ../x)`, plain)), true)
+    assert.equal(denied(await run(`cd -- ${repo} && git worktree add ../x`, plain)), true)
+    assert.equal(denied(await run(`cd -P ${repo} && git worktree add ../x`, plain)), true)
+    assert.equal(await run(`(cd ${repo} && ls); git worktree add ../x`, plain), null)
+    assert.equal(denied(await run(`(cd ${plain} && ls); git worktree add ../x`, repo)), true)
+    assert.equal(await run(`cd ${plain}; echo $(ls | head -1); git worktree add ../x`, repo), null)
+  })
+
+  test("심볼릭 링크로 들어간 저장소에서도 허용 자리는 통과하고 자리 밖은 거부한다", async () => {
+    const repo = makeRepo(true)
+    const links = realpathSync(mkdtempSync(join(tmpdir(), "hook-link-")))
+    trash.push(links)
+    const link = join(links, "link")
+    symlinkSync(repo, link)
+    const target = `worktrees/${basename(repo)}/probe`
+    assert.equal(await outcome({ cwd: link, tool_input: { command: `git worktree add ${target}` } }, repo), null)
+    assert.equal(await outcome({ cwd: link, tool_input: { command: `git worktree add ${join(link, target)}` } }, repo), null)
+    for (const outside of ["worktrees/other/probe", "../x"]) assert.equal(denied(await outcome({ cwd: link, tool_input: { command: `git worktree add ${outside}` } }, repo)), true, outside)
   })
 
   test("move 의 둘째 경로만 자리와 비교한다", async () => {

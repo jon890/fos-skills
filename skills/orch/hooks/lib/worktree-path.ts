@@ -13,9 +13,10 @@
 //     `~` 와 `~/` 만 풀고, `~사용자` 는 풀지 않는다.
 //
 // 경로 판정은 judge 가 맡는다. 저장소를 못 찾거나 orch 저장소가 아니면 거부하지 않는다(null).
+// 명령 앞의 괄호와 제어문은 지나서 보고, 괄호 안의 cd 는 괄호가 닫히면 되돌린다. 심볼릭 링크로 들어간 자리는 실제 경로로도 견준다.
 // 값을 알 수 없는 `$변수` 가 대상에 남으면, 그 세그먼트의 저장소가 orch 일 때만 거부하고 뒤 세그먼트는 보지 않는다.
 
-import { statSync } from "node:fs"
+import { realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
 import { git } from "../../scripts/lib/git.ts"
@@ -282,7 +283,7 @@ function executedCommand(tokens: string[]): string[] {
 
 function worktreeTarget(tokens: string[]): { sub: string; gitDir: string | null; target: string } | null {
   const command = executedCommand(tokens)
-  if (command[0] !== "git") return null
+  if (basename(command[0] ?? "") !== "git") return null
   let rest = command.slice(1)
   let gitDir: string | null = null
   while (rest.length > 0 && rest[0].startsWith("-")) {
@@ -316,6 +317,34 @@ function worktreeTarget(tokens: string[]): { sub: string; gitDir: string | null;
   return null
 }
 
+// 명령 앞의 제어문과 괄호. 이것을 지나야 뒤의 cd 와 git 이 명령으로 보인다
+const LEAD = /^\s*(?:(?:\{|!|if|then|elif|else|while|until|do|time)(?=\s)|\(|([A-Za-z_][A-Za-z0-9_]*)=\$\()/
+
+// 따옴표 밖에서 짝이 없는 첫 `)` 의 자리(없으면 끝)와, 그 앞에서 닫히지 않은 `(` 의 수
+function closing(text: string): { at: number; opened: number } {
+  let opened = 0
+  let quote = ""
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (char === "\\" && quote !== "'") i++
+    else if (quote) quote = char === quote ? "" : quote
+    else if (char === "'" || char === '"') quote = char
+    else if (char === "(") opened++
+    else if (char === ")" && opened-- === 0) return { at: i, opened: 0 }
+  }
+  return { at: text.length, opened }
+}
+
+// 심볼릭 링크를 푼 경로. 아직 없는 폴더는 있는 조상까지만 푼다
+function realPath(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    const parent = dirname(path)
+    return parent === path ? path : join(realPath(parent), basename(path))
+  }
+}
+
 function outsideReason(root: string, sub: string, targetAbs: string): string {
   const allowed = join(root, "worktrees", basename(root)) + sep
   const leaf = basename(targetAbs) || "<이름>"
@@ -331,7 +360,29 @@ function outsideReason(root: string, sub: string, targetAbs: string): string {
 export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = process.env): string | null {
   let base = cwd
   const assigned = new Map<string, string>()
-  for (const segment of splitSegments(command)) {
+  // 열린 괄호마다 닫힐 때 돌아갈 폴더. 인자 안의 `$(` 처럼 명령 앞이 아닌 괄호는 null 이고 폴더를 되돌리지 않는다
+  const scopes: (string | null)[] = []
+  // null 은 괄호가 닫힌 자리다
+  const rest: (string | null)[] = splitSegments(command).toReversed()
+  while (rest.length > 0) {
+    const next = rest.pop() ?? null
+    if (next === null) {
+      base = scopes.pop() ?? base
+      continue
+    }
+    let segment = next
+    for (let lead = LEAD.exec(segment); lead; lead = LEAD.exec(segment)) {
+      if (lead[1]) assigned.set(lead[1], /\$\(\S*/.exec(segment)?.[0] ?? "")
+      if (lead[0].endsWith("(")) scopes.push(base)
+      segment = segment.slice(lead[0].length)
+    }
+    const { at, opened } = closing(segment)
+    if (at < segment.length) {
+      // 괄호를 닫은 뒤의 글(`X=$(pwd) git ...` 의 git)은 바깥 폴더에서 도는 다음 명령이다
+      rest.push(segment.slice(at + 1).replace(/^[^\s)]+/, ""), null)
+      segment = segment.slice(0, at)
+    }
+    for (let i = 0; i < opened; i++) scopes.push(null)
     let tokens: string[]
     try {
       tokens = shSplit(segment)
@@ -353,7 +404,7 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
     tokens = expanded
     if (tokens.length === 0) continue
     if (tokens[0] === "cd" && tokens.length > 1) {
-      base = resolvePath(base, tokens[1])
+      base = resolvePath(base, tokens.slice(1).find((token) => !/^-[LPe@-]+$/.test(token)) ?? "~")
       continue
     }
     const found = worktreeTarget(tokens)
@@ -374,7 +425,7 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
     }
     const allowed = join(root, "worktrees", basename(root)) + sep
     const targetAbs = resolvePath(runDir, found.target)
-    if (`${targetAbs}${sep}`.startsWith(allowed)) continue
+    if (`${targetAbs}${sep}`.startsWith(allowed) || `${realPath(targetAbs)}${sep}`.startsWith(realPath(join(root, "worktrees", basename(root))) + sep)) continue
     return outsideReason(root, found.sub, targetAbs)
   }
   return null
