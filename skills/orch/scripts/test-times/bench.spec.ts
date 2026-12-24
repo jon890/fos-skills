@@ -1,5 +1,5 @@
-// test-speed 의 전후 측정 스크립트(scripts/bench.ts) 테스트.
-// 기준 복사본의 Git 명령과 측정 실행에는 가짜의 결과를 넣는다. 내보낸 스킬에서도 Node 내장 모듈로 실행한다.
+// 전후 측정 명령 `orch test-times bench`(scripts/test-times/bench.ts) 테스트.
+// 기준 복사본의 Git 명령과 측정 실행에는 가짜의 결과를 넣는다. 자식 프로세스를 띄우지 않는다(test-speed 스펙 DECISION20).
 
 import assert from "node:assert/strict"
 import type { ChildProcess, SpawnOptions } from "node:child_process"
@@ -8,7 +8,9 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, describe, test } from "node:test"
-import { cpuCommand, cpuRunner, heavyCommand, main, makeBaseCopy, bench, order, parseArgs, parseCpu, nodeLogPassCount, passCount, render, testCounts, type RunResult } from "../scripts/bench.ts"
+import { main as orch } from "../../bin/orch.ts"
+import { throughEntry } from "../../tests/helpers/entry-start.ts"
+import { cpuCommand, cpuRunner, heavyCommand, main, makeBaseCopy, bench, order, parseArgs, parseCpu, nodeLogPassCount, passCount, render, testCounts, type RunResult } from "./bench.ts"
 
 const roots: string[] = []
 after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })))
@@ -309,6 +311,8 @@ describe("명령 경계", () => {
       ],
     )
     assert.match(rows[6], /^before: 가장 작은 값 \d+\.\ds, 가운데 값 \d+\.\ds, CPU 가장 작은 값 0\.50s, CPU 가운데 값 0\.50s$/)
+    assert.equal(rows.at(-2), `로그: ${done.logs}`)
+    assert.equal(rows.at(-1), "다음: 동작을 바꾸지 않고, 빼거나 줄인 확인 항목을 PR 본문에 적는다(없으면 없다고 적는다)")
     assert.ok(done.logs, done.stdout)
     assert.equal(readFileSync(join(done.logs, "1-before.log"), "utf8"), "ℹ pass 3\n")
     assert.ok(existsSync(join(done.logs, "4-after.log")))
@@ -395,9 +399,19 @@ describe("명령 경계", () => {
     assert.match(done.stderr, /기준 커밋 이력이 없어/)
   })
 
+  test("진입점은 orch test-times bench 를 bench.ts 로 넘기고 -- 뒤의 --full 까지 인자를 그대로 둔다", async () => {
+    const args = ["--base", "HEAD", "--no-slot", "--", "node", "x.ts", "--full"]
+    const done = await throughEntry((start) => orch(["test-times", "bench", ...args], start), temp())
+    assert.equal(done.code, 0, done.stderr)
+    assert.deepEqual(
+      done.started.map((s) => [s.script, s.args, s.env.ORCH_OUTPUT, s.env.ORCH_CONTEXT]),
+      [["test-times/bench.ts", args, undefined, undefined]],
+    )
+  })
+
   test("명령 없이 부르면 사용법을 내고 종료 코드 2 다", async () => {
     const done = await invoke(["--no-slot"])
     assert.equal(done.code, 2)
-    assert.match(done.stderr, /사용: node bench\.ts/)
+    assert.match(done.stderr, /사용: orch test-times bench/)
   })
 })

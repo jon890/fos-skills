@@ -55,7 +55,8 @@ test("본문에 브랜치, 고칠 경로, 표시, 이슈가 들어가고 프론�
 
 test("묻지 않기, 머지하지 않기, CI 고치기, 주소와 경로를 적지 않기를 늘 지시한다", () => {
   const text = prompt()
-  for (const part of [/질문하지 않는다/, /가장 작은 변경/, /머지하지 않고/, /CI 결과를 보고/, /세션의 주소/, /`gh api`/, /실행 모델:/]) assert.match(text, part)
+  for (const part of [/질문하지 않는다/, /가장 작은 변경/, /머지하지 않고/, /CI 결과를 보고/, /세션의 주소/, /`gh api`/]) assert.match(text, part)
+  assert.doesNotMatch(text, /실행 모델/, "클라우드 환경이 막는 줄을 시키지 않는다")
   assert.doesNotMatch(text, /이슈: http/)
 })
 
@@ -73,4 +74,31 @@ test("PR 본문에서 실제 모델과 effort 를 읽고, 없거나 모르면 �
   assert.deepEqual(actualOf("설명\n실행 모델: claude-opus-5-6, effort: medium\n끝"), { model: "claude-opus-5-6", effort: "medium" })
   assert.deepEqual(actualOf("- 실행 모델: `claude-opus-5-6`, effort: 모름"), { model: "claude-opus-5-6", effort: null })
   for (const body of ["", "실행 모델: 모름, effort: 모름", "실행 모델: <모델 id>, effort: <effort>"]) assert.equal(actualOf(body), null)
+})
+
+test("모델 이름 꼴이 아닌 글은 모름으로 둔다", () => {
+  const bodies = [
+    "실행 모델: 적지 않음(세션 규칙), effort: medium",
+    "실행 모델: 적지 않음(세션 환경 규칙이 PR 본문에 모델 id 를 적는 것을 막는다), effort: medium",
+    "실행 모델: Claude, effort: high",
+    "실행 모델: claude-other-1, effort: high",
+    "실행 모델: gpt-6.2-sol, effort: high",
+  ]
+  for (const body of bodies) assert.equal(actualOf(body), null, body)
+  assert.deepEqual(actualOf("실행 모델: claude-opus-5-6, effort: 적지 않음"), { model: "claude-opus-5-6", effort: null })
+})
+
+test("이유를 문장으로 적었거나 모델 이름 뒤에 말이 이어지면 모름으로 본다", () => {
+  for (const value of ["이 환경의 규칙 때문에 적지 않음", "세션 지침이 PR 본문에 모델 id 를 넣지 못하게 해서 적지 않음(…)", "claude-opus-5-6 은 요청한 값이고 실제 값은 알 수 없음"])
+    assert.equal(actualOf(`실행 모델: ${value}, effort: high`), null, value)
+})
+
+test("첫 모델 줄이 문장이면 뒤의 예시를 모델로 읽지 않는다", () => {
+  for (const first of ["실행 모델: claude-opus-5-6 인지 알 수 없음", "실행 모델: 적지 않음(환경 규칙), effort: high"])
+    assert.equal(actualOf(`${first}\n\n예: \`실행 모델: claude-opus-5-6, effort: high\``), null, first)
+  assert.deepEqual(actualOf("`실행 모델:` 줄이에요.\n실행 모델: claude-opus-5-6, effort: high"), { model: "claude-opus-5-6", effort: "high" })
+})
+
+test("CRLF 본문과 값 뒤의 마침표가 있어도 모델을 읽는다", () => {
+  for (const value of ["claude-opus-5-6\r\n끝", "`claude-opus-5-6`.", "claude-opus-5-6."]) assert.deepEqual(actualOf(`실행 모델: ${value}`), { model: "claude-opus-5-6", effort: null }, value)
 })

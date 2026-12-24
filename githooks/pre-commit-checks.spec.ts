@@ -129,9 +129,9 @@ describe("pre-commit 의 변경 조각 명령 참조 검사", () => {
   test("스크립트가 있는지는 작업 트리가 아니라 인덱스 목록으로 본다", () => {
     // 작업 트리에 없어도 인덱스에 있으면 통과하고, 작업 트리에 있어도 인덱스에 없으면 걸린다
     assert.deepEqual(problems("- `$SKILL_DIR/scripts/extra.ts` 를 써요.\n", [...TRACKED, "skills/orch/scripts/extra.ts"]), [])
-    const without = TRACKED.filter((path) => path !== "skills/test-speed/scripts/bench.ts")
-    const fragment = "skills/test-speed/changes/a.patch.md"
-    assert.deepEqual(problems("- `$SKILL_DIR/scripts/bench.ts` 를 써요.\n", without, fragment), [`MISSING ${fragment}:1 scripts/bench.ts`])
+    const without = TRACKED.filter((path) => path !== "skills/pr-review/scripts/review_reply.ts")
+    const fragment = "skills/pr-review/changes/a.patch.md"
+    assert.deepEqual(problems("- `$SKILL_DIR/scripts/review_reply.ts` 를 써요.\n", without, fragment), [`MISSING ${fragment}:1 scripts/review_reply.ts`])
   })
 
   test("명령 표에 있어도 스크립트가 인덱스에 없으면 걸린다", () => {

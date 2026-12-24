@@ -447,6 +447,7 @@ async function nodePhase(r: Runner, files: string[], concurrency: number, testHo
   // 저장소 전체를 검사할 파일은 실행기가 Git 목록을 넘긴다. 검사 파일이 Git 을 다시 띄우지 않는다.
   const inventoryChecks = [
     { test: "scripts/repo-checks/runtime-policy.spec.ts", envKey: "RUN_TESTS_POLICY_FILES", args: ["--cached", "--others", "--exclude-standard"] },
+    { test: "scripts/repo-checks/public-names.spec.ts", envKey: "RUN_TESTS_PUBLIC_FILES", args: ["--cached", "--others", "--exclude-standard"] },
     { test: "export-only-skills/korean-check/tests/check-diff.spec.ts", envKey: "RUN_TESTS_MARKDOWN_FILES", args: ["--", "*.md"], allowArchive: true },
   ]
   for (const { test, envKey, args, allowArchive } of inventoryChecks) {

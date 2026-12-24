@@ -2,3 +2,6 @@
 # 테스트가 이 파일에 쓰지 않는다. git config --global 을 부르는 테스트는 자기 임시 파일을 GIT_CONFIG_GLOBAL 로 준다.
 [maintenance]
 	autoDetach = false
+# git 2.47 전에는 maintenance 가 부른 `gc --auto` 가 이 값을 보고 백그라운드로 남는다
+[gc]
+	autoDetach = false

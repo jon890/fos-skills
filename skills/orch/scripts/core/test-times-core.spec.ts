@@ -119,7 +119,7 @@ describe("판단", () => {
       NOW,
     )
     assert.deepEqual(j.total, { medianSec: 1000, reasons: ["total_sec"] })
-    assert.deepEqual(boardLines(j, S), ["test-speed 스킬로 원인을 분류하고 줄인다", "전체 중앙값 1000s (전체 900초 초과)"])
+    assert.deepEqual(boardLines(j, S), ["동작을 바꾸지 않고 줄인다. 전후 시간은 `orch test-times bench` 로 재고, 빼거나 줄인 확인은 PR 에 적는다", "전체 중앙값 1000s (전체 900초 초과)"])
   })
 
   test("4주 전 기록이 5회 있고 지금이 30% 넘게 느리면 느려짐으로 걸린다", () => {
