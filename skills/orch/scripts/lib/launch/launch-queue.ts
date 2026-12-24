@@ -5,7 +5,7 @@
 //   spec 경로는 지시서의 loop none(작은 고침)과 인계 메시지에 넣을 본문을 읽는 데 쓴다. 없을 수 있다.
 //   distributeNote 는 분배 단계가 넘기지 못한 이유(core/distribute.ts 머리 주석의 낱말로 시작)를 적어, 이유가 바뀔 때만 알리는 데 쓴다.
 // 클라우드 칸: cloud 는 클라우드 세션에서 시작해도 되는 요청, cloudPending 은 정리를 기다려 아직 그 확인을 거치지 않은 요청이다.
-//   cloudBlocked 는 클라우드에서도 시작하지 못한 이유, cloudReturned 는 시작에 실패해 맥으로 되돌린 이유다.
+//   cloudBlocked 는 클라우드에서도 시작하지 못한 이유, cloudReturned 는 시작에 실패했거나 다른 맥에 넘겨 맥에서만 띄우는 이유다.
 import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -256,6 +256,22 @@ export async function deferLaunch(repo: string, request: LaunchRequest, reason =
     return { id: row.id, reason: failure.reason }
   })
   return { id: queued.id, reason: waitingReason(repo, queued.reason) }
+}
+
+// 다른 맥에 넘긴 기능의 대기 항목은 클라우드에서 시작하지 않게 한다. 인계가 끝나면 보드 항목이 지워져, 뒤에서는 어느 대기 항목이 그 기능인지 알 수 없다.
+// ids 는 항목과 그것이 흡수한 항목의 id 다. 항목 없이 이슈만 준비한 요청은 issue 로 찾는다
+export async function keepOffCloud(repo: string, feature: { ids: string[]; issue: unknown }): Promise<void> {
+  const same = (row: LaunchWait) =>
+    !row.outcome && (row.cloud || row.cloudPending) && ((row.item !== undefined && feature.ids.includes(row.item)) || (Boolean(row.cloud?.issue) && row.cloud?.issue === feature.issue))
+  if (!launchWaits(repo).some(same)) return
+  await editLaunchWaits(repo, (rows) => {
+    for (const row of rows.filter(same)) {
+      delete row.cloud
+      delete row.cloudPending
+      delete row.cloudBlocked
+      row.cloudReturned = "기다리는 동안 다른 맥에 넘기기로 했다"
+    }
+  })
 }
 
 export async function dropLaunchWait(repo: string, id: string): Promise<boolean> {

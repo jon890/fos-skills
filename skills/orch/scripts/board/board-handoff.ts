@@ -97,13 +97,14 @@ import { github } from "../lib/github/port.ts"
 import { launchBranch } from "../lib/spec/spec.ts"
 import { branchOfPull, readVerification, receiveVerification, unlinkedBranches, withVerificationLock } from "../lib/verification/store.ts"
 import { branchPulls } from "../lib/verification/pulls.ts"
-import { launchWaits } from "../lib/launch/launch-queue.ts"
+import { keepOffCloud, launchWaits } from "../lib/launch/launch-queue.ts"
 import { readLaunch } from "../lib/launch/launched.ts"
 import { git } from "../lib/git.ts"
 import { endByHandoff, openRows, readLedger, recordSend } from "../lib/distribution/handoff-ledger.ts"
 import { isRelaySubject, parseRelay, PULL_SUMMARY } from "../core/relay.ts"
 import { closeRelaysOfHandoff, deliverAnswer, handleRelayMessage, markResend, pullHandoff, takeFollowups } from "../lib/distribution/relay.ts"
 import {
+  activeHandoff,
   activeSend,
   ADDRESS_SUBJECT,
   finished,
@@ -1335,7 +1336,7 @@ export async function main(argv: string[]): Promise<number> {
   try {
     const env = handoffEnv(repo, board)
     const relayOnly = Boolean(values["relay-only"])
-    const code = await locked(lockFile(repo), () => {
+    const act = () => {
       if (returning) return returnHandoff(env, positionals[0], values.run)
       if (preparing) return prepareHandoff(env, positionals[0], values.on, Boolean(values.cancel))
       if (pulling) {
@@ -1349,6 +1350,15 @@ export async function main(argv: string[]): Promise<number> {
         return done.code
       }
       return sending ? sendHandoff(env, positionals[0], values.on!, values.summary).code : syncHandoffs(env, values.run!, { relayOnly })
+    }
+    const code = await locked(lockFile(repo), async () => {
+      const given = positionals.length === 1 ? findItem(env, positionals[0]) : undefined
+      try {
+        return await act()
+      } finally {
+        // 보내다 실패해도 기록이 남았으면 다시 보내므로 넘긴 것으로 본다
+        if (given && activeHandoff(repo, String(given.id), given.issue)) await keepOffCloud(repo, { ids: [String(given.id), ...absorbedIds(given)], issue: given.issue })
+      }
     })
     if (syncing) await runRelayFollowups(env, values.run!, { relayOnly })
     return code

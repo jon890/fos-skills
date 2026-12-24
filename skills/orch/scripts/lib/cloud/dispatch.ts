@@ -79,6 +79,7 @@ function heldBy(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | 
   const hold = handoffHold(repo, { item: row.item, branch: meta.branch })
   if (hold) return `${hold.item} 은 인계 준비 중이다(${hold.handoff})`
   // 인계가 끝나면 보드 항목이 지워져 맡음 확인이 볼 이슈가 없다. 띄우려는 항목이 보드에 있으면 뒤의 맡음 확인이 맡은 쪽을 본다.
+  // 이 맥에서 넘긴 기능은 넘길 때 클라우드 표시를 지운다(keepOffCloud). 여기서는 상대가 가져간 기능처럼 그 명령을 거치지 않은 것을 본다.
   // 되돌아온 기능은 새 id 의 항목으로 오므로 넘긴 기록의 옛 id 로 찾지 않는다
   try {
     if (!row.item || boardItemOf(repo, row.item)) return null

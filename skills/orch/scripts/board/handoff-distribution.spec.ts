@@ -4,8 +4,9 @@ import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { cloudRow } from "../../tests/helpers/cloud-world.ts"
+import { cloudRow, waitRow } from "../../tests/helpers/cloud-world.ts"
 import { editCloudRecords, endCloud } from "../lib/cloud/records.ts"
+import { editLaunchWaits, launchWaits } from "../lib/launch/launch-queue.ts"
 import { readRecords } from "../lib/distribution/handoff-records.ts"
 import { ISSUE } from "../../tests/helpers/claims-data.ts"
 import { asMac, A, B, SUMMARY, type World, world, handoff, send, syncB, syncA, items, issue, box, ok } from "../../tests/helpers/handoff-world.ts"
@@ -56,6 +57,27 @@ describe("분배에 쓰는 인계 확장", () => {
     assert.deepEqual(readRecords(w.a.repo), [])
     await asMac(w, w.a, () => editCloudRecords(w.a.repo, (rows) => endCloud(rows[0], "메인이 끝냈다", 1)))
     ok(await send(w))
+  })
+
+  test("넘긴 기능의 대기 항목은 옛 id 나 이슈로만 이어져 있어도 클라우드에서 시작하지 않게 되고, 거절된 인계는 바꾸지 않는다", async () => {
+    const w = world()
+    const [feature] = items(w.a)
+    writeFileSync(w.a.board, JSON.stringify({ items: [{ ...feature, absorbed: ["old"] }] }))
+    const cloud = (issue: string | null) => ({ cloud: { key: null, issue } })
+    const rows = [
+      waitRow("own", w.a.repo, { item: "feat-a", ...cloud(null) }),
+      waitRow("merged", w.a.repo, { item: "old", ...cloud(null) }),
+      waitRow("issue", w.a.repo, cloud(ISSUE)),
+      waitRow("other", w.a.repo, { item: "x", ...cloud(null) }),
+    ]
+    await asMac(w, w.a, () => editLaunchWaits(w.a.repo, (all) => void all.push(...rows)))
+    const marked = () => asMac(w, w.a, () => launchWaits(w.a.repo).flatMap((row) => (row.cloud ? [row.id] : [])))
+    assert.equal((await handoff(w.a, "feat-a", "--on", B.environment)).status, 1, "요약이 없어 거절된다")
+    assert.deepEqual(await marked(), ["own", "merged", "issue", "other"])
+    ok(await send(w))
+    assert.deepEqual(await marked(), ["other"])
+    const [own] = await asMac(w, w.a, () => launchWaits(w.a.repo))
+    assert.match(own.cloudReturned ?? "", /다른 맥에 넘기기로/)
   })
 
   test("인계 준비 표시는 댓글과 메시지 없이 기록만 남기고, 요약을 붙인 같은 명령이 같은 번호로 이어 보낸다", async () => {
