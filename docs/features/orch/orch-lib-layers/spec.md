@@ -9,7 +9,7 @@ worker 가 한 질문과 보고를 코디네이터가 놓치지 않는다. orch 
 
 - 배경(사용자 2026-11-09): 가장 먼저 줄일 불편은 worker 질문을 코디네이터가 놓쳐, 사용자가 나중에 「질문 확인해 줘」 라고 다시 요청하는 일이다.
 - 배경(Orca 1.4.254 `orca orchestration check --help`, `orca skills get orchestration`): 메일을 읽음 처리하는 감시 스크립트를 쓰면 Orca 가 코디네이터를 깨울 메일이 사라진다. 감시는 `--peek` 만 쓴다. worker 터미널에 직접 입력하지 말고 `send` 를 쓴다.
-- 배경(코드, 2026-11-09): `orch wait`(`skills/orch/scripts/wait/wait-important.ts`)은 `check --ack --wait` 로 메일을 읽음 처리한다. 쉬는 worker 는 터미널 직접 입력(`worker/nudge-worker.ts`)으로 깨우고, 사용자 결정 알림도 코디네이터 터미널에 직접 입력한다(`handlers/decision-pending.ts`).
+- 배경(코드, 2026-11-09): `orch wait`(`skills/orch/scripts/wait/wait-important.ts`)은 그때 `check --ack --wait` 로 메일을 읽음 처리했다. 쉬는 worker 는 터미널 직접 입력(`worker/nudge-worker.ts`)으로 깨웠고, 사용자 결정 알림도 코디네이터 터미널에 직접 입력했다(`handlers/decision-pending.ts`). 지금 `orch wait` 은 메일을 읽지 않고 없어졌다는 한 줄 안내만 낸 뒤 실패한다(REQ8).
 - 배경(실측 2026-11-09, `.omc/previews/orca-measure-20261109.md`): `send` 는 쉬는 worker 와 일을 마친 worker 를 모두 깨운다. 마친 worker 에게 보내면 새 Task 가 생기고 같은 터미널이 이어 일한다. 가이드 방식의 `ask`(보내고 턴을 끝냄)는 답이 오면 worker 가 한 턴만 더 돈다.
 - 배경(크기, 2026-11-09): `loop/orch-loop.ts` 3021줄, `cleanup/cleanup-sweep.ts` 2072줄, `queue/merge_queue.ts` 1750줄, `wait/wait-important.ts` 1173줄, `scripts/lib/` 파일 68개. lib 파일 가운데 바깥 프로그램이나 파일을 직접 부르지 않는 것은 14개다.
 - 출처: [orch-cli 스펙](../orch-cli/spec.md) DECISION9 가 이 정리를 뒤 기능으로 미뤘다.
