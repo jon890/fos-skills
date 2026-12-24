@@ -254,11 +254,15 @@ const FOLDER_HEAD = /(?:^|\s)(?:폴더|디렉터리|디렉토리|패키지|경�
 const EXAMPLE_HEAD = /예$|예시|검사|테스트|설정|근거|규칙|문서|이름|자리|둘 곳|막는|example|test|check|config/i
 const RULE_HEAD = /규칙|금지|^rules?$/i
 const NEW_FILE_HEAD = /새로|새 파일|더하|더할|추가|만드|만들|바꾸|바꿀|고칠|^(?:new|add)\b/i
-const PLACE_HEAD = /둘 곳|둘 자리|위치|location/i
-const REASON_HEAD = /이유|근거|검사|규칙|reason|why|enforced/i
+const PLACE_HEAD = /둘 곳|둘 자리/
+// 정한 자리일 수도, 지금 있는 자리일 수도 있다. 첫 머리가 서비스나 클래스면 지금 있는 자리로 본다
+const LOCATION_HEAD = /위치|location/i
+const REASON_HEAD = /^(?:규칙|(?:\S+ )?(?:이유|근거|검사)|reason|why|enforced by)$/i
 const RELATION_HEAD = /부르|부를|호출|의존|참조|쓰는|import|from|caller|depend/i
 // 이 머리가 있으면 의존 방향이나 새 파일의 자리를 적은 표로 보지 않는다
 const ROLE_HEAD = /역할|책임|설명|용도|담당|하는 일|what it does|\brole|responsib|purpose|description/i
+// 새 파일의 자리에도 설명은 붙는다. 이 머리가 있으면 자리를 적었어도 역할 표다
+const DUTY_HEAD = /역할|책임|용도|담당|하는 일|what it does|\brole|responsib|purpose/i
 const FOLDER_PATH = /^[\w.@<>*$~-]+(?:\/[\w.@<>*$~-]+)+$/
 
 const PASCAL = /^(?=.*[a-z])[A-Z][A-Za-z0-9]*$/
@@ -288,7 +292,7 @@ const TREE_LANGS = new Set(["", "text", "txt", "plaintext", "tree"])
 // 옮기거나 이름을 바꾸면 안 되는 파일은 목록으로 적고 이유를 붙인다. 파일의 역할이 아니다.
 // `옛 주문을 옮긴다` 같은 역할까지 받지 않게 하지 말라는 말만 받는다
 const KEPT_FILE =
-  /옮기(?:지|면)|옮길 수 없|이동하(?:지|면 안)|옮겨(?:서는|선) 안|바꾸(?:지|면 안)|바꿔(?:서는|선) 안|바꿀 수 없는 파일|(?:이름|경로)[을를] 바꿀 수 없|이름을 (?:그대로|유지)|이 이름을 찾|지우(?:지|면 안)|(?:not|never|don't|cannot)\b[^.]*\b(?:move|rename|delete)/i
+  /옮기(?:지|면)|옮길 수 없|이동하(?:지|면 안)|옮겨(?:서는|선) 안|바꾸(?:지|면 안)|바꿔(?:서는|선) 안|바꿀 수 없는 파일|(?:이름|경로|자리|위치)[^.]*바꿀 수 없(?!게)|이름을 (?:그대로|유지)|이 이름을 찾|지우(?:지|면 안)|(?:not|never|don't|cannot)\b[^.]*\b(?:move|rename|delete)/i
 const LIST_ENTRY = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/
 const ARROW = /->|=>|[→⇒↓⬇▼]/
 
@@ -306,8 +310,9 @@ function fileFinder(table: Row[], section: Section, isFolder: IsDir): (row: Row)
   const others = heads.slice(1)
   const relates = (name: string) => RELATION_HEAD.test(name)
   const relation = relates(head) || (isDependency(section) ? !role || others.some(relates) : others.some(relates) && others.every((name) => relates(name) || REASON_HEAD.test(name)))
-  const placed = heads.some((name) => PLACE_HEAD.test(name))
-  const newFile = NEW_FILE_HEAD.test(head) || (isNewPlace(section) && (!role || placed))
+  const byKind = KIND_HEAD.test(head) || CLASS_HEAD.test(head)
+  const placed = heads.some((name) => PLACE_HEAD.test(name) || (!byKind && LOCATION_HEAD.test(name)))
+  const newFile = NEW_FILE_HEAD.test(head) || (isNewPlace(section) && (!role || (placed && !heads.some((name) => DUTY_HEAD.test(name)))))
   const place = newFile || (!role && placed)
   const mixed = table.some((row) => classIn(row.cells[0] ?? "", isClass) !== null)
   const firstClass = CLASS_HEAD.test(head) ? isPascal : mixed ? isClassLike : isClass

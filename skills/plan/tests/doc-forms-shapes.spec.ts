@@ -120,6 +120,8 @@ describe("구조 문서의 파일과 클래스 표", () => {
       ["파일 칸에 코드로 가는 링크를 적었다", table("역할 | 파일", "주문 처리 | [주문](../src/order.ts)")],
       ["첫 칸의 글에 빗금이 있다", table("역할 | 구현 파일", "주문 생성/취소 | `order.ts`")],
       ["파일 옆에 둘 곳을 더했다", table("기능 | 파일 | 둘 곳", "주문 | `order.ts` | `src/order/`")],
+      ["서비스 표에 위치를 더했다", table("서비스 | 기능 | 위치", "OrderService | 주문 생성 | `src/order/`")],
+      ["서비스 표에 업무 규칙과 의존을 더했다", table("서비스 | 업무 규칙 | 의존", "OrderService | 재고가 없으면 거절한다 | PaymentClient")],
       ["용도 표에 의존을 더했다", table("서비스 | 용도 | 의존", "`OrderService` | 주문을 만든다 | `PaymentClient`")],
       ["기능 표에 호출하는 곳을 더했다", table("서비스 | 기능 | 호출하는 곳", "`OrderService` | 주문 생성 | `OrderController`")],
       ["영어 역할 표에 의존을 더했다", table("Service | What it does | Depends on", "`OrderService` | Creates orders | `PaymentClient`")],
@@ -174,6 +176,12 @@ describe("구조 문서의 파일과 클래스 표", () => {
 
   test("막는다: 필수 절에 둔 클래스 역할 표", () => {
     for (const title of ["의존 방향", "새 파일을 둘 자리"]) assert.deepEqual(structureCodes(inSection(title, table("서비스 | 역할", "OrderService | 주문"))), ["FORM_FILE"], title)
+    for (const extra of [
+      table("서비스 | 역할 | 위치", "OrderService | 주문을 만든다 | `src/order/`"),
+      table("서비스 | 설명 | 위치", "OrderService | 주문을 만든다 | `src/order/`"),
+      table("역할 | 파일 | 위치", "주문 처리 | `order.ts` | `src/order/`"),
+    ])
+      assert.deepEqual(structureCodes(inSection("새 파일을 둘 자리", extra)), ["FORM_FILE"], extra)
   })
 
   test("통과한다: 이름 규칙 표의 예시", () => {
@@ -195,7 +203,7 @@ describe("구조 문서의 파일 목록과 코드 블록", () => {
       ["콜론을 붙여 쓰거나 괄호를 더한 목록", "- order.ts:주문을 만든다\n- `pay.ts` (결제): 결제한다"],
       ["역할에 이름과 옮긴다는 말이 있다", "- `order.ts`: 주문자 이름을 검증한다\n- `migrate.ts`: 옛 주문을 새 표로 옮긴다"],
       ["역할에 이름을 찾는다는 말이 있다", "- `user.ts`: 회원 이름을 찾아 준다"],
-      ["역할에 바꿀 수 없다는 말이 있다", "- `pay.ts`: 결제한 주문을 바꿀 수 없게 막는다"],
+      ["역할에 바꿀 수 없다는 말이 있다", "- `pay.ts`: 결제한 주문을 바꿀 수 없게 막는다\n- `user.ts`: 회원 이름을 바꿀 수 없게 막는다"],
       ["가지 없이 파일을 늘어놓은 코드 블록", block("", "OrderService.java   주문", "PayService.java     결제")],
       ["폴더 경로와 함께 늘어놓은 코드 블록", block("text", "src/order/order.ts", "src/pay/pay.ts  # 결제")],
       ["언어를 적은 폴더 그림", block("bash", "src", "├── order.ts", "└── pay.ts")],
@@ -208,6 +216,8 @@ describe("구조 문서의 파일 목록과 코드 블록", () => {
       ["옮겨서는 안 되는 파일", "다른 자리로 옮겨서는 안 되는 파일이다.\n\n- `src/main.ts`: 배포 설정이 이 경로를 가리킨다"],
       ["이름을 바꿀 수 없는 파일", "도구가 이름을 보고 찾으므로 바꿀 수 없는 파일이다.\n\n- `src/main.ts`: 배포 설정이 이 경로를 가리킨다"],
       ["항목에 적은 이름의 이유", "- `src/main.ts`: 배포 설정이 가리키므로 옮겨서는 안 된다\n- `next.config.js`: Next.js 가 이 이름을 찾는다"],
+      ["항목에 적은 바꿀 수 없는 이유", "- `src/main.ts`: 배포 설정이 가리키므로 위치를 바꿀 수 없다\n- `next.config.js`: Next.js 가 찾는 이름이라 바꿀 수 없다"],
+      ["자리를 바꿀 수 없는 파일", "아래 파일은 자리를 바꿀 수 없다.\n\n- `src/main.ts`: 배포 설정이 이 경로를 가리킨다"],
       ["파일 안의 키를 콜론으로 적은 규칙", "- `package.json:exports` 에 적은 경로만 밖에서 쓴다\n- `turbo.json:pipeline` 순서를 따른다"],
       ["영어로 적은 옮기면 안 되는 파일", "Do not move or rename these files.\n\n- `src/main.ts`: the deploy script reads this path"],
       ["파일을 다룬 규칙 문장", "- `src/main.ts` 는 조립만 한다.\n- **의존**: `package.json` 에 정확한 버전으로 둔다"],
