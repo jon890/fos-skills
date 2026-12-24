@@ -3,7 +3,7 @@
 //
 // 지문(referenceStamp): 번들 버전과, 기본값과 설명을 정하는 파일(scripts/core/*.ts, lib/setup/config-reference.ts)의 이름, 크기, 수정 시각을 묶은 해시.
 //   설치본은 버전마다 폴더가 따로라 지문이 고정되고, 체크아웃은 파일을 고치면 지문이 바뀐다.
-// 파일 머리의 표지 줄(`// orch-config-reference stamp=<지문> version=<버전>`)로 판정한다.
+// 파일 첫 줄의 표지(형식은 config-reference-file.schema.ts)로 판정한다.
 //   ours     표지가 있다. 지문이 같으면 다시 쓰지 않는다
 //   foreign  같은 이름의 파일에 표지가 없다. 사용자가 쓴 파일로 보고 보존한다
 //   missing  파일이 없다
@@ -17,13 +17,12 @@ import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { parseMark, REFERENCE_MARK } from "./config-reference-file.schema.ts"
 import { parseHeld, type Held } from "./config-reference.schema.ts"
 import { mainCheckout } from "./git.ts"
 import { NAMES, orchDir } from "./paths.ts"
 import { stateFile } from "./state-layout.ts"
 
-export const REFERENCE_MARK = "orch-config-reference"
-const MARK_LINE = new RegExp(`^// ${REFERENCE_MARK} stamp=(\\S+)`)
 export const RETRY_MS = 10 * 60_000
 
 function pluginVersion(bundle: string): string {
@@ -77,8 +76,8 @@ export function readStamp(file: string): { kind: "missing" } | { kind: "foreign"
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" }
     throw e
   }
-  const match = MARK_LINE.exec(head.split("\n")[0])
-  return match ? { kind: "ours", stamp: match[1] } : { kind: "foreign" }
+  const stamp = parseMark(head)
+  return stamp === null ? { kind: "foreign" } : { kind: "ours", stamp }
 }
 
 export function stampLine(stamp: { stamp: string; version: string }): string {

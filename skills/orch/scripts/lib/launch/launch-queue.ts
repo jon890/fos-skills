@@ -44,6 +44,7 @@ import { limitWaiting, retryWaiting } from "./launch-retry.ts"
 import type { LaunchRequest, LaunchWait as WaitRow } from "./launch-wait-row.ts"
 import { allLaunches } from "./launched.ts"
 import type { Launch } from "./launched-workers.schema.ts"
+import { parseStarts, type Start } from "./open-pr-starts.schema.ts"
 import { loopStatus } from "../coordinator/loop.ts"
 import { reviewPrOfSpec, verifySpecOf } from "../review/review.ts"
 import { reserveWorker, type WorkerLease } from "../machine/machine-capacity.ts"
@@ -394,7 +395,6 @@ export async function openPrGate(repo: string, known?: OpenPrs | null): Promise<
 }
 
 // 상한을 본 띄우기가 자리를 받은 때부터 띄운 기록을 남길 때까지의 표시. 프로세스가 끝나면 세지 않는다
-type Start = { branch: string; pid: number; identity: string }
 const startsFile = (repo: string): string => join(pathOf("queue", repo), "open-pr-starts.json")
 
 function activeStarts(repo: string): Start[] {
@@ -404,8 +404,7 @@ function activeStarts(repo: string): Start[] {
   } catch {
     return []
   }
-  const valid = (row: unknown): row is Start => isObject(row) && typeof row.branch === "string" && typeof row.pid === "number" && typeof row.identity === "string"
-  return (Array.isArray(rows) ? rows : []).filter(valid).filter((row) => sameIdentity(row.identity, identity(row.pid)))
+  return parseStarts(rows).filter((row) => sameIdentity(row.identity, identity(row.pid)))
 }
 
 // 대기 목록 잠금 안에서만 부른다

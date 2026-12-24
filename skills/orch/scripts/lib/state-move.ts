@@ -4,12 +4,11 @@
 // 부르는 곳은 셋이다. 상주 루프의 틱(loop/state-move-tick.ts), 되돌리는 명령(paths/state-layout-command.ts),
 //   죽은 옮기기를 만난 상태 구간(lib/state-layout.ts 의 enter). 옮겨도 되는지의 조건은 lib/layout/move-check.ts 가 본다.
 //
-// 파일(모두 <orch 루트>/store-gate/ 아래):
-//   mover.lock   옮기는 프로세스의 잠금(lib/owner-lock.ts). 내용은 `<pid> <프로세스 시작 epoch ms>-<무작위>` 다
-//   move.json    진행 기록(MoveRecord). 이 파일이 있는 동안 다른 프로세스는 상태 구간을 열지 못한다
-//   last.json    마지막 결과와, 옮기지 못하고 있는 이유(LastFile)
-//   hold.json    되돌린 시각과 이유. 있으면 자동으로 옮기지 않는다
-//   last.json, hold.json 도 mover.lock 을 쥐고 쓴다.
+// 파일(모두 <orch 루트>/store-gate/ 아래). 형식은 옆의 schema 파일이 정의한다:
+//   mover.lock   옮기는 프로세스의 잠금(state-mover-lock.schema.ts)
+//   move.json    진행 기록(state-move.schema.ts)
+//   last.json    마지막 결과와, 옮기지 못하고 있는 이유(state-move-last.schema.ts)
+//   hold.json    되돌린 시각과 이유(state-move-hold.schema.ts)
 //
 // 옮기는 차례. 모두 같은 파일시스템의 이름 바꾸기다:
 //   진행 기록을 쓰고 열려 있던 구간이 끝나기를 기다린다 → 조건을 다시 본다 → 이름마다 파일 수, 크기, 줄 수를 진행 기록에 적는다
@@ -26,54 +25,15 @@
 import { randomUUID } from "node:crypto"
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
-import { isObject } from "../core/json.ts"
 import { realPath } from "./fs.ts"
 import { peek, reclaimDead, release, tryTake } from "./owner-lock.ts"
 import { alive, sameProcess } from "./process.ts"
 import { folderOf, isWholeFolder, MARKER_TEXT, UNKNOWN, type Layout } from "./state-folders.ts"
+import { parseHold, type Hold } from "./state-move-hold.schema.ts"
+import { parseLast, type LastFile, type MoveResult } from "./state-move-last.schema.ts"
+import { parseMove, type Count, type Entry, type MoveRecord } from "./state-move.schema.ts"
 
-// 이름 하나. old 는 state 아래, new 는 store 아래의 자리다. removed 면 옮기지 않고 휴지통으로 보낸다
-type Entry = { old: string; new: string; removed?: boolean } & Count
-// 로그 경로를 고치는 두 기록은 크기 대신 JSON 의 값 개수(values)를 비교한다. 줄 수는 records/ 의 .jsonl 만 센다
-type Count = { files: number; bytes?: number; lines?: number; values?: number }
-type MoveRecord = {
-  version: 1
-  direction: Layout
-  started_at: string
-  // 되돌리는 이유. 사람이 부른 되돌리기면 null
-  reason: string | null
-  trash: string
-  // 센 뒤에만 있다. 없으면 아직 아무것도 옮기지 않았다
-  entries?: Entry[]
-  // 옮기는 동안 옛 버전이 다시 만든 파일. 비교에서 뺀다
-  late: string[]
-  diff: string[]
-  // 되돌린 뒤 비교를 마쳤다
-  compared?: boolean
-}
-
-export type MoveOutcome = "moved" | "reverted" | "rolled-back"
-export type MoveResult = {
-  at: string
-  // rolled-back 은 옮기다가 스스로 되돌린 것이다
-  outcome: MoveOutcome
-  reason: string | null
-  ms: number
-  files: number
-  bytes: number
-  // records/ 의 줄 수
-  lines: number
-  removed: string[]
-  trash: string
-  unknown: string[]
-  late: string[]
-  diff: string[]
-  // 상주 루프가 알렸다
-  notified: boolean
-}
-// 옮기지 못하고 있는 이유와 처음 못 옮긴 시각, 마지막으로 알린 날짜(KST 가 아니라 이 맥의 날짜)
-export type Pending = { since: string; reason: string; notified_on: string | null }
-export type LastFile = { result?: MoveResult; pending?: Pending }
+export type { LastFile, MoveOutcome, MoveResult, Pending } from "./state-move-last.schema.ts"
 export type MoveAnswer = { kind: "done"; result: MoveResult } | { kind: "deferred"; reason: string }
 
 export type MoveOptions = {
@@ -145,26 +105,19 @@ function writeRecord(at: Places, record: MoveRecord): void {
   step("진행 기록", () => put(at, at.move, `${JSON.stringify(record)}\n`))
 }
 
-function readObject(file: string): Record<string, unknown> | null {
+// 없거나 깨진 파일은 null 이다
+function readJson(file: string): unknown {
   try {
-    const value: unknown = JSON.parse(readFileSync(file, "utf8"))
-    return isObject(value) ? value : null
+    return JSON.parse(readFileSync(file, "utf8"))
   } catch {
     return null
   }
 }
 
-function readRecord(at: Places): MoveRecord | null {
-  const value = readObject(at.move)
-  if (value?.version !== 1 || (value.direction !== "old" && value.direction !== "new")) return null
-  return value as unknown as MoveRecord
-}
-
-export const readLast = (root: string): LastFile => (readObject(placesOf(root).last) ?? {}) as LastFile
-export const readHold = (root: string): { at: string; reason: string | null } | null => {
+export const readLast = (root: string): LastFile => parseLast(readJson(placesOf(root).last))
+export const readHold = (root: string): Hold | null => {
   const file = placesOf(root).hold
-  // 내용을 읽지 못해도 있으면 옮기지 않는다
-  return existsSync(file) ? ((readObject(file) ?? { at: "", reason: null }) as { at: string; reason: string | null }) : null
+  return existsSync(file) ? parseHold(readJson(file)) : null
 }
 
 // mover.lock 을 쥔 프로세스가 살아 있는지. 시작 시각도 비교한다. 맥이 다시 켜져 다른 프로세스가 그 pid 를 물려받으면 아무도 이어 하지 못한다
@@ -504,7 +457,7 @@ function carryOn(at: Places, record: MoveRecord): MoveResult {
 // 진행 기록을 보고 남은 일을 끝낸다. 시작 전에 죽었으면 진행 기록만 지우고 null 이다. mover.lock 을 쥐고 부른다
 function resume(at: Places): MoveResult | null {
   if (!existsSync(at.move)) return null
-  const record = readRecord(at)
+  const record = parseMove(readJson(at.move))
   if (kindOf(at.stateMoving) !== null || kindOf(at.storeMoving) !== null) {
     if (!record?.entries) throw new Error("진행 기록을 읽지 못했다. state.moving, store.moving 과 store-gate/move.json 을 사람이 확인한다")
     return carryOn(at, record)

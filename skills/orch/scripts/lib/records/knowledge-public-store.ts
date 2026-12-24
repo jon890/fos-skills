@@ -1,75 +1,29 @@
 // 받는 fos-skills 의 공개 지식 처리 기록(<orch 루트>/data/knowledge-public-repo/store.json)을 잠금 안에서 읽고 쓴다.
 // 근거는 docs/features/knowledge/knowledge-public-repo/design.md 의 「저장하는 데이터」 와 「실패와 일관성」 이다.
 //
-// 열쇠:
-//   후보    <출처 저장소>\0<후보 id>      같은 출처의 같은 후보는 앞 처리를 이어 쓴다(스펙 DECISION15). 내용이 다르면 충돌이다
-//   묶음    <출처 저장소>\0<최초 묶음 id>  묶음 하나에 브랜치와 PR 하나를 둔다(스펙 DECISION9)
-//   요청    받은 요청 번호                후보별 결과와 회신 여부
-// 종결한 후보와 결과는 아침 묶음 정리와 상관없이 지우지 않는다. 다른 날 같은 후보가 다시 와도 그 결과로 답한다.
+// 파일의 형식은 knowledge-public-store.schema.ts 가 정의한다.
 // 쓰기는 같은 폴더의 store.json.lock 잠금 안에서 임시 파일 뒤 rename 이다. 원격 호출은 잠금 밖에서 하고 결과를 쓸 때 rev 를 다시 대조한다.
 
 import { mkdirSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { withFileLock } from "../../../../../modules/file-lock.ts"
-import { isObject } from "../../core/json.ts"
-import { candidateHash, type CandidateResult, type Payload, type PayloadCandidate, type ReviewNote } from "../../core/knowledge-public.ts"
+import { candidateHash, type CandidateResult, type Payload, type PayloadCandidate } from "../../core/knowledge-public.ts"
 import { publicDataDir } from "./knowledge-public-read.ts"
+import { emptyStore, parsePublicStore, type Draft, type PublicStore, type StoredBundle, type StoredRequest } from "./knowledge-public-store.schema.ts"
 
-export type StoredCandidate = { source: string; id: string; hash: string; bundle: string; request: number; result: CandidateResult | null }
-export type DraftFile = { path: string; text: string }
-// 주제 하나의 대조 결과. change 는 게시할 새 본문, existing 은 이미 반영, wait 는 같은 주제의 열린 PR 을 기다린다
-export type TopicPlan = { key: string; topic: string; path: string; candidates: string[]; action: "change" | "existing" | "wait"; note: string }
-export type Draft = {
-  version: number
-  hash: string
-  baseCommit: string
-  topics: TopicPlan[]
-  files: DraftFile[]
-  title: string
-  body: string
-  review: ReviewNote | null
-  card: { id: string; version: number; previewSha: string } | null
-}
-export type PublishState = "reserved" | "ready" | "pushed" | "open" | "merged" | "closed"
-// wantBase 는 머지 큐가 기준 브랜치 합치기를 청한 표시다. 게시 모듈이 같은 PR 에서 합친다(queue/steps/update.ts)
-// candidates 는 원격 브랜치에 올린 버전이 바꾸는 주제의 후보 id 다. PR 이 머지되거나 닫히면 이 후보만 닫는다.
-// next 는 다시 승인했지만 아직 push 하지 않은 버전의 후보 id 다. push 가 끝나면 candidates 로 옮긴다
-export type Publish = {
-  version: number
-  hash: string
-  branch: string
-  baseCommit: string
-  commit: string | null
-  pr: number | null
-  url: string | null
-  state: PublishState
-  mergeCommit: string | null
-  wantBase?: boolean
-  candidates?: string[]
-  next?: string[]
-}
-// overrides 는 확인 담당자가 고친 본문(경로마다)이다. 원고를 다시 만들어도 그 본문을 쓴다
-export type StoredBundle = {
-  key: string
-  source: string
-  run: string
-  bundle: string
-  requests: number[]
-  candidates: PayloadCandidate[]
-  draft: Draft | null
-  publish: Publish | null
-  rev: number
-  overrides?: Record<string, string>
-  // 게시 회차. PR 이 끝났는데 열린 후보가 남으면 다음 회차가 새 브랜치로 다시 게시한다
-  round?: number
-}
-export type StoredRequest = { number: number; bundle: string; candidates: string[]; results: Record<string, CandidateResult>; replied: boolean }
-export type PublicStore = { version: 1; candidates: Record<string, StoredCandidate>; bundles: Record<string, StoredBundle>; requests: Record<string, StoredRequest> }
-
-export function emptyStore(): PublicStore {
-  return { version: 1, candidates: {}, bundles: {}, requests: {} }
-}
+export {
+  emptyStore,
+  type Draft,
+  type DraftFile,
+  type Publish,
+  type PublishState,
+  type PublicStore,
+  type StoredBundle,
+  type StoredCandidate,
+  type StoredRequest,
+  type TopicPlan,
+} from "./knowledge-public-store.schema.ts"
 
 export function storeFile(repo: string): string {
   return join(publicDataDir(repo), "store.json")
@@ -88,9 +42,9 @@ export function readStore(repo: string): PublicStore {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return emptyStore()
     throw e
   }
-  const body = JSON.parse(text) as unknown
-  if (!isObject(body) || body.version !== 1 || !isObject(body.candidates) || !isObject(body.bundles) || !isObject(body.requests)) throw new Error(`${file}: 공개 처리 기록 꼴이 다르다`)
-  return body as unknown as PublicStore
+  const store = parsePublicStore(JSON.parse(text))
+  if (!store) throw new Error(`${file}: 공개 처리 기록 꼴이 다르다`)
+  return store
 }
 
 function writeStore(repo: string, store: PublicStore): void {

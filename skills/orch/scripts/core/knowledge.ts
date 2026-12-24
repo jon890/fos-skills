@@ -1,63 +1,21 @@
-// 지식 후보 파일(<orch 루트>/knowledge/<id>.md)의 꼴과 규칙. 파일을 열지 않는 순수 함수다.
+// 지식 후보 파일(<orch 루트>/knowledge/<id>.md)의 규칙. 파일을 열지 않는 순수 함수다. 파일의 형식은 knowledge.schema.ts 가 정의한다.
 // 자리와 명령은 lib/records/knowledge.ts 와 knowledge/knowledge-candidates.ts, 상태의 뜻은 knowledge/knowledge-candidates.ts, 적는 기준은 lib/help/knowledge.ts 의 도움말이 소유한다.
 // 근거는 docs/features/knowledge/knowledge-candidates/design.md 의 「후보 파일」 이다.
 //
-// 파일 꼴:
-//     첫 줄이 `---` 이고 다음 `---` 줄까지가 머리다. 머리의 한 줄은 `<칸>: <값>` 이고 칸은 FIELDS 다.
-//     모르는 칸은 읽지 않고 고칠 때도 그대로 둔다(공부 후보와 같다).
-//     머리 뒤 본문은 사실 줄 목록이다. 한 줄이 `- <적은 날> <사실> | 출처: <출처 또는 없음> | 적은 곳: <적은 곳>` 이다.
-//     메모는 `  - 메모: <글>` 들여쓴 줄로 남긴다.
-//
-// 파일 이름:
-//     `<적은 날>-<층과 정규화한 주제의 sha256 앞 8자>.md` 이고 확장자를 뗀 것이 id 다. 같은 이름이 있으면 `-2`, `-3` 을 붙인다.
-//     같은 후보 판정은 파일 이름이 아니라 머리 칸(sameKey)으로 한다.
-//
-// 상태 칸:
-//     첫 낱말이 상태다. `보류`, `후보`, `보냄: R<번호> <날짜>`, `보냄: 직접 <날짜>`, `넘김: <PR 주소>`, `뺌: <이유>`.
-//     어느 것도 아니면 상태를 모르는 파일이라 같은 후보 판정과 열린 후보에 들지 않는다.
-//     뺀 이유가 같은지는 dropReasonOf 와 repeatedDropReason 이 본다. 주제와 같이 빈칸, 대소문자, 한글 정규화만 맞춘다.
+// 같은 후보 판정은 파일 이름이 아니라 머리 칸(sameKey)으로 한다.
+// 뺀 이유가 같은지는 dropReasonOf 와 repeatedDropReason 이 본다. 주제와 같이 빈칸, 대소문자, 한글 정규화만 맞춘다.
 
 import { createHash } from "node:crypto"
 import { PUBLIC_LAYER } from "./knowledge-public.ts"
+import { FIELDS, KINDS, NO_SOURCE, SEPARATOR, statusOf, type Candidate, type Fact, type Field, type Kind, type Status } from "./knowledge.schema.ts"
 import { normTopic } from "./topic.ts"
 
-export const FIELDS = ["종류", "층", "주제", "상태", "적은 날", "겹침", "원본 문서", "고칠 쪽", "이전"] as const
-export type Field = (typeof FIELDS)[number]
-
-export const KINDS = ["새 사실", "기존 쪽 고침", "저장소 문서"] as const
-export type Kind = (typeof KINDS)[number]
-
-export const STATUSES = ["보류", "후보", "보냄", "넘김", "뺌"] as const
-export type Status = (typeof STATUSES)[number]
+export { FIELDS, KINDS, NO_SOURCE, parse, SEPARATOR, STATUSES, statusOf, type Candidate, type Fact, type Field, type Kind, type Status } from "./knowledge.schema.ts"
 
 // 아직 닫히지 않은 후보. list --open 이 낸다
 export const OPEN: ReadonlySet<Status> = new Set<Status>(["보류", "후보", "보냄"])
 // 같은 주제의 사실을 더할 수 있는 후보. 보낸 파일에 더하면 보내지 않은 사실이 회신과 함께 닫힌다(설계 DECISION2)
 export const MERGEABLE: ReadonlySet<Status> = new Set<Status>(["보류", "후보"])
-
-// 사실 줄의 구분자. 입력 칸에 있으면 줄을 다시 나눌 수 없어 받지 않는다
-export const SEPARATOR = " | "
-export const NO_SOURCE = "없음"
-
-export type Candidate = {
-  id: string
-  lines: string[]
-  // 머리 칸의 줄 번호(0부터). 없는 칸은 빠진다
-  at: Partial<Record<Field, number>>
-  values: Partial<Record<Field, string>>
-  // 머리를 닫는 `---` 의 줄 번호
-  end: number
-  status: Status | null
-}
-
-export type Fact = { date: string; fact: string; source: string; from: string }
-
-export function statusOf(value: string): Status | null {
-  for (const status of STATUSES) {
-    if (value === status || new RegExp(`^${status}(?=[\\s:：])`).test(value)) return status
-  }
-  return null
-}
 
 // `뺌: <이유>` 에서 이유만 꺼낸다. 뺌이 아니면 빈 문자열이다
 export function dropReasonOf(value: string): string {
@@ -88,25 +46,6 @@ export function dropRepeatSlug(note: string): string {
 export function kindOf(candidate: Candidate): Kind | null {
   const kind = candidate.values["종류"] ?? ""
   return (KINDS as readonly string[]).includes(kind) ? (kind as Kind) : null
-}
-
-// 머리가 없으면 null 이다
-export function parse(text: string, id: string): Candidate | null {
-  const lines = text.split(/\r?\n/)
-  if (lines[0]?.trim() !== "---") return null
-  const end = lines.findIndex((line, i) => i > 0 && line.trim() === "---")
-  if (end < 0) return null
-  const at: Partial<Record<Field, number>> = {}
-  const values: Partial<Record<Field, string>> = {}
-  for (let i = 1; i < end; i++) {
-    const m = /^([^:]+):(.*)$/.exec(lines[i])
-    if (!m) continue
-    const key = m[1].trim() as Field
-    if (!(FIELDS as readonly string[]).includes(key) || key in at) continue
-    at[key] = i
-    values[key] = m[2].trim()
-  }
-  return { id, lines, at, values, end, status: statusOf(values["상태"] ?? "") }
 }
 
 export function factLine(fact: Fact): string {
