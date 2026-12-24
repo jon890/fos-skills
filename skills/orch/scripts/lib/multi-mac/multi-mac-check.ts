@@ -77,12 +77,17 @@ function firstOrca(pathValue: string): string | null {
 }
 
 export function hooksRegistered(file = HOOKS_JSON, rules: readonly { file: string }[] = BASH_RULES): string | null {
-  let data: { hooks?: Record<string, Array<{ matcher?: string; hooks?: Array<{ command?: string }> }>> }
   try {
-    data = JSON.parse(readFileSync(file, "utf8"))
+    return missingHook(JSON.parse(readFileSync(file, "utf8")), rules)
   } catch (e) {
     return `hooks.json 을 읽지 못했다: ${(e as Error).message}`
   }
+}
+
+type Hooks = { hooks?: Record<string, Array<{ matcher?: string; hooks?: Array<{ command?: string }> }>> }
+
+// 빠진 훅. 모두 있으면 null. 모양이 틀린 파일이면 던진다
+function missingHook(data: Hooks, rules: readonly { file: string }[]): string | null {
   const has = (event: string, file: string, matcher?: string) =>
     (data.hooks?.[event] ?? []).some((g) => (matcher === undefined || g.matcher === matcher) && (g.hooks ?? []).some((h) => h.command?.includes(file)))
   // 0.630.0 까지의 hooks.json 은 규칙을 직접 등록했다. 그 뒤로는 진입점이 규칙 목록에서 골라 부른다

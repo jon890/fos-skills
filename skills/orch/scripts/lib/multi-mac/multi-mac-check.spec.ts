@@ -100,7 +100,7 @@ describe("두 맥 경계 설치 점검", () => {
 
   test("hooks.json 이 비었거나 깨졌으면 점검을 멈추지 않고 읽지 못했다고 알린다", () => {
     const file = join(fx.root, "broken-hooks.json")
-    for (const text of ["", '{"hooks": {']) {
+    for (const text of ["", '{"hooks": {', "null", '{"hooks": {"PreToolUse": {}}}', '{"hooks": {"PreToolUse": [null]}}']) {
       writeFileSync(file, text)
       assert.match(hooksRegistered(file) ?? "", /^hooks\.json 을 읽지 못했다: /)
     }
