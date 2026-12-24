@@ -81,6 +81,7 @@
 //   GATE-PENDING <PR>
 //     <이유>        전체 대기나 봇 리뷰 대기 한도에 도달했거나 GitHub 연결 실패 또는 API 한도 초과가 발생했다.
 //                 같은 명령을 전경으로 다시 실행한다. 전체 한도에서 멈췄다면 같은 HEAD 의 대기를 이어 간다.
+// --help, -h 는 인자 어디에 있든 도움말만 내고 0 으로 끝난다. 옵션의 값 자리도 같다(orch queue merge 와 같은 규칙).
 // 종료 코드: 0 통과 또는 머지 완료, 1 걸림(조회 실패 포함), 2 사용법 오류(설정 파일 오류 포함), 3 대기 중(GATE-PENDING)
 // PR 을 열거나 고쳐 push 한 턴에서 --wait 로 검사한다. GATE-OK 뒤 orch worker report --ready 로 알린다.
 // HOLD 가 있으면 이유를 --body 로 덧붙인다. GATE-FAIL 이면 출력된 조건을 해결한 뒤 다시 검사한다. GATE-PENDING 이면 다시 기다린다.
@@ -387,7 +388,7 @@ export function main(argv: string[], runner?: typeof run): Promise<number> {
 
 async function mainImpl(argv: string[]): Promise<number> {
   const stepContext: StepContext = { script: SCRIPT, here: dirname(SCRIPT), sleepScale: 1 }
-  if (argv[0] === "--help" || argv[0] === "-h") {
+  if (argv.some((arg) => arg === "--help" || arg === "-h")) {
     print([renderHelp(GATE)])
     return 0
   }

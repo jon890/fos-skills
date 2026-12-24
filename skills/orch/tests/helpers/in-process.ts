@@ -11,12 +11,15 @@
 // 이 도우미는 부를 함수를 받고 자식 실행을 막는다. 테스트가 main 앞뒤로 GitHub 메모리 모델 같은 감싸기를 직접 둘 때 쓴다.
 // 호출은 하나씩 돈다. 앞 호출이 끝나기 전에 부르면 끝날 때까지 기다린다. 환경과 출력을 프로세스 전체에서 바꾸기 때문이다.
 
+// 이 파일을 불러오면 실행한 셸의 Orca, orch 변수를 지운다(session-env.ts). 이 값이 필요한 테스트는 스스로 넣는다.
+//
 // lib/proc 를 거치지 않는 실행도 막는다.
 //   git 을 직접 띄우는 가벼운 모듈(modules/kit/git-exec.ts 의 gitExec, 보드 위치를 찾는 gitTop)은 테스트가 withGitExec 로 따로 주지 않았으면
 //   run 과 같은 runner 로 보낸다. argv 는 ['git', ...인자] 이고, 답하지 않으면 거절로 spawned 에 남는다
 //   그 밖에 node:child_process 를 직접 부르면 호출 안에서 예외를 던지고, 호출이 끝난 뒤 inProcess 도 예외로 끝나 테스트가 실패한다.
 //   호출 동안 child_process 의 실행 함수를 감싸 둔다. 감싸기는 이 호출의 비동기 흐름에만 걸리고, runner 와 asyncRunner 안은 풀어 둔다
 
+import "./session-env.ts"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { guardChildProcesses } from "../../../../scripts/test-runner/child-process-guard.ts"
 
