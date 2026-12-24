@@ -59,7 +59,7 @@ export const RUN: HelpDoc = {
     ["--chain", "101,102. 앞 PR 이 머지돼야 뒤 PR 을 머지"],
     ["--stop-on-hold, --continue-on-hold", "첫 보류에서 멈춤, 다음 PR 로(기본)"],
     ["--check-timeout, --missing-timeout, --review-timeout", "분. 기본 60, 5, 20"],
-    ["--poll-min-sec, --poll-max-sec, --ci-expected-sec", "확인 간격 초. 기본 60, 300, 없음. 남은 체크가 2개 이하면 20초마다 본다"],
+    ["--poll-min-sec, --poll-max-sec, --ci-expected-sec", "확인 간격 초. 기본 60, 300, 없음. 남은 체크가 2개 이하면 그 사이 20초마다 REST 로 본다"],
     ["--review-cap-ack", "이유. 재리뷰 상한 판정을 건너뜀. 사람이 판단했을 때만"],
     ["--declined-bot", "PR:지적ID:RunID:질문ID. 반영하지 않기로 한 지적. `orch queue gate --help`"],
     ["--allow-local", "PR:상태값:이유. 막힌 로컬 변경을 넘김. worker 는 못 씀. 보통은 그 worker 의 push 를 기다린다. 워크트리의 diff 나 worker 에게 버려도 된다고 확인했을 때만 쓴다"],

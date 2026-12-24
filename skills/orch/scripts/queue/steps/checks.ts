@@ -17,7 +17,7 @@ import { autoMergeConfig } from "../../core/auto-merge.ts"
 import { reviewCheckName } from "../../core/merge-readiness.ts"
 import { loadConfig } from "../../lib/config.ts"
 import { queuePollSeconds } from "../../lib/github/gh-budget.ts"
-import { readHeadRuns, ruleChecks } from "../../lib/github/gh.ts"
+import { GhRateLimit, readHeadRuns, ruleChecks } from "../../lib/github/gh.ts"
 import { github } from "../../lib/github/port.ts"
 import { readReviewQuota, ruleRequiredChecks } from "../../lib/pr/merge-readiness.ts"
 import { blockSkippedRequiredOf, requiredRulesOf } from "../../core/queue-settings.ts"
@@ -242,16 +242,45 @@ function rerunCancelled(state: StepState, checks: Judged | null): boolean {
 // 기다리는 동안 몇 분째 무엇을 기다리는지 알리는 `CHECK-WAIT` 줄의 간격(초). 짧은 출력에도 남는다(runtime.ts 의 SHORT_RULES)
 export const WAIT_NOTE_SEC = 60
 
-// 남은 체크가 NEAR_DONE_CHECKS 개 이하면 머지 큐가 다시 보는 간격(초). CI 가 끝난 것을 늦게 알아채지 않게 한다.
-// 한도가 낮으면 다른 대기처럼 slowedPoll 이 늘린다
+// 남은 체크가 NEAR_DONE_CHECKS 개 이하면 머지 큐가 보통 간격 사이에 REST 로 보는 간격(초). CI 가 끝난 것을 늦게 알아채지 않게 한다.
+// GraphQL 은 저장소마다 루프와 worker 가 함께 써 한도가 먼저 바닥나므로(2026-12-24 실측) 롤업은 보통 간격으로만 읽는다.
+// 한도가 낮으면 다른 대기처럼 slowedPoll 의 배수만큼 늘린다
 export const NEAR_DONE_SEC = 20
 export const NEAR_DONE_CHECKS = 2
 
 // 남은 체크(진행 중과 아직 나타나지 않은 필수 체크)가 몇 개뿐인가.
 // 진행 중인 체크가 없으면 나타날 체크를 기다리는 것이라 보통 간격을 쓴다.
-// 머지 전 검사의 --wait 는 worker 마다 함께 돌아 조회가 크게 늘므로 보통 간격을 쓴다
+// 머지 전 검사의 --wait 는 worker 마다 함께 돌아 조회가 크게 늘므로 REST 로도 더 보지 않는다
 function nearDone(state: StepState, checks: { pending: number; missing: readonly string[] }): boolean {
   return !state.o.wait && checks.pending > 0 && checks.pending + checks.missing.length <= NEAR_DONE_CHECKS
+}
+
+const REST_DONE = ["success", "neutral", "skipped"]
+
+// 기다리던 체크가 모두 통과로 끝났는지 REST 로 본다. 다시 읽을 때를 정하는 데만 쓰고 머지 판정에는 쓰지 않는다.
+// 실패가 있거나 다 읽지 못하면 거짓이고, 부르는 쪽은 보통 간격의 롤업 조회에서 판정한다
+function restDone(state: StepState, checks: { checks: readonly { name: string; status: string | null }[]; missing: readonly string[] }): boolean {
+  const p = state.p
+  const ref = { host: p.apiHost, slug: `${p.owner}/${p.repo}` }
+  const read = { cwd: state.o.repo, cache: false as const }
+  try {
+    const got = github().repos.rest(ref.host, `repos/${ref.slug}/commits/${p.ph}/check-runs?per_page=100`, read, false)
+    const body = got.ok ? (got.value as { total_count?: unknown; check_runs?: unknown } | null) : null
+    if (!Array.isArray(body?.check_runs) || body.total_count !== body.check_runs.length) return false
+    const runs = body.check_runs as { name?: unknown; status?: unknown; conclusion?: unknown }[]
+    if (!runs.every((run) => run.status === "completed" && REST_DONE.includes(String(run.conclusion)))) return false
+    const awaited = [...checks.missing, ...checks.checks.filter((check) => check.status !== "COMPLETED" && check.status !== "SUCCESS").map((check) => check.name)]
+    const left = awaited.filter((name) => !runs.some((run) => run.name === name))
+    if (left.length === 0) return true
+    // 체크 실행이 아니라 커밋 상태로 올라오는 체크
+    const statuses = github().checks.commitStatuses(ref, p.ph, read)
+    const combined = statuses.ok ? (statuses.value as { state?: unknown; statuses?: { context?: unknown }[] } | null) : null
+    return combined?.state === "success" && left.every((name) => (combined.statuses ?? []).some((status) => status.context === name))
+  } catch (error) {
+    // REST 한도에 걸려도 큐를 세우지 않는다. 판정은 롤업으로 한다
+    if (error instanceof GhRateLimit) return false
+    throw error
+  }
 }
 
 // 체크가 하나도 없을 때 머지 큐가 기다리지 않고 멈추는 이유. 머지 전 검사(--wait 없이)의 `PR 에 CI 체크가 하나도 없다` 와 같은 판정이다
@@ -292,7 +321,9 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
   const n = state.p.n
   if (state.mode === "quick") {
     // 앞지르기는 기다리지 않는다. 지금 모두 통과했고 끝난 지 SETTLED_SEC 가 지났을 때만 이어 간다
-    const f = (await queueChecks(stepContext, state, true))?.failed.length
+    // 공유 캐시에서 이미 끝나지 않은 것으로 보이면 캐시를 건너뛰어 다시 읽지 않는다. 머지할 PR 은 아래에서 새로 읽어 판정한다
+    const shared = await queueChecks(stepContext, state)
+    const f = (shared?.state === "pending" ? shared : await queueChecks(stepContext, state, true))?.failed.length
     const pending = (await queueChecks(stepContext, state))?.pending
     const checks = await queueChecks(stepContext, state)
     const missing = checks?.missing.length
@@ -308,14 +339,13 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
   // 진행 중인 체크가 없는데 첫 체크나 필수 체크가 나타나기를 기다린 초
   let idle = checkpoint?.idle ?? 0
   let attempt = 0
-  // 보통 간격으로 잔 횟수. 간격은 이것으로 늘린다. 짧은 간격으로 본 횟수는 세지 않는다
-  let slowPolls = 0
-  let near = false
+  // REST 로 남은 체크가 끝난 것을 보고 SETTLED_SEC 를 기다렸다. 이번 조회가 새 체크가 붙었는지 다시 보는 조회를 겸한다
+  let settledByRest = false
+  // REST 와 롤업이 한 번 어긋나면 이 대기에서는 REST 로 더 보지 않는다. 롤업 조회가 되풀이되지 않게 한다
+  let probing = true
   let notes = Math.floor(waited / WAIT_NOTE_SEC)
   for (;;) {
-    // 진행 중인 체크 결과는 60초 동안 캐시된다(lib/github/gh-port.ts 의 rollupTtl). 짧은 간격으로 볼 때는 캐시를 새로 채운 뒤 판정한다
-    if (near) await checkRows(stepContext, state, true)
-    let judged = await queueChecks(stepContext, state, stepContext.waitLeft?.() === 0 || waited >= limit || (missingLimit > 0 && idle >= missingLimit))
+    let judged = await queueChecks(stepContext, state, settledByRest || stepContext.waitLeft?.() === 0 || waited >= limit || (missingLimit > 0 && idle >= missingLimit))
     let f = judged?.failed.length
     if (f !== 0) {
       judged = await queueChecks(stepContext, state, true)
@@ -328,7 +358,12 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
     const pending = (await queueChecks(stepContext, state))?.pending
     const checks = await queueChecks(stepContext, state)
     if (pending === undefined || checks === null) stop(`${n} 체크 조회 실패`)
-    if (pending === 0 && checks.state === "passed") break
+    if (pending === 0 && checks.state === "passed") {
+      if (settledByRest) return
+      break
+    }
+    if (settledByRest) probing = false
+    settledByRest = false
     if (checkpoint) checkpoint.settle = 0
     const waitingForFirst = checks.none && checks.missing.length === 0
     const progress = waitNote(n, waited, pending, checks.missing, waitingForFirst)
@@ -363,18 +398,28 @@ export async function waitChecks(stepContext: StepContext, state: StepState, opt
       notes = Math.floor(waited / WAIT_NOTE_SEC)
       log(progress)
     }
-    near = nearDone(state, checks)
-    const expectedLeft = pending !== 0 && !near ? await expectedCiLeft(stepContext, state) : null
-    const usual = queuePollSeconds(slowPolls, Number(state.o.pollMinSec), Number(state.o.pollMaxSec), expectedLeft)
-    if (!near) slowPolls += 1
-    attempt += 1
-    const seconds = Math.min(
-      slowedPoll(stepContext, state.repoDir, near ? Math.min(NEAR_DONE_SEC, usual) : usual),
+    const expectedLeft = pending !== 0 ? await expectedCiLeft(stepContext, state) : null
+    let seconds = Math.min(
+      slowedPoll(stepContext, state.repoDir, queuePollSeconds(attempt++, Number(state.o.pollMinSec), Number(state.o.pollMaxSec), expectedLeft)),
       Math.max(0, limit - waited),
       pending === 0 && missingLimit > 0 ? Math.max(0, missingLimit - idle) : Infinity,
       stepContext.waitLeft?.() ?? Infinity,
     )
-    await nap(stepContext, seconds)
+    if (probing && nearDone(state, checks)) {
+      const step = NEAR_DONE_SEC * (stepContext.slowdown ?? 1)
+      let slept = 0
+      while (slept < seconds) {
+        const part = Math.min(step, seconds - slept)
+        await nap(stepContext, part)
+        slept += part
+        // 간격을 다 잤으면 롤업을 읽을 차례다. 대기 한도 안에서 다시 보기까지 마칠 수 있을 때만 앞당긴다
+        if (slept >= seconds || waited + slept + SETTLED_SEC > limit || !restDone(state, checks)) continue
+        await nap(stepContext, SETTLED_SEC)
+        seconds = slept + SETTLED_SEC
+        settledByRest = true
+        break
+      }
+    } else await nap(stepContext, seconds)
     if (state.rechecking) state.recheckWaited += seconds
     waited += seconds
     if (pending === 0) idle += seconds
