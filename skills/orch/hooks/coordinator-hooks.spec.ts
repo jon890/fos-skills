@@ -1037,6 +1037,11 @@ describe("require-spec-line", () => {
     assert.match(reason, /failed.*blocked/)
   })
 
+  test("조각 끝 주석의 --task 는 옵션으로 읽지 않는다", async () => {
+    assert.equal(await decide(HOOK, 'orca orchestration worker-start --spec "$LINE" # --task 는 쓰지 않는다'), "pass")
+    assert.equal(await decide(HOOK, "orca orchestration worker-start --task t # 다시 연다"), "deny")
+  })
+
   test("전역 옵션과 셸 제어문으로 감싼 직접 재시도도 거부한다", async () => {
     for (const command of [
       "orca --json orchestration worker-start --task t",
