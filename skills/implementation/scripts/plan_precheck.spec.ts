@@ -1,0 +1,155 @@
+// plan_precheck 가 읽지 못한 답과 보지 못한 변경을 진행 가능으로 내지 않는지 본다. 기본 판정은 ../tests/plan-precheck.spec.ts 에 있다.
+// 프로세스를 띄우지 않는다. git 은 메모리 가짜가 받고, 가짜가 흉내 내지 않는 실제 git 의 기본 출력(이름 바꿈 묶기, 경로 따옴표)은 아래 realGit 이 더한다.
+
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { after, describe, test } from "node:test"
+import { type Command, type CommandCall, type CommandResult, runInProcess } from "../tests/inproc.ts"
+import { MemoryGit } from "./kit/git-memory.ts"
+
+const COMMAND = [process.execPath, join(import.meta.dirname, "plan_precheck.ts")]
+const PENDING = "진행 가능. status=pending phase=1/1"
+
+const roots: string[] = []
+after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })))
+
+const quoted = (path: string) => (/^[ -~]*$/.test(path) ? path : `"${[...Buffer.from(path)].map((b) => (b < 0x80 ? String.fromCharCode(b) : `\\${b.toString(8)}`)).join("")}"`)
+
+// 실제 git 은 --no-renames 가 없으면 지움과 더함을 이름 바꿈 하나로 묶고, core.quotePath 를 끄지 않으면 한글 경로를 따옴표로 감싼다
+function realGit(memory: MemoryGit, args: string[], call: CommandCall): CommandResult {
+  const run = (list: string[]) => {
+    const done = memory.run(list, { cwd: call.cwd, env: call.env, input: call.input })
+    return { status: done.code, stdout: done.stdout, stderr: done.stderr }
+  }
+  // 이름 바꿈의 [옛 경로, 새 경로]
+  const renames = (...revs: string[]) => [...run(["diff", "--name-status", "-z", "-M", ...revs]).stdout.matchAll(/R100\0([^\0]+)\0([^\0]+)\0/g)].map((m) => [m[1], m[2]])
+  const done = run(args)
+  const show = args.includes("core.quotePath=false") ? (path: string) => path : quoted
+  const paired = !args.includes("--no-renames")
+  if (args.includes("diff") && args.includes("--name-only")) {
+    const gone = paired ? renames(args.at(-1)!).map(([from]) => from) : []
+    const names = done.stdout.split("\n").filter((path) => path && !gone.includes(path))
+    return { ...done, stdout: names.map((path) => `${show(path)}\n`).join("") }
+  }
+  if (args.includes("log") && args.includes("--name-only")) {
+    const blocks = done.stdout.split(/^commit /m).slice(1)
+    const kept = blocks.map((block) => {
+      const [sha, ...rest] = block.split("\n")
+      const gone = paired ? renames(`${sha}^`, sha).map(([from]) => from) : []
+      return { sha, names: rest.filter((path) => path && !gone.includes(path)) }
+    })
+    return { ...done, stdout: kept.map(({ sha, names }) => (names.length ? `commit ${sha}\n\n${names.map((path) => `${show(path)}\n`).join("")}` : "")).join("") }
+  }
+  return done
+}
+
+type GhAnswer = { stdout?: string; code?: number }
+
+function setup() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plan-precheck-")))
+  roots.push(root)
+  const gh: { open: GhAnswer; merged: GhAnswer } = { open: { stdout: "[]\n" }, merged: { stdout: "[]\n" } }
+  const ghCommand: Command = (args) => {
+    const found = gh[args[args.indexOf("--state") + 1] as "open" | "merged"]
+    return { status: found.code ?? 0, stdout: found.stdout ?? "" }
+  }
+  const memory = new MemoryGit()
+  // 가짜가 흉내 내지 않는 답을 테스트가 직접 정한다. null 이면 realGit 이 받는다
+  const hook: { git: (args: string[], call: CommandCall) => CommandResult | null } = { git: () => null }
+  const gitCommand: Command = (args, call) => hook.git(args, call) ?? realGit(memory, args, call)
+  const env = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.com",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.com",
+  }
+  const repo = join(root, "repo")
+  const gitAt = (cwd: string, args: string[]) => {
+    const done = memory.run(args, { cwd, env })
+    assert.equal(done.code, 0, `git ${args.join(" ")}: ${done.stderr}`)
+    return done.stdout.trim()
+  }
+  const git = (...args: string[]) => gitAt(repo, args)
+  gitAt(root, ["init", "-q", "--bare", "-b", "main", join(root, "origin.git")])
+  mkdirSync(repo)
+  git("init", "-q", "-b", "main")
+  git("remote", "add", "origin", join(root, "origin.git"))
+  const write = (rel: string, text: string) => {
+    mkdirSync(dirname(join(repo, rel)), { recursive: true })
+    writeFileSync(join(repo, rel), text)
+  }
+  const index = (dir: string, extra: Record<string, unknown> = {}) => write(`${dir}/index.json`, JSON.stringify({ status: "pending", current_phase: 1, total_phases: 1, ...extra }))
+  const commit = (message: string) => {
+    git("add", "-A")
+    git("commit", "-q", "-m", message)
+  }
+  write("src/app.ts", "export const app = 1\n")
+  commit("initial")
+  git("push", "-q", "origin", "main")
+  const run = (...args: string[]) => runInProcess([...COMMAND, ...args], { env, commands: { git: gitCommand, gh: ghCommand } })
+  // plan001 을 이 저장소에서 확인한다
+  const check = (...args: string[]) => run("plan001", "--repo", repo, "--base", "main", ...args)
+  // plan001-x 브랜치에 계획서를 올린 상태
+  const planBranch = (dir = "tasks/plan001-x") => {
+    git("checkout", "-q", "-b", "plan001-x")
+    index(dir)
+    commit("plan")
+    git("push", "-q", "origin", "plan001-x")
+  }
+  return { root, repo, git, write, index, commit, run, check, planBranch, gh, hook }
+}
+
+describe("gh 의 답", () => {
+  // CLICOLOR_FORCE=1 이면 gh 는 JSON 에 색을 넣는다
+  for (const [name, stdout] of [
+    ["비었으면", ""],
+    ["색이 든 JSON 이면", "\x1b[1;37m[\x1b[m\n\x1b[1;37m]\x1b[m\n"],
+    ["배열이 아니면", "null\n"],
+  ]) {
+    test(`열린 PR 의 답이 ${name} 2`, () => {
+      const s = setup()
+      s.planBranch()
+      s.gh.open = { stdout }
+      const done = s.check()
+      assert.deepEqual([done.code, done.stdout, done.stderr], [2, "", "검사를 돌리지 못했다: gh pr list 의 결과가 올바른 JSON 이 아니다\n"])
+    })
+
+    test(`재개할 때 머지된 PR 의 답이 ${name} 2`, () => {
+      const s = setup()
+      s.planBranch()
+      s.gh.merged = { stdout }
+      const done = s.check("--branch", "plan001-x", "--resume")
+      assert.deepEqual([done.code, done.stdout, done.stderr], [2, "", "검사를 돌리지 못했다: 재개할 브랜치의 PR 결과가 올바른 JSON 이 아니다\n"])
+    })
+  }
+})
+
+describe("index.json 의 내용", () => {
+  for (const text of ["[]", '"pending"', "1", "null"]) {
+    test(`로컬 index.json 이 객체가 아닌 ${text} 이면 2`, () => {
+      const s = setup()
+      s.planBranch()
+      s.write("tasks/plan001-x/index.json", text)
+      const done = s.check()
+      assert.deepEqual([done.code, done.stdout], [2, ""])
+      assert.match(done.stderr, /^검사를 돌리지 못했다: .*plan001-x\/index\.json 를 읽지 못했다: /)
+    })
+  }
+
+  test("브랜치에만 있는 index.json 이 객체가 아니어도 2", () => {
+    const s = setup()
+    s.git("checkout", "-q", "-b", "plan001-x")
+    s.write("tasks/plan001-x/index.json", "[]")
+    s.commit("plan")
+    s.git("push", "-q", "origin", "plan001-x")
+    s.git("checkout", "-q", "main")
+    const done = s.run("plan001-x", "--repo", s.repo, "--base", "main")
+    assert.equal(done.code, 2, done.stdout)
+    assert.match(done.stderr, /plan001-x 의 index\.json 을 읽지 못했다: /)
+  })
+})

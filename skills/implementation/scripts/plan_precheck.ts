@@ -143,13 +143,20 @@ export function findDeleted(repo: string, plan: string, tasksDir = "tasks"): [st
   return null
 }
 
+// 객체가 아닌 JSON 은 상태를 읽을 수 없다. 그대로 두면 막을 상태가 없는 계획으로 판정한다.
+function indexObject(text: string): Index {
+  const value: unknown = JSON.parse(text)
+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("JSON 객체가 아니다")
+  return value as Index
+}
+
 // 브랜치에만 있는 task 를 읽는다. plan 이 push 한 직후가 이 상태다.
 export function loadRemoteIndex(repo: string, branch: string, name: string, tasksDir = "tasks"): Index | null {
   // branchFacts 가 방금 fetch 했다. origin/<branch> 는 오래됐을 수 있다.
   const blob = tryRun(["git", "show", `FETCH_HEAD:${tasksDir}/${name}/index.json`], repo)
   if (blob === null) return null
   try {
-    return JSON.parse(blob)
+    return indexObject(blob)
   } catch (error) {
     throw new PrecheckError(`${branch} 의 index.json 을 읽지 못했다: ${(error as Error).message}`)
   }
@@ -157,7 +164,7 @@ export function loadRemoteIndex(repo: string, branch: string, name: string, task
 
 export function parseIndex(path: string): Index {
   try {
-    return JSON.parse(readFileSync(path, "utf8"))
+    return indexObject(readFileSync(path, "utf8"))
   } catch (error) {
     throw new PrecheckError(`${path} 를 읽지 못했다: ${(error as Error).message}`)
   }
@@ -223,10 +230,21 @@ export function branchFacts(repo: string, branch: string, base: string, planPref
   return facts
 }
 
+// gh 는 PR 이 없어도 `[]` 를 낸다. 빈 출력이나 배열이 아닌 답은 PR 이 없다는 뜻이 아니라 읽지 못한 것이다.
+function prList(out: string): Pr[] {
+  const value: unknown = JSON.parse(out)
+  if (!Array.isArray(value)) throw new Error("배열이 아니다")
+  return value as Pr[]
+}
+
 export function openPr(repo: string, branch: string): Pr[] {
   const out = tryRun(["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "number,title,url"], repo)
   if (out === null) throw new PrecheckError("gh pr list 가 실패했다. 인증과 GH_HOST 를 확인한다.")
-  return JSON.parse(out || "[]")
+  try {
+    return prList(out)
+  } catch {
+    throw new PrecheckError("gh pr list 의 결과가 올바른 JSON 이 아니다")
+  }
 }
 
 // 이 브랜치로 머지된 PR. squash 머지 뒤 브랜치를 지우면 git 이력에서 계획서를 찾지 못한다.
@@ -238,7 +256,7 @@ export function mergedPr(repo: string, branch: string, required = false): Pr[] {
   const out = tryRun(["gh", "pr", "list", "--head", branch, "--state", "merged", "--json", "number,title,url"], repo)
   if (required && out === null) throw new PrecheckError("재개할 브랜치의 머지된 PR 을 확인하지 못했다. gh 인증과 연결을 확인한다.")
   try {
-    return JSON.parse(out || "[]")
+    return prList(out ?? "")
   } catch {
     if (required) throw new PrecheckError("재개할 브랜치의 PR 결과가 올바른 JSON 이 아니다")
     return []
