@@ -8,14 +8,14 @@
 //     2. 인자에 run, create, build, buildx, volume, compose 가운데 하나도 없으면 진짜 docker 를 그대로 실행한다
 //     3. 있으면 번들의 진입점 skills/orch/bin/docker.ts 에 진짜 docker 경로와 인자를 넘긴다. 라벨을 붙일지는 진입점이 정한다
 //        (../scripts/lib/launch/docker-wrapper.ts). 진입점은 이 파일 옆의 docker.ts(번들 안일 때)를, 없으면 옆 `orch` 실행기의
-//        quietEntry 가 고른 번들(설치 기록, bin/orch 머리 주석)의 것을 쓴다. 찾지 못하면 2 처럼 그대로 실행한다
+//        quietEntry 가 고른 번들(설치 기록, bin/orch 머리 주석)의 것을 쓴다. 찾지 못하거나 작업 폴더가 지워졌으면 2 처럼 그대로 실행한다
 // 원본의 이름은 진짜 docker 와 헷갈리지 않게 docker-label 이다. 진입점 docker.ts 는 이미 깔린 사본이 그 이름으로 찾으므로 바꾸지 않는다.
 // 표준 출력에는 아무것도 쓰지 않는다. SIGINT 와 SIGQUIT 는 전하지 않고 기다리며(터미널이 프로세스 묶음 전체에 보낸다), SIGTERM 과 SIGHUP 은 자식에게 전한다.
 // 종료 코드는 자식의 것이고, 신호로 끝나면 128 + 신호 번호다.
 //
 // 타입 문법이 없는 ESM 이고 Node 내장 모듈만 쓴다. 확장자 없는 파일이라 node 가 타입을 지우지 않는다.
 // export 와 import 문이 있어 ~/.local/bin 처럼 package.json 이 없는 자리에서도 node 가 ESM 으로 읽는다.
-// 테스트는 이 파일을 import 해 판단 함수(realDocker, entryOf, commandFor)를 부른다. 직접 실행할 때만 main 이 돈다.
+// 테스트는 이 파일을 import 해 판단 함수(realDocker, entryOf, commandFor)와 run 을 부른다. 직접 실행할 때만 main 이 돈다.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -61,7 +61,8 @@ export function realDocker(self, pathValue) {
       continue
     }
     if (realOf(candidate) === self || isWrapper(candidate)) continue
-    return candidate
+    // PATH 의 `.` 이면 이름만 남는다. 그대로 넘기면 spawn 이 PATH 를 다시 찾아 이 래퍼를 또 고른다
+    return candidate === 'docker' ? './docker' : candidate
   }
   return null
 }
@@ -80,18 +81,32 @@ export function entryOf(self) {
   }
 }
 
-function run(file, args) {
+// 작업 폴더가 남아 있는가. 정리로 지워졌으면 process.cwd() 가 던진다
+function hasCwd() {
+  try {
+    process.cwd()
+    return true
+  } catch (e) {
+    return false
+  }
+}
+
+// 셋째 인자는 테스트가 바꿔 넣는 자리다
+export function run(file, args, start = spawn) {
   const ignore = () => {}
   process.on('SIGINT', ignore)
   process.on('SIGQUIT', ignore)
-  const child = spawn(file, args, { stdio: 'inherit' })
+  const child = start(file, args, { stdio: 'inherit' })
+  let failed = false
   for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
   child.on('error', (e) => {
     process.stderr.write(`docker 래퍼: ${file} 를 실행하지 못했다: ${e.message}\n`)
+    failed = true
     process.exitCode = 127
   })
   child.on('close', (code, signal) => {
-    process.exitCode = code !== null ? code : 128 + (signal ? os.constants.signals[signal] || 0 : 0)
+    // 띄우지 못했을 때도 close 가 음수 오류 번호로 온다
+    if (!failed) process.exitCode = code !== null ? code : 128 + (signal ? os.constants.signals[signal] || 0 : 0)
     process.off('SIGINT', ignore)
     process.off('SIGQUIT', ignore)
   })
@@ -101,7 +116,7 @@ function run(file, args) {
 export function commandFor(self, argv, pathValue) {
   const real = realDocker(self, pathValue)
   if (!real) return null
-  const entry = argv.some((arg) => WORDS.has(arg)) ? entryOf(self) : null
+  const entry = argv.some((arg) => WORDS.has(arg)) && hasCwd() ? entryOf(self) : null
   return entry ? [process.execPath, '--disable-warning=ExperimentalWarning', entry, real, ...argv] : [real, ...argv]
 }
 
