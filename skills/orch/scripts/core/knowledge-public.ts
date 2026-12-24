@@ -223,21 +223,70 @@ export type Verdict = { verdict: "pass" } | { verdict: "blocked"; reasons: strin
 // 받는 쪽 원고 확인 담당자가 남긴 확인. 자동으로 정할 수 없는 두 가지(공식 공개 출처인지, 본문에 개인 정보와 설정 값이 남지 않았는지)를 사람이 확인한다
 export type ReviewNote = { by: string; note: string; at: string }
 
-const INTERNAL_SUFFIX = /\.(local|internal|corp|lan|intra|intranet|home|localdomain)$/i
+// 사내 주소 규칙. 링크와 본문이 모두 privateHost 하나로 판정한다. 대역이나 이름을 더할 때는 여기만 고친다
+const INTERNAL_LABELS = "local|internal|corp|lan|intra|intranet|localdomain"
+const INTERNAL_SUFFIX = new RegExp(`\\.(?:${INTERNAL_LABELS}|home|home\\.arpa)$`)
+// 본문에서는 git.corp.example.com 처럼 가운데에 든 것도 사내 이름으로 본다. 근거 링크는 공개 출처의 도메인이라 끝만 본다
+const INTERNAL_INSIDE = new RegExp(`[\\w-]\\.(?:${INTERNAL_LABELS})\\b`, "i")
+const PRIVATE_RANGES = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "fc00::/7", "fe80::/10"]
+// 읽는 사람 자신의 컴퓨터를 가리키는 주소. 사내 주소는 아니지만 공개 출처도 될 수 없다
+const OWN_RANGES = ["127.0.0.0/8", "0.0.0.0/8", "::1/128", "::/128"]
 
-export function privateHost(host: string): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, "")
-  if (h === "localhost" || INTERNAL_SUFFIX.test(h)) return true
-  if (!h.includes(".") && !h.includes(":")) return true
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h)
+type Ip = { size: 32 | 128; value: bigint }
+
+// 주소 꼴이 아니면 null 이다. IPv4 를 담은 IPv6(::ffff:a.b.c.d)는 그 IPv4 로 본다
+function parseIp(text: string): Ip | null {
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(text)
   if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])]
-    return a === 10 || a === 127 || a === 0 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127)
+    const parts = v4.slice(1).map(Number)
+    return parts.every((n) => n <= 255) ? { size: 32, value: parts.reduce((sum, n) => sum * 256n + BigInt(n), 0n) } : null
   }
-  return h.includes(":") && (h === "::1" || /^f[cd]/.test(h) || h.startsWith("fe80"))
+  if (!text.includes(":")) return null
+  let host: string
+  try {
+    host = new URL(`http://[${text}]/`).hostname.slice(1, -1)
+  } catch {
+    return null
+  }
+  const [head, tail] = host.split("::").map((side) => (side ? side.split(":") : []))
+  const groups = tail ? [...head, ...Array<string>(8 - head.length - tail.length).fill("0"), ...tail] : head
+  const value = groups.reduce((sum, group) => sum * 65536n + BigInt(`0x${group}`), 0n)
+  return value >> 32n === 0xffffn ? { size: 32, value: value & 0xffffffffn } : { size: 128, value }
 }
 
-const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/(?:\[[0-9a-f:.]+\][^\s)>\]]*|[^\s)>\]]+)/gi
+function inRanges(ip: Ip, ranges: readonly string[]): boolean {
+  return ranges.some((range) => {
+    const [net, length] = range.split("/")
+    const base = parseIp(net)
+    if (!base || base.size !== ip.size) return false
+    const shift = BigInt(base.size - Number(length))
+    return ip.value >> shift === base.value >> shift
+  })
+}
+
+// 대괄호, IPv6 의 인터페이스 이름(%en0), 이름 끝의 점을 떼고 소문자로 맞춘다
+const plainHost = (host: string): string =>
+  host
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/%.*$/, "")
+    .replace(/\.$/, "")
+
+function ownHost(host: string): boolean {
+  const h = plainHost(host)
+  const ip = parseIp(h)
+  return ip ? inRanges(ip, OWN_RANGES) : h === "localhost" || h.endsWith(".localhost")
+}
+
+export function privateHost(host: string): boolean {
+  const h = plainHost(host)
+  if (ownHost(h)) return false
+  const ip = parseIp(h)
+  if (ip) return inRanges(ip, PRIVATE_RANGES)
+  return INTERNAL_SUFFIX.test(h) || !/[.:]/.test(h)
+}
+
+const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/(?:\[[0-9a-f:.]+\][^\s)>\]`]*|[^\s)>\]`]+)/gi
 const CONFIG_VALUE = [/(?:^|[\s(`])[A-Za-z_][\w.-]*\s*=\s*\S/, /"[\w.-]+"\s*:\s*[^\s,}]/, /(?:^|\s)--[A-Za-z][\w-]*=\S/]
 const ACCOUNT = /(?:^|[\s(])@[A-Za-z0-9][\w-]*(?![\w/-]*\/)/
 
@@ -250,7 +299,7 @@ export function linkProblems(raw: string): string[] {
     return ["링크 꼴"]
   }
   const out: string[] = []
-  if (url.protocol !== "https:") out.push("비공개 목적지")
+  if (url.protocol !== "https:" || ownHost(url.hostname)) out.push("비공개 목적지")
   if (url.username || url.password) out.push("URL 인증 정보")
   if (privateHost(url.hostname)) out.push("사내 주소")
   const secret = findSecret(`${url.search}${url.hash}`)
@@ -258,8 +307,30 @@ export function linkProblems(raw: string): string[] {
   return out
 }
 
-// 본문에 주소 꼴 없이 적은 사설 IPv4. 대역은 privateHost 와 같고, 0 으로 시작하는 값은 버전 글과 구분되지 않아 뺀다
-const privateIp = (text: string): boolean => (text.match(/(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w]|\.\d)/g) ?? []).some((ip) => !ip.startsWith("0.") && privateHost(ip))
+// 본문에서 privateHost 에 물어볼 주소를 찾는다. 여기서는 주소로 읽을 글자만 고르고 대역은 판정하지 않는다.
+// IPv4: v10.1.2.3 처럼 글자가 붙었거나 앞뒤에 "버전" 이 있으면 버전 번호로 본다
+const IPV4_IN_TEXT = /(?<!\w|\d\.)(?<!(?:버전|\bversion)[은는이가을를]?\s*:?\s*)\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2}(?!\d))?(?!\w|\.\d|\s*버전)/gi
+const IPV6_IN_TEXT = /(?:(?<![\w:.])|(?<=[a-z]:))(?:[0-9a-f]{0,4}:){2,}[0-9a-f]{0,4}(?:\/\d{1,3}(?!\d))?(?!\w)/gi
+const NAME_IN_TEXT = /(?<![\w-])[\w-]*\w(?:\.[\w-]*\w)+/g
+// 파일 이름으로 보는 꼴은 둘뿐이다. .env.local 과, settings.local.json 처럼 <이름>.<사내 라벨>.<확장자> 세 라벨인 것이다.
+// 라벨이 더 많으면 git.corp.example.com.conf 처럼 호스트 이름을 그대로 쓴 파일이라 확장자를 떼고 판정한다
+const DOT_FILE = /(?<![^\s`'"(/])\.env\.local(?![\w-]|\.\w)/gi
+const FILE_EXT = /\.(?:jsonc?|json5|mdx?|ya?ml|toml|properties|xml|ini|conf|cfg|txt|[cm]?[jt]s|[jt]sx|py|java|kts?|gradle|sql|log|lock|html|css|csv)$/i
+const FILE_NAME = new RegExp(`^[\\w-]+\\.(?:${INTERNAL_LABELS})${FILE_EXT.source}`, "i")
+
+function hostsInText(text: string): string[] {
+  const ips = [...(text.match(IPV4_IN_TEXT) ?? []), ...(text.match(IPV6_IN_TEXT) ?? [])]
+    .map((ip) => ip.toLowerCase().replace(/^:(?!:)|(?<!:):$/g, ""))
+    // 표에 있는 대역 그대로(10.0.0.0/8)는 누구나 아는 표준 설명이다. 더 잘게 나눈 대역은 사내 망의 모양이라 앞 주소로 판정한다
+    .filter((ip) => !PRIVATE_RANGES.includes(ip))
+    .map((ip) => ip.replace(/\/.*$/, ""))
+  // user.home 같은 속성 이름과 구분되지 않아 라벨이 둘인 .home 은 링크에서만 본다. 숫자뿐인 것은 위에서 봤다
+  const names = (text.replace(DOT_FILE, " ").match(NAME_IN_TEXT) ?? []).filter((name) => !/^[\d.]+$|^[\w-]+\.home$/i.test(name) && !FILE_NAME.test(name))
+  return [...ips.filter((ip) => parseIp(ip) !== null), ...names.map((name) => name.replace(FILE_EXT, "")).filter((name) => name.includes("."))]
+}
+
+// 본문 URL 뒤에 붙은 문장 부호와 조사를 뗀다. 남겨 두면 포트를 읽지 못해 검사를 건너뛴다
+const trimUrl = (raw: string): string => raw.replace(/[.,:;!?'"*]+$/, "").replace(/(?<=[a-z0-9\]])[가-힣]+$/i, "")
 
 // 본문 한 줄의 판정 사유. 이메일과 비밀값, 사내 주소, 계정 이름, 구체적인 설정 값을 본다
 export function textProblems(text: string): string[] {
@@ -267,17 +338,17 @@ export function textProblems(text: string): string[] {
   const secret = findSecret(text)
   if (secret) out.push(`비밀값 꼴(${secret})`)
   for (const m of text.matchAll(URL_IN_TEXT)) {
-    for (const p of linkProblems(m[0])) if (p !== "링크 꼴") out.push(p)
+    const url = trimUrl(m[0])
+    // 자기 컴퓨터 주소는 출처로는 쓸 수 없지만 본문의 설명으로는 쓸 수 있다
+    const host = URL.parse(url)?.hostname ?? ""
+    const own = ownHost(host)
+    if (INTERNAL_INSIDE.test(host)) out.push("사내 주소")
+    for (const p of linkProblems(url)) if (p !== "링크 꼴" && !(own && p === "비공개 목적지")) out.push(p)
   }
-  if (
-    /\b(?:localhost|(?:10|127)\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})\b/.test(text) ||
-    /\b[\w-]+\.(?:local|internal|corp|lan|intra|intranet|localdomain)\b/i.test(text) ||
-    privateIp(text)
-  )
-    out.push("사내 주소")
+  if (hostsInText(text).some((host) => privateHost(host) || INTERNAL_INSIDE.test(host))) out.push("사내 주소")
   if (ACCOUNT.test(text)) out.push("계정 이름")
   if (CONFIG_VALUE.some((re) => re.test(text))) out.push("설정 값")
-  return out
+  return uniq(out)
 }
 
 function uniq(list: string[]): string[] {
