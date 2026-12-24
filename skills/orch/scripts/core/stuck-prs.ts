@@ -83,9 +83,9 @@ export function judgeStuck(facts: StuckFacts, now: number, told?: StuckReason): 
   if (facts.ci === "running" || verification?.status === "running") return clear
   if (facts.ci === null || verification === null || facts.conflict === null) return unknown
   const found = reasonOf(facts, verification)
+  if (told === "threads" && facts.threads === null && !facts.conflict) return unknown
   if (found === null) return clear
   if (found === "unknown") return unknown
-  if (told === "threads" && facts.threads === null && found.reason !== "conflict") return unknown
   const held = facts.held()
   if (held === null) return unknown
   return held ? clear : { kind: "stuck", number, minutes: Math.floor((now - movedAt) / 60_000), ...found }

@@ -85,6 +85,7 @@ describe("알리지 않는 PR", () => {
     }
     assert.equal(told({ threads: null }), "unknown")
     assert.equal(told({ threads: null, draft: true }), "unknown")
+    for (const ci of ["failed", "waiting"] as const) assert.equal(told({ threads: null, ci }), "unknown", ci)
     assert.equal(told({ threads: 0 }), "queue")
     assert.equal(told({ threads: null, conflict: true }), "conflict")
   })
