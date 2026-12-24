@@ -333,7 +333,7 @@ export async function main(argv: string[]): Promise<number> {
     if (positionals.length === 1 && !/^[1-9]\d*$/.test(positionals[0])) throw new Usage(`PR 번호가 아니다: ${positionals[0]}`)
     if (positionals.length === 0 && !branch && (verb !== "status" || values.branch !== undefined)) throw new Usage("PR 번호나 --branch 로 대상을 준다")
     checkValues(verb, values)
-    const where = text(values, "repo") || "."
+    const where = values.repo === undefined ? "." : text(values, "repo")
     const problem = repoArgProblem(where)
     if (problem) throw new Usage(problem)
     const repo = mainCheckout(where)

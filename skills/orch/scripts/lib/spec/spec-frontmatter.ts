@@ -55,7 +55,7 @@ const yaml = () => deps().yaml
 // git check-ref-format --branch 이 받는 이름인지. 프로세스를 띄우지 않으려고 규칙을 옮겼다(git-check-ref-format(1)).
 // 마디가 비거나(앞뒤 /, //) . 으로 시작하거나 .lock 으로 끝나면 안 되고, 이름은 - 로 시작하거나 . 으로 끝나면 안 된다
 function validBranch(name: string): boolean {
-  if (name === "@" || name.startsWith("-") || name.endsWith(".")) return false
+  if (name === "@" || name === "HEAD" || name.startsWith("-") || name.endsWith(".")) return false
   if (/[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{/.test(name)) return false
   return name.split("/").every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock"))
 }
@@ -280,7 +280,7 @@ const HEAD_ONLY: [string, RegExp][] = [
 
 // lib/spec/spec.ts 의 HUMAN_MERGE 와 `머지하지 않는다` 판독과 같은 꼴이다. 줄 전체가 지시일 때만 잡는다
 const LIST_PREFIX = /^\s*(?:(?:[-*]|\d+[.)])\s+)?/
-const MERGE_SENTENCE = /^(?:머지는\s+(?:사람이|사용자가|담당자가)\s+(?:직접\s+)?한다|(?:사람이|사용자가|담당자가)\s+(?:직접\s+)?머지한다|머지하지 않는다)(?:[.!\s]|$)/
+const MERGE_SENTENCE = /^(?:머지는\s+(?:사람이|사용자가|담당자가)\s+(?:직접\s+)?한다|(?:사람이|사용자가|담당자가)\s+(?:직접\s+)?머지한다|머지하지 않는다)(?:[.!]|$|\s(?!\s*(?:는|라는|라고|고)\s))/
 
 // 옛 실행 줄의 원본 줄 번호와 안내. 새 형식 검사와 옛 지시서 전환(spec/spec-migrate.ts)이 같은 인식 범위를 쓴다
 export function legacyLines(body: string, bodyLine: number): Diagnostic[] {
@@ -311,13 +311,18 @@ const DESTINATION = /(?:^|[\s(])(\S+?)\s*(?:아래에|안에|으로|에|로)\s+(
 const WRITE_VERB = /^(?:쓰|쓴|써|두|넣|저장|작성|만들|만든|기록|남기|남긴|생성)/
 const OUTPUT_SUBJECT = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?(?:은|는|을|를|에|경로\s*[:은는=])\s*$/i
 const DIRECT_OUTPUT =
-  /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?(?:은|는|을|를)\s+\S+\s*(?:아래에|안에|으로|에|로)\s+((?:쓰|쓴|써|두|둔|넣|저장|작성|만들|만든|기록|남기|남긴|생성)[^\s]*)/i
+  /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?(?:은|는|을|를)\s+(\S+)\s*(?:아래에|안에|으로|에|로)\s+((?:쓰|쓴|써|두|둔|넣|저장|작성|만들|만든|기록|남기|남긴|생성)[^\s]*)/i
 const NAMED_PATH = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?경로\s*[:은는=]\s*(\S+)/i
 const EXPLICIT_DESTINATION = /(?:PR\s*본문|계획(?:서|\s*폴더)?|임시\s*파일|자료\s*폴더)\s*(?:파일\s*)?(?:경로\s*[:은는=]|(?:은|는)\s+)(\S+)|(?:^|\s)(?:--out(?:put)?(?:-file)?|>>)\s+(\S+)/gi
 
 // 쓰는 동사가 부정(`쓰지 않는다`, `두지 말라`)이면 출력 지정이 아니다. 출력 판정 경로가 모두 이 함수로 부정을 본다
 function negated(verb: string, after: string): boolean {
   return verb.endsWith("지") && /^\s*(?:않|말)/.test(after)
+}
+
+// 첫 묶음이 경로인 일치에서 경로 바로 뒤의 글
+function afterPath(line: string, match: RegExpExecArray): string {
+  return line.slice(match.index + match[0].indexOf(match[1]) + match[1].length)
 }
 
 // 경로 바로 뒤의 조사와 동사를 읽어 부정인지 본다. EXPLICIT_DESTINATION 은 동사를 잡지 않아 여기서 찾는다
@@ -328,6 +333,27 @@ function negatedAfterPath(after: string): boolean {
 
 // `A 에 쓰지 않고 B 에 쓴다` 의 앞 절. 지우고 판정해야 뒤 절이 앞 주어(`PR 본문은`)에 붙어 출력 지정으로 잡힌다
 const NEGATED_CLAUSE = /\S+\s*(?:아래에|안에|으로|에|로)\s+[\p{L}]+지\s+(?:않고|말고)[\s,]*/gu
+
+const WRITES = "쓰|쓴|써|두|둔|넣|저장|작성|만들|만든|기록|남기|남긴|생성|채우|채운|채워|적는|적고|적어"
+// 경로 바로 뒤가 이미 있는 것을 읽거나 가리키는 꼴. `…를 읽는다`, `…의 순서를 따른다`, `…에 있다`, `…에 기록된 값`, `…에 남긴 결과를 읽는다`, `…에 두 표가 있다`.
+// 출력 지정은 이 뒤에 쓰는 동사가 온다. 만든 것을 꾸미는 말(`남긴`, `작성한`)은 뒤가 그것을 읽거나 있다고 할 때만 읽기로 본다
+// 읽는다는 말 뒤에 쓰는 동사가 다시 오면(`…를 열어 쓴다`) 출력 지정이다
+const READ_FORM = new RegExp(
+  "^\\s*(?:" +
+    [
+      String.raw`(?:에서|을|를)?\s*(?:먼저\s+)?(?:읽|참고|열|따르|따른|따라|본다)`,
+      String.raw`의\s(?:(?!\s(?:${WRITES}))[^.])*(?:읽|참고|따르|따른)`,
+      String.raw`에\s+(?:이미\s+)?(?:[\p{L}]*(?!고)[\p{L}]\s+)?있(?:다|는|던)`,
+      String.raw`에\s+(?:적힌|쓰인|(?:저장|작성|기록|생성|커밋)된)\s`,
+      String.raw`에\s+(?:두|쓴|둔|만든|남긴|(?:저장|작성|기록|생성)한)\s+\S+(?:[을를]\s*(?:읽|참고|열)|[이가]\s*있(?:다|는|던))`,
+    ].join("|") +
+    ")",
+  "u",
+)
+function readsExisting(after: string): boolean {
+  const found = READ_FORM.exec(after)
+  return found !== null && !new RegExp(`\\s(?:${WRITES})`, "u").test(after.slice(found[0].length))
+}
 
 function specifiesOutput(line: string): boolean {
   const paths: string[] = []
@@ -340,26 +366,31 @@ function specifiesOutput(line: string): boolean {
       return `@${paths.length - 1}@`
     })
     .replace(NEGATED_CLAUSE, "")
+  const isPath = (token: string) => /^@\d+@$/.test(token) || PATH_VALUE.test(token.replace(/[.,;]+$/, ""))
+  // `한국어로 작성한다`, `파일에 쓰는`, `보드에 기록한다` 처럼 경로가 아닌 말은 출력 위치가 아니다. 영문 이름에 쓰라는 말과 `아래에`, `안에` 는 위치다
+  const place = (match: RegExpExecArray) =>
+    isPath(match[1].replace(/^[*_([]+|[*_)\]]+$/g, "")) || /(?:아래에|안에)\s+\S+$/.test(match[0]) || (/에\s+\S+$/.test(match[0]) && !/^\p{Script=Hangul}+$/u.test(match[1]))
   const managed = (token: string, prefix = "") => {
     const ref = /^@(\d+)@$/.exec(token)
     const path = ref ? paths[Number(ref[1])] : token.replace(/[.,;]+$/, "")
-    if (!PATH_VALUE.test(path)) return false
+    if (!isPath(token)) return false
     return MANAGED_PATH.test(path) || [...path.matchAll(TEMP_PATH)].length > 0 || OUTPUT_SUBJECT.test(prefix)
   }
   const direct = DIRECT_OUTPUT.exec(visible)
   const directAfter = direct ? visible.slice(direct.index + direct[0].length) : ""
-  if (direct && !negated(direct[1], directAfter) && !/^\s+(?:것을\s*)?(?:읽|참고|열)/.test(directAfter)) return true
+  if (direct && place(direct) && !negated(direct[2], directAfter) && !/^\s+(?:것을\s*)?(?:읽|참고|열)/.test(directAfter) && !readsExisting(afterPath(visible, direct))) return true
   const named = NAMED_PATH.exec(visible)
-  if (named && managed(named[1]) && !negatedAfterPath(visible.slice(named.index + named[0].length))) return true
+  const namedAfter = named ? visible.slice(named.index + named[0].length) : ""
+  if (named && managed(named[1]) && !negatedAfterPath(namedAfter) && !readsExisting(namedAfter)) return true
   for (const match of visible.matchAll(DESTINATION)) {
     const verb = match[2]
     const after = visible.slice(match.index + match[0].length)
     const before = visible.slice(0, match.index)
-    if (WRITE_VERB.test(verb) && !negated(verb, after) && !/^\s+(?:것을\s*)?(?:읽|참고|열)/.test(after) && managed(match[1], before)) return true
+    if (WRITE_VERB.test(verb) && !negated(verb, after) && !/^\s+(?:것을\s*)?(?:읽|참고|열)/.test(after) && !readsExisting(afterPath(visible, match)) && managed(match[1], before)) return true
   }
   return [...visible.matchAll(EXPLICIT_DESTINATION)].some((match) => {
     const after = visible.slice(match.index + match[0].length)
-    if (/^\s*(?:에서\s*|에\s+둔\s+것을\s*)?(?:읽|참고|열)/.test(after) || negatedAfterPath(after)) return false
+    if (/^\s*(?:에서\s*|에\s+둔\s+것을\s*)?(?:읽|참고|열)/.test(after) || negatedAfterPath(after) || readsExisting(after)) return false
     return managed(match[1] ?? match[2])
   })
 }

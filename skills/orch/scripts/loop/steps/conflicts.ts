@@ -13,19 +13,25 @@
 //        notify-conflicts 는 2 로 끝나지만 루프는 끝내지 않는다. 끝내면 질문 확인도 멈춘다
 //     resolveConflict 의 줄(`<dispatch> 에 알렸다` 따위)은 로그에 쓴다. send-to-worker 를 틱 자식 안에서 기다리는 동안에도
 //     부모의 생존 타이머가 alive_at 을 쓴다.
+//     클라우드 작업이 연 PR 은 worker 대신 그 PR 을 연 세션에 보낸다(cloud-notices.ts 의 relayOpenProblems). 여기서 읽은 충돌과, 앞 단계가 읽은 미해결 스레드 수를 함께 넘긴다.
+//     (PR, PR HEAD, 충돌 파일) 기록과 pr-conflict 이벤트는 다른 PR 처럼 한 번 남긴다. 계약 머리 자동 합치기로 풀 수 있는 충돌은 그것부터 해 보고, 실패하면 다음 틱에 보낸다.
 //     시작 확인 시간 초과는 action stalled 와 CONFLICT-STALLED 로 worker 의 Run 에 Orca 메시지로 쓰고 자동 재전송하지 않는다.
 
 import { concludeConflict, findConflicts, loadNotified, notifiedFile, notifiedKey, resolveConflict } from "../../lib/pr/conflicts.ts"
 import type { Found, OpenPr, WorkerFound } from "../../lib/pr/conflicts.ts"
+import { loadConfig } from "../../lib/config.ts"
+import { contractSettings, onlyContracts } from "../../lib/pr/contract-merge.ts"
+import { cloudOpen } from "./ci.ts"
+import { relayOpenProblems, sendToRun } from "./cloud-notices.ts"
 import { apiTarget, isOwnPr, ownAuthors } from "../../lib/github/gh.ts"
 import { defaultBase } from "../../lib/git.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
-import { worktreePaths } from "../../lib/worker/workers.ts"
+import { branchWorktree, worktreePaths } from "../../lib/worker/workers.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { unreadReason } from "../pr-ownership.ts"
 import { reporter } from "./errors.ts"
 import { log, oneLine, ownerOf, primaryRun } from "./shared.ts"
-import type { Lookup } from "./shared.ts"
+import type { Lookup, OwnPr } from "./shared.ts"
 
 // 충돌 처리(머리 주석의 「충돌 처리」). 결과는 errors.conflicts 에 둘 이유다
 async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, found: Found): Promise<string | null> {
@@ -46,6 +52,7 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
   const state = loadNotified(notified)
   const primary = primaryRun(lookup)
   const errors = new Set<string>()
+  const clouds = cloudOpen(ctx.repo)
   for (const { pr, files } of mine) {
     try {
       if (ctx.skipPeerPr(pr.number, pr.headRefName)) continue
@@ -57,12 +64,24 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
     if (Object.hasOwn(state, notifiedKey(pr.number, pr.headRefOid, files))) continue
     log(`#${pr.number} CONFLICTING ${pr.headRefName}: ${files.join(" ")}`)
     lookup.paths ??= worktreePaths(ctx.repo)
-    const path = lookup.paths.get(pr.headRefName)
+    let path = lookup.paths.get(pr.headRefName)
+    if (!path && clouds.has(pr.number)) {
+      const tree = branchWorktree(ctx.repo, pr.headRefName)
+      // 맥이 이어받았는지 몰라 기록하지 않고 다음 틱에 다시 본다. 이유는 뒤이은 relayOpenProblems 가 낸다
+      if (!tree.ok) continue
+      path = tree.found?.path
+    }
     let target: WorkerFound
     // 그 worker 를 띄운 Run. 모르면 주 Run 이다(Run 규칙은 docs/features/orch/orch-main-coordinator/design.md)
     let run = primary
     if (!path) {
-      target = { orphan: "워크트리 없음. 새 worker 는 띄우지 않는다" }
+      if (clouds.has(pr.number)) {
+        if (!contractsFirst(ctx.repo, pr, files)) {
+          await concludeConflict(notified, { repo: ctx.repo, base, run }, pr, files, baseSha, { kind: "record", value: "cloud", action: "notified", worker: null, reason: null })
+          continue
+        }
+        target = { orphan: "계약 파일을 자동으로 합치지 못했다. 다음 틱에 이 PR 을 연 클라우드 세션에 보낸다" }
+      } else target = { orphan: "워크트리 없음. 새 worker 는 띄우지 않는다" }
     } else {
       const owner = ownerOf(path, lookup)
       if (!owner.ok) {
@@ -94,6 +113,23 @@ async function handleConflicts(ctx: StepContext, lookup: Lookup, base: string, f
   return errors.size > 0 ? [...errors].join("; ") : null
 }
 
+// 계약 머리 자동 합치기를 먼저 해 볼 충돌인지
+function contractsFirst(repo: string, pr: OpenPr, files: string[]): boolean {
+  const contracts = pr.isCrossRepository ? null : contractSettings(loadConfig(repo))
+  return contracts !== null && onlyContracts(files, contracts)
+}
+
+// 이번 틱에 찾은 이 PR 의 충돌 파일. 모르거나 자동 합치기를 아직 해 보지 않았으면 null 이다
+function conflictFiles(repo: string, found: Found | null, pr: OwnPr): string[] | null {
+  const same = (one: OpenPr) => one.number === pr.number && one.headRefOid === pr.head
+  if (!found) return null
+  if (found.clean.some(same)) return []
+  const hit = found.found.find((one) => same(one.pr))
+  if (!hit) return null
+  const tried = Object.hasOwn(loadNotified(notifiedFile(repo)), notifiedKey(pr.number, pr.head, hit.files))
+  return tried || !contractsFirst(repo, hit.pr, hit.files) ? hit.files : null
+}
+
 export async function settleConflicts(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { lookup } = ctx
   const { prs } = state
@@ -102,16 +138,25 @@ export async function settleConflicts(ctx: StepContext, state: StepState): Promi
   // 9. 충돌 처리. 내 열린 PR 이 없으면 git fetch 없이 끝낸다. 열린 PR 을 읽지 못한 틱은 건너뛰고 errors.conflicts 를 그대로 둔다
   const conflictBase = defaultBase(ctx.repo) ?? "main"
   let found: Found | null = null
+  let problem: string | null = null
   try {
     if (prs.mine.length > 0) {
       const got = findConflicts(ctx.repo, conflictBase)
       if (got.ok) found = got
-      report("conflicts", got.ok ? await handleConflicts(ctx, lookup, conflictBase, got) : oneLine(got.error))
-    } else {
-      report("conflicts", null)
+      problem = got.ok ? await handleConflicts(ctx, lookup, conflictBase, got) : oneLine(got.error)
     }
   } catch (e) {
-    report("conflicts", oneLine(e))
+    problem = oneLine(e)
   }
+  const failed: string[] = []
+  if (cloudOpen(ctx.repo).size > 0) {
+    try {
+      const facts = { conflict: (pr: OwnPr) => conflictFiles(ctx.repo, found, pr), threads: (pr: OwnPr) => state.threads.get(pr.number) ?? null, unread: (reason: string) => void failed.push(reason) }
+      failed.push(...relayOpenProblems(ctx, prs.mine, facts, sendToRun(ctx.repo)))
+    } catch (e) {
+      failed.push(oneLine(e))
+    }
+  }
+  report("conflicts", [...(problem ? [problem] : []), ...failed].join("; ") || null)
   return { errors, conflictBase, found }
 }

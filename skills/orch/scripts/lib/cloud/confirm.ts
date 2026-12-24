@@ -5,6 +5,7 @@
 //       이 칸이 없는 옛 기록은 확인하지 않고 30분 알림만 한다.
 // 확인  원격에서 브랜치를 본 시각을 startSeenAt 에 적는다. PR 을 찾으면 상태가 바뀌어 기다리지 않는다.
 // 시도  시작하고 START_GRACE_MS 뒤부터 RETRY_GAP_MS 간격으로 MAX_RETRIES 번이다. 글을 보내는 일은 resend.ts, 언제 보낼지의 확인은 loop/steps/cloud-notices.ts 가 맡는다.
+// 지시  PR 의 문제(CI 실패, 충돌, 리뷰)를 그 세션에 다시 보낼지도 여기서 정한다(orderStep). 설계: 같은 문서의 「도는 세션에 보내는 지시」.
 // 시각과 기록만 보는 순수 함수다. records.ts 가 이 파일을 불러오므로, 순환하지 않게 판단에 쓰는 칸만 여기 적는다.
 
 export const START_GRACE_MS = 10 * 60_000
@@ -36,6 +37,49 @@ export function startPhase(row: StartRow, now: number): "waiting" | "suspect" | 
   if (age < START_GRACE_MS) return "waiting"
   return age < SUSPECT_MAX_MS ? "suspect" : null
 }
+
+// ---- 도는 세션에 보내는 지시 ----
+
+// 같은 종류의 문제를 한 PR 에 보내는 횟수. 풀린 것을 보면 처음부터 센다
+export const MAX_ORDERS = 2
+// 보낸 뒤 새 커밋을 기다리는 시간
+export const ORDER_GAP_MS = 60 * 60_000
+// 새 커밋이 올라온 뒤 충돌과 리뷰가 풀리기를 기다리는 시간. 세션이 push 를 나눠 하거나 push 한 뒤에 스레드를 해결로 바꾼다
+export const SETTLE_MS = 10 * 60_000
+
+export type ProblemKind = "ci" | "conflict" | "review"
+export type OrderKind = "main" | ProblemKind
+// unknown 은 갔는지 모르는 것이다. 보내다 루프가 멈춘 기록도 여기 든다
+export type OrderOutcome = "sent" | "failed" | "unknown"
+export type CloudOrder = { kind: OrderKind; at: number; outcome: OrderOutcome; result: string }
+// head 는 보낼 때의 PR HEAD, movedAt 은 그 뒤 다른 HEAD 를 처음 본 시각, threads 는 보낸 리뷰 스레드다.
+// unread 는 작성자의 권한을 읽지 못해 이 지시에 넣지 못한 스레드다. 읽으면 횟수를 늘리지 않고 이어서 보낸다.
+// sentAt 은 스레드마다 마지막으로 보낸 시각이다. 없는 옛 기록은 at 을 쓴다.
+// reported 는 보내지 못한 이유를, told 는 더 보내지 않는다는 것을 메인에게 알렸다는 표시다
+export type CloudProblem = Omit<CloudOrder, "kind"> & {
+  head: string
+  count: number
+  movedAt?: number
+  threads?: string[]
+  sentAt?: Record<string, number>
+  unread?: string[]
+  reported?: true
+  told?: true
+}
+
+// 남아 있는 문제를 지금 어떻게 할지. send 는 세션에 보내기, tell 은 그만 보내고 메인에게 알리기, told 는 이미 알린 것이다. settleMs 는 새 HEAD 를 본 뒤 기다릴 시간이다
+export function orderStep(seen: CloudProblem | undefined, head: string, now: number, settleMs = 0): "send" | "tell" | "told" | "wait" {
+  if (!seen) return "send"
+  if (seen.told) return "told"
+  const due = seen.head === head ? now - seen.at >= ORDER_GAP_MS : now - (seen.movedAt ?? now) >= settleMs
+  if (!due) return "wait"
+  return seen.count >= MAX_ORDERS ? "tell" : "send"
+}
+
+const ORDER_NAMES: Record<OrderKind, string> = { main: "메인", ci: "CI 실패", conflict: "충돌", review: "리뷰" }
+const OUTCOMES: Record<OrderOutcome, string> = { sent: "보냄", failed: "보내지 못함", unknown: "갔는지 모름" }
+export const orderText = (order: CloudOrder): string =>
+  `마지막 지시 ${ORDER_NAMES[order.kind]} ${new Date(order.at).toISOString()} ${OUTCOMES[order.outcome]}${order.outcome === "sent" ? "" : `(${order.result})`}`
 
 // 목록에 보일 글. 아직 의심할 때가 아니면 null 이다
 export function startText(row: StartRow, now: number): string | null {

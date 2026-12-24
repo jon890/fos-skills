@@ -203,6 +203,16 @@ describe("observe", () => {
     assert.equal(last.shortCheck, undefined)
   })
 
+  test("시계를 되돌려 앞날로 남은 열림과 기록 정리 시각은 믿지 않는다", async () => {
+    const day = 24 * 60 * 60_000
+    writeFileSync(join(dir, "state.json"), JSON.stringify(open(T0 + 2 * day)))
+    writeFileSync(join(dir, "log-pruned"), JSON.stringify(T0 + 2 * day))
+    writeFileSync(join(dir, "log.jsonl"), `${JSON.stringify({ at: T0 - 2 * day, open: true })}\n`)
+    const d = { ...deps(), cpuTimes: () => ({ busy: (busy += 80), idle: (idle += 20) }) }
+    assert.equal((await run(T0, d)).open, false, "CPU 여유 20% 는 이어진 열림에서만 연다")
+    assert.equal(readFileSync(join(dir, "log.jsonl"), "utf8").trim().split("\n").length, 1, "이틀 지난 줄이 남았다")
+  })
+
   test("메모리를 읽지 못하면 메모리 free 0 으로 보아 닫힌다", async () => {
     await run(T0, { ...deps(), memory: () => null })
     busy += 100

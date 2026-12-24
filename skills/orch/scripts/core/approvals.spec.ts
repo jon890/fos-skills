@@ -272,3 +272,29 @@ test("누른 지 기한이 지난 승인됨과 고쳐 달라 카드만 expired �
   // folder_days 가 0 이어도 누른 지 하루 안 된 카드는 닫지 않는다
   assert.equal(pressExpired(file.entries[2], now.getTime(), 0), false)
 })
+
+test("따옴표 안에 공백이 있는 환경 변수, 변수로 시작하는 명령, 묶은 명령은 한글 인자가 있어도 명령이다", () => {
+  for (const command of [
+    'MSG="배포 승인 요청" ./deploy.sh',
+    "MSG='배포 승인 요청' A=1 node x.ts",
+    'MSG=x \\\n./d.sh "운영 배포 확인"',
+    '$HOME/bin/deploy.sh "운영 배포 확인"',
+    '"$HOME/bin/deploy.sh" "운영 배포 확인"',
+    '${BIN}/deploy.sh "운영 배포 확인"',
+    '(cd /x && git commit -m "문서 고침 완료")',
+    '{ git commit -m "문서 고침 완료"; }',
+  ])
+    assert.equal(commandStepRefusal(command), null, command)
+  for (const sentence of [
+    'MSG="배포" 스크립트를 돌려 주세요',
+    "(배포 확인해 주세요)",
+    "$ 배포 스크립트를 돌려 주세요",
+    "{ 배포 확인해 주세요 }",
+    "(SSH 접속 후 배포해 주세요)",
+    '(Vercel "배포 확인" 클릭)',
+    "{ GitHub 에서 머지해 주세요 }",
+    "$HOME 폴더를 정리해 주세요",
+    "${BIN} 값을 바꿔 주세요",
+  ])
+    assert.equal(commandStepRefusal(sentence), COMMAND_STEP_HINT, sentence)
+})

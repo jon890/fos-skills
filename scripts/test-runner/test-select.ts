@@ -16,6 +16,8 @@
 //   - 템플릿 문자열의 앞 고정 부분: `../scripts/${name}.ts` 는 `../scripts/` 폴더 참조다. 그 폴더 아래 파일이 바뀌면 고른다.
 //   후보는 그 파일의 폴더 기준, 저장소 루트 기준 순으로 맞춘다. 둘 다 없고 `/` 가 있는 후보는 같은 패키지(skills/<이름>/ 처럼)
 //   안에서 끝이 같은 파일로 맞춘다. `join(SCRIPTS_DIR, "dooray-preview", "generate.ts")` 처럼 앞 조각이 변수인 경우다.
+//   앞 조각이 변수라 이름만 남은 `join(SKILL, "SKILL.md")` 은 같은 패키지에 그 이름의 파일이 하나뿐일 때 그 파일로 맞춘다. 여럿이면 가리지 못해 세지 않는다.
+//   `join(ORCH, "..", "..", "docs", "x.md")` 처럼 `..` 로 시작하는 조각은 `..` 를 떼고 저장소 루트 기준이나 끝이 같은 하나뿐인 파일로 맞춘다.
 //   끝 맞추기와 폴더 참조는 테스트 쪽 파일(tests/ 아래 파일과 어디에 있든 *.spec.ts)에서만 센다. 제품 모듈의 명령 표처럼 스크립트 이름을 늘어놓은 파일을 거치면
 //   그 모듈을 import 하는 테스트가 모두 골라진다(2026-12-06 측정: 문서 한 파일 변경에 272개).
 //   배포하는 폴더(SHIPPED_DIRS)의 제품 모듈이 저장소 루트 기준으로 적은 문서(.md) 경로는 참조로 세지 않는다. 이 모듈은 설치돼 다른 저장소에서
@@ -58,14 +60,21 @@ const RUNTIME_PATTERN = /^tsconfig[^/]*\.json$/
 // orch 스크립트의 규칙을 보는 구조 검사 폴더. 소스를 글자로만 읽어 폴더 전체가 2초 안에 끝나므로(2026-12-23 실측 1.5초) 대기열 기준에서 세지 않는다.
 const STRUCTURE_DIR = "skills/orch/tests/structure/"
 
+const DOC_FILE = /\.md$/
+
 // 파일 이름을 직접 참조하지 않는 검사를 바뀐 경로로 고른다.
 const STRUCTURAL_CHECKS = [
   // 저장소의 모든 글 파일을 읽는 검사. 어느 파일이 바뀌어도 깨질 수 있다.
-  { path: /./, tests: ["scripts/repo-checks/public-names.spec.ts"] },
+  // 실행 정책은 확장자 없는 실행 파일의 첫 줄, 문서에 적은 옛 호출, 스킬 밖 TypeScript 의 import 까지 본다.
+  { path: /./, tests: ["scripts/repo-checks/public-names.spec.ts", "scripts/repo-checks/runtime-policy.spec.ts"] },
   { path: { test: (file: string) => TEST_FILE.test(file) || TEST_HELPER_FILE.test(file) }, tests: ["scripts/test-runner/check-no-process-tests.spec.ts"] },
-  { path: /^skills\/[^/]+\/scripts\/.+\.ts$/, tests: ["scripts/repo-checks/runtime-policy.spec.ts"] },
-  // 실행 정책은 어디에 새로 만든 Python, 셸, JS 파일이든 막고, 스킬 밖 TypeScript 의 import 도 본다.
-  { path: /\.(?:py|sh|bash|zsh|js|mjs|cjs)$|^(?:scripts|githooks|modules|extensions|export-only-skills|\.claude)\/.+\.ts$/, tests: ["scripts/repo-checks/runtime-policy.spec.ts"] },
+  // 직접 실행 판정과 STORED 의 쓰임을 코드 전체에서 찾는 검사.
+  {
+    path: /^(?:skills|export-only-skills|extensions|modules|scripts|githooks|\.claude)\/.+\.(?:ts|js|mjs)$/,
+    tests: ["scripts/repo-checks/kit-copies.spec.ts", "scripts/repo-checks/stored-schemas.spec.ts"],
+  },
+  // 문서 전체의 표기를 보는 검사.
+  { path: DOC_FILE, tests: ["export-only-skills/korean-check/tests/check-diff.spec.ts"] },
   // 스킬과 구성 요소의 README, CHANGELOG, 버전, 변경 이력 조각의 형식을 모두 훑는 검사.
   {
     path: /^(?:skills|export-only-skills|extensions)\/[^/]+\/(?:SKILL\.md|CHANGELOG\.md|(?:[^/]+\/)?README\.md|changes\/.+)$/,
@@ -73,17 +82,36 @@ const STRUCTURAL_CHECKS = [
   },
   // 스킬 폴더 목록과 매니페스트를 대조하는 검사. 스킬을 더하거나 지우면 깨질 수 있다.
   { path: /^(?:skills|export-only-skills)\/[^/]+\/SKILL\.md$/, tests: ["scripts/repo-checks/plugin-manifest.spec.ts"] },
+  // 폴더의 훅 진입 파일을 걸어 본다.
+  { path: /^githooks\//, tests: ["githooks/install.spec.ts"] },
+  // 매니페스트가 가리키는 훅 설정의 명령과 루트 bin/ 의 파일 목록을 읽는다.
+  { path: /^skills\/[^/]+\/hooks\/hooks\.json$|^bin\//, tests: ["scripts/repo-checks/plugin-manifest.spec.ts"] },
   { path: /^skills\/orch\/scripts\/core\/.+\.ts$/, tests: ["skills/orch/tests/structure/core-boundary.spec.ts"] },
   // scripts/ 폴더 전체를 훑는 검사. 어느 파일이 바뀌어도 깨질 수 있다.
   {
     path: /^skills\/orch\/scripts\/.+\.ts$/,
     tests: ["board-approval-docs", "board-approval-static", "board-store-boundary", "check-peek", "core-dedup", "docs-contract", "github-port-static"].map((name) => `${STRUCTURE_DIR}${name}.spec.ts`),
   },
-  { path: /^skills\/machine-cleanup\/.+\.md$/, tests: ["skills/machine-cleanup/tests/rm-guard.spec.ts"] },
+  // 스크립트 옆에 둔 검사 가운데 묶음 폴더나 명령 표의 스크립트를 모두 읽는 것.
+  { path: /^skills\/orch\/scripts\/.+\.ts$/, tests: ["bundle", "commands", "spec/spec"].map((name) => `skills/orch/scripts/lib/${name}.spec.ts`) },
+  // 확장자 없는 실행 파일은 경로 후보로 세지 않는다.
+  { path: /^skills\/orch\/scripts\/lib\/guard\/[^/.]+$/, tests: ["skills/orch/scripts/lib/guard/guard.spec.ts"] },
+  // 상태 폴더 경로를 직접 만드는 코드를 찾는 검사.
+  { path: /^(?:skills\/orch|extensions|modules|scripts)\/.+\.(?:ts|js|mjs)$/, tests: ["skills/orch/scripts/lib/state-layout.spec.ts"] },
+  // 훅 폴더의 파일이 모두 등록됐는지 보는 검사. 새 훅은 어느 테스트도 가리키지 않는다.
+  { path: /^skills\/orch\/hooks\/[^/]+\.ts$/, tests: ["skills/orch/hooks/bash-gate.spec.ts", "skills/orch/hooks/coordinator-hooks.spec.ts"] },
+  { path: /^skills\/machine-cleanup\/.+\.md$/, tests: ["skills/machine-cleanup/tests/rm-guard.spec.ts", "skills/machine-cleanup/tests/delete-commands-doc.spec.ts"] },
+  { path: /^skills\/machine-cleanup\//, tests: ["skills/machine-cleanup/tests/hs-boundary.spec.ts"] },
   { path: /^(?:README\.md|(?:skills|export-only-skills|docs|extensions)\/.+\.md)$/, tests: ["scripts/docs/doc-script-refs.spec.ts"] },
-  { path: /^skills\/report\/.+\.md$/, tests: ["skills/report/tests/skill-doc.spec.ts"] },
-  { path: /^skills\/orch\/references\/.+\.md$|^docs\/.+\.md$/, tests: ["skills/orch/tests/structure/script-folders.spec.ts"] },
-  { path: /^skills\/orch\/scripts\/loop\//, tests: ["skills/orch/tests/structure/loop-steps.spec.ts", "skills/orch/tests/structure/script-folders.spec.ts"] },
+  // 스킬 문서와 그 문서가 연결한 표기 규칙 문서의 링크를 따라간다.
+  { path: /^(?:skills\/report|export-only-skills\/korean-check\/references)\/.+\.md$/, tests: ["skills/report/tests/skill-doc.spec.ts"] },
+  // 스킬 이름을 변수로 이어 두 스킬의 문서 테스트를 읽는다.
+  { path: /^skills\/(?:browser|report)\/tests\/skill-doc\.spec\.ts$/, tests: ["skills/harness-cleanup/tests/find-test-requirements.spec.ts"] },
+  // 옛 스크립트 경로를 저장소 전체에서 찾는 검사.
+  { path: /\.(?:md|ts|js|json|py|sh|ya?ml)$/, tests: ["skills/orch/tests/structure/script-folders.spec.ts"] },
+  // 지시서 틀과, 틀이 가리키는 다른 스킬의 문서를 읽는다.
+  { path: /^skills\/[^/]+\/(?:references|templates)\/.+\.md$/, tests: ["skills/orch/tests/structure/docs-contract.spec.ts"] },
+  { path: /^skills\/orch\/scripts\/loop\//, tests: ["skills/orch/tests/structure/loop-steps.spec.ts"] },
   // 공통 지시서의 명령을 진입점에서 이름으로 부르고 실제 도움말과 사용법 오류를 본다(template-script-path.spec.ts).
   {
     path: /^skills\/orch\/scripts\/(?:queue\/(?:gate|reserve-migration)|worker\/worker-ask|feedback\/feedback-candidates|study\/study-candidates|knowledge\/knowledge-candidates|config\/orch-config|lib\/help\/(?:queue|records|knowledge|config|index|format|next))\.ts$/,
@@ -118,12 +146,17 @@ const STRUCTURAL_CHECKS = [
       "skills/orch/scripts/worker/resume-worker.spec.ts",
     ],
   },
-  // 다른 스킬에 있는 표기 검사기를 실행하는 테스트(check-deck, check-report).
+  // 다른 폴더에 있는 표기 검사기와 그 규칙 문서를 찾아 실행하는 테스트.
   {
-    path: /^export-only-skills\/korean-check\/scripts\/(?:korean-style-check|check-readability|io|renames)\.ts$/,
-    tests: ["skills/presentation/tests/check-deck.spec.ts", "skills/report/tests/check-report.spec.ts"],
+    path: /^export-only-skills\/korean-check\/(?:scripts\/.+\.ts|references\/korean-style\.md)$/,
+    tests: [
+      "githooks/commit-msg.spec.ts",
+      "skills/presentation/tests/check-deck.spec.ts",
+      "skills/report/scripts/check-report.spec.ts",
+      "skills/report/tests/check-report.spec.ts",
+      ...["dooray-preview", "github-preview", "preview-output", "style-check"].map((name) => `export-only-skills/content-preview/tests/${name}.spec.ts`),
+    ],
   },
-  { path: /^export-only-skills\/korean-check\/scripts\/check\.ts$/, tests: ["skills/report/tests/check-report.spec.ts"] },
   // 저장 파일의 형식 정의를 모두 찾아 문서의 목차와 대조하는 검사와, 경로를 적은 줄의 예외를 보는 검사.
   { path: /\.schema\.ts$/, tests: ["scripts/repo-checks/stored-schemas.spec.ts", "skills/orch/scripts/lib/state-layout.spec.ts"] },
   // 내보내는 스킬 목록에 맞는지는 검사 자체가 판단한다.
@@ -152,7 +185,6 @@ export function isTestSide(file: string) {
   return TESTS_DIR.test(file) || TEST_FILE.test(file)
 }
 const CODE_FILE = /\.(ts|mts|js|mjs|cjs)$/
-const DOC_FILE = /\.md$/
 // 설치돼 다른 저장소에서 도는 코드가 든 폴더
 const SHIPPED_DIRS = /^(?:skills|export-only-skills|extensions|modules)\//
 const HAS_EXT = /\.[A-Za-z0-9]+$/
@@ -206,11 +238,17 @@ const REGEX_AFTER_WORD = /\b(return|typeof|case|in|of|void|yield|await|delete|th
 // 소스의 문자열에서 경로 후보를 모은다. 주석과 정규식 리터럴은 건너뛰고, 템플릿의 `${...}` 안은 다시 훑는다.
 // 정규식인지는 `/` 앞의 글자로 가린다. 잘못 가려도 따옴표 문자열은 줄에서 끝나 피해가 한 줄에 그친다.
 export function extractRefs(source: string): Ref[] {
+  return scanRefs(source, 0, false).refs
+}
+
+// from 부터 훑는다. inTemplate 이면 `${` 다음에서 시작해 짝이 되는 `}` 에서 멈춘다. end 는 멈춘 다음 위치다.
+function scanRefs(source: string, from: number, inTemplate: boolean): { refs: Ref[]; end: number } {
   const refs: Ref[] = []
+  let depth = 0
   // 열린 괄호마다 그 호출의 고정 문자열 인자를 모은다.
   const calls: string[][] = []
   const n = source.length
-  let i = 0
+  let i = from
   // 주석과 공백이 아닌 마지막 글자. 문자열 뒤면 따옴표다.
   let prev = ""
   while (i < n) {
@@ -283,16 +321,10 @@ export function extractRefs(source: string): Ref[] {
         }
         if (source[j] === "$" && source[j + 1] === "{") {
           dynamic = true
-          let depth = 1
-          const start = j + 2
-          j = start
-          while (j < n && depth > 0) {
-            if (source[j] === "{") depth++
-            else if (source[j] === "}") depth--
-            j++
-          }
           // `${join(here, "fixed-clock.ts")}` 처럼 식 안의 경로도 센다.
-          refs.push(...extractRefs(source.slice(start, j - 1)))
+          const inner = scanRefs(source, j + 2, true)
+          refs.push(...inner.refs)
+          j = inner.end
           continue
         }
         if (!dynamic) text += source[j]
@@ -310,6 +342,8 @@ export function extractRefs(source: string): Ref[] {
       continue
     }
     if (!/\s/.test(c)) prev = c
+    if (c === "{") depth++
+    else if (c === "}" && depth-- === 0 && inTemplate) return { refs, end: i + 1 }
     if (c === "(") calls.push([])
     else if (c === ")") {
       const parts = calls.pop()
@@ -317,7 +351,7 @@ export function extractRefs(source: string): Ref[] {
     }
     i++
   }
-  return refs
+  return { refs, end: n }
 }
 
 // skills/<이름>/ 같은 묶음 단위. 끝 맞추기를 이 안으로 좁힌다.
@@ -351,6 +385,7 @@ export function buildGraph(code: string[], read: (file: string) => string, known
   // 끝 조각 → 파일. 「a/b.ts」 는 「b.ts」 를 빼고 「a/b.ts」, 「x/a/b.ts」 ... 로 찾는다.
   const bySuffix = new Map<string, string[]>()
   const dirsBySuffix = new Map<string, string[]>()
+  const byName = new Map<string, string[]>()
   for (const file of files) {
     const parts = file.split("/")
     for (let k = 1; k < parts.length; k++) {
@@ -363,6 +398,8 @@ export function buildGraph(code: string[], read: (file: string) => string, known
       list.push(file)
       bySuffix.set(suffix, list)
     }
+    const name = parts.at(-1)!
+    byName.set(name, [...(byName.get(name) ?? []), file])
   }
   for (const dir of dirs) {
     const parts = dir.slice(0, -1).split("/")
@@ -372,6 +409,12 @@ export function buildGraph(code: string[], read: (file: string) => string, known
       list.push(dir)
       dirsBySuffix.set(suffix, list)
     }
+  }
+
+  // 앞의 `..` 를 뗀 경로에 맞는 파일. 루트 기준으로 있으면 그것 하나다
+  const rootless = (text: string) => {
+    const bare = text.replace(/^(?:\.\.\/)+/, "")
+    return files.has(bare) ? [bare] : (bySuffix.get(bare) ?? [])
   }
 
   const graph: Graph = { users: new Map(), dirUsers: new Map() }
@@ -406,7 +449,11 @@ export function buildGraph(code: string[], read: (file: string) => string, known
           break
         }
       }
-      if (hit || !loose || !text.includes("/") || text.startsWith(".")) continue
+      if (hit || !loose) continue
+      const only =
+        ref.kind === "literal" && !text.includes("/") ? (byName.get(text) ?? []).filter((target) => target.startsWith(pkg)) : ref.kind === "joined" && text.startsWith("../") ? rootless(text) : []
+      if (only.length === 1 && only[0] !== file) add(graph.users, only[0], file)
+      if (!text.includes("/") || text.startsWith(".")) continue
       const tail = text.replace(/\/+$/, "")
       if (ref.kind !== "prefix") {
         for (const target of bySuffix.get(tail) ?? []) if (target.startsWith(pkg) && target !== file) add(graph.users, target, file)
@@ -531,7 +578,8 @@ export function select(input: SelectInput): Selection {
     const picked = new Set([...reach(graph, all, available), ...direct])
     return { full: false, changed: all.length, tests: [...picked].sort(), directTests: [...direct].sort(), tsc, plugin: hooks }
   } catch (error) {
-    return fallback(`영향 계산이 실패했다(${(error as Error).message})`, plugin)
+    // hooks 모듈에 닿는지 알지 못하므로 플러그인 테스트도 돈다
+    return fallback(`영향 계산이 실패했다(${(error as Error).message})`, true)
   }
 }
 

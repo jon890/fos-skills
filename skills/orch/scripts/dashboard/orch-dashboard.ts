@@ -2,7 +2,7 @@
 // 계약은 docs/features/routing/model-measurement/design.md 의 「화면 API」 와 「실패와 일관성」 이다. 탭마다 JSON 은 lib/usage/dashboard-data.ts 가 만든다.
 //
 // 접속 제한(설계 결정 「로컬 화면 서버의 접속 제한」): 127.0.0.1 에만 묶어 다른 머신에서 열리지 않는다.
-//     Host 머리가 127.0.0.1:<포트> 나 localhost:<포트> 가 아니면 403 이다. 다른 사이트가 이름을 이 맥 주소로 바꿔 붙여(DNS rebinding) 기록을 읽지 못하게 한다.
+//     Host 머리가 127.0.0.1:<포트> 나 localhost:<포트>(포트 80 이면 포트를 뗀 꼴도) 가 아니면 403 이다. 다른 사이트가 이름을 이 맥 주소로 바꿔 붙여(DNS rebinding) 기록을 읽지 못하게 한다.
 //     GET 과 HEAD 밖의 메서드는 405 다. 서버는 파일을 쓰지 않는다. GitHub 는 로컬 기록에 없는 PR 제목을 읽을 때만 부른다.
 // 사용법: orch dashboard [--port N]
 //     명령을 친 터미널에서 전경으로 돌고 Ctrl+C(SIGINT, SIGTERM)로 끈다. 기본 포트는 7788 이다.
@@ -47,7 +47,8 @@ function send(res: ServerResponse, status: number, body: string, type = "applica
 }
 
 export function allowedHost(host: string | undefined, port: number): boolean {
-  return host === `127.0.0.1:${port}` || host === `localhost:${port}`
+  // 80 은 HTTP 의 기본 포트라 브라우저가 Host 에서 포트를 뗀다
+  return ["127.0.0.1", "localhost"].some((name) => host === `${name}:${port}` || (port === 80 && host === name))
 }
 
 // 서버를 끄는 함수를 받는 자리. 기본은 Ctrl+C(SIGINT)와 SIGTERM 에 건다. 테스트는 받은 함수를 직접 부른다
@@ -111,7 +112,8 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
   const handle = (req: IncomingMessage, res: ServerResponse) => {
     if (!allowedHost(req.headers.host, port)) return send(res, 403, JSON.stringify({ error: "Host 머리가 이 맥 주소가 아니다" }))
     if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, JSON.stringify({ error: "GET 과 HEAD 만 받는다" }))
-    const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`)
+    const url = URL.parse(req.url ?? "/", `http://127.0.0.1:${port}`)
+    if (!url) return send(res, 400, JSON.stringify({ error: "주소를 읽을 수 없다" }))
     if (url.pathname === "/") return send(res, 200, page, "text/html; charset=utf-8")
     if (!API_PATHS.has(url.pathname)) return send(res, 404, JSON.stringify({ error: "없는 경로" }))
     const repo = url.searchParams.get("repo") || "all"
@@ -159,8 +161,11 @@ export function main(argv: string[], onStop: OnStop = onSignals, currentTime = D
         }
         body = cards
       } else if (url.pathname === "/api/tasks/log") body = taskLogJson(s, url.searchParams.get("repo") ?? "", url.searchParams.get("key") ?? "", ctx, req.method === "HEAD" ? 0 : undefined)
-      else if (url.pathname === "/api/diagnosis") body = diagnosisJson(s, ctx, repo, period, Date.now() + DIAGNOSIS_READ_BUDGET_MS)
-      else return send(res, 404, JSON.stringify({ error: "없는 경로" }))
+      else if (url.pathname === "/api/diagnosis") {
+        const diagnosis = diagnosisJson(s, ctx, repo, period, Date.now() + DIAGNOSIS_READ_BUDGET_MS)
+        if (req.method === "GET" && diagnosis.coordinator.some(({ share }) => "reason" in share && share.reason === READING)) res.setHeader("x-orch-tasks-reading", "1")
+        body = diagnosis
+      } else return send(res, 404, JSON.stringify({ error: "없는 경로" }))
       if (body === null) return send(res, 404, JSON.stringify({ error: "기록 없음" }))
       res.setHeader("x-orch-read-at", new Date(readAt).toISOString())
       return send(res, 200, JSON.stringify(body))

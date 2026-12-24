@@ -374,3 +374,8 @@ test("지정한 공통 지시서가 없으면 기본 사본으로 바꾸지 않�
   assert.match(done.out, /공통 지시서 파일이 없다: .*missing\.md/)
   assert.deepEqual(snapshot(w.dir), before)
 })
+
+test("남긴 저장소 글의 코드 블록 안 빈 줄은 그대로 둔다", () => {
+  const plan = world("- 저장소 예시다.\n  ```\n  a\n\n\n  b\n  ```\n\n\n\n- 저장소 규칙이다.\n").plan()
+  assert.match(plan.own, / {2}a\n\n\n {2}b\n {2}```\n\n- 저장소 규칙이다/)
+})

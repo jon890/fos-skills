@@ -59,7 +59,7 @@
 //     1  위반 발견 (내용은 stdout 으로 출력)
 //     2  검사를 돌리지 못함 (인자 오류, 디렉터리 없음, JSON 파싱 실패)
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { posix } from "node:path"
 import { capture, gitPath, isExpected, isMain, readTextFile, spawnSync, ValueError, withoutCommentLines, withoutComments, write } from "./io.ts"
 import { type Spec, parseCli, UsageError } from "./kit/cli.ts"
@@ -1344,9 +1344,11 @@ function checkStaged(path: string, text: string, repo: string, out: string[], wa
   }
   checkNewJsPolicy(path, changes, repo, out, warnings, true)
   if (changes.length === 0) out.push(`${path} — staged 변경이 없다`)
-  const planDir = posixNormpath(pathParent(pjoin(repo, path)))
+  // git 이 내는 경로와 맞게 링크를 푼다. phase 를 심볼릭 링크를 거친 절대 경로로 줄 수 있다
+  const root = realpathSync(repo)
+  const planDir = realpathSync(pathParent(pjoin(repo, path)))
   const implementation = changes.filter(([rel]) => {
-    const dir = posixNormpath(pathParent(pjoin(repo, rel)))
+    const dir = posixNormpath(pathParent(pjoin(root, rel)))
     const name = pathName(rel)
     return !(dir === planDir && (name === "index.json" || name === "verification-plan.md" || name === REMOTE_VERIFICATION_FILE || fnmatchcase(name, "phase-*.md")))
   })
@@ -2477,7 +2479,7 @@ export function stagedPath(repo: string, value: string, tasksDir: string): strin
   if (isFile(pjoin(repo, direct))) return direct
   const nested = posixNormpath(posixJoin(tasksDir, direct))
   if (isFile(pjoin(repo, nested))) return nested
-  throw new ValueError(`phase 파일을 찾지 못했다: ${value} (${tasksDir}/ 아래도 찾았다). ${STAGED_EXAMPLE}`)
+  throw new ValueError(`phase 파일을 찾지 못했다: ${value} (${tasksDir}/ 아래도 찾았다). 지금 실행한 위치는 ${repo} 다. 저장소 루트에서 부른다. ${STAGED_EXAMPLE}`)
 }
 
 const SPEC: Spec = {

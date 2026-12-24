@@ -133,7 +133,7 @@
 //        막히는 것을 막는다. worker-start 에는 Codex 인자(-c)를 넘길 옵션이 없다. 이미 정한 core.sshCommand 는 덮지 않고, 설정이 실패해도 띄운다.
 //        로컬 Codex worker 에는 일반 ssh 가 명령 단위로 읽을 소켓도 설정한다. 새 Task 의 첫 지시 줄과 띄우기 출력에 사용법을 적는다.
 //     2-1. 리뷰 worker 준비. 지시서에 `리뷰 PR: #<N>` 줄(lib/review/review.ts 의 reviewPrOfSpec)이 있을 때만 한다. 새 워크트리도 --worktree 도 같다.
-//        PR head 는 이 프로세스가 주 checkout 에서 `git fetch origin +refs/pull/<N>/head:refs/orch/review/pr-<N>` 로 받는다.
+//        PR head 는 이 프로세스가 주 checkout 에서 `git fetch origin +refs/pull/<N>/head:refs/orch/review/pr-<N>-<UUID>` 로 받는다.
 //        worker 가 직접 fetch 하지 않게 하려는 것이다. 원격이 SSH 별칭이면 worker 세션에서는 인증이 막혔다(10-31 실측).
 //        받은 커밋을 읽은 뒤 그 임시 ref 는 지운다. 받지 못하면 `리뷰 PR head 를 받지 못했다` 를 내고 1 이다.
 //        워크트리가 이미 그 커밋에 detached 로 있으면 `REVIEW-CHECKOUT #<N> <SHA> 이미 준비됨` 을 내고 아래 준비 명령을 다시 돌리지 않는다.
@@ -146,7 +146,7 @@
 //        끝나면 `REVIEW-PREPARE <종료 코드>` 를 낸다. 0 이 아니면 출력 끝 20줄과 경고를 stderr 에 내고 그대로 띄운다.
 //        생성물이 없어도 코드 읽기 리뷰는 할 수 있어서다. review.prepare 가 문자열이 아니면 설정 오류(2)다
 //     2-2. PR 전 검증 worker 준비. `리뷰 PR:` 줄이 없고 `검증 대상: \`<브랜치>\` [<SHA>]` 줄(lib/review/review.ts 의 verifyTargetOfSpec)이 있을 때만 한다.
-//        줄 꼴이 틀리면 워크트리를 만들기 전에 `거부:` 를 내고 2 다. 주 checkout 에서 `git fetch origin +refs/heads/<브랜치>:refs/orch/verify/<해시>` 로
+//        줄 꼴이 틀리면 워크트리를 만들기 전에 `거부:` 를 내고 2 다. 주 checkout 에서 `git fetch origin +refs/heads/<브랜치>:refs/orch/verify/<해시>-<UUID>` 로
 //        브랜치 끝을 받고 임시 ref 는 지운다. SHA 를 적었으면 그 커밋, 아니면 브랜치 끝을 꺼낸다. 받지 못하거나 SHA 가 그 브랜치에 없으면 1 이다.
 //        꺼내기와 준비 명령은 2-1 과 같고 출력은 `VERIFY-CHECKOUT <브랜치> <SHA>` 다. 준비 명령 환경에는 ORCH_REVIEW_PR 대신 ORCH_VERIFY_BRANCH 를 둔다.
 //        검증 worker 가 직접 detached 로 옮기지 않게 하려는 것이다. 정리는 cleanup/steps/worktrees.ts 머리 주석의 「검증 워크트리」 가 맡는다
@@ -219,7 +219,7 @@
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts). WORKER_ARGS 는 펼치지 않는다.
 
 import { callerRun, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
@@ -292,6 +292,7 @@ import { candidateOverrideOf, pinnedSelection, riskyWord, routingPin, rowWorkers
 import { MODEL_TABLE, type ModelTable } from "../core/model-table.ts"
 import { limitRowOf } from "../lib/accounts/limit-table.ts"
 import { launchLimits, type LimitReading } from "../lib/accounts/launch-limits.ts"
+import { terminalRows } from "../lib/worker/sessions.ts"
 import { limitResetAt } from "../lib/worker/worker-limited.ts"
 import { isPolicyCandidate, type PolicyCandidate, type StoredRow as RoutingPolicyRow } from "../lib/usage/routing-policy.schema.ts"
 import { readRoutingSnapshot, snapshotTop } from "../lib/usage/routing-snapshot.ts"
@@ -603,18 +604,16 @@ function passValue(passthru: string[], name: string): string | null {
 
 // 그 워크트리에 붙은 터미널(handle 과 제목). reuse 는 이어 쓸 터미널이라 뺀다. 읽지 못하면 Stop(1).
 export function leftTerminals(worktree: string, reuse = ""): string {
-  const done = orca(["terminal", "list", "--json"])
-  if (done.code !== 0) throw new Stop("거부: orca terminal list 를 읽지 못해 남은 터미널을 확인할 수 없다", 1)
   let rows: Record<string, unknown>[]
   try {
-    const list = (JSON.parse(done.stdout) as { result: { terminals?: unknown } }).result.terminals ?? []
-    if (!Array.isArray(list)) throw new Error("terminals 가 목록이 아니다")
-    rows = list as Record<string, unknown>[]
-  } catch {
-    throw new Stop("거부: 터미널 목록을 해석하지 못했다", 1)
+    rows = terminalRows()
+  } catch (e) {
+    throw new Stop(`거부: 남은 터미널을 확인할 수 없다: ${(e as Error).message}`, 1)
   }
+  // Orca 는 링크를 푼 경로를 줄 수 있다. 부른 쪽이 링크로 적은 경로와도 맞춘다
+  const target = realPath(worktree)
   return rows
-    .filter((t) => t?.worktreePath === worktree && t?.handle !== reuse)
+    .filter((t) => typeof t?.worktreePath === "string" && realPath(t.worktreePath) === target && t.handle !== reuse)
     .map(
       (t) =>
         `${t.handle} ${Array.from(String(t.title ?? ""))
@@ -1232,7 +1231,7 @@ function remoteSelectorOf(passthru: string[]): { option: string; args: string[] 
 }
 
 const PROBE_READ_MIN_MS = 1000
-const PROBE_LINE = /^__ORCH_PROBE__ orch=(\S*) node=(\S*)\s*$/
+const PROBE_LINE = /^__ORCH_PROBE__ orch=(.*?) node=(.*?)\s*$/
 const HASH_LINE = /^__ORCH_HASH__ ([0-9a-f]*),([0-9a-f]*)\s*$/
 // 화면 한 줄에 두 해시가 들도록 앞 16자만 쓴다
 export const fileHash = (file: string): string => createHash("sha256").update(readFileSync(file)).digest("hex").slice(0, 16)
@@ -1377,7 +1376,7 @@ function commitCheckEnabled(repo: string): boolean {
 
 // 차례 2-1(머리 주석). 리뷰 PR head 를 받아 워크트리를 그 커밋에 두고 저장소의 생성물 준비 명령을 한 번 돌린다. 멈춰야 하면 종료 코드, 아니면 null 이다
 async function prepareReview(worktree: string, repo: string, pr: number, execute: typeof runAsync, markRetry: MarkRetry): Promise<number | null> {
-  const ref = `refs/orch/review/pr-${pr}`
+  const ref = `refs/orch/review/pr-${pr}-${randomUUID()}`
   const fetched = git(repo, ["fetch", "-q", "origin", `+refs/pull/${pr}/head:${ref}`], { timeoutMs: LONG_MS })
   const sha = fetched.code === 0 ? git(repo, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).stdout.trim() : ""
   git(repo, ["update-ref", "-d", ref])
@@ -1391,7 +1390,7 @@ async function prepareReview(worktree: string, repo: string, pr: number, execute
 
 // 차례 2-2(머리 주석). PR 전 검증 지시서의 검증 대상 커밋을 받아 워크트리를 그 커밋에 둔다. 멈춰야 하면 종료 코드, 아니면 null 이다
 async function prepareVerify(worktree: string, repo: string, target: { branch: string; head: string | null }, execute: typeof runAsync, markRetry: MarkRetry): Promise<number | null> {
-  const ref = `refs/orch/verify/${createHash("sha256").update(target.branch).digest("hex").slice(0, 16)}`
+  const ref = `refs/orch/verify/${createHash("sha256").update(target.branch).digest("hex").slice(0, 16)}-${randomUUID()}`
   const fetched = git(repo, ["-c", "fetch.recurseSubmodules=false", "fetch", "-q", "origin", `+refs/heads/${target.branch}:${ref}`], { timeoutMs: LONG_MS })
   const tip = fetched.code === 0 ? git(repo, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]).stdout.trim() : ""
   const sha = tip && target.head ? git(repo, ["rev-parse", "--verify", "-q", `${target.head}^{commit}`]).stdout.trim() : tip
@@ -1707,11 +1706,9 @@ export function remoteBranchRefusal(repo: string, specText: string, resumeRemote
 // 잠깐의 문제로 시작 전에 멈출 때 대기열에 알린다. 구분하지 못했으면 null 이고 아무것도 내지 않는다
 type MarkRetry = (retry: LaunchRetry | null) => void
 
-// 새 워크트리를 만든 뒤 멈춘 띄우기를 그 워크트리로 이어 가는 인자. 나머지 인자는 처음 부른 그대로다
-function worktreeArgs(a: Args, argv: string[], worktree: string): string[] {
-  const split = argv.indexOf("--")
+// 같은 일을 이어 띄우는 명령에 그대로 남길 옵션. 대상과 Run 은 부르는 쪽이 정한다
+function keptOptions(a: Args): string[] {
   const values: [string, string | null | undefined][] = [
-    ["--run", a.run || null],
     ["--base", a.base || null],
     ["--not-main", a.notMain],
     ["--lint-ack", a.lintAck],
@@ -1722,17 +1719,13 @@ function worktreeArgs(a: Args, argv: string[], worktree: string): string[] {
     ["--origin", a.origin],
     ["--continued-from", a.continuedFrom || null],
   ]
-  return [
-    "--spec",
-    a.spec,
-    "--worktree",
-    worktree,
-    "--watch",
-    String(a.watch),
-    ...values.flatMap(([name, value]) => (value === null || value === undefined ? [] : [`${name}=${value}`])),
-    ...(a.noPr ? ["--no-pr"] : []),
-    ...(split < 0 ? [] : argv.slice(split)),
-  ]
+  return [...values.flatMap(([name, value]) => (value === null || value === undefined ? [] : [`${name}=${value}`])), ...(a.noPr ? ["--no-pr"] : [])]
+}
+
+// 새 워크트리를 만든 뒤 멈춘 띄우기를 그 워크트리로 이어 가는 인자. 나머지 인자는 처음 부른 그대로다
+function worktreeArgs(a: Args, argv: string[], worktree: string): string[] {
+  const split = argv.indexOf("--")
+  return ["--spec", a.spec, "--worktree", worktree, "--watch", String(a.watch), ...(a.run ? [`--run=${a.run}`] : []), ...keptOptions(a), ...(split < 0 ? [] : argv.slice(split))]
 }
 
 async function executeMain(argv: string[], execute: typeof runAsync, admission: Admission, lint: SpecLint, random: () => number): Promise<number> {
@@ -2680,7 +2673,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       err(`worker-start 가 종료 코드 ${result.code} 로 끝났다. 터미널과 워크트리가 이미 있을 수 있으므로 새 Task 로 띄우지 않는다`)
       // 실패한 dispatch 도 띄운 기록에 남겨 `--task <Task> --retry-of <dispatch>` 가 워크트리와 Run 을 찾게 한다(머리 주석의 「시작 실패 기록」)
       if (!failed?.dispatch || !failed.task) return 1
-      err(`원인을 고친 뒤 같은 Task 로 다시 띄운다:\n  ${againWith(["--repo", repo, "--task", failed.task, "--retry-of", failed.dispatch])}`)
+      err(`원인을 고친 뒤 같은 Task 로 다시 띄운다:\n  ${againWith(["--repo", repo, "--task", failed.task, "--retry-of", failed.dispatch, ...(a.noPr ? ["--no-pr"] : [])])}`)
       taskHinted = true
     }
     const startFailed = result.code !== 0 && !waiting
@@ -2875,7 +2868,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
               ? cloudOnlySpec(a.spec)
                 ? ". 이 띄우기가 만든 것이다. 클라우드에서만 시작하는 작업이라 맥에서는 띄우지 않는다. 이 워크트리와 로컬 브랜치를 치워 두지 않으면 클라우드에서도 시작하지 못한다"
                 : ". 이 띄우기가 만든 것이다. 작업은 클라우드에서 시작했거나 대기 목록으로 돌아가는 중이다. 이 워크트리와 로컬 브랜치를 치워 두지 않으면, 대기 목록으로 돌아왔을 때 맥에서 다시 뜨지 못한다"
-              : `\n같은 --name 으로 다시 부르면 make-worktree 가 거부한다. --repo/--name/--base 대신 --worktree 로 이어 띄운다:\n  ${againWith(["--worktree", worktree, ...(a.run ? ["--run", a.run] : [])])}${pendingNote()}`),
+              : `\n같은 --name 으로 다시 부르면 make-worktree 가 거부한다. --repo/--name/--base 대신 --worktree 로 이어 띄운다:\n  ${againWith(["--worktree", worktree, ...(a.run ? ["--run", a.run] : []), ...keptOptions(a)])}${pendingNote()}`),
       )
       try {
         const left = leftTerminals(worktree)

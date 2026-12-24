@@ -57,7 +57,7 @@ const SLOT = /\{\{([A-Z_]+)\}\}/g
 // 목록 기호, 들여쓰기, 이름 표시는 저장소의 문맥이라 비교에서 뺀다
 const sentence = (line: string): string =>
   line
-    .replace(/<!--\s*orch-rule:[^>]*-->/g, "")
+    .replace(/<!--\s*orch-rule:.*?-->/g, "")
     .trim()
     .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
     .trim()
@@ -258,9 +258,10 @@ export function planMigration(repo: string, opts: { file?: string; template?: st
       depth = heading
     }
   }
-  const body = lines
-    .filter((_, index) => !drop.has(index))
-    .filter((line, index, all) => line.trim() !== "" || (index > 0 && all[index - 1].trim() !== ""))
+  const left = lines.filter((_, index) => !drop.has(index))
+  const leftKinds = lineKinds(left)
+  const body = left
+    .filter((line, index, all) => leftKinds[index] === "code" || line.trim() !== "" || (index > 0 && all[index - 1].trim() !== ""))
     .join("\n")
     .trim()
   const own = body ? `\n${body}\n` : ""

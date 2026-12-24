@@ -173,8 +173,10 @@ ORCH_SCRIPTS_DIR="$(git rev-parse --show-toplevel)/skills/orch/scripts" orch loo
 
 ### 결정 기록의 번호
 
-`docs/adr/` 에는 다른 기술이나 구조를 고를 수 있었고 우리 상황 때문에 이것을 골랐다고 한두 문장으로 말할 수 있는 결정만 둬요. 기준은 [ADR-043](adr/043-adr-technical-decisions-only.md) 에 있어요.
+`docs/adr/` 에는 다른 기술이나 구조를 고를 수 있었고 우리 상황 때문에 이것을 골랐다고 한두 문장으로 말할 수 있는 결정만 둬요. 기준은 [ADR 규칙](../skills/technical-design/references/adr-rules.md#남길-조건)에 있어요.
 2026-12-24 에 이 기준에 맞지 않는 기록을 지우고 이유를 기능 문서와 이 문서로 옮겼어요. 지운 기록은 `git show 330dbf4:docs/adr/<파일>` 로 봐요.
+
+이 기준을 정한 043번도 문서를 쓰는 규칙이라 지웠어요. 그 기록은 `git show 03d70bc6f:docs/adr/043-adr-technical-decisions-only.md` 로 봐요.
 
 지운 번호는 다시 쓰지 않아요. 052번까지 썼으니 다음 기록은 053번부터예요. 번호 예약 명령은 남은 파일의 가장 큰 번호 다음을 줘서, 지금은 이미 쓴 047번을 줘요. 그래서 다음 기록 하나는 이 명령을 쓰지 않아요. 코디네이터가 053번으로 정해 지시서에 적어요. 053번이 main 에 들어간 뒤부터 다시 예약 명령을 써요.
 

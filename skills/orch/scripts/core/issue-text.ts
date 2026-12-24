@@ -165,7 +165,11 @@ const escape = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "
 export function prIssueProblems(body: string, issueUrl: string, opts: { exempt: boolean }): string[] {
   const issue = parseIssueAddress(issueUrl)
   if (!issue) return []
-  const refs = [`${escape(`https://github.com/${issue.repo}/issues/${issue.number}`)}(?![\\d/])`, `(?<![\\w/])${escape(issue.repo)}#${issue.number}(?!\\d)`, `(?<![\\w/#])#${issue.number}(?!\\d)`]
+  const refs = [
+    `${escape(`https://github.com/${issue.repo}/issues/${issue.number}`)}(?![\\d/])`,
+    `(?<![\\w/])${escape(issue.repo)}#${issue.number}(?![0-9A-Za-z])`,
+    `(?<![\\w/#])#${issue.number}(?![0-9A-Za-z])`,
+  ]
   const ref = `(?:${refs.join("|")})`
   const problems: string[] = []
   if (new RegExp(`\\b(?:${CLOSING})\\b:?\\s+${ref}`, "i").test(body)) {

@@ -205,3 +205,13 @@ describe("설정", () => {
     )
   })
 })
+
+test("통과한 묶음의 출력(CDATA)에 적힌 error, failure, testsuite 글은 결과로 세지 않는다", () => {
+  const out = `<system-out><![CDATA[<error code="1"/> <failure> </testsuite> <testsuite name="가짜" time="9" failures="1">]]></system-out>`
+  const shard = parseJunit(
+    `<testsuites><testsuite name="A" time="1.5" failures="0" errors="0">${out}</testsuite><testsuite name="B" time="2"><testcase><failure><![CDATA[깨졌다]]></failure></testcase></testsuite></testsuites>`,
+  )
+  assert.deepEqual(shard.files, { A: 1.5 })
+  assert.deepEqual(shard.failed, ["B"])
+  assert.equal(shard.totalSec, 3.5)
+})

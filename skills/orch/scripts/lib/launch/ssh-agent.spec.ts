@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { withRun, type RunOptions, type RunResult } from "../proc.ts"
-import { configureSshAgent, sshCommandFor, shellSshAgentLines } from "./ssh-agent.ts"
+import { configureShellSshAgent, configureSshAgent, sshCommandFor, shellSshAgentLines } from "./ssh-agent.ts"
 
 let tmp: string
 let proj: string
@@ -108,17 +108,28 @@ describe("configureSshAgent", () => {
   })
 
   test("사용자가 정한 core.sshCommand 는 어느 범위든 덮지 않는다", () => {
-    g(proj, "config", "--local", "core.sshCommand", "ssh -i /my/key")
-    const r = inGit(() => configureSshAgent(wt, "/tmp/agent.sock"))
-    assert.equal(r.status, "skipped")
-    assert.equal(g(wt, "config", "--get", "core.sshCommand").stdout.trim(), "ssh -i /my/key")
-    assert.equal(g(proj, "config", "--local", "--get", "extensions.worktreeConfig").code, 1)
+    for (const own of ["ssh -i /my/key", `ssh -o 'IdentityAgent="/my/key agent.sock"' -i /my/key`]) {
+      g(proj, "config", "--local", "core.sshCommand", own)
+      const r = inGit(() => configureSshAgent(wt, "/tmp/agent.sock"))
+      assert.equal(r.status, "skipped")
+      assert.equal(g(wt, "config", "--get", "core.sshCommand").stdout.trim(), own)
+      assert.equal(g(proj, "config", "--local", "--get", "extensions.worktreeConfig").code, 1)
+    }
   })
 
   test("앞서 둔 값은 새 소켓으로 갱신한다", () => {
     inGit(() => configureSshAgent(wt, "/tmp/old.sock"))
     const r = inGit(() => configureSshAgent(wt, "/tmp/new.sock"))
     assert.equal(r.status, "set")
+    assert.equal(g(wt, "config", "--get", "core.sshCommand").stdout.trim(), "ssh -o IdentityAgent=/tmp/new.sock")
+  })
+
+  test("앞서 둔 값의 소켓 경로에 공백이 있어도 새 소켓으로 갱신한다", () => {
+    inGit(() => {
+      configureSshAgent(wt, "/tmp/a b/old.sock")
+      configureShellSshAgent(wt, "/tmp/a b/old.sock")
+    })
+    assert.equal(inGit(() => configureSshAgent(wt, "/tmp/new.sock")).status, "set")
     assert.equal(g(wt, "config", "--get", "core.sshCommand").stdout.trim(), "ssh -o IdentityAgent=/tmp/new.sock")
   })
 

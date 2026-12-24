@@ -50,9 +50,29 @@ export type { GhCallRecord, GhOptions, GhResult } from "./gh-call.ts"
 export { FAILED_CONCLUSIONS, FAILED_STATES, cancelledOnly, ciState, currentChecks, failedCheck, requiredCiState } from "../../core/checks.ts"
 export type { CiCheck, CiState } from "../../core/checks.ts"
 
+// 거절된 자원의 초기화 시각(ms). 거절한 응답에 없으면 `gh api rate_limit`, 그것이 남았다고 답하면 실제 조회의 헤더에서 읽는다.
+// 다른 orch 프로세스가 적은 한도 초과 표시가 있으면 헤더 조회가 그 시각을 준다(gh-port.ts 의 rateLimitHeaders)
 export function rateLimitReset(limit: GhRateLimit, cwd: string, now = Date.now()): number | undefined {
   if (limit.resetAt || limit.secondary) return limit.resetAt
-  const got = github().checks.rateLimitReset(apiHostname(limit.host, cwd), { cwd })
+  const host = apiHostname(limit.host, cwd)
+  return apiReset(limit, host, cwd, now) ?? headerReset(limit, host, cwd, now)
+}
+
+function headerReset(limit: GhRateLimit, host: string, cwd: string, now: number): number | undefined {
+  if (limit.resource !== "core" && limit.resource !== "graphql") return undefined
+  try {
+    const got = github().checks.rateLimitHeaders(host, limit.resource, { cwd })
+    const resetAt = got.ok && got.value?.remaining === 0 ? got.value.reset * 1000 : 0
+    return resetAt > now ? resetAt : undefined
+  } catch (error) {
+    // 거절된 응답이다. 헤더의 초기화 시각이 예외에 있다
+    if (error instanceof GhRateLimit) return error.resetAt
+    throw error
+  }
+}
+
+function apiReset(limit: GhRateLimit, host: string, cwd: string, now: number): number | undefined {
+  const got = github().checks.rateLimitReset(host, { cwd })
   const resource = got.ok ? got.value?.[limit.resource] : undefined
   const resetAt = Number(resource?.reset) * 1000
   return resource?.remaining === 0 && Number.isFinite(new Date(resetAt).getTime()) && resetAt > now ? resetAt : undefined

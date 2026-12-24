@@ -92,3 +92,10 @@ test("묶은 알림은 건수와 PR 마다 한 줄, 끝내는 명령을 담는�
   assert.match(text, /^- #789 /m)
   assert.equal(followupLine(items[0]), "FOLLOWUP #787 배포 확인 배포 후 smoke 787")
 })
+
+test("긴 글은 이모지 가운데를 자르지 않는다", () => {
+  const long = { ...entry(787), title: `${"가".repeat(58)}🚀🚀🚀`, text: "🚀".repeat(130) }
+  const text = noticeText(upsertFollowup([], long, AT).items)
+  assert.equal(text.isWellFormed(), true)
+  assert.match(text, /^- #787 가{58}🚀…: 🚀{119}…/mu)
+})
