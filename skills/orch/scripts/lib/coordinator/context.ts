@@ -6,7 +6,6 @@
 //     run        `orca orchestration run-current` 의 run.id(5초 제한), 못 읽으면 기준 저장소 설정의 finish.run.
 //                required 인 run 을 끝내 못 채우면 오류에 lib/coordinator/run-guidance.ts 의 다음 명령(Run 을 만들고 루프에 묶기)을 붙인다.
 //                runFrom 이 run-current 인 명령(worker send)은 설정으로 대신하지 않는다.
-//                `--ack` 가 있는 wait 은 설정으로 대신하지 않고, 15초로 한 번 더 읽는다. 다른 Run 의 delivery 를 ack 하지 않게 한다
 //     specs-dir  기준 저장소 설정의 finish.specs_dir(주 checkout 기준 상대경로), 없으면 pathOf('specs', 기준 저장소)
 //     loop-repo  기준 저장소의 루프 기록에 위 Run 이 등록돼 있으면(isRegistered) 그 저장소. 루프가 살았는지와 상관없다
 // 기준 저장소는 명시한 --repo 가 하나면 그 저장소, 아니면 위에서 채운 저장소다. --repo 가 둘 이상이면 specs-dir 를 채우지 않는다.
@@ -68,7 +67,7 @@ function explicit(command: Command, args: string[], name: ContextName): boolean 
   return (command.explicit[name] ?? []).some((re) => joined.some((a) => re.test(a)))
 }
 
-export function fillContext(command: Command, args: string[], cwd: string, opts: { orcaTimeoutMs?: number; ackTimeoutMs?: number } = {}): Filled | { error: string } {
+export function fillContext(command: Command, args: string[], cwd: string, opts: { orcaTimeoutMs?: number } = {}): Filled | { error: string } {
   const wanted = command.context.filter((c) => !command.skip(args).includes(c))
   if (command.passthrough || wanted.length === 0) return { args, note: null, sources: {} }
   for (const token of beforeDashes(args)) {
@@ -95,18 +94,15 @@ export function fillContext(command: Command, args: string[], cwd: string, opts:
   let runId: string | null = valuesOf(args, "run")[0] ?? null
   const needRun = (wanted.includes("run") && !explicit(command, args, "run")) || (wanted.includes("loop-repo") && runId === null)
   if (needRun && runId === null) {
-    const acking = hasFlag(args, "ack")
-    let current = runCurrent(opts.orcaTimeoutMs ?? 5_000)
-    if (current === null && acking) current = runCurrent(opts.ackTimeoutMs ?? 15_000)
+    const current = runCurrent(opts.orcaTimeoutMs ?? 5_000)
     if (current !== null) {
       runId = current
       source.run = "run-current"
-    } else if (!acking && command.runFrom === "any" && typeof finish.run === "string" && finish.run) {
+    } else if (command.runFrom === "any" && typeof finish.run === "string" && finish.run) {
       runId = finish.run
       source.run = "config"
     }
     if (runId !== null && wanted.includes("run") && !explicit(command, args, "run")) filled.run = runId
-    else if (acking && wanted.includes("run")) return { error: "--ack 를 주었는데 run-current 로 Run 을 읽지 못했다. --run <Run> 을 붙인다" }
   }
 
   if (wanted.includes("specs-dir") && !explicit(command, args, "specs-dir") && repo && repos.length <= 1) {

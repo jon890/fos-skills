@@ -9,6 +9,7 @@ import { main as markBoard } from "../../../../extensions/work-board/bin/board.t
 import { main as entry } from "../../bin/orch.ts"
 import { repo, file, save, item, config, inEntry } from "../../tests/helpers/board-edit-world.ts"
 import { boardWriteSeam } from "../lib/board/board-file.ts"
+import { peekFollowState } from "../lib/board/board-follow-state.ts"
 import { recordUnpicked, unmatchedRecords } from "../lib/board/board-unmatched.ts"
 import { nightDate } from "../lib/records/night-log.ts"
 import { linkedWorktree } from "../../tests/helpers/repo-git.ts"
@@ -381,6 +382,66 @@ test("orch board pr-row --move --merged 는 머지 반영을 놓친 PR 을 빈 �
   let left: unknown = null
   await inEntry(async () => ((left = unmatchedRecords(repo)), 0))
   assert.deepEqual(left, {})
+})
+
+test("제외한 PR 은 사람이 PR 줄에 걸면 제외가 풀리고, 다른 고침으로는 풀리지 않는다", async () => {
+  const row = (id: string, number: number, name: string, prs: unknown[] = []) => ({ id, number, name, requirements: [], after: [], status: "계획 전", prs })
+  const workers = [{ role: "impl", worktree: "w1", status: "working", dispatch: "d1", pr: 33 }]
+  save([item({ pr: "31, 32, 33", workers, "pr-rows": [row("r1", 1, "저장", [{ repo: "", number: 32 }]), row("r2", 2, "화면")] })])
+  const ignored = async (): Promise<string[]> => {
+    let prs: string[] = []
+    await inEntry(async () => ((prs = Object.keys(peekFollowState(repo).prs.x ?? {})), 0))
+    return prs
+  }
+  for (const pr of ["31", "32", "33"]) await ok(["ignore", "x", pr], `BOARD-IGNORE x PR #${pr}`)
+  await ok(["pr-row", "x", "1", "--progress", "구현 중"], "BOARD-PR-ROW x PR1 저장 #32 · 구현 중")
+  assert.deepEqual(await ignored(), ["31", "32", "33"])
+  await ok(["pr-row", "x", "2", "--move", "31"], "BOARD-PR-ROW x moved #31 PR2 화면 #31 · 계획 전. PR #31 의 제외를 풀었다")
+  assert.deepEqual(await ignored(), ["32", "33"])
+  // 이미 그 줄에 걸린 PR 을 같은 줄에 다시 걸어도 풀린다. 제외하지 않은 PR 이면 전처럼 거절한다
+  await ok(["pr-row", "x", "1", "--move", "32"], "BOARD-PR-ROW x moved #32 PR1 저장 #32 · 구현 중. PR #32 의 제외를 풀었다")
+  await refused(["pr-row", "x", "1", "--move", "32"], /이미 이 줄에만 걸려 있다/)
+  assert.deepEqual(await ignored(), ["33"])
+  assert.match((await orch(["pr-row", "x", "2", "--assign", "w1"])).out, /PR #33 의 제외를 풀었다/)
+  assert.deepEqual(await ignored(), [])
+})
+
+const ignoredOf = async (): Promise<string[]> => {
+  let prs: string[] = []
+  await inEntry(async () => ((prs = Object.keys(peekFollowState(repo).prs.x ?? {})), 0))
+  return prs
+}
+
+test("--on 으로 단계에 직접 건 PR 은 제외가 풀리고, --on 없이 고치거나 거절된 명령으로는 풀리지 않는다", async () => {
+  save([item({ details: [{ text: "1. 화면 반영", done: false }] })])
+  for (const pr of ["5", "6"]) await ok(["ignore", "x", pr], `BOARD-IGNORE x PR #${pr}`)
+  await ok(["step", "x", "1", "text", "1. 화면 고침"], "BOARD-STEP x 1 text")
+  assert.equal((await orch(["step", "x", "9", "text", "9. 없는 단계", "--on", "5 merge"])).code, 1)
+  assert.deepEqual(await ignoredOf(), ["5", "6"])
+  await ok(["step", "x", "1", "text", "1. 화면 반영", "--on", "5 merge"], "BOARD-STEP x 1 text. PR #5 의 제외를 풀었다")
+  assert.deepEqual(await ignoredOf(), ["6"])
+  await ok(["add-step", "x", "배포 확인", "--on", "6 deploy"], "BOARD-STEP-ADD x 2. PR #6 의 제외를 풀었다")
+  assert.deepEqual(await ignoredOf(), [])
+})
+
+test("제외한 PR 에 배포 뒤 확인을 붙이면 제외가 풀리고, --clear 나 거절된 명령으로는 풀리지 않는다", async () => {
+  save([item({ details: ["1. 구현", "2. 배포 확인"] })])
+  const check = (step: string) => ["check", "x", step, "--command", "gh pr view 12 --json state", "--expect", "MERGED", "--pr", "#12"]
+  await ok(check("2"), "BOARD-CHECK x 2 PR #12")
+  await ok(["ignore", "x", "12"], "BOARD-IGNORE x PR #12")
+  await refused(check("9"), /단계/)
+  await ok(["check", "x", "2", "--clear"], "BOARD-CHECK-CLEAR x 2")
+  assert.deepEqual(await ignoredOf(), ["12"])
+  await ok(check("2"), "BOARD-CHECK x 2 PR #12. PR #12 의 제외를 풀었다")
+  assert.deepEqual(await ignoredOf(), [])
+})
+
+test("머지된 줄에 worker 를 배정하려다 거절되면 제외를 풀지 않고 거절로 끝난다", async () => {
+  const workers = [{ role: "impl", worktree: "w1", status: "working", dispatch: "d1", pr: 33 }]
+  save([item({ pr: "33", workers, "pr-rows": [{ id: "r1", number: 1, name: "저장", requirements: [], after: [], status: "머지됨", prs: [{ repo: "", number: 33, merged: true }] }] })])
+  await ok(["ignore", "x", "33"], "BOARD-IGNORE x PR #33")
+  await refused(["pr-row", "x", "1", "--assign", "w1"], /머지/)
+  assert.deepEqual(await ignoredOf(), ["33"])
 })
 
 test("worker-dismiss 가 읽은 뒤 같은 워크트리에 새 worker 가 붙었으면 작업 중 줄을 끝남으로 바꾸지 않고 거절한다", async () => {

@@ -18,6 +18,7 @@
 //        배포 설정이 없으면 다시 보지 않는다. 마무리가 none 으로 적어 머지 즉시 확인한 것으로 보기 때문이다
 //     2. 배포를 확인했고 알리지 않은 항목을 모두 묶어 Run 에 FOLLOWUP-READY 한 번을 보낸다(core/followups.ts 의 noticeText).
 //        보드의 미러 줄에 배포 뒤 확인이 붙은 항목은 빼고 알리지 않는다. 확인이 통과하면 finishFollowup 으로 끝난다(lib/advance/step-checks.ts)
+//        항목에서 제외한 PR 을 기다리는 확인은 돌지 않으므로 그 항목은 빼지 않고 알린다
 //        보낸 뒤에만 notified_at 을 적는다. 보내지 못하면 다음 틱이 다시 보낸다. 알린 항목은 다시 알리지 않는다
 //     목록 파일이 없으면 gh 와 Orca 를 부르지 않는다.
 //
@@ -33,6 +34,8 @@ import { withOwnerLock } from "../owner-lock.ts"
 import { boardItemId, boardTitle, checkedFollowups, dueFollowups, markDeployed, markDone, markNotified, noticeText, pruneFollowups, undeployedFollowups } from "../../core/followups.ts"
 import { parseFollowups, type Followup, type Followups } from "../../core/followups.schema.ts"
 import { boardPath, writeBoard } from "../board/board-file.ts"
+import { peekFollowState } from "../board/board-follow-state.ts"
+import { ignoredPrs } from "../board/board-unmatched.ts"
 import { find, itemView, type BoardOp } from "../../../../../modules/work-board/ops.ts"
 import { parseStepMark } from "../../../../../extensions/work-board/hooks/step-marks.js"
 import { deployVerdict, parseRuns } from "../../core/deploy.ts"
@@ -235,13 +238,14 @@ export type TickDeps = {
   checked?: ReadonlySet<string>
 }
 
-// 기본 보드에서 배포 뒤 확인이 붙은 미러 줄의 PR. 보드를 읽지 못하면 빈 집합이다(알림을 잃지 않는 쪽)
+// 기본 보드에서 배포 뒤 확인이 붙은 미러 줄의 PR. 보드나 연결 기록을 읽지 못하면 빈 집합이다(알림을 잃지 않는 쪽)
 function checkedOnBoard(repo: string): Set<string> {
   try {
     const file = boardPath(repo)
     if (!existsSync(file)) return new Set()
     const raw = JSON.parse(readFileSync(file, "utf8")).items
-    return checkedFollowups(Array.isArray(raw) ? raw : [])
+    const links = peekFollowState(repo).prs
+    return checkedFollowups(Array.isArray(raw) ? raw : [], (item) => ignoredPrs(repo, { ...item, id: String(item.id) }, links))
   } catch {
     return new Set()
   }

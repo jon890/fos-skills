@@ -15,11 +15,12 @@ export function fetchOrigin(...args: string[]): RunResult {
   return retryRefLock(() => git("fetch", "-q", ...args))
 }
 
+// PR 브랜치는 refs/heads/ 로 받는다. 이름만 적으면 git 이 같은 이름의 태그를 먼저 받는다
 export function fetchPrRefs(stepContext: StepContext, state: StepState): boolean {
   const p = state.p
   if (fetchOrigin("origin", baseRefspec(p.base)).code !== 0) return false
   if (git("cat-file", "-e", `${p.ph}^{commit}`).code !== 0) {
-    fetchOrigin("origin", p.cross ? `refs/pull/${p.n}/head` : p.branch)
+    fetchOrigin("origin", p.cross ? `refs/pull/${p.n}/head` : `refs/heads/${p.branch}`)
   }
   return git("cat-file", "-e", `${p.ph}^{commit}`).code === 0
 }

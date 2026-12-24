@@ -63,7 +63,7 @@ function command(argv: string[]): { command: Command; args: string[] } {
 
 function fill(argv: string[], cwd: string, opts = {}) {
   const { command: c, args } = command(argv)
-  return fillContext(c, args, cwd, { orcaTimeoutMs: 2000, ackTimeoutMs: 8000, ...opts })
+  return fillContext(c, args, cwd, { orcaTimeoutMs: 2000, ...opts })
 }
 
 function filled(argv: string[], cwd: string, opts = {}): { args: string[]; note: string | null; sources: Record<string, string> } {
@@ -278,18 +278,23 @@ describe("사용법 오류", () => {
     assert.match(lines[2], /run-create/)
   })
 
-  test("--ack 가 있는 wait 은 run-current 를 못 읽으면 설정으로 대신하지 않는다", () => {
-    fakeRun = undefined
+  test("run-current 가 제한에 늦으면 어느 명령이든 다시 읽지 않고 설정을 쓴다", () => {
     config(main, { run: "run_conf" })
-    const r = fill(["wait", "--ack", "x"], worktree)
-    assert.ok("error" in r)
-    assert.match(r.error, /--run <Run> 을 붙인다/)
-  })
-
-  test("--ack 가 있는 wait 은 run-current 가 첫 제한에 늦어도 더 긴 제한으로 다시 읽는다", () => {
-    slowOnce = true
-    assert.deepEqual(filled(["wait", "--ack", "x"], worktree).args, ["--run", "run_ctx", "--ack", "x"])
-    // 첫 제한(orcaTimeoutMs)에 늦고, 더 긴 제한(ackTimeoutMs)으로 다시 읽었다
-    assert.deepEqual(orcaLimits, [2000, 8000])
+    for (const [argv, args] of [
+      [
+        ["loop", "start"],
+        ["--start", "--repo", main, "--run", "run_conf", "--specs-dir", join(main, ".orch", "specs")],
+      ],
+      // 없어진 대기의 --ack 는 더 긴 제한으로 다시 읽게 했다
+      [
+        ["wait", "--ack", "x"],
+        ["--run", "run_conf", "--ack", "x"],
+      ],
+    ]) {
+      slowOnce = true
+      orcaLimits = []
+      assert.deepEqual(filled(argv, worktree).args, args)
+      assert.deepEqual(orcaLimits, [2000])
+    }
   })
 })

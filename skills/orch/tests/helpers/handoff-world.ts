@@ -229,9 +229,10 @@ export async function notifyAddress(mac: Mac, terminal: string, extra: NodeJS.Pr
   return { status: 0, stdout: lines.map((line) => `${line}\n`).join("") }
 }
 
-// A 가 B 로 넘기고 양쪽이 받기를 마친 뒤, B 에 그 브랜치의 워크트리와 일하는 worker 를 둔다. B 는 사람 없는 인스턴스다
-export async function handedOver(): Promise<World & { wtB: string }> {
+// prepare 는 넘기기 전에 부른다. A 가 B 로 넘기고 양쪽이 받기를 마친 뒤, B 에 그 브랜치의 워크트리와 일하는 worker 를 둔다. B 는 사람 없는 인스턴스다
+export async function handedOver(opts: { prepare?: (w: World) => Promise<void> } = {}): Promise<World & { wtB: string }> {
   const w = world()
+  await opts.prepare?.(w)
   ok(await send(w))
   ok(await syncB(w))
   ok(await syncA(w))

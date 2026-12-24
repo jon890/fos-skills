@@ -131,7 +131,7 @@
 // orch 명령 판정(늘 본다):
 //     Claude 세션의 Bash 는 플러그인 bin/ 이 PATH 에 있어 사람 셸(Codex 포함)의 PATH 를 볼 수 없다. 그래서 ~/.local/bin/orch 사본을 본다.
 //     스킬 번들의 플러그인 루트에 실행기 bin/orch 가 없으면(이 기능 이전 배치) 판정하지 않는다.
-//     사본이 없거나 표지(fos-skills orch launcher)가 없으면 CLI-MISSING, 내용이 지금 실행기와 다르면 CLI-STALE 이고 다음 줄에 고칠 명령이 온다.
+//     사본이 없거나 표지(fos-skills orch launcher)가 없으면 CLI-MISSING, 내용이 지금 실행기와 다르거나 실행 권한이 없으면 CLI-STALE 이고 다음 줄에 고칠 명령이 온다.
 //     사용자 셸을 로그인 셸로 PATH 없이 열어 얻은 PATH(`orch worker launch` 가 보는 것과 같다. lib/launch/worker-path.ts)에서 첫 orch 가 실행기가 아니거나 node 가 없으면
 //     CLI-NOT-ON-PATH 와 셸 설정 안내다. ~/.zshrc 에만 둔 PATH 는 읽지 않는다. 경고라 종료 코드를 바꾸지 않는다.
 //
@@ -231,7 +231,7 @@
 //     SKIP-VERSION <이유>                        비교하지 않았다
 //     MISSING <문서>:<줄> <경로>                 문서가 부르는 스크립트가 없다
 //     OK-SCRIPTS <개수>                          문서가 부르는 스크립트가 모두 있다
-//     UNKNOWN-HOOK <파일>                        이벤트 이름이 아닌 핸들러 파일
+//     UNKNOWN-HOOK <파일>                        이벤트 이름이 아닌 핸들러 파일. 읽지 못한 핸들러 폴더나 파일이면 다음 줄에 이유가 온다
 //     INVALID-CONFIG <경로> <이유>                설정 파일의 문제 하나. 깨진 JSON(경로 config.json), 모르는 절·키, 틀린 값, 짝 규칙 위반, 삭제한 옛 설정 칸(이유에 고칠 명령이 든다). 머신 설정(~/.config/orch/config.json)의 문제도 같은 꼴이다. 경로 자리에 그 파일 경로를 쓴다(예: 닫힘 CPU 기준이 열림 이상)
 //     INTEGRATION-MODULE-NOT-FOUND <설정 경로> <모듈>  해당 규칙의 paths 에 맞는 추적 파일이 없는 모듈이다. 종료 코드에는 영향이 없다
 //     CLI-DEPS-MISSING <이유>                    설정 검사표가 쓰는 의존(zod)을 불러오지 못했다. 설정 검사만 건너뛴다. 플러그인을 다시 설치하거나 플러그인 폴더에서 npm ci 를 돈다. 종료 코드에는 영향이 없다
@@ -293,7 +293,7 @@ import { callerRun, mainDoctorLines } from "../lib/coordinator/main-guard.ts"
 import { BOARD_FILE, boardRoot, defaultBoardPath, legacyBoardIn } from "../../../../modules/work-board/path.ts"
 import { boardFormatProblem } from "../../../../modules/work-board/format.ts"
 import { legacyBoardRoot, resolveBoardSetting } from "../lib/board/board-file.ts"
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs"
+import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs"
 import { bundleRoot, installLayout, staleBundle, staleLoopBundles } from "../lib/coordinator/loop-bundle.ts"
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
@@ -1158,7 +1158,7 @@ function missingAdrReservation(repo: string, config: Config): string[] {
   const onDisk = adrDirsOnDisk(repo)
   if (!indexEnabled && !onDisk.some((rel) => adrDirHasNumbered(repo, rel))) return []
   const json = adrDirsJson([...declaredAdrDirs(repo, overlay), ...onDisk])
-  return ["ADR-RESERVE-MISSING ADR 색인 생성 또는 번호 붙은 docs/adr 파일이 있는데 adr.dirs 설정이 없다", `  고칠 명령: ${orchWord()} config set adr.dirs '${json}' --json${repoOption(repo)}`]
+  return ["ADR-RESERVE-MISSING ADR 색인 생성 또는 번호 붙은 docs/adr 파일이 있는데 adr.dirs 설정이 없다", `  고칠 명령: ${orchWord()} config set adr.dirs ${shQuote(json)} --json${repoOption(repo)}`]
 }
 
 function feedbackReviewer(config: unknown): string | null {
@@ -1361,8 +1361,8 @@ function lostAt(held: Held): number | null {
   const since = heldSince(held.row)
   if (since !== null) return since
   const shown = orcaJson<{ dispatch?: { completedAt?: unknown } }>(["orchestration", "worker-show", "--dispatch", held.dispatch], { timeoutMs: WORKERS_TIMEOUT_MS })
-  const at = shown.ok && typeof shown.data?.dispatch?.completedAt === "string" ? Date.parse(shown.data.dispatch.completedAt) : Number.NaN
-  return Number.isFinite(at) ? at : null
+  // heldSince 와 같은 규칙으로 읽는다. 시간대가 없는 값을 Date.parse 로 바로 읽으면 지역 시각이 된다
+  return shown.ok ? heldSince({ resource: { releaseCompletedAt: shown.data?.dispatch?.completedAt } }) : null
 }
 
 // [경로, 브랜치] 목록. 브랜치가 없으면 빈 문자열이다. 읽지 못하면 판정하지 않는다
@@ -1453,6 +1453,15 @@ function orphanLines(repo: string, now: number, skip: (path: string) => boolean)
   return lines
 }
 
+function executable(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
 // 머리 주석의 「orch 명령 판정」. Claude 세션의 Bash 는 플러그인 bin/ 이 PATH 에 있어 사람 셸의 PATH 를 볼 수 없다.
 // 그래서 ~/.local/bin/orch 사본이 있는지, 지금 실행기와 같은지, 플러그인 bin/ 을 뺀 PATH 에 그 폴더가 있는지를 본다
 function checkCli(skillDir: string): string[] {
@@ -1468,7 +1477,7 @@ function checkCli(skillDir: string): string[] {
   }
   if (!body.slice(0, 400).includes(LAUNCHER_MARK)) return [`CLI-MISSING ${file}`, fix]
   const lines: string[] = []
-  if (body !== readFileSync(launcher, "utf8")) lines.push(`CLI-STALE ${file}`, fix)
+  if (body !== readFileSync(launcher, "utf8") || !executable(file)) lines.push(`CLI-STALE ${file}`, fix)
   // launch 가 worker 를 띄우기 전에 보는 것과 같은 판정이다(lib/launch/worker-path.ts). 프로세스의 PATH 는 플러그인 bin/ 이 들어 있어 보지 않는다
   const worker = checkWorkerOrch()
   if (!worker.ok) lines.push(`CLI-NOT-ON-PATH ${dirname(file)}`, ...worker.fix.map((line) => `  ${line}`))
@@ -1672,6 +1681,31 @@ function newFormMissing(doc: string, rows: string[], skillDir: string, seen: Set
   return lines
 }
 
+// 옛 일을 하는 저장소 핸들러. 읽지 못한 폴더와 파일도 알린다. 하나를 읽지 못해도 나머지 진단은 낸다
+function retiredHandlers(hookDir: string): string[] {
+  if (!existsSync(hookDir)) return []
+  const lines: string[] = []
+  const read = <T>(path: string, work: () => T): T | null => {
+    try {
+      return work()
+    } catch (e) {
+      lines.push(`UNKNOWN-HOOK ${path}`, `  고칠 것: 읽지 못했다(${(e as Error).message}). 저장소 핸들러를 부를 수 없으니 폴더와 파일을 읽을 수 있게 고친다`)
+      return null
+    }
+  }
+  for (const name of read(hookDir, () => readdirSync(hookDir)) ?? []) {
+    const file = join(hookDir, name)
+    if (!isFile(file)) continue
+    const text = read(file, () => readFileSync(file, "utf8"))
+    if (text === null) continue
+    if (/(?:worker[\s'",]+nudge|nudge-worker)/.test(text)) lines.push(`NUDGE-HANDLER ${file}: orch worker send 로 바꾼다`)
+    // 옛 문서의 예시 핸들러는 코어 기본(pipeline.stall_error_retries)과 같은 일만 한다
+    if (name.startsWith("worker-stalled.") && text.includes("stall-retries.json"))
+      lines.push(`STALL-RETRY-HANDLER ${file}: 코어 기본과 같은 일만 하면 지워도 된다(pipeline.stall_error_retries). 달리 하는 일이 있으면 둔다`)
+  }
+  return lines
+}
+
 export function main(argv: string[], runner?: Runner): Promise<number> {
   return runner ? withRun(runner, () => executeMain(argv)) : executeMain(argv)
 }
@@ -1740,18 +1774,7 @@ async function executeMain(argv: string[]): Promise<number> {
     ...checkCalls(repo),
     ...fragmentDoctorLines(fragmentDir, fragmentPrs(repo)),
   ]
-  const hookDir = join(pathOf("hooks", repo))
-  if (existsSync(hookDir)) {
-    for (const name of readdirSync(hookDir)) {
-      const file = join(hookDir, name)
-      if (!isFile(file)) continue
-      const text = readFileSync(file, "utf8")
-      if (/(?:worker[\s'",]+nudge|nudge-worker)/.test(text)) repoLines.push(`NUDGE-HANDLER ${file}: orch worker send 로 바꾼다`)
-      // 옛 문서의 예시 핸들러는 코어 기본(pipeline.stall_error_retries)과 같은 일만 한다
-      if (name.startsWith("worker-stalled.") && text.includes("stall-retries.json"))
-        repoLines.push(`STALL-RETRY-HANDLER ${file}: 코어 기본과 같은 일만 하면 지워도 된다(pipeline.stall_error_retries). 달리 하는 일이 있으면 둔다`)
-    }
-  }
+  repoLines.push(...retiredHandlers(pathOf("hooks", repo)))
   if (runId) for (const pid of waiterPids(runId)) repoLines.push(`WAITER-LEFT ${pid}: 옛 대기를 직접 종료한다: kill ${pid}`)
   const questions = values["skip-questions"] ? { lines: [], code: 0, pending: [] } : checkQuestions(runId, repo)
   let loop = runId ? loopStatus(repo, Date.now()) : null

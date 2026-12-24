@@ -1,7 +1,7 @@
 // CI 감시를 루프 함수로 실행한다. GitHub와 git은 메모리 모델이 답하고, Orca와 핸들러는 받은 요청을 기록한다.
 
 import assert from "node:assert/strict"
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
@@ -9,12 +9,13 @@ import { fakeBin } from "../../tests/fixtures/fake-bin.ts"
 import type { FakeBin } from "../../tests/fixtures/fake-bin.ts"
 import { memoryCalls, writeMemorySpec } from "../../tests/fixtures/github-spec.ts"
 import type { MemorySpec } from "../../tests/fixtures/github-spec.ts"
-import type { MemoryFailure, MemoryState } from "../../tests/fixtures/github-memory-model.ts"
+import type { MemoryFailure, MemoryGitHub, MemoryMethod, MemoryState } from "../../tests/fixtures/github-memory-model.ts"
 import { POLICY, REPO_CONFIG } from "../../tests/fixtures/multi-mac.ts"
 import { queuedNotices } from "../../tests/fixtures/queued-notices.ts"
 import { CODEX_APPROVAL, CODEX_LIMIT_REQUEST } from "../../tests/fixtures/worker-screens.ts"
 import { withoutFollowUpTurn } from "../core/follow-up-turn.ts"
 import { withLocker } from "../lib/flock.ts"
+import { github as githubPort } from "../lib/github/port.ts"
 import { writeRecord } from "../lib/distribution/handoff-records.ts"
 import { withGitExec } from "../../../../modules/kit/git-exec.ts"
 
@@ -32,7 +33,7 @@ const HEAD_B = "b".repeat(40)
 
 // 질문 조회와 worker-list 에 답하는 가짜 orca. worker-list 는 orca.json 의 workers 를 낸다. workers_by_run 이 있으면 --run 의 Run 의 목록이다. 확장자 없는 실행 파일이라 타입 문법을 쓰지 않는다
 // worker 에게 보내는 일은 진짜 send-to-worker 함수가 한다. worker-show 는 같은 목록의 행으로 답하고(workers_by_run 이면 그 Run 이 dispatch 의 Run 이다),
-// dispatch 에 보낸 send 는 send.jsonl 에 받는 곳, 본문, Run 을 적는다. send.json 의 fail 이 켜져 있으면 거절한다
+// dispatch 에 보낸 send 는 send.jsonl 에 받는 곳, 본문, Run 을 적는다. send.json 의 fail 이 켜져 있으면 거절하고, unsure 면 이미 반영됐을 수 있다고 답한다(unsure-sends.jsonl). notice_fail 이면 Run 에 보내는 알림을 거절한다
 const FAKE_ORCA = `#!/usr/bin/env node
 const fs = require('node:fs')
 const dir = process.env.FAKE_DIR
@@ -45,11 +46,18 @@ const run = argv.includes('--run') ? argv[argv.indexOf('--run') + 1] : null
 const opt = (name) => argv.includes(name) ? argv[argv.indexOf(name) + 1] : null
 if (sub === 'send' && (opt('--to') || '').startsWith('dispatch:')) {
   const sendState = fs.existsSync(dir + '/send.json') ? JSON.parse(fs.readFileSync(dir + '/send.json', 'utf8')) : {}
+  if (sendState.unsure) {
+    fs.appendFileSync(dir + '/unsure-sends.jsonl', JSON.stringify(opt('--body')) + '\\n')
+    process.stdout.write(JSON.stringify({ ok: false, error: { code: 'runtime_unavailable', message: 'connection closed. The orchestration mutation may already have taken effect; do not assume it failed.' } }) + '\\n'); process.exit(1)
+  }
   if (sendState.fail) { process.stdout.write(JSON.stringify({ ok: false, error: { code: 'send_failed', message: 'fake send failed' } }) + '\\n'); process.exit(1) }
   fs.appendFileSync(dir + '/send.jsonl', JSON.stringify({ to: opt('--to'), body: opt('--body'), run }) + '\\n')
   reply({ message: { id: 'msg_sent' } }); process.exit(0)
 }
-if (sub === 'send') { reply({ message: { id: 'notice' } }); process.exit(0) }
+if (sub === 'send') {
+  const noticeState = fs.existsSync(dir + '/send.json') ? JSON.parse(fs.readFileSync(dir + '/send.json', 'utf8')) : {}
+  if (noticeState.notice_fail) { process.stdout.write(JSON.stringify({ ok: false, error: { code: 'send_failed', message: 'offline' } }) + '\\n'); process.exit(1) }
+  reply({ message: { id: 'notice' } }); process.exit(0) }
 if (sub === 'worker-show') {
   const id = opt('--dispatch')
   const rows = [...(st.workers || []).map((row) => [row, '']), ...Object.entries(st.workers_by_run || {}).flatMap(([r, list]) => list.map((row) => [row, r]))]
@@ -73,12 +81,14 @@ let repo: string
 let env: NodeJS.ProcessEnv
 let gh: FakeBin
 let git: MemoryGit
+let offlineAfterSend: MemoryMethod | null
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "orch-loop-ci-")))
   repo = join(tmp, "repo")
   mkdirSync(join(tmp, "received"), { recursive: true })
   git = new MemoryGit()
+  offlineAfterSend = null
   gh = fakeBin(tmp, "gh", [])
   env = {
     ...process.env,
@@ -171,7 +181,11 @@ async function loop(args: string[], tick?: TickRunner): Promise<void> {
         cwd: tmp,
         tick,
         hook,
-        orca: (args) => runBody(FAKE_ORCA, [env.ORCA!, ...args]),
+        orca: (args) => {
+          // worker 에게 보낸 뒤의 첫 GitHub 조회가 연결 실패로 끝난다
+          if (offlineAfterSend && args[1] === "send" && args.some((arg) => arg.startsWith("dispatch:"))) (githubPort() as MemoryGitHub).failNext(offlineAfterSend, { kind: "offline" })
+          return runBody(FAKE_ORCA, [env.ORCA!, ...args])
+        },
         extra: (argv, opts) => (argv[0] === gh.path ? runBody(readFileSync(gh.path, "utf8"), argv, opts) : undefined),
       }),
   )
@@ -192,13 +206,13 @@ function jsonl(file: string): Json[] {
     : []
 }
 
-// 알림 파일 전부. Run 이 없는 루프의 파일과 Run 마다의 파일(state/loop-events/<Run>.jsonl)을 합친다
-function events(): Json[] {
+// 알림 파일 전부. GitHub 연결 장애 기록은 알림 파일과 같은 폴더에 있어, 장애를 만드는 테스트는 run 을 준다. Run 이 없는 루프의 파일과 Run 마다의 파일(state/loop-events/<Run>.jsonl)을 합친다
+function events(run?: string): Json[] {
   const sent = jsonl(join(tmp, "orca-calls.jsonl")).flatMap((args: any) => {
     if (args[1] !== "send" || !args.includes("--payload")) return []
     return [{ ...JSON.parse(args[args.indexOf("--payload") + 1]), text: noticeHead(args[args.indexOf("--body") + 1]) }]
   })
-  return [...sent, ...queuedNotices(orchFile())]
+  return [...sent, ...queuedNotices(orchFile(), run)]
 }
 
 function received(event: string): Json[] {
@@ -332,6 +346,143 @@ describe("한도 화면이나 선택 창에 있는 worker", () => {
     await once()
     assert.equal(sends().length, 1)
     assert.equal(failures().length, 1)
+  })
+
+  const UNSURE = "d1 에 갔는지 모른다(종료 코드 4). worker 화면을 확인한 뒤 필요할 때만 전한다"
+  const sendState = (state: Json) => writeFileSync(join(tmp, "send.json"), JSON.stringify(state))
+  const unsureSends = () => jsonl(join(tmp, "unsure-sends.jsonl")).length
+
+  test("막혔던 CI 실패를 다시 보냈는데 갔는지 모르면 다시 보내지 않고 CI-FAILED 로 한 번 알린다", async () => {
+    await blockedTick()
+    screen(INPUT)
+    sendState({ unsure: true })
+    await once()
+    await once()
+    assert.equal(unsureSends(), 1)
+    sendState({})
+    await once()
+    assert.deepEqual(sends(), [])
+    assert.deepEqual(failures(), ["test: 보내지 못했다(종료 코드 6)", `test: ${UNSURE}`])
+    assert.equal(received("ci-failed").length, 1)
+  })
+
+  test("처음 보낸 CI 실패가 갔는지 모르면 갔을 수 있다고 적고 다시 보내지 않는다", async () => {
+    worker(1, "running")
+    screen(INPUT)
+    github([pr(1, [check("test", "FAILURE")])])
+    sendState({ unsure: true })
+    await once()
+    await once()
+    assert.equal(unsureSends(), 1)
+    assert.deepEqual(failures(), [`test: ${UNSURE}`])
+    assert.equal(received("ci-failed").length, 1)
+  })
+
+  test("갔는지 모른다는 알림을 보내지 못해도 worker 에게 다시 보내지 않고 모아 보낼 알림에 남긴다", async () => {
+    await blockedTick()
+    screen(INPUT)
+    sendState({ unsure: true, notice_fail: true })
+    await once()
+    await once()
+    assert.equal(unsureSends(), 1)
+    assert.ok(
+      queuedNotices(orchFile()).some((row) => row.kind === "CI-FAILED" && String(row.text).includes(UNSURE)),
+      JSON.stringify(queuedNotices(orchFile())),
+    )
+  })
+
+  // 다른 프로세스가 알림 기록의 잠금을 잡고 있다. 기다리는 시간은 시계만 옮긴다.
+  // frees 면 첫 LockTimeout(5초) 뒤에 풀려 오류 알림은 쌓이고, 아니면 틱이 끝날 때까지 남아 loop.log 에만 남는다
+  for (const frees of [true, false])
+    test(`갔는지 모른다는 알림을 보내지도 쌓지도 못해도 이번 틱의 판정을 남겨 다시 보내지 않는다(잠금이 ${frees ? "5초 뒤 풀림" : "틱 내내 남음"})`, async (t) => {
+      await blockedTick()
+      screen(INPUT)
+      github([pr(2, [check("test", "SUCCESS")]), pr(1, [check("test", "FAILURE")])])
+      sendState({ unsure: true, notice_fail: true })
+      const lock = orchFile("state", "notice-digest", "r.json.lock")
+      write(lock, "other")
+      const later = new Date(Date.now() + 3_600_000)
+      utimesSync(lock, later, later)
+      const now = Date.now
+      let waited = 0
+      t.mock.method(Date, "now", () => now() + waited)
+      t.mock.method(Atomics, "wait", (_array: Int32Array, _index: number, _value: number, ms: number) => {
+        if (frees && waited > 5000) rmSync(lock, { force: true })
+        waited += ms
+        return "timed-out"
+      })
+      await once()
+      t.mock.restoreAll()
+      assert.ok(waited >= 5000, "잠금을 기다리지 않았다")
+      const ci = loopCi() as Record<string, Json>
+      assert.equal(ci["2"]?.state, "passed", "앞서 판정한 PR 의 결과가 남는다")
+      assert.deepEqual([ci["1"]?.state, ci["1"]?.unsent], ["failed", undefined])
+      const queued = queuedNotices(orchFile()).some((row) => row.kind === "WATCH-ERROR" && String(row.text).includes(UNSURE))
+      assert.equal(queued, frees)
+      rmSync(lock, { force: true })
+      await once()
+      assert.equal(unsureSends(), 1)
+      assert.equal(received("ci-passed").length, 1)
+    })
+
+  test("막혔던 머지 알림을 다시 보냈는데 갔는지 모르면 다시 보내지 않고 한 번 알린다", async () => {
+    worker(1, "running")
+    screen(CODEX_APPROVAL)
+    github([pr(1, [check("test", "SUCCESS")])])
+    await once()
+    github([], ["test"], 0, { state: { prs: { 1: { state: "MERGED", headRefName: "feat-1", mergeCommit: { oid: "c0ffee" } } } } })
+    await once()
+    screen(INPUT)
+    sendState({ unsure: true })
+    await once()
+    await once()
+    assert.equal(unsureSends(), 1)
+    assert.deepEqual(
+      events().flatMap((event) => (String(event.text).includes("갔는지 모른다") ? [event.text] : [])),
+      ["#1 d1 에 머지 알림이 갔는지 모른다(종료 코드 4). worker 화면을 확인한 뒤 필요할 때만 전한다"],
+    )
+  })
+
+  test("머지 알림의 재전송이 4 로 끝난 틱에 다음 PR 의 조회가 GitHub 연결 실패로 끝나도 갔는지 모른다고 알린다", async () => {
+    worker(1, "running")
+    screen(CODEX_APPROVAL)
+    github([pr(1, [check("test", "SUCCESS")]), pr(2, [check("test", "SUCCESS")])])
+    await once()
+    // #1 의 알림은 선택 창에 막혀 기다리고 #2 도 목록에서 빠졌다
+    const prs = { 1: { state: "MERGED", headRefName: "feat-1", mergeCommit: { oid: "c0ffee" } }, 2: { state: "OPEN", headRefName: "feat-2" } }
+    github([], ["test"], 0, { state: { prs } })
+    await once()
+    screen(INPUT)
+    sendState({ unsure: true })
+    offlineAfterSend = "pulls.viewJson"
+    await once()
+    offlineAfterSend = null
+    assert.ok(
+      events("r").some((event) => event.kind === "NETWORK-DOWN"),
+      "연결 장애가 재현되지 않았다",
+    )
+    const told = () => events("r").filter((event) => String(event.text).includes("머지 알림이 갔는지 모른다"))
+    assert.equal(told().length, 1)
+    assert.equal(told()[0].kind, "MERGED-UNSURE")
+    await once()
+    await once()
+    assert.equal(told().length, 1)
+    assert.equal(unsureSends(), 1)
+  })
+
+  test("CI 실패가 갔는지 모른다는 알림도 보내지 못한 틱에 다음 PR 의 조회가 GitHub 연결 실패로 끝나도 그 알림을 잃지 않는다", async () => {
+    await blockedTick()
+    screen(INPUT)
+    github([pr(1, [check("test", "FAILURE")]), pr(2, [check("test", "SUCCESS")], { baseRefName: "develop" })])
+    sendState({ unsure: true, notice_fail: true })
+    offlineAfterSend = "repos.requiredChecks"
+    await once()
+    offlineAfterSend = null
+    const kinds = queuedNotices(orchFile(), "r").map((row) => row.kind)
+    assert.ok(kinds.includes("NETWORK-DOWN"), "연결 장애가 재현되지 않았다")
+    assert.equal(kinds.filter((kind) => kind === "CI-FAILED").length, 1)
+    await once()
+    assert.equal(unsureSends(), 1)
   })
 
   test("머지 알림을 보내지 못하면 다음 틱에 다시 보고, 창이 닫히면 한 번 보낸다", async () => {

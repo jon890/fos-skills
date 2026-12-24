@@ -1,8 +1,8 @@
 // 브랜치의 워크트리에 붙은 살아 있는 worker 에게 글 하나를 보내는 한 벌이다. 머지 큐가 worker 가 고쳐야 하는 보류를 알릴 때 쓴다.
 // 상주 루프는 여러 Run 의 worker 행을 틱 안에서 한 번만 읽으므로 자기 찾기(loop/steps/shared.ts 의 ownerOf)를 쓴다.
 // 프로세스를 띄우지 않고 send-to-worker 함수(sendToWorker)로 보낸다.
-// send-to-worker 의 0 과 4(클라우드 세션에 갔는지 모름)는 보낸 것으로 본다. 1(메인 가드의 거절이나 보내기 준비의 실패)과 6(한도 화면이나 선택 창)은 보내기 전에 멈춘 것이라 보내지 못한 것이다.
-// 보내기가 제한 시간을 넘기면 갔는지 모르는 것(unknown)이다. 이미 갔을 수 있어 undelivered 를 내지 않는다. 바로 대신 전하면 같은 지시가 두 번 가므로, 부르는 쪽은 worker 화면을 먼저 확인하라고 알린다.
+// send-to-worker 의 0 만 보낸 것이다. 1(메인 가드의 거절이나 보내기 준비의 실패)과 6(한도 화면이나 선택 창)은 보내기 전에 멈춘 것이라 보내지 못한 것이다.
+// 글을 넣는 Orca 명령이 시간을 넘겼거나 이미 반영됐을 수 있다고 답했거나(4) 보내기 전체가 제한 시간을 넘기면 갔는지 모르는 것(unknown)이다. 이미 갔을 수 있어 undelivered 를 내지 않는다. 바로 대신 전하면 같은 지시가 두 번 가므로, 부르는 쪽은 worker 화면을 먼저 확인하라고 알린다.
 // 여기서는 다시 보내지 않는다. 받을 worker 가 있는데 보내지 못했으면 undelivered 를 함께 내고, 부르는 쪽이 코디네이터에게 대신 전하라고 알린다.
 
 import { SEND_MS } from "./conflicts.ts"
@@ -18,7 +18,7 @@ export async function tellBranchWorker(repo: string, branch: string, run: string
   if (!row || !LIVE_DISPATCH.has(String(row.dispatchStatus))) return { skipped: "살아 있는 dispatch 없음" }
   const dispatch = String(row.dispatchId)
   const sent = await sendToWorker(["--dispatch", dispatch, "--body", body, "--no-reply", "--run", run], { cwd: repo, timeoutMs: SEND_MS })
-  if (sent.code === 0 || sent.code === 4) return { sent: dispatch }
-  if (sent.timedOut) return { skipped: `${dispatch} 에 갔는지 모른다(시간 초과)`, unknown: true }
+  if (sent.code === 0) return { sent: dispatch }
+  if (sent.timedOut || sent.code === 4) return { skipped: `${dispatch} 에 갔는지 모른다(${sent.timedOut ? "시간 초과" : "send-to-worker 종료 코드 4"})`, unknown: true }
   return { skipped: `${dispatch} 에 보내지 못했다(send-to-worker 종료 코드 ${sent.code})`, undelivered: true }
 }

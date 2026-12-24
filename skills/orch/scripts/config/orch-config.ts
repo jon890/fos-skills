@@ -4,11 +4,13 @@
 import { existsSync, mkdirSync, realpathSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { LockTimeout } from "../../../../modules/file-lock.ts"
 import { ConfigError, REMOVED_CONFIG_KEYS, SECTIONS } from "../core/config.ts"
 import type { Section } from "../core/config.ts"
 import { distinctPaths, getAt, parsePath, rejectedProblems, setAt, touched, unsetAt, within } from "../core/config-edit.ts"
 import { isObject, jsonEqual } from "../core/json.ts"
 import { readConfigFile, updateConfig } from "../lib/config.ts"
+import { RETRY_MS } from "../lib/config-reference-stamp.ts"
 import { cloudRepo } from "../lib/cloud/gate.ts"
 import { loadMachineConfig, machineConfigPath } from "../lib/machine/machine-config.ts"
 import { MACHINE_SECTIONS, machineKnown, machineProblems } from "../core/machine-config.ts"
@@ -139,14 +141,16 @@ function runMachine(verb: string, values: string[], paths: string[][], json: boo
   return 0
 }
 
-// show --all 은 참고 파일도 지금 번들의 기본값에 맞춘다. orch 루트가 없으면 만들지 않는다. 실패해도 표는 이미 냈으므로 경고만 한다
+// show --all 은 참고 파일도 지금 번들의 기본값에 맞춘다. orch 루트가 없으면 만들지 않는다. 실패해도 표는 이미 냈으므로 경고만 한다.
+// 교체 실패는 보류를 남겨 진입점이 RETRY_MS 동안 다시 만들지 않는다. 잠금 시간 초과는 여기서 보류를 남기지 않고, 이 명령은 보류와 상관없이 다시 만든다
 function refreshQuietly(reference: typeof import("../lib/setup/config-reference.ts"), repo: string): void {
   try {
     const result = reference.refreshReference(repo, { scriptsDir: resolve(fileURLToPath(new URL("..", import.meta.url))) })
     const kept = reference.keptMessage(result.status, result.file)
     if (kept) warn(kept.replace(/^orch: /, ""))
   } catch (error) {
-    warn(`설정 참고 파일을 갱신하지 못했다: ${(error as Error).message}. 다음 orch 실행에서 다시 시도한다`)
+    const next = error instanceof LockTimeout ? "다음 orch config show --all 이 바로 다시 시도한다" : `${RETRY_MS / 60_000}분 뒤의 orch 실행에서 다시 시도한다`
+    warn(`설정 참고 파일을 갱신하지 못했다: ${(error as Error).message}. ${next}`)
   }
 }
 

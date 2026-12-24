@@ -14,6 +14,7 @@
 //     --dry-run     보드를 고치지 않고 바뀔 항목과 보드 동작(board.ts 명령 꼴 글)만 낸다
 //     옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts)
 //
+// 항목에서 제외한 PR(orch board ignore)은 그 항목의 릴리스 단계를 끝내지 않고, 남은 PR 로도 보지 않는다.
 // 줄 끝 사건 꼬리표가 있는 항목은 릴리스에 든 PR 의 release 줄만 끝낸다.
 //     다른 줄과 항목 상태는 그대로 둔다. 꼬리표가 없으면 아래 마일스톤 규칙을 쓴다.
 // 대상 항목: done 이 아니고, stages 칸에 release 가 있고, 그 단계가 끝나지 않은 항목이다.
@@ -41,6 +42,7 @@ import { git } from "../lib/git.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
 import { boardSettings, eventKinds, stagesOf } from "../lib/board/milestones.ts"
 import { boardPath, writeBoard } from "../lib/board/board-file.ts"
+import { followLinks, ignoredPrs } from "../lib/board/board-unmatched.ts"
 import { parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { absorbedIds } from "../core/board.ts"
 import { emit, short } from "../lib/output.ts"
@@ -178,6 +180,7 @@ export function main(argv: string[]): number {
   }
 
   const changed: string[] = []
+  const links = followLinks(repo)
   let stale = false
   const ancestors = new Map<string, boolean>()
   function included(pr: string): boolean | null {
@@ -216,6 +219,7 @@ export function main(argv: string[]): number {
     err(`board-release: ${item.id} 확인 중`)
     // 한 항목을 여러 저장소가 나눠 맡으면 다른 저장소 줄의 PR 번호는 이 저장소의 PR 이 아니다
     const theirs = foreignPrs(item, (row) => foreignWorktrees.has(row.worktree))
+    const ignored = ignoredPrs(repo, { ...item, id: String(item.id) }, links)
     const tagged = taggedBoardSteps(String(item.id), board, item)
     if (tagged === null) {
       err(`board-release: 단계 목록을 읽지 못했다: ${item.id}`)
@@ -225,7 +229,7 @@ export function main(argv: string[]): number {
       const hits: { pr: string; op: BoardOp }[] = []
       for (const step of tagged.filter((step) => !step.done)) {
         const tag = parseEventTag(step.text)!
-        if (tag.event !== "release" || theirs.has(tag.pr)) continue
+        if (tag.event !== "release" || theirs.has(tag.pr) || ignored.has(tag.pr)) continue
         if (release) {
           const found = included(tag.pr)
           if (found === null) {
@@ -258,7 +262,7 @@ export function main(argv: string[]): number {
     const stages = stagesOf(item)
     if (!stages || stages.release === undefined) continue
     const id = String(item.id)
-    const own = [...prNumbers(item.pr)].filter((n) => !theirs.has(n))
+    const own = [...prNumbers(item.pr)].filter((n) => !theirs.has(n) && !ignored.has(n))
     let pr: string | undefined
     if (release) {
       pr = own[0]
@@ -270,7 +274,7 @@ export function main(argv: string[]): number {
       }
       if (!found) continue
     } else {
-      pr = [...own, ...prNumbers(item["merged-pr"])].find((n) => prs.includes(n) && !theirs.has(n))
+      pr = [...own, ...prNumbers(item["merged-pr"])].find((n) => prs.includes(n) && !theirs.has(n) && !ignored.has(n))
       if (!pr) continue
     }
     // pr 칸에 아직 반영하지 않은 다른 PR(열린 후속 PR 등)이 남았으면 릴리스 대상에 든 PR 만으로 항목 전체를 끝내지 않는다.

@@ -21,9 +21,11 @@ import { boardWorkerRows } from "../../core/board-workers.ts"
 import { boardIds, canFinishScope, isClosed, nextRequestState, replyKind, replyTarget } from "../../core/main-coordinator.ts"
 import type { RequestAction, RequestState } from "../../core/main-coordinator.ts"
 import { orchWord } from "../commands.ts"
+import { withNext } from "../help/next.ts"
 import { boardItemObject, defaultMilestones, untouchedDefaultSteps } from "../board/board.ts"
 import { boardPath, writeBoard } from "../board/board-file.ts"
 import { leftWork, waitsForItem } from "../board/board-ops.ts"
+import { ignoredPrs } from "../board/board-unmatched.ts"
 import type { BoardOp, Fields } from "../../../../../modules/work-board/ops.ts"
 import { isIntactRequest, isRequest, type PrEvidence, type RequestHistory, type RequestRecord, type RequestResult, type ScopeNotice, type ScopeProposal } from "./request.schema.ts"
 import { parseClosedRequests, type ClosedRequests } from "./request-closed.schema.ts"
@@ -582,7 +584,7 @@ function closingKnowledge(record: RequestRecord, next: RequestState, knowledge: 
 
 // 닫을 때의 결과. 받은 결과가 없고 PR 근거도 없으면 배포는 모름(unknown)이다(설계 DECISION12)
 function closedResult(record: RequestRecord, given: RequestResult | undefined, lines: string[]): RequestResult {
-  const evidence = record.pr_evidence ?? []
+  const evidence = completionEvidence(record)
   const base = given ?? { ...resultFromEvidence(evidence), ...(evidence.length === 0 ? { deployment: "unknown" as const } : {}) }
   return { ...base, summary: withSection(base.summary, lines) }
 }
@@ -625,14 +627,15 @@ function answerDelivery(record: RequestRecord, next: RequestState, reason: strin
   return { ok: true, record: boards.record, boards: boards.outcomes, ...reply, ...(closing.warning ? { warning: closing.warning } : {}) }
 }
 
-function answerLocked(repo: string, number: number, action: RequestAction, reason: string | null, by: string | null, now: string, completion: Completion): AnswerResult {
+function answerLocked(repo: string, number: number, action: RequestAction, reason: string | null, by: string | null, now: string, given: Completion): AnswerResult {
   const loose = readRequest(repo, number)
   const stored = loose?.delivery_id !== undefined ? readRequestStrict(repo, number) : loose
   if (!stored) return { ok: false, code: 3, line: `REQUEST-UNKNOWN ${requestId(number)} ${repo}` }
   // 조회하는 사이 마무리가 기록한 근거가 있으면 그것을 쓴다
   const known = stored.pr_evidence ?? []
-  const direct = (completion.direct ?? []).filter((pr) => !known.some((row) => row.url === pr.url))
+  const direct = (given.direct ?? []).filter((pr) => !known.some((row) => row.url === pr.url))
   const record = direct.length ? { ...stored, pr_evidence: [...known, ...direct] } : stored
+  const completion = { ...given, result: countedResult(record, given.result) }
   const next = nextRequestState(record.state, action)
   if (next === null) return { ok: false, code: 3, line: isClosed(record.state) ? `REQUEST-CLOSED ${record.id} ${record.state}` : `REQUEST-REFUSED ${record.id} ${record.state} ${action}` }
   if (record.delivery_id !== undefined || completion.result !== undefined || completion.scopeVersion !== undefined) {
@@ -968,6 +971,38 @@ export function changeRequestScope(repo: string, number: number, action: ScopeAc
   })
 }
 
+// 완료를 판단할 때 볼 자리. board 는 요청 항목이 든 보드 파일이고, 주지 않으면 저장소 설정의 보드다.
+// finishing 은 지금 마무리하는 PR 이다. --board-id 로 항목을 직접 준 마무리는 그 항목이 제외한 PR 이어도 자기 머지를 근거로 쓴다
+type EvidenceScope = { board?: string; finishing?: string }
+
+const prOfUrl = (url: string): string => url.split("/").at(-1) ?? ""
+
+// 요청의 PR 근거에서 요청 항목이 제외한 PR(orch board ignore)의 것을 뺀다. 기록은 그대로 두므로 제외를 풀면 다시 센다.
+// 보드를 읽지 못하거나 항목이 없으면 아무것도 빼지 않는다. 제외한 PR 인지 모르는 채로 완료 조건을 넓히지 않는다
+export function completionEvidence(record: RequestRecord, scope: EvidenceScope = {}): PrEvidence[] {
+  const evidence = record.pr_evidence ?? []
+  const ignored = ignoredOfRequest(record, scope)
+  return ignored.size ? evidence.filter((pr) => !ignored.has(prOfUrl(pr.url))) : evidence
+}
+
+function ignoredOfRequest(record: RequestRecord, scope: EvidenceScope): Set<string> {
+  try {
+    const item = readBoard(scope.board ?? realPath(boardPath(record.repo))).items.find((row) => row.id === record.board.to)
+    const ignored = item ? ignoredPrs(record.repo, item) : new Set<string>()
+    if (scope.finishing) ignored.delete(scope.finishing)
+    return ignored
+  } catch {
+    return new Set()
+  }
+}
+
+// 부른 쪽이 준 결과에서 제외한 PR 의 근거 주소를 뺀다. 근거가 없는 주소는 남겨 completionProblem 이 거절하게 한다
+function countedResult(record: RequestRecord, result: RequestResult | undefined): RequestResult | undefined {
+  const counted = new Set(completionEvidence(record).map((pr) => pr.url))
+  const dropped = new Set((record.pr_evidence ?? []).map((pr) => pr.url).filter((url) => !counted.has(url)))
+  return result && dropped.size ? { ...result, merged_prs: result.merged_prs.filter((url) => !dropped.has(url)) } : result
+}
+
 function resultFromEvidence(evidence: PrEvidence[]): RequestResult {
   const deployment = evidence.some((pr) => pr.deployment === "unknown") ? "unknown" : evidence.some((pr) => pr.deployment === "success") ? "success" : "not_required"
   return { merged_prs: evidence.map((pr) => pr.url), deployment, summary: null }
@@ -989,17 +1024,18 @@ export function recordRequestPr(record: RequestRecord, evidence: PrEvidence): vo
   })
 }
 
-function completionProblem(record: RequestRecord, action: RequestAction, completion: Omit<Completion, "knowledge">): Extract<AnswerResult, { ok: false }> | null {
+function completionProblem(record: RequestRecord, action: RequestAction, completion: Omit<Completion, "knowledge">, scope: EvidenceScope = {}): Extract<AnswerResult, { ok: false }> | null {
   if (action !== "done" && action !== "fail") return null
   const { scopeVersion, result, deploymentRequired } = completion
   const scopeIssue = scopeCompletionProblem(record, scopeVersion, action === "done")
   if (scopeIssue) return scopeIssue
   const problem = (code: string) => completionRefusal(record, code)
-  const evidence = resultFromEvidence(record.pr_evidence ?? [])
+  const evidence = resultFromEvidence(completionEvidence(record, scope))
   if (action === "fail")
     return result && (result.merged_prs.some((url) => !evidence.merged_prs.includes(url)) || (result.deployment !== "unknown" && result.deployment !== evidence.deployment))
       ? problem("REQUEST-RESULT-UNCONFIRMED")
       : null
+  if (record.pr_evidence?.length && !evidence.merged_prs.length) return allIgnoredRefusal(record)
   if (!result || (!result.merged_prs.length && !result.summary)) return problem("REQUEST-RESULT-REQUIRED")
   if (
     result.merged_prs.length !== evidence.merged_prs.length ||
@@ -1011,6 +1047,18 @@ function completionProblem(record: RequestRecord, action: RequestAction, complet
     return problem("REQUEST-RESULT-UNCONFIRMED")
   }
   return null
+}
+
+const NO_EVIDENCE = "연결된 PR의 머지 근거가 없다"
+
+// PR 근거가 모두 항목에서 제외한 PR 의 것이다. PR 없이 끝난 요청으로 보고 닫지 않는다. 연동 요청은 결과 없이 닫지 못한다
+function allIgnoredRefusal(record: RequestRecord): Extract<AnswerResult, { ok: false }> {
+  const release = `이 요청의 PR 이 맞으면 ${orchWord()} board pr-row ${record.board.to} <번호> --move <PR> 이나 ${orchWord()} board step ${record.board.to} <번호> text "<글>" --on "<PR> <사건>" 으로 제외를 풀고 다시 닫는다`
+  const plain =
+    record.delivery_id === undefined
+      ? `. 아니면 결과 없이 ${orchWord()} request done ${record.id} --repo ${shQuote(record.repo)} --reason "<이유>" --knowledge <후보 id> 나 --no-knowledge "<이유>" 로 닫는다`
+      : ""
+  return { ok: false, code: 3, line: withNext(`REQUEST-WORK-REMAINING ${record.id} ${NO_EVIDENCE}(모두 항목에서 제외했다)`, release + plain) }
 }
 
 function completionRefusal(record: RequestRecord, reason: string): Extract<AnswerResult, { ok: false }> {
@@ -1039,12 +1087,14 @@ function requestIsClosing(record: RequestRecord): boolean {
 }
 
 // 범위와 배포를 확인한 마무리만 외부 완료 훅을 실행한다. 훅에서 기다리는 동안 새 범위 수락이나 다른 완료가 끼어들지 못하도록 실행권을 쥔다.
-export function startRequestFinish(snapshot: RequestRecord, final: boolean) {
+export function startRequestFinish(snapshot: RequestRecord, final: boolean, scope: EvidenceScope = {}) {
   return lockRequest(snapshot.repo, snapshot.number, () => {
     const record = readRequestStrict(snapshot.repo, snapshot.number)
     if (!record) return { line: `REQUEST-UNKNOWN ${snapshot.id}` }
     const scopeVersion = snapshot.scope_version ?? 1
-    const problem = final ? completionProblem(record, "done", { scopeVersion, result: resultFromEvidence(record.pr_evidence ?? []) }) : scopeCompletionProblem(record, scopeVersion, true)
+    const problem = final
+      ? completionProblem(record, "done", { scopeVersion, result: resultFromEvidence(completionEvidence(record, scope)) }, scope)
+      : scopeCompletionProblem(record, scopeVersion, true)
     if (problem) return { line: problem.line }
     if (!final || isClosed(record.state)) return {}
     const taken = takeClaim(closingClaim(record))
@@ -1054,7 +1104,8 @@ export function startRequestFinish(snapshot: RequestRecord, final: boolean) {
 }
 
 function directWorkProblem(record: RequestRecord): string | null {
-  const prs = new Set((record.pr_evidence ?? []).map((pr) => Number(pr.url.split("/").at(-1))))
+  const evidence = completionEvidence(record)
+  const prs = new Set(evidence.map((pr) => Number(prOfUrl(pr.url))))
   if (loadFollowups(record.repo).some((item) => prs.has(item.pr) && item.done_at === null)) return "후속 작업이 남아 있다"
   // 공개 지식 요청은 보드 항목이 없다. 후보별 종결은 lib/records/knowledge-public-store.ts 가 본다
   if (isPublicDelivery(record.delivery_id)) return null
@@ -1070,20 +1121,23 @@ function directWorkProblem(record: RequestRecord): string | null {
   if (boardWorkerRows(itemObject(item)).some((row) => row.status === "working")) return "작업 중인 worker가 있다"
   // PR 없이 끝나는 요청은 시작하지 않은 기본 단계 때문에 막지 않는다
   if (!unstartedSeed(record.repo, item) && stepsOf(item).steps.some((step) => !step.done)) return "끝나지 않은 보드 단계가 있다"
-  if ([...prNumbers(item.pr)].some((pr) => !prs.has(Number(pr)))) return "연결된 PR의 머지 근거가 없다"
+  // 항목에서 제외한 PR 은 근거를 묻지 않는다. 다만 걸린 PR 이 있는데 근거가 하나도 없으면 막는다. 근거가 모두 제외된 때는 completionProblem 이 먼저 막는다
+  const linked = [...prNumbers(item.pr)]
+  const ignored = ignoredPrs(record.repo, item)
+  if (linked.some((pr) => evidence.length === 0 || (!ignored.has(pr) && !prs.has(Number(pr))))) return NO_EVIDENCE
   return null
 }
 
 // 보드 최종 갱신과 완료를 같은 요청 잠금 안에서 수행한다. 둘 사이에 새 범위를 수락할 수 없다.
-export function finishDeliveryRequest(snapshot: RequestRecord, reason: string, by: string | null, closeBoard: () => boolean): AnswerResult | null {
+export function finishDeliveryRequest(snapshot: RequestRecord, reason: string, by: string | null, closeBoard: () => boolean, scope: EvidenceScope = {}): AnswerResult | null {
   return lockRequest(snapshot.repo, snapshot.number, () => {
     const record = readRequestStrict(snapshot.repo, snapshot.number)
     if (!record || isClosed(record.state)) {
       closeBoard()
       return null
     }
-    const completion = { scopeVersion: snapshot.scope_version ?? 1, result: resultFromEvidence(record.pr_evidence ?? []) }
-    const checked = completionProblem(record, "done", completion)
+    const completion = { scopeVersion: snapshot.scope_version ?? 1, result: resultFromEvidence(completionEvidence(record, scope)) }
+    const checked = completionProblem(record, "done", completion, scope)
     if (checked) return checked
     if (!closeBoard()) return null
     // auto 는 막히지 않으므로 보드를 닫은 뒤 불러도 보드와 기록이 어긋나지 않는다

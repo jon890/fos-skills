@@ -165,7 +165,7 @@ async function cleanBranch(stepContext: StepContext, state: StepState, post: Pos
   const byHand = () => {
     out(`경고: ${p.n} 직접 1. 이 브랜치를 base 로 둔 열린 PR 을 본다: \`gh pr list ${repoFlag(p)} --state open --base ${quoted(p.branch)} --json number,author,url\``)
     out(`경고: ${p.n} 직접 2. 모두 내 PR 이면 base 를 옮긴다: \`gh pr edit <번호> ${repoFlag(p)} --base ${quoted(p.base)}\`. 다른 사람의 PR 이 있으면 브랜치를 남긴다`)
-    out(`경고: ${p.n} 직접 3. 원격 브랜치를 지운다: \`git push ${quoted(lease(p))} origin --delete ${quoted(p.branch)}\``)
+    out(`경고: ${p.n} 직접 3. 원격 브랜치를 지운다: \`git push ${quoted(lease(p))} origin --delete ${quoted(`refs/heads/${p.branch}`)}\``)
   }
   const done = await afterMergeThroughLimits(
     state,
@@ -611,6 +611,9 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
 
     p.ov = []
     if (o.overlap) {
+      // 판정보다 먼저 base 를 적어, 그 뒤에 base 가 움직이면 아래와 머지 바로 앞의 대조가 다시 판정한다. 다시 판정할 때는 bringUpToDate 가 비운다.
+      // 최신화 판정이 적은 값은 덮어쓰지 않는다. 덮어쓰면 두 판정 사이에 base 가 움직인 것을 놓친다
+      p.judgedBase ??= remoteBase(stepContext, state)
       const ov = overlapFiles(stepContext, state)
       if (ov === null) stop(`${n} 겹침 판정 실패(PR HEAD 나 base 를 받지 못했다)`)
       p.ov = ov
@@ -662,11 +665,23 @@ async function readyOnce(stepContext: StepContext, state: StepState, prCommand: 
     if (onlyNeedsBase(latest.reasons) && updateAgain()) continue
     if (latest.reasons.length) holdWith(state, latest.reasons)
     if (!p.cross) {
-      if (fetchOrigin("origin", p.branch).code !== 0) stop(`${n} 원격 브랜치 fetch 실패`)
+      // 이름만 적으면 git 이 같은 이름의 태그를 먼저 받아 origin/<브랜치> 가 옛 커밋에 남는다
+      if (fetchOrigin("origin", `refs/heads/${p.branch}`).code !== 0) stop(`${n} 원격 브랜치 fetch 실패`)
       const rh = git("rev-parse", "-q", "--verify", `origin/${p.branch}`).stdout.trim()
       if (p.ph !== rh) stop(`${n} head 불일치 pr=${p.ph.slice(0, 8)} remote=${rh.slice(0, 8)}`)
     }
-    if (!p.judgedBase || remoteBase(stepContext, state) === p.judgedBase) return latest.notes.filter((note) => note.startsWith("BOT-FINDING-DECLINED "))
+    const declined = latest.notes.filter((note) => note.startsWith("BOT-FINDING-DECLINED "))
+    if (!p.judgedBase) return declined
+    let unread: unknown = null
+    try {
+      if (remoteBase(stepContext, state) === p.judgedBase) return declined
+    } catch (error) {
+      unread = error
+    }
+    // 쌓인 PR 의 기준 브랜치가 머지되고 지워지면 PR 의 기준이 바뀐다. 없어진 브랜치 때문에 멈추지 않고, 새 기준으로 다시 판정하는 일은 judgeOnce 에 맡긴다.
+    // PR 조회가 늘지 않게 기준 커밋이 다르거나 읽히지 않을 때만 묻는다
+    if (await baseChanged(stepContext, state)) return declined
+    if (unread) throw unread
     moved += 1
     if (moved > REJUDGE_LIMIT) stop(`${n} 다시 판정을 ${REJUDGE_LIMIT}번 했는데도 base(${p.base}) 가 계속 움직인다`)
     log(`${n} 판정한 뒤 base(${p.base}) 가 움직였다. 새로 들어온 변경으로 다시 판정한다`)
@@ -765,6 +780,7 @@ export function ownPr(stepContext: StepContext, state: StepState, pr: GhPr): boo
 // 머지한 PR 의 원격 브랜치를 지운다. 그 브랜치를 base 로 둔 열린 PR 이 모두 내 PR 이면 먼저 머지한 PR 의 base 로 옮긴다.
 // 지우면 그 브랜치를 base 로 둔 열린 PR 이 닫히므로, 다른 사람의 PR 이 있거나 조회나 옮기기가 실패하면 남긴다.
 // 정리 명령이 지키는 브랜치(cleanup/steps/prs.ts 의 longLivedReason)는 남긴다. retargeted 에는 base 를 옮긴 PR 을 더한다.
+// 이름만 적으면 브랜치가 이미 지워졌을 때 이름이 같은 원격 태그를 지우므로 refs/heads/ 로 지운다.
 // 머지한 뒤 올라온 커밋을 지우지 않게 머지한 HEAD 그대로일 때만 지운다. waited 는 한도를 기다린 뒤인지다
 export function deleteBranch(stepContext: StepContext, state: StepState, retargeted: number[] = [], waited = false): { retargeted: number[]; deleted: boolean } {
   const p = state.p
@@ -794,7 +810,7 @@ export function deleteBranch(stepContext: StepContext, state: StepState, retarge
     if (left === null || left.length > 0) return kept("다른 열린 PR 의 base 이거나 조회 실패라 남긴다")
   }
   if (stopping()) return kept(`${stopping()} 를 받아 끝내는 중이라 남긴다`)
-  const deleted = git("push", "-q", lease(p), "origin", "--delete", p.branch).code === 0
+  const deleted = git("push", "-q", lease(p), "origin", "--delete", `refs/heads/${p.branch}`).code === 0
   if (deleted) log(`${p.n} 원격 브랜치 삭제 ${p.branch}`)
   else if (waited) out(`경고: ${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 기다리는 동안 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)
   else log(`${p.n} 원격 브랜치 ${p.branch} 를 지우지 못했다. 머지한 뒤 새 커밋이 올라왔거나 이미 지워졌을 수 있다`)

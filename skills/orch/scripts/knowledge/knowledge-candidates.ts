@@ -26,12 +26,12 @@
 //     list   한 줄에 후보 하나를 `<id>\t<종류>\t<층>\t<상태 칸>\t<주제>` 로 id 순서대로 낸다. --open 이면 보류, 후보, 보냄만 낸다
 //     set    상태를 바꾼다. 보류와 후보와 보냄은 뺌으로, 보냄과 저장소 문서 후보, 자기 세션에서 직접 처리할 본문에 든 후보는 넘김으로 바꿀 수 있다. --note 는 이유나 PR 주소다.
 //            뺌의 이유가 이미 뺀 후보와 같으면 스킬 개선 후보를 하나 만든다. 같은 이유 비교는 core/knowledge.ts 의 repeatedDropReason 이 한다
-//     bundle 아침 처리(orch night morning)와 같은 묶음 단계를 혼자 돌린다. 보낸 결과를 먼저 읽고, 오늘(06시 경계) 묶음 본문을
+//     bundle 아침 처리(orch night morning)의 묶음 단계만 돌린다. 회신은 아침 처리만 읽는다. 오늘(06시 경계) 묶음 본문을
 //            previews/knowledge-<날짜>/bundle.md 에 쓴다. --rebuild 는 오늘 묶음을 지금 후보로 다시 만든다. 메인 코디네이터만 부른다
 //     send   승인된 묶음 카드(KNOWLEDGE-BUNDLE 줄의 카드 id, 기본 knowledge-<날짜>)를 확인하고 빼지 않은 후보를 맥락 문서 저장소 메인에 요청 하나로 보낸다.
 //            --chat 은 채팅 승인이라 카드를 닫고 보낸다. --direct 는 받는 메인 없이 보낼 본문만 만든다. 메인 코디네이터만 부른다
 //     moved  <orch 루트>/from-workers/knowledge/ 의 지식 파일 하나를 후보로 옮겼다고(--id) 또는 옮길 것이 없다고(--none) 적는다.
-//            파일은 고치지 않고, 지금 내용의 지문을 state/knowledge-harvest.json 에 적는다. 내용이 바뀌면 다시 옮기지 않은 파일이 된다.
+//            파일은 고치지 않고, 지금 내용의 지문을 store/notes/knowledge-harvest.json 에 적는다. 내용이 바뀌면 다시 옮기지 않은 파일이 된다.
 //            --file 은 작업 디렉터리 기준이다. 근거는 docs/features/knowledge/knowledge-harvest/design.md 의 「지식 파일 거두기」 다
 //     search 관련 작업을 시작할 때 knowledge.public_remote 의 기본 브랜치에 머지된 공개 지식 문서를 주제로 찾는다.
 //            출력과 무결과, 조회 실패의 구분은 lib/records/knowledge-public-search.ts 가 소유한다

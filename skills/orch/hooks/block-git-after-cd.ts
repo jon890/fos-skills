@@ -33,6 +33,8 @@
 //     - `|| { git push; exit 1; }` 처럼 멈추기 전에 git 쓰기가 있는 묶음은 `|| exit` 로 줄여 읽지 않는다
 //     - 백틱은 `$(...)` 와 같게 읽는다
 //     - 파이프나 `&` 에 물린 `{ }` 묶음은 subshell 에서 돌아 괄호처럼 따로 판정한다
+//       다만 안에 cd 와 함께 exit, return, `set -e` 가 있으면 cd 실패에서 전체가 멈춘다고 여긴 것일 수 있어, 다음 cd 까지 뒤의 git 쓰기를 거부한다.
+//       `{ cd X && a; } && b & git push` 처럼 `&&`, `||` 로 이은 전체가 `&` 에 물린 것도 같다. cd 가 든 반복문과 조건문은 exit 가 없어도 같다
 //     - 괄호 subshell 과 `$(...)` 안의 cd 는 바깥 cwd 를 바꾸지 않는다. 그 안은 따로 판정하고 바깥에서는 지운다
 //     - cd 없이 쓰는 git 쓰기는 Bash 도구의 cwd 에서 돈다. 이 hook 은 보지 않는다
 //
@@ -69,12 +71,24 @@ const REASON =
   "orch: `cd X;` 나 줄바꿈 뒤에 git 쓰기 명령(merge, commit, push, reset, rebase)을 두지 않는다. " +
   "cd 가 실패해도 다음 명령이 돌아 다른 체크아웃에 쓴다. " +
   "`[ -d .git ] || cd X && git ...` 처럼 `||` 뒤의 cd 도 앞이 성공하면 건너뛰어 막는다. " +
+  "파이프나 `&` 에 물린 묶음과 반복문 안의 cd 와 exit 는 밖에 미치지 않아 뒤의 git 쓰기를 막는다. " +
   "`cd X && git ...` 로 잇거나 `git -C X ...` 로 쓴다."
 
 // 파일을 열지 못하면 `echo` 도 실패한다. /dev/null 은 늘 열린다
 function neverFails(segment: string): boolean {
   return NEVER_FAILS.test(segment.replace(/\d*>>?\s*\/dev\/null(?=\s|$)/g, ""))
 }
+
+// forkedCds 가 읽는 낱말. 묶음과 제어문의 처음과 끝, 갈래와 몸통의 처음, case 이름표의 `)`, 연결자다. `2>&1` 과 `&>` 는 가린 글에 없다
+const WORDS = /\$\{[^{}]*\}|&&|\|\||\|&|[;\n|&)]|(?<![^\s;&|({)])(?:\{(?=\s)|\}(?![^\s;&|<>])|(?:for|while|until|select|if|case|then|do|elif|else)(?=\s)|(?:done|fi|esac)(?![^\s;&|<>]))/g
+const CLOSES: Record<string, string> = { "}": "{", done: "do", fi: "if", esac: "case" }
+// 묶음을 닫는 낱말 앞에 올 수 있는 글. 앞의 묶음이나 따로 판정한 subshell 뒤에는 연결자가 없어도 된다
+const CLOSED = /^\s*(?:(?:\}|done|fi|esac|``)\s*)*$/
+const PREFIXED = /^\s*(?:(?:!|time)\s+)*$/
+const CD_WORD = /(?<![^\s;&|({)])(?:cd|pushd)(?=\s|$)/
+const STOPS = /(?<![^\s;&|({)])(?:(?:exit|return)\b|set\s+(?:-[a-zA-Z]*e|-o\s+errexit\b))/
+// cd 를 했다고 읽지만 `||` 때문에 뒤의 git 쓰기를 늘 거부하게 되는 글
+const LOST_CD = "; cd . || : "
 
 // 닫은 자리 뒤의 글. 긴 명령에서 되풀이해 읽지 않게 자른다
 const tail = (text: string, at: number) => text.slice(at, at + 1_000)
@@ -86,8 +100,83 @@ function standIn(inner: string): string {
   return CD.test(inner) ? "git commit" : " git commit"
 }
 
-// 괄호가 없는 가린 글 한 덩어리를 판정한다. 파이프나 `&` 에 물린 `{ }` 묶음은 안쪽부터 따로 판정하고 지운다.
+// 글의 자리. raw 는 받은 글, out 은 바꿔 쓴 조각의 번호다
+type Mark = { raw: number; out: number }
+// 열린 묶음 하나. list 는 `;`, `&`, 줄바꿈 뒤에서, element 는 모든 연결자 뒤에서 시작한 명령이다. looped 는 그 안의 제어문에 cd 가 있었는가다
+type Frame = { kind: string; start: number; list: Mark; element: Mark; piped: boolean; looped: { list: boolean; element: boolean } }
+
+// 파이프나 `&` 에 통째로 물린 명령 가운데 안의 cd 와 exit 가 밖의 git 쓰기까지 막는다고 헷갈릴 것을 LOST_CD 로 바꾼다.
+// 바꾼 것이 없으면 null 이다. 그 명령 안에 다시 물린 것이 있으면 바꾸기 전에 안을 판정하고, 거부할 것이면 unsafe 가 참이다
+function forkedCds(input: string): { text: string; unsafe: boolean } | null {
+  const out: string[] = []
+  let done = 0
+  let replaced = false
+  let unsafe = false
+  const copy = (to: number): Mark => {
+    out.push(input.slice(done, to))
+    done = to
+    return { raw: to, out: out.length }
+  }
+  const frames: Frame[] = []
+  const open = (kind: string, start: number, at: Mark) => frames.push({ kind, start, list: at, element: at, piped: false, looped: { list: false, element: false } })
+  open("", 0, copy(0))
+  // from 부터 지금까지가 subshell 에서 돈다
+  const settle = (from: Mark, looped: boolean) => {
+    const raw = input.slice(from.raw, done)
+    if (!CD_WORD.test(raw) || !(looped || STOPS.test(raw))) return
+    const body = out.slice(from.out).join("")
+    if (body.includes(LOST_CD)) unsafe ||= unsafeGroups(body)
+    out.length = from.out
+    out.push(LOST_CD)
+    replaced = true
+  }
+  const next = (frame: Frame, at: Mark, list: boolean) => {
+    frame.element = at
+    frame.looped.element = false
+    if (!list) return
+    frame.list = at
+    frame.looped.list = false
+  }
+  for (const { 0: word, index } of input.matchAll(WORDS)) {
+    if (word[0] === "$") continue
+    const frame = frames[frames.length - 1]
+    const end = index + word.length
+    const before = input.slice(frame.element.raw, index)
+    if (/^[;\n|&]/.test(word)) {
+      copy(index)
+      const pipe = PIPE.has(word)
+      if (pipe || frame.piped) settle(frame.element, frame.looped.element)
+      if (word === "&") settle(frame.list, frame.looped.list)
+      frame.piped = pipe
+      next(frame, copy(end), !pipe && word !== "&&" && word !== "||")
+    } else if (word === ")") {
+      if (frame.kind === "case") next(frame, copy(end), true)
+    } else if (word in CLOSES) {
+      if (frame.kind !== CLOSES[word] || frames.length === 1 || !CLOSED.test(before)) continue
+      frames.pop()
+      const outer = frames[frames.length - 1]
+      if (word !== "}" && CD_WORD.test(input.slice(frame.start, index))) outer.looped = { list: true, element: true }
+    } else if (/^(?:then|do|elif|else)$/.test(word)) {
+      if (frame.kind === (word === "do" ? "do" : "if") && PREFIXED.test(before)) next(frame, copy(end), true)
+    } else if (PREFIXED.test(before) || (word === "{" && /``\s*$|^\s*function\s+\S+\s*$/.test(before))) {
+      open(word === "{" || word === "if" || word === "case" ? word : "do", index, copy(end))
+    }
+  }
+  copy(input.length)
+  const last = frames[frames.length - 1]
+  if (last.piped) settle(last.element, last.looped.element)
+  return replaced ? { text: out.join(""), unsafe } : null
+}
+
+// 괄호가 없는 가린 글 한 덩어리를 판정한다. 파이프나 `&` 에 물려 밖에 미치지 않는 cd 는 옮기지 못한 것으로 바꾼 글도 본다
 function unsafeFlat(input: string): boolean {
+  if (unsafePlain(input)) return true
+  const forked = forkedCds(input)
+  return forked !== null && (forked.unsafe || unsafePlain(forked.text))
+}
+
+// 파이프나 `&` 에 물린 `{ }` 묶음은 안쪽부터 따로 판정하고 지운다.
+function unsafePlain(input: string): boolean {
   if (unsafeGroups(input)) return true
   // 갈래 안은 위에서 봤다. cd 가 실패해 갈래를 건너뛴 채 뒤 명령이 도는지만 더 본다. if 는 이때 0 으로 끝나 `fi && git push` 도 돈다
   let branch = false

@@ -57,6 +57,7 @@ import { find, undonePrs } from "../../../../modules/work-board/ops.ts"
 import { transact, type BoardOp, type PurePlan, type TxResult } from "../../../../modules/work-board/store.ts"
 import type { FollowState, LinkRecord } from "../lib/board/board-follow.schema.ts"
 import { peekFollowState, setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
+import { ignoredPrs } from "../lib/board/board-unmatched.ts"
 import { followAuto, hasFeaturePr, rowChangeLines } from "../lib/board/feature-advance.ts"
 import { github, jsonResult } from "../lib/github/port.ts"
 import { defaultBase, git, mainCheckout } from "../lib/git.ts"
@@ -197,14 +198,14 @@ function handled(root: string, item: BoardItem, pr: MergedPr, requests: Set<stri
 const followed = (item: Record<string, unknown>): boolean => item.status === "doing" || item.status === "wait"
 
 // 끝낼 단계가 마지막 구현 단계이고 그 단계를 맡은 worker 줄이 아직 머지 전이면 PR 만 잇고 단계는 두는 계획으로 바꾼다.
-// 걸린 PR 이 merged-pr 에 없거나, PR 없이 작업 중인 줄이다. worker PR 의 머지 반영(core/feature-stages.ts 의 implementationHold)과 같은 규칙이다
-function heldPlan(item: BoardItem, steps: BoardStep[], plan: LinkPlan): LinkPlan {
+// 걸린 PR 이 merged-pr 에 없거나, PR 없이 작업 중인 줄이다. 항목에서 제외한 PR(ignored)이 걸린 줄은 기다리지 않는다. worker PR 의 머지 반영(core/feature-stages.ts 의 implementationHold)과 같은 규칙이다
+function heldPlan(item: BoardItem, steps: BoardStep[], plan: LinkPlan, ignored: Set<string>): LinkPlan {
   const finals = steps.filter((step) => {
     const stage = plan.done.includes(step.number) ? featureStageOfLine(step.text) : undefined
     return stage?.name === "implementation" && stage.part === stage.total
   })
   const numbers = finals.map((step) => String(step.number))
-  const merged = prNumbers(item["merged-pr"])
+  const merged = new Set([...prNumbers(item["merged-pr"]), ...ignored])
   const waiting = boardWorkerRows(item).some(
     (row) => !row["feature-report"] && Boolean(row["feature-steps"]?.split(",").some((number) => numbers.includes(number))) && (row.pr ? !merged.has(String(row.pr)) : row.status === "working"),
   )
@@ -538,7 +539,7 @@ export function followTick(options: FollowOptions): number {
           out(`BOARD-FOLLOW ${item.id} PR #${pr} held refused ${record.stages.join("+") || "-"}/${currentStage ?? "-"}`)
           break
         }
-        const plan = heldPlan(item, steps, verdict.plan)
+        const plan = heldPlan(item, steps, verdict.plan, ignoredPrs(root, item, current.prs))
         out(`BOARD-FOLLOW ${item.id} PR #${pr} link ${verdict.stage}${table ? " -> pr-rows" : plan.add ? ` -> ${plan.add.replace(/^\[(?:auto|ask)\] 기능 | \(앞 사건[^)]*\)$/g, "")}` : ""}`)
         if (dryRun) {
           // 판정을 이어서 보이려고 반영한 셈 친다

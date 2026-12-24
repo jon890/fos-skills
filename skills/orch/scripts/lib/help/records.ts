@@ -127,7 +127,8 @@ export const FEEDBACK_HELP: Record<string, HelpDoc> = {
   },
   "feedback collect": {
     command: "orch feedback collect",
-    purpose: "Orca 에 등록한 저장소의 후보를 모아 본다. 파일은 바꾸지 않는다. 후보 줄의 마지막 두 칸은 slug 와 파일 절대경로다.",
+    purpose:
+      "Orca 에 등록한 저장소의 후보를 모아 본다. 파일은 바꾸지 않는다. 후보 줄의 마지막 두 칸은 slug 와 파일 절대경로다. `조회 실패` 의 이유가 origin/main 이면 fos-skills 저장소에서 git fetch origin 뒤 다시 부른다.",
     args: "[--trash DIR]",
     options: [["--trash", "휴지통(기본 ~/.Trash/orch-feedback)"]],
     exit: EXIT,
@@ -199,7 +200,7 @@ const FEEDBACK_RULES: NextRule[] = [
   [/^파일이 이미 있다/, "orch feedback list 로 보고 같은 문제면 다시 적지 않는다. 다른 문제면 다른 --slug 를 준다"],
   [/^REFUSED /, "원본의 꼴을 고친 뒤 같은 명령을 다시 실행한다"],
   [/^DRY-RUN [1-9]/, "위 미리보기를 확인하고 --apply 를 붙인다"],
-  [/^READ-FAIL /, "fos-skills 저장소에서 git fetch origin 뒤 다시 부른다"],
+  [/^READ-FAIL /, "그 저장소의 후보 파일 형식이나 폴더 권한을 고친 뒤 다시 부른다"],
 ]
 
 const NIGHT_RULES: NextRule[] = [

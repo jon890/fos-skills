@@ -126,7 +126,7 @@ export const PR_ROW: HelpDoc = {
 export const IGNORE: HelpDoc = {
   command: "orch board ignore",
   purpose:
-    "다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않게 하고 알림과 사건 목록에서 뺀다. 이미 merged-pr 칸에 붙은 PR 이면 그 칸에서도 뺀다. 그 PR 의 못 맞춘 머지 기록(BOARD-UNMATCHED)도 지우고 다시 남기지 않는다. 단계 표시는 그대로다.",
+    "다른 세션 PR 연결이 그 PR 을 그 항목에 붙이지 않게 하고 알림과 사건 목록에서 뺀다. 이미 merged-pr 칸에 붙은 PR 이면 그 칸에서도 뺀다. 그 PR 의 못 맞춘 머지 기록(BOARD-UNMATCHED)도 지우고 다시 남기지 않는다. 단계 표시는 그대로다. 제외한 PR 은 항목의 완료를 막지 않고, 머지나 배포가 단계(사건 꼬리표 포함)를 끝내지 않는다. 풀려면 그 PR 을 직접 건다. PR 줄이면 `orch board pr-row <항목> <번호> --move <PR>`, 단계면 step text 나 add-step 의 --on, 배포 뒤 확인이면 check 의 --pr 이다. worker 가 그 PR 을 다시 맡은 것만으로는 풀리지 않는다.",
   args: "<항목> <PR> [옵션]",
   options: COMMON,
   exit: EXIT,
@@ -135,7 +135,7 @@ export const IGNORE: HelpDoc = {
 export const CHECK: HelpDoc = {
   command: "orch board check",
   purpose:
-    "PR 배포(배포 설정이 없으면 머지) 뒤 루프가 셸 없이 명령을 돌려, 종료 코드 0 이고 stdout 에 기대 글이 있으면 그 단계를 끝낸다. 실패하면 30분 동안 다시 돈다. 허용하는 명령은 worker.readonly_tools 와 gh 조회다. 배포 뒤 조회 한 번으로 닫히는 단계에 코디네이터가 붙인다. worker 는 확인할 방법을 보고에 적어 넘긴다. 배포 뒤 할 일의 줄이면 그 할 일도 끝난다.",
+    "PR 배포(배포 설정이 없으면 머지) 뒤 루프가 셸 없이 명령을 돌려, 종료 코드 0 이고 stdout 에 기대 글이 있으면 그 단계를 끝낸다. 실패하면 30분 동안 다시 돈다. 허용하는 명령은 worker.readonly_tools 와 gh 조회다. 배포 뒤 조회 한 번으로 닫히는 단계에 코디네이터가 붙인다. worker 는 확인할 방법을 보고에 적어 넘긴다. 배포 뒤 할 일의 줄이면 그 할 일도 끝난다. ignore 로 뺀 PR 이면 제외를 푼다(--clear 는 풀지 않는다).",
   args: '<항목> <번호> --command "<명령>" --expect "<기대 출력>" --pr <N> | --clear [옵션]',
   options: [["--command", "루프가 돌릴 명령"], ["--expect", "stdout 에 있어야 하는 글"], ["--pr", "기다릴 PR 번호"], ["--clear", "붙인 확인을 뗀다"], ...COMMON],
   exit: EXIT,
@@ -178,6 +178,7 @@ const APPROVAL_ADD_OPTIONS: [string, string][] = [
   ["--then, --link", "승인 뒤 할 일, https 링크(여러 번)"],
   ["--keep-open", "열린 대기를 그대로 둔다"],
   ["--replace, --replace-kind", "제목이나 미리보기가, 종류가 다른 열린 대기를 바꾼다"],
+  ["--version", "최신 카드가 이 버전이고 거절, 취소, 고쳐 달라는 답이 없을 때만 올린다"],
   ["--run", "Run(기본 지금 Run)"],
   ["--repo", "대상 저장소(기본 작업 폴더)"],
   ["--full", "approval list 의 끝난 기록 표시. add 에는 영향 없다"],
@@ -189,7 +190,7 @@ export const APPROVAL_ADD: HelpDoc = {
     "사용자 승인 대기를 올린다. 외부에 보이는 글, 새 단계, real 작업, 직접 실행할 명령이 대상이다. 같은 일은 같은 id 를 쓴다. worker 는 올리지 못한다. 출력: APPROVAL-ADD <id> <kind> <version> [replaced|kept].",
   args: "<id> --title 제목 --kind post|spec|step|real|command [옵션]",
   options: APPROVAL_ADD_OPTIONS,
-  exit: EXIT,
+  exit: `${EXIT}, 3 --version 조건이 안 맞음(APPROVAL-STALE)`,
 }
 
 export const APPROVAL_LIST: HelpDoc = {

@@ -12,6 +12,7 @@ import { withRun, type Runner } from "../proc.ts"
 import { markDone, upsertFollowup } from "../../core/followups.ts"
 import type { Followup } from "../../core/followups.ts"
 import { boardWriteSeam } from "../board/board-file.ts"
+import { setRecord, updateFollowState } from "../board/board-follow-state.ts"
 import { OwnerLockBusy, withOwnerLock } from "../owner-lock.ts"
 import { followupDone, followupsFile, followupTick, loadFollowups, updateFollowups, updateWithBoard } from "./followups.ts"
 
@@ -221,4 +222,30 @@ test("목록 파일이 JSON 이 아니면 옮겨 두고 빈 목록으로 다시 
     loadFollowups(dir).map((item) => item.pr),
     [787],
   )
+})
+
+test("확인이 붙은 할 일은 알리지 않되, 항목이 제외한 PR 을 기다리는 확인이면 알린다", (t) => {
+  const dir = repo(t)
+  const item = (id: string, pr: number) => ({
+    id,
+    status: "wait",
+    details: [`1. [wait] 배포 뒤 확인 (PR ${pr}) · 화면 확인`],
+    checks: [{ step: 1, run: "gh pr view 1", expect: "x", pr: String(pr), attachedAt: AT }],
+  })
+  mkdirSync(join(dir, ".orch"))
+  writeFileSync(join(dir, ".orch", "board.json"), JSON.stringify({ items: [item("a", 12), item("b", 13)] }))
+  updateFollowups(dir, (items) => ({
+    items: [
+      [12, "a"],
+      [13, "b"],
+    ].reduce(
+      (all, [pr, board_item]) => upsertFollowup(all, { pr: Number(pr), title: "t", text: "x", merge_commit: "b".repeat(40), deploy: "success", board_item: String(board_item) }, AT).items,
+      items,
+    ),
+    value: null,
+  }))
+  const tick = () => followupTick(dir, { deploy: null, run: "run_1", notify: notifier([]) }).notified
+  assert.deepEqual(tick(), [])
+  updateFollowState(dir, (state) => setRecord(state, "a", "12", { state: "ignored", mergedAt: "", stages: [], notified: null }))
+  assert.deepEqual(tick(), [12])
 })

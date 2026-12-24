@@ -58,7 +58,7 @@
 // 종료 코드: 0 성공, 1 조회나 전송 실패, 2 사용법 오류, 3 보낼 수 없거나 받을 수 없는 요청, 4 done, fail 에 지식 점검이 빠짐
 // 옵션은 고유 접두로 줄여 쓸 수 있다(lib/args.ts).
 
-import { KNOWLEDGE_CRITERIA } from "../core/knowledge-harvest.ts"
+import { isKnowledgeDelivery, KNOWLEDGE_CRITERIA } from "../core/knowledge-harvest.ts"
 import { nextAction, withNext } from "../lib/help/next.ts"
 import { REQUEST_NEXT, requestHelp, requestUsage } from "../lib/help/request.ts"
 import { callerIsMain, callerRun, guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
@@ -599,7 +599,7 @@ function answer(action: RequestAction, values: Values, machine: boolean): number
     action === "accept"
       ? withNext(
           answered,
-          `worker 에게 맡기면 지시서의 board.id 에 ${result.record.board.to} 를 적는다. 머지 뒤 마무리가 완료를 보낸다. PR 없이 끝나거나 직접 처리하면 \`orch request done ${number} --repo ${shQuote(repo)}${result.record.delivery_id === undefined ? "" : " --scope-version <버전> --result-file <JSON>"}\` 으로 닫는다`,
+          `worker 에게 맡기면 지시서의 board.id 에 ${result.record.board.to} 를 적는다. 머지 뒤 마무리가 완료를 보낸다. PR 없이 끝나거나 직접 처리하면 \`orch request done ${number} --repo ${shQuote(repo)}${result.record.delivery_id === undefined ? "" : " --scope-version <버전> --result-file <JSON>"}${isKnowledgeDelivery(result.record.delivery_id) ? "" : ' --knowledge <후보 id> 나 --no-knowledge "<이유>"'}\` 으로 닫는다`,
         )
       : answered,
   )

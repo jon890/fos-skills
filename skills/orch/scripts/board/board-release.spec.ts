@@ -12,7 +12,8 @@ import { fileURLToPath } from "node:url"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { withGitHub } from "../lib/github/port.ts"
 import type { PrFacts } from "../lib/github/types.ts"
-import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
+import { setRecord, updateFollowState } from "../lib/board/board-follow-state.ts"
+import { withRun, type RunOptions, type RunResult, type Runner } from "../lib/proc.ts"
 import { main as entry } from "../../bin/orch.ts"
 import { MemoryGitHub } from "../../tests/fixtures/github-memory-model.ts"
 import { startScript } from "../../tests/helpers/entry-start.ts"
@@ -106,6 +107,31 @@ describe("board-release", () => {
         ["pulls.viewJson", "7"],
       ],
     )
+  })
+  test("항목에서 제외한 PR 은 그 항목의 릴리스 단계를 끝내지 않고, 제외하지 않은 항목은 끝낸다", async () => {
+    states["100"] = { state: "MERGED", mergeCommit: { oid: commits.release } }
+    states["7"] = { state: "MERGED", mergeCommit: { oid: commits.feature } }
+    withRun(
+      repoGit(() => ({ code: 1, stdout: "", stderr: "", timedOut: false })),
+      () => updateFollowState(tmp, (state) => ["staged", "tagged"].forEach((id) => setRecord(state, id, "7", { state: "ignored", mergedAt: "", stages: [], notified: null }))),
+    )
+    const tagged = { status: "doing", details: [step("1. 릴리스 (#7 release)", false)] }
+    const staged = { status: "doing", pr: 7, stages: STAGES, details: four(3) }
+    const items = [
+      { id: "staged", ...staged },
+      { id: "tagged", ...tagged },
+      { id: "staged2", ...staged },
+      { id: "tagged2", ...tagged },
+    ]
+    for (const args of [
+      ["--release", "100"],
+      ["--pr", "7"],
+    ]) {
+      const r = await release(items, args)
+      assert.equal(r.code, 0, r.result.stderr)
+      const done = (id: string) => (r.board[id].details as Json[]).at(-1)!.done
+      assert.deepEqual(["staged", "tagged", "staged2", "tagged2"].map(done), [false, false, true, true], args.join(" "))
+    }
   })
   test("보드가 다른 저장소에 있으면 저장소를 알 수 없는 항목은 PR 번호가 같아도 릴리스로 끝내지 않는다", async () => {
     const owner = join(tmp, "owner")

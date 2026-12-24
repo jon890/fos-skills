@@ -13,6 +13,7 @@ import { linkedWorktree, repoGit } from "../../../tests/helpers/repo-git.ts"
 import { withGitHub } from "../github/port.ts"
 import { recordHistory } from "../launch/launch-history.ts"
 import type { LaunchHistory } from "../launch/launch-history.schema.ts"
+import { judge } from "../../../hooks/lib/worktree-path.ts"
 import { discoverAll, limitedScreen } from "./sessions.ts"
 import type { Stuck } from "./sessions.ts"
 
@@ -69,11 +70,14 @@ describe("다시 띄울 worker 의 명령", () => {
     specs = ["feat.md"],
     history = true,
     folder = true,
+    // 저장소 폴더 기준의 워크트리 경로. taken 이면 허용한 자리에 같은 이름의 폴더가 이미 있다
+    at = join("worktrees", "repo", "old"),
+    taken = false,
   ): Promise<{ found: Stuck[]; repo: string; worktree: string; shows: number }> {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "sessions-restart-")))
     t.after(() => rmSync(root, { recursive: true, force: true }))
     const repo = join(root, "repo")
-    const worktree = join(repo, "worktrees", "repo", "old")
+    const worktree = join(repo, at)
     mkdirSync(join(repo, ".git"), { recursive: true })
     linkedWorktree(repo, worktree)
     mkdirSync(join(repo, ".orch", "specs"), { recursive: true })
@@ -98,12 +102,15 @@ describe("다시 띄울 worker 의 명령", () => {
     const out = (code: number, stdout: string) => ({ code, stdout, stderr: "", timedOut: false })
     let found: Stuck[] = []
     let shows = 0
+    let denied: string[] = []
     const done = await inProcess(
       () =>
         withGitHub(memoryOf({ state: { prs: {} } }), async () => {
           if (history) recordHistory(repo, { dispatch: "ctx_f", task: "task_r", run: "run_a", worktree, at: "2026-12-01T00:00:00Z" } as LaunchHistory)
           if (!folder) rmSync(worktree, { recursive: true })
+          if (taken) mkdirSync(join(repo, "worktrees", "repo", "old"), { recursive: true })
           found = (await discoverAll(repo)).restartable
+          denied = found.flatMap(({ commands }) => commands.flatMap((command) => judge(command, repo) ?? []))
           return 0
         }),
       {
@@ -118,6 +125,8 @@ describe("다시 띄울 worker 의 명령", () => {
       },
     )
     assert.equal(done.code, 0, done.stderr)
+    // 낸 명령을 우리 워크트리 훅이 거절하면 그대로 부를 수 없다
+    assert.deepEqual(denied, [])
     return { found, repo, worktree, shows }
   }
 
@@ -150,6 +159,28 @@ describe("다시 띄울 worker 의 명령", () => {
       assert.match(found[0].note ?? "", /폴더가 없어 원래 경로에 되살린/)
     })
   }
+
+  for (const history of [true, false]) {
+    test(`지워진 워크트리가 허용한 자리 밖이었으면 허용한 자리에 되살리고 그 경로로 띄운다(띄우기 이력 ${history ? "있음" : "없음"})`, async (t) => {
+      const { found, repo, worktree } = await restart(t, "grok", { agentTerminalHandle: "term_gone", startOptions: { agent: "grok" } }, ["feat.md"], history, false, join("..", "old"))
+      const place = join(repo, "worktrees", "repo", "old")
+      // 앞 명령이 실패하면 뒤를 부르지 않는다
+      assert.equal(found[0].commands.length, 1)
+      const steps = found[0].commands[0].split(" && ")
+      assert.equal(steps.length, 3)
+      assert.equal(steps[0], `git -C ${repo} worktree add -f ${place} feat/old`)
+      // 한 브랜치에 워크트리가 둘로 남지 않게 옛 등록을 지운다
+      assert.equal(steps[1], `git -C ${repo} worktree remove ${worktree}`)
+      // launch --task 는 이력의 옛 경로를 읽어 새 경로로 띄우지 못한다
+      assert.ok(steps[2].endsWith(` --worktree ${place} --run run_a`), steps[2])
+      assert.match(found[0].note ?? "", /자리 밖이라 .*커밋하지 않은 변경은 돌아오지 않는다.*새 Task 가 생긴다.*task-update --id task_r/)
+    })
+  }
+
+  test("허용한 자리에 같은 이름의 폴더가 있으면 다른 이름으로 되살린다", async (t) => {
+    const { found, repo } = await restart(t, "grok", { agentTerminalHandle: "term_gone", startOptions: { agent: "grok" } }, ["feat.md"], true, false, join("..", "old"), true)
+    assert.equal(found[0].commands[0].split(" && ")[0], `git -C ${repo} worktree add -f ${join(repo, "worktrees", "repo", "old-2")} feat/old`)
+  })
 
   test("지시서를 하나로 정하지 못하면 자리만 남긴다", async (t) => {
     const { found } = await restart(t, "grok", { agentTerminalHandle: "term_gone", startOptions: { agent: "grok" } }, ["a.md", "b.md"])

@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { refuseRealHomeInTest } from "../../../../../modules/kit/real-home-guard.ts"
 import { emptyFile, parseFile, type Approval, type ApprovalFile } from "../../core/approvals.schema.ts"
-import { applyPress, prune, revertPress, signalMatches } from "../../core/approvals.ts"
+import { applyPress, latest, prune, revertPress, signalMatches, stateReason } from "../../core/approvals.ts"
 import type { CheckFacts, PressInput } from "../../core/approvals.ts"
 import { isObject } from "../../core/json.ts"
 import { payloadOf, recipientOf, senderOf, subjectOf } from "../../core/message-fields.ts"
@@ -76,6 +76,16 @@ export function updateApprovals<T>(
     })
     return next.result
   })
+}
+// 사용자가 거절하거나 고쳐 달라고 했거나 거둔 카드. 이 답을 새 카드로 덮지 않는다
+export const isAnswered = (card: Approval | null): boolean => ["보내지 않음", "취소됨", "고쳐 달라"].includes(stateReason(card) ?? "")
+// 새 카드를 더하면 안 되는 이유. 가장 최신 카드가 version 이고 위의 답이 없으면 null 이다. 승인 파일 잠금 안에서 본다(add --version).
+// 승인은 답으로 세지 않는다. 내용이 어긋난 카드의 승인은 쓰지 않고 새 카드에서 다시 받는다
+export function latestRefusal(file: ApprovalFile, id: string, version: number): string | null {
+  const newest = latest(file, id)
+  if (!newest) return "기록 없음"
+  if (newest.version !== version) return `최신 카드는 v${newest.version} 다`
+  return isAnswered(newest) ? `v${version} 에 이미 답했다: ${stateReason(newest)}` : null
 }
 export function previewSha(file: string): string | null {
   try {

@@ -14,6 +14,7 @@ import {
   dispatchesFor,
   moduleOf,
   recordRouting,
+  FINISH_HOLD_MS,
   routingRecords,
   reviewCounts,
   reviewSources,
@@ -22,6 +23,9 @@ import {
   writeRoutingRecord,
 } from "./routing-log.ts"
 import { accountSwitches, recordAccountSwitch } from "./account-switches.ts"
+import { markFinishStarted } from "../queue/finish-marks.ts"
+import { claimFile, releaseClaim, takeClaim } from "../queue/pr-claim.ts"
+import { currentRunner, withRun } from "../proc.ts"
 import { recordLaunch } from "../launch/launched.ts"
 import { specCounts } from "../launch/launch-history.ts"
 import { fixture, launch, msg, PR } from "../../../tests/fixtures/routing-fakes.ts"
@@ -923,13 +927,102 @@ for (const part of ["issues/7/comments", "pulls/7/files", "pulls/7/commits", "ac
   })
 }
 
-test("머지 큐가 부른 기록은 한도에 걸려도 그 칸만 비우고 줄을 남긴다", async () => {
-  f.config()
-  f.github.failNext("repos.rest", { kind: "rateLimit" })
+test("훑기가 권한 없음처럼 한도가 아닌 실패를 만나면 그 칸만 비우고 다음 PR 까지 기록한다", async (t) => {
+  const now = Date.parse("2026-11-06T03:00:00Z")
+  t.mock.method(Date, "now", () => now)
+  twoPrs()
+  f.github.onEveryCall((method, args) => {
+    if (method === "repos.rest" && String(args[1]).includes("pulls/7/files")) f.github.failNext(method, { kind: "exit", stderr: "gh: Resource not accessible by integration (HTTP 403)" })
+  })
+  await sweepRouting(f.dir, now)
+  assert.deepEqual(
+    f.rows().map((row) => [row.pr, row.size?.lines ?? null]),
+    [
+      [7, null],
+      [8, 130],
+    ],
+  )
+})
+
+// part 가 든 REST 조회를 한 번 실패시킨다
+function failOnce(part: string, failure: Parameters<typeof f.github.failNext>[1]): void {
+  let left = true
+  f.github.onEveryCall((method, args) => {
+    if (!left || method !== "repos.rest" || !String(args[1]).includes(part)) return
+    left = false
+    f.github.failNext("repos.rest", failure)
+  })
+}
+// 마무리 시작 표시의 시각을 정해 남긴다
+function finishStartedAt(at: number): void {
+  markFinishStarted(f.dir, 7)
+  utimesSync(join(f.dir, ".orch/state/finish-started/7"), new Date(at), new Date(at))
+}
+
+for (const part of ["issues/7/comments", "pulls/7/files", "pulls/7/commits", "actions/runs"]) {
+  test(`머지 뒤 마무리가 ${part} 를 읽다 한도에 걸리면 줄을 적지 않고, 마무리가 놓은 뒤의 정리가 빈 칸 없이 적는다`, async (t) => {
+    const started = Date.parse(PR.mergedAt) + 60_000
+    finishStartedAt(started)
+    failOnce(part, { kind: "rateLimit" })
+    const lines: string[] = []
+    const write = t.mock.method(process.stderr, "write", (line: string) => lines.push(line) > 0)
+    await recordRouting(f.dir, 7, "merged")
+    write.mock.restore()
+    assert.deepEqual(f.rows(), [])
+    assert.equal(lines.length, 1)
+    assert.match(lines[0], /^ROUTING-LOG-FAIL 7 GitHub API 한도에 걸려 적지 않았다/)
+    await sweepRouting(f.dir, started + FINISH_HOLD_MS - 1)
+    assert.deepEqual(f.rows(), [], "마무리가 아직 적을 수 있는 동안에는 정리가 적지 않는다")
+    await sweepRouting(f.dir, started + FINISH_HOLD_MS)
+    assert.deepEqual(
+      f.rows().map((row) => [row.pr, row.outcome, row.size?.lines, row.first_review_source, row.fix_commits_after_review, row.ci_failures]),
+      [[7, "merged", 130, "review-bot", 1, 1]],
+    )
+  })
+}
+
+test("한 시간이 지나도 마무리가 실행권을 쥐고 있으면 정리가 적지 않고, 놓으면 적는다", async () => {
+  const started = Date.parse(PR.mergedAt)
+  finishStartedAt(started)
+  const outer = currentRunner()
+  // 실행권의 생존 확인이 부르는 ps 만 답한다
+  const ps: typeof outer = (argv, opts) => (argv.includes("lstart=") ? { code: 0, stdout: "Mon Dec 15 10:00:00 2026 node finish-pr.ts\n", stderr: "", timedOut: false } : outer(argv, opts))
+  await withRun(ps, async () => {
+    const taken = takeClaim(claimFile(f.dir, "finish", 7), { note: "finish" })
+    assert.equal(taken.kind, "taken")
+    await sweepRouting(f.dir, started + 2 * FINISH_HOLD_MS)
+    assert.deepEqual(f.rows(), [])
+    if (taken.kind === "taken") releaseClaim(taken.claim)
+    await sweepRouting(f.dir, started + 2 * FINISH_HOLD_MS)
+    assert.equal(f.rows().length, 1)
+  })
+})
+
+test("마무리가 한도가 아닌 실패를 만나면 그 칸만 비우고 줄을 남긴다", async () => {
+  failOnce("pulls/7/files", { kind: "exit", stderr: "gh: Resource not accessible by integration (HTTP 403)" })
   await recordRouting(f.dir, 7, "merged")
   assert.deepEqual(
-    f.rows().map((row) => [row.pr, row.first_reviews, row.size?.lines]),
-    [[7, null, 130]],
+    f.rows().map((row) => [row.pr, row.size, row.first_review_source]),
+    [[7, null, "review-bot"]],
+  )
+})
+
+test("한도에 걸린 마무리의 PR 은 워크트리가 이 컴퓨터에 없어도 띄운 이력이 있으면 정리가 적고, 이력이 없으면 한도와 상관없이 어느 쪽도 적지 않는다", async () => {
+  const started = Date.parse(PR.mergedAt)
+  finishStartedAt(started)
+  assert.equal(existsSync(launch().worktree), false)
+  failOnce("pulls/7/files", { kind: "rateLimit" })
+  await recordRouting(f.dir, 7, "merged")
+  await sweepRouting(f.dir, started + FINISH_HOLD_MS)
+  assert.equal(f.rows().length, 1)
+  // 클라우드에서 만든 PR 은 띄운 이력에 브랜치가 없다
+  Object.assign(f.state.pr, { number: 9, url: "https://github.com/test/repo/pull/9", headRefName: "fix/cloud" })
+  f.save()
+  await recordRouting(f.dir, 9, "merged")
+  await sweepRouting(f.dir, started + FINISH_HOLD_MS)
+  assert.deepEqual(
+    f.rows().map((row) => row.pr),
+    [7],
   )
 })
 

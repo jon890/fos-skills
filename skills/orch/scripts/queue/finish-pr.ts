@@ -31,6 +31,7 @@
 //        보낼 수 있을 때까지 다시 보낸다. 시간이 지나도 6 이면 `머지를 알리지 못했다` 를 남기고, 알린 worker 와 같은 기준으로 멈추되 `worker 멈춤` 줄에 알리지 못했다고 적는다. worker 목록을 읽지 못하면 알리지 않고 그 사실을 남긴다.
 //        출력 줄은 `notify: ` 로 시작한다
 //     3. worker 종료 대기 뒤 lib/usage/routing-log.ts로 PR 관측값을 기록한다. 기록 실패는 정리를 막지 않는다.
+//        GitHub 조회 한도에 걸리면 줄을 쓰지 않는다. 마무리가 끝난 뒤의 정리(같은 파일의 sweepRouting)가 적는다.
 //     4. 그 PR 브랜치의 worker 를 정리한다. `cleanup-sweep.ts --apply` 가 dispatch 해제, 터미널 닫기,
 //        워크트리와 브랜치 삭제를 맡고, 이 명령은 그 브랜치의 워크트리가 사라졌는지 확인하며 다시 시도한다.
 //        배포 확인보다 먼저 한다. 기능 PR 도 같다
@@ -71,7 +72,7 @@
 //     판정하지 못하면 중간 PR 로 본다. 업무를 일찍 완료하는 것이 늦게 완료하는 것보다 되돌리기 어렵다.
 //     단 보드 항목은 판정하지 못했어도(gh 조회 실패는 제외) lib/pr/last-pr.ts 의 closeUnjudged 조건을 모두 만족하면 마지막 PR 로 닫는다.
 //     board-sync.ts 와 같은 조건이다. 업무 번호 규칙이 없는 저장소의 PR 하나짜리 일이 머지 뒤에도 doing 으로 남지 않게 한다.
-//     tellMerged 가 종료를 확인한 dispatch 의 구현·후속 줄만 작업 중으로 세지 않는다(그 줄의 pr 이 비었거나 이 PR 이다).
+//     작업 중인 구현·후속 worker 만 센다. 그 가운데 tellMerged 가 종료를 확인한 dispatch 의 줄은 뺀다(그 줄의 pr 이 비었거나 이 PR 이다).
 //     옛 단계 항목의 어느 단계도(끝난 단계 포함) PR 번호를 적지 않았고 표시([auto], [ask], [wait]) 없는 단계 하나만 남았으면 그 단계를 이 PR 의 단계로 본다.
 //     항목을 닫을 때만 그 단계를 끝낸다. 남은 단계가 둘 이상이면 고르지 않고 지금처럼 둔다
 //     연동 요청의 항목은 last_of_task 와 지시서 정리를 항목을 닫을 수 있는지로 정하되, 마지막 PR 이 아니라고 판정했으면 거짓이다.
@@ -94,6 +95,7 @@
 //     마지막 PR 은 pr 칸에 남겨 board-release.ts 가 찾게 한다. 중간 PR 은 pr 칸을 비우고 merged-pr 에 쌓는다
 //     머지를 반영하는 보드 명령에는 --auto merge:<PR> 를 붙여 orch board undo 로 되돌릴 수 있게 한다(PR 잇기는 붙이지 않는다).
 //     그 항목의 auto-undone 에 이 PR 이 있으면(되돌린 PR) 항목을 고치지 않는다
+//     그 항목이 이 PR 을 제외했으면(orch board ignore) 항목을 고르지 않는다. 요청 기록의 PR 주소로 찾은 항목도 같고, 그 요청을 완료로 보내지 않는다
 //
 //     업무 완료는 hooks/after-deploy.ts 가 이벤트의 last_of_task 와 deploy 를 보고 처리한다.
 //
@@ -170,7 +172,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { markFinishStarted, markMergedAt } from "../lib/queue/finish-marks.ts"
-import { recordUnmatched } from "../lib/board/board-unmatched.ts"
+import { followLinks, ignoredPrs, recordUnmatched } from "../lib/board/board-unmatched.ts"
 import { mergeStageHold } from "../core/merge-stage.ts"
 import { featureMergePlan, finalFeatureStageFinished, isFeatureItem } from "../core/feature-stages.ts"
 import { advanceProblem, changedFiles, featureAdvance, hasFeaturePr, mergedOnlyOp, rowChangeLines, settledOp, stageHoldLine, type FeatureAdvance } from "../lib/board/feature-advance.ts"
@@ -190,7 +192,7 @@ import { conflictSpecFiles } from "../lib/pr/conflicts.ts"
 import { deployVerdict, parseRuns } from "../core/deploy.ts"
 import { boardSettings, eventKinds, prStages, stagesOf } from "../lib/board/milestones.ts"
 import type { StageKind, Stages } from "../lib/board/milestones.ts"
-import { closeUnjudged, dispatchFinished, hasActiveWorker, judgeLastPr, numberPattern, specFiles } from "../lib/pr/last-pr.ts"
+import { closeUnjudged, dispatchFinished, hasActiveWorker, holdsClose, judgeLastPr, numberPattern, specFiles } from "../lib/pr/last-pr.ts"
 import { ConfigError, loadConfig } from "../lib/config.ts"
 import { eventTimeoutSec, fire, handlerFile } from "../lib/coordinator/events.ts"
 import { renderHelp } from "../lib/help/format.ts"
@@ -208,14 +210,26 @@ import { featureBranch } from "../lib/pr/feature-evidence.ts"
 import { pathOf, requireMigrated } from "../lib/paths.ts"
 import { restReleasing } from "../lib/state-layout.ts"
 import { loadFollowups } from "../lib/advance/followups.ts"
+import { retryRefLock } from "../lib/pr/merge-readiness.ts"
 import { cleanupPrHandoff } from "../lib/pr/pr-handoff.ts"
 import { run, runAsync, scriptCommand, withRun } from "../lib/proc.ts"
-import type { Runner } from "../lib/proc.ts"
+import type { Runner, RunResult } from "../lib/proc.ts"
 import { beginFinish, rerunOrRelease, retakeForRerun, takeRerun } from "../lib/queue/finish-claim.ts"
 import { releaseClaim } from "../lib/queue/pr-claim.ts"
 import type { Claim } from "../lib/queue/pr-claim.ts"
 import { pyStr, shQuote } from "../lib/py.ts"
-import { answerRequest, boardLines, finishDeliveryRequest, isPublicRequest, markPendingDone, recordRequestPr, requestOfItem, requestOfPr, startRequestFinish } from "../lib/coordinator/requests.ts"
+import {
+  answerRequest,
+  boardLines,
+  completionEvidence,
+  finishDeliveryRequest,
+  isPublicRequest,
+  markPendingDone,
+  recordRequestPr,
+  requestOfItem,
+  requestOfPr,
+  startRequestFinish,
+} from "../lib/coordinator/requests.ts"
 import { branchesOf, cleanupTrashDir, deleteSpecs, liveSpecPaths } from "../lib/spec/spec.ts"
 import { LIVE_DISPATCH, workerFor, workerRows } from "../lib/worker/workers.ts"
 import { isLive } from "../lib/worker/worker-state.ts"
@@ -308,7 +322,7 @@ function fail(reason?: string): number {
   return 1
 }
 
-function git(repo: string, args: string[]): { code: number; stdout: string } {
+function git(repo: string, args: string[]): RunResult {
   return run([gitBin(), ...args], { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
 }
 
@@ -509,7 +523,7 @@ async function cleanupWorker(args: Args, repo: string, branch: string): Promise<
   if (args.baseBranch) sweepArgs.push("--base", args.baseBranch)
   sweepArgs.push(...args.sweepArg)
   for (let attempt = 1; attempt <= CLEANUP_TRIES; attempt++) {
-    if (!args.guardScoped) git(repo, ["fetch", "--prune", "-q", "origin"])
+    if (!args.guardScoped) retryRefLock(() => git(repo, ["fetch", "--prune", "-q", "origin"]))
     const done = await runAsync(scriptCommand(sweep, sweepArgs), { cwd: repo, timeoutMs: SWEEP_TIMEOUT_MS })
     // 옛 명령과 같이 stdout 과 stderr 를 이어 붙인 뒤 줄로 나눈다
     for (const line of (done.stdout + done.stderr).split("\n")) {
@@ -725,7 +739,7 @@ async function waitDeployed(args: Args, repo: string, merge: string): Promise<{ 
   let said = ""
   const isAncestor = (ancestor: string, sha: string) => git(repo, ["merge-base", "--is-ancestor", ancestor, sha]).code === 0
   for (;;) {
-    git(repo, ["fetch", "-q", "origin", branch])
+    retryRefLock(() => git(repo, ["fetch", "-q", "origin", branch]))
     const tipped = git(repo, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}^{commit}`])
     const tip = tipped.code === 0 ? tipped.stdout.trim() : ""
     const done = outside().deployRuns({ branch, workflow: args.deployWorkflow as string }, { cwd: repo, timeoutMs: RUN_TIMEOUT_MS })
@@ -783,7 +797,8 @@ function givenItem(args: Args, repo: string, id: string): string {
   }
 }
 
-// 머리 주석의 「보드 항목」 에서 찾은 항목. 없거나 둘 이상이면 null 이고, 어느 쪽인지 알린다
+// 머리 주석의 「보드 항목」 에서 찾은 항목. 없거나 둘 이상이면 null 이고, 어느 쪽인지 알린다.
+// 그 PR 을 제외한 항목(orch board ignore)은 그 머지로 끝낼 것이 없어 뺀다
 function pickBoardItem(args: Args, repo: string, branch: string, worktree: string | null): { id: string; by: "pr" | "branch"; row?: string } | null {
   const found = findBoardItems(boardPath(repo, args.board), args.pr, branch, worktree, repo)
   if (found === null) {
@@ -791,12 +806,33 @@ function pickBoardItem(args: Args, repo: string, branch: string, worktree: strin
     if (line) log(line)
     return null
   }
-  if (found.ids.length > 1) {
-    log(`보드 항목이 둘 이상이라 건너뛴다: PR ${args.pr} -> ${found.ids.join(", ")}`)
+  const excluded = excludedItems(args, repo, found.ids)
+  if (excluded.length > 0) log(`보드 ${excluded.join(", ")} 에서 제외한 PR 이라 그 항목을 고치지 않는다: PR ${args.pr}`)
+  const ids = found.ids.filter((id) => !excluded.includes(id))
+  if (ids.length === 0) return null
+  if (ids.length > 1) {
+    log(`보드 항목이 둘 이상이라 건너뛴다: PR ${args.pr} -> ${ids.join(", ")}`)
     return null
   }
-  const row = found.rows?.[found.ids[0]]
-  return { id: found.ids[0], by: found.by, ...(row === undefined ? {} : { row }) }
+  const row = found.rows?.[ids[0]]
+  return { id: ids[0], by: found.by, ...(row === undefined ? {} : { row }) }
+}
+
+// PR 주소로 찾은 요청. 그 요청의 항목이 이 PR 을 제외했으면 없는 것으로 본다. 그대로 두면 제외한 항목을 닫고 요청 완료까지 보낸다
+function requestOnItem(args: Args, repo: string, request: ReturnType<typeof requestOfPr>): ReturnType<typeof requestOfPr> {
+  if (!request || excludedItems(args, repo, [request.board.to]).length === 0) return request
+  log(`보드 ${request.board.to} 에서 제외한 PR 이라 요청 ${request.id} 을 고치지 않는다: PR ${args.pr}`)
+  return null
+}
+
+// ids 가운데 이 PR 을 제외한 항목
+function excludedItems(args: Args, repo: string, ids: string[]): string[] {
+  const file = boardPath(repo, args.board)
+  if (!existsSync(file)) return []
+  const links = followLinks(repo)
+  return readBoard(file)
+    .filter((item) => ids.includes(item.id) && ignoredPrs(repo, item, links).has(args.pr))
+    .map((item) => item.id)
 }
 
 // 동작 묶음을 보드 저장소에 한 번에 쓴다. auto 면 머지 반영으로 기록한다(되돌리기 표시 merge:<PR>).
@@ -865,15 +901,16 @@ function boardRow(args: Args, repo: string, item: string): { row: Record<string,
   return { row, steps }
 }
 
-// 이 PR 밖에 남은 PR(pr 칸에 있고, merged-pr 에 없고, CLOSED 가 아니다)
+// 이 PR 밖에 남은 PR(pr 칸에 있고, merged-pr 에 없고, 항목에서 제외하지 않았고, CLOSED 가 아니다)
 function otherPrs(repo: string, row: Record<string, unknown>, pr: string): string[] {
-  const known = prNumbers(row["merged-pr"])
+  const known = new Set([...prNumbers(row["merged-pr"]), ...ignoredPrs(repo, { ...row, id: String(row.id) })])
   return [...prNumbers(row.pr)].filter((other) => other !== pr && !known.has(other) && prState(repo, other) !== "CLOSED")
 }
 
+// 닫기는 구현·후속 worker 만 붙잡는다(lib/pr/last-pr.ts 의 holdsClose). 작업 중인 리뷰와 검증은 세지 않는다.
 // 마무리가 종료를 실제로 확인한 dispatch(own.ended, tellMerged 의 결과)의 구현·후속 줄만 작업 중으로 세지 않는다. 그 줄의 pr 이 비었거나 이 PR 이어야 한다.
 // 보드 줄은 루프가 worker_done 을 반영해야 done 이 되는데, 루프가 다른 Run 에 묶여 있으면 끝난 worker 의 줄이 working 으로 남는다.
-// 알리지 못했거나 종료 대기 시간이 지났거나 --run 이 없으면 확인하지 못한 것이라 모든 줄을 작업 중으로 센다
+// 알리지 못했거나 종료 대기 시간이 지났거나 --run 이 없으면 확인하지 못한 것이라 작업 중인 구현·후속 줄을 모두 센다
 const endedRow =
   (args: Args, own: Own) =>
   (w: ReturnType<typeof boardWorkerRows>[number]): boolean =>
@@ -885,11 +922,11 @@ const featureEnded = (row: Record<string, unknown> & { id: string }, steps: Boar
 // 합친 기능 항목에 이 PR 을 반영한 뒤에도 남는 일(leftWork). 없으면 null 이고 닫아도 된다.
 // 다른 PR 의 상태는 board-sync 가 닫지 않는 연동 요청의 항목만 조회한다. 그 밖에는 남은 것으로 보고, 머지 없이 닫힌 PR 이면 다음 board-sync 가 닫는다
 function absorbedLeft(args: Args, repo: string, row: Record<string, unknown> & { id: string }, closing: number[], own: Own, managed: boolean): string | null {
-  const reflected = reflectedPrs(row)
+  const known = new Set([...reflectedPrs(row), ...ignoredPrs(repo, row)])
   return leftWork(row, {
     closing,
-    prs: managed ? otherPrs(repo, row, args.pr) : [...prNumbers(row.pr)].filter((pr) => pr !== args.pr && !reflected.has(pr)),
-    working: boardWorkerRows(row).some((w) => w.status === "working" && !endedRow(args, own)(w)),
+    prs: managed ? otherPrs(repo, row, args.pr) : [...prNumbers(row.pr)].filter((pr) => pr !== args.pr && !known.has(pr)),
+    working: boardWorkerRows(row).some((w) => w.status === "working" && holdsClose(w) && !endedRow(args, own)(w)),
   })
 }
 
@@ -902,7 +939,7 @@ function closeUnjudgedItem(args: Args, verdict: Verdict, row: Record<string, unk
     {
       rulesUnreadable: false,
       openPrs: remaining.length,
-      activeWorker: hasActiveWorker(boardWorkerRows(row), mine),
+      activeWorker: hasActiveWorker(boardWorkerRows(row).filter(holdsClose), mine),
       remainingNote: details.some((d) => detailText(d).startsWith(NOTE)),
       reachedDone,
       allStepsDone,
@@ -1040,7 +1077,7 @@ async function finish(args: Args, repo: string): Promise<number> {
   const url = typeof merged.pr.url === "string" ? merged.pr.url : null
   const root = mainCheckout(repo)
   const matched = args.boardId ? { id: givenItem(args, repo, args.boardId), by: "id" as const } : pickBoardItem(args, repo, localBranch, worktree ? basename(worktree) : null)
-  const found = matched ? requestOfItem(root, matched.id) : url ? requestOfPr(root, url) : null
+  const found = matched ? requestOfItem(root, matched.id) : url ? requestOnItem(args, repo, requestOfPr(root, url)) : null
   // 공개 지식 요청은 PR 마무리가 닫지 않는다. 게시 모듈(lib/records/knowledge-public-publish.ts)이 머지 증거를 적고 후보마다 결과가 정해진 뒤 한 번 답한다
   if (found && isPublicRequest(found)) log(`REQUEST-PUBLIC ${found.id} 공개 지식 처리가 후보별 결과로 답한다`)
   const request = found && !isPublicRequest(found) ? found : null
@@ -1104,12 +1141,15 @@ async function finish(args: Args, repo: string): Promise<number> {
   const verdict = judgeLast(args, repo, merged, boardTaskRef(args, repo, item?.id ?? null))
   let last = verdict.last
 
+  const evidenceScope = { board: boardPath(repo, args.board), finishing: args.pr }
   // 배포 뒤 할 일 목록에 이미 있는 끝나지 않은 항목은 지킨다(PR 619 리뷰). 새 항목은 만들지 않는다.
   // 지시서, 업무 완료(after-deploy), 보드 done 을 남기고, `orch followup done` 이 항목을 끝낸 뒤 다시 띄우는 마무리가 이어 간다
   let pendingFollowup
   try {
-    const recordedPrs = managed ? (requestOfPr(root, url!)?.result?.merged_prs ?? []) : []
-    const linkedPrs = new Set([args.pr, ...recordedPrs.map((link) => link.split("/").at(-1))])
+    // 요청 항목이 제외한 PR 의 할 일은 이 마무리를 붙잡지 않는다
+    const recorded = managed ? requestOfPr(root, url!) : null
+    const recordedPrs = recorded ? completionEvidence(recorded, evidenceScope) : []
+    const linkedPrs = new Set([args.pr, ...recordedPrs.map((pr) => pr.url.split("/").at(-1))])
     pendingFollowup = loadFollowups(repo).find((item) => linkedPrs.has(String(item.pr)) && item.done_at === null)
   } catch (e) {
     return fail(`배포 뒤 할 일 목록을 읽지 못했다: ${oneLine((e as Error).message)}`)
@@ -1345,7 +1385,7 @@ async function finish(args: Args, repo: string): Promise<number> {
     const midTask = verdict.known && !verdict.last && (closeReflected || !args.intermediate)
     last = closable && !midTask
   }
-  const finishing = managed ? startRequestFinish(request, closable) : {}
+  const finishing = managed ? startRequestFinish(request, closable, evidenceScope) : {}
   if (finishing.line) return deferRequest(finishing.line)
   try {
     const lastReason =
@@ -1375,12 +1415,18 @@ async function finish(args: Args, repo: string): Promise<number> {
     if (!deployed || handoffProblem || (feature && problems.length > 0)) return fail(problems.join("; "))
 
     if (managed) {
-      const result = finishDeliveryRequest(request, verdict.known ? finishReason : unjudgedReason, args.run ?? null, () => {
-        const closed = reflectBoard({ preview: false, allowClose: closable && problems.length === 0 })
-        if (problems.length === 0) cleanupSpecs(last && closed)
-        if (problems.length === 0 && !closed) tellOpen()
-        return closed
-      })
+      const result = finishDeliveryRequest(
+        request,
+        verdict.known ? finishReason : unjudgedReason,
+        args.run ?? null,
+        () => {
+          const closed = reflectBoard({ preview: false, allowClose: closable && problems.length === 0 })
+          if (problems.length === 0) cleanupSpecs(last && closed)
+          if (problems.length === 0 && !closed) tellOpen()
+          return closed
+        },
+        evidenceScope,
+      )
       if (result?.ok) {
         out(`REQUEST-DONE ${request.id} to=${result.target}`)
         for (const line of boardLines(result.boards)) out(line)

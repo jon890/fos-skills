@@ -22,7 +22,7 @@ import { baseHead, fetchPrHead } from "../../lib/pr/conflicts.ts"
 import { ciState, readHeadRuns, requiredNames, type Names } from "../../lib/github/gh.ts"
 import { shQuote } from "../../lib/py.ts"
 import { relayOpenProblems, sendCloudNotices, sentThisTick, type CloudPlace, type CloudPrs, type SendCloud } from "./cloud-notices.ts"
-import { linkable, linkCloudPrs } from "./cloud-prs.ts"
+import { linkable, linkCloudPrs, settleBodies } from "./cloud-prs.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { COVERED_CLOUD_SOURCE as SOURCE, reporter } from "./errors.ts"
 import { coveredBy, inCoveredRepo, withRepoGithub, withRepoName } from "./launch-queue.ts"
@@ -105,6 +105,7 @@ async function track(ctx: StepContext, repo: string, deliver: SendCloud): Promis
     prs = openPrs(repo, config)
     if (!prs.ok) failures.push(`열린 PR 을 읽지 못했다: ${oneLine(prs.error)}`)
   }
+  if (prs.ok) settleBodies(repo, prs.mine)
   const unlinked = await linkCloudPrs(repo, rows.filter(linkable), prs.ok ? prs.mine : [])
   if (unlinked) failures.push(unlinked)
   const allowNoChecks = allowNoChecksOf(config)

@@ -14,6 +14,7 @@ import { firstPendingStep, mayHaveStepMark, pastEvidence } from "./auto-advance.
 import { prNumbers, readBoard } from "../board/board.ts"
 import type { BoardItem } from "../../core/board.ts"
 import { boardPath } from "../board/board-file.ts"
+import { followLinks, ignoredPrs } from "../board/board-unmatched.ts"
 import { openRows, worktreeOf } from "../../core/movement.ts"
 import { savedText } from "../fs.ts"
 import { stateFile } from "../state-layout.ts"
@@ -39,6 +40,8 @@ export function liveSteps(rows: Record<string, unknown>[]): LiveSteps {
 export function boardReadySteps(repo: string, live: LiveSteps | null, branches: Map<string, string>, prs: OpenStepPrs | null): ReadyStep[] {
   const file = boardPath(repo)
   const items = readBoard(file)
+  // 읽지 못하면 제외한 PR 이 없는 것으로 본다. 열린 PR 이 있으면 바쁘다고 보아 단계를 띄우지 않는 쪽이다
+  const links = followLinks(repo)
   return [
     ...items.map((item) => {
       const step = item.status === "done" || !mayHaveStepMark(item) ? null : firstPendingStep(file, item)
@@ -48,7 +51,10 @@ export function boardReadySteps(repo: string, live: LiveSteps | null, branches: 
       const early = done !== null && !parseEvidence(step!.body).every((evidence) => (evidence.kind === "event" || evidence.kind === "report") && done(evidence, step!.text))
       const launches = step?.mark === "auto" && !once ? stepLaunches(repo, item.id, step.key) : []
       const text = (key: string) => (typeof item[key] === "string" ? (item[key] as string).trim() || null : null)
-      const busy = !once && live && prs ? itemBusy({ worktree: text("worktree"), branch: text("branch"), pr: [...prNumbers(item.pr)] }, launches, live, branches, prs) : null
+      // 항목에서 제외한 PR 은 열려 있어도 세지 않는다
+      const ignored = ignoredPrs(repo, item, links)
+      const open = prs?.filter((pr) => !ignored.has(pr.number))
+      const busy = !once && live && open ? itemBusy({ worktree: text("worktree"), branch: text("branch"), pr: [...prNumbers(item.pr)] }, launches, live, branches, open) : null
       return {
         id: item.id,
         active: ["doing", "wait"].includes(String(item.status)),

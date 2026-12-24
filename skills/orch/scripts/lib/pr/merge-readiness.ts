@@ -42,7 +42,7 @@ import { findingsText, mask, readPrivateWords, repoVisibility, textFindings } fr
 import { NO_LIMIT_MS, run } from "../proc.ts"
 import type { RunResult } from "../proc.ts"
 import { readLocalWork } from "./local-work.ts"
-import { completePullFiles, GITHUB_PR_FILES_MAX, readDiffNameStatus } from "./pr-files.ts"
+import { completePullFiles, GITHUB_PR_FILES_MAX, readDiffNameStatus, retryRefLock } from "./pr-files.ts"
 import { addedPaths, pullRequestFiles } from "./reservations.ts"
 import { declinedFindingIds, judgeTrustedBotReviews, loadBotReviewSnapshot, repoWriter, reviewCapAckLine, reviewCapConfirmMarker, reviewCapExceededLine, reviewRounds } from "../review/review-bot.ts"
 import { judgeVerifiedCommit } from "../verification/commit.ts"
@@ -51,6 +51,8 @@ import { APPROVAL_STATES, lookupWorkerTerminals } from "../worker/worker-termina
 
 export type { ConditionKind, Reason, ReasonKind, ReadinessAsk, ReadinessSnapshot } from "../../core/merge-readiness.ts"
 export { blocksMerge, blocksReady } from "../../core/merge-readiness.ts"
+// 이 파일이 pr-files.ts 를 import 하므로 함수는 그쪽에 둔다. 반대로 두면 순환 import 가 된다
+export { retryRefLock } from "./pr-files.ts"
 
 // 스레드 수 명령의 기본값. dir 은 scripts 아래 진입 폴더(queue, loop)다. 옛 명령과 같은 글자를 내려고 정규화하지 않고 잇는다
 export function threadsScript(dir: string): string {
@@ -138,23 +140,6 @@ const git = (c: ReadContext, ...args: string[]): RunResult => {
 }
 const sshEnv = (c: ReadContext) => (c.read.gitCaller === undefined ? undefined : callerGitSshEnv(c.target.repo, c.read.gitCaller))
 const gitError = (done: RunResult) => oneLine(done.stderr) || `종료 코드 ${done.code}`
-
-// 다른 프로세스가 같은 ref 를 먼저 옮겼거나, 처음 만들었거나, 잠그고 있을 때의 git 문구다. 다시 받으면 풀린다.
-// 같은 `cannot lock ref` 라도 이름이 겹치는 ref(x 와 x/y)는 다시 해도 풀리지 않아 넣지 않는다
-const REF_LOCK_CONFLICT = /cannot lock ref '[^']+': (?:is at [0-9a-f]+ but expected [0-9a-f]+|reference already exists|Unable to create '[^\n]+\.lock': File exists)/
-// 다시 받기 전에 쉬는 시간(ms). 개수가 다시 받는 횟수다
-const REF_LOCK_WAITS_MS = [100, 200, 300]
-
-// fetch 가 ref 잠금 충돌로 실패했을 때만 다시 한다. 다른 실패는 바로, 끝까지 풀리지 않은 충돌은 마지막 결과를 그대로 돌려준다
-export function retryRefLock(fetch: () => RunResult): RunResult {
-  let done = fetch()
-  for (const ms of REF_LOCK_WAITS_MS) {
-    if (done.code === 0 || !REF_LOCK_CONFLICT.test(done.stderr)) break
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-    done = fetch()
-  }
-  return done
-}
 
 // 단일 브랜치 clone 이어도 origin/<base> 가 갱신되도록 대상 ref 를 적는다. 이름만 적으면 git 은 같은 이름의 태그를 먼저 받는다
 export const baseRefspec = (base: string): string => `+refs/heads/${base}:refs/remotes/origin/${base}`

@@ -1,6 +1,7 @@
 // PR 종료 시 남기는 관측 기록. 형식과 칸의 뜻은 routing-log.schema.ts 가 정의하고, 여기에는 값을 세는 규칙을 적는다.
 // 수집기 실패는 해당 값만 null, 쓰기 실패는 ROUTING-LOG-FAIL 한 줄이며 정리를 막지 않는다.
-// 훑기(sweepRouting)만 GitHub API 한도를 다르게 본다. 빈 칸으로 적은 줄은 다시 채우지 않으므로, 적지 않고 멈춰 다음 훑기가 이어 모은다.
+// GitHub API 한도는 다르게 본다. 빈 칸으로 적은 줄은 다시 채우지 않으므로 적지 않고 멈춘다. 훑기(sweepRouting)가 멈추면 다음 훑기가 이어 모은다.
+// 머지 뒤 마무리(recordRouting)가 멈추면, 마무리가 그 PR 을 놓은 뒤(finishHolds)의 훑기가 적는다. 마무리의 다른 실패로 줄이 없는 PR 도 같다.
 //
 // 첫 리뷰: routing.review_sources 의 출처마다 그 계정의 첫 리뷰를 읽는다. 옛 키(review_author, review_pattern, size_pattern)는 표 출처 하나다.
 //     table   P1~P5 표(또는 pattern 캡처 다섯 개)가 있는 첫 리뷰·댓글
@@ -22,10 +23,10 @@ import type { ReviewProvider } from "../../core/config-keys.ts"
 import { parseModel } from "../../core/model-names.ts"
 import type { Config } from "../../core/config.ts"
 import { context, isReport, payload, readyOf } from "../spec/completion.ts"
-import { finishStarted } from "../queue/finish-marks.ts"
+import { finishRunning } from "../queue/finish-claim.ts"
 import { acquireLock, releaseLock } from "../coordinator/events.ts"
 import { apiTarget } from "../github/gh.ts"
-import { github, jsonResult } from "../github/port.ts"
+import { github } from "../github/port.ts"
 import type { Got } from "../github/types.ts"
 import { observeFollowUps, type FollowUpUpdate } from "./routing-follow-up.ts"
 import { parseCorrections, type Corrections, type StoredCorrections } from "./routing-corrections.schema.ts"
@@ -43,9 +44,8 @@ import {
   type SizeBucket,
   type TokensSource,
 } from "./routing-log.schema.ts"
-import { closedPrs, FIELDS, rateLimited, RECENT_MS } from "./closed-prs.ts"
+import { closedPrs, FIELDS, ghError, rateLimited, RECENT_MS } from "./closed-prs.ts"
 import { restoreFirstInput, unmeasured, workAssignments, workLineage } from "../launch/work-assignment.ts"
-import type { InputSize } from "../launch/work-assignments.schema.ts"
 import { allLaunches } from "../launch/launched.ts"
 import type { Launch } from "../launch/launched-workers.schema.ts"
 import { launchHistory } from "../launch/launch-history.ts"
@@ -78,12 +78,11 @@ const attempt = <T>(fn: () => T): T | null => {
 }
 const object = (v: unknown): v is Json => !!v && typeof v === "object" && !Array.isArray(v)
 
-// 이 파일의 읽기 옵션이다. 실패하면 gh 오류 글로 던진다
+// 이 파일의 읽기 옵션이다. 한도면 GhRateLimit, 다른 실패면 gh 오류 글로 던진다
 const readOf = (repo: string) => ({ cwd: repo, timeoutMs: 10_000, cache: false as const })
 function must<T>(got: Got<unknown>): T {
-  const done = jsonResult<T>(got)
-  if (!done.ok) throw new Error(done.error)
-  return done.data
+  if (!got.ok) throw ghError(got.failure)
+  return got.value as T
 }
 
 // --slurp의 페이지를 합친다. 형식이 다르면 빈 목록으로 보지 않는다.
@@ -121,18 +120,6 @@ export function routingRecords(repo: string, onInvalid?: (error: Error) => void)
     onInvalid(error)
   }
   return rows
-}
-
-export function routingInputSize(repo: string, record: RoutingRecord): InputSize {
-  if (record.input_size) return record.input_size
-  const opener = record.dispatches.find((row) => row.opened_pr)
-  if (!opener) return unmeasured("first_dispatch_unverified")
-  const history = launchHistory(repo).filter((row) => record.dispatches.some((entry) => entry.dispatch === row.dispatch))
-  const opened = history.find((row) => row.dispatch === opener.dispatch)
-  if (!opened) return unmeasured("first_dispatch_unverified")
-  const lineage = workLineage(opened, history, workAssignments(repo))
-  if (!lineage.first || !history.every((row) => lineage.rows.includes(row))) return unmeasured("first_dispatch_unverified")
-  return lineage.assignment?.input_size ?? restoreFirstInput(repo, lineage.first)
 }
 
 // 같은 outcome은 보존하고 closed → merged만 바꾼다. 잠금 뒤 다시 읽어 동시 PR도 보존한다.
@@ -613,12 +600,12 @@ function branchPrs(repo: string, branch: string, sweep?: Sweep): Json[] {
 }
 
 async function collect(repo: string, pr: number, outcome: Outcome, sweep?: Sweep): Promise<void> {
-  // GitHub 를 읽다 실패하면 그 값만 null 이다. 훑기에서는 한도 오류를 그대로 던져 줄을 적지 않는다
+  // GitHub 를 읽다 실패하면 그 값만 null 이다. 한도 오류는 그대로 던져 줄을 적지 않는다
   const fetched = <T>(fn: () => T): T | null => {
     try {
       return fn()
     } catch (e) {
-      if (sweep && rateLimited(e)) throw e
+      if (rateLimited(e)) throw e
       return null
     }
   }
@@ -778,7 +765,7 @@ export function liveEvents(rows: LaunchHistory[], now = Date.now(), repo?: strin
   return got ? { ready_at: got.ready_at, questions: got.asked, ci: null } : null
 }
 
-// 기록하고 실패 이유를 낸다. 훑기는 한도 오류를 보고 멈춘다
+// 기록하고 실패 이유를 낸다. 부르는 쪽이 한도 오류를 가려 알린다
 async function tryRecord(repo: string, pr: number, outcome: Outcome, sweep?: Sweep): Promise<Error | null> {
   try {
     await collect(repo, pr, outcome, sweep)
@@ -791,7 +778,20 @@ const oneLine = (e: unknown) => String(e instanceof Error ? e.message : e).repla
 
 export async function recordRouting(repo: string, pr: number, outcome: Outcome): Promise<void> {
   const error = await tryRecord(repo, pr, outcome)
-  if (error) process.stderr.write(`ROUTING-LOG-FAIL ${pr} ${oneLine(error)}\n`)
+  if (!error) return
+  const why = rateLimited(error) ? "GitHub API 한도에 걸려 적지 않았다. 머지와 마무리 시작에서 한 시간이 지난 뒤의 정리가 다시 본다" : oneLine(error)
+  process.stderr.write(`ROUTING-LOG-FAIL ${pr} ${why}\n`)
+}
+
+// 마무리가 worker 종료를 기다려 기록할 때까지 훑기가 그 PR 을 두는 시간. 종료 대기는 기본 10분이다
+export const FINISH_HOLD_MS = 3600_000
+
+// 마무리가 아직 기록할 수 있는 PR 인지. 실행권이 있는 마무리는 끝날 때까지 두고, 실행권 없이 직접 돌린 마무리는 시작 표시의 수정 시각과 머지 시각으로 본다.
+// 표시만 보고 늘 건너뛰면 한도에 걸려 줄을 쓰지 못한 마무리의 PR 이 영영 빠진다
+function finishHolds(repo: string, pr: Json, now: number): boolean {
+  const started = stateFile(repo, "finish-started", String(pr.number)).read((file) => statSync(file, { throwIfNoEntry: false })?.mtimeMs)
+  if (started === undefined) return false
+  return Math.max(started, ms(pr.mergedAt)) + FINISH_HOLD_MS > now || finishRunning(repo, pr.number)
 }
 
 // collect 의 「이미 적은 PR」 조건을 목록의 PR 만으로 본다
@@ -844,7 +844,7 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
         const prs = closed.found.get(branch) ?? []
         for (const pr of prs) {
           if (pr.state !== "CLOSED" && pr.state !== "MERGED") continue
-          if (pr.state === "MERGED" && finishStarted(repo, pr.number)) continue
+          if (pr.state === "MERGED" && finishHolds(repo, pr, now)) continue
           // 띄운 지도 끝난 지도 오래된 PR 은 두어, 옛 이력을 한꺼번에 조회하거나 실패를 끝없이 되풀이하지 않는다
           if (Math.max(ms(branches.get(branch)!.at), ms(pr.mergedAt ?? pr.closedAt)) < now - RECENT_MS) continue
           if (!dispatchesFor(pr, prs, allHistory).length) continue

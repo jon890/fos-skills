@@ -11,10 +11,11 @@ import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
 import { real } from "../lib/fs.ts"
 import { withRun, type RunResult } from "../lib/proc.ts"
+import { withPidTable } from "../lib/process.ts"
 import { addCandidate } from "../lib/records/knowledge.ts"
 import { main as knowledge } from "../knowledge/knowledge-candidates.ts"
 import { callCaptured, callCapturedAsync } from "../lib/coordinator/captured-call.ts"
-import { loopStatus } from "../lib/coordinator/loop.ts"
+import { loopStatus, unregisterRun } from "../lib/coordinator/loop.ts"
 import { guardWrite } from "../lib/coordinator/main-guard.ts"
 import type { RunStopResult } from "../loop/lifecycle.ts"
 import { main, type Deps, type SweepResult } from "./session-wrapup.ts"
@@ -33,6 +34,8 @@ let messages: Record<string, Json[]>
 let procs: { pid: number; command: string }[]
 let openPrs: string[]
 let calls: string[][]
+// 켜면 `ps -p`(루프 프로세스 확인)만 실패한다
+let psFails: boolean
 
 const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false })
 const envelope = (result: unknown) => ok(JSON.stringify({ ok: true, result }))
@@ -51,6 +54,7 @@ function fake(argv: string[]): RunResult {
   }
   if (cmd === "orca" && argv.includes("check")) return envelope({ messages: messages[value("--run")] ?? [] })
   if (cmd === "ps" && argv.includes("-Ao")) return ok(procs.map((p) => `${p.pid} ${p.command}`).join("\n") + "\n")
+  if (cmd === "ps" && psFails) return { code: 1, stdout: "", stderr: "ps: 실패\n", timedOut: false }
   if (cmd === "ps") return ok(Number(value("-p")) === loopPid ? "node orch-loop.ts --foreground\n" : "")
   if (cmd === "gh") return ok(JSON.stringify(openPrs.map((headRefName) => ({ headRefName }))))
   if (cmd === "git") return { code: 128, stdout: "", stderr: "fatal: not a git repository\n", timedOut: false }
@@ -180,6 +184,7 @@ beforeEach(() => {
   procs = []
   openPrs = []
   calls = []
+  psFails = false
 })
 
 afterEach(() => {
@@ -366,6 +371,66 @@ describe("세션 마무리의 루프 종료", () => {
     assert.match(got.sections["루프 상태"][0], /^- FAILED 종료 신호를 보냈지만 루프가 끝나지 않았다/)
   })
 
+  test("시간 초과로 등록만 빠지고 루프가 살아 있을 때 다시 부르면 끌 루프가 없다고 끝내지 않고 이어서 끈다", async () => {
+    register("r1")
+    loopJson(["r1"])
+    // stopRun 은 등록을 뺀 뒤 신호를 보낸다. 시간 초과면 등록 없이 프로세스만 남는다
+    withRun(fake, () => unregisterRun(repo, "r1"))
+    const signals: (string | number)[] = []
+    let live = true
+    const gone = () => Object.assign(new Error("ESRCH"), { code: "ESRCH" })
+    const table = {
+      signal: (pid: number, sig: NodeJS.Signals | 0) => {
+        if (pid !== loopPid || !live) throw gone()
+        if (sig === 0) return
+        signals.push(sig)
+        live = false
+      },
+    }
+    const busy = await withPidTable(table, () => {
+      rows.r1 = [worker("d1")]
+      return call([], { stop: "real" })
+    })
+    assert.equal(busy.code, 3, busy.out)
+    assert.deepEqual(signals, [])
+    rows.r1 = []
+    const got = await withPidTable(table, () => call([], { stop: "real" }))
+    assert.equal(got.code, 0, got.out)
+    assert.deepEqual(got.sections["루프 상태"], [`- STOPPED 이 Run의 루프를 껐다 pid=${loopPid}`])
+    assert.deepEqual(signals, ["SIGTERM"])
+    assert.equal(existsSync(state("loop-runs", "r1.json")), false)
+    const again = await withPidTable(table, () => call([], { stop: "real" }))
+    assert.deepEqual([again.code, again.sections["루프 상태"]], [0, ["- ABSENT 끌 루프 없음"]])
+    assert.deepEqual(signals, ["SIGTERM"])
+  })
+
+  test("이 Run 을 맡지 않던 루프나 Run 없이 띄운 루프는 등록이 비어 있어도 끄지 않는다", async () => {
+    for (const runs of [["r2"], []]) {
+      loopJson(runs)
+      const got = await call()
+      assert.equal(got.code, 0, got.out)
+      assert.match(got.sections["루프 상태"][0], /^- ABSENT 끌 루프 없음 pid=/)
+      assert.deepEqual(got.stopCalls, [])
+    }
+  })
+
+  test("ps 가 루프 프로세스를 확인하지 못하면 Run 없는 세션에서 끌 루프가 없다고 내지 않고 FAILED 와 1 이다", async () => {
+    caller = null
+    psFails = true
+    register("r1")
+    write(state("loop.json"), { pid: loopPid, run: "r1", runs: ["r1"], repo, tick_sec: 60, alive_at: "2026-01-01T00:00:00Z" })
+    const got = await call()
+    assert.equal(got.code, 1, got.out)
+    assert.match(got.sections["루프 상태"][0], new RegExp(`^- FAILED ps 로 루프 프로세스인지 확인하지 못했다 pid=${loopPid}`))
+  })
+
+  test("정리 출력이 줄바꿈 없이 끊겨도 마지막 줄과 오류 줄을 붙이지 않는다", async () => {
+    register("r1")
+    loopJson(["r1"])
+    const got = await call([], { sweep: { code: 124, stdout: "REMOVED wt/merged PR #1 MERGED", stderr: "cleanup-sweep: 시간 초과\n" } })
+    assert.deepEqual(got.sections["정리 결과"].slice(0, 2), ["- REMOVED wt/merged PR #1 MERGED", "- cleanup-sweep: 시간 초과"])
+  })
+
   test("정리 명령이 0 이 아니면 이미 나온 정리 줄을 두고 루프 종료를 시작하지 않으며 종료 코드 1 이다", async () => {
     register("r1")
     loopJson(["r1"])
@@ -476,6 +541,18 @@ describe("남은 일 판정", () => {
     assert.deepEqual(got.sections["남은 일"], [`- task_d1 ${join(repo, "wt", "d1")} PR 열림(feat/a)`])
   })
 
+  test("열린 PR 목록이 조회 한도에 닿으면 잘린 목록으로 PR 이 없다고 보지 않고 FAILED, 종료 코드 1 이다", async () => {
+    rows.r1 = [worker("d1", "completed")]
+    launch("d1", "r1", "feat/a")
+    openPrs = Array.from({ length: 999 }, (_, i) => `other/${i}`)
+    assert.equal((await call()).code, 0)
+    openPrs.push("other/999")
+    const got = await call()
+    assert.equal(got.code, 1)
+    assert.match(got.sections["루프 상태"][0], /^- FAILED 열린 PR 을 읽지 못했다: .*1000/)
+    assert.deepEqual(got.stopCalls, [])
+  })
+
   test("끝난 dispatch 의 띄우기 기록이 깨졌으면 남은 일이 없다고 보지 않고 FAILED, 종료 코드 1 이다. 기록이 없으면 넘어간다", async () => {
     register("r1")
     loopJson(["r1"])
@@ -513,6 +590,17 @@ describe("남은 일 판정", () => {
     assert.equal(got.code, 1)
     assert.match(got.sections["루프 상태"][0], /^- FAILED Run 등록 파일을 읽지 못했다: .*r2\.json/)
     assert.deepEqual(got.stopCalls, [])
+  })
+
+  test("이 Run 이 루프를 갖지 않아도 다른 Run 의 등록 파일이 깨졌으면 다른 Run 의 남은 일이 없다고 내지 않고 1 이다", async () => {
+    withRun(fake, () => unregisterRun(repo, "r1"))
+    loopJson([])
+    write(state("loop-runs", "r2.json"), "{")
+    rows.r2 = [worker("d2")]
+    const got = await call()
+    assert.equal(got.code, 1, got.out)
+    assert.match(got.sections["다른 Run의 남은 일"].join("\n"), /확인 실패: Run 등록 파일을 읽지 못했다: .*r2\.json/)
+    assert.match(got.sections["루프 상태"][0], /^- ABSENT/)
   })
 
   test("같은 작업을 이어 띄웠으면 앞 기록의 열린 PR 브랜치가 아니라 지금 dispatch 의 브랜치로만 판정한다", async () => {

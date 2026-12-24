@@ -35,11 +35,14 @@
 // 부르는 쪽은 6 을 보내지 못한 것으로 본다. 상주 루프의 CI 실패, 머지, 충돌 알림은 다음 틱에, 머지 마무리는 정한 시간 안에 다시 보낸다.
 // 머지 큐의 보류 이유는 다시 보내지 않고 QUEUE-DROPPED 로 코디네이터에게 대신 전하라고 알린다(queue/steps/finish.ts 의 tellHeld).
 // 시간 초과(timedOut)는 예외다. 이미 갔을 수 있어 worker 화면을 확인한 뒤 필요할 때만 전하라고 알린다.
+// 글을 넣는 Orca 명령(send, reply)이 시간을 넘기면 갔는지 몰라 4 다. 이 안에서도 --from 을 빼거나 다른 후보로 바꿔 다시 넣지 않고 새 worker 도 띄우지 않는다.
+// 그 명령이 실패했어도 Orca 가 이미 반영됐을 수 있다고 답하거나(보낸 뒤 연결이 끊김) delivery_in_progress, agent_session_operation_unknown 이면 같은 4 다. 연결하기 전에 실패했는데 Orca 가 같은 글을 붙인 것은 가릴 수 없어 4 로 둔다. 연결하지 못한 것과 다른 거절은 보내지 않은 것이다.
+// 그 앞의 조회가 시간을 넘기면 보내지 않은 것이라 다른 Orca 오류처럼 5 다. 부른 쪽의 시한(timeoutMs)이 끊은 것은 자리를 가리지 않고 124 다.
 // ORCA, LAUNCH_WORKER 환경 변수로 실행 파일을 바꾼다. --full 조회는 lib/orca.ts 가 붙인다.
 // 다른 orch 스크립트는 프로세스를 띄우지 않고 sendToWorker 를 부른다(아래 「함수로 부르기」). CLI 입구(orch worker send)는 그대로다.
 // 짧은 출력은 REPLIED, SENT, DELIVERED, FOLLOW-UP <앞 dispatch> <새 dispatch> <새 Task>,
 // RESUMED, RESTARTED, ENDED, NOTE, FAIL 이다. 복구 자식에는 짧은 출력 신호를 넘긴다.
-// 종료 코드: 0 전달됨, 1 띄우기나 보내기 준비의 실패, 클라우드에서 도는 지시서의 거절(기록을 읽지 못한 때도 같다), 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 4 클라우드 세션에 갔는지 모름(자동으로 다시 보내지 않는다), 5 Orca/영수증 오류나 이어 띄우는 중이거나 다른 dispatch 가 이어받아 보내지 않음, 6 한도 화면이나 선택 창이라 보내지 않음.
+// 종료 코드: 0 전달됨, 1 띄우기나 보내기 준비의 실패, 클라우드에서 도는 지시서의 거절(기록을 읽지 못한 때도 같다), 2 사용법/지시서 오류, 3 끝나서 보낼 수 없음, 4 클라우드 세션이나 worker 에 갔는지 모름(자동으로 다시 보내지 않는다), 5 Orca/영수증 오류나 이어 띄우는 중이거나 다른 dispatch 가 이어받아 보내지 않음, 6 한도 화면이나 선택 창이라 보내지 않음.
 
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../lib/coordinator/main-guard.ts"
 import { orchContext } from "../lib/bundle.ts"
@@ -132,6 +135,12 @@ class OrcaFailed extends Error {
   }
 }
 
+// Orca 가 요청을 보낸 뒤의 오류에 붙이는 글. 같은 runtime_unavailable 이라도 연결하지 못했으면 이 글이 없다
+const MAYBE_APPLIED = "may already have taken effect"
+
+// 글을 넣는 명령이 시간을 넘겼거나 이미 반영됐을 수 있는 오류로 끝나 갔는지 모른다. OrcaFailed 가 아니라서 거절을 받아 다시 보내는 자리들을 그대로 지나간다
+class DeliveryUnknown extends Error {}
+
 // 끝난 worker 에게는 글이 전달되지 않는다. 새 일을 줄 방법을 줄 끝에 붙인다
 function endedLine(dispatch: string, status: string, noTerminal: boolean): string {
   return noTerminal
@@ -216,6 +225,25 @@ function rows(value: unknown): Json[] {
 }
 function workerOrcaJson(args: string[]): Json {
   return orcaJsonOrThrow(args, { failure: (message, structured) => new OrcaFailed(message, structured) })
+}
+
+// 글을 넣는 명령(send, reply). 갔는지 모르는 것을 거절과 나누려고 orcaJson 으로 부른다. 시간을 넘겨도 온전한 성공 응답이 있으면 보낸 것이다.
+// 보낸 글에 든 말을 거절 이유로 읽지 않게 오류에서 인자를 뺀다
+function deliverOrcaJson(args: string[]): Json {
+  const command = args.slice(0, 2).join(" ")
+  const r = orcaJson<unknown>(args)
+  if (r.ok) return objectOr(r.data)
+  const full = args.join(" ")
+  const plain = (text: string) => text.replaceAll(full, command).replace(/\s+/g, " ")
+  // Orca 의 `코드: 메시지` 가 맨 앞에 있으면 그것만, 없으면 전체를 한 줄로 낸다
+  const reason = plain(r.error.split(`. orca ${full}`)[0])
+  const why = r.timedOut
+    ? "시간을 넘겨"
+    : plain(r.error).includes(MAYBE_APPLIED) || /^(?:delivery_in_progress|agent_session_operation_unknown)\b/.test(reason)
+      ? `실패했지만(${reason}) 이미 반영됐을 수 있어`
+      : null
+  if (why) throw new DeliveryUnknown(`orca ${command} 이 ${why} 글이 갔는지 모른다. 자동으로 다시 보내지 않는다. worker 화면을 확인한 뒤 필요할 때만 다시 보낸다`)
+  throw new OrcaFailed(`orca ${command} 실패: ${reason}`, r.rejected === true)
 }
 
 // 이 터미널이 코디네이터로 묶인 Run. 묶이지 않았거나 읽지 못하면 null 이다
@@ -379,11 +407,11 @@ function liveHandles(): Set<string> {
 function sendAsResult(base: string[], run: string): Json {
   let result: Json
   try {
-    result = workerOrcaJson([...base, ...(run && !current().crossRun ? ["--from", `run:${run}`] : [])])
+    result = deliverOrcaJson([...base, ...(run && !current().crossRun ? ["--from", `run:${run}`] : [])])
   } catch (e) {
     if (!run || !(e instanceof OrcaFailed) || !e.message.includes(FENCED)) throw e
     out(`retry: --from run:${run} 이 ${FENCED} 로 거부돼 --from 없이 다시 보낸다`)
-    result = workerOrcaJson(base)
+    result = deliverOrcaJson(base)
   }
   return result
 }
@@ -455,7 +483,7 @@ function reply(msgId: string, body: string, run: string, dispatchId: string): st
     // `--run` 과 `--from` 을 뺀 plain reply 는 같은 터미널에서도 받아들여진다(2026-11-02 실측). 질문이 바로 닫힌다
     if (run) {
       try {
-        const result = workerOrcaJson(["orchestration", "reply", "--id", msgId, "--body", body])
+        const result = deliverOrcaJson(["orchestration", "reply", "--id", msgId, "--body", body])
         out(`retry: reply 가 ${NO_PANE[0]} 로 거부돼 --run 과 --from 없이 다시 보냈다`)
         return String(objectOr(result.message).id || result.messageId || result.id || "")
       } catch (plain) {
@@ -875,6 +903,13 @@ function sendCloud(a: Args, { repo, row }: { repo: string; row: CloudRecord }, b
   return { sent: 0, failed: 1, unknown: 4 }[outcome]
 }
 
+// Orca 오류의 종료 코드(머리 주석의 4 와 5). 다른 예외는 그대로 던진다
+function failedCode(e: unknown): number {
+  if (!(e instanceof OrcaFailed) && !(e instanceof DeliveryUnknown)) throw e
+  out(`send-to-worker: ${e.message}`)
+  return e instanceof DeliveryUnknown ? 4 : 5
+}
+
 async function send(argv: string[]): Promise<number> {
   const a = parse(argv)
   if (a === null) return 2
@@ -1044,6 +1079,7 @@ async function send(argv: string[]): Promise<number> {
         try {
           receipt = sendAsResult(["orchestration", "send", ...(run ? ["--run", run] : []), "--to", `dispatch:${a.dispatch}`, "--subject", spec.title, "--body", spec.line], run)
         } catch (e) {
+          if (e instanceof DeliveryUnknown) for (const id of handed) out(`note: 대기 항목 ${id} 를 그대로 두어 자리가 나면 새 worker 가 뜬다. 글이 갔으면 orch worker wait-drop ${id} 로 뺀다`)
           if (!(e instanceof OrcaFailed) || !e.rejected) throw e
           err(`send-to-worker: 후속 지시 전송이 거절돼 launch-worker 로 다시 띄운다: ${e.message}`)
         }
@@ -1058,9 +1094,7 @@ async function send(argv: string[]): Promise<number> {
     }
     alive = handle ? liveHandles().has(handle) : false
   } catch (e) {
-    if (!(e instanceof OrcaFailed)) throw e
-    out(`send-to-worker: ${e.message}`)
-    return 5
+    return failedCode(e)
   }
 
   const { status, handle, worktree, settings } = described
@@ -1093,9 +1127,7 @@ async function send(argv: string[]): Promise<number> {
         return 0
       }
     } catch (e) {
-      if (!(e instanceof OrcaFailed)) throw e
-      out(`send-to-worker: ${e.message}`)
-      return 5
+      return failedCode(e)
     }
     out(`ended: ${a.dispatch} 가 끝났다(${pyStr(status)}). 닫힌 dispatch 에는 reply 가 가지 않는다. ` + `후속 지시를 지시서로 써서 --spec 으로 다시 부르면 터미널 ${handle} 을 이어 쓴다`)
     return 3
