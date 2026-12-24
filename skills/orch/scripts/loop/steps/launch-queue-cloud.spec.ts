@@ -213,7 +213,7 @@ test("새 항목 요청은 이름만 같은 끝난 인계가 있어도 시작하
   given("aaaa")
   given("bbbb")
   board()
-  // 띄우기는 브랜치나 업무가 같은 기존 항목을 찾았을 때만 item 을 적는다
+  // 이슈를 모든 일에 만들지 않는 저장소의 띄우기는 브랜치나 업무가 같은 기존 항목을 찾았을 때만 item 을 적는다
   const other = cloudSpec(world.repo, "b", { lines: ["cloud: true", "board: { new: true }"] })
   await queue(world.repo, wait("a", { spec: withBoard("new: true"), args: ["--name", "aaaa"] }), wait("b", { spec: other, item: "bbbb", registeredAt: 1_799_999_000_001 }))
   await tick()

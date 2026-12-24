@@ -20,6 +20,7 @@ import type { LaunchRequest, LaunchWait } from "./launch-wait-row.ts"
 import { loopStatus } from "../coordinator/loop.ts"
 import { reserveWorker, type WorkerLease } from "../machine/machine-capacity.ts"
 import { ensure, pathOf } from "../paths.ts"
+import { branchesOf } from "../spec/spec.ts"
 import { identity } from "../process.ts"
 
 export const REPLAY_ID = "ORCH_LAUNCH_WAIT_ID"
@@ -260,11 +261,19 @@ export async function deferLaunch(repo: string, request: LaunchRequest, reason =
 }
 
 // 다른 맥에 넘긴 기능의 대기 항목은 클라우드에서 시작하지 않게 한다. 인계가 끝나면 보드 항목이 지워져, 뒤에서는 어느 대기 항목이 그 기능인지 알 수 없다.
-// ids 는 항목과 그것이 흡수한 항목의 id 다. 항목 없이 이슈만 준비한 요청은 issue 로 찾는다
-export async function keepOffCloud(repo: string, feature: { ids: string[]; issue: unknown }): Promise<void> {
+// ids 는 항목과 그것이 흡수한 항목의 id 다. 항목 없이 이슈만 준비한 요청은 issue 로, 새 항목을 적은 요청은 다른 항목과 브랜치가 같을 수 있어 지시서의 branch 로도 찾는다
+export async function keepOffCloud(repo: string, feature: { ids: string[]; issue: unknown; branch: unknown }): Promise<void> {
   const key = issueKey(feature.issue)
+  const onBranch = (row: LaunchWait) => {
+    if (!feature.branch || !row.spec) return false
+    try {
+      return branchesOf(readFileSync(row.spec, "utf8"))[0] === feature.branch
+    } catch {
+      return false
+    }
+  }
   const same = (row: LaunchWait) =>
-    !row.outcome && (row.cloud || row.cloudPending) && ((row.item !== undefined && feature.ids.includes(row.item)) || (key !== null && issueKey(row.cloud?.issue) === key))
+    !row.outcome && (row.cloud || row.cloudPending) && ((row.item !== undefined && feature.ids.includes(row.item)) || (key !== null && issueKey(row.cloud?.issue) === key) || onBranch(row))
   if (!launchWaits(repo).some(same)) return
   await editLaunchWaits(repo, (rows) => {
     for (const row of rows.filter(same)) {

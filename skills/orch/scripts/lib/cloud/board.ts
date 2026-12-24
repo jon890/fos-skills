@@ -3,7 +3,7 @@
 // 보드와 이슈를 고치지 못해도 시작을 막지 않는다. 남은 이슈 key 는 루프가 다음 틱에 다시 연결한다.
 import { existsSync, readFileSync } from "node:fs"
 import { boardPath } from "../board/board-file.ts"
-import { defaultMilestones, defaultSteps, needsReopen, readBoard, reopened, specTitle, taskRefOf } from "../board/board.ts"
+import { defaultMilestones, defaultSteps, needsReopen, newBoardItemId, readBoard, reopened, specTitle, taskRefOf } from "../board/board.ts"
 import { writeBoard } from "../board/board-file.ts"
 import { linkPreparedIssue, readIssues } from "../board/issues.ts"
 import { itemById, prNumbers } from "../../core/board.ts"
@@ -28,9 +28,9 @@ export function cloudBoardItem(repo: string, input: { meta: SpecFrontmatter; tex
   const { meta, text, branch, known, name } = input
   if (meta.board.none || !existsSync(boardPath(repo))) return null
   const items = readBoard(boardPath(repo))
-  // 새 항목을 적은 지시서는 맥의 보드 등록처럼 띄우기의 이름으로만 찾는다. known 은 업무나 브랜치가 같은 다른 일이고, 흡수된 옛 id 도 다른 일이다
+  // 새 항목을 적은 지시서는 맥의 보드 등록과 같은 규칙(같은 이름의 워크트리, 띄우기의 이름)으로 찾는다. known 은 업무나 브랜치가 같은 다른 일이고, 흡수된 옛 id 도 다른 일이다
   const fresh = meta.board.new === true
-  const asked = fresh ? name : (meta.board.id ?? known ?? name)
+  const asked = fresh ? (newBoardItemId(repo, name, name) ?? name) : (meta.board.id ?? known ?? name)
   // 기다리는 동안 다른 항목에 합쳐졌으면 흡수한 항목에 적는다
   const item = fresh ? items.find((row) => row.id === asked) : itemById(items, asked)
   const id = String(item?.id ?? asked)

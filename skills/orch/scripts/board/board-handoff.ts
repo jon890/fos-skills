@@ -396,7 +396,7 @@ export async function handingOver<T>(env: Env, itemId: string, act: () => T): Pr
   try {
     return act()
   } finally {
-    if (given && activeHandoff(env.repo, itemId, given.issue)) await keepOffCloud(env.repo, { ids: [itemId, ...absorbedIds(given)], issue: given.issue })
+    if (given && activeHandoff(env.repo, itemId, given.issue)) await keepOffCloud(env.repo, { ids: [itemId, ...absorbedIds(given)], issue: given.issue, branch: given.branch })
   }
 }
 

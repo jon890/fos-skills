@@ -76,6 +76,12 @@ test("새 항목을 적은 지시서는 브랜치가 같은 기존 항목이나 
   assert.equal(rows().length, 3)
 })
 
+test("새 항목을 적은 지시서도 이름이 같은 워크트리의 열린 항목이 있으면 맥의 보드 등록처럼 그 항목에 적는다", () => {
+  board({ id: "x", title: "이어 하는 일", status: "doing", progress: "0/1", worktree: "a", issue: ISSUE })
+  assert.equal(item("new: true", "x"), "x")
+  assert.equal(rows().length, 1)
+})
+
 test("새 항목의 이름이 끝난 항목과 같으면 그 항목을 다시 열어 작업이 보드에 보인다", () => {
   board({ id: "a", title: "끝난 일", status: "done", branch: "feat/old", pr: "3" })
   assert.equal(item("new: true"), "a")

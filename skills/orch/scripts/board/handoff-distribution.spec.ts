@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import { cloudRow, waitRow } from "../../tests/helpers/cloud-world.ts"
+import { cloudRow, cloudSpec, waitRow } from "../../tests/helpers/cloud-world.ts"
 import { editCloudRecords, endCloud } from "../lib/cloud/records.ts"
 import { editLaunchWaits, launchWaits } from "../lib/launch/launch-queue.ts"
 import { readRecords } from "../lib/distribution/handoff-records.ts"
@@ -66,21 +66,23 @@ describe("분배에 쓰는 인계 확장", () => {
     ok(await send(w))
   })
 
-  test("넘긴 기능의 대기 항목은 옛 id 나 이슈로만 이어져 있어도 클라우드에서 시작하지 않게 되고, 거절된 인계는 바꾸지 않는다", async () => {
+  test("넘긴 기능의 대기 항목은 옛 id, 이슈, 브랜치로만 이어져 있어도 클라우드에서 시작하지 않게 되고, 거절된 인계는 바꾸지 않는다", async () => {
     const w = world()
     const [feature] = items(w.a)
     writeFileSync(w.a.board, JSON.stringify({ items: [{ ...feature, absorbed: ["old"] }] }))
+    const sameBranch = cloudSpec(w.a.repo, "branch", { lines: ["cloud: true", `branch: ${feature.branch}`] })
     const cloud = (issue: string | null) => ({ cloud: { key: null, issue } })
     const rows = [
       waitRow("own", w.a.repo, { item: "feat-a", ...cloud(null) }),
       waitRow("merged", w.a.repo, { item: "old", ...cloud(null) }),
       waitRow("issue", w.a.repo, cloud(ISSUE.replace("jon890", "Jon890"))),
+      waitRow("branch", w.a.repo, { item: "new-item", spec: sameBranch, ...cloud(null) }),
       waitRow("other", w.a.repo, { item: "x", ...cloud(null) }),
     ]
     await asMac(w, w.a, () => editLaunchWaits(w.a.repo, (all) => void all.push(...rows)))
     const marked = () => asMac(w, w.a, () => launchWaits(w.a.repo).flatMap((row) => (row.cloud ? [row.id] : [])))
     assert.equal((await handoff(w.a, "feat-a", "--on", B.environment)).status, 1, "요약이 없어 거절된다")
-    assert.deepEqual(await marked(), ["own", "merged", "issue", "other"])
+    assert.deepEqual(await marked(), ["own", "merged", "issue", "branch", "other"])
     ok(await send(w))
     assert.deepEqual(await marked(), ["other"])
     const [own] = await asMac(w, w.a, () => launchWaits(w.a.repo))
