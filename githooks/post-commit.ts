@@ -14,7 +14,7 @@ export function main(_argv: string[] = [], run: typeof spawnSync = spawnSync): n
   if (!isFile(sync)) return 0
   const shared = sharedSkills(readFileSync(sync, "utf8")) ?? []
 
-  const done = run("git", ["diff-tree", "--root", "--first-parent", "-m", "--no-commit-id", "--name-only", "-r", "-z", "HEAD"], { encoding: "utf8" })
+  const done = run("git", ["diff-tree", "--root", "--first-parent", "-m", "--no-commit-id", "--name-only", "-r", "-z", "HEAD"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
   if (done.status !== 0) return 0
   const touched = done.stdout.split("\0").some((path) => {
     const [parent, name] = path.split("/")

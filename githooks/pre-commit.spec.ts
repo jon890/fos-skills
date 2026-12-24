@@ -159,4 +159,18 @@ describe("pre-commit 훅", () => {
     const done = checkCommit()
     assert.equal(done.result, 0, done.stderr)
   })
+
+  // spawnSync 의 기본 maxBuffer 는 1MB 라, 파일 수천 개를 스테이징하면 목록이 잘려 커밋이 막혔다
+  test("스테이징 목록이 1MB 를 넘어도 읽고, 읽지 못하면 오류를 이유로 낸다", () => {
+    const calls: { args: readonly string[]; maxBuffer?: number }[] = []
+    const run = ((_command: string, args: readonly string[], options: { maxBuffer?: number }) => {
+      calls.push({ args, maxBuffer: options.maxBuffer })
+      return { status: null, stdout: "", stderr: "", error: new Error("spawnSync git ENOBUFS") }
+    }) as unknown as typeof spawnSync
+    const done = captureOutput(() => main([], run))
+    assert.equal(done.result, 1)
+    assert.match(done.stderr, /ENOBUFS/)
+    assert.equal(calls[0].args[0], "diff")
+    assert.ok((calls[0].maxBuffer ?? 0) >= 64 * 1024 * 1024)
+  })
 })

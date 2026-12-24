@@ -7,7 +7,7 @@
 // 검사기는 `.md` 파일만 읽으므로 메시지를 임시 `.md` 파일로 옮겨 넘긴다.
 // `--verbose` 의 잘라내기 줄 아래(diff)는 검사하지 않는다.
 // `#` 주석 줄은 검사한다. `-m` 과 `-F` 로 준 메시지는 git 이 주석 줄을 지우지 않아 그대로 커밋에 남는다.
-// 검사기가 없거나 돌지 못하면(종료 코드 2) 알리기만 하고 막지 않는다. 도구 고장으로 모든 커밋이 막히지 않게 한다.
+// 검사기가 없거나 돌지 못하면(종료 코드 2, 오류로 죽어 표준 출력 없이 1) 알리기만 하고 막지 않는다. 도구 고장으로 모든 커밋이 막히지 않게 한다.
 //
 // 종료 코드: 0 커밋한다, 1 금지어가 있어 막는다
 // 설치: node githooks/install.ts
@@ -47,7 +47,8 @@ export function main(argv: string[], run: typeof spawnSync = spawnSync): number 
     rmSync(tmp, { recursive: true, force: true })
   }
   const report = pyStrip(((done.stdout ?? "") + (done.stderr ?? "")).replaceAll(msg, "커밋 메시지"))
-  if (done.status === 1) {
+  // 검사기가 오류로 죽어도 node 는 1 로 끝난다. 금지어 목록은 표준 출력에 나오므로 비어 있으면 고장이다
+  if (done.status === 1 && done.stdout?.trim()) {
     process.stderr.write(`${report}\n`)
     process.stderr.write("커밋 메시지에 금지어가 있어 커밋하지 않았다. 메시지를 고쳐 다시 커밋한다.\n")
     process.stderr.write(`쓴 메시지: ${argv[0]}\n`)

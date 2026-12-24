@@ -186,9 +186,9 @@ function checkSources(files: string[], run: typeof spawnSync): number {
 
 export function main(_argv: string[] = [], run: typeof spawnSync = spawnSync): number {
   // --no-renames 와 -z 를 함께 써서 변경마다 메타데이터와 경로를 하나씩 받는다.
-  const staged = run("git", ["diff", "--cached", "--raw", "--no-renames", "--diff-filter=AMT", "-z"], { encoding: "utf8" })
+  const staged = run("git", ["diff", "--cached", "--raw", "--no-renames", "--diff-filter=AMT", "-z"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
   if (staged.error || staged.status !== 0) {
-    process.stderr.write(`pre-commit: 스테이징된 파일을 읽지 못했다. ${staged.stderr?.trim() ?? staged.error?.message ?? ""}\n`)
+    process.stderr.write(`pre-commit: 스테이징된 파일을 읽지 못했다. ${staged.stderr?.trim() || (staged.error?.message ?? "")}\n`)
     return 1
   }
 
