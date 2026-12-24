@@ -431,10 +431,13 @@ test("같은 이슈를 쓰는 다른 항목이 있어도 새 항목을 적은 �
   world.github.state.user = "jon890"
   world.github.state.permissions = { jon890: "admin" }
   world.github.state.issues["octo/app#7"] = { title: "이슈", comments: [{ id: 1, ...claimMarker("jon890", ME) }], assignees: [] }
-  await queue(world.repo, wait("a", { spec: withBoard("new: true"), cloud: { key: null, issue } }))
+  // 지시서에 이슈를 적은 띄우기가 남기는 이슈 기록과 key 다
+  const key = "issue:repo#7"
+  writeIssues(world.repo, { baseline: {}, closures: {}, items: { [key]: { state: "prepared", issue } as IssueRecord } })
+  await queue(world.repo, wait("a", { spec: withBoard("new: true"), cloud: { key, issue } }))
   await tick()
   const rows = world.run(() => readBoard(boardPath(world.repo)))
-  assert.deepEqual([rows.map((row) => row.id), recordOf().item], [["past", "now", "a"], "a"])
+  assert.deepEqual([rows.map((row) => row.id), recordOf().item, rows[2]?.issue], [["past", "now", "a"], "a", issue])
   assert.deepEqual(
     rows.slice(0, 2).map((row) => [row.status, row.branch]),
     [

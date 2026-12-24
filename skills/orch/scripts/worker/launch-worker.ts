@@ -1586,9 +1586,11 @@ function cloudNote(repo: string, id: string, model: string): string {
   return verdict.ok ? ". 클라우드: 맥의 메모리나 worker 자리가 모자라면 상주 루프가 다음 틱에 시작한다" : `. 클라우드에서도 시작하지 않는다: ${verdict.reason}`
 }
 
-function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: string | null, run: string | null, registered: Registered, item?: string | null): LaunchRequest {
+function launchWaitRequest(a: Args, argv: string[], repo: string, terminal: string | null, run: string | null, registered: Registered, cloud: boolean, item?: string | null): LaunchRequest {
   const fields = waitFields(repo, a.spec, a.worktree)
-  const picked = item || fields.item
+  // 클라우드 시작은 이 id 의 보드 항목에 적는다. 새 항목을 적은 지시서면 업무나 브랜치가 같은 기존 항목 대신 맥의 보드 등록이 만들 id 를 쓴다
+  const fresh = cloud && boardNewOf(readFileSync(a.spec, "utf8")) ? newBoardItemId(repo, a.name, a.name) : null
+  const picked = fresh || item || fields.item
   return {
     command: "launch",
     spec: realPath(a.spec),
@@ -1929,7 +1931,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
     const registered = registerLaunch(a, retryRepo, reusedTerminal)
     if (!registered) return 1
     const wish = cloudWish(a, retryRepo, remoteSelector !== null)
-    const queued = await deferLaunch(retryRepo, { ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered), ...(wish?.ok ? { cloudPending: true as const } : {}) })
+    const queued = await deferLaunch(retryRepo, { ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered, !!wish?.ok), ...(wish?.ok ? { cloudPending: true as const } : {}) })
     out(`LAUNCH-QUEUED ${queued.id} ${queued.reason}`)
     return 0
   }
@@ -2043,7 +2045,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   if (local) {
     const replaying = Boolean(process.env[REPLAY_ID])
     const request = {
-      ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered, preparedIssue.item),
+      ...launchWaitRequest(a, argv, retryRepo, reusedTerminal, queueRun, registered, !!wish?.ok, preparedIssue.item),
       ...(wish?.ok ? { cloud: { key: preparedIssue.key, issue: preparedIssue.issue } } : {}),
     }
     let capacity: Awaited<ReturnType<typeof admitLaunch>>
