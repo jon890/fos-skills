@@ -1,6 +1,5 @@
 // 일시 중지한 worker 의 표시다. `orch worker pause` 가 쓰고 `orch worker unpause` 가 지운다(worker/pause-worker.ts).
-// 표시는 <머신 폴더>/worker-pauses/<dispatch id 의 SHA-256>.json 의 { dispatch, run, repo, reason, at, ended? } 이다.
-// repo 는 그 worker 를 띄운 기록이 있는 저장소이고, 부른 저장소에 기록이 없으면 worker 워크트리의 저장소다. 모르면 빈 글이다.
+// 표시는 <머신 폴더>/worker-pauses/<dispatch id 의 SHA-256>.json 이고 형식은 pause.schema.ts 가 정의한다.
 // 같은 머신의 다른 저장소에서 멈춰도 그 worker 를 보는 루프가 같은 표시를 읽는다.
 //
 // --hold 와 다른 점: --hold 는 다음 메시지를 전달하면 풀린다(worker/send-to-worker.ts). 일시 중지는 무엇을 보내도 남고 unpause 로만 풀린다.
@@ -18,14 +17,12 @@ import { createHash } from "node:crypto"
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
-import { objectOr } from "../../core/json.ts"
 import { openRows } from "../../core/movement.ts"
 import type { Json } from "../../core/movement.ts"
 import { real } from "../fs.ts"
 import { mainCheckout } from "../git.ts"
 import { machineDir } from "../machine/machine.ts"
-
-export type Pause = { dispatch: string; run: string; repo: string; reason: string; at: string; ended?: true }
+import { parsePause, type Pause } from "./pause.schema.ts"
 
 const pauseDir = (): string => join(machineDir(), "worker-pauses")
 const pauseFile = (dispatch: string): string => join(pauseDir(), `${createHash("sha256").update(dispatch).digest("hex")}.json`)
@@ -33,9 +30,7 @@ const pauseFile = (dispatch: string): string => join(pauseDir(), `${createHash("
 // 없거나 깨진 파일은 표시가 없는 것으로 본다
 function readFile(file: string): Pause | null {
   try {
-    const { dispatch, run, repo, reason, at, ended } = objectOr(JSON.parse(readFileSync(file, "utf8")))
-    if (typeof dispatch !== "string" || typeof reason !== "string" || !reason) return null
-    return { dispatch, run: String(run ?? ""), repo: String(repo ?? ""), reason, at: String(at ?? ""), ...(ended === true ? { ended } : {}) }
+    return parsePause(JSON.parse(readFileSync(file, "utf8")))
   } catch {
     return null
   }

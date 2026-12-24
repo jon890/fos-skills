@@ -59,7 +59,9 @@ import { dirname, join, resolve } from "node:path"
 import { context, isReport, readyOf, REPORT_TYPES } from "../spec/completion.ts"
 import { envMs } from "../env.ts"
 import { fire } from "./events.ts"
+import { parseSharedClosed, type SharedClosed } from "./questions-closed-shared.schema.ts"
 import { parseQuestionsClosed, type QuestionsClosed } from "./questions-closed.schema.ts"
+import { parseDismissed, type DismissedQuestions } from "./questions-dismissed.schema.ts"
 import { parseQuestionsSeen, parseSeenAt } from "./questions-seen.schema.ts"
 import { github, jsonResult } from "../github/port.ts"
 import { defaultBase, mainCheckout } from "../git.ts"
@@ -340,7 +342,7 @@ export async function notifyQuestion(notice: Notice, repo: string, run: string |
 // 준비 상태는 그 Run 의 status 를 100건까지 읽는다. 그보다 오래된 준비 상태는 찾지 못해 재알림이 남는다.
 //
 // 닫힌 기록(보통 <orch 작업 폴더>/state/questions-closed.json)의 형식은 questions-closed.schema.ts 가 정한다.
-// 종료 근거는 머신 폴더 questions-closed/ 에 질문별로 공유한다. snapshot 이 다른 저장소에서도 미답변에서 뺀다.
+// 종료 근거는 머신 폴더 questions-closed/ 에 질문별로 공유한다(형식은 questions-closed-shared.schema.ts). snapshot 이 다른 저장소에서도 미답변에서 뺀다.
 // 저장소의 옛 기록은 읽을 때 공유 기록으로 옮긴다. 미답변 목록에서 빠진 옛 기록은 지운다.
 
 export const SETTLED = new Set(["completed", "failed", "abandoned", "canceled", "cancelled"])
@@ -428,8 +430,8 @@ function sharedClosedFile(run: string, id: string): string {
 export function sharedClosedReason(run: string, id: string, refresh = false): string | null {
   try {
     const file = sharedClosedFile(run, id)
-    const data = JSON.parse(readFileSync(file, "utf8"))
-    if (data?.run !== run || data?.id !== id || typeof data.reason !== "string") return null
+    const data = parseSharedClosed(JSON.parse(readFileSync(file, "utf8")))
+    if (data === null || data.run !== run || data.id !== id) return null
     if (refresh) {
       try {
         const now = new Date()
@@ -468,7 +470,8 @@ export function pruneSharedClosed(now = Date.now()): void {
 export function shareClosedQuestion(run: string, id: string, reason: string): void {
   const file = sharedClosedFile(run, id)
   mkdirSync(dirname(file), { recursive: true })
-  writeFileAtomic(file, `${JSON.stringify({ run, id, reason })}\n`)
+  const closed: SharedClosed = { run, id, reason }
+  writeFileAtomic(file, `${JSON.stringify(closed)}\n`)
 }
 
 // 닫힌 기록을 읽는다. 없거나 형식이 다르면 빈 기록이다. 잘못 지워져도 다시 판정할 뿐이다
@@ -484,18 +487,16 @@ export function writeClosed(file: StateFile, closed: QuestionsClosed): void {
 // 답할 수 없거나 이미 답이 있는 질문이다. send-to-worker 가 reply 를 dispatch_inactive(끝난 dispatch)나
 // answer_conflict(Orca 에 다른 답이 이미 있다)로 거절받으면 적는다. 그 질문은 아무리 다시 답해도 닫히지 않아,
 // 루프를 다시 띄울 때마다 10월 질문 28건이 재알림됐다(2026-11-03).
-// 기록: 머신 폴더(lib/machine/machine.ts)의 questions-dismissed.json, {<질문 id>: <이유>}. 메시지 id 는 Orca 전체에서 하나라 Run 으로 나누지 않는다.
+// 기록은 머신 폴더(lib/machine/machine.ts)의 questions-dismissed.json 이고 형식은 questions-dismissed.schema.ts 가 정의한다.
 // 루프와 doctor 가 미답변 질문에서 뺀다. 루프는 이 파일을 쓰지 않는다(위 닫힌 기록은 루프가 틱마다 다시 쓴다).
 
 export function dismissedFile(): string {
   return join(machineDir(), "questions-dismissed.json")
 }
 
-export function readDismissed(): Record<string, string> {
+export function readDismissed(): DismissedQuestions {
   try {
-    const data: unknown = JSON.parse(readFileSync(dismissedFile(), "utf8"))
-    if (typeof data !== "object" || data === null || Array.isArray(data)) return {}
-    return Object.fromEntries(Object.entries(data).filter(([, reason]) => typeof reason === "string")) as Record<string, string>
+    return parseDismissed(JSON.parse(readFileSync(dismissedFile(), "utf8")))
   } catch {
     return {}
   }
@@ -503,7 +504,7 @@ export function readDismissed(): Record<string, string> {
 
 export function dismissQuestion(id: string, reason: string): void {
   const file = dismissedFile()
-  const all = { ...readDismissed(), [id]: reason }
+  const all: DismissedQuestions = { ...readDismissed(), [id]: reason }
   mkdirSync(dirname(file), { recursive: true })
   writeFileAtomic(file, `${JSON.stringify(all)}\n`)
 }
