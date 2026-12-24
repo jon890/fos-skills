@@ -82,7 +82,7 @@ export type OwnPr = {
 }
 
 // 내 PR 이 아닌 열린 PR. 봇 PR 단계(bot-prs.ts)와 외부 PR 감시(external-prs.ts)만 쓴다. createdAt, updatedAt 을 읽지 못했으면 빈 문자열이다
-export type OtherPr = { number: number; author: string; branch: string; head: string; draft: boolean; createdAt: string; updatedAt: string; url: string }
+export type OtherPr = { number: number; author: string; branch: string; base: string; head: string; draft: boolean; createdAt: string; updatedAt: string; url: string }
 
 // full 은 조회 한도까지 찬 목록이다. 없는 PR 을 닫혔다고 보지 않는다. at 은 목록을 읽은 시각(ms)이다
 export type Prs = { ok: true; mine: OwnPr[]; others?: OtherPr[]; full?: boolean; at?: number } | { ok: false; error: string }

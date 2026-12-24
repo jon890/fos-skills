@@ -42,6 +42,7 @@ export function openPrs(repo: string, foreignConfig?: Config): Prs {
           number: pr.number as number,
           author: login,
           branch: text(pr.headRefName),
+          base: text(pr.baseRefName),
           head: text(pr.headRefOid),
           draft: pr.isDraft === true,
           createdAt: text(pr.createdAt),

@@ -8,8 +8,8 @@ import type { TestContext } from "node:test"
 import { MemoryGit } from "../../../../../modules/testkit/git-memory.ts"
 import { tempDir } from "../../../../../modules/testkit/temp.ts"
 import { assign, pass, putRecord, recordEvents, request } from "../../../tests/fixtures/verification-events.ts"
+import { readUnreadHolds } from "../../lib/queue/unread-hold.ts"
 import { joinFile, JOIN_DIR_ENV, readJoin, writeJoin } from "./join.ts"
-import { GITHUB_COMMITTER } from "./pr.ts"
 import { queueIn, shell } from "../../../tests/helpers/queue-world.ts"
 import type { Bins, Done, HookFake } from "../../../tests/helpers/queue-world.ts"
 
@@ -90,6 +90,7 @@ function world(t: TestContext, queue: Json = ON) {
   const joins = join(tmp, "joins")
   const w = {
     names,
+    repo,
     // 도는 큐에 PR 1 을 넘긴다. 큐가 끝난 뒤 답을 읽는다
     offer(head: string): () => ReturnType<typeof readJoin> {
       env[JOIN_DIR_ENV] = joins
@@ -165,8 +166,6 @@ function world(t: TestContext, queue: Json = ON) {
             w.beforeMerge = null
             inject()
           }
-          // git 가짜는 커미터를 저장하지 않는다. update-branch 의 커밋을 GitHub 가 만든 것으로 답한다
-          if (argv.includes("--format=%ce")) return { code: 0, stdout: `${GITHUB_COMMITTER}\n`, stderr: "", timedOut: false }
           // PR 브랜치의 원격 끝은 GitHub 의 HEAD 다
           at(origin, "update-ref", "refs/heads/feat", String(w.head()))
           at(origin, "update-ref", "refs/heads/front", front)
@@ -342,4 +341,26 @@ describe("앞 독립 검증을 이어 쓰는 큐", () => {
     assert.match(r.stdout, /^STOP 1 /m, both(r))
     assert.equal(w.merged(), false)
   })
+})
+
+test("넘겨받은 PR 에 읽지 않은 커밋이 올라와 받지 않으면, 상주 루프가 다시 걸지 않게 그 HEAD 를 적는다", async (t) => {
+  const w = world(t)
+  const head = w.stuck(1)
+  const reply = w.offer(w.names.verified)
+  const r = await w.run(
+    { headRefOid: head, statusCheckRollup: [{ ...check("backend", "SUCCESS"), completedAt: new Date(Date.now() - 5 * 60_000).toISOString() }] },
+    "--sweep-arg",
+    "--run",
+    "--sweep-arg",
+    "run_t",
+    "--missing-timeout",
+    "0",
+    "--required",
+    "backend",
+    "2",
+  )
+  assert.equal(reply()?.status, "declined", both(r))
+  assert.equal(w.merged(), false)
+  const hold = readUnreadHolds(w.repo)["1"]
+  assert.deepEqual([hold?.checked, hold?.head], [w.names.verified, head], both(r))
 })

@@ -210,6 +210,8 @@ lib 는 조건을 더하거나 빼지 않고 표를 따로 돌지 않는다. 호
 
 `head` 가 판단 대상과 다른 값이 하나라도 있으면 core 는 다른 이유를 모두 버리고 `head` 이유 하나만 돌려준다(REQ6). 옛 HEAD 로 읽은 충돌이나 스레드 때문에 큐에서 빼거나 worker 에게 알리지 않게 한다.
 
+머지 큐는 그 뒤 새 커밋이 worker 나 사람의 것인지 보고, 그렇다면 다시 판정하지 않고 보류한다([읽지 않은 커밋 설계](../unread-commits/design.md)).
+
 **리뷰 봇의 답**
 
 - `receipts` 에는 영수증 목록, 봇이 남긴 거절(지적, 미해결 줄 댓글), 리뷰 계정의 사용 한도, 조회 실패 가운데 하나가 든다.
@@ -236,7 +238,7 @@ lib 는 조건을 더하거나 빼지 않고 표를 따로 돌지 않는다. 호
 | 6 | 12 | `attempted` | 루프가 이미 건 HEAD 이거나, base 합치기 요청 한도로 보류한 HEAD 다 | merge | light, 루프만 |
 | 7 | 13 | `review` | 리뷰 설정이 없다(`review-config`) | merge | light, 루프만 |
 | 8 | 3 | `threads` | 미해결 리뷰 스레드가 있다 | ready | light |
-| 9 | 5 | `review` | 지금 HEAD 에 인정할 리뷰가 없다 | ready. Draft PR 이면 merge | light |
+| 9 | 5 | `review` | 지금 HEAD 에 인정할 리뷰가 없다. 큐가 읽지 않은 커밋으로 보류한 PR 이면 `review-unread` 다 | ready. Draft PR 이면 merge | light |
 | 10 | 7 | `migration` | 마이그레이션 번호가 base 의 번호 이하다 | ready | light. 루프는 묻지 않는다(DECISION5) |
 | 11 | 4 | `conflict`, `mergeable` | base 와 충돌하거나, 충돌하는지 알 수 없다 | ready | full |
 | 12 | 6 | `evidence` | 통합 테스트 기록이 없거나 맞지 않는다 | ready | full |
@@ -329,6 +331,7 @@ HEAD 변경(`head`)은 표의 조건이 아니다. 값이 snapshot 에 들어올
 | HEAD 변경 | `HEAD 가 바뀌었다` |
 | 이슈 | `이슈 참조: <문구>` |
 | 공개 지식 | `공개 지식 검사 위반: <경로> <사유>`, `공개 지식 검사 불가: <사유>`. git 이 실패해 합친 결과를 검사하지 못한 때도 대기다 |
+| 큐가 읽지 않은 커밋으로 보류 | `큐가 읽지 않은 커밋으로 보류했다. HEAD <커밋> 의 리뷰나 사람이 다시 걸기를 기다린다` |
 | 독립 검증, 로컬 변경, 리뷰 없음, 봇의 거절, 리뷰 한도 | 머지 큐의 문구와 같다 |
 
 - `wait` 가 없는 이유는 대기 줄이 아니라 `WATCH-ERROR auto-merge` 로 낸다. 스레드 명령과 PR 조회의 실패, 공개 지식 검사에 쓸 base 나 HEAD 를 받지 못한 실패가 여기 든다. 조회 실패의 문구는 루프가 넘긴 읽기 함수가 만든다.

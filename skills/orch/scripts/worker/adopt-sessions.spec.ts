@@ -7,11 +7,14 @@ import { tmpdir } from "node:os"
 import { basename, delimiter, dirname, join } from "node:path"
 import { afterEach, beforeEach, test } from "node:test"
 import { orchWord } from "../lib/commands.ts"
-import { shQuote } from "../lib/py.ts"
+import { shQuote, shSplit } from "../lib/py.ts"
 import { activeHandles, handover, matchingSpecs } from "../lib/worker/sessions.ts"
 import { withGitHub } from "../lib/github/port.ts"
+import { recordHistory } from "../lib/launch/launch-history.ts"
+import type { LaunchHistory } from "../lib/launch/launch-history.schema.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { main as adopt } from "./adopt-sessions.ts"
+import { main as launch } from "./launch-worker.ts"
 import { fakeBin } from "../../tests/fixtures/fake-bin.ts"
 import type { FakeBin, FakeRule } from "../../tests/fixtures/fake-bin.ts"
 import { memoryOf } from "../../tests/fixtures/github-spec.ts"
@@ -376,11 +379,19 @@ for (const target of [
       },
       ...rules,
     ])
+    await inProcess(
+      () => {
+        recordHistory(repo, { dispatch: "ctx_f", task: "task_r", run: "run_a", worktree, at: "2026-12-01T00:00:00Z" } as LaunchHistory)
+        return 0
+      },
+      { runner: answer, env: { ORCH_DIR: undefined } },
+    )
     const command = `${orchWord(PATH)} worker launch --spec ${shQuote(spec)} --repo ${shQuote(repo)} --task task_r --run run_a`
     const json = await run(["--json"])
     assert.equal(json.status, 0, json.stderr)
     const [found] = JSON.parse(json.stdout).restartable
     assert.deepEqual(found.commands, [command])
+    assert.equal(orca.calls().filter((c) => c.argv.includes("worker-show")).length, 1)
     assert.match(found.note, new RegExp(target.why))
     const text = await run()
     assert.equal(text.status, 0, text.stderr)
@@ -390,3 +401,35 @@ for (const target of [
     assert.equal(out[at + 2], `  ${command}`)
     assert.doesNotMatch(text.stdout, /worker resume/)
   })
+
+test("띄우기 이력이 없는 worker 에 낸 명령의 인자를 launch 가 받는다", async () => {
+  const failed = {
+    agentTerminalHandle: "term_gone",
+    dispatchStatus: "failed",
+    dispatchId: "ctx_f",
+    taskId: "task_r",
+    runId: "run_a",
+    resource: { worktreeId: `ws::${worktree}` },
+    projection: { provider: { id: "grok", model: "m" } },
+  }
+  orca.setRules([
+    { args: ["worker-list"], stdout: envelope({ scope: { source: "all" }, workers: [failed] }) },
+    { args: ["task-list", "--run", "run_a"], stdout: envelope({ tasks: [{ id: "task_r", status: "ready" }] }) },
+    { args: ["dispatch-show", "--task", "task_r"], stdout: envelope({ dispatch: { id: "ctx_f", status: "failed" } }) },
+    { args: ["worker-show", "--dispatch", "ctx_f"], stdout: envelope({ dispatch: { id: "ctx_f", status: "failed" }, worker: { startOptions: { agent: "grok" } } }) },
+    ...rules,
+  ])
+  const listed = await run(["--json"])
+  assert.equal(listed.status, 0, listed.stderr)
+  const words = shSplit(JSON.parse(listed.stdout).restartable[0].commands[0])
+  const args = words.slice(words.indexOf("launch") + 1)
+  assert.deepEqual(args, ["--spec", spec, "--worktree", worktree, "--run", "run_a"])
+  // 지시서를 지우면 인자를 받아들인 바로 다음 확인에서 멈춘다. 받지 않는 조합이면 그 전에 사용법 오류로 끝난다
+  rmSync(spec)
+  const start = (argv: string[]) => inProcess(() => launch(argv), { runner: answer, env: { ORCH_DIR: undefined, ORCH_TRASH_ROOT: join(root, "trash") } })
+  const accepted = await start(args)
+  assert.equal(accepted.code, 1, accepted.stderr)
+  assert.doesNotMatch(accepted.stderr, /사용법/)
+  assert.ok(accepted.stderr.includes(spec), accepted.stderr)
+  assert.match((await start([...args, "--repo", repo])).stderr, /함께 쓰지 않는다/)
+})

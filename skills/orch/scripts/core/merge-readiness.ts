@@ -148,7 +148,8 @@ export type ReadinessAsk = {
   requireQuotaConfirmation?: boolean
   // 루프가 사람 지시 없이 머지를 걸 때만 준다. attempted 는 이 HEAD 로 이미 걸었는지다.
   // updateLimited 는 머지 큐가 before-merge 의 base 합치기 요청 한도로 이 HEAD 를 보류했는지다(lib/queue/hook-update-limit.ts)
-  auto?: { attempted: boolean; updateLimited?: boolean }
+  // unread 는 머지 큐가 읽지 않은 커밋 때문에 보류한 PR 에서 리뷰로 인정하는 커밋이다(lib/queue/unread-hold.ts). 있으면 앞 커밋의 리뷰와 건너뛴 리뷰를 인정하지 않는다
+  auto?: { attempted: boolean; updateLimited?: boolean; unread?: readonly string[] }
   // 부르는 쪽이 기준 브랜치를 합친 뒤 다시 묻는다. 합치기만 남은 독립 검증을 막지 않고 알림으로 낸다. auto 도 같다
   mergesBase?: boolean
   only?: ConditionKind[]
@@ -368,7 +369,7 @@ function reviewPassed(ctx: Ctx): string[] {
 // 작성자에 따라 통과가 정해지는가. skip_authors 가 있고 리뷰 체크마다 건너뜀을 인정할 수 있을 때다(core/review-checks.ts 의 「건너뜀 인정」)
 function skipDependsOnAuthor(ctx: Ctx): boolean {
   const review = ctx.policy.review
-  if (!review?.skipAuthors?.length || review.checks.length === 0) return false
+  if (!review?.skipAuthors?.length || review.checks.length === 0 || ctx.ask.auto?.unread) return false
   return review.checks.every((name) => reviewSkipAccepted(value(ctx, "reviewRollup"), name))
 }
 
@@ -377,6 +378,12 @@ function reviewSkipped(ctx: Ctx): { author: string; checks: string[] } | null {
   const author = value(ctx, "author")
   const review = ctx.policy.review
   return review && author && skipDependsOnAuthor(ctx) && skipsReview(author, review) ? { author: author.login, checks: review.checks } : null
+}
+
+// 영수증이 확인한 커밋이 heads 가운데 하나인가. 댓글 영수증의 커밋은 짧은 번호일 수 있다
+function reviewsAny(note: ReviewNote, heads: readonly string[]): boolean {
+  const commit = (note.commit ?? "").toLowerCase()
+  return commit.length >= 7 && heads.some((head) => head.toLowerCase().startsWith(commit))
 }
 
 export function localAckLine(pr: string | number, allowed: LocalAllowance): string {
@@ -632,7 +639,9 @@ export const CONDITIONS: readonly Condition[] = [
       if (got && "rejected" in got && botQuota.length === 0) return { reasons: [reason(this, "review-wait", got.rejected, "review", got.rejected)], notes }
       const passedChecks = reviewPassed(ctx)
       const skipped = reviewSkipped(ctx)
-      const judged = judgeReview({ receipts: got && "receipts" in got ? got.receipts : [], passedChecks, skipped }, review)
+      const unread = ctx.ask.auto?.unread
+      const receipts = got && "receipts" in got ? got.receipts : []
+      const judged = judgeReview({ receipts: unread ? receipts.filter((note) => reviewsAny(note, unread)) : receipts, passedChecks, skipped }, review)
       // 근거(basis)는 상주 루프만 로그에 남긴다. 머지 전 검사와 머지 큐에도 보이게 알림 줄로도 낸다
       if (judged.ok) return { basis: judged.basis.join("; "), notes: skipped ? [...(notes ?? []), reviewSkipText(skipped)] : notes }
       // 리뷰 체크가 리뷰 계정의 사용 한도로 실패했으면 코디네이터가 diff 를 읽는 것으로 대신한다.
@@ -654,6 +663,10 @@ export const CONDITIONS: readonly Condition[] = [
         ]
         const text = `${parts.join(". ")}. 코디네이터가 diff 를 읽고 머지한다`
         return { reasons: [reason(this, "review-quota", text, "review", text)], notes }
+      }
+      if (unread) {
+        const text = `큐가 읽지 않은 커밋으로 보류했다. HEAD ${short(ctx.pr.head)} 의 리뷰나 사람이 다시 걸기를 기다린다`
+        return { reasons: [reason(this, "review-unread", text, "review", text)], notes }
       }
       const sources = [...(review.trustedBots ? ["현재 HEAD 를 확인한 봇 영수증"] : []), ...(review.checks.length > 0 ? [`리뷰 체크(${review.checks.join(", ")}) 성공`] : [])]
       const text = `HEAD ${short(ctx.pr.head)} 에 ${sources.join("이나 ")}이 없다`
