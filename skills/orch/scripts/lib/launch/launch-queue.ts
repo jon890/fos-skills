@@ -270,7 +270,9 @@ export async function admitLaunch(
       const own = replayedRow(rows, replay, request)
       markCloud(own, request)
       // 앞 항목이 아직 띄울 차례를 넘기지 않았다. 앞 실행이 끝나 결과를 정리하는 중일 수 있어 실패로 끝내지 않고 다시 대기한다
-      if (nextLaunchWait(rows)?.id !== replay) {
+      // 클라우드 기록과 함께 남은 항목은 루프의 복구가 정하므로 차례를 막지 않는다
+      const held = new Set(cloud ? unfinishedClouds(repo).map((row) => row.id) : [])
+      if (nextLaunchWait(rows.filter((row) => !held.has(row.id)))?.id !== replay) {
         const ahead = "이 저장소의 앞 요청이 끝나 결과를 정리하는 중이다"
         recordTry(own, failure ?? { reason: ahead, cause: "busy" })
         return { id: replay, reason: failure?.reason ?? ahead }

@@ -625,6 +625,16 @@ test("기록을 쓰고 끊긴 항목은 앞 틱에 클라우드에서 막혔던 
   assert.deepEqual([replayed, states(), waiting()], [["plain"], ["a running"], []])
 })
 
+test("기록과 함께 남은 앞 항목은 뒤 항목이 맥의 자리를 받는 것을 막지 않는다", async () => {
+  const plain = { ...request("plain"), args: ["--spec", "plain.md"] }
+  await queue(world.repo, wait("a", { cloudBlocked: "클라우드 동시 수 1/1" }), waitRow("plain", world.repo))
+  editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("a", world.repo)))
+  process.env[REPLAY_ID] = "plain"
+  const admitted = await world.run(() => admitLaunch(world.repo, plain, async () => ({ lease: { finish() {} } }) as never))
+  assert.deepEqual(["lease" in admitted, waiting()], [true, ["a", "plain"]])
+  assert.notEqual(launchWaits(world.repo)[1].claimedAt, undefined)
+})
+
 test("도는 작업의 대기 항목이 남아 있으면 그 항목만 뺀다", async () => {
   await queue(world.repo, wait("a"), waitRow("b", world.repo))
   editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("a", world.repo, { state: "running", launchedAt: 1 })))
