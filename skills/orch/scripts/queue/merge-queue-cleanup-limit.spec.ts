@@ -203,6 +203,7 @@ describe("머지 커밋 조회가 한도에 걸린다", () => {
     mkdirSync(join(c.dir, ".git"))
     const state = new StepState(parseArgs(["1", "2"]))
     state.repoDir = c.dir
+    state.restRepo = null
     state.remaining = [1, 2]
     state.hooks = new Set(["after-merge"])
     state.pr = {

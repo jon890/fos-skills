@@ -95,7 +95,7 @@ describe("한도로 조회하지 못한 PR", () => {
     assert.deepEqual(c.merges(), ["pulls.merge 2", "pulls.merge 1"])
   })
 
-  test("before-merge 를 낸 뒤 한도에 걸리면 앞 판정을 이어 쓰지 않고 before-merge 부터 다시 낸다", async (t) => {
+  test("before-merge 를 마친 뒤 한도에 걸리면 처음부터 다시 판정하되 같은 HEAD 에 before-merge 를 다시 내지 않는다", async (t) => {
     const c = setup(t)
     let fired = 0
     c.hook("before-merge", () => {
@@ -105,7 +105,8 @@ describe("한도로 조회하지 못한 PR", () => {
     c.write({ 1: c.pr(), limits: [{ at: "pulls.view isDraft,baseRefName", reset_at: soon() }] })
     const r = await c.run("1")
     assert.equal(r.code, 0, r.stdout + r.stderr)
-    assert.equal(fired, 2)
+    assert.equal(fired, 1)
+    assert.match(r.stdout, /API-RESUME 1 /)
   })
 
   test("한도와 상관없는 비교 조회 실패는 기다리지 않고 지금처럼 이유를 알리고 뺀다", async (t) => {
