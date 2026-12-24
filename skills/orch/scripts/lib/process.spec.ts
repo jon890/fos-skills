@@ -76,6 +76,18 @@ describe("cwdHolders", () => {
     assert.deepEqual(calls, [["lsof", "-d", "cwd", "-Fpn"]])
   })
 
+  test("lsof 는 UTF-8 로캘로 불러 한글 경로를 글자 그대로 받는다", () => {
+    const locales: (string | undefined)[] = []
+    withRun(
+      (_argv, opts) => {
+        locales.push(opts?.env?.LC_ALL)
+        return result({ code: 1 })
+      },
+      () => cwdHolders(tmp),
+    )
+    assert.deepEqual(locales, ["C.UTF-8"])
+  })
+
   test("lsof 가 1 로 끝나면 맞는 프로세스가 없는 것이라 빈 목록이다", () => {
     assert.deepEqual(withLsof(result({ code: 1 }), () => cwdHolders(tmp)).value, { ok: true, holders: [] })
   })
