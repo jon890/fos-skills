@@ -15,6 +15,7 @@
 //     1  드리프트 검출
 //     2  사용법 오류이거나 검사 대상이 없음.
 //        기준 커밋 대비 바뀐 `SKILL.md` 가운데 `references/` 를 가진 것이 없으면 2 다. 검사 실패가 아니다
+//     3  `git diff` 가 실패해 검사하지 못함. 기준 커밋이 없거나 git 저장소가 아니다
 //
 // 이 저장소에서 네 번 반복된 실패가 대상이다.
 // `SKILL.md` 에서 절 이름, 개념, 주어를 바꾸고 그것을 소유한 `references/*.md` 를 안 고쳤다.
@@ -60,6 +61,7 @@ const USAGE = `\`SKILL.md\` 를 고치고 그것이 위임한 참조 문서를 �
     1  드리프트 검출
     2  사용법 오류이거나 검사 대상이 없음.
        기준 커밋 대비 바뀐 \`SKILL.md\` 가운데 \`references/\` 를 가진 것이 없으면 2 다. 검사 실패가 아니다
+    3  \`git diff\` 가 실패해 검사하지 못함. 기준 커밋이 없거나 git 저장소가 아니다
 
 이 저장소에서 네 번 반복된 실패가 대상이다.
 \`SKILL.md\` 에서 절 이름, 개념, 주어를 바꾸고 그것을 소유한 \`references/*.md\` 를 안 고쳤다.
@@ -87,7 +89,7 @@ const PRUNE = new Set([".git", ".omx", "node_modules", "data", "private", "sourc
 
 // diff 줄은 `-` 마커 뒤에 리스트 마커가 또 붙는다 (`-- **이름**...`).
 // 마커를 먼저 벗겨야 헤딩과 굵은 라벨이 줄 머리에 온다.
-const LIST_MARKER = /^ *[-*] +/u
+const LIST_MARKER = /^ *(?:[-*]|\d+[.)]) +/u
 const LABEL = /^(?:#{2,4} (.+)|\*\*([^*]+)\*\*)/u
 const PAREN_TAIL = / *\(.*\)$/u
 
@@ -97,9 +99,18 @@ function git(repo: string, ...args: string[]) {
   return done
 }
 
+class DiffError extends Error {}
+
+// 사용자 git 설정의 색과 외부 diff 는 출력과 종료 코드를 바꾸므로 끈다. 0 과 1 이 아닌 종료 코드는 비교하지 못한 것이다
+function gitDiff(repo: string, option: string, base: string, path: string) {
+  const done = git(repo, "diff", "--no-ext-diff", "--no-color", option, base, "--", path)
+  if (done.code !== 0 && done.code !== 1) throw new DiffError(`기준 '${base}' 과 비교하지 못했다: ${path}\n${pyStrip(done.stderr)}`)
+  return done
+}
+
 // 그 경로가 기준 대비 바뀌었는가
 function changed(repo: string, base: string, path: string): boolean {
-  return git(repo, "diff", "--quiet", base, "--", path).code !== 0
+  return gitDiff(repo, "--quiet", base, path).code !== 0
 }
 
 // 기준 커밋에 그 파일이 있었는가
@@ -110,14 +121,16 @@ function existsIn(repo: string, base: string, path: string): boolean {
 // `SKILL.md` 에서 사라진 헤딩과 굵은 라벨
 function removedLabels(repo: string, base: string, md: string): string[] {
   // `-` 줄만 읽으므로 맥락 줄 없이(-U0) 받는다. 지운 줄은 맥락 줄 수와 상관없이 같다
-  const diff = git(repo, "diff", "-U0", base, "--", md).stdout
+  const diff = gitDiff(repo, "-U0", base, md).stdout
   const found = new Set<string>()
   for (const line of pySplitLines(diff)) {
     if (!line.startsWith("-") || line.startsWith("---")) continue
     const text = line.slice(1).replace(LIST_MARKER, "")
     const m = LABEL.exec(text)
     if (!m) continue
-    found.add(pyStrip((m[1] ?? m[2]).replace(PAREN_TAIL, "")))
+    // 끝의 마침표와 콜론은 이름이 아니다. check_references 도 떼고 본다
+    const label = pyStrip((m[1] ?? m[2]).replace(/[.:\s]+$/u, "").replace(PAREN_TAIL, ""))
+    if (label) found.add(label)
   }
   return [...found].sort(pyStrCompare)
 }
@@ -145,6 +158,16 @@ function referenceDocs(refs: string): string[] {
 }
 
 export function main(argv: string[]): number {
+  try {
+    return run(argv)
+  } catch (error) {
+    if (!(error instanceof DiffError)) throw error
+    write(2, `${error.message}\n`)
+    return 3
+  }
+}
+
+function run(argv: string[]): number {
   let rest: string[]
   let scopeArg: string | null
   try {
@@ -180,6 +203,8 @@ export function main(argv: string[]): number {
     const refs = pjoin(pathParent(md), "references")
     if (!isDir(refs)) continue
     const rel = relativeTo(md, repo)
+    // 저장소 밖에서 git diff 는 파일 둘을 견주는 명령이 되어 「바뀌었다」 와 같은 1 로 끝난다
+    if (scanned === 0 && git(repo, "rev-parse", "--is-inside-work-tree").code !== 0) throw new DiffError(`git 저장소가 아니다: ${repo}`)
     if (!changed(repo, base, rel)) continue
     scanned++
 

@@ -42,7 +42,8 @@ import { isDir, parsePyInt, pjoin, pyPath, pyre } from "./pylike.ts"
 
 const CORRECTION = pyre(/(아니|왜 |왜(?=\n?$)|다시|말고|틀렸|잘못|하지 ?마|안 ?돼|안 ?되|그게 아니|이상하|멈춰|stop|wrong|not what)/iu)
 const INTERRUPT = "[Request interrupted"
-const COMMAND = /<command-name>\/([^<]+)<\/command-name>/gu
+// 글 조각의 맨 앞에 있는 것만 명령이다. 가운데 있으면 기록을 인용한 글이다
+const COMMAND = /^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\/([^<]+)<\/command-name>/u
 const NOISE = ["<system-reminder>", "<task-notification>", "<local-command", "Caveat:", "[SYSTEM NOTIFICATION"]
 const COLUMNS = ["calls", "main", "with_correction", "with_interrupt", "tool_errors", "reinvoked", "friction"] as const
 
@@ -78,6 +79,12 @@ function userText(content: unknown): string {
     .join("\n")
 }
 
+// 글 조각마다 맨 앞에 있는 슬래시 명령의 이름
+function commands(content: unknown): string[] {
+  const blocks = Array.isArray(content) ? content.map((c) => userText([c])) : [userText(content)]
+  return blocks.flatMap((text) => COMMAND.exec(text)?.[1] ?? [])
+}
+
 const toolErrors = (content: unknown): number => (Array.isArray(content) ? content.filter((c) => isDict(c) && c.type === "tool_result" && c.is_error).length : 0)
 
 const hasToolResult = (content: unknown): boolean => Array.isArray(content) && content.some((c) => isDict(c) && c.type === "tool_result")
@@ -87,11 +94,17 @@ function isHuman(text: string): boolean {
   return Boolean(t) && !NOISE.some((n) => t.startsWith(n))
 }
 
-// 파일 하나를 호출, 사용자 발화, 중단, 도구 오류, 어시스턴트 턴의 순서열로 바꾼다
-function readEvents(path: string): [Event[], Meta] {
+// 파일 하나를 호출, 사용자 발화, 중단, 도구 오류, 어시스턴트 턴의 순서열로 바꾼다.
+// `counted` 는 앞서 읽은 파일에서 센 호출의 id 다. 갈라 나온 세션은 앞 세션의 기록을 그대로 복사해 담으므로
+// 이미 센 호출에는 `dup` 를 붙인다
+function readEvents(path: string, counted: Set<string>): [Event[], Meta] {
   const events: Event[] = []
   const meta: Meta = { cwd: null, model: null, first_user: null, session: null }
-  const seenToolUse = new Set<unknown>()
+  const seen = new Set<string>()
+  const pushSkill = (id: string | null, event: Record<string, any>): void => {
+    if (id !== null) seen.add(id)
+    events.push(["skill", id !== null && counted.has(id) ? { ...event, dup: true } : event])
+  }
   for (const record of iterMessages(path)) {
     const message = record.message || {}
     meta.cwd = meta.cwd || record.cwd || null
@@ -103,26 +116,30 @@ function readEvents(path: string): [Event[], Meta] {
       for (const c of Array.isArray(content) ? content : []) {
         if (!(isDict(c) && c.type === "tool_use" && c.name === "Skill")) continue
         // 같은 메시지가 레코드 둘에 다시 실리는 경우가 있어 tool_use id 로 한 번만 센다
-        const id = c.id ?? null
-        if (seenToolUse.has(id)) continue
-        seenToolUse.add(id)
+        const id = c.id ? `tool:${c.id}` : null
+        if (id !== null && seen.has(id)) continue
         const args = c.input || {}
-        events.push(["skill", { skill: norm(args.skill ?? ""), ts, model: meta.model, via: "tool" }])
+        pushSkill(id, { skill: norm(args.skill ?? ""), ts, model: meta.model, via: "tool" })
       }
       events.push(["assistant", {}])
       continue
     }
     const text = userText(content)
-    for (const m of text.matchAll(COMMAND)) events.push(["skill", { skill: norm(m[1]), ts, model: meta.model, via: "slash" }])
+    const slash = commands(content)
+    slash.forEach((name, i) => {
+      const id = record.uuid ? `slash:${record.uuid}:${i}` : null
+      if (id === null || !seen.has(id)) pushSkill(id, { skill: norm(name), ts, model: meta.model, via: "slash" })
+    })
     const errors = toolErrors(content)
     if (errors) events.push(["err", { n: errors }])
     if (text.includes(INTERRUPT)) {
       events.push(["interrupt", {}])
-    } else if (isHuman(text) && !hasToolResult(content) && !new RegExp(COMMAND.source, "u").test(text) && !record.isMeta) {
+    } else if (isHuman(text) && !hasToolResult(content) && !slash.length && !record.isMeta) {
       events.push(["human", { text, ts }])
       if (meta.first_user === null) meta.first_user = text
     }
   }
+  for (const id of seen) counted.add(id)
   return [events, meta]
 }
 
@@ -130,7 +147,7 @@ function readEvents(path: string): [Event[], Meta] {
 function invocations(path: string, events: Event[], meta: Meta, skills: Set<string> | null, sinceIso: string | undefined): Invocation[] {
   const out: Invocation[] = []
   events.forEach(([kind, payload], i) => {
-    if (kind !== "skill") return
+    if (kind !== "skill" || payload.dup) return
     if (skills && !skills.has(payload.skill)) return
     if (sinceIso && payload.ts < sinceIso) return
     const humans: string[] = []
@@ -207,7 +224,6 @@ export function main(argv: string[]): number {
   const projects = parsed.options.projects === undefined ? defaultProjectsDir() : pyPath(parsed.options.projects as string)
   const out = parsed.options.out === undefined ? null : pyPath(parsed.options.out as string)
   const samples = parsed.options.samples === undefined ? 0 : parsePyInt(parsed.options.samples as string)
-  const sinceArg = parsed.options.since as string | undefined
   if (!isDir(projects)) {
     write(2, `대화 기록 폴더가 없다: ${projects}\n`)
     return 2
@@ -221,11 +237,14 @@ export function main(argv: string[]): number {
   const skills = names.length ? new Set(names) : null
   const records: Invocation[] = []
   const sessions: Record<string, unknown>[] = []
+  // 글자를 덜 채운 날짜(`2026-1-5`)를 글자끼리 견주지 않게 맞춘다
+  const sinceIso = since === null ? undefined : new Date(since * 1000).toISOString().slice(0, 10)
+  const counted = new Set<string>()
   let files = 0
   for (const path of iterSessionFiles(projects, since)) {
     files++
-    const [events, meta] = readEvents(path)
-    records.push(...invocations(path, events, meta, skills, sinceArg))
+    const [events, meta] = readEvents(path, counted)
+    records.push(...invocations(path, events, meta, skills, sinceIso))
     if (out !== null && !isSubagent(path) && meta.first_user) {
       sessions.push({
         session: meta.session,

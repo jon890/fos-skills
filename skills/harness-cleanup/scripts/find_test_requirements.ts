@@ -80,6 +80,7 @@ function isTestFile(path: string, root: string): boolean {
     parts.slice(0, -1).some((part) => TEST_DIRS.has(part)) ||
     name.startsWith("test_") ||
     name.includes(".test.") ||
+    name.includes(".spec.") ||
     pathStem(path).endsWith("_test")
   )
 }

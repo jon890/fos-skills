@@ -31,7 +31,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { capture, isMain, readTextReplace, which, write } from "./io.ts"
 import { pyHead, pySplitLines, pyStrip } from "../../../modules/kit/py.ts"
-import { escapeRegExp, isFile, NOT_WORD_AFTER, NOT_WORD_BEFORE as B, parsePyInt, pyPath, pyre, WORD } from "./pylike.ts"
+import { isFile, NOT_WORD_AFTER, NOT_WORD_BEFORE as B, parsePyInt, pyPath, pyre, WORD } from "./pylike.ts"
 
 const USAGE = `문서에 적힌 bash 코드 블록을 그대로 추출해 bash 와 zsh 양쪽에서 돌린다.
 
@@ -63,7 +63,9 @@ const USAGE = `문서에 적힌 bash 코드 블록을 그대로 추출해 bash �
 const RULE = "─".repeat(37)
 const SHELLS = ["bash", "zsh"]
 
-const BLOCK = /```(?:bash|sh)\n(.*?)```/gsu
+// 여는 줄은 목록 표시나 인용 표시 뒤에도 올 수 있다. 백틱 블록의 언어 이름 자리에는 백틱이 없다
+const OPEN = /^(?:\s|>|[-*+]\s|\d+[.)]\s)*(`{3,}|~{3,})(.*)$/u
+const CLOSE = /^[\s>]*(`{3,}|~{3,})\s*$/u
 
 // 저장소나 외부에 닿는 명령. `--list` 가 이 패턴이 든 블록에 위험 표시를 붙인다.
 // Python 의 \b 는 한글도 글자로 보므로 앞뒤 lookaround 로 옮겼다
@@ -79,14 +81,41 @@ const RISKY = [
   `${B}pkill${E}`,
 ].map((source) => pyre(new RegExp(source, "u")))
 
-// 머리말 뒤 첫 bash 블록의 본문
-function extract(text: string, marker: string): string | null {
-  const m = new RegExp(`${escapeRegExp(marker)}.*?\`\`\`(?:bash|sh)\\n(.*?)\`\`\``, "su").exec(text)
-  return m ? m[1] : null
+// start 는 여는 줄이 시작하는 자리
+type Block = { start: number; body: string }
+
+// 파일에 있는 bash 블록 전부. 닫는 줄은 여는 줄과 같은 글자로 그 길이 이상이다.
+// 그래서 더 긴 바깥 블록 안에 예시로 적은 블록은 블록이 아니다
+function bashBlocks(text: string): Block[] {
+  const found: Block[] = []
+  let open: { mark: string; bash: boolean; start: number; body: string[] } | null = null
+  let start = 0
+  for (const line of text.split("\n")) {
+    const at = start
+    start += line.length + 1
+    if (open) {
+      const mark = CLOSE.exec(line)?.[1]
+      if (mark?.startsWith(open.mark)) {
+        if (open.bash) found.push({ start: open.start, body: open.body.map((x) => `${x}\n`).join("") })
+        open = null
+      } else open.body.push(line)
+      continue
+    }
+    const [, mark, info] = OPEN.exec(line) ?? []
+    if (mark === undefined || (mark[0] === "`" && info.includes("`"))) continue
+    open = { mark, bash: mark[0] === "`" && (info === "bash" || info === "sh"), start: at, body: [] }
+  }
+  return found
 }
 
-// 파일에 있는 bash 블록 전부
-const extractAll = (text: string): string[] => [...text.matchAll(BLOCK)].map((m) => m[1])
+// 머리말 뒤 첫 bash 블록의 본문
+function extract(text: string, marker: string): string | null {
+  const at = text.indexOf(marker)
+  if (at < 0) return null
+  return bashBlocks(text).find((block) => block.start >= at + marker.length)?.body ?? null
+}
+
+const extractAll = (text: string): string[] => bashBlocks(text).map((block) => block.body)
 
 type Row = [number, number, string, string, string[]]
 
@@ -94,14 +123,13 @@ type Row = [number, number, string, string, string[]]
 function listBlocks(text: string): Row[] {
   const rows: Row[] = []
   let number = 0
-  for (const m of text.matchAll(BLOCK)) {
+  for (const { start, body } of bashBlocks(text)) {
     number++
-    const line = text.slice(0, m.index).split("\n").length
-    const before = pySplitLines(text.slice(0, m.index))
+    const line = text.slice(0, start).split("\n").length
+    const before = pySplitLines(text.slice(0, start))
       .map(pyStrip)
       .filter((x) => x)
     const heading = before.length ? before[before.length - 1] : ""
-    const body = m[1]
     const first =
       pySplitLines(body)
         .map(pyStrip)

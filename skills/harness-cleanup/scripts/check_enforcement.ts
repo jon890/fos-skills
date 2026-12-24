@@ -48,6 +48,10 @@ const USAGE = `지침이 금지하는 대상을 다른 수단이 실제로 막�
 
 // 파일을 고칠 수 있는 우회 경로. Write 와 Edit 만 막아도 이들 중 하나가 남으면 못 막는다
 const BYPASS_TOOLS = ["Bash", "Agent", "Task", "NotebookEdit"]
+// 우회 없이 바로 파일을 고치는 도구. 위 경로가 모두 막혔을 때 이들까지 막혔는지 본다
+const WRITE_TOOLS = ["Write", "Edit", "MultiEdit"]
+// `Bash(rm:*)` 처럼 일부 쓰임만 금지한 항목. 그 도구를 막은 것이 아니다
+const PARTIAL_DENY = /\w+\((?!\*\))[^)]*\)/gu
 
 const ALLOW_KEY = pyre(/^(tools|allowed-tools):(.*)$/iu)
 const DENY_KEY = pyre(/^disallowedTools:(.*)$/iu)
@@ -67,7 +71,8 @@ function git(repo: string, ...args: string[]) {
 function modeGitignore(repo: string, target: string): number {
   let out = `대상: ${target}\n`
   const done = git(repo, "check-ignore", "-v", target)
-  if (done.code === 0) {
+  // -v 는 예외 규칙(`!keep.log`)에 걸려 막히지 않는 경로도 0 으로 끝낸다
+  if (done.code === 0 && !/^[^:]*:\d+:!/u.test(done.stdout)) {
     out += `막힌다 — ${pyStrip(done.stdout + done.stderr)}\n`
     out += "판정: gitignore 가 강제한다. 같은 내용의 문장 지침은 지울 수 있다.\n"
     write(1, out)
@@ -105,6 +110,12 @@ function modeProbe(repo: string, mode: string, probe: string, body: string, cmd:
   if (tail.length) out += `${tail.join("\n")}\n`
   out += "---\n"
   out += `exit code: ${done.code}\n`
+
+  if (mode === "lint" && (done.code === 126 || done.code === 127)) {
+    out += "판정: 검사 명령을 실행하지 못했다. probe 를 잡은 것이 아니다. 명령을 고쳐 다시 돌린다.\n"
+    write(1, out)
+    return 1
+  }
 
   const detected = mode === "grep" ? done.code === 0 : done.code !== 0
   if (detected) {
@@ -154,13 +165,15 @@ function modeTools(repo: string, agent: string): number {
     if (d) deny += d[1]
   }
 
-  const bypass: string[] = []
-  for (const tool of BYPASS_TOOLS) {
-    if (allow && !allow.includes("*") && !toolPattern(tool).test(allow)) continue // 허용 목록 밖이면 애초에 못 쓴다
-    if (toolPattern(tool).test(deny)) continue
-    bypass.push(tool)
-    out += `  우회 가능: ${tool}\n`
+  const denied = deny.replace(PARTIAL_DENY, "")
+  const usable = (tool: string): boolean => {
+    if (allow && !allow.includes("*") && !toolPattern(tool).test(allow)) return false // 허용 목록 밖이면 애초에 못 쓴다
+    return !toolPattern(tool).test(denied)
   }
+
+  let bypass = BYPASS_TOOLS.filter(usable)
+  if (!bypass.length) bypass = WRITE_TOOLS.filter(usable)
+  for (const tool of bypass) out += `  우회 가능: ${tool}\n`
 
   out += "---\n"
   if (!bypass.length) {

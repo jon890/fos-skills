@@ -6,6 +6,7 @@ import { homedir } from "node:os"
 import { readTextReplace, spawn, write } from "./io.ts"
 import { exists, isDir, isFile, isRelativeTo, pathName, pathParents, pathParent, pathParts, pathSuffix, pjoin, pyPath, pyResolve, relativeTo, walk } from "./pylike.ts"
 import { pyStrCompare } from "../../../modules/kit/py.ts"
+import { lineKinds } from "../../../modules/kit/code-fence.ts"
 
 export const SKIP_PARTS = new Set([".git", ".omx", ".venv", "node_modules", "applications", "cache", "data", "logs", "private", "reports", "sources", "tasks", "worktrees"])
 
@@ -71,17 +72,10 @@ function* importedGuides(guide: string, root: string): Generator<string> {
   } catch {
     return
   }
-  let fence = ""
-  for (const line of text.split("\n")) {
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1]
-    if (marker && !fence) {
-      fence = marker
-      continue
-    }
-    if (fence) {
-      if (marker?.startsWith(fence) && line.trim() === marker) fence = ""
-      continue
-    }
+  const lines = text.split("\n")
+  const kinds = lineKinds(lines)
+  for (const [at, line] of lines.entries()) {
+    if (kinds[at] !== "text") continue
     if (/^( {4}|\t)/.test(line)) continue
     const prose = line.replace(/(`+).*?\1/g, "")
     for (const [, reference] of prose.matchAll(/(?:^|\s)@([^\s`<>]+?\.md)(?=[.,;:!?)]?(?:\s|$))/g)) {
