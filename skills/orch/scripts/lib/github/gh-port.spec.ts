@@ -159,6 +159,45 @@ describe("머지 전 검사가 읽는 다른 호출", () => {
     assert.deepEqual(got.value, { code: 0, stdout: "log\n", stderr: "", timedOut: false })
   })
 
+  // GitHub 는 per_page 를 주지 않으면 상태를 30개까지만 주고 전체 수를 total_count 로 알린다
+  const statusServer = (total: number, failPage = 0) => {
+    const all = Array.from({ length: total }, (_, i) => ({ context: `check-${i}`, state: "success" }))
+    const seen: Call[] = []
+    const call = (args: string[], opts: GhOptions): GhResult => {
+      seen.push({ args, opts })
+      const url = new URL(args.at(-1) ?? "", "https://api.github.com/")
+      const size = Number(url.searchParams.get("per_page") ?? 30)
+      const page = Number(url.searchParams.get("page") ?? 1)
+      if (url.searchParams.has("page") && page === failPage) return failed("HTTP 502")
+      return ok(JSON.stringify({ state: "success", total_count: total, statuses: all.slice((page - 1) * size, page * size) }))
+    }
+    const read = () => withGhCall(call, () => ghPort.checks.commitStatuses(ref, "h", { cwd: "/repo", cache: false }))
+    return { seen, read }
+  }
+
+  test("커밋 상태는 30개까지면 한 번만 읽고, 더 있으면 끝 쪽까지 읽는다", () => {
+    const path = "repos/o/r/commits/h/status"
+    for (const [total, paths] of [
+      [30, [path]],
+      [31, [path, `${path}?per_page=100&page=1`]],
+      [130, [path, `${path}?per_page=100&page=1`, `${path}?per_page=100&page=2`]],
+    ] as const) {
+      const { seen, read } = statusServer(total)
+      const got = read()
+      assert.equal(got.ok && (got.value as { statuses: unknown[] }).statuses.length, total)
+      assert.deepEqual(
+        seen,
+        paths.map((one) => ({ args: ["api", "--hostname", "github.com", one], opts: { cwd: "/repo", cache: false } })),
+      )
+    }
+  })
+
+  test("커밋 상태의 뒤 쪽을 읽지 못하면 잘린 목록을 돌려주지 않는다", () => {
+    const got = statusServer(130, 2).read()
+    assert.equal(got.ok, false)
+    assert.equal(!got.ok && got.failure.kind, "exit")
+  })
+
   test("리뷰 워크플로 실행은 워크플로 이름을 인코딩해 상태와 쪽마다 읽고 실패는 옛 글로 모은다", () => {
     const none = ok('{"workflow_runs":[]}')
     const got = calls([none, failed("HTTP 404: Not Found"), none, none, none], () => activeReviewRuns("/repo", ref, "h", null, ["claude review.yml"]))
