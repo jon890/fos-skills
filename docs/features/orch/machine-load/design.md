@@ -45,12 +45,12 @@
 ### 맥 상태(`lib/machine-capacity.ts`)
 
 - 표본: `os.cpus()` 의 코어별 누적 시간 합(user, nice, sys, idle, irq), 시각, 부팅 시각(`Date.now()` 에서 `os.uptime()` 을 뺀 값을 초 단위로 내린 것). `os.cpus()` 는 macOS 커널 집계(host_processor_info)를 읽어 `top` 과 같은 출처다. `ps` 의 %CPU 합은 짧은 프로세스를 세지 않아 쓰지 않는다. 2026-12-06 에 같은 시간대의 `top` 과 비교해 노는 비율이 3~4%p 안에서 맞았다.
-- 저장: `capacity/samples.json` 에 최근 3분 표본을 둔다. 쓰기는 `capacity/lock` 잠금 아래에서 한다(heavy-slot 의 `locked` 를 `lib/flock.ts` 로 옮겨 함께 쓴다). 부팅 시각이 지금과 다른 표본은 버린다.
+- 저장: `capacity/samples.json`([형식](../../../../skills/orch/scripts/lib/machine/capacity-samples.schema.ts))에 최근 3분 표본을 둔다. 쓰기는 `capacity/lock` 잠금 아래에서 한다(heavy-slot 의 `locked` 를 `lib/flock.ts` 로 옮겨 함께 쓴다). 부팅 시각이 지금과 다른 표본은 버린다.
 - CPU 여유: 가장 새 표본과 60초 이상 앞선 표본 가운데 가장 새 것의 차이로 센다. 그런 표본이 없으면 가장 오래된 표본과 비교하되, 이 짧은 창으로는 닫힘으로만 바꾸고 열림으로는 바꾸지 않는다. 남은 표본이 없으면(부르는 간격이 3분을 넘거나 첫 호출) 잠금 밖에서 5초씩 두 번 재고, 두 측정의 낮은 여유를 60초 창 대신 써서 열림도 판단한다. 상주 루프처럼 몇 분 간격으로만 불러도 한가한 맥이 열리게 하려는 것이다. 이때 `log.jsonl` 줄에 `shortCheck: true` 를 남긴다.
 - 메모리 free: macOS 는 `mem-gate.ts` 가 쓰는 `memory_pressure` 의 free percentage(한 번 0.01초)를 읽는 함수를 내보내 함께 쓴다. Linux 는 `/proc/meminfo` 의 `MemAvailable / MemTotal` 과 자기 cgroup 부터 루트까지의 메모리 상한에 남은 비율(비울 수 있는 파일 캐시는 쓴 양에서 뺀다) 가운데 가장 작은 값을 쓴다([여러 인스턴스 설계 DECISION14](../instance-distribution/design.md#결정)). 그 밖의 플랫폼과 `/proc/meminfo` 를 읽지 못한 Linux 는 `os.freemem()` 을 `os.totalmem()` 으로 나눠 센다.
-- 상태: `capacity/state.json` 의 `{ open, changedAt, reason }`. 스펙의 "맥 상태 판단" 규칙으로 바꾼다. 파일이 없거나, 마지막 표본이 2분보다 오래됐으면 닫힘에서 다시 시작한다. 낡은 열림을 이어 가지 않게 하려는 것이다. `reason` 은 닫힌 까닭(`cpu` 나 `memory`)이다.
+- 상태: `capacity/state.json`([형식](../../../../skills/orch/scripts/lib/machine/capacity-state.schema.ts)). 스펙의 "맥 상태 판단" 규칙으로 바꾼다. 파일이 없거나, 마지막 표본이 2분보다 오래됐으면 닫힘에서 다시 시작한다. 낡은 열림을 이어 가지 않게 하려는 것이다.
 - 기준값은 환경 변수(`ORCH_CAPACITY_*`), 머신 설정, 기본값 순서로 읽는다(`lib/machine/capacity-limits.ts`).
-- 판단할 때마다 `capacity/log.jsonl` 에 시각, CPU 여유, 메모리 free, 1분 load, 상태를 한 줄 더하고 하루 지난 줄은 지운다. load 는 판단에 쓰지 않고 기준을 다시 정할 근거로만 남긴다.
+- 판단할 때마다 `capacity/log.jsonl`([형식](../../../../skills/orch/scripts/lib/machine/capacity-log.schema.ts))에 한 줄을 더하고 하루 지난 줄은 지운다. load 는 판단에 쓰지 않고 기준을 다시 정할 근거로만 남긴다.
 
 내보내는 함수:
 
@@ -68,7 +68,7 @@
 - 맥 상태 방식에서 `--slots`, `HEAVY_SLOTS`, `heavy.slots` 를 받으면 쓰지 않고 `heavy-slot: 경고: 맥 공용 대기열은 자리 수를 맥 상태와 안전 상한으로 정한다. <출처> 값 <n> 은 쓰지 않는다` 를 낸다(스펙 DECISION32).
 - 등록 행에 `weight`(정수, 기본 1)를 더한다. 옛 행의 `slots` 칸은 읽기 호환으로 남기고, 서로 다른 `slots` 값을 거절하던 검사는 고정 자리 수 방식에서만 한다.
 - 맥 상태는 `queue.lock` 을 잡기 전에 `observe()` 로 읽고 그 결과를 자리 잡기에 넘긴다. 대기열 잠금 안에서 표본을 기다리지 않는다.
-- 허용량: 대기열 폴더의 `allowance.state` 의 `{ capacity, raisedAt }`. `queue.lock` 아래에서만 읽고 쓴다. 아래에서 "앞 무게" 는 잡힌 무게 합과 내 앞에 기다리는 무게 합을 더한 값이고, "한도" 는 `capacity` 와 `slot_max` 가운데 작은 값이다. 자리를 잡는 규칙:
+- 허용량: 대기열 폴더의 `allowance.state`([형식](../../../../skills/orch/scripts/slot/slot-allowance.schema.ts))의 `capacity` 와 `raisedAt`. `queue.lock` 아래에서만 읽고 쓴다. 아래에서 "앞 무게" 는 잡힌 무게 합과 내 앞에 기다리는 무게 합을 더한 값이고, "한도" 는 `capacity` 와 `slot_max` 가운데 작은 값이다. 자리를 잡는 규칙:
   1. 지금처럼 exclusive 와 같은 워크트리 규칙을 먼저 본다.
   2. 맥 상태가 닫힘이면 `capacity` 를 잡힌 무게 합으로 낮추고 잡지 않는다(예외는 6). 이유 `heavy-slot: 맥이 바쁘다(CPU 여유 <n>%, 메모리 free <n>%)` 를 낸다.
   3. 열림이고 앞 무게에 내 무게를 더한 값이 한도 이하면 잡는다. 반납된 자리를 이어받는 경우다. 2분 간격을 보지 않는다.
@@ -115,7 +115,7 @@
 상주 루프의 `loop/steps/launch-queue.ts` 가 맨 앞 요청부터 그 Run 의 코디네이터 터미널로 같은 인자를 넘긴다. 잠금 경쟁과 증원 간격은 같은 틱의 시간 한도 안에서 다시 시도한다. 메모리가 모자라거나 상한에 이르거나 다른 저장소에 양보하면 다음 틱까지 기다린다. 코디네이터 터미널을 확인하지 못하면 용량만 확인하고, 자리가 있을 때 `LAUNCH-WAIT-READY` 로 직접 띄울 명령을 보낸다. 알림을 보낸 뒤 항목을 빼고, 전송이 실패하면 결과를 보존해 알림만 다시 보낸다.
 정리는 아직 시작 결과가 없는 대기 항목의 지시서와 이어 쓰기로 한 워크트리를 보존한다.
 
-머신 폴더의 `worker-launch/` 아래 잠금에서 전체 Run 의 worker 수에 미반영 시작 기록을 더한다. 증원 예약(`start-*.json`)의 시각을 간격에 반영하되, Orca 가 시작 전에 확실히 거절하면 예약과 함께 그 시각을 버린다. 시작 기록을 정리할 때 가장 최근에 늘린 수와 시각을 `allowance.json` 에 옮긴다. 시작 결과가 불명확하면 잠시 자리를 남겨 같은 자리를 두 번 주는 일을 막는다.
+머신 폴더의 `worker-launch/` 아래 잠금에서 전체 Run 의 worker 수에 미반영 시작 기록을 더한다. 증원 예약(`start-*.json`, [형식](../../../../skills/orch/scripts/lib/machine/worker-launch-start.schema.ts))의 시각을 간격에 반영하되, Orca 가 시작 전에 확실히 거절하면 예약과 함께 그 시각을 버린다. 시작 기록을 정리할 때 가장 최근에 늘린 수와 시각을 `allowance.json`([형식](../../../../skills/orch/scripts/lib/machine/worker-launch-allowance.schema.ts))에 옮긴다. 시작 결과가 불명확하면 잠시 자리를 남겨 같은 자리를 두 번 주는 일을 막는다.
 일반 띄우기는 잠금 전에 등록 순서를 확인해 다른 저장소에 양보한다. Orca 목록을 읽는 동안 등록 순서가 바뀔 수 있어 자리를 예약하기 전에 다시 확인한다. 같은 앞 요청이 맥 공용 잠금을 `TURN_BUSY_MS` 동안 계속 얻지 못하면 뒤 요청도 시도할 수 있다. 메모리가 모자라 대기 중인 요청에는 기존 순서를 적용한다.
 `--terminal` 대상이 살아 있는 로컬 worker 목록에 있으면 이미 센 자리를 이어 쓴다. 새 자리를 잡지 않으므로 맥 전체 띄우기 잠금을 기다리지 않는다.
 사용 한도로 멈춘 살아 있는 worker 를 재개할 때는 메모리 여유가 있으면 옛 에이전트의 자리를 예약한다. 옛 터미널을 닫은 뒤 새 에이전트를 시작하며, 그사이 다른 요청이 이 자리를 잡지 못한다.
@@ -138,7 +138,7 @@ REQ10 의 `process_exited` 는 행만으로 사람이나 코디네이터가 터�
 heavy-slot 은 부른 시각의 순서 번호를 먼저 잡고, 원격이 안 되면 그 번호로 맥 대기열에 등록한다(REQ13). 접속 실패, 준비 실패, 도는 중 끊김, 설정 바뀜이면 다시 보내지 않는다.
 메모리 부족으로 거절된 검사는 맥 자리를 잡지 못할 때마다 원격 재시도 시각이 됐는지 본다. 됐으면 원격 자리를 잡고 맥 등록을 뺀 뒤 설정을 다시 확인하고 보낸다. 다시 거절되면 처음 번호로 맥 대기열에 선다.
 한 프로세스가 맥 자리와 원격 자리를 차례로만 잡으므로 검사는 한쪽에서만 시작한다. 보내는 동안 맥 자리가 나면 뒤의 검사가 쓴다.
-재시도 시각은 `remote-slot/<실제 호스트>/retry.state` 하나를 모든 검사가 함께 쓴다. 자리 잡기와 같은 잠금에서 고쳐 함께 거절된 검사 가운데 하나만 보낸다.
+재시도 시각은 `remote-slot/<실제 호스트>/retry.state`([형식](../../../../skills/orch/scripts/slot/remote-slot-retry.schema.ts)) 하나를 모든 검사가 함께 쓴다. 자리 잡기와 같은 잠금에서 고쳐 함께 거절된 검사 가운데 하나만 보낸다.
 맥에 Gradle 을 시작할 Java 가 없으면 맥 대기열에 서지 않고 30분(`HEAVY_STATE_WAIT`)까지 원격만 다시 시도한 뒤 Java 오류로 끝난다. `when: busy` 면 맥이 열렸을 때 바로 끝난다.
 `when: busy` 는 맥 대기열에 선 채 맥 상태를 볼 때마다 닫혔으면 등록을 빼고 원격으로 간다.
 설정은 `ORCH_DIR` 를 보지 않는 기본 orch 루트에서 읽는다. 환경 변수로 다른 설정 파일을 가리켜 호스트를 바꾸는 길을 막는다(REQ16).

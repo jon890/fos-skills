@@ -1,6 +1,6 @@
 // worker-list 를 어떤 순서로 몇 쪽 읽을지 정한다. 명령은 부르지 않고, 필요한 쪽을 yield 로 부탁하면 부르는 쪽이 읽어 넘긴다.
 // 사용처: workers.ts 의 workerRows(동기, 기억은 머신 폴더 파일), lib/board-queries/board-worker-list.ts(보드 창, 비동기, 기억은 메모리).
-// 보드 창은 플러그인 host 에서 돌아 node: 모듈을 못 읽는다. 이 파일은 아무것도 import 하지 않는다.
+// 보드 창은 플러그인 host 에서 돌아 node: 모듈을 못 읽는다. 이 파일은 타입 말고는 아무것도 import 하지 않는다.
 //
 // 끝난 기록은 줄지 않아 끝까지 읽는 비용이 날마다 는다(2026-12-23 실측: 한 Run 1295건, 13쪽, 살아 있는 것은 3건 이하).
 // 앞서 끝까지 읽은 행을 기억해 두고, 다음에는 첫 쪽과 바뀔 수 있는 옛 행만 읽는다.
@@ -18,11 +18,12 @@
 //   4. 합친 행의 상태마다의 개수가 counts 와 같다. 끝난 것으로 기억한 행이 다시 active 가 되면 어긋난다
 //   5. 끝까지 읽은 지 REREAD_MS 가 지나지 않았다. 개수로 드러나지 않는 변화가 있어도 이 시간 안에 바로잡는다
 
-type Row = Record<string, unknown>
+import type { WorkerMemory } from "./worker-lists.schema.ts"
+
+type Row = WorkerMemory["rows"][number]
 
 export type PageRequest = { state?: string; cursor?: string }
 export type WorkerPage = { rows: readonly unknown[]; next: string; total: number | null; counts: Readonly<Record<string, unknown>> | null }
-export type WorkerMemory = { rows: Row[]; readAt: number }
 // memory 는 새로 적을 기억이다. null 은 적을 것이 없다(한 쪽뿐이거나, 앞 기억과 같거나, 확인할 개수가 없다)
 export type WorkerRead = { rows: unknown[]; memory: WorkerMemory | null }
 
