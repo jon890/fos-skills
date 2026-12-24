@@ -99,15 +99,15 @@ describe("보내기 전 질문 검사: 경계", () => {
       assert.equal(local(text), true, text)
     for (const text of [
       "https://ex.com/home/a",
-      "https://ex.com/#/home/a",
+      "https://ex.com/#/opt/a",
       "server:/opt/app",
       "docs/home/a.md",
       "./tmp/a",
       "a~/b",
-      "https://github.com/o/r/blob/b/src/[locale]/home/page.tsx",
-      "app/(main)/home/page.tsx",
-      "GET /users/{id}/home/feed",
-      "@/home/x",
+      "https://github.com/o/r/blob/b/src/[locale]/var/page.tsx",
+      "app/(main)/opt/page.tsx",
+      "GET /users/{id}/var/feed",
+      "@/opt/x",
       "<repo>/tmp/a",
     ])
       assert.equal(local(text), false, text)
