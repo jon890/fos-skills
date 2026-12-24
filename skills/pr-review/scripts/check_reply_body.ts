@@ -40,7 +40,10 @@ const CODE_SPAN = /`[^`\n]*`/g
 // 여는 백틱 뒤에 백틱이 또 있으면 펜스가 아니라 한 줄짜리 코드 스팬이다. 앞의 목록 표시도 받는다
 const FENCE_OPEN = new RegExp(`^((?:${PY_SPACE}|(?:[-*+]|\\d+[.)])${PY_SPACE})*)(\`{3,})[^\`]*$`)
 const FENCE_CLOSE = new RegExp(`^${PY_SPACE}*(\`{3,})${PY_SPACE}*$`)
-const UNINDENTED = new RegExp(`^(?!${PY_SPACE}).`)
+const INDENT = new RegExp(`^${PY_SPACE}*`)
+
+// 이 글 다음 글자가 놓이는 칸. 탭은 다음 4의 배수 칸으로 간다
+const columnAfter = (text: string) => [...text].reduce((at, ch) => (ch === "\t" ? at + 4 - (at % 4) : at + 1), 0)
 
 type Finding = [lineno: number, kind: string, text: string]
 
@@ -51,22 +54,23 @@ export function findings(bytes: Uint8Array): Finding[] {
   if (lines.at(-1) === "") lines.pop()
   const out: Finding[] = []
   // 목록 표시 뒤에서 연 펜스는 안쪽도 검사한다. 닫는 줄을 여는 줄로 잘못 세지 않으려고 자리만 기억한다
-  let fence: { length: number; inList: boolean } | null = null
+  // column 은 그 목록 항목의 내용이 시작하는 칸이다. 목록 밖에서 연 펜스는 0 이다
+  let fence: { length: number; column: number } | null = null
   lines.forEach((raw, index) => {
     const lineno = index + 1
-    // 들여쓰지 않은 줄이 오면 목록이 끝난 것이라 그 안의 펜스도 끝난다
-    if (fence?.inList && UNINDENTED.test(raw)) fence = null
+    // 내용보다 얕게 들여쓴 줄이 오면 그 항목이 끝난 것이라 안의 펜스도 끝난다. 빈 줄은 항목을 끝내지 않는다
+    if (fence && pyStrip(raw) && columnAfter(INDENT.exec(raw)![0]) < fence.column) fence = null
     if (fence) {
       if ((FENCE_CLOSE.exec(raw)?.[1].length ?? 0) >= fence.length) {
         fence = null
         return
       }
-      if (!fence.inList) return
+      if (fence.column === 0) return
     } else {
       const open = FENCE_OPEN.exec(raw)
       if (open) {
-        fence = { length: open[2].length, inList: pyStrip(open[1]) !== "" }
-        if (!fence.inList) return
+        fence = { length: open[2].length, column: pyStrip(open[1]) ? columnAfter(open[1]) : 0 }
+        if (fence.column === 0) return
       }
     }
     const line = raw.replace(CODE_SPAN, "")
