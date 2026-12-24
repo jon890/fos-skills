@@ -13,6 +13,10 @@
 //                        코디네이터는 `orch relay --help` 의 안내를 따른다. 설계: docs/features/orch/instance-distribution/design.md 의 "원격 인스턴스 코디네이터(PR3)"
 //   machine.session_keep_days  orch 워크트리 대화 기록을 지우기 전 보관 일수(양의 안전한 정수, 기본 DEFAULT_SESSION_KEEP_DAYS). JSON false 면 지우지 않는다. 0 은 거절한다
 //   machine.disk_free_gb  홈 폴더 여유 알림 기준(GB, 1024^3, 0 이상의 유한한 수, 기본 DEFAULT_DISK_FREE_GB). 0 이면 여유가 음수가 될 수 없어 알림이 나가지 않는다. 음수와 JSON false 는 거절한다
+//   cloud.account        클라우드 세션을 시작할 Orca 의 Claude 계정 id(기본 없음). 없으면 시작하지 않는다
+//   cloud.max            맥 전체에서 동시에 도는 클라우드 작업 수(양의 안전한 정수)
+//   cloud.weekly_limit   이 주간 사용량(%)을 넘으면 시작하지 않는다(0~100 의 수)
+//   cloud.deadline_min   PR 이 없으면 알리는 기한(분, 양의 안전한 정수)
 //
 // machineProblems 는 파일 전체의 문제를 `<경로>: <이유>` 글로 모은다. 던지지 않는다.
 // 읽는 쪽은 절마다 따로 본다(machineSectionProblems). 한 절의 문제가 다른 절을 읽지 못하게 만들지 않는다.

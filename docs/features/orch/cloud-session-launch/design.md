@@ -30,6 +30,8 @@
 | `worker/cloud.ts`(새) | `orch worker cloud-list`, `cloud-done`, `cloud-setup` |
 | `lib/launch/claim-start.ts`(새) | 맥과 클라우드가 함께 쓰는 맡음 확인. `launch-worker` 에서 옮겼다 |
 | `lib/board-queries/board-cloud-sessions.ts`(새) | 보드 창에 보일 작업 목록 |
+| `lib/launch/launch-wait-row.ts`(새) | 대기 항목의 타입. 클라우드 기록과 대기 목록이 서로 불러오지 않게 나눴다 |
+| `extensions/work-board/bin/cloud-sessions.ts`(새) | 보드 창에 작업 목록을 JSON 으로 낸다 |
 | `loop/steps/launch-queue.ts` | 맥 재시도 뒤 위 판단과 시작을 부른다 |
 | `lib/machine/machine-capacity.ts` | 거절할 때 모자란 자원(메모리, worker 상한)을 함께 낸다 |
 
@@ -41,8 +43,8 @@
 
 실제 시작은 루프만 한다. 한 틱(기본 5분)이 더 걸릴 수 있다. `orch worker launch` 는 대기 목록에 넣으면서 `gate.ts` 의 판단만 읽어 `LAUNCH-QUEUED` 줄에 덧붙인다.
 
-- 모자란 자원은 차례를 넘기지 않은 확인용 예약(`reserveWorker` 의 `probe`)으로 새로 본다. 저장된 이유에는 메모리와 CPU 여유가 섞여 있고, 다른 저장소의 차례가 상한에 찬 것을 가린다. 메모리와 worker 상한만 고르고 나머지 이유는 지금처럼 기다린다.
-- 맨 앞이 아니어도 `cloud` 칸이 있는 항목을 등록 순서대로 본다. `admitLaunch` 가 새 항목과 기존 항목에 이 칸을 적고, `deferLaunch` 는 지운다. 미룬 항목은 이슈 준비와 맡음 확인을 거치지 않았기 때문이다. 표시했는데 칸이 없는 미룬 항목은 맥이 막혀 있어도 루프가 `launch-worker` 를 다시 실행한다. 정리가 끝났으면 앞 확인을 거쳐 `admitLaunch` 에서 칸을 얻고, 아니면 다시 미룬다. 클라우드에서 되돌아온 항목에는 다시 적지 않는다.
+- 모자란 자원은 차례를 넘기지 않은 확인용 예약(`reserveWorker` 의 `probe`)으로 새로 본다. 저장된 이유에는 메모리와 CPU 여유가 섞여 있고, 다른 저장소의 차례가 상한에 찬 것을 가린다. 메모리와 worker 상한만 고르고 나머지 이유는 지금처럼 기다린다. CPU 여유와 상한이 함께 모자라면 상한으로 본다.
+- 맨 앞이 아니어도 `cloud` 칸이 있는 항목을 등록 순서대로 본다. `admitLaunch` 가 새 항목과 기존 항목에 이 칸을 적고, `deferLaunch` 는 지우고 `cloudPending` 을 적는다. 미룬 항목은 이슈 준비와 맡음 확인을 거치지 않았기 때문이다. `cloudPending` 이 있는 항목은 맥이 막혀 있어도 루프가 `launch-worker` 를 다시 실행한다. 정리가 끝났으면 앞 확인을 거쳐 `admitLaunch` 에서 칸을 얻고, 아니면 다시 미룬다. 클라우드에서 되돌아온 항목에는 다시 적지 않는다.
 - 명령 인자에 `--resume-remote`, `--base`, `--worktree`, `--task`, `--no-pr`, 원격 선택이 있으면 칸을 적지 않고 이유를 출력한다.
 - 시작 직전에 지시서 검사, 기능 인계, 맡음 확인(`claimStartRefusal`)을 다시 한다. 저장소에 `before-launch` 핸들러가 있으면 보내지 않는다. 핸들러의 입력인 워크트리가 없다.
 - 시작하지 못한 이유는 대기 항목의 `cloudBlocked` 에, 되돌아온 이유는 `cloudReturned` 에 남겨 `orch worker wait-list` 와 30분 알림에 보인다.
@@ -58,8 +60,8 @@
 | 머신 설정 | `cloud.account`(Orca 의 Claude 계정 id) | 없음. 없으면 시작하지 않는다 |
 | 머신 설정 | `cloud.max`, `cloud.weekly_limit`, `cloud.deadline_min` | 2, 80, 60 |
 
-저장소 허용은 `repoAllowed`(`core/issue-text.ts`)로 설정 명령과 시작 직전에 본다. github.com 저장소만 받고, 확인하지 못하면 꺼진 것으로 본다.
-한도는 `readClaudeLimits` 에 정해 둔 계정을 넘겨 읽는다.
+저장소 허용은 `repoAllowed`(`core/issue-text.ts`)로 설정 명령과 시작 직전에 본다. github.com 의 공개 저장소이거나 머신 정책의 `owner` 가 가진 저장소만 받는다. 확인하지 못하면 거절한다.
+한도는 `readClaudeLimits` 에 정해 둔 계정을 넘겨 읽는다. `cloud.weekly_limit` 은 전체 주간 사용량과 그 모델만의 주간 사용량에 모두 적용한다.
 
 ### 기록과 상태
 
@@ -72,13 +74,13 @@
 | `running` | 세션이 돌거나, 생겼는지 알 수 없다 | 예 |
 | `overdue` | 기한이 지났는데 PR 이 없다 | 예 |
 | `pr-open` | PR 을 찾았다 | 아니요 |
-| `ended` | PR 이 닫혔거나 머지됐거나, 메인이 끝냈다 | 아니요 |
+| `ended` | PR 이 닫혔거나 머지됐거나, 세션을 만들지 못해 대기 목록으로 되돌렸거나, 메인이 끝냈다 | 아니요 |
 
 `overdue` 뒤에 PR 이 열려도 `pr-open` 으로 간다. 메인은 `orch worker cloud-done --id <id>` 로 끝내고 `orch worker cloud-list` 로 본다.
 맥 전체의 수는 머신 폴더 `cloud/active/` 에 적힌 orch 루트를 따라 각 기록을 읽어 센다. 저장소 경로로 다시 구하면 `ORCH_DIR` 이 자기 기록을 가리킨다.
 
-- 줄을 적고 지우는 일은 모두 `cloud/launch.lock` 안에서 한다. 시작할 때는 줄을 먼저 적고 `starting` 을 쓴다. 루프는 틱마다 줄을 맞추고, 셀 기록이 없으면 지운다.
-- 루트가 없어졌으면 0 으로 세고 줄을 지운다. 루트가 있는데 기록을 읽지 못하면 시작하지 않고 그 경로를 이유에 적는다.
+- 줄을 적는 일과 루프가 줄을 맞추는 일은 `cloud/launch.lock` 안에서 한다. 시작할 때는 줄을 먼저 적고 `starting` 을 쓴다. 루프는 틱마다 줄을 맞추고, 셀 기록이 없으면 지운다.
+- 루트가 없어졌으면 0 으로 세고, 세는 쪽이 잠금 없이도 그 줄을 지운다. 루트가 있는데 기록을 읽지 못하면 시작하지 않고 그 경로를 이유에 적는다.
 - 머신 폴더를 지우면 루프가 다시 적을 때까지 그 저장소를 세지 못한다. 드문 경우라 받아들인다.
 
 ### 시작 명령
@@ -107,14 +109,14 @@
 
 - 찾기는 CI 감시 앞에, 알림은 뒤에 둔다. 클라우드 PR 의 첫 결과가 실패면 CI 감시는 `CI-FAILED` 를 보내지 않고 새 알림에 맡긴다. 그 뒤의 실패는 지금처럼 알린다.
 - `CLOUD-PR-CI`(첫 CI 결과)와 `CLOUD-OVERDUE`(기한 지남)는 바로 보내고, 시작과 시작 실패는 모아 보낸다. 보내지 못하면 알린 것으로 적지 않는다.
-- GitHub 호출은 기한이 지났을 때만 는다. 알리기 전에 닫힌 PR 까지 든 목록을 한 번 읽어, 틱 사이에 열리고 머지된 PR 을 놓치지 않는다.
+- PR 을 찾느라 GitHub 를 더 부르는 것은 기한이 지났을 때와, 기한을 알린 뒤 한 시간마다다. 알리기 전에 닫힌 PR 까지 든 목록을 한 번 읽어, 틱 사이에 열리고 머지된 PR 을 놓치지 않는다.
 - 추적하던 PR 이 열린 목록에서 사라지면 끝난 것으로 본다. 목록을 읽지 못했거나 한도까지 찼으면 판단하지 않는다. 첫 CI 알림을 아직 보내지 못했으면 마지막으로 본 결과를 보낸 뒤 끝낸다.
 
-보드에는 시작할 때 항목을 만들거나 찾아 브랜치를 적고, 저장한 `key` 로 `linkPreparedIssue` 를 불러 이슈를 연결한다. 항목 만들기나 이슈 연결에 실패하면 기록에 남겨 다음 틱에 다시 한다. 끝난 항목을 `id` 로 고른 지시서는 맥의 띄우기와 같은 규칙으로 항목을 다시 연다. PR 을 찾으면 번호를 적는다. 찾았을 때 이미 닫힌 PR 이면 기록이 끝난 뒤 다음 틱에 적는다. worker 줄은 만들지 않는다. 그래서 worker 줄을 보는 두 곳도 기록을 함께 본다. 움직임 확인은 도는 작업의 항목을 멈춤으로 알리지 않고, 맥 사이 인계는 끝나지 않은 기록이 있는 항목을 거부한다. 보드 창은 머지 큐 상태처럼 기록을 읽어 시작 시각과 세션 주소를 보인다. 보드 파일에는 주소를 쓰지 않는다.
+보드에는 시작할 때 항목을 만들거나 찾아 브랜치를 적고, 저장한 `key` 로 `linkPreparedIssue` 를 불러 이슈를 연결한다. 항목 만들기나 이슈 연결에 실패하면 기록에 남겨 다음 틱에 다시 한다. 끝난 항목을 `id` 로 고른 지시서는 맥의 띄우기와 같은 규칙으로 항목을 다시 연다. PR 을 찾으면 번호를 적는다. 찾았을 때 이미 닫힌 PR 이면 기록이 끝난 뒤 다음 틱에 적는다. 끝난 기록의 보드 일은 끝난 지 1시간까지만 다시 하고, 항목을 만들 지시서가 없으면 바로 그만둔다. 그만둘 때는 보드에 직접 적으라고 한 번 알린다. PR 없이 끝난 기록은 다시 하지 않는다. worker 줄은 만들지 않는다. 그래서 worker 줄을 보는 두 곳도 기록을 함께 본다. 움직임 확인은 도는 작업의 항목을 멈춤으로 알리지 않고, 맥 사이 인계는 끝나지 않은 기록이 있는 항목을 거부한다. 보드 창은 머지 큐 상태처럼 기록을 읽어 시작 시각과 세션 주소를 보인다. 보드 파일에는 주소를 쓰지 않는다.
 
 ## 실패와 일관성
 
-잠금은 대기열 재시도 잠금, 머신 폴더의 `cloud/launch.lock`, 대기 목록 잠금, 기록 잠금 차례로 잡는다. 기록 잠금은 대기 목록 잠금의 콜백 안에서 잡으므로 동기 방식(`lib/owner-lock.ts`)이고, 잡지 못하면 항목을 그대로 둔다. 한도와 저장소 허용, 지시서 확인, 복사본 갱신은 머신 잠금 전에 한다. 네트워크를 쓰는 일이라 잠금 안에서 하면 다른 저장소의 시작이 기다린다. 수를 세고 `starting` 을 쓴 뒤 머신 잠금을 놓는다.
+잠금은 대기열 재시도 잠금, 머신 폴더의 `cloud/launch.lock`, 대기 목록 잠금, 기록 잠금 차례로 잡는다. 자리를 잡는 동안은 이 저장소의 인계 잠금을 머신 잠금보다 먼저 잡고 인계를 다시 본다. 복사본을 받는 사이 들어온 인계를 놓치지 않으려는 것이다. 기록 잠금은 대기 목록 잠금의 콜백 안에서 잡으므로 동기 방식(`lib/owner-lock.ts`)이고, 잡지 못하면 항목을 그대로 둔다. 한도와 저장소 허용, 지시서 확인, 복사본 갱신은 머신 잠금 전에 한다. 네트워크를 쓰는 일이라 잠금 안에서 하면 다른 저장소의 시작이 기다린다. 수를 세고 `starting` 을 쓴 뒤 머신 잠금을 놓는다.
 기록이 대기 목록보다 먼저다. 대기 목록 잠금 안에서 항목이 그대로 있고 선점되지 않았는지 보고, 기록을 쓴 다음 항목을 뺀다. 실행 시각은 터미널을 열기 전에 루프가 적는다. 터미널 안의 스크립트는 루프가 죽어도 계속 돌 수 있어, 그 뒤의 중단은 모두 세션이 생겼을 수 있다고 본다.
 
 중단 복구는 재시도 잠금 안에서 맥 재시도보다 먼저 한다. 대기 목록이 비어도 돈다.
@@ -122,7 +124,7 @@
 | 중단된 지점 | 다음 틱이 하는 일 |
 | --- | --- |
 | 기록을 쓰고 대기 항목을 빼기 전 | `starting` 이나 `running` 기록의 대기 항목만 뺀다. 끝난 기록의 항목은 되돌아온 것이라 두어야 한다 |
-| 터미널을 열기 전(실행 시각이 없다) | 세션이 없다. 대기 목록 잠금 안에서 기록을 끝낸 뒤 항목을 원래 등록 시각으로 되돌린다 |
+| 터미널을 열기 전(실행 시각이 없다) | 세션이 없다. 기록을 끝내면서 되돌림 표시를 남기고, 대기 목록 잠금 안에서 항목을 원래 등록 시각의 자리에 넣은 뒤 표시를 지운다. 표시가 있는 동안 같은 지시서의 띄우기는 거부한다 |
 | 되돌리려고 기록을 끝낸 뒤, 항목을 넣기 전 | 기록의 되돌림 표시가 남아 있으면 항목을 넣고 표시를 지운다. 같은 id 가 이미 있으면 표시만 지운다 |
 | 실행 시각을 적은 뒤, 결과를 적기 전 | 세션이 생겼는지 모른다. `running` 으로 적고 맥에서 시작하지 않는다 |
 | PR 을 찾은 뒤, 알리기 전 | 알린 표시가 없어 다시 알린다 |
@@ -210,6 +212,6 @@
 
 | 파일 | 겹치는 작업 |
 | --- | --- |
-| `lib/state-layout.ts`, `lib/coordinator/notice-digest.ts`, `lib/help/`, `docs/data-schema.md`, `extensions/work-board/`, `lib/advance/movement.ts`, `loop/steps/shared.ts`, `cleanup/handoff-cleanup.ts` | #1496. `docs/data-schema.md` 와 `lib/help/` 는 #1495 도 고친다 |
+| `lib/state-layout.ts`, `lib/coordinator/notice-digest.ts`, `lib/help/`, `docs/data-schema.md`, `extensions/work-board/`, `lib/advance/movement.ts`, `loop/steps/shared.ts` | #1496. `docs/data-schema.md` 와 `lib/help/` 는 #1495 도 고친다 |
 | `lib/launch/launch-queue.ts`, `loop/steps/launch-queue.ts`, `loop/steps/ci.ts`, `loop/orch-loop.ts`, `worker/launch-worker.ts`, `worker/launch-wait.ts`, `status/orch-status.ts`, `loop/steps/prs.ts`, `board/board-handoff.ts`, `cleanup/steps/specs.ts` | 2026-12-24 기준 없음 |
-| `spec/spec-lint.ts`, `lib/spec/spec-frontmatter.ts`, `lib/machine/machine-capacity.ts`, `core/machine-config.ts`, `core/config-keys.ts`, `lib/accounts/worker-account.ts`, `.claude/settings.json`(새) | 2026-12-24 기준 없음 |
+| `spec/spec-lint.ts`, `lib/spec/spec-frontmatter.ts`, `lib/machine/machine-capacity.ts`, `core/machine-config.ts`, `core/config-keys.ts`, `lib/accounts/worker-account.ts`, `config/orch-config.ts`, `core/config.ts`, `core/config-schema.ts`, `lib/machine/machine-config.ts`, `lib/args.ts`, `lib/board/board.ts`, `lib/commands.ts`, `lib/flock.ts`, `lib/spec/spec.ts`, `loop/steps/context.ts`, `loop/steps/errors.ts`, `templates/spec-work.md`, `.claude/settings.json`(새) | 2026-12-24 기준 없음 |
