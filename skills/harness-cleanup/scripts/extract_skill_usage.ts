@@ -183,12 +183,15 @@ function invocations(path: string, events: Event[], meta: Meta, skills: Set<stri
 }
 
 // 갈라 나온 세션은 앞 세션의 기록을 그대로 복사해 담는다. 같은 id 의 호출은 하나만 남긴다.
-// 읽는 순서에 따라 정정과 중단이 사라지지 않게 마찰 점수가 큰 쪽을 고른다
+// 읽는 순서에 따라 정정과 중단이 사라지지 않게 마찰 점수가 큰 쪽을 고른다.
+// 주 세션에도 있는 호출이면 하위 에이전트의 호출로 보지 않는다
 function uniqueCalls(records: Invocation[]): Invocation[] {
   const best = new Map<unknown, Invocation>()
   for (const r of records) {
     const key = r.id ?? r
-    if (!best.has(key) || r.friction > best.get(key)!.friction) best.set(key, r)
+    const other = best.get(key)
+    const kept = other && other.friction >= r.friction ? other : r
+    best.set(key, { ...kept, subagent: r.subagent && (other?.subagent ?? true) })
   }
   return [...best.values()].map(({ id: _id, ...r }) => r)
 }

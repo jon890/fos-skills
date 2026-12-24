@@ -123,8 +123,8 @@ const MEMORY_OFF = /쓰지\s*않|사용하지\s*않|끄라고|끈다|꺼\s*둔|�
 const MEMORY_ON = /사용해|사용한다|사용하라|켜라고|켠다|켜\s*둔|(?<!비)활성화(?!하지)/
 const ENV_WORD = /환경\s*변수|환경변수/
 const LIST_ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s/
-// 환경 변수에 넣을 값으로 적은 글자. 백틱 조각이거나 `0 으로`, `1 을` 처럼 조사가 붙은 영문과 숫자다
-const VALUE = /`([^`\s]+)`|([A-Za-z0-9_./:@~-]*[A-Za-z0-9])\s*(?:을|를|으로|로)(?![가-힣])/g
+// 환경 변수에 넣을 값으로 적은 글자. `0 으로`, `true 를`, `값은 1` 꼴이다
+const VALUE = /값은\s*`?([A-Za-z0-9_./:@~-]*[A-Za-z0-9])(?![A-Za-z0-9])(?!`?\s*[가이]\s)|([A-Za-z0-9_./:@~-]*[A-Za-z0-9])`?\s*(?:을|를|으로|로)(?![가-힣])/g
 // 설정 파일 이름과 그 안의 `env` 는 값이 아니다
 const NOT_VALUE = /^(?:env|settings|.*\.(?:json|toml|ya?ml|md|sh))$/i
 // 금지한 동작의 낱말. 한 문장에 다른 동작이 함께 있으면 금지 항목 하나로 막지 못한다
@@ -384,12 +384,17 @@ function envNames(text: string): string[] {
   return [...names]
 }
 
-// 문장이 그 변수에 정한 값. 변수 이름 뒤에서 다음 변수나 문장 끝까지를 먼저 보고, 없으면 글 전체에서 찾는다
+// 문장이 그 변수에 정한 값. 변수 이름 뒤에서 다음 변수나 문장 끝까지를 먼저 보고, 없으면 글 전체에서 찾는다.
+// 값을 이름보다 먼저 적은 글은 짝을 알 수 없어 글에 나온 값을 모두 낸다
 function statedValues(text: string, name: string, names: string[]): string[] {
   const values = (part: string) => [...part.matchAll(VALUE)].map((match) => match[1] ?? match[2]).filter((value) => !names.includes(value) && !NOT_VALUE.test(value))
-  const after = text.slice(text.indexOf(name) + name.length).replace(/^`/, "")
-  const ends = [after.search(/[.!?](?:\s|$)/), ...names.filter((other) => other !== name).map((other) => after.search(new RegExp(`\`?${escapeRegExp(other)}`)))].filter((at) => at >= 0)
-  const own = values(after.slice(0, Math.min(after.length, ...ends)))
+  const at = (part: string, other: string) => part.search(new RegExp(`\`?(?<![A-Za-z0-9_])${escapeRegExp(other)}(?![A-Za-z0-9_])`))
+  const first = Math.min(...names.map((other) => at(text, other)).filter((index) => index >= 0))
+  if (values(text.slice(0, first)).length) return values(text)
+  const after = text.slice(at(text, name)).replace(/^`?/, "").slice(name.length)
+  const ends = [after.search(/[.!?](?:\s|$)/), ...names.filter((other) => other !== name).map((other) => at(after, other))].filter((index) => index >= 0)
+  const segment = after.slice(0, Math.min(after.length, ...ends))
+  const own = [...values(segment), ...[...segment.matchAll(/`([^`\s]+)`/g)].map((match) => match[1]).filter((value) => !NOT_VALUE.test(value))]
   return own.length ? own : values(text)
 }
 
@@ -489,7 +494,7 @@ function candidatesOf(rules: { path: string; text: string }[], files: SettingsFi
         const evidence = hit ? `${hit.path}:${hit.line} 키 env.${name}` : `${files[0].path} 키 env.${name} 없음`
         const asks = ENV_SET.test(text) && !ENV_BLOCK.test(text)
         const wanted = statedValues(text, name, envNames(text))
-        const differs = asks && hit !== null && wanted.length > 0 && !wanted.includes(String(hit.value))
+        const differs = asks && hit !== null && wanted.some((value) => value !== String(hit?.value))
         found.push({
           file: rule.path,
           line,
@@ -639,7 +644,7 @@ function blocksTarget(entry: string, target: string): boolean {
 
 // 금지 항목들이 문장 하나가 금지한 것을 모두 막을 때, 그 문장의 대상을 낸다
 function coveredTargets(text: string, denies: string[]): string[] {
-  for (const sentence of text.split(/(?<=[.!?])\s+/)) {
+  for (const sentence of text.split(/(?<=[.!?])\s+(?!(?:[-*+]|\d+[.)])\s)/)) {
     // `.env 말고는`, `.env 뿐 아니라` 는 적은 이름 밖의 것을 금지한다
     if (!PROHIBITION.test(sentence) || /말고|외에|제외|빼고|뿐/.test(sentence)) continue
     const tool = sentenceTool(sentence)
@@ -647,7 +652,8 @@ function coveredTargets(text: string, denies: string[]): string[] {
     if (tool === null || actions.length !== 1 || actions[0] !== tool) continue
     const targets = namedTargets(sentence, tool)
     // `.env 와 비밀 파일` 처럼 이름 없이 말로 적은 대상이 함께 있으면 막는지 알 수 없다
-    const joined = sentence.match(/[,、]|[\w`]\s?(?:와|과|나|이나|랑|이랑)\s|\s(?:및|또는)\s/g)?.length ?? 0
+    const items = sentence.match(/^\s*(?:[-*+]|\d+[.)])\s/gm)?.length ?? 0
+    const joined = Math.max(0, items - 1) + (sentence.match(/[,、]|[\p{L}\p{N}_`]\s?(?:와|과|나|이나|랑|이랑)\s|\s(?:및|또는)\s/gu)?.length ?? 0)
     if (!targets.length || joined >= targets.length) continue
     if (targets.every((target) => denies.some((entry) => entryTool(entry) === tool && blocksTarget(entry, target)))) return targets
   }

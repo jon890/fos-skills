@@ -36,6 +36,8 @@ describe("금지 항목이 문장의 일부만 막으면 지우라고 하지 않
     ["대상이 둘인 문장", "`.env` 와 `config/prod.yml` 은 읽지 않는다.", ["Read(.env)"]],
     ["백틱 없이 적은 대상", "package.json 과 pnpm-lock.yaml 은 수정하지 않는다.", ["Edit(package.json)"]],
     ["말로 적은 대상", "`.env` 와 고객 원본은 읽지 않는다.", ["Read(.env)"]],
+    ["말로 적은 대상이 앞에 오는 문장", "로그 원문과 `.env` 는 읽지 않는다.", ["Read(.env)"]],
+    ["말로 적은 항목이 있는 목록", "- 다음은 읽지 않는다\n  - `.env`\n  - 고객 원본", ["Read(.env)"]],
     ["예외를 두는 문장", "`.env` 말고는 읽지 않는다.", ["Read(.env)"]],
     ["말로 덧붙인 대상", "`.env` 뿐 아니라 고객 원본도 읽지 않는다.", ["Read(.env)"]],
     ["인자가 붙은 명령", "`git push` 를 실행하지 않는다.", ["Bash(git push)"]],
@@ -55,6 +57,7 @@ describe("금지 항목이 문장의 일부만 막으면 지우라고 하지 않
   })
 
   test("항목 여럿이 문장의 대상을 모두 막으면 지운다", () => {
+    assert.ok(verdicts("다음 파일은 읽지 않는다.\n- `config/prod.yml`\n", deny("Read(config/prod.yml)")).some((verdict) => verdict.endsWith("제거")))
     assert.deepEqual(verdicts("`.env` 와 `config/prod.yml` 은 읽지 않는다.\n", deny("Read(.env)", "Read(config/**)")), ["1 제거"])
   })
 })
@@ -93,6 +96,16 @@ test("환경 변수가 여럿이면 저마다의 값과 견주고, 설정 파일
   assert.deepEqual(verdicts(rule, { env: { AAA_X: "0", BBB_X: "1" } }), ["1 제거", "1 제거"])
   assert.deepEqual(verdicts(rule, { env: { AAA_X: "1", BBB_X: "1" } }), ["1 보류", "1 제거"])
   assert.deepEqual(verdicts("환경 변수 `AAA_X` 는 settings.json 으로 설정한다.\n", { env: { AAA_X: "1" } }), ["1 제거"])
+})
+
+test("환경 변수의 값을 다른 변수의 값이나 다른 문장의 낱말로 읽지 않는다", () => {
+  const both = (AAA_X: string, BBB_X: string) => ({ env: { AAA_X, BBB_X } })
+  assert.deepEqual(verdicts("환경 변수 `FOO_X` 를 1 로, `FOO` 를 0 으로 설정한다.\n", { env: { FOO_X: "1", FOO: "1" } }).sort(), ["1 보류", "1 제거"])
+  assert.deepEqual(verdicts("환경 변수는 0 을 `AAA_X` 에, 1 을 `BBB_X` 에 넣는다.\n", both("1", "1")), ["1 보류", "1 보류"])
+  assert.deepEqual(verdicts("환경 변수 `AAA_X` 와 `BBB_X` 를 0 으로 설정한다.\n", both("0", "0")), ["1 제거", "1 제거"])
+  assert.deepEqual(verdicts("환경 변수 `AAA_X` 의 값은 true 다. 전역 설정에 둔다.\n", { env: { AAA_X: "false" } }), ["1 보류"])
+  assert.deepEqual(verdicts("환경 변수 `AAA_X` 를 설정한다. 값은 `true` 다.\n", { env: { AAA_X: "false" } }), ["1 보류"])
+  assert.deepEqual(verdicts("환경 변수 `AAA_X` 를 설정한다. 이 값은 `orch` 가 읽는다.\n", { env: { AAA_X: "1" } }), ["1 제거"])
 })
 
 test("명령 전체의 경로를 따옴표로 감싼 훅도 찾는다", () => {

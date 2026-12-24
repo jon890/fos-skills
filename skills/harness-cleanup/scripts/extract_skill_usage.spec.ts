@@ -66,6 +66,12 @@ test("갈라 나온 파일을 먼저 읽어도 정정과 중단이 있던 쪽의
     assert.deepEqual(usage(files).counts.plan, [1, 1, 1, 1, 0, 0, 6])
 })
 
+test("같은 호출이 하위 에이전트 기록에도 있으면 주 세션의 호출로 센다", () => {
+  const shared = [call("plan", "2026-12-20T00:01:00Z", "t1")]
+  const copied = [...shared, user("[Request interrupted by user]", "2026-12-20T00:03:00Z")]
+  assert.deepEqual(usage({ main1: shared, "main1/subagents/agent-x": copied }).counts.plan, [1, 1, 0, 1, 0, 0, 3])
+})
+
 test("한 파일에 두 번 실린 슬래시 명령 레코드는 한 번만 센다", () => {
   const slash = user("<command-name>/plan</command-name>", "2026-12-20T00:00:00Z", { uuid: "u1" })
   assert.deepEqual(usage({ a: [slash, slash] }).counts.plan, [1, 1, 0, 0, 0, 0, 0])

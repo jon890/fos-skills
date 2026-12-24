@@ -216,11 +216,11 @@ export function main(argv: string[]): number {
       // diff 는 이동을 삭제와 추가로 보여주므로 이 가드가 없으면 절 이동마다 오탐이 난다.
       if (body.includes(removed)) continue
 
-      // 콜론까지 적은 참조가 있으면 그것만 본다. 없으면 콜론을 뗀 이름으로 찾는다
+      // 콜론까지 적은 참조가 있으면 그것만 본다. 없으면 콜론을 뗀 이름으로 찾되, 본문에 남은 낱말이면 이름으로 보지 않는다
       const holding = (text: string) => referenceDocs(refs).filter((p) => readTextReplace(p).includes(text))
       const exact = holding(removed)
       const label = exact.length ? removed : bare
-      let owners = exact.length ? exact : holding(bare)
+      let owners = exact.length ? exact : body.includes(bare) ? [] : holding(bare)
 
       // 기준 커밋에 없던 참조 문서는 드리프트 대상이 아니다.
       // 절을 새 참조 파일로 옮기는 것이 이 스킬이 처방하는 정상 작업인데,
