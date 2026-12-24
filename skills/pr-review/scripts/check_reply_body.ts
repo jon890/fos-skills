@@ -36,11 +36,14 @@ const NOT_W_BEFORE = `(?<!${W})`
 const TRIGGER = new RegExp(`(?:/review|@claude|@github-actions|@dependabot)${NOT_W_AFTER}`, "giu")
 const NAME = "[\\p{L}\\p{N}_.-]+"
 const AUTOLINK = new RegExp(`(?:${NAME}/${NAME})?#\\p{Nd}+|${NOT_W_BEFORE}GH-\\p{Nd}+${NOT_W_AFTER}`, "gu")
-const CODE_SPAN = /`[^`\n]*`/g
+// 여는 백틱 묶음과 같은 길이의 묶음으로 닫힌다
+const CODE_SPAN = /(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)/g
 // 여는 백틱 뒤에 백틱이 또 있으면 펜스가 아니라 한 줄짜리 코드 스팬이다. 앞의 목록 표시도 받는다
-const FENCE_OPEN = new RegExp(`^((?:${PY_SPACE}|(?:[-*+]|\\d+[.)])${PY_SPACE})*)(\`{3,})[^\`]*$`)
-const FENCE_CLOSE = new RegExp(`^${PY_SPACE}*(\`{3,})${PY_SPACE}*$`)
+const FENCE_OPEN = new RegExp(`^((?:${PY_SPACE}|(?:[-*+]|\\d+[.)])${PY_SPACE})*)(\`{3,}(?=[^\`]*$)|~{3,})`)
+const FENCE_CLOSE = new RegExp(`^${PY_SPACE}*(\`{3,}|~{3,})${PY_SPACE}*$`)
 const INDENT = new RegExp(`^${PY_SPACE}*`)
+const ITEM = new RegExp(`(?:[-*+]|\\d+[.)])${PY_SPACE}+`, "g")
+const ITEMS = new RegExp(`^${PY_SPACE}*(?:${ITEM.source})*`)
 
 // 이 글 다음 글자가 놓이는 칸. 탭은 다음 4의 배수 칸으로 간다
 const columnAfter = (text: string) => [...text].reduce((at, ch) => (ch === "\t" ? at + 4 - (at % 4) : at + 1), 0)
@@ -54,23 +57,33 @@ export function findings(bytes: Uint8Array): Finding[] {
   if (lines.at(-1) === "") lines.pop()
   const out: Finding[] = []
   // 목록 표시 뒤에서 연 펜스는 안쪽도 검사한다. 닫는 줄을 여는 줄로 잘못 세지 않으려고 자리만 기억한다
-  // column 은 그 목록 항목의 내용이 시작하는 칸이다. 목록 밖에서 연 펜스는 0 이다
-  let fence: { length: number; column: number } | null = null
+  // column 은 펜스를 담은 목록 항목의 내용이 시작하는 칸이다. 목록 밖에서 연 펜스는 0 이다
+  let fence: { mark: string; column: number; skip: boolean } | null = null
+  // 열려 있는 목록 항목들의 내용이 시작하는 칸. 안쪽 항목이 뒤다
+  let items: number[] = []
   lines.forEach((raw, index) => {
     const lineno = index + 1
     // 내용보다 얕게 들여쓴 줄이 오면 그 항목이 끝난 것이라 안의 펜스도 끝난다. 빈 줄은 항목을 끝내지 않는다
-    if (fence && pyStrip(raw) && columnAfter(INDENT.exec(raw)![0]) < fence.column) fence = null
+    const indent = columnAfter(INDENT.exec(raw)![0])
+    if (fence && pyStrip(raw) && indent < fence.column) fence = null
     if (fence) {
-      if ((FENCE_CLOSE.exec(raw)?.[1].length ?? 0) >= fence.length) {
+      // 여는 묶음과 같은 글자로 그만큼 긴 줄만 닫는다
+      if (FENCE_CLOSE.exec(raw)?.[1].startsWith(fence.mark)) {
         fence = null
         return
       }
-      if (fence.column === 0) return
+      if (fence.skip) return
     } else {
+      if (pyStrip(raw)) items = items.filter((column) => column <= indent)
+      const outer = items.at(-1) ?? 0
+      const marks = ITEMS.exec(raw)![0]
+      for (const m of marks.matchAll(ITEM)) items.push(columnAfter(marks.slice(0, m.index + m[0].length)))
       const open = FENCE_OPEN.exec(raw)
-      if (open) {
-        fence = { length: open[2].length, column: pyStrip(open[1]) ? columnAfter(open[1]) : 0 }
-        if (fence.column === 0) return
+      const listed = open !== null && pyStrip(open[1]) !== ""
+      // 항목의 내용보다 네 칸 이상 들여쓴 줄은 펜스가 아니라 들여쓴 코드다
+      if (open && (listed || indent - outer < 4)) {
+        fence = { mark: open[2], column: listed ? columnAfter(open[1]) : outer, skip: !listed }
+        if (fence.skip) return
       }
     }
     const line = raw.replace(CODE_SPAN, "")

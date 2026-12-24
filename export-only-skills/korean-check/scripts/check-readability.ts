@@ -10,7 +10,7 @@
 //     node check-readability.ts --hook                           PostToolUse 훅 모드 (stdin 으로 JSON)
 //
 // 발견 줄을 stdout 으로 출력한다. TILDE, DASH, QUOTE, DOT 은 실패 줄을 출력하고 종료 코드 1 로 끝난다. 경고만 있으면 0 이다.
-// 사용법 오류이거나 넘긴 경로에 파일이 없으면 2 로 끝난다.
+// 사용법 오류이거나 넘긴 경로에 파일이 없거나 읽지 못하면 2 로 끝난다.
 // --hook 은 편집 후 알림이므로 종료 코드 0 으로 발견과 고칠 방법을 전달한다.
 // 이 모드는 파일 전체를 알린다. 바꾼 줄만 알리는 편집 훅은 korean-style-check.ts --hook 이 이 검사기의 check 를 불러 맡는다.
 //
@@ -741,16 +741,14 @@ export function checkLines(path: string, lines: string[], agentDoc = false): Fin
   return found
 }
 
-// 한 파일을 검사한다. 읽지 못하면 stderr 로 알리고 빈 목록을 돌려준다.
+// 한 파일을 검사한다. 읽지 못하거나 UTF-8 이 아니면 던진다.
 export function check(path: string): Finding[] {
-  let bytes: Buffer
-  try {
-    bytes = readFileSync(path)
-  } catch (error) {
-    write(2, `${path}: 읽기 실패, ${(error as Error).message}\n`)
-    return []
-  }
-  return checkLines(path, pySplitLines(normalizeNewlines(pyDecode(bytes))), isAgentDoc(path))
+  return checkLines(path, pySplitLines(normalizeNewlines(pyDecode(readFileSync(path)))), isAgentDoc(path))
+}
+
+// 읽지 못한 파일을 stderr 로 알린다. 발견 없음으로 두면 검사하지 않은 파일이 통과로 보인다
+export function unread(path: string, error: unknown): void {
+  write(2, `읽지 못했다: ${path}: ${(error as Error).message}\n`)
 }
 
 const record = (value: unknown): Record<string, unknown> | null => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null)
@@ -770,7 +768,13 @@ export function runHook(input: string): object | null {
   const target = field("tool_input", "file_path") || field("tool_response", "filePath")
   if (typeof target !== "string" || !target.endsWith(".md")) return null
 
-  const found = check(target)
+  let found: Finding[]
+  try {
+    found = check(target)
+  } catch (error) {
+    unread(target, error)
+    return null
+  }
   if (!found.length) return null
 
   const lines = found.flatMap((f) => findingRows(f)).join("\n")
@@ -819,21 +823,26 @@ export function main(argv: string[]): number {
     return 2
   }
 
-  let missing = false
+  let failed = false
   const found: Finding[] = []
   for (const path of argv) {
     // 없는 경로를 0 으로 넘기면 오타 난 경로가 통과로 보인다.
     if (!isFile(path)) {
       write(2, `${path}: 파일이 없다\n`)
-      missing = true
+      failed = true
       continue
     }
-    found.push(...check(path))
+    try {
+      found.push(...check(path))
+    } catch (error) {
+      unread(path, error)
+      failed = true
+    }
   }
 
   for (const f of found) for (const row of findingRows(f)) write(1, `${row}\n`)
 
-  return missing ? 2 : status(found)
+  return failed ? 2 : status(found)
 }
 
 if (isMain(import.meta.url, import.meta.main)) process.exitCode = main(process.argv.slice(2))

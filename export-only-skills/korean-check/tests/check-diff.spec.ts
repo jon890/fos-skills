@@ -2,13 +2,13 @@
 // 기존 줄의 발견이 종료 코드를 올리면 이 모드를 둔 의미가 없고, 더한 줄의 발견이 「기존 줄」 로 빠지면 금지어가 통과한다. 두 방향을 함께 고정한다.
 // 명령 경로는 helpers.ts 의 DIFF 상수 하나다.
 import assert from "node:assert/strict"
-import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { checkerCode } from "../scripts/check-diff.ts"
 import { DiffGit } from "./diff-git.ts"
 import { isExcluded, readExclusions } from "../scripts/exclude.ts"
-import { CHECK, DIFF, RULES, STYLE, cleanEnv, run as runCommand, tempDir, write, type Commands } from "./helpers.ts"
+import { CHECK, DIFF, RULES, STYLE, cleanEnv, run as runCommand, tempDir, write, type Command, type Commands } from "./helpers.ts"
 
 const GIT_ENV = cleanEnv()
 const memory = new DiffGit()
@@ -319,6 +319,30 @@ describe("옵션과 오류", () => {
       assert.ok(done.stdout.includes("usage:") && done.stdout.includes("--base"), done.stdout)
     }
   })
+  test("바뀐 문서 목록을 git 에서 읽지 못하면 통과로 끝내지 않고 2 다", () => {
+    const root = makeRepo()
+    write(join(root, "doc.md"), OLD + "\n결과를 스윕한다.\n")
+    // 인덱스가 깨지면 기준 커밋은 찾아도 파일 목록 조회만 실패한다
+    for (const broken of ["diff", "ls-files"]) {
+      const git: Command = (args, call) => (args[0] === broken ? { status: 128, stderr: "fatal: index file corrupt\n" } : memory.command(args, call))
+      const done = runCommand(DIFF, { cwd: root, env: GIT_ENV, commands: { git } })
+      assert.equal(done.code, 2, `${broken}: ${done.stdout}`)
+      assert.equal(done.stdout, "")
+      assert.ok(done.stderr.includes("check-diff: 바뀐 문서 목록을 읽지 못했다"), done.stderr)
+    }
+  })
+  test("이름에 「:숫자 」 꼴이 들었거나 - 로 시작하는 파일의 발견도 그 파일의 것으로 읽는다", () => {
+    for (const name of ["회의 10:30 정리.md", "-draft.md"]) {
+      const root = makeRepo()
+      write(join(root, name), "문제 없는 문장이다.\n\n결과를 스윕한다.\n")
+      const done = diff(root)
+      assert.equal(done.code, 1, done.stdout + done.stderr)
+      assert.ok(sections(done.stdout)[0].includes(`\n${name}:3: 금지어`), done.stdout)
+      const given = diff(root, `./${name}`)
+      assert.equal(given.code, 1, given.stdout + given.stderr)
+      assert.ok(sections(given.stdout)[0].includes(`\n./${name}:3: 금지어`), given.stdout)
+    }
+  })
   test("검사기가 2 로 끝나면 그 stderr 를 내고 2 다", () => {
     const root = makeRepo()
     write(join(root, "doc.md"), OLD + "\n더한 문장이다.\n")
@@ -561,6 +585,19 @@ describe("--staged", () => {
     const done = staged(root, { env: { ...GIT_ENV, KOREAN_STYLE_RULES: join(tempDir(), "none.md") } })
     assert.equal(done.code, 2, done.stdout + done.stderr)
     assert.equal(done.stdout, "")
+  })
+  test("UTF-8 이 아니던 문서를 UTF-8 로 바꾼 커밋은 막지 않고, 새 금지어는 막는다", () => {
+    const root = makeRepo()
+    writeFileSync(join(root, "old.md"), Buffer.from([0xb9, 0xae, 0xbc, 0xad, 0x0a])) // EUC-KR 로 쓴 "문서"
+    git(root, "add", "--", "old.md")
+    git(root, "commit", "-qm", "euc-kr")
+    stage(root, "old.md", "문서\n")
+    const clean = staged(root)
+    assert.deepEqual([clean.code, clean.stdout, clean.stderr], [0, "", ""])
+    stage(root, "old.md", "문서를 스윕한다\n")
+    const banned = staged(root)
+    assert.equal(banned.code, 1, banned.stdout + banned.stderr)
+    assert.ok(banned.stdout.startsWith("old.md:1: 금지어"), banned.stdout)
   })
   test("임시 폴더를 남기지 않는다", () => {
     const root = makeRepo()

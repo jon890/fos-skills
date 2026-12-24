@@ -98,6 +98,19 @@ test("원문에 이스케이프하지 않은 태그가 있어 못 읽은 블록�
   assert.ok(html.includes(broken))
 })
 
+test("UTF-8 이 아닌 보고서는 글자를 깨뜨려 다시 쓰지 않고 2 로 끝낸다", (t) => {
+  const dir = tempDir("render-mermaid-", t)
+  const file = join(dir, "report.html")
+  const chrome = join(dir, "chrome")
+  writeFileSync(chrome, "", { mode: 0o755 })
+  // EUC-KR 로 저장한 「가나」 가 든 보고서
+  const original = Buffer.concat([Buffer.from("<p>"), Buffer.from([0xb0, 0xa1, 0xb3, 0xaa]), Buffer.from(`</p>${wrap(code("flowchart LR\nA --&gt; B"))}`)])
+  writeFileSync(file, original)
+  const done = run(file, chrome)
+  assert.equal(done.code, 2, done.stderr)
+  assert.deepEqual(readFileSync(file), original)
+})
+
 test("Chrome 이 없으면 원문을 그대로 두고 이유를 알린다", (t) => {
   const dir = tempDir("render-mermaid-", t)
   const file = join(dir, "report.html")

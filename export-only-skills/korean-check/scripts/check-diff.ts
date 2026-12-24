@@ -60,6 +60,7 @@
 // 단락 중간에 더한 줄 때문에 걸려도 첫 줄이 기존 줄이면 「기존 줄」 로 분류된다.
 
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { isUtf8 } from "node:buffer"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, relative, resolve } from "node:path"
 import { ExclusionError, isExcluded, readExclusions } from "./exclude.ts"
@@ -74,8 +75,6 @@ const READABILITY = join(import.meta.dirname, "check-readability.ts")
 const HUNK = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/
 // 뺀 쪽과 더한 쪽을 함께 읽는다. 수가 같으면 차례로 짝을 짓는다
 const HUNK_SIDES = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
-// 두 검사기의 발견 줄은 「경로:줄번호:」 또는 「경로:줄번호  경고/실패」 로 시작한다.
-const FINDING = /^(.+?):(\d+)[: ]/
 const isFailure = (row: string) => BANNED_ROW.test(row) || /  실패 \[(?:TILDE|DASH|QUOTE|DOT)\]/.test(row)
 // 금지어 발견 줄을 알아보는 꼴. 낱말은 바꾸기 전 줄의 발견과 맞춰 보는 데 쓴다
 const BANNED_ROW = /: 금지어 "([^"]+)"/
@@ -131,12 +130,13 @@ const fromRoot = (root: string, path: string): string => relative(root, join(rea
 
 const isUntracked = (path: string): boolean => git(["ls-files", "--error-unmatch", "--", path]).status !== 0
 
-// 범위 안에서 바뀐 .md 와 추적하지 않는 새 .md 를 cwd 기준 경로로 낸다.
-function changedMarkdown(root: string, mergeBase: string): string[] {
+// 범위 안에서 바뀐 .md 와 추적하지 않는 새 .md 를 cwd 기준 경로로 낸다. git 이 실패하면 null 이다.
+function changedMarkdown(root: string, mergeBase: string): string[] | null {
   // diff --name-only 는 저장소 루트 기준 경로를 내고, ls-files 는 cwd 밑만 본다.
   // 둘 다 루트에서 불러 같은 기준으로 맞춘다.
   const tracked = git(["diff", "--name-only", "-z", "--diff-filter=AMR", mergeBase, "--", "*.md"], root)
   const untracked = git(["ls-files", "-z", "--others", "--exclude-standard", "--", "*.md"], root)
+  if (tracked.status !== 0 || untracked.status !== 0) return null
   const names = [...tracked.stdout.split("\0"), ...untracked.stdout.split("\0")].filter(Boolean)
   return [...new Set(names.map((name) => relative(process.cwd(), join(root, name))))].sort(pyStrCompare)
 }
@@ -249,6 +249,7 @@ export function main(argv: string[]): number {
   const mergeBase = pyStrip(mb.stdout)
 
   const paths = files.length ? files : changedMarkdown(root, mergeBase)
+  if (paths === null) return fail("바뀐 문서 목록을 읽지 못했다")
   for (const p of paths) {
     if (!isFile(p)) return fail(`대상이 없다: ${p}`)
     if (!p.endsWith(".md")) return fail(`확장자가 .md 가 아니다: ${p}`)
@@ -273,20 +274,26 @@ export function main(argv: string[]): number {
     added.set(p, lines)
   }
 
+  // - 로 시작하는 이름은 자식 검사기가 옵션으로 읽으므로 ./ 를 붙여 넘기고, 발견 줄에서 원래 이름으로 되돌린다
+  const passed = new Map(paths.map((p) => [p.startsWith("-") ? `./${p}` : p, p]))
+  // 긴 경로부터 맞춰 본다. 한 경로가 다른 경로의 앞부분일 수 있다
+  const names = [...passed.keys()].sort((a, b) => b.length - a.length)
   const fresh: string[] = []
   const old: string[] = []
   let status = 0
   for (const script of [STYLE, READABILITY]) {
-    const { code, out, err } = runChecker(script, paths)
+    const { code, out, err } = runChecker(script, [...passed.keys()])
     if (code === 2) {
       write(2, err || `check-diff: 검사기가 돌지 못했다: ${script}\n`)
       return 2
     }
-    for (const row of out) {
-      const m = FINDING.exec(row)
-      if (!m || !added.has(m[1])) continue
-      const scope = added.get(m[1])
-      if (scope === null || (scope as Set<number>).has(Number(m[2]))) {
+    for (const line of out) {
+      const found = findingOf(line, names)
+      if (!found) continue
+      const path = passed.get(found.path) as string
+      const row = path + line.slice(found.path.length)
+      const scope = added.get(path)
+      if (scope === null || (scope as Set<number>).has(found.line)) {
         fresh.push(row)
         if (isFailure(row)) status = 1
       } else old.push(row)
@@ -470,7 +477,8 @@ function copyAllowFiles(root: string, tmp: string, path: string, done: Set<strin
   }
 }
 
-// 발견 줄이 가리키는 경로와 줄 번호. 넘긴 경로 가운데 줄 머리와 맞는 가장 긴 것을 고른다.
+// 발견 줄이 가리키는 경로와 줄 번호. 두 검사기의 발견 줄은 「경로:줄번호:」 또는 「경로:줄번호  경고/실패」 로 시작한다.
+// 넘긴 경로 가운데 줄 머리와 맞는 가장 긴 것을 고른다.
 // 정규식으로 첫 `:<숫자>` 에서 끊으면 이름에 그 꼴이 든 파일의 발견을 버린다
 function findingOf(row: string, paths: string[]): { path: string; line: number } | null {
   for (const path of paths) {
@@ -538,17 +546,19 @@ function priorFindings(root: string, jobs: { path: string; oldPath: string }[]):
     // 예외 파일 찾기는 .git 이 있는 폴더에서 멈춘다. 임시 폴더 밖으로 올라가지 않게 표시만 둔다
     mkdirSync(join(tmp, ".git"))
     const copied = new Set<string>()
+    // utf-8 이 아닌 옛 문서는 검사기가 읽지 못한다. 바꾸기 전 발견이 없는 것으로 보고 뺀다
+    const readable = oldPaths.filter((_, index) => isUtf8(blobs[index]))
     oldPaths.forEach((oldPath, index) => {
       mkdirSync(dirname(join(tmp, oldPath)), { recursive: true })
       writeFileSync(join(tmp, oldPath), blobs[index])
       copyAllowFiles(root, tmp, oldPath, copied)
     })
     const byOld = new Map<string, Map<number, Map<string, number>>>()
-    const paths = [...oldPaths].sort((a, b) => b.length - a.length)
+    const paths = [...readable].sort((a, b) => b.length - a.length)
     for (const script of [STYLE, READABILITY]) {
       const { code, out, err } = runChecker(
         script,
-        oldPaths.map((oldPath) => `./${oldPath}`),
+        readable.map((oldPath) => `./${oldPath}`),
         tmp,
       )
       if (code === 2) {
