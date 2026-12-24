@@ -208,6 +208,7 @@ describe("block-git-after-cd", () => {
       "echo 'a << b'\ncd /r; git push",
       "ls # a << b\ncd /r; git push",
       "echo $((a << b))\ncd /r; git push",
+      '(((y=1<<2)); echo "(")\ncd /r; git push',
       "cat <<'EOF'\n본문 \\\nEOF\ncd /r; git push",
       "x=$(cat <<EOF\n본문\nEOF)\ncd /r; git push",
       "cat <<'EOF'\r\n본문\r\nEOF\r\ncd /r; git push",
@@ -233,6 +234,7 @@ describe("block-git-after-cd", () => {
     for (const command of ["{ cd /r; git push; }", "A=1 cd /r; git push", "command cd /r; git push", "cd /r; git --no-pager commit -m x", "cd /r; git -c a=b --no-pager push", "cd /r\nx=$(git push)"])
       assert.equal(await decide(HOOK, command), "deny", command)
     assert.equal(await decide(HOOK, "cd /r; git --no-pager log"), "pass")
+    assert.equal(await decide(HOOK, "cd /r\nsha=$(cd /s && git commit -m x)"), "pass")
   })
 
   test("set -e 여도 cd 가 && 나 || 묶음에 들면 실패해도 멈추지 않으므로 거부한다", async () => {
@@ -243,6 +245,8 @@ describe("block-git-after-cd", () => {
       "set -e\nset +e\ncd /r\ngit push",
       "set -e\nset +o errexit\ncd /r; git push",
       "set -e\nX=$(false) && cd /r\ngit push",
+      'set -e\nD="$(mktemp -d)" && cd "$D"\ngit push',
+      "set -e\necho a >/no/f && cd /r\ngit push",
       "set -e\nmkdir /r && echo a && cd /r\ngit push",
     ])
       assert.equal(await decide(HOOK, command), "deny", command)
@@ -252,6 +256,7 @@ describe("block-git-after-cd", () => {
       "set -e\ncd /r || exit 1\ngit push",
       "set -euo pipefail && cd /r\ngit push",
       "set -e\necho a && cd /r\ngit push",
+      'set -e\nX="a b" && echo "$(date)" >/dev/null && cd /r\ngit push',
       "set -eu && export A=1 && cd /r\ngit push",
       "set -e\nX=1 && cd /r\ngit push",
     ])

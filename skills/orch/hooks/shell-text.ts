@@ -54,17 +54,18 @@ function heredocMark(command: string, at: number): { mark: Heredoc; next: number
 export function heredocBody(command: string, at: number, { end, tabs, live }: Heredoc, close: string | null): { body: string; next: number } {
   const body: string[] = []
   while (at < command.length) {
-    let line = ""
+    const joined: string[] = []
     let stop: number
     for (;;) {
       const to = command.indexOf("\n", at)
       stop = to < 0 ? command.length : to
-      line += command.slice(at, stop)
+      const raw = command.slice(at, stop)
       at = to < 0 ? stop : to + 1
-      if (!live || to < 0 || (/\\+$/.exec(command.slice(Math.max(0, stop - 1_000), stop))?.[0].length ?? 0) % 2 === 0) break
-      line = line.slice(0, -1)
+      const continued = live && to >= 0 && (/\\+$/.exec(raw.slice(-1_000))?.[0].length ?? 0) % 2 === 1
+      joined.push(continued ? raw.slice(0, -1) : raw)
+      if (!continued) break
     }
-    if (tabs) line = line.replace(/^\t+/, "")
+    const line = tabs ? joined.join("").replace(/^\t+/, "") : joined.join("")
     if (line === end) break
     if (close !== null && line.startsWith(end) && line.includes(close, end.length)) {
       at = stop - (line.length - end.length)
@@ -79,29 +80,41 @@ export function heredocBody(command: string, at: number, { end, tabs, live }: He
 function arithmeticEnd(command: string, at: number): number | null | undefined {
   let depth = 0
   for (let i = at; i < command.length; i++) {
-    if (command[i] === "(") depth++
+    if (command[i] === "\\") i++
+    else if (command[i] === "'" || command[i] === '"') {
+      // 따옴표 속 괄호는 세지 않는다. 산술식이 아니라 `(((a)); echo "(")` 같은 하위 셸일 수 있다
+      const quote = command[i++]
+      while (i < command.length && command[i] !== quote) i += quote === '"' && command[i] === "\\" ? 2 : 1
+    } else if (command[i] === "(") depth++
     else if (command[i] === ")" && --depth === 0) return command[i - 1] === ")" ? i + 1 : null
   }
   return undefined
 }
 
+const BODY = "본문"
+const MAX_UNCLOSED = 20
+
 export function stripHeredocs(command: string): string {
   return readHeredocs(command).text
 }
 
+// 본문의 `$( )` 안에 다시 겹친 heredoc 의 본문도 낸다
 export function liveHeredocBodies(command: string): string[] {
-  return readHeredocs(command).live
+  const bodies = readHeredocs(command).live
+  for (let i = 0; i < bodies.length; i++) bodies.push(...readHeredocs(bodies[i], true).live)
+  return bodies
 }
 
-function readHeredocs(command: string): { text: string; live: string[] } {
+// inBody 면 command 는 heredoc 본문이다. 따옴표도 글자이고 `$( )` 와 백틱 안만 명령이다
+function readHeredocs(command: string, inBody = false): { text: string; live: string[] } {
   const live: string[] = []
   let out = ""
   let at = 0
   // 열려 있는 `"`, `(`, 백틱을 닫을 글자. 맨 끝이 `"` 일 때만 글자이고 그 밖은 명령이다
-  const open: string[] = []
+  const open: string[] = inBody ? [BODY] : []
   let pending: Heredoc[] = []
-  // 닫히지 않은 괄호를 한 번 만났으면 다시 끝까지 찾지 않는다
-  let balanced = true
+  // 닫히지 않은 괄호가 많으면 그때마다 끝까지 찾지 않는다
+  let unclosed = 0
   const take = (to: number) => {
     out += command.slice(at, to)
     at = to
@@ -109,6 +122,7 @@ function readHeredocs(command: string): { text: string; live: string[] } {
   while (at < command.length) {
     const char = command[at]
     const close = open.at(-1)
+    const quoted = close === '"' || close === BODY
     if (char === "\\") {
       if (command[at + 1] === "\n") {
         out += " "
@@ -118,18 +132,18 @@ function readHeredocs(command: string): { text: string; live: string[] } {
     }
     if (char === close) open.pop()
     else if (char === "`") open.push("`")
-    else if (command.startsWith("$(", at) || (char === "(" && close !== '"')) {
+    else if (command.startsWith("$(", at) || (char === "(" && !quoted)) {
       const from = char === "$" ? at + 1 : at
-      const end = balanced && command.startsWith("((", from) ? arithmeticEnd(command, from) : null
+      const end = unclosed < MAX_UNCLOSED && command.startsWith("((", from) ? arithmeticEnd(command, from) : null
       if (end) {
         take(end)
         continue
       }
-      if (end === undefined) balanced = false
+      if (end === undefined) unclosed++
       open.push(")")
       take(from + 1)
       continue
-    } else if (close !== '"') {
+    } else if (!quoted) {
       if (char === '"') open.push('"')
       else if (char === "'") {
         const ansi = command[at - 1] === "$"
@@ -151,7 +165,7 @@ function readHeredocs(command: string): { text: string; live: string[] } {
         continue
       } else if (char === "\n" && pending.length > 0) {
         take(at + 1)
-        const outer = open.findLast((mark) => mark !== '"') ?? null
+        const outer = open.findLast((mark) => mark !== '"' && mark !== BODY) ?? null
         for (const mark of pending) {
           const { body, next } = heredocBody(command, at, mark, outer)
           if (mark.live) live.push(body)
@@ -215,12 +229,13 @@ const SUBSTITUTED = /^[A-Za-z_]\w*\+?=\$\(/
 
 export function commandStart(masked: string, { start, end }: Piece): number {
   let at = start
-  for (;;) {
+  for (let tries = 0; ; tries++) {
     at += LEAD.exec(masked.slice(at, end))?.[0].length ?? 0
     const assigned = SUBSTITUTED.exec(masked.slice(at, end))
     if (!assigned) return at
     at += assigned[0].length
-    at = afterSubstitution(masked, at, end) ?? at
+    // 겹친 치환마다 닫는 괄호를 끝까지 찾지 않는다
+    if (tries < 20) at = afterSubstitution(masked, at, end) ?? at
   }
 }
 

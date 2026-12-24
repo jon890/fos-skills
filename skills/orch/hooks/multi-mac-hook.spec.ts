@@ -104,6 +104,7 @@ describe("block-cross-mac 훅", () => {
       `cat <<EOF\n  EOF\n${remote}\nEOF`,
       `cat <<1\nEOF\n${remote}\n1`,
       "cat <<끝\n$(ssh 100.64.0.9 ls)\n끝",
+      `cat <<EOF\nit"s\n$(cat <<끝\n${remote}\n끝\n)\nEOF`,
     ])
       assert.equal(decide(command).decision, "deny", command)
     assert.equal(decide(`cat <<'끝'\n${remote}\n끝`).decision, "pass")

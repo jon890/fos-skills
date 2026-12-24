@@ -32,7 +32,7 @@ const GUARD = /^\s*(?:exit|return)\b/
 const ERREXIT = /^\s*set\s+(?:-[a-zA-Z]*e[a-zA-Z]*|-o\s+errexit)\b/
 const ERREXIT_OFF = /^\s*set\s+(?:\+[a-zA-Z]*e[a-zA-Z]*|\+o\s+errexit)\b/
 // 실패하지 않는 명령. 명령 치환이 든 대입은 실패할 수 있어 뺀다
-const NEVER_FAILS = /^\s*(?:(?:set|export|echo|printf|true|:)(?:\s|$)|[A-Za-z_]\w*=[^\s`]*\s*$)/
+const NEVER_FAILS = /^\s*(?:(?:set|export|echo|printf|true|:)(?:\s|$)|[A-Za-z_]\w*=[^\s`]*\s*$)[^<>]*$/
 // `|| { echo 실패; exit 1; }` 는 `|| exit` 와 같다
 const BRACE_GUARD = /\|\|\s*\{[^{}]*\b(?:exit|return)\b[^{}]*\}/g
 const SUBSHELL = /\$?\(([^()]*)\)/
@@ -42,6 +42,11 @@ const REASON =
   "orch: `cd X;` 나 줄바꿈 뒤에 git 쓰기 명령(merge, commit, push, reset, rebase)을 두지 않는다. " +
   "cd 가 실패해도 다음 명령이 돌아 다른 체크아웃에 쓴다. " +
   "`cd X && git ...` 로 잇거나 `git -C X ...` 로 쓴다."
+
+// 파일을 열지 못하면 `echo` 도 실패한다. /dev/null 은 늘 열린다
+function neverFails(segment: string): boolean {
+  return NEVER_FAILS.test(segment.replace(/\d*>>?\s*\/dev\/null(?=\s|$)/g, ""))
+}
 
 // 괄호가 없는 가린 글 한 덩어리를 판정한다.
 function unsafeFlat(input: string): boolean {
@@ -70,7 +75,7 @@ function unsafeFlat(input: string): boolean {
       const next = parts[index + 1]?.join
       // 앞이 모두 `echo` 나 대입처럼 실패하지 않는 명령이면 cd 만 본다
       let first = index
-      while (parts[first].join === "&&" && NEVER_FAILS.test(text.slice(parts[first - 1].start, parts[first - 1].end))) first--
+      while (parts[first].join === "&&" && neverFails(text.slice(parts[first - 1].start, parts[first - 1].end))) first--
       const skippable = parts[first].join === "&&"
       afterCd = !errexit || skippable || next === "&&" || next === "||"
       // `a | cd X` 의 cd 는 subshell 에서 돌아 cwd 를 바꾸지 않는다
@@ -84,12 +89,14 @@ function unsafeFlat(input: string): boolean {
 }
 
 function unsafeGitAfterCd(command: string): boolean {
-  let text = mask(stripHeredocs(command))
+  const source = stripHeredocs(command)
+  // 큰따옴표 안의 명령 치환은 가려져 있다. `D="$(mktemp -d)"` 가 실패할 수 있는 대입으로 보이게 백틱을 남긴다
+  let text = mask(source).replace(/"_+"/g, (quoted, at: number) => (/\$\(|`/.test(source.slice(at, at + quoted.length)) ? '"`' + quoted.slice(2) : quoted))
   // 안쪽 괄호부터 따로 판정한다. 바깥에서는 그 안의 cd 를 지우고 git 쓰기가 있었다는 것만 남긴다
   for (let m = SUBSHELL.exec(text); m; m = SUBSHELL.exec(text)) {
     if (unsafeFlat(m[1])) return true
-    // `x=$(git push)` 도 쓰기로 보이게 앞을 띄우고, 쓰기가 아니면 실패할 수 있는 치환으로 보이게 백틱을 남긴다
-    const standIn = GIT_WRITE.test(" " + m[1]) ? " git commit" : "``"
+    // `x=$(git push)` 도 쓰기로 보이게 앞을 띄운다. `x=$(cd X && git push)` 는 안쪽 cd 가 폴더를 정해 띄우지 않는다. 쓰기가 아니면 실패할 수 있는 치환으로 보이게 백틱을 남긴다
+    const standIn = GIT_WRITE.test(" " + m[1]) ? (CD.test(m[1]) ? "git commit" : " git commit") : "``"
     text = text.slice(0, m.index) + standIn + text.slice(m.index + m[0].length)
   }
   return unsafeFlat(text)
