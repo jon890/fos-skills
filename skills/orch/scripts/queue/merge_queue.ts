@@ -47,7 +47,7 @@
 //      worker 나 사람이 push 한 커밋(로컬에서 base 를 합친 merge 포함)이 섞였으면 지금처럼 `검사 중 HEAD 가 바뀌었다` 로 보류한다.
 //      앞지르기 시도에서는 새 CI 를 기다리지 않고 제 차례에 다시 본다
 //   6. 처음 읽은 HEAD 로 --match-head-commit 머지하고 MERGED 를 확인한 뒤 원격을 fetch 하고 원격 브랜치를 지운다.
-//      조회가 실패해 MERGED 인지 읽지 못하면 머지되지 않은 것으로 보지 않고 읽을 때까지 다시 확인한다.
+//      조회가 실패해 MERGED 인지 읽지 못하면 머지되지 않은 것으로 보지 않고 읽을 때까지 다시 확인하고, 5분마다 경과 시간을 알린다.
 //      원격 브랜치는 머지한 HEAD 그대로일 때만 지운다(--force-with-lease). 머지한 뒤 올라온 커밋이 있으면 남는다.
 //      fork PR, 정리 명령이 지키는 브랜치(release/*, develop 처럼 오래 쓰는 브랜치, 저장소의 기본 브랜치), --keep-branch 면 지우지 않는다. 그 브랜치를 base 로 둔 열린 PR 이 모두 내 PR 이면
 //      (작성자 목록은 lib/github/gh.ts 의 ownAuthors) 각각 `gh pr edit <n> --base <머지한 PR 의 base>` 로 옮긴 뒤 지운다.

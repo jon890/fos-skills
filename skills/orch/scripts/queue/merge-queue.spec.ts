@@ -2345,6 +2345,14 @@ describe("merge_queue 머지 결과 확인", () => {
     assert.equal(mergedLines(c.log()).length, 1)
   })
 
+  test("상태를 계속 읽지 못하면 경과 시간과 멈추는 명령을 주기적으로 알린다", async (t) => {
+    const c = setup(t)
+    const r = await watchedQueue(c, { "1": pr() }, ["1"], failViews(90))
+    assert.equal(r.code, 0, both(r))
+    const notes = r.stdout.split("\n").filter((line) => /경고: 1 머지를 요청하고 \d+분째 .*`orch queue stop`/.test(line))
+    assert.equal(notes.length, 2, both(r))
+  })
+
   test("상태를 읽었는데 머지되지 않았으면 지금처럼 보류한다", async (t) => {
     const c = setup(t)
     const r = await watchedQueue(c, { "1": pr({ merge_delay: 20 }) }, ["1"], failViews(3))

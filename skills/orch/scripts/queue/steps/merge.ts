@@ -267,6 +267,9 @@ async function judgeOnce(stepContext: StepContext, state: StepState, n: string, 
   }
 }
 
+// 머지 결과를 읽지 못하는 동안 경과 시간과 멈추는 명령을 알리는 간격(분). 인증 만료처럼 저절로 풀리지 않는 실패를 사람이 알아채게 한다
+const UNREAD_NOTE_MIN = 5
+
 // 머지 요청을 보낸 뒤 MERGED 인지 확인한다. 한도로 읽지 못하면 앞지르기 시도라도 그 자리에서 기다려 상태를 먼저 본다.
 // 빈 응답은 머지되지 않은 것이 아니라 확인하지 못한 것이다. 상태를 읽을 때까지 이어 묻는다. 오래 걸리면 상주 루프가 QUEUE-STUCK 으로 알린다.
 // 요청 자체가 한도로 거절됐고 PR 이 열려 있으면 AskAgain 이다. 거절된 요청이 실제로는 머지됐을 수 있어 확인 없이 다시 요청하지 않는다
@@ -282,11 +285,15 @@ async function confirmMerged(stepContext: StepContext, state: StepState, output:
   const limits = new LimitWaits(stepContext, state, n, true)
   let limited = output.limited
   let unread = 0
+  let waited = 0
+  let noted = 0
+  const since = performance.now()
   for (;;) {
     if (limited) await limits.wait(limited, "머지 결과를 확인")
     try {
       for (let open = 0; open < 3;) {
         await nap(stepContext, 5)
+        waited += 5
         const seen = await field(stepContext, state, n, "state", ".state")
         if (seen === "MERGED") return
         if (seen) {
@@ -296,7 +303,15 @@ async function confirmMerged(stepContext: StepContext, state: StepState, output:
         refuseWhenStopping(n)
         unread += 1
         if (unread === 1) out(`경고: ${n} 머지를 요청했지만 PR 상태를 읽지 못했다. 머지됐는지 읽을 때까지 다시 확인한다`)
-        if (unread % 3 === 0) await nap(stepContext, 60)
+        const minutes = Math.floor((stepContext.sleepScale === 1 ? (performance.now() - since) / 1000 : waited) / 60)
+        if (minutes >= noted + UNREAD_NOTE_MIN) {
+          noted = minutes
+          out(`경고: ${n} 머지를 요청하고 ${minutes}분째 PR 상태를 읽지 못했다. GitHub 인증과 연결을 확인한다. 그만 기다리려면 \`orch queue stop\` 을 쓴다`)
+        }
+        if (unread % 3 === 0) {
+          await nap(stepContext, 60)
+          waited += 60
+        }
       }
     } catch (error) {
       if (!(error instanceof GhRateLimit)) throw error
