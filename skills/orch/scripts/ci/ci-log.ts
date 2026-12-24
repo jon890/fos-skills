@@ -1,4 +1,4 @@
-// 실패한 CI job 의 로그를 실행이 끝나기 전에도 받아 실패 줄만 보이고, 주 checkout 에서는 실패 job 을 다시 돌린다.
+// 실패한 CI job 의 로그를 실행이 끝나기 전에도 받아 실패 줄만 보이고, --rerun 이면 실패 job 을 다시 돌린다.
 // 계약은 docs/features/merge/orch-ci-log/spec.md, 동작과 출력 줄은 design.md 의 「인터페이스와 데이터」 와 「실패와 일관성」 이다.
 // 순수 함수(인자 풀기, 로그 정리, 줄 고르기, 롤업 나누기)는 core/ci-log.ts 에 있다.
 //
@@ -8,7 +8,8 @@
 //     인자가 없으면 작업 폴더의 지금 브랜치 PR 이다. PR 이면 지금 HEAD 실행의 실패 job 을 모두, job 이면 그 job 하나를 본다.
 //     job 번호는 PR 번호와 나눌 수 없어 --job 으로만 받는다.
 //     --rerun     실패 job 이 든 실행이 끝나기를 기다렸다가 다시 돌린다. PR 이면 그 실행의 실패 job 전부, job 이면 그 job 하나다.
-//                 주 checkout 에서만 쓴다. 워크트리(worker)에서 부르면 GitHub 를 부르기 전에 거절한다(스펙 REQ8, DECISION6).
+//                 주 checkout 에서 쓴다. 워크트리(worker)에서는 지시서 permissions 에 ci-rerun 이 있을 때 자기 작업의 PR 만 되고,
+//                 허락이나 작업 대상을 확인하지 못하면 거절한다(스펙 REQ8, DECISION6).
 //                 실패 job 의 회차가 실행의 회차보다 작으면 이미 다시 돌린 것이라 건너뛴다.
 //     --max-wait  --rerun 이 기다리는 전체 한도(초). 기본 540. 넘으면 남은 실행을 WAITING 으로 알리고 3 으로 끝난다.
 //
@@ -32,7 +33,7 @@
 //
 // 종료 코드(겹치면 1 > 3 > 0):
 //     0  실패 로그나 외부 실패를 보였다. --rerun 이면 모든 대상을 다시 돌렸거나 이미 다시 돌린 것뿐이다
-//     1  조회, 로그 받기, 다시 돌리기 가운데 하나라도 실패했다. 워크트리에서 부른 --rerun 을 거절했다
+//     1  조회, 로그 받기, 다시 돌리기 가운데 하나라도 실패했다. 워크트리에서 부른 --rerun 의 허락을 확인하지 못해 거절했다
 //     2  사용법 오류. git 저장소 밖에서 불렀다
 //     3  아직이다. 실패가 없다(NO-FAILED), 가리킨 job 이 진행 중이다, --rerun 의 대기 한도를 넘겼다
 //
@@ -286,7 +287,7 @@ export function main(argv: string[]): number {
     label = `job ${job.data.id}`
     attempts.set(String(job.data.id), job.data.run_attempt ?? 1)
     if (job.data.status !== "completed") pending = [job.data.name]
-    else if (["failure", "cancelled", "timed_out", "startup_failure", "action_required"].includes(job.data.conclusion ?? "")) {
+    else if (FAILED_CONCLUSIONS.includes((job.data.conclusion ?? "").toUpperCase())) {
       jobs = [{ name: job.data.name, conclusion: (job.data.conclusion ?? "").toUpperCase(), url: job.data.html_url, run: String(job.data.run_id), job: String(job.data.id) }]
     }
   }

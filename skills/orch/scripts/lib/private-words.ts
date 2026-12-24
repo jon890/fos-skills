@@ -1,5 +1,5 @@
 // 공개 저장소에 비공개 낱말(사용자가 목록에 적은 운영 정보)이 들어가지 않게 찾는다. 스펙은 docs/features/merge/private-leak-guard/spec.md 다.
-// worker 훅(githooks/dispatch.mjs), 머지 전 검사(queue/steps/private-words.ts), doctor 가 이 파일 하나를 함께 쓴다.
+// worker 훅(githooks/dispatch.mjs), 머지 전 검사(lib/pr/merge-readiness.ts), doctor 가 이 파일 하나를 함께 쓴다.
 // lib/launch/commit-check.ts 가 이 파일을 worker 워크트리의 훅 폴더에 복사해 그대로 실행하므로 Node 내장 모듈만 import 한다. schema 파일에서는 실행할 때 사라지는 타입만 가져온다.
 //
 // 목록: ~/.config/orch/private-words.txt(ORCH_PRIVATE_WORDS 가 있으면 그 경로. 테스트가 실제 목록과 떼어 놓는 자리다).
@@ -136,13 +136,6 @@ export function mask(text: string, words: PrivateWord[]): string {
   let out = text
   for (const w of words) out = out.replace(new RegExp(w.word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "***")
   return out
-}
-
-// 보류 이유처럼 그대로 로그에 쓰는 한 줄 글. 낱말이 있으면 값 대신 위치만 남긴다. source 는 그 글을 읽은 곳(`PR 본문`)이고 text 는 그 글 전체다
-export function redactLine(value: string, words: PrivateWord[], source: string, text: string): string {
-  if (matchedEntry(value, words) === null) return value
-  const index = text.split(/\r?\n/).findIndex((line) => line.includes(value))
-  return `비공개 낱말이 있어 값을 생략한다(${source}${index >= 0 ? ` ${index + 1}번째 줄` : ""})`
 }
 
 // PR 댓글 조회 결과의 줄. 한 줄에 [id, body] 하나다(--jq 의 @json). 줄을 읽지 못하면 null 이다

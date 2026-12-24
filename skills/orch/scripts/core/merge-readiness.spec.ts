@@ -219,12 +219,17 @@ test("공개 지식을 받는 저장소에서 공개 경로를 바꾼 PR 만 합
   assert.deepEqual(texts({ ...touched, facts: { ...touched.facts, publicMerge: { ok: true, value: null } } }, full, p), [])
   const blocked = judgeReadiness({ ...touched, facts: { ...touched.facts, publicMerge: { ok: true, value: "공개 지식 검사 위반: docs/knowledge/public/a.md 사내 주소" } } }, p, full).reasons
   assert.deepEqual(
-    blocked.map((r) => [r.kind, r.text]),
-    [["public", "공개 지식 검사 위반: docs/knowledge/public/a.md 사내 주소"]],
+    blocked.map((r) => [r.kind, r.text, r.wait]),
+    // wait 가 있어야 상주 루프가 조회 오류(WATCH-ERROR)가 아니라 대기 줄로 낸다
+    [["public", "공개 지식 검사 위반: docs/knowledge/public/a.md 사내 주소", "공개 지식 검사 위반: docs/knowledge/public/a.md 사내 주소"]],
   )
   assert.ok(blocksMerge({ reasons: blocked }))
-  const lookup = texts({ ...touched, facts: { ...touched.facts, publicMerge: { ok: false, error: "공개 지식 검사에 필요한 base 나 HEAD 를 받지 못했다" } } }, full, p)
-  assert.deepEqual(lookup, ["공개 지식 검사에 필요한 base 나 HEAD 를 받지 못했다"])
+  const lookup = judgeReadiness({ ...touched, facts: { ...touched.facts, publicMerge: { ok: false, error: "공개 지식 검사에 필요한 base 나 HEAD 를 받지 못했다" } } }, p, full).reasons
+  assert.deepEqual(
+    lookup.map((r) => [r.kind, r.text, r.wait]),
+    [["lookup", "공개 지식 검사에 필요한 base 나 HEAD 를 받지 못했다", undefined]],
+    "조회 실패는 오류로 남긴다",
+  )
   assert.deepEqual(judgeReadiness(touched, policy, full).need, [], "받지 않는 저장소에서는 끈다")
 })
 

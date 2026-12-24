@@ -191,6 +191,25 @@ test("보드는 후보와 받은 알림을 저장소별로 세고 보류는 뺀�
   assert.equal(localFeedbackCount(local, repos), 3)
 })
 
+test("보드는 대표를 기다리는 core 중복을 세지 않고, 보낼 수 있게 되면 fos-skills 보드만 센다", () => {
+  const repos = [
+    { name: "fos-skills", path: core },
+    { name: "sample", path: local },
+  ]
+  candidate(core, "rep", "후보", "core 스킬")
+  candidate(core, "core-dup", "기각(중복: rep)", "core 스킬")
+  candidate(local, "local-dup", "기각(중복: fos-skills/rep)", "core 스킬")
+  candidate(local, "own-dup", "기각(중복: own)", "이 저장소")
+  collectFeedback(repos)
+  assert.equal(localFeedbackCount(core, repos), 1, "대표 후보만 센다")
+  assert.equal(localFeedbackCount(local, repos), 1, "저장소 몫의 중복 기각만 받은 알림이다")
+  // 대표가 기각되면 중복 둘은 보낼 알림이 된다. 보낼 알림은 fos-skills 보드만 센다
+  candidate(core, "rep", "기각(이유)", "core 스킬")
+  collectFeedback(repos)
+  assert.equal(localFeedbackCount(core, repos), 3)
+  assert.equal(localFeedbackCount(local, repos), 1)
+})
+
 test("이미 있는 보류 파일은 모아 보기에서 보류로 묶고 저장소 몫은 저장소 묶음에 남긴다", () => {
   const files = [candidate(local, "held", "보류(나중)", "core 스킬"), candidate(local, "old", "보류(나중)"), candidate(local, "own", "보류(나중)", "이 저장소")]
   const texts = files.map((file) => readFileSync(file, "utf8"))
