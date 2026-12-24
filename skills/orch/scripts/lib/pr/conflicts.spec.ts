@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { findConflicts } from "./conflicts.ts"
+import { fetchPrHead, findConflicts } from "./conflicts.ts"
 import { withGitHub } from "../github/port.ts"
 import type { PrFacts } from "../github/types.ts"
 import { withRun } from "../proc.ts"
@@ -50,4 +50,25 @@ test("열린 PR 이 200개를 넘어도 목록 뒤쪽 PR 의 충돌을 찾는다
 test("열린 PR 목록이 조회 상한에서 잘리면 전체를 본 것으로 치지 않는다", () => {
   const got = find(1000)
   assert.equal(got.ok, false)
+})
+
+test("원격에 PR 브랜치와 같은 이름의 태그가 있어도 브랜치의 HEAD 를 받는다", () => {
+  const head = oid(7)
+  const remote: Record<string, string> = { "refs/tags/feat": oid(1), "refs/heads/feat": head }
+  const local = new Set<string>()
+  const runner = (argv: string[]): RunResult => {
+    const done = (code: number) => ({ code, stdout: "", stderr: "", timedOut: false })
+    if (argv.includes("cat-file")) return done(local.has(argv.at(-1)!.replace("^{commit}", "")) ? 0 : 1)
+    if (!argv.includes("fetch")) throw new Error(`테스트가 모르는 명령이다: ${argv.join(" ")}`)
+    // git 은 짧은 이름을 태그에서 먼저 찾는다(gitrevisions 의 refname 규칙)
+    const ref = argv.at(-1)!
+    const got = [ref, `refs/tags/${ref}`, `refs/heads/${ref}`].find((name) => Object.hasOwn(remote, name))
+    if (got) local.add(remote[got])
+    return done(got ? 0 : 128)
+  }
+  const pr = { number: 7, headRefName: "feat", headRefOid: head, isCrossRepository: false }
+  assert.deepEqual(
+    withRun(runner, () => fetchPrHead("/repo", pr)),
+    { ok: true },
+  )
 })

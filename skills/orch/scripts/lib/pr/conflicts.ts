@@ -89,12 +89,13 @@ export function baseHead(repo: string, base: string, env?: RunOptions["env"]): {
   return { ok: true, sha }
 }
 
-// PR HEAD 커밋을 로컬에 둔다. 이미 있으면 받지 않는다. cross repo PR 은 refs/pull/<번호>/head 를, 아니면 headRefName 을 origin 에서 받는다.
+// PR HEAD 커밋을 로컬에 둔다. 이미 있으면 받지 않는다. cross repo PR 은 refs/pull/<번호>/head 를, 아니면 refs/heads/<headRefName> 을 origin 에서 받는다.
+// 짧은 이름을 넘기면 git 이 같은 이름의 태그를 먼저 골라 PR HEAD 를 받지 못한다.
 // 받은 뒤에도 그 커밋이 없으면 ok: false 다.
 export function fetchPrHead(repo: string, pr: Pick<OpenPr, "number" | "headRefName" | "headRefOid" | "isCrossRepository">, env?: RunOptions["env"]): { ok: true } | Failure {
   const has = () => git(repo, ["cat-file", "-e", `${pr.headRefOid}^{commit}`]).code === 0
   if (has()) return { ok: true }
-  const ref = pr.isCrossRepository ? `refs/pull/${pr.number}/head` : pr.headRefName
+  const ref = pr.isCrossRepository ? `refs/pull/${pr.number}/head` : `refs/heads/${pr.headRefName}`
   const done = git(repo, ["fetch", "-q", "origin", ref], { env })
   if (has()) return { ok: true }
   const why = done.code !== 0 ? `: ${done.stderr.trim() || `종료 코드 ${done.code}`}` : ""
