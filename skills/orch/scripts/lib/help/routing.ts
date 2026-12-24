@@ -36,7 +36,8 @@ export const ROUTING_MODELS: HelpDoc = {
 
 export const ROUTING_REPORT: HelpDoc = {
   command: "orch routing report",
-  purpose: "PR 실측 기록을 에이전트, 모델, 지침 행으로 묶어 시간, 재작업, 비용 추정을 낸다. 모델 표를 고칠 근거로 본다.",
+  purpose:
+    "PR 실측 기록을 에이전트, 모델, 지침 행으로 묶어 시간, 재작업, 비용 추정을 낸다. 모델 표를 고칠 근거로 본다. 기록은 고치지 않고, 옛 Codex 기록을 보정할 값만 처음 부를 때 한 번 파일에 남긴다.",
   args: "[--repo DIR]... [--since YYYY-MM-DD] [--by-size | --compare] [--json | --full]",
   options: [
     ["--repo", "합칠 저장소. 여러 번 줄 수 있다"],
@@ -51,7 +52,7 @@ export const ROUTING_REPORT: HelpDoc = {
 
 export const ROUTING_TASKS: HelpDoc = {
   command: "orch routing tasks",
-  purpose: "PR 마다 토큰과 API 환산 비용을 한 줄씩 낸다. 읽기만 한다. 값이 없으면 이유를 적는다.",
+  purpose: "PR 마다 토큰과 API 환산 비용을 한 줄씩 낸다. 값이 없으면 이유를 적는다. 기록은 고치지 않고, 옛 Codex 기록을 보정할 값만 처음 부를 때 한 번 파일에 남긴다.",
   args: "[--repo DIR]... [--since YYYY-MM-DD] [--json]",
   options: [
     ["--repo", "합칠 저장소. 여러 번 줄 수 있다"],
