@@ -35,6 +35,7 @@
 // 테스트가 waitFree, stopHolders 를
 import { guardWrite, MAIN_GUARD_OPTIONS } from "../../lib/coordinator/main-guard.ts"
 import type { Args, Log, Terminal } from "./shared.ts"
+import { otherRepoProblem } from "../../lib/cleanup/orphan-repos.ts"
 import { LookupError, runWorkers, workerSnapshot } from "../../lib/cleanup/ownership.ts"
 import type { SweepContext } from "./output.ts"
 import type { WorkerRow } from "../../lib/cleanup/ownership.ts"
@@ -93,6 +94,9 @@ export const SWEEP_OPTIONS = {
   "remove-kept": { type: "string", multiple: true },
   "remote-branches": { type: "boolean", default: false },
   orphans: { type: "boolean", default: false },
+  // 아래 둘은 루프(loop/steps/orphan-repos.ts)만 쓴다. 도움말에 적지 않는다
+  "other-repo": { type: "boolean", default: false },
+  "notice-run": { type: "string" },
   trash: { type: "string" },
   apply: { type: "boolean", default: false },
   wait: { type: "string", default: "5" },
@@ -103,7 +107,7 @@ export const SWEEP_OPTIONS = {
 export async function prepareSession(argv: string[]): Promise<Session | { code: number }> {
   let values
   try {
-    const expanded = expandArgs(argv, SWEEP_OPTIONS, ["repo", "base", "run", "specs-dir", "agent-glob", "remove-kept", "trash", "wait", "poll-interval"])
+    const expanded = expandArgs(argv, SWEEP_OPTIONS, ["repo", "base", "run", "specs-dir", "agent-glob", "remove-kept", "trash", "wait", "poll-interval", "notice-run"])
     ;({ values } = parseArgs({ args: expanded, options: SWEEP_OPTIONS, allowPositionals: false }))
   } catch (e) {
     err(usageError(SWEEP, `cleanup-sweep: ${(e as Error).message}`))
@@ -139,7 +143,17 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
   }
   const repos = [...new Set<string>(values.repo.map((repo) => realPath(repo)))]
   const guardWorktrees = new Map<string, Set<string>>()
-  if (values.apply)
+  if (values["other-repo"]) {
+    if (repos.length !== 1 || !values.orphans || values.run) {
+      err("cleanup-sweep: --other-repo 는 --repo 하나, --orphans 와 함께 쓰고 --run 을 받지 않는다")
+      return { code: 2 }
+    }
+    const problem = otherRepoProblem(repos[0])
+    if (problem) {
+      err(`cleanup-sweep: ${problem}`)
+      return { code: 1 }
+    }
+  } else if (values.apply)
     for (const repo of repos) {
       const gate = guardWrite(repo, "cleanup sweep", values["not-main"], { sweepRun: values.run })
       if (gate.code !== 0) return { code: gate.code }
@@ -233,6 +247,8 @@ export async function prepareSession(argv: string[]): Promise<Session | { code: 
     removeKept: new Set((values["remove-kept"] ?? []).map((path) => realPath(path))),
     remoteBranches: values["remote-branches"],
     orphans: values.orphans,
+    otherRepo: values["other-repo"],
+    noticeRun: values["notice-run"] || null,
     trash: trashDir(values.trash),
     apply: values.apply,
     wait,

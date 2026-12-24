@@ -17,6 +17,9 @@ import { oneLine } from "../output.ts"
 import { legacyPaths } from "../paths.ts"
 import { run } from "../proc.ts"
 
+// 저장소 하나를 다시 볼 때까지의 간격
+export const OTHER_REPO_CYCLE_MS = 30 * 60 * 1000
+
 export function reposLock(): StateFile {
   return plainFile(join(machineDir(), "orphan-repos.lock"))
 }

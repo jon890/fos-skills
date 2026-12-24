@@ -1,8 +1,12 @@
 // 주인 없이 남은 워크트리와 브랜치를 판정해 기록한다(--orphans). 아무것도 지우거나 닫지 않는다.
 // --apply 가 없으면 기록을 쓰지 않고 판정만 낸다. 알림은 상주 루프가 기록을 읽어 보낸다(lib/cleanup/orphan-notice.ts).
+// 루프가 꺼진 다른 저장소(--other-repo)에서는 알릴 루프가 없으므로 이 단계가 판정 뒤에 알림까지 보낸다.
 
 import { appendHistory, loadEntries, saveEntries, updateEntries, withOrphanLock, type Judged } from "../../lib/cleanup/orphan-record.ts"
+import { sendOtherRepoNotice } from "../../lib/cleanup/orphan-notice.ts"
+import { loopPresent, OTHER_REPO_CYCLE_MS } from "../../lib/cleanup/orphan-repos.ts"
 import { loadConfig } from "../../lib/config.ts"
+import { defaultBase } from "../../lib/git.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { collectOrphans, type Target } from "./orphan-collect.ts"
 
@@ -13,7 +17,9 @@ export function judged(target: Target): Judged {
   return { key, verdict, fingerprint, path, branch, tip, ahead, dirty: dirtyCount, lastCommitAt, kept: keptIgnored, lost }
 }
 
-function cycleMs(repo: string): number {
+// 다른 저장소는 30분에 한 번 본다(loop/steps/orphan-repos.ts)
+function cycleMs(repo: string, otherRepo: boolean): number {
+  if (otherRepo) return OTHER_REPO_CYCLE_MS
   const pipeline = loadConfig(repo).pipeline as { slow_sec?: unknown } | undefined
   const seconds = Number(pipeline?.slow_sec)
   return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0
@@ -23,10 +29,15 @@ export async function cleanupOrphans(ctx: StepContext, _state: StepState): Promi
   const { repo, args, log } = ctx
   if (!args.orphans) return {}
   const work = async () => {
-    const collected = await collectOrphans({ repo, base: args.base, allWorkers: args.allWorkers })
+    // 부른 뒤 잠금을 잡기까지 그 저장소의 루프가 켜졌으면 그 루프가 맡는다
+    const present = args.otherRepo ? loopPresent(repo) : null
+    if (present) return log(`주인 없음 건너뜀: ${present}`)
+    const base = args.otherRepo ? defaultBase(repo) : args.base
+    if (base === null) return log("주인 없음 건너뜀: origin/HEAD 를 읽지 못해 기준 브랜치를 모른다")
+    const collected = await collectOrphans({ repo, base, allWorkers: args.allWorkers, missingAsBranch: args.otherRepo })
     if (!collected.ok) return log(`주인 없음 건너뜀: ${collected.reason}`)
     const targets = collected.targets
-    const update = updateEntries(loadEntries(repo), targets.map(judged), Date.now(), cycleMs(repo))
+    const update = updateEntries(loadEntries(repo), targets.map(judged), Date.now(), cycleMs(repo, args.otherRepo))
     const count = { delete: 0, notify: 0, keep: 0, owned: 0, marked: 0 }
     let unsure = 0
     for (const { key, verdict } of targets) {
@@ -45,6 +56,11 @@ export async function cleanupOrphans(ctx: StepContext, _state: StepState): Promi
     // 기록을 쓰지 않는 실행은 잠금 파일도 만들지 않는다
     if (!args.apply) await work()
     else if (!(await withOrphanLock(repo, work))) log("주인 없음 건너뜀: 다른 실행이 판정하고 있다")
+    else if (args.otherRepo) {
+      const sent = await sendOtherRepoNotice(repo, args.noticeRun)
+      if (sent.notified) log(`주인 없음 알림: ${sent.notified}개`)
+      for (const reason of sent.failed) log(`주인 없음 알림 실패: ${reason}`)
+    }
   } catch (e) {
     // 이 단계의 실패가 뒤 정리를 막지 않는다
     log(`주인 없음 건너뜀: ${(e as Error).message.split("\n")[0]}`)

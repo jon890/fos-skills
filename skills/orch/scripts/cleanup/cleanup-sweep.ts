@@ -53,6 +53,11 @@ async function sweepRepo(repo: string, args: Args, workers: WorkerRow[], termina
     workerBranches: new Set(allLaunches(repo).flatMap((launch) => (launch.branch ? [launch.branch] : []))),
     code: 0,
   }
+  if (args.otherRepo) {
+    markStage("orphans")
+    Object.assign(state, await cleanupOrphans(ctx, state))
+    return state.code
+  }
   markStage("prepare")
   Object.assign(state, await prepare(ctx, state))
   markStage("worktrees")

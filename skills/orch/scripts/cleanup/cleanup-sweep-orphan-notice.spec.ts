@@ -136,9 +136,10 @@ describe("주인 없는 워크트리의 기록과 알림", () => {
     assert.equal(sent.length, 2)
   })
 
-  test("폴더가 지워진 워크트리는 prune 을 먼저 하는 명령을 안내한다", () => {
+  test("폴더가 지워진 워크트리는 다른 등록을 건드리지 않고 그 등록 하나만 지우는 명령을 안내한다", () => {
     const item = orphanItem(fx.repo, join(fx.repo, "no-such-folder"), { verdict: "notify", reasons: ["전용 폴더 밖"], path: join(fx.repo, "no-such-folder"), branch: "lost-folder" })
-    has(item, "worktree prune && ")
+    has(item, `worktree remove ${join(fx.repo, "no-such-folder")} && `)
+    lacks(item, "prune")
     has(item, "cleanup discard lost-folder")
     lacks(item, "worker launch")
   })
