@@ -15,6 +15,7 @@
 //     1  드리프트 검출
 //     2  사용법 오류이거나 검사 대상이 없음.
 //        기준 커밋 대비 바뀐 `SKILL.md` 가운데 `references/` 를 가진 것이 없으면 2 다. 검사 실패가 아니다
+//     3  기준 커밋을 읽지 못했다. 이름이 틀렸거나 git 저장소가 아니다. 통과가 아니다
 //
 // 이 저장소에서 네 번 반복된 실패가 대상이다.
 // `SKILL.md` 에서 절 이름, 개념, 주어를 바꾸고 그것을 소유한 `references/*.md` 를 안 고쳤다.
@@ -60,6 +61,7 @@ const USAGE = `\`SKILL.md\` 를 고치고 그것이 위임한 참조 문서를 �
     1  드리프트 검출
     2  사용법 오류이거나 검사 대상이 없음.
        기준 커밋 대비 바뀐 \`SKILL.md\` 가운데 \`references/\` 를 가진 것이 없으면 2 다. 검사 실패가 아니다
+    3  기준 커밋을 읽지 못했다. 이름이 틀렸거나 git 저장소가 아니다. 통과가 아니다
 
 이 저장소에서 네 번 반복된 실패가 대상이다.
 \`SKILL.md\` 에서 절 이름, 개념, 주어를 바꾸고 그것을 소유한 \`references/*.md\` 를 안 고쳤다.
@@ -95,6 +97,11 @@ function git(repo: string, ...args: string[]) {
   const done = capture(["git", ...args], { cwd: repo })
   if (done.missing) throw new Error("git 을 찾을 수 없다")
   return done
+}
+
+// 기준이 이 저장소의 커밋인가. 아니면 `git diff` 가 실패하는데, 그 실패는 「바뀌었고 지운 이름은 없다」 로 읽힌다
+function isCommit(repo: string, base: string): boolean {
+  return git(repo, "rev-parse", "--verify", "--quiet", `${base}^{commit}`).code === 0
 }
 
 // 그 경로가 기준 대비 바뀌었는가
@@ -175,10 +182,16 @@ export function main(argv: string[]): number {
   }
 
   let scanned = 0
+  let baseChecked = false
   const findings: string[] = []
   for (const md of skillFiles(repo, scope)) {
     const refs = pjoin(pathParent(md), "references")
     if (!isDir(refs)) continue
+    if (!baseChecked && !isCommit(repo, base)) {
+      write(2, `기준 커밋을 읽지 못했다: ${base}. 커밋 이름과 git 저장소인지 확인한다.\n`)
+      return 3
+    }
+    baseChecked = true
     const rel = relativeTo(md, repo)
     if (!changed(repo, base, rel)) continue
     scanned++
