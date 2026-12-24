@@ -18,7 +18,7 @@ import { sweepOtherRepos } from "./orphan-repos.ts"
 import { setLogFile } from "./shared.ts"
 
 const MIN = 60_000
-const OTHER_LOOP = 4200
+const OTHER_LOOP = 900_004_200
 type Child = { repo: string; args: string[]; env: Record<string, string | undefined> }
 
 let table: ProcessTable

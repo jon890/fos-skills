@@ -65,7 +65,12 @@ export async function main(argv: string[]): Promise<number> {
         process.stderr.write(`orch init: 확인 파일 초안을 저장소 안(${out})에 쓰지 않는다. orch paths tmp 가 만든 폴더를 준다\n`)
         return 2
       }
-      writeFileSync(out, `${JSON.stringify(core.confirmDraft(proposal), null, 2)}\n`)
+      try {
+        writeFileSync(out, `${JSON.stringify(core.confirmDraft(proposal), null, 2)}\n`)
+      } catch (e) {
+        process.stderr.write(`orch init: 확인 파일 초안을 쓰지 못했다: ${(e as Error).message}\n`)
+        return 2
+      }
     }
     process.stdout.write(values.json ? `${JSON.stringify({ proposal, draft: core.confirmDraft(proposal) }, null, 2)}\n` : core.renderProposal(proposal))
     if (values.out !== undefined && !values.json) console.log(next(`INIT-DRAFT ${resolve(values.out)}`, INIT_NEXT))

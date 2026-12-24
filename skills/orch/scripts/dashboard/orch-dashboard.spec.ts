@@ -23,7 +23,7 @@ import { withGhExecAsync } from "../lib/github/gh-port.ts"
 import type { GhExecAsync } from "../lib/github/gh-port.ts"
 import { claudeProjectName } from "../lib/usage/tokens-claude.ts"
 import { writeTaskCardFixtures } from "../../tests/helpers/dashboard-task-card-fixture.ts"
-import { main } from "./orch-dashboard.ts"
+import { allowedHost, main } from "./orch-dashboard.ts"
 
 let dir: string
 // 아직 돌고 있는 서버의 끄기. 테스트가 끄지 못하고 끝나도 다음 테스트 전에 끈다
@@ -568,4 +568,49 @@ test("CLI와 HTTP가 같은 공동 1위와 근거를 내고 추천 탭이 값과
   const missing = await call(port, `/api/candidates?row=${row}`)
   assert.equal(missing.status, 200)
   assert.match((await renderPage(page, missing)).text, /현재 기본 후보.*배정 비율 없음/)
+})
+
+test("주소를 읽을 수 없는 요청에는 400 을 내고 서버가 계속 답한다", async () => {
+  const port = await freePort()
+  const s = start(port)
+  await s.ready
+  assert.equal((await call(port, "//")).status, 400)
+  assert.equal((await call(port, "/api/repos")).status, 200)
+})
+
+test("포트 80 에서는 브라우저가 포트를 뗀 Host 도 받고 다른 포트에서는 받지 않는다", () => {
+  for (const host of ["127.0.0.1", "localhost"]) {
+    assert.equal(allowedHost(host, 80), true, host)
+    assert.equal(allowedHost(`${host}:80`, 80), true, host)
+    assert.equal(allowedHost(host, 7788), false, host)
+  }
+  assert.equal(allowedHost("evil.example", 80), false)
+})
+
+test("코디네이터 기록을 시간 안에 다 읽지 못한 진단은 다시 읽으라는 머리를 함께 낸다", async (t) => {
+  const port = await freePort()
+  const s = start(port)
+  await s.ready
+  // 부를 때마다 10초가 지나 5초인 읽기 한도를 넘긴다
+  let at = Date.now()
+  const clock = t.mock.method(Date, "now", () => (at += 10_000))
+  const late = await call(port, "/api/diagnosis?period=all")
+  assert.equal(JSON.parse(late.body).coordinator[0].share.reason, "읽는 중")
+  assert.equal(late.reading, true)
+  clock.mock.restore()
+  const done = await call(port, "/api/diagnosis?period=all")
+  assert.notEqual(JSON.parse(done.body).coordinator[0].share.reason, "읽는 중")
+  assert.equal(done.reading, false)
+})
+
+test("화면은 60분에 가까운 시간을 시간으로 올려 적고 60분을 남기지 않는다", async () => {
+  const port = await freePort()
+  const s = start(port)
+  await s.ready
+  const page = (await call(port, "/")).body
+  const body = JSON.stringify({ limits: [], merge_minutes_median: { value: 119.5 }, merge_minutes_previous: { value: 59.6 } })
+  const text = (await renderPage(page, { status: 200, body }, "?tab=overview")).text
+  assert.match(text, /2시간 0분/)
+  assert.match(text, /1시간 0분/)
+  assert.doesNotMatch(text, /60분/)
 })

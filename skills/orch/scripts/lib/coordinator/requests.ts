@@ -841,7 +841,7 @@ type DeliveryRetry = { record: RequestRecord | null; boards: BoardOutcome[]; err
 function confirmPlainDelivery(record: RequestRecord, main: string): DeliveryRetry {
   const sent = requestNotice(main, "REQUEST", record, requestText(record))
   if (!sent.ok) return { record, boards: [], error: sent.error, ...(sent.unconfirmed ? { unconfirmed: true as const } : {}) }
-  const confirmed = updateResponse(withoutDeliveryState(record), {})
+  const confirmed = updateResponse(withoutDeliveryState(record), { to_run: main })
   const synced = syncBoards(confirmed)
   return { record: synced.record, boards: synced.outcomes }
 }

@@ -202,6 +202,28 @@ test("PR 을 조회하지 못하면 받아 둔 브랜치가 있어도 선언한 
   assert.match(overlaps(lint(pathsSpec("other", "src/run/b.ts")))[0]?.text ?? "", /다 알 수 없어/)
 })
 
+test("PR 이 열린 클라우드 작업이 여럿이어도 PR 조회는 목록 한 번이고, 목록에 없는 PR 만 하나씩 읽는다", () => {
+  for (const number of [1, 2, 3]) {
+    cloudSpec(world.repo, `run${number}`, { lines: [`paths: [ "src/run${number}/" ]`] })
+    pullRequest(number, [`src/run${number}/a.ts`])
+  }
+  editCloudRecords(world.repo, (rows) => {
+    for (const number of [1, 2, 3]) {
+      const row = cloudRow(`run${number}`, world.repo, { state: "running" })
+      foundPr(row, { number, branch: `feat/run${number}` }, 1)
+      rows.push(row)
+    }
+  })
+  const reads = () => githubCalls().filter((method) => method !== "pulls.files")
+  const found = overlaps(lint(pathsSpec("late", "src/run2/a.ts")))
+  assert.match(found[0]?.text ?? "", /클라우드 작업 run2 에서 고친/)
+  assert.deepEqual(reads(), ["pulls.list"])
+  world.github.calls.length = 0
+  world.github.state.prs["3"].state = "MERGED"
+  assert.deepEqual(overlaps(lint(pathsSpec("late", "src/run2/a.ts"))), found, "겹침 판정은 그대로다")
+  assert.deepEqual(reads(), ["pulls.list", "pulls.view"])
+})
+
 test("PR 에 바뀐 파일이 0개면 선언한 경로로 막는다", () => {
   cloudRun(1)
   pullRequest(1, [])

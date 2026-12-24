@@ -57,9 +57,9 @@
 //     열린 PR 은 base 를 가리지 않고 모두 센다. 다른 base 로 가는 PR 의 번호도 나중에 같은 base 에 모일 수 있어 피하는 쪽을 고른다.
 //
 // 순서: 네트워크 조회는 잠금 밖에서 먼저 하고, 잠금 안에서는 파일만 다룬다.
-//     1. 잠금 밖: 예약을 읽고 예약마다 정리 판정을 한다. --prune 이 아니면 `git fetch --quiet origin <base>`,
-//        `git ls-tree -r --name-only origin/<base> -- <모듈 폴더>`(ADR 이면 그 ADR 폴더 하나) 로 base 최고를, `gh pr list --state open --limit 200
-//        --json number,headRefName,baseRefName,files` 로 열린 PR 의 마이그레이션이나 ADR 을 읽는다. 하나라도 실패하면 예약하지 않는다.
+//     1. 잠금 밖: 예약을 읽고 예약마다 정리 판정을 한다. --prune 이 아니면 `gh pr list --state open --limit 200
+//        --json number,headRefName,baseRefName,files` 로 열린 PR 의 마이그레이션이나 ADR 을, 그 뒤 `git fetch --quiet origin <base>`,
+//        `git ls-tree -r --name-only origin/<base> -- <모듈 폴더>`(ADR 이면 그 ADR 폴더 하나) 로 base 최고를 읽는다. 하나라도 실패하면 예약하지 않는다.
 //        열린 PR 이 200 개 이상이면 목록이 잘렸을 수 있어 실패로 본다.
 //        gh pr list 의 files 는 PR 마다 100개에서 잘릴 수 있다. 한 PR 의 files 가 100개 이상이면
 //        lib/pr/pr-files.ts 의 completePullFiles 가 `gh repo view --json url` 로 호스트와 owner/repo 를 읽고
@@ -132,6 +132,7 @@ import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } fro
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
+import { unquoteGit } from "../cleanup/steps/shared.ts"
 import { expandArgs } from "../lib/args.ts"
 import { renderHelp, usageLine } from "../lib/help/format.ts"
 import { addNext, RESERVE, RESERVE_NEXT, RESERVE_PRUNE } from "../lib/help/queue.ts"
@@ -280,20 +281,7 @@ function lookupNumbers(
   env: RunOptions["env"],
 ): { ok: true; baseMax: Migration | null; baseFiles: Migration[]; open: { branch: string; migrations: Migration[] }[] } | { ok: false; error: string } {
   const { base, module, numberOf } = target
-  const fetched = git(repo, ["fetch", "--quiet", "origin", base], { env })
-  if (fetched.code !== 0) return { ok: false, error: `origin ${base} 를 받지 못했다(종료 코드 ${fetched.code}): ${fetched.stderr}` }
-  let baseMax: Migration | null = null
-  const baseFiles: Migration[] = []
-  for (const dir of target.listed) {
-    const listed = git(repo, ["ls-tree", "-r", "--name-only", `origin/${base}`, "--", dir])
-    if (listed.code !== 0) return { ok: false, error: `origin/${base} 의 ${dir} 를 읽지 못했다(종료 코드 ${listed.code}): ${listed.stderr}` }
-    for (const path of listed.stdout.split("\n")) {
-      const found = path ? numberOf(path) : null
-      if (!found || found.module !== module) continue
-      baseFiles.push(found)
-      if (!baseMax || compareVersion(found.version, baseMax.version) > 0) baseMax = found
-    }
-  }
+  // 열린 PR 을 base 보다 먼저 읽는다. 거꾸로면 그 사이 머지된 PR 의 번호가 양쪽에서 빠진다
   const listed = github().pulls.list({ state: "open", limit: OPEN_LIMIT, fields: OPEN_FIELDS }, { cwd: repo })
   if (!listed.ok) return { ok: false, error: failureText(listed.failure) }
   const got = { data: listed.value }
@@ -311,6 +299,20 @@ function lookupNumbers(
         .map(numberOf)
         .filter((m): m is Migration => m !== null && m.module === module),
     })
+  }
+  const fetched = git(repo, ["fetch", "--quiet", "origin", base], { env })
+  if (fetched.code !== 0) return { ok: false, error: `origin ${base} 를 받지 못했다(종료 코드 ${fetched.code}): ${fetched.stderr}` }
+  let baseMax: Migration | null = null
+  const baseFiles: Migration[] = []
+  for (const dir of target.listed) {
+    const listed = git(repo, ["ls-tree", "-r", "--name-only", `origin/${base}`, "--", dir])
+    if (listed.code !== 0) return { ok: false, error: `origin/${base} 의 ${dir} 를 읽지 못했다(종료 코드 ${listed.code}): ${listed.stderr}` }
+    for (const path of listed.stdout.split("\n").map(unquoteGit)) {
+      const found = path ? numberOf(path) : null
+      if (!found || found.module !== module) continue
+      baseFiles.push(found)
+      if (!baseMax || compareVersion(found.version, baseMax.version) > 0) baseMax = found
+    }
   }
   return { ok: true, baseMax, baseFiles, open }
 }

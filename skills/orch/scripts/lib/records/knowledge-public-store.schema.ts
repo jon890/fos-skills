@@ -65,7 +65,7 @@ export type Draft = {
 export type PublishState = "reserved" | "ready" | "pushed" | "open" | "merged" | "closed"
 
 export type Publish = {
-  // 승인한 원고의 버전과 지문
+  // 승인한 원고의 버전과 지문. 열린 PR 의 새 버전 게시를 되돌리면 지문은 빈 글이다. 올린 버전이 아니라서 같은 내용의 새 원고를 올린 것으로 보지 않게 한다
   version: number
   hash: string
   branch: string

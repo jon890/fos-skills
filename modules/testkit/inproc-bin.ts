@@ -57,7 +57,10 @@ export function evalNodeBin(argv: string[], opts: InprocOptions = {}): InprocRes
   for (const [key, value] of Object.entries({ ...process.env, ...opts.env })) if (value !== undefined) env[key] = value
   let stdout = ""
   let stderr = ""
+  // 처음 부른 process.exit. 진짜 프로세스는 거기서 끝나므로 가짜가 try/catch 나 finally 로 받아도 뒤 출력과 종료 코드를 바꾸지 않는다
+  let exited: Exit | undefined
   const write = (fd: unknown, text: unknown): boolean => {
+    if (exited) return true
     const chunk = typeof text === "string" ? text : Buffer.from(text as Uint8Array).toString("utf8")
     if (fd === 1) stdout += chunk
     else stderr += chunk
@@ -94,7 +97,8 @@ export function evalNodeBin(argv: string[], opts: InprocOptions = {}): InprocRes
     exitCode: { value: undefined as number | undefined, writable: true },
     exit: {
       value: (code?: number) => {
-        throw new Exit(code ?? fakeProcess.exitCode ?? 0)
+        exited ??= new Exit(code ?? fakeProcess.exitCode ?? 0)
+        throw exited
       },
     },
     stdout: { value: { write: (text: unknown) => write(1, text), isTTY: false } },
@@ -115,16 +119,18 @@ export function evalNodeBin(argv: string[], opts: InprocOptions = {}): InprocRes
       })
     const fakeConsole = new Console({ stdout: stream(1), stderr: stream(2), colorMode: false })
     compile(file)(fakeRequire, fakeProcess, module, module.exports, fakeConsole)
-    if (listeners.data.length || listeners.end.length) {
-      for (const listener of listeners.data) listener(opts.input ?? "")
+    if (!exited && (listeners.data.length || listeners.end.length)) {
+      // 표준 입력이 비면 data 는 오지 않고 end 만 온다
+      if (opts.input) for (const listener of listeners.data) listener(opts.input)
       for (const listener of listeners.end) listener()
     }
-    code = fakeProcess.exitCode ?? 0
+    code = exited?.code ?? fakeProcess.exitCode ?? 0
   } catch (e) {
-    if (!(e instanceof Exit)) {
+    if (exited) code = exited.code
+    else {
       stderr += `${(e as Error)?.stack ?? String(e)}\n`
       code = 1
-    } else code = e.code
+    }
   }
   return { code, stdout, stderr, timedOut: false }
 }

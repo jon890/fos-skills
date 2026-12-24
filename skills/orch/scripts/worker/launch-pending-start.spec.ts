@@ -268,3 +268,31 @@ test("이르거나 적은 띄우기가 아직 돌거나 원격에서 시작한 �
   })
   assert.match(JSON.stringify(await check()), /원격 인스턴스의 시작/)
 })
+
+test("같은 워크트리에 다른 지시서를 띄우는 중이면 worker-start 를 부르지 않는다", async () => {
+  const other = join(tmp, "other.md")
+  writeFileSync(other, "# 다른 일\n")
+  const request = { spec: other, text: "# 다른 일\n", worktree, branch: "feat/x", task: null, previous: null, at: new Date().toISOString() }
+  assert.notEqual(await withWorldGit(() => claimAssignment(worktree, request)), "pending")
+  ready()
+  const r = await launch(args())
+  assert.equal(r.code, 1, both(r))
+  assert.match(r.stderr, /other\.md.*띄우는 중/)
+  assert.equal(starts(), 0)
+})
+
+for (const [name, failure, target, words] of [
+  ["워크트리로 이어 띄우는", { start_fails: true }, "--worktree ", ["--base=develop", "--no-pr", "'--lint-ack=이미 봤다'"]],
+  // 기준 브랜치는 앞 기록에서 읽지만 PR 없음은 옵션으로만 이어진다
+  ["같은 Task 로 다시 띄우는", { start_fail_receipt: { dispatchId: "ctx_9", taskId: "task_9", failedStage: "agent_readiness" } }, "--retry-of ctx_9", ["--no-pr"]],
+] as const)
+  test(`시작에 실패하면 ${name} 명령에 처음 준 옵션이 남는다`, async () => {
+    gitRepo(join(tmp, "new"))
+    gitCommand(["-C", join(tmp, "new"), "checkout", "-qb", "feat/new"])
+    makeWorktree(join(tmp, "new"))
+    state(failure)
+    const failed = await launch(["--repo", tmp, "--name", "a", "--base", "develop", "--no-pr", "--lint-ack", "이미 봤다", "--", ...CLAUDE])
+    const again = failed.stderr.split("\n").find((line) => line.includes("launch-worker.ts") && line.includes(target))
+    assert.ok(again, both(failed))
+    for (const word of words) assert.ok(again.split(" -- ")[0].includes(` ${word}`), `${word}: ${again}`)
+  })

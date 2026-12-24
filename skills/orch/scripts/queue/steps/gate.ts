@@ -10,7 +10,7 @@ import type { ConditionKind, PrTarget, ReadinessAsk, ReadOptions } from "../../l
 import { renderShape } from "../../lib/github/port.ts"
 import { recordVerificationHold } from "../../lib/verification/holds.ts"
 import { carriedNote, onlyNeedsBase } from "../../core/merge-readiness.ts"
-import type { VerificationEvent } from "../../core/verification.ts"
+import type { VerificationEvent } from "../../core/verifications.schema.ts"
 import { withNext } from "../../lib/help/next.ts"
 import { stopping } from "../../lib/proc.ts"
 import { ownsQueueLock } from "../../lib/queue/queue-lock.ts"

@@ -150,6 +150,19 @@ export function closeCandidate(store: PublicStore, bundle: StoredBundle, id: str
   }
 }
 
+// 예정했거나 승인했지만 아직 올리지 않은 게시를 되돌린다. 열린 PR 의 새 버전이었으면 PR 기록은 두어 결과를 계속 읽는다.
+// 올린 버전이 아니므로 지문을 비운다. 그래야 새 원고가 같은 내용이어도 올린 것으로 보지 않는다
+export function releasePublish(bundle: StoredBundle): void {
+  const pub = bundle.publish
+  if (!pub) return
+  if (pub.pr === null) {
+    bundle.publish = null
+    return
+  }
+  Object.assign(pub, { state: "open", hash: "", commit: null, wantBase: false })
+  delete pub.next
+}
+
 // 머지 큐와 상주 루프의 자동 최신화가 공개 PR 을 직접 갱신하지 않고 게시 모듈에 맡긴다. 그 브랜치의 묶음이 없으면 false 다
 export function requestBaseMerge(repo: string, branch: string): "requested" | "pending" | "unknown" {
   return updateStore(repo, (store) => {

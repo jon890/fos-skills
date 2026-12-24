@@ -1,4 +1,4 @@
-// 독립 검증 기록 파일을 읽고 쓴다(형식은 docs/data-schema.md, 뜻은 core/verification.ts, 원본을 여기 둔 이유는 docs/features/merge/verify-before-merge/design.md 의 DECISION15).
+// 독립 검증 기록 파일을 읽고 쓴다(형식은 core/verifications.schema.ts, 뜻은 core/verification.ts, 원본을 여기 둔 이유는 docs/features/merge/verify-before-merge/design.md 의 DECISION15).
 //
 // 파일: <orch 루트>/state/verifications/<PR 의 HEAD 브랜치 이름의 SHA-256 앞 32자리>.json
 //   상태 파일의 루트가 늘 주 checkout 을 가리켜 워크트리나 지시서를 지워도 남는다.
@@ -10,8 +10,9 @@
 
 import { createHash, randomUUID } from "node:crypto"
 import { readdirSync, readFileSync } from "node:fs"
-import { hasUnlinked, hasVerification, lastMerge, linkEvents, parseVerification, receiveEvents, renderVerification, sameEvents } from "../../core/verification.ts"
-import type { BranchPull, BranchRecord, VerificationEvent } from "../../core/verification.ts"
+import { hasUnlinked, hasVerification, lastMerge, linkEvents, receiveEvents, sameEvents } from "../../core/verification.ts"
+import type { BranchPull, BranchRecord } from "../../core/verification.ts"
+import { parseVerification, renderVerification, type VerificationEvent } from "../../core/verifications.schema.ts"
 import { handedOver } from "../distribution/handoff-records.ts"
 import { withOwnerLock } from "../owner-lock.ts"
 import { jsonOf, saveText } from "../fs.ts"

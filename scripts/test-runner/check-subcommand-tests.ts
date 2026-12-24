@@ -45,7 +45,7 @@ import { join, posix, resolve } from "node:path"
 import { isMain } from "../../modules/kit/is-main.ts"
 import { discover } from "../run-tests.ts"
 import { findSpawning, listSources } from "./check-no-process-tests.ts"
-import { scanLiterals } from "./scan-literals.ts"
+import { blankComments, scanLiterals } from "./scan-literals.ts"
 import type { Literal } from "./scan-literals.ts"
 
 export { scanLiterals }
@@ -289,6 +289,8 @@ function matchRows(target: Target, args: string[], rows: Row[]): Row[] {
 export function scanTest(source: string, rows: Row[], scripts: Set<string>, base: string | null = null): { rows: Set<Row>; unmapped: Set<string> } {
   const found = new Set<Row>()
   const unmapped = new Set<string>()
+  // 주석 안의 호출과 경로는 확인이 아니다
+  source = blankComments(source)
   if (!SPAWN.test(source)) return { rows: found, unmapped }
   const src = new Source(source)
   const tabled = new Set(rows.map((r) => r.script))
@@ -371,6 +373,7 @@ function entryBindings(text: string): { fns: string[]; spaces: string[] } {
 // 테스트 파일 하나가 진입점 모듈의 함수를 불러 확인하는 행을 낸다
 export function scanCalls(source: string, rows: Row[]): Set<Row> {
   const found = new Set<Row>()
+  source = blankComments(source)
   const { fns, spaces } = entryBindings(source)
   if (fns.length === 0 && spaces.length === 0) return found
   const src = new Source(source)

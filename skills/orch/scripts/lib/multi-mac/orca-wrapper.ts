@@ -13,7 +13,7 @@
 // 허용 범위가 넓어지지 않게, 훅이 폴더가 있을 때 적은 저장소(ORCH_SESSION_CWD_REPO)가 띄운 폴더의 저장소와 같을 때만 그렇게 한다.
 // 허용한 저장소 안에 다른 저장소의 폴더를 둘 수 있어 지워진 경로를 품은 저장소로는 판정하지 않는다. 적은 값이 없으면 막는다.
 //
-// 진짜 orca: PATH 를 앞에서부터 보며 실행할 수 있는 `orca` 가운데 실경로의 폴더가 skills/orch/scripts/lib/multi-mac 나
+// 진짜 orca: PATH 를 앞에서부터 보며 실행할 수 있는 `orca` 파일(폴더는 넘어간다) 가운데 실경로의 폴더가 skills/orch/scripts/lib/multi-mac 나
 // skills/orch/scripts/lib/guard 로 끝나지 않는 첫 파일이다. 플러그인 버전이 다른 래퍼나 핸들러 가드를 진짜로 보면
 // 서로를 끝없이 부른다.
 //
@@ -23,6 +23,7 @@
 import { spawnSync } from "node:child_process"
 import { accessSync, constants, realpathSync, statSync } from "node:fs"
 import { delimiter, dirname, join, resolve } from "node:path"
+import { isFile } from "../fs.ts"
 import { inboxSender, judgeOrca, orcaCall } from "../distribution/multi-mac-policy.ts"
 import { signalCode } from "../proc.ts"
 import { repoIdOf } from "./session-repo.ts"
@@ -51,6 +52,8 @@ export function realOrca(pathValue = process.env.PATH ?? ""): string | null {
   for (const dir of pathValue.split(delimiter)) {
     if (!dir) continue
     const candidate = join(dir, "orca")
+    // 폴더도 X_OK 를 통과한다
+    if (!isFile(candidate)) continue
     try {
       accessSync(candidate, constants.X_OK)
     } catch {

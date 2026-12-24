@@ -4,7 +4,7 @@ import { blocksMerge, blocksReady, botQuotaLogins, carriedNote, CONDITIONS, judg
 import { waitText } from "../../../../extensions/work-board/hooks/register.js"
 import { assign, cancel, choice, fail, pass as verified, request, stopped } from "../../tests/fixtures/verification-events.ts"
 import type { FactValues, ReadinessAsk, ReadinessPolicy, ReadinessSnapshot } from "./merge-readiness.ts"
-import type { VerificationEvent } from "./verification.ts"
+import type { VerificationEvent } from "./verifications.schema.ts"
 
 const HEAD = "a".repeat(40)
 const OTHER = "b".repeat(40)

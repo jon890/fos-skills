@@ -117,13 +117,43 @@ test("프로세스 목록 조회 실패는 중복 큐와 구분하고 잠금을 
   c.write({ 1: c.pr(7) })
   // 프로세스 목록(ps -Ao)만 실패하고 pid 하나의 조회(ps -p)는 답한다
   const refuse = (argv: string[]): RunResult => ({ code: 127, stdout: "", stderr: `모르는 ps: ${argv.join(" ")}\n`, timedOut: false })
-  c.bins.ps = (argv, opts) => (argv.includes("-Ao") ? { code: 1, stdout: "", stderr: "", timedOut: false } : fakePs(refuse)(argv, opts))
+  let lists = 0
+  c.bins.ps = (argv, opts) => {
+    if (!argv.includes("-Ao")) return fakePs(refuse)(argv, opts)
+    lists += 1
+    return { code: 1, stdout: "", stderr: "", timedOut: false }
+  }
   const result = await c.run("1")
   assert.equal(result.code, 2, result.stdout + result.stderr)
+  assert.equal(lists, 6, "이어서 6번 실패하면 끝낸다")
   assert.match(result.stderr, /QUEUE-CHECK-FAILED.*프로세스 목록/)
   assert.doesNotMatch(result.stderr, /QUEUE-BUSY/)
   assert.equal(existsSync(join(c.dir, ".orch", "state", "merge-queue.lock")), false)
   assert.doesNotMatch(c.log(), /^pulls\.merge /m)
+})
+
+test("프로세스 목록 조회가 한 번 실패하면 잡은 잠금을 풀고 다시 확인해 머지한다", async (t) => {
+  const c = setup(t, false)
+  c.write({ 1: c.pr(7) })
+  const lock = join(c.dir, ".orch", "state", "merge-queue.lock")
+  const locked: boolean[] = []
+  let failed = false
+  const ps = fakePs((argv) => assert.fail(`모르는 ps: ${argv.join(" ")}`))
+  c.bins.ps = (argv, opts) => {
+    if (!argv.includes("-Ao")) {
+      locked.push(existsSync(lock))
+      return ps(argv, opts)
+    }
+    if (failed) return { code: 0, stdout: "", stderr: "", timedOut: false }
+    failed = true
+    locked.length = 0
+    return { code: 1, stdout: "", stderr: "", timedOut: false }
+  }
+  const result = await c.run("1")
+  assert.equal(result.code, 0, result.stdout + result.stderr)
+  assert.equal(locked[0], false, "실패한 뒤 다시 잡기 전에 잠금을 풀었다")
+  assert.match(c.log(), /^pulls\.merge 1 /m)
+  assert.equal(existsSync(lock), false)
 })
 
 test("base 최고 이하인 번호는 머지하지 않고 gate 에도 새 번호 안내를 낸다", async (t) => {

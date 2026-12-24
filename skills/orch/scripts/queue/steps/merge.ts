@@ -12,7 +12,7 @@ import { reviewCapAckLine } from "../../lib/review/review-bot.ts"
 import { clearVerificationHold } from "../../lib/verification/holds.ts"
 import { withVerificationLock } from "../../lib/verification/store.ts"
 import { sameEvents, VERIFICATION_COMMANDS } from "../../core/verification.ts"
-import type { VerificationEvent } from "../../core/verification.ts"
+import type { VerificationEvent } from "../../core/verifications.schema.ts"
 import { carriedCommit, carriedNote, onlyNeedsBase } from "../../core/merge-readiness.ts"
 import type { Reason } from "../../core/merge-readiness.ts"
 import { verificationCarryOverOf } from "../../core/queue-settings.ts"
@@ -99,7 +99,7 @@ function moveBase(state: StepState, branch: string, base: string): void {
   log(`${state.p.n} 앞에서 ${branch} 에 머지한 PR ${prs.join(" ")} 의 뒤처리를 ${base} 로 옮긴다`)
 }
 
-// 머지한 PR 하나의 뒤 처리가 함께 쓰는 한도 대기. waited 는 지금까지 기다린 횟수다
+// 머지한 PR 하나의 뒤 처리가 함께 쓰는 한도 대기. waited 는 지금까지 기다린 횟수다(세지 않는 대기는 뺀다)
 type PostMerge = { limits: LimitWaits; waited: number }
 
 // 머지한 뒤의 GitHub 조회가 API 한도에 걸리면 judgeThroughLimits 와 같은 LimitWaits 로 기다렸다가 action 을 처음부터 다시 부른다.
@@ -125,8 +125,7 @@ async function afterMergeThroughLimits<T>(
       const remaining = state.remaining
       state.remaining = remaining.filter((pr) => pr !== Number(n))
       try {
-        await post.limits.wait(error, what)
-        post.waited += 1
+        if (await post.limits.wait(error, what)) post.waited += 1
       } catch (stopped) {
         if (!(stopped instanceof Stop)) throw stopped
         // Stop 의 메시지는 `<PR> <이유>` 다

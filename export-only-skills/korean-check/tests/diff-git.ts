@@ -1,7 +1,7 @@
 // 팀에 내보낸 뒤에도 서는 검사라 스킬 밖 파일을 읽지 않는다. Git 저장소의 작업 파일, 색인, 커밋을 이 검사기의 호출 범위만큼 흉내 낸다.
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join, relative, resolve, sep } from "node:path"
 import type { Command, CommandResult } from "./inproc.ts"
 
@@ -97,6 +97,7 @@ class MarkdownRepo {
     return readdirSync(this.root, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile() || entry.isSymbolicLink())
       .map((entry) => relative(this.root, join(entry.parentPath, entry.name)))
+      .filter((path) => !path.startsWith(`.git${sep}`))
   }
 
   #index(name?: string): Tree {
@@ -132,7 +133,7 @@ class MarkdownRepo {
 
   commit(allTracked: boolean) {
     if (allTracked) this.add(pathsOf(this.#index()))
-    const id = String(this.#commits.size + 1)
+    const id = String(this.#commits.size + 1).padStart(40, "0")
     const commit = { id, tree: new Map(this.#index()), parent: this.#rev("HEAD") }
     this.#commits.set(id, commit)
     this.#branches.set(this.#branch, commit)
@@ -149,6 +150,16 @@ class MarkdownRepo {
     for (const [path, entry] of next.tree) writeFileSync(join(this.root, path), this.#blobs.get(entry.oid)!)
     this.#indexes.set(undefined, new Map(next.tree))
     this.#branch = branch
+  }
+
+  // 머지 중인 상태를 만든다. 합치는 가지마다 커밋 하나를 MERGE_HEAD 에 한 줄씩 적는다
+  merging(...branches: string[]) {
+    this.writeMergeHead(branches.map((branch) => `${this.#branches.get(branch)!.id}\n`).join(""))
+  }
+
+  writeMergeHead(text: string) {
+    mkdirSync(join(this.root, ".git"), { recursive: true })
+    writeFileSync(join(this.root, ".git", "MERGE_HEAD"), text)
   }
 
   move(old: string, path: string) {
@@ -175,6 +186,7 @@ class MarkdownRepo {
     const head = this.#rev("HEAD")
     if (command === "rev-parse" && flags[0] === "--show-toplevel") return ok(`${this.root}\n`)
     if (command === "rev-parse" && flags[0] === "--verify") return head ? ok(`${head.id}\n`) : missing
+    if (command === "rev-parse" && flags[0] === "--git-path") return ok(`${join(".git", flags[1])}\n`)
     if (command === "merge-base") {
       const base = this.#mergeBase(this.#rev(args[0]), this.#rev(args[1]))
       return base ? ok(`${base.id}\n`) : missing
@@ -200,11 +212,13 @@ class MarkdownRepo {
           .join(""),
       )
     }
-    if (command === "ls-tree" && head) {
+    if (command === "ls-tree") {
+      const tree = this.#rev(flags.at(-1)!)?.tree
+      if (!tree) return missing
       return ok(
-        select(pathsOf(head.tree))
+        select(pathsOf(tree))
           .map((path) => {
-            const entry = head.tree.get(path)!
+            const entry = tree.get(path)!
             return `${entry.mode} blob ${entry.oid}\t${path}\0`
           })
           .join(""),
@@ -229,8 +243,9 @@ class MarkdownRepo {
 
   #diff(flags: string[], select: (paths: string[]) => string[], index: Tree, literal: boolean): CommandResult {
     const staged = flags.includes("--cached")
-    const base = staged ? this.#rev("HEAD") : this.#rev(flags.at(-1)!)
-    if (!staged && !base) return missing
+    const given = staged ? flags.find((flag) => !flag.startsWith("-")) : flags.at(-1)!
+    const base = this.#rev(given ?? "HEAD")
+    if (given && !base) return missing
     const before = base?.tree ?? new Map<string, Entry>()
     const after = staged
       ? index

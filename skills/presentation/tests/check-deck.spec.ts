@@ -9,7 +9,8 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, re
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { after, describe, test } from "node:test"
-import { pathToFileURL } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { runInNewContext } from "node:vm"
 import { DECK_BANNED, main } from "../scripts/check-deck.ts"
 import { useIo } from "../scripts/kit/io.ts"
 
@@ -364,6 +365,27 @@ describe("--browser", () => {
     assert.equal(calls().at(-1), "close tab-1")
   })
 
+  test("연 화면에 장이 없으면 넘침 없음이 아니라 위반이다", () => {
+    const s = setup()
+    // 파일을 찾지 못한 오류 화면. 측정 스크립트를 장이 없는 문서에서 돌린다
+    s.driver((argv) => {
+      if (argv[0] === "open") return { status: 0, stdout: "tab-1\n", stderr: "" }
+      if (argv[0] === "js") return { status: 0, stdout: `${runInNewContext(argv[2], { document: { querySelectorAll: () => [] } })}\n`, stderr: "" }
+      return { status: 0, stdout: "", stderr: "" }
+    })
+    const done = s.run([s.write(DECK), "--browser"])
+    assert.deepEqual([done.code, done.stdout], [1, `· 장 2개\n${bad("브라우저 검사: 연 화면에 장이 없다. 덱이 열리지 않았다")}`])
+  })
+
+  test("이름에 #, ? 나 % 가 든 덱도 그 파일의 주소로 연다", () => {
+    const s = setup()
+    const calls = withDriver(s)
+    const deck = s.write(DECK, "20260831_홍길동_C# 100%?.html")
+    assert.equal(s.run([deck, "--browser"]).code, 0)
+    const url = calls()[0].slice("open ".length)
+    assert.equal(fileURLToPath(url), deck)
+  })
+
   test("드라이버가 없으면 건너뛰고 통과한다", () => {
     const s = setup()
     const done = s.run([s.write(DECK), "--browser"])
@@ -393,8 +415,29 @@ describe("인자", () => {
     assert.deepEqual([done.code, done.stdout, done.stderr], [2, "", "파일이 없다: 없는.html\n"])
   })
 
-  test("모르는 -- 옵션은 무시한다", () => {
+  test("덱을 둘 이상 주면 하나만 보고 통과시키지 않고 사용법과 2", () => {
     const s = setup()
-    assert.equal(s.run([s.write(DECK), "--whatever"]).code, 0)
+    const done = s.run([s.write(DECK), s.write("<section>", "broken.html")])
+    assert.deepEqual([done.code, done.stdout, done.stderr], [2, "", `사용법: ${SCRIPTS[0]} <deck.html> [--browser]\n`])
+  })
+
+  test("UTF-8 이 아닌 덱은 위반(1)이 아니라 실행 실패(2)다", () => {
+    const s = setup()
+    const path = s.write("")
+    writeFileSync(path, Buffer.from([0xb0, 0xa1]))
+    const done = s.run([path])
+    assert.equal(done.code, 2)
+    assert.equal(done.stdout, "")
+    assert.match(done.stderr, /^파일을 읽지 못했다: .*deck\.html/)
+  })
+
+  test("모르는 옵션이면 무엇을 모르는지 알리고 2", () => {
+    const s = setup()
+    const deck = s.write(DECK)
+    for (const args of [[deck, "--browsr"], ["--browsr", deck], ["--browsr"], [deck, "--browser", "--browsr"]]) {
+      const done = s.run(args)
+      assert.deepEqual([done.code, done.stdout, done.stderr], [2, "", `모르는 옵션: --browsr\n사용법: ${SCRIPTS[0]} <deck.html> [--browser]\n`])
+    }
+    assert.match(s.run([deck, "--browser=1", "-b"]).stderr, /^모르는 옵션: --browser=1 -b\n/)
   })
 })

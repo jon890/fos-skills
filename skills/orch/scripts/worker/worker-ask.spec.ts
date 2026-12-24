@@ -676,6 +676,12 @@ describe("짧은 출력", () => {
     assert.deepEqual([r.code, r.stdout], [0, "answer: 그렇게 한다\n"])
   })
 
+  test("답 글에 timed out 이 들어 있어도 받은 답을 낸다", async () => {
+    fake('{"result":{"answer":"돌린다. 앞 실행은 timed out 이었다","messageId":"m1"}}', 0)
+    const r = await shortAsk("--from", "term_w", "--question", "q")
+    assert.deepEqual([r.code, r.stdout], [0, "answer: 돌린다. 앞 실행은 timed out 이었다\n"])
+  })
+
   test("여러 줄 답은 모든 줄을 남기고 ask JSON 만 뺀다", async () => {
     fake('{"result":{"answer":"첫 줄\\n둘째 줄","messageId":"m1"}}', 0)
     const r = await shortAsk("--from", "term_w", "--question", "q")

@@ -349,10 +349,14 @@ export function syncReplies(repo: string, opts: { now?: Date; to: string | null;
     const state = readKnowledgeState(repo)
     const byId = new Map(scan(dir).candidates.map((c) => [c.id, c]))
     const found: Job[] = []
+    // 다시 열린 후보를 다른 묶음으로 보냈으면 그 묶음의 회신만 읽는다. 목적지가 바뀌면 요청 번호가 같을 수 있다
+    const resent = (date: string, number: number, id: string) =>
+      Object.entries(state.days).some(([other, day]) => other !== date && day.delivery?.number === number && id in day.candidates && !day.returned?.includes(id))
     for (const [date, day] of Object.entries(state.days)) {
       const number = day.delivery?.number
       if (!number || !day.run || !day.delivery) continue
-      const ids = Object.keys(day.candidates).filter((id) => !day.returned?.includes(id) && requestNumberOf(byId.get(id)?.values["상태"] ?? "") === number)
+      // returned 만 적고 후보 상태를 쓰기 전에 끊긴 후보는 아직 보냄이라 회신을 다시 읽는다
+      const ids = Object.keys(day.candidates).filter((id) => requestNumberOf(byId.get(id)?.values["상태"] ?? "") === number && !(day.returned?.includes(id) && resent(date, number, id)))
       // 공개 전송은 처음 보낸 목적지에서 회신을 읽고 확장 결과(미반영)를 해석한다
       if (ids.length) found.push({ date, number, deliveryId: day.delivery.id, run: day.run, ids, to: day.public?.destination ?? day.plain?.destination ?? opts.to, extended: day.public !== undefined })
     }
@@ -960,6 +964,11 @@ function carriedCount(repo: string, id: string): number {
   return Math.max(0, ...shown.map((candidates) => candidates?.[id] ?? 0))
 }
 
+// 겹침 칸은 묶을 때마다 검색 결과로 다시 쓴다. 본문을 만든 뒤 바뀌어도 같은 후보로 보게 비교에서 뺀다
+function withoutOverlap(text: string): string {
+  return text.replace(/^겹침: .*$/gm, "겹침:")
+}
+
 // 직접 처리 결과를 적을 때 본문에 포함됐던 사실만 닫을 수 있게 한다.
 function selfFactCount(repo: string, c: Candidate): number | null {
   let state: KnowledgeState
@@ -975,8 +984,8 @@ function selfFactCount(repo: string, c: Candidate): number | null {
     const counts = [...new Set(shown.flatMap((candidates) => candidates?.[c.id] ?? []))].sort((a, b) => b - a)
     if (!counts.length) continue
     try {
-      const body = readFileSync(selfBodyFile(repo, date), "utf8")
-      const count = counts.find((n) => body.includes(`\n${sendSection(c, n)}\n`))
+      const body = withoutOverlap(readFileSync(selfBodyFile(repo, date), "utf8"))
+      const count = counts.find((n) => body.includes(withoutOverlap(`\n${sendSection(c, n)}\n`)))
       if (count !== undefined) return count
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
@@ -1041,6 +1050,12 @@ function prepareSelfBody(repo: string, date: string, chat: boolean, approved: Re
     out(`KNOWLEDGE-SELF ${file}`)
     return 0
   })
+}
+
+// 다른 묶음이 보내기를 시작하고 아직 끝내지 못한 후보. 그 묶음을 다시 보낼 때 고정한 본문에 들어가므로 이 묶음에서도 보내면 두 번 간다
+function heldByOthers(repo: string, dir: string, state: KnowledgeState, key: string): Set<string> {
+  const days = Object.fromEntries(Object.entries(state.days).filter(([other]) => other !== key))
+  return reservedCandidates(repo, { ...state, days }, "", new Map(scan(dir).candidates.map((c) => [c.id, c.status ?? ""])), readApprovals(repo))
 }
 
 type ApprovalScope = { candidates: Record<string, number>; binding?: BundleBinding; used: boolean }
@@ -1132,7 +1147,16 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
   if (before.approved && (before.approved.card !== opts.card || (opts.version !== undefined && before.approved.version !== (opts.chat ? "chat" : opts.version))))
     return reject("기록한 승인과 다른 버전이다")
   const scope = before.approved ? null : approvalScope(repo, key, before, opts)
-  const mode = underLock(repo, (dir) => sendMode(dir, scope && typeof scope !== "string" ? { ...before, candidates: scope.candidates } : before))
+  const { mode, held } = underLock(repo, (dir) => {
+    const day = scope && typeof scope !== "string" ? { ...before, candidates: scope.candidates } : before
+    const others = before.approved ? new Set<string>() : heldByOthers(repo, dir, readKnowledgeState(repo), key)
+    const list = sendCandidates(dir, day).map(({ candidate }) => candidate.id)
+    return { mode: sendMode(dir, day), held: list.length > 0 && list.every((id) => others.has(id)) ? list : [] }
+  })
+  if (held.length) {
+    out(`KNOWLEDGE-SEND-FAIL 보낼 후보가 모두 다시 보내기를 기다리는 다른 묶음에 있다. 그 묶음을 먼저 보낸다(${held.join(", ")})`)
+    return 1
+  }
   if (mode === "mixed") {
     out(MIXED_LAYERS)
     return 1
@@ -1272,7 +1296,8 @@ export async function sendBundle(repo: string, opts: SendOptions): Promise<numbe
     const run = (day.run ??= opts.run)
     const file = join(previewDir(repo, key), "send.md")
     const to = day.public?.destination ?? day.plain?.destination ?? destination
-    const fresh = sendCandidates(dir, day)
+    const others = day.public || day.plain ? new Set<string>() : heldByOthers(repo, dir, state, key)
+    const fresh = sendCandidates(dir, day).filter(({ candidate }) => !others.has(candidate.id))
     let body: string
     let ids: string[]
     if (isPublic) {

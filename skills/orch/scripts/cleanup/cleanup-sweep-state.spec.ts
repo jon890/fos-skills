@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import { utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
-import type { VerificationEvent } from "../core/verification.ts"
+import type { VerificationEvent } from "../core/verifications.schema.ts"
 import { type Row, branches, calls, exists, fx, gone, has, lacks, runSweep, squashMerge, sweepCalls, worktree } from "../../tests/fixtures/cleanup-sweep.ts"
 import { assign, cancel, merge, pass, putRecord, request, stopped } from "../../tests/fixtures/verification-events.ts"
 
@@ -50,9 +50,9 @@ describe("끝난 worker 의 남은 프로세스와 PR 없는 워크트리 (사�
     const path = worktree("bfcache-online")
     squashMerge("bfcache-online", path)
     fx.workers = [{ dispatchId: "ctx_f", dispatchStatus: "failed", workerState: "failed", resource: { worktreeId: `x::${path}` } }]
-    fx.processes = [{ pid: 801, ppid: 1, cwd: path, command: "node lab-server.js" }]
+    fx.processes = [{ pid: 900_000_801, ppid: 1, cwd: path, command: "node lab-server.js" }]
     const out = await runSweep(["--run", "run_x", "--kill-holders", "--apply"])
-    has(out, "TERM 를 보낸다: 801 node")
+    has(out, "TERM 를 보낸다: 900000801 node")
     gone(path, out)
   })
 

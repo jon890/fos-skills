@@ -14,7 +14,7 @@
 //   doctor 의 기존 종료 코드는 바꾸지 않는다. 정확한 기록 필드는 lib/launch/launched-workers.schema.ts 와 not-main.schema.ts 가 정의한다.
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
-import { basename, dirname, isAbsolute, sep } from "node:path"
+import { basename, dirname, isAbsolute, join, sep } from "node:path"
 import { envMs } from "../env.ts"
 import { mainCheckout } from "../git.ts"
 import { github, jsonResult } from "../github/port.ts"
@@ -63,6 +63,9 @@ export function boardRepo(repo: string, board?: string | null): string {
 
 type WorkerShown = { dispatch?: { id?: string; runId?: string }; worker?: { worktreeId?: string; startOptions?: { resolvedWorktreeId?: string; worktree?: string } } }
 
+// 지워졌거나 빈 폴더만 남은 워크트리에 git 을 부르면 저장소 대신 그 폴더가 나와 메인이 없는 곳으로 읽힌다
+const isCheckout = (worktree: string): boolean => existsSync(join(worktree, ".git"))
+
 // shown 은 같은 dispatch 의 worker-show 결과를 이미 읽은 호출자가 넘긴다. 같은 틱에서 Orca 를 두 번 부르지 않으려는 것이다
 export function dispatchRepo(repo: string, dispatch: string, shown?: ReturnType<typeof orcaJson<WorkerShown>>): string | null {
   const got = shown ?? orcaJson<WorkerShown>(["orchestration", "worker-show", "--dispatch", dispatch])
@@ -70,9 +73,12 @@ export function dispatchRepo(repo: string, dispatch: string, shown?: ReturnType<
   const worker = got.data?.worker
   const id = worker?.worktreeId ?? worker?.startOptions?.resolvedWorktreeId ?? worker?.startOptions?.worktree ?? ""
   const raw = id.includes("::") ? id.slice(id.indexOf("::") + 2) : id.replace(/^path:/, "")
-  if (isAbsolute(raw)) return mainCheckout(raw)
+  if (isAbsolute(raw) && isCheckout(raw)) return mainCheckout(raw)
   const recorded = readLaunch(repo, dispatch)
-  return recorded && got.data?.dispatch?.id === dispatch && got.data.dispatch.runId === recorded.run ? mainCheckout(recorded.worktree) : null
+  // 기록이 없으면 폴더가 남아 있는 한 그 폴더로 답한다
+  if (!recorded || got.data?.dispatch?.id !== dispatch || got.data.dispatch.runId !== recorded.run) return isAbsolute(raw) && existsSync(raw) ? mainCheckout(raw) : null
+  // 기록의 워크트리도 지워졌으면 그 기록을 가진 저장소다
+  return mainCheckout(isCheckout(recorded.worktree) ? recorded.worktree : repo)
 }
 
 // --run 은 대상 Run 이다. 호출자의 신원은 실제 run-current 로 읽는다.
