@@ -123,3 +123,11 @@ test("목표 문장 안의 소수점과 제품 이름의 마침표 앞 글자를
   assert.equal(specGoal("# 제목\n\n## 목표\n\n응답을 0.5초 안에 보낸다. 실패를 알린다. 셋째다.\n"), "응답을 0.5초 안에 보낸다. 실패를 알린다.")
   assert.equal(specGoal("# 제목\n\n## 목표\n\nNode.js 기반 실행기를 만든다.\n"), "Node.js 기반 실행기를 만든다.")
 })
+
+test("색 값처럼 이슈 번호로 시작하는 16진 글은 이슈 링크로 보지 않는다", () => {
+  assert.equal(prIssueProblems("버튼 색을 #7a7a7a 로 바꾼다", ISSUE, { exempt: false }).length, 1)
+  assert.deepEqual(prIssueProblems("fix #7a7a7a contrast\n\n이슈: #7", ISSUE, { exempt: false }), [])
+  assert.deepEqual(prIssueProblems("_관련 이슈: #7_", ISSUE, { exempt: false }), [], "밑줄로 강조한 번호")
+  assert.equal(prIssueProblems("이슈: #7\n\n_This PR closes #7_", ISSUE, { exempt: false }).length, 1)
+  assert.deepEqual(prIssueProblems("#7을 다룬다", ISSUE, { exempt: false }), [])
+})

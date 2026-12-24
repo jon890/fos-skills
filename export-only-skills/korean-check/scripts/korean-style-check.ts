@@ -65,8 +65,8 @@
 import { existsSync, realpathSync, statSync } from "node:fs"
 import { basename, dirname, join, relative, resolve } from "node:path"
 import { check as checkReadability, findingRows, isFailure, stepFence, unread, type Fence, type Finding } from "./check-readability.ts"
-import { isMain, readStdin, spawnSync, write } from "./io.ts"
-import { pyJson, pyLen, pyReadText, pySplitLines, pyStrCompare, pyStrip, PY_SPACE } from "./kit/py.ts"
+import { isMain, readDocument, readStdin, spawnSync, write } from "./io.ts"
+import { pyJson, pyLen, pySplitLines, pyStrCompare, pyStrip, PY_SPACE } from "./kit/py.ts"
 import { renameSources } from "./renames.ts"
 
 // 금지어를 부분 문자열로 품고 있지만 그 자체로는 정당한 합성어.
@@ -227,7 +227,7 @@ export function loadTerms(rules: string): string[] {
 function tableRows(rules: string): { terms: string[]; advice: string }[] {
   const rows: { terms: string[]; advice: string }[] = []
   let inTable = false
-  for (const line of pySplitLines(pyReadText(rules))) {
+  for (const line of pySplitLines(readDocument(rules))) {
     if (line.startsWith(TABLE_HEADING)) {
       inTable = true
       continue
@@ -397,7 +397,7 @@ function loadAllow(path: string): string[] {
   if (allowFile === null) return []
   if (!allowCache.has(allowFile)) {
     const entries = new Set<string>()
-    for (const raw of pySplitLines(pyReadText(allowFile))) {
+    for (const raw of pySplitLines(readDocument(allowFile))) {
       const text = pyStrip(raw)
       if (!text || text.startsWith("#")) continue
       if (pyLen(text) < ALLOW_MIN_LENGTH) {
@@ -434,7 +434,7 @@ export function scan(path: string, matchers: Matcher[], advice: Map<string, stri
   let inFront = false
   let fence: Fence | null = null
 
-  const lines = pySplitLines(pyReadText(path))
+  const lines = pySplitLines(readDocument(path))
   const allowed = [...COMPOUND_ALLOW, ...loadAllow(path)].map((name) => name.normalize("NFC"))
 
   lines.forEach((source, index) => {

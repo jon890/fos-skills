@@ -178,6 +178,42 @@ describe("경로", () => {
   })
 })
 
+describe("코드 블록", () => {
+  const table = { groups: ["worker"], resolve: () => ({ error: "모르는 동작이다" }) }
+
+  test("한 줄짜리 ```코드``` 뒤의 글도 대조한다", () => {
+    const md = "```orch worker```\n\n`tools/`\n"
+    assert.deepEqual(
+      checkPaths(md, [""], () => false).map((d) => d.line),
+      [3],
+    )
+    assert.deepEqual(checkReadmeOutline(`${md}\n### 상세\n`)[0], { line: 5, message: "하위 절 「상세」 을 두지 않는다. 상세는 docs/ 로 옮긴다" })
+  })
+
+  test("~~~ 블록과 ```` 블록 안의 ``` 는 블록을 열거나 닫지 않는다", () => {
+    for (const [open, close] of [
+      ["~~~", "~~~"],
+      ["````md", "````"],
+    ]) {
+      const md = `${open}\n\`\`\`\n\`tools/\`\n### 예시\norch slto heavy\n${close}\n\n\`modules/\`\n`
+      assert.deepEqual(
+        checkPaths(md, [""], () => false).map((d) => d.line),
+        [8],
+      )
+      assert.ok(!checkReadmeOutline(md).some((d) => d.message.includes("예시")))
+      assert.deepEqual(
+        checkOrchCommands(md, table).map((d) => d.line),
+        [5],
+      )
+    }
+  })
+
+  test("코드 블록 안의 같은 제목을 절로 보지 않고, 표를 찾을 때도 같은 블록 규칙을 쓴다", () => {
+    const md = "```md\n## 표\n```\n\n## 표\n\n```한 줄```\n\n| a |\n| --- |\n| 1 |\n"
+    assert.deepEqual(sectionTable(md, "표"), { headingLine: 5, rows: [{ line: 11, cells: ["1"] }] })
+  })
+})
+
 describe("README 뼈대", () => {
   const ok = README_OUTLINE.map((t) => `## ${t}\n\n본문\n`).join("\n")
 

@@ -1,4 +1,4 @@
-import { autoStepNumberOf, boardNewOf, prRowLine, prRowOf, workerRoleOf } from "./spec.ts"
+import { autoStepNumberOf, boardNewOf, boardNoneOf, interimOf, prRowLine, prRowOf, skipsPrReady, taskFirstLine, workerRoleOf } from "./spec.ts"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -552,4 +552,60 @@ test("지시서 머리의 PR 줄 번호를 읽고, 할 일 절 아래와 코드 
   // 번호가 아닌 값은 번호로 읽지 않고 줄 위치만 알려 spec-lint 가 막게 한다
   assert.equal(prRowOf("# 제목\nPR 줄: 화면\n## 할 일\n한다"), null)
   assert.deepEqual(prRowLine("# 제목\nPR 줄: 화면\n## 할 일\n한다"), { text: "화면", line: 2 })
+})
+
+describe("줄 형식 지시서의 예시와 표기", () => {
+  const FENCED = (...lines: string[]) => ["# 일", "", "```md", ...lines, "```", ""].join("\n")
+
+  test("코드 블록에 든 실행 줄 예시를 실제 값으로 읽지 않는다", () => {
+    assert.deepEqual(permissionsOf(`허락: push 만 허락했다.\n${FENCED("허락: PR 생성을 허락했다.")}`), ["push 만 허락했다."])
+    assert.equal(boardIdOf(FENCED("보드 항목 id: example")), null)
+    assert.equal(boardNewOf(FENCED("보드 항목: 새로")), false)
+    assert.equal(boardNoneOf(FENCED("보드 항목 없음: 예시")), null)
+    assert.equal(workerRoleOf(FENCED("worker 역할: 검증")), null)
+    assert.equal(interimOf(FENCED("중간 과정: #12")), null)
+    assert.equal(autoStepNumberOf(`보드 항목 id: a\n${FENCED("자동 진행 단계: 2")}`), null)
+  })
+
+  test("머리의 코드 블록에 든 제목에서 머리를 끊지 않는다", () => {
+    assert.deepEqual(boardNoneOf(`${FENCED("## 할 일")}보드 항목 없음: 작은 일\n## 할 일\n`), { reason: "작은 일", line: 6 })
+    assert.deepEqual(interimOf(`${FENCED("## 할 일")}중간 과정: #12\n`), { pr: "12" })
+  })
+
+  test("줄 끝이 CRLF 여도 머리의 값과 할 일 첫 줄을 읽는다", () => {
+    assert.deepEqual(boardNoneOf("# 일\r\n보드 항목 없음: 작은 일\r\n"), { reason: "작은 일", line: 2 })
+    assert.deepEqual(taskFirstLine("## 할 일 (PR 1)\r\n\r\n루프 없이: 작다\r\n"), { text: "루프 없이: 작다", line: 3 })
+  })
+
+  test("빈 중간 과정 줄이 다음 줄의 숫자를 PR 번호로 읽지 않는다", () => {
+    assert.equal(interimOf("중간 과정:\n브랜치: `feat/12`\n"), null)
+  })
+
+  test("콜론을 굵은 글씨 밖에 적은 허락, worker 선택, experiment 줄도 읽는다", () => {
+    assert.deepEqual(permissionsOf("- **허락**: push 를 허락했다."), ["push 를 허락했다."])
+    assert.deepEqual(permissionsOf("- **허락:** push 를 허락했다."), ["push 를 허락했다."])
+    assert.equal(selectionsOf("**worker 선택**: `codex` `m` effort `low`. 행: review. 이유: 리뷰다.")[0]?.row, "review")
+    assert.equal(experimentOf("**experiment**: cmp. 후보: `a` `b` effort `low` / `c` `d` effort `low`.")?.name, "cmp")
+  })
+
+  test("완료 기준의 준비됨 보고 요구와 하지 말라는 문장을 가른다", () => {
+    const text = (heading: string, line: string) => `머지는 사람이 한다.\n## ${heading}\n- ${line}\n`
+    for (const line of ["준비됨 보고는 보내지 않는다.", "PR 을 열고 `준비됨` 보고 없이 끝낸다.", "준비됨 보고를 하지 말고 결과만 보낸다."])
+      assert.equal(skipsPrReady(text("완료 기준", line)), true, line)
+    for (const line of [
+      "준비됨 보고를 보낸다.",
+      "준비됨 보고를 보내지 않으면 끝난 것이 아니다.",
+      "준비됨 보고 없이 끝내지 않는다.",
+      "준비됨 보고를 보내지 않는다면 끝난 것이 아니다.",
+      "준비됨 보고 없이 끝난다면 실패다.",
+      "CI 가 통과하기 전에는 준비됨 보고를 보내지 않는다.",
+      "답이 오기 전에는 준비됨을 보내지 않는다.",
+      "독립 리뷰 지적이 남아 있으면 준비됨을 보내지 않는다.",
+      "게이트가 실패하면 준비됨 보고를 보내지 말고 고친다.",
+      "준비됨 보고를 보내지 않고 끝내지 않는다.",
+      "준비됨 보고를 하지 않고 끝내면 안 된다.",
+    ])
+      assert.equal(skipsPrReady(text("완료 기준", line)), false, line)
+    assert.equal(skipsPrReady(text("완료 기준 (이 PR)", "준비됨 보고를 보낸다.")), false)
+  })
 })

@@ -5,10 +5,14 @@
 
 ```bash
 node "$SKILL_DIR/scripts/gh-review-list.ts" "$OWNER/$REPO" "$PR"
-node "$SKILL_DIR/scripts/gh-review-post.ts" --human-reviewed --batch <인자>
+node "$SKILL_DIR/scripts/gh-review-post.ts" --human-reviewed --reviewed-commit "$REVIEWED_SHA" --batch <인자>
 ```
 
-**`--human-reviewed` 는 사용자가 미리보기를 보고 등록을 확인했을 때만 맨 앞에 붙인다.**
+`REVIEWED_SHA` 는 [리뷰를 시작할 때 적어 둔 커밋](write.md)이다. 등록 직전에 새로 조회한 head 를 넣지 않는다. 새 커밋이 올라와도 알아차리지 못한다.
+"리뷰한 커밋이 지금 PR head 가 아닙니다" 로 끝났으면 등록되지 않았다. 새로 올라온 커밋을 보고 지적과 줄 번호를 맞춘 뒤, 바뀐 본문의 미리보기를 사용자에게 다시 확인받고 새 head 의 SHA 로 등록한다.
+답글(`--reply`)과 수정(`--edit`)에는 이 옵션을 붙이지 않는다.
+
+**`--human-reviewed` 는 사용자가 미리보기를 보고 등록을 확인했을 때만 모드 앞에 붙인다.**
 붙이면 끝 안내가 "등록 전에 사람이 확인했습니다" 가 된다. 사람이 보지 않은 자동 등록(리뷰 worker)에 붙이면 사실과 다른 확인 표기가 공개 PR 에 남는다.
 
 스크립트는 `COMMENT` 로만 등록한다. `APPROVE` 나 `REQUEST_CHANGES` 는 사용자가 명시적으로 요청했을 때만 쓴다.

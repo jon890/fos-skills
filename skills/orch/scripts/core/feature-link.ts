@@ -10,6 +10,7 @@
 //   구현 근거가 있으면 설계 문서나 스펙을 함께 고쳐도 implementation 하나다. 스펙과 설계를 함께 바꾼 PR 만 둘로 갈린다.
 //   폴더를 옮기거나 문서 안의 경로만 고친 파일(pathOnly)은 근거가 아니다. 문서 폴더를 정리한 PR 이 그 기능의 스펙이나 설계 PR 로 붙지 않게 한다.
 // 판정: 단계가 없으면 skip, 둘 이상이면 hold ambiguous, 첫 미완료 기능 단계와 이름이 다르면 hold stage-mismatch, 같으면 link 다.
+import { blankCode } from "../../../../modules/kit/code-fence.ts"
 import { advanceLines, featureStageOfLine, type FeatureStage, type FollowFrom } from "./feature-stages.ts"
 import type { BoardStep } from "./board.ts"
 
@@ -63,10 +64,24 @@ export function markPathOnly(files: FileChange[], folders: string[], read: (side
   const docKind = (path: string) => STAGE_DOC.exec(path)?.[1].replace("technical-", "") ?? null
   const folderName = (path: string) => path.split("/").at(-2)
   const same = (from: string, to: string) => withoutPaths(read("old", from)) === withoutPaths(read("new", to))
+  // 계획 폴더의 이름만 바꾸면 `/tasks/` 뒤가 달라진다. 같은 기능 폴더에 이름과 내용이 같은 계획 파일을 더했으면 옮긴 것이다.
+  // 폴더 이름과 같아야 하는 index.json 의 name 과, 글에 적힌 계획 폴더 경로는 이름을 빼고 비교한다
+  const planText = (side: "old" | "new", path: string) => {
+    const plan = PLAN_FILE.exec(path)?.[2] ?? ""
+    return withoutPaths(read(side, path).replaceAll(`"name": "${plan}"`, "").replaceAll(`tasks/${plan}`, "tasks/"))
+  }
+  const renamedPlan = (from: string): boolean => {
+    const folder = PLAN_FILE.exec(from)?.[1]
+    const name = from.split("/").at(-1)
+    return (
+      folder !== undefined &&
+      files.some(({ status, path }) => status.startsWith("A") && PLAN_FILE.exec(path)?.[1] === folder && path.split("/").at(-1) === name && planText("old", from) === planText("new", path))
+    )
+  }
   const pathOnly = ({ status, path }: FileChange): boolean => {
     if (!inFolder(path)) return false
     // 계획 폴더를 옮긴 것은 구현을 마치고 지운 것이 아니다. 내용이 달라져도 계획은 새 자리에 남아 있다
-    if (status.startsWith("D")) return addedPlans.has(planTail(path) ?? "")
+    if (status.startsWith("D")) return addedPlans.has(planTail(path) ?? "") || renamedPlan(path)
     const kind = docKind(path)
     if (kind === null) return false
     if (status.startsWith("M")) return same(path, path)
@@ -99,9 +114,9 @@ export function featureFolders(input: LinkInput, known: string[]): { folders: st
   return { folders: byBody, source: byBody.length ? "body" : null }
 }
 
-// `## 기술 설계` 절의 줄 번호 범위(제목 줄 포함, 다음 `## ` 제목 앞까지)
+// `## 기술 설계` 절의 줄 번호 범위(제목 줄 포함, 다음 `## ` 제목 앞까지). 코드 블록 안의 `# 주석` 은 제목이 아니다
 function designSection(text: string): [number, number] | null {
-  const lines = text.split("\n")
+  const lines = blankCode(text.split("\n"))
   const start = lines.findIndex((line) => /^##\s+기술 설계\s*$/.test(line))
   if (start < 0) return null
   const rest = lines.slice(start + 1).findIndex((line) => /^#{1,2}\s/.test(line))

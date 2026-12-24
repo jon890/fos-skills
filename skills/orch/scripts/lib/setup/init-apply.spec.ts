@@ -136,6 +136,22 @@ test("설정에 오류가 있으면 오류 수정만 적용하고 오류 키를 
   assert.deepEqual(JSON.parse(config(repo.dir)!), {})
 })
 
+test("설정을 쓴 뒤 저장소 파일을 만들지 못하면 반영한 설정과 까닭을 함께 알린다", async () => {
+  const repo = makeRepo({})
+  writeFileSync(join(repo.dir, "notes"), "x")
+  const file = await draftWith(repo, "[]", (d) => {
+    d.required.verify_command.choice = "input"
+    d.required.verify_command.value = "make"
+    d.spec_values = { format_command: false }
+    d.changes = [{ op: "set", path: "finish.specs_dir", value: "notes" }]
+  })
+  const done = await initScript(repo, ["--apply", file])
+  assert.equal(done.status, 1, done.stderr)
+  assert.match(done.stdout, /INIT-APPLIED config set finish\.specs_dir "notes"/)
+  assert.match(done.stdout, /INIT-MANUAL spec .*ENOTDIR/)
+  assert.equal(JSON.parse(config(repo.dir)!).finish.specs_dir, "notes")
+})
+
 test("지운 키를 지우는 변경은 핸들러 이행을 안내하며 거절하고 잘못된 값의 설정도 거절한다", async () => {
   const repo = makeRepo({}, { orch: { config: { queue: { before: "backup.sh" } } } })
   const removed = await draftWith(repo, "[]", (d) => {

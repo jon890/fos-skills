@@ -209,6 +209,7 @@ describe("사용법 오류", () => {
       [["result", "1", ...answers("pass", "all", "none", "abc1234")], /40자리 SHA/],
       [["cancel", "1", "--cause", "failed", "--reason", "x"], /--cause 는/],
       [["request", "x", ...REASON], /PR 번호가 아니다/],
+      [["request", "1", ...REASON, "--repo", ""], /--repo/],
       [["approve", "1"], /request\|status\|result\|cancel/],
     ]
     for (const [args, why] of cases) {

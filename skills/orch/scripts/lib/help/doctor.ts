@@ -50,6 +50,7 @@ export const GH_USAGE: HelpDoc = {
   command: "orch doctor gh-usage",
   purpose: `로컬 기록으로 최근 1시간과 하루의 gh 호출 수와 캐시 적중을 낸다. GitHub 에 접속하지 않는다.
 어느 단계가 많이 부르는지는 \`orch paths state/gh/logs\` 폴더의 <UTC 날짜>.jsonl 을 caller 로 묶어 본다. cacheHit 가 false 이고 rateLimited 가 없는 줄이 실제 호출이다.
+not-modified 는 GitHub 가 304 로 답해 REST 한도를 쓰지 않은 호출이고 calls 에 넣지 않는다. pr-list 는 GraphQL 목록, rest-pr-list 는 REST 목록이다.
 orch 의 조회는 같은 저장소의 프로세스가 1분쯤 결과를 함께 쓴다. 방금 바뀐 값을 읽으려면 ORCH_GH_CACHE=0 을 붙인다.
 RATE-LIMITED <시각> 은 GitHub 한도가 바닥났다는 뜻이다. 그 시각까지 기다린다. gh run watch 를 쓰면 --interval 60 이상을 준다.`,
   args: "[--repo DIR]",

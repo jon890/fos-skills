@@ -63,9 +63,23 @@ export function checkFragment(name: string, text: string): string[] {
   return problems
 }
 
+// CHANGELOG.md 가 없는 폴더에 둔 조각. 단위가 아니라 버전도 기록도 바뀌지 않는다. 폴더 이름을 잘못 적은 조각이 여기에 걸린다
+function strayFragments(root: string): string[] {
+  const units = new Set(unitDirs(root))
+  const folders = UNIT_ROOTS.map((parent) => join(root, parent))
+    .filter(isDir)
+    .flatMap(sortedChildren)
+    .filter((dir) => !units.has(dir))
+    .map((dir) => join(dir, CHANGES_DIR))
+  return folders
+    .filter(isDir)
+    .flatMap(sortedChildren)
+    .map((path) => `${posix(relative(root, path))}: 폴더에 CHANGELOG.md 가 없어 적용되지 않는다`)
+}
+
 // 저장소의 모든 조각을 검사해 `<경로>: <이유>` 줄을 돌려준다
 export function checkChanges(root: string): string[] {
-  const problems: string[] = []
+  const problems: string[] = strayFragments(root)
   for (const unit of unitDirs(root)) {
     const folder = join(unit, CHANGES_DIR)
     if (!isDir(folder)) continue
@@ -112,7 +126,7 @@ export function fragments(root: string, unit: string): string[] {
   const folder = join(unit, CHANGES_DIR)
   if (!isDir(folder)) return []
   const order = addedOrder(root)
-  const rank = (path: string) => order.get(posix(relative(root, path))) ?? order.size
+  const rank = (path: string) => order.get(posix(relative(root, path))) ?? Infinity
   const files = readdirSync(folder)
     .map((name) => join(folder, name))
     .filter(isFile)
@@ -176,7 +190,7 @@ export function prependSection(changelog: string, version: string, day: string, 
 export function applyFragments(root: string, day: string = todaySeoul()): { applied: Applied[]; dropped: string[]; warnings: string[] } {
   const applied: Applied[] = []
   const dropped: string[] = []
-  const warnings: string[] = []
+  const warnings = strayFragments(root).map((problem) => `${problem}. 건너뛴다`)
   for (const unit of unitDirs(root)) {
     const pending: string[] = []
     for (const path of fragments(root, unit)) {

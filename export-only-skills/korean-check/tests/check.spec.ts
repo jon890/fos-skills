@@ -3,7 +3,7 @@
 // 명령 경로는 helpers.ts 의 CHECK 상수 하나다.
 
 import assert from "node:assert/strict"
-import { readdirSync, realpathSync, writeFileSync } from "node:fs"
+import { readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { CHECK, READABILITY, SKILL_DIR, STYLE, cleanEnv, run, tempDir, write } from "./helpers.ts"
@@ -154,5 +154,26 @@ describe("--diff", () => {
     const done = check([path, "--diff"])
     assert.equal(done.code, 2)
     assert.equal(done.stderr, "다루지 않는 옵션이다: --diff\n")
+  })
+})
+
+describe("BOM 이 있는 문서", () => {
+  const text = "---\nname: 스윕 「이름」\n---\n첫 스윕 줄이다.\n\n범위는 「설정」 이다.\n"
+  const bom = "\ufeff"
+
+  test("BOM 이 없는 문서와 결과가 같고 파일은 그대로다", () => {
+    for (const body of [text, "스윕 「설정」 이다.\n", "| 칸 「설정」 |\n", "```\n스윕\n```\n"]) {
+      const path = write(join(tempDir(), "doc.md"), body)
+      const plain = run(CHECK, { args: [path] })
+      write(path, bom + body)
+      assert.deepEqual(run(CHECK, { args: [path] }), plain)
+      assert.equal(readFileSync(path, "utf8"), bom + body)
+    }
+  })
+  test("예외 파일의 BOM 은 첫 항목에 붙지 않는다", () => {
+    const dir = tempDir()
+    write(join(dir, ".claude", "korean-check-allow.txt"), `${bom}스윕 작전\n`)
+    const done = run(CHECK, { args: [write(join(dir, "doc.md"), "스윕 작전을 본다.\n")] })
+    assert.equal(done.code, 0, done.stdout)
   })
 })

@@ -8,7 +8,7 @@
 // 옆 폴더의 크기와 쓰임을 알 수 없어 함께 복사하지 않고, 띄우기 전에 besideWarnings 가 알린다.
 import { createHash } from "node:crypto"
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
-import { basename, dirname, extname, isAbsolute, join, normalize, relative, sep } from "node:path"
+import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { ensure, ensureIgnored, orchDir } from "../paths.ts"
 import { COMMON_FILE, commonFile, commonRefOf, isOwn, keptOriginal, ownMark } from "../spec/common-document.ts"
@@ -86,8 +86,19 @@ export function receivedCommon(worktree: string, repo: string, spec: string): st
 }
 
 // 글에서 절대경로로 볼 낱말과, 그 낱말에서 문장 부호와 줄 번호를 뗀 경로. 복사와 besideWarnings 가 함께 쓴다
-const ABSOLUTE = /\/[^\s`'"<>()[\]]+/g
+const ABSOLUTE = "/[^\\s`'\"<>()[\\]]+"
+// roots 는 저장소와 지시서 폴더다. 그 경로에 공백이 있어도 거기서 시작하는 경로는 한 낱말로 읽는다
+function absoluteIn(roots: string[]): RegExp {
+  const known = [...new Set(roots)].sort((a, b) => b.length - a.length).map((root) => root.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"))
+  return new RegExp(`(?:${known.join("|")})?${ABSOLUTE}`, "g")
+}
 const pathOfToken = (token: string): string => token.replace(/[.,;:]$/, "").replace(/(?:#.*|:\d+(?::\d+)?)$/, "")
+// 낱말이 가리키는 경로. 그대로는 없고 뒤에 붙은 조사나 굵은 글씨 표시를 떼면 있으면 뗀 경로다
+function pathIn(token: string, exists: (path: string) => boolean): string {
+  const plain = pathOfToken(token)
+  const bare = pathOfToken(token.replace(/(?:\*|[^\x21-\x7e])+[.,;:]?$/, ""))
+  return !exists(plain) && exists(bare) ? bare : plain
+}
 
 // 복사할 수 있는 자리. 저장소와 지시서 폴더 안이고 worker 반환 자리(from-workers)가 아니다.
 // ORCH_DIR 로 옮긴 orch 폴더의 반환 파일도 worker 가 주 checkout 의 원본을 고치게 복사하지 않는다
@@ -113,6 +124,7 @@ export function besideWarnings(spec: string, repo: string, inWorktree: (rel: str
   const source = realpathSync(spec)
   const root = realpathSync(repo)
   const canCopy = copyable(root, dirname(source))
+  const absolute = absoluteIn([root, resolve(repo), orchDir(root), dirname(source), dirname(resolve(spec))])
   const stated = new Set<string>()
   const found: { line: number; file: string; paths: Map<string, string> }[] = []
   const seen = new Set<string>()
@@ -135,8 +147,8 @@ export function besideWarnings(spec: string, repo: string, inWorktree: (rel: str
         paths.set(first, join(dir, first))
       }
       if (paths.size) found.push({ line, file, paths })
-      for (const [token] of text.matchAll(ABSOLUTE)) {
-        const candidate = pathOfToken(token)
+      for (const [token] of text.matchAll(absolute)) {
+        const candidate = pathIn(token, existsSync)
         stated.add(candidate.replace(/\/+$/, ""))
         if (!fileAt(candidate)) continue
         const resolved = realpathSync(candidate)
@@ -181,6 +193,7 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string, com
     return inside(file, root) ? join(worktree, relative(root, file)) : null
   }
   const canCopy = copyable(root, sourceDir)
+  const absolute = absoluteIn([root, resolve(repo), orchDir(root), sourceDir, dirname(resolve(spec))])
   const copy = (file: string): string => {
     const real = realpathSync(file)
     if (real !== source && commons.has(real)) return common
@@ -198,8 +211,8 @@ export function copyWorkerSpec(spec: string, repo: string, worktree: string, com
     // 있는 파일은 복사하고, 인계 출력 경로와 폴더는 주 checkout 을 가리킨 채로 둔다
     contents = contents.replace(ORCH_RELATIVE, (_token: string, lead: string) => `${lead}${orchDir(root)}/`)
     // from-workers 출력 경로는 그대로 둔다. 각 경로 낱말을 한 번씩 바꿔 접두사가 같은 경로를 건드리지 않는다.
-    contents = contents.replace(ABSOLUTE, (token) => {
-      const candidate = pathOfToken(token)
+    contents = contents.replace(absolute, (token) => {
+      const candidate = pathIn(token, (path) => commons.has(path) || fileAt(path))
       // 처음 쓰는 저장소에는 저장소 파일이 아직 없을 수 있다
       if (candidate !== real && commons.has(candidate)) return common + token.slice(candidate.length)
       if (!candidate || candidate === real || !fileAt(candidate)) return token

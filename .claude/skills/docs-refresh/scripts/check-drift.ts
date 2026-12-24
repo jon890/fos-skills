@@ -17,6 +17,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { lineKinds } from "../../../../modules/kit/code-fence.ts"
 import { isMain } from "../../../../modules/kit/is-main.ts"
 
 export type Drift = { doc: string; line: number; message: string }
@@ -44,15 +45,14 @@ export function splitRow(text: string): string[] {
 // 제목이 heading 인 절의 첫 표에서 머리와 구분선을 뺀 행. 절이 없으면 null 이다. line 은 1부터다
 export function sectionTable(md: string, heading: string): { headingLine: number; rows: Row[] } | null {
   const lines = md.split("\n")
-  const start = lines.findIndex((l) => /^#{1,6} /.test(l) && l.replace(/^#+ /, "").trim() === heading)
+  const kinds = lineKinds(lines)
+  const start = lines.findIndex((l, i) => kinds[i] === "text" && /^#{1,6} /.test(l) && l.replace(/^#+ /, "").trim() === heading)
   if (start < 0) return null
   const rows: Row[] = []
   let inTable = false
-  let fence = false
   for (let i = start + 1; i < lines.length; i++) {
     const l = lines[i]
-    if (/^\s*```/.test(l)) fence = !fence
-    if (fence) continue
+    if (kinds[i] !== "text") continue
     if (/^#{1,6} /.test(l)) break
     if (l.trim().startsWith("|")) {
       inTable = true
@@ -111,12 +111,12 @@ export type CommandTable = {
 
 export function checkOrchCommands(md: string, table: CommandTable): Omit<Drift, "doc">[] {
   const out: Omit<Drift, "doc">[] = []
-  let fence = false
-  md.split("\n").forEach((l, i) => {
-    if (/^\s*```/.test(l)) fence = !fence
+  const lines = md.split("\n")
+  const kinds = lineKinds(lines)
+  lines.forEach((l, i) => {
     // 코드로 적은 명령(인라인 코드의 맨 앞, 코드 펜스 줄의 맨 앞)은 묶음 이름이 없으면 오타다. 본문의 `orch 루트` 같은 말은 보지 않는다
     const asCode = [...l.matchAll(/`orch ([a-z][a-z-]*)/g)].map((m) => m[1])
-    if (fence) asCode.push(...[...l.matchAll(/^\s*(?:\$ )?orch ([a-z][a-z-]*)/g)].map((m) => m[1]))
+    if (kinds[i] === "code") asCode.push(...[...l.matchAll(/^\s*(?:\$ )?orch ([a-z][a-z-]*)/g)].map((m) => m[1]))
     for (const group of new Set(asCode)) {
       if (!table.groups.includes(group)) out.push({ line: i + 1, message: `\`orch ${group}\` 의 묶음 ${group} 가 orch 명령 표에 없다` })
     }
@@ -193,10 +193,10 @@ const PREFIXES = [
 
 export function checkPaths(md: string, bases: string[], exists: (path: string) => boolean): Omit<Drift, "doc">[] {
   const out: Omit<Drift, "doc">[] = []
-  let fence = false
-  md.split("\n").forEach((l, i) => {
-    if (/^\s*```/.test(l)) fence = !fence
-    if (fence) return
+  const lines = md.split("\n")
+  const kinds = lineKinds(lines)
+  lines.forEach((l, i) => {
+    if (kinds[i] !== "text") return
     for (const m of l.matchAll(/`([^`\s]+)`/g)) {
       const token = m[1].replace(/[:,.]+$/, "")
       if (/[<>*$?{}~"'()]/.test(token) || token.includes("..")) continue
@@ -216,10 +216,10 @@ export const README_OUTLINE = ["흐름", "스킬 목록", "설치와 갱신", "�
 export function checkReadmeOutline(readme: string): Omit<Drift, "doc">[] {
   const out: Omit<Drift, "doc">[] = []
   const found: { line: number; title: string }[] = []
-  let fence = false
-  readme.split("\n").forEach((l, i) => {
-    if (/^\s*```/.test(l)) fence = !fence
-    if (fence) return
+  const lines = readme.split("\n")
+  const kinds = lineKinds(lines)
+  lines.forEach((l, i) => {
+    if (kinds[i] !== "text") return
     const m = /^(#{2,6}) (.+)$/.exec(l)
     if (!m) return
     if (m[1].length > 2) out.push({ line: i + 1, message: `하위 절 「${m[2].trim()}」 을 두지 않는다. 상세는 docs/ 로 옮긴다` })

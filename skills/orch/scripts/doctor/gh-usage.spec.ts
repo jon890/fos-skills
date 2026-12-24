@@ -38,6 +38,27 @@ test("--repo=DIR 로 준 저장소의 기록을 센다", async () => {
   assert.match(done.stdout, /^GH-USAGE last-hour calls=3 /)
 })
 
+test("REST 목록과 304 를 GraphQL 목록과 일반 호출에서 나눠 센다", async () => {
+  const repo = repoWithCalls("kinds", 1)
+  const list = { command: "api", endpoint: "repos/*/*/pulls" }
+  const rows = [
+    { command: "pr list" },
+    list,
+    { ...list, notModified: true },
+    { ...list, notModified: true },
+    { ...list, cacheHit: true },
+    { command: "api", endpoint: "repos/*/*/pulls/*", notModified: true },
+    { ...list, rateLimited: true },
+  ]
+  writeFileSync(join(repo, ".orch/state/gh/logs/2026-01-02.jsonl"), rows.map((row) => `${JSON.stringify({ time: "2026-01-02T11:59:00Z", cacheHit: false, ...row })}\n`).join(""))
+  const done = await usage(["--repo", repo], repo)
+  assert.equal(
+    done.stdout,
+    "GH-USAGE last-hour calls=2 cache-hits=1 not-modified=3\n" +
+      "GH-USAGE last-day calls=2 cache-hits=1 hit-rate=16.7% pr-list-calls=1 pr-list-hit-rate=0.0% not-modified=3 rest-pr-list-calls=1 rest-pr-list-not-modified=2 rest-pr-list-hit-rate=25.0%\n",
+  )
+})
+
 test("모르는 옵션, 값 없는 --repo, 없는 폴더는 0회로 내지 않고 사용법 오류 2 다", async () => {
   const here = repoWithCalls("here", 1)
   for (const args of [["--rep0", here], ["--repo"], ["--repo", join(here, "nope")]]) {

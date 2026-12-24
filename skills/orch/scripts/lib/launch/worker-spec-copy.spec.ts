@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { test } from "../../../tests/helpers/repo-path-test.ts"
 import { ownMark } from "../spec/common-document.ts"
 import { besideWarnings, copyWorkerSpec, receivedCommon, workerCommonPath as commonAt, workerSpecLine, writeOwnFile, writeWorkerCommon } from "./worker-spec-copy.ts"
@@ -372,4 +372,63 @@ test("주 checkout 에 원본이 없어도 워크트리에 있는 파일은 절�
 test("지시서가 워크트리 안에 있어도 지시서 폴더 기준 경로는 워크트리의 절대 경로가 된다", () => {
   const got = relativeTemplate(["worktree"], true)
   assert.equal(got.body, got.expected)
+})
+
+test("저장소 경로에 공백과 한글이 있거나 경로 뒤에 조사와 굵은 글씨 표시가 붙어도 첨부와 공통 지시서를 worker 쪽으로 바꾼다", () => {
+  for (const name of ["repo", "my repo", "한글 저장소"]) {
+    const top = realpathSync(mkdtempSync(join(tmpdir(), "worker-spec-space-")))
+    try {
+      const root = join(top, name)
+      const worktree = join(top, "worktree")
+      const plan = join(root, ".orch/data/plan.md")
+      const own = join(root, ".orch/specs/spec-common.md")
+      const spec = join(root, ".orch/specs/spec-task.md")
+      for (const dir of [dirname(plan), dirname(spec), worktree]) mkdirSync(dir, { recursive: true })
+      writeFileSync(plan, "계획")
+      writeFileSync(own, "공통")
+      const lines = [`\`${plan}\``, `${plan}를 읽는다`, `**${plan}**`, "`.orch/data/plan.md`", ".orch/data/plan.md를", `${plan}:3을`]
+      writeFileSync(spec, [...lines, `${own}를 읽는다`, `없는 파일 ${join(root, "none.md")}를 만든다`].join("\n") + "\n")
+      const body = readFileSync(copyWorkerSpec(spec, root, worktree, commonAt(worktree)), "utf8").split("\n")
+      const copy = /^`(.+)`$/.exec(body[0])?.[1] ?? ""
+      assert.ok(copy.startsWith(join(worktree, ".orch", "worker-specs")), body.join("\n"))
+      assert.equal(readFileSync(copy, "utf8"), "계획")
+      assert.deepEqual(body, [
+        `\`${copy}\``,
+        `${copy}를 읽는다`,
+        `**${copy}**`,
+        `\`${copy}\``,
+        `${copy}를`,
+        `${copy}:3을`,
+        `${commonAt(worktree)}를 읽는다`,
+        `없는 파일 ${join(root, "none.md")}를 만든다`,
+        "",
+      ])
+      // 절대 경로를 이미 적은 자료를 옆 파일로 다시 알리지 않는다
+      writeFileSync(join(root, ".orch/data/side.md"), "옆")
+      writeFileSync(plan, "`./side.md` 를 본다")
+      writeFileSync(spec, `${plan}를 읽는다\n${join(root, ".orch/data/side.md")}를 읽는다\n`)
+      assert.deepEqual(
+        besideWarnings(spec, root, () => false),
+        [],
+      )
+      writeFileSync(spec, `${plan}를 읽는다\n`)
+      assert.equal(besideWarnings(spec, root, () => false).length, 1)
+      // 상대 경로로 부른 지시서도 `./` 로 적은 자료를 절대 경로로 읽지 않는다
+      writeFileSync(join(root, ".orch/specs/notes.md"), "`eval/` 을 본다")
+      mkdirSync(join(root, ".orch/specs/eval"))
+      writeFileSync(spec, "`./notes.md` 를 본다\n")
+      const cwd = process.cwd()
+      process.chdir(dirname(spec))
+      try {
+        assert.deepEqual(
+          besideWarnings(basename(spec), root, () => false),
+          besideWarnings(spec, root, () => false),
+        )
+      } finally {
+        process.chdir(cwd)
+      }
+    } finally {
+      rmSync(top, { recursive: true, force: true })
+    }
+  }
 })

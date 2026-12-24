@@ -1,7 +1,7 @@
 // check_enforcement 가 막는지 알 수 없는 결과를 판정으로 내거나 저장소에 흔적을 남기던 결함의 회귀 테스트.
 
 import assert from "node:assert/strict"
-import { existsSync } from "node:fs"
+import { existsSync, lstatSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { Repo } from "../tests/helpers.ts"
@@ -74,4 +74,47 @@ test("여러 명령 가운데 하나가 신호로 죽어 셸이 128+번호로 �
   }
   // 255 는 검사 도구가 위반에 쓰기도 하는 코드다
   assert.equal(withResult(["lint", "p.txt", "x", "php -l p.txt"], { status: 255 }).code, 0)
+})
+
+test("검사 도중 신호로 끊어도 probe 와 만든 폴더를 지우고 128+신호 번호로 끝난다", async (t) => {
+  // 앞 테스트의 실행이 건 처리기는 이벤트 루프 한 바퀴 뒤에 떨어진다
+  const settle = async (signal: NodeJS.Signals, count: number) => {
+    for (let i = 0; i < 100 && process.listenerCount(signal) > count; i++) await new Promise((done) => setImmediate(done))
+  }
+  for (const [signal, code] of [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+    ["SIGHUP", 129],
+  ] as const) {
+    const r = new Repo("hc-enf-", true)
+    await settle(signal, 0)
+    const before = process.listenerCount(signal)
+    const exit = t.mock.method(process, "exit", (() => undefined) as never)
+    r.run("check_enforcement", [r.root, "lint", "new/deep/p.txt", "x", "cmd"], {
+      shell: () => {
+        // 받는 곳이 없으면 이 신호가 프로세스를 바로 끝내 아래의 정리를 건너뛴다
+        assert.equal(process.listenerCount(signal), before + 1, signal)
+        process.kill(process.pid, signal)
+        return { code: 1 }
+      },
+    })
+    assert.equal(existsSync(join(r.root, "new")), false, signal)
+    await settle(signal, before)
+    assert.deepEqual(
+      exit.mock.calls.map((c) => c.arguments),
+      [[code]],
+    )
+    assert.equal(process.listenerCount(signal), before, signal)
+    exit.mock.restore()
+  }
+})
+
+test("끊긴 링크가 있는 자리에는 probe 를 심지 않아 링크가 가리키는 자리를 쓰거나 링크를 지우지 않는다", () => {
+  const r = new Repo("hc-enf-", true)
+  r.link("p.txt", "none.txt")
+  const done = r.run("check_enforcement", [r.root, "lint", "p.txt", "x", "cmd"], { shell: () => ({ code: 1 }) })
+  assert.equal(done.code, 2, done.stdout)
+  assert.match(done.stderr, /이미 있는 파일이다/)
+  assert.equal(lstatSync(join(r.root, "p.txt")).isSymbolicLink(), true)
+  assert.equal(existsSync(join(r.root, "none.txt")), false)
 })
