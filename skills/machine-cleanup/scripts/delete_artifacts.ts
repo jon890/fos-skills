@@ -15,7 +15,7 @@ import { rmSync } from "node:fs"
 import { readArgs, type Entry } from "./cli.ts"
 import { isMain, readInput, rjust, rstrip, write } from "./io.ts"
 import { loadJson, osErrorMessage, pyResolve } from "./pylike.ts"
-import { type Artifact, artifactProblem } from "./survey_artifacts.ts"
+import { type Artifact, inspectArtifact } from "./survey_artifacts.ts"
 import { entryId, humanKb } from "./survey_system.ts"
 
 const USAGE = `usage: delete_artifacts.ts [-h] [--path PATH] [--apply] artifacts_json
@@ -51,7 +51,7 @@ export function recheck(item: Artifact): string | null {
   const id = entryId(item.path)
   if (id === null) return "이미 없다"
   if (id.dev !== item.dev || id.ino !== item.ino || id.birthtime_ns !== item.birthtime_ns) return "조사 때와 다른 폴더다"
-  return artifactProblem(item.path)
+  return inspectArtifact(item.path).why
 }
 
 function readItems(text: string): Artifact[] {

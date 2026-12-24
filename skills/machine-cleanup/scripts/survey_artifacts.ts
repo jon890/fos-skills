@@ -5,9 +5,11 @@
 //
 // 이름만 같은 소스 패키지(`src/.../build`)와 git 내부(`.git/refs/heads/build`)를 지우지 않도록 아래를 모두 만족한 폴더만 후보로 낸다.
 //   1. `.git` 안이 아니다. `.git` 으로는 내려가지 않는다
-//   2. 심볼릭 링크가 아니고, 그 안에 `.git` 이 바로 있는 다른 저장소가 아니다
+//   2. 심볼릭 링크가 아니다
 //   3. `git check-ignore` 가 무시하는 폴더라고 답한다. git 저장소가 아니거나 답을 읽지 못하면 후보에서 뺀다
-//   4. git 이 추적하는 파일이 그 안에 없다
+//   4. git 이 추적하는 파일이 그 안에 없다. 대소문자를 가리지 않는 디스크에서는 색인의 `Build/` 가 디스크의 `build/` 이므로 대소문자를 무시하고 찾는다
+//   5. 안쪽 어디에도 `.git` 폴더나 파일이 없고, 읽지 못한 하위 폴더가 없다
+// `src/` 아래이거나 소스 파일이 든 후보는 줄 끝에 `[살펴볼 것: ...]` 을 붙인다. 승인 전에 사람이 본다.
 // 이름은 맞지만 뺀 폴더는 이유와 함께 보인다. 후보로 고른 폴더 안으로는 더 내려가지 않는다.
 // --json-out 은 후보를 `delete_artifacts.ts` 입력 형식으로 쓴다: {items: [{path, project, size_bytes, dev, ino, birthtime_ns}]}
 //
@@ -17,7 +19,7 @@ import { readdirSync, writeFileSync } from "node:fs"
 import { readArgs, type Entry } from "./cli.ts"
 import { gitRun, isMain, rjust, write } from "./io.ts"
 import { pyStrCompare } from "./kit/py.ts"
-import { basename, dirname, dumpJson, exists, expanduser, isDir, isSymlink, osErrorMessage, osJoin, pyResolve } from "./pylike.ts"
+import { basename, dirname, dumpJson, expanduser, isDir, isSymlink, osErrorMessage, osJoin, pyResolve } from "./pylike.ts"
 import { duKb, entryId, humanKb } from "./survey_system.ts"
 
 const USAGE = `usage: survey_artifacts.ts [-h] [--json-out FILE] project [project ...]
@@ -45,23 +47,57 @@ export const ARTIFACT_NAMES = new Set(["node_modules", "build", ".gradle", ".nex
 
 export type Artifact = { path: string; project: string; size_bytes: number | null; dev: string; ino: string; birthtime_ns: string }
 
-// 산출물 폴더로 지워도 되는지 본다. 되면 null, 아니면 이유 문장이다. 지우는 쪽도 직전에 같은 판정을 다시 한다
-export function artifactProblem(path: string): string | null {
+// 사람이 쓴 파일로 보이는 확장자. 빌드 결과에 흔한 .js 는 뺀다
+const SOURCE_RE = /(?<!\.d)\.(?:java|kts?|scala|groovy|go|rs|py|rb|swift|mm?|c|cc|cpp|cs|php|tsx?|vue|svelte)$/i
+// 도구가 만든 소스가 드는 폴더. 안의 소스 파일은 표시하지 않는다
+const GENERATED_DIRS = new Set(["node_modules", "generated"])
+
+// 폴더 안을 끝까지 훑는다. 링크는 따라가지 않는다. why 는 지우면 안 되는 이유, source 는 처음 찾은 소스 파일이다
+function scanInside(top: string): { why: string | null; source: string | null } {
+  let source: string | null = null
+  const visit = (dir: string, generated: boolean): string | null => {
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return `하위 폴더를 읽지 못함: ${dir}`
+    }
+    for (const entry of entries) {
+      const path = osJoin(dir, entry.name)
+      if (entry.name.toLowerCase() === ".git") return `다른 git 저장소가 들어 있다: ${path}`
+      if (entry.isDirectory()) {
+        const why = visit(path, generated || GENERATED_DIRS.has(entry.name))
+        if (why) return why
+      } else if (source === null && !generated && SOURCE_RE.test(entry.name)) source = path
+    }
+    return null
+  }
+  return { why: visit(top, GENERATED_DIRS.has(basename(top))), source }
+}
+
+// 산출물 폴더로 지워도 되는지 본다. 되면 why 가 null, 아니면 이유 문장이다. 지우는 쪽도 직전에 같은 판정을 다시 한다
+export function inspectArtifact(path: string): { why: string | null; source: string | null } {
+  const why = artifactProblem(path)
+  return why === null ? scanInside(path) : { why, source: null }
+}
+
+function artifactProblem(path: string): string | null {
   if (!ARTIFACT_NAMES.has(basename(path))) return "산출물 폴더 이름이 아니다"
   if (path.split("/").includes(".git")) return ".git 안이다"
   if (isSymlink(path) || !isDir(path)) return "실제 폴더가 아니거나 이미 없다"
-  if (exists(osJoin(path, ".git"))) return "다른 git 저장소다"
   // 폴더가 든 곳에서 부르면 하위 저장소나 submodule 도 그 저장소의 규칙으로 본다
   const parent = dirname(path)
   const ignored = gitRun(parent, ["check-ignore", "-q", `${path}/`])
   if (ignored.code === 1) return "git 이 무시하지 않는다"
   if (ignored.code !== 0) return "git 이 무시하는지 확인하지 못함"
-  const tracked = gitRun(parent, ["ls-files", "-z", "--", path])
-  if (tracked.code !== 0) return "git 이 추적하는 파일이 있는지 확인하지 못함"
+  // icase 는 부른 폴더까지의 경로에는 적용되지 않는다. 저장소 맨 위에서 본 경로 전체를 top 과 함께 넘긴다. literal 은 경로의 `*`, `[` 를 글자로 읽게 한다
+  const prefix = gitRun(parent, ["rev-parse", "--show-prefix"])
+  const tracked = gitRun(parent, ["ls-files", "-z", "--", `:(top,icase,literal)${prefix.stdout.replace(/\n$/, "")}${basename(path)}`])
+  if (prefix.code !== 0 || tracked.code !== 0) return "git 이 추적하는 파일이 있는지 확인하지 못함"
   return tracked.stdout ? "git 이 추적하는 파일이 있다" : null
 }
 
-type Found = { items: string[]; skipped: [string, string][]; unreadable: string[] }
+type Found = { items: { path: string; source: string | null }[]; skipped: [string, string][]; unreadable: string[] }
 
 export function findArtifacts(project: string): Found {
   const found: Found = { items: [], skipped: [], unreadable: [] }
@@ -77,9 +113,9 @@ export function findArtifacts(project: string): Found {
       if (!entry.isDirectory() || entry.name === ".git") continue
       const path = osJoin(dir, entry.name)
       if (ARTIFACT_NAMES.has(entry.name)) {
-        const why = artifactProblem(path)
+        const { why, source } = inspectArtifact(path)
         if (why === null) {
-          found.items.push(path)
+          found.items.push({ path, source })
           continue
         }
         found.skipped.push([path, why])
@@ -105,12 +141,13 @@ export function main(argv: string[]): number {
   for (const project of projects) {
     write(1, `## ${project}\n`)
     const found = findArtifacts(project)
-    for (const path of found.items) {
+    for (const { path, source } of found.items) {
       const id = entryId(path)
       if (id === null) continue
       const kb = duKb(["-s", path])[0]?.[0]
       items.push({ path, project, size_bytes: kb === undefined ? null : kb * 1024, dev: id.dev, ino: id.ino, birthtime_ns: id.birthtime_ns })
-      write(1, `[후보] ${rjust(kb === undefined ? "?" : humanKb(kb), 6)}  ${path}\n`)
+      const look = [...(path.slice(project.length).split("/").includes("src") ? ["src/ 아래"] : []), ...(source ? [`소스 파일 ${source.slice(path.length + 1)}`] : [])]
+      write(1, `[후보] ${rjust(kb === undefined ? "?" : humanKb(kb), 6)}  ${path}${look.length ? `  [살펴볼 것: ${look.join(", ")}]` : ""}\n`)
     }
     for (const [path, why] of found.skipped) write(1, `[제외] ${path}  ${why}\n`)
     for (const path of found.unreadable) write(1, `[읽지 못함] ${path}\n`)
