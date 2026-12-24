@@ -33,11 +33,12 @@
 //     send-to-worker 종료 코드   살아 있는 dispatch     끝난 dispatch          기록과 출력
 //     0                          notified               resumed                기록. `<dispatch> 에 알렸다`
 //     4                          notified               resumed                기록. 알림 줄 끝에 `(갔는지는 확인하지 못했다, 종료 코드 4)`
-//     1                          보내지 못함            아래 참고              살아 있는 경로는 메인 가드의 거절처럼 보내기 전에 멈춘 것이라 5 처럼 기록하지 않는다
+//     1                          보내지 못함            아래 참고              살아 있는 경로는 메인 가드의 거절처럼 보내기 전에 멈춘 것이라 기록하지 않는다
 //     124(시간 초과)             갔는지 모름            아래 참고              기록해 자동 재전송을 막는다. `CONFLICT-STALLED <PR> <dispatch> 에 충돌 알림이 갔는지 모른다(시간 초과)…`
 //     3                          orphan                 orphan                 기록. `CONFLICT-ORPHAN <PR> <이유>`. 같은 키로 다시 알리지 않는다
 //     6                          보내지 못함            orphan                 끝난 worker 의 한도 화면이나 선택 창은 저절로 풀리지 않아 3 처럼 한 번 알리고 기록한다. 이유에 할 일을 적는다
-//     5 와 그 밖                  보내지 못함            보내지 못함            기록하지 않는다. `보내지 못했다(… 종료 코드 N)` 와 stderr 의 이유
+//     5(영수증이 모자람)         갔는지 모름            갔는지 모름            Orca 가 받았지만 메시지 id 나 후속 Task 를 확인하지 못한 것이다(lib/pr/conflicts.ts 의 lostReason). 124 처럼 기록한다
+//     그 밖의 5 와 나머지         보내지 못함            보내지 못함            기록하지 않는다. `보내지 못했다(… 종료 코드 N)` 와 stderr 의 이유
 //     2                          사용법 오류            사용법 오류            그 자리에서 멈추고 명령 종료 코드 2
 //     끝난 dispatch 의 1: send-to-worker 의 1 은 다시 띄우기의 실패지만, launch-worker 가 worker-start 를 이미 성공한 뒤에
 //     dispatch id 를 읽지 못했거나 시작 확인 시간이 넘어도 1 이다. 그 실행의 stdout 에 `LAUNCHED <id>` 줄이 있으면

@@ -42,7 +42,10 @@ function setup(t: TestContext) {
     join(repo, ".orch", "config.json"),
     JSON.stringify({ pipeline: { refresh_slots: 3, refresh_worker_paths: ["^contracts/version"] }, queue: { required: ["test"], require_up_to_date: true, up_to_date_when: "overlap" } }),
   )
-  const fake = sendOrca(tmp, null, { dispatches: { d1: { status: "running", run: "r", worktree: path } } })
+  const worker = { status: "running", run: "r", worktree: path }
+  const fake = sendOrca(tmp, null, { dispatches: { d1: worker } })
+  // 보내기의 응답 result 를 바꾼다. 없으면 메시지 id 를 낸다
+  const receipt = (value?: unknown) => fake.set({ dispatches: { d1: { ...worker, receipt: value } } })
   const row = { dispatchId: "d1", dispatchStatus: "running", resource: { worktreeId: `repo::${path}` } }
   const reply = (result: unknown): RunResult => ({ code: 0, stdout: `${JSON.stringify({ ok: true, result })}\n`, stderr: "", timedOut: false })
   // timeout 이면 Orca 가 메시지를 받은 뒤 보내기의 시간 한도가 지난다
@@ -78,7 +81,7 @@ function setup(t: TestContext) {
     return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, { value?: string }>)["7"] : undefined
   }
   const open = () => rmSync(join(repo, ".orch", "state", "loop-runs"), { recursive: true })
-  return { tick, fake, net, record, open }
+  return { tick, fake, net, record, open, receipt }
 }
 
 test("메인 가드가 보내기 전에 거절하면(종료 코드 1) 보냈다고 적지 않고 다음 틱이 다시 보낸다", async (t) => {
@@ -102,6 +105,19 @@ test("보내다가 시간이 초과되면 보냈다고 적지 않고 갔는지 �
   assert.doesNotMatch(first, /보냈다/)
   assert.equal(record()?.value, "d1")
   net.timeout = false
+  await tick()
+  assert.equal(fake.sent().length, 1)
+})
+
+test("Orca 가 받았지만 메시지 id 가 없으면(종료 코드 5) 갔는지 모른다고 알리며, 같은 base 에는 다시 보내지 않는다", async (t) => {
+  const { tick, fake, record, receipt } = setup(t)
+  receipt({})
+  const first = await tick()
+  assert.match(first, /REFRESH-WORKER #7 d1 에 합치기가 갔는지 모른다\(영수증 확인 실패, 종료 코드 5\)/)
+  assert.match(first, /WATCH-ERROR refresh: #7 의 합치기가 d1 에 갔는지 모른다\(영수증 확인 실패, 종료 코드 5\)/)
+  assert.doesNotMatch(first, /보내지 못했다/)
+  assert.equal(record()?.value, "d1")
+  receipt()
   await tick()
   assert.equal(fake.sent().length, 1)
 })

@@ -29,8 +29,8 @@
 //     5. worker: 브랜치의 워크트리와 worker(shared.ts 머리 주석의 「worker 찾기」)가 살아 있는 dispatch 면 send-to-worker --dispatch <d> --body <글> --no-reply [--run <Run>] 으로
 //        기준 브랜치를 합쳐 한 번 push 하고, 머지 전 검사 통과 뒤 준비됨을 보내라고 알린다.
 //        보냈으면(0) value 가 dispatch 이고 `REFRESH-WORKER #<PR> <dispatch> 에 합치기를 보냈다…` 를 로그에 쓴다.
-//        갔는지 모르면(4 는 클라우드 세션, 124 는 시간 초과) 두 번 보내지 않게 value 는 같게 두고 `… 에 합치기가 갔는지 모른다(<이유>)…` 를 쓴다.
-//        시간 초과는 오류 이유로도 두어 코디네이터에게 알린다. 4 는 send-to-worker 의 줄이 알린다
+//        갔는지 모르면(4 는 클라우드 세션, 124 는 시간 초과, 5 가운데 Orca 가 받았지만 메시지 id 가 없는 것) 두 번 보내지 않게 value 는 같게 두고 `… 에 합치기가 갔는지 모른다(<이유>)…` 를 쓴다.
+//        4 가 아니면 오류 이유로도 두어 코디네이터에게 알린다. 4 는 send-to-worker 의 줄이 알린다
 //        워크트리나 살아 있는 dispatch 가 없거나 send-to-worker 가 3 이면 value 가 orphan 이고 `REFRESH-ORPHAN #<PR> <이유>: <판정 이유>` 를 로그에만 쓴다.
 //        새 worker 는 띄우지 않는다. 2 면 그 틱의 최신화를 멈추고 `send-to-worker 사용법 오류`, 그 밖의 종료 코드(1 은 메인 가드의 거절처럼 보내기 전에 멈춘 것이다)와 worker 목록을 읽지 못한 것은
 //        기록하지 않고 오류 이유로 둔다. 다음 틱이 다시 본다
@@ -41,7 +41,7 @@
 import { isPublicBranch } from "../../core/knowledge-public.ts"
 import { readyCommand } from "../../core/verification.ts"
 import { requestBaseMerge } from "../../lib/records/knowledge-public-store.ts"
-import { SEND_MS } from "../../lib/pr/conflicts.ts"
+import { lostReason, SEND_MS } from "../../lib/pr/conflicts.ts"
 import type { Found } from "../../lib/pr/conflicts.ts"
 import { localWorkHold } from "../../lib/pr/local-work.ts"
 import { reviewRunning } from "../../core/review-checks.ts"
@@ -225,8 +225,8 @@ async function tellRefresh(
   if (sent.code === 2) return { usage: true, value: "", why: "" }
   if (sent.code === 3) return { value: "orphan", why: `${dispatch} 에 보낼 수 없다(send-to-worker 종료 코드 3)` }
   if (sent.code === 0) return { value: dispatch, why: "" }
-  if (sent.timedOut)
-    return { value: dispatch, why: "합치기가 갔는지 모른다(시간 초과)", lost: `#${pr.number} 의 합치기가 ${dispatch} 에 갔는지 모른다(시간 초과). 다시 보내지 않으니 worker 를 확인한다` }
+  const lost = lostReason(sent)
+  if (lost) return { value: dispatch, why: `합치기가 갔는지 모른다(${lost})`, lost: `#${pr.number} 의 합치기가 ${dispatch} 에 갔는지 모른다(${lost}). 다시 보내지 않으니 worker 를 확인한다` }
   if (sent.code === 4) return { value: dispatch, why: "합치기가 갔는지 모른다(종료 코드 4)" }
   return { error: `#${pr.number} 를 ${dispatch} 에 보내지 못했다(send-to-worker 종료 코드 ${sent.code})`, value: "", why: "" }
 }

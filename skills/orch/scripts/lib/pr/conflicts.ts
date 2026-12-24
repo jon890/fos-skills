@@ -179,6 +179,9 @@ const SHOWN_FILES = 10
 const RELAUNCHED = /^LAUNCHED \S/m
 // 시작은 성공했지만 확인 시간이 넘은 경우도 자동 재전송하지 않는다. 살아 있는 worker 일 수 있다.
 const STALLED_START = /^STALLED-START \S+ \S+ .+/m
+// send-to-worker 의 5 가운데 Orca 가 보내기를 받아들였지만 영수증이 모자란 두 줄이다. 메시지 id 가 없거나(살아 있는 dispatch) 후속 Task 를 확인하지 못했다(끝난 dispatch).
+// 5 의 나머지(Orca 의 거절, 다른 dispatch 가 이어받음)와 종료 코드로는 가리지 못해 문구로 가린다
+const NO_RECEIPT = /^(?:send-to-worker: 새 메시지 id 를 받지 못해|note: 전송은 성공했지만 후속 Task 영수증을 확인하지 못했다)/m
 
 export type Worker = { task: unknown; dispatch: string; terminal: unknown; worktree: string; spec: string | null }
 export type WorkerRow = Record<string, unknown>
@@ -379,7 +382,7 @@ export async function resolveConflict(args: {
     return { kind: "record", value: dispatch, action: "stalled", worker, reason }
   }
   if (verdict.kind === "unknown") {
-    const reason = `${dispatch} 에 충돌 알림이 갔는지 모른다(시간 초과). 다시 보내지 않는다. 사용자 판단 필요`
+    const reason = `${dispatch} 에 충돌 알림이 갔는지 모른다(${lostReason(sent)}). 다시 보내지 않는다. 사용자 판단 필요`
     out(`CONFLICT-STALLED ${number} ${reason}`)
     return { kind: "record", value: dispatch, action: "stalled", worker, reason }
   }
@@ -392,7 +395,14 @@ export async function resolveConflict(args: {
   return { kind: "record", value: dispatch, action: live ? "notified" : "resumed", worker, reason: null }
 }
 
-// failed 는 보내기 전에 멈춘 것, unknown 은 시간이 초과돼 갔는지 모르는 것이다
+// 보내기가 끝났지만 갔는지 모르는 까닭. 갔거나 가지 않은 것이 분명하면 null 이다. 다시 띄운 표시(LAUNCHED, STALLED-START)와 클라우드의 4 는 보지 않는다.
+// 이미 갔을 수 있어 부르는 쪽은 자동으로 다시 보내지 않는다. 상주 루프의 최신화(loop/steps/refresh.ts)도 쓴다
+export function lostReason(sent: { code: number; stdout: string }): string | null {
+  if (sent.code === TIMED_OUT) return "시간 초과"
+  return sent.code === 5 && NO_RECEIPT.test(sent.stdout) ? "영수증 확인 실패, 종료 코드 5" : null
+}
+
+// failed 는 보내지 못한 것, unknown 은 갔는지 모르는 것(lostReason)이다
 export type SentVerdict =
   | { kind: "usage" }
   | { kind: "blocked"; line: string }
@@ -416,7 +426,7 @@ export function sentVerdict(sent: { code: number; stdout: string }, live: boolea
     if (stalled) return { kind: "stalled", line: stalled }
     if (RELAUNCHED.test(sent.stdout)) return { kind: "delivered", note: `(다시 띄운 뒤 종료 코드 ${sent.code} 로 끝났다)` }
   }
-  return { kind: sent.code === TIMED_OUT ? "unknown" : "failed" }
+  return { kind: lostReason(sent) ? "unknown" : "failed" }
 }
 
 // resolveConflict 의 record 를 기록하고 pr-conflict 를 낸다(머리 주석의 「PR 하나의 처리」).

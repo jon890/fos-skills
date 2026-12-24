@@ -426,6 +426,19 @@ describe("살아 있는 dispatch", () => {
     assert.equal(sent().length, 2)
   })
 
+  test("Orca 가 받았지만 메시지 id 가 없는 5 는 갔는지 모르는 것으로 기록해 두 번째 실행이 다시 보내지 않는다", async () => {
+    setupConflict()
+    hook(0)
+    send({ receipt: {} })
+    const r = await notify()
+    assert.match(r.stdout, /^CONFLICT-STALLED 7 ctx_live 에 충돌 알림이 갔는지 모른다\(영수증 확인 실패, 종료 코드 5\).*사용자 판단 필요/m, r.both)
+    assert.doesNotMatch(r.stdout, /에 보내지 못했다/)
+    assert.equal(hookInputs()[0].action, "stalled")
+    send({})
+    assert.match((await notify()).stdout, /이미 알렸다\(ctx_live\)/)
+    assert.equal(sent().length, 1)
+  })
+
   test("send-to-worker 가 3 이면 CONFLICT-ORPHAN 을 내고 기록해 두 번째 실행이 보내지 않는다", async () => {
     setupConflict()
     hook(0)
@@ -656,6 +669,18 @@ describe("끝난 dispatch", () => {
     const stalled = "STALLED-START ctx_new worktree_creating watch=90s"
     assert.deepEqual(sentVerdict({ code: 124, stdout: stalled }, false), { kind: "stalled", line: stalled })
     assert.deepEqual(sentVerdict({ code: 124, stdout: "" }, false), { kind: "unknown" })
+  })
+
+  test("후속 지시는 갔는데 후속 Task 영수증이 모자란 5 는 갔는지 모르는 것으로 기록해 두 번째 실행이 다시 보내지 않는다", async () => {
+    setupEnded()
+    hook(0)
+    send({ receipt: { delivery: "follow_up", dispatchId: "ctx_new" } })
+    const r = await notify()
+    assert.match(r.stdout, /^CONFLICT-STALLED 7 ctx_old 에 충돌 알림이 갔는지 모른다\(영수증 확인 실패, 종료 코드 5\)/m, r.both)
+    assert.equal(hookInputs()[0].action, "stalled")
+    send({})
+    await notify()
+    assert.equal(sent().length, 1)
   })
 
   // restart: 는 launch-worker 가 터미널 재사용을 거절한 뒤 터미널을 닫고 새로 띄우는 길이다. 그 결과 분류는 함수로 확인한다
