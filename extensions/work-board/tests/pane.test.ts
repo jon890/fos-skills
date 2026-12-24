@@ -1,5 +1,5 @@
 import { test, expect } from "claude-code/testing"
-import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, WRAPUP_PROMPT } from "../hooks/register.js"
+import { START_PROMPT, DECIDE_PROMPT, NIGHT_PROMPT, WRAPUP_PROMPT, PR_LIMIT } from "../hooks/register.js"
 
 const BOARD = JSON.stringify({
   updatedAt: "2026-10-22T10:00:00+09:00",
@@ -307,8 +307,8 @@ async function mountPrs($, on, count) {
 }
 
 test("열린 PR 이 한도만큼 오면 창의 수와 작성자로 거른 수에 + 를 붙인다", async ($, on) => {
-  const { ui, head } = await mountPrs($, on, 100)
-  expect(await head()).toBe("열린 PR  100+  ·  머지 가능 100+")
+  const { ui, head } = await mountPrs($, on, PR_LIMIT)
+  expect(await head()).toBe("열린 PR  " + PR_LIMIT + "+  ·  머지 가능 " + PR_LIMIT + "+")
   await ui.press({ key: "pr-author" })
   expect(await head()).toBe("열린 PR  2+  ·  머지 가능 2+  ·  작성자 @octocat")
   await ui.unmount()
