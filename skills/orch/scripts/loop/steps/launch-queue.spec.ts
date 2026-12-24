@@ -1392,6 +1392,7 @@ for (const [name, record, body, counted] of [
   ["PR 을 연다고 적은 기록은 머지하지 않는 지시서여도 센다", { completion: "none", opens_pr: true }, "머지하지 않는다", true],
   ["PR 을 열지 않는다고 적은 기록은 세지 않는다", { opens_pr: false }, "", false],
   ["칸이 없는 옛 기록은 PR 완료를 기다리는 작업이면 센다", {}, "", true],
+  ["칸이 없는 후속 지시의 기록은 검증 지시서면 세지 않는다", {}, "worker 역할: 검증", false],
   ["칸이 없는 옛 기록은 PR 없는 완료로 남은 작업이면 세지 않는다", { completion: "none" }, "", false],
 ] as const)
   test(`시작한 작업 가운데 ${name}`, async () => {
@@ -1413,6 +1414,27 @@ test("띄운 기록을 읽어 다시 써도 PR 을 여는지와 상한을 넘긴
   recordLaunch(repo, { ...base, dispatch: "ctx_old" })
   const old = readLaunch(repo, "ctx_old")!
   assert.deepEqual([old.dispatch, "opens_pr" in old, "open_pr_ack" in old], ["ctx_old", false, false])
+})
+
+test("다시 시도할 시각을 기다리는 작업에 처음 명령으로 이유를 주면 그 항목을 남겨 만든 워크트리로 바로 이어 띄운다", async () => {
+  prLimit(1)
+  process.env.ORCH_CAPACITY_FORCE = "open"
+  const held = await withGitHub(openPrs("feat/x"), () => admitLaunch(repo, newWork("a"), room))
+  assert.ok("id" in held)
+  await editLaunchWaits(
+    repo,
+    (rows) => void Object.assign(rows[0], { worktree: "/wt/a", args: ["--spec", "a.md", "--worktree", "/wt/a"], retry: { count: 1, at: Date.now() + 600_000, reason: "끊김" } }),
+  )
+  const acked = await withGitHub(openPrs("feat/x"), () => admitLaunch(repo, newWork("a", { openPrAck: "급한 수정" }), room))
+  assert.ok("id" in acked)
+  assert.equal(acked.id, held.id)
+  const args: string[][] = []
+  const replay = async (row: ReturnType<typeof launchWaits>[number]) => {
+    args.push(row.args)
+    return { code: 0, stdout: "LAUNCHED ctx_a /wt/a", stderr: "", timedOut: false }
+  }
+  await retryLaunchWaits(repo, "run_a", { ...quiet, replay, openPrs: known("feat/x") })
+  assert.deepEqual(args, [["--spec", "a.md", "--worktree", "/wt/a", "--open-pr-ack=급한 수정"]])
 })
 
 test("상한 설정이 없는 저장소는 열린 PR 을 조회하지 않고 바로 자리를 받는다", async () => {

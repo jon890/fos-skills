@@ -340,7 +340,7 @@ orch 5.2.0은 `queue.before`, `queue.verify_merged`, `queue.after_merged`,
 - 열린 내 PR. draft 도 세고, 내 PR 의 기준은 설정 `pipeline.authors` 예요.
 - 시작했지만 그 브랜치의 PR 이 아직 없는 작업. 브랜치가 같으면 하나로 세요.
   - `queue/open-pr-starts.json` 에 있고 프로세스가 살아 있는 띄우기
-  - 띄운 기록이 있고 dispatch 가 살아 있는 worker. PR 을 여는 작업인지는 띄운 기록 `launched-workers/<dispatch>.json` 의 `opens_pr` 로 보고, PR 을 열지 않는 작업, 리뷰, 검증은 빼요. 이 칸이 없는 옛 기록은 지시서로 추정해요.
+  - 띄운 기록이 있고 dispatch 가 살아 있는 worker. PR 을 여는 작업인지는 띄운 기록 `launched-workers/<dispatch>.json` 의 `opens_pr` 로 보고, PR 을 열지 않는 작업, 리뷰, 검증은 빼요. 이 칸이 없는 옛 기록과 후속 지시의 기록은 지시서로 추정해요.
   - 클라우드에서 시작 중이거나 도는 작업
 - 먼저 등록해 차례를 기다리는 새 작업. 다시 시도할 시각이 되지 않았거나, 클라우드에서만 시작하는데 지금 시작할 수 없는 항목은 빼요.
 

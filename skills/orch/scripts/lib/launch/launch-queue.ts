@@ -250,16 +250,17 @@ export function newWorkOfSpec(text: string, noPr: boolean): NewWork | null {
   return noPr || noPrInstruction(text) ? "no-pr" : "pr"
 }
 
-// PR 을 여는 작업의 기록인가. opens_pr 이 없는 옛 기록만 지시서로 추정한다. 머지를 사람이 하는 지시서도 completion 은 none 이라 지시서를 다시 본다
+// PR 을 여는 작업의 기록인가. opens_pr 이 없는 기록(옛 기록, 후속 지시)은 지시서로 추정한다. 머지를 사람이 하는 지시서도 completion 은 none 이라 지시서를 다시 본다
 function opensPr(launch: Launch): boolean {
   if (launch.opens_pr !== undefined) return launch.opens_pr
-  if (launch.completion !== "none") return true
-  const meta = specMeta(launch.spec ?? null)
-  if (meta?.kind !== "work" || meta.merge?.by !== "human") return false
+  if (launch.completion === "none") {
+    const meta = specMeta(launch.spec ?? null)
+    if (meta?.kind !== "work" || meta.merge?.by !== "human") return false
+  }
   try {
-    return !noPrInstruction(readFileSync(launch.spec!, "utf8"))
+    return newWorkOfSpec(readFileSync(launch.spec ?? "", "utf8"), false) === "pr"
   } catch {
-    return false
+    return launch.completion !== "none"
   }
 }
 
@@ -312,6 +313,8 @@ function takeLimit(row: LaunchWait, request: LaunchRequest): void {
     // 워크트리를 만든 뒤 다시 시도하는 항목이다. 처음 명령의 인자로 바꾸면 이미 있는 워크트리를 새로 만들다 실패하므로 이유만 더한다
     const at = row.args.indexOf("--")
     row.args = row.args.toSpliced(at < 0 ? row.args.length : at, 0, `--open-pr-ack=${request.openPrAck}`)
+    // 처음 명령으로 부른 요청이 자리를 받으면 워크트리를 다시 만들다 실패한다. 다시 시도할 시각을 지워 이 항목이 차례를 갖게 한다
+    if (!request.worktree) delete row.retry
   } else {
     row.args = request.args
     row.cwd = request.cwd
