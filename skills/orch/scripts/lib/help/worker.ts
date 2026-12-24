@@ -164,7 +164,7 @@ export const UNPAUSE: HelpDoc = {
 export const RESUME: HelpDoc = {
   command: "orch worker resume",
   purpose:
-    "끊기거나 한도로 멈춘 worker 의 앞 세션을 같은 워크트리에서 이어 띄운다. 앞 대화가 남아 지시서를 고치지 않는다. claude 와 codex 만 되고, Codex 는 같은 계정에서만 이어진다. 2분 넘게 걸릴 수 있으니 Bash 도구의 timeout 을 300000 으로 주고 전경으로 부른다. 실패하면 같은 명령을 되풀이하지 말고 출력의 NEXT 를 따른다. 한도 때문에 계정을 바꿔 달라고 하지 않는다. 제공자를 바꾸려면 orch worker relaunch.",
+    "끊기거나 한도로 멈춘 worker 의 앞 세션을 같은 워크트리에서 이어 띄운다. 앞 대화가 남아 지시서를 고치지 않는다. claude 와 codex 만 되고, Codex 는 같은 계정에서만 이어진다. 2분 넘게 걸릴 수 있으니 Bash 도구의 timeout 을 300000 으로 주고 전경으로 부른다. 실패하면 같은 명령을 되풀이하지 말고 출력의 NEXT 를 따른다. 같은 세션이 이미 다른 터미널에서 돌면 두 번째를 띄우지 않는다. 한도 때문에 계정을 바꿔 달라고 하지 않는다. 제공자를 바꾸려면 orch worker relaunch.",
   args: "--dispatch <id> [옵션]",
   options: [DISPATCH, ["--timeout-ms", "세션이 뜨기를 기다릴 시간(기본 100000)"], ["--run", "Run(기본 그 dispatch 의 Run)"], REPO, NOT_MAIN],
   exit: "0 이어 띄웠거나 대기 목록에 넣었다, 2 사용법 오류, 그 밖은 이어지지 않았다",

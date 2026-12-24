@@ -90,6 +90,9 @@ export type Launch = {
   account?: string | null
   // 검증 지시서를 띄우며 검증을 등록한 번호. 이어하기와 메인 교체도 그대로 넘긴다. 번호 없이 띄운 옛 기록을 이어 띄우면 앞 dispatch 를 적는다
   verification?: string
+  // `orch worker resume` 이 이어 띄운 dispatch. from 은 옛 dispatch, session 은 이어 연 세션, at 은 연결한 시각이다.
+  // 상주 루프가 얼마 동안 같은 세션의 다른 터미널을 찾는 데 쓴다(loop/steps/resume-twins.ts). notified 는 사람이 고를 일을 이미 알렸다는 표시다
+  resumed?: { from: string; session: string; at: string; notified?: true }
 }
 
 const DIR = "launched-workers"
@@ -116,6 +119,13 @@ export function recordLaunch(repo: string, launch: Launch): void {
     mkdirSync(dirname(path), { recursive: true })
     writeFileAtomic(path, `${JSON.stringify({ ...launch, worktree: realPath(launch.worktree) })}\n`)
   })
+}
+
+function resumedOf(value: unknown): Pick<Launch, "resumed"> {
+  if (typeof value !== "object" || value === null) return {}
+  const { from, session, at, notified } = value as Record<string, unknown>
+  if (typeof from !== "string" || typeof session !== "string" || typeof at !== "string") return {}
+  return { resumed: { from, session, at, ...(notified === true ? { notified: true as const } : {}) } }
 }
 
 export function readLaunch(repo: string, dispatch: string): Launch | null {
@@ -145,6 +155,7 @@ export function readLaunch(repo: string, dispatch: string): Launch | null {
       ...(typeof v.verification === "string" && v.verification ? { verification: v.verification } : {}),
       ...(typeof v.base === "string" && v.base ? { base: v.base } : {}),
       ...(typeof v.base_commit === "string" && v.base_commit ? { base_commit: v.base_commit } : {}),
+      ...resumedOf(v.resumed),
     }
     const raw = typeof v.effective === "object" && v.effective !== null ? (v.effective as Effective) : null
     const override = raw?.candidateOverride
