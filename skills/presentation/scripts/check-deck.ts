@@ -109,9 +109,9 @@ function readText(path: string): string {
 const ATTRS = "(?:=\\s*(?:\"[^\"]*\"|'[^']*')|=(?!\\s*[\"'])|[^=>])*>"
 // 안쪽을 태그로 읽지 않는 요소
 const OPAQUE = "script|style|title|textarea|xmp|iframe|noembed|noframes"
-// 앞에서부터 주석, 안쪽을 태그로 읽지 않는 요소, 태그 순으로 읽는다. 이름은 태그일 때만 묶음에 남는다.
-// 자체 닫힘은 SVG 의 <title/> 처럼 안쪽이 없는 것으로 본다
-const TAGS = new RegExp(`<!--(?:-?>|[\\s\\S]*?--!?>)|<(${OPAQUE})(?=[\\s/>])${ATTRS}(?<!/>)[\\s\\S]*?</\\1(?=[\\s/>])[^>]*>|<(/?)([a-z][^\\s/>]*)${ATTRS}`, "gi")
+// 앞에서부터 주석, CDATA, 안쪽을 태그로 읽지 않는 요소, 태그 순으로 읽는다. 이름은 태그일 때만 묶음에 남는다.
+// <title/> 같은 자체 닫힘은 태그로 남기고 unpaired 가 SVG 안인지 보고 판정한다
+const TAGS = new RegExp(`<!--(?:-?>|[\\s\\S]*?--!?>)|<!\\[CDATA\\[[\\s\\S]*?\\]\\]>|<(${OPAQUE})(?=[\\s/>])${ATTRS}(?<!/>)[\\s\\S]*?</\\1(?=[\\s/>])[^>]*>|<(/?)([a-z][^\\s/>]*)${ATTRS}`, "gi")
 
 // 짝이 맞지 않는 section 과 template 을 찾는다. 둘 중 하나가 닫히지 않으면 브라우저가 뒤의 장을 그 안에 넣어 화면에서 사라진다
 function unpaired(src: string): string[] {
@@ -119,10 +119,19 @@ function unpaired(src: string): string[] {
   const open: { tag: string; line: number }[] = []
   let line = 1
   let counted = 0
+  let foreign = 0
   for (const m of src.matchAll(TAGS)) {
     const tag = m[3]?.toLowerCase()
-    if (tag !== "section" && tag !== "template") continue
+    const selfClosing = m[0].endsWith("/>")
+    if ((tag === "svg" || tag === "math") && !selfClosing) foreign = Math.max(0, foreign + (m[2] ? -1 : 1))
+    // 안쪽을 글로 읽는 요소의 자체 닫힘은 SVG 와 MathML 안에서만 닫힌다. HTML 에서는 끝 태그까지 뒤 내용을 삼킨다. 바로 뒤에서 닫으면 삼키는 것이 없다
+    const swallows = tag && !m[2] && selfClosing && !foreign && OPAQUE.split("|").includes(tag) && !new RegExp(`^[^<]*</${tag}[\\s/>]`, "i").test(src.slice(m.index + m[0].length))
+    if (tag !== "section" && tag !== "template" && !swallows) continue
     for (; counted < m.index; counted++) if (src[counted] === "\n") line++
+    if (swallows) {
+      found.push(`${line}줄: <${tag}/> 는 닫힌 태그가 아니다. </${tag}> 로 닫는다`)
+      continue
+    }
     if (!m[2]) {
       open.push({ tag, line })
       continue

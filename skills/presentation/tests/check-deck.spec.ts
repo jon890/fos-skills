@@ -223,12 +223,26 @@ describe("구조 검사", () => {
       "<!-- <section> --!>",
       "<!--><p>x</p>",
       "<svg><title/><path d='M0 0'/></svg>",
+      "<svg><text><![CDATA[<section>]]></text></svg>",
+      '<iframe src="data:,"/></iframe>',
     ]) {
       const done = s.run([s.write(DECK.replace("<h1>안녕 1</h1>", `${markup}<h1>안녕 1</h1>`))])
       assert.deepEqual([done.code, done.stdout], [0, "· 장 2개\n통과\n"], markup)
       // 그 뒤에 빠진 끝 태그는 계속 잡는다
       const broken = s.run([s.write(DECK.replace("<h1>안녕 1</h1></section>", `${markup}<h1>안녕 1</h1>`))])
       assert.equal(broken.stdout, `· 장 2개\n${bad("6줄: <section> 가 닫히지 않았다")}`, markup)
+    }
+  })
+
+  test("SVG 밖에서 자체 닫힘으로 쓴 iframe, title, textarea 는 뒤의 장을 삼키므로 알린다", () => {
+    const s = setup()
+    for (const [markup, tag] of [
+      ['<iframe src="data:,"/>', "iframe"],
+      ["<title/>", "title"],
+      ["<svg><title/></svg><textarea/>", "textarea"],
+    ]) {
+      const done = s.run([s.write(DECK.replace("<h1>안녕 1</h1>", `${markup}<h1>안녕 1</h1>`))])
+      assert.deepEqual([done.code, done.stdout], [1, `· 장 2개\n${bad(`6줄: <${tag}/> 는 닫힌 태그가 아니다. </${tag}> 로 닫는다`)}`], markup)
     }
   })
 
