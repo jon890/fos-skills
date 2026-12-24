@@ -14,7 +14,7 @@ const MAX_DETAILS = 50
 const RECHECK_MS = 60 * 60_000
 // 마지막 확인 시각(이 컴퓨터 시계)과 GitHub 의 updated_at 이 어긋나도 PR 이 빠지지 않게 겹쳐 읽는 구간
 const CLOCK_MARGIN_MS = 10 * 60_000
-export type OriginalMerge = { repo: string; pr: number; merged_at: string | null; merge_sha?: string; follow_up?: FollowUp }
+export type OriginalMerge = { repo: string; pr: number; merged_at: string | null; merge_sha?: string; pr_title?: string | null; follow_up?: FollowUp }
 export type FollowUpUpdate = { original: OriginalMerge; merge_sha?: string; follow_up: FollowUp }
 type Target = { host: string; slug: string }
 type Candidate = { pr: number; merged: number; title: string; body: string }
@@ -34,11 +34,18 @@ function refersTo(text: string, original: OriginalMerge, target: Target): boolea
   return new RegExp(`(?:^|[^\\w/])#${original.pr}(?!\\d)`).test(references) || (!!original.merge_sha && new RegExp(`\\b${original.merge_sha}\\b`, "i").test(references))
 }
 
+// 원 PR 자신의 커밋. 통합 브랜치의 PR 에는 원 PR 의 머지 커밋(GitHub 가 정한 첫 줄)이나 squash 커밋(PR 제목과 번호)이 그대로 들어 있다.
+// 끝의 번호만 같은 커밋은 원 PR 을 고친다고 적은 것일 수 있어 뺄 수 없다. 그래서 PR 제목과 다른 제목으로 squash 한 커밋은 여전히 재수정으로 센다
+function ownCommit(message: string, original: OriginalMerge): boolean {
+  const first = message.split(/\r?\n/, 1)[0].trim()
+  return first.startsWith(`Merge pull request #${original.pr} from `) || (!!original.pr_title && first === `${original.pr_title.trim()} (#${original.pr})`)
+}
+
 export function followsUp(original: OriginalMerge, target: Target, candidate: Candidate, commits: string[] = []): boolean {
   const merged = timestamp(original.merged_at)
   if (candidate.pr === original.pr || candidate.merged <= merged || candidate.merged > merged + FOLLOW_UP_MS) return false
   if (original.repo.toLowerCase() !== target.slug.toLowerCase()) return false
-  const parts = [candidate.title, ...candidate.body.split(/\r?\n/), ...commits]
+  const parts = [candidate.title, ...candidate.body.split(/\r?\n/), ...commits.filter((message) => !ownCommit(message, original))]
   return (
     parts.some((part) => correction.test(part.toLowerCase()) && refersTo(part, original, target)) ||
     (correction.test(candidate.title.toLowerCase()) &&

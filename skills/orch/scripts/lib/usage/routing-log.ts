@@ -45,6 +45,8 @@ import {
 import { closedPrs, FIELDS, rateLimited } from "./closed-prs.ts"
 import { restoreFirstInput, unmeasured, workAssignments, workLineage } from "../launch/work-assignment.ts"
 import type { InputSize } from "../launch/work-assignments.schema.ts"
+import { allLaunches } from "../launch/launched.ts"
+import type { Launch } from "../launch/launched-workers.schema.ts"
 import { launchHistory } from "../launch/launch-history.ts"
 import type { LaunchHistory } from "../launch/launch-history.schema.ts"
 import { orcaJson } from "../orca.ts"
@@ -354,19 +356,35 @@ function waited(intervals: Array<[number, number]>): number {
   }
   return total
 }
-function messages(pr: number | null, rows: LaunchHistory[], ended: number, since = ms(rows[0].at)): MessageMetrics {
+// `orch worker resume` 이 이어 띄운 기록. 새 dispatch 는 띄우기 이력에 없고 resumed.from 으로만 원래 dispatch 와 이어진다
+function resumedLaunches(repo: string, history: LaunchHistory[]): Launch[] {
+  return allLaunches(repo).filter((launch) => launch.resumed && !history.some((row) => row.dispatch === launch.dispatch))
+}
+// 띄우기 이력 한 줄이 메일함에서 쓴 dispatch 와 터미널. 이어 띄운 것까지 순서대로 낸다
+function handlesOf(row: LaunchHistory, resumed: Launch[]): Array<{ row: LaunchHistory; dispatch: string; terminal: string | null | undefined; run: string | null | undefined }> {
+  const found = [{ row, dispatch: row.dispatch, terminal: row.terminal as string | null | undefined, run: row.run as string | null | undefined }]
+  for (const handle of found)
+    for (const launch of resumed)
+      if (launch.resumed!.from === handle.dispatch && !found.some((other) => other.dispatch === launch.dispatch))
+        found.push({ row, dispatch: launch.dispatch, terminal: launch.terminal, run: launch.run ?? row.run })
+  return found
+}
+
+function messages(pr: number | null, rows: LaunchHistory[], ended: number, resumed: Launch[], since = ms(rows[0].at)): MessageMetrics {
+  const handles = rows.flatMap((row) => handlesOf(row, resumed))
   const all = new Map<string, Json>()
   const runs = new Map<string, Json[]>()
-  for (const row of rows) {
-    if (!row.run) throw new Error("dispatch Run 누락")
-    if (!runs.has(row.run)) runs.set(row.run, inbox(`run:${row.run}`, since))
-    for (const m of [...runs.get(row.run)!, ...inbox(`dispatch:${row.dispatch}`, since)]) {
+  for (const { run, dispatch } of handles) {
+    if (!run) throw new Error("dispatch Run 누락")
+    if (!runs.has(run)) runs.set(run, inbox(`run:${run}`, since))
+    for (const m of [...runs.get(run)!, ...inbox(`dispatch:${dispatch}`, since)]) {
       if (typeof m.id !== "string" || !Number.isFinite(ms(m.created_at))) throw new Error("메시지 필수 값 누락")
       if (ms(m.created_at) >= since && ms(m.created_at) <= ended) all.set(m.id, m)
     }
   }
   const list = [...all.values()]
-  const from = (m: Json) => rows.find((row) => context(m)[1] === row.dispatch && (senderOf(m) === row.terminal || senderOf(m) === `dispatch:${row.dispatch}`))
+  const from = (m: Json) => handles.find((handle) => context(m)[1] === handle.dispatch && (senderOf(m) === handle.terminal || senderOf(m) === `dispatch:${handle.dispatch}`))?.row
+  const received = (m: Json, handle: (typeof handles)[number]) => recipientOf(m) === `dispatch:${handle.dispatch}` || recipientOf(m) === handle.terminal
   const sent = list.filter((m) => from(m))
   const questions = sent.filter((m) => m.type === "question" && !readyOf(m))
   const questionKeys = new Set<string>()
@@ -376,7 +394,7 @@ function messages(pr: number | null, rows: LaunchHistory[], ended: number, since
     const source = senderOf(message)
     if (!row) {
       const dispatch = context(message)[1]
-      if (rows.some((entry) => dispatch === entry.dispatch || (!dispatch && ((!!entry.terminal && entry.terminal === source) || source === `dispatch:${entry.dispatch}`)))) questionsKnown = false
+      if (handles.some((entry) => dispatch === entry.dispatch || (!dispatch && ((!!entry.terminal && entry.terminal === source) || source === `dispatch:${entry.dispatch}`)))) questionsKnown = false
       continue
     }
     const thread = threadOf(message)
@@ -388,11 +406,11 @@ function messages(pr: number | null, rows: LaunchHistory[], ended: number, since
     questionKeys.add(thread || message.id)
   }
   const escalation = sent.filter((m) => m.type === "escalation" && !isQuietStop(m))
-  const stops = list.filter((m) => isQuietStop(m) && (from(m) || rows.some((row) => row.dispatch === stopDispatch(m))))
+  const stops = list.filter((m) => isQuietStop(m) && (from(m) || handles.some((handle) => handle.dispatch === stopDispatch(m))))
   const ready = sent.filter((m) => isReport(m) && (pr === null ? !!readyOf(m) : readyOf(m)?.pr === pr)).sort((a, b) => ms(a.created_at) - ms(b.created_at))[0]
   const commands = list.filter(
     (m) =>
-      rows.some((row) => recipientOf(m) === `dispatch:${row.dispatch}` || recipientOf(m) === row.terminal) &&
+      handles.some((handle) => received(m, handle)) &&
       !from(m) &&
       !["heartbeat", "worker_done"].includes(m.type) &&
       !payload(m).broadcast &&
@@ -408,9 +426,7 @@ function messages(pr: number | null, rows: LaunchHistory[], ended: number, since
   for (const question of [...questions, ...escalation].sort((a, b) => ms(a.created_at) - ms(b.created_at))) {
     const row = from(question)!
     const reply = list
-      .filter(
-        (m) => threadOf(m) === question.id && m.id !== question.id && (recipientOf(m) === `dispatch:${row.dispatch}` || recipientOf(m) === row.terminal) && ms(m.created_at) >= ms(question.created_at),
-      )
+      .filter((m) => threadOf(m) === question.id && m.id !== question.id && handles.some((handle) => handle.row === row && received(m, handle)) && ms(m.created_at) >= ms(question.created_at))
       .sort((a, b) => ms(a.created_at) - ms(b.created_at))[0]
     asked.push({ at: question.created_at, answered_at: reply ? reply.created_at : null })
     const beforeReady = ms(question.created_at) < until
@@ -438,15 +454,19 @@ function messages(pr: number | null, rows: LaunchHistory[], ended: number, since
 }
 
 // 항목마다 더한다. 모든 dispatch 가 주지 않은 항목(null)만 null 이다
-const sum = (list: Tokens[]): Tokens => {
+export const sumTokens = (list: Tokens[]): Tokens => {
   const total: Tokens = { input: null, output: null, cache_read: null, cache_write: null }
   for (const t of list) for (const key of Object.keys(total) as Array<keyof Tokens>) if (t[key] != null) total[key] = (total[key] ?? 0) + t[key]!
   return total
 }
 
-// dispatch 하나의 세션 판독 기간. 같은 워크트리의 다음 dispatch 가 시작하기 전까지다
+// dispatch 하나의 세션 판독 기간. 같은 워크트리의 다음 dispatch 가 시작하기 전까지다.
+// 다음 세션은 이력의 at 보다 SLACK_MS 까지 먼저 시작할 수 있어 그만큼 앞에서 끊는다. 다른 에이전트의 세션은 판독기가 섞지 않으므로 at 까지 본다
 export function dispatchWindow(row: LaunchHistory, history: LaunchHistory[], ended: number): { worktree: string; from: number; until: number } {
-  const until = Math.min(ended, ...history.filter((next) => next.worktree === row.worktree && ms(next.at) > ms(row.at)).map((next) => ms(next.at) - SLACK_MS))
+  const agentOf = (launch: LaunchHistory) => launch.effective?.agent ?? launch.agent
+  const agent = agentOf(row)
+  const slack = (next: LaunchHistory) => (agent && agentOf(next) && agentOf(next) !== agent ? 0 : SLACK_MS)
+  const until = Math.min(ended, ...history.filter((next) => next.worktree === row.worktree && ms(next.at) > ms(row.at)).map((next) => ms(next.at) - slack(next)))
   return { worktree: row.worktree, from: ms(row.at) - SLACK_MS, until }
 }
 
@@ -487,7 +507,7 @@ function fromSessions(rows: LaunchHistory[], history: LaunchHistory[], ended: nu
     if (read) usage.set(row.dispatch, read)
   }
   const found = [...each.values()]
-  return { total: found.every((t) => t) ? sum(found as Tokens[]) : null, each, usage }
+  return { total: found.every((t) => t) ? sumTokens(found as Tokens[]) : null, each, usage }
 }
 
 // 두 세션 기록 모두 못 읽을 때만 쓴다. 파일이 dispatch 시작보다 오래됐으면 null 이고 이유를 stale 로 남긴다.
@@ -633,7 +653,8 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
     return { failures, runs: runsAt.sort((a, b) => ms(a.at) - ms(b.at)) }
   })
   const ended = ms(info.mergedAt ?? info.closedAt)
-  const message = attempt(() => messages(pr, rows, ended, since))
+  const resumed = attempt(() => resumedLaunches(repo, history))
+  const message = resumed && attempt(() => messages(pr, rows, ended, resumed, since))
   const opener = continuedFrom(rows, rows.find((row) => row.dispatch === message?.opener) ?? rows.filter((row) => ms(row.at) <= ms(info.createdAt)).at(-1)!)
   const lineage = workLineage(opener, rows, assignments)
   // 준비 보고나 PR 생성 시각 이전의 유일한 계보만 새 관측에 쓴다.
@@ -697,7 +718,8 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
     redispatched: linked && lineage.complete ? lineage.rows.length > 1 : null,
     human_questions:
       linked && lineage.complete
-        ? ((lineage.rows.length === rows.length ? message?.human_questions : attempt(() => messages(pr, lineage.rows, ended, activityStart(lineage.rows)))?.human_questions) ?? null)
+        ? ((lineage.rows.length === rows.length ? message?.human_questions : resumed && attempt(() => messages(pr, lineage.rows, ended, resumed, activityStart(lineage.rows)))?.human_questions) ??
+          null)
         : null,
     review_observations: observed,
     task_row: opener.row ?? null,
@@ -728,10 +750,10 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
 
 // 진행 중인 작업의 처리 로그. 기록과 같은 꼴로 dispatch 들의 메일함에서 질문과 준비 시각을 읽는다.
 // PR 번호를 아직 모를 수 있어 어느 PR 의 준비든 받는다. 메일함을 읽지 못하면 null 이다
-export function liveEvents(rows: LaunchHistory[], now = Date.now()): RoutingEvents | null {
+export function liveEvents(rows: LaunchHistory[], now = Date.now(), repo?: string): RoutingEvents | null {
   if (!rows.length) return null
   const sorted = [...rows].sort((a, b) => ms(a.at) - ms(b.at))
-  const got = attempt(() => messages(null, sorted, now))
+  const got = attempt(() => messages(null, sorted, now, repo ? resumedLaunches(repo, launchHistory(repo)) : []))
   return got ? { ready_at: got.ready_at, questions: got.asked, ci: null } : null
 }
 
@@ -781,7 +803,8 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
     const branches = new Map<string, LaunchHistory>()
     for (const row of history) {
       const branch = row.branch
-      if (!branch || records.some((record) => record.branch === branch && record.dispatches.some((dispatch) => dispatch.dispatch === row.dispatch))) continue
+      // 닫힘으로 적은 PR 은 다시 열려 머지될 수 있어 계속 본다
+      if (!branch || records.some((record) => record.outcome === "merged" && record.branch === branch && record.dispatches.some((dispatch) => dispatch.dispatch === row.dispatch))) continue
       // 이력은 추가된 순서다. 시작 시각이 같아도 실행마다 dispatch 가 다르다.
       branches.set(branch, row)
     }
