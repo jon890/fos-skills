@@ -665,6 +665,12 @@ test("연결 계획 함수는 판정 뒤 줄이 바뀐 보드면 다음 틱으�
   const linked = write(structuredClone(item))
   assert.equal(linked.ok, true, linked.ok ? "" : linked.refusal.message)
   assert.equal(String(s.item("feat")["merged-pr"]), "11")
+  // 그 사이 사람이 닫거나 결정 대기로 바꿨으면 작업 중으로 되돌리지 않는다
+  for (const status of ["done", "decide"]) {
+    const closed = write({ ...structuredClone(item), status })
+    assert.deepEqual(closed.ok ? null : closed.refusal.kind, "retry-later", status)
+    assert.equal(s.item("feat").status, status)
+  }
   const already = write({ ...structuredClone(item), "merged-pr": "11", details: [{ text: "1. [ask] 기능 spec 사람이 고침", done: true }, item.details[1]] })
   assert.deepEqual(already.ok ? already.saved : already.refusal.kind, false)
 })

@@ -218,6 +218,8 @@ export function linkPlan(id: string, op: BoardOp, rev: string): PurePlan {
       op.report !== undefined && (Array.isArray(item.workers) ? (item.workers as Record<string, unknown>[]) : []).some((row) => row.dispatch === op.report && row["feature-report"] === "done")
     if ((op.pr && (merged.has(op.pr) || undonePrs(item).includes(op.pr))) || reported) return [op]
     if (linesRev(item) !== rev) return { refuse: { kind: "retry-later", message: `읽은 뒤 ${id} 의 줄이 바뀌어 저장하지 않았다` } }
+    // 연결은 상태를 작업 중으로 바꾼다. 그 사이 닫았거나 결정 대기로 바꾼 항목을 되돌리지 않는다
+    if (!followed(item)) return { refuse: { kind: "retry-later", message: `읽은 뒤 ${id} 의 상태가 바뀌어 저장하지 않았다` } }
     return [op]
   }
 }
@@ -356,9 +358,7 @@ export function followTick(options: FollowOptions): number {
     process.stderr.write(`board-follow: 보드나 연결 기록을 읽지 못했다: ${(e as Error).message}\n`)
     return 1
   }
-  const features = items.filter(
-    (item) => (item.status === "doing" || item.status === "wait") && typeof item.feature === "string" && item.feature && item["feature-repo"] && resolve(String(item["feature-repo"])) === root,
-  )
+  const features = items.filter((item) => followed(item) && typeof item.feature === "string" && item.feature && item["feature-repo"] && resolve(String(item["feature-repo"])) === root)
   const stamp = now().toISOString()
 
   // 2. 새 커밋
