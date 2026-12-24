@@ -214,6 +214,7 @@ const extraKey = (row: Json): string => `${checkKey(row)} ${str(row.conclusion)}
 // REST 의 체크 실행에는 GitHub 가 체크 롤업에서 빼는 것(Copilot 리뷰처럼 GitHub 가 띄운 실행)도 있다. 그것이 실패했거나 도는 중이라고 막지 않게 롤업과 맞춰 본다.
 // 통과는 REST 전체에 막는 것이 없거나, 이 판정에서 방금 읽은 롤업에 막는 것이 없을 때만 난다. 그래서 REST 전체나 방금 읽은 롤업만 그대로 낸다.
 // 앞 조회에서 기억한 값(state.restProof)은 롤업을 다시 읽지 않고 막을 때만 쓴다. 이때 확인하지 못한 체크는 빼지 않고 진행 중으로 바꿔 두어(held) 통과가 날 수 없다.
+// 필수 체크가 롤업에 없는 것을 이미 확인했으면 held 는 그 체크와 확인하지 못한 체크를 뺀다. 필수 체크가 없어 통과가 날 수 없고, 나타나지 않은 시간은 이어서 센다.
 // 한도로 롤업을 읽지 못하면 GhRateLimit 을 그대로 던져 한도가 풀리기를 기다리게 한다. 롤업에 있는 체크가 이미 막고 있으면 기다리지 않고 그것으로 판정한다.
 // null 이면 롤업을 읽지 못한 것이고 부르는 쪽이 GraphQL 로 다시 읽는다
 function confirmed(state: StepState, n: string, snapshot: CheckSnapshot, fresh: boolean, required: readonly string[]): CheckSnapshot | null {
@@ -228,14 +229,29 @@ function confirmed(state: StepState, n: string, snapshot: CheckSnapshot, fresh: 
   const { counted, extra } = proof
   // 커밋 상태는 모두 롤업에 든다
   const real = (row: Json) => row.__typename === "StatusContext" || counted.has(checkKey(row))
-  if (blocking.length > 0 && blocking.every(real)) return snapshot
-  const suspects = blocking.length > 0 ? blocking.filter((row) => failed(row) && !real(row)) : hiddenRequired(state, rows, head, required)
-  if (blocking.length === 0 && suspects.length === 0) return snapshot
+  const known = blocking.every(real)
+  // 뒤의 판정(core/checks.ts 의 supersedeCancelled)이 빼지 않을 체크가 막고 있으면 더 조회하지 않는다. 그 밖에는 숨은 필수 체크를 확인한다
+  if (known && blocking.some((row) => pending(row) || !newerRow(row, rows))) return snapshot
+  const hidden = known ? hiddenRequired(state, rows, head, required) : []
+  if (known && hidden.length === 0) return snapshot
+  if (known && blocking.length > 0) {
+    const runs = eventRuns(state, head)
+    if (blocking.some((row) => !newerRow(row, rows, runs))) return snapshot
+  }
+  const suspects = known ? hidden : blocking.filter((row) => failed(row) && !real(row))
 
   const has = (list: Json[], name: string) => list.some((row) => checkName(row) === name)
   const waiting = required.some((name) => !has(rows, name)) || blocking.some((row) => pending(row) && real(row))
   if (waiting && suspects.length === 0) return snapshot
-  const held = { headRefOid: head, statusCheckRollup: rows.map((row) => (suspects.includes(row) ? { ...row, status: "IN_PROGRESS", conclusion: "" } : row)) }
+  // REST 에 아직 없거나, 앞 조회의 롤업에 없던 행뿐인 필수 체크
+  const absent = required.filter((name) => rows.every((row) => checkName(row) !== name || extra.has(extraKey(row))))
+  const held = {
+    headRefOid: head,
+    statusCheckRollup:
+      absent.length > 0
+        ? rows.filter((row) => !suspects.includes(row) && !absent.includes(checkName(row) ?? ""))
+        : rows.map((row) => (suspects.includes(row) ? { ...row, status: "IN_PROGRESS", conclusion: "" } : row)),
+  }
   if (!fresh && (Date.now() < proof.retryAt || (waiting && suspects.every((row) => extra.has(extraKey(row)))))) return held
 
   const rollup = readRollup(state, n, head, required)
@@ -251,14 +267,28 @@ function confirmed(state: StepState, n: string, snapshot: CheckSnapshot, fresh: 
   if (rollup.headRefOid !== head) return rollup
   const counts = rollup.statusCheckRollup as Json[]
   const found = new Set(counts.map(checkKey))
-  for (const row of blocking) {
+  for (const row of new Set([...blocking, ...suspects])) {
     if (row.__typename === "StatusContext") continue
-    if (found.has(checkKey(row))) counted.add(checkKey(row))
-    else extra.add(extraKey(row))
+    if (found.has(checkKey(row))) {
+      counted.add(checkKey(row))
+      extra.delete(extraKey(row))
+    } else extra.add(extraKey(row))
   }
   // 필수 체크가 롤업에 없으면 나타날 때까지 기다린다. 그동안 폴링마다 다시 읽지 않는다
   proof.retryAt = suspects.some((row) => required.includes(checkName(row) ?? "") && !has(counts, checkName(row) ?? "")) ? Date.now() + ROLLUP_RETRY_MS : 0
   return rollup
+}
+
+// 이 실패한 체크를 대신할 수 있는 새 실행의 체크가 있는가. 없으면 실행 목록을 언제 읽어도 supersedeCancelled 가 이 체크를 빼지 않는다.
+// 실행 목록(runs)에서는 바뀌지 않는 워크플로만 본다. 어느 워크플로인지 모르면 있는 것으로 본다
+function newerRow(row: Json, rows: Json[], runs: Json[] = []): boolean {
+  const own = actionsIds(str(row.detailsUrl))?.run
+  if (own === undefined) return false
+  const workflow = (id: number) => runs.find((run) => run.id === id)?.workflow_id
+  return rows.some((other) => {
+    const id = actionsIds(str(other.detailsUrl))?.run
+    return id !== undefined && id > own && (workflow(id) === undefined || workflow(own) === undefined || workflow(id) === workflow(own))
+  })
 }
 
 // 롤업에 없는 실행에만 있을 수 있는 필수 체크의 행. GitHub 가 띄운 실행은 event 가 dynamic 이다. 실행을 찾지 못한 것도 넣어 롤업과 맞춰 보게 한다.

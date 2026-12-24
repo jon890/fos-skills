@@ -17,8 +17,8 @@ import { main as gateMain } from "./gate.ts"
 import { main as queueMain } from "./merge_queue.ts"
 
 type Json = Record<string, unknown>
-// run 은 Actions 실행 번호다. hidden 은 GitHub 가 체크 롤업에서 빼는 실행이다(REST 에만 있다)
-type Check = { name: string; doneAt: number; conclusion?: string; startedAt?: number; run?: number; hidden?: boolean; workflow?: number }
+// run 은 Actions 실행 번호다. hidden 은 GitHub 가 체크 롤업에서 빼는 실행이다(REST 에만 있다). dynamic 은 GitHub 가 띄웠지만 롤업에 드는 실행이다
+type Check = { name: string; doneAt: number; conclusion?: string; startedAt?: number; run?: number; hidden?: boolean; dynamic?: boolean; workflow?: number }
 type Pr = {
   files: string[]
   // 체크마다 끝나는 시각(가짜 시계의 초)
@@ -147,7 +147,7 @@ class World extends MemoryGitHub {
           workflow_runs: actions.map((check) => ({
             id: check.run,
             workflow_id: check.workflow ?? 1,
-            event: check.hidden ? "dynamic" : "pull_request",
+            event: check.hidden || check.dynamic ? "dynamic" : "pull_request",
             status: this.done(check) ? "completed" : "in_progress",
             conclusion: this.done(check) ? (check.conclusion ?? "SUCCESS").toLowerCase() : null,
             run_started_at: this.startedAt(check),
@@ -483,6 +483,32 @@ describe("REST 값을 통과로 잘못 읽지 않는다", () => {
   })
 })
 
+// 숨은 실행이 없는 PR 의 GraphQL 과 REST 조회 수. 숨은 필수 체크를 확인하는 조회를 넓히기 전 코드에서 잰 값이다
+const COUNTS: [string, (matrix: () => Check[]) => Check[], number, number][] = [
+  ["모두 통과했다", () => [{ name: "CI", doneAt: -600, run: 1 }], 2, 14],
+  [
+    "도는 체크를 기다린다",
+    () => [
+      { name: "CI", doneAt: 900, run: 1 },
+      { name: "lint", doneAt: 300, run: 2, workflow: 2 },
+    ],
+    3,
+    71,
+  ],
+  [
+    "체크가 실패했다",
+    () => [
+      { name: "CI", doneAt: -600, run: 1 },
+      { name: "lint", doneAt: -600, run: 2, workflow: 2, conclusion: "FAILURE" },
+    ],
+    2,
+    11,
+  ],
+  ["밀린 취소가 있다", (matrix) => matrix(), 3, 15],
+  // 고치기 전에는 REST 15회다. 더한 한 번은 실행 목록이고, 실제로는 취소를 판정하는 조회와 30초 공유 캐시를 나눠 쓴다
+  ["밀린 취소가 있고 필수 체크가 Actions 실행이다", (matrix) => [...matrix().slice(1), { name: "CI", doneAt: -600, run: 2 }], 3, 16],
+]
+
 describe("GitHub 가 체크 롤업에서 빼는 체크", () => {
   const hidden = (over: Partial<Check>): Check => ({ name: "copilot-review", doneAt: -600, run: 9, hidden: true, ...over })
   for (const [name, check] of [
@@ -571,6 +597,119 @@ describe("GitHub 가 체크 롤업에서 빼는 체크", () => {
       assert.equal(r.code, 1, both(r))
       assert.deepEqual(c.world.merged(), [])
       assert.ok(c.world.count("graphql", "checks.rollup") <= 10, `롤업 ${c.world.count("graphql", "checks.rollup")}`)
+    })
+  }
+
+  // 필수 체크 CI 가 롤업에 없는 실행에만 있다
+  const hiddenCi = (over: Partial<Check> = {}): Check => hidden({ name: "CI", workflow: 9, ...over })
+  const cancelledMatrix = () => matrix().slice(1)
+  const rollups = (world: World) => world.count("graphql", "checks.rollup")
+
+  for (const [name, old] of [
+    ["취소된", {}],
+    // 취소된 실행의 always() 후속 job 은 FAILURE 로 끝난다
+    ["실패로 끝난", { conclusion: "FAILURE" }],
+  ] as const) {
+    test(`필수 체크가 롤업에 없는 실행에만 있으면 새 실행에 밀려 ${name} 체크가 함께 있어도 머지하지 않는다`, async (t) => {
+      const [first, second] = cancelledMatrix()
+      const c = setup(t, { "1": pr("1", { checks: [{ ...first, ...old }, second, hiddenCi()] }) })
+      const headRuns = c.world.checks.headRuns
+      c.world.checks = {
+        ...c.world.checks,
+        headRuns: (...args) => {
+          const got = headRuns(...args)
+          const body = got.ok ? (got.value as { workflow_runs: Json[] }) : null
+          for (const run of body?.workflow_runs ?? []) if (run.id === 1) run.conclusion = "cancelled"
+          return got
+        },
+      }
+      const r = await c.queue("--check-timeout", "30", "1")
+      assert.deepEqual(c.world.merged(), [], both(r))
+      assert.equal(r.code, 1, both(r))
+      has(r.stdout, "나타나지 않은 필수 체크 CI")
+      assert.ok(c.world.clock <= 330, `${c.world.clock}초를 기다렸다`)
+      assert.ok(rollups(c.world) <= 5, `롤업 ${rollups(c.world)}`)
+    })
+  }
+
+  for (const [name, checks] of [
+    ["혼자 있어도", [hiddenCi()]],
+    ["롤업에 없는 다른 실행의 실패와 함께 있어도", [hiddenCi(), hidden({ run: 10, conclusion: "FAILURE" })]],
+  ] as const) {
+    test(`롤업에 없는 실행에만 있는 필수 체크가 ${name} 나타나지 않은 것으로 세어 300초에 멈춘다`, async (t) => {
+      const c = setup(t, { "1": pr("1", { checks: [...checks] }) })
+      const r = await c.queue("--check-timeout", "30", "1")
+      assert.equal(r.code, 1, both(r))
+      assert.deepEqual(c.world.merged(), [])
+      has(r.stdout, "나타나지 않은 필수 체크 CI")
+      assert.ok(c.world.clock >= 300 && c.world.clock <= 330, `${c.world.clock}초를 기다렸다`)
+    })
+  }
+
+  test("다른 필수 체크도 나타나지 않았으면 함께 적고 300초에 멈춘다", async (t) => {
+    const c = setup(t, { "1": pr("1", { checks: [hiddenCi(), hidden({ run: 10, conclusion: "FAILURE" })] }) })
+    const r = await c.queue("--required", "build", "--check-timeout", "30", "1")
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual(c.world.merged(), [])
+    has(r.stdout, "build")
+    assert.ok(c.world.clock >= 300 && c.world.clock <= 330, `${c.world.clock}초를 기다렸다`)
+  })
+
+  test("실제로 도는 체크가 끝난 뒤부터 필수 체크가 나타나지 않은 시간을 센다", async (t) => {
+    const c = setup(t, { "1": pr("1", { checks: [hiddenCi(), { name: "lint", doneAt: 900, run: 1 }] }) })
+    const r = await c.queue("--check-timeout", "60", "1")
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual(c.world.merged(), [])
+    has(r.stdout, "나타나지 않은 필수 체크 CI")
+    assert.ok(c.world.clock >= 1200 && c.world.clock <= 1400, `${c.world.clock}초를 기다렸다`)
+  })
+
+  test("GitHub 가 띄운 실행이라도 롤업에서 통과한 필수 체크는 밀린 취소가 함께 있어도 막지 않는다", async (t) => {
+    const c = setup(t, { "1": pr("1", { checks: [...cancelledMatrix(), { name: "CI", doneAt: -600, run: 9, dynamic: true, workflow: 9 }] }) })
+    const r = await c.queue("1")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(c.world.merged(), ["1"])
+  })
+
+  test("롤업에서 나중에 나타난 필수 체크는 통과로 본다", async (t) => {
+    const ci = hiddenCi()
+    const c = setup(t, { "1": pr("1", { checks: [...cancelledMatrix(), ci] }) })
+    c.world.before = () => {
+      if (c.world.clock >= 100) Object.assign(ci, { hidden: false, dynamic: true })
+    }
+    const r = await c.queue("--check-timeout", "30", "1")
+    assert.equal(r.code, 0, both(r))
+    assert.deepEqual(c.world.merged(), ["1"])
+  })
+
+  test("숨은 필수 체크를 확인할 롤업을 읽지 못하면 밀린 취소가 있어도 머지하지 않는다", async (t) => {
+    const c = setup(t, { "1": pr("1", { checks: [...cancelledMatrix(), hiddenCi()] }) })
+    // 취소된 체크가 롤업에 있는 것까지만 확인하고 그 뒤로 한도에 걸린다
+    c.world.limited = (method) => method === "checks.rollup" && rollups(c.world) > 1
+    const r = await c.queue("--check-timeout", "10", "1")
+    assert.equal(r.code, 1, both(r))
+    assert.deepEqual(c.world.merged(), [])
+  })
+
+  test("확실한 실패가 막고 있으면 숨은 필수 체크를 확인하려고 롤업을 더 읽지 않는다", async (t) => {
+    const read = async (ci: Check) => {
+      const c = setup(t, { "1": pr("1", { checks: [{ name: "lint", doneAt: -600, run: 8, conclusion: "FAILURE", workflow: 8 }, ci] }) })
+      const r = await c.queue("1")
+      assert.equal(r.code, 1, both(r))
+      has(r.stdout, "lint(FAILURE)")
+      assert.deepEqual(c.world.merged(), [])
+      return rollups(c.world)
+    }
+    assert.equal(await read(hiddenCi()), await read({ name: "CI", doneAt: -600, run: 9, workflow: 9 }))
+  })
+
+  // 숨은 실행이 없는 PR 의 조회 수(COUNTS)
+  for (const [name, checks, graphql, rest] of COUNTS) {
+    test(`숨은 실행이 없으면 조회가 늘지 않는다: ${name}`, async (t) => {
+      const c = setup(t, { "1": pr("1", { checks: checks(matrix) }) })
+      const r = await c.queue("1")
+      report(t, name, c.world)
+      assert.deepEqual({ graphql: c.world.count("graphql"), rest: c.world.count("rest") }, { graphql, rest }, both(r))
     })
   }
 
@@ -888,6 +1027,18 @@ describe("머지 전 검사 --wait", () => {
     report(t, "gate --wait", c.world)
     assert.equal(c.world.count("graphql", "pulls.view"), 0)
     assert.equal(c.world.count("graphql", "checks.rollup"), 1)
+  })
+
+  test("필수 체크가 롤업에 없는 실행에만 있으면 밀린 취소가 함께 있어도 통과시키지 않는다", async (t) => {
+    const checks: Check[] = [
+      { name: "test (${{ matrix.os }})", doneAt: -900, run: 1, conclusion: "CANCELLED" },
+      { name: "test (linux)", doneAt: -600, run: 2 },
+      { name: "CI", doneAt: -600, run: 9, hidden: true, workflow: 9 },
+    ]
+    const c = setup(t, { "1": pr("1", { checks }) })
+    const r = await c.gate("--wait", "--max-wait", "600", "1")
+    assert.notEqual(r.code, 0, both(r))
+    has(both(r), "나타나지 않은 필수 체크 CI")
   })
 
   test("PR 과 체크 조회의 공유 캐시 키가 실행마다 같다", async (t) => {
