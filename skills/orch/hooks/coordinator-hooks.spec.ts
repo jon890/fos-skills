@@ -11,7 +11,7 @@
 
 import assert from "node:assert/strict"
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
@@ -343,6 +343,33 @@ describe("block-broken-commit-subject", () => {
     assert.equal(await decide(HOOK, 'git commit -m "$(cat message.txt)"'), "pass")
     // 작은따옴표 문자열 안에 쓴 명령 설명은 실제 치환이 아니다.
     assert.equal(await decide(HOOK, `echo '${heredoc("EOF", '"END"')}'`), "pass")
+  })
+
+  test("묶음, 반복문, 명령 치환, 값이 변수인 대입 뒤의 커밋도 검사한다", async () => {
+    for (const command of [
+      "{ git commit -m 'fix: x\\n\\n본문'; }",
+      "for i in 1; do git commit -m 'fix: x\\n\\n본문'; done",
+      "out=$(git commit -m 'fix: x\\n\\n본문')",
+      "A=\"$B\" git commit -m 'fix: x\\n\\n본문'",
+      "git --no-pager -c a=b commit -m 'fix: x\\n\\n본문'",
+      "# don't\ngit commit -m 'fix: x\\n\\n본문'",
+    ])
+      assert.equal(await decide(HOOK, command), "deny", command)
+  })
+
+  test("$'...' 의 줄바꿈은 실제 줄바꿈으로 읽고 이스케이프한 역슬래시만 글자로 읽는다", async () => {
+    assert.equal(await decide(HOOK, "git commit -m $'fix: x\\n\\n본문'"), "pass")
+    assert.equal(await decide(HOOK, "git commit -m $'fix: x\\\\n\\\\n본문'"), "deny")
+    assert.equal(await decide(HOOK, "git commit -m $'it\\'s\\n\\n본문' && git commit -m EOF"), "deny")
+  })
+
+  test("cd ~ 로 옮긴 폴더에서 push 할 커밋을 묻는다", async () => {
+    const git = unpushedGit({ HEAD: ["fix: x\\n\\n본문"] })
+    assert.equal(await decide(HOOK, "cd ~/repo && git push", {}, "Bash", { git: git.run }), "deny")
+    assert.deepEqual(
+      git.calls.map((call) => call.cwd),
+      [join(homedir(), "repo")],
+    )
   })
 
   test("큰따옴표의 확장은 실행하지 않고 제목 첫 줄의 글자 줄바꿈만 검사한다", async () => {
