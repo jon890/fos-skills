@@ -38,6 +38,7 @@ import { apiTarget, isOwnPr, ownAuthors } from "../../lib/github/gh.ts"
 import { github, jsonResult } from "../../lib/github/port.ts"
 import { isObject } from "../../core/json.ts"
 import { defaultBase } from "../../lib/git.ts"
+import { withNext } from "../../lib/help/next.ts"
 
 const MAX_VARIANTS = 4
 
@@ -302,9 +303,12 @@ export function remotePlan(repo: string, branch: string, pr: Pr | null): RemoteP
 // heads 는 지우기 직전에 읽은 openHeadsNow 의 결과다
 export function deleteRemote(repo: string, plan: RemotePlan, heads: ReadonlySet<string> | null, base: string, apply: boolean, log: Log): void {
   for (const name of plan.names) {
-    const reason = protectedReason(repo, name, base) ?? openHeadReason(heads, [name])
+    const protectedBy = protectedReason(repo, name, base)
+    const reason = protectedBy ?? openHeadReason(heads, [name])
     if (reason) {
-      log(`  원격 브랜치 남김 ${name}: ${reason}`)
+      // 로컬 브랜치는 이미 지웠을 수 있어 그냥 다시 돌리면 이 원격 브랜치를 찾지 못한다
+      const next = apply && !heads && !protectedBy ? "`orch cleanup sweep --remote-branches` 로 대상을 보고 `--apply` 를 붙여 다시 돌린다" : null
+      log(withNext(`  원격 브랜치 남김 ${name}: ${reason}`, next))
       continue
     }
     const listed = git(repo, "ls-remote", "--heads", "origin", `refs/heads/${name}`)

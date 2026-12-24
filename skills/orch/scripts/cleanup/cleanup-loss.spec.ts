@@ -121,7 +121,8 @@ describe("리뷰 워크트리의 커밋", () => {
     git("-C", path, "commit", "-q", "--allow-empty", "-m", "리뷰하며 만든 커밋")
     const out = await runSweep(["--apply"])
     exists(path, out)
-    has(out, `건너뜀 리뷰 워크트리 ${path} (#71): HEAD 가 원격 브랜치나 PR head 에 있는지 확인하지 못했다`)
+    has(out, `건너뜀 리뷰 워크트리 ${path} (#71): HEAD 가 원격 브랜치나 PR head 에 있는지 확인하지 못했다. 다음: `)
+    has(out, `\`git worktree remove ${path}\` 로 직접 지운다`)
   })
 
   test("그 커밋을 원격 브랜치에 올렸으면 지운다", async () => {
@@ -220,7 +221,7 @@ describe("머지된 PR 과 열린 PR 이 함께 쓰는 브랜치", () => {
     mergedBranch("feat-local", false)
     fx.ghFailOn = [FRESH]
     const out = await runSweep(["--apply"])
-    has(out, "원격 브랜치 남김 feat-tree: 열린 PR 을 다시 읽지 못했다")
+    has(out, "원격 브랜치 남김 feat-tree: 열린 PR 을 다시 읽지 못했다. 다음: `orch cleanup sweep --remote-branches`")
     has(out, "건너뜀 브랜치 feat-local: 열린 PR 을 다시 읽지 못했다")
     assert.ok(remoteBranches().has("feat-tree") && remoteBranches().has("feat-local"), out)
     assert.ok(branches().has("feat-local"), out)

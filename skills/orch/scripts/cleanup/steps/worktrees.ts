@@ -300,6 +300,7 @@ import { launchWaits } from "../../lib/launch/launch-queue.ts"
 import { relaunchHoldAt } from "../../lib/launch/relaunch-hold.ts"
 import { scriptCommand } from "../../lib/proc.ts"
 import { scriptPath } from "../../lib/commands.ts"
+import { withNext } from "../../lib/help/next.ts"
 import { VERIFY_TTL_MS, dropVerifyRecord, verifyRecordAt, verifyRecords } from "../../lib/cleanup/verify-records.ts"
 import type { VerifyRecord } from "../../lib/cleanup/verify-records.ts"
 import { existsSync, readdirSync } from "node:fs"
@@ -385,8 +386,8 @@ function sweepVerifyOrigin(repo: string, origin: string, args: Args, log: Log): 
 async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args: Args, terminals: Terminal[], log: Log, report: Report): Promise<void> {
   const noun = kind.kind === "review" ? "리뷰 워크트리" : "검증 워크트리"
   const tag = kind.kind === "review" ? `#${kind.n}` : basename(kind.spec)
-  const skip = (reason: string) => {
-    log(`건너뜀 ${noun} ${path} (${tag}): ${reason}`)
+  const skip = (reason: string, next: string | null = null) => {
+    log(withNext(`건너뜀 ${noun} ${path} (${tag}): ${reason}`, next))
     report.skipped.push({ path, reason: `${noun}: ${reason}` })
   }
   const livePaths = await (args.allLiveSpecs ?? allLiveSpecPaths)()
@@ -408,7 +409,11 @@ async function sweepThrowaway(repo: string, path: string, kind: Throwaway, args:
   if (head.code !== 0) return skip("HEAD 를 읽지 못했다")
   if (!onRemote(repo, head.out)) {
     if (kind.kind === "verify") return skip("HEAD 가 원격에 없다")
-    if (!inPrHead(repo, head.out, kind.n)) return skip("HEAD 가 원격 브랜치나 PR head 에 있는지 확인하지 못했다")
+    if (!inPrHead(repo, head.out, kind.n)) {
+      // PR 이 강제 push 되면 옛 HEAD 는 다시 실행해도 확인되지 않는다. 사람이 보고 지우게 한다
+      const byHand = `\`git -C ${path} log HEAD --not --remotes\` 로 커밋을 보고, 남길 것이 없으면 \`git worktree remove ${path}\` 로 직접 지운다`
+      return skip("HEAD 가 원격 브랜치나 PR head 에 있는지 확인하지 못했다", byHand)
+    }
   }
   if (!args.apply) {
     log(`${noun}를 지울 것 ${path} (${tag})`)
