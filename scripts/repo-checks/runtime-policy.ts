@@ -17,6 +17,7 @@
 //                  dependencies 또는 플러그인 호스트가 제공하는 모듈에 없으면 형식 오류다
 //   migrated_docs  옮긴 영역의 경로 접두. 그 아래 문서의 옛 호출(DOC 줄)을 막는다
 //   min_node       진입들이 보는 최소 Node 버전 [major, minor]
+//   kit_sources, testkit_copies 는 sync-kit.ts 가 쓴다. 뜻은 그 파일의 머리 주석에 있다.
 //   그 밖의 키는 다른 검사가 쓸 수 있어 막지 않는다.
 //
 // 대상 파일: git 이 추적하거나, 추적하지 않았어도 무시하지 않는 파일(scripts/run-tests.ts 와 같은 범위).
