@@ -247,9 +247,13 @@ describe("워크트리(REQ9)", () => {
   test("git 이 무시하는 설정 파일이 있거나 목록을 읽지 못하면 이름을 알리고 남긴다", () => {
     for (const [ignored, reason] of [
       [["node_modules/a/.env", ".env", "app/config/application-local.yml", "debug.log"], /남김 .*설정 파일이 있다\(\.env, app\/config\/application-local\.yml\)/],
+      ...[".env-prod", ".env_prod", "secrets/prod.txt", "service-account.json", "auth.json", "kubeconfig", "deploy/build/.env", "out/prod.env", ".envs/prod/db"].map((name) => [
+        [name],
+        new RegExp(`설정 파일이 있다\\(${name.replaceAll(".", "\\.")}\\)`),
+      ]),
       [null, /남김 .*git 이 무시하는 파일을 확인하지 못함/],
-    ] as const) {
-      const { box, survey, real } = setup(false, ignored as string[] | null)
+    ] as [string[] | null, RegExp][]) {
+      const { box, survey, real } = setup(false, ignored)
       const r = box.run("hs_delete", ["worktrees", "--survey", survey, ...applyArgs(box), real], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
       assert.match(r.stdout, reason)
       assert.ok(existsSync(real))
@@ -257,7 +261,17 @@ describe("워크트리(REQ9)", () => {
   })
 
   test("다시 만들 수 있는 무시 파일만 있으면 지운다", () => {
-    const { box, survey, real } = setup(false, ["node_modules/a/config.json", "build/application.yml", "debug.log", ".DS_Store"])
+    const { box, survey, real } = setup(false, [
+      "node_modules/a/config.json",
+      "build/application.yml",
+      "debug.log",
+      ".DS_Store",
+      ".mypy_cache/a/settings.json",
+      ".dart_tool/package_config.json",
+      ".terraform/a.tfstate",
+      ".tox/a/config.py",
+      "vendor/a/config.yml",
+    ])
     const r = box.run("hs_delete", ["worktrees", "--survey", survey, ...applyArgs(box), real], { env: box.env({ ...LOCKED, HS_ROOT: box.root }) })
     assert.equal(r.code, 0, r.stderr)
     assert.ok(!existsSync(real))
