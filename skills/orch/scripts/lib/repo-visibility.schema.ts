@@ -1,0 +1,21 @@
+// 머신 폴더의 repo-visibility.json 의 형식. 읽고 쓰는 곳은 lib/private-words.ts 다. 쓰는 검사는 worker 커밋 훅, 머지 전 검사, doctor 다.
+// 옆 파일에 쓴 뒤 rename 한다. 잠금은 없다. 쓰지 못해도 다음 조회가 다시 물을 뿐이다.
+// 읽는 함수는 private-words.ts 에 있다. 그 파일은 worker 워크트리의 훅 폴더에 혼자 복사돼 돌아 이 파일을 실행할 때 불러오지 못하고 타입만 가져간다.
+
+export const STORED = {
+  path: "~/.cache/orch/repo-visibility.json",
+  summary: "저장소마다 GitHub 공개 여부를 기억해 비공개 낱말 검사가 커밋마다 다시 묻지 않게 한다.",
+  cleanup: "지우지 않는다. 읽은 값은 1시간, `unknown` 은 10분이 지나면 다음 조회가 덮는다.",
+}
+
+// unknown 은 읽지 못한 것이다. 부르는 쪽이 공개로 보고 검사한다
+export type Visibility = "public" | "private" | "unknown"
+
+export type Remembered = {
+  visibility: Visibility
+  // 조회한 시각(ms)
+  at: number
+}
+
+// 열쇠는 공통 git 폴더의 실제 경로다. 같은 저장소의 워크트리는 이 폴더가 같다
+export type RepoVisibility = Record<string, Remembered>

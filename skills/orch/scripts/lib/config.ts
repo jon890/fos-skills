@@ -10,11 +10,17 @@
 //     모르는 최상위 절도 막는 것은 절 이름의 오타(queu)가 조용히 무시되지 않게 하려는 것이다
 //   - 절 안의 키는 명령이 타입 구역(core/config-zone.ts 의 readKeys, rawSection)으로 읽는다. 아는 키는 키 정의 표(core/config-keys.ts)가 갖고,
 //     모르는 키가 있으면 ConfigError 다
-// 명령은 ConfigError 를 사용법 오류(종료 코드 2)로 바꾼다.
-// updateConfig 는 링크를 따라간 실제 파일에 원래 권한으로 쓴다.
+// 명령은 ConfigError 를 사용법 오류(종료 코드 2)로 바꾼다. orch doctor 만 문제를 INVALID-CONFIG 와 종료 코드 1 로 알린다.
+//
+// 쓰기(orch config set/unset, orch init --apply, doctor migrate-hooks)는 updateConfig 로만 한다. config.json.lock 을 쥔 채 설정을 다시 읽고 저장한 뒤
+// 잠금을 푼다(규칙은 docs/adr/029-board-write-lock.md). 링크를 따라간 실제 파일에 원래 권한으로 쓴다. 파일에는 기본값을 바꿀 키만 둔다.
+// orch init --apply 는 확인 파일에서 사용자가 고른 재정의 값과 worker.common 만 쓴다.
 // readConfigFile 은 검사 없이 읽는다(파일 없음, 깨진 JSON 과 값을 구분해 돌려준다). orch doctor 가 쓴다.
 //
-// REMOVED_CONFIG_KEYS 는 orch 5.2.0 에서 지운 키다. 실행 전에 거부하고 핸들러로 옮기는 명령을 알린다.
+// REMOVED_CONFIG_KEYS 는 orch 5.2.0 에서 지운 키다. 실행 전에 거부하고 핸들러로 옮기는 명령(orch doctor migrate-hooks --apply)을 알린다.
+//   worker 와 머지 큐가 끝난 뒤 옮긴다. 짝이던 명령줄 옵션 --before, --verify-merged, --after-merged, --complete-cmd 도 받지 않는다.
+//   queue.verify_merged_when 과 finish.task_pattern 은 계속 쓴다.
+// 읽지 않는 옛 키 queue.hold_check 가 남으면 orch doctor 가 삭제 명령을 알린다(HOLD-CHECK-RETIRED). 그 검사도 일반 CI 실패 알림을 따른다.
 
 import { writeFileAtomic } from "../../../../modules/kit/atomic-write.ts"
 import { isObject } from "../core/json.ts"
