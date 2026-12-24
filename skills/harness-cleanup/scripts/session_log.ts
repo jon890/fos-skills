@@ -19,9 +19,10 @@ export const MESSAGE_TYPES = ["user", "assistant"]
 // JSON 을 해석하기 전에 거르는 빠른 검사. 최종 판정은 해석한 type 으로 한다
 const MESSAGE_LINE = pyre(/"type":\s*"(?:user|assistant)"/)
 
-// 흔한 토큰 형식과 `키=값` 꼴의 비밀값. 완전하지 않으므로 발췌는 여전히 세션 임시 폴더에만 둔다
+// 흔한 토큰 형식과 `키=값`, JSON 의 `"키": "값"` 꼴의 비밀값. 완전하지 않으므로 발췌는 여전히 세션 임시 폴더에만 둔다
+// 따옴표로 감싼 값은 여는 것과 같은 따옴표(`\"` 처럼 이스케이프된 것 포함)까지, 발췌가 잘려 닫는 따옴표가 없으면 줄 끝까지 가린다
 const SECRET = pyre(
-  /(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?i:bearer)\s+[A-Za-z0-9._~+/=-]{16,}|(?i:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+)/gu,
+  /(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?i:bearer)\s+[A-Za-z0-9._~+/=-]{16,}|(?i:password|passwd|secret|token|api[_-]?key)(?:\\*["'])?\s*[:=]\s*(?:(?<quote>\\*["'])[^\n]*?(?:(?<!\\)\k<quote>\S*|(?=\n|$))|\S+))/gu,
 )
 
 export type Message = Record<string, any>

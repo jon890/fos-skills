@@ -6,7 +6,7 @@
 //
 // 사용법: node check_duplication.ts [repo-root] [최소-연속-줄수] [--scope <저장소 안 경로>]
 //
-// 종료 코드: 0 중복 없음, 1 중복 있음, 2 범위 인자 오류이거나 대상 파일이 0.
+// 종료 코드: 0 중복 없음, 1 중복 있음, 2 범위나 줄 수 인자 오류이거나 대상 파일이 0.
 
 import { isMain, readTextReplace, write } from "./io.ts"
 import { PY_SPACE, pyHead, pyLen, pySplitLines, pyStrip } from "../../../modules/kit/py.ts"
@@ -59,8 +59,14 @@ export function main(argv: string[]): number {
     write(2, `${error.message}\n`)
     return 2
   }
-  // int(ARGV[1]) 는 정수가 아니면 ValueError 로 멈춘다
-  const minRun = rest.length > 1 ? parsePyInt(rest[1]) : 3
+  let minRun = 3
+  try {
+    if (rest.length > 1) minRun = parsePyInt(rest[1])
+  } catch {
+    // 던진 채 두면 node 가 1 로 끝나 중복 있음으로 읽힌다
+    write(2, `최소 연속 줄 수가 정수가 아니다: ${rest[1]}\n`)
+    return 2
+  }
 
   const docs = new Map<string, string[]>()
   for (const p of iterTargets(root, false, scope)) {

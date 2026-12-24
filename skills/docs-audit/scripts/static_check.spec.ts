@@ -86,6 +86,11 @@ describe("표", () => {
     assert.deepEqual(lines("1.  목록\n\n    | 가 | 나 |\n    | --- | --- |\n    | 하나 |\n"), ["t.md:5: 표 열 수 불일치 (헤더 2칸, 이 행 1칸)"])
   })
 
+  test("코드 블록 바로 뒤에서 시작한 표는 앞 표와 다른 표다", () => {
+    assert.deepEqual(lines(`${head}| 1 | 2 |\n\`\`\`bash\nls\n\`\`\`\n| 가 | 나 | 다 |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n`), [])
+    assert.deepEqual(lines(`${head}\`\`\`bash\nls\n\`\`\`\n| 가 | 나 | 다 |\n| --- | --- | --- |\n| 1 | 2 |\n`), ["t.md:8: 표 열 수 불일치 (헤더 3칸, 이 행 2칸)"])
+  })
+
   test("책임 설명 목록은 - 로 시작하는 행과 끝 파이프 없는 행도 본다", () => {
     const path = "docs/code-architecture.md"
     assert.equal(lines(`${head}| -v | (가, 나, 다) |\n`, path).length, 1)
@@ -108,6 +113,42 @@ describe("제목", () => {
     assert.deepEqual(lines("---\n# 주석\nname: a\n---\n\n### 셋\n"), [])
     assert.deepEqual(lines("---\nplan: 012-feat-login\n---\n\n# 가\n"), ["t.md:2: PLAN_REF 계획서를 번호로 가리킨다 → 012-feat-login"])
   })
+})
+
+describe("HTML 주석", () => {
+  test("여러 줄 주석 안의 제목과 표는 보지 않고, 주석 뒤는 계속 본다", () => {
+    assert.deepEqual(lines("# 가\n\n<!--\n### 예시\n| 가 | 나 |\n| --- | --- |\n| 1 |\n-->\n\n## 나\n"), [])
+    assert.deepEqual(lines("# 가\n\n<!-- 안내\n## 예시\n-->\n\n#### 넷\n"), [`t.md:7: ${SKIPPED}`])
+    assert.deepEqual(lines("# 가\n\n<!-- 한 줄 -->\n#### 넷\n"), [`t.md:4: ${SKIPPED}`])
+  })
+
+  test("들여 쓰지 않은 주석은 목록을 끝내고, 들여 쓴 주석은 목록을 잇는다", () => {
+    const table = "    | 가 | 나 |\n    | --- | --- |\n    | 하나 |\n"
+    assert.deepEqual(lines(`- 항목\n\n<!-- 안내\n메모 -->\n\n${table}`), [])
+    assert.deepEqual(lines(`- 항목\n\n  <!-- 안내\n  메모 -->\n\n${table}`), ["t.md:8: 표 열 수 불일치 (헤더 2칸, 이 행 1칸)"])
+  })
+
+  test("닫지 않은 주석과 코드로 적은 주석 표시는 뒤의 위반을 숨기지 않는다", () => {
+    assert.deepEqual(lines("# 가\n\n<!-- 안내\n\n#### 넷\n"), [`t.md:5: ${SKIPPED}`])
+    assert.deepEqual(lines("# 가\n\n    <!--\n\n#### 넷\n\n글 -->\n"), [`t.md:5: ${SKIPPED}`])
+  })
+
+  test("주석 안에서도 계획서 번호는 계속 잡는다", () => {
+    assert.deepEqual(lines("# 가\n\n<!--\nplan012 를 본다\n-->\n"), ["t.md:4: PLAN_REF 계획서를 번호로 가리킨다 → plan012"])
+  })
+})
+
+test("범위를 둘 이상 주면 첫 범위만 보고 통과하지 않고 사용법 오류로 끝낸다", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "static-check-")))
+  roots.push(root)
+  markRepo(root)
+  mkdirSync(join(root, "docs"))
+  writeFileSync(join(root, "docs/a.md"), "# 가\n")
+  writeFileSync(join(root, "README.md"), "# 가\n\n#### 넷\n")
+  for (const script of ["static_check.ts", "run_static_check.ts"]) {
+    assert.equal(run(script, ["", "docs", "README.md"], { cwd: root }).code, 2, script)
+    assert.equal(run(script, ["", "docs"], { cwd: root }).code, 0, script)
+  }
 })
 
 // git 이 정해 둔 목록을 내는 저장소에서 부른다

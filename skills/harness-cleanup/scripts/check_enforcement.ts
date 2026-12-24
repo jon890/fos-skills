@@ -20,7 +20,8 @@
 // 방향을 잘못 고르면 「이미 막힌다」 를 「안 막힌다」 로 뒤집어 읽는다.
 //
 
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
+import { constants } from "node:os"
 import { capture, isMain, readTextReplace, write } from "./io.ts"
 import { pySplitLines, pyStrip } from "../../../modules/kit/py.ts"
 import { isDir, isFile, NOT_WORD_AFTER, NOT_WORD_BEFORE, pathParent, pjoin, pyPath, pyre } from "./pylike.ts"
@@ -54,6 +55,8 @@ const EDIT_TOOLS = ["Write", "Edit", "MultiEdit"]
 const PARTIAL_DENY = /\w+\((?!\*\))[^)]*\)/gu
 // 셸이 명령을 찾지 못하거나(127) 실행하지 못할 때(126) 내는 코드. 검사가 낸 결과가 아니다
 const NOT_RUN_CODES = [126, 127]
+// 셸이 돌린 명령이 신호로 죽으면 셸은 128+신호 번호로 끝난다. 255 는 위반에 쓰는 도구가 있어 넣지 않는다
+const SIGNAL_CODES = Object.values(constants.signals).map((signal) => 128 + signal)
 // `check-ignore -v` 는 `!` 로 시작하는 예외 규칙에 걸린 경로도 종료 코드 0 으로 낸다. 그 경로는 무시되지 않는다
 const NEGATED_RULE = /^.*?:\d+:!/u
 
@@ -87,10 +90,24 @@ function modeGitignore(repo: string, target: string): number {
     write(1, out)
     return 0
   }
+  // 1 만 「걸리지 않음」 이다. 저장소가 아니거나 경로가 밖이면 128 로 끝난다
+  if (done.code !== 1) {
+    write(2, `git 이 경로를 판정하지 못했다: ${pyStrip(done.stderr)}\n`)
+    return 2
+  }
   out += "막히지 않는다 (git check-ignore 히트 없음)\n"
   out += "판정: gitignore 가 강제하지 않는다. 문장 지침을 남기거나 gitignore 를 고친다.\n"
   write(1, out)
   return 1
+}
+
+// probe 때문에 만든 폴더를 안쪽부터 지운다. 검사 명령이 파일을 남긴 폴더부터는 둔다
+function removeEmpty(dirs: string[]): void {
+  try {
+    for (const dir of dirs) rmdirSync(dir)
+  } catch {
+    // 비어 있지 않은 폴더와 만들지 못한 폴더다
+  }
 }
 
 // probe 를 심고 검사 명령을 돌려, 그 검사가 probe 를 잡는지 본다
@@ -105,13 +122,16 @@ function modeProbe(repo: string, mode: string, probe: string, body: string, cmd:
   let out = `모드: ${mode} (검출 신호 = ${signal})\nprobe: ${probe}\n명령: ${cmd}\n---\n`
 
   // probe 는 검사가 실제로 훑는 위치에 놓아야 한다. 설정의 include 범위 밖이면 통과가 당연하다.
-  mkdirSync(pathParent(path), { recursive: true })
-  writeFileSync(path, `${body}\n`)
+  const made: string[] = []
+  for (let dir = pathParent(path); !existsSync(dir); dir = pathParent(dir)) made.push(dir)
   let done
   try {
+    mkdirSync(pathParent(path), { recursive: true })
+    writeFileSync(path, `${body}\n`)
     done = capture(["/bin/sh", "-c", cmd], { cwd: repo })
   } finally {
     rmSync(path, { force: true })
+    removeEmpty(made)
   }
 
   const text = done.stdout + done.stderr
@@ -120,7 +140,8 @@ function modeProbe(repo: string, mode: string, probe: string, body: string, cmd:
   out += "---\n"
   out += `exit code: ${done.code}\n`
 
-  if (NOT_RUN_CODES.includes(done.code)) {
+  // 음수는 셸이 신호로 죽은 것이다. 메모리 부족으로 죽은 린터는 위반을 잡은 것이 아니다
+  if (NOT_RUN_CODES.includes(done.code) || SIGNAL_CODES.includes(done.code) || done.code < 0) {
     out += "판정: 검사 명령을 실행하지 못했다. 막는지 알 수 없다.\n"
     out += "      명령을 고쳐 다시 돌린다. 그때까지 문장 지침을 남긴다.\n"
     write(1, out)
