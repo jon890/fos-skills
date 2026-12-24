@@ -27,6 +27,7 @@ const LOOP_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 export async function syncPrRows(ctx: StepContext, state: StepState): Promise<StepResult> {
   const { report, errors } = reporter(ctx)
   const failed: string[] = []
+  const threads = new Map(state.threads)
   try {
     const file = boardPath(ctx.repo)
     if (!existsSync(file) || !state.prs.ok) return { errors }
@@ -54,6 +55,8 @@ export async function syncPrRows(ctx: StepContext, state: StepState): Promise<St
             threadsCmd: process.env.THREADS_CMD || defaultThreadsCmd(LOOP_DIR),
           },
         )
+        const count = readiness.snapshot.facts.threads
+        if (count?.ok && /^\d+$/.test(count.value)) threads.set(number, Number(count.value))
         fact = openState(readiness.reasons, number)
       }
       judged.set(number, fact)
@@ -101,5 +104,5 @@ export async function syncPrRows(ctx: StepContext, state: StepState): Promise<St
   } catch (e) {
     report("pr-rows", oneLine(e))
   }
-  return { errors }
+  return { errors, threads }
 }

@@ -82,6 +82,7 @@ export const STATE_FOLDERS = {
     "takeover-notice.json",
     "wait-important-lost.json",
     "verification-notices.json",
+    "stuck-prs.json",
   ],
   board: [
     "approvals.json",

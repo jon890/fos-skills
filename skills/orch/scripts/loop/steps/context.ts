@@ -154,6 +154,8 @@ export type StepState = {
   // CI 감시가 이번 틱에 판정한 PR 마다 읽은 필수 체크 이름. 자동 머지가 그 틱의 롤업을 같은 이름으로 판단한다.
   // 열린 PR 을 읽지 못했거나 감시가 실패한 틱은 없다
   ciNames?: Map<number, string[]>
+  // PR 줄의 자동 상태와 자동 머지가 이번 틱에 읽은 미해결 리뷰 스레드 수. 읽지 않은 PR 은 없다. 멈춘 PR 알림이 쓴다
+  threads: ReadonlyMap<number, number>
   // 멈춤 확인이 읽은 기준 브랜치. tick 이벤트가 함께 쓴다
   base: string
   // 멈춤 확인이 낸다. 실패한 틱은 없다. 그때는 부모가 이전 값을 둔다
@@ -190,6 +192,7 @@ export function initialState(): StepState {
     prs: { ok: false, error: "열린 PR 을 아직 읽지 않았다" },
     cloudFirst: new Set(),
     ciStale: new Set(),
+    threads: new Map(),
     base: "",
     tails: new Map(),
     limited: new Set(),

@@ -356,6 +356,7 @@ async function judgeTarget(
   items: BoardItem[],
   limits: HookUpdateLimits,
   holds: VerificationHolds,
+  seen: Map<number, number>,
 ): Promise<{ wait: string; missing?: boolean; local?: boolean } | { error: string } | { migrations: Migration[]; basis: string }> {
   // 루프의 읽기 함수가 만든 실패 문구. checkReadiness 는 이유 문구를 비공개 낱말로 가리므로 오류 줄에는 이 원문을 쓴다
   let failure: string | null = null
@@ -378,6 +379,7 @@ async function judgeTarget(
     if (got.code !== 0 || !/^\d+$/.test(count)) {
       return failed(`#${pr.number} 의 미해결 스레드를 읽지 못했다(종료 코드 ${got.code}): ${oneLine((got.stderr || got.stdout).trim())}`)
     }
+    seen.set(pr.number, Number(count))
     return { ok: true, value: String(Number(count)) }
   }
   // 리뷰 체크와 마이그레이션 파일을 캐시 없이 한 번의 조회로 읽는다. 읽은 HEAD 를 값에 붙여 틱의 HEAD 와 다르면 기다린다(REQ6)
@@ -510,14 +512,22 @@ function migrationContext(
 }
 
 // 자동 머지(머리 주석의 「자동 머지」). 결과는 errors.auto-merge 에 둘 이유다. 기록은 단계가 끝나거나 예외로 끝날 때 쓴다
-async function autoMerge(ctx: StepContext, mine: OwnPr[], names: Map<number, string[]> | undefined, stale: Set<number>, runs: TickRun[], gaps: ReadonlyMap<string, string>): Promise<string | null> {
+async function autoMerge(
+  ctx: StepContext,
+  mine: OwnPr[],
+  names: Map<number, string[]> | undefined,
+  stale: Set<number>,
+  runs: TickRun[],
+  gaps: ReadonlyMap<string, string>,
+  seen: Map<number, number>,
+): Promise<string | null> {
   const file = autoMergeFile(ctx.repo)
   const state = readAutoMerge(file)
   const errors = new Set<string>()
   // 단계가 예외로 끝났으면 쓰기 실패보다 그 예외를 던진다. 예외가 없으면 쓰기 실패를 오류 이유로 낸다
   let failed = true
   try {
-    await autoMergeStep(ctx, mine, names, stale, runs, gaps, state, errors)
+    await autoMergeStep(ctx, mine, names, stale, runs, gaps, state, errors, seen)
     failed = false
   } finally {
     try {
@@ -587,6 +597,7 @@ async function autoMergeStep(
   gaps: ReadonlyMap<string, string>,
   state: AutoMergeState,
   errors: Set<string>,
+  seen: Map<number, number>,
 ): Promise<void> {
   // 1. 지난 항목
   pruneAutoMerge(state, new Set(mine.map((pr) => String(pr.number))))
@@ -643,7 +654,7 @@ async function autoMergeStep(
       log(`AUTO-MERGE-WAIT #${pr.number} ${gap}`)
       continue
     }
-    const judged = await judgeTarget(ctx, pr, names?.get(pr.number), stale, state, board.value, limits, holds)
+    const judged = await judgeTarget(ctx, pr, names?.get(pr.number), stale, state, board.value, limits, holds, seen)
     if ("error" in judged) {
       errors.add(judged.error)
       if (ghTickOffline()) return
@@ -806,15 +817,16 @@ export async function runAutoMerge(ctx: StepContext, state: StepState): Promise<
   const { runs } = ctx
   const { prs, ciNames, ciStale, verificationGaps } = state
   const { report, errors } = reporter(ctx)
+  const threads = new Map(state.threads)
   // 8. 자동 머지. queue.auto_merge 가 false 거나 열린 PR 을 읽지 못한 틱은 errors.auto-merge 를 그대로 둔다
   // 독립 검증 단계가 어느 PR 에 검증을 맡겼는지 확인하지 못한 틱도 같다. 이유는 그 단계가 errors.verification 으로 낸다
   if (prs.ok && ctx.autoMerge.enabled && verificationGaps === null) log("AUTO-MERGE-WAIT 독립 검증을 맡긴 PR 을 확인하지 못해 이번 틱은 건너뛴다")
   else if (prs.ok && ctx.autoMerge.enabled && verificationGaps) {
     try {
-      report("auto-merge", await autoMerge(ctx, prs.mine, ciNames, ciStale, runs, verificationGaps))
+      report("auto-merge", await autoMerge(ctx, prs.mine, ciNames, ciStale, runs, verificationGaps, threads))
     } catch (e) {
       report("auto-merge", oneLine(e))
     }
   }
-  return { errors }
+  return { errors, threads }
 }

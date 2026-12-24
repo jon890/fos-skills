@@ -124,6 +124,7 @@
 //     8-1. 큐 기록. steps/queue-turns.ts
 //     9. 충돌 처리. steps/conflicts.ts. 끝난 dispatch 에 이어 쓰면 65분까지 걸려 마지막에 둔다. 밀리는 것은 다음 틱뿐이다
 //     9-1. 최신화. steps/refresh.ts. 충돌 처리가 받은 base 와 PR HEAD 를 쓰므로 그 뒤에 둔다
+//     9-2. 멈춘 PR 알림. steps/stuck-prs.ts. 앞 단계들이 읽은 CI, 스레드, 검증, 큐와 충돌을 모아 보므로 그 뒤에 둔다
 //     10. 자리 보유 확인. steps/heavy-slot.ts
 //     10-1. 디스크 알림. steps/disk-notice.ts
 //     11. 미답변 질문 확인. steps/unanswered.ts
@@ -220,6 +221,7 @@ import { checkReports } from "./steps/reports.ts"
 import { settleResumeTwins } from "./steps/resume-twins.ts"
 import { iso, log, oneLine } from "./steps/shared.ts"
 import { notifyStepReady } from "./steps/step-ready.ts"
+import { notifyStuckPrs } from "./steps/stuck-prs.ts"
 import { syncPrRows } from "./steps/pr-rows.ts"
 import { runStepChecks } from "./steps/step-checks.ts"
 import { checkStalls } from "./steps/stalls.ts"
@@ -340,6 +342,7 @@ async function tick(config: Context, n: number, kind: TickKind, parent: ParentGu
         collect(state, await step("relayQueueTurns", () => relayQueueTurns(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("settleConflicts", () => settleConflicts(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("refreshPrs", () => refreshPrs(ctx, state)))
+        collect(state, await step("notifyStuckPrs", () => notifyStuckPrs(ctx, state)))
         collect(state, await step("checkHeavySlot", () => checkHeavySlot(ctx, state)))
         collect(state, await step("notifyDiskLowStep", () => notifyDiskLowStep(ctx, state)))
         collect(state, await step("checkUnanswered", () => checkUnanswered(ctx, state)))
