@@ -68,6 +68,13 @@ function isOrcaDecideNotice(message: Message, run: string): boolean {
   return body === ORCA_STOPPED_NOTICE || body === ORCA_WITHDRAWN_NOTICE || body === orcaNoReaderNotice(run)
 }
 
+// a 가 b 보다 늦은 메시지인가. 시각이 같으면 Orca 의 순번으로 정하고, 순번이 없으면 tie(목록에서의 앞뒤)다
+export function laterMessage(a: Message, b: Message, tie: boolean): boolean {
+  const [left, right] = [String(a.created_at || ""), String(b.created_at || "")]
+  if (left !== right) return left > right
+  return typeof a.sequence === "number" && typeof b.sequence === "number" ? a.sequence > b.sequence : tie
+}
+
 // worker 쪽으로 간 답이 질문을 푼다. Run 으로 간 worker 의 후속 메시지는 풀지 않는다.
 // Orca 자동 안내는 코디네이터가 답하지 않고 턴을 끝냈다는 뜻이라 답으로 세지 않는다.
 export function unanswered(rows: Message[], run: string): Message[] {
@@ -75,7 +82,7 @@ export function unanswered(rows: Message[], run: string): Message[] {
   const answered = new Set(scoped.filter((r) => threadOf(r) && r.id !== threadOf(r) && recipientOf(r) && recipientOf(r) !== `run:${run}` && !isOrcaDecideNotice(r, run)).map((r) => threadOf(r)))
   const asked = [...new Map(scoped.filter((m) => isQuestionCandidate(m) && recipientOf(m) === `run:${run}` && m.id).map((m) => [m.id, m])).values()]
   const key = (m: Message) => dispatchOf(m) || senderOf(m) || m.id
-  const later = (a: Message, b: Message) => (String(a.created_at || "") === String(b.created_at || "") ? asked.indexOf(a) > asked.indexOf(b) : String(a.created_at || "") > String(b.created_at || ""))
+  const later = (a: Message, b: Message) => laterMessage(a, b, asked.indexOf(a) > asked.indexOf(b))
   const latestAnswered = new Map<unknown, Message>()
   for (const message of asked.filter((m) => answered.has(String(m.id)))) {
     const previous = latestAnswered.get(key(message))

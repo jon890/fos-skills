@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { closedNotice, dispatchEnded, isDeliveryNotice, isQuestionCandidate } from "./questions.ts"
+import { closedNotice, dispatchEnded, isDeliveryNotice, isQuestionCandidate, unanswered } from "./questions.ts"
 
 test("제목과 출처가 맞는 카드 거절 신호만 미답변 질문에서 뺀다", () => {
   const message = { type: "question", subject: "DECLINED post-1 3", payload: '{"source":"board-approval","action":"decline"}' }
@@ -68,4 +68,27 @@ test("dispatchEnded 는 살아 있는 상태와 상태를 모르는 행을 끝�
   assert.equal(dispatchEnded({ dispatchStatus: null }), false)
   for (const status of ["completed", "failed", "released", "dispatch_inactive"]) assert.equal(dispatchEnded({ dispatchStatus: status }), true, status)
   assert.equal(dispatchEnded({ dispatchStatus: "running", resource: { releaseState: "released" } }), true)
+})
+
+test("같은 시각의 질문은 받은 순서가 뒤바뀌어도 순번으로 앞뒤를 정한다", () => {
+  const ask = (id: string, sequence: number) => ({
+    id,
+    run_id: "r",
+    type: "question",
+    from_handle: "term_w",
+    to_handle: "run:r",
+    payload: { dispatchId: "d" },
+    created_at: "2026-12-20T00:00:00.000Z",
+    sequence,
+  })
+  const reply = { id: "msg_a", run_id: "r", type: "reply", from_handle: "run:r", to_handle: "term_w", thread_id: "msg_1", created_at: "2026-12-20T00:01:00.000Z", sequence: 3 }
+  // 앞 질문(1)에만 답했다. 뒤 질문(2)은 아직 답이 없다
+  for (const rows of [
+    [ask("msg_1", 1), ask("msg_2", 2), reply],
+    [ask("msg_2", 2), ask("msg_1", 1), reply],
+  ])
+    assert.deepEqual(
+      unanswered(rows, "r").map((m) => m.id),
+      ["msg_2"],
+    )
 })

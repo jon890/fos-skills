@@ -2,9 +2,10 @@ import { createHash } from "node:crypto"
 import { payload } from "./completion.ts"
 import { withoutFollowUpTurn } from "./follow-up-turn.ts"
 import { senderOf } from "./message-fields.ts"
-import { dispatchOf } from "./questions.ts"
+import { dispatchOf, isDeliveryNotice, laterMessage } from "./questions.ts"
 import type { Message } from "./questions.ts"
 import type { BoardItem } from "./board.ts"
+import { autoAlertKind } from "./stop-reports.ts"
 
 export type Entry = { key: string; question?: { id: unknown; dispatch: string; text: string }; item?: { id: string; text: string } }
 export const NOTE_LINE = /^참고\s*:/
@@ -35,10 +36,12 @@ export function decisionEntries(pending: Message[], items: BoardItem[], active: 
   const byTerminal = new Map(active.filter((w) => w.agentTerminalHandle).map((w) => [w.agentTerminalHandle, String(w.dispatchId)]))
   const newest = new Map<string, Message>()
   for (const message of pending) {
+    // Orca 가 만든 멈춤, 오류, 전달 실패 알림은 worker 의 새 질문이 아니라 앞 결정 질문을 가리지 않는다
+    if (autoAlertKind(message) !== null || isDeliveryNotice(message)) continue
     const dispatch = dispatchOf(message) || byTerminal.get(senderOf(message))
     if (!dispatch || !live.has(dispatch)) continue
     const previous = newest.get(dispatch)
-    if (!previous || String(message.created_at || "") >= String(previous.created_at || "")) newest.set(dispatch, message)
+    if (!previous || !laterMessage(previous, message, false)) newest.set(dispatch, message)
   }
   const entries: Entry[] = []
   for (const [dispatch, message] of newest) {
