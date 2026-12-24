@@ -5,7 +5,7 @@ import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { savedText, saveText } from "../fs.ts"
-import { cloudFile, cloudRecords, CloudRecordsError, cloudRefusal, counted, editCloudRecords, endCloud, failCloud, foundPr, movePr, unfinishedClouds, updateCloudRecord } from "./records.ts"
+import { cloudFile, cloudRecords, CloudRecordsError, cloudRefusal, counted, editCloudRecords, endCloud, failCloud, foundPr, leftEnded, movePr, unfinishedClouds, updateCloudRecord } from "./records.ts"
 
 let world: CloudWorld
 beforeEach(() => {
@@ -146,9 +146,9 @@ test("시작 확인 칸이 없는 옛 기록을 그대로 읽고, 칸의 형식�
 
 test("번호를 바꾸면 옛 PR 에서 본 것을 지우고, 옛 PR 이 닫혀 끝난 기록만 다시 추적한다", () => {
   const seen = { pr: 3, prBy: "branch", prAt: 1, branch: "feat/a", prOnBoard: true, prBase: "dev", answered: ["T1"], openCheckedAt: 1, notified: { start: true, ci: true, base: true } } as const
-  const moved = (edit: object) => {
+  const moved = (edit: object, revive = true) => {
     const row = cloudRow("a", world.repo, structuredClone({ ...seen, state: "pr-open", ...edit }) as never)
-    movePr(row, { number: 9, branch: "claude/a" }, 5, "mark")
+    movePr(row, { number: 9, branch: "claude/a" }, 5, "mark", revive)
     return row
   }
   const open = moved({})
@@ -157,8 +157,11 @@ test("번호를 바꾸면 옛 PR 에서 본 것을 지우고, 옛 PR 이 닫혀 
   const closed = moved({ state: "ended", endedAt: 2, note: "PR 이 닫혔거나 머지됐다" })
   assert.deepEqual([closed.state, closed.endedAt, closed.note], ["pr-open", null, null])
   const done = moved({ state: "ended", endedAt: 2, note: "메인이 끝냈다" })
-  assert.deepEqual([done.state, done.pr, done.endedAt, done.note], ["ended", 9, 2, "메인이 끝냈다"])
+  assert.deepEqual([done.state, done.pr, done.endedAt, done.note, done.oldPr, done.prOnBoard], ["ended", 9, 2, "메인이 끝냈다", undefined, true])
+  const rest = moved({ state: "ended", endedAt: 2, note: "PR 이 닫혔거나 머지됐다" }, false)
+  assert.deepEqual([rest.state, rest.pr, rest.endedAt, rest.oldPr?.number, rest.prOnBoard, leftEnded(rest)], ["ended", 9, 2, 3, true, true])
+  assert.deepEqual([leftEnded(done), leftEnded(closed)], [false, false])
   const none = cloudRow("a", world.repo)
-  movePr(none, { number: 9, branch: "claude/a" }, 5, "mark")
+  movePr(none, { number: 9, branch: "claude/a" }, 5, "mark", true)
   assert.equal(none.pr, null)
 })

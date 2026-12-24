@@ -6,7 +6,7 @@ import { cloudRow, cloudWorld, type CloudWorld } from "../../../tests/helpers/cl
 import { memoryOf, prsState } from "../../../tests/fixtures/github-spec.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import type { CiEntry, LoopState } from "../../core/loop.schema.ts"
-import { boardPath } from "../../lib/board/board-file.ts"
+import { boardPath, boardWriteSeam } from "../../lib/board/board-file.ts"
 import { readBoard } from "../../lib/board/board.ts"
 import { cloudMark } from "../../lib/cloud/prompt.ts"
 import { runKey } from "../../lib/coordinator/loop.ts"
@@ -49,7 +49,10 @@ beforeEach(() => {
     return answer(JSON.stringify({ ok: true, result: { message: { id: `m${sent.length}` } } }))
   }
 })
-afterEach(() => world.close())
+afterEach(() => {
+  delete boardWriteSeam.before
+  world.close()
+})
 
 const pr = (number: number, edit: Record<string, unknown> = {}) => ({
   number,
@@ -126,9 +129,11 @@ for (const [name, body, by] of [
   })
 }
 
-test("두 PR 이 함께 열려 있으면 처음부터 자기 세션 주소가 있는 PR 을 고른다", async () => {
+test("두 PR 이 함께 열려 있으면 처음에는 브랜치가 같은 PR 을 찾고, 다음 틱에 자기 세션 주소가 있는 PR 로 바꾼다", async () => {
   seed()
   prs = [other(), real(9, SESSION)]
+  await run()
+  assert.deepEqual(linked(), ["pr-open", 3, "branch", "feat/a"])
   await run()
   assert.deepEqual(linked(), ["pr-open", 9, "address", "claude/a"])
 })
@@ -199,6 +204,21 @@ test("다른 작업의 표시가 있거나 표시를 글 안에 인용한 PR 로
   await run()
   assert.deepEqual([record().pr, record().prBy], [3, "branch"])
 })
+
+for (const [name, body] of [
+  ["문장 안에 세션 주소를 적은", `#3 의 리뷰를 이어받는다. 앞 세션은 ${SESSION} 이다.`],
+  ["코드 블록에 세션 주소를 적은", `\`\`\`\n${SESSION}\n\`\`\``],
+  ["코드 블록에 작업 표시를 적은", `이런 줄을 넣는다\n\`\`\`html\n${cloudMark("a")}\n\`\`\`\n끝`],
+  ["다른 작업의 표시도 있는", `${cloudMark("b")}\n앞 작업의 표시\n${cloudMark("a")}`],
+]) {
+  test(`${name} PR 은 이 작업을 인용한 것이라 번호를 바꾸지 않고 본문도 고치지 않는다`, async () => {
+    seed({ state: "pr-open", pr: 3, prBy: "branch", prAt: 1 })
+    prs = [real(12, body), other()]
+    await run()
+    assert.deepEqual([record().pr, record().prBy], [3, "branch"])
+    assert.equal(world.github.calls.filter((call) => call.method === "issues.editBody").length, 0)
+  })
+}
 
 test("조회가 실패한 틱에는 번호와 보드를 바꾸지 않고, 다시 읽은 틱에 바꾼다", async () => {
   saveBoard(plain())
@@ -298,10 +318,41 @@ test("보드를 고치지 못한 틱에는 옛 번호를 기억했다가 다음 
   assert.deepEqual([item().pr, record().oldPr], [9, undefined])
 })
 
-test("구현 단계는 맡은 worker 줄과 PR 줄에서도 옛 번호를 새 번호로 바꾼다", async () => {
-  const worker = { role: "follow", dispatch: null, worktree: "cloud-feat-a", branch: "feat/a", pr: null, "pr-row": "r2", status: "done", at: "2026-12-24T00:00:00Z", endedAt: "2026-12-24T00:00:00Z" }
+test("보드에서 옛 번호를 읽은 뒤 항목이 바뀌면 쓰지 않고 다음 틱에 다시 맞춘다", async () => {
+  saveBoard(plain({ pr: 3 }))
+  seed({ item: "one", state: "pr-open", pr: 3, prBy: "branch", prAt: 1, prOnBoard: true, boardPr: 3 })
+  prs = [real(), other()]
+  boardWriteSeam.before = () => {
+    delete boardWriteSeam.before
+    saveBoard(plain({ pr: "3, 8" }))
+  }
+  await run()
+  assert.deepEqual([item().pr, record().oldPr?.number], ["3, 8", 3])
+  await run()
+  assert.deepEqual([item().pr, record().oldPr], ["9, 8", undefined])
+})
+
+test("끝난 항목의 옛 번호는 이 작업이 적은 번호여도 떼지 않고 알린다", async () => {
+  saveBoard(plain({ status: "done", pr: 3, details: [{ text: "1. PR #3 머지", done: true }] }))
+  seed({ item: "one", state: "pr-open", pr: 3, prBy: "branch", prAt: 1, prOnBoard: true, boardPr: 3 })
+  prs = [real(), other()]
+  await run()
+  assert.deepEqual([record().pr, item().pr, boardWarnings().length], [9, 3, 1])
+})
+
+test("보드를 맞추지 못한 채 PR 이 닫혀 끝난 기록도 다음 틱에 옛 번호를 바꾼다", async () => {
+  saveBoard(plain({ pr: 3 }))
+  const old = { number: 3, branch: "feat/a" }
+  seed({ item: "one", state: "ended", endedAt: Date.now(), note: "PR 이 닫혔거나 머지됐다", pr: 9, prBy: "mark", prAt: 1, branch: "claude/a", prOnBoard: true, boardPr: 3, oldPr: old })
+  await run()
+  assert.deepEqual([record().state, item().pr, record().oldPr], ["ended", 9, undefined])
+})
+
+// 구현 단계 항목. 클라우드 작업의 worker 줄이 PR 줄 r2 를 맡는다
+const staged = (pr: number | null = null) => {
+  const worker = { role: "follow", dispatch: null, worktree: "cloud-feat-a", branch: "feat/a", pr, "pr-row": "r2", status: "done", at: "2026-12-24T00:00:00Z", endedAt: "2026-12-24T00:00:00Z" }
   const row = (number: number) => ({ id: `r${number}`, number, name: `줄 ${number}`, requirements: [], after: [], prs: [], status: "" })
-  saveBoard({
+  return {
     id: "one",
     title: "결제",
     status: "doing",
@@ -312,7 +363,80 @@ test("구현 단계는 맡은 worker 줄과 PR 줄에서도 옛 번호를 새 �
     "pr-rows": [row(1), row(2)],
     details: ["1. 기능 technical-design"],
     workers: [worker],
+  }
+}
+const workerPr = () => (item().workers as { pr: number }[])[0].pr
+
+for (const [name, note, told] of [
+  ["메인이 끝낸", "메인이 끝냈다", 0],
+  ["옛 PR 이 닫혀 끝난", "PR 이 닫혔거나 머지됐다", 1],
+] as const) {
+  test(`${name} 작업의 진짜 PR 이 늦게 열려도 같은 지시서로 다시 시작한 작업의 보드 줄을 빼앗지 않는다`, async () => {
+    saveBoard(staged())
+    seed({ item: "one", state: "ended", endedAt: Date.now(), note, pr: 3, prBy: "branch", prAt: 1, prOnBoard: true, boardPr: 3 })
+    const next = { item: "one", specBranch: "feat/a", branch: "feat/a", state: "running", startedAt: Date.now() - 1000, launchedAt: Date.now() - 1000, notified: { start: true } } as const
+    editCloudRecords(world.repo, (rows) => void rows.push(cloudRow("a-r1", world.repo, next)))
+    const own = pr(12, { headRefName: "claude/a-r1", body: cloudMark("a-r1") })
+    prs = [own]
+    await run()
+    assert.equal(workerPr(), 12)
+    const board = item()
+    prs = [real(), own]
+    await run()
+    await run()
+    assert.deepEqual([record().pr, item(), record().oldPr], [9, board, undefined])
+    assert.equal(boardWarnings().length, told)
+    if (told) assert.match(boardWarnings()[0], /#3 에서 #9 .*a-r1/)
   })
+}
+
+test("새 번호를 건 뒤 옛 번호를 떼는 쓰기만 실패하면 다음 틱에 이 작업이 적은 옛 번호를 뗀다", async () => {
+  saveBoard(staged())
+  seed({ item: "one" })
+  prs = [other()]
+  await run()
+  assert.deepEqual([workerPr(), record().boardPr], [3, 3])
+  let writes = 0
+  boardWriteSeam.before = () => (++writes === 2 ? { ok: false, refusal: { kind: "busy", message: "파일 잠금을 얻지 못했다" }, warnings: [] } : undefined)
+  prs = [real(), other()]
+  await run()
+  assert.deepEqual([workerPr(), record().boardPr, record().oldPr?.number], [9, 3, 3])
+  await run()
+  const rows = (item()["pr-rows"] as { prs: { number: number }[] }[]).map((one) => one.prs.map((entry) => entry.number))
+  assert.deepEqual([item().pr, rows, record().boardPr, record().oldPr], [9, [[], [9]], 9, undefined])
+  assert.ok(!boardWarnings().some((text) => text.includes("떼지 않았다")))
+})
+
+for (const [name, board] of [
+  ["끝난", { status: "done", pr: 3, "merged-pr": 3 }],
+  ["지운", { id: "two" }],
+] as const) {
+  test(`${name} 항목의 끝난 기록은 되살리지 않고 새 PR 이 있다고 한 번만 알린다`, async () => {
+    saveBoard(plain(board))
+    seed({ item: "one", state: "ended", endedAt: 5, note: "PR 이 닫혔거나 머지됐다", pr: 3, prBy: "branch", prAt: 1, prOnBoard: true, boardPr: 3 })
+    prs = [real()]
+    const before = item()
+    await run()
+    await run()
+    assert.deepEqual([linked(), record().endedAt, record().note, record().oldPr], [["ended", 9, "mark", "claude/a"], 5, "PR 이 닫혔거나 머지됐다", undefined])
+    assert.deepEqual([item(), kinds(), boardWarnings().length], [before, [], 1])
+    assert.match(boardWarnings()[0], /a: .*새 PR #9 .*다시 추적하지 않는다/)
+  })
+}
+
+test("항목이 끝났는지 읽지 못한 틱에는 끝난 기록을 되살리지 않고 다음 틱에 다시 본다", async () => {
+  world.run(() => writeFileSync(boardPath(world.repo), "깨진 글"))
+  seed({ item: "one", state: "ended", endedAt: 5, note: "PR 이 닫혔거나 머지됐다", pr: 3, prBy: "branch", prAt: 1, prOnBoard: true })
+  prs = [real()]
+  await run()
+  assert.deepEqual([record().state, record().pr], ["ended", 3])
+  saveBoard(plain())
+  await run()
+  assert.deepEqual([record().state, record().pr], ["pr-open", 9])
+})
+
+test("구현 단계는 맡은 worker 줄과 PR 줄에서도 옛 번호를 새 번호로 바꾼다", async () => {
+  saveBoard(staged())
   seed({ item: "one" })
   prs = [other()]
   await run()
