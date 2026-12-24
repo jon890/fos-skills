@@ -1,4 +1,5 @@
 // 클라우드 작업의 PR 을 찾는다. PR 본문의 표시가 먼저고, 없으면 지시서의 브랜치와 같고 시작한 뒤에 만든 PR 이다.
+// 브랜치 이름으로 찾은 PR 은 남의 것일 수 있어, 이미 적은 번호는 loop/steps/cloud-prs.ts 가 surePrOf 로 다시 본다. 그때는 이 작업을 인용만 한 PR 로 바꾸지 않게 더 엄격한 근거만 쓴다.
 // 설계: docs/features/orch/cloud-session-launch/design.md 의 「PR 찾기와 알림」.
 //
 // 세션 주소  클라우드 환경이 PR 본문 끝에 세션 주소를 붙인다. 공개 저장소에 남지 않게 본문에서 지운다(hideSession).
@@ -15,6 +16,7 @@ type Pr = { number: number; body: string; branch: string; createdAt?: string; ur
 
 // 한 줄을 통째로 쓴 작업 표시(prompt.ts 의 cloudMark). 글 안에 인용한 것은 세지 않는다
 const ANY_MARK = /^[ \t]*<!-- orch-cloud [\w-]+ -->[ \t\r]*$/m
+const MARKS = /<!-- orch-cloud [\w-]+ -->/g
 const ADDRESS = /https:\/\/claude\.ai\/code\/session_[\w-]+(?:\?[^\s)>\]"'`]*)?/
 const LINKED = new RegExp(`\\[([^\\]]*)\\]\\(${ADDRESS.source}\\)`, "g")
 const BARE = new RegExp(ADDRESS.source, "g")
@@ -22,13 +24,15 @@ const SESSION_ID = /session_[\w-]+/
 // 주소를 빼면 남는 것이 세션 표시 문구와 기호뿐인 줄
 const ONLY_ADDRESS = /^[\s\p{P}\p{S}]*(?:Claude-Session|Generated (?:by|with) \[?Claude Code\]?)?[\s\p{P}\p{S}]*$/iu
 
+const withoutAddress = (line: string): string => line.replace(LINKED, "$1").replace(BARE, "")
+
 // 세션 주소만 있는 줄은 지우고, 다른 글이 함께 있는 줄에서는 주소만 뺀다
 export function withoutSessionAddress(body: string): string {
   return body
     .split("\n")
     .flatMap((line) => {
       if (!ADDRESS.test(line)) return [line]
-      const rest = line.replace(LINKED, "$1").replace(BARE, "")
+      const rest = withoutAddress(line)
       return ONLY_ADDRESS.test(rest) ? [] : [rest]
     })
     .join("\n")
@@ -56,6 +60,43 @@ export function cloudPrOf<T extends Pr>(row: CloudRecord, prs: T[]): T | undefin
   // 자기 표시가 한 줄로 있는 PR 이 먼저다. 줄 안에 든 표시는 다른 작업의 PR 이 인용한 것이 아닐 때만 받는다
   const ownLine = (pr: T) => pr.body.split("\n").some((line) => line.trim() === mark)
   return prs.find(ownLine) ?? prs.find((pr) => pr.body.includes(mark) && !ANY_MARK.test(pr.body)) ?? prs.find(sameBranch)
+}
+
+// 이미 적은 번호를 바꿀 만큼 이 작업의 것으로 확실한 PR 과 그 근거. 작업 표시가 세션 주소보다 먼저고, 근거가 같으면 목록의 앞엣것이다
+export function surePrOf<T extends Pr>(row: CloudRecord, prs: T[]): { pr: T; by: PrBasis } | undefined {
+  for (const by of ["mark", "address"] as const) {
+    const pr = prs.find((one) => strictBasis(row, one.body) === by)
+    if (pr) return { pr, by }
+  }
+  return undefined
+}
+
+// 코드 블록과 인용문을 뺀 줄. 닫지 않은 코드 블록은 끝까지 코드다
+function writtenLines(body: string): string[] {
+  let fence: string | null = null
+  return body.split(/\r?\n/).filter((line) => {
+    const [, mark, rest] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) ?? []
+    if (fence !== null) {
+      if (mark?.startsWith(fence) && !rest.trim()) fence = null
+      return false
+    }
+    // 백틱 뒤에 백틱이 또 있으면 한 줄짜리 인라인 코드다
+    if (mark && !(mark[0] === "`" && rest.includes("`"))) fence = mark
+    return !mark && !/^(?: {4}|\t| {0,3}>)/.test(line)
+  })
+}
+
+// 번호를 바꿀 때만 쓰는 근거. 다른 작업의 표시나 다른 세션의 주소가 함께 있으면 그쪽의 PR 이 이 작업을 인용한 것으로 본다.
+// 표시는 코드 블록 밖에서 한 줄을 통째로 써야 하고, 주소는 그 줄에 주소와 꼬리말만 있어야 한다
+function strictBasis(row: CloudRecord, body: string): "mark" | "address" | null {
+  const mark = cloudMark(row.id)
+  if ([...body.matchAll(MARKS)].some(([one]) => one !== mark)) return null
+  const lines = writtenLines(body)
+  if (lines.some((line) => line.trim() === mark)) return "mark"
+  const sessions = [...body.matchAll(BARE)].map(([address]) => SESSION_ID.exec(address)?.[0])
+  const own = SESSION_ID.exec(row.url ?? "")?.[0]
+  if (own === undefined || sessions.some((one) => one !== own)) return null
+  return lines.some((line) => ADDRESS.test(line) && ONLY_ADDRESS.test(withoutAddress(line))) ? "address" : null
 }
 
 // 본문에 이 세션의 주소가 있는지

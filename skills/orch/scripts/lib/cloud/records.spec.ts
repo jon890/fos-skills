@@ -5,7 +5,7 @@ import { afterEach, beforeEach } from "node:test"
 import { cloudRow, cloudSpec, cloudWorld, type CloudWorld } from "../../../tests/helpers/cloud-world.ts"
 import { test } from "../../../tests/helpers/lock-test.ts"
 import { savedText, saveText } from "../fs.ts"
-import { cloudFile, cloudRecords, CloudRecordsError, cloudRefusal, counted, editCloudRecords, endCloud, failCloud, foundPr, unfinishedClouds, updateCloudRecord } from "./records.ts"
+import { cloudFile, cloudRecords, CloudRecordsError, cloudRefusal, counted, editCloudRecords, endCloud, failCloud, foundPr, leftEnded, movePr, unfinishedClouds, updateCloudRecord } from "./records.ts"
 
 let world: CloudWorld
 beforeEach(() => {
@@ -111,7 +111,7 @@ test("기록 파일은 상태 창구가 정한 자리에 쓴다", () => {
 
 test("시작 확인 칸이 없는 옛 기록을 그대로 읽고, 칸의 형식이 틀리면 오류를 낸다", () => {
   const old = cloudRow("a", world.repo, { state: "running" })
-  for (const key of ["startSignal", "startSeenAt", "retry", "branchHead", "account", "order", "problems", "passes", "openCheckedAt"]) assert.ok(!(key in old), key)
+  for (const key of ["startSignal", "startSeenAt", "retry", "branchHead", "account", "order", "problems", "passes", "openCheckedAt", "boardPr", "oldPr"]) assert.ok(!(key in old), key)
   saveText(cloudFile(world.repo), JSON.stringify([old]))
   assert.deepEqual(cloudRecords(world.repo), [old])
   const filled = { ...old, startSignal: true, startSeenAt: 1, retry: { count: 1, at: 2, result: "글을 보냈다" } }
@@ -123,11 +123,45 @@ test("시작 확인 칸이 없는 옛 기록을 그대로 읽고, 칸의 형식�
     passes: { ci: { head: "abc", at: 1, mark: "", why: "취소", unread: "이유" } },
     openCheckedAt: 1,
     answered: ["T1"],
+    boardPr: 3,
+    oldPr: { number: 3, branch: "feat/a" },
   })
   saveText(cloudFile(world.repo), JSON.stringify([filled]))
   assert.deepEqual(cloudRecords(world.repo), [filled])
-  for (const broken of [{ startSignal: "yes" }, { startSeenAt: "1" }, { retry: { count: 1 } }, { account: 1 }, { answered: [1] }, { order: { kind: "main" } }, { problems: { ci: { count: 1 } } }]) {
+  for (const broken of [
+    { startSignal: "yes" },
+    { startSeenAt: "1" },
+    { retry: { count: 1 } },
+    { account: 1 },
+    { answered: [1] },
+    { order: { kind: "main" } },
+    { problems: { ci: { count: 1 } } },
+    { boardPr: "3" },
+    { oldPr: { number: 3 } },
+  ]) {
     saveText(cloudFile(world.repo), JSON.stringify([{ ...old, ...broken }]))
     assert.throws(() => cloudRecords(world.repo), CloudRecordsError)
   }
+})
+
+test("번호를 바꾸면 옛 PR 에서 본 것을 지우고, 옛 PR 이 닫혀 끝난 기록만 다시 추적한다", () => {
+  const seen = { pr: 3, prBy: "branch", prAt: 1, branch: "feat/a", prOnBoard: true, prBase: "dev", answered: ["T1"], openCheckedAt: 1, notified: { start: true, ci: true, base: true } } as const
+  const moved = (edit: object, revive = true) => {
+    const row = cloudRow("a", world.repo, structuredClone({ ...seen, state: "pr-open", ...edit }) as never)
+    movePr(row, { number: 9, branch: "claude/a" }, 5, "mark", revive)
+    return row
+  }
+  const open = moved({})
+  assert.deepEqual([open.state, open.pr, open.prBy, open.branch, open.oldPr, open.prOnBoard], ["pr-open", 9, "mark", "claude/a", { number: 3, branch: "feat/a" }, false])
+  assert.deepEqual([open.prBase, open.answered, open.openCheckedAt, open.notified], [undefined, undefined, undefined, { start: true }])
+  const closed = moved({ state: "ended", endedAt: 2, note: "PR 이 닫혔거나 머지됐다" })
+  assert.deepEqual([closed.state, closed.endedAt, closed.note], ["pr-open", null, null])
+  const done = moved({ state: "ended", endedAt: 2, note: "메인이 끝냈다" })
+  assert.deepEqual([done.state, done.pr, done.endedAt, done.note, done.oldPr, done.prOnBoard], ["ended", 9, 2, "메인이 끝냈다", undefined, true])
+  const rest = moved({ state: "ended", endedAt: 2, note: "PR 이 닫혔거나 머지됐다" }, false)
+  assert.deepEqual([rest.state, rest.pr, rest.endedAt, rest.oldPr?.number, rest.prOnBoard, leftEnded(rest)], ["ended", 9, 2, 3, true, true])
+  assert.deepEqual([leftEnded(done), leftEnded(closed)], [false, false])
+  const none = cloudRow("a", world.repo)
+  movePr(none, { number: 9, branch: "claude/a" }, 5, "mark", true)
+  assert.equal(none.pr, null)
 })
