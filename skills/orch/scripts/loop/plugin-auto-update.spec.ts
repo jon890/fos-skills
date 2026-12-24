@@ -4,6 +4,7 @@ import { pruneWithoutSessions } from "../../tests/helpers/plugin-prune.ts"
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { childEnv, withRun, type Runner } from "../lib/proc.ts"
 import { acquireUpdateLock, comparePluginVersion, configDirs, distinctConfigDirs, readUpdateReport, updatePlugins as update, UPDATE_MS } from "./plugin-auto-update.ts"
 
 const updatePlugins = (options: Parameters<typeof update>[0]) => update({ ...options, prune: pruneWithoutSessions })
@@ -125,6 +126,25 @@ test("개발용 폴더는 건드리지 않고 잠금 중에는 확인하지 않�
     }),
     null,
   )
+})
+
+test("TZ 가 다른 프로세스가 갱신 잠금을 보아도 살아 있는 주인의 잠금을 가져가지 않는다", (t) => {
+  const saved = process.env.TZ
+  t.after(() => {
+    if (saved === undefined) delete process.env.TZ
+    else process.env.TZ = saved
+  })
+  // 받은 TZ 로 시작 시각을 적는 ps. TZ 가 없으면 이 맥의 시간대를 쓴다
+  const ps: Runner = (_argv, opts = {}) => ({ code: 0, stdout: `시작 시각(${childEnv(opts.env)?.TZ ?? "맥의 시간대"}) node a.ts\n`, stderr: "", timedOut: false })
+  const lock = join(fixture(t).stateDir, "plugin-auto-update.lock")
+  const take = (tz: string) => {
+    process.env.TZ = tz
+    return withRun(ps, () => acquireUpdateLock(lock))
+  }
+  const token = take("Asia/Seoul")
+  assert.ok(token)
+  assert.equal(take("UTC"), null)
+  assert.equal(readFileSync(lock, "utf8"), token)
 })
 
 test("작업 폴더를 읽는 설치본에는 갱신 명령이나 폴더 안 git 명령을 실행하지 않는다", async (t) => {
