@@ -12,7 +12,8 @@ const entry = readFileSync(join(loop, "orch-loop.ts"), "utf8")
 // 단계가 아닌 공통 파일. 단계가 주고받는 값, 오류 기록, 로그와 worker 찾기를 둔다
 const COMMON = ["context.ts", "errors.ts", "shared.ts"]
 const stepFiles = readdirSync(join(loop, "steps"))
-  .filter((name) => !COMMON.includes(name) && !name.endsWith(".spec.ts"))
+  // 저장 파일의 형식 정의(*.schema.ts)는 단계가 아니다
+  .filter((name) => !COMMON.includes(name) && !name.endsWith(".spec.ts") && !name.endsWith(".schema.ts"))
   .sort()
 
 test("tick 은 머리 주석 「틱」 에 적은 순서대로 단계 파일을 모두 한 번씩 부른다", async () => {

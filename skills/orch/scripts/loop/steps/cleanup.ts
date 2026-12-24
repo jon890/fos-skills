@@ -4,10 +4,10 @@
 //     정리 출력의 `FINISH-MISSING #<PR> <글>` 줄(cleanup/steps/worktrees.ts 의 「마무리 빠짐」)은 그 Run 에 Orca 메시지로 FINISH-MISSING(pr 그 PR,
 //     text `<글>. 마무리를 뒤늦게 돌리려면 orch queue finish <PR> --repo <repo> [--run <Run>]`)으로 옮긴다.
 //     다른 Run 의 워크트리면 담당 Run 을 모른다고 알리고 명령에서 --run 을 뺀다. 같은 PR 은
-//     state/finish-missing.json 에 적어 한 번만 쓴다. 워크트리를 치우지 못해 다음 틱이 같은 줄을 내도 다시 깨우지 않는다
+//     한 번만 쓴다(finish-missing.schema.ts). 워크트리를 치우지 못해 다음 틱이 같은 줄을 내도 다시 깨우지 않는다
 //     `APPROVAL-EXPIRED <카드 id> <Run> <제목>` 줄(lib/cleanup/folder-retention.ts 의 expireApprovals)은 그 카드의 Run 에 APPROVAL-EXPIRED 알림으로 옮긴다.
-//     모아 보내는 종류다(lib/coordinator/notice-digest.ts). 같은 카드 id 는 state/approval-expired.json 에 적어 한 번만 보내고,
-//     적은 지 EXPIRED_KEEP_DAYS(승인 파일의 기록 보관 기간과 같은 7일)가 지난 항목은 같은 단계에서 지운다.
+//     모아 보내는 종류다(lib/coordinator/notice-digest.ts). 같은 카드는 한 번만 보내고(approval-expired.schema.ts),
+//     보낸 지 EXPIRED_KEEP_DAYS(승인 파일의 기록 보관 기간과 같은 7일)가 지난 항목은 같은 단계에서 지운다.
 //     루프는 승인 모듈을 가져오지 않는다(tests/structure/board-approval-docs.spec.ts)
 //
 // 잠자기: 정리가 0 이 아니게 끝났는데 그동안 벽시계가 단조 시계(hrtime)보다 SLEEP_GAP_MS 넘게 더 갔으면 Mac 이 잠든 것으로 본다(sweepVerdict).
@@ -20,7 +20,6 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { isObject } from "../../core/json.ts"
 import { pruneFixDrafts } from "../../lib/board/fix-hold.ts"
 import { sendOrphanNotice } from "../../lib/cleanup/orphan-notice.ts"
 import { orchWord, scriptPath } from "../../lib/commands.ts"
@@ -29,8 +28,10 @@ import { jsonOf, saveText } from "../../lib/fs.ts"
 import { runAsync, scriptCommand } from "../../lib/proc.ts"
 import { shQuote } from "../../lib/py.ts"
 import { sendNotice } from "../../lib/coordinator/run-notice.ts"
+import { parseApprovalExpired } from "./approval-expired.schema.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { reporter } from "./errors.ts"
+import { parseFinishMissing } from "./finish-missing.schema.ts"
 import { iso, lines, log, oneLine, relay, rowsOf, SWEEP_TIMEOUT_MS } from "./shared.ts"
 
 // 벽시계가 단조 시계보다 이만큼 더 가면 그동안 잠든 것으로 본다. 틱 하나의 지연이나 시계 보정(수 초)보다 넉넉히 크다
@@ -66,8 +67,7 @@ function relayFinishMissing(repo: string, stdout: string, run: string | null): v
     .filter((m) => m !== null)
   if (found.length === 0) return
   const file = stateFile(repo, "finish-missing.json")
-  const saved = jsonOf(file)
-  const seen: Record<string, unknown> = isObject(saved) ? saved : {}
+  const seen = parseFinishMissing(jsonOf(file))
   let changed = false
   for (const m of found) {
     if (Object.hasOwn(seen, m[1])) continue
@@ -98,7 +98,7 @@ export function relayApprovalExpired(repo: string, stdout: string, nowMs = Date.
   const file = stateFile(repo, "approval-expired.json")
   const saved = jsonOf(file)
   if (saved === null && found.length === 0) return
-  const seen: Record<string, unknown> = isObject(saved) ? saved : {}
+  const seen = parseApprovalExpired(saved)
   let changed = false
   for (const [id, at] of Object.entries(seen)) {
     const time = typeof at === "string" ? Date.parse(at) : Number.NaN
