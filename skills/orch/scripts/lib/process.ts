@@ -40,14 +40,34 @@ export function signal(pid: number, sig: NodeJS.Signals | 0): void {
 
 // pid 의 시작 시각과 명령줄. pid 가 다른 프로세스에 다시 쓰였는지 구분하는 데 쓴다(큐 잠금, PR 실행권).
 // 죽었으면 null 이고, 살아 있는데 읽지 못하면 던진다. 읽지 못한 것을 죽음으로 보면 살아 있는 쪽의 잠금을 회수한다
+// 시작 시각은 UTC 로 읽는다. 셸의 시간대로 읽으면 시간대가 다른 셸이 살아 있는 프로세스를 다른 프로세스로 본다.
+// 저장해 둔 값과는 `===` 대신 sameIdentity 로 비교한다
 export function identity(pid: number): string | null {
   if (!alive(pid)) return null
-  const read = run([process.env.PS || "ps", "-p", String(pid), "-o", "lstart=", "-o", "command="], { env: { LC_ALL: "C" } })
+  const read = run([process.env.PS || "ps", "-p", String(pid), "-o", "lstart=", "-o", "command="], { env: PS_ENV })
   if (read.code !== 0 || !read.stdout.trim()) {
     if (!alive(pid)) return null
     throw new Error(`pid ${pid} 의 시작 시각과 명령줄을 읽지 못했다`)
   }
   return read.stdout.trim()
+}
+
+const IDENTITY = /^(\S+ +\S+ +\d+ \d\d:\d\d:\d\d \d{4}) +(.*)$/s
+const QUARTER_MS = 15 * 60_000
+const MAX_OFFSET_MS = 14 * 60 * 60_000
+
+// 저장해 둔 identity 값 saved 가 지금 읽은 값 now 와 같은 프로세스인지. now 가 null(죽었다)이면 false 다.
+// 옛 버전은 적은 셸의 시간대로 시작 시각을 남겼고 어느 시간대인지는 적지 않았다. 명령줄이 같고 시각 차이가 시간대 차이로
+// 설명되면(15분의 배수, 14시간까지) 같은 프로세스로 본다. 잘못 다르다고 보면 같은 일이 두 번 돈다
+export function sameIdentity(saved: string, now: string | null): boolean {
+  if (now === null) return false
+  if (saved === now) return true
+  const [then, current] = [IDENTITY.exec(saved), IDENTITY.exec(now)]
+  if (!then || !current || then[2] !== current[2]) return false
+  const [from, to] = [startMs(then[1]), startMs(current[1])]
+  if (from === null || to === null) return false
+  const gap = Math.abs(from - to)
+  return gap <= MAX_OFFSET_MS && gap % QUARTER_MS === 0
 }
 
 // ps 의 lstart 를 epoch ms 로. TZ=UTC0, LC_ALL=C 로 부른 결과만 받는다. 읽지 못하면 null

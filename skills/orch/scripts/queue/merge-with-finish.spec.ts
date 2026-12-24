@@ -395,6 +395,19 @@ describe("merge-with-finish 마무리", () => {
     assert.equal(c.lines("finish ").length, 1)
   })
 
+  test("시간대가 다른 셸에서 다시 걸어도 옛 형식의 실행권을 쥔 살아 있는 마무리를 알아보고 겹쳐 띄우지 않는다", async (t) => {
+    const c = setup(t)
+    mkdirSync(c.logs)
+    c.processes.set(4242, "live")
+    writeFileSync(join(c.logs, "finish-449.pid"), "4242")
+    // 서울 시간대의 셸이 적은 값이다. 지금 ps 는 같은 시각을 UTC 로 답한다
+    c.writeClaim("finish", 449, 4242, "finish", psLine(4242).replace("00:00:00", "09:00:00"))
+    const r = await c.wrap(["449"])
+    assert.equal(r.code, 0, both(r))
+    has(r.stdout, "이미 돌고 있다")
+    assert.deepEqual(c.lines("finish "), [])
+  })
+
   test("실행권 없이 남은 pid 파일의 pid 를 다른 프로세스가 받았으면 새 마무리를 띄운다", async (t) => {
     const c = setup(t)
     mkdirSync(c.logs)

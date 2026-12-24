@@ -106,6 +106,15 @@ describe("orch queue stop", () => {
     assert.deepEqual(fake.sent, [`SIGTERM ${queue.pid}`])
   })
 
+  test("다른 시간대의 셸에서 건 옛 잠금이어도 같은 큐로 알아보고 끈다", async (t) => {
+    const queue: Proc = { pid: 999944104, ppid: 1, command: queueCommand(repo), started: STARTED, stops: "term" }
+    const fake = world(t, [queue])
+    writeLock(lockFor(queue.pid, identityOf(queue).replace("09:00:00", "18:00:00")))
+    const r = await stop(fake)
+    assert.equal(r.code, 0, r.stdout)
+    assert.deepEqual(fake.sent, [`SIGTERM ${queue.pid}`])
+  })
+
   test("동기 자식에 걸린 큐는 바로 아래 자식을 끊어 신호 처리기가 돌게 한다", async (t) => {
     const queue: Proc = { pid: 999944102, ppid: 1, command: queueCommand(repo), started: STARTED, stops: "child" }
     const child: Proc = { pid: 999944103, ppid: 999944102, command: "sleep 30", started: STARTED, stops: "term" }

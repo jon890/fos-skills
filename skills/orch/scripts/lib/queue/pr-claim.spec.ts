@@ -93,6 +93,12 @@ test("쥔 pid 는 살아 있는데 시작 시각과 명령줄을 읽지 못하�
   assert.deepEqual(holderLiveness(owner(41, OTHER_ID), probe({ 41: new Error("pid 41 의 시작 시각과 명령줄을 읽지 못했다") })), { unknown: "pid 41 의 시작 시각과 명령줄을 읽지 못했다" })
 })
 
+claimTest("다른 시간대의 셸이 적은 옛 실행권도 쥔 프로세스가 살아 있으면 회수하지 않는다", (t) => {
+  const file = join(dir(t), "pr-claims", "finish-1")
+  plant(file, { pid: OTHER, identity: OTHER_ID.replace("09:00:00", "18:00:00"), token: "other", at: "2026-12-15T09:00:00.000Z", note: "" })
+  assert.equal(takeClaim(file).kind, "held")
+})
+
 claimTest("잡고 놓으면 실행권이 없어지고 묘비만 남는다. 같은 token 으로 다시 잡으면 이미 내 것이다", (t) => {
   const base = dir(t)
   const file = join(base, "pr-claims", "queue-1")

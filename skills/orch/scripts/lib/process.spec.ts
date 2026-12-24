@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
-import { alive, cwdHolders } from "./process.ts"
+import { alive, cwdHolders, identity, sameIdentity } from "./process.ts"
 import { withRun } from "./proc.ts"
 import type { RunResult } from "./proc.ts"
 
@@ -43,6 +43,37 @@ describe("alive", () => {
     // process.kill(0, 0) 은 자기 프로세스 그룹에 보내져 늘 성공한다. 그 성공에 기대지 않는지 본다.
     t.mock.method(process, "kill", () => true)
     for (const pid of [0, -1, 1.5, Number.NaN]) assert.equal(alive(pid), false, `pid ${pid} 가 살아 있다고 나왔다`)
+  })
+})
+
+describe("프로세스 식별", () => {
+  // ps 처럼 받은 TZ 로 시작 시각을 쓴다. 프로세스는 2026-12-14 00:00 UTC 에 시작했다
+  const ps = (_argv: string[], opts: { env?: NodeJS.ProcessEnv } = {}) =>
+    result({ stdout: `Mon Dec 14 ${{ UTC0: "00", "Asia/Seoul": "09" }[opts.env?.TZ ?? process.env.TZ ?? "UTC0"]}:00:00 2026 node finish-pr.ts 77\n` })
+
+  test("부르는 셸의 시간대가 달라도 같은 프로세스는 같은 값이다", (t) => {
+    const before = process.env.TZ
+    t.after(() => {
+      if (before === undefined) delete process.env.TZ
+      else process.env.TZ = before
+    })
+    const read = (tz: string) => {
+      process.env.TZ = tz
+      return withRun(ps, () => identity(process.pid))
+    }
+    assert.equal(read("Asia/Seoul"), read("UTC0"))
+  })
+
+  const now = "Mon Dec 14 00:00:00 2026 node finish-pr.ts 77"
+  test("다른 시간대로 적힌 옛 값은 같은 프로세스로 본다", () => {
+    for (const saved of [now, "Mon Dec 14 09:00:00 2026 node finish-pr.ts 77", "Sun Dec 13 16:00:00 2026 node finish-pr.ts 77", "Mon Dec 14 05:45:00 2026 node finish-pr.ts 77"])
+      assert.equal(sameIdentity(saved, now), true, saved)
+  })
+
+  test("명령줄이 다르거나, 시간대 차이로 볼 수 없는 시각이거나, 프로세스가 없으면 다른 프로세스다", () => {
+    for (const saved of ["Mon Dec 14 09:00:00 2026 node other.ts", "Mon Dec 14 09:00:01 2026 node finish-pr.ts 77", "Sat Dec 12 00:00:00 2026 node finish-pr.ts 77", "앞 실행"])
+      assert.equal(sameIdentity(saved, now), false, saved)
+    assert.equal(sameIdentity(now, null), false)
   })
 })
 
