@@ -1,4 +1,4 @@
-// 메인이 아닌 Run 의 쓰기 경계(ADR-035). 명령의 옵션을 파싱한 뒤, 쓰기 전에 부른다.
+// 메인이 아닌 Run 의 쓰기 경계(docs/features/orch/orch-main-coordinator/design.md 의 「쓰기 명령 제한」). 명령의 옵션을 파싱한 뒤, 쓰기 전에 부른다.
 //
 // guardWrite(repo, command, reason, target):
 //   메인이 없거나 실제 run-current 가 메인/Run 없는 셸이면 허용한다. --run 이 신원을 바꾸지 않는다.
