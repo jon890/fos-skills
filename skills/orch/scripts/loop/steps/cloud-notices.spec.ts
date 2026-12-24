@@ -1465,6 +1465,46 @@ test("옛 판이 이미 멈췄다고 알린 기록은 다시 알리지 않는다
   assert.deepEqual([resent.length, kinds()], [1, []])
 })
 
+// 이어서 하라는 글을 보낸 지 21분이 지나 멈췄다고 알릴 차례인 작업
+const nudged = async (): Promise<void> => {
+  sleeping()
+  pushed = ["feat/a"]
+  await run("fast")
+  still(31)
+  await run("fast")
+  still(21)
+  assert.deepEqual([resent.length, kinds()], [1, []])
+}
+
+test("틱 사이에 PR 을 열고 끝낸 작업에는 멈췄다고 알리지 않고 기록을 끝낸다", async () => {
+  for (const [ended, expected, logs] of [
+    [pr(3, { state: "CLOSED", headRefName: "claude/a", statusCheckRollup: [check("SUCCESS")] }), ["CLOUD-PR-CLOSED"], 0],
+    [merged(3), [], 1],
+  ] as const) {
+    editCloudRecords(world.repo, (rows) => void rows.splice(0))
+    ;[sent, resent, logged, prs] = [[], [], [], []]
+    await nudged()
+    prs = [ended]
+    await run("fast")
+    assert.equal(lists(), 2, "알리기 전에 닫힌 PR 까지 든 목록을 한 번 읽는다")
+    await run("fast")
+    assert.deepEqual([kinds(), record().state, record().pr, mergedLogs(), resent.length], [expected, "ended", 3, logs, 1])
+  }
+})
+
+test("멈췄다고 알리기 전에 닫힌 PR 까지 든 목록을 읽지 못하면 알리지 않고 다음 틱에 다시 본다", async () => {
+  await nudged()
+  prs = [pr(3, { state: "CLOSED", url: "깨진 주소" })]
+  const state = await run("fast")
+  assert.match(String(state.errors["cloud-notices@run_a"]), /닫힌 PR 까지 든 목록을 읽지 못해 .*멈춘 것으로 보이는 작업: a$/)
+  assert.deepEqual([kinds(), record().state], [[], "running"])
+  prs = []
+  await run("fast")
+  assert.deepEqual([kinds(), lists()], [["CLOUD-IDLE"], 2])
+  await run("fast")
+  assert.deepEqual([kinds(), lists()], [["CLOUD-IDLE"], 1], "알린 뒤에는 목록을 더 읽지 않는다")
+})
+
 // ---- 틱 도중 메인이 끝낸 작업 ----
 
 // 명령을 부르는 사이 `orch worker cloud-done` 이 끼어든다
@@ -1482,6 +1522,13 @@ test("루프가 fetch 하는 사이 메인이 끝낸 작업은 기한이 지났�
   doneDuring((argv) => argv.includes("fetch"))
   await run("fast")
   assert.deepEqual([record().state, counted(record()), kinds()], ["ended", false, []])
+})
+
+test("루프가 fetch 하는 사이 메인이 끝낸 작업에는 멈췄다고 알리지 않는다", async () => {
+  await nudged()
+  doneDuring((argv) => argv.includes("fetch"))
+  await run("fast")
+  assert.deepEqual([record().state, record().note, kinds()], ["ended", "메인이 끝냈다", []])
 })
 
 test("루프가 fetch 하는 사이 메인이 끝낸 작업은 닫힌 목록에서 PR 을 찾아도 되살리지 않는다", async () => {

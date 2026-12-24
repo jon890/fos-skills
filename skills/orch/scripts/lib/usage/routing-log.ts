@@ -1,5 +1,6 @@
 // PR 종료 시 남기는 관측 기록. 형식과 칸의 뜻은 routing-log.schema.ts 가 정의하고, 여기에는 값을 세는 규칙을 적는다.
 // 수집기 실패는 해당 값만 null, 쓰기 실패는 ROUTING-LOG-FAIL 한 줄이며 정리를 막지 않는다.
+// 훑기(sweepRouting)만 GitHub API 한도를 다르게 본다. 빈 칸으로 적은 줄은 다시 채우지 않으므로, 적지 않고 멈춰 다음 훑기가 이어 모은다.
 //
 // 첫 리뷰: routing.review_sources 의 출처마다 그 계정의 첫 리뷰를 읽는다. 옛 키(review_author, review_pattern, size_pattern)는 표 출처 하나다.
 //     table   P1~P5 표(또는 pattern 캡처 다섯 개)가 있는 첫 리뷰·댓글
@@ -598,7 +599,29 @@ export function continuedFrom<T extends { dispatch: string; retry_of?: string | 
   return owner
 }
 
-async function collect(repo: string, pr: number, outcome: Outcome): Promise<void> {
+// 훑기가 부를 때만 준다. 이번 훑기에서 읽은 브랜치마다의 PR 목록이다. 한 브랜치에서 끝난 PR 이 여럿이어도 한 번만 묻는다
+type Sweep = Map<string, Json[]>
+
+// 브랜치의 PR 을 열린 것까지 모두 읽는다. closed-prs.ts 의 목록에는 열린 앞 PR 이 없어, 그것으로 가리면 dispatch 하나가 두 PR 에 적힌다
+function branchPrs(repo: string, branch: string, sweep?: Sweep): Json[] {
+  const known = sweep?.get(branch)
+  if (known) return known
+  const prs = must<Json[]>(github().pulls.list({ state: "all", head: branch, limit: 1000, fields: FIELDS, order: ["head", "state", "limit", "json"] }, readOf(repo)))
+  if (!Array.isArray(prs) || prs.length >= 1000) throw new Error("PR 브랜치 조회 한도 도달")
+  sweep?.set(branch, prs)
+  return prs
+}
+
+async function collect(repo: string, pr: number, outcome: Outcome, sweep?: Sweep): Promise<void> {
+  // GitHub 를 읽다 실패하면 그 값만 null 이다. 훑기에서는 한도 오류를 그대로 던져 줄을 적지 않는다
+  const fetched = <T>(fn: () => T): T | null => {
+    try {
+      return fn()
+    } catch (e) {
+      if (sweep && rateLimited(e)) throw e
+      return null
+    }
+  }
   const history = launchHistory(repo)
   if (!history.length) return
   const info = must<Json>(github().pulls.viewJson(String(pr), VIEW_FIELDS, readOf(repo)))
@@ -606,14 +629,12 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
   const target = apiTarget(info.url)
   if (!target) throw new Error("PR URL 형식 오류")
   if (routingRecords(repo).some((row) => row.pr === pr && row.repo.toLowerCase() === target.slug.toLowerCase() && (row.outcome === outcome || row.outcome === "merged"))) return
-  const siblings = must<Json[]>(github().pulls.list({ state: "all", head: info.headRefName, limit: 1000, fields: FIELDS, order: ["head", "state", "limit", "json"] }, readOf(repo)))
-  if (!Array.isArray(siblings) || siblings.length >= 1000) throw new Error("PR 브랜치 조회 한도 도달")
-  const rows = dispatchesFor(info, siblings, history)
+  const rows = dispatchesFor(info, branchPrs(repo, info.headRefName, sweep), history)
   if (!rows.length) return
-  const review = attempt(() => reviews(repo, target, pr))
+  const review = fetched(() => reviews(repo, target, pr))
   const first = review?.first_reviews[0] ?? null
-  const size = attempt(() => prSize(repo, target, info))
-  const commits = attempt(() => {
+  const size = fetched(() => prSize(repo, target, info))
+  const commits = fetched(() => {
     const found = pages(repo, target.host, `repos/${target.slug}/pulls/${pr}/commits?per_page=100`)
     // 이 endpoint는 최대 250건이다. 한도에서 완전성을 증명하지 못하면 null이다.
     // https://docs.github.com/en/rest/pulls/pulls#list-commits-on-a-pull-request
@@ -628,7 +649,7 @@ async function collect(repo: string, pr: number, outcome: Outcome): Promise<void
     return Math.min(ms(dispatches[0].at), ...starts)
   }
   const since = activityStart(rows)
-  const ci = attempt(() => {
+  const ci = fetched(() => {
     // 현재 커밋 목록에서 사라진 force-push head도 브랜치 실행 이력에는 남는다.
     const created = `${since < ms(rows[0].at) ? new Date(since).toISOString() : rows[0].at}..${info.mergedAt ?? info.closedAt}`
     const runs = pages(repo, target.host, `repos/${target.slug}/actions/runs?branch=${encodeURIComponent(info.headRefName)}&created=${encodeURIComponent(created)}&per_page=100`, "workflow_runs")
@@ -758,9 +779,9 @@ export function liveEvents(rows: LaunchHistory[], now = Date.now(), repo?: strin
 }
 
 // 기록하고 실패 이유를 낸다. 훑기는 한도 오류를 보고 멈춘다
-async function tryRecord(repo: string, pr: number, outcome: Outcome): Promise<Error | null> {
+async function tryRecord(repo: string, pr: number, outcome: Outcome, sweep?: Sweep): Promise<Error | null> {
   try {
-    await collect(repo, pr, outcome)
+    await collect(repo, pr, outcome, sweep)
     return null
   } catch (e) {
     return e instanceof Error ? e : new Error(String(e))
@@ -781,7 +802,7 @@ function recorded(records: RoutingRecord[], pr: Json): boolean {
 }
 
 // run 지정과 무관하다. 기록 뒤의 새 이력이 있으면 재사용한 브랜치도 다시 조회한다.
-// 닫힌 PR 은 lib/usage/closed-prs.ts 가 묶어 읽고 캐시한다. GitHub API 한도에 걸리면 남은 브랜치를 두고 한 줄만 알린다
+// 닫힌 PR 은 lib/usage/closed-prs.ts 가 묶어 읽고 캐시한다. GitHub API 한도에 걸리면 읽던 PR 은 적지 않고 남은 브랜치와 함께 두며 한 줄만 알린다
 export async function sweepRouting(repo: string, now = Date.now()): Promise<void> {
   const stop = (left: number): void => {
     process.stderr.write(`ROUTING-LOG-FAIL sweep GitHub API 한도에 걸려 훑기를 멈췄다. 남은 브랜치 ${left}개는 다음 훑기에서 읽는다\n`)
@@ -810,6 +831,7 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
     if (!branches.size) return
     const closed = closedPrs(repo, branches, now)
     if (closed.limited) return stop(branches.size)
+    const listed: Sweep = new Map()
     let left = branches.size
     for (const branch of branches.keys()) {
       left--
@@ -828,7 +850,7 @@ export async function sweepRouting(repo: string, now = Date.now()): Promise<void
           if (!dispatchesFor(pr, prs, allHistory).length) continue
           // 이미 이 결과로 적은 PR 은 collect 가 PR 을 조회한 뒤에야 빠진다. 같은 브랜치의 새 실행 이력이 남아 있으면 훑기마다 되풀이된다
           if (recorded(records, pr)) continue
-          const error = await tryRecord(repo, pr.number, pr.state === "MERGED" ? "merged" : "closed")
+          const error = await tryRecord(repo, pr.number, pr.state === "MERGED" ? "merged" : "closed", listed)
           if (error && rateLimited(error)) return stop(left + 1)
           if (error) process.stderr.write(`ROUTING-LOG-FAIL ${pr.number} ${oneLine(error)}\n`)
         }

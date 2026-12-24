@@ -56,7 +56,7 @@
 //                 worker 에게 입력하는 코어 명령은 ORCH_REAL_ORCA 로 orca 를 부르므로 가드에 막히지 않는다. 핸들러는 그 명령으로만 입력한다.
 //                 다른 저장소 핸들러가 쓰는 공개 계약이라 유지한다. 진입 스크립트는 그 아래 묶음 폴더(scripts/<묶음>/)에 있고 바로 아래에는 없다.
 //                 그래서 `join(ORCH_SCRIPTS, '<이름>.ts')` 꼴은 깨진다. 핸들러는 `node "$ORCH_BIN" <묶음> <동작>` 으로 부른다
-//   ORCH_BIN    orch 진입점(skills/orch/bin/orch.ts) 절대경로. 핸들러는 `node "$ORCH_BIN" worker nudge …` 처럼 새 꼴로 부른다.
+//   ORCH_BIN    orch 진입점(skills/orch/bin/orch.ts) 절대경로. 핸들러는 `node "$ORCH_BIN" worker send …` 처럼 새 꼴로 부른다.
 //               PATH 맨 앞이 가드 폴더라 PATH 의 orch 를 믿을 수 없어 경로를 넘긴다
 //   진짜 실행 파일은 가드 폴더를 PATH 에 넣기 전에 찾는다. orcaBin(), ghBin() 의 기본값은 이름이라, 그대로 넘기면
 //   shim 이 PATH 맨 앞의 자기 자신을 다시 불러 node 프로세스가 끝없이 생긴다. `/` 가 든 값은 절대경로로 바꾸고

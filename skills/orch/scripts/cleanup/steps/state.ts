@@ -279,7 +279,7 @@ function sweepPreviews(ctx: StepContext, now: number, folderDays: number): void 
   expireApprovals(repo, found.expired, failed, folderDays, args.apply, log)
 }
 
-// 질문 전달 기록(state/relay). 그 기능이 끝난 뒤 state_days 가 지난 기록만 옮긴다(lib/distribution/relay-records.ts 의 relayCleanupCandidates).
+// 질문 전달 기록(상태 폴더의 relay/. 자리는 lib/state-layout.ts 가 정한다). 그 기능이 끝난 뒤 state_days 가 지난 기록만 옮긴다(lib/distribution/relay-records.ts 의 relayCleanupCandidates).
 // 원격 쪽은 보드 항목이 없거나 끝났거나 가져오기로 넘긴 기능, 맥 쪽은 넘김 장부의 그 인계 줄이 끝난 기능이다. 보드나 기록을 읽지 못하면 옮기지 않는다
 function relayCandidates(repo: string, cutoff: number): string[] {
   try {

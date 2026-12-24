@@ -20,7 +20,7 @@ worker, dispatch, Orca 같은 말은 [스펙](spec.md#이-문서에서-쓰는-�
 | REQ3 | 2026-11-24 에 없앴다. 처음에는 PR 본문의 완료 근거를 읽어 문제가 있으면 워크트리째 남겼다 |
 | REQ4 | `failedKind` 가 `error` 면 `heldDispatch` 가 비어 전처럼 정리한다 |
 | REQ5 | `orch cleanup sweep --remove-kept <경로>` 가 그 경로만 REQ1 의 남김을 넘는다. 지시서도 함께 지운다 |
-| REQ6 | `orch doctor` 가 `KEPT-LOST <경로> <dispatch> <끊긴 시각>` 과 REQ5 의 명령 한 줄을 낸다 |
+| REQ6 | `orch doctor` 가 `KEPT-LOST <경로> <dispatch> <끊긴 시각>` 과 고칠 명령을 낸다. REQ5 의 명령이고, PR 이 열려 있으면 `orch worker resume` 이다 |
 | REQ7 | `failedKind` 가 `unknown` 이면 `heldDispatch` 가 `lost` 처럼 남긴다 |
 
 `--remove-kept` 는 끊겼거나 끊김인지 몰라서 남긴 것만 넘어선다. 다음은 그대로 막는다.
@@ -30,7 +30,9 @@ worker, dispatch, Orca 같은 말은 [스펙](spec.md#이-문서에서-쓰는-�
 - 다시 띄우는 중이거나 띄우기를 기다리는 워크트리
 - 아직 정리 대상이 아닌 워크트리. PR 이 열려 있는 것이 그렇다
 
-`orch doctor` 는 이 조건을 미리 보지 않는다. 그래서 알린 명령이 위 조건에 막힐 수 있다.
+`orch doctor` 는 이 가운데 열린 PR 과 남김 표시만 미리 본다. PR 이 열려 있으면 REQ5 의 명령을 PR 을 머지하거나 닫은 뒤에 쓰라고 안내에 적고, 남김 표시를 한 워크트리는 알리지 않는다. PR 이 MERGED 인 `process_exited` 도 정리가 지우므로 알리지 않는다.
+
+나머지 조건은 미리 보지 않아, 알린 명령이 거기에 막힐 수 있다. PR 을 조회하지 못하면 PR 이 없는 것처럼 알린다.
 
 ## 끊김을 알아내는 기록 (DECISION4)
 

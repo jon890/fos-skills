@@ -1,4 +1,5 @@
 // 대화 기록 회수는 임시 폴더와 대역으로 본다. 루프 프로세스와 delete_sessions CLI 는 띄우지 않는다.
+import "../../../tests/helpers/session-env.ts"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
