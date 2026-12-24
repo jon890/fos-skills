@@ -194,8 +194,7 @@ function lookAt(repo: string, file: string, snapshots: Map<string, PrSnapshot>):
     return snapshots.get(pr)!
   }
   // 정리는 동기화가 끝난 뒤의 보드를 본다. 이미 반영한 PR 은 묻지 않는다(동기화와 다른 점은 board-activity.ts 머리 주석)
-  const activityOf = (item: Item) =>
-    itemActivity(activity, item, { branch: typeof item.branch === "string" ? item.branch : "", liveBranches: activity.checkedOut, skipPrs: reflectedPrs(item), snapshot })
+  const activityOf = (item: Item) => itemActivity(activity, item, { skipPrs: reflectedPrs(item), snapshot })
   // 다른 저장소의 작업은 PR 번호가 같아도 이 저장소의 것이 아니라서 보지 않는다
   const targets = itemsOfRepo(repo, file, items).filter((item) => item.status !== "done" && !boardWorkerRows(item).some(activity.foreign))
   // 오래 걸리는 PR 조회를 먼저 끝내고 로컬 기록을 읽는다. 그 뒤에 생긴 기록은 쓰기 직전에 다시 본다

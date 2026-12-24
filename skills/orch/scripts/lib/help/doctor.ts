@@ -12,7 +12,7 @@ export const DOCTOR: HelpDoc = {
     ["--run", "미답변 질문과 worker 도 본다. session-resume 이벤트를 낸다"],
     ["--repo", "핸들러와 설정을 볼 저장소(기본 작업 폴더의 주 checkout)"],
     ["--apply", "옛 SSH 소켓 경로를 갱신한다. --dry-run 과 함께 쓰지 않는다"],
-    ["--dry-run", "Codex hook 신뢰를 기록하지 않고 보인다"],
+    ["--dry-run", "Codex hook 신뢰를 기록하지 않고 보인다. 처리한 개선 후보도 옮기지 않는다"],
     ["--skip-version", "설치본 비교를 건너뛴다"],
     ["--skip-questions", "질문 조회를 건너뛴다"],
     ["--skill-dir", "볼 스킬 폴더"],

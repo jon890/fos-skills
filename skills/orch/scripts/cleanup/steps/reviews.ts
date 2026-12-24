@@ -7,7 +7,7 @@
 //       - state 가 MERGED 나 CLOSED 다. OPEN 이면 줄 없이 남긴다
 //       - 그 리뷰 dispatch 가 끝났다. --run 과 상관없이 모든 Run 의 살아 있는 dispatch 지시서(lib/spec/spec.ts 의 allLiveSpecPaths) 가운데
 //         같은 번호의 리뷰 지시서가 없다. 후보가 있을 때만 이 목록을 읽는다. 목록을 읽지 못하면 그 번호를 남긴다(lib/review/review.ts 의 reviewKeepReason)
-//     브랜치는 아래를 모두 채울 때만 `git branch -D` 로 지운다.
+//     브랜치는 아래를 모두 채울 때만 지운다. 확인한 뒤 끝 커밋이 바뀌었으면 남긴다(lib/cleanup/delete-branch.ts).
 //       - 기준 브랜치, `release/*`, 다른 열린 PR 의 base 가 아니다(worktrees.ts 파일 맨 위 설명의 「실행 순서」 의 보호와 같다)
 //       - 그 브랜치 이름(upstream, `branch.<b>.merge`, 로컬 이름)을 head 로 둔 열린 PR 이 없다. 조회가 실패하면 남긴다
 //       - 끝 커밋이 origin/<기준> 이나 PR headRefOid(로컬에 없으면 `refs/pull/<N>/head` 를 받는다)의 조상이다
@@ -20,21 +20,21 @@
 import type { Args, Log } from "./shared.ts"
 import type { StepContext, StepResult, StepState } from "./context.ts"
 import { allLiveSpecPaths, deleteSpecs } from "../../lib/spec/spec.ts"
+import { deleteBranch } from "../../lib/cleanup/delete-branch.ts"
 import { dirname, join } from "node:path"
 import { git, lines, readText, worktrees } from "./shared.ts"
-import { hasCommit, prCandidates, prList, protectedReason } from "./prs.ts"
+import { branchTip, hasCommit, prCandidates, prList, protectedReason } from "./prs.ts"
 import { liveReviewPrs, originBranch, reviewKeepReason, reviewPrOf, reviewPrOfBranch, reviewPrState } from "../../lib/review/review.ts"
 import { readdirSync } from "node:fs"
 import { realPath } from "../../lib/fs.ts"
 
 // 리뷰 브랜치를 남길 이유. 끝 커밋이 기준 브랜치나 PR head 의 조상이면 null 이다(reviews.ts 파일 맨 위 설명의 「리뷰 흔적」)
-function reviewBranchKept(repo: string, branch: string, base: string, n: number, head: string): string | null {
-  const tip = git(repo, "rev-parse", "--verify", "-q", `refs/heads/${branch}`)
-  if (tip.code !== 0) return "끝 커밋을 읽지 못했다"
-  if (git(repo, "merge-base", "--is-ancestor", tip.out, `origin/${base}`).code === 0) return null
+function reviewBranchKept(repo: string, tip: string, base: string, n: number, head: string): string | null {
+  if (!tip) return "끝 커밋을 읽지 못했다"
+  if (git(repo, "merge-base", "--is-ancestor", tip, `origin/${base}`).code === 0) return null
   if (head) {
     if (!hasCommit(repo, head)) git(repo, "fetch", "-q", "origin", `refs/pull/${n}/head`)
-    if (hasCommit(repo, head) && git(repo, "merge-base", "--is-ancestor", tip.out, head).code === 0) return null
+    if (hasCommit(repo, head) && git(repo, "merge-base", "--is-ancestor", tip, head).code === 0) return null
   }
   return "기준 브랜치에도 PR head 에도 없는 커밋이 있다"
 }
@@ -100,14 +100,18 @@ async function sweepReviews(repo: string, args: Args, checkedOut: Set<string>, s
       continue
     }
     for (const branch of branches) {
-      const kept = reviewBranchGuard(repo, branch, args.base) ?? reviewBranchKept(repo, branch, args.base, n, pr.head)
+      // 아래 확인보다 먼저 읽는다. 확인하는 사이에 생긴 커밋이 있으면 deleteBranch 가 브랜치를 남긴다
+      const tip = branchTip(repo, branch)
+      const kept = reviewBranchGuard(repo, branch, args.base) ?? reviewBranchKept(repo, tip, args.base, n, pr.head)
       if (kept) {
         log(`리뷰 브랜치 남김 ${branch}: ${kept}`)
       } else if (!args.apply) {
         log(`리뷰 브랜치를 지울 것 ${branch} (#${n} ${pr.state})`)
       } else {
-        const done = git(repo, "branch", "-D", branch)
-        log(done.code === 0 ? `리뷰 브랜치 삭제 ${branch} (#${n} ${pr.state})` : `리뷰 브랜치 삭제 실패 ${branch}: ${done.err}`)
+        const done = deleteBranch(repo, branch, tip)
+        if (done.kind === "deleted") log(`리뷰 브랜치 삭제 ${branch} (#${n} ${pr.state})`)
+        else if (done.kind === "gone") log(`리뷰 브랜치 이미 없음 ${branch}`)
+        else log(`리뷰 브랜치 ${done.kind === "moved" ? "남김" : "삭제 실패"} ${branch}: ${done.reason}`)
       }
     }
     if (specs.length > 0 && specsDir) {
