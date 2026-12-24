@@ -324,21 +324,19 @@ test("PR 상태를 읽지 못한 회차에 PR 내용이 기준 브랜치에 들�
   assert.equal(readStore(repo).candidates["/repos/notes\0a"].result, null, "PR 결과로 닫을 때까지 기다린다")
 })
 
-test("모든 후보가 종결되면 받은 요청에 후보별 결과와 머지한 PR 을 한 번만 답한다", async () => {
-  const base = fake.commit({})
-  fake.remote.main = base
-  const candidates = [cand("a", "Codex 리뷰 설정"), cand("b", "Codex 리뷰 설정", "Codex 리뷰 서버는 10.1.2.3 에 있다"), cand("c", "배포 알림 설정")]
-  const file = join(repo, ".orch/state/requests/R7.json")
+// 받은 요청 기록 파일
+function saveRequest(number: number, p: Payload): void {
+  const file = join(repo, `.orch/state/requests/R${number}.json`)
   mkdirSync(join(file, ".."), { recursive: true })
   const at = "2026-12-16T00:00:00Z"
   writeFileSync(
     file,
     JSON.stringify({
-      id: "R7",
-      number: 7,
+      id: `R${number}`,
+      number,
       repo,
       title: "지식 묶음",
-      body: payloadBody(payload(candidates)),
+      body: payloadBody(p),
       state: "accepted",
       reason: null,
       from: { repo: "/repos/notes", run: "run_s", terminal: null },
@@ -346,13 +344,21 @@ test("모든 후보가 종결되면 받은 요청에 후보별 결과와 머지�
       created_at: at,
       updated_at: at,
       ack_notice_at: null,
-      board: { to: "r7", from: null, pending: [] },
+      board: { to: `r${number}`, from: null, pending: [] },
       history: [{ at, state: "accepted", reason: null, run: "run_main" }],
-      delivery_id: "knowledge-public-2026-12-16-1",
+      delivery_id: p.deliveryId,
       delivery_state: "delivered",
       response_version: 2,
     }),
   )
+}
+
+test("모든 후보가 종결되면 받은 요청에 후보별 결과와 머지한 PR 을 한 번만 답한다", async () => {
+  const base = fake.commit({})
+  fake.remote.main = base
+  const candidates = [cand("a", "Codex 리뷰 설정"), cand("b", "Codex 리뷰 설정", "Codex 리뷰 서버는 10.1.2.3 에 있다"), cand("c", "배포 알림 설정")]
+  const at = "2026-12-16T00:00:00Z"
+  saveRequest(7, payload(candidates))
   const sent: string[][] = []
   const saved = process.env.ORCA
   process.env.ORCA = join(sandbox, "orca")
@@ -382,4 +388,199 @@ test("모든 후보가 종결되면 받은 요청에 후보별 결과와 머지�
   assert.deepEqual(record.result?.merged_prs, [`https://github.com/jon890/fos-skills/pull/1`])
   assert.match(record.result?.summary ?? "", /^a\t넘김\thttps:\/\/github.com\/jon890\/fos-skills\/pull\/1\nb\t뺌\t공개 검사: [^\n]*사내 주소[^\n]*\nc\t넘김\t/)
   assert.equal(sent.length, 1, "보낸 쪽에 답 알림을 한 번 보낸다")
+})
+
+// 보낸 쪽 알림을 받는 가짜 orca 를 더해 body 를 부른다
+async function withOrca(body: () => Promise<void>): Promise<void> {
+  const saved = process.env.ORCA
+  process.env.ORCA = join(sandbox, "orca")
+  const answer = { code: 0, stdout: `${JSON.stringify({ ok: true, result: { message: { id: "m" }, runs: [{ id: "run_s" }] } })}\n`, stderr: "", timedOut: false }
+  try {
+    await withRun((argv, opts) => (argv[0] === process.env.ORCA ? answer : fake.runner(argv, opts)), body)
+  } finally {
+    if (saved === undefined) delete process.env.ORCA
+    else process.env.ORCA = saved
+  }
+}
+const AT = "2026-12-16T00:00:00Z"
+const merge = (pr: number | null, oid: string | null) => Object.assign(gh.state.prs[String(pr)], { state: "MERGED", mergeCommit: oid && { oid } })
+const published = (key: string) => readStore(repo).bundles[key].publish!
+const later = (candidates: PayloadCandidate[], bundle: string): Payload => ({ ...payload(candidates), bundle, deliveryId: `knowledge-public-${bundle}-2` })
+
+test("같은 후보를 다른 묶음으로 다시 보낸 요청은 머지 증거 없이 후보 결과로 닫는다", () =>
+  withOrca(async () => {
+    const base = fake.commit({})
+    fake.remote.main = base
+    const same = [cand("a", "Codex 리뷰 설정")]
+    const again = later(same, "2026-12-17")
+    saveRequest(7, payload(same))
+    saveRequest(8, again)
+    const key = await approved(same, base)
+    publishOne(place(), key)
+    updateStore(repo, (s) => registerRequest(s, { number: 8, payload: again, excluded: {} }))
+    merge(published(key).pr, "f".repeat(40))
+    collectPr(place(), key)
+    assert.deepEqual(replyAll(repo, "run_main", AT).lines, ["KNOWLEDGE-PUBLIC-REPLY R7 1", "KNOWLEDGE-PUBLIC-REPLY R8 1"])
+    assert.deepEqual(readRequestStrict(repo, 7)!.result?.merged_prs, ["https://github.com/jon890/fos-skills/pull/1"])
+    assert.deepEqual(readRequestStrict(repo, 8)!.result?.merged_prs, [])
+    assert.match(readRequestStrict(repo, 8)!.result?.summary ?? "", /pull\/1/)
+  }))
+
+test("머지 커밋을 아직 읽지 못하면 후보를 닫지 않고 다음 회차에 머지 증거와 함께 닫는다", () =>
+  withOrca(async () => {
+    const base = fake.commit({})
+    fake.remote.main = base
+    const candidates = [cand("a", "Codex 리뷰 설정")]
+    saveRequest(7, payload(candidates))
+    const key = await approved(candidates, base)
+    publishOne(place(), key)
+    merge(published(key).pr, null)
+    assert.match(collectPr(place(), key).lines.join("\n"), /대기: /)
+    assert.equal(readStore(repo).candidates["/repos/notes\0a"].result, null)
+    merge(published(key).pr, "f".repeat(40))
+    collectPr(place(), key)
+    assert.deepEqual(replyAll(repo, "run_main", AT).lines, ["KNOWLEDGE-PUBLIC-REPLY R7 1"])
+    assert.equal(readRequestStrict(repo, 7)!.result?.merged_prs.length, 1)
+  }))
+
+test("한 묶음의 두 요청이 다른 PR 로 머지되면 요청마다 자기 후보의 PR 만 머지 증거로 남긴다", () =>
+  withOrca(async () => {
+    const base = fake.commit({})
+    fake.remote.main = base
+    const candidates = [cand("a", "Codex 리뷰 설정")]
+    const more = later([cand("x", "Claude 리뷰 설정")], "2026-12-16")
+    saveRequest(7, payload(candidates))
+    saveRequest(8, more)
+    const key = await approved(candidates, base)
+    publishOne(place(), key)
+    updateStore(repo, (s) => registerRequest(s, { number: 8, payload: more, excluded: {} }))
+    merge(published(key).pr, "e".repeat(40))
+    collectPr(place(), key)
+    await approved([], base)
+    publishOne(place(), key)
+    merge(published(key).pr, "f".repeat(40))
+    collectPr(place(), key)
+    assert.deepEqual(replyAll(repo, "run_main", AT).lines, ["KNOWLEDGE-PUBLIC-REPLY R7 1", "KNOWLEDGE-PUBLIC-REPLY R8 1"])
+    assert.deepEqual(readRequestStrict(repo, 8)!.result?.merged_prs, ["https://github.com/jon890/fos-skills/pull/2"])
+  }))
+
+// 다른 곳(GitHub 의 Update branch 같은 것)이 PR 브랜치를 앞으로 옮긴다
+function moveBranch(branch: string, base: string): string {
+  const head = fake.remote[branch]
+  return (fake.remote[branch] = fake.commit(fake.commits.get(head)!.tree, [head, base], "Merge branch main"))
+}
+
+test("커밋을 만든 뒤 원격 PR 브랜치가 앞으로 가면 그 head 위에 커밋을 다시 만든다", async () => {
+  const base = fake.commit({})
+  fake.remote.main = base
+  const key = await approved([cand("a", "Codex 리뷰 설정")], base)
+  publishOne(place(), key)
+  updateStore(repo, (s) => registerRequest(s, { number: 8, payload: later([cand("x", "Claude 리뷰 설정")], "2026-12-16"), excluded: {} }))
+  await approved([], base)
+  fake.fail.add("push")
+  assert.match(publishOne(place(), key).lines.join("\n"), /push 실패/)
+  fake.fail.delete("push")
+  const moved = moveBranch(published(key).branch, base)
+  publishOne(place(), key)
+  const pub = published(key)
+  assert.equal(pub.state, "open")
+  assert.deepEqual(fake.commits.get(pub.commit!)!.parents, [moved, base])
+  assert.equal(fake.remote[pub.branch], pub.commit)
+})
+
+test("원격 PR 브랜치의 head 가 로컬에 없으면 받은 뒤 커밋을 만든다", async () => {
+  const base = fake.commit({})
+  fake.remote.main = base
+  const key = await approved([cand("a", "Codex 리뷰 설정")], base)
+  publishOne(place(), key)
+  const moved = moveBranch(published(key).branch, base)
+  updateStore(repo, (s) => registerRequest(s, { number: 8, payload: later([cand("x", "Claude 리뷰 설정")], "2026-12-16"), excluded: {} }))
+  await approved([], base)
+  // 로컬에 없는 커밋은 fetch 하기 전까지 부모로 쓰지 못한다
+  let local = false
+  const fetches: string[] = []
+  const runner = (argv: string[], opts: RunOptions) => {
+    const args = argv.slice(3)
+    if (args[0] === "fetch") {
+      local = true
+      fetches.push(args.at(-1)!)
+    }
+    if (!local && ["cat-file", "commit-tree"].includes(args[0]) && args.some((x) => x.startsWith(moved)))
+      return { code: 128, stdout: "", stderr: `fatal: ${moved} is not a valid object`, timedOut: false }
+    return fake.runner(argv, opts)
+  }
+  withRun(runner, () => publishOne(place(), key))
+  assert.deepEqual(fetches, [`refs/heads/${published(key).branch}`])
+  assert.equal(published(key).state, "open")
+  assert.deepEqual(fake.commits.get(published(key).commit!)!.parents, [moved, base])
+})
+
+// 열린 PR 의 새 버전을 승인했지만 승인을 쓰지 못해 예정 게시로 남은 묶음
+async function reservedRenewal(base: string): Promise<string> {
+  const key = await approved([cand("a", "Codex 리뷰 설정")], base)
+  publishOne(place(), key)
+  updateStore(repo, (s) => registerRequest(s, { number: 8, payload: later([cand("x", "Claude 리뷰 설정")], "2026-12-16"), excluded: {} }))
+  await reserve(key, base)
+  return key
+}
+// 원고를 만들고 승인을 받지만 승인을 쓰지는 못한다
+async function reserve(key: string, base: string): Promise<void> {
+  draftAll(ctx(), { ok: true, commit: base, branch: "main", files: [] }, [])
+  confirmDraft(repo, shortId(key), { by: "원고 확인 담당", note: "공식 문서를 확인했다" }, AT)
+  const ports = { ...approvingPorts(), consume: async () => ({ ok: false as const, reason: "신호를 읽지 못했다" }) }
+  await cardAll(ctx(), ports, [])
+  assert.equal((await approveOne(ctx(), ports, key)).action, "wait")
+  assert.deepEqual([published(key).state, published(key).pr], ["reserved", 1])
+}
+
+test("열린 PR 이 있는 예정 게시에서 후보를 빼지 않아 PR 을 놓치지 않는다", async () => {
+  const base = fake.commit({})
+  fake.remote.main = base
+  const key = await reservedRenewal(base)
+  assert.deepEqual(confirmDraft(repo, shortId(key), { exclude: "a", reason: "사용자가 뺐다" }, ""), { ok: false, reason: "이미 게시를 시작한 묶음이다. 열린 PR 에서 고친다" })
+  assert.equal(published(key).pr, 1)
+})
+
+test("열린 PR 이 있는 예정 게시의 원고를 고치면 같은 PR 을 두고 새 승인 뒤 그 PR 을 갱신한다", async () => {
+  const base = fake.commit({})
+  fake.remote.main = base
+  const key = await reservedRenewal(base)
+  const file = readStore(repo).bundles[key].draft!.files[0]
+  const edited = file.text.replace("Settings 다", "Settings 안이다")
+  const edit = () => {
+    const pushes = fake.pushes.length
+    assert.equal(confirmDraft(repo, shortId(key), { edit: file.path, text: edited }, "").ok, true)
+    publishOne(place(), key)
+    assert.equal(fake.pushes.length, pushes, "새 승인 전에는 올리지 않는다")
+    assert.deepEqual([published(key).pr, published(key).candidates], [1, ["a"]])
+  }
+  edit()
+  // 같은 본문으로 다시 고쳐 원고 해시가 같아져도, 예정만 하고 올리지 않은 버전을 올린 것으로 보지 않는다
+  await reserve(key, base)
+  edit()
+  await approved([], base)
+  publishOne(place(), key)
+  const pub = published(key)
+  assert.deepEqual([pub.state, pub.pr], ["open", 1])
+  assert.equal(fake.commits.get(fake.remote[pub.branch])!.tree[file.path].text, edited)
+  assert.equal(Object.keys(gh.state.prs).length, 1)
+})
+
+test("PR 생성 응답을 잃은 사이 그 PR 이 머지되면 이어서 후보를 닫는다", async () => {
+  const base = fake.commit({})
+  fake.remote.main = base
+  const key = await approved([cand("a", "Codex 리뷰 설정")], base)
+  gh.failNext("pulls.create", { kind: "timeout" })
+  publishOne(place(), key)
+  const pub = published(key)
+  assert.equal(pub.state, "pushed")
+  const text = readStore(repo).bundles[key].draft!.files[0].text
+  gh.state.prs["5"] = { state: "MERGED", headRefName: pub.branch, url: "https://github.com/jon890/fos-skills/pull/5", createdAt: AT, mergeCommit: { oid: pub.commit! } }
+  // 머지된 내용이 기준 브랜치에 있어 원고가 달라졌다
+  const path = docPath("codex-리뷰-설정")
+  draftAll(ctx(), { ok: true, commit: pub.commit!, branch: "main", files: [{ path, key: "codex-리뷰-설정", text, doc: parseDoc(text), verified: parseDoc(text)?.verified ?? null }] }, [])
+  publishOne(place(), key)
+  collectPr(place(), key)
+  assert.deepEqual(readStore(repo).candidates["/repos/notes\0a"].result, { status: "merged", note: "https://github.com/jon890/fos-skills/pull/5" })
+  assert.equal(gh.calls.filter((c) => c.method === "pulls.create").length, 1)
 })

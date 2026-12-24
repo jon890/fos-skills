@@ -18,7 +18,19 @@ import { github } from "../github/port.ts"
 import type { RepoRef } from "../github/port.ts"
 import { mainCheckout } from "../git.ts"
 import { run } from "../proc.ts"
-import { changedCandidates, closeCandidate, openCandidates, type Draft, type Publish, readStore, requestResults, requestSettled, type StoredBundle, updateStore } from "./knowledge-public-store.ts"
+import {
+  candidateKey,
+  changedCandidates,
+  closeCandidate,
+  openCandidates,
+  type Draft,
+  type Publish,
+  readStore,
+  requestResults,
+  requestSettled,
+  type StoredBundle,
+  updateStore,
+} from "./knowledge-public-store.ts"
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 200)
 
@@ -94,6 +106,13 @@ export function inspectPush(repo: string, input: { commit: string; base: string;
   return null
 }
 
+// 원격 브랜치 head 를 부모로 쓸 수 있게 받는다. 다른 곳이 PR 브랜치를 옮겼으면 그 커밋이 로컬에 없다
+function fetchHead(repo: string, branch: string, head: string): string | null {
+  if (git(repo, ["cat-file", "-e", `${head}^{commit}`]).code === 0) return null
+  const got = git(repo, ["fetch", "-q", "--no-tags", "origin", `refs/heads/${branch}`])
+  return got.code === 0 ? null : oneLine(got.stderr) || `종료 코드 ${got.code}`
+}
+
 function remoteBranchHead(repo: string, branch: string): string | null | { error: string } {
   const done = git(repo, ["ls-remote", "origin", `refs/heads/${branch}`])
   if (done.code !== 0) return { error: oneLine(done.stderr) || `종료 코드 ${done.code}` }
@@ -116,6 +135,15 @@ function savePublish(repo: string, key: string, rev: number, change: (p: Publish
 
 export type PublishStep = { lines: string[] }
 
+// 예정 브랜치에 이미 있는 PR. 열린 것이 앞서고, 없으면 가장 나중에 만든 것이다. 응답을 잃은 사이 머지되거나 닫혔을 수 있다
+function branchPr(place: PublishPlace, branch: string): { number: number; url: string } | null | { error: true } {
+  const found = github().pulls.byHeads(place.ref, [branch], { cwd: place.repo })
+  if (!found.ok) return { error: true }
+  const rows = found.value.get(branch) ?? []
+  const row = rows.find((r) => String(r.state).toUpperCase() === "OPEN") ?? rows[0]
+  return row ? { number: row.number, url: typeof row.url === "string" ? row.url : `https://${place.ref.host}/${place.ref.slug}/pull/${row.number}` } : null
+}
+
 // 승인된 묶음 하나를 게시하거나 이어서 게시한다. 잘 모르면 기다린다
 export function publishOne(place: PublishPlace, key: string): PublishStep {
   const lines: string[] = []
@@ -123,8 +151,14 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
   const bundle = store.bundles[key]
   const pub = bundle?.publish
   const draft = bundle?.draft
-  if (!bundle || !pub || !draft || pub.hash !== draft.hash) return { lines }
+  if (!bundle || !pub || !draft) return { lines }
   const tag = `KNOWLEDGE-PUBLIC ${pub.branch}`
+  if (pub.hash !== draft.hash || draft.hash === "") {
+    // push 뒤 PR 응답을 잃은 채 원고가 바뀌었다. 이미 연 PR 이 있으면 이어서 그 결과를 회수한다
+    const known = pub.state === "pushed" && pub.pr === null ? branchPr(place, pub.branch) : null
+    if (known && !("error" in known) && savePublish(place.repo, key, bundle.rev, (p) => Object.assign(p, { pr: known.number, url: known.url, state: "open" }))) lines.push(`${tag} PR ${known.url}`)
+    return { lines }
+  }
   // 0. 머지 큐가 기준 브랜치 합치기를 청했고 내용이 승인한 그대로면 새 승인 없이 합치기 커밋을 만든다
   if (pub.state === "open" && pub.wantBase && pub.baseCommit !== draft.baseCommit) {
     if (!savePublish(place.repo, key, bundle.rev, (p) => Object.assign(p, { state: "ready", commit: null, baseCommit: draft.baseCommit, wantBase: false }))) return { lines }
@@ -136,6 +170,11 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
     const remote = remoteBranchHead(place.repo, pub.branch)
     if (typeof remote === "object" && remote !== null) {
       lines.push(`${tag} 대기: 원격 브랜치를 조회하지 못했다(${remote.error})`)
+      return { lines }
+    }
+    const unread = typeof remote === "string" ? fetchHead(place.repo, pub.branch, remote) : null
+    if (unread !== null) {
+      lines.push(`${tag} 대기: 원격 브랜치를 받지 못했다(${unread})`)
       return { lines }
     }
     const parents = typeof remote === "string" ? [remote, draft.baseCommit] : [draft.baseCommit]
@@ -167,6 +206,15 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
         return { lines }
       }
     }
+    // 커밋을 만든 뒤 다른 곳이 PR 브랜치를 옮겼으면 이 커밋은 강제 push 없이 올릴 수 없다. 새 head 위에 다시 만든다
+    if (typeof remote === "string" && remote !== pub.commit) {
+      const ahead = git(place.repo, ["rev-list", remote, "--not", pub.commit])
+      if (ahead.code !== 0 || ahead.stdout.trim()) {
+        if (!savePublish(place.repo, key, bundle.rev, (p) => (p.commit = null))) return { lines }
+        lines.push(`${tag} 원격 브랜치 ${remote.slice(0, 12)} 위에 커밋을 다시 만든다`)
+        return { lines: [...lines, ...publishOne(place, key).lines] }
+      }
+    }
     if (remote !== pub.commit) {
       const pushed = git(place.repo, ["push", "origin", `${pub.commit}:refs/heads/${pub.branch}`])
       if (pushed.code !== 0) {
@@ -192,15 +240,14 @@ export function publishOne(place: PublishPlace, key: string): PublishStep {
     let number = pub.pr
     let url = pub.url
     if (number === null) {
-      const found = github().pulls.byHeads(place.ref, [pub.branch], { cwd: place.repo })
-      if (!found.ok) {
+      const found = branchPr(place, pub.branch)
+      if (found && "error" in found) {
         lines.push(`${tag} 대기: 브랜치의 PR 을 조회하지 못했다`)
         return { lines }
       }
-      const open = (found.value.get(pub.branch) ?? []).find((row) => String(row.state).toUpperCase() === "OPEN")
-      if (open) {
-        number = open.number
-        url = typeof open.url === "string" ? open.url : `https://${place.ref.host}/${place.ref.slug}/pull/${open.number}`
+      if (found) {
+        number = found.number
+        url = found.url
       } else {
         const made = github().pulls.create(place.ref, { head: pub.branch, base: place.base, title: draft.title, body: draft.body }, { cwd: place.repo })
         if (!made.ok) {
@@ -248,8 +295,19 @@ export function collectPr(place: PublishPlace, key: string): PublishStep {
   if (state === "OPEN") return { lines: [] }
   const merge = (got.value.mergeCommit as { oid?: unknown } | null | undefined)?.oid
   const url = pub.url ?? String(got.value.url ?? "")
+  // 머지 커밋을 읽어야 요청에 머지 증거를 남긴다. 증거 없이 후보를 닫으면 회신이 검증을 통과하지 못한다
+  if (state === "MERGED" && typeof merge !== "string") return { lines: [`KNOWLEDGE-PUBLIC ${pub.branch} 대기: 머지 커밋을 읽지 못했다`] }
   // 게시한 버전의 후보만 닫는다. 지금 원고는 승인 전의 다음 버전일 수 있다
   const changed = new Set(pub.candidates ?? changedCandidates(bundle.draft ?? { topics: [] }))
+  // 증거를 먼저 남긴다. 후보를 닫은 뒤 끊기면 다시 남길 회차가 없다. 이 PR 이 바꾼 후보가 든 요청에만 남긴다
+  if (state === "MERGED" && typeof merge === "string") {
+    const mine = new Set([...changed].map((id) => candidateKey(bundle.source, id)))
+    for (const n of bundle.requests) {
+      if (!store.requests[String(n)]?.candidates.some((ck) => mine.has(ck))) continue
+      const record = readRequest(place.repo, n)
+      if (record) recordRequestPr(record, { url, merge_commit: merge, deployment: "not_required", deploy_commit: null })
+    }
+  }
   const done = updateStore(place.repo, (s) => {
     const b = s.bundles[key]
     if (!b?.publish || b.publish.pr !== pub.pr) return false
@@ -266,12 +324,6 @@ export function collectPr(place: PublishPlace, key: string): PublishStep {
     return true
   })
   if (!done) return { lines: [] }
-  if (state === "MERGED" && typeof merge === "string") {
-    for (const n of bundle.requests) {
-      const record = readRequest(place.repo, n)
-      if (record) recordRequestPr(record, { url, merge_commit: merge, deployment: "not_required", deploy_commit: null })
-    }
-  }
   // 머지돼 바뀐 기준 브랜치로 같은 주제를 기다리던 묶음이 다시 대조한다
   if (state === "MERGED") {
     updateStore(place.repo, (s) => {
@@ -291,7 +343,9 @@ export function replyAll(repo: string, main: string, now: string): PublishStep {
     if (!record) continue
     const results = requestResults(store, request.number)
     const summary = [...results].map(([id, r]: [string, CandidateResult]) => replyLine(id, r)).join("\n")
-    const merged = [...new Set([...results.values()].filter((r) => r.status === "merged").map((r) => r.note))]
+    // 다른 묶음이 머지한 후보를 참조한 요청에는 증거가 없다. 그 링크는 요약 줄에만 남긴다
+    const evidence = new Set((record.pr_evidence ?? []).map((pr) => pr.url))
+    const merged = [...new Set([...results.values()].filter((r) => r.status === "merged" && evidence.has(r.note)).map((r) => r.note))]
     const done = answerRequest(repo, request.number, "done", "공개 지식 후보마다 결과가 정해졌다", main, now, {
       scopeVersion: record.scope_version ?? 1,
       result: { merged_prs: merged, deployment: "not_required", summary },
