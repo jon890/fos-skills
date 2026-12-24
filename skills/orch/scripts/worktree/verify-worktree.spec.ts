@@ -282,6 +282,38 @@ describe("orch worktree verify-remove", () => {
     assert.ok(existsSync(inner))
   })
 
+  // 멈춘 동안 git status 는 깨끗할 수 있다. 커밋 안 된 변경은 워크트리의 git 폴더에 있는 이 파일들만 가리킨다
+  for (const [work, state] of [
+    ["rebase", "rebase-merge/autostash"],
+    ["git am", "rebase-apply/applying"],
+    ["merge", "MERGE_AUTOSTASH"],
+  ]) {
+    test(`멈춘 ${work} 가 있으면 담아 둔 변경을 잃지 않게 거부한다`, async () => {
+      assert.equal((await verify("add", "--name", "stopped", "--sha", "HEAD")).code, 0)
+      const path = join(repo, "worktrees", "repo", "verify-stopped")
+      const file = join(git.run(["rev-parse", "--absolute-git-dir"], path), state)
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, `${git.head()}\n`)
+      const refused = await verify("remove", "--name", "stopped")
+      assert.equal(refused.code, 1)
+      assert.match(refused.stdout, /^VERIFY-WORKTREE-MOVED /m)
+      assert.match(refused.stderr, new RegExp(`진행 중인 ${work}`))
+      assert.ok(existsSync(path))
+      assert.ok(readVerifyRecord(repo, "stopped"))
+    })
+  }
+
+  test("안쪽 워크트리의 폴더가 이미 없으면 그 등록만으로 거부하지 않는다", async () => {
+    assert.equal((await verify("add", "--name", "outer", "--sha", "HEAD")).code, 0)
+    const path = join(repo, "worktrees", "repo", "verify-outer")
+    const inner = join(path, "inner")
+    git.addWorktree(inner, git.head())
+    rmSync(inner, { recursive: true })
+    const r = await verify("remove", "--name", "outer")
+    assert.equal(r.code, 0, r.stderr)
+    assert.ok(!existsSync(path))
+  })
+
   test("verify-add 기록이 없는 verify- 워크트리는 worker 것일 수 있어 1 로 거부하고 남긴다", async () => {
     const path = join(repo, "worktrees", "repo", "verify-live")
     git.addWorktree(path, git.head())
