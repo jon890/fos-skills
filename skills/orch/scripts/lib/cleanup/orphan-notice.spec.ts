@@ -12,7 +12,8 @@ import { loopFile, registerRun } from "../coordinator/loop.ts"
 import { saveText } from "../fs.ts"
 import { recordLaunch } from "../launch/launched.ts"
 import { sendOtherRepoNotice } from "./orphan-notice.ts"
-import { GRACE_MS, loadEntries, saveEntries, type Entries } from "./orphan-record.ts"
+import { GRACE_MS, loadEntries, saveEntries } from "./orphan-record.ts"
+import type { Entries } from "./orphans.schema.ts"
 
 let orca: OrcaRuns
 let table: ProcessTable

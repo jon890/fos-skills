@@ -125,7 +125,7 @@ Orca 조회에 실패하면 보내지 않고 `notified_at` 도 적지 않아 다
 
 | 파일(폴더) | 담는 것 |
 | --- | --- |
-| `orphans.json`(`notices`) | 대상마다 `first_seen`, 마지막 확인 시각, 지문, 판정과 이유, `notified_at`, `would_delete_at` |
+| `orphans.json`(`notices`) | 대상마다의 판정과 시각. 형식은 `skills/orch/scripts/lib/cleanup/orphans.schema.ts` 가 정의한다 |
 | `orphans.lock`(`notices`) | 루프와 수동 정리가 동시에 판정하지 않게 하는 잠금. 잡지 못하면 단계를 건너뛴다 |
 | `orphan-history.jsonl`(`records`) | 지운 것(경로, 브랜치, 끝 커밋 전체 해시, 이유, 버린 무시 파일 이름)과, 지울 예정이었다가 주인이 생기거나 바뀐 것 |
 | `orphan-removed.json`(`notices`) | 지웠지만 아직 메인에게 알리지 못한 것. 보내면 지운다 |

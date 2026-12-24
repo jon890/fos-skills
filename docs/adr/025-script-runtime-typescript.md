@@ -4,7 +4,7 @@
 - **영역**: `repo`
 - **decision-type**: `architecture`
 - **areas**: `quality, operations`
-- **현재 규칙의 원본**: [저장소 실행 규칙](../code-architecture.md#저장소-실행-규칙), [`scripts/repo-checks/runtime-policy.json`](../../scripts/repo-checks/runtime-policy.json), 이행 순서는 [node-runtime 스펙](../features/repo/node-runtime/spec.md)
+- **현재 규칙의 원본**: [저장소 실행 규칙](../code-architecture.md#저장소-실행-규칙), [스크립트를 쓸 때](../contributing.md#스크립트를-쓸-때), [`scripts/repo-checks/runtime-policy.json`](../../scripts/repo-checks/runtime-policy.json), 이행 순서는 [node-runtime 스펙](../features/repo/node-runtime/spec.md)
 - **결정**: 저장소의 스크립트, 검사기, git 훅, 테스트는 TypeScript 로 쓰고 Node 24 의 타입 제거로 바로 실행한다. Python 과 셸 파일을 두지 않는다.
   JS 는 타입 제거가 미치지 않는 진입에만 쓴다. 확장자 없는 git 훅과 실행기, 옛 이름 진입, 이미 있는 work-board hooks 모듈이 여기 해당한다.
   스킬과 도구는 자기 폴더와 Node 내장 모듈만 import 한다. 사용자 결정 2026-11-04, 2026-11-05.

@@ -29,7 +29,7 @@
 - 팀 저장소로 내보내는 스킬(`scripts/team-export/export-to-team.ts` 의 `SHARED_SKILLS`)과 `machine-cleanup` 의 `.ts` 는 자기 폴더와 Node 내장 모듈만 import 한다.
 - 그 밖의 플러그인 스킬은 `modules/` 를 바로 import 하고 `scripts/kit/` 복사본을 두지 않는다. 다른 스킬의 파일은 여전히 import 하지 않는다.
 - 두 규칙은 `scripts/team-export/exported-imports.spec.ts` 가 본다.
-- 다른 스킬의 명령이 필요하면 지금처럼 자식 프로세스로 부르고, 경로는 지금의 탐색 순서(환경 변수, 형제 디렉터리, 개인 링크)를 그대로 옮긴다. 예: `content-preview` 가 `korean-check` 를 찾는 순서([code-architecture.md](../../../code-architecture.md) 「스킬 사이의 경로 참조」).
+- 다른 스킬의 명령이 필요하면 지금처럼 자식 프로세스로 부르고, 경로는 지금의 탐색 순서(환경 변수, 형제 디렉터리, 개인 링크)를 그대로 옮긴다. 예: `content-preview` 가 `korean-check` 를 찾는 순서(`export-only-skills/content-preview/scripts/style-check.ts` 의 머리 주석).
 - `scripts/` 와 `githooks/` 는 저장소 관리 영역이라 `scripts/` 와 `modules/` 아래를 import 해도 된다. 팀으로 나가지 않는다.
 - 저장소 안의 공용 코드는 `modules/` 한 곳에 둔다. 실행용은 `modules/kit/`, 테스트용은 `modules/testkit/` 이다(DECISION2, DECISION3).
 

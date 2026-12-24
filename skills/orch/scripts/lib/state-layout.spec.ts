@@ -260,10 +260,17 @@ const HAND_OVER = new Set<string>([
   "skills/orch/scripts/lib/distribution/relay-records.ts",
 ])
 
+// 형식 정의(*.schema.ts)의 STORED.path 는 문서의 목차에만 쓰는 글이다. 이 값으로 파일을 여는 코드는 scripts/repo-checks/stored-schemas.spec.ts 가 막는다
+const STORED_PATH = /^\s*path: "store\/[^"]*",$/
+
 function pathIssues(name: string, source: string): string[] {
   if (name in NOT_STATE) return []
   const found: string[] = []
+  let inStored = false
   for (const [index, line] of source.split("\n").entries()) {
+    if (name.endsWith(".schema.ts") && line === "export const STORED = {") inStored = true
+    else if (line === "}") inStored = false
+    if (inStored && STORED_PATH.test(line)) continue
     // 줄 전체가 주석이면 사람이 읽는 설명이다
     if (/^\s*(?:\/\/|\*|\/\*)/.test(line)) continue
     const broken = PATH_RULES.find(([rule]) => rule.test(line))
@@ -301,5 +308,19 @@ test("경로 검사는 직접 만든 경로, 인자로 받은 상태 폴더, 표
   }
   for (const line of ['readState(repo, (state) => readFileSync(state.at("loop.json"), "utf8"))', '["state", "head", "json"]', 'field(row, "state")', "// 기록은 state/loop.json 에 둔다"]) {
     assert.deepEqual(pathIssues("skills/orch/scripts/x.ts", line), [], line)
+  }
+})
+
+test("형식 정의의 STORED.path 만 경로 검사에서 빼고, 같은 파일의 다른 줄과 다른 파일은 그대로 잡는다", () => {
+  const schema = (inside: string, after = "") => ["export const STORED = {", inside, '  summary: "적는다.",', "}", after].join("\n")
+  const path = '  path: "store/notices/a.json",'
+  assert.deepEqual(pathIssues("skills/orch/scripts/a.schema.ts", schema(path)), [])
+  for (const [name, source] of [
+    ["skills/orch/scripts/a.ts", schema(path)],
+    ["skills/orch/scripts/a.schema.ts", schema(path, "const file = `${root}/store/notices/a.json`")],
+    ["skills/orch/scripts/a.schema.ts", schema(path, `const other = {\n${path}\n}`)],
+    ["skills/orch/scripts/a.schema.ts", schema('  path: join(root, "store", "a.json"),')],
+  ]) {
+    assert.equal(pathIssues(name, source).length, 1, `${name}\n${source}`)
   }
 })

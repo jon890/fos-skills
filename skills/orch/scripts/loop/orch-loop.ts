@@ -108,6 +108,7 @@
 //     4-2. 클라우드 PR 찾기. steps/cloud-prs.ts. 첫 CI 결과를 클라우드 알림에 맡기게 CI 감시 앞에 둔다
 //     5. CI 감시. steps/ci.ts
 //     5-0. 클라우드 작업 알림. steps/cloud-notices.ts. 시작, 첫 CI 결과, 기한 지남을 알린다. 열린 PR 을 읽지 못한 틱은 시작만 알린다
+//     5-0a. 담당 저장소의 클라우드 작업 추적. steps/cloud-covered.ts. 저장소마다 자기 PR 목록과 CI 판정을 따로 읽는다. 클라우드 작업이 없는 저장소에서는 GitHub 를 부르지 않는다
 //     5-1. 머지 알림. steps/merged.ts
 //     5-3. 믿는 봇의 리뷰 요청. steps/review-request.ts
 //     5-4. 이어 띄운 worker 의 같은 세션 확인. steps/resume-twins.ts. 닫은 worker 를 멈춤으로 알리지 않게 멈춤 확인 앞에 둔다
@@ -196,6 +197,7 @@ import { runBotPrs } from "./steps/bot-prs.ts"
 import { watchExternalPrs } from "./steps/external-prs.ts"
 import { syncBoard } from "./steps/board.ts"
 import { checkCi } from "./steps/ci.ts"
+import { trackCoveredClouds } from "./steps/cloud-covered.ts"
 import { notifyClouds } from "./steps/cloud-notices.ts"
 import { findCloudPrs } from "./steps/cloud-prs.ts"
 import { sweepRuns } from "./steps/cleanup.ts"
@@ -327,6 +329,7 @@ async function tick(config: Context, n: number, kind: TickKind, parent: ParentGu
         collect(state, await step("findCloudPrs", () => findCloudPrs(ctx, state)))
         collect(state, await step("checkCi", () => checkCi(ctx, state)))
         collect(state, await step("notifyClouds", () => notifyClouds(ctx, state)))
+        collect(state, await step("trackCoveredClouds", () => trackCoveredClouds(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("notifyMerged", () => notifyMerged(ctx, state)))
         if (!ghTickOffline()) collect(state, await step("requestMissingBotReviews", () => requestMissingBotReviews(ctx, state)))
         collect(state, await step("settleResumeTwins", () => settleResumeTwins(ctx, state)))

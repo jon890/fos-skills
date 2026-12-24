@@ -11,8 +11,9 @@ import { sendNotice } from "../coordinator/run-notice.ts"
 import { realPath } from "../fs.ts"
 import { allLaunches, type Launch } from "../launch/launched.ts"
 import { shQuote } from "../py.ts"
-import { GRACE_MS, loadEntries, saveEntries, withOrphanLock, type Entries, type Entry } from "./orphan-record.ts"
+import { GRACE_MS, loadEntries, saveEntries, withOrphanLock } from "./orphan-record.ts"
 import { loopPresent } from "./orphan-repos.ts"
+import type { Entries, Entry } from "./orphans.schema.ts"
 
 // 알림 하나에 이름을 적는 무시 파일 수
 const NAMES_SHOWN = 10
