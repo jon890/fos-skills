@@ -8,7 +8,7 @@
 // 결과:
 //     none      같은 세션을 도는 다른 터미널이 없다
 //     found     있다. 세션과 워크트리가 모두 같은 터미널만 담는다
-//     unknown   확인하지 못했다. 조회 실패, 워크트리가 다른 터미널, 터미널을 모르는 프로세스, 아직 프로세스가 보이지 않는 후속 dispatch 다. terminals 는 알릴 터미널이다
+//     unknown   확인하지 못했다. 조회 실패, 워크트리가 다른 터미널, 터미널을 모르는 프로세스, 아직 프로세스가 보이지 않는 후속 dispatch 다. terminals 는 알릴 터미널이다. lookup 이면 조회 실패라 다음에 풀릴 수 있다
 // 부하: 루프는 onlyBeside 를 준다. 같은 워크트리에 다른 터미널이 없으면 프로세스를 조회하지 않는다.
 
 import { resolve } from "node:path"
@@ -20,11 +20,13 @@ import { orcaJson } from "../orca.ts"
 import { run as runCommand } from "../proc.ts"
 import { terminalRows } from "../worker/sessions.ts"
 import { LIVE_DISPATCH, workerRows } from "../worker/workers.ts"
+import { sendToWorker } from "../../worker/send-to-worker.ts"
 
 type Json = Record<string, unknown>
+const SEND_TIMEOUT_MS = 45_000
 
 export type Twin = { terminal: string; dispatch: string | null; task: string | null; followUpOf: string | null; ownership: string | null; state: ScreenState }
-export type TwinCheck = { kind: "none" } | { kind: "found"; twins: Twin[] } | { kind: "unknown"; reason: string; terminals: string[] }
+export type TwinCheck = { kind: "none" } | { kind: "found"; twins: Twin[] } | { kind: "unknown"; reason: string; terminals: string[]; lookup: boolean }
 
 export type TwinQuery = {
   session: string
@@ -74,12 +76,13 @@ function screenState(handle: string): ScreenState {
 export function findTwins(query: TwinQuery): TwinCheck {
   const { session, from, mine } = query
   const worktree = real(resolve(query.worktree))
-  const unknown = (reason: string, terminals: string[] = []): TwinCheck => ({ kind: "unknown", reason, terminals })
+  const unknown = (reason: string, terminals: string[] = []): TwinCheck => ({ kind: "unknown", reason, terminals, lookup: false })
+  const unread = (reason: string, terminals: string[] = []): TwinCheck => ({ kind: "unknown", reason, terminals, lookup: true })
   let terminals: Json[]
   try {
     terminals = (query.terminals ?? terminalRows()).filter(open)
   } catch (error) {
-    return unknown(`터미널 목록을 읽지 못했다: ${(error as Error).message}`)
+    return unread(`터미널 목록을 읽지 못했다: ${(error as Error).message}`)
   }
   const beside = terminals.filter((t) => text(t.worktreePath) && real(resolve(text(t.worktreePath))) === worktree && !mine.includes(text(t.handle)))
   if (query.onlyBeside && beside.length === 0) return { kind: "none" }
@@ -88,7 +91,7 @@ export function findTwins(query: TwinQuery): TwinCheck {
   if (!rows) {
     const listed = workerRows(query.run, undefined, { remember: "live" })
     if (!listed.ok)
-      return unknown(
+      return unread(
         `worker 목록을 읽지 못했다: ${listed.error}`,
         beside.map((t) => text(t.handle)),
       )
@@ -100,7 +103,7 @@ export function findTwins(query: TwinQuery): TwinCheck {
   for (const row of live) {
     const dispatch = text(row.dispatchId)
     const shown = orcaJson<Json>(["orchestration", "worker-show", "--dispatch", dispatch])
-    if (!shown.ok) return unknown(`dispatch ${dispatch} 를 읽지 못했다: ${shown.error}`, [text(row.agentTerminalHandle)].filter(Boolean))
+    if (!shown.ok) return unread(`dispatch ${dispatch} 를 읽지 못했다: ${shown.error}`, [text(row.agentTerminalHandle)].filter(Boolean))
     const followUpOf = text(objectOr(shown.data.dispatch).followUpOf) || null
     const terminal = text(row.agentTerminalHandle) || text(objectOr(shown.data.worker).agentTerminalHandle)
     if (followUpOf === from) followUps.push(terminal)
@@ -110,7 +113,7 @@ export function findTwins(query: TwinQuery): TwinCheck {
   const running = sessionTerminals(session)
   if (running === null) {
     const agents = beside.filter((t) => t.agentIdentity).map((t) => text(t.handle))
-    return agents.length || followUps.length ? unknown("프로세스를 조회하지 못해 같은 세션인지 모른다", [...new Set([...agents, ...followUps.filter(Boolean)])]) : { kind: "none" }
+    return agents.length || followUps.length ? unread("프로세스를 조회하지 못해 같은 세션인지 모른다", [...new Set([...agents, ...followUps.filter(Boolean)])]) : { kind: "none" }
   }
   const others = [...running].filter((handle) => !mine.includes(handle))
   const here = new Set(beside.map((t) => text(t.handle)))
@@ -135,6 +138,14 @@ export function revivedBy(twin: Twin, from: string): twin is Twin & { dispatch: 
 export function cancelTask(task: string): string | null {
   const done = orcaJson(["orchestration", "task-update", "--id", task, "--status", "failed", "--result", "cancelled"])
   return done.ok ? null : `후속 Task ${task} 를 취소하지 못했다: ${done.error}`
+}
+
+// 닫거나 옮긴 쪽이 받았던 후속 지시서를 남은 worker 에게 보낸다. 보냈으면 null, 아니면 이유다
+export async function forwardSpec(repo: string, run: string, to: string, from: string, spec: string | null): Promise<string | null> {
+  if (!spec) return "지시서 기록이 없다"
+  const body = `이 대화가 다른 dispatch(${from})로도 열려 있어 그쪽을 끝냈다. 그쪽이 받은 후속 지시서 ${spec} 를 읽고, 워크트리에 남은 변경을 확인한 뒤 이어서 처리한다.`
+  const sent = await sendToWorker(["--dispatch", to, "--run", run, "--no-reply", "--body", body], { cwd: repo, timeoutMs: SEND_TIMEOUT_MS })
+  return sent.code === 0 ? null : `종료 코드 ${sent.code}`
 }
 
 // 사람이 고를 때 보일 줄. 두 터미널의 화면을 보는 명령과 닫는 명령이다

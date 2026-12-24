@@ -910,7 +910,7 @@ async function send(argv: string[]): Promise<number> {
       if (body) out("note: 끝난 dispatch 에는 --body 가 가지 않는다. 후속 지시는 --spec 지시서에 적어야 한다")
       const hold = holdFollowUp(mainCheckout(described.worktree || current().cwd), a.dispatch)
       if (!hold.ok) {
-        out(`send-to-worker: ${hold.reason}. 같은 세션이 두 터미널에서 돌지 않게 보내지 않았다. 끝난 뒤 다시 보낸다`)
+        out(`send-to-worker: ${hold.reason}. 같은 세션이 두 터미널에서 돌지 않게 보내지 않았다. 다음: ${hold.next}`)
         return 5
       }
       try {

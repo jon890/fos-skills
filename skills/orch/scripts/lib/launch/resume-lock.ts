@@ -112,9 +112,9 @@ function dropResumeLock(dir: string): void {
   }
 }
 
-export function holdFollowUp(repo: string, dispatch: string): { ok: true; release: () => void } | { ok: false; reason: string } {
+export function holdFollowUp(repo: string, dispatch: string): { ok: true; release: () => void } | { ok: false; reason: string; next: string } {
   const relaunching = lockRelaunch(repo, dispatch)
-  if (relaunching !== null) return { ok: false, reason: `다른 실행(pid ${relaunching})이 ${dispatch} 를 다시 띄우고 있다` }
+  if (relaunching !== null) return { ok: false, reason: `다른 실행(pid ${relaunching})이 ${dispatch} 를 다시 띄우고 있다`, next: "그 실행이 끝난 뒤 같은 명령" }
   let refused: LockRefusal | null
   try {
     refused = writeState(repo, (state) => takeResumeLock(state.at("resume", dispatch)))
@@ -124,7 +124,7 @@ export function holdFollowUp(repo: string, dispatch: string): { ok: true; releas
   }
   if (refused) {
     unlockRelaunch(repo, dispatch)
-    return { ok: false, reason: `${dispatch} 를 이어 띄우는 중이다: ${refused.reason}` }
+    return { ok: false, reason: `${dispatch} 를 이어 띄우는 잠금이 남아 있다: ${refused.reason}`, next: refused.next }
   }
   return {
     ok: true,

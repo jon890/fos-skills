@@ -76,12 +76,14 @@ else if (has('terminal', 'read')) {
   if (s.fail.abandonTwin) fail('abandon failed')
   s.twins = s.twins.filter((w) => w.dispatchId !== val('--dispatch')); save(); say({})
 } else if (has('task-update')) say({})
+else if (has('orchestration', 'send')) { if (s.fail.send) fail('send failed'); say({ message: { id: 'msg_1' } }) }
+else if (has('run-current')) say({ run: null })
 else if (has('worker-abandon')) {
   if (s.fail.abandon) fail('abandon failed')
   s.dispatch.status = 'abandoned'; save(); say({ dispatch: s.dispatch })
 } else if (has('worker-show') && val('--dispatch') !== s.dispatch.id) {
   if (s.fail.showTwin) fail('show failed')
-  say({ dispatch: { id: val('--dispatch'), followUpOf: s.followUpOf }, worker: {} })
+  say(val('--dispatch') === 'ctx_new' ? { dispatch: { id: 'ctx_new', status: 'running', runId: 'run_a' }, worker: { worktreeId: 'ws::' + s.worktree } } : { dispatch: { id: val('--dispatch'), followUpOf: s.followUpOf }, worker: {} })
 } else if (has('worker-show')) say({ dispatch: s.dispatch, worker: s.worker })
 else if (has('task-list')) say({ tasks: s.tasks })
 else if (has('dispatch-show')) say({ dispatch: { id: s.latest, status: s.dispatch.status } })
@@ -831,6 +833,22 @@ for (const agent of ["claude", "codex"])
     assert.equal(readLaunch(repo, "ctx_new")!.terminal, "term_twin")
     assert.doesNotMatch(r.stdout + r.stderr, /SECRET_TOKEN/)
   })
+
+test("이미 돌던 터미널을 이으면 후속 dispatch 가 받았던 지시서를 새 dispatch 에 전하고, 못 전하면 경로를 알린다", async () => {
+  revived()
+  const r = await run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  const send = calls("orchestration", "send")[0].args
+  assert.equal(send[send.indexOf("--to") + 1], "dispatch:ctx_new")
+  assert.match(send[send.indexOf("--body") + 1], /\/specs\/next\.md/)
+  assert.doesNotMatch(r.stdout, /지시를 전하지 못했다/)
+
+  rmSync(logFile)
+  revived((s) => (s.fail.send = true))
+  const failed = await run()
+  assert.equal(failed.status, 0, failed.stdout + failed.stderr)
+  assert.match(failed.stdout, /^RESUME-WARN .*전하지 못했다.*\/specs\/next\.md/m)
+})
 
 test("이어 띄우면 상주 루프가 볼 옛 dispatch 와 세션을 기록에 남긴다", async () => {
   revived((s) => {

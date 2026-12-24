@@ -1351,7 +1351,7 @@ describe("Orca 후속 일과 기록", () => {
     writeFileSync(join(resume, "lock"), JSON.stringify({ pid: process.pid, terminal: null }))
     const resuming = await send("--spec", join(tmp, "next.md"))
     assert.equal(resuming.code, 5, both(resuming))
-    assert.match(resuming.stdout, /이어 띄우는 중이다/)
+    assert.match(resuming.stdout, /이어 띄우는 잠금이 남아 있다.*다음: 앞 실행이 끝날 때까지/)
     rmSync(resume, { recursive: true })
     const relaunch = join(tmp, "orch/state/relaunch-lock/ctx_1.lock")
     mkdirSync(relaunch, { recursive: true })

@@ -46,6 +46,7 @@ function world(t: TestContext) {
     calls: [] as string[],
     sent: [] as { to: string; subject: string; body: string }[],
     output: "",
+    closedSeen: false,
     kept: (over: Partial<Launch["resumed"]> = {}): Launch => ({
       dispatch: "ctx_kept",
       task: "task_ctx_kept",
@@ -64,6 +65,7 @@ function world(t: TestContext) {
           const runs = [{ run: "run_a", specsDir: null }]
           const ctx = { repo, runs, primary: "run_a", previous: {}, lookup: { runs, rows: new Map([["run_a", { ok: true, rows: w.rows }]]) } } as unknown as StepContext
           assert.deepEqual(await settleResumeTwins(ctx, initialState()), {})
+          w.closedSeen = !ctx.lookup.rows.has("run_a")
           return 0
         },
         { env: { ORCA: "orca", ORCH_DIR: undefined, ORCH_MACHINE_DIR: join(root, "machine"), HOME: root, ORCH_OUTPUT: undefined, ORCA_TERMINAL_HANDLE: undefined }, cwd: repo, runner },
@@ -159,6 +161,38 @@ test("닫은 쪽의 지시서를 모르면 전하지 못했다고 메인에 알�
   assert.match(w.notices()[0].body, /전하지 못했다/)
 })
 
+test("닫은 뒤 지시서 전달과 알림이 모두 실패하면 기록에 남겨 다음 틱에 전한다", async (t) => {
+  const w = world(t)
+  w.fail.push("send")
+  await w.tick(() => {
+    recordLaunch(w.repo, w.kept())
+    recordLaunch(w.repo, { ...w.kept(), dispatch: "ctx_twin", terminal: "term_twin", spec: "/specs/next.md", resumed: undefined })
+  })
+  assert.equal(w.closedSeen, true, "뒤 단계가 worker 목록을 다시 읽는다")
+  assert.deepEqual((await w.read("ctx_kept"))!.resumed!.pending, [{ dispatch: "ctx_twin", spec: "/specs/next.md" }])
+  w.fail.length = 0
+  w.rows.pop()
+  w.terminals.pop()
+  await w.tick()
+  assert.equal(w.toWorker().length, 1, w.output)
+  assert.match(w.toWorker()[0].body, /\/specs\/next\.md/)
+  assert.equal((await w.read("ctx_kept"))!.resumed!.pending, undefined)
+  await w.tick()
+  assert.equal(w.toWorker().length, 1)
+})
+
+test("조회 실패를 알린 뒤에도 사용자가 연 터미널의 실제 중복은 새로 알린다", async (t) => {
+  const w = world(t)
+  w.rows.pop()
+  w.fail.push("ps")
+  await w.tick(() => recordLaunch(w.repo, w.kept()))
+  w.fail.length = 0
+  await w.tick()
+  await w.tick()
+  assert.equal(w.notices().length, 2, w.output)
+  assert.match(w.notices()[1].body, /같은 세션이 term_twin 에서도 돌지만/)
+})
+
 type World = ReturnType<typeof world>
 const keeps: [string, (w: World) => void][] = [
   ["프로세스를 조회하지 못하면", (w) => w.fail.push("ps")],
@@ -182,7 +216,7 @@ for (const [name, prepare] of keeps)
     assert.equal(w.notices().length, 1, w.output)
     const { body } = w.notices()[0]
     for (const handle of ["term_kept", "term_twin"]) assert.ok(body.includes(`orca terminal close --terminal ${handle}`), body)
-    assert.equal((await w.read("ctx_kept"))!.resumed!.notified, true)
+    assert.equal((await w.read("ctx_kept"))!.resumed!.notified!.length, 1)
   })
 
 const ignored: [string, (w: World) => void][] = [

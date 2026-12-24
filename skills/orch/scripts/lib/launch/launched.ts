@@ -91,8 +91,9 @@ export type Launch = {
   // 검증 지시서를 띄우며 검증을 등록한 번호. 이어하기와 메인 교체도 그대로 넘긴다. 번호 없이 띄운 옛 기록을 이어 띄우면 앞 dispatch 를 적는다
   verification?: string
   // `orch worker resume` 이 이어 띄운 dispatch. from 은 옛 dispatch, session 은 이어 연 세션, at 은 연결한 시각이다.
-  // 상주 루프가 얼마 동안 같은 세션의 다른 터미널을 찾는 데 쓴다(loop/steps/resume-twins.ts). notified 는 사람이 고를 일을 이미 알렸다는 표시다
-  resumed?: { from: string; session: string; at: string; notified?: true }
+  // 상주 루프가 얼마 동안 같은 세션의 다른 터미널을 찾는 데 쓴다(loop/steps/resume-twins.ts). notified 는 이미 알린 문제의 이름들이다.
+  // pending 은 닫은 터미널이 받았지만 아직 이 worker 에게 전하지 못한 후속 지시다
+  resumed?: { from: string; session: string; at: string; notified?: string[]; pending?: { dispatch: string; spec: string | null }[] }
 }
 
 const DIR = "launched-workers"
@@ -123,9 +124,13 @@ export function recordLaunch(repo: string, launch: Launch): void {
 
 function resumedOf(value: unknown): Pick<Launch, "resumed"> {
   if (typeof value !== "object" || value === null) return {}
-  const { from, session, at, notified } = value as Record<string, unknown>
+  const { from, session, at, notified, pending } = value as Record<string, unknown>
   if (typeof from !== "string" || typeof session !== "string" || typeof at !== "string") return {}
-  return { resumed: { from, session, at, ...(notified === true ? { notified: true as const } : {}) } }
+  const told = Array.isArray(notified) ? notified.filter((name): name is string => typeof name === "string") : []
+  const left = (Array.isArray(pending) ? pending : [])
+    .filter((entry) => typeof entry?.dispatch === "string")
+    .map((entry) => ({ dispatch: entry.dispatch as string, spec: typeof entry.spec === "string" ? entry.spec : null }))
+  return { resumed: { from, session, at, ...(told.length ? { notified: told } : {}), ...(left.length ? { pending: left } : {}) } }
 }
 
 export function readLaunch(repo: string, dispatch: string): Launch | null {

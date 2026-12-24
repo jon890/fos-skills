@@ -65,7 +65,7 @@ import { real } from "../lib/fs.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { forgetLaunch, readLaunch, recordLaunch } from "../lib/launch/launched.ts"
 import { openHandles, setLockTerminal, takeResumeLock } from "../lib/launch/resume-lock.ts"
-import { cancelTask, chooseCommands, findTwins, revivedBy } from "../lib/launch/session-twins.ts"
+import { cancelTask, chooseCommands, findTwins, forwardSpec, revivedBy } from "../lib/launch/session-twins.ts"
 import type { Twin } from "../lib/launch/session-twins.ts"
 import { carriedNumber, moveAssignee } from "../lib/verification/register.ts"
 import { launchLimits } from "../lib/accounts/launch-limits.ts"
@@ -516,6 +516,13 @@ async function resume(dispatchId: string, runFlag: string | undefined, repo: str
     }
     const moved = relinkBoard(repo, target.worktree, branch, attached.dispatch, newDispatch)
     if (moved) emit(`RESUME-WARN ${moved}`)
+    // 끝낸 후속 dispatch 가 받은 지시를 잃지 않게 이은 worker 에게 전한다. 충돌 알림은 보낸 것으로 기록돼 다시 오지 않는다
+    const handed = readLaunch(repo, attached.dispatch)?.spec ?? null
+    const unsent = await forwardSpec(repo, target.run, newDispatch, attached.dispatch, handed)
+    if (unsent)
+      emit(
+        `RESUME-WARN 후속 dispatch ${attached.dispatch} 가 받은 지시를 전하지 못했다(${unsent}). 지시서 ${handed ?? "모름"} 를 확인해 ${orchWord()} worker send --dispatch ${newDispatch} --no-reply --body "<지시서 경로와 할 일>" 로 보낸다`,
+      )
     forgetLaunch(repo, attached.dispatch)
   }
   emit(`RESUMED ${newDispatch} ${terminal} ${session}`)
