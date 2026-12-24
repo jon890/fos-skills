@@ -8,6 +8,7 @@
 // 실행 설정은 새 dispatch 의 실제 값, 앞 기록 순으로 물려받고 보드와 worker-launched 이벤트도 갱신한다.
 // delivered 영수증은 새 Task 없이 전달된 것으로 0 이다. 다른 불완전 영수증은 전송 사실과 값을 알리고 5 다.
 // 새 터미널 조회나 기록 쓰기 실패는 경고만 내며 이미 전달된 일을 다시 띄우지 않는다.
+// 보내는 동안 이어 띄우기와 다시 띄우기의 잠금을 쥔다(lib/launch/resume-lock.ts). 그 명령이 돌고 있거나 같은 Task 를 다른 dispatch 가 이어받아 살아 있으면 보내지 않고 5 다.
 // send 거절 때만 launch-worker 로 내려간다. 재사용 터미널의 agent_unconfigured 는 소유 확인 뒤 새 터미널로 복구한다.
 // --spec 없이 끝난 dispatch 에 보내는 본문은 질문 답이 아니면 작업 중인 화면에만 send 한다.
 // 이 경로는 후속 Task 가 되지만 지시서가 없어 띄우기 기록을 남기지 못한다는 경고를 stderr 에 낸다.
@@ -68,6 +69,7 @@ import { oldQueueWarnings } from "../lib/verification/old-queue.ts"
 import { assignRegistered, carriedNumber, moveAssignee, registerSpec } from "../lib/verification/register.ts"
 import type { WorkerRef } from "../lib/verification/register.ts"
 import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
+import { holdFollowUp } from "../lib/launch/resume-lock.ts"
 import type { Effective } from "../lib/launch/launched.ts"
 import { assignedWorkId } from "../lib/launch/work-assignment.ts"
 import { recordHistory } from "../lib/launch/launch-history.ts"
@@ -214,7 +216,7 @@ function coordinatorRun(): string | null {
   return typeof id === "string" && id ? id : null
 }
 
-type Described = { status: unknown; handle: string; worktree: string; runId: string; settings: Settings }
+type Described = { status: unknown; handle: string; worktree: string; runId: string; taskId: string; settings: Settings }
 
 function describe(dispatchId: string): Described {
   const shown = workerOrcaJson(["orchestration", "worker-show", "--dispatch", dispatchId])
@@ -229,7 +231,15 @@ function describe(dispatchId: string): Described {
   Object.assign(settings, objectOr(launch.requested))
   for (const [key, value] of Object.entries(objectOr(launch.effective))) if (value) settings[key] = value
   if (!settings.agent) settings.agent = options.agent
-  return { status: dispatch.status, handle, worktree, runId: String(dispatch.runId || ""), settings }
+  return { status: dispatch.status, handle, worktree, runId: String(dispatch.runId || ""), taskId: String(dispatch.taskId || ""), settings }
+}
+
+// 같은 Task 를 이어받아 살아 있는 다른 dispatch. 없으면 null.
+// 끝난 dispatch 에 후속 지시를 보내면 Orca 가 그 세션을 새 터미널에서 다시 연다. 이미 이어 띄운 worker 가 있으면 한 세션이 두 터미널에서 돈다
+function newerDispatch(dispatchId: string, task: string): string | null {
+  if (!task) return null
+  const latest = objectOr(workerOrcaJson(["orchestration", "dispatch-show", "--task", task]).dispatch)
+  return latest.id && latest.id !== dispatchId && ACTIVE.has(String(latest.status)) ? String(latest.id) : null
 }
 
 // 그 Run 의 메시지. check --run 은 그 Run 의 코디네이터만 읽는다. 다른 Run 의 dispatch 거나 check 가 막히면
@@ -898,21 +908,36 @@ async function send(argv: string[]): Promise<number> {
     // --spec 경로는 터미널이 닫혀 있어도 Orca 가 새 터미널로 다시 연다.
     if (a.spec && spec) {
       if (body) out("note: 끝난 dispatch 에는 --body 가 가지 않는다. 후속 지시는 --spec 지시서에 적어야 한다")
-      let receipt: Json | null = null
-      let verification: FollowUpVerification | null
-      try {
-        verification = registerFollowUp(a, described, spec.text)
-      } catch (e) {
-        err(`send-to-worker: 독립 검증을 등록하지 못해 보내지 않았다: ${(e as Error).message}`)
-        return 1
+      // 워크트리가 없어졌으면 그 경로 아래에 잠금을 만들 수 없다. 부른 쪽의 저장소에서 잡는다
+      const hold = holdFollowUp(mainCheckout(existsSync(described.worktree) ? described.worktree : current().cwd), a.dispatch)
+      if (!hold.ok) {
+        out(`send-to-worker: ${hold.reason}. 같은 세션이 두 터미널에서 돌지 않게 보내지 않았다. 다음: ${hold.next}`)
+        return 5
       }
       try {
-        receipt = sendAsResult(["orchestration", "send", ...(run ? ["--run", run] : []), "--to", `dispatch:${a.dispatch}`, "--subject", spec.title, "--body", spec.line], run)
-      } catch (e) {
-        if (!(e instanceof OrcaFailed) || !e.rejected) throw e
-        err(`send-to-worker: 후속 지시 전송이 거절돼 launch-worker 로 다시 띄운다: ${e.message}`)
+        const newer = newerDispatch(a.dispatch, described.taskId)
+        if (newer) {
+          out(`send-to-worker: ${a.dispatch} 의 Task 를 ${newer} 가 이어받아 일하고 있다. 같은 세션이 두 터미널에서 돌지 않게 보내지 않았다. --dispatch ${newer} 로 보낸다`)
+          return 5
+        }
+        let receipt: Json | null = null
+        let verification: FollowUpVerification | null
+        try {
+          verification = registerFollowUp(a, described, spec.text)
+        } catch (e) {
+          err(`send-to-worker: 독립 검증을 등록하지 못해 보내지 않았다: ${(e as Error).message}`)
+          return 1
+        }
+        try {
+          receipt = sendAsResult(["orchestration", "send", ...(run ? ["--run", run] : []), "--to", `dispatch:${a.dispatch}`, "--subject", spec.title, "--body", spec.line], run)
+        } catch (e) {
+          if (!(e instanceof OrcaFailed) || !e.rejected) throw e
+          err(`send-to-worker: 후속 지시 전송이 거절돼 launch-worker 로 다시 띄운다: ${e.message}`)
+        }
+        if (receipt) return await recordFollowUp(a, described, run, receipt, spec, verification)
+      } finally {
+        hold.release()
       }
-      if (receipt) return recordFollowUp(a, described, run, receipt, spec, verification)
     }
     alive = handle ? liveHandles().has(handle) : false
   } catch (e) {
