@@ -16,6 +16,9 @@ export const GIT_ISOLATION: Record<string, string> = {
   GIT_CONFIG_NOSYSTEM: "1",
 }
 
+// git 훅이나 다른 git 명령 안에서 돌면 물려받는 저장소 위치다. 남으면 cwd 대신 이 저장소에 커밋한다
+const REPO_LOCATION = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX"]
+
 export function gitEnv(base: NodeJS.ProcessEnv = process.env, opts: { ceiling?: string } = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...base,
@@ -25,6 +28,7 @@ export function gitEnv(base: NodeJS.ProcessEnv = process.env, opts: { ceiling?: 
     GIT_COMMITTER_NAME: "t",
     GIT_COMMITTER_EMAIL: "t@example.com",
   }
+  for (const name of REPO_LOCATION) delete env[name]
   if (opts.ceiling) env.GIT_CEILING_DIRECTORIES = opts.ceiling
   return env
 }

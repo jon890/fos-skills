@@ -46,6 +46,23 @@ describe("직접 띄우는지", () => {
     assert.deepEqual(directReasons("const value = typeof import('node:child_process')"), ["node:child_process"])
   })
 
+  test("이름이 많거나 주석이 끼거나 앞에 다른 export 가 있는 import 도 센다", () => {
+    const many = Array.from({ length: 30 }, (_, i) => `  spawnSync as aliasNumber${i},`).join("\n")
+    const sources = [
+      `import {\n${many}\n} from "node:child_process"`,
+      'import {\n  spawnSync, // don\'t mock; "real"\n} from "node:child_process"',
+      'export type Opts = { cwd: string }\nimport { spawnSync } from "node:child_process"',
+      'export type { A } from "./a.ts"\n/* x */ export { spawnSync } from "node:child_process"',
+      'export * from "node:child_process"',
+      'import 가, { spawn } from "node:child_process"',
+      'import type from "node:child_process"',
+      'import * as 가 from "node:child_process"',
+    ]
+    for (const source of sources) assert.deepEqual(directReasons(source), ["node:child_process"], source)
+    assert.deepEqual(directReasons('import {\n  run, // 가짜\n  runProcess,\n} from "../lib/proc.ts"'), ["proc.ts runProcess"])
+    assert.deepEqual(directReasons('export type Opts = { cwd: string }\nimport type { SpawnOptions } from "node:child_process"'), [])
+  })
+
   test("문자열 안에 든 import 문은 세지 않는다", () => {
     assert.deepEqual(directReasons("const code = `import { spawnSync } from 'node:child_process'`"), [])
   })
