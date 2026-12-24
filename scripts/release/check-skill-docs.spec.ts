@@ -7,7 +7,7 @@ import { dirname, join } from "node:path"
 import { describe, test } from "node:test"
 import { captureOutput } from "../../modules/testkit/capture.ts"
 import { tempDir } from "../../modules/testkit/temp.ts"
-import { MAX_SECTIONS } from "./skill_changes.ts"
+import { currentVersion, MAX_SECTIONS } from "./skill_changes.ts"
 import { checkChangelog, checkReadme, checkReadmeSymbols, main, MAX_BULLET_CHARS, MAX_VERSION_BULLETS } from "./check-skill-docs.ts"
 import { REPO_ROOT } from "../lib/boundary.ts"
 
@@ -188,6 +188,11 @@ describe("checkChangelog", () => {
   test("0.x 버전 절과 이전 번호의 이력을 함께 검사한다", () => {
     const migrated = log.replace("## 2.1.0", "## 0.3.0 (2026-11-26)\n\n- 버전 체계를 바꿨다\n\n## 2.1.0")
     assert.deepEqual(checkChangelog("demo", migrated, "0.3.0"), [])
+  })
+  test("버전을 올리는 코드가 읽지 못하는 첫 절은 막는다", () => {
+    const board = log.replace("## 2.1.0", "##  2.1.0")
+    assert.equal(currentVersion(board), "2.0.0")
+    for (const version of [null, "2.1.0"]) assert.ok(checkChangelog("demo", board, version).some((p) => p.includes("꼴이 아니다")))
   })
   test("SKILL.md 와 버전이 다름", () => assert.ok(checkChangelog("demo", log, "2.2.0").some((p) => p.includes("SKILL.md"))))
   test("날짜 없는 절", () => assert.ok(checkChangelog("demo", log.replace("2.0.0 (2026-10-20)", "2.0.0"), "2.1.0").some((p) => p.includes("`## 2.0.0`"))))

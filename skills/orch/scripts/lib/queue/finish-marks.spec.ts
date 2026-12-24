@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
@@ -50,5 +50,20 @@ describe("finish-marks", () => {
     const file = join(repo, ".orch", "state", "merged-at", "16")
     assert.equal(readFileSync(file, "utf8"), "2026-12-16T06:00:00Z\n")
     assert.throws(() => markMergedAt(repo, "../x"), /PR 번호가 아니다/)
+  })
+
+  gitTest("시각을 쓰기 전에 죽어 빈 파일이나 깨진 내용이 남았으면 다시 돈 마무리가 시각을 채운다", () => {
+    const dir = join(repo, ".orch", "state", "merged-at")
+    mkdirSync(dir, { recursive: true })
+    for (const [pr, left] of [
+      [17, ""],
+      [18, "2026-12-"],
+    ] as const) {
+      writeFileSync(join(dir, String(pr)), left)
+      markMergedAt(repo, pr, new Date("2026-12-18T06:00:00Z"))
+      markMergedAt(repo, pr, new Date("2026-12-19T06:00:00Z"))
+      assert.equal(readFileSync(join(dir, String(pr)), "utf8"), "2026-12-18T06:00:00Z\n")
+    }
+    assert.deepEqual(readdirSync(dir).sort(), ["17", "18"])
   })
 })

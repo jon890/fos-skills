@@ -112,7 +112,8 @@ export function pruneFollowups(items: Followup[], now: number): Followup[] {
 
 const flat = (text: string, max = 120): string => {
   const one = text.replace(/\s+/g, " ").trim()
-  return one.length > max ? `${one.slice(0, max - 1)}…` : one
+  const chars = [...one]
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : one
 }
 
 // 루프가 코디네이터에게 한 번 보내는 묶은 알림. 항목마다 한 줄이다

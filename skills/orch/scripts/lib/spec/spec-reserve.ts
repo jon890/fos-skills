@@ -11,6 +11,7 @@
 // 지시서에 적고 첫 메시지로 주지 않는 이유: 지시서는 worker 가 다시 뜨거나(--task, 충돌 후속) 맥락이 줄어도 다시 읽는다.
 //   첫 메시지는 첫 세션에만 닿는다. 예약은 같은 (브랜치, 모듈, 이름) 이면 다시 불러도 같은 번호를 준다(reused).
 
+import { outsideFences } from "./common-rules.ts"
 import { readSpecFrontmatter, specDiagnostics, updateSpecFrontmatter } from "./spec-frontmatter.ts"
 
 export type ReserveKind = "sql" | "java" | "adr"
@@ -28,7 +29,8 @@ export function reserveRequestsOf(text: string): { requests: ReserveRequest[]; p
   if (spec.format === "frontmatter") return { requests: spec.meta.reserve?.requests ?? [], problems: [] }
   const requests: ReserveRequest[] = []
   const problems: string[] = []
-  for (const line of blockless(text).split("\n")) {
+  // 코드 블록 안의 요청 줄은 형식 예시다. 읽으면 쓰지 않을 번호를 잡는다
+  for (const line of outsideFences(blockless(text).split(/\r?\n/))) {
     const m = REQUEST.exec(line)
     if (!m) continue
     const [kind, module, ...rest] = m[1].replace(/`/g, "").trim().split(/\s+/)
@@ -52,7 +54,7 @@ function blockless(text: string): string {
   const start = text.indexOf(BLOCK_START)
   const end = text.indexOf(BLOCK_END)
   if (start < 0 || end < start) return text
-  const after = text.slice(end + BLOCK_END.length).replace(/^\n/, "")
+  const after = text.slice(end + BLOCK_END.length).replace(/^\r?\n/, "")
   return text.slice(0, start) + after
 }
 
@@ -67,13 +69,17 @@ export function withReservedBlock(text: string, reserved: readonly Reserved[]): 
     const updated = [...results.values()]
     return JSON.stringify(spec.meta.reserve.results ?? []) === JSON.stringify(updated) ? text : updateSpecFrontmatter(text, ["reserve", "results"], updated)
   }
+  const newline = text.includes("\r\n") ? "\r\n" : "\n"
   const lines = blockless(text).split("\n")
   let last = -1
-  lines.forEach((line, i) => {
-    if (REQUEST.test(line)) last = i
+  outsideFences(lines).forEach((line, i) => {
+    if (REQUEST.test(line.replace(/\r$/, ""))) last = i
   })
   if (last < 0 || reserved.length === 0) return lines.join("\n")
   const block = [BLOCK_START, "잡아 준 번호(이 경로로 만들고 스스로 고르지 않는다):", ...reserved.map((r) => `- ${r.kind} ${r.module} ${r.name}: ${r.label} \`${r.path}\``), BLOCK_END]
-  lines.splice(last + 1, 0, ...block)
+  // 요청 줄이 줄바꿈 없이 끝나는 마지막 줄이면 블록 앞에 줄바꿈만 넣는다
+  const eol = newline === "\r\n" ? "\r" : ""
+  if (last === lines.length - 1) lines.splice(last, 1, `${lines[last]}${eol}`, ...block.map((line, i) => (i < block.length - 1 ? `${line}${eol}` : line)))
+  else lines.splice(last + 1, 0, ...block.map((line) => `${line}${eol}`))
   return lines.join("\n")
 }

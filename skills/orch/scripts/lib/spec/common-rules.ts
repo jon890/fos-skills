@@ -3,7 +3,8 @@ import { ConfigError, loadConfig } from "../config.ts"
 import { blankCode as outsideFences, lineKinds } from "../../../../../modules/kit/code-fence.ts"
 import { integrationRules } from "../../core/integration-evidence.ts"
 
-const RULE_MARK = /<!--\s*orch-rule:\s*([A-Za-z0-9_-]+)([^>]*?)-->/g
+// 이유에 `->` 나 `<값>` 이 들어도 표지를 놓치지 않게 닫는 `-->` 까지 읽는다
+const RULE_MARK = /<!--\s*orch-rule:\s*([A-Za-z0-9_-]+)(.*?)-->/g
 // 코드 블록 안의 줄을 빈 줄로 바꾼다. 줄 번호는 그대로다. 예시로 인용한 제목과 줄을 판정에 쓰지 않으려는 것이다
 export { outsideFences }
 

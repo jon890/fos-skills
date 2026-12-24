@@ -18,8 +18,9 @@ import { parseArgs } from "node:util"
 import type { ParseArgsOptionsConfig } from "node:util"
 import { carriedCommit, carriedNote } from "../core/merge-readiness.ts"
 import { allowNoChecksOf, verificationCarryOverOf } from "../core/queue-settings.ts"
-import { isCommit, refuseCancel, refuseRequest, refuseResult, callerRole, requestEvents, VERIFICATION_COMMANDS, verificationNext, verificationState, lastPull } from "../core/verification.ts"
-import type { Assignee, Refusal, VerificationActor, VerificationCaller, VerificationEvent, VerificationState } from "../core/verification.ts"
+import { refuseCancel, refuseRequest, refuseResult, callerRole, requestEvents, VERIFICATION_COMMANDS, verificationNext, verificationState, lastPull } from "../core/verification.ts"
+import type { Refusal, VerificationCaller, VerificationState } from "../core/verification.ts"
+import { isCommit, type Assignee, type VerificationActor, type VerificationEvent } from "../core/verifications.schema.ts"
 import { expandArgs } from "../lib/args.ts"
 import { loadConfig } from "../lib/config.ts"
 import { git, mainCheckout, repoArgProblem } from "../lib/git.ts"
@@ -333,7 +334,7 @@ export async function main(argv: string[]): Promise<number> {
     if (positionals.length === 1 && !/^[1-9]\d*$/.test(positionals[0])) throw new Usage(`PR 번호가 아니다: ${positionals[0]}`)
     if (positionals.length === 0 && !branch && (verb !== "status" || values.branch !== undefined)) throw new Usage("PR 번호나 --branch 로 대상을 준다")
     checkValues(verb, values)
-    const where = text(values, "repo") || "."
+    const where = values.repo === undefined ? "." : text(values, "repo")
     const problem = repoArgProblem(where)
     if (problem) throw new Usage(problem)
     const repo = mainCheckout(where)

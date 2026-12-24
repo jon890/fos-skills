@@ -208,6 +208,25 @@ describe("기록과 git", () => {
     assert.equal(forkFiles(tmp, "f".repeat(40), head).ok, false)
   })
 
+  test("forkFiles 는 한글과 공백이 든 경로를 git 의 따옴표 없이 낸다", () => {
+    // 메모리 git 은 -z 없는 이름 목록도 그대로 낸다. 진짜 git 은 core.quotePath 를 끄지 않으면 한글 경로를 따옴표와 8진수로 감싼다
+    const quoting = (argv: string[], opts: RunOptions = {}): RunResult => {
+      const done = fake(argv, opts)
+      if (!argv.includes("--name-only") || argv.includes("-z")) return done
+      const quoted = (line: string) => (/[^\x20-\x7e]/.test(line) ? `"${[...Buffer.from(line)].map((byte) => (byte < 0x80 ? String.fromCharCode(byte) : `\\${byte.toString(8)}`)).join("")}"` : line)
+      return { ...done, stdout: done.stdout.split("\n").map(quoted).join("\n") }
+    }
+    withRun(quoting, () => {
+      git("checkout", "-q", "-b", "feat")
+      const head = commit({ "contracts/판 번호.txt": "2\n" })
+      git("checkout", "-q", "main")
+      const base = commit({ "contracts/판 번호.txt": "3\n", "docs/설계.md": "b\n" })
+      const got = forkFiles(tmp, base, head)
+      assert.deepEqual(got, { ok: true, files: { behind: true, pr: ["contracts/판 번호.txt"], base: ["contracts/판 번호.txt", "docs/설계.md"] } })
+      assert.equal(got.ok && verdict(got.files, settings({ pipeline: { refresh_worker_paths: ["^contracts/"] } })).action, "worker")
+    })
+  })
+
   gitTest("기록은 번호 순으로 쓰고, 형식이 틀린 항목과 깨진 파일은 빈 것으로 읽는다", () => {
     mkdirSync(join(tmp, ".orch", "state"), { recursive: true })
     const file = join(tmp, ".orch", "state", "refresh.json")

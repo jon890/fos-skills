@@ -116,7 +116,7 @@ describe("loopStatus", () => {
   test("끝난 프로세스의 pid 면 죽었다", (t) =>
     faked(() => {
       fakeProcesses(t, {})
-      const pid = 424242
+      const pid = 900_424_242
       writeState({ pid, alive_at: ago(1) })
       assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `pid ${pid} 종료` })
     }))
@@ -124,7 +124,7 @@ describe("loopStatus", () => {
   test("alive_at 만 오래됐고 pid 가 살아 있는 루프 프로세스면 recheck 를 붙이고, 루프가 아닌 프로세스면 붙이지 않는다", (t) =>
     faked(() => {
       // 명령줄에 orch-loop 가 든 살아 있는 프로세스다
-      const loopPid = 424243
+      const loopPid = 900_424_243
       fakeProcesses(t, { [loopPid]: `${process.execPath} -e setInterval(() => {}, 1000) orch-loop` })
       writeState({ pid: loopPid, tick_sec: 10, alive_at: ago(121) })
       assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `alive_at ${ago(121)} 이후 응답 없음`, recheck: true })
@@ -136,12 +136,12 @@ describe("loopStatus", () => {
   test("ps 가 실패하면 살아 있는 pid 는 판정할 수 없어(null) recheck 를 붙이고, 죽은 pid 는 루프가 아니다", (t) =>
     faked(() => {
       // 명령줄에 orch-loop 가 없는 살아 있는 프로세스다. ps 가 성공하면 recheck 가 붙지 않는다
-      const other = 424244
+      const other = 900_424_244
       fakeProcesses(t, { [other]: "sleep 60" })
       assert.equal(isLoopProcess(other), false)
       psFails = true
       assert.equal(isLoopProcess(other), null)
-      assert.equal(isLoopProcess(424245), false)
+      assert.equal(isLoopProcess(900_424_245), false)
       writeState({ pid: other, tick_sec: 10, alive_at: ago(121) })
       assert.deepEqual(loopStatus(repo, NOW), { alive: false, reason: `alive_at ${ago(121)} 이후 응답 없음`, recheck: true })
     }))

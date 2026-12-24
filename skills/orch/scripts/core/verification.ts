@@ -1,99 +1,12 @@
 // 독립 검증 기록의 뜻(설계 docs/features/merge/verify-before-merge/design.md 의 "검증 기록", "상태 계산").
 // 기록은 브랜치마다 하나인 사건 목록이다. 상태는 저장하지 않고 사건에서만 계산한다.
-// 여기는 글을 해석하고 상태를 계산하는 일만 한다. 파일은 lib/verification/store.ts, git 은 lib/verification/commit.ts 가 읽는다(ADR-028).
-//
-// 모르는 버전이나 사건 종류는 오류다. 빈 기록으로 바꾸면 막아야 할 PR 을 머지한다.
+// 여기는 상태를 계산하는 일만 한다. 사건의 종류와 칸, 글의 해석은 verifications.schema.ts 가 갖고, 파일은 lib/verification/store.ts, git 은 lib/verification/commit.ts 가 읽는다(ADR-028).
 
-import { isObject } from "./json.ts"
-
-export const VERIFICATION_VERSION = 1
-
-// 검증을 맡은 쪽. worker 면 dispatch 와 터미널, 하위 에이전트면 맡긴 코디네이터의 Run 이다
-export type Assignee = { kind: "worker"; dispatch: string; terminal: string | null } | { kind: "agent"; run: string }
-
-// 사건을 적은 쪽. 이 칸이 없는 사건도 읽는다
-export type VerificationActor = { kind: "coordinator"; run: string } | { kind: "worker"; dispatch: string }
-
-type Common = { id: string; at: string; pr: number | null; by?: VerificationActor }
-type Round = Common & { round: string }
-export type VerificationEvent =
-  | (Round & { type: "request"; source: string; key: string; reason: string })
-  // ended 는 Orca 에서 이미 끝난 dispatch 의 터미널에 다시 맡긴 것이다. 그 dispatch 가 끝나 있다고 중단으로 보지 않는다
-  | (Round & { type: "assign"; assignee: Assignee; ended?: true })
-  | (Round & { type: "result"; commit: string; verdict: "pass" | "fail"; required: "all" | "missing"; blocking: "none" | "found"; evidence: string })
-  | (Round & { type: "stopped"; assignee: Assignee; reason: string })
-  | (Round & { type: "cancel"; cause: "wrong" | "unneeded"; reason: string; run: string })
-  | (Common & { type: "choice"; choice: "needed" | "not-needed"; dispatch: string })
-  | (Common & { type: "merge"; head: string; step: "attempt" | "done" | "failed"; carried?: string })
+import type { Assignee, VerificationActor, VerificationEvent } from "./verifications.schema.ts"
 
 export type VerificationStatus = "none" | "waiting" | "running" | "passed" | "failed" | "stopped" | "cancelled"
 // commit 은 passed 일 때 검증한 커밋이다
 export type VerificationState = { status: VerificationStatus; round: string | null; assignee: Assignee | null; commit: string | null }
-
-const text = (value: unknown): value is string => typeof value === "string" && value !== ""
-const oneOf = (value: unknown, ...allowed: string[]): boolean => typeof value === "string" && allowed.includes(value)
-export const isCommit = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{40}$/.test(value)
-
-function isAssignee(value: unknown): value is Assignee {
-  if (!isObject(value)) return false
-  if (value.kind === "agent") return text(value.run)
-  return value.kind === "worker" && text(value.dispatch) && (value.terminal === null || text(value.terminal))
-}
-
-function isActor(value: unknown): value is VerificationActor {
-  if (!isObject(value)) return false
-  return value.kind === "coordinator" ? text(value.run) : value.kind === "worker" && text(value.dispatch)
-}
-
-// 사건 종류마다 꼭 있어야 하는 칸. 공통 칸(id, at, pr)과 round 는 eventProblem 이 본다
-const FIELDS: Record<VerificationEvent["type"], (event: Record<string, unknown>) => boolean> = {
-  request: (e) => text(e.source) && text(e.key) && text(e.reason),
-  assign: (e) => isAssignee(e.assignee),
-  result: (e) => isCommit(e.commit) && oneOf(e.verdict, "pass", "fail") && oneOf(e.required, "all", "missing") && oneOf(e.blocking, "none", "found") && text(e.evidence),
-  stopped: (e) => isAssignee(e.assignee) && text(e.reason),
-  cancel: (e) => oneOf(e.cause, "wrong", "unneeded") && text(e.reason) && text(e.run),
-  choice: (e) => oneOf(e.choice, "needed", "not-needed") && text(e.dispatch),
-  // carried 는 기준 브랜치와 겹쳤지만 앞 통과를 이어 쓴 이유다. 옛 버전은 이 칸을 무시하고 읽는다.
-  // head 는 GitHub 가 준 값을 큐가 그대로 적는다. 여기서 꼴을 좁히면 큐가 쓴 기록을 스스로 읽지 못한다
-  merge: (e) => text(e.head) && oneOf(e.step, "attempt", "done", "failed") && (e.carried === undefined || text(e.carried)),
-}
-const WITHOUT_ROUND = ["choice", "merge"]
-
-function eventProblem(event: unknown): string | null {
-  if (!isObject(event)) return "객체가 아니다"
-  const type = event.type
-  if (typeof type !== "string" || !Object.hasOwn(FIELDS, type)) return `모르는 종류다(${String(type)})`
-  if (!text(event.id) || !text(event.at) || !Number.isFinite(Date.parse(event.at))) return "id 나 at 이 틀렸다"
-  if (event.pr !== null && !(Number.isInteger(event.pr) && (event.pr as number) > 0)) return "pr 이 번호나 null 이 아니다"
-  if (event.by !== undefined && !isActor(event.by)) return "by 가 틀렸다"
-  if (!WITHOUT_ROUND.includes(type) && !text(event.round)) return "round 가 없다"
-  return FIELDS[type as VerificationEvent["type"]](event) ? null : `${type} 의 칸이 틀렸다`
-}
-
-export type Parsed = { ok: true; events: VerificationEvent[] } | { ok: false; error: string }
-
-// 기록 파일의 글을 해석한다. 하나라도 모르거나 틀리면 전체가 오류다. 오류에 파일 내용을 옮기지 않는다
-export function parseVerification(raw: string, branch: string): Parsed {
-  let data: unknown
-  try {
-    data = JSON.parse(raw)
-  } catch {
-    return { ok: false, error: "JSON 이 아니다" }
-  }
-  if (!isObject(data)) return { ok: false, error: "객체가 아니다" }
-  if (data.version !== VERIFICATION_VERSION) return { ok: false, error: `모르는 version 이다(${String(data.version)})` }
-  if (data.branch !== branch) return { ok: false, error: "다른 브랜치의 기록이다" }
-  if (!Array.isArray(data.events)) return { ok: false, error: "events 가 목록이 아니다" }
-  for (const [i, event] of data.events.entries()) {
-    const problem = eventProblem(event)
-    if (problem) return { ok: false, error: `${i + 1}번째 사건: ${problem}` }
-  }
-  return { ok: true, events: data.events as VerificationEvent[] }
-}
-
-export function renderVerification(branch: string, events: readonly VerificationEvent[]): string {
-  return `${JSON.stringify({ version: VERIFICATION_VERSION, branch, events }, null, 2)}\n`
-}
 
 export const sameAssignee = (a: Assignee, b: Assignee | null): boolean => (a.kind === "worker" ? b?.kind === "worker" && a.dispatch === b.dispatch : b?.kind === "agent" && a.run === b.run)
 

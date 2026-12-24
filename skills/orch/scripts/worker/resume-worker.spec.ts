@@ -16,7 +16,7 @@ import { after, afterEach, beforeEach } from "node:test"
 import { assign, cancel, fail, pass, putRecord, recordEvents, request, stopped } from "../../tests/fixtures/verification-events.ts"
 import { verifySpec } from "../../tests/fixtures/verification-specs.ts"
 import { verificationState } from "../core/verification.ts"
-import type { VerificationEvent } from "../core/verification.ts"
+import type { VerificationEvent } from "../core/verifications.schema.ts"
 import { test } from "../../tests/helpers/repo-path-test.ts"
 import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
 import { accountSwitches } from "../lib/usage/account-switches.ts"
@@ -479,8 +479,9 @@ test("limited Claude: 새 터미널, abandon, 옛 터미널 닫기, 잇기 순�
   assert.equal(order[0].request!.agent, "claude")
   assert.equal(order[0].request!.model, "claude-haiku-5-5")
   const command = order[0].args[order[0].args.indexOf("--command") + 1]
-  assert.match(command, /resume-exec\.ts'? '?[^ ]*ctx_old'? && \. '?[^ ]*ctx_old\/launch\.sh'?$/)
+  assert.match(command, /resume-exec\.ts'? '?[^ ]*ctx_old'? --nonce=[\w-]+ && \. '?[^ ]*ctx_old\/launch\.sh'?$/)
   assert.ok(command.includes(process.execPath))
+  assert.ok(command.includes(`--nonce=${order[0].request!.nonce} `), command)
   const launch = readLaunch(repo, "ctx_new")!
   assert.equal(launch.completion, "none")
   assert.equal(launch.branch, "feat/old")
@@ -493,6 +494,20 @@ test("limited Claude: 새 터미널, abandon, 옛 터미널 닫기, 잇기 순�
   assert.ok(!existsSync(reqDir), "성공하면 요청 폴더를 지운다")
   // ps -E 의 환경 문자열은 출력과 요청 파일에 남지 않는다
   assert.doesNotMatch(r.stdout + r.stderr + JSON.stringify(order[0].request), /SECRET_TOKEN|HOME=\/h/)
+})
+
+test("같은 dispatch 를 다시 띄우는 실행이 도는 동안에는 이어 띄우지 않고, 끝나면 이어 띄우고 잠금을 남기지 않는다", async () => {
+  const relaunch = join(repo, ".orch", "state", "relaunch-lock", "ctx_old.lock")
+  mkdirSync(relaunch, { recursive: true })
+  writeFileSync(join(relaunch, "owner"), `${process.pid} other`)
+  const busy = await run()
+  assert.equal(busy.status, 3, busy.stdout)
+  assert.match(busy.stdout, /^RESUME-FAIL target .*다시 띄우고 있다/m)
+  assert.deepEqual(writes(), [])
+  rmSync(relaunch, { recursive: true })
+  const r = await run()
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.equal(existsSync(relaunch), false)
 })
 
 test("limited Codex: 같은 흐름이고 pluginDir 이 null 이다. 앞 기록이 없으면 RESUME-WARN", async () => {
@@ -690,14 +705,14 @@ test("죽은 실행의 낡은 잠금은 회수해 새 터미널을 하나 연다
     s.tasks[0].status = "ready"
     s.terminals = []
   })
-  // 끝난 프로세스의 pid 를 가진 낡은 잠금. pid 4242 는 없는 프로세스로 답한다
+  // 끝난 프로세스의 pid 를 가진 낡은 잠금. pid 900004242 는 없는 프로세스로 답한다
   const kill = process.kill.bind(process)
   t.mock.method(process, "kill", (pid: number, signal?: NodeJS.Signals | number) => {
-    if (pid === 4242) throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" })
+    if (pid === 900_004_242) throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" })
     return kill(pid, signal)
   })
   mkdirSync(reqDir, { recursive: true })
-  writeFileSync(join(reqDir, "lock"), JSON.stringify({ pid: 4242, startedAt: "2026-01-01T00:00:00Z", terminal: null }))
+  writeFileSync(join(reqDir, "lock"), JSON.stringify({ pid: 900_004_242, startedAt: "2026-01-01T00:00:00Z", terminal: null }))
   const r = await run()
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.equal(calls("terminal", "create").length, 1)
@@ -721,12 +736,12 @@ test("살아 있는 실행이 잡은 잠금은 회수하지 않는다. 동시에
 
 test("낡은 잠금을 정리하던 실행이 살아 있으면 회수하지 않는다", async () => {
   mkdirSync(reqDir, { recursive: true })
-  writeFileSync(join(reqDir, "lock"), JSON.stringify({ pid: 999999, terminal: null }))
+  writeFileSync(join(reqDir, "lock"), JSON.stringify({ pid: 99_999_999, terminal: null }))
   writeFileSync(join(reqDir, "reclaim"), JSON.stringify({ pid: process.pid }))
   const r = await run()
   assert.equal(r.status, 3)
   assert.match(r.stdout, /^RESUME-FAIL target 다른 실행이 낡은 잠금을 정리하고 있다/m)
-  assert.equal(JSON.parse(readFileSync(join(reqDir, "lock"), "utf8")).pid, 999999)
+  assert.equal(JSON.parse(readFileSync(join(reqDir, "lock"), "utf8")).pid, 99_999_999)
   assert.equal(calls("terminal", "create").length, 0)
 })
 

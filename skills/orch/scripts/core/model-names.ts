@@ -49,18 +49,21 @@ export function usedModel(run: ActualModel): string | null {
   return actual.length === 1 ? actual[0] : (run.effective?.model ?? run.model ?? null)
 }
 
+// Claude id 끝에 붙은 날짜(`claude-haiku-4-5-20251001`)는 세대가 아니다
+const withoutDate = (model: string): string => model.replace(/^(claude-.+)-\d{8}$/, "$1")
+
 export function canonicalModel(model: string | null | undefined): string | null {
   if (model == null) return null
   const grok = /^(grok-\d+(?:\.\d+)*)(?:-[a-z][\w-]*)?$/.exec(model)
   if (grok) return grok[1]
-  return LEGACY_FAMILY_IDS[model] ?? model
+  return LEGACY_FAMILY_IDS[model] ?? withoutDate(model)
 }
 
 export function parseModel(slug: string | null | undefined): ModelName | null {
   if (!slug) return null
   const codex = /^gpt-(\d+(?:\.\d+)*)-([a-z]+)$/.exec(slug)
   if (codex) return { provider: "codex", family: codex[2], generation: codex[1].split(".").map(Number) }
-  const claude = /^claude-([a-z]+)-(\d+(?:-\d+)*)$/.exec(slug)
+  const claude = /^claude-([a-z]+)-(\d+(?:-\d+)*)$/.exec(withoutDate(slug))
   if (claude && CLAUDE_FAMILIES.includes(claude[1])) return { provider: "claude", family: claude[1], generation: claude[2].split("-").map(Number) }
   if (CLAUDE_FAMILIES.includes(slug)) return { provider: "claude", family: slug, generation: null }
   return null

@@ -33,16 +33,18 @@ import { makeParent } from "../paths.ts"
 import { asStateFile, stateFile, type StateFile } from "../state-layout.ts"
 
 export function forkFiles(repo: string, base: string, head: string): { ok: true; files: ForkFiles } | { ok: false; error: string } {
-  const lines = (args: string[]): string[] | null => {
+  const list = (args: string[], end: string): string[] | null => {
     const done = git(repo, args)
-    return done.code === 0 ? done.stdout.split("\n").filter((line) => line) : null
+    return done.code === 0 ? done.stdout.split(end).filter((line) => line) : null
   }
   const ancestor = git(repo, ["merge-base", "--is-ancestor", base, head])
   if (ancestor.code !== 0 && ancestor.code !== 1) return { ok: false, error: `git merge-base --is-ancestor ${base} ${head}: ${ancestor.stderr.trim() || `종료 코드 ${ancestor.code}`}` }
-  const mb = lines(["merge-base", base, head])?.[0]
+  const mb = list(["merge-base", base, head], "\n")?.[0]
   if (!mb) return { ok: false, error: `git merge-base ${base} ${head} 가 커밋을 내지 않았다` }
-  const pr = lines(["diff", "--name-only", "--no-renames", mb, head])
-  const theirs = lines(["diff", "--name-only", "--no-renames", mb, base])
+  // -z 가 없으면 git 이 한글 경로를 따옴표와 8진수로 감싸 설정의 경로 규칙에 맞지 않는다
+  const changed = (to: string) => list(["diff", "--name-only", "--no-renames", "-z", mb, to], "\0")
+  const pr = changed(head)
+  const theirs = changed(base)
   if (pr === null || theirs === null) return { ok: false, error: `git diff ${mb.slice(0, 8)} 를 읽지 못했다` }
   return { ok: true, files: { behind: ancestor.code === 1, pr, base: theirs } }
 }

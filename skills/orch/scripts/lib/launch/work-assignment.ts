@@ -188,9 +188,18 @@ function requestedWork(repo: string, request: Request) {
   const find = (rows: WorkAssignment[]) => {
     if (!continuation) return rows.find(same)
     const priorKey = assignedWorkId(repo, previous, task)
-    return rows.find((entry) => entry.work_id === priorKey)
+    // 작업 id 없는 옛 기록의 Task 는 시작이 확인될 때까지 표시의 task 로만 찾을 수 있다
+    return rows.find((entry) => entry.work_id === priorKey) ?? (task ? rows.find((entry) => entry.pending?.task === task) : undefined)
   }
   return { spec, board, continuation, find }
+}
+
+// 다른 지시서를 같은 워크트리에 지금 띄우는 중인 작업. 터미널이 열리기 전이라 남은 터미널 검사가 보지 못한다.
+// 띄우기가 끝난 표시는 세지 않는다. 확인하지 못한 표시 하나가 그 워크트리의 다른 일까지 막지 않게 한다
+function startingHere(rows: WorkAssignment[], request: Request): WorkAssignment | undefined {
+  if (request.remote) return undefined
+  const worktree = realPath(request.worktree)
+  return rows.find(({ pending }) => pending && !pending.receipt && !pending.remote && pending.worktree === worktree && ownerMayLive(pending.owner))
 }
 
 export async function claimAssignment(repo: string, request: Request, allocate?: (input: InputSize) => RoutingAllocation): Promise<AssignmentClaim | "pending" | undefined> {
@@ -200,6 +209,7 @@ export async function claimAssignment(repo: string, request: Request, allocate?:
   return update(repo, (rows) => {
     const row = find(rows)
     if (row?.pending || (!continuation && (row?.first_started_at || row?.dispatches.some((id) => !row.failed_dispatches?.includes(id))))) return "pending"
+    if (startingHere(rows, request)) return "pending"
     const history = launchHistory(repo)
     const priorLaunches = launchesAt(repo, request.worktree)
     const earlierStart = [...history, ...priorLaunches].some(
@@ -270,8 +280,11 @@ function ownerMayLive(owner: PendingStart["owner"]): boolean {
 // probe 는 잠금 밖에서 부르고, 푸는 순간 같은 표시인지 token 으로 다시 본다. 동시에 확인한 둘째 요청은 새 표시를 건드리지 못한다
 export async function releaseStalePending(repo: string, request: Request, probe: StartProbe, now = Date.now()): Promise<PendingCheck> {
   const { find } = requestedWork(repo, request)
-  const row = find(workAssignments(repo))
+  const rows = workAssignments(repo)
+  const row = find(rows)
   const pending = row?.pending
+  const other = pending ? undefined : startingHere(rows, request)
+  if (other) return { released: false, reason: `지시서 ${other.spec} 를 이 워크트리에 띄우는 중이다(pid ${other.pending?.owner?.pid}). 그 띄우기가 끝난 뒤 다시 부른다` }
   if (!row || !pending) return { released: false, reason: "이미 시작한 작업이다. Orca 실행과 이력을 먼저 확인한다" }
   const since = `${pending.at} 에 부른 시작이 확인 중이다`
   if (pending.receipt) return { released: false, reason: `${since}. dispatch ${pending.receipt.dispatch} 의 결과를 상주 루프가 정리할 때까지 기다린다` }

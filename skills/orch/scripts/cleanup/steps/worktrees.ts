@@ -333,7 +333,7 @@ import {
 import type { VerifyRecord } from "../../lib/cleanup/verify-worktrees.schema.ts"
 import { verificationRecords } from "../../lib/verification/store.ts"
 import { verificationState } from "../../core/verification.ts"
-import type { VerificationEvent } from "../../core/verification.ts"
+import type { VerificationEvent } from "../../core/verifications.schema.ts"
 import { existsSync, readdirSync } from "node:fs"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { mainCheckout } from "../../lib/git.ts"

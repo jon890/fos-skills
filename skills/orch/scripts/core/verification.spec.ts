@@ -3,21 +3,9 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, test } from "node:test"
 import { assign, cancel, fail, merge, pass, request, stopped } from "../../tests/fixtures/verification-events.ts"
-import {
-  assignEvents,
-  hasVerification,
-  linkEvents,
-  parseVerification,
-  readyCommand,
-  receiveEvents,
-  registerEvents,
-  renderVerification,
-  sameEvents,
-  verificationHold,
-  verificationState,
-  verifiedCommit,
-} from "./verification.ts"
-import type { BranchPull, RegisterSource, VerificationEvent } from "./verification.ts"
+import { assignEvents, hasVerification, linkEvents, readyCommand, receiveEvents, registerEvents, sameEvents, verificationHold, verificationState, verifiedCommit } from "./verification.ts"
+import type { BranchPull, RegisterSource } from "./verification.ts"
+import { parseVerification, renderVerification, type VerificationEvent } from "./verifications.schema.ts"
 
 const V = "a".repeat(40)
 const status = (...events: VerificationEvent[]) => verificationState(events, 1).status
