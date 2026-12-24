@@ -263,6 +263,10 @@ const RELATION_HEAD = /부르|부를|호출|의존|참조|쓰는|import|from|cal
 const ROLE_HEAD = /역할|책임|설명|용도|담당|하는 일|what it does|\brole|responsib|purpose|description/i
 // 새 파일의 자리에도 설명은 붙는다. 이 머리가 있으면 자리를 적었어도 역할 표다
 const DUTY_HEAD = /역할|책임|용도|담당|하는 일|what it does|\brole|responsib|purpose/i
+// 값마다 원본인 파일과 그 값을 읽는 쪽을 적은 표의 머리다. 파일의 역할이 아니라 값의 주인을 정한다
+const VALUE_HEAD = /^(?:\S+ )?(?:값|상태|데이터|정보|설정|상수|계약|value|state|data|setting|config|constant|contract)$/i
+const SOURCE_HEAD = /^(?:값의 )?원본(?: (?:파일|위치|자리))?$|^(?:source(?: of truth)?|source file)$/i
+const READER_HEAD = /^(?:읽는|쓰는|사용하는|바꾸는|고치는) (?:쪽|곳)$|^(?:사용처|readers?|consumers?|(?:read|used) by)$/i
 const FOLDER_PATH = /^[\w.@<>*$~-]+(?:\/[\w.@<>*$~-]+)+$/
 
 const PASCAL = /^(?=.*[a-z])[A-Z][A-Za-z0-9]*$/
@@ -278,13 +282,21 @@ const isClass: NameTest = (name) => CLASS_NAME.test(name)
 const isClassLike: NameTest = (name) => isClass(name) || (PASCAL_WORDS.test(name) && !PRODUCT_NAME.test(name))
 const isPascal: NameTest = (name) => PASCAL.test(name) && !PRODUCT_NAME.test(name)
 
-// 글 전체가 클래스 이름이면 첫 이름을 낸다. `com.shop.OrderService`, `order/OrderService`, `OrderService.create()`, `주문 서비스(OrderService)` 도 받는다
+// 조사나 서술어가 있으면 이름이 아니라 문장이다
+const SENTENCE_WORD = /[은는을를다]\.?$|[해돼]요\.?$|(?:에서|에게|으로)$|^(?:is|are|must|should|can|may|never|only)$/i
+const isShortName = (text: string) => wordsOf(text).length <= 3 && !wordsOf(text).some((word) => SENTENCE_WORD.test(word))
+
+// 글 전체가 클래스 이름이면 첫 이름을 낸다. `com.shop.OrderService`, `order/OrderService`, `OrderService.create()` 도 받는다.
+// 괄호 안의 클래스는 `주문 서비스(OrderService)` 처럼 짧은 이름 뒤에서 글이 끝날 때만 본다. `인증(JwtAuthFilter)은 …` 은 규칙을 적은 문장이다
 function classIn(cell: string, test: NameTest): string | null {
   const text = plainCell(cell).replace(/<[^<>]*>|\(\)/g, "")
   const named = (word: string, by: NameTest) => !word.endsWith("/") && !word.includes("*") && word.split("/").at(-1)!.split(".").some(by)
   const outer = wordsOf(text.replace(/\([^()]*\)/g, " "))
   if (outer.length > 0 && outer.every((word) => named(word, test))) return outer[0]
-  const inner = wordsOf([...text.matchAll(/\(([^()]*)\)/g)].map((found) => found[1]).join(" "))
+  const groups = [...text.matchAll(/([^()]*)\(([^()]*)\)/g)]
+  const ended = wordsOf(text.slice(text.lastIndexOf(")") + 1)).length === 0
+  if (!ended || !groups.every((found) => isShortName(found[1]))) return null
+  const inner = wordsOf(groups.map((found) => found[2]).join(" "))
   return inner.length > 0 && inner.every((word) => named(word, isClass)) ? inner[0] : null
 }
 
@@ -294,11 +306,13 @@ const TREE_LANGS = new Set(["", "text", "txt", "plaintext", "tree"])
 const KEPT_FILE =
   /옮기(?:지|면)|옮길 수 없|이동하(?:지|면 안)|옮겨(?:서는|선) 안|바꾸(?:지|면 안)|바꿔(?:서는|선) 안|바꿀 수 없는 파일|(?:이름|경로|자리|위치)[^.]*바꿀 수 없(?!게)|이름을 (?:그대로|유지)|이 이름을 찾|지우(?:지|면 안)|(?:not|never|don't|cannot)\b[^.]*\b(?:move|rename|delete)/i
 const LIST_ENTRY = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/
-const ARROW = /->|=>|[→⇒↓⬇▼]/
+// `←` 는 뺀다. `order.ts  ← 주문을 만든다` 처럼 파일 옆에 역할을 적을 때도 쓴다
+const ARROW = /->|=>|[→⇒↓⬇▼▲▶►◀◄]/
 
 // 절의 이름이 정한 뜻. 하위 절도 위 절의 뜻을 따른다
 const isNaming = (section: Section) => /이름/.test(section.key)
 const isDependency = (section: Section) => /의존/.test(section.key)
+const isOwnership = (section: Section) => /소유|원본|ownership|source of truth/i.test(section.key)
 const isNewPlace = (section: Section) => /새 파일|둘 자리/.test(section.key)
 
 // 표에서 파일이나 클래스를 적은 행을 찾는 함수를 낸다. 없으면 null 이다
@@ -318,6 +332,9 @@ function fileFinder(table: Row[], section: Section, isFolder: IsDir): (row: Row)
   const firstClass = CLASS_HEAD.test(head) ? isPascal : mixed ? isClassLike : isClass
   // 규칙이나 새 파일의 자리와 짝지은 파일은 역할을 적은 것이 아니다
   const paired = relation || newFile || RULE_HEAD.test(head)
+  // 값의 원본을 적은 표. 머리 하나만 바꾼 파일 목록과 가리려고 첫 머리가 값이고, 읽는 쪽이 있거나 소유를 다루는 절일 때만 본다
+  const owned =
+    VALUE_HEAD.test(head) && others.some((name) => SOURCE_HEAD.test(name)) && !heads.some((name) => DUTY_HEAD.test(name)) && (others.some((name) => READER_HEAD.test(name)) || isOwnership(section))
   return (row) => {
     const first = row.cells[0] ?? ""
     // 설명 문서와 ADR 로 가는 링크는 코드 파일의 역할이 아니다. 링크 글만 본다
@@ -333,6 +350,7 @@ function fileFinder(table: Row[], section: Section, isFolder: IsDir): (row: Row)
     for (const [at, cell] of row.cells.entries()) {
       if (at === 0 || paired) continue
       const name = heads[at] ?? ""
+      if (owned && (SOURCE_HEAD.test(name) || READER_HEAD.test(name))) continue
       const text = plainCell(cell)
       if (FILE_HEAD.test(name) || (CLASS_HEAD.test(name) && !inFolder)) {
         const target = /\]\(([^)]*)\)/.exec(cell)?.[1]
