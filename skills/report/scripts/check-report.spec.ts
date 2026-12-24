@@ -55,6 +55,7 @@ describe("브라우저가 뒤 내용을 삼키는 태그", () => {
 
   test("닫지 않은 주석이 다음 주석까지 삼키면 잡는다", () => {
     assert.ok(found("<!-- 첫 절\n<p>사라진다</p>\n<!-- 둘째 절 -->\n<p>뒤</p>").includes("4 tag"))
+    assert.ok(found("<p>앞 <!-- 메모\n사라지는 글\n<!-- 둘째 --> 뒤</p>").includes("4 tag"))
     assert.deepEqual(found("<!-- 첫 절 -->\n<!-- 둘째 절 -->\n<p>뒤</p>"), [])
     assert.deepEqual(found("<!-- 주석은 <!-- 로 연다 -->\n<p>뒤</p>"), [])
   })

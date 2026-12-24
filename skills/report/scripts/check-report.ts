@@ -306,8 +306,9 @@ export function parseHtml(text: string, handlers: Handlers): void {
       const close = /--!?>/.exec(text.slice(i + 4))
       if (close) {
         const inside = text.slice(i + 4, i + 4 + close.index)
-        // 안에 `<!--` 글자만 적은 주석은 제대로 닫힌 것이다. 그 앞에 태그가 있어야 내용을 삼킨 것이다
-        if (/<\/?[a-zA-Z][^>]*>/.test(inside.slice(0, Math.max(0, inside.lastIndexOf("<!--"))))) handlers.swallow?.("주석이 닫히지 않고 다음 주석까지 이어진다", lineAt(i))
+        // 줄 가운데에 `<!--` 글자만 적은 주석은 제대로 닫힌 것이다. 그 앞에 태그가 있거나 줄 머리에서 새로 열면 내용을 삼킨 것이다
+        if (/\n[\t ]*<!--/.test(inside) || /<\/?[a-zA-Z][^>]*>/.test(inside.slice(0, Math.max(0, inside.lastIndexOf("<!--")))))
+          handlers.swallow?.("주석이 닫히지 않고 다음 주석까지 이어진다", lineAt(i))
         i = i + 4 + close.index + close[0].length
       } else if (text[i + 4] === ">") i += 5
       else if (text.startsWith("->", i + 4)) i += 6
