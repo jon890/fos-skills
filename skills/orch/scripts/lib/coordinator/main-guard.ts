@@ -75,7 +75,8 @@ export function dispatchRepo(repo: string, dispatch: string, shown?: ReturnType<
   const raw = id.includes("::") ? id.slice(id.indexOf("::") + 2) : id.replace(/^path:/, "")
   if (isAbsolute(raw) && isCheckout(raw)) return mainCheckout(raw)
   const recorded = readLaunch(repo, dispatch)
-  if (!recorded || got.data?.dispatch?.id !== dispatch || got.data.dispatch.runId !== recorded.run) return null
+  // 기록이 없으면 폴더가 남아 있는 한 그 폴더로 답한다
+  if (!recorded || got.data?.dispatch?.id !== dispatch || got.data.dispatch.runId !== recorded.run) return isAbsolute(raw) && existsSync(raw) ? mainCheckout(raw) : null
   // 기록의 워크트리도 지워졌으면 그 기록을 가진 저장소다
   return mainCheckout(isCheckout(recorded.worktree) ? recorded.worktree : repo)
 }
