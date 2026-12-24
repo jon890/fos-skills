@@ -5,7 +5,7 @@
 // git 이 아닌 명령은 거절로 남아 spawned 에 쌓인다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe } from "node:test"
@@ -298,20 +298,21 @@ describe("orch worktree verify-remove", () => {
       assert.equal(refused.code, 1)
       assert.match(refused.stdout, /^VERIFY-WORKTREE-MOVED /m)
       assert.match(refused.stderr, new RegExp(`진행 중인 ${work}`))
+      assert.match(refused.stderr, /돌아온 변경은 다음 실행이 지우므로/)
       assert.ok(existsSync(path))
       assert.ok(readVerifyRecord(repo, "stopped"))
     })
   }
 
-  test("안쪽 워크트리의 폴더가 이미 없으면 그 등록만으로 거부하지 않는다", async () => {
+  test("안쪽 워크트리의 폴더를 git 모르게 옮겼으면 옛 등록만 보여도 거부하고 옮긴 폴더를 남긴다", async () => {
     assert.equal((await verify("add", "--name", "outer", "--sha", "HEAD")).code, 0)
     const path = join(repo, "worktrees", "repo", "verify-outer")
-    const inner = join(path, "inner")
-    git.addWorktree(inner, git.head())
-    rmSync(inner, { recursive: true })
+    git.addWorktree(join(path, "inner"), git.head())
+    renameSync(join(path, "inner"), join(path, "moved"))
     const r = await verify("remove", "--name", "outer")
-    assert.equal(r.code, 0, r.stderr)
-    assert.ok(!existsSync(path))
+    assert.equal(r.code, 1, r.stdout)
+    assert.match(r.stdout, /^VERIFY-WORKTREE-INNER /m)
+    assert.ok(existsSync(join(path, "moved")))
   })
 
   test("verify-add 기록이 없는 verify- 워크트리는 worker 것일 수 있어 1 로 거부하고 남긴다", async () => {

@@ -131,18 +131,15 @@ function remove(repo: string, name: string): number {
         ? lost === head.sha
           ? `HEAD 가 만든 커밋 ${record.sha} 에서 원격에 없는 커밋으로 움직였다`
           : `HEAD 가 거쳐 간 커밋 ${lost} 이 어느 브랜치에도 없다`
-        : (stopped ?? `HEAD 가 만든 커밋 ${record.sha} 에서 움직였고 git 이 추적하는 파일에 변경이 있다`)
+        : stopped
+          ? // 끝내면 담아 둔 변경이 작업 폴더로 돌아오고 HEAD 는 만든 커밋이라, 다음 실행은 그 변경을 산출물로 보고 지운다
+            `${stopped}. 끝낸 뒤 돌아온 변경은 다음 실행이 지우므로 남길 것은 먼저 커밋해 push 하거나 옮긴다`
+          : `HEAD 가 만든 커밋 ${record.sha} 에서 움직였고 git 이 추적하는 파일에 변경이 있다`
     process.stderr.write(`verify-worktree: ${why}. 남길 것이 없으면 git worktree remove --force ${path} 로 직접 지운다\n`)
     return 1
   }
   const listed = listedWorktrees(repo)
-  // 폴더가 이미 없는 등록은 세지 않는다
-  const inner =
-    listed &&
-    innerWorktree(
-      listed.filter((worktree) => existsSync(worktree.path)),
-      path,
-    )
+  const inner = listed && innerWorktree(listed, path)
   if (!listed || inner) {
     console.log(`VERIFY-WORKTREE-INNER ${path} ${inner ?? ""}`)
     process.stderr.write(`verify-worktree: ${inner ? `안에 다른 워크트리가 있다: ${inner}. 그것을 먼저 정리한다` : "워크트리 목록을 읽지 못했다"}\n`)
