@@ -88,17 +88,25 @@ export function updateSchedules(current, call, result, at) {
   return [...rows.filter((item) => item.id !== row.id), row]
 }
 
+// 반복 예약은 수명이 지난 뒤 첫 실행을 마지막으로 한 번 돌고 지워진다(CronCreate 도구 설명). 그 실행이 지나기 전까지 보인다
 /** @returns {BoardSchedule[]} */
 export function visibleSchedules(current, at) {
   if (!Array.isArray(current)) return []
   return current.flatMap((row) => {
-    if (!row || !Number.isFinite(row.next) || (row.expires !== null && row.expires <= at)) return []
-    // 만료 뒤로 잡힌 실행은 돌지 않는다
-    if (row.next > at) return row.expires === null || row.next <= row.expires ? [row] : []
+    if (!row || !Number.isFinite(row.next)) return []
+    if (row.next > at) return [row]
     if (!row.recurring) return []
-    const nextCronTime = nextCron(row.cron, at - (row.offset || 0))
-    const next = nextCronTime === null ? null : nextCronTime + (row.offset || 0)
-    return next !== null && (row.expires === null || next <= row.expires) ? [{ ...row, next }] : []
+    const offset = row.offset || 0
+    const nextAfter = (time) => {
+      const found = nextCron(row.cron, time - offset)
+      return found === null ? null : found + offset
+    }
+    if (row.expires !== null) {
+      const last = row.next >= row.expires ? row.next : nextAfter(row.expires - 1)
+      if (last === null || last <= at) return []
+    }
+    const next = nextAfter(at)
+    return next === null ? [] : [{ ...row, next }]
   })
 }
 
