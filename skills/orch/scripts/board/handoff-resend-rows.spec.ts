@@ -52,7 +52,9 @@ async function received() {
     const [sent] = items(w.a)
     setItems(w.a, [{ ...sent, "pr-rows": [{ id: "r1", number: 1, name: "앞", requirements: ["REQ1"], after: [], prs: [{ repo: "", number: 101, merged: true }] }] }])
     assert.equal((await handoff(w.a, "feat-a", "--on", B.environment)).status, 0)
-    assert.match(String((await syncB(w)).stdout), /HANDOFF-RECEIVED issue-7/)
+    const out = String((await syncB(w)).stdout)
+    assert.match(out, /HANDOFF-RECEIVED issue-7/)
+    return out
   }
   return { w, rows, resend }
 }
@@ -63,12 +65,27 @@ test("같은 인계가 다시 오면 그 사이 머지된 PR 을 받은 줄에 �
   assert.deepEqual(rows(), [[1, "101 true"], [2]])
 })
 
-test("받은 뒤 재설계로 PR 줄이 바뀌었으면 같은 인계가 다시 와도 옛 표로 되돌리지 않고, 머지된 PR 은 이름이 같은 줄에 적는다", async () => {
-  const { w, rows, resend } = await received()
-  const table = ["새로 나눈 일", "앞", "뒤"].map((name, i) => ({ name, number: i + 1, requirements: ["REQ1"], predecessors: [] }))
-  const design = "f".repeat(40)
-  const applied = writeBoard(w.b.board, [{ kind: "pr-rows-apply", id: "issue-7", prRows: JSON.stringify(table), design }])
-  assert.equal(applied.code, 0, applied.stderr)
-  await resend()
-  assert.deepEqual([rows(), items(w.b)[0]["pr-rows-design"]], [[[1], [2, "101 true"], [3]], design])
+test("받은 뒤 재설계로 PR 줄이 바뀌었으면 같은 인계가 다시 와도 옛 표로 되돌리지 않고, 자리가 같은 줄에만 머지된 PR 을 적는다", async () => {
+  for (const [names, expected] of [
+    [
+      ["앞", "뒤", "새로 나눈 일"],
+      [[1, "101 true"], [2], [3]],
+    ],
+    // 온 번호가 어느 표의 1번인지 알 수 없어 적지 않고 알린다
+    [
+      ["새로 나눈 일", "앞", "뒤"],
+      [[1], [2], [3]],
+    ],
+  ] as const) {
+    const { w, rows, resend } = await received()
+    const table = names.map((name, i) => ({ name, number: i + 1, requirements: ["REQ1"], predecessors: [] }))
+    const design = "f".repeat(40)
+    const applied = writeBoard(w.b.board, [{ kind: "pr-rows-apply", id: "issue-7", prRows: JSON.stringify(table), design }])
+    assert.equal(applied.code, 0, applied.stderr)
+    const out = await resend()
+    assert.deepEqual([rows(), items(w.b)[0]["pr-rows-design"]], [expected, design])
+    const told = /^HANDOFF-PR-ROWS issue-7 재설계로 줄이 바뀌어 PR #101 을 적지 않았다/m
+    if (names[0] === "앞") assert.doesNotMatch(out, told)
+    else assert.match(out, told)
+  }
 })

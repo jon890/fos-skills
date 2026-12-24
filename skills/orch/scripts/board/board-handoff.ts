@@ -87,7 +87,7 @@ import type { BoardOp, Fields, RefusalKind } from "../../../../modules/work-boar
 import { assignee, claimContext, claimIssue, claimText, ClaimError, handOverIssue, issueTitle, parseIssueUrl, readClaims, sameSide, selfMac, type ClaimContext } from "../lib/distribution/claims.ts"
 import { senderOf } from "../core/message-fields.ts"
 import { featureStageOfLine, featureStageText, parseFeatureStages } from "../core/feature-stages.ts"
-import { prRowsOf } from "../../../../modules/work-board/pr-rows.ts"
+import { prRowsOf, rowsOfPr } from "../../../../modules/work-board/pr-rows.ts"
 import { absorbedIds } from "../core/board-details.ts"
 import { boardWorkerRows } from "../core/board-workers.ts"
 import { hasVerification } from "../core/verification.ts"
@@ -871,18 +871,16 @@ function restoreReceivedPrRows(env: Env, record: HandoffRecord, files: string[],
     const { target, located, docs, table } = plan
     if (sha && table?.kind === "valid") {
       // 맡은 뒤 재설계로 표가 바뀌었을 수 있다. 다시 온 인계의 옛 표로 덮으면 새로 생긴 줄이 사라진다.
-      // 이미 적용한 표를 두고, 함께 온 PR 만 이름이 같은 줄에 적는다. 번호는 재설계로 바뀐다
+      // 이미 적용한 표를 두고 함께 온 PR 만 적는다. 메시지에는 번호만 있어 어느 표의 번호인지 모르므로, 두 표에서 번호와 이름이 같은 줄에만 적는다
       const before = findItem(env, record.item)
       const applied = before?.["pr-rows-design"]
       const keep = again && typeof applied === "string" && applied !== "" && !designNewer(env.repo, applied, sha)
       const now = keep && Array.isArray(before?.["pr-rows"]) ? (before["pr-rows"] as Array<{ number?: unknown; name?: unknown }>) : []
-      const placed = !keep
-        ? links
-        : links?.flatMap((link) => {
-            const name = table.rows.find((row) => row.number === link.number)?.name.trim()
-            const row = now.find((one) => typeof one.number === "number" && name !== undefined && String(one.name).trim() === name)
-            return row ? [{ ...link, number: row.number as number }] : []
-          })
+      const sameRow = (link: HandoffPrLink) => table.rows.some((old) => old.number === link.number && now.some((row) => row.number === old.number && String(row.name).trim() === old.name.trim()))
+      const placed = keep ? links?.filter(sameRow) : links
+      // 이미 어느 줄에 걸린 PR 은 그 줄의 머지 반영이 맡는다
+      const left = keep ? (links ?? []).filter((link) => !sameRow(link) && rowsOfPr(before ?? {}, "", link.pr).length === 0) : []
+      if (left.length > 0) say(`HANDOFF-PR-ROWS ${record.item} 재설계로 줄이 바뀌어 PR ${left.map((link) => `#${link.pr}`).join(", ")} 을 적지 않았다. 맞는 줄에 직접 적는다`)
       const wrote = boardCall(env, {
         kind: "pr-rows-apply",
         id: record.item,
