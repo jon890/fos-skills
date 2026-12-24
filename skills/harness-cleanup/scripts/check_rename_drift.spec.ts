@@ -39,3 +39,9 @@ test("번호 목록의 라벨과 콜론으로 끝나는 라벨도 본다", () =>
     assert.ok(done.stdout.includes('"옛 절" 을 바꿨는데'), done.stdout)
   }
 })
+
+test("콜론을 뗀 이름이 다른 글에 남아 있어도 콜론까지 적은 참조는 계속 잡는다", () => {
+  const r = renamed("**배포:** 서버에 올린다.\n\n이 스킬은 배포 뒤에 쓴다.", "**릴리스:** 서버에 올린다.\n\n이 스킬은 배포 뒤에 쓴다.", "**배포:** 절을 따른다.\n")
+  const done = r.run("check_rename_drift", [r.root])
+  assert.equal(done.code, 1, done.stdout)
+})

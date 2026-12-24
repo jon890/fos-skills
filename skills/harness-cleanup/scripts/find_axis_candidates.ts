@@ -123,8 +123,17 @@ const MEMORY_OFF = /쓰지\s*않|사용하지\s*않|끄라고|끈다|꺼\s*둔|�
 const MEMORY_ON = /사용해|사용한다|사용하라|켜라고|켠다|켜\s*둔|(?<!비)활성화(?!하지)/
 const ENV_WORD = /환경\s*변수|환경변수/
 const LIST_ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s/
-// 문장이 정한 환경 변수 값. `0 으로 설정한다`
-const ENV_VALUE = /([A-Za-z0-9_./:-]+)[`"']?\s*(?:으로|로)\s*(?:설정|지정|둔|두어|둘|넣)/g
+// 환경 변수에 넣을 값으로 적은 글자. 백틱 조각이거나 `0 으로`, `1 을` 처럼 조사가 붙은 영문과 숫자다
+const VALUE = /`([^`\s]+)`|([A-Za-z0-9_./:@~-]*[A-Za-z0-9])\s*(?:을|를|으로|로)(?![가-힣])/g
+// 설정 파일 이름과 그 안의 `env` 는 값이 아니다
+const NOT_VALUE = /^(?:env|settings|.*\.(?:json|toml|ya?ml|md|sh))$/i
+// 금지한 동작의 낱말. 한 문장에 다른 동작이 함께 있으면 금지 항목 하나로 막지 못한다
+const ACTIONS: Record<string, RegExp> = {
+  Read: /읽/,
+  Edit: /고치|고친|수정|편집|쓰지|쓰거나|덮어/,
+  Bash: /실행|돌리/,
+  기타: /커밋|출력|푸시|공유|전송|노출|남기|복사|삭제|지우|만들/,
+}
 const TOKEN = /[A-Za-z0-9_.-]{6,}/g
 
 function asObject(value: unknown): Record<string, unknown> | null {
@@ -375,6 +384,15 @@ function envNames(text: string): string[] {
   return [...names]
 }
 
+// 문장이 그 변수에 정한 값. 변수 이름 뒤에서 다음 변수나 문장 끝까지를 먼저 보고, 없으면 글 전체에서 찾는다
+function statedValues(text: string, name: string, names: string[]): string[] {
+  const values = (part: string) => [...part.matchAll(VALUE)].map((match) => match[1] ?? match[2]).filter((value) => !names.includes(value) && !NOT_VALUE.test(value))
+  const after = text.slice(text.indexOf(name) + name.length).replace(/^`/, "")
+  const ends = [after.search(/[.!?](?:\s|$)/), ...names.filter((other) => other !== name).map((other) => after.search(new RegExp(`\`?${escapeRegExp(other)}`)))].filter((at) => at >= 0)
+  const own = values(after.slice(0, Math.min(after.length, ...ends)))
+  return own.length ? own : values(text)
+}
+
 function hookEvidence(hook: HookHit): string {
   const matcher = hook.matcher ? ` ${hook.matcher}` : ""
   return `${hook.path}:${hook.line} 훅 ${hook.event}${matcher} ${hook.base}`
@@ -470,7 +488,7 @@ function candidatesOf(rules: { path: string; text: string }[], files: SettingsFi
         const line = para.lines.find((item) => item.text.includes(name))?.n ?? para.lines[0].n
         const evidence = hit ? `${hit.path}:${hit.line} 키 env.${name}` : `${files[0].path} 키 env.${name} 없음`
         const asks = ENV_SET.test(text) && !ENV_BLOCK.test(text)
-        const wanted = [...text.matchAll(ENV_VALUE)].map((match) => match[1]).filter((value) => value !== name)
+        const wanted = statedValues(text, name, envNames(text))
         const differs = asks && hit !== null && wanted.length > 0 && !wanted.includes(String(hit.value))
         found.push({
           file: rule.path,
@@ -484,16 +502,20 @@ function candidatesOf(rules: { path: string; text: string }[], files: SettingsFi
       }
       if (PROHIBITION.test(text)) {
         const overlaps = (item: { entry: string }) => permissionTokens(item.entry).some((token) => text.includes(token))
-        const covers = (item: { entry: string }) => {
-          const tool = sentenceTool(text)
-          return tool !== null && entryTool(item.entry) === tool && entryTarget(item.entry)?.test(text) === true
-        }
+        const denies = entries.filter((item) => item.kind === "deny").map((item) => item.entry)
+        const covered = coveredTargets(text, denies)
+        const covers = (item: { entry: string }) => covered.some((target) => blocksTarget(item.entry, target))
+        // 짧은 이름(`.env`)은 permissionTokens 가 보지 않는다. 대상 가운데 하나라도 막으면 겹친 것이다
+        const touches = (item: { entry: string }) => overlaps(item) || namedTargets(text, entryTool(item.entry)).some((target) => blocksTarget(item.entry, target))
         const denyCover = entries.find((item) => item.kind === "deny" && covers(item))
-        const denyOverlap = entries.find((item) => item.kind === "deny" && overlaps(item))
+        const denyOverlap = entries.find((item) => item.kind === "deny" && touches(item))
         const allow = entries.find((item) => item.kind === "allow" && overlaps(item))
         const entry = denyCover ?? denyOverlap ?? allow
         if (entry) {
-          const line = para.lines.find((item) => entryTarget(entry.entry)?.test(item.text) || permissionTokens(entry.entry).some((token) => item.text.includes(token)))?.n ?? para.lines[0].n
+          const line =
+            para.lines.find(
+              (item) => namedTargets(item.text, entryTool(entry.entry)).some((target) => blocksTarget(entry.entry, target)) || permissionTokens(entry.entry).some((token) => item.text.includes(token)),
+            )?.n ?? para.lines[0].n
           const blocks = entry.kind === "deny" && covers(entry)
           found.push({
             file: rule.path,
@@ -596,16 +618,40 @@ function entryTool(entry: string): string {
   return /^([A-Za-z]+)\(/.exec(entry)?.[1] ?? ""
 }
 
-// 항목이 막는 대상 전체가 문장에 있는지 보는 정규식. 일부 낱말만 같으면 다른 대상이다
-function entryTarget(entry: string): RegExp | null {
+// 문장이 이름으로 적은 대상. 백틱 조각과 백틱 밖의 영문 낱말이다. 명령은 인자까지 한 대상이다
+function namedTargets(sentence: string, tool: string): string[] {
+  const quoted = [...sentence.matchAll(/`([^`]+)`/g)].map((match) => match[1])
+  const word = tool === "Bash" ? /[\w.~/@:=*-]+(?: +[\w.~/@:=*-]+)*/g : /[\w.~/@:=*-]+/g
+  const bare = [...sentence.replace(/`[^`]*`/g, " , ").matchAll(word)].map((match) => match[0].replace(/[.:]+$/, "")).filter((text) => /[A-Za-z]/.test(text))
+  return [...quoted, ...bare].map((text) => text.trim().replace(/^\.\//, "").replace(/\/$/, ""))
+}
+
+// 항목이 그 대상 전체를 막는가. 일부 낱말만 같으면 다른 대상이다
+function blocksTarget(entry: string, target: string): boolean {
   const spec = /^[A-Za-z]+\((.+)\)$/.exec(entry)?.[1]
-  if (!spec) return null
+  if (!spec) return false
   const wide = /(?::\*| \*|\/\*\*?)$/.test(spec)
-  const target = spec.replace(/^(?:\.\/|\*\*\/)/, "").replace(/(?::\*| \*|\/\*\*?)$/, "")
-  if (!target || target.includes("*")) return null
   // 와일드카드 없는 명령은 인자가 더 붙은 명령을 막지 않는다
-  const exact = !wide && entryTool(entry) === "Bash" ? "(?!\\s+[\\w-])" : ""
-  return new RegExp(`(?<![\\w./-])(?:\\./)?${escapeRegExp(target)}(?![\\w-]|\\.\\w)${exact}`)
+  if (entryTool(entry) === "Bash" && !wide) return false
+  const base = spec.replace(/^(?:\.\/|\*\*\/)/, "").replace(/(?::\*| \*|\/\*\*?|\/)$/, "")
+  return base !== "" && !base.includes("*") && (target === base || target.startsWith(`${base}${entryTool(entry) === "Bash" ? " " : "/"}`))
+}
+
+// 금지 항목들이 문장 하나가 금지한 것을 모두 막을 때, 그 문장의 대상을 낸다
+function coveredTargets(text: string, denies: string[]): string[] {
+  for (const sentence of text.split(/(?<=[.!?])\s+/)) {
+    // `.env 말고는`, `.env 뿐 아니라` 는 적은 이름 밖의 것을 금지한다
+    if (!PROHIBITION.test(sentence) || /말고|외에|제외|빼고|뿐/.test(sentence)) continue
+    const tool = sentenceTool(sentence)
+    const actions = Object.keys(ACTIONS).filter((name) => ACTIONS[name].test(sentence))
+    if (tool === null || actions.length !== 1 || actions[0] !== tool) continue
+    const targets = namedTargets(sentence, tool)
+    // `.env 와 비밀 파일` 처럼 이름 없이 말로 적은 대상이 함께 있으면 막는지 알 수 없다
+    const joined = sentence.match(/[,、]|[\w`]\s?(?:와|과|나|이나|랑|이랑)\s|\s(?:및|또는)\s/g)?.length ?? 0
+    if (!targets.length || joined >= targets.length) continue
+    if (targets.every((target) => denies.some((entry) => entryTool(entry) === tool && blocksTarget(entry, target)))) return targets
+  }
+  return []
 }
 
 function render(files: SettingsFile[], hooks: HookHit[], git: GitHook[] | null, found: Candidate[]): string {

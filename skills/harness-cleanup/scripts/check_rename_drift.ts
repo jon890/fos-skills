@@ -117,6 +117,15 @@ function existsIn(repo: string, base: string, path: string): boolean {
   return git(repo, "cat-file", "-e", `${base}:${path}`).code === 0
 }
 
+// 끝의 마침표와 콜론은 이름이 아니다. check_references 도 떼고 본다
+const bareLabel = (label: string) => pyStrip(label.replace(/[.:\s]+$/u, "").replace(PAREN_TAIL, ""))
+
+// 줄 머리의 헤딩이나 굵은 라벨. 없으면 null 이다
+function labelOf(line: string): string | null {
+  const m = LABEL.exec(line.replace(LIST_MARKER, ""))
+  return m && pyStrip((m[1] ?? m[2]).replace(PAREN_TAIL, ""))
+}
+
 // `SKILL.md` 에서 사라진 헤딩과 굵은 라벨
 function removedLabels(repo: string, base: string, md: string): string[] {
   // `-` 줄만 읽으므로 맥락 줄 없이(-U0) 받는다. 지운 줄은 맥락 줄 수와 상관없이 같다
@@ -124,12 +133,8 @@ function removedLabels(repo: string, base: string, md: string): string[] {
   const found = new Set<string>()
   for (const line of pySplitLines(diff)) {
     if (!line.startsWith("-") || line.startsWith("---")) continue
-    const text = line.slice(1).replace(LIST_MARKER, "")
-    const m = LABEL.exec(text)
-    if (!m) continue
-    // 끝의 마침표와 콜론은 이름이 아니다. check_references 도 떼고 본다
-    const label = pyStrip((m[1] ?? m[2]).replace(/[.:\s]+$/u, "").replace(PAREN_TAIL, ""))
-    if (label) found.add(label)
+    const label = labelOf(line.slice(1))
+    if (label && bareLabel(label)) found.add(label)
   }
   return [...found].sort(pyStrCompare)
 }
@@ -202,12 +207,20 @@ export function main(argv: string[]): number {
     scanned++
 
     const body = readTextReplace(md)
-    for (const label of removedLabels(repo, base, rel)) {
+    const current = new Set(pySplitLines(body).map((line) => bareLabel(labelOf(line) ?? "")))
+    for (const removed of removedLabels(repo, base, rel)) {
+      const bare = bareLabel(removed)
+      // 이름이 그대로이고 끝의 콜론만 바뀐 것은 이름을 바꾼 것이 아니다
+      if (removed !== bare && current.has(bare)) continue
       // 그 이름이 지금도 SKILL.md 에 있으면 이름을 바꾼 것이 아니라 옮긴 것이다.
       // diff 는 이동을 삭제와 추가로 보여주므로 이 가드가 없으면 절 이동마다 오탐이 난다.
-      if (body.includes(label)) continue
+      if (body.includes(removed)) continue
 
-      let owners = referenceDocs(refs).filter((p) => readTextReplace(p).includes(label))
+      // 콜론까지 적은 참조가 있으면 그것만 본다. 없으면 콜론을 뗀 이름으로 찾는다
+      const holding = (text: string) => referenceDocs(refs).filter((p) => readTextReplace(p).includes(text))
+      const exact = holding(removed)
+      const label = exact.length ? removed : bare
+      let owners = exact.length ? exact : holding(bare)
 
       // 기준 커밋에 없던 참조 문서는 드리프트 대상이 아니다.
       // 절을 새 참조 파일로 옮기는 것이 이 스킬이 처방하는 정상 작업인데,

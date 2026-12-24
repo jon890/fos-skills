@@ -55,6 +55,17 @@ test("갈라 나온 세션 파일에 복사된 호출은 한 번만 세고, 세�
   )
 })
 
+test("갈라 나온 파일을 먼저 읽어도 정정과 중단이 있던 쪽의 신호를 남긴다", () => {
+  const shared = [call("plan", "2026-12-20T00:01:00Z", "t1")]
+  const original = [...shared, user("틀렸어, 다시 해", "2026-12-20T00:02:00Z"), user("[Request interrupted by user]", "2026-12-20T00:03:00Z")]
+  const fork = [...shared, user("고마워", "2026-12-20T00:02:00Z")]
+  for (const files of [
+    { aaaa: original, bbbb: fork },
+    { aaaa: fork, bbbb: original },
+  ])
+    assert.deepEqual(usage(files).counts.plan, [1, 1, 1, 1, 0, 0, 6])
+})
+
 test("한 파일에 두 번 실린 슬래시 명령 레코드는 한 번만 센다", () => {
   const slash = user("<command-name>/plan</command-name>", "2026-12-20T00:00:00Z", { uuid: "u1" })
   assert.deepEqual(usage({ a: [slash, slash] }).counts.plan, [1, 1, 0, 0, 0, 0, 0])

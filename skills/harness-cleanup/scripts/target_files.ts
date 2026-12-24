@@ -6,7 +6,6 @@ import { homedir } from "node:os"
 import { readTextReplace, spawn, write } from "./io.ts"
 import { exists, isDir, isFile, isRelativeTo, pathName, pathParents, pathParent, pathParts, pathSuffix, pjoin, pyPath, pyResolve, relativeTo, walk } from "./pylike.ts"
 import { pyStrCompare } from "../../../modules/kit/py.ts"
-import { lineKinds } from "../../../modules/kit/code-fence.ts"
 
 export const SKIP_PARTS = new Set([".git", ".omx", ".venv", "node_modules", "applications", "cache", "data", "logs", "private", "reports", "sources", "tasks", "worktrees"])
 
@@ -72,10 +71,18 @@ function* importedGuides(guide: string, root: string): Generator<string> {
   } catch {
     return
   }
-  const lines = text.split("\n")
-  const kinds = lineKinds(lines)
-  for (const [at, line] of lines.entries()) {
-    if (kinds[at] !== "text") continue
+  let fence = ""
+  for (const line of text.split("\n")) {
+    const [, marker, info = ""] = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/) ?? []
+    // 백틱 블록의 언어 이름 자리에는 백틱이 없다. 한 줄짜리 ```코드``` 는 블록이 아니다
+    if (marker && !fence && !(marker[0] === "`" && info.includes("`"))) {
+      fence = marker
+      continue
+    }
+    if (fence) {
+      if (marker?.startsWith(fence) && line.trim() === marker) fence = ""
+      continue
+    }
     if (/^( {4}|\t)/.test(line)) continue
     const prose = line.replace(/(`+).*?\1/g, "")
     for (const [, reference] of prose.matchAll(/(?:^|\s)@([^\s`<>]+?\.md)(?=[.,;:!?)]?(?:\s|$))/g)) {

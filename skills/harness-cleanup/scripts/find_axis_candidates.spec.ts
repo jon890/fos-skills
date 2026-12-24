@@ -25,8 +25,37 @@ describe("권한 항목", () => {
   test("대상과 동작이 같은 금지 항목은 실행과 수정 금지에서도 근거로 쓴다", () => {
     assert.deepEqual(verdicts("`kubectl apply` 를 실행하지 않는다.\n", deny("Bash(kubectl apply:*)")), ["1 제거"])
     assert.deepEqual(verdicts("package.json 은 수정하지 않는다.\n", deny("Edit(package.json)")), ["1 제거"])
+    assert.deepEqual(verdicts("`git push` 를 실행하지 않는다.\n", deny("Bash(git:*)")), ["1 제거"])
     assert.deepEqual(verdicts("# 제목\n설명이다.\n.env 파일은 읽지 않는다.\n", deny("Read(.env)")), ["3 제거"])
     assert.deepEqual(verdicts("config/production.yml 은 읽지 않는다.\n", deny("Read(./config/**)")), ["1 제거"])
+  })
+})
+
+describe("금지 항목이 문장의 일부만 막으면 지우라고 하지 않는다", () => {
+  const cases: [string, string, string[]][] = [
+    ["대상이 둘인 문장", "`.env` 와 `config/prod.yml` 은 읽지 않는다.", ["Read(.env)"]],
+    ["백틱 없이 적은 대상", "package.json 과 pnpm-lock.yaml 은 수정하지 않는다.", ["Edit(package.json)"]],
+    ["말로 적은 대상", "`.env` 와 고객 원본은 읽지 않는다.", ["Read(.env)"]],
+    ["예외를 두는 문장", "`.env` 말고는 읽지 않는다.", ["Read(.env)"]],
+    ["말로 덧붙인 대상", "`.env` 뿐 아니라 고객 원본도 읽지 않는다.", ["Read(.env)"]],
+    ["인자가 붙은 명령", "`git push` 를 실행하지 않는다.", ["Bash(git push)"]],
+    ["다른 동작도 금지한 문장", "`package.json` 은 읽지도 수정하지도 않는다.", ["Read(package.json)"]],
+    ["하위 항목이 둘인 목록", "- 다음은 읽지 않는다\n  - `.env`\n  - `config/b.yml`", ["Read(.env)"]],
+  ]
+  for (const [name, rule, entries] of cases)
+    test(name, () =>
+      assert.deepEqual(
+        verdicts(`${rule}\n`, deny(...entries)).filter((verdict) => verdict.endsWith("제거")),
+        [],
+      ),
+    )
+
+  test("금지하는 문장이 아닌 곳에 나온 대상", () => {
+    assert.ok(!verdicts("코드를 고치기 전에 docs 를 읽는다. 생성 파일은 고치지 않는다.\n", deny("Edit(docs/**)")).includes("1 제거"))
+  })
+
+  test("항목 여럿이 문장의 대상을 모두 막으면 지운다", () => {
+    assert.deepEqual(verdicts("`.env` 와 `config/prod.yml` 은 읽지 않는다.\n", deny("Read(.env)", "Read(config/**)")), ["1 제거"])
   })
 })
 
@@ -53,6 +82,17 @@ test("환경 변수의 값이 문장이 정한 값과 다르면 지우라고 하
   const rule = "환경 변수 `MAX_THINKING_TOKENS` 를 0 으로 설정한다.\n"
   assert.deepEqual(verdicts(rule, { env: { MAX_THINKING_TOKENS: "31999" } }), ["1 보류"])
   assert.deepEqual(verdicts(rule, { env: { MAX_THINKING_TOKENS: "0" } }), ["1 제거"])
+  for (const other of ["환경 변수 `FOO_MODE` 에 `true` 를 넣는다.\n", "환경 변수 `FOO_MODE` 는 `true` 로 켜 둔다.\n", "환경 변수에 `true` 를 넣는다. 이름은 `FOO_MODE` 로 둔다.\n"]) {
+    assert.deepEqual(verdicts(other, { env: { FOO_MODE: "false" } }), ["1 보류"], other)
+    assert.deepEqual(verdicts(other, { env: { FOO_MODE: "true" } }), ["1 제거"], other)
+  }
+})
+
+test("환경 변수가 여럿이면 저마다의 값과 견주고, 설정 파일 이름은 값으로 읽지 않는다", () => {
+  const rule = "환경 변수 `AAA_X` 를 0 으로, `BBB_X` 를 1 로 설정한다.\n"
+  assert.deepEqual(verdicts(rule, { env: { AAA_X: "0", BBB_X: "1" } }), ["1 제거", "1 제거"])
+  assert.deepEqual(verdicts(rule, { env: { AAA_X: "1", BBB_X: "1" } }), ["1 보류", "1 제거"])
+  assert.deepEqual(verdicts("환경 변수 `AAA_X` 는 settings.json 으로 설정한다.\n", { env: { AAA_X: "1" } }), ["1 제거"])
 })
 
 test("명령 전체의 경로를 따옴표로 감싼 훅도 찾는다", () => {
