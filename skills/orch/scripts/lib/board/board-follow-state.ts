@@ -1,4 +1,4 @@
-// 다른 세션 PR 연결 기록 `<orch 루트>/state/board-follow.json`(docs/features/board/board-follow/design.md 「연결 기록」). 형식은 lib/board/board-follow.schema.ts 가 정의한다.
+// 다른 세션 PR 연결 기록 `store/board/board-follow.json`(docs/features/board/board-follow/design.md 「연결 기록」). 형식은 lib/board/board-follow.schema.ts 가 정의한다.
 // 쓰기는 파일 옆 잠금 안에서 읽고 rename 으로 바꾼다(lib/board/board-unmatched.ts 와 같다). 훅과 사건 목록은 잠금 없이 읽는다(peekFollowState).
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { savedText, withStateLock } from "../fs.ts"
