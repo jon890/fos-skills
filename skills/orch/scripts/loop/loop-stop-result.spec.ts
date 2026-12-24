@@ -4,10 +4,11 @@
 // 신호를 보내 끄는 경우(stopped)는 가짜 프로세스 표(tests/helpers/loop-host.ts)로 orch-loop-process-start.spec.ts 의 LOOP-STOPPED 가 본다.
 
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, test } from "node:test"
 import { tempDir } from "../../../../modules/testkit/temp.ts"
+import { withPidTable } from "../lib/process.ts"
 import { withRun, type RunResult } from "../lib/proc.ts"
 import { stopRun } from "./lifecycle.ts"
 
@@ -143,5 +144,65 @@ describe("stopRun 의 결과 타입", () => {
     process.env.ORCH_LOOP_RUNS_LOCK_WAIT_SEC = "0.3"
     assert.deepEqual(await call("r1"), { kind: "busy", lock })
     assert.ok(registered("r1"))
+  })
+
+  // 신호를 받으면 끝나는 가짜 프로세스 표
+  function signals(): { sent: string[]; stop: (run: string) => ReturnType<typeof call> } {
+    const sent: string[] = []
+    const table = {
+      signal: (pid: number, sig: NodeJS.Signals | 0) => {
+        // pid 1 은 등록 잠금을 쥔 다른 프로세스다
+        if (pid === 1 && sig === 0) return
+        if (pid === loopPid && sig === 0 && sent.length === 0) return
+        if (pid !== loopPid || sent.length > 0) throw Object.assign(new Error("ESRCH"), { code: "ESRCH" })
+        sent.push(String(sig))
+      },
+    }
+    return { sent, stop: (run) => withPidTable(table, () => call(run)) }
+  }
+
+  test("끝나지 못한 종료를 이어 갈 때 등록 잠금을 얻지 못하면 busy 이고 등록을 만들지 않는다", async () => {
+    loopJson(loopPid, ["r1"])
+    const lock = state("loop-runs.lock")
+    write(lock, "1")
+    process.env.ORCH_LOOP_RUNS_LOCK_WAIT_SEC = "0.3"
+    assert.deepEqual(await call("r1"), { kind: "busy", lock })
+    assert.equal(registered("r1"), false)
+  })
+
+  test("앞선 종료가 등록만 빼고 끝나지 못했으면 등록을 다시 만들지 않고 이어서 끈다", async () => {
+    loopJson(loopPid, ["r1"])
+    const { sent, stop } = signals()
+    assert.deepEqual(await stop("r1"), { kind: "stopped", pid: loopPid })
+    assert.deepEqual(sent, ["SIGTERM"])
+    assert.equal(registered("r1"), false)
+  })
+
+  test("끝나지 못한 종료라도 다른 Run 의 세션이 부르면 foreign 이고 등록을 만들지 않는다", async () => {
+    loopJson(loopPid, ["r1"])
+    caller = "r2"
+    const { sent, stop } = signals()
+    assert.deepEqual(await stop("r1"), { kind: "foreign", pid: loopPid, runs: ["r1"], caller: { kind: "caller", run: "r2" } })
+    assert.deepEqual(sent, [])
+    assert.equal(registered("r1"), false)
+  })
+
+  test("잠금을 기다리는 사이 다른 Run 이 등록하거나 등록 파일이 깨지면 끝나지 못한 종료로 보지 않고 루프를 끄지 않는다", async () => {
+    for (const text of [JSON.stringify({ run: "r2", specs_dir: null, registered_at: "2026-01-02T00:00:00Z" }), "{"]) {
+      loopJson(loopPid, ["r1"])
+      const lock = state("loop-runs.lock")
+      write(lock, "1")
+      process.env.ORCH_LOOP_RUNS_LOCK_WAIT_SEC = "5"
+      setTimeout(() => {
+        write(state("loop-runs", "r2.json"), text)
+        rmSync(lock)
+      }, 300)
+      const { sent, stop } = signals()
+      assert.deepEqual(await stop("r1"), { kind: "not-registered", run: "r1", legacy: null })
+      assert.deepEqual(sent, [])
+      assert.equal(readFileSync(state("loop-runs", "r2.json"), "utf8"), text)
+      assert.equal(registered("r1"), false)
+      rmSync(state("loop-runs", "r2.json"))
+    }
   })
 })
