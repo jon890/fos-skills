@@ -801,7 +801,7 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
   }
 
   for (const path of ["마무리, PR 줄 있음", "마무리, 기능 단계"] as const) {
-    test(`같은 업무의 다른 PR 이 열려 있어도 연동 요청의 합친 기능 항목은 남은 일을 끝낸 뒤 다시 실행한 마무리가 닫는다: ${path}`, async (t) => {
+    test(`같은 업무의 다른 PR 이 열려 있어도 연동 요청의 합친 기능 항목은 남은 일을 끝낸 뒤 다시 실행한 마무리가 닫고, 업무는 완료로 알리지 않는다: ${path}`, async (t) => {
       const c = setup(t)
       const it = requestItem(c, path, { next: [line("비용 확인")] })
       c.state.open = [
@@ -813,8 +813,16 @@ describe("finish-pr 흐름", { concurrency: 4 }, () => {
       assert.deepEqual(it.states(), ["doing", "accepted"], both(r))
       it.save({ ...it.load(), next: [] })
       const again = await it.finish(args)
-      has(both(again), "보드 req-1 done")
-      assert.deepEqual(it.states(), ["done", "done"], both(again))
+      has(both(again), "마지막 PR 판정: 중간(업무 PROJ-123, 남은 PR #80")
+      // 항목과 요청은 닫되, 열린 PR 이 남은 업무는 완료로 알리지 않는다
+      assert.deepEqual(
+        [it.states(), it.lasts()],
+        [
+          ["done", "done"],
+          [false, false],
+        ],
+        both(again),
+      )
     })
   }
 

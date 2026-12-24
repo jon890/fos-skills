@@ -1283,11 +1283,15 @@ async function finish(args: Args, repo: string): Promise<number> {
     out(`REQUEST-OPEN ${request?.id} ${line}`)
     return fail("요청의 현재 범위와 배포를 확인한 뒤 마무리를 다시 실행한다")
   }
+  // 연동 요청의 항목을 이번에 닫아도 되는가
+  let closable = false
   if (managed) {
     // 완료 훅에 보낼 판정과 보드를 닫을 판정에 같은 단계 및 PR 조건을 쓴다.
-    last = deployed && !handoffProblem && reflectBoard({ preview: true, allowClose: true })
+    closable = deployed && !handoffProblem && reflectBoard({ preview: true, allowClose: true })
+    // 다시 실행해 닫는 항목은 남은 일만 봤다. 같은 업무의 다른 PR 이 남았으면 항목은 닫되 업무의 마지막 PR 로 알리지 않는다
+    last = closable && !(closeReflected && verdict.known && !verdict.last)
   }
-  const finishing = managed ? startRequestFinish(request, last) : {}
+  const finishing = managed ? startRequestFinish(request, closable) : {}
   if (finishing.line) return deferRequest(finishing.line)
   try {
     const lastReason =
@@ -1318,7 +1322,7 @@ async function finish(args: Args, repo: string): Promise<number> {
 
     if (managed) {
       const result = finishDeliveryRequest(request, verdict.known ? finishReason : unjudgedReason, args.run ?? null, () => {
-        const closed = reflectBoard({ preview: false, allowClose: last && problems.length === 0 })
+        const closed = reflectBoard({ preview: false, allowClose: closable && problems.length === 0 })
         if (problems.length === 0) cleanupSpecs(last && closed)
         if (problems.length === 0 && !closed) tellOpen()
         return closed
