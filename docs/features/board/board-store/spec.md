@@ -23,7 +23,7 @@ orch 가 보드를 고칠 때 명령마다 board.ts 를 프로세스로 띄우�
 | 읽기 두 벌 | orch 의 `readBoard` 는 단계 줄을 그대로 두었고, board.ts 의 `normalizeItem` 은 `{text, done}` 으로 바꿨다 | `skills/orch/scripts/lib/board.ts` 의 `readBoard`, `extensions/work-board/bin/board.ts` 의 `normalizeItem`(지금은 `modules/work-board/ops.ts`) |
 | CLI 사용자 | 코디네이터와 사람이 `board.ts mark`, `set`, `detail-edit` 을 직접 치고, 설치 테스트가 `--help` 를 본다. 보드 창은 읽기만 한다 | `extensions/work-board/hooks/register.js` 의 `DECIDE_PROMPT`, `scripts/repo-checks/test-plugin-install.ts` 의 `check` |
 | 테스트 비용 | `orch-loop-step-ready.spec.ts` 한 파일에서 board.ts 160번, board-sync 41번, board-follow 41번을 띄웠다 | 2026-12-13 `NODE_OPTIONS=--import` 측정 |
-| 배포 | orch 와 work-board 는 같은 플러그인으로 같은 커밋에 묶여 나간다 | [ADR-006](../../../adr/006-work-board-in-plugin.md), [ADR-022](../../../adr/022-extension-directory-layout.md) |
+| 배포 | orch 와 work-board 는 같은 플러그인으로 같은 커밋에 묶여 나간다 | [ADR-006](../../../adr/006-work-board-in-plugin.md) |
 
 ## 범위
 
