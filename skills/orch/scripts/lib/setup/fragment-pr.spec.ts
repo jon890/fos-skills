@@ -350,6 +350,39 @@ test("GitHub 조회나 원격 읽기가 실패하면 PR 을 열지 않고 이유
   assert.equal(w.sync(sources).action, "opened", "다음 틱에 풀리면 연다")
 })
 
+const FORBIDDEN = "GraphQL: Resource not accessible by personal access token"
+
+test("PR 을 열거나 본문을 고치지 못하면 GitHub 이 답한 이유를 알리고 PR 본문은 싣지 않는다", (w) => {
+  w.base({ "AGENTS.md": doc(V1) })
+  const v2 = w.bundle("v2", { rules: [V1, V2] })
+  // gh pr create 는 주 checkout 에 커밋하지 않은 파일이 있으면 그 수를 답 앞에 쓴다. 수가 바뀌어도 같은 이유다
+  const holds = [1, 2].map((n) => {
+    w.gh.failNext("pulls.create", { kind: "exit", stderr: `Warning: ${n} uncommitted change${n > 1 ? "s" : ""}\npull request create failed: ${FORBIDDEN} (createPullRequest)\n` })
+    return w.sync(v2).holds
+  })
+  assert.deepEqual(holds[0], [`갱신 PR 을 열지 못했다: gh pr create 가 종료 코드 1 로 끝났다: pull request create failed: ${FORBIDDEN} (createPullRequest)`])
+  assert.deepEqual(holds[1], holds[0])
+  w.sync(v2)
+  w.gh.failNext("pulls.edit", { kind: "exit", stderr: `${FORBIDDEN} (updatePullRequest)\n` })
+  assert.deepEqual(w.sync(w.bundle("v3", { rules: [V1, V2, V3] })).holds, [`갱신 PR #1 의 본문을 고치지 못했다: gh pr edit 가 종료 코드 1 로 끝났다: ${FORBIDDEN} (updatePullRequest)`])
+})
+
+test("PR 목록과 저장소 주소를 읽지 못해도 GitHub 이 답한 이유를 알린다", (w) => {
+  w.base({ "AGENTS.md": doc(V1) })
+  const sources = w.bundle("v2", { rules: [V1, V2] })
+  w.gh.failNext("pulls.list", { kind: "exit", stderr: `${FORBIDDEN}\n` })
+  assert.deepEqual(w.sync(sources).holds, [`갱신 PR 을 조회하지 못했다: gh pr list 가 종료 코드 1 로 끝났다: ${FORBIDDEN}`])
+  w.gh.failNext("repos.info", { kind: "exit", stderr: `${FORBIDDEN}\n` })
+  assert.deepEqual(w.sync(sources).holds, [`저장소 주소를 읽지 못했다: gh repo view 가 종료 코드 1 로 끝났다: ${FORBIDDEN}`])
+})
+
+test("답이 비어 있으면 실패한 명령과 종료 코드를 알린다", (w) => {
+  w.base({ "AGENTS.md": doc(V1) })
+  const sources = w.bundle("v2", { rules: [V1, V2] })
+  w.gh.failNext("pulls.create", { kind: "timeout" })
+  assert.deepEqual(w.sync(sources).holds, ["갱신 PR 을 열지 못했다: gh pr create 가 종료 코드 124 로 끝났다"])
+})
+
 nodeTest("배포하는 조각의 지금 원본은 버전 목록의 마지막에 있고, 앞 버전과 같은 내용으로 되돌리지 않았다", () => {
   const dir = new URL("../../../fragments/", import.meta.url)
   const history = JSON.parse(readFileSync(new URL("history.json", dir), "utf8")) as Record<string, string[]>
