@@ -46,6 +46,7 @@ import { otherBoardNotice } from "../lib/board/board-window.ts"
 import { mainCheckout } from "../lib/git.ts"
 import { fullAsked } from "../lib/output.ts"
 import { readApprovals } from "../lib/board/approvals.ts"
+import { isPending } from "../core/approvals.ts"
 import { appendStepLaunch, stepLaunches } from "../lib/advance/step-launches.ts"
 import { hideEventTag, parseEventTag } from "../../../../extensions/work-board/hooks/event-tags.js"
 import { parseStepMark } from "../../../../extensions/work-board/hooks/step-marks.js"
@@ -423,12 +424,12 @@ export async function main(argv: string[]): Promise<number> {
     }
   }
   if (verb === "clear-done") {
-    // 열린 단계 승인은 id 와 칸에 단계 번호를 담는다(step-<항목>-<번호>). 번호를 다시 매기면 다른 단계를 가리키므로 그 항목은 고치지 않는다
+    // 승인 카드는 단계 번호를 담는다. 번호를 다시 매기면 다른 단계를 가리키므로, 아직 처리하지 않은 카드가 있는 항목은 종류와 상관없이 고치지 않는다
     let held: Set<string>
     try {
       held = new Set(
         readApprovals(values.repo ?? process.cwd())
-          .entries.filter((row) => row.state === "open" && row.kind === "step" && row.item !== null)
+          .entries.filter((row) => isPending(row) && row.step !== null && row.item !== null)
           .map((row) => String(row.item)),
       )
     } catch (e) {
@@ -437,7 +438,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     if (!values.all && held.has(id)) {
       process.stderr.write(
-        `${id} 에 열린 단계 승인이 있어 끝난 단계를 지우지 않았다. 번호를 다시 매기면 승인이 다른 단계를 가리킨다. orch board approval list 로 보고 처리하거나 거둔 뒤 다시 부른다\n`,
+        `${id} 에 열린 단계 승인이나 아직 처리하지 않은 카드가 있어 끝난 단계를 지우지 않았다. 번호를 다시 매기면 카드가 다른 단계를 가리킨다. orch board approval list 로 보고 처리하거나 거둔 뒤 다시 부른다\n`,
       )
       return 1
     }

@@ -223,3 +223,34 @@ test("clear-done 은 열린 단계 승인이 있는 항목의 번호를 바꾸�
   assert.match(all.err, /a: 열린 단계 승인이 있다/)
   await ok(["show", "a", "--full"], "BOARD a doing 1/2\n✓ 1. 구현\n2. [ask] 배포")
 })
+
+test("clear-done 은 단계 번호가 있고 아직 처리하지 않은 카드가 있으면 종류와 상태에 상관없이 번호를 바꾸지 않는다", async () => {
+  const approvals = join(repo, ".orch/state/approvals.json")
+  mkdirSync(dirname(approvals), { recursive: true })
+  const card = { version: 1, title: "배포", run: "R", terminal: null, preview: null, item: "a", step: 2, then: null, real: null, command: null }
+  const rest = { createdAt: "2026-11-21T00:00:00Z", press: null, note: null, reason: null }
+  const cases: [string, string, number | null, boolean][] = [
+    ["step", "approved", 2, true],
+    ["step", "revise", 2, true],
+    ["post", "open", 2, true],
+    ["post", "approved", 2, true],
+    ["post", "open", null, false],
+    ["step", "used", 2, false],
+  ]
+  for (const [kind, state, number, held] of cases) {
+    save([
+      {
+        id: "a",
+        status: "doing",
+        details: [
+          { text: "1. 구현", done: true },
+          { text: "2. [ask] 배포", done: false },
+        ],
+      },
+    ])
+    const closedAt = state === "open" ? null : "2026-11-21T01:00:00Z"
+    writeFileSync(approvals, JSON.stringify({ seq: 1, entries: [{ id: "card", kind, state, ...card, step: number, ...rest, closedAt }] }))
+    if (held) await refused(["clear-done", "a"], /아직 처리하지 않은 카드/)
+    else await ok(["clear-done", "a"], "BOARD-CLEAR a 1 0/1")
+  }
+})
