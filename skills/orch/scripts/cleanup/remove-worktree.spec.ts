@@ -91,7 +91,11 @@ function route(argv: string[], opts: RunOptions = {}): RunResult {
     const stderr = argv.includes("push") ? rejectPush(argv) : ""
     if (stderr) return { code: 1, stdout: "", stderr, timedOut: false }
     // 메모리 가짜는 받는 쪽의 실행 명령을 모른다. rejectPush 가 본다
-    const args = argv.slice(1).filter((arg) => !arg.startsWith("--receive-pack="))
+    // 열쇠마다 값이 하나라 --get-all 의 답이 --get 과 같다. 여러 항목은 줄바꿈이 든 값 하나로 둔다
+    const args = argv
+      .slice(1)
+      .filter((arg) => !arg.startsWith("--receive-pack="))
+      .map((arg) => (arg === "--get-all" ? "--get" : arg))
     const done = memoryGit.run(args, { cwd: opts.cwd, env: opts.env, input: opts.input })
     const hidden = hideUntracked && argv.includes("status") && !argv.some((arg) => /^(?:status\.showUntrackedFiles=(?:normal|all)|--untracked-files=(?:normal|all))$/.test(arg))
     return hidden ? { ...done, stdout: done.stdout.replace(/^\?\? .*\n/gm, "") } : done
@@ -134,6 +138,8 @@ beforeEach(() => {
   git("init", "-q", "--bare", "-b", "main", origin)
   git("init", "-q", "-b", "main", repo)
   git("-C", repo, "remote", "add", "origin", origin)
+  // 실제 git 은 remote add 가 적지만 메모리 가짜는 적지 않는다
+  git("-C", repo, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
   git("-C", repo, "commit", "-q", "--allow-empty", "-m", "init")
   git("-C", repo, "push", "-q", "-u", "origin", "main")
   wt = join(tmp, "wt")
@@ -621,6 +627,270 @@ describe("원격에 없는 커밋", () => {
   })
 })
 
+describe("지우기 전의 원격 확인", () => {
+  const FETCH_FAILED = { code: 128, stdout: "", stderr: "fatal: unable to access\n", timedOut: false as const }
+
+  // 이 저장소가 부른 fetch 를 모은다. fail 을 주면 그 답으로 실패시킨다
+  function watchFetch(t: { mock: typeof mock }, fail?: RunResult): string[] {
+    const real = memoryGit.run.bind(memoryGit)
+    const calls: string[] = []
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => {
+      if (!args.includes("fetch")) return real(args, call)
+      calls.push(args.slice(args.indexOf("fetch")).join(" "))
+      return fail ?? real(args, call)
+    })
+    return calls
+  }
+
+  // 다른 클론에서 원격을 바꾼다. 이 저장소는 fetch 하기 전까지 모른다
+  function elsewhere(...push: string[]): void {
+    const other = join(tmp, "elsewhere")
+    if (!existsSync(other)) git("clone", "-q", git("-C", repo, "remote", "get-url", "origin"), other)
+    git("-C", other, "push", "-q", ...push)
+  }
+
+  // 워크트리의 feat 에 커밋을 하나 만들어 원격의 브랜치로 올린다
+  function pushed(remote = "origin", branch = "feat"): string {
+    git("-C", wt, "commit", "-q", "--allow-empty", "-m", "하나뿐인 커밋")
+    git("-C", wt, "push", "-q", remote, `HEAD:refs/heads/${branch}`)
+    return git("-C", wt, "rev-parse", "HEAD")
+  }
+
+  function keptAll(head: string): void {
+    assert.equal(existsSync(wt), true)
+    assert.equal(git("-C", wt, "rev-parse", "HEAD"), head)
+  }
+
+  test("원격에서 지워진 브랜치를 아직 모르면 받아 보고 거부해 워크트리와 브랜치를 남긴다", async () => {
+    const head = pushed()
+    elsewhere("origin", "--delete", "feat")
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 1, r.out)
+    has(r.out, `거부: ${wt} 에 원격에 없는 커밋 1 개`)
+    keptAll(head)
+    assert.equal(git("-C", repo, "rev-parse", "refs/heads/feat"), head)
+  })
+
+  test("다시 쓰이기 전의 origin/main 에만 있는 detached HEAD 는 거부한다", async () => {
+    const before = git("-C", repo, "rev-parse", "origin/main")
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    const head = pushed("origin", "main")
+    git("-C", repo, "fetch", "-q", "origin")
+    elsewhere("--force", "origin", `${before}:refs/heads/main`)
+    assert.equal(git("-C", repo, "rev-parse", "origin/main"), head)
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, `거부: ${wt} 에 원격에 없는 커밋 1 개`)
+    keptAll(head)
+  })
+
+  test("원격을 받지 못하면 이유와 다음 명령을 내고 거부한다", async (t) => {
+    const head = pushed()
+    watchFetch(t, FETCH_FAILED)
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "원격에 없는 커밋이 있는지 확인하지 못했다(원격을 받지 못했다: origin: fatal: unable to access)")
+    has(r.out, "다음: `git fetch <원격>` 이 되는지 확인하고 다시 실행한다")
+    keptAll(head)
+  })
+
+  test("--merged-head 로 확인되면 네트워크가 끊겨도 받지 않고 지운다", async (t) => {
+    const head = pushed()
+    const calls = watchFetch(t, FETCH_FAILED)
+    const r = await removeWorktree({}, ["--delete-branch", "--merged-head", head])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "deleted branch feat")
+    assert.deepEqual(calls, [])
+  })
+
+  test("시간을 넘기면 기준 브랜치나 다른 원격으로 다시 기다리지 않는다", async (t) => {
+    const head = pushed()
+    git("-C", repo, "remote", "add", "upstream", git("-C", repo, "remote", "get-url", "origin"))
+    const calls = watchFetch(t, { code: -1, stdout: "", stderr: "", timedOut: true })
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "원격을 받지 못했다: origin: 시간 초과")
+    assert.deepEqual(calls, ["fetch -q --prune origin"])
+    keptAll(head)
+  })
+
+  test("지금 있는 ref 로도 원격에 없는 커밋이 있으면 받지 않고 거부한다", async (t) => {
+    git("-C", wt, "commit", "-q", "--allow-empty", "-m", "올리지 않은 커밋")
+    const calls = watchFetch(t)
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "원격에 없는 커밋 1 개")
+    assert.deepEqual(calls, [])
+  })
+
+  test("HEAD 와 만든 리뷰 브랜치를 함께 확인해도 원격은 한 번만 받는다", async (t) => {
+    git("-C", wt, "branch", "-m", "review/pr-7")
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    const calls = watchFetch(t)
+    const r = await removeWorktree({ prViews: { 7: { state: "MERGED", headRefOid: "x" } } }, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "deleted branch review/pr-7")
+    assert.deepEqual(calls, ["fetch -q --prune origin"])
+  })
+
+  test("detached 워크트리를 만든 리뷰 브랜치의 커밋이 지워진 원격 브랜치에만 있으면 브랜치를 남긴다", async () => {
+    git("-C", wt, "branch", "-m", "review/pr-7")
+    const head = pushed()
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    elsewhere("origin", "--delete", "feat")
+    const r = await removeWorktree({ prViews: { 7: { state: "MERGED", headRefOid: "x" } } }, ["--delete-branch"])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "브랜치 남김 review/pr-7: 원격에 없는 커밋 1 개")
+    assert.equal(git("-C", repo, "rev-parse", "refs/heads/review/pr-7"), head)
+  })
+
+  test("--fetched 로 받은 ref 는 다시 받지 않고, 그 밖의 ref 는 근거로 쓰지 않는다", async (t) => {
+    const head = pushed()
+    const calls = watchFetch(t)
+    const refused = await removeWorktree({}, ["--fetched", "refs/remotes/origin/main"])
+    assert.equal(refused.code, 1, refused.out)
+    has(refused.out, "원격에 없는 커밋 1 개")
+    keptAll(head)
+    const removed = await removeWorktree({}, ["--fetched", "refs/remotes/origin/main", "--fetched", "refs/remotes/origin/feat"])
+    assert.equal(removed.code, 0, removed.out)
+    assert.deepEqual(calls, [])
+  })
+
+  test("origin 에 없는 커밋이 다른 원격에 있으면 그 원격도 받아 보고 지운다", async (t) => {
+    const fork = join(tmp, "fork.git")
+    git("init", "-q", "--bare", "-b", "main", fork)
+    git("-C", repo, "remote", "add", "fork", fork)
+    git("-C", repo, "config", "remote.fork.fetch", "+refs/heads/*:refs/remotes/fork/*")
+    pushed("fork")
+    const calls = watchFetch(t)
+    const r = await removeWorktree({})
+    assert.equal(r.code, 0, r.out)
+    assert.deepEqual(calls, ["fetch -q --prune origin", "fetch -q --prune fork"])
+  })
+
+  test("fetch 에서 뺀 브랜치에만 커밋이 있으면 그 까닭과 다음 명령을 내고 거부한다", async () => {
+    git("-C", repo, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*\n^refs/heads/tmp/*")
+    const head = pushed("origin", "tmp/x")
+    git("-C", repo, "update-ref", "refs/remotes/origin/tmp/x", head)
+    const r = await removeWorktree({})
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "원격에 없는 커밋이 있는지 확인하지 못했다(remote.origin.fetch 가 모든 브랜치를 받지 않는다)")
+    has(r.out, "다음: 커밋이 든 원격 브랜치를 `git config --get-all remote.<원격>.fetch`")
+    keptAll(head)
+  })
+})
+
+describe("원격을 받는 동안 바뀐 워크트리", () => {
+  // 원격을 받은 바로 뒤에 다른 세션이 한 일처럼 change 를 한 번 부른다
+  function duringFetch(t: { mock: typeof mock }, change: () => void): void {
+    const real = memoryGit.run.bind(memoryGit)
+    let done = false
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => {
+      const got = real(args, call)
+      if (!done && args.includes("fetch")) {
+        done = true
+        change()
+      }
+      return got
+    })
+  }
+
+  test("git 이 무시하는 설정 파일이 생겼으면 거부한다", async (t) => {
+    writeFileSync(join(repo, ".git", "info", "exclude"), ".env\n")
+    duringFetch(t, () => writeFileSync(join(wt, ".env"), "SECRET=1\n"))
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 1, r.out)
+    has(r.out, "주 checkout 에 같은 내용이 없는 설정 파일(git 이 무시한다): .env")
+    assert.equal(readFileSync(join(wt, ".env"), "utf8"), "SECRET=1\n")
+  })
+
+  test("HEAD 가 다른 커밋으로 옮겨 갔으면 원격에 있어도 거부한다", async (t) => {
+    duringFetch(t, () => {
+      git("-C", wt, "commit", "-q", "--allow-empty", "-m", "받는 동안 만든 커밋")
+      git("-C", wt, "push", "-q", "origin", "feat")
+    })
+    const r = await removeWorktree({}, ["--delete-branch"])
+    assert.equal(r.code, 1, r.out)
+    has(r.out, `거부: ${wt} 의 HEAD 가 원격을 받는 동안 바뀌었다`)
+    assert.equal(existsSync(wt), true)
+  })
+})
+
+describe("--fetched 의 값", () => {
+  for (const ref of ["refs/heads/feat", "refs/remotes/", "refs/remotes/origin/main..refs/heads/feat", "origin/feat", ""])
+    test(`원격 추적 ref 의 구체적인 이름이 아닌 「${ref}」 는 사용법 오류로 끝낸다`, async () => {
+      git("-C", wt, "commit", "-q", "--allow-empty", "-m", "하나뿐인 커밋")
+      const r = await removeWorktree({}, ["--delete-branch", `--fetched=${ref}`])
+      assert.equal(r.code, 2, r.out)
+      has(r.out, "--fetched 는 refs/remotes/ 로 시작하는 원격 추적 ref 다")
+      assert.equal(existsSync(wt), true)
+    })
+})
+
+describe("원격을 받는 방법과 근거", () => {
+  test("pruneTags 를 켠 저장소에서도 로컬 태그를 지우지 않게 받는다", async (t) => {
+    // 메모리 가짜는 태그를 정리하지 않는다. 실제 git 이 이 설정으로 태그를 지우지 않는 것은 부르는 인자로 본다
+    const calls: string[] = []
+    const real = memoryGit.run.bind(memoryGit)
+    t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => {
+      if (args.includes("fetch")) calls.push(args.join(" "))
+      return real(args, call)
+    })
+    const r = await removeWorktree({})
+    assert.equal(r.code, 0, r.out)
+    assert.equal(calls.length, 1, calls.join("\n"))
+    has(calls[0], "-c remote.origin.pruneTags=false fetch -q --prune origin")
+  })
+
+  test("모든 브랜치와 함께 받는 PR head 에 있는 커밋은 원격에 있는 것으로 본다", async () => {
+    git("-C", repo, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*\n+refs/pull/*/head:refs/remotes/pr/*")
+    git("-C", wt, "checkout", "-q", "--detach")
+    git("-C", wt, "commit", "-q", "--allow-empty", "-m", "pr head")
+    const head = git("-C", wt, "rev-parse", "HEAD")
+    git("-C", wt, "push", "-q", "origin", "HEAD:refs/pull/7/head")
+    git("-C", repo, "update-ref", "refs/remotes/pr/7", head)
+    const r = await removeWorktree({})
+    assert.equal(r.code, 0, r.out)
+    assert.equal(existsSync(wt), false)
+  })
+
+  test("같은 변경의 커밋도 이번에 받은 ref 에 있을 때만 원격에 있는 것으로 본다", async () => {
+    writeFileSync(join(wt, "a.txt"), "a")
+    git("-C", wt, "add", "a.txt")
+    git("-C", wt, "commit", "-q", "-m", "fix: 같은 변경")
+    git("-C", repo, "checkout", "-q", "-b", "rebased", "origin/main")
+    git("-C", repo, "commit", "-q", "--allow-empty", "-m", "앞 커밋")
+    writeFileSync(join(repo, "a.txt"), "a")
+    git("-C", repo, "add", "a.txt")
+    git("-C", repo, "commit", "-q", "-m", "fix: 같은 변경")
+    git("-C", repo, "push", "-q", "origin", "rebased")
+    const refused = await removeWorktree({}, ["--fetched", "refs/remotes/origin/main"])
+    assert.equal(refused.code, 1, refused.out)
+    has(refused.out, "원격에 없는 커밋 1 개")
+    const removed = await removeWorktree({}, ["--fetched", "refs/remotes/origin/rebased"])
+    assert.equal(removed.code, 0, removed.out)
+  })
+
+  test("--merged-head 로 받지 않고 지운 뒤에도 검증 브랜치의 커밋은 원격을 받아 확인한다", async () => {
+    git("-C", wt, "branch", "-m", "verify/impl")
+    git("-C", wt, "commit", "-q", "--allow-empty", "-m", "하나뿐인 커밋")
+    git("-C", wt, "push", "-q", "origin", "HEAD:refs/heads/feat")
+    const only = git("-C", wt, "rev-parse", "HEAD")
+    git("-C", repo, "branch", "--unset-upstream", "verify/impl")
+    git("-C", wt, "checkout", "-q", "--detach", "origin/main")
+    const other = join(tmp, "elsewhere")
+    git("clone", "-q", git("-C", repo, "remote", "get-url", "origin"), other)
+    git("-C", other, "push", "-q", "origin", "--delete", "feat")
+    const spec = join(tmp, "spec-verify-impl.md")
+    writeFileSync(spec, "# 인수 검증\n\nworker 역할: 검증\n브랜치: `verify/impl`\n")
+    recordLaunch(repo, { dispatch: "ctx_v", terminal: null, worktree: realpathSync(wt), run: null, spec })
+    const r = await removeWorktree({}, ["--delete-branch", "--merged-head", git("-C", repo, "rev-parse", "origin/main")])
+    assert.equal(r.code, 0, r.out)
+    has(r.out, "브랜치 남김 verify/impl: 원격에 없는 커밋 1 개")
+    assert.equal(git("-C", repo, "rev-parse", "refs/heads/verify/impl"), only)
+  })
+})
+
 describe("쓰는 프로세스 조회", () => {
   test("lsof 가 오류로 끝나면 거부한다. 목록 없이 오류만 낸 1 도 같다", async () => {
     for (const lsofFail of [1, 2]) {
@@ -997,9 +1267,15 @@ describe("확인한 뒤 브랜치에 생긴 커밋", () => {
     assert.equal(tipOf("feat"), made.sha)
   })
 
+  // 원격을 받았으면 처음부터 다시 보므로, 받은 ref 로 두 번째 세는 것이 마지막 조회다
+  function lastCount(): (args: string[]) => boolean {
+    let counted = 0
+    return (args) => args.includes("rev-list") && args.includes("HEAD") && args.includes("--remotes=origin") && ++counted === 2
+  }
+
   test("원격에 없는 커밋을 조회한 직후에 생긴 커밋도 확인하지 않은 것으로 보고 브랜치를 남긴다", async (t) => {
     // 끝 커밋을 조회 뒤에 읽으면 이 커밋을 확인한 것으로 잘못 알고 지운다
-    const made = commitAfter(t, "feat", (args) => args.includes("rev-list") && args.includes("HEAD") && args.includes("--remotes"))
+    const made = commitAfter(t, "feat", lastCount())
     const r = await removeWorktree({}, ["--delete-branch"])
     assert.equal(r.code, 0, r.out)
     has(r.out, "브랜치 남김 feat: 확인한 뒤 끝 커밋이 바뀌었다")
@@ -1031,10 +1307,11 @@ describe("확인한 뒤 브랜치에 생긴 커밋", () => {
     git("-C", wt, "checkout", "-q", "--detach", "origin/main")
     const real = memoryGit.run.bind(memoryGit)
     let late = ""
+    const isLast = lastCount()
     t.mock.method(memoryGit, "run", (args: string[], call?: { cwd?: string }) => {
       const done = real(args, call)
       // 원격에 없는 커밋을 센 뒤 터미널 소유 상태를 다시 읽는 사이에 다른 세션이 커밋한 것이다
-      if (!late && args.includes("rev-list") && args.includes("HEAD") && args.includes("--remotes")) {
+      if (!late && isLast(args)) {
         assert.equal(real(["-C", wt, "commit", "-q", "--allow-empty", "-m", "늦게 생긴 커밋"]).code, 0)
         late = real(["-C", wt, "rev-parse", "HEAD"]).stdout.trim()
       }
@@ -1448,6 +1725,70 @@ describe("정리 명령(cleanup-sweep)이 직접 지우는 워크트리", () => 
     gone(path, await runSweep(["--apply"]))
     assert.ok(locales.length > 0)
     for (const locale of locales) assert.match(locale ?? "", /\.UTF-8$/)
+  })
+
+  test("워크트리를 여럿 지워도 원격은 회차에 한 번만 받는다", async () => {
+    const paths = ["feat-one", "feat-two"].map((name) => sweep.freshGoneBranch(name))
+    fx.gitCalls.length = 0
+    const out = await runSweep(["--apply"])
+    for (const path of paths) gone(path, out)
+    const fetches = fx.gitCalls.filter((call) => / fetch /.test(call))
+    assert.equal(fetches.length, 1, fetches.join("\n"))
+  })
+
+  describe("Run 범위로 좁힌 정리가 PR 없이 끝난 워크트리를 지울 때", () => {
+    // 코디네이터가 띄워 끝난 worker 의 워크트리 둘. 커밋도 PR 도 없다
+    function finished(): string[] {
+      const names = ["meas-one", "meas-two"]
+      const paths = names.map((name) => sweep.worktree(name, { commits: 0, push: false }))
+      fx.workers = paths.map((path, i) => ({
+        runId: "run_x",
+        dispatchId: `ctx_${i}`,
+        dispatchStatus: "completed",
+        workerState: "succeeded",
+        agentTerminalHandle: `term_${i}`,
+        resource: { worktreeId: `x::${path}`, terminalHandle: `term_${i}`, ownershipState: "owned" },
+      }))
+      fx.allWorkers = fx.workers
+      fx.terminals = [...paths.map((path, i) => ({ handle: `term_${i}`, worktreePath: path })), { handle: "tm", agentIdentity: "codex" }]
+      paths.forEach((path, i) => sweep.inWorld(() => recordLaunch(fx.repo, { dispatch: `ctx_${i}`, terminal: `term_${i}`, worktree: path, run: "run_x", branch: names[i] })))
+      // 다른 메인이 저장소를 맡고 있어 --run 없는 정리가 이 Run 의 워크트리로 좁혀진다
+      fx.runs = { main: [], run_x: fx.workers }
+      const entries = join(fx.repo, ".orch", "state", "loop-runs")
+      mkdirSync(entries, { recursive: true })
+      writeFileSync(join(entries, "main.json"), JSON.stringify({ run: "main", registered_at: "2026-11-17T00:00:00Z", coordinator_terminal: "tm" }))
+      const ok = (body: unknown) => ({ code: 0, stdout: JSON.stringify(body), stderr: "", timedOut: false })
+      fx.answers.set(fx.env.ORCA!, (a) => {
+        if (a[1] === "run-current") return ok({ ok: true, result: { run: { id: "run_x" } } })
+        if (a[1] === "run-list") return ok({ ok: true, result: { runs: [{ id: "main", coordinator_handle: "tm" }, { id: "run_x" }] } })
+        return null
+      })
+      return paths
+    }
+    const fetches = () => fx.gitCalls.filter((call) => / fetch /.test(call))
+
+    test("처음 필요할 때 한 번만 받아 함께 쓴다", async () => {
+      const paths = finished()
+      fx.gitCalls.length = 0
+      const out = await runSweep(["--apply"])
+      for (const path of paths) gone(path, out)
+      assert.equal(fetches().length, 1, fetches().join("\n"))
+    })
+
+    test("원격이 답하지 않으면 한 번만 기다리고, 터미널을 닫기 전에 모두 남긴다", async () => {
+      const paths = finished()
+      fx.gitCalls.length = 0
+      const run = fx.git.run
+      fx.git.run = (args, call) => (args.includes("fetch") ? { code: -1, stdout: "", stderr: "", timedOut: true } : run.call(fx.git, args, call))
+      const out = await runSweep(["--apply"])
+      for (const path of paths) {
+        exists(path, out)
+      }
+      has(out, `건너뜀 ${paths[0]}: 원격 브랜치를 모두 받지 못해 커밋이 원격에 있는지 확인하지 못했다`)
+      assert.equal(fetches().length, 1, fetches().join("\n"))
+      assert.deepEqual(sweep.sweepCalls("terminal close"), [])
+      assert.deepEqual(sweep.sweepCalls("worker-release"), [])
+    })
   })
 
   test("6시간이 지난 검증 워크트리도 HEAD 가 옮겨졌으면 커밋과 기록을 남긴다", async () => {

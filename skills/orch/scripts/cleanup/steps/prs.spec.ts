@@ -312,6 +312,61 @@ describe("원격 브랜치를 모두 받지 못한 회차의 detached 워크트�
     assert.equal(git("-C", fx.repo, "rev-parse", "origin/main"), before)
   })
 
+  // 메모리 가짜는 remote.origin.fetch 를 읽지 않는다. 실제 git 처럼 전체 fetch 가 updated 인 ref 만 갱신하고 지우게 한다
+  function narrowFetch(specs: string[], updated: (ref: string) => boolean): void {
+    git("-C", fx.repo, "config", FETCH, specs.join("\n"))
+    const run = fx.git.run
+    const refs = () =>
+      new Map(
+        git("-C", fx.repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes/origin/")
+          .split("\n")
+          .map((row) => row.split(" ") as [string, string]),
+      )
+    fx.git.run = (args, call) => {
+      if (!args.includes("--prune")) return run.call(fx.git, args, call)
+      const before = refs()
+      const done = run.call(fx.git, args, call)
+      const after = refs()
+      for (const [ref, oid] of before) if (!updated(ref) && !ref.endsWith("/HEAD") && after.get(ref) !== oid) git("-C", fx.repo, "update-ref", ref, oid)
+      for (const ref of after.keys()) if (!updated(ref) && !ref.endsWith("/HEAD") && !before.has(ref)) git("-C", fx.repo, "update-ref", "-d", ref)
+      return done
+    }
+  }
+  const EXCLUDED = ["+refs/heads/*:refs/remotes/origin/*", "^refs/heads/tmp/*"]
+  const notTmp = (ref: string) => !ref.startsWith("refs/remotes/origin/tmp/")
+
+  for (const [what, specs, updated] of [
+    ["빼는 항목이 있으면 그 이름만 빼고", EXCLUDED, notTmp],
+    ["앞부분으로 고른 브랜치만 받으면 그 이름을", ["+refs/heads/feat*:refs/remotes/origin/feat*"], (ref: string) => ref.startsWith("refs/remotes/origin/feat")],
+  ] as const) {
+    test(`fetch 설정에 ${what} 믿고 받은 브랜치에 있는 커밋을 지운다`, async () => {
+      const path = detachedAt("on-live", pushCommit("feat-live", "origin/main"))
+      narrowFetch([...specs], updated)
+      const out = await runSweep(["--apply"])
+      gone(path, out)
+      lacks(out, "원격 브랜치를 모두 받지 못해")
+    })
+  }
+
+  test("fetch 에서 뺀 이름의 옛 ref 에만 있는 커밋은 남기고, 받지 못했다고 적지 않는다", async () => {
+    const oid = pushCommit("tmp/x", "origin/main")
+    git("-C", fx.repo, "update-ref", "refs/remotes/origin/tmp/x", oid)
+    const path = detachedAt("on-tmp", oid)
+    git("-C", fx.repo, "push", "-q", "origin", "--delete", "tmp/x")
+    git("-C", fx.repo, "update-ref", "refs/remotes/origin/tmp/x", oid)
+    narrowFetch(EXCLUDED, notTmp)
+    const out = await runSweep(["--apply"])
+    exists(path, out)
+    has(out, `건너뜀 detached ${path}: HEAD 가 이번에 받은 원격 브랜치에 없다. remote.origin.fetch 가 모든 브랜치를 받지 않아`)
+    lacks(out, "원격 브랜치를 모두 받지 못해")
+  })
+
+  test("빼는 항목이 있어도 지워진 원격 브랜치에만 있는 커밋은 지우지 않는다", async () => {
+    const path = onDeleted()
+    narrowFetch(EXCLUDED, notTmp)
+    exists(path, await runSweep(["--apply"]))
+  })
+
   test("모든 브랜치를 받는 설정이면 기준을 한 번 더 받지 않는다", async () => {
     await runSweep(["--apply"])
     assert.ok(!fx.gitCalls.some((call) => call.endsWith(BASE_REF)), fx.gitCalls.join("\n"))

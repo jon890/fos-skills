@@ -50,6 +50,18 @@ class RepoGit {
     return this.head()
   }
 
+  // 실제 git 은 remote add 가 remote.origin.fetch 를 적지만 메모리 가짜는 적지 않는다
+  addOrigin(url: string): void {
+    this.run(["remote", "add", "origin", url])
+    this.run(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"])
+  }
+
+  // 명령이 부른 fetch 의 수와, 주면 fetch 가 내는 실패 답
+  fetches = 0
+  fetchFails: RunResult | null = null
+  // fetch 가 끝난 바로 뒤에 다른 세션이 한 일
+  afterFetch: (() => void) | null = null
+
   // git worktree add --detach <path> <커밋>. 이미 있으면 false
   addWorktree(path: string, at: string): boolean {
     return this.memory.run(["worktree", "add", "-q", "--detach", path, at], { cwd: this.main }).code === 0
@@ -78,9 +90,20 @@ class RepoGit {
   runner(refuse: Runner): Runner {
     return (argv: string[], opts: RunOptions = {}): RunResult => {
       if (argv[0] !== "git") return refuse(argv, opts)
+      if (argv.includes("fetch")) {
+        this.fetches += 1
+        if (this.fetchFails) return this.fetchFails
+        const done = this.memory.run(argv.slice(1), { cwd: opts.cwd })
+        this.afterFetch?.()
+        return done
+      }
       if (!argv.includes("--format=%H %gd"))
         return this.memory.run(
-          argv.slice(1).filter((arg) => arg !== "--ignore-submodules=none"),
+          // 열쇠마다 값이 하나라 --get-all 의 답이 --get 과 같다
+          argv
+            .slice(1)
+            .filter((arg) => arg !== "--ignore-submodules=none")
+            .map((arg) => (arg === "--get-all" ? "--get" : arg)),
           { cwd: opts.cwd },
         )
       if (!this.passed) return { code: 128, stdout: "", stderr: "fatal", timedOut: false }
@@ -186,7 +209,7 @@ describe("orch worktree verify-remove", () => {
   test("움직인 HEAD 가 원격 추적 브랜치에 있으면 지우고, 추적 파일 변경이 있으면 거부한다", async () => {
     const origin = join(tmp, "origin.git")
     git.run(["init", "-q", "--bare", "-b", "main", origin], tmp)
-    git.run(["remote", "add", "origin", origin])
+    git.addOrigin(origin)
     assert.equal((await verify("add", "--name", "pushed", "--sha", "HEAD")).code, 0)
     const path = join(repo, "worktrees", "repo", "verify-pushed")
     writeFileSync(join(repo, "code.txt"), "a")
@@ -206,6 +229,74 @@ describe("orch worktree verify-remove", () => {
     assert.equal(removed.code, 0, removed.stderr)
     assert.ok(!existsSync(path))
     assert.equal(readVerifyRecord(repo, "pushed"), null)
+  })
+
+  describe("움직인 HEAD 의 원격 확인", () => {
+    const FETCH_FAILED = { code: 128, stdout: "", stderr: "fatal: unable to access\n", timedOut: false as const }
+
+    // 워크트리에서 만든 커밋을 원격의 topic 에 올린다. 돌려준 값은 워크트리 경로다
+    async function movedToTopic(name: string): Promise<string> {
+      const origin = join(tmp, "origin.git")
+      git.run(["init", "-q", "--bare", "-b", "main", origin], tmp)
+      git.addOrigin(origin)
+      git.run(["push", "-q", "-u", "origin", "main"])
+      assert.equal((await verify("add", "--name", name, "--sha", "HEAD")).code, 0)
+      const path = join(repo, "worktrees", "repo", `verify-${name}`)
+      git.commitIn(path)
+      git.run(["push", "-q", "origin", "HEAD:refs/heads/topic"], path)
+      return path
+    }
+
+    test("원격에서 지워진 브랜치에만 있으면 받아 보고 거부한다", async () => {
+      const path = await movedToTopic("stale")
+      const other = join(tmp, "other")
+      git.run(["clone", "-q", join(tmp, "origin.git"), other], tmp)
+      git.run(["push", "-q", "origin", "--delete", "topic"], other)
+      const r = await verify("remove", "--name", "stale")
+      assert.equal(r.code, 1, r.stdout)
+      assert.match(r.stdout, /^VERIFY-WORKTREE-MOVED /m)
+      assert.match(r.stderr, /원격에 없는 커밋으로 움직였다/)
+      assert.ok(existsSync(path))
+      assert.ok(readVerifyRecord(repo, "stale"))
+    })
+
+    test("원격을 받지 못하면 이유와 다음 명령을 내고 거부한다", async () => {
+      const path = await movedToTopic("offline")
+      git.fetchFails = FETCH_FAILED
+      const r = await verify("remove", "--name", "offline")
+      assert.equal(r.code, 1, r.stdout)
+      assert.match(r.stdout, /^VERIFY-WORKTREE-MOVED /m)
+      assert.match(r.stderr, /원격에 있는지 확인하지 못했다\(원격을 받지 못했다: origin: fatal: unable to access\)/)
+      assert.ok(r.stderr.includes(`git -C ${repo} fetch`), r.stderr)
+      assert.ok(existsSync(path))
+    })
+
+    test("받는 동안 커밋이 생겼으면 거부하고 워크트리를 남긴다", async () => {
+      const path = await movedToTopic("racing")
+      git.afterFetch = () => git.commitIn(path)
+      const r = await verify("remove", "--name", "racing")
+      assert.equal(r.code, 1, r.stdout)
+      assert.match(r.stdout, /^VERIFY-WORKTREE-MOVED /m)
+      assert.ok(existsSync(path))
+      assert.ok(r.stderr.includes("원격에 없는 커밋으로 움직였다"), r.stderr)
+    })
+
+    test("원격에 그대로 있으면 한 번 받아 보고 지운다", async () => {
+      const path = await movedToTopic("live")
+      const r = await verify("remove", "--name", "live")
+      assert.equal(r.code, 0, r.stderr)
+      assert.ok(!existsSync(path))
+      assert.equal(git.fetches, 1)
+    })
+
+    test("HEAD 가 움직이지 않았으면 네트워크가 끊겨도 받지 않고 지운다", async () => {
+      assert.equal((await verify("add", "--name", "still", "--sha", "HEAD")).code, 0)
+      git.addOrigin(join(tmp, "none.git"))
+      git.fetchFails = FETCH_FAILED
+      const r = await verify("remove", "--name", "still")
+      assert.equal(r.code, 0, r.stderr)
+      assert.equal(git.fetches, 0)
+    })
   })
 
   test("워크트리에서 만든 커밋이 어느 브랜치에도 없거나 HEAD 기록을 읽지 못하면 거부한다", async () => {
@@ -259,7 +350,7 @@ describe("orch worktree verify-remove", () => {
   test("처음 만든 커밋이 강제 푸시로 어느 브랜치에도 없어도 지운다", async () => {
     const origin = join(tmp, "origin.git")
     git.run(["init", "-q", "--bare", "-b", "main", origin], tmp)
-    git.run(["remote", "add", "origin", origin])
+    git.addOrigin(origin)
     const base = git.head()
     const first = git.commit()
     assert.equal((await verify("add", "--name", "forced", "--sha", first)).code, 0)

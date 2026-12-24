@@ -9,6 +9,10 @@
 // 진행 중인 rebase: 멈춘 동안 git status 가 깨끗하고 HEAD 가 원격에 있을 수 있지만, 커밋 안 된 변경은 rebase 폴더의 autostash 만 가리킨다.
 //     `git merge --autostash` 가 커밋 전에 멈춰도 같다. 그 변경은 MERGE_AUTOSTASH 만 가리킨다.
 // 브랜치 없는 워크트리는 지우기 바로 앞에서 HEAD 를 다시 읽는다. 확인한 뒤 생긴 커밋은 워크트리와 함께 사라진다.
+// 원격 확인: 지금 있는 원격 추적 ref 로 잃을 커밋이 없어 보여도, 지우기 전에 원격을 한 번 받아 받은 ref 만 근거로 다시 센다(steps/shared.ts 의 RemoteProof).
+//     받는 동안 생긴 커밋과 파일을 잃지 않게, 받았으면 HEAD, 커밋, 사라질 파일을 처음부터 다시 본다(settledRefusal).
+//     아직 fetch 하지 않은 저장소에는 원격에서 지워졌거나 다시 쓰인 브랜치의 옛 커밋이 남아 있다. 받지 못하면 지우지 않고 이유와 할 일을 낸다.
+//     받지 않는 경우: --merged-head 로 확인했다, 이미 원격에 없는 커밋이 있어 거부한다, 정리(cleanup sweep)가 이번에 받은 ref 를 --fetched 로 넘겼다.
 // 해시가 달라도 원격에 제목과 변경이 모두 같은 커밋이 있으면 rebase 된 것으로 보고 세지 않는다(onRemoteByChange). 공백만 달라도 다른 커밋이다.
 // 제목만 같은 커밋은 센다. squash 머지는 제목이 달라 센다. 그때 --merged-head 를 주면 그 커밋의 조상은 원격에 있는 것으로 센다.
 // 숨긴 파일: `git update-index` 의 --skip-worktree 나 --assume-unchanged 로 숨긴 파일은 고쳐도 git status 에 나오지 않는다. 내용이 색인과 다르면
@@ -68,7 +72,7 @@ import { github } from "../lib/github/port.ts"
 import { closeTerminal, holderRows, idleShellVerdict, orcaTerminals } from "../lib/cleanup/idle-shells.ts"
 import { LookupError, allWorkers, blocker, rowHandles, sessionBase } from "../lib/cleanup/ownership.ts"
 import { LIVE_DISPATCH } from "../lib/worker/workers.ts"
-import { keepMarkReason, lockedWorktrees, under } from "./steps/shared.ts"
+import { RemoteProof, isRemoteRef, keepMarkReason, lockedWorktrees, revArgs, under } from "./steps/shared.ts"
 import { liveReviews, liveVerify, originBranch, reviewKeepReason, reviewPrOfBranch, reviewPrState, verifyOriginKept, verifySpecAt } from "../lib/review/review.ts"
 import { allLiveSpecPaths } from "../lib/spec/spec.ts"
 import { NO_LIMIT_MS, run, withRun } from "../lib/proc.ts"
@@ -337,10 +341,10 @@ function listCommits(target: string, args: string[]): Listed[] | null {
 // 바뀐 파일 이름도 같아야 한다. 합치기 드라이버(.gitattributes 의 merge)가 한쪽 변경을 버린 트리를 같은 것으로 보지 않게 한다.
 // 후보는 commit 의 조상이 아닌 원격 커밋 가운데 메시지에 그 제목이 든 최근 MAX_CANDIDATES 개다. 병합 커밋은 비교하지 않는다.
 // -F 는 제목을 정규식이 아니라 글자 그대로 찾게 해 괄호나 점이 든 제목도 맞게 한다
-function onRemoteByChange(target: string, commit: string): boolean {
+function onRemoteByChange(target: string, commit: string, refs: string[]): boolean {
   const own = listCommits(target, ["-1", commit])?.[0]
   if (!own?.subject || own.parents.length !== 1) return false
-  const found = listCommits(target, ["--remotes", "-F", `--grep=${own.subject}`, "-n", String(MAX_CANDIDATES), "--not", commit]) ?? []
+  const found = listCommits(target, [...revArgs(refs), "-F", `--grep=${own.subject}`, "-n", String(MAX_CANDIDATES), "--not", commit]) ?? []
   return found.some((other) => {
     if (other.parents.length !== 1 || other.files !== own.files) return false
     const tree = git(target, ["rev-parse", `${other.sha}^{tree}`])
@@ -349,9 +353,25 @@ function onRemoteByChange(target: string, commit: string): boolean {
   })
 }
 
+// 원격에 없는 커밋이 있거나 있는지 모르는 이유. 없으면 null 이다. count 는 그 ref 들에 없는 커밋 수이고, 세지 못하면 -1 이다
+function unpushedReason(proof: RemoteProof, count: (refs: string[]) => number): string | null {
+  const lost = proof.lost((refs) => count(refs) || null)
+  if (!lost) return null
+  if (lost.why !== null) return `원격에 없는 커밋이 있는지 확인하지 못했다(${lost.why})`
+  return lost.left === -1 ? "원격에 없는 커밋 조회 실패" : `원격에 없는 커밋 ${lost.left} 개`
+}
+
+// 워크트리의 HEAD 에 원격에 없는 커밋이 있거나 있는지 모르는 이유. 없으면 null 이다. cleanup/steps/worktrees.ts 도 부른다
+export function remoteLoss(target: string, proof: RemoteProof): string | null {
+  return unpushedReason(proof, (refs) => {
+    const commits = git(target, ["rev-list", "HEAD", "--not", ...revArgs(refs)])
+    return commits.code === 0 ? commits.stdout.split("\n").filter((commit) => commit && !onRemoteByChange(target, commit, refs)).length : -1
+  })
+}
+
 // 사라질 파일, --merged-head 와 맞지 않는 HEAD, 원격에 없는 커밋 가운데 걸린 것의 거부 줄. 지워도 되면 null 이다.
 // 유휴 셸을 닫기 전에도 부른다. 어차피 거부할 워크트리의 터미널을 먼저 닫지 않으려는 것이다
-function refusal(target: string, main: string, mergedHead: string): string | null {
+function refusal(target: string, main: string, mergedHead: string, proof: RemoteProof): string | null {
   const loss = unsaved(target, main)
   if (loss) return `거부: ${target} 에 ${loss}`
   const listed = listedWorktrees(main)
@@ -366,14 +386,25 @@ function refusal(target: string, main: string, mergedHead: string): string | nul
     if (git(target, ["merge-base", "--is-ancestor", "HEAD", mergedHead]).code === 0) return null
     return `거부: ${target} 의 HEAD 가 머지된 커밋 ${mergedHead} 와 같지도 그 조상도 아니다`
   }
-  const commits = git(target, ["rev-list", "HEAD", "--not", "--remotes"])
-  if (commits.code !== 0) return "거부: 원격에 없는 커밋 조회 실패"
-  const lost = commits.stdout.split("\n").filter((commit) => commit && !onRemoteByChange(target, commit)).length
-  return lost ? `거부: ${target} 에 원격에 없는 커밋 ${lost} 개` : null
+  const lost = remoteLoss(target, proof)
+  return lost && `거부: ${target} 에 ${lost}`
+}
+
+// refusal 과 그것이 확인한 HEAD. 확인하다 원격을 받았으면 그동안(원격마다 최대 2분) 커밋이나 파일이 생겼을 수 있어 처음부터 다시 본다.
+// 원격마다 한 번만 받으므로 되풀이는 곧 끝난다. HEAD 는 먼저 읽어야 확인하는 사이에 생긴 커밋도 달라진 것으로 보인다
+function settledRefusal(target: string, main: string, mergedHead: string, proof: RemoteProof): { refused: string | null; checked: string } {
+  const headNow = (): string => git(target, ["rev-parse", "--verify", "-q", "HEAD"]).stdout.trim()
+  const checked = headNow()
+  for (;;) {
+    const before = proof.fetches
+    const refused = refusal(target, main, mergedHead, proof)
+    if (refused || proof.fetches === before) return { refused, checked }
+    if (headNow() !== checked) return { refused: `거부: ${target} 의 HEAD 가 원격을 받는 동안 바뀌었다. 다음: 다시 실행한다`, checked }
+  }
 }
 
 // 머리 주석의 「유휴 셸」. 닫았으면 true 다. 소유 상태를 다시 읽다 남길 이유가 생기면 그 이유를 낸다
-async function closeIdleShells(target: string, main: string, pids: string[], mergedHead: string): Promise<boolean | { kept: string } | { refused: string }> {
+async function closeIdleShells(target: string, main: string, pids: string[], mergedHead: string, proof: RemoteProof): Promise<boolean | { kept: string } | { refused: string }> {
   const listed = orcaTerminals()
   if (listed === null) {
     out("유휴 셸 터미널을 닫지 않는다: 터미널 목록 조회 실패")
@@ -408,7 +439,7 @@ async function closeIdleShells(target: string, main: string, pids: string[], mer
     out("유휴 셸 터미널을 닫지 않는다: 이 워크트리에 끝난 worker dispatch 기록이 없다(사람이 연 셸일 수 있다)")
     return false
   }
-  const refused = refusal(target, main, mergedHead)
+  const { refused } = settledRefusal(target, main, mergedHead, proof)
   if (refused) return { refused }
   // 앞의 소유 확인 뒤에 사용자가 넘겨받았을 수 있다. 닫기 바로 앞에서 다시 본다
   const reason = await blocker(target)
@@ -429,21 +460,25 @@ function attachedBranchKept(repo: string, branch: string): string | null {
 }
 
 // detached 워크트리를 만든 브랜치를 남길 이유(머리 주석의 --delete-branch). 지워도 되면 null
-function originKept(repo: string, origin: string, mergedHead: string, verifySpec: string | null): string | null {
+function originKept(repo: string, origin: string, mergedHead: string, verifySpec: string | null, proof: RemoteProof): string | null {
+  const inMerged = (commit: string): boolean => Boolean(mergedHead) && git(repo, ["merge-base", "--is-ancestor", commit, mergedHead]).code === 0
+  const unpushed = (): string | null =>
+    unpushedReason(proof, (refs) => {
+      const left = git(repo, ["rev-list", `refs/heads/${origin}`, "--not", ...revArgs(refs)])
+      return left.code === 0 ? left.stdout.split("\n").filter((commit) => commit && !inMerged(commit)).length : -1
+    })
   const n = reviewPrOfBranch(origin)
   if (n === null) {
     if (verifySpec === null) return "리뷰 브랜치 이름이 아니다"
     const live = liveVerify(allLiveSpecPaths(), verifySpec)
     if (live === null) return "살아 있는 지시서 목록을 읽지 못했다"
     if (live) return "검증 dispatch 가 살아 있다"
-    return verifyOriginKept(repo, origin)
+    return verifyOriginKept(repo, origin) ?? unpushed()
   }
   const reason = reviewKeepReason(reviewPrState(repo, n), n, liveReviews())
   if (reason) return reason
-  const left = git(repo, ["rev-list", `refs/heads/${origin}`, "--not", "--remotes"])
-  if (left.code !== 0) return "원격에 없는 커밋 조회 실패"
-  const unique = left.stdout.split("\n").filter((commit) => commit && !(mergedHead && git(repo, ["merge-base", "--is-ancestor", commit, mergedHead]).code === 0))
-  return unique.length ? `원격에 없는 커밋 ${unique.length} 개` : null
+  // 끝 커밋이 머지된 커밋의 조상이면 모든 커밋이 그 조상이라 원격을 받을 것이 없다
+  return inMerged(`refs/heads/${origin}`) ? null : unpushed()
 }
 
 // 브랜치를 지우고 결과를 낸다. 이미 없는 브랜치면 아무 줄도 내지 않는다
@@ -457,6 +492,7 @@ export const OPTIONS = {
   ...MAIN_GUARD_OPTIONS,
   "delete-branch": { type: "boolean", default: false },
   "merged-head": { type: "string", default: "" },
+  fetched: { type: "string", multiple: true, default: [] as string[] },
   wait: { type: "string", default: "0" },
   help: { type: "boolean", short: "h" },
 } as const
@@ -485,6 +521,11 @@ async function executeMain(argv: string[]): Promise<number> {
   const hookWait = process.env.ORCH_HOOK_WAIT ?? "180"
   if (!/^\d+$/.test(values.wait) || !/^\d+$/.test(hookWait)) {
     err(usageError(WORKTREE, "remove-worktree: --wait 와 ORCH_HOOK_WAIT 는 0 이상의 정수다"))
+    return 2
+  }
+  const badRef = values.fetched.find((ref) => !isRemoteRef(ref))
+  if (badRef !== undefined) {
+    err(usageError(WORKTREE, `remove-worktree: --fetched 는 refs/remotes/ 로 시작하는 원격 추적 ref 다: ${badRef}`))
     return 2
   }
   const wait = Number(values.wait)
@@ -530,6 +571,7 @@ async function executeMain(argv: string[]): Promise<number> {
   }
   if (!(await owned())) return 1
 
+  const proof = new RemoteProof(repo, values.fetched)
   let waited = 0
   // 유휴 셸을 닫았으면 그 셸이 끝나기를 이 초까지 기다린다. 닫기는 한 번만 시도한다
   let grace = 0
@@ -550,7 +592,7 @@ async function executeMain(argv: string[]): Promise<number> {
     const onlyHooks = hooks.length === holders.length
     if (!onlyHooks && !idleTried) {
       idleTried = true
-      const closed = await closeIdleShells(target, repo, holders, mergedHead)
+      const closed = await closeIdleShells(target, repo, holders, mergedHead, proof)
       if (typeof closed === "object" && "refused" in closed) {
         out(closed.refused)
         return 1
@@ -575,9 +617,7 @@ async function executeMain(argv: string[]): Promise<number> {
     waited++
   }
 
-  // refusal 이 확인하는 HEAD 다. 먼저 읽어야 확인하는 사이에 생긴 커밋도 달라진 것으로 보인다
-  const checked = git(target, ["rev-parse", "--verify", "-q", "HEAD"]).stdout.trim()
-  const refused = refusal(target, repo, mergedHead)
+  const { refused, checked } = settledRefusal(target, repo, mergedHead, proof)
   if (refused) {
     out(refused)
     return 1
@@ -603,7 +643,7 @@ async function executeMain(argv: string[]): Promise<number> {
   if (origin) {
     // originKept 가 커밋을 확인하기 전에 읽는다
     const tip = git(repo, ["rev-parse", "--verify", "-q", `refs/heads/${origin}`]).stdout.trim()
-    const kept = originKept(repo, origin, mergedHead, verifySpec)
+    const kept = originKept(repo, origin, mergedHead, verifySpec, proof)
     if (kept) out(`브랜치 남김 ${origin}: ${kept}`)
     else dropBranch(repo, origin, tip)
   }
