@@ -866,6 +866,7 @@ describe("worker 에게 보내기", () => {
         events().flatMap((line) => (line.queued ? [] : [[line.kind, line.text]])),
         [["CI-FAILED", "test, lint: 보냈다 d1"]],
       )
+      assert.equal(received("ci-failed").length, 2, "취소와 진짜 실패를 한 번씩 낸다")
       assert.deepEqual(loopCi(), { 1: { head: HEAD_A, state: "failed" } })
     })
 

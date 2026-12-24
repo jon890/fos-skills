@@ -30,7 +30,7 @@
 //     실패한 체크가 모두 CANCELLED 면 코디네이터가 일부러 취소한 CI 일 수 있어 worker 에게 보내지 않는다. worker 결과는 `취소만 있음` 이고
 //     CI-FAILED 는 그 PR 의 worker 를 띄운 Run 에 쓴다. 깨워도 바로 할 일이 없어 이 알림만 DIGEST 로 모아 보낸다(lib/coordinator/notice-digest.ts 의 queueDigest).
 //     본문은 `#<PR> <체크 이름>: 취소만 있음` 이라 다시 돌지 않는 PR 을 코디네이터가 안다. 취소만 있는 HEAD 는 항목에 cancelledOnly 를 두고 다음 틱에 다시 판정한다.
-//     같은 HEAD 에서 뒤에 다른 체크가 실패하면 그 실패를 바로 알리고, 취소만 그대로면 다시 알리지 않는다. 리뷰 체크(queue.auto_review.review_checks)의 실패도 다른 체크처럼 worker 에게 보낸다.
+//     같은 HEAD 에서 뒤에 다른 체크가 실패하면 그 실패를 바로 알리고 ci-failed 를 다시 내며, 취소만 그대로면 다시 알리지 않는다. 리뷰 체크(queue.auto_review.review_checks)의 실패도 다른 체크처럼 worker 에게 보낸다.
 //     리뷰가 반영할 곳을 찾아 체크를 실패시킨 것이라 worker 가 고칠 일이다.
 //     리뷰 한도: 리뷰 체크(설정이 없으면 이름에 review 가 든 체크, core/merge-readiness.ts 의 reviewCheckName)가 리뷰 계정의 사용 한도로 실패했으면
 //     (lib/pr/merge-readiness.ts 의 readReviewQuotaDetail, 머지 전 검사와 같은 판정) 고칠 실패가 아니라 worker 에게 보내지 않는다.
@@ -261,7 +261,7 @@ async function watchCi(
         else delete ci[key]
         log(`orch-loop: Orca 알림을 보내지 못했다: ${oneLine(e)}`)
       }
-      if (!sameState) await fireCi("ci-failed", ctx, pr, judged.checks, names.names, run)
+      if (!sameState || before.cancelledOnly) await fireCi("ci-failed", ctx, pr, judged.checks, names.names, run)
     }
   }
   return { ci, error: errors.length > 0 ? errors.join("; ") : null, stale, names: judgedNames }
