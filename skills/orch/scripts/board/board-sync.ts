@@ -54,7 +54,7 @@ import { endCountsAsReport, boardWorkerRows, hasOpenPr, rowsReviewPr, superseded
 //     - 합친 항목(absorbed 칸이 있는 항목, orch board tidy): 마지막 PR 인지 판정하지 않고 그 PR 의 단계만 끝낸다(lib/board/board-ops.ts 의
 //       absorbedMergeOps). 단계를 모두 끝낸 doing 항목이면 stages 칸이 있어도 위 규칙으로 닫는다. 남은 일(leftWork)이 있으면 어느 경로로도 닫지 않는다
 //
-// 마일스톤 항목(stages 칸이 있는 항목, lib/board/milestones.ts, ADR-018)은 위 규칙 대신 사건으로 단계를 끝낸다:
+// 마일스톤 항목(stages 칸이 있는 항목, core/milestones.ts)은 위 규칙 대신 사건으로 단계를 끝낸다:
 //     - pr 칸의 PR 이 열려 있으면 [pr] 단계를 끝낸다. [pr] 단계가 없는 묶음(기본 「PR 머지」 한 줄)은 그 줄에 PR 번호를 적고 머지 때 끝낸다
 //     - 머지됐으면 위와 같이 마지막 PR 인지 판정하고 lib/board/board-ops.ts 의 mergedOps 로 [pr], [merge] 단계를 끝낸다.
 //       판정하지 못하면(gh 조회 실패는 빼고) 마지막 PR 로 본다. 단, 판정 규칙이 없어 판정하지 못한 경우에는 모든 단계가 끝났고,

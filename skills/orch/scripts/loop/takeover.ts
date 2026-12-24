@@ -14,7 +14,7 @@
 //     4. 새 loop.json 의 bound_run 이 이 Run(또는 묶이지 않음)일 때만 worker 를 옮긴다(moveWorkers). 아니면 TAKEOVER-RACE <bound_run> 이다
 //     5. MAIN-TAKEN <새 Run> from=<지운 Run 목록 또는 -> 을 내고, 명시적 넘겨받기면 앞 메인 Run 에 MAIN-TAKEN 알림을 보낸다
 //     6. 끝나지 않은 요청마다 REQUEST-OPEN <번호> <상태> <제목> 을 낸다
-//     ADR-032(옛 루프가 잠금을 넘기는 넘겨받기)와 달리 옛 루프를 먼저 멈춘다. 새 루프는 넘겨받는 터미널의 명의로 떠야 해서 옛 루프가 자식으로 띄울 수 없다.
+//     루프 자동 재시작(self-update.ts. 옛 루프가 잠금을 넘긴다)과 달리 옛 루프를 먼저 멈춘다. 새 루프는 넘겨받는 터미널의 명의로 떠야 해서 옛 루프가 자식으로 띄울 수 없다.
 // 다시 옮기기: 메인이 이 Run 일 때 --take-over 를 주면 state/takeover.json 의 Run 들에서 옮기지 못한 worker 를 다시 옮긴다.
 //     작업 중이라 남은 worker 는 일이 끝나 화면이 쉬면 이것으로 옮긴다.
 //

@@ -3,7 +3,7 @@
 //     구조화 worker(터미널 handle 이 structworker_ 로 시작하거나 startOptions.mode.mode 가 structured)는 화면이 없어 읽지 않는다.
 //     `orca orchestration worker-show` 의 worker.stage 와 worker.lastError 로 판정한다(lib/worker/sessions.ts 의 structuredScreen).
 //     lastError 가 있으면 error 멈춤이고, 한도 문구면 사용 한도다. 움직임 확인에 넘길 화면은 없다. worker-show 를 읽지 못하면 화면을 읽지 못한 것과 같다.
-//     저장소에 worker-stalled 핸들러가 있으면 그것이 다시 시도시킬지와 횟수를 정한다(templates/hook.ts, ADR-013). 핸들러가 없으면 코어 기본이 돈다:
+//     저장소에 worker-stalled 핸들러가 있으면 그것이 다시 시도시킬지와 횟수를 정한다(templates/hook.ts, 이유는 docs/features/orch/orch-events/flow.md 의 「멈춘 worker」). 핸들러가 없으면 코어 기본이 돈다:
 //     state=error 멈춤마다 pipeline.stall_error_retries(기본 3, 0 이면 끈다)번까지 `orch worker send` 로 「계속 진행해」 를 보낸다(lib/worker/stall-retry.ts).
 //     상한에 닿았거나 error 가 아닌 멈춤이면 코디네이터에게 알린다. 일시 중지한 worker(lib/worker/pause.ts)에게도 보내지 않고 코디네이터에게 알린다.
 //     사용 한도 화면은 stall_ticks 와 무관하게 한도 멈춤마다 WORKER-LIMITED 알림을 한 번 쓰고 state/limit-stops.jsonl 에 한 줄 남긴다. 알림은 사용자에게 묻지 말고

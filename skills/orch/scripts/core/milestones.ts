@@ -1,4 +1,5 @@
-// 보드 항목의 마일스톤 단계 한 벌이다(ADR-018). 띄우기(lib/board/board.ts 의 registerBoard)가 단계를 만들고,
+// 보드 항목의 마일스톤 단계 한 벌이다. 이렇게 정한 이유는
+// docs/features/board/board-auto-advance/design.md 의 「사건 단계를 이렇게 정한 이유」 에 있다. 띄우기(lib/board/board.ts 의 registerBoard)가 단계를 만들고,
 // 보드 동기화(board-sync.ts), 마무리(finish-pr.ts), 릴리스 확인(board-release.ts)이 사건마다 단계를 끝낸다.
 //
 // 단계 정의: 문자열 하나가 단계 하나다. 앞에 꼬리표 `[pr]`, `[merge]`, `[deploy]`, `[release]` 가 있으면 그 사건이 끝내는 단계이고,
