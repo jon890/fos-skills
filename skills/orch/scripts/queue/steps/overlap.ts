@@ -2,18 +2,24 @@
 
 import { isDoc, judge, parseSharedGroup, verdictText } from "../../core/overlap.ts"
 import { unquoteGit } from "../../cleanup/steps/shared.ts"
+import { baseRefspec, retryRefLock } from "../../lib/pr/merge-readiness.ts"
+import type { RunResult } from "../../lib/proc.ts"
 import { overlapVerdict } from "../overlap_units.ts"
 import type { BlockedUntil, StepContext } from "./model.ts"
 import type { StepState } from "./model.ts"
 import { NotReady } from "./model.ts"
 import { git, log } from "./runtime.ts"
 
+// 상주 루프나 다른 큐가 같은 ref 를 함께 받다가 난 잠금 충돌이면 다시 받는다
+export function fetchOrigin(...args: string[]): RunResult {
+  return retryRefLock(() => git("fetch", "-q", ...args))
+}
+
 export function fetchPrRefs(stepContext: StepContext, state: StepState): boolean {
   const p = state.p
-  // 단일 브랜치 clone 이어도 origin/BASE 가 갱신되도록 대상 ref 를 명시한다
-  if (git("fetch", "-q", "origin", `+refs/heads/${p.base}:refs/remotes/origin/${p.base}`).code !== 0) return false
+  if (fetchOrigin("origin", baseRefspec(p.base)).code !== 0) return false
   if (git("cat-file", "-e", `${p.ph}^{commit}`).code !== 0) {
-    git("fetch", "-q", "origin", p.cross ? `refs/pull/${p.n}/head` : p.branch)
+    fetchOrigin("origin", p.cross ? `refs/pull/${p.n}/head` : p.branch)
   }
   return git("cat-file", "-e", `${p.ph}^{commit}`).code === 0
 }

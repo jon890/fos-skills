@@ -214,6 +214,21 @@ describe("block-worktree-path", () => {
       assert.equal(denied(await run(command)), true, command)
   })
 
+  test("$( ) 안의 exit 는 바깥 셸을 끝내지 않아 뒤의 git worktree 를 계속 본다", async () => {
+    const repo = makeRepo(true)
+    const run = (command: string) => outcome({ cwd: repo, tool_input: { command } }, repo)
+    for (const command of [
+      "if a; then echo $(b; exit 1); git worktree add ../out; fi",
+      "{ echo $(b; exit); git worktree add ../out; }",
+      "echo $(b; if x; then exit 1; else exit 2; fi); git worktree add ../out",
+      'if a; then echo "$(b; exit 1)"; git worktree add ../out; fi',
+    ])
+      assert.equal(denied(await run(command)), true, command)
+    // 바깥 셸의 exit 뒤와 허용 자리는 그대로 통과한다
+    for (const command of ["if a; then echo $(b); exit 1; git worktree add ../out; fi", `if a; then echo $(b; exit 1); git worktree add ${slot(repo)}; fi`])
+      assert.equal(await run(command), null, command)
+  })
+
   test("for 로 여러 저장소를 돌면 값마다 옮긴 폴더에서만 판정한다", async () => {
     const [a, b] = [makeRepo(true), makeRepo(true)]
     const names = `${basename(a)} ${basename(b)}`
@@ -442,6 +457,27 @@ describe("block-worktree-path", () => {
       `for n in $(ls); do P=${parent}/$n; git worktree add $P; done`,
       `while read -r name; do P=${parent}/$name; git worktree add $P; done < names`,
       `name=a; while IFS= read -r name; do git worktree add ${parent}/$name; done < names`,
+    ])
+      assert.equal(denied(await run(command)), true, command)
+  })
+
+  test("for 의 숫자 범위는 셸처럼 펼쳐 값마다 자리를 보고, 펼칠 수 없으면 거부한다", async () => {
+    const repo = makeRepo(true)
+    const parent = dirname(slot(repo))
+    const run = (command: string) => outcome({ cwd: repo, tool_input: { command } }, repo)
+    for (const words of ["{1..3}", "{3..1}", "t{01..10..3}", "a {1..2} b"]) assert.equal(await run(`for n in ${words}; do git worktree add ${parent}/$n; done`), null, words)
+    // 펼친 값 하나만 허용 자리 이름과 같다
+    const digits = join(parent, "08")
+    for (const command of [
+      "for n in {1..3}; do git worktree add ../$n; done",
+      `for n in {08..09}; do [ $n = 08 ] && git worktree add ${digits}; git worktree add ../$n; done`,
+      `for n in {1..3} ../../../x; do git worktree add ${parent}/$n; done`,
+      `for n in ../../../{1..3}; do git worktree add ${parent}/$n; done`,
+      `for n in {1..$MAX}; do git worktree add ${parent}/$n; done`,
+      `for n in {1..100000}; do git worktree add ${parent}/$n; done`,
+      `for n in {1..3} *; do git worktree add ${parent}/$n; done`,
+      `for n in {a,b}; do git worktree add ${parent}/$n; done`,
+      `R={1..3}; for n in $R; do git worktree add ${parent}/$n; done`,
     ])
       assert.equal(denied(await run(command)), true, command)
   })

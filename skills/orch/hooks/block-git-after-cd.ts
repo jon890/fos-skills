@@ -19,6 +19,9 @@
 //     - cd 앞에 `set -e` 나 `set -o errexit` 가 있으면 cd 실패에서 멈추므로 그 뒤 cd 는 안전하다.
 //       `&&`, `||` 로 이어 쓴 cd 는 실패해도 멈추지 않을 수 있고, `set +e` 뒤에서는 멈추지 않아 안전하지 않다
 //     - `{ cd X && a; } && git push` 처럼 `}` 바로 앞의 `;` 와 줄바꿈은 묶음의 끝일 뿐이라 연결로 세지 않고, `}` 뒤의 연결자로 본다
+//     - `cd X && { a; b; } && git push` 처럼 하나뿐인 cd 뒤에 연 묶음 안의 연결은 세지 않는다. cd 가 실패하면 묶음을 통째로 건너뛴다.
+//       그 안의 `|| exit` 도 돌지 않으므로 cd 실패를 막은 것으로 보지 않는다.
+//       `a || cd X && { b; c; }` 처럼 `||` 뒤의 cd 와 파이프에 물린 cd 는 옮기지 않고도 묶음이 돌 수 있어 안의 연결도 센다
 //     - 파이프나 `&` 에 물린 `{ }` 묶음은 subshell 에서 돌아 괄호처럼 따로 판정한다
 //     - 괄호 subshell 과 `$(...)` 안의 cd 는 바깥 cwd 를 바꾸지 않는다. 그 안은 따로 판정하고 바깥에서는 지운다
 //     - cd 없이 쓰는 git 쓰기는 Bash 도구의 cwd 에서 돈다. 이 hook 은 보지 않는다
@@ -41,6 +44,8 @@ const SUBSHELL = /\$?\(([^()]*)\)/
 const PIPE = new Set(["|", "|&"])
 // 묶음의 `{` 와 `}`. `${x}` 와 `{a,b}` 의 중괄호는 묶음이 아니다
 const BRACE = /\$\{[^{}]*\}|(?<![^\s;&|(])\{(?=\s)|(?<=[\s;&])\}(?![^\s;&|<>])/g
+// 묶음의 `{` 앞에 올 수 있는 글
+const OPENS = /^\s*(?:(?:\{|!|time|if|then|elif|else|while|until|do)\s+)*$/
 
 const REASON =
   "orch: `cd X;` 나 줄바꿈 뒤에 git 쓰기 명령(merge, commit, push, reset, rebase)을 두지 않는다. " +
@@ -85,11 +90,33 @@ function unsafeFlat(input: string): boolean {
       outer.text += standIn(group.text)
     } else outer.text += `{${group.text}}`
   }
-  return unsafeChain(groups.map((group) => group.text).join("{") + text.slice(from), false)
+  // 닫히지 않은 `{` 는 `echo {` 같은 글자다. 짝이 어긋났을 수 있어 묶음으로 봐주지 않는다
+  return unsafeChain(groups.map((group) => group.text).join("{") + text.slice(from), false, groups.length === 1)
 }
 
-// 연결자로 이은 명령을 차례로 본다. errexit 은 이 글 앞에서 `set -e` 가 켜졌는가다
-function unsafeChain(text: string, errexit: boolean): boolean {
+// 묶음을 여닫는 중괄호의 자리. 명령 자리에 있고 짝이 닫힌 `{` 만 센다. `echo { ;` 의 글자를 세면 뒤의 연결을 놓친다
+function braceSteps(text: string, parts: { start: number }[]): { at: number; step: number }[] {
+  const steps: { at: number; step: number }[] = []
+  // 아직 닫히지 않은 `{`. 짝을 찾으면 깊이를 올린다
+  const open: { at: number; step: number }[] = []
+  let part = 0
+  for (const { 0: found, index: at } of text.matchAll(BRACE)) {
+    if (found[0] === "$") continue
+    while (part + 1 < parts.length && parts[part + 1].start <= at) part++
+    if (found === "{" && !OPENS.test(text.slice(parts[part].start, at))) continue
+    const brace = { at, step: found === "}" ? -1 : 0 }
+    if (found === "{") open.push(brace)
+    else {
+      const start = open.pop()
+      if (start) start.step = 1
+    }
+    steps.push(brace)
+  }
+  return steps
+}
+
+// 연결자로 이은 명령을 차례로 본다. errexit 은 이 글 앞에서 `set -e` 가 켜졌는가, paired 는 중괄호의 짝이 모두 맞는가다
+function unsafeChain(text: string, errexit: boolean, paired = true): boolean {
   let afterCd = false
   let unsafe = false
   // 빈 조각 앞에 있던 `;` 나 줄바꿈. 다음 조각이 `}` 인지 보고 센다
@@ -97,8 +124,26 @@ function unsafeChain(text: string, errexit: boolean): boolean {
   // cd 바로 뒤 조각이면 참이다. 그 조각이 `|` 로 이어지면 cd 가 파이프에 물린 것이다
   let justCd = false
   const parts = pieces(text)
+  const braces = braceSteps(text, parts)
+  // 지금 자리와 마지막 cd 가 든 묶음의 깊이. 묶음이 닫히면 cd 는 바깥 묶음의 것이 된다
+  let depth = 0
+  let cdDepth = 0
+  let cds = 0
+  // cd 까지 오는 길에 cd 를 건너뛰고도 이어질 수 있는 연결자가 있었는가
+  let passable = false
+  const passBraces = (to: number) => {
+    while (braces.length > 0 && braces[0].at < to) {
+      depth += braces.shift()?.step ?? 0
+      cdDepth = Math.min(cdDepth, depth)
+    }
+  }
   for (const [index, { join, start, end }] of parts.entries()) {
     const segment = text.slice(start, end)
+    passBraces(start)
+    // cd 뒤에 연 묶음 안인가. 앞에 다른 cd 가 있었으면 이 cd 를 건너뛰고 묶음이 돌 수 있어 안의 연결도 센다
+    const inner = depth > cdDepth
+    const gated = paired && inner && cds === 1 && !passable
+    if (cds === 0 && (join === "||" || (join !== null && PIPE.has(join)))) passable = true
     const ends = join === ";" || join === "\n"
     if (ends && segment.trim() === "") {
       ended = true
@@ -109,16 +154,19 @@ function unsafeChain(text: string, errexit: boolean): boolean {
     ended = false
     const cdPiped = justCd
     justCd = false
-    if (afterCd && join === "||" && GUARD.test(segment) && !unsafe) {
+    if (afterCd && join === "||" && GUARD.test(segment) && !unsafe && !inner) {
       // `cd X || exit` 뒤에는 cd 가 성공했거나 이미 멈췄다
       afterCd = false
       continue
     }
     const chained = ends || join === "&&" || (join !== null && PIPE.has(join) && !cdPiped)
-    if (afterCd && join !== null && (broken || !chained)) unsafe = true
+    if (afterCd && join !== null && !gated && (broken || !chained)) unsafe = true
     if (ERREXIT.test(segment)) errexit = true
     else if (ERREXIT_OFF.test(segment)) errexit = false
     if (CD.test(segment)) {
+      cds += 1
+      passBraces(end)
+      cdDepth = depth
       // errexit 은 `&&`, `||` 묶음의 마지막 명령이 실패할 때만 멈춘다. `cd X && a` 의 cd 와 `a && cd X` 의 a 가 실패하면 다음 줄이 돈다
       const next = parts[index + 1]?.join
       // 앞이 모두 `echo` 나 대입처럼 실패하지 않는 명령이면 cd 만 본다

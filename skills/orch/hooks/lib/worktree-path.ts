@@ -14,7 +14,7 @@
 //
 // 경로 판정은 judge 가 맡는다. 저장소를 못 찾거나 orch 저장소가 아니면 거부하지 않는다(null).
 // 명령 앞의 괄호와 제어문은 지나서 보고, 괄호 안의 cd 는 괄호가 닫히면 되돌린다. 심볼릭 링크로 들어간 자리는 실제 경로로도 견준다.
-// `for 이름 in 낱말...` 의 낱말을 글자 그대로 알면 값마다 판정하고, 모르면 그 이름은 값을 알 수 없는 변수다. `read` 가 넣는 이름과, 그런 변수를 옮긴 변수도 같다.
+// `for 이름 in 낱말...` 의 낱말을 글자 그대로 알면 값마다 판정하고, 모르면 그 이름은 값을 알 수 없는 변수다. `{1..3}` 은 셸처럼 펼친다. `read` 가 넣는 이름과, 그런 변수를 옮긴 변수도 같다.
 // 값을 알 수 없는 `$변수` 가 대상에 남으면, 그 세그먼트의 저장소가 orch 일 때만 거부하고 뒤 세그먼트는 보지 않는다.
 
 import { realpathSync, statSync } from "node:fs"
@@ -97,12 +97,35 @@ function expand(text: string, assigned: Vars): { text: string; missing: string[]
   return { text: expanded, missing }
 }
 
+// `{1..3}` 이나 `t{01..10..3}` 이 펼쳐지는 값들. 숫자 범위 하나가 아니거나 너무 많으면 null 이다
+function rangeValues(word: string): string[] | null {
+  const found = /^([^{}]*)\{(-?\d{1,9})\.\.(-?\d{1,9})(?:\.\.(-?\d{1,9}))?\}([^{}]*)$/.exec(word)
+  if (!found) return null
+  const [, head, from, to, by, tail] = found
+  const step = Math.abs(Number(by ?? 1)) || 1
+  const count = Math.floor(Math.abs(Number(to) - Number(from)) / step) + 1
+  if (count > MAX_STATES) return null
+  // 한쪽이라도 0 으로 시작하면 셸은 긴 쪽의 너비에 맞춰 0 을 채운다
+  const width = [from, to].some((end) => /^-?0\d/.test(end)) ? Math.max(from.length, to.length) : 0
+  return Array.from({ length: count }, (_, i) => {
+    const value = Number(from) + (Number(to) < Number(from) ? -i : i) * step
+    const sign = value < 0 ? "-" : ""
+    return head + sign + String(Math.abs(value)).padStart(width - sign.length, "0") + tail
+  })
+}
+
 // for 가 변수에 넣는 값들. 셸이 펼치거나 나눌 낱말이 있으면 null 이다
 function loopValues(words: string[], vars: Vars): string[] | null {
   if (words[2] !== "in" || words.length < 4) return null
   const values: string[] = []
   for (const word of words.slice(3)) {
     const { text, missing } = expand(word, vars)
+    // 변수에서 온 중괄호는 셸이 펼치지 않는다
+    const range = text === word ? rangeValues(word) : null
+    if (range && !/[$`*?[]/.test(word)) {
+      values.push(...range)
+      continue
+    }
     if (missing.length > 0 || /[$`*?[{]/.test(text) || (text !== word && /\s/.test(text))) return null
     values.push(text)
   }
@@ -132,8 +155,8 @@ type State = {
   vars: Vars
   // 앞선 cd 를 따라간 폴더. 파이프 안의 cd 처럼 바깥을 바꾸지 않을 수 있으면 옮기기 전 폴더도 함께 둔다
   bases: string[]
-  // 열린 괄호마다 닫힐 때 돌아갈 폴더. 인자 안의 `$(` 처럼 명령 앞이 아닌 괄호는 null 이고 폴더를 되돌리지 않는다
-  scopes: (string[] | null)[]
+  // 열린 괄호마다 그 앞의 폴더. 인자 안의 `$(` 처럼 명령 앞이 아닌 괄호는 restore 가 거짓이고, 안에서 exit 로 끝났을 때만 되돌린다
+  scopes: { bases: string[]; restore: boolean }[]
   // 열린 if, while, for, case, `{`
   blocks: Block[]
 }
@@ -442,7 +465,11 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
   while (rest.length > 0) {
     const next = rest.pop() ?? null
     if (next === null) {
-      for (const state of states) state.bases = state.scopes.pop() ?? state.bases
+      for (const state of states) {
+        const scope = state.scopes.pop()
+        // 괄호 안의 exit 는 하위 셸만 끝낸다. 바깥 셸은 이어진다
+        if (scope && (scope.restore || state.bases.length === 0)) state.bases = scope.bases
+      }
       continue
     }
     let segment = next.text
@@ -462,7 +489,7 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
       const word = lead[0].trim()
       for (const state of states) {
         if (lead[1]) state.vars.set(lead[1], /\$\(\S*/.exec(segment)?.[0] ?? "")
-        if (word.endsWith("(")) state.scopes.push(state.bases)
+        if (word.endsWith("(")) state.scopes.push({ bases: state.bases, restore: true })
         else if (word === "{") openBlock(state, "{", maybe || named)
         else if (word === "if" || word === "while" || word === "until") openBlock(state, "", maybe)
         else if (word === "else" || word === "elif") nextBranch(state, word === "else")
@@ -499,7 +526,7 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
       rest.push(after, null)
       segment = segment.slice(0, at)
     }
-    for (let i = 0; i < opened; i++) for (const state of states) state.scopes.push(null)
+    for (let i = 0; i < opened; i++) for (const state of states) state.scopes.push({ bases: state.bases, restore: false })
     let tokens: string[]
     try {
       tokens = shSplit(segment)
