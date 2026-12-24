@@ -322,6 +322,39 @@ describe("block-worktree-path", () => {
     assert.match(output?.hookSpecificOutput.permissionDecisionReason ?? "", /\$NO_SUCH_WT_PATH/)
   })
 
+  test("for 의 낱말을 알면 값마다 자리를 보고, 하나라도 밖이거나 값을 모르면 거부한다", async () => {
+    const repo = makeRepo(true)
+    const parent = dirname(slot(repo))
+    // 환경 변수 n 이 있어도 반복문의 n 으로 읽지 않는다
+    const run = (command: string) => outcome({ cwd: repo, tool_input: { command } }, repo, { n: "a" })
+    for (const command of [
+      `for n in a b; do git worktree add ${parent}/$n; done`,
+      `for n in a b; do git worktree add "worktrees/${basename(repo)}/$n" -b "$n"; done`,
+      `for n in a b\ndo\n  git worktree add ${parent}/$n\ndone`,
+      `for n in a b; do P=${parent}/$n; git worktree add $P; done`,
+      `for n in a b; do for m in c d; do git worktree add ${parent}/$n-$m; done; done`,
+      `D=${parent}; for p in "$D/a" "$D/b"; do git worktree add "$p"; done`,
+      `for n in a b; do echo $n; done; for n in c d; do git worktree add ${parent}/$n; done`,
+    ])
+      assert.equal(await run(command), null, command)
+    for (const command of [
+      `for n in a ../../../x; do git worktree add ${parent}/$n; done`,
+      `for n in ../../../x a; do git worktree add ${parent}/$n; done`,
+      "for n in a b; do git worktree add ../$n; done",
+      `for n in a ../../../x; do P=${parent}/$n; git worktree add $P; done`,
+      `for n in $(ls); do git worktree add ${parent}/$n; done`,
+      `for n in a $UNKNOWN_NAMES; do git worktree add ${parent}/$n; done`,
+      `for n in *; do git worktree add ${parent}/$n; done`,
+      `for n; do git worktree add ${parent}/$n; done`,
+      `while read -r name; do git worktree add ${parent}/$name; done < names`,
+      // 모르는 값을 다른 변수에 옮겨도, 앞에서 같은 이름을 정했어도 모르는 값이다
+      `for n in $(ls); do P=${parent}/$n; git worktree add $P; done`,
+      `while read -r name; do P=${parent}/$name; git worktree add $P; done < names`,
+      `name=a; while IFS= read -r name; do git worktree add ${parent}/$name; done < names`,
+    ])
+      assert.equal(denied(await run(command)), true, command)
+  })
+
   test(".orch 가 없으면 자리 밖 git worktree add 를 허용한다", async () => {
     const repo = makeRepo(false)
     assert.equal(await outcome({ cwd: repo, tool_input: { command: "git worktree add outside" } }, repo), null)

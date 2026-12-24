@@ -14,6 +14,7 @@
 //
 // 경로 판정은 judge 가 맡는다. 저장소를 못 찾거나 orch 저장소가 아니면 거부하지 않는다(null).
 // 명령 앞의 괄호와 제어문은 지나서 보고, 괄호 안의 cd 는 괄호가 닫히면 되돌린다. 심볼릭 링크로 들어간 자리는 실제 경로로도 견준다.
+// `for 이름 in 낱말...` 의 낱말을 글자 그대로 알면 값마다 판정하고, 모르면 그 이름은 값을 알 수 없는 변수다. `read` 가 넣는 이름과, 그런 변수를 옮긴 변수도 같다.
 // 값을 알 수 없는 `$변수` 가 대상에 남으면, 그 세그먼트의 저장소가 orch 일 때만 거부하고 뒤 세그먼트는 보지 않는다.
 
 import { realpathSync, statSync } from "node:fs"
@@ -53,6 +54,8 @@ const ENV_WITH_VALUE = new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 // 조건부 cd 가 늘리는 후보 폴더의 상한. 폴더마다 git 을 부른다
 const MAX_BASES = 4
+// for 의 값이 늘리는 변수 묶음의 상한. 넘으면 그 변수를 모르는 값으로 본다
+const MAX_VARS = 256
 const VARIABLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g
 
 function isDirectory(path: string): boolean {
@@ -77,16 +80,48 @@ export function resolvePath(base: string, extra: string): string {
   return normalize(pyJoin(base, expandUser(extra)))
 }
 
-function expand(text: string, assigned: Map<string, string>): { text: string; missing: string[] } {
+// 같은 명령에서 정한 변수. null 은 정했지만 값을 모르는 것이라 환경 변수로 풀지 않는다
+type Vars = Map<string, string | null>
+
+function expand(text: string, assigned: Vars): { text: string; missing: string[] } {
   const missing: string[] = []
   const expanded = text.replace(VARIABLE, (full, braced: string | undefined, plain: string | undefined) => {
     const name = braced || plain || ""
-    if (assigned.has(name)) return assigned.get(name) ?? ""
-    if (Object.hasOwn(process.env, name)) return process.env[name] ?? ""
+    const value = assigned.get(name)
+    if (value !== undefined && value !== null) return value
+    if (value === undefined && Object.hasOwn(process.env, name)) return process.env[name] ?? ""
     missing.push(name)
     return full
   })
   return { text: expanded, missing }
+}
+
+// for 가 변수에 넣는 값들. 셸이 펼치거나 나눌 낱말이 있으면 null 이다
+function loopValues(words: string[], vars: Vars): string[] | null {
+  if (words[2] !== "in" || words.length < 4) return null
+  const values: string[] = []
+  for (const word of words.slice(3)) {
+    const { text, missing } = expand(word, vars)
+    if (missing.length > 0 || /[$`*?[{]/.test(text) || (text !== word && /\s/.test(text))) return null
+    values.push(text)
+  }
+  return values
+}
+
+// for 의 값마다 변수 묶음을 하나씩 둔다
+function loopVars(words: string[], list: Vars[]): Vars[] {
+  const name = words[1]
+  if (!/^[A-Za-z_]\w*$/.test(name ?? "")) return list
+  const values = list.map((vars) => loopValues(words, vars))
+  const out = new Map<string, Vars>()
+  for (const [i, vars] of list.entries()) {
+    for (const value of values[i] ?? [null]) {
+      const next: Vars = new Map(vars).set(name, value)
+      out.set(JSON.stringify([...next]), next)
+      if (out.size > MAX_VARS) return list.map((each) => new Map(each).set(name, null))
+    }
+  }
+  return [...out.values()]
 }
 
 type PendingDoc = { delimiter: string; stripTabs: boolean }
@@ -364,11 +399,46 @@ function outsideReason(root: string, sub: string, targetAbs: string): string {
   )
 }
 
+// 변수를 푼 명령 하나를 후보 폴더마다 본다. unresolved 는 값을 모르는 변수의 이름이다
+function targetReason(tokens: string[], unresolved: Set<string>, bases: string[], rootOf: (directory: string) => string | null, env: NodeJS.ProcessEnv): string | null {
+  const found = worktreeTarget(tokens)
+  if (!found) return null
+  for (const base of bases) {
+    const runDir = found.gitDir ? resolvePath(base, found.gitDir) : base
+    const root = rootOf(runDir)
+    if (!root || !repoUsesOrch(root, env)) continue
+    if (unresolved.size > 0 && found.target.includes("$")) {
+      const names = [...unresolved]
+        .sort()
+        .map((name) => `$${name}`)
+        .join(", ")
+      return (
+        `워크트리 경로에 값을 알 수 없는 변수가 있습니다: ${found.target} (${names})\n` +
+        "이 점검은 같은 명령 안에서 대입한 변수, for 에 글자 그대로 적은 값, 환경 변수만 풉니다. " +
+        "변수 대신 경로를 그대로 적어 다시 실행하세요."
+      )
+    }
+    const allowed = join(root, "worktrees", basename(root)) + sep
+    const targetAbs = resolvePath(runDir, found.target)
+    if (`${targetAbs}${sep}`.startsWith(allowed) || `${realPath(targetAbs)}${sep}`.startsWith(realPath(join(root, "worktrees", basename(root))) + sep)) continue
+    return outsideReason(root, found.sub, targetAbs)
+  }
+  return null
+}
+
 // 자리 밖이거나 풀 수 없는 변수가 있으면 거절 사유를 낸다. 통과면 null.
 export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = process.env): string | null {
   // 앞선 cd 를 따라간 폴더. 조건문이나 파이프 안의 cd 는 실행되지 않거나 바깥을 바꾸지 않을 수 있어 옮기기 전 폴더도 함께 본다
   let bases = [cwd]
-  const assigned = new Map<string, string>()
+  // 변수 값의 묶음들. for 의 값마다 하나이고, for 가 없으면 하나다
+  let assigned: Vars[] = [new Map()]
+  // 묶음과 폴더마다 git 을 다시 부르지 않는다
+  const roots = new Map<string, string | null>()
+  const rootOf = (directory: string) => {
+    const root = roots.has(directory) ? (roots.get(directory) ?? null) : mainRepoRoot(directory)
+    roots.set(directory, root)
+    return root
+  }
   // 열린 괄호마다 닫힐 때 돌아갈 폴더. 인자 안의 `$(` 처럼 명령 앞이 아닌 괄호는 null 이고 폴더를 되돌리지 않는다
   const scopes: (string[] | null)[] = []
   // 열린 if, while, for 마다 그 앞의 폴더. 안의 cd 는 돌지 않았을 수 있어 else 와 fi, done 에서 다시 후보로 넣는다
@@ -385,7 +455,7 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
     let segment = next.text
     let certain = !next.piped
     for (let lead = LEAD.exec(segment); lead; lead = LEAD.exec(segment)) {
-      if (lead[1]) assigned.set(lead[1], /\$\(\S*/.exec(segment)?.[0] ?? "")
+      if (lead[1]) for (const vars of assigned) vars.set(lead[1], /\$\(\S*/.exec(segment)?.[0] ?? "")
       const word = lead[0].trim()
       if (word.endsWith("(")) scopes.push(bases)
       else if (word === "if" || word === "while" || word === "until") blocks.push(bases)
@@ -412,47 +482,36 @@ export function judge(command: string, cwd: string, env: NodeJS.ProcessEnv = pro
     while (tokens.length > 0 && ASSIGNMENT.test(tokens[0])) {
       const raw = tokens.shift() ?? ""
       const eq = raw.indexOf("=")
-      assigned.set(raw.slice(0, eq), expand(raw.slice(eq + 1), assigned).text)
-    }
-    const unresolved = new Set<string>()
-    const expanded: string[] = []
-    for (const token of tokens) {
-      const part = expand(token, assigned)
-      expanded.push(part.text)
-      for (const name of part.missing) unresolved.add(name)
-    }
-    tokens = expanded
-    if (tokens.length === 0) continue
-    if (tokens[0] === "for" || tokens[0] === "select") blocks.push(bases)
-    if (tokens[0] === "fi" || tokens[0] === "done") bases = merge(blocks.pop() ?? bases, bases)
-    if (tokens[0] === "cd" && tokens.length > 1) {
-      const target = tokens.slice(1).find((token) => !/^-[LPe@-]+$/.test(token)) ?? "~"
-      const moved = bases.map((base) => resolvePath(base, target))
-      bases = certain ? merge(moved) : merge(bases, moved)
-      continue
-    }
-    const found = worktreeTarget(tokens)
-    if (!found) continue
-    for (const base of bases) {
-      const runDir = found.gitDir ? resolvePath(base, found.gitDir) : base
-      const root = mainRepoRoot(runDir)
-      if (!root || !repoUsesOrch(root, env)) continue
-      if (unresolved.size > 0 && found.target.includes("$")) {
-        const names = [...unresolved]
-          .sort()
-          .map((name) => `$${name}`)
-          .join(", ")
-        return (
-          `워크트리 경로에 값을 알 수 없는 변수가 있습니다: ${found.target} (${names})\n` +
-          "이 점검은 같은 명령 안에서 대입한 변수와 환경 변수만 풉니다. " +
-          "변수 대신 경로를 그대로 적어 다시 실행하세요."
-        )
+      for (const vars of assigned) {
+        const { text, missing } = expand(raw.slice(eq + 1), vars)
+        vars.set(raw.slice(0, eq), missing.some((name) => vars.get(name) === null) ? null : text)
       }
-      const allowed = join(root, "worktrees", basename(root)) + sep
-      const targetAbs = resolvePath(runDir, found.target)
-      if (`${targetAbs}${sep}`.startsWith(allowed) || `${realPath(targetAbs)}${sep}`.startsWith(realPath(join(root, "worktrees", basename(root))) + sep)) continue
-      return outsideReason(root, found.sub, targetAbs)
     }
+    if (tokens.length === 0) continue
+    if (tokens[0] === "for" || tokens[0] === "select") {
+      blocks.push(bases)
+      assigned = loopVars(tokens, assigned)
+    }
+    // read 가 넣는 값은 모른다. 옵션의 값이 이름처럼 보여도 모르는 쪽으로 둔다
+    if (tokens[0] === "read") for (const name of tokens.slice(1)) for (const vars of assigned) vars.set(name, null)
+    if (tokens[0] === "fi" || tokens[0] === "done") bases = merge(blocks.pop() ?? bases, bases)
+    const before = bases
+    let moved: string[] = []
+    for (const vars of assigned) {
+      const parts = tokens.map((token) => expand(token, vars))
+      const words = parts.map((part) => part.text)
+      if (words[0] === "cd" && words.length > 1) {
+        const target = words.slice(1).find((word) => !/^-[LPe@-]+$/.test(word)) ?? "~"
+        moved = merge(
+          moved,
+          before.map((base) => resolvePath(base, target)),
+        )
+        continue
+      }
+      const reason = targetReason(words, new Set(parts.flatMap((part) => part.missing)), before, rootOf, env)
+      if (reason) return reason
+    }
+    if (moved.length > 0) bases = certain ? moved : merge(before, moved)
   }
   return null
 }
