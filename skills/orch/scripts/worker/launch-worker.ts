@@ -2126,6 +2126,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
   let started = false
   // 실패한 시작이 Task 를 남겼는가. 그 Task 로 다시 띄우는 명령을 이미 냈으면 --worktree 명령을 또 내지 않는다. 그 명령을 쓰면 같은 일의 Task 가 하나 더 생긴다
   let taskHinted = false
+  // 준비하는 사이 클라우드에서 시작해 worker-start 를 부르지 않았다
+  let cloudTaken = false
   const againWith = (target: string[]) => {
     const split = argv.indexOf("--")
     return ["node", "--disable-warning=ExperimentalWarning", scriptPath("launch-worker"), "--spec", a.spec, ...target, ...(split < 0 ? [] : argv.slice(split))].map(shQuote).join(" ")
@@ -2344,7 +2346,8 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         const taken = cloudRefusal(retryRepo, realPath(a.spec))
         if (taken) {
           await releaseUnstarted()
-          return stop(`거부: 준비하는 사이 ${taken}. 만든 워크트리 ${worktree} 는 남아 있다`)
+          cloudTaken = true
+          return stop(`거부: 준비하는 사이 ${taken}`)
         }
         snapshot = worktreeSnapshot(worktree)
         admission.lease?.starting()
@@ -2423,6 +2426,7 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
       `path:${worktree}`,
       ...workerArgs,
     ])
+    if (cloudTaken) return 1
     const failed = result.code !== 0 ? failedStartOf(result.stdout) : null
     const startedDispatch = failed?.dispatch || jget(result.stdout, "dispatch.id|dispatchId|worker.dispatchId")
     if (startedDispatch) admission.lease?.identify(startedDispatch)
@@ -2632,7 +2636,9 @@ async function executeMain(argv: string[], execute: typeof runAsync, admission: 
         `워크트리는 남아 있다: ${worktree}` +
           (taskHinted
             ? ""
-            : `\n같은 --name 으로 다시 부르면 make-worktree 가 거부한다. --repo/--name/--base 대신 --worktree 로 이어 띄운다:\n  ${againWith(["--worktree", worktree, ...(a.run ? ["--run", a.run] : [])])}`),
+            : cloudTaken
+              ? ". 이 띄우기가 만든 것이고 작업은 클라우드에서 돈다. 워크트리와 로컬 브랜치를 치워 두지 않으면, 클라우드 작업이 맥으로 되돌아왔을 때 같은 이름으로 다시 뜨지 못한다"
+              : `\n같은 --name 으로 다시 부르면 make-worktree 가 거부한다. --repo/--name/--base 대신 --worktree 로 이어 띄운다:\n  ${againWith(["--worktree", worktree, ...(a.run ? ["--run", a.run] : [])])}`),
       )
       try {
         const left = leftTerminals(worktree)

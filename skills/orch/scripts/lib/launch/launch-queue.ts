@@ -155,9 +155,22 @@ function stayOnMac(row: LaunchWait, reason: string): void {
 // 같은 작업이 클라우드에서 돌아 띄우지 않는다
 export class CloudRefused extends Error {}
 
-function refuseCloud(repo: string, request: LaunchRequest): void {
+function refuseCloud(repo: string, request: Pick<LaunchRequest, "spec">): void {
   const refusal = cloudRefusal(repo, request.spec)
   if (refusal) throw new CloudRefused(refusal)
+}
+
+// 켰거나 도는 작업이 있는 저장소만 클라우드 기록과 표시를 본다
+const cloudInUse = (repo: string): boolean => unfinishedClouds(repo).length > 0 || cloudEnabled(repo)
+
+// 지시서를 살아 있는 맥의 worker 에게 직접 맡기기 직전에 부른다. 클라우드에서 도는 지시서면 CloudRefused 를 던진다.
+// 기다리던 같은 지시서의 항목은 클라우드에서 시작하지 않게 한다. 그대로 두면 같은 일이 두 곳에서 돈다
+export async function handToMac(repo: string, spec: string | null): Promise<void> {
+  if (!spec || !cloudInUse(repo)) return
+  await editLaunchWaits(repo, (rows) => {
+    refuseCloud(repo, { spec })
+    for (const row of rows) if (row.spec === spec && !row.outcome && (row.cloud || row.cloudPending)) stayOnMac(row, "기다리는 동안 맥의 worker 에게 직접 맡겼다")
+  })
 }
 
 export async function admitLaunch(repo: string, request: LaunchRequest, reserve = reserveWorker): Promise<{ lease: WorkerLease | null; replayed: boolean } | { id: string; reason: string }> {
@@ -166,7 +179,7 @@ export async function admitLaunch(repo: string, request: LaunchRequest, reserve 
   // 차례는 등록 시각 순이다. 다시 시도하는 요청은 등록했던 시각을, 새 요청은 지금을 쓴다
   const turn = { repo, registeredAt: (replay ? launchWaits(repo).find((row) => row.id === replay)?.registeredAt : undefined) ?? Date.now() }
   // 켰거나 도는 작업이 있는 저장소는 자리를 확정할 때마다 대기 목록 잠금 안에서 클라우드 기록을 본다. 루프가 같은 지시서를 시작하는 중일 수 있다
-  const cloud = unfinishedClouds(repo).length > 0 || cloudEnabled(repo)
+  const cloud = cloudInUse(repo)
   const check = (rows: LaunchWait[], failure?: Pick<LastTry, "reason" | "cause" | "retryAt">) => {
     if (cloud) refuseCloud(repo, request)
     const head = rows.find((row) => !row.outcome)
@@ -222,13 +235,7 @@ export async function admitLaunch(repo: string, request: LaunchRequest, reserve 
   try {
     const reused = !replay && (admitted.lease === null || admitted.replacing)
     if (reused || (!replay && !cloud && !existsSync(join(pathOf("queue", repo), "launch-wait.json")))) {
-      if (cloud) {
-        await editLaunchWaits(repo, (rows) => {
-          refuseCloud(repo, request)
-          // 기다리던 같은 지시서를 살아 있는 터미널에 직접 맡겼다. 그 항목이 클라우드에서도 시작하면 같은 일이 두 곳에서 돈다
-          for (const row of rows) if (request.spec && row.spec === request.spec && !row.outcome && (row.cloud || row.cloudPending)) stayOnMac(row, "기다리는 동안 맥의 worker 에게 직접 맡겼다")
-        })
-      }
+      if (cloud) await handToMac(repo, request.spec)
       return { ...admitted, replayed: false }
     }
     const queued = await editLaunchWaits(repo, (rows) => check(rows))

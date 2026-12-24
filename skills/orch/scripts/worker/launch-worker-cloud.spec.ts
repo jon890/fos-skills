@@ -7,7 +7,7 @@ import { cloudRow, cloudSpec } from "../../tests/helpers/cloud-world.ts"
 import { test } from "../../tests/helpers/lock-test.ts"
 import { both, env, hook, launch, lines, spec, state, tmp, useLaunchWorld, withWorldGit } from "../../tests/helpers/launch-worker-world.ts"
 import { editCloudRecords, type CloudRecord } from "../lib/cloud/records.ts"
-import { editLaunchWaits, launchWaits, type LaunchWait } from "../lib/launch/launch-queue.ts"
+import { editLaunchWaits, launchWaits, REPLAY_ID, type LaunchWait } from "../lib/launch/launch-queue.ts"
 
 useLaunchWorld()
 
@@ -46,6 +46,25 @@ test("클라우드에서 되돌아온 요청을 다시 띄우면 클라우드에
   const again = await start()
   assert.match(again.stdout, /맥에서만 띄우는 요청이다: 폴더 신뢰를 확인하지 않았다/)
   assert.doesNotMatch(again.stdout, /다음 틱에 시작한다/)
+})
+
+test("클라우드에서 되돌아온 요청을 루프가 다시 띄우면, 같은 지시서의 worker 가 있어도 새 확인에 막히지 않고 맥에서 시작한다", async () => {
+  enable()
+  await start()
+  const [{ id }] = waits()
+  await withWorldGit(() =>
+    editLaunchWaits(tmp, (rows) => {
+      delete rows[0].cloud
+      rows[0].cloudReturned = "폴더 신뢰를 확인하지 않았다"
+    }),
+  )
+  withWorldGit(() => editCloudRecords(tmp, (rows) => void rows.push(cloudRow(id, tmp, { spec, state: "ended", failure: "폴더 신뢰를 확인하지 않았다" }))))
+  env.ORCH_CAPACITY_FORCE = "open"
+  state({ workers: [{ dispatchId: "d1", taskId: "t1", dispatchStatus: "running" }], tasks: [{ id: "t1", spec }] })
+  env[REPLAY_ID] = id
+  const done = await start()
+  assert.doesNotMatch(both(done), /거부:|LAUNCH-QUEUED/)
+  assert.equal(lines("orca orchestration worker-start").length, 1, both(done))
 })
 
 test("끈 저장소는 표시를 무시해 출력과 대기 항목이 표시 없는 지시서와 같다", async () => {
@@ -98,6 +117,8 @@ test("워크트리를 준비하는 사이 같은 지시서가 클라우드에서
   const done = await start()
   assert.equal(done.code, 1, both(done))
   assert.match(done.stderr, /준비하는 사이 같은 지시서가 클라우드에서 도는 중이다/)
+  assert.match(done.stderr, /워크트리는 남아 있다.*작업은 클라우드에서 돈다. 워크트리와 로컬 브랜치를 치워/)
+  assert.doesNotMatch(done.stderr, /worker-start 가 종료 코드|--worktree 로 이어 띄운다/)
   assert.equal(lines("make ").length, 1)
   assert.deepEqual(lines("orca orchestration worker-start"), [])
 })

@@ -113,10 +113,13 @@ function heldBy(repo: string, row: LaunchWait, meta: SpecFrontmatter): string | 
   }
 }
 
+// 요청의 Run 만 본다. Run 을 모르는 요청만 모두 본다
+const macNow = (repo: string, row: LaunchWait, branch: string): MacWork => macWork(repo, row.spec!, branch, () => (row.run ? liveSpecPaths(row.run) : allLiveSpecPaths()))
+
 const macReason = (work: NonNullable<MacWork>): string => ("found" in work ? work.found : `${work.unknown}. 맥에서 도는 일인지 몰라 시작하지 않는다`)
 
 // 시작 직전의 확인. 기다리는 동안 지시서, 맡음, 인계, 한도가 바뀔 수 있어 모두 다시 본다. 네트워크를 쓰는 확인은 뒤에 둔다
-async function ready(repo: string, row: LaunchWait, now: number, log: Say): Promise<Verdict<Ready>> {
+async function ready(repo: string, row: LaunchWait, now: number, log: Say, readLive: () => Set<string> | null): Promise<Verdict<Ready>> {
   const no = (reason: string) => ({ ok: false as const, reason })
   if (handlerFile("before-launch", repo)) return no("before-launch 핸들러가 있는 저장소는 맥에서만 띄운다. 핸들러가 볼 워크트리가 없다")
   let text: string
@@ -142,7 +145,7 @@ async function ready(repo: string, row: LaunchWait, now: number, log: Say): Prom
   if (problem) return no(problem.text)
   // 지시서를 띄운 뒤 코디네이터의 Run 이 바뀌었을 수 있어 모든 Run 을 본다
   let live: Set<string> | null = null
-  const mac = macWork(repo, row.spec!, meta.branch!, () => (live = allLiveSpecPaths()))
+  const mac = macWork(repo, row.spec!, meta.branch!, () => (live = readLive()))
   if (mac) return no(macReason(mac))
   const active = siblingSpecs(row.spec!, live ?? [])
   const acked = optionValue(row.args, "--lint-ack") !== null
@@ -166,8 +169,8 @@ async function reserve(repo: string, row: LaunchWait, input: Ready, now: number)
   return await locked(lockFile(repo), () => {
     const hold = heldBy(repo, row, input.meta) ?? nameTaken(repo, row, input.meta)
     if (hold) return { ok: false as const, reason: hold }
-    // 복사본을 받는 사이 맥에서 먼저 떴을 수 있다. 잠금을 오래 쥐지 않게 원격은 다시 묻지 않고, worker 는 요청의 Run 만 본다. Run 을 모르는 요청만 모두 본다
-    const mac = macWork(repo, row.spec!, input.meta.branch!, () => (row.run ? liveSpecPaths(row.run) : allLiveSpecPaths()))
+    // 복사본을 받는 사이 맥에서 먼저 떴을 수 있다. 잠금을 오래 쥐지 않게 원격은 다시 묻지 않는다
+    const mac = macNow(repo, row, input.meta.branch!)
     return mac ? { ok: false as const, reason: macReason(mac) } : takeRoom(repo, row, input, now)
   })
 }
@@ -192,6 +195,12 @@ function takeRoom(repo: string, row: LaunchWait, input: Ready, now: number): Pro
 
 async function startOne(repo: string, row: LaunchWait, input: Ready, deps: Required<CloudDeps>): Promise<void> {
   const { now, log } = deps
+  // 자리를 잡을 때의 확인과 기록 쓰기 사이에 맥에서 떴을 수 있다. 맥은 브랜치를 만든 뒤 기록을 읽으므로, 기록을 쓴 뒤 브랜치를 다시 읽으면 둘 가운데 하나는 상대를 본다
+  const mac = macNow(repo, row, input.meta.branch!)
+  if (mac) {
+    updateCloudRecord(repo, row.id, (record) => failCloud(record, macReason(mac), now()))
+    return returnRows(repo)
+  }
   const name = nameOf(row)
   // 새 항목을 만들지 못했을 때 업무나 브랜치가 같은 다른 항목의 이슈를 본문에 넣지 않는다
   let item = input.meta.board.new ? null : (row.item ?? null)
@@ -246,9 +255,12 @@ export async function startCloudWaits(repo: string, given: CloudDeps = {}): Prom
   const marked = (row: LaunchWait) => row.cloud && row.spec && row.command === "launch" && !row.outcome && row.claimedAt === undefined
   const rows = launchWaits(repo).filter(marked)
   if (rows.length === 0 || !cloudEnabled(repo) || (await deps.short()) === null) return
+  // 모든 Run 의 조회는 비싸 한 틱에 한 번만 한다. 그 뒤에 뜬 worker 는 자리를 잡을 때 다시 본다
+  let live: { specs: Set<string> | null } | undefined
+  const readLive = () => (live ??= { specs: allLiveSpecPaths() }).specs
   for (const row of rows.sort((a, b) => a.registeredAt - b.registeredAt)) {
     // 한 항목의 확인이 예외로 끝나도 뒤의 항목은 본다. 이유는 그 항목에 남긴다
-    const input = await ready(repo, row, deps.now(), deps.log).catch((error: Error): Verdict<Ready> => ({ ok: false, reason: `확인하다 오류가 났다: ${error.message.split("\n")[0]}` }))
+    const input = await ready(repo, row, deps.now(), deps.log, readLive).catch((error: Error): Verdict<Ready> => ({ ok: false, reason: `확인하다 오류가 났다: ${error.message.split("\n")[0]}` }))
     const taken = input.ok ? await reserve(repo, row, input, deps.now()) : input
     if (input.ok && taken.ok) {
       await startOne(repo, row, input, deps)

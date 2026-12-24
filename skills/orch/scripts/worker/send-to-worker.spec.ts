@@ -14,6 +14,7 @@ import { after, afterEach, before, beforeEach, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { unanswered } from "../lib/coordinator/questions.ts"
 import { parseQuestions } from "../../../../extensions/work-board/hooks/register.js"
+import { withRun } from "../lib/proc.ts"
 import type { RunOptions, RunResult, Runner } from "../lib/proc.ts"
 import { evalNodeBin } from "../../../../modules/testkit/inproc-bin.ts"
 import { main as orch } from "../../bin/orch.ts"
@@ -23,6 +24,10 @@ import { repoGit } from "../../tests/helpers/repo-git.ts"
 import { withGitExec } from "../../../../modules/kit/git-exec.ts"
 import { withHookExec } from "../lib/coordinator/events.ts"
 import type { HookExec } from "../lib/coordinator/events.ts"
+import { editCloudRecords } from "../lib/cloud/records.ts"
+import { editLaunchWaits, launchWaits } from "../lib/launch/launch-queue.ts"
+import { test as lockTest } from "../../tests/helpers/lock-test.ts"
+import { cloudRow, waitRow } from "../../tests/helpers/cloud-world.ts"
 import { DECISION_ACK } from "../core/decisions.ts"
 import { ownMark } from "../lib/spec/common-document.ts"
 import { CLAUDE_LIMIT_QUOTED, CLAUDE_RECOVERED, CODEX_APPROVAL, CODEX_LIMIT_QUOTED, CODEX_LIMIT_REQUEST, CODEX_RECOVERED } from "../../tests/fixtures/worker-screens.ts"
@@ -244,6 +249,8 @@ function runner(argv: string[], opts: RunOptions, refuse: Runner): RunResult {
   if (argv.slice(0, 3).join(" ") === "gh pr list") return { code: 0, stdout: "[]", stderr: "", timedOut: false }
   // 검증 worker 를 보낼 자리가 구현에 쓰였는지 볼 때 읽는다. 브랜치를 연 다른 워크트리는 없다
   if (argv.join(" ").endsWith("worktree list --porcelain")) return { code: 0, stdout: `worktree /w/main\nHEAD ${"a".repeat(40)}\nbranch refs/heads/main\n\n`, stderr: "", timedOut: false }
+  // 저장소로 준비한 폴더(main)에서만 부르는 조회. 원격 기본 브랜치와 추적하는 파일은 없다
+  if (argv[0] === "git" && argv[2] === join(tmp, "main") && ["symbolic-ref", "ls-files"].includes(argv[3])) return { code: argv[3] === "ls-files" ? 0 : 1, stdout: "", stderr: "", timedOut: false }
   return repoGit(refuse)(argv, opts)
 }
 
@@ -1127,6 +1134,52 @@ describe("Orca 후속 일과 기록", () => {
     const record = JSON.parse(readFileSync(join(tmp, "orch/state/launched-workers/ctx_new.json"), "utf8"))
     assert.deepEqual(record.effective, actual)
     assert.deepEqual(lines("launch"), [])
+  })
+
+  describe("클라우드 표시를 단 지시서", () => {
+    const spec = () => join(tmp, "next.md")
+    const main = () => join(tmp, "main")
+    // 준비와 확인도 보내기와 같은 가짜로 저장소를 찾는다
+    const inRepo = <T>(action: () => T): T => withRun((argv, opts = {}) => runner(argv, opts, () => ({ code: 127, stdout: "", stderr: "", timedOut: false })), action)
+    beforeEach(() => {
+      follow()
+      const st = readState()
+      st.dispatches.ctx_1.worker.worktreeId = `repo::${main()}`
+      state(st)
+      env.ORCH_DIR = undefined
+      mkdirSync(join(main(), ".git"), { recursive: true })
+      mkdirSync(join(main(), ".orch"), { recursive: true })
+      writeFileSync(join(main(), ".orch/config.json"), JSON.stringify({ cloud: { enabled: true } }))
+      writeFileSync(join(tmp, "spec-common.md"), `${ownMark()}\n\n# 공통\n`)
+    })
+
+    lockTest("클라우드 시작을 기다리던 지시서를 맥의 worker 에게 보내면 대기 항목의 표시를 지워 두 곳에서 돌지 않는다", async () => {
+      const cloud = { key: null, issue: null }
+      await inRepo(() => editLaunchWaits(main(), (rows) => void rows.push(waitRow("w", main(), { spec: spec(), cloud }), waitRow("other", main(), { cloud }))))
+      const r = await send("--spec", spec())
+      assert.equal(r.code, 0, both(r))
+      const [own, other] = inRepo(() => launchWaits(main()))
+      assert.equal(own.cloud, undefined)
+      assert.match(own.cloudReturned!, /맥의 worker 에게 직접 맡겼다/)
+      assert.ok(other.cloud, "다른 지시서의 표시는 그대로다")
+    })
+
+    lockTest("클라우드에서 이미 도는 지시서는 보내지도 다시 띄우지도 않고 거절한다", async () => {
+      inRepo(() => editCloudRecords(main(), (rows) => void rows.push(cloudRow("x", main(), { spec: spec(), state: "running" }))))
+      const r = await send("--spec", spec())
+      assert.equal(r.code, 1, both(r))
+      assert.match(r.stderr, /거부: 같은 지시서가 클라우드에서 도는 중이다/)
+      assert.deepEqual([lines("orca orchestration send"), lines("launch")], [[], []])
+    })
+
+    lockTest("클라우드 기록을 읽지 못하면 없다고 보지 않고 보내지 않는다", async () => {
+      inRepo(() => editCloudRecords(main(), (rows) => void rows.push(cloudRow("x", main()))))
+      writeFileSync(join(main(), ".orch/state/cloud-sessions.json"), "{")
+      const r = await send("--spec", spec())
+      assert.equal(r.code, 1, both(r))
+      assert.match(r.stderr, /클라우드에서 도는 작업인지 확인하지 못해 보내지 않았다/)
+      assert.deepEqual(lines("orca orchestration send"), [])
+    })
   })
 
   test("--note 는 후속 지시 줄 끝에 붙고 지시서 없이는 쓰지 못한다", async () => {

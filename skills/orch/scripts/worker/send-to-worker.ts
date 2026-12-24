@@ -45,7 +45,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { real } from "../lib/fs.ts"
+import { real, realPath } from "../lib/fs.ts"
 import { parseArgs } from "node:util"
 import { expandArgs } from "../lib/args.ts"
 import { context } from "../lib/spec/completion.ts"
@@ -69,6 +69,7 @@ import { assignRegistered, carriedNumber, moveAssignee, registerSpec } from "../
 import type { WorkerRef } from "../lib/verification/register.ts"
 import { readLaunch, recordLaunch } from "../lib/launch/launched.ts"
 import type { Effective } from "../lib/launch/launched.ts"
+import { CloudRefused, handToMac } from "../lib/launch/launch-queue.ts"
 import { assignedWorkId } from "../lib/launch/work-assignment.ts"
 import { recordHistory } from "../lib/launch/launch-history.ts"
 import { artifactBoardId, registerBoard, specItemId } from "../lib/board/board.ts"
@@ -898,6 +899,12 @@ async function send(argv: string[]): Promise<number> {
     // --spec 경로는 터미널이 닫혀 있어도 Orca 가 새 터미널로 다시 연다.
     if (a.spec && spec) {
       if (body) out("note: 끝난 dispatch 에는 --body 가 가지 않는다. 후속 지시는 --spec 지시서에 적어야 한다")
+      try {
+        await handToMac(mainCheckout(described.worktree || current().cwd), realPath(a.spec))
+      } catch (e) {
+        err(e instanceof CloudRefused ? `거부: ${e.message}` : `send-to-worker: 클라우드에서 도는 작업인지 확인하지 못해 보내지 않았다: ${(e as Error).message}`)
+        return 1
+      }
       let receipt: Json | null = null
       let verification: FollowUpVerification | null
       try {

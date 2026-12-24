@@ -171,7 +171,43 @@ for (const [name, change] of [
   })
 }
 
-test("시작에 실패해 맥으로 되돌아온 작업은 브랜치나 worker 가 있어도 새 확인에 막히지 않고 맥에서 다시 띄운다", async () => {
+for (const [name, seen] of [
+  ["로컬 브랜치가 생기면", () => answer("refs/heads/feat/a\n")],
+  ["브랜치를 읽지 못하면", () => answer("", 128)],
+] as const) {
+  test(`기록을 쓰는 사이 맥에 같은 일의 ${name} 세션을 만들지 않고 맥의 대기 목록으로 되돌린다`, async () => {
+    await queue(world.repo, wait("a"))
+    const answers = world.extra!
+    world.extra = (argv, opts) => (argv.includes("for-each-ref") && cloudRecords(world.repo).length > 0 ? seen() : answers(argv, opts))
+    await tick()
+    assert.deepEqual([started.length, states(), waiting()], [0, ["a ended"], ["a"]])
+    const [row] = launchWaits(world.repo)
+    assert.equal(row.cloud, undefined)
+    assert.match(row.cloudReturned!, /로컬 브랜치/)
+    await tick()
+    assert.deepEqual([started.length, waiting()], [0, ["a"]], "다음 틱에도 클라우드에서 시작하지 않는다")
+  })
+}
+
+test("표시한 항목이 여럿이어도 모든 Run 의 worker 목록은 한 틱에 한 번만 읽는다", async () => {
+  const answers = world.extra!
+  let reads = 0
+  world.extra = (argv, opts) => {
+    if (argv.includes("worker-list")) reads++
+    return answers(argv, opts)
+  }
+  world.remoteBranches = ["feat/a", "feat/b"]
+  await queue(world.repo, wait("a"))
+  await tick()
+  const one = reads
+  assert.ok(one > 0)
+  await queue(world.repo, wait("b"))
+  reads = 0
+  await tick()
+  assert.equal(reads, one)
+})
+
+test("시작에 실패해 맥으로 되돌아온 작업은 브랜치나 worker 가 있어도 루프가 새 확인 없이 맥의 띄우기를 부른다", async () => {
   result = () => ({ kind: "none", reason: "폴더를 신뢰하지 않았다" })
   await queue(world.repo, wait("a"))
   await tick()
