@@ -24,7 +24,7 @@ import { createHash } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import { parseArgs } from "node:util"
 import { isMain, runText, write } from "./io.ts"
-import { DEFAULT_GH_TIMEOUT, surveyRepo } from "./lib/git_survey.ts"
+import { DEFAULT_GH_TIMEOUT, reportWorktree, surveyRepo } from "./lib/git_survey.ts"
 import { claudeProjectsDir, dirSizes, expandLogDirs, findOrphanSessions, isAgent, parsePs } from "./lib/session_survey.ts"
 
 type Json = Record<string, any>
@@ -584,7 +584,7 @@ function gitSection(cfg: Json, opts: { fetch: boolean; checkPrs: boolean; ghTime
       continue
     }
     if (!entry.survey_only) {
-      result.worktrees = result.worktrees.filter((w: Json) => w.class !== "유지" || w.pr_state === "error")
+      result.worktrees = result.worktrees.filter(reportWorktree)
       result.branches = result.branches.filter((b: Json) => b.class !== "유지" || b.pr_state === "error")
     }
     repos.push({ ...entry, ...result, path: r.path, repo: path })

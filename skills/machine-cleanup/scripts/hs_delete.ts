@@ -17,6 +17,7 @@
 //          표를 읽지 못하면 --keep 없이 폴더째 지우지 않는다.
 // worktrees  hs_classify.ts --git-out 파일에서 제거 후보인 워크트리만 지운다. 항목마다 지우기 직전에 끝 커밋, 미커밋 변경,
 //          이 사용자 uid 의 프로세스 cwd 를 다시 본다. 읽지 못하거나 확인하지 못한 프로세스가 있으면 지우지 않는다. --force 는 쓰지 않는다.
+//          git 이 무시하는 파일 가운데 다시 만들 수 없는 설정 파일로 보이는 것(.env 등)이 있거나 그 목록을 읽지 못하면 이름을 알리고 남긴다.
 //          기록만 남은 워크트리는 그 저장소의 남은 기록이 모두 승인 목록에 있을 때만 `git worktree prune` 한다.
 // trash    ~/.local/share/Trash 의 files/NAME 과 info/NAME.trashinfo 를 함께 지운다.
 // hermes   고른 세션 트리의 루트를 CONFIG 의 hermes.delete 명령으로 지운다. 루트마다 보내기 직전에 세션 DB 와 assistant 연결 목록을
@@ -38,7 +39,7 @@ import { parseArgs } from "node:util"
 import { gitRun, isMain, runText, write } from "./io.ts"
 import { backupGrade, HERMES_DAYS, hermesCandidates, keptCount } from "./hs_classify.ts"
 import { type BackupRule, backupRules, expandHome, hermesDbs, procCwds, readHermesDb, readLinked, readText, ruleFor } from "./hs_survey.ts"
-import { parseWorktrees } from "./lib/git_survey.ts"
+import { ignoredSettings, parseWorktrees } from "./lib/git_survey.ts"
 
 type Json = Record<string, any>
 
@@ -315,6 +316,7 @@ function worktrees(survey: Json[], paths: string[], apply: boolean): number {
     // 항목마다 지우기 직전에 다시 본다. 앞 워크트리를 지우는 동안 이 경로에서 프로세스가 시작됐을 수 있다
     const head = gitRun(path, ["rev-parse", "HEAD"])
     const status = gitRun(path, ["status", "--porcelain"])
+    const settings = ignoredSettings(path)
     // git 조회가 끝난 뒤 프로세스를 본다. 지우기 직전 마지막 확인이 프로세스가 되어 git 조회 중 시작한 작업도 잡는다
     const { cwds, unreadable } = procCwds(process.getuid?.() ?? -1)
     const dirty = status.stdout.split("\n").filter(Boolean).length
@@ -329,7 +331,11 @@ function worktrees(survey: Json[], paths: string[], apply: boolean): number {
             ? "끝 커밋이 조사 때와 다르다"
             : dirty
               ? `미커밋 변경 ${dirty}개`
-              : null
+              : settings === null
+                ? "git 이 무시하는 파일을 확인하지 못함"
+                : settings.length
+                  ? `git 이 무시하는 설정 파일이 있다(${settings.join(", ")}). 옮기거나 지운 뒤 다시 돌린다`
+                  : null
     if (reason) {
       write(1, `남김 ${path}: ${reason}\n`)
       continue
