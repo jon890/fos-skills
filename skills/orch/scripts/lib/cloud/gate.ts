@@ -77,13 +77,14 @@ export function cloudAccount(): Verdict<{ account: CloudAccount }> {
   }
 }
 
-// 정해 둔 계정의 한도. 5시간 한도와 그 모델의 주간 한도를 다 썼거나, 전체나 그 모델의 주간 사용량이 기준을 넘었거나, 읽지 못하면 거절한다
+// 정해 둔 계정의 한도. 5시간 한도와 그 모델의 주간 한도를 다 썼거나, 전체나 그 모델의 주간 사용량이 기준을 넘었거나, 읽지 못하면 거절한다.
+// 이 계정은 맥이 쓰는 활성 계정이 아닐 때가 많아 하루 안에 읽은 마지막 값까지 쓴다
 export function cloudLimits(settings: CloudSettings, model: string, now: number, data: unknown = undefined): Verdict<{ account: CloudAccount }> {
   const list = data === undefined ? readAccountList() : data
   const found = accountIn(settings, list)
   if (!found.ok) return found
   const account = found.account
-  const evidence = readClaudeLimits(account, isObject(list) ? list.rateLimits : null, now)(model)
+  const evidence = readClaudeLimits(account, isObject(list) ? list.rateLimits : null, now, { idle: true })(model)
   const used = exhaustedWindows(evidence.windows, now)[0]
   if (used) return { ok: false, reason: `클라우드용 계정의 ${used.label} 한도를 다 썼다` }
   if (evidence.unknown) return { ok: false, reason: `클라우드용 계정의 사용량을 읽지 못했다(${evidence.unknown})` }
