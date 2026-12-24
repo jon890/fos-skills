@@ -158,3 +158,41 @@ describe("integrationProblems", () => {
     assert.deepEqual(result.notes, ["통합 테스트 생략 batch: 설정 문구만 바꿨다"])
   })
 })
+
+describe("코드 안의 주석 표시", () => {
+  const body = (...lines: string[]) => ["## 검증", "", ...lines, record("core"), ""].join("\n")
+  const reasons = (text: string) => integrationProblems(text, HEAD, [need("core")]).reasons
+
+  test("코드 블록과 인라인 코드 안의 닫지 않은 주석 표시는 뒤 기록을 지우지 않는다", () => {
+    assert.deepEqual(reasons(body("```html", "<!-- 여는 표시만", "```")), [])
+    assert.deepEqual(reasons(body("본문의 `<!--` 표시를 지운다")), [])
+  })
+
+  test("주석 안의 기록은 코드 표시가 섞여도 인정하지 않는다", () => {
+    const missing = ["통합 테스트 기록 없음: core (./gradlew :core:integrationTest)"]
+    assert.deepEqual(reasons(["## 검증", "<!--", record("core"), "-->"].join("\n")), missing)
+    assert.deepEqual(reasons(["## 검증", "<!--", "```", "-->", "<!--", record("core"), "-->"].join("\n")), missing)
+    assert.deepEqual(reasons(["## 검증", "<!-- ` -->", "<!--", record("core"), "-->", "`"].join("\n")), missing)
+    assert.deepEqual(reasons(["## 검증", "닫지 않은 백틱 ` 뒤 <!--", record("core"), "-->"].join("\n")), missing)
+    assert.deepEqual(reasons(["## 검증", "\\`<!--", record("core"), "`-->"].join("\n")), missing)
+    assert.deepEqual(reasons(["## 검증", "```", record("core"), "```"].join("\n")), missing)
+    // GitHub 가 코드로 보지 않는 백틱 뒤의 주석
+    for (const lines of [
+      ["코드 `여러 줄", "코드` 뒤 <!-- `x`"],
+      ["    ```", "<!--", "    ```"],
+      ["- ```", "<!--", "```"],
+      ["  ```", "```", "<!--"],
+      ["<details><summary>`<!--` x</summary>"],
+      ["<div>", "```", "<!--", "```"],
+      ["<pre>", "", "`<!--`"],
+      ['글 <a title="`"> <!-- `'],
+      ["글 <!-- x", "```", "-->", "```", "<!--", "```"],
+      ["<!--", "", "--> `<!--`"],
+      // 스페이스와 탭이 아닌 공백은 빈 줄도 닫는 줄도 만들지 않는다
+      ["<div>", "\u00a0", "`<!--` x"],
+      ["코드 `여러 줄", "\u3000", "코드` 뒤 <!-- `x`"],
+      ["```", "```\u00a0", "```", "<!--", "```"],
+    ])
+      assert.deepEqual(reasons(["## 검증", "", ...lines, record("core"), "-->"].join("\n")), missing, lines.join(" / "))
+  })
+})

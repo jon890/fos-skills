@@ -32,6 +32,7 @@
 //       holdWait 가 참인 단계는 넣지 않는다. 남은 것이 그 단계뿐이면 다른 수동 단계는 끝내고 항목은 done 으로 두지 않는다.
 //       done 지점보다 늦은 종류(배포, 릴리스)의 사건 단계는 번호가 앞서도 남긴다. 남은 수동 단계가 있으면 done 으로 가지 않는다
 
+import { blankCode } from "../../../../modules/kit/code-fence.ts"
 import { detailText, prNumbers } from "./board-details.ts"
 import type { BoardDetail, BoardItem, BoardStep } from "./board-details.ts"
 import { rawSection, readKeys } from "./config-zone.ts"
@@ -61,9 +62,10 @@ export function stageOrder(kind: StageKind): number {
   return STAGE_KINDS.indexOf(kind)
 }
 
-// 지시서의 `## 보드 단계` 절의 번호 줄. 절이 없거나 번호 줄이 없으면 null 이다
+// 지시서의 `## 보드 단계` 절의 번호 줄. 절이 없거나 번호 줄이 없으면 null 이다. 코드 블록 안의 예시는 읽지 않는다
 export function specSteps(text: string): MilestoneStep[] | null {
-  const body = text.match(/^##\s+보드 단계[^\n]*\n([\s\S]*?)(?=^##\s|$(?![\s\S]))/m)?.[1]
+  const visible = blankCode(text.split(/\r?\n/)).join("\n")
+  const body = visible.match(/^##\s+보드 단계[^\n]*\n([\s\S]*?)(?=^##\s|$(?![\s\S]))/m)?.[1]
   if (body === undefined) return null
   const lines = body
     .split("\n")
@@ -205,7 +207,7 @@ export function prMergeEditLines(item: BoardItem | Record<string, unknown>, prs:
     if (!stages || stages.pr !== undefined || stages.merge === undefined) continue
     const number = stages.merge
     const line = details.map((d) => detailText(d).replace(/^\s*(?:✓|\[[xX ]\]|▶|◇)\s*/, "")).find((text) => new RegExp(`^${number}[.)]?\\s`).test(text))
-    if (!line || new RegExp(`#${pr}(?!\\d)`).test(line) || /#\d/.test(line.replace(/^\d+[.)]?\s+/, ""))) continue
+    if (!line || new RegExp(`#${pr}(?![0-9A-Za-z])`).test(line) || /#\d+(?![0-9A-Za-z])/.test(line.replace(/^\d+[.)]?\s+/, ""))) continue
     const next = /(?<![A-Za-z])PR(?![A-Za-z])/.test(line) ? line.replace(/(?<![A-Za-z])PR(?![A-Za-z])/, `PR #${pr}`) : `${line} #${pr}`
     edits.push({ number, text: next })
   }
