@@ -113,3 +113,19 @@ test("변경 목록이나 합친 트리를 계산하지 못하면 검사 불가�
   assert.equal(got.verdict, "unknown")
   assert.match(mergeProblem(got)!, /합친 트리를 계산하지 못했다/)
 })
+
+test("기준 브랜치가 이름을 바꾼 문서에 합쳐지는 내용도 검사한다", () => {
+  const root = fake.commit({ [A]: good("Codex 리뷰") })
+  const base = fake.commit({ [B]: good("Codex 리뷰") }, [root], "docs: 이름 변경")
+  const leak = good("Codex 리뷰", "담당은 fake.person@example.com 이다")
+  const head = fake.commit({ [A]: leak }, [root], "docs: 고침")
+  // 진짜 git 은 이름 변경을 따라 PR 의 고침을 새 이름에 합친다. 가짜 git 은 이름 변경을 모르므로 합친 트리를 직접 준다
+  const tree = fake.commit({ [B]: leak })
+  const got = withRun(
+    (argv, opts) => (argv.includes("merge-tree") ? { code: 0, stdout: `${tree}\n`, stderr: "", timedOut: false } : fake.runner(argv, opts)),
+    () => checkPublicMerge("/r", base, head),
+  )
+  assert.equal(got.verdict, "blocked")
+  assert.match(mergeProblem(got)!, new RegExp(B))
+  assert.doesNotMatch(mergeProblem(got)!, /fake\.person/)
+})
