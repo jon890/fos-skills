@@ -12,14 +12,18 @@
 //     releaseRelaunch  표시를 지운다. 없어도 통과한다
 //     releaseRelaunchesAt  그 워크트리를 지키는 표시를 모두 지운다. 새 worker 가 떴을 때 쓴다. 실패한 다시 띄우기를 새 dispatch 로 이어 띄우면 옛 dispatch 의 표시도 남아 있다
 //     relaunchHoldAt   그 워크트리를 지키는 아직 유효한 표시. 없으면 null
-//     lockRelaunch     dispatch 하나에 relaunch 실행 하나만 돌게 하는 잠금(<orch 루트>/state/relaunch-lock/<dispatch>.lock, 내용은 pid).
-//                      잡으면 null, 다른 실행이 살아 있으면 그 pid 다. pid 가 죽은 잠금은 지우고 한 번 다시 잡는다
-//     unlockRelaunch   잠금을 지운다. 내 pid 의 잠금일 때만 지운다
+//     lockRelaunch     dispatch 하나에 relaunch 실행 하나만 돌게 하는 잠금(<orch 루트>/state/relaunch-lock/<dispatch>.lock).
+//                      잡으면 null, 다른 실행이 살아 있으면 그 pid 다. 잡기와 pid 가 죽은 잠금의 회수는 lib/owner-lock.ts 의 rename 규칙을 쓴다.
+//                      여러 실행이 같은 죽은 잠금을 함께 읽어도 하나만 회수하고, 늦은 실행은 새 주인의 잠금을 지우지 않는다.
+//                      옛 버전이 만든 잠금은 폴더가 아니라 pid 만 적은 파일이다. 그 pid 가 살아 있으면 똑같이 거부한다
+//     unlockRelaunch   잠금을 놓는다. 이 프로세스가 잡은 잠금일 때만 놓는다
 
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { dirname } from "node:path"
+import { randomUUID } from "node:crypto"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { basename, dirname, join } from "node:path"
 import { writeFileAtomic } from "../../../../../modules/kit/atomic-write.ts"
 import { namesIn, realPath, textOf } from "../fs.ts"
+import { LEFTOVER, LEFTOVER_MS, peek, reclaimDead, release, tryTake } from "../owner-lock.ts"
 import { stateFile, type StateFile } from "../state-layout.ts"
 import { alive } from "../process.ts"
 
@@ -86,7 +90,12 @@ function lockFile(repo: string, dispatch: string): StateFile {
   return stateFile(repo, LOCK_DIR, `${dispatch}.lock`)
 }
 
-function holder(file: string): number | null {
+// 이 프로세스가 잡은 잠금의 owner. 놓을 때 내 것인지 본다
+const held = new Map<string, string>()
+const heldKey = (repo: string, dispatch: string): string => `${realPath(repo)}\0${dispatch}`
+
+// 옛 버전이 만든 잠금 파일의 pid. 폴더이거나 없으면 null
+function oldHolder(file: string): number | null {
   try {
     const pid = Number(readFileSync(file, "utf8").trim())
     return Number.isInteger(pid) && pid > 0 ? pid : null
@@ -95,28 +104,40 @@ function holder(file: string): number | null {
   }
 }
 
+// 회수한 잠금의 묘비와 놓다 만 폴더를 한 시간 뒤에 지운다. 묘비는 늦은 실행의 회수를 막으므로 바로 지우지 않는다
+function sweep(file: string): void {
+  const [dir, name] = [dirname(file), basename(file)]
+  for (const entry of readdirSync(dir)) {
+    if (!entry.startsWith(name) || !LEFTOVER.test(entry.slice(name.length))) continue
+    const path = join(dir, entry)
+    const stat = statSync(path, { throwIfNoEntry: false })
+    if (stat && Date.now() - Math.max(stat.mtimeMs, stat.ctimeMs) > LEFTOVER_MS) rmSync(path, { recursive: true, force: true })
+  }
+}
+
 export function lockRelaunch(repo: string, dispatch: string): number | null {
+  const token = `${process.pid} ${randomUUID()}`
   return lockFile(repo, dispatch).write((file) => {
     mkdirSync(dirname(file), { recursive: true })
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const fd = openSync(file, "wx")
-        writeFileSync(fd, `${process.pid}\n`)
-        closeSync(fd)
+    for (;;) {
+      if (tryTake(file, token)) {
+        held.set(heldKey(repo, dispatch), token)
+        sweep(file)
         return null
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e
       }
-      const pid = holder(file)
-      if (pid !== null && alive(pid)) return pid
-      rmSync(file, { force: true })
+      const seen = peek(file)
+      if (seen === null) continue
+      const pid = Number(/^(\d+) \S+$/.exec(seen.owner.trim())?.[1] ?? oldHolder(file))
+      if (alive(pid)) return pid
+      reclaimDead(file, seen)
     }
-    return holder(file) ?? -1
   })
 }
 
 export function unlockRelaunch(repo: string, dispatch: string): void {
-  lockFile(repo, dispatch).release((file) => {
-    if (holder(file) === process.pid) rmSync(file, { force: true })
-  })
+  const key = heldKey(repo, dispatch)
+  const token = held.get(key)
+  if (!token) return
+  held.delete(key)
+  lockFile(repo, dispatch).release((file) => release(file, token, token.split(" ")[1]))
 }
